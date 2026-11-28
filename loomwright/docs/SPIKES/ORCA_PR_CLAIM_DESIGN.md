@@ -1,6 +1,6 @@
 # Orca PR claim support: design note
 
-Status: proposed, not implemented (2026-11-28). Requirement set: `.supervisor/requirements/orca-claim/` (three stories plus `_BACKLOG-…-orca-pr-claim.md`; these are gitignored and travel on the metadata branch). Contract: `vikashruhilgit/loomwright-orca` `docs/CLAIM.md` v1; reference implementation `src/claim.ts`.
+Status: proposed, not implemented (2026-11-28; updated the same day with orca-plugin-dev's answers). Requirement set: `.supervisor/requirements/orca-claim/` (three stories plus `_BACKLOG-…-orca-pr-claim.md`; these are gitignored and travel on the metadata branch). Contract: `vikashruhilgit/loomwright-orca` `docs/CLAIM.md` v1; reference implementation `src/claim.ts`.
 
 ## The contract in one paragraph
 
@@ -8,7 +8,7 @@ A claim is one PR issue comment whose body holds `<!-- loomwright-claim v1 holde
 
 ## Park signal: the `loomwright:parked` label
 
-`release` **deletes** the marker comment, so a `reason=parked` field on the marker would disappear at the moment it is needed. The contract also lets readers ignore everything except the marker's four fields, so a fifth field may be dropped by strict parsers (the reference regex would still match, but nothing promises that). A label survives release, can be searched (`label:loomwright:parked`), lets a bot list candidates the way it already lists `loomwright:claimed`, and costs one REST call (the add-labels endpoint creates a label the repo lacks). Order: **release first, then add the label**, so a bot woken by the label finds the PR free. A later Loomwright `take` removes `loomwright:parked`, and so should the merge bot when it takes the PR. Only a `gate-eval` `PARK:` sets the label (the loop's gate and `--merge-parked`). Safe-mode `awaiting_merge` parks, escalated parks and `MERGE` do a plain release.
+`release` **deletes** the marker comment, so a `reason=parked` field on the marker would disappear at the moment it is needed. The contract also lets readers ignore everything except the marker's four fields, so a fifth field may be dropped by strict parsers (the reference regex would still match, but nothing promises that). A label survives release, can be searched (`label:loomwright:parked`), lets a bot list candidates the way it already lists `loomwright:claimed`, and costs one REST call (the add-labels endpoint creates a label the repo lacks). Order: **release first, then add the label**, so a bot woken by the label finds the PR free. The merge bot removes the label when it takes the claim. **Any successful Loomwright take (fresh or a renew-by-take) also removes it**, and only after the race re-read shows we won, so a stale label never wakes the bot and a lost race changes nothing. Only a `gate-eval` `PARK:` sets the label (the loop's gate and `--merge-parked`). Safe-mode `awaiting_merge` parks, escalated parks and `MERGE` do a plain release. orca-plugin-dev agreed to all of this on 2026-11-28 and is adding the label to CLAIM.md.
 
 ## Fail mode
 
@@ -16,10 +16,40 @@ A claim is one PR issue comment whose body holds `<!-- loomwright-claim v1 holde
 - **Fail-CLOSED in scope:** the claim cannot be read or written (`unreadable`), so the drain does not work the PR (`ESCALATED claim_unreadable`, or `/automate` parks `claimed`). A claim is a mutual-exclusion gate, and CLAUDE.md's bimodal invariant says correctness gates fail closed: a fail-safe reader feeding a gate reads as "clean". Also, `claim-guard` already fails closed in the same scope, so a fail-open drain would just have its push refused halfway through a round.
 - **`release` is fail-SAFE** (always exit 0): if it fails, lease expiry frees the PR. If adding the parked label fails, the failure is recorded (`parked label: failed`) and is not fatal.
 
-## Holder id, lease, cadence
+## Holder id
 
-- Holder: `$LOOMWRIGHT_CLAIM_HOLDER` if it is set and valid, else `loomwright@<hostname -s>`. It stays the same per machine, so the `/automate` coordinator, its fresh-session drain and a `--resume` all count as the same holder, and taking again is a renew. Using the same env var as `claim-guard` lets the guard admit Loomwright's own direct `gh` and `git push` calls once the owner sets it in the session env.
-- Lease: **60 min** (the contract's plugin default is 30). Renewal happens on driver calls, not in a heartbeat process, and the longest gap between driver calls is one fix-worker spawn (these have run 30–44 min). Each driver call does `renew-if-due` (renew when under half the lease remains), and a full renew runs just before every fix-worker spawn. The fix worker runs `pr-claim.sh assert` right before `git push`. If the lease ran out during a fix that took longer than the lease, the result is `claim_lost`, not an unclaimed push. The cost: a crashed holder locks the PR for up to 60 min.
+**Decision: one holder per run, `loomwright@<host>/<run-id>`, not one per machine.**
+
+- `<run-id>` is the `/automate` `run_id`: each `--parallel` lane has its own run file and `run_id`, so each lane has its own holder. A standalone drain uses `review-<pr#>-<6 hex>`, generated at `--start drain` and kept in the driver sidecar for the rest of that run.
+- Why not per machine:
+  - Every lane, every standalone `/review-pr` and every `/automate` item on this Mac would be the same holder. A second Loomwright process on the same PR would then "renew" the first one's claim and work the PR alongside it, which is the double drain the claim exists to stop.
+  - Today the lanes touch different PRs, but `--merge-parked`, fix-now and a hand-run `/review-pr` can each reach a PR another run holds.
+  - A per-run holder turns all of those into a clean `claimed` refusal.
+- Cost: none, because Loomwright launches every session it owns and so can set the env there. The holder is recorded where the run's state lives (`## Run Config` `claim_holder:`, or the driver sidecar), so `--resume` renews its own live claim instead of being locked out until the lease expires.
+- Resolution (`pr-claim.sh holder`): an explicit `--holder`/`--claim-holder` first, then `$LOOMWRIGHT_CLAIM_HOLDER`, then the generated id.
+- Sanitising:
+  - `<host>` is `hostname -s` with a trailing `.local` stripped and other disallowed characters replaced by `-`, cut to 40 chars.
+  - `<run-id>` gets the same character rule, and the whole id is cut to 100 chars.
+  - The result must match `^[A-Za-z0-9._:@/+-]{1,100}$`; if not, it exits 2. An explicit value that fails this is refused, never rewritten.
+
+## The holder must reach every PR write (claim-guard)
+
+The `claim-guard` hook is installed in `~/.claude/settings.json` on this Mac (scope `vikashruhilgit`). For each Bash tool call that writes to a PR (`gh pr comment|edit|merge|review…`, `gh api` non-GET to the PR, `git push` to its branch), it admits the call only if the session's `LOOMWRIGHT_CLAIM_HOLDER` **or** the command's own `LOOMWRIGHT_CLAIM_HOLDER=<id>` prefix equals the live holder (checked in its `decide()`). It reads command text only, so writes made inside a script (`bash scripts/x.sh`) are not seen. Spawn paths:
+
+| Path | Who issues the write | How the holder gets there |
+|---|---|---|
+| Detached drain (`dispatch-pr-review.sh`, also reached from the `gh pr create` PostToolUse backstop) | runner model + its Task fix workers (same process) | dispatcher puts `LOOMWRIGHT_CLAIM_HOLDER` in the `claude -p` env. No prefix, so the pinned exact push allowlist entry still matches |
+| `/automate` fresh phase sessions (`phase-launch`, `automate-lanes.d/phase.sh`) | phase session + Task fix workers | `LOOMWRIGHT_CLAIM_HOLDER=<claim_holder>` added to the launch `env` |
+| `/automate --parallel` lanes (`automate-lanes.d/launch.sh`) | lane session(s) | same, with the lane's own holder |
+| Inline `/review-pr`, `--inline-phases` drain, the coordinator's fix-now re-drain | the owner's own session, whose env Loomwright cannot set | driver emits `write_prefix` (from `pr-claim.sh write-prefix`). Every push and comment it hands the model is `<write_prefix><command>` |
+| Driver/engine internal `gh` calls (marker comments, labels, escalation comments) | scripts | not seen by the guard. The env is set on them anyway, for consistency |
+| The merge (`gate-eval`'s `gh pr merge --squash`) | `automate-helpers.sh` (script) | not seen by the guard. It runs after the claim assert, with the env set. The model is never handed a bare merge |
+
+The tests capture each launch env or invocation and check that it names the holder. A test-local copy of the guard's admit rule then runs over every write command the drivers emit, in both the env-set and env-unset modes. The live validation runs with the real hook installed.
+
+## Lease, cadence
+
+- Lease: **60 min** (the contract's plugin default is 30; orca-plugin-dev agreed to 60 with half-life renewal). The contract's **soft cap is 120 min**: `LOOMWRIGHT_CLAIM_LEASE_MIN` above 120 is refused, and a longer job renews instead. Renewal happens on driver calls, not in a heartbeat process, and the longest gap between driver calls is one fix-worker spawn (these have run 30–44 min). Each driver call does `renew-if-due` (renew when under half the lease remains), and a full renew runs just before every fix-worker spawn. The fix worker runs `pr-claim.sh assert` right before `git push`. If the lease ran out during a fix that took longer than the lease, the result is `claim_lost`, not an unclaimed push. The cost: a crashed holder locks the PR for up to 60 min.
 
 ## Where take / renew / release hook in
 
@@ -28,7 +58,7 @@ A claim is one PR issue comment whose body holds `<!-- loomwright-claim v1 holde
 | `review-heal-next-step.sh` (until-mergeable driver, all entry paths) | `start` step. `held` ⇒ ESCALATED `termination_reason: claimed`, summary `claimed by <holder>` | every call `renew-if-due`; full renew before the `fix worker` spawn; worker asserts before push | `finish`, on every terminal path, only when it took the claim itself (no `--claim-outer`) |
 | default `/review-pr` loop (`skills/review-heal/SKILL.md` Step 1/2, model-run) | Step 1 | per iteration + pre-push assert | every exit |
 | `dispatch-pr-review.sh` (detached) | — | — | — (exports `LOOMWRIGHT_CLAIM_HOLDER`, allowlists `pr-claim.sh assert`) |
-| `automate-next-step.sh` | `drain` step before the owned-drain spawn (passes `--claim-outer`); fix-now re-drain, RECONCILE, `--merge-parked`. `held` ⇒ park `pause_reason: claimed` | the `gate-eval` step asserts before calling `gate-eval` | after `MERGE` / safe / escalated park: plain. After `PARK:`: `--parked` |
+| `automate-next-step.sh` | `drain` step before the owned-drain spawn (passes `--claim-outer --claim-holder <claim_holder>`); fix-now re-drain, RECONCILE, `--merge-parked`. `held` ⇒ park `pause_reason: claimed` | the `gate-eval` step asserts before calling `gate-eval` | after `MERGE` / safe / escalated park: plain. After `PARK:`: `--parked` |
 
 `automate-helpers.sh gate_eval()` is not changed (pinned by a body-hash test). The claim check runs in its caller, so the seven conditions and the single merge executor keep their current behaviour.
 
@@ -38,22 +68,29 @@ A claim is one PR issue comment whose body holds `<!-- loomwright-claim v1 holde
 
 ## Files
 
-New: `scripts/pr-claim.sh` (subcommands `take|renew|renew-if-due|assert|release [--parked]|check`, exits 0 ok/skipped · 10 held · 11 expired · 12 unreadable · 2 usage; reads via `${LOOMWRIGHT_GH_BIN:-gh}`, so tests can stub it), `scripts/test-pr-claim.sh`, `scripts/fixtures/pr-claim-contract-v1.json` (the reference's marker strings and regex cases, for parity). Changed: `review-heal-next-step.sh`, `dispatch-pr-review.sh`, `automate-next-step.sh`, `skills/review-heal/SKILL.md`, `commands/review-pr.md` (`--claim-outer`), `agents/review-pr.md`, the `skills/automate-loop/` per-item, merge-gate, run-file and resume docs, `docs/result-schemas/{review-heal-result,review-heal-next-step,automate-run}.md` (new `claim` field, the `claimed`/`claim_unreadable`/`claim_lost` termination reasons, `pause_reason: claimed`), plus token budgets and a `changelog.d/` fragment for each PR.
+New: `scripts/pr-claim.sh` (subcommands `take|renew|renew-if-due|assert|release [--parked]|check|holder|write-prefix`, exits 0 ok/skipped · 10 held · 11 expired · 12 unreadable · 2 usage; reads via `${LOOMWRIGHT_GH_BIN:-gh}`, so tests can stub it), `scripts/test-pr-claim.sh`, `scripts/fixtures/pr-claim-contract-v1.json` (the reference's marker strings and regex cases, for parity). Changed: `review-heal-next-step.sh`, `dispatch-pr-review.sh`, `automate-next-step.sh`, `skills/review-heal/SKILL.md`, `commands/review-pr.md` (`--claim-outer`, `--claim-holder`), `agents/review-pr.md`, `automate-lanes.d/{phase,launch}.sh` (holder in the launch env), the `skills/automate-loop/` per-item, merge-gate, run-file (`claim_holder:` in `## Run Config`), resume and lanes docs, `docs/result-schemas/{review-heal-result,review-heal-next-step,automate-run}.md` (new `claim` field, the `claimed`/`claim_unreadable`/`claim_lost` termination reasons, `pause_reason: claimed`), plus token budgets and a `changelog.d/` fragment for each PR.
 
 ## Tests to add
 
-- `test-pr-claim.sh` (stub gh with a comment store and a call log): marker format and regex parity; association filter; v1/kind/holder/lease validation; earliest-live and id-tiebreak; expired ignored; take free/held/self-renew/lost-race (the stub injects an earlier rival between create and re-read); renew-expired refused; release deletes only our markers and keeps the label while another live marker exists; `--parked` ordering (release calls logged before the label call); out-of-scope and no-gh make **zero** gh calls; API error ⇒ exit 12, while release stays 0; invalid holder or lease ⇒ exit 2.
-- `test-review-heal-next-step.sh` legs: `claimed`, `claim_unreadable`, `claim_lost` before the fix spawn, release on READY/ESCALATED/error, `--claim-outer` never releases, out-of-scope output byte-identical apart from the `claim` field; prompt-lint for the pre-push assert sentence.
-- `test-dispatch-pr-review.sh`: env export and the one new allowlist entry; still no raw `gh api`.
-- `test-automate-next-step*`: drain-step take plus `--claim-outer` in the invocation; `claimed` park; `--parked` after `PARK:` (gate and merge-park); plain release after MERGE/safe/escalated; `gate_eval()` body hash unchanged; the `gh pr merge --squash` invariant grep unchanged.
+- `test-pr-claim.sh` (stub gh with a comment store and a call log): marker format and regex parity; association filter; v1/kind/holder/lease validation; earliest-live and id-tiebreak; expired ignored; take free/held/self-renew/lost-race (the stub injects an earlier rival between create and re-read); renew-expired refused; release deletes only our markers and keeps the label while another live marker exists; `--parked` ordering (release calls logged before the label call); out-of-scope and no-gh make **zero** gh calls; API error ⇒ exit 12, while release stays 0; invalid holder or lease (over 120 min included) ⇒ exit 2; take (fresh and renew-by-take) removes `loomwright:parked` only after winning, and a lost race keeps it; `holder` sanitising (`.local` stripped, bad chars to `-`, 100-char cut, an invalid explicit value refused); `write-prefix` empty iff the env equals the holder.
+- `test-review-heal-next-step.sh` legs: `claimed`, `claim_unreadable`, `claim_lost` before the fix spawn, release on READY/ESCALATED/error, `--claim-outer` never releases, out-of-scope output byte-identical apart from the `claim` field; the per-run holder (two standalone drains differ); `write_prefix` on every emitted write with the env unset and none with it set, checked by a test-local copy of the guard's admit rule; prompt-lint for the pre-push assert and the prefixed push form.
+- `test-dispatch-pr-review.sh`: the holder in the `DRY_RUN_DISPATCH` env, the unprefixed push entry unchanged, the one new allowlist entry; still no raw `gh api`.
+- `test-automate-next-step*` / `test-automate-lanes*`: `claim_holder:` written once at INIT and kept across a resume; two lanes get distinct holders; the holder in every phase and lane launch env and in the inline drain invocation; drain-step take plus `--claim-outer --claim-holder` in the invocation; `claimed` park; `--parked` after `PARK:` (gate and merge-park); plain release after MERGE/safe/escalated; `gate_eval()` body hash unchanged; the `gh pr merge --squash` invariant grep unchanged.
 - Live: the `studio-sandbox` round trip (each story's Validation).
 
-## Open questions for orca-plugin-dev / the owner
+## Resolved with orca-plugin-dev (2026-11-28)
 
-1. **Park signal in the contract.** `loomwright:parked` is not in CLAIM.md. Add it, saying who sets it (Loomwright, after release), who clears it (the merge bot when it takes the PR; Loomwright on its next take), and whether the reason should also be posted (Loomwright keeps the reason in its run file and posts nothing).
-2. **Which parks wake the merge bot?** As proposed, only `--auto-merge` gate `PARK:`s. A safe-mode `awaiting_merge` park means "the owner merges", and an escalated park means "a human must look", so neither gets the label. Confirm.
-3. **Lease length.** Is a 60-min Loomwright lease acceptable (the contract names a 30-min default only for the Orca plugin)? Is there a maximum?
-4. **Guard and holder id.** `claim-guard` admits a write only when the live holder equals the declared holder. Could it also accept `kind=loomwright holder=loomwright@<this host>` without the env var? If not, the owner must set `LOOMWRIGHT_CLAIM_HOLDER` in settings for every session where the guard is installed.
-5. **One holder per machine.** Two Loomwright processes on one host would share a holder. Loomwright's single-drain invariant keeps that from happening on one PR. Is per-host holder granularity acceptable to the bot side?
-6. **Claimed PRs on resume.** A `claimed` park waits for the owner's `--resume`, and Loomwright does not poll for the claim to free up. Should the bot instead release with a signal Loomwright watches?
-7. **Review comments count as a destructive step** in the contract ("push, merge, review"). The drain's own marker and escalation comments are posted inside driver calls that renew first. Confirm that this is enough, and that no separate assert is needed per comment.
+1. **Park label:** agreed, and they add it to CLAIM.md. Loomwright adds it after releasing on a trusted-auto-merge gate PARK. The merge bot removes it when it takes the claim, and any Loomwright take removes it too.
+2. **Which parks:** only auto-merge gate PARKs. Safe-mode `awaiting_merge` and escalated parks never get it.
+3. **Lease:** 60 min with half-life renewal is fine. The contract documents a 120-min soft cap.
+4. **Holder:** must be 1–100 chars of `A-Z a-z 0-9 . _ : @ / + -`, so sanitise the host and validate/truncate the whole id. The `claim-guard` hook is installed on this Mac and admits a write only when the session env or the command prefix equals the holder exactly; hence §"The holder must reach every PR write". Granularity is per run (§"Holder id").
+5. **Fail mode:** closed in scope, skipped outside scope or without `gh`. Agreed.
+
+## Still open (not blocking)
+
+- A PR parked `claimed` waits for the owner's `--resume`; Loomwright does not watch for the claim to free up.
+- The drain's own marker and escalation comments are posted by scripts inside driver calls that renew first. The guard cannot see them, so no per-comment assert is planned.
+
+## Housekeeping
+
+The requirement set lives in `.supervisor/requirements/orca-claim/` (gitignored; it belongs on the metadata branch). The local commit that force-adds it exists only so the worktree cannot lose it. **Drop that commit before any PR** and push the set with meta-sync instead.
