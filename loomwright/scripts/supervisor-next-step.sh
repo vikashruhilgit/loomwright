@@ -37,9 +37,10 @@
 #                   Context-Keeper spawn carrying `initialize`, the two
 #                   crash-recovery `clear_flag`s (`base_mismatch_detected`, `non_interactive`), the
 #                   `non_interactive` / `max_tokens` `set_flag`s when given, and `guard_armed: …`
-#   acquire         Phase 1: the idempotent branch guard (fetch + checkout + pull the base; an existing
-#                   branch is reused ONLY when its tip equals the base tip, else the
-#                   `acquire_branch_collision` park); the `/autonomous` `state.json` ACQUIRE fields
+#   acquire         Phase 1: the idempotent branch guard (fetch `origin/<base>` and create the feature
+#                   branch at that commit without checking the base out, so it runs in a linked worktree
+#                   too; an existing branch is reused ONLY when its tip equals the `origin/<base>` tip, else
+#                   the `acquire_branch_collision` park); the `/autonomous` `state.json` ACQUIRE fields
 #   preflight       Phase 1.5 entry: `--skip-preflight-sync` ⇒ the `preflight_skipped` record; else the
 #                   classification spawn (the classification itself is the model's judgment)
 #   preflight-route the classification report: CLEAR ⇒ `preflight_clear`; UNVERIFIED ⇒ straight to PLAN;
@@ -127,9 +128,11 @@
 # "at or ahead of base" (the base tip is an ancestor of the feature branch): before the merges the branch
 # equals the base tip on every path, so "strictly ahead" could not hold there. The commits (step 5) are
 # printed before write-marker because the marker binds HEAD — a commit after it would be denied. The driver trusts a well-formed classification / subtask report exactly as the
-# model would have acted on it. A failed `git fetch` / `git pull` of the base is reported on stderr and
-# recorded in the sidecar (`base_sync`); the guard then compares against the local base tip, as the
-# prose snippet does. bash 3.2 + BSD userland + jq.
+# model would have acted on it. ACQUIRE never checks the base out and never pulls it, so the local base
+# branch is not fast-forwarded; FINALIZE point 4 therefore reads the local base when it exists, else
+# `origin/<base>`. A failed `git fetch` of the base is reported on stderr and recorded in the sidecar
+# (`base_sync`); the guard then compares against the last fetched `origin/<base>`. bash 3.2 + BSD
+# userland + jq.
 
 set -uo pipefail
 # Brace expansion OFF: bash 3.2 (macOS /bin/bash) brace-expands the SOURCE text of a double-quoted
@@ -466,24 +469,24 @@ sn_acquire() {
   br="$(fl branch)"
   if [ -z "$br" ]; then br="$(st task_id)"; br="feature/$(printf '%s' "$br" | sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}-//')"; fi
   git check-ref-format --branch "$br" >/dev/null 2>&1 || { sn_fail "the feature branch '$br' is not a valid branch name — pass --branch"; return 1; }
-  git fetch -q origin "$base" >/dev/null 2>&1 || sync=fetch_failed
-  e="$(git checkout -q "$base" 2>&1)" || { sn_fail "git checkout $base failed: $(printf '%s' "$e" | head -n 2 | tr '\n' ' ')"; return 1; }
-  if [ "$sync" = ok ]; then git pull -q --ff-only origin "$base" >/dev/null 2>&1 || sync=pull_failed; fi
-  [ "$sync" = ok ] || sn_err "base sync: $sync — the branch guard compares against the local $base tip"
+  # the base is never checked out (git refuses a branch another worktree holds): fetch it into its
+  # remote-tracking ref with an explicit refspec and branch from that commit
+  git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" >/dev/null 2>&1 || sync=fetch_failed
+  [ "$sync" = ok ] || sn_err "base sync: $sync — the branch guard compares against the last fetched origin/$base"
   st_set base_sync "$sync"
-  tip="$(git rev-parse --verify --quiet "$base^{commit}")" || { sn_fail "the base branch '$base' does not resolve"; return 1; }
+  tip="$(git rev-parse --verify --quiet "refs/remotes/origin/$base^{commit}")" || { sn_fail "the base origin/$base does not resolve"; return 1; }
   if git rev-parse --verify --quiet "refs/heads/$br" >/dev/null; then
     btip="$(git rev-parse "refs/heads/$br")"
     if [ "$btip" != "$tip" ]; then
       # UNSAFE to reuse silently (unattributable commits): never check out, never delete — STOP
       sn_park acquire failed "acquire_branch_collision: $br diverges from $base tip" \
-        "branch '$br' already exists and is NOT identical to $base tip ($btip vs $tip). Inspect: git log $br --oneline -5 ; git diff $base...$br --stat. Then resume it yourself if it is your crashed run, delete/rename it if disposable, or pass a different --branch. Nothing was acquired; the job file stays where it is."
+        "branch '$br' already exists and is NOT identical to $base tip ($btip vs $tip). Inspect: git log $br --oneline -5 ; git diff origin/$base...$br --stat. Then resume it yourself if it is your crashed run, delete/rename it if disposable, or pass a different --branch. Nothing was acquired; the job file stays where it is."
       return 0
     fi
     e="$(git checkout -q "$br" 2>&1)" || { sn_fail "git checkout $br failed: $e"; return 1; }
     st_set branch_action REUSED
   else
-    e="$(git checkout -q -b "$br" 2>&1)" || { sn_fail "git checkout -b $br failed: $e"; return 1; }
+    e="$(git checkout -q -b "$br" "$tip" 2>&1)" || { sn_fail "git checkout -b $br failed: $e"; return 1; }
     st_set branch_action CREATED
   fi
   st_set branch "$br"; SN_ACQUIRED=1
@@ -915,7 +918,7 @@ sn_execute_result_inline() {
 # finalize — pre-merge safety gate points 1–4 (ALL must pass before any merge). A failed point ⇒ the
 # reason is logged and the job moves to failed/; a missing worktree / branch ⇒ checkpoint with resume
 sn_finalize() {
-  local er br base bad miss orph noch p wt b reg ers rp line st_
+  local er br base bref bad miss orph noch p wt b reg ers rp line st_
   br="$(st branch)"; base="$(st base_branch)"
   if [ "$(st path)" = parallel ]; then
     er="$(st exec_result)"
@@ -977,11 +980,16 @@ EOF
     bad="$(printf '%s' "$(st inline_results)" | "$JQ" -r '[(if type == "array" then .[] else empty end) | select(.status != "completed") | "\(.subtask) status \(.status)"] | join("; ")' 2>/dev/null)"
     [ -z "$bad" ] || { sn_premerge_fail 1 "all WORKER_RESULT statuses completed" "$bad"; return; }
   fi
-  # point 4 — the feature branch exists and holds the base tip (it is at or ahead of base)
+  # point 4 — the feature branch exists and holds the base tip (it is at or ahead of base). ACQUIRE
+  # branches from origin/<base> and never creates the local base, so the local base is read when it
+  # exists, else origin/<base>. Not origin/<base> always: remote-tracking refs are shared by every
+  # worktree, so another session's fetch can move it past this run's start commit during a long run.
   if ! git rev-parse --verify --quiet "refs/heads/$br" >/dev/null; then
     sn_premerge_fail 4 "feature branch exists and is ahead of base" "branch $br does not exist"; return
   fi
-  if ! git merge-base --is-ancestor "$base" "$br" 2>/dev/null; then
+  bref="refs/heads/$base"
+  git rev-parse --verify --quiet "$bref" >/dev/null || bref="refs/remotes/origin/$base"
+  if ! git merge-base --is-ancestor "$bref" "$br" 2>/dev/null; then
     sn_premerge_fail 4 "feature branch exists and is ahead of base" "$br does not contain the $base tip"; return
   fi
   st_set premerge passed
