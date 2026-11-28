@@ -36,6 +36,7 @@
 #        re-exec copy exits 0 with its stub's log exactly the argument its runner takes; a refuse copy exits
 #        non-zero with one stderr line naming its runner and an empty stub log. Afterwards the sentinel is
 #        byte-unchanged and the checkout is clean. A copy without an accepted guard is reported, never run.
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
