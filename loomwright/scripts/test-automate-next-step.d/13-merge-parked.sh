@@ -20,7 +20,8 @@ fi
 #   AC3   no items remain ⇒ the done termination (## Status: done, its trail-pr line)
 #   AC5   --resume first (the sidecar wiped), then the entry: the ctx carries the recorded ready_sha, READY, tr
 #   AC6/AC24  drain-result: a fix-now re-drain rewrites the line in place (its sha + tr); a READY report with no
-#         ready_sha writes none; an item-form current-set that changes the item drops it (runfile.sh)
+#         ready_sha is refused at --result (exit 2, no line); an item-form current-set that changes the item drops it
+#         (runfile.sh)
 #   AC7–AC10, AC15  the guard parks (head moved, late feedback, behind_by, checkout off the head, no line), never
 #         calling gate-eval; a comment 1 s before ready_at does not park
 #   AC11  the run lock is held across gate-eval (a lock-less acquire — a merge watcher's closeout — is refused
@@ -155,7 +156,8 @@ mp_ac6() {
 mp_ac24() {
   local m="${2:-$HERE/automate-helpers.sh}"
   mp_redrain "$1" - '{}' || { LEG_MSG="scratch"; return 1; }
-  [ -z "$DRIVE_ERR" ] && ! grep -q '^- ready_sha:' "$CASE_RF" || { LEG_MSG="a READY report without ready_sha wrote: $(grep '^- ready_sha' "$CASE_RF") ${DRIVE_ERR:0:160}"; return 1; }
+  grep -qF 'exit 2 (next-step: --result: a READY DRAIN report must carry ready_sha' <<<"$DRIVE_ERR" && ! grep -q '^- ready_sha:' "$CASE_RF" \
+    || { LEG_MSG="a READY re-drain report without ready_sha: not refused (exit 2 naming ready_sha) / wrote: $(grep '^- ready_sha' "$CASE_RF") ${DRIVE_ERR:0:160}"; return 1; }
   mp_new || { LEG_MSG="scratch"; return 1; }
   bash "$m" current-set "$CASE_RF" --item "$MP_ITEM" --status running >/dev/null 2>&1 && grep -q '^- ready_sha: ' "$CASE_RF" || { LEG_MSG="a same-item current-set dropped the line"; return 1; }
   bash "$m" current-set "$CASE_RF" --item .supervisor/requirements/parallel-automate/18-backlog-board-and-right-size.md --status running >/dev/null 2>&1 \
@@ -337,7 +339,7 @@ for mp_leg in "AC1:mp_ac1:MERGE ⇒ gate-eval once, closeout once WITH its trail
   "AC3:mp_ac3:no items remain ⇒ the done termination, trail included" \
   "AC5:mp_ac5:--resume first, then the entry ⇒ the ctx carries the recorded ready_sha, READY and termination_reason" \
   "AC6:mp_ac6:a fix-now re-drain rewrites the ready line in place (its sha and termination_reason, one line)" \
-  "AC24:mp_ac24:a READY report without ready_sha writes no line; an item change drops it, a same-item current-set keeps it" \
+  "AC24:mp_ac24:a READY re-drain report without ready_sha ⇒ exit 2 naming ready_sha, no line; an item change drops it, a same-item current-set keeps it" \
   "AC7:mp_ac7:the live head is not ready_sha ⇒ PARK: head_sha_moved, a person must decide, no gate-eval" \
   "AC8:mp_ac8:a comment / review after ready_at ⇒ ready_stale_feedback, no gate-eval (a comment 1 s before does not park — AC1)" \
   "AC9:mp_ac9:compare behind_by > 0 ⇒ base_moved_since_ready, no gate-eval" \
@@ -385,7 +387,7 @@ if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
   mp_pin AC20 mp_ac6 '    ns_once once_dr_ready ns_current_line "- ready_sha:"' '    : ns_once once_dr_ready ns_current_line "- ready_sha:"' 'the drain-result ready line not written'
   mp_pin AC6k mp_ac6 '  if [ "$dec" = READY ] && [ -n "$rs" ]; then' '  if [ "$dec" = READY ] && [ "$kind" != fixnow ] && [ -n "$rs" ]; then' 'the ready line skipped for a fix-now re-drain'
   mp_pin AC6t mp_ac6 '| termination_reason: $tr" "- owned_drain_started:|- pending_decisions:"' '| termination_reason: $(st termination_reason)" "- owned_drain_started:|- pending_decisions:"' "the first drain's termination_reason written"
-  mp_pin AC24 mp_ac24 '  if [ "$dec" = READY ] && [ -n "$rs" ]; then' '  if [ "$dec" = READY ]; then' 'the ready line written with an empty ready_sha'
+  mp_pin AC24 mp_ac24 '    ns_die2 "--result: a READY DRAIN report must carry ready_sha (the PR head the drain ended READY on) — nothing written"' '    :' 'the READY-needs-ready_sha refusal deleted'
   mp_pin AC8 mp_ac8 '    [ "$rc" != 0 ] || { ns_mp_due ready_stale_feedback' '    true || { ns_mp_due ready_stale_feedback' 'the newer-than-ready_at check deleted'
   mp_pin AC9 mp_ac9 '[ "$ba" -gt 0 ]' '[ "$ba" -gt 999 ]' 'behind_by compared with 999'
   mp_pin AC10 mp_ac10 '  [ "$cur" = "$live" ] || {' '  true || {' 'the HEAD-vs-live-head check deleted'
