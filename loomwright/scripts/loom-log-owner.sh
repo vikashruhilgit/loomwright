@@ -21,7 +21,7 @@
 # the project dir).
 #
 # Sourcing has no side effects beyond defining the functions (run-root.sh's included). bash 3.2 safe.
-[ -f "${BASH_SOURCE[0]%/*}/run-root.sh" ] && . "${BASH_SOURCE[0]%/*}/run-root.sh" 2>/dev/null || true
+[ -f "$(dirname "${BASH_SOURCE[0]:-$0}")/run-root.sh" ] && . "$(dirname "${BASH_SOURCE[0]:-$0}")/run-root.sh" 2>/dev/null || true
 
 loom_log_owner() {
   local _log="${1:-}" _first=""
