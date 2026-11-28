@@ -1,6 +1,7 @@
 # A drain report without ready_sha must not park head_sha_moved
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1009
 
 **Story: A drain report without ready_sha must not park head_sha_moved** (type: story)
 
@@ -118,3 +119,9 @@ loomwright/skills/automate-loop/helpers.md
 loomwright/skills/automate-loop/run-file.md
 loomwright/docs/loop-inventory/automate-loop.md
 changelog.d/ready-sha-required.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-28T16:26:20Z
+- **Brief:** .supervisor/jobs/done/2026-11-28-ready-sha-missing-not-head-sha-moved.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1009
