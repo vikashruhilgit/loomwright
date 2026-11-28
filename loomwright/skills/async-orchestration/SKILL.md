@@ -75,12 +75,12 @@ git branch feature/BD-XXc
 # (the form execute-manager.md uses), never `$(basename $(pwd))`: the worktree
 # audit observer parses the command string unexpanded (see its header, limit e)
 git worktree add ../{project}-BD-XXa feature/BD-XXa
-bash "scripts/run-root.sh" mark ../{project}-BD-XXa .
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/run-root.sh" mark ../{project}-BD-XXa .
 git worktree add ../{project}-BD-XXc feature/BD-XXc
-bash "scripts/run-root.sh" mark ../{project}-BD-XXc .
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/run-root.sh" mark ../{project}-BD-XXc .
 ```
 
-Each `mark` (its own line, never folded into the add) links the new worktree to this run root, so its writers land in this run's `.supervisor/`. A non-zero `mark` exit is a failed worktree creation: do not spawn that worker; record the error and checkpoint. `scripts/run-root.sh` is plugin-relative here; runtime invocation: Execute Manager Step 2a.
+Each `mark` (its own line, never folded into the add) links the new worktree to this run root, so its writers land in this run's `.supervisor/`. A non-zero `mark` exit is a failed worktree creation: do not spawn that worker; record the error and checkpoint. The same call Execute Manager Step 2a makes.
 
 **Naming convention:** `{project-dir}-{subtask-id}`
 
@@ -244,7 +244,7 @@ BLOCKED subtasks declare `requires` against producing subtasks (schema: `skills/
    Equivalent one-shot form: `git worktree add -b feature/<task>-<sub>-dep ../<repo>-<sub>-dep <feature_branch>`.
    Then, whichever form you used, link it to this run root (same rule as above):
    ```bash
-   bash "scripts/run-root.sh" mark ../<repo>-<sub>-dep .
+   bash "${CLAUDE_PLUGIN_ROOT}/scripts/run-root.sh" mark ../<repo>-<sub>-dep .
    ```
 
 3. Materialize each producer's outputs by merging the producer branch INTO the dependent worktree:
