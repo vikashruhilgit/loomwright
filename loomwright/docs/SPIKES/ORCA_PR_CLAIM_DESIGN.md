@@ -1,6 +1,6 @@
 # Orca PR claim support: design note
 
-Status: proposed, not implemented (2026-11-28; updated the same day with orca-plugin-dev's answers). Requirement set: `.supervisor/requirements/orca-claim/` (three stories plus `_BACKLOG-…-orca-pr-claim.md`; these are gitignored and travel on the metadata branch). Contract: `vikashruhilgit/loomwright-orca` `docs/CLAIM.md` v1; reference implementation `src/claim.ts`.
+Status: proposed, not implemented (2026-11-28; updated the same day with orca-plugin-dev's answers and the direct `pr-merge` handoff). Requirement set: `.supervisor/requirements/orca-claim/` (three stories plus `_BACKLOG-…-orca-pr-claim.md`; these are gitignored and travel on the metadata branch). Contract: `vikashruhilgit/loomwright-orca` `docs/CLAIM.md` v1; reference implementation `src/claim.ts`.
 
 ## The contract in one paragraph
 
@@ -9,6 +9,35 @@ A claim is one PR issue comment whose body holds `<!-- loomwright-claim v1 holde
 ## Park signal: the `loomwright:parked` label
 
 `release` **deletes** the marker comment, so a `reason=parked` field on the marker would disappear at the moment it is needed. The contract also lets readers ignore everything except the marker's four fields, so a fifth field may be dropped by strict parsers (the reference regex would still match, but nothing promises that). A label survives release, can be searched (`label:loomwright:parked`), lets a bot list candidates the way it already lists `loomwright:claimed`, and costs one REST call (the add-labels endpoint creates a label the repo lacks). Order: **release first, then add the label**, so a bot woken by the label finds the PR free. The merge bot removes the label when it takes the claim. **Any successful Loomwright take (fresh or a renew-by-take) also removes it**, and only after the race re-read shows we won, so a stale label never wakes the bot and a lost race changes nothing. Only a `gate-eval` `PARK:` sets the label (the loop's gate and `--merge-parked`). Safe-mode `awaiting_merge` parks, escalated parks and `MERGE` do a plain release. orca-plugin-dev agreed to all of this on 2026-11-28 and is adding the label to CLAIM.md.
+
+## Park signal, part 2: a direct handoff to `pr-merge`
+
+The label alone does not wake the merge bot. Orca's `github.labeled` automation trigger ignores labels added by the owner's own GitHub account ("your own … labels start nothing"), and that is the account Loomwright's `gh` runs as (loomwright-orca `docs/bots/pr-merge.md` §"Wake-ups"). So the label stays, for search and for the bot's own listing, and a gate PARK also sends one Orca message, **after** the release and the label:
+
+```sh
+"${ORCA_CLI_COMMAND:-orca}" orchestration send --to bot:${LOOMWRIGHT_ORCA_MERGE_BOT:-pr-merge} \
+  --type handoff --subject "parked <owner/repo>#<n>" --body-file -   # body on stdin
+```
+
+The body is the loomwright-orca `docs/HANDOFF.md` v1 handoff, because `pr-merge` reads every handoff with `src/handoff.ts` `parseHandoff`:
+
+```
+loomwright-handoff v1
+repo: <owner/repo>
+pr: <n>
+project: <repo name>
+dev-bot: <the run's claim holder>
+head: <40-char head SHA, read live with gh pr view --json headRefOid>
+round: 1
+reason: <gate-eval's PARK reason, whitespace collapsed to one line, max 200 chars>
+```
+
+- **Why this body and not `repo=… from=… reason=…`.** The request wrote the fields in that form, but `parseHandoff` needs the header line followed by `key: value` lines, and it refuses a single `k=v` line as "not a handoff". So `from` becomes `dev-bot`, HANDOFF.md's name for the sender's holder id (Loomwright's holder ids already match its `HOLDER_RE`). `reason` is not a parser field. The parser skips unknown `key: value` lines, so it travels for people. A value runs to the end of its line, so spaces in a reason stay parseable.
+- **What pr-merge then does** (its SOUL, step 2): the claim is free and the PR carries `loomwright:parked`, so it takes the claim (which removes the label) and runs its decision table. The order release → label → send means it never wakes on a PR Loomwright still holds.
+- **Isolation.** The send lives in one place, `pr-claim.sh handoff-parked`, which `release --parked` calls. It is the only code in `loomwright/` that names `orchestration send` or `ORCA_CLI_COMMAND`, and a test greps for that. `automate-next-step.sh` only passes `--parked --reason`.
+- **Fail-SAFE, detected at runtime.** Loomwright is a general plugin, so the Orca CLI is optional. These cases skip the send, with no orca call: out of scope or no `gh` (`skipped out_of_scope|gh_unavailable`), `LOOMWRIGHT_ORCA_PARK_HANDOFF=0` (`disabled`), `${ORCA_CLI_COMMAND:-orca}` not found by `command -v` (`orca_unavailable`), or an unreadable head (`head_unreadable`). These are `failed`: a non-zero exit, or a run past a 20 s watchdog. Each of these is logged: on stderr, as a session-log `pr_claim_handoff` line, and on the park's Progress line `handoff: sent|skipped|failed`. The park is exactly what it was before: same `pause_reason`, message and exit. The run never fails because of a handoff.
+- **Which parks.** The same as the label: a trusted-auto-merge `gate-eval` `PARK:` (the loop's gate and `--merge-parked`). Safe-mode `awaiting_merge`, `escalated`, `claimed` and `MERGE` do a plain release and send nothing.
+- **Known limit.** `pr-merge` sends `fix-needed` / `waiting-owner` replies to `bot:<dev-bot>`. A Loomwright holder is not an Orca bot, so for a parked Loomwright PR those replies need HANDOFF.md §5's rule: reply to the project's dev bot when the settings name one, else to the owner. That is pr-merge's side and needs no Loomwright change, but orca-plugin-dev should confirm that `dev-bot: loomwright@…` does not route replies to a bot that doesn't exist.
 
 ## Fail mode
 
@@ -68,20 +97,21 @@ The tests capture each launch env or invocation and check that it names the hold
 
 ## Files
 
-New: `scripts/pr-claim.sh` (subcommands `take|renew|renew-if-due|assert|release [--parked]|check|holder|write-prefix`, exits 0 ok/skipped · 10 held · 11 expired · 12 unreadable · 2 usage; reads via `${LOOMWRIGHT_GH_BIN:-gh}`, so tests can stub it), `scripts/test-pr-claim.sh`, `scripts/fixtures/pr-claim-contract-v1.json` (the reference's marker strings and regex cases, for parity). Changed: `review-heal-next-step.sh`, `dispatch-pr-review.sh`, `automate-next-step.sh`, `skills/review-heal/SKILL.md`, `commands/review-pr.md` (`--claim-outer`, `--claim-holder`), `agents/review-pr.md`, `automate-lanes.d/{phase,launch}.sh` (holder in the launch env), the `skills/automate-loop/` per-item, merge-gate, run-file (`claim_holder:` in `## Run Config`), resume and lanes docs, `docs/result-schemas/{review-heal-result,review-heal-next-step,automate-run}.md` (new `claim` field, the `claimed`/`claim_unreadable`/`claim_lost` termination reasons, `pause_reason: claimed`), plus token budgets and a `changelog.d/` fragment for each PR.
+New: `scripts/pr-claim.sh` (subcommands `take|renew|renew-if-due|assert|release [--parked [--reason <text>]]|handoff-parked|check|holder|write-prefix`, exits 0 ok/skipped · 10 held · 11 expired · 12 unreadable · 2 usage; reads via `${LOOMWRIGHT_GH_BIN:-gh}`, so tests can stub it), `scripts/test-pr-claim.sh`, `scripts/fixtures/pr-claim-contract-v1.json` (the reference's marker strings and regex cases, for parity). Changed: `review-heal-next-step.sh`, `dispatch-pr-review.sh`, `automate-next-step.sh`, `skills/review-heal/SKILL.md`, `commands/review-pr.md` (`--claim-outer`, `--claim-holder`), `agents/review-pr.md`, `automate-lanes.d/{phase,launch}.sh` (holder in the launch env), the `skills/automate-loop/` per-item, merge-gate, run-file (`claim_holder:` in `## Run Config`), resume and lanes docs, `docs/result-schemas/{review-heal-result,review-heal-next-step,automate-run}.md` (new `claim` field, the `claimed`/`claim_unreadable`/`claim_lost` termination reasons, `pause_reason: claimed`), plus token budgets and a `changelog.d/` fragment for each PR.
 
 ## Tests to add
 
-- `test-pr-claim.sh` (stub gh with a comment store and a call log): marker format and regex parity; association filter; v1/kind/holder/lease validation; earliest-live and id-tiebreak; expired ignored; take free/held/self-renew/lost-race (the stub injects an earlier rival between create and re-read); renew-expired refused; release deletes only our markers and keeps the label while another live marker exists; `--parked` ordering (release calls logged before the label call); out-of-scope and no-gh make **zero** gh calls; API error ⇒ exit 12, while release stays 0; invalid holder or lease (over 120 min included) ⇒ exit 2; take (fresh and renew-by-take) removes `loomwright:parked` only after winning, and a lost race keeps it; `holder` sanitising (`.local` stripped, bad chars to `-`, 100-char cut, an invalid explicit value refused); `write-prefix` empty iff the env equals the holder.
+- `test-pr-claim.sh` (stub gh with a comment store and a call log): marker format and regex parity; association filter; v1/kind/holder/lease validation; earliest-live and id-tiebreak; expired ignored; take free/held/self-renew/lost-race (the stub injects an earlier rival between create and re-read); renew-expired refused; release deletes only our markers and keeps the label while another live marker exists; `--parked` ordering (release calls logged before the label call); out-of-scope and no-gh make **zero** gh calls; API error ⇒ exit 12, while release stays 0; invalid holder or lease (over 120 min included) ⇒ exit 2; take (fresh and renew-by-take) removes `loomwright:parked` only after winning, and a lost race keeps it; `holder` sanitising (`.local` stripped, bad chars to `-`, 100-char cut, an invalid explicit value refused); `write-prefix` empty iff the env equals the holder; `handoff-parked` with a stub orca named by `ORCA_CLI_COMMAND`: the exact argv and a v1 body that a copy of `parseHandoff`'s rules accepts (a reason with spaces reads back on one line); orca absent, non-zero exit or watchdog timeout ⇒ `skipped`/`failed`, logged, exit 0, release and label calls unchanged; release → label → send order; no orca call out of scope, when disabled, on a head read failure or on a plain release; the one-place grep.
 - `test-review-heal-next-step.sh` legs: `claimed`, `claim_unreadable`, `claim_lost` before the fix spawn, release on READY/ESCALATED/error, `--claim-outer` never releases, out-of-scope output byte-identical apart from the `claim` field; the per-run holder (two standalone drains differ); `write_prefix` on every emitted write with the env unset and none with it set, checked by a test-local copy of the guard's admit rule; prompt-lint for the pre-push assert and the prefixed push form.
 - `test-dispatch-pr-review.sh`: the holder in the `DRY_RUN_DISPATCH` env, the unprefixed push entry unchanged, the one new allowlist entry; still no raw `gh api`.
-- `test-automate-next-step*` / `test-automate-lanes*`: `claim_holder:` written once at INIT and kept across a resume; two lanes get distinct holders; the holder in every phase and lane launch env and in the inline drain invocation; drain-step take plus `--claim-outer --claim-holder` in the invocation; `claimed` park; `--parked` after `PARK:` (gate and merge-park); plain release after MERGE/safe/escalated; `gate_eval()` body hash unchanged; the `gh pr merge --squash` invariant grep unchanged.
+- `test-automate-next-step*` / `test-automate-lanes*`: `claim_holder:` written once at INIT and kept across a resume; two lanes get distinct holders; the holder in every phase and lane launch env and in the inline drain invocation; drain-step take plus `--claim-outer --claim-holder` in the invocation; `claimed` park; `--parked --reason` after `PARK:` (gate and merge-park) with exactly one stub-orca send naming the run's holder and the gate's reason; plain release and an empty stub-orca log after MERGE/safe/escalated/claimed; orca absent or failing ⇒ the park block byte-identical, Progress `handoff: skipped|failed`; `gate_eval()` body hash unchanged; the `gh pr merge --squash` invariant grep unchanged.
 - Live: the `studio-sandbox` round trip (each story's Validation).
 
 ## Resolved with orca-plugin-dev (2026-11-28)
 
 1. **Park label:** agreed, and they add it to CLAIM.md. Loomwright adds it after releasing on a trusted-auto-merge gate PARK. The merge bot removes it when it takes the claim, and any Loomwright take removes it too.
 2. **Which parks:** only auto-merge gate PARKs. Safe-mode `awaiting_merge` and escalated parks never get it.
+2a. **Wake-up (later the same day):** the label cannot wake `pr-merge`, because `github.labeled` ignores the owner's own labels. Keep the label and add the direct handoff above, on the same parks, in scope only and fail-safe (§"Park signal, part 2").
 3. **Lease:** 60 min with half-life renewal is fine. The contract documents a 120-min soft cap.
 4. **Holder:** must be 1–100 chars of `A-Z a-z 0-9 . _ : @ / + -`, so sanitise the host and validate/truncate the whole id. The `claim-guard` hook is installed on this Mac and admits a write only when the session env or the command prefix equals the holder exactly; hence §"The holder must reach every PR write". Granularity is per run (§"Holder id").
 5. **Fail mode:** closed in scope, skipped outside scope or without `gh`. Agreed.
