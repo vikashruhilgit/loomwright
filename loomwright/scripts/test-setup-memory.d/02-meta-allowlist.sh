@@ -1,3 +1,4 @@
+declare -F tsm_part >/dev/null && [ -n "${FIXTURE_ROOT:-}" ] && [ -d "$FIXTURE_ROOT" ] || { echo "${BASH_SOURCE[0]##*/}: run via test-setup-memory.sh, never standalone (its fixtures need the suite's \$FIXTURE_ROOT)" >&2; exit 2; }
 # ============================================================================
 echo "== (ma) the tracked request file .agent/meta-allowlist.txt — it REQUESTS, only a gh id match GRANTS =="
 # WHY: .supervisor/config.json is gitignored, so a fresh clone resolves the allowlist to the remote

@@ -1,3 +1,4 @@
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then exec "${BASH:-bash}" "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/test-automate-next-step.sh" --part 08-coordinator-model; fi
 echo "-- CM. coordinator_model setting + escalate-on-failure valve (automate-speed/10)"
 for cm_leg in setting every resume threshold persist badledger delete refusal stalelock replay; do
   LEG_MSG=""

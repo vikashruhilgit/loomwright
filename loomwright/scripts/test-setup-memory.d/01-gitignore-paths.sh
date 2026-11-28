@@ -1,3 +1,4 @@
+declare -F tsm_part >/dev/null && [ -n "${FIXTURE_ROOT:-}" ] && [ -d "$FIXTURE_ROOT" ] || { echo "${BASH_SOURCE[0]##*/}: run via test-setup-memory.sh, never standalone (its fixtures need the suite's \$FIXTURE_ROOT)" >&2; exit 2; }
 # ============================================================================
 echo "== 0. script under test exists =="
 [ -f "$MEM" ] && ok "setup-memory.sh present" || no "setup-memory.sh missing at $MEM"

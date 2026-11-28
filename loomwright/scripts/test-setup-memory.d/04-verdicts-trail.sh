@@ -1,3 +1,4 @@
+declare -F tsm_part >/dev/null && [ -n "${FIXTURE_ROOT:-}" ] && [ -d "$FIXTURE_ROOT" ] || { echo "${BASH_SOURCE[0]##*/}: run via test-setup-memory.sh, never standalone (its fixtures need the suite's \$FIXTURE_ROOT)" >&2; exit 2; }
 # ============================================================================
 echo "== (m) the 'gated' verdict class — a CORRECT refusal must NOT report as 'not configured' =="
 # render_report sets intended_ok=no for any INTENDED path probing `ignored`, which yields

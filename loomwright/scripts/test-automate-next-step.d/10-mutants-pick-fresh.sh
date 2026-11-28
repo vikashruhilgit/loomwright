@@ -1,3 +1,4 @@
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then exec "${BASH:-bash}" "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/test-automate-next-step.sh" --part 10-mutants-pick-fresh; fi
 if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
   echo "-- M. mutation controls (PICK / resume and fresh phases)"
   # M8a (Validation 2 of automate-speed/08) — the open-PR park skipped: PICK falls through to current-set + picked ⇒ P1 red

@@ -1,3 +1,4 @@
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then exec "${BASH:-bash}" "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/test-automate-next-step.sh" --part 11-mutants-cm; fi
 if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
   echo "-- M. mutation controls (coordinator_model pins)"
   # M10* — the coordinator_model pins (automate-speed/10, the brief's Pin mutations): each mutant must turn

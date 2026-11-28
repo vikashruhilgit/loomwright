@@ -1,3 +1,4 @@
+declare -F tsm_part >/dev/null && [ -n "${FIXTURE_ROOT:-}" ] && [ -d "$FIXTURE_ROOT" ] || { echo "${BASH_SOURCE[0]##*/}: run via test-setup-memory.sh, never standalone (its fixtures need the suite's \$FIXTURE_ROOT)" >&2; exit 2; }
 echo "== (bm) branch mode: --branch-mode <branch>|off, plain-apply preservation, the one 'mode' reader =="
 # Branch mode (skills/automate-loop/SKILL.md §"Branch mode"): the block omits every run-history
 # re-include and carries ONE mode line; a plain apply preserves it; `mode` is the only reader.
@@ -392,7 +393,7 @@ echo "== (vb) valid-branch <name>: the SAME valid_branch_name predicate apply us
 # exits 0 on a refusal, so only this predicate's exit code can answer. It must be the one
 # predicate `apply --branch-mode` uses (a copy could drift), and it must write nothing.
 Vb="$(newgit https://github.com/acme/widgets.git)"; printf 'node_modules/\n.supervisor/\n' > "$Vb/.gitignore"
-vb_snap() { (cd "$1" && find . -path ./.git -prune -o -type f -print | env LC_ALL=C sort | while IFS= read -r f; do printf '%s %s\n' "$f" "$(cksum < "$f")"; done; git status --porcelain; git rev-parse HEAD) 2>/dev/null; }
+vb_snap() { (cd "${1:?}" || exit 1; find . -path ./.git -prune -o -type f -print | env LC_ALL=C sort | while IFS= read -r f; do printf '%s %s\n' "$f" "$(cksum < "$f")"; done; git status --porcelain; git rev-parse HEAD) 2>/dev/null; }
 vb_before="$(vb_snap "$Vb")"
 # vb_run <name> — run valid-branch with the fixture as BOTH the cwd and --root; sets VB_RC / VB_ERR / VB_OUT.
 vb_run() { VB_ERR="$(cd "$Vb" && bash "$MEM" --root "$Vb" valid-branch "$1" 2>&1 >"$FIXTURE_ROOT/vb.out")"; VB_RC=$?; VB_OUT="$(cat "$FIXTURE_ROOT/vb.out")"; }
@@ -514,7 +515,7 @@ CS_HOME="$(mkfix)"
 CS_REC="$CS_HOME/.claude/loomwright/meta-sync-consent.json"
 cs() { env -u LOOMWRIGHT_MEMORY_REPO_ALLOWLIST HOME="$CS_HOME" bash "${CS_SUT:-$MEM}" --root "$1" consent "${@:2}" 2>/dev/null; }
 # tree_sig <dir> — every file under <dir> with its checksum (the containment witness)
-tree_sig() { (cd "$1" && find . -type f -print | env LC_ALL=C sort | while IFS= read -r f; do printf '%s %s\n' "$f" "$(cksum < "$f")"; done); }
+tree_sig() { (cd "${1:?}" || exit 1; find . -type f -print | env LC_ALL=C sort | while IFS= read -r f; do printf '%s %s\n' "$f" "$(cksum < "$f")"; done); }
 CSG="$(newgit "https://github.com/Acme/Widget.git")"
 [ "$(cs "$CSG" status)" = "none" ] && ok "(cs) no record -> status prints exactly 'none'" || no "(cs) status without a record did not print 'none'"
 [ -z "$(tree_sig "$CS_HOME")" ] && ok "(cs) status wrote nothing under HOME" || no "(cs) status wrote under HOME"
