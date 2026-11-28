@@ -12,5 +12,10 @@ checks compare against `origin/<base>`, and the collision's inspect hint now rea
 line and compares against the last fetched `origin/<base>`. If `origin/<base>` never resolves, it stops with
 `the base origin/<base> does not resolve`. The `pull_failed` value of `base_sync` is gone. Because ACQUIRE no
 longer creates or fast-forwards the local base, FINALIZE pre-merge point 4 reads the local base when it exists
-and `origin/<base>` otherwise. New B21 legs in `test-supervisor-next-step.sh` cover the linked-worktree paths.
+and `origin/<base>` otherwise. Known limit: only `HEAD` is per-worktree, and local branches and
+remote-tracking refs are shared by every worktree of the repo. So if someone pulls the base in another worktree
+(the primary, say) while a run is going, both refs move past the commit ACQUIRE started from. Point 4 then fails
+closed after all the work is done: the job goes to `failed/` and nothing is merged. The fix is to store
+ACQUIRE's start commit and check point 4 against it, which needs a new sidecar key. This change does not add
+that key. New B21 legs in `test-supervisor-next-step.sh` cover the linked-worktree paths.
 The Validation 2 evidence is in `docs/evidence/supervisor-acquire-linked-worktree.md`.

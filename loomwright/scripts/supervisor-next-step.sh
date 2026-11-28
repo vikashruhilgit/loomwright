@@ -982,8 +982,11 @@ EOF
   fi
   # point 4 — the feature branch exists and holds the base tip (it is at or ahead of base). ACQUIRE
   # branches from origin/<base> and never creates the local base, so the local base is read when it
-  # exists, else origin/<base>. Not origin/<base> always: remote-tracking refs are shared by every
-  # worktree, so another session's fetch can move it past this run's start commit during a long run.
+  # exists, else origin/<base>. Only HEAD is per-worktree: local branches and remote-tracking refs are
+  # both shared by every worktree of the repo. The local base is preferred because a plain fetch in
+  # another worktree moves only origin/<base>; but a `git pull` of the base in another
+  # worktree moves both refs past this run's start commit, and then point 4 fails closed (job to
+  # failed/, nothing merged). Known limit: the fix is to check against ACQUIRE's recorded tip.
   if ! git rev-parse --verify --quiet "refs/heads/$br" >/dev/null; then
     sn_premerge_fail 4 "feature branch exists and is ahead of base" "branch $br does not exist"; return
   fi
