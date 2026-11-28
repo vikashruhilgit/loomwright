@@ -15,8 +15,15 @@ A claim is one PR issue comment whose body holds `<!-- loomwright-claim v1 holde
 The label alone does not wake the merge bot. Orca's `github.labeled` automation trigger ignores labels added by the owner's own GitHub account, and that is the account Loomwright's `gh` runs as (loomwright-orca `docs/bots/pr-merge.md` §"Wake-ups"). So a gate PARK follows HANDOFF.md §5, in this order:
 
 1. **Hand the claim over** with the reference CLI, not a reimplementation:
-   `LOOMWRIGHT_CLAIM_HOLDER=<holder> node "$LOOMWRIGHT_ORCA_CHECKOUT/cli/lib/cli/src/claim-step.js" handover --repo <o/r> --pr <n> --holder <holder> --to ${LOOMWRIGHT_ORCA_MERGE_BOT:-pr-merge} --lease-minutes 60`.
-   `handover` posts pr-merge's marker before it deletes ours, so there is no gap and never two holders (HANDOFF.md §"Why this order").
+   `LOOMWRIGHT_CLAIM_HOLDER=<holder> node <checkout>/cli/lib/cli/src/claim-step.js handover --repo <o/r> --pr <n> --to ${LOOMWRIGHT_ORCA_MERGE_BOT:-pr-merge} --lease-minutes 60`.
+   `handover` posts pr-merge's marker before it deletes ours, so there is no gap and never two holders (HANDOFF.md §"Why this order"). The script is committed and compiled in loomwright-orca, so nothing is built. It prints JSON, and only `"ok": true` counts as done. Anything else (`ok: false`, no `ok`, not JSON, a non-zero exit, a timeout) is a refused handover and takes the fallback.
+
+   **Where `<checkout>` comes from** (read-only, in this order; owner-confirmed 2026-11-28, location from orca-plugin-dev):
+   1. `$LOOMWRIGHT_ORCA_CHECKOUT`, if set. It is used as given; a wrong path is not second-guessed.
+   2. Otherwise, the installed claim guard: in the Claude Code user settings, the `PreToolUse` hook `command` ending in `# loomwright-claim-guard` (install.sh writes `'<node>' '<checkout>/hooks/claim-guard/lib/hooks/claim-guard/src/main.js' # loomwright-claim-guard`). The checkout is the path before `/hooks/claim-guard/`. On the owner's Mac it is `~/Documents/work/personal/loomwright-orca` (read 2026-11-28; its `claim-step.js` is present). No entry, conflicting entries or an unreadable file resolve nothing.
+   3. Otherwise, no handover: release plus label.
+
+   `<checkout>/cli/lib/cli/src/claim-step.js` must exist as a file before `node` runs, or the fallback runs with no `node` call. Loomwright never writes, builds or runs git in that checkout; the guard refuses an agent's edits and git commands there anyway (GUARD.md rule 3). The output names the source (`checkout=env|claim_guard|none`). `/automate` launchers pass `LOOMWRIGHT_ORCA_CHECKOUT` on only when the coordinator has it set; otherwise each park resolves the checkout itself, so a derived path is never copied into a session env.
 2. **Add `loomwright:parked`.**
 3. **Send the handoff:**
 
@@ -40,7 +47,7 @@ holder: loomwright@<host>/<run_id>
 ```
 
 - **`dev-bot` is an Orca bot, never the Loomwright run.** pr-merge sends its replies (`merged`, `fix-needed`, `waiting-owner`) to the handoff's `dev-bot` (`replyRecipient`), and a Loomwright run cannot act on a reply. So it comes from `LOOMWRIGHT_ORCA_DEV_BOT`, which whoever starts the run sets (`lw-dev` for loomwright, `studio-dev` for loomwright-studio). Unset, it is written `dev-bot: none`, which HANDOFF.md requires to be said rather than left out; pr-merge then answers the project's settings `devBot`, else the owner. A value that is `none`, fails `HOLDER_RE` or starts with `loomwright@` is written as `none` with a stderr note. The run's holder travels on the `holder:` line, which the parser skips, like `reason:`.
-- **The fallback** (HANDOFF.md §5): a refused handover (`not-held`, `held`, `lost-race`, or no parseable answer), or any pre-check that makes the handover pointless (out of scope, `LOOMWRIGHT_ORCA_PARK_HANDOFF=0`, no Orca CLI, no `claim-step.js`/`node`, an unreadable head), does release then label and sends nothing. The pre-checks run before the handover, so `pr-merge` is never handed a claim nobody will tell it about.
+- **The fallback** (HANDOFF.md §5): a refused handover (`not-held`, `held`, `lost-race`, or no parseable answer), or any pre-check that makes the handover pointless (out of scope, `LOOMWRIGHT_ORCA_PARK_HANDOFF=0`, no Orca CLI, no checkout resolved, no `claim-step.js` in it, no `node`, an unreadable head), does release then label and sends nothing. The pre-checks run before the handover, so `pr-merge` is never handed a claim nobody will tell it about.
 - **A send that fails after the handover** (no such bot, Orca down, the 20 s watchdog): hand the claim back the same no-gap way, as loomwright-orca's `handoff-step` does (`handover --holder pr-merge --to <holder>`), then release. The label is already on. If the hand-back fails too, pr-merge's marker blocks the PR until its 60-minute lease ends (`restored=false`, said on stderr and in the Progress line).
 - **What pr-merge then does** (HANDOFF.md §2 step 2): it holds the claim and the PR carries `loomwright:parked`, so it runs `claim-step.js unpark` and its decision table. On the fallback it finds the PR free with the label and takes it (a take removes the label).
 - **Isolation.** All of this lives in `pr-claim.sh release --parked`. It is the only code in `loomwright/` that names `orchestration send`, `claim-step.js`, `ORCA_CLI_COMMAND`, `LOOMWRIGHT_ORCA_CHECKOUT` or `LOOMWRIGHT_ORCA_DEV_BOT`, and a test greps for that. `automate-next-step.sh` only passes `--parked --reason`.
@@ -137,7 +144,7 @@ New: `scripts/pr-claim.sh` (subcommands `take|renew|renew-if-due|assert|release 
 - A PR parked `claimed` waits for the owner's `--resume`; Loomwright does not watch for the claim to free up.
 - The drain's own marker and escalation comments are posted by scripts inside driver calls that renew first. The guard cannot see them, so no per-comment assert is planned.
 - Inline runs need the owner to start Claude Code with `LOOMWRIGHT_CLAIM_HOLDER` set on in-scope repos. Loomwright refuses rather than guessing; whether `/setup` should offer to set it is a later question.
-- `LOOMWRIGHT_ORCA_CHECKOUT` has no default: the loomwright-orca plugin cannot report where its checkout is (its `docs/bots/dev-bot.md`), so whoever starts the run names it. Without it the park takes the fallback.
+- The checkout derivation depends on install.sh's entry format. If loomwright-orca changes that format, step 2 resolves nothing and the park falls back to release plus label until `LOOMWRIGHT_ORCA_CHECKOUT` is set; it never guesses.
 
 ## Housekeeping
 
