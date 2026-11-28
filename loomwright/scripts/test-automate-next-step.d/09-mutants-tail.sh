@@ -1,3 +1,4 @@
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then exec "${BASH:-bash}" "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/test-automate-next-step.sh" --part 09-mutants-tail; fi
 if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
   echo "-- M. mutation controls"
   # M2a — gate-eval replaced by a direct awaiting_merge park

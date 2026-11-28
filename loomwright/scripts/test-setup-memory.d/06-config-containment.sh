@@ -1,3 +1,4 @@
+declare -F tsm_part >/dev/null && [ -n "${FIXTURE_ROOT:-}" ] && [ -d "$FIXTURE_ROOT" ] || { echo "${BASH_SOURCE[0]##*/}: run via test-setup-memory.sh, never standalone (its fixtures need the suite's \$FIXTURE_ROOT)" >&2; exit 2; }
 # 06-config-containment.sh — test part for test-setup-memory.sh (sourced BY NAME at top level, so it
 # shares that file's fixtures, helpers and counters; never run on its own).
 #
