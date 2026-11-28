@@ -889,10 +889,20 @@ RDG="$(new_repo running)"; DWT="$TMP/wt-dangling.$$"; GONE="$TMP/gone-run-root.$
 printf '%s\n' "$GONE" > "$(git -C "$DWT" rev-parse --absolute-git-dir)/loomwright-run-root"
 run_guard_json "$DWT" "$(payload_full "git push" cc-uuid-1 "$DWT")"
 expect "session project dir is a worktree with a dangling run-root link -> denied" 2 "guard_unavailable: run_root_link_dangling"
-mutant m-dangle '/\[ "\$SESSION_RC" = 3 \] && \[ "\${1:-}" != create \] && deny/d'
-run_guard_json "$DWT" "$(payload_full "git push" cc-uuid-1 "$DWT")" "$MUTF"
+mutant m-dangle '/^\[ "\$SESSION_RC" = 3 \] && deny "guard_unavailable: run_root_link_dangling/d'
+# a publish into a non-git dir reaches no per-target link check: only the session deny holds it
+run_guard_json "$DWT" "$(payload_full "cd $PLAIN_Q && git push" cc-uuid-1 "$DWT")"
+expect "dangling-link session, publish whose target is not a checkout -> denied" 2 "guard_unavailable: run_root_link_dangling"
+run_guard_json "$DWT" "$(payload_full "cd $PLAIN_Q && git push" cc-uuid-1 "$DWT")" "$MUTF"
 [ "$MUTOK" = 1 ] && [ "$RC" = 0 ] && ok "mutation (dangling session root): without the deny it falls back to the project dir and allows" \
   || no "mutation (dangling session root): inconclusive (changed=$MUTOK rc=$RC)"
+# the dangling deny comes after publish detection: a non-publish whose payload says push/create passes
+for c in "git stash push -m x" "mkdir create-x" "ls -la # create a branch, then push"; do
+  run_guard_json "$DWT" "$(payload_full "$c" cc-uuid-1 "$DWT")"
+  expect "dangling-link session, non-publish '$c' -> allowed" 0
+done
+run_guard_json "$DWT" "$(payload_full "gh pr create --fill" cc-uuid-1 "$DWT")"
+expect "dangling-link session, gh pr create -> denied" 2 "guard_unavailable: run_root_link_dangling"
 run_guard_json "$RDG" "$(payload_full "git -C $DWT push origin fix/dangle" cc-uuid-1 "$RDG")"
 expect "KNOWN target is a worktree with a dangling run-root link -> denied" 2 "run_root_link_dangling"
 WOUT="$(cd "$DWT" && CLAUDE_PROJECT_DIR="$DWT" "$REALBASH" "$GUARD" write-marker 2>/dev/null)"; WRC=$?
@@ -915,6 +925,36 @@ mutant m-list4 '/\[ "\$_rc" = 4 \] && deny "guard_unavailable: cannot list/d'
 OUT="$(PATH="$STUB:$PATH" CLAUDE_PROJECT_DIR="$FWT" "$REALBASH" "$MUTF" 2>/dev/null <<<"$P4")"; RC=$?
 [ "$MUTOK" = 1 ] && [ "$RC" = 0 ] && ok "mutation (cannot list): without the deny the unknown target is allowed (session root not live)" \
   || no "mutation (cannot list): inconclusive (changed=$MUTOK rc=$RC)"
+
+# step (ii)'s repo read is deferred to a found publish: a non-publish from a session whose own root
+# is not live ($MWT; $RMI is live) never lists the worktrees (stub git records `worktree` calls)
+WLSTUB="$TMP/stubgit-wl"; WLLOG="$TMP/stubgit-wl.log"; mkdir -p "$WLSTUB"; rm -f "$WLLOG"
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = worktree ] && echo "$*" >> "%s"; done\nexec "%s" "$@"\n' "$WLLOG" "$(command -v git)" > "$WLSTUB/git"; chmod +x "$WLSTUB/git"
+PWL="$(payload_full 'git stash push -m x' cc-uuid-1 "$MWT")"
+OUT="$(PATH="$WLSTUB:$PATH" CLAUDE_PROJECT_DIR="$MWT" "$REALBASH" "$GUARD" 2>/dev/null <<<"$PWL")"; RC=$?
+[ "$RC" = 0 ] && [ ! -s "$WLLOG" ] && ok "non-publish from a not-live linked worktree -> allowed without listing the worktrees" \
+  || no "deferred repo read: rc=$RC worktree calls=$(cat "$WLLOG" 2>/dev/null)"
+mutant m-defer 's/^elif \[ "\$SESSION_RC" = 0 \]; then GATED=2$/elif [ "$SESSION_RC" = 0 ] \&\& repo_gated; then :/'
+rm -f "$WLLOG"
+OUT="$(PATH="$WLSTUB:$PATH" CLAUDE_PROJECT_DIR="$MWT" "$REALBASH" "$MUTF" 2>/dev/null <<<"$PWL")"; RC=$?
+[ "$MUTOK" = 1 ] && [ -s "$WLLOG" ] && ok "mutation (deferred repo read): reading the repo at step (ii) lists the worktrees for a non-publish" \
+  || no "mutation (deferred repo read): inconclusive (changed=$MUTOK rc=$RC)"
+rm -f "$WLLOG"
+OUT="$(PATH="$WLSTUB:$PATH" CLAUDE_PROJECT_DIR="$MWT" "$REALBASH" "$GUARD" 2>/dev/null <<<"$(payload_full 'cd - && git push' cc-uuid-1 "$MWT")")"; RC=$?
+expect "deferred repo read: an unknown-target publish from \$MWT still reads the live \$RMI -> denied" 2
+# step (iii) settles the deferred read first: jq missing denies while another root is live, and takes
+# perm_fallback (allow) when no root of the repo is live — both exactly as before the deferral
+NOJQ="$TMP/nojq-bin"; mkdir -p "$NOJQ"
+for c in git sed head tr grep cat awk cut sort uniq wc date mkdir rm mv ls dirname basename mktemp env sh; do
+  cp_p="$(command -v "$c" 2>/dev/null)" && [ -n "$cp_p" ] && ln -sf "$cp_p" "$NOJQ/$c"
+done
+PNJ="$(payload_full 'git push -u origin fix/unrelated' cc-uuid-1 "$MWT")"
+OUT="$(PATH="$NOJQ" CLAUDE_PROJECT_DIR="$MWT" "$REALBASH" "$GUARD" 2>/dev/null <<<"$PNJ")"; RC=$?
+expect "jq missing, session root not live, another root of the repo live -> denied" 2 "guard_unavailable: jq missing"
+RNJ="$(new_repo done)"; WNJ="$TMP/wt-nojq.$$"
+( cd "$RNJ" && git worktree add -q -b fix/nojq "$WNJ" ) >/dev/null 2>&1
+OUT="$(PATH="$NOJQ" CLAUDE_PROJECT_DIR="$WNJ" "$REALBASH" "$GUARD" 2>/dev/null <<<"$(payload_full 'git push -u origin fix/nojq' cc-uuid-1 "$WNJ")")"; RC=$?
+expect "jq missing, no live run anywhere in the repo -> allowed (perm_fallback)" 0
 
 # AC7: drop the unknown-target union -> all UNKNOWN_CASES allowed (session root $MWT is not live; the
 # live run $RMI holds no marker). $RU is not used here: it holds a marker at HEAD by now.

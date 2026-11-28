@@ -395,7 +395,7 @@ leg_scripts_unchanged() {
   for f in loomwright/scripts/guard-finalize-publish.sh loomwright/scripts/check-children-settled.sh; do
     if git -C "$REPO" diff --quiet "$mb" -- "$f"; then ok "AC3: $f byte-unchanged since the merge-base ($(printf '%s' "$mb" | cut -c1-7))"
     elif grep -qF "\"\$HERE/${f##*/}\"" "$REPO/loomwright/scripts/supervisor-next-step.sh" \
-      && ! printf '%s\n' "$added" | grep -qE 'agent_lifecycle|subtask_complete|terminal_for|>[[:space:]]*"?[^ ]*\.finalize-gate'; then
+      && ! grep -qE 'agent_lifecycle|subtask_complete|terminal_for|>[[:space:]]*"?[^ ]*\.finalize-gate' <<<"$added"; then
       ok "AC3: $f changed beside the driver, and the driver still only calls it (no join or marker write of its own added)"
     else no "AC3: $f changed on this branch and the driver no longer merely calls it — the driver must call it, never take it over"; fi
   done

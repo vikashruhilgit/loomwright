@@ -83,7 +83,8 @@
 #         (canonical `- status:` or bold `- **status:**`), AND no `/automate` run spawn pending
 #         (a `.supervisor/automate/*.next-step.json` waiting on run-result, #937) — at SESSION_ROOT
 #         and, when the project dir is a checkout, at every other run root of its repo
-#         (`lw_repo_run_roots`; the list failing reads as gated)
+#         (`lw_repo_run_roots`; the list failing reads as gated — read only once (iv) found a
+#         publish, or at (iii), so a non-publish never lists the worktrees)
 #                                                                  -> UNGATED: the FINALIZE gates
 #         below are off, but the walk still runs for (iv-a), then allows. (Before (iv-a) this step
 #         allowed outright.)
@@ -187,7 +188,8 @@ elif [ "${LOOMWRIGHT_HOST_MODE:-}" = "1" ]; then HOST_ON=1; fi
 # A RUN ROOT (header WHERE), resolved by run-root.sh's lw_run_root — the same place build-state.sh and
 # the emitters write it. SESSION_ROOT / SESSION_RC: lw_run_root of the project dir, computed once
 # (session_root): 0 = a checkout's run root, 3 = a dangling worker-worktree link, 1 = not a repo
-# (or run-root.sh missing) — only 1 falls back to the project dir.
+# (or run-root.sh missing). 1 and 3 fall back to the project dir here; a 3 forces the guard on at
+# step (ii) and denies every publish after publish detection, and write-marker refuses it first.
 ROOT=""; STATE_MD=""; LOG_DIR=""; REPO_STATE_MD=""; GATE_STATE_MD=""; GATE_UNRESOLVED=0; GATE_ABSENT=0
 SESSION_ROOT=""; SESSION_RC=""
 session_root() {
@@ -208,7 +210,6 @@ resolve_root() {
   ROOT="${2:-}"; GATE_UNRESOLVED=0; GATE_ABSENT=0
   if [ -z "$ROOT" ]; then
     session_root
-    [ "$SESSION_RC" = 3 ] && [ "${1:-}" != create ] && deny "guard_unavailable: run_root_link_dangling (the project dir $PROJ is a worktree linked to a run root that no longer exists; remove the worktree or re-mark it with run-root.sh mark)"
     [ "$SESSION_RC" = 0 ] && ROOT="$SESSION_ROOT"
   fi
   [ -n "$ROOT" ] || ROOT="$PROJ"
@@ -590,14 +591,26 @@ EOF
 # at any other run root of its repo — a superset of the old single main-worktree read. A project dir
 # outside any repo reads only its own `.supervisor/`. The FINALIZE gates below do not apply, but the
 # walk still runs so step (iv-a)'s permission-file check sees every publish; GATED=0 then allows
-# after it. run-root.sh missing cannot tell where any run lives: gated, and denied after (iv).
+# after it. run-root.sh missing, or a dangling session link (SESSION_RC 3), cannot tell where the run
+# lives: gated, and every publish is denied after publish detection — never a non-publish.
+# GATED=2: the session root is not live and the rest of the repo is not read yet. repo_gated forks
+# `git worktree list` plus a few rev-parses per worktree, so it runs only once a publish was found
+# (gated_resolve, just before `GATED = 1 or allow`) or when step (iii) is about to choose between its
+# deny and perm_fallback — both read GATED exactly as before the deferral.
 GATED=1
 if [ "$HOST_ON" = 1 ] && { [ "$HOST_HELPER_OK" != 1 ] || [ "$GATE_UNRESOLVED" = 1 ]; }; then HOST_UNRESOLVED=1
 elif [ "$RR_OK" != 1 ]; then :
+elif [ "$SESSION_RC" = 3 ]; then :
 elif read_live_session; then :
 elif [ "$SPAWN_PENDING" = 1 ]; then :
-elif [ "$SESSION_RC" = 0 ] && repo_gated; then :
+elif [ "$SESSION_RC" = 0 ]; then GATED=2
 else GATED=0; fi
+# gated_resolve — settle a deferred GATED=2 to 1 (another run root is live, holds a pending spawn, or
+# the worktrees cannot be listed) or 0. A no-op for GATED 0 or 1.
+gated_resolve() {
+  [ "$GATED" = 2 ] || return 0
+  if repo_gated; then GATED=1; else GATED=0; fi
+}
 
 # ---- (iv-a) PERMISSION FILES: every publish, live run or not, every session ---------------------
 # check-permission-files.sh refuses an outgoing commit (or a staged change) that adds
@@ -635,9 +648,9 @@ perm_fallback() { perm_set_pending "$PAYLOAD"; perm_check_dir "$PROJ"; allow; }
 # (iii) — with GATED=0 a missing jq or an unparseable payload does not deny for the guard's own
 # unavailability (outside a run it never did); it runs the permission-file check on the project dir
 # instead (perm_fallback), then allows.
-command -v jq >/dev/null 2>&1 || { [ "$GATED" = 0 ] && perm_fallback; deny "guard_unavailable: jq missing"; }
+command -v jq >/dev/null 2>&1 || { gated_resolve; [ "$GATED" = 0 ] && perm_fallback; deny "guard_unavailable: jq missing"; }
 printf '%s' "$PAYLOAD" | jq -e 'type == "object"' >/dev/null 2>&1 \
-  || { [ "$GATED" = 0 ] && perm_fallback; deny "guard_unavailable: payload unparseable"; }
+  || { gated_resolve; [ "$GATED" = 0 ] && perm_fallback; deny "guard_unavailable: payload unparseable"; }
 CMD="$(printf '%s' "$PAYLOAD" | jq -r '.tool_input.command // empty' 2>/dev/null)"
 
 # (iv) is any simple command a publish?
@@ -963,6 +976,7 @@ cmd_has_publish "$CMD" 0 || allow
 [ "$PAREN_UNSURE" = 1 ] && PUB_DIRS[${#PUB_DIRS[@]}]="$UNK"
 [ "$HOST_UNRESOLVED" = 1 ] && deny "guard_unavailable: host-mode.sh missing or gate state dir unresolvable (host mode cannot locate the run's state)"
 [ "$RR_OK" = 1 ] || deny "guard_unavailable: run-root.sh missing (the guard cannot tell which checkout holds the run)"
+[ "$SESSION_RC" = 3 ] && deny "guard_unavailable: run_root_link_dangling (the project dir $PROJ is a worktree linked to a run root that no longer exists; remove the worktree or re-mark it with run-root.sh mark)"
 
 # (iv-a) PERMISSION FILES — perm_check_dir (defined before step (iii)) on each publish's own checkout;
 # an unknown target is checked at BASE_DIR, and a directory that is not a checkout has nothing to publish.
@@ -975,6 +989,7 @@ for pd in "${PUB_DIRS[@]}"; do
   perm_checked="$perm_checked$d$NL"
   perm_check_dir "$d"
 done
+gated_resolve
 [ "$GATED" = 1 ] || allow
 
 # ---- which run roots this publish touches (CHECK_ROOTS, header WHERE) ------------------------------

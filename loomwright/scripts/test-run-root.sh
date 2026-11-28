@@ -507,25 +507,25 @@ echo "== 16. AC3: no writer, FINALIZE reader or guard reads the first listed wor
 # first, then the FINALIZE readers and the guard.
 for w in $WRITERS; do
   code="$(grep -v '^[[:space:]]*#' "$HERE/$w" 2>/dev/null)"
-  printf '%s\n' "$code" | grep -q 'worktree list --porcelain' && no "$w: reads git worktree list --porcelain itself" || ok "$w: no first-entry read of its own"
-  printf '%s\n' "$code" | grep -qE '(^|[^A-Za-z0-9_])(loom_main_root|lw_repo_main)([^A-Za-z0-9_]|$)' \
+  grep -q 'worktree list --porcelain' <<<"$code" && no "$w: reads git worktree list --porcelain itself" || ok "$w: no first-entry read of its own"
+  grep -qE '(^|[^A-Za-z0-9_])(loom_main_root|lw_repo_main)([^A-Za-z0-9_]|$)' <<<"$code" \
     && no "$w: calls loom_main_root / lw_repo_main" || ok "$w: never calls loom_main_root / lw_repo_main"
-  printf '%s\n' "$code" | grep -q 'lw_run_root' && ok "$w: resolves through lw_run_root" || no "$w: no lw_run_root call"
+  grep -q 'lw_run_root' <<<"$code" && ok "$w: resolves through lw_run_root" || no "$w: no lw_run_root call"
 done
 # Reader / guard half: the FINALIZE readers and the finalize-publish guard. supervisor-next-step.sh lists
 # EVERY worktree elsewhere (crash report, branch map) and reads repo identity for the guard-arm state
 # through lw_repo_main, so for it the leg asserts no FIRST-entry read and an lw_run_root state read.
 for w in check-children-settled.sh guard-finalize-publish.sh; do
   code="$(grep -v '^[[:space:]]*#' "$HERE/$w" 2>/dev/null)"
-  printf '%s\n' "$code" | grep -q 'worktree list --porcelain' && no "$w: reads git worktree list --porcelain itself" || ok "$w: no worktree-list read of its own"
-  printf '%s\n' "$code" | grep -qE '(^|[^A-Za-z0-9_])(loom_main_root|lw_repo_main)([^A-Za-z0-9_]|$)' \
+  grep -q 'worktree list --porcelain' <<<"$code" && no "$w: reads git worktree list --porcelain itself" || ok "$w: no worktree-list read of its own"
+  grep -qE '(^|[^A-Za-z0-9_])(loom_main_root|lw_repo_main)([^A-Za-z0-9_]|$)' <<<"$code" \
     && no "$w: calls loom_main_root / lw_repo_main" || ok "$w: never calls loom_main_root / lw_repo_main"
-  printf '%s\n' "$code" | grep -q 'lw_run_root' && ok "$w: resolves through lw_run_root" || no "$w: no lw_run_root call"
+  grep -q 'lw_run_root' <<<"$code" && ok "$w: resolves through lw_run_root" || no "$w: no lw_run_root call"
 done
 code="$(grep -v '^[[:space:]]*#' "$HERE/supervisor-next-step.sh" 2>/dev/null)"
-printf '%s\n' "$code" | grep -qF "1s/^worktree //p" && no "supervisor-next-step.sh: reads the first listed worktree itself" || ok "supervisor-next-step.sh: no first-entry read of its own"
-printf '%s\n' "$code" | grep -qE 'rr="\$\(lw_run_root "\$ROOT"' && ok "supervisor-next-step.sh: finalize-children's log comes from lw_run_root" || no "supervisor-next-step.sh: no lw_run_root log read"
-printf '%s\n' "$code" | grep -qE 'main_root="\$\(lw_repo_main ' && ok "supervisor-next-step.sh: the guard-arm read uses lw_repo_main (identity, not state)" || no "supervisor-next-step.sh: sn_test_guard not on lw_repo_main"
+grep -qF "1s/^worktree //p" <<<"$code" && no "supervisor-next-step.sh: reads the first listed worktree itself" || ok "supervisor-next-step.sh: no first-entry read of its own"
+grep -qE 'rr="\$\(lw_run_root "\$ROOT"' <<<"$code" && ok "supervisor-next-step.sh: finalize-children's log comes from lw_run_root" || no "supervisor-next-step.sh: no lw_run_root log read"
+grep -qE 'main_root="\$\(lw_repo_main ' <<<"$code" && ok "supervisor-next-step.sh: the guard-arm read uses lw_repo_main (identity, not state)" || no "supervisor-next-step.sh: sn_test_guard not on lw_repo_main"
 
 echo "== 17. check-children-settled.sh: a relative --log is read under the run root =="
 if ! command -v jq >/dev/null 2>&1; then
