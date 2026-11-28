@@ -1278,7 +1278,7 @@ b21_linked() { # <driver> <created|reuse|stale|fetch-failed|unresolved> — sets
   esac
   return 0
 }
-if awk '/^sn_acquire\(\) \{/,/^}/' "$DRIVER" | grep -qE 'git checkout -q "\$base"|git pull'; then
+if grep -qE 'git checkout -q "\$base"|git pull' < <(awk '/^sn_acquire\(\) \{/,/^}/' "$DRIVER"); then
   no "B21: sn_acquire still checks the base out or pulls it"
 else ok "B21: sn_acquire carries no base checkout and no git pull"; fi
 for b21c in created reuse stale fetch-failed unresolved; do
