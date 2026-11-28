@@ -61,7 +61,9 @@
 #       (B16), every step-6.5 branch (B17), the step-4 .gitignore bootstrap under `/setup memory`'s
 #       managed block (B18), and the base through resolve-base-branch.sh (B20: origin/HEAD →
 #       development publishes `--base development`; an invalid brief `Base Branch:` / an unresolvable
-#       base stops init with the resolver's status token, the brief unmoved).
+#       base stops init with the resolver's status token, the brief unmoved), and ACQUIRE in a linked
+#       worktree whose primary holds `main` (B21: the branch made at origin/main without checking the
+#       base out; reuse, the stale-local collision, a failed fetch and an unresolvable origin/main).
 #   P   PUBLISH ORDER (AC3). Every publish spawn a golden case prints is printed with the finalize-gate
 #       marker on disk naming HEAD; guard-finalize-publish.sh and check-children-settled.sh are
 #       byte-unchanged since the merge-base with origin/main (skipped, uncounted, without that ref).
@@ -1126,7 +1128,7 @@ else no "B19: finalize scratch not built"; fi
 # `Base Branch:` / an unresolvable base (no origin, a gh that fails, no config) ⇒ init stops with the
 # resolver's status token — exit 1, nothing printed, the brief left in pending/ (never a `main` guess).
 b20_dev() { # <driver> — sets LEG_MSG on failure
-  local d="$1" j=".supervisor/jobs/pending/2026-10-17-golden-finalize.md"
+  local d="$1" j=".supervisor/jobs/pending/2026-10-17-golden-finalize.md" fb
   new_scratch "$FIX/finalize-pr-base-verified" || { LEG_MSG="scratch not built"; return 1; }
   in_case /dev/null bash -c 'git push -q origin main:development && git -C "$1" symbolic-ref HEAD refs/heads/development \
       && git fetch -q origin && git remote set-head origin -a' _ "$CASE_DIR/origin.git" >/dev/null 2>&1 \
@@ -1140,8 +1142,12 @@ b20_dev() { # <driver> — sets LEG_MSG on failure
   sn_call "$d" --result '{"confirmed":true}'
   jqo '.step == "execute" and .do == "spawn"' || { LEG_MSG="no execute spawn: $(printf '%s' "$NC_OUT" | head -c 160) $(head -c 160 "$CASE_DIR/nc.err")"; return 1; }
   [ "$(jq -r '.base_branch // empty' "$CASE_ROOT/.supervisor/logs/$CASE_SID.supervisor-next-step.json" 2>/dev/null)" = development ] \
-    && in_case /dev/null git rev-parse -q --verify refs/heads/development >/dev/null 2>&1 \
-    || { LEG_MSG="init did not record development as the base (or acquire did not check it out)"; return 1; }
+    || { LEG_MSG="init did not record development as the base"; return 1; }
+  # acquire branches from origin/development and creates no local development (point 4 then reads origin/)
+  fb="$(jq -r '.branch // empty' "$CASE_ROOT/.supervisor/logs/$CASE_SID.supervisor-next-step.json" 2>/dev/null)"
+  [ -n "$fb" ] && [ "$(in_case /dev/null git rev-parse -q --verify "refs/heads/$fb" 2>/dev/null)" = "$(in_case /dev/null git rev-parse -q --verify refs/remotes/origin/development 2>/dev/null)" ] \
+    && ! in_case /dev/null git rev-parse -q --verify refs/heads/development >/dev/null 2>&1 \
+    || { LEG_MSG="the feature branch '$fb' did not start at origin/development (or a local development was created)"; return 1; }
   in_case /dev/null bash -c 'printf "driver\n" > driver.sh' || { LEG_MSG="driver.sh not written"; return 1; }
   sn_call "$d" --result '{"subtask":"1","agent_id":"ac394bd015ea3ff94","status":"completed","gates":"passed"}'
   in_case /dev/null bash -c 'git add -A && git commit -qm "feat: golden"' >/dev/null 2>&1 || { LEG_MSG="commit failed"; return 1; }
@@ -1149,6 +1155,8 @@ b20_dev() { # <driver> — sets LEG_MSG on failure
   jqo '.what == "finalize-publish" and .base_branch == "development"
       and ([.commands[] | select(startswith("gh pr create --base development "))] | length) == 1' \
     || { LEG_MSG="publish spawn: $(printf '%s' "$NC_OUT" | head -c 240)"; return 1; }
+  [ "$(jq -r '.premerge // empty' "$CASE_ROOT/.supervisor/logs/$CASE_SID.supervisor-next-step.json" 2>/dev/null)" = passed ] \
+    || { LEG_MSG="pre-merge point 4 did not pass against origin/development"; return 1; }
 }
 b20_stop() { # <driver> <invalid|unresolved> — sets LEG_MSG on failure
   local d="$1" j=".supervisor/jobs/pending/2026-10-17-golden-tokens.md" want
@@ -1167,7 +1175,7 @@ b20_stop() { # <driver> <invalid|unresolved> — sets LEG_MSG on failure
   [ -f "$CASE_ROOT/$j" ] && [ ! -e "$CASE_ROOT/.supervisor/jobs/in-progress/${j##*/}" ] || { LEG_MSG="$2: the brief was moved"; return 1; }
 }
 LEG_MSG=""
-if b20_dev "$DRIVER"; then ok "B20: origin/HEAD → development, no config, no Base Branch: ⇒ the publish spawn runs gh pr create --base development"
+if b20_dev "$DRIVER"; then ok "B20: origin/HEAD → development, no config, no Base Branch: ⇒ the feature branch starts at origin/development (no local development), point 4 passes and the publish spawn runs gh pr create --base development"
 else no "B20: origin/HEAD development: $LEG_MSG"; fi
 for b20c in invalid unresolved; do
   LEG_MSG=""
@@ -1200,6 +1208,119 @@ for b20c in resolves unresolved; do
   LEG_MSG=""
   if b20_acquire "$DRIVER" "$b20c"; then ok "B20: acquire with no recorded base ⇒ $b20c (the resolver, called only when the state value is empty)"
   else no "B20: acquire $b20c: $LEG_MSG"; fi
+done
+
+# B21 — ACQUIRE in a linked worktree whose primary has `main` checked out (git refuses to check out a
+# branch another worktree holds). Each leg: a linked worktree on a throwaway branch (the primary stays on
+# main) holding the case's .supervisor/, origin/main moved one commit past the primary's local main from a
+# second clone, then init + acquire with --root <linked>. created: the branch at origin/main, checked
+# out, exit 0, no base checkout; reuse: a branch at the origin/main tip ⇒ REUSED; stale: a branch equal
+# to the stale local main ⇒ the collision park (nothing checked out or deleted); fetch-failed: origin
+# gone after a first fetch ⇒ one `base sync: fetch_failed` stderr line, the branch at the last fetched
+# origin/main; unresolved: origin gone and never fetched ⇒ exit 1, nothing printed, no checkout -b.
+# The start-point rule (the local base when origin/main is an ancestor of it, else origin/main):
+# equal: the primary's main fast-forwarded to origin/main ⇒ the branch at that shared tip; serialize:
+# the primary's main one `git merge --no-ff` AHEAD of origin/main (the /automate --parallel Serialize
+# shape, lanes.md §8a) ⇒ the branch at the local merge tip; diverged: local main and origin/main each
+# hold a commit the other lacks ⇒ origin/main is not an ancestor ⇒ the branch at origin/main. Every
+# non-collision leg asserts exit 0, no `already used by worktree` on stderr and HEAD on the branch.
+B21_JOB=.supervisor/jobs/pending/2026-10-17-next-step-supervisor.md
+B21_BR=feature/as11-next-step-supervisor
+b21_git() { in_case /dev/null git -C "$B21_LK" "$@" 2>/dev/null; }   # one git command in the linked worktree
+b21_linked() { # <driver> <created|reuse|stale|fetch-failed|unresolved> — sets LEG_MSG on failure
+  local d="$1" sc ahead lmain ft n want
+  new_scratch "$FIX/acquire-job-move" || { LEG_MSG="scratch not built"; return 1; }
+  B21_LK="$CASE_DIR/linked"
+  in_case /dev/null bash -c 'git worktree add -q -b scratch-linked "$1" main && mv .supervisor "$1/" \
+      && git clone -q "$2" "$3" && git -C "$3" commit -q --allow-empty -m ahead && git -C "$3" push -q origin main' \
+      _ "$B21_LK" "$CASE_DIR/origin.git" "$CASE_DIR/clone2" >/dev/null 2>&1 \
+    || { LEG_MSG="linked worktree not set up"; return 1; }
+  ahead="$(git -C "$CASE_DIR/clone2" rev-parse HEAD 2>/dev/null)"; lmain="$(b21_git rev-parse refs/heads/main)"
+  [ -n "$ahead" ] && [ -n "$lmain" ] && [ "$ahead" != "$lmain" ] && [ "$(in_case /dev/null git symbolic-ref --short HEAD)" = main ] \
+    || { LEG_MSG="origin/main is not one ahead of the primary's main (or the primary left main)"; return 1; }
+  # the primary (main checked out) moves its own local main; the linked worktree shares the ref
+  case "$2" in
+    equal) in_case /dev/null bash -c 'git fetch -q origin && git merge -q --ff-only refs/remotes/origin/main' >/dev/null 2>&1 \
+        || { LEG_MSG="primary main not fast-forwarded"; return 1; } ;;
+    serialize) in_case /dev/null bash -c 'git fetch -q origin && git merge -q --ff-only refs/remotes/origin/main \
+          && git checkout -q -b side-lane && printf "lane\n" > lane.txt && git add lane.txt && git commit -qm "other lane" \
+          && git checkout -q main && git merge -q --no-ff -m "serialize other lane" side-lane' >/dev/null 2>&1 \
+        || { LEG_MSG="primary Serialize merge not made"; return 1; } ;;
+    diverged) in_case /dev/null bash -c 'printf "local\n" > local.txt && git add local.txt && git commit -qm "local only"' >/dev/null 2>&1 \
+        || { LEG_MSG="primary local-only commit not made"; return 1; } ;;
+  esac
+  lmain="$(b21_git rev-parse refs/heads/main)"; want="$ahead"
+  case "$2" in
+    equal) [ "$lmain" = "$ahead" ] || { LEG_MSG="local main $lmain is not origin/main $ahead"; return 1; } ;;
+    serialize) want="$lmain"
+      [ "$lmain" != "$ahead" ] && b21_git merge-base --is-ancestor "$ahead" "$lmain" \
+        && [ "$(b21_git rev-list --parents -n 1 "$lmain" | wc -w | tr -d ' ')" = 3 ] \
+        || { LEG_MSG="local main $lmain is not a merge commit ahead of origin/main $ahead"; return 1; } ;;
+    diverged) ! b21_git merge-base --is-ancestor "$ahead" "$lmain" && ! b21_git merge-base --is-ancestor "$lmain" "$ahead" \
+        || { LEG_MSG="local main $lmain and origin/main $ahead did not diverge"; return 1; } ;;
+  esac
+  sc="$B21_LK/.supervisor/logs/$CASE_SID.supervisor-next-step.json"
+  sn_call "$d" --root "$B21_LK" --job "$B21_JOB" --branch "$B21_BR"
+  jqo '.do == "spawn" and .step == "init"' || { LEG_MSG="no init spawn: $(head -c 160 "$CASE_DIR/nc.err")"; return 1; }
+  case "$2" in
+    reuse) b21_git fetch -q origin && b21_git branch -q --no-track "$B21_BR" refs/remotes/origin/main || { LEG_MSG="reuse branch not made"; return 1; } ;;
+    stale) b21_git branch -q "$B21_BR" refs/heads/main || { LEG_MSG="stale branch not made"; return 1; } ;;
+    fetch-failed) b21_git fetch -q origin && b21_git remote set-url origin "$CASE_DIR/missing.git" || { LEG_MSG="origin not moved"; return 1; } ;;
+    unresolved) b21_git remote set-url origin "$CASE_DIR/missing.git" && b21_git update-ref -d refs/remotes/origin/main \
+        && ! b21_git rev-parse -q --verify refs/remotes/origin/main >/dev/null || { LEG_MSG="origin/main not removed"; return 1; } ;;
+  esac
+  sn_call "$d" --root "$B21_LK" --result '{"confirmed":true}'
+  if grep -qF 'already used by worktree' "$CASE_DIR/nc.err"; then LEG_MSG="acquire tried to check the base out: $(head -c 200 "$CASE_DIR/nc.err")"; return 1; fi
+  ft="$(b21_git rev-parse -q --verify "refs/heads/$B21_BR")"
+  case "$2" in
+    created|reuse|fetch-failed|equal|serialize|diverged)
+      [ "$NC_RC" = 0 ] || { LEG_MSG="acquire exit $NC_RC: $(head -c 200 "$CASE_DIR/nc.err")"; return 1; }
+      [ "$ft" = "$want" ] && [ "$(b21_git rev-parse refs/remotes/origin/main)" = "$ahead" ] \
+        || { LEG_MSG="the branch is at ${ft:-nothing}, not the start tip $want (origin/main $ahead, local main $lmain)"; return 1; }
+      [ "$(b21_git symbolic-ref --short HEAD)" = "$B21_BR" ] || { LEG_MSG="HEAD is $(b21_git symbolic-ref --short HEAD), not $B21_BR"; return 1; }
+      [ "$(b21_git rev-parse refs/heads/main)" = "$lmain" ] || { LEG_MSG="the local main moved"; return 1; }
+      ;;
+  esac
+  case "$2" in
+    created|equal|serialize|diverged) jqo --arg b "$B21_BR" '.do == "spawn" and .step == "preflight" and .branch == $b and .branch_action == "CREATED" and (has("base_sync") | not)' \
+        && [ ! -s "$CASE_DIR/nc.err" ] || { LEG_MSG="instruction: $(printf '%s' "$NC_OUT" | head -c 200) stderr: $(head -c 160 "$CASE_DIR/nc.err")"; return 1; } ;;
+    reuse) jqo '.step == "preflight" and .branch_action == "REUSED"' \
+        || { LEG_MSG="not REUSED: $(printf '%s' "$NC_OUT" | head -c 200)"; return 1; } ;;
+    fetch-failed)
+      n="$(grep -c 'base sync: fetch_failed' "$CASE_DIR/nc.err")"
+      [ "$n" = 1 ] && grep -qF 'supervisor-next-step: base sync: fetch_failed — the branch guard compares against the last fetched origin/main' "$CASE_DIR/nc.err" \
+        || { LEG_MSG="$n base-sync line(s): $(head -c 200 "$CASE_DIR/nc.err")"; return 1; }
+      jq -e '.base_sync == "fetch_failed"' "$sc" >/dev/null 2>&1 && jqo '.branch_action == "CREATED" and .base_sync == "fetch_failed"' \
+        || { LEG_MSG="base_sync not recorded / printed: $(printf '%s' "$NC_OUT" | head -c 200)"; return 1; } ;;
+    stale)
+      [ "$NC_RC" = 0 ] && jqo --arg b "$B21_BR" '.do == "park" and .status == "failed" and .error == ("acquire_branch_collision: " + $b + " diverges from main tip")
+          and (.message | contains("git diff origin/main..." + $b + " --stat"))' \
+        || { LEG_MSG="exit $NC_RC, not the collision park: $(printf '%s' "$NC_OUT" | head -c 240)"; return 1; }
+      [ "$ft" = "$lmain" ] && [ "$(b21_git symbolic-ref --short HEAD)" = scratch-linked ] \
+        || { LEG_MSG="the branch was moved/deleted or checked out (HEAD $(b21_git symbolic-ref --short HEAD))"; return 1; } ;;
+    unresolved)
+      [ "$NC_RC" = 1 ] && [ -z "$NC_OUT" ] && grep -qF 'the base origin/main does not resolve' "$CASE_DIR/nc.err" \
+        && ! grep -qF 'git checkout -b' "$CASE_DIR/nc.err" && [ -z "$ft" ] \
+        || { LEG_MSG="exit $NC_RC, printed '$(printf '%s' "$NC_OUT" | head -c 80)': $(head -c 200 "$CASE_DIR/nc.err")"; return 1; } ;;
+  esac
+  return 0
+}
+if grep -qE 'git checkout -q "\$base"|git pull' < <(awk '/^sn_acquire\(\) \{/,/^}/' "$DRIVER"); then
+  no "B21: sn_acquire still checks the base out or pulls it"
+else ok "B21: sn_acquire carries no base checkout and no git pull"; fi
+for b21c in created equal serialize diverged reuse stale fetch-failed unresolved; do
+  LEG_MSG=""
+  case "$b21c" in
+    created) b21t="linked worktree: branch created at origin/main (not the stale local main) and checked out; ACQUIRE exits 0 with no base checkout" ;;
+    equal) b21t="linked worktree: local main equal to origin/main ⇒ branch at that tip, exit 0, no base checkout, HEAD on the branch" ;;
+    serialize) b21t="linked worktree: local main one Serialize merge AHEAD of origin/main ⇒ branch starts at the local merge tip, exit 0, no base checkout, HEAD on the branch" ;;
+    diverged) b21t="linked worktree: local main and origin/main diverged ⇒ branch starts at origin/main, exit 0, no base checkout, HEAD on the branch" ;;
+    reuse) b21t="linked worktree: a branch at the origin/main tip ⇒ REUSED and checked out" ;;
+    stale) b21t="linked worktree: stale-local collision (branch equals local main, origin moved) parks acquire_branch_collision; nothing checked out or deleted" ;;
+    fetch-failed) b21t="linked worktree: fetch failed ⇒ one base sync: fetch_failed stderr line, branch at the last fetched origin/main" ;;
+    unresolved) b21t="linked worktree: origin never fetched and unreachable ⇒ exit 1, nothing printed, the base origin/main does not resolve, no checkout -b" ;;
+  esac
+  if b21_linked "$DRIVER" "$b21c"; then ok "B21: $b21t"; else no "B21: $b21c: $LEG_MSG"; fi
 done
 
 echo "-- V. Validation 3: one item from Phase 0 to the Phase 4.5 hand-over (hermetic)"

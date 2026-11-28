@@ -104,8 +104,8 @@ lanes_scope_outside() {
 #              on it reads undecided again (_lanes_scope_held), so the Stop guard and AUT-OVERLAP return. It reads L<m>'s PR head (`gh pr view
 #              --json headRefOid,headRefName`), fetches that branch from origin into the held lane and checks the
 #              fetched head IS that sha, then PRINTS the `git merge --no-ff <sha>` to run in the held lane's checked-out
-#              branch — its base, since the Supervisor phase has not created a feature branch yet (ACQUIRE's `git pull
-#              --ff-only` of an ahead base is a no-op, so the feature branch starts from the merge). This script runs
+#              branch — its base, since the Supervisor phase has not created a feature branch yet (ACQUIRE starts the
+#              branch at a local base that origin/<base> is an ancestor of, so it starts from the merge). This script runs
 #              no merge (no lane subcommand merges); a conflict is the owner's, never force-resolved. Re-run once the
 #              head is in HEAD: then the release and relaunch as `continue`.
 #   defer      the item leaves this wave: refused on a dirty tree or a local commit not on origin; else one lane line,

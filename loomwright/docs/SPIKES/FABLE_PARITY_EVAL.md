@@ -225,7 +225,7 @@ For each of the 5 corpus requirements, execute 3 arms from the same base commit.
 > `--skip-preflight-sync` (the corpus re-implements already-merged work — Phase 1.5 would classify
 > it as SUPERSEDED and halt) and `--base-branch eval/<slug>/arm-N` (prevents FINALIZE from creating
 > a PR to `main` — the eval's own Isolation protocol says "NO PRs to main"). The branch MUST be
-> pushed to origin before `/supervisor` runs — ACQUIRE does `git fetch origin "$BASE_BRANCH"` and
+> pushed to origin before `/supervisor` runs — ACQUIRE fetches the base into `origin/$BASE_BRANCH` and
 > FINALIZE does `gh pr create --base "$BASE_BRANCH"`, both of which require a remote ref. The
 > created PR targets the eval scratch branch itself; both the branch and the throwaway PR are
 > deleted after metric extraction (see Isolation protocol).
