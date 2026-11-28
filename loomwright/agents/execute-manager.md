@@ -102,6 +102,11 @@ For each LAUNCHABLE subtask, inspect its `requires:` list (from the brief / para
    git worktree add ../<repo>-<sub>-dep feature/<task>-<sub>-dep
    ```
    (Equivalent one-shot form: `git worktree add -b feature/<task>-<sub>-dep ../<repo>-<sub>-dep <feature_branch>` — pick whichever is more readable; both leave the main worktree's HEAD untouched.)
+   Then, whichever form you used, link it to this run root on its own line (never folded into the add):
+   ```bash
+   bash "${CLAUDE_PLUGIN_ROOT}/scripts/run-root.sh" mark ../<repo>-<sub>-dep .
+   ```
+   A non-zero `mark` exit is a failed worktree creation: do NOT spawn that worker; record the error and emit `EXECUTE_CHECKPOINT`.
 3. For each producing subtask listed in `requires`, merge its branch into the dependent worktree:
    ```bash
    git -C ../<repo>-<sub>-dep merge --no-ff feature/<task>-<producer>-<id>
@@ -112,6 +117,7 @@ For each LAUNCHABLE subtask, inspect its `requires:` list (from the brief / para
 ```bash
 git branch feature/{subtask_id}                     # from feature branch HEAD
 git worktree add ../{project}-{subtask_id} feature/{subtask_id}
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/run-root.sh" mark ../{project}-{subtask_id} .   # link to the run root; non-zero = failed creation (as above)
 ```
 
 Track: subtask_id, worktree_path, branch_name (and, when applicable, dependent_branch + materialized_producers).
@@ -374,9 +380,9 @@ for iteration in 1..max_iterations:
       # the files exist, not that the writing agent terminated. Reached only when disk says N/N present.
       settle = Bash(`bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-children-settled.sh" --log {session_log_path} --agent-id {worker_id}`)
       tool_calls += 1
-      # {session_log_path} = `.supervisor/logs/{session_id}.jsonl` at the main checkout (the SAME
-      # file emit-progress-event.sh/emit-agent-identity.sh write to); {worker_id} = the
-      # Task-returned id tracked for this worker.
+      # {session_log_path} = `.supervisor/logs/{session_id}.jsonl` under the run root (`run-root.sh
+      # resolve` — the SAME file emit-progress-event.sh/emit-agent-identity.sh write to); {worker_id} =
+      # the Task-returned id tracked for this worker.
       if settle.status == "unsettled":
         # NOT an error — the expected transient state. Do NOT mark complete or record yet; leave the
         # worker tracked as running and re-poll. `settle.rejected_stops > 0` is a second cause: the

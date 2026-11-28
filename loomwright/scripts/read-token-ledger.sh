@@ -42,11 +42,11 @@
 #   readable contributes 0; LEDGER_UNREADABLE=1 only when NO root yielded a
 #   readable ledger. With one (or no) --root the behavior is unchanged.
 #   Overrides the checkout root `.supervisor/` is resolved under (mirrors
-#   `automate-helpers.sh gate-eval`'s `--root`). Default: resolve the MAIN
-#   worktree the same way `emit-token-ledger.sh` does (`git worktree list
-#   --porcelain`'s first entry), falling back to `$PWD` when git resolution
-#   is unavailable — so this reader and the emitter always agree on where
-#   `.supervisor/logs/` lives.
+#   `automate-helpers.sh gate-eval`'s `--root`). Default: resolve the RUN
+#   ROOT the same way `emit-token-ledger.sh` does (run-root.sh's
+#   `lw_run_root`), falling back to `$PWD` when git resolution (or
+#   run-root.sh) is unavailable — so this reader and the emitter always agree
+#   on where `.supervisor/logs/` lives.
 #
 # HONEST LIMITS (documented, not silently "fixed" by inventing a number):
 #   - A `token_ledger` line written when neither the SubagentStop payload nor
@@ -201,12 +201,20 @@ done
 
 [ -n "$MODE" ] && [ -n "$ID" ] || die_usage
 
-# ---- resolve root (mirrors emit-token-ledger.sh's worktree-safe anchoring) --
+# ---- resolve root (mirrors emit-token-ledger.sh's run-root anchoring) -------
+# No --root: run-root.sh's `lw_run_root` (the run's own checkout, or the one a
+# marked worker worktree was created by); not a repo, or run-root.sh absent
+# (a standalone copy): `$PWD`. A dangling link (its one stderr line) reads
+# nothing — the fail-SAFE all-zero line, or no --per-item report.
 if [ -z "$ROOTS" ]; then
-  main_root="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
-  if [ -n "$main_root" ] && [ -d "$main_root" ]; then
-    top="$(git -C "$main_root" rev-parse --path-format=absolute --show-toplevel 2>/dev/null || true)"
-    [ "$top" = "$main_root" ] || main_root=""
+  main_root=""
+  if . "$(dirname "${BASH_SOURCE[0]:-$0}")/run-root.sh" 2>/dev/null; then
+    main_root="$(lw_run_root)"; _rr_rc=$?
+    if [ "$_rr_rc" -eq 3 ]; then
+      [ "$MODE" = "per-item" ] || echo "INPUT=0 OUTPUT=0 CACHE_READ=0 CACHE_CREATE=0 TOTAL=0 EVENTS=0 LEDGER_UNREADABLE=1"
+      exit 0
+    fi
+    [ "$_rr_rc" -eq 0 ] || main_root=""
   fi
   [ -n "$main_root" ] || main_root="$PWD"
   ROOT="$main_root"

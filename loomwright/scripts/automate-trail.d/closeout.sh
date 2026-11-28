@@ -31,11 +31,10 @@
 # _run_lock_in <checkout> <run-lock.sh args…> — every run-lock.sh call that closes or
 # finalizes a run (closeout, finalize-empty) goes through here. It runs run-lock.sh from
 # INSIDE the run file's checkout with NO --root, so the lock dir is the one run-lock.sh's
-# own default resolution picks — the MAIN worktree root of that checkout — exactly the dir
-# the engine's PICK / post-release windows take (they pass no --root either). Passing
-# `--root <run file's toplevel>` instead diverged in a linked worktree: the engine locked
-# <main>/.supervisor/run.lock, closeout <linked>/.supervisor/run.lock, and both acquires
-# succeeded (the post-release mutual exclusion and PICK/RECONCILE re-entry did not hold).
+# own default resolution picks — the run root of that checkout (run-root.sh) — exactly the
+# dir the engine's PICK / post-release windows take (they pass no --root either). Any other
+# --root diverges: the engine and closeout lock two dirs, both acquires succeed, and the
+# post-release mutual exclusion and PICK/RECONCILE re-entry do not hold.
 # A lane clone is its own main worktree, so its lock dir is unchanged; the merge watcher's
 # cwd does not matter (the checkout comes from the run file). A failed cd returns
 # non-zero, which an acquire reads as refused (fail CLOSED).

@@ -36,7 +36,7 @@
 # when ALL of the following hold:
 #   0. the SessionEnd `reason` is NOT `clear` (see the deny-list guard below —
 #      absent/empty/unparseable reason satisfies this), and
-#   1. `.supervisor/state.md` exists at the MAIN worktree, and
+#   1. `.supervisor/state.md` exists at the RUN ROOT (run-root.sh), and
 #   2. its `- status:` is NON-TERMINAL (running | checkpoint | paused), and
 #   3. THIS session is the recorded owner of that run's log, and
 #   4. the checkout is NOT a `--parallel` lane holding an unanswered question,
@@ -83,8 +83,8 @@
 # seed, so they take the known-owner branch. See docs/TELEMETRY.md
 # §"Honest limits" entry 9 for what remains.
 #
-# No-op (exit 0) when: the SessionEnd reason is `clear`, main worktree
-# unresolvable, not a git repo, no state.md, terminal status, non-owner
+# No-op (exit 0) when: the SessionEnd reason is `clear`, run root
+# unresolvable (incl. a dangling link), not a git repo, no state.md, terminal status, non-owner
 # session, no plugin session id, broken/absent jq, unwritable log.
 #
 # KNOWN, DELIBERATE GAP: an owning session whose SessionEnd payload arrives
@@ -139,14 +139,16 @@ if printf '{}' | jq -e . >/dev/null 2>&1 && [ -n "$INPUT" ]; then
   esac
 fi
 
-# ---- Worktree-safe anchoring (R1 — same idiom as emit-progress-event.sh) -----
-# Resolve the MAIN worktree BY NAME: `git worktree list --porcelain`'s first
-# entry is always the main worktree, correct from inside any linked worktree
-# (including a DETACHED one) and unaffected by --separate-git-dir/submodule
-# layouts. NEVER bare `$PWD`, NEVER bare `git branch --show-current` (returns
-# EMPTY inside a detached worktree). A failed cross-check exits 0 — this script
-# never guesses which checkout it is closing out.
-main_root="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+# ---- Run-root anchoring (R1 — same rule as emit-progress-event.sh) -----------
+# run-root.sh's `lw_run_root`: the run's own checkout (primary or linked), or
+# the checkout a marked worker worktree was created by — never the repo's first
+# listed worktree, unaffected by --separate-git-dir/submodule layouts. NEVER bare
+# `$PWD`, NEVER bare `git branch --show-current` (returns EMPTY inside a
+# detached worktree). A dangling link or a failed cross-check exits 0 — this
+# script never guesses which checkout it is closing out.
+# shellcheck source=run-root.sh
+. "$(dirname "${BASH_SOURCE[0]:-$0}")/run-root.sh" 2>/dev/null || exit 0
+main_root="$(lw_run_root)" || exit 0   # 1: not a repo; 3: dangling link (its one stderr line) — write nothing
 [ -n "$main_root" ] && [ -d "$main_root" ] || exit 0
 top="$(git -C "$main_root" rev-parse --path-format=absolute --show-toplevel 2>/dev/null)"
 [ "$top" = "$main_root" ] || exit 0
@@ -313,7 +315,7 @@ else
   # or a first line with no `cc_session_id`). Adopting unconditionally here —
   # the behaviour that shipped first — let ANY ending session close out a run
   # it has no connection to, because `.supervisor/state.md` is REPO-GLOBAL, not
-  # session-scoped: every session anchored to the same main worktree reads the
+  # session-scoped: every session anchored to the same run root reads the
   # same `- session_id:` / `- status: running`. Session A starts a run; before
   # A's first worker completion creates `logs/<id>.jsonl` there is no owner to
   # compare against, so an unrelated session B merely ENDING would stamp

@@ -433,13 +433,17 @@ echo "== F3: .supervisor/ is found from a linked worktree; detached sibling + bo
 RW="$(new_repo running)"; WT="$TMP/wt-linked.$$"; SIB="$TMP/wt-sibling.$$"
 ( cd "$RW" && git checkout -qb other && git worktree add -q "$WT" "$BR" && git worktree add -q --detach "$SIB" HEAD ) >/dev/null 2>&1
 [ -d "$WT/.git" ] || [ -f "$WT/.git" ] || no "fixture: linked worktree not created"
+# $WT stands for a Supervisor worker worktree and $SIB for the review-drain sibling: both are linked to
+# the run root that created them, as Execute Manager / dispatch-pr-review.sh do (run-root.sh mark)
+bash "$HERE/run-root.sh" mark "$WT" "$RW" >/dev/null 2>&1 && bash "$HERE/run-root.sh" mark "$SIB" "$RW" >/dev/null 2>&1 \
+  || no "fixture: run-root.sh mark of the linked worktree / sibling failed"
 [ ! -e "$WT/.supervisor" ] && ok "fixture: linked worktree has no .supervisor of its own" || no "fixture: linked worktree has .supervisor"
 run_guard "$WT" "git push -u origin $BR"; expect "linked-worktree project dir on the run branch -> guard ACTIVE, denied without marker" 2 "run FINALIZE point 5 first"
 run_guard "$SIB" "git push origin HEAD:$BR"; expect "detached sibling worktree (review drain) -> allowed" 0
 settle_children "$RW"
 WOUT="$(cd "$WT" && CLAUDE_PROJECT_DIR="$WT" "$REALBASH" "$GUARD" write-marker 2>/dev/null)"; WRC=$?
 [ "$WRC" = 0 ] && [ -f "$RW/.supervisor/logs/$PSID.finalize-gate" ] && [ ! -e "$WT/.supervisor" ] \
-  && ok "write-marker from the linked worktree writes into the main worktree's .supervisor/logs" || no "linked write-marker: rc=$WRC out=$WOUT"
+  && ok "write-marker from the marked worktree writes into its run root's .supervisor/logs" || no "linked write-marker: rc=$WRC out=$WOUT"
 run_guard "$WT" "git push -u origin $BR"; expect "linked worktree after a passing check -> allowed" 0
 RB="$(new_repo running)"
 printf '# State\n\n## Session\n- **session_id:** %s\n- **Branch:** %s\n- **Status:** Running\n' "$PSID" "$BR" > "$RB/.supervisor/state.md"
@@ -531,7 +535,7 @@ REDIRECT_ALLOW_CASES=(
 for c in "${REDIRECT_ALLOW_CASES[@]}"; do run_guard "$RS" "$c"; expect "[$c] -> allowed" 0; done
 
 echo "== (m) mutation controls for the F2-F4 hardening =="
-cp "$HERE/loom-log-owner.sh" "$TMP/" ; cp "$HERE/check-children-settled.sh" "$HERE/check-permission-files.sh" "$TMP/"
+cp "$HERE/loom-log-owner.sh" "$HERE/run-root.sh" "$TMP/" ; cp "$HERE/check-children-settled.sh" "$HERE/check-permission-files.sh" "$TMP/"
 # mutant <name> <sed program> — writes $TMP/<name>.sh; MUTOK=1 only when sed changed the guard
 mutant() { MUTF="$TMP/$1.sh"; sed "$2" "$GUARD" > "$MUTF"; if cmp -s "$MUTF" "$GUARD"; then MUTOK=0; else MUTOK=1; fi; }
 # F2: drop the session-log existence refusal -> a missing log writes a marker again
@@ -564,12 +568,19 @@ WOUT="$(cd "$RM7" && CLAUDE_PROJECT_DIR="$RM7" "$REALBASH" "$MUTF" write-marker 
 [ "$MUTOK" = 1 ] && bash -n "$MUTF" 2>/dev/null && [ "$WRC" = 1 ] && grep -q children_unsettled <<<"$WOUT" \
   && ok "mutation (#717): expecting the labels again refuses a settled run — the resolver is load-bearing" \
   || no "mutation (#717): inconclusive (changed=$MUTOK rc=$WRC out=$WOUT)"
-# F3a: resolve .supervisor/ from the project dir only -> the linked worktree reads inert
-mutant m-f3a 's/ROOT="\$(loom_main_root "\$PROJ" 2>\/dev\/null)"/ROOT=""/'
+# F3a: a run-root.sh beside the guard whose lw_run_root ignores the worker-worktree link (prints the
+# worktree's own toplevel) -> the marked worker worktree reads as its own, inert run root. The mutant
+# sits in its own dir so it replaces the resolver for BOTH the session root and the per-target roots.
 RML2="$(new_repo running)"; WT2="$TMP/wt-linked2.$$"
 ( cd "$RML2" && git checkout -qb other && git worktree add -q "$WT2" "$BR" ) >/dev/null 2>&1
-run_guard "$WT2" "git push" cc-uuid-1 "$MUTF"
-[ "$MUTOK" = 1 ] && [ "$RC" = 0 ] && ok "mutation (F3): project-dir-only root lets the linked-worktree push through" \
+bash "$HERE/run-root.sh" mark "$WT2" "$RML2" >/dev/null 2>&1 || no "fixture: mark of \$WT2 failed"
+run_guard "$WT2" "git push"; expect "marked worker worktree on the run branch -> denied without the run root's marker" 2 "run FINALIZE point 5 first"
+M3A="$TMP/m-f3a"; mkdir -p "$M3A"
+cp "$GUARD" "$HERE/loom-log-owner.sh" "$HERE/check-children-settled.sh" "$HERE/check-permission-files.sh" "$M3A/"
+sed 's/^  if \[ -n "\$_gd" \] && \[ -f "\$_lf" \]; then$/  if false; then/' "$HERE/run-root.sh" > "$M3A/run-root.sh"
+cmp -s "$M3A/run-root.sh" "$HERE/run-root.sh" && MUTOK=0 || MUTOK=1
+run_guard "$WT2" "git push" cc-uuid-1 "$M3A/guard-finalize-publish.sh"
+[ "$MUTOK" = 1 ] && bash -n "$M3A/run-root.sh" 2>/dev/null && [ "$RC" = 0 ] && ok "mutation (F3): a resolver that ignores the worktree link lets the worker-worktree push through" \
   || no "mutation (F3): inconclusive (changed=$MUTOK rc=$RC)"
 # F3b: no bold stripping -> the bold state.md reads inert
 mutant m-f3b '/line="\${line\/\/\\\*\\\*\/}"/d'
@@ -580,6 +591,7 @@ run_guard "$RB" "git push" cc-uuid-1 "$MUTF"
 mutant m-f3c '/\[ -z "\$br" \] && \[ "\$top" != "\$ROOT" \]/d'
 RMS="$(new_repo running)"; SIB2="$TMP/wt-sibling2.$$"    # no marker anywhere: only the sibling rule allows
 ( cd "$RMS" && git worktree add -q --detach "$SIB2" HEAD ) >/dev/null 2>&1
+bash "$HERE/run-root.sh" mark "$SIB2" "$RMS" >/dev/null 2>&1 || no "fixture: mark of \$SIB2 failed"
 run_guard "$SIB2" "git push origin HEAD:$BR"; expect "detached sibling with no marker -> allowed by the sibling rule alone" 0
 run_guard "$SIB2" "git push origin HEAD:$BR" cc-uuid-1 "$MUTF"
 [ "$MUTOK" = 1 ] && [ "$RC" = 2 ] && ok "mutation (F3): without the detached-sibling rule the drain sibling push is denied" \
@@ -609,7 +621,7 @@ f4_mut "redirect tokens" "s/^        '>'|'<'|\"\$AMP\")\$/        no-redirect-ch
   "git >/dev/null push" "git 2>err.log push" "git > /dev/null push" "git push>/dev/null"
 
 # scope / owner (2026-11-12): each of the two root causes, restored alone, re-denies the incident
-cp "$HERE/loom-log-owner.sh" "$HERE/check-children-settled.sh" "$HERE/check-permission-files.sh" "$TMP/" 2>/dev/null
+cp "$HERE/loom-log-owner.sh" "$HERE/run-root.sh" "$HERE/check-children-settled.sh" "$HERE/check-permission-files.sh" "$TMP/" 2>/dev/null
 RMI="$(new_repo running)"; MWT="$TMP/wt-foreign-m.$$"
 ( cd "$RMI" && git worktree add -q -b fix/unrelated "$MWT" ) >/dev/null 2>&1
 MINC="cd $MWT && git push -q -u origin fix/unrelated; gh pr create --head fix/unrelated --fill"
@@ -620,7 +632,7 @@ run_guard_json "$RMI" "$(payload_full "$MINC" cc-uuid-1 "$RMI")" "$MUTF"
   || no "mutation (scope): inconclusive (changed=$MUTOK rc=$RC)"
 #  (b) the broader join restored (a non-owner session is allowed outright): a foreign session pushing
 #      the run's branch from the run's checkout escapes — the every-session gate is load-bearing
-mutant m-owner 's/^if \[ -z "\$owner" \]; then join="owner unknown"$/[ -n "$owner" ] \&\& [ "$owner" != "$payload_sid" ] \&\& allow; if [ -z "$owner" ]; then join="owner unknown"/'
+mutant m-owner 's/^  if \[ -z "\$owner" \]; then join="owner unknown"$/  [ -n "$owner" ] \&\& [ "$owner" != "$payload_sid" ] \&\& allow; if [ -z "$owner" ]; then join="owner unknown"/'
 run_guard_json "$RMI" "$(payload_full "git push -u origin $BR" cc-foreign-9 "$RMI")" "$MUTF"
 [ "$MUTOK" = 1 ] && [ "$RC" = 0 ] && ok "mutation (every-session gate): allowing a non-owner outright lets a foreign push of the run's branch escape" \
   || no "mutation (every-session gate): inconclusive (changed=$MUTOK rc=$RC)"
@@ -694,14 +706,15 @@ fi
 grep -q 'loom-log-owner.sh' "$GUARD" && grep -q 'loom-log-owner.sh' "$HERE/emit-lifecycle.sh" \
   && ! grep -q '_first="\$(head -1' "$GUARD" \
   && ok "session join sources the shared loom_log_owner rule (not restated)" || no "loom_log_owner not shared"
-grep -q 'loom_main_root' "$GUARD" && grep -q 'loom_main_root' "$HERE/emit-lifecycle.sh" \
+grep -q 'lw_run_root' "$GUARD" && grep -q 'lw_run_root' "$HERE/emit-lifecycle.sh" \
+  && grep -q 'run-root.sh' "$GUARD" && grep -q 'run-root.sh' "$HERE/emit-lifecycle.sh" \
   && ! grep -q 'worktree list --porcelain' "$GUARD" \
-  && ok "main-worktree anchoring sources the shared loom_main_root rule (not restated)" || no "loom_main_root not shared"
+  && ok "run-root anchoring sources the shared lw_run_root rule (not restated)" || no "lw_run_root not shared"
 
 echo "== (m) mutation control =="
 MUT="$TMP/mutant.sh"
-sed 's/^\[ -f "\$MARKER" \] || deny/[ -f "$MARKER" ] || allow #/' "$GUARD" > "$MUT"
-cp "$HERE/loom-log-owner.sh" "$TMP/" ; cp "$HERE/check-children-settled.sh" "$HERE/check-permission-files.sh" "$TMP/"
+sed 's/^\(  \)\[ -f "\$MARKER" \] || deny/\1[ -f "$MARKER" ] || allow #/' "$GUARD" > "$MUT"
+cp "$HERE/loom-log-owner.sh" "$HERE/run-root.sh" "$TMP/" ; cp "$HERE/check-children-settled.sh" "$HERE/check-permission-files.sh" "$TMP/"
 if cmp -s "$MUT" "$GUARD"; then
   no "mutation control: marker-check line not found, control inconclusive"
 else
@@ -828,13 +841,152 @@ OUT="$(CLAUDE_PROJECT_DIR="$R937C" PATH="/nonexistent" "$REALBASH" "$GUARD" 2>/d
 expect "#937: pending spawn + no jq -> denied guard_unavailable" 2 "guard_unavailable"
 # (m) mutation control: without the gate's call the 23r shape is allowed again
 MUT937="$TMP/guard-no-937.sh"
-sed 's/^run_spawn_gate$/: mutated-out run_spawn_gate/' "$GUARD" > "$MUT937"
+sed 's/^  run_spawn_gate$/  : mutated-out run_spawn_gate/' "$GUARD" > "$MUT937"
 if cmp -s "$MUT937" "$GUARD"; then no "mutation control (#937): the run_spawn_gate call was not found"
 else
   run_guard "$R937C" "git push -u origin feature/cheer-sh" cc-uuid-1 "$MUT937"
   [ "$RC" = 0 ] && ok "mutation control (#937): without the gate, the closed-state.md bypass is allowed again" \
     || no "mutation control (#937): mutant still denies (rc=$RC) — the case does not exercise the gate"
 fi
+
+echo "== run roots: every run root a publish touches, never the first listed worktree =="
+# A linked worktree holding its OWN live run (unmarked: its own run root) beside a live run in the
+# primary on another branch. A KNOWN target in the linked worktree is judged on the linked run's state.
+RP="$(new_repo running)"; LW="$TMP/wt-ownrun.$$"; LSID="plugsess-lnk1"; LBR="feature/lnk"
+( cd "$RP" && git worktree add -q -b "$LBR" "$LW" ) >/dev/null 2>&1
+mkdir -p "$LW/.supervisor/logs"
+printf '# State\n\n## Session\n- session_id: %s\n- branch: %s\n- status: running\n' "$LSID" "$LBR" > "$LW/.supervisor/state.md"
+printf '{"event":"session_start","session_id":"%s","cc_session_id":"cc-uuid-1"}\n' "$LSID" > "$LW/.supervisor/logs/$LSID.jsonl"
+LPUSH="git -C $LW push -u origin $LBR"
+run_guard_json "$RP" "$(payload_full "$LPUSH" cc-uuid-1 "$RP")"
+expect "primary session, KNOWN target = a linked worktree with its own live run -> judged on that run (denied without its marker)" 2 "plugin session $LSID"
+mutant m-rr-target 's/_r="\$(lw_run_root "\$pd" 2>\/dev\/null)"; _rc=\$?/_r="$(lw_repo_main "$pd" 2>\/dev\/null)"; _rc=$?/'
+run_guard_json "$RP" "$(payload_full "$LPUSH" cc-uuid-1 "$RP")" "$MUTF"
+[ "$MUTOK" = 1 ] && [ "$RC" = 0 ] && ok "mutation (per-target root): resolving the target with lw_repo_main reads the primary's run and lets the push through" \
+  || no "mutation (per-target root): inconclusive (changed=$MUTOK rc=$RC)"
+# AC4: write-marker for the run in the linked worktree reads that run root's log -> settled
+printf '{"event":"agent_identity","agent_id":"c9"}\n{"event":"agent_lifecycle","state":"ended","agent_id":"c9","seam":"subagent_stop"}\n' >> "$LW/.supervisor/logs/$LSID.jsonl"
+WOUT="$(cd "$LW" && CLAUDE_PROJECT_DIR="$LW" "$REALBASH" "$GUARD" write-marker 2>/dev/null)"; WRC=$?
+[ "$WRC" = 0 ] && [ "$(jq -r .children_check "$LW/.supervisor/logs/$LSID.finalize-gate" 2>/dev/null)" = settled ] \
+  && [ ! -e "$RP/.supervisor/logs/$PSID.finalize-gate" ] \
+  && ok "write-marker, run in a linked worktree -> marker in that run root, children_check: settled" || no "linked-run write-marker: rc=$WRC out=$WOUT"
+run_guard_json "$RP" "$(payload_full "$LPUSH" cc-uuid-1 "$RP")"
+expect "primary session, KNOWN target in the linked run after its write-marker -> allowed" 0
+# owner rule 2026-11-29: an unknown target is in scope of EVERY live run — the primary's has no marker
+run_guard_json "$LW" "$(payload_full 'cd - && git push' cc-uuid-1 "$LW")"
+expect "unknown target with two live runs, only one holding a marker -> denied" 2 "plugin session $PSID"
+mutant m-rr-session 's/SESSION_ROOT="\$(lw_run_root "\$PROJ" 2>\/dev\/null)"/SESSION_ROOT="$(lw_repo_main "$PROJ" 2>\/dev\/null)"/'
+rm -f "$LW/.supervisor/logs/$LSID.finalize-gate"
+WOUT="$(cd "$LW" && CLAUDE_PROJECT_DIR="$LW" "$REALBASH" "$MUTF" write-marker 2>/dev/null)"; WRC=$?
+[ "$MUTOK" = 1 ] && [ ! -e "$LW/.supervisor/logs/$LSID.finalize-gate" ] \
+  && ok "mutation (write-marker root): anchored on the first listed worktree, the linked run's marker is never written" \
+  || no "mutation (write-marker root): inconclusive (changed=$MUTOK rc=$WRC out=$WOUT)"
+rm -f "$RP/.supervisor/logs/$PSID.finalize-gate"
+
+# a worker-worktree link naming a checkout that no longer exists: deny / refuse, never a fallback
+RDG="$(new_repo running)"; DWT="$TMP/wt-dangling.$$"; GONE="$TMP/gone-run-root.$$"
+( cd "$RDG" && git worktree add -q -b fix/dangle "$DWT" ) >/dev/null 2>&1
+printf '%s\n' "$GONE" > "$(git -C "$DWT" rev-parse --absolute-git-dir)/loomwright-run-root"
+run_guard_json "$DWT" "$(payload_full "git push" cc-uuid-1 "$DWT")"
+expect "session project dir is a worktree with a dangling run-root link -> denied" 2 "guard_unavailable: run_root_link_dangling"
+mutant m-dangle '/^\[ "\$SESSION_RC" = 3 \] && deny "guard_unavailable: run_root_link_dangling/d'
+# a publish into a non-git dir reaches no per-target link check: only the session deny holds it
+run_guard_json "$DWT" "$(payload_full "cd $PLAIN_Q && git push" cc-uuid-1 "$DWT")"
+expect "dangling-link session, publish whose target is not a checkout -> denied" 2 "guard_unavailable: run_root_link_dangling"
+run_guard_json "$DWT" "$(payload_full "cd $PLAIN_Q && git push" cc-uuid-1 "$DWT")" "$MUTF"
+[ "$MUTOK" = 1 ] && [ "$RC" = 0 ] && ok "mutation (dangling session root): without the deny it falls back to the project dir and allows" \
+  || no "mutation (dangling session root): inconclusive (changed=$MUTOK rc=$RC)"
+# the dangling deny comes after publish detection: a non-publish whose payload says push/create passes
+for c in "git stash push -m x" "mkdir create-x" "ls -la # create a branch, then push"; do
+  run_guard_json "$DWT" "$(payload_full "$c" cc-uuid-1 "$DWT")"
+  expect "dangling-link session, non-publish '$c' -> allowed" 0
+done
+run_guard_json "$DWT" "$(payload_full "gh pr create --fill" cc-uuid-1 "$DWT")"
+expect "dangling-link session, gh pr create -> denied" 2 "guard_unavailable: run_root_link_dangling"
+run_guard_json "$RDG" "$(payload_full "git -C $DWT push origin fix/dangle" cc-uuid-1 "$RDG")"
+expect "KNOWN target is a worktree with a dangling run-root link -> denied" 2 "run_root_link_dangling"
+WOUT="$(cd "$DWT" && CLAUDE_PROJECT_DIR="$DWT" "$REALBASH" "$GUARD" write-marker 2>/dev/null)"; WRC=$?
+[ "$WRC" = 1 ] && grep -qF '"reason":"run_root_link_dangling"' <<<"$WOUT" && [ ! -e "$GONE" ] \
+  && [ ! -e "$RDG/.supervisor/logs/$PSID.finalize-gate" ] && [ ! -e "$DWT/.supervisor" ] \
+  && ok "write-marker from a dangling-link worktree refuses run_root_link_dangling, no marker" || no "dangling write-marker: rc=$WRC out=$WOUT"
+mutant m-dangle-wm '/\[ "\$SESSION_RC" = 3 \] && refuse "run_root_link_dangling"/d'
+WOUT="$(cd "$DWT" && CLAUDE_PROJECT_DIR="$DWT" "$REALBASH" "$MUTF" write-marker 2>/dev/null)"; WRC=$?
+[ "$MUTOK" = 1 ] && grep -qF '"reason":"no_active_session"' <<<"$WOUT" \
+  && ok "mutation (dangling write-marker): without the refusal it falls back to the project dir (no_active_session)" \
+  || no "mutation (dangling write-marker): inconclusive (changed=$MUTOK rc=$WRC out=$WOUT)"
+
+# unknown target, the repo's worktree list failing: cannot tell -> denied (stub git fails only `worktree`)
+STUB="$TMP/stubgit"; mkdir -p "$STUB"
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = worktree ] && exit 1; done\nexec "%s" "$@"\n' "$(command -v git)" > "$STUB/git"; chmod +x "$STUB/git"
+P4="$(payload_full 'cd - && git push' cc-uuid-1 "$FWT")"
+OUT="$(PATH="$STUB:$PATH" CLAUDE_PROJECT_DIR="$FWT" "$REALBASH" "$GUARD" 2>/dev/null <<<"$P4")"; RC=$?
+expect "unknown target, git worktree list failing -> denied" 2 "guard_unavailable: cannot list the repo's worktrees"
+mutant m-list4 '/\[ "\$_rc" = 4 \] && deny "guard_unavailable: cannot list/d'
+OUT="$(PATH="$STUB:$PATH" CLAUDE_PROJECT_DIR="$FWT" "$REALBASH" "$MUTF" 2>/dev/null <<<"$P4")"; RC=$?
+[ "$MUTOK" = 1 ] && [ "$RC" = 0 ] && ok "mutation (cannot list): without the deny the unknown target is allowed (session root not live)" \
+  || no "mutation (cannot list): inconclusive (changed=$MUTOK rc=$RC)"
+
+# step (ii)'s repo read is deferred to a found publish: a non-publish from a session whose own root
+# is not live ($MWT; $RMI is live) never lists the worktrees (stub git records `worktree` calls)
+WLSTUB="$TMP/stubgit-wl"; WLLOG="$TMP/stubgit-wl.log"; mkdir -p "$WLSTUB"; rm -f "$WLLOG"
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = worktree ] && echo "$*" >> "%s"; done\nexec "%s" "$@"\n' "$WLLOG" "$(command -v git)" > "$WLSTUB/git"; chmod +x "$WLSTUB/git"
+PWL="$(payload_full 'git stash push -m x' cc-uuid-1 "$MWT")"
+OUT="$(PATH="$WLSTUB:$PATH" CLAUDE_PROJECT_DIR="$MWT" "$REALBASH" "$GUARD" 2>/dev/null <<<"$PWL")"; RC=$?
+[ "$RC" = 0 ] && [ ! -s "$WLLOG" ] && ok "non-publish from a not-live linked worktree -> allowed without listing the worktrees" \
+  || no "deferred repo read: rc=$RC worktree calls=$(cat "$WLLOG" 2>/dev/null)"
+mutant m-defer 's/^elif \[ "\$SESSION_RC" = 0 \]; then GATED=2$/elif [ "$SESSION_RC" = 0 ] \&\& repo_gated; then :/'
+rm -f "$WLLOG"
+OUT="$(PATH="$WLSTUB:$PATH" CLAUDE_PROJECT_DIR="$MWT" "$REALBASH" "$MUTF" 2>/dev/null <<<"$PWL")"; RC=$?
+[ "$MUTOK" = 1 ] && [ -s "$WLLOG" ] && ok "mutation (deferred repo read): reading the repo at step (ii) lists the worktrees for a non-publish" \
+  || no "mutation (deferred repo read): inconclusive (changed=$MUTOK rc=$RC)"
+rm -f "$WLLOG"
+OUT="$(PATH="$WLSTUB:$PATH" CLAUDE_PROJECT_DIR="$MWT" "$REALBASH" "$GUARD" 2>/dev/null <<<"$(payload_full 'cd - && git push' cc-uuid-1 "$MWT")")"; RC=$?
+expect "deferred repo read: an unknown-target publish from \$MWT still reads the live \$RMI -> denied" 2
+# step (iii) settles the deferred read first: jq missing denies while another root is live, and takes
+# perm_fallback (allow) when no root of the repo is live — both exactly as before the deferral
+NOJQ="$TMP/nojq-bin"; mkdir -p "$NOJQ"
+for c in git sed head tr grep cat awk cut sort uniq wc date mkdir rm mv ls dirname basename mktemp env sh; do
+  cp_p="$(command -v "$c" 2>/dev/null)" && [ -n "$cp_p" ] && ln -sf "$cp_p" "$NOJQ/$c"
+done
+PNJ="$(payload_full 'git push -u origin fix/unrelated' cc-uuid-1 "$MWT")"
+OUT="$(PATH="$NOJQ" CLAUDE_PROJECT_DIR="$MWT" "$REALBASH" "$GUARD" 2>/dev/null <<<"$PNJ")"; RC=$?
+expect "jq missing, session root not live, another root of the repo live -> denied" 2 "guard_unavailable: jq missing"
+RNJ="$(new_repo done)"; WNJ="$TMP/wt-nojq.$$"
+( cd "$RNJ" && git worktree add -q -b fix/nojq "$WNJ" ) >/dev/null 2>&1
+OUT="$(PATH="$NOJQ" CLAUDE_PROJECT_DIR="$WNJ" "$REALBASH" "$GUARD" 2>/dev/null <<<"$(payload_full 'git push -u origin fix/nojq' cc-uuid-1 "$WNJ")")"; RC=$?
+expect "jq missing, no live run anywhere in the repo -> allowed (perm_fallback)" 0
+
+# AC7: drop the unknown-target union -> all UNKNOWN_CASES allowed (session root $MWT is not live; the
+# live run $RMI holds no marker). $RU is not used here: it holds a marker at HEAD by now.
+mutant m-unk-union 's/^\[ "\$ANY_UNK" = 1 \] && add_unknown_roots$/: dropped/'
+missed=0
+for c in "${UNKNOWN_CASES[@]}"; do run_guard_json "$MWT" "$(payload_full "$c" cc-uuid-1 "$MWT")" "$MUTF"; [ "$RC" = 0 ] && missed=$((missed+1)); done
+[ "$MUTOK" = 1 ] && [ "$missed" = "${#UNKNOWN_CASES[@]}" ] && ok "mutation (unknown-target union): all ${#UNKNOWN_CASES[@]} unknown-target forms are allowed without it" \
+  || no "mutation (unknown-target union): changed=$MUTOK, allowed only $missed/${#UNKNOWN_CASES[@]}"
+denied=0
+for c in "${UNKNOWN_CASES[@]}"; do run_guard_json "$MWT" "$(payload_full "$c" cc-uuid-1 "$MWT")"; [ "$RC" = 2 ] && denied=$((denied+1)); done
+[ "$denied" = "${#UNKNOWN_CASES[@]}" ] && ok "unmutated: all ${#UNKNOWN_CASES[@]} unknown-target forms from \$MWT are denied" || no "unmutated unknown targets from \$MWT: denied only $denied"
+# AC8 pin: drop the per-target roots -> `cd <run checkout>` from a foreign worktree is allowed
+run_guard_json "$MWT" "$(payload_full "cd $RMI && git push" cc-uuid-1 "$MWT")"
+expect "own session: cd <run checkout> from a foreign worktree (\$MWT) -> denied" 2
+mutant m-rr-drop '/^    0) add_check_root "\$_r" ;;$/d'
+run_guard_json "$MWT" "$(payload_full "cd $RMI && git push" cc-uuid-1 "$MWT")" "$MUTF"
+[ "$MUTOK" = 1 ] && [ "$RC" = 0 ] && ok "mutation (per-target roots dropped): cd <run checkout> from a foreign worktree is allowed" \
+  || no "mutation (per-target roots dropped): inconclusive (changed=$MUTOK rc=$RC)"
+
+# #937 x run roots: a spawn pending in the primary does not hold a foreign worktree's own session
+# pushing its own branch (that worktree is its own run root, AC5); from the primary it still denies
+R937W="$(new_repo done)"; W937="$TMP/wt-937.$$"
+( cd "$R937W" && git worktree add -q -b fix/own "$W937" ) >/dev/null 2>&1
+spawn_pending "$R937W" "$PSID"
+run_guard_json "$W937" "$(payload_full "git push -u origin fix/own" cc-uuid-1 "$W937")"
+expect "#937: spawn pending in the primary, a foreign worktree's session pushes its own branch -> allowed" 0
+run_guard_json "$R937W" "$(payload_full "git -C $W937 push -u origin fix/own" cc-uuid-1 "$R937W")"
+expect "#937: spawn pending, the same push with the project dir = the primary -> denied" 2 "automate_run_unrun"
+mutant m-937-main 's/^    roots="\$top"$/    roots="$top$NL$(lw_repo_main "$d" 2>\/dev\/null)"/'
+run_guard_json "$W937" "$(payload_full "git push -u origin fix/own" cc-uuid-1 "$W937")" "$MUTF"
+[ "$MUTOK" = 1 ] && [ "$RC" = 2 ] && ok "mutation (#937 roots): adding the target's first listed worktree back denies the foreign worktree's own push" \
+  || no "mutation (#937 roots): inconclusive (changed=$MUTOK rc=$RC)"
 
 echo
 echo "RESULT: $pass passed, $fail failed"

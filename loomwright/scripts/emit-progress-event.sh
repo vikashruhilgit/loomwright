@@ -44,7 +44,7 @@
 # SESSION-ID RESOLUTION (same two-source join key as emit-token-ledger.sh)
 # ----------------------------------------------------------------------
 #   1. Prefer the plugin session id from `.supervisor/state.md` (resolved at
-#      the MAIN worktree — see anchoring below) when that file's
+#      the RUN ROOT — see anchoring below) when that file's
 #      `- status:` is `running`. `checkpoint` is ALSO accepted here ONLY for
 #      backward compatibility with pre-change `state.md` files — `checkpoint`
 #      is NOT in the closed status enum (skills/state-management/SKILL.md
@@ -56,20 +56,21 @@
 #
 # WORKTREE-SAFE ANCHORING (R1 — load-bearing, empirically verified)
 # -------------------------------------------------------------------
-# Never use bare `$PWD`, bare `git branch --show-current`, or `dirname` of
-# the git common dir (the latter is wrong under `--separate-git-dir` and for
-# submodules, and fails SILENTLY because this emitter is exit-0-by-contract).
-# Verified 2026-07-28 on git 2.50.1 from inside a REAL detached linked
-# worktree (this repo's own review-drain worktrees are detached-HEAD, see
-# CLAUDE.md "Orphaned worktrees after crash?"): `git worktree list
-# --porcelain`'s first entry correctly returned the main checkout, while
-# `git branch --show-current` in that worktree returned EMPTY (exit 0, no
-# output) and the worktree had no `.supervisor/` at all — i.e. the hazard is
-# real. Resolution failure here (not a git repo, or a mismatched
-# cross-check) exits 0 — this emitter NEVER guesses and NEVER falls back to
-# `$PWD` (unlike emit-token-ledger.sh's modified anchoring, which keeps a
-# `$PWD` fallback ONLY for byte-identical backward compatibility with its
-# proven 785-event history — see that file's own anchoring comment).
+# The log lands under the RUN ROOT — run-root.sh's `lw_run_root`, THE rule:
+# the run's own checkout (primary or linked), or for a Supervisor worker /
+# review-drain worktree the checkout that created it (a link `run-root.sh
+# mark` records at creation). Never the repo's first listed worktree: that
+# put a linked-worktree run's events into another checkout's log. Never bare
+# `$PWD` either, nor `dirname` of the git common dir (wrong under
+# `--separate-git-dir` and for submodules, and SILENT because this emitter is
+# exit-0-by-contract). The session branch is read from the RUN ROOT, never
+# the cwd: inside a detached worker/review-drain worktree `git branch
+# --show-current` returns EMPTY (verified 2026-07-28 on git 2.50.1), and a
+# subtask worktree's branch is not the session's. Resolution failure (not a
+# git repo, a dangling link — one `run_root_link_dangling:` stderr line — or
+# a mismatched cross-check) exits 0 — this emitter NEVER guesses and NEVER
+# falls back to `$PWD` (unlike emit-token-ledger.sh, which keeps a `$PWD`
+# fallback for backward compatibility — see that file's anchoring comment).
 #
 # REJECTED STOPS ARE NOT TERMINAL (v15.83.0 — `rejected`, `stop_hook_active`)
 # ---------------------------------------------------------------------------
@@ -107,9 +108,9 @@
 # each consumer's own existing retry/pause bounds (see docs/RESULT_SCHEMAS.md
 # §"Completion authority join").
 #
-# No-op (exit 0) when: empty stdin, missing python3/jq, main worktree
-# unresolvable, unwritable log dir, malformed payload, unresolvable session
-# id, not-a-git-repo.
+# No-op (exit 0) when: empty stdin, missing python3/jq, run root
+# unresolvable (incl. a dangling link), unwritable log dir, malformed
+# payload, unresolvable session id, not-a-git-repo.
 #
 # `checkpoint` note: emit-token-ledger.sh:128 [pins: `running|checkpoint)`] also accepts it in its
 # status test for the identical backward-compat reason described above.
@@ -138,8 +139,10 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 0
 fi
 
-# ---- Worktree-safe anchoring (R1 fix, load-bearing) --------------------------
-main_root="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+# ---- Run-root anchoring (R1 fix, load-bearing — run-root.sh, THE rule) -------
+# shellcheck source=run-root.sh
+. "$(dirname "${BASH_SOURCE[0]:-$0}")/run-root.sh" 2>/dev/null || exit 0
+main_root="$(lw_run_root)" || exit 0   # 1: not a repo; 3: dangling link (its one stderr line) — write nothing
 [ -n "$main_root" ] && [ -d "$main_root" ] || exit 0        # fail SAFE, never guess
 top="$(git -C "$main_root" rev-parse --path-format=absolute --show-toplevel 2>/dev/null)"
 [ "$top" = "$main_root" ] || exit 0

@@ -60,6 +60,9 @@
 #   Malformed invocation (missing `--log`, or neither `--agent-id` nor `--all`) or a missing `jq` ⇒
 #   `{"status":"unverifiable","reason":"bad_args"|"jq_missing","source":"check-children-settled.sh"}` —
 #   routed by the consumer the same way verify-provides.sh's `unverifiable` is (never a silent pass).
+#   Two more `unverifiable` reasons, routed the same way: `host_gate_unresolvable` (host mode, the gate
+#   state dir unresolvable — below) and `run_root_link_dangling` (off mode, a relative repo-shaped
+#   `--log` read from a worktree whose run-root link names a checkout that no longer exists — below).
 #
 # A "terminal row" for an agent_id is exactly one of:
 #   - {"event":"subtask_complete", "agent_id":"<id>", ...}   (worker role terminal event) — EXCEPT a
@@ -212,6 +215,28 @@ if [ "${LOOMWRIGHT_HOST_MODE:-}" = "1" ]; then
         # Always the writer's location — `<gate dir>/logs/<id>.jsonl`, the SAME resolver the hooks
         # write through. (A log already under a valid host state dir maps onto itself.)
         log="$_cs_gate/logs/${log##*/}"
+      fi ;;
+  esac
+else
+  # Off mode: the repo-shaped RELATIVE `--log` the callers pass (`.supervisor/logs/<id>.jsonl` —
+  # agents/supervisor.md, agents/execute-manager.md) is read under the RUN ROOT of the current
+  # directory (run-root.sh's lw_run_root, the same rule the writers use), so a check run from a worker
+  # worktree, or a subdir, reads the log its run's hooks wrote. Not a repo (return 1) or run-root.sh
+  # missing => the cwd-relative read, as before. A dangling worker-worktree link (return 3) =>
+  # `unverifiable` (`run_root_link_dangling`), never a vacuous no_identity_rows. An absolute `--log`,
+  # and any other relative path, is read as given.
+  case "$log" in
+    .supervisor/logs/*.jsonl|./.supervisor/logs/*.jsonl)
+      # shellcheck source=run-root.sh
+      if . "$(dirname "${BASH_SOURCE[0]}")/run-root.sh" 2>/dev/null; then
+        _cs_rr="$(lw_run_root 2>/dev/null)"; _cs_rrc=$?
+        case "$_cs_rrc" in
+          0) log="$_cs_rr/${log#./}" ;;
+          3)
+            printf '%s: unverifiable — run_root_link_dangling (this worktree is linked to a run root that no longer exists)\n' "$SELF" >&2
+            printf '{"status":"unverifiable","reason":"run_root_link_dangling","source":"%s"}\n' "$SELF"
+            exit 0 ;;
+        esac
       fi ;;
   esac
 fi

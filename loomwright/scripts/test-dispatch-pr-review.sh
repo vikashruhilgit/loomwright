@@ -37,7 +37,10 @@
 #      G3 failure-injection matrix) — these run against a REAL git-repo fixture with
 #      stubbed gh+claude on PATH (fresh_git_repo / run_real), NEVER a real claude: ---
 #  14. G2 real launch: sibling worktree REMOVED by trap, marker EXISTS, lock GONE,
-#      RUN_LOG header present, inline repo CLEAN, claude ran INSIDE the worktree.
+#      RUN_LOG header present, inline repo CLEAN, claude ran INSIDE the worktree,
+#      and the worktree was LINKED (`run-root.sh mark`) to the dispatching checkout's
+#      run root before the launch. 14b: a missing run-root.sh / a refused mark is one
+#      named stderr line and the dispatch still proceeds (fail-safe).
 #  15. G1/AC2 same-branch detached-HEAD: worktree created at head SHA even when the
 #      repo is parked ON the head branch (no 'branch already checked out').
 #  16. G3 failed `git worktree add` (bad head SHA) => exit 0, NO marker, lock released.
@@ -590,6 +593,19 @@ rm -rf "$(dirname "$FX_REPO")"
 
 echo "== 14. (G2) real stubbed launch: sibling worktree removed, marker exists, lock gone, repo clean =="
 fresh_git_repo >/dev/null
+# Wrap the stub claude so, from INSIDE the drain worktree (before the teardown trap removes it),
+# it records the run-root link `run-root.sh mark` wrote into the worktree's own git dir.
+FX_LINK_LOG="$(dirname "$FX_REPO")/run-root-link.log"
+mv "$FX_BIN/stub-claude" "$FX_BIN/stub-claude.inner"
+cat > "$FX_BIN/stub-claude" <<CLEOF
+#!/usr/bin/env bash
+if [ "\$1" != "--help" ]; then
+  cat "\$(git rev-parse --absolute-git-dir)/loomwright-run-root" >> "$FX_LINK_LOG" 2>/dev/null || printf 'NO_LINK\n' >> "$FX_LINK_LOG"
+fi
+exec "$FX_BIN/stub-claude.inner" "\$@"
+CLEOF
+chmod +x "$FX_BIN/stub-claude"
+EXPECTED_ROOT="$(bash "$HERE/run-root.sh" resolve "$FX_REPO" 2>/dev/null || true)"
 PRE_STATUS="$( cd "$FX_REPO" && git status --porcelain )"
 run_real "$FX_REPO" "$PR"
 RC14=$RUN_RC
@@ -611,14 +627,56 @@ POST_STATUS="$( cd "$FX_REPO" && git status --porcelain )"
 CLEAN_OK=0; [ "$PRE_STATUS" = "$POST_STATUS" ] && CLEAN_OK=1
 # The stub claude recorded being launched from INSIDE the sibling worktree.
 CLAUDE_CWD_OK=0; grep -qF "cwd=$WT" "$FX_CLAUDE_LOG" 2>/dev/null && CLAUDE_CWD_OK=1
+# The drain worktree was linked to the dispatching checkout's run root (exactly one link line).
+LINK_GOT="$(cat "$FX_LINK_LOG" 2>/dev/null || true)"
+LINK_OK=0; [ -n "$EXPECTED_ROOT" ] && [ "$LINK_GOT" = "$EXPECTED_ROOT" ] && LINK_OK=1
 if [ "$RC14" -eq 0 ] && [ "$MARKER_OK" -eq 1 ] && [ "$REMOVED_OK" -eq 1 ] \
    && [ "$LOCK_GONE" -eq 1 ] && [ "$HDR_OK" -eq 1 ] && [ "$CLEAN_OK" -eq 1 ] \
-   && [ "$CLAUDE_CWD_OK" -eq 1 ]; then
-  ok "G2: worktree removed, marker exists, lock gone, header present, repo clean, claude ran in worktree"
+   && [ "$CLAUDE_CWD_OK" -eq 1 ] && [ "$LINK_OK" -eq 1 ]; then
+  ok "G2: worktree removed, marker exists, lock gone, header present, repo clean, claude ran in worktree linked to the run root"
 else
-  no "G2 wrong (rc=$RC14 marker=$MARKER_OK removed=$REMOVED_OK lock_gone=$LOCK_GONE hdr=$HDR_OK clean=$CLEAN_OK claude_cwd=$CLAUDE_CWD_OK wt=$WT)"
+  no "G2 wrong (rc=$RC14 marker=$MARKER_OK removed=$REMOVED_OK lock_gone=$LOCK_GONE hdr=$HDR_OK clean=$CLEAN_OK claude_cwd=$CLAUDE_CWD_OK link='$LINK_GOT' expected='$EXPECTED_ROOT' wt=$WT)"
 fi
 rm -rf "$(dirname "$FX_REPO")"
+
+echo "== 14b. (G2) run-root link is fail-safe: missing run-root.sh / refused mark => one named log line, dispatch proceeds =="
+# A copied scripts dir whose run-root.sh is absent, then one whose run-root.sh refuses `mark`.
+for RR_CASE in missing refused; do
+  RRD="$(mktemp -d)"
+  for e in "$HERE"/*; do case "$(basename "$e")" in dispatch-pr-review.sh|run-root.sh) ;; *) ln -s "$e" "$RRD/$(basename "$e")" ;; esac; done
+  cp "$DISPATCH" "$RRD/dispatch-pr-review.sh"
+  if [ "$RR_CASE" = refused ]; then
+    # Refuses `mark` only; sourced or any other verb delegates to the real run-root.sh (siblings source it).
+    cat > "$RRD/run-root.sh" <<RREOF
+#!/usr/bin/env bash
+if [ "\${BASH_SOURCE[0]}" = "\$0" ] && [ "\${1:-}" = mark ]; then
+  printf 'run-root: mark refused: test_refusal\n' >&2; exit 2
+fi
+. "$HERE/run-root.sh"
+if [ "\${BASH_SOURCE[0]}" = "\$0" ]; then _lw_run_root_main "\$@"; exit \$?; fi
+RREOF
+    RR_WANT="run-root.sh mark failed for "
+  else
+    RR_WANT="run-root.sh missing — drain worktree "
+  fi
+  fresh_git_repo >/dev/null
+  RR_ERR="$( cd "$FX_REPO" && PATH="$FX_BIN:$PATH" HOME="$FX_REPO/.fakehome" LOOMWRIGHT_CLAUDE_BIN="$FX_BIN/stub-claude" \
+      bash "$RRD/dispatch-pr-review.sh" "$PR" 2>&1 >/dev/null )"
+  RR_RC=$?
+  WT="$(expected_wt_path "$FX_REPO")"
+  H="$(pr_hash)"
+  wait_for_teardown "$FX_REPO" "$WT" "$FX_REPO/.supervisor/review-dispatch/$H.lock" || true
+  RR_LOGGED=0; grep -qF "$RR_WANT" <<<"$RR_ERR" && RR_LOGGED=1
+  [ "$RR_CASE" = refused ] && { grep -qF "test_refusal" <<<"$RR_ERR" || RR_LOGGED=0; }
+  RR_MARKER=0; [ -f "$FX_REPO/.supervisor/review-dispatch/$H" ] && RR_MARKER=1
+  RR_RAN=0; grep -qF "cwd=$WT" "$FX_CLAUDE_LOG" 2>/dev/null && RR_RAN=1
+  if [ "$RR_RC" -eq 0 ] && [ "$RR_LOGGED" -eq 1 ] && [ "$RR_MARKER" -eq 1 ] && [ "$RR_RAN" -eq 1 ]; then
+    ok "run-root $RR_CASE: logged '$RR_WANT…', dispatch still proceeded (marker written, claude ran in worktree)"
+  else
+    no "run-root $RR_CASE not fail-safe (rc=$RR_RC logged=$RR_LOGGED marker=$RR_MARKER ran=$RR_RAN err='$RR_ERR')"
+  fi
+  rm -rf "$(dirname "$FX_REPO")" "$RRD"
+done
 
 echo "== 15. (G1/AC2) same-branch detached-HEAD: worktree created at head SHA even when repo is ON the head branch =="
 # Repo is parked on the head branch (fresh_git_repo leaves us there). A non-detached

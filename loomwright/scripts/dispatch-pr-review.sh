@@ -774,6 +774,16 @@ fi
 # (a path git no longer lists is not an orphan) already covers a removal the log
 # never saw. (They ARE wired to the salvage — see SALVAGE_BIN above.)
 bash "$(dirname "$0")/worktree-audit.sh" note created "$WT_PATH" 2>/dev/null || true
+# Link the drain worktree to the dispatching checkout's run root (`run-root.sh mark`), so the
+# drain's token-ledger rows land in the run root's `.supervisor/`, not in a worktree deleted
+# afterwards. Fail-safe like the audit note: a missing run-root.sh or a refused/failed mark is
+# one `log` line and the dispatch continues.
+RUN_ROOT_SH="$(dirname "$0")/run-root.sh"
+if [ ! -f "$RUN_ROOT_SH" ]; then
+  log "run-root.sh missing — drain worktree $WT_PATH not linked to its run root"
+elif ! MARK_ERR="$(bash "$RUN_ROOT_SH" mark "$WT_PATH" "${REPO_TOPLEVEL:-$PWD}" 2>&1 >/dev/null)"; then
+  log "run-root.sh mark failed for $WT_PATH: ${MARK_ERR:-no reason given}"
+fi
 
 # ---- ⑤ write the RUN_LOG header (non-empty, machine-greppable) --------------
 # Written BEFORE the marker + launch so an in-flight drain is never an ambiguous

@@ -379,17 +379,25 @@ leg_doc() {
 # never edits them: a branch that changes the driver changes neither since its merge-base with
 # origin/main. Scoped to driver changes (#717): unscoped, the leg refused every later fix to the gate
 # itself, which the driver does not own. Skipped, uncounted, when origin/main is absent (a shallow or
-# offline clone) or the branch does not touch supervisor-next-step.sh.
+# offline clone) or the branch does not touch supervisor-next-step.sh. A branch that changes the driver
+# AND a gate script for one shared cause (the one-run-root change moved all three onto run-root.sh)
+# passes only when the driver still merely CALLS that script: it invokes `"$HERE/<script>"`, and its
+# own diff adds no join of its own (`agent_lifecycle` / `subtask_complete` / `terminal_for`) and no
+# write to a `.finalize-gate` file — the take-over this leg exists to catch.
 leg_scripts_unchanged() {
-  local mb f
+  local mb f added
   mb="$(git -C "$REPO" merge-base HEAD origin/main 2>/dev/null)"
   if [ -z "$mb" ]; then echo "  skip: origin/main not resolvable — the scripts-unchanged leg did not run"; return 0; fi
   if git -C "$REPO" diff --quiet "$mb" -- loomwright/scripts/supervisor-next-step.sh; then
     echo "  skip: the driver is unchanged on this branch — the scripts-unchanged leg did not run"; return 0
   fi
+  added="$(git -C "$REPO" diff "$mb" -- loomwright/scripts/supervisor-next-step.sh | grep -E '^\+[^+]')"
   for f in loomwright/scripts/guard-finalize-publish.sh loomwright/scripts/check-children-settled.sh; do
     if git -C "$REPO" diff --quiet "$mb" -- "$f"; then ok "AC3: $f byte-unchanged since the merge-base ($(printf '%s' "$mb" | cut -c1-7))"
-    else no "AC3: $f changed on this branch — the driver must call it, never edit it"; fi
+    elif grep -qF "\"\$HERE/${f##*/}\"" "$REPO/loomwright/scripts/supervisor-next-step.sh" \
+      && ! grep -qE 'agent_lifecycle|subtask_complete|terminal_for|>[[:space:]]*"?[^ ]*\.finalize-gate' <<<"$added"; then
+      ok "AC3: $f changed beside the driver, and the driver still only calls it (no join or marker write of its own added)"
+    else no "AC3: $f changed on this branch and the driver no longer merely calls it — the driver must call it, never take it over"; fi
   done
 }
 # payload <case> <n> — the n-th `call: --result '<json>'` payload of a case's results file
@@ -853,6 +861,34 @@ if b_exec finalize-children-unsettled --skip-children-check; then
     && jqo '.what == "finalize-merge"' && ok "B13: --skip-children-check ⇒ the user_skipped_children_check record, then the merge spawn" \
     || no "B13: --skip-children-check wrong ($(printf '%s' "$o1" | head -c 200))"
 fi
+# B13c — point 5 for a run in an unmarked LINKED worktree (its own run root): the driver's --root is
+# that worktree, its child ended in that worktree's log, and the primary holds no log for the session ⇒
+# finalize-children reads the run root's log (lw_run_root, absolute) and records exactly `settled`
+b_fin_linked() { # <driver> — sets LEG_MSG on failure
+  local drv="$1" lk jobf
+  new_scratch "$FIX/finalize-pr-base-verified" || { LEG_MSG="scratch not built"; return 1; }
+  lk="$CASE_DIR/linked"; jobf="$(ls "$FIX/finalize-pr-base-verified/input/jobs/pending")"
+  in_case /dev/null bash -c 'git worktree add -q -b scratch-linked "$1" main && mv .supervisor "$1/"' _ "$lk" >/dev/null 2>&1 \
+    || { LEG_MSG="linked worktree not set up"; return 1; }
+  CASE_ROOT="$lk"; CASE_ROOT_P="$(cd "$lk" && pwd -P)"
+  [ ! -e "$CASE_DIR/repo/.supervisor" ] || { LEG_MSG="the primary still holds a .supervisor/"; return 1; }
+  sn_call "$drv" --job ".supervisor/jobs/pending/$jobf" --skip-preflight-sync
+  sn_call "$drv" --result '{"confirmed":true}'; sn_call "$drv" --result '{"confirmed":true}'
+  jqo '.step == "execute" and .do == "spawn"' || { LEG_MSG="no execute spawn: $(printf '%s' "$NC_OUT" | head -c 160)"; return 1; }
+  in_case /dev/null bash -c 'printf "driver\n" > driver.sh' || { LEG_MSG="commit file not written"; return 1; }
+  sn_call "$drv" --result '{"subtask":"1","agent_id":"ac394bd015ea3ff94","status":"completed","gates":"passed"}'
+  in_case /dev/null bash -c 'git add -A && git commit -qm "feat: golden"' || { LEG_MSG="commit failed"; return 1; }
+  sn_call "$drv" --result '{"merged":[],"conflict":null,"refold":"ok"}'
+  [ ! -e "$CASE_DIR/repo/.supervisor/logs/$CASE_SID.jsonl" ] || { LEG_MSG="the primary grew a session log"; return 1; }
+  jqo '.what == "finalize-publish" and .children_check == "settled"' \
+    || { LEG_MSG="not a settled publish: $(printf '%s' "$NC_OUT" | head -c 200)"; return 1; }
+}
+LEG_MSG=""
+if b_fin_linked "$DRIVER"; then ok "B13c: a run in a linked worktree ⇒ finalize-children reads the run root's log ⇒ children_check settled"
+else no "B13c: linked-worktree finalize-children: $LEG_MSG"; fi
+if m="$(build_mutant rr '  rr="$(lw_run_root "$ROOT" 2>/dev/null)"; rrc=$?' '  rr="$(lw_repo_main "$ROOT" 2>/dev/null)"; rrc=$?')"; then
+  LEG_MSG=""; if b_fin_linked "$m"; then no "M-rr: the log built from lw_repo_main stayed settled"; else ok "M-rr: the log built from the first listed worktree ⇒ B13c red ($LEG_MSG)"; fi
+else no "M-rr: mutant not built"; fi
 # B14 — the merge report: a conflict STOPs (checkpoint, merged / not-merged lists); a refused re-fold
 # aborts (release_refold_refused, job → failed/); a merged list short of merge_order exits 2
 if b_exec execute-result-complete; then

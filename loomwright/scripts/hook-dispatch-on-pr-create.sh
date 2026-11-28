@@ -168,14 +168,15 @@ fi
 
 # ---- pr_created event (iq02 T04 3c) — RECORD ONLY, never alters dispatch ----
 # One {event:"pr_created", ts, url, session_id[, cc_session_id]} line appended to
-# the session log, resolved the way emit-lifecycle.sh resolves it (main worktree
-# root via loom-log-owner.sh; pre-existing .supervisor/ only; active state.md
+# the session log, resolved the way emit-lifecycle.sh resolves it (the run root
+# via run-root.sh's lw_run_root; pre-existing .supervisor/ only; active state.md
 # session id behind the run-ownership gate, else the payload session id). Runs in
 # a subshell, all output discarded, `|| true`: nothing here can change the gate
 # below or this script's exit status. phase-timing.sh reads it as the FINALIZE end.
 emit_pr_created() (
   . "$SCRIPT_DIR/loom-log-owner.sh" 2>/dev/null || exit 0
-  root="$(loom_main_root)" || exit 0
+  . "$SCRIPT_DIR/run-root.sh" 2>/dev/null || exit 0
+  root="$(lw_run_root)" || exit 0
   sup="$root/.supervisor"; st="$sup/state.md"
   if [ "$HD_HOST" = 1 ]; then
     # Host mode: the presence gate is the gate dir's own existence (never
