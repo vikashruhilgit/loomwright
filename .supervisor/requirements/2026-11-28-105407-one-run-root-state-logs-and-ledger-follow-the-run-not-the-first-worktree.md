@@ -1,6 +1,7 @@
 # One run root: state, logs and ledger follow the run's checkout, not the first listed worktree
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1016
 
 > GitHub issue: https://github.com/vikashruhilgit/loomwright/issues/996. Part A1 of 2. Part A2:
 > `2026-11-28-105408-every-first-worktree-caller-uses-the-run-root.md`.
@@ -245,3 +246,9 @@ loomwright/docs/ARCHITECTURE_CONTRACTS.md
 loomwright/docs/prompt-token-budgets.json
 docs/evidence/one-run-root-incident-replay.md
 changelog.d/one-run-root.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-28T23:52:30Z
+- **Brief:** .supervisor/jobs/done/2026-11-29-one-run-root-state-logs-ledger.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1016
