@@ -1,6 +1,7 @@
 # Every split test part is guarded against running on its own, and CI keeps it that way
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1008
 
 > GitHub issue: https://github.com/vikashruhilgit/loomwright/issues/994. Part B of 3. Parts A and A2:
 > `2026-11-28-092429-test-parts-refuse-to-run-standalone-and-never-touch-the-real-checkout.md`,
@@ -92,3 +93,9 @@ loomwright/scripts/test-setup-memory.sh
 loomwright/scripts/test-split-part-guards.sh
 .github/workflows/ci.yml
 changelog.d
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-28T14:37:36Z
+- **Brief:** .supervisor/jobs/done/2026-11-28-split-part-guards-ci-check.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1008
