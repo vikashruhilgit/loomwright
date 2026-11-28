@@ -1,6 +1,7 @@
 # Supervisor ACQUIRE works in a linked worktree: branch from origin/<base>, never check the base out
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1011
 
 > GitHub issue: https://github.com/vikashruhilgit/loomwright/issues/997.
 
@@ -92,3 +93,9 @@ loomwright/scripts/test-supervisor-next-step.sh
 loomwright/agents/supervisor.md
 loomwright/docs/prompt-token-budgets.json
 changelog.d
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-28T19:06:20Z
+- **Brief:** .supervisor/jobs/done/2026-11-28-supervisor-acquire-linked-worktree.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1011
