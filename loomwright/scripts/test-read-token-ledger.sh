@@ -629,7 +629,7 @@ fp_leg() { # <driver> — 0 when --run-id sums the three phase ledgers and --per
   fp_step plan-result '{}' "$(jq -cn --arg t "$lp" '{launch_pad_result: $t, session_id: "fp-lp-1"}')" || { FP_MSG="plan-result step failed"; return 1; }
   fp_step run-record "{\"run_fresh\":\"true\",\"run_spawn_epoch\":\"$ep\"}" '{"status_reason":"failed","no_pr_why":"fp","session_id":"cc-fp-9"}' || { FP_MSG="run-record step failed"; return 1; }
   fp_step drain-result '{"drain_fresh":"true","drain_kind":"first","item":"fp.md","pr":"https://github.com/o/r/pull/9"}' \
-    "$(jq -cn '{review_heal_result: "REVIEW_HEAL_RESULT:\n  decision: READY\n  termination_reason: converged\n  rounds: 1\n  fix_cycles: 0\n", session_id: "fp-dr-3"}')" \
+    "$(jq -cn '{review_heal_result: "REVIEW_HEAL_RESULT:\n  decision: READY\n  termination_reason: converged\n  rounds: 1\n  fix_cycles: 0\n", ready_sha: "5bcf89d", session_id: "fp-dr-3"}')" \
     || { FP_MSG="drain-result step failed"; return 1; }
   [ "$(grep -cE '^- [0-9TZ:-]+ session_id fp-(lp-1|sup-2|dr-3) \(fp\.md\) phase=(launch-pad|supervisor|drain)$' "$rf")" = 3 ] \
     || FP_MSG="the driver wrote no three phase lines: $(grep 'session_id' "$rf" | tr '\n' '|')"
