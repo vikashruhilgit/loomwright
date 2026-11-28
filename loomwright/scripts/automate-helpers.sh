@@ -420,7 +420,8 @@ _ge_protection_class() {
 #        # for the exact branch the same diff adds. Read with an explicit has()/!= null check:
 #        # missing/null ⇒ PARK.
 #     "ready_sha": "<sha>",                         # cond 2 — the drain's claim, cross-checked
-#        # against the LIVE `gh pr view --json headRefOid` (never trusted alone).
+#        # against the LIVE `gh pr view --json headRefOid` (never trusted alone). Absent, null
+#        # or "" ⇒ PARK: ready_sha_missing (never head_sha_moved; the live head is never substituted).
 #     "trust_unprotected": true|false,              # cond 4 override — a legitimate operator flag,
 #        # NOT a fact the gate can observe, so it stays a ctx input.
 #     "review_heal_result_path": "<path>",          # cond 1/1b cross-check — a file containing the
@@ -559,6 +560,8 @@ _ge_protection_class() {
 # (automate-followups/16, evaluated before the helper call): rules_gate_head_mismatch,
 # rules_gate_dirty_tree. New reasons added by base-branch-configurable (cond 6,
 # evaluated before classify-risk.sh): base_branch_unresolved, base_branch_mismatch.
+# New reason added by ready-sha-missing-not-head-sha-moved (cond 2, checked before the head
+# comparison): ready_sha_missing (an absent / null / "" ctx `ready_sha` — no head moved).
 gate_eval() {
   local url="$1" ctx="$2"
   shift 2 2>/dev/null || true
@@ -672,7 +675,13 @@ gate_eval() {
   fi
 
   # Condition 2 — live head SHA matches the drain's `ready_sha` claim, AND base == main.
-  local ready_sha; ready_sha="$(J '.ready_sha')"
+  # An absent / null / "" `ready_sha` is its own reason, `ready_sha_missing` — never `head_sha_moved`
+  # (no head moved; the claim was never made). Read with an explicit has()/!= null/!= "" check, NOT
+  # `J`: its `// "__MISSING__"` default coerces only null/false and keeps "" as "".
+  local ready_sha; ready_sha="$("$JQ" -r 'if has("ready_sha") and (.ready_sha != null) and (.ready_sha != "") then .ready_sha else "__MISSING__" end' "$ctx")"
+  if [ "$ready_sha" = "__MISSING__" ]; then
+    echo "PARK: ready_sha_missing"; return 0
+  fi
   if [ "$ready_sha" = "__MISSING__" ] || [ -z "$live_head" ] || [ "$ready_sha" != "$live_head" ]; then
     echo "PARK: head_sha_moved"; return 0
   fi

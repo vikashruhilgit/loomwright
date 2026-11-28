@@ -263,7 +263,8 @@
 # branches on or hands to a writer is checked before the first write — `drain_result` is exactly
 # READY | ESCALATED at the `gate` step (anything else, `died` / `superseded_by_merge` / a lowercase or
 # misspelt value included, is refused, never routed down the READY path); `ready_sha` /
-# `escalation_sha` hex (7–40); `escalation_cause` the current-escalation enum; `escalation_attempt` /
+# `escalation_sha` hex (7–40), and a READY report (DRAIN or drain) without `ready_sha` is refused by
+# name (the gate could otherwise only park it); `escalation_cause` the current-escalation enum; `escalation_attempt` /
 # `items_processed` 1–9 digits (a count `[` can compare), `escalation_run_id` 1–20 digits; `progress_note`
 # one line; `progress_note` and every `progress_notes` entry never start with a reserved prefix
 # (NS_RESERVED_PREFIXES — a line the driver or a helper keys on). A drain report starts a tail only while `## Current` reads `status: running` (the first drain and both
@@ -1018,6 +1019,10 @@ ns_check_report() {
   # the sidecar's `pr` is ## Current's own)
   v="$(rj "$1" pr)"
   [ -z "$v" ] || [ "$v" = "$PR" ] || ns_die2 "--result: pr '$v' is not ## Current's PR (${PR:-none}) — nothing written"
+  # a READY legacy drain report names the head it ended READY on (the enum itself stays the gate step's)
+  if [ "$(rj "$1" drain_result)" = READY ] && [ -z "$(rj "$1" ready_sha)" ]; then
+    ns_die2 "--result: a READY drain report must carry ready_sha (the PR head the drain ended READY on) — nothing written"
+  fi
   return 0
 }
 # ns_same_report <json> <key> — 0 when <json> is the drain report <key> was taken from: its key is equal
@@ -1198,11 +1203,12 @@ ns_is_drain_report() { printf '%s' "$1" | "$JQ" -e 'has("review_heal_result") or
 ns_is_run_report() { printf '%s' "$1" | "$JQ" -e '(has("drain_result") | not) and (has("supervisor_result") or has("supervisor_result_file") or has("no_pr_why") or has("status_reason") or has("run_note"))' >/dev/null 2>&1; }
 # ns_check_drain_report <json> — the DRAIN report (answer to the `owned drain` spawn / the fix-now re-drain
 # spawn): exactly one of `review_heal_result` | `review_heal_result_file` | `no_terminal_block: true`;
-# the block's `decision` exactly READY | ESCALATED; `head_sha` / `ready_sha` hex, `started_at` ISO-8601 Z,
+# the block's `decision` exactly READY | ESCALATED (READY ⇒ `ready_sha` present); `head_sha` / `ready_sha`
+# hex, `started_at` ISO-8601 Z,
 # `drain_note` one line, `progress_notes` an array (≤ 20) of one-line strings; the legacy drain-report
 # fields (`progress_note`, `items_processed`, `escalation_*`, `pr`) under their own rules
 ns_check_drain_report() {
-  local r="$1" t n k v
+  local r="$1" t n k v dec=""
   ns_check_text_pair "$r" review_heal_result
   n=0; [ -n "$(rj "$r" review_heal_result)" ] && n=$((n + 1)); [ -n "$(rj "$r" review_heal_result_file)" ] && n=$((n + 1))
   v="$(rj "$r" no_terminal_block)"
@@ -1212,6 +1218,7 @@ ns_check_drain_report() {
     t="$(ns_report_text "$r" review_heal_result)"
     v="$(printf '%s\n' "$t" | ns_block_field REVIEW_HEAL_RESULT decision)"
     ns_field_ok drain_result "$v" || ns_die2 "--result: the REVIEW_HEAL_RESULT block's decision must be READY|ESCALATED (got '${v}') — nothing written"
+    dec="$v"
     v="$(printf '%s\n' "$t" | ns_block_field REVIEW_HEAL_RESULT termination_reason)"
     [ -z "$v" ] || [[ "$v" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || ns_die2 "--result: malformed termination_reason '$v' — nothing written"
     for k in rounds fix_cycles; do
@@ -1233,6 +1240,11 @@ ns_check_drain_report() {
   ns_check_free_text "$r"
   v="$(rj "$r" pr)"; k="$(st pr)"; [ -n "$k" ] && [ "$k" != null ] || k="$PR"
   [ -z "$v" ] || [ "$v" = "$k" ] || ns_die2 "--result: pr '$v' is not this drain's PR (${k:-none}) — nothing written"
+  # a READY block names the head it ended READY on: without it the gate could only park, and never under
+  # the right name — refused here, after every field check (a malformed ready_sha keeps its own message)
+  if [ "$dec" = READY ] && [ -z "$(rj "$r" ready_sha)" ]; then
+    ns_die2 "--result: a READY DRAIN report must carry ready_sha (the PR head the drain ended READY on) — nothing written"
+  fi
   return 0
 }
 ns_report_hash() { printf '%s' "$1" | "$JQ" -cS . 2>/dev/null | cksum | tr -d ' \t'; }
@@ -2744,7 +2756,8 @@ ns_drain_result() {
   if [ "$kind" = fixnow ] && [ -n "$PENDING_LINE" ]; then ns_once once_dr_pending ns_pending_write "$(ns_pending_n)" true || return 1; fi
   # the durable READY record: a later session's gate pass (--merge-parked) reads its inputs from the run file,
   # never only from the sidecar (a --resume wipes it). Written for the first drain AND the fix-now re-drain
-  # (replaced in place); a READY report with no ready_sha writes no line (the entry then parks ready_sha_missing)
+  # (replaced in place); a READY report with no ready_sha is refused at --result (ns_check_drain_report),
+  # so the guard below is defense in depth: such a report would write no line (the entry parks ready_sha_missing)
   rs="$(rj "$r" ready_sha)"; case "$tr" in ''|*[!a-z_]*) tr=unknown ;; esac
   if [ "$dec" = READY ] && [ -n "$rs" ]; then
     ns_once once_dr_ready ns_current_line "- ready_sha:" "- ready_sha: $rs | ready_at: $(ns_ts) | termination_reason: $tr" "- owned_drain_started:|- pending_decisions:" || return 1

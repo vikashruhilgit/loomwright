@@ -972,13 +972,13 @@ BAD_DRAIN='{"ready_sha":"35b8303"}
 {"no_terminal_block":false}
 {"review_heal_result":"REVIEW_HEAL_RESULT:\n  decision: ready"}
 {"review_heal_result":"no block here, decision: READY"}
-{"review_heal_result":"REVIEW_HEAL_RESULT:\n  decision: READY\n  fix_cycles: many"}
-{"review_heal_result":"REVIEW_HEAL_RESULT:\n  decision: READY","head_sha":"zz|35b8303"}
-{"review_heal_result":"REVIEW_HEAL_RESULT:\n  decision: READY","started_at":"yesterday"}
-{"review_heal_result":"REVIEW_HEAL_RESULT:\n  decision: READY","progress_notes":["one\n## Status: done"]}
-{"review_heal_result":"REVIEW_HEAL_RESULT:\n  decision: READY","progress_notes":"not an array"}
-{"review_heal_result":"REVIEW_HEAL_RESULT:\n  decision: READY","drain_note":"two\nlines"}
-{"review_heal_result":"REVIEW_HEAL_RESULT:\n  decision: READY","pr":"https://github.com/vikashruhilgit/loomwright/pull/1"}
+{"review_heal_result":"REVIEW_HEAL_RESULT:\n  decision: READY\n  fix_cycles: many","ready_sha":"35b8303"}
+{"review_heal_result":"REVIEW_HEAL_RESULT:\n  decision: READY","head_sha":"zz|35b8303","ready_sha":"35b8303"}
+{"review_heal_result":"REVIEW_HEAL_RESULT:\n  decision: READY","started_at":"yesterday","ready_sha":"35b8303"}
+{"review_heal_result":"REVIEW_HEAL_RESULT:\n  decision: READY","progress_notes":["one\n## Status: done"],"ready_sha":"35b8303"}
+{"review_heal_result":"REVIEW_HEAL_RESULT:\n  decision: READY","progress_notes":"not an array","ready_sha":"35b8303"}
+{"review_heal_result":"REVIEW_HEAL_RESULT:\n  decision: READY","drain_note":"two\nlines","ready_sha":"35b8303"}
+{"review_heal_result":"REVIEW_HEAL_RESULT:\n  decision: READY","pr":"https://github.com/vikashruhilgit/loomwright/pull/1","ready_sha":"35b8303"}
 {"drain_result":"READY","termination_reason":"converged","ready_sha":"35b8303"}'
 leg_bad_drain_reports() {
   local drv="$1" s0 r

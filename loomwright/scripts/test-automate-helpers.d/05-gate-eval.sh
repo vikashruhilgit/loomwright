@@ -107,6 +107,31 @@ else
 fi
 reset_live
 
+# An absent / null / "" ready_sha with the live head UNCHANGED is its own reason, ready_sha_missing —
+# never head_sha_moved (no head moved; the drain never made the claim). `""` is the driver's own
+# missing-value shape, the one `J`'s `// "__MISSING__"` default leaves as "".
+for RS in absent null empty; do
+  case "$RS" in
+    absent) RS_CTX="$(pass_ctx | jq 'del(.ready_sha)')" ;;
+    null)   RS_CTX="$(pass_ctx | jq '.ready_sha=null')" ;;
+    empty)  RS_CTX="$(pass_ctx | jq '.ready_sha=""')" ;;
+  esac
+  gate "$RS_CTX"
+  if [ "$RUN_OUT" = "PARK: ready_sha_missing" ] && [ "$(merges)" -eq 0 ]; then
+    ok "gate fail-closed: $RS ready_sha, live head unchanged ⇒ PARK: ready_sha_missing (never head_sha_moved), no merge"
+  else
+    no "gate $RS ready_sha wrong — expected PARK: ready_sha_missing (out='$RUN_OUT' merges=$(merges))"
+  fi
+done
+# … and a present ready_sha that differs from the unchanged live head still parks head_sha_moved
+gate "$(pass_ctx | jq --arg s "$E_TIP" '.ready_sha=$s')"
+if [ -n "$E_TIP" ] && [ "$E_TIP" != "$E_PR_HEAD" ] && [ "$RUN_OUT" = "PARK: head_sha_moved" ] && [ "$(merges)" -eq 0 ]; then
+  ok "gate fail-closed: a present ready_sha ≠ the live head still ⇒ PARK: head_sha_moved, no merge"
+else
+  no "gate ready_sha mismatch wrong — expected PARK: head_sha_moved (out='$RUN_OUT' merges=$(merges))"
+fi
+reset_live
+
 # --- Condition 3 — self-resolved via a SEPARATE `gh pr view --json reviewDecision` ---
 printf '{"reviewDecision":"CHANGES_REQUESTED"}\n' > "$GH_STUB_DIR/pr-view-rd.json"
 gate "$(pass_ctx)"
