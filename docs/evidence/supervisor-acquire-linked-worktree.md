@@ -105,7 +105,10 @@ RESULT: FAILED
 
 `loomwright/scripts/test-supervisor-next-step.sh` has a B21 leg family for this scenario. It covers the branch
 created at `origin/main` with no base checkout, reuse at the `origin/main` tip, the stale-local collision park, a
-failed fetch after an earlier fetch, and an `origin/main` that never resolves. The B20 `origin/HEAD →
-development` leg now asserts that the feature branch starts at `origin/development`, that no local
-`development` is created and that FINALIZE point 4 passes. Every golden case is still byte-identical except the
-`acquire-branch-collision` inspect hint, which now reads `git diff origin/main...feature/golden-collide --stat`.
+failed fetch after an earlier fetch, and an `origin/main` that never resolves. Three more legs pin the start-point
+rule: a local `main` equal to `origin/main`, a local `main` one `git merge --no-ff` ahead of it (the
+`/automate --parallel` Serialize shape, where the branch must start at the local merge tip), and a diverged
+local `main` (the branch starts at `origin/main`). The B20 `origin/HEAD → development` leg now asserts that the
+feature branch starts at `origin/development`, that no local `development` is created and that FINALIZE point 4
+passes. Every golden case is byte-identical: the `acquire-branch-collision` inspect hint names the start ref,
+which is the local `main` there (`git diff main...feature/golden-collide --stat`).
