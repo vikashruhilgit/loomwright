@@ -104,7 +104,7 @@
 # on the written path, before git, `pwd -P` or any file read is touched.
 #
 # No-op (exit 0) when: empty stdin, broken/absent jq, the written path is not
-# the main worktree's `.supervisor/state.md`, no `state.md`, no run id in it,
+# the run root's `.supervisor/state.md`, no `state.md`, no run id in it,
 # a TERMINAL run, no `session_id` in the payload, a sidecar that already
 # exists, a log whose first line ALREADY records an owner (that owner stands —
 # never contradict it), a clock that cannot produce a UTC ISO-8601 instant, or
@@ -168,12 +168,14 @@ case "$TARGET_PATH" in
     ;;
 esac
 
-# ---- Worktree-safe anchoring (R1 — same idiom as emit-progress-event.sh) -----
-# Resolve the MAIN worktree BY NAME: `git worktree list --porcelain`'s first
-# entry is always the main worktree, correct from inside any linked worktree
-# (including a DETACHED one). NEVER bare `$PWD`. A failed cross-check exits 0 —
-# this script never guesses which checkout it is seeding.
-main_root="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+# ---- Run-root anchoring (R1 — same rule as emit-progress-event.sh) -----------
+# run-root.sh's `lw_run_root`: the run's own checkout (primary or linked), or
+# the checkout a marked worker worktree was created by — never the repo's first
+# listed worktree, NEVER bare `$PWD`. A dangling link or a failed cross-check
+# exits 0 — this script never guesses which checkout it is seeding.
+# shellcheck source=run-root.sh
+. "$(dirname "${BASH_SOURCE[0]:-$0}")/run-root.sh" 2>/dev/null || exit 0
+main_root="$(lw_run_root)" || exit 0   # 1: not a repo; 3: dangling link (its one stderr line) — write nothing
 [ -n "$main_root" ] && [ -d "$main_root" ] || exit 0
 top="$(git -C "$main_root" rev-parse --path-format=absolute --show-toplevel 2>/dev/null)"
 [ "$top" = "$main_root" ] || exit 0

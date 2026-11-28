@@ -583,6 +583,26 @@ printf 'not json' > "$TMP_PAYLOADS/bad3c.json"; run_wrapper "$WD3C" "feature/exa
   && ok "3c: malformed payload -> exit 0, no extra event" || no "3c: malformed payload leg wrong"
 rm -rf "$WD3C" "$WD3N"
 
+echo "== T04-3c linked. a run in a linked worktree: pr_created lands in ITS log, never the primary's =="
+# The primary holds another run's live state (sess-primary); the PR is created from an unmarked
+# linked worktree with its own live run (sess-linked) — its own run root (run-root.sh).
+WD3P="$(make_wd "running" "feature/example")"
+( cd "$WD3P" && git init -q . && git config user.email t@t && git config user.name t && echo s > s && git add s && git commit -qm i ) >/dev/null 2>&1
+printf -- '- session_id: sess-primary\n' >> "$WD3P/.supervisor/state.md"
+WD3L="$WD3P-linked"
+git -C "$WD3P" worktree add -q -b feature/linked "$WD3L" >/dev/null 2>&1
+mkdir -p "$WD3L/.supervisor"
+printf '## Session\n- status: running\n- branch: feature/linked\n- session_id: sess-linked\n' > "$WD3L/.supervisor/state.md"
+run_wrapper "$WD3L" "feature/linked" "$FIXTURE"
+EVL="$(jq -c 'select(.event=="pr_created")' "$WD3L/.supervisor/logs/sess-linked.jsonl" 2>/dev/null)"
+[ "$RUN_RC" -eq 0 ] && [ "$(printf '%s' "$EVL" | jq -r '.url' 2>/dev/null)" = "$PR" ] \
+  && [ "$(printf '%s' "$EVL" | jq -r '.session_id' 2>/dev/null)" = "sess-linked" ] \
+  && ok "3c linked: pr_created in the linked run root's own session log" || no "3c linked: pr_created missing/wrong in the linked log ($EVL)"
+[ ! -e "$WD3P/.supervisor/logs" ] && ok "3c linked: nothing written under the primary's .supervisor/" \
+  || no "3c linked: the primary gained $(ls "$WD3P/.supervisor/logs" 2>/dev/null | tr '\n' ' ')"
+git -C "$WD3P" worktree remove --force "$WD3L" >/dev/null 2>&1
+rm -rf "$WD3P" "$WD3L"
+
 echo
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1

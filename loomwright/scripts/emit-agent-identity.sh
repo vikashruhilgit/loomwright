@@ -5,7 +5,7 @@
 # IN DISCIPLINE on emit-token-ledger.sh and emit-progress-event.sh (read those
 # headers first — this file inherits their conventions exactly): `set -u` with
 # NO `set -e`, `trap 'exit 0' EXIT`, a stdin read that no-ops on empty, and the
-# main-checkout log-directory resolution that refuses to guess.
+# run-root log-directory resolution that refuses to guess.
 #
 # WHY THIS EXISTS
 # ----------------
@@ -70,11 +70,13 @@ AGENT_TYPE="$(printf '%s' "$INPUT" | jq -r 'if (.tool_input.subagent_type | type
 # in a JSONL field is a corrupt line for every downstream reader.
 case "$AGENT_ID" in *[!A-Za-z0-9_-]*) exit 0 ;; esac
 
-# ---- Where the log lives — the main checkout, never a guess ------------------
-# Identical to emit-progress-event.sh: a worktree's `.supervisor/` is not the
-# project's, so resolve the FIRST entry of `git worktree list` (the main
-# checkout) and refuse when that is not a toplevel.
-main_root="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+# ---- Where the log lives — the run root, never a guess -----------------------
+# Identical to emit-progress-event.sh: run-root.sh's `lw_run_root` — the run's
+# own checkout, or the checkout a marked worker worktree was created by (never
+# the repo's first listed worktree) — and refuse when that is not a toplevel.
+# shellcheck source=run-root.sh
+. "$(dirname "${BASH_SOURCE[0]:-$0}")/run-root.sh" 2>/dev/null || exit 0
+main_root="$(lw_run_root)" || exit 0   # 1: not a repo; 3: dangling link (its one stderr line) — write nothing
 [ -n "$main_root" ] && [ -d "$main_root" ] || exit 0
 top="$(git -C "$main_root" rev-parse --path-format=absolute --show-toplevel 2>/dev/null)"
 [ "$top" = "$main_root" ] || exit 0

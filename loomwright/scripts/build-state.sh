@@ -19,14 +19,16 @@
 # Usage: build-state.sh <session_id> [main_root]
 #   session_id  — required; the log-file basename (join key resolved by
 #                 emit-progress-event.sh / emit-token-ledger.sh).
-#   main_root   — optional; when omitted, resolved via the SAME
-#                 worktree-safe anchoring emit-progress-event.sh uses (see
-#                 that file's header for the R1 rationale — first porcelain
-#                 `git worktree list` entry + a `--show-toplevel`
-#                 cross-check, never `$PWD`, never a $PWD fallback). Accepting
-#                 it as an optional 2nd arg lets a caller that already
-#                 resolved it (the emitter) skip re-deriving it, so both
-#                 write against the identical root in the same invocation.
+#   main_root   — optional; when omitted, resolved via the SAME run-root
+#                 rule emit-progress-event.sh uses (run-root.sh's
+#                 `lw_run_root`: the run's own checkout, or the checkout a
+#                 marked worker worktree was created by; a dangling link,
+#                 a missing run-root.sh or no repo exits 0 and writes
+#                 nothing — never a $PWD fallback), then a `--show-toplevel`
+#                 cross-check. Accepting it as an optional 2nd arg lets a
+#                 caller that already resolved it (the emitter) skip
+#                 re-deriving it, so both write against the identical root
+#                 in the same invocation.
 #
 # DERIVATION IS EVIDENCE-ONLY — a projector that guesses is the same lie in
 # a new place. Table (verbatim from the authoring brief, Subtask 1, updated
@@ -152,10 +154,12 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 0
 fi
 
-# ---- Worktree-safe anchoring (same policy as emit-progress-event.sh) --------
+# ---- Run-root anchoring (run-root.sh — same rule as emit-progress-event.sh) -
 MAIN_ROOT="${2:-}"
 if [ -z "$MAIN_ROOT" ]; then
-  MAIN_ROOT="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+  # shellcheck source=run-root.sh
+  . "$(dirname "${BASH_SOURCE[0]:-$0}")/run-root.sh" 2>/dev/null || exit 0
+  MAIN_ROOT="$(lw_run_root)" || exit 0   # 1: not a repo; 3: dangling link (its one stderr line) — write nothing
 fi
 [ -n "$MAIN_ROOT" ] && [ -d "$MAIN_ROOT" ] || exit 0
 TOP="$(git -C "$MAIN_ROOT" rev-parse --path-format=absolute --show-toplevel 2>/dev/null)"

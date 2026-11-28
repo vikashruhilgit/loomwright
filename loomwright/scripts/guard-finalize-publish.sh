@@ -45,9 +45,19 @@
 # exits 1. HEAD moving after the marker invalidates it: re-run write-marker before every publish
 # (Phase 4.5 heal pushes included) — it re-checks the children each time.
 #
-# WHERE: `.supervisor/` is read from the MAIN worktree (loom_main_root, loom-log-owner.sh — the same
-# anchoring build-state.sh and the emitters use, sourced), so a session whose project dir is a LINKED
-# worktree still sees the run. HEAD and the current branch are read from the checkout each publish
+# WHERE (run-root.sh, sourced — the one run-root rule every writer uses): `.supervisor/` is read from
+# a RUN ROOT. SESSION_ROOT = `lw_run_root "$PROJ"`: the project dir's own checkout (primary or linked),
+# or, for a worker / review-drain worktree, the run root it was linked to at creation (`run-root.sh
+# mark`). A link naming a checkout that no longer exists denies every publish `guard_unavailable:
+# run_root_link_dangling` and write-marker refuses `run_root_link_dangling`; a project dir outside any
+# repo falls back to the project dir itself. run-root.sh missing denies every publish
+# `guard_unavailable: run-root.sh missing` and write-marker refuses `helper_missing`. The guard checks
+# EVERY run root a publish touches (CHECK_ROOTS): SESSION_ROOT, the run root of each KNOWN publish dir
+# inside a checkout, and — when any publish dir is UNKNOWN — every run root in the repo
+# (`lw_repo_run_roots`, the FULL `git worktree list`, never its first entry; cannot list => deny). Each
+# root that holds a live run gets steps (iv-b)-(vi) with that root's state, logs and marker, so an
+# unknown target is in scope of EVERY live run in the repo, and a known target never reads the repo's
+# first listed worktree. HEAD and the current branch are read from the checkout each publish
 # RUNS IN — the payload's `cwd` moved by any `cd` / `git -C` before it (step (iv)'s walk), never just
 # the session's project dir: a session in the main checkout that runs `cd <other-worktree> && git push`
 # publishes that worktree's branch, not the run's. write-marker still records the project dir's HEAD.
@@ -61,7 +71,8 @@
 # to load with the switch ON denies every publish (`guard_unavailable`) and write-marker refuses
 # `helper_missing` — the marker dir is unknowable;
 # likewise an unresolvable gate dir (an unsafe/unwritable per-user D1 root, host-mode.sh header)
-# denies every publish and write-marker refuses `gate_dir_unresolvable`. PRESENCE GATE: the guard
+# denies every publish and write-marker refuses `gate_dir_unresolvable` (and, for a dangling
+# run-root link, `run_root_link_dangling` — WHERE above). PRESENCE GATE: the guard
 # path resolves through `lw_gate_state_dir_existing` (never creates); only write-marker, a gate
 # writer, may create the per-user D1 root. An ABSENT gate dir has no marker, so a live repo seed is
 # denied exactly as with an empty gate dir, and a non-live one is allowed at (ii).
@@ -70,7 +81,9 @@
 #   (i)   raw payload contains neither `push` nor `create`         -> allow
 #   (ii)  no `.supervisor/state.md`, no session_id, or status not running|checkpoint
 #         (canonical `- status:` or bold `- **status:**`), AND no `/automate` run spawn pending
-#         (a `.supervisor/automate/*.next-step.json` waiting on run-result, #937)
+#         (a `.supervisor/automate/*.next-step.json` waiting on run-result, #937) — at SESSION_ROOT
+#         and, when the project dir is a checkout, at every other run root of its repo
+#         (`lw_repo_run_roots`; the list failing reads as gated)
 #                                                                  -> UNGATED: the FINALIZE gates
 #         below are off, but the walk still runs for (iv-a), then allows. (Before (iv-a) this step
 #         allowed outright.)
@@ -95,15 +108,18 @@
 #         `.claude/settings.local.json` or a `.claude/settings.json` holding a secret shape (and, when
 #         the same command also commits, the files on disk); checker missing / exit 3 -> deny
 #         guard_unavailable. No opt-out. Then UNGATED -> allow.
+#   Steps (iv-b)-(vi) run once per run root in CHECK_ROOTS (WHERE above), in order; every root
+#   passing -> allow.
 #   (iv-b) run-spawn gate (#937): a pending `/autonomous run` spawn -> every publish in its run's
 #         checkout is denied `automate_run_unrun` unless a session other than the spawn's floor names
-#         the publish's branch (the spawn's own Supervisor); then no live run -> allow
+#         the publish's branch (the spawn's own Supervisor); then no live run at this root -> next root
 #   (v)   session join (below): names which session is publishing, for the deny reason only
-#   (vi)  scope: every publish runs outside the run's checkout — not a git checkout, another repo,
-#         a DETACHED linked worktree (the review-drain sibling), or a branch other than state.md's
-#         `- branch:` -> allow. Otherwise                           -> deny unless the marker exists,
-#         names children_check settled|no_identity_rows|skipped, and its head_sha equals the HEAD of
-#         every in-scope checkout.
+#   (vi)  scope: every publish runs outside this root's run — not a git checkout, a checkout whose run
+#         root is another one (another repo, another worktree's own run), a DETACHED linked worktree
+#         (the review-drain sibling), or a branch other than state.md's `- branch:` -> next root. An
+#         unknown target is always in scope. Otherwise              -> deny unless this root's
+#         marker exists, names children_check settled|no_identity_rows|skipped, and its head_sha
+#         equals the HEAD of every in-scope checkout.
 #
 # KNOWN LIMITS (allowed, not detected — the guard is a tripwire for the documented publish steps,
 # not a sandbox): a publish behind a variable or alias (`$G push`, `g=git; $g push`, a git alias such
@@ -152,10 +168,14 @@ REASON_FIRST="run FINALIZE point 5 first"
 NL='
 '
 
-# The shared rules (main-worktree anchoring + log ownership) — sourced, never restated.
+# The shared rules (log ownership; the run-root rule) — sourced, never restated.
 HELPER_OK=0
 # shellcheck source=loom-log-owner.sh
 . "$HERE/loom-log-owner.sh" 2>/dev/null && HELPER_OK=1
+# RR_OK says run-root.sh loaded (lw_run_root / lw_repo_run_roots, header WHERE).
+RR_OK=0
+# shellcheck source=run-root.sh
+. "$HERE/run-root.sh" 2>/dev/null && RR_OK=1
 # Host mode (header): HOST_ON is the switch; HOST_HELPER_OK says the resolver loaded.
 HOST_HELPER_OK=0; HOST_ON=0
 # shellcheck source=host-mode.sh
@@ -164,17 +184,33 @@ if [ "$HOST_HELPER_OK" = 1 ]; then lw_host_mode && HOST_ON=1
 elif [ "${LOOMWRIGHT_HOST_MODE:-}" = "1" ]; then HOST_ON=1; fi
 
 # ---- shared: where `.supervisor/` lives -----------------------------------------------------------
-# The MAIN worktree, resolved by loom_main_root — the same place build-state.sh and the emitters write
-# it — so a session whose project dir is a LINKED worktree still finds the run's state.md. Falls back
-# to the project dir when unresolvable (not a git repo, helper missing).
+# A RUN ROOT (header WHERE), resolved by run-root.sh's lw_run_root — the same place build-state.sh and
+# the emitters write it. SESSION_ROOT / SESSION_RC: lw_run_root of the project dir, computed once
+# (session_root): 0 = a checkout's run root, 3 = a dangling worker-worktree link, 1 = not a repo
+# (or run-root.sh missing) — only 1 falls back to the project dir.
 ROOT=""; STATE_MD=""; LOG_DIR=""; REPO_STATE_MD=""; GATE_STATE_MD=""; GATE_UNRESOLVED=0; GATE_ABSENT=0
-# resolve_root [create] — `create` only from write-marker (a gate WRITER: lw_gate_state_dir may create
-# the per-user D1 root); the guard path passes nothing and resolves through the non-creating
+SESSION_ROOT=""; SESSION_RC=""
+session_root() {
+  [ -n "$SESSION_RC" ] && return 0
+  SESSION_RC=1
+  [ "$RR_OK" = 1 ] || return 0
+  SESSION_ROOT="$(lw_run_root "$PROJ" 2>/dev/null)"; SESSION_RC=$?
+  [ "$SESSION_RC" != 0 ] || [ -n "$SESSION_ROOT" ] || SESSION_RC=1
+  return 0
+}
+# resolve_root [create] [root] — `create` only from write-marker (a gate WRITER: lw_gate_state_dir may
+# create the per-user D1 root); the guard path passes nothing and resolves through the non-creating
 # lw_gate_state_dir_existing, where an ABSENT gate dir (no run has created gate state yet) leaves
-# GATE_ABSENT=1: no marker can exist, so a live repo seed is still denied (never allowed).
+# GATE_ABSENT=1: no marker can exist, so a live repo seed is still denied (never allowed). <root>
+# names the run root to read (the guard's per-root loop); without it, SESSION_ROOT.
 resolve_root() {
   local _rc=0
-  [ "$HELPER_OK" = 1 ] && ROOT="$(loom_main_root "$PROJ" 2>/dev/null)"
+  ROOT="${2:-}"; GATE_UNRESOLVED=0; GATE_ABSENT=0
+  if [ -z "$ROOT" ]; then
+    session_root
+    [ "$SESSION_RC" = 3 ] && [ "${1:-}" != create ] && deny "guard_unavailable: run_root_link_dangling (the project dir $PROJ is a worktree linked to a run root that no longer exists; remove the worktree or re-mark it with run-root.sh mark)"
+    [ "$SESSION_RC" = 0 ] && ROOT="$SESSION_ROOT"
+  fi
   [ -n "$ROOT" ] || ROOT="$PROJ"
   STATE_MD="$ROOT/.supervisor/state.md"
   LOG_DIR="$ROOT/.supervisor/logs"
@@ -415,7 +451,10 @@ if [ "${1:-}" = "write-marker" ]; then
   done
   command -v jq >/dev/null 2>&1 || refuse "jq_missing"
   [ "$HELPER_OK" = 1 ] || refuse "helper_missing"
+  [ "$RR_OK" = 1 ] || refuse "helper_missing"
   [ "$HOST_ON" = 1 ] && [ "$HOST_HELPER_OK" != 1 ] && refuse "helper_missing"
+  session_root
+  [ "$SESSION_RC" = 3 ] && refuse "run_root_link_dangling"
   resolve_root create
   [ "$GATE_UNRESOLVED" = 1 ] && refuse "gate_dir_unresolvable"
   read_live_session || refuse "no_active_session"
@@ -512,22 +551,53 @@ esac
 # (ii) not a live Supervisor run of this repo -> allow (no jq). Host mode with an unloadable resolver
 # cannot tell, so it is never "not live": it falls through and every publish is denied after (iv).
 resolve_root
-HOST_UNRESOLVED=0; LIVE=0
+HOST_UNRESOLVED=0
 # an `/automate` run spawn that has not been answered (#937) keeps the guard on even with no live run:
 # a stale, finished or absent state.md must not make a publish around the spawn free. Builtin glob +
 # a builtin read per sidecar; no external program on this path (none may be on PATH).
+# root_spawn_pending <dir> — exit 0 when <dir>/.supervisor/automate holds a sidecar waiting on run-result
+root_spawn_pending() {
+  local _sc _c
+  for _sc in "$1"/.supervisor/automate/*.next-step.json; do
+    [ -f "$_sc" ] || continue
+    _c=""; IFS= read -r -d '' _c < "$_sc" || true
+    case "$_c" in *'"next": "run-result"'*|*'"next":"run-result"'*) return 0 ;; esac
+  done
+  return 1
+}
 SPAWN_PENDING=0
-for _sc in "$ROOT"/.supervisor/automate/*.next-step.json "$PROJ"/.supervisor/automate/*.next-step.json; do
-  [ -f "$_sc" ] || continue
-  _c=""; IFS= read -r -d '' _c < "$_sc" || true
-  case "$_c" in *'"next": "run-result"'*|*'"next":"run-result"'*) SPAWN_PENDING=1; break ;; esac
-done
-# GATED=0: no live run and no pending spawn. The FINALIZE gates below do not apply, but the walk still
-# runs so step (iv-a)'s permission-file check sees every publish; GATED=0 then allows after it.
+{ root_spawn_pending "$ROOT" || root_spawn_pending "$PROJ"; } && SPAWN_PENDING=1
+# repo_gated — exit 0 when ANOTHER run root of the session's repo holds a live run or a pending spawn,
+# or when the repo's worktrees cannot be listed (return 4: cannot tell). Each root is read in a
+# subshell, so the session root's globals stay as resolve_root left them.
+repo_gated() {
+  local _list _rc=0 _r
+  _list="$(lw_repo_run_roots "$SESSION_ROOT" 2>/dev/null)" || _rc=$?
+  [ "$_rc" = 4 ] && return 0
+  [ "$_rc" = 0 ] || return 1
+  while IFS= read -r _r; do
+    [ -n "$_r" ] && [ "$_r" != "$SESSION_ROOT" ] || continue
+    root_spawn_pending "$_r" && return 0
+    ( resolve_root "" "$_r"
+      [ "$HOST_ON" = 1 ] && { [ "$HOST_HELPER_OK" != 1 ] || [ "$GATE_UNRESOLVED" = 1 ]; } && exit 0
+      read_live_session ) && return 0
+  done <<EOF
+$_list
+EOF
+  return 1
+}
+# GATED=0: no live run and no pending spawn at the session root, nor (the project dir being a checkout)
+# at any other run root of its repo — a superset of the old single main-worktree read. A project dir
+# outside any repo reads only its own `.supervisor/`. The FINALIZE gates below do not apply, but the
+# walk still runs so step (iv-a)'s permission-file check sees every publish; GATED=0 then allows
+# after it. run-root.sh missing cannot tell where any run lives: gated, and denied after (iv).
 GATED=1
 if [ "$HOST_ON" = 1 ] && { [ "$HOST_HELPER_OK" != 1 ] || [ "$GATE_UNRESOLVED" = 1 ]; }; then HOST_UNRESOLVED=1
-elif read_live_session; then LIVE=1
-elif [ "$SPAWN_PENDING" != 1 ]; then GATED=0; fi
+elif [ "$RR_OK" != 1 ]; then :
+elif read_live_session; then :
+elif [ "$SPAWN_PENDING" = 1 ]; then :
+elif [ "$SESSION_RC" = 0 ] && repo_gated; then :
+else GATED=0; fi
 
 # ---- (iv-a) PERMISSION FILES: every publish, live run or not, every session ---------------------
 # check-permission-files.sh refuses an outgoing commit (or a staged change) that adds
@@ -892,6 +962,7 @@ cmd_has_publish "$CMD" 0 || allow
 # a quoted `(` / `)` anywhere: the directory walk is not trusted -> an unknown target, in scope
 [ "$PAREN_UNSURE" = 1 ] && PUB_DIRS[${#PUB_DIRS[@]}]="$UNK"
 [ "$HOST_UNRESOLVED" = 1 ] && deny "guard_unavailable: host-mode.sh missing or gate state dir unresolvable (host mode cannot locate the run's state)"
+[ "$RR_OK" = 1 ] || deny "guard_unavailable: run-root.sh missing (the guard cannot tell which checkout holds the run)"
 
 # (iv-a) PERMISSION FILES — perm_check_dir (defined before step (iii)) on each publish's own checkout;
 # an unknown target is checked at BASE_DIR, and a directory that is not a checkout has nothing to publish.
@@ -906,6 +977,38 @@ for pd in "${PUB_DIRS[@]}"; do
 done
 [ "$GATED" = 1 ] || allow
 
+# ---- which run roots this publish touches (CHECK_ROOTS, header WHERE) ------------------------------
+# SESSION_ROOT (or the project dir outside any repo), then the run root of every KNOWN publish dir that
+# is inside a checkout — never the repo's first listed worktree — then, when ANY publish dir is
+# UNKNOWN, every run root in the repo (lw_repo_run_roots of BASE_DIR, else of the project dir): an
+# unknown target is in scope of every live run (owner rule 2026-11-29). A known dir whose link dangles,
+# or a repo whose worktrees cannot be listed for an unknown target, denies (fail CLOSED).
+CHECK_ROOTS=("$ROOT"); ANY_UNK=0
+add_check_root() {
+  local _x
+  for _x in "${CHECK_ROOTS[@]}"; do [ "$_x" = "$1" ] && return 0; done
+  CHECK_ROOTS[${#CHECK_ROOTS[@]}]="$1"
+}
+for pd in "${PUB_DIRS[@]}"; do
+  if [ "$pd" = "$UNK" ] || [ ! -d "$pd" ]; then ANY_UNK=1; continue; fi
+  _r="$(lw_run_root "$pd" 2>/dev/null)"; _rc=$?
+  case "$_rc" in
+    0) add_check_root "$_r" ;;
+    3) deny "guard_unavailable: run_root_link_dangling (the publish target $pd is a worktree linked to a run root that no longer exists)" ;;
+  esac
+done
+add_unknown_roots() {
+  local _d="$BASE_DIR" _list _rc=0 _r
+  git -C "$_d" rev-parse --git-dir >/dev/null 2>&1 || _d="$PROJ"
+  _list="$(lw_repo_run_roots "$_d" 2>/dev/null)" || _rc=$?
+  [ "$_rc" = 4 ] && deny "guard_unavailable: cannot list the repo's worktrees for an unknown publish target (git worktree list failed in $_d)"
+  while IFS= read -r _r; do [ -n "$_r" ] && add_check_root "$_r"; done <<EOF
+$_list
+EOF
+  return 0
+}
+[ "$ANY_UNK" = 1 ] && add_unknown_roots
+
 # (iv-b) THE RUN-SPAWN GATE (#937). While an `/automate` driver waits on the report of its
 # `/autonomous run` spawn (its sidecar's `next` is `run-result`), a publish in that run's checkout must
 # come from the Supervisor the spawn starts: a session OTHER than the one state.md named when the spawn
@@ -915,32 +1018,39 @@ done
 # records an empty floor (it resumes the session already there), so its own branch passes. The
 # spawn's live Supervisor then meets the FINALIZE gate below exactly as before; a finished one (the
 # inner /autonomous EVALUATE drain) is allowed.
-# Where: each publish's own checkout (its toplevel) and that repo's main worktree, so a run whose
-# checkout is a linked worktree or a lane is found. A publish outside any checkout, or into another
-# repository with no pending spawn, is not this gate's. An unknown target is judged at BASE_DIR and
-# has no branch to match: denied (fail CLOSED). When BASE_DIR is not a checkout either, the unknown
-# target is judged at the main worktree ($ROOT, with $PROJ): any spawn pending there (SPAWN_PENDING)
-# denies it. Only a KNOWN directory outside any checkout is skipped (nothing to publish there).
+# Where (per run root $ROOT of the loop below): each publish's own checkout (its toplevel), plus $ROOT
+# when that checkout is a worktree of $ROOT's repository — never the repo's first listed worktree, so
+# a foreign worktree's own session pushing its own branch is not held by a spawn pending in another
+# run root it never touches (that root is in CHECK_ROOTS only when the publish or the session is
+# there). A publish outside any checkout, or into another repository with no pending spawn, is not
+# this gate's. An unknown target is judged at BASE_DIR (plus $ROOT) and has no branch to match: denied
+# (fail CLOSED). When BASE_DIR is not a checkout either, the unknown target is judged at $ROOT and the
+# project dir: any spawn pending there denies it. Only a KNOWN directory outside any checkout is
+# skipped (nothing to publish there).
 # KNOWN LIMITS: the same tripwire limits as the header's (a publish the walk cannot see); state.md is
 # agent-written, so a session that rewrites it by hand with a new id and its own branch passes — this
 # gate catches skipping the spawn, not forging its evidence; a commit is not gated (it publishes nothing).
 run_spawn_gate() {
-  local pd d unk top main roots r sc floor sid sbr br item rid ks ki kst kb st_files sf ok
+  local pd d unk top rcommon dcommon roots r sc floor sid sbr br item rid ks ki kst kb st_files sf ok
+  rcommon="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
   for pd in "${PUB_DIRS[@]}"; do
     d="$pd"; unk=0
     if [ "$d" = "$UNK" ] || [ ! -d "$d" ]; then d="$BASE_DIR"; unk=1; fi
     top="$(git -C "$d" rev-parse --path-format=absolute --show-toplevel 2>/dev/null)"
     if [ -z "$top" ]; then
-      # an unknown target with no checkout to judge it at falls back to the main worktree's (and the
-      # project dir's) pending spawn — step (ii)'s SPAWN_PENDING: denied, never skipped. A KNOWN
-      # directory outside any checkout has nothing to publish: not this gate's.
-      [ "$unk" = 1 ] && [ "$SPAWN_PENDING" = 1 ] && deny "automate_run_unrun: an /automate run spawn is pending in this project ($ROOT / $PROJ) and this publish's target is unknown (the session's directory '${BASE_DIR:-none}' is not a git checkout and the command's directory cannot be resolved). Run the spawn's invocation — Launch Pad, then the Supervisor publishes through FINALIZE — or answer the driver with --result; never publish the item by hand"
+      # an unknown target with no checkout to judge it at falls back to this run root's (and the
+      # project dir's) pending spawn: denied, never skipped. A KNOWN directory outside any checkout
+      # has nothing to publish: not this gate's.
+      [ "$unk" = 1 ] && { root_spawn_pending "$ROOT" || root_spawn_pending "$PROJ"; } && deny "automate_run_unrun: an /automate run spawn is pending in this project ($ROOT / $PROJ) and this publish's target is unknown (the session's directory '${BASE_DIR:-none}' is not a git checkout and the command's directory cannot be resolved). Run the spawn's invocation — Launch Pad, then the Supervisor publishes through FINALIZE — or answer the driver with --result; never publish the item by hand"
       continue
     fi
     roots="$top"
-    if [ "$HELPER_OK" = 1 ]; then
-      main="$(loom_main_root "$d" 2>/dev/null)"
-      [ -n "$main" ] && [ "$main" != "$top" ] && roots="$roots$NL$main"
+    if [ "$top" != "$ROOT" ]; then
+      if [ "$unk" = 1 ]; then roots="$roots$NL$ROOT"
+      else
+        dcommon="$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+        [ -n "$rcommon" ] && [ "$dcommon" = "$rcommon" ] && roots="$roots$NL$ROOT"
+      fi
     fi
     br="$(git -C "$d" branch --show-current 2>/dev/null)"
     while IFS= read -r r; do
@@ -978,8 +1088,6 @@ EOF
   done
   return 0
 }
-run_spawn_gate
-[ "$LIVE" = 1 ] || allow
 
 # (v) session join — names WHO is publishing, for the deny reason only; it never allows (owner
 # decision 2026-11-12: a publish that runs in the run's own checkout on the run's own branch is the
@@ -987,7 +1095,6 @@ run_spawn_gate
 # (seed-run-owner.sh) FIRST, the log's first line second (loom_log_owner — reused, never restated);
 # where they disagree the seed wins, because the disagreement is a foreign append
 # (close-stranded-run.sh's precedence).
-[ "$HELPER_OK" = 1 ] || deny "guard_unavailable: loom-log-owner.sh missing"
 # KEPT BYTE-IDENTICAL to the copies in close-stranded-run.sh and build-state.sh
 # (`scripts/test-seed-run-owner.sh` asserts all three bodies match).
 loom_run_owner_seed() {
@@ -999,52 +1106,67 @@ loom_run_owner_seed() {
   sed -nE 's/^cc_session_id=//p' "$_seed" 2>/dev/null | head -1 || true
   return 0
 }
-owner=""
-if [ "$GATE_ABSENT" != 1 ]; then
-  owner="$(loom_run_owner_seed "$LOG_DIR/$SESSION_ID.owner" | tr -cd 'A-Za-z0-9_-')"
-  [ -n "$owner" ] || owner="$(loom_log_owner "$LOG_DIR/$SESSION_ID.jsonl" | tr -cd 'A-Za-z0-9_-')"
-fi
 payload_sid="$(printf '%s' "$PAYLOAD" | jq -r '.session_id // empty' 2>/dev/null | tr -cd 'A-Za-z0-9_-')"
-if [ -z "$owner" ]; then join="owner unknown"
-elif [ "$owner" = "$payload_sid" ]; then join="this session"
-else join="another session — a publish from the run's checkout on the run's branch is gated for every session"; fi
 
-# (vi) scope: only a publish that runs IN the run's own feature-branch checkout is this run's publish
-# (each entry of PUB_DIRS, step (v)'s walk; any one in scope gates the command). Out of scope -> allow:
-# a directory that is not a git checkout (nothing of this repo to publish); a checkout of ANOTHER
-# repository; a DETACHED LINKED worktree (the dispatcher's review-drain sibling, `git push origin
-# HEAD:<ref>`); a checkout on a branch other than the `## Session` block's `- branch:` (a drain fix
-# push, or another worktree's own branch). HEAD_DIRS collects the in-scope checkouts whose HEAD the
-# marker must match; an unknown target is checked against BASE_DIR.
+# (vi) scope: only a publish that runs IN this root's own feature-branch run is this run's publish
+# (each entry of PUB_DIRS, step (iv)'s walk; any one in scope gates the command). Out of scope -> next
+# root: a directory that is not a git checkout (nothing of this repo to publish); a checkout whose run
+# root is not $ROOT (ANOTHER repository, or another worktree that is its own run root); a DETACHED
+# LINKED worktree (the dispatcher's review-drain sibling, `git push origin HEAD:<ref>`); a checkout on
+# a branch other than the `## Session` block's `- branch:` (a drain fix push, or another worktree's own
+# branch). HEAD_DIRS collects the in-scope checkouts whose HEAD the marker must match; an unknown
+# target is in scope and checked against BASE_DIR.
 HEAD_DIRS=()
 publish_in_scope() {
-  local d="$1" top main br
+  local d="$1" top rr br
   if [ "$d" = "$UNK" ] || [ ! -d "$d" ]; then HEAD_DIRS[${#HEAD_DIRS[@]}]="$BASE_DIR"; return 0; fi
   top="$(git -C "$d" rev-parse --path-format=absolute --show-toplevel 2>/dev/null)"
   [ -n "$top" ] || return 1
-  main="$(loom_main_root "$d" 2>/dev/null)"
-  [ -n "$main" ] && [ "$main" != "$ROOT" ] && return 1
+  rr="$(lw_run_root "$d" 2>/dev/null)" || return 1
+  [ "$rr" = "$ROOT" ] || return 1
   br="$(git -C "$d" branch --show-current 2>/dev/null)"
   [ -z "$br" ] && [ "$top" != "$ROOT" ] && return 1
   [ -n "$SESSION_BRANCH" ] && [ -n "$br" ] && [ "$br" != "$SESSION_BRANCH" ] && return 1
   HEAD_DIRS[${#HEAD_DIRS[@]}]="$d"; return 0
 }
-scoped=1
-for pd in "${PUB_DIRS[@]}"; do publish_in_scope "$pd" && scoped=0; done
-[ "$scoped" = 0 ] || allow
 
-MARKER="$LOG_DIR/$SESSION_ID.finalize-gate"
-[ "$GATE_ABSENT" = 1 ] && MARKER=""   # host mode, no gate dir yet: there is no marker (never `/<id>…`)
-[ -f "$MARKER" ] || deny "$REASON_FIRST (no finalize-gate marker for plugin session $SESSION_ID, $join; run: bash \${CLAUDE_PLUGIN_ROOT}/scripts/guard-finalize-publish.sh write-marker)"
-m_check="$(jq -r '.children_check // empty' "$MARKER" 2>/dev/null)"
-m_head="$(jq -r '.head_sha // empty' "$MARKER" 2>/dev/null)"
-case "$m_check" in
-  settled|no_identity_rows|skipped) ;;
-  *) deny "$REASON_FIRST (finalize-gate marker unreadable or children_check='$m_check')" ;;
-esac
-for hd in "${HEAD_DIRS[@]}"; do
-  cur_head="$(git -C "$hd" rev-parse HEAD 2>/dev/null)"
-  [ -n "$cur_head" ] && [ "$m_head" = "$cur_head" ] \
-    || deny "$REASON_FIRST (HEAD moved since the check: marker ${m_head:-none} != HEAD ${cur_head:-unknown}; re-run write-marker)"
+# Steps (iv-b)-(vi) for each run root, in order (header WHERE): a root with no live run (after its
+# spawn gate) or with no publish in its scope is passed; every root passing allows.
+for CR in "${CHECK_ROOTS[@]}"; do
+  resolve_root "" "$CR"
+  [ "$HOST_ON" = 1 ] && { [ "$HOST_HELPER_OK" != 1 ] || [ "$GATE_UNRESOLVED" = 1 ]; } \
+    && deny "guard_unavailable: host-mode.sh missing or gate state dir unresolvable (host mode cannot locate the run's state for $CR)"
+  run_spawn_gate
+  read_live_session || continue
+
+  [ "$HELPER_OK" = 1 ] || deny "guard_unavailable: loom-log-owner.sh missing"
+  owner=""
+  if [ "$GATE_ABSENT" != 1 ]; then
+    owner="$(loom_run_owner_seed "$LOG_DIR/$SESSION_ID.owner" | tr -cd 'A-Za-z0-9_-')"
+    [ -n "$owner" ] || owner="$(loom_log_owner "$LOG_DIR/$SESSION_ID.jsonl" | tr -cd 'A-Za-z0-9_-')"
+  fi
+  if [ -z "$owner" ]; then join="owner unknown"
+  elif [ "$owner" = "$payload_sid" ]; then join="this session"
+  else join="another session — a publish from the run's checkout on the run's branch is gated for every session"; fi
+
+  HEAD_DIRS=()
+  scoped=1
+  for pd in "${PUB_DIRS[@]}"; do publish_in_scope "$pd" && scoped=0; done
+  [ "$scoped" = 0 ] || continue
+
+  MARKER="$LOG_DIR/$SESSION_ID.finalize-gate"
+  [ "$GATE_ABSENT" = 1 ] && MARKER=""   # host mode, no gate dir yet: there is no marker (never `/<id>…`)
+  [ -f "$MARKER" ] || deny "$REASON_FIRST (no finalize-gate marker for plugin session $SESSION_ID at run root $ROOT, $join; run: bash \${CLAUDE_PLUGIN_ROOT}/scripts/guard-finalize-publish.sh write-marker)"
+  m_check="$(jq -r '.children_check // empty' "$MARKER" 2>/dev/null)"
+  m_head="$(jq -r '.head_sha // empty' "$MARKER" 2>/dev/null)"
+  case "$m_check" in
+    settled|no_identity_rows|skipped) ;;
+    *) deny "$REASON_FIRST (finalize-gate marker unreadable or children_check='$m_check')" ;;
+  esac
+  for hd in "${HEAD_DIRS[@]}"; do
+    cur_head="$(git -C "$hd" rev-parse HEAD 2>/dev/null)"
+    [ -n "$cur_head" ] && [ "$m_head" = "$cur_head" ] \
+      || deny "$REASON_FIRST (HEAD moved since the check: marker ${m_head:-none} != HEAD ${cur_head:-unknown}; re-run write-marker)"
+  done
 done
 allow

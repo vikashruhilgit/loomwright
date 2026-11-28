@@ -229,11 +229,20 @@ while [ $# -gt 0 ]; do
 done
 
 # ---- resolve root (mirrors emit-token-ledger.sh / read-token-ledger.sh) ----
+# No --root: run-root.sh's `lw_run_root` (the run's own checkout, or the one a
+# marked worker worktree was created by); not a repo, or run-root.sh absent (a
+# standalone copy): `$PWD`. A dangling link (its one stderr line) touches no
+# lock: `acquire` exits 1 (never a lock it did not take — fail CLOSED), every
+# other subcommand exits 0 with nothing on stdout.
 if [ -z "$ROOT" ]; then
-  main_root="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
-  if [ -n "$main_root" ] && [ -d "$main_root" ]; then
-    top="$(git -C "$main_root" rev-parse --path-format=absolute --show-toplevel 2>/dev/null || true)"
-    [ "$top" = "$main_root" ] || main_root=""
+  main_root=""
+  if . "$(dirname "${BASH_SOURCE[0]:-$0}")/run-root.sh" 2>/dev/null; then
+    main_root="$(lw_run_root)"; _rr_rc=$?
+    if [ "$_rr_rc" -eq 3 ]; then
+      [ "$CMD" = "acquire" ] && exit 1
+      exit 0
+    fi
+    [ "$_rr_rc" -eq 0 ] || main_root=""
   fi
   [ -n "$main_root" ] || main_root="$PWD"
   ROOT="$main_root"

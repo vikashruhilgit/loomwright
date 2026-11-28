@@ -493,6 +493,14 @@ run_emitter "$REPO11" "$P11SEED" >/dev/null
 WT11="$REPO11-subtask-wt"
 git -C "$REPO11" worktree add -q -b subtask/case11-a "$WT11" >/dev/null 2>&1
 CLEANUP_WORKTREES+=("$REPO11|$WT11")
+# WT11 stands for a Supervisor worker worktree, so it is linked to its run the way
+# Execute Manager links one at creation (run-root.sh mark); an unmarked linked
+# worktree is its own run root (test-run-root.sh covers that case).
+if bash "$SCRIPT_DIR/run-root.sh" mark "$WT11" "$REPO11" >/dev/null 2>&1; then
+  ok "case11 PREMISE: the subtask worktree is marked with its run root"
+else
+  no "case11 PREMISE: run-root.sh mark failed for the subtask worktree"
+fi
 P11="$PAYLOAD_DIR/p11.json"
 # SAME cc session id as the seed above, deliberately: the seed OPENED the log,
 # so it is the recorded owner, and the real Parallel Path fires every worktree

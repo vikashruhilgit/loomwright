@@ -7,8 +7,8 @@
 # those headers first — this file inherits their conventions exactly): `set -u`
 # with NO `set -e`, `trap 'exit 0' EXIT`, a stdin read that no-ops on empty,
 # the same two-source session-id resolution + run-ownership gate, the same
-# worktree-safe anchoring (`git worktree list --porcelain` first entry, refuse
-# if not toplevel — never bare `$PWD`), and additive-if-present fields only
+# run-root anchoring (run-root.sh's `lw_run_root`, refuse if not resolvable —
+# never bare `$PWD`), and additive-if-present fields only
 # (never invent a field the payload doesn't carry).
 #
 # WHY THIS EXISTS
@@ -136,9 +136,9 @@
 # §"Failure-Mode Invariants" and docs/HOOKS.md for the wiring.
 #
 # No-op (exit 0, writes nothing) when: empty stdin, malformed JSON, unknown/
-# missing subcommand, missing python3/jq, main worktree unresolvable, a
-# mismatched worktree cross-check, unwritable log dir, unresolvable session
-# id, or the resolved main worktree lacking a pre-existing `.supervisor/`
+# missing subcommand, missing python3/jq, run root unresolvable (incl. a
+# dangling link), unwritable log dir, unresolvable session
+# id, or the resolved run root lacking a pre-existing `.supervisor/`
 # (the `plugin_present()` gate — see worktree-audit.sh for the shared
 # convention: never CREATE `.supervisor/`, only write into it once it already
 # exists) — the identical failure-mode contract as emit-progress-event.sh,
@@ -153,7 +153,7 @@
 # heartbeat block below) falls back to the literal `"main"` whenever no
 # `agent_id` is resolvable from the payload. That fallback bucket is NOT
 # scoped by `session_id`/`cc_session_id` — it is shared across every
-# concurrent non-subagent session/tab anchored to the same main worktree, not
+# concurrent non-subagent session/tab anchored to the same run root, not
 # just within one session. So two separate main-thread Claude Code sessions
 # in the same repo can suppress each other's heartbeat debounce windows (up
 # to `LOOMWRIGHT_LIFECYCLE_HEARTBEAT_DEBOUNCE` seconds) even though each
@@ -191,14 +191,17 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 0
 fi
 
-# ---- Worktree-safe anchoring (same rule as emit-progress-event.sh) -----------
-# loom-log-owner.sh carries both shared rules this script needs — loom_main_root
-# (the main-worktree anchoring, also used by guard-finalize-publish.sh) and
-# loom_log_owner (the run-ownership gate below). A missing helper is a silent
-# no-op like every other failure here.
+# ---- Run-root anchoring (same rule as emit-progress-event.sh) ----------------
+# Two shared rules, each sourced from its one home: run-root.sh's lw_run_root
+# (where the run's `.supervisor/` lives: its own checkout, or the checkout a
+# marked worker worktree was created by; a dangling link prints its one stderr
+# line) and loom-log-owner.sh's loom_log_owner (the run-ownership gate below).
+# A missing helper is a silent no-op like every other failure here.
 # shellcheck source=loom-log-owner.sh
 . "${BASH_SOURCE[0]%/*}/loom-log-owner.sh" 2>/dev/null || exit 0
-main_root="$(loom_main_root)" || exit 0                     # fail SAFE, never guess
+# shellcheck source=run-root.sh
+. "${BASH_SOURCE[0]%/*}/run-root.sh" 2>/dev/null || exit 0
+main_root="$(lw_run_root)" || exit 0                        # fail SAFE, never guess
 session_branch="$(git -C "$main_root" branch --show-current 2>/dev/null || true)"
 
 # ---- Host mode: where gate-input state lives (host-mode.sh, the one resolver) -

@@ -31,10 +31,10 @@
 # a silent no-op.
 #
 # COST DISCIPLINE — this fires after EVERY Bash tool call in EVERY session,
-# so the guard is two cheap, git-free, jq-free text checks BEFORE anything
-# heavier is touched:
-#   1. `.supervisor/state.md` exists and its `- status:` word is NOT already
-#      terminal (one `grep` + `sed` + `awk` over a small file).
+# so after ONE `git rev-parse` (the run root — run-root.sh) the guard is two
+# cheap, jq-free text checks BEFORE anything heavier is touched:
+#   1. the run root's `.supervisor/state.md` exists and its `- status:` word
+#      is NOT already terminal (one `grep` + `sed` + `awk` over a small file).
 #   2. EITHER (2a) the resolved session log's TAIL (last 20 lines, not the
 #      whole file) contains the literal string `"session_end"` (one `tail` +
 #      `grep -F`), OR — when that log does not exist at all — (2b) the
@@ -44,11 +44,12 @@
 #      pre-first-event window, so a run stranded there by a KILLED terminal —
 #      which never reaches `SessionEnd`, so the close-out cannot fire either —
 #      would otherwise read `running` on disk forever.
-# Only when BOTH checks pass does this script touch git / jq / the full
-# projector — i.e. only on a run that has genuinely just gone terminal.
+# Only when BOTH checks pass does this script touch jq / the full projector —
+# i.e. only on a run that has genuinely just gone terminal.
 # Measured no-op cost (the overwhelmingly common case — no session_end yet):
 # see the PR description / task report for this change; check 1 short-circuits
-# before any process fork beyond grep/sed/awk on a file typically under 2KB.
+# before any process fork beyond the run-root `git rev-parse` and grep/sed/awk
+# on a file typically under 2KB.
 #
 # This script does NOT duplicate build-state.sh's evidence-only derivation —
 # it only decides WHETHER to invoke the projector; the projector alone owns
@@ -58,17 +59,32 @@
 set -u
 trap 'exit 0' EXIT
 
+# Run root (run-root.sh's `lw_run_root` — THE rule, the same one build-state.sh
+# anchors on): state.md and the log are read where the projector writes them,
+# the run's own checkout or the checkout a marked worker worktree was created
+# by. A dangling link (its one stderr line) exits 0. Not a repo, or run-root.sh
+# missing: the cwd-relative paths, as before. One `git rev-parse` fork.
 STATE_MD=".supervisor/state.md"
 LOG_BASE=".supervisor/logs"
+_main_root=""
+if . "${BASH_SOURCE[0]%/*}/run-root.sh" 2>/dev/null; then
+  _main_root="$(lw_run_root)"; _rr_rc=$?
+  [ "$_rr_rc" -ne 3 ] || exit 0
+  if [ "$_rr_rc" -eq 0 ] && [ -n "$_main_root" ]; then
+    STATE_MD="$_main_root/.supervisor/state.md"
+    LOG_BASE="$_main_root/.supervisor/logs"
+  else
+    _main_root=""
+  fi
+fi
 # Host mode (host-mode.sh — the one resolver): with the switch off the paths
-# above are used unchanged (no extra fork on this every-Bash-call path). With
-# it on, read state.md and the log/seed through the SAME functions build-state
-# uses (lw_state_md_read / lw_gate_state_dir_existing, anchored at the main worktree as
-# build-state anchors itself). A helper that fails to load is harmless when the
-# switch is off and a silent no-op when it is on.
+# above are used unchanged. With it on, read state.md and the log/seed through
+# the SAME functions build-state uses (lw_state_md_read /
+# lw_gate_state_dir_existing, anchored at the run root as build-state anchors
+# itself). A helper that fails to load is harmless when the switch is off and a
+# silent no-op when it is on.
 if . "${BASH_SOURCE[0]%/*}/host-mode.sh" 2>/dev/null; then
   if lw_host_mode; then
-    _main_root="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
     [ -n "$_main_root" ] && [ -d "$_main_root" ] || exit 0
     STATE_MD="$(lw_state_md_read "$_main_root")"
     LOG_BASE="$(lw_gate_state_dir_existing "$_main_root")" || exit 0   # no gate dir yet, or unsafe: skip

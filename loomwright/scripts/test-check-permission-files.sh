@@ -178,7 +178,9 @@ local_settings "$R2"
 run_nojq "$R2" "git add -f .claude/settings.local.json && git commit -m x && git push"
 [ "$RC" = 2 ] && ok "no jq: force-add + commit + push -> denied (--pending read from the raw payload)" || no "no-jq one-liner rc=$RC $GERR"
 
-mkdir -p "$TMP/g"; cp "$GUARD" "$HERE/loom-log-owner.sh" "$HERE/host-mode.sh" "$TMP/g/" 2>/dev/null
+# the guard's own helpers travel with it (loom-log-owner.sh, run-root.sh — the run-root rule — and
+# host-mode.sh); only the checker is left out, so the leg below reaches the (iv-a) deny
+mkdir -p "$TMP/g"; cp "$GUARD" "$HERE/loom-log-owner.sh" "$HERE/run-root.sh" "$HERE/host-mode.sh" "$TMP/g/" 2>/dev/null
 run_g "$R" "git push" "$TMP/g/guard-finalize-publish.sh"
 [ "$RC" = 2 ] && case "$GERR" in *"check-permission-files.sh missing"*) true ;; *) false ;; esac \
   && ok "checker missing -> denied guard_unavailable (fail closed)" || no "missing checker rc=$RC $GERR"

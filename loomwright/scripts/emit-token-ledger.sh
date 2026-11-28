@@ -59,23 +59,23 @@ if [ -z "$INPUT" ]; then
   exit 0
 fi
 
-# ---- Worktree-safe anchoring (R1 fix, v15.16.0) ------------------------------
-# Resolve the MAIN worktree by name — `git worktree list --porcelain`'s first
-# entry is always the main worktree, correct from inside any linked worktree
-# (including a DETACHED one) and unaffected by --separate-git-dir/submodule
-# layouts. NEVER bare `$PWD`, NEVER bare `git branch --show-current` (EMPTY
-# inside a detached worktree — see emit-progress-event.sh's header for the full
-# R1 writeup this anchoring mirrors). UNLIKE that new emitter, this proven
-# emitter (785 real events) falls back to `$PWD` when git resolution is
-# unavailable — BYTE-IDENTICAL pre-change behaviour ONLY when cwd is exactly
-# the main checkout's git TOPLEVEL; from a subdirectory the fallback resolves
-# LOG_DIR relative to that subdirectory (pre-existing, unchanged).
-# Resolved BEFORE the python3 check below (deliberately reordered) so the
-# one-time python3-missing flag file anchors to the same logs dir as the rest.
-main_root="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
-if [ -n "$main_root" ] && [ -d "$main_root" ]; then
-  top="$(git -C "$main_root" rev-parse --path-format=absolute --show-toplevel 2>/dev/null || true)"
-  [ "$top" = "$main_root" ] || main_root=""
+# ---- Run-root anchoring (run-root.sh's `lw_run_root` — THE rule) -------------
+# The ledger lands under the RUN ROOT: the run's own checkout (primary or
+# linked), or for a marked worker / review-drain worktree the checkout that
+# created it — never the repo's first listed worktree, NEVER bare `git branch
+# --show-current` (EMPTY in a detached worktree; R1 writeup: emit-progress-event.sh's
+# header). A dangling link (one `run_root_link_dangling:` stderr line) writes
+# nothing and exits 0. UNLIKE that emitter, this proven one falls back to
+# `$PWD` when git resolution (or run-root.sh itself) is unavailable —
+# BYTE-IDENTICAL pre-change behaviour ONLY when cwd is exactly the checkout's
+# git TOPLEVEL; from a subdirectory the fallback resolves LOG_DIR relative to
+# that subdirectory (pre-existing). Resolved BEFORE the python3 check below so
+# the one-time python3-missing flag file anchors to the same logs dir.
+main_root=""
+if . "$(dirname "${BASH_SOURCE[0]:-$0}")/run-root.sh" 2>/dev/null; then
+  main_root="$(lw_run_root)"; _rr_rc=$?
+  [ "$_rr_rc" -ne 3 ] || exit 0            # dangling link: write nothing
+  [ "$_rr_rc" -eq 0 ] || main_root=""
 fi
 [ -n "$main_root" ] || main_root="${PWD}"
 # Host mode (host-mode.sh — the one resolver): off keeps `$main_root/.supervisor`

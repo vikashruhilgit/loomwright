@@ -775,13 +775,20 @@ done
 
 # =================================================================================================
 echo "== (i) a linked-worktree session: every caller applies one root rule =="
-for where in linked main; do
+# `linked` and `main` keep the worktree UNMARKED (a host's own worktree: its own run root);
+# `worker` marks it from the primary (run-root.sh mark), as Execute Manager links a worker
+# worktree — every writer then anchors on the primary, and the D1 gate dir is the same.
+for where in linked main worker; do
   new_case "i-$where" sd bare
   WT="$C_DIR/wt"
   ( export HOME="$C_HOME" GIT_CONFIG_NOSYSTEM=1; git -C "$C_REPO" worktree add -q -b side "$WT" ) >/dev/null 2>&1 \
     || { no "(i) $where: fixture worktree add failed"; continue; }
   MAIN_REPO="$C_REPO"
-  if [ "$where" = linked ]; then C_SD="$WT/.st"; else C_SD="$MAIN_REPO/.st2"; fi
+  if [ "$where" = worker ]; then
+    ( export HOME="$C_HOME" GIT_CONFIG_NOSYSTEM=1; bash "$C_ROOT/scripts/run-root.sh" mark "$WT" "$MAIN_REPO" ) >/dev/null 2>&1
+    rec "(i) $where: PREMISE: the worktree is marked with the primary as its run root" $? ""
+  fi
+  case "$where" in linked|worker) C_SD="$WT/.st" ;; *) C_SD="$MAIN_REPO/.st2" ;; esac
   mkdir -p "$C_SD"
   C_REPO="$WT"                       # the session runs in the LINKED worktree (project dir = it)
   C_GATE="$(gate_dir)"

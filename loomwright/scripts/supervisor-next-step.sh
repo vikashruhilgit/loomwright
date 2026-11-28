@@ -147,6 +147,10 @@ set +B
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 JQ="${JQ:-jq}"
+# The run-root rule (lw_run_root: where this run's `.supervisor/` lives; lw_repo_main: repo identity
+# only). Missing => the callers below keep their pre-run-root reads (cwd-relative log, project dir).
+# shellcheck source=run-root.sh
+. "$HERE/run-root.sh" 2>/dev/null || :
 
 sn_usage() { sed -n 's/^#   supervisor-next-step.sh /supervisor-next-step.sh /p' "${BASH_SOURCE[0]}"; }
 sn_die2() { echo "supervisor-next-step: $*" >&2; exit 2; }
@@ -1025,7 +1029,7 @@ sn_premerge_fail() {
 # one --expect-id per worker id this driver was handed (write-marker re-runs it with state.md's
 # `## Worker Results` ids before the publish)
 sn_finalize_children() {
-  local res s ex=() a
+  local res s ex=() a rr rrc lg
   if [ "$(fl skip_children_check)" = true ]; then
     st_set children_check skipped
     sn_ck finalize-children finalize-merge "$(sn_ops "$(sn_op_decision FINALIZE user_skipped_children_check "--skip-children-check flag")")"
@@ -1034,7 +1038,19 @@ sn_finalize_children() {
   while IFS= read -r a; do [ -n "$a" ] && ex[${#ex[@]}]=--expect-id && ex[${#ex[@]}]="$a"; done <<EOF
 $(printf '%s' "$(st inline_results)" | "$JQ" -r 'if type == "array" then .[].agent_id else empty end' 2>/dev/null)
 EOF
-  res="$(bash "$HERE/check-children-settled.sh" --log ".supervisor/logs/$SID.jsonl" --all ${ex[@]+"${ex[@]}"} 2>/dev/null)"
+  # the log the run's hooks wrote: under the run root (run-root.sh), absolute. A dangling worker-worktree
+  # link is not evidence of settlement: it takes the unsettled branch below, never `settled`.
+  rr="$(lw_run_root "$ROOT" 2>/dev/null)"; rrc=$?
+  case "$rrc" in
+    0) lg="$rr/.supervisor/logs/$SID.jsonl" ;;
+    3) lg="" ;;
+    *) lg=".supervisor/logs/$SID.jsonl" ;;
+  esac
+  if [ -n "$lg" ]; then
+    res="$(bash "$HERE/check-children-settled.sh" --log "$lg" --all ${ex[@]+"${ex[@]}"} 2>/dev/null)"
+  else
+    res='{"status":"unverifiable","reason":"run_root_link_dangling","unsettled_agent_ids":[],"source":"supervisor-next-step.sh"}'
+  fi
   s="$(printf '%s' "$res" | "$JQ" -r '.status // empty' 2>/dev/null)"
   case "$s" in
     settled|no_identity_rows) st_set children_check "$s"; NEXT=finalize-merge ;;
@@ -1235,7 +1251,7 @@ sn_test_guard() {
   local proj gdir="" sup="" main_root="" gate grc=0 f rows="" reason="" lf
   local files=()
   proj="${CLAUDE_PROJECT_DIR:-$ROOT}"
-  main_root="$(git -C "$proj" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+  main_root="$(lw_repo_main "$proj" 2>/dev/null)"
   [ -n "$main_root" ] || main_root="$proj"
   if [ "${LOOMWRIGHT_HOST_MODE:-}" = "1" ]; then
     # shellcheck source=host-mode.sh
