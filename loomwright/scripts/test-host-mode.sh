@@ -832,16 +832,21 @@ printf '%s\n' "$I2_GONE" > "$(git -C "$C_DIR/wt-dangling" rev-parse --absolute-g
 [ $? = 3 ]; rec "(i2) PREMISE: the dangling worktree's run-root link dangles (resolve exits 3)" $? ""
 for r in "$MAIN_REPO" "$C_DIR/wt-linked" "$C_DIR/wt-worker" "$C_DIR/wt-dangling"; do
   a="$(helper_ans lw_gate_state_dir "$r")"
-  [ "$a" = "0|$want" ]; rec "(i2) $(basename "$r"): the D1 gate root is the primary's (repo identity)" $? "got=$a want=0|$want"
+  [ "$a" = "0|$want" ]; st=$?   # save the test's status before any $(...) in rec's arguments resets $?
+  rn="$(basename "$r")"
+  rec "(i2) $rn: the D1 gate root is the primary's (repo identity)" "$st" "got=$a want=0|$want"
 done
 C_MODE=sd
 for r in "$MAIN_REPO" "$C_DIR/wt-linked" "$C_DIR/wt-worker" "$C_DIR/wt-dangling"; do
   rm -rf "$C_SD/logs"
   err="$( cd "$r" && hm_env bash "$C_ROOT/scripts/send-telemetry.sh" < /dev/null 2>&1 >/dev/null )"; rc=$?
-  [ "$rc" = 0 ] && grep -q 'EMPTY_PAYLOAD' "$C_SD/logs/telemetry.log" 2>/dev/null
-  rec "(i2) $(basename "$r"): send-telemetry.sh logs to the host state dir, exit 0" $? "rc=$rc $(listing "$C_SD" | tr '\n' ' ')"
+  [ "$rc" = 0 ] && grep -q 'EMPTY_PAYLOAD' "$C_SD/logs/telemetry.log" 2>/dev/null; st=$?
+  rn="$(basename "$r")"
+  rec "(i2) $rn: send-telemetry.sh logs to the host state dir, exit 0" "$st" "rc=$rc $(listing "$C_SD" | tr '\n' ' ')"
   for c in "$MAIN_REPO" "$C_DIR/wt-linked" "$C_DIR/wt-worker" "$C_DIR/wt-dangling"; do
-    [ ! -e "$c/.supervisor" ]; rec "(i2) $(basename "$r"): send-telemetry.sh wrote nothing into $(basename "$c")" $? ""
+    [ ! -e "$c/.supervisor" ]; st=$?
+    cn="$(basename "$c")"
+    rec "(i2) $rn: send-telemetry.sh wrote nothing into $cn" "$st" ""
   done
   if [ "$r" = "$C_DIR/wt-dangling" ]; then
     [ "$err" = "run_root_link_dangling: $I2_GONE" ]; rec "(i2) dangling: the one stderr line is passed through" $? "err=$err"
