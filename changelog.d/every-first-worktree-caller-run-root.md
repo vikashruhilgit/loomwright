@@ -13,11 +13,11 @@ sibling scan) on the primary. `sweep` reads `worktrees.log` from both the primar
 `notify-desktop.sh`, `send-telemetry.sh`, `worktree-audit.sh` and `session-resume.sh` take their host-mode root
 from `lw_run_root`; host mode's state dir does not depend on that root, so this changes nothing they write.
 `host-mode.sh`'s gate key hashes `lw_repo_main` (repo identity), so the primary and its linked worktrees still
-share one gate root. A run in the primary checkout behaves exactly as before. Behaviour changes: `meta-sync.sh`
-run by hand from a linked worktree now syncs that worktree, not the primary (`--root` still overrides); and in a
-bare-repo layout, where the first listed worktree is the bare directory, `lw_repo_main` fails and the host-mode
-gate key falls back to each worktree's own path, so each worktree gets its own gate root where they used to
-share one. New leg 18 in `loomwright/scripts/test-run-root.sh` fails if any file under `loomwright/scripts/`
+share one gate root. A run in the primary checkout behaves exactly as before. Behaviour change: `meta-sync.sh`
+run by hand from a linked worktree now syncs that worktree, not the primary (`--root` still overrides). In a
+bare-repo layout, where `lw_repo_main` refuses the bare first entry, the host-mode gate key falls back to the
+bare repo itself (its git common dir), so its linked worktrees still share one gate root. New leg 18
+in `loomwright/scripts/test-run-root.sh` fails if any file under `loomwright/scripts/`
 other than `run-root.sh` reads the first entry. The replay of the incident and the five Touches scripts that
 needed no change are in `docs/evidence/every-first-worktree-caller-run-root.md`. Known follow-up: the
 `StopFailure` hook in `hooks.json` still reads the first entry inline for its host-mode `failures.log`.

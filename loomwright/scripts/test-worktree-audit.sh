@@ -757,7 +757,7 @@ for w in repo repo-linked repo-dangling; do
     [ ! -e "$HP/$c/.supervisor" ] && ok "host: $w: nothing written into $c" || no "host: $w: $c gained .supervisor/"
   done
   if [ "$w" = repo-dangling ]; then
-    printf '%s\n' "$err" | grep -qxF "run_root_link_dangling: $HP/gone" \
+    grep -qxF "run_root_link_dangling: $HP/gone" <<<"$err" \
       && ok "host: dangling: the resolver's stderr line is passed through" || no "host: dangling: stderr was [$err]"
     [ ! -e "$HP/gone" ] && ok "host: dangling: nothing created at the dangling target" || no "host: dangling: the target was created"
   else
