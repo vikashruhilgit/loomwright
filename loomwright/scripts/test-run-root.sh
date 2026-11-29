@@ -41,6 +41,12 @@
 #  17. check-children-settled.sh: a relative repo-shaped --log is read under the cwd's run root (a
 #      marked worker worktree, a subdir); absolute as given; not a repo => cwd-relative; a dangling
 #      link => unverifiable run_root_link_dangling; one mutant per branch.
+#  18. AC5 static pin: under loomwright/scripts/ (test-* and fixtures/ excluded, comment-only lines
+#      skipped) the ONLY first-entry read (`1s/^worktree //p`, or `worktree list --porcelain` piped
+#      to `head`) is run-root.sh's one line. Mutation controls on a scratch copy of the tree: a read
+#      re-inserted into meta-sync.sh (both forms), automate-helpers.d/meta.sh, and the host-mode-only
+#      swaps (`_nd_main=` / `_st_main=` / worktree-audit's `main=` / `_sr_main=`) each turn it red;
+#      the same read in a test-* file, a test-*.d part, fixtures/ or a comment line keeps it green.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -568,6 +574,63 @@ else
     eq "mutation (no return-3 branch): the dangling worktree reads its cwd log (no_identity_rows)" "no_identity_rows" "$STATUS"
   fi
 fi
+
+echo "== 18. AC5: run-root.sh is the only first-entry reader under loomwright/scripts/ =="
+# A first-entry read is one of the two forms AC5 names: `1s/^worktree //p`, or `worktree list
+# --porcelain` piped to `head`. Scanned: every regular file under the tree, recursively, except a
+# `test-*` file or dir (a suite and its `.d` parts) and `fixtures/`. A comment-only line is skipped;
+# a trailing comment on a code line still counts (strict, as leg 16). Other spellings of "the first
+# entry" (`awk 'NR==1'`, `sed -n 1p`) are not matched — the pin covers the two forms in use at base.
+FE_RE='1s/\^worktree //p|worktree list --porcelain.*\|[[:space:]]*head([^A-Za-z0-9_-]|$)'
+fe_files() { ( cd "$1" && find . \( -name 'test-*' -o -name fixtures \) -prune -o -type f -print ) | env LC_ALL=C sort; }
+fe_scan() { # fe_scan <scripts dir> — one `<relpath>:<line>:<text>` per first-entry read
+  local f
+  fe_files "$1" | while IFS= read -r f; do
+    grep -nIE "$FE_RE" "$1/$f" 2>/dev/null | grep -vE '^[0-9]+:[[:space:]]*#' | FE_F="${f#./}" awk '{ print ENVIRON["FE_F"] ":" $0 }'
+  done
+}
+# fe_verdict <scripts dir> — `<relpath>=<count>` per file holding a read, space-separated, sorted.
+fe_verdict() {
+  fe_scan "$1" | cut -d: -f1 | env LC_ALL=C sort | uniq -c \
+    | awk '{ n = $1; sub(/^[[:space:]]*[0-9]+[[:space:]]/, ""); printf "%s%s=%s", (NR > 1 ? " " : ""), $0, n }'
+}
+FE_HITS="$(fe_scan "$HERE")"
+eq "the only first-entry read under loomwright/scripts/ is run-root.sh's one line" "run-root.sh=1" "$(fe_verdict "$HERE")"
+grep -q "^run-root.sh:[0-9]*:.*_m=\"\$(git -C \"\$_dir\" worktree list --porcelain" <<<"$FE_HITS" \
+  && ok "PREMISE: the scanner sees run-root.sh's lw_repo_main read (the leg can see a read at all)" \
+  || no "PREMISE: run-root.sh's lw_repo_main read not found by the scanner — hits: $FE_HITS"
+# Mutation controls, each on a scratch copy of the scanned tree (never the checkout's own files).
+M18="$SB/m18"; mkdir -p "$M18"
+fe_files "$HERE" | while IFS= read -r f; do mkdir -p "$M18/$(dirname "$f")" && cp -p "$HERE/$f" "$M18/$f"; done
+eq "PREMISE: the scratch copy scans like the tree" "run-root.sh=1" "$(fe_verdict "$M18")"
+FE_READ="git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p'"
+fe_mutant() { # fe_mutant <relpath> <exact anchor line> <line inserted after it> <expected verdict> <label>
+  FE_A="$2" FE_L="$3" awk '!d && $0 == ENVIRON["FE_A"] { print; print ENVIRON["FE_L"]; d = 1; next } { print }' \
+    "$HERE/$1" > "$M18/$1"
+  if cmp -s "$HERE/$1" "$M18/$1"; then no "mutant ($5): not built — anchor line not found in $1"
+  else eq "mutation ($5)" "$4" "$(fe_verdict "$M18")"; fi
+  cp -p "$HERE/$1" "$M18/$1"
+}
+fe_mutant meta-sync.sh '  main_root=""' "  main_root=\"\$($FE_READ)\"" \
+  "meta-sync.sh=1 run-root.sh=1" "meta-sync.sh resolve-root re-reads the first entry: red, names meta-sync.sh"
+fe_mutant meta-sync.sh '  main_root=""' "  main_root=\"\$(git worktree list --porcelain 2>/dev/null | head -n 1)\"" \
+  "meta-sync.sh=1 run-root.sh=1" "the piped-to-head form in meta-sync.sh: red"
+fe_mutant automate-helpers.d/meta.sh '  local r="${1:-}" rc=0' "    r=\"\$($FE_READ)\"" \
+  "automate-helpers.d/meta.sh=1 run-root.sh=1" "_meta_root re-reads the first entry (a .d part is scanned): red"
+fe_mutant notify-desktop.sh '    _nd_main=""' "    _nd_main=\"\$($FE_READ)\"" \
+  "notify-desktop.sh=1 run-root.sh=1" "_nd_main= restored as a first-entry read: red"
+fe_mutant send-telemetry.sh '    _st_main=""' "    _st_main=\"\$($FE_READ)\"" \
+  "run-root.sh=1 send-telemetry.sh=1" "_st_main= restored as a first-entry read: red"
+fe_mutant worktree-audit.sh '  local main=""' "  main=\"\$(git -C \"\$1\" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')\"" \
+  "run-root.sh=1 worktree-audit.sh=1" "wta_state_dir's main= restored as a first-entry read: red"
+fe_mutant session-resume.sh '    _sr_main=""' "    _sr_main=\"\$($FE_READ)\"" \
+  "run-root.sh=1 session-resume.sh=1" "_sr_main= restored as a first-entry read: red"
+fe_mutant meta-sync.sh '  main_root=""' "  # main_root=\"\$($FE_READ)\"" \
+  "run-root.sh=1" "the same read on a comment-only line: still green"
+# Exclusions: the same read in a suite, a suite's .d part and a fixture is out of scope (AC5).
+mkdir -p "$M18/test-zz18.d" "$M18/fixtures"
+for f in test-zz18.sh test-zz18.d/01-part.sh fixtures/zz18.sh; do printf 'r="$(%s)"\n' "$FE_READ" > "$M18/$f"; done
+eq "exclusions: a read in test-*, a test-*.d part or fixtures/ keeps it green" "run-root.sh=1" "$(fe_verdict "$M18")"
 
 echo ""
 echo "RESULT  pass=$PASS  fail=$FAIL"
