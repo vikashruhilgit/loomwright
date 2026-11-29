@@ -32,7 +32,7 @@ The label alone does not wake the merge bot. Orca's `github.labeled` automation 
   --type status --subject "loomwright-handoff <owner/repo>#<n>" --body-file -   # body on stdin
 ```
 
-`--type status`, not `handoff`: Orca refuses `--type handoff` from a dispatched worker ("Giving the job away is the call of the bot that started you"), and `/automate` usually runs as one. `pr-merge` treats any message whose body starts with `loomwright-handoff v1` as its job, whatever the type; status rather than question because replies go to the dev bot named in the body, never to the sender (orca-plugin-dev's contract decision, 2026-11-29; loomwright#1035). Contract: [HANDOFF.md](https://github.com/vikashruhilgit/loomwright-orca/blob/main/docs/HANDOFF.md); status variant: [loomwright-orca#13](https://github.com/vikashruhilgit/loomwright-orca/pull/13).
+`--type status`, not `handoff`: Orca refuses `--type handoff` from a dispatched worker ("Giving the job away is the call of the bot that started you"), and `/automate` usually runs as one. `pr-merge` treats any message whose body starts with `loomwright-handoff v1` as its job, whatever the type; status rather than question because replies go to the dev bot named in the body, never to the sender (orca-plugin-dev's contract decision, 2026-11-29; loomwright#1035). Contract: [HANDOFF.md](https://github.com/vikashruhilgit/loomwright-orca/blob/main/docs/HANDOFF.md); status variant: [loomwright-orca#13](https://github.com/vikashruhilgit/loomwright-orca/pull/13), merged as [5fc2530](https://github.com/vikashruhilgit/loomwright-orca/commit/5fc2530).
 
 The body is the HANDOFF.md v1 form, which `pr-merge` reads with `src/handoff.ts` `parseHandoff`:
 

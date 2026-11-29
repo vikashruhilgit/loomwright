@@ -23,7 +23,7 @@ an Orca worker could then never hand a parked PR to `pr-merge` (loomwright#1035)
 contract fix: the send is now `--type status --subject "loomwright-handoff <o/r>#<n>"`, and `pr-merge` takes any
 message whose body starts with `loomwright-handoff v1` as its job, whatever the type. Contract:
 [HANDOFF.md](https://github.com/vikashruhilgit/loomwright-orca/blob/main/docs/HANDOFF.md); status variant:
-[loomwright-orca#13](https://github.com/vikashruhilgit/loomwright-orca/pull/13). Leg 7b re-ran the leg on the fixed code, and the handoff arrived.
+[loomwright-orca#13](https://github.com/vikashruhilgit/loomwright-orca/pull/13), merged as [5fc2530](https://github.com/vikashruhilgit/loomwright-orca/commit/5fc2530). Leg 7b re-ran the leg on the fixed code, and the handoff arrived.
 
 The default merge bot stays `pr-merge` (`MERGE_BOT="${LOOMWRIGHT_ORCA_MERGE_BOT:-pr-merge}"`). `bot:Tony` was
 reached only through the test-time `LOOMWRIGHT_ORCA_MERGE_BOT=Tony` override. The `TEST orca-claim 01` subject

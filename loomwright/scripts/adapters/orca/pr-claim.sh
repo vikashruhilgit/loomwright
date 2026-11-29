@@ -68,7 +68,7 @@
 #      /automate usually runs; the merge bot takes any message whose body starts with
 #      `loomwright-handoff v1` as its job, whatever the type (contract decision 2026-11-29, #1035;
 #      https://github.com/vikashruhilgit/loomwright-orca/blob/main/docs/HANDOFF.md, status variant:
-#      loomwright-orca#13, https://github.com/vikashruhilgit/loomwright-orca/pull/13).
+#      loomwright-orca#13, merged as 5fc2530).
 #      ⇒ released parked=added|failed handover=done handoff=sent checkout=<src>
 #   5. fallback (refused handover or a pre-check): plain release FIRST, then the label, no send.
 #      ⇒ released parked=added|failed handover=refused|skipped handoff=skipped reason=<why> checkout=<src>
