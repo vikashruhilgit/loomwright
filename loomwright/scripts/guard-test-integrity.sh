@@ -482,18 +482,281 @@ tokenize_words() {
     i=$((i + 1))
   done
   [ -n "$buf" ] && out+=("$buf")
-  printf '%s\n' "${out[@]}"
+  # NUL-delimited, so a newline inside a quoted word stays inside that word
+  printf '%s\0' ${out[@]+"${out[@]}"}
+}
+
+# ===========================================================================
+# Here-doc and multi-line consumers. A here-doc body, and a newline inside a
+# quoted argument, are data, not commands — but only when the command they
+# are handed to never runs them as code. consumer_text_ok judges that,
+# fail-closed: anything it does not recognise as one of a narrow set of
+# non-executing consumers means "not data", and the caller then judges every
+# line as a command (the behaviour before here-docs were recognised).
+# ===========================================================================
+
+# Set once per Bash payload by evaluate_bash_command: 0 when the command could
+# change what an allow-listed consumer name runs (a PATH change, a function or
+# alias of that name, `hash`, `enable`), which turns every skip off.
+GUARD_HD_SKIP_OK=1
+
+# heredoc_env_ok <full command> — 1 (fail) when the command redefines what a
+# consumer name resolves to
+heredoc_env_ok() {
+  local he_re1='(^|[^A-Za-z0-9_.-])(cat|tee|echo|printf|git|gh)[[:space:]]*\('
+  local he_re2='(^|[^A-Za-z0-9_.-])function[[:space:]]+["'"'"']?(cat|tee|echo|printf|git|gh)([^A-Za-z0-9_.-]|$)'
+  local he_re3='(^|[^A-Za-z0-9_.-])(cat|tee|echo|printf|git|gh)\+?='
+  local he_re4='(^|[^A-Za-z0-9_.-])(hash|enable|alias)([[:space:]]|$)'
+  case "$1" in
+    *PATH*) return 1 ;;
+  esac
+  [[ $1 =~ $he_re1 ]] && return 1
+  [[ $1 =~ $he_re2 ]] && return 1
+  [[ $1 =~ $he_re3 ]] && return 1
+  [[ $1 =~ $he_re4 ]] && return 1
+  return 0
+}
+
+# heredoc_delim <raw delimiter word> — HD_DELIM is the delimiter bash matches
+# when the raw word is a plain name, or one fully in '…' or "…"; returns 1
+# for any other shape (expansions, partial quoting, escapes), which the
+# callers treat as "cannot tell where the body ends".
+heredoc_delim() {
+  local hd_raw="$1"
+  HD_DELIM=""
+  case "$hd_raw" in
+    \'*\') hd_raw="${hd_raw#\'}"; hd_raw="${hd_raw%\'}" ;;
+    \"*\") hd_raw="${hd_raw#\"}"; hd_raw="${hd_raw%\"}" ;;
+  esac
+  case "$hd_raw" in
+    ''|*[!A-Za-z0-9_.-]*) return 1 ;;
+  esac
+  HD_DELIM="$hd_raw"
+  return 0
+}
+
+# consumer_context_ok <context text> — one command context
+# (the simple command itself, or one `$(…)`/backtick body) is a consumer that
+# never executes its input or arguments: its first word is cat, tee, echo,
+# printf, `git commit`/`git tag`, or `gh pr|issue|release|api|gist|repo`,
+# written bare (no `/`, no leading assignment — `body=$(cat <<EOF` is not
+# one: the captured body can be run later as `$body`).
+consumer_context_ok() {
+  local cc_text="$1" cc_w
+  local -a cc_words=()
+  while IFS= read -r -d '' cc_w; do [ -n "$cc_w" ] && cc_words+=("$cc_w"); done < <(tokenize_words "$cc_text")
+  if [ "${#cc_words[@]}" -eq 0 ]; then
+    return 1
+  fi
+  cc_w="${cc_words[0]}"
+  cc_w="${cc_w#\\}"
+  case "$cc_w" in
+    cat|tee|echo|printf) return 0 ;;
+    git)
+      case "${cc_words[1]:-}" in commit|tag) return 0 ;; esac
+      return 1
+      ;;
+    gh)
+      case "${cc_words[1]:-}" in pr|issue|release|api|gist|repo) return 0 ;; esac
+      return 1
+      ;;
+  esac
+  return 1
+}
+
+# consumer_text_ok <text> <whole|prefix> — walk shell text quote-aware,
+# splitting it into command contexts at `$(` and backtick, skipping each
+# here-doc body (from the next unquoted newline to its delimiter line), and
+# return 0 only when every context passes consumer_context_ok and the text
+# carries no unquoted `;` `|` `&` `(` `{` `}` `<(` `>(` `\<newline>`, other
+# unquoted newline, or here-doc delimiter it cannot read. `whole`: the text is
+# a complete simple command (it must end with every quote and context
+# closed). `prefix`: the text is a simple command up to a here-doc operator
+# (it must end outside any quote; open contexts are judged as they stand).
+consumer_text_ok() {
+  local ct_s="$1" ct_mode="$2"
+  local ct_i=0 ct_n=${#1} ct_c ct_k=0 ct_depth=0 ct_raw ct_j ct_rest ct_line ct_tail ct_cmp ct_q
+  local -a ct_text=("") ct_sq=(0) ct_dq=(0) ct_bt=(0) ct_hd=() ct_hs=() ct_stack=(0)
+  local ct_cur=0 ct_next=1
+  while [ "$ct_i" -lt "$ct_n" ]; do
+    ct_c="${ct_s:$ct_i:1}"
+    if [ "${ct_sq[$ct_cur]}" -ne 0 ]; then
+      # 2: a $'…' string, where a backslash escapes the next character
+      if [ "${ct_sq[$ct_cur]}" -eq 2 ] && [ "$ct_c" = '\' ]; then
+        ct_text[$ct_cur]+="${ct_s:$ct_i:2}"; ct_i=$((ct_i + 2)); continue
+      fi
+      [ "$ct_c" = "'" ] && ct_sq[$ct_cur]=0
+      ct_text[$ct_cur]+="$ct_c"; ct_i=$((ct_i + 1)); continue
+    fi
+    if [ "${ct_dq[$ct_cur]}" -eq 1 ]; then
+      case "$ct_c" in
+        '\') ct_text[$ct_cur]+="${ct_s:$ct_i:2}"; ct_i=$((ct_i + 2)); continue ;;
+        '"') ct_dq[$ct_cur]=0; ct_text[$ct_cur]+="$ct_c"; ct_i=$((ct_i + 1)); continue ;;
+        '$') [ "${ct_s:$((ct_i + 1)):1}" = '(' ] || { ct_text[$ct_cur]+="$ct_c"; ct_i=$((ct_i + 1)); continue; } ;;
+        '`') [ "${ct_bt[$ct_cur]}" -eq 1 ] && return 1 ;;
+        *) ct_text[$ct_cur]+="$ct_c"; ct_i=$((ct_i + 1)); continue ;;
+      esac
+    fi
+    case "$ct_c" in
+      "'") ct_sq[$ct_cur]=1; ct_text[$ct_cur]+="$ct_c" ;;
+      '"') ct_dq[$ct_cur]=1; ct_text[$ct_cur]+="$ct_c" ;;
+      '\')
+        # a line continuation, an escape that ends the text (prefix mode:
+        # the `<` after it is escaped), or any escape inside backticks
+        # (which nest through `\``) is not judged
+        [ "$((ct_i + 1))" -lt "$ct_n" ] || return 1
+        [ "${ct_s:$((ct_i + 1)):1}" = $'\n' ] && return 1
+        [ "${ct_bt[$ct_cur]}" -eq 1 ] && return 1
+        ct_text[$ct_cur]+="${ct_s:$ct_i:2}"; ct_i=$((ct_i + 1))
+        ;;
+      '#')
+        # a comment (`#` starting a word) hides the rest of its line from
+        # bash, quotes included
+        if [ "$ct_i" -eq 0 ]; then return 1; fi
+        case "${ct_s:$((ct_i - 1)):1}" in
+          ' '|$'\t'|$'\n'|';'|'&'|'|'|'<'|'>'|'('|')') return 1 ;;
+        esac
+        ct_text[$ct_cur]+="$ct_c"
+        ;;
+      '$')
+        if [ "${ct_s:$((ct_i + 1)):1}" = "'" ]; then
+          ct_sq[$ct_cur]=2; ct_text[$ct_cur]+="\$'"; ct_i=$((ct_i + 2)); continue
+        elif [ "${ct_s:$((ct_i + 1)):1}" = '{' ]; then
+          # `${name}`, read through its `}`: a substitution inside it, or no
+          # `}`, is not judged
+          ct_raw="${ct_s:$ct_i}"
+          case "$ct_raw" in *'}'*) : ;; *) return 1 ;; esac
+          ct_raw="${ct_raw%%\}*}}"
+          case "$ct_raw" in *'$('*|*'`'*) return 1 ;; esac
+          ct_text[$ct_cur]+="$ct_raw"; ct_i=$((ct_i + ${#ct_raw})); continue
+        elif [ "${ct_s:$((ct_i + 1)):1}" = '(' ]; then
+          [ "${ct_s:$((ct_i + 2)):1}" = '(' ] && return 1
+          ct_text[$ct_cur]+='$(…)'
+          ct_depth=$((ct_depth + 1)); ct_stack[$ct_depth]=$ct_next; ct_cur=$ct_next; ct_next=$((ct_next + 1))
+          ct_text[$ct_cur]=""; ct_sq[$ct_cur]=0; ct_dq[$ct_cur]=0; ct_bt[$ct_cur]=0
+          ct_i=$((ct_i + 1))
+        else
+          ct_text[$ct_cur]+="$ct_c"
+        fi
+        ;;
+      '`')
+        if [ "${ct_bt[$ct_cur]}" -eq 1 ]; then
+          # the closing backtick of this context
+          consumer_context_ok "${ct_text[$ct_cur]}" || return 1
+          ct_depth=$((ct_depth - 1)); ct_cur=${ct_stack[$ct_depth]}
+        else
+          ct_text[$ct_cur]+='`…`'
+          ct_depth=$((ct_depth + 1)); ct_stack[$ct_depth]=$ct_next; ct_cur=$ct_next; ct_next=$((ct_next + 1))
+          ct_text[$ct_cur]=""; ct_sq[$ct_cur]=0; ct_dq[$ct_cur]=0; ct_bt[$ct_cur]=1
+        fi
+        ;;
+      ')')
+        [ "$ct_depth" -gt 0 ] && [ "${ct_bt[$ct_cur]}" -eq 0 ] || return 1
+        consumer_context_ok "${ct_text[$ct_cur]}" || return 1
+        ct_depth=$((ct_depth - 1)); ct_cur=${ct_stack[$ct_depth]}
+        ;;
+      '&')
+        # only as part of a redirect (`2>&1`, `&>file`)
+        if [ "${ct_s:$((ct_i - 1)):1}" = '>' ] || [ "${ct_s:$((ct_i + 1)):1}" = '>' ]; then
+          ct_text[$ct_cur]+="$ct_c"
+        else
+          return 1
+        fi
+        ;;
+      ';'|'|'|'('|'{'|'}') return 1 ;;
+      '<')
+        if [ "${ct_s:$((ct_i + 1)):1}" = '<' ] && [ "${ct_s:$((ct_i + 2)):1}" != '<' ]; then
+          # a here-doc operator: read its delimiter word
+          ct_j=$((ct_i + 2)); ct_q=0
+          [ "${ct_s:$ct_j:1}" = '-' ] && { ct_q=1; ct_j=$((ct_j + 1)); }
+          while [ "${ct_s:$ct_j:1}" = ' ' ] || [ "${ct_s:$ct_j:1}" = $'\t' ]; do ct_j=$((ct_j + 1)); done
+          ct_raw=""
+          while [ "$ct_j" -lt "$ct_n" ]; do
+            case "${ct_s:$ct_j:1}" in
+              ' '|$'\t'|$'\n'|';'|'|'|'&'|'<'|'>'|'('|')') break ;;
+            esac
+            ct_raw+="${ct_s:$ct_j:1}"; ct_j=$((ct_j + 1))
+          done
+          heredoc_delim "$ct_raw" || return 1
+          ct_hd+=("$HD_DELIM"); ct_hs+=("$ct_q")
+          ct_i=$ct_j; continue
+        fi
+        [ "${ct_s:$((ct_i + 1)):1}" = '(' ] && return 1
+        ct_text[$ct_cur]+="$ct_c"
+        ;;
+      '>')
+        [ "${ct_s:$((ct_i + 1)):1}" = '(' ] && return 1
+        ct_text[$ct_cur]+="$ct_c"
+        ;;
+      $'\n')
+        [ "${#ct_hd[@]}" -gt 0 ] || return 1
+        # skip each pending here-doc body, in order, through its delimiter line
+        ct_rest="${ct_s:$((ct_i + 1))}"
+        for ct_j in "${!ct_hd[@]}"; do
+          while [ -n "$ct_rest" ]; do
+            case "$ct_rest" in
+              *$'\n'*) ct_tail="${ct_rest#*$'\n'}"; ct_line="${ct_rest:0:$((${#ct_rest} - ${#ct_tail} - 1))}" ;;
+              *) ct_tail=""; ct_line="$ct_rest" ;;
+            esac
+            ct_rest="$ct_tail"
+            ct_cmp="$ct_line"
+            if [ "${ct_hs[$ct_j]}" -eq 1 ]; then
+              ct_cmp="${ct_cmp#"${ct_cmp%%[!$'\t']*}"}"
+            fi
+            [ "$ct_cmp" = "${ct_hd[$ct_j]}" ] && break
+          done
+        done
+        ct_hd=(); ct_hs=()
+        # after a body bash reads a new command: only the close of the
+        # substitution the here-doc sits in may follow (nothing, at depth 0)
+        ct_tail="${ct_rest#"${ct_rest%%[!$' \t\n']*}"}"
+        if [ -n "$ct_tail" ]; then
+          [ "$ct_depth" -gt 0 ] || return 1
+          case "${ct_tail:0:1}" in
+            ')') [ "${ct_bt[$ct_cur]}" -eq 0 ] || return 1 ;;
+            '`') [ "${ct_bt[$ct_cur]}" -eq 1 ] || return 1 ;;
+            *) return 1 ;;
+          esac
+        fi
+        ct_i=$((ct_n - ${#ct_tail})); continue
+        ;;
+      *) ct_text[$ct_cur]+="$ct_c" ;;
+    esac
+    ct_i=$((ct_i + 1))
+  done
+  if [ "$ct_mode" = whole ]; then
+    [ "$ct_depth" -eq 0 ] || return 1
+  fi
+  [ "${ct_sq[$ct_cur]}" -eq 0 ] && [ "${ct_dq[$ct_cur]}" -eq 0 ] || return 1
+  # every context still open (prefix mode), and context 0, is judged too
+  while [ "$ct_depth" -ge 0 ]; do
+    consumer_context_ok "${ct_text[${ct_stack[$ct_depth]}]}" || return 1
+    ct_depth=$((ct_depth - 1))
+  done
+  return 0
 }
 
 # ===========================================================================
 # Simple-command splitter (bash 3.2 safe): splits the full `tool_input.command`
 # string on top-level `;`, `&&`, `||`, `|`, newline — quote-aware, so a
-# separator inside a quoted string is never treated as a boundary.
+# separator inside a quoted string is never treated as a boundary. Each
+# simple command is emitted NUL-terminated (a newline inside quotes stays
+# inside its command) behind a one-character flag: `P` when a single `|`
+# pipes its output into the next command, `-` otherwise. A here-doc body is
+# left out when its command is a non-executing consumer (consumer_text_ok on
+# the command up to the operator) and nothing on the operator's line could
+# hand the body on (a pipe, a substitution or process substitution, a
+# backslash, a second here-doc); otherwise each body line is emitted as a
+# command of its own, as it was before here-docs were recognised.
 # ===========================================================================
 split_simple_commands() {
   local s="$1"
   local i=0 n=${#s} c buf="" in_sq=0 in_dq=0
-  local -a out=()
+  # here-docs whose operator is on the current line: delimiters, `<<-` flags,
+  # and ss_hd_bad=1 once anything makes their bodies unskippable
+  local -a ss_hd=() ss_hs=()
+  local ss_hd_bad=0 ss_j ss_raw ss_q ss_rest ss_tail ss_line ss_cmp ss_k
+  local -a out=() flags=()
   while [ "$i" -lt "$n" ]; do
     c="${s:$i:1}"
     if [ "$in_sq" -eq 1 ]; then
@@ -514,11 +777,72 @@ split_simple_commands() {
     case "$c" in
       "'") in_sq=1; buf+="$c" ;;
       '"') in_dq=1; buf+="$c" ;;
-      ';'|$'\n')
-        out+=("$buf"); buf="" ;;
+      ';')
+        out+=("$buf"); flags+=("-"); buf="" ;;
+      $'\n')
+        out+=("$buf"); flags+=("-"); buf=""
+        if [ "${#ss_hd[@]}" -gt 0 ] && [ "$ss_hd_bad" -eq 0 ]; then
+          # leave out each body, in order, through its delimiter line
+          ss_rest="${s:$((i + 1))}"
+          for ss_k in "${!ss_hd[@]}"; do
+            while [ -n "$ss_rest" ]; do
+              case "$ss_rest" in
+                *$'\n'*) ss_tail="${ss_rest#*$'\n'}"; ss_line="${ss_rest:0:$((${#ss_rest} - ${#ss_tail} - 1))}" ;;
+                *) ss_tail=""; ss_line="$ss_rest" ;;
+              esac
+              ss_rest="$ss_tail"
+              ss_cmp="$ss_line"
+              if [ "${ss_hs[$ss_k]}" -eq 1 ]; then
+                ss_cmp="${ss_cmp#"${ss_cmp%%[!$'\t']*}"}"
+              fi
+              [ "$ss_cmp" = "${ss_hd[$ss_k]}" ] && break
+            done
+          done
+          i=$((n - ${#ss_rest} - 1))
+        fi
+        ss_hd=(); ss_hs=(); ss_hd_bad=0
+        ;;
+      '<')
+        buf+="$c"
+        if [ "${s:$((i + 1)):1}" = '<' ] && [ "${s:$((i + 2)):1}" != '<' ]; then
+          # a here-doc operator: its body is left out only when the command
+          # it belongs to is a non-executing consumer and the delimiter is
+          # one bash matches literally
+          ss_j=$((i + 2)); ss_q=0
+          [ "${s:$ss_j:1}" = '-' ] && { ss_q=1; ss_j=$((ss_j + 1)); }
+          while [ "${s:$ss_j:1}" = ' ' ] || [ "${s:$ss_j:1}" = $'\t' ]; do ss_j=$((ss_j + 1)); done
+          ss_raw=""
+          while [ "$ss_j" -lt "$n" ]; do
+            case "${s:$ss_j:1}" in
+              ' '|$'\t'|$'\n'|';'|'|'|'&'|'<'|'>'|'('|')') break ;;
+            esac
+            ss_raw+="${s:$ss_j:1}"; ss_j=$((ss_j + 1))
+          done
+          if [ "${#ss_hd[@]}" -gt 0 ] || [ "$GUARD_HD_SKIP_OK" != 1 ] \
+             || ! heredoc_delim "$ss_raw" || ! consumer_text_ok "${buf%<}" prefix; then
+            ss_hd_bad=1
+          fi
+          ss_hd+=("${HD_DELIM:-}"); ss_hs+=("$ss_q")
+          # the `<<` itself stays in the command text, as before
+          buf+="<"; i=$((i + 1))
+        elif [ "${#ss_hd[@]}" -gt 0 ] && [ "${s:$((i + 1)):1}" = '(' ]; then
+          ss_hd_bad=1
+        fi
+        ;;
+      '>'|'$'|'`'|'\')
+        buf+="$c"
+        if [ "${#ss_hd[@]}" -gt 0 ]; then
+          # anything after the operator that could hand the body to something
+          # else: a process substitution, a command substitution, an escape
+          case "$c" in
+            '>'|'$') [ "${s:$((i + 1)):1}" = '(' ] && ss_hd_bad=1 ;;
+            *) ss_hd_bad=1 ;;
+          esac
+        fi
+        ;;
       '&')
         if [ "${s:$((i + 1)):1}" = '&' ]; then
-          out+=("$buf"); buf=""; i=$((i + 1))
+          out+=("$buf"); flags+=("-"); buf=""; i=$((i + 1))
         else
           buf+="$c"
         fi
@@ -533,9 +857,10 @@ split_simple_commands() {
           # review finding: `echo x >|jest.config.js` went undetected).
           buf+="$c"
         elif [ "${s:$((i + 1)):1}" = '|' ]; then
-          out+=("$buf"); buf=""; i=$((i + 1))
+          out+=("$buf"); flags+=("-"); buf=""; i=$((i + 1))
         else
-          out+=("$buf"); buf=""
+          out+=("$buf"); flags+=("P"); buf=""
+          [ "${#ss_hd[@]}" -gt 0 ] && ss_hd_bad=1
         fi
         ;;
       *)
@@ -543,8 +868,10 @@ split_simple_commands() {
     esac
     i=$((i + 1))
   done
-  out+=("$buf")
-  printf '%s\n' "${out[@]}"
+  out+=("$buf"); flags+=("-")
+  for ss_k in "${!out[@]}"; do
+    printf '%s%s\0' "${flags[$ss_k]}" "${out[$ss_k]}"
+  done
 }
 
 # ===========================================================================
@@ -654,8 +981,16 @@ scan_args() {
 # protected. Read line by line; header paths are judged as written, with
 # leading blanks stripped (patch applies a uniformly indented diff). Denied
 # as unjudgeable: a header path quoted with a `\` escape (git decodes it),
-# and, for `am`, a mailbox whose Content-Transfer-Encoding is anything but
-# 7bit/8bit/binary (git decodes base64 and quoted-printable before applying).
+# and, for `am`, every way git rewrites the mailbox before applying it: a
+# Content-Transfer-Encoding other than 7bit/8bit/binary (base64 and
+# quoted-printable are decoded), a `format=flowed` parameter on any line —
+# a Content-Type header, its folded continuation, a MIME part header — (git
+# joins soft line breaks, so `--- a/hooks. ` + `json` becomes one path), and a
+# StGIT series file (`# This series applies on GIT commit`, which git
+# auto-detects and whose lines name other patch files it applies).
+# GUARD_AM_FLOWED_RE matches the parameter case-insensitively, quoted or not,
+# and also a line ending in `format=` whose value was folded onto the next.
+GUARD_AM_FLOWED_RE='[Ff][Oo][Rr][Mm][Aa][Tt][[:blank:]]*=[[:blank:]"'"'"']*([Ff][Ll][Oo][Ww][Ee][Dd]|$)'
 judge_patch_file() {
   local jp_path="$1" jp_dir="$2" jp_sub="${3:-}" jp_line jp_rest
   case "$jp_path" in
@@ -671,7 +1006,9 @@ judge_patch_file() {
   while IFS= read -r jp_line || [ -n "$jp_line" ]; do
     jp_line="${jp_line#"${jp_line%%[![:blank:]]*}"}"
     if [ "$jp_sub" = am ]; then
+      [[ ${jp_line%$'\r'} =~ $GUARD_AM_FLOWED_RE ]] && { patch_source_unreadable; return 0; }
       case "$jp_line" in
+        '# This series applies on GIT commit'*) patch_source_unreadable; return 0 ;;
         [Cc][Oo][Nn][Tt][Ee][Nn][Tt]-[Tt][Rr][Aa][Nn][Ss][Ff][Ee][Rr]-[Ee][Nn][Cc][Oo][Dd][Ii][Nn][Gg]:*)
           jp_rest="${jp_line#*:}"
           jp_rest="${jp_rest%$'\r'}"
@@ -742,6 +1079,24 @@ check_git_patch_writer() {
   fi
   if [ "$SA_STDIN" -eq 1 ] || [ "${#SA_POS[@]}" -eq 0 ]; then
     patch_source_unreadable; return 0
+  fi
+  # `git am --patch-format stgit-series` (or a format this list does not
+  # know) reads the patches a series file names, never judged here
+  if [ "$gpw_sub" = am ]; then
+    gpw_v=0
+    while [ "$gpw_v" -lt "${#SA_VFLAG[@]}" ]; do
+      case "${SA_VFLAG[$gpw_v]}:${SA_VVAL[$gpw_v]}" in
+        --patch-format:mbox|--patch-format:mboxrd|--patch-format:stgit|--patch-format:hg) : ;;
+        --patch-format:*) patch_source_unreadable; return 0 ;;
+      esac
+      gpw_v=$((gpw_v + 1))
+    done
+    for gpw_f in ${SA_FLAGS[@]+"${SA_FLAGS[@]}"}; do
+      case "$gpw_f" in
+        --patch-format=mbox|--patch-format=mboxrd|--patch-format=stgit|--patch-format=hg) : ;;
+        --patch-format=*) patch_source_unreadable; return 0 ;;
+      esac
+    done
   fi
   for gpw_f in "${SA_POS[@]}"; do
     judge_patch_file "$gpw_f" "$gpw_dir" "$gpw_sub"
@@ -828,8 +1183,14 @@ check_dd_writer() {
 # more operands; a lone operand only lists). An option whose separated value
 # this list does not name (`--max-delete 5`) leaves that value looking like
 # the last operand, so every operand after the first is judged as well.
+# A destination that is a directory (ends in `/`, or is one on disk) receives
+# each source under its own name, so `<dest>/<source name>` is judged for
+# every other operand; and a source that is a local directory is walked
+# (rsync_judge_tree), since rsync writes its whole tree under the destination.
+# Every operand after the first stands in as the destination here too, for
+# the same unknown-option-value reason.
 check_rsync_writer() {
-  local rs_n rs_k=1
+  local rs_n rs_k=1 rs_d rs_j rs_s rs_name
   scan_args "$((idx + 1))" "|-e|--rsh|-f|--filter|--exclude|--include|--exclude-from|--include-from|--files-from|-T|--temp-dir|--rsync-path|-B|--block-size|--backup-dir|--suffix|--compare-dest|--copy-dest|--link-dest|--partial-dir|--log-file|--chmod|--chown|--port|--password-file|--timeout|--bwlimit|-M|--remote-option|--max-size|--min-size|--out-format|--write-batch|--only-write-batch|--read-batch|--iconv|--modify-window|--info|--debug|"
   rs_n=${#SA_POS[@]}
   [ "$rs_n" -ge 2 ] || return 0
@@ -838,6 +1199,52 @@ check_rsync_writer() {
     is_protected_path_arg "${SA_POS[$rs_k]}" && deny_variant bash "protected configuration write"
     rs_k=$((rs_k + 1))
   done
+  GUARD_RSYNC_SEEN=0
+  rs_k=1
+  while [ "$rs_k" -lt "$rs_n" ]; do
+    rs_d="${SA_POS[$rs_k]}"
+    rs_j=0
+    while [ "$rs_j" -lt "$rs_n" ]; do
+      if [ "$rs_j" -ne "$rs_k" ]; then
+        rs_s="${SA_POS[$rs_j]}"
+        rs_name="${rs_s%/}"; rs_name="${rs_name##*/}"
+        case "$rs_s" in
+          */) : ;;
+          *)
+            case "$rs_d" in
+              */) is_protected_path_arg "${rs_d%/}/$rs_name" && deny_variant bash "protected configuration write" ;;
+              *) [ -d "$rs_d" ] && is_protected_path_arg "$rs_d/$rs_name" && deny_variant bash "protected configuration write" ;;
+            esac
+            ;;
+        esac
+        rsync_judge_tree "$rs_s" "${rs_d%/}" "$rs_name"
+      fi
+      rs_j=$((rs_j + 1))
+    done
+    rs_k=$((rs_k + 1))
+  done
+  return 0
+}
+
+# rsync_judge_tree <source operand> <destination> <source name> — when the
+# source is a local directory, judge every entry under it at both places
+# rsync may write it: `<dest>/<rel>` (a `src/` contents copy, or a destination
+# rsync creates) and `<dest>/<name>/<rel>`. More than GUARD_RSYNC_TREE_MAX
+# entries across one command cannot be judged in a hook's time, so that is
+# denied (fail CLOSED). A remote source (`host:dir`) is not on disk to walk.
+GUARD_RSYNC_TREE_MAX=5000
+GUARD_RSYNC_SEEN=0
+rsync_judge_tree() {
+  local rt_root="${1%/}" rt_f rt_rel
+  [ -d "$1" ] || return 0
+  [ -n "$rt_root" ] || rt_root=""
+  while IFS= read -r -d '' rt_f; do
+    GUARD_RSYNC_SEEN=$((GUARD_RSYNC_SEEN + 1))
+    [ "$GUARD_RSYNC_SEEN" -le "$GUARD_RSYNC_TREE_MAX" ] || deny_variant bash "protected configuration write"
+    rt_rel="${rt_f#"$rt_root"/}"
+    is_protected_path_arg "$2/$rt_rel" && deny_variant bash "protected configuration write"
+    [ -n "$3" ] && is_protected_path_arg "$2/$3/$rt_rel" && deny_variant bash "protected configuration write"
+  done < <(find "$rt_root/" -mindepth 1 -print0 2>/dev/null)
   return 0
 }
 
@@ -941,20 +1348,50 @@ check_interpreter_one_liner() {
 # ---------------------------------------------------------------------------
 evaluate_bash_command() {
   local full_cmd="$1"
-  local simple_cmd
-  while IFS= read -r simple_cmd; do
+  local simple_cmd rec piped
+  GUARD_HD_SKIP_OK=1
+  heredoc_env_ok "$full_cmd" || GUARD_HD_SKIP_OK=0
+  while IFS= read -r -d '' rec; do
+    piped="${rec:0:1}"
+    simple_cmd="${rec:1}"
     # trim leading/trailing whitespace
     simple_cmd="${simple_cmd#"${simple_cmd%%[![:space:]]*}"}"
     simple_cmd="${simple_cmd%"${simple_cmd##*[![:space:]]}"}"
     [ -n "$simple_cmd" ] || continue
     evaluate_one_simple_command "$simple_cmd"
+    case "$simple_cmd" in
+      *$'\n'*) evaluate_multiline_command "$simple_cmd" "$piped" ;;
+    esac
   done < <(split_simple_commands "$full_cmd")
+}
+
+# evaluate_multiline_command <simple command> <P|-> — a simple command that
+# holds a newline inside quotes (or a here-doc body inside a quoted `$(…)`).
+# Its lines are data only when it is a non-executing consumer whose output is
+# not piped on; otherwise every line is also judged as a command of its own,
+# fail-closed (`bash -c "…<newline>git apply x.patch"` stays denied).
+evaluate_multiline_command() {
+  local mc_s="$1" mc_line mc_tail
+  if [ "$2" != P ] && [ "$GUARD_HD_SKIP_OK" = 1 ] && consumer_text_ok "$mc_s" whole; then
+    return 0
+  fi
+  while [ -n "$mc_s" ]; do
+    case "$mc_s" in
+      *$'\n'*) mc_tail="${mc_s#*$'\n'}"; mc_line="${mc_s:0:$((${#mc_s} - ${#mc_tail} - 1))}" ;;
+      *) mc_tail=""; mc_line="$mc_s" ;;
+    esac
+    mc_s="$mc_tail"
+    mc_line="${mc_line#"${mc_line%%[![:space:]]*}"}"
+    mc_line="${mc_line%"${mc_line##*[![:space:]]}"}"
+    [ -n "$mc_line" ] && evaluate_one_simple_command "$mc_line"
+  done
+  return 0
 }
 
 evaluate_one_simple_command() {
   local cmd="$1"
   local -a words=()
-  while IFS= read -r w; do words+=("$w"); done < <(tokenize_words "$cmd")
+  while IFS= read -r -d '' w; do words+=("$w"); done < <(tokenize_words "$cmd")
   [ "${#words[@]}" -gt 0 ] || return 0
 
   # ---- env-var anchor check (checked FIRST, independent of invoked exec) --
@@ -1266,6 +1703,13 @@ evaluate_one_simple_command() {
       am) check_git_patch_writer am "$idx" "$subcmd_idx" ;;
       checkout) check_git_pathspec_writer "$subcmd_idx" ;;
       restore) check_git_pathspec_writer "$subcmd_idx" ;;
+      checkout-index)
+        check_git_pathspec_writer "$subcmd_idx"
+        # --stdin reads the paths it overwrites from stdin: unjudgeable
+        case " ${SA_FLAGS[*]:-} " in
+          *" --stdin "*) deny_variant bash "protected configuration write" ;;
+        esac
+        ;;
     esac
   fi
 
