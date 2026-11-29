@@ -15,6 +15,9 @@
 #   pr-claim.sh renew-if-due  <pr_url> [--holder <id>]   renew only when under half the lease remains
 #   pr-claim.sh assert        <pr_url> [--holder <id>]   0 only when we hold it with >= 5 min left
 #   pr-claim.sh release       <pr_url> [--holder <id>]   delete our markers (fail-SAFE, always 0)
+#   pr-claim.sh release       <pr_url> --parked [--reason <text>] [--holder <id>]
+#                                                        the park: hand the claim to the merge bot,
+#                                                        label, send the handoff (PARK below)
 #   pr-claim.sh holder        [--holder <id>] [--run-id <id>]   print the resolved holder id
 #   pr-claim.sh session-check <holder>                   0 iff $LOOMWRIGHT_CLAIM_HOLDER is <holder>
 #   <pr_url> is https://github.com/<owner>/<repo>/pull/<n>.
@@ -45,8 +48,39 @@
 # so no marker is ever written with lease_until past now+120 min. Lease arithmetic is epoch seconds
 # in jq (now / todate / fromdateiso8601), never `date` flags (BSD and GNU differ).
 #
+# PARK (`release --parked`, loomwright-orca docs/HANDOFF.md §5; fail-SAFE, exit 0 on every path).
+# This is the ONLY code in loomwright/ that runs the Orca send or claim-step.js, or reads the Orca
+# settings below (test-pr-claim.sh greps for a second place). In order:
+#   1. pre-checks, before any write; any of them ⇒ the fallback (5) with handover=skipped:
+#      out of scope / no gh (`skipped reason=…` as above, no call at all), LOOMWRIGHT_ORCA_PARK_HANDOFF=0
+#      (reason=disabled), "${ORCA_CLI_COMMAND:-orca}" not an executable on `command -v`
+#      (orca_unavailable), no checkout / no regular-file claim-step.js / no node (claim_step_unavailable),
+#      the live head (`gh pr view --json headRefOid`) unreadable or not 40 hex (head_unreadable).
+#   2. hand over, holder in the CHILD's env: `node <checkout>/cli/lib/cli/src/claim-step.js handover
+#      --repo <o/r> --pr <n> --to ${LOOMWRIGHT_ORCA_MERGE_BOT:-pr-merge} --lease-minutes 60`. Only exit 0
+#      with ONE JSON object whose top-level `ok` is the boolean true is done; anything else is refused.
+#   3. add `loomwright:parked`.
+#   4. send: "${ORCA_CLI_COMMAND:-orca}" orchestration send --to bot:<merge bot> --type handoff
+#      --subject "handoff <o/r>#<n>" --body-file -   (the loomwright-handoff v1 body on stdin).
+#      ⇒ released parked=added|failed handover=done handoff=sent checkout=<src>
+#   5. fallback (refused handover or a pre-check): plain release FIRST, then the label, no send.
+#      ⇒ released parked=added|failed handover=refused|skipped handoff=skipped reason=<why> checkout=<src>
+#   6. send failed after a done handover: hand back (`handover --holder <merge bot> --to <holder>`),
+#      then release (the label is already on).
+#      ⇒ released parked=… handover=done handoff=failed reason=<why> restored=true|false checkout=<src>
+# Every claim-step.js call and the send run under a watchdog (LOOMWRIGHT_CLAIM_WATCHDOG_S, default 20 s;
+# a background child plus a process-tree kill, no timeout(1)); a timeout reads reason=timeout.
+# CHECKOUT (read-only; never written, built, git'd or npm'd): $LOOMWRIGHT_ORCA_CHECKOUT when non-empty
+# (checkout=env), else the path before /hooks/claim-guard/ in the one PreToolUse hook command ending
+# in `# loomwright-claim-guard` in the Claude Code user settings file under $HOME
+# ($LOOMWRIGHT_CLAUDE_SETTINGS overrides the file; checkout=claim_guard); else checkout=none.
+# dev-bot: $LOOMWRIGHT_ORCA_DEV_BOT; unset/empty, `none`, failing HOLDER_RE or `loomwright@…` ⇒ none
+# (the last three with a `dev_bot_invalid` stderr line). Every failed/refused/skipped outcome but
+# out_of_scope writes one `pr-claim: park handover= handoff= reason= pr=` stderr line.
+#
 # TEST SEAMS: LOOMWRIGHT_GH_BIN (the gh binary), LOOMWRIGHT_CLAIM_NOW (epoch seconds standing in
-# for the clock; digits only). Self-test: test-pr-claim.sh. Portability: bash 3.2, BSD + GNU.
+# for the clock; digits only), LOOMWRIGHT_CLAIM_WATCHDOG_S (the park watchdog, whole seconds).
+# Self-test: test-pr-claim.sh. Portability: bash 3.2, BSD + GNU.
 
 set -u
 export LC_ALL=C
@@ -65,14 +99,43 @@ CONTRACT_URL='https://github.com/vikashruhilgit/loomwright-orca/blob/main/docs/C
 GH_BIN="${LOOMWRIGHT_GH_BIN:-gh}"
 
 USAGE='usage: pr-claim.sh {take|renew|renew-if-due|assert|release} <pr_url> [--holder <id>]
+       pr-claim.sh release <pr_url> --parked [--reason <text>] [--holder <id>]
        pr-claim.sh holder [--holder <id>] [--run-id <id>]
        pr-claim.sh session-check <holder>'
 
 TMPD=""
-cleanup() { if [ -n "$TMPD" ]; then rm -rf "$TMPD"; fi; }
+CUR_PID=""   # the watched child of the park, killed with its tree if this script exits early
+cleanup() {
+  if [ -n "$CUR_PID" ]; then kill_tree "$CUR_PID"; fi
+  if [ -n "$TMPD" ]; then rm -rf "$TMPD"; fi
+}
 trap cleanup EXIT
 
 warn() { printf 'pr-claim: %s\n' "$*" >&2; }
+
+# park_note <handover> <handoff> <reason>: the one stderr line of a park that did not fully succeed.
+park_note() {
+  printf 'pr-claim: park handover=%s handoff=%s reason=%s pr=%s#%s\n' "$1" "$2" "$3" "${SLUG:-?}" "${PRNUM:-?}" >&2
+}
+
+# descendants <pid>: every descendant pid, one per line (ps flags identical on BSD and procps).
+descendants() {
+  local c
+  for c in $(ps -A -o pid= -o ppid= 2>/dev/null | awk -v p="$1" '$2 == p { print $1 }'); do
+    echo "$c"; descendants "$c"
+  done
+}
+
+# kill_tree <pid>: TERM then KILL a process's whole tree (the prove-rule-check.sh idiom; a private
+# copy because the park must live in this one file).
+kill_tree() {
+  local tree k
+  tree="$( { echo "$1"; descendants "$1"; } | grep -E '^[0-9]+$')"
+  for k in $tree; do kill -TERM "$k" 2>/dev/null; done
+  sleep 1
+  for k in $tree; do kill -KILL "$k" 2>/dev/null; done
+  return 0
+}
 
 # usage_fail <message>: exit 2, except under `release`, which is fail-SAFE on every path.
 usage_fail() {
@@ -113,6 +176,7 @@ SUB="${1:-}"
 [ "$#" -gt 0 ] && shift
 
 PR_URL=""; HOLDER_FLAG=""; HOLDER_FLAG_SET=0; RUN_ID=""; POSITIONAL=""
+PARKED=0; REASON=""; REASON_SET=0
 parse_flags() {
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -123,6 +187,13 @@ parse_flags() {
         [ "$SUB" = "holder" ] || usage_fail "--run-id is only for the holder subcommand"
         [ "$#" -ge 2 ] || usage_fail "--run-id needs a value"
         RUN_ID="$2"; shift 2 ;;
+      --parked)
+        [ "$SUB" = "release" ] || usage_fail "--parked is only for the release subcommand"
+        PARKED=1; shift ;;
+      --reason)
+        [ "$SUB" = "release" ] || usage_fail "--reason is only for release --parked"
+        [ "$#" -ge 2 ] || usage_fail "--reason needs a value"
+        REASON="$2"; REASON_SET=1; shift 2 ;;
       --*) usage_fail "unknown option: $1" ;;
       *)
         [ -z "$POSITIONAL" ] || usage_fail "unexpected argument: $1"
@@ -186,6 +257,7 @@ case "$SUB" in
   *) usage_fail "unknown subcommand: $SUB" ;;
 esac
 
+[ "$REASON_SET" = 0 ] || [ "$PARKED" = 1 ] || usage_fail "--reason is only for release --parked"
 PR_URL="$POSITIONAL"
 [ -n "$PR_URL" ] || usage_fail "$SUB needs a <pr_url>"
 url_re='^https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)([/?#].*)?$'
@@ -209,7 +281,10 @@ in_scope() {
   [ "$want" = "$DEFAULT_OWNERS" ]
 }
 if ! in_scope; then printf 'skipped reason=out_of_scope\n'; exit 0; fi
-if ! command -v "$GH_BIN" >/dev/null 2>&1; then printf 'skipped reason=gh_unavailable\n'; exit 0; fi
+if ! command -v "$GH_BIN" >/dev/null 2>&1; then
+  [ "$PARKED" = 0 ] || park_note skipped skipped gh_unavailable
+  printf 'skipped reason=gh_unavailable\n'; exit 0
+fi
 
 resolve_holder 0
 
@@ -474,10 +549,215 @@ cmd_release() {
   exit 0
 }
 
+# ---------------------------------------------------------------- release --parked (HANDOFF.md §5)
+MERGE_BOT="${LOOMWRIGHT_ORCA_MERGE_BOT:-pr-merge}"
+ORCA_CMD="${ORCA_CLI_COMMAND:-orca}"
+HANDOFF_HEADER='loomwright-handoff v1'
+GUARD_TAG='# loomwright-claim-guard'
+PARKED_LABEL='loomwright:parked'
+WATCHDOG_S=20
+case "${LOOMWRIGHT_CLAIM_WATCHDOG_S:-}" in
+  [1-9]|[1-9][0-9]|[1-9][0-9][0-9]) WATCHDOG_S="$LOOMWRIGHT_CLAIM_WATCHDOG_S" ;;
+esac
+
+# one_line <text>: whitespace runs collapsed to one space, trimmed, cut to 200 chars.
+one_line() {
+  printf '%s' "$1" | jq -Rrs 'gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "") | .[0:200] | sub(" $"; "")'
+}
+first_line() { tr -d '\r' <"$1" 2>/dev/null | sed -n '/[^[:space:]]/{p;q;}'; }
+
+RUN_RC=0; RUN_TIMED_OUT=0
+# run_watched <stdin file> <tag> <cmd…>: runs <cmd…> under the watchdog; stdout and stderr land in
+# $TMPD/<tag>.out / .err. Sets RUN_RC (124 on a timeout) and RUN_TIMED_OUT. Leaves no child behind.
+run_watched() {
+  local in="$1" tag="$2" pid start
+  shift 2
+  RUN_TIMED_OUT=0
+  "$@" <"$in" >"$TMPD/$tag.out" 2>"$TMPD/$tag.err" &
+  pid=$!; CUR_PID="$pid"
+  start="$(date +%s)"
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ $(( $(date +%s) - start )) -gt "$WATCHDOG_S" ]; then RUN_TIMED_OUT=1; break; fi
+    sleep 0.1
+  done
+  if [ "$RUN_TIMED_OUT" = 1 ]; then
+    kill_tree "$pid"   # the watchdog kill
+    wait "$pid" 2>/dev/null
+    RUN_RC=124
+  else
+    wait "$pid"; RUN_RC=$?
+  fi
+  CUR_PID=""
+  return 0
+}
+
+# claim_step <tag> <holder for the child env> <args…>: one watched claim-step.js call.
+claim_step() {
+  local tag="$1" as="$2"
+  shift 2
+  run_watched /dev/null "$tag" env LOOMWRIGHT_CLAIM_HOLDER="$as" "$NODE_BIN" "$CLAIM_STEP" "$@"
+}
+
+# claim_step_ok <tag>: 0 only for exit 0 and exactly one JSON object whose top-level ok is the
+# boolean true. `{"ok":"true"}`, `{}`, text, no output, a non-zero exit or a timeout are refusals.
+claim_step_ok() {
+  [ "$RUN_TIMED_OUT" = 0 ] && [ "$RUN_RC" = 0 ] || return 1
+  jq -se 'length == 1 and (.[0] | type == "object") and .[0].ok == true' <"$TMPD/$1.out" >/dev/null 2>&1
+}
+
+# claim_step_why <tag>: why a claim-step.js call did not succeed, one line.
+claim_step_why() {
+  local w=""
+  if [ "$RUN_TIMED_OUT" = 1 ]; then printf 'timeout'; return 0; fi
+  if jq -se 'length == 1 and (.[0] | type == "object")' <"$TMPD/$1.out" >/dev/null 2>&1; then
+    w="$(jq -sr '.[0] | (.reason // .error // empty) | strings' <"$TMPD/$1.out" 2>/dev/null)"
+    [ -n "$w" ] || w="no ok:true answer (exit $RUN_RC)"
+  elif [ -s "$TMPD/$1.out" ]; then
+    w="$(first_line "$TMPD/$1.err")"
+    [ -n "$w" ] || w="unparseable answer (exit $RUN_RC)"
+  else
+    w="$(first_line "$TMPD/$1.err")"
+    [ -n "$w" ] || w="no answer (exit $RUN_RC)"
+  fi
+  one_line "$w"
+}
+
+# resolve_checkout: sets CHECKOUT and CHECKOUT_SRC (env|claim_guard|none). Read-only.
+CHECKOUT=""; CHECKOUT_SRC=none
+resolve_checkout() {
+  local f got
+  if [ -n "${LOOMWRIGHT_ORCA_CHECKOUT:-}" ]; then
+    CHECKOUT="$LOOMWRIGHT_ORCA_CHECKOUT"; CHECKOUT_SRC=env; return 0
+  fi
+  f="${LOOMWRIGHT_CLAUDE_SETTINGS:-}"
+  if [ -z "$f" ]; then
+    [ -n "${HOME:-}" ] || return 0
+    f="$HOME/.claude/settings.json"
+  fi
+  [ -f "$f" ] && [ -r "$f" ] || return 0
+  # Every PreToolUse hook command ending in the tag; the checkout is the token (quotes stripped)
+  # before /hooks/claim-guard/. Exactly one distinct, non-empty checkout resolves; else nothing.
+  got="$(jq -r --arg tag "$GUARD_TAG" --arg sq "'" '
+    def token: if test($sq) then (split($sq) | last)
+               elif test("\"") then (split("\"") | last)
+               else (split(" ") | last) end;
+    [ (.hooks.PreToolUse // []) | arrays | .[] | objects | (.hooks // []) | arrays | .[] | objects
+      | .command | strings | sub("\\s+\\z"; "") | select(endswith($tag))
+      | (split("/hooks/claim-guard/") | if length > 1 then (.[0] | token) else "" end) ]
+    | unique | if length == 1 and .[0] != "" then .[0] else empty end' "$f" 2>/dev/null)" || got=""
+  case "$got" in *"
+"*) got="" ;; esac
+  [ -n "$got" ] || return 0
+  CHECKOUT="$got"; CHECKOUT_SRC=claim_guard
+}
+
+PARKED_STATUS=failed
+add_parked_label() {
+  if gh_api -X POST "repos/$SLUG/issues/$PRNUM/labels" -f "labels[]=$PARKED_LABEL" >/dev/null; then
+    PARKED_STATUS=added
+  else
+    PARKED_STATUS=failed
+    warn "parked_label=add_failed pr=$SLUG#$PRNUM: $GH_ERR"
+  fi
+}
+
+# release_for_park: the plain release, never exiting. Sets REL_NOTE (empty unless something failed).
+REL_NOTE=""
+release_for_park() {
+  REL_NOTE=""
+  if read_claims; then
+    release_plain
+    [ "$REL_FAILED" -eq 0 ] || REL_NOTE=" delete_failed=$REL_FAILED"
+  else
+    warn "release: $GH_ERR"
+    REL_NOTE=" release_failed=$(one_line "$GH_ERR")"
+  fi
+}
+
+# park_fallback <refused|skipped> <reason>: release first, THEN the label, no handoff. Exits 0.
+park_fallback() {
+  release_for_park
+  add_parked_label
+  printf 'released parked=%s handover=%s handoff=skipped reason=%s checkout=%s%s\n' \
+    "$PARKED_STATUS" "$1" "$2" "$CHECKOUT_SRC" "$REL_NOTE"
+  park_note "$1" skipped "$2"
+  exit 0
+}
+
+# handoff_body: the loomwright-handoff v1 body (docs/HANDOFF.md §1; parseHandoff reads it).
+handoff_body() {
+  local dev="${LOOMWRIGHT_ORCA_DEV_BOT:-}" why dev_ok
+  if [ -n "$dev" ]; then
+    case "$dev" in loomwright@*) dev_ok=0 ;; *) dev_ok=1 ;; esac
+    if [ "$(lower "$dev")" = none ] || ! valid_holder "$dev"; then dev_ok=0; fi
+    if [ "$dev_ok" = 0 ]; then warn "dev_bot_invalid value=$dev"; dev=none; fi
+  else
+    dev=none
+  fi
+  why="$(one_line "$REASON")"
+  [ -n "$why" ] || why=unspecified
+  printf '%s\n' "$HANDOFF_HEADER" "repo: $SLUG" "pr: $PRNUM" "project: $REPO" "dev-bot: $dev" \
+    "head: $HEAD_SHA" "round: 1" "reason: $why" "holder: $HOLDER"
+}
+
+HEAD_SHA=""; NODE_BIN=""; CLAIM_STEP=""
+cmd_release_parked() {
+  local p why restored backwhy
+  # 1. pre-checks, before any write.
+  [ "${LOOMWRIGHT_ORCA_PARK_HANDOFF:-}" != 0 ] || park_fallback skipped disabled
+  resolve_checkout
+  p="$(command -v "$ORCA_CMD" 2>/dev/null)" || p=""
+  [ -n "$p" ] && [ -f "$p" ] && [ -x "$p" ] || park_fallback skipped orca_unavailable
+  [ -n "$CHECKOUT" ] || park_fallback skipped claim_step_unavailable
+  CLAIM_STEP="$CHECKOUT/cli/lib/cli/src/claim-step.js"
+  [ -f "$CLAIM_STEP" ] || park_fallback skipped claim_step_unavailable
+  NODE_BIN="$(command -v node 2>/dev/null)" || NODE_BIN=""
+  [ -n "$NODE_BIN" ] && [ -f "$NODE_BIN" ] && [ -x "$NODE_BIN" ] || park_fallback skipped claim_step_unavailable
+  if "$GH_BIN" pr view "$PRNUM" -R "$SLUG" --json headRefOid </dev/null >"$TMPD/head" 2>"$TMPD/err"; then
+    HEAD_SHA="$(jq -r '.headRefOid | strings' <"$TMPD/head" 2>/dev/null)" || HEAD_SHA=""
+  fi
+  HEAD_SHA="$(lower "$HEAD_SHA")"
+  [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || park_fallback skipped head_unreadable
+  handoff_body >"$TMPD/body"
+
+  # 2. hand the claim over (no gap, never two holders: claim-step.js is the one implementation).
+  claim_step handover "$HOLDER" handover --repo "$SLUG" --pr "$PRNUM" --to "$MERGE_BOT" --lease-minutes 60
+  claim_step_ok handover || park_fallback refused "$(claim_step_why handover)"
+
+  # 3. the label, then 4. the send.
+  add_parked_label
+  run_watched "$TMPD/body" send "$ORCA_CMD" orchestration send --to "bot:$MERGE_BOT" --type handoff \
+    --subject "handoff $SLUG#$PRNUM" --body-file -
+  if [ "$RUN_TIMED_OUT" = 0 ] && [ "$RUN_RC" = 0 ]; then
+    printf 'released parked=%s handover=done handoff=sent checkout=%s\n' "$PARKED_STATUS" "$CHECKOUT_SRC"
+    exit 0
+  fi
+  if [ "$RUN_TIMED_OUT" = 1 ]; then why=timeout
+  else
+    why="$(first_line "$TMPD/send.err")"
+    [ -n "$why" ] || why="$(first_line "$TMPD/send.out")"
+    [ -n "$why" ] || why="exit $RUN_RC"
+    why="$(one_line "$why")"
+  fi
+
+  # 6. nobody was told: hand the claim back the same no-gap way, then release.
+  claim_step handback "$MERGE_BOT" handover --repo "$SLUG" --pr "$PRNUM" --holder "$MERGE_BOT" --to "$HOLDER" --lease-minutes 60
+  if claim_step_ok handback; then restored=true; else restored=false; backwhy="$(claim_step_why handback)"; fi
+  release_for_park
+  [ "$PARKED_STATUS" = added ] || add_parked_label
+  printf 'released parked=%s handover=done handoff=failed reason=%s restored=%s checkout=%s%s\n' \
+    "$PARKED_STATUS" "$why" "$restored" "$CHECKOUT_SRC" "$REL_NOTE"
+  park_note done failed "$why"
+  if [ "$restored" = false ]; then
+    warn "park: restored=false: the hand-back to $HOLDER failed ($backwhy); $MERGE_BOT's marker holds $SLUG#$PRNUM until its lease ends — tell the owner"
+  fi
+  exit 0
+}
+
 case "$SUB" in
   take) cmd_take ;;
   renew) cmd_renew 0 ;;
   renew-if-due) cmd_renew 1 ;;
   assert) cmd_assert ;;
-  release) cmd_release ;;
+  release) if [ "$PARKED" = 1 ]; then cmd_release_parked; else cmd_release; fi ;;
 esac
