@@ -7,6 +7,8 @@ run, and what each one showed, are below. The whole round trip is still owed. It
 Environment: macOS, `gh` signed in as the owner of `vikashruhilgit/studio-sandbox` (public, ADMIN), Orca CLI
 1.4.277 at `/Applications/Orca.app/…/bin/orca`, `node` v24.11.1. The loomwright-orca checkout is resolved by
 the helper from the installed claim-guard hook (`checkout=claim_guard`, `~/Documents/work/personal/loomwright-orca`).
+The helper has since moved to `loomwright/scripts/adapters/orca/pr-claim.sh`; the transcript below keeps the
+path it ran at.
 
 ## Missing preconditions
 
@@ -95,7 +97,7 @@ no-Z local times; `fixtures/pr-claim-contract-v1.json` pins those three forms as
 ## Steps still owed (the full Validation 2, once both preconditions hold)
 
 Run these from a session outside a live `/automate` run, on a throwaway PR in `vikashruhilgit/studio-sandbox`.
-Set `H=$(bash loomwright/scripts/pr-claim.sh holder --run-id pr-claim-live)`.
+Set `H=$(bash loomwright/scripts/adapters/orca/pr-claim.sh holder --run-id pr-claim-live)`.
 
 1. Add a stale `loomwright:parked` label. Run `pr-claim.sh take <pr> --holder $H`: it should print `taken …`,
    and the label should be gone.

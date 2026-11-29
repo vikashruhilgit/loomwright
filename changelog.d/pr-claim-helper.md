@@ -1,6 +1,6 @@
 <!-- bump: minor -->
 New `pr-claim.sh` claim helper for loomwright-orca CLAIM.md v1, with the `release --parked` handover to pr-merge
-`loomwright/scripts/pr-claim.sh` is Loomwright's one implementation of the loomwright-orca PR claim contract
+`loomwright/scripts/adapters/orca/pr-claim.sh` is Loomwright's one implementation of the loomwright-orca PR claim contract
 (docs/CLAIM.md v1). It has the subcommands `take`, `renew`, `renew-if-due`, `assert`, `release`, `holder` and
 `session-check`. It reads and writes the same comment markers as the Orca bots and the claim-guard hook. Out of
 scope (an owner not in `LOOMWRIGHT_CLAIM_OWNERS`) or with no `gh`, it makes no GitHub call. A claim that is in

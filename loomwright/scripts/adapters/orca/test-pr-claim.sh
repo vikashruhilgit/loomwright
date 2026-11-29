@@ -4,12 +4,12 @@
 # earliest-created holder, take / renew / release / assert), the scope gate (no GitHub call out of
 # scope or without gh), the holder rule, session-check, the lease range, parity with the reference
 # strings in fixtures/pr-claim-contract-v1.json, and a prompt-lint against a holder command prefix.
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../hermetic-test-env.sh"
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SUT="$HERE/pr-claim.sh"
 FIX="$HERE/fixtures/pr-claim-contract-v1.json"
-PLUGIN="$(cd "$HERE/.." && pwd)"
+PLUGIN="$(cd "$HERE/../../.." && pwd)"
 pass=0; fail=0
 ok() { echo "  ok: $1"; pass=$((pass+1)); }
 no() { echo "  FAIL: $1"; fail=$((fail+1)); }
@@ -489,7 +489,7 @@ check $([ "$(jq -c '[.lease_cases[] | select(.divergence == "claim_ts_date_parse
 # STUB_CS_SLEEP (handover), STUB_BACK_OUT / STUB_BACK_RC (the hand-back, told by --holder),
 # STUB_ORCA_RC / STUB_ORCA_ERR / STUB_ORCA_SLEEP. With no STUB_*_OUT and exit 0, claim-step does
 # the swap the real handover does (posts the --to marker, deletes the from holder's) and says ok.
-. "$HERE/wait-lib.sh"
+. "$PLUGIN/scripts/wait-lib.sh"
 cat > "$BIN/node" <<'EOF'
 #!/usr/bin/env bash
 printf 'node %s\n' "$*" >> "${STUB_DIR:?}/node.log"
@@ -611,7 +611,7 @@ rel_then_label() {
   [ -n "$d" ] && [ -n "$l" ] && [ "$d" -lt "$l" ] && ! has_block orca && ! has_comment 50 && has_label loomwright:parked
 }
 note_line() { printf 'pr-claim: park handover=%s handoff=%s reason=%s pr=vikashruhilgit/sandbox#7' "$1" "$2" "$3"; }
-has_err_line() { printf '%s\n' "$ERR" | grep -qxF "$1"; }
+has_err_line() { grep -qxF "$1" <<<"$ERR"; }
 # parse_handoff <file>: a test-local copy of loomwright-orca src/handoff.ts parseHandoff's rules
 # (header line, each field once, round optional, REPO_RE, pr > 0, project, dev-bot `none` or
 # HOLDER_RE, 40-hex head, round >= 1). Prints `ok` or `invalid: <problems>`.
@@ -848,7 +848,7 @@ NOBOT="There is no bot named pr-merge on this computer"
 park_state
 pp STUB_ORCA_RC=1 STUB_ORCA_ERR="$NOBOT" -- release "$URL" --parked
 check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=done handoff=failed reason=$NOBOT restored=true checkout=env" ] \
-  && has_err_line "$(note_line done failed "$NOBOT")" && ! printf '%s' "$ERR" | grep -q 'restored=false'; echo $?) \
+  && has_err_line "$(note_line done failed "$NOBOT")" && ! grep -q 'restored=false' <<<"$ERR"; echo $?) \
   "handoff=failed reason=<orca's stderr> restored=true, exit 0" "rc=$RC out=$OUT err=$ERR"
 EXPECT_EV="gh PRVIEW pr view 7 -R $P --json headRefOid
 claim-step handover --repo $P --pr 7 --to pr-merge --lease-minutes 60
@@ -863,7 +863,7 @@ check $([ "$(field_of claim-step 2 holder)" = pr-merge ] && [ "$(jq length "$S/c
 park_state
 pp STUB_ORCA_RC=1 STUB_ORCA_ERR="$NOBOT" STUB_BACK_OUT='{"ok":false,"reason":"not-held"}' STUB_BACK_RC=1 -- release "$URL" --parked
 check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=done handoff=failed reason=$NOBOT restored=false checkout=env" ] \
-  && printf '%s\n' "$ERR" | grep -q '^pr-claim: park: restored=false: .*not-held' && has_comment 1000 && has_label loomwright:claimed; echo $?) \
+  && grep -q '^pr-claim: park: restored=false: .*not-held' <<<"$ERR" && has_comment 1000 && has_label loomwright:claimed; echo $?) \
   "hand-back fails ⇒ restored=false + a stderr line; pr-merge's marker and the claimed label stay" "rc=$RC out=$OUT err=$ERR"
 
 echo "== B5 / B11(f): the watchdog =="
@@ -906,7 +906,7 @@ check $([ "$RC" = 0 ] && [ "$OUT" = "released removed=1 label=removed" ] && ! ha
 echo "== B1: label and release failures never stop the park =="
 park_state
 pp STUB_FAIL="POST#1" -- release "$URL" --parked
-check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=failed handover=done handoff=sent checkout=env" ] && printf '%s\n' "$ERR" | grep -q '^pr-claim: parked_label=add_failed ' && has_block orca; echo $?) \
+check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=failed handover=done handoff=sent checkout=env" ] && grep -q '^pr-claim: parked_label=add_failed ' <<<"$ERR" && has_block orca; echo $?) \
   "label add fails on the main path ⇒ parked=failed, the send still goes, exit 0" "rc=$RC out=$OUT err=$ERR"
 park_state
 pp STUB_FAIL="POST#1" STUB_ORCA_RC=1 STUB_ORCA_ERR=down -- release "$URL" --parked
@@ -925,8 +925,9 @@ B10_RE='orchestration send|claim-step\.js|ORCA_CLI_COMMAND|LOOMWRIGHT_ORCA_CHECK
 scanned=0
 for d in scripts agents skills commands; do [ -d "$PLUGIN/$d" ] && scanned=$((scanned + 1)); done
 hits="$(grep -rnE "$B10_RE" "$PLUGIN/scripts" "$PLUGIN/agents" "$PLUGIN/skills" "$PLUGIN/commands" 2>/dev/null \
-  | grep -v -e "^$PLUGIN/scripts/pr-claim\.sh:" -e "^$PLUGIN/scripts/test-[^/]*:" -e "^$PLUGIN/scripts/fixtures/" || true)"
-check $([ "$scanned" = 4 ] && [ -z "$hits" ]; echo $?) "release --parked in pr-claim.sh is the only code naming the send, claim-step.js or the Orca settings" "$hits"
+  | grep -v -e "^$PLUGIN/scripts/adapters/orca/pr-claim\.sh:" -e "^$PLUGIN/scripts/adapters/orca/test-pr-claim\.sh:" \
+      -e "^$PLUGIN/scripts/adapters/orca/fixtures/" || true)"
+check $([ "$scanned" = 4 ] && [ -z "$hits" ]; echo $?) "release --parked in adapters/orca/pr-claim.sh is the only code naming the send, claim-step.js or the Orca settings" "$hits"
 miss=""
 for tok in 'orchestration send' 'claim-step.js' ORCA_CLI_COMMAND LOOMWRIGHT_ORCA_CHECKOUT LOOMWRIGHT_ORCA_DEV_BOT loomwright-claim-guard; do
   grep -qF -- "$tok" "$SUT" || miss="$miss $tok"
@@ -944,7 +945,7 @@ for d in agents skills commands; do
 done
 # Instruction text a script prints: an echo/printf/heredoc-free argument carrying the prefix. A
 # script setting the variable in its OWN child's env (`env LOOMWRIGHT_CLAIM_HOLDER=… cmd`) is fine.
-for f in "$PLUGIN"/scripts/*.sh; do
+for f in "$PLUGIN"/scripts/*.sh "$PLUGIN"/scripts/adapters/*/*.sh; do
   case "${f##*/}" in test-*) continue ;; esac
   h="$(grep -nE '(echo|printf)[^#]*LOOMWRIGHT_CLAIM_HOLDER=' "$f" 2>/dev/null || true)"
   [ -z "$h" ] || hits="$hits$f: $h
