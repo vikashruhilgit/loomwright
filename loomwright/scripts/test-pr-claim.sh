@@ -748,12 +748,19 @@ b8 'no output, exit 0' '' 0 'no answer (exit 0)'
 b8 '{"ok":true} but exit 1' '{"ok":true}' 1 'no ok:true answer (exit 1)'
 
 echo "== B5 / B11(d): pre-checks ⇒ no claim-step.js, no orca; release then label =="
+# Each leg breaks ONE pre-check and leaves every other one passing (stub orca, jq, the stub
+# checkout and claim-step.js, the stub node, a 40-hex head), so only the pre-check under test can
+# end the run. A leg before the head read also asserts no head read (no PRVIEW): a later pre-check
+# that happens to give the same reason would read the head first. The one exception is the
+# no-checkout leg: with CHECKOUT empty, the claim-step.js check looks at /cli/lib/cli/src/claim-step.js,
+# which this suite cannot create, so that check is indistinguishable from the empty-checkout one.
 precheck() { # <desc> <reason> <checkout src> [VAR=val …]
   local desc="$1" why="$2" src="$3"; shift 3
   park_state
   pp "$@" -- release "$URL" --parked --reason r
   check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=skipped handoff=skipped reason=$why checkout=$src" ] && rel_then_label \
-    && [ ! -s "$S/node.log" ] && ! has_block claim-step && has_err_line "$(note_line skipped skipped "$why")"; echo $?) \
+    && [ ! -s "$S/node.log" ] && ! has_block claim-step && has_err_line "$(note_line skipped skipped "$why")" \
+    && { [ "$why" = head_unreadable ] || [ "$(ghcount '^PRVIEW')" = 0 ]; }; echo $?) \
     "$desc ⇒ reason=$why, no node/claim-step/orca call, release then label" "rc=$RC out=$OUT ev=$(events | tr '\n' '|') err=$ERR"
 }
 precheck "orca absent" orca_unavailable env ORCA_CLI_COMMAND="$T/missing-orca"
@@ -774,15 +781,19 @@ env "${UNSET[@]}" PATH="$NONODE" STUB_DIR="$S" STUB_CREATED_AT="$NOW_ISO" LOOMWR
   HOME="$T/home" ORCA_CLI_COMMAND="$ORCA_STUB" LOOMWRIGHT_ORCA_CHECKOUT="$CK" LOOMWRIGHT_CLAUDE_SETTINGS="$SET/none.json" \
   "$BASH" "$SUT" release "$URL" --parked >"$T/o" 2>"$T/e"; RC=$?; OUT="$(cat "$T/o")"; ERR="$(cat "$T/e")"
 { printf '%s\n' "$OUT"; printf '%s\n' "$ERR"; } >> "$T/transcript"
-check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=skipped handoff=skipped reason=claim_step_unavailable checkout=env" ] && rel_then_label && ! has_block claim-step; echo $?) \
-  "no node on PATH ⇒ claim_step_unavailable, release then label" "rc=$RC out=$OUT err=$ERR"
+check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=skipped handoff=skipped reason=claim_step_unavailable checkout=env" ] && rel_then_label && ! has_block claim-step \
+  && [ "$(ghcount '^PRVIEW')" = 0 ]; echo $?) \
+  "no node on PATH ⇒ claim_step_unavailable, no head read, release then label" "rc=$RC out=$OUT err=$ERR"
 # No jq (B6: nothing resolved ⇒ claim_step_unavailable): the marker read needs jq, so the release
-# reports release_failed; the label add needs none and still runs. The NONODE dir minus jq.
+# reports release_failed; the label add needs none and still runs. The NONODE dir minus jq, plus
+# the suite's STUB node (never the real one), so the no-node pre-check passes and only the jq
+# pre-check can end the run: past it, the head read (PRVIEW) would run and say head_unreadable.
 NOJQ="$T/nojq"; mkdir -p "$NOJQ"
 for tool in bash tr sed mktemp rm grep env date ps awk sleep cat mv cut; do
   p="$(command -v "$tool")" && ln -s "$p" "$NOJQ/$tool"
 done
 ln -s "$BIN/gh" "$NOJQ/gh"
+ln -s "$BIN/node" "$NOJQ/node"
 nojq() { # <args…>: the SUT on the jq-less PATH (the park wiring as in pp)
   rm -f "$S"/count.*
   env "${UNSET[@]}" PATH="$NOJQ" STUB_DIR="$S" STUB_CREATED_AT="$NOW_ISO" LOOMWRIGHT_CLAIM_NOW="$NOW" LOOMWRIGHT_CLAIM_HOLDER="$ME" \
@@ -794,9 +805,9 @@ park_state
 nojq release "$URL" --parked
 check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=skipped handoff=skipped reason=claim_step_unavailable checkout=env release_failed=jq is not installed" ] \
   && [ "$(nonget)" = "gh POST repos/$P/issues/7/labels loomwright:parked" ] && has_label loomwright:parked \
-  && [ ! -s "$S/node.log" ] && ! has_block claim-step && ! has_block orca \
+  && [ ! -s "$S/node.log" ] && ! has_block claim-step && ! has_block orca && [ "$(ghcount '^PRVIEW')" = 0 ] \
   && has_err_line "$(note_line skipped skipped claim_step_unavailable)"; echo $?) \
-  "no jq on PATH ⇒ --parked still adds the label, reason=claim_step_unavailable, park stderr line, no node/orca" "rc=$RC out=$OUT ev=$(events | tr '\n' '|') err=$ERR"
+  "no jq on PATH (stub node present) ⇒ --parked still adds the label, reason=claim_step_unavailable, park stderr line, no head read, no node/orca" "rc=$RC out=$OUT ev=$(events | tr '\n' '|') err=$ERR"
 park_state
 nojq release "$URL"
 check $([ "$RC" = 0 ] && [ "$OUT" = "release_failed reason=jq is not installed" ] && [ ! -s "$S/gh.log" ]; echo $?) \
