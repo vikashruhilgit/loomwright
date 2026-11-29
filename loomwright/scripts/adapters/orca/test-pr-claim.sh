@@ -2,7 +2,8 @@
 # test-pr-claim.sh — pr-claim.sh against a stub gh that keeps a comment store and a call log, so
 # every leg is offline. Pins the CLAIM.md v1 rules (marker format, who counts, liveness, the
 # earliest-created holder, take / renew / release / assert), the scope gate (no GitHub call out of
-# scope or without gh), the holder rule, session-check, the lease range, parity with the reference
+# scope or without gh), the `scope` probe, the holder rule, session-check, the lease range, the strict
+# lease_until form (fixtures/lease-until-vectors.json, read and written), parity with the reference
 # strings in fixtures/pr-claim-contract-v1.json, and a prompt-lint against a holder command prefix.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../hermetic-test-env.sh"
 set -uo pipefail
@@ -481,6 +482,84 @@ check $([ "$(jq -c '[.lease_cases[] | select(.divergence == "claim_ts_date_parse
   = '[["2026-11-28T12:30:00+00:00",false],["2026-11-28T12:30Z",false],["2026-11-28T12:30:00",false]]' ]; echo $?) \
   "fixture pins the +00:00, minute-precision and no-Z lease forms as not counting (claim.ts divergence)"
 
+echo "== D1 / D3: strict lease_until — fixtures/lease-until-vectors.json through the marker reader =="
+VEC="$HERE/fixtures/lease-until-vectors.json"
+check $(jq -e '(.accept | length) > 0 and (.reject | length) > 0' "$VEC" >/dev/null; echo $?) "lease-until-vectors.json is valid JSON with accept and reject vectors"
+ARE="$(jq -r .accept_re "$VEC")"
+check $([ "$ARE" = '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' ]; echo $?) "the fixture's accept_re is the strict CLAIM.md form" "$ARE"
+# Every vector is later than the fixture's `now`, so a reject a lenient parse let through would be
+# LIVE (held, exit 10) rather than reading free by being in the past.
+VNOW="$(jq -r '.now | fromdateiso8601' "$VEC")"
+VLEASE="$(iso $((VNOW + 3600)))"
+vector_case() { # <expect counts 0|1> <lease_until>
+  reset_state; add_comment 10 $((NOW - 600)) COLLABORATOR "$(marker "$RIVAL" loomwright "$2")"
+  pc LOOMWRIGHT_CLAIM_NOW="$VNOW" -- take "$URL"
+  if [ "$1" = 1 ]; then
+    check $([ "$RC" = 10 ] && [ "$OUT" = "held holder=$RIVAL kind=loomwright lease_until=$2" ]; echo $?) "accept vector counts (live, held): '$2'" "rc=$RC out=$OUT"
+  else
+    check $([ "$RC" = 0 ] && [ "$OUT" = "taken holder=$ME lease_until=$VLEASE comment=1000" ]; echo $?) "reject vector never counts (the PR reads free): '$2'" "rc=$RC out=$OUT"
+  fi
+}
+DEF="$(sed -n '/^def lease_epoch_strict:/,/else null end;/p' "$SUT")"
+check $([ -n "$DEF" ] && [ "$(grep -c '| lease_epoch_strict)' "$SUT")" = 1 ] \
+  && grep -qF '($c.created_at | ts_epoch) as $ce' "$SUT" && grep -qF '($l | lease_epoch_strict) as $le' "$SUT"; echo $?) \
+  "one jq def lease_epoch_strict, used once, for lease_until only; created_at keeps ts_epoch"
+strict_of() { jq -nc --arg s "$1" "$DEF"' $s | lease_epoch_strict' 2>&1; }
+for kind in accept reject; do
+  n="$(jq ".$kind | length" "$VEC")"; i=0
+  while [ "$i" -lt "$n" ]; do
+    l="$(jq -r ".${kind}[$i].lease_until" "$VEC")"
+    if [ "$kind" = accept ]; then
+      check $([[ "$l" =~ $ARE ]]; echo $?) "accept vector matches accept_re: '$l'"
+      vector_case 1 "$l"
+      e="$(strict_of "$l")"
+      check $([ "$e" = "$(jq -n --arg s "$l" '$s | fromdateiso8601')" ]; echo $?) "lease_epoch_strict gives the epoch of '$l'" "got=$e"
+    else
+      vector_case 0 "$l"
+      e="$(strict_of "$l")"
+      check $([ "$e" = null ]; echo $?) "lease_epoch_strict is null for '$l'" "got=$e"
+    fi
+    i=$((i + 1))
+  done
+done
+
+echo "== D2: every lease pr-claim.sh writes is the strict form =="
+reset_state
+pc -- take "$URL"; W1="${OUT#*lease_until=}"; W1="${W1%% *}"; B1="$(body_of 1000 | sed -n 1p)"
+pc LOOMWRIGHT_CLAIM_NOW=$((NOW + 1900)) -- renew-if-due "$URL"; W2="${OUT#*lease_until=}"; W2="${W2%% *}"; R2="$OUT"
+pc LOOMWRIGHT_CLAIM_NOW=$((NOW + 2000)) -- renew "$URL"; W3="${OUT#*lease_until=}"; W3="${W3%% *}"; B3="$(body_of 1000 | sed -n 1p)"
+check $([ "${R2#renewed }" != "$R2" ]; echo $?) "control: renew-if-due under half the lease renewed" "$R2"
+bad=""
+for w in "$W1" "$W2" "$W3" "${B1#*lease_until=}" "${B3#*lease_until=}"; do
+  w="${w% -->}"
+  [[ "$w" =~ $ARE ]] || bad="$bad '$w'"
+done
+check $([ -z "$bad" ]; echo $?) "take, renew-if-due and renew write lease_until in the accept_re form (result line and marker)" "$bad"
+
+echo "== D4: scope probe — the scope check alone, no GitHub call =="
+reset_state
+pc -- scope "$URL"
+check $([ "$RC" = 0 ] && [ "$OUT" = "in_scope" ] && [ ! -s "$S/gh.log" ]; echo $?) "in-scope owner with gh ⇒ in_scope, exit 0, empty gh log" "rc=$RC out=$OUT log=$(ghlog)"
+pc LOOMWRIGHT_CLAIM_OWNERS="acme, Other" -- scope "https://github.com/other/widget/pull/2"
+check $([ "$RC" = 0 ] && [ "$OUT" = "in_scope" ] && [ ! -s "$S/gh.log" ]; echo $?) "scope reads LOOMWRIGHT_CLAIM_OWNERS (comma/space, case-insensitive)" "rc=$RC out=$OUT"
+pc -- scope "https://github.com/someone-else/repo/pull/3"
+check $([ "$RC" = 0 ] && [ "$OUT" = "skipped reason=out_of_scope" ] && [ ! -s "$S/gh.log" ]; echo $?) "out-of-scope owner ⇒ skipped reason=out_of_scope, exit 0, empty gh log" "rc=$RC out=$OUT"
+pc LOOMWRIGHT_CLAIM_OWNERS="acme" -- scope "$URL"
+check $([ "$RC" = 0 ] && [ "$OUT" = "skipped reason=out_of_scope" ]; echo $?) "LOOMWRIGHT_CLAIM_OWNERS set: the default owner is out of scope for scope too" "rc=$RC out=$OUT"
+pc LOOMWRIGHT_GH_BIN="$T/missing-gh" -- scope "$URL"
+check $([ "$RC" = 0 ] && [ "$OUT" = "skipped reason=gh_unavailable" ] && [ ! -s "$S/gh.log" ]; echo $?) "no gh ⇒ skipped reason=gh_unavailable, exit 0" "rc=$RC out=$OUT"
+for bad in "https://github.com/vikashruhilgit/sandbox/issues/7" "vikashruhilgit/sandbox#7" ""; do
+  pc -- scope ${bad:+"$bad"}
+  check $([ "$RC" = 2 ] && [ ! -s "$S/gh.log" ]; echo $?) "scope with a bad or missing pr_url ⇒ exit 2: '$bad'" "rc=$RC out=$OUT"
+done
+pc LOOMWRIGHT_CLAIM_HOLDER=pr-merge LOOMWRIGHT_CLAIM_LEASE_MIN=500 LOOMWRIGHT_CLAIM_NOW=soon -- scope "$URL"
+check $([ "$RC" = 0 ] && [ "$OUT" = "in_scope" ] && [ ! -s "$S/gh.log" ]; echo $?) "scope validates no holder, lease or clock" "rc=$RC out=$OUT err=$ERR"
+pc LOOMWRIGHT_CLAIM_HOLDER= -- scope "$URL"
+check $([ "$RC" = 0 ] && [ "$OUT" = "in_scope" ]; echo $?) "scope needs no holder in the session" "rc=$RC out=$OUT"
+pc -- scope "$URL" --holder "$ME"
+check $([ "$RC" = 2 ]; echo $?) "scope takes no --holder (exit 2)" "rc=$RC"
+check $(grep -qE '^#   pr-claim\.sh scope +<pr_url>' "$SUT" && grep -qF 'pr-claim.sh scope <pr_url>' "$SUT"; echo $?) "the USAGE header and the usage text document pr-claim.sh scope"
+
 # ================================================================ Part B — release --parked
 # Stubs: `node` on PATH logs to node.log and runs the stub claim-step.js with bash; the stub
 # claim-step.js (in temp checkouts) and the stub orca (named by ORCA_CLI_COMMAND) each write their
@@ -953,6 +1032,15 @@ for f in "$PLUGIN"/scripts/*.sh "$PLUGIN"/scripts/adapters/*/*.sh; do
 done
 check $([ "$scanned" = 3 ] && [ -z "$hits" ]; echo $?) "agents/skills/commands and script-printed text carry no holder prefix" "$hits"
 check $(! grep -q 'LOOMWRIGHT_CLAIM_HOLDER=' "$T/transcript"; echo $?) "nothing pr-claim.sh printed in this suite carries a holder prefix" "$(grep -m1 'LOOMWRIGHT_CLAIM_HOLDER=' "$T/transcript")"
+
+echo "== D2: every lease written anywhere in this suite is the strict form =="
+written="$(grep -E '^(taken|renewed) ' "$T/transcript" | sed -n 's/.* lease_until=\([^ ]*\).*/\1/p')"
+nw=0; bad=""
+for w in $written; do
+  nw=$((nw + 1))
+  [[ "$w" =~ $ARE ]] || bad="$bad '$w'"
+done
+check $([ "$nw" -gt 10 ] && [ -z "$bad" ]; echo $?) "all $nw taken/renewed lease_until values match accept_re" "$bad"
 
 echo
 echo "test-pr-claim: $pass passed, $fail failed"
