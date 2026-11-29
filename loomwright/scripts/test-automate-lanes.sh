@@ -91,7 +91,10 @@
 #     holder pin unset); a phase question inside a LANE clone lands in the phase dir, never the lane inbox
 #     (+ mutation: phase branch deleted ⇒ `{}` and no file); phase-wait question (5) → phase-answer
 #     refusals + BLOCKED → resume of the SAME session → done (0); running (3) / died (6); a lane spawn
-#     strips both phase variables + one mutation each
+#     strips both phase variables + one mutation each; AN24-AN31 (pr-claim 03) the claim holder in every session
+#     env (a phase the run file's claim_holder, a lane its OWN, out of scope none), the claim adapter's settings
+#     inherited (names from `pr-claim.sh seams`, the stub's CLAIMENV / STUB_ENV_NAMES lines), a lane's gate park
+#     run in the lane's env + one mutation per launcher
 #   EV the Validation reader's evidence files (automate-lanes.d/evidence.sh): a step a READABLE PR body leaves NOT-RUN
 #     reads PASS only from a declared `Verdict: PASS for Validation <n>` line + fenced output in a docs/evidence/*.md
 #     file the PR adds or changes (read at its head); FAIL words in output never decide a declared step; a body
@@ -171,13 +174,28 @@ fi
   printf 'HOLDERENV %s\n' "${LOOMWRIGHT_HOLDER_PID-unset}"
   printf 'STDIN %s\n' "$(cat)"; printf 'CWD %s\n' "$PWD"
   printf 'RESUMEPATH %s\n' "${LOOMWRIGHT_LANE_RESUME_PATH-unset}"
-  printf 'PHASEENV dir=%s lock=%s\n' "${LOOMWRIGHT_PHASE_DIR-unset}" "${LOOMWRIGHT_RUN_LOCK_SESSION_ID-unset}"; } >> "$STUB_LOG"
+  printf 'PHASEENV dir=%s lock=%s\n' "${LOOMWRIGHT_PHASE_DIR-unset}" "${LOOMWRIGHT_RUN_LOCK_SESSION_ID-unset}"
+  printf 'CLAIMENV %s\n' "${LOOMWRIGHT_CLAIM_HOLDER-unset}"
+  # STUB_ENV_NAMES (part 06, pr-claim 03): a file of variable names — the claim adapter's settings, which the
+  # part reads from `pr-claim.sh seams`, so no setting is named here — one `SETENV <name>=<value|unset>` line each
+  if [ -n "${STUB_ENV_NAMES:-}" ]; then
+    while IFS= read -r n; do
+      case "$n" in ''|[!A-Za-z_]*|*[!A-Za-z0-9_]*) continue ;; esac
+      printf 'SETENV %s=%s\n' "$n" "${!n-unset}"
+    done < "$STUB_ENV_NAMES"
+  fi; } >> "$STUB_LOG"
 # STUB_HOOK_INPUT (AN group): stand in for the CLI firing the PreToolUse hook that `--settings` carries —
 # run its command with that hook JSON on stdin, in this process's environment, and log its reply.
 if [ -n "${STUB_HOOK_INPUT:-}" ]; then
   prev=""; st=""; for a in "$@"; do [ "$prev" = --settings ] && st="$a"; prev="$a"; done
   hc="$(printf '%s' "$st" | jq -r '.hooks.PreToolUse[0].hooks[0].command // empty' 2>/dev/null)"
   printf 'HOOKOUT %s\n' "$( [ -n "$hc" ] && printf '%s' "$STUB_HOOK_INPUT" | bash -c "$hc" 2>&1)" >> "$STUB_LOG"
+fi
+# STUB_PARK_PR (part 06, pr-claim 03): stand in for the session's own driver parking at its gate — run the claim
+# adapter's park (STUB_PARK_SH release <pr> --parked) in THIS process's env, so its holder and settings are exactly
+# the ones the launch gave the session, and log its result line
+if [ -n "${STUB_PARK_PR:-}" ]; then
+  printf 'PARKOUT %s\n' "$(bash "${STUB_PARK_SH:?}" release "$STUB_PARK_PR" --parked --reason "${STUB_PARK_REASON:-}" </dev/null 2>/dev/null | tail -n 1)" >> "$STUB_LOG"
 fi
 if [ -n "${STUB_RESUME_FAIL:-}" ]; then
   for a in "$@"; do [ "$a" = --resume ] && { echo "No conversation found with session ID" >&2; exit 1; }; done

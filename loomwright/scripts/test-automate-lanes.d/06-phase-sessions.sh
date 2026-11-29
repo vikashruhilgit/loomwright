@@ -275,6 +275,137 @@ if [ -s "$MUT/automate-lanes.sh" ] && ! cmp -s "$SB" "$MUT/automate-lanes.sh" &&
   kill -TERM "$(cut -f1 "$PHDR/pid")" 2>/dev/null; wait_gone "$L91"
 else bad "AN23d mutant not built"; fi
 
+# AN24-AN31 (pr-claim 03): every session the engine starts carries the run's claim holder in its env — a phase
+# session the run file's `claim_holder:`, a lane its OWN holder (the coordinator's never) — and no command prefix;
+# the claim adapter's settings travel by plain inheritance. Every vendor string here (the setting names, the
+# claim-step path, the guard marker) is read from `pr-claim.sh seams`: this file names none of them.
+CLM_SH="$HERE/adapters/pr-claim.sh"
+CLM_SEAMS="$(bash "$CLM_SH" seams 2>/dev/null)"
+clm_seam() { printf '%s\n' "$CLM_SEAMS" | sed -n "s/^$1=//p"; }
+CLM_CLI="$(clm_seam env_cli)"; CLM_CK="$(clm_seam env_checkout)"; CLM_DEV="$(clm_seam env_dev_bot)"; CLM_MB="$(clm_seam env_merge_bot)"
+CLM_CS_REL="$(clm_seam claim_step_rel)"; CLM_MARK="$(clm_seam guard_marker)"
+check "AN24 fixture: seams names the four settings, the claim-step path and the guard marker" \
+  "$([ -n "$CLM_CLI" ] && [ -n "$CLM_CK" ] && [ -n "$CLM_DEV" ] && [ -n "$CLM_MB" ] && [ -n "$CLM_CS_REL" ] && [ -n "$CLM_MARK" ] && echo ok)" ok
+CLM_NAMES="$T/claim-env-names"; printf '%s\n' "$CLM_CLI" "$CLM_CK" "$CLM_DEV" "$CLM_MB" > "$CLM_NAMES"
+CLB="$T/claimbin"; CLCK="$T/claimck"; CLM_LOG="$T/claim.log"; mkdir -p "$CLB" "$CLCK/${CLM_CS_REL%/*}"; : > "$CLM_LOG"
+CLM_COORD="loomwright@coord-host/coordinator-run"
+# the coordinator's env: its own holder and the claim adapter's settings — every setting first unset (an ambient one
+# never leaks in), the merge-bot one left so; the checkout setting is given per call (clm_env <value|-> , - = unset)
+clm_env() { CLM_ENV=(-u "$CLM_CLI" -u "$CLM_CK" -u "$CLM_DEV" -u "$CLM_MB" "LOOMWRIGHT_CLAIM_HOLDER=$CLM_COORD" "$CLM_CLI=$CLB/park-cli" "$CLM_DEV=lw-dev" STUB_ENV_NAMES="$CLM_NAMES")
+  [ "$1" = - ] || CLM_ENV+=("$CLM_CK=$1"); }
+clm_env "$CLCK"
+CLM_WANT_SET="$CLM_CLI=$CLB/park-cli $CLM_CK=$CLCK $CLM_DEV=lw-dev $CLM_MB=unset"
+clm_setenv() { grep '^SETENV ' "$STUB_LOG" | tail -n 4 | sed 's/^SETENV //' | tr '\n' ' ' | sed 's/ $//'; }
+clm_claimenv() { grep '^CLAIMENV ' "$STUB_LOG" | tail -n 1; }
+
+# AN25-AN26: phase-launch — the run file's claim_holder in the phase env (a prompt never carries it); no line ⇒ the
+# env is today's (the coordinator's inherited); the settings are inherited unchanged, an unset one stays unset
+RFC="$P/.supervisor/automate/automate-2026-11-29-100000.md"; RFN="$P/.supervisor/automate/automate-2026-11-29-100100.md"
+CLM_RUNH="loomwright@an-host/automate-2026-11-29-100000"
+printf '# Automate Run: automate-2026-11-29-100000\n\n## Run Config\n- mode: sequential\n- claim_holder: %s\n\n## Progress\n' "$CLM_RUNH" > "$RFC"
+printf '# Automate Run: automate-2026-11-29-100100\n\n## Run Config\n- mode: sequential\n\n## Progress\n' > "$RFN"
+n4="$(claude_calls)"
+env "${CLM_ENV[@]}" bash "$S" phase-launch "$RFC" drain --owner-command "$PHOWN" --coordinator-session sess-coord -- '/loomwright:review-pr x' >/dev/null 2>&1; wait_gone "$P"
+check "AN25 phase env: LOOMWRIGHT_CLAIM_HOLDER is the run file's claim_holder, not the coordinator's" "$(claude_calls):$(clm_claimenv)" "$((n4 + 1)):CLAIMENV $CLM_RUNH"
+check "AN25b … the claim adapter's settings inherited with the same values (an unset one stays unset)" "$(clm_setenv)" "$CLM_WANT_SET"
+hasnt "AN25c … and no holder command prefix in the session's prompt" "$(grep '^STDIN' "$STUB_LOG" | tail -1)" "LOOMWRIGHT_CLAIM_HOLDER"
+clm_env -
+env "${CLM_ENV[@]}" bash "$S" phase-launch "$RFN" drain --owner-command "$PHOWN" --coordinator-session sess-coord -- '/loomwright:review-pr x' >/dev/null 2>&1; wait_gone "$P"
+check "AN26 a run file with no claim_holder ⇒ the env is today's (the coordinator's holder inherited)" "$(clm_claimenv)" "CLAIMENV $CLM_COORD"
+has "AN26b the checkout setting unset in the coordinator ⇒ the phase env has none" "$(clm_setenv)" "$CLM_CK=unset"
+clm_env "$CLCK"
+# mutation (Pin mutations: the phase spawn's LOOMWRIGHT_CLAIM_HOLDER= env word deleted) ⇒ the coordinator's reaches it
+awk 'skip { skip = 0; next } { print } index($0, "_lanes_rc_claim_holder \"$PH_AUTO/") { skip = 1 }' "$SB" > "$MUT/automate-lanes.sh"
+if [ -s "$MUT/automate-lanes.sh" ] && ! cmp -s "$SB" "$MUT/automate-lanes.sh" && bash -n "$MUT/automate-lanes.sh" \
+   && [ "$(grep -c 'envu+=("LOOMWRIGHT_CLAIM_HOLDER=$ch")' "$MUT/automate-lanes.sh")" = "$(( $(grep -c 'envu+=("LOOMWRIGHT_CLAIM_HOLDER=$ch")' "$SB") - 1 ))" ]; then
+  env "${CLM_ENV[@]}" bash "$MUT/automate-lanes.sh" phase-launch "$RFC" drain --owner-command "$PHOWN" --coordinator-session sess-coord -- '/loomwright:review-pr x' >/dev/null 2>&1; wait_gone "$P"
+  check "AN26m mutation (the phase spawn's holder env word deleted) ⇒ the coordinator's holder reaches the phase" "$(clm_claimenv)" "CLAIMENV $CLM_COORD"
+else bad "AN26m phase holder mutant not built"; fi
+
+# AN27-AN30: lane-launch — each lane its OWN holder (`pr-claim.sh holder --run-id <its run id>`, the coordinator's
+# unset), in scope only; out of scope the coordinator's is stripped and none set; a --resume-run re-uses the lane run
+# file's claim_holder. In scope = the lane clone's origin on github.com under an owner the claim scope lists.
+CLM_URL="https://github.com/claimtest/lanes-x.git"; CLM_O1="$(git -C "$L91" remote get-url origin)"; CLM_O2="$(git -C "$L92" remote get-url origin)"
+clm_scope() { git -C "$L91" remote set-url origin "$1"; git -C "$L92" remote set-url origin "$2"; }
+clm_lane() { # <script> <lane dir> [extra env…] — one in-scope-capable lane launch from a coordinator env holding its own holder
+  local sc="$1" ld="$2"; shift 2
+  env "${CLM_ENV[@]}" LOOMWRIGHT_CLAIM_OWNERS=claimtest LOOMWRIGHT_LANE_RECHECK_S=0 "$@" bash "$sc" lane-launch "$ld" --owner-command "$OWN" >/dev/null 2>&1
+  wait_gone "$ld"
+}
+CLM_W1="$(env -u LOOMWRIGHT_CLAIM_HOLDER bash "$CLM_SH" holder --run-id "$PARENT9-L1" 2>/dev/null)"
+CLM_W2="$(env -u LOOMWRIGHT_CLAIM_HOLDER bash "$CLM_SH" holder --run-id "$PARENT9-L2" 2>/dev/null)"
+check "AN27 fixture: the two lanes' generated holders are valid and differ" \
+  "$(case "$CLM_W1:$CLM_W2" in loomwright@*/"$PARENT9"-L1:loomwright@*/"$PARENT9"-L2) echo ok ;; esac)" ok
+clm_scope "$CLM_URL" "$CLM_URL"
+clm_lane "$S" "$L91"; c1="$(clm_claimenv)"; s1="$(clm_setenv)"
+clm_lane "$S" "$L92"; c2="$(clm_claimenv)"
+check "AN27b two lanes of one wave: each lane's env carries its OWN holder, never the coordinator's" "$c1|$c2" "CLAIMENV $CLM_W1|CLAIMENV $CLM_W2"
+check "AN27c … the claim adapter's settings inherited with the same values" "$s1" "$CLM_WANT_SET"
+# mutation (Pin mutations: `-u LOOMWRIGHT_CLAIM_HOLDER` deleted in launch.sh) ⇒ the coordinator's holder reaches both
+sed 's/ -u LOOMWRIGHT_CLAIM_HOLDER//g' "$SB" > "$MUT/automate-lanes.sh"
+ln -sfn "$HERE/adapters" "$MUT/adapters"
+if [ -s "$MUT/automate-lanes.sh" ] && ! cmp -s "$SB" "$MUT/automate-lanes.sh" && bash -n "$MUT/automate-lanes.sh"; then
+  clm_lane "$MUT/automate-lanes.sh" "$L91"; m1="$(clm_claimenv)"
+  clm_lane "$MUT/automate-lanes.sh" "$L92"; m2="$(clm_claimenv)"
+  check "AN27m mutation (-u LOOMWRIGHT_CLAIM_HOLDER deleted) ⇒ the coordinator's holder reaches both lanes" "$m1|$m2" "CLAIMENV $CLM_COORD|CLAIMENV $CLM_COORD"
+else bad "AN27m lane holder mutant not built"; fi
+rm -f "$MUT/adapters"
+RFL2="$L92/.supervisor/automate/$PARENT9-L2.md"; mkdir -p "${RFL2%/*}"
+printf '# Automate Run: %s-L2 — reqs/a.md\n\n## Run Config\n- mode: sequential\n- claim_holder: loomwright@an-recorded/%s-L2\n\n## Progress\n' "$PARENT9" "$PARENT9" > "$RFL2"
+env "${CLM_ENV[@]}" LOOMWRIGHT_CLAIM_OWNERS=claimtest LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-launch "$L92" --owner-command "$OWN" --resume-run "$PARENT9-L2" >/dev/null 2>&1; wait_gone "$L92"
+check "AN28 a --resume-run re-uses the lane run file's claim_holder" "$(grep '^ARGS' "$STUB_LOG" | tail -1 | grep -c '\[--resume\]' | tr -d ' '):$(clm_claimenv)" "1:CLAIMENV loomwright@an-recorded/$PARENT9-L2"
+rm -f "$RFL2"
+clm_scope "$CLM_O1" "$CLM_O2"
+clm_lane "$S" "$L92"
+check "AN29 out of the claim scope (a non-GitHub origin) ⇒ the coordinator's holder is stripped and none set" "$(clm_claimenv)" "CLAIMENV unset"
+check "AN29b … the settings still inherited" "$(clm_setenv)" "$CLM_WANT_SET"
+
+# AN30-AN31: a lane's gate PARK — the session (the stub standing in for its driver) runs the claim adapter's park in
+# the env its launch gave it: the handover and the send carry the LANE's holder; the body names it and the dev bot
+# the coordinator's setting carried. With the checkout setting unset, a settings fixture holding the claim-guard
+# entry still resolves the checkout (checkout=claim_guard). Stubs: a claim gh (head read, labels), a node that runs
+# the claim-step stub, the CLI stub — named only through the env_cli setting.
+cat > "$CLB/claim-gh" <<'GH'
+#!/usr/bin/env bash
+printf 'gh %s\n' "$*" >> "${CLM_LOG:?}"
+if [ "${1:-}" = pr ] && [ "${2:-}" = view ]; then printf '{"headRefOid":"0123456789abcdef0123456789abcdef01234567"}\n'; exit 0; fi
+echo '[]'
+GH
+printf '#!/usr/bin/env bash\nexec bash "$@"\n' > "$CLB/node"
+cat > "$CLCK/$CLM_CS_REL" <<'CS'
+printf 'step %s holder=%s\n' "$*" "${LOOMWRIGHT_CLAIM_HOLDER-unset}" >> "${CLM_LOG:?}"
+printf '{"ok": true}\n'
+CS
+cat > "$CLB/park-cli" <<'CLI'
+#!/usr/bin/env bash
+printf 'cli %s\n' "$*" >> "${CLM_LOG:?}"; cat > "${CLM_LOG:?}.body"
+CLI
+chmod +x "$CLB/claim-gh" "$CLB/node" "$CLB/park-cli"
+CLM_PR="https://github.com/claimtest/lanes-x/pull/7"
+clm_park() { # <checkout setting value|-> — L91 launched in scope; its session parks PR 7 at its gate
+  : > "$CLM_LOG"; rm -f "$CLM_LOG.body"; clm_env "$1"
+  clm_lane "$S" "$L91" PATH="$CLB:$PATH" CLM_LOG="$CLM_LOG" LOOMWRIGHT_GH_BIN="$CLB/claim-gh" LOOMWRIGHT_CLAIM_WATCHDOG_S=5 \
+    LOOMWRIGHT_CLAUDE_SETTINGS="$T/claim-settings.json" STUB_PARK_PR="$CLM_PR" STUB_PARK_SH="$CLM_SH" STUB_PARK_REASON="checks pending (ci red)"
+}
+clm_scope "$CLM_URL" "$CLM_O2"
+rm -f "$T/claim-settings.json"
+clm_park "$CLCK"
+check "AN30 lane gate PARK: the park in the lane's env hands over and sends (checkout from the inherited setting)" \
+  "$(grep '^PARKOUT' "$STUB_LOG" | tail -1)" "PARKOUT released parked=added handover=done handoff=sent checkout=env"
+has "AN30b … the lane's launch env carried the dev-bot and checkout settings" "$(clm_setenv)" "$CLM_CK=$CLCK $CLM_DEV=lw-dev"
+check "AN30c … the handover ran as the LANE's holder" "$(grep '^step handover ' "$CLM_LOG" | grep -cF " holder=$CLM_W1" | tr -d ' ')" 1
+check "AN30d … one send, its body naming the lane's holder, the dev bot and the reason" \
+  "$(grep -c '^cli ' "$CLM_LOG" | tr -d ' '):$(grep -E '^(dev-bot|reason|holder): ' "$CLM_LOG.body" 2>/dev/null | tr '\n' '|')" \
+  "1:dev-bot: lw-dev|reason: checks pending (ci red)|holder: $CLM_W1|"
+mkdir -p "$CLCK/hooks/claim-guard"
+jq -n --arg c "bash \"$CLCK/hooks/claim-guard/guard.sh\" # $CLM_MARK" \
+  '{hooks: {PreToolUse: [{matcher: "Bash", hooks: [{type: "command", command: $c}]}]}}' > "$T/claim-settings.json"
+clm_park -
+has "AN31 the checkout setting unset in the coordinator ⇒ the lane env has none" "$(clm_setenv)" "$CLM_CK=unset"
+check "AN31b … and the lane's park still resolves the checkout from the claim-guard settings entry" \
+  "$(grep '^PARKOUT' "$STUB_LOG" | tail -1)" "PARKOUT released parked=added handover=done handoff=sent checkout=claim_guard"
+clm_env "$CLCK"; clm_scope "$CLM_O1" "$CLM_O2"
+
 # AN-z: nothing this part started outlives it (AA-F12z closed part 05, before these launches)
 for p in $(tal_pgrep "$T" "_lane-run "); do kill -TERM "$p" 2>/dev/null; done
 i=0; while tal_pgrep "$T" "_lane-run " >/dev/null && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
