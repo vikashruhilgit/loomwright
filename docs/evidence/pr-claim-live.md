@@ -85,6 +85,13 @@ exit=1
 - The Orca panel showing the claim while it is held. This needs the owner's Orca window and a held claim on a
   real PR.
 
+## Known divergence from the reference reader
+
+The helper counts a `lease_until` only in the CLAIM.md v1 form (`YYYY-MM-DDTHH:MM:SS[.frac]Z`), while
+`src/claim.ts` reads it with `Date.parse`, which also counts `+00:00` offsets, minute precision (`…T13:00Z`) and
+no-Z local times; `fixtures/pr-claim-contract-v1.json` pins those three forms as not counting, and the upstream
+`claim.ts` fix is a follow-up the coordinator reports to loomwright-orca.
+
 ## Steps still owed (the full Validation 2, once both preconditions hold)
 
 Run these from a session outside a live `/automate` run, on a throwaway PR in `vikashruhilgit/studio-sandbox`.

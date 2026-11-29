@@ -475,6 +475,11 @@ while [ "$i" -lt "$n" ]; do
   counts_case "lease_until '$l'" "$([ "$c" = true ] && echo 1 || echo 0)" "$(marker "$RIVAL" loomwright "$l")"
   i=$((i + 1))
 done
+# Known divergences from claim.ts's Date.parse leniency (docs/evidence/pr-claim-live.md): the
+# offset, minute-precision and no-Z forms are pinned as NOT counting, so none can drop out unseen.
+check $([ "$(jq -c '[.lease_cases[] | select(.divergence == "claim_ts_date_parse") | [.lease_until, .counts]]' "$FIX")" \
+  = '[["2026-11-28T12:30:00+00:00",false],["2026-11-28T12:30Z",false],["2026-11-28T12:30:00",false]]' ]; echo $?) \
+  "fixture pins the +00:00, minute-precision and no-Z lease forms as not counting (claim.ts divergence)"
 
 # ================================================================ Part B — release --parked
 # Stubs: `node` on PATH logs to node.log and runs the stub claim-step.js with bash; the stub
