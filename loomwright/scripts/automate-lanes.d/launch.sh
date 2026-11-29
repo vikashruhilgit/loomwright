@@ -159,16 +159,6 @@ _lanes_rc_claim_holder() {
        c && index($0, "- claim_holder: ") == 1 { v = substr($0, 17); sub(/[[:space:]]+$/, "", v); print v; exit }' "${1:-/dev/null}" 2>/dev/null
   return 0
 }
-# _lanes_claim_url <checkout> — `https://github.com/<owner>/<repo>/pull/1` built from its origin (no GitHub call),
-# the probe `pr-claim.sh scope` reads (the same origin forms automate-next-step.sh's ns_claim_probe_url accepts);
-# exit 1 for a missing or non-GitHub origin — out of the claim scope, fail-OPEN.
-_lanes_claim_url() {
-  local u
-  u="$(git -C "$1" remote get-url origin 2>/dev/null)" || return 1
-  [[ "$u" =~ ^(https://([^@/]+@)?|ssh://git@|git@)github\.com[:/]([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)/?$ ]] || return 1
-  u="${BASH_REMATCH[4]%.git}"; [ -n "$u" ] || return 1
-  printf 'https://github.com/%s/%s/pull/1' "${BASH_REMATCH[3]}" "$u"
-}
 # _lanes_claim_holder — the lane's own holder, printed; nothing when the lane is out of the claim scope. The lane
 # run file's `claim_holder:` when present (a --resume-run, a continue or an answer resume re-uses the holder its
 # PICK recorded); else, in scope, `pr-claim.sh holder --run-id <the lane's run id>` resolved with the
@@ -179,7 +169,9 @@ _lanes_claim_holder() {
   local h u rc
   h="$(_lanes_rc_claim_holder "$LN_DIR/.supervisor/automate/$LN_RUN.md")"
   if [ -z "$h" ]; then
-    u="$(_lanes_claim_url "$LN_DIR")" || return 0
+    # the scope probe of the lane's origin: `pr-claim.sh probe-url` (the one origin rule, shared with the driver);
+    # a missing or non-GitHub origin is out of the claim scope, fail-OPEN
+    u="$(bash "$LN_CLAIM_SH" probe-url "$LN_DIR" </dev/null 2>/dev/null)" && [ -n "$u" ] || return 0
     [ "$(bash "$LN_CLAIM_SH" scope "$u" </dev/null 2>/dev/null | tail -n 1)" = in_scope ] || return 0
     h="$(env -u LOOMWRIGHT_CLAIM_HOLDER bash "$LN_CLAIM_SH" holder --run-id "$LN_RUN" </dev/null 2>&1)"; rc=$?
     case "$h" in *"

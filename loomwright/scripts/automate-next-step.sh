@@ -53,15 +53,18 @@
 #   refuses it (BLOCKED, exit 3). A re-printed pending fresh spawn's `launch` is rebuilt from the
 #   re-printing call's identity (its --session-id, else the stored one, and the owner command bound to
 #   that session id), never replayed from another session; the identity a re-print gives persists.
-#   PR CLAIM (pr-claim 03; the claim block below). In scope (`pr-claim.sh scope` of the origin's
-#   `https://github.com/<o>/<r>/pull/1` prints `in_scope`) PICK resolves the run's holder once — `pr-claim.sh
+#   PR CLAIM (pr-claim 03; the claim block below). In scope (`pr-claim.sh scope` of `pr-claim.sh probe-url`'s
+#   `https://github.com/<o>/<r>/pull/1` for the checkout prints `in_scope`) PICK resolves the run's holder once — `pr-claim.sh
 #   holder --run-id <run_id>` (the session's LOOMWRIGHT_CLAIM_HOLDER when set) — and writes `- claim_holder:` to
 #   `## Run Config` under its lock; every later call reads that line, never regenerates it. Stops, before the PICK
 #   lock with nothing written: `{"do":"done","status":"stopped","stop":"claim_holder_not_in_session"}` for an
 #   invalid holder (`claim holder invalid: …`) or, under `--inline-phases`, a session whose env does not carry
-#   the holder; fresh phases record `- coordinator_holder: present|absent` instead (absent ⇒ no fix-now). The
-#   drain, the fix-now re-drain, RECONCILE's drain route and `--merge-parked`'s gate `take` first (held ⇒ the
-#   run-level `claimed` park, unreadable ⇒ `claim_unreadable`); in scope the drain invocation gains
+#   the holder (a run that already records its holder, with an open PR in ## Current, gets a plain release first,
+#   only while the run lock is free); fresh phases record `- coordinator_holder: present|absent` instead (absent ⇒
+#   no fix-now). The drain, the fix-now re-drain, RECONCILE's drain and gate routes and `--merge-parked`'s gate
+#   `take` first (held ⇒ the run-level `claimed` park, unreadable — or, under --merge-parked, a holder the helper
+#   refuses — ⇒ `claim_unreadable`); RECONCILE routes a running item parked claimed / claim_unreadable after a
+#   READY drain to `gate-claim` (take, then gate-eval), never a second drain; in scope the drain invocation gains
 #   `--claim-outer --claim-holder <claim_holder>`; gate-eval `assert`s first and runs with the holder in its env;
 #   a gate-eval `PARK: <reason>` releases `--parked` (the merge-bot handover), every other ending plainly.
 #   Out of scope nothing is written and no claim call runs.
@@ -1392,27 +1395,29 @@ ns_cfg_put() { # <key> <value> — ## Run Config's `- <key>: <value>` line, in p
   [ "$rc" -eq 0 ] || { ns_err "automate-helpers.sh runfile-write exited $rc${e:+: $e}"; NS_RC="$rc"; return 1; }
   ns_refresh
 }
-# ns_claim_probe_url — a synthetic https://github.com/<owner>/<repo>/pull/1 from the checkout's origin (no GitHub
-# call); exit 1 for a non-GitHub (or missing) origin — out of scope, fail-OPEN
-ns_claim_probe_url() {
-  local u o r
-  u="$(git -C "$ROOT" remote get-url origin 2>/dev/null)" || return 1
-  [[ "$u" =~ ^(https://([^@/]+@)?|ssh://git@|git@)github\.com[:/]([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)/?$ ]] || return 1
-  o="${BASH_REMATCH[3]}"; r="${BASH_REMATCH[4]%.git}"
-  [ -n "$r" ] || return 1
-  printf 'https://github.com/%s/%s/pull/1' "$o" "$r"
-}
-ns_claim_scope() { # 0 when the checkout's repo is in the claim scope (`pr-claim.sh scope` prints in_scope)
-  local u; u="$(ns_claim_probe_url)" || return 1
+ns_claim_scope() { # 0 when the checkout's repo is in the claim scope (`pr-claim.sh scope` of `pr-claim.sh probe-url`'s
+  # synthetic https://github.com/<owner>/<repo>/pull/1 prints in_scope); a missing / non-GitHub origin ⇒ 1, fail-OPEN
+  local u; u="$(bash "$NS_CLAIM_SH" probe-url "$ROOT" </dev/null 2>/dev/null)" && [ -n "$u" ] || return 1
   [ "$(bash "$NS_CLAIM_SH" scope "$u" </dev/null 2>/dev/null | tail -n 1)" = in_scope ]
 }
 # ns_claim_on — 0 (CLAIM_H set) when this run holds claims: ## Run Config's claim_holder line; --merge-parked,
-# which never writes ## Run Config, resolves a run with no line in memory (scope + holder)
+# which never writes ## Run Config, resolves a run with no line in memory (scope + holder). In scope with a holder
+# the helper refuses, it returns 1 with NS_CLAIM_UNRESOLVED set (the helper's first stderr line): a claim is
+# REQUIRED but cannot be made, and ns_claim_gate parks claim_unreadable — never "out of scope", fail CLOSED
+NS_CLAIM_UNRESOLVED=""
 ns_claim_on() {
+  local e rc
   if [ "$NS_CH_DONE" = 0 ]; then
     NS_CH_DONE=1; CLAIM_H="$(ns_cfg_get claim_holder)"
     if [ -z "$CLAIM_H" ] && [ -n "$MP_DIR" ] && ns_claim_scope; then
-      CLAIM_H="$(bash "$NS_CLAIM_SH" holder --run-id "$RUN_ID" </dev/null 2>/dev/null)" || CLAIM_H=""
+      e="$AD/$RUN_ID.pr-claim.err"
+      CLAIM_H="$(bash "$NS_CLAIM_SH" holder --run-id "$RUN_ID" </dev/null 2>"$e")"; rc=$?
+      if [ "$rc" -ne 0 ] || [ -z "$CLAIM_H" ]; then
+        CLAIM_H=""
+        NS_CLAIM_UNRESOLVED="$(sed -n '/[^[:space:]]/{p;q;}' "$e" 2>/dev/null)"
+        NS_CLAIM_UNRESOLVED="claim holder invalid: ${NS_CLAIM_UNRESOLVED:-pr-claim.sh holder exited $rc}"
+      fi
+      rm -f "$e"
     fi
   fi
   [ -n "$CLAIM_H" ]
@@ -1446,14 +1451,33 @@ ns_claim_init() {
   bash "$NS_CLAIM_SH" session-check "$h" </dev/null >/dev/null 2>&1; rc=$?
   if [ "$rc" -eq 0 ]; then NS_CLAIM_COORD=present
   elif ns_fresh; then NS_CLAIM_COORD=absent
-  else ns_claim_stop "claim holder $h is not this session's: --inline-phases runs every drain in this session, whose PR writes the claim guard refuses; $NS_CLAIM_FIX"; return 0
+  else
+    ns_claim_stop "claim holder $h is not this session's: --inline-phases runs every drain in this session, whose PR writes the claim guard refuses; $NS_CLAIM_FIX" "$(ns_claim_stop_release "$h")"
+    return 0
   fi
   ns_fresh || NS_CLAIM_COORD=""
   return 0
 }
-ns_claim_stop() { # <message> — `{"do":"done","status":"stopped","stop":"claim_holder_not_in_session"}`, nothing written
+# ns_claim_stop_release <recorded holder> — the session-check stop of a run whose ## Run Config already records the
+# holder and whose ## Current item has an open PR (a --resume of a run that stopped or crashed mid-item): the plain
+# release (ours-only: another holder's claim is never touched), so the PR is not held until its lease ends. Only
+# while the run lock is FREE — a live session of this run (the lock held) owns that claim and keeps it — and the lock
+# is put back at once. A fresh INIT (no recorded holder) or no open PR makes no claim call and takes no lock. Prints
+# the release's answer (the stop's claim_release field), nothing when none ran; writes nothing to the run file
+ns_claim_stop_release() {
+  local rl
+  [ -n "$1" ] && [ -z "$NS_CLAIM_NEW" ] && [ "$STATUS" != done ] || return 0
+  case "$PR" in http://*/pull/*|https://*/pull/*) ;; *) return 0 ;; esac
+  if ! ns_lock acquire; then printf '%s' "not released: the run lock is held (a live session of this run keeps the claim)"; return 0; fi
+  ns_claim release "$PR"; rl="${NS_CL_OUT:-release answered nothing (exit $NS_CL_RC)}"
+  ns_lock release || ns_err "run-lock.sh release refused (owner automate:$RUN_ID) after the stop's claim release — reported"
+  printf '%s' "$rl"
+}
+ns_claim_stop() { # <message> [claim release answer] — `{"do":"done","status":"stopped","stop":"claim_holder_not_in_session"}`,
+  # nothing written to the run file
   local x
-  x="$("$JQ" -cn --arg f "$RF" --arg m "claim_holder_not_in_session — $1" '{status: "stopped", stop: "claim_holder_not_in_session", run_file: $f, message: $m}')"
+  x="$("$JQ" -cn --arg f "$RF" --arg m "claim_holder_not_in_session — $1" --arg r "${2:-}" '{status: "stopped", stop: "claim_holder_not_in_session", run_file: $f, message: $m}
+      + (if $r == "" then {} else {claim_release: $r} end)')"
   ns_emit done pick "$x"
   if [ "${NS_FRESH_RESUME:-0}" = 1 ] || [ "${first_arm:-0}" = 1 ]; then NS_NOSAVE=1; fi
   ns_err "claim_holder_not_in_session — $1"
@@ -1463,11 +1487,31 @@ ns_claim_record() { # under the PICK lock: `- claim_holder:` once, `- coordinato
   if [ -n "$NS_CLAIM_COORD" ]; then ns_cfg_put coordinator_holder "$NS_CLAIM_COORD" || return 1; fi
   return 0
 }
+# ns_claim_retry <step> — what brings a claim park at <step> back, the one sentence every claim park message ends
+# with (each names the path the driver really takes: RECONCILE re-takes the claim before the drain, or before the
+# gate after a READY drain; the fix-now re-drain is never retried; --merge-parked is its own entry)
+ns_claim_retry() {
+  if [ -n "$MP_DIR" ]; then printf '%s' "re-run /automate --merge-parked $RUN_ID once it is free (it takes the claim again before its gate)"; return 0; fi
+  case "$1" in
+    drain) printf '%s' "--resume once it is free: RECONCILE takes the claim again before the owned drain" ;;
+    gate-eval) printf '%s' "--resume once it is free: RECONCILE takes the claim again and re-enters the gate (the READY drain is not re-run)" ;;
+    fix-now) printf '%s' "the fix-now re-drain is not retried: its finding(s) stay undecided until the next PICK follows them up, and --resume re-parks the open PR" ;;
+    *) printf '%s' "--resume once it is free" ;;
+  esac
+}
 # ns_claim_gate <step> <take|assert> — 0 go on (taken / asserted, or out of scope); 3 parked (the instruction set);
-# 1 a writer failure (surfaced)
+# 1 a writer failure (surfaced). In scope with no resolvable holder (NS_CLAIM_UNRESOLVED) it parks claim_unreadable
+# with no claim call: a required claim that cannot be made never lets the step run unclaimed (fail CLOSED)
 ns_claim_gate() {
-  local who lease why pr_
-  ns_claim_on || return 0
+  local who lease why pr_ rt
+  rt="$(ns_claim_retry "$1")"
+  if ! ns_claim_on; then
+    [ -n "$NS_CLAIM_UNRESOLVED" ] || return 0
+    ns_run_park "$1" claim_unreadable "$(ns_ts) parked claim_unreadable — $PR: $NS_CLAIM_UNRESOLVED ($2 before $1, no claim call)" 0 \
+      "the run's claim holder cannot be resolved ($NS_CLAIM_UNRESOLVED) and $PR is in the claim scope — parked claim_unreadable (fail CLOSED), nothing run unclaimed, the run lock released; fix the session's holder setting, then $rt" || return 1
+    ns_release
+    return 3
+  fi
   ns_claim "$2" "$PR"
   if [ "$NS_CL_RC" -eq 0 ]; then
     if [ "$2" = take ]; then
@@ -1487,15 +1531,15 @@ ns_claim_gate() {
     lease="$(printf '%s' "$NS_CL_OUT" | sed -n 's/.* lease_until=\([^ ]*\).*/\1/p')"
     why="claimed by ${who:-another holder} (lease until ${lease:-unknown})"
     ns_run_park "$1" claimed "$(ns_ts) parked claimed — $PR $why ($2 before $1)" 0 \
-      "$why — $PR is held by another automation; parked claimed (the item keeps its status), the run lock released — --resume once its claim is released or its lease ends" || return 1
+      "$why — $PR is held by another automation; parked claimed (the item keeps its status), the run lock released — $rt" || return 1
   elif [ "$NS_CL_RC" = 12 ] || [ "$2" = take ]; then
     # unreadable — or a take refused any other way (usage, an invalid holder): fail CLOSED, never drained unclaimed
     ns_run_park "$1" claim_unreadable "$(ns_ts) parked claim_unreadable — $PR: $why ($2 before $1, exit $NS_CL_RC)" 0 \
-      "the claim on $PR could not be read or written ($why) — parked claim_unreadable (fail CLOSED), the run lock released; --resume to retry" || return 1
+      "the claim on $PR could not be read or written ($why) — parked claim_unreadable (fail CLOSED), the run lock released; $rt" || return 1
   else
     # assert: no live claim of ours with >= 5 min left (expired / not_held / expiring, a mismatch) — gate-eval not called
     ns_run_park "$1" claimed "$(ns_ts) parked claimed — $PR: $why ($2 before $1, exit $NS_CL_RC)" 0 \
-      "this run holds no live claim on $PR ($why) — parked claimed, gate-eval not called; --resume to take it again" || return 1
+      "this run holds no live claim on $PR ($why) — parked claimed, gate-eval not called; $rt" || return 1
   fi
   ns_claim_finish ""
   ns_release
@@ -2041,11 +2085,38 @@ ns_reconcile_open() { # the PR reads OPEN (or unreadable — reconcile-item's sa
   if [ "$STATUS" = running ]; then
     # RUN opened the PR and the session ended before DRAIN: this pass's ONE owned drain, unless it ran
     ns_drain_owned || { NEXT=drain; return 0; }
+    # the claim park after a READY drain (gate-eval's assert failed): back to the gate, never a second drain
+    if ns_claim_gate_due; then NEXT=gate-claim; return 0; fi
     ns_release
     ns_emit done reconcile "$("$JQ" -cn --arg p "$PR" '{status: "stopped", message: ("the item is running with open PR " + $p + " and its owned drain already ran without a terminal REVIEW_HEAL_RESULT — the owner decides (a /review-pr by hand, or a skip/abandon check-off), then --resume")}')"
     return 0
   fi
   ns_open_pr_park   # §8: an open PR blocks PICK
+}
+# ns_claim_gate_due — 0 when the running item is the run-level claim park gate-eval's assert left behind: pause_reason
+# claimed / claim_unreadable, owned_drain_result READY, a recorded `- ready_sha:` line, auto-merge mode, the claim
+# scope (the run's claim_holder line) and the drain's review-heal sidecar on disk (gate-eval cross-checks it)
+ns_claim_gate_due() {
+  local l
+  case "$(ns_pause_reason)" in claimed|claim_unreadable) ;; *) return 1 ;; esac
+  [ "$(ns_kv "$(ns_section '## Current' | grep -m1 '^- owned_drain_started: ' || true)" owned_drain_result)" = READY ] || return 1
+  [ "$(ns_mode)" = auto-merge ] || return 1
+  [ -n "$(ns_cfg_get claim_holder)" ] || return 1
+  [ -s "$AD/$RUN_ID.review-heal-result.md" ] || return 1
+  l="$(ns_mp_ready_line)"
+  ns_sha_ok "$(ns_kv "$l" ready_sha)" && [ -n "$(ns_kv "$l" termination_reason)" ]
+}
+# step: gate-claim — RECONCILE's gate route (ns_claim_gate_due): the gate inputs from ## Current (the sidecar a
+# --resume wiped held them), the claim taken again (renewed when ours; held / unreadable re-parks), then gate-eval
+# — its own assert, then the unchanged gate. The READY drain is never re-run
+ns_gate_claim() {
+  local l
+  l="$(ns_mp_ready_line)"
+  st_set item "$ITEM"; st_set pr "$PR"; st_set drain_result READY
+  st_set termination_reason "$(ns_kv "$l" termination_reason)"; st_set ready_sha "$(ns_kv "$l" ready_sha)"
+  ns_claim_gate gate-eval take; case "$?" in 0) ;; 3) return 0 ;; *) return 1 ;; esac
+  ns_once once_gc_line ns_progress "$(ns_ts) claim taken again for $PR — re-entering the gate after the READY drain (ready_sha $(st ready_sha))" || return 1
+  NEXT=gate-eval
 }
 ns_reconcile() {
   local row reason l died v
@@ -3943,6 +4014,7 @@ ns_dispatch() {
     gate) ns_gate ;;
     validation) ns_validation ;;
     gate-eval) ns_gate_eval ;;
+    gate-claim) ns_gate_claim ;;
     dismissed) ns_dismissed ;;
     decide) ns_decide ;;
     fix-now) ns_fix_now ;;

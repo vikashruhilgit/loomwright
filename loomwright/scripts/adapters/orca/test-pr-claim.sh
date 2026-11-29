@@ -1042,6 +1042,25 @@ park_state
 pc HOME="$T/home" LOOMWRIGHT_CLAUDE_SETTINGS="$SET/guard.json" "$(seam env_cli)=$ORCA_STUB" -- release "$URL" --parked
 check $(case "$OUT" in *" checkout=claim_guard") true ;; *) false ;; esac; echo $?) "seams: guard_marker — a settings hook command ending in it resolves the checkout" "$OUT"
 
+echo "== B13: probe-url — the scope probe URL of a checkout's origin (the one origin rule) =="
+PU="$T/pu"; git init -q "$PU" 2>/dev/null
+reset_state; pc -- probe-url "$PU"
+check $([ "$RC" = 1 ] && [ -z "$OUT" ] && [ ! -s "$S/gh.log" ]; echo $?) "probe-url: no origin ⇒ exit 1, nothing printed, no GitHub call" "rc=$RC out=$OUT"
+bad=""
+for pair in "https://github.com/o-1/r.x.git|o-1/r.x" "https://tok@github.com/o/r|o/r" "git@github.com:o/r.git|o/r" "ssh://git@github.com/o/r/|o/r" \
+            "https://gitlab.com/o/r.git|" "git@github.com:o/.git|" "file:///tmp/github.com/o/r|"; do
+  git -C "$PU" remote remove origin 2>/dev/null; git -C "$PU" remote add origin "${pair%%|*}"
+  pc -- probe-url "$PU"; want="${pair#*|}"
+  if [ -n "$want" ]; then [ "$RC" = 0 ] && [ "$OUT" = "https://github.com/$want/pull/1" ] || bad="$bad ${pair%%|*}=>rc$RC:$OUT"
+  else [ "$RC" = 1 ] && [ -z "$OUT" ] || bad="$bad ${pair%%|*}=>rc$RC:$OUT"; fi
+done
+check $([ -z "$bad" ]; echo $?) "probe-url: https (with userinfo, .git dropped), scp-style and ssh:// GitHub origins ⇒ <owner>/<repo>/pull/1; a non-GitHub origin ⇒ exit 1" "$bad"
+pc -- probe-url
+check $([ "$RC" = 2 ]; echo $?) "probe-url: no <checkout> ⇒ usage, exit 2" "rc=$RC"
+git -C "$PU" remote remove origin 2>/dev/null; git -C "$PU" remote add origin https://github.com/o/r.git
+pc -- probe-url "$PU"; pu_out="$OUT"; pc -- scope "$pu_out"
+check $([ "$pu_out" = https://github.com/o/r/pull/1 ] && [ "$RC" = 0 ] && [ -n "$OUT" ]; echo $?) "probe-url: its URL is one scope accepts (a valid <pr_url>)" "probe=$pu_out scope rc=$RC out=$OUT"
+
 echo "== A15: prompt-lint — no LOOMWRIGHT_CLAIM_HOLDER= command prefix in model-facing text =="
 scanned=0; hits=""
 for d in agents skills commands; do

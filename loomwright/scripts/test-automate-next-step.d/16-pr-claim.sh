@@ -17,14 +17,21 @@ fi
 # LEGS (each names its acceptance criterion; PIN turns red under the brief's Pin mutations rows):
 #   H1–H5  holder: written once in scope (generated, or the session's); invalid ⇒ the stop, nothing written, no
 #          lock; --inline-phases unset ⇒ the stop before any claim read; fresh phases ⇒ coordinator_holder
+#   H6/H6b the same stop on a resume (holder recorded, open PR) ⇒ the plain release under a free run lock; a held
+#          lock ⇒ no release
 #   D1–D4  drain: take before the spawn, `--claim-outer --claim-holder` in both modes; held ⇒ `claimed`, unreadable
 #          ⇒ `claim_unreadable` (run-level, the item keeps its status, lock released, no spawn)
 #   F1–F3  fix-now: take before the re-drain spawn, its drain_invocation flagged; held ⇒ claimed; fresh phases with
 #          coordinator_holder absent ⇒ `fix-now unavailable: holder not in this session`
+#   R1     the G1 park resumed: RECONCILE takes the claim again and re-enters gate-eval (no stop, no second drain)
 #   G1–G9  gate: assert first (failed ⇒ claimed, gate-eval not called); gate-eval with the holder in its env; PARK ⇒
 #          one handover, label, one send (body), Progress; dev bot none; refused; no checkout; no CLI; CLI fails
 #   E1–E3  MERGE, safe awaiting_merge, escalated ⇒ plain release, the claim-step and CLI logs empty
 #   M1     --merge-parked: take before its gate; PARK ⇒ the same single handover + send
+#   M2/M2c --merge-parked, no claim_holder line, in scope: a refused session holder ⇒ claim_unreadable, no gate-eval
+#          (fail CLOSED); control: a valid one ⇒ the in-memory holder takes, gate-eval runs
+#   P1     no push to the base from the done termination's trail and SYNC's closeout (wave-build's push: W1z of
+#          test-wave-build.sh, which drives wave-build end to end against a bare origin)
 #   O1     out of scope (no origin) ⇒ no claim call, no claim_holder line, the drain invocation today's
 #   L1     prompt-lint: no instruction printed by this part carries a holder command prefix
 echo "-- PC. pr-claim 03: the run's claim across the drain and the gate"
@@ -193,6 +200,34 @@ if p16_case pick-current-set-then-picked 1; then
   else no "H5 inline match: rc=$NC_RC out=$NC_OUT"; fi
 else no "H4 case not built"; fi
 
+# H6/H6b: the same stop on a --resume of a run that already recorded its holder, its item running with an open PR
+# and our live claim on it ⇒ the plain release (ours-only), while the run lock is free; a held lock (a live session
+# of this run) ⇒ no release. The run file stays unchanged either way
+h6_case() {
+  p16_case drain-owned-drain-started 1 || return 1
+  p16_marker "$P16_ME" $((P16_NOW + 1800))
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "lockno $*" >> "$NS_REC_LOG"\n[ "${1:-}" = acquire ] && exit 1\nexit 0\n' > "$CASE_BIN/lockno"; chmod +x "$CASE_BIN/lockno"
+  H6_BEFORE="$(cksum < "$CASE_RF")"
+}
+if h6_case; then
+  p16_call "$P16_D" --start pick --session-id auto-2026-11-29-120000
+  rl="$(printf '%s' "$NC_OUT" | jq -r '.claim_release // empty' 2>/dev/null)"
+  if [ "$(printf '%s' "$NC_OUT" | jq -r '.stop // empty')" = claim_holder_not_in_session ] && case "$rl" in released*) true ;; *) false ;; esac \
+     && grep -q '^DELETE repos/vikashruhilgit/loomwright/issues/comments/50 ' "$P16_S/gh.log" && [ "$(jq length "$P16_S/comments.json")" = 0 ] \
+     && grep -q '^lock acquire ' "$CASE_DIR/rec.log" && grep -q '^lock release ' "$CASE_DIR/rec.log" && [ "$(cksum < "$CASE_RF")" = "$H6_BEFORE" ] && p16_quiet; then
+    ok "H6 (AC Holder stop releases) --inline-phases resume, holder recorded, open PR, our live claim ⇒ the stop runs the plain release (no --parked) under a free run lock; run file unchanged"
+  else no "H6 stop release: out=$NC_OUT gh=$(cat "$P16_S/gh.log") rec=$(cat "$CASE_DIR/rec.log")"; fi
+else no "H6 case not built"; fi
+if h6_case; then
+  p16_seam_set "NEXT_STEP_LOCK_CMD=$CASE_BIN/lockno"
+  p16_call "$P16_D" --start pick --session-id auto-2026-11-29-120000
+  rl="$(printf '%s' "$NC_OUT" | jq -r '.claim_release // empty' 2>/dev/null)"
+  if [ "$(printf '%s' "$NC_OUT" | jq -r '.stop // empty')" = claim_holder_not_in_session ] && case "$rl" in "not released: the run lock is held"*) true ;; *) false ;; esac \
+     && [ "$(jq length "$P16_S/comments.json")" = 1 ] && ! grep -q '^DELETE ' "$P16_S/gh.log" && [ "$(cksum < "$CASE_RF")" = "$H6_BEFORE" ]; then
+    ok "H6b … the run lock held (a live session of this run) ⇒ no release, the claim kept; the stop says so"
+  else no "H6b held lock: out=$NC_OUT gh=$(cat "$P16_S/gh.log")"; fi
+else no "H6b case not built"; fi
+
 # ---- D: the owned drain --------------------------------------------------------------------------------------
 D_PR=https://github.com/vikashruhilgit/loomwright/pull/542
 if p16_case drain-owned-drain-started; then
@@ -263,6 +298,23 @@ if p16_case gate-eval-merge; then
      && grep -q '^- pause_reason: claimed$' "$CASE_RF" && grep -q 'parked claimed — .*(assert before gate-eval, exit 11)' "$CASE_RF"; then
     ok "G1 (AC Gate, PIN assert) no live claim of ours ⇒ the assert fails, parked claimed, gate-eval NOT called"
   else no "G1 assert park: out=$NC_OUT rec=$(cat "$CASE_DIR/rec.log")"; fi
+  case "$(printf '%s' "$NC_OUT" | jq -r '.message // empty' 2>/dev/null)" in *"--resume once it is free: RECONCILE takes the claim again and re-enters the gate"*) G1_MSG=1 ;; *) G1_MSG=0 ;; esac
+  # R1: the --resume G1's park message promises — RECONCILE (the sidecar wiped, as a --resume does; the drain's
+  # READY head recorded) routes the running item back to the gate: the claim taken again, then gate-eval — never
+  # the owner-decides stop, never a second drain
+  awk -v l="- ready_sha: eb0e123e1584184cca438b53ed5145da79825acc | ready_at: 2026-10-15T09:53:21Z | termination_reason: converged" '{ print } /^- owned_drain_started: / { print l }' "$CASE_RF" > "$CASE_RF.t" && mv "$CASE_RF.t" "$CASE_RF"
+  rm -f "$CASE_ROOT/.supervisor/automate/$CASE_RUN.next-step.json"
+  { printf '0\tpr view %s --json state,mergedAt\t{"state":"OPEN","mergedAt":null}\n' "$GE_PR"; cat "$CASE_GH"; } > "$CASE_GH.t" && mv "$CASE_GH.t" "$CASE_GH"
+  : > "$CASE_DIR/rec.log"; : > "$P16_S/gh.log"
+  p16_seam_set "NEXT_STEP_FROM=reconcile" "NEXT_STEP_UNTIL=gate-eval" "P16_GATE=MERGE"
+  p16_call "$P16_D" --session-id auto-2026-11-29-120000
+  if [ "$G1_MSG" = 1 ] && [ "$(p16_takes)" = 1 ] && grep -q "^helper gate-eval gate-eval $GE_PR .* holder=$P16_ME\$" "$CASE_DIR/rec.log" \
+     && grep -qF "claim taken again for $GE_PR — re-entering the gate after the READY drain (ready_sha eb0e123e1584184cca438b53ed5145da79825acc)" "$CASE_RF" \
+     && grep -q '^- pause_reason: null$' "$CASE_RF" && grep -q 'gate-eval: MERGE' "$CASE_RF" \
+     && [ "$(printf '%s' "$NC_OUT" | jq -r '.what // empty' 2>/dev/null)" != "owned drain" ] \
+     && ! printf '%s' "$NC_OUT" | grep -q 'the owner decides'; then
+    ok "R1 (AC Gate resume) the G1 park ⇒ --resume's RECONCILE takes the claim again and re-enters gate-eval (holder in its env), pause_reason cleared — no owner-decides stop, no second drain"
+  else no "R1 resume after the assert park: msg=$G1_MSG takes=$(p16_takes) out=$NC_OUT rec=$(cat "$CASE_DIR/rec.log") err=$NC_ERR prog=$(p16_prog | tail -n 3)"; fi
 else no "G1 case not built"; fi
 if p16_case gate-eval-merge; then
   p16_marker "$P16_ME" $((P16_NOW + 1800))
@@ -377,7 +429,9 @@ fi
 
 # ---- P: no push to the base ----------------------------------------------------------------------------------
 # the driver's trail / close-out steps (the done termination's trail-pr, SYNC's closeout) under a stub git that logs
-# every push argv (and refuses it: nothing leaves the sandbox); every other git call is the real one
+# every push argv (and refuses it: nothing leaves the sandbox); every other git call is the real one. wave-build is
+# not drivable from a single-checkout golden case (it needs lanes, their pushed branches and a bare origin): its
+# pushes are logged and judged the same way by W1z in test-wave-build.sh
 P16_GIT="$(command -v git)"
 p1_case() { # <fixture>
   p16_case "$1" || return 1
@@ -416,7 +470,18 @@ if [ -z "$P1_BAD" ] && [ "$P1_CTL" = 3 ]; then
 else no "P1 a push to the base: $P1_BAD (matcher control: $P1_CTL of 3)"; fi
 
 # ---- M: --merge-parked takes before its gate, and its gate PARK hands over once ------------------------------
-if p16_case reconcile-closeout-merged; then
+# m_case <holder line 1|0> — reconcile-closeout-merged parked awaiting_merge after a READY drain (its head recorded),
+# its PR OPEN: the --merge-parked fixture; m_run runs the entry. The fixture's setup adds a local bare origin (so
+# p16_case's github.com one is not added): with no holder line the scope probe must read a github.com origin, so the
+# FETCH url is set to it and the push url kept on the bare repo — and those legs stop at the gate (a PARK, or the
+# claim park), so nothing reads the network
+m_case() {
+  local head
+  p16_case reconcile-closeout-merged "$1" || return 1
+  if [ "$1" = 0 ]; then
+    git -C "$CASE_ROOT" remote set-url --push origin "$(git -C "$CASE_ROOT" remote get-url origin)" \
+      && git -C "$CASE_ROOT" remote set-url origin https://github.com/vikashruhilgit/loomwright.git || return 1
+  fi
   head="$(git -C "$CASE_ROOT" rev-parse HEAD 2>/dev/null)"
   awk -v l="- ready_sha: $head | ready_at: 2026-10-15T09:53:21Z | termination_reason: converged" '{ print } /^- owned_drain_started: / { print l }' "$CASE_RF" > "$CASE_RF.t" && mv "$CASE_RF.t" "$CASE_RF"
   mv "$CASE_GH" "$CASE_GH.fixture"
@@ -424,9 +489,14 @@ if p16_case reconcile-closeout-merged; then
     printf '0\tpr view %s --json headRefOid,headRefName,baseRefName\t{"headRefOid":"%s","headRefName":"feature/af39a-sweep","baseRefName":"main"}\n' "$GE_PR" "$head"
     printf '0\tapi repos/vikashruhilgit/loomwright/issues/555/comments --paginate\t[]\n0\tapi repos/vikashruhilgit/loomwright/pulls/555/reviews --paginate\t[]\n'
     printf '0\tapi repos/vikashruhilgit/loomwright/pulls/555/comments --paginate\t[]\n0\tapi repos/vikashruhilgit/loomwright/compare/main...*\t{"behind_by":0}\n'; cat "$CASE_GH.fixture"; } > "$CASE_GH"
-  p16_seam_set "P16_GATE=PARK: review decision blocking"
+}
+m_run() {
   NC_OUT="$(in_case "$P16_D" "$R_SEAMS" bash "$P16_D" --merge-parked "$CASE_ROOT/.supervisor/automate" --run "$CASE_RUN" --session-id auto-2026-11-29-120000 2>"$CASE_DIR/nc.err")"; NC_RC=$?
   printf '%s\n' "$NC_OUT" >> "$P16_INSTR"
+}
+if m_case 1; then
+  p16_seam_set "P16_GATE=PARK: review decision blocking"
+  m_run
   # the take's own claimed label comes first, then the park's handover, parked label, send
   if [ "$(p16_takes)" = 1 ] && [ "$(p16_order)" = "label claim-step label cli " ] && grep -q 'helper gate-eval' "$CASE_DIR/rec.log" \
      && grep -qxF 'reason: review decision blocking' "$P16_S/cli.body" && grep -q '^- item: .* | status: awaiting_merge | ' "$CASE_RF" \
@@ -434,6 +504,27 @@ if p16_case reconcile-closeout-merged; then
     ok "M1 (AC merge-parked) --merge-parked takes the claim before its gate; the gate's PARK ⇒ the same single handover + send"
   else no "M1 merge-parked: rc=$NC_RC takes=$(p16_takes) order=$(p16_order) out=$NC_OUT err=$(head -c 400 "$CASE_DIR/nc.err")"; fi
 else no "M1 case not built"; fi
+# M2: --merge-parked on a run with NO claim_holder line, in scope (github.com origin), the session's holder one the
+# helper refuses and a rival's live claim ⇒ claim_unreadable, no take, no gate-eval (fail CLOSED, never unclaimed).
+# M2c control: the same run with a valid session holder ⇒ the in-memory holder takes and gate-eval runs with it
+if m_case 0; then
+  p16_marker "$P16_RIVAL" $((P16_NOW + 1800))
+  p16_seam_set "LOOMWRIGHT_CLAIM_HOLDER=bogus-holder" "P16_GATE=MERGE"
+  m_run
+  if ! grep -q 'helper gate-eval' "$CASE_DIR/rec.log" && [ "$(p16_takes)" = 0 ] && [ "$(jq length "$P16_S/comments.json")" = 1 ] \
+     && [ "$(printf '%s' "$NC_OUT" | jq -r '.pause_reason // empty' 2>/dev/null)" = claim_unreadable ] && grep -q '^- pause_reason: claim_unreadable$' "$CASE_RF" \
+     && grep -q 'parked claim_unreadable — .*claim holder invalid: .*(take before merge-gate, no claim call)' "$CASE_RF" \
+     && grep -q '^- item: .* | status: awaiting_merge | ' "$CASE_RF" && ! grep -q '^- claim_holder: ' "$CASE_RF"; then
+    ok "M2 (AC merge-parked fail CLOSED) no claim_holder line, holder refused, a rival's claim ⇒ parked claim_unreadable, no take, gate-eval NOT called, ## Run Config untouched"
+  else no "M2 unresolved holder: rc=$NC_RC takes=$(p16_takes) out=$NC_OUT rec=$(cat "$CASE_DIR/rec.log") err=$(head -c 400 "$CASE_DIR/nc.err")"; fi
+else no "M2 case not built"; fi
+if m_case 0; then
+  p16_seam_set "LOOMWRIGHT_CLAIM_HOLDER=$P16_ME" "P16_GATE=PARK: review decision blocking"
+  m_run
+  if [ "$(p16_takes)" = 1 ] && grep -q "^helper gate-eval gate-eval $GE_PR .* holder=$P16_ME\$" "$CASE_DIR/rec.log" && ! grep -q '^- claim_holder: ' "$CASE_RF"; then
+    ok "M2c (control) the same run with a valid session holder ⇒ the in-memory holder takes the claim and gate-eval runs with it (## Run Config untouched)"
+  else no "M2c control: rc=$NC_RC takes=$(p16_takes) out=$NC_OUT rec=$(cat "$CASE_DIR/rec.log") err=$(head -c 400 "$CASE_DIR/nc.err")"; fi
+else no "M2c case not built"; fi
 
 # ---- L: no holder command prefix in any instruction ----------------------------------------------------------
 bad="$(jq -r 'select(.stop != "claim_holder_not_in_session") | tostring' "$P16_INSTR" 2>/dev/null | grep -F 'LOOMWRIGHT_CLAIM_HOLDER=' || true)"

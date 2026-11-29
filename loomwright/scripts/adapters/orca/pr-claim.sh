@@ -22,6 +22,7 @@
 #   pr-claim.sh session-check <holder>                   0 iff $LOOMWRIGHT_CLAIM_HOLDER is <holder>
 #   pr-claim.sh scope         <pr_url>                   print in_scope or skipped reason=… (SCOPE)
 #   pr-claim.sh seams                                    print the park's setting NAMES (SEAMS), no call
+#   pr-claim.sh probe-url     <checkout>                 print the scope probe URL of its origin (PROBE)
 #   <pr_url> is https://github.com/<owner>/<repo>/pull/<n>.
 #
 # HOLDER: --holder <id>, else $LOOMWRIGHT_CLAIM_HOLDER, else (`holder` only, with --run-id) the
@@ -45,6 +46,7 @@
 #   11  expired | not_held | expiring   (no live claim of ours: take again)
 #   12  unreadable reason=<first error line>   (in scope, a read/write failed: fail CLOSED)
 #   13  session_mismatch session=<value|unset> holder=<holder>
+#   1   probe-url only: the checkout has no GitHub origin (nothing printed)
 # `release` exits 0 on every path (lease expiry frees the PR if it fails); its failures print
 # `release_failed reason=…`. Label add/remove failures never undo a take: they are reported as
 # `claimed_label=add_failed` / `parked_label=remove_failed` on the result line and on stderr.
@@ -98,6 +100,13 @@
 # path relative to a checkout) and guard_marker (the trailing marker of the claim-guard hook command).
 # Core tests read every vendor string from here, so no file outside adapters/ has to name one.
 #
+# PROBE (`probe-url <checkout>`, no GitHub call, no scope check): the synthetic
+# `https://github.com/<owner>/<repo>/pull/1` built from the checkout's `origin` remote (https, https with
+# userinfo, ssh:// or scp-style git@; a trailing `.git` or `/` dropped), the URL a caller hands `scope` to
+# ask whether its repo is in the claim scope. Exit 1 with nothing printed for a missing or non-GitHub
+# origin (out of the claim scope, fail-OPEN); exit 2 for a bad argument. The one copy of the origin
+# rule: the driver and the lane launcher both ask this query.
+#
 # TEST SEAMS: LOOMWRIGHT_GH_BIN (the gh binary), LOOMWRIGHT_CLAIM_NOW (epoch seconds standing in
 # for the clock; digits only), LOOMWRIGHT_CLAIM_WATCHDOG_S (the park watchdog, whole seconds).
 # Self-test: test-pr-claim.sh. Portability: bash 3.2, BSD + GNU.
@@ -130,7 +139,8 @@ USAGE='usage: pr-claim.sh {take|renew|renew-if-due|assert|release} <pr_url> [--h
        pr-claim.sh holder [--holder <id>] [--run-id <id>]
        pr-claim.sh session-check <holder>
        pr-claim.sh scope <pr_url>
-       pr-claim.sh seams'
+       pr-claim.sh seams
+       pr-claim.sh probe-url <checkout>'
 
 TMPD=""
 CUR_PID=""   # the watched child of the park, killed with its tree if this script exits early
@@ -285,6 +295,15 @@ case "$SUB" in
     [ "$#" -eq 0 ] || usage_fail "seams takes no argument"
     printf 'env_cli=%s\nenv_checkout=%s\nenv_dev_bot=%s\nenv_merge_bot=%s\nclaim_step_rel=%s\nguard_marker=%s\n' \
       "$ENV_CLI_NAME" "$ENV_CHECKOUT_NAME" "$ENV_DEV_BOT_NAME" "$ENV_MERGE_BOT_NAME" "$CLAIM_STEP_REL" "${GUARD_TAG#\# }"
+    exit 0 ;;
+  probe-url)
+    [ "$#" -eq 1 ] && [ -n "$1" ] || usage_fail "probe-url takes exactly one <checkout>"
+    pu="$(git -C "$1" remote get-url origin 2>/dev/null)" || exit 1
+    pu_re='^(https://([^@/]+@)?|ssh://git@|git@)github\.com[:/]([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)/?$'
+    [[ "$pu" =~ $pu_re ]] || exit 1
+    pu_o="${BASH_REMATCH[3]}"; pu_r="${BASH_REMATCH[4]%.git}"
+    case "$pu_r" in ''|.|..) exit 1 ;; esac
+    printf 'https://github.com/%s/%s/pull/1\n' "$pu_o" "$pu_r"
     exit 0 ;;
   take|renew|renew-if-due|assert|release) parse_flags "$@" ;;
   scope)

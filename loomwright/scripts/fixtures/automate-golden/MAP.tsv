@@ -35,6 +35,7 @@ resume.md|§4 — RESUME = glob + reconcile (run-file is BELIEF; git/gh is TRUTH
 resume.md|§4 — RESUME = glob + reconcile (run-file is BELIEF; git/gh is TRUTH)|L1.6	resume-rate-limit-park
 resume.md|§4 — RESUME = glob + reconcile (run-file is BELIEF; git/gh is TRUTH)|L1.7	resume-reconcile-status
 resume.md|§4 — RESUME = glob + reconcile (run-file is BELIEF; git/gh is TRUTH)|L1.8	judgment — covered at the step boundary: pick-pending-decisions-ask
+resume.md|§4 — RESUME = glob + reconcile (run-file is BELIEF; git/gh is TRUTH)|L1.9	judgment — covered at the step boundary: resume-current-rebuild
 # --merge-parked has no golden case of its own: the driver entry is pinned by test-automate-next-step.d/13-merge-parked.sh;
 # each row below names the existing case that replays the helper or run-file step the unit relies on.
 resume.md|Merging one parked item	judgment — covered at the step boundary: gate-eval-merge

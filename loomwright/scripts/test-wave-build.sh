@@ -160,8 +160,25 @@ ev_got() { python3 -I -c 'import json,sys
 print(";".join("%s/%s/%s/%s" % (d["script"], d["step"], d["outcome"], d["code"]) for d in (json.loads(l) for l in open(sys.argv[1]) if l.strip())))' "$EVW"; }
 
 # ---- W1: happy path ---------------------------------------------------------------------------------
+# pr-claim 03 (no push to the base): W1 runs under a PASS-THROUGH git that logs every push's argv and the branch
+# its checkout is on (W1z below); removed again right after W1, so every later group runs the plain git
+WB_REAL_GIT="$(command -v git)"; : > "$T/push.log"
+printf '#!/usr/bin/env bash\nc=""; [ "${1:-}" = -C ] && c="${2:-}"\nv="${1:-}"; [ -n "$c" ] && v="${3:-}"\nif [ "$v" = push ]; then printf "%%s | branch=%%s\\n" "$*" "$(%q ${c:+-C "$c"} symbolic-ref --short -q HEAD 2>/dev/null)" >> %q; fi\nexec %q "$@"\n' \
+  "$WB_REAL_GIT" "$T/push.log" "$WB_REAL_GIT" > "$BIN/git"; chmod +x "$BIN/git"
 P0="$(pstate)"
 ev_on; out="$(wb "$RFA")"; rc=$?; ev_off
+rm -f "$BIN/git"
+# a push naming the base (main) in any form, or a bare push from a checkout on it
+wb_base_push() {
+  awk -F' [|] branch=' '{ n = split($1, a, " "); bare = 1
+      for (i = 1; i <= n; i++) { if (a[i] == "main" || a[i] == "HEAD:main" || a[i] == "refs/heads/main" || a[i] ~ /:(refs\/heads\/)?main$/) { print; next }
+                                 if (a[i] != "push" && a[i] !~ /^-/ && a[i] != "-C" && a[i] != "origin" && a[i - 1] != "-C") bare = 0 }
+      if (bare && $2 == "main") print }' "$1"
+}
+WB_PUSHES="$(grep -c . "$T/push.log" | tr -d ' ')"
+printf '%s\n' 'push origin HEAD:main | branch=wave/x' 'push -u origin refs/heads/main | branch=wave/x' 'push -q origin | branch=main' 'push -q -u origin wave/x | branch=wave/x' > "$T/push.ctl"
+check "W1z (pr-claim 03) wave-build's pushes under a push-logging git: at least one, none to main / HEAD:main / refs/heads/main, no bare push from main (matcher control: 3 of 4)" \
+  "$([ "$WB_PUSHES" -ge 1 ] && echo pushed):$(wb_base_push "$T/push.log"):$(wb_base_push "$T/push.ctl" | grep -c . | tr -d ' ')" "pushed::3"
 check "W1x (#618) one script event: pass ok" "$(ev_got)" "automate-wave/wave-build/pass/ok"
 printf '%s\n' "$out" | sed 's/^/       | /'
 WBR="wave/$A-w3"

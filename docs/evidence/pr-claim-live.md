@@ -517,6 +517,8 @@ passed: 1360  failed: 0
 
 - RECONCILE's drain route has no leg of its own: it reaches the same `drain` step, whose take legs D1-D4 cover it.
 - A drain that ends `stopped` (no terminal block, PR not merged) or `drain_died` releases nothing, so the claim
-  lapses at its lease end. The `claim_holder_not_in_session` stop releases nothing either (no claim was taken).
+  lapses at its lease end. The `claim_holder_not_in_session` stop makes no claim call on a fresh INIT; on a resume
+  whose `## Current` names an open PR it releases the run's claim plainly, but only while the run lock is free (a
+  held lock means a live session of this run owns the claim), so a stop beside a live run leaves its claim to lapse.
 - The lane-coordinator push paths (`wave-build`, the metadata push) are not under part 16's push-logging leg,
   which covers the driver's done-termination trail and SYNC's closeout only.
