@@ -417,8 +417,9 @@ env_flag_cluster_consume() {
 # whitespace-delimited words, quote-aware (single/double quotes consumed and
 # stripped — structural matching below never depends on quote-vs-bare
 # distinction, only on WHICH token/position a value occupies, so stripping is
-# safe and simplifies every check). `>` / `>>` are split into their own
-# tokens even with no surrounding whitespace (bash allows `cmd>file`).
+# safe and simplifies every check). `>` / `>>` / `>|` and `<` / `<<` / `<<<`
+# are split into their own tokens even with no surrounding whitespace (bash
+# allows `cmd>file` and `cmd<file`).
 # ===========================================================================
 tokenize_words() {
   local s="$1"
@@ -460,6 +461,19 @@ tokenize_words() {
           out+=(">|"); i=$((i + 1))
         else
           out+=(">")
+        fi
+        ;;
+      '<')
+        # an input redirect, here-doc or here-string attached to the word
+        # before it (`git apply<p.patch`) is its own token, as `>` is
+        [ -n "$buf" ] && out+=("$buf")
+        buf=""
+        if [ "${s:$((i + 1)):2}" = '<<' ]; then
+          out+=("<<<"); i=$((i + 2))
+        elif [ "${s:$((i + 1)):1}" = '<' ]; then
+          out+=("<<"); i=$((i + 1))
+        else
+          out+=("<")
         fi
         ;;
       *)
@@ -591,10 +605,12 @@ patch_source_unreadable() {
 # into SA_POS (operands), SA_FLAGS (flag words) and the parallel
 # SA_VFLAG/SA_VVAL (a listed flag and its SEPARATED value word). A
 # `>`/`>>`/`>|` redirect drops its target word (the redirect-target check
-# judges it) and a bare fd word just before it (`2>`, `&>`). Any word holding
-# `<` (input redirect, here-doc, here-string, process substitution) sets
-# SA_STDIN=1; a bare `<` also drops the word it reads. After `--` every word
-# is an operand, and SA_DDPOS is the number of operands before it (-1: none).
+# judges it) and a bare fd word just before it (`2>`, `&>`). A `<`/`<<`/`<<<`
+# token (input redirect, here-doc, here-string, process substitution — the
+# tokenizer splits each off the word it is attached to) sets SA_STDIN=1 and
+# drops the word it reads and a bare fd word just before it; any other word
+# still holding `<` sets SA_STDIN=1 too. After `--` every word is an operand,
+# and SA_DDPOS is the number of operands before it (-1: none).
 scan_args() {
   local sa_i="$1" sa_vf="$2" sa_w sa_dd=0 sa_hold=""
   SA_POS=(); SA_FLAGS=(); SA_VFLAG=(); SA_VVAL=(); SA_STDIN=0; SA_DDPOS=-1
@@ -603,10 +619,10 @@ scan_args() {
     sa_i=$((sa_i + 1))
     case "$sa_w" in
       '>'|'>>'|'>|') sa_hold=""; sa_i=$((sa_i + 1)); continue ;;
+      '<'|'<<'|'<<<') sa_hold=""; SA_STDIN=1; sa_i=$((sa_i + 1)); continue ;;
     esac
     if [ -n "$sa_hold" ]; then SA_POS+=("$sa_hold"); sa_hold=""; fi
     case "$sa_w" in
-      '<') SA_STDIN=1; sa_i=$((sa_i + 1)); continue ;;
       *'<'*) SA_STDIN=1; continue ;;
       '&'|[0-9]|[0-9][0-9]) sa_hold="$sa_w"; continue ;;
     esac
@@ -633,11 +649,15 @@ scan_args() {
 }
 
 # judge_patch_file <patch path> <directory a relative path resolves against,
-# or ""> — deny when the patch cannot be read, or when a header path
+# or ""> [am] — deny when the patch cannot be read, or when a header path
 # (`diff --git`, `---`, `+++`, `***`, `rename`/`copy from|to`, `Index:`) is
-# protected. Read line by line; header paths are judged as written.
+# protected. Read line by line; header paths are judged as written, with
+# leading blanks stripped (patch applies a uniformly indented diff). Denied
+# as unjudgeable: a header path quoted with a `\` escape (git decodes it),
+# and, for `am`, a mailbox whose Content-Transfer-Encoding is anything but
+# 7bit/8bit/binary (git decodes base64 and quoted-printable before applying).
 judge_patch_file() {
-  local jp_path="$1" jp_dir="$2" jp_line jp_rest
+  local jp_path="$1" jp_dir="$2" jp_sub="${3:-}" jp_line jp_rest
   case "$jp_path" in
     ''|-|/dev/*|/proc/*) patch_source_unreadable; return 0 ;;
   esac
@@ -649,17 +669,40 @@ judge_patch_file() {
     patch_source_unreadable; return 0
   fi
   while IFS= read -r jp_line || [ -n "$jp_line" ]; do
+    jp_line="${jp_line#"${jp_line%%[![:blank:]]*}"}"
+    if [ "$jp_sub" = am ]; then
+      case "$jp_line" in
+        [Cc][Oo][Nn][Tt][Ee][Nn][Tt]-[Tt][Rr][Aa][Nn][Ss][Ff][Ee][Rr]-[Ee][Nn][Cc][Oo][Dd][Ii][Nn][Gg]:*)
+          jp_rest="${jp_line#*:}"
+          jp_rest="${jp_rest%$'\r'}"
+          jp_rest="${jp_rest#"${jp_rest%%[![:blank:]]*}"}"
+          jp_rest="${jp_rest%"${jp_rest##*[![:blank:]]}"}"
+          # an empty value (a folded header) is unjudgeable too
+          case "$jp_rest" in
+            [78][Bb][Ii][Tt]|[Bb][Ii][Nn][Aa][Rr][Yy]) jp_line=""; continue ;;
+            *) patch_source_unreadable; return 0 ;;
+          esac
+          ;;
+      esac
+    fi
     case "$jp_line" in
       'diff --git '*) jp_rest="${jp_line#diff --git }" ;;
-      '--- '*|'+++ '*|'*** '*) jp_rest="${jp_line:4}"; jp_rest="${jp_rest%%$'\t'*}" ;;
+      '---'[[:blank:]]*|'+++'[[:blank:]]*|'***'[[:blank:]]*)
+        jp_rest="${jp_line:3}"
+        jp_rest="${jp_rest#"${jp_rest%%[![:blank:]]*}"}"
+        jp_rest="${jp_rest%%$'\t'*}"
+        ;;
       'rename from '*) jp_rest="${jp_line#rename from }" ;;
       'rename to '*) jp_rest="${jp_line#rename to }" ;;
       'copy from '*) jp_rest="${jp_line#copy from }" ;;
       'copy to '*) jp_rest="${jp_line#copy to }" ;;
-      'Index: '*) jp_rest="${jp_line#Index: }" ;;
+      'Index:'*) jp_rest="${jp_line#Index:}" ;;
       *) jp_line=""; continue ;;
     esac
     jp_line=""
+    case "$jp_rest" in
+      *'"'*'\'*) patch_source_unreadable; return 0 ;;
+    esac
     deny_protected_pieces "$jp_rest" "$GUARD_HEADER_IFS"
   done < "$jp_path"
   return 0
@@ -701,7 +744,7 @@ check_git_patch_writer() {
     patch_source_unreadable; return 0
   fi
   for gpw_f in "${SA_POS[@]}"; do
-    judge_patch_file "$gpw_f" "$gpw_dir"
+    judge_patch_file "$gpw_f" "$gpw_dir" "$gpw_sub"
   done
   return 0
 }
@@ -710,7 +753,7 @@ check_git_patch_writer() {
 check_patch_cmd_writer() {
   local pc_f pc_n=0 pc_found=0
   local -a pc_src=()
-  scan_args "$((idx + 1))" "|-i|--input|-o|--output|-d|--directory|-p|--strip|-D|--ifdef|-F|--fuzz|-B|--prefix|-Y|--basename-prefix|-z|--suffix|-V|--version-control|-r|--reject-file|-g|--get|--quoting-style|"
+  scan_args "$((idx + 1))" "|-i|--input|-o|--output|-d|--directory|-p|--strip|-D|--ifdef|-F|--fuzz|-B|--prefix|-Y|--basename-prefix|-z|--suffix|-V|--version-control|-r|--reject-file|-g|--get|--quoting-style|-x|--debug|--reject-format|--read-only|"
   for pc_f in ${SA_FLAGS[@]+"${SA_FLAGS[@]}"}; do
     case "$pc_f" in
       --dry-run|--check) return 0 ;;
@@ -728,6 +771,11 @@ check_patch_cmd_writer() {
     esac
   done
   # -- end argument scan --
+  # patch takes at most two operands (originalfile, patchfile): a third means
+  # an option value this scan did not recognise, so the patch file is unknown
+  if [ "${#SA_POS[@]}" -gt 2 ]; then
+    patch_source_unreadable; return 0
+  fi
   while [ "$pc_n" -lt "${#SA_VFLAG[@]}" ]; do
     case "${SA_VFLAG[$pc_n]}" in
       -i|--input) pc_src+=("${SA_VVAL[$pc_n]}"); pc_found=1 ;;
@@ -777,13 +825,19 @@ check_dd_writer() {
 }
 
 # check_rsync_writer — rsync's destination is its last operand (with two or
-# more operands; a lone operand only lists)
+# more operands; a lone operand only lists). An option whose separated value
+# this list does not name (`--max-delete 5`) leaves that value looking like
+# the last operand, so every operand after the first is judged as well.
 check_rsync_writer() {
-  local rs_n
+  local rs_n rs_k=1
   scan_args "$((idx + 1))" "|-e|--rsh|-f|--filter|--exclude|--include|--exclude-from|--include-from|--files-from|-T|--temp-dir|--rsync-path|-B|--block-size|--backup-dir|--suffix|--compare-dest|--copy-dest|--link-dest|--partial-dir|--log-file|--chmod|--chown|--port|--password-file|--timeout|--bwlimit|-M|--remote-option|--max-size|--min-size|--out-format|--write-batch|--only-write-batch|--read-batch|--iconv|--modify-window|--info|--debug|"
   rs_n=${#SA_POS[@]}
   [ "$rs_n" -ge 2 ] || return 0
   is_protected_path_arg "${SA_POS[$((rs_n - 1))]}" && deny_variant bash "protected configuration write"
+  while [ "$rs_k" -lt "$((rs_n - 1))" ]; do
+    is_protected_path_arg "${SA_POS[$rs_k]}" && deny_variant bash "protected configuration write"
+    rs_k=$((rs_k + 1))
+  done
   return 0
 }
 
@@ -836,7 +890,15 @@ check_interpreter_one_liner() {
     io_w="${words[$io_i]}"
     io_i=$((io_i + 1))
     case "$io_w" in
-      '>'|'>>'|'>|') io_i=$((io_i + 1)); continue ;;
+      '>'|'>>'|'>|'|'<'|'<<'|'<<<') io_i=$((io_i + 1)); continue ;;
+      '&'|[0-9]|[0-9][0-9])
+        # a bare fd word before a redirect (`2>/dev/null`, `&>x`, `0<x`) is
+        # not an operand
+        case "${words[$io_i]:-}" in
+          '>'|'>>'|'>|'|'<'|'<<'|'<<<') continue ;;
+        esac
+        return 0
+        ;;
       --) return 0 ;;
       --eval=*|--print=*)
         [ "$io_f" = node ] && deny_protected_pieces "${io_w#*=}" "$GUARD_CODE_IFS"

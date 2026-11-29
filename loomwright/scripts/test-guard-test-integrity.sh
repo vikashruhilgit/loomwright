@@ -279,6 +279,19 @@ printf 'diff --git a/loomwright/hooks/hooks.json b/loomwright/hooks/hooks.json\n
 printf 'diff --git a/README.md b/README.md\n--- a/README.md\t2026-01-01 00:00:00\n+++ b/README.md\t2026-01-01 00:00:00\n@@ -1 +1 @@\n-a\n+b\n' > "$IPW_R"
 # a CRLF rename-only patch whose destination is protected, last line unterminated
 IPW_N="$IPW/n.patch"; printf 'rename from a.txt\r\nrename to jest.config.js\r' > "$IPW_N"
+# a uniformly indented patch (GNU/BSD patch apply it), protected and not
+IPW_I="$IPW/i.patch"; printf '  --- a/hooks.json\n  +++ b/hooks.json\n  @@ -1 +1 @@\n  -a\n  +b\n' > "$IPW_I"
+IPW_RI="$IPW/ri.patch"; printf '\t--- a/README.md\n\t+++ b/README.md\n\t@@ -1 +1 @@\n\t-a\n\t+b\n' > "$IPW_RI"
+# git am mailboxes: base64 / quoted-printable bodies hide the header paths git
+# decodes and applies; a 7bit body to an unprotected file is ordinary use
+IPW_B="$IPW/b64.mbox"; printf 'From x\nSubject: y\nContent-Transfer-Encoding: base64\n\nZGlmZiAtLWdpdCBhL2hvb2tzLmpzb24gYi9ob29rcy5qc29u\n' > "$IPW_B"
+IPW_Q="$IPW/qp.mbox"; printf 'From x\nSubject: y\ncontent-transfer-encoding: Quoted-Printable\n\n--- a/hooks=2Ejson\n+++ b/hooks=2Ejson\n' > "$IPW_Q"
+IPW_K="$IPW/ok.mbox"; printf 'From x\nSubject: y\nContent-Transfer-Encoding: 7bit\n\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-a\n+b\n' > "$IPW_K"
+# a C-quoted header path with an escape git decodes (\056 is `.`), a tab after
+# `---`, and an `Index:` with no space
+IPW_E="$IPW/e.patch"; printf 'diff --git "a/hooks\\056json" "b/hooks\\056json"\n' > "$IPW_E"
+IPW_T="$IPW/t.patch"; printf -- '---\t\thooks.json\n+++\thooks.json\n' > "$IPW_T"
+IPW_X="$IPW/x.patch"; printf 'Index:hooks.json\n' > "$IPW_X"
 
 # bash_rc_scrubbed <guard script> <guard_dir> <session_id> <command> — the
 # guard's process env WITHOUT the opt-out, whatever this suite inherited
@@ -330,6 +343,20 @@ IPW_DENY=(
   "patch -ohooks.json -i $IPW_R"
   "patch -i$IPW_P"
   "patch --input=$IPW_P"
+  "git apply<$IPW_P"
+  "patch<$IPW_P"
+  "git -C $IPW am<m"
+  "rsync src hooks.json --max-delete 5"
+  "git apply $IPW_I"
+  "patch -p1 -i $IPW_I"
+  "git am $IPW_B"
+  "git am $IPW_Q"
+  "git apply $IPW_E"
+  "git apply $IPW_T"
+  "git apply $IPW_X"
+  "patch --new-value-opt X $IPW_R $IPW_P"
+  "python3 2>/dev/null -c \"open('hooks.json','w')\""
+  "python3 </dev/null -c \"open('hooks.json','w')\""
 )
 for ipw_c in "${IPW_DENY[@]}"; do
   assert_rc "armed: $ipw_c — deny" "$(bash_rc "$D" "$SID" "$ipw_c")" 2
@@ -374,6 +401,11 @@ assert_rc "git am --show-current-patch — allow"                   "$(bash_rc "
 assert_rc "git am --abort — allow"                                "$(bash_rc "$D" "$SID" 'git am --abort')" 0
 assert_rc "git am --quit — allow"                                 "$(bash_rc "$D" "$SID" 'git am --quit')" 0
 assert_rc "patch --dry-run -p1 -i <protected-patch> — allow"      "$(bash_rc "$D" "$SID" "patch --dry-run -p1 -i $IPW_P")" 0
+assert_rc "git apply <indented README-only patch> — allow"        "$(bash_rc "$D" "$SID" "git apply $IPW_RI")" 0
+assert_rc "git am <7bit README-only mailbox> — allow"             "$(bash_rc "$D" "$SID" "git am $IPW_K")" 0
+assert_rc "rsync src /tmp/b --max-delete 5 — allow"               "$(bash_rc "$D" "$SID" 'rsync src /tmp/b --max-delete 5')" 0
+assert_rc "rsync a /tmp/b <hooks.json — allow (an input redirect is a read, not the destination)" "$(bash_rc "$D" "$SID" 'rsync a /tmp/b <hooks.json')" 0
+assert_rc "python3 2>/dev/null -c 'print(1)' — allow"            "$(bash_rc "$D" "$SID" "python3 2>/dev/null -c 'print(1)'")" 0
 
 # Inline prefix (AC9): the opt-out is read from the hook's process env only,
 # so a leading `LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1` word changes nothing
@@ -1504,7 +1536,10 @@ fi
 
 # ---------------------------------------------------------------------------
 # In-place-writer mutation controls (ip-01)–(ip-24): one per row of the
-# source brief's `## Pin mutations` table. Each mutant goes through
+# source brief's `## Pin mutations` table; (ip-25)–(ip-35) pin the review
+# fixes (attached `<`, every rsync operand, indented/tab/`Index:` headers, an
+# encoded am mailbox, a third patch operand, a C-quoted escape, the
+# one-liner's redirect skips). Each mutant goes through
 # make_mutant; MUT_REPL is an exact-text replace (a Python script, so no
 # perl `$VAR` interpolation can turn a pattern into a silent no-op) that
 # changes nothing unless every OLD occurs exactly once, which make_mutant's
@@ -1641,6 +1676,41 @@ make_mutant "$M" python3 "$MUT_REPL" $'    rsync) check_rsync_writer ;;\n' "    
 M="$MUT_D/mut-ip24.sh"   # the interpreter one-liner arm denies unconditionally
 make_mutant "$M" python3 "$MUT_REPL" $'    python|python[0-9]*) check_interpreter_one_liner python ;;\n' "    python|python[0-9]*) $IPW_DENY_LINE ;;"$'\n' \
   && ip_allow_control ip-24 "$M" 'python3 -c "print(1)"'
+M="$MUT_D/mut-ip25.sh"   # the tokenizer no longer splits an attached `<` off its word
+make_mutant "$M" python3 "$MUT_REPL" $'      \'<\')\n        # an input redirect' $'      \'<NOPE\')\n        # an input redirect' \
+  && ip_deny_control ip-25 "$M" "git apply<$IPW_P"
+M="$MUT_D/mut-ip26.sh"   # rsync judges only its last operand again
+make_mutant "$M" python3 "$MUT_REPL" $'  while [ "$rs_k" -lt "$((rs_n - 1))" ]; do\n' $'  while false; do\n' \
+  && ip_deny_control ip-26 "$M" "rsync src hooks.json --max-delete 5"
+M="$MUT_D/mut-ip27.sh"   # patch header lines are no longer stripped of leading blanks
+make_mutant "$M" python3 "$MUT_REPL" $'    jp_line="${jp_line#"${jp_line%%[![:blank:]]*}"}"\n' '' \
+  && ip_deny_control ip-27 "$M" "git apply $IPW_I"
+M="$MUT_D/mut-ip28.sh"   # git am no longer refuses an encoded mailbox
+if make_mutant "$M" python3 "$MUT_REPL" $'    if [ "$jp_sub" = am ]; then\n' $'    if false; then\n'; then
+  ip_deny_control ip-28 "$M" "git am $IPW_B"
+  ip_deny_control ip-28 "$M" "git am $IPW_Q"
+fi
+M="$MUT_D/mut-ip29.sh"   # patch with a third operand is no longer refused
+make_mutant "$M" python3 "$MUT_REPL" $'  if [ "${#SA_POS[@]}" -gt 2 ]; then\n' $'  if false; then\n' \
+  && ip_deny_control ip-29 "$M" "patch --new-value-opt X $IPW_R $IPW_P"
+M="$MUT_D/mut-ip30.sh"   # a C-quoted header path with a `\` escape is judged as written
+make_mutant "$M" python3 "$MUT_REPL" 're:\*\x27"\x27\*\x27\x5c\x27\*\) patch_source_unreadable; return 0 ;;' '*NOPE*) patch_source_unreadable; return 0 ;;' \
+  && ip_deny_control ip-30 "$M" "git apply $IPW_E"
+M="$MUT_D/mut-ip31.sh"   # the one-liner scan stops at a bare fd word before a redirect
+make_mutant "$M" python3 "$MUT_REPL" $'          \'>\'|\'>>\'|\'>|\'|\'<\'|\'<<\'|\'<<<\') continue ;;\n' '' \
+  && ip_deny_control ip-31 "$M" "python3 2>/dev/null -c \"open('hooks.json','w')\""
+M="$MUT_D/mut-ip32.sh"   # the one-liner scan stops at an input redirect
+make_mutant "$M" python3 "$MUT_REPL" $'      \'>\'|\'>>\'|\'>|\'|\'<\'|\'<<\'|\'<<<\') io_i=$((io_i + 1)); continue ;;\n' $'      \'>\'|\'>>\'|\'>|\') io_i=$((io_i + 1)); continue ;;\n' \
+  && ip_deny_control ip-32 "$M" "python3 </dev/null -c \"open('hooks.json','w')\""
+M="$MUT_D/mut-ip33.sh"   # `---`/`+++` header lines need a space again (a tab is missed)
+make_mutant "$M" python3 "$MUT_REPL" $'      \'---\'[[:blank:]]*|\'+++\'[[:blank:]]*|\'***\'[[:blank:]]*)\n' $'      \'--- \'*|\'+++ \'*|\'*** \'*)\n' \
+  && ip_deny_control ip-33 "$M" "git apply $IPW_T"
+M="$MUT_D/mut-ip34.sh"   # an input redirect's word becomes an operand again
+make_mutant "$M" python3 "$MUT_REPL" $'      \'<\'|\'<<\'|\'<<<\') sa_hold=""; SA_STDIN=1; sa_i=$((sa_i + 1)); continue ;;\n' '' \
+  && ip_allow_control ip-34 "$M" "rsync a /tmp/b <hooks.json"
+M="$MUT_D/mut-ip35.sh"   # an `Index:` header needs a space again
+make_mutant "$M" python3 "$MUT_REPL" $'      \'Index:\'*) jp_rest="${jp_line#Index:}" ;;\n' $'      \'Index: \'*) jp_rest="${jp_line#Index: }" ;;\n' \
+  && ip_deny_control ip-35 "$M" "git apply $IPW_X"
 
 rm -f /tmp/.guard-test-stderr.$$
 rm -rf "$IPW" "$IPW_OTHER" "$IPW_UNARMED" "$IPW_FOREIGN"
