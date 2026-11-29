@@ -24,7 +24,8 @@
 #                            [--fix-floor <HIGH|MEDIUM|LOW>] [--severity-floor <BLOCKING|HIGH|MEDIUM|LOW>]
 #                            [--required-checks all-non-neutral | name:<a>[,<b>…]] [--check-wait-timeout N]
 #                            [--review-check-pattern <glob>[,<glob>…]] [--no-auto-postmortem]
-#                            [--postmortem-churn-threshold N] [--cheap] [--root <checkout>]
+#                            [--postmortem-churn-threshold N] [--cheap] [--claim-holder <id>] [--claim-outer]
+#                            [--root <checkout>]
 #   review-heal-next-step.sh <pr_url> [--result <json> | --result-file <f>] [--root <checkout>]
 #   review-heal-next-step.sh <pr_url> --start fallback [--root <checkout>]
 #   `--start drain` begins one drain run (the flags are taken here and persist in the sidecar for the
@@ -39,8 +40,9 @@
 #
 # STEPS — each is ONE `case` arm of rh_dispatch (the strings inventory homes cite as
 #   `script:review-heal-next-step.sh <step>`):
-#   start       fix floor resolved once (`fix-floor.sh resolve`; refused ⇒ `fix_floor_invalid`, ESCALATED
-#               before any fix), the PR's base / head ref / fork flag (`gh pr view`), `drain-rounds.sh init`
+#   start       the PR claim (CLAIM below: scope, holder, session-check, take), fix floor resolved once
+#               (`fix-floor.sh resolve`; refused ⇒ `fix_floor_invalid`, ESCALATED before any fix), the PR's
+#               base / head ref / fork flag (`gh pr view`), `drain-rounds.sh init`
 #   round       the PR head (`gh pr view --json headRefOid`), `drain-rounds.sh check` (BOUND_HIT ⇒
 #               `bound_hit`; unreadable ⇒ ESCALATED, termination_reason unset)
 #   required    required-check discovery (`drain-gh-read.sh required-checks`; unavailable ⇒ ESCALATED
@@ -101,6 +103,7 @@
 #   RH_WEBHOOK_CMD     --event-type gate --gate-type <review_heal_ready|review_heal_escalated> --context <message>
 #                                                     default: bash send-webhook.sh
 #   RH_POSTMORTEM_CMD  <dispatch-pr-postmortem.sh args>   default: bash dispatch-pr-postmortem.sh
+#   RH_CLAIM_CMD       <pr-claim.sh subcommand> [args]     default: bash adapters/orca/pr-claim.sh
 #   `gh` (LOOMWRIGHT_GH_BIN overrides it, as in every helper; drain-gh-read.sh receives it as GH) — the
 #   PR reads and the PR comments; tests stub it on PATH.
 #
@@ -117,8 +120,26 @@
 # answered CONTINUE (total budget left), or the PR head moved and the round re-opens on it: nothing
 # printed, call again with no `--result`.
 #
+# CLAIM (CLAIM.md v1 — every read and write is an `adapters/orca/pr-claim.sh` call; the protocol is never
+# re-implemented here). `start` asks `pr-claim.sh scope` first: `skipped reason=<r>` ⇒ `claim: skipped_<r>`
+# and every later claim call of the run is skipped (the run is otherwise unchanged). In scope it resolves the
+# holder once (`pr-claim.sh holder`, from --claim-holder, else $LOOMWRIGHT_CLAIM_HOLDER; never generated here)
+# into the sidecar, runs `session-check <holder>` (no holder / exit 13 ⇒ ESCALATED
+# `claim_holder_not_in_session` before any claim read or write), then `take`: held by another (exit 10) ⇒
+# ESCALATED `claimed`, `claim: held_by_other`; unreadable (exit 12, or any other answer) ⇒ ESCALATED
+# `claim_unreadable`. Those three exits hold nothing, so they release nothing, and none of the four claim exits
+# posts a PR comment (the notification still fires). While held, every call that advances a step runs
+# `renew-if-due`, the `decide` step runs a full `renew` right before it prints the `fix worker` spawn, and that
+# spawn's push list carries `pr-claim.sh assert <pr_url>` before the push; a renew answering held (10),
+# expired / not_held (11) with a refused retake, or unreadable (12), and a worker report whose `push_failed`
+# starts `claim_lost`, end the run ESCALATED `claim_lost`. `finish` releases once (rh_once) on every terminal
+# path when this run took the claim — never under --claim-outer (the caller holds it and releases it). The
+# holder lives in the session env: every child this script runs gets LOOMWRIGHT_CLAIM_HOLDER=<holder> in its
+# env, and nothing it prints carries a LOOMWRIGHT_CLAIM_HOLDER= command prefix.
+#
 # Never merges, never approves, never force-pushes: the only PR write is `gh pr comment`, and the one
-# push it hands a fix worker is the regular explicit-refspec push.
+# push it hands a fix worker is the regular explicit-refspec push. (The claim's marker comment and label are
+# pr-claim.sh's own writes, CLAIM above.)
 #
 # Honest limits: a check run's id is read from its `detailsUrl` (only the Actions shape
 # `https://<host>/<owner>/<repo>/actions/runs/<n>/job/<id>`, a GitHub Actions job id — the check run id);
@@ -161,7 +182,7 @@ rh_flag_names() { "$JQ" -cn --arg l "$1" '$l | split(",")' 2>/dev/null | rh_name
 # ------------------------------------------------------------------------------------------------
 PR=""; START=""; RESULT=""; have_result=0; ROOT="."; run_flags=0
 F_MAXR=5; F_PROBES=5; F_FIXFLOOR=""; F_SEV=HIGH; F_REQ=""; F_CWT=1200; F_PAT='*review*,claude*'
-F_NOPM=0; F_PMT=""; F_CHEAP=0
+F_NOPM=0; F_PMT=""; F_CHEAP=0; F_CLAIM_HOLDER=""; F_CLAIM_OUTER=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --start)
@@ -201,6 +222,10 @@ while [ "$#" -gt 0 ]; do
       F_PAT="$2"; run_flags=1; shift 2 ;;
     --no-auto-postmortem) F_NOPM=1; run_flags=1; shift ;;
     --cheap) F_CHEAP=1; run_flags=1; shift ;;
+    --claim-holder)
+      [ "$#" -ge 2 ] && [ -n "$2" ] || rh_die2 "--claim-holder needs a holder id"
+      F_CLAIM_HOLDER="$2"; run_flags=1; shift 2 ;;
+    --claim-outer) F_CLAIM_OUTER=1; run_flags=1; shift ;;
     --postmortem-churn-threshold)
       [ "$#" -ge 2 ] && [[ "$2" =~ ^(0|[1-9][0-9]{0,3})$ ]] || rh_die2 "--postmortem-churn-threshold needs an integer"
       F_PMT="$2"; run_flags=1; shift 2 ;;
@@ -336,6 +361,8 @@ rh_glob_match() { # <name> — 0 when <name> matches a review-check-pattern glob
   return 1
 }
 rh_n() { local v; v="$(st "$1")"; [[ "$v" =~ ^[0-9]+$ ]] && printf '%s' "$v" || printf 0; }
+# the run's claim holder rides the env of every child this script runs (CLAIM in the header)
+[ -n "$(st claim_holder)" ] && export LOOMWRIGHT_CLAIM_HOLDER="$(st claim_holder)"
 GREEN_STATES='["SUCCESS","NEUTRAL","SKIPPED"]'
 
 # ------------------------------------------------------------------------------------------------
@@ -360,10 +387,77 @@ rh_escalate_to() { # <reason slug> <cause mode: check|findings|other> <remaining
 }
 
 # ------------------------------------------------------------------------------------------------
+# the PR claim (CLAIM in the header) — one small helper per claim action; pr-claim.sh is the protocol
+# ------------------------------------------------------------------------------------------------
+RH_CLAIM_SCRIPT="$HERE/adapters/orca/pr-claim.sh"
+rh_claim_call() { # <subcommand> [args…] — pr-claim.sh's one stdout line; returns its exit code
+  if [ -n "${RH_CLAIM_CMD:-}" ]; then
+    # shellcheck disable=SC2086
+    $RH_CLAIM_CMD "$@" </dev/null 2>/dev/null
+  else bash "$RH_CLAIM_SCRIPT" "$@" </dev/null 2>/dev/null; fi
+}
+# held by this run (`held`) or by the caller (`outer`, --claim-outer): the renew / assert calls run
+rh_claim_held() { case "$(st claim)" in held|outer) return 0 ;; *) return 1 ;; esac; }
+rh_claim_stop() { # <termination_reason> <claim value> <remaining> <detail> — a claim exit (ESCALATED, cause other)
+  st_set termination_reason "$1"; st_set claim "$2"
+  rh_escalate_to "$1" other "$3" "$4"
+}
+RH_CLAIM_FIX="start the session with LOOMWRIGHT_CLAIM_HOLDER=loomwright@<host>/<label> in its env (or use the detached dispatch, dispatch-pr-review.sh, which sets it)"
+# rh_claim_start — scope, holder, session-check, take; decided once per run (a retried `start` skips it)
+rh_claim_start() {
+  local line rc h by
+  [ -z "$(st claim)" ] || return 0
+  line="$(rh_claim_call scope "$PR")"; rc=$?
+  case "$rc:$line" in
+    0:in_scope) ;;
+    "0:skipped reason=out_of_scope"|"0:skipped reason=gh_unavailable") st_set claim "skipped_${line#skipped reason=}"; return 0 ;;
+    *) rh_claim_stop claim_unreadable unreadable 0 "claim_unreadable — pr-claim.sh scope answered exit $rc: ${line:-no output}"; return 0 ;;
+  esac
+  if [ -n "$(st flag_claim_holder)" ]; then h="$(rh_claim_call holder --holder "$(st flag_claim_holder)")"; rc=$?
+  else h="$(rh_claim_call holder)"; rc=$?; fi
+  if [ "$rc" != 0 ] || [ -z "$h" ]; then
+    rh_claim_stop claim_holder_not_in_session holder_not_in_session 0 "claim_holder_not_in_session — no valid claim holder (--claim-holder, else LOOMWRIGHT_CLAIM_HOLDER in the session env); $RH_CLAIM_FIX"
+    return 0
+  fi
+  line="$(rh_claim_call session-check "$h")"; rc=$?
+  if [ "$rc" != 0 ]; then
+    rh_claim_stop claim_holder_not_in_session holder_not_in_session 0 "claim_holder_not_in_session — ${line:-session-check exit $rc} (the claim-guard admits only a session whose env carries the live holder); $RH_CLAIM_FIX"
+    return 0
+  fi
+  st_set claim_holder "$h"; export LOOMWRIGHT_CLAIM_HOLDER="$h"
+  line="$(rh_claim_call take "$PR")"; rc=$?
+  case "$rc" in
+    0) st_set claim_taken true
+       if [ "$(st flag_claim_outer)" = 1 ]; then st_set claim outer; else st_set claim held; fi ;;
+    10) by="$(printf '%s' "$line" | sed -n 's/^held holder=\([^ ]*\).*/\1/p')"
+        rh_claim_stop claimed held_by_other 0 "claimed by ${by:-another holder} — another automation holds this PR's claim ($line); no round run, nothing pushed or posted" ;;
+    *) rh_claim_stop claim_unreadable unreadable 0 "claim_unreadable — pr-claim.sh take exit $rc: ${line:-no output} (fail CLOSED: never an unclaimed drain)" ;;
+  esac
+}
+# rh_claim_keep <renew|renew-if-due> — 0 while the run still holds the claim (an expired / not_held answer
+# is retaken once); otherwise ESCALATED claim_lost and 1
+rh_claim_keep() {
+  local line rc retake
+  line="$(rh_claim_call "$1" "$PR")"; rc=$?
+  [ "$rc" = 0 ] && return 0
+  if [ "$rc" = 11 ]; then
+    retake="$(rh_claim_call take "$PR")" && return 0
+    line="$line; retake refused: ${retake:-no output}"
+  fi
+  rh_claim_stop claim_lost lost "$(rh_n last_fixable_count)" "claim_lost — pr-claim.sh $1 exit $rc: ${line:-no output}; nothing more is pushed"
+  return 1
+}
+# rh_claim_tick — every call that advances a step (never a pure re-print) renews when under half the lease is left
+rh_claim_tick() { rh_claim_held || return 0; rh_claim_keep renew-if-due; }
+rh_claim_release() { rh_claim_call release "$PR" >/dev/null; return 0; }   # fail-SAFE: pr-claim.sh release exits 0
+
+# ------------------------------------------------------------------------------------------------
 # steps
 # ------------------------------------------------------------------------------------------------
 rh_start() {
   local fl errf rc meta
+  rh_claim_start
+  [ "$NEXT" = escalate ] && return 0
   errf="$(mktemp "${TMPDIR:-/tmp}/rh-ff.XXXXXX")" || { RC=1; return 1; }
   fl="$(bash "$HERE/fix-floor.sh" resolve --flag "$(st flag_fix_floor)" --root "$ROOT" 2>"$errf")"; rc=$?
   if [ "$rc" -ne 0 ]; then
@@ -862,24 +956,37 @@ rh_decide() {
     rh_escalate_to fork_no_push other "$((af + nh + rff))" "$(stj auto_fixable | "$JQ" -r '"fork_no_push — the PR head is not on origin; findings are posted for a human:", (.[] | "- " + .finding + " (" + .source + ")")')"
     return 0
   fi
+  # a full lease right before the spawn (a fix worker can outlast half a lease); a lost claim never spawns it
+  local assert=""
+  if rh_claim_held; then
+    rh_claim_keep renew || return 0
+    assert="bash $RH_CLAIM_SCRIPT assert $PR"
+  fi
   rh_emit spawn decide "$("$JQ" -cn --argjson rf "$(stj required_failing_fixable)" --argjson af "$(stj auto_fixable)" \
-      --arg deep "$(st deep_review_due)" --arg refold "$HERE/release-refold.sh" --arg ref "$(st head_ref)" --argjson m "$(rh_model)" '{what: "fix worker",
+      --arg deep "$(st deep_review_due)" --arg refold "$HERE/release-refold.sh" --arg ref "$(st head_ref)" --argjson m "$(rh_model)" \
+      --arg assert "$assert" '{what: "fix worker",
       agent: "general-purpose"} + $m + {tools: ["Read", "Write", "Edit", "Bash", "Glob", "Grep"],
       required_failing: [$rf[].name], findings: [$af[] | {finding, source} + (if .severity then {severity} else {} end) + (if .text then {text} else {} end)],
       fix_the_class: ($deep == "true"),
-      push: ["bash " + $refold, "git push origin HEAD:" + $ref],
+      push: (["bash " + $refold] + (if $assert == "" then [] else [$assert] end) + ["git push origin HEAD:" + $ref]),
       contract: "skills/review-heal/SKILL.md §\"Step U4 — The bounded drain loop\" (the fix-worker prompt) and §\"Fork-aware push\"",
-      then: "--result {\"pushed\": true, \"pushed_sha\": \"<the pushed head sha>\", \"self_review\": \"self_review: <risk classes checked> — clean | fixed-in-pass: <what>\"} — or {\"pushed\": false, \"refold_refused\": \"<release-refold.sh reason>\"} / {\"pushed\": false, \"push_failed\": \"<reason>\"}"}')"
+      then: ("--result {\"pushed\": true, \"pushed_sha\": \"<the pushed head sha>\", \"self_review\": \"self_review: <risk classes checked> — clean | fixed-in-pass: <what>\"} — or {\"pushed\": false, \"refold_refused\": \"<release-refold.sh reason>\"} / {\"pushed\": false, \"push_failed\": \"<reason>\"}"
+        + (if $assert == "" then "" else " — a non-zero pr-claim.sh assert means do not push: {\"pushed\": false, \"push_failed\": \"claim_lost — <the assert line>\"}" end))}')"
   st_del deep_review_due
   NEXT=fix
 }
 
 rh_fix() {
-  local why af
+  local why af pf
   if [ "$(rj "$ANSWER" pushed)" != true ]; then
-    why="$(rj "$ANSWER" refold_refused)"
+    why="$(rj "$ANSWER" refold_refused)"; pf="$(rj "$ANSWER" push_failed)"
     if [ -n "$why" ]; then rh_escalate_to release_refold_refused other "$(st last_fixable_count)" "release_refold_refused — $why"
-    else rh_escalate_to push_failed other "$(st last_fixable_count)" "push_failed — $(rj "$ANSWER" push_failed)"; fi
+    elif [ "${pf#claim_lost}" != "$pf" ]; then
+      # the worker's pre-push `pr-claim.sh assert` refused: nothing was pushed
+      if rh_claim_held; then st_set claim lost; fi
+      st_set termination_reason claim_lost
+      rh_escalate_to claim_lost other "$(st last_fixable_count)" "$pf"
+    else rh_escalate_to push_failed other "$(st last_fixable_count)" "push_failed — $pf"; fi
     return 0
   fi
   af="$(jlen "$(stj auto_fixable)")"
@@ -994,6 +1101,8 @@ rh_escalate() {
 rh_notify() {
   local d msg surf
   d="$(st decision)"
+  # a claim exit posts no PR comment: the PR is (or may be) another holder's, and claim-guard would refuse it
+  case "$(st esc_reason)" in claimed|claim_unreadable|claim_lost|claim_holder_not_in_session) st_set once_comment true ;; esac
   if [ "$d" = ESCALATED ] && [ "$(st once_comment)" != true ]; then
     rh_comment "$(printf 'review-heal drain ESCALATED (%s)\n\n%s\n\nCI review lens: static-only (execution: none)' "$(st esc_reason)" "$(st esc_detail)")"
     st_set once_comment true
@@ -1063,6 +1172,7 @@ rh_result() {
     (if (.clean // []) | length > 0 then "  findings_clean: \(.clean | length)" else empty end),
     (if (.checks_waited // []) | length > 0 then "  checks_waited: " + flist(.checks_waited) else empty end),
     (if .termination_reason then "  termination_reason: " + .termination_reason else empty end),
+    (if .claim then "  claim: " + .claim else empty end),
     "  severity_floor: " + .flag_severity_floor,
     (if .termination_reason == "sub_floor_converged" then "  sub_floor_fixed: " + (.sub_floor_fixed | tojson) else empty end),
     "  rejected_instruction_like: \(n("rejected_instruction_like"))",
@@ -1100,8 +1210,14 @@ rh_postmortem() {
 }
 
 rh_finish() {
+  local r
+  # release on EVERY terminal path this run took the claim on — once; never the caller's (--claim-outer)
+  if [ "$(st claim_taken)" = true ] && [ "$(st flag_claim_outer)" != 1 ]; then rh_once claim_release rh_claim_release; fi
+  # a claim exit's message is its detail (`claimed by <holder> …`, or the fix for a missing holder)
+  r="$(st esc_reason)"
+  case "$r" in claimed|claim_unreadable|claim_lost|claim_holder_not_in_session) r="$(st esc_detail)" ;; esac
   rh_emit done finish "$("$JQ" -cn --arg d "$(st decision)" --arg t "$(st termination_reason)" --arg f "$RESULT_PATH" \
-      --arg b "$(st result_text)" --arg r "$(st esc_reason)" '{decision: $d,
+      --arg b "$(st result_text)" --arg r "$r" '{decision: $d,
       termination_reason: (if $t == "" then null else $t end), result_file: $f, review_heal_result: $b}
       + (if $d == "ESCALATED" then {message: $r} else {} end)')"
 }
@@ -1219,9 +1335,11 @@ elif [ "$START" = drain ]; then
        prior_rounds: (n("prior_rounds") + $r | tostring)}')" || rh_carry='{}'
   fi
   RS="$("$JQ" -cn --argjson carry "$rh_carry" --arg mr "$F_MAXR" --arg mp "$F_PROBES" --arg ff "$F_FIXFLOOR" --arg sf "$F_SEV" --arg rq "$F_REQ" \
-    --arg cw "$F_CWT" --arg pt "$F_PAT" --arg np "$F_NOPM" --arg ch "$F_CHEAP" --arg pm "$F_PMT" '{flag_max_rounds: $mr, flag_max_probes: $mp,
+    --arg cw "$F_CWT" --arg pt "$F_PAT" --arg np "$F_NOPM" --arg ch "$F_CHEAP" --arg pm "$F_PMT" \
+    --arg chd "$F_CLAIM_HOLDER" --arg cho "$F_CLAIM_OUTER" '{flag_max_rounds: $mr, flag_max_probes: $mp,
     flag_fix_floor: $ff, flag_severity_floor: $sf, flag_required_checks: $rq, flag_check_wait_timeout: $cw,
-    flag_pattern: $pt, flag_no_postmortem: $np, flag_cheap: $ch, flag_pm_threshold: $pm} + $carry')"
+    flag_pattern: $pt, flag_no_postmortem: $np, flag_cheap: $ch, flag_pm_threshold: $pm,
+    flag_claim_holder: $chd, flag_claim_outer: $cho} + $carry')"
   NEXT=start
 elif [ "$have_result" = 0 ]; then
   if [ -n "$pending" ]; then printf '%s\n' "$pending"; exit 0; fi
@@ -1243,6 +1361,8 @@ else
   st_set last_report_hash "$(rh_report_hash "$RESULT")"
 fi
 st_del pending_text; st_del failed
+# a call that advances a step keeps the claim's lease (the re-print branches above exited before this)
+[ "$NEXT" = start ] || rh_claim_tick || true
 
 STOPPED=0; first_arm=1
 while [ -n "$NEXT" ]; do

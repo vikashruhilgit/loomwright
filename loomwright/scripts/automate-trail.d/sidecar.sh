@@ -40,8 +40,11 @@ RH_V2_ALLOWED = set(RH_V2_REQUIRED + [
     "escalation_cause", "escalation_check", "escalation_run_id",
     "escalation_attempt", "escalation_sha",
     # #617: the count of clean reviews (§U3.5 case 5 — no finding, never dismissed).
-    "findings_clean"])
-RH_V1_ALLOWED = set(RH_V1_REQUIRED)
+    "findings_clean",
+    # the PR claim outcome (CLAIM.md v1, review-heal-result.md `claim`).
+    "claim"])
+# v1 (the default loop): its claim exits carry `claim` and their `termination_reason`.
+RH_V1_ALLOWED = set(RH_V1_REQUIRED + ["claim", "termination_reason"])
 # channels_scanned vocabulary — mirrors skills/review-heal/SKILL.md
 # §"Step U1 — All-Channel Read" (RESULT_SCHEMAS lists channels only as "e.g.").
 CHANNELS = set(["reviews", "latestReviews", "reviewThreads", "issue_comments",

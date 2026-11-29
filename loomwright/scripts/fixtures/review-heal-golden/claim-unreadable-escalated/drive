@@ -1,0 +1,3 @@
+# claim_unreadable: in scope, take cannot read the markers (exit 12) ⇒ ESCALATED claim_unreadable (fail CLOSED),
+# never READY, nothing pushed or posted, nothing released.
+call: --start drain

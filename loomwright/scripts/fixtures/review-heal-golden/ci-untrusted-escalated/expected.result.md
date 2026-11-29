@@ -22,6 +22,7 @@ REVIEW_HEAL_RESULT:
   findings_dismissed: 0
   checks_waited: [ci, claude-review]
   termination_reason: ci_untrusted
+  claim: skipped_out_of_scope
   severity_floor: HIGH
   rejected_instruction_like: 0
   rules_gate: none

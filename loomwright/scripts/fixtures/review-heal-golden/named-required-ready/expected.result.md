@@ -22,6 +22,7 @@ REVIEW_HEAL_RESULT:
   findings_dismissed: 1
   checks_waited: ["Unit Tests", claude-review]
   termination_reason: converged
+  claim: skipped_out_of_scope
   severity_floor: HIGH
   rejected_instruction_like: 0
   dismissed:
