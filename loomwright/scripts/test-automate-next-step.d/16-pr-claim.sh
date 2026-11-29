@@ -459,7 +459,7 @@ fi
 # forms alone — a vacuous or over-eager matcher would decide every leg
 P1_CTL="$(pl_matcher_control main "$WORK/p16-push.ctl")"
 if [ -z "$P1_BAD" ] && [ "${P1_CTL%/*}" = "${P1_CTL#*/}" ]; then
-  ok "P1 (AC no push to base) the done termination's trail and SYNC's closeout under a push-logging git: $P1_PUSHES push(es), none to main / HEAD:main / refs/heads/main, no bare push from main (matcher control $P1_CTL)"
+  ok "P1 (AC no push to base) the done termination's trail and SYNC's closeout under a push-logging git: $P1_PUSHES push(es), none landing on main (destination resolved per refspec) (matcher control $P1_CTL)"
 else no "P1 a push to the base: $P1_BAD (matcher control: $P1_CTL)"; fi
 
 # P2: the metadata push. The REAL meta-sync.sh (init on the seed, then meta-publish's push and the trail-style
@@ -472,7 +472,7 @@ p2_env() { env PATH="$P2_W/bin:$PATH" HOME="$P2_W/home" GIT_CONFIG_NOSYSTEM=1 GI
   GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@test.invalid "$@"; }
 mkdir -p "$P2_W/bin" "$P2_W/home"; : > "$P2_LOG"
 pl_git_stub "$P2_W/bin/git" "$P2_LOG" pass "$P16_GIT"
-P2_OK=0
+P2_OK=0; P2_MAIN0=""
 if p2_env git init -q --bare "$P2_O" && p2_env git --git-dir="$P2_O" symbolic-ref HEAD refs/heads/main \
    && p2_env git init -q "$P2_W/seed" && p2_env git -C "$P2_W/seed" symbolic-ref HEAD refs/heads/main \
    && printf '.supervisor/\n' > "$P2_W/seed/.gitignore" \
@@ -481,11 +481,12 @@ if p2_env git init -q --bare "$P2_O" && p2_env git --git-dir="$P2_O" symbolic-re
    && p2_env git -C "$P2_W/seed" add .gitignore app.txt && p2_env git -C "$P2_W/seed" commit -qm code \
    && p2_env git -C "$P2_W/seed" remote add origin "$P2_O" && p2_env git -C "$P2_W/seed" push -q origin main:main \
    && : > "$P2_LOG" \
+   && P2_MAIN0="$(p2_env git --git-dir="$P2_O" rev-parse -q --verify refs/heads/main 2>/dev/null)" \
    && P2_INIT="$(p2_env bash "$HERE/meta-sync.sh" init --root "$P2_W/seed" 2>&1)" \
    && p2_env git clone -q "$P2_O" "$P2_W/work" >/dev/null 2>&1; then P2_OK=1; fi
 # (the log is emptied after the seed's own `push origin main:main`: that is fixture setup, not an engine step; the
-# metadata branch's init push from the seed, on main, is the first logged one)
-P2_MAIN0="$(git --git-dir="$P2_O" rev-parse -q --verify refs/heads/main 2>/dev/null)"
+# metadata branch's init push from the seed, on main, is the first logged one). P2_MAIN0 is read right after the seed
+# push, before `meta-sync.sh init`, so the main-unmoved check below covers init too
 if [ "$P2_OK" = 1 ]; then
   mkdir -p "$P2_W/work/$P2_RQ"; echo "story" > "$P2_W/work/$P2_RQ/p2-a.md"; printf '%s\n' "$P2_RQ/p2-a.md" > "$P2_W/list"
   P2_PUB="$(cd "$P2_W/work" && p2_env bash "$H" meta-publish --paths-from "$P2_W/list" --root "$P2_W/work" 2>/dev/null)"

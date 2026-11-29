@@ -12,11 +12,13 @@
 #       detached. `pass` then runs the real push; `refuse` exits 1 (nothing leaves the sandbox). Every other git
 #       call is the real git (<real git>, default `command -v git` at stub-write time).
 #   pl_base_pushes <log> <base>
-#       prints each logged line whose push names <base> as a destination (`<base>`, `+<base>`, `HEAD:<base>`,
-#       `refs/heads/<base>`, `<src>:<base>`, `<src>:refs/heads/<base>`), pushes everything (`--all` / `--mirror`)
-#       from a checkout on <base>, or is BARE (no refspec: at most the remote) from a checkout on <base>. Options
-#       (a token starting `-`, e.g. `--force-with-lease=refs/heads/<base>:<sha>`) are not destinations. Tokens are
-#       split on spaces, so a `-C` dir holding a space is not supported (mktemp dirs hold none).
+#       prints each logged line whose push LANDS on <base>, worked out per refspec rather than from a list of
+#       spellings: the destination is the part after the colon, or the whole refspec without one (`+` and
+#       `refs/heads/` stripped; `HEAD` / `@` mean the logged branch; a `*` pattern counts when it can match <base>).
+#       No refspec (at most the remote) pushes the logged branch; `:`, `--all`, `--branches` and `--mirror` push
+#       every branch, so they count from any checkout. Options are not refspecs (`-o` / `--push-option` / `--repo`
+#       / `--receive-pack` / `--exec` consume their next token). Tokens are split on spaces, so a `-C` dir holding a
+#       space is not supported (mktemp dirs hold none).
 #   pl_matcher_control <base> <scratch file>
 #       runs pl_base_pushes over fixed control lines (every flagged form, plus forms that must stay clean, among
 #       them `-C main push origin wave/x` whose -C dir is literally the base name) and prints `<right>/<total>`;
@@ -51,21 +53,39 @@ STUB
 }
 
 pl_base_pushes() {
-  awk -v base="$2" -F' [|] branch=' '{
+  # Resolves each push's destination(s) rather than matching a list of spellings: positional 1 is the remote, every
+  # later positional a refspec. A refspec's destination is the part after its colon, or the whole refspec when it
+  # has none (`+` and `refs/heads/` stripped); `HEAD` / `@` resolve to the logged branch; a `*` destination is a
+  # pattern, flagged when it can match <base>; `:` alone (matching push) and `--all` / `--branches` / `--mirror`
+  # push every branch, so they are flagged from any checkout; no refspec pushes the logged branch.
+  awk -v base="$2" -F' [|] branch=' '
+    function lands(d, br,   k, pre, suf) {
+      if (d == "HEAD" || d == "@") d = br
+      sub(/^refs\/heads\//, "", d)
+      k = index(d, "*")
+      if (!k) return d == base
+      pre = substr(d, 1, k - 1); suf = substr(d, k + 1)
+      return length(base) >= length(pre) + length(suf) && substr(base, 1, length(pre)) == pre \
+             && substr(base, length(base) - length(suf) + 1) == suf
+    }
+    {
       n = split($1, a, " "); i = 1
       while (i <= n && a[i] != "push") { if (a[i] == "-C" || a[i] == "-c") i += 2; else i++ }
       if (i > n) next
-      pos = 0; all = 0
+      pos = 0; hit = 0
       for (i = i + 1; i <= n; i++) {
         t = a[i]
-        if (t == "--all" || t == "--mirror") { all = 1; continue }
+        if (t == "--all" || t == "--branches" || t == "--mirror") { hit = 1; continue }
+        if (t == "-o" || t == "--push-option" || t == "--repo" || t == "--receive-pack" || t == "--exec") { i++; continue }
         if (t ~ /^-/) continue
-        pos++
-        d = t; sub(/^\+/, "", d)
-        if (d == base || d == "HEAD:" base || d == "refs/heads/" base || substr(d, length(d) - length(base)) == ":" base \
-            || substr(d, length(d) - length(base) - 11) == ":refs/heads/" base) { print; next }
+        if (++pos == 1) continue
+        r = t; sub(/^\+/, "", r)
+        c = index(r, ":")
+        if (r == ":") hit = 1
+        else if (c) { if (lands(substr(r, c + 1), $2)) hit = 1 }
+        else if (lands(r, $2)) hit = 1
       }
-      if ($2 == base && (all || pos <= 1)) print }' "$1"
+      if (hit || (pos <= 1 && $2 == base)) print }' "$1"
 }
 
 pl_matcher_control() {
@@ -77,15 +97,33 @@ pl_matcher_control() {
     "1	push origin $base | branch=feature/x" \
     "1	push origin +$base | branch=feature/x" \
     "1	push -q origin abc:refs/heads/$base | branch=wave/x" \
+    "1	push origin :$base | branch=feature/x" \
+    "1	push origin feature/x +HEAD:refs/heads/$base | branch=feature/x" \
+    "1	push origin HEAD | branch=$base" \
+    "1	push -q origin HEAD | branch=$base" \
+    "1	push origin @ | branch=$base" \
+    "1	push origin +HEAD | branch=$base" \
+    "1	push --all origin | branch=feature/x" \
+    "1	push --mirror origin | branch=feature/x" \
+    "1	push --branches origin | branch=feature/x" \
+    "1	push origin : | branch=feature/x" \
+    "1	push origin refs/heads/*:refs/heads/* | branch=feature/x" \
     "1	push | branch=$base" \
     "1	push -q origin | branch=$base" \
+    "1	push -o ci.skip origin | branch=$base" \
     "1	-C /x push | branch=$base" \
     "1	-C /x push -q origin | branch=$base" \
     "1	-C /x push --all origin | branch=$base" \
     "0	push origin feature/x | branch=feature/x" \
+    "0	push origin HEAD | branch=feature/x" \
+    "0	push origin @ | branch=wave/x" \
+    "0	push origin HEAD | branch=" \
     "0	push | branch=feature/x" \
+    "0	push origin refs/heads/wave/*:refs/heads/wave/* | branch=$base" \
     "0	-C $base push origin wave/x | branch=wave/x" \
     "0	-C /x push -q --force-with-lease=refs/heads/loomwright-meta:abc origin abc:refs/heads/loomwright-meta | branch=$base" \
+    "0	-C /x push -q origin HEAD:refs/heads/loomwright-meta | branch=$base" \
+    "0	push origin $base:feature/x | branch=$base" \
     "0	push origin x$base | branch=feature/x" > "$f.want"
   cut -f2- "$f.want" > "$f"
   bad="$(pl_base_pushes "$f" "$base")"

@@ -167,12 +167,15 @@ print(";".join("%s/%s/%s/%s" % (d["script"], d["step"], d["outcome"], d["code"])
 WB_REAL_GIT="$(command -v git)"; : > "$T/push.log"
 pl_git_stub "$BIN/git" "$T/push.log" pass "$WB_REAL_GIT"
 P0="$(pstate)"
+WB_OMAIN0="$(git --git-dir="$ORIGIN" rev-parse -q --verify refs/heads/main 2>/dev/null)"
 ev_on; out="$(wb "$RFA")"; rc=$?; ev_off
 rm -f "$BIN/git"
 WB_PUSHES="$(grep -c . "$T/push.log" | tr -d ' ')"
 WB_CTL="$(pl_matcher_control main "$T/push.ctl")"
-check "W1z (pr-claim 03) wave-build's pushes under a push-logging git: at least one, none to main / HEAD:main / refs/heads/main, no bare push from main (matcher control: every control line classified)" \
-  "$([ "$WB_PUSHES" -ge 1 ] && echo pushed):$(pl_base_pushes "$T/push.log" main):$([ "${WB_CTL%/*}" = "${WB_CTL#*/}" ] && echo ctl-ok || echo "ctl $WB_CTL")" "pushed::ctl-ok"
+# the ref check is independent of how a push is spelled: origin's main must not have moved, whatever the log says
+WB_OMAIN1="$(git --git-dir="$ORIGIN" rev-parse -q --verify refs/heads/main 2>/dev/null)"
+check "W1z (pr-claim 03) wave-build's pushes under a push-logging git: at least one, none landing on main (destination resolved per refspec), origin main unmoved (matcher control: every control line classified)" \
+  "$([ "$WB_PUSHES" -ge 1 ] && echo pushed):$(pl_base_pushes "$T/push.log" main):$([ -n "$WB_OMAIN0" ] && [ "$WB_OMAIN1" = "$WB_OMAIN0" ] && echo main-unmoved || echo "main $WB_OMAIN0 -> $WB_OMAIN1"):$([ "${WB_CTL%/*}" = "${WB_CTL#*/}" ] && echo ctl-ok || echo "ctl $WB_CTL")" "pushed::main-unmoved:ctl-ok"
 check "W1x (#618) one script event: pass ok" "$(ev_got)" "automate-wave/wave-build/pass/ok"
 printf '%s\n' "$out" | sed 's/^/       | /'
 WBR="wave/$A-w3"
