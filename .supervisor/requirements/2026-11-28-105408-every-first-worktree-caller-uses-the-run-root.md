@@ -1,6 +1,7 @@
 # Every other first-worktree caller uses the run root
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1021
 
 > GitHub issue: https://github.com/vikashruhilgit/loomwright/issues/996. Part A2 of 2. Part A1:
 > `2026-11-28-105407-one-run-root-state-logs-and-ledger-follow-the-run-not-the-first-worktree.md`.
@@ -102,3 +103,9 @@ loomwright/scripts/migrate-branch-mode.sh
 loomwright/scripts/propose-domain.sh
 loomwright/scripts/prove-rule-check.sh
 changelog.d
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-29T04:28:03Z
+- **Brief:** .supervisor/jobs/done/2026-11-29-every-first-worktree-caller-run-root.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1021
