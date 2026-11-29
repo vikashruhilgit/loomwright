@@ -1623,6 +1623,50 @@ test_branch_mode_single_read() {
 }
 test_branch_mode_single_read
 
+# ---- Branch mode: the hint reads the RUN ROOT's meta-base, never the first listed worktree's ----
+# P is a branch-mode primary (its mode line committed, so a linked worktree L of it carries it too);
+# each checkout has its own <gitdir>/meta-base. From L the hint reflects L's meta-base (P synced, L
+# not ⇒ the hint); the primary twin reflects P's, as at base (L synced, P not ⇒ the hint in P, none
+# in L); a dangling run-root link in L falls back to L's own toplevel; a standalone copy of the
+# hook with no run-root.sh beside it reads $PWD. Every run exits 0.
+test_branch_mode_hint_run_root() {
+  local p l gl hint n ctx sd
+  hint='run history is on branch `loomwright-meta` and has not been pulled — run `meta-sync.sh pull`'
+  p="$(new_repo)"; printf '.supervisor/\n' > "$p/.gitignore"
+  bash "$SCRIPT_DIR/setup-memory.sh" --root "$p" apply --branch-mode loomwright-meta >/dev/null 2>&1; rm -f "$p"/.gitignore.backup.*
+  git -C "$p" add .gitignore >/dev/null 2>&1 && git -C "$p" commit -qm mode >/dev/null 2>&1
+  l="$(mktmp)/l"; git -C "$p" worktree add -q -b l "$l" >/dev/null 2>&1
+  make_plugin_active "$p"; make_plugin_active "$l"
+  gl="$(git -C "$l" rev-parse --absolute-git-dir 2>/dev/null)"
+  hint_n() { printf '%s\n' "$1" | grep -cF "$hint"; }
+  [ -d "$l" ] && [ -n "$gl" ] && [ "$gl" != "$p/.git" ] && [ "$(bash "$SCRIPT_DIR/setup-memory.sh" --root "$l" mode 2>/dev/null)" = "on loomwright-meta" ] \
+    && ok "branch mode run root: fixture — a linked worktree of a branch-mode primary, its own git dir" || no "branch mode run root: fixture (l=$l gl=$gl)"
+  # (1) the primary synced, the linked worktree never pulled.
+  printf 'deadbeef\n' > "$p/.git/meta-base"; rm -f "$gl/meta-base"
+  ctx="$(run_hook_ctx "$l" resume)"; n="$(hint_n "$ctx")"
+  [ "$n" = 1 ] && [ "$(lastrc)" = 0 ] && ok "branch mode run root: from a linked worktree the hint reflects ITS meta-base (absent ⇒ ONE hint), not the primary's" || no "branch mode run root: linked worktree hint count=$n rc=$(lastrc)"
+  ctx="$(run_hook_ctx "$p" resume)"; n="$(hint_n "$ctx")"
+  [ "$n" = 0 ] && ok "branch mode run root: ... and the synced primary itself gets no hint" || no "branch mode run root: synced primary hint count=$n"
+  # (2) AC4 twin: the linked worktree synced, the primary not ⇒ the primary's hint, as at base.
+  rm -f "$p/.git/meta-base"; printf 'deadbeef\n' > "$gl/meta-base"
+  ctx="$(run_hook_ctx "$p" resume)"; n="$(hint_n "$ctx")"
+  [ "$n" = 1 ] && [ "$(lastrc)" = 0 ] && ok "branch mode run root: primary twin — the primary's hint reflects the primary's meta-base (absent ⇒ ONE hint)" || no "branch mode run root: primary twin hint count=$n rc=$(lastrc)"
+  ctx="$(run_hook_ctx "$l" resume)"; n="$(hint_n "$ctx")"
+  [ "$n" = 0 ] && ok "branch mode run root: ... and the synced linked worktree gets no hint" || no "branch mode run root: synced linked worktree hint count=$n"
+  # (3) AC6: a dangling run-root link in L ⇒ L's own toplevel (P synced, L not ⇒ the hint), exit 0.
+  printf 'deadbeef\n' > "$p/.git/meta-base"; rm -f "$gl/meta-base"
+  printf '%s\n' "$ROOT/no-such-run-root" > "$gl/loomwright-run-root"
+  ctx="$(run_hook_ctx "$l" resume)"; n="$(hint_n "$ctx")"
+  [ "$n" = 1 ] && [ "$(lastrc)" = 0 ] && ok "branch mode run root: a dangling run-root link falls back to the worktree's own toplevel (ONE hint), exit 0" || no "branch mode run root: dangling link hint count=$n rc=$(lastrc)"
+  rm -f "$gl/loomwright-run-root"
+  # (4) AC6: a standalone copy (no run-root.sh beside it) ⇒ $PWD, never the first listed worktree.
+  sd="$(mktmp)"; cp "$HOOK" "$SCRIPT_DIR/setup-memory.sh" "$sd/"; cp -R "$SCRIPT_DIR/setup-memory.d" "$sd/" 2>/dev/null
+  ctx="$(ctx_of "$(cd "$l" && printf '{"source":"resume"}' | bash "$sd/session-resume.sh" 2>/dev/null)")"
+  n="$(hint_n "$ctx")"
+  { [ ! -e "$sd/run-root.sh" ] && [ "$n" = 1 ]; } && ok "branch mode run root: a standalone hook copy with no run-root.sh reads \$PWD (the linked worktree's ONE hint)" || no "branch mode run root: standalone copy hint count=$n"
+}
+test_branch_mode_hint_run_root
+
 # ============================================================================
 echo "== (za)-(zf) /automate surfacing (automate-followups/32 Part A): merged-not-closed-out + live watcher =="
 # SKILL §6 "Post-merge close-out" → "SessionStart surfacing". A stub gh records
@@ -2019,6 +2063,25 @@ if gate_mutant "$HOOK" "$BM/m5.sh" "(bn6) M5 empty-marker return deleted"; then
     && ok "(bn6) M5: without the empty-marker return the reader runs and the line prints — the (bn6) assertion turns red" \
     || no "(bn6) M5 did not discriminate: calls=$(bn_calls "$BD") ctx=$c"
 fi
+# (bn7) host mode takes the run root, not the first listed worktree, for lw_state_dir — and host-mode
+# lw_state_dir returns LOOMWRIGHT_HOST_STATE_DIR whatever root it gets, so the state dir is UNCHANGED:
+# from a linked worktree (and with a dangling run-root link there) the marker lands in the same host
+# state dir as from the primary, never in either checkout, with nothing on stderr and rc 0. run-root.sh
+# sits beside the copy so the resolver really runs (no behavioural mutant exists — the pin for this
+# swap is test-run-root.sh's static first-entry leg).
+bn_rr_dir() { local d; d="$(bn_host_dir "$1")"; cp "$SCRIPT_DIR/run-root.sh" "$d/"; printf '%s' "$d"; }
+BSD7="$(mktmp)"; BP7="$(new_repo)"; BL7="$(mktmp)/l"; git -C "$BP7" worktree add -q -b l "$BL7" >/dev/null 2>&1
+bn_tree "$BP7"; bn_tree "$BL7"
+for bn7 in primary linked dangling; do
+  case "$bn7" in primary) BX="$BP7" ;; *) BX="$BL7" ;; esac
+  [ "$bn7" = dangling ] && printf '%s\n' "$ROOT/no-such-run-root" > "$(git -C "$BL7" rev-parse --absolute-git-dir)/loomwright-run-root"
+  rm -f "$BSD7/.backlog-nudge-shown"; BD="$(bn_rr_dir "$HOOK")"
+  c="$(ctx_of "$(run_alt_hook_raw "$BD/session-resume.sh" "$BX" startup LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR="$BSD7")")"
+  [ "$(lastrc)" = 0 ] && [ "$c" = "$BNLINE" ] && [ "$(head -n 1 "$BSD7/.backlog-nudge-shown" 2>/dev/null)" = "$BNTODAY" ] \
+    && [ ! -e "$BP7/$BNMARK" ] && [ ! -e "$BL7/$BNMARK" ] && [ -z "$(lasterr)" ] \
+    && ok "(bn7) host mode, $bn7 checkout ⇒ the marker lands in the same host state dir, in neither checkout, rc 0, no stderr" \
+    || no "(bn7) host mode, $bn7: rc=$(lastrc) ctx=$c sd-marker=$(cat "$BSD7/.backlog-nudge-shown" 2>/dev/null) err=$(lasterr)"
+done
 
 echo "== (fn1)-(fn4) follow-up nudge (dismissed-followups/01): startup-arm block 8 =="
 # The line's only home is the sibling `automate-helpers.sh followup-nudge`; the hook relays it verbatim.
