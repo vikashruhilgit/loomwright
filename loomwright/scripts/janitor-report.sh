@@ -9,8 +9,13 @@
 #   janitor-report.sh act [--confirm] [--report] [--force-unlock] [--root <checkout>] <row id>...
 #   janitor-report.sh -h | --help
 #   <checkout> (default: the cwd) resolves to its PRIMARY checkout (the parent of `git rev-parse
-#   --git-common-dir`, as `sweep` resolves it); every reader is pointed at that primary. Lane
-#   checkouts are the directories `<primary>-lanes/<parent run>/L<n>`.
+#   --git-common-dir`, as `sweep` resolves it) and to its RUN ROOT (run-root.sh's `lw_run_root
+#   <checkout>`: the checkout whose `.supervisor/` holds this run, a linked worktree included; its own
+#   toplevel when the link dangles or run-root.sh is absent). Repo-wide reads stay on the primary
+#   (`git worktree list`, `worktree prune`, the `<primary>-*` sibling scan, ci-slot, the `--json`
+#   key `primary`); every `.supervisor/` read, the lanes folder `<run root>-lanes/`, the run locks
+#   and `sweep --root` point at the run root. In the primary checkout the two are one path, so the
+#   report is what it was. Lane checkouts are the directories `<run root>-lanes/<parent run>/L<n>`.
 #
 # REPORT (the default) — a fail-SAFE observer: ALWAYS exits 0 (a usage error exits 2). Rows come ONLY
 #   from the existing readers below, each run once; nothing is re-derived and nothing is guessed. A
@@ -59,15 +64,16 @@
 #                    — never stop-unregistered or reap. A `# scan: skipped|unavailable — …` line ⇒
 #                    ONE unknown row. The owner column of a registry row says only `plugin — <kind>
 #                    entry`: `list` prints no repo / run.
-#   locks            `run-lock.sh status --root <c>` and `liveness --root <c>` for the primary and each
-#                    lane checkout: holder alive ⇒ none; holder `dead` while the run its owner label
-#                    names (`<entry point>:<run_id>`) still says `## Status: running` ⇒ none (that run
-#                    may go on in a fresh session; its `--resume` re-takes the lock); holder `dead` while
+#   locks            `run-lock.sh status --root <c>` and `liveness --root <c>` for the run root (labelled
+#                    `primary` when it is the primary checkout, else `run root`) and each lane checkout:
+#                    holder alive ⇒ none; holder `dead` while the run its owner label names (`<entry
+#                    point>:<run_id>`) still says `## Status: running` ⇒ none (that run may go on in a
+#                    fresh session; its `--resume` re-takes the lock); holder `dead` while
 #                    that run's file exists but states no `## Status:` ⇒ none (cannot be judged); holder
 #                    `dead` and age ≥ 1800 s ⇒ lock-reclaim; `dead` and younger ⇒ none, alt force-unlock;
 #                    `unknown` (no recorded pid) ⇒ none. An UNLOCKED checkout makes no row (a note
 #                    counts them).
-#   lanes            per `<primary>/.supervisor/automate/<parent>.lanes`: `automate-helpers.sh
+#   lanes            per `<run root>/.supervisor/automate/<parent>.lanes`: `automate-helpers.sh
 #                    lane-status <parent>.md --json` — one row per lane not `removed` / `abandoned` (or
 #                    either with its dir still on disk — `lane-remove --abandon` leaves `abandoned`, not
 #                    `removed`): `done` / `abandoned` ⇒ lane-remove; `gone` ⇒ none
@@ -77,14 +83,15 @@
 #                    (that writes `<parent>.leaks-snapshot`) — its first line as ONE `leaks` row, shown
 #                    as-is (`leaks: unknown — no snapshot …` included). A parent whose every lane is
 #                    removed makes no lane row (a note counts them). Then one `wave` row per
-#                    `<primary>-lanes/<wave>/` folder with no `L*/` clone left and no lane row above:
+#                    `<run root>-lanes/<wave>/` folder with no `L*/` clone left and no lane row above:
 #                    lane-remove leaves the wave's `L<n>.stream.log`, `L<n>.stdin.json` and `salvage/` there
 #                    and nothing else removes them. wave-prune only when its `.lanes` table exists,
 #                    `lane-status` read every lane removed / abandoned, its run file says `## Status: done`
 #                    and the folder holds nothing else; otherwise none, the reason naming which check failed
 #                    (FAIL-CLOSED: an unreadable lane-status is none). Its identity carries the sorted entry
 #                    list, so a folder that changed after the report gets a new id.
-#   worktrees        `automate-helpers.sh sweep --root <primary>` (dry run; it already runs
+#   worktrees        `automate-helpers.sh sweep --root <run root>` (dry run; sweep lists every worktree from
+#                    the primary and reads lanes under `<run root>-lanes/` too; it already runs
 #                    `worktree-salvage.sh --check-ignored` per worktree, so a worktree is removable only
 #                    when sweep says `would-remove`): would-remove ⇒ sweep-apply, its identity carrying
 #                    the count and hash of the sorted would-remove set (sweep-apply removes the whole
@@ -94,10 +101,10 @@
 #                    commit's age. Each record `git worktree list --porcelain` marks prunable and not
 #                    locked (its folder is gone) ⇒ ONE `wtp` row ⇒ worktree-prune, replacing the sweep's
 #                    `kept other` row for that path; its identity carries the whole prunable set.
-#   stale-state      `retention-sweep.sh --project-root <primary>` (report mode): one row per directory
+#   stale-state      `retention-sweep.sh --project-root <run root>` (report mode): one row per directory
 #                    with candidates ⇒ none (`--delete` is irreversible and its own call); per
-#                    `<primary>/.supervisor/automate/*.config-backup.json` ⇒ config-restore only when the
-#                    primary's `run-lock.sh liveness` is `dead`, or `unknown` with `status` UNLOCKED, AND
+#                    `<run root>/.supervisor/automate/*.config-backup.json` ⇒ config-restore only when the
+#                    run root's `run-lock.sh liveness` is `dead`, or `unknown` with `status` UNLOCKED, AND
 #                    its run's file is gone or says `## Status: done`; otherwise none (a live tick, or that
 #                    run's own RECONCILE on `--resume`, restores it; an unreadable liveness, a pid-less
 #                    held lock or a run file with no `## Status:` cannot be judged);
@@ -105,9 +112,11 @@
 #                    registry entry has its pid, and the snapshot shows no automate-merge-watch.sh at
 #                    it) ⇒ none; per `*.meta-push-failed` marker (`automate-helpers.sh
 #                    meta-push-failed <runfile>`) ⇒ none.
-#   plugin-adjacent  per `<primary>-*` entry beside the primary that is not `<primary>-lanes` and not a
-#                    registered worktree of it (a hand-made clone or spike folder) ⇒ ONE `sib` row ⇒ none,
-#                    a git checkout's evidence naming origin, branch, uncommitted and unpushed counts;
+#   plugin-adjacent  per `<primary>-*` entry beside the primary that is not `<primary>-lanes`, not
+#                    `<run root>-lanes` (a run root at `<primary>-X` reports its lanes folder once, in
+#                    the lanes group) and not a registered worktree of it (a hand-made clone or spike
+#                    folder) ⇒ ONE `sib` row ⇒ none, a git checkout's evidence naming origin, branch,
+#                    uncommitted and unpushed counts;
 #                    `ci-slot.sh status --json` (run in the primary): one row per slot holder and
 #                    waiter; per snapshot `caffeinate` process with `-w <pid>` (a keep-awake) ⇒ none.
 #   not-the-plugins  per snapshot process that is (1) older than the scan threshold
@@ -132,17 +141,17 @@
 #                      with the row's recorded lstart + hash (proc-registry re-checks them before TERM and
 #                      before KILL, and refuses a live entry or a pid the scan no longer counts); a
 #                      look-alike under a live host session is a `none` row, so act refuses it
-#   sweep-apply        automate-helpers.sh sweep --apply --root <primary>. Honest limit: sweep has no
+#   sweep-apply        automate-helpers.sh sweep --apply --root <run root>. Honest limit: sweep has no
 #                      per-path filter, so picking ANY sweep row applies the WHOLE sweep (every
 #                      would-remove row); it runs once per act call
 #   lane-remove        automate-helpers.sh lane-remove <lane dir> (its own fail-CLOSED refusals apply)
 #   wave-prune         janitor's own, after the re-read: `salvage/` moves to
-#                      <archive>/<primary name>-lanes/<wave>/salvage (archive = LOOMWRIGHT_JANITOR_ARCHIVE,
+#                      <archive>/<run root name>-lanes/<wave>/salvage (archive = LOOMWRIGHT_JANITOR_ARCHIVE,
 #                      else $XDG_STATE_HOME/loomwright/lane-salvage, else ~/.local/state/loomwright/
 #                      lane-salvage); an existing copy there refuses, a failed move deletes nothing; then
 #                      only `L<n>.stream.log` / `L<n>.stdin.json` are deleted and the folder is rmdir'd (never
 #                      rm -rf: anything else left keeps it, and the act line names what), then
-#                      `<primary>-lanes` itself when empty
+#                      `<run root>-lanes` itself when empty
 #   worktree-prune     git -C <primary> worktree prune -v. Like sweep-apply it has no per-path filter: picking
 #                      ANY wtp row prunes every prunable record; it runs once per act call
 #   lock-reclaim       run-lock.sh has no reclaim subcommand (reclaim happens inside acquire, only for a
@@ -151,7 +160,7 @@
 #                      by `release --owner human:janitor --root <c>` (LOOMWRIGHT_RUN_LOCK_SESSION_ID
 #                      unset, so a cross-session re-entry cannot stand in for the reclaim), so janitor
 #                      never keeps the lock; a refused acquire is reported and nothing else is tried
-#   config-restore     automate-helpers.sh config-restore <primary>/.supervisor/config.json <backup>
+#   config-restore     automate-helpers.sh config-restore <run root>/.supervisor/config.json <backup>
 #   none               report only; the reason names the native way to close it
 #   force-unlock       NOT an action: a lock row's alt_action (dead holder, younger than 1800 s). Only
 #                      `act --confirm --force-unlock <id>` runs it — `run-lock.sh release --force-unlock
@@ -260,19 +269,31 @@ _jr_unknown() {
 # ---- context ------------------------------------------------------------------------------------------
 
 JR_PRIMARY=""
-# _jr_primary <root> — sets JR_PRIMARY (the primary checkout); 1 when it cannot be resolved
+JR_RUN=""
+# _jr_primary <root> — sets JR_PRIMARY (the primary checkout: git-object reads) and JR_RUN (the run root,
+# run-root.sh's lw_run_root of <root>: every .supervisor/, lanes and lock read; a dangling link passes its
+# one stderr line through and, like run-root.sh absent, falls back to <root>'s own toplevel, never the
+# first listed worktree; physical, like JR_PRIMARY); 1 when the primary cannot be resolved
 _jr_primary() {
   local root="$1" common
+  JR_RUN=""
   common="$(git -C "$root" rev-parse --git-common-dir 2>/dev/null)" || return 1
   [ -n "$common" ] || return 1
   JR_PRIMARY="$(cd "$root" 2>/dev/null && cd "$common/.." 2>/dev/null && pwd -P)"
-  [ -n "$JR_PRIMARY" ] && [ -d "$JR_PRIMARY" ]
+  [ -n "$JR_PRIMARY" ] && [ -d "$JR_PRIMARY" ] || return 1
+  if [ -f "$HERE/run-root.sh" ] && . "$HERE/run-root.sh" 2>/dev/null; then
+    JR_RUN="$(lw_run_root "$root")" || JR_RUN=""
+  fi
+  [ -n "$JR_RUN" ] || JR_RUN="$(git -C "$root" rev-parse --show-toplevel 2>/dev/null)"
+  [ -z "$JR_RUN" ] || JR_RUN="$(cd "$JR_RUN" 2>/dev/null && pwd -P)"
+  [ -n "$JR_RUN" ] || JR_RUN="$JR_PRIMARY"
+  return 0
 }
 # _jr_run_status <run file> — its first `## Status:` value (running, paused, done, …); empty when none
 _jr_run_status() { awk '/^## Status:/ { sub(/^## Status:[ \t]*/, ""); sub(/[ \t].*$/, ""); print; exit }' "$1" 2>/dev/null; }
 _jr_lane_dirs() {
   local d
-  for d in "$JR_PRIMARY-lanes"/*/L*; do [ -d "$d" ] && printf '%s\n' "$d"; done
+  for d in "$JR_RUN-lanes"/*/L*; do [ -d "$d" ] && printf '%s\n' "$d"; done
   return 0
 }
 
@@ -527,15 +548,16 @@ _jr_lock_one() {   # _jr_lock_one <checkout> <label>
   return 0
 }
 _jr_c_locks() {
-  local d n=1
+  local d n=1 label=primary
   [ -f "$JR_RL" ] || { _jr_unknown locks run-lock.sh "missing ($JR_RL)"; return 0; }
   JR_UNLOCKED=0
-  _jr_lock_one "$JR_PRIMARY" primary
+  [ "$JR_RUN" = "$JR_PRIMARY" ] || label="run root"
+  _jr_lock_one "$JR_RUN" "$label"
   while IFS= read -r d; do
     [ -n "$d" ] || continue
     n=$((n + 1)); _jr_lock_one "$d" lane
   done <<<"$(_jr_lane_dirs)"
-  _jr_note locks "$n checkout(s) checked (primary + lanes), $JR_UNLOCKED unlocked"
+  _jr_note locks "$n checkout(s) checked ($label + lanes), $JR_UNLOCKED unlocked"
   return 0
 }
 
@@ -544,7 +566,7 @@ _jr_c_lanes() {
   local g=lanes t rf parent js rows n=0 skipped=0 lk lane state path item pr prs started why now age act reason busy="" closed=""
   local found=0
   now="$(_jr_now)"
-  for t in "$JR_PRIMARY"/.supervisor/automate/*.lanes; do
+  for t in "$JR_RUN"/.supervisor/automate/*.lanes; do
     [ -f "$t" ] || continue
     found=1
     parent="$(basename "$t" .lanes)"; rf="${t%.lanes}.md"
@@ -580,20 +602,20 @@ _jr_c_lanes() {
     _jr_row leaks "$g" "leaks|$parent|${lk%% (vs snapshot*}" "leak check of wave $parent" "run $parent" "" "$lk" \
       "lane-status $rf --leaks (compare mode)" none "report only — \`lane-status $rf --leaks\` prints each changed section"
   done
-  [ "$found" = 1 ] || _jr_note "$g" "no lane table under $JR_PRIMARY/.supervisor/automate/"
+  [ "$found" = 1 ] || _jr_note "$g" "no lane table under $JR_RUN/.supervisor/automate/"
   [ "$skipped" -eq 0 ] || _jr_note "$g" "$skipped wave(s) with every lane removed (a wave folder still on disk is a wave row)"
   _jr_c_waves "$busy" "$closed"
   return 0
 }
 
-# _jr_c_waves <busy parents> <closed parents> — one row per `<primary>-lanes/<wave>/` folder that no lane clone uses any more.
+# _jr_c_waves <busy parents> <closed parents> — one row per `<run root>-lanes/<wave>/` folder that no lane clone uses any more.
 # lane-remove deletes the clone `L<n>/` but leaves the wave's `L<n>.stream.log`, `L<n>.stdin.json` and
 # `salvage/` beside it, and nothing else ever removes them; a table that says every lane is removed is not
 # proof the folder is gone.
 _jr_c_waves() {
-  local g=lanes busy=" $1" closed=" $2" ad="$JR_PRIMARY/.supervisor/automate" w parent d clone ents e odd nlog rst kb mt now age act reason ev
+  local g=lanes busy=" $1" closed=" $2" ad="$JR_RUN/.supervisor/automate" w parent d clone ents e odd nlog rst kb mt now age act reason ev
   now="$(_jr_now)"
-  for w in "$JR_PRIMARY-lanes"/*/; do
+  for w in "$JR_RUN-lanes"/*/; do
     [ -d "$w" ] || continue
     w="${w%/}"; parent="${w##*/}"
     clone=0; for d in "$w"/L*/; do [ -d "$d" ] && { clone=1; break; }; done
@@ -630,7 +652,7 @@ _jr_c_waves() {
   done
   return 0
 }
-# the archive wave-prune moves a wave's salvage/ into: <archive>/<primary name>-lanes/<wave>/salvage
+# the archive wave-prune moves a wave's salvage/ into: <archive>/<run root name>-lanes/<wave>/salvage
 _jr_archive_root() { printf '%s' "${LOOMWRIGHT_JANITOR_ARCHIVE:-${XDG_STATE_HOME:-$HOME/.local/state}/loomwright/lane-salvage}"; }
 
 # ---- group: worktrees ---------------------------------------------------------------------------------
@@ -650,7 +672,7 @@ _jr_prunable() {
 _jr_c_worktrees() {
   local g=worktrees out line head verb kind subj reason nact kept="" nkept=0 sum act owner age wset pset pid8 p
   [ -f "$JR_AH" ] || { _jr_unknown "$g" automate-helpers.sh "missing ($JR_AH)"; return 0; }
-  out="$(bash "$JR_AH" sweep --root "$JR_PRIMARY" 2>/dev/null)"
+  out="$(bash "$JR_AH" sweep --root "$JR_RUN" 2>/dev/null)"
   sum="$(printf '%s\n' "$out" | grep '^sweep: summary — ' | tail -1)"
   [ -n "$sum" ] || { _jr_unknown "$g" "automate-helpers.sh sweep" "printed no summary line"; return 0; }
   case "$sum" in *"skipped:"*) _jr_unknown "$g" "automate-helpers.sh sweep" "${sum#sweep: summary — }"; return 0 ;; esac
@@ -687,7 +709,7 @@ _jr_c_worktrees() {
     if [ "$verb" = would-remove ]; then
       act=sweep-apply
       _jr_row "$( [ "$kind" = branch ] && echo br || echo wt)" "$g" "sweep|$verb|$kind|$subj|$reason|set:$wset" "$kind $subj" "$owner" "$age" "removable" "$reason" "$act" \
-        "the sweep's squash-safe rule holds; sweep-apply runs the WHOLE sweep ($nact would-remove row(s)) — sweep has no per-path filter" "" "$JR_PRIMARY"
+        "the sweep's squash-safe rule holds; sweep-apply runs the WHOLE sweep ($nact would-remove row(s)) — sweep has no per-path filter" "" "$JR_RUN"
     else
       _jr_row wt "$g" "sweep|$verb|$kind|$subj|$reason" "$kind $subj" "$owner" "$age" "kept" "$reason" none \
         "report only — the sweep keeps it for the reason in its evidence; \`sweep --apply\` never removes it while that holds"
@@ -704,11 +726,11 @@ _jr_c_worktrees() {
 
 # ---- group: stale-state -------------------------------------------------------------------------------
 _jr_c_state() {
-  local g=stale-state ad="$JR_PRIMARY/.supervisor/automate" out line dir sum cnt f lv run rst age m pid pr live cmd l mt now
+  local g=stale-state ad="$JR_RUN/.supervisor/automate" out line dir sum cnt f lv run rst age m pid pr live cmd l mt now
   now="$(_jr_now)"
   # retention-sweep (report mode)
   if [ -f "$JR_RS" ]; then
-    out="$(bash "$JR_RS" --project-root "$JR_PRIMARY" 2>/dev/null)"
+    out="$(bash "$JR_RS" --project-root "$JR_RUN" 2>/dev/null)"
     sum="$(printf '%s\n' "$out" | grep '^retention-sweep: summary — ' | tail -1)"
     if [ -z "$sum" ]; then
       _jr_unknown "$g" retention-sweep.sh "printed no summary line"
@@ -720,7 +742,7 @@ _jr_c_state() {
             cnt="${line#  candidates: }"; cnt="${cnt%% *}"
             if _jr_is_uint "$cnt" && [ "$cnt" -gt 0 ]; then
               _jr_row ret "$g" "ret|$dir|$cnt" ".supervisor/$dir exhaust older than the threshold" "this checkout" "" "$cnt candidate file(s)" "${line#  }" none \
-                "report only — \`retention-sweep.sh --project-root $JR_PRIMARY --delete\` removes them (irreversible)"
+                "report only — \`retention-sweep.sh --project-root $JR_RUN --delete\` removes them (irreversible)"
             fi ;;
           " "*|"") ;;
           *": "*) dir="${line%%: *}" ;;
@@ -736,11 +758,11 @@ _jr_c_state() {
   lv=""
   for f in "$ad"/*.config-backup.json; do
     [ -f "$f" ] || continue
-    [ -n "$lv" ] || lv="$(bash "$JR_RL" liveness --root "$JR_PRIMARY" 2>/dev/null | head -1)"
+    [ -n "$lv" ] || lv="$(bash "$JR_RL" liveness --root "$JR_RUN" 2>/dev/null | head -1)"
     run="$(basename "$f" .config-backup.json)"; mt="$(_jr_mtime "$f")"; age=""; [ -n "$mt" ] && age=$((now - mt))
     rst=""; [ -f "$ad/$run.md" ] && rst="$(_jr_run_status "$ad/$run.md")"
     # `unknown` is UNLOCKED or a pid-less lock: only the former counts as no live run
-    [ "$lv" != unknown ] || [ "$(bash "$JR_RL" status --root "$JR_PRIMARY" 2>/dev/null | head -1)" = UNLOCKED ] || lv="held with no recorded pid"
+    [ "$lv" != unknown ] || [ "$(bash "$JR_RL" status --root "$JR_RUN" 2>/dev/null | head -1)" = UNLOCKED ] || lv="held with no recorded pid"
     if [ "$lv" = alive ]; then
       _jr_row cfgbak "$g" "cfgbak|$f|$(cksum < "$f" 2>/dev/null)|alive" "config backup of run $run" "run $run" "$age" "in use — a live run holds this checkout's lock" "$f" none \
         "a live run's tick owns it and restores it itself"
@@ -756,7 +778,7 @@ _jr_c_state() {
     else
       _jr_row cfgbak "$g" "cfgbak|$f|$(cksum < "$f" 2>/dev/null)|${lv:-none}" "config backup of run $run" "run $run" "$age" "stranded (run lock: ${lv:-unknown})" "$f" config-restore \
         "no live run holds this checkout's lock — config-restore puts .supervisor/config.json back byte-for-byte and removes the backup" "" \
-        "$JR_PRIMARY/.supervisor/config.json$US$f"
+        "$JR_RUN/.supervisor/config.json$US$f"
     fi
   done
   # merge-watch markers whose watcher is gone
@@ -789,8 +811,9 @@ _jr_c_state() {
 }
 
 # ---- group: plugin-adjacent ---------------------------------------------------------------------------
-# _jr_c_siblings — report-only rows for every `<primary>-*` entry beside the primary that is neither the
-# lanes folder nor a registered worktree of this checkout: a hand-made clone or spike folder that no reader
+# _jr_c_siblings — report-only rows for every `<primary>-*` entry beside the primary that is neither a
+# lanes folder (the primary's, or the run root's — the lanes group reports that one) nor a registered
+# worktree of this checkout: a hand-made clone or spike folder that no reader
 # above owns. A git checkout's evidence names its origin, branch, uncommitted and unpushed counts.
 _jr_c_siblings() {
   local g=plugin-adjacent wts f b now mt age ev o br dirty ahead state
@@ -799,6 +822,7 @@ _jr_c_siblings() {
   for f in "$JR_PRIMARY"-*; do
     [ -e "$f" ] || continue
     [ "$f" != "$JR_PRIMARY-lanes" ] || continue
+    [ "$f" != "$JR_RUN-lanes" ] || continue
     case "$NL$wts$NL" in *"$NL$f$NL"*) continue ;; esac
     b="${f##*/}"; mt="$(_jr_mtime "$f")"; age=""; [ -n "$mt" ] && age=$((now - mt))
     if [ -d "$f" ] && git -C "$f" rev-parse --is-inside-work-tree >/dev/null 2>&1 && [ "$(cd "$f" && git rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$f" && pwd -P)" ]; then
@@ -997,7 +1021,7 @@ _jr_act_lock() {   # _jr_act_lock <id> <checkout> <recorded pid> <mode reclaim|f
 # deleted. The row was just re-read, so the folder still has no lane clone and no unexpected entry.
 _jr_act_wave() {
   local w="$2" dest out n=0 f left
-  dest="$(_jr_archive_root)/${JR_PRIMARY##*/}-lanes/${w##*/}"
+  dest="$(_jr_archive_root)/${JR_RUN##*/}-lanes/${w##*/}"
   if [ -d "$w/salvage" ]; then
     [ ! -e "$dest/salvage" ] || { echo "janitor: refused $1 — $dest/salvage already exists; nothing moved or deleted"; return 0; }
     mkdir -p "$dest" 2>/dev/null && mv "$w/salvage" "$dest/salvage" 2>/dev/null
@@ -1011,7 +1035,7 @@ _jr_act_wave() {
     rm -f "$f" && n=$((n + 1))
   done
   if rmdir "$w" 2>/dev/null; then
-    rmdir "$JR_PRIMARY-lanes" 2>/dev/null   # only when no other wave is left
+    rmdir "$JR_RUN-lanes" 2>/dev/null   # only when no other wave is left
     echo "janitor: act $1 — wave-prune: ${out}deleted $n lane file(s) (stream logs and stdin files); removed $w"
   else
     left="$(cd "$w" 2>/dev/null && ls -A 2>/dev/null | tr '\n' ' ')"

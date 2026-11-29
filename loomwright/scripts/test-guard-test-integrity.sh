@@ -458,6 +458,42 @@ afp_payload sess-nojq-2 general-purpose | PATH="$NOJQ_BIN" CLAUDE_PROJECT_DIR="$
 afp_payload sess-nojq-3 my-worker | PATH="$NOJQ_BIN" CLAUDE_PROJECT_DIR="$SK2b" "$BASH_BIN" "$ARM" arm-from-payload >/dev/null 2>&1
 [ ! -e "$SK2b/.supervisor" ] && ok "skip trace: jq missing + non-armed role -> silent (no row, no file)" || no "skip trace: jq missing + non-armed role wrote something"
 
+# Off-mode trace dir is the RUN ROOT (run-root.sh's lw_run_root of the project dir), never the first
+# listed worktree: an unmarked linked worktree logs under its own .supervisor/logs, a marked worker
+# worktree under the checkout it is linked to, the primary under its own (the twin: the old path);
+# a dangling link writes no session-log row in either checkout, passes its one stderr line through,
+# and still exits 0 (the row falls back beside the project dir's own markers).
+LWT="$(mktemp -d)"; LWT="$(cd "$LWT" && pwd -P)"; LWP="$LWT/p"
+( git init -q "$LWP" && git -C "$LWP" -c user.name=t -c user.email=t@e.x commit -q --allow-empty -m init || exit 1
+  for _k in linked worker dangling; do git -C "$LWP" worktree add -q -b "lw-$_k" "$LWT/wt-$_k" || exit 1; done
+  bash "$SCRIPT_DIR/run-root.sh" mark "$LWT/wt-worker" "$LWP" || exit 1
+  printf '%s\n' "$LWT/gone" > "$(git -C "$LWT/wt-dangling" rev-parse --absolute-git-dir)/loomwright-run-root"
+) >/dev/null 2>&1 \
+  && ok "skip trace (run root): PREMISE: primary + linked, marked worker and dangling-linked worktrees built" \
+  || no "skip trace (run root): PREMISE: fixture build failed"
+lw_arm() { # lw_arm <project dir> <sid> — jq-less arm of an armed role; prints rc, stderr to $LWT/err
+  afp_payload "$2" "$SKIP_ROLE" | PATH="$NOJQ_BIN" CLAUDE_PROJECT_DIR="$1" "$BASH_BIN" "$ARM" arm-from-payload >/dev/null 2>"$LWT/err"; echo $?
+}
+lw_rc="$(lw_arm "$LWT/wt-linked" sess-lw-linked)"
+[ "$lw_rc" = 0 ] && [ "$(skip_rows "$LWT/wt-linked/.supervisor/logs/sess-lw-linked.jsonl" jq_missing)" = 1 ] && [ ! -e "$LWP/.supervisor" ] \
+  && ok "skip trace (run root): a linked worktree's row lands in its own .supervisor/logs, nothing in the primary" \
+  || no "skip trace (run root): linked worktree row (rc=$lw_rc, primary .supervisor: $([ -e "$LWP/.supervisor" ] && echo present || echo absent))"
+lw_rc="$(lw_arm "$LWT/wt-worker" sess-lw-worker)"
+[ "$lw_rc" = 0 ] && [ "$(skip_rows "$LWP/.supervisor/logs/sess-lw-worker.jsonl" jq_missing)" = 1 ] && [ ! -e "$LWT/wt-worker/.supervisor/logs" ] \
+  && ok "skip trace (run root): a marked worker worktree's row lands in the run root it is linked to" \
+  || no "skip trace (run root): marked worker worktree row (rc=$lw_rc)"
+lw_rc="$(lw_arm "$LWP" sess-lw-primary)"
+[ "$lw_rc" = 0 ] && [ "$(skip_rows "$LWP/.supervisor/logs/sess-lw-primary.jsonl" jq_missing)" = 1 ] \
+  && [ ! -e "$LWT/wt-linked/.supervisor/logs/sess-lw-primary.jsonl" ] \
+  && ok "skip trace (run root): primary twin — the primary's row stays in the primary's .supervisor/logs" \
+  || no "skip trace (run root): primary twin (rc=$lw_rc)"
+lw_rc="$(lw_arm "$LWT/wt-dangling" sess-lw-dangling)"
+[ "$lw_rc" = 0 ] && [ ! -e "$LWP/.supervisor/logs/sess-lw-dangling.jsonl" ] && [ ! -e "$LWT/wt-dangling/.supervisor/logs" ] \
+  && [ ! -e "$LWT/gone" ] && grep -qxF "run_root_link_dangling: $LWT/gone" "$LWT/err" \
+  && [ "$(skip_rows "$LWT/wt-dangling/.supervisor/guard/arm-skipped.jsonl" jq_missing)" = 1 ] \
+  && ok "skip trace (run root): a dangling link -> exit 0, its stderr line, no session-log row in any checkout" \
+  || no "skip trace (run root): dangling link (rc=$lw_rc, err=$(tr '\n' ' ' < "$LWT/err" 2>/dev/null))"
+
 # marker_write_failed -> one row in the session log (guard dir is a regular file)
 SK3="$(skip_repo)"; mkdir -p "$SK3/.supervisor"; : > "$SK3/.supervisor/guard"
 sk3_rc="$(afp_payload sess-mwf "$SKIP_ROLE" | CLAUDE_PROJECT_DIR="$SK3" bash "$ARM" arm-from-payload >/dev/null 2>&1; echo $?)"

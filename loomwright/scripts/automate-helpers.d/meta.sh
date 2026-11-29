@@ -8,16 +8,22 @@
 # §"Branch mode" — meta-entry (pull BEFORE the first read) + meta-push-failed + meta-publish
 # --------------------------------------------------------------------------- #
 
-# _meta_root [<root>] — the checkout meta-sync.sh resolves: the given root, else the FIRST
-# `git worktree list --porcelain` entry (the primary checkout), else $PWD. Mirrors meta-sync.sh's
-# own "resolve root" block so the mode is read from the same .gitignore meta-sync syncs.
+# _meta_root [<root>] — the checkout meta-sync.sh resolves: the given root, else run-root.sh's
+# `lw_run_root` (the run's own checkout — in a linked worktree that worktree, never the first
+# listed one); a dangling link (lw_run_root's one `run_root_link_dangling:` stderr line, passed
+# through) ⇒ this checkout's own `--show-toplevel`; not a repo, or no run-root.sh beside the
+# dispatcher (a standalone copy) ⇒ $PWD. Mirrors meta-sync.sh's own "resolve root" block so the
+# mode is read from the same .gitignore meta-sync syncs.
 _meta_root() {
-  local r="${1:-}" top
+  local r="${1:-}" rc=0
   if [ -z "$r" ]; then
-    r="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
-    if [ -n "$r" ] && [ -d "$r" ]; then
-      top="$(git -C "$r" rev-parse --path-format=absolute --show-toplevel 2>/dev/null || true)"
-      [ "$top" = "$r" ] || r=""
+    if . "$(dirname "$0")/run-root.sh" 2>/dev/null; then
+      r="$(lw_run_root)" || rc=$?
+      if [ "$rc" -eq 3 ]; then
+        r="$(git rev-parse --path-format=absolute --show-toplevel 2>/dev/null)" || r=""
+      elif [ "$rc" -ne 0 ]; then
+        r=""
+      fi
     fi
     [ -n "$r" ] || r="$PWD"
   fi
@@ -88,8 +94,9 @@ meta_push_failed() {
 # meta-publish --paths-from <file> [--root <checkout>] — publish-on-write for the planning agents
 # (/product-owner, /orchestrator): push EXACTLY the paths listed in <file> (one repo-relative path
 # per line; blank and `#` lines ignored, as meta-sync reads it) to the metadata branch. Callers
-# pass --root "$(git rev-parse --show-toplevel)": without it the root is _meta_root's (the PRIMARY
-# checkout), which in a linked worktree is not where the agent wrote. ALWAYS exit 0 — a publish
+# pass --root "$(git rev-parse --show-toplevel)": without it the root is _meta_root's (the run
+# root), which in a marked worker worktree is the checkout that created it, not where the agent
+# wrote. ALWAYS exit 0 — a publish
 # never undoes a write; the files stay in the checkout whatever the verdict. The verdict set (this
 # comment is its one home; callers quote the printed line, never re-list it):
 #   - meta-publish: skipped — branch mode off: requirement files stay in this checkout

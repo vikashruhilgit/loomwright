@@ -235,10 +235,14 @@ fi
 # EMPTY when no valid state dir exists — then the audit log goes to /dev/null and
 # the replay ledger + debounce are skipped (fail toward notifying, as everywhere
 # else in this file). A helper that fails to load with the switch on exits 0.
+# The root handed to lw_state_dir is the run root (run-root.sh's lw_run_root, never
+# the first listed worktree); unresolvable (no repo, a dangling link — its one
+# stderr line — or run-root.sh absent) => $PWD.
 ND_LOGS=".supervisor/logs"
 if . "$(dirname "$0")/host-mode.sh" 2>/dev/null; then
   if lw_host_mode; then
-    _nd_main="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+    _nd_main=""
+    if . "$(dirname "$0")/run-root.sh" 2>/dev/null; then _nd_main="$(lw_run_root)" || _nd_main=""; fi
     if _nd_dir="$(lw_state_dir "${_nd_main:-$PWD}")"; then ND_LOGS="$_nd_dir/logs"; else ND_LOGS=""; fi
   fi
 elif [ "${LOOMWRIGHT_HOST_MODE:-}" = "1" ]; then

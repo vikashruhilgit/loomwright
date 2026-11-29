@@ -34,12 +34,16 @@ LOG_DIR="${PWD}/.supervisor/logs"
 # The core is NOT run under host mode either way: it creates and appends
 # "${PWD}/.supervisor/logs" itself (telemetry-sent.log) and resolves consent from
 # the cwd, so it cannot be pointed elsewhere from here. A helper that fails to
-# load with the switch on exits 0 without writing.
+# load with the switch on exits 0 without writing. The root handed to
+# lw_state_dir is the run root (run-root.sh's lw_run_root, never the first listed
+# worktree); unresolvable (no repo, a dangling link — its one stderr line — or
+# run-root.sh absent) => $PWD.
 ST_HOST=0
 if . "$SCRIPT_DIR/host-mode.sh" 2>/dev/null; then
   if lw_host_mode; then
     ST_HOST=1
-    _st_main="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+    _st_main=""
+    if . "$SCRIPT_DIR/run-root.sh" 2>/dev/null; then _st_main="$(lw_run_root)" || _st_main=""; fi
     _st_dir="$(lw_state_dir "${_st_main:-$PWD}")" || exit 0
     LOG_DIR="$_st_dir/logs"
   fi

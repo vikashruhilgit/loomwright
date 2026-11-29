@@ -10,14 +10,21 @@
 # merges hide a merged branch from ancestry, so ancestry is never consulted.
 #
 # <checkout> (default $PWD) resolves to its PRIMARY checkout (the parent of
-# `git rev-parse --git-common-dir`). WORKTREES are judged first, then BRANCHES, so a
+# `git rev-parse --git-common-dir`): every git-object operation (the worktree list, the
+# base, branch reads and deletes, `worktree remove`, the `<primary>-*` sibling rule) runs
+# there. It also resolves to its RUN ROOT (run-root.sh's `lw_run_root <checkout>`: the
+# checkout a linked-worktree run keeps its `.supervisor/` and lanes in; the checkout's own
+# toplevel when the link dangles or run-root.sh is absent). The run root only widens the
+# two origin reads below, as a union with the primary, so a run in the primary checkout
+# reads exactly what it read before. WORKTREES are judged first, then BRANCHES, so a
 # branch checked out in a worktree removed (dry run: that would be removed) this
 # run is a candidate in the same run — the dry run reports what --apply would do.
 #
 # Worktree origin (`git worktree list --porcelain`, never the primary):
 #   <primary>/$SW_APP_WT/**          app    — reported only; the app removes them
-#   <primary>-lanes/**               lane   — `kept lane <path> — use lane-remove`
-#   a `created` path in <primary>/.supervisor/logs/worktrees.log (worktree-audit.sh),
+#   <primary>-lanes/** or <run root>-lanes/**
+#                                    lane   — `kept lane <path> — use lane-remove`
+#   a `created` path in <primary>/ or <run root>/.supervisor/logs/worktrees.log (worktree-audit.sh),
 #   or a `<parent>/<project>-<suffix>` sibling of the primary
 #                                    worktree — removable under the rule below
 #   anything else                    other  — `kept other <path> — origin unknown`
@@ -52,6 +59,7 @@ SW_ACT=0
 SW_KEPT=0
 SW_LIVE_STATE=""
 SW_LIVE=""
+SW_RUN=""
 # The desktop app's own worktree root under the primary — a host-specific path,
 # named ONCE here (vendor-coupling ratchet); worktrees below it are the app's.
 SW_APP_WT=".claude/worktrees"
@@ -170,15 +178,19 @@ _sw_live_keep() {
 }
 
 # _sw_plugin_made <path> <canonical> — recorded as `created` in worktree-audit.sh's
-# log, or a `<parent>/<project>-<suffix>` sibling of the primary.
+# log (the primary's, or the run root's when that is another checkout), or a
+# `<parent>/<project>-<suffix>` sibling of the primary.
 _sw_plugin_made() {
-  local log="$SW_PRI/.supervisor/logs/worktrees.log" hit
-  if [ -r "$log" ]; then
+  local log hit n=0
+  for log in "$SW_PRI/.supervisor/logs/worktrees.log" "$SW_RUN/.supervisor/logs/worktrees.log"; do
+    n=$((n + 1))
+    [ "$n" = 1 ] || [ "$SW_RUN" != "$SW_PRI" ] || break   # one read when they are one checkout
+    [ -r "$log" ] || continue
     hit="$("$JQ" -n -R -r --arg a "$1" --arg b "$2" \
       'any(inputs | fromjson? | select(type == "object" and .event == "created" and (.path | type) == "string"); .path == $a or .path == $b)' \
       < "$log" 2>/dev/null)"
     [ "$hit" = true ] && return 0
-  fi
+  done
   [ "$(dirname "$2")" = "$(dirname "$SW_PRI")" ] || return 1
   case "$(basename "$2")" in "$(basename "$SW_PRI")"-?*) return 0 ;; esac
   return 1
@@ -206,6 +218,16 @@ sweep_run() {
   if [ -z "$common" ]; then echo "$S not a git checkout ($root)"; return 0; fi
   SW_PRI="$(cd "$root" 2>/dev/null && cd "$common/.." 2>/dev/null && pwd -P)"
   if [ -z "$SW_PRI" ] || [ ! -d "$SW_PRI" ]; then echo "$S cannot resolve the primary checkout"; return 0; fi
+  # The run root: lw_run_root (a dangling link passes its one stderr line through); it failing,
+  # or run-root.sh absent (a standalone copy), falls back to <checkout>'s own toplevel, never the
+  # first listed worktree. Physical, like SW_PRI, so the two compare and prefix-match.
+  SW_RUN=""
+  if [ -f "$HERE/run-root.sh" ] && . "$HERE/run-root.sh" 2>/dev/null; then
+    SW_RUN="$(lw_run_root "$root")" || SW_RUN=""
+  fi
+  [ -n "$SW_RUN" ] || SW_RUN="$(git -C "$root" rev-parse --show-toplevel 2>/dev/null)"
+  [ -z "$SW_RUN" ] || SW_RUN="$(cd "$SW_RUN" 2>/dev/null && pwd -P)"
+  [ -n "$SW_RUN" ] || SW_RUN="$SW_PRI"
 
   # The base comes from the ONE resolver (resolve-base-branch.sh), resolved in the primary. Unresolved
   # or invalid ⇒ nothing is examined (the base branch must never be a candidate, and it is unknown):
@@ -238,7 +260,7 @@ sweep_run() {
     nwt=$((nwt + 1))
     case "$cp/" in
       "$SW_PRI/$SW_APP_WT/"*) kind=app ;;
-      "$SW_PRI-lanes/"*) kind=lane ;;
+      "$SW_PRI-lanes/"*|"$SW_RUN-lanes/"*) kind=lane ;;
       *) if _sw_plugin_made "$p" "$cp"; then kind=worktree; else kind=other; fi ;;
     esac
     # v = the keep reason (empty ⇒ still removable). A worktree that is not

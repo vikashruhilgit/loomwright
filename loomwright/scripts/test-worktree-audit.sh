@@ -734,6 +734,37 @@ else
 fi
 ( cd "$R2" && git worktree remove --force "$W4" 2>/dev/null ) >/dev/null 2>&1
 
+echo "== host mode from a linked worktree: wta_state_dir's host state dir is unchanged =="
+# wta_state_dir's host-mode root is <root>'s run root (run-root.sh's lw_run_root), never the first
+# listed worktree; host-mode lw_state_dir returns LOOMWRIGHT_HOST_STATE_DIR whatever root it gets, so
+# a `record` from the primary (the twin: the old path), an unmarked linked worktree and a worktree
+# whose run-root link dangles all log to the SAME host state dir, `report` reads it back, and nothing
+# lands in any checkout; the dangling one still exits 0 and passes its stderr line through.
+HR="$(bare_repo)"; HP="${HR%/repo}"; HSD="$(cd "$(mktmp)" && pwd -P)"
+( cd "$HR" && git worktree add -q -b hm-linked "$HP/repo-linked" && git worktree add -q -b hm-dangling "$HP/repo-dangling" \
+  && printf '%s\n' "$HP/gone" > "$(git -C "$HP/repo-dangling" rev-parse --absolute-git-dir)/loomwright-run-root" ) >/dev/null 2>&1 \
+  && ok "host: PREMISE: primary, linked and dangling-linked worktrees built" || no "host: PREMISE: fixture build failed"
+for w in repo repo-linked repo-dangling; do
+  d="$HP/$w"; rm -rf "$HSD/logs"
+  cmd="git worktree add -b feature/hm-$w ../$w-x"
+  ( cd "$d" && eval "$cmd" ) >/dev/null 2>&1
+  err="$( cd "$d" && payload "$cmd" "$d" | env LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR="$HSD" bash "$AUDIT" record 2>&1 >/dev/null )"; rc=$?
+  [ "$rc" = 0 ] && [ "$(grep -cF "\"$HP/$w-x\"" "$HSD/logs/worktrees.log" 2>/dev/null)" = 1 ] \
+    && ok "host: $w: record exits 0 and logs to the host state dir" || no "host: $w: record (rc=$rc) $(ls "$HSD/logs" 2>&1 | tr '\n' ' ')"
+  out="$( cd "$d" && env LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR="$HSD" bash "$AUDIT" report 2>/dev/null )"; rc=$?
+  [ "$rc" = 0 ] && ok "host: $w: report exits 0 reading the same host state dir" || no "host: $w: report rc=$rc"
+  for c in repo repo-linked repo-dangling; do
+    [ ! -e "$HP/$c/.supervisor" ] && ok "host: $w: nothing written into $c" || no "host: $w: $c gained .supervisor/"
+  done
+  if [ "$w" = repo-dangling ]; then
+    grep -qxF "run_root_link_dangling: $HP/gone" <<<"$err" \
+      && ok "host: dangling: the resolver's stderr line is passed through" || no "host: dangling: stderr was [$err]"
+    [ ! -e "$HP/gone" ] && ok "host: dangling: nothing created at the dangling target" || no "host: dangling: the target was created"
+  else
+    [ -z "$err" ] && ok "host: $w: stderr clean" || no "host: $w: stderr [$err]"
+  fi
+done
+
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
 exit 0

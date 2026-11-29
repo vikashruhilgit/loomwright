@@ -813,6 +813,42 @@ else
 fi
 
 echo ""
+echo "==== Host mode from a linked worktree: the host state dir is unchanged ===="
+# The host-mode root handed to lw_state_dir is the run root (run-root.sh's lw_run_root), never the
+# first listed worktree. Host-mode lw_state_dir returns LOOMWRIGHT_HOST_STATE_DIR whatever root it
+# gets, so from the primary (the twin: the old path), an unmarked linked worktree and a worktree whose
+# run-root link dangles the audit log lands in the SAME host state dir and nothing in any checkout;
+# the dangling one still exits 0 and passes its one stderr line through.
+SB_GIT="$(build_sandbox sb-git)"
+for t in git id ls; do p="$(command -v "$t" 2>/dev/null || true)"; [ -n "$p" ] && ln -s "$p" "$SB_GIT/$t" 2>/dev/null; done
+HM_T="$(cd "$TMP_ROOT" && pwd -P)/hm"; HM_P="$HM_T/p"; HM_SD="$HM_T/state"
+mkdir -p "$HM_SD" "$HM_T/home"
+if ( export HOME="$HM_T/home" GIT_CONFIG_NOSYSTEM=1; git init -q "$HM_P" && git -C "$HM_P" -c user.name=t -c user.email=t@e.x commit -q --allow-empty -m init || exit 1
+     for k in linked dangling; do git -C "$HM_P" worktree add -q -b "hm-$k" "$HM_T/wt-$k" || exit 1; done
+     printf '%s\n' "$HM_T/gone" > "$(git -C "$HM_T/wt-dangling" rev-parse --absolute-git-dir)/loomwright-run-root" ) >/dev/null 2>&1; then
+  pass "H0 PREMISE: primary, linked and dangling-linked worktrees built"
+  hm_run() { # hm_run <cwd> <tool_use_id> — the SUT in host mode from <cwd> (run_sut's env); RC, ERRFILE
+    CASE_N=$((CASE_N + 1)); WD="$1"; ERRFILE="$TMP_ROOT/err-$CASE_N"; MARKER="$TMP_ROOT/markers-$CASE_N"
+    mkdir -p "$MARKER"; : > "$ERRFILE"
+    rerun_sut_same_wd "$SB_GIT" "$(ask_payload "hmsess-0001" "$2")" LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR="$HM_SD"
+  }
+  for w in p wt-linked wt-dangling; do
+    case "$w" in p) d="$HM_P" ;; *) d="$HM_T/$w" ;; esac
+    rm -rf "$HM_SD/logs"
+    hm_run "$d" "toolu_hm_$w"
+    assert_eq "H1 $w: exit 0" "0" "$RC"
+    assert_eq "H1 $w: the audit line is in the host state dir" "1" "$(count_in "tool_use_id=toolu_hm_$w" "$HM_SD/logs/notifications.log")"
+    for c in "$HM_P" "$HM_T/wt-linked" "$HM_T/wt-dangling"; do
+      assert_file_absent "H1 $w: nothing written into ${c##*/}" "$c/.supervisor"
+    done
+  done
+  assert_eq "H2 dangling: the one stderr line is passed through" "run_root_link_dangling: $HM_T/gone" "$(cat "$ERRFILE" 2>/dev/null)"
+  assert_file_absent "H2 dangling: nothing created at the dangling target" "$HM_T/gone"
+else
+  fail "H0 PREMISE: host-mode worktree fixture build failed"
+fi
+
+echo ""
 TOTAL=$((PASS_COUNT + FAIL_COUNT))
 echo "=========================================="
 echo "RESULT  total=$TOTAL  passed=$PASS_COUNT  failed=$FAIL_COUNT  skipped=$SKIP_COUNT"
