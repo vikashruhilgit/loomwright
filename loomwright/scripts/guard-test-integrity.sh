@@ -520,10 +520,16 @@ heredoc_env_ok() {
 # heredoc_delim <raw delimiter word> — HD_DELIM is the delimiter bash matches
 # when the raw word is a plain name, or one fully in '…' or "…"; returns 1
 # for any other shape (expansions, partial quoting, escapes), which the
-# callers treat as "cannot tell where the body ends".
+# callers treat as "cannot tell where the body ends". HD_QUOTED is 1 when the
+# raw word carries any quoting character (' " \), which is what makes bash
+# leave the body unexpanded; 0 means bash runs the body's `$(…)`, backticks
+# and `${…}` before the consumer reads it.
 heredoc_delim() {
   local hd_raw="$1"
-  HD_DELIM=""
+  HD_DELIM=""; HD_QUOTED=0
+  case "$hd_raw" in
+    *[\'\"\\]*) HD_QUOTED=1 ;;
+  esac
   case "$hd_raw" in
     \'*\') hd_raw="${hd_raw#\'}"; hd_raw="${hd_raw%\'}" ;;
     \"*\") hd_raw="${hd_raw#\"}"; hd_raw="${hd_raw%\"}" ;;
@@ -532,6 +538,45 @@ heredoc_delim() {
     ''|*[!A-Za-z0-9_.-]*) return 1 ;;
   esac
   HD_DELIM="$hd_raw"
+  return 0
+}
+
+# heredoc_body_scan <text after the operator's line> <delimiter> <strip 0|1>
+# <quoted 0|1> — walk one here-doc body the way bash reads it. HD_SCAN_FOUND=1
+# only when a line exactly equal to the delimiter (leading tabs stripped for
+# `<<-`) ends it before any line that merely begins with the delimiter
+# (`EOF)`, ``EOF` ``, `EOF ` or `EOF<CR>`: inside `$(…)` or backticks bash can
+# end the body there, so where it ends is not known); HD_SCAN_REST is then the
+# text after the delimiter line. HD_SCAN_CLEAN=0 when the delimiter is
+# unquoted and the body holds a `$`, a backtick or a backslash (bash expands
+# or joins those before the consumer reads the body). A caller skips a body
+# only when both are 1; otherwise it judges every line.
+heredoc_body_scan() {
+  local hb_rest="$1" hb_line hb_tail hb_cmp
+  HD_SCAN_FOUND=0; HD_SCAN_CLEAN=1; HD_SCAN_REST=""
+  [ -n "$2" ] || return 0
+  while [ -n "$hb_rest" ]; do
+    case "$hb_rest" in
+      *$'\n'*) hb_tail="${hb_rest#*$'\n'}"; hb_line="${hb_rest:0:$((${#hb_rest} - ${#hb_tail} - 1))}" ;;
+      *) hb_tail=""; hb_line="$hb_rest" ;;
+    esac
+    hb_rest="$hb_tail"
+    hb_cmp="$hb_line"
+    if [ "$3" = 1 ]; then
+      hb_cmp="${hb_cmp#"${hb_cmp%%[!$'\t']*}"}"
+    fi
+    if [ "$hb_cmp" = "$2" ]; then
+      HD_SCAN_FOUND=1; HD_SCAN_REST="$hb_rest"; return 0
+    fi
+    case "$hb_cmp" in
+      "$2"*) return 0 ;;
+    esac
+    if [ "$4" != 1 ]; then
+      case "$hb_line" in
+        *'$'*|*'`'*|*'\'*) HD_SCAN_CLEAN=0 ;;
+      esac
+    fi
+  done
   return 0
 }
 
@@ -575,8 +620,8 @@ consumer_context_ok() {
 # (it must end outside any quote; open contexts are judged as they stand).
 consumer_text_ok() {
   local ct_s="$1" ct_mode="$2"
-  local ct_i=0 ct_n=${#1} ct_c ct_k=0 ct_depth=0 ct_raw ct_j ct_rest ct_line ct_tail ct_cmp ct_q
-  local -a ct_text=("") ct_sq=(0) ct_dq=(0) ct_bt=(0) ct_hd=() ct_hs=() ct_stack=(0)
+  local ct_i=0 ct_n=${#1} ct_c ct_k=0 ct_depth=0 ct_raw ct_j ct_rest ct_tail ct_q
+  local -a ct_text=("") ct_sq=(0) ct_dq=(0) ct_bt=(0) ct_hd=() ct_hs=() ct_hq=() ct_stack=(0)
   local ct_cur=0 ct_next=1
   while [ "$ct_i" -lt "$ct_n" ]; do
     ct_c="${ct_s:$ct_i:1}"
@@ -678,7 +723,7 @@ consumer_text_ok() {
             ct_raw+="${ct_s:$ct_j:1}"; ct_j=$((ct_j + 1))
           done
           heredoc_delim "$ct_raw" || return 1
-          ct_hd+=("$HD_DELIM"); ct_hs+=("$ct_q")
+          ct_hd+=("$HD_DELIM"); ct_hs+=("$ct_q"); ct_hq+=("$HD_QUOTED")
           ct_i=$ct_j; continue
         fi
         [ "${ct_s:$((ct_i + 1)):1}" = '(' ] && return 1
@@ -690,23 +735,17 @@ consumer_text_ok() {
         ;;
       $'\n')
         [ "${#ct_hd[@]}" -gt 0 ] || return 1
-        # skip each pending here-doc body, in order, through its delimiter line
+        # skip each pending here-doc body, in order, through its delimiter
+        # line; a body whose end is not certain, or that bash expands, is not
+        # judged
         ct_rest="${ct_s:$((ct_i + 1))}"
         for ct_j in "${!ct_hd[@]}"; do
-          while [ -n "$ct_rest" ]; do
-            case "$ct_rest" in
-              *$'\n'*) ct_tail="${ct_rest#*$'\n'}"; ct_line="${ct_rest:0:$((${#ct_rest} - ${#ct_tail} - 1))}" ;;
-              *) ct_tail=""; ct_line="$ct_rest" ;;
-            esac
-            ct_rest="$ct_tail"
-            ct_cmp="$ct_line"
-            if [ "${ct_hs[$ct_j]}" -eq 1 ]; then
-              ct_cmp="${ct_cmp#"${ct_cmp%%[!$'\t']*}"}"
-            fi
-            [ "$ct_cmp" = "${ct_hd[$ct_j]}" ] && break
-          done
+          heredoc_body_scan "$ct_rest" "${ct_hd[$ct_j]}" "${ct_hs[$ct_j]}" "${ct_hq[$ct_j]}"
+          [ "$HD_SCAN_FOUND" = 1 ] || return 1
+          [ "$HD_SCAN_CLEAN" = 1 ] || return 1
+          ct_rest="$HD_SCAN_REST"
         done
-        ct_hd=(); ct_hs=()
+        ct_hd=(); ct_hs=(); ct_hq=()
         # after a body bash reads a new command: only the close of the
         # substitution the here-doc sits in may follow (nothing, at depth 0)
         ct_tail="${ct_rest#"${ct_rest%%[!$' \t\n']*}"}"
@@ -753,10 +792,14 @@ split_simple_commands() {
   local s="$1"
   local i=0 n=${#s} c buf="" in_sq=0 in_dq=0
   # here-docs whose operator is on the current line: delimiters, `<<-` flags,
-  # and ss_hd_bad=1 once anything makes their bodies unskippable
-  local -a ss_hd=() ss_hs=()
-  local ss_hd_bad=0 ss_j ss_raw ss_q ss_rest ss_tail ss_line ss_cmp ss_k
-  local -a out=() flags=()
+  # quoted-delimiter flags, and ss_hd_bad=1 once anything makes their bodies
+  # unskippable
+  local -a ss_hd=() ss_hs=() ss_hq=()
+  local ss_hd_bad=0 ss_j ss_raw ss_q ss_rest ss_tail ss_line ss_k ss_skip ss_body
+  # `append` (a body line judged on its own): add to the caller's records
+  if [ "${2:-}" != append ]; then
+    local -a out=() flags=()
+  fi
   while [ "$i" -lt "$n" ]; do
     c="${s:$i:1}"
     if [ "$in_sq" -eq 1 ]; then
@@ -781,26 +824,36 @@ split_simple_commands() {
         out+=("$buf"); flags+=("-"); buf="" ;;
       $'\n')
         out+=("$buf"); flags+=("-"); buf=""
-        if [ "${#ss_hd[@]}" -gt 0 ] && [ "$ss_hd_bad" -eq 0 ]; then
-          # leave out each body, in order, through its delimiter line
-          ss_rest="${s:$((i + 1))}"
+        if [ "${#ss_hd[@]}" -gt 0 ]; then
+          # find where each body, in order, ends; a body whose end is not
+          # certain runs the region to the end of the text
+          ss_rest="${s:$((i + 1))}"; ss_skip=1
           for ss_k in "${!ss_hd[@]}"; do
-            while [ -n "$ss_rest" ]; do
-              case "$ss_rest" in
-                *$'\n'*) ss_tail="${ss_rest#*$'\n'}"; ss_line="${ss_rest:0:$((${#ss_rest} - ${#ss_tail} - 1))}" ;;
-                *) ss_tail=""; ss_line="$ss_rest" ;;
-              esac
-              ss_rest="$ss_tail"
-              ss_cmp="$ss_line"
-              if [ "${ss_hs[$ss_k]}" -eq 1 ]; then
-                ss_cmp="${ss_cmp#"${ss_cmp%%[!$'\t']*}"}"
-              fi
-              [ "$ss_cmp" = "${ss_hd[$ss_k]}" ] && break
-            done
+            heredoc_body_scan "$ss_rest" "${ss_hd[$ss_k]}" "${ss_hs[$ss_k]}" "${ss_hq[$ss_k]}"
+            if [ "$HD_SCAN_FOUND" != 1 ]; then
+              ss_skip=0; ss_rest=""; break
+            fi
+            [ "$HD_SCAN_CLEAN" = 1 ] || ss_skip=0
+            ss_rest="$HD_SCAN_REST"
           done
+          if [ "$ss_hd_bad" -ne 0 ] || [ "$ss_skip" -ne 1 ]; then
+            # not skipped: every line of the region is judged as a command
+            # line of its own, so a quote inside a body (which bash never
+            # parses as one) cannot join later lines into one quoted word
+            ss_body="${s:$((i + 1)):$((n - ${#ss_rest} - i - 1))}"
+            while [ -n "$ss_body" ]; do
+              case "$ss_body" in
+                *$'\n'*) ss_tail="${ss_body#*$'\n'}"; ss_line="${ss_body:0:$((${#ss_body} - ${#ss_tail} - 1))}" ;;
+                *) ss_tail=""; ss_line="$ss_body" ;;
+              esac
+              ss_body="$ss_tail"
+              split_simple_commands "$ss_line" append
+            done
+          fi
+          # either way, parsing resumes after the region
           i=$((n - ${#ss_rest} - 1))
         fi
-        ss_hd=(); ss_hs=(); ss_hd_bad=0
+        ss_hd=(); ss_hs=(); ss_hq=(); ss_hd_bad=0
         ;;
       '<')
         buf+="$c"
@@ -818,11 +871,14 @@ split_simple_commands() {
             esac
             ss_raw+="${s:$ss_j:1}"; ss_j=$((ss_j + 1))
           done
-          if [ "${#ss_hd[@]}" -gt 0 ] || [ "$GUARD_HD_SKIP_OK" != 1 ] \
-             || ! heredoc_delim "$ss_raw" || ! consumer_text_ok "${buf%<}" prefix; then
+          # the delimiter is always read (never a stale one), so the region a
+          # body covers is known even when the body is not skipped
+          heredoc_delim "$ss_raw" || ss_hd_bad=1
+          ss_hd+=("$HD_DELIM"); ss_hs+=("$ss_q"); ss_hq+=("$HD_QUOTED")
+          if [ "${#ss_hd[@]}" -gt 1 ] || [ "$GUARD_HD_SKIP_OK" != 1 ] \
+             || ! consumer_text_ok "${buf%<}" prefix; then
             ss_hd_bad=1
           fi
-          ss_hd+=("${HD_DELIM:-}"); ss_hs+=("$ss_q")
           # the `<<` itself stays in the command text, as before
           buf+="<"; i=$((i + 1))
         elif [ "${#ss_hd[@]}" -gt 0 ] && [ "${s:$((i + 1)):1}" = '(' ]; then
@@ -869,6 +925,7 @@ split_simple_commands() {
     i=$((i + 1))
   done
   out+=("$buf"); flags+=("-")
+  [ "${2:-}" != append ] || return 0
   for ss_k in "${!out[@]}"; do
     printf '%s%s\0' "${flags[$ss_k]}" "${out[$ss_k]}"
   done

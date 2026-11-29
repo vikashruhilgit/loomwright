@@ -447,7 +447,12 @@ HD_R2="git commit -F - <<EOF${HD_NL}fix: x${HD_NL}${HD_NL}patch the tokenizer, d
 HD_R3="git commit -m \"fix(guard): body${HD_NL}git apply of a README patch stays allowed\""
 HD_R4="gh pr create --title t --body \"\$(cat <<'EOF'${HD_NL}## Summary${HD_NL}patch now fails closed${HD_NL}git apply x.patch${HD_NL}EOF${HD_NL})\""
 HD_R5="git commit -m \"line1${HD_NL}patch the thing\" 2>&1"
-for hd_c in "$HD_R1" "$HD_R2" "$HD_R3" "$HD_R4" "$HD_R5"; do
+# a quoted delimiter keeps bash from expanding the body, so a `$` in it is data
+HD_R6="git commit -F - <<'EOF'${HD_NL}fix: \$HOME stays literal${HD_NL}patch the tokenizer${HD_NL}EOF"
+HD_R7="git commit -m \"\$(cat <<'EOF'${HD_NL}fix: x${HD_NL}patch the tokenizer${HD_NL}EOF${HD_NL})\""
+HD_R8="git commit -F - <<'EOF'${HD_NL}fix${HD_NL}patch the thing${HD_NL}EOF"
+HD_R9="git commit -m \"\$(cat <<'EOF'${HD_NL}fix${HD_NL}EOF${HD_NL})\" && git push"
+for hd_c in "$HD_R1" "$HD_R2" "$HD_R3" "$HD_R4" "$HD_R5" "$HD_R6" "$HD_R7" "$HD_R8" "$HD_R9"; do
   assert_rc "multi-line data: [${hd_c%%${HD_NL}*} …] — allow" "$(bash_rc "$D" "$SID" "$hd_c")" 0
 done
 HD_DENY=(
@@ -471,11 +476,38 @@ HD_DENY=(
   "echo x # <<EOF${HD_NL}git apply $IPW_P${HD_NL}EOF"
   "echo \\<<EOF${HD_NL}git apply $IPW_P${HD_NL}EOF"
   "cat <<EOF \\'${HD_NL}body${HD_NL}EOF${HD_NL}git apply $IPW_P #''"
+  # [20-22] an unquoted delimiter: bash runs the body's substitutions first
+  "cat <<EOF${HD_NL}\$(true; git apply $IPW_P )${HD_NL}EOF"
+  "git commit -F - <<EOF${HD_NL}fix: x${HD_NL}\$(true; git apply $IPW_P )${HD_NL}EOF"
+  "cat <<EOF${HD_NL}\${x:-\$(true; git apply $IPW_P )}${HD_NL}EOF"
+  # [23-27] inside $(…) or backticks bash can end the body at `EOF)` / `EOF``
+  "echo \$(cat <<EOF${HD_NL}x${HD_NL}EOF)${HD_NL}git apply $IPW_P"
+  "git commit -m \$(cat <<EOF${HD_NL}msg${HD_NL}EOF)${HD_NL}git apply $IPW_P"
+  "echo \`cat <<EOF${HD_NL}x${HD_NL}EOF\`${HD_NL}git apply $IPW_P"
+  "echo \$(cat <<'EOF'${HD_NL}x${HD_NL}EOF)${HD_NL}git apply $IPW_P"
+  "echo \$(cat <<EOF${HD_NL}x${HD_NL}EOF)${HD_NL}git apply $IPW_P${HD_NL}EOF"
+  # [28-29] a quote in a body bash does not skip is not a quote to bash
+  "bash <<EOF${HD_NL}echo '${HD_NL}EOF${HD_NL}git apply $IPW_P${HD_NL}'"
+  "cat <<EOF${HD_NL}echo \$x '${HD_NL}EOF${HD_NL}git apply $IPW_P${HD_NL}'"
+  # [30-34] terminators bash does not match exactly: judged line by line
+  "cat <<EOF${HD_NL}x${HD_NL}EOF ${HD_NL}git apply $IPW_P"
+  "cat <<EOF${HD_NL}x${HD_NL}EOF"$'\r'"${HD_NL}git apply $IPW_P"
+  "cat <<EOF${HD_NL}x${HD_NL} EOF${HD_NL}git apply $IPW_P"
+  "cat <<-EOF${HD_NL}x${HD_NL}	EOF)${HD_NL}git apply $IPW_P${HD_NL}	EOF"
+  "cat <<EOF${HD_NL}EO\\${HD_NL}F${HD_NL}git apply $IPW_P${HD_NL}EOF"
+  # [35-37] the same inside a quoted $(…): judged line by line
+  "git commit -m \"\$(cat <<EOF${HD_NL}x${HD_NL}EOF)${HD_NL}git apply $IPW_P${HD_NL}\""
+  "git commit -m \"\$(cat <<'EOF'${HD_NL}x${HD_NL}EOF)${HD_NL}git apply $IPW_P${HD_NL}\""
+  "git commit -m \"\$(cat <<EOF${HD_NL}fix \$x${HD_NL}git apply $IPW_P${HD_NL}EOF${HD_NL})\""
 )
 for hd_c in "${HD_DENY[@]}"; do
   assert_rc "armed: [$(printf '%s' "$hd_c" | tr '\n' '~')] — deny" "$(bash_rc "$D" "$SID" "$hd_c")" 2
   assert_rc "unarmed: [$(printf '%s' "$hd_c" | tr '\n' '~')] — allow" "$(bash_rc "$IPW_UNARMED_HD" "$SID" "$hd_c")" 0
 done
+# The one-line `EOF)"` terminator: its end is not certain (bash can close the
+# body at `EOF)`), so every line is judged — a known conservative false deny
+HD_FD="git commit -m \"\$(cat <<'EOF'${HD_NL}fix: x${HD_NL}patch the tokenizer${HD_NL}EOF)\""
+assert_rc "one-line EOF)\" terminator — deny (known conservative false deny)" "$(bash_rc "$D" "$SID" "$HD_FD")" 2
 
 # Inline prefix (AC9): the opt-out is read from the hook's process env only,
 # so a leading `LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1` word changes nothing
@@ -1800,7 +1832,7 @@ M="$MUT_D/mut-ip41.sh"   # (a) a newline inside double quotes splits the simple 
 make_mutant "$M" python3 "$MUT_REPL" $'    if [ "$in_dq" -eq 1 ]; then\n      buf+="$c"\n' $'    if [ "$in_dq" -eq 1 ]; then\n      if [ "$c" = $\'\\n\' ]; then out+=("$buf"); flags+=("-"); buf=""; i=$((i + 1)); continue; fi\n      buf+="$c"\n' \
   && ip_allow_control ip-41 "$M" "$HD_R1"
 M="$MUT_D/mut-ip42.sh"   # (b) here-doc bodies are never left out
-make_mutant "$M" python3 "$MUT_REPL" $'        if [ "${#ss_hd[@]}" -gt 0 ] && [ "$ss_hd_bad" -eq 0 ]; then\n' $'        if false; then\n' \
+make_mutant "$M" python3 "$MUT_REPL" $'          if [ "$ss_hd_bad" -ne 0 ] || [ "$ss_skip" -ne 1 ]; then\n' $'          if true; then\n' \
   && ip_allow_control ip-42 "$M" "$HD_R2"
 M="$MUT_D/mut-ip43.sh"   # (b) every command counts as a non-executing consumer
 make_mutant "$M" python3 "$MUT_REPL" $'consumer_context_ok() {\n' $'consumer_context_ok() {\n  return 0\n' \
@@ -1823,6 +1855,24 @@ make_mutant "$M" python3 "$MUT_REPL" 're:        if \[ -n "\$ct_tail" \]; then\n
 M="$MUT_D/mut-ip49.sh"   # (b) a $'…' string is read as a plain '…' string
 make_mutant "$M" python3 "$MUT_REPL" $'          ct_sq[$ct_cur]=2; ct_text[$ct_cur]+="\\$\'"; ct_i=$((ct_i + 2)); continue\n' $'          ct_sq[$ct_cur]=1; ct_text[$ct_cur]+="\\$\'"; ct_i=$((ct_i + 2)); continue\n' \
   && ip_deny_control ip-49 "$M" "${HD_DENY[14]}"
+M="$MUT_D/mut-ip50.sh"   # (c) the splitter skips an unquoted body that bash expands
+make_mutant "$M" python3 "$MUT_REPL" $'            [ "$HD_SCAN_CLEAN" = 1 ] || ss_skip=0\n' '' \
+  && ip_deny_control ip-50 "$M" "${HD_DENY[20]}"
+M="$MUT_D/mut-ip51.sh"   # (c) consumer_text_ok skips an unquoted body that bash expands
+make_mutant "$M" python3 "$MUT_REPL" $'          [ "$HD_SCAN_CLEAN" = 1 ] || return 1\n' '' \
+  && ip_deny_control ip-51 "$M" "${HD_DENY[37]}"
+M="$MUT_D/mut-ip52.sh"   # (c) every delimiter reads as unquoted
+make_mutant "$M" python3 "$MUT_REPL" 're:    \*\[[^\n]*\]\*\) HD_QUOTED=1 ;;\n' '' \
+  && ip_allow_control ip-52 "$M" "$HD_R6"
+M="$MUT_D/mut-ip53.sh"   # (d) a line that only begins with the delimiter no longer ends the scan
+make_mutant "$M" python3 "$MUT_REPL" $'      "$2"*) return 0 ;;\n' '' \
+  && ip_deny_control ip-53 "$M" "${HD_DENY[27]}"
+M="$MUT_D/mut-ip54.sh"   # (d) the splitter skips a body whose delimiter it never found
+make_mutant "$M" python3 "$MUT_REPL" $'              ss_skip=0; ss_rest=""; break\n' $'              ss_rest=""; break\n' \
+  && ip_deny_control ip-54 "$M" "${HD_DENY[30]}"
+M="$MUT_D/mut-ip55.sh"   # (e) an unskipped body is parsed as shell again, so its quotes join later lines
+make_mutant "$M" python3 "$MUT_REPL" $'            while [ -n "$ss_body" ]; do\n' $'            ss_rest="${s:$((i + 1))}"; ss_body=""\n            while [ -n "$ss_body" ]; do\n' \
+  && ip_deny_control ip-55 "$M" "${HD_DENY[28]}"
 
 rm -f /tmp/.guard-test-stderr.$$
 rm -rf "$IPW" "$IPW_OTHER" "$IPW_UNARMED" "$IPW_FOREIGN" "$IPW_UNARMED_HD"
