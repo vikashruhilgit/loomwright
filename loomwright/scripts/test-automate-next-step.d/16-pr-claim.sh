@@ -32,6 +32,8 @@ fi
 #          (fail CLOSED); control: a valid one ⇒ the in-memory holder takes, gate-eval runs
 #   P1     no push to the base from the done termination's trail and SYNC's closeout (wave-build's push: W1z of
 #          test-wave-build.sh, which drives wave-build end to end against a bare origin)
+#   P2     no push to the base from the metadata push (the real meta-sync.sh init / meta-publish / push --paths-from,
+#          from checkouts on main, against a scratch bare origin); P1, P2 and W1z share push-log-lib.sh
 #   O1     out of scope (no origin) ⇒ no claim call, no claim_holder line, the drain invocation today's
 #   L1     prompt-lint: no instruction printed by this part carries a holder command prefix
 echo "-- PC. pr-claim 03: the run's claim across the drain and the gate"
@@ -312,7 +314,7 @@ if p16_case gate-eval-merge; then
      && grep -qF "claim taken again for $GE_PR — re-entering the gate after the READY drain (ready_sha eb0e123e1584184cca438b53ed5145da79825acc)" "$CASE_RF" \
      && grep -q '^- pause_reason: null$' "$CASE_RF" && grep -q 'gate-eval: MERGE' "$CASE_RF" \
      && [ "$(printf '%s' "$NC_OUT" | jq -r '.what // empty' 2>/dev/null)" != "owned drain" ] \
-     && ! printf '%s' "$NC_OUT" | grep -q 'the owner decides'; then
+     && ! grep -q 'the owner decides' <<<"$NC_OUT"; then
     ok "R1 (AC Gate resume) the G1 park ⇒ --resume's RECONCILE takes the claim again and re-enters gate-eval (holder in its env), pause_reason cleared — no owner-decides stop, no second drain"
   else no "R1 resume after the assert park: msg=$G1_MSG takes=$(p16_takes) out=$NC_OUT rec=$(cat "$CASE_DIR/rec.log") err=$NC_ERR prog=$(p16_prog | tail -n 3)"; fi
 else no "G1 case not built"; fi
@@ -431,25 +433,16 @@ fi
 # the driver's trail / close-out steps (the done termination's trail-pr, SYNC's closeout) under a stub git that logs
 # every push argv (and refuses it: nothing leaves the sandbox); every other git call is the real one. wave-build is
 # not drivable from a single-checkout golden case (it needs lanes, their pushed branches and a bare origin): its
-# pushes are logged and judged the same way by W1z in test-wave-build.sh
+# pushes are logged and judged the same way by W1z in test-wave-build.sh. The stub and the matcher are the shared
+# ones (push-log-lib.sh), so P1, P2 and W1z judge one way
+. "$HERE/push-log-lib.sh"
 P16_GIT="$(command -v git)"
 p1_case() { # <fixture>
   p16_case "$1" || return 1
-  printf '#!/usr/bin/env bash
-if [ "${1:-}" = push ] || { [ "${1:-}" = -C ] && [ "${3:-}" = push ]; }; then
-  printf "%%s | branch=%%s\n" "$*" "$(%q symbolic-ref --short -q HEAD 2>/dev/null)" >> %q; exit 1
-fi
-exec %q "$@"
-' \
-    "$P16_GIT" "$CASE_DIR/push.log" "$P16_GIT" > "$CASE_BIN/git"
-  chmod +x "$CASE_BIN/git"; : > "$CASE_DIR/push.log"
+  pl_git_stub "$CASE_BIN/git" "$CASE_DIR/push.log" refuse "$P16_GIT" || return 1
+  : > "$CASE_DIR/push.log"
 }
-p1_bad() { # the push lines naming the base (main), or a bare push from a checkout on it
-  awk -F' [|] branch=' '{ n = split($1, a, " "); bare = 1
-      for (i = 1; i <= n; i++) { if (a[i] == "main" || a[i] == "HEAD:main" || a[i] == "refs/heads/main" || a[i] ~ /:(refs\/heads\/)?main$/) { print; next }
-                                 if (a[i] != "push" && a[i] !~ /^-/ && a[i] != "-C") bare = 0 }
-      if (bare && $2 == "main") print }' "$CASE_DIR/push.log"
-}
+p1_bad() { pl_base_pushes "$CASE_DIR/push.log" main; }   # the push lines to the base (main), or bare from it
 P1_PUSHES=0; P1_BAD=""
 if p1_case termination-queue-resolved; then
   bash "$H" queue-checkoff "$CASE_RF" .supervisor/requirements/parallel-automate/18-backlog-board-and-right-size.md >/dev/null 2>&1
@@ -462,12 +455,52 @@ if p1_case sync-closeout-no-trail; then
   p16_call "$P16_D" --session-id auto-2026-10-15-040641
   P1_PUSHES=$((P1_PUSHES + $(grep -c . "$CASE_DIR/push.log" || true))); P1_BAD="$P1_BAD$(p1_bad)"
 fi
-# control: the matcher sees each base form (a vacuous matcher would pass every leg)
-printf '%s\n' 'push origin HEAD:main | branch=feature/x' 'push origin refs/heads/main | branch=feature/x' 'push | branch=main' 'push origin feature/x | branch=feature/x' > "$CASE_DIR/push.log"
-P1_CTL="$(p1_bad | grep -c . || true)"
-if [ -z "$P1_BAD" ] && [ "$P1_CTL" = 3 ]; then
-  ok "P1 (AC no push to base) the done termination's trail and SYNC's closeout under a push-logging git: $P1_PUSHES push(es), none to main / HEAD:main / refs/heads/main, no bare push from main"
-else no "P1 a push to the base: $P1_BAD (matcher control: $P1_CTL of 3)"; fi
+# control: the matcher flags each base form (among them a bare `-C <dir> push` from main) and leaves the clean
+# forms alone — a vacuous or over-eager matcher would decide every leg
+P1_CTL="$(pl_matcher_control main "$WORK/p16-push.ctl")"
+if [ -z "$P1_BAD" ] && [ "${P1_CTL%/*}" = "${P1_CTL#*/}" ]; then
+  ok "P1 (AC no push to base) the done termination's trail and SYNC's closeout under a push-logging git: $P1_PUSHES push(es), none to main / HEAD:main / refs/heads/main, no bare push from main (matcher control $P1_CTL)"
+else no "P1 a push to the base: $P1_BAD (matcher control: $P1_CTL)"; fi
+
+# P2: the metadata push. The REAL meta-sync.sh (init on the seed, then meta-publish's push and the trail-style
+# `meta-sync.sh push --branch … --paths-from` lane-convert-ready / lane-remove --abandon run) from checkouts ON main,
+# under a PASS-THROUGH push-logging git, against a scratch bare origin: every remote is a local path in $WORK, so
+# nothing reaches the network or the real metadata branch. Judged by the same matcher; the pushes must land on
+# loomwright-meta and main must not move
+P2_W="$WORK/p16-meta"; P2_O="$P2_W/origin.git"; P2_LOG="$P2_W/push.log"; P2_RQ=".supervisor/requirements"
+p2_env() { env PATH="$P2_W/bin:$PATH" HOME="$P2_W/home" GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@test.invalid \
+  GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@test.invalid "$@"; }
+mkdir -p "$P2_W/bin" "$P2_W/home"; : > "$P2_LOG"
+pl_git_stub "$P2_W/bin/git" "$P2_LOG" pass "$P16_GIT"
+P2_OK=0
+if p2_env git init -q --bare "$P2_O" && p2_env git --git-dir="$P2_O" symbolic-ref HEAD refs/heads/main \
+   && p2_env git init -q "$P2_W/seed" && p2_env git -C "$P2_W/seed" symbolic-ref HEAD refs/heads/main \
+   && printf '.supervisor/\n' > "$P2_W/seed/.gitignore" \
+   && p2_env bash "$HERE/setup-memory.sh" --root "$P2_W/seed" apply --branch-mode loomwright-meta >/dev/null 2>&1 \
+   && rm -f "$P2_W/seed"/.gitignore.backup.* && echo code > "$P2_W/seed/app.txt" \
+   && p2_env git -C "$P2_W/seed" add .gitignore app.txt && p2_env git -C "$P2_W/seed" commit -qm code \
+   && p2_env git -C "$P2_W/seed" remote add origin "$P2_O" && p2_env git -C "$P2_W/seed" push -q origin main:main \
+   && : > "$P2_LOG" \
+   && P2_INIT="$(p2_env bash "$HERE/meta-sync.sh" init --root "$P2_W/seed" 2>&1)" \
+   && p2_env git clone -q "$P2_O" "$P2_W/work" >/dev/null 2>&1; then P2_OK=1; fi
+# (the log is emptied after the seed's own `push origin main:main`: that is fixture setup, not an engine step; the
+# metadata branch's init push from the seed, on main, is the first logged one)
+P2_MAIN0="$(git --git-dir="$P2_O" rev-parse -q --verify refs/heads/main 2>/dev/null)"
+if [ "$P2_OK" = 1 ]; then
+  mkdir -p "$P2_W/work/$P2_RQ"; echo "story" > "$P2_W/work/$P2_RQ/p2-a.md"; printf '%s\n' "$P2_RQ/p2-a.md" > "$P2_W/list"
+  P2_PUB="$(cd "$P2_W/work" && p2_env bash "$H" meta-publish --paths-from "$P2_W/list" --root "$P2_W/work" 2>/dev/null)"
+  echo "story, revised" > "$P2_W/work/$P2_RQ/p2-a.md"
+  P2_RAW="$(cd "$P2_W/work" && p2_env bash "$HERE/meta-sync.sh" push --branch loomwright-meta --root "$P2_W/work" --paths-from "$P2_W/list" 2>&1)"; P2_RC=$?
+fi
+P2_N="$(grep -c . "$P2_LOG" 2>/dev/null || true)"; P2_BAD="$(pl_base_pushes "$P2_LOG" main)"
+P2_ON="$(git --git-dir="$P2_O" show "loomwright-meta:$P2_RQ/p2-a.md" 2>/dev/null)"
+P2_BR="$(sed -n 's/.* | branch=//p' "$P2_LOG" | sort -u | tr '\n' ' ')"
+if [ "$P2_OK" = 1 ] && case "$P2_PUB" in "meta-publish: pushed loomwright-meta "*) true ;; *) false ;; esac && [ "${P2_RC:-1}" = 0 ] \
+   && [ "${P2_N:-0}" -ge 3 ] && [ -z "$P2_BAD" ] && [ "$P2_BR" = "main " ] && [ "$P2_ON" = "story, revised" ] \
+   && [ -n "$P2_MAIN0" ] && [ "$(git --git-dir="$P2_O" rev-parse -q --verify refs/heads/main 2>/dev/null)" = "$P2_MAIN0" ] \
+   && [ "${P1_CTL%/*}" = "${P1_CTL#*/}" ]; then
+  ok "P2 (AC no push to base) the metadata push (meta-sync.sh init, meta-publish, then meta-sync.sh push --paths-from) from checkouts on main under a push-logging git: $P2_N push(es), all to loomwright-meta, none to main, no bare push; main unmoved (matcher control $P1_CTL)"
+else no "P2 metadata push: ok=$P2_OK pub=$P2_PUB rc=${P2_RC:-unset} n=$P2_N branches=$P2_BR bad=$P2_BAD on=$P2_ON init=${P2_INIT:-} raw=${P2_RAW:-} log=$(cat "$P2_LOG")"; fi
 
 # ---- M: --merge-parked takes before its gate, and its gate PARK hands over once ------------------------------
 # m_case <holder line 1|0> — reconcile-closeout-merged parked awaiting_merge after a READY drain (its head recorded),
