@@ -251,7 +251,28 @@ exit=1
 
 ## Known divergence from the reference reader
 
-The helper counts a `lease_until` only in the CLAIM.md v1 form (`YYYY-MM-DDTHH:MM:SS[.frac]Z`). `src/claim.ts`
-reads it with `Date.parse`, which also counts `+00:00` offsets, minute precision (`…T13:00Z`) and local times
-with no Z. `fixtures/pr-claim-contract-v1.json` pins those three forms as not counting. The fix to the upstream
+The helper counts a `lease_until` only in the strict form `YYYY-MM-DDTHH:MM:SSZ` (UTC, whole seconds, no
+fraction) that also round-trips to a real UTC time (the jq def `lease_epoch_strict`, matching loomwright-orca#14
+`4fc7093`); a `.<digits>Z` fraction no longer counts. `src/claim.ts` reads it with `Date.parse`, which also counts
+`+00:00` offsets, minute precision (`…T13:00Z`), local times with no Z and fractional seconds.
+`fixtures/pr-claim-contract-v1.json` pins the first three forms as not counting, and its `.123Z` case now reads
+`counts: false`; `fixtures/lease-until-vectors.json` lists every accept and reject case. The fix to the upstream
 `claim.ts` is a follow-up the coordinator is reporting to loomwright-orca.
+
+## Story 02 — drains
+
+V2 status: unrun. Validation 2 for the drains (a `/review-pr <pr> --until-mergeable` run against a live
+`orca-bot` marker ending `ESCALATED` `claimed by <holder>`; the inline and the detached drain each taking the
+claim, pushing a fix with `claim-guard` active and releasing it; an inline run in a session without
+`LOOMWRIGHT_CLAIM_HOLDER` ending `claim_holder_not_in_session`; a hand-run `gh pr comment` refused while the claim
+is live) did not run in this change. Its first prerequisite was missing: `gh pr list -R
+vikashruhilgit/studio-sandbox --state open` answered `[]` on 2026-11-29, so there was no live sandbox PR and no
+live `orca-bot` marker on one. Writing a marker by hand would not be an Orca bot's claim, so none was made. The
+`claim-guard` hook is installed in the user settings (one `# loomwright-claim-guard` command). Until a run with
+all of the above is recorded here, this section carries no verdict, and story 01's verdict above is not this
+story's evidence. The static legs (`test-review-heal-next-step.sh` K and the four claim golden cases,
+`test-dispatch-pr-review.sh` 49, `test-automate-trail.d/01-sidecar-trail-pr.sh`) cover the same paths against the
+pr-claim.sh stand-in and, for `claim_holder_not_in_session`, against the real `pr-claim.sh`.
+
+CLAIM.md proposal for orca-plugin-dev (recorded here, not sent by this change): adopt the accept and reject list
+in `loomwright/scripts/adapters/orca/fixtures/lease-until-vectors.json` as CLAIM.md v1's `lease_until` test vectors.
