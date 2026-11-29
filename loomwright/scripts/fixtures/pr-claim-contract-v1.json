@@ -1,0 +1,32 @@
+{
+  "contract": "loomwright-orca docs/CLAIM.md v1",
+  "reference": "loomwright-orca src/claim.ts (HOLDER_RE, MARKER_RE, serializeMarker, claimCommentBody, claimsFrom, winner)",
+  "holder_re": "^[A-Za-z0-9._:@/+-]{1,100}$",
+  "marker_re": "<!-- loomwright-claim v1 holder=(\\S+) kind=(\\S+) lease_until=(\\S+) -->",
+  "marker_template": "<!-- loomwright-claim v1 holder=${holder} kind=${kind} lease_until=${leaseUntil} -->",
+  "comment_line2_template": "🔒 Claimed by `${holder}` (${kind}) until ${leaseUntil}. Other automation should leave this PR alone until the claim is released or the lease expires. Contract: https://github.com/vikashruhilgit/loomwright-orca/blob/main/docs/CLAIM.md",
+  "claim_label": "loomwright:claimed",
+  "parked_label": "loomwright:parked",
+  "kinds": ["orca-bot", "loomwright"],
+  "trusted_associations": ["OWNER", "MEMBER", "COLLABORATOR"],
+  "max_lease_minutes": 120,
+  "holder_cases": [
+    {"holder": "orca-bot@my-mac", "valid": true},
+    {"holder": "loomwright@ci-runner-3", "valid": true},
+    {"holder": "loomwright@My-Mac/run_2026-11-29.a:b+c", "valid": true},
+    {"holder": "loomwright@host/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "valid": true},
+    {"holder": "loomwright@host/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "valid": false},
+    {"holder": "loomwright@host/a*b", "valid": false},
+    {"holder": "loomwright@host/a\"b", "valid": false},
+    {"holder": "loomwright@hóst/a", "valid": false},
+    {"holder": "", "valid": false}
+  ],
+  "lease_cases": [
+    {"lease_until": "2026-11-28T12:30:00Z", "counts": true, "note": "the CLAIM.md form"},
+    {"lease_until": "2026-11-28T12:30:00.123Z", "counts": true, "note": "Date.parse accepts a fraction; the helper truncates it, so a marker Orca counts is never missed"},
+    {"lease_until": "2026-11-28T12:30:00+00:00", "counts": false, "note": "offset form: unparseable for the helper (CLAIM.md requires the Z suffix)"},
+    {"lease_until": "2026-11-28T12:30:00", "counts": false, "note": "no Z"},
+    {"lease_until": "2026-13-28T12:30:00Z", "counts": false, "note": "no month 13"},
+    {"lease_until": "soon", "counts": false, "note": "not a timestamp"}
+  ]
+}
