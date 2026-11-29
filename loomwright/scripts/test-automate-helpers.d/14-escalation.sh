@@ -398,6 +398,22 @@ if [ "$RUN_OUT" = "current-set: unchanged" ] && cmp -s "$ESC_T/esc-done" "$ESC_R
 cp "$ESC_T/esc-on" "$ESC_RF"
 run_h bash "$H" current-set "$ESC_RF" --item b.md --status escalated --pr https://github.com/acme/widgets/pull/2
 if [ "$RUN_RC" -eq 0 ] && ! grep -q '^- escalation_cause:' "$ESC_RF"; then ok "ESC current-set: a changed item (PICK of the next item) removes the previous item's escalation line"; else no "ESC current-set changed item kept a stale line"; fi
+# The `- pending_decisions:` line is the item's own decision state: a changed item drops it, a same-item write keeps it.
+ESC_PEND="- pending_decisions: 0 | fix_now_reentered: true"
+esc_rf; awk -v l="$ESC_PEND" '{ print } index($0, "- owned_drain_started:") == 1 { print l }' "$ESC_RF" > "$ESC_RF.t" && mv "$ESC_RF.t" "$ESC_RF"
+cp "$ESC_RF" "$ESC_T/pend-on"
+run_h bash "$H" current-set "$ESC_RF" --item a.md --status awaiting_merge --pause-reason awaiting_merge
+if [ "$RUN_RC" -eq 0 ] && grep -qxF -- "$ESC_PEND" "$ESC_RF"; then
+  run_h bash "$H" current-set "$ESC_RF" --item a.md --status awaiting_merge --pause-reason awaiting_merge
+  if [ "$RUN_OUT" = "current-set: unchanged" ] && grep -qxF -- "$ESC_PEND" "$ESC_RF"; then ok "ESC current-set: the same item (a status change) keeps the pending_decisions line; a repeat write is unchanged"
+  else no "ESC current-set same-item repeat not unchanged: $RUN_OUT"; fi
+else no "ESC current-set same item dropped the pending_decisions line (rc=$RUN_RC)"; fi
+cp "$ESC_T/pend-on" "$ESC_RF"
+run_h bash "$H" current-set "$ESC_RF" --item b.md --status running --pr null --branch null --pause-reason null
+if [ "$RUN_RC" -eq 0 ] && ! grep -q '^- pending_decisions:' "$ESC_RF" \
+   && [ "$(diff "$ESC_T/pend-on" "$ESC_RF" | grep -c '^[<>]')" = 3 ]; then
+  ok "ESC current-set: a changed item drops the previous item's pending_decisions line"
+else no "ESC current-set changed item kept the pending_decisions line (rc=$RUN_RC): $(diff "$ESC_T/pend-on" "$ESC_RF" | tr '\n' '|')"; fi
 # A value carrying a CR, a tab or any other control byte, and a --sha that is not hex, are
 # refused: exit 1, the `… left unchanged` message family, the run file byte-identical.
 esc_rf; cp "$ESC_RF" "$ESC_T/cntrl-ref"

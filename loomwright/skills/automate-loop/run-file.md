@@ -28,7 +28,7 @@
 - wave: <k> | items: <i1>, <i2>     # present ONLY on a --parallel N>1 parent run; written only by `current-wave` (§14)
 - owned_drain_started: <ts> | owned_drain_result: READY|ESCALATED|died|superseded_by_merge | suppressed_default_dispatch: true     # each value's meaning: docs/result-schemas/automate-run.md §"`## Current` fields" (`sub_floor_converged` READY is NOT merge-eligible, §10 cond 1)
 - escalation_cause: check_pending|check_red_unrelated|check_red|findings|validation_unrun|other | check: <c|null> | run_id: <id|null> | attempt: <n|null> | sha: <sha|null>     # present ONLY at an `escalated` park; written only by `current-escalation`
-- pending_decisions: <n> | fix_now_reentered: <true|false>     # present ONLY when this item produced dismissed-finding drafts (§6 "Dismissed-findings decision step")
+- pending_decisions: <n> | fix_now_reentered: <true|false>     # present ONLY when this item produced dismissed-finding drafts (§6 "Dismissed-findings decision step"); an item-form current-set that changes the item removes it, a same-item write keeps it
 - ready_sha: <sha> | ready_at: <ISO-8601 Z> | termination_reason: <tr>     # present ONLY after a READY drain (a READY report must carry ready_sha); read by --merge-parked (§4 "Merging one parked item")
 ## Progress                 # APPEND-ONLY (never rewritten)
 - <ts> picked <item>
@@ -65,7 +65,7 @@ queued (- [ ]) → running → rate_limit (parks, no PR yet) | pr-open → await
 
 ### `## Current` moves only through `current-set`
 
-Every write of `## Current`'s `- item: … | status: … | pr: … | branch: …` line and its `- pause_reason:` line is ONE `automate-helpers.sh current-set` call (§1.5); the `owned_drain_*` / `pending_decisions` / `reason_hint` lines are left to the steps that own them. The calls, in loop order:
+Every write of `## Current`'s `- item: … | status: … | pr: … | branch: …` line and its `- pause_reason:` line is ONE `automate-helpers.sh current-set` call (§1.5); the `owned_drain_*` / `pending_decisions` / `reason_hint` lines are left to the steps that own them, except that an item-form `current-set` that changes the item removes the `pending_decisions` line (a same-item write keeps it). The calls, in loop order:
 
 | Transition | Call |
 |---|---|
@@ -81,6 +81,6 @@ Every write of `## Current`'s `- item: … | status: … | pr: … | branch: …
 | RUN-level parks — `run_lock_held`, `token_ceiling`, `phase_relay_unavailable`, `trail_pr_open`, `limit_reached`, `resume_ambiguous`, `scope_hold`, `claimed`, `claim_unreadable`, `meta_unreachable`, `closeout_leftover`, `live_lane`, `no_pr_stop` | `current-set <rf> --pause-reason <reason>` (the run-level form — the item line is never touched; `ready_for_release` is never run-level — the lane row above) |
 | `finalize-empty` (§4 step 1) | `current-set <staged copy> --pause-reason null` (run-level form) on the copy whose `## Status` it already rewrote to `done`, then ONE `runfile-write` of that copy — so the run file still changes atomically and a refusal leaves it byte-unchanged and still eligible |
 
-`current-set` validates every value against the enums above, refuses a half-null item form, an item form missing `--item` or `--status`, a run-level form missing `--pause-reason`, and any value carrying `|`, a newline or any other control character (exit 1, file byte-unchanged). When `--item` changes, an omitted `--pr`/`--branch` resets to `null`, and the item's `- ready_sha:` line is dropped so it never rides into the next item (a same-item write keeps it). A refusal is never "fixed" by writing the file another way.
+`current-set` validates every value against the enums above, refuses a half-null item form, an item form missing `--item` or `--status`, a run-level form missing `--pause-reason`, and any value carrying `|`, a newline or any other control character (exit 1, file byte-unchanged). When `--item` changes, an omitted `--pr`/`--branch` resets to `null`, and the item's `- ready_sha:` line is dropped so it never rides into the next item (a same-item write keeps it); its `- pending_decisions:` line is dropped the same way, so the next item never reads this one's `fix_now_reentered`. A refusal is never "fixed" by writing the file another way.
 
 **The guard.** A `picked `, `ran /autonomous` or `owned drain started` line appended while `## Current`'s item is unset — or a `picked <X>` while `## Current` names a different item whose status is not `done` — makes `progress-append` exit **3** with `current_not_set: <line>` (the line is still appended); the engine stops and runs the missing `current-set` before going on. A RUN-level park's `## Progress` line must not start with one of those three prefixes. **Honest limit:** a `picked <X>` while `## Current` still names the previous, `done` item exits 0 — a closed-out item does not prove the next PICK set `## Current`. §4 step 2's `current-rebuild` repairs that stale `## Current` at RESUME only.
