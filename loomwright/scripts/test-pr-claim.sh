@@ -776,6 +776,37 @@ env "${UNSET[@]}" PATH="$NONODE" STUB_DIR="$S" STUB_CREATED_AT="$NOW_ISO" LOOMWR
 { printf '%s\n' "$OUT"; printf '%s\n' "$ERR"; } >> "$T/transcript"
 check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=skipped handoff=skipped reason=claim_step_unavailable checkout=env" ] && rel_then_label && ! has_block claim-step; echo $?) \
   "no node on PATH ⇒ claim_step_unavailable, release then label" "rc=$RC out=$OUT err=$ERR"
+# No jq (B6: nothing resolved ⇒ claim_step_unavailable): the marker read needs jq, so the release
+# reports release_failed; the label add needs none and still runs. The NONODE dir minus jq.
+NOJQ="$T/nojq"; mkdir -p "$NOJQ"
+for tool in bash tr sed mktemp rm grep env date ps awk sleep cat mv cut; do
+  p="$(command -v "$tool")" && ln -s "$p" "$NOJQ/$tool"
+done
+ln -s "$BIN/gh" "$NOJQ/gh"
+nojq() { # <args…>: the SUT on the jq-less PATH (the park wiring as in pp)
+  rm -f "$S"/count.*
+  env "${UNSET[@]}" PATH="$NOJQ" STUB_DIR="$S" STUB_CREATED_AT="$NOW_ISO" LOOMWRIGHT_CLAIM_NOW="$NOW" LOOMWRIGHT_CLAIM_HOLDER="$ME" \
+    HOME="$T/home" ORCA_CLI_COMMAND="$ORCA_STUB" LOOMWRIGHT_ORCA_CHECKOUT="$CK" LOOMWRIGHT_CLAUDE_SETTINGS="$SET/none.json" \
+    "$BASH" "$SUT" "$@" >"$T/o" 2>"$T/e"; RC=$?; OUT="$(cat "$T/o")"; ERR="$(cat "$T/e")"
+  { printf '%s\n' "$OUT"; printf '%s\n' "$ERR"; } >> "$T/transcript"
+}
+park_state
+nojq release "$URL" --parked
+check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=skipped handoff=skipped reason=claim_step_unavailable checkout=env release_failed=jq is not installed" ] \
+  && [ "$(nonget)" = "gh POST repos/$P/issues/7/labels loomwright:parked" ] && has_label loomwright:parked \
+  && [ ! -s "$S/node.log" ] && ! has_block claim-step && ! has_block orca \
+  && has_err_line "$(note_line skipped skipped claim_step_unavailable)"; echo $?) \
+  "no jq on PATH ⇒ --parked still adds the label, reason=claim_step_unavailable, park stderr line, no node/orca" "rc=$RC out=$OUT ev=$(events | tr '\n' '|') err=$ERR"
+park_state
+nojq release "$URL"
+check $([ "$RC" = 0 ] && [ "$OUT" = "release_failed reason=jq is not installed" ] && [ ! -s "$S/gh.log" ]; echo $?) \
+  "no jq on PATH ⇒ plain release keeps release_failed, exit 0, no gh call" "rc=$RC out=$OUT"
+for sub in take renew assert; do
+  park_state
+  nojq "$sub" "$URL"
+  check $([ "$RC" = 12 ] && [ "$OUT" = "unreadable reason=jq is not installed" ] && [ ! -s "$S/gh.log" ]; echo $?) \
+    "no jq on PATH ⇒ $sub fails CLOSED (exit 12), no gh call" "rc=$RC out=$OUT"
+done
 
 echo "== B6: checkout resolution =="
 park_state

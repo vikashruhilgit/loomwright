@@ -54,8 +54,10 @@
 #   1. pre-checks, before any write; any of them ⇒ the fallback (5) with handover=skipped:
 #      out of scope / no gh (`skipped reason=…` as above, no call at all), LOOMWRIGHT_ORCA_PARK_HANDOFF=0
 #      (reason=disabled), "${ORCA_CLI_COMMAND:-orca}" not an executable on `command -v`
-#      (orca_unavailable), no checkout / no regular-file claim-step.js / no node (claim_step_unavailable),
-#      the live head (`gh pr view --json headRefOid`) unreadable or not 40 hex (head_unreadable).
+#      (orca_unavailable), no checkout / no regular-file claim-step.js / no node / no jq
+#      (claim_step_unavailable; with no jq the release cannot read the markers, so it reports
+#      release_failed=jq is not installed and the label is still added), the live head
+#      (`gh pr view --json headRefOid`) unreadable or not 40 hex (head_unreadable).
 #   2. hand over, holder in the CHILD's env: `node <checkout>/cli/lib/cli/src/claim-step.js handover
 #      --repo <o/r> --pr <n> --to ${LOOMWRIGHT_ORCA_MERGE_BOT:-pr-merge} --lease-minutes 60`. Only exit 0
 #      with ONE JSON object whose top-level `ok` is the boolean true is done; anything else is refused.
@@ -301,12 +303,18 @@ if [ "$SUB" = take ] || [ "$SUB" = renew ] || [ "$SUB" = renew-if-due ]; then
   fi
 fi
 
-command -v jq >/dev/null 2>&1 || unreadable "jq is not installed"
+# No jq: fail CLOSED (release: release_failed), except `release --parked`, whose fallback still adds
+# the label (no jq needed) and reports claim_step_unavailable (B5/B6).
+JQ_OK=1
+if ! command -v jq >/dev/null 2>&1; then
+  [ "$PARKED" = 1 ] || unreadable "jq is not installed"
+  JQ_OK=0
+fi
 TMPD="$(mktemp -d "${TMPDIR:-/tmp}/pr-claim.XXXXXX")" || TMPD=""
 [ -n "$TMPD" ] || unreadable "cannot create a temp dir"
 
 case "${LOOMWRIGHT_CLAIM_NOW:-}" in
-  '') NOW="$(jq -n 'now | floor')" || NOW="" ;;
+  '') if [ "$JQ_OK" = 1 ]; then NOW="$(jq -n 'now | floor')" || NOW=""; else NOW=0; fi ;;
   *[!0-9]*) usage_fail "LOOMWRIGHT_CLAIM_NOW must be epoch seconds" ;;
   *) NOW="$LOOMWRIGHT_CLAIM_NOW" ;;
 esac
@@ -665,7 +673,10 @@ add_parked_label() {
 REL_NOTE=""
 release_for_park() {
   REL_NOTE=""
-  if read_claims; then
+  if [ "$JQ_OK" = 0 ]; then
+    warn "release: jq is not installed"
+    REL_NOTE=" release_failed=jq is not installed"
+  elif read_claims; then
     release_plain
     [ "$REL_FAILED" -eq 0 ] || REL_NOTE=" delete_failed=$REL_FAILED"
   else
@@ -708,6 +719,7 @@ cmd_release_parked() {
   resolve_checkout
   p="$(command -v "$ORCA_CMD" 2>/dev/null)" || p=""
   [ -n "$p" ] && [ -f "$p" ] && [ -x "$p" ] || park_fallback skipped orca_unavailable
+  [ "$JQ_OK" = 1 ] || park_fallback skipped claim_step_unavailable
   [ -n "$CHECKOUT" ] || park_fallback skipped claim_step_unavailable
   CLAIM_STEP="$CHECKOUT/cli/lib/cli/src/claim-step.js"
   [ -f "$CLAIM_STEP" ] || park_fallback skipped claim_step_unavailable
