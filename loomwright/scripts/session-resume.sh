@@ -176,7 +176,13 @@ SR_STATE=".supervisor"
 if . "$(dirname "$0")/host-mode.sh" 2>/dev/null; then
   if lw_host_mode; then
     SR_HOST=1
-    _sr_main="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+    # The run root (run-root.sh's lw_run_root); a dangling link ⇒ this checkout's own toplevel;
+    # not a repo, or run-root.sh absent (a standalone copy) ⇒ $PWD. Never the first listed worktree.
+    _sr_main=""
+    if . "$(dirname "$0")/run-root.sh" 2>/dev/null; then
+      _sr_main="$(lw_run_root 2>/dev/null)"
+      [ "$?" -ne 3 ] || _sr_main="$(git rev-parse --path-format=absolute --show-toplevel 2>/dev/null)"
+    fi
     SR_STATE="$(lw_state_dir "${_sr_main:-$PWD}")" || SR_STATE=""
   fi
 elif [ "${LOOMWRIGHT_HOST_MODE:-}" = "1" ]; then
@@ -409,14 +415,20 @@ orphaned_worktrees_block() {
 # nothing. OFFLINE by construction — it never calls `meta-sync.sh status` (that runs `git ls-remote`
 # + `git fetch`); it only asks the one mode reader (`setup-memory.sh mode`) and checks whether the
 # documented merge-base file `<gitdir>/meta-base` exists, `<gitdir>` being the git dir of the root
-# meta-sync.sh resolves (the FIRST `git worktree list --porcelain` entry). Mode off / unknown, or
+# meta-sync.sh resolves with no --root: run-root.sh's `lw_run_root` (a linked worktree's own, never
+# the first listed worktree); a dangling link ⇒ this checkout's own --show-toplevel; run-root.sh
+# absent (a standalone copy) ⇒ $PWD; not a repo ⇒ nothing. Mode off / unknown, or
 # meta-base present ⇒ nothing (output byte-identical to a repo without branch mode). HONEST LIMIT:
 # presence only — a stale-but-once-synced clone gets no hint (the /automate entry pull covers it).
 meta_branch_hint_line() {
   local here root mode gd
   here="$(cd "$(dirname "$0")" 2>/dev/null && pwd)" || return 0
   [ -r "$here/setup-memory.sh" ] || return 0
-  root="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+  root="$PWD"
+  if . "$here/run-root.sh" 2>/dev/null; then
+    root="$(lw_run_root 2>/dev/null)"
+    [ "$?" -ne 3 ] || root="$(git rev-parse --path-format=absolute --show-toplevel 2>/dev/null)"
+  fi
   [ -n "$root" ] && [ -d "$root" ] || return 0
   mode="$(bash "$here/setup-memory.sh" --root "$root" mode 2>/dev/null | head -n1)"
   case "$mode" in "on "*) ;; *) return 0 ;; esac
@@ -427,7 +439,7 @@ meta_branch_hint_line() {
 }
 
 # load_meta_hint — computes the hint AT MOST ONCE per invocation into $META_HINT (one
-# `setup-memory.sh mode` subprocess + one `git worktree list`), in the CURRENT shell so the cached
+# `setup-memory.sh mode` subprocess + one run-root resolve), in the CURRENT shell so the cached
 # answer is visible to every later reader. Both consumers — the startup arm and the
 # resume/clear/compact bail + recovery-hints path — read $META_HINT through this, never by calling
 # meta_branch_hint_line themselves.

@@ -46,9 +46,10 @@
 #   --allow-branch-mismatch
 #                 use the given --branch even when the mode line disagrees or reads `unknown` (the
 #                 mode is then not consulted). Without --branch it is a usage error (exit 1).
-#   --root        checkout to sync (default: the FIRST `git worktree list --porcelain` entry, i.e. the
-#                 main checkout, with a --show-toplevel sanity check and a $PWD fallback — the same
-#                 "resolve root" block run-lock.sh uses)
+#   --root        checkout to sync (default: the run root — run-root.sh's `lw_run_root`, the checkout
+#                 this runs in, or the one a marked worker worktree was created by; a dangling link
+#                 (its one stderr line) falls back to this checkout's own --show-toplevel; not a repo,
+#                 or run-root.sh absent, falls back to $PWD — the "resolve root" block run-lock.sh uses)
 #   --paths-from  push only the managed paths listed in <file> (one repo-relative path per line;
 #                 blank and `#` lines ignored; unlisted or non-managed paths are never pushed).
 #                 For scrub: the files to scan (same format; every listed path is scanned, managed
@@ -533,11 +534,20 @@ case "$SUBCMD" in scrub|list-managed) NEEDS_BRANCH=0 ;; esac
   || die "usage: --allow-branch-mismatch requires --branch <name>; nothing was changed (try --help)"
 
 # ---- resolve root (mirrors run-lock.sh's "resolve root" block) ----
+# No --root: run-root.sh's `lw_run_root` (the run's own checkout, or the one a marked worker
+# worktree was created by — never the first listed worktree). One difference from run-lock.sh: a
+# dangling link (lw_run_root's one stderr line, passed through) does not exit — it falls back to
+# this checkout's own --show-toplevel, so no new reason or exit value exists. Not a repo, or
+# run-root.sh absent (a standalone copy): `$PWD`.
 if [ -z "$ROOT" ]; then
-  main_root="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
-  if [ -n "$main_root" ] && [ -d "$main_root" ]; then
-    top="$(git -C "$main_root" rev-parse --path-format=absolute --show-toplevel 2>/dev/null || true)"
-    [ "$top" = "$main_root" ] || main_root=""
+  main_root=""
+  if . "$HERE/run-root.sh" 2>/dev/null; then
+    main_root="$(lw_run_root)"; _rr_rc=$?
+    if [ "$_rr_rc" -eq 3 ]; then
+      main_root="$(git rev-parse --path-format=absolute --show-toplevel 2>/dev/null)" || main_root=""
+    elif [ "$_rr_rc" -ne 0 ]; then
+      main_root=""
+    fi
   fi
   [ -n "$main_root" ] || main_root="$PWD"
   ROOT="$main_root"
