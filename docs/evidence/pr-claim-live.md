@@ -391,3 +391,132 @@ Earlier leg-b attempts, kept for the record (#43):
 
 CLAIM.md proposal for orca-plugin-dev: adopt the accept and reject list in
 `loomwright/scripts/adapters/orca/fixtures/lease-until-vectors.json` as CLAIM.md v1's `lease_until` test vectors.
+
+## Story 03 — /automate
+
+Verdict: PENDING for Validation 2
+
+Verdict: NOT-RUN for Validation 2
+
+(These two lines are story 03's own. The `Verdict: PASS for Validation 2` at the top of this file is story 01's.
+The `/automate` evidence reader parses only `PASS`, `FAIL` and `NOT-RUN` and takes the worst declared result
+per step, so without the `NOT-RUN` line it would read story 01's PASS as this story's Validation 2. When the
+owner has run the items below, replace both lines with `Verdict: PASS for Validation 2` and the fenced output.)
+
+orca-claim 03's Validation 2 (the running-system park signal) was **not run**. This section was written by the
+Supervisor worker session that built the story. That session has no `studio-sandbox` checkout, no merge bot to
+hand a PR to, and no way to start Claude Code sessions with and without the installed `claim-guard` hook. The
+owner runs the items below before merge, on throwaway `vikashruhilgit/studio-sandbox` PRs, with this PR's head
+loaded (`claude -p --plugin-dir <worktree>/loomwright`, as story 02 did) and the installed `claim-guard` hook
+active:
+
+1. **gate-park:** `/automate --auto-merge` on an item whose gate parks (e.g. an unprotected branch without
+   `--trust-unprotected`). Expect one claim marker, the merge bot's, and `loomwright:parked` on the PR; the
+   Progress line `claim handed to pr-merge (handover: done, parked label: added, handoff: sent)` after the
+   `parked awaiting_merge … gate-eval PARK: <reason>` line; the handoff in that bot's Home Chat with a v1 body
+   naming the PR, its head, the gate's reason, `dev-bot:` the run's dev-bot setting and `holder:` the run's
+   `claim_holder:`.
+2. **bad-bot:** the same park with the merge-bot setting naming a bot that does not exist. Expect no marker, the
+   label on, Progress `claim released (… handoff: failed …)`, the helper's `restored=true`, and one
+   `pr_claim_handoff` line in the session log.
+3. **safe-mode:** a safe-mode item that parks `awaiting_merge`. Expect a plain release, no send.
+4. **other-bot-claimed:** an item whose PR carries another automation's live claim marker (an `orca-bot`-kind
+   marker, posted by hand as story 02's leg 0 did). Expect the run-level `claimed` park before any drain:
+   `parked claimed — <pr> claimed by <holder> (lease until <ts>) (take before drain)`, no drain session.
+5. **fresh-phase:** a default (fresh-phase) item. Expect `claim_holder:` and `coordinator_holder:` in
+   `## Run Config`, the drain phase's invocation carrying `--claim-outer --claim-holder <claim_holder>`, a fix
+   pushed with no guard refusal, and the gate reached.
+6. **--inline-phases:** an `--inline-phases` item from a session started with LOOMWRIGHT_CLAIM_HOLDER in its env
+   drains (fix pushed) and reaches the gate with no guard refusal. The same command from a session without it
+   stops at INIT: `{"do":"done","status":"stopped","stop":"claim_holder_not_in_session",…}`, nothing written.
+
+### Hermetic evidence (what did run)
+
+Commits under test: `f375979` (driver) and `24f62d9` (launchers), with stubbed `gh`, claim-step script and
+merge-bot CLI. Every vendor string a stub needs comes from `pr-claim.sh seams`.
+
+`bash loomwright/scripts/test-automate-next-step.sh --part 16-pr-claim`:
+
+```
+  ok: driver passes bash -n
+  ok: H1 (AC Holder) fresh phases, session env unset: claim_holder generated loomwright@<host>/<run_id> once, coordinator_holder: absent
+  ok: H2 (AC Holder) a later PICK with the holder in the session env refreshes coordinator_holder: present in place
+  ok: H3 (AC Holder) an invalid session holder ⇒ stop claim_holder_not_in_session ('claim holder invalid: <helper stderr>'), run file unchanged, no lock, no sidecar
+  ok: H4 (AC Holder, PIN inline stop) --inline-phases, session env unset ⇒ INIT stops claim_holder_not_in_session naming the fix, before any claim read or lock
+  ok: H5 (AC Holder) --inline-phases with the holder in the session env ⇒ PICK goes on (no coordinator_holder line inline)
+  ok: D1 (AC take, PIN --claim-outer) inline: pr-claim.sh take before the owned-drain spawn; its invocation carries --claim-outer --claim-holder <claim_holder>
+  ok: D2 (AC take) fresh phases: the drain phase's invocation carries --claim-outer --claim-holder, the claim taken first
+  ok: D3 (AC held, PIN claimed enum) held by another ⇒ run-level park claimed ('claimed by <holder> (lease until <ts>)'), item still running, lock released, no drain, no handover
+  ok: D3b a take after the claim is free ⇒ the drain spawns and the run-level pause_reason claimed is cleared
+  ok: D4 (AC unreadable) an unreadable claim (exit 12) ⇒ the same run-level park with claim_unreadable, no drain
+  ok: O1 (AC out of scope) no GitHub origin / no claim_holder line ⇒ no claim call, today's drain invocation
+  ok: G1 (AC Gate, PIN assert) no live claim of ours ⇒ the assert fails, parked claimed, gate-eval NOT called
+  ok: E1 (AC MERGE) gate-eval runs with LOOMWRIGHT_CLAIM_HOLDER set to the run's holder in its env; MERGE ⇒ plain release, no handover, no send
+  ok: G2 (AC Gate, PIN --parked) gate-eval PARK ⇒ one handover --to pr-merge, the label, ONE send (status, loomwright-handoff subject, body: dev-bot, holder, round 1, reason verbatim); Progress 'claim handed to pr-merge'
+  ok: G3 (AC Gate) the dev-bot setting unset ⇒ body dev-bot: none
+  ok: G4 (AC refused) the handover refused (lost-race) ⇒ release, label, NO send; Progress 'claim released (… refused … skipped lost-race)'; one pr_claim_handoff session-log line
+  ok: G5 (AC no checkout) no checkout resolved ⇒ no node call; Progress 'handover: skipped, … handoff: skipped claim_step_unavailable'
+  ok: G6 (AC CLI absent) no CLI ⇒ no handover, release then label; the park block and exit code identical to G2's; one pr_claim_handoff line
+  ok: G7 (AC send fails) the CLI exits 1 ⇒ handover, label, send, hand-back, release; Progress 'handoff: failed <first stderr line>'
+  ok: E2 (AC safe mode) a safe-mode awaiting_merge park ⇒ plain release, the claim-step and CLI logs empty
+  ok: E3 (AC escalated) an escalated park ⇒ plain release, the claim-step and CLI logs empty
+  ok: F1 (AC re-drain) the fix-now re-drain takes the claim first; its drain_invocation carries --claim-outer --claim-holder
+  ok: F2 (AC re-drain held) held ⇒ parked claimed before the re-drain (the item keeps awaiting_merge), no spawn
+  ok: F3 (AC fresh fix-now) fresh phases, coordinator_holder: absent ⇒ 'fix-now unavailable: holder not in this session', the findings followed up, no ask (control: present ⇒ the ask)
+  ok: P1 (AC no push to base) the done termination's trail and SYNC's closeout under a push-logging git: 1 push(es), none to main / HEAD:main / refs/heads/main, no bare push from main
+  ok: M1 (AC merge-parked) --merge-parked takes the claim before its gate; the gate's PARK ⇒ the same single handover + send
+  ok: L1 (AC no prefix) prompt-lint: none of the 22 instructions this part printed carries a holder command prefix (the INIT stop's message names the env setting as the fix, nowhere a command)
+PASS: 28 FAIL: 0 (part 16-pr-claim)
+```
+
+`bash loomwright/scripts/test-automate-next-step.sh --part 04-pick-resume` (the holder across a resume):
+
+```
+  ok: P19 (AC Holder): claim_holder written once by the first PICK, byte-identical across a --resume whose session env holds another holder (coordinator_holder: absent)
+PASS: 29 FAIL: 0 (part 04-pick-resume)
+```
+
+`bash loomwright/scripts/adapters/orca/test-pr-claim.sh` (the `seams` leg and the totals):
+
+```
+== B12: seams — the setting names core tests read, each one the park actually uses ==
+  ok: seams: exit 0, six lines, no GitHub call
+  ok: seams: every value is a constant the park code reads
+  ok: seams: the park run with ONLY the seams names set uses each one (cli, checkout, dev bot, merge bot, claim-step path)
+  ok: seams: guard_marker — a settings hook command ending in it resolves the checkout
+test-pr-claim: 313 passed, 0 failed
+```
+
+`bash loomwright/scripts/test-automate-lanes.sh` (part 06's claim legs and the suite total):
+
+```
+ok   - AN24 fixture: seams names the four settings, the claim-step path and the guard marker
+ok   - AN25 phase env: LOOMWRIGHT_CLAIM_HOLDER is the run file's claim_holder, not the coordinator's
+ok   - AN25b … the claim adapter's settings inherited with the same values (an unset one stays unset)
+ok   - AN25c … and no holder command prefix in the session's prompt
+ok   - AN26 a run file with no claim_holder ⇒ the env is today's (the coordinator's holder inherited)
+ok   - AN26b the checkout setting unset in the coordinator ⇒ the phase env has none
+ok   - AN26m mutation (the phase spawn's holder env word deleted) ⇒ the coordinator's holder reaches the phase
+ok   - AN27 fixture: the two lanes' generated holders are valid and differ
+ok   - AN27b two lanes of one wave: each lane's env carries its OWN holder, never the coordinator's
+ok   - AN27c … the claim adapter's settings inherited with the same values
+ok   - AN27m mutation (-u LOOMWRIGHT_CLAIM_HOLDER deleted) ⇒ the coordinator's holder reaches both lanes
+ok   - AN28 a --resume-run re-uses the lane run file's claim_holder
+ok   - AN29 out of the claim scope (a non-GitHub origin) ⇒ the coordinator's holder is stripped and none set
+ok   - AN29b … the settings still inherited
+ok   - AN30 lane gate PARK: the park in the lane's env hands over and sends (checkout from the inherited setting)
+ok   - AN30b … the lane's launch env carried the dev-bot and checkout settings
+ok   - AN30c … the handover ran as the LANE's holder
+ok   - AN30d … one send, its body naming the lane's holder, the dev bot and the reason
+ok   - AN31 the checkout setting unset in the coordinator ⇒ the lane env has none
+ok   - AN31b … and the lane's park still resolves the checkout from the claim-guard settings entry
+passed: 1360  failed: 0
+```
+
+### Not covered by the hermetic legs
+
+- RECONCILE's drain route has no leg of its own: it reaches the same `drain` step, whose take legs D1-D4 cover it.
+- A drain that ends `stopped` (no terminal block, PR not merged) or `drain_died` releases nothing, so the claim
+  lapses at its lease end. The `claim_holder_not_in_session` stop releases nothing either (no claim was taken).
+- The lane-coordinator push paths (`wave-build`, the metadata push) are not under part 16's push-logging leg,
+  which covers the driver's done-termination trail and SYNC's closeout only.
