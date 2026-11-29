@@ -107,6 +107,7 @@ When this runner is launched via the **`--agent` form** (`claude -p --agent loom
 | `LOOMWRIGHT_CHECK_WAIT_TIMEOUT` set | `--check-wait-timeout <value>` (forwarded ONLY when set) |
 | `LOOMWRIGHT_REVIEW_CHECK_PATTERN` set | `--review-check-pattern <value>` (forwarded ONLY when set) |
 | `LOOMWRIGHT_FIX_FLOOR` set | `--fix-floor <value>` (forwarded verbatim in BOTH loops, `invalid` included — `/review-pr` refuses a bad value itself, `fix_floor_invalid`) |
+| `LOOMWRIGHT_CLAIM_HOLDER` set | `--claim-holder <value>` (BOTH loops; the PR claim's holder, generated per dispatch by the dispatcher — the variable stays in this session's env, so every claim call and push inherits it and none carries an assignment prefix) |
 
 This env-var threading (rather than a slash string / new positional) is what avoids the 11.1.1 spawn-depth auto-delegation trap. The **authoritative setter↔reader contract** (and the Supervisor-layer default-ON/opt-out policy) is the `review-heal` skill **§"Until-Mergeable Dispatch Signal"** — consume those names verbatim; do not re-coin them here.
 
@@ -123,6 +124,14 @@ This env-var threading (rather than a slash string / new positional) is what avo
 - **Fail-safe churn-gated postmortem tail.** AFTER the decision is computed and `REVIEW_HEAL_RESULT` is emitted, run the Postmortem Dispatch Tail (`skills/review-heal/dispatch.md` §"Churn gate"): `bash "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch-pr-postmortem.sh" "<pr-url>" --fix-cycles … --decision …` (fresh detached `claude` process — NEVER a nested `Task`). It is **ON by default within `--until-mergeable` but churn-gated** (silent no-op on clean/low-churn PRs), fires when ANY of `fix_cycles > postmortem-churn-threshold` (**default 2**, via `--postmortem-churn-threshold N` / `.postmortem_churn_threshold`) / `decision == ESCALATED` / a required check re-failed after a fix / bot feedback unresolved after a fix (AC10/AC11), and opts out entirely via `--no-auto-postmortem` (or `auto_postmortem: false`) — AC13. The dispatcher **always exits 0** and can NEVER alter `REVIEW_HEAL_RESULT.decision`; ignore its exit status.
 
 Under `--until-mergeable`, emit `REVIEW_HEAL_RESULT` at `schema_version: 2` with `decision: READY` available (schema owned by `docs/RESULT_SCHEMAS.md`).
+
+### Bash under the dispatcher's `dontAsk` allowlist
+
+A detached dispatch runs this session under `--permission-mode dontAsk` with a pinned `--allowedTools` list: an allowlisted command runs, anything else is denied without a prompt.
+
+- **First Bash call:** exactly the allowlisted driver call, `bash <scripts>/review-heal-next-step.sh <pr-url> --start drain …` (`<scripts>` is the plugin's scripts directory as the absolute path its allowlist entry names). No probe before it.
+- **One allowlisted command per Bash call.** Never a compound command: no `;`, `&&`, `||` or pipe — not `env | grep …`, not `pwd; git status`. The whole line is matched against the allowlist, so a compound is denied.
+- **One denial means that command is not allowed — never that Bash is denied.** Continue with the allowlisted commands.
 
 ---
 
@@ -141,7 +150,7 @@ End every run by emitting the `REVIEW_HEAL_RESULT` block defined by the `review-
 - notified: <bool>                  # true if a NEEDS_HUMAN notification was attempted
 ```
 
-In the default loop `decision` is **exactly `PASS | ESCALATED`** (`schema_version: 1`) — there is no `FAIL` in the result block; a reviewer `FAIL` is an internal loop signal. Under `--until-mergeable` the result is at `schema_version: 2`, `READY` is the additional drain terminal decision, and the additive `termination_reason` (`converged | bound_hit | sub_floor_converged | ci_untrusted`) distinguishes WHY the drain stopped where it did (schema owned by `docs/RESULT_SCHEMAS.md`).
+In the default loop `decision` is **exactly `PASS | ESCALATED`** (`schema_version: 1`) — there is no `FAIL` in the result block; a reviewer `FAIL` is an internal loop signal. Under `--until-mergeable` the result is at `schema_version: 2`, `READY` is the additional drain terminal decision, and the additive `termination_reason` (`converged | bound_hit | sub_floor_converged | ci_untrusted | claimed | claim_unreadable | claim_lost | claim_holder_not_in_session`) distinguishes WHY the drain stopped where it did (schema owned by `docs/RESULT_SCHEMAS.md`).
 
 ---
 

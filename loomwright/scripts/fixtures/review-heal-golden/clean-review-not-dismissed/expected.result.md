@@ -23,6 +23,7 @@ REVIEW_HEAL_RESULT:
   findings_clean: 1
   checks_waited: [ci, claude-review]
   termination_reason: converged
+  claim: skipped_out_of_scope
   severity_floor: HIGH
   rejected_instruction_like: 0
   rules_gate: none

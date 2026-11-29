@@ -43,6 +43,19 @@ r="$(bash "$H" sidecar-check "$SD/rh-escalation.md")"
 { printf '%s\n' "$RH_GOOD"; echo '- escalation_reason: check_pending'; } > "$SD/rh-escreason.md"
 r="$(bash "$H" sidecar-check "$SD/rh-escreason.md")"
 case "$r" in "fail $SD/rh-escreason.md: "*"non-schema key escalation_reason") ok "a non-schema escalation_reason key still fails" ;; *) no "escalation_reason: $r" ;; esac
+# the PR claim: `claim` is a schema key in v2 (the drain) and v1 (the default loop, whose claim exits also
+# carry `termination_reason`), so a sidecar carrying it passes; an unknown key still fails (ready_sha above).
+{ printf '%s\n' "$RH_GOOD"; printf '%s\n' '- claim: held'; } > "$SD/rh-claim-v2.md"
+r="$(bash "$H" sidecar-check "$SD/rh-claim-v2.md")"
+[ "$r" = "ok $SD/rh-claim-v2.md" ] && ok "a v2 sidecar carrying claim passes sidecar-check" || no "rh-claim-v2: $r"
+printf '%s\n' '## REVIEW_HEAL_RESULT' '- schema_version: 1' '- decision: ESCALATED' '- iterations: 0' '- issues_fixed: 0' \
+  '- remaining_issues: 0' '- pr_url: "https://github.com/acme/widgets/pull/7"' '- notified: true' \
+  '- termination_reason: claimed' '- claim: held_by_other' > "$SD/rh-claim-v1.md"
+r="$(bash "$H" sidecar-check "$SD/rh-claim-v1.md")"
+[ "$r" = "ok $SD/rh-claim-v1.md" ] && ok "a v1 sidecar carrying claim and termination_reason passes sidecar-check" || no "rh-claim-v1: $r"
+{ printf '%s\n' "$RH_GOOD"; printf '%s\n' '- claim: held' '- claim_holder: loomwright@host/x'; } > "$SD/rh-claim-unknown.md"
+r="$(bash "$H" sidecar-check "$SD/rh-claim-unknown.md")"
+case "$r" in "fail $SD/rh-claim-unknown.md: "*"non-schema key claim_holder") ok "beside claim, an unknown key (claim_holder) still fails" ;; *) no "claim_holder: $r" ;; esac
 r="$(bash "$H" sidecar-check "$SD/absent.md")"; rc=$?
 [ "$r" = "fail $SD/absent.md: file not found" ] && [ "$rc" -eq 0 ] && ok "missing file ⇒ fail line, exit 0" || no "absent: $r rc=$rc"
 

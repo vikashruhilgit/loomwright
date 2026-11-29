@@ -106,7 +106,7 @@ The tests capture each launch env and check that it names the holder. A test-loc
 |---|---|---|---|
 | `review-heal-next-step.sh` (until-mergeable driver, all entry paths) | `start` step. `held` ⇒ ESCALATED `termination_reason: claimed`, summary `claimed by <holder>` | every call `renew-if-due`; full renew before the `fix worker` spawn; worker asserts before push | `finish`, on every terminal path, only when it took the claim itself (no `--claim-outer`) |
 | default `/review-pr` loop (`skills/review-heal/SKILL.md` Step 1/2, model-run) | Step 1 | per iteration + pre-push assert | every exit |
-| `dispatch-pr-review.sh` (detached) | — | — | — (generates the holder, puts it in the session env, passes `--claim-holder`, allowlists `pr-claim.sh assert`) |
+| `dispatch-pr-review.sh` (detached) | — | — | — (generates the holder, puts it in the session env, passes `--claim-holder`, allowlists exactly seven path-anchored `pr-claim.sh` subcommands: `assert`, `scope`, `holder`, `session-check`, `take`, `renew-if-due`, `release`) |
 | `automate-next-step.sh` | `drain` step before the owned-drain spawn (passes `--claim-outer --claim-holder <claim_holder>`); fix-now re-drain, RECONCILE, `--merge-parked`. `held` ⇒ park `pause_reason: claimed` | the `gate-eval` step asserts before calling `gate-eval` | after `MERGE` / safe / escalated / claimed park: plain. After `PARK:`: `--parked` (handover to `pr-merge`, label, handoff; release plus label as the fallback) |
 
 `automate-helpers.sh gate_eval()` is not changed (pinned by a body-hash test). The claim check runs in its caller, so the seven conditions and the single merge executor keep their current behaviour.

@@ -1,0 +1,4 @@
+# claim_lost: the claim is taken at start, but the full renew right before the fix worker spawn answers held by
+# another holder (exit 10) ⇒ ESCALATED claim_lost, the spawn never printed, no PR comment, the claim released once.
+call: --start drain
+call: --result-file "$CASE/report-1.json"

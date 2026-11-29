@@ -1,0 +1,3 @@
+# claim_holder_not_in_session: in scope, the session env does not carry the holder (session-check exit 13) ⇒
+# ESCALATED before any claim read or write: no take, no gh call, no PR comment, the message names the fix.
+call: --start drain

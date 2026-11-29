@@ -392,6 +392,7 @@ This file lists every branch and rule that the standalone PR review-and-heal loo
 | RH-372 | agents/review-pr.md | q: Under `--until-mergeable`, emit `REVIEW_HEAL_RESULT` at `schema_version: 2` | `--until-mergeable` is set | emit schema 2 with READY available | rule | global | - | test-review-heal-next-step.sh |
 | RH-373 | agents/review-pr.md | h: ## Output — `REVIEW_HEAL_RESULT` | every run ends | emit the skill-defined block; default decision exactly PASS / ESCALATED (no FAIL); under `--until-mergeable` schema 2 + `termination_reason` | rule | global | - | test-review-heal-next-step.sh |
 | RH-374 | agents/review-pr.md | h: ## Related | a reader needs related surfaces | pointers only | story | rationale:docs/rationale/review-heal.md#review-pr-runner-related | - | test-review-heal-next-step.sh |
+| RH-394 | agents/review-pr.md | h: ### Bash under the dispatcher's `dontAsk` allowlist | the runner runs under the detached dispatch's `dontAsk` allowlist | first Bash call is the allowlisted driver call; one allowlisted command per call, never a compound; a denial is that command's, never "Bash is denied" | rule | prose | - | test-dispatch-pr-review.sh |
 | RH-375 | skills/review-heal/SKILL.md | q: **The loop is executed by `scripts/review-heal-next-step.sh` (automate-speed/12), not re-derived from this section.** | either entry path runs the `--until-mergeable` drain | run the driver (`--start drain` + the drain flags), one awaited call per instruction; answer a `spawn` with `--result`; exit 3 ⇒ call again; emit `done`'s block verbatim | rule | global | script:review-heal-next-step.sh | test-review-heal-next-step.sh |
 | RH-376 | skills/review-heal/SKILL.md | q: **Which step executes what.** | a reader needs the step that executes a contract | the schema doc's step table is the list; each skill section names its step; never restate the list | rule | global | - | test-review-heal-next-step.sh |
 | RH-377 | commands/review-pr.md | q: **The driver runs the drain.** | `/review-pr --until-mergeable` runs | call the driver and act on each printed instruction; the instruction shape is the schema doc's | rule | global | script:review-heal-next-step.sh | test-review-heal-next-step.sh |
@@ -415,9 +416,9 @@ This file lists every branch and rule that the standalone PR review-and-heal loo
 3. RH-391 — a routed drain fix whose edit step tampered with git must end the drain ESCALATED with no fallback and no push; no test exercises the seat paragraph
 
 ## Counts
-- rows: 393
+- rows: 394
 - deterministic: 187
 - judgment: 17
-- rule: 178
+- rule: 179
 - story: 11
 - GAP: 3

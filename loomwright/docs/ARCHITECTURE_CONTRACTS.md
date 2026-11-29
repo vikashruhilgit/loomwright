@@ -391,7 +391,7 @@ The standalone PR review-and-heal loop (`/review-pr` + `loomwright:review-pr-run
 | Per child `general-purpose` fix worker | bounded fix scope (`new` at or above the fix floor only) | Allowlist Read / Write / Edit / Bash / Glob / Grep, **NO Task** (a fix worker may not dispatch further subagents). |
 | Per `gh`/`git` invocation | short (~20s soft) | SOFT guideline (same convention as the Phase 1.5 gate below); branch resolution (`gh pr view`), PR comments (`gh pr comment`), and regular pushes (**never `--force`**). |
 
-The loop **NEVER merges a PR** (the only executor is the `/automate` gate in `skills/automate-loop/SKILL.md` §10, whose condition 1 needs this loop's `READY` and whose conditions 6 and 7 — `scripts/classify-risk.sh` high-risk and `scripts/rules-gate-verdict.sh` stamped countable `must`-rule checks, no override — are decided by the gate itself, never here; the loop separately withholds `READY` while such a rules check fails, `skills/review-heal/SKILL.md` §"READY redefinition") — its terminal `decision` values are `PASS` (clean diff, PR left open for a human), `ESCALATED` (findings posted + best-effort notify, PR left open), and — under `--until-mergeable` only — `READY` (merge-identical to `PASS`/`ESCALATED`; distinguished in the run record by `termination_reason: converged | bound_hit | sub_floor_converged | ci_untrusted`, none of which are auto-merge-eligible for `sub_floor_converged`/`ci_untrusted` — see `automate-loop/SKILL.md` §10 condition 1). `ci_untrusted` (ci-trust-probe-01) is ESCALATED-only, never READY — `scripts/ci-run-probe.sh` classified the only remaining READY-blocking required check(s) `untrusted_infra` (a narrow, evidence-based live-infra probe; never a timestamp). Authoritative loop semantics live in `skills/review-heal/SKILL.md`; the `REVIEW_HEAL_RESULT` block is defined in `docs/RESULT_SCHEMAS.md`.
+The loop **NEVER merges a PR** (the only executor is the `/automate` gate in `skills/automate-loop/SKILL.md` §10, whose condition 1 needs this loop's `READY` and whose conditions 6 and 7 — `scripts/classify-risk.sh` high-risk and `scripts/rules-gate-verdict.sh` stamped countable `must`-rule checks, no override — are decided by the gate itself, never here; the loop separately withholds `READY` while such a rules check fails, `skills/review-heal/SKILL.md` §"READY redefinition") — its terminal `decision` values are `PASS` (clean diff, PR left open for a human), `ESCALATED` (findings posted + best-effort notify, PR left open), and — under `--until-mergeable` only — `READY` (merge-identical to `PASS`/`ESCALATED`; distinguished in the run record by `termination_reason: converged | bound_hit | sub_floor_converged | ci_untrusted | claimed | claim_unreadable | claim_lost | claim_holder_not_in_session` (the four claim values always pair with `ESCALATED`), none of which are auto-merge-eligible for `sub_floor_converged`/`ci_untrusted` — see `automate-loop/SKILL.md` §10 condition 1). `ci_untrusted` (ci-trust-probe-01) is ESCALATED-only, never READY — `scripts/ci-run-probe.sh` classified the only remaining READY-blocking required check(s) `untrusted_infra` (a narrow, evidence-based live-infra probe; never a timestamp). Authoritative loop semantics live in `skills/review-heal/SKILL.md`; the `REVIEW_HEAL_RESULT` block is defined in `docs/RESULT_SCHEMAS.md`.
 
 ### Fresh-process dispatch contract (post-`/supervisor` auto-review)
 
@@ -601,7 +601,7 @@ A CI ratchet on **prompt inventory**, in three tables. An **agent's** weight is 
 | `plan-reviewer`     | 12462 | 11382¹ | 0 |
 | `product-owner`     | 19533 | 18053¹ | 3 |
 | `red-team-reviewer` | 6666  | 6060¹ | 1 |
-| `review-pr`         | 30226 | 27478¹ | 2 |
+| `review-pr`         | 33564 | 30512¹ | 2 |
 | `rubric-grader`     | 2486  | 2260¹ | 0 |
 | `supervisor`        | 21950 | 19954¹ | 0 |
 | `worker`            | 6423  | 5839¹ | 0 |
@@ -680,6 +680,8 @@ A CI ratchet on **prompt inventory**, in three tables. An **agent's** weight is 
 >
 > **Raise log (red-team-hardening/02, v15.87.0):** `review-pr` 31453 → 34614 — the preloaded `review-heal` skill gained a one-line update describing the new user-scoped consent/egress resolver (consistency edit alongside the item's docs sweep), breaching by 14 proxy tokens. Restored the same ~10% margin per the raise rule; measured set to the live end-of-PR figure (31467, 3147 headroom).
 >
+> **Raise log (pr-claim-02, the drains take, renew and release the PR claim):** `review-pr` 30226 → 33564 and `review-heal` 27451 (from 24186) — the preloaded `review-heal` skill gained the PR claim (Step 1's claim calls, the default loop's renew-if-due and release lines, the §U4 claim paragraph, the pre-push assert sentence in both fix-worker prompts, one Pinned Canonical Names row); `/review-pr` command 2574 → 2947 for the `--claim-holder` / `--claim-outer` rows. Each restored to live measured + ~10% per the raise rule (measured 30512 / 24955 / 2679).
+>
 > **Raise log (ci-trust-probe-01, harness-port/07):** `review-pr` 34614 → 39187 — the preloaded `review-heal` skill gained the CI trust probe wiring (`checks_untrusted[]`/`ci_untrusted` §U4 state vars and probe-and-classify block, the new `ci_untrusted` READY-blocker/ESCALATED branches, the READY-redefinition sentence, the Terminal-states bullet, and two new Pinned Canonical Names rows) plus `agents/review-pr.md`'s matching outcome-model bullet — a real new contract (a new fail-safe live-infra probe script + its drain wiring), not bloat; measured 33893 → 35624 mid-PR, breaching by 1010. Restored the same ~10% margin per the raise rule (ceil(35624×1.10)=39187). **Re-measured again (no further raise) after PR #266 review round 1 fixes** (replacing the free-text job/step-name pattern match with the structured `startup_failure` conclusion signal, plus the `detailsUrl`→`run_id` derivation line): measured moved 35624 → 35873 (+249), still 3314 proxy tokens of headroom against the unchanged 39187 budget — the table cell above reflects this live end-of-PR figure.
 >
 > **Raise log (no-self-matching-wait, 2026-10-08):** `review-pr` 39187 → 43235 — the preloaded `review-heal` skill's two fix-worker `Task` prompts (default loop and until-mergeable drain) each gained one WAITING sentence: redirect long test output to a file, block on a backgrounded run with the project's own wait command or a bounded loop on its end marker, and never wait with a `pgrep -f`/`pkill -f` whose pattern is in the waiter's own command line (the whole line is one `<shell> -c` process, so it matches itself and never exits; two fix-worker waiters ran 80 and 18 minutes on 2026-10-08). A real new contract, pinned by `loomwright/scripts/test-no-self-matching-wait.sh`. Measured 39100 → 39304, breaching by 117; restored ~10% per the raise rule (ceil(39304 × 1.10) = 43235).
@@ -729,7 +731,7 @@ Mirror of `.skills` in `prompt-token-budgets.json` (gate-checked the same way as
 | `preflight-sync` | 5790 | 5263 |
 | `product-discovery` | 2059 | 1871 |
 | `quality-checklist` | 4262 | 3874 |
-| `review-heal` | 24186 | 21987 |
+| `review-heal` | 27451 | 24955 |
 | `rules` | 18926 | 17205 |
 | `self-heal-advisory` | 42578 | 38707 |
 | `setup` | 10782 | 9801 |
@@ -764,7 +766,7 @@ Mirror of `.commands` in `prompt-token-budgets.json` (gate-checked the same way)
 | `product-owner` | 12779 | 11912 |
 | `propose` | 6018 | 5471 |
 | `red-team-reviewer` | 2046 | 1860 |
-| `review-pr` | 2574 | 2340 |
+| `review-pr` | 2947 | 2679 |
 | `rules` | 9081 | 8255 |
 | `setup` | 31199 | 28362 |
 | `supervisor` | 11348 | 10316 |

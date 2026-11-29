@@ -43,6 +43,7 @@ These names are **coined here**. Treat this section as authoritative; all other 
 | Rejected-instruction counter | **`rejected_instruction_like`** | Count of envelope bodies rejected as instruction-like, never obeyed (§"Untrusted-Text Envelope"). |
 | CI trust probe | **`scripts/ci-run-probe.sh`** | Read-only, bounded (`--max-probes`, default 5) live-infra probe for a single RED REQUIRED check-run: `ran` \| `untrusted_infra` \| `unknown`. |
 | Untrusted-check terminal state | **`ci_untrusted`** (`termination_reason`) | Only `checks_untrusted[]` blockers left ⇒ `ESCALATED`, never READY, never auto-fixed. |
+| PR claim (CLAIM.md v1) | **`claimed`** \| **`claim_unreadable`** \| **`claim_lost`** \| **`claim_holder_not_in_session`** (`termination_reason`); result field **`claim`**; driver flags **`--claim-holder <id>`** / **`--claim-outer`** | Both loops hold the PR claim through `scripts/adapters/pr-claim.sh` (§"Step 1", §U4); each claim exit is `ESCALATED` with no PR comment. `claim` values: `docs/result-schemas/review-heal-result.md`. |
 | Escalation cause | **`escalation_cause`** (`check_pending` \| `check_red_unrelated` \| `check_red` \| `findings` \| `other`) | WHY an `ESCALATED` drain stopped (§"Escalation cause"). Informational — never a gate input, never a merge permission. |
 
 ### `REVIEW_HEAL_RESULT` block
@@ -99,6 +100,7 @@ Before the loop runs, resolve the PR's head and get the working tree onto it. **
 - **Detached dispatched drain** (runs concurrent with an inline Phase 4.5 self-heal): the dispatcher already created an isolated worktree at the PR head SHA and launched the runner inside it. The runner therefore **does NOT run its own `git checkout "$HEAD_REF"`** and never checks out, stages or commits in the inline session's working tree.
 
 - The single input is the **PR URL**. `gh pr view <pr-url> --json headRefName` yields the head branch (`headRefName`).
+- **The PR claim, before any review (default loop; the `--until-mergeable` driver runs the same calls itself, §U4).** `pr-claim.sh` here is `bash "${CLAUDE_PLUGIN_ROOT}/scripts/adapters/pr-claim.sh"`. Run `pr-claim.sh scope <pr_url>` first: `skipped reason=<r>` ⇒ skip every claim call in this file and carry `claim: skipped_<r>`. In scope, resolve the holder with `pr-claim.sh holder` (plus `--holder <id>` when `--claim-holder` was given — never `--run-id`: the loop never generates a holder), then run `pr-claim.sh session-check <holder>`; `holder` exit 2 (no or invalid holder) or `session-check` exit 13 ⇒ `ESCALATED`, `termination_reason: claim_holder_not_in_session`, nothing read or written, naming the fix (start the session with `LOOMWRIGHT_CLAIM_HOLDER` set to `loomwright@<host>/<label>`, or use the detached dispatch, which sets it). Then `pr-claim.sh take <pr_url>`: exit 10 ⇒ `ESCALATED` `claimed`, `claim: held_by_other`, closing line `claimed by <holder>`, no new PR comment; exit 12 ⇒ `ESCALATED` `claim_unreadable`. A `pr-claim.sh` scope, holder, session-check or take call that is denied, exits with a code not named here, or prints nothing where it owes a line ends the run `ESCALATED` `claim_unreadable` (fail CLOSED) — never an unclaimed loop. A taken claim reads `claim: held`; the loop below keeps it, and every exit after a take runs `pr-claim.sh release <pr_url>` once (fail-SAFE). No claim exit posts a PR comment. The holder lives in the session env: no command the loop or its fix worker runs carries a `LOOMWRIGHT_CLAIM_HOLDER` assignment prefix.
 - The review scope is the PR diff: `git diff <base>...HEAD` for the PR's base branch (default `main`). The reviewer is told to scope to exactly this diff.
 
 ### Isolated worktree for the detached dispatched drain (PINNED)
@@ -130,6 +132,14 @@ issues_fixed = 0
 max_heal_iterations = 3            # default; bounded
 
 while heal_iterations < max_heal_iterations:
+  if claim held:                    # in scope, every iteration
+    r = pr-claim.sh renew-if-due <pr_url>
+    if r.exit == 11: r = pr-claim.sh take <pr_url>   # expired / not_held: retake once
+    if r.exit != 0:                  # 10 held by another, 12 unreadable, a refused retake, any other exit
+      decision = ESCALATED
+      termination_reason = claim_lost
+      claim = lost
+      break                          # nothing more is pushed; the release below still runs
   review = Task(
     subagent_type: "loomwright:code-reviewer",
     model: "sonnet",                 # only under /review-pr --cheap (the reviewer); omit the key otherwise
@@ -171,7 +181,8 @@ while heal_iterations < max_heal_iterations:
              writes, changed ordering, cross-session collisions, broken run-once guards, check-then-act
              races); fix any in this same pass. PRINT an observable `self_review:` line naming the risk
              classes checked and the result (`clean` | `fixed-in-pass: <what>`) — a fix that pushes with
-             no `self_review:` line is incomplete."
+             no `self_review:` line is incomplete.
+             CLAIM: immediately before the push run `bash <plugin root>/scripts/adapters/pr-claim.sh assert <pr_url>`; on a non-zero exit do NOT push — answer `{"pushed": false, "push_failed": "claim_lost — <the assert line>"}`."
   )
   # issues_fixed += number of findings addressed
   # Self-review gate (v14.43.0): the fix worker MUST print a `self_review:` line (risk classes checked +
@@ -187,6 +198,7 @@ if heal_iterations == max_heal_iterations and loop_decision != PASS:
   remaining_issues = len(fixable)
   post findings to PR (gh pr comment ...)
   notify (best-effort)
+pr-claim.sh release <pr_url>       # every exit after a take (PASS, ESCALATED, claim_lost), once; fail-SAFE
 ```
 
 ### Outcome model
@@ -386,6 +398,8 @@ max_probes = 5                      # default; --max-probes N overrides — boun
 severity_floor = "HIGH"             # default; --severity-floor overrides — TERMINATION-ONLY (see below), never a fix-time gate
 ```
 
+**The PR claim (CLAIM.md v1).** The driver's `start` step runs `pr-claim.sh` `scope`, `holder`, `session-check` and `take` (Step 1's rules; an in-scope session without the holder ends `claim_holder_not_in_session` before any claim read or write); every later call that advances a step runs `renew-if-due`; `decide` runs a full `renew` right before it prints the `fix worker` spawn, whose push list then carries the `pr-claim.sh assert` call; `finish` releases once unless `--claim-outer` (the caller holds the claim). The runner passes `--claim-holder "$LOOMWRIGHT_CLAIM_HOLDER"` when its env carries it; `/automate`'s owned drain passes `--claim-outer --claim-holder <holder>`. Out of scope the run is unchanged apart from the `claim: skipped_<reason>` line. The four claim exits post no PR comment (claim-guard would refuse it on another holder's PR); the notification still fires.
+
 **Which step executes what.** The driver's steps, in round order, and what each runs are the schema doc's step table (`docs/result-schemas/review-heal-next-step.md` §"Steps") — not restated here; every section of this skill that a step executes names it. Two contracts that lived only in the former pseudocode:
 
 - **CI trust probe (ci-trust-probe-01).** The driver's `probe` step runs `ci-run-probe.sh` on at most `max_probes` red required checks per round (one `gh api .../jobs` call per probed check, no pagination; a check beyond the bound stays an ordinary red required check). Only `untrusted_infra` changes anything: the check goes into `checks_untrusted[]` and leaves the FIX target pool — never spawn a fix worker against a check live evidence says never ran — but it stays a red required check, so READY stays unreachable while one exists (§"READY redefinition"). When those checks are the only remaining blockers, the `decide` step ends the drain `ESCALATED`, `termination_reason: ci_untrusted`.
@@ -449,7 +463,8 @@ A `rules_replay` finding is local repo data (the check text + binds via read-rul
              persistence/state/lifecycle/idempotency/concurrency (duplicated writes, changed ordering,
              cross-session collisions, broken run-once guards, check-then-act races); fix any in this same
              pass. PRINT an observable `self_review:` line naming the risk classes checked and the result
-             (`clean` | `fixed-in-pass: <what>`) — a fix that pushes with no `self_review:` line is incomplete."
+             (`clean` | `fixed-in-pass: <what>`) — a fix that pushes with no `self_review:` line is incomplete.
+             CLAIM: immediately before the push run `bash <plugin root>/scripts/adapters/pr-claim.sh assert <pr_url>`; on a non-zero exit do NOT push — answer `{"pushed": false, "push_failed": "claim_lost — <the assert line>"}`."
   )
   # Self-review gate (v14.43.0, drain): the drain fix worker MUST print a `self_review:` line (risk classes
   # checked + clean|fixed-in-pass). A missing line means the anticipatory self-review was skipped → treat the
@@ -511,7 +526,7 @@ Moved to `skills/review-heal/fallback-review.md` — read it only when the drive
 
 - **`READY`** — the READY redefinition above holds: required checks green AND review-producing (scoped) checks settled AND no unresolved validated bot findings across ALL channels AND no countable stamped `must`-rule check failing. Loop done; **PR left open for a human to merge** (merge-identical to `PASS`); "ready to merge" notification fired. `termination_reason: converged` (AC6).
 - **`READY` (`sub_floor_converged`)** — a round whose entire fixed yield was below `--severity-floor` terminates READY without a further all-channel re-scan, PROVIDED the SHA-bound confirming required-check pass (§"Termination-only severity floor") is green for the pushed commit. `termination_reason: sub_floor_converged` (AC6); **not** auto-merge-eligible (AC9).
-- **`ESCALATED`** — `--max-rounds` exhausted with signals remaining (`termination_reason: bound_hit`, AC6); OR only confirmed-but-not-auto-fixable (human-judgment) findings remain; OR a fail-closed condition tripped (any gated channel "unknown" — GraphQL thread query errored / truncated, issue-comment read errored, required-or-review-producing check-output fetch errored; required-check metadata unavailable without `--required-checks all-non-neutral` or a valid named set; a named check absent at the wait's bound, `required_check_absent`; the §U2.5 bounded wait elapsed with a required/review-producing check still in flight; OR — new — the AC11 confirming pass found the pushed SHA's required checks red/unreadable, `termination_reason` left unset); OR the round-ledger itself was unreadable (AC5, `termination_reason` left unset); OR the rules gate could not compute a verdict (`rules-gate-verdict.sh` `unresolved`/`unreadable` — `rules_gate_unresolved`, `termination_reason` left unset, automate-followups/07) or read `unstamped` after a countable fail earlier in the drain (`rules_fail_then_unstamped`, likewise unset — honest limit: the round-cap `check` runs before the rules read, so a sub-floor fall-through that exhausts `--max-rounds` ends `bound_hit` even when that condition also holds; still ESCALATED, only the cause label differs); OR — ci-trust-probe-01 — the only remaining READY-blockers are `untrusted_infra`-classified required checks (`termination_reason: ci_untrusted`), naming each check + its reason + a suggested (never executed) human re-run command. Findings posted to the PR, notifications fired, **PR left open**.
+- **`ESCALATED`** — `--max-rounds` exhausted with signals remaining (`termination_reason: bound_hit`, AC6); OR only confirmed-but-not-auto-fixable (human-judgment) findings remain; OR a fail-closed condition tripped (any gated channel "unknown" — GraphQL thread query errored / truncated, issue-comment read errored, required-or-review-producing check-output fetch errored; required-check metadata unavailable without `--required-checks all-non-neutral` or a valid named set; a named check absent at the wait's bound, `required_check_absent`; the §U2.5 bounded wait elapsed with a required/review-producing check still in flight; OR — new — the AC11 confirming pass found the pushed SHA's required checks red/unreadable, `termination_reason` left unset); OR the round-ledger itself was unreadable (AC5, `termination_reason` left unset); OR the rules gate could not compute a verdict (`rules-gate-verdict.sh` `unresolved`/`unreadable` — `rules_gate_unresolved`, `termination_reason` left unset, automate-followups/07) or read `unstamped` after a countable fail earlier in the drain (`rules_fail_then_unstamped`, likewise unset — honest limit: the round-cap `check` runs before the rules read, so a sub-floor fall-through that exhausts `--max-rounds` ends `bound_hit` even when that condition also holds; still ESCALATED, only the cause label differs); OR — ci-trust-probe-01 — the only remaining READY-blockers are `untrusted_infra`-classified required checks (`termination_reason: ci_untrusted`), naming each check + its reason + a suggested (never executed) human re-run command; OR the PR claim stopped it (`claimed`, `claim_unreadable`, `claim_lost`, `claim_holder_not_in_session` — §U4's claim paragraph; no PR comment). Findings posted to the PR, notifications fired, **PR left open**.
 
 There is **no `READY`-that-merges**. `READY` (either `termination_reason`) is terminal-stop-and-notify, exactly like `PASS`/`ESCALATED` (AC6). **No `gh pr merge` is ever issued (AC8).**
 

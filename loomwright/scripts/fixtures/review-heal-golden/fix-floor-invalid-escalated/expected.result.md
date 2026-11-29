@@ -19,6 +19,7 @@ REVIEW_HEAL_RESULT:
   postmortem_dispatched: true
   findings_validated: 0
   findings_dismissed: 0
+  claim: skipped_out_of_scope
   severity_floor: HIGH
   rejected_instruction_like: 0
   escalation_cause: other

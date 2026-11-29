@@ -23,7 +23,7 @@
   ],
   "lease_cases": [
     {"lease_until": "2026-11-28T12:30:00Z", "counts": true, "note": "the CLAIM.md form"},
-    {"lease_until": "2026-11-28T12:30:00.123Z", "counts": true, "note": "Date.parse accepts a fraction; the helper truncates it, so a marker Orca counts is never missed"},
+    {"lease_until": "2026-11-28T12:30:00.123Z", "counts": false, "divergence": "claim_ts_date_parse", "note": "fraction: the strict lease_until form has none (loomwright-orca#14); the helper no longer truncates it (fixtures/lease-until-vectors.json); Date.parse counts it"},
     {"lease_until": "2026-11-28T12:30:00+00:00", "counts": false, "divergence": "claim_ts_date_parse", "note": "offset form: unparseable for the helper (CLAIM.md requires the Z suffix); Date.parse counts it"},
     {"lease_until": "2026-11-28T12:30Z", "counts": false, "divergence": "claim_ts_date_parse", "note": "minute precision: CLAIM.md requires seconds; Date.parse counts it"},
     {"lease_until": "2026-11-28T12:30:00", "counts": false, "divergence": "claim_ts_date_parse", "note": "no Z: CLAIM.md requires UTC with the Z suffix; Date.parse counts it as a local time"},

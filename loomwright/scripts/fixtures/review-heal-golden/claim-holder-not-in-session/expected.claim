@@ -1,0 +1,3 @@
+unset	scope https://github.com/acme/widgets/pull/7
+unset	holder
+unset	session-check loomwright@test/golden

@@ -25,6 +25,8 @@ Runs the standalone PR review-and-heal loop against an existing PR URL and leave
 | `--no-auto-postmortem` | No | postmortem on (churn-gated) | No `/pr-postmortem` is dispatched regardless of churn (config: `auto_postmortem: false`). Only meaningful with `--until-mergeable`. |
 | `--postmortem-churn-threshold N` | No | `2` | Fix-cycle trigger bar for the churn-gated postmortem tail (config: `.postmortem_churn_threshold`). Only meaningful with `--until-mergeable`. |
 | `--max-probes N` | No | `5` | Red required checks probed per round by `scripts/ci-run-probe.sh`. Only meaningful with `--until-mergeable`. |
+| `--claim-holder <id>` | No | `$LOOMWRIGHT_CLAIM_HOLDER` | The PR claim's holder (`loomwright@<host>/<label>`) for BOTH loops — a `--start drain` flag under `--until-mergeable`, persisted for the run. It must equal the session's `LOOMWRIGHT_CLAIM_HOLDER` (`pr-claim.sh session-check`); in scope a session without it ends `ESCALATED` `claim_holder_not_in_session` before any claim read or write. Out of scope (owner not in `LOOMWRIGHT_CLAIM_OWNERS`, or no `gh`) nothing changes but a `claim: skipped_<reason>` result line. Authority: `review-heal` skill §"Step 1". |
+| `--claim-outer` | No | off | `--until-mergeable` only: the caller (`/automate`'s owned drain) already holds the claim — the driver takes it (renewing ours), renews it, and never releases it. |
 | `--cheap` | No | off | Cost profile for BOTH loops: the reviewer, fix-worker and earned-fallback Task spawns carry `model: "sonnet"`; absent ⇒ none carries a `model`. Rows and the routed-seat N/A: `docs/ARCHITECTURE_CONTRACTS.md` §"Cost Profiles". |
 
 ## What This Does

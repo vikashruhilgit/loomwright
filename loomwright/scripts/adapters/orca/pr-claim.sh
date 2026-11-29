@@ -20,6 +20,7 @@
 #                                                        label, send the handoff (PARK below)
 #   pr-claim.sh holder        [--holder <id>] [--run-id <id>]   print the resolved holder id
 #   pr-claim.sh session-check <holder>                   0 iff $LOOMWRIGHT_CLAIM_HOLDER is <holder>
+#   pr-claim.sh scope         <pr_url>                   print in_scope or skipped reason=… (SCOPE)
 #   <pr_url> is https://github.com/<owner>/<repo>/pull/<n>.
 #
 # HOLDER: --holder <id>, else $LOOMWRIGHT_CLAIM_HOLDER, else (`holder` only, with --run-id) the
@@ -31,10 +32,13 @@
 # space separated, case-insensitive; unset or blank = vikashruhilgit, the knob claim-guard reads), or
 # no gh binary (${LOOMWRIGHT_GH_BIN:-gh}) ⇒ `skipped reason=out_of_scope|gh_unavailable`, exit 0.
 # The scope check runs BEFORE holder and lease validation, so an out-of-scope call is a total no-op.
+# `scope <pr_url>` is that same check and nothing else: in scope with gh present it prints `in_scope`;
+# otherwise the `skipped reason=…` line above; exit 0 either way, a bad <pr_url> exits 2. It makes no
+# GitHub call and validates no holder or lease, so a caller asks it instead of copying the owner rule.
 #
 # OUTPUT (one stdout line) and EXIT:
 #   0   taken holder= lease_until= comment=  | renewed … | not_due … | asserted … | released … |
-#       skipped reason=…  | <holder id> (holder) | nothing (session-check match)
+#       skipped reason=…  | in_scope (scope) | <holder id> (holder) | nothing (session-check match)
 #   2   usage: bad arguments, bad pr_url, invalid holder, LOOMWRIGHT_CLAIM_LEASE_MIN outside 10–120
 #   10  held holder=<theirs> kind= lease_until= [reason=lost-race]   (someone else holds it)
 #   11  expired | not_held | expiring   (no live claim of ours: take again)
@@ -46,7 +50,9 @@
 #
 # LEASE: LOOMWRIGHT_CLAIM_LEASE_MIN, default 60, 10–120 accepted (CLAIM.md's 120-minute soft cap),
 # so no marker is ever written with lease_until past now+120 min. Lease arithmetic is epoch seconds
-# in jq (now / todate / fromdateiso8601), never `date` flags (BSD and GNU differ).
+# in jq (now / todate / fromdateiso8601), never `date` flags (BSD and GNU differ). Every lease this
+# script writes is `todate` of whole epoch seconds: YYYY-MM-DDTHH:MM:SSZ, UTC, no fraction — the only
+# form the reader counts (lease_epoch_strict below).
 #
 # PARK (`release --parked`, loomwright-orca docs/HANDOFF.md §5; fail-SAFE, exit 0 on every path).
 # This is the ONLY code in loomwright/ that runs the Orca send or claim-step.js, or reads the Orca
@@ -108,7 +114,8 @@ GH_BIN="${LOOMWRIGHT_GH_BIN:-gh}"
 USAGE='usage: pr-claim.sh {take|renew|renew-if-due|assert|release} <pr_url> [--holder <id>]
        pr-claim.sh release <pr_url> --parked [--reason <text>] [--holder <id>]
        pr-claim.sh holder [--holder <id>] [--run-id <id>]
-       pr-claim.sh session-check <holder>'
+       pr-claim.sh session-check <holder>
+       pr-claim.sh scope <pr_url>'
 
 TMPD=""
 CUR_PID=""   # the watched child of the park, killed with its tree if this script exits early
@@ -260,6 +267,9 @@ case "$SUB" in
     printf '%s\n' "$HOLDER"
     exit 0 ;;
   take|renew|renew-if-due|assert|release) parse_flags "$@" ;;
+  scope)
+    parse_flags "$@"
+    [ "$HOLDER_FLAG_SET" = 0 ] || usage_fail "scope takes only <pr_url> (it resolves no holder)" ;;
   '') usage_fail "missing subcommand" ;;
   *) usage_fail "unknown subcommand: $SUB" ;;
 esac
@@ -292,6 +302,8 @@ if ! command -v "$GH_BIN" >/dev/null 2>&1; then
   [ "$PARKED" = 0 ] || park_note skipped skipped gh_unavailable
   printf 'skipped reason=gh_unavailable\n'; exit 0
 fi
+# `scope` is exactly the check above: no holder, lease, clock or GitHub call after it.
+if [ "$SUB" = scope ]; then printf 'in_scope\n'; exit 0; fi
 
 resolve_holder 0
 
@@ -344,14 +356,24 @@ err_is_404() { grep -qiE 'HTTP 404|Label does not exist|Not Found' "$TMPD/err" 2
 # Input: the slurped `gh api --paginate` pages. Output: every COUNTING marker, sorted by created_at
 # then comment id, each {id, holder, kind, lease_until, lease_epoch, live}. A marker counts only
 # when its author is OWNER/MEMBER/COLLABORATOR, the FIRST MARKER_RE match in the body has a valid
-# holder, a v1 kind and a parseable lease. lease_until parses in the second-precision `Z` form; a
-# `.<digits>Z` fraction is truncated first because the reference reader (Date.parse) counts it,
-# and missing a marker Orca counts would mean two holders. Any other form is unparseable.
+# holder, a v1 kind and a strict lease. lease_until counts only in the one form CLAIM.md writes,
+# YYYY-MM-DDTHH:MM:SSZ, AND only when it is a real UTC time: its epoch, formatted back with todate,
+# gives the same string (lease_epoch_strict; loomwright-orca#14). So 2026-02-30, 2027-02-29,
+# 24:00:00 and :60 never count, nor do a fraction (.000Z, .5Z), any offset, a lowercase z, a date
+# alone, no seconds, a leading space or RFC 1123. No fraction is truncated. The vectors are pinned in
+# fixtures/lease-until-vectors.json. GitHub's created_at only orders markers, so it keeps the
+# lenient parse (ts_epoch, which also takes a fraction).
 CLAIMS_JQ='
 def ts_epoch:
   if type == "string"
      and test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z\\z")
   then (sub("\\.[0-9]+Z\\z"; "Z") | try fromdateiso8601 catch null)
+  else null end;
+def lease_epoch_strict:
+  if type == "string"
+     and test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z")
+  then (. as $s | (try fromdateiso8601 catch null)
+        | if . == null then null elif (todate == $s) then . else null end)
   else null end;
 if all(.[]; type == "array") then (add // []) else error("a comments page is not an array") end
 | [ .[]
@@ -367,7 +389,7 @@ if all(.[]; type == "array") then (add // []) else error("a comments page is not
     | (.[0].captures | map(.string)) as [$h, $k, $l]
     | select($h | test("\\A[A-Za-z0-9._:@/+-]{1,100}\\z"))
     | select($k == "orca-bot" or $k == "loomwright")
-    | ($l | ts_epoch) as $le
+    | ($l | lease_epoch_strict) as $le
     | select($le != null)
     | {id: $c.id, holder: $h, kind: $k, lease_until: $l, lease_epoch: $le,
        created_epoch: $ce, live: ($le > $now)}

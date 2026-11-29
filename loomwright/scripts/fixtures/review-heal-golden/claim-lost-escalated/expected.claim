@@ -1,0 +1,7 @@
+unset	scope https://github.com/acme/widgets/pull/7
+unset	holder
+unset	session-check loomwright@test/golden
+loomwright@test/golden	take https://github.com/acme/widgets/pull/7
+loomwright@test/golden	renew-if-due https://github.com/acme/widgets/pull/7
+loomwright@test/golden	renew https://github.com/acme/widgets/pull/7
+loomwright@test/golden	release https://github.com/acme/widgets/pull/7

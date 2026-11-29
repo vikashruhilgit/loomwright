@@ -1,0 +1,37 @@
+{
+  "contract": "loomwright-orca docs/CLAIM.md v1, marker lease_until (strict form, loomwright-orca#14 4fc7093)",
+  "rule": "a lease_until counts only when it matches accept_re AND round-trips: its epoch, formatted back as YYYY-MM-DDTHH:MM:SSZ, is the same string",
+  "accept_re": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+  "now": "2026-01-01T00:00:00Z",
+  "now_note": "every vector is later than now, so a reject that a lenient parser accepted would read LIVE and the reject leg would see it",
+  "accept": [
+    {"lease_until": "2026-11-28T12:30:00Z", "note": "the CLAIM.md form"},
+    {"lease_until": "2026-11-28T00:00:00Z", "note": "midnight"},
+    {"lease_until": "2026-12-31T23:59:59Z", "note": "last second of the year"},
+    {"lease_until": "2028-02-29T12:00:00Z", "note": "leap day of a leap year"},
+    {"lease_until": "2030-01-01T00:00:00Z", "note": "a later year"}
+  ],
+  "reject": [
+    {"lease_until": "2026-02-30T12:00:00Z", "why": "no 30 February (a lenient parse rolls it to 2 March)"},
+    {"lease_until": "2027-02-29T12:00:00Z", "why": "2027 is not a leap year"},
+    {"lease_until": "2026-11-31T12:00:00Z", "why": "no 31 November"},
+    {"lease_until": "2026-13-28T12:30:00Z", "why": "no month 13"},
+    {"lease_until": "2026-11-28T24:00:00Z", "why": "hour 24"},
+    {"lease_until": "2026-11-28T12:60:00Z", "why": "minute 60"},
+    {"lease_until": "2026-11-28T12:30:60Z", "why": "second 60 (a lenient parse rolls it to the next minute)"},
+    {"lease_until": "2026-11-28T12:30:00", "why": "no Z"},
+    {"lease_until": "2026-11-28T12:30:00.000Z", "why": "fractional seconds"},
+    {"lease_until": "2026-11-28T12:30:00.5Z", "why": "fractional seconds"},
+    {"lease_until": "2026-11-28T12:30:00.123Z", "why": "fractional seconds"},
+    {"lease_until": "2026-11-28T12:30:00+00:00", "why": "an offset, even +00:00"},
+    {"lease_until": "2026-11-28T07:30:00-05:00", "why": "an offset"},
+    {"lease_until": "2026-11-28T12:30:00z", "why": "lowercase z"},
+    {"lease_until": "2026-11-28t12:30:00Z", "why": "lowercase t"},
+    {"lease_until": "2026-11-28", "why": "date only"},
+    {"lease_until": "2026-11-28T12:30Z", "why": "no seconds"},
+    {"lease_until": "+002026-11-28T12:30:00Z", "why": "extended year"},
+    {"lease_until": " 2026-11-28T12:30:00Z", "why": "a leading space"},
+    {"lease_until": "Sat, 28 Nov 2026 12:30:00 GMT", "why": "RFC 1123"},
+    {"lease_until": "soon", "why": "not a timestamp"}
+  ]
+}
