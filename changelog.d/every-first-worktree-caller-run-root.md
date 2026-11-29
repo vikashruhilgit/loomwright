@@ -1,6 +1,6 @@
 <!-- bump: minor -->
 Every other script that read the first listed worktree now uses the run root
-The previous release moved the state, log, ledger and run-lock writers onto `run-root.sh`. The remaining scripts
+This release also moves the state, log, ledger and run-lock writers onto `run-root.sh` (#1016). The remaining scripts
 that picked "their" checkout from the first entry of `git worktree list --porcelain` now follow the same rule.
 Run in a linked worktree, `automate-helpers.sh meta-entry` and `meta-sync.sh` with no `--root` pulled the
 metadata branch into the primary checkout (seen on 2026-11-28 from the linked worktree `yellowtail`). They now
