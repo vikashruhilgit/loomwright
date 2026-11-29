@@ -2901,6 +2901,17 @@ ns_drain_owned() {
       if (seg && index(x, "owned drain started") == 1 && index(x, "(fix-now re-drain)") == 0) own = 1 }
     END { exit (own ? 0 : 1) }'
 }
+# ns_item_gate_line — the gate line recorded after this item's park: the last `dismissed decisions (asked
+# after the park|not asked) — ` line of this item's segment since its last picked line (ns_drain_owned's
+# segment rule), printed without its prefix; empty when this item has none (another item's line never counts)
+ns_item_gate_line() {
+  ns_section '## Progress' | NS_I="${ITEM#./}" awk '
+    BEGIN { it = ENVIRON["NS_I"] }
+    { x = $0; sub(/^- /, "", x); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
+      if (index(x, "picked ") == 1) { p = substr(x, 8); sub(/[ ;,].*/, "", p); sub(/^\.\//, "", p); seg = (p == it); gl = ""; next }
+      if (seg && match($0, /^- [^ ]+ dismissed decisions (asked after the park|not asked) — /)) gl = substr($0, RLENGTH + 1) }
+    END { print gl }'
+}
 ns_drain_reset() { # a new drain: forget the previous drain's report and its once-keys (its hash is kept as
   # prev_drain_report_hash: that report re-sent as the new drain's is a replay, never the new drain's)
   local h; h="$(st drain_report_hash)"
@@ -3486,8 +3497,8 @@ ns_decide() {
     if [ "$n" = 0 ] && [ -z "$(ns_undecided)" ]; then ns_emit_park decide "parked; nothing to decide"; return 0; fi
     if ns_interactive; then
       gl="$(st ask_gate_line)"
-      if [ -z "$gl" ]; then # a gate line already recorded after the park (a crash, or a case starting here)
-        gl="$(ns_section '## Progress' | sed -nE 's/^- [^ ]+ dismissed decisions (asked after the park|not asked) — //p' | tail -n 1)"
+      if [ -z "$gl" ]; then # a gate line already recorded after this item's park (a crash, or a case starting here)
+        gl="$(ns_item_gate_line)"
       fi
       if [ -z "$gl" ]; then
         gl="$(bash "$H" park-ask-gate "$RF" "$ITEM" "$PR" --wait 75 2>/dev/null | tail -n 1)"

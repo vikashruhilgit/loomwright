@@ -333,14 +333,15 @@ cs_fixture() {
 CRF="$CWD/r.md"
 NULL_ITEM="- item: null | status: null | pr: null | branch: null"
 
-# B10a. byte-diff: only the item + pause_reason lines change; owned_drain_*/pending_decisions untouched.
+# B10a. byte-diff: only the item + pause_reason lines change and — the item changed — the previous item's
+#       pending_decisions line is dropped; owned_drain_* and every other line untouched.
 cs_fixture "$CRF" "$NULL_ITEM"; cp "$CRF" "$CWD/before"
 run_h bash "$H" current-set "$CRF" --item a.md --status running --pr null --branch null --pause-reason null
 if [ "$RUN_RC" -eq 0 ] && grep -qxF -- '- item: a.md | status: running | pr: null | branch: null' "$CRF" \
-   && grep -qxF -- '- pause_reason: null' "$CRF" \
-   && [ "$(diff "$CWD/before" "$CRF" | grep -c '^[<>]')" = 4 ] \
-   && cmp -s <(grep -vE '^- (item|pause_reason):' "$CWD/before") <(grep -vE '^- (item|pause_reason):' "$CRF"); then
-  ok "current-set: only the ## Current item + pause_reason lines change (owned_drain_*/pending_decisions and every other line byte-unchanged)"
+   && grep -qxF -- '- pause_reason: null' "$CRF" && ! grep -q '^- pending_decisions:' "$CRF" \
+   && [ "$(diff "$CWD/before" "$CRF" | grep -c '^[<>]')" = 5 ] \
+   && cmp -s <(grep -vE '^- (item|pause_reason|pending_decisions):' "$CWD/before") <(grep -vE '^- (item|pause_reason):' "$CRF"); then
+  ok "current-set: only the ## Current item + pause_reason lines change and the changed item drops pending_decisions (owned_drain_* and every other line byte-unchanged)"
 else
   no "current-set byte-diff wrong (rc=$RUN_RC): $(diff "$CWD/before" "$CRF" | tr '\n' '|')"
 fi
@@ -418,7 +419,7 @@ fi
 cs_fixture "$CRF" "- reason_hint: rate_limit" "-"
 bash "$H" current-set "$CRF" --item a.md --status running --pause-reason awaiting_merge >/dev/null 2>&1
 cs_blk="$(awk '/^## Current/{c=1;next} /^## /{c=0} c' "$CRF" | tr '\n' '|')"
-[ "$cs_blk" = "- item: a.md | status: running | pr: null | branch: null|- reason_hint: rate_limit|- owned_drain_started: t9 | owned_drain_result: READY | suppressed_default_dispatch: true|- pending_decisions: 2 | fix_now_reentered: false|- pause_reason: awaiting_merge|" ] \
+[ "$cs_blk" = "- item: a.md | status: running | pr: null | branch: null|- reason_hint: rate_limit|- owned_drain_started: t9 | owned_drain_result: READY | suppressed_default_dispatch: true|- pause_reason: awaiting_merge|" ] \
   && ok "current-set: absent item line inserted under the heading, absent pause_reason appended inside the block" || no "current-set insertion wrong: $cs_blk"
 
 # B10g. progress-append current_not_set guard (exit 3, line still appended).

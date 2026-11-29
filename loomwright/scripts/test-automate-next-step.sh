@@ -2885,6 +2885,22 @@ build_mutant2() {
   [ -s "$m" ] && ! cmp -s "$DRIVER" "$m" && bash -n "$m" 2>/dev/null || { echo "second edit failed its gates" >&2; return 1; }
   echo "$m"
 }
+# build_rf_mutant <name> <exact line> — a scripts/ dir whose automate-helpers.d/runfile.sh lacks <exact line> (every
+# other scripts/ and automate-helpers.d/ entry a symlink, so its automate-next-step.sh runs against the mutant
+# too); prints its automate-helpers.sh path; gated like build_mutant: the line once (whole-line match), the mutant
+# non-empty, differing, bash -n
+build_rf_mutant() {
+  local d="$WORK/mut-$1" e l="$2" f="$HERE/automate-helpers.d/runfile.sh" c
+  # a fresh dir every time (build_mutant's rule): never re-link into a reused one
+  rm -rf "$d"; mkdir -p "$d/automate-helpers.d"
+  for e in "$HERE"/*; do [ "${e##*/}" = automate-helpers.d ] || ln -s "$e" "$d/${e##*/}"; done
+  for e in "$HERE/automate-helpers.d"/*; do [ "${e##*/}" = runfile.sh ] || ln -s "$e" "$d/automate-helpers.d/${e##*/}"; done
+  c="$(grep -cxF -- "$l" "$f")"
+  [ "$c" = 1 ] || { echo "drop line occurs $c time(s)" >&2; return 1; }
+  grep -vxF -- "$l" "$f" > "$d/automate-helpers.d/runfile.sh"
+  [ -s "$d/automate-helpers.d/runfile.sh" ] && ! cmp -s "$f" "$d/automate-helpers.d/runfile.sh" && bash -n "$d/automate-helpers.d/runfile.sh" || { echo "mutant gates failed" >&2; return 1; }
+  printf '%s/automate-helpers.sh' "$d"
+}
 
 # ======================================================================================
 echo "== test-automate-next-step.sh — driver: $DRIVER — $PG_LABEL"

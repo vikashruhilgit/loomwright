@@ -22,6 +22,9 @@ fi
 #   AC6/AC24  drain-result: a fix-now re-drain rewrites the line in place (its sha + tr); a READY report with no
 #         ready_sha is refused at --result (exit 2, no line); an item-form current-set that changes the item drops it
 #         (runfile.sh)
+#   PEND  (pending-decisions brief AC1/AC5) two items: item 1's ## Current with `- pending_decisions: … |
+#         fix_now_reentered: true`, then the PICK write of item 2 + its picked line ⇒ the line is gone (ready_sha too);
+#         a same-item current-set keeps it (runfile.sh)
 #   AC7–AC10, AC15  the guard parks (head moved, late feedback, behind_by, checkout off the head, no line), never
 #         calling gate-eval; a comment 1 s before ready_at does not park
 #   AC11  the run lock is held across gate-eval (a lock-less acquire — a merge watcher's closeout — is refused
@@ -162,6 +165,19 @@ mp_ac24() {
   bash "$m" current-set "$CASE_RF" --item "$MP_ITEM" --status running >/dev/null 2>&1 && grep -q '^- ready_sha: ' "$CASE_RF" || { LEG_MSG="a same-item current-set dropped the line"; return 1; }
   bash "$m" current-set "$CASE_RF" --item .supervisor/requirements/parallel-automate/18-backlog-board-and-right-size.md --status running >/dev/null 2>&1 \
     && ! grep -q '^- ready_sha: ' "$CASE_RF" || { LEG_MSG="an item change kept the line"; return 1; }
+}
+# mp_pend <driver> [helper] — AC1/AC5 of the pending-decisions brief: the decision line is item 1's own
+mp_pend() {
+  local m="${2:-$HERE/automate-helpers.sh}" i2=.supervisor/requirements/parallel-automate/18-backlog-board-and-right-size.md
+  mp_new || { LEG_MSG="scratch"; return 1; }
+  sed 's/^- pending_decisions: .*/- pending_decisions: 2 | fix_now_reentered: true/' "$CASE_RF" > "$CASE_RF.t" && mv "$CASE_RF.t" "$CASE_RF"
+  grep -qxF -- '- pending_decisions: 2 | fix_now_reentered: true' "$CASE_RF" || { LEG_MSG="scratch: no item-1 pending line"; return 1; }
+  bash "$m" current-set "$CASE_RF" --item "$MP_ITEM" --status running --pause-reason null >/dev/null 2>&1 \
+    && grep -qxF -- '- pending_decisions: 2 | fix_now_reentered: true' "$CASE_RF" || { LEG_MSG="a same-item current-set dropped the pending_decisions line"; return 1; }
+  bash "$m" current-set "$CASE_RF" --item "$i2" --status running --pr null --branch null --pause-reason null >/dev/null 2>&1 \
+    && bash "$m" progress-append "$CASE_RF" "2026-10-15T10:50:00Z picked $i2" >/dev/null 2>&1 || { LEG_MSG="the PICK write of item 2 failed"; return 1; }
+  ! grep -q '^- pending_decisions: ' "$CASE_RF" && ! grep -q '^- ready_sha: ' "$CASE_RF" && grep -q "^- item: $i2 | status: running | pr: null | branch: null$" "$CASE_RF" \
+    || { LEG_MSG="the PICK of item 2 kept item 1's line(s): $(grep -E '^- (pending_decisions|ready_sha):' "$CASE_RF" | tr '\n' ';')"; return 1; }
 }
 mp_ac7() { # the checkout and the live head agree, so only the recorded ready_sha can differ
   local drv; drv="$(mp_spy "$1")" && mp_new "- ready_sha: 2222222222222222222222222222222222222222 | ready_at: $MP_RA | termination_reason: converged" || { LEG_MSG="scratch"; return 1; }
@@ -340,6 +356,7 @@ for mp_leg in "AC1:mp_ac1:MERGE ⇒ gate-eval once, closeout once WITH its trail
   "AC5:mp_ac5:--resume first, then the entry ⇒ the ctx carries the recorded ready_sha, READY and termination_reason" \
   "AC6:mp_ac6:a fix-now re-drain rewrites the ready line in place (its sha and termination_reason, one line)" \
   "AC24:mp_ac24:a READY re-drain report without ready_sha ⇒ exit 2 naming ready_sha, no line; an item change drops it, a same-item current-set keeps it" \
+  "PEND:mp_pend:the PICK write of item 2 drops item 1's pending_decisions line (fix_now_reentered: true) and its ready_sha; a same-item current-set keeps it" \
   "AC7:mp_ac7:the live head is not ready_sha ⇒ PARK: head_sha_moved, a person must decide, no gate-eval" \
   "AC8:mp_ac8:a comment / review after ready_at ⇒ ready_stale_feedback, no gate-eval (a comment 1 s before does not park — AC1)" \
   "AC9:mp_ac9:compare behind_by > 0 ⇒ base_moved_since_ready, no gate-eval" \
@@ -362,7 +379,7 @@ for mp_leg in "AC1:mp_ac1:MERGE ⇒ gate-eval once, closeout once WITH its trail
 done
 
 # PIN — each leg turns red under its own mutant (the brief's Pin mutations rows; every mutant gated on its anchor
-# once, non-empty, differs, bash -n — build_mutant / mp_rf_mutant)
+# once, non-empty, differs, bash -n — build_mutant / build_rf_mutant)
 if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
   mp_pin() { # <name> <leg fn> <anchor> <replacement> <what>
     local m; LEG_MSG=""
@@ -370,17 +387,6 @@ if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
       if "$2" "$m"; then no "MP pin $1: the leg stayed green with $5"
       else ok "MP pin $1: $5 ⇒ the leg turns red (${LEG_MSG:0:120})"; fi
     else no "MP pin $1: mutant not built ($5)"; fi
-  }
-  # mp_rf_mutant — a scripts/ dir whose automate-helpers.d/runfile.sh lacks the `- ready_sha:` drop line
-  mp_rf_mutant() {
-    local d="$WORK/mut-mp-rf" e l='    c && dready == 1 && /^- ready_sha:/ { next }' f="$HERE/automate-helpers.d/runfile.sh"
-    rm -rf "$d"; mkdir -p "$d/automate-helpers.d"
-    for e in "$HERE"/*; do [ "${e##*/}" = automate-helpers.d ] || ln -s "$e" "$d/${e##*/}"; done
-    for e in "$HERE/automate-helpers.d"/*; do [ "${e##*/}" = runfile.sh ] || ln -s "$e" "$d/automate-helpers.d/${e##*/}"; done
-    [ "$(grep -cxF -- "$l" "$f")" = 1 ] || { echo "drop line occurs $(grep -cxF -- "$l" "$f") time(s)" >&2; return 1; }
-    grep -vxF -- "$l" "$f" > "$d/automate-helpers.d/runfile.sh"
-    [ -s "$d/automate-helpers.d/runfile.sh" ] && ! cmp -s "$f" "$d/automate-helpers.d/runfile.sh" && bash -n "$d/automate-helpers.d/runfile.sh" || { echo "mutant gates failed" >&2; return 1; }
-    printf '%s/automate-helpers.sh' "$d"
   }
   mp_pin AC5s mp_ac5 '  rs="$(ns_kv "$l" ready_sha)"' '  rs="$(st ready_sha)"' 'ready_sha read from the sidecar'
   mp_pin AC5t mp_ac5 '  tr="$(ns_kv "$l" termination_reason)"' '  tr="$(st termination_reason)"' 'termination_reason read from the sidecar'
@@ -412,8 +418,13 @@ if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
   mp_pin AC18g mp_ac18 '    merged) st_set mp_how already; NEXT=merge-closeout ;;' '    merged) st_set mp_how already; NEXT=merge-gate ;;' 'a MERGED PR sent to gate-eval first'
   mp_pin LEFT mp_left 'st_set leftovers "$cls"; st_set after_leftover merge-finish; NEXT=leftover' 'st_set leftovers "$cls"; NEXT=leftover' 'after_leftover left unset (checkoff → terminate → running)'
   LEG_MSG=""
-  if mp_rfm="$(mp_rf_mutant)"; then
+  if mp_rfm="$(build_rf_mutant mp-rf '    c && dready == 1 && /^- ready_sha:/ { next }')"; then
     if mp_ac24 "$DRIVER" "$mp_rfm"; then no "MP pin AC24d: the leg stayed green with runfile.sh's - ready_sha: drop line deleted"
     else ok "MP pin AC24d: runfile.sh's - ready_sha: drop line deleted ⇒ the leg turns red (${LEG_MSG:0:120})"; fi
   else no "MP pin AC24d: runfile mutant not built"; fi
+  LEG_MSG=""
+  if mp_rfm="$(build_rf_mutant mp-rf-pend '    c && dpend == 1 && /^- pending_decisions:/ { next }')"; then
+    if mp_pend "$DRIVER" "$mp_rfm"; then no "MP pin PEND: the leg stayed green with runfile.sh's - pending_decisions: drop line deleted"
+    else ok "MP pin PEND: runfile.sh's - pending_decisions: drop line deleted ⇒ the leg turns red (${LEG_MSG:0:120})"; fi
+  else no "MP pin PEND: runfile mutant not built"; fi
 fi

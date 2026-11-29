@@ -29,6 +29,14 @@ fi
 #         undecided, the named outcome kept, no fix-now recorded or spawned; below-MEDIUM still followed up `auto`
 #   LOCK  a refused post-park run lock ⇒ nothing written, the drafts undecided (never a guessed decision)
 #   GATE  a post-park `refuse — …` gate line ⇒ nothing asked, nothing written (park-ask-gate's contract)
+#   TWO legs (the pending-decisions brief; db_two builds the two-item run: item 1's ## Current with
+#         `- pending_decisions: 0 | fix_now_reentered: true` + its Progress lines, then the PICK write of item 2 and
+#         item 2's own picked / park lines — the parked case is item 2):
+#   TWO2  AC2/AC3  item 1 used its fix-now re-drain ⇒ item 2's decide step records fixnow_offer: true and asks
+#         AUT-DISMISS (never "followed up automatically"); `Fix all listed on this PR` ⇒ item 2's re-drain spawn
+#   TWO4  AC4  item 1's gate line (`ask — fix-now unavailable: PR MERGED`) and none of item 2's own ⇒ park-ask-gate
+#         runs for item 2 (its line written in item 2's segment) and AUT-DISMISS is asked
+#   TWO6  AC6  item 2's own gate line recorded after its park ⇒ read back, park-ask-gate not re-run
 #   PIN   each leg above turns red under its own mutant of the driver (the brief's Pin mutations, plus AC5/AC8/AC9)
 echo "-- DB. dismissed findings: silent follow-up, one batched AUT-DISMISS ask, PICK auto-follow-up, park report"
 
@@ -327,6 +335,76 @@ db_refuse() {
   return 0
 }
 
+# db_two <helper> <item 1's gate line text> <keep|drop: item 2's own recorded gate line> — the two-item run
+# (the requirement's evidence shape) on the parked case: item 1 (a checked-off row) parked with its fix-now
+# re-drain used, then the PICK write of item 2 exactly as ns_picked issues it, then item 2's park
+DB_I1=.supervisor/requirements/twin-remediation/08b-single-lane-sequential.md
+DB_PR1=https://github.com/vikashruhilgit/loomwright/pull/550
+db_two() {
+  local h="$1" l i2 pr2 br2
+  db_post || return 1
+  l="$(grep -m1 '^- item: ' "$CASE_RF")"
+  i2="$(printf '%s' "$l" | sed -n 's/^- item: \([^ ]*\) .*/\1/p')"; pr2="$(printf '%s' "$l" | sed -n 's/.* | pr: \([^ ]*\) .*/\1/p')"
+  br2="$(printf '%s' "$l" | sed -n 's/.* | branch: \([^ ]*\)$/\1/p')"
+  [ -n "$i2" ] && [ -n "$pr2" ] && [ -n "$br2" ] || return 1
+  # item 1's Progress segment, ahead of item 2's own picked line (the case's)
+  DB_K="$3" DB_G1="$2" DB_I1="$DB_I1" DB_P1="$DB_PR1" awk 'BEGIN { k = ENVIRON["DB_K"]; g = ENVIRON["DB_G1"]; i = ENVIRON["DB_I1"]; p = ENVIRON["DB_P1"] }
+    k == "drop" && / dismissed decisions asked after the park — / { next }
+    { print }
+    $0 == "## Progress" { print "- 2026-10-15T01:00:00Z picked " i
+      print "- 2026-10-15T02:00:00Z parked awaiting_merge " p " — 1 dismissed decision(s) pending"
+      print "- 2026-10-15T02:01:00Z dismissed decisions asked after the park — " g
+      print "- 2026-10-15T02:05:00Z owned drain started (fix-now re-drain) — /review-pr " p " --until-mergeable --no-auto-postmortem @ 1111111" }' \
+    "$CASE_RF" > "$CASE_RF.t" && mv "$CASE_RF.t" "$CASE_RF" || return 1
+  # item 1's ## Current: parked, its decision line saying its one fix-now re-drain is used
+  bash "$h" current-set "$CASE_RF" --item "$DB_I1" --status awaiting_merge --pr "$DB_PR1" --branch feature/tr08b --pause-reason awaiting_merge >/dev/null 2>&1 || return 1
+  awk '/^## / { c = ($0 == "## Current") } c && index($0, "- pending_decisions:") == 1 { next } { print }
+    c && index($0, "- owned_drain_started:") == 1 { print "- pending_decisions: 0 | fix_now_reentered: true" }' "$CASE_RF" > "$CASE_RF.t" && mv "$CASE_RF.t" "$CASE_RF" || return 1
+  grep -qxF -- '- pending_decisions: 0 | fix_now_reentered: true' "$CASE_RF" || return 1
+  # the PICK write of item 2 (ns_picked's), then item 2's park
+  bash "$h" current-set "$CASE_RF" --item "$i2" --status running --pr null --branch null --pause-reason null >/dev/null 2>&1 || return 1
+  bash "$h" current-set "$CASE_RF" --item "$i2" --status awaiting_merge --pr "$pr2" --branch "$br2" --pause-reason awaiting_merge >/dev/null 2>&1 || return 1
+  DB_NGATE0="$(db_ngate)"
+}
+db_ngate() { grep -c ' dismissed decisions \(asked after the park\|not asked\) — ' "$CASE_RF" | tr -d ' '; }
+db_sc() { jq -r --arg k "$1" '.[$k] // empty' "$CASE_ROOT/.supervisor/automate/$CASE_RUN.next-step.json" 2>/dev/null; }
+DB_OPEN_GATE='ask — fix-now allowed: PR OPEN, parked awaiting_merge, merge watcher armed'
+
+# TWO2 — AC2/AC3: item 1's used fix-now never reaches item 2: item 2 is offered fix-now, asked, and its re-drain spawns
+db_two2() {
+  local drv="$1" h="${2:-$H}"
+  db_two "$h" "$DB_OPEN_GATE" keep || { LEG_MSG="scratch"; return 1; }
+  db_call "$drv" "$CASE_DIR/seams.from"
+  [ "$DB_RC" = 0 ] && [ "$(db_jq -r .do)" = ask ] && [ "$(db_jq -r .gate)" = AUT-DISMISS ] && [ "$(db_sc fixnow_offer)" = true ] \
+    && ! grep -qF 'followed up automatically (no question)' <<<"$DB_OUT" && db_undecided "$DB_D0" \
+    || { db_fail "item 2 after item 1's fix-now: want fixnow_offer true + the AUT-DISMISS ask (fixnow_offer '$(db_sc fixnow_offer)', $(grep -m1 '^- pending_decisions:' "$CASE_RF"))"; return 1; }
+  db_call "$drv" "$CASE_DIR/seams.none" --result '{"answers":["Fix all listed on this PR"]}'
+  [ "$DB_RC" = 0 ] && db_jq -e --arg n "${DB_D0##*/}" '.do == "spawn" and .what == "fix-now re-drain" and .findings[0].draft == $n' >/dev/null \
+    && grep -qF -- "status: running" <(grep '^- item: ' "$CASE_RF") && [ "$(db_row "$DB_D0" | cut -f2)" = fix-now ] \
+    || { db_fail "item 2's Fix all: want its fix-now re-drain spawn (not refused as already used)"; return 1; }
+  return 0
+}
+# TWO4 — AC4: item 1's gate line is never item 2's: park-ask-gate runs for item 2
+db_two4() {
+  local drv="$1"
+  db_two "$H" "ask — fix-now unavailable: PR MERGED" drop || { LEG_MSG="scratch"; return 1; }
+  db_call "$drv" "$CASE_DIR/seams.from"
+  [ "$DB_RC" = 0 ] && [ "$(db_jq -r .gate)" = AUT-DISMISS ] && [ "$(db_sc ask_gate_line)" = "$DB_OPEN_GATE" ] \
+    && [ "$(db_ngate)" = $((DB_NGATE0 + 1)) ] \
+    && grep -q " dismissed decisions asked after the park — $DB_OPEN_GATE\$" <(sed -n '/ picked .*39a-sweep-and-janitor/,$p' "$CASE_RF") \
+    || { db_fail "item 2 with no gate line of its own: want park-ask-gate's line for item 2 (sidecar '$(db_sc ask_gate_line)', $(db_ngate) gate line(s), was $DB_NGATE0)"; return 1; }
+  return 0
+}
+# TWO6 — AC6: item 2's own recorded gate line (a crash / resume) is read back; park-ask-gate is not re-run
+db_two6() {
+  local drv="$1"
+  db_two "$H" "ask — fix-now unavailable: PR MERGED" keep || { LEG_MSG="scratch"; return 1; }
+  db_call "$drv" "$CASE_DIR/seams.from"
+  [ "$DB_RC" = 0 ] && [ "$(db_jq -r .gate)" = AUT-DISMISS ] && [ "$(db_sc ask_gate_line)" = "$DB_OPEN_GATE" ] && [ "$(db_ngate)" = "$DB_NGATE0" ] \
+    || { db_fail "item 2's own recorded gate line: want it read back, no new gate line (sidecar '$(db_sc ask_gate_line)', $(db_ngate) gate line(s), was $DB_NGATE0)"; return 1; }
+  return 0
+}
+
 for db_leg in "AC1:db_ac1:only LOW / INFO per-finding drafts ⇒ no question, each follow-up with the auto ledger column, all listed in the park's auto_followed_up + its message names the count and the hand-drop command" \
   "AC2:db_ac2:two MEDIUM + one LOW, fix-now available ⇒ ONE AUT-DISMISS question listing only the two MEDIUM (numbered, three labels); Fix selected (note 2) ⇒ that draft's fix-now spawn, the other MEDIUM and the LOW follow-up auto; post-park the D3 hand-off" \
   "AC3:db_ac3:PICK ⇒ no AUT-PENDING, the per-finding draft follow-up auto (interactive and --non-interactive); a refused --auto ⇒ AUT-PENDING is the fallback ask" \
@@ -336,7 +414,10 @@ for db_leg in "AC1:db_ac1:only LOW / INFO per-finding drafts ⇒ no question, ea
   "AC9:db_ac9:Fix selected with an empty / non-numeric / out-of-range / malformed note (or none) ⇒ exit 2, nothing written, the ask re-prints; n = 1 offers no Fix selected (answering it ⇒ exit 2)" \
   "AC10:db_ac10:can't ask (--non-interactive / cant_ask, pre- and post-park) ⇒ MEDIUM+ undecided, the named outcome kept, no fix-now; below-MEDIUM still follow-up auto" \
   "LOCK:db_lock:a refused post-park run lock ⇒ nothing written, every draft undecided" \
-  "GATE:db_refuse:a post-park refuse — gate line ⇒ nothing asked, nothing written"; do
+  "GATE:db_refuse:a post-park refuse — gate line ⇒ nothing asked, nothing written" \
+  "TWO2:db_two2:two items, item 1 used its fix-now re-drain ⇒ item 2 fixnow_offer true, the AUT-DISMISS ask, Fix all ⇒ its own re-drain spawn" \
+  "TWO4:db_two4:two items, only item 1's gate line in Progress ⇒ park-ask-gate runs for item 2 (its own line), AUT-DISMISS asked" \
+  "TWO6:db_two6:two items, item 2's own gate line recorded after its park ⇒ read back, park-ask-gate not re-run"; do
   LEG_MSG=""; db_id="${db_leg%%:*}"; db_rest="${db_leg#*:}"; db_fn="${db_rest%%:*}"; db_what="${db_rest#*:}"
   if "$db_fn" "$DRIVER"; then ok "DB $db_id: $db_what"; else no "DB $db_id: $LEG_MSG"; fi
 done
@@ -367,4 +448,11 @@ if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
     'the title spliced into the jq program instead of --arg'
   db_pin AC8 db_ac8 'low|info) return 0' 'low|info|unspecified) return 0' 'unspecified classed below MEDIUM'
   db_pin AC9 db_ac9 '[ "$w" -ge 1 ] && [ "$w" -le "$n" ] || return 1' 'true || return 1' 'the 1..n note range check skipped'
+  db_pin TWO4 db_two4 'seg = (p == it); gl = ""' 'seg = 1' "the gate-line fallback read run-wide (item 1's line)"
+  db_pin TWO6 db_two6 'seg = (p == it); gl = ""' 'seg = 0; gl = ""' "the gate-line fallback never reading item 2's own line"
+  LEG_MSG=""
+  if db_rfm="$(build_rf_mutant db-rf-pend '    c && dpend == 1 && /^- pending_decisions:/ { next }')"; then
+    if db_two2 "${db_rfm%/*}/automate-next-step.sh" "$db_rfm"; then no "DB pin TWO2: the leg stayed green with runfile.sh's - pending_decisions: drop line deleted"
+    else ok "DB pin TWO2: runfile.sh's - pending_decisions: drop line deleted ⇒ the leg turns red (${LEG_MSG:0:120})"; fi
+  else no "DB pin TWO2: runfile mutant not built"; fi
 fi
