@@ -404,7 +404,7 @@ leg_s() { # <driver> <instructions file> — 0 when clean
 }
 if leg_s "$DRIVER" "$EMITTED"; then ok "S: no instruction / driver line carries a merge command or --force; no new invariant surface"
 else no "S: $LEG_MSG"; fi
-if grep -qx 'git push origin HEAD:feature/widget-config' < <(grep -h '"what":"fix worker"' "$EMITTED" | jq -r '.push[1]'); then
+if grep -qx 'git push origin HEAD:feature/widget-config' < <(grep -h '"what":"fix worker"' "$EMITTED" | jq -r '.push[-1]'); then
   ok "S: the fix worker's push is the regular explicit-refspec push"
 else no "S: the fix worker's push line is not git push origin HEAD:<head_ref>"; fi
 
@@ -1842,7 +1842,7 @@ if [ "${RH_SKIP_MUTANTS:-0}" != 1 ] && [ -z "${RH_CASES:-}" ]; then
     if leg_t_retry "$m"; then no "MT: dropping the read retry left T green"; else ok "MT: dropping the read retry turns T red"; fi
   else no "MT: mutant not built"; fi
   # MC — the restart carry dropped: a pushed fix reports as zero after a restart (#830)
-  if m="$(build_mutant C "flag_pm_threshold: \$pm} + \$carry')\"" "flag_pm_threshold: \$pm}')\"")"; then
+  if m="$(build_mutant C "flag_claim_outer: \$cho} + \$carry')\"" "flag_claim_outer: \$cho}')\"")"; then
     if leg_t_restart "$m"; then no "MC: dropping the restart carry left T green"; else ok "MC: dropping the restart carry turns T red"; fi
   else no "MC: mutant not built"; fi
   # ME — the dismissal evidence check removed: a dismissal citing nothing checkable is taken
