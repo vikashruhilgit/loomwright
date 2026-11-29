@@ -1,6 +1,7 @@
 # /automate's per-item decision line and gate-line fallback are scoped to the current item
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1044
 
 **Story: /automate's per-item decision line and gate-line fallback are scoped to the current item** (type: story)
 
@@ -98,3 +99,9 @@ loomwright/scripts/test-automate-helpers.d/14-escalation.sh
 loomwright/skills/automate-loop/run-file.md
 loomwright/docs/result-schemas/automate-run.md
 changelog.d
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-29T23:30:28Z
+- **Brief:** .supervisor/jobs/done/2026-11-30-automate-per-item-decision-line-scoped.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1044
