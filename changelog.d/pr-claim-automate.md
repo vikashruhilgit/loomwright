@@ -21,4 +21,4 @@ its own, refusing a lane whose holder cannot be resolved. The claim adapter's se
 inheritance, and the new `pr-claim.sh seams` query lets core tests read their names without naming a vendor; `pr-claim.sh
 probe-url <checkout>` is the one origin rule the driver and the lane launcher share.
 Out of scope nothing changes: no claim call runs and the run file is byte-identical. The running-system check
-(Validation 2) is recorded as PENDING in `docs/evidence/pr-claim-live.md`, for the owner to run before merge.
+(Validation 2) ran live on studio-sandbox and passed; see `docs/evidence/pr-claim-live.md`.
