@@ -62,8 +62,13 @@
 #      --repo <o/r> --pr <n> --to ${LOOMWRIGHT_ORCA_MERGE_BOT:-pr-merge} --lease-minutes 60`. Only exit 0
 #      with ONE JSON object whose top-level `ok` is the boolean true is done; anything else is refused.
 #   3. add `loomwright:parked`.
-#   4. send: "${ORCA_CLI_COMMAND:-orca}" orchestration send --to bot:<merge bot> --type handoff
-#      --subject "handoff <o/r>#<n>" --body-file -   (the loomwright-handoff v1 body on stdin).
+#   4. send: "${ORCA_CLI_COMMAND:-orca}" orchestration send --to bot:<merge bot> --type status
+#      --subject "loomwright-handoff <o/r>#<n>" --body-file -   (the loomwright-handoff v1 body on stdin).
+#      --type status, never handoff: Orca refuses --type handoff from a dispatched worker, which is how
+#      /automate usually runs; the merge bot takes any message whose body starts with
+#      `loomwright-handoff v1` as its job, whatever the type (contract decision 2026-11-29, #1035;
+#      https://github.com/vikashruhilgit/loomwright-orca/blob/main/docs/HANDOFF.md, status variant:
+#      loomwright-orca#13, https://github.com/vikashruhilgit/loomwright-orca/pull/13).
 #      ⇒ released parked=added|failed handover=done handoff=sent checkout=<src>
 #   5. fallback (refused handover or a pre-check): plain release FIRST, then the label, no send.
 #      ⇒ released parked=added|failed handover=refused|skipped handoff=skipped reason=<why> checkout=<src>
@@ -738,8 +743,8 @@ cmd_release_parked() {
 
   # 3. the label, then 4. the send.
   add_parked_label
-  run_watched "$TMPD/body" send "$ORCA_CMD" orchestration send --to "bot:$MERGE_BOT" --type handoff \
-    --subject "handoff $SLUG#$PRNUM" --body-file -
+  run_watched "$TMPD/body" send "$ORCA_CMD" orchestration send --to "bot:$MERGE_BOT" --type status \
+    --subject "loomwright-handoff $SLUG#$PRNUM" --body-file -
   if [ "$RUN_TIMED_OUT" = 0 ] && [ "$RUN_RC" = 0 ]; then
     printf 'released parked=%s handover=done handoff=sent checkout=%s\n' "$PARKED_STATUS" "$CHECKOUT_SRC"
     exit 0

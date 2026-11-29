@@ -658,7 +658,7 @@ check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=done handoff
 EXPECT_EV="gh PRVIEW pr view 7 -R $P --json headRefOid
 claim-step handover --repo $P --pr 7 --to pr-merge --lease-minutes 60
 gh POST repos/$P/issues/7/labels loomwright:parked
-orca orchestration send --to bot:pr-merge --type handoff --subject handoff $P#7 --body-file -"
+orca orchestration send --to bot:pr-merge --type status --subject loomwright-handoff $P#7 --body-file -"
 check $([ "$(nonget)" = "$EXPECT_EV" ]; echo $?) "order: head read, handover --to pr-merge, label add, orca send" "$(nonget | tr '\n' '|')"
 check $([ "$(field_of claim-step 1 holder)" = "$ME" ]; echo $?) "the handover child's LOOMWRIGHT_CLAIM_HOLDER is the run's holder" "$(field_of claim-step 1 holder)"
 check $([ "$(cat "$S/node.log")" = "node $CK/cli/lib/cli/src/claim-step.js handover --repo $P --pr 7 --to pr-merge --lease-minutes 60" ]; echo $?) \
@@ -668,9 +668,9 @@ send
 --to
 bot:pr-merge
 --type
-handoff
+status
 --subject
-handoff $P#7
+loomwright-handoff $P#7
 --body-file
 -"
 check $([ "$(field_of orca 1 argv)" = "$EXPECT_ARGV" ]; echo $?) "the send argv is exactly the B2 line" "$(field_of orca 1 argv | tr '\n' '|')"
@@ -853,7 +853,7 @@ check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=done handoff
 EXPECT_EV="gh PRVIEW pr view 7 -R $P --json headRefOid
 claim-step handover --repo $P --pr 7 --to pr-merge --lease-minutes 60
 gh POST repos/$P/issues/7/labels loomwright:parked
-orca orchestration send --to bot:pr-merge --type handoff --subject handoff $P#7 --body-file -
+orca orchestration send --to bot:pr-merge --type status --subject loomwright-handoff $P#7 --body-file -
 claim-step handover --repo $P --pr 7 --holder pr-merge --to $ME --lease-minutes 60
 gh DELETE repos/$P/issues/comments/1001
 gh DELETE repos/$P/issues/7/labels/loomwright%3Aclaimed"

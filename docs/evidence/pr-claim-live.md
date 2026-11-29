@@ -1,41 +1,201 @@
 # pr-claim.sh: live round trip (Validation 2), 2026-11-29
 
-**Result: NOT RUN. Two preconditions are missing, so this file has no verdict line.** The steps that did
-run, and what each one showed, are below. The whole round trip is still owed. It needs the two things in
-"Missing preconditions".
+Verdict: PASS for Validation 2
 
-Environment: macOS, `gh` signed in as the owner of `vikashruhilgit/studio-sandbox` (public, ADMIN), Orca CLI
-1.4.277 at `/Applications/Orca.app/…/bin/orca`, `node` v24.11.1. The loomwright-orca checkout is resolved by
-the helper from the installed claim-guard hook (`checkout=claim_guard`, `~/Documents/work/personal/loomwright-orca`).
-The helper has since moved to `loomwright/scripts/adapters/orca/pr-claim.sh`; the transcript below keeps the
-path it ran at.
+Every leg of Validation 2 ran live against throwaway PRs in `vikashruhilgit/studio-sandbox`: #39 for legs 1–6,
+#40 for the `handoff=sent` leg and #41 for the leg-6 rerun. All three PRs were closed unmerged, with their
+branches deleted and no claim marker left. Two parts are covered by something other than a direct live check.
+Both are listed under "Not checked" below: the Orca panel display, and the claim guard's checkout commit.
 
-## Missing preconditions
+Environment: macOS, `gh` signed in as the owner of `vikashruhilgit/studio-sandbox`, Orca CLI 1.4.277, `node`
+v24.11.1. The loomwright-orca checkout comes from the installed claim-guard hook (`checkout=claim_guard`). The
+runs came from an `/automate` session that is itself an **Orca-dispatched worker**, which turned out to matter
+(leg 7). Holder `A` is `loomwright@MacBook-Pro/pr-claim-live-A` and holder `B` is
+`loomwright@MacBook-Pro/pr-claim-live-B`. `state.sh` prints the PR's claim markers and `loomwright:*` labels.
 
-1. **A throwaway PR could not be opened from this session.** The throwaway branch was created through the
-   API, and then `gh pr create` was denied by Loomwright's own publish guard. This worker session runs inside
-   the `/automate` run that ships this item, and the guard refuses every `gh pr create` from it until that
-   run's Supervisor publishes through FINALIZE. The PR could have been opened with a raw `gh api POST …/pulls`,
-   which the guard cannot see, but that would bypass a safety gate, so it was not done. The branch was deleted
-   again (see "Cleanup").
+## Contract change found by this run: the handoff goes out as `--type status`
 
-   ```
-   $ gh pr create -R vikashruhilgit/studio-sandbox --head pr-claim-live-20261129 --base main --title "throwaway: pr-claim.sh live round trip" --body "…"
-   PreToolUse:Bash hook error: finalize_publish_guard: denied — automate_run_unrun: run automate-2026-11-29-073720 is waiting on its /autonomous run spawn for .supervisor/requirements/orca-claim/2026-11-28-065541-pr-claim-01-helper.md, and this publish is not that spawn's Supervisor's (publish branch 'feature/pr-claim-01-helper'; …). Run the spawn's invocation — Launch Pad, then the Supervisor publishes through FINALIZE — or answer the driver with --result; never publish the item by hand
-   ```
+The first `handoff=sent` attempt (leg 7a below, on the PR head as Supervisor shipped it, `57605fd`) sent
+`--type handoff`. Orca refused the send. The refusal comes from the sender: a dispatched worker may not give a job
+away, and the send inherits the session's Orca identity. The helper's fallback behaved as specified
+(`handover=done handoff=failed restored=true`, the parked label on, exit 0). But an `/automate` run that is itself
+an Orca worker could then never hand a parked PR to `pr-merge` (loomwright#1035). orca-plugin-dev chose the
+contract fix: the send is now `--type status --subject "loomwright-handoff <o/r>#<n>"`, and `pr-merge` takes any
+message whose body starts with `loomwright-handoff v1` as its job, whatever the type. Contract:
+[HANDOFF.md](https://github.com/vikashruhilgit/loomwright-orca/blob/main/docs/HANDOFF.md); status variant:
+[loomwright-orca#13](https://github.com/vikashruhilgit/loomwright-orca/pull/13). Leg 7b re-ran the leg on the fixed code, and the handoff arrived.
 
-2. **No throwaway Orca bot exists, and one cannot be made without the owner.** `orca bot create` only
-   *proposes* a bot as a card in the owner's chat. It is created only when the owner accepts it. `orca bot list`
-   on this computer shows six bots and no `pr-merge`, so the `handover=done handoff=sent` leg (the message in a
-   bot's Home Chat with the v1 body) needs the owner to create and name a throwaway bot first. Per the brief,
-   no real or shared bot was messaged.
+The default merge bot stays `pr-merge` (`MERGE_BOT="${LOOMWRIGHT_ORCA_MERGE_BOT:-pr-merge}"`). `bot:Tony` was
+reached only through the test-time `LOOMWRIGHT_ORCA_MERGE_BOT=Tony` override. The `TEST orca-claim 01` subject
+prefix was added by a scratch pass-through wrapper on the existing `ORCA_CLI_COMMAND` seam. The wrapper rewrites
+only the `--subject` value and passes the body through unchanged; no production code was changed to do this.
 
-   ```
-   $ orca bot --help
-     create             Propose a new bot to your owner as a card in your chat; it is created only when they accept
-   ```
+## Legs 1–4: take on a stale `loomwright:parked`, refused second holder, renew, plain park (PR #39)
 
-## Steps that ran (no effect on any PR)
+Leg 4 sets `LOOMWRIGHT_ORCA_PARK_HANDOFF=0`, so the park is the plain release-then-label with no bot messaged.
+
+```
+== before
+labels: loomwright:parked
+== 1. take (holder A) on a PR carrying a stale loomwright:parked
+$ bash loomwright/scripts/adapters/orca/pr-claim.sh take https://github.com/vikashruhilgit/studio-sandbox/pull/39 --holder loomwright@MacBook-Pro/pr-claim-live-A
+taken holder=loomwright@MacBook-Pro/pr-claim-live-A lease_until=2026-11-29T11:10:09Z comment=7254254129
+exit=0
+marker comment=7254254129 <!-- loomwright-claim v1 holder=loomwright@MacBook-Pro/pr-claim-live-A kind=loomwright lease_until=2026-11-29T11:10:09Z -->
+labels: loomwright:claimed
+== 2. a second holder's take is refused
+$ bash loomwright/scripts/adapters/orca/pr-claim.sh take https://github.com/vikashruhilgit/studio-sandbox/pull/39 --holder loomwright@MacBook-Pro/pr-claim-live-B
+held holder=loomwright@MacBook-Pro/pr-claim-live-A kind=loomwright lease_until=2026-11-29T11:10:09Z
+exit=10
+marker comment=7254254129 <!-- loomwright-claim v1 holder=loomwright@MacBook-Pro/pr-claim-live-A kind=loomwright lease_until=2026-11-29T11:10:09Z -->
+labels: loomwright:claimed
+== 3. renew (holder A)
+$ bash loomwright/scripts/adapters/orca/pr-claim.sh renew https://github.com/vikashruhilgit/studio-sandbox/pull/39 --holder loomwright@MacBook-Pro/pr-claim-live-A
+renewed holder=loomwright@MacBook-Pro/pr-claim-live-A lease_until=2026-11-29T11:10:16Z comment=7254254129
+exit=0
+marker comment=7254254129 <!-- loomwright-claim v1 holder=loomwright@MacBook-Pro/pr-claim-live-A kind=loomwright lease_until=2026-11-29T11:10:16Z -->
+labels: loomwright:claimed
+== 4. release --parked (handoff disabled: LOOMWRIGHT_ORCA_PARK_HANDOFF=0, so no bot is messaged)
+$ LOOMWRIGHT_ORCA_PARK_HANDOFF=0 bash loomwright/scripts/adapters/orca/pr-claim.sh release https://github.com/vikashruhilgit/studio-sandbox/pull/39 --parked --reason 'live round trip leg 4' --holder loomwright@MacBook-Pro/pr-claim-live-A
+released parked=added handover=skipped handoff=skipped reason=disabled checkout=none
+pr-claim: park handover=skipped handoff=skipped reason=disabled pr=vikashruhilgit/studio-sandbox#39
+exit=0
+labels: loomwright:parked
+```
+
+## Legs 5–6: Orca missing (`orca_unavailable`), and a merge bot that does not exist (PR #39)
+
+```
+== 5. second take, then release --parked with ORCA_CLI_COMMAND pointed at a missing path
+$ bash loomwright/scripts/adapters/orca/pr-claim.sh take https://github.com/vikashruhilgit/studio-sandbox/pull/39 --holder loomwright@MacBook-Pro/pr-claim-live-A
+taken holder=loomwright@MacBook-Pro/pr-claim-live-A lease_until=2026-11-29T11:10:37Z comment=7254259301
+exit=0
+marker comment=7254259301 <!-- loomwright-claim v1 holder=loomwright@MacBook-Pro/pr-claim-live-A kind=loomwright lease_until=2026-11-29T11:10:37Z -->
+labels: loomwright:claimed
+$ env -u LOOMWRIGHT_ORCA_CHECKOUT -u LOOMWRIGHT_ORCA_DEV_BOT ORCA_CLI_COMMAND=/nonexistent/orca bash loomwright/scripts/adapters/orca/pr-claim.sh release https://github.com/vikashruhilgit/studio-sandbox/pull/39 --parked --reason 'live round trip leg 5' --holder loomwright@MacBook-Pro/pr-claim-live-A
+released parked=added handover=skipped handoff=skipped reason=orca_unavailable checkout=claim_guard
+pr-claim: park handover=skipped handoff=skipped reason=orca_unavailable pr=vikashruhilgit/studio-sandbox#39
+exit=0
+labels: loomwright:parked
+== 6. take, then release --parked with the merge bot pointed at a bot that does not exist
+$ bash loomwright/scripts/adapters/orca/pr-claim.sh take https://github.com/vikashruhilgit/studio-sandbox/pull/39 --holder loomwright@MacBook-Pro/pr-claim-live-A
+taken holder=loomwright@MacBook-Pro/pr-claim-live-A lease_until=2026-11-29T11:10:48Z comment=7254261217
+exit=0
+marker comment=7254261217 <!-- loomwright-claim v1 holder=loomwright@MacBook-Pro/pr-claim-live-A kind=loomwright lease_until=2026-11-29T11:10:48Z -->
+labels: loomwright:claimed
+$ env -u LOOMWRIGHT_ORCA_CHECKOUT -u LOOMWRIGHT_ORCA_DEV_BOT -u ORCA_CLI_COMMAND LOOMWRIGHT_ORCA_MERGE_BOT=lw-no-such-bot-20261129 bash loomwright/scripts/adapters/orca/pr-claim.sh release https://github.com/vikashruhilgit/studio-sandbox/pull/39 --parked --reason 'live round trip leg 6' --holder loomwright@MacBook-Pro/pr-claim-live-A
+released parked=added handover=done handoff=failed reason=error: runtime_error: There is no bot named lw-no-such-bot-20261129 on this computer (its bots: bot:Tony, bot:lw-dev, bot:studio-dev, bot:orca-plugin-dev, bot:ad-hoc, bot:sys-keeper), so pick one of t restored=true checkout=claim_guard
+pr-claim: park handover=done handoff=failed reason=error: runtime_error: There is no bot named lw-no-such-bot-20261129 on this computer (its bots: bot:Tony, bot:lw-dev, bot:studio-dev, bot:orca-plugin-dev, bot:ad-hoc, bot:sys-keeper), so pick one of t pr=vikashruhilgit/studio-sandbox#39
+exit=0
+labels: loomwright:parked
+```
+
+Leg 6 rerun on the `--type status` code, on PR #41. Leg 6 is the only one of legs 1–6 whose path reaches the
+changed send line; the fix changed nothing else on the paths legs 1–5 take.
+
+```
+== 6 (rerun on the --type status code, PR #41). take, then release --parked with the merge bot pointed at a bot that does not exist
+$ bash loomwright/scripts/adapters/orca/pr-claim.sh take https://github.com/vikashruhilgit/studio-sandbox/pull/41 --holder loomwright@MacBook-Pro/pr-claim-live-A
+taken holder=loomwright@MacBook-Pro/pr-claim-live-A lease_until=2026-11-29T11:16:43Z comment=7254327227
+exit=0
+marker comment=7254327227 <!-- loomwright-claim v1 holder=loomwright@MacBook-Pro/pr-claim-live-A kind=loomwright lease_until=2026-11-29T11:16:43Z -->
+labels: loomwright:claimed
+$ env -u LOOMWRIGHT_ORCA_CHECKOUT -u LOOMWRIGHT_ORCA_DEV_BOT LOOMWRIGHT_ORCA_MERGE_BOT=lw-no-such-bot-20261129 bash loomwright/scripts/adapters/orca/pr-claim.sh release https://github.com/vikashruhilgit/studio-sandbox/pull/41 --parked --reason 'live round trip leg 6' --holder loomwright@MacBook-Pro/pr-claim-live-A
+released parked=added handover=done handoff=failed reason=error: runtime_error: There is no bot named lw-no-such-bot-20261129 on this computer (its bots: bot:Tony, bot:lw-dev, bot:studio-dev, bot:orca-plugin-dev, bot:ad-hoc, bot:sys-keeper), so pick one of t restored=true checkout=claim_guard
+pr-claim: park handover=done handoff=failed reason=error: runtime_error: There is no bot named lw-no-such-bot-20261129 on this computer (its bots: bot:Tony, bot:lw-dev, bot:studio-dev, bot:orca-plugin-dev, bot:ad-hoc, bot:sys-keeper), so pick one of t pr=vikashruhilgit/studio-sandbox#41
+exit=0
+labels: loomwright:parked
+```
+
+## Leg 7a: `handoff=sent` attempt with `--type handoff`, refused by Orca (PR #39, pre-fix code)
+
+The wrapper of this first attempt ran the real CLI's shim, which re-entered `$ORCA_CLI_COMMAND` once; the second
+argv line shows that double prefix. The wrapper was fixed for leg 7b. Orca refused both calls, and nothing was
+delivered.
+
+```
+== 7. take, then release --parked handed to bot:Tony (subject prefixed through the ORCA_CLI_COMMAND seam)
+$ bash loomwright/scripts/adapters/orca/pr-claim.sh take https://github.com/vikashruhilgit/studio-sandbox/pull/39 --holder loomwright@MacBook-Pro/pr-claim-live-A
+taken holder=loomwright@MacBook-Pro/pr-claim-live-A lease_until=2026-11-29T11:11:22Z comment=7254267571
+exit=0
+marker comment=7254267571 <!-- loomwright-claim v1 holder=loomwright@MacBook-Pro/pr-claim-live-A kind=loomwright lease_until=2026-11-29T11:11:22Z -->
+labels: loomwright:claimed
+$ env -u LOOMWRIGHT_ORCA_CHECKOUT -u LOOMWRIGHT_ORCA_DEV_BOT LOOMWRIGHT_ORCA_MERGE_BOT=Tony ORCA_CLI_COMMAND=<scratch>/orca-test-prefix bash loomwright/scripts/adapters/orca/pr-claim.sh release https://github.com/vikashruhilgit/studio-sandbox/pull/39 --parked --reason 'live round trip leg 7: TEST orca-claim 01, do not merge' --holder loomwright@MacBook-Pro/pr-claim-live-A
+released parked=added handover=done handoff=failed reason=error: runtime_error: Giving the job away is the call of the bot that started you, so report to it, or send --type question or --type status if you only need an answer or want to inform. Orchestration restored=true checkout=claim_guard
+pr-claim: park handover=done handoff=failed reason=error: runtime_error: Giving the job away is the call of the bot that started you, so report to it, or send --type question or --type status if you only need an answer or want to inform. Orchestration pr=vikashruhilgit/studio-sandbox#39
+exit=0
+labels: loomwright:parked
+```
+
+## Leg 7b: `handoff=sent` to `bot:Tony` with `--type status` (PR #40, fixed code)
+
+```
+== 7. take, then release --parked handed to bot:Tony (--type status; subject prefixed through the ORCA_CLI_COMMAND seam)
+$ git rev-parse --short HEAD
+57605fd
+ loomwright/scripts/adapters/orca/pr-claim.sh | 11 +++++++----
+ 1 file changed, 7 insertions(+), 4 deletions(-)
+$ bash loomwright/scripts/adapters/orca/pr-claim.sh take https://github.com/vikashruhilgit/studio-sandbox/pull/40 --holder loomwright@MacBook-Pro/pr-claim-live-A
+taken holder=loomwright@MacBook-Pro/pr-claim-live-A lease_until=2026-11-29T11:14:44Z comment=7254305165
+exit=0
+marker comment=7254305165 <!-- loomwright-claim v1 holder=loomwright@MacBook-Pro/pr-claim-live-A kind=loomwright lease_until=2026-11-29T11:14:44Z -->
+labels: loomwright:claimed
+$ env -u LOOMWRIGHT_ORCA_CHECKOUT -u LOOMWRIGHT_ORCA_DEV_BOT LOOMWRIGHT_ORCA_MERGE_BOT=Tony ORCA_CLI_COMMAND=<scratch>/orca-test-prefix bash loomwright/scripts/adapters/orca/pr-claim.sh release https://github.com/vikashruhilgit/studio-sandbox/pull/40 --parked --reason 'TEST orca-claim 01: live handoff leg, do not merge' --holder loomwright@MacBook-Pro/pr-claim-live-A
+released parked=added handover=done handoff=sent checkout=claim_guard
+exit=0
+marker comment=7254306192 <!-- loomwright-claim v1 holder=Tony kind=orca-bot lease_until=2026-11-29T11:14:51Z -->
+labels: loomwright:claimed,loomwright:parked
+```
+
+The argv the real CLI received (the wrapper's log), then the body as sent on stdin:
+
+```
+argv: orchestration send --to bot:Tony --type status --subject TEST\ orca-claim\ 01\ loomwright-handoff\ vikashruhilgit/studio-sandbox#40 --body-file -
+```
+
+```
+loomwright-handoff v1
+repo: vikashruhilgit/studio-sandbox
+pr: 40
+project: studio-sandbox
+dev-bot: none
+head: ef6bb8af66377041a8888517adb780c0306285c1
+round: 1
+reason: TEST orca-claim 01: live handoff leg, do not merge
+holder: loomwright@MacBook-Pro/pr-claim-live-A
+```
+
+Tony's confirmation, relayed by the coordinator, verbatim:
+
+> Received at Tony as --type status from structworker_319ae628, subject 'TEST orca-claim 01 loomwright-handoff vikashruhilgit/studio-sandbox#40'. Body parsed: header 'loomwright-handoff v1'; repo vikashruhilgit/studio-sandbox; pr 40; project studio-sandbox; dev-bot none; head ef6bb8af66377041a8888517adb780c0306285c1; round 1; reason 'TEST orca-claim 01: live handoff leg, do not merge'; holder loomwright@MacBook-Pro/pr-claim-live-A. Checked on GitHub: studio-sandbox#40 is OPEN ef6bb8af66377041a8888517adb780c0306285c1, so head matches. Nothing merged.
+
+## Cleanup
+
+```
+== 8. cleanup: release Tony's claim, close the PR, delete its branch
+$ LOOMWRIGHT_CLAIM_HOLDER=Tony node <checkout>/cli/lib/cli/src/claim-step.js release --repo vikashruhilgit/studio-sandbox --pr 40
+{
+  "ok": true,
+  "released": true,
+  "removed": 1,
+  "labelRemoved": true
+}
+exit=0
+labels: loomwright:parked
+✓ Closed pull request vikashruhilgit/studio-sandbox#40 (TEST orca-claim 01: throwaway for pr-claim.sh handoff leg (loomwright #1034))
+✓ Deleted branch pr-claim-live-20261129c
+state: CLOSED
+{"message":"Branch not found","documentation_url":"https://docs.github.com/rest/branches/branches#get-a-branch","status":"404"}gh: Branch not found (HTTP 404)
+#39 open=CLOSED markers=0
+#40 open=CLOSED markers=0
+cleanup #41: CLOSED, markers=0
+```
+
+PR #39 was closed and its branch deleted earlier: `gh pr close 39 -R vikashruhilgit/studio-sandbox --delete-branch`,
+which returned `✓ Closed pull request …#39` and `✓ Deleted branch pr-claim-live-20261129b`. The earlier
+branch `pr-claim-live-20261129`, from the first, guard-blocked attempt, was deleted before any PR was opened.
+
+## Probes that ran before the live round trip (no effect on any PR)
 
 ### 1. The real environment passes every park pre-check, and the checkout comes from the claim guard
 
@@ -81,46 +241,15 @@ exit=1
 
 ## Not checked
 
-- The claim guard's checkout is at `a1de67b` or later. `git` was not run in the checkout, which must never be
-  written to or have git run in it. What was checked instead: its `cli/lib/cli/src/claim-step.js` lists
-  `handover` among its operations and accepted the handover argv above.
-- The Orca panel showing the claim while it is held. This needs the owner's Orca window and a held claim on a
-  real PR.
+- **The Orca panel showing the claim while it is held.** This needs the owner's Orca window. Instead, the marker
+  and labels were read back from GitHub after every step, and `claim-step.js release` (the reference reader)
+  found and removed Tony's marker on #40 (`"removed": 1`).
+- **The claim guard's checkout is at `a1de67b` or later.** `git` is never run in that checkout. Instead, its
+  `claim-step.js` ran `handover` and `release` live above, and both answered in the shape the helper reads.
 
 ## Known divergence from the reference reader
 
-The helper counts a `lease_until` only in the CLAIM.md v1 form (`YYYY-MM-DDTHH:MM:SS[.frac]Z`), while
-`src/claim.ts` reads it with `Date.parse`, which also counts `+00:00` offsets, minute precision (`…T13:00Z`) and
-no-Z local times; `fixtures/pr-claim-contract-v1.json` pins those three forms as not counting, and the upstream
-`claim.ts` fix is a follow-up the coordinator reports to loomwright-orca.
-
-## Steps still owed (the full Validation 2, once both preconditions hold)
-
-Run these from a session outside a live `/automate` run, on a throwaway PR in `vikashruhilgit/studio-sandbox`.
-Set `H=$(bash loomwright/scripts/adapters/orca/pr-claim.sh holder --run-id pr-claim-live)`.
-
-1. Add a stale `loomwright:parked` label. Run `pr-claim.sh take <pr> --holder $H`: it should print `taken …`,
-   and the label should be gone.
-2. `pr-claim.sh take <pr> --holder loomwright@other/rival` should print `held …` and exit 10.
-3. `pr-claim.sh renew <pr> --holder $H` should print `renewed …`.
-4. `LOOMWRIGHT_ORCA_MERGE_BOT=<missing bot> pr-claim.sh release <pr> --parked --holder $H` should print
-   `handover=done handoff=failed … restored=true checkout=claim_guard`. Afterwards there should be no marker,
-   `loomwright:claimed` should be gone and `loomwright:parked` should be on.
-5. Take again. `ORCA_CLI_COMMAND=/nonexistent pr-claim.sh release <pr> --parked --holder $H` should print
-   `handover=skipped handoff=skipped reason=orca_unavailable` and exit 0. There should be no marker, and the
-   label should be on.
-6. Take again. `LOOMWRIGHT_ORCA_MERGE_BOT=<throwaway bot> pr-claim.sh release <pr> --parked --holder $H`
-   (`LOOMWRIGHT_ORCA_CHECKOUT` unset) should print `handover=done handoff=sent checkout=claim_guard`. The one
-   marker should be the throwaway bot's, `loomwright:parked` should be on, and that bot's Home Chat should show
-   the v1 body with `dev-bot: none`.
-7. Close the PR unmerged and delete its branch.
-
-## Cleanup
-
-The throwaway branch `pr-claim-live-20261129` (one commit adding `pr-claim-live.txt`) was deleted. No PR was
-opened, no label was added and no comment was written to any PR.
-
-```
-$ gh api -X DELETE repos/vikashruhilgit/studio-sandbox/git/refs/heads/pr-claim-live-20261129 && echo deleted
-deleted
-```
+The helper counts a `lease_until` only in the CLAIM.md v1 form (`YYYY-MM-DDTHH:MM:SS[.frac]Z`). `src/claim.ts`
+reads it with `Date.parse`, which also counts `+00:00` offsets, minute precision (`…T13:00Z`) and local times
+with no Z. `fixtures/pr-claim-contract-v1.json` pins those three forms as not counting. The fix to the upstream
+`claim.ts` is a follow-up the coordinator is reporting to loomwright-orca.

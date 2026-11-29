@@ -7,7 +7,7 @@ scope (an owner not in `LOOMWRIGHT_CLAIM_OWNERS`) or with no `gh`, it makes no G
 scope but cannot be read fails closed with exit 12. `release` always exits 0. `release --parked` is the
 HANDOFF.md §5 park, in this order: it hands the claim to the merge bot with the reference `claim-step.js
 handover` (no gap, never two holders), adds `loomwright:parked`, and sends the `loomwright-handoff v1` body
-with `orca orchestration send`. The loomwright-orca checkout comes from `LOOMWRIGHT_ORCA_CHECKOUT` or from the
+with `orca orchestration send --type status` (Orca refuses `--type handoff` from a dispatched worker, which is how `/automate` usually runs). The loomwright-orca checkout comes from `LOOMWRIGHT_ORCA_CHECKOUT` or from the
 installed claim-guard hook entry. If Orca, the checkout, `node` or the PR head is missing, or the handover is
 refused, it releases first and then adds the label. A send that fails after the handover hands the claim back.
 Every external call runs under a 20-second watchdog, and every path exits 0. No caller uses the helper yet:
