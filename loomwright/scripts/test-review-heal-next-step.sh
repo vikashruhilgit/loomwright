@@ -1467,6 +1467,21 @@ for kv in "unset||" "mismatch|loomwright@b/y|--claim-holder loomwright@a/x" "inv
 done
 [ "$(jq -r '.flag_claim_holder' "$C_ROOT"/.supervisor/review-heal/*.next-step.json)" = other-bot@x/y ] \
   && ok "K: --claim-holder persists in the sidecar (flag_claim_holder)" || no "K: flag_claim_holder not persisted"
+# fail CLOSED on the claim prelude: a scope / holder / session-check / take answer with an exit code the
+# contract does not name, or no line where one is owed, ends the run ESCALATED claim_unreadable — never an
+# unclaimed drain. <label>|<claim.tsv row>|<expected take calls>|<expected release calls>
+for kv in "scope-empty|scope	0	|0|0" "scope-rc126|scope	126	permission denied|0|0" \
+          "holder-empty|holder	0	|0|0" "holder-rc127|holder	127	|0|0" \
+          "session-check-rc1|session-check	1	denied|0|0" \
+          "take-rc3|take	3	what|1|0" "take-empty|take	0	|1|1"; do
+  kl="${kv%%|*}"; kr="${kv#*|}"; krow="${kr%%|*}"; kr="${kr#*|}"; kt="${kr%%|*}"; krel="${kr#*|}"
+  drive_case claim-unreadable-escalated "$krow"
+  if [ "$(k_field termination_reason)" = claim_unreadable ] && [ "$(k_field decision)" = ESCALATED ] \
+     && grep -qx '  claim: unreadable' <<<"$(k_block)" && [ "$(claim_n take)" = "$kt" ] && [ "$(claim_n release)" = "$krel" ] \
+     && [ ! -s "$C/comments.log" ] && grep -q '^claim_unreadable — ' <<<"$(k_field message)"; then
+    ok "K: claim prelude $kl ⇒ ESCALATED claim_unreadable (fail CLOSED), take $kt, release $krel, no PR comment"
+  else no "K: claim prelude $kl ⇒ $(jq -c '{decision, termination_reason, message}' <<<"$OUT" 2>/dev/null) take $(claim_n take) release $(claim_n release)"; fi
+done
 # the run's holder is resolved once and stored; --claim-holder alone (no --start drain) is refused
 setup_case "$FIX/converged-ready"; : > "$C/claim.tsv"
 drv "$DRIVER" --start drain; drv "$DRIVER" --result-file "$FIX/converged-ready/report-1.json"
@@ -1505,6 +1520,7 @@ if [ "$K_RUN1" = done ] && [ "$(k_takes)" = "loomwright@test/A " ] && [ "$(k_fie
 else no "K: new run, env unset, over A ⇒ run1 $K_RUN1 takes '$(k_takes)' $(jq -c '{do, termination_reason}' <<<"$OUT" 2>/dev/null)"; fi
 # prompt lint (B4 / C1): the fix-worker pre-push assert sentence, the default loop's five calls, no command prefix
 CLAIM_ASSERT_SENTENCE='CLAIM: immediately before the push run `bash <plugin root>/scripts/adapters/pr-claim.sh assert <pr_url>`; on a non-zero exit do NOT push — answer `{"pushed": false, "push_failed": "claim_lost — <the assert line>"}`.'
+CLAIM_FAIL_CLOSED_SENTENCE='A `pr-claim.sh` scope, holder, session-check or take call that is denied, exits with a code not named here, or prints nothing where it owes a line ends the run `ESCALATED` `claim_unreadable` (fail CLOSED) — never an unclaimed loop.'
 claim_lint() { # <plugin root> — prints each violation
   local sk="$1/skills/review-heal/SKILL.md" u4 dl c
   u4="$(awk '/^### Step U4 /{f=1} /^### Termination-only severity floor/{f=0} f' "$sk")"
@@ -1514,6 +1530,8 @@ claim_lint() { # <plugin root> — prints each violation
   for c in scope holder session-check take renew-if-due release; do
     grep -qF -- "pr-claim.sh $c" <<<"$dl" || echo "default loop lacks pr-claim.sh $c"
   done
+  grep -qF -- "$CLAIM_FAIL_CLOSED_SENTENCE" <<<"$dl" || echo "default loop lacks the claim fail-CLOSED sentence"
+  grep -qE '^ +termination_reason = claim_lost$' <<<"$dl" || echo "default loop's renew-if-due branch lacks an explicit termination_reason = claim_lost"
   grep -nE "$K_PREFIX_RE" \
     "$1"/skills/review-heal/*.md "$1/agents/review-pr.md" "$1/commands/review-pr.md" 2>/dev/null | sed 's/^/prefix: /'
 }
@@ -1528,6 +1546,10 @@ else no "K mutation: a LOOMWRIGHT_CLAIM_HOLDER= push prefix left the lint green"
 awk '/^## Step 1 /{f=1} /^## Step 3 /{f=0} !(f && /pr-claim\.sh renew-if-due/)' "$REPO/loomwright/skills/review-heal/SKILL.md" > "$d/skills/review-heal/SKILL.md"
 if grep -q 'lacks pr-claim.sh renew-if-due' <<<"$(claim_lint "$d")"; then ok "K mutation: deleting the default loop's renew-if-due line turns the lint red"
 else no "K mutation: deleting the default loop's renew-if-due line left the lint green"; fi
+sed 's/ or prints nothing where it owes a line ends the run / ends the run /' "$REPO/loomwright/skills/review-heal/SKILL.md" > "$d/skills/review-heal/SKILL.md"
+if cmp -s "$REPO/loomwright/skills/review-heal/SKILL.md" "$d/skills/review-heal/SKILL.md"; then no "K mutation: the fail-CLOSED mutant is unchanged"
+elif grep -q 'lacks the claim fail-CLOSED sentence' <<<"$(claim_lint "$d")"; then ok "K mutation: weakening the default loop's claim fail-CLOSED sentence turns the lint red"
+else no "K mutation: weakening the claim fail-CLOSED sentence left the lint green"; fi
 
 echo "P: prose pins"
 PLUGIN="$REPO/loomwright"

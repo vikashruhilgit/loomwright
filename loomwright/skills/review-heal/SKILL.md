@@ -100,7 +100,7 @@ Before the loop runs, resolve the PR's head and get the working tree onto it. **
 - **Detached dispatched drain** (runs concurrent with an inline Phase 4.5 self-heal): the dispatcher already created an isolated worktree at the PR head SHA and launched the runner inside it. The runner therefore **does NOT run its own `git checkout "$HEAD_REF"`** and never checks out, stages or commits in the inline session's working tree.
 
 - The single input is the **PR URL**. `gh pr view <pr-url> --json headRefName` yields the head branch (`headRefName`).
-- **The PR claim, before any review (default loop; the `--until-mergeable` driver runs the same calls itself, §U4).** `pr-claim.sh` here is `bash "${CLAUDE_PLUGIN_ROOT}/scripts/adapters/pr-claim.sh"`. Run `pr-claim.sh scope <pr_url>` first: `skipped reason=<r>` ⇒ skip every claim call in this file and carry `claim: skipped_<r>`. In scope, resolve the holder with `pr-claim.sh holder` (plus `--holder <id>` when `--claim-holder` was given — never `--run-id`: the loop never generates a holder), then run `pr-claim.sh session-check <holder>`; no holder or a non-zero exit ⇒ `ESCALATED`, `termination_reason: claim_holder_not_in_session`, nothing read or written, naming the fix (start the session with `LOOMWRIGHT_CLAIM_HOLDER` set to `loomwright@<host>/<label>`, or use the detached dispatch, which sets it). Then `pr-claim.sh take <pr_url>`: exit 10 ⇒ `ESCALATED` `claimed`, `claim: held_by_other`, closing line `claimed by <holder>`, no new PR comment; exit 12 or any other failure — a denied call included — ⇒ `ESCALATED` `claim_unreadable` (never an unclaimed loop). A taken claim reads `claim: held`; the loop below keeps it, and every exit after a take runs `pr-claim.sh release <pr_url>` once (fail-SAFE). No claim exit posts a PR comment. The holder lives in the session env: no command the loop or its fix worker runs carries a `LOOMWRIGHT_CLAIM_HOLDER` assignment prefix.
+- **The PR claim, before any review (default loop; the `--until-mergeable` driver runs the same calls itself, §U4).** `pr-claim.sh` here is `bash "${CLAUDE_PLUGIN_ROOT}/scripts/adapters/pr-claim.sh"`. Run `pr-claim.sh scope <pr_url>` first: `skipped reason=<r>` ⇒ skip every claim call in this file and carry `claim: skipped_<r>`. In scope, resolve the holder with `pr-claim.sh holder` (plus `--holder <id>` when `--claim-holder` was given — never `--run-id`: the loop never generates a holder), then run `pr-claim.sh session-check <holder>`; `holder` exit 2 (no or invalid holder) or `session-check` exit 13 ⇒ `ESCALATED`, `termination_reason: claim_holder_not_in_session`, nothing read or written, naming the fix (start the session with `LOOMWRIGHT_CLAIM_HOLDER` set to `loomwright@<host>/<label>`, or use the detached dispatch, which sets it). Then `pr-claim.sh take <pr_url>`: exit 10 ⇒ `ESCALATED` `claimed`, `claim: held_by_other`, closing line `claimed by <holder>`, no new PR comment; exit 12 ⇒ `ESCALATED` `claim_unreadable`. A `pr-claim.sh` scope, holder, session-check or take call that is denied, exits with a code not named here, or prints nothing where it owes a line ends the run `ESCALATED` `claim_unreadable` (fail CLOSED) — never an unclaimed loop. A taken claim reads `claim: held`; the loop below keeps it, and every exit after a take runs `pr-claim.sh release <pr_url>` once (fail-SAFE). No claim exit posts a PR comment. The holder lives in the session env: no command the loop or its fix worker runs carries a `LOOMWRIGHT_CLAIM_HOLDER` assignment prefix.
 - The review scope is the PR diff: `git diff <base>...HEAD` for the PR's base branch (default `main`). The reviewer is told to scope to exactly this diff.
 
 ### Isolated worktree for the detached dispatched drain (PINNED)
@@ -132,7 +132,14 @@ issues_fixed = 0
 max_heal_iterations = 3            # default; bounded
 
 while heal_iterations < max_heal_iterations:
-  pr-claim.sh renew-if-due <pr_url>  # in scope, every iteration: exit 10, 12, or 11 with a refused retake (pr-claim.sh take) ⇒ ESCALATED claim_lost, break
+  if claim held:                    # in scope, every iteration
+    r = pr-claim.sh renew-if-due <pr_url>
+    if r.exit == 11: r = pr-claim.sh take <pr_url>   # expired / not_held: retake once
+    if r.exit != 0:                  # 10 held by another, 12 unreadable, a refused retake, any other exit
+      decision = ESCALATED
+      termination_reason = claim_lost
+      claim = lost
+      break                          # nothing more is pushed; the release below still runs
   review = Task(
     subagent_type: "loomwright:code-reviewer",
     model: "sonnet",                 # only under /review-pr --cheap (the reviewer); omit the key otherwise

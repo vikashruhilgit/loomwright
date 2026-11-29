@@ -124,10 +124,13 @@
 # re-implemented here). `start` asks `pr-claim.sh scope` first: `skipped reason=<r>` ⇒ `claim: skipped_<r>`
 # and every later claim call of the run is skipped (the run is otherwise unchanged). In scope it resolves the
 # holder once (`pr-claim.sh holder`, from --claim-holder, else $LOOMWRIGHT_CLAIM_HOLDER; never generated here)
-# into the sidecar, runs `session-check <holder>` (no holder / exit 13 ⇒ ESCALATED
-# `claim_holder_not_in_session` before any claim read or write), then `take`: held by another (exit 10) ⇒
-# ESCALATED `claimed`, `claim: held_by_other`; unreadable (exit 12, or any other answer) ⇒ ESCALATED
-# `claim_unreadable`. Those three exits hold nothing, so they release nothing, and none of the four claim exits
+# into the sidecar, runs `session-check <holder>` (no / invalid holder, holder exit 2, or session-check exit 13
+# ⇒ ESCALATED `claim_holder_not_in_session` before any claim read or write), then `take`: held by another
+# (exit 10) ⇒ ESCALATED `claimed`, `claim: held_by_other`; unreadable (exit 12) ⇒ ESCALATED `claim_unreadable`.
+# Fail CLOSED: a scope / holder / session-check / take call that exits with any code not named here, or
+# prints nothing where it owes a line (scope, holder, take on exit 0), ends the run ESCALATED
+# `claim_unreadable` — never an unclaimed drain (a silent take exit 0 is still released at finish).
+# Those exits hold nothing, so they release nothing, and none of the four claim exits
 # posts a PR comment (the notification still fires). While held, every call that advances a step runs
 # `renew-if-due`, the `decide` step runs a full `renew` right before it prints the `fix worker` spawn, and that
 # spawn's push list carries `pr-claim.sh assert <pr_url>` before the push; a renew answering held (10),
@@ -416,21 +419,32 @@ rh_claim_start() {
     "0:skipped reason=out_of_scope"|"0:skipped reason=gh_unavailable") st_set claim "skipped_${line#skipped reason=}"; return 0 ;;
     *) rh_claim_stop claim_unreadable unreadable 0 "claim_unreadable — pr-claim.sh scope answered exit $rc: ${line:-no output}"; return 0 ;;
   esac
+  # holder: exit 0 with a line, or exit 2 (no / invalid holder); session-check: exit 0, or exit 13
+  # (session_mismatch). Any other exit, or a holder exit 0 that printed nothing, is claim_unreadable.
   if [ -n "$(st flag_claim_holder)" ]; then h="$(rh_claim_call holder --holder "$(st flag_claim_holder)")"; rc=$?
   else h="$(rh_claim_call holder)"; rc=$?; fi
-  if [ "$rc" != 0 ] || [ -z "$h" ]; then
-    rh_claim_stop claim_holder_not_in_session holder_not_in_session 0 "claim_holder_not_in_session — no valid claim holder (--claim-holder, else LOOMWRIGHT_CLAIM_HOLDER in the session env); $RH_CLAIM_FIX"
-    return 0
-  fi
+  case "$rc" in
+    0) if [ -z "$h" ]; then
+         rh_claim_stop claim_unreadable unreadable 0 "claim_unreadable — pr-claim.sh holder exit 0 printed no holder (fail CLOSED: never an unclaimed drain)"; return 0
+       fi ;;
+    2) rh_claim_stop claim_holder_not_in_session holder_not_in_session 0 "claim_holder_not_in_session — no valid claim holder (--claim-holder, else LOOMWRIGHT_CLAIM_HOLDER in the session env); $RH_CLAIM_FIX"
+       return 0 ;;
+    *) rh_claim_stop claim_unreadable unreadable 0 "claim_unreadable — pr-claim.sh holder exit $rc: ${h:-no output} (fail CLOSED: never an unclaimed drain)"; return 0 ;;
+  esac
   line="$(rh_claim_call session-check "$h")"; rc=$?
-  if [ "$rc" != 0 ]; then
-    rh_claim_stop claim_holder_not_in_session holder_not_in_session 0 "claim_holder_not_in_session — ${line:-session-check exit $rc} (the claim-guard admits only a session whose env carries the live holder); $RH_CLAIM_FIX"
-    return 0
-  fi
+  case "$rc" in
+    0) ;;
+    13) rh_claim_stop claim_holder_not_in_session holder_not_in_session 0 "claim_holder_not_in_session — ${line:-session-check exit $rc} (the claim-guard admits only a session whose env carries the live holder); $RH_CLAIM_FIX"
+        return 0 ;;
+    *) rh_claim_stop claim_unreadable unreadable 0 "claim_unreadable — pr-claim.sh session-check exit $rc: ${line:-no output} (fail CLOSED: never an unclaimed drain)"; return 0 ;;
+  esac
   st_set claim_holder "$h"; export LOOMWRIGHT_CLAIM_HOLDER="$h"
   line="$(rh_claim_call take "$PR")"; rc=$?
   case "$rc" in
     0) st_set claim_taken true
+       if [ -z "$line" ]; then   # exit 0 owes a taken/renewed line: none ⇒ fail CLOSED, and finish still releases
+         rh_claim_stop claim_unreadable unreadable 0 "claim_unreadable — pr-claim.sh take exit 0 printed nothing (fail CLOSED: never an unclaimed drain)"; return 0
+       fi
        if [ "$(st flag_claim_outer)" = 1 ]; then st_set claim outer; else st_set claim held; fi ;;
     10) by="$(printf '%s' "$line" | sed -n 's/^held holder=\([^ ]*\).*/\1/p')"
         rh_claim_stop claimed held_by_other 0 "claimed by ${by:-another holder} — another automation holds this PR's claim ($line); no round run, nothing pushed or posted" ;;
