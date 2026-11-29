@@ -407,6 +407,43 @@ sw_shape "(SWU) unresolved base" "$out" "$rc"
 [ "$out" = "sweep: summary — skipped: base_branch_unresolved" ] && ok "(SWU) the ONE line is \`sweep: summary — skipped: base_branch_unresolved\`" || no "(SWU) unresolved output: $(printf '%s' "$out" | tr '\n' '|')"
 [ "$(sw_sum)" = "$s0" ] && sw_has main-like && [ ! -s "$SWGH/argv.log" ] && ok "(SWU) --apply with an unresolved base removes nothing and reads no PR" || no "(SWU) unresolved base changed the repo or called gh: $(cat "$SWGH/argv.log")"
 
+# ---- run root: a linked-worktree run's lanes and worktrees.log ---------------
+# The run lives in the linked worktree proj-run (run-root.sh: its own toplevel, no link).
+# Its lane under proj-run-lanes/ and a worktree recorded ONLY in proj-run's worktrees.log
+# are a lane and a plugin-made worktree when the sweep runs for that run; a sweep from the
+# primary still reads the primary's lanes folder and log alone (both are `other` there).
+sw_run_root_fixture() { # <n> — SWR (the run's linked worktree), WT_RLANE, WT_RLOG
+  sw_repo "$1"
+  SWR="$SWFX/proj-run"; sw_wt "$SWR" wrun
+  mkdir -p "$SWR/.supervisor/logs" "$SWFX/proj-run-lanes/w1" "$SWFX/off"
+  WT_RLANE="$SWFX/proj-run-lanes/w1/L1"; sw_wt "$WT_RLANE" wrlane; sw_merged wrlane 101
+  WT_RLOG="$SWFX/off/r1"; sw_wt "$WT_RLOG" wrlog; sw_merged wrlog 102
+  jq -nc --arg p "$WT_RLOG" '{ts:"t",event:"created",path:$p,branch:"wrlog",confirmed:true,source:"direct"}' > "$SWR/.supervisor/logs/worktrees.log"
+}
+sw_run_root_fixture 32
+out="$(sw_run --root "$SWR")"; rc=$?
+sw_shape "(SWR) linked-worktree run" "$out" "$rc"
+sw_line "$out" "sweep: kept lane $WT_RLANE — use lane-remove" \
+  && ok "(SWR) a lane under <run root>-lanes/ is a lane (kept — use lane-remove) for a linked-worktree run" || no "(SWR) run-root lane: $(printf '%s\n' "$out" | grep -F "$WT_RLANE")"
+sw_line "$out" "sweep: would-remove worktree $WT_RLOG — branch wrlog: PR #102" \
+  && ok "(SWR) a worktree recorded only in the run root's worktrees.log is plugin-made (would-remove)" || no "(SWR) run-root log: $(printf '%s\n' "$out" | grep -F "$WT_RLOG")"
+out="$(sw_run)"; rc=$?
+sw_shape "(SWR) primary-checkout twin" "$out" "$rc"
+sw_line "$out" "sweep: kept other $WT_RLANE — origin unknown" && sw_line "$out" "sweep: kept other $WT_RLOG — origin unknown" \
+  && ok "(SWR) twin: from the primary the linked run's lanes folder and log are not read (both other, as at base)" || no "(SWR) twin: $(printf '%s\n' "$out" | grep -F -e "$WT_RLANE" -e "$WT_RLOG" | tr '\n' '|')"
+# A worker worktree marked to the run (run-root.sh mark) sweeps for that run, not for itself.
+WT_RWK="$SWFX/wk/w1"; mkdir -p "$SWFX/wk"; sw_wt "$WT_RWK" wrwk
+bash "$HERE/run-root.sh" mark "$WT_RWK" "$SWR" >/dev/null 2>&1
+out="$(sw_run --root "$WT_RWK")"
+sw_line "$out" "sweep: kept lane $WT_RLANE — use lane-remove" && sw_line "$out" "sweep: would-remove worktree $WT_RLOG — branch wrlog: PR #102" \
+  && ok "(SWR) from a worktree marked to the run, the run root (not its own toplevel) is read" || no "(SWR) marked: $(printf '%s\n' "$out" | grep -F -e "$WT_RLANE" -e "$WT_RLOG" | tr '\n' '|')"
+# A dangling link: its one stderr line passes through; the run root falls back to the checkout's own toplevel.
+printf '%s\n' "$SWFX/no-such-run" > "$(git -C "$SWR" rev-parse --absolute-git-dir)/loomwright-run-root"
+out="$(sw_run --root "$SWR" 2>"$SWFX/dangling.err")"; rc=$?
+sw_shape "(SWR) dangling link" "$out" "$rc"
+sw_line "$out" "sweep: kept lane $WT_RLANE — use lane-remove" && grep -qxF "run_root_link_dangling: $SWFX/no-such-run" "$SWFX/dangling.err" \
+  && ok "(SWR) a dangling link: its one stderr line, then the checkout's own toplevel is the run root" || no "(SWR) dangling: $(printf '%s\n' "$out" | grep -F "$WT_RLANE") err=$(cat "$SWFX/dangling.err")"
+
 # ---- pin mutations (scratch copies; each must turn its leg red) ---------------
 sw_mutant() { # <name> <sed program> → SW_MD=$TOP/swm-<name> (every script copied, automate-trail.sh mutated)
   SW_MD="$TOP/swm-$1"; mkdir -p "$SW_MD"; cp "$HERE"/*.sh "$HERE"/*.py "$SW_MD/"; cp -R "$HERE/automate-helpers.d" "$SW_MD/"; cp -R "$HERE/automate-trail.d" "$SW_MD/"; cp -R "$HERE/setup-memory.d" "$HERE/meta-sync.d" "$SW_MD/"
