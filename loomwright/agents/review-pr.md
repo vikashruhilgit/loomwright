@@ -125,6 +125,14 @@ This env-var threading (rather than a slash string / new positional) is what avo
 
 Under `--until-mergeable`, emit `REVIEW_HEAL_RESULT` at `schema_version: 2` with `decision: READY` available (schema owned by `docs/RESULT_SCHEMAS.md`).
 
+### Bash under the dispatcher's `dontAsk` allowlist
+
+A detached dispatch runs this session under `--permission-mode dontAsk` with a pinned `--allowedTools` list: an allowlisted command runs, anything else is denied without a prompt.
+
+- **First Bash call:** exactly the allowlisted driver call, `bash <scripts>/review-heal-next-step.sh <pr-url> --start drain …` (`<scripts>` is the plugin's scripts directory as the absolute path its allowlist entry names). No probe before it.
+- **One allowlisted command per Bash call.** Never a compound command: no `;`, `&&`, `||` or pipe — not `env | grep …`, not `pwd; git status`. The whole line is matched against the allowlist, so a compound is denied.
+- **One denial means that command is not allowed — never that Bash is denied.** Continue with the allowlisted commands.
+
 ---
 
 ## Output — `REVIEW_HEAL_RESULT`
