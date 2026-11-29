@@ -176,18 +176,22 @@ log_root() {
 WTA_HOST=0
 if . "$(dirname "$0")/host-mode.sh" 2>/dev/null; then
   lw_host_mode && WTA_HOST=1
+  # wta_state_dir's host-mode root; absent (a standalone copy) => <root> itself
+  [ "$WTA_HOST" = 1 ] && { . "$(dirname "$0")/run-root.sh" 2>/dev/null || true; }
 elif [ "${LOOMWRIGHT_HOST_MODE:-}" = "1" ]; then
   exit 0
 fi
 
 # wta_state_dir <root> — the `.supervisor`-equivalent holding logs/worktrees.log,
 # shared by the writer (emit) and the reader (report) so they always agree. Off:
-# `<root>/.supervisor`, byte-identical. On: lw_state_dir of the repo's main
-# worktree; prints nothing and returns 1 when no valid state dir exists (skip).
+# `<root>/.supervisor`, byte-identical. On: lw_state_dir of <root>'s run root
+# (run-root.sh's lw_run_root, never the first listed worktree; unresolvable — no
+# repo, a dangling link with its one stderr line, run-root.sh absent — => <root>);
+# prints nothing and returns 1 when no valid state dir exists (skip).
 wta_state_dir() {
-  local main
+  local main=""
   if [ "$WTA_HOST" != 1 ]; then printf '%s/.supervisor' "$1"; return 0; fi
-  main="$(git -C "$1" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+  command -v lw_run_root >/dev/null 2>&1 && { main="$(lw_run_root "$1")" || main=""; }
   lw_state_dir "${main:-$1}"
 }
 

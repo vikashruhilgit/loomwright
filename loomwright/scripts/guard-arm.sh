@@ -115,6 +115,8 @@ GUARD_DIR="$GUARD_PROJ/.supervisor/guard"
 GUARD_HOST_ON=0
 GUARD_HERE="${BASH_SOURCE[0]%/*}"
 [ "$GUARD_HERE" = "${BASH_SOURCE[0]}" ] && GUARD_HERE="."
+# shellcheck source=run-root.sh
+. "$GUARD_HERE/run-root.sh" 2>/dev/null || true   # trace_log_dir's run root; absent (a standalone copy) => the project dir's toplevel
 # shellcheck source=host-mode.sh
 GUARD_CREATE=0   # 1: host mode, gate dir absent so far — write_marker creates it (the writer form)
 GUARD_HOST_LOADED=0
@@ -230,11 +232,18 @@ json_str() {
 }
 
 # trace_log_dir — print the session-log dir (emit-agent-identity.sh's resolution:
-# the main checkout; host mode through lw_gate_state_dir_existing), rc 1 when it
-# does not resolve. Never creates anything.
+# run-root.sh's lw_run_root of the project dir — its own checkout, or the one a
+# marked worker worktree was created by, never the first listed worktree; any
+# non-zero return, a dangling link's included (its one stderr line), is rc 1;
+# run-root.sh absent => the project dir's own toplevel. Host mode through
+# lw_gate_state_dir_existing), rc 1 when it does not resolve. Never creates anything.
 trace_log_dir() {
-  local main_root top sup
-  main_root="$(git -C "$GUARD_PROJ" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+  local main_root="" top sup
+  if command -v lw_run_root >/dev/null 2>&1; then
+    main_root="$(lw_run_root "$GUARD_PROJ")" || return 1
+  else
+    main_root="$(git -C "$GUARD_PROJ" rev-parse --path-format=absolute --show-toplevel 2>/dev/null)" || return 1
+  fi
   [ -n "$main_root" ] && [ -d "$main_root" ] || return 1
   top="$(git -C "$main_root" rev-parse --path-format=absolute --show-toplevel 2>/dev/null)"
   [ "$top" = "$main_root" ] || return 1
