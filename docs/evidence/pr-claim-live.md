@@ -391,3 +391,265 @@ Earlier leg-b attempts, kept for the record (#43):
 
 CLAIM.md proposal for orca-plugin-dev: adopt the accept and reject list in
 `loomwright/scripts/adapters/orca/fixtures/lease-until-vectors.json` as CLAIM.md v1's `lease_until` test vectors.
+
+## Story 03 — /automate
+
+Verdict: PASS for orca-claim 03 Validation 2
+
+(This verdict is story 03's own. The `Verdict: PASS for Validation 2` at the top of this file is story 01's, and
+the `orca-claim 02` one above is story 02's.)
+
+orca-claim 03's Validation 2 ran live on 2026-11-29 (21:48–02:40 IST, UTC times below) as two real `/automate`
+runs on throwaway `vikashruhilgit/studio-sandbox` items, each in its own fresh scratch clone: run A
+`automate-2026-11-30-030001` (`--auto-merge`, PR #46) and run B `automate-2026-11-30-030002` (safe mode, PR #45).
+Each run started from intake with a one-item folder source and went PICK → Launch Pad → Supervisor → drain → gate
+in its own phase sessions. The code under test was this PR's head `eec0ef1`: the driver and helpers ran from this
+worktree, and every phase session loaded it through a `claude` wrapper first on `PATH`
+(`exec claude --plugin-dir <worktree>/loomwright "$@"`), as story 02's leg b did. The coordinator was this
+session, whose env carries no `LOOMWRIGHT_CLAIM_HOLDER` (so `coordinator_holder: absent`). The installed
+`claim-guard` hook was active throughout. Host `MacBook-Pro`. Both items name a `token-*.sh` script, so condition
+6 (`high_risk_diff`, which nothing overrides) parks either gate and nothing could merge into sandbox `main`. The
+merge bot was `bot:Tony` through `LOOMWRIGHT_ORCA_MERGE_BOT=Tony` (run A) and a bot that does not exist (run B's
+`--merge-parked`); `LOOMWRIGHT_ORCA_DEV_BOT` was unset. The `TEST orca-claim 03` subject prefix came from a scratch
+pass-through wrapper on the `ORCA_CLI_COMMAND` seam (it rewrites only `--subject`, as story 01's did). No
+production code was changed to run any leg.
+
+### Holder, once per run, in every phase session (runs A and B, leg 5)
+
+The first PICK wrote the holder once; each run has its own:
+
+```
+run A ## Run Config:  - claim_holder: loomwright@MacBook-Pro/automate-2026-11-30-030001
+                      - coordinator_holder: absent
+run B ## Run Config:  - claim_holder: loomwright@MacBook-Pro/automate-2026-11-30-030002
+                      - coordinator_holder: absent
+```
+
+Live phase-session env, read with `ps eww` while each ran (the coordinator's env had no holder):
+
+```
+run A launch-pad (pid 65331)  LOOMWRIGHT_CLAIM_HOLDER=loomwright@MacBook-Pro/automate-2026-11-30-030001
+                              LOOMWRIGHT_ORCA_MERGE_BOT=Tony   ORCA_CLI_COMMAND=<scratch>/orca-test-prefix
+run A drain      (pid 84691)  LOOMWRIGHT_CLAIM_HOLDER=loomwright@MacBook-Pro/automate-2026-11-30-030001
+                              LOOMWRIGHT_ORCA_MERGE_BOT=Tony
+```
+
+Run A's drain spawn, printed only after the take (marker posted 21:04:24Z, `loomwright:claimed` 21:04:27Z), with no
+holder prefix anywhere in the instruction (`grep -c 'LOOMWRIGHT_CLAIM_HOLDER='` over it: `0`):
+
+```
+/review-pr https://github.com/vikashruhilgit/studio-sandbox/pull/46 --until-mergeable --no-auto-postmortem --claim-outer --claim-holder loomwright@MacBook-Pro/automate-2026-11-30-030001
+  decision: READY   rounds: 1   fix_cycles: 0   termination_reason: converged   claim: outer
+```
+
+While run A's claim was live, its drain session posted its dismissed marker on #46 (comment 7262611055, 21:06:35Z)
+with no `claim-guard` refusal. Neither run's drain pushed a fix: the one finding each drain saw (`npm test` runs the
+script without checking its output, posted by the owner on each PR) was graded LOW, below the fix floor, so neither
+had anything to push. See "Not shown live" below.
+
+### Leg 1: gate PARK hands the PR to the merge bot (run A, #46)
+
+```
+- 2026-11-29T21:07:19Z parked awaiting_merge https://github.com/vikashruhilgit/studio-sandbox/pull/46 — gate-eval PARK: high_risk_diff (path: token-count.sh matched *token*; content: 1 changed line(s) matched *token*)
+- 2026-11-29T21:07:26Z claim handed to pr-merge (handover: done, parked label: added, handoff: sent)
+orca-test-prefix log (the only call): orchestration send --to bot:Tony --type status --subject TEST orca-claim 03 loomwright-handoff vikashruhilgit/studio-sandbox#46 --body-file -
+```
+
+Read on #46 after the park, before any cleanup: exactly ONE live claim marker, the merge bot's. The run's own
+marker (taken 21:04:24Z) is gone, so the handover MOVED the claim, with no window in which nobody held it. That is
+the handover-first design (HANDOFF.md §1, loomwright-orca#13): the merge bot holds the claim, and it removes
+`loomwright:parked` when it picks the PR up, so `loomwright:claimed` plus `loomwright:parked` is the expected state
+here, not a leftover of the run's claim:
+
+```
+comment 7262621615 2026-11-29T21:07:20Z <!-- loomwright-claim v1 holder=Tony kind=orca-bot lease_until=2026-11-29T22:07:20Z -->
+$ bash loomwright/scripts/adapters/pr-claim.sh assert https://github.com/vikashruhilgit/studio-sandbox/pull/46 --holder loomwright@MacBook-Pro/automate-2026-11-30-030001
+held holder=Tony kind=orca-bot lease_until=2026-11-29T22:07:20Z      (exit 10)
+labels: loomwright:claimed,loomwright:parked   (claimed 21:04:27Z by the take; parked 21:07:25Z by the park)
+```
+
+#### orca-claim 03 Validation 2, handoff leg
+
+Verdict: PASS for orca-claim 03 Validation 2
+
+Tony's confirmation, verbatim (relayed by the Orca coordinator):
+
+```
+Received at Tony as --type status from structworker_796f6b55, subject 'TEST orca-claim 03 loomwright-handoff vikashruhilgit/studio-sandbox#46'. Body parsed: 'loomwright-handoff v1'; repo vikashruhilgit/studio-sandbox; pr 46; project studio-sandbox; dev-bot none; head d4a03b9ef131ce852cf6889061f3f8563337b238; round 1; reason 'high_risk_diff (path: token-count.sh matched *token*; content: 1 changed line(s) matched *token*)'; holder loomwright@MacBook-Pro/automate-2026-11-30-030001. GitHub now: studio-sandbox#46 OPEN d4a03b9ef131ce852cf6889061f3f8563337b238 labels=loomwright:claimed,loomwright:parked. Nothing merged.
+```
+
+The body names the PR, its live head, `round: 1`, the gate's reason verbatim, `dev-bot: none` (the setting was
+unset) and `holder:` the run's `claim_holder`.
+
+### Leg 4: another automation's live claim parks the run before any drain (run B, #45)
+
+The owner account posted an `orca-bot`-kind stand-in marker on #45 after Supervisor opened it (as story 02's leg 0
+did), then the Supervisor result was reported to the driver:
+
+```
+<!-- loomwright-claim v1 holder=orca-bot@v2-test/TEST-orca-claim-03 kind=orca-bot lease_until=2026-11-29T22:02:58Z -->
+{"do":"park","step":"drain",…,"status":"paused","pause_reason":"claimed","message":"claimed by orca-bot@v2-test/TEST-orca-claim-03 (lease until 2026-11-29T22:02:58Z) — https://github.com/vikashruhilgit/studio-sandbox/pull/45 is held by another automation; parked claimed (the item keeps its status), the run lock released — --resume once it is free: RECONCILE takes the claim again before the owned drain"}
+- item: … | status: running | pr: https://github.com/vikashruhilgit/studio-sandbox/pull/45 | branch: feature/add-token-echo
+- pause_reason: claimed
+- 2026-11-29T21:03:06Z parked claimed — https://github.com/vikashruhilgit/studio-sandbox/pull/45 claimed by orca-bot@v2-test/TEST-orca-claim-03 (lease until 2026-11-29T22:02:58Z) (take before drain)
+```
+
+No drain phase directory was created, and no Loomwright marker was posted. The stand-in marker was then deleted by
+its declared holder (`LOOMWRIGHT_CLAIM_HOLDER=orca-bot@v2-test/… gh api -X DELETE …/issues/comments/7262561608`).
+While it was live, the installed guard also refused a hand-run `gh pr comment 45` from this session (it then
+admitted the same comment once its 15-second cache expired).
+
+### Leg 6: `--inline-phases` stops without the holder, and drains with it (run B, #45)
+
+From this session (no holder in its env), the run file byte-identical before and after, no run lock left, no
+marker posted:
+
+```
+$ automate-next-step.sh --resume .supervisor/automate --run automate-2026-11-30-030002 --mode safe --inline-phases …
+next-step: claim_holder_not_in_session — claim holder loomwright@MacBook-Pro/automate-2026-11-30-030002 is not this session's: --inline-phases runs every drain in this session, whose PR writes the claim guard refuses; start Claude Code with LOOMWRIGHT_CLAIM_HOLDER=loomwright@<host>/<label> in its env, or drop --inline-phases
+{"do":"done","step":"pick",…,"status":"stopped","stop":"claim_holder_not_in_session",…,"claim_release":"released removed=0 label=absent"}
+```
+
+From a session started with the run's holder:
+
+```
+$ LOOMWRIGHT_CLAIM_HOLDER=loomwright@MacBook-Pro/automate-2026-11-30-030002 claude -p --plugin-dir <wt>/loomwright \
+    "/loomwright:automate --resume automate-2026-11-30-030002 --inline-phases"
+RECONCILE  take (loomwright:claimed 21:05:58Z), then the drain spawn:
+           /review-pr https://github.com/vikashruhilgit/studio-sandbox/pull/45 --until-mergeable --no-auto-postmortem --claim-outer --claim-holder loomwright@MacBook-Pro/automate-2026-11-30-030002
+drain      inline in that session, 1 round, earned fallback code-reviewer PASS, ci green, no claim-guard refusal
+- 2026-11-29T21:07:34Z drain READY (READY converged, 1 round, fallback review PASS)
+- 2026-11-29T21:07:36Z parked awaiting_merge https://github.com/vikashruhilgit/studio-sandbox/pull/45 — 0 dismissed decision(s) pending
+```
+
+### Leg 3: a safe-mode `awaiting_merge` park releases plainly and sends nothing (run B, #45)
+
+At that park `loomwright:claimed` was removed (21:07:38Z), no marker was left, no `loomwright:parked` was added, the
+Progress block has no `claim handed` / `handoff` line, and the Orca wrapper logged no call for #45.
+
+### Leg 2: `--merge-parked` to a merge bot that does not exist (run B, #45)
+
+`LOOMWRIGHT_ORCA_MERGE_BOT=NoSuchBot-TEST-orca-claim-03`:
+
+```
+{"do":"park","step":"merge-park",…,"pause_reason":"awaiting_merge","message":"PARK: high_risk_diff (path: token-echo.sh matched *token*; content: 1 changed line(s) matched *token*) — the merge gate parked (…); the item stays awaiting_merge"}
+- 2026-11-29T21:08:33Z merge-parked https://github.com/vikashruhilgit/studio-sandbox/pull/45 — PARK: high_risk_diff (…) (gate-eval PARK: high_risk_diff (…))
+- 2026-11-29T21:08:47Z claim released (handover: done, parked label: added, handoff: failed error: runtime_error: There is no bot named NoSuchBot-TEST-orca-claim-03 on this computer (its bots: bot:Tony, bot:lw-dev, bot:studio-dev, bot:orca-plugin-dev, bot:ad-hoc, bot:sys-keeper), so pick one)
+orca-test-prefix log: orchestration send --to bot:NoSuchBot-TEST-orca-claim-03 --type status --subject TEST orca-claim 03 loomwright-handoff vikashruhilgit/studio-sandbox#45 --body-file -
+session log: {"event":"pr_claim_handoff","handover":"done","handoff":"failed","reason":"error: runtime_error: There is no bot named NoSuchBot-TEST-orca-claim-03 …","pr":"https://github.com/vikashruhilgit/studio-sandbox/pull/45"}
+```
+
+Read on #45 afterwards: zero live claim markers (`assert` → `not_held`, exit 11) and labels `loomwright:parked` only.
+`--merge-parked` took the claim before its gate (`loomwright:claimed` 21:08:29Z), the handover went through, the
+send failed, and the claim was handed back and released (`loomwright:claimed` removed 21:08:47Z). This is the
+send-failed fallback.
+
+### Not shown live
+
+- **A drain-pushed fix under the claim.** Neither drain found anything at or above the fix floor, so neither
+  pushed. The live drains wrote to their PRs only through comments (run A's dismissed marker, under its live claim,
+  admitted by the guard) and the claim calls. A drain fix push carrying the holder was shown live in story 02 (legs a
+  and b, above). This story's change to that path is the holder in the drain session's env, shown live above, and
+  hermetic legs D1/D2 and AN25.
+- **The handover-REFUSED fallback** (`claim-step.js` lost-race ⇒ release, then the label only, no send). Not
+  reproduced live; hermetic leg G4 covers it. The send-FAILED fallback ran live (leg 2).
+- **A lane park** (`--parallel`) and **the fresh-phase fix-now offer** (`fix-now unavailable: holder not in this
+  session`): no live run here parked with a per-finding draft or ran lanes; hermetic legs AN30/AN31 and F3 cover them.
+
+### Cleanup
+
+PRs #45 and #46 were closed unmerged and their branches deleted. Their claim markers and `loomwright:*` labels were
+removed, and the two scratch clones (with the runs' `.supervisor/` state) were deleted.
+
+### Hermetic evidence (what did run)
+
+Commits under test: `f375979` (driver) and `24f62d9` (launchers), with stubbed `gh`, claim-step script and
+merge-bot CLI. Every vendor string a stub needs comes from `pr-claim.sh seams`.
+
+`bash loomwright/scripts/test-automate-next-step.sh --part 16-pr-claim`:
+
+```
+  ok: driver passes bash -n
+  ok: H1 (AC Holder) fresh phases, session env unset: claim_holder generated loomwright@<host>/<run_id> once, coordinator_holder: absent
+  ok: H2 (AC Holder) a later PICK with the holder in the session env refreshes coordinator_holder: present in place
+  ok: H3 (AC Holder) an invalid session holder ⇒ stop claim_holder_not_in_session ('claim holder invalid: <helper stderr>'), run file unchanged, no lock, no sidecar
+  ok: H4 (AC Holder, PIN inline stop) --inline-phases, session env unset ⇒ INIT stops claim_holder_not_in_session naming the fix, before any claim read or lock
+  ok: H5 (AC Holder) --inline-phases with the holder in the session env ⇒ PICK goes on (no coordinator_holder line inline)
+  ok: D1 (AC take, PIN --claim-outer) inline: pr-claim.sh take before the owned-drain spawn; its invocation carries --claim-outer --claim-holder <claim_holder>
+  ok: D2 (AC take) fresh phases: the drain phase's invocation carries --claim-outer --claim-holder, the claim taken first
+  ok: D3 (AC held, PIN claimed enum) held by another ⇒ run-level park claimed ('claimed by <holder> (lease until <ts>)'), item still running, lock released, no drain, no handover
+  ok: D3b a take after the claim is free ⇒ the drain spawns and the run-level pause_reason claimed is cleared
+  ok: D4 (AC unreadable) an unreadable claim (exit 12) ⇒ the same run-level park with claim_unreadable, no drain
+  ok: O1 (AC out of scope) no GitHub origin / no claim_holder line ⇒ no claim call, today's drain invocation
+  ok: G1 (AC Gate, PIN assert) no live claim of ours ⇒ the assert fails, parked claimed, gate-eval NOT called
+  ok: E1 (AC MERGE) gate-eval runs with LOOMWRIGHT_CLAIM_HOLDER set to the run's holder in its env; MERGE ⇒ plain release, no handover, no send
+  ok: G2 (AC Gate, PIN --parked) gate-eval PARK ⇒ one handover --to pr-merge, the label, ONE send (status, loomwright-handoff subject, body: dev-bot, holder, round 1, reason verbatim); Progress 'claim handed to pr-merge'
+  ok: G3 (AC Gate) the dev-bot setting unset ⇒ body dev-bot: none
+  ok: G4 (AC refused) the handover refused (lost-race) ⇒ release, label, NO send; Progress 'claim released (… refused … skipped lost-race)'; one pr_claim_handoff session-log line
+  ok: G5 (AC no checkout) no checkout resolved ⇒ no node call; Progress 'handover: skipped, … handoff: skipped claim_step_unavailable'
+  ok: G6 (AC CLI absent) no CLI ⇒ no handover, release then label; the park block and exit code identical to G2's; one pr_claim_handoff line
+  ok: G7 (AC send fails) the CLI exits 1 ⇒ handover, label, send, hand-back, release; Progress 'handoff: failed <first stderr line>'
+  ok: E2 (AC safe mode) a safe-mode awaiting_merge park ⇒ plain release, the claim-step and CLI logs empty
+  ok: E3 (AC escalated) an escalated park ⇒ plain release, the claim-step and CLI logs empty
+  ok: F1 (AC re-drain) the fix-now re-drain takes the claim first; its drain_invocation carries --claim-outer --claim-holder
+  ok: F2 (AC re-drain held) held ⇒ parked claimed before the re-drain (the item keeps awaiting_merge), no spawn
+  ok: F3 (AC fresh fix-now) fresh phases, coordinator_holder: absent ⇒ 'fix-now unavailable: holder not in this session', the findings followed up, no ask (control: present ⇒ the ask)
+  ok: P1 (AC no push to base) the done termination's trail and SYNC's closeout under a push-logging git: 1 push(es), none to main / HEAD:main / refs/heads/main, no bare push from main
+  ok: M1 (AC merge-parked) --merge-parked takes the claim before its gate; the gate's PARK ⇒ the same single handover + send
+  ok: L1 (AC no prefix) prompt-lint: none of the 22 instructions this part printed carries a holder command prefix (the INIT stop's message names the env setting as the fix, nowhere a command)
+PASS: 28 FAIL: 0 (part 16-pr-claim)
+```
+
+`bash loomwright/scripts/test-automate-next-step.sh --part 04-pick-resume` (the holder across a resume):
+
+```
+  ok: P19 (AC Holder): claim_holder written once by the first PICK, byte-identical across a --resume whose session env holds another holder (coordinator_holder: absent)
+PASS: 29 FAIL: 0 (part 04-pick-resume)
+```
+
+`bash loomwright/scripts/adapters/orca/test-pr-claim.sh` (the `seams` leg and the totals):
+
+```
+== B12: seams — the setting names core tests read, each one the park actually uses ==
+  ok: seams: exit 0, six lines, no GitHub call
+  ok: seams: every value is a constant the park code reads
+  ok: seams: the park run with ONLY the seams names set uses each one (cli, checkout, dev bot, merge bot, claim-step path)
+  ok: seams: guard_marker — a settings hook command ending in it resolves the checkout
+test-pr-claim: 313 passed, 0 failed
+```
+
+`bash loomwright/scripts/test-automate-lanes.sh` (part 06's claim legs and the suite total):
+
+```
+ok   - AN24 fixture: seams names the four settings, the claim-step path and the guard marker
+ok   - AN25 phase env: LOOMWRIGHT_CLAIM_HOLDER is the run file's claim_holder, not the coordinator's
+ok   - AN25b … the claim adapter's settings inherited with the same values (an unset one stays unset)
+ok   - AN25c … and no holder command prefix in the session's prompt
+ok   - AN26 a run file with no claim_holder ⇒ the env is today's (the coordinator's holder inherited)
+ok   - AN26b the checkout setting unset in the coordinator ⇒ the phase env has none
+ok   - AN26m mutation (the phase spawn's holder env word deleted) ⇒ the coordinator's holder reaches the phase
+ok   - AN27 fixture: the two lanes' generated holders are valid and differ
+ok   - AN27b two lanes of one wave: each lane's env carries its OWN holder, never the coordinator's
+ok   - AN27c … the claim adapter's settings inherited with the same values
+ok   - AN27m mutation (-u LOOMWRIGHT_CLAIM_HOLDER deleted) ⇒ the coordinator's holder reaches both lanes
+ok   - AN28 a --resume-run re-uses the lane run file's claim_holder
+ok   - AN29 out of the claim scope (a non-GitHub origin) ⇒ the coordinator's holder is stripped and none set
+ok   - AN29b … the settings still inherited
+ok   - AN30 lane gate PARK: the park in the lane's env hands over and sends (checkout from the inherited setting)
+ok   - AN30b … the lane's launch env carried the dev-bot and checkout settings
+ok   - AN30c … the handover ran as the LANE's holder
+ok   - AN30d … one send, its body naming the lane's holder, the dev bot and the reason
+ok   - AN31 the checkout setting unset in the coordinator ⇒ the lane env has none
+ok   - AN31b … and the lane's park still resolves the checkout from the claim-guard settings entry
+passed: 1360  failed: 0
+```
+
+### Not covered by the hermetic legs
+
+- RECONCILE's drain route has no leg of its own: it reaches the same `drain` step, whose take legs D1-D4 cover it.
+- A drain that ends `stopped` (no terminal block, PR not merged) or `drain_died` releases nothing, so the claim
+  lapses at its lease end. The `claim_holder_not_in_session` stop makes no claim call on a fresh INIT; on a resume
+  whose `## Current` names an open PR it releases the run's claim plainly, but only while the run lock is free (a
+  held lock means a live session of this run owns the claim), so a stop beside a live run leaves its claim to lapse.
+- The lane-coordinator push paths (`wave-build`, the metadata push) are not under part 16's push-logging leg,
+  which covers the driver's done-termination trail and SYNC's closeout only.

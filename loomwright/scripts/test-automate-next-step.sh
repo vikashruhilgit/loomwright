@@ -262,8 +262,8 @@ TAB="$(printf '\t')"
 # usage: test-automate-next-step.sh [--group <g> | --all | --part <part>]
 # --part <part> runs ONE part after the shared setup — what a part file run directly does (it re-enters this
 # runner for itself), so `bash test-automate-next-step.d/<part>.sh` (a pin-mutation run) is a real test run.
-TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 14-cheap-persist 15-source-requirement"
-TNS_GROUPS="1=01-golden-idem-gates,02-branches,03-run-drain,06-running-system,07-doc-mirror 2=04-pick-resume,05-fresh-phases,08-coordinator-model,11-mutants-cm,12-dismissed-batch 3=09-mutants-tail,10-mutants-pick-fresh 4=13-merge-parked,14-cheap-persist,15-source-requirement"
+TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 14-cheap-persist 15-source-requirement 16-pr-claim"
+TNS_GROUPS="1=01-golden-idem-gates,02-branches,03-run-drain,06-running-system,07-doc-mirror 2=04-pick-resume,05-fresh-phases,08-coordinator-model,11-mutants-cm,12-dismissed-batch 3=09-mutants-tail,10-mutants-pick-fresh 4=13-merge-parked,14-cheap-persist,15-source-requirement,16-pr-claim"
 . "$HERE/part-groups-lib.sh"
 if [ "${1:-}" = --part ]; then
   case " $TNS_PARTS " in *" ${2:-} "*) ;; *) echo "  FAIL: --part names no part of TNS_PARTS: '${2:-}'"; exit 1 ;; esac
@@ -286,6 +286,11 @@ WORK_P="$(cd "$WORK" && pwd -P)"
 trap 'rm -rf "$WORK"' EXIT
 # af/39e: this suite's own process registry — a standalone run never registers into the real home
 export LOOMWRIGHT_PROC_REGISTRY_DIR="$WORK/procs"
+# pr-claim 03: the PR claim's scope is an owner list, and every golden fixture's PR is a github.com/vikashruhilgit/
+# URL — in scope by default. Every part runs OUT of scope (an owner no fixture uses), so no pre-existing part makes
+# a claim call or gains a claim_holder line; part 16 (and part 04's holder leg) opt in through their own seams
+export LOOMWRIGHT_CLAIM_OWNERS=claim-scope-none
+unset LOOMWRIGHT_CLAIM_HOLDER
 ASKS="$WORK/asks.log"; : > "$ASKS"
 
 REQUIRED_CASES="escalated-park park-first-ready-park park-first-decisions-recorded
@@ -2933,6 +2938,7 @@ pg_want 12-dismissed-batch    && tns_part 12-dismissed-batch    && . "$TNS_D/12-
 pg_want 13-merge-parked       && tns_part 13-merge-parked       && . "$TNS_D/13-merge-parked.sh"
 pg_want 14-cheap-persist      && tns_part 14-cheap-persist      && . "$TNS_D/14-cheap-persist.sh"
 pg_want 15-source-requirement  && tns_part 15-source-requirement  && . "$TNS_D/15-source-requirement.sh"
+pg_want 16-pr-claim           && tns_part 16-pr-claim           && . "$TNS_D/16-pr-claim.sh"
 if [ "$TNS_BEFORE_CM" = 1 ] && [ "$TNS_CM_CHECKED" = 0 ]; then TNS_CM_CHECKED=1; ns_cm_all_check; fi
 [ "$TNS_DONE" = "$PG_SEL" ] || no "parts sourced ($TNS_DONE) differ from the parts selected ($PG_SEL): a TNS_PARTS entry has no source line"
 echo "PASS: $pass FAIL: $fail ($PG_LABEL)"

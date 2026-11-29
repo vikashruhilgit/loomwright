@@ -147,16 +147,56 @@ _lanes_register() {
   bash "$HERE/proc-registry.sh" register "$@" </dev/null >/dev/null 2>&1
   return 0
 }
+# ---- the PR claim holder (pr-claim 03) -------------------------------------------------------------
+# Every session the engine starts carries the run's claim holder in its env (never a command prefix): a phase
+# session the run file's own holder (phase.sh), a lane its OWN holder — never the coordinator's. The claim
+# adapter's other settings travel by plain inheritance: no launcher unsets or names them.
+LN_CLAIM_SH="$HERE/adapters/pr-claim.sh"
+# _lanes_rc_claim_holder <runfile> — the `- claim_holder: <holder>` line of its `## Run Config` (the one line
+# automate-next-step.sh's PICK writes, in scope only); prints nothing when there is none.
+_lanes_rc_claim_holder() {
+  awk '/^## / { c = ($0 == "## Run Config" || index($0, "## Run Config ") == 1); next }
+       c && index($0, "- claim_holder: ") == 1 { v = substr($0, 17); sub(/[[:space:]]+$/, "", v); print v; exit }' "${1:-/dev/null}" 2>/dev/null
+  return 0
+}
+# _lanes_claim_holder — the lane's own holder, printed; nothing when the lane is out of the claim scope. The lane
+# run file's `claim_holder:` when present (a --resume-run, a continue or an answer resume re-uses the holder its
+# PICK recorded); else, in scope, `pr-claim.sh holder --run-id <the lane's run id>` resolved with the
+# coordinator's holder unset, so two lanes never share one. Writes nothing (into the lane directory or anywhere).
+# Exit 1 with the helper's first output line when the holder cannot be resolved: the caller refuses the launch, as
+# a session whose PR writes the claim guard refuses would only fail mid-drain.
+_lanes_claim_holder() {
+  local h u rc
+  h="$(_lanes_rc_claim_holder "$LN_DIR/.supervisor/automate/$LN_RUN.md")"
+  if [ -z "$h" ]; then
+    # the scope probe of the lane's origin: `pr-claim.sh probe-url` (the one origin rule, shared with the driver);
+    # a missing or non-GitHub origin is out of the claim scope, fail-OPEN
+    u="$(bash "$LN_CLAIM_SH" probe-url "$LN_DIR" </dev/null 2>/dev/null)" && [ -n "$u" ] || return 0
+    [ "$(bash "$LN_CLAIM_SH" scope "$u" </dev/null 2>/dev/null | tail -n 1)" = in_scope ] || return 0
+    h="$(env -u LOOMWRIGHT_CLAIM_HOLDER bash "$LN_CLAIM_SH" holder --run-id "$LN_RUN" </dev/null 2>&1)"; rc=$?
+    case "$h" in *"
+"*) rc=1; h="${h%%
+*}" ;; esac
+    if [ "$rc" -ne 0 ] || [ -z "$h" ]; then printf '%s' "${h:-pr-claim.sh holder exited $rc}"; return 1; fi
+  fi
+  printf '%s' "$h"
+}
+
 _lanes_spawn() {
-  local prompt="$1" sid="$2" label="$3" in pid st off i s=""
+  local prompt="$1" sid="$2" label="$3" in pid st off i s="" ch
   _lanes_claude_flags "$LN_DIR" || { echo "lane-launch: refused — $LN_LANE — base branch unresolved (status on stderr)"; return 1; }
+  ch="$(_lanes_claim_holder)" || { echo "lane-launch: refused — $LN_LANE — claim holder unresolved ($ch)"; return 1; }
   local -a flags=("${LN_FLAGS[@]}")
   [ -n "$sid" ] && flags+=(--resume "$sid")
   local -a envu=(-u CLAUDECODE -u CLAUDE_PID -u LOOMWRIGHT_HOLDER_PID)   # a coordinator's holder pin never reaches a lane
   # … nor a phase session's routing (phase.sh): a lane never inherits the coordinator's run-lock session
   # (its own PICK must take its own lock) or a phase dir (its questions belong in the lane inbox).
   envu+=(-u LOOMWRIGHT_RUN_LOCK_SESSION_ID -u LOOMWRIGHT_PHASE_DIR)
+  # … nor the coordinator's claim holder: the lane carries its OWN (_lanes_claim_holder), in scope only
+  envu+=(-u LOOMWRIGHT_CLAIM_HOLDER)
   [ "$LN_STRIP_OPTOUT" = 1 ] && envu+=(-u LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS)   # --without-gate-optout
+  # the holder as a NAME=VALUE word AFTER every -u (env reads options first, then assignments)
+  [ -n "$ch" ] && envu+=("LOOMWRIGHT_CLAIM_HOLDER=$ch")
   in=/dev/null
   if [ -n "$prompt" ]; then
     in="$LN_ROOT/$LN_LANE.stdin.json"

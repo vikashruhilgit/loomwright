@@ -42,6 +42,8 @@
 # ceiling 0; the host's runtime-identity vars and LOOMWRIGHT_HOLDER_PID unset), plus LOOMWRIGHT_PHASE_DIR=
 # <phase dir> (relay-hook routes the question there) and LOOMWRIGHT_RUN_LOCK_SESSION_ID=<coordinator sid>
 # (run-lock.sh acquire re-enters the coordinator's lock instead of parking run_lock_held; release never matches on it). A lane spawn strips both.
+# When the run file's `## Run Config` carries `claim_holder:` (pr-claim 03, in scope only) the env also carries
+# LOOMWRIGHT_CLAIM_HOLDER set to it, so the session's drain and its fix workers write the PR as the run's holder.
 
 # _lanes_phase_ctx <runfile> <phase> <subcmd> — sets PH_* or dies (exit 1) naming why.
 _lanes_phase_ctx() {
@@ -106,13 +108,17 @@ _lanes_phase_sid() {
 # _lanes_phase_spawn <prompt|''> <session_id|''> <verb> <label> <coordinator sid> — the detached launch
 # (caller holds the phase launch lock and passed every gate).
 _lanes_phase_spawn() {
-  local prompt="$1" sid="$2" verb="$3" label="$4" csid="$5" settings in pid st off i s
+  local prompt="$1" sid="$2" verb="$3" label="$4" csid="$5" settings in pid st off i s ch
   settings="$(jq -n -c --arg h "bash \"$SELF\" relay-hook" \
     '[{matcher: "AskUserQuestion", hooks: [{type: "command", command: $h}]}] as $r | {hooks: {PreToolUse: $r, PermissionRequest: $r}}')" || return 1
   _lanes_claude_flags "$PH_CO" || return 1
   local -a flags=("${LN_FLAGS[@]}" --settings "$settings")
   [ -n "$sid" ] && flags+=(--resume "$sid")
   local -a envu=(-u CLAUDECODE -u CLAUDE_PID -u LOOMWRIGHT_HOLDER_PID)   # a coordinator's holder pin never reaches a phase session
+  # the run's PR claim holder (pr-claim 03): the run file's `claim_holder:` as one more NAME=VALUE env word, after
+  # every -u (none ⇒ the env is today's); the claim adapter's other settings travel by plain inheritance
+  ch="$(_lanes_rc_claim_holder "$PH_AUTO/$PH_RUN.md")"
+  [ -n "$ch" ] && envu+=("LOOMWRIGHT_CLAIM_HOLDER=$ch")
   in=/dev/null
   if [ -n "$prompt" ]; then
     in="$PH_DIR/stdin.json"

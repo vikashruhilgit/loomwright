@@ -21,6 +21,8 @@
 #   pr-claim.sh holder        [--holder <id>] [--run-id <id>]   print the resolved holder id
 #   pr-claim.sh session-check <holder>                   0 iff $LOOMWRIGHT_CLAIM_HOLDER is <holder>
 #   pr-claim.sh scope         <pr_url>                   print in_scope or skipped reason=… (SCOPE)
+#   pr-claim.sh seams                                    print the park's setting NAMES (SEAMS), no call
+#   pr-claim.sh probe-url     <checkout>                 print the scope probe URL of its origin (PROBE)
 #   <pr_url> is https://github.com/<owner>/<repo>/pull/<n>.
 #
 # HOLDER: --holder <id>, else $LOOMWRIGHT_CLAIM_HOLDER, else (`holder` only, with --run-id) the
@@ -44,6 +46,7 @@
 #   11  expired | not_held | expiring   (no live claim of ours: take again)
 #   12  unreadable reason=<first error line>   (in scope, a read/write failed: fail CLOSED)
 #   13  session_mismatch session=<value|unset> holder=<holder>
+#   1   probe-url only: the checkout has no GitHub origin (nothing printed)
 # `release` exits 0 on every path (lease expiry frees the PR if it fails); its failures print
 # `release_failed reason=…`. Label add/remove failures never undo a take: they are reported as
 # `claimed_label=add_failed` / `parked_label=remove_failed` on the result line and on stderr.
@@ -91,6 +94,19 @@
 # (the last three with a `dev_bot_invalid` stderr line). Every failed/refused/skipped outcome but
 # out_of_scope writes one `pr-claim: park handover= handoff= reason= pr=` stderr line.
 #
+# SEAMS (`seams`, a read query for tests; no GitHub call, no scope check, no <pr_url>, exit 0): six fixed
+# `key=value` lines from the constants the park code uses — env_cli, env_checkout, env_dev_bot and
+# env_merge_bot (the four settings variable NAMES, never their values), claim_step_rel (the claim-step
+# path relative to a checkout) and guard_marker (the trailing marker of the claim-guard hook command).
+# Core tests read every vendor string from here, so no file outside adapters/ has to name one.
+#
+# PROBE (`probe-url <checkout>`, no GitHub call, no scope check): the synthetic
+# `https://github.com/<owner>/<repo>/pull/1` built from the checkout's `origin` remote (https, https with
+# userinfo, ssh:// or scp-style git@; a trailing `.git` or `/` dropped), the URL a caller hands `scope` to
+# ask whether its repo is in the claim scope. Exit 1 with nothing printed for a missing or non-GitHub
+# origin (out of the claim scope, fail-OPEN); exit 2 for a bad argument. The one copy of the origin
+# rule: the driver and the lane launcher both ask this query.
+#
 # TEST SEAMS: LOOMWRIGHT_GH_BIN (the gh binary), LOOMWRIGHT_CLAIM_NOW (epoch seconds standing in
 # for the clock; digits only), LOOMWRIGHT_CLAIM_WATCHDOG_S (the park watchdog, whole seconds).
 # Self-test: test-pr-claim.sh. Portability: bash 3.2, BSD + GNU.
@@ -107,6 +123,13 @@ LEASE_DEFAULT_MIN=60
 LEASE_MIN_MIN=10
 LEASE_MAX_MIN=120
 ASSERT_MIN_LEFT_S=300
+# the park's settings (PARK below) — `seams` prints these names, and the park reads exactly these
+ENV_CLI_NAME='ORCA_CLI_COMMAND'
+ENV_CHECKOUT_NAME='LOOMWRIGHT_ORCA_CHECKOUT'
+ENV_DEV_BOT_NAME='LOOMWRIGHT_ORCA_DEV_BOT'
+ENV_MERGE_BOT_NAME='LOOMWRIGHT_ORCA_MERGE_BOT'
+CLAIM_STEP_REL='cli/lib/cli/src/claim-step.js'
+GUARD_TAG='# loomwright-claim-guard'
 CONTRACT_URL='https://github.com/vikashruhilgit/loomwright-orca/blob/main/docs/CLAIM.md'
 
 GH_BIN="${LOOMWRIGHT_GH_BIN:-gh}"
@@ -115,7 +138,9 @@ USAGE='usage: pr-claim.sh {take|renew|renew-if-due|assert|release} <pr_url> [--h
        pr-claim.sh release <pr_url> --parked [--reason <text>] [--holder <id>]
        pr-claim.sh holder [--holder <id>] [--run-id <id>]
        pr-claim.sh session-check <holder>
-       pr-claim.sh scope <pr_url>'
+       pr-claim.sh scope <pr_url>
+       pr-claim.sh seams
+       pr-claim.sh probe-url <checkout>'
 
 TMPD=""
 CUR_PID=""   # the watched child of the park, killed with its tree if this script exits early
@@ -265,6 +290,20 @@ case "$SUB" in
     [ -z "$POSITIONAL" ] || usage_fail "holder takes no positional argument"
     resolve_holder 1
     printf '%s\n' "$HOLDER"
+    exit 0 ;;
+  seams)
+    [ "$#" -eq 0 ] || usage_fail "seams takes no argument"
+    printf 'env_cli=%s\nenv_checkout=%s\nenv_dev_bot=%s\nenv_merge_bot=%s\nclaim_step_rel=%s\nguard_marker=%s\n' \
+      "$ENV_CLI_NAME" "$ENV_CHECKOUT_NAME" "$ENV_DEV_BOT_NAME" "$ENV_MERGE_BOT_NAME" "$CLAIM_STEP_REL" "${GUARD_TAG#\# }"
+    exit 0 ;;
+  probe-url)
+    [ "$#" -eq 1 ] && [ -n "$1" ] || usage_fail "probe-url takes exactly one <checkout>"
+    pu="$(git -C "$1" remote get-url origin 2>/dev/null)" || exit 1
+    pu_re='^(https://([^@/]+@)?|ssh://git@|git@)github\.com[:/]([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)/?$'
+    [[ "$pu" =~ $pu_re ]] || exit 1
+    pu_o="${BASH_REMATCH[3]}"; pu_r="${BASH_REMATCH[4]%.git}"
+    case "$pu_r" in ''|.|..) exit 1 ;; esac
+    printf 'https://github.com/%s/%s/pull/1\n' "$pu_o" "$pu_r"
     exit 0 ;;
   take|renew|renew-if-due|assert|release) parse_flags "$@" ;;
   scope)
@@ -585,10 +624,10 @@ cmd_release() {
 }
 
 # ---------------------------------------------------------------- release --parked (HANDOFF.md §5)
-MERGE_BOT="${LOOMWRIGHT_ORCA_MERGE_BOT:-pr-merge}"
-ORCA_CMD="${ORCA_CLI_COMMAND:-orca}"
+# each setting read through its name constant (indirect expansion), so `seams` cannot drift from the park
+MERGE_BOT="${!ENV_MERGE_BOT_NAME:-pr-merge}"
+ORCA_CMD="${!ENV_CLI_NAME:-orca}"
 HANDOFF_HEADER='loomwright-handoff v1'
-GUARD_TAG='# loomwright-claim-guard'
 PARKED_LABEL='loomwright:parked'
 WATCHDOG_S=20
 case "${LOOMWRIGHT_CLAIM_WATCHDOG_S:-}" in
@@ -661,8 +700,8 @@ claim_step_why() {
 CHECKOUT=""; CHECKOUT_SRC=none
 resolve_checkout() {
   local f got
-  if [ -n "${LOOMWRIGHT_ORCA_CHECKOUT:-}" ]; then
-    CHECKOUT="$LOOMWRIGHT_ORCA_CHECKOUT"; CHECKOUT_SRC=env; return 0
+  if [ -n "${!ENV_CHECKOUT_NAME:-}" ]; then
+    CHECKOUT="${!ENV_CHECKOUT_NAME}"; CHECKOUT_SRC=env; return 0
   fi
   f="${LOOMWRIGHT_CLAUDE_SETTINGS:-}"
   if [ -z "$f" ]; then
@@ -724,7 +763,7 @@ park_fallback() {
 
 # handoff_body: the loomwright-handoff v1 body (docs/HANDOFF.md §1; parseHandoff reads it).
 handoff_body() {
-  local dev="${LOOMWRIGHT_ORCA_DEV_BOT:-}" why dev_ok
+  local dev="${!ENV_DEV_BOT_NAME:-}" why dev_ok
   if [ -n "$dev" ]; then
     case "$dev" in loomwright@*) dev_ok=0 ;; *) dev_ok=1 ;; esac
     if [ "$(lower "$dev")" = none ] || ! valid_holder "$dev"; then dev_ok=0; fi
@@ -748,7 +787,7 @@ cmd_release_parked() {
   [ -n "$p" ] && [ -f "$p" ] && [ -x "$p" ] || park_fallback skipped orca_unavailable
   [ "$JQ_OK" = 1 ] || park_fallback skipped claim_step_unavailable
   [ -n "$CHECKOUT" ] || park_fallback skipped claim_step_unavailable
-  CLAIM_STEP="$CHECKOUT/cli/lib/cli/src/claim-step.js"
+  CLAIM_STEP="$CHECKOUT/$CLAIM_STEP_REL"
   [ -f "$CLAIM_STEP" ] || park_fallback skipped claim_step_unavailable
   NODE_BIN="$(command -v node 2>/dev/null)" || NODE_BIN=""
   [ -n "$NODE_BIN" ] && [ -f "$NODE_BIN" ] && [ -x "$NODE_BIN" ] || park_fallback skipped claim_step_unavailable
