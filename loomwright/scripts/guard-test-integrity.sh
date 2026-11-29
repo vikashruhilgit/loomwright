@@ -533,6 +533,347 @@ split_simple_commands() {
   printf '%s\n' "${out[@]}"
 }
 
+# ===========================================================================
+# In-place writers: git apply/am and patch (judged by argument and by the
+# patch's own header paths), git checkout/restore pathspecs, perl -i, dd of=,
+# the rsync destination, and interpreter one-liner code strings. Every helper
+# below only ADDS deny paths: it returns 0 (no verdict, the caller keeps
+# evaluating) or denies through deny_variant with the SAME "protected
+# configuration write" label the write-verb scan uses, and every path it
+# judges goes through is_protected_path_arg, the one protected-path
+# predicate. The helpers read the caller's `words` array and `idx` (bash's
+# dynamic scoping). They run only in an armed session (past step (iv)).
+# ===========================================================================
+
+# Characters that split a patch header line, and an interpreter code string,
+# into path-shaped pieces (characters that cannot be part of a path there).
+GUARD_HEADER_IFS=$' \t\r\n"'
+GUARD_CODE_IFS=$' \t\r\n"\'`()[]{}<>,;|&=$\\'
+
+# deny_protected_pieces <string> <split chars> — split the string (field
+# splitting, globbing off, no fork) and deny when a piece is a protected path.
+deny_protected_pieces() {
+  local dp_saved_ifs="$IFS" dp_p
+  set -f
+  IFS="$2"
+  for dp_p in $1; do
+    IFS="$dp_saved_ifs"
+    [ -n "$dp_p" ] || continue
+    [ "$dp_p" = /dev/null ] && continue
+    if is_protected_path_arg "$dp_p"; then
+      set +f
+      deny_variant bash "protected configuration write"
+    fi
+    # `a/conftest.py` names the toplevel conftest.py once git's a/ b/ prefix
+    # is stripped (every other protected test reads the basename or a substring).
+    case "$dp_p" in
+      */conftest.py)
+        if is_protected_path_arg "${dp_p#*/}"; then
+          set +f
+          deny_variant bash "protected configuration write"
+        fi
+        ;;
+    esac
+  done
+  IFS="$dp_saved_ifs"
+  set +f
+  return 0
+}
+
+# A patch the guard cannot read — stdin (no patch argument, `-`, a `<`
+# redirect, a here-doc or here-string), a process substitution, a device, a
+# missing or unreadable path — cannot be judged, so it is denied (fail CLOSED).
+patch_source_unreadable() {
+  deny_variant bash "protected configuration write"
+}
+
+# scan_args <start index> <|value-flag|value-flag|...|> — sort words[start..]
+# into SA_POS (operands), SA_FLAGS (flag words) and the parallel
+# SA_VFLAG/SA_VVAL (a listed flag and its SEPARATED value word). A
+# `>`/`>>`/`>|` redirect drops its target word (the redirect-target check
+# judges it) and a bare fd word just before it (`2>`, `&>`). Any word holding
+# `<` (input redirect, here-doc, here-string, process substitution) sets
+# SA_STDIN=1; a bare `<` also drops the word it reads. After `--` every word
+# is an operand, and SA_DDPOS is the number of operands before it (-1: none).
+scan_args() {
+  local sa_i="$1" sa_vf="$2" sa_w sa_dd=0 sa_hold=""
+  SA_POS=(); SA_FLAGS=(); SA_VFLAG=(); SA_VVAL=(); SA_STDIN=0; SA_DDPOS=-1
+  while [ "$sa_i" -lt "${#words[@]}" ]; do
+    sa_w="${words[$sa_i]}"
+    sa_i=$((sa_i + 1))
+    case "$sa_w" in
+      '>'|'>>'|'>|') sa_hold=""; sa_i=$((sa_i + 1)); continue ;;
+    esac
+    if [ -n "$sa_hold" ]; then SA_POS+=("$sa_hold"); sa_hold=""; fi
+    case "$sa_w" in
+      '<') SA_STDIN=1; sa_i=$((sa_i + 1)); continue ;;
+      *'<'*) SA_STDIN=1; continue ;;
+      '&'|[0-9]|[0-9][0-9]) sa_hold="$sa_w"; continue ;;
+    esac
+    if [ "$sa_dd" -eq 0 ]; then
+      case "$sa_w" in
+        --) sa_dd=1; SA_DDPOS=${#SA_POS[@]}; continue ;;
+        -?*)
+          SA_FLAGS+=("$sa_w")
+          case "$sa_vf" in
+            *"|$sa_w|"*)
+              if [ "$sa_i" -lt "${#words[@]}" ]; then
+                SA_VFLAG+=("$sa_w"); SA_VVAL+=("${words[$sa_i]}"); sa_i=$((sa_i + 1))
+              fi
+              ;;
+          esac
+          continue
+          ;;
+      esac
+    fi
+    SA_POS+=("$sa_w")
+  done
+  if [ -n "$sa_hold" ]; then SA_POS+=("$sa_hold"); fi
+  return 0
+}
+
+# judge_patch_file <patch path> <directory a relative path resolves against,
+# or ""> — deny when the patch cannot be read, or when a header path
+# (`diff --git`, `---`, `+++`, `***`, `rename`/`copy from|to`, `Index:`) is
+# protected. Read line by line; header paths are judged as written.
+judge_patch_file() {
+  local jp_path="$1" jp_dir="$2" jp_line jp_rest
+  case "$jp_path" in
+    ''|-|/dev/*|/proc/*) patch_source_unreadable; return 0 ;;
+  esac
+  case "$jp_path" in
+    /*) : ;;
+    *) [ -n "$jp_dir" ] && jp_path="$jp_dir/$jp_path" ;;
+  esac
+  if [ ! -f "$jp_path" ] || [ ! -r "$jp_path" ]; then
+    patch_source_unreadable; return 0
+  fi
+  while IFS= read -r jp_line || [ -n "$jp_line" ]; do
+    case "$jp_line" in
+      'diff --git '*) jp_rest="${jp_line#diff --git }" ;;
+      '--- '*|'+++ '*|'*** '*) jp_rest="${jp_line:4}"; jp_rest="${jp_rest%%$'\t'*}" ;;
+      'rename from '*) jp_rest="${jp_line#rename from }" ;;
+      'rename to '*) jp_rest="${jp_line#rename to }" ;;
+      'copy from '*) jp_rest="${jp_line#copy from }" ;;
+      'copy to '*) jp_rest="${jp_line#copy to }" ;;
+      'Index: '*) jp_rest="${jp_line#Index: }" ;;
+      *) jp_line=""; continue ;;
+    esac
+    jp_line=""
+    deny_protected_pieces "$jp_rest" "$GUARD_HEADER_IFS"
+  done < "$jp_path"
+  return 0
+}
+
+# check_git_patch_writer <apply|am> <index of `git`> <index of the subcommand>
+check_git_patch_writer() {
+  local gpw_sub="$1" gpw_i=$(($2 + 1)) gpw_end="$3" gpw_dir="" gpw_v gpw_f gpw_ro=0 gpw_apply=0
+  # every `git -C <dir>` before the subcommand, cumulative as git applies them:
+  # the directory a relative patch path resolves against
+  while [ "$gpw_i" -lt "$gpw_end" ]; do
+    case "${words[$gpw_i]}" in
+      -C)
+        gpw_v="${words[$((gpw_i + 1))]:-}"
+        case "$gpw_v" in
+          '') : ;;
+          /*) gpw_dir="$gpw_v" ;;
+          *) gpw_dir="${gpw_dir:+$gpw_dir/}$gpw_v" ;;
+        esac
+        gpw_i=$((gpw_i + 2)); continue
+        ;;
+      -c) gpw_i=$((gpw_i + 2)); continue ;;
+    esac
+    gpw_i=$((gpw_i + 1))
+  done
+  scan_args "$((gpw_end + 1))" "|-p|-C|--directory|--exclude|--include|--whitespace|--build-fake-ancestor|--patch-format|--resolvemsg|--quoted-cr|--empty|"
+  for gpw_f in ${SA_FLAGS[@]+"${SA_FLAGS[@]}"}; do
+    case "$gpw_sub:$gpw_f" in
+      apply:--check|apply:--stat|apply:--numstat|apply:--summary) gpw_ro=1 ;;
+      apply:--apply) gpw_apply=1 ;;
+      am:--show-current-patch|am:--show-current-patch=*|am:--abort|am:--quit) return 0 ;;
+    esac
+  done
+  # --check/--stat/--numstat/--summary without --apply write nothing
+  if [ "$gpw_ro" -eq 1 ] && [ "$gpw_apply" -eq 0 ]; then
+    return 0
+  fi
+  if [ "$SA_STDIN" -eq 1 ] || [ "${#SA_POS[@]}" -eq 0 ]; then
+    patch_source_unreadable; return 0
+  fi
+  for gpw_f in "${SA_POS[@]}"; do
+    judge_patch_file "$gpw_f" "$gpw_dir"
+  done
+  return 0
+}
+
+# check_patch_cmd_writer — `patch [options] [originalfile [patchfile]]`
+check_patch_cmd_writer() {
+  local pc_f pc_n=0 pc_found=0
+  local -a pc_src=()
+  scan_args "$((idx + 1))" "|-i|--input|-o|--output|-d|--directory|-p|--strip|-D|--ifdef|-F|--fuzz|-B|--prefix|-Y|--basename-prefix|-z|--suffix|-V|--version-control|-r|--reject-file|-g|--get|--quoting-style|"
+  for pc_f in ${SA_FLAGS[@]+"${SA_FLAGS[@]}"}; do
+    case "$pc_f" in
+      --dry-run|--check) return 0 ;;
+    esac
+  done
+  # -- argument scan: an operand or option value naming a protected path --
+  for pc_f in ${SA_POS[@]+"${SA_POS[@]}"} ${SA_VVAL[@]+"${SA_VVAL[@]}"}; do
+    is_protected_path_arg "$pc_f" && deny_variant bash "protected configuration write"
+  done
+  for pc_f in ${SA_FLAGS[@]+"${SA_FLAGS[@]}"}; do
+    case "$pc_f" in
+      --*=*) is_protected_path_arg "${pc_f#*=}" && deny_variant bash "protected configuration write" ;;
+      --*) : ;;
+      -??*) is_protected_path_arg "${pc_f#-?}" && deny_variant bash "protected configuration write" ;;
+    esac
+  done
+  # -- end argument scan --
+  while [ "$pc_n" -lt "${#SA_VFLAG[@]}" ]; do
+    case "${SA_VFLAG[$pc_n]}" in
+      -i|--input) pc_src+=("${SA_VVAL[$pc_n]}"); pc_found=1 ;;
+    esac
+    pc_n=$((pc_n + 1))
+  done
+  for pc_f in ${SA_FLAGS[@]+"${SA_FLAGS[@]}"}; do
+    case "$pc_f" in
+      --input=*) pc_src+=("${pc_f#--input=}"); pc_found=1 ;;
+      -i?*) pc_src+=("${pc_f#-i}"); pc_found=1 ;;
+    esac
+  done
+  if [ "$pc_found" -eq 0 ] && [ "${#SA_POS[@]}" -ge 2 ]; then
+    pc_src+=("${SA_POS[1]}"); pc_found=1
+  fi
+  if [ "$SA_STDIN" -eq 1 ] || [ "$pc_found" -eq 0 ]; then
+    patch_source_unreadable; return 0
+  fi
+  for pc_f in "${pc_src[@]}"; do
+    judge_patch_file "$pc_f" ""
+  done
+  return 0
+}
+
+# check_git_pathspec_writer <index of the checkout/restore subcommand> —
+# every operand (a pathspec, or a ref that does not itself look like a
+# protected path) goes through is_protected_path_arg; the value of a separated
+# --source/-s, -b/-B/--orphan, --conflict or --pathspec-from-file never does.
+check_git_pathspec_writer() {
+  local gps_w
+  scan_args "$(($1 + 1))" "|-s|--source|-b|-B|--orphan|--conflict|--pathspec-from-file|"
+  for gps_w in ${SA_POS[@]+"${SA_POS[@]}"}; do
+    is_protected_path_arg "$gps_w" && deny_variant bash "protected configuration write"
+  done
+  return 0
+}
+
+# check_dd_writer — dd's `of=<file>` operand is the file it writes
+check_dd_writer() {
+  local dd_w
+  for dd_w in "${words[@]:$((idx + 1))}"; do
+    case "$dd_w" in
+      of=*) is_protected_path_arg "${dd_w#of=}" && deny_variant bash "protected configuration write" ;;
+    esac
+  done
+  return 0
+}
+
+# check_rsync_writer — rsync's destination is its last operand (with two or
+# more operands; a lone operand only lists)
+check_rsync_writer() {
+  local rs_n
+  scan_args "$((idx + 1))" "|-e|--rsh|-f|--filter|--exclude|--include|--exclude-from|--include-from|--files-from|-T|--temp-dir|--rsync-path|-B|--block-size|--backup-dir|--suffix|--compare-dest|--copy-dest|--link-dest|--partial-dir|--log-file|--chmod|--chown|--port|--password-file|--timeout|--bwlimit|-M|--remote-option|--max-size|--min-size|--out-format|--write-batch|--only-write-batch|--read-batch|--iconv|--modify-window|--info|--debug|"
+  rs_n=${#SA_POS[@]}
+  [ "$rs_n" -ge 2 ] || return 0
+  is_protected_path_arg "${SA_POS[$((rs_n - 1))]}" && deny_variant bash "protected configuration write"
+  return 0
+}
+
+# interp_cluster <python|perl|ruby|node> <short-flag cluster without its dash>
+# — walk one cluster the way that interpreter does. IC_CODE=1 when it carries
+# the code letter (python -c, perl -e/-E, ruby -e, node -e/-p), with IC_REST
+# the code attached to it ("" = the code is the next word); IC_INPLACE=1 for a
+# perl -i; IC_NEXT=1 when a letter takes the next word as its value; IC_STOP=1
+# for python -m (the rest of the words are the module's own arguments).
+interp_cluster() {
+  local icf="$1" icr="$2" icc
+  IC_CODE=0; IC_REST=""; IC_INPLACE=0; IC_NEXT=0; IC_STOP=0
+  while [ -n "$icr" ]; do
+    icc="${icr:0:1}"
+    icr="${icr:1}"
+    case "$icf:$icc" in
+      python:c|perl:e|perl:E|ruby:e) IC_CODE=1; IC_REST="$icr"; return 0 ;;
+      node:e|node:p) IC_CODE=1; IC_REST=""; return 0 ;;
+      perl:i) IC_INPLACE=1; return 0 ;;
+      python:m) IC_STOP=1; return 0 ;;
+      perl:0|ruby:0)
+        if [ "${icr:0:1}" = x ]; then
+          icr="${icr:1}"
+          while [ -n "$icr" ]; do case "${icr:0:1}" in [0-9a-fA-F]) icr="${icr:1}" ;; *) break ;; esac; done
+        else
+          while [ -n "$icr" ]; do case "${icr:0:1}" in [0-7]) icr="${icr:1}" ;; *) break ;; esac; done
+        fi
+        ;;
+      perl:l)
+        while [ -n "$icr" ]; do case "${icr:0:1}" in [0-7]) icr="${icr:1}" ;; *) break ;; esac; done
+        ;;
+      python:W|python:X|perl:I|ruby:r|ruby:I|ruby:C|ruby:E|node:r|node:C)
+        [ -n "$icr" ] || IC_NEXT=1
+        return 0
+        ;;
+      python:Q|perl:F|perl:m|perl:M|perl:x|perl:d|perl:D|perl:C|perl:V|ruby:x|ruby:K|ruby:W|ruby:T|ruby:F|ruby:i)
+        return 0 ;;
+    esac
+  done
+  return 0
+}
+
+# check_interpreter_one_liner <python|perl|ruby|node> — deny when a code
+# string handed on the command line names a protected path (a substring scan
+# of the code's path-shaped pieces, not a parse). Stops at the first operand
+# (the script, or the files/arguments after the code).
+check_interpreter_one_liner() {
+  local io_f="$1" io_i=$((idx + 1)) io_w
+  while [ "$io_i" -lt "${#words[@]}" ]; do
+    io_w="${words[$io_i]}"
+    io_i=$((io_i + 1))
+    case "$io_w" in
+      '>'|'>>'|'>|') io_i=$((io_i + 1)); continue ;;
+      --) return 0 ;;
+      --eval=*|--print=*)
+        [ "$io_f" = node ] && deny_protected_pieces "${io_w#*=}" "$GUARD_CODE_IFS"
+        continue
+        ;;
+      --eval|--print)
+        if [ "$io_f" = node ]; then
+          deny_protected_pieces "${words[$io_i]:-}" "$GUARD_CODE_IFS"
+          io_i=$((io_i + 1))
+        fi
+        continue
+        ;;
+      --require|--loader|--import|--input-type|--check-hash-based-pycs) io_i=$((io_i + 1)); continue ;;
+      --*) continue ;;
+      -?*)
+        interp_cluster "$io_f" "${io_w#-}"
+        if [ "$IC_CODE" -eq 1 ]; then
+          if [ -n "$IC_REST" ]; then
+            deny_protected_pieces "$IC_REST" "$GUARD_CODE_IFS"
+          else
+            deny_protected_pieces "${words[$io_i]:-}" "$GUARD_CODE_IFS"
+            io_i=$((io_i + 1))
+          fi
+          # python: every word after `-c <code>` is the code's own argv
+          [ "$io_f" = python ] && return 0
+        elif [ "$IC_STOP" -eq 1 ]; then
+          return 0
+        elif [ "$IC_NEXT" -eq 1 ]; then
+          io_i=$((io_i + 1))
+        fi
+        ;;
+      *) return 0 ;;
+    esac
+  done
+  return 0
+}
+
 # ---------------------------------------------------------------------------
 # Bash matcher
 # ---------------------------------------------------------------------------
@@ -857,6 +1198,13 @@ evaluate_one_simple_command() {
         esac
       done
     fi
+    # ---- in-place writers git runs on a patch or a pathspec ---------------
+    case "$subcmd" in
+      apply) check_git_patch_writer apply "$idx" "$subcmd_idx" ;;
+      am) check_git_patch_writer am "$idx" "$subcmd_idx" ;;
+      checkout) check_git_pathspec_writer "$subcmd_idx" ;;
+      restore) check_git_pathspec_writer "$subcmd_idx" ;;
+    esac
   fi
 
   # ---- pre-commit / lefthook uninstall ------------------------------------
@@ -908,6 +1256,17 @@ evaluate_one_simple_command() {
         esac
       done
       ;;
+    perl)
+      # -i anywhere in a short-flag cluster (-pi, -i.bak, -ni, -0777 -pi)
+      local wpl
+      for wpl in "${words[@]:$((idx + 1))}"; do
+        case "$wpl" in
+          --) break ;;
+          --*) : ;;
+          -?*) interp_cluster perl "${wpl#-}"; [ "$IC_INPLACE" -eq 1 ] && is_write_verb=1 ;;
+        esac
+      done
+      ;;
   esac
   if [ "$is_write_verb" -eq 1 ]; then
     local w8
@@ -941,6 +1300,17 @@ evaluate_one_simple_command() {
       deny_variant bash "protected configuration write"
     fi
   fi
+
+  # ---- in-place writers: patch, dd of=, rsync destination, one-liners ----
+  case "$exec_base" in
+    patch) check_patch_cmd_writer ;;
+    dd) check_dd_writer ;;
+    rsync) check_rsync_writer ;;
+    python|python[0-9]*) check_interpreter_one_liner python ;;
+    perl) check_interpreter_one_liner perl ;;
+    ruby) check_interpreter_one_liner ruby ;;
+    node|nodejs) check_interpreter_one_liner node ;;
+  esac
 
   # ---- `>` / `>>` / `>|` redirect target -----------------------------------
   local wi
