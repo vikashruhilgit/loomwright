@@ -221,9 +221,18 @@ _lw_gate_resolve() {
   # D1: per-user gate root OUTSIDE the repo, keyed on the main-worktree path so every linked
   # worktree of one repo shares one gate root and two repos never collide. That key is repo
   # IDENTITY — run-root.sh's lw_repo_main — never a state location (lw_run_root), so a marked, an
-  # unmarked and a dangling-linked worktree all share the primary's gate root.
+  # unmarked and a dangling-linked worktree all share the primary's gate root. lw_repo_main refuses a
+  # bare first entry, so a bare-repo layout falls back to the bare repo itself (the git common dir,
+  # which is that first entry) and every one of its worktrees still shares one gate root; only when
+  # neither resolves does the key fall back to <root>.
   _lw_load_run_root
   _main="$(lw_repo_main "$_root" 2>/dev/null)" || _main=""
+  if [ -z "$_main" ]; then
+    _main="$(git -C "$_root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || _main=""
+    if [ -n "$_main" ] && [ "$(git -C "$_main" rev-parse --is-bare-repository 2>/dev/null)" != true ]; then
+      _main=""
+    fi
+  fi
   [ -n "$_main" ] || _main="$_root"
   # Any SHA-256 tool prints the same digest, so the key is stable whichever one is on PATH.
   _hash="$(printf '%s' "$_main" | shasum -a 256 2>/dev/null | cut -c1-12)"

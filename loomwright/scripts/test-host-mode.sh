@@ -78,6 +78,8 @@
 #   (i)  a linked-worktree session: a state dir inside the linked worktree or inside the main one is
 #        rejected by every caller alike (emitters anchor on the main worktree, the guards on the
 #        project dir) — both worktrees stay clean and the marker and events share the D1 gate dir.
+#   (i3) a bare-repo layout: two linked worktrees of one bare repo resolve the SAME D1 gate dir,
+#        keyed on the bare repo (the first listed worktree); a mutant without the fallback splits them.
 #   (j)  check-children-settled.sh under host mode reads a repo-shaped `--log` (relative and
 #        absolute) from the gate dir, judging a state dir named `.supervisor` against the real repo
 #        root (an outside one is valid, an in-repo one maps to D1) — also when that outside parent is
@@ -853,6 +855,47 @@ for r in "$MAIN_REPO" "$C_DIR/wt-linked" "$C_DIR/wt-worker" "$C_DIR/wt-dangling"
     [ ! -e "$I2_GONE" ]; rec "(i2) dangling: nothing is created at the dangling target" $? ""
   fi
 done
+replay
+
+# =================================================================================================
+echo "== (i3) a bare-repo layout's worktrees share one D1 gate root (the bare repo's) =="
+# lw_repo_main refuses a bare first entry, so the key falls back to the bare repo (the git common
+# dir) — the first listed worktree the base commit hashed — never to each worktree's own path.
+# Mutation control: a scratch scripts/ copy whose host-mode.sh lacks that fallback gives each
+# worktree its own root, so the leg goes red there.
+new_case "i3" d1 bare
+I3_BARE="$C_DIR/b.git"
+( export HOME="$C_HOME" GIT_CONFIG_NOSYSTEM=1; git clone -q --bare "$C_REPO" "$I3_BARE" \
+  && git -C "$I3_BARE" worktree add -q -b i3-one "$C_DIR/wt-one" \
+  && git -C "$I3_BARE" worktree add -q -b i3-two "$C_DIR/wt-two" ) >/dev/null 2>&1
+rec "(i3) PREMISE: a bare repo with two linked worktrees" $? ""
+C_MAIN="$(git -C "$C_DIR/wt-one" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+[ "$(git -C "$C_MAIN" rev-parse --is-bare-repository 2>/dev/null)" = true ]
+rec "(i3) PREMISE: the first listed worktree is the bare repo" $? "first=$C_MAIN"
+want="$C_TMP/loomwright-host-$UID_N/$(d1_hash)"
+i3_ans() {  # i3_ans <host-mode.sh> <root> — "<rc>|<stdout>" of lw_gate_state_dir from that copy
+  local o rc
+  o="$( cd "$2" && hm_env bash -c '. "$1" && lw_gate_state_dir "$2"' _ "$1" "$2" )"; rc=$?
+  printf '%s|%s' "$rc" "$o"
+}
+a1="$(i3_ans "$PLUGIN_ROOT/scripts/host-mode.sh" "$C_DIR/wt-one")"
+a2="$(i3_ans "$PLUGIN_ROOT/scripts/host-mode.sh" "$C_DIR/wt-two")"
+[ "$a1" = "0|$want" ] && [ "$a2" = "0|$want" ]
+rec "(i3) both worktrees resolve the SAME gate dir, keyed on the bare repo" $? "one=$a1 two=$a2 want=0|$want"
+MUT5="$BASE/mutant-bare"
+mkdir -p "$MUT5" && cp -R "$PLUGIN_ROOT/scripts" "$MUT5/" 2>/dev/null
+B_FILE="$MUT5/scripts/host-mode.sh"
+awk '/^  if \[ -z "\$_main" \]; then$/ { skip = 1; next } skip && /^  fi$/ { skip = 0; next } !skip { print }' \
+  "$PLUGIN_ROOT/scripts/host-mode.sh" > "$B_FILE.new" && mv -f "$B_FILE.new" "$B_FILE"
+if [ -s "$B_FILE" ] && bash -n "$B_FILE" 2>/dev/null && ! grep -q -- '--git-common-dir' "$B_FILE" \
+   && [ "$(diff "$PLUGIN_ROOT/scripts/host-mode.sh" "$B_FILE" | grep -c '^<')" = 6 ]; then
+  rec "(i3) mutant host-mode.sh lacks exactly the bare fallback and passes bash -n" 0 ""
+  m1="$(i3_ans "$B_FILE" "$C_DIR/wt-one")"; m2="$(i3_ans "$B_FILE" "$C_DIR/wt-two")"
+  [ "$m1" != "$m2" ]
+  rec "(i3) the leg goes red against the mutant: each worktree gets its own gate dir" $? "one=$m1 two=$m2"
+else
+  rec "(i3) mutant gate failed (empty, wrong diff, or bash -n error) — control is void" 1 ""
+fi
 replay
 
 # =================================================================================================
