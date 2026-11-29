@@ -12,9 +12,9 @@
 # `<dir>/logs/<id>.finalize-gate`).
 #
 # ONE ROOT RULE (every caller, host mode or not): `<root>` may be ANY worktree of the repo — the
-# main one (emitters anchor there, as `loom_main_root` in loom-log-owner.sh prints) or a linked one
-# (the guards anchor on the session's project dir). The resolver normalises internally, so both
-# resolve the same dir: the D1 key hashes the MAIN worktree path `git worktree list` reports, and
+# main one or a linked one (the emitters anchor on run-root.sh's `lw_run_root`, the guards on the
+# session's project dir). The resolver normalises internally, so both resolve the same dir: the D1
+# key hashes the MAIN worktree path (repo identity: run-root.sh's `lw_repo_main`), and
 # "outside the repo" is tested against EVERY worktree git lists, by filesystem identity (`-ef`). Off mode is not
 # normalised — it prints `<root>/.supervisor` verbatim, exactly as before. Every READ of a piece of
 # state resolves through the SAME resolver body as its writer (_lw_gate_resolve; the reader form
@@ -189,6 +189,20 @@ _lw_d1_none() {
   return 0
 }
 
+# _lw_load_run_root — define run-root.sh's functions (lw_repo_main for the D1 key) on first use, from
+# the file beside this one. Loaded lazily, and only under bash: run-root.sh is bash, and this file is
+# also sourced from `sh` (the hooks.json StopFailure leaf), which never reaches the D1 path. Not
+# loadable (a standalone copy, or not bash) => nothing defined, rc 1: the D1 key falls back to <root>.
+_lw_load_run_root() {
+  local _h=""
+  command -v lw_repo_main >/dev/null 2>&1 && return 0
+  [ -n "${BASH_VERSION:-}" ] || return 1
+  _h="${BASH_SOURCE[0]%/*}"
+  [ "$_h" = "${BASH_SOURCE[0]}" ] && _h="."
+  [ -f "$_h/run-root.sh" ] && . "$_h/run-root.sh" 2>/dev/null
+  command -v lw_repo_main >/dev/null 2>&1
+}
+
 # _lw_gate_resolve <root> <create: 1|0> — the shared body of lw_gate_state_dir (create=1) and
 # lw_gate_state_dir_existing (create=0). Host mode only (callers handle off). Prints the gate dir and
 # returns 0; returns 1 (nothing printed) when it is unresolvable; with create=0 returns 2 (nothing
@@ -205,8 +219,11 @@ _lw_gate_resolve() {
     return 2
   fi
   # D1: per-user gate root OUTSIDE the repo, keyed on the main-worktree path so every linked
-  # worktree of one repo shares one gate root and two repos never collide.
-  _main="$(git -C "$_root" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+  # worktree of one repo shares one gate root and two repos never collide. That key is repo
+  # IDENTITY — run-root.sh's lw_repo_main — never a state location (lw_run_root), so a marked, an
+  # unmarked and a dangling-linked worktree all share the primary's gate root.
+  _lw_load_run_root
+  _main="$(lw_repo_main "$_root" 2>/dev/null)" || _main=""
   [ -n "$_main" ] || _main="$_root"
   # Any SHA-256 tool prints the same digest, so the key is stable whichever one is on PATH.
   _hash="$(printf '%s' "$_main" | shasum -a 256 2>/dev/null | cut -c1-12)"
