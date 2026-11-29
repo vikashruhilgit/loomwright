@@ -1014,6 +1014,34 @@ for tok in 'orchestration send' 'claim-step.js' ORCA_CLI_COMMAND LOOMWRIGHT_ORCA
 done
 check $([ -z "$miss" ]; echo $?) "control: pr-claim.sh itself names every token the grep looks for" "$miss"
 
+echo "== B12: seams — the setting names core tests read, each one the park actually uses =="
+reset_state; pc -- seams
+SEAMS_OUT="$OUT"
+check $([ "$RC" = 0 ] && [ "$(printf '%s\n' "$SEAMS_OUT" | grep -c .)" = 6 ] && ! grep -q '^gh ' "$S/shared.log" 2>/dev/null && [ ! -s "$S/gh.log" ]; echo $?) "seams: exit 0, six lines, no GitHub call" "rc=$RC out=$SEAMS_OUT"
+seam() { printf '%s\n' "$SEAMS_OUT" | sed -n "s/^$1=//p"; }
+bad=""
+for k in env_cli env_checkout env_dev_bot env_merge_bot claim_step_rel guard_marker; do
+  [ "$(printf '%s\n' "$SEAMS_OUT" | grep -c "^$k=.")" = 1 ] || bad="$bad missing:$k"
+done
+# each variable name: read by the park through its name constant (${!NAME_CONST}) — and the leg drives it:
+# the stub CLI named only through env_cli, the stub checkout only through env_checkout, the dev bot only
+# through env_dev_bot and the merge bot only through env_merge_bot, then reads which the park used
+for k in env_cli env_checkout env_dev_bot env_merge_bot; do
+  v="$(seam "$k")"; [ -n "$v" ] && grep -qF "='$v'" "$SUT" || bad="$bad not_a_constant:$k=$v"
+done
+grep -qF "\$CHECKOUT/\$CLAIM_STEP_REL" "$SUT" && [ "$(seam claim_step_rel)" = "$(sed -n "s/^CLAIM_STEP_REL='\(.*\)'$/\1/p" "$SUT")" ] || bad="$bad claim_step_rel"
+[ "# $(seam guard_marker)" = "$(sed -n "s/^GUARD_TAG='\(.*\)'$/\1/p" "$SUT")" ] || bad="$bad guard_marker"
+check $([ -z "$bad" ]; echo $?) "seams: every value is a constant the park code reads" "$bad"
+park_state
+pc HOME="$T/home" LOOMWRIGHT_CLAUDE_SETTINGS="$SET/none.json" "$(seam env_cli)=$ORCA_STUB" "$(seam env_checkout)=$CK" \
+  "$(seam env_dev_bot)=lw-dev" "$(seam env_merge_bot)=merge-x" -- release "$URL" --parked --reason "seam leg"
+check $([ "$OUT" = "released parked=added handover=done handoff=sent checkout=env" ] && has_block orca \
+  && [ "$(field_of claim-step 1 argv | sed -n '/^--to$/{n;p;}')" = merge-x ] && grep -qx 'dev-bot: lw-dev' "$S/orca.body" \
+  && [ -f "$CK/$(seam claim_step_rel)" ]; echo $?) "seams: the park run with ONLY the seams names set uses each one (cli, checkout, dev bot, merge bot, claim-step path)" "$OUT"
+park_state
+pc HOME="$T/home" LOOMWRIGHT_CLAUDE_SETTINGS="$SET/guard.json" "$(seam env_cli)=$ORCA_STUB" -- release "$URL" --parked
+check $(case "$OUT" in *" checkout=claim_guard") true ;; *) false ;; esac; echo $?) "seams: guard_marker — a settings hook command ending in it resolves the checkout" "$OUT"
+
 echo "== A15: prompt-lint — no LOOMWRIGHT_CLAIM_HOLDER= command prefix in model-facing text =="
 scanned=0; hits=""
 for d in agents skills commands; do

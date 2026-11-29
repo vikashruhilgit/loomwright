@@ -456,6 +456,15 @@ tah_run 20-standalone-guard && . "$TAH_D/20-standalone-guard.sh"
 if [ -n "$TAH_ONLY" ]; then rm -rf "$SPLIT_D"; fi
 [ "$tah_done" = "$tah_list" ] || { echo "  FAIL: parts sourced ($tah_done ) differ from parts selected ($tah_list ): a TAH_PARTS entry has no source line, or source lines are out of TAH_PARTS order"; exit 1; }
 # <<< runner-only
+# pr-claim 03: gate_eval() — the one merge executor — is byte-for-byte unchanged. The claim reaches it only through
+# the env of the driver's child call (automate-next-step.sh), never through an edit here: its body, from
+# `gate_eval() {` to its closing `}` at column 0, against a pinned cksum. A deliberate gate change re-pins this hash
+# in the same change (and says why); a claim change never needs to.
+GE_BODY_CKSUM="4048618512 37047"
+ge_got="$(awk '/^gate_eval\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$HERE/automate-helpers.sh" | cksum | tr -s ' \t' ' ')"
+if [ "$ge_got" = "$GE_BODY_CKSUM" ]; then ok "gate_eval() body unchanged (cksum $GE_BODY_CKSUM)"
+else no "gate_eval() body changed: cksum '$ge_got', pinned '$GE_BODY_CKSUM'"; fi
+
 echo
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1

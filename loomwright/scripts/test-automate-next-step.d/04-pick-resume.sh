@@ -194,3 +194,22 @@ if [ "$rsrc" = 0 ] && grep -qF -- '- reconcile-status: UNVERIFIED merged-pr-list
   ok "reconcile-status: a second pass reports its own different failure, not skipped by the first pass's once-key"
 else no "reconcile-status second pass dropped its row: rc $rsrc, $(grep -n 'reconcile-status' "$CASE_RF" | tr '\n' ' ')"; fi
 
+# P19 (pr-claim 03, AC Holder): in scope the first PICK writes `- claim_holder:` once; a later `--resume` whose session
+# env carries a DIFFERENT holder reads that line (never regenerates it): the line stays byte-identical and, fresh
+# phases, the mismatch is recorded `coordinator_holder: absent`. The scope opt-in lives in this leg's own seams file
+# (the subshell of each call), so the shared out-of-scope owner every other leg runs under is never changed
+new_scratch "$FIX/pick-current-set-then-picked"
+git -C "$CASE_ROOT" remote add origin https://github.com/vikashruhilgit/loomwright.git >/dev/null 2>&1
+R_SEAMS="$CASE_DIR/seams.p19"
+printf '%s\n' LOOMWRIGHT_CLAIM_OWNERS=vikashruhilgit LOOMWRIGHT_CLAIM_HOLDER=loomwright@p19-host/first NEXT_STEP_UNTIL=pick > "$R_SEAMS"
+NS_FRESH=1 ns_call "$DRIVER" --start pick --session-id "$P_SID"
+p19_a="$(grep '^- claim_holder: ' "$CASE_RF")"
+printf '%s\n' LOOMWRIGHT_CLAIM_OWNERS=vikashruhilgit LOOMWRIGHT_CLAIM_HOLDER=loomwright@p19-host/second NEXT_STEP_UNTIL=pick > "$R_SEAMS"
+bash "$H" current-set "$CASE_RF" --pause-reason null >/dev/null 2>&1
+NS_FRESH=1 p_call "$DRIVER" --resume "$CASE_ROOT/.supervisor/automate" --run "$CASE_RUN" --session-id "$P_SID"
+p19_b="$(grep '^- claim_holder: ' "$CASE_RF")"
+if [ "$p19_a" = "- claim_holder: loomwright@p19-host/first" ] && [ "$p19_b" = "$p19_a" ] && [ "$(grep -c '^- claim_holder: ' "$CASE_RF")" = 1 ] \
+   && grep -qx -- '- coordinator_holder: absent' "$CASE_RF" && ! grep -q 'p19-host/second' "$CASE_RF"; then
+  ok "P19 (AC Holder): claim_holder written once by the first PICK, byte-identical across a --resume whose session env holds another holder (coordinator_holder: absent)"
+else no "P19 claim_holder across resume: first '$p19_a' then '$p19_b'; $(grep coordinator_holder "$CASE_RF"); rc $NC_RC ${NC_ERR:0:300}"; fi
+R_SEAMS="$WORK/seams.none"   # the shared no-seams file every other leg runs under
