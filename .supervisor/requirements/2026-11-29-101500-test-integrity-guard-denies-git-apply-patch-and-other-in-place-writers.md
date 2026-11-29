@@ -1,6 +1,7 @@
 # The test-integrity guard denies git apply, patch and other in-place writers of protected files
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1026
 
 **Story: The test-integrity guard denies git apply, patch and other in-place writers of protected files** (type: story)
 
@@ -121,3 +122,9 @@ loomwright/scripts/guard-test-integrity.sh
 loomwright/scripts/test-guard-test-integrity.sh
 loomwright/docs/HOOKS.md
 changelog.d/guard-in-place-writers.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-29T07:31:31Z
+- **Brief:** .supervisor/jobs/done/2026-11-29-guard-denies-git-apply-in-place-writers.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1026
