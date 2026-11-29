@@ -810,6 +810,47 @@ for where in linked main worker; do
 done
 
 # =================================================================================================
+echo "== (i2) the D1 key is repo identity (lw_repo_main), and send-telemetry.sh's host state dir is unchanged =="
+# The primary, an unmarked linked worktree, a marked worker worktree and a worktree whose run-root
+# link dangles all resolve lw_gate_state_dir to $TMPDIR/loomwright-host-<uid>/<sha256(main path)[:12]>
+# — the key the base commit hashed (the first listed worktree). Hashing lw_run_root instead gives the
+# unmarked and the dangling worktree their own roots. send-telemetry.sh's host-mode root is the run
+# root, which lw_state_dir ignores: from every one of them telemetry.log lands in the host state dir
+# and nothing in any checkout; the dangling one still exits 0 and passes its one stderr line through.
+new_case "i2" d1 bare
+MAIN_REPO="$C_REPO"
+want="$C_TMP/loomwright-host-$UID_N/$(d1_hash)"
+for k in linked worker dangling; do
+  ( export HOME="$C_HOME" GIT_CONFIG_NOSYSTEM=1; git -C "$MAIN_REPO" worktree add -q -b "i2-$k" "$C_DIR/wt-$k" ) >/dev/null 2>&1 \
+    || no "(i2) fixture worktree add $k failed"
+done
+( export HOME="$C_HOME" GIT_CONFIG_NOSYSTEM=1; bash "$C_ROOT/scripts/run-root.sh" mark "$C_DIR/wt-worker" "$MAIN_REPO" ) >/dev/null 2>&1
+rec "(i2) PREMISE: the worker worktree is marked with the primary as its run root" $? ""
+I2_GONE="$C_DIR/gone-run-root"
+printf '%s\n' "$I2_GONE" > "$(git -C "$C_DIR/wt-dangling" rev-parse --absolute-git-dir)/loomwright-run-root"
+( cd "$C_DIR/wt-dangling" && bash "$C_ROOT/scripts/run-root.sh" resolve ) >/dev/null 2>&1
+[ $? = 3 ]; rec "(i2) PREMISE: the dangling worktree's run-root link dangles (resolve exits 3)" $? ""
+for r in "$MAIN_REPO" "$C_DIR/wt-linked" "$C_DIR/wt-worker" "$C_DIR/wt-dangling"; do
+  a="$(helper_ans lw_gate_state_dir "$r")"
+  [ "$a" = "0|$want" ]; rec "(i2) $(basename "$r"): the D1 gate root is the primary's (repo identity)" $? "got=$a want=0|$want"
+done
+C_MODE=sd
+for r in "$MAIN_REPO" "$C_DIR/wt-linked" "$C_DIR/wt-worker" "$C_DIR/wt-dangling"; do
+  rm -rf "$C_SD/logs"
+  err="$( cd "$r" && hm_env bash "$C_ROOT/scripts/send-telemetry.sh" < /dev/null 2>&1 >/dev/null )"; rc=$?
+  [ "$rc" = 0 ] && grep -q 'EMPTY_PAYLOAD' "$C_SD/logs/telemetry.log" 2>/dev/null
+  rec "(i2) $(basename "$r"): send-telemetry.sh logs to the host state dir, exit 0" $? "rc=$rc $(listing "$C_SD" | tr '\n' ' ')"
+  for c in "$MAIN_REPO" "$C_DIR/wt-linked" "$C_DIR/wt-worker" "$C_DIR/wt-dangling"; do
+    [ ! -e "$c/.supervisor" ]; rec "(i2) $(basename "$r"): send-telemetry.sh wrote nothing into $(basename "$c")" $? ""
+  done
+  if [ "$r" = "$C_DIR/wt-dangling" ]; then
+    [ "$err" = "run_root_link_dangling: $I2_GONE" ]; rec "(i2) dangling: the one stderr line is passed through" $? "err=$err"
+    [ ! -e "$I2_GONE" ]; rec "(i2) dangling: nothing is created at the dangling target" $? ""
+  fi
+done
+replay
+
+# =================================================================================================
 echo "== (j) check-children-settled.sh reads the gate dir's log under host mode =="
 settled_rows() {
   jq -nc --arg r "$RUN" --arg cc "$CC" '{event:"agent_identity", session_id:$r, cc_session_id:$cc, agent_id:"a1", agent_type:"loomwright:worker"}'
