@@ -71,6 +71,12 @@
 #   leg_siblings  a hand-made clone and a file named `<primary>-*` beside the primary are sib rows, action
 #        none (the clone's evidence names its unpushed count); the lanes folder and a registered worktree
 #        named like the primary make none; act refuses a sib row.
+#   leg_linked_run  a run in the linked worktree `<primary>-X` (its run root): its lane table, a leftover wave
+#        folder under `<primary>-X-lanes/` and its run lock (labelled `run root`) are reported from there, the
+#        primary's lock is not read, `<primary>-X-lanes` makes no plugin-adjacent row (reported once, in the
+#        lanes group) and `--json` still names the primary. Its primary-checkout twin reads as at base: the
+#        primary's lock labelled `primary`, no lane of the linked run, `<primary>-X-lanes` a sib row. A dangling
+#        link passes its one stderr line through and falls back to the checkout's own toplevel.
 #   leg_usage  bad arguments exit 2; an unknown row id is refused, exit 0.
 #   leg_empty_id  an empty-string row id (`act --confirm ''`, `act ''`) is a usage error, exit 2, never the
 #        checkout refusal.
@@ -87,7 +93,8 @@
 #   and its none action flipped to stop-unregistered (leg_meta_push_failed), act's empty-id arm deleted
 #   (leg_empty_id), the wave row's lane-clone guard, run-done check, extra-entry check and archive-exists
 #   refusal and unreadable-lane-status fail-closed each dropped (leg_wave_residue), the wtp row no longer replacing the sweep row (leg_worktree_prune),
-#   the sibling scan's registered-worktree exclusion dropped (leg_siblings).
+#   the sibling scan's registered-worktree exclusion dropped (leg_siblings), the lane-table glob flipped back to
+#   the primary and the sibling scan's run-root lanes-folder skip dropped (leg_linked_run).
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -811,6 +818,40 @@ leg_siblings() {
   leg_end
 }
 
+leg_linked_run() {
+  local js out X XL
+  mk_fixture
+  X="$P-X"; XL="$P-X-lanes"
+  git -C "$P" worktree add -q -b feat/x "$X" main >/dev/null 2>&1
+  mkdir -p "$X/.supervisor/automate" "$XL/xw/L1/.supervisor/automate" "$XL/xw-old"
+  printf 'L1\t%s\t.supervisor/requirements/x.md\txw-L1\t\t\t\t\t\t\n' "$XL/xw/L1" > "$X/.supervisor/automate/xw.lanes"
+  printf '# Automate Run: xw\n\n## Status: running\n' > "$X/.supervisor/automate/xw.md"
+  printf 'log\n' > "$XL/xw-old/L1.stream.log"
+  mk_lock "$X" "$(dead_pid)" 4000 "automate:xw" "$FAKE_LSTART"
+  js="$(jr --root "$X" --json 2>/dev/null)"
+  check "leg_linked_run the linked run's lane table is read from its run root (one lanes row: lane L1 of xw)" \
+    eq "$(nrows "$js" '.group == "lanes" and .what == "lane L1 of xw"')" 1
+  check "leg_linked_run ... a leftover wave folder under <primary>-X-lanes/ is one wave row" \
+    eq "$(nrows "$js" '.group == "lanes" and .what == "wave folder xw-old"')" 1
+  check "leg_linked_run ... its run lock is ONE locks row labelled run root, and the primary's lock is not read" \
+    eval '[ "$(nrows "$js" ".group == \"locks\" and .what == \"run lock — run root $X\"")" = 1 ] && [ "$(nrows "$js" ".what | startswith(\"run lock — primary\")")" = 0 ]'
+  check "leg_linked_run ... <primary>-X-lanes is reported once: no plugin-adjacent row for it" \
+    eq "$(nrows "$js" '.what == "proj-X-lanes beside this checkout"')" 0
+  check "leg_linked_run ... and --json still names the primary" eq "$(jq -r .primary <<<"$js" 2>/dev/null)" "$P"
+  # the primary-checkout twin: the paths it read at base
+  js="$(jr --root "$P" --json 2>/dev/null)"
+  check "leg_linked_run twin: from the primary, the primary's lock is the locks row labelled primary, no lane of the linked run" \
+    eval '[ "$(nrows "$js" ".group == \"locks\" and .what == \"run lock — primary $P\"")" = 1 ] && [ "$(nrows "$js" ".what == \"lane L1 of xw\" or .what == \"wave folder xw-old\" or (.what | startswith(\"run lock — run root\"))")" = 0 ]'
+  check "leg_linked_run twin: ... and <primary>-X-lanes is a sib row, as at base" \
+    eq "$(nrows "$js" '.group == "plugin-adjacent" and .what == "proj-X-lanes beside this checkout"')" 1
+  # a dangling link: its one stderr line, then the checkout's own toplevel
+  printf '%s\n' "$WORK/no-such-run" > "$(git -C "$X" rev-parse --absolute-git-dir)/loomwright-run-root"
+  js="$(jr --root "$X" --json 2>"$WORK/linked-dangling.err")"
+  check "leg_linked_run a dangling link: its stderr line passes through, the run root falls back to the checkout's toplevel" \
+    eval 'grep -qxF "run_root_link_dangling: $WORK/no-such-run" "$WORK/linked-dangling.err" && [ "$(nrows "$js" ".what == \"lane L1 of xw\"")" = 1 ]'
+  leg_end
+}
+
 leg_usage() {
   local rc out
   mk_fixture
@@ -844,7 +885,7 @@ leg_empty_id() {
 
 # ==== run the legs against the real script ===============================================================
 echo "== janitor-report.sh =="
-for leg in leg_report_fixture leg_report_only leg_noninteractive leg_act_stop leg_act_recycled leg_live_session leg_host_session leg_snapshot_fail leg_reap_host leg_sweep_set leg_lock_reclaim leg_act_reap leg_act_sweep leg_act_lane_remove leg_abandoned_removed leg_act_config_restore leg_nostatus leg_cfg_unjudged leg_meta_push_failed leg_wave_residue leg_worktree_prune leg_siblings leg_usage leg_empty_id; do
+for leg in leg_report_fixture leg_report_only leg_noninteractive leg_act_stop leg_act_recycled leg_live_session leg_host_session leg_snapshot_fail leg_reap_host leg_sweep_set leg_lock_reclaim leg_act_reap leg_act_sweep leg_act_lane_remove leg_abandoned_removed leg_act_config_restore leg_nostatus leg_cfg_unjudged leg_meta_push_failed leg_wave_residue leg_worktree_prune leg_siblings leg_linked_run leg_usage leg_empty_id; do
   LEG_FAIL=0; S="$SUT_REAL"; t0="$(date +%s)"; "$leg"; echo "  ($leg: $(( $(date +%s) - t0 ))s)"
 done
 
@@ -942,6 +983,10 @@ mk_mutant wtpdup sub 'case "$NL$pset$NL" in *"$NL$subj$NL"*) continue ;; esac' '
 run_mutant "the wtp row no longer replaces the sweep's row (a prunable record listed twice)" leg_worktree_prune
 mk_mutant sibwt sub 'case "$NL$wts$NL" in *"$NL$f$NL"*) continue ;; esac' ':'
 run_mutant "the sibling scan's registered-worktree exclusion dropped (a worktree listed as a stray folder)" leg_siblings
+mk_mutant lanesprimary sub 'for t in "$JR_RUN"/.supervisor/automate/*.lanes; do' 'for t in "$JR_PRIMARY"/.supervisor/automate/*.lanes; do'
+run_mutant "the lane-table glob flipped back to the primary (a linked-worktree run's lanes not reported)" leg_linked_run
+mk_mutant sibrunlanes del '[ "$f" != "$JR_RUN-lanes" ] || continue'
+run_mutant "the sibling scan's run-root lanes-folder skip dropped (<primary>-X-lanes reported twice)" leg_linked_run
 
 echo
 echo "test-janitor-report.sh: $pass passed, $fail failed"
