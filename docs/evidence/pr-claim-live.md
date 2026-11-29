@@ -261,18 +261,133 @@ fraction) that also round-trips to a real UTC time (the jq def `lease_epoch_stri
 
 ## Story 02 — drains
 
-V2 status: unrun. Validation 2 for the drains (a `/review-pr <pr> --until-mergeable` run against a live
-`orca-bot` marker ending `ESCALATED` `claimed by <holder>`; the inline and the detached drain each taking the
-claim, pushing a fix with `claim-guard` active and releasing it; an inline run in a session without
-`LOOMWRIGHT_CLAIM_HOLDER` ending `claim_holder_not_in_session`; a hand-run `gh pr comment` refused while the claim
-is live) did not run in this change. Its first prerequisite was missing: `gh pr list -R
-vikashruhilgit/studio-sandbox --state open` answered `[]` on 2026-11-29 (re-checked the same day at review iteration 1: still `[]`), so there was no live sandbox PR and no
-live `orca-bot` marker on one. Writing a marker by hand would not be an Orca bot's claim, so none was made. The
-`claim-guard` hook is installed in the user settings (one `# loomwright-claim-guard` command). Until a run with
-all of the above is recorded here, this section carries no verdict, and story 01's verdict above is not this
-story's evidence. The static legs (`test-review-heal-next-step.sh` K and the four claim golden cases,
-`test-dispatch-pr-review.sh` 49, `test-automate-trail.d/01-sidecar-trail-pr.sh`) cover the same paths against the
-pr-claim.sh stand-in and, for `claim_holder_not_in_session`, against the real `pr-claim.sh`.
+Verdict: PASS for orca-claim 02 Validation 2
 
-CLAIM.md proposal for orca-plugin-dev (recorded here, not sent by this change): adopt the accept and reject list
-in `loomwright/scripts/adapters/orca/fixtures/lease-until-vectors.json` as CLAIM.md v1's `lease_until` test vectors.
+(This verdict is story 02's own. The `Verdict: PASS for Validation 2` at the top of this file is story 01's.)
+
+orca-claim 02's Validation 2 ran live on 2026-11-29 against throwaway PRs in `vikashruhilgit/studio-sandbox`:
+#42 for legs 0, d and a, #43 for leg c and the first leg-b attempts, and #44 for leg b at the final code. All
+three were closed unmerged, with their branches deleted, no claim marker and no `loomwright:*` label left. The
+code under test was this PR's own head, loaded with `claude -p --plugin-dir <worktree>/loomwright` (legs 0, a
+and c) or through a `LOOMWRIGHT_CLAUDE_BIN` wrapper that adds the same `--plugin-dir` (leg b). The installed
+`claim-guard` hook (the `# loomwright-claim-guard` PreToolUse command in the user settings) was active
+throughout. Legs 0, a, c and d ran at `4f5474c`. Leg b ran at `fd02595`, which carries the dontAsk runner fix
+(#1039) that leg b needed. Host `MacBook-Pro`, Claude Code 2.1.332, `LOOMWRIGHT_ORCA_MERGE_BOT=Tony` on every
+run (no leg parks, so no handoff was sent).
+
+Stand-in marker: no Orca bot was working a sandbox PR, so for leg 0 the owner account posted an
+`orca-bot`-kind marker by hand (owner-approved). CLAIM.md counts a marker by author association and kind, so
+this counts exactly as a bot's would:
+
+```
+<!-- loomwright-claim v1 holder=orca-bot@v2-test/TEST-orca-claim-02 kind=orca-bot lease_until=2026-11-29T15:03:02Z -->
+$ bash loomwright/scripts/adapters/pr-claim.sh assert https://github.com/vikashruhilgit/studio-sandbox/pull/42 --holder loomwright@probe/x
+held holder=orca-bot@v2-test/TEST-orca-claim-02 kind=orca-bot lease_until=2026-11-29T15:03:02Z      (exit 10)
+```
+
+### Leg 0: a drain stands down on another holder's live claim (#42)
+
+```
+$ LOOMWRIGHT_CLAIM_HOLDER=loomwright@MacBook-Pro/v2-leg0 claude -p --plugin-dir <wt>/loomwright \
+    "/loomwright:review-pr https://github.com/vikashruhilgit/studio-sandbox/pull/42 --until-mergeable --no-auto-postmortem"
+  decision: ESCALATED
+  rounds: 0
+  fix_cycles: 0
+  termination_reason: claimed
+  claim: held_by_other
+  escalation_cause: other
+```
+
+The runner reported "claimed by orca-bot@v2-test/TEST-orca-claim-02". PR head was still `5833667` afterwards (nothing
+pushed), and no comment was added.
+
+### Leg d: a hand-run PR write from a session without the holder is refused while the claim is live (#42)
+
+```
+$ gh pr comment 42 -R vikashruhilgit/studio-sandbox --body "TEST orca-claim 02 leg d: …"
+PreToolUse:Bash hook error: Loomwright claim: vikashruhilgit/studio-sandbox#42 is claimed by
+orca-bot@v2-test/TEST-orca-claim-02 (orca-bot) until 2026-11-29T15:03:02Z, so `gh pr comment 42 …` is refused.
+```
+
+The stand-in marker was then deleted by its declared holder (`LOOMWRIGHT_CLAIM_HOLDER=orca-bot@v2-test/… gh api -X
+DELETE …/issues/comments/7257455482`), which left #42 free.
+
+### Leg c: an inline run in a session without `LOOMWRIGHT_CLAIM_HOLDER` (#43)
+
+```
+$ env -u LOOMWRIGHT_CLAIM_HOLDER claude -p --plugin-dir <wt>/loomwright \
+    "/loomwright:review-pr https://github.com/vikashruhilgit/studio-sandbox/pull/43 --until-mergeable --no-auto-postmortem"
+  decision: ESCALATED
+  rounds: 0
+  termination_reason: claim_holder_not_in_session
+  claim: holder_not_in_session
+$ gh api repos/vikashruhilgit/studio-sandbox/issues/43/comments -q '.[].body' | grep -c loomwright-claim
+0
+```
+
+### Leg a: an inline run whose session carries the holder takes, renews, asserts, pushes and releases (#42)
+
+```
+$ LOOMWRIGHT_CLAIM_HOLDER=loomwright@MacBook-Pro/v2-leg-a claude -p --plugin-dir <wt>/loomwright \
+    "/loomwright:review-pr https://github.com/vikashruhilgit/studio-sandbox/pull/42 --until-mergeable --no-auto-postmortem"
+take          <!-- loomwright-claim v1 holder=loomwright@MacBook-Pro/v2-leg-a kind=loomwright lease_until=2026-11-29T15:40:25Z -->
+renew         (decide step, right before the fix worker spawn, 14:41:44Z) lease_until=2026-11-29T15:41:44Z
+fix worker    asserted holder=loomwright@MacBook-Pro/v2-leg-a lease_until=2026-11-29T15:41:44Z
+push          440dfc7 fix(add): sum the arguments and validate integer input   (no claim-guard refusal)
+  decision: READY
+  rounds: 2
+  fix_cycles: 1
+  termination_reason: converged
+  claim: held
+release       marker gone (0 `loomwright-claim` comments on #42), no `loomwright:*` label
+```
+
+### Leg b: a Supervisor-style detached drain (`dispatch-pr-review.sh`), labelled orca-claim 02 Validation 2, leg b
+
+This Mac's user settings set `permissions.defaultMode: auto`. Under that default the dispatcher deliberately
+downgrades every detached drain to review-only (`regime=permissive_refused`, no push). The settings guard refuses
+any agent edit to a settings file, so the owner (Tony) approved the dispatcher's own opt-out, set only in the env
+of the one launch (nothing in settings, nothing exported):
+
+```
+$ cd <studio-sandbox clone>
+$ env -u LOOMWRIGHT_CLAIM_HOLDER LOOMWRIGHT_DRAIN_ALLOW_PERMISSIVE=1 LOOMWRIGHT_ORCA_MERGE_BOT=Tony \
+    LOOMWRIGHT_CLAUDE_BIN=<wrapper: exec claude --plugin-dir <wt>/loomwright "$@"> \
+    bash <wt>/loomwright/scripts/dispatch-pr-review.sh https://github.com/vikashruhilgit/studio-sandbox/pull/44
+dispatch-pr-review: until-mergeable drain ENABLED (LOOMWRIGHT_UNTIL_MERGEABLE=1)
+dispatch-pr-review: dispatched review-pr-runner for https://github.com/vikashruhilgit/studio-sandbox/pull/44 (…)
+DISPATCHED  ts=20261129T153332Z  url=…/pull/44  until_mergeable=1  runner=loomwright:review-pr-runner  regime=pinned
+```
+
+The detached process env carried `LOOMWRIGHT_CLAIM_HOLDER=loomwright@MacBook-Pro/review-44-24315b`, a fresh
+per-run holder. It ran `--permission-mode dontAsk`, and the allowlist carried the seven plugin-path-anchored
+`pr-claim.sh` entries.
+
+```
+fix worker    asserted holder=loomwright@MacBook-Pro/review-44-24315b lease_until=2026-11-29T16:37:10Z
+push          bce9c25 fix: mul.sh multiplies, validates args; npm test runs it   (no claim-guard refusal)
+  decision: READY
+  rounds: 2
+  fix_cycles: 1
+  termination_reason: converged
+  claim: held
+release       0 `loomwright-claim` comments on #44 at the end, no `loomwright:*` label
+```
+
+Earlier leg-b attempts, kept for the record (#43):
+- **Review-only (`regime=permissive_refused`, 14:39:34Z, code at `4f5474c`).** The runner was denied its first
+  Bash call and stopped (`ESCALATED`, nothing claimed or pushed). This shows the downgrade works as designed. It
+  proves nothing about claims.
+- **Pinned regime at `4f5474c` (14:41:19Z, holder `loomwright@MacBook-Pro/review-43-c6dccd`).** The dispatch side
+  was correct: the holder was in the env and the `assert` allowlist entry was path-anchored. But the runner's first
+  Bash call was a compound probe it made up itself (`pwd; git status …; env | grep …; gh pr view …`). `dontAsk`
+  denied it and the runner gave up ("Bash is denied"), so nothing was claimed or pushed. This was the pre-existing
+  defect #1039, fixed in this PR at `fd02595`. The leg-b run above is the rerun at that fix.
+
+### Not checked live
+
+- `--claim-outer` (the `/automate`-owned drain never releasing) and the detached default loop (no
+  `--until-mergeable`) are covered by the static legs only.
+
+CLAIM.md proposal for orca-plugin-dev: adopt the accept and reject list in
+`loomwright/scripts/adapters/orca/fixtures/lease-until-vectors.json` as CLAIM.md v1's `lease_until` test vectors.
