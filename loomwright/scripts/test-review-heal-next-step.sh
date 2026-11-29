@@ -1432,7 +1432,7 @@ for kc in converged-ready; do
     guard_admits loomwright@other/k "$live" && kbad="$kbad other-admitted-child"
   done < <(grep '	pr comment ' "$C/ghenv.log")
   [ "$live" = loomwright@test/k ] || kbad="$kbad live-holder:$live"
-  awk -F'\t' '$1 != "loomwright@test/k" && $2 !~ /^(scope|holder|session-check) /' "$C/claim.log" | grep -q . && kbad="$kbad claim-child-env"
+  grep -q . < <(awk -F'\t' '$1 != "loomwright@test/k" && $2 !~ /^(scope|holder|session-check) /' "$C/claim.log") && kbad="$kbad claim-child-env"
 done
 [ -z "$kbad" ] && ok "K: no emitted command carries a LOOMWRIGHT_CLAIM_HOLDER= prefix; the admit rule admits every write from the holder's session and refuses another holder's" \
   || no "K: no-prefix / admit rule:$kbad"
