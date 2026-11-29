@@ -330,7 +330,7 @@ build_allowed_tools() {
     scripts="${scripts},Bash(bash ${DRAIN_SCRIPT_DIR}/${s} *)"
   done
   scripts="${scripts},Bash(bash ${DRAIN_SCRIPT_DIR}/automate-helpers.sh escalation-cause *)"
-  scripts="${scripts},Bash(bash ${DRAIN_SCRIPT_DIR}/adapters/orca/pr-claim.sh assert *)"   # the fix worker's pre-push claim check only
+  scripts="${scripts},Bash(bash ${DRAIN_SCRIPT_DIR}/adapters/pr-claim.sh assert *)"   # the fix worker's pre-push claim check only
   printf 'Read,Grep,Glob,Task,Write(./**),Edit(./**),Bash(git fetch:*),Bash(git checkout:*),Bash(git add:*),Bash(git commit:*),Bash(git push origin HEAD:%s),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(jq *)%s%s' \
     "$href" "$scripts" "$(drain_allowed_commands_extra)"
 }
@@ -569,7 +569,7 @@ fi
 # Guard session id — generated ONCE here so both the DRY_RUN preview and the
 # real launch below use the SAME uuid (dispatcher pre-arm, six-phase-loop-gaps/02).
 GUARD_SESSION_ID="$(generate_uuid)"
-CLAIM_HOLDER="$(env -u LOOMWRIGHT_CLAIM_HOLDER bash "$DRAIN_SCRIPT_DIR/adapters/orca/pr-claim.sh" holder --run-id "review-$(printf '%s' "$PR_URL" | sed -n 's#.*/pull/\([0-9][0-9]*\).*#\1#p')-$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')" 2>/dev/null </dev/null)" || CLAIM_HOLDER=""   # PR CLAIM HOLDER below
+CLAIM_HOLDER="$(env -u LOOMWRIGHT_CLAIM_HOLDER bash "$DRAIN_SCRIPT_DIR/adapters/pr-claim.sh" holder --run-id "review-$(printf '%s' "$PR_URL" | sed -n 's#.*/pull/\([0-9][0-9]*\).*#\1#p')-$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')" 2>/dev/null </dev/null)" || CLAIM_HOLDER=""   # PR CLAIM HOLDER below
 
 # ---- Dry-run short-circuit (TEST-ONLY exception — claude-independent) ---------
 # In dry-run the claude process is never launched (no lock/worktree taken), so its

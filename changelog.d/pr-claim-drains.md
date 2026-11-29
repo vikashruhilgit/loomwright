@@ -14,5 +14,7 @@ the new `--claim-outer` flag, for a caller that already holds the claim, the run
 result field `claim` records the outcome in both schema versions. None of the four claim exits posts a PR
 comment. The detached dispatch (`dispatch-pr-review.sh`) generates one holder per dispatch and puts it in the
 runner's env. The runner forwards it as `--claim-holder`, and the only allowlist addition is
-`pr-claim.sh assert`. The default `/review-pr` loop follows the same rules in `skills/review-heal/SKILL.md`
+`scripts/adapters/pr-claim.sh assert`. That path is a vendor-neutral entry point that runs the adapter's
+helper, so core code and prompts name no vendor directory. A new drain run over a finished one never takes the
+finished run's holder. The default `/review-pr` loop follows the same rules in `skills/review-heal/SKILL.md`
 Step 1 and Step 2.

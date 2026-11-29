@@ -1399,14 +1399,14 @@ setup_case "$FIX/converged-ready"; : > "$C/claim.tsv"
 DRV_CLAIM_HOLDER=loomwright@test/k drv "$DRIVER" --start drain; DRV_CLAIM_HOLDER=loomwright@test/k drv "$DRIVER" --result "$GOOD"
 KPUSH="$(jq -c '.push' <<<"$OUT" 2>/dev/null)"
 if [ "$(jq -r '.what' <<<"$OUT")" = "fix worker" ] \
-   && [ "$KPUSH" = "$(jq -cn --arg r "bash $HERE/release-refold.sh" --arg a "bash $HERE/adapters/orca/pr-claim.sh assert $PR" '[$r, $a, "git push origin HEAD:feature/widget-config"]')" ] \
+   && [ "$KPUSH" = "$(jq -cn --arg r "bash $HERE/release-refold.sh" --arg a "bash $HERE/adapters/pr-claim.sh assert $PR" '[$r, $a, "git push origin HEAD:feature/widget-config"]')" ] \
    && grep -qF 'claim_lost — <the assert line>' <<<"$(k_field then)"; then
   ok "K: in scope the fix worker's push list is refold, pr-claim.sh assert, the plain push (and then: names claim_lost)"
 else no "K: in-scope push list $KPUSH"; fi
 # the worker's assert refused ⇒ ESCALATED claim_lost, no ESCALATED PR comment, released once
-DRV_CLAIM_HOLDER=loomwright@test/k drv "$DRIVER" --result '{"pushed": false, "push_failed": "claim_lost — held holder=orca-bot@studio/pr-dev kind=orca lease_until=2026-11-29T13:00:00Z"}'
+DRV_CLAIM_HOLDER=loomwright@test/k drv "$DRIVER" --result '{"pushed": false, "push_failed": "claim_lost — held holder=other-bot@studio/pr-dev kind=other lease_until=2026-11-29T13:00:00Z"}'
 if [ "$(k_field termination_reason)" = claim_lost ] && grep -qx '  claim: lost' <<<"$(k_block)" && [ "$(claim_n release)" = 1 ] \
-   && ! grep -q 'review-heal drain ESCALATED' "$C/comments.log" && grep -q '^claim_lost — held holder=orca-bot' <<<"$(k_field message)"; then
+   && ! grep -q 'review-heal drain ESCALATED' "$C/comments.log" && grep -q '^claim_lost — held holder=other-bot' <<<"$(k_field message)"; then
   ok "K: a push_failed claim_lost report ⇒ ESCALATED claim_lost, no ESCALATED comment, released once"
 else no "K: push_failed claim_lost ⇒ $(jq -c '{termination_reason, message}' <<<"$OUT" 2>/dev/null) release $(claim_n release)"; fi
 # the no-prefix / admit-rule leg: the guard's admit rule (session env == live holder), ONE test-local copy
@@ -1442,19 +1442,19 @@ drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
 [ "$(k_field what)" = "fix worker" ] && [ "$(claim_n take)" = 2 ] && ok "K: renew expired, retake taken ⇒ the fix spawn prints" \
   || no "K: renew expired + retake ⇒ $(jq -c '{do, what, termination_reason}' <<<"$OUT" 2>/dev/null)"
 setup_case "$FIX/converged-ready"
-printf 'renew\t11\tnot_held holder=loomwright@test/golden\ntake\t0\ttaken holder=loomwright@test/golden\ntake\t10\theld holder=orca-bot@studio/pr-dev kind=orca\n' > "$C/claim.tsv"
+printf 'renew\t11\tnot_held holder=loomwright@test/golden\ntake\t0\ttaken holder=loomwright@test/golden\ntake\t10\theld holder=other-bot@studio/pr-dev kind=other\n' > "$C/claim.tsv"
 drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
 [ "$(k_field termination_reason)" = claim_lost ] && ! grep -q '"what":"fix worker"' "$C/last.out" && [ "$(claim_n release)" = 1 ] \
   && ok "K: renew not_held, retake held ⇒ ESCALATED claim_lost before the spawn, released once" \
   || no "K: renew not_held + refused retake ⇒ $(jq -c '{do, what, termination_reason}' <<<"$OUT" 2>/dev/null)"
 # renew-if-due held by another on an advancing call ⇒ claim_lost
-setup_case "$FIX/converged-ready"; printf 'renew-if-due\t10\theld holder=orca-bot@studio/pr-dev kind=orca\n' > "$C/claim.tsv"
+setup_case "$FIX/converged-ready"; printf 'renew-if-due\t10\theld holder=other-bot@studio/pr-dev kind=other\n' > "$C/claim.tsv"
 drv "$DRIVER" --start drain; drv "$DRIVER" --result-file "$FIX/converged-ready/report-1.json"
 [ "$(k_field termination_reason)" = claim_lost ] && ok "K: renew-if-due answering held ⇒ ESCALATED claim_lost" \
   || no "K: renew-if-due held ⇒ $(jq -c '{do, termination_reason}' <<<"$OUT" 2>/dev/null)"
 # claim_holder_not_in_session with the REAL pr-claim.sh, acme in scope: env unset, env mismatch, an invalid holder —
 # ESCALATED before any claim read or write: no gh call at all (no marker POST, no PR comment)
-for kv in "unset||" "mismatch|loomwright@b/y|--claim-holder loomwright@a/x" "invalid||--claim-holder orca-bot@x/y"; do
+for kv in "unset||" "mismatch|loomwright@b/y|--claim-holder loomwright@a/x" "invalid||--claim-holder other-bot@x/y"; do
   kl="${kv%%|*}"; kr="${kv#*|}"; kh="${kr%%|*}"; kf="${kr#*|}"
   setup_case "$FIX/converged-ready"
   # shellcheck disable=SC2086
@@ -1465,7 +1465,7 @@ for kv in "unset||" "mismatch|loomwright@b/y|--claim-holder loomwright@a/x" "inv
     ok "K: real pr-claim.sh, holder $kl ⇒ ESCALATED claim_holder_not_in_session, no gh call, the message names the fix"
   else no "K: holder $kl ⇒ $(jq -c '{termination_reason, message}' <<<"$OUT" 2>/dev/null) gh calls $(grep -c . "$C/calls.log")"; fi
 done
-[ "$(jq -r '.flag_claim_holder' "$C_ROOT"/.supervisor/review-heal/*.next-step.json)" = orca-bot@x/y ] \
+[ "$(jq -r '.flag_claim_holder' "$C_ROOT"/.supervisor/review-heal/*.next-step.json)" = other-bot@x/y ] \
   && ok "K: --claim-holder persists in the sidecar (flag_claim_holder)" || no "K: flag_claim_holder not persisted"
 # the run's holder is resolved once and stored; --claim-holder alone (no --start drain) is refused
 setup_case "$FIX/converged-ready"; : > "$C/claim.tsv"
@@ -1478,8 +1478,33 @@ drv "$DRIVER" --claim-outer
 # the result blocks carrying `claim` pass sidecar-check (v2 here; v1 in test-automate-trail.d)
 case "$(bash "$HERE/automate-helpers.sh" sidecar-check "$(ls "$C_ROOT"/.supervisor/review-heal/*.review-heal-result.md | head -n 1)" 2>/dev/null)" in
   ok*) ok "K: an in-scope block (claim: held) passes sidecar-check" ;; *) no "K: an in-scope block fails sidecar-check" ;; esac
+# a NEW run over a finished in-scope one never inherits the finished run's holder: `holder` and
+# `session-check` answer through the REAL pr-claim.sh (neither makes a GitHub call), the rest through the stub
+K_REALCHK="$WORK/claim-realchk"
+printf '#!/usr/bin/env bash\ncase "$1" in holder|session-check)\n  printf "%%s\\t%%s\\n" "${LOOMWRIGHT_CLAIM_HOLDER:-unset}" "$*" >> "$RH_CLAIM_LOG"\n  exec bash %q "$@" ;;\nesac\nexec "$K_STUB" "$@"\n' \
+  "$HERE/adapters/pr-claim.sh" > "$K_REALCHK"; chmod +x "$K_REALCHK"
+k_new_run() { # <run-2 session holder or empty> [run-2 drain flags…] — run 1 as loomwright@test/A, finished; then run 2
+  local h2="$1"; shift
+  setup_case "$FIX/converged-ready"; : > "$C/claim.tsv"
+  K_STUB="$C_BIN/claim" DRV_CLAIM_CMD="$K_REALCHK" DRV_CLAIM_HOLDER=loomwright@test/A drv "$DRIVER" --start drain
+  K_STUB="$C_BIN/claim" DRV_CLAIM_CMD="$K_REALCHK" DRV_CLAIM_HOLDER=loomwright@test/A drv "$DRIVER" --result-file "$FIX/converged-ready/report-1.json"
+  K_RUN1="$(k_field do)"
+  K_STUB="$C_BIN/claim" DRV_CLAIM_CMD="$K_REALCHK" DRV_CLAIM_HOLDER="$h2" drv "$DRIVER" --start drain "$@"
+}
+k_takes() { awk -F'\t' '$2 ~ /^take / {print $1}' "$C/claim.log" | tr '\n' ' '; }
+k_new_run loomwright@test/B --claim-holder loomwright@test/B
+if [ "$K_RUN1" = done ] && [ "$(k_takes)" = "loomwright@test/A loomwright@test/B " ] \
+   && [ "$(jq -r '.claim_holder' "$C_ROOT"/.supervisor/review-heal/*.next-step.json)" = loomwright@test/B ] \
+   && [ "$(k_field termination_reason)" != claim_holder_not_in_session ]; then
+  ok "K: a new run (session + --claim-holder B) over a finished run of A takes as B, never as A"
+else no "K: new run as B over A ⇒ run1 $K_RUN1 takes '$(k_takes)' $(jq -c '{do, termination_reason, message}' <<<"$OUT" 2>/dev/null)"; fi
+k_new_run ""
+if [ "$K_RUN1" = done ] && [ "$(k_takes)" = "loomwright@test/A " ] && [ "$(k_field termination_reason)" = claim_holder_not_in_session ] \
+   && [ "$(claim_n release)" = 1 ]; then
+  ok "K: a new run with no session holder over a finished run of A ⇒ claim_holder_not_in_session, no take (never the stale A)"
+else no "K: new run, env unset, over A ⇒ run1 $K_RUN1 takes '$(k_takes)' $(jq -c '{do, termination_reason}' <<<"$OUT" 2>/dev/null)"; fi
 # prompt lint (B4 / C1): the fix-worker pre-push assert sentence, the default loop's five calls, no command prefix
-CLAIM_ASSERT_SENTENCE='CLAIM: immediately before the push run `bash <plugin root>/scripts/adapters/orca/pr-claim.sh assert <pr_url>`; on a non-zero exit do NOT push — answer `{"pushed": false, "push_failed": "claim_lost — <the assert line>"}`.'
+CLAIM_ASSERT_SENTENCE='CLAIM: immediately before the push run `bash <plugin root>/scripts/adapters/pr-claim.sh assert <pr_url>`; on a non-zero exit do NOT push — answer `{"pushed": false, "push_failed": "claim_lost — <the assert line>"}`.'
 claim_lint() { # <plugin root> — prints each violation
   local sk="$1/skills/review-heal/SKILL.md" u4 dl c
   u4="$(awk '/^### Step U4 /{f=1} /^### Termination-only severity floor/{f=0} f' "$sk")"

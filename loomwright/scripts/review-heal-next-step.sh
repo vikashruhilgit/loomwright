@@ -103,7 +103,7 @@
 #   RH_WEBHOOK_CMD     --event-type gate --gate-type <review_heal_ready|review_heal_escalated> --context <message>
 #                                                     default: bash send-webhook.sh
 #   RH_POSTMORTEM_CMD  <dispatch-pr-postmortem.sh args>   default: bash dispatch-pr-postmortem.sh
-#   RH_CLAIM_CMD       <pr-claim.sh subcommand> [args]     default: bash adapters/orca/pr-claim.sh
+#   RH_CLAIM_CMD       <pr-claim.sh subcommand> [args]     default: bash adapters/pr-claim.sh
 #   `gh` (LOOMWRIGHT_GH_BIN overrides it, as in every helper; drain-gh-read.sh receives it as GH) — the
 #   PR reads and the PR comments; tests stub it on PATH.
 #
@@ -120,7 +120,7 @@
 # answered CONTINUE (total budget left), or the PR head moved and the round re-opens on it: nothing
 # printed, call again with no `--result`.
 #
-# CLAIM (CLAIM.md v1 — every read and write is an `adapters/orca/pr-claim.sh` call; the protocol is never
+# CLAIM (CLAIM.md v1 — every read and write is an `adapters/pr-claim.sh` call; the protocol is never
 # re-implemented here). `start` asks `pr-claim.sh scope` first: `skipped reason=<r>` ⇒ `claim: skipped_<r>`
 # and every later claim call of the run is skipped (the run is otherwise unchanged). In scope it resolves the
 # holder once (`pr-claim.sh holder`, from --claim-holder, else $LOOMWRIGHT_CLAIM_HOLDER; never generated here)
@@ -361,8 +361,11 @@ rh_glob_match() { # <name> — 0 when <name> matches a review-check-pattern glob
   return 1
 }
 rh_n() { local v; v="$(st "$1")"; [[ "$v" =~ ^[0-9]+$ ]] && printf '%s' "$v" || printf 0; }
-# the run's claim holder rides the env of every child this script runs (CLAIM in the header)
-[ -n "$(st claim_holder)" ] && export LOOMWRIGHT_CLAIM_HOLDER="$(st claim_holder)"
+# the run's claim holder rides the env of every child this script runs (CLAIM in the header). Never on
+# `--start drain`: that call either re-prints (no child runs) or rebuilds the sidecar for a NEW run, which
+# must not inherit the finished run's holder — rh_claim_start exports the new run's own holder after its
+# session-check.
+[ "$START" = drain ] || { [ -n "$(st claim_holder)" ] && export LOOMWRIGHT_CLAIM_HOLDER="$(st claim_holder)"; }
 GREEN_STATES='["SUCCESS","NEUTRAL","SKIPPED"]'
 
 # ------------------------------------------------------------------------------------------------
@@ -389,7 +392,7 @@ rh_escalate_to() { # <reason slug> <cause mode: check|findings|other> <remaining
 # ------------------------------------------------------------------------------------------------
 # the PR claim (CLAIM in the header) — one small helper per claim action; pr-claim.sh is the protocol
 # ------------------------------------------------------------------------------------------------
-RH_CLAIM_SCRIPT="$HERE/adapters/orca/pr-claim.sh"
+RH_CLAIM_SCRIPT="$HERE/adapters/pr-claim.sh"
 rh_claim_call() { # <subcommand> [args…] — pr-claim.sh's one stdout line; returns its exit code
   if [ -n "${RH_CLAIM_CMD:-}" ]; then
     # shellcheck disable=SC2086

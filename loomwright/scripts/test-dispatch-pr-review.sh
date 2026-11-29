@@ -1788,14 +1788,14 @@ fi
 AT49="$(printf '%s' "$L49A" | perl -ne 'print $1 if /--allowedTools (.*?) --disallowedTools /' | tr ',' '\n')"
 f49=""
 [ "$(grep -c 'pr-claim.sh' <<<"$AT49")" = 1 ] || f49="$f49 claim-entries:$(grep -c 'pr-claim.sh' <<<"$AT49")"
-grep -qxF "Bash(bash $HERE/adapters/orca/pr-claim.sh assert *)" <<<"$AT49" || f49="$f49 no-exact-assert-entry"
+grep -qxF "Bash(bash $HERE/adapters/pr-claim.sh assert *)" <<<"$AT49" || f49="$f49 no-exact-assert-entry"
 grep -qxF 'Bash(git push origin HEAD:HEAD_REF)' <<<"$AT49" || f49="$f49 push-entry-changed"
 grep -q 'LOOMWRIGHT_CLAIM_HOLDER' <<<"$AT49" && f49="$f49 prefixed-entry"
 grep -q 'gh api' <<<"$AT49" && f49="$f49 raw-gh-api"
 # the runner's env table forwards the one variable as --claim-holder (equal to the env by construction)
 grep -qF '| `LOOMWRIGHT_CLAIM_HOLDER` set | `--claim-holder <value>`' "$HERE/../agents/review-pr.md" || f49="$f49 runner-row-missing"
 if [ -z "$f49" ]; then
-  ok "allowlist: exactly one pr-claim.sh entry, Bash(bash <scripts>/adapters/orca/pr-claim.sh assert *); the push entry unchanged and unprefixed; the runner forwards LOOMWRIGHT_CLAIM_HOLDER as --claim-holder"
+  ok "allowlist: exactly one pr-claim.sh entry, Bash(bash <scripts>/adapters/pr-claim.sh assert *); the push entry unchanged and unprefixed; the runner forwards LOOMWRIGHT_CLAIM_HOLDER as --claim-holder"
 else
   no "claim allowlist / runner row wrong:$f49"
 fi

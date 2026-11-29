@@ -266,7 +266,7 @@ V2 status: unrun. Validation 2 for the drains (a `/review-pr <pr> --until-mergea
 claim, pushing a fix with `claim-guard` active and releasing it; an inline run in a session without
 `LOOMWRIGHT_CLAIM_HOLDER` ending `claim_holder_not_in_session`; a hand-run `gh pr comment` refused while the claim
 is live) did not run in this change. Its first prerequisite was missing: `gh pr list -R
-vikashruhilgit/studio-sandbox --state open` answered `[]` on 2026-11-29, so there was no live sandbox PR and no
+vikashruhilgit/studio-sandbox --state open` answered `[]` on 2026-11-29 (re-checked the same day at review iteration 1: still `[]`), so there was no live sandbox PR and no
 live `orca-bot` marker on one. Writing a marker by hand would not be an Orca bot's claim, so none was made. The
 `claim-guard` hook is installed in the user settings (one `# loomwright-claim-guard` command). Until a run with
 all of the above is recorded here, this section carries no verdict, and story 01's verdict above is not this
