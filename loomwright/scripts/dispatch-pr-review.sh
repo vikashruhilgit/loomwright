@@ -108,6 +108,8 @@
 #   `git push` — `Bash(gh pr view|diff|comment:*)`, `Bash(jq *)`, one absolute-path
 #   `Bash(bash <scripts>/<name> *)` per drain script (GitHub API reads via the
 #   read-only `drain-gh-read.sh`; NO raw `gh api` entry, which would admit a merge),
+#   exactly `Bash(bash <scripts>/adapters/orca/pr-claim.sh assert *)` (the fix
+#   worker's pre-push claim check — the driver runs every other claim call itself),
 #   plus any test/lint runner double-declared in BOTH
 #   `.supervisor/config.json .drain_allowed_commands[]` (repo scope) AND the user-scope
 #   `~/.claude/loomwright/drain-allowlist.json` for this repo slug — a repo-only entry
@@ -330,6 +332,8 @@ build_allowed_tools() {
     scripts="${scripts},Bash(bash ${DRAIN_SCRIPT_DIR}/${s} *)"
   done
   scripts="${scripts},Bash(bash ${DRAIN_SCRIPT_DIR}/automate-helpers.sh escalation-cause *)"
+  # the fix worker's pre-push `pr-claim.sh assert` — exactly that subcommand; the driver runs the others
+  scripts="${scripts},Bash(bash ${DRAIN_SCRIPT_DIR}/adapters/orca/pr-claim.sh assert *)"
   printf 'Read,Grep,Glob,Task,Write(./**),Edit(./**),Bash(git fetch:*),Bash(git checkout:*),Bash(git add:*),Bash(git commit:*),Bash(git push origin HEAD:%s),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(jq *)%s%s' \
     "$href" "$scripts" "$(drain_allowed_commands_extra)"
 }
@@ -569,6 +573,23 @@ fi
 # real launch below use the SAME uuid (dispatcher pre-arm, six-phase-loop-gaps/02).
 GUARD_SESSION_ID="$(generate_uuid)"
 
+# ---- PR claim holder (CLAIM.md v1) — one per dispatch, in the runner's ENV ----
+# `pr-claim.sh holder --run-id review-<pr#>-<6 hex>` builds `loomwright@<host>/<run-id>`
+# (this script never builds the id itself); the inherited session holder is dropped
+# first (env -u) so two dispatches on one PR never share a holder. It rides the
+# detached `claude -p` env (exported in the wrapper, mirrored in the DRY_RUN
+# ENV_PREFIX); the runner forwards it as `--claim-holder` and the drain's children
+# inherit it — no command carries it as a prefix. A failed generation leaves it
+# unset: an in-scope drain then ends claim_holder_not_in_session (fail CLOSED), an
+# out-of-scope one is unaffected.
+CLAIM_HOLDER=""
+_claim_pr="$(printf '%s' "$PR_URL" | sed -n 's#.*/pull/\([0-9][0-9]*\).*#\1#p')"
+_claim_hex="$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')"
+if [ -n "$_claim_pr" ] && [ "${#_claim_hex}" = 6 ]; then
+  CLAIM_HOLDER="$(env -u LOOMWRIGHT_CLAIM_HOLDER bash "$DRAIN_SCRIPT_DIR/adapters/orca/pr-claim.sh" holder --run-id "review-${_claim_pr}-${_claim_hex}" 2>/dev/null </dev/null)" || CLAIM_HOLDER=""
+fi
+[ -n "$CLAIM_HOLDER" ] || log "PR claim holder not generated (pr-claim.sh holder failed) — an in-scope drain will stop claim_holder_not_in_session"
+
 # ---- Dry-run short-circuit (TEST-ONLY exception — claude-independent) ---------
 # In dry-run the claude process is never launched (no lock/worktree taken), so its
 # presence on PATH is irrelevant. Emit the would-be command + write the marker (so
@@ -580,6 +601,7 @@ if [ -n "$DRY_RUN" ]; then
   # Emit the would-be exported env signal prefix (only the vars actually set) so the
   # self-test can assert the pinned until-mergeable contract without launching claude.
   ENV_PREFIX="LOOMWRIGHT_FIX_FLOOR=${FIX_FLOOR} "
+  [ -n "$CLAIM_HOLDER" ] && ENV_PREFIX="${ENV_PREFIX}LOOMWRIGHT_CLAIM_HOLDER=${CLAIM_HOLDER} "
   if [ "$UNTIL_MERGEABLE" -eq 1 ]; then
     ENV_PREFIX="${ENV_PREFIX}LOOMWRIGHT_UNTIL_MERGEABLE=1 "
     [ -n "$CHECK_WAIT_TIMEOUT" ] && ENV_PREFIX="${ENV_PREFIX}LOOMWRIGHT_CHECK_WAIT_TIMEOUT=${CHECK_WAIT_TIMEOUT} "
@@ -838,6 +860,8 @@ printf 'ts=%s\turl=%s\tregime=%s\n' "$TIMESTAMP" "$PR_URL" "$REGIME_LABEL" > "$M
 # when set; never export them in the opted-out (plain diff-only) case. The fix
 # floor is exported unconditionally (resolved above) — both loops read it.
 export LOOMWRIGHT_FIX_FLOOR="$FIX_FLOOR"
+# the PR claim's holder for this dispatch (generated above) — the runner forwards it as --claim-holder
+if [ -n "$CLAIM_HOLDER" ]; then export LOOMWRIGHT_CLAIM_HOLDER="$CLAIM_HOLDER"; else unset LOOMWRIGHT_CLAIM_HOLDER; fi
 if [ "$UNTIL_MERGEABLE" -eq 1 ]; then
   export LOOMWRIGHT_UNTIL_MERGEABLE=1
   [ -n "$CHECK_WAIT_TIMEOUT" ] && export LOOMWRIGHT_CHECK_WAIT_TIMEOUT="$CHECK_WAIT_TIMEOUT"

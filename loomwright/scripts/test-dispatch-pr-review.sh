@@ -205,7 +205,7 @@ if [ "\$1" = "--help" ]; then
   printf -- '--disallowedTools, --disallowed-tools <tools...>\n'
   exit 0
 fi
-printf 'cwd=%s args=%s fork=%s\n' "\$(pwd)" "\$*" "\${LOOMWRIGHT_PR_IS_FORK:-unset}" >> "$FX_CLAUDE_LOG"
+printf 'cwd=%s args=%s fork=%s holder=%s\n' "\$(pwd)" "\$*" "\${LOOMWRIGHT_PR_IS_FORK:-unset}" "\${LOOMWRIGHT_CLAIM_HOLDER:-unset}" >> "$FX_CLAUDE_LOG"
 printf '## REVIEW_HEAL_RESULT\n- schema_version: 1\n- decision: PASS\n'
 exit 0
 CLEOF
@@ -228,7 +228,7 @@ if [ "\$1" = "--help" ]; then
   printf -- '--disallowedTools, --disallowed-tools <tools...>\n'
   exit 0
 fi
-printf 'cwd=%s args=%s fork=%s\n' "\$(pwd)" "\$*" "\${LOOMWRIGHT_PR_IS_FORK:-unset}" >> "$FX_CLAUDE_LOG"
+printf 'cwd=%s args=%s fork=%s holder=%s\n' "\$(pwd)" "\$*" "\${LOOMWRIGHT_PR_IS_FORK:-unset}" "\${LOOMWRIGHT_CLAIM_HOLDER:-unset}" >> "$FX_CLAUDE_LOG"
 printf 'partial output, then the process just... stops (simulated background-wait death)\n'
 exit 0
 CLEOF
@@ -972,7 +972,7 @@ if [ "\$1" = "--help" ]; then
   printf -- '--disallowedTools, --disallowed-tools <tools...>\n'
   exit 0
 fi
-printf 'cwd=%s args=%s fork=%s\n' "\$(pwd)" "\$*" "\${LOOMWRIGHT_PR_IS_FORK:-unset}" >> "$FX_CLAUDE_LOG"
+printf 'cwd=%s args=%s fork=%s holder=%s\n' "\$(pwd)" "\$*" "\${LOOMWRIGHT_PR_IS_FORK:-unset}" "\${LOOMWRIGHT_CLAIM_HOLDER:-unset}" >> "$FX_CLAUDE_LOG"
 exit 0
 CLEOF
 chmod +x "$FX_BIN/gh" "$FX_BIN/stub-claude"
@@ -1770,6 +1770,48 @@ else
   rm -rf "$(dirname "$FX_REPO")"
 fi
 rm -rf "$MUTD48"
+
+echo "== 49. PR claim holder: one per dispatch in the runner's env (DRY_RUN + real launch), forwarded as --claim-holder; exactly one allowlist addition (pr-claim.sh assert) =="
+HOLDER_RE49='^loomwright@[^/ ]+/review-42-[0-9a-f]{6}$'
+WD="$(fresh_repo)"; run_dispatch "$WD" "$PR"; L49A="$(printf '%s' "$RUN_OUT" | grep 'DRY_RUN_DISPATCH' || true)"; rm -rf "$WD"
+# a second dispatch of the SAME PR (a fresh checkout, so no marker), from a session that carries its own holder
+WD="$(fresh_repo)"; LOOMWRIGHT_CLAIM_HOLDER=loomwright@inline/session run_dispatch "$WD" "$PR"
+L49B="$(printf '%s' "$RUN_OUT" | grep 'DRY_RUN_DISPATCH' || true)"; rm -rf "$WD"
+H49A="$(printf '%s' "$L49A" | sed -n 's/^DRY_RUN_DISPATCH: .*LOOMWRIGHT_CLAIM_HOLDER=\([^ ]*\) .*nohup .*/\1/p')"
+H49B="$(printf '%s' "$L49B" | sed -n 's/^DRY_RUN_DISPATCH: .*LOOMWRIGHT_CLAIM_HOLDER=\([^ ]*\) .*nohup .*/\1/p')"
+if grep -Eq "$HOLDER_RE49" <<<"$H49A" && grep -Eq "$HOLDER_RE49" <<<"$H49B" && [ "$H49A" != "$H49B" ] \
+   && [ "$H49B" != loomwright@inline/session ]; then
+  ok "holder env: each DRY_RUN_DISPATCH carries LOOMWRIGHT_CLAIM_HOLDER=loomwright@<host>/review-42-<6 hex> before nohup; two dispatches of one PR differ ($H49A vs $H49B), never the inherited session holder"
+else
+  no "holder env wrong (A='$H49A' B='$H49B' lineA='$L49A')"
+fi
+AT49="$(printf '%s' "$L49A" | perl -ne 'print $1 if /--allowedTools (.*?) --disallowedTools /' | tr ',' '\n')"
+f49=""
+[ "$(grep -c 'pr-claim.sh' <<<"$AT49")" = 1 ] || f49="$f49 claim-entries:$(grep -c 'pr-claim.sh' <<<"$AT49")"
+grep -qxF "Bash(bash $HERE/adapters/orca/pr-claim.sh assert *)" <<<"$AT49" || f49="$f49 no-exact-assert-entry"
+grep -qxF 'Bash(git push origin HEAD:HEAD_REF)' <<<"$AT49" || f49="$f49 push-entry-changed"
+grep -q 'LOOMWRIGHT_CLAIM_HOLDER' <<<"$AT49" && f49="$f49 prefixed-entry"
+grep -q 'gh api' <<<"$AT49" && f49="$f49 raw-gh-api"
+# the runner's env table forwards the one variable as --claim-holder (equal to the env by construction)
+grep -qF '| `LOOMWRIGHT_CLAIM_HOLDER` set | `--claim-holder <value>`' "$HERE/../agents/review-pr.md" || f49="$f49 runner-row-missing"
+if [ -z "$f49" ]; then
+  ok "allowlist: exactly one pr-claim.sh entry, Bash(bash <scripts>/adapters/orca/pr-claim.sh assert *); the push entry unchanged and unprefixed; the runner forwards LOOMWRIGHT_CLAIM_HOLDER as --claim-holder"
+else
+  no "claim allowlist / runner row wrong:$f49"
+fi
+# the REAL launch: the detached claude process's env carries the generated holder (the wrapper's export)
+fresh_git_repo >/dev/null
+LOOMWRIGHT_CLAIM_HOLDER=loomwright@inline/session run_real "$FX_REPO" "$PR"
+WT="$(expected_wt_path "$FX_REPO")"
+wait_for_file_content "$FX_CLAUDE_LOG" "cwd=$WT" 15 || true
+H49R="$(grep -F "cwd=$WT" "$FX_CLAUDE_LOG" 2>/dev/null | sed -n 's/.* holder=\([^ ]*\)$/\1/p' | head -n 1)"
+if [ "$RUN_RC" -eq 0 ] && grep -Eq "$HOLDER_RE49" <<<"$H49R"; then
+  ok "real launch: the runner's env carries the generated holder ($H49R), not the dispatching session's"
+else
+  no "real launch holder env wrong (rc=$RUN_RC holder='$H49R')"
+fi
+wait_for_no_worktree "$FX_REPO" "$WT" || true
+rm -rf "$(dirname "$FX_REPO")"
 
 echo
 echo "RESULT: $pass passed, $fail failed"
