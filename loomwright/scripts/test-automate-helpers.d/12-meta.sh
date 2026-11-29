@@ -337,6 +337,41 @@ git -C "$SW" remote set-url origin "$SO"
 r="${o#*; retry: }"
 (cd "$SW" && eval "bm_env $r") >/dev/null 2>&1; rc=$?
 [ "$rc" -eq 0 ] && [ "$(git --git-dir="$SO" show "loomwright-meta:$RQ/bp13.md" 2>/dev/null)" = "spaced story" ] && ok "BP13 the printed retry runs as-is and lands the file on the branch" || no "BP13 eval of the retry ('$r') rc=$rc did not land the file"
+
+# (bm9) meta-entry with NO --root takes the RUN ROOT (run-root.sh's lw_run_root), never the first
+# listed worktree: run in a linked worktree it pulls into THAT worktree (its managed
+# .supervisor/automate/ file and its own <gitdir>/meta-base appear) and the primary's managed files
+# and .git/meta-base stay absent; a dangling run-root link falls back to the worktree's own
+# toplevel (the one `run_root_link_dangling:` stderr line passed through); the primary-checkout
+# twin still pulls into the primary, as at base.
+BM9="$BM_T/lw"; BM9_RUN=".supervisor/automate/automate-2026-11-29-000009.md"
+bm_world "$BM9" on
+bm_env git clone -q "$BM9/origin.git" "$BM9/other" >/dev/null 2>&1
+mkdir -p "$BM9/other/.supervisor/automate"
+printf '# Automate Run: automate-2026-11-29-000009\n\n## Status: paused\n' > "$BM9/other/$BM9_RUN"
+bm_env bash "$BM_MS" push --root "$BM9/other" --branch loomwright-meta >/dev/null 2>&1
+bm_env git -C "$BM9/work" worktree add -q -b bm9 "$BM9/wt" >/dev/null 2>&1
+bm_env git -C "$BM9/work" worktree add -q -b bm9d "$BM9/wtd" >/dev/null 2>&1
+bm9_gd() { git -C "$1" rev-parse --absolute-git-dir 2>/dev/null; }
+bm9_primary_untouched() { [ ! -e "$BM9/work/$BM9_RUN" ] && [ ! -e "$BM9/work/.git/meta-base" ]; }
+{ [ -d "$BM9/wt" ] && [ -d "$BM9/wtd" ] && [ -f "$BM9/wt/.gitignore" ] && bm9_primary_untouched; } \
+  && ok "BM9 fixture: two linked worktrees of a branch-mode primary, nothing pulled anywhere yet" || no "BM9 fixture: worktrees missing or the primary already pulled"
+o="$(cd "$BM9/wt" && bm_env bash "$H" meta-entry 2>/dev/null)"
+{ [ "$o" = "meta-entry: pulled loomwright-meta" ] && [ -f "$BM9/wt/$BM9_RUN" ] && [ -f "$(bm9_gd "$BM9/wt")/meta-base" ] && bm9_primary_untouched; } \
+  && ok "BM9 linked worktree, no --root ⇒ '$o': the run file and meta-base land in the worktree, the primary's managed files and .git/meta-base untouched" \
+  || no "BM9 linked worktree, no --root ⇒ '$o' (wt run file: $([ -f "$BM9/wt/$BM9_RUN" ] && echo yes || echo no); primary run file: $([ -e "$BM9/work/$BM9_RUN" ] && echo yes || echo no); primary meta-base: $([ -e "$BM9/work/.git/meta-base" ] && echo yes || echo no))"
+# AC6: a dangling link (the linked target is gone) ⇒ this checkout's own --show-toplevel.
+printf '%s\n' "$BM9/no-such-run-root" > "$(bm9_gd "$BM9/wtd")/loomwright-run-root"
+o="$(cd "$BM9/wtd" && bm_env bash "$H" meta-entry 2>"$BM9/wtd.err")"; rc=$?
+{ [ "$o" = "meta-entry: pulled loomwright-meta" ] && [ "$rc" -eq 0 ] && [ -f "$BM9/wtd/$BM9_RUN" ] && bm9_primary_untouched \
+  && [ "$(grep -c '^run_root_link_dangling: ' "$BM9/wtd.err")" = 1 ] && grep -qxF "run_root_link_dangling: $BM9/no-such-run-root" "$BM9/wtd.err"; } \
+  && ok "BM9 dangling run-root link, no --root ⇒ '$o', exit 0, pulled into the worktree's own toplevel, the primary untouched, the one dangling line on stderr" \
+  || no "BM9 dangling link ⇒ '$o' rc=$rc (wt run file: $([ -f "$BM9/wtd/$BM9_RUN" ] && echo yes || echo no); primary untouched: $(bm9_primary_untouched && echo yes || echo no); stderr: $(tr '\n' '|' < "$BM9/wtd.err"))"
+# AC4 twin: the primary checkout, no --root ⇒ the primary itself (the path the base resolved).
+o="$(cd "$BM9/work" && bm_env bash "$H" meta-entry 2>/dev/null)"
+{ [ "$o" = "meta-entry: pulled loomwright-meta" ] && [ -f "$BM9/work/$BM9_RUN" ] && [ -f "$BM9/work/.git/meta-base" ]; } \
+  && ok "BM9 primary twin: the primary checkout, no --root ⇒ '$o', pulled into the primary (.git/meta-base written there)" \
+  || no "BM9 primary twin ⇒ '$o' (primary run file: $([ -f "$BM9/work/$BM9_RUN" ] && echo yes || echo no))"
 rm -rf "$BM_T"
 
 

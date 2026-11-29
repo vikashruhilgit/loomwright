@@ -267,6 +267,10 @@
 #  93. drift pin: learning-twin.sh's twin_field and read-system-contract.sh's field carry the same
 #      sed expression and both chain walks start at prev="GENESIS"; two scratch-copy mutants (one
 #      per side) turn it red
+#  94. no --root ⇒ the run root (run-root.sh's lw_run_root): a pull run in a linked worktree lands
+#      there (its own meta-base), the primary's managed files and .git/meta-base untouched; a
+#      dangling run-root link falls back to the worktree's own toplevel (one stderr line, status
+#      still exit 0); the primary-checkout twin pulls into the primary, as at base
 #  SG. standalone guard (issue #994) — SG1 static: no part opens a ( / $( cd "…" group that runs on
 #      after a failed cd (end of line, `;`, or `&&` with a `;` before the group's `)`), with a
 #      planted-shape control; SG2: each part's first command is the exact guard, and each, run on its

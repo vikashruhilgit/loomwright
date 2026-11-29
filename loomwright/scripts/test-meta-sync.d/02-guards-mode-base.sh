@@ -705,3 +705,35 @@ ms A pull
 check $? "a meta-base in no recognised format (a third line) -> exit 1, nothing changed (rc=$RC: $OUT)"
 ms A status; [ "$OUT" = "base_branch_mismatch" ]; check $? "... and status says base_branch_mismatch (got '$OUT')"
 
+echo "== 94. no --root: the run root (a linked worktree's own checkout), never the first listed worktree =="
+# P is the primary clone; L and LD are linked worktrees of it. With NO --root, a pull run in L
+# lands in L (its own <gitdir>/meta-base) and the primary's managed files and .git/meta-base stay
+# absent; a dangling run-root link in LD falls back to LD's own --show-toplevel (the one
+# `run_root_link_dangling:` stderr line passed through, no new reason or exit value — status still
+# exits 0 with its usual first line); the primary-checkout twin still pulls into the primary.
+mkworld; clone A; clone P
+bash "$SUT" init --root "$W/A" >/dev/null 2>&1
+put A "$RQ/rr.md" "run-root story"
+bash "$SUT" push --root "$W/A" >/dev/null 2>&1
+git -C "$W/P" worktree add -q -b l94 "$W/L" >/dev/null 2>&1
+git -C "$W/P" worktree add -q -b l94d "$W/LD" >/dev/null 2>&1
+rr_gd() { git -C "$W/$1" rev-parse --absolute-git-dir 2>/dev/null; }
+rr_primary_untouched() { [ ! -e "$W/P/$RQ/rr.md" ] && [ ! -e "$W/P/.git/meta-base" ]; }
+{ [ "$(br_show "$RQ/rr.md")" = "run-root story" ] && [ -d "$W/L" ] && [ -d "$W/LD" ] && rr_primary_untouched; }
+check $? "fixture: rr.md on the branch, two linked worktrees of P, nothing pulled anywhere yet"
+OUT="$(cd "$W/L" && bash "$SUT" pull 2>&1)"; RC=$?
+{ [ "$RC" -eq 0 ] && [ "$(get L "$RQ/rr.md")" = "run-root story" ] && [ -f "$(rr_gd L)/meta-base" ] && rr_primary_untouched; }
+check $? "pull in a linked worktree with no --root lands there (its own meta-base); the primary's managed files and .git/meta-base untouched (rc=$RC: $OUT)"
+printf '%s\n' "$W/no-such-run-root" > "$(rr_gd LD)/loomwright-run-root"
+OUT="$(cd "$W/LD" && bash "$SUT" pull 2>"$W/ld.err")"; RC=$?
+{ [ "$RC" -eq 0 ] && [ "$(get LD "$RQ/rr.md")" = "run-root story" ] && [ -f "$(rr_gd LD)/meta-base" ] && rr_primary_untouched \
+  && [ "$(grep -c '^run_root_link_dangling: ' "$W/ld.err")" = 1 ] && grep -qxF "run_root_link_dangling: $W/no-such-run-root" "$W/ld.err"; }
+check $? "a dangling run-root link, no --root: pull falls back to the worktree's own toplevel, the primary untouched, the one dangling line on stderr (rc=$RC: $OUT; stderr: $(tr '\n' '|' < "$W/ld.err"))"
+OUT="$(cd "$W/LD" && bash "$SUT" status 2>/dev/null)"; RC=$?
+st_want="$(bash "$SUT" status --root "$W/LD" 2>/dev/null)"
+{ [ "$RC" -eq 0 ] && [ -n "$OUT" ] && [ "$OUT" = "$st_want" ]; }
+check $? "... and status there still exits 0 with the same line as an explicit --root (got '$OUT', want '$st_want')"
+OUT="$(cd "$W/P" && bash "$SUT" pull 2>&1)"; RC=$?
+{ [ "$RC" -eq 0 ] && [ "$(get P "$RQ/rr.md")" = "run-root story" ] && [ -f "$W/P/.git/meta-base" ]; }
+check $? "primary twin: pull in the primary checkout with no --root lands in the primary, as at base (rc=$RC: $OUT)"
+
