@@ -1771,7 +1771,7 @@ else
 fi
 rm -rf "$MUTD48"
 
-echo "== 49. PR claim holder: one per dispatch in the runner's env (DRY_RUN + real launch), forwarded as --claim-holder; exactly one allowlist addition (pr-claim.sh assert) =="
+echo "== 49. PR claim holder: one per dispatch in the runner's env (DRY_RUN + real launch), forwarded as --claim-holder; exactly seven path-anchored pr-claim.sh allowlist entries =="
 HOLDER_RE49='^loomwright@[^/ ]+/review-42-[0-9a-f]{6}$'
 WD="$(fresh_repo)"; run_dispatch "$WD" "$PR"; L49A="$(printf '%s' "$RUN_OUT" | grep 'DRY_RUN_DISPATCH' || true)"; rm -rf "$WD"
 # a second dispatch of the SAME PR (a fresh checkout, so no marker), from a session that carries its own holder
@@ -1787,18 +1787,79 @@ else
 fi
 AT49="$(printf '%s' "$L49A" | perl -ne 'print $1 if /--allowedTools (.*?) --disallowedTools /' | tr ',' '\n')"
 f49=""
-[ "$(grep -c 'pr-claim.sh' <<<"$AT49")" = 1 ] || f49="$f49 claim-entries:$(grep -c 'pr-claim.sh' <<<"$AT49")"
-grep -qxF "Bash(bash $HERE/adapters/pr-claim.sh assert *)" <<<"$AT49" || f49="$f49 no-exact-assert-entry"
+CLAIM_SUBS49="assert scope holder session-check take renew-if-due release"
+[ "$(grep -c 'pr-claim.sh' <<<"$AT49")" = 7 ] || f49="$f49 claim-entries:$(grep -c 'pr-claim.sh' <<<"$AT49")"
+for c49 in $CLAIM_SUBS49; do
+  grep -qxF "Bash(bash $HERE/adapters/pr-claim.sh $c49 *)" <<<"$AT49" || f49="$f49 no-exact-$c49-entry"
+done
 grep -qxF 'Bash(git push origin HEAD:HEAD_REF)' <<<"$AT49" || f49="$f49 push-entry-changed"
 grep -q 'LOOMWRIGHT_CLAIM_HOLDER' <<<"$AT49" && f49="$f49 prefixed-entry"
 grep -q 'gh api' <<<"$AT49" && f49="$f49 raw-gh-api"
 # the runner's env table forwards the one variable as --claim-holder (equal to the env by construction)
 grep -qF '| `LOOMWRIGHT_CLAIM_HOLDER` set | `--claim-holder <value>`' "$HERE/../agents/review-pr.md" || f49="$f49 runner-row-missing"
 if [ -z "$f49" ]; then
-  ok "allowlist: exactly one pr-claim.sh entry, Bash(bash <scripts>/adapters/pr-claim.sh assert *); the push entry unchanged and unprefixed; the runner forwards LOOMWRIGHT_CLAIM_HOLDER as --claim-holder"
+  ok "allowlist: exactly seven pr-claim.sh entries, Bash(bash <scripts>/adapters/pr-claim.sh <sub> *) for $CLAIM_SUBS49; the push entry unchanged and unprefixed; the runner forwards LOOMWRIGHT_CLAIM_HOLDER as --claim-holder"
 else
   no "claim allowlist / runner row wrong:$f49"
 fi
+# A test-local copy of Claude Code's Bash allowlist match rule: `Bash(<prefix> *)` matches a
+# command equal to <prefix> or starting with "<prefix> "; an exact `Bash(<cmd>)` (and the
+# legacy `Bash(<prefix>:*)`, the same prefix rule) matches only as stated. allowed49 <cmd>
+# exits 0 iff some entry of the generated allowlist admits <cmd>.
+allowed49() {
+  local cmd="$1" e body
+  while IFS= read -r e; do
+    case "$e" in Bash\(*\)) ;; *) continue ;; esac
+    body="${e#Bash(}"; body="${body%)}"
+    case "$body" in
+      *' *') [ "$cmd" = "${body% \*}" ] && return 0
+             case "$cmd" in "${body% \*} "*) return 0 ;; esac ;;
+      *':*') [ "$cmd" = "${body%:\*}" ] && return 0
+             case "$cmd" in "${body%:\*} "*) return 0 ;; esac ;;
+      *) [ "$cmd" = "$body" ] && return 0 ;;
+    esac
+  done <<<"$AT49"
+  return 1
+}
+U49=https://github.com/acme/widgets/pull/42
+f49m=""
+for c49 in "assert $U49" "scope $U49" "holder --run-id review-42-abcdef" "session-check loomwright@h/x" \
+           "take $U49" "renew-if-due $U49" "release $U49"; do
+  allowed49 "bash $HERE/adapters/pr-claim.sh $c49" || f49m="$f49m allowed-form-denied:[$c49]"
+done
+for d49 in "bash $HERE/adapters/pr-claim.sh renew $U49" "bash $HERE/adapters/pr-claim.sh holder-x" \
+           "bash ./scripts/adapters/pr-claim.sh take $U49" "bash /tmp/x/adapters/pr-claim.sh take $U49" \
+           "bash pr-claim.sh take $U49" "gh api repos/acme/widgets/pulls/42/merge -X PUT" "gh api graphql -f query=x"; do
+  allowed49 "$d49" && f49m="$f49m admitted:[$d49]"
+done
+# control: the matcher is not vacuous (an allowlisted drain script and the exact push are admitted)
+allowed49 "bash $HERE/drain-gh-read.sh pr-state $U49" || f49m="$f49m control-script-denied"
+allowed49 "git push origin HEAD:HEAD_REF" || f49m="$f49m control-push-denied"
+allowed49 "git push origin HEAD:HEAD_REF --force" && f49m="$f49m control-push-force-admitted"
+if [ -z "$f49m" ]; then
+  ok "allowlist match rule: the seven pr-claim.sh forms are admitted; renew, holder-x, a same-named pr-claim.sh at another path, and raw gh api are each denied"
+else
+  no "allowlist match rule wrong:$f49m"
+fi
+# prompt lint: the runner's dontAsk Bash rules — the first Bash call is the allowlisted driver call, one
+# allowlisted command per call (no compound), and a denial is that command's, never "Bash is denied"
+runner_bash_lint() { # <agents/review-pr.md> — prints each missing rule
+  local sec
+  sec="$(awk '/^### Bash under the dispatcher.s `dontAsk` allowlist/{f=1; next} /^#/{f=0} f' "$1")"
+  grep -qF -- '- **First Bash call:** exactly the allowlisted driver call, `bash <scripts>/review-heal-next-step.sh <pr-url> --start drain …`' <<<"$sec" || echo first-call
+  grep -qF -- '- **One allowlisted command per Bash call.** Never a compound command: no `;`, `&&`, `||` or pipe' <<<"$sec" || echo one-command
+  grep -qF -- 'not `env | grep …`, not `pwd; git status`' <<<"$sec" || echo compound-examples
+  grep -qF -- '- **One denial means that command is not allowed — never that Bash is denied.** Continue with the allowlisted commands.' <<<"$sec" || echo denial-scope
+}
+rl49="$(runner_bash_lint "$HERE/../agents/review-pr.md")"
+M49="$(mktemp "${TMPDIR:-/tmp}/review-pr-mut.XXXXXX")"
+sed 's/ — never that Bash is denied\.\*\*/.**/' "$HERE/../agents/review-pr.md" > "$M49"
+if [ -z "$rl49" ] && ! cmp -s "$M49" "$HERE/../agents/review-pr.md" && grep -qx denial-scope <<<"$(runner_bash_lint "$M49")"; then
+  ok "runner prompt lint: first Bash call = the driver call, one allowlisted command per call, a denial is never 'Bash is denied' (a mutant dropping the denial rule turns it red)"
+else
+  no "runner prompt lint: missing [$(printf '%s' "$rl49" | tr '\n' ' ')] mutant=$(runner_bash_lint "$M49" | tr '\n' ' ')"
+fi
+rm -f "$M49"
 # the REAL launch: the detached claude process's env carries the generated holder (the wrapper's export)
 fresh_git_repo >/dev/null
 LOOMWRIGHT_CLAIM_HOLDER=loomwright@inline/session run_real "$FX_REPO" "$PR"

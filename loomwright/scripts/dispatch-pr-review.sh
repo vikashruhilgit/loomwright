@@ -107,7 +107,8 @@
 #   the EXACT `Bash(git push origin HEAD:<head-ref>)` — NEVER a bare or wildcarded
 #   `git push` — `Bash(gh pr view|diff|comment:*)`, `Bash(jq *)`, one absolute-path
 #   `Bash(bash <scripts>/<name> *)` per drain script (GitHub API reads via the
-#   read-only `drain-gh-read.sh`; NO raw `gh api` entry, which would admit a merge; the one claim entry: `pr-claim.sh assert`),
+#   read-only `drain-gh-read.sh`; NO raw `gh api` entry, which would admit a merge; the claim entries: exactly seven
+#   `<scripts>/adapters/pr-claim.sh <sub> *` — assert, scope, holder, session-check, take, renew-if-due, release),
 #   plus any test/lint runner double-declared in BOTH
 #   `.supervisor/config.json .drain_allowed_commands[]` (repo scope) AND the user-scope
 #   `~/.claude/loomwright/drain-allowlist.json` for this repo slug — a repo-only entry
@@ -330,7 +331,15 @@ build_allowed_tools() {
     scripts="${scripts},Bash(bash ${DRAIN_SCRIPT_DIR}/${s} *)"
   done
   scripts="${scripts},Bash(bash ${DRAIN_SCRIPT_DIR}/automate-helpers.sh escalation-cause *)"
-  scripts="${scripts},Bash(bash ${DRAIN_SCRIPT_DIR}/adapters/pr-claim.sh assert *)"   # the fix worker's pre-push claim check only
+  # the PR claim: exactly SEVEN pr-claim.sh subcommands, each anchored to the
+  # plugin's own absolute path (never a bare name a repo could shadow) — the
+  # driver's claim prelude (scope, holder, session-check, take), the per-round
+  # renew-if-due, the exit release, and the fix worker's pre-push assert. No
+  # other subcommand (no plain renew) and no raw `gh api`; test 49 proves the
+  # match rule denies an eighth subcommand and a same-named script elsewhere.
+  for s in assert scope holder session-check take renew-if-due release; do
+    scripts="${scripts},Bash(bash ${DRAIN_SCRIPT_DIR}/adapters/pr-claim.sh ${s} *)"
+  done
   printf 'Read,Grep,Glob,Task,Write(./**),Edit(./**),Bash(git fetch:*),Bash(git checkout:*),Bash(git add:*),Bash(git commit:*),Bash(git push origin HEAD:%s),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(jq *)%s%s' \
     "$href" "$scripts" "$(drain_allowed_commands_extra)"
 }
