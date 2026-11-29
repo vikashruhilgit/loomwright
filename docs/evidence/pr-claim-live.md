@@ -197,6 +197,8 @@ branch `pr-claim-live-20261129`, from the first, guard-blocked attempt, was dele
 
 ## Probes that ran before the live round trip (no effect on any PR)
 
+These probes ran before the helper moved to `loomwright/scripts/adapters/orca/pr-claim.sh`, so their transcripts show the old path.
+
 ### 1. The real environment passes every park pre-check, and the checkout comes from the claim guard
 
 The probe ran against PR number 99999 of `vikashruhilgit/studio-sandbox`, which does not exist
