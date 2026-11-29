@@ -107,6 +107,7 @@ When this runner is launched via the **`--agent` form** (`claude -p --agent loom
 | `LOOMWRIGHT_CHECK_WAIT_TIMEOUT` set | `--check-wait-timeout <value>` (forwarded ONLY when set) |
 | `LOOMWRIGHT_REVIEW_CHECK_PATTERN` set | `--review-check-pattern <value>` (forwarded ONLY when set) |
 | `LOOMWRIGHT_FIX_FLOOR` set | `--fix-floor <value>` (forwarded verbatim in BOTH loops, `invalid` included — `/review-pr` refuses a bad value itself, `fix_floor_invalid`) |
+| `LOOMWRIGHT_CLAIM_HOLDER` set | `--claim-holder <value>` (BOTH loops; the PR claim's holder, generated per dispatch by the dispatcher — the variable stays in this session's env, so every claim call and push inherits it and none carries an assignment prefix) |
 
 This env-var threading (rather than a slash string / new positional) is what avoids the 11.1.1 spawn-depth auto-delegation trap. The **authoritative setter↔reader contract** (and the Supervisor-layer default-ON/opt-out policy) is the `review-heal` skill **§"Until-Mergeable Dispatch Signal"** — consume those names verbatim; do not re-coin them here.
 
@@ -141,7 +142,7 @@ End every run by emitting the `REVIEW_HEAL_RESULT` block defined by the `review-
 - notified: <bool>                  # true if a NEEDS_HUMAN notification was attempted
 ```
 
-In the default loop `decision` is **exactly `PASS | ESCALATED`** (`schema_version: 1`) — there is no `FAIL` in the result block; a reviewer `FAIL` is an internal loop signal. Under `--until-mergeable` the result is at `schema_version: 2`, `READY` is the additional drain terminal decision, and the additive `termination_reason` (`converged | bound_hit | sub_floor_converged | ci_untrusted`) distinguishes WHY the drain stopped where it did (schema owned by `docs/RESULT_SCHEMAS.md`).
+In the default loop `decision` is **exactly `PASS | ESCALATED`** (`schema_version: 1`) — there is no `FAIL` in the result block; a reviewer `FAIL` is an internal loop signal. Under `--until-mergeable` the result is at `schema_version: 2`, `READY` is the additional drain terminal decision, and the additive `termination_reason` (`converged | bound_hit | sub_floor_converged | ci_untrusted | claimed | claim_unreadable | claim_lost | claim_holder_not_in_session`) distinguishes WHY the drain stopped where it did (schema owned by `docs/RESULT_SCHEMAS.md`).
 
 ---
 

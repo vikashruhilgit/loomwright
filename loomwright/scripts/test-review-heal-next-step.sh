@@ -1498,10 +1498,10 @@ kl="$(claim_lint "$REPO/loomwright")"
 d="$WORK/claim-mut"; rm -rf "$d"; mkdir -p "$d"; cp -R "$REPO/loomwright/skills" "$REPO/loomwright/commands" "$REPO/loomwright/agents" "$d/"
 sed 's#^\(.*\)git push origin HEAD:<head_ref> (REGULAR#\1LOOMWRIGHT_CLAIM_HOLDER=x git push origin HEAD:<head_ref> (REGULAR#' "$REPO/loomwright/skills/review-heal/SKILL.md" > "$d/skills/review-heal/SKILL.md"
 if cmp -s "$REPO/loomwright/skills/review-heal/SKILL.md" "$d/skills/review-heal/SKILL.md"; then no "K mutation: the prefix mutant is unchanged"
-elif claim_lint "$d" | grep -q '^prefix: '; then ok "K mutation: a LOOMWRIGHT_CLAIM_HOLDER= push prefix in the skill turns the lint red"
+elif grep -q '^prefix: ' <<<"$(claim_lint "$d")"; then ok "K mutation: a LOOMWRIGHT_CLAIM_HOLDER= push prefix in the skill turns the lint red"
 else no "K mutation: a LOOMWRIGHT_CLAIM_HOLDER= push prefix left the lint green"; fi
 awk '/^## Step 1 /{f=1} /^## Step 3 /{f=0} !(f && /pr-claim\.sh renew-if-due/)' "$REPO/loomwright/skills/review-heal/SKILL.md" > "$d/skills/review-heal/SKILL.md"
-if claim_lint "$d" | grep -q 'lacks pr-claim.sh renew-if-due'; then ok "K mutation: deleting the default loop's renew-if-due line turns the lint red"
+if grep -q 'lacks pr-claim.sh renew-if-due' <<<"$(claim_lint "$d")"; then ok "K mutation: deleting the default loop's renew-if-due line turns the lint red"
 else no "K mutation: deleting the default loop's renew-if-due line left the lint green"; fi
 
 echo "P: prose pins"
