@@ -50,10 +50,11 @@
 # Stale walk-only roots (#1048): a sibling worktree's `running` state.md reached only by the repo-wide
 # walk is passed as STALE when its own log ends in session_end (L1, also through the CHECK_ROOTS loop)
 # or all its activity is older than LOOMWRIGHT_STALE_RUN_SECONDS (L2, each source pinned) with no live
-# run.lock; it stays LIVE (denied) with a live lock (L3), fresh evidence (L4), run-lock.sh missing (L5),
+# run.lock; it stays LIVE (denied) with a live lock (L3), fresh evidence (L4) — also under a threshold
+# override below the guard's floor, or a log ts / seed in the future (L4b) — run-lock.sh missing (L5),
 # a degraded lock inside its lease (L7), an unparseable timestamp, for a command the guard could not
 # parse (L8), a held lock whose meta is empty, missing or unreadable (L9) and an E1 jq that exits
-# non-zero (L10); a KNOWN target in that sibling stays gated (L6). Controls m1-m10, one per rule part.
+# non-zero (L10); a KNOWN target in that sibling stays gated (L6). Controls m1-m11, one per rule part.
 #
 # HARNESS RULE: never pipe a producer into the guard — the inert paths exit 0 without reading stdin,
 # so a piped `jq` can hit EPIPE and pipefail turns that race into a spurious rc 2/141; build the
@@ -1757,6 +1758,33 @@ stale_sib done
 run_guard_err "$SPRI" "$(payload_full "$UNKCMD" cc-uuid-1 "$SPRI")"
 [ "$RC" = 2 ] && grep -qF "plugin session $SSID" <<<"$OUT" && [ "$(stale_lines)" = 0 ] \
   && ok "L4: fresh evidence, no session_end, no lock -> still denied" || no "L4: rc=$RC out=$OUT err=$ERR"
+# L4b — the threshold override cannot widen the stale side: a value below the guard's floor reads as
+# the default, so a fresh lock-less sibling (L4's fixture) stays LIVE even at 0
+PL4="$(payload_full "$UNKCMD" cc-uuid-1 "$SPRI")"
+for v in 0 00 1 59; do
+  LOOMWRIGHT_STALE_RUN_SECONDS="$v" run_guard_err "$SPRI" "$PL4"
+  [ "$RC" = 2 ] && [ "$(stale_lines)" = 0 ] \
+    && ok "L4b: LOOMWRIGHT_STALE_RUN_SECONDS=$v, fresh lock-less sibling -> still denied (below the floor)" \
+    || no "L4b ($v): rc=$RC err=$ERR"
+done
+mutant m11-no-floor '/\[ "\$_s" -ge "\$E2_FLOOR_SECONDS" \] || _s=86400/d'
+LOOMWRIGHT_STALE_RUN_SECONDS=0 run_guard_err "$SPRI" "$PL4" "$MUTF"; control "m11: E2 floor dropped -> L4b (0) allowed" 0
+# ...and below the floor reads as the default, not as the floor: L2's old sibling reports the default
+LOOMWRIGHT_STALE_RUN_SECONDS=0 run_guard_err "$L2_PRI" "$PL2"
+[ "$RC" = 0 ] && [ "$ERR" = "finalize_publish_guard: stale run at $L2_SIB (inactive over 86400s) not gating" ] \
+  && ok "L4b: LOOMWRIGHT_STALE_RUN_SECONDS=0 on L2's old sibling -> E2 at the default (86400s)" || no "L4b default: rc=$RC err=$ERR"
+# a log ts or seed started_at in the FUTURE is the newest evidence and reads fresh (never stale)
+for src in log-ts seed; do
+  stale_sib done
+  ts="2020-01-01T00:00:00Z"; sa="2020-01-01T00:00:00Z"
+  [ "$src" = log-ts ] && ts="2099-01-01T00:00:00Z"
+  [ "$src" = seed ] && sa="2099-01-01T00:00:00Z"
+  printf '{"event":"agent_lifecycle","agent_id":"x","ts":"%s"}\n' "$ts" >> "$SSIB/.supervisor/logs/$SSID.jsonl"
+  printf 'cc_session_id=cc-dead-1\nsession_id=%s\nstarted_at=%s\n' "$SSID" "$sa" > "$SSIB/.supervisor/logs/$SSID.owner"
+  touch -t 202001010000 "$SSIB/.supervisor/state.md" "$SSIB/.supervisor/logs/$SSID.jsonl" "$SSIB/.supervisor/logs/$SSID.owner"
+  run_guard_err "$SPRI" "$(payload_full "$UNKCMD" cc-uuid-1 "$SPRI")"
+  [ "$RC" = 2 ] && [ "$(stale_lines)" = 0 ] && ok "E2: a $src in the future, every mtime old -> LIVE, denied" || no "E2 future $src: rc=$RC err=$ERR"
+done
 
 # L5 — run-lock.sh unavailable (a guard copy whose \$HERE lacks it, every other helper there) -> denied
 NORL="$TMP/no-run-lock"; mkdir -p "$NORL"

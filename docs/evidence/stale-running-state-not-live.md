@@ -35,8 +35,9 @@ positive evidence and treats anything it cannot read as live.
   `<sid>.jsonl` the last of {`session_end`, `subtask_complete`} is `session_end`, by build-state's
   `LAST_RELEVANT_EVENT` jq filter (`.event` only, never a text match, so a quoted mention cannot fail open).
   E2: the newest of {the log's max `ts`, the `.owner` seed's `started_at`, the state.md mtime, the log mtime} is
-  older than `LOOMWRIGHT_STALE_RUN_SECONDS` (default 86400). A fresh `running` sibling with no end signal stays
-  live (leg L4).
+  older than `LOOMWRIGHT_STALE_RUN_SECONDS` (default 86400; a value below the guard's `E2_FLOOR_SECONDS`
+  reads as the default). A fresh `running` sibling with no end signal stays live (leg L4), at any override
+  (leg L4b).
 - **Everything unreadable stays LIVE.** These all leave the deny unchanged: `run-lock.sh` missing, a non-zero
   exit or any other output (`LOCK_CANT_TELL=1`, a literal that no environment variable can override), and
   `liveness` printing `alive`, or a `liveness` that changes across the `status` read. So does a HELD,
@@ -71,11 +72,13 @@ positive evidence and treats anything it cannot read as live.
   }
   ```
 
-- **No new opt-out.** No env var, flag or config key disables the deny. One existing variable does widen it, as
-  an honest limit: `LOOMWRIGHT_STALE_RUN_SECONDS` is the projector's own backstop threshold, and E2 reads it as
-  specified. A small value lets E2 call a lock-less, quiet walk-only sibling stale sooner, the same way it already
-  makes the projector close such a run sooner. It never touches the session's own root, a known target, or a root
-  with a live lock.
+- **No new opt-out.** No env var, flag or config key disables the deny. `LOOMWRIGHT_STALE_RUN_SECONDS` is the
+  projector's own backstop threshold, and E2 reads it with one bound the projector does not have: a value below
+  the guard's floor (`E2_FLOOR_SECONDS`, a literal in the guard) reads as the default, so `0` cannot pass a
+  sibling that logged a second ago (leg L4b, control m11). Honest limit: a value between the floor and the
+  default still lets E2 call a lock-less, quiet walk-only sibling stale sooner, the same way it makes the
+  projector close such a run sooner. A log `ts` or seed `started_at` in the future reads fresh (leg L4b). None
+  of this touches the session's own root, a known target, or a root with a live lock.
 
 Mutation controls in `loomwright/scripts/test-guard-finalize-publish.sh`, one per rule part. Each turns its leg
 red and reports `inconclusive` when its `sed` changed nothing or produced invalid bash:
@@ -90,6 +93,7 @@ red and reports `inconclusive` when its `sed` changed nothing or produced invali
 | m6 | the degraded-lease line deleted | L7 (degraded young lock) | 2 → 0 |
 | m7 | the E2 line deleted | L2 (all activity old) | 0 → 2 |
 | m8 | `STALE_ARMED=0` → `1` | L8 (payload not JSON) | 2 → 0 |
+| m11 | the E2 floor line deleted | L4b (`LOOMWRIGHT_STALE_RUN_SECONDS=0`, fresh sibling) | 2 → 0 |
 
 Projector controls: `test-progress-state.sh` case 34b restores `tail -20` (the 21-row fixture stays `running`), and
 case 34d mutates build-state's ordering rule to "session_end whenever one exists" (the fixture closes).

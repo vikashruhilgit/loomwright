@@ -74,7 +74,9 @@
 #       subtask_complete} is `session_end` (build-state.sh's LAST_RELEVANT_EVENT jq filter, `.event`
 #       only, never a text match); or E2 — the newest of {the max `ts` of any log line, the `.owner`
 #       seed's `started_at`, the state.md mtime, the log mtime} is older than
-#       LOOMWRIGHT_STALE_RUN_SECONDS (default 86400; a non-integer override reads as the default).
+#       LOOMWRIGHT_STALE_RUN_SECONDS (default 86400; a non-integer override, or one below the guard's
+#       floor E2_FLOOR_SECONDS, reads as the default — so no value can make a quiet live run stale
+#       sooner than the floor; the projector's own reading of the variable is unchanged).
 # CAN'T TELL => LIVE (the deny is unchanged): run-lock.sh missing, a non-zero exit or any other output,
 # `liveness` `alive` or a `liveness` that changes across the `status` read, a held non-degraded lock
 # whose meta is empty, missing or unreadable (`liveness` `unknown`, `status` `LOCKED` with an empty
@@ -624,6 +626,10 @@ STALE_ARMED=0
 # LOCK_CANT_TELL is the verdict of a lock read that cannot tell: 1 = LIVE. A literal, never read from
 # the environment — the stale rule has no opt-out and no knob.
 LOCK_CANT_TELL=1
+# E2_FLOOR_SECONDS — the smallest LOOMWRIGHT_STALE_RUN_SECONDS E2 honours; a smaller override reads as
+# the default, so the variable cannot switch the deny off for a quiet lock-less sibling (`0` would call
+# a run that logged a second ago stale). A literal, never read from the environment.
+E2_FLOOR_SECONDS=3600
 STALE_YES="$NL"; STALE_NO="$NL"; KNOWN_RR="$NL"; KNOWN_RR_DONE=0; KNOWN_RR_ALL=0; E2_SECONDS=""
 # lock_not_live <root> — 0 when run-lock.sh says the run lock at <root> has no live holder: `liveness`
 # prints `dead` or `unknown`, and the lock is not a degraded TTL-only one (`pid_source=ppid`) still
@@ -672,16 +678,19 @@ EOF
 }
 # e2_inactive <log> — E2: 0 when the newest evidence of activity is older than
 # LOOMWRIGHT_STALE_RUN_SECONDS (default 86400; a non-integer override reads as the default, the
-# projector's rule): the max `ts` of any log line and the `.owner` seed's `started_at` (jq
-# `fromdateiso8601` against `now`, strict `YYYY-MM-DDTHH:MM:SSZ` only), and the state.md and log
-# mtimes (`find -mmin +<M>`, M = the threshold in minutes rounded UP, so rounding errs LIVE). Every
-# source that exists must parse, or this returns 1 (LIVE). No shell date/stat helper is used.
+# projector's rule, and so does one below E2_FLOOR_SECONDS, the guard's own floor): the max `ts` of
+# any log line and the `.owner` seed's `started_at` (jq `fromdateiso8601` against `now`, strict
+# `YYYY-MM-DDTHH:MM:SSZ` only; a time in the future is the newest and reads fresh), and the state.md
+# and log mtimes (`find -mmin +<M>`, M = the threshold in minutes rounded UP, so rounding errs LIVE; a
+# future mtime never matches). Every source that exists must parse, or this returns 1 (LIVE). No
+# shell date/stat helper is used.
 e2_inactive() {
   local _log="$1" _seed="$LOG_DIR/$SESSION_ID.owner" _sa="" _s _m _v _f _got _l _n=0
   _s="${LOOMWRIGHT_STALE_RUN_SECONDS:-86400}"
   case "$_s" in ''|*[!0-9]*) _s=86400 ;; esac
   _s="${_s#"${_s%%[!0]*}"}"; [ -n "$_s" ] || _s=0   # leading zeros read as decimal, never octal
   [ "${#_s}" -le 12 ] || return 1
+  [ "$_s" -ge "$E2_FLOOR_SECONDS" ] || _s=86400   # below the floor: the default (the deny keeps its bound)
   E2_SECONDS="$_s"; _m=$(( (_s + 59) / 60 ))
   if [ -e "$_seed" ]; then
     [ -f "$_seed" ] && [ -r "$_seed" ] || return 1
