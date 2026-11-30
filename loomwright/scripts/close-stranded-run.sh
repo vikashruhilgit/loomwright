@@ -45,6 +45,8 @@
 #      two scope guards below).
 # Anything else — a `clear`, a terminal status, no state.md, a non-owner
 # session, a lane or phase waiting on its owner — writes NOTHING and exits 0.
+# When 0-4 hold but the log's last line is ALREADY a `session_end`, it appends
+# nothing and only re-projects via build-state.sh (the idempotency arm below).
 #
 # `failed` is the ONLY status this emits. `paused` is deliberately never used:
 # it is classified LIVE by hook-dispatch-on-pr-create.sh and DEAD by both
@@ -341,18 +343,30 @@ else
   fi
 fi
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"
+
 # ---- Idempotency: never append a SECOND session_end -------------------------
-# Cheap TAIL guard, deliberately the same shape as the one
-# reproject-state-on-terminal.sh already uses (a `tail` plus a literal match —
-# no jq, no full-file parse): if the log's last parsable line already carries a
-# session_end, this run has been closed out and a second closing event would be
-# a duplicate hard signal for build-insights.sh and a second terminal record
-# for build-state.sh. Blank trailing lines are skipped so a stray newline
-# cannot defeat the guard. Any read failure yields an empty LAST_LINE and falls
-# through to the normal append path — fail-safe, and it can never exit non-zero.
+# Cheap TAIL guard (a `tail` plus a literal match — no jq, no full-file parse):
+# if the log's last parsable line already carries a session_end, the run's
+# closing event is already WRITTEN, and a second one would be a duplicate hard
+# signal for build-insights.sh and a second terminal record for build-state.sh.
+# A written session_end does NOT mean state.md was projected from it, though:
+# build-state.sh skips a projection under a held `.state.lock` and trusts the
+# next event, and after a session_end there may be none (#1048, cause A2). So
+# this arm skips only the APPEND and still re-projects, best-effort and
+# idempotent — the projector re-decides from the whole log with its own
+# ordering rule. Every scope and ownership check above has already passed, so
+# only the run's owner reaches it. The run.lock release below is not run here,
+# exactly as before. Blank trailing lines are skipped so a stray newline cannot
+# defeat the guard. Any read failure yields an empty LAST_LINE and falls through
+# to the normal append path — fail-safe, and it can never exit non-zero.
 LAST_LINE="$(tail -5 "$LOG_FILE" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -1 || true)"
 case "${LAST_LINE:-}" in
-  *'"session_end"'*) exit 0 ;;
+  *'"session_end"'*)
+    if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/build-state.sh" ]; then
+      bash "$SCRIPT_DIR/build-state.sh" "$PLUGIN_SESSION_ID" "$main_root" || true
+    fi
+    exit 0 ;;
 esac
 
 # ---- Timestamp (omit entirely when date fails — never the literal "unknown")
@@ -407,8 +421,8 @@ printf '%s\n' "$LINE" >> "$LOG_FILE" 2>/dev/null || exit 0
 
 # ---- Re-project so state.md reaches a terminal status immediately -----------
 # Best-effort — build-state.sh carries the identical always-exit-0 contract, so
-# this can never affect this script's own.
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"
+# this can never affect this script's own. (SCRIPT_DIR is resolved above the
+# idempotency arm, which re-projects too.)
 if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/build-state.sh" ]; then
   bash "$SCRIPT_DIR/build-state.sh" "$PLUGIN_SESSION_ID" "$main_root" || true
 fi

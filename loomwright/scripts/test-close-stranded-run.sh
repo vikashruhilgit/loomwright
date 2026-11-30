@@ -22,6 +22,9 @@
 #   4.  degenerate inputs all exit 0 (AC-8): absent state.md, unreadable
 #       state.md, not-a-git-repo cwd, empty stdin (unknown owner ⇒ ADOPT),
 #       functionally-broken jq, unreadable log, malformed first log line
+#   4h2. a log whose last line is already a session_end, state.md still
+#       non-terminal: the OWNER re-projects and appends nothing (#1048), a
+#       non-owner writes nothing, and a mutation control restores the silent exit
 #   5.  the run-creation seed (`<run_id>.owner`) makes ownership knowable before
 #       the first log line exists — a SLUG-KEYED run stranded in that window now
 #       closes out for its own session (5a) and still for NO ONE else (5b), with
@@ -403,6 +406,52 @@ assert_eq "case4i non-terminal tail still appends (guard is not blanket suppress
   "$(count_lines "$LOG4I")"
 assert_eq "case4i appended record is a session_end" "session_end" \
   "$(tail -1 "$LOG4I" | jq -r '.event // empty')"
+
+echo "-- 4h2. log already CLOSED, state.md still non-terminal: the owner re-projects, appends nothing (#1048 A2) --"
+# build-state.sh skips a projection under a held .state.lock and trusts the next event; after a
+# session_end there may be none, so state.md stayed `running` with its closing event on disk. The
+# idempotency arm now skips only the APPEND: the owner's SessionEnd re-projects from the log.
+# c4h2_fixture <repo> <sid> <owner>
+c4h2_fixture() {
+  seed_owned_log "$1" "$2" "$3"
+  printf '{"event":"session_end","type":"session_end","session_id":"%s","status":"completed_with_escalation"}\n' "$2" \
+    >> "$1/.supervisor/logs/$2.jsonl"
+  seed_state "$1" "$2" "running"
+}
+count_ends() { jq -R -r 'fromjson? | select((.event // "") == "session_end") | .event' "$1" 2>/dev/null | wc -l | tr -d '[:space:]'; }
+REPO4H2="$(init_repo "feature/case4h2")"
+c4h2_fixture "$REPO4H2" "sid-case4h2" "cc-owner-4h2"
+LOG4H2="$REPO4H2/.supervisor/logs/sid-case4h2.jsonl"
+OUT4H2="$(run_sut "$REPO4H2" "cc-owner-4h2")"
+assert_eq "case4h2 exit 0" "0" "$(get_rc "$OUT4H2")"
+assert_eq "case4h2 state.md re-projected to the session_end's status" "completed_with_escalation" \
+  "$(sed -nE 's/^- status:[[:space:]]*//p' "$REPO4H2/.supervisor/state.md" 2>/dev/null)"
+assert_eq "case4h2 phase LOOP" "LOOP" "$(sed -nE 's/^- phase:[[:space:]]*//p' "$REPO4H2/.supervisor/state.md" 2>/dev/null)"
+assert_eq "case4h2 exactly ONE session_end in the log (no second one appended)" "1|2" \
+  "$(count_ends "$LOG4H2")|$(count_lines "$LOG4H2")"
+# a non-owner ending against the same shape re-projects nothing (the ownership gate runs first)
+REPO4H2N="$(init_repo "feature/case4h2n")"
+c4h2_fixture "$REPO4H2N" "sid-case4h2n" "cc-owner-4h2n"
+BEFORE4H2N="$(sup_snapshot "$REPO4H2N")"
+OUT4H2N="$(run_sut "$REPO4H2N" "cc-foreign-4h2n")"
+assert_eq "case4h2 non-owner: exit 0 and .supervisor/ byte-unchanged" "0|$BEFORE4H2N" "$(get_rc "$OUT4H2N")|$(sup_snapshot "$REPO4H2N")"
+# mutation control: the arm restored to its silent `exit 0` (no re-projection) -> state.md stays running.
+# The mutant runs from a scratch dir of symlinks to every script here, so its helpers resolve.
+M4H2="$(mktemp -d)"; M4H2="$(cd "$M4H2" && pwd -P)"; CLEANUP_DIRS+=("$M4H2")
+for _f in "$SCRIPT_DIR"/*; do ln -s "$_f" "$M4H2/${_f##*/}" 2>/dev/null || true; done
+rm -f "$M4H2/close-stranded-run.sh"
+sed 's/^      bash "\$SCRIPT_DIR\/build-state.sh" "\$PLUGIN_SESSION_ID" "\$main_root" || true$/      :/' "$SUT" > "$M4H2/close-stranded-run.sh"
+if cmp -s "$M4H2/close-stranded-run.sh" "$SUT" || ! bash -n "$M4H2/close-stranded-run.sh" 2>/dev/null; then M4H2_OK=0; else M4H2_OK=1; fi
+REPO4H2M="$(init_repo "feature/case4h2m")"
+c4h2_fixture "$REPO4H2M" "sid-case4h2m" "cc-owner-4h2m"
+SUT_REAL="$SUT"; SUT="$M4H2/close-stranded-run.sh"
+OUT4H2M="$(run_sut "$REPO4H2M" "cc-owner-4h2m")"
+SUT="$SUT_REAL"
+if [ "$M4H2_OK" = 1 ] && [ "$(sed -nE 's/^- status:[[:space:]]*//p' "$REPO4H2M/.supervisor/state.md")" = running ]; then
+  ok "case4h2 mutation (silent exit restored): state.md stays running — the arm's re-projection is load-bearing"
+else
+  no "case4h2 mutation (silent exit restored): inconclusive (changed=$M4H2_OK status=$(sed -nE 's/^- status:[[:space:]]*//p' "$REPO4H2M/.supervisor/state.md"))"
+fi
 
 echo "-- 4j. empty stdin + KNOWN owner -> writes nothing (documented gap) --"
 # Pairs empty/unparseable stdin with a KNOWN owner, which case 4d does NOT:

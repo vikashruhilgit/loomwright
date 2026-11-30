@@ -56,11 +56,41 @@
 # inside a checkout, and — when any publish dir is UNKNOWN — every run root in the repo
 # (`lw_repo_run_roots`, the FULL `git worktree list`, never its first entry; cannot list => deny). Each
 # root that holds a live run gets steps (iv-b)-(vi) with that root's state, logs and marker, so an
-# unknown target is in scope of EVERY live run in the repo, and a known target never reads the repo's
-# first listed worktree. HEAD and the current branch are read from the checkout each publish
+# unknown target is in scope of EVERY live run in the repo (except a walk-only root that reads STALE,
+# below), and a known target never reads the repo's first listed worktree. HEAD and the current branch are read from the checkout each publish
 # RUNS IN — the payload's `cwd` moved by any `cd` / `git -C` before it (step (iv)'s walk), never just
 # the session's project dir: a session in the main checkout that runs `cd <other-worktree> && git push`
 # publishes that worktree's branch, not the run's. write-marker still records the project dir's HEAD.
+#
+# STALE WALK-ONLY ROOTS (#1048): a run root reached ONLY by the repo-wide walk — another worktree's
+# root that `repo_gated` reads, or that `add_unknown_roots` adds for an unknown target and that was not
+# already the session's root or a known target's — whose state.md reads running|checkpoint counts as a
+# live run only with corroboration. It is STALE (passed: not a live run) iff ALL of:
+#   (1) no pending `/automate` spawn at that root (root_spawn_pending, unchanged);
+#   (2) `run-lock.sh liveness --root <R>` prints `unknown` or `dead` — except that a held lock whose
+#       `status` stderr carries run-lock's own `run_lock_degraded: pid_source=ppid ttl_only=<N>s` line
+#       and whose `age=<s>` is below <N> (a TTL-only lock inside its lease) counts as alive;
+#   (3) a positive end signal: E1 — in the root's own `<sid>.jsonl` the last of {session_end,
+#       subtask_complete} is `session_end` (build-state.sh's LAST_RELEVANT_EVENT jq filter, `.event`
+#       only, never a text match); or E2 — the newest of {the max `ts` of any log line, the `.owner`
+#       seed's `started_at`, the state.md mtime, the log mtime} is older than
+#       LOOMWRIGHT_STALE_RUN_SECONDS (default 86400; a non-integer override, or one below the guard's
+#       floor E2_FLOOR_SECONDS, reads as the default — so no value can make a quiet live run stale
+#       sooner than the floor; the projector's own reading of the variable is unchanged).
+# CAN'T TELL => LIVE (the deny is unchanged): run-lock.sh missing, a non-zero exit or any other output,
+# `liveness` `alive` or a `liveness` that changes across the `status` read, a held non-degraded lock
+# whose meta is empty, missing or unreadable (`liveness` `unknown`, `status` `LOCKED` with an empty
+# `pid=` or a non-numeric `age=`), jq missing or E1's jq exiting non-zero, an unreadable log, a seed or
+# timestamp that does not parse as strict `YYYY-MM-DDTHH:MM:SSZ`, an mtime `find` cannot read, host
+# mode unresolved or with no gate dir. The rule is armed only once the command has been parsed
+# (STALE_ARMED, after PUB_DIRS is final): step (iii)'s jq-missing / payload-unparseable read keeps
+# every sibling at face value. Unchanged and read
+# at face value: the session's own run root and the run root of every KNOWN publish target (inside
+# repo_gated too). Each STALE root prints exactly one stderr line per invocation,
+# `finalize_publish_guard: stale run at <root> (<signal>) not gating` (`session_end last` /
+# `inactive over <N>s`); the allow is still exit 0 with empty stdout. No opt-out: no env var, flag or
+# config key disables the deny. The guard never writes state.md; the escape for a run's own checkout
+# stays `write-marker` / close-stranded-run.sh.
 #
 # HOST MODE (`LOOMWRIGHT_HOST_MODE=1`, host-mode.sh — sourced, the one resolver): the marker and the
 # session log (+ its `.owner`) live in the gate dir's logs/ (host-mode.sh), never the repo; state.md is
@@ -587,9 +617,168 @@ root_spawn_pending() {
 }
 SPAWN_PENDING=0
 { root_spawn_pending "$ROOT" || root_spawn_pending "$PROJ"; } && SPAWN_PENDING=1
+
+# ---- the stale rule for WALK-ONLY run roots (header STALE WALK-ONLY ROOTS, #1048) -------------------
+# STALE_ARMED is set only once step (iv) has parsed the command and PUB_DIRS is final (just before the
+# gated_resolve that precedes `GATED = 1 or allow`). Step (iii)'s gated_resolve runs with it unset: a
+# command the guard could not parse reads every sibling at face value (fail CLOSED).
+STALE_ARMED=0
+# LOCK_CANT_TELL is the verdict of a lock read that cannot tell: 1 = LIVE. A literal, never read from
+# the environment — the stale rule has no opt-out and no knob.
+LOCK_CANT_TELL=1
+# E2_FLOOR_SECONDS — the smallest LOOMWRIGHT_STALE_RUN_SECONDS E2 honours; a smaller override reads as
+# the default, so the variable cannot switch the deny off for a quiet lock-less sibling (`0` would call
+# a run that logged a second ago stale). A literal, never read from the environment.
+E2_FLOOR_SECONDS=3600
+STALE_YES="$NL"; STALE_NO="$NL"; KNOWN_RR="$NL"; KNOWN_RR_DONE=0; KNOWN_RR_ALL=0; E2_SECONDS=""
+# lock_not_live <root> — 0 when run-lock.sh says the run lock at <root> has no live holder: `liveness`
+# prints `dead` or `unknown`, and the lock is not a degraded TTL-only one (`pid_source=ppid`) still
+# inside its lease (`status`'s `age=<s>` below the `ttl_only=<N>s` of run-lock's own
+# `run_lock_degraded` line — the lease is read from that line, never restated here). run-lock.sh
+# missing, a non-zero exit or any other output returns LOCK_CANT_TELL. So does a HELD lock that is
+# not a degraded one and whose meta cannot be read — an empty `pid=` or a non-numeric `age=` (an
+# empty or unreadable meta: `liveness` prints `unknown` for it exactly as for no lock), or `liveness`
+# `unknown` while `status` reads LOCKED — and a `liveness` that changes across the `status` read (a
+# holder taking the lock between the two reads).
+lock_not_live() {
+  local _lv _lv2 _st _ln _seen=0 _locked=0 _age="" _ttl="" _pid=""
+  [ -f "$HERE/run-lock.sh" ] || return "$LOCK_CANT_TELL"
+  _lv="$("${BASH:-bash}" "$HERE/run-lock.sh" liveness --root "$1" 2>/dev/null)" || return "$LOCK_CANT_TELL"
+  case "$_lv" in dead|unknown) ;; *) return "$LOCK_CANT_TELL" ;; esac
+  _st="$("${BASH:-bash}" "$HERE/run-lock.sh" status --root "$1" 2>&1)" || return "$LOCK_CANT_TELL"
+  _lv2="$("${BASH:-bash}" "$HERE/run-lock.sh" liveness --root "$1" 2>/dev/null)" || return "$LOCK_CANT_TELL"
+  [ "$_lv2" = "$_lv" ] || return "$LOCK_CANT_TELL"
+  while IFS= read -r _ln; do
+    case "$_ln" in
+      UNLOCKED) _seen=$((_seen + 1)) ;;
+      "LOCKED "*" pid="*" age="*) _seen=$((_seen + 1)); _locked=1; _age="${_ln##* age=}"
+        _pid="${_ln##* pid=}"; _pid="${_pid%% age=*}" ;;
+      "run_lock_degraded: pid_source=ppid ttl_only="*s) _ttl="${_ln#run_lock_degraded: pid_source=ppid ttl_only=}"; _ttl="${_ttl%s}" ;;
+      *) return "$LOCK_CANT_TELL" ;;
+    esac
+  done <<EOF
+$_st
+EOF
+  [ "$_seen" = 1 ] || return "$LOCK_CANT_TELL"
+  if [ -z "$_ttl" ]; then
+    [ "$_locked" = 1 ] || return 0
+    # a held, non-degraded lock is not-live only on a readable meta naming a dead holder
+    [ "$_lv" = dead ] || return "$LOCK_CANT_TELL"
+    case "$_pid" in ''|*[!0-9]*) return "$LOCK_CANT_TELL" ;; esac
+    case "$_age" in ''|*[!0-9]*) return "$LOCK_CANT_TELL" ;; esac
+    return 0
+  fi
+  # a degraded line belongs to a held lock with a readable lease and age (`age=-1`: unreadable ts)
+  [ "$_locked" = 1 ] || return "$LOCK_CANT_TELL"
+  case "$_ttl" in ''|*[!0-9]*) return "$LOCK_CANT_TELL" ;; esac
+  case "$_age" in ''|*[!0-9]*) return "$LOCK_CANT_TELL" ;; esac
+  [ "${#_ttl}" -le 12 ] && [ "${#_age}" -le 12 ] || return "$LOCK_CANT_TELL"
+  [ "$_age" -lt "$_ttl" ] && return 1   # degraded lease: a TTL-only lock inside its lease is alive
+  return 0
+}
+# e2_inactive <log> — E2: 0 when the newest evidence of activity is older than
+# LOOMWRIGHT_STALE_RUN_SECONDS (default 86400; a non-integer override reads as the default, the
+# projector's rule, and so does one below E2_FLOOR_SECONDS, the guard's own floor): the max `ts` of
+# any log line and the `.owner` seed's `started_at` (jq `fromdateiso8601` against `now`, strict
+# `YYYY-MM-DDTHH:MM:SSZ` only; a time in the future is the newest and reads fresh), and the state.md
+# and log mtimes (`find -mmin +<M>`, M = the threshold in minutes rounded UP, so rounding errs LIVE; a
+# future mtime never matches). Every source that exists must parse, or this returns 1 (LIVE). No
+# shell date/stat helper is used.
+e2_inactive() {
+  local _log="$1" _seed="$LOG_DIR/$SESSION_ID.owner" _sa="" _s _m _v _f _got _l _n=0
+  _s="${LOOMWRIGHT_STALE_RUN_SECONDS:-86400}"
+  case "$_s" in ''|*[!0-9]*) _s=86400 ;; esac
+  _s="${_s#"${_s%%[!0]*}"}"; [ -n "$_s" ] || _s=0   # leading zeros read as decimal, never octal
+  [ "${#_s}" -le 12 ] || return 1
+  [ "$_s" -ge "$E2_FLOOR_SECONDS" ] || _s=86400   # below the floor: the default (the deny keeps its bound)
+  E2_SECONDS="$_s"; _m=$(( (_s + 59) / 60 ))
+  if [ -e "$_seed" ]; then
+    [ -f "$_seed" ] && [ -r "$_seed" ] || return 1
+    _sa="$(sed -nE 's/^started_at=//p' "$_seed" 2>/dev/null | head -1)"
+    case "$_sa" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) return 1 ;; esac
+  fi
+  _f=/dev/null; [ -f "$_log" ] && _f="$_log"
+  _v="$(jq -n -R -r --arg seed "$_sa" --argjson s "$_s" '
+      ([inputs | fromjson? | objects | select(has("ts")) | .ts] + (if $seed == "" then [] else [$seed] end)) as $t
+      | if ($t | length) == 0 then "none"
+        elif ($t | all(type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")) | not) then "unparsed"
+        elif (now - ($t | map(fromdateiso8601) | max)) > $s then "old"
+        else "fresh" end' "$_f" 2>/dev/null)"
+  case "$_v" in old|none) ;; *) return 1 ;; esac
+  set -- "$LIVE_STATE_MD"
+  [ "$REPO_STATE_MD" != "$LIVE_STATE_MD" ] && [ -f "$REPO_STATE_MD" ] && set -- "$@" "$REPO_STATE_MD"
+  [ "$GATE_STATE_MD" != "$LIVE_STATE_MD" ] && [ "$GATE_STATE_MD" != "$REPO_STATE_MD" ] && [ -f "$GATE_STATE_MD" ] \
+    && set -- "$@" "$GATE_STATE_MD"
+  [ -f "$_log" ] && set -- "$@" "$_log"
+  _got="$(find "$@" -prune -mmin "+$_m" 2>/dev/null)" || return 1
+  while IFS= read -r _l; do [ -n "$_l" ] && _n=$((_n + 1)); done <<EOF
+$_got
+EOF
+  [ "$_n" = "$#" ]
+}
+# stale_signal <root> — run in a subshell after `resolve_root "" <root>` and read_live_session found
+# <root> live: prints the end signal and returns 0 when <root> is STALE; returns 1 (LIVE) otherwise.
+stale_signal() {
+  local _log _ev
+  root_spawn_pending "$1" && return 1                                   # (1) an /automate spawn pends
+  if [ "$HOST_ON" = 1 ]; then
+    [ "$HOST_HELPER_OK" = 1 ] && [ "$GATE_UNRESOLVED" != 1 ] && [ "$GATE_ABSENT" != 1 ] || return 1
+  fi
+  [ -n "$LOG_DIR" ] && [ -n "$SESSION_ID" ] && [ -n "$LIVE_STATE_MD" ] || return 1
+  command -v jq >/dev/null 2>&1 || return 1
+  lock_not_live "$1" || return 1                                        # (2) no live run.lock holder
+  _log="$LOG_DIR/$SESSION_ID.jsonl"
+  if [ -e "$_log" ]; then [ -f "$_log" ] && [ -r "$_log" ] || return 1; fi
+  # (3) a positive end signal. E1 mirrors build-state.sh's LAST_RELEVANT_EVENT filter, `.event` only.
+  if [ -f "$_log" ]; then
+    # a jq that fails part-way could print an early `session_end` alone: a non-zero exit reads LIVE
+    _ev="$(jq -R -r 'fromjson? | select(.event? == "session_end" or .event? == "subtask_complete") | .event' "$_log" 2>/dev/null)" \
+      || return 1
+    _ev="${_ev##*"$NL"}"
+    [ "$_ev" = session_end ] && { printf 'session_end last'; return 0; }   # E1
+  fi
+  e2_inactive "$_log" && { printf 'inactive over %ss' "$E2_SECONDS"; return 0; }   # E2
+  return 1
+}
+# root_is_stale <root> — STALE (0) or LIVE (1) for a live walk-only root, judged once per invocation;
+# a STALE root prints its one stderr line here (stdout stays empty: the allow is exit 0, no output).
+root_is_stale() {
+  local _r="$1" _sig
+  case "$STALE_YES" in *"$NL$_r$NL"*) return 0 ;; esac
+  case "$STALE_NO" in *"$NL$_r$NL"*) return 1 ;; esac
+  _sig="$( resolve_root "" "$_r"; read_live_session || exit 1; stale_signal "$_r" )" || _sig=""
+  case "$_sig" in "session_end last"|"inactive over "[0-9]*s) ;; *) _sig="" ;; esac
+  if [ -n "$_sig" ]; then
+    STALE_YES="$STALE_YES$_r$NL"
+    printf 'finalize_publish_guard: stale run at %s (%s) not gating\n' "$_r" "$_sig" >&2
+    return 0
+  fi
+  STALE_NO="$STALE_NO$_r$NL"
+  return 1
+}
+# root_is_known_target <root> — 0 when <root> is the run root of a KNOWN publish dir (PUB_DIRS is final
+# once STALE_ARMED is set), or when a known dir's run root cannot be told (a dangling link): such a
+# root keeps its face-value read inside repo_gated too.
+root_is_known_target() {
+  local _pd _kr _krc
+  if [ "$KNOWN_RR_DONE" = 0 ]; then
+    KNOWN_RR_DONE=1
+    for _pd in ${PUB_DIRS[@]+"${PUB_DIRS[@]}"}; do
+      { [ "$_pd" = "$UNK" ] || [ ! -d "$_pd" ]; } && continue
+      _krc=0; _kr="$(lw_run_root "$_pd" 2>/dev/null)" || _krc=$?
+      [ "$_krc" = 3 ] && KNOWN_RR_ALL=1
+      [ "$_krc" = 0 ] && [ -n "$_kr" ] && KNOWN_RR="$KNOWN_RR$_kr$NL"
+    done
+  fi
+  [ "$KNOWN_RR_ALL" = 1 ] && return 0
+  case "$KNOWN_RR" in *"$NL$1$NL"*) return 0 ;; esac
+  return 1
+}
+
 # repo_gated — exit 0 when ANOTHER run root of the session's repo holds a live run or a pending spawn,
 # or when the repo's worktrees cannot be listed (return 4: cannot tell). Each root is read in a
-# subshell, so the session root's globals stay as resolve_root left them.
+# subshell, so the session root's globals stay as resolve_root left them. Once STALE_ARMED, a live
+# root that is no known target's run root and reads STALE does not gate (the walk goes on).
 repo_gated() {
   local _list _rc=0 _r
   _list="$(lw_repo_run_roots "$SESSION_ROOT" 2>/dev/null)" || _rc=$?
@@ -600,7 +789,9 @@ repo_gated() {
     root_spawn_pending "$_r" && return 0
     ( resolve_root "" "$_r"
       [ "$HOST_ON" = 1 ] && { [ "$HOST_HELPER_OK" != 1 ] || [ "$GATE_UNRESOLVED" = 1 ]; } && exit 0
-      read_live_session ) && return 0
+      read_live_session ) || continue
+    [ "$STALE_ARMED" = 1 ] && ! root_is_known_target "$_r" && root_is_stale "$_r" && continue
+    return 0
   done <<EOF
 $_list
 EOF
@@ -1309,6 +1500,8 @@ cmd_has_publish "$CMD" 0 || allow
 [ "${#PUB_DIRS[@]}" -gt 0 ] || PUB_DIRS[0]="$UNK"
 # a quoted `(` / `)` anywhere: the directory walk is not trusted -> an unknown target, in scope
 [ "$PAREN_UNSURE" = 1 ] && PUB_DIRS[${#PUB_DIRS[@]}]="$UNK"
+# PUB_DIRS is final: from here on the stale rule may judge walk-only roots (header STALE WALK-ONLY ROOTS)
+STALE_ARMED=1
 [ "$HOST_UNRESOLVED" = 1 ] && deny "guard_unavailable: host-mode.sh missing or gate state dir unresolvable (host mode cannot locate the run's state)"
 [ "$RR_OK" = 1 ] || deny "guard_unavailable: run-root.sh missing (the guard cannot tell which checkout holds the run)"
 [ "$SESSION_RC" = 3 ] && deny "guard_unavailable: run_root_link_dangling (the project dir $PROJ is a worktree linked to a run root that no longer exists; remove the worktree or re-mark it with run-root.sh mark)"
@@ -1331,7 +1524,8 @@ gated_resolve
 # SESSION_ROOT (or the project dir outside any repo), then the run root of every KNOWN publish dir that
 # is inside a checkout — never the repo's first listed worktree — then, when ANY publish dir is
 # UNKNOWN, every run root in the repo (lw_repo_run_roots of BASE_DIR, else of the project dir): an
-# unknown target is in scope of every live run (owner rule 2026-11-29). A known dir whose link dangles,
+# unknown target is in scope of every live run (owner rule 2026-11-29) — a walk-only root that reads
+# STALE excepted (WALK_ROOTS below; header STALE WALK-ONLY ROOTS). A known dir whose link dangles,
 # or a repo whose worktrees cannot be listed for an unknown target, denies (fail CLOSED).
 CHECK_ROOTS=("$ROOT"); ANY_UNK=0
 add_check_root() {
@@ -1347,12 +1541,20 @@ for pd in "${PUB_DIRS[@]}"; do
     3) deny "guard_unavailable: run_root_link_dangling (the publish target $pd is a worktree linked to a run root that no longer exists)" ;;
   esac
 done
+# WALK_ROOTS: the roots add_unknown_roots adds that were not already in CHECK_ROOTS (not the session's
+# root, not a known target's) — the only roots the loop below may pass as STALE.
+WALK_ROOTS="$NL"
 add_unknown_roots() {
-  local _d="$BASE_DIR" _list _rc=0 _r
+  local _d="$BASE_DIR" _list _rc=0 _r _x _new
   git -C "$_d" rev-parse --git-dir >/dev/null 2>&1 || _d="$PROJ"
   _list="$(lw_repo_run_roots "$_d" 2>/dev/null)" || _rc=$?
   [ "$_rc" = 4 ] && deny "guard_unavailable: cannot list the repo's worktrees for an unknown publish target (git worktree list failed in $_d)"
-  while IFS= read -r _r; do [ -n "$_r" ] && add_check_root "$_r"; done <<EOF
+  while IFS= read -r _r; do
+    [ -n "$_r" ] || continue
+    _new=1; for _x in "${CHECK_ROOTS[@]}"; do [ "$_x" = "$_r" ] && _new=0; done
+    [ "$_new" = 1 ] && WALK_ROOTS="$WALK_ROOTS$_r$NL"
+    add_check_root "$_r"
+  done <<EOF
 $_list
 EOF
   return 0
@@ -1488,6 +1690,8 @@ for CR in "${CHECK_ROOTS[@]}"; do
     && deny "guard_unavailable: host-mode.sh missing or gate state dir unresolvable (host mode cannot locate the run's state for $CR)"
   run_spawn_gate
   read_live_session || continue
+  # a root reached only by the repo-wide walk that reads STALE is not a live run (header STALE WALK-ONLY ROOTS)
+  case "$WALK_ROOTS" in *"$NL$CR$NL"*) [ "$STALE_ARMED" = 1 ] && root_is_stale "$CR" && continue ;; esac
 
   [ "$HELPER_OK" = 1 ] || deny "guard_unavailable: loom-log-owner.sh missing"
   owner=""

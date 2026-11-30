@@ -482,8 +482,11 @@ finding). This is now closed by a SECOND `type: command` hook,
 `scripts/reproject-state-on-terminal.sh`, registered under the *existing*
 `PostToolUse[Bash]` matcher (already firing on every Bash tool call for the
 PR-create backstop). It cheaply checks whether `state.md`'s status is
-non-terminal and the session log's tail carries a `session_end` event, and
-if so invokes `build-state.sh` to re-derive `## Session`. Because
+non-terminal and the session log's last end-relevant line (the last line
+naming `session_end` or `subtask_complete`, read over the whole log — never a
+fixed tail window, which a later drain's appended rows used to push a
+`session_end` out of) is a `session_end`, and if so invokes `build-state.sh`
+to re-derive `## Session`. Because
 `session_end` itself is appended via a Bash-tool command (a JSONL append),
 the very Bash call that writes `session_end` is itself followed by this
 hook firing — the terminal flip typically lands within the same tool call
@@ -853,7 +856,11 @@ appends exactly ONE `session_end` record carrying `status: failed` and
 `reason: session_ended_without_completion` — with BOTH the canonical `event`
 key and the legacy `type` key, the contract `build-insights.sh` filters on
 (see `docs/RESULT_SCHEMAS.md` §"`session_end` JSONL hard-signal fields") —
-then re-projects via `build-state.sh`. It writes nothing when `state.md` is
+then re-projects via `build-state.sh`. When the log's last line is already a
+`session_end` it appends nothing and still re-projects: a closing event on
+disk does not mean `state.md` was projected from it, because `build-state.sh`
+skips a projection under a held `.state.lock` and trusts the next event, and
+after `session_end` there may be none. It writes nothing when `state.md` is
 already terminal, when there is no `state.md`, or when this session is not
 the run's owner — including the ownership-unprovable case in §"Honest limits"
 entry 8, where the payload arrives empty or unparseable against a run that
@@ -937,7 +944,7 @@ construction: with no log it may write ONLY the staleness verdict
 `failed`/`LOOP`, never `running`, so it cannot overwrite a live run's phase, and
 it never brings a `state.md` into existence (an absent state file still means
 start-fresh). `reproject-state-on-terminal.sh` gains the matching cheap trigger
-— when the log is absent it checks the seed's mtime instead of the log's tail —
+— when the log is absent it checks the seed's mtime instead of scanning the log —
 because nothing else can invoke the projector in that window, and a KILLED
 terminal never reaches `SessionEnd` for the close-out to fire either. That mtime
 check is a COST gate only; the projector re-decides from `started_at` and owns
