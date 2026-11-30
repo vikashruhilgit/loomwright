@@ -1,6 +1,7 @@
 # Runtime prompts call plugin scripts through the plugin root, and a lint flags repo-relative calls
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1045
 
 **Story: Runtime prompts call plugin scripts through the plugin root, and a lint flags repo-relative calls** (type: story)
 
@@ -109,3 +110,9 @@ loomwright/docs/vendor-coupling-manifest.json
 loomwright/docs/prompt-token-budgets.json
 loomwright/docs/ARCHITECTURE_CONTRACTS.md
 changelog.d/plugin-script-paths-lint.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-30T01:46:04Z
+- **Brief:** .supervisor/jobs/done/2026-11-30-plugin-script-calls-plugin-root-lint.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1045
