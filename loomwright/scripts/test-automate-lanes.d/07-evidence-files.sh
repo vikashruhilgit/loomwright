@@ -267,6 +267,13 @@ check "EV14n labelled lines with only blank lines between share the fence that f
   "validation-gate: ok — 2 running-system step(s) evidenced (V2 in docs/evidence/x.md, V3 in docs/evidence/x.md)"
 ev_set '' 'docs/evidence/x.md=MODIFIED' "x.md=# E\n\nVerdict: PASS for one Validation 2\n\n## The repro\n\nRan it:\n\n\`\`\`\nok\n\`\`\`\n"
 check "EV14o a labelled line, then a heading and prose before its fence ⇒ ok (the fence is still its own)" "$(ev)" "$EV1L_WANT"
+ev_set '' 'docs/evidence/x.md=MODIFIED' "x.md=# E\n\nVerdict: PASS for one Validation 2\n\nVerdict: PASS for other Validation 2\n\n\`\`\`\nother ran\n\`\`\`\n"
+check "EV14p a labelled line, a blank, then ANOTHER item's line over one fence ⇒ declared but no output (a label change ends the group)" "$(ev)" "$EV14M_WANT"
+ev_set '' 'docs/evidence/x.md=MODIFIED' "x.md=# E\n\nVerdict: PASS for one Validation 2\n\nVerdict: PASS — story 02 reran\n\n\`\`\`\nstory 02 ran\n\`\`\`\n"
+check "EV14q a non-matching \`Verdict:\` line between a labelled line and the fence ⇒ declared but no output (any Verdict line ends the group)" "$(ev)" "$EV14M_WANT"
+ev_set '' 'docs/evidence/x.md=MODIFIED' "x.md=# E\n\nVerdict: PASS for reqs/two.md Validation 2\n\nVerdict: PASS for two Validation 3\n\n\`\`\`\nboth ran\n\`\`\`\n"
+check "EV14r … two spellings of one label (reqs/two.md, two) still group over one fence ⇒ ok naming each" "$(ev reqs/two.md)" \
+  "validation-gate: ok — 2 running-system step(s) evidenced (V2 in docs/evidence/x.md, V3 in docs/evidence/x.md)"
 
 # EV13: the brief's Pin mutations — each one-line edit turns its pin red.
 # ev_mut <name> <anchor (fixed string, must occur once in $SB)> <sed program> — the mutant's path, or nothing.

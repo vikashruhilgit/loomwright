@@ -11,7 +11,9 @@ but only in a file whose `changeType` in the PR's existing `gh pr view --json he
 nothing and the step's not-run text says `<path>: unlabelled verdict in a file this PR does not add — name the
 item`. Every not-run remedy now names the labelled form with the item's stem. `validation-gate` and
 `lane-readiness` share the one reader, so both read the same result. Limit: two items in different folders with
-the same stem share a label. The rule is stated in `evidence.sh`, `readiness.sh`, `automate-lanes.sh`, the
+the same stem share a label. A labelled line's fenced output must be its own: the fence has to open after it and
+before the next column-0 `Verdict:` line of any form or label, so another story's fence in a shared file never
+stands in for it (a labelled PASS without one reads `declared but no output`). The rule is stated in `evidence.sh`, `readiness.sh`, `automate-lanes.sh`, the
 `automate-helpers.sh` help row, the Supervisor readiness and user-story-writing Evidence rules, the automate-loop
 merge-gate notes, the run-file schema and the automate-loop rationale; `test-automate-lanes.sh` part 07 gains the
-EV14 item-scope legs and three mutant pins (EV13h–j), and the pinned remedy texts move to the labelled form.
+EV14 item-scope and own-fence legs and their mutant pins, and the pinned remedy texts move to the labelled form.

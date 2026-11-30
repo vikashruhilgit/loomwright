@@ -20,11 +20,12 @@
 #   in a MODIFIED / RENAMED / other or missing-changeType file it declares nothing, and the step's NOT-RUN
 #   text says `<path>: unlabelled verdict in a file this PR does not add — name the item`. LIMIT: two
 #   items in different folders with the same stem share a label.
-# Its fenced output: a labelled line's fence must open after it and before the next Verdict line (lines
-#   with only blank lines between them share the fence that follows), so another story's fence in a shared
-#   file never stands in for it — a labelled PASS with none is `declared but no output`. An unlabelled line
-#   (only ever counted in an ADDED file) needs a fence anywhere in the file. LIMIT: a fence after the line
-#   that no Verdict line separates from it counts, even under another heading.
+# Its fenced output: a labelled line's fence must open after it and before the next column-0 `Verdict:`
+#   line of any form or label (lines with the same label and only blank lines between them share the fence
+#   that follows), so another story's fence in a shared file never stands in for it — a labelled PASS with
+#   none is `declared but no output`. An unlabelled line (only ever counted in an ADDED file) needs a fence
+#   anywhere in the file. LIMIT: a fence after the line that no Verdict line separates from it counts, even
+#   under another heading.
 # Fail CLOSED: no PR, a PR value that is not a https://github.com/<owner>/<repo>/pull/<n> URL, an
 #   unreadable changed-file list, directory listing or candidate file, or a candidate name outside
 #   [A-Za-z0-9._-] makes EVERY looked-up step NOT-RUN with the reason (an unread file might declare
@@ -48,8 +49,9 @@ _lanes_ev_set() { printf '%s\t%s\n' "$2" "$3" > "$1/state" 2>/dev/null; }
 
 # _lanes_ev_parse <file> <path> <changeType> — one TSV row per declared verdict line: n<TAB>verdict<TAB>path
 # <TAB>fenced<TAB>failword<TAB>label<TAB>changeType (fenced: for a LABELLED line, a fence opens after its
-# group and before the next group's first Verdict line — a group is a run of declared lines with only blank
-# lines between them, so `Verdict: … Validation 2` + `… Validation 3` over one fence both count; for an
+# group and before the next column-0 `Verdict:` line outside a fence (declared or not) — a group is a run of
+# declared lines with one label (normalised as _lanes_ev_step does) and only blank lines between them, so
+# `Verdict: … for two Validation 2` + `… for two Validation 3` over one fence both count; for an
 # unlabelled line, the file holds a fence anywhere; failword: a fenced line shows the word FAIL; label: the
 # line's <item> token, empty when unlabelled; changeType: the file's, empty when the list carries none). A
 # file with no declared line prints one row with n `-`, so the caller can name it.
@@ -61,8 +63,10 @@ _lanes_ev_parse() {
     fl { x = $0; sub(/^[ \t]*/, "", x); c = substr(x, 1, 3); pv = 0
          if (!inf) { inf = 1; fc = c; fen = 1; if (g) gf[g] = 1 } else if (c == fc) inf = 0; next }
     wasin { if ($0 ~ /(^|[^A-Za-z0-9_])FAIL([^A-Za-z0-9_]|$)/) fw = 1; next }
-    /^Verdict: (PASS|FAIL|NOT-RUN) for Validation [0-9]+[ \t\r]*$/ { if (!pv) g++; pv = 1; k++; gi[k] = g; d[k] = ($5 + 0) "\t" $2 "\t" "\t"; next }
-    /^Verdict: (PASS|FAIL|NOT-RUN) for [^ \t]+ Validation [0-9]+[ \t\r]*$/ { if (!pv) g++; pv = 1; k++; gi[k] = g; d[k] = ($6 + 0) "\t" $2 "\t" $4 "\t"; next }
+    /^Verdict: (PASS|FAIL|NOT-RUN) for Validation [0-9]+[ \t\r]*$/ { if (!pv || gl != "") g++; gl = ""; pv = 1; k++; gi[k] = g; d[k] = ($5 + 0) "\t" $2 "\t" "\t"; next }
+    /^Verdict: (PASS|FAIL|NOT-RUN) for [^ \t]+ Validation [0-9]+[ \t\r]*$/ { l = $4; sub(/^\.\//, "", l); sub(/\.md$/, "", l); sub(/.*\//, "", l)
+         if (!pv || l != gl) g++; gl = l; pv = 1; k++; gi[k] = g; d[k] = ($6 + 0) "\t" $2 "\t" $4 "\t"; next }
+    /^Verdict:/ { g++; pv = 0; next }
     /^[ \t\r]*$/ { next }
     { pv = 0 }
     END { if (!k) print "-\t-\t" p "\t" (fen + 0) "\t" (fw + 0) "\t\t" ct
