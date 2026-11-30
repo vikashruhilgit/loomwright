@@ -148,6 +148,72 @@ sj_gold "SJ8e --resources --json: peak 1e3 / 007 as the text peak holds them, la
 check "SJ8f … the JSON peak is the text peak: line (same keys, same values, same order)" \
   "$(sjs "$SJA/$SJ_RS.md" --resources --json | jq -r '"peak:" + ([.peak | to_entries[] | " \(.key)=\(.value)"] | add // "")' 2>&1)" \
   "$(sjs "$SJA/$SJ_RS.md" --resources | grep '^peak:')"
+# SJ8g an existing but unreadable fleet.log ⇒ latest / peak null + reason `fleet.log unreadable (<path>)`
+# (never an empty `latest` with no reason); SJ8h an empty fleet.log ⇒ the no-fleet.log reason
+SJ_FU=automate-2026-11-03-140000; sj_parent "$SJA" "$SJ_FU" running null; sj_table "$SJ_FU" L1
+if [ "$(id -u)" = 0 ]; then echo "skip - SJ8g unreadable fleet.log (root reads a mode-000 file)"
+else
+  printf '2026-11-03T14:00:00Z load1=2.5\n' > "$SJA/$SJ_FU.fleet.log"; chmod 000 "$SJA/$SJ_FU.fleet.log"
+  check "SJ8g --resources --json on a mode-000 fleet.log ⇒ null / null + reason fleet.log unreadable, exit 0" \
+    "$(sjs "$SJA/$SJ_FU.md" --resources --json | sj_norm; echo "rc=$?")" \
+    "{\"schema_version\":1,\"parent_run_id\":\"$SJ_FU\",\"latest\":null,\"peak\":null,\"reason\":\"fleet.log unreadable (<T>/sj/primary/.supervisor/automate/$SJ_FU.fleet.log)\"}
+rc=0"
+  chmod 644 "$SJA/$SJ_FU.fleet.log"
+fi
+: > "$SJA/$SJ_FU.fleet.log"
+check "SJ8h --resources --json on an empty fleet.log ⇒ null / null + reason no fleet.log" \
+  "$(sjs "$SJA/$SJ_FU.md" --resources --json | sj_norm)" \
+  "{\"schema_version\":1,\"parent_run_id\":\"$SJ_FU\",\"latest\":null,\"peak\":null,\"reason\":\"no fleet.log (<T>/sj/primary/.supervisor/automate/$SJ_FU.fleet.log)\"}"
+# SJ8i a value's type is read from its TEXT, the same on every jq: the writers' %.2f / %.1f forms (2.50, 50.0)
+# and -3 are numbers (compared by value — jq 1.7 prints 2.50, jq 1.6 prints 2.5), +4 / 1. / 1e3 / 007 stay strings
+printf '2026-11-03T14:05:00Z load1=2.50 nonlane_cpu_pct=50.0 d=-3 p=+4 t=1. e=1e3 z=007 L1_c=0.25\n' > "$SJA/$SJ_FU.fleet.log"
+check "SJ8i --resources --json: plain decimals are numbers (by value), every other text a string" \
+  "$(sjs "$SJA/$SJ_FU.md" --resources --json | jq -c '[(.latest.machine | to_entries[] | "\(.key):\(.value | type)"),
+     (.latest.machine.load1 == 2.5), (.latest.machine.nonlane_cpu_pct == 50), (.latest.machine.d == -3),
+     (.latest.lanes.L1.L1_c == 0.25), (.peak.load1 == 2.5)]' 2>&1)" \
+  '["load1:number","nonlane_cpu_pct:number","d:number","p:string","t:string","e:string","z:string",true,true,true,true,true]'
+
+# SJ1e an unreadable parent run file beside its lane table ⇒ null / false / null (fail-SAFE, never guessed);
+# SJ1f a paused run whose pause_reason is null or `-` ⇒ park_reason null
+SJ_UR=automate-2026-11-02-100006; sj_parent "$SJA" "$SJ_UR" paused token_ceiling; sj_table "$SJ_UR" L1
+if [ "$(id -u)" = 0 ]; then echo "skip - SJ1e unreadable run file (root reads a mode-000 file)"
+else
+  chmod 000 "$SJA/$SJ_UR.md"
+  check "SJ1e lane table present, parent run file mode 000 ⇒ null / false / null, exit 0" \
+    "$(sjs "$SJA/$SJ_UR.md" --json | sj_proj; echo "rc=$?")" "{\"parent_run_id\":\"$SJ_UR\",\"run_status\":null,\"active\":false,\"park_reason\":null}
+rc=0"
+  chmod 644 "$SJA/$SJ_UR.md"
+fi
+sj_parent "$SJR" sj1f-null paused null; sj_parent "$SJR" sj1f-dash paused -
+check "SJ1f paused with pause_reason null / '-' ⇒ run_status paused, park_reason null" \
+  "$(sjs "$SJR/sj1f-null.md" --json | sj_proj; sjs "$SJR/sj1f-dash.md" --json | sj_proj)" \
+  '{"parent_run_id":null,"run_status":"paused","active":false,"park_reason":null}
+{"parent_run_id":null,"run_status":"paused","active":false,"park_reason":null}'
+# SJ3e no lane table: --tokens keeps --json the base document even beside --inbox (--tokens ignores --json)
+check "SJ3e no lane table, --json --inbox --tokens ⇒ the base document, not the inbox object" \
+  "$(sjs "$SJA/$SJ_NT.md" --json --inbox --tokens | jq -c 'keys_unsorted' 2>&1)" \
+  '["schema_version","parent_run_id","machine","lanes","run_status","active","park_reason"]'
+
+# SJ5f–SJ5h --list fail-SAFE edges: an empty --root, an unreadable automate dir, an unreadable run file (skipped);
+# a coordinator run file whose title line starts with a UTF-8 BOM is still listed
+check "SJ5f --list --json --root '' ⇒ [], exit 0" "$(sjs --list --json --root ''; echo "rc=$?")" "[]
+rc=0"
+SJLU="$SJR/listu"; mkdir -p "$SJLU/.supervisor/automate"
+sj_parent "$SJLU/.supervisor/automate" automate-2026-11-09-090000 running null "- 2026-11-09T09:00:00Z run created"
+sj_parent "$SJLU/.supervisor/automate" automate-2026-11-09-090001 running null "- 2026-11-09T09:00:01Z run created"
+{ printf '\357\273\277'; cat "$SJLU/.supervisor/automate/automate-2026-11-09-090000.md"; } > "$SJLU/bom.tmp" \
+  && mv "$SJLU/bom.tmp" "$SJLU/.supervisor/automate/automate-2026-11-09-090000.md"
+if [ "$(id -u)" = 0 ]; then echo "skip - SJ5g/SJ5h unreadable run file / dir (root reads mode-000 files)"
+else
+  chmod 000 "$SJLU/.supervisor/automate/automate-2026-11-09-090001.md"
+  check "SJ5g --list --json: a mode-000 run file is skipped, a BOM-titled coordinator run is listed" \
+    "$(sjs --list --json --root "$SJLU" | jq -c '[.[].parent_run_id]' 2>&1)" '["automate-2026-11-09-090000"]'
+  chmod 644 "$SJLU/.supervisor/automate/automate-2026-11-09-090001.md"
+  chmod 000 "$SJLU/.supervisor/automate"
+  check "SJ5h --list --json on a mode-000 .supervisor/automate/ ⇒ [], exit 0" "$(sjs --list --json --root "$SJLU"; echo "rc=$?")" "[]
+rc=0"
+  chmod 755 "$SJLU/.supervisor/automate"
+fi
 
 # SJ9 mutation control (the brief's Pin mutations row 1): run_status hard-coded to "running" ⇒ SJ1b / SJ1c red
 sed 's/run_status: \$rsj,/run_status: "running",/' "$SB" > "$MUT/lanes-sj9.sh"

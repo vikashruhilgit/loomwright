@@ -163,9 +163,9 @@ _lanes_inbox_json() {
 # _lanes_resources_json <primary> <parent> — `lane-status --resources --json`: {schema_version: 1,
 # parent_run_id, latest: {ts, machine: {k: v}, lanes: {"L<n>": {k: v}}}, peak: {k: v}} split exactly as
 # _lanes_resources splits its text (the same lane-key regex; the peak from the text view's own helper,
-# _lanes_resources_peak); a value is a JSON number only when that number prints back as the very text the
-# text view shows (`8`, `2.5`), else the string (`1e3`, `007`, `200M`). No / empty fleet.log ⇒ latest / peak
-# null + `reason` (the text's wording); an empty <parent> (no lane table) ⇒ parent_run_id null, reason "no lane
+# _lanes_resources_peak); a value is a JSON number only when its TEXT is a plain decimal (`8`, `2.5`, `2.50`,
+# `-3`), decided by a regex so every jq version types it the same, else the string (`1e3`, `007`, `+4`,
+# `200M`). No / empty fleet.log ⇒ latest / peak null + `reason` (the text's wording); an empty <parent> (no lane table) ⇒ parent_run_id null, reason "no lane
 # table". Fail-SAFE: exit 0.
 _lanes_resources_json() {
   local f="" why="" last="" pk="" out
@@ -175,7 +175,7 @@ _lanes_resources_json() {
   if [ -z "$why" ]; then
     last="$(tail -1 "$f")"; pk="$(_lanes_resources_peak "$f")"
     out="$(jq -n -c --arg p "$2" --arg last "$last" --arg pk "$pk" '
-      def num: if ((tonumber? | tostring) // null) == . then tonumber else . end;
+      def num: if test("^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$") then tonumber else . end;
       def lanekey: test("(^|[_.])L[0-9]+([_.]|$)");
       def toks: [splits("[ \t]+") | select(. != "")];
       def kv: {k: sub("=.*"; ""), v: sub("^[^=]*="; "")};

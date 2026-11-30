@@ -168,7 +168,7 @@ Non-string fields (`inbox-nonstring.golden`: questions `{"question":5,"header":[
 | `peak` | object \| null | `{k: v}`, the text view's `peak:` line, computed by the same helper (`_lanes_resources_peak` in `status-read.sh`): for each key whose value starts with a number, the largest value over the whole log as awk compares them (`v + 0`, so `1e3` beats `2.5`) — same keys, same values |
 | `reason` | string | Present only when `latest` and `peak` are `null`: `no fleet.log (<path>)` (no or empty log), `fleet.log unreadable (<path>)`, or `no lane table` |
 
-**Values.** A value is a JSON number only when that number prints back as the very text the text view shows (`9`, `1.5`); every other value stays a string (`"200M"`, `"20%"`, `"unknown"`, and `"1e3"`, `"007"`, `"nan"`, which a number would reprint differently).
+**Values.** A value is a JSON number only when its text is a plain decimal: an optional `-`, then `0` or digits not starting with `0`, then an optional `.` and digits (`9`, `1.5`, `2.50`, `50.0`, `-3`). The rule reads the text, never how the installed jq prints a number, so a field has the same type on every jq. Every other value stays a string (`"200M"`, `"20%"`, `"unknown"`, `"1e3"`, `"007"`, `"nan"`, `"+4"`, `"1."`). The number is the same value on every jq, but jq 1.7 keeps the source digits (`2.50`) and jq 1.6 prints the shortest form (`2.5`); compare numbers by value, not by their printed text.
 
 **Example** (`resources.golden`):
 
