@@ -56,7 +56,7 @@ core_orca_hits() {
   if [ -n "$top" ] && [ "$(cd "$top" && pwd -P)" = "$(cd "$root" && pwd -P)" ]; then
     raw="$(git -C "$root" -c core.quotePath=false ls-files -z --cached --others --exclude-standard -- loomwright 2>/dev/null \
       | tr '\0' '\n' | while IFS= read -r f; do
-          case "/$f/" in */adapters/*) continue ;; esac
+          case "/$f/" in (*/adapters/*) continue ;; esac  # leading paren: bash 3.2 misparses a bare case pattern inside a command substitution
           [ -f "$root/$f" ] && [ ! -L "$root/$f" ] && grep -q orca "$root/$f" 2>/dev/null && printf '%s\n' "$root/$f"
         done)"
   else
