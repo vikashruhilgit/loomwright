@@ -95,6 +95,8 @@ changed nothing or produced invalid bash:
 | m6 | the degraded-lease line deleted | L7 (degraded young lock) | 2 → 0 |
 | m7 | the E2 line deleted | L2 (all activity old) | 0 → 2 |
 | m8 | `STALE_ARMED=0` → `1` | L8 (payload not JSON) | 2 → 0 |
+| m9 | the held-lock line `[ "$_locked" = 1 ] \|\| return 0` → `return 0`: a held non-degraded lock reads not live | L9 (held lock, empty meta, `session_end` last) | 2 → 0 |
+| m10 | E1's jq `\|\| return 1` → `\|\| true`: its exit status ignored | L10 (E1's jq prints `session_end`, then exits non-zero) | 2 → 0 |
 | m11 | the E2 floor line deleted | L4b (`LOOMWRIGHT_STALE_RUN_SECONDS=0`, fresh sibling) | 2 → 0 |
 | m12 | `stale_signal`'s host-mode can't-tell line and its empty-`LOG_DIR` check both dropped | L11a (host mode, no gate dir yet, all activity old) | 2 → 0 |
 | m13 | only the empty-`LOG_DIR` check dropped: the host-mode line alone must still hold | L11a | 2 → 2 (denied for the missing marker, not `guard_unavailable`) |
