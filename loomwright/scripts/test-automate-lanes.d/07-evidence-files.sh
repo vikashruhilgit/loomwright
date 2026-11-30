@@ -258,6 +258,15 @@ check "EV14k AC7 … counting only this item's lines: another item's FAIL never 
   "validation-gate: ok — 1 running-system step(s) evidenced (V2 in docs/evidence/a.md)"
 ev_set '' 'docs/evidence/x.md=MODIFIED' "x.md=# E\n\nVerdict: PASS for elsewhere/one Validation 2\n\n\`\`\`\nran\n\`\`\`\n"
 check "EV14l the documented limit: a same-stem item in another folder shares the label (basename match)" "$(ev)" "$EV1L_WANT"
+# EV14m–o: a labelled line's fenced output is its own — a fence after it, before the next Verdict line.
+EV14M_WANT="validation-gate: unrun — V2 Running system: no evidence in the PR body; docs/evidence/x.md: declared but no output$EVFIX"
+ev_set '' 'docs/evidence/x.md=MODIFIED' "x.md=${EVSHARED}\nVerdict: PASS for one Validation 2\n\nIt ran fine.\n"
+check "EV14m a labelled PASS with no output of its own in the MODIFIED shared file ⇒ declared but no output (another story's fence never stands in)" "$(ev)" "$EV14M_WANT"
+ev_set '' 'docs/evidence/x.md=MODIFIED' "x.md=# E\n\nVerdict: PASS for two Validation 2\n\nVerdict: PASS for two Validation 3\n\n\`\`\`\nboth ran\n\`\`\`\n"
+check "EV14n labelled lines with only blank lines between share the fence that follows ⇒ ok naming each" "$(ev reqs/two.md)" \
+  "validation-gate: ok — 2 running-system step(s) evidenced (V2 in docs/evidence/x.md, V3 in docs/evidence/x.md)"
+ev_set '' 'docs/evidence/x.md=MODIFIED' "x.md=# E\n\nVerdict: PASS for one Validation 2\n\n## The repro\n\nRan it:\n\n\`\`\`\nok\n\`\`\`\n"
+check "EV14o a labelled line, then a heading and prose before its fence ⇒ ok (the fence is still its own)" "$(ev)" "$EV1L_WANT"
 
 # EV13: the brief's Pin mutations — each one-line edit turns its pin red.
 # ev_mut <name> <anchor (fixed string, must occur once in $SB)> <sed program> — the mutant's path, or nothing.
@@ -302,3 +311,6 @@ EVMUT_OTH="$(ev_mut other "# ev-other: another item's line ignored" "/# ev-other
 ev_red "EV13j another item's line counted (# ev-other removed) turns EV14e red (its PASS)" "$EVMUT_OTH" \
   "$EVOTHER_WANT" "ev_set '' 'docs/evidence/x.md' \"x.md=\$EVOTHERP\"; ev"
 ev_red "EV13j2 … and turns EV14f red (its FAIL)" "$EVMUT_OTH" "$EVOTHER_WANT" "ev_set '' 'docs/evidence/x.md' \"x.md=\$EVOTHERF\"; ev"
+ev_red "EV13k the per-line fence removed (# ev-own-fence) turns EV14m red (another story's fence stands in)" \
+  "$(ev_mut ownfence "# ev-own-fence: a labelled line needs its own group's fence" "/# ev-own-fence: a labelled line needs its own group's fence\$/d")" "$EV14M_WANT" \
+  "ev_set '' 'docs/evidence/x.md=MODIFIED' \"x.md=\${EVSHARED}\\nVerdict: PASS for one Validation 2\\n\\nIt ran fine.\\n\"; ev"
