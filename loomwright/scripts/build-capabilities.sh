@@ -136,9 +136,12 @@ w notify-desktop.sh '.supervisor/logs/.notify-debounce'
 # guard-backstop.sh, whose `bs_baseline_cwd` records a git toplevel the armed session has not run in yet
 # before the call runs there: `bs_snapshot` (`cp -p` + `mv -f` into "$1/$2.snapshot/<hash>") and
 # `bs_manifest_write` (`mv -f "$tmp" "$m"` onto <session>.manifest, then the marker's
-# `manifest_digest` via `mv -f … "$mk"`). Its `<session>.lock` is removed before exit.
+# `manifest_digest` via `mv -f … "$mk"`). Its `<session>.lock` is removed before exit. `bs_optout_record`
+# creates `<session>.optout` (`: > "$o"`) when the launch env carries the opt-out, and removes it
+# (`rm -f "$o"`) when it does not.
 w guard-test-integrity.sh '.supervisor/guard/<session>.json'
 w guard-test-integrity.sh '.supervisor/guard/<session>.manifest'
+w guard-test-integrity.sh '.supervisor/guard/<session>.optout'
 w guard-test-integrity.sh '.supervisor/guard/<session>.snapshot/<hash>'
 # guard-backstop.sh — the PostToolUse leaf (no argument). Unarmed: writes nothing. Armed: on a change it
 # rewrites the latch (`printf '%s' "$out" > "$t" && mv -f "$t" "$l"`, l=<session>.latch; `rm -f "$l"` when
@@ -161,10 +164,11 @@ w guard-lane-wait-armed.sh -
 # guard-arm.sh — arm: `printf ... > "$tmp"; mv -f "$tmp" "$marker"`, marker="$GUARD_DIR/$sid.json",
 # preceded by guard-backstop.sh's `bs_arm_manifest` (<session>.manifest + <session>.snapshot/<hash>, as in
 # the guard-backstop.sh row above); disarm-session / stale sweep: `rm -f "$GUARD_DIR/$sid.json"` and
-# `remove_backstop_state` (`rm -rf` of <session>.manifest, .snapshot, .latch, .lock). GUARD_DIR=<project>/.supervisor/guard.
+# `remove_backstop_state` (`rm -rf` of <session>.manifest, .snapshot, .latch, .lock, .optout). GUARD_DIR=<project>/.supervisor/guard.
 w guard-arm.sh '.supervisor/guard/<session>.json'
 w guard-arm.sh '.supervisor/guard/<session>.latch'
 w guard-arm.sh '.supervisor/guard/<session>.manifest'
+w guard-arm.sh '.supervisor/guard/<session>.optout'
 w guard-arm.sh '.supervisor/guard/<session>.snapshot/<hash>'
 # close-stranded-run.sh — `>> "$LOG_FILE"` ($LOG_DIR/<session>.jsonl), `bash build-state.sh`
 # (.supervisor/state.md), `bash run-lock.sh release`, which `rm -rf "$LOCK_DIR"` (.supervisor/run.lock/meta).

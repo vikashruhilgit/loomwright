@@ -17,7 +17,7 @@
 #
 # EVALUATION ORDER (cheap-first, no `jq` on the inert path):
 #   (i)   resolved guard dir absent or empty (below)   -> allow, no jq
-#   (ii)  LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1 in env    -> allow
+#   (ii)  LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1 in env    -> record `<sid>.optout`, allow
 #   (iii) jq missing / payload unparseable / tool_input  -> deny guard_unavailable
 #         absent / session_id absent (reachable only with >=1 marker present)
 #   (iv)  no marker file named by THIS payload's session -> allow (foreign or
@@ -140,13 +140,31 @@ if [ "$GUARD_FILE_COUNT" -eq 0 ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# (ii) opt-out — process env only
+# (ii) opt-out — process env only. This process's env is the session's LAUNCH
+# env, so it also records the opt-out for an armed session (`<sid>.optout`,
+# guard-backstop.sh's bs_optout_record): the backstop re-baselines only with
+# that record AND its own env opt-out, so a hand-run of the backstop carrying
+# an inline prefix never can. Best-effort; always allows.
 # ---------------------------------------------------------------------------
+GUARD_LIB_OK=0
 if [ "${LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS:-}" = "1" ]; then
+  if [ "$GUARD_UNRESOLVED" = 0 ] && command -v jq >/dev/null 2>&1 \
+     && . "$GUARD_HERE/guard-backstop.sh" 2>/dev/null; then
+    GUARD_OPTOUT_SID="$(jq -r '.session_id // empty' 2>/dev/null || true)"
+    if bs_valid_sid "$GUARD_OPTOUT_SID" && [ -e "$GUARD_DIR/$GUARD_OPTOUT_SID.json" ]; then
+      bs_optout_record "$GUARD_DIR" "$GUARD_OPTOUT_SID" 1
+    fi
+  fi
   allow
 fi
 
 PAYLOAD="$(cat 2>/dev/null || true)"
+
+# The structural backstop's library (guard-backstop.sh): the protected-path
+# predicate, the session-id rule, the latch. Loaded here, past the inert path;
+# a library that fails to load denies an armed session below, never allows.
+# shellcheck source=guard-backstop.sh
+. "$GUARD_HERE/guard-backstop.sh" 2>/dev/null && GUARD_LIB_OK=1
 
 # ---------------------------------------------------------------------------
 # (iii) jq missing / payload unparseable / tool_input absent / session_id
@@ -173,9 +191,9 @@ fi
 # ---------------------------------------------------------------------------
 # (iv) no marker for THIS session -> allow (foreign/dead marker is inert)
 # ---------------------------------------------------------------------------
-case "$SESSION_ID" in
-  */*|.|..) allow ;;
-esac
+if [ "$GUARD_LIB_OK" = 1 ]; then
+  bs_valid_sid "$SESSION_ID" || allow
+fi
 MARKER="$GUARD_DIR/$SESSION_ID.json"
 if [ ! -e "$MARKER" ]; then
   allow
@@ -201,16 +219,18 @@ deny_variant() {
 # The protected-basename table, the fixed-path set (guard state dir, git-hook
 # dirs, the two settings files, toplevel-only names) and the
 # LOOMWRIGHT_GUARD_EXTRA_GLOBS matcher live ONCE, in guard-backstop.sh — the
-# backstop hashes exactly the set this blocklist judges. Sourced only here,
-# past the inert path and only for an armed session; a sibling that fails to
+# backstop hashes exactly the set this blocklist judges. Sourced once, past the
+# inert path (above (iii)); for an armed session a sibling that failed to
 # source denies, never allows.
-# shellcheck source=guard-backstop.sh
-. "$GUARD_HERE/guard-backstop.sh" 2>/dev/null \
+[ "$GUARD_LIB_OK" = 1 ] \
   || deny "test_integrity_guard: denied — guard_unavailable: backstop library missing"
-# The backstop's two PreToolUse duties (their logic lives in guard-backstop.sh):
-# a latched session — protected files changed since arm — is denied every
-# Bash/Write/Edit call except the escape hatch; then a git toplevel this session
-# has not run in yet is recorded before this call runs there.
+# The backstop's PreToolUse duties (their logic lives in guard-backstop.sh):
+# this launch env has no opt-out, so a `<sid>.optout` record is stray (a resume
+# launched without it, or one a tool call wrote) and is removed; a latched
+# session — protected files changed since arm — is denied every Bash/Write/Edit
+# call except the escape hatch; then a git toplevel this session has not run in
+# yet is recorded before this call runs there.
+bs_optout_record "$GUARD_DIR" "$SESSION_ID" 0
 case "$TOOL_NAME" in Bash) GUARD_LATCH_KIND=bash ;; *) GUARD_LATCH_KIND=edit ;; esac
 bs_latch_verdict "$GUARD_DIR" "$SESSION_ID" "$TOOL_NAME" "$PAYLOAD" || deny_variant "$GUARD_LATCH_KIND" "protected files changed since this session was armed — run the restore command named in the backstop's block reason"
 bs_baseline_cwd "$GUARD_DIR" "$SESSION_ID" "$PAYLOAD"
@@ -1606,9 +1626,9 @@ evaluate_one_simple_command() {
       ;;
   esac
   # guard-backstop.sh from a tool call: only its `restore` subcommand (the
-  # escape hatch a block reason names). Its hook mode reads the opt-out from
-  # its own env, so a direct run carrying an inline opt-out prefix would
-  # re-baseline a tampered tree.
+  # escape hatch a block reason names). Defense in depth: a hook-mode run
+  # needs the launch env's `<sid>.optout` record to re-baseline, which an
+  # inline opt-out prefix on a hand-run never supplies.
   if [ "$gb_idx" -ge 0 ] && [ "${words[$((gb_idx + 1))]:-}" != "restore" ]; then
     deny_variant bash "internal control script invocation"
   fi

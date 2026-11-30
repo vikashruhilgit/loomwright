@@ -508,6 +508,7 @@
         ".supervisor/guard/<session>.json",
         ".supervisor/guard/<session>.latch",
         ".supervisor/guard/<session>.manifest",
+        ".supervisor/guard/<session>.optout",
         ".supervisor/guard/<session>.snapshot/<hash>"
       ]
     },
@@ -560,6 +561,7 @@
       "writes": [
         ".supervisor/guard/<session>.json",
         ".supervisor/guard/<session>.manifest",
+        ".supervisor/guard/<session>.optout",
         ".supervisor/guard/<session>.snapshot/<hash>"
       ]
     },
@@ -590,6 +592,7 @@
       "writes": [
         ".supervisor/guard/<session>.json",
         ".supervisor/guard/<session>.manifest",
+        ".supervisor/guard/<session>.optout",
         ".supervisor/guard/<session>.snapshot/<hash>"
       ]
     },
@@ -625,6 +628,7 @@
         ".supervisor/guard/<session>.json",
         ".supervisor/guard/<session>.latch",
         ".supervisor/guard/<session>.manifest",
+        ".supervisor/guard/<session>.optout",
         ".supervisor/guard/<session>.snapshot/<hash>"
       ]
     },

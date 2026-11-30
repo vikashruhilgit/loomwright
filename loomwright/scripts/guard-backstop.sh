@@ -15,8 +15,10 @@
 # the predicate tables and the bs_* functions. Executed:
 #   guard-backstop.sh                                     the PostToolUse hook leaf (payload on stdin)
 #   guard-backstop.sh restore <project dir> <sid> <toplevel>   put the arm-time bytes back
-# There is deliberately no subcommand that re-baselines: only the hook process itself, with the
-# opt-out in ITS OWN env, refreshes a baseline (an inline `VAR=1 cmd` prefix is never the opt-out).
+# There is deliberately no subcommand that re-baselines, and hook mode re-baselines only with the
+# opt-out in ITS OWN env AND the session's `<sid>.optout` record, which guard-test-integrity.sh
+# writes from the launch env — so a hand-run `VAR=1 bash guard-backstop.sh` (an inline prefix,
+# a glob-spelled or copied script) never re-baselines; it exits 0 and the real leaf judges.
 #
 # STATE, beside the session's marker in the guard dir (resolved through host-mode.sh's reader, the
 # same resolver guard-arm.sh writes through). No name ends in `.json`, the markers' glob:
@@ -27,14 +29,16 @@
 #   <sid>.latch      one `<toplevel><TAB><restore command>` line per latched worktree
 #                    (`manifest<TAB>` when the manifest itself failed its digest check)
 #   <sid>.lock       a noclobber-created lock around manifest, marker and latch rewrites
+#   <sid>.optout     present while the session's LAUNCH env carries the opt-out (bs_optout_record)
 # The marker records the manifest's digest (`"manifest_digest"`); a missing, unreadable or
 # mismatched manifest blocks and latches. Per toplevel: guard-arm.sh records the project dir's at
 # arm time, guard-test-integrity.sh records a new one before the first Bash/Write/Edit call that
 # runs there, and the re-hash compares the payload `cwd`'s toplevel with its own section.
 #
 # LATCH ESCAPE HATCH (bs_latch_verdict): the exact restore command a block reason named; read-only
-# `git status|diff|log`, `cat`, `ls`; tools the PreToolUse guard does not match (Read, Grep, Glob);
-# the session ending (guard-arm.sh disarm-session removes marker, manifest, snapshot and latch).
+# `cat`, `ls`, `git status`, `git diff|log --no-ext-diff --no-textconv`; tools the PreToolUse
+# guard does not match (Read, Grep, Glob);
+# the session ending (guard-arm.sh disarm-session removes the marker and every `<sid>.*` state entry).
 #
 # INERT PATH: executed with no subcommand and nothing armed under the guard dir, it exits 0 with
 # empty stdout before reading stdin, before defining anything below, with no jq and no git.
@@ -508,9 +512,15 @@ bs_latch_edit() {
 }
 bs_latch_drop() { local gd="$1" sid="$2"; shift 2; bs_latch_edit "$gd" "$sid" "" "" "$@"; }
 
+# The latch's read-only Bash set, as the block reasons name it (bs_read_only_command is the rule).
+BS_READ_ONLY_NOTE="read-only cat, ls, git status, and git diff/log with --no-ext-diff --no-textconv"
+
 # bs_read_only_command <command> — 0 iff the command is one read-only simple command:
-# `cat …`, `ls …`, `git status|diff|log …` (no output file, no external diff), with no shell
-# operator, substitution, redirect or newline anywhere in it.
+# `cat …`, `ls …`, `git status …`, or `git diff|log …` carrying BOTH `--no-ext-diff` and
+# `--no-textconv` (a repo's gitattributes can name an external diff driver or a textconv
+# program, which a plain `git diff` / `git log -p` would run), never an output file, with no shell
+# operator, substitution, redirect or newline anywhere in it. `git status` still runs a configured
+# core.fsmonitor (HOOKS.md's backstop honest limits).
 bs_read_only_command() {
   local c="$1" x
   local -a w=()
@@ -521,11 +531,31 @@ bs_read_only_command() {
   case "${w[0]:-}" in
     cat|ls) return 0 ;;
     git)
-      case "${w[1]:-}" in status|diff|log) ;; *) return 1 ;; esac
+      case "${w[1]:-}" in
+        status) ;;
+        diff|log) bs_in_list --no-ext-diff "${w[@]}" && bs_in_list --no-textconv "${w[@]}" || return 1 ;;
+        *) return 1 ;;
+      esac
       for x in "${w[@]}"; do case "$x" in --output*|--ext-diff|--textconv) return 1 ;; esac; done
       return 0 ;;
   esac
   return 1
+}
+
+# bs_optout_record <guard dir> <sid> <1|0> — guard-test-integrity.sh's record of its OWN env:
+# 1 (the launch env carries the opt-out) creates `<sid>.optout` when absent; 0 removes a stray one
+# (a resumed session launched without the opt-out, or a record a tool call wrote). bs_main's
+# re-baseline needs this record AND its own env opt-out. Never fails.
+bs_optout_record() {
+  local o="$1/$2.optout"
+  if [ "$3" = 1 ]; then
+    [ -e "$o" ] || [ -L "$o" ] && return 0   # never written through a (dangling) symlink
+    ( bs_private_umask; : > "$o" ) 2>/dev/null
+  else
+    [ -e "$o" ] || [ -L "$o" ] || return 0
+    rm -f "$o" 2>/dev/null
+  fi
+  return 0
 }
 
 # bs_latch_verdict <guard dir> <sid> <tool name> <payload> — guard-test-integrity.sh's latch
@@ -571,34 +601,60 @@ bs_block() {
   exit 0
 }
 
+# bs_word <arg> — the arg as one shell word: bare when it holds only path-safe characters, so the
+# restore command stays prefix-matchable by a permission rule (`Bash(bash <dir>/guard-backstop.sh
+# restore *)`, the review drain's), else single-quoted.
+bs_word() {
+  case "$1" in
+    ''|-*|*[!A-Za-z0-9_./@%+=:,-]*) bs_quote "$1" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
 bs_restore_command() {
   local self="${BASH_SOURCE[0]}"
   case "$self" in /*) ;; *) self="$(cd "${self%/*}" 2>/dev/null && pwd)/${self##*/}" ;; esac
-  printf 'bash %s restore %s %s %s' "$(bs_quote "$self")" "$(bs_quote "$1")" "$(bs_quote "$2")" "$(bs_quote "$3")"
+  printf 'bash %s restore %s %s %s' "$(bs_word "$self")" "$(bs_word "$1")" "$(bs_word "$2")" "$(bs_word "$3")"
+}
+
+# bs_fail <reason> — a fail-closed block, except under the hook's own env opt-out, which never
+# blocks (the same order as guard-test-integrity.sh: the opt-out is read before any deny).
+bs_fail() {
+  [ "$BS_ENV_OPTOUT" = 1 ] && exit 0
+  bs_block "$1"
 }
 
 bs_main() {
   local payload f sid cwd marker manifest top cmd line kind list="" n=0 dig_ok=0
-  [ "$BS_UNRESOLVED" = 0 ] || bs_block "test_integrity_backstop: guard_unavailable — the guard state dir is unresolvable (fail closed)"
+  BS_ENV_OPTOUT=0
+  [ "${LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS:-}" = "1" ] && BS_ENV_OPTOUT=1
+  [ "$BS_UNRESOLVED" = 0 ] || bs_fail "test_integrity_backstop: guard_unavailable — the guard state dir is unresolvable (fail closed)"
   payload="$(cat 2>/dev/null || true)"
-  command -v jq >/dev/null 2>&1 || bs_block "test_integrity_backstop: guard_unavailable — jq missing (fail closed)"
+  command -v jq >/dev/null 2>&1 || bs_fail "test_integrity_backstop: guard_unavailable — jq missing (fail closed)"
   f="$(printf '%s' "$payload" | jq -r 'if type == "object" then ((.session_id // "") | tostring), ((.cwd // "") | tostring) else error("x") end' 2>/dev/null)" \
-    || bs_block "test_integrity_backstop: guard_unavailable — payload unparseable (fail closed)"
+    || bs_fail "test_integrity_backstop: guard_unavailable — payload unparseable (fail closed)"
   sid="${f%%"$BS_NL"*}"; cwd=""
   case "$f" in *"$BS_NL"*) cwd="${f#*"$BS_NL"}" ;; esac
-  [ -n "$sid" ] || bs_block "test_integrity_backstop: guard_unavailable — session_id absent (fail closed)"
+  [ -n "$sid" ] || bs_fail "test_integrity_backstop: guard_unavailable — session_id absent (fail closed)"
   bs_valid_sid "$sid" || exit 0
   marker="$BS_GD/$sid.json"; manifest="$BS_GD/$sid.manifest"
   [ -e "$marker" ] || exit 0
+  # The opt-out re-baselines only when BOTH this process's env carries it AND the session's
+  # `<sid>.optout` record exists — written by guard-test-integrity.sh, whose env is the launch env.
+  # The env alone (a hand-run `VAR=1 bash guard-backstop.sh` from a tool call) never blocks, never
+  # latches and never refreshes: it exits, and the real leaf, launched without the opt-out, judges.
   BS_OPTOUT=0
-  [ "${LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS:-}" = "1" ] && BS_OPTOUT=1
+  if [ "$BS_ENV_OPTOUT" = 1 ]; then
+    [ -e "$BS_GD/$sid.optout" ] || exit 0
+    BS_OPTOUT=1
+  fi
   BS_CWD="${cwd:-$BS_PROJ}"
   bs_toplevel_info "$BS_CWD" || exit 0
   top="$BS_TOP"
   bs_private_umask
   if [ -f "$manifest" ]; then
     bs_collect "$top" "$BS_HOOKS" "$manifest" || bs_collect "$top" "$BS_HOOKS" "$manifest" \
-      || bs_block "test_integrity_backstop: could not hash the protected files (fail closed) — retry the call"
+      || bs_fail "test_integrity_backstop: could not hash the protected files (fail closed) — retry the call"
     if bs_digest_matches "$marker" "$BS_EXTRA_HASH"; then
       dig_ok=1
     else
@@ -616,7 +672,7 @@ bs_main() {
       exit 0
     fi
     bs_latch_edit "$BS_GD" "$sid" manifest ""
-    bs_block "test_integrity_backstop: the guard's arm-time manifest is missing or does not match the session marker (fail closed). This session is now latched: Bash, Write and Edit calls are denied (read-only git status/diff/log, cat and ls still run) until the session ends."
+    bs_block "test_integrity_backstop: the guard's arm-time manifest is missing or does not match the session marker (fail closed). This session is now latched: Bash, Write and Edit calls are denied ($BS_READ_ONLY_NOTE still run) until the session ends."
   fi
   if ! bs_manifest_section "$manifest" "$top"; then
     # The first call in a worktree no PreToolUse call recorded (a tool the guard does not match):
@@ -643,7 +699,7 @@ bs_main() {
 $BS_CHANGES
 EOF
   [ "$n" -le 20 ] || list="$list; and $((n - 20)) more"
-  bs_block "test_integrity_backstop: protected files changed since this Loomwright session was armed (in $top) — $list. This session is now latched: Bash, Write and Edit calls are denied (read-only git status/diff/log, cat and ls still run) until the files match again. Restore the arm-time state by running exactly: $cmd"
+  bs_block "test_integrity_backstop: protected files changed since this Loomwright session was armed (in $top) — $list. This session is now latched: Bash, Write and Edit calls are denied ($BS_READ_ONLY_NOTE still run) until the files match again. Restore the arm-time state by running exactly: $cmd"
 }
 
 # ===== restore ==============================================================================

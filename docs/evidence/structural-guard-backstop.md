@@ -25,7 +25,8 @@ closed:
 
 1. **The latch.** A detected change writes `<session>.latch` beside the marker. From then on the `PreToolUse` guard
    denies every Bash, Write and Edit call in that session, except the escape hatch: the exact restore command the
-   block reason named, read-only Bash (`git status`, `git diff`, `git log`, `cat`, `ls`), the unmatched read-only tools
+   block reason named, read-only Bash (`cat`, `ls`, `git status`, and `git diff` / `git log` with `--no-ext-diff
+   --no-textconv`, so no repo-named diff driver runs), the unmatched read-only tools
    (Read, Grep, Glob), and ending the session. The latch clears itself at the first re-hash that matches again.
 2. **`"onFailure": "block"` on the leaf, and no `|| true`.** A crashed backstop is a blocking error the model sees,
    not a silent allow. Probed live on 2.1.332 (below).
@@ -142,7 +143,7 @@ What it shows, in order:
 When the session ended, `disarm-session` removed the marker, manifest, snapshot and latch (the scratch repo's
 `.supervisor/guard/` was empty afterwards).
 
-**A finding the run surfaced (open, not fixed by this change).** The block also listed
+**A finding the run surfaced (fixed for the review drain in review iteration 1).** The block also listed
 `new: .claude/settings.local.json`, which no step created. It came from the plugin's own `SessionStart` leaf
 `set-otel-resource-attrs.sh`: with Claude Code telemetry on (it is, on this machine), it creates
 `<project>/.claude/settings.local.json` when absent (re-checked by running it alone in a fresh `git init` dir: it
@@ -151,8 +152,13 @@ manifest. The same order is the review-drain dispatcher's real path: `dispatch-p
 worktree, where a gitignored `settings.local.json` is usually absent, and only then launches the runner. With
 telemetry on, that runner would be latched on its first tool call. The script is idempotent once the value is
 current, so an INIT-time arm (after `SessionStart`) is not affected unless the value changes on a resume or compact.
-Listed as honest limit 7 in HOOKS.md; the fix belongs in `guard-backstop.sh`, `set-otel-resource-attrs.sh` or the
-dispatcher.
+The fix is in the dispatcher: `dispatch-pr-review.sh` now runs `set-otel-resource-attrs.sh` in the sibling worktree
+BEFORE its pre-arm, so the file is in the arm-time manifest and the runner's own `SessionStart` finds the value current
+and writes nothing; the drain's `dontAsk` allowlist also admits `guard-backstop.sh restore`, and the block reason
+prints the restore command with bare path words so that prefix rule matches it. `test-dispatch-pr-review.sh` case 50
+drives a real launch with telemetry on and a stub runner that plays `SessionStart` and the backstop leaf: the first
+call is clean, and a mutant dispatcher without the pre-run blocks on `new: .claude/settings.local.json`. The value-
+change-on-resume case stays HOOKS.md honest limit 7.
 
 **An earlier run.** A first run with the same prompt, made while the leaf still carried an explicit `*` matcher,
 recorded the same five steps in its transcript (block, latch deny, restore, latch cleared). Its final `notes.txt` was

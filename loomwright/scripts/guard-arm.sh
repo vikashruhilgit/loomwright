@@ -48,7 +48,7 @@
 #       Reads a SessionEnd hook payload from stdin, removes ONLY the file
 #       named by the payload's own `session_id` — and that session's
 #       structural-backstop state beside it (`<id>.manifest`, `<id>.snapshot/`,
-#       `<id>.latch`, `<id>.lock`). The single disarm point in the whole
+#       `<id>.latch`, `<id>.lock`, `<id>.optout`). The single disarm point in the whole
 #       design — never reachable from a tool call. Always exits 0.
 #
 # BACKSTOP RECORD: writing a marker first has guard-backstop.sh hash every
@@ -148,17 +148,17 @@ PRUNE_AGE_SECONDS=604800 # 7 days
 
 # ---- shared helpers ---------------------------------------------------
 
-# valid_session_id <id> — rejects empty ids and anything that could escape
-# GUARD_DIR (a defense-in-depth check beyond the literal spec: a forged
-# CLAUDE_CODE_SESSION_ID containing "/" must never be treated as a filename
-# component).
+# guard-backstop.sh — the structural backstop's library (arm-time manifest, lock, state names)
+# and the ONE session-id rule. Sourced once; it only defines tables and functions.
+# shellcheck source=guard-backstop.sh
+. "$GUARD_HERE/guard-backstop.sh" 2>/dev/null || true
+
+# valid_session_id <id> — guard-backstop.sh's bs_valid_sid (rejects empty ids and anything that
+# could escape GUARD_DIR: a forged CLAUDE_CODE_SESSION_ID containing "/" must never be treated as a
+# filename component). A library that failed to load accepts no id: nothing is armed, and
+# cmd_arm says why.
 valid_session_id() {
-  case "$1" in
-    "") return 1 ;;
-    */*) return 1 ;;
-    .|..) return 1 ;;
-    *) return 0 ;;
-  esac
+  declare -F bs_valid_sid >/dev/null 2>&1 && bs_valid_sid "$1"
 }
 
 # prune — removes marker files older than PRUNE_AGE_SECONDS (by mtime, which
@@ -197,9 +197,9 @@ prune() {
 }
 
 # remove_backstop_state <guard dir>/<sid> — the backstop state that lives and dies with a marker
-# (guard-backstop.sh's header): manifest, snapshot, latch, lock. None of these names ends in `.json`.
+# (guard-backstop.sh's header): manifest, snapshot, latch, lock, optout. None ends in `.json`.
 remove_backstop_state() {
-  rm -rf "$1.manifest" "$1.snapshot" "$1.latch" "$1.lock" 2>/dev/null || true
+  rm -rf "$1.manifest" "$1.snapshot" "$1.latch" "$1.lock" "$1.optout" 2>/dev/null || true
 }
 
 # write_marker <sid> <by> — atomic same-dir temp + mv, idempotent (own file
@@ -223,8 +223,7 @@ write_marker() {
   # guard-backstop.sh), then the marker carrying the manifest's digest. A record that cannot be
   # written still arms (the blocklist guards the session) with an empty digest, which the backstop
   # blocks on — fail closed, never an unhashed armed session.
-  # shellcheck source=guard-backstop.sh
-  if . "$GUARD_HERE/guard-backstop.sh" 2>/dev/null && bs_lock "$GUARD_DIR" "$sid"; then
+  if bs_lock "$GUARD_DIR" "$sid"; then
     if [ ! -e "$marker" ] && bs_arm_manifest "$GUARD_DIR" "$sid" "$GUARD_PROJ"; then digest="$BS_DIGEST"; fi
     write_marker_file "$sid" "$by" "$marker" "$digest" || rc=1
     bs_unlock "$GUARD_DIR" "$sid"
@@ -370,6 +369,10 @@ cmd_arm() {
   [ -n "$by" ] || by="unknown"
   if [ "$saw_flag" -eq 0 ]; then
     sid="${CLAUDE_CODE_SESSION_ID:-}"
+  fi
+  if ! declare -F bs_valid_sid >/dev/null 2>&1; then
+    printf 'guard_arm_failed: backstop library missing\n' >&2
+    exit 1
   fi
   if ! valid_session_id "$sid"; then
     printf 'guard_arm_failed: no session id\n' >&2

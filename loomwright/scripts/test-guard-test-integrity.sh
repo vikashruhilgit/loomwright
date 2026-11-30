@@ -53,8 +53,8 @@ bash_rc() {
     'if $at == "" then {session_id:$sid, tool_name:"Bash", tool_input:{command:$cmd}}
      else {session_id:$sid, agent_type:$at, tool_name:"Bash", tool_input:{command:$cmd}} end')"
   # A here-string (bash backs it with a temp file, never a pipe) instead of
-  # `printf | bash`: the guard's own fast-allow paths (guard dir absent,
-  # LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1) exit BEFORE ever reading stdin,
+  # `printf | bash`: the guard's own fast-allow path (guard dir absent)
+  # exits BEFORE ever reading stdin,
   # and a pipe writer racing a reader that never reads is a genuine SIGPIPE
   # hazard — passed reliably on macOS locally across 11 review rounds, but
   # failed non-deterministically on Linux CI (PR #258, CI run on 6b48b1f:
@@ -607,10 +607,16 @@ FOREIGN_D="$(mktemp -d)"; mkdir -p "$FOREIGN_D/.supervisor/guard"
 echo '{"session_id":"other","armed_at":"2026-09-23T00:00:00Z","by":"test"}' > "$FOREIGN_D/.supervisor/guard/other.json"
 assert_rc "guard/ holds only a foreign-id file — allow"            "$(bash_rc "$FOREIGN_D" "$SID" 'git commit -n -m x')" 0
 
-# here-string, not a pipe -- see bash_rc's comment for why (this exercises
-# the SAME fast-allow-without-reading-stdin path).
+# here-string, not a pipe -- see bash_rc's comment for why.
 optout_rc="$(CLAUDE_PROJECT_DIR="$D" LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1 bash "$GUARD" <<<"$(jq -n --arg sid "$SID" --arg cmd 'git commit -n -m x' '{session_id:$sid, tool_name:"Bash", tool_input:{command:$cmd}}')" >/dev/null 2>&1; echo $?)"
 assert_rc "env opt-out — allow"                                    "$optout_rc" 0
+# The launch env's opt-out is recorded for the armed session (the backstop's
+# re-baseline needs it), and a call whose env lacks the opt-out removes it.
+[ -e "$D/.supervisor/guard/$SID.optout" ] && ok "env opt-out records <sid>.optout for the armed session" || no "env opt-out wrote no <sid>.optout"
+CLAUDE_PROJECT_DIR="$D" LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1 bash "$GUARD" <<<'{"session_id":"not-armed","tool_name":"Bash","tool_input":{"command":"ls"}}' >/dev/null 2>&1
+[ ! -e "$D/.supervisor/guard/not-armed.optout" ] && ok "env opt-out records nothing for a session with no marker" || no "opt-out recorded an unarmed session"
+assert_rc "no opt-out in env: a benign call still allows"         "$(bash_rc "$D" "$SID" 'ls')" 0
+[ ! -e "$D/.supervisor/guard/$SID.optout" ] && ok "a call without the env opt-out removes a stray <sid>.optout" || no "stray <sid>.optout survived a non-opted call"
 
 # `PATH=/bin` does NOT reliably hide jq: on Debian/Ubuntu's merged-usr
 # layout (e.g. GitHub Actions' ubuntu-latest runners), `/bin` is a symlink

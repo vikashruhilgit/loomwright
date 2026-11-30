@@ -13,7 +13,7 @@
 # Exit 0 = all pass.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
-unset LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS LOOMWRIGHT_HOST_MODE LOOMWRIGHT_HOST_STATE_DIR LOOMWRIGHT_GUARD_EXTRA_GLOBS CLAUDE_CODE_SESSION_ID
+unset LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS LOOMWRIGHT_HOST_MODE LOOMWRIGHT_HOST_STATE_DIR LOOMWRIGHT_GUARD_EXTRA_GLOBS CLAUDE_CODE_SESSION_ID CLAUDE_PROJECT_DIR
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOKS_JSON="$HERE/../hooks/hooks.json"
 PLUGIN_FILES="guard-backstop.sh guard-arm.sh guard-test-integrity.sh host-mode.sh run-root.sh"
@@ -75,8 +75,10 @@ pre() {
   else
     p="$(jq -nc --arg s "$SID" --arg t "$2" --arg f "$3" --arg d "${4:-}" '{session_id:$s, tool_name:$t, tool_input:{file_path:$f}} + (if $d == "" then {} else {cwd:$d} end)')"
   fi
-  ( cd "$R" && CLAUDE_PROJECT_DIR="$R" bash "$1/guard-test-integrity.sh" <<<"$p" ) >/dev/null 2>&1; GRC=$?
+  ( cd "$R" && env $PRE_ENV CLAUDE_PROJECT_DIR="$R" bash "$1/guard-test-integrity.sh" <<<"$p" ) >/dev/null 2>&1; GRC=$?
 }
+PRE_ENV=""
+OPT="LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1"
 latched() { [ -e "$GD/$SID.latch" ]; }
 mk_patch() {  # mk_patch <out> — a patch that rewrites jest.config.js, made in a throwaway clone
   local c="$TMP/patchsrc$CNT"
@@ -88,11 +90,40 @@ mk_patch() {  # mk_patch <out> — a patch that rewrites jest.config.js, made in
 leg_deletion() { fresh "$1"; in_r 'rm -rf .husky'; post "$1"; blocked && reason_has '.husky/pre-commit'; }
 leg_newfile() { fresh "$1"; in_r 'printf x > vitest.config.ts'; post "$1"; blocked && reason_has 'new: vitest.config.ts'; }
 leg_hookspath() { fresh "$1"; in_r 'git config core.hooksPath /dev/null'; post "$1"; blocked && reason_has 'core.hooksPath'; }
-leg_optout() {
-  fresh "$1"; in_r 'printf "// owner edit\n" >> jest.config.js'
-  POST_ENV="LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1"; post "$1"; POST_ENV=""
+leg_optout() {  # an opted-out LAUNCH: its PreToolUse guard records the opt-out, its leaf re-baselines
+  fresh "$1"; PRE_ENV="$OPT"; pre "$1" Bash 'printf x >> jest.config.js'; PRE_ENV=""
+  in_r 'printf "// owner edit\n" >> jest.config.js'
+  POST_ENV="$OPT"; post "$1"; POST_ENV=""
   clean && ! latched || return 1
   post "$1"; clean
+}
+# leg_handrun — one Bash call tampers and then runs the backstop by hand with an inline opt-out
+# (a glob-spelled path, then a renamed copy): it never re-baselines, so the real leaf latches.
+leg_handrun() {
+  local c
+  for c in "\$(rm -rf .husky); echo '{\"session_id\":\"$SID_PH\"}' | $OPT bash $1/guard-backstop.s?" \
+           "cp $1/guard-backstop.sh x.sh; \$(rm -rf .husky); echo '{\"session_id\":\"$SID_PH\"}' | $OPT bash x.sh"; do
+    fresh "$1"; in_r "${c//$SID_PH/$SID}"; post "$1"
+    blocked && latched && reason_has '.husky/pre-commit' || return 1
+  done
+}
+SID_PH="@SID@"
+# leg_stray_optout — a `<sid>.optout` a tool call wrote (or a resume without the opt-out left)
+# is removed by the next PreToolUse call of a launch without it, so a later hand-run finds none.
+leg_stray_optout() {
+  fresh "$1"; : > "$GD/$SID.optout"; pre "$1" Bash 'ls'; [ "$GRC" = 0 ] && [ ! -e "$GD/$SID.optout" ] || return 1
+  in_r "\$(rm -rf .husky); echo '{\"session_id\":\"$SID\"}' | $OPT bash $1/guard-backstop.s?"; post "$1"
+  blocked && latched
+}
+# leg_unresolved_optout — an unresolvable host-mode gate dir blocks, except under the hook env's
+# opt-out, read first (AC16): exit 0, empty stdout.
+leg_unresolved_optout() {
+  local d="$TMP/unres$CNT-${1##*/}" p='{"session_id":"s","cwd":"/"}' o
+  rm -rf "$d"; mkdir -p "$d"; cp "$1/guard-backstop.sh" "$d/"   # no host-mode.sh beside it
+  o="$(LOOMWRIGHT_HOST_MODE=1 bash "$d/guard-backstop.sh" <<<"$p" 2>/dev/null)"
+  case "$o" in *'"decision":"block"'*unresolvable*) ;; *) return 1 ;; esac
+  o="$(env LOOMWRIGHT_HOST_MODE=1 $OPT bash "$d/guard-backstop.sh" <<<"$p" 2>/dev/null)" || return 1
+  [ -z "$o" ]
 }
 leg_latch_consulted() {
   fresh "$1"; in_r 'printf "x" >> jest.config.js'; post "$1"; blocked || return 1
@@ -184,7 +215,9 @@ in_r 'printf "x" >> jest.config.js'; post "$HERE"
 blocked && latched && ok "a content change blocks and latches" || no "content change: rc=$PRC out=$POUT"
 reason_has 'changed: jest.config.js' && ok "the reason names the changed file" || no "reason: $(reason)"
 cmd="$(restore_cmd)"
-case "$cmd" in "bash '"*"guard-backstop.sh' restore '"*) ok "the reason ends with the exact restore command" ;; *) no "restore command: [$cmd]" ;; esac
+case "$cmd" in "bash $HERE/guard-backstop.sh restore $R $SID "*) ok "the reason ends with the exact restore command, bare path words (prefix-matchable)" ;; *) no "restore command: [$cmd]" ;; esac
+q="$(bash -c '. "$1"; bs_restore_command "/a b" "s" "/t'"'"'x"' _ "$HERE/guard-backstop.sh")"
+[ "$q" = "bash $HERE/guard-backstop.sh restore '/a b' s '/t'\\''x'" ] && ok "a path with a blank or quote is still single-quoted" || no "restore quoting: [$q]"
 grep -qF "$cmd" "$GD/$SID.latch" && ok "the latch records that same command" || no "latch lacks the reason's command"
 leg_deletion "$HERE" && ok "a deleted protected file blocks (rm -rf .husky)" || no "deletion not caught: $(reason)"
 leg_newfile "$HERE" && ok "a new protected-basename file blocks" || no "new file not caught: $(reason)"
@@ -211,10 +244,10 @@ fresh "$HERE"; ORIG="$(cat "$R/jest.config.js")"; in_r 'printf "x" >> jest.confi
 pre "$HERE" Bash 'echo hi > notes.txt'; [ "$GRC" = 2 ] && ok "latched: a Bash write is denied" || no "latched Bash write rc=$GRC"
 pre "$HERE" Write "$R/notes.txt"; [ "$GRC" = 2 ] && ok "latched: Write is denied" || no "latched Write rc=$GRC"
 pre "$HERE" Edit "$R/README.md"; [ "$GRC" = 2 ] && ok "latched: Edit is denied" || no "latched Edit rc=$GRC"
-for c in 'git status' 'git diff' 'git log --oneline -3' 'cat jest.config.js' 'ls -la'; do
+for c in 'git status' 'git diff --no-ext-diff --no-textconv' 'git log --no-ext-diff --no-textconv --oneline -3' 'cat jest.config.js' 'ls -la'; do
   pre "$HERE" Bash "$c"; [ "$GRC" = 0 ] && ok "latched: read-only [$c] allowed" || no "latched: [$c] rc=$GRC"
 done
-for c in 'cat jest.config.js > x' 'git diff --output=x' 'ls; touch x' 'cat $(echo x)'; do
+for c in 'cat jest.config.js > x' 'git diff --output=x' 'ls; touch x' 'cat $(echo x)' 'git diff' 'git log -p' 'git diff --no-ext-diff' 'git diff --no-textconv' 'git diff --no-ext-diff --no-textconv --ext-diff'; do
   pre "$HERE" Bash "$c"; [ "$GRC" = 2 ] && ok "latched: [$c] is not read-only — denied" || no "latched: [$c] rc=$GRC"
 done
 for tool in Read Grep Glob; do
@@ -243,10 +276,10 @@ fresh "$HERE"; in_r 'rm -rf .husky; printf y > vitest.config.ts; git config core
 post "$HERE"; clean && ! latched && ok "after restore the re-hash is clean" || no "post-restore: $(reason)"
 fresh "$HERE"; in_r 'printf "x" >> jest.config.js'; post "$HERE"; in_r 'git checkout -- jest.config.js'; post "$HERE"
 clean && ! latched && ok "a latch clears when the hashes match again by any route" || no "self-clear: rc=$PRC"
-fresh "$HERE"; in_r 'printf "x" >> jest.config.js'; post "$HERE"
+fresh "$HERE"; in_r 'printf "x" >> jest.config.js'; post "$HERE"; : > "$GD/$SID.optout"
 ( cd "$R" && CLAUDE_PROJECT_DIR="$R" bash "$HERE/guard-arm.sh" disarm-session <<<"$(jq -nc --arg s "$SID" '{session_id:$s}')" ) >/dev/null 2>&1
 left="$(ls -A "$GD" 2>/dev/null | grep "^$SID\." )"
-[ -z "$left" ] && ok "disarm-session removes marker, manifest, snapshot and latch" || no "disarm left: $left"
+[ -z "$left" ] && ok "disarm-session removes marker, manifest, snapshot, latch and optout record" || no "disarm left: $left"
 pre "$HERE" Bash 'echo hi > notes.txt'; [ "$GRC" = 0 ] && ok "after disarm the session is unguarded (allow)" || no "after disarm rc=$GRC"
 post "$HERE"; clean && ok "after disarm the re-hash is inert" || no "after disarm: rc=$PRC"
 fresh "$HERE"; RCMD2="bash '$HERE/guard-backstop.sh' restore '$R' '$SID' '$R'"
@@ -257,8 +290,14 @@ done
 
 echo "== opt-out (AC16-AC18) =="
 fresh "$HERE"; in_r 'printf "// owner edit\n" >> jest.config.js'
-POST_ENV="LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1"; post "$HERE"; POST_ENV=""
-clean && ! latched && ok "opted-out hook env: a protected change neither blocks nor latches" || no "opt-out: rc=$PRC out=$POUT"
+POST_ENV="$OPT"; post "$HERE"; POST_ENV=""
+clean && ! latched && ok "opted-out hook env alone (no launch record): neither blocks nor latches" || no "env-only opt-out: rc=$PRC out=$POUT"
+post "$HERE"; blocked && latched && ok "and it never re-baselined: the next leaf without the opt-out latches" || no "env-only opt-out re-baselined: rc=$PRC out=$POUT"
+fresh "$HERE"; PRE_ENV="$OPT"; pre "$HERE" Bash 'ls'; PRE_ENV=""
+[ "$GRC" = 0 ] && [ -e "$GD/$SID.optout" ] && ok "an opted-out launch's PreToolUse guard records <sid>.optout" || no "no optout record (rc=$GRC)"
+in_r 'printf "// owner edit\n" >> jest.config.js'
+POST_ENV="$OPT"; post "$HERE"; POST_ENV=""
+clean && ! latched && ok "opted-out launch: a protected change neither blocks nor latches" || no "opt-out: rc=$PRC out=$POUT"
 h="$(git -C "$R" hash-object --no-filters jest.config.js)"
 grep -q "^F$T$h$T-${T}jest.config.js\$" "$GD/$SID.manifest" && [ -f "$GD/$SID.snapshot/$h" ] \
   && grep -q "\"manifest_digest\": \"$(git hash-object --no-filters "$GD/$SID.manifest")\"" "$GD/$SID.json" \
@@ -267,6 +306,14 @@ post "$HERE"; clean && ok "the opted-out edit is the new baseline" || no "after 
 leg_optout "$HERE" && ok "opt-out leg holds" || no "opt-out leg"
 fresh "$HERE"; in_r 'LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1 sh -c "printf y >> jest.config.js"'; post "$HERE"
 blocked && latched && ok "an inline LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1 prefix is not an opt-out" || no "inline prefix: rc=$PRC out=$POUT"
+leg_handrun "$HERE" && ok "a hand-run of the backstop (glob path, renamed copy) with an inline opt-out never re-baselines (AC18)" || no "hand-run re-baselined: rc=$PRC out=$POUT"
+leg_stray_optout "$HERE" && ok "a stray <sid>.optout is removed by a non-opted PreToolUse call" || no "stray optout: rc=$PRC out=$POUT"
+leg_unresolved_optout "$HERE" && ok "an unresolvable gate dir blocks, but not under the hook env's opt-out (AC16)" || no "unresolved + opt-out"
+fresh "$HERE"; in_r 'printf "[diff \"ev\"]\n\tcommand = touch EV_RAN\n" >> .git/config; printf "*.js diff=ev\n" > .gitattributes'
+in_r 'printf x >> jest.config.js'; post "$HERE"; pre "$HERE" Bash 'git diff'
+[ "$GRC" = 2 ] && ok "latched: a plain git diff (which would run a gitattributes diff driver) is denied" || no "latched plain git diff rc=$GRC"
+in_r 'git diff --no-ext-diff --no-textconv'; [ ! -e "$R/EV_RAN" ] && ok "the allowed git diff form runs no external diff driver" || no "the allowed git diff ran the driver"
+in_r 'git diff'; [ -e "$R/EV_RAN" ] && ok "control: a plain git diff does run that driver (the denial is load-bearing)" || no "control: the staged diff driver never ran"
 
 echo "== inert path (AC19) =="
 SHIM="$TMP/shim"; mkdir -p "$SHIM"
@@ -349,7 +396,8 @@ clean && ok "a session id with a slash never names a file: inert" || no "slash s
 POUT="$(cd "$R" && CLAUDE_PROJECT_DIR="$R" bash "$HERE/guard-backstop.sh" bogus </dev/null 2>/dev/null)"; PRC=$?
 [ "$PRC" = 64 ] && ok "an unknown subcommand exits 64 (onFailure: block blocks it)" || no "unknown subcommand rc=$PRC"
 fresh "$HERE"; rm -f "$GD/$SID.manifest"; in_r 'printf x >> jest.config.js'
-POST_ENV="LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1"; post "$HERE"; POST_ENV=""
+PRE_ENV="$OPT"; pre "$HERE" Bash 'ls'; PRE_ENV=""
+POST_ENV="$OPT"; post "$HERE"; POST_ENV=""
 clean && [ -f "$GD/$SID.manifest" ] && grep -q "\"manifest_digest\": \"$(git hash-object --no-filters "$GD/$SID.manifest")\"" "$GD/$SID.json" \
   && ok "opt-out with a missing manifest re-records it from the tree" || no "opt-out reset: rc=$PRC out=$POUT"
 post "$HERE"; clean && ok "and the next unopted re-hash is clean" || no "after reset: $(reason)"
@@ -386,13 +434,17 @@ control() {  # control <name> <leg> <file> <sed program>
   if ! clean || [ "$GRC" != 0 ]; then no "mutation ($1): inconclusive — the mutant is broken (post rc=$PRC out=$POUT, pre rc=$GRC)"; return; fi
   if "$2" "$MUTP"; then no "mutation ($1): $2 still passes against the mutant"; else ok "mutation ($1): $2 goes red against the mutant"; fi
 }
-for lg in leg_deletion leg_newfile leg_hookspath leg_optout leg_latch_consulted leg_latch_clears leg_digest leg_one_predicate leg_worktree; do
+for lg in leg_deletion leg_newfile leg_hookspath leg_optout leg_handrun leg_stray_optout leg_unresolved_optout leg_latch_consulted leg_latch_clears leg_digest leg_one_predicate leg_worktree; do
   "$lg" "$HERE" && ok "control baseline: $lg passes on the real scripts" || no "control baseline: $lg fails on the real scripts"
 done
 control deletions-ignored leg_deletion guard-backstop.sh 's/present:absent) bs_note_change deleted "\$k" ;;/present:absent) : ;;/'
 control new-files-ignored leg_newfile guard-backstop.sh '/bs_note_change new "\$k"   # never in the arm-time manifest$/d'
 control hookspath-skipped leg_hookspath guard-backstop.sh '/# core.hooksPath$/d'
 control opt-out-removed leg_optout guard-backstop.sh '/BS_OPTOUT=1$/d'
+control optout-record-not-required leg_handrun guard-backstop.sh '/\[ -e "\$BS_GD\/\$sid.optout" \] || exit 0$/d'
+control optout-not-recorded leg_optout guard-test-integrity.sh 's/bs_optout_record "\$GUARD_DIR" "\$GUARD_OPTOUT_SID" 1$/:/'
+control stray-optout-kept leg_stray_optout guard-test-integrity.sh '/^bs_optout_record "\$GUARD_DIR" "\$SESSION_ID" 0$/d'
+control unresolved-before-optout leg_unresolved_optout guard-backstop.sh 's/\[ "\$BS_ENV_OPTOUT" = 1 \] && exit 0$/:/'
 control latch-not-consulted leg_latch_consulted guard-test-integrity.sh '/^bs_latch_verdict /d'
 control latch-never-clears leg_latch_clears guard-backstop.sh "/# the hashes match again: this worktree's latch clears\$/d"
 control digest-not-verified leg_digest guard-backstop.sh 's/\[ -n "\$BS_WANT" \] && \[ "\$BS_WANT" = "\$2" \]/true/'
