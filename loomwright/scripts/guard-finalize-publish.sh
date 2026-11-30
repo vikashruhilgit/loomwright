@@ -76,10 +76,13 @@
 #       seed's `started_at`, the state.md mtime, the log mtime} is older than
 #       LOOMWRIGHT_STALE_RUN_SECONDS (default 86400; a non-integer override reads as the default).
 # CAN'T TELL => LIVE (the deny is unchanged): run-lock.sh missing, a non-zero exit or any other output,
-# `liveness` `alive`, jq missing, an unreadable log, a seed or timestamp that does not parse as strict
-# `YYYY-MM-DDTHH:MM:SSZ`, an mtime `find` cannot read, host mode unresolved or with no gate dir. The
-# rule is armed only once the command has been parsed (STALE_ARMED, after PUB_DIRS is final): step
-# (iii)'s jq-missing / payload-unparseable read keeps every sibling at face value. Unchanged and read
+# `liveness` `alive` or a `liveness` that changes across the `status` read, a held non-degraded lock
+# whose meta is empty, missing or unreadable (`liveness` `unknown`, `status` `LOCKED` with an empty
+# `pid=` or a non-numeric `age=`), jq missing or E1's jq exiting non-zero, an unreadable log, a seed or
+# timestamp that does not parse as strict `YYYY-MM-DDTHH:MM:SSZ`, an mtime `find` cannot read, host
+# mode unresolved or with no gate dir. The rule is armed only once the command has been parsed
+# (STALE_ARMED, after PUB_DIRS is final): step (iii)'s jq-missing / payload-unparseable read keeps
+# every sibling at face value. Unchanged and read
 # at face value: the session's own run root and the run root of every KNOWN publish target (inside
 # repo_gated too). Each STALE root prints exactly one stderr line per invocation,
 # `finalize_publish_guard: stale run at <root> (<signal>) not gating` (`session_end last` /
@@ -626,17 +629,24 @@ STALE_YES="$NL"; STALE_NO="$NL"; KNOWN_RR="$NL"; KNOWN_RR_DONE=0; KNOWN_RR_ALL=0
 # prints `dead` or `unknown`, and the lock is not a degraded TTL-only one (`pid_source=ppid`) still
 # inside its lease (`status`'s `age=<s>` below the `ttl_only=<N>s` of run-lock's own
 # `run_lock_degraded` line — the lease is read from that line, never restated here). run-lock.sh
-# missing, a non-zero exit or any other output returns LOCK_CANT_TELL.
+# missing, a non-zero exit or any other output returns LOCK_CANT_TELL. So does a HELD lock that is
+# not a degraded one and whose meta cannot be read — an empty `pid=` or a non-numeric `age=` (an
+# empty or unreadable meta: `liveness` prints `unknown` for it exactly as for no lock), or `liveness`
+# `unknown` while `status` reads LOCKED — and a `liveness` that changes across the `status` read (a
+# holder taking the lock between the two reads).
 lock_not_live() {
-  local _lv _st _ln _seen=0 _locked=0 _age="" _ttl=""
+  local _lv _lv2 _st _ln _seen=0 _locked=0 _age="" _ttl="" _pid=""
   [ -f "$HERE/run-lock.sh" ] || return "$LOCK_CANT_TELL"
   _lv="$("${BASH:-bash}" "$HERE/run-lock.sh" liveness --root "$1" 2>/dev/null)" || return "$LOCK_CANT_TELL"
   case "$_lv" in dead|unknown) ;; *) return "$LOCK_CANT_TELL" ;; esac
   _st="$("${BASH:-bash}" "$HERE/run-lock.sh" status --root "$1" 2>&1)" || return "$LOCK_CANT_TELL"
+  _lv2="$("${BASH:-bash}" "$HERE/run-lock.sh" liveness --root "$1" 2>/dev/null)" || return "$LOCK_CANT_TELL"
+  [ "$_lv2" = "$_lv" ] || return "$LOCK_CANT_TELL"
   while IFS= read -r _ln; do
     case "$_ln" in
       UNLOCKED) _seen=$((_seen + 1)) ;;
-      "LOCKED "*" age="*) _seen=$((_seen + 1)); _locked=1; _age="${_ln##* age=}" ;;
+      "LOCKED "*" pid="*" age="*) _seen=$((_seen + 1)); _locked=1; _age="${_ln##* age=}"
+        _pid="${_ln##* pid=}"; _pid="${_pid%% age=*}" ;;
       "run_lock_degraded: pid_source=ppid ttl_only="*s) _ttl="${_ln#run_lock_degraded: pid_source=ppid ttl_only=}"; _ttl="${_ttl%s}" ;;
       *) return "$LOCK_CANT_TELL" ;;
     esac
@@ -644,7 +654,14 @@ lock_not_live() {
 $_st
 EOF
   [ "$_seen" = 1 ] || return "$LOCK_CANT_TELL"
-  [ -n "$_ttl" ] || return 0
+  if [ -z "$_ttl" ]; then
+    [ "$_locked" = 1 ] || return 0
+    # a held, non-degraded lock is not-live only on a readable meta naming a dead holder
+    [ "$_lv" = dead ] || return "$LOCK_CANT_TELL"
+    case "$_pid" in ''|*[!0-9]*) return "$LOCK_CANT_TELL" ;; esac
+    case "$_age" in ''|*[!0-9]*) return "$LOCK_CANT_TELL" ;; esac
+    return 0
+  fi
   # a degraded line belongs to a held lock with a readable lease and age (`age=-1`: unreadable ts)
   [ "$_locked" = 1 ] || return "$LOCK_CANT_TELL"
   case "$_ttl" in ''|*[!0-9]*) return "$LOCK_CANT_TELL" ;; esac
@@ -705,7 +722,10 @@ stale_signal() {
   if [ -e "$_log" ]; then [ -f "$_log" ] && [ -r "$_log" ] || return 1; fi
   # (3) a positive end signal. E1 mirrors build-state.sh's LAST_RELEVANT_EVENT filter, `.event` only.
   if [ -f "$_log" ]; then
-    _ev="$(jq -R -r 'fromjson? | select(.event? == "session_end" or .event? == "subtask_complete") | .event' "$_log" 2>/dev/null | tail -1)"
+    # a jq that fails part-way could print an early `session_end` alone: a non-zero exit reads LIVE
+    _ev="$(jq -R -r 'fromjson? | select(.event? == "session_end" or .event? == "subtask_complete") | .event' "$_log" 2>/dev/null)" \
+      || return 1
+    _ev="${_ev##*"$NL"}"
     [ "$_ev" = session_end ] && { printf 'session_end last'; return 0; }   # E1
   fi
   e2_inactive "$_log" && { printf 'inactive over %ss' "$E2_SECONDS"; return 0; }   # E2

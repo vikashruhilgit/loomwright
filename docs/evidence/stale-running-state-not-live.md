@@ -39,7 +39,14 @@ positive evidence and treats anything it cannot read as live.
   live (leg L4).
 - **Everything unreadable stays LIVE.** These all leave the deny unchanged: `run-lock.sh` missing, a non-zero
   exit or any other output (`LOCK_CANT_TELL=1`, a literal that no environment variable can override), and
-  `liveness` printing `alive`. So do jq missing, an unreadable log, a log `ts` or seed `started_at` that is not
+  `liveness` printing `alive`, or a `liveness` that changes across the `status` read. So does a HELD,
+  non-degraded lock whose meta cannot be read: an empty meta (it exists between `take_lock`'s O_EXCL create and
+  `write_meta`, and stays when `write_meta` fails), a lock dir with no meta file, or a `chmod 000` meta.
+  `run-lock.sh` prints `liveness unknown` for those exactly as for no lock, and `status` prints
+  `LOCKED owner= pid= age=-1` with no degraded line, so a held lock is not-live only when its meta is readable
+  and names a dead holder (`liveness dead`, a numeric `pid=` and `age=`; leg L9, control m9). So do jq missing,
+  E1's jq exiting non-zero (a part-way failure could have printed an early `session_end` alone; leg L10, control
+  m10), an unreadable log, a log `ts` or seed `started_at` that is not
   strict `YYYY-MM-DDTHH:MM:SSZ`, an mtime `find` cannot read, and host mode unresolved or with no gate dir. A
   command the guard could not parse is covered too: the rule is armed (`STALE_ARMED=1`) only after `PUB_DIRS` is
   final, so step (iii)'s jq-missing / payload-unparseable `gated_resolve` reads every sibling at face value

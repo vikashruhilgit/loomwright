@@ -51,8 +51,9 @@
 # walk is passed as STALE when its own log ends in session_end (L1, also through the CHECK_ROOTS loop)
 # or all its activity is older than LOOMWRIGHT_STALE_RUN_SECONDS (L2, each source pinned) with no live
 # run.lock; it stays LIVE (denied) with a live lock (L3), fresh evidence (L4), run-lock.sh missing (L5),
-# a degraded lock inside its lease (L7), an unparseable timestamp, and for a command the guard could not
-# parse (L8); a KNOWN target in that sibling stays gated (L6). Controls m1-m8, one per rule part.
+# a degraded lock inside its lease (L7), an unparseable timestamp, for a command the guard could not
+# parse (L8), a held lock whose meta is empty, missing or unreadable (L9) and an E1 jq that exits
+# non-zero (L10); a KNOWN target in that sibling stays gated (L6). Controls m1-m10, one per rule part.
 #
 # HARNESS RULE: never pipe a producer into the guard — the inert paths exit 0 without reading stdin,
 # so a piped `jq` can hit EPIPE and pipefail turns that race into a spurious rc 2/141; build the
@@ -1806,6 +1807,61 @@ run_guard_err "$L1_PRI" "$PL8"
   && ok "L8: unparseable payload, stale-looking sibling -> still denied guard_unavailable: payload unparseable" || no "L8: rc=$RC out=$OUT err=$ERR"
 mutant m8-armed 's/^STALE_ARMED=0$/STALE_ARMED=1/'
 run_guard_err "$L1_PRI" "$PL8" "$MUTF"; control "m8: stale rule armed from the start -> L8 allowed through perm_fallback" 0
+
+# L9 — a HELD (non-degraded) run.lock whose meta cannot be read, session_end last: run-lock.sh prints
+# `liveness unknown` (as for no lock) and `status` `LOCKED owner= pid= age=-1` with no degraded line ->
+# cannot tell -> LIVE, denied. An empty meta exists between take_lock's O_EXCL create and write_meta.
+stale_sib done; sib_ended
+mkdir -p "$SSIB/.supervisor/run.lock"; : > "$SSIB/.supervisor/run.lock/meta"
+PL9="$(payload_full "$UNKCMD" cc-uuid-1 "$SPRI")"
+L9ST="$("$REALBASH" "$HERE/run-lock.sh" status --root "$SSIB" 2>&1)"
+[ "$("$REALBASH" "$HERE/run-lock.sh" liveness --root "$SSIB" 2>/dev/null)" = unknown ] && grep -q '^LOCKED ' <<<"$L9ST" \
+  && ! grep -q '^run_lock_degraded' <<<"$L9ST" \
+  && ok "L9 fixture: empty meta -> liveness unknown, status LOCKED, no degraded line" || no "L9 fixture: $L9ST"
+run_guard_err "$SPRI" "$PL9"
+[ "$RC" = 2 ] && grep -qF "plugin session $SSID" <<<"$OUT" && [ "$(stale_lines)" = 0 ] \
+  && ok "L9: held lock with an empty meta, session_end last -> LIVE, denied" || no "L9 empty meta: rc=$RC out=$OUT err=$ERR"
+mutant m9-held-meta 's/^    \[ "\$_locked" = 1 \] || return 0$/    return 0/'
+run_guard_err "$SPRI" "$PL9" "$MUTF"; control "m9: a held non-degraded lock read as not live -> L9 allowed" 0
+# the lock dir with no meta file at all (between mkdir and the create) -> LIVE, denied
+rm -f "$SSIB/.supervisor/run.lock/meta"
+run_guard_err "$SPRI" "$PL9"
+[ "$RC" = 2 ] && [ "$(stale_lines)" = 0 ] && ok "L9: held lock dir with no meta file -> LIVE, denied" || no "L9 no meta: rc=$RC err=$ERR"
+# an unreadable (chmod 000) meta naming a live holder -> LIVE, denied (chmod is no barrier to root)
+sleep 300 >/dev/null 2>&1 &
+HOLDER=$!
+printf 'pid\t%s\nowner\tsupervisor\nsession_id\t%s\nts\t%s\npid_source\tholder_env\n' "$HOLDER" "$SSID" "$(date +%s)" > "$SSIB/.supervisor/run.lock/meta"
+chmod 000 "$SSIB/.supervisor/run.lock/meta"
+if [ "$(id -u)" != 0 ] && ! [ -r "$SSIB/.supervisor/run.lock/meta" ]; then
+  run_guard_err "$SPRI" "$PL9"
+  [ "$RC" = 2 ] && [ "$(stale_lines)" = 0 ] && ok "L9: held lock with an unreadable (chmod 000) meta -> LIVE, denied" || no "L9 chmod 000: rc=$RC err=$ERR"
+else
+  ok "L9: chmod 000 leg skipped (running as root: the meta stays readable)"
+fi
+chmod 600 "$SSIB/.supervisor/run.lock/meta"
+run_guard_err "$SPRI" "$PL9"
+[ "$RC" = 2 ] && [ "$(stale_lines)" = 0 ] && ok "L9 control: the same meta readable -> liveness alive, denied" || no "L9 readable live: rc=$RC err=$ERR"
+kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null; HOLDER=""
+# control: a readable meta naming a DEAD holder is a definite no-live-holder -> stale, allowed
+( exit 0 ) & DEADPID=$!; wait "$DEADPID" 2>/dev/null
+printf 'pid\t%s\nowner\tsupervisor\nsession_id\t%s\nts\t%s\npid_source\tholder_env\n' "$DEADPID" "$SSID" "$(date +%s)" > "$SSIB/.supervisor/run.lock/meta"
+[ "$("$REALBASH" "$HERE/run-lock.sh" liveness --root "$SSIB" 2>/dev/null)" = dead ] \
+  && ok "L9 control fixture: a readable meta naming a dead pid -> liveness dead" || no "L9 control fixture: not dead"
+run_guard_err "$SPRI" "$PL9"
+[ "$RC" = 0 ] && [ -z "$OUT" ] && [ "$ERR" = "$(EXPECT_E1_LINE)" ] \
+  && ok "L9 control: a held lock naming a dead holder -> stale, allowed" || no "L9 dead holder: rc=$RC out=$OUT err=$ERR"
+
+# L10 — E1's jq exits non-zero (a PATH jq wrapper that prints session_end, then fails): the partial
+# output is not an end signal -> LIVE (E2 cannot fire on fresh evidence), denied
+stale_sib done; sib_ended
+FJQ="$TMP/failjq"; mkdir -p "$FJQ"; RJQ="$(command -v jq)"
+printf '#!/bin/sh\ncase "$*" in *subtask_complete*) echo session_end; exit 5 ;; esac\nexec "%s" "$@"\n' "$RJQ" > "$FJQ/jq"; chmod +x "$FJQ/jq"
+PL10="$(payload_full "$UNKCMD" cc-uuid-1 "$SPRI")"
+OUT="$(PATH="$FJQ:$PATH" CLAUDE_PROJECT_DIR="$SPRI" "$REALBASH" "$GUARD" 2>"$TMP/stale.err" <<<"$PL10")"; RC=$?; ERR="$(cat "$TMP/stale.err" 2>/dev/null)"
+[ "$RC" = 2 ] && [ "$(stale_lines)" = 0 ] && ok "L10: E1's jq fails after printing session_end -> LIVE, denied" || no "L10: rc=$RC err=$ERR"
+mutant m10-e1-status 's/^      || return 1$/      || true/'
+OUT="$(PATH="$FJQ:$PATH" CLAUDE_PROJECT_DIR="$SPRI" "$REALBASH" "$MUTF" 2>"$TMP/stale.err" <<<"$PL10")"; RC=$?
+control "m10: E1's jq exit status ignored -> L10 allowed" 0
 
 echo
 echo "RESULT: $pass passed, $fail failed"
