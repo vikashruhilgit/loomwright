@@ -47,6 +47,13 @@
 # complex ${…}, a marker byte, a stdin shell, a here-doc) falls back; a mutation control per rule, each
 # naming the path it pins (the scanner or the fallback). Changed cases: docs/evidence/finalize-publish-quote-aware-split.md.
 #
+# Stale walk-only roots (#1048): a sibling worktree's `running` state.md reached only by the repo-wide
+# walk is passed as STALE when its own log ends in session_end (L1, also through the CHECK_ROOTS loop)
+# or all its activity is older than LOOMWRIGHT_STALE_RUN_SECONDS (L2, each source pinned) with no live
+# run.lock; it stays LIVE (denied) with a live lock (L3), fresh evidence (L4), run-lock.sh missing (L5),
+# a degraded lock inside its lease (L7), an unparseable timestamp, and for a command the guard could not
+# parse (L8); a KNOWN target in that sibling stays gated (L6). Controls m1-m8, one per rule part.
+#
 # HARNESS RULE: never pipe a producer into the guard — the inert paths exit 0 without reading stdin,
 # so a piped `jq` can hit EPIPE and pipefail turns that race into a spurious rc 2/141; build the
 # payload into a variable and feed it with a here-string (`<<<"$p"`).
@@ -68,7 +75,9 @@ for c in jq git; do command -v "$c" >/dev/null 2>&1 || { echo "FATAL $c required
 [ -f "$GUARD" ] || { echo "FATAL missing $GUARD" >&2; exit 1; }
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/guard-finalize-publish.XXXXXX")"
-trap 'rm -rf "$TMP"' EXIT
+# HOLDER: the long-lived process the #1048 live-lock leg holds a run.lock as; killed on exit
+HOLDER=""
+trap '[ -n "$HOLDER" ] && kill "$HOLDER" 2>/dev/null; rm -rf "$TMP"' EXIT
 
 PSID="plugsess-0001"
 BR="feature/x"
@@ -1609,6 +1618,194 @@ mutant m-937-main 's/^    roots="\$top"$/    roots="$top$NL$(lw_repo_main "$d" 2
 run_guard_json "$W937" "$(payload_full "git push -u origin fix/own" cc-uuid-1 "$W937")" "$MUTF"
 [ "$MUTOK" = 1 ] && [ "$RC" = 2 ] && ok "mutation (#937 roots): adding the target's first listed worktree back denies the foreign worktree's own push" \
   || no "mutation (#937 roots): inconclusive (changed=$MUTOK rc=$RC)"
+
+echo "== #1048: a walk-only sibling's stale 'running' state.md does not gate an unknown target =="
+# A primary checkout plus a linked worktree holding its OWN run (unmarked: its own run root) whose
+# state.md reads `running`. The publish's target is unknown (`cd "$D"`: a variable), so the sibling is
+# reached only by the repo-wide walk. STALE needs (1) no pending spawn, (2) no live run.lock holder and
+# (3) E1 (session_end last in its own log) or E2 (every activity source older than the threshold).
+unset LOOMWRIGHT_STALE_RUN_SECONDS
+cp "$HERE/run-lock.sh" "$TMP/"   # the mutants below run from $TMP and need the lock reader too
+SSID="plugsess-dead-0001"; SBR="feature/dead"; SN=0
+# stale_sib <primary status> — sets SPRI (the primary), SSIB (the sibling's run root, as git reports it)
+stale_sib() {
+  local w
+  SN=$((SN + 1)); SPRI="$(new_repo "$1")"; w="$TMP/wt-stale-$SN"
+  ( cd "$SPRI" && git worktree add -q -b "$SBR" "$w" ) >/dev/null 2>&1
+  SSIB="$(git -C "$w" rev-parse --path-format=absolute --show-toplevel 2>/dev/null)"
+  mkdir -p "$SSIB/.supervisor/logs"
+  printf '# State\n\n## Session\n- session_id: %s\n- branch: %s\n- status: running\n' "$SSID" "$SBR" > "$SSIB/.supervisor/state.md"
+  printf '{"event":"session_start","session_id":"%s","cc_session_id":"cc-dead-1"}\n' "$SSID" > "$SSIB/.supervisor/logs/$SSID.jsonl"
+}
+# sib_ended — the sibling's own log ends in session_end (E1), followed by a drain's rows
+sib_ended() {
+  printf '{"event":"subtask_complete","session_id":"%s"}\n{"event":"session_end","type":"session_end","session_id":"%s","status":"completed"}\n{"event":"agent_lifecycle","state":"ended","agent_id":"d1"}\n' \
+    "$SSID" "$SSID" >> "$SSIB/.supervisor/logs/$SSID.jsonl"
+}
+# run_guard_err <project dir> <payload> [script] -> RC / OUT (stdout) / ERR (stderr)
+run_guard_err() { OUT="$(CLAUDE_PROJECT_DIR="$1" "$REALBASH" "${3:-$GUARD}" 2>"$TMP/stale.err" <<<"$2")"; RC=$?; ERR="$(cat "$TMP/stale.err" 2>/dev/null)"; }
+stale_lines() { printf '%s\n' "$ERR" | grep -c 'finalize_publish_guard: stale run at '; }
+# control <label> <want rc> — the mutant must be a real, valid change and give <want rc>
+control() {
+  if [ "$MUTOK" = 1 ] && [ -s "$MUTF" ] && bash -n "$MUTF" 2>/dev/null && [ "$RC" = "$2" ]; then ok "mutation ($1)"
+  else no "mutation ($1): inconclusive (changed=$MUTOK rc=$RC want $2)"; fi
+}
+UNKCMD='cd "$D" && gh pr create -R octo/other --title t --body b'
+EXPECT_E1_LINE() { printf 'finalize_publish_guard: stale run at %s (session_end last) not gating' "$SSIB"; }
+
+# L1 — session_end last, no lock: allowed, one stale line, empty stdout; the sibling is not written
+stale_sib done; sib_ended; PL1="$(payload_full "$UNKCMD" cc-uuid-1 "$SPRI")"
+SNAP1="$(find "$SSIB/.supervisor" -type f -exec cksum {} \; 2>/dev/null | sort)"
+run_guard_err "$SPRI" "$PL1"
+[ "$RC" = 0 ] && [ -z "$OUT" ] && [ "$ERR" = "$(EXPECT_E1_LINE)" ] \
+  && ok "L1: walk-only sibling, session_end last, no lock -> unknown target allowed, one stale line, empty stdout" \
+  || no "L1: rc=$RC out=$OUT err=$ERR"
+[ "$SNAP1" = "$(find "$SSIB/.supervisor" -type f -exec cksum {} \; 2>/dev/null | sort)" ] \
+  && ok "L1: the guard writes nothing at the stale root" || no "L1: the stale root's .supervisor changed"
+L1_PRI="$SPRI"; L1_SIB="$SSIB"
+mutant m3-no-e1 '/\[ "\$_ev" = session_end \]/d'
+run_guard_err "$L1_PRI" "$PL1" "$MUTF"; control "m3: E1 dropped -> L1 denied (fresh evidence, E2 cannot fire)" 2
+
+# L1 through the CHECK_ROOTS loop: the primary's own run is live and holds a marker at HEAD
+stale_sib running; sib_ended; settle_children "$SPRI"; write_marker "$SPRI"
+run_guard_err "$SPRI" "$(payload_full "$UNKCMD" cc-uuid-1 "$SPRI")"
+[ "$RC" = 0 ] && [ -z "$OUT" ] && [ "$ERR" = "$(EXPECT_E1_LINE)" ] \
+  && ok "L1 (loop path): live primary with its marker + a stale walk-only sibling -> allowed, one stale line" \
+  || no "L1 loop path: rc=$RC out=$OUT err=$ERR"
+# ...and the primary's own root is still read at face value: its marker gone -> denied
+rm -f "$SPRI/.supervisor/logs/$PSID.finalize-gate"
+run_guard_err "$SPRI" "$(payload_full "$UNKCMD" cc-uuid-1 "$SPRI")"
+[ "$RC" = 2 ] && grep -qF "plugin session $PSID" <<<"$OUT" \
+  && ok "L1 (loop path): the session's own live root is unchanged -> denied without its marker" || no "L1 own root: rc=$RC out=$OUT"
+# two walk-only siblings, the stale one listed first and a fresh live one: denied by the fresh one,
+# and the stale root's line is printed once although repo_gated and the loop both judge it
+stale_sib done; sib_ended
+FW="$TMP/wt-z-fresh-$SN"; ( cd "$SPRI" && git worktree add -q -b feature/fresh "$FW" ) >/dev/null 2>&1
+FWT_ROOT="$(git -C "$FW" rev-parse --path-format=absolute --show-toplevel 2>/dev/null)"
+WTL="$(git -C "$SPRI" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')"
+[ "$(printf '%s\n' "$WTL" | grep -nxF "$SSIB" | cut -d: -f1)" -lt "$(printf '%s\n' "$WTL" | grep -nxF "$FWT_ROOT" | cut -d: -f1)" ] 2>/dev/null \
+  && ok "fixture: the stale sibling is listed before the fresh one (both judges reach it)" || no "fixture: worktree order is not stale-then-fresh: $WTL"
+mkdir -p "$FW/.supervisor/logs"
+printf '# State\n\n## Session\n- session_id: plugsess-fresh-1\n- branch: feature/fresh\n- status: running\n' > "$FW/.supervisor/state.md"
+printf '{"event":"session_start","session_id":"plugsess-fresh-1","cc_session_id":"cc-fresh"}\n' > "$FW/.supervisor/logs/plugsess-fresh-1.jsonl"
+run_guard_err "$SPRI" "$(payload_full "$UNKCMD" cc-uuid-1 "$SPRI")"
+[ "$RC" = 2 ] && grep -qF "plugin session plugsess-fresh-1" <<<"$OUT" && [ "$(stale_lines)" = 1 ] \
+  && ok "stale + fresh siblings -> denied by the fresh live run; the stale line is printed exactly once" \
+  || no "stale + fresh siblings: rc=$RC stale_lines=$(stale_lines) out=$OUT"
+
+# L2 — no session_end, every E2 source older than the threshold, no lock: allowed (E2)
+stale_sib done
+printf '{"event":"agent_lifecycle","state":"ended","agent_id":"x","ts":"2020-01-01T00:00:00Z"}\n' >> "$SSIB/.supervisor/logs/$SSID.jsonl"
+printf 'cc_session_id=cc-dead-1\nsession_id=%s\nstarted_at=2020-01-01T00:00:00Z\n' "$SSID" > "$SSIB/.supervisor/logs/$SSID.owner"
+touch -t 202001010000 "$SSIB/.supervisor/state.md" "$SSIB/.supervisor/logs/$SSID.jsonl" "$SSIB/.supervisor/logs/$SSID.owner"
+PL2="$(payload_full "$UNKCMD" cc-uuid-1 "$SPRI")"
+export LOOMWRIGHT_STALE_RUN_SECONDS=3600
+run_guard_err "$SPRI" "$PL2"
+[ "$RC" = 0 ] && [ -z "$OUT" ] && [ "$ERR" = "finalize_publish_guard: stale run at $SSIB (inactive over 3600s) not gating" ] \
+  && ok "L2: no session_end, every activity source older than LOOMWRIGHT_STALE_RUN_SECONDS, no lock -> allowed (E2)" \
+  || no "L2: rc=$RC out=$OUT err=$ERR"
+mutant m7-no-e2 '/e2_inactive "\$_log" && {/d'
+run_guard_err "$SPRI" "$PL2" "$MUTF"; control "m7: E2 dropped -> L2 denied" 2
+L2_PRI="$SPRI"; L2_SIB="$SSIB"
+# each E2 source counts: one fresh source keeps the run LIVE
+for src in log-ts seed state-mtime log-mtime; do
+  stale_sib done
+  ts="2020-01-01T00:00:00Z"; sa="2020-01-01T00:00:00Z"
+  [ "$src" = log-ts ] && ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  [ "$src" = seed ] && sa="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  printf '{"event":"agent_lifecycle","agent_id":"x","ts":"%s"}\n' "$ts" >> "$SSIB/.supervisor/logs/$SSID.jsonl"
+  printf 'cc_session_id=cc-dead-1\nsession_id=%s\nstarted_at=%s\n' "$SSID" "$sa" > "$SSIB/.supervisor/logs/$SSID.owner"
+  touch -t 202001010000 "$SSIB/.supervisor/state.md" "$SSIB/.supervisor/logs/$SSID.jsonl"
+  [ "$src" = state-mtime ] && touch "$SSIB/.supervisor/state.md"
+  [ "$src" = log-mtime ] && touch "$SSIB/.supervisor/logs/$SSID.jsonl"
+  run_guard_err "$SPRI" "$(payload_full "$UNKCMD" cc-uuid-1 "$SPRI")"
+  [ "$RC" = 2 ] && [ "$(stale_lines)" = 0 ] && ok "E2: only the $src source fresh -> still LIVE, denied" || no "E2 $src fresh: rc=$RC err=$ERR"
+done
+# a timestamp that does not parse as strict ISO -> cannot tell -> LIVE
+stale_sib done
+printf '{"event":"agent_lifecycle","agent_id":"x","ts":"2020-01-01 00:00:00"}\n' >> "$SSIB/.supervisor/logs/$SSID.jsonl"
+touch -t 202001010000 "$SSIB/.supervisor/state.md" "$SSIB/.supervisor/logs/$SSID.jsonl"
+run_guard_err "$SPRI" "$(payload_full "$UNKCMD" cc-uuid-1 "$SPRI")"
+[ "$RC" = 2 ] && ok "E2: an unparseable log ts with every mtime old -> LIVE, denied" || no "E2 unparseable ts: rc=$RC err=$ERR"
+printf 'cc_session_id=cc-dead-1\nsession_id=%s\nstarted_at=yesterday\n' "$SSID" > "$SSIB/.supervisor/logs/$SSID.owner"
+sed -i.bak '$d' "$SSIB/.supervisor/logs/$SSID.jsonl"; rm -f "$SSIB/.supervisor/logs/$SSID.jsonl.bak"
+touch -t 202001010000 "$SSIB/.supervisor/state.md" "$SSIB/.supervisor/logs/$SSID.jsonl" "$SSIB/.supervisor/logs/$SSID.owner"
+run_guard_err "$SPRI" "$(payload_full "$UNKCMD" cc-uuid-1 "$SPRI")"
+[ "$RC" = 2 ] && ok "E2: a seed started_at that does not parse -> LIVE, denied" || no "E2 unparseable seed: rc=$RC err=$ERR"
+unset LOOMWRIGHT_STALE_RUN_SECONDS
+
+# L3 — a LIVE run.lock (held as a long-lived process this suite owns) + session_end last: denied
+stale_sib done; sib_ended
+sleep 300 >/dev/null 2>&1 &
+HOLDER=$!
+LOOMWRIGHT_HOLDER_PID="$HOLDER" "$REALBASH" "$HERE/run-lock.sh" acquire --owner supervisor --session-id "$SSID" --root "$SSIB" >/dev/null 2>&1
+[ "$("$REALBASH" "$HERE/run-lock.sh" liveness --root "$SSIB" 2>/dev/null)" = alive ] \
+  && ok "L3 fixture: the sibling's run.lock reads alive" || no "L3 fixture: run.lock is not alive"
+PL3="$(payload_full "$UNKCMD" cc-uuid-1 "$SPRI")"
+run_guard_err "$SPRI" "$PL3"
+[ "$RC" = 2 ] && grep -qF "plugin session $SSID" <<<"$OUT" && [ "$(stale_lines)" = 0 ] \
+  && ok "L3: live run.lock at the sibling, session_end last -> still denied" || no "L3: rc=$RC out=$OUT err=$ERR"
+mutant m1-stale-all 's/^root_is_stale() {$/root_is_stale() { return 0/'
+run_guard_err "$SPRI" "$PL3" "$MUTF"; control "m1: every walk-only running root stale -> L3 allowed" 0
+mutant m2-no-lock '/lock_not_live "\$1" || return 1/d'
+run_guard_err "$SPRI" "$PL3" "$MUTF"; control "m2: the lock ignored -> L3 allowed" 0
+kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null; HOLDER=""
+
+# L4 — fresh evidence, no session_end, no lock: cannot tell the run ended -> denied
+stale_sib done
+run_guard_err "$SPRI" "$(payload_full "$UNKCMD" cc-uuid-1 "$SPRI")"
+[ "$RC" = 2 ] && grep -qF "plugin session $SSID" <<<"$OUT" && [ "$(stale_lines)" = 0 ] \
+  && ok "L4: fresh evidence, no session_end, no lock -> still denied" || no "L4: rc=$RC out=$OUT err=$ERR"
+
+# L5 — run-lock.sh unavailable (a guard copy whose \$HERE lacks it, every other helper there) -> denied
+NORL="$TMP/no-run-lock"; mkdir -p "$NORL"
+for f in "$HERE"/*.sh; do [ "${f##*/}" = run-lock.sh ] || ln -s "$f" "$NORL/${f##*/}"; done
+run_guard_err "$L1_PRI" "$PL1" "$NORL/guard-finalize-publish.sh"
+[ "$RC" = 2 ] && grep -qF "plugin session $SSID" <<<"$OUT" \
+  && ok "L5: run-lock.sh unavailable, session_end last -> LIVE, denied" || no "L5: rc=$RC out=$OUT err=$ERR"
+mutant m4-canttell 's/^LOCK_CANT_TELL=1$/LOCK_CANT_TELL=0/'
+cp "$MUTF" "$NORL/m4.sh"
+run_guard_err "$L1_PRI" "$PL1" "$NORL/m4.sh"; control "m4: can't-tell lock read taken as stale -> L5 allowed" 0
+
+# L6 — a KNOWN target in the sibling run's checkout on its branch, from the primary whose own run is
+# not live (it reaches repo_gated): still denied, whatever the corroboration
+stale_sib done; sib_ended
+PL6="$(payload_full "cd $SSIB && git push -u origin $SBR" cc-uuid-1 "$SPRI")"
+run_guard_err "$SPRI" "$PL6"
+[ "$RC" = 2 ] && grep -qF "plugin session $SSID" <<<"$OUT" && [ "$(stale_lines)" = 0 ] \
+  && ok "L6: known target in a stale-looking sibling's checkout on its branch -> still denied" || no "L6: rc=$RC out=$OUT err=$ERR"
+mutant m5-known 's/ \&\& ! root_is_known_target "\$_r"//'
+run_guard_err "$SPRI" "$PL6" "$MUTF"; control "m5: known-target roots not excluded in repo_gated -> L6 allowed" 0
+
+# L7 — a degraded (pid_source ppid) lock with an empty / dead pid, inside its lease: alive -> denied
+stale_sib done; sib_ended
+mkdir -p "$SSIB/.supervisor/run.lock"
+printf 'pid\t\nowner\tsupervisor\nsession_id\t%s\nts\t%s\npid_source\tppid\n' "$SSID" "$(date +%s)" > "$SSIB/.supervisor/run.lock/meta"
+PL7="$(payload_full "$UNKCMD" cc-uuid-1 "$SPRI")"
+L7ST="$("$REALBASH" "$HERE/run-lock.sh" status --root "$SSIB" 2>&1)"
+[ "$("$REALBASH" "$HERE/run-lock.sh" liveness --root "$SSIB" 2>/dev/null)" = unknown ] && grep -q '^run_lock_degraded: pid_source=ppid ttl_only=' <<<"$L7ST" \
+  && ok "L7 fixture: liveness unknown, status carries the degraded line" || no "L7 fixture: $L7ST"
+run_guard_err "$SPRI" "$PL7"
+[ "$RC" = 2 ] && [ "$(stale_lines)" = 0 ] && ok "L7: degraded young lock (empty pid), session_end last -> still denied" || no "L7: rc=$RC out=$OUT err=$ERR"
+mutant m6-lease '/\[ "\$_age" -lt "\$_ttl" \] \&\& return 1/d'
+run_guard_err "$SPRI" "$PL7" "$MUTF"; control "m6: degraded-lease exception dropped -> L7 allowed" 0
+( exit 0 ) & DEADPID=$!; wait "$DEADPID" 2>/dev/null
+printf 'pid\t%s\nowner\tsupervisor\nsession_id\t%s\nts\t%s\npid_source\tppid\n' "$DEADPID" "$SSID" "$(date +%s)" > "$SSIB/.supervisor/run.lock/meta"
+run_guard_err "$SPRI" "$PL7"
+[ "$RC" = 2 ] && ok "L7: degraded young lock (dead pid) -> still denied" || no "L7 dead pid: rc=$RC err=$ERR"
+# control: the same degraded lock PAST its lease is no live holder -> stale, allowed
+printf 'pid\t\nowner\tsupervisor\nsession_id\t%s\nts\t%s\npid_source\tppid\n' "$SSID" "$(( $(date +%s) - 86400 ))" > "$SSIB/.supervisor/run.lock/meta"
+run_guard_err "$SPRI" "$PL7"
+[ "$RC" = 0 ] && [ "$ERR" = "$(EXPECT_E1_LINE)" ] && ok "L7 control: the degraded lock past its lease -> stale, allowed" || no "L7 past lease: rc=$RC err=$ERR"
+
+# L8 — the L1 sibling (stale by E1, no lock) with a payload that says push but is not JSON, from a
+# primary whose own run is not live: step (iii) reads siblings at face value -> denied
+PL8='{"tool_input":{"command":"git push"'
+run_guard_err "$L1_PRI" "$PL8"
+[ "$RC" = 2 ] && grep -qF "guard_unavailable: payload unparseable" <<<"$OUT" && [ "$(stale_lines)" = 0 ] \
+  && ok "L8: unparseable payload, stale-looking sibling -> still denied guard_unavailable: payload unparseable" || no "L8: rc=$RC out=$OUT err=$ERR"
+mutant m8-armed 's/^STALE_ARMED=0$/STALE_ARMED=1/'
+run_guard_err "$L1_PRI" "$PL8" "$MUTF"; control "m8: stale rule armed from the start -> L8 allowed through perm_fallback" 0
 
 echo
 echo "RESULT: $pass passed, $fail failed"

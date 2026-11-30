@@ -965,6 +965,90 @@ else
   ok "case34 no state.md created when none existed"
 fi
 
+# ---- #1048 cause A1: the reproject trigger reads the WHOLE log ----------------
+# scratch_scripts <mutant name> <sed program> <script basename> — a scratch dir holding a symlink to
+# every script beside this suite, with <script basename> replaced by a sed-mutated copy. Sets
+# SCRATCH (the dir) and MUTOK=1 only when sed changed the script and the copy is non-empty valid bash.
+# Called in the current shell (never inside $( )), so both reach the caller.
+scratch_scripts() {
+  local d f
+  d="$(mktemp -d)"; d="$(cd "$d" && pwd -P)"; CLEANUP_DIRS+=("$d")
+  for f in "$SCRIPT_DIR"/*; do ln -s "$f" "$d/${f##*/}" 2>/dev/null || true; done
+  rm -f "$d/$3"
+  sed "$2" "$SCRIPT_DIR/$3" > "$d/$3"
+  if cmp -s "$d/$3" "$SCRIPT_DIR/$3" || [ ! -s "$d/$3" ] || ! bash -n "$d/$3" 2>/dev/null; then MUTOK=0; else MUTOK=1; fi
+  SCRATCH="$d"
+}
+# a34_fixture <sid> <tail rows...> — a repo whose state.md was projected `running` from one
+# subtask_complete, then the given rows were appended to its log WITHOUT a re-projection (the run's
+# completion tail, then whatever a later drain appends). Echoes the repo.
+a34_fixture() {
+  local sid="$1" r row; shift
+  r="$(init_repo "feature/$sid")"
+  mkdir -p "$r/.supervisor/logs"
+  echo "{\"event\":\"subtask_complete\",\"type\":\"subtask_complete\",\"session_id\":\"$sid\"}" > "$r/.supervisor/logs/$sid.jsonl"
+  bash "$PROJECTOR" "$sid" "$r" >/dev/null 2>&1
+  for row in "$@"; do printf '%s\n' "$row" >> "$r/.supervisor/logs/$sid.jsonl"; done
+  printf '%s' "$r"
+}
+st34() { sed -nE 's/^- status:[[:space:]]*//p' "$1/.supervisor/state.md"; }
+LIFECYCLE21=()
+for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21; do
+  LIFECYCLE21+=("{\"event\":\"agent_lifecycle\",\"state\":\"ended\",\"agent_id\":\"drain-$_i\",\"seam\":\"subagent_stop\"}")
+done
+END34='{"event":"session_end","type":"session_end","session_id":"SID","status":"completed_with_escalation"}'
+
+echo "== 34b. reproject-state-on-terminal.sh: 21 rows after session_end no longer hide it (#1048 A1) =="
+REPO34B="$(a34_fixture sid-case34b "${END34/SID/sid-case34b}" "${LIFECYCLE21[@]}")"
+assert_eq "case34b pre-condition: running, with 21 lines after the session_end" "running|21" \
+  "$(st34 "$REPO34B")|$(sed -n '/"session_end"/,$p' "$REPO34B/.supervisor/logs/sid-case34b.jsonl" | sed 1d | wc -l | tr -d '[:space:]')"
+OUT34B="$( cd "$REPO34B" && "$REALBASH" "$REPROJECT_HOOK" 2>&1 )"
+assert_eq "case34b exit 0" "0" "$?"
+assert_eq "case34b the hook closes state.md to the session_end's status" "completed_with_escalation" "$(st34 "$REPO34B")"
+assert_eq "case34b phase LOOP" "LOOP" "$(sed -nE 's/^- phase:[[:space:]]*//p' "$REPO34B/.supervisor/state.md")"
+# mutation control: check 2a restored to the 20-line tail window -> the same fixture stays running
+scratch_scripts m34b-tail20 \
+  's/grep -E '"'"'"(session_end|subtask_complete)"'"'"' "\$LOG_FILE" 2>\/dev\/null | tail -1 | grep -qF/tail -20 "$LOG_FILE" 2>\/dev\/null | grep -qF/' \
+  reproject-state-on-terminal.sh
+M34B_DIR="$SCRATCH"
+REPO34BM="$(a34_fixture sid-case34bm "${END34/SID/sid-case34bm}" "${LIFECYCLE21[@]}")"
+( cd "$REPO34BM" && "$REALBASH" "$M34B_DIR/reproject-state-on-terminal.sh" >/dev/null 2>&1 )
+if [ "$MUTOK" = 1 ] && [ "$(st34 "$REPO34BM")" = running ]; then
+  ok "case34b mutation (tail -20 restored): the 21-row fixture stays running — the whole-log trigger is load-bearing"
+else
+  no "case34b mutation (tail -20 restored): inconclusive (changed=$MUTOK status=$(st34 "$REPO34BM"))"
+fi
+
+echo "== 34c. reproject-state-on-terminal.sh: a subtask_complete after session_end stays running (ordering rule) =="
+REPO34C="$(a34_fixture sid-case34c "${END34/SID/sid-case34c}" \
+  '{"event":"subtask_complete","type":"subtask_complete","session_id":"sid-case34c"}' "${LIFECYCLE21[@]}")"
+OUT34C="$( cd "$REPO34C" && "$REALBASH" "$REPROJECT_HOOK" 2>&1 )"
+assert_eq "case34c exit 0" "0" "$?"
+assert_eq "case34c subtask_complete after session_end -> still running" "running" "$(st34 "$REPO34C")"
+
+echo "== 34d. the trigger's text match may pass falsely; build-state still decides by .event =="
+# The trigger is a jq-free text match: a subtask_complete row that merely QUOTES "session_end" passes
+# it. That costs one idempotent build-state.sh call and never a wrong write, because the projector's
+# LAST_RELEVANT_EVENT rule reads `.event`. 34c cannot pin that (its trigger short-circuits before the
+# projector); this case does, and its control mutates build-state.sh to "session_end whenever one exists".
+REPO34D="$(a34_fixture sid-case34d "${END34/SID/sid-case34d}" \
+  '{"event":"subtask_complete","type":"subtask_complete","session_id":"sid-case34d","prev_event":"session_end"}')"
+OUT34D="$( cd "$REPO34D" && "$REALBASH" "$REPROJECT_HOOK" 2>&1 )"
+assert_eq "case34d exit 0" "0" "$?"
+assert_eq "case34d a later subtask_complete whose text holds \"session_end\" -> the trigger passes, still running" "running" "$(st34 "$REPO34D")"
+scratch_scripts m34d-ordering \
+  's/select(.event? == "session_end" or .event? == "subtask_complete")/select(.event? == "session_end")/' build-state.sh
+M34D_DIR="$SCRATCH"
+REPO34DM="$(a34_fixture sid-case34dm "${END34/SID/sid-case34dm}" \
+  '{"event":"subtask_complete","type":"subtask_complete","session_id":"sid-case34dm","prev_event":"session_end"}')"
+# the hook is reached through its symlink in the scratch dir, so it invokes that dir's mutant projector
+( cd "$REPO34DM" && "$REALBASH" "$M34D_DIR/reproject-state-on-terminal.sh" >/dev/null 2>&1 )
+if [ "$MUTOK" = 1 ] && [ "$(st34 "$REPO34DM")" = completed_with_escalation ]; then
+  ok "case34d mutation (build-state picks session_end whenever one exists): the fixture closes — the ordering rule decides"
+else
+  no "case34d mutation (ordering rule): inconclusive (changed=$MUTOK status=$(st34 "$REPO34DM"))"
+fi
+
 echo "== 35. emitter: run ownership gate (loom_log_owner) =="
 # The log's FIRST line records who opened the run; a `running` state.md is NOT
 # on its own sufficient authority to join it (that insufficiency is the bug
@@ -1376,7 +1460,7 @@ assert_eq "case38i a fresh OWNER line still keeps the run running" "running" "$(
 assert_eq "case38i and the run is in EXECUTE, derived from its own event" "EXECUTE" "$(ph38 "$REPO38I")"
 
 echo "== 39. reproject-state-on-terminal.sh: reaching a run stranded with NO log =="
-# Case 33 covers the arm that needs a `session_end` in the log's tail. A run
+# Case 33 covers the arm that needs a `session_end` in the log. A run
 # stranded before its first event has no log at all, and nothing else can invoke
 # the projector there — the emitters need a worker completion, and a KILLED
 # terminal never reaches `SessionEnd` so the close-out cannot fire either. This

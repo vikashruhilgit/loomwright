@@ -35,9 +35,11 @@
 # cheap, jq-free text checks BEFORE anything heavier is touched:
 #   1. the run root's `.supervisor/state.md` exists and its `- status:` word
 #      is NOT already terminal (one `grep` + `sed` + `awk` over a small file).
-#   2. EITHER (2a) the resolved session log's TAIL (last 20 lines, not the
-#      whole file) contains the literal string `"session_end"` (one `tail` +
-#      `grep -F`), OR — when that log does not exist at all — (2b) the
+#   2. EITHER (2a) in the resolved session log, the LAST line naming
+#      `"session_end"` or `"subtask_complete"` names `"session_end"` (one
+#      `grep -E` over the whole file, then `tail -1` + `grep -F`; no fixed tail
+#      window, so rows appended after a session_end cannot hide it), OR — when
+#      that log does not exist at all — (2b) the
 #      run-creation seed `.supervisor/logs/<id>.owner` is older than
 #      `LOOMWRIGHT_STALE_RUN_SECONDS` (one `stat` + one `date`, no jq, no git).
 #      2b exists because nothing else can invoke the projector during the
@@ -46,10 +48,13 @@
 #      would otherwise read `running` on disk forever.
 # Only when BOTH checks pass does this script touch jq / the full projector —
 # i.e. only on a run that has genuinely just gone terminal.
-# Measured no-op cost (the overwhelmingly common case — no session_end yet):
-# see the PR description / task report for this change; check 1 short-circuits
-# before any process fork beyond the run-root `git rev-parse` and grep/sed/awk
-# on a file typically under 2KB.
+# Measured cost: docs/evidence/stale-running-state-not-live.md (the no-op path
+# and the whole-log scan on a small and a ~14,000-line log, base vs. head).
+# Outside a live run (no state.md, or a terminal one) check 1 short-circuits
+# before any log read — no fork beyond the run-root `git rev-parse` and
+# grep/sed/awk on a file typically under 2KB. DURING a live run check 1 passes,
+# so every Bash call pays check 2a's whole-log `grep -E`; that is the price of
+# not missing a session_end that later rows pushed out of a tail window.
 #
 # This script does NOT duplicate build-state.sh's evidence-only derivation —
 # it only decides WHETHER to invoke the projector; the projector alone owns
@@ -113,15 +118,19 @@ LOG_FILE="${LOG_BASE}/${session_id}.jsonl"
 OWNER_FILE="${LOG_BASE}/${session_id}.owner"
 
 if [ -f "$LOG_FILE" ] && [ -s "$LOG_FILE" ]; then
-  # ---- Cheap check 2a: does the log's TAIL carry a session_end event? -------
-  # A tail scan (not a full-file jq parse) is sufficient for the GUARD — the
-  # projector itself does the authoritative full-file evidence-only derivation
-  # (including the ordering rule) once this guard passes. A string match on
-  # `"session_end"` is deliberately loose about JSON key order (session_end is
+  # ---- Cheap check 2a: is session_end the LAST end-relevant line of the log? -
+  # The WHOLE log is scanned, never a fixed tail window: a later drain appends
+  # its `agent_lifecycle` / `token_ledger` rows to a finished run's log, and 21
+  # of them pushed a `session_end` out of the old 20-line tail, so nothing ever
+  # projected that run closed (#1048, cause A1). The last line naming either
+  # `"session_end"` or `"subtask_complete"` must name `"session_end"` — the
+  # projector's own ordering rule, read jq-free. It stays only a GUARD: the
+  # projector does the authoritative full-file jq derivation once it passes. A
+  # string match is deliberately loose about JSON key order (session_end is
   # agent-constructed JSON, not guaranteed to serialize `event` first); any
   # false-positive guard pass just costs one harmless, idempotent
   # build-state.sh invocation, never an incorrect write.
-  if ! tail -20 "$LOG_FILE" 2>/dev/null | grep -qF '"session_end"'; then
+  if ! grep -E '"(session_end|subtask_complete)"' "$LOG_FILE" 2>/dev/null | tail -1 | grep -qF '"session_end"'; then
     exit 0
   fi
 else
