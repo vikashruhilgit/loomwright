@@ -3,14 +3,17 @@
 # repo-relative path (`bash scripts/<x>.sh`). Write it through the plugin install-root variable:
 # `bash "<plugin root var>/scripts/<x>.sh" …` (the fix hint below prints the exact form).
 #
-# WHY: agent, command and skill prose is executed inside the USER's project, not this repo. There
+# WHY: agent, command and skill prose (and the command parts a split command Reads from the plugin
+# root) is executed inside the USER's project, not this repo. There
 # `scripts/<x>.sh` does not exist, so a repo-relative call to a script that only ships under
 # loomwright/scripts/ exits 127 — and a prompt step that "always exits 0" (a salvage line, an audit
 # report) silently does nothing. CLAUDE.md §"Repo path vs. runtime path" states the rule; each fix
 # had been one-off (#996, #1016) because nothing checked it. This gate is that check.
 #
-# RULE: in every *.md file under loomwright/agents/, loomwright/commands/ and loomwright/skills/
-# (split files below a skill dir included), every occurrence of `bash scripts/<x>.sh` or
+# RULE: in every *.md file under loomwright/agents/, loomwright/commands/, loomwright/skills/
+# (split files below a skill dir included) and loomwright/docs/command-parts/ (the on-demand parts
+# of split commands — the same runtime prompt set check-prompt-history-refs.sh scans; nothing else
+# under loomwright/docs/ is runtime prompt text), every occurrence of `bash scripts/<x>.sh` or
 # `bash "scripts/<x>.sh` is an OFFENDER when ALL of:
 #   (a) loomwright/scripts/<x>.sh exists          — the script ships with the plugin, and
 #   (b) scripts/<x>.sh does NOT exist             — it is not a repo-root maintainer script
@@ -64,7 +67,7 @@ mode=walk
 top="$(git rev-parse --show-toplevel 2>/dev/null)" && [ -n "$top" ] \
   && [ "$(cd "$top" && pwd -P)" = "$(pwd -P)" ] && mode=git
 dirs=""
-for d in loomwright/agents loomwright/commands loomwright/skills; do
+for d in loomwright/agents loomwright/commands loomwright/skills loomwright/docs/command-parts; do   # pin:scan-dirs
   [ -d "$d" ] && dirs="$dirs $d"
 done
 if [ -z "$dirs" ]; then

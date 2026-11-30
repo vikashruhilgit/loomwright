@@ -8,7 +8,7 @@ call: the async-orchestration FINALIZE step 4 `worktree-audit.sh report` prose, 
 unchanged; the two finalize.md lines annotated `protocol form` stay as they are. This was the second sighting of the
 class (#996, #1016), each fixed one-off. A new gate, `scripts/check-plugin-script-paths.sh`, runs in CI's `static`
 job and fails naming `file:line` and the fix form for any `bash scripts/<x>.sh` or `bash "scripts/<x>.sh"` in a
-`loomwright/{agents,commands,skills}` `*.md` file (split files included) whose `<x>` exists under
+`loomwright/{agents,commands,skills,docs/command-parts}` `*.md` file (split files included) whose `<x>` exists under
 `loomwright/scripts/` but not under the repo-root `scripts/`, unless that line says `protocol form`. It reads the
 exemption from the line itself, keeps no allowlist or count file, and fails closed on zero scanned files. Its
 self-test, `scripts/test-check-plugin-script-paths.sh`, reproduces the pre-fix lines at their own line numbers,

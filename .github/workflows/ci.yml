@@ -118,8 +118,8 @@ jobs:
           bash scripts/test-check-locale-prefix.sh
           bash scripts/check-locale-prefix.sh
 
-      # Agent, command and skill prose runs in the USER's project, where scripts/<x>.sh does not
-      # exist: a repo-relative call to a plugin-only script exits 127. Such a call must go through
+      # Agent, command, skill and command-part prose runs in the USER's project, where
+      # scripts/<x>.sh does not exist: a repo-relative call to a plugin-only script exits 127. Such a call must go through
       # the plugin root, or its line must say `protocol form` (CLAUDE.md "Repo path vs. runtime
       # path"). Root scripts/test-*.sh are not globbed by run-self-tests.sh, hence the explicit
       # self-test line. No `|| true`: fail-CLOSED gate.

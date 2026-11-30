@@ -15,7 +15,7 @@
 #   ac8      `bash scripts/ci-local.sh` (in the repo-root scripts/ too): green
 #   neither  `bash scripts/lint.sh` (in neither tree — the user project's own script): green
 #   ac9      a bare call in a split file below a skill dir: red
-#   dirs     agents/ and commands/ prose is scanned too
+#   dirs     agents/, commands/ and docs/command-parts/ prose is scanned too
 #   ac10     the real tree is green (git mode); a zero-file root fails closed; a root without
 #            loomwright/scripts/ fails closed
 #   git      git mode reads what CI sees: an offender in a .gitignore'd file is not scanned, the same
@@ -120,12 +120,14 @@ leg_ac9() {
     || { msg="rc=$rc: $(cat "$tmp/out")"; return 1; }
 }
 leg_dirs() {
-  fresh_tree; mkdir -p "$tmp/r/loomwright/agents" "$tmp/r/loomwright/commands"
+  fresh_tree; mkdir -p "$tmp/r/loomwright/agents" "$tmp/r/loomwright/commands" "$tmp/r/loomwright/docs/command-parts/c"
   printf 'bash scripts/plug.sh\n' > "$tmp/r/loomwright/agents/a.md"
   printf 'x\nbash "scripts/plug.sh"\n' > "$tmp/r/loomwright/commands/c.md"
+  printf 'x\ny\n  bash scripts/plug.sh run\n' > "$tmp/r/loomwright/docs/command-parts/c/part.md"
   run "$1" --root "$tmp/r"
   [ "$rc" -ne 0 ] && grep -qF 'OFFENDER loomwright/agents/a.md:1: ' "$tmp/out" \
-    && grep -qF 'OFFENDER loomwright/commands/c.md:2: ' "$tmp/out" && [ "$(offenders)" -eq 2 ] \
+    && grep -qF 'OFFENDER loomwright/commands/c.md:2: ' "$tmp/out" \
+    && grep -qF 'OFFENDER loomwright/docs/command-parts/c/part.md:3: ' "$tmp/out" && [ "$(offenders)" -eq 3 ] \
     || { msg="rc=$rc: $(cat "$tmp/out")"; return 1; }
 }
 leg_real() {
@@ -224,6 +226,7 @@ mutant no-plugin-only   '/# pin:plugin-only$/d'                                 
 mutant no-repo-root     '/# pin:repo-root$/d'                                     ac8
 mutant skill-md-only    '/# pin:enumerate$/s#\*\.md)#*/SKILL.md)#'                ac9
 mutant no-zero-guard    '/# pin:zero-files$/d'                                    zero
+mutant no-command-parts '/# pin:scan-dirs$/s# loomwright/docs/command-parts##'    dirs
 
 echo
 echo "test-check-plugin-script-paths: $pass passed, $fail failed"
