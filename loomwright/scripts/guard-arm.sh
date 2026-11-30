@@ -46,8 +46,18 @@
 #       A skipped arm for an armed role is no longer silent: see SKIP TRACE.
 #   disarm-session
 #       Reads a SessionEnd hook payload from stdin, removes ONLY the file
-#       named by the payload's own `session_id`. The single disarm point in
-#       the whole design — never reachable from a tool call. Always exits 0.
+#       named by the payload's own `session_id` — and that session's
+#       structural-backstop state beside it (`<id>.manifest`, `<id>.snapshot/`,
+#       `<id>.latch`, `<id>.lock`). The single disarm point in the whole
+#       design — never reachable from a tool call. Always exits 0.
+#
+# BACKSTOP RECORD: writing a marker first has guard-backstop.sh hash every
+# protected file of the project dir's git toplevel into `<id>.manifest` (with
+# the arm-time bytes in `<id>.snapshot/`), then writes the marker with that
+# manifest's `manifest_digest`. A record that cannot be written leaves an
+# empty digest — the session is still armed, and the backstop's PostToolUse
+# leaf blocks on it (fail closed). Prune removes a pruned marker's backstop
+# state with it.
 #
 # `.supervisor/guard/` is created here, in whichever directory
 # `$CLAUDE_PROJECT_DIR` (or, absent that, the hook process's own cwd — Claude
@@ -181,8 +191,15 @@ prune() {
     case "$mtime" in ''|*[!0-9]*) continue ;; esac
     if [ "$mtime" -lt "$cutoff" ]; then
       rm -f "$f" 2>/dev/null || true
+      remove_backstop_state "${f%.json}"
     fi
   done
+}
+
+# remove_backstop_state <guard dir>/<sid> — the backstop state that lives and dies with a marker
+# (guard-backstop.sh's header): manifest, snapshot, latch, lock. None of these names ends in `.json`.
+remove_backstop_state() {
+  rm -rf "$1.manifest" "$1.snapshot" "$1.latch" "$1.lock" 2>/dev/null || true
 }
 
 # write_marker <sid> <by> — atomic same-dir temp + mv, idempotent (own file
@@ -190,7 +207,7 @@ prune() {
 # acquire_lock SHAPE (atomic create/temp+mv discipline) but is a one-file-
 # per-session design, not a shared lock slot.
 write_marker() {
-  local sid="$1" by="$2" marker tmp armed_at _gd
+  local sid="$1" by="$2" marker _gd digest="" rc=0
   # Host mode, no gate dir yet: arming a run is what starts its gate state — the creating form.
   if [ "$GUARD_CREATE" = 1 ] && _gd="$(lw_gate_state_dir "$GUARD_PROJ")"; then
     GUARD_DIR="$_gd/guard"
@@ -202,13 +219,33 @@ write_marker() {
   fi
   [ "$GUARD_HOST_ON" = 1 ] && umask 077
   mkdir -p "$GUARD_DIR" 2>/dev/null || { printf 'guard_arm_failed: cannot create guard dir\n' >&2; return 1; }
+  # The structural backstop's arm-time record FIRST (`<sid>.manifest` + `<sid>.snapshot/`, built by
+  # guard-backstop.sh), then the marker carrying the manifest's digest. A record that cannot be
+  # written still arms (the blocklist guards the session) with an empty digest, which the backstop
+  # blocks on — fail closed, never an unhashed armed session.
+  # shellcheck source=guard-backstop.sh
+  if . "$GUARD_HERE/guard-backstop.sh" 2>/dev/null && bs_lock "$GUARD_DIR" "$sid"; then
+    if [ ! -e "$marker" ] && bs_arm_manifest "$GUARD_DIR" "$sid" "$GUARD_PROJ"; then digest="$BS_DIGEST"; fi
+    write_marker_file "$sid" "$by" "$marker" "$digest" || rc=1
+    bs_unlock "$GUARD_DIR" "$sid"
+    return "$rc"
+  fi
+  write_marker_file "$sid" "$by" "$marker" ""
+}
+
+# write_marker_file <sid> <by> <marker> <digest> — the marker itself (no-op when it already exists).
+write_marker_file() {
+  local sid="$1" by="$2" marker="$3" digest="$4" tmp armed_at
+  [ -e "$marker" ] && return 0
+  [ -n "$digest" ] || printf 'guard_arm_warning: backstop manifest not written — the backstop blocks this session\n' >&2
   armed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo unknown)"
   tmp="$GUARD_DIR/.tmp.$$.${sid}.json"
   {
     printf '{\n'
     printf '  "session_id": "%s",\n' "$sid"
     printf '  "armed_at": "%s",\n' "$armed_at"
-    printf '  "by": "%s"\n' "$by"
+    printf '  "by": "%s",\n' "$by"
+    printf '  "manifest_digest": "%s"\n' "$digest"
     printf '}\n'
   } > "$tmp" 2>/dev/null
   if [ -s "$tmp" ]; then
@@ -388,6 +425,7 @@ cmd_disarm_session() {
   valid_session_id "$sid" || exit 0
   [ -n "$GUARD_DIR" ] || exit 0
   rm -f "$GUARD_DIR/$sid.json" 2>/dev/null || true
+  remove_backstop_state "$GUARD_DIR/$sid"
   exit 0
 }
 

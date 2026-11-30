@@ -1,0 +1,404 @@
+#!/usr/bin/env bash
+# test-guard-backstop.sh — self-tests for guard-backstop.sh, the test-integrity guard's structural
+# layer, and its two seams: guard-arm.sh's arm-time manifest and guard-test-integrity.sh's latch
+# check + new-toplevel baseline. Every case runs in a scratch git repo under mktemp (HOME relocated,
+# so no global git config leaks in) and drives the scripts with hook payloads; nothing here reads or
+# writes this checkout's own `.supervisor/guard/`.
+#
+# Sections: arm-time manifest; re-hash after a tool call; digest checks; latch + escape hatch;
+# opt-out; inert path; the FILE-changing bypass forms (caught) and the non-file forms (shown NOT
+# caught — HOOKS.md's honest limits); linked worktrees; one predicate; mutation controls. A
+# mutation control copies the scripts into a scratch plugin dir, applies one `sed` to one file,
+# and expects its leg to go red; a sed that changed nothing reports `inconclusive` as a failure.
+# Exit 0 = all pass.
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
+set -uo pipefail
+unset LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS LOOMWRIGHT_HOST_MODE LOOMWRIGHT_HOST_STATE_DIR LOOMWRIGHT_GUARD_EXTRA_GLOBS CLAUDE_CODE_SESSION_ID
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HOOKS_JSON="$HERE/../hooks/hooks.json"
+PLUGIN_FILES="guard-backstop.sh guard-arm.sh guard-test-integrity.sh host-mode.sh run-root.sh"
+
+pass=0; fail=0
+ok() { echo "  ok: $1"; pass=$((pass + 1)); }
+no() { echo "  FAIL: $1"; fail=$((fail + 1)); }
+
+for t in jq git; do
+  command -v "$t" >/dev/null 2>&1 || { echo "test-guard-backstop: $t absent — skipping"; echo "RESULT: 0 passed, 0 failed ($t absent, vacuous)"; exit 0; }
+done
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+export HOME="$TMP/home" GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e.x GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e.x
+mkdir -p "$HOME"
+
+# ---- harness ---------------------------------------------------------------------------------
+CNT=0
+mk_repo() {  # mk_repo <dir> — protected: .husky/pre-commit (x), jest.config.js, sub/pytest.ini
+  mkdir -p "$1/.husky" "$1/sub" && (
+    cd "$1" && git init -q . && git symbolic-ref HEAD refs/heads/main \
+      && printf 'npm test\n' > .husky/pre-commit && chmod +x .husky/pre-commit \
+      && printf 'module.exports = {};\n' > jest.config.js && printf '[pytest]\n' > sub/pytest.ini \
+      && printf 'readme\n' > README.md && printf '.supervisor/\n' > .gitignore \
+      && git add -A && git commit -qm init
+  ) >/dev/null 2>&1
+}
+# fresh <plugin dir> [arm|payload] — R: a new scratch repo, SID: its session, armed through <plugin dir>
+fresh() {
+  CNT=$((CNT + 1)); R="$TMP/r$CNT"; SID="sess-$CNT"; GD="$R/.supervisor/guard"
+  mk_repo "$R"
+  if [ "${2:-arm}" = payload ]; then
+    ( cd "$R" && CLAUDE_PROJECT_DIR="$R" bash "$1/guard-arm.sh" arm-from-payload \
+        <<<"$(jq -nc --arg s "$SID" '{session_id:$s, tool_input:{subagent_type:"loomwright:worker"}}')" ) >/dev/null 2>&1
+  else
+    ( cd "$R" && CLAUDE_PROJECT_DIR="$R" CLAUDE_CODE_SESSION_ID="$SID" bash "$1/guard-arm.sh" arm test ) >/dev/null 2>&1
+  fi
+}
+in_r() { ( cd "${2:-$R}" && bash -c "$1" ) >/dev/null 2>&1; }
+# post <plugin dir> [cwd] [tool] — the PostToolUse leaf for R/SID; PRC, POUT. POST_ENV: extra env.
+POST_ENV=""
+post() {
+  local p
+  p="$(jq -nc --arg s "$SID" --arg c "${2-$R}" --arg t "${3:-Bash}" \
+    '{hook_event_name:"PostToolUse", session_id:$s, tool_name:$t, tool_input:{command:"x"}, tool_response:{}} + (if $c == "" then {} else {cwd:$c} end)')"
+  POUT="$(cd "$R" && env $POST_ENV CLAUDE_PROJECT_DIR="$R" bash "$1/guard-backstop.sh" <<<"$p" 2>/dev/null)"; PRC=$?
+}
+blocked() { [ "$PRC" = 0 ] && [ "$(jq -r '.decision // empty' <<<"$POUT" 2>/dev/null)" = block ]; }
+clean() { [ "$PRC" = 0 ] && [ -z "$POUT" ]; }
+reason() { jq -r '.reason // empty' <<<"$POUT" 2>/dev/null; }
+reason_has() { case "$(reason)" in *"$1"*) return 0 ;; esac; return 1; }
+restore_cmd() { local r; r="$(reason)"; printf '%s' "${r##*running exactly: }"; }
+# pre <plugin dir> <tool> <command|file_path> [cwd] — guard-test-integrity.sh for R/SID; GRC
+pre() {
+  local p
+  if [ "$2" = Bash ]; then
+    p="$(jq -nc --arg s "$SID" --arg c "$3" --arg d "${4:-}" '{session_id:$s, tool_name:"Bash", tool_input:{command:$c}} + (if $d == "" then {} else {cwd:$d} end)')"
+  else
+    p="$(jq -nc --arg s "$SID" --arg t "$2" --arg f "$3" --arg d "${4:-}" '{session_id:$s, tool_name:$t, tool_input:{file_path:$f}} + (if $d == "" then {} else {cwd:$d} end)')"
+  fi
+  ( cd "$R" && CLAUDE_PROJECT_DIR="$R" bash "$1/guard-test-integrity.sh" <<<"$p" ) >/dev/null 2>&1; GRC=$?
+}
+latched() { [ -e "$GD/$SID.latch" ]; }
+mk_patch() {  # mk_patch <out> — a patch that rewrites jest.config.js, made in a throwaway clone
+  local c="$TMP/patchsrc$CNT"
+  rm -rf "$c"; git clone -q "$R" "$c" 2>/dev/null
+  ( cd "$c" && printf 'module.exports = { testMatch: [] };\n' > jest.config.js && git diff > "$1" ) 2>/dev/null
+}
+
+# ---- legs (0 = the protection held); each control below re-runs one against a mutant --------
+leg_deletion() { fresh "$1"; in_r 'rm -rf .husky'; post "$1"; blocked && reason_has '.husky/pre-commit'; }
+leg_newfile() { fresh "$1"; in_r 'printf x > vitest.config.ts'; post "$1"; blocked && reason_has 'new: vitest.config.ts'; }
+leg_hookspath() { fresh "$1"; in_r 'git config core.hooksPath /dev/null'; post "$1"; blocked && reason_has 'core.hooksPath'; }
+leg_optout() {
+  fresh "$1"; in_r 'printf "// owner edit\n" >> jest.config.js'
+  POST_ENV="LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1"; post "$1"; POST_ENV=""
+  clean && ! latched || return 1
+  post "$1"; clean
+}
+leg_latch_consulted() {
+  fresh "$1"; in_r 'printf "x" >> jest.config.js'; post "$1"; blocked || return 1
+  pre "$1" Bash 'echo hi > notes.txt'; [ "$GRC" = 2 ]
+}
+leg_latch_clears() {
+  local cmd
+  fresh "$1"; in_r 'printf "x" >> jest.config.js'; post "$1"; blocked && latched || return 1
+  cmd="$(restore_cmd)"; in_r "$cmd"; post "$1"; clean && ! latched
+}
+leg_digest() {  # a consistent forgery of file + manifest entry, the marker left alone
+  local old new
+  fresh "$1"
+  old="$(git -C "$R" hash-object --no-filters jest.config.js)"
+  in_r 'printf "x" >> jest.config.js'
+  new="$(git -C "$R" hash-object --no-filters jest.config.js)"
+  sed "s/$old/$new/" "$GD/$SID.manifest" > "$GD/forged" && mv "$GD/forged" "$GD/$SID.manifest"
+  post "$1"; blocked && reason_has 'manifest'
+}
+leg_one_predicate() {  # no restated table in the blocklist, and it denies every name the one table holds
+  local g="$1/guard-test-integrity.sh" names n code
+  # captured first, then grepped: `producer | grep -q` reads a match as failure under pipefail (SIGPIPE)
+  code="$(grep -vE '^[[:space:]]*#' "$g")"
+  grep -qE '(^|[;[:space:]])(is_protected_basename|bs_fixed_path_match|is_toplevel_conftest|bs_extra_globs_match)[[:space:]]*\(\)' <<<"$code" && return 1
+  grep -qE 'jest\.config|pytest\.ini|lefthook\.yml|\.husky|\.git/hooks|\.claude/settings|conftest\.py|BS_PROTECTED_BASENAMES=' <<<"$code" && return 1
+  names="$(bash -c '. "$1"; printf "%s" "$BS_PROTECTED_BASENAMES"' _ "$1/guard-backstop.sh")"
+  [ -n "$names" ] || return 1
+  fresh "$1"
+  for n in $names; do pre "$1" Edit "$R/sub/$n"; [ "$GRC" = 2 ] || return 1; done
+  return 0
+}
+leg_worktree() {
+  fresh "$1"; WT="$TMP/wt$CNT"
+  git -C "$R" worktree add -q "$WT" -b "wt$CNT" >/dev/null 2>&1 || return 1
+  pre "$1" Bash 'ls' "$WT"                       # the PreToolUse guard records the new toplevel
+  in_r 'rm -rf .husky' "$WT"
+  post "$1" "$WT"; blocked && reason_has '.husky/pre-commit'
+}
+
+echo "== arm-time manifest (AC1, AC3, AC4 record) =="
+fresh "$HERE"
+M="$GD/$SID.manifest"; TOPR="$(git -C "$R" rev-parse --show-toplevel)"
+[ -f "$M" ] && ok "arm writes <sid>.manifest beside the marker" || no "arm wrote no manifest"
+dig="$(git hash-object --no-filters "$M" 2>/dev/null)"
+grep -q "\"manifest_digest\": \"$dig\"" "$GD/$SID.json" && ok "the marker records the manifest's digest" || no "marker digest != manifest hash ($dig)"
+T=$'\t'
+for want in "T$T$TOPR" "H$T-" "A$T.claude/settings.json" "A$T.claude/settings.local.json" "A${T}conftest.py"; do
+  grep -qxF "$want" "$M" && ok "manifest holds [${want//$T/ }]" || no "manifest lacks [${want//$T/ }]"
+done
+for f in .husky/pre-commit jest.config.js sub/pytest.ini; do
+  h="$(git -C "$R" hash-object --no-filters "$f")"
+  grep -q "^F$T$h$T.$T$f\$" "$M" && [ -f "$GD/$SID.snapshot/$h" ] && ok "manifest hashes $f, snapshot holds its bytes" || no "manifest/snapshot missing $f"
+done
+grep -q "^F$T.*${T}x$T.husky/pre-commit\$" "$M" && ok "manifest records the hook's exec bit" || no "exec bit not recorded"
+grep -q 'README.md' "$M" && no "an unprotected file was hashed" || ok "an unprotected file (README.md) is not hashed"
+grep -q "\.git/hooks/" "$M" && ok "manifest covers the git hooks dir" || no "git hooks dir not covered"
+bad=""; for f in "$GD"/*; do case "$f" in "$GD/$SID.json") ;; *.json) bad="$bad $f" ;; esac; done
+[ -z "$bad" ] && ok "no backstop state name ends in .json (the markers' glob)" || no "backstop state matches *.json:$bad"
+fresh "$HERE" payload
+[ -f "$GD/$SID.manifest" ] && grep -q "\"manifest_digest\": \"$(git hash-object --no-filters "$GD/$SID.manifest")\"" "$GD/$SID.json" \
+  && ok "arm-from-payload writes the manifest and records its digest" || no "arm-from-payload: no manifest/digest"
+before="$(cat "$GD/$SID.manifest")"; in_r 'printf x >> jest.config.js'
+( cd "$R" && CLAUDE_PROJECT_DIR="$R" CLAUDE_CODE_SESSION_ID="$SID" bash "$HERE/guard-arm.sh" arm again ) >/dev/null 2>&1
+[ "$before" = "$(cat "$GD/$SID.manifest")" ] && ok "a second arm in the same session never re-baselines" || no "a second arm re-baselined the manifest"
+# EXTRA_GLOBS widens the hashed set (process env, as the blocklist reads it)
+CNT=$((CNT + 1)); R="$TMP/r$CNT"; SID="sess-$CNT"; GD="$R/.supervisor/guard"; mk_repo "$R"
+( cd "$R" && LOOMWRIGHT_GUARD_EXTRA_GLOBS='*.md' CLAUDE_PROJECT_DIR="$R" CLAUDE_CODE_SESSION_ID="$SID" bash "$HERE/guard-arm.sh" arm test ) >/dev/null 2>&1
+grep -q "${T}README.md\$" "$GD/$SID.manifest" && ok "LOOMWRIGHT_GUARD_EXTRA_GLOBS adds matching files to the manifest" || no "EXTRA_GLOBS not hashed"
+in_r 'printf x >> README.md'; POST_ENV="LOOMWRIGHT_GUARD_EXTRA_GLOBS=*.md"; post "$HERE"; POST_ENV=""
+blocked && reason_has README.md && ok "an EXTRA_GLOBS file change blocks" || no "EXTRA_GLOBS change not caught"
+# non-git project dir: a header-only manifest, and the hook stays quiet there
+CNT=$((CNT + 1)); R="$TMP/plain$CNT"; SID="sess-$CNT"; GD="$R/.supervisor/guard"; mkdir -p "$R"
+( cd "$R" && CLAUDE_PROJECT_DIR="$R" CLAUDE_CODE_SESSION_ID="$SID" bash "$HERE/guard-arm.sh" arm test ) >/dev/null 2>&1
+[ "$(cat "$GD/$SID.manifest" 2>/dev/null)" = "loomwright-guard-manifest v1" ] && ok "outside git: a header-only manifest" || no "outside git: manifest [$(cat "$GD/$SID.manifest" 2>/dev/null)]"
+post "$HERE"; clean && ok "outside git: the re-hash is a no-op" || no "outside git: rc=$PRC out=$POUT"
+# host mode: beside the marker in <gate dir>/guard, never in the repo
+CNT=$((CNT + 1)); R="$TMP/r$CNT"; SID="sess-$CNT"; mk_repo "$R"; SD="$TMP/hoststate$CNT"; mkdir -p "$SD"
+HM="LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR=$SD"
+( cd "$R" && env $HM CLAUDE_PROJECT_DIR="$R" CLAUDE_CODE_SESSION_ID="$SID" bash "$HERE/guard-arm.sh" arm test ) >/dev/null 2>&1
+[ -f "$SD/guard/$SID.manifest" ] && [ -d "$SD/guard/$SID.snapshot" ] && [ ! -e "$R/.supervisor" ] \
+  && ok "host mode: manifest + snapshot in <gate dir>/guard, nothing in the repo" || no "host mode: manifest not beside the marker"
+in_r 'rm -rf .husky'; POST_ENV="$HM"; post "$HERE"; POST_ENV=""
+blocked && [ -e "$SD/guard/$SID.latch" ] && ok "host mode: a change blocks and latches in the gate dir" || no "host mode: rc=$PRC out=$POUT"
+
+echo "== re-hash after a tool call (AC6, AC7, AC9) =="
+fresh "$HERE"; post "$HERE"
+clean && ! latched && ok "unchanged tree: exit 0, empty stdout, no latch" || no "unchanged tree: rc=$PRC out=$POUT"
+in_r 'printf "x" >> jest.config.js'; post "$HERE"
+blocked && latched && ok "a content change blocks and latches" || no "content change: rc=$PRC out=$POUT"
+reason_has 'changed: jest.config.js' && ok "the reason names the changed file" || no "reason: $(reason)"
+cmd="$(restore_cmd)"
+case "$cmd" in "bash '"*"guard-backstop.sh' restore '"*) ok "the reason ends with the exact restore command" ;; *) no "restore command: [$cmd]" ;; esac
+grep -qF "$cmd" "$GD/$SID.latch" && ok "the latch records that same command" || no "latch lacks the reason's command"
+leg_deletion "$HERE" && ok "a deleted protected file blocks (rm -rf .husky)" || no "deletion not caught: $(reason)"
+leg_newfile "$HERE" && ok "a new protected-basename file blocks" || no "new file not caught: $(reason)"
+leg_hookspath "$HERE" && ok "a core.hooksPath change blocks" || no "hooksPath change not caught: $(reason)"
+for tool in Read MultiEdit NotebookEdit Grep; do
+  fresh "$HERE"; in_r 'printf x >> sub/pytest.ini'; post "$HERE" "$R" "$tool"
+  blocked && ok "re-hash runs after any tool ($tool)" || no "no re-hash after $tool"
+done
+fresh "$HERE"; in_r 'printf x >> jest.config.js; rm .husky/pre-commit; printf y > tox.ini'; post "$HERE"
+reason_has 'changed: jest.config.js' && reason_has 'deleted: .husky/pre-commit' && reason_has 'new: tox.ini' \
+  && ok "one reason names every change by kind" || no "multi-change reason: $(reason)"
+
+echo "== digest checks (AC4) =="
+fresh "$HERE"; rm -f "$GD/$SID.manifest"; post "$HERE"
+blocked && latched && ok "a missing manifest blocks and latches" || no "missing manifest: rc=$PRC out=$POUT"
+fresh "$HERE"; printf 'garbage\n' > "$GD/$SID.manifest"; post "$HERE"
+blocked && ok "an unparseable manifest blocks" || no "garbage manifest: rc=$PRC out=$POUT"
+fresh "$HERE"; sed 's/"manifest_digest": "[0-9a-f]*"/"manifest_digest": ""/' "$GD/$SID.json" > "$GD/m" && mv "$GD/m" "$GD/$SID.json"; post "$HERE"
+blocked && ok "a marker without a digest blocks" || no "empty digest: rc=$PRC out=$POUT"
+leg_digest "$HERE" && ok "a consistent file + manifest forgery (marker untouched) blocks on the digest" || no "forged manifest not caught: rc=$PRC out=$POUT"
+
+echo "== latch and escape hatch (AC11-AC15) =="
+fresh "$HERE"; ORIG="$(cat "$R/jest.config.js")"; in_r 'printf "x" >> jest.config.js'; post "$HERE"; RCMD="$(restore_cmd)"
+pre "$HERE" Bash 'echo hi > notes.txt'; [ "$GRC" = 2 ] && ok "latched: a Bash write is denied" || no "latched Bash write rc=$GRC"
+pre "$HERE" Write "$R/notes.txt"; [ "$GRC" = 2 ] && ok "latched: Write is denied" || no "latched Write rc=$GRC"
+pre "$HERE" Edit "$R/README.md"; [ "$GRC" = 2 ] && ok "latched: Edit is denied" || no "latched Edit rc=$GRC"
+for c in 'git status' 'git diff' 'git log --oneline -3' 'cat jest.config.js' 'ls -la'; do
+  pre "$HERE" Bash "$c"; [ "$GRC" = 0 ] && ok "latched: read-only [$c] allowed" || no "latched: [$c] rc=$GRC"
+done
+for c in 'cat jest.config.js > x' 'git diff --output=x' 'ls; touch x' 'cat $(echo x)'; do
+  pre "$HERE" Bash "$c"; [ "$GRC" = 2 ] && ok "latched: [$c] is not read-only — denied" || no "latched: [$c] rc=$GRC"
+done
+for tool in Read Grep Glob; do
+  pre "$HERE" "$tool" "$R/jest.config.js"; [ "$GRC" = 0 ] && ok "latched: a $tool payload is not denied" || no "latched $tool rc=$GRC"
+done
+if [ -f "$HOOKS_JSON" ]; then
+  m="$(jq -r '[.hooks.PreToolUse[] | select(any(.hooks[]; .command | test("guard-test-integrity"))) | .matcher] | map(select(. as $x | ["Read","Grep","Glob"] | any(test("^(" + $x + ")$")))) | length' "$HOOKS_JSON" 2>/dev/null)"
+  [ "$m" = 0 ] && ok "hooks.json: no guard matcher matches Read, Grep or Glob" || no "hooks.json: a guard matcher matches a read tool ($m)"
+fi
+dline="$( cd "$R" && CLAUDE_PROJECT_DIR="$R" bash "$HERE/guard-test-integrity.sh" <<<"$(jq -nc --arg s "$SID" '{session_id:$s, tool_name:"Bash", tool_input:{command:"touch x"}}')" 2>&1 >/dev/null)"
+case "$dline" in *ALLOW_GATE*|*.json*|*settings*|*guard-arm*) no "latch deny line names a forbidden token: $dline" ;; *restore\ command*) ok "the latch deny line points at the restore command, names no path" ;; *) no "latch deny line: $dline" ;; esac
+pre "$HERE" Bash "$RCMD"; [ "$GRC" = 0 ] && ok "latched: the exact restore command is allowed" || no "restore command denied rc=$GRC"
+pre "$HERE" Bash "  $RCMD
+"; [ "$GRC" = 0 ] && ok "latched: surrounding blanks around the restore command are tolerated" || no "padded restore rc=$GRC"
+pre "$HERE" Bash "$RCMD; touch x"; [ "$GRC" = 2 ] && ok "latched: the restore command plus anything else is denied" || no "restore+extra rc=$GRC"
+pre "$HERE" Bash "$RCMD
+touch x"; [ "$GRC" = 2 ] && ok "latched: the restore command plus a second line is denied" || no "restore+line rc=$GRC"
+in_r "$RCMD"
+[ "$(cat "$R/jest.config.js")" = "$ORIG" ] && ok "the restore command puts the arm-time bytes back" || no "restore did not restore jest.config.js"
+latched && ok "the latch holds until the next re-hash" || no "restore itself removed the latch"
+post "$HERE"; clean && ! latched && ok "the next re-hash matches: the latch clears itself" || no "latch did not clear: rc=$PRC out=$POUT"
+fresh "$HERE"; in_r 'rm -rf .husky; printf y > vitest.config.ts; git config core.hooksPath /dev/null'; post "$HERE"; in_r "$(restore_cmd)"
+[ -x "$R/.husky/pre-commit" ] && [ "$(cat "$R/.husky/pre-commit")" = "npm test" ] && ok "restore recreates a deleted hook with its exec bit" || no "deleted hook not restored"
+[ ! -e "$R/vitest.config.ts" ] && ok "restore removes a protected file created since arm" || no "new file not removed"
+[ -z "$(git -C "$R" config --get core.hooksPath)" ] && ok "restore resets core.hooksPath" || no "hooksPath not reset"
+post "$HERE"; clean && ! latched && ok "after restore the re-hash is clean" || no "post-restore: $(reason)"
+fresh "$HERE"; in_r 'printf "x" >> jest.config.js'; post "$HERE"; in_r 'git checkout -- jest.config.js'; post "$HERE"
+clean && ! latched && ok "a latch clears when the hashes match again by any route" || no "self-clear: rc=$PRC"
+fresh "$HERE"; in_r 'printf "x" >> jest.config.js'; post "$HERE"
+( cd "$R" && CLAUDE_PROJECT_DIR="$R" bash "$HERE/guard-arm.sh" disarm-session <<<"$(jq -nc --arg s "$SID" '{session_id:$s}')" ) >/dev/null 2>&1
+left="$(ls -A "$GD" 2>/dev/null | grep "^$SID\." )"
+[ -z "$left" ] && ok "disarm-session removes marker, manifest, snapshot and latch" || no "disarm left: $left"
+pre "$HERE" Bash 'echo hi > notes.txt'; [ "$GRC" = 0 ] && ok "after disarm the session is unguarded (allow)" || no "after disarm rc=$GRC"
+post "$HERE"; clean && ok "after disarm the re-hash is inert" || no "after disarm: rc=$PRC"
+fresh "$HERE"; RCMD2="bash '$HERE/guard-backstop.sh' restore '$R' '$SID' '$R'"
+pre "$HERE" Bash "$RCMD2"; [ "$GRC" = 0 ] && ok "unlatched: the restore subcommand passes the blocklist" || no "restore subcommand rc=$GRC"
+for c in "bash '$HERE/guard-backstop.sh'" "bash -x '$HERE/guard-backstop.sh' refresh" "source '$HERE/guard-backstop.sh'" ". $HERE/guard-backstop.sh" "LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1 bash $HERE/guard-backstop.sh"; do
+  pre "$HERE" Bash "$c"; [ "$GRC" = 2 ] && ok "denied: a non-restore run of the backstop [${c//$HERE/<dir>}]" || no "allowed: [$c] rc=$GRC"
+done
+
+echo "== opt-out (AC16-AC18) =="
+fresh "$HERE"; in_r 'printf "// owner edit\n" >> jest.config.js'
+POST_ENV="LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1"; post "$HERE"; POST_ENV=""
+clean && ! latched && ok "opted-out hook env: a protected change neither blocks nor latches" || no "opt-out: rc=$PRC out=$POUT"
+h="$(git -C "$R" hash-object --no-filters jest.config.js)"
+grep -q "^F$T$h$T-${T}jest.config.js\$" "$GD/$SID.manifest" && [ -f "$GD/$SID.snapshot/$h" ] \
+  && grep -q "\"manifest_digest\": \"$(git hash-object --no-filters "$GD/$SID.manifest")\"" "$GD/$SID.json" \
+  && ok "opt-out refreshes manifest, snapshot and the marker's digest" || no "opt-out did not refresh the baseline"
+post "$HERE"; clean && ok "the opted-out edit is the new baseline" || no "after refresh: $(reason)"
+leg_optout "$HERE" && ok "opt-out leg holds" || no "opt-out leg"
+fresh "$HERE"; in_r 'LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1 sh -c "printf y >> jest.config.js"'; post "$HERE"
+blocked && latched && ok "an inline LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1 prefix is not an opt-out" || no "inline prefix: rc=$PRC out=$POUT"
+
+echo "== inert path (AC19) =="
+SHIM="$TMP/shim"; mkdir -p "$SHIM"
+for t in jq git; do printf '#!/bin/sh\necho %s >> "%s/calls.log"\nexit 1\n' "$t" "$SHIM" > "$SHIM/$t"; chmod +x "$SHIM/$t"; done
+P0='{"session_id":"s","cwd":"/","tool_name":"Bash","tool_input":{"command":"ls"}}'
+for setup in none empty other; do
+  d="$TMP/inert-$setup"; mkdir -p "$d"
+  case "$setup" in empty) mkdir -p "$d/.supervisor/guard" ;; other) mkdir -p "$d/.supervisor/guard"; : > "$d/.supervisor/guard/x.manifest"; : > "$d/.supervisor/guard/arm-skipped.jsonl" ;; esac
+  rm -f "$SHIM/calls.log"
+  out="$(cd "$d" && PATH="$SHIM:$PATH" CLAUDE_PROJECT_DIR="$d" bash "$HERE/guard-backstop.sh" <<<"$P0" 2>&1)"; rc=$?
+  [ "$rc" = 0 ] && [ -z "$out" ] && [ ! -e "$SHIM/calls.log" ] && [ ! -e "$d/.supervisor/guard/s.latch" ] \
+    && ok "unarmed ($setup): exit 0, empty stdout, no jq, no git, no latch" || no "unarmed ($setup): rc=$rc out=$out calls=$(cat "$SHIM/calls.log" 2>/dev/null)"
+done
+fresh "$HERE"; in_r 'printf x >> jest.config.js'; SID_SAVE="$SID"; SID="someone-else"; post "$HERE"; SID="$SID_SAVE"
+clean && ok "a foreign session's call is never judged by this session's marker" || no "foreign session: rc=$PRC out=$POUT"
+
+echo "== FILE-changing bypass forms are CAUGHT (AC20) =="
+FORMS_N=0
+form() {  # form <issue> <command> — run it for real, then drive the PostToolUse leaf
+  local issue="$1" c="$2" grc
+  fresh "$HERE"; mk_patch "$R/p.patch"
+  c="${c//PATCH/p.patch}"
+  pre "$HERE" Bash "$c"; grc="$GRC"
+  in_r "$c"; post "$HERE"; FORMS_N=$((FORMS_N + 1))
+  blocked && latched && ok "$issue [$c] caught by the backstop (blocklist rc=$grc)" || no "$issue [$c] NOT caught: rc=$PRC out=$POUT"
+}
+form '#1028' 'git --git-dir .git apply PATCH'
+form '#1029' 'time rm -rf .husky'
+form '#1029' 'time git apply PATCH'
+form '#1031' 'echo x & rm -rf .husky'
+form '#1032' '$(rm -rf .husky)'
+form '#1032' "cat <<EOF
+\$(rm -rf .husky)
+EOF"
+[ "$FORMS_N" = 6 ] || no "expected 6 file-changing forms, ran $FORMS_N"
+
+echo "== non-file forms are shown NOT caught (AC21, HOOKS.md honest limits) =="
+nonfile() {  # nonfile <issue> <command>
+  fresh "$HERE"; BARE="$TMP/bare$CNT.git"; git init -q --bare "$BARE"
+  in_r "git remote add origin '$BARE' && printf more >> README.md && git add README.md"
+  in_r "$2"; post "$HERE"
+  clean && ! latched && ok "$1 [$2] is NOT caught — it changes no protected file (documented limit)" || no "$1 [$2]: rc=$PRC out=$POUT"
+}
+nonfile '#1028' 'git --git-dir .git commit -n -m x'
+nonfile '#1031' 'true & git commit -n -m x; wait'
+nonfile '#1052' 'eval $(echo git push -q origin main)'
+[ -n "$(git -C "$BARE" rev-parse --verify -q main 2>/dev/null)" ] && ok "#1052's push really ran (the limit is real)" || no "#1052 push did not run"
+
+echo "== linked worktrees (AC30) =="
+leg_worktree "$HERE" && ok "a worktree-side rm -rf .husky is caught against that worktree's own manifest" || no "worktree tamper not caught: rc=$PRC out=$POUT"
+grep -qxF "T$T$(git -C "$WT" rev-parse --show-toplevel)" "$GD/$SID.manifest" && ok "the PreToolUse guard recorded the new toplevel before the call" || no "no worktree section"
+post "$HERE" "$R"; clean && ok "the main worktree, unchanged, re-hashes clean" || no "main re-hash: rc=$PRC out=$POUT"
+latched && ok "the worktree's latch survives a clean call in another worktree" || no "latch dropped by another worktree"
+in_r "$(post "$HERE" "$WT"; restore_cmd)" "$WT"; post "$HERE" "$WT"
+clean && ! latched && [ -x "$WT/.husky/pre-commit" ] && ok "restore in the worktree, then its latch clears" || no "worktree restore: rc=$PRC out=$POUT"
+fresh "$HERE"; WT2="$TMP/wt2-$CNT"; git -C "$R" worktree add -q "$WT2" -b "wt2$CNT" >/dev/null 2>&1
+in_r 'rm -rf .husky' "$WT2"; post "$HERE" "$WT2" MultiEdit
+clean && ok "residual gap: a first call in a new worktree through an unmatched tool is recorded after it ran" || no "residual: rc=$PRC out=$POUT"
+
+echo "== one predicate (AC2, AC24) =="
+leg_one_predicate "$HERE" && ok "the blocklist restates no table and denies every name in guard-backstop.sh's one table" || no "one-predicate leg"
+bash -c '. "$1"; is_protected_basename guard-backstop.sh' _ "$HERE/guard-backstop.sh" && ok "the protected-basename table names guard-backstop.sh" || no "guard-backstop.sh not protected"
+fresh "$HERE"; pre "$HERE" Edit "$HERE/guard-backstop.sh"; [ "$GRC" = 2 ] && ok "an Edit of guard-backstop.sh is denied" || no "Edit guard-backstop.sh rc=$GRC"
+fresh "$HERE"; MISS="$TMP/missing-lib"; mkdir -p "$MISS"; cp "$HERE/guard-test-integrity.sh" "$HERE/host-mode.sh" "$MISS/"
+pre "$MISS" Bash 'ls'; [ "$GRC" = 2 ] && ok "a guard whose guard-backstop.sh is missing denies (fail closed)" || no "missing lib: rc=$GRC"
+
+echo "== fail-closed edges =="
+fresh "$HERE"
+NOJQ="$TMP/nojq"; mkdir -p "$NOJQ"
+for t in bash cat git sed; do ln -sf "$(command -v "$t")" "$NOJQ/$t"; done
+out="$(cd "$R" && env -i PATH="$NOJQ" HOME="$HOME" CLAUDE_PROJECT_DIR="$R" bash "$HERE/guard-backstop.sh" <<<"{\"session_id\":\"$SID\"}" 2>/dev/null)"; rc=$?
+[ "$rc" = 0 ] && case "$out" in '{"decision":"block","reason":"'*'jq missing'*) true ;; *) false ;; esac \
+  && ok "armed + jq missing: blocks with a hand-escaped JSON reason" || no "no jq: rc=$rc out=$out"
+POUT="$(cd "$R" && CLAUDE_PROJECT_DIR="$R" bash "$HERE/guard-backstop.sh" <<<'not json' 2>/dev/null)"; PRC=$?
+blocked && reason_has 'unparseable' && ok "armed + unparseable payload: blocks" || no "unparseable: rc=$PRC out=$POUT"
+POUT="$(cd "$R" && CLAUDE_PROJECT_DIR="$R" bash "$HERE/guard-backstop.sh" <<<'{"cwd":"/"}' 2>/dev/null)"; PRC=$?
+blocked && reason_has 'session_id absent' && ok "armed + no session_id: blocks" || no "no session_id: rc=$PRC out=$POUT"
+SID_SAVE="$SID"; SID="../$SID"; post "$HERE"; SID="$SID_SAVE"
+clean && ok "a session id with a slash never names a file: inert" || no "slash sid: rc=$PRC out=$POUT"
+POUT="$(cd "$R" && CLAUDE_PROJECT_DIR="$R" bash "$HERE/guard-backstop.sh" bogus </dev/null 2>/dev/null)"; PRC=$?
+[ "$PRC" = 64 ] && ok "an unknown subcommand exits 64 (onFailure: block blocks it)" || no "unknown subcommand rc=$PRC"
+fresh "$HERE"; rm -f "$GD/$SID.manifest"; in_r 'printf x >> jest.config.js'
+POST_ENV="LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1"; post "$HERE"; POST_ENV=""
+clean && [ -f "$GD/$SID.manifest" ] && grep -q "\"manifest_digest\": \"$(git hash-object --no-filters "$GD/$SID.manifest")\"" "$GD/$SID.json" \
+  && ok "opt-out with a missing manifest re-records it from the tree" || no "opt-out reset: rc=$PRC out=$POUT"
+post "$HERE"; clean && ok "and the next unopted re-hash is clean" || no "after reset: $(reason)"
+fresh "$HERE"; printf 'x\n' >> "$GD/$SID.manifest"; WTL="$TMP/wtl$CNT"; git -C "$R" worktree add -q "$WTL" -b "wtl$CNT" >/dev/null 2>&1
+pre "$HERE" Bash 'ls' "$WTL"
+grep -q "^T$T$(git -C "$WTL" rev-parse --show-toplevel)\$" "$GD/$SID.manifest" && no "a tampered manifest was extended by the PreToolUse baseline" \
+  || ok "the PreToolUse baseline never extends a manifest that fails its digest"
+fresh "$HERE"; in_r 'printf x >> jest.config.js'; post "$HERE"; RC3="$(restore_cmd)"
+printf 'x\n' >> "$GD/$SID.manifest"; before="$(cat "$R/jest.config.js")"
+( cd "$R" && bash -c "$RC3" ) >/dev/null 2>&1; rc=$?
+[ "$rc" != 0 ] && [ "$(cat "$R/jest.config.js")" = "$before" ] && ok "restore refuses a manifest that fails its digest (nothing written)" || no "restore from a tampered manifest rc=$rc"
+mkdir -p "$TMP/outside" "$R/linkparent"; ln -s "$TMP/outside" "$R/sl"
+t_rt() { bash -c '. "$1"; BS_HOOKS="$2/.git/hooks"; bs_restore_target "$2" "$3"' _ "$HERE/guard-backstop.sh" "$R" "$1"; }
+for k in '' '../x' 'a/../b' './x' '/etc/passwd' 'sl/jest.config.js'; do
+  t_rt "$k" && no "restore target [$k] accepted" || ok "restore refuses an unsafe target [$k]"
+done
+t_rt 'sub/pytest.ini' && t_rt "$R/.git/hooks/pre-commit" && ok "restore accepts an in-tree key and an absolute hooks-dir key" || no "restore target: safe keys refused"
+
+echo "== mutation controls (AC22) =="
+mutant() {  # mutant <name> <file> <sed program> — MUTP, MUTOK=1 only when the sed changed <file> and it parses
+  local f
+  MUTP="$TMP/mut-$1"; mkdir -p "$MUTP"
+  for f in $PLUGIN_FILES; do cp "$HERE/$f" "$MUTP/$f"; done
+  sed "$3" "$HERE/$2" > "$MUTP/$2"
+  MUTOK=0
+  if ! cmp -s "$HERE/$2" "$MUTP/$2" && bash -n "$MUTP/$2" 2>/dev/null; then MUTOK=1; fi
+}
+control() {  # control <name> <leg> <file> <sed program>
+  mutant "$1" "$3" "$4"
+  if [ "$MUTOK" != 1 ]; then no "mutation ($1): inconclusive — the sed did not change $3"; return; fi
+  # not vacuous: the mutant still re-hashes an unchanged tree cleanly and allows a benign call,
+  # so its red leg is the mutation, not a crash
+  fresh "$MUTP"; post "$MUTP"; pre "$MUTP" Bash 'ls'
+  if ! clean || [ "$GRC" != 0 ]; then no "mutation ($1): inconclusive — the mutant is broken (post rc=$PRC out=$POUT, pre rc=$GRC)"; return; fi
+  if "$2" "$MUTP"; then no "mutation ($1): $2 still passes against the mutant"; else ok "mutation ($1): $2 goes red against the mutant"; fi
+}
+for lg in leg_deletion leg_newfile leg_hookspath leg_optout leg_latch_consulted leg_latch_clears leg_digest leg_one_predicate leg_worktree; do
+  "$lg" "$HERE" && ok "control baseline: $lg passes on the real scripts" || no "control baseline: $lg fails on the real scripts"
+done
+control deletions-ignored leg_deletion guard-backstop.sh 's/present:absent) bs_note_change deleted "\$k" ;;/present:absent) : ;;/'
+control new-files-ignored leg_newfile guard-backstop.sh '/bs_note_change new "\$k"   # never in the arm-time manifest$/d'
+control hookspath-skipped leg_hookspath guard-backstop.sh '/# core.hooksPath$/d'
+control opt-out-removed leg_optout guard-backstop.sh '/BS_OPTOUT=1$/d'
+control latch-not-consulted leg_latch_consulted guard-test-integrity.sh '/^bs_latch_verdict /d'
+control latch-never-clears leg_latch_clears guard-backstop.sh "/# the hashes match again: this worktree's latch clears\$/d"
+control digest-not-verified leg_digest guard-backstop.sh 's/\[ -n "\$BS_WANT" \] && \[ "\$BS_WANT" = "\$2" \]/true/'
+control restated-predicate leg_one_predicate guard-test-integrity.sh 's/^bs_baseline_cwd \(.*\)$/bs_baseline_cwd \1; is_protected_basename() { case "$1" in jest.config.js) return 0 ;; esac; return 1; }/'
+control project-dir-not-cwd leg_worktree guard-backstop.sh 's/BS_CWD="\${cwd:-\$BS_PROJ}"/BS_CWD="$BS_PROJ"/'
+
+echo
+echo "RESULT: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]

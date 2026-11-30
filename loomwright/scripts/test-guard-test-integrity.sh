@@ -914,6 +914,23 @@ done
 # + `bash -n` clean, never the real file.
 # ---------------------------------------------------------------------------
 MUT_D="$(mktemp -d)"
+# The guard (and guard-arm.sh) source guard-backstop.sh from their own dir and
+# deny guard_unavailable without it: every mutant below lives in MUT_D, so the
+# real sibling sits next to them all — else every control would read a
+# fail-CLOSED deny as "caught". The benign-allow sweep after the controls
+# proves no mutant went vacuous that way.
+cp "$SCRIPT_DIR/guard-backstop.sh" "$MUT_D/guard-backstop.sh"
+
+# make_lib_mutant <dir> <python program> — a dir holding a copy of the real
+# guard beside a guard-backstop.sh the program mutated (stdin: the program,
+# argv: <lib path>); 0 only when the copy changed and still parses.
+make_lib_mutant() {
+  mkdir -p "$1"
+  cp "$GUARD" "$1/guard-test-integrity.sh"
+  cp "$SCRIPT_DIR/guard-backstop.sh" "$1/guard-backstop.sh"
+  python3 - "$1/guard-backstop.sh" 2>/dev/null || true
+  [ -s "$1/guard-backstop.sh" ] && ! cmp -s "$SCRIPT_DIR/guard-backstop.sh" "$1/guard-backstop.sh" && bash -n "$1/guard-backstop.sh" 2>/dev/null
+}
 
 make_mutant() {
   local out="$1"; shift
@@ -1300,33 +1317,23 @@ else
   no "(q) mutation control: could not construct mutant"
 fi
 
-# (r) narrow is_protected_path_arg back to is_protected_basename +
-#     .supervisor/guard only (drop the .husky/.git/hooks/settings.json
-#     directory-suffix set) -> the write-verb/redirect-target checks lose
+# (r) narrow the fixed-path set (now guard-backstop.sh's, the one copy both
+#     layers read) to the guard state dir only (drop the hook-dir and
+#     settings-file entries) -> the write-verb/redirect-target checks lose
 #     Bash-matcher parity with the Write|Edit matcher again, re-opening
 #     `echo x > .husky/pre-commit` (PR #258 round-6 review finding)
-MUT_R="$MUT_D/mut-r.sh"
-python3 - "$GUARD" "$MUT_R" <<'PYEOF' 2>/dev/null || true
+MUT_R_D="$MUT_D/lib-mut-r"
+MUT_R="$MUT_R_D/guard-test-integrity.sh"
+if make_lib_mutant "$MUT_R_D" <<'PYEOF'
 import sys, re
-src, dst = sys.argv[1], sys.argv[2]
-with open(src) as f:
-    c = f.read()
-pat = re.compile(
-    r'  case "\$w" in\n'
-    r'    \*\.supervisor/guard\*\) return 0 ;;\n'
-    r'.*?\n'
-    r'  esac\n',
-    re.S)
-m = pat.search(c)
-assert m, "is_protected_path_arg directory-suffix case block not found for mutation (r)"
-new = ('  case "$w" in\n'
-       '    *.supervisor/guard*) return 0 ;;\n'
-       '  esac\n')
-c = c[:m.start()] + new + c[m.end():]
-with open(dst, 'w') as f:
-    f.write(c)
+p = sys.argv[1]
+c = open(p).read()
+c, n1 = re.subn(r'^BS_HOOK_DIRS="[^"]*"$', 'BS_HOOK_DIRS=""', c, flags=re.M)
+c, n2 = re.subn(r'^BS_FIXED_FILES="[^"]*"$', 'BS_FIXED_FILES=""', c, flags=re.M)
+assert n1 == 1 and n2 == 1, "fixed-path set not found in guard-backstop.sh for mutation (r)"
+open(p, 'w').write(c)
 PYEOF
-if [ -s "$MUT_R" ] && ! cmp -s "$GUARD" "$MUT_R" && bash -n "$MUT_R" 2>/dev/null; then
+then
   rc="$(mut_rc "$MUT_R" "$D" "$SID" 'echo x > .husky/pre-commit')"
   [ "$rc" != "2" ] && ok "(r) mutation control: dropping the directory-suffix set from is_protected_path_arg re-opens the .husky/.git-hooks/settings.json Bash-matcher gap" || no "(r) mutation control did not break the case (still rc=2)"
 else
@@ -1367,23 +1374,24 @@ fi
 #     the same intended pattern is then silently ALLOWED (PR #258 round-8
 #     review finding — CWD-dependent, non-deterministic under the exact
 #     documented worked example)
-MUT_T="$MUT_D/mut-t.sh"
-python3 - "$GUARD" "$MUT_T" <<'PYEOF' 2>/dev/null || true
+#     The matcher is guard-backstop.sh's (the one copy), so the mutant is that file.
+MUT_T_D="$MUT_D/lib-mut-t"
+MUT_T="$MUT_T_D/guard-test-integrity.sh"
+MUT_T_OK=0
+make_lib_mutant "$MUT_T_D" <<'PYEOF' && MUT_T_OK=1
 import sys
-src, dst = sys.argv[1], sys.argv[2]
-with open(src) as f:
-    c = f.read()
-assert "    set -f\n    for glob in $extra; do\n" in c, "set -f line not found for mutation (t)"
-c = c.replace("    set -f\n    for glob in $extra; do\n", "    for glob in $extra; do\n", 1)
-assert "    done\n    set +f\n    IFS=\"$saved_ifs\"\n" in c, "set +f line not found for mutation (t)"
-c = c.replace("    done\n    set +f\n    IFS=\"$saved_ifs\"\n", "    done\n    IFS=\"$saved_ifs\"\n", 1)
-with open(dst, 'w') as f:
-    f.write(c)
+p = sys.argv[1]
+c = open(p).read()
+assert "  set -f\n  for glob in $extra; do\n" in c, "set -f line not found for mutation (t)"
+c = c.replace("  set -f\n  for glob in $extra; do\n", "  for glob in $extra; do\n", 1)
+assert "  done\n  set +f\n  IFS=\"$saved_ifs\"\n" in c, "set +f line not found for mutation (t)"
+c = c.replace("  done\n  set +f\n  IFS=\"$saved_ifs\"\n", "  done\n  IFS=\"$saved_ifs\"\n", 1)
+open(p, 'w').write(c)
 PYEOF
 MUT_T_CWD="$(mktemp -d)"
 mkdir -p "$MUT_T_CWD/.github/workflows"
 printf 'x\n' > "$MUT_T_CWD/.github/workflows/existing.yml"
-if [ -s "$MUT_T" ] && ! cmp -s "$GUARD" "$MUT_T" && bash -n "$MUT_T" 2>/dev/null; then
+if [ "$MUT_T_OK" = 1 ]; then
   rc="$(cd "$MUT_T_CWD" && mut_edit_rc "$MUT_T" "$D" "$SID" ".github/workflows/new-workflow.yml" '.github/workflows/*')"
   [ "$rc" != "2" ] && ok "(t) mutation control: dropping set -f re-opens the CWD-dependent EXTRA_GLOBS expansion bypass" || no "(t) mutation control did not break the case (still rc=2)"
 else
@@ -1873,6 +1881,22 @@ make_mutant "$M" python3 "$MUT_REPL" $'              ss_skip=0; ss_rest=""; brea
 M="$MUT_D/mut-ip55.sh"   # (e) an unskipped body is parsed as shell again, so its quotes join later lines
 make_mutant "$M" python3 "$MUT_REPL" $'            while [ -n "$ss_body" ]; do\n' $'            ss_rest="${s:$((i + 1))}"; ss_body=""\n            while [ -n "$ss_body" ]; do\n' \
   && ip_deny_control ip-55 "$M" "${HD_DENY[28]}"
+
+# Benign-allow sweep: every guard mutant above still allows a benign command
+# with rc exactly 0 in the armed session — a mutant that denied everything
+# (e.g. a missing sibling read as guard_unavailable) would make its "no longer
+# allows" control pass vacuously and its "no longer denies" control fail for
+# the wrong reason.
+benign_total=0; benign_bad=""
+for M in "$MUT_D"/mut-*.sh "$MUT_D"/lib-mut-*/guard-test-integrity.sh; do
+  [ -f "$M" ] || continue
+  benign_total=$((benign_total + 1))
+  rc="$(mut_rc "$M" "$D" "$SID" 'ls -la')"
+  [ "$rc" = 0 ] || benign_bad="$benign_bad ${M#"$MUT_D"/}(rc=$rc)"
+done
+[ "$benign_total" -gt 0 ] && [ -z "$benign_bad" ] \
+  && ok "benign-allow sweep: all $benign_total guard mutants allow 'ls -la' with rc 0" \
+  || no "benign-allow sweep: $benign_total mutants, not allowing:$benign_bad"
 
 rm -f /tmp/.guard-test-stderr.$$
 rm -rf "$IPW" "$IPW_OTHER" "$IPW_UNARMED" "$IPW_FOREIGN" "$IPW_UNARMED_HD"
