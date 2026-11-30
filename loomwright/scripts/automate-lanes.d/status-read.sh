@@ -119,21 +119,7 @@ _lanes_policy_digest() {
 # with no answer file — a policy answer writes one, so it never shows) in ONE list, oldest asked_at
 # first: `<asked_at> <lane> <tool_use_id> <header> — <question>` + an `options:` line per question.
 _lanes_inbox() {
-  local tab lane path q id rows=""
-  tab="$(printf '\t')"
-  while IFS="$tab" read -r lane path _; do
-    case "$lane" in L[0-9]|L[0-9][0-9]) ;; *) continue ;; esac
-    while IFS= read -r id; do
-      [ -n "$id" ] || continue
-      q="$path/.supervisor/inbox/questions/$id.json"
-      rows="$rows$(jq -c --arg l "$lane" --arg id "$id" '{at: ((.asked_at // "unknown") | tostring), lane: $l, id: $id,
-          qs: (if (.questions | type) == "array" then .questions else [] end)}' "$q" 2>/dev/null \
-        || jq -n -c --arg l "$lane" --arg id "$id" '{at: "unknown", lane: $l, id: $id, qs: []}')
-"
-    done <<EOF
-$(_lanes_pending_questions "$path/.supervisor/inbox")
-EOF
-  done < "$1"; rows="$rows$(_lanes_scope_inbox_rows "$1" 2>/dev/null)"   # + every lane held scope_hold (scope.sh)
+  local rows; rows="$(_lanes_inbox_rows "$1")"   # the one row source (status.sh)
   printf '%s' "$rows" | jq -r -s 'sort_by(.at, .lane, .id)
     | "lane-status: inbox — \(length) pending human question call(s), oldest first",
       (.[] | . as $r
@@ -616,8 +602,7 @@ _lanes_status_doc() {
     lanes="$lanes$row
 "
   done < "$table"
-  local rs; rs="$(awk '/^## / { sec = $0; next } sec == "## Progress" && /^- [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9:]*Z / { print substr($0, 3, 20); exit }' \
-    "$primary/.supervisor/automate/$parent.md" 2>/dev/null)"
+  local rs; rs="$(_lanes_run_started_at "$primary/.supervisor/automate/$parent.md")"   # status.sh
   # waves: every wave PR this run opened, oldest first, read from wave-build's `## Progress` record
   # (`<ts> wave built: <branch> — PR <url> (lanes: L1 PR #n, …; …)`; a hand-built wave writes the same line,
   # its timestamp sometimes left out). No gh call: lane-status is polled, so the PR's own state is not read
@@ -702,9 +687,7 @@ _lanes_resources() {
         else m = m " " $i }
       printf "machine:%s\n", (m == "" ? " unknown" : m)
       for (j = 1; j <= n; j++) printf "%s:%s\n", order[j], lines[order[j]] }'
-  awk '{ for (i = 2; i <= NF; i++) { k = $i; v = $i; sub(/=.*/, "", k); sub(/^[^=]*=/, "", v)
-          if (v ~ /^[0-9]+(\.[0-9]+)?/ && (!(k in pk) || v + 0 > pk[k] + 0)) { if (!(k in pk)) ord[++n] = k; pk[k] = v } } }
-       END { printf "peak:"; for (j = 1; j <= n; j++) printf " %s=%s", ord[j], pk[ord[j]]; print "" }' "$f"
+  _lanes_resources_peak "$f" | awk -F'\t' '{ s = s " " $1 "=" $2 } END { print "peak:" s }'   # the one peak rule (status.sh)
 }
 
 # _lanes_tokens <table> <primary> <parent> — per-lane and parent token totals (read-token-ledger.sh).

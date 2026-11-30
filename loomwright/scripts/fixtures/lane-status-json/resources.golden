@@ -1,0 +1,1 @@
+{"schema_version":1,"parent_run_id":"automate-2026-11-03-100000","latest":{"ts":"2026-11-03T10:05:00Z","machine":{"load1":1.5,"mem":"unknown","cpus":8},"lanes":{"L1":{"L1_rss":"200M","L1_cpu":4},"L2":{"L2.cpu":3}}},"peak":{"load1":2.5,"mem":"20%","L1_rss":"200M","L1_cpu":5,"L2.cpu":9,"cpus":8}}
