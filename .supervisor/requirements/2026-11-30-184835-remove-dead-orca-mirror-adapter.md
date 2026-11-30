@@ -1,6 +1,7 @@
 # Remove the dead orca-mirror.sh adapter and keep its core-cleanliness guard
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1063
 
 Source: GitHub issue #1001 (vikashruhilgit/loomwright).
 
@@ -85,3 +86,9 @@ loomwright/scripts/adapters/providers/lens-run.sh
 loomwright/scripts/adapters/providers/test-lens-run.sh
 loomwright/docs/ARCHITECTURE_CONTRACTS.md
 changelog.d/remove-dead-orca-mirror.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-30T20:05:16Z
+- **Brief:** .supervisor/jobs/done/2026-12-01-remove-dead-orca-mirror-adapter.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1063
