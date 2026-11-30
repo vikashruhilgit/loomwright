@@ -41,6 +41,12 @@
 # identity row, an id-shaped heading with no row (either case), and a label with NO identity rows still refuse;
 # a mutation control expects the labels again and watches the settled run refuse.
 #
+# Quote-aware split (#1049 / #1030): a separator, cd, pushd, popd or git -C inside quotes is text (the
+# fail-open rows deny, the #1030 parenthesised titles are allowed); every construct that runs code inside
+# or around quotes (a double-quoted $( ), a backtick, an escaped paren, $'…', an unterminated quote, a
+# complex ${…}, a marker byte, a stdin shell, a here-doc) falls back; a mutation control per rule, each
+# naming the path it pins (the scanner or the fallback). Changed cases: docs/evidence/finalize-publish-quote-aware-split.md.
+#
 # HARNESS RULE: never pipe a producer into the guard — the inert paths exit 0 without reading stdin,
 # so a piped `jq` can hit EPIPE and pipefail turns that race into a spurious rc 2/141; build the
 # payload into a variable and feed it with a here-string (`<<<"$p"`).
@@ -206,9 +212,13 @@ run_guard_json "$RU" "$(payload_full "(cd $FWT && git status); git push" cc-uuid
 run_guard_json "$RU" "$(payload_full "echo \$(cd $FWT && pwd) && git push" cc-uuid-1 "$RU")"; expect "own session: \$(cd foreign) restores the dir -> denied" 2
 run_guard_json "$RU" "$(payload_full "bash -c 'cd $FWT && git push'; git push" cc-uuid-1 "$RU")"; expect "own session: bash -c's cd does not leak -> denied" 2
 run_guard_json "$RU" "$(payload_full "bash -c 'git -C $FWT push'" cc-uuid-1 "$RU")"; expect "own session: bash -c 'git -C foreign push' starts in the segment's dir -> allowed" 0
-# (a quoted `cd x && git push` is split before quotes are read — deny-leaning, see the header)
-# a QUOTED paren never moves the subshell stack, and makes the target unknown (PR #897 review): the
-# `:)` used to pop `( cd <run> …` early, so the push inside the subshell was judged at the outer dir
+# (the split is quote-aware: a quoted `cd x && git push` is text — an argument, never a command; see
+# the guard's header over cmd_has_publish and the "quote-aware split" block below)
+# a QUOTED plain paren never moves the subshell stack (PR #897 review: the `:)` used to pop `( cd <run>
+# …` early, so the push inside the subshell was judged at the outer dir) and is text: the `:)` and
+# `see note)` cases are denied because the push runs in the run checkout. The rest are untrusted constructs (a
+# double-quoted `$( )`, an escaped paren, a backtick): each makes the target unknown, so from a plain
+# cwd outside every run the push is still denied.
 QUOTED_PAREN_CASES=(
   "(cd $RU && git commit -m \"Looks good :)\" ; git push)"
   "(cd $RU && git commit -m 'see note)' ; git push)"
@@ -219,7 +229,10 @@ QUOTED_PAREN_CASES=(
   "echo \"\`cd $PLAIN_Q\`\"; git push"
 )
 for c in "${QUOTED_PAREN_CASES[@]}"; do run_guard_json "$RU" "$(payload_full "$c" cc-uuid-1 "$PLAIN_Q")"; expect "own session, quoted paren [$c] -> denied" 2; done
-run_guard_json "$RU" "$(payload_full "(cd $FWT && git commit -m \"fix(x): y\"; git push)" cc-uuid-1 "$RU")"; expect "own session, quoted paren in a foreign-worktree push -> denied (fail CLOSED, needs the marker)" 2
+# CHANGED by the quote-aware split (was rc 2): a quoted plain paren is text and adds no unknown target,
+# so the push is judged where it runs — the foreign worktree, outside the run (evidence:
+# docs/evidence/finalize-publish-quote-aware-split.md; mutation (c) below turns it red again)
+run_guard_json "$RU" "$(payload_full "(cd $FWT && git commit -m \"fix(x): y\"; git push)" cc-uuid-1 "$RU")"; expect "own session, quoted paren in a foreign-worktree push -> allowed (a quoted paren is text; the push runs in the foreign worktree)" 0
 # unknown targets fail CLOSED
 UNKNOWN_CASES=(
   'cd "$WT" && git push'
@@ -538,6 +551,10 @@ echo "== (m) mutation controls for the F2-F4 hardening =="
 cp "$HERE/loom-log-owner.sh" "$HERE/run-root.sh" "$TMP/" ; cp "$HERE/check-children-settled.sh" "$HERE/check-permission-files.sh" "$TMP/"
 # mutant <name> <sed program> — writes $TMP/<name>.sh; MUTOK=1 only when sed changed the guard
 mutant() { MUTF="$TMP/$1.sh"; sed "$2" "$GUARD" > "$MUTF"; if cmp -s "$MUTF" "$GUARD"; then MUTOK=0; else MUTOK=1; fi; }
+# HD — a here-doc prefix. An unquoted `<<` sends the WHOLE command down the guard's fallback (the old
+# quote-blind split + mark_parens), so a leg led by $HD pins the fallback's copy of a rule, never the
+# quote-aware scanner's (each re-pinned control below names the path it targets).
+TNL=$'\n'; HD="cat <<EOF >/dev/null${TNL}x${TNL}EOF${TNL}"
 # F2: drop the session-log existence refusal -> a missing log writes a marker again
 mutant m-f2 '/|| refuse "session_log_missing"/d'
 RML="$(new_repo running)"; rm -f "$RML/.supervisor/logs/$PSID.jsonl"
@@ -601,16 +618,25 @@ f4_mut() { # f4_mut <label> <sed program> <case...>
   local label="$1" prog="$2" missed=0 total=0 c; shift 2
   mutant m-f4 "$prog"
   for c in "$@"; do total=$((total+1)); run_guard "$RS" "$c" cc-uuid-1 "$MUTF"; [ "$RC" = 0 ] && missed=$((missed+1)); done
-  [ "$MUTOK" = 1 ] && [ "$missed" = "$total" ] && ok "mutation (F4 $label): mutant allows all $total forms" \
+  # a mutant emptied or broken by its sed exits 2 on every leg and would read as caught: gate on it
+  [ "$MUTOK" = 1 ] && [ -s "$MUTF" ] && bash -n "$MUTF" 2>/dev/null && [ "$missed" = "$total" ] && ok "mutation (F4 $label): mutant allows all $total forms" \
     || no "mutation (F4 $label): changed=$MUTOK, mutant allowed only $missed/$total"
 }
-f4_mut "separators" "s/for sep in '&&' '||' ';' '|' '&' '(' ')' '\`'; do/for sep in '\&\&' '||' ';' '|'; do/;/NL\\\$OPEN\\\$NL/d;/NL\\\$CLOSE\\\$NL/d" \
+# separators — RE-PINNED for the quote-aware split, BOTH paths: the backtick leg falls back (a backtick
+# is untrusted), so it pins the fallback's `for sep in` loop; the other three go through the scanner,
+# whose OPEN / CLOSE lines the two deletes remove and whose unquoted-separator line loses its `&`
+f4_mut "separators" "s/for sep in '&&' '||' ';' '|' '&' '(' ')' '\`'; do/for sep in '\&\&' '||' ';' '|'; do/;/NL\\\$OPEN\\\$NL/d;/NL\\\$CLOSE\\\$NL/d;s/';'|'|'|'&'|/';'|'|'|/" \
   'echo $(git push)' 'echo `git push`' "git push&" "(cd repo && git push)"
 f4_mut "prefix words" '/^      command|exec|time|env|sudo|doas|xargs|nice)$/,/continue ;;$/d' \
   "env -u FOO git push" "sudo -u me git push" "echo x | xargs git push" "exec git push"
-f4_mut "line continuation" '/s="\${s\/\/\\\\\$NL\/ }"/d' "$(printf 'git \\\npush')"
+# line continuation — RE-PINNED to the FALLBACK: the join line now lives in the fallback branch and
+# removes a backslash-newline (as the shell does) instead of putting a space there; the scanner reads
+# a backslash-newline itself (its own controls are in the quote-aware block), so the leg is led by $HD
+f4_mut "line continuation" '/s="\${s\/\/\\\\\$NL\/}"/d' "$HD$(printf 'git \\\npush')"
 f4_mut "path basename" '/prog="\${prog##\*\/}"/d' "/usr/bin/git push" "/opt/homebrew/bin/gh pr create --fill"
-f4_mut "shell -c unwrap" 's/^    bash|sh|zsh|dash|ksh)$/    no-such-shell)/' 'bash -c "git push"' 'zsh -lc "git push origin HEAD"'
+# shell -c unwrap — `bash -c 'x; git push'` joins (AC10): with the split quote-aware, ONLY the unwrap
+# finds that push (the quoted string is one argument of `bash`)
+f4_mut "shell -c unwrap" 's/^    bash|sh|zsh|dash|ksh)$/    no-such-shell)/' 'bash -c "git push"' 'zsh -lc "git push origin HEAD"' "bash -c 'x; git push'"
 f4_mut "quote-aware tokens" "s/\"'\"|'\"') q=\"\$c\"; have=1; wq=1 ;;/\"'\"|'\"') w=\"\$w\$c\"; have=1 ;;/" \
   '"git" push' 'GIT_SSH_COMMAND="ssh -i k" git push' 'git -C "my dir" push'
 # redirect-aware split: without the AMP swap, the redirect's `&` cuts and the subcommand is sheared off
@@ -644,26 +670,39 @@ run_guard_json "$RMI" "$(payload_full "$MINC" cc-foreign-9 "$RMI")" "$MUTF"
 [ "$MUTOK" = 1 ] && [ "$RC" = 2 ] && grep -qF "run FINALIZE point 5 first" <<<"$OUT" \
   && ok "mutation (incident): with the project-dir scope restored the 2026-11-12 incident is denied again" \
   || no "mutation (incident): inconclusive (changed=$MUTOK rc=$RC)"
-#  (d) the subshell restore removed: (cd foreign); git push escapes the gate
+#  (d) the subshell restore removed: (cd foreign); git push escapes the gate.
+#      RE-PINNED to the FALLBACK (mark_parens + the quote-blind split): the leg starts with an unquoted
+#      `<<` here-doc ($HD), which falls back. Deleting the OPEN / CLOSE lines also deletes the scanner's,
+#      but that copy is pinned on its own by m-paren-scan (the quote-aware block below), with no here-doc.
 mutant m-paren '/NL\$OPEN\$NL/d;/NL\$CLOSE\$NL/d'
-run_guard_json "$RMI" "$(payload_full "(cd $MWT && git status); git push" cc-uuid-1 "$RMI")" "$MUTF"
-[ "$MUTOK" = 1 ] && [ "$RC" = 0 ] && ok "mutation (subshell): without the ( ) restore a subshell cd leaks and the push escapes — the restore is load-bearing" \
-  || no "mutation (subshell): inconclusive (changed=$MUTOK rc=$RC)"
+run_guard_json "$RMI" "$(payload_full "$HD(cd $MWT && git status); git push" cc-uuid-1 "$RMI")"
+expect "fallback: here-doc then (cd foreign); git push from the run checkout (unmutated) -> denied" 2
+run_guard_json "$RMI" "$(payload_full "$HD(cd $MWT && git status); git push" cc-uuid-1 "$RMI")" "$MUTF"
+[ "$MUTOK" = 1 ] && [ -s "$MUTF" ] && bash -n "$MUTF" 2>/dev/null && [ "$RC" = 0 ] && ok "mutation (subshell, fallback): without the ( ) restore a subshell cd leaks and the push escapes — the restore is load-bearing" \
+  || no "mutation (subshell, fallback): inconclusive (changed=$MUTOK rc=$RC)"
 
 #  (e) quoted parens trusted again (no PAREN_UNSURE target): the review's `:)` case is still denied
-#      by mark_parens alone; restoring the old quote-UNAWARE marking as well lets it escape
+#      by the quote-aware reading alone; restoring the old quote-UNAWARE marking as well lets it escape.
+#      RE-PINNED: the `PAREN_UNSURE` -> unknown-target line is shared by both paths. The `:)` leg runs
+#      through the SCANNER (no untrusted construct: a quoted plain paren is text) and must stay denied
+#      under the mutant; the quoted-`$( )` leg is an untrusted construct, so it pins the FALLBACK.
 mutant m-unsure '/\[ "\$PAREN_UNSURE" = 1 \] && PUB_DIRS/d'
 RCQ="(cd $RMI && git commit -m \"Looks good :)\" ; git push)"
 MPLAIN="$(mktemp -d "$TMP/plain-m.XXXXXX")"
 run_guard_json "$RMI" "$(payload_full "$RCQ" cc-uuid-1 "$MPLAIN")" "$MUTF"
-[ "$MUTOK" = 1 ] && [ "$RC" = 2 ] && ok "mutation (unsure): quote-aware marking alone keeps the subshell open past a quoted ')'" \
+[ "$MUTOK" = 1 ] && [ -s "$MUTF" ] && bash -n "$MUTF" 2>/dev/null && [ "$RC" = 2 ] && ok "mutation (unsure, scanner): the quote-aware reading alone keeps the subshell open past a quoted ')'" \
   || no "mutation (unsure): inconclusive (changed=$MUTOK rc=$RC)"
 run_guard_json "$RMI" "$(payload_full "echo \"\$(cd $MPLAIN)\"; git push" cc-uuid-1 "$RMI")" "$MUTF"
-[ "$MUTOK" = 1 ] && [ "$RC" = 0 ] && ok "mutation (unsure): without PAREN_UNSURE a cd inside a quoted \$( ) leaks and the push escapes — the flag is load-bearing" \
+[ "$MUTOK" = 1 ] && [ -s "$MUTF" ] && bash -n "$MUTF" 2>/dev/null && [ "$RC" = 0 ] && ok "mutation (unsure, fallback): without PAREN_UNSURE a cd inside a quoted \$( ) leaks and the push escapes — the flag is load-bearing" \
   || no "mutation (unsure, quoted subst): inconclusive (changed=$MUTOK rc=$RC)"
+#      m-quoteblind — RE-PINNED to the FALLBACK: its sed swaps the fallback's mark_parens call for a
+#      quote-blind paren replace, so the `:)` leg is led by a here-doc (which falls back). The scanner's
+#      copy of the rule (a quoted `)` pops the stack) is pinned by m-quoteblind-scan below.
 mutant m-quoteblind 's/  mark_parens "\$s"; s="\$MARKED"/  s="${s\/\/"("\/$NL$OPEN$NL}"; s="${s\/\/")"\/$NL$CLOSE$NL}"/;/\[ "\$PAREN_UNSURE" = 1 \] \&\& PUB_DIRS/d'
-run_guard_json "$RMI" "$(payload_full "$RCQ" cc-uuid-1 "$MPLAIN")" "$MUTF"
-[ "$MUTOK" = 1 ] && [ "$RC" = 0 ] && ok "mutation (quote-blind parens): the review's '(cd <run> && git commit -m \"…:)\"; git push)' escapes — the quote-aware marking is load-bearing" \
+run_guard_json "$RMI" "$(payload_full "$HD$RCQ" cc-uuid-1 "$MPLAIN")"
+expect "fallback: here-doc then the review's ':)' subshell from a plain cwd (unmutated) -> denied" 2
+run_guard_json "$RMI" "$(payload_full "$HD$RCQ" cc-uuid-1 "$MPLAIN")" "$MUTF"
+[ "$MUTOK" = 1 ] && [ -s "$MUTF" ] && bash -n "$MUTF" 2>/dev/null && [ "$RC" = 0 ] && ok "mutation (quote-blind parens, fallback): the review's '(cd <run> && git commit -m \"…:)\"; git push)' escapes — the quote-aware marking is load-bearing" \
   || no "mutation (quote-blind parens): inconclusive (changed=$MUTOK rc=$RC)"
 
 #  (f) bare `pushd` read as `cd $HOME` again: from the run's checkout the push escapes (HOME is not it)
@@ -673,28 +712,427 @@ run_guard_json "$RMI" "$(payload_full "pushd; git push -u origin $BR" cc-uuid-1 
   || no "mutation (bare pushd): inconclusive (changed=$MUTOK rc=$RC)"
 run_guard_json "$RMI" "$(payload_full "pushd; git push -u origin $BR" cc-uuid-1 "$RMI")"; expect "own session: bare pushd; git push from the run checkout -> denied" 2
 
-#  (g) escaped parens trusted again: `echo "\(cd <plain>\)"; git push` from the run checkout escapes
+#  (g) escaped parens trusted again: `echo "\(cd <plain>\)"; git push` from the run checkout escapes.
+#      RE-PINNED to the FALLBACK: the sed hits mark_parens' two escaped-paren lines, so each leg is led
+#      by a here-doc (which falls back). The scanner's copy (`\(` is untrusted) is m-escparen-scan below.
 mutant m-escparen 's/PAREN_UNSURE=1 ;; esac ;;$/: ;; esac ;;/'
 for c in "echo \"\\(cd $MPLAIN\\)\"; git push" "echo \\(cd $MPLAIN\\); git push"; do
-  run_guard_json "$RMI" "$(payload_full "$c" cc-uuid-1 "$RMI")" "$MUTF"
-  [ "$MUTOK" = 1 ] && bash -n "$MUTF" 2>/dev/null && [ "$RC" = 0 ] && ok "mutation (escaped paren): without the flag [$c] escapes — load-bearing" \
+  run_guard_json "$RMI" "$(payload_full "$HD$c" cc-uuid-1 "$RMI")"
+  expect "fallback: here-doc then [$c] (unmutated) -> denied" 2
+  run_guard_json "$RMI" "$(payload_full "$HD$c" cc-uuid-1 "$RMI")" "$MUTF"
+  [ "$MUTOK" = 1 ] && [ -s "$MUTF" ] && bash -n "$MUTF" 2>/dev/null && [ "$RC" = 0 ] && ok "mutation (escaped paren, fallback): without the flag [$c] escapes — load-bearing" \
     || no "mutation (escaped paren) [$c]: inconclusive (changed=$MUTOK rc=$RC)"
 done
 
-#  (h) backticks trusted again: `echo `cd <plain> && pwd`; git push` from the run checkout escapes
+#  (h) backticks trusted again: `echo `cd <plain> && pwd`; git push` from the run checkout escapes.
+#      RE-PINNED to the FALLBACK (mark_parens' backtick line), leg led by a here-doc; the scanner's
+#      copy (a backtick is untrusted) is m-backtick-scan below.
 mutant m-backtick "s/^  case \"\\\$s\" in \*'\`'\*) PAREN_UNSURE=1 ;; esac$/  :/"
-run_guard_json "$RMI" "$(payload_full "echo \`cd $MPLAIN && pwd\`; git push" cc-uuid-1 "$RMI")" "$MUTF"
-[ "$MUTOK" = 1 ] && bash -n "$MUTF" 2>/dev/null && [ "$RC" = 0 ] && ok "mutation (backtick): without the flag a backtick substitution's cd leaks and the push escapes — load-bearing" \
+run_guard_json "$RMI" "$(payload_full "${HD}echo \`cd $MPLAIN && pwd\`; git push" cc-uuid-1 "$RMI")"
+expect "fallback: here-doc then a backtick cd (unmutated) -> denied" 2
+run_guard_json "$RMI" "$(payload_full "${HD}echo \`cd $MPLAIN && pwd\`; git push" cc-uuid-1 "$RMI")" "$MUTF"
+[ "$MUTOK" = 1 ] && [ -s "$MUTF" ] && bash -n "$MUTF" 2>/dev/null && [ "$RC" = 0 ] && ok "mutation (backtick, fallback): without the flag a backtick substitution's cd leaks and the push escapes — load-bearing" \
   || no "mutation (backtick): inconclusive (changed=$MUTOK rc=$RC)"
 
 #  (i) literal marker bytes in the command: `cd <plain> ; ^C ; cd <run> ; ^D ; git push` forged a
-#      subshell around the real cd and judged the run checkout's push at <plain>
+#      subshell around the real cd and judged the run checkout's push at <plain>.
+#      RE-PINNED: the sentinel line runs before both paths; deleting it sends the leg through the
+#      SCANNER, which reads each forged byte as an OPEN / CLOSE line.
 FORGE="cd $MPLAIN ;$(printf '\003');cd $RMI ;$(printf '\004');git push"
 run_guard_json "$RMI" "$(payload_full "$FORGE" cc-uuid-1 "$RMI")"; expect "own session: forged OPEN/CLOSE bytes around a real cd -> denied" 2
 mutant m-sentinel '/^  case "\$s" in \*"\$AMP"\*|/d'
 run_guard_json "$RMI" "$(payload_full "$FORGE" cc-uuid-1 "$RMI")" "$MUTF"
-[ "$MUTOK" = 1 ] && bash -n "$MUTF" 2>/dev/null && [ "$RC" = 0 ] && ok "mutation (sentinel bytes): without the check the forged markers let the push escape — load-bearing" \
+[ "$MUTOK" = 1 ] && [ -s "$MUTF" ] && bash -n "$MUTF" 2>/dev/null && [ "$RC" = 0 ] && ok "mutation (sentinel bytes): without the check the forged markers let the push escape — load-bearing" \
   || no "mutation (sentinel bytes): inconclusive (changed=$MUTOK rc=$RC)"
+
+echo "== quote-aware split (#1049 fail-open, #1030 false positive): quoted text is text =="
+# Fixtures: $RQ is a live run with NO marker (the run's checkout); $QWT a linked worktree of it with no
+# run of its own (the #1030 setting: the session sits there while another worktree holds a live run);
+# $QPLAIN a plain dir outside every run; $RQM a live run whose marker matches HEAD.
+RQ="$(new_repo running)"; QWT="$TMP/wt-q.$$"
+( cd "$RQ" && git worktree add -q -b fix/q "$QWT" ) >/dev/null 2>&1
+[ -e "$QWT/.git" ] || no "fixture: quote-aware linked worktree not created"
+QPLAIN="$(mktemp -d "$TMP/plain-qa.XXXXXX")"
+RQM="$(new_repo running)"; settle_children "$RQM"; write_marker "$RQM"
+[ "$WRC" = 0 ] || no "fixture: marker for \$RQM: rc=$WRC out=$WOUT"
+QNLB="$(printf '\005')"   # the guard's quoted-newline marker byte, written literally
+# qleg <want rc> <project dir> <cwd> <label> <command> — one unmutated leg
+qleg() { run_guard_json "$2" "$(payload_full "$5" cc-uuid-1 "$3")"; expect "$4 [${5//$'\n'/\\n}]" "$1"; }
+# qa_mut <label> <sed program> <leg>... — a mutation control: each leg is "<rc under the mutant>|<project
+# dir>|<cwd>|<command>". Inconclusive when the sed changed nothing or left an empty / invalid mutant
+# (lesson fa32a308: a mutant broken by its sed exits 2 on every leg and would read as caught).
+qa_mut() {
+  local label="$1" prog="$2" leg want pd cw c bad="" k=0; shift 2
+  mutant m-qa "$prog"
+  if [ "$MUTOK" != 1 ] || [ ! -s "$MUTF" ] || ! bash -n "$MUTF" 2>/dev/null; then
+    no "mutation ($label): inconclusive (changed=$MUTOK; the sed missed, or the mutant is empty / not valid bash)"; return 0
+  fi
+  for leg in "$@"; do
+    k=$((k + 1))
+    want="${leg%%|*}"; leg="${leg#*|}"; pd="${leg%%|*}"; leg="${leg#*|}"; cw="${leg%%|*}"; c="${leg#*|}"
+    run_guard_json "$pd" "$(payload_full "$c" cc-uuid-1 "$cw")" "$MUTF"
+    [ "$RC" = "$want" ] || bad="$bad [rc=$RC want $want: ${c//$'\n'/\\n}]"
+  done
+  [ -z "$bad" ] && ok "mutation ($label): the mutant turns every leg red ($k)" || no "mutation ($label): leg(s) not red:$bad"
+}
+# sedp — read a sed program from a quoted here-doc into SEDP (no shell quoting inside the program)
+sedp() { SEDP=""; IFS= read -r -d '' SEDP || true; }
+
+# ---- AC1 / AC2 / AC3: a separator, `cd`, `pushd`, `popd` or `git -C` inside quotes is text (#1049) ----
+# Each deny leg runs from the run checkout and FAILED OPEN on the base commit (rc 0): the quoted
+# separator was cut and the quoted `cd /tmp` judged the real push at /tmp.
+L_SEMI_D='git commit -m "x; cd /tmp"; git push';      L_SEMI_S="git commit -m 'x; cd /tmp'; git push"
+L_PIPE_D='git commit -m "x | cd /tmp"; git push';     L_PIPE_S="git commit -m 'x | cd /tmp'; git push"
+L_NL_D="git commit -m \"x${TNL}cd /tmp\"; git push";  L_NL_S="git commit -m 'x${TNL}cd /tmp'; git push"
+L_AMP_D='git commit -m "x & cd /tmp"; git push';      L_AMP_S="git commit -m 'x & cd /tmp'; git push"
+L_OR_D='git commit -m "x || cd /tmp"; git push';      L_OR_S="git commit -m 'x || cd /tmp'; git push"
+for c in "$L_SEMI_D" "$L_SEMI_S" "$L_PIPE_D" "$L_PIPE_S" "$L_NL_D" "$L_NL_S" "$L_AMP_D" "$L_AMP_S" "$L_OR_D" "$L_OR_S"; do
+  qleg 2 "$RQ" "$RQ" "AC1: quoted separator + cd, then a real push from the run checkout -> denied" "$c"
+done
+qleg 2 "$RQ" "$RQ" "AC1: the plain git push control -> denied" "git push"
+# AC2: denied because the push runs in the run checkout — not because `cd /tmp"` names a missing dir
+# or a quoted paren set PAREN_UNSURE (the m-unsure mutant below must leave both denied)
+L_AND='git commit -m "x && cd /tmp" && git push'; L_SUB='git commit -m "x (cd /tmp) y"; git push'
+# the (b) mutant's legs: its cut leaves the quoted text from the cd to the closing quote in one
+# segment, so each closing quote sits right after the cd target (`/tmp"`, never `/tmp" `, which a cut
+# would read as the missing dir `/tmp ` and deny anyway)
+L_AND2='git commit -m "x && cd /tmp"; git push'; L_SUBSP='git commit -m "x (cd /tmp ) y"; git push'
+for c in "$L_AND" "$L_AND2" "$L_SUB" "$L_SUBSP"; do qleg 2 "$RQ" "$RQ" "AC2: quoted && cd / (cd …) before a real push -> denied" "$c"; done
+# AC3: quoted pushd / popd / git -C never move the judged directory
+L_PUSHD='git commit -m "x; pushd /tmp"; git push'; L_GITC='git commit -m "x; git -C /tmp push"; git push'
+qleg 2 "$RQ" "$RQ" "AC3: quoted pushd /tmp, then a real push -> denied" "$L_PUSHD"
+qleg 2 "$RQ" "$RQ" "AC3: quoted git -C /tmp push text, then a real push -> denied" "$L_GITC"
+# D2: a quoted popd from a plain cwd outside every run leaves the push there (a real popd is unknown)
+L_POPD='git commit -m "x; popd"; git push'
+qleg 0 "$RQ" "$QPLAIN" "AC3/D2: quoted popd, real push from a plain dir outside every run -> allowed" "$L_POPD"
+# D4: `git -C` never moves CUR_DIR even unquoted (it scopes only its own publish), so the quoted form is
+# pinned as a quoted PUBLISH that must stay text: mutation (a) turns this leg red
+L_GITC_TXT="git commit -m \"x; git -C $RQ push\""
+qleg 0 "$RQ" "$QPLAIN" "AC3/D4: a quoted 'git -C <run> push' is text, not a publish -> allowed" "$L_GITC_TXT"
+L_ANDTXT='git commit -m "a && git push"'
+qleg 0 "$RQ" "$RQ" "quoted text: git commit -m \"a && git push\" is not a publish -> allowed" "$L_ANDTXT"
+# AC6: real syntax still cuts and scopes
+qleg 2 "$RQ" "$RQ" "AC6: unquoted ( cd x ) restores the dir -> denied" "(cd $QWT && git status); git push"
+qleg 0 "$RQ" "$RQ" "AC6: unquoted cd <foreign worktree> && git push -> allowed" "cd $QWT && git push origin fix/q"
+qleg 2 "$RQ" "$RQ" "AC6: a redirect's & never cuts" "git 2>&1 push"
+# long commands: scan_cmd and tokenize read through a short window refreshed every 256 characters, so
+# a quoted separator, a closing quote or a `<<<` that straddles a refresh reads exactly as a short one
+qpad() { local p=""; while [ "${#p}" -lt "$1" ]; do p="${p}x"; done; printf '%s' "$p"; }
+for k in 252 253 254 255 256 257 258; do
+  c="git commit -m \"$(qpad $((k - 15))); cd /tmp\"; git push"   # the quoted `;` sits at index k
+  qleg 2 "$RQ" "$RQ" "window: quoted ; at index $k, then a real push -> denied" "$c"
+  p="echo $(qpad $((k - 25))) && git commit -F - "                  # the `<<<` starts at index k
+  qleg 2 "$RQ" "$RQ" "window: a here-string at index $k, then a real push -> denied" "$p<<<\"fix; cd /tmp\"; git push"
+done
+QW254="echo $(qpad 229) && git commit -F - <<<\"fix; cd /tmp\"; git push"
+QW255="echo $(qpad 230) && git commit -F - <<<\"fix; cd /tmp\"; git push"
+
+# ---- AC4 / AC5: a quoted plain paren adds no unknown target (#1030) ----
+# From $QWT (no run of its own) while $RQ holds a live run: each FAILED on the base commit (rc 2)
+L_T1='gh pr create --title "fix (PRs #324)" --body b'; L_T2="gh pr create --title 'fix (PRs #324, 325)' --body b"
+L_T3='gh pr create --title t --body "see (a) and (b)"'
+for c in "$L_T1" "$L_T2" "$L_T3"; do qleg 0 "$QWT" "$QWT" "AC4: parenthesised title/body, another worktree's run live -> allowed" "$c"; done
+qleg 0 "$QWT" "$QWT" "AC4: the parenthesis-free control -> allowed" "gh pr create --title 'fix PRs #324, 325' --body b"
+# AC5: the session's own live run with a marker at HEAD -> allowed exactly as the parenthesis-free form
+L_M1='gh pr create --title "fix (PRs #324)" --body b'; L_M2='gh pr create --title t --body "see (a) and (b)"'
+L_M3='git commit -m "fix(x): y" && git push'
+for c in "$L_M1" "$L_M2" "$L_M3" 'gh pr create --title "fix PRs" --body b'; do
+  qleg 0 "$RQM" "$RQM" "AC5: own run, marker at HEAD, parenthesised (or not) publish -> allowed" "$c"
+done
+
+# ---- AC8: every construct that runs code inside or around quotes still makes the target unknown ----
+# From $QPLAIN (outside every run), so only an unknown target can deny
+qleg 2 "$RQ" "$QPLAIN" "AC8: a \$( ) inside double quotes -> unknown -> denied" "echo \"\$(cd $QPLAIN)\"; git push"
+qleg 2 "$RQ" "$QPLAIN" "AC8: a \$(( )) inside double quotes -> unknown -> denied" 'echo "$((1+2))"; git push'
+qleg 2 "$RQ" "$QPLAIN" "AC8: an ANSI-C \$'…' -> unknown -> denied" "echo \$'x'; git push"
+qleg 2 "$RQ" "$QPLAIN" "AC8: an unterminated quote -> unknown -> denied" 'git commit -m "x; git push'
+qleg 2 "$RQ" "$QPLAIN" "AC8: an escaped \\( unquoted -> unknown -> denied" "echo \\(cd $RQ\\); git push"
+qleg 2 "$RQ" "$QPLAIN" "AC8: an escaped \\( in double quotes -> unknown -> denied" "echo \"\\(cd $RQ\\)\"; git push"
+qleg 2 "$RQ" "$QPLAIN" "AC8: a stdin shell -> unknown -> denied" "echo hi | sh; git push"
+# From the run checkout: the Pin-mutation legs
+L_ANSIC="echo \$'a\\'b'; git push; echo c'd"
+L_UNTERM='git commit -m "x; cd /tmp; git push'
+L_QNL="eval \"echo x${QNLB}cd /tmp\"; git push"
+L_BR1='echo "${x:-"; cd /tmp; "}"; git push'; L_BR2='echo ${x:-a; cd /tmp; b}; git push'
+for c in "$L_ANSIC" "$L_UNTERM" "$L_QNL" "$L_BR1" "$L_BR2" 'echo `git push`' 'echo "`git push`"'; do
+  qleg 2 "$RQ" "$RQ" "AC8: untrusted construct from the run checkout -> denied" "$c"
+done
+# a plain ${NAME…} stays trusted: no unknown target, no #1030-style false positive
+qleg 0 "$QWT" "$QWT" "AC8: --title \"\${T:-fix}\" in the #1030 setting -> allowed" 'gh pr create --title "${T:-fix}" --body b'
+qleg 0 "$QWT" "$QWT" "AC8: --title fix (control) -> allowed" 'gh pr create --title fix --body b'
+# a shell reading its commands from stdin (D1, D3): the quoted text fed to it is code
+L_SH1='bash <<<"true; git push"'; L_SH2='echo "x; git push" | sh'; L_SH3='echo "x; git push" | bash -s a'
+L_SH4='echo "x; git push" | bash /dev/stdin'; L_SH5='echo "x; git push" | sh -s'
+L_SH6='echo "x; git push" | source /dev/stdin'; L_SH7='echo "x; git push" | . /dev/stdin'
+L_SH8='echo "x; git push" | xargs -I{} sh -c {}'
+# with no separator inside the quotes: every quote is a cut in the stdin re-read
+L_SH9='echo "git push" | sh'; L_SH10='bash -i <<<"git push"'; L_SH11="printf '%s\\n' \"git push\" | bash"
+# `bash -` names stdin as its operand; a shell behind xargs reads stdin words even with an operand
+L_SH12='echo "x; git push" | bash -'; L_SH13='echo "x; git push" | xargs sh script.sh'
+for c in "$L_SH12" "$L_SH13"; do qleg 2 "$RQ" "$RQ" "AC8/D1/D3: quoted code fed to a shell -> denied" "$c"; done
+# a backslash-newline inside double quotes is removed (the shell's rule), so the -c string's cd still
+# moves its push to /tmp, outside every run (a kept `\` + quoted newline would read as a marker byte)
+L_DQCONT="bash -c \"cd /tmp\\${TNL}&& git push\""
+qleg 0 "$RQ" "$RQ" "line continuation inside double quotes is removed -> allowed" "$L_DQCONT"
+# an ANSI-C -c string is code too
+L_ANSIW="bash -c \$'git push'"
+for c in "$L_SH1" "$L_SH2" "$L_SH3" "$L_SH4" "$L_SH5" "$L_SH6" "$L_SH7" "$L_SH8" "$L_SH9" "$L_SH10" "$L_SH11" "$L_ANSIW"; do
+  qleg 2 "$RQ" "$RQ" "AC8/D1/D3: quoted code fed to a shell (stdin, or an ANSI-C -c string) -> denied" "$c"
+done
+
+# ---- AC9: code in quotes is still found; a quote the shell does not read never hides a push ----
+L_DQS='echo "$(git push)"'; L_DQB='echo "`git push`"'
+L_CM1="git status # it's${TNL}git push"; L_CM2="git status # it's${TNL}git push${TNL}echo don't"
+L_EQ1="echo it\\'s; git push"; L_EQ2="echo it\\'s; git push; echo don't"
+L_HD1="cat <<EOF${TNL}it's${TNL}EOF${TNL}git push 'x'"; L_HD2="cat <<EOF${TNL}it's${TNL}EOF${TNL}git push${TNL}echo don't"
+L_HS='git commit -F - <<<"fix; cd /tmp"; git push'
+# a `#` right after a subshell's `)` starts a comment (the shell's rule), after `$( … )`'s `)` it does
+# not — the scanner cannot tell them apart in one pass, so it is untrusted (falls back); and
+# `a\<newline>#b` is the one word `a#b` (the continuation is removed, never a space)
+L_CM3="(true)# it's${TNL}git push${TNL}echo don't"; L_CM4="echo a\\${TNL}#b; git push"
+# a comment never continues across a backslash-newline (the shell runs the next line); a `#` right
+# after a redirect operator is untrusted too
+L_CM5="git status # x\\${TNL}git push"; L_CM6='echo "x" >#c; git push'
+for c in "$L_DQS" "$L_DQB" "$L_CM1" "$L_CM2" "$L_CM3" 'echo $(echo a)#b; git push' "$L_CM4" "$L_CM5" "$L_CM6" \
+         "$L_EQ1" "$L_EQ2" "$L_HD1" "$L_HD2" "$L_HS"; do
+  qleg 2 "$RQ" "$RQ" "AC9: a push the shell runs -> denied" "$c"
+done
+# an unquoted `<<` falls back with the old rules and adds no unknown target: a plain here-doc publish
+# from a worktree with no run of its own is still allowed while another worktree holds a live run
+L_HDA="cat <<EOF >f${TNL}body${TNL}EOF${TNL}git push -u origin fix/q"
+qleg 0 "$QWT" "$QWT" "AC9: a parenthesis-free here-doc publish in the #1030 setting -> allowed" "$L_HDA"
+
+# ---- AC10: a -c / eval string is code, and its own cd moves the directory inside it ----
+L_BC1="bash -c 'x; git push'"; L_BC2="bash -c \"echo a${TNL}git push\""; L_EV="eval \"git commit -m 'a; b'; git push\""
+for c in "$L_BC1" "$L_BC2" "$L_EV"; do qleg 2 "$RQ" "$RQ" "AC10: a -c / eval string's push -> denied" "$c"; done
+# owner decision 2026-11-30: the push really runs in /tmp, outside every run (was rc 2 on the base)
+L_BCA="bash -c \"cd /tmp${TNL}git push\""
+qleg 0 "$RQ" "$RQ" "AC10: bash -c \"cd /tmp<newline>git push\" from the run checkout -> allowed" "$L_BCA"
+
+echo "== (m) mutation controls for the quote-aware split (AC12, Pin mutations, D1-D4) =="
+# Each control names the path it pins: the SCANNER (scan_cmd, the quote-aware split) or the FALLBACK
+# (mark_parens + the quote-blind split, kept for the untrusted constructs and the `<<` here-doc).
+# (a) SCANNER: cut on a quoted separator again — every AC1 push is judged at /tmp (rc 0); the AC10
+#     allow leg's string is cut at its quoted newline, so `git push"` is judged at the run checkout
+#     (rc 2); the D4 quoted `git -C <run> push` becomes a real publish (rc 2)
+sedp <<'SED'
+s/^      elif \[ "\$c" = "\$NL" \]; then c="\$QNL"$/      elif [ "$c" = "$NL" ] || [ "$c" = ";" ] || [ "$c" = "|" ] || [ "$c" = "\&" ]; then c="$NL"/
+SED
+qa_mut "(a) quoted separator cuts" "$SEDP" \
+  "0|$RQ|$RQ|$L_SEMI_D" "0|$RQ|$RQ|$L_SEMI_S" "0|$RQ|$RQ|$L_PIPE_D" "0|$RQ|$RQ|$L_PIPE_S" \
+  "0|$RQ|$RQ|$L_NL_D" "0|$RQ|$RQ|$L_NL_S" "0|$RQ|$RQ|$L_AMP_D" "0|$RQ|$RQ|$L_AMP_S" \
+  "0|$RQ|$RQ|$L_OR_D" "0|$RQ|$RQ|$L_OR_S" "2|$RQ|$RQ|$L_BCA" "2|$RQ|$QPLAIN|$L_GITC_TXT" "2|$RQ|$RQ|$L_ANDTXT"
+# (b) SCANNER: let a quoted cd / pushd / popd move CUR_DIR (a cut is inserted before each such quoted
+#     word). From the run checkout the pushes are judged at /tmp (rc 0); D2: from a plain cwd the quoted
+#     popd makes the target unknown (rc 2). D4: `git -C` never moves CUR_DIR, so its quoted form is
+#     pinned by (a) above, not here.
+sedp <<'SED'
+s/^      if \[ "\$c" = "\$q" \]; then q=""; ws=0$/      case "${s:$i:3}" in "cd "|"pus"|"pop") out="$out$NL" ;; esac; if [ "$c" = "$q" ]; then q=""; ws=0/
+SED
+qa_mut "(b) quoted cd / pushd / popd moves the dir" "$SEDP" \
+  "0|$RQ|$RQ|$L_AND2" "0|$RQ|$RQ|$L_SUBSP" "0|$RQ|$RQ|$L_PUSHD" "0|$RQ|$RQ|$L_SEMI_D" "2|$RQ|$QPLAIN|$L_POPD"
+# (c) SCANNER: set PAREN_UNSURE for any quoted paren again — the #1030 legs and the CHANGED foreign-
+#     worktree leg get an unknown target in scope of $RQ's live run (rc 2)
+sedp <<'SED'
+s/then :   # a quoted plain paren is text (#1030)$/then PAREN_UNSURE=1/
+SED
+qa_mut "(c) quoted paren -> PAREN_UNSURE" "$SEDP" \
+  "2|$QWT|$QWT|$L_T1" "2|$QWT|$QWT|$L_T2" "2|$QWT|$QWT|$L_T3" "2|$RQ|$RQ|(cd $QWT && git commit -m \"fix(x): y\"; git push)"
+# m-quoteblind-scan — SCANNER: a quoted `)` pops the stack again; the review's `:)` leg escapes
+sedp <<'SED'
+s/then :   # a quoted plain paren is text (#1030)$/then c="$NL$CLOSE$NL"/
+SED
+qa_mut "quote-blind parens, scanner" "$SEDP" "0|$RQ|$QPLAIN|(cd $RQ && git commit -m \"Looks good :)\" ; git push)"
+# m-paren-scan — SCANNER: unquoted ( ) cut without the OPEN / CLOSE stack; the subshell cd leaks
+sedp <<'SED'
+s/\$NL\$OPEN\$NL"; ws=1/$NL"; ws=1/;s/\$NL\$CLOSE\$NL"; ws=2/$NL"; ws=2/
+SED
+qa_mut "subshell restore, scanner" "$SEDP" "0|$RQ|$RQ|(cd $QWT && git status); git push"
+# (d) SCANNER: a double-quoted $( / $(( read as text — no unknown target; the push is judged at the
+#     plain cwd (rc 0)
+sedp <<'SED'
+s/'(') SCAN_FALL=1 ;;   # a \$( or \$(( inside double quotes: code in a quote$/'(') : ;;/
+SED
+qa_mut "(d) double-quoted \$( trusted" "$SEDP" \
+  "0|$RQ|$QPLAIN|echo \"\$(cd $QPLAIN)\"; git push" "0|$RQ|$QPLAIN|echo \"\$((1+2))\"; git push"
+# AC9 — drop the quote-blind fallback for an untrusted construct, keeping quoted text as text: the
+# pushes inside "$( )" / "` `" are no longer found (rc 0)
+sedp <<'SED'
+s/\[ "\$SCAN_FALL" = 1 \] && { fall=1; PAREN_UNSURE=1; }/[ "$SCAN_FALL" = 1 ] \&\& PAREN_UNSURE=1/
+SED
+qa_mut "untrusted construct, no fallback" "$SEDP" "0|$RQ|$RQ|$L_DQS" "0|$RQ|$RQ|$L_DQB"
+# SCANNER: read quotes inside an unquoted # comment — the comment's ' pairs with don't (rc 0)
+sedp <<'SED'
+s/^             elif \[ "\$ws" = 1 \]; then$/             elif false; then/
+SED
+qa_mut "comment read for quotes" "$SEDP" "0|$RQ|$RQ|$L_CM2"
+# SCANNER: a `#` right after `)` read as plain text — after a subshell it IS a comment, so its ' pairs
+# with don't and swallows the push (rc 0)
+sedp <<'SED'
+s/^               SCAN_FALL=1$/               :/
+SED
+qa_mut "# right after ) trusted" "$SEDP" "0|$RQ|$RQ|$L_CM3"
+# SCANNER: a line continuation read as a space again — `a\<newline>#b` then reads as a comment that
+# hides the push (rc 0)
+sedp <<'SED'
+s/^        '\\') if \[ "\$nx" = "\$NL" \]; then i=\$((i + 1))   # a line continuation.*$/        '\\') if [ "$nx" = "$NL" ]; then out="$out "; ws=1; i=$((i + 1))/
+SED
+qa_mut "line continuation read as a space" "$SEDP" "0|$RQ|$RQ|$L_CM4"
+# SCANNER: a line continuation not removed — `git \<newline>push` is cut in two (rc 0)
+sedp <<'SED'
+s/^        '\\') if \[ "\$nx" = "\$NL" \]; then i=\$((i + 1))   # a line continuation.*$/        '\\') if false; then :/
+SED
+qa_mut "line continuation kept, scanner" "$SEDP" "0|$RQ|$RQ|$(printf 'git \\\npush')"
+# backslash-newlines joined BEFORE the scanner (the old pre-pass) — a comment then swallows the next
+# line, which the shell runs (a comment never continues across a backslash-newline) (rc 0)
+sedp <<'SED'
+s/^    scan_cmd "\$s"$/    s="${s\/\/\\\\$NL\/}"; scan_cmd "$s"/
+SED
+qa_mut "comment continued across a backslash-newline" "$SEDP" "0|$RQ|$RQ|$L_CM5"
+# SCANNER: a `#` right after a redirect operator read as a comment again — it hides the push (rc 0;
+# the shell reads that line as a parse error, so the fallback's deny is the conservative reading)
+sedp <<'SED'
+s/^        '>'|"\$AMP") out="\$out\$c"; ws=2 ;;$/        '>'|"$AMP") out="$out$c"; ws=1 ;;/
+SED
+qa_mut "# right after > trusted" "$SEDP" "0|$RQ|$RQ|$L_CM6"
+# tokenize reads $'…' as `$…` again — `bash -c $'git push'` names no publish (rc 0)
+sedp <<'SED'
+/^        '\$') \[ "\$nx" = "'" \] || w="\$w\$c"; have=1 ;;$/d
+SED
+qa_mut "ANSI-C word read as \$…" "$SEDP" "0|$RQ|$RQ|$L_ANSIW"
+# the stdin re-read deletes the quote characters instead of cutting at them — a quoted command line
+# with no separator in it names no publish (rc 0)
+sedp <<'SED'
+s/seg="\${seg\/\/\\"\/\$NL}"; seg="\${seg\/\/\\'\/\$NL}"/seg="${seg\/\/\\"\/}"; seg="${seg\/\/\\'\/}"/
+SED
+qa_mut "stdin re-read cuts at quotes" "$SEDP" "0|$RQ|$RQ|$L_SH9" "0|$RQ|$RQ|$L_SH10" "0|$RQ|$RQ|$L_SH11"
+# SCANNER: an escaped \' outside quotes opens a quote — it pairs with don't (rc 0)
+sedp <<'SED'
+s/^             else out="\$out\$c\$nx"; i=\$((i + 1)); ws=0; fi ;;   # an escaped character outside quotes is text$/             else out="$out$c"; ws=0; fi ;;/
+SED
+qa_mut "escaped quote opens a quote" "$SEDP" "0|$RQ|$RQ|$L_EQ2"
+# SCANNER: drop the `<<` fallback — the here-doc body's ' pairs with don't (rc 0)
+sedp <<'SED'
+s/'<<'\*) SCAN_HEREDOC=1; break ;;/'<<'*) out="$out$c" ;;/
+SED
+qa_mut "here-doc read quote-aware" "$SEDP" "0|$RQ|$RQ|$L_HD2"
+# SCANNER: a `<<<` here-string also falls back — the quote-blind split reads its cd /tmp as real (rc 0)
+sedp <<'SED'
+s/'<<<') out="\$out<<<"; i=\$((i + 2)) ;;/'<<<') SCAN_HEREDOC=1; break ;;/
+SED
+qa_mut "here-string falls back" "$SEDP" "0|$RQ|$RQ|$L_HS"
+# the `<<` fallback also adds an unknown target — the #1030-setting here-doc publish is denied (rc 2)
+sedp <<'SED'
+s/\[ "\$SCAN_HEREDOC" = 1 \] && fall=1/[ "$SCAN_HEREDOC" = 1 ] \&\& { fall=1; PAREN_UNSURE=1; }/
+SED
+qa_mut "here-doc adds an unknown target" "$SEDP" "2|$QWT|$QWT|$L_HDA"
+# SCANNER: an unterminated quote closes at the end with no fallback — the push is swallowed (rc 0)
+sedp <<'SED'
+s/^  \[ -n "\$q" \] && SCAN_FALL=1   # an unterminated quote$/  :/
+SED
+qa_mut "unterminated quote trusted" "$SEDP" "0|$RQ|$RQ|$L_UNTERM"
+# SCANNER: $' read as a plain single quote, no fallback — its second pair swallows the push (rc 0)
+sedp <<'SED'
+s/"'") SCAN_FALL=1 ;;   # an ANSI-C/"'") : ;;   # an ANSI-C/
+SED
+qa_mut "ANSI-C read as a plain quote" "$SEDP" "0|$RQ|$RQ|$L_ANSIC"
+# the QNL byte removed from the sentinel check — the eval walk decodes it into a newline, reads a false
+# `cd /tmp` and judges the push there (rc 0)
+sedp <<'SED'
+s/|\*"\$QNL"\*)/)/
+SED
+qa_mut "literal quoted-newline marker byte" "$SEDP" "0|$RQ|$RQ|$L_QNL"
+# SCANNER: drop the complex-${…} check — the ; inside the braces cuts and cd /tmp reads as real (rc 0)
+sedp <<'SED'
+s/^brace_complex() {$/brace_complex() { return 1/
+SED
+qa_mut "complex \${…} trusted" "$SEDP" "0|$RQ|$RQ|$L_BR1" "0|$RQ|$RQ|$L_BR2"
+# SCANNER: every ${ untrusted — the plain "${T:-fix}" title gets an unknown target (rc 2)
+sedp <<'SED'
+s/^brace_complex() {$/brace_complex() { return 0/
+SED
+qa_mut "every \${ untrusted" "$SEDP" "2|$QWT|$QWT|gh pr create --title \"\${T:-fix}\" --body b"
+# drop the stdin-shell fallback — the quoted text fed to the shell stays text (rc 0), and the
+# plain-cwd stdin leg loses its unknown target (rc 0). Covers every D1 / D3 form.
+sedp <<'SED'
+s/^  if \[ "\$STDIN_SH" = 1 \] && \[ "\$fall" = 0 \]; then$/  if false; then/
+SED
+qa_mut "stdin shell fallback (D1)" "$SEDP" \
+  "0|$RQ|$RQ|$L_SH1" "0|$RQ|$RQ|$L_SH2" "0|$RQ|$RQ|$L_SH3" "0|$RQ|$RQ|$L_SH4" "0|$RQ|$RQ|$L_SH5" \
+  "0|$RQ|$RQ|$L_SH6" "0|$RQ|$RQ|$L_SH7" "0|$RQ|$RQ|$L_SH8" "0|$RQ|$QPLAIN|echo hi | sh; git push"
+# D1, each detection on its own: `-s` (its operand `a` then reads as a script file), an operand that
+# names stdin, and the `source` / `.` arm
+sedp <<'SED'
+s/^          -\*s\*|+\*s\*) sin=1; j=\$((j + 1)) ;;/          -*s*|+*s*) j=$((j + 1)) ;;/
+SED
+qa_mut "stdin shell: -s (D1)" "$SEDP" "0|$RQ|$RQ|$L_SH3"
+sedp <<'SED'
+s/^      case "\${words\[\$j\]:-}" in \/dev\/stdin|\/dev\/fd\/0|-) sin=1 ;; esac.*$/      :/
+SED
+qa_mut "stdin shell: /dev/stdin operand (D1)" "$SEDP" "0|$RQ|$RQ|$L_SH4" "0|$RQ|$RQ|$L_SH12"
+# D3: an operand after a shell behind xargs is still fed from stdin
+sedp <<'SED'
+/^      \[ "\$via_xargs" = 1 \] && sin=1$/d
+SED
+qa_mut "stdin shell: xargs sh <operand> (D3)" "$SEDP" "0|$RQ|$RQ|$L_SH13"
+# SCANNER: a backslash-newline inside double quotes kept — the -c string then carries a marker byte,
+# falls back and gets an unknown target in scope of the live run (rc 2)
+sedp <<'SED'
+/^                 "\$NL") c=""; i=\$((i + 1)) ;;  *# a line continuation: removed$/d
+SED
+qa_mut "double-quoted line continuation kept" "$SEDP" "2|$RQ|$RQ|$L_DQCONT"
+sedp <<'SED'
+s/^    source|\.)$/    no-such-source)/
+SED
+qa_mut "stdin shell: source / . (D1)" "$SEDP" "0|$RQ|$RQ|$L_SH6" "0|$RQ|$RQ|$L_SH7"
+# D3: a shell behind xargs takes its words from stdin — without the flag its `{}` string hides the push
+sedp <<'SED'
+s/^        \[ "\$w" = xargs \] && via_xargs=1.*$/        :/
+SED
+qa_mut "stdin shell: xargs … sh -c {} (D3)" "$SEDP" "0|$RQ|$RQ|$L_SH8"
+# AC5: compare HEAD against an empty value for every marker — the parenthesised publishes are denied,
+# so they were allowed by the marker (publish found, HEAD matched), never by going undetected
+sedp <<'SED'
+s/\[ "\$m_head" = "\$cur_head" \]/[ "" = "$cur_head" ]/
+SED
+qa_mut "AC5 marker HEAD check" "$SEDP" "2|$RQM|$RQM|$L_M1" "2|$RQM|$RQM|$L_M2" "2|$RQM|$RQM|$L_M3"
+# AC10: tokenize stops decoding the quoted-newline marker — the -c string is one echo segment (rc 0)
+sedp <<'SED'
+/^      elif \[ "\$c" = "\$QNL" \]; then w="\$w\$NL"$/d
+SED
+qa_mut "QNL decoded back to a newline" "$SEDP" "0|$RQ|$RQ|$L_BC2"
+# AC10: the eval) unwrap disabled (no other control mutates that arm) (rc 0)
+sedp <<'SED'
+s/^      eval)$/      no-such-eval)/
+SED
+qa_mut "eval unwrap" "$SEDP" "0|$RQ|$RQ|$L_EV"
+# SCANNER copies of the fallback's escaped-paren and backtick rules (m-escparen / m-backtick above pin
+# the fallback): trusted again, `\(cd <run>\)` is text and the push stays at the plain cwd (rc 0), and
+# a backtick's push is no longer found (rc 0)
+sedp <<'SED'
+s/^    \[ "\$c" = '\\' \] && { \[ "\$nx" = '(' \] || \[ "\$nx" = ')' \]; } && SCAN_FALL=1.*$/    :/
+SED
+qa_mut "escaped paren, scanner" "$SEDP" \
+  "0|$RQ|$QPLAIN|echo \\(cd $RQ\\); git push" "0|$RQ|$QPLAIN|echo \"\\(cd $RQ\\)\"; git push"
+sedp <<'SED'
+s/^    \[ "\$c" = '`' \] && SCAN_FALL=1.*$/    :/
+SED
+qa_mut "backtick, scanner" "$SEDP" "0|$RQ|$RQ|echo \`git push\`" "0|$RQ|$RQ|$L_DQB"
+# SCANNER: the window copied with no lookahead overlap (256, not 264) — a `<<<` at index 254 / 255 is
+# read as a `<<` here-doc, whose fallback reads the here-string's cd /tmp as real (rc 0)
+sedp <<'SED'
+s/blk="\${s:\$i:264}"; acc=/blk="${s:$i:256}"; acc=/
+SED
+qa_mut "scan window without lookahead overlap" "$SEDP" "0|$RQ|$RQ|$QW254" "0|$RQ|$RQ|$QW255"
+# AC2: the m-unsure mutant (no unknown target from PAREN_UNSURE) leaves the quoted && cd / (cd …) legs
+# denied — their deny depends on neither a missing dir nor PAREN_UNSURE
+mutant m-unsure-ac2 '/\[ "\$PAREN_UNSURE" = 1 \] && PUB_DIRS/d'
+for c in "$L_AND" "$L_SUB"; do
+  run_guard_json "$RQ" "$(payload_full "$c" cc-uuid-1 "$RQ")" "$MUTF"
+  [ "$MUTOK" = 1 ] && [ -s "$MUTF" ] && bash -n "$MUTF" 2>/dev/null && [ "$RC" = 2 ] \
+    && ok "AC2: without PAREN_UNSURE [$c] is still denied (judged at the run checkout)" \
+    || no "AC2: [$c] under m-unsure: changed=$MUTOK rc=$RC"
+done
 
 echo "== wiring =="
 leaf="$(jq -r '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | .command | select(test("guard-finalize-publish.sh"))' "$HOOKS" 2>/dev/null)"
