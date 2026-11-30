@@ -144,6 +144,46 @@ or left `inconclusive`, and each now also checks `[ -s "$MUTF" ] && bash -n "$MU
 
   The window has its own boundary legs and mutation control (`scan window without lookahead overlap`).
 
+## Changed cases, review iteration 2
+
+Measured the same way as the tables above, with a third column for the review-iteration-1 guard
+(`65676d0`). Settings: "run" = cwd and project dir are the run checkout (live run, no marker); "#1030" =
+cwd and project dir are a linked worktree on `fix/q` with no run of its own, while the main checkout
+holds the live run. Each "run" row was also run from a plain cwd with a hidden `cd <run> &&` in front, with
+the same rcs.
+
+| command | setting | base (eed9dfc) | iteration 1 (65676d0) | new |
+|---|---|---|---|---|
+| `declare -A m; m[ #k]=1; git push` | run | 2 | 0 | 2 |
+| `m[ #k]+=1; git push` | run | 2 | 0 | 2 |
+| `m[ #k]=1 && git push` | run | 2 | 0 | 2 |
+| `echo $[ 1 #2 ]; git push` | run | 2 | 0 | 2 |
+| `m\<newline>[ #k]=1; git push` | run | 2 | 0 | 2 |
+| `X='true; git push'; eval "$X"` | run | 2 | 0 | 2 |
+| `X='true; git push'; bash -c "${X}"` | run | 2 | 0 | 2 |
+| `read -r X <<<'x; git push'; eval "$X"` | run | 2 | 0 | 2 |
+| `alias p='x; git push'<newline>p` | run | 2 | 0 | 2 |
+| `alias p='git push'` | run | 0 | 0 | 2 |
+| `trap 'x; git push' EXIT` | run | 0 | 0 | 2 |
+| `git push -u origin fix/q # (see #12)` | #1030 | 0 | 2 | 0 |
+| `git push -u origin fix/q # [wip] {x}` | #1030 | 0 | 2 | 0 |
+| `bash -c 'echo $HOME'; git push -u origin fix/q` | #1030 | 0 | 0 | 0 |
+
+- **The `alias` and `trap` rows (0 -> 2) are intended.** An alias value or a trap string is code the shell
+  runs later, so it is unwrapped with the directory unknown. Before, it was read as text.
+- **The two comment rows (iteration 1's 2 -> 0) return to the base value.** Iteration 1's comment-text rule
+  is gone (section "How fail-closed is kept", item 4).
+- **The rule for a variable that holds code is deny-leaning.** Any `$` the outer shell expands in an
+  `eval` / `-c` / `alias` / `trap` segment counts, also in a prefix (`FOO=$x bash -c '…'`). It only makes
+  the target unknown when the re-read finds a publish.
+
+Test controls changed in this iteration (expected rcs of existing legs did not change):
+
+| control | change | why |
+|---|---|---|
+| `comment in an unquoted ${…} trusted`, `comment in an unclosed ( trusted` | each now drops only its own rule | The `)` / `}` comment-text rule they also dropped is gone. |
+| `ANSI-C word read as $…`, `stdin shell: substitution argument (D1)` | each also drops `code_expands` | The `$` left in those legs is an outer expansion, so `code_expands` catches them too. It has its own control. |
+
 ## How fail-closed is kept
 
 The guard is a fail-CLOSED hook (`onFailure: "block"`, no `|| true`). The quote-aware split widens what
@@ -198,17 +238,31 @@ it reads as "not a command", so each way that could fail open is pinned. Each cl
      - Controls: `comment read for quotes`, `escaped quote opens a quote`, `here-doc read quote-aware`.
    - A `<<<` here-string is read quote-aware (control: `here-string falls back`), and a `<<` here-doc adds
      no unknown target of its own (control: `here-doc adds an unknown target`).
-4. **A `#` the shell does not read as a comment falls back (review iteration 1).**
-   - Inside `${…}` and inside `(( … ))` / `$(( … ))` the shell reads a word-initial `#` as text, so a
-     push on the same line runs. Three overlapping rules fall back for it: an unquoted `${…}` whose body
-     holds a space or tab is complex, a word-initial `#` inside an unclosed `(` is untrusted, and a
-     skipped comment whose text holds `)` or `}` is untrusted. `$#`, `${#x}`, `${x#y}` and a mid-word `#`
-     are no comment start, and the push after them is found.
-     - Legs: `AC9: a # the shell does not read as a comment, then a push -> denied` and
-       `AC9: a # that is no comment start, then a push -> denied`.
-     - Controls: the `)` / `}` rule alone catches every leg, so it has no control of its own. Each control
-       drops it plus ONE other rule: `comment in an unquoted ${…} trusted` (drops the space / tab rule)
-       and `comment in an unclosed ( trusted` (drops the unclosed-`(` rule).
+4. **A `#` is a comment only at top level (review iterations 1 and 2).**
+   - The comment rule is fail closed by construction: `scan_cmd` skips a word-initial `#` as a comment
+     only when nothing is open. Inside an open construct the shell may read it as text and run the push
+     on the same line, so the command falls back. The open constructs are:
+     - an unclosed `(`: a subshell, `$( … )`, `(( … ))` or `$(( … ))`;
+     - an unclosed `[` of an assignment subscript or of `$[ … ]` (`m[ #k]=1`, `m[ #k]+=1`,
+       `echo $[ 1 #2 ]`). A `[` opens only right after a word-initial name (or inside an open `[`), and a
+       backslash-newline keeps the word a name (`m\<newline>[ #k]=1`). A test `[ … ]`, `[[ … ]]` or a
+       glob opens nothing: the shell reads a `#` there as a comment;
+     - a `${…}`: its body can only hold a word-initial `#` after a space, a tab, a newline, a quote or a
+       cut character, and each of those already makes an unquoted `${…}` complex.
+   - Iteration 1 had a third rule: a skipped comment whose text held `)` or `}` fell back. It was a
+     per-form patch, and iteration 2 found the same class leaking past it (`m[ #k]=1; git push`). With
+     every open construct tracked it catches nothing on its own, so it is gone. That also ends its false
+     positive: `git push -u origin fix/q # (see #12)` from a worktree with no run of its own is allowed
+     again (see "Changed cases, review iteration 2").
+   - `$#`, `${#x}`, `${x#y}` and a mid-word `#` are no comment start, and the push after them is found.
+   - Legs: `AC9: a # the shell does not read as a comment, then a push -> denied`,
+     `AC9: a # inside an open [ (subscript, $[ ]), then a push -> denied`,
+     `AC9: a hidden cd <run> before a subscript # and a push, from a plain cwd -> denied`,
+     `AC9: a # that is no comment start, then a push -> denied`, and the allow pins
+     `AC4: an everyday comment / expansion in the #1030 setting -> allowed`.
+   - Controls: each open construct has one catcher, and each control drops exactly that one rule:
+     `comment in an unquoted ${…} trusted`, `comment in an unclosed ( trusted`,
+     `comment in an open [ trusted` and `line continuation ends the subscript NAME`.
 5. **Code fed through a pipe, an fd or a substitution is a stdin shell (review iteration 1).**
    - A source / `.` / shell operand that is empty (a dropped `<( … )`), starts with `=` (zsh `=( … )`),
      or names `/dev/fd/<n>` or `/proc/<pid>/fd/<n>` sets STDIN_SH. So does an eval / source / shell
@@ -224,6 +278,22 @@ it reads as "not a command", so each way that could fail open is pinned. Each cl
      - Controls: `stdin re-read in fallback mode (D1)` (restores the old `fall = 0` condition), and
        `stdin shell fallback (D1)` also covers these legs.
 
+6. **A command string held in a variable, an alias or a trap is code (review iteration 2).**
+   - The base commit's quote-blind split cut inside every quote, so `X='true; git push'; eval "$X"` was
+     denied by accident. The quote-aware split reads `'true; git push'` as an argument, so the same rule
+     is now explicit. `code_expands` makes an `eval`, a shell `-c`, an `alias` or a `trap` string a stdin
+     shell (the quote-cut re-read, target unknown) when the string holds a `$` and the segment has a `$`
+     the outer shell expands. A `$` only inside single quotes (`bash -c 'echo $HOME'`) belongs to the
+     code, which the walk unwraps itself, so it adds no unknown target.
+   - An `alias` value and a `trap` string are unwrapped as command lines with the directory unknown: the
+     shell runs them later, where this pass cannot tell the directory.
+   - Legs: `AC8: a command string held in a variable, an alias or a trap -> denied`; allow pins in the
+     #1030 setting for `bash -c 'echo $HOME'`, `trap 'echo $?' EXIT` and `alias ll='ls -l'`.
+   - Controls: `variable-held code read as text`, `single-quoted $ read as an outer expansion` (the
+     allow side) and `alias / trap code read as text`. `code_expands` also catches the legs of
+     `ANSI-C word read as $…` and `stdin shell: substitution argument (D1)`, so those two controls drop
+     it as well.
+
 The fallback can only ADD cuts, segments, publishes and unknown targets compared with the scanner. An
 unknown target is in scope of every live run in the repo, so a wrong guess in the fallback can deny but
 never allow.
@@ -234,9 +304,13 @@ never allow.
   So a quoted separator plus `cd` anywhere in it can still move the judged directory (the requirement's
   here-doc non-goal).
 - **Command strings handed to other programs.** A string given to a program other than
-  `bash`/`sh`/`zsh`/`dash`/`ksh -c` or `eval` (`watch`, `su -c`, `script -c`, `flock -c`, `ssh`, `trap '…'`)
-  is read as text. Such a string with no separator in it already was: `trap "x; git push" EXIT` returns
-  rc 0 on both the base commit and the new guard.
+  `bash`/`sh`/`zsh`/`dash`/`ksh -c`, `eval`, `alias` or `trap` (`watch`, `su -c`, `script -c`, `flock -c`,
+  `ssh`) is read as text. Such a string with no separator in it already was on the base commit.
+- **Code whose text the command does not show.** A variable run as a command word (`$X`), or a
+  `trap "$X" EXIT` / `eval "$X"` whose `X` was set outside this command, names no publish the guard can
+  see. Within one command, `X='…'` then `eval "$X"` / `bash -c "$X"` is found (item 6 above).
+- **A separator inside an assignment subscript.** The shell reads `m[ ;k]=1` as one word, but both the
+  scanner and the base commit's split cut at its `;` (unchanged from the base commit).
 - **Shells the guard does not name.** Only the basenames `bash`, `sh`, `zsh`, `dash` and `ksh` are
   unwrapped or detected as stdin shells. `busybox sh`, `find -exec sh -c '…'`, and other shells such as
   `fish`, `mksh` or `tcsh` (also when fed on stdin) are read as text.

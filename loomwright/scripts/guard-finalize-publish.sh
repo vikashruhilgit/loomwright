@@ -98,8 +98,8 @@
 #         `>&2`, `<&3`, `&>f`, `&>>f`, `>&-`), so `git 2>&1 push` stays one command. A construct that
 #         runs code inside or around quotes (cmd_has_publish's header: `"$(…)"`, a backtick, `\(`,
 #         `$'…'`, a complex `${…}`, an unterminated quote, a marker byte, a `#` right after `)` or a
-#         redirect or one the shell may not read as a comment, a shell / source / eval reading stdin,
-#         a pipe, an fd or a substitution's output) falls back to the old quote-blind split AND makes the
+#         redirect or anywhere but top level, a shell / source / eval reading stdin, a pipe, an fd
+#         or a substitution's output, an eval / -c / alias / trap string the outer shell expands) falls back to the old quote-blind split AND makes the
 #         target unknown; an unquoted `<<` here-doc falls back with the old rules; words are read
 #         quote-aware (`"git"`, `-C "my dir"`, `X="a b"`) and unquoted redirections are dropped
 #         whole, operator + fd + target, spaced or glued (`git >/dev/null push`, `git push>log`);
@@ -107,7 +107,8 @@
 #         wrapper words env/time/nohup/exec/sudo/doas/xargs/nice/timeout/command/builtin and their
 #         options; the program's basename is matched (`/usr/bin/git`); git/gh GLOBAL options before
 #         the subcommand are walked (`git --no-pager push`, `gh -R o/r pr create`); `bash|sh|zsh|dash|
-#         ksh -c <string>` and `eval <words>` are unwrapped (nesting depth <= 3).
+#         ksh -c <string>` and `eval <words>` are unwrapped (nesting depth <= 3), and an `alias` value
+#         or a `trap` string with its directory unknown.
 #         The walk also records the directory each publish runs in (payload `cwd`, then `cd` /
 #         `pushd` / `git -C`; `( … )` restores it; anything it cannot resolve is unknown = in scope).
 #   (iv-a) permission files — EVERY publish, gated or not, every session: check-permission-files.sh
@@ -830,6 +831,32 @@ seg_feeds_code() {
   case "$t" in *'$'|*'<'|*'=') STDIN_SH=1 ;; esac
   return 0
 }
+# code_expands <raw segment> <code word> — sets STDIN_SH when the code word an eval, a shell `-c`, an
+# alias or a trap is handed holds a `$` and the segment has a `$` the OUTER shell expands (outside
+# single quotes): the code then comes from a variable (`eval "$X"`, `bash -c "${X}"`, `alias p="$X"`)
+# whose value was read elsewhere as quoted text (`X='x; git push'`), so the quote-cut re-read must find
+# it. A `$` only inside single quotes (`bash -c 'echo $HOME'`) belongs to the code itself, which this
+# walk unwraps: no stdin shell, so no unknown target for a later publish. Deny-leaning: any outer `$`
+# in the segment counts.
+code_expands() {
+  case "$2" in *'$'*) ;; *) return 0 ;; esac
+  local s="$1" i=0 n="${#1}" c q="" b0=-1000 blk=""
+  while [ "$i" -lt "$n" ]; do
+    if [ $((i - b0)) -ge 256 ]; then b0="$i"; blk="${s:$i:258}"; fi
+    c="${blk:$((i - b0)):1}"
+    if [ "$q" = "'" ]; then [ "$c" = "'" ] && q=""
+    else
+      case "$c" in
+        '\') i=$((i + 1)) ;;
+        "'") [ -z "$q" ] && q="'" ;;
+        '"') if [ -z "$q" ]; then q='"'; else q=""; fi ;;
+        '$') STDIN_SH=1; return 0 ;;
+      esac
+    fi
+    i=$((i + 1))
+  done
+  return 0
+}
 # operand_is_stdin <word> — exit 0 when a source / shell operand names a pipe or fd rather than a file:
 # empty (a `<( … )` dropped as a redirect), zsh `=( … )` (cut to `=`), /dev/stdin, `-`, /dev/fd/<n> and
 # /proc/<pid>/fd/<n> (an fd here-string `3<<<'…'` or an `exec 3<…` feed code through it).
@@ -868,6 +895,9 @@ seg_is_publish() {
         # argument (`eval $( … )`) is code too: seg_feeds_code
         seg_feeds_code "$1"
         rest="${words[*]:$((i + 1))}"
+        # a `$` expansion in the string (`eval "$X"`): the code it holds was read elsewhere as quoted
+        # text (`X='x; git push'`), so it is a stdin shell — the quote-cut re-read finds it
+        code_expands "$1" "$rest"
         [ "$depth" -lt 3 ] && cmd_has_publish "$rest" $((depth + 1)) && return 0
         return 1 ;;
     esac
@@ -912,6 +942,24 @@ seg_is_publish() {
       i="$(skip_opts gh $((i + 1)))"
       [ "${words[$i]:-}" = "create" ] || return 1
       PUB_DIRS[${#PUB_DIRS[@]}]="$seg_dir"; return 0 ;;
+    alias|trap)
+      # an alias value or a trap string is code the shell runs LATER (the alias's next use, the
+      # signal), where this pass cannot tell the directory: each argument (an alias's value after its
+      # `=`) is unwrapped as a command line with the directory unknown. A `$` expansion in one
+      # (`alias p="$X"`, `trap "$X" EXIT`) is a stdin shell, as for eval (seg_feeds_code too)
+      seg_feeds_code "$1"
+      j=$((i + 1))
+      while [ "$j" -lt "${#words[@]}" ]; do
+        w="${words[$j]}"; [ "$prog" = alias ] && w="${w#*=}"
+        code_expands "$1" "$w"
+        if [ "$depth" -lt 3 ]; then
+          save_dir="$CUR_DIR"; CUR_DIR="$UNK"
+          cmd_has_publish "$w" $((depth + 1)) && found=0
+          CUR_DIR="$save_dir"
+        fi
+        j=$((j + 1))
+      done
+      return "$found" ;;
     source|.)
       # `source /dev/stdin` / `. /dev/stdin` runs the commands piped in: a stdin shell (below); so do
       # `source <( … )`, zsh `source =( … )` and `. /dev/fd/3 3<<<'…'` (operand_is_stdin), and a
@@ -937,6 +985,8 @@ seg_is_publish() {
           --*) j=$((j + 1)) ;;
           -*c*)
             [ "$via_xargs" = 1 ] && STDIN_SH=1
+            # a `$` expansion in the -c string (`bash -c "$X"`): a stdin shell, as for eval
+            code_expands "$1" "${words[$((j + 1))]:-}"
             [ "$depth" -lt 3 ] || return 1
             save_dir="$CUR_DIR"; CUR_DIR="$seg_dir"
             cmd_has_publish "${words[$((j + 1))]:-}" $((depth + 1)) && found=0
@@ -978,9 +1028,11 @@ seg_is_publish() {
 # (quoted or not), an ANSI-C `$'…'`, an unterminated quote, a literal byte of the walk's own markers
 # (AMP, OPEN, CLOSE, STK_SEP, QNL), a complex `${…}` (brace_complex), unquoted or in double quotes,
 # a `#` right after `)` or a redirect operator (a comment after `( … )`, a word after `$( … )`), and a
-# word-initial `#` the shell may not read as a comment: inside an unclosed `(` (`(( x = 1 # 2 ))`) or
-# with a `)` / `}` in the text it would skip (`${x:- #}` — an unquoted `${…}` holding a space or tab is
-# complex too).
+# word-initial `#` anywhere but top level. THE COMMENT RULE is fail closed by construction: a `#` is a
+# comment only when it starts a word with nothing open — no quote, no unclosed `(` (a subshell, `$( … )`,
+# `(( … ))`, `$(( … ))`), no unclosed `[` of an assignment subscript or `$[ … ]` (`m[ #k]=1`), and no
+# `${…}`, whose body can only hold a word-initial `#` when it is complex anyway (a space, tab, newline,
+# quote or cut character in an unquoted body: `${x:- #}`). Inside anything open it is untrusted.
 # Each falls back to the old quote-blind split (mark_parens, then a cut on every separator
 # character, quoted or not) AND sets PAREN_UNSURE, which puts an unknown (in-scope) target on PUB_DIRS
 # — so `echo "$(git push)"` is still found as a publish, and its directory is not trusted.
@@ -1065,7 +1117,7 @@ brace_complex() {
 # body is never read quote-aware. One pass, `${s:$i:1}` per character, as tokenize.
 SCANNED=""; SCAN_FALL=0; SCAN_HEREDOC=0
 scan_cmd() {
-  local s="$1" i=0 n="${#1}" c nx q="" out="" acc="" ws=1 b0=-1000 blk="" pd=0
+  local s="$1" i=0 n="${#1}" c nx q="" out="" acc="" ws=1 b0=-1000 blk="" pd=0 bd=0 wn=0 pwn=0
   SCAN_FALL=0; SCAN_HEREDOC=0
   while [ "$i" -lt "$n" ]; do
     # a short window: `${s:$i:1}` costs O(length of s) in bash (every locale), so a long command
@@ -1095,6 +1147,9 @@ scan_cmd() {
       fi
       out="$out$c"
     else
+      # wn: the current word so far is a word-initial NAME (`m` of `m[ #k]=1`); pwn: before this
+      # character. A line continuation is removed from the word, so it keeps wn (`m\<newline>[ #k]=1`)
+      pwn="$wn"; [ "$c$nx" = "\\$NL" ] || wn=0
       case "$c" in
         "'"|'"') q="$c"; out="$out$c"; ws=0 ;;
         '\') if [ "$nx" = "$NL" ]; then i=$((i + 1))   # a line continuation: removed, as the shell does
@@ -1104,18 +1159,17 @@ scan_cmd() {
                # `>`), but part of the word after `$( … )` — one pass cannot tell, so untrusted
                SCAN_FALL=1
              elif [ "$ws" = 1 ]; then
-               # a word-initial `#` starts a comment: skipped to its newline, no quote read in it.
-               # Inside an unclosed `(` (an `(( … ))` / `$(( … ))` arithmetic, where the shell reads
-               # `#` as text, or a `$( … )` / subshell this pass cannot tell from one), or when the
-               # skipped text holds a `)` or `}` (it may close a construct the `#` sits inside, such
-               # as `${x:- #}`), one pass cannot tell a comment from code: untrusted (fall back)
+               # a word-initial `#` is a comment ONLY AT TOP LEVEL — nothing open (cmd_has_publish's
+               # header, "the comment rule"): skipped to its newline, no quote read in it. Inside any
+               # open construct the shell may read it as text, so one pass cannot tell: untrusted.
+               # Open is an unclosed `(` (`(( … ))`, `$(( … ))`, `$( … )`, a subshell) or an unclosed
+               # `[` of an assignment subscript or `$[ … ]` (`m[ #k]=1`). A `${…}` needs no rule here:
+               # one whose body could hold a word-initial `#` is already complex (brace_complex).
                [ "$pd" -gt 0 ] && SCAN_FALL=1
+               [ "$bd" -gt 0 ] && SCAN_FALL=1
                while [ "$i" -lt "$n" ]; do
                  if [ $((i - b0)) -ge 256 ]; then b0="$i"; blk="${s:$i:264}"; acc="$acc$out"; out=""; fi
-                 case "${blk:$((i - b0)):1}" in
-                   "$NL") break ;;
-                   ')'|'}') SCAN_FALL=1 ;;
-                 esac
+                 [ "${blk:$((i - b0)):1}" = "$NL" ] && break
                  i=$((i + 1))
                done
                continue
@@ -1124,7 +1178,15 @@ scan_cmd() {
         '$') case "$nx" in
                "'") SCAN_FALL=1 ;;   # an ANSI-C $'…': its \' does not end it
                '{') brace_complex "${s:$i:2048}" 0 u && SCAN_FALL=1 ;;
+               '[') c='$['; i=$((i + 1)); bd=$((bd + 1)) ;;   # a `$[ … ]` arithmetic opens a `[`
              esac
+             out="$out$c"; ws=0 ;;
+        # an unquoted `[` right after a word-initial NAME (an assignment subscript, `m[ #k]=1`, which
+        # the shell reads to its `]` as one word, spaces and `#` included), or inside one already
+        # open, opens a `[`; its `]` closes it. Any other `[` (a test `[ … ]`, a glob) opens nothing.
+        '[') { [ "$pwn" = 1 ] || [ "$bd" -gt 0 ]; } && bd=$((bd + 1))
+             out="$out$c"; ws=0 ;;
+        ']') [ "$bd" -gt 0 ] && bd=$((bd - 1))
              out="$out$c"; ws=0 ;;
         '<') case "${blk:$((i - b0)):3}" in
                '<<<') out="$out<<<"; i=$((i + 2)) ;;   # a here-string: its word is read quote-aware
@@ -1137,7 +1199,11 @@ scan_cmd() {
         ')') out="$out$NL$CLOSE$NL"; ws=2; [ "$pd" -gt 0 ] && pd=$((pd - 1)) ;;   # ws 2: a `#` right after it is untrusted (above)
         '>'|"$AMP") out="$out$c"; ws=2 ;;
         ' '|'	') out="$out$c"; ws=1 ;;
-        *) out="$out$c"; ws=0 ;;
+        *) case "$c" in
+             [A-Za-z_]) { [ "$ws" = 1 ] || [ "$pwn" = 1 ]; } && wn=1 ;;
+             [0-9]) wn="$pwn" ;;
+           esac
+           out="$out$c"; ws=0 ;;
       esac
     fi
     i=$((i + 1))

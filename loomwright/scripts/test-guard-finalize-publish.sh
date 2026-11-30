@@ -887,6 +887,32 @@ L_CB4='y=${x:- #}; git push'; L_CA1='(( x = 1 # 2 )); git push'; L_CA2='echo $((
 for c in "$L_CB1" "$L_CB2" "$L_CB3" "$L_CB4" "$L_CA1" "$L_CA2"; do
   qleg 2 "$RQ" "$RQ" "AC9: a # the shell does not read as a comment, then a push -> denied" "$c"
 done
+# an assignment subscript and `$[ … ]` are open too: the shell reads `m[ #k]` to its `]` as one word,
+# so the push after it runs (each FAILED OPEN on the scanner before the open-`[` rule, review iteration 2)
+L_SS1='declare -A m; m[ #k]=1; git push'; L_SS2='m[ #k]+=1; git push'; L_SS3='m[ #k]=1 && git push'
+L_SS4='echo $[ 1 #2 ]; git push'; L_SS5='m[a[ #]]=1; git push'; L_SS6="m\\${TNL}[ #k]=1; git push"
+for c in "$L_SS1" "$L_SS2" "$L_SS3" "$L_SS4" "$L_SS5" "$L_SS6"; do
+  qleg 2 "$RQ" "$RQ" "AC9: a # inside an open [ (subscript, \$[ ]), then a push -> denied" "$c"
+done
+qleg 2 "$RQ" "$QPLAIN" "AC9: a hidden cd <run> before a subscript # and a push, from a plain cwd -> denied" "cd $RQ && $L_SS1"
+# a command string held in a variable or an alias is code: eval / a shell -c taking an outer `$`
+# expansion is a stdin shell (code_expands), and an alias value or trap string is unwrapped
+L_VH1="X='true; git push'; eval \"\$X\"";  L_VH2="X='true; git push'; bash -c \"\$X\""
+L_VH3="X='true; git push'; bash -c \"\${X}\""; L_VH4="X='true; git push'; eval \${X}"
+L_VH5="read -r X <<<'x; git push'; eval \"\$X\""
+L_AL1="alias p='x; git push'${TNL}p"; L_AL2="alias p='git push'"; L_TR1="trap 'x; git push' EXIT"
+for c in "$L_VH1" "$L_VH2" "$L_VH3" "$L_VH4" "$L_VH5" "$L_AL1" "$L_AL2" "$L_TR1"; do
+  qleg 2 "$RQ" "$RQ" "AC8: a command string held in a variable, an alias or a trap -> denied" "$c"
+done
+# everyday commands in the #1030 setting stay allowed: a top-level comment (with ' ( ) [ ] { } in it),
+# `$#`, `${#x}`, a closed subscript, and a `$` that only the -c / trap / alias code itself expands
+for c in "git push -u origin fix/q # don't forget" 'git push -u origin fix/q # (see #12)' \
+         'git push -u origin fix/q # [wip] {x}' 'echo ${#x}; gh pr create --title t --body b' \
+         'echo $#; gh pr create --title t --body b' "a[1]=x # c${TNL}git push -u origin fix/q" \
+         "bash -c 'echo \$HOME'; git push -u origin fix/q" "trap 'echo \$?' EXIT; git push -u origin fix/q" \
+         "alias ll='ls -l'; git push -u origin fix/q"; do
+  qleg 0 "$QWT" "$QWT" "AC4: an everyday comment / expansion in the #1030 setting -> allowed" "$c"
+done
 # `$#`, `${#x}`, `${x#y}` and a mid-word `#` are no comment start: the push after them is found
 for c in 'echo $#; git push' 'echo ${#x}; git push' 'echo ${x#y}; git push' 'echo a#b; git push'; do
   qleg 2 "$RQ" "$RQ" "AC9: a # that is no comment start, then a push -> denied" "$c"
@@ -1023,9 +1049,11 @@ sedp <<'SED'
 s/^        '>'|"\$AMP") out="\$out\$c"; ws=2 ;;$/        '>'|"$AMP") out="$out$c"; ws=1 ;;/
 SED
 qa_mut "# right after > trusted" "$SEDP" "0|$RQ|$RQ|$L_CM6"
-# tokenize reads $'…' as `$…` again — `bash -c $'git push'` names no publish (rc 0)
+# tokenize reads $'…' as `$…` again — `bash -c $'git push'` names no publish (rc 0). The `$` then left
+# in the -c string is also an outer expansion (code_expands), so the control drops that rule too
 sedp <<'SED'
 /^        '\$') \[ "\$nx" = "'" \] || w="\$w\$c"; have=1 ;;$/d
+s/^code_expands() {$/code_expands() { return 0/
 SED
 qa_mut "ANSI-C word read as \$…" "$SEDP" "0|$RQ|$RQ|$L_ANSIW"
 # the stdin re-read deletes the quote characters instead of cutting at them — a quoted command line
@@ -1120,28 +1148,56 @@ sedp <<'SED'
 s/^        \[ "\$w" = xargs \] && via_xargs=1.*$/        :/
 SED
 qa_mut "stdin shell: xargs … sh -c {} (D3)" "$SEDP" "0|$RQ|$RQ|$L_SH8"
-# a `#` the shell does not read as a comment. Three rules overlap: a space / tab in an unquoted ${…} is
-# complex, a `#` inside an unclosed `(` falls back, and a skipped comment holding `)` / `}` falls back.
-# Each control drops the `)` / `}` rule plus ONE other, so each of the other two is shown load-bearing.
+# a `#` the shell does not read as a comment: the comment rule takes a word-initial `#` as a comment
+# only at top level. Each open context has ONE catcher, so each control drops exactly one rule: a space
+# / tab in an unquoted ${…} is complex, a `#` inside an unclosed `(` falls back, a `#` inside an open
+# `[` (subscript, `$[ ]`) falls back, and a line continuation keeps the word a NAME
 sedp <<'SED'
-/^                   ')'|'}') SCAN_FALL=1 ;;$/d
 /^      ' '|'	') \[ "\$u" = u \] && return 0 ;;/d
 SED
 qa_mut "comment in an unquoted \${…} trusted" "$SEDP" \
   "0|$RQ|$RQ|$L_CB1" "0|$RQ|$RQ|$L_CB2" "0|$RQ|$RQ|$L_CB3" "0|$RQ|$RQ|$L_CB4"
 sedp <<'SED'
-/^                   ')'|'}') SCAN_FALL=1 ;;$/d
 /^               \[ "\$pd" -gt 0 \] && SCAN_FALL=1$/d
 SED
 qa_mut "comment in an unclosed ( trusted" "$SEDP" "0|$RQ|$RQ|$L_CA1" "0|$RQ|$RQ|$L_CA2"
+sedp <<'SED'
+/^               \[ "\$bd" -gt 0 \] && SCAN_FALL=1$/d
+SED
+qa_mut "comment in an open [ trusted" "$SEDP" \
+  "0|$RQ|$RQ|$L_SS1" "0|$RQ|$RQ|$L_SS2" "0|$RQ|$RQ|$L_SS3" "0|$RQ|$RQ|$L_SS4" "0|$RQ|$RQ|$L_SS5" \
+  "0|$RQ|$RQ|$L_SS6" "0|$RQ|$QPLAIN|cd $RQ && $L_SS1"
+sedp <<'SED'
+s/^      pwn="\$wn"; \[ "\$c\$nx" = "\\\\\$NL" \] || wn=0$/      pwn="$wn"; wn=0/
+SED
+qa_mut "line continuation ends the subscript NAME" "$SEDP" "0|$RQ|$RQ|$L_SS6"
+# a variable-held command string: without code_expands, eval / a shell -c taking "$X" reads as text
+sedp <<'SED'
+s/^code_expands() {$/code_expands() { return 0/
+SED
+qa_mut "variable-held code read as text" "$SEDP" \
+  "0|$RQ|$RQ|$L_VH1" "0|$RQ|$RQ|$L_VH2" "0|$RQ|$RQ|$L_VH3" "0|$RQ|$RQ|$L_VH4" "0|$RQ|$RQ|$L_VH5"
+# code_expands counting a `$` inside single quotes: `bash -c 'echo $HOME'` becomes a stdin shell and the
+# later push an unknown target in the #1030 setting (rc 2)
+sedp <<'SED'
+s/^        "'") \[ -z "\$q" \] && q="'" ;;$/        "'") : ;;/
+SED
+qa_mut "single-quoted \$ read as an outer expansion" "$SEDP" "2|$QWT|$QWT|bash -c 'echo \$HOME'; git push -u origin fix/q"
+# the alias / trap arm removed: their quoted code is text again (rc 0)
+sedp <<'SED'
+s/^    alias|trap)$/    no-such-alias)/
+SED
+qa_mut "alias / trap code read as text" "$SEDP" "0|$RQ|$RQ|$L_AL1" "0|$RQ|$RQ|$L_AL2" "0|$RQ|$RQ|$L_TR1"
 # a source / shell operand naming a pipe or fd read as a script file again (the old /dev/stdin set)
 sedp <<'SED'
 s/^  case "\$1" in ""|=\*|-|\/dev\/stdin|\/dev\/fd\/\*|\/proc\/\*\/fd\/\*) return 0 ;; esac$/  case "$1" in -|\/dev\/stdin|\/dev\/fd\/0) return 0 ;; esac/
 SED
 qa_mut "stdin shell: pipe / fd operand (D1)" "$SEDP" "0|$RQ|$RQ|$L_FD1" "0|$RQ|$RQ|$L_FD2" "0|$RQ|$RQ|$L_FD3"
-# a substitution argument to eval / a shell read as text again
+# a substitution argument to eval / a shell read as text again. Its `$` is an outer expansion too, which
+# code_expands also catches, so the control drops both rules (code_expands has its own control below)
 sedp <<'SED'
 s/^seg_feeds_code() {$/seg_feeds_code() { return 0/
+s/^code_expands() {$/code_expands() { return 0/
 SED
 qa_mut "stdin shell: substitution argument (D1)" "$SEDP" \
   "0|$RQ|$RQ|$L_SB1" "0|$RQ|$RQ|$L_SB3" "0|$RQ|$RQ|$L_SB4"

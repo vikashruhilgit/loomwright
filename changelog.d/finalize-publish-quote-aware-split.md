@@ -8,7 +8,9 @@ One quote-aware scanner now decides both the segment cuts and the parenthesis st
 argument, never a cut, a `cd` or an unknown target. Every construct that runs code inside or around quotes (a
 double-quoted `$( … )`, a backtick, an escaped paren, `$'…'`, an unterminated quote, a complex `${…}`, a shell
 reading its commands from stdin, a pipe, an fd or a substitution, including `xargs … sh -c`, `source <( … )`
-and `eval $( … )`, and a `#` the shell may not read as a comment, as in `${x:- #}` or `(( x = 1 # 2 ))`) falls back to the old quote-blind reading and makes
-the target unknown. An unquoted `<<` here-doc keeps the old reading. A backslash-newline is now removed as the
+and `eval $( … )`, a command string held in a variable, as in `eval "$X"` or `bash -c "${X}"`, and a `#`
+anywhere but top level: the guard reads a `#` as a comment only when nothing is open, so `${x:- #}`,
+`(( x = 1 # 2 ))` and an assignment subscript `m[ #k]=1`) falls back to the old quote-blind reading and makes
+the target unknown. An `alias` value or a `trap` string is read as code, with its directory unknown. An unquoted `<<` here-doc keeps the old reading. A backslash-newline is now removed as the
 shell removes it, and long commands are read through a short window, so a large PR body is checked faster than
 before. Evidence and the list of changed test cases: `docs/evidence/finalize-publish-quote-aware-split.md`.
