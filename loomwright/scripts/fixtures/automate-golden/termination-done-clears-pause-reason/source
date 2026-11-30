@@ -1,0 +1,9 @@
+run: automate-2026-10-13-181331
+lines: termination-queue-resolved's run file (header, the full 5-row Queue with only pa/18 left, ## Current for
+39a as its closeout left it) with ## Current's run-level line seeded `- pause_reason: run_lock_held` and the
+PICK park line that wrote it (the lock held for seconds by this run's own merge-watcher closeout); steps check
+off pa/18 (as closeout does) and run the `## Status: done` exit, whose run-level `current-set --pause-reason
+null` follows the status write and precedes `trail-pr --reason done`.
+gap: the seeded park line is shaped on run-lock.sh's refusal, not copied from a real run (the real run's done
+file kept `run_lock_held`, the defect this case pins); the trail push, process registry and dry sweep run as in
+termination-queue-resolved (scratch bare origin, gh stubbed, registry pinned to an absent dir).

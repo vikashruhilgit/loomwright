@@ -67,6 +67,19 @@ if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
     if leg_watch_registry "$m"; then no "M8k: the watcher-registry leg stayed green with the registration line deleted"
     else ok "M8k: merge-watch registration line deleted ⇒ P12 red ($LEG_MSG)"; fi
   else no "M8k: mutant not built"; fi
+  # M8l — PICK's own-closeout wait deleted (`# ns-pick: own-closeout wait`): a refusal by this run's own closeout
+  # parks at once ⇒ P20 (AC11) red
+  if m="$(build_mutant 8l '[ "$rc" -eq 0 ] || ns_pick_wait   # ns-pick: own-closeout wait' ':')"; then
+    LEG_MSG=""
+    if leg_pick_own_closeout "$m"; then no "M8l: the own-closeout leg stayed green with the PICK wait deleted"
+    else ok "M8l: PICK's own-closeout wait deleted ⇒ P20 (AC11) red ($LEG_MSG)"; fi
+  else no "M8l: mutant not built"; fi
+  # M8m — the wait widened to any holder (`owner=automate-closeout:$RUN_ID` → `owner=`) ⇒ P20 (AC13) red
+  if m="$(build_mutant 8m '"run_lock_held owner=automate-closeout:$RUN_ID "*' '"run_lock_held owner="*')"; then
+    LEG_MSG=""
+    if leg_pick_bound_and_others "$m"; then no "M8m: the other-holder leg stayed green with the wait widened to any holder"
+    else ok "M8m: PICK's wait widened to any holder ⇒ P20 (AC13) red ($LEG_MSG)"; fi
+  else no "M8m: mutant not built"; fi
   # M9a — the phase-check answer test flipped (an `unavailable` answer proceeds to PICK) ⇒ F2 red
   if m="$(build_mutant 9a '  if [ "$l" = "phase-check: ok" ]; then' '  if [ "$l" != "phase-check: ok" ]; then')"; then
     LEG_MSG=""

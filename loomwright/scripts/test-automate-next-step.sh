@@ -140,7 +140,10 @@
 #       (proc-registry.sh, this suite's own LOOMWRIGHT_PROC_REGISTRY_DIR); an unwritable registry changes neither
 #       the driver's exit/output nor the watcher log. Every watcher started is TERMed (marker removed). P13
 #       (D8): the AUT-RESUME auto_answer's risk read over ## Current's PR (a real docs-only / agents/ diff in
-#       the case repo, gh stubbed OPEN / unreadable / sha-less; no PR ⇒ no risk read).
+#       the case repo, gh stubbed OPEN / unreadable / sha-less; no PR ⇒ no risk read). P20: PICK's acquire refused by
+#       this run's own closeout (`run_lock_held owner=automate-closeout:<run_id> …`, a recording NEXT_STEP_LOCK_CMD stub)
+#       ⇒ retried and acquired once freed (no run_lock_held line); still held past the bound ⇒ the run_lock_held park
+#       after 13 acquires; any other holder ⇒ the park at once, exactly ONE acquire.
 #   V8  RUNNING SYSTEM (Validation 3 of automate-speed/08): a scratch repo (gh stubbed, the real run-lock.sh),
 #       a run parked awaiting_merge whose PR the stub reads MERGED, driven through `--resume`: the closeout
 #       lines through the next `picked` line are printed between `V3-08>` markers.
@@ -223,6 +226,9 @@
 #         M8i the run_done refusal dropped                              ⇒ P10
 #         M8j the meta-push-failed ## Progress report line dropped      ⇒ P11
 #         M8k automate-merge-watch.sh's registration call line deleted ⇒ P12
+#         M8l PICK's own-closeout wait deleted (`# ns-pick: own-closeout wait`) ⇒ P20 (AC11)
+#         M8m that wait widened to any holder (`owner=automate-closeout:$RUN_ID` → `owner=`) ⇒ P20 (AC13)
+#         MD  the done exit's `# ns-done: pause_reason reset` deleted ⇒ G termination-done-clears-pause-reason
 #         M9a the phase-check answer test flipped (unavailable proceeds) ⇒ F2
 #         M9b --inline-phases parsed as off                             ⇒ R1
 #         M9c the Supervisor phase spawn marked "session":"inline"      ⇒ F1
@@ -295,7 +301,7 @@ ASKS="$WORK/asks.log"; : > "$ASKS"
 
 REQUIRED_CASES="escalated-park park-first-ready-park park-first-decisions-recorded
 gate-validation-gate-unrun-escalated gate-validation-waive gate-eval-merge sync-closeout-no-trail
-check-off-progress termination-limit-reached termination-queue-resolved
+check-off-progress termination-limit-reached termination-queue-resolved termination-done-clears-pause-reason
 closeout-leftover-gate-non-interactive dismissed-findings-decision-step
 run-config-suppress-restore run-record-pr drain-owned-drain-started drain-pinned-start-line-current-not-set
 drain-superseded-by-merge learning-emit-end-of-drain rate-limit-park dismissed-fix-now-re-drain
@@ -1504,6 +1510,48 @@ leg_pick_order() {
   [ "$NC_RC" = 0 ] && grep -qxF -- '- item: .supervisor/requirements/automate-followups/14-closeout-fail-safe.md | status: running | pr: null | branch: null' "$CASE_RF" \
     && grep -qE '^- [0-9TZ:-]+ picked \.supervisor/requirements/automate-followups/14-closeout-fail-safe\.md$' "$CASE_RF" \
     || { LEG_MSG="exit $NC_RC ${NC_ERR:0:200}"; return 1; }
+  return 0
+}
+# P20 — PICK's bounded wait on this run's OWN closeout (AC11 / AC12 / AC13). A recording lock stub (the
+# NEXT_STEP_LOCK_CMD seam) refuses the first <PK_HELD_FOR> acquires with run-lock.sh's refusal line for
+# <PK_OWNER>, then grants; NEXT_STEP_LOCK_RETRY_SECONDS=0 (the suite's export), so no real sleep. pk_case
+# <owner> <held for> — one `--start pick` (NEXT_STEP_UNTIL=pick); sets PK_N, the number of acquires recorded
+pk_case() {
+  new_scratch "$FIX/pick-current-set-then-picked" || return 1
+  printf '#!/usr/bin/env bash\nprintf "lock %%s\\n" "$*" >> "$NS_REC_LOG"\n[ "$1" = acquire ] || exit 0\nn="$(grep -c "^lock acquire" "$NS_REC_LOG")"\n[ "$n" -gt "$PK_HELD_FOR" ] && exit 0\necho "run_lock_held owner=$PK_OWNER pid=4242 age=3"\nexit 1\n' > "$CASE_BIN/pklock"
+  chmod +x "$CASE_BIN/pklock"
+  printf '%s\n' "NEXT_STEP_LOCK_CMD=$CASE_BIN/pklock" "PK_OWNER=$1" "PK_HELD_FOR=$2" NEXT_STEP_UNTIL=pick > "$CASE_DIR/seams.pk"
+  p_seamed "$CASE_DIR/seams.pk" "$PK_DRV" --start pick --session-id "$P_SID"
+  PK_N="$(grep -c '^lock acquire' "$CASE_DIR/rec.log")"
+}
+pk_parked() { # <owner> — the run_lock_held park: paused, pause_reason run_lock_held, ONE park line naming <owner>
+  [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "park"' >/dev/null 2>&1 && grep -qx '## Status: paused' "$CASE_RF" \
+    && grep -qx -- '- pause_reason: run_lock_held' "$CASE_RF" && [ "$(grep -c "run_lock_held owner=$1 pid=4242" "$CASE_RF")" = 1 ]
+}
+# leg_pick_own_closeout <driver> — AC11: the own closeout frees the lock within the bound ⇒ PICK acquires and goes on,
+# no run_lock_held line and no pause_reason run_lock_held written
+leg_pick_own_closeout() {
+  PK_DRV="$1"
+  pk_case "automate-closeout:$P_RUN" 3 || { LEG_MSG="scratch"; return 1; }
+  [ "$NC_RC" = 0 ] && [ -z "$NC_OUT" ] && [ "$PK_N" = 4 ] && grep -qx '## Status: running' "$CASE_RF" \
+    && ! grep -q 'run_lock_held' "$CASE_RF" \
+    || { LEG_MSG="own closeout freed after 3 refusals: exit $NC_RC, $PK_N acquire(s), out '${NC_OUT:0:160}', $(grep -E '^## Status|run_lock_held' "$CASE_RF" | tr '\n' ' ') ${NC_ERR:0:200}"; return 1; }
+  return 0
+}
+# leg_pick_bound_and_others <driver> — AC12: the own closeout still holding past the bound ⇒ the run_lock_held park
+# after 13 acquires (1 + 12 retries); AC13: another run's `automate:` lock or another run's closeout ⇒ the park at
+# once, exactly ONE acquire recorded
+leg_pick_bound_and_others() {
+  local o
+  PK_DRV="$1"
+  pk_case "automate-closeout:$P_RUN" 99 || { LEG_MSG="scratch"; return 1; }
+  [ "$PK_N" = 13 ] && pk_parked "automate-closeout:$P_RUN" \
+    || { LEG_MSG="own closeout past the bound: exit $NC_RC, $PK_N acquire(s) (want 13), out '${NC_OUT:0:160}', $(grep -E '^## Status|run_lock_held' "$CASE_RF" | tr '\n' ' ')"; return 1; }
+  for o in automate:automate-2026-01-01-000000 automate-closeout:automate-2026-01-01-000000; do
+    pk_case "$o" 99 || { LEG_MSG="scratch ($o)"; return 1; }
+    [ "$PK_N" = 1 ] && pk_parked "$o" \
+      || { LEG_MSG="holder $o: exit $NC_RC, $PK_N acquire(s) (want exactly 1), out '${NC_OUT:0:160}', $(grep -E '^## Status|run_lock_held' "$CASE_RF" | tr '\n' ' ')"; return 1; }
+  done
   return 0
 }
 # leg_brief_repair <driver> — brief-repair-merged through the driver: RECONCILE's closeout (gh authenticated)

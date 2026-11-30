@@ -23,6 +23,7 @@
 #   drain-superseded-by-merge, drain-pinned-start-line-current-not-set, closeout-leftover-gate-non-interactive,
 #   pick-time-lane-guard-park, pick-time-token-ceiling-park, fix-now-became-follow-up,
 #   gate-validation-waive, gate-validation-recheck-at-reconcile, termination-queue-resolved,
+#   termination-done-clears-pause-reason,
 #   learning-emit-end-of-drain's idempotent re-emit (same case), brief-repair-merged's re-run (same case).
 
 # ---- resume.md

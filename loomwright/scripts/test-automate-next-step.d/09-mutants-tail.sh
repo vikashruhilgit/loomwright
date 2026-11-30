@@ -6,6 +6,13 @@ if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
     if golden_case gate-eval-merge "$m"; then no "M2a: gate-eval-merge stayed green with gate-eval skipped"
     else ok "M2a: gate-eval skipped (direct park) ⇒ gate-eval-merge red ($GC_MSG)"; fi
   else no "M2a: mutant not built"; fi
+  # MD — the done exit's run-level pause_reason reset deleted (`# ns-done: pause_reason reset`) ⇒ the golden case
+  # termination-done-clears-pause-reason red (the done run keeps its seeded run_lock_held)
+  if m="$(build_mutant D 'ns_call_writer current-set "$RF" --pause-reason null || return 1   # ns-done: pause_reason reset' ':')"; then
+    GC_MSG=""
+    if golden_case termination-done-clears-pause-reason "$m"; then no "MD: termination-done-clears-pause-reason stayed green with the done-exit reset deleted"
+    else ok "MD: done-exit pause_reason reset deleted ⇒ termination-done-clears-pause-reason red ($GC_MSG)"; fi
+  else no "MD: mutant not built"; fi
   # M2b — an unguarded merge-command line appended (the literal assembled from pieces here)
   if m="$(build_mutant 2b - "-append:$(printf '%s %s "$PR"' "$MC_PIECE_A" "$MC_PIECE_B")")"; then
     if leg_surface "$m"; then no "M2b: the surface leg stayed green with an unguarded merge line"
