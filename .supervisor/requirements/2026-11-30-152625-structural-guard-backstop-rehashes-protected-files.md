@@ -1,6 +1,7 @@
 # A structural backstop re-hashes the protected files after every tool call and fails closed on any change
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1056
 
 **Story: A structural backstop under the test-integrity guard — protected files are hashed at arm time and re-hashed after every tool call; any change outside the opt-out blocks and latches the session until restored** (type: story)
 
@@ -140,3 +141,9 @@ loomwright/hooks/hooks.json
 loomwright/scripts/fixtures/posttooluse-decision-shape-probe.json
 loomwright/docs/HOOKS.md
 changelog.d/structural-guard-backstop.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-30T14:30:18Z
+- **Brief:** .supervisor/jobs/done/2026-11-30-structural-guard-backstop.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1056
