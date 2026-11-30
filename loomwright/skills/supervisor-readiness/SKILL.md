@@ -235,7 +235,7 @@ The stamp is computed by `scripts/exec-acceptance-hash.sh <brief-path>`, which p
 - **This gate applies ONLY to bullets sourced from this section** — it has no effect on `run-ground-truth.sh`'s `--check`/`--checks-file` CLI flags (a separate, human-typed invocation path).
 - **`--no-cmd` always wins** — it disables `cmd:`/bare execution unconditionally, regardless of stamp validity.
 
-To stamp a brief by hand: run `bash scripts/exec-acceptance-hash.sh <brief-path>`, review the bullets it covers, and paste the printed `sha256:<hex>` value into the `## Configuration` line above. Launch Pad's Phase 6 does this for you interactively (`approve-and-stamp`) when Plan Reviewer's Criterion 14 flags an unstamped bullet — see `agents/launch-pad.md` Phase 6 action 2a.
+To stamp a brief by hand: run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/exec-acceptance-hash.sh" <brief-path>`, review the bullets it covers, and paste the printed `sha256:<hex>` value into the `## Configuration` line above. Launch Pad's Phase 6 does this for you interactively (`approve-and-stamp`) when Plan Reviewer's Criterion 14 flags an unstamped bullet — see `agents/launch-pad.md` Phase 6 action 2a.
 
 **Example (machine-authored — `corpus-task:` only):**
 
