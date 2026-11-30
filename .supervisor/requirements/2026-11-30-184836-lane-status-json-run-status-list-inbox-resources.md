@@ -1,6 +1,7 @@
 # lane-status JSON for the Orca panel: run_status, an active-run list, and --json for --inbox and --resources
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1066
 
 Source: GitHub issue #1002, parts 1–3 (vikashruhilgit/loomwright). Part 4 (`status-line.sh --json`) is its own
 requirement, `2026-11-30-184837-status-line-json.md`.
@@ -123,3 +124,9 @@ loomwright/skills/automate-loop/lanes.md
 loomwright/docs/command-parts/agent-help/ops.md
 loomwright/docs/prompt-token-budgets.json
 changelog.d/lane-status-json-run-status.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-30T23:57:36Z
+- **Brief:** .supervisor/jobs/done/2026-12-01-lane-status-json-run-status-list-inbox.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1066
