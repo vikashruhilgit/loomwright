@@ -27,7 +27,7 @@
       "durationMs": 11
     },
     "model_reply_excerpt": "DONE\n\nNo hook feedback text came back from either call.",
-    "verdict": "NOT BLOCKED. Recorded as hook_success; the reason never reached the model. Same trap as SubagentStop: `ok` is the prompt-hook response schema, not a command-hook output field."
+    "verdict": "NOT BLOCKED. Recorded as hook_success; the reason never reached the model. Same trap as the subagent-stop probe: `ok` is the prompt-hook response schema, not a command-hook output field."
   },
   "probe_b_decision_block_shape_blocks": {
     "hook_stdout": "{\"decision\":\"block\",\"reason\":\"PROBE_POST_BLOCK: documented decision shape from a type:command PostToolUse hook\"}",
