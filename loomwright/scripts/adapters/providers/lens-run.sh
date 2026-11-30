@@ -70,7 +70,7 @@
 #   provider_unavailable  — the provider's CLI is not on PATH, the --provider
 #                            NAME fails the allowlist, or no provider-<name>.sh
 #                            exists. Checked BEFORE any other work (cheapest
-#                            gate first, mirrors orca-mirror.sh) — NO
+#                            gate first) — NO
 #                            subprocess is attempted.
 #   provider_not_granted  — the provider is not `claude` and the invoking repo's
 #                            user-scope grant (resolve-egress-config.sh

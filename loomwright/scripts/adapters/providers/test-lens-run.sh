@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # test-lens-run.sh — stub-backed self-tests for lens-run.sh. Mirrors this
-# repo's stub-on-PATH testing convention (test-orca-mirror.sh) and its
+# repo's stub-on-PATH testing convention (test-pr-claim.sh's stub gh,
+# test-webhook.sh's curl stub) and its
 # TMP-dir-plus-trap cleanup convention.
 #
 # The test writes its OWN provider-table entries into THIS directory
@@ -362,8 +363,8 @@ assert_no_leftovers() {
 # invokes lens-run.sh from inside REPO_ROOT (so its own
 # `git rev-parse --show-toplevel`/HEAD resolve to this checkout) with the
 # fixed diff/prompt inputs. Additional env var prefixes on the CALL (e.g.
-# `FOO=bar run_lens ...`) are honored the same way test-orca-mirror.sh's
-# run_mirror honors them.
+# `FOO=bar run_lens ...`) are honored: bash passes a function call's
+# prefix assignments on to the commands the function runs.
 run_lens_named() {
   local provider="$1" stubdir="$2" outfile="$3"
   local use_path="$PATH"
