@@ -715,9 +715,17 @@ _lanes_resources() {
         else m = m " " $i }
       printf "machine:%s\n", (m == "" ? " unknown" : m)
       for (j = 1; j <= n; j++) printf "%s:%s\n", order[j], lines[order[j]] }'
+  _lanes_resources_peak "$f" | awk -F'\t' '{ s = s " " $1 "=" $2 } END { print "peak:" s }'
+}
+
+# _lanes_resources_peak <fleet.log> — the wave's per-key peak, one `<key><TAB><value>` line per key in first-seen
+# order: the ONE peak rule of both `--resources` views (text `peak:` line, `--resources --json`'s `peak`), so the
+# two can never disagree — a value counts when it starts with a number, and the larger one wins under awk's own
+# numeric reading (`v + 0`).
+_lanes_resources_peak() {
   awk '{ for (i = 2; i <= NF; i++) { k = $i; v = $i; sub(/=.*/, "", k); sub(/^[^=]*=/, "", v)
           if (v ~ /^[0-9]+(\.[0-9]+)?/ && (!(k in pk) || v + 0 > pk[k] + 0)) { if (!(k in pk)) ord[++n] = k; pk[k] = v } } }
-       END { printf "peak:"; for (j = 1; j <= n; j++) printf " %s=%s", ord[j], pk[ord[j]]; print "" }' "$f"
+       END { for (j = 1; j <= n; j++) printf "%s\t%s\n", ord[j], pk[ord[j]] }' "$1"
 }
 
 # _lanes_tokens <table> <primary> <parent> — per-lane and parent token totals (read-token-ledger.sh).

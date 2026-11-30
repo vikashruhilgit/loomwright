@@ -141,14 +141,16 @@ _lanes_list() {
 # view's rows (_lanes_inbox_rows) in its order; an unreadable question file is ONE entry with question / header
 # null and options []; asked_at null where the text prints `unknown`; options = the label strings. Each
 # question fails on its own: one that is not an object (or whose fields are malformed) is ONE entry with
-# question / header null and options [] (non-object options skipped), so other lanes' questions survive.
+# question / header null and options [] (non-object options skipped), so other lanes' questions survive; a
+# question or header that is not a string is null (the schema's string | null).
 # Fail-SAFE: rows that do not parse at all ⇒ `questions: null` (unknown), exit 0.
 _lanes_inbox_json() {
   local rows; rows="$(_lanes_inbox_rows "$1")"
-  printf '%s' "$rows" | jq -s -c --arg p "$2" 'sort_by(.at, .lane, .id)
+  printf '%s' "$rows" | jq -s -c --arg p "$2" 'def str: if type == "string" then . else null end;
+    sort_by(.at, .lane, .id)
     | {schema_version: 1, parent_run_id: $p, questions: [.[] | . as $r
         | ($r.qs | if length == 0 then [{question: null, header: null, options: []}] else . end)[]
-        | (try {question: (.question? // null), header: (.header? // null),
+        | (try {question: ((.question? // null) | str), header: ((.header? // null) | str),
                 options: [.options[]? | (.label? // empty) | tostring]}
            catch {question: null, header: null, options: []}) as $q
         | {lane: $r.lane, tool_use_id: $r.id, question: $q.question,
@@ -160,29 +162,30 @@ _lanes_inbox_json() {
 
 # _lanes_resources_json <primary> <parent> — `lane-status --resources --json`: {schema_version: 1,
 # parent_run_id, latest: {ts, machine: {k: v}, lanes: {"L<n>": {k: v}}}, peak: {k: v}} split exactly as
-# _lanes_resources splits its text (the same lane-key regex, the same peak rule); a value that parses as a
-# JSON number is a number. No / empty fleet.log ⇒ latest / peak null + `reason` (the text's wording); an
-# empty <parent> (no lane table) ⇒ parent_run_id null, reason "no lane table". Fail-SAFE: exit 0.
+# _lanes_resources splits its text (the same lane-key regex; the peak from the text view's own helper,
+# _lanes_resources_peak); a value is a JSON number only when that number prints back as the very text the
+# text view shows (`8`, `2.5`), else the string (`1e3`, `007`, `200M`). No / empty fleet.log ⇒ latest / peak
+# null + `reason` (the text's wording); an empty <parent> (no lane table) ⇒ parent_run_id null, reason "no lane
+# table". Fail-SAFE: exit 0.
 _lanes_resources_json() {
-  local f="" why="" last="" out
+  local f="" why="" last="" pk="" out
   if [ -z "$2" ]; then why="no lane table"
-  else f="$1/.supervisor/automate/$2.fleet.log"; [ -s "$f" ] || why="no fleet.log ($f)"; fi
+  else f="$1/.supervisor/automate/$2.fleet.log"; [ -s "$f" ] || why="no fleet.log ($f)"
+    [ -n "$why" ] || [ -r "$f" ] || why="fleet.log unreadable ($f)"; fi
   if [ -z "$why" ]; then
-    last="$(tail -1 "$f")"
-    out="$(jq -n -R -c --arg p "$2" --arg last "$last" '
-      def num: (tonumber? // .);
+    last="$(tail -1 "$f")"; pk="$(_lanes_resources_peak "$f")"
+    out="$(jq -n -c --arg p "$2" --arg last "$last" --arg pk "$pk" '
+      def num: if ((tonumber? | tostring) // null) == . then tonumber else . end;
       def lanekey: test("(^|[_.])L[0-9]+([_.]|$)");
       def toks: [splits("[ \t]+") | select(. != "")];
       def kv: {k: sub("=.*"; ""), v: sub("^[^=]*="; "")};
-      def lead: capture("^(?<n>[0-9]+(\\.[0-9]+)?)").n | tonumber;
       ($last | toks) as $t | [$t[1:][] | kv] as $kvs
       | {schema_version: 1, parent_run_id: $p,
          latest: {ts: ($t[0] // null),
            machine: (reduce ($kvs[] | select(.k | lanekey | not)) as $x ({}; .[$x.k] = ($x.v | num))),
            lanes: (reduce ($kvs[] | select(.k | lanekey)) as $x ({}; .[$x.k | capture("(?<l>L[0-9]+)").l][$x.k] = ($x.v | num)))},
-         peak: (reduce (inputs | toks | .[1:][] | kv | select(.v | test("^[0-9]+(\\.[0-9]+)?"))) as $x ({};
-             if has($x.k) | not then .[$x.k] = $x.v elif ($x.v | lead) > (.[$x.k] | lead) then .[$x.k] = $x.v else . end)
-           | with_entries(.value |= num))}' "$f" 2>/dev/null)"
+         peak: (reduce ($pk | split("\n")[] | select(. != "") | capture("^(?<k>[^\t]*)\t(?<v>.*)$")) as $x ({};
+             .[$x.k] = ($x.v | num)))}' 2>/dev/null)"
     [ -n "$out" ] && { printf '%s\n' "$out"; return 0; }
     why="fleet.log unreadable ($f)"
   fi

@@ -132,12 +132,12 @@ automate-2026-11-07-090000 - - <T>/sj/list/.supervisor/automate/automate-2026-11
 | `questions` | array \| null | One entry per question (a call with several questions gives several entries sharing a `tool_use_id`); `[]` when none; `null` only when the rows as a whole could not be read — one malformed question never blanks the list (below) |
 | `questions[].lane` | string | `L<n>` |
 | `questions[].tool_use_id` | string | The question call's id; `"scope_hold"` for a lane held at the scope re-gate |
-| `questions[].question` | string \| null | The question text; `null` for an unreadable question file |
+| `questions[].question` | string \| null | The question text; `null` for an unreadable question file, or when the file's `question` is not a string |
 | `questions[].asked_at` | string \| null | When it was asked; `null` where the text view prints `unknown` |
-| `questions[].header` | string \| null | The question's header; `null` where the text view prints `-` |
+| `questions[].header` | string \| null | The question's header; `null` where the text view prints `-`, or when the file's `header` is not a string |
 | `questions[].options` | array of strings | The option labels; `[]` when it has none |
 
-An unreadable question file (or one with no `questions` array) is ONE entry with `question: null, header: null, options: []` (the text view's `(question unreadable)` row). Each question fails on its own: one that is not an object is likewise ONE entry with `question: null, header: null, options: []` (its `asked_at` kept), an option that is not an object with a `label` is left out of `options`, and every other question, in that file or another lane's, is still listed. No lane table ⇒ `{"schema_version":1,"parent_run_id":null,"questions":[]}`, exit 0.
+An unreadable question file (or one with no `questions` array) is ONE entry with `question: null, header: null, options: []` (the text view's `(question unreadable)` row). Each question fails on its own: one that is not an object is likewise ONE entry with `question: null, header: null, options: []` (its `asked_at` kept), a `question` or `header` that is not a string (a number, array or object) is `null` while the question's other fields are kept, an option that is not an object with a `label` is left out of `options`, and every other question, in that file or another lane's, is still listed. No lane table ⇒ `{"schema_version":1,"parent_run_id":null,"questions":[]}`, exit 0.
 
 **Example** (`inbox.golden`: a scope-hold lane, a call with two questions, an unreadable question file):
 
@@ -151,6 +151,12 @@ A shape-malformed question file beside a readable lane (`inbox-malformed.golden`
 {"schema_version":1,"parent_run_id":"automate-2026-11-03-110000","questions":[{"lane":"L1","tool_use_id":"toolu_s","question":null,"asked_at":"2026-11-03T11:00:00Z","header":null,"options":[]},{"lane":"L1","tool_use_id":"toolu_o","question":"Plain options?","asked_at":"2026-11-03T11:01:00Z","header":"Opts","options":["Y"]},{"lane":"L2","tool_use_id":"toolu_r","question":"Ship it?","asked_at":"2026-11-03T11:02:00Z","header":"Ship","options":["Yes","No"]}]}
 ```
 
+Non-string fields (`inbox-nonstring.golden`: questions `{"question":5,"header":["h"],"options":[{"label":"A"}]}`, `{"question":{"x":1},"header":{"a":1}}` and `{"question":"Kept?","header":7}`):
+
+```json
+{"schema_version":1,"parent_run_id":"automate-2026-11-03-120000","questions":[{"lane":"L1","tool_use_id":"toolu_n","question":null,"asked_at":"2026-11-03T12:00:00Z","header":null,"options":["A"]},{"lane":"L1","tool_use_id":"toolu_n","question":null,"asked_at":"2026-11-03T12:00:00Z","header":null,"options":[]},{"lane":"L1","tool_use_id":"toolu_n","question":"Kept?","asked_at":"2026-11-03T12:00:00Z","header":null,"options":[]}]}
+```
+
 ### `--resources --json` — fleet readings
 
 `{schema_version: 1, parent_run_id, latest, peak}`, read from `<primary>/.supervisor/automate/<parent_run_id>.fleet.log` and split exactly as the text view splits it.
@@ -159,15 +165,21 @@ A shape-malformed question file beside a readable lane (`inbox-malformed.golden`
 |---|---|---|
 | `parent_run_id` | string \| null | The coordinator run id; `null` with no lane table |
 | `latest` | object \| null | The last `fleet.log` line: `{ts, machine: {k: v}, lanes: {"L<n>": {k: v}}}`. `ts` is the line's first token. A key that matches the text view's lane-key test (`(^|[_.])L[0-9]+([_.]|$)`) goes under its `L<n>`, keeping its full key (`"L1": {"L1_rss": "200M"}`); every other key goes under `machine` |
-| `peak` | object \| null | `{k: v}`, the text view's `peak:` line: for each key whose value starts with a number, the value with the largest leading number over the whole log (same keys, same values) |
+| `peak` | object \| null | `{k: v}`, the text view's `peak:` line, computed by the same helper (`_lanes_resources_peak` in `status-read.sh`): for each key whose value starts with a number, the largest value over the whole log as awk compares them (`v + 0`, so `1e3` beats `2.5`) — same keys, same values |
 | `reason` | string | Present only when `latest` and `peak` are `null`: `no fleet.log (<path>)` (no or empty log), `fleet.log unreadable (<path>)`, or `no lane table` |
 
-**Values.** A value that parses as a JSON number is a number (`9`, `1.5`); every other value stays a string (`"200M"`, `"20%"`, `"unknown"`).
+**Values.** A value is a JSON number only when that number prints back as the very text the text view shows (`9`, `1.5`); every other value stays a string (`"200M"`, `"20%"`, `"unknown"`, and `"1e3"`, `"007"`, `"nan"`, which a number would reprint differently).
 
 **Example** (`resources.golden`):
 
 ```json
 {"schema_version":1,"parent_run_id":"automate-2026-11-03-100000","latest":{"ts":"2026-11-03T10:05:00Z","machine":{"load1":1.5,"mem":"unknown","cpus":8},"lanes":{"L1":{"L1_rss":"200M"},"L2":{"L2.cpu":3}}},"peak":{"load1":2.5,"mem":"20%","L1_rss":"200M","L2.cpu":9,"cpus":8}}
+```
+
+Values a plain-decimal reading gets wrong (`resources-sci.golden`: `load1=2.5 x=007 L1_c=1.5`, then `load1=1e3 x=5 L1_c=nan`; the text view prints `peak: load1=1e3 x=007 L1_c=1.5`):
+
+```json
+{"schema_version":1,"parent_run_id":"automate-2026-11-03-130000","latest":{"ts":"2026-11-03T13:05:00Z","machine":{"load1":"1e3","x":5},"lanes":{"L1":{"L1_c":"nan"}}},"peak":{"load1":"1e3","x":"007","L1_c":1.5}}
 ```
 
 No `fleet.log` (`resources-none.golden`):

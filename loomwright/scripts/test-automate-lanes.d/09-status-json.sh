@@ -121,6 +121,13 @@ sj_gold "SJ7d --inbox --json: a shape-malformed question file beside a readable 
 check "SJ7e … exit 0, and L2's readable question is listed" \
   "$(sjs "$SJA/$SJ_IB2.md" --inbox --json | jq -r '.questions[] | select(.lane == "L2") | .question' 2>&1; echo "rc=$?")" "Ship it?
 rc=0"
+# SJ7f a question or header that is not a string is null (the schema's string | null), never passed through
+SJ_IB3=automate-2026-11-03-120000; sj_parent "$SJA" "$SJ_IB3" running null; sj_table "$SJ_IB3" L1
+mkdir -p "$SJL/$SJ_IB3/L1/.supervisor/inbox/questions"
+printf '{"asked_at":"2026-11-03T12:00:00Z","questions":[{"question":5,"header":["h"],"options":[{"label":"A"}]},{"question":{"x":1},"header":{"a":1}},{"question":"Kept?","header":7}]}\n' \
+  > "$SJL/$SJ_IB3/L1/.supervisor/inbox/questions/toolu_n.json"
+sj_gold "SJ7f --inbox --json: a non-string question / header ⇒ null, its options and the string fields kept" \
+  inbox-nonstring "$(sjs "$SJA/$SJ_IB3.md" --inbox --json)"
 
 # SJ8 --resources --json: the latest fleet.log line split per lane, the per-key peak, numbers as numbers
 printf '2026-11-03T10:00:00Z load1=2.5 mem=20%% L1_rss=100M L2.cpu=9 cpus=8\n2026-11-03T10:05:00Z load1=1.5 mem=unknown L1_rss=200M L2.cpu=3 cpus=8\n' > "$SJA/$SJ_IB.fleet.log"
@@ -132,6 +139,15 @@ sj_gold "SJ8c --resources --json with no fleet.log ⇒ latest / peak null + the 
 check "SJ8d --resources --json with no lane table ⇒ null / null, reason no lane table, exit 0" "$(sjs "$SJA/none.md" --resources --json; echo "rc=$?")" \
   '{"schema_version":1,"parent_run_id":null,"latest":null,"peak":null,"reason":"no lane table"}
 rc=0'
+# SJ8e the JSON peak is the text peak on values awk reads past a plain decimal (1e3 beats 2.5, 007 holds against
+# 5), and a value is a JSON number only when it prints back as the text view's own text
+SJ_RS=automate-2026-11-03-130000; sj_parent "$SJA" "$SJ_RS" running null; sj_table "$SJ_RS" L1
+printf '2026-11-03T13:00:00Z load1=2.5 x=007 L1_c=1.5\n2026-11-03T13:05:00Z load1=1e3 x=5 L1_c=nan\n' > "$SJA/$SJ_RS.fleet.log"
+sj_gold "SJ8e --resources --json: peak 1e3 / 007 as the text peak holds them, latest 1e3 / nan as strings" \
+  resources-sci "$(sjs "$SJA/$SJ_RS.md" --resources --json)"
+check "SJ8f … the JSON peak is the text peak: line (same keys, same values, same order)" \
+  "$(sjs "$SJA/$SJ_RS.md" --resources --json | jq -r '"peak:" + ([.peak | to_entries[] | " \(.key)=\(.value)"] | add // "")' 2>&1)" \
+  "$(sjs "$SJA/$SJ_RS.md" --resources | grep '^peak:')"
 
 # SJ9 mutation control (the brief's Pin mutations row 1): run_status hard-coded to "running" ⇒ SJ1b / SJ1c red
 sed 's/run_status: \$rsj,/run_status: "running",/' "$SB" > "$MUT/lanes-sj9.sh"
