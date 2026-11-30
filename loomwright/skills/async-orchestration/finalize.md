@@ -42,7 +42,7 @@ Read by the Supervisor at Phase 4 FINALIZE entry only. A citation of `skills/asy
    git worktree remove ../{project}-{subtask_id}
    git branch -d feature/{subtask_id}
    ```
-   The salvage line runs as its own statement — never joined to the remove by `&&` — and always exits 0; it prints a `.supervisor/salvage/` path only when there was uncommitted content. The plain remove still refuses a dirty tree; if it refuses, report the refusal AND the salvage path the line above printed — do NOT reach for `--force` as a reflex, and never without the salvage line having run. `bash scripts/worktree-audit.sh report` (read-only) lists recorded siblings git still shows — it reports, never removes.
+   The salvage line runs as its own statement — never joined to the remove by `&&` — and always exits 0; it prints a `.supervisor/salvage/` path only when there was uncommitted content. The plain remove still refuses a dirty tree; if it refuses, report the refusal AND the salvage path the line above printed — do NOT reach for `--force` as a reflex, and never without the salvage line having run. `bash "${CLAUDE_PLUGIN_ROOT}/scripts/worktree-audit.sh" report` (read-only) lists recorded siblings git still shows — it reports, never removes.
 
 5. **Create commits** (inline, following `skills/commit/SKILL.md`):
    - Stage all changes

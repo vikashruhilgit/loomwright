@@ -118,6 +118,16 @@ jobs:
           bash scripts/test-check-locale-prefix.sh
           bash scripts/check-locale-prefix.sh
 
+      # Agent, command and skill prose runs in the USER's project, where scripts/<x>.sh does not
+      # exist: a repo-relative call to a plugin-only script exits 127. Such a call must go through
+      # the plugin root, or its line must say `protocol form` (CLAUDE.md "Repo path vs. runtime
+      # path"). Root scripts/test-*.sh are not globbed by run-self-tests.sh, hence the explicit
+      # self-test line. No `|| true`: fail-CLOSED gate.
+      - name: Check prompts call plugin scripts through the plugin root
+        run: |
+          bash scripts/test-check-plugin-script-paths.sh
+          bash scripts/check-plugin-script-paths.sh
+
       # loomwright/capabilities.json is the generated, versioned contract a host reads instead of
       # parsing plugin internals (loomwright/docs/CAPABILITIES_CONTRACT.md). Regenerate it and fail on
       # any byte of drift, so a release can never ship a stale contract. scripts/ci-local.sh picks this
