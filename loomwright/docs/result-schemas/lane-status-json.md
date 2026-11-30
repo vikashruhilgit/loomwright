@@ -1,0 +1,171 @@
+## LANE_STATUS_JSON
+
+The machine-readable outputs of `scripts/automate-lanes.sh lane-status`: the status document (`--json`), the run list (`--list --json`), the inbox (`--inbox --json`) and the resource readings (`--resources --json`). A client such as a status panel reads these instead of parsing `.supervisor/` files. The code is `scripts/automate-lanes.d/status.sh` (`lanes_status` and the JSON functions it names) and `scripts/automate-lanes.d/status-read.sh` (`_lanes_status_doc`, `_lanes_lane_json`); the flag list and the lane `state` list are in the `automate-lanes.sh` header, the one authority for both, and are not restated here. Every example below is copied from a committed golden under `scripts/fixtures/lane-status-json/` (the test part `scripts/test-automate-lanes.d/09-status-json.sh` compares each output with its golden; `<T>` is that part's normalised scratch root).
+
+> **Not a hook-validated result block.** These are a script's stdout. No hook validates them, and nothing here is an agent result block.
+
+**Fail-SAFE, like every lane-status reader.** An absent or unreadable source gives a `null`, an empty list or a `reason`, never a non-zero exit. The only non-zero exits are usage errors (exit 2, a line on stderr): an unknown flag, `--root` with no value, `--root` or `--all` without `--list`, and `--list` together with a `<parent_runfile>`.
+
+**Versioning.** Every object document here carries `schema_version: 1`; the `--list` array carries none (it is a bare array). A new key is additive and keeps the version (`schema-versioning.md`, the `lane-status-json` entry). A client must ignore keys it does not know.
+
+### Calls
+
+```
+lane-status [<parent_runfile>] --json
+lane-status --list [--json] [--root <dir>] [--all]
+lane-status [<parent_runfile>] --inbox --json
+lane-status [<parent_runfile>] --resources --json
+```
+
+`--tokens` and `--leaks` have no JSON form: with a lane table they print their text views whether or not `--json` is given (with no lane table, `--tokens --json` falls through to the no-lane-table document below). `--list` is handled before any lane table is looked up, so it needs none.
+
+### `--json` — the status document
+
+With a lane table, the document is `_lanes_status_doc`'s object with three run-level keys appended after `lanes`. Every key before them is unchanged by their addition (same values, same order).
+
+| Key | Type | Meaning and null rule |
+|---|---|---|
+| `schema_version` | integer | Always `1` |
+| `parent_run_id` | string \| null | The coordinator run id (the lane table's name); `null` in the no-lane-table document |
+| `primary` | string | Absolute path of the primary checkout |
+| `generated_at` | string | UTC ISO 8601 time the document was built |
+| `run_started_at` | string \| null | The time of the parent run file's first timestamped `## Progress` line (`_lanes_run_started_at`); when it has none, the earliest non-null `lanes[].started_at`; `null` when neither exists |
+| `utc_offset_s` | integer \| null | The machine's local UTC offset in seconds; `null` when `date +%z` is unreadable |
+| `waves` | array | One `{built_at, branch, pr, lanes, wave, state}` per `wave built` `## Progress` line, oldest first. `built_at` string \| null (the line's timestamp), `branch` string, `pr` URL string, `lanes` array of `L<n>` strings, `wave` integer \| null (from a `w<k>` branch suffix), `state` `"merged"` \| `"open"` \| `null` (`null` when the line names no lanes) |
+| `next_wave` | object \| null | `{wave: integer, lanes: [L<n>…]}` — the live lanes no built wave names yet; `null` in single-lane mode or when there are none |
+| `machine` | object | `{state, load1, cpus, mem_pressure, keep_awake, keep_awake_lasting, keep_awake_holders}`. `state` string; `load1`, `cpus`, `mem_pressure` as `machine-load.sh --json` reports them, or the string `"unknown"`; `keep_awake` `"held"` \| `"not held"`, `keep_awake_lasting` boolean, `keep_awake_holders` array of `{pid, process, assertion, name, kind}` (`kind` `"caffeinate"` \| `"claude-app"` \| `"other"`) |
+| `memory_pressure` | boolean | `true` while the run's memory-pressure trip is live (new launches held) |
+| `keep_awake_suggestion` | string \| null | The suggested keep-awake command; `null` when there is none |
+| `lanes` | array | One lane object per lane-table row (below); `[]` in the no-lane-table document |
+| `run_status` | string \| null | The parent run file's `## Status` value when it is `"running"`, `"done"` or `"paused"`; `null` when the run file is missing or unreadable or its value is anything else. Never guessed |
+| `active` | boolean | `true` exactly when `run_status` is `"running"` |
+| `park_reason` | string \| null | `## Current`'s `pause_reason` when `run_status` is `"paused"`; `null` otherwise, and `null` when that pause_reason is absent, `-` or `null` |
+
+**Which run file the three run-level keys read.** With a lane table: `<primary>/.supervisor/automate/<parent_run_id>.md`. Without one: the `<parent_runfile>` argument, when it was given, ends in `.md` and is readable; otherwise none, giving `run_status: null, active: false, park_reason: null`.
+
+**The no-lane-table document** is `{schema_version: 1, parent_run_id: null, machine, lanes: [], run_status, active, park_reason}` — no other key.
+
+**`run_status` is not `lanes[].run_status`.** The top-level key is the coordinator run's `## Status`. The per-lane key of the same name is the lane run file's `## Current` item `status` (below).
+
+**Each `lanes[]` object** (`_lanes_lane_json`):
+
+| Key | Type | Meaning and null rule |
+|---|---|---|
+| `lane` | string | `L<n>` |
+| `path` | string | The lane clone's absolute path |
+| `item` | string | The lane's requirement item; `""` when the table has none |
+| `run_id` | string | The lane's own run id |
+| `state` | string | The lane state, one of the `automate-lanes.sh` header's list (first match wins) |
+| `reason` | string | Why the lane is in that state; `""` when there is nothing to say |
+| `pid` | string \| null | The lane process id, as a string |
+| `session_id` | string \| null | The lane session id |
+| `last_launch_utc` | string \| null | When the lane was last launched |
+| `run_status` | string \| null | The lane run file's `## Current` item `status` |
+| `pause_reason` | string \| null | The lane run file's `## Current` `pause_reason` |
+| `pr` | string \| null | The lane's PR URL |
+| `pr_state` | string \| null | The PR state read for a PR-carrying park (`merged`, `gone`, `awaiting_merge`); `null` when not read |
+| `branch` | string \| null | `## Current`'s `branch:` field |
+| `last_progress` | string | The last `## Progress` line, without its `- `; `""` when none |
+| `last_actions` | array of strings | The last three tool calls in the stream log |
+| `last_message` | string | The last assistant text in the stream log (≤ 300 chars); `""` when none |
+| `questions` | array | One `{id, asked_at, waiting_s, question, items}` per unanswered question call; `asked_at` / `waiting_s` / `question` may be `null`; `items` lists every question of the call as `{question, header, multiSelect, options: [{label, description}]}` |
+| `ci_slot` | object | `{state, position, held}`; `state` `"holding"` \| `"waiting"` \| `"none"` \| `"unknown"` |
+| `held_for_load` | string \| null | The load hold's reason |
+| `readiness` | object \| null | `{score, summary, file}` from the lane's merge-readiness file |
+| `policy` | object \| null | `{answered, first_at, last_at, last_gate, last_label}` over the lane's policy answers |
+| `started_at` | string \| null | The timeline's `started_at`, else `last_launch_utc` |
+| `ended_at` | string \| null | When a lane that no longer works stopped; `null` while it runs or waits |
+| `outcome` | string \| null | `"done"` \| `"removed"` \| `"abandoned"` for a removed lane; `null` otherwise |
+| `timeline` | object \| null | The step timeline; its keys are listed in `_lanes_timeline`'s header comment in `status-read.sh`, the one authority for them |
+
+**Example** — the run-level keys, the `{parent_run_id, run_status, active, park_reason}` projection of a full document whose parent run is paused (`run-paused.golden`):
+
+```json
+{"parent_run_id":"automate-2026-11-02-100002","run_status":"paused","active":false,"park_reason":"token_ceiling"}
+```
+
+The no-lane-table document read from a readable `<parent_runfile>`, same projection (`no-table.golden`):
+
+```json
+{"parent_run_id":null,"run_status":"paused","active":false,"park_reason":"limit_reached"}
+```
+
+### `--list [--json]` — the run list
+
+One JSON array (no wrapping object). One entry per **coordinator run file**: a `<root>/.supervisor/automate/*.md` that carries the `# Automate Run:` title and a `- parallel: <N>` line inside `## Run Config`. A sequential run file or a sidecar is never listed. `--root` defaults to the current directory.
+
+| Key | Type | Meaning and null rule |
+|---|---|---|
+| `parent_run_id` | string | The run file's name without `.md` |
+| `run_file` | string | Its absolute path (`pwd -P` form of `--root`) |
+| `status` | string \| null | Its `## Status` value when `"running"`, `"done"` or `"paused"`; `null` for any other value or none |
+| `run_started_at` | string \| null | The same helper as the status document's `run_started_at` (`_lanes_run_started_at`); `null` when the run file has no timestamped `## Progress` line. Unlike `--json`, `--list` has no lane table to fall back to, so a run with no such line reads `null` here while its `--json` may report a lane's `started_at` |
+
+- **Filter:** without `--all`, only runs whose `status` is `"running"` or `"paused"`. `--all` lists every coordinator run, including `"done"` ones and those with `status: null`.
+- **Order:** newest `run_started_at` first, `null` last, ties by `parent_run_id` descending (`sort_by(.run_started_at // "", .parent_run_id) | reverse`).
+- **Empty:** no coordinator run, or no `.supervisor/automate/` directory, prints `[]`, exit 0 (`list-empty.golden`, `list-nodir.golden`).
+- **Text form** (no `--json`): one line per run in the same order, `<parent_run_id> <status|-> <run_started_at|-> <run_file>`, and nothing at all when there are none.
+
+**Example** (`list-all.golden`, `--list --all --json`):
+
+```json
+[{"parent_run_id":"automate-2026-11-06-090000","run_file":"<T>/sj/list/.supervisor/automate/automate-2026-11-06-090000.md","status":"done","run_started_at":"2026-11-06T09:00:00Z"},{"parent_run_id":"automate-2026-11-05-090000","run_file":"<T>/sj/list/.supervisor/automate/automate-2026-11-05-090000.md","status":"running","run_started_at":"2026-11-05T09:00:00Z"},{"parent_run_id":"automate-2026-11-04-090001","run_file":"<T>/sj/list/.supervisor/automate/automate-2026-11-04-090001.md","status":"paused","run_started_at":"2026-11-04T09:00:00Z"},{"parent_run_id":"automate-2026-11-04-090000","run_file":"<T>/sj/list/.supervisor/automate/automate-2026-11-04-090000.md","status":"paused","run_started_at":"2026-11-04T09:00:00Z"},{"parent_run_id":"automate-2026-11-07-090000","run_file":"<T>/sj/list/.supervisor/automate/automate-2026-11-07-090000.md","status":null,"run_started_at":null}]
+```
+
+The same runs as text (`list-all-text.golden`):
+
+```
+automate-2026-11-06-090000 done 2026-11-06T09:00:00Z <T>/sj/list/.supervisor/automate/automate-2026-11-06-090000.md
+automate-2026-11-05-090000 running 2026-11-05T09:00:00Z <T>/sj/list/.supervisor/automate/automate-2026-11-05-090000.md
+automate-2026-11-04-090001 paused 2026-11-04T09:00:00Z <T>/sj/list/.supervisor/automate/automate-2026-11-04-090001.md
+automate-2026-11-04-090000 paused 2026-11-04T09:00:00Z <T>/sj/list/.supervisor/automate/automate-2026-11-04-090000.md
+automate-2026-11-07-090000 - - <T>/sj/list/.supervisor/automate/automate-2026-11-07-090000.md
+```
+
+### `--inbox --json` — pending human questions
+
+`{schema_version: 1, parent_run_id, questions}`. The rows are the text view's (`_lanes_inbox_rows`, the one row source of both views), in the text view's order (`sort_by(.at, .lane, .id)`), scope-hold lanes included.
+
+| Key | Type | Meaning and null rule |
+|---|---|---|
+| `parent_run_id` | string \| null | The coordinator run id; `null` with no lane table |
+| `questions` | array \| null | One entry per question (a call with several questions gives several entries sharing a `tool_use_id`); `[]` when none; `null` when the rows could not be read (the text view's `unknown`) |
+| `questions[].lane` | string | `L<n>` |
+| `questions[].tool_use_id` | string | The question call's id; `"scope_hold"` for a lane held at the scope re-gate |
+| `questions[].question` | string \| null | The question text; `null` for an unreadable question file |
+| `questions[].asked_at` | string \| null | When it was asked; `null` where the text view prints `unknown` |
+| `questions[].header` | string \| null | The question's header; `null` where the text view prints `-` |
+| `questions[].options` | array of strings | The option labels; `[]` when it has none |
+
+An unreadable question file (or one with no `questions` array) is ONE entry with `question: null, header: null, options: []` (the text view's `(question unreadable)` row). No lane table ⇒ `{"schema_version":1,"parent_run_id":null,"questions":[]}`, exit 0.
+
+**Example** (`inbox.golden`: a scope-hold lane, a call with two questions, an unreadable question file):
+
+```json
+{"schema_version":1,"parent_run_id":"automate-2026-11-03-100000","questions":[{"lane":"L2","tool_use_id":"scope_hold","question":"L2 is held before its Supervisor phase (scope_hold): run lane-scope-check L2 — clear ⇒ lane-scope-decide L2 continue; otherwise ask the owner","asked_at":"2026-11-03T09:30:00Z","header":"AUT-OVERLAP","options":["Serialize","Continue in parallel","Defer to next wave","Revise"]},{"lane":"L1","tool_use_id":"toolu_a","question":"Which path?","asked_at":"2026-11-03T10:00:00Z","header":"Path","options":["A","B"]},{"lane":"L1","tool_use_id":"toolu_a","question":"Anything else?","asked_at":"2026-11-03T10:00:00Z","header":null,"options":[]},{"lane":"L1","tool_use_id":"toolu_b","question":null,"asked_at":null,"header":null,"options":[]}]}
+```
+
+### `--resources --json` — fleet readings
+
+`{schema_version: 1, parent_run_id, latest, peak}`, read from `<primary>/.supervisor/automate/<parent_run_id>.fleet.log` and split exactly as the text view splits it.
+
+| Key | Type | Meaning and null rule |
+|---|---|---|
+| `parent_run_id` | string \| null | The coordinator run id; `null` with no lane table |
+| `latest` | object \| null | The last `fleet.log` line: `{ts, machine: {k: v}, lanes: {"L<n>": {k: v}}}`. `ts` is the line's first token. A key that matches the text view's lane-key test (`(^|[_.])L[0-9]+([_.]|$)`) goes under its `L<n>`, keeping its full key (`"L1": {"L1_rss": "200M"}`); every other key goes under `machine` |
+| `peak` | object \| null | `{k: v}`, the text view's `peak:` line: for each key whose value starts with a number, the value with the largest leading number over the whole log (same keys, same values) |
+| `reason` | string | Present only when `latest` and `peak` are `null`: `no fleet.log (<path>)` (no or empty log), `fleet.log unreadable (<path>)`, or `no lane table` |
+
+**Values.** A value that parses as a JSON number is a number (`9`, `1.5`); every other value stays a string (`"200M"`, `"20%"`, `"unknown"`).
+
+**Example** (`resources.golden`):
+
+```json
+{"schema_version":1,"parent_run_id":"automate-2026-11-03-100000","latest":{"ts":"2026-11-03T10:05:00Z","machine":{"load1":1.5,"mem":"unknown","cpus":8},"lanes":{"L1":{"L1_rss":"200M"},"L2":{"L2.cpu":3}}},"peak":{"load1":2.5,"mem":"20%","L1_rss":"200M","L2.cpu":9,"cpus":8}}
+```
+
+No `fleet.log` (`resources-none.golden`):
+
+```json
+{"schema_version":1,"parent_run_id":"automate-2026-11-02-100001","latest":null,"peak":null,"reason":"no fleet.log (<T>/sj/primary/.supervisor/automate/automate-2026-11-02-100001.fleet.log)"}
+```
