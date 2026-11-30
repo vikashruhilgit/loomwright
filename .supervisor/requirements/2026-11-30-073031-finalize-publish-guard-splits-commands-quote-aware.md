@@ -1,6 +1,7 @@
 # The finalize-publish guard splits commands quote-aware, so quoted text never moves or blurs the publish target
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1050
 
 **Story: The finalize-publish guard splits commands quote-aware, so quoted text never moves or blurs the publish target** (type: story)
 
@@ -123,3 +124,9 @@ loomwright/scripts/guard-finalize-publish.sh
 loomwright/scripts/test-guard-finalize-publish.sh
 loomwright/docs/HOOKS.md
 changelog.d
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-30T06:31:54Z
+- **Brief:** .supervisor/jobs/done/2026-11-30-finalize-publish-guard-quote-aware-split.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1050
