@@ -246,6 +246,15 @@
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/emit-lifecycle.sh\" ended || true"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/guard-backstop.sh\"",
+            "onFailure": "block"
+          }
+        ]
       }
     ],
     "PreToolUse": [

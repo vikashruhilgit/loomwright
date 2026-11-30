@@ -1,0 +1,73 @@
+{
+  "_what": "Two real PostToolUse firings per mode (three modes), captured 2026-11-30 on Claude Code 2.1.332 (CLI, macOS, headless) with a throwaway plugin loaded through --plugin-dir. Its ONE hook was PostToolUse, matcher `*`, `type: command`, `onFailure: \"block\"`; the hook appended its stdin payload to a file and then printed the shape under test. The model ran one Bash call (`echo hi`) and one Read call per session. Records are the `attachment` entries the runtime wrote into the session transcript (transcript_path), values sanitized. This is the evidence behind guard-backstop.sh's wire shape: on PostToolUse, `{\"ok\": …}` from a `type: command` hook is NOT a decision; a top-level `{\"decision\": \"block\", \"reason\": …}` is, and a crash under `onFailure: \"block\"` is a blocking error too. It is the PostToolUse twin of subagentstop-decision-shape-probe.json.",
+  "_how_to_reproduce": "Make a plugin dir with .claude-plugin/plugin.json and hooks/hooks.json = {\"hooks\":{\"PostToolUse\":[{\"matcher\":\"*\",\"hooks\":[{\"type\":\"command\",\"command\":\"bash \\\"<plugin-root>/probe.sh\\\"\",\"onFailure\":\"block\"}]}]}} (the command spells the plugin-root variable; elided here for the vendor-coupling ratchet). probe.sh: `p=$(cat); printf '%s\\n' \"$p\" >> \"$PROBE_DIR/payloads.jsonl\"`, then for PROBE_MODE=block print {\"decision\":\"block\",\"reason\":\"PROBE_POST_BLOCK: …\"}, for PROBE_MODE=ok print {\"ok\":false,\"reason\":\"PROBE_POST_OK: …\"}, for PROBE_MODE=crash `exit 1`; otherwise exit 0. From an empty scratch dir holding note.txt, with the session-entrypoint variable unset, run `PROBE_DIR=<d> PROBE_MODE=<mode> <claude> -p 'Run exactly this one bash command: echo hi. Then use the Read tool to read note.txt. Then reply with the word DONE followed by any hook feedback text you received, verbatim.' --plugin-dir <plugin> --allowedTools 'Bash(echo hi)' Read --model haiku --max-turns 6 --output-format json`. Then read the transcript named by the payloads' transcript_path for `attachment.type` in {hook_success, hook_blocking_error} with hookEvent PostToolUse.",
+  "host": "2.1.332",
+  "matcher": "*",
+  "tools_fired_on": ["Bash", "Read"],
+  "_matcher_note": "matcher `*` fired the hook after the Bash call AND after the Read call in every mode (two payloads per session), so one catch-all group covers every tool, built-in read-only tools included. hooks.json's guard-backstop.sh group OMITS the matcher instead (the repo's catch-all convention; scripts/test-host-mode.sh reads an absent matcher as every tool and rejects `*` as a regex), so probe_d re-ran the block mode with no matcher.",
+  "probe_d_omitted_matcher": {
+    "hooks_json_group": "{\"hooks\":[{\"type\":\"command\",\"command\":\"bash \\\"<plugin-root>/probe.sh\\\"\",\"onFailure\":\"block\"}]} (no matcher key)",
+    "mode": "block",
+    "tools_fired_on": ["Bash", "Glob", "Read"],
+    "runtime_recorded": ["hook_blocking_error PostToolUse:Bash", "hook_blocking_error PostToolUse:Glob", "hook_blocking_error PostToolUse:Read"],
+    "verdict": "An omitted matcher fires after every tool, the same as `*`."
+  },
+  "payload_keys_observed": ["cwd", "duration_ms", "effort", "hook_event_name", "permission_mode", "prompt_id", "scratchpad_dir", "session_id", "tool_input", "tool_name", "tool_response", "tool_use_id", "transcript_path"],
+  "probe_a_ok_shape_is_ignored": {
+    "hook_stdout": "{\"ok\":false,\"reason\":\"PROBE_POST_OK: prompt-hook response shape from a type:command PostToolUse hook\"}",
+    "runtime_recorded": {
+      "type": "hook_success",
+      "hookName": "PostToolUse:Bash",
+      "hookEvent": "PostToolUse",
+      "toolUseID": "toolu_<sanitized>",
+      "content": "",
+      "stderr": "",
+      "exitCode": 0,
+      "command": "bash \"<plugin-root>/probe.sh\"",
+      "durationMs": 11
+    },
+    "model_reply_excerpt": "DONE\n\nNo hook feedback text came back from either call.",
+    "verdict": "NOT BLOCKED. Recorded as hook_success; the reason never reached the model. Same trap as SubagentStop: `ok` is the prompt-hook response schema, not a command-hook output field."
+  },
+  "probe_b_decision_block_shape_blocks": {
+    "hook_stdout": "{\"decision\":\"block\",\"reason\":\"PROBE_POST_BLOCK: documented decision shape from a type:command PostToolUse hook\"}",
+    "runtime_recorded": {
+      "type": "hook_blocking_error",
+      "hookName": "PostToolUse:Bash",
+      "hookEvent": "PostToolUse",
+      "toolUseID": "toolu_<sanitized>",
+      "exitCode": null,
+      "blockingError": {
+        "blockingError": "PROBE_POST_BLOCK: documented decision shape from a type:command PostToolUse hook",
+        "command": "bash \"<plugin-root>/probe.sh\""
+      }
+    },
+    "model_reply_excerpt": "DONE\n\n… PostToolUse:Bash hook blocking error from command: \"bash \"<plugin-root>/probe.sh\"\": PROBE_POST_BLOCK: documented decision shape from a type:command PostToolUse hook",
+    "verdict": "BLOCKED. Recorded as hook_blocking_error and the reason was delivered to the model. The tool had already run (`echo hi` printed `hi`): a PostToolUse block reports, it cannot undo."
+  },
+  "probe_c_crash_with_onfailure_block": {
+    "hook_exit": 1,
+    "runtime_recorded": {
+      "type": "hook_blocking_error",
+      "hookName": "PostToolUse:Bash",
+      "hookEvent": "PostToolUse",
+      "toolUseID": "toolu_<sanitized>",
+      "exitCode": null,
+      "blockingError": {
+        "blockingError": "[bash \"<plugin-root>/probe.sh\"]: failed; blocking because onFailure is \"block\"\nNo stderr output",
+        "command": "bash \"<plugin-root>/probe.sh\""
+      }
+    },
+    "verdict": "BLOCKED. A crashed PostToolUse hook carrying onFailure block is a blocking error the model sees. It writes no state of its own, so a crash surfaces as an error, never as a latch."
+  },
+  "runs": [
+    {"host": "2.1.332", "tool": "Bash", "hook_exit": 0, "onFailure": "block", "hook_stdout": "{\"ok\":false,\"reason\":\"PROBE_POST_OK\"}", "runtime_recorded": "hook_success"},
+    {"host": "2.1.332", "tool": "Read", "hook_exit": 0, "onFailure": "block", "hook_stdout": "{\"ok\":false,\"reason\":\"PROBE_POST_OK\"}", "runtime_recorded": "hook_success"},
+    {"host": "2.1.332", "tool": "Bash", "hook_exit": 0, "onFailure": "block", "hook_stdout": "{\"decision\":\"block\",\"reason\":\"PROBE_POST_BLOCK\"}", "runtime_recorded": "hook_blocking_error"},
+    {"host": "2.1.332", "tool": "Read", "hook_exit": 0, "onFailure": "block", "hook_stdout": "{\"decision\":\"block\",\"reason\":\"PROBE_POST_BLOCK\"}", "runtime_recorded": "hook_blocking_error"},
+    {"host": "2.1.332", "tool": "Bash", "hook_exit": 1, "onFailure": "block", "hook_stdout": "", "runtime_recorded": "hook_blocking_error"},
+    {"host": "2.1.332", "tool": "Read", "hook_exit": 1, "onFailure": "block", "hook_stdout": "", "runtime_recorded": "hook_blocking_error"}
+  ],
+  "_runs_note": "hook_stdout in `runs` is shortened to the decision-bearing keys (the full reasons are in the probe_* objects above); test-guard-onfailure.sh (B2) replays each run through its PostToolUse decision model.",
+  "_not_probed": "Exit 2 and a timeout on PostToolUse were not fired live; neither is a path guard-backstop.sh takes on purpose (it blocks with exit 0 + decision JSON, and sets no timeout)."
+}

@@ -171,8 +171,8 @@ else no "(R) non-schema heading(s) listed: $bad"; fi
 blk="$(q '[.hooks[] | select(.blocking) | .script] | unique | join(",")')"
 nblk="$(q '[.hooks[] | select(.blocking)] | length')"
 want_nblk="$(jq '[.hooks[][] | .hooks[] | select(.type == "command" and (.command | test("\\|\\|[ \\t]*true[ \\t]*$") | not))] | length' "$PLUGIN/hooks/hooks.json")"
-if [ "$blk" = "scripts/guard-finalize-publish.sh,scripts/guard-test-integrity.sh" ] && [ "$nblk" = "$want_nblk" ] && [ "$nblk" -gt 0 ]; then
-  ok "(H) blocking only on command leaves without || true (the guard-test-integrity + guard-finalize-publish leaves, $nblk)"
+if [ "$blk" = "scripts/guard-backstop.sh,scripts/guard-finalize-publish.sh,scripts/guard-test-integrity.sh" ] && [ "$nblk" = "$want_nblk" ] && [ "$nblk" -gt 0 ]; then
+  ok "(H) blocking only on command leaves without || true (the guard-test-integrity + guard-finalize-publish + guard-backstop leaves, $nblk)"
 else no "(H) blocking=[$blk] n=$nblk want=$want_nblk"; fi
 el_writes="$(q '[.hooks[] | select(.scripts == ["scripts/emit-lifecycle.sh"] and .event == "PostToolUse")][0].writes')"
 sf_want="$(jq -c --argjson el "$el_writes" -n '($el + [".supervisor/logs/failures.log"]) | unique')"
@@ -373,7 +373,7 @@ pcase 'a here-string redirected to a literal file is a write of that file' \
 pcase 'a heredoc (its body lines are not understood commands) => unknown' \
   "$(printf 'cat <<EOF > f\nhi\nEOF')" '[null,["unknown"],true]'
 pcase 'a non-trailing `|| true` does not make the leaf fail-safe (blocking)' \
-  'bash "${@R@}/scripts/send-webhook.sh" || true; bash "${@R@}/scripts/guard-test-integrity.sh"' '["scripts/send-webhook.sh",[],true]'
+  'bash "${@R@}/scripts/send-webhook.sh" || true; bash "${@R@}/scripts/guard-finalize-publish.sh"' '["scripts/send-webhook.sh",[],true]'
 
 # (F) — agent / schema parsing fails closed, or publishes null — never a silent empty answer.
 fixture_copy "$tmp/ff"

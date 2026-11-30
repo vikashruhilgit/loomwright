@@ -2,7 +2,8 @@
 # test-guard-onfailure.sh — a CRASHING fail-CLOSED guard must block, not let the action through.
 #
 # The fail-CLOSED PreToolUse leaves (guard-test-integrity.sh on Bash and Write|Edit,
-# guard-finalize-publish.sh on Bash) deny with exit 2. Before this suite's change, any OTHER non-zero
+# guard-finalize-publish.sh on Bash) deny with exit 2, and the fail-CLOSED PostToolUse leaf
+# (guard-backstop.sh, every tool) blocks with a top-level `decision: block`. Before this suite's change, any OTHER non-zero
 # exit — the script missing, a `set -u` abort, a bad interpreter — was the host's non-blocking error:
 # the guarded action ran, so each guard failed OPEN on its own crash. Claude Code 2.1.295+ treats
 # that as a failure that blocks when the leaf carries `"onFailure": "block"` (docs: hooks reference,
@@ -14,17 +15,23 @@
 #       (one with no `|| true`) carries `onFailure: "block"` and no `async`/`asyncRewake` (block has
 #       no effect on a background hook); both guard scripts are in that set; no fail-SAFE leaf
 #       (`|| true`) carries `block` — an emitter must never stop the action it observes — and no
-#       leaf carries it on an event where it is documented as having no effect.
+#       leaf carries it on an event where it is documented as having no effect. The guard set is
+#       guard-test-integrity.sh, guard-finalize-publish.sh and guard-backstop.sh.
 #   (B) the host decision model (exit 0 allow, exit 2 block, any other exit: block iff onFailure is
 #       "block") reproduces every run recorded in the probe fixture, so the model is pinned to what
-#       real hosts did rather than to a reading of the docs.
-#   (C) a crashing guard blocks: each fail-CLOSED leaf's EXACT hooks.json command string is run with
+#       real hosts did rather than to a reading of the docs. (B2) the PostToolUse model (the same, plus
+#       an exit-0 stdout with top-level `decision: "block"` blocks and the `ok` shape does not)
+#       reproduces every run in fixtures/posttooluse-decision-shape-probe.json. On PostToolUse the
+#       tool has already run: "block" there means the host records a blocking error and hands the
+#       reason to the model — it cannot undo the call.
+#   (C) a crashing guard blocks: each fail-CLOSED PreToolUse and PostToolUse leaf's EXACT hooks.json command string is run with
 #       the plugin-root variable pointing at (1) a plugin root with the guard missing and (2) a copy whose
 #       guard aborts on an unbound variable right after `set -u`. Each exits outside {0,2} and the
 #       model, fed the leaf's own onFailure, says block.
 #   (D) the allow path is unaffected: each real guard on an inert payload exits exactly 0 with empty
 #       or valid-JSON stdout, so `block` (which also treats unparseable JSON as a failure) never
-#       turns a clean allow into a block.
+#       turns a clean allow into a block. A PostToolUse leaf's inert stdout must be EMPTY (no
+#       `decision` at all), since any `decision: block` there blocks.
 #       Deeper allow paths (an armed session, a live run whose command is not a publish) are pinned
 #       to exactly exit 0 by test-guard-test-integrity.sh / test-guard-finalize-publish.sh, which
 #       assert `rc=0`, never just "not 2" — that is what keeps `block` from firing on an allow.
@@ -41,12 +48,13 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN_ROOT="$(cd "$HERE/.." && pwd)"
 HOOKS="$PLUGIN_ROOT/hooks/hooks.json"
 FIXTURE="$HERE/fixtures/onfailure-block-probe.json"
+POST_FIXTURE="$HERE/fixtures/posttooluse-decision-shape-probe.json"
 
 pass=0; fail=0
 ok() { echo "  ok: $1"; pass=$((pass+1)); }
 no() { echo "  FAIL: $1"; fail=$((fail+1)); }
 command -v jq >/dev/null 2>&1 || { echo "FATAL jq required" >&2; exit 1; }
-for f in "$HOOKS" "$FIXTURE"; do [ -f "$f" ] || { echo "FATAL missing $f" >&2; exit 1; }; done
+for f in "$HOOKS" "$FIXTURE" "$POST_FIXTURE"; do [ -f "$f" ] || { echo "FATAL missing $f" >&2; exit 1; }; done
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/guard-onfailure.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
@@ -88,7 +96,7 @@ while IFS=$'\t' read -r ev cmd of async matcher; do
   fi
 done < <(leaves "$HOOKS")
 [ "$closed" -gt 0 ] && ok "hooks.json has $closed fail-CLOSED command leaves" || no "no fail-CLOSED leaves found — wiring query broken"
-for g in guard-test-integrity.sh guard-finalize-publish.sh; do
+for g in guard-test-integrity.sh guard-finalize-publish.sh guard-backstop.sh; do
   case "$closed_scripts" in *"$g"*) ok "$g is in the fail-CLOSED set" ;; *) no "$g missing from the fail-CLOSED set" ;; esac
 done
 
@@ -105,6 +113,25 @@ while IFS=$'\t' read -r host rc of ran; do
     || no "model disagrees with probe: host $host exit $rc onFailure=$of -> model $got, host $want"
 done < <(jq -r '.runs[] | [.host, .hook_exit, .onFailure, .tool_ran] | @tsv' "$FIXTURE")
 
+# post_decide <exit_code> <onFailure|""> <stdout> -> allow|block. The PostToolUse contract: a crash is the
+# same as PreToolUse's; an exit-0 stdout blocks only with a top-level `decision: "block"`.
+post_decide() {
+  case "$1" in
+    0) [ "$(jq -r 'if type == "object" then (.decision // "") else "" end' 2>/dev/null <<<"$3")" = block ] && echo block || echo allow ;;
+    *) host_decide "$1" "$2" ;;
+  esac
+}
+echo "== (B2) PostToolUse model vs recorded probe =="
+npost="$(jq '.runs | length' "$POST_FIXTURE")"
+[ "$npost" -ge 3 ] || no "PostToolUse probe fixture has $npost runs (expected >= 3)"
+while IFS=$'\t' read -r host rc of out rec; do
+  [ "$out" = - ] && out=""   # `-` stands in for empty stdout: a tab-IFS read collapses an empty field
+  want=allow; [ "$rec" = hook_blocking_error ] && want=block
+  got="$(post_decide "$rc" "$of" "$out")"
+  [ "$got" = "$want" ] && ok "PostToolUse model matches probe: host $host exit $rc onFailure=$of stdout=${out:-<empty>} -> $got" \
+    || no "PostToolUse model disagrees with probe: host $host exit $rc stdout=$out -> model $got, host recorded $rec"
+done < <(jq -r '.runs[] | [.host, .hook_exit, .onFailure, (if .hook_stdout == "" then "-" else .hook_stdout end), .runtime_recorded] | @tsv' "$POST_FIXTURE")
+
 # run_leaf <command string> <plugin root> <payload> -> sets RC and OUT. The host runs the leaf as a
 # shell command with the plugin-root variable set; here-string, never a pipe (an inert path exits without
 # reading stdin, and a piped producer then races EPIPE).
@@ -117,14 +144,17 @@ run_leaf() {
 PROJ="$TMP/proj"; mkdir -p "$PROJ"
 P_BASH='{"session_id":"s-onfail","tool_name":"Bash","tool_input":{"command":"ls"}}'
 P_EDIT='{"session_id":"s-onfail","tool_name":"Edit","tool_input":{"file_path":"src/a.txt"}}'
+P_POST_BASH='{"session_id":"s-onfail","hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":{"stdout":""}}'
+P_POST_READ='{"session_id":"s-onfail","hook_event_name":"PostToolUse","tool_name":"Read","tool_input":{"file_path":"src/a.txt"},"tool_response":{}}'
 
 # Crash roots: (1) no scripts at all; (2) each guard aborts on an unbound variable after `set -u`.
 MISSING_ROOT="$TMP/missing"; mkdir -p "$MISSING_ROOT/scripts"
 ABORT_ROOT="$TMP/abort"; mkdir -p "$ABORT_ROOT/scripts"
-for g in guard-test-integrity.sh guard-finalize-publish.sh; do
-  awk '{print} /^set -u$/ && !d {print ": \"${LW_ONFAILURE_PROBE_UNSET}\""; d=1}' "$HERE/$g" > "$ABORT_ROOT/scripts/$g"
+for g in guard-test-integrity.sh guard-finalize-publish.sh guard-backstop.sh; do
+  # guard-backstop.sh sets -u inside its executed-not-sourced block, hence the leading blanks
+  awk '{print} /^[[:space:]]*set -u$/ && !d {print ": \"${LW_ONFAILURE_PROBE_UNSET}\""; d=1}' "$HERE/$g" > "$ABORT_ROOT/scripts/$g"
   if cmp -s "$HERE/$g" "$ABORT_ROOT/scripts/$g" || ! bash -n "$ABORT_ROOT/scripts/$g"; then
-    no "could not build the aborting copy of $g (no top-level 'set -u' line?)"
+    no "could not build the aborting copy of $g (no 'set -u' line?)"
   fi
 done
 
@@ -135,28 +165,33 @@ cmp -s "$HOOKS" "$NOKEY" && no "mutation control: removing onFailure changed not
 echo "== (C) a crashing guard blocks; (D) the allow path still allows =="
 while IFS=$'\t' read -r ev cmd of async matcher; do
   case "$cmd" in *'|| true'*) continue ;; esac
-  case "$ev" in PreToolUse) ;; *) continue ;; esac
+  case "$ev" in PreToolUse|PostToolUse) ;; *) continue ;; esac
   name="${cmd##*/}"; name="${name%\"}"
   # the payload shape this leaf's own matcher routes to it
-  case "$matcher" in Bash) payloads=("$P_BASH") ;; 'Write|Edit') payloads=("$P_EDIT") ;; *) payloads=("$P_BASH" "$P_EDIT") ;; esac
+  if [ "$ev" = PostToolUse ]; then
+    case "$matcher" in Bash) payloads=("$P_POST_BASH") ;; *) payloads=("$P_POST_BASH" "$P_POST_READ") ;; esac
+  else
+    case "$matcher" in Bash) payloads=("$P_BASH") ;; 'Write|Edit') payloads=("$P_EDIT") ;; *) payloads=("$P_BASH" "$P_EDIT") ;; esac
+  fi
   for payload in "${payloads[@]}"; do
     tool="$(jq -r .tool_name <<<"$payload")"
     for crash in missing abort; do
       root="$MISSING_ROOT"; [ "$crash" = abort ] && root="$ABORT_ROOT"
       run_leaf "$cmd" "$root" "$payload"
-      d="$(host_decide "$RC" "$of")"
+      d="$(post_decide "$RC" "$of" "$OUT")"
       if [ "$RC" != 0 ] && [ "$RC" != 2 ] && [ "$d" = block ]; then
-        ok "$name ($tool, $crash) exits $RC -> host blocks"
+        ok "$name ($ev $tool, $crash) exits $RC -> host blocks"
       else
-        no "$name ($tool, $crash) exits $RC -> host $d (a crashed guard must block)"
+        no "$name ($ev $tool, $crash) exits $RC -> host $d (a crashed guard must block)"
       fi
     done
     run_leaf "$cmd" "$PLUGIN_ROOT" "$payload"
     json_ok=1; [ -z "$OUT" ] || jq -e . >/dev/null 2>&1 <<<"$OUT" || json_ok=0
-    if [ "$RC" = 0 ] && [ "$json_ok" = 1 ] && [ "$(host_decide "$RC" "$of")" = allow ]; then
-      ok "$name ($tool, inert payload) exits 0 with clean stdout -> host allows"
+    [ "$ev" = PostToolUse ] && [ -n "$OUT" ] && json_ok=0   # an inert PostToolUse leaf prints nothing at all
+    if [ "$RC" = 0 ] && [ "$json_ok" = 1 ] && [ "$(post_decide "$RC" "$of" "$OUT")" = allow ]; then
+      ok "$name ($ev $tool, inert payload) exits 0 with clean stdout -> host allows"
     else
-      no "$name ($tool, inert payload) rc=$RC json_ok=$json_ok — onFailure block would turn this allow into a block"
+      no "$name ($ev $tool, inert payload) rc=$RC json_ok=$json_ok out=$OUT — onFailure block would turn this allow into a block"
     fi
   done
 done < <(leaves "$HOOKS")
@@ -165,9 +200,10 @@ echo "== mutation control: without the key, the same crashes fail OPEN =="
 opened=0; total=0
 while IFS=$'\t' read -r ev cmd of async matcher; do
   case "$cmd" in *'|| true'*) continue ;; esac
-  [ "$ev" = PreToolUse ] || continue
+  case "$ev" in PreToolUse|PostToolUse) ;; *) continue ;; esac
   for root in "$MISSING_ROOT" "$ABORT_ROOT"; do
     p="$P_BASH"; [ "$matcher" = 'Write|Edit' ] && p="$P_EDIT"
+    [ "$ev" = PostToolUse ] && p="$P_POST_BASH"
     run_leaf "$cmd" "$root" "$p"
     total=$((total+1))
     [ "$(host_decide "$RC" "$of")" = allow ] && opened=$((opened+1))
