@@ -5,6 +5,9 @@ $ remaining "$RF"
 = 0
 $ loop: sed 's/^## Status: running$/## Status: done/' "$RF" | bash "$H" runfile-write "$RF"
 = 0
+$ current-set "$RF" --pause-reason null
+current-set: unchanged
+= 0
 $ trail-pr "$RF" --reason done
 trail-pr: opened https://github.com/vikashruhilgit/loomwright/pull/560
 = 0
