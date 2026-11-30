@@ -63,7 +63,8 @@ One quote-aware reading of the command decides both the segment split and the pa
 
 **Still fail-closed (target unknown, in scope of every live run):**
 - [ ] A `$( … )` or `$(( … ))` inside double quotes, any backtick (quoted or not), a backslash-escaped `\(` / `\)` (quoted or not), an ANSI-C `$'…'` string, an unterminated quote, and a literal byte of the walk's own internal markers each still make the target unknown. Each has a deny leg in a live-run fixture.
-- [ ] A `bash -c` / `sh -c` / `eval` string is still unwrapped and judged as a command, as today (depth ≤ 3). A quoted string handed to one of them is code, not text.
+- [ ] A `bash -c` / `sh -c` / `eval` string is still unwrapped and judged as a command, as today (depth ≤ 3). A quoted string handed to one of them is code, not text: `bash -c 'x; git push'` and `bash -c "echo a<newline>git push"` (a quoted newline inside the string still separates its commands) each deny in a live run with no marker when the cwd is the run checkout.
+- [ ] Inside an unwrapped `bash -c` / `sh -c` / `eval` string, the child shell's own `cd` still moves the directory for the commands after it in that string. So `bash -c "cd /tmp<newline>git push"` is **allowed** (rc 0): that push really runs in `/tmp`, outside every run, as the existing `bash -c 'git -C $FWT push'` → allowed leg already relies on. A test that expects it to be denied is wrong.
 
 **Tests and mutations:**
 - [ ] Each fail-open row, each #1030 row and each still-fail-closed construct above has its own leg in `test-guard-finalize-publish.sh`.
@@ -84,6 +85,7 @@ One quote-aware reading of the command decides both the segment split and the pa
 
 - 2026-11-30 (owner via coordinator): fix #1030 and #1049 in ONE requirement, because they share a root cause (the quote-blind split in `cmd_has_publish`), with the fail-open one the more important. ACs from the owner: the split is quote-aware for `;`, `|`, `&&`, `(` and `)`; a quoted `cd` never moves the judged directory; both fail-open forms are denied; the #1030 parenthesised title is allowed; real unquoted groups and separators still split; tests plus mutations for each.
 - 2026-11-30 (owner via coordinator): one PR closes both #1030 and #1049 (`Closes #1030`, `Closes #1049` in its body), and the PR body explains how fail-closed is kept.
+- 2026-11-30 (owner via coordinator, after run `automate-2026-11-30-073244`'s Launch Pad failed Plan Review 3/3 on a leg that expected `bash -c "cd /tmp<newline>git push"` to deny): that command must be ALLOWED, because the push really runs in `/tmp`. The criterion is now stated explicitly. Design notes from that unsaved draft: `1030-1049-brief-draft.md` in the lw-dev bot's reports folder (advisory only; this file is the authority).
 - Applying the quote-aware rule to the other separators the split cuts on (`||`, `&`, newline) follows from the owner's "quote-aware split", since each of them fails open in the repro.
 
 ## Validation (must pass before merge)
