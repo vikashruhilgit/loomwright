@@ -48,7 +48,8 @@ positive evidence and treats anything it cannot read as live.
   and names a dead holder (`liveness dead`, a numeric `pid=` and `age=`; leg L9, control m9). So do jq missing,
   E1's jq exiting non-zero (a part-way failure could have printed an early `session_end` alone; leg L10, control
   m10), an unreadable log, a log `ts` or seed `started_at` that is not
-  strict `YYYY-MM-DDTHH:MM:SSZ`, an mtime `find` cannot read, and host mode unresolved or with no gate dir. A
+  strict `YYYY-MM-DDTHH:MM:SSZ`, an mtime `find` cannot read, and host mode unresolved or with no gate dir (leg
+  L11, controls m12 and m13). A
   command the guard could not parse is covered too: the rule is armed (`STALE_ARMED=1`) only after `PUB_DIRS` is
   final, so step (iii)'s jq-missing / payload-unparseable `gated_resolve` reads every sibling at face value
   (leg L8). E2 rounds the threshold up to whole minutes for `find -mmin`, so rounding errs live.
@@ -81,7 +82,8 @@ positive evidence and treats anything it cannot read as live.
   of this touches the session's own root, a known target, or a root with a live lock.
 
 Mutation controls in `loomwright/scripts/test-guard-finalize-publish.sh`, one per rule part. Each turns its leg
-red and reports `inconclusive` when its `sed` changed nothing or produced invalid bash:
+red (except m13, which pins that m12's host-mode line holds on its own) and reports `inconclusive` when its `sed`
+changed nothing or produced invalid bash:
 
 | Control | Mutation | Leg | Leg rc → mutant rc |
 |---|---|---|---|
@@ -94,6 +96,8 @@ red and reports `inconclusive` when its `sed` changed nothing or produced invali
 | m7 | the E2 line deleted | L2 (all activity old) | 0 → 2 |
 | m8 | `STALE_ARMED=0` → `1` | L8 (payload not JSON) | 2 → 0 |
 | m11 | the E2 floor line deleted | L4b (`LOOMWRIGHT_STALE_RUN_SECONDS=0`, fresh sibling) | 2 → 0 |
+| m12 | `stale_signal`'s host-mode can't-tell line and its empty-`LOG_DIR` check both dropped | L11a (host mode, no gate dir yet, all activity old) | 2 → 0 |
+| m13 | only the empty-`LOG_DIR` check dropped: the host-mode line alone must still hold | L11a | 2 → 2 (denied for the missing marker, not `guard_unavailable`) |
 
 Projector controls: `test-progress-state.sh` case 34b restores `tail -20` (the 21-row fixture stays `running`), and
 case 34d mutates build-state's ordering rule to "session_end whenever one exists" (the fixture closes).

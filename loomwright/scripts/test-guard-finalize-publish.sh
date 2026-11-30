@@ -54,7 +54,8 @@
 # override below the guard's floor, or a log ts / seed in the future (L4b) — run-lock.sh missing (L5),
 # a degraded lock inside its lease (L7), an unparseable timestamp, for a command the guard could not
 # parse (L8), a held lock whose meta is empty, missing or unreadable (L9) and an E1 jq that exits
-# non-zero (L10); a KNOWN target in that sibling stays gated (L6). Controls m1-m11, one per rule part.
+# non-zero (L10), and under host mode with no gate dir yet or an unsafe one (L11, with a resolved-gate-dir
+# positive control); a KNOWN target in that sibling stays gated (L6). Controls m1-m13, one per rule part.
 #
 # HARNESS RULE: never pipe a producer into the guard — the inert paths exit 0 without reading stdin,
 # so a piped `jq` can hit EPIPE and pipefail turns that race into a spurious rc 2/141; build the
@@ -1890,6 +1891,70 @@ OUT="$(PATH="$FJQ:$PATH" CLAUDE_PROJECT_DIR="$SPRI" "$REALBASH" "$GUARD" 2>"$TMP
 mutant m10-e1-status 's/^      || return 1$/      || true/'
 OUT="$(PATH="$FJQ:$PATH" CLAUDE_PROJECT_DIR="$SPRI" "$REALBASH" "$MUTF" 2>"$TMP/stale.err" <<<"$PL10")"; RC=$?
 control "m10: E1's jq exit status ignored -> L10 allowed" 0
+
+# L11 — host mode (LOOMWRIGHT_HOST_MODE=1) where the gate state dir cannot be read: stale_signal's
+# host-mode short-circuit keeps the walk-only root LIVE. The fixture is L2's (every E2 source old, no
+# session_end, no lock), which reads STALE outside host mode. TMPDIR points at a private empty base,
+# so the D1 resolve lands in it whatever already sits under /tmp.
+#   (a) no gate dir yet (GATE_ABSENT): the repo seed says `running`, and there is no log to judge.
+#   (b) an unsafe (group/world-writable) D1 root (GATE_UNRESOLVED): denied guard_unavailable before
+#       stale_signal is reached — pinned here so the can't-tell leg covers both host-mode states.
+# Positive control: host mode with a RESOLVED gate dir (LOOMWRIGHT_HOST_STATE_DIR) holding the same
+# old log reaches the stale verdict, so (a) cannot pass because host mode never reaches it at all.
+stale_sib done
+printf '{"event":"agent_lifecycle","state":"ended","agent_id":"x","ts":"2020-01-01T00:00:00Z"}\n' >> "$SSIB/.supervisor/logs/$SSID.jsonl"
+printf 'cc_session_id=cc-dead-1\nsession_id=%s\nstarted_at=2020-01-01T00:00:00Z\n' "$SSID" > "$SSIB/.supervisor/logs/$SSID.owner"
+touch -t 202001010000 "$SSIB/.supervisor/state.md" "$SSIB/.supervisor/logs/$SSID.jsonl" "$SSIB/.supervisor/logs/$SSID.owner"
+PL11="$(payload_full "$UNKCMD" cc-uuid-1 "$SPRI")"
+export LOOMWRIGHT_STALE_RUN_SECONDS=3600
+L11_E2="finalize_publish_guard: stale run at $SSIB (inactive over 3600s) not gating"
+run_guard_err "$SPRI" "$PL11"
+[ "$RC" = 0 ] && [ "$ERR" = "$L11_E2" ] && ok "L11 fixture: host mode off -> the sibling reads STALE (E2), allowed" \
+  || no "L11 fixture (host off): rc=$RC err=$ERR"
+H11T="$TMP/l11-tmpdir"; mkdir -p "$H11T"
+# run_host <tmpdir> [script] [state dir] — run_guard_err under host mode with TMPDIR (and an optional
+# LOOMWRIGHT_HOST_STATE_DIR) set for the guard only
+run_host() {
+  OUT="$(LOOMWRIGHT_HOST_MODE=1 TMPDIR="$1" LOOMWRIGHT_HOST_STATE_DIR="${3:-}" CLAUDE_PROJECT_DIR="$SPRI" \
+    "$REALBASH" "${2:-$GUARD}" 2>"$TMP/stale.err" <<<"$PL11")"; RC=$?; ERR="$(cat "$TMP/stale.err" 2>/dev/null)"
+}
+# (a) GATE_ABSENT: no loomwright-host-<uid> under the private TMPDIR
+run_host "$H11T"
+[ ! -e "$H11T/loomwright-host-$(id -u)" ] && [ "$RC" = 2 ] && grep -qF "plugin session $SSID" <<<"$OUT" && [ "$(stale_lines)" = 0 ] \
+  && ok "L11a: host mode, no gate dir yet (GATE_ABSENT) -> the old sibling stays LIVE, denied, no stale line" \
+  || no "L11a: rc=$RC out=$OUT err=$ERR"
+# (b) GATE_UNRESOLVED: the D1 root exists but is world-writable (fails _lw_private_dir)
+H11U="$TMP/l11-tmpdir-unsafe"; mkdir -p "$H11U/loomwright-host-$(id -u)"; chmod 777 "$H11U/loomwright-host-$(id -u)"
+run_host "$H11U"
+[ "$RC" = 2 ] && grep -qF "guard_unavailable" <<<"$OUT" && [ "$(stale_lines)" = 0 ] \
+  && ok "L11b: host mode, unsafe gate root (GATE_UNRESOLVED) -> denied guard_unavailable, no stale line" \
+  || no "L11b: rc=$RC out=$OUT err=$ERR"
+# positive control: a resolved host state dir holding the same old log and seed -> STALE (E2), allowed
+H11S="$TMP/l11-state"; mkdir -p "$H11S/logs"
+cp -p "$SSIB/.supervisor/logs/$SSID.jsonl" "$SSIB/.supervisor/logs/$SSID.owner" "$H11S/logs/"
+run_host "$H11T" "$GUARD" "$H11S"
+[ "$RC" = 0 ] && [ -z "$OUT" ] && [ "$ERR" = "$L11_E2" ] \
+  && ok "L11 control: host mode with a resolved gate dir -> the same sibling reads STALE (E2), allowed" \
+  || no "L11 control: rc=$RC out=$OUT err=$ERR"
+# m12: the host-mode short-circuit AND the empty-LOG_DIR check below it (which also sees GATE_ABSENT's
+# empty LOG_DIR, so deleting the short-circuit alone is an equivalent mutant) -> L11a wrongly STALE
+SC_LINE='    [ "$HOST_HELPER_OK" = 1 ] && [ "$GATE_UNRESOLVED" != 1 ] && [ "$GATE_ABSENT" != 1 ] || return 1'
+LD_TXT='[ -n "$LOG_DIR" ] && [ -n "$SESSION_ID" ]'
+grep -qxF "$SC_LINE" "$GUARD" && grep -qF "$LD_TXT" "$GUARD" \
+  && ok "m12/m13 fixture: the short-circuit line and the LOG_DIR check are present verbatim" \
+  || no "m12/m13 fixture: the guard text moved (the mutants below would be inconclusive)"
+# the mutants run from $TMP, so host-mode.sh must sit beside them (else HOST_HELPER_OK=0 and every
+# host-mode run denies guard_unavailable before stale_signal — a vacuous pass for m13)
+cp "$HERE/host-mode.sh" "$TMP/"
+mutant m12-host-canttell 's/^    \[ "\$HOST_HELPER_OK" = 1 \] .* || return 1$/    :/; s/\[ -n "\$LOG_DIR" \] && \[ -n "\$SESSION_ID" \]/[ -n "$SESSION_ID" ]/'
+run_host "$H11T" "$MUTF"; control "m12: host-mode can't-tell short-circuit + LOG_DIR check dropped -> L11a allowed" 0
+# m13: only the LOG_DIR check dropped -> the host-mode short-circuit alone still holds L11a LIVE
+mutant m13-host-holds 's/\[ -n "\$LOG_DIR" \] && \[ -n "\$SESSION_ID" \]/[ -n "$SESSION_ID" ]/'
+run_host "$H11T" "$MUTF"; control "m13: LOG_DIR check dropped, short-circuit kept -> L11a still denied" 2
+grep -qF "plugin session $SSID" <<<"$OUT" && ! grep -qF "guard_unavailable" <<<"$OUT" \
+  && ok "m13: the deny is the run's missing marker (the mutant reached stale_signal), not guard_unavailable" \
+  || no "m13: denied for the wrong reason: out=$OUT"
+unset LOOMWRIGHT_STALE_RUN_SECONDS
 
 echo
 echo "RESULT: $pass passed, $fail failed"
