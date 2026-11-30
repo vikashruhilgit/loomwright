@@ -1,6 +1,7 @@
 # /automate's validation verdicts are scoped to the item, and a done run carries no park reason
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1061
 
 **Story: /automate's validation verdicts are scoped to the item, and a done run carries no park reason** (type: story)
 
@@ -130,3 +131,9 @@ loomwright/skills/user-story-writing/SKILL.md
 loomwright/docs/result-schemas/automate-run.md
 loomwright/docs/rationale/automate-loop.md
 changelog.d
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-30T18:41:18Z
+- **Brief:** .supervisor/jobs/done/2026-11-30-automate-verdicts-scoped-done-pause-null.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1061
