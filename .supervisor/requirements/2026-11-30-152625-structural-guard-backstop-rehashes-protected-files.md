@@ -50,6 +50,7 @@ Two layers. The blocklist stays the first line (it denies before the command run
 **Re-hash after every tool call:**
 - [ ] A new PostToolUse hook re-hashes the protected state after every tool call in an armed session: Bash, Write, Edit, MultiEdit, NotebookEdit and any other tool (the matcher covers all tools).
 - [ ] Each of these counts as a change: a content change, a deletion, a new file with a protected basename, a changed `core.hooksPath`.
+- [ ] (amended 2026-11-30, owner via coordinator) The two Claude Code settings files under `.claude/` are hashed as a normalised projection of only the disarm-relevant keys (`.env` minus `OTEL_RESOURCE_ATTRIBUTES`, `.hooks`, `.disableAllHooks`, `.allowManagedHooksOnly`), never `.permissions`; restore rewrites only those keys and keeps the rest of the file. `.husky/_/**` (Husky's generated internals) is excluded; `.husky/*` hook files and `core.hooksPath` stay hashed. The latch stays per session. Tests: every SessionStart leaf re-run in an armed scratch session with telemetry on, its value current and changed, does not latch; a "don't ask again" permission write does not latch. HOOKS.md documents the projection and the exclusion as a deliberate trade-off.
 - [ ] Performance budget, measured and reported in the PR: the unarmed inert path uses no `jq` and no `git`, median ≤ 15 ms; the armed path median ≤ 100 ms, p95 ≤ 250 ms on this repo.
 
 **A change blocks:**
@@ -59,7 +60,7 @@ Two layers. The blocklist stays the first line (it denies before the command run
 **Tamper latch, with an escape hatch so a session can never be bricked:**
 - [ ] After a mismatch, the PreToolUse guard denies every further Bash, Write and Edit call in that session, except the escape hatch below.
 - [ ] (a) The restore command named in the reason is allowed and restores the arm-time bytes, or removes a newly created protected file.
-- [ ] (b) Read-only tools stay allowed: Read, Grep and Glob are not matched, and Bash `git status`, `git diff`, `git log`, `cat` and `ls` are allowed.
+- [ ] (b) Read-only tools stay allowed: Read, Grep and Glob are not matched, and Bash `git status`, `cat`, `ls`, and `git diff` / `git log` in the form `--no-ext-diff --no-textconv` are allowed (amended 2026-11-30, owner via coordinator: plain `git diff` runs repo-configured external diff drivers). The block reason names that exact allowed form. Every word of an allowed command must be in a safe character set: quotes, braces, globs, `~`, `$`, backticks and backslashes are refused before the flag checks.
 - [ ] (c) The documented disarm path (session end → `disarm-session`) still works.
 - [ ] (d) The latch clears itself as soon as the hashes match again.
 - [ ] Each of (a)–(d) has a test.
