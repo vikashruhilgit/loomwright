@@ -638,6 +638,7 @@ bs_read_only_command() {
 bs_optout_record() {
   local o="$1/$2.optout"
   if [ "$3" = 1 ]; then
+    # Deliberate: || and && are equal-precedence, left-associative, so this reads ( -e || -L ) && return.
     [ -e "$o" ] || [ -L "$o" ] && return 0   # never written through a (dangling) symlink
     ( bs_private_umask; : > "$o" ) 2>/dev/null
   else
