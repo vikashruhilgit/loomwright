@@ -139,16 +139,21 @@ _lanes_list() {
 # _lanes_inbox_json <table> <parent> — `lane-status --inbox --json`: {schema_version: 1, parent_run_id,
 # questions: [{lane, tool_use_id, question, asked_at, header, options}]}, one entry per question from the text
 # view's rows (_lanes_inbox_rows) in its order; an unreadable question file is ONE entry with question / header
-# null and options []; asked_at null where the text prints `unknown`; options = the label strings.
-# Fail-SAFE: rows that do not parse ⇒ `questions: null` (unknown), exit 0.
+# null and options []; asked_at null where the text prints `unknown`; options = the label strings. Each
+# question fails on its own: one that is not an object (or whose fields are malformed) is ONE entry with
+# question / header null and options [] (non-object options skipped), so other lanes' questions survive.
+# Fail-SAFE: rows that do not parse at all ⇒ `questions: null` (unknown), exit 0.
 _lanes_inbox_json() {
   local rows; rows="$(_lanes_inbox_rows "$1")"
   printf '%s' "$rows" | jq -s -c --arg p "$2" 'sort_by(.at, .lane, .id)
     | {schema_version: 1, parent_run_id: $p, questions: [.[] | . as $r
         | ($r.qs | if length == 0 then [{question: null, header: null, options: []}] else . end)[]
-        | {lane: $r.lane, tool_use_id: $r.id, question: (.question // null),
-           asked_at: (if $r.at == "unknown" then null else $r.at end), header: (.header // null),
-           options: [.options[]?.label // empty | tostring]}]}' 2>/dev/null \
+        | (try {question: (.question? // null), header: (.header? // null),
+                options: [.options[]? | (.label? // empty) | tostring]}
+           catch {question: null, header: null, options: []}) as $q
+        | {lane: $r.lane, tool_use_id: $r.id, question: $q.question,
+           asked_at: (if $r.at == "unknown" then null else $r.at end), header: $q.header,
+           options: $q.options}]}' 2>/dev/null \
     || jq -n -c --arg p "$2" '{schema_version: 1, parent_run_id: $p, questions: null}'
   return 0
 }

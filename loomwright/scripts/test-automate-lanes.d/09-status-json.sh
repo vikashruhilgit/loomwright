@@ -109,12 +109,18 @@ check "SJ7b … as many entries as the text view's question lines" \
 check "SJ7c --inbox --json with no lane table ⇒ the empty object, exit 0" "$(sjs "$SJA/none.md" --inbox --json; echo "rc=$?")" \
   '{"schema_version":1,"parent_run_id":null,"questions":[]}
 rc=0'
-SJ_IB2=automate-2026-11-03-110000; sj_parent "$SJA" "$SJ_IB2" running null; sj_table "$SJ_IB2" L1
-mkdir -p "$SJL/$SJ_IB2/L1/.supervisor/inbox/questions"
+SJ_IB2=automate-2026-11-03-110000; sj_parent "$SJA" "$SJ_IB2" running null; sj_table "$SJ_IB2" L1 L2
+mkdir -p "$SJL/$SJ_IB2/L1/.supervisor/inbox/questions" "$SJL/$SJ_IB2/L2/.supervisor/inbox/questions"
 printf '{"asked_at":"2026-11-03T11:00:00Z","questions":["not an object"]}\n' > "$SJL/$SJ_IB2/L1/.supervisor/inbox/questions/toolu_s.json"
-check "SJ7d --inbox --json on rows the view cannot read ⇒ questions null (unknown, never a guessed []), exit 0" \
-  "$(sjs "$SJA/$SJ_IB2.md" --inbox --json; echo "rc=$?")" '{"schema_version":1,"parent_run_id":"automate-2026-11-03-110000","questions":null}
-rc=0'
+printf '{"asked_at":"2026-11-03T11:01:00Z","questions":[{"question":"Plain options?","header":"Opts","options":["x",{"label":"Y"},7]}]}\n' > "$SJL/$SJ_IB2/L1/.supervisor/inbox/questions/toolu_o.json"
+printf '{"asked_at":"2026-11-03T11:02:00Z","questions":[{"question":"Ship it?","header":"Ship","options":[{"label":"Yes"},{"label":"No"}]}]}\n' > "$SJL/$SJ_IB2/L2/.supervisor/inbox/questions/toolu_r.json"
+# SJ7d each question fails on its own: a non-object question is ONE null entry, string options are skipped,
+# and L2's readable question beside them survives (never a whole-document `questions: null`)
+sj_gold "SJ7d --inbox --json: a shape-malformed question file beside a readable lane ⇒ one null entry, the rest intact" \
+  inbox-malformed "$(sjs "$SJA/$SJ_IB2.md" --inbox --json)"
+check "SJ7e … exit 0, and L2's readable question is listed" \
+  "$(sjs "$SJA/$SJ_IB2.md" --inbox --json | jq -r '.questions[] | select(.lane == "L2") | .question' 2>&1; echo "rc=$?")" "Ship it?
+rc=0"
 
 # SJ8 --resources --json: the latest fleet.log line split per lane, the per-key peak, numbers as numbers
 printf '2026-11-03T10:00:00Z load1=2.5 mem=20%% L1_rss=100M L2.cpu=9 cpus=8\n2026-11-03T10:05:00Z load1=1.5 mem=unknown L1_rss=200M L2.cpu=3 cpus=8\n' > "$SJA/$SJ_IB.fleet.log"

@@ -129,7 +129,7 @@ automate-2026-11-07-090000 - - <T>/sj/list/.supervisor/automate/automate-2026-11
 | Key | Type | Meaning and null rule |
 |---|---|---|
 | `parent_run_id` | string \| null | The coordinator run id; `null` with no lane table |
-| `questions` | array \| null | One entry per question (a call with several questions gives several entries sharing a `tool_use_id`); `[]` when none; `null` when the rows could not be read (the text view's `unknown`) |
+| `questions` | array \| null | One entry per question (a call with several questions gives several entries sharing a `tool_use_id`); `[]` when none; `null` only when the rows as a whole could not be read — one malformed question never blanks the list (below) |
 | `questions[].lane` | string | `L<n>` |
 | `questions[].tool_use_id` | string | The question call's id; `"scope_hold"` for a lane held at the scope re-gate |
 | `questions[].question` | string \| null | The question text; `null` for an unreadable question file |
@@ -137,12 +137,18 @@ automate-2026-11-07-090000 - - <T>/sj/list/.supervisor/automate/automate-2026-11
 | `questions[].header` | string \| null | The question's header; `null` where the text view prints `-` |
 | `questions[].options` | array of strings | The option labels; `[]` when it has none |
 
-An unreadable question file (or one with no `questions` array) is ONE entry with `question: null, header: null, options: []` (the text view's `(question unreadable)` row). No lane table ⇒ `{"schema_version":1,"parent_run_id":null,"questions":[]}`, exit 0.
+An unreadable question file (or one with no `questions` array) is ONE entry with `question: null, header: null, options: []` (the text view's `(question unreadable)` row). Each question fails on its own: one that is not an object is likewise ONE entry with `question: null, header: null, options: []` (its `asked_at` kept), an option that is not an object with a `label` is left out of `options`, and every other question, in that file or another lane's, is still listed. No lane table ⇒ `{"schema_version":1,"parent_run_id":null,"questions":[]}`, exit 0.
 
 **Example** (`inbox.golden`: a scope-hold lane, a call with two questions, an unreadable question file):
 
 ```json
 {"schema_version":1,"parent_run_id":"automate-2026-11-03-100000","questions":[{"lane":"L2","tool_use_id":"scope_hold","question":"L2 is held before its Supervisor phase (scope_hold): run lane-scope-check L2 — clear ⇒ lane-scope-decide L2 continue; otherwise ask the owner","asked_at":"2026-11-03T09:30:00Z","header":"AUT-OVERLAP","options":["Serialize","Continue in parallel","Defer to next wave","Revise"]},{"lane":"L1","tool_use_id":"toolu_a","question":"Which path?","asked_at":"2026-11-03T10:00:00Z","header":"Path","options":["A","B"]},{"lane":"L1","tool_use_id":"toolu_a","question":"Anything else?","asked_at":"2026-11-03T10:00:00Z","header":null,"options":[]},{"lane":"L1","tool_use_id":"toolu_b","question":null,"asked_at":null,"header":null,"options":[]}]}
+```
+
+A shape-malformed question file beside a readable lane (`inbox-malformed.golden`: L1's `toolu_s` asks `"questions":["not an object"]`, its `toolu_o` has options `["x",{"label":"Y"},7]`):
+
+```json
+{"schema_version":1,"parent_run_id":"automate-2026-11-03-110000","questions":[{"lane":"L1","tool_use_id":"toolu_s","question":null,"asked_at":"2026-11-03T11:00:00Z","header":null,"options":[]},{"lane":"L1","tool_use_id":"toolu_o","question":"Plain options?","asked_at":"2026-11-03T11:01:00Z","header":"Opts","options":["Y"]},{"lane":"L2","tool_use_id":"toolu_r","question":"Ship it?","asked_at":"2026-11-03T11:02:00Z","header":"Ship","options":["Yes","No"]}]}
 ```
 
 ### `--resources --json` — fleet readings
