@@ -1,6 +1,7 @@
 # A finished run's stale `running` state.md no longer gates publishes repo-wide
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1053
 
 **Story: A finished run's stale `running` state.md no longer gates publishes repo-wide: the projector closes it, and the finalize-publish guard needs corroboration before a sibling's `running` counts as live** (type: story)
 
@@ -114,3 +115,9 @@ loomwright/scripts/test-close-stranded-run.sh
 loomwright/docs/HOOKS.md
 loomwright/docs/TELEMETRY.md
 changelog.d/stale-running-state-not-live.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-11-30T09:46:19Z
+- **Brief:** .supervisor/jobs/done/2026-11-30-stale-running-state-not-live.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1053
