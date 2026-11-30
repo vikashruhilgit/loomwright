@@ -53,6 +53,45 @@ shipped leaf omits the matcher instead of `*` (the repo's catch-all convention, 
 as "every tool"; it rejects `*` as a regex), so the block-mode probe was re-run with the matcher omitted: the hook
 fired, and was recorded `hook_blocking_error`, after a Bash, a Read and a Glob call.
 
+### Validation 5: the PostToolUse decision-shape fixture
+
+Item label (#1038): Verdict: PASS for structural-guard-backstop Validation 5. The gate reads the declared line below.
+
+Verdict: PASS for Validation 5
+
+Fixture replay. `bash loomwright/scripts/test-guard-onfailure.sh` was run at 5ead619 on 2026-11-30; section B2 replays every
+run in `loomwright/scripts/fixtures/posttooluse-decision-shape-probe.json`:
+
+```
+== (B2) PostToolUse model vs recorded probe ==
+  ok: PostToolUse model matches probe: host 2.1.332 exit 0 onFailure=block stdout={"ok":false,"reason":"PROBE_POST_OK"} -> allow
+  ok: PostToolUse model matches probe: host 2.1.332 exit 0 onFailure=block stdout={"ok":false,"reason":"PROBE_POST_OK"} -> allow
+  ok: PostToolUse model matches probe: host 2.1.332 exit 0 onFailure=block stdout={"decision":"block","reason":"PROBE_POST_BLOCK"} -> block
+  ok: PostToolUse model matches probe: host 2.1.332 exit 0 onFailure=block stdout={"decision":"block","reason":"PROBE_POST_BLOCK"} -> block
+  ok: PostToolUse model matches probe: host 2.1.332 exit 1 onFailure=block stdout=<empty> -> block
+  ok: PostToolUse model matches probe: host 2.1.332 exit 1 onFailure=block stdout=<empty> -> block
+...
+RESULT: 34 passed, 0 failed
+```
+
+Independent live probe. This was run by the coordinating session before the requirement was written, 2026-11-30, Claude Code 2.1.332:
+- Setup: a throwaway `--plugin-dir` plugin with one PostToolUse[Bash] command hook; a headless `claude -p --model haiku` session ran `echo hi`.
+- Below are the transcript attachments the runtime recorded for that hook, values sanitized:
+
+```
+shape {"decision":"block","reason":"PROBE_POSTTOOL_BLOCK: protected file changed"}
+  -> {'type': 'hook_blocking_error', 'hookName': 'PostToolUse:Bash', 'hookEvent': 'PostToolUse',
+      'blockingError': "{'blockingError': 'PROBE_POSTTOOL_BLOCK: protected file changed', 'command': 'bash \"<plugin-root>/hooks/emit.sh\"'}"}
+  stderr shown to the session: PostToolUse:Bash hook blocking error from command: "bash \"<plugin-root>/hooks/emit.sh\"": PROBE_POSTTOOL_BLOCK: protected file changed
+shape {"ok":false,"reason":"PROBE_POSTTOOL_OK"}
+  -> {'type': 'hook_success', 'hookName': 'PostToolUse:Bash', 'hookEvent': 'PostToolUse',
+      'stdout': '{"ok":false,"reason":"PROBE_POSTTOOL_OK"}\n', 'exitCode': '0'}   (ignored; the session reported NONE)
+payload keys: cwd, duration_ms, effort, hook_event_name, permission_mode, prompt_id, scratchpad_dir,
+              session_id, tool_input, tool_name, tool_response, tool_use_id, transcript_path
+```
+
+Both runs agree: a `type: command` PostToolUse hook blocks only with top-level `decision: "block"`, and the `ok` shape is a silent no-op.
+
 ## Timings (AC8)
 
 Machine: Apple M4 Pro, macOS (Darwin 25.6.0, arm64); git 2.55.0, jq 1.7.1. Measured 2026-11-30 against a fresh
