@@ -7,7 +7,9 @@
 #   ac3      pre-fix reproduction — the six lines base fa73610 matched, verbatim at their own line
 #            numbers (other lines blank), plus stub scripts: red, exactly the 4 unannotated lines named
 #   ac3a     the same against `git archive fa73610` when the commit is present (visible skip: line
-#            otherwise — CI's depth-1 checkout lacks it); offender lines derived with grep -n
+#            otherwise — CI's depth-1 checkout lacks it); offender lines derived with grep -n. That
+#            tree also carries docs/supervisor-legacy-phases.md's two bare calls (FINALIZE Point 5
+#            and the finalize-gate marker writer), so it is red with those 2 named as well: 6 in all
 #   ac4      bare `bash scripts/<x>.sh`, <x> only under loomwright/scripts/: red, file:line + fix form
 #   ac5      the quoted form `bash "scripts/<x>.sh"`: red
 #   ac6      the plugin-root form: green
@@ -15,7 +17,11 @@
 #   ac8      `bash scripts/ci-local.sh` (in the repo-root scripts/ too): green
 #   neither  `bash scripts/lint.sh` (in neither tree — the user project's own script): green
 #   ac9      a bare call in a split file below a skill dir: red
-#   dirs     agents/, commands/ and docs/command-parts/ prose is scanned too
+#   dirs     agents/, commands/, docs/command-parts/ prose and the two named runtime docs/ files
+#            (supervisor-legacy-phases.md, PROVIDER_ROUTING.md) are scanned too — the legacy file
+#            carries its pre-fix Point 5 call, whose `protocol form` note sat on a LATER line; any
+#            other docs/ file is not scanned (the list is explicit)
+#   named    every file on the gate's pin:scan-files line exists in this repo (a rename cannot drop it)
 #   ac10     the real tree is green (git mode); a zero-file root fails closed; a root without
 #            loomwright/scripts/ fails closed
 #   git      git mode reads what CI sees: an offender in a .gitignore'd file is not scanned, the same
@@ -124,11 +130,29 @@ leg_dirs() {
   printf 'bash scripts/plug.sh\n' > "$tmp/r/loomwright/agents/a.md"
   printf 'x\nbash "scripts/plug.sh"\n' > "$tmp/r/loomwright/commands/c.md"
   printf 'x\ny\n  bash scripts/plug.sh run\n' > "$tmp/r/loomwright/docs/command-parts/c/part.md"
+  # The legacy file's pre-fix Point 5 block: the annotation on a later line exempts nothing.
+  local lf=loomwright/docs/supervisor-legacy-phases.md pf=loomwright/docs/PROVIDER_ROUTING.md
+  printf '%s\n' '   ```bash' \
+    '   bash scripts/plug.sh --log .supervisor/logs/{session_id}.jsonl --all \' \
+    '   ```' \
+    '   (protocol form — the runtime-resolvable form lives in `agents/supervisor.md`)' \
+    > "$tmp/r/$lf"
+  printf 'x\nRun `bash scripts/plug.sh seat <id>`.\n' > "$tmp/r/$pf"
+  printf 'bash scripts/plug.sh\n' > "$tmp/r/loomwright/docs/REFERENCE.md"
   run "$1" --root "$tmp/r"
   [ "$rc" -ne 0 ] && grep -qF 'OFFENDER loomwright/agents/a.md:1: ' "$tmp/out" \
     && grep -qF 'OFFENDER loomwright/commands/c.md:2: ' "$tmp/out" \
-    && grep -qF 'OFFENDER loomwright/docs/command-parts/c/part.md:3: ' "$tmp/out" && [ "$(offenders)" -eq 3 ] \
+    && grep -qF 'OFFENDER loomwright/docs/command-parts/c/part.md:3: ' "$tmp/out" \
+    && grep -qF "OFFENDER $lf:2: " "$tmp/out" && grep -qF "OFFENDER $pf:2: " "$tmp/out" \
+    && ! grep -qF 'REFERENCE.md' "$tmp/out" && [ "$(offenders)" -eq 5 ] \
     || { msg="rc=$rc: $(cat "$tmp/out")"; return 1; }
+}
+leg_named() {   # every file the gate names on its pin:scan-files line is in this repo
+  local names f miss=""
+  names="$(grep 'pin:scan-files$' "$1" | tr ' ;' '\n\n' | grep '^loomwright/docs/.*[.]md$')"
+  [ -n "$names" ] || { msg="no named files on the pin:scan-files line"; return 1; }
+  for f in $names; do [ -f "$repo/$f" ] || miss="$miss $f"; done
+  [ -z "$miss" ] || { msg="named but missing from the repo:$miss"; return 1; }
 }
 leg_real() {
   run "$1" --root "$repo"
@@ -140,7 +164,7 @@ leg_zero() {
 }
 
 echo "== gate legs against the real gate (each must pass) =="
-for leg in ac3 ac4 ac5 ac6 ac7 ac8 neither ac9 dirs real zero; do
+for leg in ac3 ac4 ac5 ac6 ac7 ac8 neither ac9 dirs named real zero; do
   msg=""
   if "leg_$leg" "$CHECK"; then ok "$leg"; else no "$leg: $msg"; fi
 done
@@ -156,11 +180,13 @@ if git -C "$repo" cat-file -e "$BASE^{commit}" 2>/dev/null; then
     add_want loomwright/skills/async-orchestration/finalize.md '`bash scripts/worktree-audit.sh report`'
     add_want loomwright/skills/supervisor-readiness/SKILL.md 'run `bash scripts/exec-acceptance-hash.sh <brief-path>`'
     add_want loomwright/skills/workflow-management/SKILL.md 'bash scripts/worktree-salvage.sh ../{project}-BD-XX'
+    add_want loomwright/docs/supervisor-legacy-phases.md 'bash scripts/check-children-settled.sh --log'
+    add_want loomwright/docs/supervisor-legacy-phases.md '`bash scripts/guard-finalize-publish.sh write-marker'
     run "$CHECK" --root "$tmp/pre"; got="$(offenders)"; want="$(wc -l < "$tmp/pre.want" | tr -d ' ')"
     miss=""; while IFS= read -r row; do grep -qF "$row" "$tmp/out" || miss="$miss [$row]"; done < "$tmp/pre.want"
-    # Exactly 4 named, and each of the 4 expected names present, so the 2 annotated lines are not.
-    if [ "$rc" -ne 0 ] && [ "$want" -eq 4 ] && [ "$got" -eq 4 ] && [ -z "$miss" ]; then
-      ok "ac3a. $BASE: red, exactly the 4 unannotated lines named"
+    # Exactly 6 named, and each of the 6 expected names present, so the 2 annotated lines are not.
+    if [ "$rc" -ne 0 ] && [ "$want" -eq 6 ] && [ "$got" -eq 6 ] && [ -z "$miss" ]; then
+      ok "ac3a. $BASE: red, exactly the 6 unannotated lines named"
     else
       no "ac3a. rc=$rc got=$got want=$want missing:$miss: $(cat "$tmp/out")"
     fi
@@ -227,6 +253,10 @@ mutant no-repo-root     '/# pin:repo-root$/d'                                   
 mutant skill-md-only    '/# pin:enumerate$/s#\*\.md)#*/SKILL.md)#'                ac9
 mutant no-zero-guard    '/# pin:zero-files$/d'                                    zero
 mutant no-command-parts '/# pin:scan-dirs$/s# loomwright/docs/command-parts##'    dirs
+mutant no-legacy-phases '/# pin:scan-files$/s# loomwright/docs/supervisor-legacy-phases[.]md##' dirs
+mutant no-provider-routing '/# pin:scan-files$/s# loomwright/docs/PROVIDER_ROUTING[.]md##' dirs
+mutant all-of-docs      '/# pin:scan-files$/s#for d in .*; do#for d in loomwright/docs; do#'   dirs
+mutant named-renamed    '/# pin:scan-files$/s#PROVIDER_ROUTING[.]md#PROVIDER-ROUTING.md#'      named
 
 echo
 echo "test-check-plugin-script-paths: $pass passed, $fail failed"

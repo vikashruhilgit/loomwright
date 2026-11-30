@@ -12,9 +12,12 @@
 #
 # RULE: in every *.md file under loomwright/agents/, loomwright/commands/, loomwright/skills/
 # (split files below a skill dir included) and loomwright/docs/command-parts/ (the on-demand parts
-# of split commands — the same runtime prompt set check-prompt-history-refs.sh scans; nothing else
-# under loomwright/docs/ is runtime prompt text), every occurrence of `bash scripts/<x>.sh` or
-# `bash "scripts/<x>.sh` is an OFFENDER when ALL of:
+# of split commands — the same runtime prompt set check-prompt-history-refs.sh scans), plus the
+# named loomwright/docs/ files a prompt tells the model to Read and follow as steps —
+# docs/supervisor-legacy-phases.md (Supervisor Phases 0-4 on --legacy, --continue and a run with no
+# job: brief) and docs/PROVIDER_ROUTING.md (the "Routed seat protocol" every Seat routing paragraph
+# follows) — every occurrence of `bash scripts/<x>.sh` or `bash "scripts/<x>.sh` is an OFFENDER
+# when ALL of:
 #   (a) loomwright/scripts/<x>.sh exists          — the script ships with the plugin, and
 #   (b) scripts/<x>.sh does NOT exist             — it is not a repo-root maintainer script
 #                                                    (`bash scripts/ci-local.sh` is a maintainer
@@ -38,6 +41,10 @@
 #
 # HONEST LIMITS: it sees the literal `bash scripts/<x>.sh` / `bash "scripts/<x>.sh` shapes only —
 # `sh scripts/…`, `source scripts/…`, `./scripts/…` or a path built in a variable are not matched.
+# The named docs/ files are an explicit list (the rest of loomwright/docs/ is reference text, read
+# for a definition, not run as steps): a new docs/ file a prompt starts executing must be added to
+# the pin:scan-files line by hand. A named file that is absent is skipped like an absent dir; the
+# self-test's `named` leg fails when one is missing from this repo, so a rename cannot drop it.
 #
 # usage: check-plugin-script-paths.sh [--root DIR]   (default: the repo root this script lives in)
 # Self-test: scripts/test-check-plugin-script-paths.sh (fixtures, a pre-fix reproduction, mutants).
@@ -70,10 +77,13 @@ dirs=""
 for d in loomwright/agents loomwright/commands loomwright/skills loomwright/docs/command-parts; do   # pin:scan-dirs
   [ -d "$d" ] && dirs="$dirs $d"
 done
+for d in loomwright/docs/supervisor-legacy-phases.md loomwright/docs/PROVIDER_ROUTING.md; do   # pin:scan-files
+  [ -f "$d" ] && dirs="$dirs $d"
+done
 if [ -z "$dirs" ]; then
   : > "$list.raw"
 elif [ "$mode" = git ]; then
-  # shellcheck disable=SC2086  # $dirs is a space-separated list of fixed dir names
+  # shellcheck disable=SC2086  # $dirs is a space-separated list of fixed dir and file names
   git -c core.quotePath=false ls-files -z --cached --others --exclude-standard -- $dirs | tr '\0' '\n' > "$list.raw" \
     || { echo "check-plugin-script-paths: FAIL — git ls-files failed under $root" >&2; exit 1; }
 else
