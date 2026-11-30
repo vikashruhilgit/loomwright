@@ -96,7 +96,8 @@
 #         on && || ; | & ( ) and newlines (so `$(…)`, subshells, `cmd&` cut) — quoted text is an
 #         argument, never a cut and never a `cd` — and NOT on the `&` of a redirection operator (`2>&1`,
 #         `>&2`, `<&3`, `&>f`, `&>>f`, `>&-`), so `git 2>&1 push` stays one command. A construct that
-#         runs code inside or around quotes (cmd_has_publish's header: `"$(…)"`, a backtick, `\(`,
+#         runs code inside or around quotes (cmd_has_publish's header: `"$(…)"`, a quoted `$(` / `<(` /
+#         `>(` or `() {` bash may evaluate later (`declare -a 'a[$(…)]=1'`), a backtick, `\(`,
 #         `$'…'`, a complex `${…}`, an unterminated quote, a marker byte, a `#` right after `)` or a
 #         redirect or anywhere but top level, a shell / source / eval reading stdin, a pipe, an fd
 #         or a substitution's output, an eval / -c / alias / trap string the outer shell expands) falls back to the old quote-blind split AND makes the
@@ -107,8 +108,9 @@
 #         wrapper words env/time/nohup/exec/sudo/doas/xargs/nice/timeout/command/builtin and their
 #         options; the program's basename is matched (`/usr/bin/git`); git/gh GLOBAL options before
 #         the subcommand are walked (`git --no-pager push`, `gh -R o/r pr create`); `bash|sh|zsh|dash|
-#         ksh -c <string>` and `eval <words>` are unwrapped (nesting depth <= 3), and an `alias` value
-#         or a `trap` string with its directory unknown.
+#         ksh -c <string>` and `eval <words>` are unwrapped (nesting depth <= 3); an `alias` value, a
+#         `trap` string and a `mapfile` / `readarray` / `compgen` / `complete` argument are code too,
+#         unwrapped with the directory unknown.
 #         The walk also records the directory each publish runs in (payload `cwd`, then `cd` /
 #         `pushd` / `git -C`; `( … )` restores it; anything it cannot resolve is unknown = in scope).
 #   (iv-a) permission files — EVERY publish, gated or not, every session: check-permission-files.sh
@@ -139,13 +141,16 @@
 # another checkout (`git push origin HEAD:<run-branch>` is scoped by the checkout, not the refspec);
 # a `cd` in a pipeline element or behind a background `&` is read as if it leaked (it does not); a
 # command string handed to a program other than `bash`/`sh`/`zsh`/`dash`/`ksh -c` or `eval` (`watch`,
-# `su -c`, `script -c`, `flock -c`, `ssh`, `trap '…'`, `find -exec sh -c '…'`, `busybox sh -c`, a
+# `su -c`, `script -c`, `flock -c`, `ssh`, `find -exec sh -c '…'`, `busybox sh -c`, a
 # shell other than those five such as `fish` / `mksh` / `tcsh`) is read as text, like any quoted
 # argument (a shell reached on stdin, a pipe, an fd or a substitution — `… | sh`, `bash <<<"…"`,
-# `xargs … sh -c`, `source <( … )`, `eval $( … )` — is NOT in this limit: it falls back); a
+# `xargs … sh -c`, `source <( … )`, `eval $( … )` — is NOT in this limit: it falls back, so a publish
+# spelled inside the substitution is found); code a program prints at run time (`eval $(echo git push)`,
+# `source <(echo git push)`) — the guard reads the substitution, never its output; a
 # command holding an unquoted `<<` here-doc keeps the old quote-blind reading as a whole, so a quoted
 # separator plus `cd` anywhere in it can still move the judged directory (a `<<<` here-string is not
-# affected). Quoted text is text: `git commit -m "a && git push"` is not a publish.
+# affected). Quoted text is text: `git commit -m "a && git push"` is not a publish — unless it holds a
+# code opener (`$(`, `<(`, `>(`, `() {`), which bash may evaluate later: that falls back.
 #
 # WHICH PUBLISHES ARE GATED (decision): every push that runs in the run's feature-branch checkout
 # while `## Session` is running|checkpoint, WHICHEVER Claude Code session issues it (the owner, its
@@ -942,10 +947,12 @@ seg_is_publish() {
       i="$(skip_opts gh $((i + 1)))"
       [ "${words[$i]:-}" = "create" ] || return 1
       PUB_DIRS[${#PUB_DIRS[@]}]="$seg_dir"; return 0 ;;
-    alias|trap)
+    alias|trap|mapfile|readarray|compgen|complete)
       # an alias value or a trap string is code the shell runs LATER (the alias's next use, the
       # signal), where this pass cannot tell the directory: each argument (an alias's value after its
-      # `=`) is unwrapped as a command line with the directory unknown. A `$` expansion in one
+      # `=`) is unwrapped as a command line with the directory unknown. So is every argument of the
+      # builtins that take a command string as an option value (`mapfile` / `readarray -C`,
+      # `compgen` / `complete -C`) — deny-leaning: an option or plain word names no publish. A `$` expansion in one
       # (`alias p="$X"`, `trap "$X" EXIT`) is a stdin shell, as for eval (seg_feeds_code too)
       seg_feeds_code "$1"
       j=$((i + 1))
@@ -1024,7 +1031,8 @@ seg_is_publish() {
 # word-initial unquoted `#` comment is skipped to its newline (no quote is read in it, and it never
 # continues across a backslash-newline), and an escaped character outside quotes (`\'`, `\"`) is text.
 # UNTRUSTED CONSTRUCTS — code inside or around quotes that one pass cannot scope: a `$( … )` /
-# `$(( … ))` inside double quotes, any backtick (quoted or not), a backslash-escaped `\(` / `\)`
+# `$(( … ))` inside double quotes, a quoted code opener (scan_cmd's header: a `$(` / `<(` / `>(` with
+# a quoted character, or a `() {` with a quoted space — text bash evaluates later), any backtick (quoted or not), a backslash-escaped `\(` / `\)`
 # (quoted or not), an ANSI-C `$'…'`, an unterminated quote, a literal byte of the walk's own markers
 # (AMP, OPEN, CLOSE, STK_SEP, QNL), a complex `${…}` (brace_complex), unquoted or in double quotes,
 # a `#` right after `)` or a redirect operator (a comment after `( … )`, a word after `$( … )`), and a
@@ -1115,9 +1123,18 @@ brace_complex() {
 # SCAN_FALL=1: an untrusted construct was seen (fall back, target unknown). SCAN_HEREDOC=1: an
 # unquoted `<<` here-doc (fall back, old PAREN_UNSURE rules); the scan stops there, so the here-doc
 # body is never read quote-aware. One pass, `${s:$i:1}` per character, as tokenize.
+# QUOTED TEXT IS TRUSTED AS PLAIN TEXT ONLY WHEN IT HOLDS NO CODE OPENER: bash evaluates quoted text
+# later in many places (an array subscript in `declare` / `let` / `printf -v` / `$((x))` / `[[ -eq ]]`
+# / `${!x}`, `${x@P}`, `PS4` under `set -x`, an exported `BASH_FUNC_f%%='() { … }'`), so a `$(`, `<(`
+# or `>(` with either character quoted (single or double quotes, or a backslash), and a `() {` whose
+# space is quoted, set SCAN_FALL. The check reads the word's literal characters ACROSS quotes
+# (`'$''(…)'` is the word `$(…)`): lc / lf are this character's literal and whether it was quoted,
+# p1..p3 / pf the word's previous literals; an unquoted blank or separator ends the word (lr). A plain
+# quoted `(` / `)` (`--title "fix (PRs #324)"`) holds no opener and stays trusted (#1030).
 SCANNED=""; SCAN_FALL=0; SCAN_HEREDOC=0
 scan_cmd() {
   local s="$1" i=0 n="${#1}" c nx q="" out="" acc="" ws=1 b0=-1000 blk="" pd=0 bd=0 wn=0 pwn=0
+  local lc lf lr p1="" p2="" p3="" pf=u
   SCAN_FALL=0; SCAN_HEREDOC=0
   while [ "$i" -lt "$n" ]; do
     # a short window: `${s:$i:1}` costs O(length of s) in bash (every locale), so a long command
@@ -1126,6 +1143,19 @@ scan_cmd() {
     # read below stays inside the window.
     if [ $((i - b0)) -ge 256 ]; then b0="$i"; blk="${s:$i:264}"; acc="$acc$out"; out=""; fi
     c="${blk:$((i - b0)):1}"; nx="${blk:$((i - b0 + 1)):1}"
+    # this character's literal in the word (lc, empty for a quote mark or a removed continuation)
+    lc="$c"; lf=q; lr=0
+    if [ -n "$q" ]; then
+      [ "$c" = "$q" ] && lc=""
+      [ "$q" = '"' ] && [ "$c" = '\' ] && case "$nx" in '$'|'`'|'"'|'\') lc="$nx" ;; "$NL") lc="" ;; esac
+    else
+      lf=u
+      case "$c" in
+        "'"|'"') lc="" ;;
+        ' '|'	'|';'|'|'|'&'|"$NL") lc=""; lr=1 ;;
+        '\') if [ "$nx" = "$NL" ]; then lc=""; else lc="$nx"; lf=q; fi ;;
+      esac
+    fi
     [ "$c" = '`' ] && SCAN_FALL=1   # any backtick, quoted or not: a substitution this pass cannot scope
     [ "$c" = '\' ] && { [ "$nx" = '(' ] || [ "$nx" = ')' ]; } && SCAN_FALL=1   # `\(` / `\)`, quoted or not
     if [ -n "$q" ]; then
@@ -1206,6 +1236,14 @@ scan_cmd() {
            out="$out$c"; ws=0 ;;
       esac
     fi
+    # a code opener spelled with a quoted character (the header above): untrusted
+    if [ -n "$lc" ]; then
+      case "$lc" in
+        '(') case "$p1" in '$'|'<'|'>') { [ "$lf" = q ] || [ "$pf" = q ]; } && SCAN_FALL=1 ;; esac ;;
+        '{') [ "$p3$p2$p1" = '() ' ] && SCAN_FALL=1 ;;
+      esac
+      p3="$p2"; p2="$p1"; p1="$lc"; pf="$lf"
+    elif [ "$lr" = 1 ]; then p1=""; p2=""; p3=""; fi
     i=$((i + 1))
   done
   [ -n "$q" ] && SCAN_FALL=1   # an unterminated quote

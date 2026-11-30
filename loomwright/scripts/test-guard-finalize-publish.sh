@@ -901,8 +901,39 @@ L_VH1="X='true; git push'; eval \"\$X\"";  L_VH2="X='true; git push'; bash -c \"
 L_VH3="X='true; git push'; bash -c \"\${X}\""; L_VH4="X='true; git push'; eval \${X}"
 L_VH5="read -r X <<<'x; git push'; eval \"\$X\""
 L_AL1="alias p='x; git push'${TNL}p"; L_AL2="alias p='git push'"; L_TR1="trap 'x; git push' EXIT"
-for c in "$L_VH1" "$L_VH2" "$L_VH3" "$L_VH4" "$L_VH5" "$L_AL1" "$L_AL2" "$L_TR1"; do
+# a builtin that takes a command string as an option value runs it too (review iteration 3)
+L_CB5="mapfile -C 'x; git push' -c 1 a <<<y"; L_CB6="readarray -C 'git push' -c 1 a <<<y"
+L_CB7="compgen -C 'x; git push' y"
+for c in "$L_VH1" "$L_VH2" "$L_VH3" "$L_VH4" "$L_VH5" "$L_AL1" "$L_AL2" "$L_TR1" "$L_CB5" "$L_CB6" "$L_CB7"; do
   qleg 2 "$RQ" "$RQ" "AC8: a command string held in a variable, an alias or a trap -> denied" "$c"
+done
+# quoted text bash evaluates later: a `$(` / `<(` / `>(` with a quoted character, or a `() {` with a
+# quoted space, is code in a quote (review iteration 3; each FAILED OPEN on iteration 2's scanner, rc 0,
+# and was denied on the base commit). The word is read across quotes, so a split spelling is caught too.
+L_QE1="declare -a 'a[\$(git push)]=1'"; L_QE2="typeset 'a[\$(git push)]=1'"; L_QE3="let 'a[\$(git push)]=1'"
+L_QE4="let 'a[\$(x; git push)]=1'"; L_QE5="printf -v 'a[\$(git push)]' x"
+L_QE6="x='a[\$(git push)]'; echo \$((x))"; L_QE7="x='a[\$(git push)]'; [[ \$x -eq 0 ]]"
+L_QE8="x='a[\$(git push)]'; echo \"\${!x}\""; L_QE9="x='\$(git push)'; echo \"\${x@P}\""
+L_QE10="PS4='\$(git push)'; set -x; true"; L_QE11="x='\$''(git push)'; echo \"\${x@P}\""
+L_QE12="x=\\\$'(git push)'; echo \"\${x@P}\""; L_QE13="x='a[<(git push)]'; echo \$((x))"
+L_QF1="env 'BASH_FUNC_f%%=() { x; git push; }' bash -c f"; L_QF2="env \"BASH_FUNC_f%%=() { x; git push; }\" bash -c f"
+L_QF3="env 'BASH_FUNC_f%%=()'' { x; git push; }' bash -c f"
+for c in "$L_QE1" "$L_QE2" "$L_QE3" "$L_QE4" "$L_QE5" "$L_QE6" "$L_QE7" "$L_QE8" "$L_QE9" "$L_QE10" \
+         "$L_QE11" "$L_QE12" "$L_QE13" "$L_QF1" "$L_QF2" "$L_QF3"; do
+  qleg 2 "$RQ" "$RQ" "AC8: a code opener inside quotes (evaluated later by bash) -> denied" "$c"
+done
+qleg 2 "$RQ" "$QPLAIN" "AC8: a hidden cd <run> before a single-quoted \$( ), from a plain cwd -> denied" "cd $RQ && $L_QE1"
+# everyday publishes in the #1030 setting stay allowed: quoted plain parens and text hold no opener
+for c in 'gh pr create --title "fix (PRs #324)" --body b' "gh pr create --title 'fix (PRs #324)' --body b" \
+         'gh pr create --title "${T:-fix}" --body b' 'gh pr create --title t --body-file f' 'gh pr create --fill' \
+         'git push -u origin fix/q # note (y)' "gh pr create --title t --body \"(a); it's\"" \
+         "gh pr create --title t --body '(a) and \$5 (b)'"; do
+  qleg 0 "$QWT" "$QWT" "AC4: a quoted plain paren / text with no code opener in the #1030 setting -> allowed" "$c"
+done
+# deliberate (deny-leaning, the base commit's rc): quoted text holding a code opener falls back and
+# makes the target unknown, so it is in scope of another worktree's live run
+for c in "gh pr create --title t --body 'run \$(make)'" 'gh pr create --title "add f() { }" --body b'; do
+  qleg 2 "$QWT" "$QWT" "AC8: quoted text with a code opener in the #1030 setting -> unknown -> denied" "$c"
 done
 # everyday commands in the #1030 setting stay allowed: a top-level comment (with ' ( ) [ ] { } in it),
 # `$#`, `${#x}`, a closed subscript, and a `$` that only the -c / trap / alias code itself expands
@@ -1003,9 +1034,11 @@ s/\$NL\$OPEN\$NL"; ws=1/$NL"; ws=1/;s/\$NL\$CLOSE\$NL"; ws=2/$NL"; ws=2/
 SED
 qa_mut "subshell restore, scanner" "$SEDP" "0|$RQ|$RQ|(cd $QWT && git status); git push"
 # (d) SCANNER: a double-quoted $( / $(( read as text — no unknown target; the push is judged at the
-#     plain cwd (rc 0)
+#     plain cwd (rc 0). The quoted-code-opener rule (review iteration 3) also catches a double-quoted
+#     `$(`, so the control drops both (that rule has its own control, `quoted code opener trusted`)
 sedp <<'SED'
 s/'(') SCAN_FALL=1 ;;   # a \$( or \$(( inside double quotes: code in a quote$/'(') : ;;/
+s/^        '(') case "\$p1" in '\$'|'<'|'>') /        '(') case "-" in '$'|'<'|'>') /
 SED
 qa_mut "(d) double-quoted \$( trusted" "$SEDP" \
   "0|$RQ|$QPLAIN|echo \"\$(cd $QPLAIN)\"; git push" "0|$RQ|$QPLAIN|echo \"\$((1+2))\"; git push"
@@ -1185,9 +1218,24 @@ SED
 qa_mut "single-quoted \$ read as an outer expansion" "$SEDP" "2|$QWT|$QWT|bash -c 'echo \$HOME'; git push -u origin fix/q"
 # the alias / trap arm removed: their quoted code is text again (rc 0)
 sedp <<'SED'
-s/^    alias|trap)$/    no-such-alias)/
+s/^    alias|trap|mapfile|readarray|compgen|complete)$/    no-such-alias)/
 SED
-qa_mut "alias / trap code read as text" "$SEDP" "0|$RQ|$RQ|$L_AL1" "0|$RQ|$RQ|$L_AL2" "0|$RQ|$RQ|$L_TR1"
+qa_mut "alias / trap code read as text" "$SEDP" "0|$RQ|$RQ|$L_AL1" "0|$RQ|$RQ|$L_AL2" "0|$RQ|$RQ|$L_TR1" \
+  "0|$RQ|$RQ|$L_CB5" "0|$RQ|$RQ|$L_CB6" "0|$RQ|$RQ|$L_CB7"
+# a `$(` / `<(` / `>(` spelled with a quoted character read as text again (iteration 2's scanner): the
+# single-quoted and split spellings escape (rc 0)
+sedp <<'SED'
+s/^        '(') case "\$p1" in '\$'|'<'|'>') /        '(') case "-" in '$'|'<'|'>') /
+SED
+qa_mut "quoted code opener trusted" "$SEDP" \
+  "0|$RQ|$RQ|$L_QE1" "0|$RQ|$RQ|$L_QE2" "0|$RQ|$RQ|$L_QE3" "0|$RQ|$RQ|$L_QE4" "0|$RQ|$RQ|$L_QE5" \
+  "0|$RQ|$RQ|$L_QE6" "0|$RQ|$RQ|$L_QE7" "0|$RQ|$RQ|$L_QE8" "0|$RQ|$RQ|$L_QE9" "0|$RQ|$RQ|$L_QE10" \
+  "0|$RQ|$RQ|$L_QE11" "0|$RQ|$RQ|$L_QE12" "0|$RQ|$RQ|$L_QE13" "0|$RQ|$QPLAIN|cd $RQ && $L_QE1"
+# a quoted `() {` (an exported function's value) read as text again: the BASH_FUNC import escapes (rc 0)
+sedp <<'SED'
+s/^        '{') \[ "\$p3\$p2\$p1" = '() ' \] && SCAN_FALL=1 ;;$/        '{') : ;;/
+SED
+qa_mut "quoted function value trusted" "$SEDP" "0|$RQ|$RQ|$L_QF1" "0|$RQ|$RQ|$L_QF2" "0|$RQ|$RQ|$L_QF3"
 # a source / shell operand naming a pipe or fd read as a script file again (the old /dev/stdin set)
 sedp <<'SED'
 s/^  case "\$1" in ""|=\*|-|\/dev\/stdin|\/dev\/fd\/\*|\/proc\/\*\/fd\/\*) return 0 ;; esac$/  case "$1" in -|\/dev\/stdin|\/dev\/fd\/0) return 0 ;; esac/

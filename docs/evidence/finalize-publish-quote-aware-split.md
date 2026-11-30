@@ -184,6 +184,54 @@ Test controls changed in this iteration (expected rcs of existing legs did not c
 | `comment in an unquoted ${…} trusted`, `comment in an unclosed ( trusted` | each now drops only its own rule | The `)` / `}` comment-text rule they also dropped is gone. |
 | `ANSI-C word read as $…`, `stdin shell: substitution argument (D1)` | each also drops `code_expands` | The `$` left in those legs is an outer expansion, so `code_expands` catches them too. It has its own control. |
 
+## Changed cases, review iteration 3
+
+Same settings as iteration 2, with a column for the review-iteration-2 guard (`778241d`). Every leg
+that existed before this iteration has the same rc on `778241d` and on the new guard (measured: every
+`qleg` leg of the suite run against all three guards). The rows below are the legs whose rc changed.
+
+| command | setting | base (eed9dfc) | iteration 2 (778241d) | new |
+|---|---|---|---|---|
+| `declare -a 'a[$(git push)]=1'` | run | 2 | 0 | 2 |
+| `typeset 'a[$(git push)]=1'` | run | 2 | 0 | 2 |
+| `let 'a[$(git push)]=1'` | run | 2 | 0 | 2 |
+| `let 'a[$(x; git push)]=1'` | run | 2 | 0 | 2 |
+| `printf -v 'a[$(git push)]' x` | run | 2 | 0 | 2 |
+| `x='a[$(git push)]'; echo $((x))` | run | 2 | 0 | 2 |
+| `x='a[$(git push)]'; [[ $x -eq 0 ]]` | run | 2 | 0 | 2 |
+| `x='a[$(git push)]'; echo "${!x}"` | run | 2 | 0 | 2 |
+| `x='$(git push)'; echo "${x@P}"` | run | 2 | 0 | 2 |
+| `PS4='$(git push)'; set -x; true` | run | 2 | 0 | 2 |
+| `x='$''(git push)'; echo "${x@P}"` (split across quotes) | run | 2 | 0 | 2 |
+| `x=\$'(git push)'; echo "${x@P}"` (escaped `$`) | run | 2 | 0 | 2 |
+| `x='a[<(git push)]'; echo $((x))` | run | 2 | 0 | 2 |
+| `env 'BASH_FUNC_f%%=() { x; git push; }' bash -c f` (also double-quoted, and split `'…=()'' {…}'`) | run | 2 | 0 | 2 |
+| `cd <run> && declare -a 'a[$(git push)]=1'` | plain cwd | 2 | 0 | 2 |
+| `mapfile -C 'x; git push' -c 1 a <<<y` | run | 0 | 0 | 2 |
+| `readarray -C 'git push' -c 1 a <<<y` | run | 0 | 0 | 2 |
+| `compgen -C 'x; git push' y` | run | 0 | 0 | 2 |
+| `gh pr create --title t --body 'run $(make)'` | #1030 | 2 | 0 | 2 |
+| `gh pr create --title "add f() { }" --body b` | #1030 | 2 | 0 | 2 |
+
+- **The quoted-code-opener rows (2 -> 0 -> 2) close a fail-open iteration 2 added.** Bash evaluates
+  quoted text later (an array subscript, `${!x}`, `${x@P}`, `PS4`, an exported function), so quoted
+  text is trusted as plain text only when it holds no `$(`, `<(`, `>(` (with a quoted character) and no
+  `() {` (with a quoted space). The word is read across quotes, so `'$''(…)'` and `\$'(…)'` are caught.
+- **The `mapfile` / `readarray` / `compgen` rows (0 -> 2) are new coverage.** Their `-C` value is a
+  command string bash runs. The base commit missed them too: its cut left `push'` with a stray quote.
+- **The two #1030 rows (2 -> 0 -> 2) are deliberate and match the base commit.** Quoted text with a code
+  opener falls back and makes the target unknown, so another worktree's live run denies it. The
+  everyday forms stay allowed (`AC4: a quoted plain paren / text with no code opener in the #1030
+  setting -> allowed`: `--title "fix (PRs #324)"`, the single-quoted form, `--title "${T:-fix}"`,
+  `--body-file f`, `--fill`, `git push -u origin fix/q # note (y)`, `--body "(a); it's"`).
+
+Test controls changed in this iteration (expected rcs of existing legs did not change):
+
+| control | change | why |
+|---|---|---|
+| `(d) double-quoted $( trusted` | also drops the quoted-code-opener rule | That rule also catches a double-quoted `$(`. It has its own control. |
+| `alias / trap code read as text` | its sed names the widened arm; three legs added | The arm now also takes `mapfile` / `readarray` / `compgen` / `complete`. |
+
 ## How fail-closed is kept
 
 The guard is a fail-CLOSED hook (`onFailure: "block"`, no `|| true`). The quote-aware split widens what
@@ -198,7 +246,14 @@ it reads as "not a command", so each way that could fail open is pinned. Each cl
    - So do an ANSI-C `$'…'`, an escaped `\(` / `\)`, any backtick, a double-quoted `$(` / `$((`, a complex
      `${…}`, a literal marker byte, and a `#` right after `)` or a redirect. Each has a plain-cwd or
      run-checkout `AC8: …` leg.
-     - Controls: `ANSI-C read as a plain quote`, `escaped paren, scanner`, `backtick, scanner`, `(d) double-quoted $( trusted`, `complex ${…} trusted`, `literal quoted-newline marker byte`, `mutation (sentinel bytes)`, `# right after ) trusted`, `# right after > trusted`.
+   - So does quoted text holding a code opener bash may evaluate later: a `$(` / `<(` / `>(` with a
+     quoted character (single or double quotes, or a backslash, read across quotes), or a `() {` with a
+     quoted space (review iteration 3).
+     - Legs: `AC8: a code opener inside quotes (evaluated later by bash) -> denied`, `AC8: a hidden cd
+       <run> before a single-quoted $( ), from a plain cwd -> denied`, and `AC8: quoted text with a code
+       opener in the #1030 setting -> unknown -> denied`.
+     - Controls: `quoted code opener trusted` and `quoted function value trusted`.
+     - Controls (the constructs above): `ANSI-C read as a plain quote`, `escaped paren, scanner`, `backtick, scanner`, `(d) double-quoted $( trusted`, `complex ${…} trusted`, `literal quoted-newline marker byte`, `mutation (sentinel bytes)`, `# right after ) trusted`, `# right after > trusted`.
      - The fallback copies keep their own controls: `mutation (escaped paren, fallback)`,
        `mutation (backtick, fallback)`, `mutation (unsure, fallback)`.
 2. **The allow paths now open only for quoted plain text.**
@@ -207,8 +262,11 @@ it reads as "not a command", so each way that could fail open is pinned. Each cl
      - Controls: (a) `quoted separator cuts` (incl. the D4 quoted `git -C <run> push` text and the AC10
        allow leg), (b) `quoted cd / pushd / popd moves the dir` (incl. the D2 quoted-`popd` leg from a plain
        cwd), `quote-blind parens, scanner`, `subshell restore, scanner`.
-   - A quoted plain paren adds no unknown target.
-     - Legs: the `AC4: …` and `AC5: …` legs.
+   - A quoted plain paren adds no unknown target. "Plain" means the quoted text holds no code opener
+     (claim 1): a quoted `$(` / `<(` / `>(` or `() {` falls back, so the allow paths open only for
+     quoted plain text.
+     - Legs: the `AC4: …` and `AC5: …` legs, including `AC4: a quoted plain paren / text with no code
+       opener in the #1030 setting -> allowed`.
      - Controls: (c) `quoted paren -> PAREN_UNSURE` turns the #1030 legs and the changed foreign-worktree
        leg red. `AC5 marker HEAD check` proves the AC5 legs are allowed by the marker: the publish WAS
        found and HEAD matched. They are never allowed because the publish went undetected.
@@ -227,6 +285,12 @@ it reads as "not a command", so each way that could fail open is pinned. Each cl
        `stdin shell: -s (D1)`, `stdin shell: /dev/stdin operand (D1)` (also `bash -`),
        `stdin shell: source / . (D1)`, `stdin shell: xargs … sh -c {} (D3)`,
        `stdin shell: xargs sh <operand> (D3)` and `stdin re-read cuts at quotes`.
+   - Quoted text bash evaluates later is code: an array subscript (`declare` / `typeset` / `let` /
+     `printf -v` / `$((x))` / `[[ -eq ]]` / `${!x}`), `${x@P}`, `PS4` and an exported `BASH_FUNC_f%%`
+     value. Each holds a quoted code opener and falls back with the target unknown (claim 1's legs and
+     controls `quoted code opener trusted`, `quoted function value trusted`).
+   - An `alias` value, a `trap` string and a `mapfile` / `readarray` / `compgen` / `complete` argument
+     are code, unwrapped with the directory unknown (item 6).
    - A `bash -c` / `sh -c` / `eval` string is still unwrapped as code, and its own `cd` moves the directory
      inside it.
      - Legs: `AC10: …`.
@@ -286,8 +350,10 @@ it reads as "not a command", so each way that could fail open is pinned. Each cl
      the outer shell expands. A `$` only inside single quotes (`bash -c 'echo $HOME'`) belongs to the
      code, which the walk unwraps itself, so it adds no unknown target.
    - An `alias` value and a `trap` string are unwrapped as command lines with the directory unknown: the
-     shell runs them later, where this pass cannot tell the directory.
-   - Legs: `AC8: a command string held in a variable, an alias or a trap -> denied`; allow pins in the
+     shell runs them later, where this pass cannot tell the directory. So is every argument of `mapfile`
+     / `readarray` / `compgen` / `complete`, whose `-C` value is a command string (review iteration 3).
+   - Legs: `AC8: a command string held in a variable, an alias or a trap -> denied` (also the
+     `mapfile -C` / `readarray -C` / `compgen -C` legs); allow pins in the
      #1030 setting for `bash -c 'echo $HOME'`, `trap 'echo $?' EXIT` and `alias ll='ls -l'`.
    - Controls: `variable-held code read as text`, `single-quoted $ read as an outer expansion` (the
      allow side) and `alias / trap code read as text`. `code_expands` also catches the legs of
@@ -304,8 +370,13 @@ never allow.
   So a quoted separator plus `cd` anywhere in it can still move the judged directory (the requirement's
   here-doc non-goal).
 - **Command strings handed to other programs.** A string given to a program other than
-  `bash`/`sh`/`zsh`/`dash`/`ksh -c`, `eval`, `alias` or `trap` (`watch`, `su -c`, `script -c`, `flock -c`,
+  `bash`/`sh`/`zsh`/`dash`/`ksh -c`, `eval`, `alias`, `trap`, `mapfile`, `readarray`, `compgen` or
+  `complete` (`watch`, `su -c`, `script -c`, `flock -c`,
   `ssh`) is read as text. Such a string with no separator in it already was on the base commit.
+- **Code a program prints at run time.** `eval $(echo git push)`, `source <(echo git push)` and
+  `eval "$(cmd)"` run whatever the substitution prints. The guard reads the substitution, never its
+  output, so these are allowed (rc 0 on the base commit too). A publish spelled inside the substitution
+  is found: the stdin re-read cuts at every quote (item 5).
 - **Code whose text the command does not show.** A variable run as a command word (`$X`), or a
   `trap "$X" EXIT` / `eval "$X"` whose `X` was set outside this command, names no publish the guard can
   see. Within one command, `X='…'` then `eval "$X"` / `bash -c "$X"` is found (item 6 above).
