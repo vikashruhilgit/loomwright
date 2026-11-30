@@ -232,7 +232,7 @@ deny_variant() {
 # yet is recorded before this call runs there.
 bs_optout_record "$GUARD_DIR" "$SESSION_ID" 0
 case "$TOOL_NAME" in Bash) GUARD_LATCH_KIND=bash ;; *) GUARD_LATCH_KIND=edit ;; esac
-bs_latch_verdict "$GUARD_DIR" "$SESSION_ID" "$TOOL_NAME" "$PAYLOAD" || deny_variant "$GUARD_LATCH_KIND" "protected files changed since this session was armed — run the restore command named in the backstop's block reason"
+bs_latch_verdict "$GUARD_DIR" "$SESSION_ID" "$TOOL_NAME" "$PAYLOAD" || deny_variant "$GUARD_LATCH_KIND" "protected files changed since this session was armed — run the restore command named in the backstop's block reason ($BS_READ_ONLY_NOTE still run)"
 bs_baseline_cwd "$GUARD_DIR" "$SESSION_ID" "$PAYLOAD"
 
 # ===== host mode: the redirected guard dir ================================

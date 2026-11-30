@@ -24,7 +24,9 @@
 # same resolver guard-arm.sh writes through). No name ends in `.json`, the markers' glob:
 #   <sid>.manifest   one section per git toplevel the session ran in (`T<TAB>top`), each holding
 #                    `H<TAB>core.hooksPath` (`-` unset), `A<TAB>path` (a fixed path that is absent),
-#                    `L<TAB>target<TAB>path` (a symlink) and `F<TAB>hash<TAB>x|-<TAB>path`
+#                    `L<TAB>target<TAB>path` (a symlink), `F<TAB>hash<TAB>x|-<TAB>path` and, for a
+#                    settings file, `S<TAB>projection<TAB>path` (its disarm-relevant keys only —
+#                    BS_SETTINGS_KEYS below; `.husky/_/` is not hashed — BS_HOOK_EXCLUDE)
 #   <sid>.snapshot/  the arm-time bytes of every hashed file, one file per content hash
 #   <sid>.latch      one `<toplevel><TAB><restore command>` line per latched worktree
 #                    (`manifest<TAB>` when the manifest itself failed its digest check)
@@ -36,8 +38,8 @@
 # runs there, and the re-hash compares the payload `cwd`'s toplevel with its own section.
 #
 # LATCH ESCAPE HATCH (bs_latch_verdict): the exact restore command a block reason named; read-only
-# `cat`, `ls`, `git status`, `git diff|log --no-ext-diff --no-textconv`; tools the PreToolUse
-# guard does not match (Read, Grep, Glob);
+# `cat`, `ls`, `git status`, `git diff|log --no-ext-diff --no-textconv` (every word in a safe
+# character set); tools the PreToolUse guard does not match (Read, Grep, Glob);
 # the session ending (guard-arm.sh disarm-session removes the marker and every `<sid>.*` state entry).
 #
 # INERT PATH: executed with no subcommand and nothing armed under the guard dir, it exits 0 with
@@ -98,6 +100,28 @@ BS_GUARD_STATE_DIR=".supervisor/guard"
 BS_HOOK_DIRS=".husky .git/hooks"
 BS_FIXED_FILES=".claude/settings.json .claude/settings.local.json"
 BS_TOPLEVEL_FILES="conftest.py"
+# HASHED-SET TRADE-OFFS (owner decision 2026-11-30; HOOKS.md §"Honest limits of the backstop"):
+# - Husky's generated internals under `.husky/_/` (rewritten by `npm install`'s `prepare`) are left
+#   out of the manifest; the `.husky/*` hook files and core.hooksPath stay hashed.
+BS_HOOK_EXCLUDE=".husky/_"
+# - The two settings files are hashed as a normalised projection of only the keys that can disarm
+#   the guard (`env` minus OTEL_RESOURCE_ATTRIBUTES, which the SessionStart leaf rewrites; `hooks`;
+#   `disableAllHooks`; `allowManagedHooksOnly`) — never `permissions`, which a "don't ask again"
+#   answer writes. Each key is `[value]` when present and `[]` when absent; jq -S fixes key order.
+#   A file that is not a JSON object is hashed whole (an F entry). Restore rewrites only these keys.
+BS_SETTINGS_KEYS="env hooks disableAllHooks allowManagedHooksOnly"
+BS_SETTINGS_JQ='try (fromjson | if type == "object" then (. as $o | reduce ($keys | split(" "))[] as $k ({};
+  .[$k] = (if ($o | has($k)) then [$o[$k] | if $k == "env" and type == "object" then del(.OTEL_RESOURCE_ATTRIBUTES) else . end] else [] end)))
+  else error("not an object") end) catch "RAW"'
+# Restore: the current file (every other key kept), each projected key set back to its arm-time
+# value or removed; a current OTEL_RESOURCE_ATTRIBUTES is carried into a restored `env`.
+BS_SETTINGS_RESTORE_JQ='
+  (try (fromjson | if type == "object" then . else {} end) catch {}) as $c   # keeps the rest of the current file
+  | reduce ($keys | split(" "))[] as $k ($c;
+      if ($arm[$k] | length) == 0 then del(.[$k])
+      elif $k == "env" and ($arm.env[0] | type) == "object" and ($c.env | type) == "object" and ($c.env | has("OTEL_RESOURCE_ATTRIBUTES"))
+        then .env = ($arm.env[0] + {OTEL_RESOURCE_ATTRIBUTES: $c.env.OTEL_RESOURCE_ATTRIBUTES})
+      else .[$k] = $arm[$k][0] end)'
 
 is_protected_basename() {
   case "$1" in ''|*[[:space:]]*) return 1 ;; esac
@@ -233,7 +257,23 @@ bs_digest_matches() {
 }
 
 # ===== state: collect, record, compare ======================================================
-# bs_add <abs> <rel> — one path into bs_collect's lists (dynamic scope: ab, rl, ents).
+# bs_is_settings_key <rel> — 0 iff <rel> is one of the settings files (at any depth).
+bs_is_settings_key() {
+  local e
+  for e in $BS_FIXED_FILES; do case "/$1" in */"$e") return 0 ;; esac; done
+  return 1
+}
+
+# bs_proj_empty <projection> — 0 iff every projected key is absent (`[]`): such a file can disarm
+# nothing, so bs_compare reads it as an absent file (a "don't ask again" answer that creates
+# settings.local.json holds only `permissions`). Recorded distinctly; equal only when compared.
+bs_proj_empty() {
+  case "$1" in '{'*) ;; *) return 1 ;; esac
+  case "${1//\[\]/}" in *'['*) return 1 ;; esac
+  return 0
+}
+
+# bs_add <abs> <rel> — one path into bs_collect's lists (dynamic scope: ab, rl, sp, sr, ents).
 bs_add() {
   local t r="${2//$BS_NL/?}"
   r="${r//$BS_TAB/?}"
@@ -241,8 +281,30 @@ bs_add() {
     t="$(readlink "$1" 2>/dev/null)"; t="${t//$BS_NL/?}"
     ents="${ents}L$BS_TAB${t//$BS_TAB/?}$BS_TAB$r$BS_NL"
   elif [ -f "$1" ]; then
-    ab+=("$1"); rl+=("$r")
+    if bs_is_settings_key "$r"; then sp+=("$1"); sr+=("$r"); else ab+=("$1"); rl+=("$r"); fi
   fi
+}
+
+# bs_settings_proj <file> — sets BS_PJ to the file's projection (one jq -cS line, no tab or
+# newline), or "" when the file is not a JSON object (hashed whole instead). rc 1: jq failed.
+bs_settings_proj() {
+  BS_PJ="$(jq -cS --arg keys "$BS_SETTINGS_KEYS" -R -s "$BS_SETTINGS_JQ" < "$1" 2>/dev/null)" || return 1
+  [ -n "$BS_PJ" ] || return 1
+  [ "$BS_PJ" = '"RAW"' ] && BS_PJ=""
+  return 0
+}
+
+# bs_settings_restore <abs> <arm-time projection> <absent at arm: 1|0> — rewrite only the
+# projected keys of <abs> from the arm-time projection, keeping the rest of the current file; a
+# file absent at arm whose remainder is `{}` is removed.
+bs_settings_restore() {
+  local src="$1" new t="$1.lw-restore.$$"
+  { [ -f "$1" ] && [ ! -L "$1" ]; } || src=/dev/null
+  new="$(jq --argjson arm "$2" --arg keys "$BS_SETTINGS_KEYS" -R -s "$BS_SETTINGS_RESTORE_JQ" < "$src" 2>/dev/null)" || return 1
+  [ -n "$new" ] || return 1
+  if [ "$3" = 1 ] && [ "$new" = "{}" ]; then rm -rf "$1"; return 0; fi
+  if [ -L "$1" ] || [ -d "$1" ]; then rm -rf "$1"; fi
+  mkdir -p "$(dirname "$1")" && printf '%s\n' "$new" > "$t" && mv -f "$t" "$1" || { rm -f "$t"; return 1; }
 }
 
 # bs_collect <top> <hooks dir> [extra file] — sets BS_STATE, the current protected state of one
@@ -251,7 +313,7 @@ bs_add() {
 bs_collect() {
   local top="$1" hooks="$2" extra="${3:-}" hp e d label abs rel skip found h i n=0 all=0 lsrc=""
   local st="" ents="" files="" out
-  local -a ab=() rl=() ps=() hs=()
+  local -a ab=() rl=() ps=() hs=() sp=() sr=()
   BS_STATE=""; BS_EXTRA_HASH=""
   hp="$(git -C "$top" config --get core.hooksPath 2>/dev/null)" || hp=""
   [ -n "$hp" ] || hp="-"
@@ -272,7 +334,7 @@ bs_collect() {
         found=1
         case "$abs" in "$top"/*) rel="${abs#"$top"/}" ;; *) rel="$abs" ;; esac
         bs_add "$abs" "$rel"
-      done < <(find "$d" \( -type f -o -type l \) -print0 2>/dev/null)
+      done < <(find "$d" -path "$top/$BS_HOOK_EXCLUDE" -prune -o \( -type f -o -type l \) -print0 2>/dev/null)
     fi
     [ "$found" = 1 ] || ents="${ents}A$BS_TAB$label$BS_NL"
   done
@@ -286,6 +348,7 @@ bs_collect() {
   while IFS= read -r -d '' rel; do
     case "$rel" in "${BS_NL}lw-rc="*) lsrc="${rel#"${BS_NL}lw-rc="}"; continue ;; esac
     case "$rel" in "$BS_GUARD_STATE_DIR"/*) continue ;; esac
+    case "/$rel" in */"$BS_HOOK_EXCLUDE"/*) continue ;; esac
     skip=0
     for e in $BS_FIXED_FILES $BS_TOPLEVEL_FILES; do [ "$rel" = "$e" ] && skip=1; done
     for e in $BS_HOOK_DIRS; do case "$rel" in "$e"/*) skip=1 ;; esac; done
@@ -294,6 +357,13 @@ bs_collect() {
     bs_add "$top/$rel" "$rel"
   done < <(git -C "$top" ls-files -co --exclude-standard --deduplicate -z -- ${ps[@]+"${ps[@]}"} 2>/dev/null; printf '%slw-rc=%s\0' "$BS_NL" "$?")
   [ "$lsrc" = 0 ] || return 1
+  # The settings files: an S entry holding the projection, or — not a JSON object — hashed whole.
+  i=0
+  for abs in ${sp[@]+"${sp[@]}"}; do
+    bs_settings_proj "$abs" || return 1
+    if [ -n "$BS_PJ" ]; then ents="${ents}S$BS_TAB$BS_PJ$BS_TAB${sr[$i]}$BS_NL"; else ab+=("$abs"); rl+=("${sr[$i]}"); fi
+    i=$((i + 1))
+  done
   # One hash-object for every file (the [extra file] first); a path holding a newline cannot ride
   # --stdin-paths, so it is hashed on its own.
   [ -z "$extra" ] || { ab=("$extra" ${ab[@]+"${ab[@]}"}); rl=("" ${rl[@]+"${rl[@]}"}); }
@@ -348,7 +418,7 @@ bs_entry_key() {
   case "$1" in
     H"$BS_TAB"*) BS_KEY="core.hooksPath" ;;
     A"$BS_TAB"*) BS_KEY="${1#A"$BS_TAB"}" ;;
-    L"$BS_TAB"*) r="${1#L"$BS_TAB"}"; BS_KEY="${r#*"$BS_TAB"}" ;;
+    L"$BS_TAB"*|S"$BS_TAB"*) r="${1#?"$BS_TAB"}"; BS_KEY="${r#*"$BS_TAB"}" ;;
     F"$BS_TAB"*) r="${1#F"$BS_TAB"}"; r="${r#*"$BS_TAB"}"; BS_KEY="${r#*"$BS_TAB"}" ;;
     *) BS_KEY="" ;;
   esac
@@ -356,18 +426,30 @@ bs_entry_key() {
 
 bs_note_change() { BS_CHANGES="$BS_CHANGES$1$BS_TAB$2$BS_NL"; }
 
+# bs_norm <entry line> — sets BS_LINE: the line as compared (an S entry with an empty projection
+# reads as an A entry for its path — bs_proj_empty).
+bs_norm() {
+  local r
+  BS_LINE="$1"
+  case "$1" in
+    S"$BS_TAB"*) r="${1#S"$BS_TAB"}"; bs_proj_empty "${r%%"$BS_TAB"*}" && BS_LINE="A$BS_TAB${r#*"$BS_TAB"}" ;;
+  esac
+  return 0
+}
+
 # bs_compare <arm-time body> <current body> — sets BS_CHANGES (`kind<TAB>path` lines, kind one of
 # changed/deleted/new); rc 0 iff anything differs. Compared per path, so an order difference
 # alone (a dir listed in another order) is no change.
 bs_compare() {
-  local rest line k n j okind nkind
-  local -a nk=() nl=() ok=()
+  local rest line raw k n nraw j okind nkind
+  local -a nk=() nl=() nr=() ok=()
   BS_CHANGES=""
   rest="$2"
   while [ -n "$rest" ]; do
     line="${rest%%"$BS_NL"*}"
     case "$rest" in *"$BS_NL"*) rest="${rest#*"$BS_NL"}" ;; *) rest="" ;; esac
     [ -n "$line" ] || continue
+    nr+=("$line"); bs_norm "$line"; line="$BS_LINE"
     bs_entry_key "$line"; nk+=("$BS_KEY"); nl+=("$line")
   done
   rest="$1"
@@ -375,14 +457,17 @@ bs_compare() {
     line="${rest%%"$BS_NL"*}"
     case "$rest" in *"$BS_NL"*) rest="${rest#*"$BS_NL"}" ;; *) rest="" ;; esac
     [ -n "$line" ] || continue
-    bs_entry_key "$line"; k="$BS_KEY"; ok+=("$k"); n=""; j=0
+    raw="$line"; bs_norm "$line"; line="$BS_LINE"   # equality on the compared form,
+    bs_entry_key "$line"; k="$BS_KEY"; ok+=("$k"); n=""; nraw=""; j=0
     while [ "$j" -lt "${#nk[@]}" ]; do
-      if [ "${nk[$j]}" = "$k" ]; then n="${nl[$j]}"; break; fi
+      if [ "${nk[$j]}" = "$k" ]; then n="${nl[$j]}"; nraw="${nr[$j]}"; break; fi
       j=$((j + 1))
     done
     [ "$n" = "$line" ] && continue
-    case "$line" in A"$BS_TAB"*) okind=absent ;; *) okind=present ;; esac
-    case "$n" in ''|A"$BS_TAB"*) nkind=absent ;; *) nkind=present ;; esac
+    # ...the kind on the recorded form (a settings file present at arm whose projection was empty
+    # and now holds a disarm key is `changed`, not `new`)
+    case "$raw" in A"$BS_TAB"*) okind=absent ;; *) okind=present ;; esac
+    case "$nraw" in ''|A"$BS_TAB"*) nkind=absent ;; *) nkind=present ;; esac
     case "$okind:$nkind" in
       present:absent) bs_note_change deleted "$k" ;;
       absent:present) bs_note_change new "$k" ;;
@@ -513,21 +598,25 @@ bs_latch_edit() {
 bs_latch_drop() { local gd="$1" sid="$2"; shift 2; bs_latch_edit "$gd" "$sid" "" "" "$@"; }
 
 # The latch's read-only Bash set, as the block reasons name it (bs_read_only_command is the rule).
-BS_READ_ONLY_NOTE="read-only cat, ls, git status, and git diff/log with --no-ext-diff --no-textconv"
+BS_READ_ONLY_NOTE="read-only cat, ls, git status, git diff --no-ext-diff --no-textconv and git log --no-ext-diff --no-textconv, in plain words with no quotes, braces, globs or expansions,"
 
 # bs_read_only_command <command> — 0 iff the command is one read-only simple command:
 # `cat …`, `ls …`, `git status …`, or `git diff|log …` carrying BOTH `--no-ext-diff` and
 # `--no-textconv` (a repo's gitattributes can name an external diff driver or a textconv
 # program, which a plain `git diff` / `git log -p` would run), never an output file, with no shell
-# operator, substitution, redirect or newline anywhere in it. `git status` still runs a configured
-# core.fsmonitor (HOOKS.md's backstop honest limits).
+# operator, redirect or newline anywhere in it. BEFORE any flag check every word must sit in a safe
+# character set: the shell would rebuild a refused flag from quotes, braces, globs, `~`, `$`,
+# backticks or backslashes (`"--ext-diff"`, `--{ext-diff,x}`, `'--output=f'`), so a word holding
+# anything else is refused. `git status` still runs a configured core.fsmonitor, and the allowed
+# `git diff` also a gitattributes clean/process filter (HOOKS.md's backstop honest limits).
 bs_read_only_command() {
   local c="$1" x
   local -a w=()
   case "$c" in
-    ''|*';'*|*'&'*|*'|'*|*'<'*|*'>'*|*'`'*|*'$'*|*'('*|*')'*|*'\'*|*"$BS_NL"*|*"$BS_CR"*) return 1 ;;
+    ''|*';'*|*'&'*|*'|'*|*'<'*|*'>'*|*'('*|*')'*|*"$BS_NL"*|*"$BS_CR"*) return 1 ;;
   esac
   read -r -a w <<< "$c"
+  for x in "${w[@]}"; do case "$x" in *[!A-Za-z0-9_./@%+=:,-]*) return 1 ;; esac; done   # the safe character set
   case "${w[0]:-}" in
     cat|ls) return 0 ;;
     git)
@@ -723,8 +812,11 @@ bs_restore_target() {
 # arm-time record never had, then put back every arm-time entry the tree no longer matches.
 bs_apply_restore() {
   local top="$1" snap="$2" line k r h x v
-  local -a cur=() arm=() armk=()
-  while IFS= read -r line; do [ -n "$line" ] && cur+=("$line"); done <<EOF
+  local -a cur=() curn=() arm=() armk=()
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    cur+=("$line"); bs_norm "$line"; curn+=("$BS_LINE")
+  done <<EOF
 $4
 EOF
   while IFS= read -r line; do
@@ -734,14 +826,22 @@ EOF
 $3
 EOF
   for line in ${cur[@]+"${cur[@]}"}; do
-    case "$line" in A"$BS_TAB"*|H"$BS_TAB"*) continue ;; esac
+    bs_norm "$line"
+    case "$BS_LINE" in A"$BS_TAB"*|H"$BS_TAB"*) continue ;; esac
     bs_entry_key "$line"
     bs_in_list "$BS_KEY" ${armk[@]+"${armk[@]}"} && continue
-    bs_restore_target "$top" "$BS_KEY" && rm -f "$BS_ABS"
+    bs_restore_target "$top" "$BS_KEY" || continue
+    case "$line" in
+      S"$BS_TAB"*) bs_settings_restore "$BS_ABS" '{}' 1 || printf 'not restored (settings rewrite failed): %s\n' "$BS_KEY" ;;
+      *) rm -f "$BS_ABS" ;;
+    esac
   done
   for line in ${arm[@]+"${arm[@]}"}; do
     bs_entry_key "$line"; k="$BS_KEY"
-    bs_in_list "$line" ${cur[@]+"${cur[@]}"} && continue
+    bs_norm "$line"
+    bs_in_list "$BS_LINE" ${curn[@]+"${curn[@]}"} && continue
+    # an arm-time settings file that projected to nothing, now absent: already equal
+    case "$BS_LINE" in A"$BS_TAB"*) case "$line" in S"$BS_TAB"*) [ -e "$top/$k" ] || continue ;; esac ;; esac
     case "$line" in
       H"$BS_TAB"*)
         v="${line#H"$BS_TAB"}"
@@ -750,7 +850,15 @@ EOF
     esac
     bs_restore_target "$top" "$k" || { printf 'not restored (unsafe path): %s\n' "$k"; continue; }
     case "$line" in
-      A"$BS_TAB"*) rm -rf "$BS_ABS" ;;
+      A"$BS_TAB"*)
+        if bs_is_settings_key "$k"; then
+          bs_settings_restore "$BS_ABS" '{}' 1 || printf 'not restored (settings rewrite failed): %s\n' "$k"
+        else
+          rm -rf "$BS_ABS"
+        fi ;;
+      S"$BS_TAB"*)
+        r="${line#S"$BS_TAB"}"
+        bs_settings_restore "$BS_ABS" "${r%%"$BS_TAB"*}" 0 || printf 'not restored (settings rewrite failed): %s\n' "$k" ;;
       L"$BS_TAB"*)
         r="${line#L"$BS_TAB"}"
         rm -rf "$BS_ABS"; mkdir -p "$(dirname "$BS_ABS")" && ln -s "${r%%"$BS_TAB"*}" "$BS_ABS" ;;

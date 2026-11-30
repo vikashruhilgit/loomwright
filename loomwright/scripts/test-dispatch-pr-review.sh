@@ -1942,8 +1942,13 @@ RC50="$(bash -c '. "$1"; bs_restore_command "$2" "$3" "$2"' _ "$HERE/guard-backs
 allowed49 "$RC50" || f50="$f50 restore-command-denied:[$RC50]"
 allowed49 "bash $HERE/guard-backstop.sh" && f50="$f50 hook-mode-admitted"
 allowed49 "bash $HERE/guard-backstop.sh refresh x" && f50="$f50 other-subcommand-admitted"
+# a shadow guard-backstop.sh anywhere but the plugin's own scripts dir is never admitted (owner condition 1a)
+for sh50 in "bash ./guard-backstop.sh restore x" "bash guard-backstop.sh restore x" "bash /tmp/x/guard-backstop.sh restore x" \
+            "bash $HERE/../guard-backstop.sh restore x" "bash $HERE/sub/guard-backstop.sh restore x" "bash ${HERE}x/guard-backstop.sh restore x"; do
+  allowed49 "$sh50" && f50="$f50 shadow-admitted:[$sh50]"
+done
 if [ -z "$f50" ]; then
-  ok "allowlist: exactly one guard-backstop.sh entry, Bash(bash <scripts>/guard-backstop.sh restore *); the block reason's restore command matches it, a bare or other-subcommand run does not"
+  ok "allowlist: exactly one guard-backstop.sh entry, Bash(bash <scripts>/guard-backstop.sh restore *); the block reason's restore command matches it, a bare or other-subcommand run does not, nor a restore of a shadow guard-backstop.sh at any other path"
 else
   no "backstop restore allowlist wrong:$f50"
 fi

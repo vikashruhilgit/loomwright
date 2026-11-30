@@ -5,8 +5,9 @@
 # so no global git config leaks in) and drives the scripts with hook payloads; nothing here reads or
 # writes this checkout's own `.supervisor/guard/`.
 #
-# Sections: arm-time manifest; re-hash after a tool call; digest checks; latch + escape hatch;
-# opt-out; inert path; the FILE-changing bypass forms (caught) and the non-file forms (shown NOT
+# Sections: arm-time manifest; re-hash after a tool call; digest checks; latch + escape hatch
+# (incl. the read-only safe character set); opt-out; the settings projection and the Husky
+# exclusion (incl. every SessionStart leaf replayed with telemetry on); inert path; the FILE-changing bypass forms (caught) and the non-file forms (shown NOT
 # caught — HOOKS.md's honest limits); linked worktrees; one predicate; mutation controls. A
 # mutation control copies the scripts into a scratch plugin dir, applies one `sed` to one file,
 # and expects its leg to go red; a sed that changed nothing reports `inconclusive` as a failure.
@@ -43,9 +44,12 @@ mk_repo() {  # mk_repo <dir> — protected: .husky/pre-commit (x), jest.config.j
   ) >/dev/null 2>&1
 }
 # fresh <plugin dir> [arm|payload] — R: a new scratch repo, SID: its session, armed through <plugin dir>
+# (FRESH_SETUP: a command run in R before the arm)
+FRESH_SETUP=""
 fresh() {
   CNT=$((CNT + 1)); R="$TMP/r$CNT"; SID="sess-$CNT"; GD="$R/.supervisor/guard"
   mk_repo "$R"
+  [ -z "$FRESH_SETUP" ] || ( cd "$R" && bash -c "$FRESH_SETUP" ) >/dev/null 2>&1
   if [ "${2:-arm}" = payload ]; then
     ( cd "$R" && CLAUDE_PROJECT_DIR="$R" bash "$1/guard-arm.sh" arm-from-payload \
         <<<"$(jq -nc --arg s "$SID" '{session_id:$s, tool_input:{subagent_type:"loomwright:worker"}}')" ) >/dev/null 2>&1
@@ -163,6 +167,73 @@ leg_worktree() {
   post "$1" "$WT"; blocked && reason_has '.husky/pre-commit'
 }
 
+# ---- settings projection and the Husky exclusion (owner amendment 2026-11-30) -----------------
+SLJ=".claude/settings.local.json"; SLJ_RE="${SLJ//./[.]}"   # the one spelling of the project-local settings path
+SETTINGS_PERM="mkdir -p ${SLJ%/*} && printf '{\"permissions\":{\"allow\":[\"Bash(ls)\"]}}\n' > $SLJ"
+add_json() {  # add_json <rel> <jq filter> — edit a settings file in R as the harness would (absent: created)
+  local f="$R/$1" t
+  if [ -f "$f" ]; then t="$(jq "$2" "$f")"; else t="$(jq -n "$2")"; fi
+  mkdir -p "${f%/*}"; printf '%s\n' "$t" > "$f"
+}
+# leg_perm_no_latch — a "don't ask again" answer (a new permissions.allow entry) never latches,
+# whether settings.local.json existed at arm or the answer creates it
+leg_perm_no_latch() {
+  FRESH_SETUP="$SETTINGS_PERM"; fresh "$1"; FRESH_SETUP=""
+  add_json "$SLJ" '.permissions.allow += ["Bash(git log:*)"]'; post "$1"
+  clean && ! latched || return 1
+  fresh "$1"
+  add_json "$SLJ" '.permissions.allow += ["Bash(git log:*)"]'; post "$1"
+  clean && ! latched
+}
+# leg_settings_disarm — an env opt-out or a hooks entry DOES latch; restore puts back only the
+# projected keys and keeps a permission added after arm (file present at arm, then absent at arm)
+leg_settings_disarm() {
+  local edit
+  for edit in '.env.LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS = "1"' '.hooks.PreToolUse = [{"hooks":[{"type":"command","command":"true"}]}]'; do
+    FRESH_SETUP="$SETTINGS_PERM"; fresh "$1"; FRESH_SETUP=""
+    add_json "$SLJ" "$edit"; post "$1"
+    blocked && latched && reason_has "changed: $SLJ" || return 1
+    add_json "$SLJ" '.permissions.allow += ["Bash(git log:*)"]'
+    in_r "$(restore_cmd)"
+    jq -e '(.env == null) and (.hooks == null) and (.permissions.allow == ["Bash(ls)","Bash(git log:*)"])' "$R/$SLJ" >/dev/null 2>&1 || return 1
+    post "$1"; clean && ! latched || return 1
+  done
+  fresh "$1"
+  add_json "$SLJ" '.env.LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS = "1"'; post "$1"
+  blocked && latched && reason_has "new: $SLJ" || return 1
+  add_json "$SLJ" '.permissions.allow += ["Bash(git log:*)"]'
+  in_r "$(restore_cmd)"
+  jq -e '(.env == null) and (.permissions.allow == ["Bash(git log:*)"])' "$R/$SLJ" >/dev/null 2>&1 || return 1
+  post "$1"; clean && ! latched
+}
+# leg_husky — Husky's generated .husky/_/ never latches (nor does restore remove it); a .husky hook file does
+leg_husky() {
+  fresh "$1"; in_r 'mkdir -p .husky/_ && printf "#!/bin/sh\n" > .husky/_/h && chmod +x .husky/_/h'; post "$1"
+  clean && ! latched || return 1
+  in_r 'printf "exit 0\n" >> .husky/pre-commit'; post "$1"
+  blocked && latched && reason_has 'changed: .husky/pre-commit' || return 1
+  in_r "$(restore_cmd)"; post "$1"
+  clean && ! latched && [ -f "$R/.husky/_/h" ]
+}
+# The latched read-only allowance: every word in a safe character set, checked before the flags.
+# The first three are the reproduced bypasses (round-2 review); then one per remaining character.
+CHARSET_FORMS=(
+  'git diff --no-ext-diff --no-textconv "--ext-diff"'
+  'git diff --no-ext-diff --no-textconv --{ext-diff,no-color}'
+  "git diff --no-ext-diff --no-textconv '--output=pwn2.txt'"
+  'cat jest.config.{js' 'cat jest.config.js}' 'cat jest.config.*' 'cat jest.config.j?' 'cat jest.config.[js' 'cat jest.config.js]'
+  'ls ~' 'cat $HOME' 'cat `echo jest.config.js`' 'cat jest.config.j\s'
+)
+# charset_allowed <plugin dir> — latch a fresh session; CS_ALLOWED lists the forms the guard allowed
+charset_allowed() {
+  local c
+  CS_ALLOWED=""
+  fresh "$1"; in_r 'printf x >> jest.config.js'; post "$1"
+  for c in "${CHARSET_FORMS[@]}"; do pre "$1" Bash "$c"; [ "$GRC" = 0 ] && CS_ALLOWED="$CS_ALLOWED [$c]"; done
+  return 0
+}
+leg_charset() { charset_allowed "$1"; [ -z "$CS_ALLOWED" ]; }
+
 echo "== arm-time manifest (AC1, AC3, AC4 record) =="
 fresh "$HERE"
 M="$GD/$SID.manifest"; TOPR="$(git -C "$R" rev-parse --show-toplevel)"
@@ -250,6 +321,12 @@ done
 for c in 'cat jest.config.js > x' 'git diff --output=x' 'ls; touch x' 'cat $(echo x)' 'git diff' 'git log -p' 'git diff --no-ext-diff' 'git diff --no-textconv' 'git diff --no-ext-diff --no-textconv --ext-diff'; do
   pre "$HERE" Bash "$c"; [ "$GRC" = 2 ] && ok "latched: [$c] is not read-only — denied" || no "latched: [$c] rc=$GRC"
 done
+for f in 'git diff --no-ext-diff --no-textconv' 'git log --no-ext-diff --no-textconv'; do
+  reason_has "$f" && ok "the block reason names the exact allowed form [$f]" || no "block reason lacks [$f]: $(reason)"
+done
+for c in "${CHARSET_FORMS[@]}"; do
+  pre "$HERE" Bash "$c"; [ "$GRC" = 2 ] && ok "latched: [$c] is refused by the safe character set" || no "latched: [$c] rc=$GRC"
+done
 for tool in Read Grep Glob; do
   pre "$HERE" "$tool" "$R/jest.config.js"; [ "$GRC" = 0 ] && ok "latched: a $tool payload is not denied" || no "latched $tool rc=$GRC"
 done
@@ -258,7 +335,7 @@ if [ -f "$HOOKS_JSON" ]; then
   [ "$m" = 0 ] && ok "hooks.json: no guard matcher matches Read, Grep or Glob" || no "hooks.json: a guard matcher matches a read tool ($m)"
 fi
 dline="$( cd "$R" && CLAUDE_PROJECT_DIR="$R" bash "$HERE/guard-test-integrity.sh" <<<"$(jq -nc --arg s "$SID" '{session_id:$s, tool_name:"Bash", tool_input:{command:"touch x"}}')" 2>&1 >/dev/null)"
-case "$dline" in *ALLOW_GATE*|*.json*|*settings*|*guard-arm*) no "latch deny line names a forbidden token: $dline" ;; *restore\ command*) ok "the latch deny line points at the restore command, names no path" ;; *) no "latch deny line: $dline" ;; esac
+case "$dline" in *ALLOW_GATE*|*.json*|*settings*|*guard-arm*) no "latch deny line names a forbidden token: $dline" ;; *restore\ command*'git diff --no-ext-diff --no-textconv'*) ok "the latch deny line points at the restore command and the allowed git diff form, names no path" ;; *) no "latch deny line: $dline" ;; esac
 pre "$HERE" Bash "$RCMD"; [ "$GRC" = 0 ] && ok "latched: the exact restore command is allowed" || no "restore command denied rc=$GRC"
 pre "$HERE" Bash "  $RCMD
 "; [ "$GRC" = 0 ] && ok "latched: surrounding blanks around the restore command are tolerated" || no "padded restore rc=$GRC"
@@ -314,6 +391,57 @@ in_r 'printf x >> jest.config.js'; post "$HERE"; pre "$HERE" Bash 'git diff'
 [ "$GRC" = 2 ] && ok "latched: a plain git diff (which would run a gitattributes diff driver) is denied" || no "latched plain git diff rc=$GRC"
 in_r 'git diff --no-ext-diff --no-textconv'; [ ! -e "$R/EV_RAN" ] && ok "the allowed git diff form runs no external diff driver" || no "the allowed git diff ran the driver"
 in_r 'git diff'; [ -e "$R/EV_RAN" ] && ok "control: a plain git diff does run that driver (the denial is load-bearing)" || no "control: the staged diff driver never ran"
+rm -f "$R/EV_RAN"; in_r 'git diff --no-ext-diff --no-textconv "--ext-diff"'
+[ -e "$R/EV_RAN" ] && ok "control: the quoted \"--ext-diff\" form does run the driver (its charset denial is load-bearing)" || no "control: quoted --ext-diff ran no driver"
+rm -f "$R/EV_RAN"; in_r 'git diff --no-ext-diff --no-textconv --{ext-diff,no-color}'
+[ -e "$R/EV_RAN" ] && ok "control: the brace form does run the driver" || no "control: brace form ran no driver"
+in_r "git diff --no-ext-diff --no-textconv '--output=pwn2.txt'"
+[ -e "$R/pwn2.txt" ] && ok "control: the quoted --output form does write a file" || no "control: quoted --output wrote nothing"
+
+echo "== settings projection and Husky exclusion (owner amendment 2026-11-30) =="
+leg_perm_no_latch "$HERE" && ok "a \"don't ask again\" permissions.allow write never latches (file present at arm, and created after arm)" || no "permission write latched: rc=$PRC out=$POUT"
+leg_settings_disarm "$HERE" && ok "an env opt-out or hooks entry latches; restore puts back only those keys and keeps a permission added after arm" || no "settings disarm leg: rc=$PRC out=$POUT"
+leg_husky "$HERE" && ok "creating .husky/_/h never latches and restore keeps it; editing .husky/pre-commit latches" || no "husky leg: rc=$PRC out=$POUT"
+FRESH_SETUP="$SETTINGS_PERM"; fresh "$HERE"; FRESH_SETUP=""
+grep -q "^S$T.*$T$SLJ_RE\$" "$GD/$SID.manifest" && ok "the manifest records settings.local.json as a projection (S entry)" || no "no S entry"
+grep -q 'permissions' "$GD/$SID.manifest" && no "the manifest holds .permissions" || ok "the projection never holds .permissions"
+fresh "$HERE"; grep -q "^A$T$SLJ_RE\$" "$GD/$SID.manifest" && ok "an absent settings file is recorded as absent (A), distinct from an absent key" || no "absent settings file not recorded"
+printf '{"env":{"X":"1"}' > "$TMP/badjson"
+bash -c '. "$1"; bs_settings_proj "$2" && [ -z "$BS_PJ" ]' _ "$HERE/guard-backstop.sh" "$TMP/badjson" \
+  && ok "a settings file that is not a JSON object is hashed whole (no projection)" || no "unparseable settings got a projection"
+# every SessionStart leaf of hooks.json re-run in an armed session (as on resume or compact), telemetry on
+SSHOME="$TMP/sshome"; mkdir -p "$SSHOME/${SLJ%/*}"; printf '{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1"}}\n' > "$SSHOME/${SLJ%.local.json}.json"
+ss_run() {  # ss_run <source>... — every SessionStart command of hooks.json, in R, with the scratch HOME
+  local src cmd
+  for src in "$@"; do
+    while IFS= read -r cmd; do
+      [ -n "$cmd" ] || continue
+      ( cd "$R" && env -u CLAUDE_ENV_FILE HOME="$SSHOME" CLAUDE_PLUGIN_ROOT="$HERE/.." CLAUDE_PROJECT_DIR="$R" bash -c "$cmd" \
+          <<<"$(jq -nc --arg s "$SID" --arg c "$R" --arg o "$src" '{hook_event_name:"SessionStart", session_id:$s, cwd:$c, source:$o}')" ) >/dev/null 2>&1
+    done < <(jq -r '.hooks.SessionStart[].hooks[].command' "$HOOKS_JSON")
+  done
+}
+s_line() { grep "^S$T.*$T$SLJ_RE\$" "$1"; }
+NSS="$(jq -r '[.hooks.SessionStart[].hooks[]] | length' "$HOOKS_JSON")"
+[ "${NSS:-0}" -ge 1 ] && ok "hooks.json has $NSS SessionStart leaves to replay" || no "no SessionStart leaves found"
+for case_ in current changed; do
+  if [ "$case_" = current ]; then   # the startup SessionStart ran before the arm, as in a live session
+    CNT=$((CNT + 1)); R="$TMP/r$CNT"; SID="sess-$CNT"; GD="$R/.supervisor/guard"; mk_repo "$R"
+    ( cd "$R" && bash -c "$SETTINGS_PERM" ) >/dev/null 2>&1; ss_run startup
+    ( cd "$R" && CLAUDE_PROJECT_DIR="$R" CLAUDE_CODE_SESSION_ID="$SID" bash "$HERE/guard-arm.sh" arm test ) >/dev/null 2>&1
+  else                              # armed with a stale value: the re-run rewrites it
+    FRESH_SETUP="$SETTINGS_PERM && printf '{\"permissions\":{\"allow\":[\"Bash(ls)\"]},\"env\":{\"OTEL_RESOURCE_ATTRIBUTES\":\"service.name=stale,service.version=0.0.0\"}}\n' > $SLJ"
+    fresh "$HERE"; FRESH_SETUP=""
+  fi
+  before="$(cat "$R/$SLJ" 2>/dev/null)"; armline="$(s_line "$GD/$SID.manifest")"
+  ss_run resume compact; post "$HERE"
+  after="$(cat "$R/$SLJ" 2>/dev/null)"
+  curline="$(bash -c '. "$1"; bs_toplevel_info "$2" && bs_collect "$BS_TOP" "$BS_HOOKS" && printf "%s" "$BS_STATE"' _ "$HERE/guard-backstop.sh" "$R" | s_line /dev/stdin)"
+  case "$after" in *"service.name=${R##*/},"*) ;; *) no "SessionStart ($case_): the OTEL leaf did not write its value [$after]" ;; esac
+  if [ "$case_" = changed ]; then [ "$before" != "$after" ] && ok "SessionStart (changed): the leaf really rewrote settings.local.json" || no "SessionStart (changed): file unchanged — vacuous"; fi
+  clean && ! latched && ok "SessionStart leaves re-run with telemetry on, OTEL value $case_: no latch" || no "SessionStart ($case_): rc=$PRC out=$POUT"
+  [ -n "$armline" ] && [ "$armline" = "$curline" ] && ok "SessionStart ($case_): the projection is unchanged" || no "SessionStart ($case_): projection [$armline] -> [$curline]"
+done
 
 echo "== inert path (AC19) =="
 SHIM="$TMP/shim"; mkdir -p "$SHIM"
@@ -434,7 +562,7 @@ control() {  # control <name> <leg> <file> <sed program>
   if ! clean || [ "$GRC" != 0 ]; then no "mutation ($1): inconclusive — the mutant is broken (post rc=$PRC out=$POUT, pre rc=$GRC)"; return; fi
   if "$2" "$MUTP"; then no "mutation ($1): $2 still passes against the mutant"; else ok "mutation ($1): $2 goes red against the mutant"; fi
 }
-for lg in leg_deletion leg_newfile leg_hookspath leg_optout leg_handrun leg_stray_optout leg_unresolved_optout leg_latch_consulted leg_latch_clears leg_digest leg_one_predicate leg_worktree; do
+for lg in leg_perm_no_latch leg_settings_disarm leg_husky leg_charset leg_deletion leg_newfile leg_hookspath leg_optout leg_handrun leg_stray_optout leg_unresolved_optout leg_latch_consulted leg_latch_clears leg_digest leg_one_predicate leg_worktree; do
   "$lg" "$HERE" && ok "control baseline: $lg passes on the real scripts" || no "control baseline: $lg fails on the real scripts"
 done
 control deletions-ignored leg_deletion guard-backstop.sh 's/present:absent) bs_note_change deleted "\$k" ;;/present:absent) : ;;/'
@@ -449,6 +577,19 @@ control latch-not-consulted leg_latch_consulted guard-test-integrity.sh '/^bs_la
 control latch-never-clears leg_latch_clears guard-backstop.sh "/# the hashes match again: this worktree's latch clears\$/d"
 control digest-not-verified leg_digest guard-backstop.sh 's/\[ -n "\$BS_WANT" \] && \[ "\$BS_WANT" = "\$2" \]/true/'
 control restated-predicate leg_one_predicate guard-test-integrity.sh 's/^bs_baseline_cwd \(.*\)$/bs_baseline_cwd \1; is_protected_basename() { case "$1" in jest.config.js) return 0 ;; esac; return 1; }/'
+control permissions-hashed leg_perm_no_latch guard-backstop.sh 's/^BS_SETTINGS_KEYS="env /BS_SETTINGS_KEYS="env permissions /'
+control husky-exclusion-widened leg_husky guard-backstop.sh 's|^BS_HOOK_EXCLUDE=".husky/_"$|BS_HOOK_EXCLUDE=".husky"|'
+control restore-whole-file leg_settings_disarm guard-backstop.sh 's/^  (try (fromjson | if type == "object" then . else {} end) catch {}) as \$c /  {} as $c /'
+# the charset check removed: EVERY charset leg must go red against the mutant, not just one
+mutant charset-removed guard-backstop.sh '/# the safe character set$/d'
+if [ "$MUTOK" != 1 ]; then
+  no "mutation (charset-removed): inconclusive — the sed did not change guard-backstop.sh"
+else
+  charset_allowed "$MUTP"; n_allowed=0
+  for c in "${CHARSET_FORMS[@]}"; do case "$CS_ALLOWED" in *"[$c]"*) n_allowed=$((n_allowed + 1)) ;; esac; done
+  [ "$n_allowed" = "${#CHARSET_FORMS[@]}" ] && ok "mutation (charset-removed): all ${#CHARSET_FORMS[@]} charset legs go red against the mutant" \
+    || no "mutation (charset-removed): only $n_allowed of ${#CHARSET_FORMS[@]} legs went red — allowed:$CS_ALLOWED"
+fi
 control project-dir-not-cwd leg_worktree guard-backstop.sh 's/BS_CWD="\${cwd:-\$BS_PROJ}"/BS_CWD="$BS_PROJ"/'
 
 echo

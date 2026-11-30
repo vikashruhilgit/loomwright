@@ -25,8 +25,9 @@ closed:
 
 1. **The latch.** A detected change writes `<session>.latch` beside the marker. From then on the `PreToolUse` guard
    denies every Bash, Write and Edit call in that session, except the escape hatch: the exact restore command the
-   block reason named, read-only Bash (`cat`, `ls`, `git status`, and `git diff` / `git log` with `--no-ext-diff
-   --no-textconv`, so no repo-named diff driver runs), the unmatched read-only tools
+   block reason named, read-only Bash (`cat`, `ls`, `git status`, and exactly `git diff --no-ext-diff --no-textconv`
+   / `git log --no-ext-diff --no-textconv`, so no repo-named diff driver runs, every word in a safe character set
+   so no quote, brace, glob or expansion rebuilds a refused flag), the unmatched read-only tools
    (Read, Grep, Glob), and ending the session. The latch clears itself at the first re-hash that matches again.
 2. **`"onFailure": "block"` on the leaf, and no `|| true`.** A crashed backstop is a blocking error the model sees,
    not a silent allow. Probed live on 2.1.332 (below).
@@ -94,7 +95,20 @@ print(f"{label}: n={n} median={statistics.median(ts):.1f}ms p95={p95:.1f}ms min=
 | armed, no change | 5.3 (PATH) | 200 | 60.6 ms | 72.2 ms | — | **met** |
 | armed, no change | 3.2.57 (`/bin`) | 200 | 74.0 ms | 81.5 ms | — | **met** |
 
-Two single outliers (557.8 ms in the "another session armed" series, 601.9 ms in the first armed series) are each
+**Re-measured after the settings projection (2026-11-30, same machine and harness).** The rows above were taken in
+a fresh clone, which has no `.claude/settings*.json`, so they never paid the projection's `jq` call (one per present
+settings file). This run used a scratch `git clone` of the branch with this round's `guard-backstop.sh` and
+`guard-test-integrity.sh` copied over, plus both settings files (`settings.local.json` holding `permissions` and an
+OTEL value, `settings.json` holding `env` and `hooks`), armed with `guard-arm.sh arm supervisor`:
+
+| Path | bash | n | median | p95 | Budget |
+|---|---|---|---|---|---|
+| unarmed, no `.supervisor/guard/` | 5.3 (PATH) | 200 | 5.0 ms | 5.6 ms | **met** |
+| this session unarmed, another session armed | 5.3 (PATH) | 200 | 11.1 ms | 12.0 ms | (one jq, as above) |
+| armed, no change, two settings files | 5.3 (PATH) | 200 | 65.2 ms | 76.3 ms | **met** |
+| armed, no change, two settings files | 3.2.57 (`/bin`) | 200 | 78.3 ms | 86.8 ms | **met** |
+
+In the first table, two single outliers (557.8 ms in the "another session armed" series, 601.9 ms in the first armed series) are each
 series' max; every p95 excludes them and their cause was not isolated. Commands, run from the clone's root (`$C`):
 
 ```bash
