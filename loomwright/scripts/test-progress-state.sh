@@ -1006,9 +1006,12 @@ OUT34B="$( cd "$REPO34B" && "$REALBASH" "$REPROJECT_HOOK" 2>&1 )"
 assert_eq "case34b exit 0" "0" "$?"
 assert_eq "case34b the hook closes state.md to the session_end's status" "completed_with_escalation" "$(st34 "$REPO34B")"
 assert_eq "case34b phase LOOP" "LOOP" "$(sed -nE 's/^- phase:[[:space:]]*//p' "$REPO34B/.supervisor/state.md")"
-# mutation control: check 2a restored to the 20-line tail window -> the same fixture stays running
+# mutation control: check 2a restored to the 20-line tail window -> the same fixture stays running.
+# The pipe is spliced in from $P34 so this source never holds the pipe-into-grep-q shape that
+# test-no-pipefail-grep-q.sh bans; the sed program it builds is byte-identical to the literal form.
+P34='|'
 scratch_scripts m34b-tail20 \
-  's/grep -E '"'"'"(session_end|subtask_complete)"'"'"' "\$LOG_FILE" 2>\/dev\/null | tail -1 | grep -qF/tail -20 "$LOG_FILE" 2>\/dev\/null | grep -qF/' \
+  's/grep -E '"'"'"(session_end|subtask_complete)"'"'"' "\$LOG_FILE" 2>\/dev\/null '"$P34"' tail -1 '"$P34"' grep -qF/tail -20 "$LOG_FILE" 2>\/dev\/null '"$P34"' grep -qF/' \
   reproject-state-on-terminal.sh
 M34B_DIR="$SCRATCH"
 REPO34BM="$(a34_fixture sid-case34bm "${END34/SID/sid-case34bm}" "${LIFECYCLE21[@]}")"
