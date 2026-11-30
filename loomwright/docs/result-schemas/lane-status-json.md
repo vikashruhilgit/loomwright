@@ -165,7 +165,7 @@ Non-string fields (`inbox-nonstring.golden`: questions `{"question":5,"header":[
 |---|---|---|
 | `parent_run_id` | string \| null | The coordinator run id; `null` with no lane table |
 | `latest` | object \| null | The last `fleet.log` line: `{ts, machine: {k: v}, lanes: {"L<n>": {k: v}}}`. `ts` is the line's first token. A key that matches the text view's lane-key test (`(^|[_.])L[0-9]+([_.]|$)`) goes under its `L<n>`, keeping its full key (`"L1": {"L1_rss": "200M"}`); every other key goes under `machine` |
-| `peak` | object \| null | `{k: v}`, the text view's `peak:` line, computed by the same helper (`_lanes_resources_peak` in `status-read.sh`): for each key whose value starts with a number, the largest value over the whole log as awk compares them (`v + 0`, so `1e3` beats `2.5`) — same keys, same values |
+| `peak` | object \| null | `{k: v}`, the text view's `peak:` line, computed by the same helper (`_lanes_resources_peak` in `status.sh`): for each key whose value starts with a number, the largest value over the whole log as awk compares them (`v + 0`, so `1e3` beats `2.5`) — same keys, same values |
 | `reason` | string | Present only when `latest` and `peak` are `null`: `no fleet.log (<path>)` (no or empty log), `fleet.log unreadable (<path>)`, or `no lane table` |
 
 **Values.** A value is a JSON number only when its text is a plain decimal: an optional `-`, then `0` or digits not starting with `0`, then an optional `.` and digits (`9`, `1.5`, `2.50`, `50.0`, `-3`). The rule reads the text, never how the installed jq prints a number, so a field has the same type on every jq. Every other value stays a string (`"200M"`, `"20%"`, `"unknown"`, `"1e3"`, `"007"`, `"nan"`, `"+4"`, `"1."`). The number is the same value on every jq, but jq 1.7 keeps the source digits (`2.50`) and jq 1.6 prints the shortest form (`2.5`); compare numbers by value, not by their printed text.
@@ -173,7 +173,7 @@ Non-string fields (`inbox-nonstring.golden`: questions `{"question":5,"header":[
 **Example** (`resources.golden`):
 
 ```json
-{"schema_version":1,"parent_run_id":"automate-2026-11-03-100000","latest":{"ts":"2026-11-03T10:05:00Z","machine":{"load1":1.5,"mem":"unknown","cpus":8},"lanes":{"L1":{"L1_rss":"200M"},"L2":{"L2.cpu":3}}},"peak":{"load1":2.5,"mem":"20%","L1_rss":"200M","L2.cpu":9,"cpus":8}}
+{"schema_version":1,"parent_run_id":"automate-2026-11-03-100000","latest":{"ts":"2026-11-03T10:05:00Z","machine":{"load1":1.5,"mem":"unknown","cpus":8},"lanes":{"L1":{"L1_rss":"200M","L1_cpu":4},"L2":{"L2.cpu":3}}},"peak":{"load1":2.5,"mem":"20%","L1_rss":"200M","L1_cpu":5,"L2.cpu":9,"cpus":8}}
 ```
 
 Values a plain-decimal reading gets wrong (`resources-sci.golden`: `load1=2.5 x=007 L1_c=1.5`, then `load1=1e3 x=5 L1_c=nan`; the text view prints `peak: load1=1e3 x=007 L1_c=1.5`):

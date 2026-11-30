@@ -267,8 +267,9 @@
 #    its plain render, resources, tokens
 # - park-leaks.sh: lanes_park … lanes_leaks — lanes_park (`lane-park`), lanes_drain_check
 #    (`lane-drain-check`), the `lane-status --leaks` sections
-# - status.sh: lanes_status … lanes_feed — lanes_status (`lane-status`, `--watch`), lanes_wait
-#    (`lane-wait`, _lanes_quick_state), lanes_feed (`lane-feed`)
+# - status.sh: lanes_status … lanes_feed — lanes_status (`lane-status`, `--watch`, `--list`, the `--json`
+#    forms and their shared row / peak / run-start readers), lanes_wait (`lane-wait`, _lanes_quick_state),
+#    lanes_feed (`lane-feed`)
 # - evidence.sh: _lanes_ev_set … _lanes_ev_step — the shared Validation reader's evidence-file lookup: the
 #    gated item's declared `Verdict:` lines of the docs/evidence/*.md files a PR adds or changes (fail CLOSED)
 # - readiness.sh: _lanes_rd_section … lanes_validation_gate — the shared Validation reader,

@@ -129,8 +129,8 @@ printf '{"asked_at":"2026-11-03T12:00:00Z","questions":[{"question":5,"header":[
 sj_gold "SJ7f --inbox --json: a non-string question / header ⇒ null, its options and the string fields kept" \
   inbox-nonstring "$(sjs "$SJA/$SJ_IB3.md" --inbox --json)"
 
-# SJ8 --resources --json: the latest fleet.log line split per lane, the per-key peak, numbers as numbers
-printf '2026-11-03T10:00:00Z load1=2.5 mem=20%% L1_rss=100M L2.cpu=9 cpus=8\n2026-11-03T10:05:00Z load1=1.5 mem=unknown L1_rss=200M L2.cpu=3 cpus=8\n' > "$SJA/$SJ_IB.fleet.log"
+# SJ8 --resources --json: the latest fleet.log line split per lane (L1 carries two keys), the per-key peak, numbers as numbers
+printf '2026-11-03T10:00:00Z load1=2.5 mem=20%% L1_rss=100M L1_cpu=5 L2.cpu=9 cpus=8\n2026-11-03T10:05:00Z load1=1.5 mem=unknown L1_rss=200M L1_cpu=4 L2.cpu=3 cpus=8\n' > "$SJA/$SJ_IB.fleet.log"
 sj_gold "SJ8a --resources --json: latest machine / lanes split, peak, numbers as JSON numbers" resources "$(sjs "$SJA/$SJ_IB.md" --resources --json)"
 check "SJ8b the JSON peak is the text peak: line (same keys, same values, same order)" \
   "$(sjs "$SJA/$SJ_IB.md" --resources --json | jq -r '"peak:" + ([.peak | to_entries[] | " \(.key)=\(.value)"] | add // "")' 2>&1)" \

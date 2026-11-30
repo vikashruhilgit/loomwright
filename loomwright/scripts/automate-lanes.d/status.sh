@@ -48,6 +48,7 @@ lanes_status() {
       lanes_leaks "$LP_PRIMARY" "$LP_PARENT" "$snap"; return $?
     fi
     if [ "$json" = 1 ] && [ "$res" = 1 ]; then _lanes_resources_json "" ""
+    # `$tok = 0`: --tokens outranks --inbox (as on the table path below), so `--tokens --inbox --json` keeps the --tokens behavior
     elif [ "$json" = 1 ] && [ "$tok" = 0 ] && [ "$inbox" = 1 ]; then printf '%s\n' '{"schema_version":1,"parent_run_id":null,"questions":[]}'
     elif [ "$json" = 1 ]; then
       jq -n -c --argjson m "$(_lanes_machine_json)" '{schema_version: 1, parent_run_id: null, machine: $m, lanes: []}' \
@@ -104,6 +105,13 @@ _lanes_run_state_json() {
     || printf '%s' '{"run_status":null,"active":false,"park_reason":null}'
 }
 
+# _lanes_run_started_at <runfile> — the time of its first timestamped `## Progress` line (the status document's
+# run_started_at, and `lane-status --list`'s), or nothing.
+_lanes_run_started_at() {
+  awk '/^## / { sec = $0; next } sec == "## Progress" && /^- [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9:]*Z / { print substr($0, 3, 20); exit }' \
+    "$1" 2>/dev/null
+}
+
 # _lanes_list <root> <all 0|1> <json 0|1> — `lane-status --list`: one {parent_run_id, run_file, status,
 # run_started_at} per coordinator run file under <root>/.supervisor/automate/ (an `# Automate Run:` title AND a
 # `- parallel: <N>` line inside `## Run Config`), newest run_started_at first (nulls last, ties by id
@@ -136,6 +144,27 @@ _lanes_list() {
   return 0
 }
 
+# _lanes_inbox_rows <table> — the inbox's ONE row source (text view and `--inbox --json`): one JSON object
+# per pending HUMAN question call, {at, lane, id, qs}, plus every lane held scope_hold (scope.sh).
+_lanes_inbox_rows() {
+  local tab lane path q id rows=""
+  tab="$(printf '\t')"
+  while IFS="$tab" read -r lane path _; do
+    case "$lane" in L[0-9]|L[0-9][0-9]) ;; *) continue ;; esac
+    while IFS= read -r id; do
+      [ -n "$id" ] || continue
+      q="$path/.supervisor/inbox/questions/$id.json"
+      rows="$rows$(jq -c --arg l "$lane" --arg id "$id" '{at: ((.asked_at // "unknown") | tostring), lane: $l, id: $id,
+          qs: (if (.questions | type) == "array" then .questions else [] end)}' "$q" 2>/dev/null \
+        || jq -n -c --arg l "$lane" --arg id "$id" '{at: "unknown", lane: $l, id: $id, qs: []}')
+"
+    done <<EOF
+$(_lanes_pending_questions "$path/.supervisor/inbox")
+EOF
+  done < "$1"; rows="$rows$(_lanes_scope_inbox_rows "$1" 2>/dev/null)"   # + every lane held scope_hold (scope.sh)
+  printf '%s' "$rows"
+}
+
 # _lanes_inbox_json <table> <parent> — `lane-status --inbox --json`: {schema_version: 1, parent_run_id,
 # questions: [{lane, tool_use_id, question, asked_at, header, options}]}, one entry per question from the text
 # view's rows (_lanes_inbox_rows) in its order; an unreadable question file is ONE entry with question / header
@@ -158,6 +187,16 @@ _lanes_inbox_json() {
            options: $q.options}]}' 2>/dev/null \
     || jq -n -c --arg p "$2" '{schema_version: 1, parent_run_id: $p, questions: null}'
   return 0
+}
+
+# _lanes_resources_peak <fleet.log> — the wave's per-key peak, one `<key><TAB><value>` line per key in first-seen
+# order: the ONE peak rule of both `--resources` views (text `peak:` line, `--resources --json`'s `peak`), so the
+# two can never disagree — a value counts when it starts with a number, and the larger one wins under awk's own
+# numeric reading (`v + 0`).
+_lanes_resources_peak() {
+  awk '{ for (i = 2; i <= NF; i++) { k = $i; v = $i; sub(/=.*/, "", k); sub(/^[^=]*=/, "", v)
+          if (v ~ /^[0-9]+(\.[0-9]+)?/ && (!(k in pk) || v + 0 > pk[k] + 0)) { if (!(k in pk)) ord[++n] = k; pk[k] = v } } }
+       END { for (j = 1; j <= n; j++) printf "%s\t%s\n", ord[j], pk[ord[j]] }' "$1"
 }
 
 # _lanes_resources_json <primary> <parent> — `lane-status --resources --json`: {schema_version: 1,
