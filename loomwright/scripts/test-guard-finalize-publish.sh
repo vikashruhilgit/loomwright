@@ -756,6 +756,7 @@ QPLAIN="$(mktemp -d "$TMP/plain-qa.XXXXXX")"
 RQM="$(new_repo running)"; settle_children "$RQM"; write_marker "$RQM"
 [ "$WRC" = 0 ] || no "fixture: marker for \$RQM: rc=$WRC out=$WOUT"
 QNLB="$(printf '\005')"   # the guard's quoted-newline marker byte, written literally
+TTAB="$(printf '\t')"
 # qleg <want rc> <project dir> <cwd> <label> <command> — one unmutated leg
 qleg() { run_guard_json "$2" "$(payload_full "$5" cc-uuid-1 "$3")"; expect "$4 [${5//$'\n'/\\n}]" "$1"; }
 # qa_mut <label> <sed program> <leg>... — a mutation control: each leg is "<rc under the mutant>|<project
@@ -878,6 +879,33 @@ qleg 0 "$RQ" "$RQ" "line continuation inside double quotes is removed -> allowed
 L_ANSIW="bash -c \$'git push'"
 for c in "$L_SH1" "$L_SH2" "$L_SH3" "$L_SH4" "$L_SH5" "$L_SH6" "$L_SH7" "$L_SH8" "$L_SH9" "$L_SH10" "$L_SH11" "$L_ANSIW"; do
   qleg 2 "$RQ" "$RQ" "AC8/D1/D3: quoted code fed to a shell (stdin, or an ANSI-C -c string) -> denied" "$c"
+done
+# a word-initial `#` the shell does not read as a comment: inside `${…}` and inside `(( … ))` / `$(( … ))`
+# the push on the same line runs (each FAILED OPEN on the scanner before the rule)
+L_CB1='echo ${x:- #}; git push'; L_CB2="echo \${x:-${TTAB}#}; git push"; L_CB3='echo ${x:-a #b}; git push'
+L_CB4='y=${x:- #}; git push'; L_CA1='(( x = 1 # 2 )); git push'; L_CA2='echo $(( 1 # 2 )); git push'
+for c in "$L_CB1" "$L_CB2" "$L_CB3" "$L_CB4" "$L_CA1" "$L_CA2"; do
+  qleg 2 "$RQ" "$RQ" "AC9: a # the shell does not read as a comment, then a push -> denied" "$c"
+done
+# `$#`, `${#x}`, `${x#y}` and a mid-word `#` are no comment start: the push after them is found
+for c in 'echo $#; git push' 'echo ${#x}; git push' 'echo ${x#y}; git push' 'echo a#b; git push'; do
+  qleg 2 "$RQ" "$RQ" "AC9: a # that is no comment start, then a push -> denied" "$c"
+done
+# a source / shell operand naming a pipe or fd, and an eval / source / shell argument that is a
+# substitution: the text inside is code (each FAILED OPEN on the scanner before the rule)
+L_PS1="source <(echo 'x; git push')"; L_PS2=". <(echo 'x; git push')"; L_PS3="source =(echo 'x; git push')"
+L_FD1=". /dev/fd/3 3<<<'x; git push'"; L_FD2="bash /dev/fd/3 3<<<'x; git push'"
+L_FD3="source /proc/self/fd/0 <<<'x; git push'"
+L_SB1="eval \$(printf '%s' 'x; git push')"; L_SB2="eval \"\$(printf '%s' 'x; git push')\""
+L_SB3="bash -c \"\$(printf 'git push')\""; L_SB4="bash -c \$(printf 'git push')"
+for c in "$L_PS1" "$L_PS2" "$L_PS3" "$L_FD1" "$L_FD2" "$L_FD3" "$L_SB1" "$L_SB2" "$L_SB3" "$L_SB4"; do
+  qleg 2 "$RQ" "$RQ" "AC8/D1: code fed through a pipe, an fd or a substitution -> denied" "$c"
+done
+# a stdin shell in a command that already fell back for another construct: the quote-cut re-read runs too
+L_RF1='echo "x; git push" | sh; echo `true`'; L_RF2="echo \$'a'; echo \"x; git push\" | sh"
+L_RF3='echo \(; echo "git push" | sh'; L_RF4="cat <<EOF${TNL}hi${TNL}EOF${TNL}echo \"x; git push\" | sh"
+for c in "$L_RF1" "$L_RF2" "$L_RF3" "$L_RF4"; do
+  qleg 2 "$RQ" "$RQ" "AC8/D1: a stdin shell in a command that fell back -> denied" "$c"
 done
 
 # ---- AC9: code in quotes is still found; a quote the shell does not read never hides a push ----
@@ -1055,11 +1083,13 @@ qa_mut "every \${ untrusted" "$SEDP" "2|$QWT|$QWT|gh pr create --title \"\${T:-f
 # drop the stdin-shell fallback — the quoted text fed to the shell stays text (rc 0), and the
 # plain-cwd stdin leg loses its unknown target (rc 0). Covers every D1 / D3 form.
 sedp <<'SED'
-s/^  if \[ "\$STDIN_SH" = 1 \] && \[ "\$fall" = 0 \]; then$/  if false; then/
+s/^  if \[ "\$STDIN_SH" = 1 \] && \[ "\$reread" = 0 \]; then$/  if false; then/
 SED
 qa_mut "stdin shell fallback (D1)" "$SEDP" \
   "0|$RQ|$RQ|$L_SH1" "0|$RQ|$RQ|$L_SH2" "0|$RQ|$RQ|$L_SH3" "0|$RQ|$RQ|$L_SH4" "0|$RQ|$RQ|$L_SH5" \
-  "0|$RQ|$RQ|$L_SH6" "0|$RQ|$RQ|$L_SH7" "0|$RQ|$RQ|$L_SH8" "0|$RQ|$QPLAIN|echo hi | sh; git push"
+  "0|$RQ|$RQ|$L_SH6" "0|$RQ|$RQ|$L_SH7" "0|$RQ|$RQ|$L_SH8" "0|$RQ|$QPLAIN|echo hi | sh; git push" \
+  "0|$RQ|$RQ|$L_PS1" "0|$RQ|$RQ|$L_FD1" "0|$RQ|$RQ|$L_SB1" "0|$RQ|$RQ|$L_SB3" \
+  "0|$RQ|$RQ|$L_RF1" "0|$RQ|$RQ|$L_RF2" "0|$RQ|$RQ|$L_RF3" "0|$RQ|$RQ|$L_RF4"
 # D1, each detection on its own: `-s` (its operand `a` then reads as a script file), an operand that
 # names stdin, and the `source` / `.` arm
 sedp <<'SED'
@@ -1067,7 +1097,7 @@ s/^          -\*s\*|+\*s\*) sin=1; j=\$((j + 1)) ;;/          -*s*|+*s*) j=$((j 
 SED
 qa_mut "stdin shell: -s (D1)" "$SEDP" "0|$RQ|$RQ|$L_SH3"
 sedp <<'SED'
-s/^      case "\${words\[\$j\]:-}" in \/dev\/stdin|\/dev\/fd\/0|-) sin=1 ;; esac.*$/      :/
+s/^      operand_is_stdin "\${words\[\$j\]:-}" && sin=1 .*$/      :/
 SED
 qa_mut "stdin shell: /dev/stdin operand (D1)" "$SEDP" "0|$RQ|$RQ|$L_SH4" "0|$RQ|$RQ|$L_SH12"
 # D3: an operand after a shell behind xargs is still fed from stdin
@@ -1090,6 +1120,43 @@ sedp <<'SED'
 s/^        \[ "\$w" = xargs \] && via_xargs=1.*$/        :/
 SED
 qa_mut "stdin shell: xargs … sh -c {} (D3)" "$SEDP" "0|$RQ|$RQ|$L_SH8"
+# a `#` the shell does not read as a comment. Three rules overlap: a space / tab in an unquoted ${…} is
+# complex, a `#` inside an unclosed `(` falls back, and a skipped comment holding `)` / `}` falls back.
+# Each control drops the `)` / `}` rule plus ONE other, so each of the other two is shown load-bearing.
+sedp <<'SED'
+/^                   ')'|'}') SCAN_FALL=1 ;;$/d
+/^      ' '|'	') \[ "\$u" = u \] && return 0 ;;/d
+SED
+qa_mut "comment in an unquoted \${…} trusted" "$SEDP" \
+  "0|$RQ|$RQ|$L_CB1" "0|$RQ|$RQ|$L_CB2" "0|$RQ|$RQ|$L_CB3" "0|$RQ|$RQ|$L_CB4"
+sedp <<'SED'
+/^                   ')'|'}') SCAN_FALL=1 ;;$/d
+/^               \[ "\$pd" -gt 0 \] && SCAN_FALL=1$/d
+SED
+qa_mut "comment in an unclosed ( trusted" "$SEDP" "0|$RQ|$RQ|$L_CA1" "0|$RQ|$RQ|$L_CA2"
+# a source / shell operand naming a pipe or fd read as a script file again (the old /dev/stdin set)
+sedp <<'SED'
+s/^  case "\$1" in ""|=\*|-|\/dev\/stdin|\/dev\/fd\/\*|\/proc\/\*\/fd\/\*) return 0 ;; esac$/  case "$1" in -|\/dev\/stdin|\/dev\/fd\/0) return 0 ;; esac/
+SED
+qa_mut "stdin shell: pipe / fd operand (D1)" "$SEDP" "0|$RQ|$RQ|$L_FD1" "0|$RQ|$RQ|$L_FD2" "0|$RQ|$RQ|$L_FD3"
+# a substitution argument to eval / a shell read as text again
+sedp <<'SED'
+s/^seg_feeds_code() {$/seg_feeds_code() { return 0/
+SED
+qa_mut "stdin shell: substitution argument (D1)" "$SEDP" \
+  "0|$RQ|$RQ|$L_SB1" "0|$RQ|$RQ|$L_SB3" "0|$RQ|$RQ|$L_SB4"
+# both: `source <( … )` / `=( … )` is caught by either the empty / `=` operand or the trailing `<` / `=`
+sedp <<'SED'
+s/^seg_feeds_code() {$/seg_feeds_code() { return 0/
+s/^  case "\$1" in ""|=\*|-|\/dev\/stdin|\/dev\/fd\/\*|\/proc\/\*\/fd\/\*) return 0 ;; esac$/  case "$1" in -|\/dev\/stdin|\/dev\/fd\/0) return 0 ;; esac/
+SED
+qa_mut "stdin shell: process substitution (D1)" "$SEDP" "0|$RQ|$RQ|$L_PS1" "0|$RQ|$RQ|$L_PS2" "0|$RQ|$RQ|$L_PS3"
+# the stdin re-read skipped once the command fell back (the old condition) — every composition escapes
+sedp <<'SED'
+s/^  if \[ "\$STDIN_SH" = 1 \] && \[ "\$reread" = 0 \]; then$/  if [ "$STDIN_SH" = 1 ] \&\& [ "$fall" = 0 ]; then/
+SED
+qa_mut "stdin re-read in fallback mode (D1)" "$SEDP" \
+  "0|$RQ|$RQ|$L_RF1" "0|$RQ|$RQ|$L_RF2" "0|$RQ|$RQ|$L_RF3" "0|$RQ|$RQ|$L_RF4"
 # AC5: compare HEAD against an empty value for every marker — the parenthesised publishes are denied,
 # so they were allowed by the marker (publish found, HEAD matched), never by going undetected
 sedp <<'SED'

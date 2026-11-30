@@ -70,6 +70,20 @@ The parenthesised rows now return what the parenthesis-free control returns, and
 | (#1030 setting) `gh pr create --title "${T:-fix}" --body b` | 0 | 0 |
 | (#1030 setting) `cat <<EOF >f<newline>body<newline>EOF<newline>git push -u origin guppy-br` | 0 | 0 |
 
+Review iteration 1 (the run checkout, live run, no marker; the middle column is the branch before the
+fix, bash 5 and `/bin/bash` 3.2 alike):
+
+| command | branch rc before the fix | new rc |
+|---|---|---|
+| `echo ${x:- #}; git push` (also a tab, `${x:-a #b}`, `y=${x:- #}`) | 0 | 2 |
+| `(( x = 1 # 2 )); git push` / `echo $(( 1 # 2 )); git push` | 0 | 2 |
+| `source <(echo 'x; git push')` / `. <(…)` / zsh `source =(…)` | 0 | 2 |
+| `. /dev/fd/3 3<<<'x; git push'` / `bash /dev/fd/3 3<<<'…'` / `source /proc/self/fd/0 <<<'…'` | 0 | 2 |
+| `eval $(printf '%s' 'x; git push')` | 0 | 2 |
+| `bash -c "$(printf 'git push')"` / `bash -c $(printf 'git push')` (also rc 0 on eed9dfc) | 0 | 2 |
+| ``echo "x; git push" \| sh; echo `true` `` / `echo $'a'; echo "x; git push" \| sh` | 0 | 2 |
+| `echo \(; echo "git push" \| sh` / a here-doc, then `echo "x; git push" \| sh` | 0 | 2 |
+
 Two notes on this table:
 
 - **The `xargs` row (D3).** The plan review recorded this as rc 2 on the base commit, but the measured value
@@ -184,6 +198,31 @@ it reads as "not a command", so each way that could fail open is pinned. Each cl
      - Controls: `comment read for quotes`, `escaped quote opens a quote`, `here-doc read quote-aware`.
    - A `<<<` here-string is read quote-aware (control: `here-string falls back`), and a `<<` here-doc adds
      no unknown target of its own (control: `here-doc adds an unknown target`).
+4. **A `#` the shell does not read as a comment falls back (review iteration 1).**
+   - Inside `${…}` and inside `(( … ))` / `$(( … ))` the shell reads a word-initial `#` as text, so a
+     push on the same line runs. Three overlapping rules fall back for it: an unquoted `${…}` whose body
+     holds a space or tab is complex, a word-initial `#` inside an unclosed `(` is untrusted, and a
+     skipped comment whose text holds `)` or `}` is untrusted. `$#`, `${#x}`, `${x#y}` and a mid-word `#`
+     are no comment start, and the push after them is found.
+     - Legs: `AC9: a # the shell does not read as a comment, then a push -> denied` and
+       `AC9: a # that is no comment start, then a push -> denied`.
+     - Controls: the `)` / `}` rule alone catches every leg, so it has no control of its own. Each control
+       drops it plus ONE other rule: `comment in an unquoted ${…} trusted` (drops the space / tab rule)
+       and `comment in an unclosed ( trusted` (drops the unclosed-`(` rule).
+5. **Code fed through a pipe, an fd or a substitution is a stdin shell (review iteration 1).**
+   - A source / `.` / shell operand that is empty (a dropped `<( … )`), starts with `=` (zsh `=( … )`),
+     or names `/dev/fd/<n>` or `/proc/<pid>/fd/<n>` sets STDIN_SH. So does an eval / source / shell
+     segment that ends where a substitution was cut out of it (`eval $( … )`, `bash -c "$( … )"`).
+     - Legs: `AC8/D1: code fed through a pipe, an fd or a substitution -> denied`.
+     - Controls: `stdin shell: pipe / fd operand (D1)`, `stdin shell: substitution argument (D1)`, and
+       `stdin shell: process substitution (D1)`, which drops both rules because either one catches
+       `source <( … )` / `=( … )`. `stdin shell fallback (D1)` also covers these legs.
+   - The quote-cut re-read runs whenever a stdin shell was seen, also when the command already fell back
+     for a backtick, a `$'…'`, an escaped paren or a `<<` here-doc. A fourth argument marks the re-read so
+     it never re-reads its own string.
+     - Legs: `AC8/D1: a stdin shell in a command that fell back -> denied`.
+     - Controls: `stdin re-read in fallback mode (D1)` (restores the old `fall = 0` condition), and
+       `stdin shell fallback (D1)` also covers these legs.
 
 The fallback can only ADD cuts, segments, publishes and unknown targets compared with the scanner. An
 unknown target is in scope of every live run in the repo, so a wrong guess in the fallback can deny but
@@ -198,3 +237,6 @@ never allow.
   `bash`/`sh`/`zsh`/`dash`/`ksh -c` or `eval` (`watch`, `su -c`, `script -c`, `flock -c`, `ssh`, `trap '…'`)
   is read as text. Such a string with no separator in it already was: `trap "x; git push" EXIT` returns
   rc 0 on both the base commit and the new guard.
+- **Shells the guard does not name.** Only the basenames `bash`, `sh`, `zsh`, `dash` and `ksh` are
+  unwrapped or detected as stdin shells. `busybox sh`, `find -exec sh -c '…'`, and other shells such as
+  `fish`, `mksh` or `tcsh` (also when fed on stdin) are read as text.
