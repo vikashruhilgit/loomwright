@@ -1,26 +1,42 @@
 # ==================================================================================================
-# lane-status [<parent_runfile>] [--json] [--watch] [--leaks [--snapshot]] [--resources] [--tokens]
-#             [--refresh-readiness] [--keep-awake] [--inbox] [--verbose]
+# lane-status [<parent_runfile>] [--json] [--watch] [--leaks [--snapshot]] [--resources [--json]] [--tokens]
+#             [--refresh-readiness] [--keep-awake] [--inbox [--json]] [--verbose]
+# lane-status --list [--json] [--root <dir>] [--all]
 # The plain view (no mode flag) is terse: the header line plus each lane's first line
 # (_lanes_render_terse); `--verbose` prints the full _lanes_render view, which `--watch` always shows.
 # Both plain views (so every `--watch` frame) end with ONE pointer line to the backlog board:
 # `backlog: every requirement item's state — run /backlog`.
-# Mode flags (--json, --inbox, --leaks, --resources, --tokens) ignore --verbose and print no pointer.
+# Mode flags (--json, --inbox, --leaks, --resources, --tokens, --list) ignore --verbose and print no pointer.
+# `--json` adds run_status / active / park_reason (_lanes_run_state_json) after `lanes`; with --inbox or
+# --resources it selects that view's JSON form (_lanes_inbox_json, _lanes_resources_json); --tokens ignores it.
+# `--list` needs no lane table (_lanes_list); `--root` / `--all` without `--list`, or `--list` with a
+# <parent_runfile>, is a usage error (exit 2).
 lanes_status() {
-  local rf="" json=0 watch=0 leaks=0 snap=0 res=0 tok=0 ka=0 refresh=0 inbox=0 verbose=0
+  local rf="" json=0 watch=0 leaks=0 snap=0 res=0 tok=0 ka=0 refresh=0 inbox=0 verbose=0 list=0 root="" rootset=0 all=0
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --inbox) inbox=1 ;;
       --json) json=1 ;; --watch) watch=1 ;; --leaks) leaks=1 ;; --snapshot) leaks=1; snap=1 ;;
       --resources) res=1 ;; --tokens) tok=1 ;; --keep-awake) ka=1 ;; --refresh-readiness) refresh=1 ;;
       --verbose) verbose=1 ;;
+      --list) list=1 ;; --all) all=1 ;;
+      --root) [ "$#" -ge 2 ] || { echo "usage: lane-status --list [--json] [--root <dir>] [--all] — --root needs a value" >&2; return 2; }
+              root="$2"; rootset=1; shift ;;
       -*) echo "lane-status: unknown flag '$1'" >&2; return 2 ;;
       *) [ -z "$rf" ] || { echo "lane-status: unexpected argument '$1'" >&2; return 2; }; rf="$1" ;;
     esac
     shift
   done
+  if [ "$list" = 1 ]; then
+    case "$rf" in ?*) echo "usage: lane-status --list [--json] [--root <dir>] [--all]" >&2; return 2; ;; esac
+    [ "$rootset" = 1 ] || root="$PWD"
+    _lanes_list "$root" "$all" "$json"; return 0
+  fi
+  if [ "$rootset" = 1 ] || [ "$all" = 1 ]; then
+    echo "usage: lane-status --list [--json] [--root <dir>] [--all] — --root and --all need --list" >&2; return 2
+  fi
   if [ "$watch" = 1 ]; then _lanes_watch "$rf"; return 0; fi
-  local table parent primary doc tab lane path ts
+  local table parent primary doc tab lane path ts rst out
   if ! table="$(_lanes_table_for "$rf")"; then
     if [ "$leaks" = 1 ]; then
       # §14 step 5 takes the wave-start snapshot BEFORE step 6's first lane-create, so no lane table
@@ -31,15 +47,20 @@ lanes_status() {
       fi
       lanes_leaks "$LP_PRIMARY" "$LP_PARENT" "$snap"; return $?
     fi
-    if [ "$json" = 1 ]; then
-      jq -n -c --argjson m "$(_lanes_machine_json)" '{schema_version: 1, parent_run_id: null, machine: $m, lanes: []}'
+    if [ "$json" = 1 ] && [ "$res" = 1 ]; then _lanes_resources_json "" ""
+    elif [ "$json" = 1 ] && [ "$tok" = 0 ] && [ "$inbox" = 1 ]; then printf '%s\n' '{"schema_version":1,"parent_run_id":null,"questions":[]}'
+    elif [ "$json" = 1 ]; then
+      jq -n -c --argjson m "$(_lanes_machine_json)" '{schema_version: 1, parent_run_id: null, machine: $m, lanes: []}' \
+        | jq -c --argjson rst "$(_lanes_run_state_json "$rf")" '. + $rst'
     else echo "lane-status: no lane table (${rf:-none found}) — no lanes"; fi
     return 0
   fi
   parent="$(basename "$table" .lanes)"; primary="$(cd "$(dirname "$table")/../.." && pwd -P)"
   [ "$leaks" = 1 ] && { lanes_leaks "$primary" "$parent" "$snap"; return $?; }
+  [ "$res" = 1 ] && [ "$json" = 1 ] && { _lanes_resources_json "$primary" "$parent"; return 0; }
   [ "$res" = 1 ] && { _lanes_resources "$primary" "$parent"; return 0; }
   [ "$tok" = 1 ] && { _lanes_tokens "$table" "$primary" "$parent"; return 0; }
+  [ "$inbox" = 1 ] && [ "$json" = 1 ] && { _lanes_inbox_json "$table" "$parent"; return 0; }
   [ "$inbox" = 1 ] && { _lanes_inbox "$table"; return 0; }
   [ "$ka" = 1 ] && _lanes_keep_awake_start
   if [ "$refresh" = 1 ]; then
@@ -53,11 +74,115 @@ lanes_status() {
   fi
   doc="$(_lanes_status_doc "$table" "$parent" "$primary")"
   if [ -z "$doc" ]; then echo "lane-status: unknown — status unreadable"; return 0; fi
-  if [ "$json" = 1 ]; then printf '%s\n' "$doc"; elif [ "$verbose" = 1 ]; then _lanes_render "$doc"; else _lanes_render_terse "$doc"; fi
+  if [ "$json" = 1 ]; then
+    rst="$(_lanes_run_state_json "$primary/.supervisor/automate/$parent.md")"
+    out="$(jq -c --argjson rst "$rst" '. + $rst' <<<"$doc" 2>/dev/null)"
+    printf '%s\n' "${out:-$doc}"
+  elif [ "$verbose" = 1 ]; then _lanes_render "$doc"; else _lanes_render_terse "$doc"; fi
   # The backlog pointer: printed HERE, after the renderer (never inside _lanes_render / _lanes_render_terse,
   # whose byte goldens stay untouched), on the two plain views only — `--json` stays byte-identical for its
   # machine readers. A pointer, not a read: it makes no backlog call.
   [ "$json" = 1 ] || printf '%s\n' "backlog: every requirement item's state — run /backlog"
+  return 0
+}
+
+# _lanes_rf_status <runfile> — its first `## Status:` line's value, trimmed; nothing when absent / unreadable.
+_lanes_rf_status() {
+  awk '/^## Status:/ { v = $0; sub(/^## Status:[[:space:]]*/, "", v); sub(/[[:space:]]+$/, "", v); print v; exit }' "${1:-/dev/null}" 2>/dev/null
+}
+
+# _lanes_run_state_json <parent_runfile> — {run_status, active, park_reason}: run_status = its `## Status`
+# value when running | done | paused, else null (not a readable *.md, or any other value — never guessed);
+# active iff running; park_reason = `## Current`'s pause_reason while paused (`-` / null ⇒ null), else null.
+# Always prints one object (fail-SAFE).
+_lanes_run_state_json() {
+  local f="${1:-}" st="" rsj=null pa=-
+  case "$f" in *.md) [ -f "$f" ] && [ -r "$f" ] && st="$(_lanes_rf_status "$f")" ;; esac
+  case "$st" in running|done|paused) rsj="\"$st\""; pa="$(_lanes_runfile_fields "$f" | cut -f2)" ;; esac
+  jq -n -c --argjson rsj "$rsj" --arg pa "$pa" '{run_status: $rsj, active: ($rsj == "running"),
+    park_reason: (if $rsj == "paused" and $pa != "-" and $pa != "null" and $pa != "" then $pa else null end)}' 2>/dev/null \
+    || printf '%s' '{"run_status":null,"active":false,"park_reason":null}'
+}
+
+# _lanes_list <root> <all 0|1> <json 0|1> — `lane-status --list`: one {parent_run_id, run_file, status,
+# run_started_at} per coordinator run file under <root>/.supervisor/automate/ (an `# Automate Run:` title AND a
+# `- parallel: <N>` line inside `## Run Config`), newest run_started_at first (nulls last, ties by id
+# descending); running / paused runs only unless <all>. status: its `## Status` value (outside the enum ⇒
+# null); run_started_at: _lanes_run_started_at, the value `lane-status --json` reports, else null. Text form:
+# `<parent_run_id> <status|-> <run_started_at|-> <run_file>` per run. Fail-SAFE: no / unreadable dir ⇒ `[]`.
+_lanes_list() {
+  local d="" f rows="" st rs allj=false out
+  [ "$2" = 1 ] && allj=true
+  [ -n "$1" ] && d="$(cd "$1" 2>/dev/null && pwd -P)" && d="$d/.supervisor/automate"
+  [ -n "$d" ] && [ -d "$d" ] || { [ "$3" = 1 ] && printf '[]\n'; return 0; }
+  for f in "$d"/*.md; do
+    [ -f "$f" ] || continue
+    env LC_ALL=C awk '{ l = $0; if (NR == 1 && substr(l, 1, 3) == "\357\273\277") l = substr(l, 4) }
+      l ~ /^ ? ? ?#[[:blank:]]*[Aa][Uu][Tt][Oo][Mm][Aa][Tt][Ee][[:blank:]]+[Rr][Uu][Nn][[:blank:]]*:/ { t = 1 }
+      /^## / { c = ($0 ~ /^## Run Config[[:space:]]*$/); next }
+      c && /^- parallel:[[:space:]]*[0-9]+([[:space:]]|$)/ { p = 1 }
+      END { exit !(t && p) }' "$f" 2>/dev/null || continue
+    st="$(_lanes_rf_status "$f")"; case "$st" in running|done|paused) ;; *) st="" ;; esac
+    rs="$(_lanes_run_started_at "$f")"
+    rows="$rows$(jq -n -c --arg id "$(basename "$f" .md)" --arg f "$f" --arg st "$st" --arg rs "$rs" '{parent_run_id: $id,
+      run_file: $f, status: (if $st == "" then null else $st end), run_started_at: (if $rs == "" then null else $rs end)}' 2>/dev/null)
+"
+  done
+  out="$(printf '%s' "$rows" | jq -s -c --argjson all "$allj" '[.[] | select($all or .status == "running" or .status == "paused")]
+    | sort_by(.run_started_at // "", .parent_run_id) | reverse' 2>/dev/null)"
+  [ -n "$out" ] || out='[]'
+  if [ "$3" = 1 ]; then printf '%s\n' "$out"
+  else jq -r '.[] | "\(.parent_run_id) \(.status // "-") \(.run_started_at // "-") \(.run_file)"' <<<"$out" 2>/dev/null; fi
+  return 0
+}
+
+# _lanes_inbox_json <table> <parent> — `lane-status --inbox --json`: {schema_version: 1, parent_run_id,
+# questions: [{lane, tool_use_id, question, asked_at, header, options}]}, one entry per question from the text
+# view's rows (_lanes_inbox_rows) in its order; an unreadable question file is ONE entry with question / header
+# null and options []; asked_at null where the text prints `unknown`; options = the label strings.
+# Fail-SAFE: rows that do not parse ⇒ `questions: null` (unknown), exit 0.
+_lanes_inbox_json() {
+  local rows; rows="$(_lanes_inbox_rows "$1")"
+  printf '%s' "$rows" | jq -s -c --arg p "$2" 'sort_by(.at, .lane, .id)
+    | {schema_version: 1, parent_run_id: $p, questions: [.[] | . as $r
+        | ($r.qs | if length == 0 then [{question: null, header: null, options: []}] else . end)[]
+        | {lane: $r.lane, tool_use_id: $r.id, question: (.question // null),
+           asked_at: (if $r.at == "unknown" then null else $r.at end), header: (.header // null),
+           options: [.options[]?.label // empty | tostring]}]}' 2>/dev/null \
+    || jq -n -c --arg p "$2" '{schema_version: 1, parent_run_id: $p, questions: null}'
+  return 0
+}
+
+# _lanes_resources_json <primary> <parent> — `lane-status --resources --json`: {schema_version: 1,
+# parent_run_id, latest: {ts, machine: {k: v}, lanes: {"L<n>": {k: v}}}, peak: {k: v}} split exactly as
+# _lanes_resources splits its text (the same lane-key regex, the same peak rule); a value that parses as a
+# JSON number is a number. No / empty fleet.log ⇒ latest / peak null + `reason` (the text's wording); an
+# empty <parent> (no lane table) ⇒ parent_run_id null, reason "no lane table". Fail-SAFE: exit 0.
+_lanes_resources_json() {
+  local f="" why="" last="" out
+  if [ -z "$2" ]; then why="no lane table"
+  else f="$1/.supervisor/automate/$2.fleet.log"; [ -s "$f" ] || why="no fleet.log ($f)"; fi
+  if [ -z "$why" ]; then
+    last="$(tail -1 "$f")"
+    out="$(jq -n -R -c --arg p "$2" --arg last "$last" '
+      def num: (tonumber? // .);
+      def lanekey: test("(^|[_.])L[0-9]+([_.]|$)");
+      def toks: [splits("[ \t]+") | select(. != "")];
+      def kv: {k: sub("=.*"; ""), v: sub("^[^=]*="; "")};
+      def lead: capture("^(?<n>[0-9]+(\\.[0-9]+)?)").n | tonumber;
+      ($last | toks) as $t | [$t[1:][] | kv] as $kvs
+      | {schema_version: 1, parent_run_id: $p,
+         latest: {ts: ($t[0] // null),
+           machine: (reduce ($kvs[] | select(.k | lanekey | not)) as $x ({}; .[$x.k] = ($x.v | num))),
+           lanes: (reduce ($kvs[] | select(.k | lanekey)) as $x ({}; .[$x.k | capture("(?<l>L[0-9]+)").l][$x.k] = ($x.v | num)))},
+         peak: (reduce (inputs | toks | .[1:][] | kv | select(.v | test("^[0-9]+(\\.[0-9]+)?"))) as $x ({};
+             if has($x.k) | not then .[$x.k] = $x.v elif ($x.v | lead) > (.[$x.k] | lead) then .[$x.k] = $x.v else . end)
+           | with_entries(.value |= num))}' "$f" 2>/dev/null)"
+    [ -n "$out" ] && { printf '%s\n' "$out"; return 0; }
+    why="fleet.log unreadable ($f)"
+  fi
+  jq -n -c --arg p "$2" --arg why "$why" '{schema_version: 1, parent_run_id: (if $p == "" then null else $p end),
+    latest: null, peak: null, reason: $why}'
   return 0
 }
 

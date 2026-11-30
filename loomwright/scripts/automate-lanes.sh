@@ -70,11 +70,14 @@
 #   lane-status [<parent_runfile>] [--json] [--watch] [--refresh-readiness] [--keep-awake] [--verbose]
 #        default: the header line plus one line per lane (state, item, PR, path); --verbose (and --watch)
 #        adds wave PRs, the policy-answer digest, steps, progress, last 3 actions, questions, CI slot,
-#        readiness, machine and keep-awake lines; both plain views end with one `backlog:` pointer line
-#   lane-status [<parent_runfile>] --inbox               every lane's pending HUMAN questions, one list,
+#        readiness, machine and keep-awake lines; both plain views end with one `backlog:` pointer line;
+#        --json also carries the parent run's run_status / active / park_reason
+#   lane-status [<parent_runfile>] --inbox [--json]      every lane's pending HUMAN questions, one list,
 #        oldest asked_at first (a policy-answered question has an answer file, so it is not listed)
 #   lane-status [<parent_runfile>] --leaks [--snapshot]  Validation 5 leak check vs the wave-start snapshot
-#   lane-status [<parent_runfile>] --resources | --tokens  latest fleet.log line + peak | per-lane + parent tokens
+#   lane-status [<parent_runfile>] --resources [--json] | --tokens  latest fleet.log line + peak | per-lane + parent tokens
+#   lane-status --list [--json] [--root <dir>] [--all]   every coordinator run under <root> (default: the
+#        current directory), newest first: running / paused only, every one with --all
 #   lane-feed <lane_dir|L<n>> [--follow]                 readable narration of the lane's stream log
 #   lane-readiness <lane_dir|L<n>>                       write <run_id>.merge-readiness.md (advisory, never merges)
 #   validation-gate <runfile> <item> <pr_url> [--waive <n> --words <text>]   READY-park gate (lane AND
