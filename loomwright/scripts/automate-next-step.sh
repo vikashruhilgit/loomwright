@@ -125,7 +125,10 @@
 #   resume-continue the start's `closeout-others` record lines, its `leftover` rows through the leftover
 #               gate (a `run_lock_held` row is not a leftover), then PICK
 #   pick        `--start pick`: the run-lock acquire FIRST (`run_lock_held` ⇒ park, nothing else touched;
-#               `run_lock_degraded` ⇒ one note), then `## Status: running`
+#               `run_lock_degraded` ⇒ one note), then `## Status: running`. A refusal held by this run's own
+#               closeout (`run_lock_held owner=automate-closeout:<run_id> …`) is waited out first: up to 12
+#               more acquires, NEXT_STEP_LOCK_RETRY_SECONDS apart, each refusal re-read; any other holder parks
+#               at once, and the own closeout still holding after the 12th parks the same way
 #   lane-guard  `pick-guard <automate_dir>`: anything but `ok` ⇒ the `live_lane` park
 #   phase-guard fresh phases only (no `--inline-phases`): `phase-check`: anything but `ok` (or a session
 #               id phase-launch cannot carry) ⇒ the `phase_relay_unavailable` park, lock released
@@ -198,7 +201,8 @@
 #   leftover    the close-out leftover gate (AUT-LEFTOVER ask, or the closeout_leftover park); after a
 #               superseded close-out it goes on to awaiting-go, else to checkoff
 #   checkoff    CHECK OFF + its Progress line
-#   terminate   the two exits: `## Status: done` (trail-pr --reason done + the `process registry:` line
+#   terminate   the two exits: `## Status: done` (`current-set --pause-reason null`, then trail-pr --reason
+#               done + the `process registry:` line
 #               + the dry sweep line, then trail-pr --settle: the run file re-pushed alone, its line on
 #               stderr) or the limit_reached park; otherwise `{"do":"done","status":"running"}`
 #               (next PICK)
@@ -246,7 +250,9 @@
 #                                                   always runs the real script (a scratch root without a
 #                                                   lock reads run_lock_clear; legs that need a held lock
 #                                                   take a real one)
-#   NEXT_STEP_LOCK_RETRY_SECONDS  pause between the 3 retries of a refused post-release acquire (5)
+#   NEXT_STEP_LOCK_RETRY_SECONDS  pause between the 3 retries of a refused post-release acquire, and
+#                                 between PICK's up to 12 retries while this run's own closeout holds the
+#                                 lock (5; ~60 s at most at PICK)
 #   `gh` (LOOMWRIGHT_GH_BIN overrides it, as in every helper) — the drain spawn's head-sha read and
 #   learning-emit's one `gh pr view <pr> --json files,additions,deletions,changedFiles` fetch (a
 #   failure degrades to `[]` / 0 — learning-emit's own documented degraded line); tests stub it on PATH
@@ -1604,6 +1610,22 @@ ns_lock_capture() { # the PICK acquire, its stdout + stderr (run_lock_held / run
     bash "$HERE/run-lock.sh" acquire --owner "automate:$RUN_ID" ${a:+"$a" "$SID"} </dev/null 2>&1
   fi
 }
+# ns_pick_wait — PICK's bounded wait on this run's OWN merge-watcher closeout, which holds the run lock for
+# seconds as `automate-closeout:<run_id>`: up to 12 more acquires, NEXT_STEP_LOCK_RETRY_SECONDS apart (~60 s at
+# the default 5), each refusal re-read; any other holder or refusal stops it at once (no retry). Sets ns_pick's
+# own `out` / `rc` (bash's dynamic scope); a refusal still standing after it is the run_lock_held park.
+ns_pick_wait() {
+  local i=0
+  while [ "$rc" -ne 0 ] && [ "$i" -lt 12 ]; do
+    case "$(printf '%s\n' "$out" | grep -m1 '^run_lock_held ' || true)" in
+      "run_lock_held owner=automate-closeout:$RUN_ID "*) ;;
+      *) return 0 ;;
+    esac
+    i=$((i + 1)); sleep "${NEXT_STEP_LOCK_RETRY_SECONDS:-5}"
+    out="$(ns_lock_capture)"; rc=$?
+  done
+  return 0
+}
 ns_next_item() { # the first `- [ ]` Queue row (top-down)
   ns_section '## Queue' | sed -n 's/^- \[ \] //p' | head -n 1 | sed 's/[[:space:]][[:space:]]*#.*$//; s/[[:space:]]*$//'
 }
@@ -1806,10 +1828,12 @@ ns_pick() {
   ns_claim_init; [ -n "$NS_EMIT" ] && return 0
   if [ "$(st once_pk_lock)" != true ]; then
     out="$(ns_lock_capture)"; rc=$?
+    [ "$rc" -eq 0 ] || ns_pick_wait   # ns-pick: own-closeout wait
     if [ "$rc" -ne 0 ]; then
       l="$(printf '%s\n' "$out" | grep -m1 '^run_lock_held ' || true)"
       [ -n "$l" ] || l="run_lock_held (run-lock.sh acquire exited $rc: $(printf '%s\n' "$out" | head -n 1))"
-      # another run / process holds it: park, nothing else touched, nothing released (it is not ours)
+      # another run / process holds it (or this run's own closeout past the wait's bound): park, nothing else
+      # touched, nothing released (it is not ours)
       ns_run_park pick run_lock_held "$(ns_ts) $l" 0 "the run lock is held ($l) — parked run_lock_held; --resume once it is free (run-lock.sh --force-unlock is human-only)"
       return
     fi
@@ -3821,6 +3845,9 @@ ns_terminate() {
   ns_count_ok "$n" || { ns_err "terminate: remaining printed '$n', not a count"; NS_RC=1; return 1; }
   if [ "$n" = 0 ]; then
     ns_status done || return 1
+    # a done run carries no park reason (a run-level `run_lock_held` left by an earlier park included);
+    # written before the trail push, so the pushed run file already reads null
+    ns_call_writer current-set "$RF" --pause-reason null || return 1   # ns-done: pause_reason reset
     tl="$(bash "$H" trail-pr "$RF" --reason done 2>/dev/null | tail -n 1)"
     [ -n "$tl" ] && { ns_progress "$(ns_ts) $tl" || return 1; }
     # ONE `process registry:` line (proc-registry.sh summary: read-only, one ps call) directly before the

@@ -1,15 +1,18 @@
 declare -F tal_pgrep >/dev/null && [ -n "${T:-}" ] && [ -d "$T" ] || { echo "${BASH_SOURCE[0]##*/}: run via test-automate-lanes.sh, never standalone (its kills need the suite's \$T)" >&2; exit 2; }
 # ---- EV: the Validation reader's evidence files (automate-lanes.d/evidence.sh) --------------------------------
 # A step the PR body leaves NOT-RUN is looked up in the docs/evidence/*.md files the PR adds or changes; only a
-# declared `Verdict: <PASS|FAIL|NOT-RUN> for Validation <n>` line (column 0, outside a fence) counts. Every leg
+# declared `Verdict: <PASS|FAIL|NOT-RUN> for [<item>] Validation <n>` line (column 0, outside a fence) counts —
+# labelled for the gated item, or unlabelled in a file the PR ADDED. Every leg
 # runs validation-gate (or lane-readiness) against its own `gh` stub, $T/ev-gh, through LOOMWRIGHT_GH_BIN:
 #   pr view <pr> --json body | body,headRefOid   the body in $EV_BODY
-#   pr view <pr> --json headRefOid,files         the changed paths in $EV_CHANGED, head $EV_SHA
+#   pr view <pr> --json headRefOid,files         the changed paths in $EV_CHANGED, head $EV_SHA; each file's
+#                                                changeType is ADDED, or the `=<TYPE>` after its path (`=-`: none)
 #   api repos/o/r/contents/docs/evidence?ref=$EV_SHA   the listing of $EV_TREE/docs/evidence/
 #   api -H 'Accept: application/vnd.github.raw' repos/o/r/contents/<path>?ref=$EV_SHA   the file's text
 # Any other call (another ref included) exits 1. EV_FAIL=view|list|read|body makes that call fail (body: both PR-body reads). Every call is
 # logged to $EV_CALLS. Groups: EV1 AC1 · EV2 AC2 · EV3 AC3 · EV4 AC4 · EV5 AC5 · EV6 AC6 · EV7 AC7 · EV8 AC8 ·
-# EV9 AC9 · EV10 AC10 (EV10i–k: an unreadable body is never looked up) · EV11 AC11 · EV12 no file lookup where none belongs · EV13 the brief's Pin mutations
+# EV9 AC9 · EV10 AC10 (EV10i–k: an unreadable body is never looked up) · EV11 AC11 · EV12 no file lookup where none belongs ·
+# EV14 the item scope (labelled lines, unlabelled only in an ADDED file, another item's line ignored) · EV13 the brief's Pin mutations
 # (each one-line mutant built from $SB, gated: anchor once, non-empty, differs, bash -n).
 EV="$T/ev7"; EVT="$T/ev7-tree"; mkdir -p "$EV/.supervisor/automate" "$EV/reqs" "$EVT/docs/evidence"
 EVRF="$EV/.supervisor/automate/ev.md"; EVPR=https://github.com/o/r/pull/7
@@ -25,7 +28,8 @@ echo "gh $*" >> "$EV_CALLS"
 if [ "$1 $2" = "pr view" ]; then
   case "$*" in
     *"--json headRefOid,files") [ "${EV_FAIL:-}" = view ] && exit 1
-      jq -n --rawfile c "$EV_CHANGED" --arg s "$EV_SHA" '{headRefOid: $s, files: [$c | split("\n")[] | select(. != "") | {path: ., additions: 1, deletions: 0}]}' ;;
+      jq -n --rawfile c "$EV_CHANGED" --arg s "$EV_SHA" '{headRefOid: $s, files: [$c | split("\n")[] | select(. != "") | split("=") as $p
+        | {path: $p[0], additions: 1, deletions: 0} + (($p[1] // "ADDED") as $t | if $t == "-" then {} else {changeType: $t} end)]}' ;;
     *"--json body,headRefOid") [ "${EV_FAIL:-}" = body ] && exit 1; jq -n --rawfile b "$EV_BODY" --arg s "$EV_SHA" '{body: $b, headRefOid: $s}' ;;
     *"--json body") [ "${EV_FAIL:-}" = body ] && exit 1; jq -n --rawfile b "$EV_BODY" '{body: $b}' ;;
     *) exit 1 ;;
@@ -57,7 +61,7 @@ ev_set() {
 }
 ev() { LOOMWRIGHT_GH_BIN="$T/ev-gh" LOOMWRIGHT_LANES_HELPERS="$HERE/automate-helpers.sh" bash "${EV_S:-$S}" validation-gate "$EVRF" "${1:-reqs/one.md}" "${2-$EVPR}" 2>&1; }
 ev_rows() { ( export LOOMWRIGHT_GH_BIN="$T/ev-gh"; . "${EV_S:-$S}"; d="$(mktemp -d)"; _lanes_validation_rows "$EV/$1" "$EV_BODY" 1 "$EVPR" "$d/ev"; rm -rf "$d" ) 2>/dev/null | cut -f1,4,5; }
-EVFIX=' — add `Verdict: PASS for Validation 2` and the fenced output to the step'"'"'s docs/evidence/ file in this PR'
+EVFIX=' — add `Verdict: PASS for one Validation 2` and the fenced output to the step'"'"'s docs/evidence/ file in this PR'
 EVOK='# Evidence (Validation 2)\n\nVerdict: PASS for Validation 2\n\n```\n$ run it\npassed: 3 failed: 0\n```\n'
 EVSHA7="${EV_SHA:0:7}"
 check "EV0 fixture: the stub answers the changed-file list" \
@@ -212,6 +216,65 @@ out="$(LOOMWRIGHT_GH_BIN="$T/ev-gh" LOOMWRIGHT_LANES_HELPERS="$HERE/automate-hel
 check "EV12d the waiver path reads no PR and no evidence file (no gh call)" "$out|$(wc -l < "$EV_CALLS" | tr -d ' ')" "validation-gate: waiver recorded — V2 Running system|0"
 cp "$T/ev-rf.bak" "$EVRF"
 
+# EV14: the item scope — only the gated item's lines count. EVSHARED is a shared file holding another story's
+# unlabelled V2 PASS + fenced output, then this item's unrun section (the shape that once passed on the other
+# story's verdict); the gated item is reqs/one.md (stem `one`).
+EVSHARED='# Live claim\n\n## Story 01\n\nVerdict: PASS for Validation 2\n\n```\n$ run it\npassed: 3 failed: 0\n```\n\n## Story 02 — drains\n\nV2 status: unrun\n'
+EVUNL='docs/evidence/x.md: unlabelled verdict in a file this PR does not add — name the item'
+EV14_WANT="validation-gate: unrun — V2 Running system: no evidence in the PR body; no changed docs/evidence/ file declares Validation 2 ($EVUNL)$EVFIX"
+ev_set '' 'docs/evidence/x.md=MODIFIED' "x.md=$EVSHARED"
+check "EV14 AC1 another story's unlabelled PASS in a file the PR MODIFIED ⇒ unrun naming the file, then the labelled remedy" "$(ev)" "$EV14_WANT"
+EV1L_WANT="validation-gate: ok — 1 running-system step(s) evidenced (V2 in docs/evidence/x.md)"
+ev_lv=""
+for lb in one reqs/one reqs/one.md ./reqs/one.md ./reqs/one; do
+  ev_set '' 'docs/evidence/x.md=MODIFIED' "x.md=${EVSHARED}\nVerdict: PASS for $lb Validation 2\n\n\`\`\`\n\$ live drain\ndrained: 1\n\`\`\`\n"
+  o="$(ev)"; [ "$o" = "$EV1L_WANT" ] || ev_lv="$ev_lv [$lb: $o]"
+done
+check "EV14b AC2 a line labelled for this item (stem, path, path.md, ./path) + fenced output in the MODIFIED file ⇒ ok naming the file" "${ev_lv:-none}" none
+ev_set '' 'docs/evidence/x.md=MODIFIED' "x.md=${EVSHARED}\nVerdict: PASS for one Validation 2\n\n\`\`\`\n\$ live drain\ndrained: 1\n\`\`\`\n"
+check "EV14c AC5 lane-readiness's V2 row agrees with the gate for the labelled line (PASS, the file named)" "$(ev_rd)" "  - V2 Running system: PASS — declared PASS with fenced output in docs/evidence/x.md"
+ev_set '' 'docs/evidence/x.md=MODIFIED' "x.md=$EVSHARED"
+rd="$(ev_rd)"; gv="$(ev)"
+check "EV14d AC5 lane-readiness's V2 row for the MODIFIED shared file: NOT-RUN with validation-gate's exact evidence text" \
+  "${rd#  - V2 Running system: NOT-RUN — }" "${gv#validation-gate: unrun — V2 Running system: }"
+EVOTHER_WANT="validation-gate: unrun — V2 Running system: no evidence in the PR body; no changed docs/evidence/ file declares Validation 2$EVFIX"
+EVOTHERP='# E\n\nVerdict: PASS for two Validation 2\n\n```\nran\n```\n'
+EVOTHERF='# E\n\nVerdict: FAIL for reqs/two.md Validation 2\n\n```\nboom\n```\n'
+ev_set '' 'docs/evidence/x.md' "x.md=$EVOTHERP"
+check "EV14e AC3 the only V2 line is labelled for another item (PASS) ⇒ it neither passes nor fails: unrun" "$(ev)" "$EVOTHER_WANT"
+ev_set '' 'docs/evidence/x.md' "x.md=$EVOTHERF"
+check "EV14f AC3 … labelled for another item (FAIL) ⇒ unrun, and no declared FAIL names it" "$(ev)" "$EVOTHER_WANT"
+ev_set '' 'docs/evidence/x.md=-' "x.md=$EVOK"
+check "EV14g AC4 no changeType in the PR's file list + an unlabelled PASS ⇒ it does not count (fail CLOSED)" "$(ev)" "$EV14_WANT"
+ev_set '' 'docs/evidence/x.md=RENAMED' "x.md=$EVOK"
+check "EV14h … a RENAMED file's unlabelled PASS does not count either" "$(ev)" "$EV14_WANT"
+ev_set '' 'docs/evidence/x.md=ADDED' "x.md=$EVOK"
+check "EV14i AC6 an explicitly ADDED file's unlabelled PASS + fenced output ⇒ ok exactly as before" "$(ev)" "$EV1L_WANT"
+ev_set '' 'docs/evidence/a.md docs/evidence/b.md=MODIFIED' "a.md=$EVOK" "b.md=# B\n\nVerdict: FAIL for one Validation 2\n\n\`\`\`\nboom\n\`\`\`\n"
+check "EV14j AC7 worst wins across this item's lines: a labelled FAIL outranks an ADDED file's unlabelled PASS" "$(ev)" \
+  "validation-gate: unrun — V2 Running system: no evidence in the PR body; docs/evidence/b.md: declared FAIL"
+ev_set '' 'docs/evidence/a.md docs/evidence/b.md' "a.md=$EVOK" "b.md=# B\n\nVerdict: FAIL for two Validation 2\n\n\`\`\`\nboom\n\`\`\`\n"
+check "EV14k AC7 … counting only this item's lines: another item's FAIL never outranks this item's PASS" "$(ev)" \
+  "validation-gate: ok — 1 running-system step(s) evidenced (V2 in docs/evidence/a.md)"
+ev_set '' 'docs/evidence/x.md=MODIFIED' "x.md=# E\n\nVerdict: PASS for elsewhere/one Validation 2\n\n\`\`\`\nran\n\`\`\`\n"
+check "EV14l the documented limit: a same-stem item in another folder shares the label (basename match)" "$(ev)" "$EV1L_WANT"
+# EV14m–o: a labelled line's fenced output is its own — a fence after it, before the next Verdict line.
+EV14M_WANT="validation-gate: unrun — V2 Running system: no evidence in the PR body; docs/evidence/x.md: declared but no output$EVFIX"
+ev_set '' 'docs/evidence/x.md=MODIFIED' "x.md=${EVSHARED}\nVerdict: PASS for one Validation 2\n\nIt ran fine.\n"
+check "EV14m a labelled PASS with no output of its own in the MODIFIED shared file ⇒ declared but no output (another story's fence never stands in)" "$(ev)" "$EV14M_WANT"
+ev_set '' 'docs/evidence/x.md=MODIFIED' "x.md=# E\n\nVerdict: PASS for two Validation 2\n\nVerdict: PASS for two Validation 3\n\n\`\`\`\nboth ran\n\`\`\`\n"
+check "EV14n labelled lines with only blank lines between share the fence that follows ⇒ ok naming each" "$(ev reqs/two.md)" \
+  "validation-gate: ok — 2 running-system step(s) evidenced (V2 in docs/evidence/x.md, V3 in docs/evidence/x.md)"
+ev_set '' 'docs/evidence/x.md=MODIFIED' "x.md=# E\n\nVerdict: PASS for one Validation 2\n\n## The repro\n\nRan it:\n\n\`\`\`\nok\n\`\`\`\n"
+check "EV14o a labelled line, then a heading and prose before its fence ⇒ ok (the fence is still its own)" "$(ev)" "$EV1L_WANT"
+ev_set '' 'docs/evidence/x.md=MODIFIED' "x.md=# E\n\nVerdict: PASS for one Validation 2\n\nVerdict: PASS for other Validation 2\n\n\`\`\`\nother ran\n\`\`\`\n"
+check "EV14p a labelled line, a blank, then ANOTHER item's line over one fence ⇒ declared but no output (a label change ends the group)" "$(ev)" "$EV14M_WANT"
+ev_set '' 'docs/evidence/x.md=MODIFIED' "x.md=# E\n\nVerdict: PASS for one Validation 2\n\nVerdict: PASS — story 02 reran\n\n\`\`\`\nstory 02 ran\n\`\`\`\n"
+check "EV14q a non-matching \`Verdict:\` line between a labelled line and the fence ⇒ declared but no output (any Verdict line ends the group)" "$(ev)" "$EV14M_WANT"
+ev_set '' 'docs/evidence/x.md=MODIFIED' "x.md=# E\n\nVerdict: PASS for reqs/two.md Validation 2\n\nVerdict: PASS for two Validation 3\n\n\`\`\`\nboth ran\n\`\`\`\n"
+check "EV14r … two spellings of one label (reqs/two.md, two) still group over one fence ⇒ ok naming each" "$(ev reqs/two.md)" \
+  "validation-gate: ok — 2 running-system step(s) evidenced (V2 in docs/evidence/x.md, V3 in docs/evidence/x.md)"
+
 # EV13: the brief's Pin mutations — each one-line edit turns its pin red.
 # ev_mut <name> <anchor (fixed string, must occur once in $SB)> <sed program> — the mutant's path, or nothing.
 ev_mut() {
@@ -244,3 +307,17 @@ ev_red "EV13g the readable-body guard removed (gh_ok) turns EV10j red (an unread
 ev_red "EV13f the gate's unrun line removed turns AL1 red (05's pin of the changed unrun text)" \
   "$(ev_mut unrun 'echo "$G unrun — V$n $title: $ev"; return 0' '/^    echo "\$G unrun — V\$n \$title: \$ev"; return 0$/d')" \
   "$AL1_WANT" 'VG_S="$EV_S" vg "$VGRF" reqs/pa16.md "$VGPR"'
+ev_red "EV13h the item-label match removed (# ev-label: item match) turns EV14b red" \
+  "$(ev_mut label '# ev-label: item match' '/# ev-label: item match$/d')" "$EV1L_WANT" \
+  "ev_set '' 'docs/evidence/x.md=MODIFIED' \"x.md=\${EVSHARED}\\nVerdict: PASS for reqs/one.md Validation 2\\n\\n\\\`\\\`\\\`\\nlive\\n\\\`\\\`\\\`\\n\"; ev"
+EVMUT_ADD="$(ev_mut added '# ev-added: unlabelled only in an ADDED file' '/# ev-added: unlabelled only in an ADDED file$/d')"
+ev_red "EV13i the ADDED-only rule removed (# ev-added) turns EV14 red (the MODIFIED shared file)" "$EVMUT_ADD" \
+  "$EV14_WANT" "ev_set '' 'docs/evidence/x.md=MODIFIED' \"x.md=\$EVSHARED\"; ev"
+ev_red "EV13i2 … and turns EV14g red (no changeType)" "$EVMUT_ADD" "$EV14_WANT" "ev_set '' 'docs/evidence/x.md=-' \"x.md=\$EVOK\"; ev"
+EVMUT_OTH="$(ev_mut other "# ev-other: another item's line ignored" "/# ev-other: another item's line ignored\$/d")"
+ev_red "EV13j another item's line counted (# ev-other removed) turns EV14e red (its PASS)" "$EVMUT_OTH" \
+  "$EVOTHER_WANT" "ev_set '' 'docs/evidence/x.md' \"x.md=\$EVOTHERP\"; ev"
+ev_red "EV13j2 … and turns EV14f red (its FAIL)" "$EVMUT_OTH" "$EVOTHER_WANT" "ev_set '' 'docs/evidence/x.md' \"x.md=\$EVOTHERF\"; ev"
+ev_red "EV13k the per-line fence removed (# ev-own-fence) turns EV14m red (another story's fence stands in)" \
+  "$(ev_mut ownfence "# ev-own-fence: a labelled line needs its own group's fence" "/# ev-own-fence: a labelled line needs its own group's fence\$/d")" "$EV14M_WANT" \
+  "ev_set '' 'docs/evidence/x.md=MODIFIED' \"x.md=\${EVSHARED}\\nVerdict: PASS for one Validation 2\\n\\nIt ran fine.\\n\"; ev"

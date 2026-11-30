@@ -1,0 +1,10 @@
+queue-checkoff "$RF" .supervisor/requirements/parallel-automate/18-backlog-board-and-right-size.md
+remaining "$RF"
+loop: sed 's/^## Status: running$/## Status: done/' "$RF" | bash "$H" runfile-write "$RF"
+current-set "$RF" --pause-reason null
+trail-pr "$RF" --reason done
+loop: bash "$H" progress-append "$RF" "2026-10-15T11:00:00Z $(cat "$PREV")"
+loop: LOOMWRIGHT_PROC_REGISTRY_DIR="$ROOT/.procs" bash "$(dirname "$H")/proc-registry.sh" summary
+loop: bash "$H" progress-append "$RF" "2026-10-15T11:00:01Z process registry: $(grep '^proc-registry: summary — ' "$PREV" | tail -n 1)"
+sweep --root "$ROOT"
+loop: bash "$H" progress-append "$RF" "2026-10-15T11:00:02Z sweep (dry run): $(grep '^sweep: summary — ' "$PREV" | tail -n 1)"

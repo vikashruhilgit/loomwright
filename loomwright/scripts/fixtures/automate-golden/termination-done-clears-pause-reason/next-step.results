@@ -1,0 +1,12 @@
+# next-step.results — termination-done-clears-pause-reason: how test-automate-next-step.sh drives this case through
+# automate-next-step.sh (grammar: the test's header). termination-queue-resolved seeded with a run-level
+# `- pause_reason: run_lock_held` (an earlier PICK park on this run's own closeout): the case checks off pa/18 as
+# its closeout does (a pre: write this segment's driver does not own), then the done exit (NEXT_STEP_FROM=terminate),
+# which must leave `- pause_reason: null`.
+pre: queue-checkoff "$RF" .supervisor/requirements/parallel-automate/18-backlog-board-and-right-size.md
+env: NEXT_STEP_FROM=terminate
+# the process registry pinned to an absent dir under the scratch root (both runners), so the done exit's
+# `process registry:` line is the deterministic 0-entry summary whatever registry the suite inherits
+env: LOOMWRIGHT_PROC_REGISTRY_DIR=$ROOT/.procs
+call:
+expect: done

@@ -213,3 +213,12 @@ if [ "$p19_a" = "- claim_holder: loomwright@p19-host/first" ] && [ "$p19_b" = "$
   ok "P19 (AC Holder): claim_holder written once by the first PICK, byte-identical across a --resume whose session env holds another holder (coordinator_holder: absent)"
 else no "P19 claim_holder across resume: first '$p19_a' then '$p19_b'; $(grep coordinator_holder "$CASE_RF"); rc $NC_RC ${NC_ERR:0:300}"; fi
 R_SEAMS="$WORK/seams.none"   # the shared no-seams file every other leg runs under
+
+# P20 — PICK's bounded wait on this run's OWN closeout (AC11 / AC12 / AC13); the legs live in the runner (part 10's
+# M8l / M8m mutants run them too)
+LEG_MSG=""
+if leg_pick_own_closeout "$DRIVER"; then ok "P20 (AC11): PICK's acquire refused by this run's own closeout (owner=automate-closeout:<run_id>), freed within the bound ⇒ acquired on the 4th try, ## Status: running, no run_lock_held line or pause_reason"
+else no "P20: $LEG_MSG"; fi
+LEG_MSG=""
+if leg_pick_bound_and_others "$DRIVER"; then ok "P20 (AC12/AC13): the own closeout past the bound ⇒ the run_lock_held park after 13 acquires; another run's automate: / automate-closeout: holder ⇒ the park at once, exactly ONE acquire"
+else no "P20 bound/others: $LEG_MSG"; fi
