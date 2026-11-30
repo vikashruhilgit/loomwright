@@ -96,7 +96,7 @@
 #     inherited (names from `pr-claim.sh seams`, the stub's CLAIMENV / STUB_ENV_NAMES lines), a lane's gate park
 #     run in the lane's env + one mutation per launcher
 #   EV the Validation reader's evidence files (automate-lanes.d/evidence.sh): a step a READABLE PR body leaves NOT-RUN
-#     reads PASS only from a declared `Verdict: PASS for Validation <n>` line + fenced output in a docs/evidence/*.md
+#     reads PASS only from the item's declared `Verdict: PASS for <item-stem> Validation <n>` line (unlabelled: only in a file the PR ADDED) + fenced output in a docs/evidence/*.md
 #     file the PR adds or changes (read at its head); FAIL words in output never decide a declared step; a body
 #     PASS / FAIL is final with no extra gh call; lane-readiness reads the same rows; unchanged / undeclared /
 #     not-a-pass / no-output files; every unreadable read fails CLOSED with the reason (an unreadable body is never

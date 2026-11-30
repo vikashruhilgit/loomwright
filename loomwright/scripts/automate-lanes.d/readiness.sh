@@ -4,8 +4,9 @@
 # alone may read N/A — not scored):
 #   validation     each `## Validation` entry of the item: PASS only with pasted output (a fenced block)
 #                  in the PR body's matching section, or — for a step the body leaves NOT-RUN — a declared
-#                  `Verdict: PASS for Validation <n>` line + fenced output in a docs/evidence/*.md file the
-#                  PR adds or changes (evidence.sh); mentioned without output, or absent ⇒ NOT-RUN
+#                  `Verdict: PASS for <item-stem> Validation <n>` line + fenced output in a docs/evidence/*.md
+#                  file the PR adds or changes, unlabelled only in a file the PR ADDED (evidence.sh's item
+#                  scope); mentioned without output, or absent ⇒ NOT-RUN
 #   carried-notes  the brief's carried MEDIUM/LOW Plan Review notes, accounted for in the PR body
 #   scope-fence    `gh pr diff --name-only` ⊆ the item's Touches set as the planner reserved it (`plan-waves
 #                  --touches`: strict grammar + companions) / the brief's lanes + changelog.d/; advisory —
@@ -146,11 +147,14 @@ _lanes_rd_section() {
 #   evidence  files — only with <evdir> (a scratch dir the caller removes): a body PASS / FAIL is final;
 #             a body NOT-RUN row of a READABLE body (never an unreadable body — it might hold a final
 #             FAIL — and never a duplicate-number row) is looked
-#             up in the docs/evidence/*.md files the PR adds or changes (evidence.sh, _lanes_ev_step):
-#             a declared `Verdict: PASS for Validation <n>` + fenced output ⇒ PASS, evidence `declared
-#             PASS with fenced output in <path>`; anything else keeps the body's text and appends the
-#             file's (`; <path>: declared FAIL` ⇒ FAIL, or a NOT-RUN reason + the remedy: add the
-#             verdict line and the fenced output to the step's docs/evidence/ file). Without <evdir>
+#             up in the docs/evidence/*.md files the PR adds or changes (evidence.sh, _lanes_ev_step,
+#             given the item stem: <item_file>'s basename, `.md` stripped): this item's declared
+#             `Verdict: PASS for <item-stem> Validation <n>` (or an unlabelled `for Validation <n>` in a
+#             file the PR ADDED) + fenced output ⇒ PASS, evidence `declared PASS with fenced output in
+#             <path>`; another item's labelled line is ignored; anything else keeps the body's text and
+#             appends the file's (`; <path>: declared FAIL` ⇒ FAIL, or a NOT-RUN reason + the remedy:
+#             add the labelled verdict line and the fenced output to the step's docs/evidence/ file).
+#             LIMIT: two items in different folders with the same stem share a label. Without <evdir>
 #             no file is read and no gh call is made (the waiver lookup, the gate's no-PR pre-check)
 #   unique    an entry whose title (case-insensitive) equals or is contained in another entry's title
 #             gets NO title match — e.g. two `- **Running system:**` bullets — so one passage can never
@@ -161,8 +165,8 @@ _lanes_rd_section() {
 # An unreadable item file, or one with no `## Validation` section, prints nothing (callers that must
 # fail CLOSED check readability themselves).
 _lanes_validation_rows() {
-  local itemf="$1" body="$2" gh_ok="$3" pr="${4:-}" evdir="${5:-}" n title kind tm st ev sec nvs ents titles evr tab
-  tab="$(printf '\t')"
+  local itemf="$1" body="$2" gh_ok="$3" pr="${4:-}" evdir="${5:-}" n title kind tm st ev sec nvs ents titles evr tab stem
+  tab="$(printf '\t')"; stem="${itemf##*/}"; stem="${stem%.md}"   # the item stem an evidence-file label must name
   ents="$(awk '
     function flush() {
       if (!cur) return
@@ -222,7 +226,7 @@ _lanes_validation_rows() {
     # The evidence files: only a body NOT-RUN row of a READABLE body and a unique number, and only with an
     # <evdir>. An unreadable body is never looked up: it might hold a FAIL (final), so no file can lift it.
     if [ "$st" = NOT-RUN ] && [ "$gh_ok" != 0 ] && [ "$du" != 1 ] && [ -n "$evdir" ]; then
-      evr="$(_lanes_ev_step "$evdir" "$pr" "$n")"
+      evr="$(_lanes_ev_step "$evdir" "$pr" "$n" "$stem")"
       case "$evr" in
         PASS"$tab"*) st=PASS; ev="${evr#PASS"$tab"}" ;;
         FAIL"$tab"*) st=FAIL; ev="$ev; ${evr#FAIL"$tab"}" ;;
@@ -471,8 +475,10 @@ lanes_readiness() {
 # validation-gate <runfile> <item> <pr_url> [--waive <n> --words <text>] (af36-remainder/01) — the
 # READY-park correctness gate: every "Running system" step of the item's `## Validation` section must
 # have pasted evidence in the PR body, or — for a step the body leaves NOT-RUN — a declared `Verdict: PASS
-# for Validation <n>` line + fenced output in a docs/evidence/*.md file the PR adds or changes (the
-# shared reader, _lanes_validation_rows, with evidence.sh's file lookup). Takes the run file and
+# for <item-stem> Validation <n>` line + fenced output in a docs/evidence/*.md file the PR adds or changes;
+# an unlabelled `for Validation <n>` line counts only in a file the PR ADDED, another item's labelled line
+# never; two items in different folders with the same stem share a label (the shared reader,
+# _lanes_validation_rows, with evidence.sh's file lookup). Takes the run file and
 # the item explicitly (never _lane_ctx), so a lane and a sequential run call it the same way. A relative
 # <item> resolves against the checkout owning <runfile> (<root>/.supervisor/automate/<run>.md), else $PWD.
 # Read-only form — fails CLOSED, prints EXACTLY one line, always exits 0 (stdout IS the verdict):
@@ -488,7 +494,7 @@ lanes_readiness() {
 # section the reader parses to zero entries is `unrun`, never `none`; an unreadable PR body
 # makes every step NOT-RUN with no evidence-file lookup (a file can never lift a step whose body might
 # say FAIL), so any running-system step reads `unrun`. Callers treat anything but
-# none / ok / waived as unrun. An unrun step's evidence text ends in the remedy (add the declared verdict
+# none / ok / waived as unrun. An unrun step's evidence text ends in the remedy (add the labelled verdict
 # line and the fenced output to the step's docs/evidence/ file) — except `PR body unreadable`, which no
 # file can fix — never "paste into the PR body".
 # Waiver form (--waive <n> --words <text>) — called by the engine ONLY with an interactive owner's

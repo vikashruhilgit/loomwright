@@ -28,7 +28,7 @@
 #   PART 3  authoring surfaces: the template's Evidence rule sits under `## Acceptance Criteria`, the
 #           rubric example grades the diff, the quality checklist line, user-story-writing's item rule;
 #           both rules teach a Running system `## Validation` step's evidence file and its declared line
-#           `Verdict: PASS for Validation <n>` (on exactly one line of each skill), user-story-writing no
+#           `Verdict: PASS for <item-stem> Validation <n>` (on exactly one line of each skill), user-story-writing no
 #           longer pastes that output into the PR body, and no authoring surface asks for PR-body evidence.
 #   PART 4  review side: code-reviewer 5a's evidence bullet (inside 5a, outcomes for both locations),
 #           the Phase 4.5 prompt line and the preloaded checklist say the same, and FINALIZE's template
@@ -82,7 +82,7 @@ bhas() { case "$1" in *"$2"*) return 0 ;; esac; return 1; }   # bhas <text> <lit
 lineno() { LN_RE="$2" awk '$0 ~ ENVIRON["LN_RE"] {print NR; exit}' "$1"; }
 # nlines <file> <literal> — how many lines carry the literal.
 nlines() { grep -cF -- "$2" "$1" 2>/dev/null; }
-VERDICT='Verdict: PASS for Validation <n>'   # the declared verdict line the validation gate reads
+VERDICT='Verdict: PASS for <item-stem> Validation <n>'   # the declared verdict line the validation gate reads
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK" 2>/dev/null' EXIT

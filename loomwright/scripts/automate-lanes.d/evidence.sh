@@ -7,16 +7,19 @@
 # validation-gate and lane-readiness reach it only through that one reader (no second parser).
 #
 # The declared verdict line — the ONLY thing read from an evidence file:
-#   `Verdict: <PASS|FAIL|NOT-RUN> for Validation <n>`   a whole line at column 0, outside any ``` / ~~~
-#   fence, trailing whitespace allowed; one line per step, a file may carry several. A `Verdict:` line
-#   inside a fence is output, never a declaration; a line that starts `Verdict:` but does not match the
-#   form declares nothing. The step and the result are never inferred from headings or from words in
-#   the output: a declared PASS whose pasted output says FAIL (a fixture expected to fail) is a PASS.
-# Candidates: the `docs/evidence/*.md` files at the PR head (the directory listing at headRefOid) that
-#   are ALSO in the PR's changed-file list (`gh pr view --json headRefOid,files`) — an older file the PR
-#   does not add or change is never used. Several candidates declaring the same step: the worst declared
-#   result wins (FAIL over NOT-RUN over PASS), naming its file. A declared PASS in a file with no fenced
-#   output reads NOT-RUN (`declared but no output`).
+#   `Verdict: <PASS|FAIL|NOT-RUN> for <item> Validation <n>`   (labelled) or `… for Validation <n>`
+#   (unlabelled); a whole line at column 0, outside any ``` / ~~~ fence, trailing whitespace allowed;
+#   one line per step, a file may carry several. A `Verdict:` line inside a fence is output, never a
+#   declaration; a line that starts `Verdict:` but does not match the form declares nothing. The step and
+#   the result are never inferred from headings or from words in the output: a declared PASS whose
+#   pasted output says FAIL (a fixture expected to fail) is a PASS.
+# Item scope: `<item>` is one token; it names the gated item when its basename, after a leading `./` and a
+#   trailing `.md` are stripped, equals the item file's stem (so the stem, the repo-relative path and the
+#   path with `.md` all match). A line labelled for another item is ignored completely (neither PASS nor
+#   FAIL). An unlabelled line counts only in a file whose `changeType` in the changed-file list is ADDED;
+#   in a MODIFIED / RENAMED / other or missing-changeType file it declares nothing, and the step's NOT-RUN
+#   text says `<path>: unlabelled verdict in a file this PR does not add — name the item`. LIMIT: two
+#   items in different folders with the same stem share a label.
 # Fail CLOSED: no PR, a PR value that is not a https://github.com/<owner>/<repo>/pull/<n> URL, an
 #   unreadable changed-file list, directory listing or candidate file, or a candidate name outside
 #   [A-Za-z0-9._-] makes EVERY looked-up step NOT-RUN with the reason (an unread file might declare
@@ -29,8 +32,8 @@
 # repos/<o>/<r>/contents/<path>?ref=<sha>` per candidate. Called lazily: a PR whose body evidences every
 # step makes none of them. The results are cached in <evdir> (the caller's temp dir), so the calls run
 # once per reader run however many steps are looked up.
-# Every NOT-RUN text ends in the remedy: add the declared verdict line and the fenced output to the
-# step's docs/evidence/ file — never "paste into the PR body". Texts hold no tab, `|` or newline.
+# Every NOT-RUN text ends in the remedy: add `Verdict: PASS for <item-stem> Validation <n>` and the fenced
+# output to the step's docs/evidence/ file — never "paste into the PR body". Texts hold no tab, `|` or newline.
 
 _LANES_EV_PASS="declared PASS with fenced output in "   # the PASS text's prefix; validation-gate's `ok` line reads the file after it
 
@@ -38,17 +41,19 @@ _LANES_EV_PASS="declared PASS with fenced output in "   # the PASS text's prefix
 # candidate) | ok (declarations parsed into <evdir>/decl).
 _lanes_ev_set() { printf '%s\t%s\n' "$2" "$3" > "$1/state" 2>/dev/null; }
 
-# _lanes_ev_parse <file> <path> — one TSV row per declared verdict line: n<TAB>verdict<TAB>path<TAB>fenced
-# <TAB>failword (fenced: the file holds a fence; failword: a fenced line shows the word FAIL). A file with
-# no declared line prints one row with n `-`, so the caller can name it.
+# _lanes_ev_parse <file> <path> <changeType> — one TSV row per declared verdict line: n<TAB>verdict<TAB>path
+# <TAB>fenced<TAB>failword<TAB>label<TAB>changeType (fenced: the file holds a fence; failword: a fenced line
+# shows the word FAIL; label: the line's <item> token, empty when unlabelled; changeType: the file's, empty
+# when the list carries none). A file with no declared line prints one row with n `-`, so the caller can name it.
 _lanes_ev_parse() {
-  awk -v p="$2" '
+  awk -v p="$2" -v ct="$3" '
     { wasin = inf; fl = ($0 ~ /^[ \t]*(```|~~~)/) }
     fl { x = $0; sub(/^[ \t]*/, "", x); c = substr(x, 1, 3); if (!inf) { inf = 1; fc = c; fen = 1 } else if (c == fc) inf = 0; next }
     wasin { if ($0 ~ /(^|[^A-Za-z0-9_])FAIL([^A-Za-z0-9_]|$)/) fw = 1; next }
-    /^Verdict: (PASS|FAIL|NOT-RUN) for Validation [0-9]+[ \t\r]*$/ { k++; d[k] = ($5 + 0) "\t" $2 }
-    END { if (!k) print "-\t-\t" p "\t" (fen + 0) "\t" (fw + 0)
-          for (i = 1; i <= k; i++) print d[i] "\t" p "\t" (fen + 0) "\t" (fw + 0) }' "$1"
+    /^Verdict: (PASS|FAIL|NOT-RUN) for Validation [0-9]+[ \t\r]*$/ { k++; d[k] = ($5 + 0) "\t" $2 "\t" "\t"; next }
+    /^Verdict: (PASS|FAIL|NOT-RUN) for [^ \t]+ Validation [0-9]+[ \t\r]*$/ { k++; d[k] = ($6 + 0) "\t" $2 "\t" $4 "\t" }
+    END { if (!k) print "-\t-\t" p "\t" (fen + 0) "\t" (fw + 0) "\t\t" ct
+          for (i = 1; i <= k; i++) { split(d[i], a, "\t"); print a[1] "\t" a[2] "\t" p "\t" (fen + 0) "\t" (fw + 0) "\t" a[3] "\t" ct } }' "$1"
 }
 
 # _lanes_ev_load <evdir> <pr> — fills the cache once: <evdir>/state, <evdir>/decl. Always returns 0; a
@@ -64,6 +69,7 @@ _lanes_ev_load() {
   jq -e 'type == "object" and (.headRefOid | type == "string" and test("^[0-9a-f]{7,40}$")) and (.files | type == "array")' >/dev/null 2>&1 <<<"$view" || { _lanes_ev_set "$d" closed "evidence files unreadable: the PR's changed-file list ($pr)"; return 0; }   # ev-closed: unreadable list
   sha="$(jq -r '.headRefOid // empty' <<<"$view" 2>/dev/null)"; sha7="${sha:0:7}"
   jq -r '.files[]? | .path // empty' <<<"$view" > "$d/changed" 2>/dev/null
+  jq -r '.files[]? | select(.path | type == "string") | [.path, (.changeType // "" | tostring)] | @tsv' <<<"$view" > "$d/ctype" 2>/dev/null
   if ! grep -qE '^docs/evidence/[^/]+\.md$' "$d/changed" 2>/dev/null; then
     _lanes_ev_set "$d" none "the PR adds or changes no docs/evidence/*.md file"; return 0
   fi
@@ -79,19 +85,20 @@ _lanes_ev_load() {
     case "$f" in *[!A-Za-z0-9._/-]*) _lanes_ev_set "$d" closed "evidence files unreadable: a file name outside A-Z a-z 0-9 . _ - in docs/evidence/"; return 0 ;; esac
     i=$((i + 1)); : > "$d/f.$i"
     "$LANES_GH" api -H 'Accept: application/vnd.github.raw' "repos/$slug/contents/$f?ref=$sha" > "$d/f.$i" 2>/dev/null </dev/null || { _lanes_ev_set "$d" closed "evidence files unreadable: $f at $sha7"; return 0; }   # ev-read: content
-    _lanes_ev_parse "$d/f.$i" "$f" >> "$d/decl" 2>/dev/null || { _lanes_ev_set "$d" closed "evidence files unreadable: $f could not be parsed"; return 0; }
+    _lanes_ev_parse "$d/f.$i" "$f" "$(awk -F'\t' -v p="$f" '$1 == p { print $2; exit }' "$d/ctype" 2>/dev/null)" >> "$d/decl" 2>/dev/null || { _lanes_ev_set "$d" closed "evidence files unreadable: $f could not be parsed"; return 0; }
   done < "$d/cand"
   _lanes_ev_set "$d" ok ""
   return 0
 }
 
-# _lanes_ev_step <evdir> <pr> <n> — ONE line `<PASS|FAIL|NOT-RUN><TAB><text>` for Validation step <n>,
-# loading the cache on first use. PASS text: `declared PASS with fenced output in <path>`; FAIL / NOT-RUN
-# texts name the file (or the reason no file counts), every NOT-RUN one ending in the remedy.
+# _lanes_ev_step <evdir> <pr> <n> <item-stem> — ONE line `<PASS|FAIL|NOT-RUN><TAB><text>` for Validation
+# step <n> of the item whose file stem is <item-stem>, loading the cache on first use. PASS text: `declared
+# PASS with fenced output in <path>`; FAIL / NOT-RUN texts name the file (or the reason no file counts),
+# every NOT-RUN one ending in the remedy. Only this item's lines count (the item scope above).
 _lanes_ev_step() {
-  local d="$1" pr="$2" n="$3" st why fix fscan
+  local d="$1" pr="$2" n="$3" stem="${4:-}" st why fix fscan lab add oth
   [ -s "$d/state" ] || _lanes_ev_load "$d" "$pr"
-  fix=" — add \`Verdict: PASS for Validation $n\` and the fenced output to the step's docs/evidence/ file in this PR"
+  fix=" — add \`Verdict: PASS for ${stem:-<item-stem>} Validation $n\` and the fenced output to the step's docs/evidence/ file in this PR"
   IFS="$(printf '\t')" read -r st why < "$d/state" 2>/dev/null || st=""
   case "$st" in
     ok) ;;
@@ -103,9 +110,17 @@ _lanes_ev_step() {
   # default and switched off here — output words never decide a declared step.
   fscan=1
   fscan=0   # ev-exempt: declared verdict outranks output words
-  awk -F'\t' -v n="$n" -v fscan="$fscan" -v pp="$_LANES_EV_PASS" -v fix="$fix" '
+  # The item scope, one switch per rule (each off by default, so removing its line removes the rule).
+  lab=0; add=0; oth=0
+  lab=1   # ev-label: item match
+  add=1   # ev-added: unlabelled only in an ADDED file
+  oth=1   # ev-other: another item's line ignored
+  awk -F'\t' -v n="$n" -v fscan="$fscan" -v pp="$_LANES_EV_PASS" -v fix="$fix" -v stem="$stem" -v lab="$lab" -v add="$add" -v oth="$oth" '
     $1 == "-" { nd = nd (nd == "" ? "" : ", ") $3 ": no declared verdict line"; next }
     $1 + 0 != n + 0 { next }
+    $6 != "" { l = $6; sub(/^\.\//, "", l); sub(/\.md$/, "", l); sub(/.*\//, "", l)
+               if (!(lab && stem != "" && l == stem) && oth) next }
+    $6 == "" && add && $7 != "ADDED" { if (!(($3) in nu)) { nu[$3] = 1; nd = nd (nd == "" ? "" : ", ") $3 ": unlabelled verdict in a file this PR does not add — name the item" }; next }
     { if ($2 == "PASS") { if (!$4) { r = 2; t = $3 ": declared but no output" fix }
                           else if (fscan && $5) { r = 3; t = $3 ": fenced output shows FAIL" }
                           else { r = 1; t = pp $3 } }

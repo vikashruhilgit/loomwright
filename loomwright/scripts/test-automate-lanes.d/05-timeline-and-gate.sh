@@ -322,11 +322,11 @@ EOF
 chmod +x "$T/vg-gh402" "$T/vg-ghbody"
 vg() { LOOMWRIGHT_GH_BIN="${VG_GH:-$T/vg-gh402}" LOOMWRIGHT_LANES_HELPERS="$HERE/automate-helpers.sh" bash "${VG_S:-$S}" validation-gate "$@" 2>&1; }
 vgb() { printf "$1" > "$T/vg.body"; VG_BODY="$T/vg.body" VG_GH="$T/vg-ghbody" vg "$VGRF" "${2:-reqs/pa16.md}" "$VGPR"; }
-# vgx <n> [<reason>] — the evidence-file half an unrun step's text gains (evidence.sh): these stubs answer every
+# vgx <n> [<reason>] [<item-stem>] — the evidence-file half an unrun step's text gains (evidence.sh): these stubs answer every
 # `pr view` with the body alone, so the PR's changed-file list reads unreadable (fail CLOSED) and the text names
 # it, then the remedy. Part 07 covers the evidence files themselves.
 vgx() { local why="the PR's changed-file list ($VGPR)"; [ -n "${2:-}" ] && why="$2"
-  printf '; evidence files unreadable: %s — add `Verdict: PASS for Validation %s` and the fenced output to the step'"'"'s docs/evidence/ file in this PR' "$why" "$1"; }
+  printf '; evidence files unreadable: %s — add `Verdict: PASS for %s Validation %s` and the fenced output to the step'"'"'s docs/evidence/ file in this PR' "$why" "${3:-pa16}" "$1"; }
 AL1_WANT="validation-gate: unrun — V2 Running system: no evidence in the PR body$(vgx 2)"
 out="$(vg "$VGRF" reqs/pa16.md "$VGPR")"; rc=$?
 check "AL1 AC1 #402 replay (pa/16 Validation + PR #402 body) ⇒ unrun naming the Running system step, exit 0" "$rc|$out" "0|$AL1_WANT"
@@ -397,10 +397,10 @@ check "AL18b a title mention on another step's anchored line is never borrowed �
 printf '# t\n## Validation\n- **Running system:** three clones at once.\n- **Running system:** a rerun on a quiet machine.\n' > "$VG/reqs/twin.md"
 out="$(vgb '## Test Plan\n- **Running system:** three clones\n  ```\n  peak load1 31\n  ```\n## Not verified\n- the quiet-machine rerun: deferred\n' reqs/twin.md)"
 check "AL19 two entries titled \"Running system\": one generic passage evidences neither (no title match) ⇒ unrun" \
-  "$out" "validation-gate: unrun — V1 Running system: no evidence in the PR body$(vgx 1)"
+  "$out" "validation-gate: unrun — V1 Running system: no evidence in the PR body$(vgx 1 "" twin)"
 out="$(vgb '## Test Plan\nValidation 1 — running system, three clones:\n```\npeak load1 31\n```\n## Not verified\n- the quiet-machine rerun: deferred\n' reqs/twin.md)"
 check "AL19b … each needs its own \"validation <n>\": only V1 anchored ⇒ unrun naming V2" \
-  "$out" "validation-gate: unrun — V2 Running system: no evidence in the PR body$(vgx 2)"
+  "$out" "validation-gate: unrun — V2 Running system: no evidence in the PR body$(vgx 2 "" twin)"
 out="$(vgb '## Test Plan\nValidation 1 — three clones:\n```\npeak load1 31\n```\nValidation 2 — quiet machine:\n```\npeak load1 4\n```\n' reqs/twin.md)"
 check "AL19c … both anchored with output ⇒ ok — 2 steps" "$out" "validation-gate: ok — 2 running-system step(s) evidenced"
 # Review iteration 3: an anchored passage crosses a paragraph break only after an intro line ending in
@@ -435,7 +435,7 @@ check "AL21 mixed numbered + bulleted section: entries numbered 1, 2 (never two 
   "$( ( . "$S"; _lanes_validation_rows "$VG/reqs/mixed.md" /dev/null 0 ) | cut -f1,3 | tr '\t\n' ':,')" "1:other,2:running-system,"
 out="$(vgb '## Test Plan\nValidation 1: baseline\n```\nok 12 passed\n```\n' reqs/mixed.md)"
 check "AL21b the drain repro: the Baseline's \"Validation 1\" never evidences the Running system bullet ⇒ unrun" \
-  "$out" "validation-gate: unrun — V2 Running system: no evidence in the PR body$(vgx 2)"
+  "$out" "validation-gate: unrun — V2 Running system: no evidence in the PR body$(vgx 2 "" mixed)"
 out="$(vgb '## Test Plan\nValidation 1: baseline\n```\nok 12 passed\n```\nValidation 2: three clones\n```\npeak load1 31\n```\n' reqs/mixed.md)"
 check "AL21c … the Running system bullet evidenced by its own \"Validation 2\" ⇒ ok" "$out" "validation-gate: ok — 1 running-system step(s) evidenced"
 printf '# m\n## Validation\n- **Smoke:** x\n3. **Baseline:** tests green.\n- **Running system:** three clones.\n' > "$VG/reqs/mixed2.md"
@@ -462,7 +462,7 @@ for st in star plus paren; do
   r="$( ( . "$S"; _lanes_validation_rows "$VG/reqs/$st.md" /dev/null 0 ) | cut -f1,3 | tr '\t\n' ':,')"
   [ "$r" = "1:other,2:running-system," ] || vg_ls="$vg_ls [$st rows: $r]"
   out="$(vgb '## Test Plan\nValidation 1: baseline\n```\nok 12 passed\n```\n' "reqs/$st.md")"
-  [ "$out" = "validation-gate: unrun — V2 Running system: no evidence in the PR body$(vgx 2)" ] || vg_ls="$vg_ls [$st unevidenced: $out]"
+  [ "$out" = "validation-gate: unrun — V2 Running system: no evidence in the PR body$(vgx 2 "" "$st")" ] || vg_ls="$vg_ls [$st unevidenced: $out]"
   out="$(vgb '## Test Plan\nValidation 2: three clones\n```\npeak load1 31\n```\n' "reqs/$st.md")"
   [ "$out" = "validation-gate: ok — 1 running-system step(s) evidenced" ] || vg_ls="$vg_ls [$st evidenced: $out]"
 done
@@ -527,9 +527,9 @@ mkdir -p "$T/vgx/.supervisor/automate"; cp -R "$VG/reqs" "$T/vgx/"; mv "$T/vgx.m
 out="$(vg "$VGX" reqs/a.md "$VGPR" --waive 2 --words "a only")"; rc=$?
 check "AL7i --waive for an item that is not the run's last picked item ⇒ refused, exit 1, file byte-unchanged" \
   "$rc|$out|$(cmp -s "$T/vgx.ref" "$VGX" && echo same)" "1|validation-gate: refused — reqs/a.md is not the run's current item (last picked: reqs/b.md)|same"
-check "AL7j … and reqs/b.md stays unrun (no waiver carried over)" "$(vg "$VGX" reqs/b.md "$VGPR")" "$AL1_WANT"
+check "AL7j … and reqs/b.md stays unrun (no waiver carried over)" "$(vg "$VGX" reqs/b.md "$VGPR")" "validation-gate: unrun — V2 Running system: no evidence in the PR body$(vgx 2 "" b)"
 printf -- '- 2026-10-12T10:05:00Z validation waived: reqs/a.md V2 Running system — owner: "for a"\n' >> "$VGX"
-check "AL7k a waiver line naming another item never counts for this one" "$(vg "$VGX" reqs/b.md "$VGPR")" "$AL1_WANT"
+check "AL7k a waiver line naming another item never counts for this one" "$(vg "$VGX" reqs/b.md "$VGPR")" "validation-gate: unrun — V2 Running system: no evidence in the PR body$(vgx 2 "" b)"
 out="$(vg "$VGX" ./reqs/b.md "$VGPR" --waive 2 --words "for b")"; rc=$?
 check "AL7l --waive for the current item (leading ./ stripped) records it naming the item" \
   "$rc|$out|$(grep -c '^- [0-9T:Z-]* validation waived: reqs/b.md V2 Running system — owner: "for b"$' "$VGX")" "0|validation-gate: waiver recorded — V2 Running system|1"
