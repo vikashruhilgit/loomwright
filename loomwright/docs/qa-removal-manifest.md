@@ -457,7 +457,7 @@ Row count: 441
 | `loomwright/scripts/fixtures/pr-body-evidence/brief-evidence-file.md` | — | keep | 11b1 | sample brief text in a fixture; QA names are its content |
 | `loomwright/scripts/fixtures/pr-body-evidence/brief-pr-body.md` | — | keep | 11b1 | sample brief text in a fixture; QA names are its content |
 | `loomwright/scripts/fixtures/pr-body-evidence/brief-pr-description.md` | — | keep | 11b1 | sample brief text in a fixture; QA names are its content |
-| `loomwright/scripts/guard-test-integrity.sh` | `playwright.config` | keep | 11b1 | generic test-runner config detection, not the QA system |
+| `loomwright/scripts/guard-backstop.sh` | `playwright.config` | keep | 11b1 | generic test-runner config detection, not the QA system |
 | `loomwright/scripts/propose-common.sh` | `propose-from-verify.sh` | keep | 11b1 | names the `/propose` verify basis, which 12 re-points in place (the script name stays) |
 | `loomwright/scripts/run-ground-truth.sh` | `qa-executor: <criterion text>` | keep | 11b1 | the header's `verify:` kind entry naming its `qa-executor:` alias; `qa-executor:` is kept as the `verify:` alias |
 | `loomwright/scripts/test-automate-dismissed.sh` | `propose-from-verify.sh` | keep | 11b1 | names the `/propose` verify basis, which 12 re-points in place (the script name stays) |

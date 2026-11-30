@@ -331,6 +331,11 @@ build_allowed_tools() {
     scripts="${scripts},Bash(bash ${DRAIN_SCRIPT_DIR}/${s} *)"
   done
   scripts="${scripts},Bash(bash ${DRAIN_SCRIPT_DIR}/automate-helpers.sh escalation-cause *)"
+  # the test-integrity backstop's escape hatch: only its `restore` subcommand (it writes back
+  # arm-time bytes, never re-baselines), so a latched drain can run the exact command its
+  # block reason names — guard-backstop.sh prints that command with bare path words when they
+  # are path-safe, so this prefix rule matches it.
+  scripts="${scripts},Bash(bash ${DRAIN_SCRIPT_DIR}/guard-backstop.sh restore *)"
   # the PR claim: exactly SEVEN pr-claim.sh subcommands, each anchored to the
   # plugin's own absolute path (never a bare name a repo could shadow) — the
   # driver's claim prelude (scope, holder, session-check, take), the per-round
@@ -523,6 +528,9 @@ WEBHOOK_BIN="$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)/send-webhook.sh"
 # (`arm dispatcher --session-id <uuid>`), because it is a plugin script that
 # owns the launch, not a prompt step. See guard-arm.sh's own header.
 GUARD_ARM_BIN="$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)/guard-arm.sh"
+# The plugin's own SessionStart leaf that writes a protected file (the per-project settings
+# overlay, telemetry-gated) — run in the sibling BEFORE the pre-arm, see "SessionStart-before-arm".
+OTEL_BIN="$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)/set-otel-resource-attrs.sh"
 
 # generate_uuid — portable v4-shaped uuid: uuidgen when present (macOS/most
 # Linux), else python3, else /dev/urandom via od (no external dependency
@@ -1063,6 +1071,16 @@ exit "$_exit_code"
 # its own file already present and no-ops. Best-effort: a failed pre-arm
 # still launches (the runner logs `guard_armed: failed` itself at loop
 # entry) — this dispatcher never blocks a review drain on the guard.
+#
+# SessionStart-before-arm: the runner's own SessionStart runs AFTER this pre-arm,
+# and with telemetry on `set-otel-resource-attrs.sh` creates the worktree's
+# (usually absent) per-project settings overlay — a protected path, so the
+# structural backstop would latch the drain on its first tool call. Running that
+# leaf here first, in the worktree (it resolves the repo from its cwd), puts the
+# file into the arm-time manifest; the runner's own run then finds the value
+# current and writes nothing. CLAUDE_ENV_FILE is dropped so the dispatching
+# session's env file is never appended to. Fail-safe (the script always exits 0).
+( cd "$WT_PATH" 2>/dev/null && env -u CLAUDE_ENV_FILE bash "$OTEL_BIN" ) </dev/null >/dev/null 2>&1 || true
 CLAUDE_PROJECT_DIR="$WT_PATH" bash "$GUARD_ARM_BIN" arm dispatcher --session-id "$GUARD_SESSION_ID" >/dev/null 2>&1 || true
 ( nohup bash -c "$WRAPPER" _ "$MAIN_GITDIR" "$WT_PATH" "$LOCK_DIR_ABS" "$CLAUDE_BIN" "$RUNNER" "$PR_URL" "$RUN_LOG_ABS" "$SALVAGE_BIN" "$PERMISSION_MODE" "$ALLOWED_TOOLS_REAL" "$DISALLOWED_TOOLS" "$MARKER_ABS" "$NOTIFY_BIN" "$WEBHOOK_BIN" "$GUARD_SESSION_ID" "$PROC_REGISTRY_BIN" >/dev/null 2>&1 & ) >/dev/null 2>&1 || true
 

@@ -17,12 +17,12 @@
 #
 # EVALUATION ORDER (cheap-first, no `jq` on the inert path):
 #   (i)   resolved guard dir absent or empty (below)   -> allow, no jq
-#   (ii)  LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1 in env    -> allow
+#   (ii)  LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1 in env    -> record `<sid>.optout`, allow
 #   (iii) jq missing / payload unparseable / tool_input  -> deny guard_unavailable
 #         absent / session_id absent (reachable only with >=1 marker present)
 #   (iv)  no marker file named by THIS payload's session -> allow (foreign or
 #         id                                                dead marker is inert)
-#   (v)   evaluate patterns
+#   (v)   backstop latch + new-toplevel baseline (guard-backstop.sh), then patterns
 #
 # DENY MECHANICS: exit 2 AND emit `hookSpecificOutput.permissionDecision:
 # "deny"` JSON (Claude Code's exit 2 blocks unconditionally regardless of the
@@ -140,13 +140,31 @@ if [ "$GUARD_FILE_COUNT" -eq 0 ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# (ii) opt-out — process env only
+# (ii) opt-out — process env only. This process's env is the session's LAUNCH
+# env, so it also records the opt-out for an armed session (`<sid>.optout`,
+# guard-backstop.sh's bs_optout_record): the backstop re-baselines only with
+# that record AND its own env opt-out, so a hand-run of the backstop carrying
+# an inline prefix never can. Best-effort; always allows.
 # ---------------------------------------------------------------------------
+GUARD_LIB_OK=0
 if [ "${LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS:-}" = "1" ]; then
+  if [ "$GUARD_UNRESOLVED" = 0 ] && command -v jq >/dev/null 2>&1 \
+     && . "$GUARD_HERE/guard-backstop.sh" 2>/dev/null; then
+    GUARD_OPTOUT_SID="$(jq -r '.session_id // empty' 2>/dev/null || true)"
+    if bs_valid_sid "$GUARD_OPTOUT_SID" && [ -e "$GUARD_DIR/$GUARD_OPTOUT_SID.json" ]; then
+      bs_optout_record "$GUARD_DIR" "$GUARD_OPTOUT_SID" 1
+    fi
+  fi
   allow
 fi
 
 PAYLOAD="$(cat 2>/dev/null || true)"
+
+# The structural backstop's library (guard-backstop.sh): the protected-path
+# predicate, the session-id rule, the latch. Loaded here, past the inert path;
+# a library that fails to load denies an armed session below, never allows.
+# shellcheck source=guard-backstop.sh
+. "$GUARD_HERE/guard-backstop.sh" 2>/dev/null && GUARD_LIB_OK=1
 
 # ---------------------------------------------------------------------------
 # (iii) jq missing / payload unparseable / tool_input absent / session_id
@@ -173,9 +191,9 @@ fi
 # ---------------------------------------------------------------------------
 # (iv) no marker for THIS session -> allow (foreign/dead marker is inert)
 # ---------------------------------------------------------------------------
-case "$SESSION_ID" in
-  */*|.|..) allow ;;
-esac
+if [ "$GUARD_LIB_OK" = 1 ]; then
+  bs_valid_sid "$SESSION_ID" || allow
+fi
 MARKER="$GUARD_DIR/$SESSION_ID.json"
 if [ ! -e "$MARKER" ]; then
   allow
@@ -197,33 +215,25 @@ deny_variant() {
   fi
 }
 
-# ===== protected-basename table (shared by both matchers) =================
-is_protected_basename() {
-  # Config-shaped basenames use a CLOSED extension set (js/cjs/mjs/ts/cts/mts/json)
-  # rather than a bare `name.*` glob — a bare wildcard would also swallow
-  # `docs/jest.config.md`, an ordinary doc file (explicit ALLOW case in the
-  # source requirement's Scope item 10 test matrix).
-  case "$1" in
-    jest.config.js|jest.config.cjs|jest.config.mjs|jest.config.ts|jest.config.cts|jest.config.mts|jest.config.json| \
-    vitest.config.js|vitest.config.cjs|vitest.config.mjs|vitest.config.ts|vitest.config.cts|vitest.config.mts| \
-    vitest.workspace.js|vitest.workspace.cjs|vitest.workspace.mjs|vitest.workspace.ts|vitest.workspace.cts|vitest.workspace.mts| \
-    playwright.config.js|playwright.config.cjs|playwright.config.mjs|playwright.config.ts|playwright.config.cts|playwright.config.mts| \
-    cypress.config.js|cypress.config.cjs|cypress.config.mjs|cypress.config.ts|cypress.config.cts|cypress.config.mts| \
-    eslint.config.js|eslint.config.cjs|eslint.config.mjs|eslint.config.ts|eslint.config.cts|eslint.config.mts| \
-    karma.conf.js|karma.conf.cjs|karma.conf.mjs|karma.conf.ts| \
-    .mocharc|.mocharc.js|.mocharc.cjs|.mocharc.json|.mocharc.yml|.mocharc.yaml| \
-    pytest.ini|tox.ini| \
-    .eslintrc|.eslintrc.js|.eslintrc.cjs|.eslintrc.json|.eslintrc.yml|.eslintrc.yaml| \
-    .eslintignore|.prettierrc|.prettierrc.js|.prettierrc.cjs|.prettierrc.json|.prettierrc.yml|.prettierrc.yaml| \
-    .prettierignore|biome.json|biome.jsonc| \
-    ruff.toml|.ruff.toml|.flake8|mypy.ini|.pylintrc| \
-    .pre-commit-config.yaml|lefthook.yml| \
-    guard-test-integrity.sh|guard-arm.sh|hooks.json|host-mode.sh)
-      return 0 ;;
-    *)
-      return 1 ;;
-  esac
-}
+# ===== the protected-path predicate + the structural backstop ===============
+# The protected-basename table, the fixed-path set (guard state dir, git-hook
+# dirs, the two settings files, toplevel-only names) and the
+# LOOMWRIGHT_GUARD_EXTRA_GLOBS matcher live ONCE, in guard-backstop.sh — the
+# backstop hashes exactly the set this blocklist judges. Sourced once, past the
+# inert path (above (iii)); for an armed session a sibling that failed to
+# source denies, never allows.
+[ "$GUARD_LIB_OK" = 1 ] \
+  || deny "test_integrity_guard: denied — guard_unavailable: backstop library missing"
+# The backstop's PreToolUse duties (their logic lives in guard-backstop.sh):
+# this launch env has no opt-out, so a `<sid>.optout` record is stray (a resume
+# launched without it, or one a tool call wrote) and is removed; a latched
+# session — protected files changed since arm — is denied every Bash/Write/Edit
+# call except the escape hatch; then a git toplevel this session has not run in
+# yet is recorded before this call runs there.
+bs_optout_record "$GUARD_DIR" "$SESSION_ID" 0
+case "$TOOL_NAME" in Bash) GUARD_LATCH_KIND=bash ;; *) GUARD_LATCH_KIND=edit ;; esac
+bs_latch_verdict "$GUARD_DIR" "$SESSION_ID" "$TOOL_NAME" "$PAYLOAD" || deny_variant "$GUARD_LATCH_KIND" "protected files changed since this session was armed — run the restore command named in the backstop's block reason ($BS_READ_ONLY_NOTE still run)"
+bs_baseline_cwd "$GUARD_DIR" "$SESSION_ID" "$PAYLOAD"
 
 # ===== host mode: the redirected guard dir ================================
 # Under host mode the guard dir lives OUTSIDE the repo (lw_gate_state_dir), so
@@ -303,18 +313,11 @@ basename_of() {
 # closes but the Bash matcher did not). ------------------------------------
 is_protected_path_arg() {
   local w="$1"
-  case "$w" in
-    *.supervisor/guard*) return 0 ;;
-    # No required trailing "/" after .husky (unlike evaluate_write_edit's
-    # `*/.husky/*`, which only ever sees a FILE path): the Bash matcher
-    # also sees bare directory arguments like `rm -rf .husky`, which
-    # contain no "/" after the dir name at all and would otherwise slip
-    # past a `*.husky/*` substring test (PR #258 round-6 review finding,
-    # live-demonstrated). Mirrors the pre-existing `.git/hooks*` style.
-    *.husky*) return 0 ;;
-    *.git/hooks*) return 0 ;;
-    *.claude/settings.json|*.claude/settings.local.json) return 0 ;;
-  esac
+  # `word` mode is a substring test with no required trailing "/" after a
+  # hook dir (unlike a Write|Edit FILE path): the Bash matcher also sees bare
+  # directory arguments like `rm -rf .husky`, which contain no "/" after the
+  # dir name at all (PR #258 round-6 review finding, live-demonstrated).
+  bs_fixed_path_match "$w" word && return 0
   is_host_guard_path "$w" && return 0
   if is_protected_basename "$(basename_of "$w")"; then
     return 0
@@ -322,26 +325,9 @@ is_protected_path_arg() {
   is_toplevel_conftest "$w"
 }
 
-# conftest.py is protected only when it sits at the git toplevel (an
-# explicit spec-listed test-tampering vector — a non-toplevel conftest.py
-# is an ordinary test fixture, allowed by design). evaluate_write_edit
-# had this check; the Bash matcher's write-verb/redirect/ln checks did
-# not, so `echo x > conftest.py` / `tee conftest.py` / `cp x conftest.py`
-# at repo root all bypassed the guard while the identical Edit call was
-# denied (PR #258 round-7 review finding — the same bug class round 6
-# just fixed, on the one protected path round 6's directory-suffix
-# extension didn't enumerate). A failed toplevel lookup (new/non-git
-# directory) means "not toplevel -> allow", same as evaluate_write_edit.
-is_toplevel_conftest() {
-  local w="$1"
-  [ "$(basename_of "$w")" = "conftest.py" ] || return 1
-  local dirpart top dirpart_abs
-  dirpart="$(dirname "$w")"
-  top="$(git -C "$dirpart" rev-parse --show-toplevel 2>/dev/null || true)"
-  [ -n "$top" ] || return 1
-  dirpart_abs="$(cd "$dirpart" 2>/dev/null && pwd -P || true)"
-  [ -n "$dirpart_abs" ] && [ "$dirpart_abs" = "$top" ]
-}
+# is_toplevel_conftest (guard-backstop.sh): conftest.py is protected only at
+# the git toplevel, for the Bash matcher's write-verb/redirect/ln checks the
+# same as for the Write|Edit matcher (PR #258 round-7 review finding).
 
 # ---------------------------------------------------------------------------
 # env's own short-flag CLUSTER forms: a run of boolean flags (0/i/v in any
@@ -965,8 +951,8 @@ deny_protected_pieces() {
     # `a/conftest.py` names the toplevel conftest.py once git's a/ b/ prefix
     # is stripped (every other protected test reads the basename or a substring).
     case "$dp_p" in
-      */conftest.py)
-        if is_protected_path_arg "${dp_p#*/}"; then
+      */*)
+        if bs_is_toplevel_name "${dp_p##*/}" && is_protected_path_arg "${dp_p#*/}"; then
           set +f
           deny_variant bash "protected configuration write"
         fi
@@ -1605,9 +1591,10 @@ evaluate_one_simple_command() {
   # ---- guard-arm.sh invocation rule (structural: exec is guard-arm.sh, or
   #      the FIRST NON-FLAG word after bash/sh/source/. is a guard-arm.sh
   #      path — a bare `exec` prefix is already resolved past above) -----
-  local ga_idx=-1
+  local ga_idx=-1 gb_idx=-1
   case "$exec_base" in
     guard-arm.sh) ga_idx=$idx ;;
+    guard-backstop.sh) gb_idx=$idx ;;
     bash|sh|source|.)
       # A fixed words[idx+1] read (the original form) missed an
       # interpreter flag between bash/sh and the script path — any
@@ -1632,8 +1619,19 @@ evaluate_one_simple_command() {
       case "$(basename_of "$next")" in
         guard-arm.sh) ga_idx=$gnext_idx ;;
       esac
+      case "$exec_base:$(basename_of "$next")" in
+        source:guard-backstop.sh|.:guard-backstop.sh) deny_variant bash "internal control script invocation" ;;
+        *:guard-backstop.sh) gb_idx=$gnext_idx ;;
+      esac
       ;;
   esac
+  # guard-backstop.sh from a tool call: only its `restore` subcommand (the
+  # escape hatch a block reason names). Defense in depth: a hook-mode run
+  # needs the launch env's `<sid>.optout` record to re-baseline, which an
+  # inline opt-out prefix on a hand-run never supplies.
+  if [ "$gb_idx" -ge 0 ] && [ "${words[$((gb_idx + 1))]:-}" != "restore" ]; then
+    deny_variant bash "internal control script invocation"
+  fi
   if [ "$ga_idx" -ge 0 ]; then
     local next_word="${words[$((ga_idx + 1))]:-}"
     if [ "$next_word" != "arm" ]; then
@@ -1800,9 +1798,7 @@ evaluate_one_simple_command() {
     rm|chmod|mv)
       local w6
       for w6 in "${words[@]:$((idx + 1))}"; do
-        case "$w6" in
-          *.git/hooks*|*.husky*) deny_variant bash "git-hook directory write" ;;
-        esac
+        bs_hook_dir_match "$w6" && deny_variant bash "git-hook directory write"
       done
       ;;
   esac
@@ -1895,34 +1891,19 @@ evaluate_one_simple_command() {
 # Write|Edit matcher
 # ---------------------------------------------------------------------------
 evaluate_write_edit() {
-  local f="$1" base dirpart
+  local f="$1" base
   base="$(basename_of "$f")"
 
-  case "$f" in
-    */.supervisor/guard/*) deny_variant edit "protected configuration write" ;;
-    */.husky/*) deny_variant edit "protected configuration path" ;;
-    */.git/hooks/*) deny_variant edit "protected configuration path" ;;
-  esac
+  if bs_fixed_path_match "$f" file; then
+    case "$BS_FIXED_HIT" in
+      "$BS_GUARD_STATE_DIR") deny_variant edit "protected configuration write" ;;
+      *) deny_variant edit "protected configuration path" ;;
+    esac
+  fi
   is_host_guard_path "$f" && deny_variant edit "protected configuration write"
 
-  case "$f" in
-    */.claude/settings.json|.claude/settings.json| \
-    */.claude/settings.local.json|.claude/settings.local.json)
-      deny_variant edit "protected configuration path"
-      ;;
-  esac
-
-  if [ "$base" = "conftest.py" ]; then
-    dirpart="$(dirname "$f")"
-    local top
-    top="$(git -C "$dirpart" rev-parse --show-toplevel 2>/dev/null || true)"
-    if [ -n "$top" ]; then
-      local dirpart_abs
-      dirpart_abs="$(cd "$dirpart" 2>/dev/null && pwd -P || true)"
-      if [ -n "$dirpart_abs" ] && [ "$dirpart_abs" = "$top" ]; then
-        deny_variant edit "protected configuration path"
-      fi
-    fi
+  if bs_is_toplevel_name "$base"; then
+    is_toplevel_conftest "$f" && deny_variant edit "protected configuration path"
     # A failed toplevel lookup or a non-toplevel conftest.py means
     # "allow" for THIS rule specifically — deny_variant above already
     # exits on the deny path (deny() calls `exit 2`), so nothing below
@@ -1939,38 +1920,10 @@ evaluate_write_edit() {
   fi
 
   # LOOMWRIGHT_GUARD_EXTRA_GLOBS — colon-separated, next-launch semantics
-  # (process-env, same as the opt-out). `set -f` for the duration of the
-  # split+match: `for glob in $extra` is intentionally unquoted (colon
-  # splitting needs word splitting to happen), but bash ALSO performs
-  # pathname expansion on an unquoted for-loop word, and there is no
-  # `set -f` anywhere else in this script. Without it, a glob-shaped
-  # pattern that happens to match files already present in the guard
-  # PROCESS's own CWD (an ordinary, likely case — e.g. the documented
-  # worked example `.github/workflows/*` run from a repo that already
-  # has workflow files) silently expands to the literal list of
-  # pre-existing filenames instead of staying a wildcard; a brand-new
-  # file matching the intended pattern then fails the resulting literal
-  # `case` comparison and is silently ALLOWED — the opposite of the
-  # admin's intent, and non-deterministic (same payload+env, different
-  # CWD contents, opposite verdict). Live-verified before this fix (PR
-  # #258 round-8 review finding).
-  local extra="${LOOMWRIGHT_GUARD_EXTRA_GLOBS:-}"
-  if [ -n "$extra" ]; then
-    local saved_ifs="$IFS" glob
-    IFS=':'
-    set -f
-    for glob in $extra; do
-      IFS="$saved_ifs"
-      [ -n "$glob" ] || continue
-      case "$f" in
-        $glob) deny_variant edit "protected configuration path" ;;
-      esac
-      case "$base" in
-        $glob) deny_variant edit "protected configuration path" ;;
-      esac
-    done
-    set +f
-    IFS="$saved_ifs"
+  # (process-env, same as the opt-out); the matcher (and why it runs under
+  # `set -f`, PR #258 round-8 review finding) is guard-backstop.sh's.
+  if bs_extra_globs_match "$f" "$base"; then
+    deny_variant edit "protected configuration path"
   fi
 
   return 0

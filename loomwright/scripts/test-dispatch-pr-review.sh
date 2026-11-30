@@ -1874,6 +1874,85 @@ fi
 wait_for_no_worktree "$FX_REPO" "$WT" || true
 rm -rf "$(dirname "$FX_REPO")"
 
+echo "== 50. structural backstop: telemetry-on SessionStart runs BEFORE the pre-arm (no latch on the drain's first call); the restore command is allowlisted =="
+# run50 <dispatcher> — a real launch with telemetry on. The stub claude plays the runner's
+# SessionStart (set-otel-resource-attrs.sh, which creates the worktree's settings overlay) and
+# then the backstop's PostToolUse leaf for its --session-id, recording the leaf's stdout + rc.
+run50() {
+  local disp="$1" h lock
+  fresh_git_repo >/dev/null
+  OUT50="$(dirname "$FX_REPO")/backstop50.out"
+  cat > "$FX_BIN/stub-claude" <<CLEOF
+#!/usr/bin/env bash
+if [ "\$1" = "--help" ]; then
+  printf -- '--permission-mode <mode> (choices: "acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan")\n'
+  printf -- '--allowedTools, --allowed-tools <tools...>\n'
+  printf -- '--disallowedTools, --disallowed-tools <tools...>\n'
+  exit 0
+fi
+sid=""; prev=""
+for a in "\$@"; do [ "\$prev" = "--session-id" ] && sid="\$a"; prev="\$a"; done
+env -u CLAUDE_ENV_FILE bash "$HERE/set-otel-resource-attrs.sh" </dev/null >/dev/null 2>&1
+printf '{"session_id":"%s","cwd":"%s","tool_name":"Read","tool_input":{}}' "\$sid" "\$PWD" \\
+  | env -u LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS CLAUDE_PROJECT_DIR="\$PWD" bash "$HERE/guard-backstop.sh" > "$OUT50.tmp" 2>&1
+printf 'rc=%s armed=%s\n' "\$?" "\$([ -e ".supervisor/guard/\$sid.json" ] && echo yes || echo no)" >> "$OUT50.tmp"
+mv "$OUT50.tmp" "$OUT50"
+printf 'REVIEW_HEAL_RESULT\n'
+exit 0
+CLEOF
+  chmod +x "$FX_BIN/stub-claude"
+  ( cd "$FX_REPO" && PATH="$FX_BIN:$PATH" HOME="$FX_REPO/.fakehome" CLAUDE_CODE_ENABLE_TELEMETRY=1 \
+      LOOMWRIGHT_CLAUDE_BIN="$FX_BIN/stub-claude" env -u LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS -u CLAUDE_ENV_FILE bash "$disp" "$PR" >/dev/null 2>&1 )
+  wait_for_file_content "$OUT50" "rc=" 20 || true
+  R50="$(cat "$OUT50" 2>/dev/null || true)"
+  h="$(pr_hash)"; lock="$FX_REPO/.supervisor/review-dispatch/$h.lock"
+  wait_for_teardown "$FX_REPO" "$(expected_wt_path "$FX_REPO")" "$lock" || true
+  rm -rf "$(dirname "$FX_REPO")"
+}
+run50 "$DISPATCH"
+if grep -q '^rc=0 armed=yes$' <<<"$R50" && ! grep -q '"decision"' <<<"$R50"; then
+  ok "telemetry on: the runner's SessionStart overlay is already in the arm-time manifest — its first backstop call is clean (armed, no block; the mutant below shows the overlay is written)"
+else
+  no "telemetry-on drain latched or unarmed: [$R50]"
+fi
+# mutation control: a dispatcher without the SessionStart pre-run (in a scratch copy of the
+# scripts dir, so its pre-arm still resolves) latches the drain on that same first call
+MUTD50="$(mktemp -d)"; mkdir -p "$MUTD50/scripts"
+cp "$HERE"/*.sh "$MUTD50/scripts/"; cp -R "$HERE/adapters" "$MUTD50/scripts/"
+sed '/^( cd "\$WT_PATH" 2>\/dev\/null && env -u CLAUDE_ENV_FILE/d' "$DISPATCH" > "$MUTD50/scripts/dispatch-pr-review.sh"
+if cmp -s "$DISPATCH" "$MUTD50/scripts/dispatch-pr-review.sh"; then
+  no "mutation control (no SessionStart pre-run): inconclusive — the sed changed nothing"
+else
+  run50 "$MUTD50/scripts/dispatch-pr-review.sh"
+  if grep -q '"decision":"block"' <<<"$R50" && grep -q 'settings.local.json' <<<"$R50"; then
+    ok "mutation control: without the pre-run the drain's first call blocks on the new settings overlay — the ordering is load-bearing"
+  else
+    no "mutation control (no SessionStart pre-run): the mutant did not block [$R50]"
+  fi
+fi
+rm -rf "$MUTD50"
+# the escape hatch: one allowlist entry admits the restore subcommand only, and the exact command
+# a block reason names (bare path words) matches it
+WD="$(fresh_repo)"; run_dispatch "$WD" "$PR"; rm -rf "$WD"
+AT49="$(printf '%s' "$RUN_OUT" | grep 'DRY_RUN_DISPATCH' | perl -ne 'print $1 if /--allowedTools (.*?) --disallowedTools /' | tr ',' '\n')"
+f50=""
+[ "$(grep -c 'guard-backstop.sh' <<<"$AT49")" = 1 ] || f50="$f50 entries:$(grep -c 'guard-backstop.sh' <<<"$AT49")"
+grep -qxF "Bash(bash $HERE/guard-backstop.sh restore *)" <<<"$AT49" || f50="$f50 no-exact-restore-entry"
+RC50="$(bash -c '. "$1"; bs_restore_command "$2" "$3" "$2"' _ "$HERE/guard-backstop.sh" "/tmp/repo-review-0123456789ab" "0f1e2d3c-aaaa-4bbb-8ccc-0123456789ab")"
+allowed49 "$RC50" || f50="$f50 restore-command-denied:[$RC50]"
+allowed49 "bash $HERE/guard-backstop.sh" && f50="$f50 hook-mode-admitted"
+allowed49 "bash $HERE/guard-backstop.sh refresh x" && f50="$f50 other-subcommand-admitted"
+# a shadow guard-backstop.sh anywhere but the plugin's own scripts dir is never admitted (owner condition 1a)
+for sh50 in "bash ./guard-backstop.sh restore x" "bash guard-backstop.sh restore x" "bash /tmp/x/guard-backstop.sh restore x" \
+            "bash $HERE/../guard-backstop.sh restore x" "bash $HERE/sub/guard-backstop.sh restore x" "bash ${HERE}x/guard-backstop.sh restore x"; do
+  allowed49 "$sh50" && f50="$f50 shadow-admitted:[$sh50]"
+done
+if [ -z "$f50" ]; then
+  ok "allowlist: exactly one guard-backstop.sh entry, Bash(bash <scripts>/guard-backstop.sh restore *); the block reason's restore command matches it, a bare or other-subcommand run does not, nor a restore of a shadow guard-backstop.sh at any other path"
+else
+  no "backstop restore allowlist wrong:$f50"
+fi
+
 echo
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1

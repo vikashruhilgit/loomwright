@@ -311,6 +311,24 @@
       ]
     },
     {
+      "blocking": true,
+      "event": "PostToolUse",
+      "host_mode": "redirects",
+      "matcher": null,
+      "script": "scripts/guard-backstop.sh",
+      "scripts": [
+        "scripts/guard-backstop.sh"
+      ],
+      "source": "hooks.PostToolUse[4].hooks[0]",
+      "type": "command",
+      "writes": [
+        ".supervisor/guard/<session>.json",
+        ".supervisor/guard/<session>.latch",
+        ".supervisor/guard/<session>.manifest",
+        ".supervisor/guard/<session>.snapshot/<hash>"
+      ]
+    },
+    {
       "blocking": false,
       "event": "PostToolUse",
       "host_mode": "redirects",
@@ -487,7 +505,11 @@
       "source": "hooks.PreToolUse[3].hooks[0]",
       "type": "command",
       "writes": [
-        ".supervisor/guard/<session>.json"
+        ".supervisor/guard/<session>.json",
+        ".supervisor/guard/<session>.latch",
+        ".supervisor/guard/<session>.manifest",
+        ".supervisor/guard/<session>.optout",
+        ".supervisor/guard/<session>.snapshot/<hash>"
       ]
     },
     {
@@ -536,7 +558,12 @@
       ],
       "source": "hooks.PreToolUse[1].hooks[0]",
       "type": "command",
-      "writes": []
+      "writes": [
+        ".supervisor/guard/<session>.json",
+        ".supervisor/guard/<session>.manifest",
+        ".supervisor/guard/<session>.optout",
+        ".supervisor/guard/<session>.snapshot/<hash>"
+      ]
     },
     {
       "blocking": true,
@@ -562,7 +589,12 @@
       ],
       "source": "hooks.PreToolUse[2].hooks[0]",
       "type": "command",
-      "writes": []
+      "writes": [
+        ".supervisor/guard/<session>.json",
+        ".supervisor/guard/<session>.manifest",
+        ".supervisor/guard/<session>.optout",
+        ".supervisor/guard/<session>.snapshot/<hash>"
+      ]
     },
     {
       "blocking": false,
@@ -593,7 +625,11 @@
       "source": "hooks.SessionEnd[0].hooks[1]",
       "type": "command",
       "writes": [
-        ".supervisor/guard/<session>.json"
+        ".supervisor/guard/<session>.json",
+        ".supervisor/guard/<session>.latch",
+        ".supervisor/guard/<session>.manifest",
+        ".supervisor/guard/<session>.optout",
+        ".supervisor/guard/<session>.snapshot/<hash>"
       ]
     },
     {
