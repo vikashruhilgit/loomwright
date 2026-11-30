@@ -944,6 +944,13 @@ for c in "git push -u origin fix/q # don't forget" 'git push -u origin fix/q # (
          "alias ll='ls -l'; git push -u origin fix/q"; do
   qleg 0 "$QWT" "$QWT" "AC4: an everyday comment / expansion in the #1030 setting -> allowed" "$c"
 done
+# an unquoted function definition before a publish stays allowed: its unquoted space ends the word,
+# so the `{` never reads `() ` as a quoted function value (only a quoted spelling is code in a quote)
+L_UF1="retry() { \"\$@\"; }; git push -u origin fix/q"; L_UF2="f() { x; }; gh pr create --title t --body b"
+L_UF3="retry() { \"\$@\"; }${TNL}git push -u origin fix/q"
+for c in "$L_UF1" "$L_UF2" "$L_UF3"; do
+  qleg 0 "$QWT" "$QWT" "AC4: an unquoted function definition, then a publish, in the #1030 setting -> allowed" "$c"
+done
 # `$#`, `${#x}`, `${x#y}` and a mid-word `#` are no comment start: the push after them is found
 for c in 'echo $#; git push' 'echo ${#x}; git push' 'echo ${x#y}; git push' 'echo a#b; git push'; do
   qleg 2 "$RQ" "$RQ" "AC9: a # that is no comment start, then a push -> denied" "$c"
@@ -1236,6 +1243,12 @@ sedp <<'SED'
 s/^        '{') \[ "\$p3\$p2\$p1" = '() ' \] && SCAN_FALL=1 ;;$/        '{') : ;;/
 SED
 qa_mut "quoted function value trusted" "$SEDP" "0|$RQ|$RQ|$L_QF1" "0|$RQ|$RQ|$L_QF2" "0|$RQ|$RQ|$L_QF3"
+# an unquoted space no longer ends the word: `retry() {` then reads `() ` before the `{`, the unquoted
+# function definition falls back and the #1030-setting publish after it gets an unknown target (rc 2)
+sedp <<'SED'
+s/^\(        \)' '|\('	'|';'|'|'|'&'|"\$NL") lc=""; lr=1 ;;\)$/\1\2/
+SED
+qa_mut "unquoted space kept in the word" "$SEDP" "2|$QWT|$QWT|$L_UF1" "2|$QWT|$QWT|$L_UF2" "2|$QWT|$QWT|$L_UF3"
 # a source / shell operand naming a pipe or fd read as a script file again (the old /dev/stdin set)
 sedp <<'SED'
 s/^  case "\$1" in ""|=\*|-|\/dev\/stdin|\/dev\/fd\/\*|\/proc\/\*\/fd\/\*) return 0 ;; esac$/  case "$1" in -|\/dev\/stdin|\/dev\/fd\/0) return 0 ;; esac/
