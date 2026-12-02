@@ -43,9 +43,13 @@
 # status line that says less.
 #
 # USAGE
-#   bash status-line.sh [--root <project-dir>]
+#   bash status-line.sh [--root <project-dir>] [--json]
 #   The host passes a JSON blob on stdin; when it carries `workspace.current_dir` that value is
 #   used as the project root. `--root` wins over stdin, and stdin over $PWD.
+#   --json  print ONE line of JSON (schema_version 1) instead of the human line: the same facts,
+#           derived from the same variables, with `null` where the line omits a cell. Keys, types
+#           and null rules: docs/result-schemas/status-line-json.md. Built without `jq` — strings
+#           go through the one awk escaper `json_str` below. The plain line is unchanged by it.
 #
 # Portability: bash 3.2 / BSD userland safe. No GNU-only flags, no associative arrays, no
 # `${var//…}` pattern substitution, no `timeout`.
@@ -53,9 +57,11 @@
 set -uo pipefail
 
 ROOT=""
+JSON=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --root) shift; ROOT="${1:-}" ;;
+    --json) JSON=1 ;;
     *) : ;;  # fail-safe: an unknown flag is ignored, never fatal
   esac
   shift
@@ -190,6 +196,8 @@ iso_to_epoch() {
 }
 
 AGE=""
+AGE_S=""     # --json only: the same delta, as integer seconds; set exactly when AGE is
+LAST_AT=""   # --json only: the `ts` string that delta was computed from
 if [ -n "$LOGFILE" ] && [ -s "$LOGFILE" ]; then
   last_ts="$(grep -o '"ts"[[:space:]]*:[[:space:]]*"[^"]*"' "$LOGFILE" 2>/dev/null | tail -1 | sed 's/.*:[[:space:]]*"//; s/"$//')"
   if [ -n "$last_ts" ]; then
@@ -211,6 +219,8 @@ if [ -n "$LOGFILE" ] && [ -s "$LOGFILE" ]; then
       elif [ "$delta" -lt 86400 ]; then AGE="$(( delta / 3600 ))h ago"
       else                              AGE="$(( delta / 86400 ))d ago"
       fi
+      # The JSON facts follow the line's one age decision above: present exactly when it rendered.
+      if [ -n "$AGE" ]; then AGE_S="$delta"; LAST_AT="$last_ts"; fi
     fi
   fi
 fi
@@ -225,6 +235,56 @@ fi
 DIED_CELL=""
 if compgen -G "$ROOT/.supervisor/review-dispatch/"'*.died' > /dev/null 2>&1; then
   DIED_CELL="⚠ drain died"
+fi
+
+# ---- --json render ------------------------------------------------------------
+# A SECOND RENDER of the variables derived above — never a second read of any source — so the
+# JSON and the line cannot disagree. Contract (keys, order, null rules):
+# docs/result-schemas/status-line-json.md. An empty fact is `null`, never `""`.
+#
+# json_str <value> — <value> as a quoted JSON string, or `null` when it is empty. One awk pass
+# under LC_ALL=C, byte by byte: `\` and `"` are escaped, \n \t \r take their short forms, and
+# every other byte 0x01–0x1F becomes \u00XX (a shell variable cannot hold 0x00). Every other byte
+# is copied as-is. The value travels through the environment, never `awk -v`, which would
+# interpret its backslashes.
+json_str() {
+  local s
+  [ -n "${1:-}" ] || { printf 'null'; return 0; }
+  s="$(JSON_STR_V="$1" LC_ALL=C awk 'BEGIN {
+    for (i = 1; i < 32; i++) e[sprintf("%c", i)] = sprintf("\\u%04x", i)
+    e["\n"] = "\\n"; e["\t"] = "\\t"; e["\r"] = "\\r"
+    e["\\"] = "\\\\"
+    e["\""] = "\\\""
+    v = ENVIRON["JSON_STR_V"]; n = length(v); out = ""
+    for (i = 1; i <= n; i++) { ch = substr(v, i, 1); out = out ((ch in e) ? e[ch] : ch) }
+    printf "\"%s\"", out
+  }' 2>/dev/null)"
+  [ -n "$s" ] || s="null"   # fail-safe: an escaper that produced nothing yields null, never a bare value
+  printf '%s' "$s"
+}
+
+if [ "$JSON" = 1 ]; then
+  if [ ! -f "$STATE" ]; then
+    # No state file: every fact null, never guessed — branch included, although the plain line
+    # still falls back to git here, and the age too, even when a session log exists.
+    run_state="none"; j_phase="null"; j_status="null"; j_branch="null"
+    j_sub="null"; j_age="null"; j_last="null"
+  else
+    run_state="present"
+    j_phase="$(json_str "$PHASE")"
+    j_status="$(json_str "$STATUS")"
+    j_branch="$(json_str "$BRANCH")"
+    j_sub="null"
+    [ "$TOTAL" -gt 0 ] && j_sub="{\"done\": $DONE, \"total\": $TOTAL}"
+    j_age="null"
+    case "$AGE_S" in ''|*[!0-9]*) : ;; *) j_age="$AGE_S" ;; esac
+    j_last="$(json_str "$LAST_AT")"
+  fi
+  j_died="false"
+  [ -n "$DIED_CELL" ] && j_died="true"
+  printf '{"schema_version": 1, "run_state": "%s", "phase": %s, "status": %s, "branch": %s, "subtasks": %s, "age_s": %s, "last_activity_at": %s, "drain_died": %s}\n' \
+    "$run_state" "$j_phase" "$j_status" "$j_branch" "$j_sub" "$j_age" "$j_last" "$j_died"
+  exit 0
 fi
 
 # ---- render -----------------------------------------------------------------

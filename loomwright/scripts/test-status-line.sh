@@ -30,6 +30,12 @@
 #       subtask *titled* "Delete the COMPLETED marker handling" is not finished), the deliberate
 #       FAILED/SKIPPED/ABANDONED-are-not-done choice, and TWO MUTATION CONTROLS that revert each
 #       half of the widening and prove the Shape B fixture goes red without it
+#   (j) status-line-json: `--json` prints one line of schema_version-1 JSON, compared with goldens
+#       under fixtures/status-line-json/ (full, no-subtasks-no-log, none, drain-died,
+#       branch-quote) after one age_s normaliser; `jq -e .` when jq is on PATH; no role/agent key;
+#       the null rules for a future/unparseable ts; and a MUTATION CONTROL that flips the `.died`
+#       glob and proves the drain-died golden goes red. Goldens are rewritten only with
+#       WRITE_GOLDENS=1
 #
 # NO `producer | grep -q` PIPELINES (SIGPIPE turns a match into rc=141 under pipefail). Every
 # text assertion captures stdout into a variable and matches it with a here-string.
@@ -728,6 +734,157 @@ if has "$out" "EXECUTE" && has "$out" "2/4" && has "$out" "⚠ drain died"; then
 else
   no "(i3) died cell did not coexist correctly with the normal render" "$out"
 fi
+
+echo
+echo "== (j) status-line-json: --json goldens, escaping, null rules and a mutation control =="
+# Each case's --json output is compared with fixtures/status-line-json/<case>.golden after ONE
+# normaliser (sj_norm: the age_s integer becomes <AGE>). Every fixture log carries a FIXED PAST ts,
+# so last_activity_at needs no normalising. Goldens are (re)written only with WRITE_GOLDENS=1, a
+# local seam CI never sets: the case then still compares, against the file it just wrote.
+SJG="$script_dir/fixtures/status-line-json"
+SJ_TS="2026-01-02T03:04:05Z"
+sj_norm() { sed -E 's/"age_s": [0-9]+/"age_s": <AGE>/'; }
+# sj_json <root> [extra args...] -> --json stdout in $jout, exit code in $jrc (stderr kept apart)
+sj_json() { local root="$1"; shift; jout="$(bash "$SL" --json --root "$root" "$@" </dev/null 2>/dev/null)"; jrc=$?; }
+# sj_gold <label> <golden stem> <actual>
+sj_gold() {
+  local g="$SJG/$2.golden" a
+  a="$(printf '%s\n' "$3" | sj_norm)"
+  if [ "${WRITE_GOLDENS:-0}" = 1 ]; then mkdir -p "$SJG"; printf '%s\n' "$a" > "$g"; fi
+  if [ -f "$g" ] && [ "$a" = "$(cat "$g")" ]; then ok "$1"; else no "$1" "got:  $a"; fi
+}
+# sj_valid <label> <json> — jq is optional and test-only: the golden comparison covers its absence
+sj_valid() {
+  if ! command -v jq >/dev/null 2>&1; then printf '  SKIP %s — jq not on PATH (the golden covers it)\n' "$1"; return 0; fi
+  if printf '%s\n' "$2" | jq -e . >/dev/null 2>&1; then ok "$1"; else no "$1" "$2"; fi
+}
+# sj_one_line <label> <json> — exactly one line, exit 0
+sj_one_line() {
+  local n; n="$(printf '%s\n' "$2" | wc -l | tr -d ' ')"
+  if [ "$jrc" -eq 0 ] && [ "$n" = "1" ]; then ok "$1"; else no "$1" "rc=$jrc lines=$n out='$2'"; fi
+}
+
+# (j1) full: a state file with phase/branch/status, a Subtasks table and a session log.
+J1="$TMPROOT/j-full"; mkstate "$J1" "EXECUTE" "feature/demo" "sid-j1" 3 4; mklog "$J1" "sid-j1" "$SJ_TS"
+sj_json "$J1"
+sj_one_line "(j1) --json prints exactly one line and exits 0" "$jout"
+sj_gold "(j1) full.golden — run_state present, every fact from the line's own variables" "full" "$jout"
+sj_valid "(j1) jq -e . accepts the full document" "$jout"
+case "$jout" in
+  *'"age_s": '[0-9]*) ok "(j1b) age_s is an integer (the value the normaliser replaces is really there)" ;;
+  *) no "(j1b) age_s is an integer (the value the normaliser replaces is really there)" "$jout" ;;
+esac
+
+# (j2) no subtasks table and no session log: subtasks / age_s / last_activity_at are null.
+J2="$TMPROOT/j-nosub"; mkdir -p "$J2/.supervisor" || setup_fail "mkdir j2"
+printf '# Supervisor State\n\n## Session\n- session_id: sid-j2\n- branch: main\n- status: running\n- phase: PLAN\n' \
+  > "$J2/.supervisor/state.md" || setup_fail "could not write the j2 state fixture"
+sj_json "$J2"
+sj_gold "(j2) no-subtasks-no-log.golden — subtasks, age_s and last_activity_at are null" "no-subtasks-no-log" "$jout"
+sj_valid "(j2) jq -e . accepts it" "$jout"
+
+# (j3) no state file: run_state none and every fact null — even with a session log present.
+J3="$TMPROOT/j-none"; mkdir -p "$J3" || setup_fail "mkdir j3"; mklog "$J3" "sid-j3" "$SJ_TS"
+sj_json "$J3"
+sj_gold "(j3) none.golden — run_state none, every fact null although a session log exists" "none" "$jout"
+sj_valid "(j3) jq -e . accepts it" "$jout"
+# Control: the same fixture's plain line does read that log, so (j3)'s null age is the rule, not a
+# missing log.
+run "$J3"
+if has "$out" "no run state" && has "$out" "ago"; then
+  ok "(j3b) control — the plain line for the same fixture still ages the log, so (j3)'s null is the no-state rule"
+else
+  no "(j3b) control — the plain line for the same fixture still ages the log, so (j3)'s null is the no-state rule" "$out"
+fi
+
+# (j4) a .died marker: drain_died true.
+J4="$TMPROOT/j-died"; mkstate "$J4" "REVIEW" "feature/x" "sid-j4" 2 4; mklog "$J4" "sid-j4" "$SJ_TS"
+mkdir -p "$J4/.supervisor/review-dispatch" || setup_fail "mkdir j4"
+printf 'ts\t20260101T000000Z\n' > "$J4/.supervisor/review-dispatch/hash1.died" || setup_fail "could not write the j4 marker"
+sj_json "$J4"
+sj_gold "(j4) drain-died.golden — a .died marker gives drain_died true" "drain-died" "$jout"
+J4OUT="$jout"
+
+# (j5) a branch carrying a quote, a backslash and a tab: still valid JSON, escaped exactly.
+J5="$TMPROOT/j-quote"; mkstate "$J5" "EXECUTE" "$(printf 'feat/"q"\\b\tc')" "sid-j5" 1 2; mklog "$J5" "sid-j5" "$SJ_TS"
+has "$(cat "$J5/.supervisor/state.md")" '"q"' || setup_fail "the j5 fixture lost its quoted branch — (j5) would be vacuous"
+sj_json "$J5"
+sj_gold "(j5) branch-quote.golden — \", \\ and a tab are escaped" "branch-quote" "$jout"
+sj_valid "(j5) jq -e . accepts a branch with a quote, a backslash and a tab" "$jout"
+if command -v jq >/dev/null 2>&1; then
+  jb="$(printf '%s\n' "$jout" | jq -r .branch 2>/dev/null)"
+  if [ "$jb" = "$(printf 'feat/"q"\\b\tc')" ]; then
+    ok "(j5b) jq decodes the branch back to the exact bytes state.md holds"
+  else
+    no "(j5b) jq decodes the branch back to the exact bytes state.md holds" "decoded='$jb'"
+  fi
+fi
+
+# (j6) the no-live-role-field rule holds for the JSON too (AC4): no key names a role or an agent,
+# and the (a) fixture's --json output carries no `agent` substring at all.
+sj_json "$TMPROOT/a"
+jl="$(printf '%s' "$jout" | tr '[:upper:]' '[:lower:]')"
+if [ -n "$jout" ] && ! has "$jl" "agent"; then
+  ok "(j6) the (a) fixture's --json output carries no agent substring"
+else
+  no "(j6) the (a) fixture's --json output carries no agent substring" "$jout"
+fi
+keys="$(printf '%s\n' "$J4OUT" | grep -o '"[A-Za-z_]*":' | tr '[:upper:]' '[:lower:]' | tr '\n' ' ')"
+[ -n "$keys" ] || setup_fail "no keys extracted from the j4 output — (j6b) would be vacuous"
+if ! has "$keys" "role" && ! has "$keys" "agent"; then
+  ok "(j6b) no JSON key contains role or agent ($keys)"
+else
+  no "(j6b) no JSON key contains role or agent" "$keys"
+fi
+
+# (j7) the one age decision: a future or unparseable ts gives null age_s AND null last_activity_at.
+for jcase in "future:$(iso_days_ahead 2)" "unparseable:not-a-timestamp"; do
+  jn="${jcase%%:*}"; jt="${jcase#*:}"
+  if [ -z "$jt" ]; then printf '  SKIP (j7 %s) — no date flavour could compute the timestamp\n' "$jn"; continue; fi
+  J7="$TMPROOT/j7-$jn"; mkstate "$J7" "EXECUTE" "main" "sid-j7" 1 2; mklog "$J7" "sid-j7" "$jt"
+  sj_json "$J7"
+  if has "$jout" '"age_s": null, "last_activity_at": null'; then
+    ok "(j7 $jn) a $jn ts gives age_s null and last_activity_at null, as the line omits its age"
+  else
+    no "(j7 $jn) a $jn ts gives age_s null and last_activity_at null, as the line omits its age" "$jout"
+  fi
+done
+
+# (j8) --json is consumed by the flag parser; every other unknown flag is still ignored.
+sj_json "$J1" --no-such-flag
+case "$jout" in
+  '{"schema_version": 1, '*) ok "(j8) --json with an unknown flag still prints the JSON document (exit $jrc)" ;;
+  *) no "(j8) --json with an unknown flag still prints the JSON document" "rc=$jrc out='$jout'" ;;
+esac
+run "$J1"
+if has "$out" "Loomwright · EXECUTE" && ! has "$out" "{"; then
+  ok "(j8b) without --json the same fixture prints the plain line"
+else
+  no "(j8b) without --json the same fixture prints the plain line" "$out"
+fi
+
+# (j9) write containment for --json, as (e) asserts for the plain line.
+before="$(cd "$J4" && find . -type f | sort | while IFS= read -r f; do printf '%s %s\n' "$f" "$(wc -c < "$f" | tr -d ' ')"; done)"
+sj_json "$J4"; sj_json "$J4"
+after="$(cd "$J4" && find . -type f | sort | while IFS= read -r f; do printf '%s %s\n' "$f" "$(wc -c < "$f" | tr -d ' ')"; done)"
+if [ "$before" = "$after" ]; then ok "(j9) two --json runs create and modify nothing"; else no "(j9) two --json runs create and modify nothing"; fi
+
+# (j10) MUTATION CONTROL (AC6): a scratch copy with the .died glob flipped turns drain-died red.
+# Gated like (g7)–(g10): non-empty, differs from the original, exactly one glob replaced, parses.
+M4="$TMPROOT/mut-nodied.sh"
+o4="$(grep -c "'\*\.died'" "$SL" || true)"; case "$o4" in ''|*[!0-9]*) o4=0 ;; esac
+sed -e "s/'\*\.died'/'*.nodied'/" "$SL" > "$M4"
+s4="$(grep -c "'\*\.nodied'" "$M4" || true)"; case "$s4" in ''|*[!0-9]*) s4=0 ;; esac
+if mutant_ok "$M4" "(j10) died-glob mutant" "$o4" "$s4"; then
+  ok "(j10) the died-glob mutant is NON-VACUOUS: non-empty, differs from the original, parses, 1 glob flipped"
+  mj="$(bash "$M4" --json --root "$J4" </dev/null 2>/dev/null | sj_norm)"
+  if [ -n "$mj" ] && [ "$mj" != "$(cat "$SJG/drain-died.golden" 2>/dev/null)" ]; then
+    ok "(j10) CONFIRMED: with the glob flipped the drain-died case goes red — (j4) is load-bearing"
+  else
+    no "(j10) REFUTED: the mutant still matches drain-died.golden — (j4) is vacuous" "$mj"
+  fi
+fi
+rm -f "$M4" 2>/dev/null   # a mutated reader must never outlive its own control
 
 echo
 echo "RESULT: $pass passed, $fail failed"
