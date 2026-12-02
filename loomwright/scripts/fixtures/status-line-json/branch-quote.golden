@@ -1,0 +1,1 @@
+{"schema_version": 1, "run_state": "present", "phase": "EXECUTE", "status": "running", "branch": "feat/\"q\"\\b\tc", "subtasks": {"done": 1, "total": 2}, "age_s": <AGE>, "last_activity_at": "2026-01-02T03:04:05Z", "drain_died": false}

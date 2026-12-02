@@ -1,0 +1,1 @@
+{"schema_version": 1, "run_state": "present", "phase": "REVIEW", "status": "running", "branch": "feature/x", "subtasks": {"done": 2, "total": 4}, "age_s": <AGE>, "last_activity_at": "2026-01-02T03:04:05Z", "drain_died": true}
