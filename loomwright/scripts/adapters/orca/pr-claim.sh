@@ -58,8 +58,9 @@
 # form the reader counts (lease_epoch_strict below).
 #
 # PARK (`release --parked`, loomwright-orca docs/HANDOFF.md §5; fail-SAFE, exit 0 on every path).
-# This is the ONLY code in loomwright/ that runs the Orca send or claim-step.js, or reads the Orca
-# settings below (test-pr-claim.sh greps for a second place). In order:
+# This is the ONLY code in loomwright/ that runs the Orca send or claim-step.js, or names the Orca
+# settings below (test-pr-claim.sh greps for a second place; orca-lib.sh and usage-budget.sh read the
+# checkout setting only through the NAME `seams` prints). In order:
 #   1. pre-checks, before any write; any of them ⇒ the fallback (5) with handover=skipped:
 #      out of scope / no gh (`skipped reason=…` as above, no call at all), LOOMWRIGHT_ORCA_PARK_HANDOFF=0
 #      (reason=disabled), "${ORCA_CLI_COMMAND:-orca}" not an executable on `command -v`
@@ -103,8 +104,10 @@
 #      reasons: not_accepting, receiver_unknown, receiver_unavailable, timeout. stand_in= sits before
 #      reason=, so the driver's reading of parked=/handover=/handoff=/reason= is unchanged.
 # Every claim-step.js call and the send run under a watchdog (LOOMWRIGHT_CLAIM_WATCHDOG_S, default 20 s;
-# a background child plus a process-tree kill, no timeout(1)); a timeout reads reason=timeout.
-# CHECKOUT (read-only; never written, built, git'd or npm'd): $LOOMWRIGHT_ORCA_CHECKOUT when non-empty
+# a background child plus a process-tree kill, no timeout(1): orca-lib.sh's run_watched); a timeout reads
+# reason=timeout.
+# CHECKOUT (orca-lib.sh's resolve_checkout, given ENV_CHECKOUT_NAME and GUARD_TAG; read-only; never
+# written, built, git'd or npm'd): $LOOMWRIGHT_ORCA_CHECKOUT when non-empty
 # (checkout=env), else the path before /hooks/claim-guard/ in the one PreToolUse hook command ending
 # in `# loomwright-claim-guard` in the Claude Code user settings file under $HOME
 # ($LOOMWRIGHT_CLAUDE_SETTINGS overrides the file; checkout=claim_guard); else checkout=none.
@@ -162,9 +165,9 @@ USAGE='usage: pr-claim.sh {take|renew|renew-if-due|assert|release} <pr_url> [--h
        pr-claim.sh probe-url <checkout>'
 
 TMPD=""
-CUR_PID=""   # the watched child of the park, killed with its tree if this script exits early
+# RUN_PID (orca-lib.sh): the watched child of the park, killed with its tree if this script exits early
 cleanup() {
-  if [ -n "$CUR_PID" ]; then kill_tree "$CUR_PID"; fi
+  if [ -n "${RUN_PID:-}" ]; then kill_tree "$RUN_PID"; fi
   if [ -n "$TMPD" ]; then rm -rf "$TMPD"; fi
 }
 trap cleanup EXIT
@@ -174,25 +177,6 @@ warn() { printf 'pr-claim: %s\n' "$*" >&2; }
 # park_note <handover> <handoff> <reason>: the one stderr line of a park that did not fully succeed.
 park_note() {
   printf 'pr-claim: park handover=%s handoff=%s reason=%s pr=%s#%s\n' "$1" "$2" "$3" "${SLUG:-?}" "${PRNUM:-?}" >&2
-}
-
-# descendants <pid>: every descendant pid, one per line (ps flags identical on BSD and procps).
-descendants() {
-  local c
-  for c in $(ps -A -o pid= -o ppid= 2>/dev/null | awk -v p="$1" '$2 == p { print $1 }'); do
-    echo "$c"; descendants "$c"
-  done
-}
-
-# kill_tree <pid>: TERM then KILL a process's whole tree (the prove-rule-check.sh idiom; a private
-# copy because the park must live in this one file).
-kill_tree() {
-  local tree k
-  tree="$( { echo "$1"; descendants "$1"; } | grep -E '^[0-9]+$')"
-  for k in $tree; do kill -TERM "$k" 2>/dev/null; done
-  sleep 1
-  for k in $tree; do kill -KILL "$k" 2>/dev/null; done
-  return 0
 }
 
 # usage_fail <message>: exit 2, except under `release`, which is fail-SAFE on every path.
@@ -228,6 +212,12 @@ valid_holder() {
 
 # Every character outside the holder alphabet becomes `-`.
 sanitize_id() { printf '%s' "$1" | tr -c 'A-Za-z0-9._:@/+-' '-'; }
+
+# The shared helpers (resolve_checkout, run_watched, kill_tree, descendants, one_line, first_line) live in
+# orca-lib.sh beside this file. Located without dirname: the self-test runs this script on a PATH of a
+# few named tools. A missing lib fails like an unreadable store (release: release_failed, exit 0).
+case "${BASH_SOURCE[0]}" in */*) ORCA_LIB="${BASH_SOURCE[0]%/*}/orca-lib.sh" ;; *) ORCA_LIB=./orca-lib.sh ;; esac
+. "$ORCA_LIB" || { SUB="${1:-}"; unreadable "cannot load $ORCA_LIB"; }
 
 # ---------------------------------------------------------------- arguments
 SUB="${1:-}"
@@ -653,42 +643,12 @@ case "${LOOMWRIGHT_CLAIM_WATCHDOG_S:-}" in
   [1-9]|[1-9][0-9]|[1-9][0-9][0-9]) WATCHDOG_S="$LOOMWRIGHT_CLAIM_WATCHDOG_S" ;;
 esac
 
-# one_line <text>: whitespace runs collapsed to one space, trimmed, cut to 200 chars.
-one_line() {
-  printf '%s' "$1" | jq -Rrs 'gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "") | .[0:200] | sub(" $"; "")'
-}
-first_line() { tr -d '\r' <"$1" 2>/dev/null | sed -n '/[^[:space:]]/{p;q;}'; }
-
-RUN_RC=0; RUN_TIMED_OUT=0
-# run_watched <stdin file> <tag> <cmd…>: runs <cmd…> under the watchdog; stdout and stderr land in
-# $TMPD/<tag>.out / .err. Sets RUN_RC (124 on a timeout) and RUN_TIMED_OUT. Leaves no child behind.
-run_watched() {
-  local in="$1" tag="$2" pid start
-  shift 2
-  RUN_TIMED_OUT=0
-  "$@" <"$in" >"$TMPD/$tag.out" 2>"$TMPD/$tag.err" &
-  pid=$!; CUR_PID="$pid"
-  start="$(date +%s)"
-  while kill -0 "$pid" 2>/dev/null; do
-    if [ $(( $(date +%s) - start )) -gt "$WATCHDOG_S" ]; then RUN_TIMED_OUT=1; break; fi
-    sleep 0.1
-  done
-  if [ "$RUN_TIMED_OUT" = 1 ]; then
-    kill_tree "$pid"   # the watchdog kill
-    wait "$pid" 2>/dev/null
-    RUN_RC=124
-  else
-    wait "$pid"; RUN_RC=$?
-  fi
-  CUR_PID=""
-  return 0
-}
-
-# claim_step <tag> <holder for the child env> <args…>: one watched claim-step.js call.
+# claim_step <tag> <holder for the child env> <args…>: one watched claim-step.js call (orca-lib.sh's
+# run_watched: stdout / stderr in $TMPD/<tag>.out / .err, RUN_RC, RUN_TIMED_OUT).
 claim_step() {
   local tag="$1" as="$2"
   shift 2
-  run_watched /dev/null "$tag" env LOOMWRIGHT_CLAIM_HOLDER="$as" "$NODE_BIN" "$CLAIM_STEP" "$@"
+  run_watched "$WATCHDOG_S" "$TMPD" /dev/null "$tag" env LOOMWRIGHT_CLAIM_HOLDER="$as" "$NODE_BIN" "$CLAIM_STEP" "$@"
 }
 
 # claim_step_ok <tag>: 0 only for exit 0 and exactly one JSON object whose top-level ok is the
@@ -713,35 +673,6 @@ claim_step_why() {
     [ -n "$w" ] || w="no answer (exit $RUN_RC)"
   fi
   one_line "$w"
-}
-
-# resolve_checkout: sets CHECKOUT and CHECKOUT_SRC (env|claim_guard|none). Read-only.
-CHECKOUT=""; CHECKOUT_SRC=none
-resolve_checkout() {
-  local f got
-  if [ -n "${!ENV_CHECKOUT_NAME:-}" ]; then
-    CHECKOUT="${!ENV_CHECKOUT_NAME}"; CHECKOUT_SRC=env; return 0
-  fi
-  f="${LOOMWRIGHT_CLAUDE_SETTINGS:-}"
-  if [ -z "$f" ]; then
-    [ -n "${HOME:-}" ] || return 0
-    f="$HOME/.claude/settings.json"
-  fi
-  [ -f "$f" ] && [ -r "$f" ] || return 0
-  # Every PreToolUse hook command ending in the tag; the checkout is the token (quotes stripped)
-  # before /hooks/claim-guard/. Exactly one distinct, non-empty checkout resolves; else nothing.
-  got="$(jq -r --arg tag "$GUARD_TAG" --arg sq "'" '
-    def token: if test($sq) then (split($sq) | last)
-               elif test("\"") then (split("\"") | last)
-               else (split(" ") | last) end;
-    [ (.hooks.PreToolUse // []) | arrays | .[] | objects | (.hooks // []) | arrays | .[] | objects
-      | .command | strings | sub("\\s+\\z"; "") | select(endswith($tag))
-      | (split("/hooks/claim-guard/") | if length > 1 then (.[0] | token) else "" end) ]
-    | unique | if length == 1 and .[0] != "" then .[0] else empty end' "$f" 2>/dev/null)" || got=""
-  case "$got" in *"
-"*) got="" ;; esac
-  [ -n "$got" ] || return 0
-  CHECKOUT="$got"; CHECKOUT_SRC=claim_guard
 }
 
 PARKED_STATUS=failed
@@ -866,7 +797,7 @@ park_receiver_fallback() {
   add_parked_label
   resolve_stand_in
   [ -n "$STAND_IN" ] || receiver_fallback_done skipped
-  run_watched "$TMPD/body" send "$ORCA_CMD" orchestration send --to "bot:$STAND_IN" --type status \
+  run_watched "$WATCHDOG_S" "$TMPD" "$TMPD/body" send "$ORCA_CMD" orchestration send --to "bot:$STAND_IN" --type status \
     --subject "loomwright-handoff $SLUG#$PRNUM" --body-file -
   if [ "$RUN_TIMED_OUT" = 0 ] && [ "$RUN_RC" = 0 ]; then receiver_fallback_done sent; fi
   if [ "$RUN_TIMED_OUT" = 1 ]; then err=timeout
@@ -885,7 +816,7 @@ cmd_release_parked() {
   local p why restored backwhy
   # 1. pre-checks, before any write.
   [ "${LOOMWRIGHT_ORCA_PARK_HANDOFF:-}" != 0 ] || park_fallback skipped disabled
-  resolve_checkout
+  resolve_checkout "$ENV_CHECKOUT_NAME" "$GUARD_TAG"
   p="$(command -v "$ORCA_CMD" 2>/dev/null)" || p=""
   [ -n "$p" ] && [ -f "$p" ] && [ -x "$p" ] || park_fallback skipped orca_unavailable
   [ "$JQ_OK" = 1 ] || park_fallback skipped claim_step_unavailable
@@ -919,7 +850,7 @@ cmd_release_parked() {
 
   # 3. the label, then 4. the send.
   add_parked_label
-  run_watched "$TMPD/body" send "$ORCA_CMD" orchestration send --to "bot:$MERGE_BOT" --type status \
+  run_watched "$WATCHDOG_S" "$TMPD" "$TMPD/body" send "$ORCA_CMD" orchestration send --to "bot:$MERGE_BOT" --type status \
     --subject "loomwright-handoff $SLUG#$PRNUM" --body-file -
   if [ "$RUN_TIMED_OUT" = 0 ] && [ "$RUN_RC" = 0 ]; then
     printf 'released parked=%s handover=done handoff=sent checkout=%s\n' "$PARKED_STATUS" "$CHECKOUT_SRC"
