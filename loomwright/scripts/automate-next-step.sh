@@ -1596,15 +1596,18 @@ ns_claim_log() { # <handover> <handoff> <reason> — one `pr_claim_handoff` line
 # PICK / RECONCILE / resume (automate-speed/08) — §4, §6 step 1, §8
 # ================================================================================================
 ns_run_status() { sed -n 's/^## Status: //p' "$RF" | head -n 1; }
-# ns_run_park <step> <pause_reason> <Progress line|""> <release 1|0> <message> — a RUN-level park:
-# `## Status: paused`, `current-set --pause-reason` (the item line is never touched), its one line, the
+# ns_run_park <step> <pause_reason> <Progress line|""> <release 1|0> <message> [current-set flag…] — a
+# RUN-level park: `## Status: paused`, `current-set --pause-reason` (the item line is never touched; any
+# trailing args are extra current-set flags, the budget park's --resume-at / --binding), its one line, the
 # run-lock release (only when this PICK holds it), the park instruction
 ns_run_park() {
+  local p_step="$1" p_reason="$2" p_line="$3" p_rel="$4" p_msg="$5"
+  shift 5
   ns_status paused || return 1
-  ns_once "once_rp_$2" ns_call_writer current-set "$RF" --pause-reason "$2" || return 1
-  if [ -n "$3" ]; then ns_once "once_rp_$2_line" ns_progress "$3" || return 1; fi
-  [ "$4" = 1 ] && ns_release
-  ns_emit_park "$1" "$5"
+  ns_once "once_rp_$p_reason" ns_call_writer current-set "$RF" --pause-reason "$p_reason" "$@" || return 1
+  if [ -n "$p_line" ]; then ns_once "once_rp_${p_reason}_line" ns_progress "$p_line" || return 1; fi
+  [ "$p_rel" = 1 ] && ns_release
+  ns_emit_park "$p_step" "$p_msg"
 }
 ns_lock_capture() { # the PICK acquire, its stdout + stderr (run_lock_held / run_lock_degraded / run_lock_reentrant)
   local a=""; [ -n "$SID" ] && a="--session-id"
@@ -2261,7 +2264,7 @@ ns_trail_unstage() {
 # written once. start=0 ⇒ the RUN-level budget-deferred park (nothing picked, the run lock released); any
 # other answer — an empty one included, read as unknown — goes on to `picked` (a budget answer never fails a run)
 ns_budget() {
-  local it out l i=0 park log
+  local it out l i=0 park log bnd ra
   ns_lane && { NEXT=picked; return 0; }
   it="$(ns_next_item)"
   [ -n "$it" ] || { NEXT=picked; return 0; }
@@ -2282,7 +2285,12 @@ ns_budget() {
   if [ "$(printf '%s\n' "$out" | sed -n 's/^start=//p' | head -n 1)" = 0 ]; then
     park="$(printf '%s\n' "$out" | sed -n 's/^park=//p' | head -n 1)"
     [ -n "$park" ] || park="budget: does-not-fit — $it is deferred — run /automate --resume $RUN_ID then"
-    ns_run_park budget budget_deferred "" 1 "$park"
+    # the park's reason and resume time ride into ## Current (current-set refuses a `|`, a control
+    # character or an empty value, so an unusable one is recorded as null)
+    bnd="$(printf '%s\n' "$out" | sed -n 's/^binding=//p' | head -n 1)"; ra="$(printf '%s\n' "$out" | sed -n 's/^resume_at=//p' | head -n 1)"
+    case "$bnd" in ''|*'|'*|*[[:cntrl:]]*) bnd=null ;; esac
+    case "$ra" in ''|*'|'*|*[[:cntrl:]]*) ra=null ;; esac
+    ns_run_park budget budget_deferred "" 1 "$park" --resume-at "$ra" --binding "$bnd"
     return
   fi
   NEXT=picked

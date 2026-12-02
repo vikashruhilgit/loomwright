@@ -5,7 +5,9 @@ usage-budget CLI first, through a new vendor-neutral shim `scripts/adapters/usag
 (the only caller of `budget.js`, sharing the checkout resolver and the CLI watchdog with `pr-claim.sh` through a new
 sourced `orca-lib.sh`, extracted behaviour-preserving). A new `scripts/automate-budget.sh` sizes each item, asks for
 its estimate, starts the largest Queue-order prefix that fits and parks the rest with the new run-level `pause_reason:
-budget_deferred` (no `picked` line, the run lock released, `budget plan` told why); an unknown answer or a CLI error
+budget_deferred` (no `picked` line, the run lock released, `budget plan` told why; `## Current` carries a
+`- budget_resume_at: <resumeAt> | binding: <binding>` line, written by `current-set`'s new `--resume-at` / `--binding`
+flags and removed by any other pause_reason); an unknown answer or a CLI error
 starts one unit (fail-open), `LOOMWRIGHT_BUDGET=off` skips the check, and running steps (phases, drains, heal rounds,
 anything inside a lane) never ask. `/automate --resume <run_id>` asks again; nothing schedules it. Every session the
 engine spawns now carries `LOOMWRIGHT_RUN_ID` (the coordinator run's id) and `LOOMWRIGHT_UNATTENDED` (`launch-pad`,

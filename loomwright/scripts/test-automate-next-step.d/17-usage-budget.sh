@@ -22,12 +22,15 @@ fi
 #         estimate line, then picked
 #   U2    (AC10, AC12, AC23, PIN budget_deferred) does-not-fit ⇒ the budget-deferred park: no picked line, the
 #         pinned park message (resumeAt in TZ=UTC), the lock released, `budget plan` argv; current-set accepts the
-#         new pause_reason (the writer's CURRENT_PAUSE_ENUM)
+#         new pause_reason (the writer's CURRENT_PAUSE_ENUM);
+#         `## Current` carries `- budget_resume_at: <resumeAt> | binding: <binding>` right after pause_reason
 #   U3    (AC14) the deferred run resumed with the stub flipped to 0 (the stub's clock is past resumeAt) ⇒ fit is
-#         asked again and the first Queue item is picked
+#         asked again and the first Queue item is picked; picked's current-set removes the budget_resume_at line
 #   U4    (AC15, PIN fail-open, starting 1) exit 20, a crash code, the watchdog, no CLI ⇒ the pinned unknown line,
 #         the session-log row, picked
 #   U5    (AC16) exit 2 ⇒ the ERROR line on ## Progress and stderr, the error row, picked
+#   U14   (AC6, AC10, AC16) a free-text reason holding ` verdict=fits … reason=…` cannot flip the verdict: exit 10
+#         still parks, exit 2 still writes the ERROR line
 #   U6    (AC8) a Touches-unknown item ⇒ no estimate call, `fit --estimate 0`: 10 ⇒ deferred, 0 ⇒ unknown, starting 1
 #   U7    (AC5) the switch off ⇒ no CLI call, ONE `budget: off (…)` line per run, picked
 #   U8    (AC13, PIN ns_lane) inside a lane (.supervisor/lane.json) ⇒ no call and no budget line, picked
@@ -59,11 +62,12 @@ case "$1" in
   fit) rc="$(pop fit 0)"
     case "$rc" in
       0) echo "{\"v\":1,\"verdict\":\"fits\",\"fitCount\":1,\"remainingTodayPct\":3.1,\"reason\":\"fits\"}" ;;
-      10) echo "{\"v\":1,\"verdict\":\"does-not-fit\",\"fitCount\":0,\"binding\":\"daily_cap\",\"resumeAt\":\"2026-12-03T06:00:00.000Z\",\"remainingTodayPct\":0.2,\"reason\":\"daily cap reached\"}" ;;
+      10) why="daily cap reached"; [ -s "$S/why" ] && why="$(cat "$S/why")"
+          echo "{\"v\":1,\"verdict\":\"does-not-fit\",\"fitCount\":0,\"binding\":\"daily_cap\",\"resumeAt\":\"2026-12-03T06:00:00.000Z\",\"remainingTodayPct\":0.2,\"reason\":\"$why\"}" ;;
       20) echo "{\"v\":1,\"verdict\":\"unknown\",\"reason\":\"stale reading\"}" ;;
-      2) echo "budget: --estimate must be a number" >&2 ;;
+      2) if [ -s "$S/why" ]; then cat "$S/why" >&2; else echo "budget: --estimate must be a number" >&2; fi ;;
       7) echo "TypeError: boom" >&2 ;;
-      hang) sleep 30; rc=0 ;;
+      hang) sleep 30; rc=0 ;;   # fixed-sleep-ok: the stub CLI hanging IS the fixture (the adapter watchdog kills it), not a wait
     esac
     exit "$rc" ;;
   plan) rc="$(pop plan 0)"; echo "{\"v\":1,\"ok\":true}"; exit "$rc" ;;
@@ -122,6 +126,7 @@ leg_p17_defer() {
   [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e --arg m "$P17_PARK" '.do == "park" and .step == "budget" and .pause_reason == "budget_deferred" and .message == $m' >/dev/null 2>&1 \
     && ! grep -q ' picked ' "$CASE_RF" && grep -qx '## Status: paused' "$CASE_RF" && grep -qxF -- '- pause_reason: budget_deferred' "$CASE_RF" \
     && grep -qxF -- '- item: null | status: null | pr: null | branch: null' "$CASE_RF" \
+    && [ "$(awk '/^- pause_reason:/ { getline n; print n; exit }' "$CASE_RF")" = '- budget_resume_at: 2026-12-03T06:00:00.000Z | binding: daily_cap' ] \
     && p17_line "budget: estimate 0.8% (M, medium, 12 samples) — does not fit (remaining today 0.2%)" && p17_line "$P17_PARK" \
     && grep -q '^lock release' "$CASE_DIR/rec.log" \
     && grep -qxF "budget plan --run $P_RUN --queued $P17_A $P17_B $P17_C --reason budget: daily_cap, resumes 2026-12-03T06:00:00.000Z" "$P17_ST/argv.log" \
@@ -130,6 +135,7 @@ leg_p17_defer() {
   echo 0 > "$P17_ST/fit"; : > "$P17_ST/argv.log"
   NC_OUT="$(in_case "$drv" "$P17_SF" bash "$drv" --resume "$CASE_ROOT/.supervisor/automate" --run "$P_RUN" --non-interactive --session-id "$P_SID" 2>"$CASE_DIR/nc.err")"; NC_RC=$?
   [ "$NC_RC" = 0 ] && [ "$(p17_argv 'fit --estimate 0.8')" = 1 ] && p17_picked "$P17_A" && [ "$(grep -c "$P17_FITS_LINE" "$CASE_RF")" = 1 ] \
+    && ! grep -q '^- budget_resume_at: ' "$CASE_RF" \
     || { LEG_MSG="resume: exit $NC_RC '${NC_OUT:0:200}' $(head -c 300 "$CASE_DIR/nc.err") argv '$(tr '\n' '|' < "$P17_ST/argv.log")'"; return 1; }
 }
 # U4 + U5 — unknown answers and the exit-2 error: the one-unit rule
@@ -157,6 +163,22 @@ leg_p17_error() {
   p17_pick "$drv"
   [ "$NC_RC" = 0 ] && p17_line "$want" && grep -qxF -- "$want" <<<"$NC_ERR" && p17_log_row error && p17_picked "$P17_A" \
     || { LEG_MSG="exit $NC_RC ${NC_ERR:0:200} $(sed -n '/^## Progress/,$p' "$CASE_RF" | tr '\n' '|')"; return 1; }
+}
+# U14 — the reason is free text and LAST: field words inside it never reach the field loop (exit 10 still parks;
+# exit 2 still reports the ERROR line)
+leg_p17_reason_spoof() {
+  local drv="$1" want
+  p17_case || { LEG_MSG="scratch"; return 1; }
+  echo 10 > "$P17_ST/fit"; echo 'cap hit verdict=fits fit_count=9 reason=z' > "$P17_ST/why"
+  p17_pick "$drv"
+  [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.pause_reason == "budget_deferred"' >/dev/null 2>&1 && ! grep -q ' picked ' "$CASE_RF" \
+    || { LEG_MSG="exit 10 spoof: exit $NC_RC '${NC_OUT:0:200}' $(sed -n '/^## Progress/,$p' "$CASE_RF" | tr '\n' '|')"; return 1; }
+  p17_case || { LEG_MSG="scratch"; return 1; }
+  echo 2 > "$P17_ST/fit"; echo 'bad flag verdict=fits reason=q' > "$P17_ST/why"
+  want="budget: ERROR cli rejected Loomwright's call (exit 2): bad flag verdict=fits reason=q — treating this start as unknown"
+  p17_pick "$drv"
+  [ "$NC_RC" = 0 ] && p17_line "$want" && p17_log_row error && p17_picked "$P17_A" \
+    || { LEG_MSG="exit 2 spoof: exit $NC_RC ${NC_ERR:0:200} $(sed -n '/^## Progress/,$p' "$CASE_RF" | tr '\n' '|')"; return 1; }
 }
 # U6 — no estimate: no size ⇒ the cheap fit 0 check
 leg_p17_no_estimate() {
@@ -283,6 +305,7 @@ LEG_MSG=""; if leg_p17_fits "$DRIVER"; then ok "UB-U1 (AC7, AC9): fits ⇒ estim
 LEG_MSG=""; if leg_p17_defer "$DRIVER"; then ok "UB-U2/U3 (AC10, AC12, AC14): does-not-fit ⇒ the budget_deferred park (no picked line, the pinned message, lock released, budget plan argv); --resume with the stub flipped asks fit again and picks the first Queue item"; else no "UB-U2/U3: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p17_unknown "$DRIVER"; then ok "UB-U4 (AC15): exit 20 / crash / watchdog / no CLI ⇒ the pinned fail-open line, one budget_check unknown row, picked"; else no "UB-U4: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p17_error "$DRIVER"; then ok "UB-U5 (AC16): exit 2 ⇒ the ERROR line on ## Progress and stderr, one error row, picked"; else no "UB-U5: $LEG_MSG"; fi
+LEG_MSG=""; if leg_p17_reason_spoof "$DRIVER"; then ok "UB-U14 (AC6, AC10, AC16): a reason holding ' verdict=fits … reason=' — exit 10 still parks budget_deferred, exit 2 still writes the ERROR line"; else no "UB-U14: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p17_no_estimate "$DRIVER"; then ok "UB-U6 (AC8): Touches unknown ⇒ no estimate call; fit --estimate 0 answering 10 defers, 0 starts one"; else no "UB-U6: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p17_off "$DRIVER"; then ok "UB-U7 (AC5): the switch off ⇒ no CLI call, ONE budget: off line per run, picked"; else no "UB-U7: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p17_lane "$DRIVER"; then ok "UB-U8 (AC13): inside a lane ⇒ no budget call and no budget line, picked"; else no "UB-U8: $LEG_MSG"; fi

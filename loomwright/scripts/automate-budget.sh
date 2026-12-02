@@ -27,6 +27,9 @@
 #   progress=<line>    a complete `## Progress` line, timestamp first (0..n, in order)
 #   log=<json>         one session-log row, built with jq (0..n)
 #   park=<message>     only when start=0: the budget-deferred park message
+#   binding=<b>        only when start=0: the deferral's binding limit (`does-not-fit` when the CLI named none)
+#   resume_at=<iso>    only when start=0: the CLI's resumeAt, raw (`null` when absent) — the caller records
+#                      both in `## Current` (current-set --pause-reason budget_deferred --resume-at --binding)
 # A caller that reads no `start=` line treats the boundary as unknown (fail-open, one unit).
 #
 # THE POLICY
@@ -135,8 +138,10 @@ ask() { # <command> [flags…] — sets A_VERDICT A_EXIT A_REASON A_SOURCE A_FIT
   line="$(bash "$SHIM" "$@" 2>/dev/null </dev/null | grep -m1 '^verdict=' || true)"
   A_VERDICT="" A_EXIT=null A_REASON="" A_SOURCE=none A_FIT=null A_BINDING=null A_RESUME=null A_EST=null A_CONF=null A_SAMPLES=null A_REM=null
   if [ -z "$line" ]; then A_VERDICT=unknown; A_REASON=empty_output; return 0; fi
+  # reason= is the LAST field and free text: split at its FIRST occurrence, so words inside the reason
+  # (` verdict=fits …`) never reach the field loop; every field before it is one whitespace-free token
   A_REASON="${line#* reason=}"; [ "$A_REASON" != "$line" ] || A_REASON=""
-  for f in ${line% reason=*}; do
+  for f in ${line%% reason=*}; do
     case "$f" in
       verdict=*) A_VERDICT="${f#*=}" ;; exit=*) A_EXIT="${f#*=}" ;; source=*) A_SOURCE="${f#*=}" ;;
       fit_count=*) A_FIT="${f#*=}" ;; binding=*) A_BINDING="${f#*=}" ;; resume_at=*) A_RESUME="${f#*=}" ;;
@@ -190,6 +195,7 @@ defer() {
   q+=(${rest[@]+"${rest[@]}"})
   binding="$A_BINDING"; [ "$binding" != null ] || binding=does-not-fit
   when="$A_RESUME"
+  DEFER_BINDING="$binding" DEFER_RESUME="$when"
   ask plan --run "$RUN_ID" --queued "${q[@]}" --reason "budget: $binding, resumes $when"
   [ "$A_VERDICT" = fits ] && [ "$A_EXIT" = 0 ] || progress "budget plan failed ($A_EXIT)"
   k=$(( ${#q[@]} - 1 ))
@@ -257,7 +263,7 @@ case "$STOP" in
   does-not-fit)
     if [ "$K" = 0 ]; then
       DEFER_MSG="$DEFER_MSG — run /automate --resume $RUN_ID then"
-      progress "$DEFER_MSG"; emit "park=$DEFER_MSG"
+      progress "$DEFER_MSG"; emit "park=$DEFER_MSG"; emit "binding=$DEFER_BINDING"; emit "resume_at=$DEFER_RESUME"
     else progress "$DEFER_MSG"; fi
     finish does-not-fit "$K" ;;
   unknown|no_estimate) finish unknown "$K" ;;
