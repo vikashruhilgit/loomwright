@@ -128,7 +128,7 @@ queue_rows() {
 SWITCH="$(bash "$SHIM" seams 2>/dev/null | sed -n 's/^env_switch=//p' | head -n 1)"
 if [ -n "$SWITCH" ] && [ "${!SWITCH:-}" = off ]; then
   OFF_LINE="budget: off ($SWITCH=off)"
-  awk '/^## /{ s = ($0 == "## Progress"); next } s' "$RF" 2>/dev/null | grep -qF -- " $OFF_LINE" || progress "$OFF_LINE"
+  grep -qF -- " $OFF_LINE" < <(awk '/^## /{ s = ($0 == "## Progress"); next } s' "$RF" 2>/dev/null) || progress "$OFF_LINE"
   finish off "$MAX"
 fi
 

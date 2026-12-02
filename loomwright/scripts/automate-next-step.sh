@@ -2271,7 +2271,7 @@ ns_budget() {
   out="$(st bg_out)"
   if [ -z "$out" ]; then
     out="$(bash "$HERE/automate-budget.sh" fit --run-file "$RF" --run-id "$RUN_ID" --root "$ROOT" --max 1 -- "$it" </dev/null)"
-    printf '%s\n' "$out" | grep -q '^start=[0-9]' \
+    grep -q '^start=[0-9]' <<<"$out" \
       || out="$(printf 'verdict=unknown\nstart=1\nprogress=%s budget: unknown (empty_output; source=none) — fail-open, starting 1\nlog=%s' "$(ns_ts)" \
              "$("$JQ" -cn '{event: "budget_check", verdict: "unknown", reason: "empty_output", source: "none"}')")"
     st_set bg_out "$out"
