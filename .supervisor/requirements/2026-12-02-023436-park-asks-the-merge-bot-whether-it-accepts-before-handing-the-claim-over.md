@@ -1,6 +1,7 @@
 # Park asks the merge bot whether it accepts before handing the claim over
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1071
 
 Source: GitHub issue vikashruhilgit/loomwright#1065 (design agreed with orca-plugin-dev 2026-11-30; counterpart
 shipped as loomwright-orca#26, 6090fa7 — contract: loomwright-orca `docs/HANDOFF.md` §"Receiver readiness").
@@ -117,3 +118,9 @@ loomwright/scripts/adapters/orca/fixtures
 loomwright/docs/SPIKES/ORCA_PR_CLAIM_DESIGN.md
 loomwright/docs/result-schemas/automate-run.md
 changelog.d
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-02T04:38:30Z
+- **Brief:** .supervisor/jobs/done/2026-12-02-park-asks-merge-bot-receiver-readiness.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1071
