@@ -83,7 +83,7 @@
 #   `resume-glob --finalize` already ran). It continues through `skills/automate-loop/lanes.md`'s per-wave
 #   loop — single-lane mode for N = 1; a lane's own run file carries no such line.
 #   `--start pick` is the loop's per-item entry (the first item of a new run, and every
-#   `{"do":"done","status":"running"}`): PICK → RECONCILE → trail gate → un-stage → `current-set` +
+#   `{"do":"done","status":"running"}`): PICK → RECONCILE → trail gate → un-stage → budget → `current-set` +
 #   `picked`, then straight on to RUN's `/autonomous` spawn. Both need `--session-id` (the PICK lock is
 #   acquired with it; RECONCILE's `closeout` re-enters it). `--start run` right after PICK (`## Current` `status: running`, `pr: null`, the last
 #   `picked` line naming the item) — the driver suppresses `.auto_review` and prints the `/autonomous`
@@ -150,6 +150,10 @@
 #   reconcile-status  on a resume: one `reconcile-status: would stamp <file> (<status>)` line per plan row
 #   trail-gate  `trail-gate`: its line; `PARK — …` (or any unreadable answer) ⇒ the `trail_pr_open` park
 #   trail-unstage `trail-unstage`: its line
+#   budget      the start boundary's usage-budget check (automate-budget.sh — size, estimate, fit, the fail-open
+#               one-unit rule, its `budget:` lines and budget_check session-log rows); a lane skips it (the wave
+#               launch was its boundary); start=0 ⇒ the RUN-level budget-deferred park (no `picked` line, lock
+#               released); the decision is held until `picked` consumes it — no later step of the pass asks again
 #   picked      `current-set … --status running --pr null --branch null --pause-reason null` BEFORE the
 #               `<ts> picked <item>` line (no unchecked row ⇒ terminate), then RUN (fresh phases: `plan`)
 #   plan        fresh phases only: the Launch Pad phase spawn (`what: "launch pad phase"`); the pending
@@ -936,6 +940,7 @@ ns_field_ok() {
 # the end-of-run list (`gate-auto.sh list`) or an escalation the owner never saw.
 NS_RESERVED_PREFIXES='picked
 parked
+budget:
 ran /autonomous
 /autonomous done
 owned drain started
@@ -2246,7 +2251,47 @@ ns_trail_gate() {
 ns_trail_unstage() {
   local l; l="$(bash "$H" trail-unstage "$RF" 2>/dev/null | grep . | tail -n 1)"
   if [ -n "$l" ]; then ns_once once_tu_line ns_progress "$l" || return 1; fi
+  NEXT=budget
+}
+
+# step: budget — the start boundary's usage-budget check, after every PICK-time gate and before `picked`
+# (usage budget A; the policy is automate-budget.sh's, reached only through it). Inside a lane the wave launch
+# was the item's start boundary: no call, nothing written. The policy's answer is held in the sidecar until
+# `picked` consumes it, so a retried step never asks the CLI twice for one decision; each of its lines is
+# written once. start=0 ⇒ the RUN-level budget-deferred park (nothing picked, the run lock released); any
+# other answer — an empty one included, read as unknown — goes on to `picked` (a budget answer never fails a run)
+ns_budget() {
+  local it out l i=0 park log
+  ns_lane && { NEXT=picked; return 0; }
+  it="$(ns_next_item)"
+  [ -n "$it" ] || { NEXT=picked; return 0; }
+  out="$(st bg_out)"
+  if [ -z "$out" ]; then
+    out="$(bash "$HERE/automate-budget.sh" fit --run-file "$RF" --run-id "$RUN_ID" --root "$ROOT" --max 1 -- "$it" </dev/null)"
+    printf '%s\n' "$out" | grep -q '^start=[0-9]' \
+      || out="$(printf 'verdict=unknown\nstart=1\nprogress=%s budget: unknown (empty_output; source=none) — fail-open, starting 1\nlog=%s' "$(ns_ts)" \
+             "$("$JQ" -cn '{event: "budget_check", verdict: "unknown", reason: "empty_output", source: "none"}')")"
+    st_set bg_out "$out"
+  fi
+  while IFS= read -r l; do
+    case "$l" in
+      progress=*) i=$((i + 1)); ns_once "once_bg_p$i" ns_progress "${l#progress=}" || return 1 ;;
+      log=*) i=$((i + 1)); log="${l#log=}"; ns_once "once_bg_p$i" ns_budget_log "$log" || return 1 ;;
+    esac
+  done <<<"$out"
+  if [ "$(printf '%s\n' "$out" | sed -n 's/^start=//p' | head -n 1)" = 0 ]; then
+    park="$(printf '%s\n' "$out" | sed -n 's/^park=//p' | head -n 1)"
+    [ -n "$park" ] || park="budget: does-not-fit — $it is deferred — run /automate --resume $RUN_ID then"
+    ns_run_park budget budget_deferred "" 1 "$park"
+    return
+  fi
   NEXT=picked
+}
+ns_budget_log() { # <json row> — one budget_check row in this session's log (the ns_claim_log home)
+  ns_sid_ok "$SID" || return 0
+  mkdir -p "$ROOT/.supervisor/logs" 2>/dev/null || return 0
+  printf '%s\n' "$1" >> "$ROOT/.supervisor/logs/$SID.jsonl" 2>/dev/null
+  return 0
 }
 
 # step: picked — current-set BEFORE the `picked` line (the reverse trips progress-append's exit 3), then RUN
@@ -2257,6 +2302,7 @@ ns_picked() {
   ns_once once_pk_current ns_call_writer current-set "$RF" --item "$it" --status running --pr null --branch null --pause-reason null || return 1
   ns_refresh
   ns_once once_pk_line ns_progress "$(ns_ts) picked $it" || return 1
+  st_del bg_out; ns_clear_once once_bg_   # the budget decision is consumed: a later step never re-asks
   st_del in_pick
   # a checkpointed pass resumes its Supervisor run (ns_run's --continue spawn), never a fresh Launch Pad
   if ns_fresh && [ -z "$(ns_checkpoint_task)" ]; then NEXT=plan; else NEXT=run; fi
@@ -4037,6 +4083,7 @@ ns_dispatch() {
     reconcile-status) ns_reconcile_status ;;
     trail-gate) ns_trail_gate ;;
     trail-unstage) ns_trail_unstage ;;
+    budget) ns_budget ;;
     picked) ns_picked ;;
     plan) ns_plan ;;
     plan-result) ns_plan_result ;;

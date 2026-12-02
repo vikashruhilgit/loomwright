@@ -268,8 +268,8 @@ TAB="$(printf '\t')"
 # usage: test-automate-next-step.sh [--group <g> | --all | --part <part>]
 # --part <part> runs ONE part after the shared setup — what a part file run directly does (it re-enters this
 # runner for itself), so `bash test-automate-next-step.d/<part>.sh` (a pin-mutation run) is a real test run.
-TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 14-cheap-persist 15-source-requirement 16-pr-claim"
-TNS_GROUPS="1=01-golden-idem-gates,02-branches,03-run-drain,06-running-system,07-doc-mirror 2=04-pick-resume,05-fresh-phases,08-coordinator-model,11-mutants-cm,12-dismissed-batch 3=09-mutants-tail,10-mutants-pick-fresh 4=13-merge-parked,14-cheap-persist,15-source-requirement,16-pr-claim"
+TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 14-cheap-persist 15-source-requirement 16-pr-claim 17-usage-budget"
+TNS_GROUPS="1=01-golden-idem-gates,02-branches,03-run-drain,06-running-system,07-doc-mirror 2=04-pick-resume,05-fresh-phases,08-coordinator-model,11-mutants-cm,12-dismissed-batch 3=09-mutants-tail,10-mutants-pick-fresh 4=13-merge-parked,14-cheap-persist,15-source-requirement,16-pr-claim,17-usage-budget"
 . "$HERE/part-groups-lib.sh"
 if [ "${1:-}" = --part ]; then
   case " $TNS_PARTS " in *" ${2:-} "*) ;; *) echo "  FAIL: --part names no part of TNS_PARTS: '${2:-}'"; exit 1 ;; esac
@@ -296,6 +296,11 @@ export LOOMWRIGHT_PROC_REGISTRY_DIR="$WORK/procs"
 # URL — in scope by default. Every part runs OUT of scope (an owner no fixture uses), so no pre-existing part makes
 # a claim call or gains a claim_holder line; part 16 (and part 04's holder leg) opt in through their own seams
 export LOOMWRIGHT_CLAIM_OWNERS=claim-scope-none
+# usage budget A: every part runs with the budget OFF — the kill switch, its NAME read from the shim's seams (never
+# written here) — so no part reaches a budget CLI from the developer's env, and no golden run file changes (part 17's
+# header: the one way the goldens stay byte-identical). Part 17 turns it back on for its own calls
+TNS_BUDGET_SWITCH="$(bash "$HERE/adapters/usage-budget.sh" seams 2>/dev/null | sed -n 's/^env_switch=//p')"
+[ -n "$TNS_BUDGET_SWITCH" ] && export "$TNS_BUDGET_SWITCH=off"
 unset LOOMWRIGHT_CLAIM_HOLDER
 ASKS="$WORK/asks.log"; : > "$ASKS"
 
@@ -472,6 +477,18 @@ drive() {
   DRIVE_ERR="$DRIVE_ERR$pend"
 }
 
+# golden_budget_line — usage budget A (17-usage-budget.sh's header): the fixtures stay byte-identical and the new line is
+# asserted explicitly. A golden PICK that reaches the `budget` step runs with the budget off (the shared setup) and writes
+# the per-run kill-switch line: exactly ONE `- <TS> budget: off (<switch>=off)`, directly before a `picked` line, which
+# is then dropped from a.md before the byte comparison; any other `budget:` line, a second one or a misplaced one fails
+golden_budget_line() {
+  local want="- <TS> budget: off ($TNS_BUDGET_SWITCH=off)"
+  grep -q '^- <TS> budget: ' "$CASE_DIR/a.md" || return 0
+  [ "$(grep -c '^- <TS> budget: ' "$CASE_DIR/a.md")" = 1 ] && [ "$(grep -cxF -- "$want" "$CASE_DIR/a.md")" = 1 ] \
+    && [ "$(grep -A1 -xF -- "$want" "$CASE_DIR/a.md" | sed -n 2p | cut -c1-14)" = "- <TS> picked " ] \
+    || { GC_MSG="the budget line is not the one per-run '$want' before a picked line: $(grep '^- <TS> budget: ' "$CASE_DIR/a.md" | tr '\n' '|')"; return 1; }
+  grep -vxF -- "$want" "$CASE_DIR/a.md" > "$CASE_DIR/a.md.t" && mv "$CASE_DIR/a.md.t" "$CASE_DIR/a.md"
+}
 # golden_case <case> <driver> — 0 when the run file matches expected.md (and every expectation held)
 golden_case() {
   local c="$1" drv="$2" cd_="$FIX/$1"
@@ -479,6 +496,7 @@ golden_case() {
   new_scratch "$cd_" || { GC_MSG="scratch checkout not built"; return 1; }
   drive "$cd_" "$drv" "$cd_/next-step.results"
   norm "$CASE_RF" > "$CASE_DIR/a.md"; norm "$cd_/expected.md" > "$CASE_DIR/x.md"
+  golden_budget_line || { GC_MSG="$GC_MSG${DRIVE_ERR:+ [$DRIVE_ERR]}"; GC_DIFF=""; return 1; }
   if ! cmp -s "$CASE_DIR/a.md" "$CASE_DIR/x.md"; then
     GC_MSG="run file differs${DRIVE_ERR:+ [$DRIVE_ERR]}"; GC_DIFF="$(diff -u "$CASE_DIR/x.md" "$CASE_DIR/a.md")"; return 1
   fi
@@ -3003,6 +3021,7 @@ pg_want 13-merge-parked       && tns_part 13-merge-parked       && . "$TNS_D/13-
 pg_want 14-cheap-persist      && tns_part 14-cheap-persist      && . "$TNS_D/14-cheap-persist.sh"
 pg_want 15-source-requirement  && tns_part 15-source-requirement  && . "$TNS_D/15-source-requirement.sh"
 pg_want 16-pr-claim           && tns_part 16-pr-claim           && . "$TNS_D/16-pr-claim.sh"
+pg_want 17-usage-budget       && tns_part 17-usage-budget       && . "$TNS_D/17-usage-budget.sh"
 if [ "$TNS_BEFORE_CM" = 1 ] && [ "$TNS_CM_CHECKED" = 0 ]; then TNS_CM_CHECKED=1; ns_cm_all_check; fi
 [ "$TNS_DONE" = "$PG_SEL" ] || no "parts sourced ($TNS_DONE) differ from the parts selected ($PG_SEL): a TNS_PARTS entry has no source line"
 echo "PASS: $pass FAIL: $fail ($PG_LABEL)"
