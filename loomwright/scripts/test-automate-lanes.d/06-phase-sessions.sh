@@ -406,6 +406,134 @@ check "AN31b … and the lane's park still resolves the checkout from the claim-
   "$(grep '^PARKOUT' "$STUB_LOG" | tail -1)" "PARKOUT released parked=added handover=done handoff=sent checkout=claim_guard"
 clm_env "$CLCK"; clm_scope "$CLM_O1" "$CLM_O2"
 
+# AN32-AN37 (usage budget A5): every session the engine spawns carries the two spawn markers as NAME=VALUE env words —
+# LOOMWRIGHT_UNATTENDED (its kind: launch-pad | automate) and LOOMWRIGHT_RUN_ID (the COORDINATOR run's id, from
+# durable state: a phase the run file's own id, or lane.json's parent_run_id inside a lane; a lane its parent_run_id).
+# Every launch runs from a launcher env that carries FOREIGN marker values (and LOOMWRIGHT_BUDGET=off, AC21), so a
+# marker read from the inherited env instead of the durable state reads foreign here. The stub logs both through
+# STUB_ENV_NAMES (one SETENV line each, in the names file's order).
+MK_NAMES="$T/marker-env-names"; printf '%s\n' LOOMWRIGHT_RUN_ID LOOMWRIGHT_UNATTENDED > "$MK_NAMES"
+MK_FOREIGN=(LOOMWRIGHT_RUN_ID=automate-foreign-run LOOMWRIGHT_UNATTENDED=foreign-kind LOOMWRIGHT_BUDGET=off STUB_ENV_NAMES="$MK_NAMES")
+mk_seen() { grep '^SETENV ' "$STUB_LOG" | tail -n 2 | sed 's/^SETENV //' | tr '\n' ' ' | sed 's/ $//'; }
+mk_phase() { # <script> <runfile> <phase> <checkout> — one phase launch from the foreign launcher env
+  env "${MK_FOREIGN[@]}" bash "$1" phase-launch "$2" "$3" --owner-command "$PHOWN" --coordinator-session sess-coord -- "/loomwright:x $3" >/dev/null 2>&1
+  wait_gone "$4"
+}
+mk_lane() { # <script> <lane dir> — one fresh lane launch from the foreign launcher env
+  env "${MK_FOREIGN[@]}" LOOMWRIGHT_LANE_RECHECK_S=0 bash "$1" lane-launch "$2" --owner-command "$OWN" >/dev/null 2>&1
+  wait_gone "$2"
+}
+MK_RUNC="automate-2026-11-29-100000"   # RFC's own run id (a sequential run in the primary: no lane.json)
+n5="$(claude_calls)"
+mk_phase "$S" "$RFC" launch-pad "$P"; mk_lp="$(claude_calls):$(mk_seen)"
+mk_phase "$S" "$RFC" supervisor "$P"; mk_sv="$(mk_seen)"
+mk_phase "$S" "$RFC" drain "$P"; mk_dr="$(mk_seen)"
+mk_phase "$S" "$RFC" drain "$P"; mk_fx="$(claude_calls):$(mk_seen)"   # the fix-now re-drain: a second drain launch
+check "AN32 launch-pad phase: LOOMWRIGHT_RUN_ID = the run file's own id, LOOMWRIGHT_UNATTENDED=launch-pad (foreign env ignored)" \
+  "$mk_lp" "$((n5 + 1)):LOOMWRIGHT_RUN_ID=$MK_RUNC LOOMWRIGHT_UNATTENDED=launch-pad"
+check "AN32b supervisor phase: the run's id, kind automate" "$mk_sv" "LOOMWRIGHT_RUN_ID=$MK_RUNC LOOMWRIGHT_UNATTENDED=automate"
+check "AN32c drain phase: the run's id, kind automate" "$mk_dr" "LOOMWRIGHT_RUN_ID=$MK_RUNC LOOMWRIGHT_UNATTENDED=automate"
+check "AN32d the fix-now re-drain (a second drain launch): the run's id, kind automate" "$mk_fx" "$((n5 + 4)):LOOMWRIGHT_RUN_ID=$MK_RUNC LOOMWRIGHT_UNATTENDED=automate"
+hasnt "AN32e … and no marker as a command prefix in the session's prompt" "$(grep '^STDIN' "$STUB_LOG" | tail -1)" "LOOMWRIGHT_"
+# a lane's phase (RFL: the lane L1's own run file) carries the COORDINATOR's id — lane.json's parent_run_id
+mk_phase "$S" "$RFL" supervisor "$L91"
+check "AN33 a lane's phase: LOOMWRIGHT_RUN_ID = lane.json's parent_run_id (the coordinator's), never the lane's own run id" \
+  "$(mk_seen)" "LOOMWRIGHT_RUN_ID=$PARENT9 LOOMWRIGHT_UNATTENDED=automate"
+# a lane session: the coordinator's id (lane.json parent_run_id), kind automate; the lane's own run id is unchanged
+n6="$(claude_calls)"
+mk_lane "$S" "$L92"
+check "AN34 lane-launch: LOOMWRIGHT_RUN_ID = the coordinator's run id, LOOMWRIGHT_UNATTENDED=automate" \
+  "$(claude_calls):$(mk_seen)" "$((n6 + 1)):LOOMWRIGHT_RUN_ID=$PARENT9 LOOMWRIGHT_UNATTENDED=automate"
+check "AN34b … the lane's own run id in lane.json is unchanged" "$(jq -r '.run_id' "$L92/.supervisor/lane.json")" "$PARENT9-L2"
+hasnt "AN34c … and no marker in the command the lane receives" "$(grep '^STDIN' "$STUB_LOG" | tail -1)" "LOOMWRIGHT_"
+# AN35: a launcher env built with env -i and an explicit whitelist (no marker at all, no budget setting) still sets both
+env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" GIT_CONFIG_NOSYSTEM=1 LOOMWRIGHT_DESKTOP_NOTIFICATIONS=0 \
+  STUB_LOG="$STUB_LOG" STUB_HOLD="$STUB_HOLD" STUB_ENV_NAMES="$MK_NAMES" LOOMWRIGHT_LANES_INIT_WAIT_S=5 \
+  bash "$S" phase-launch "$RFC" drain --owner-command "$PHOWN" --coordinator-session sess-coord -- '/loomwright:x clean' >/dev/null 2>&1; wait_gone "$P"
+check "AN35 a clean (env -i) launcher env: both markers still set from the run file" "$(mk_seen)" "LOOMWRIGHT_RUN_ID=$MK_RUNC LOOMWRIGHT_UNATTENDED=automate"
+# AN36: one mutation control per marker word (each gated: the line occurs once in the bundle, the mutant differs, bash -n)
+mk_mutant() { # <fixed-string line to delete> — $MUT/automate-lanes.sh = $SB minus that ONE line; 0 when built
+  [ "$(grep -cF "$1" "$SB")" = 1 ] || return 1
+  grep -vF "$1" "$SB" > "$MUT/automate-lanes.sh"
+  [ -s "$MUT/automate-lanes.sh" ] && ! cmp -s "$SB" "$MUT/automate-lanes.sh" && bash -n "$MUT/automate-lanes.sh"
+}
+if mk_mutant 'envu+=("LOOMWRIGHT_UNATTENDED=$ph_kind")'; then
+  mk_phase "$MUT/automate-lanes.sh" "$RFC" supervisor "$P"
+  check "AN36 mutation (the phase spawn's LOOMWRIGHT_UNATTENDED word deleted) ⇒ the launcher's foreign kind reaches the phase" \
+    "$(mk_seen)" "LOOMWRIGHT_RUN_ID=$MK_RUNC LOOMWRIGHT_UNATTENDED=foreign-kind"
+else bad "AN36 phase kind mutant not built"; fi
+if mk_mutant 'envu+=("LOOMWRIGHT_RUN_ID=$ph_run")'; then
+  mk_phase "$MUT/automate-lanes.sh" "$RFC" drain "$P"
+  check "AN36b mutation (the phase spawn's LOOMWRIGHT_RUN_ID word deleted) ⇒ the launcher's foreign run id reaches the phase" \
+    "$(mk_seen)" "LOOMWRIGHT_RUN_ID=automate-foreign-run LOOMWRIGHT_UNATTENDED=automate"
+else bad "AN36b phase run id mutant not built"; fi
+if mk_mutant 'envu+=("LOOMWRIGHT_RUN_ID=$parent_run")'; then
+  mk_lane "$MUT/automate-lanes.sh" "$L92"
+  check "AN36c mutation (the lane spawn's LOOMWRIGHT_RUN_ID word deleted) ⇒ the launcher's foreign run id reaches the lane" \
+    "$(mk_seen)" "LOOMWRIGHT_RUN_ID=automate-foreign-run LOOMWRIGHT_UNATTENDED=automate"
+else bad "AN36c lane run id mutant not built"; fi
+sed 's/case "\$p" in .*) ph_run="\$p" ;; esac/:/' "$SB" > "$MUT/automate-lanes.sh"
+if [ -s "$MUT/automate-lanes.sh" ] && ! cmp -s "$SB" "$MUT/automate-lanes.sh" && bash -n "$MUT/automate-lanes.sh"; then
+  mk_phase "$MUT/automate-lanes.sh" "$RFL" supervisor "$L91"
+  check "AN36d mutation (the lane.json parent_run_id read dropped) ⇒ a lane's phase carries the lane's own run id" \
+    "$(mk_seen)" "LOOMWRIGHT_RUN_ID=$PARENT9-L1 LOOMWRIGHT_UNATTENDED=automate"
+else bad "AN36d lane-parent mutant not built"; fi
+
+# AN37 (AC20, AC29(a)): no file under loomwright/ unsets or blanks either marker — the `unset NAME`, `env -u NAME` /
+# array `-u NAME`, `--unset NAME` and empty `NAME=` forms. Files are what CI sees (git ls-files: tracked plus
+# untracked-unignored; a root that is not a work-tree top falls back to a recursive grep). Every needle is built from
+# pieces, so this file never holds a forbidden form itself; a doc states the rule in words, never as such a line.
+nu_re() {
+  local a=LOOMWRIGHT_ w nb='([^A-Za-z0-9_]|$)'
+  w="(${a}UNATTENDED|${a}RUN_ID)"
+  printf '%s' "(^|[^A-Za-z0-9_])unset([[:space:]]+-[fvn])*([[:space:]]+[A-Z_][A-Z0-9_]*)*[[:space:]]+$w$nb"
+  printf '%s' "|(^|[^A-Za-z0-9_-])-u[[:space:]]*[\"']?$w$nb"
+  printf '%s' "|--unset[=[:space:]]+[\"']?$w$nb"
+  printf '%s' "|(^|[^A-Za-z0-9_])$w=(\"\"|''|\"|')?([[:space:];)|&]|$)"
+}
+nu_hits() { # <root> — one `<path>:<line>:<text>` per offending line under <root>/loomwright
+  local root="$1" top re; re="$(nu_re)"
+  top="$(git -C "$root" rev-parse --show-toplevel 2>/dev/null)" || top=""
+  if [ -n "$top" ] && [ "$(cd "$top" && pwd -P)" = "$(cd "$root" && pwd -P)" ]; then
+    (cd "$root" && git -c core.quotePath=false ls-files -z --cached --others --exclude-standard -- loomwright 2>/dev/null \
+      | xargs -0 grep -nIE -- "$re" 2>/dev/null)
+  else
+    grep -rnIE -- "$re" "$root/loomwright" 2>/dev/null
+  fi
+  return 0
+}
+NU_ROOT="$(cd "$HERE/../.." && pwd -P)"
+nu_out="$(nu_hits "$NU_ROOT")"
+check "AN37 no file under loomwright/ unsets or blanks LOOMWRIGHT_UNATTENDED or LOOMWRIGHT_RUN_ID (tests use env -i + a whitelist)" "$nu_out" ""
+check "AN37b the scan's enumeration covers the phase launcher (non-vacuous)" \
+  "$(cd "$NU_ROOT" && { git ls-files -- loomwright 2>/dev/null || find loomwright -type f; } | grep -c 'automate-lanes.d/phase.sh$')" 1
+# the forms, each planted in a fixture tree (not a work tree ⇒ the recursive branch), one hit each; a clean copy none
+NU_FX="$T/nu-fixture"; nu_a=LOOMWRIGHT_
+nu_plant() { rm -rf "$NU_FX"; mkdir -p "$NU_FX/loomwright/scripts"; printf '%s\n' "$1" > "$NU_FX/loomwright/scripts/x.sh"; nu_hits "$NU_FX" | wc -l | tr -d ' '; }
+nu_forms=""
+for f in "unset ${nu_a}UNATTENDED" "unset -v FOO ${nu_a}RUN_ID" "env -u ${nu_a}RUN_ID claude" "envu+=(-u ${nu_a}UNATTENDED)" \
+         "env --unset=${nu_a}RUN_ID x" "export ${nu_a}UNATTENDED=" "${nu_a}RUN_ID= claude" "x=(\"${nu_a}RUN_ID=\")" "${nu_a}UNATTENDED=''"; do
+  [ "$(nu_plant "$f")" = 1 ] || nu_forms="$nu_forms [$f]"
+done
+check "AN37c every forbidden form is caught (unset, unset -v, env -u, array -u, --unset=, empty NAME=, NAME='')" "$nu_forms" ""
+nu_ok=""
+for f in "envu+=(\"${nu_a}RUN_ID=\$ph_run\")" "env ${nu_a}UNATTENDED=worker \"\$b\"" "unset ${nu_a}RUN_ID_X" "-u ${nu_a}RUN_LOCK_SESSION_ID" "never unset or blank ${nu_a}RUN_ID"; do
+  [ "$(nu_plant "$f")" = 0 ] || nu_ok="$nu_ok [$f]"
+done
+check "AN37d the allowed forms are not flagged (a set word, a longer name, prose)" "$nu_ok" ""
+# mutation control = the brief's Pin mutations row for this leg: phase.sh with its kind word flipped to the array -u form
+rm -rf "$NU_FX"; mkdir -p "$NU_FX/loomwright/scripts/automate-lanes.d"
+cp "$HERE/automate-lanes.d/phase.sh" "$NU_FX/loomwright/scripts/automate-lanes.d/phase.sh"
+nu_clean="$(nu_hits "$NU_FX" | wc -l | tr -d ' ')"
+NU_FROM='envu+=("LOOMWRIGHT_UNATTENDED=$ph_kind")' NU_TO="envu+=(-u ${nu_a}UNATTENDED)" \
+  awk 'n == 0 && (i = index($0, ENVIRON["NU_FROM"])) { $0 = substr($0, 1, i - 1) ENVIRON["NU_TO"] substr($0, i + length(ENVIRON["NU_FROM"])); n = 1 } { print }' \
+  "$HERE/automate-lanes.d/phase.sh" > "$NU_FX/loomwright/scripts/automate-lanes.d/phase.sh"
+if ! cmp -s "$HERE/automate-lanes.d/phase.sh" "$NU_FX/loomwright/scripts/automate-lanes.d/phase.sh"; then
+  check "AN37m mutation (phase.sh's kind word flipped to the array -u form) ⇒ the scan reports it (a clean copy: none)" \
+    "$nu_clean:$(nu_hits "$NU_FX" | wc -l | tr -d ' ')" "0:1"
+else bad "AN37m no-unset mutant not built"; fi
+rm -rf "$NU_FX"
+
 # AN-z: nothing this part started outlives it (AA-F12z closed part 05, before these launches)
 for p in $(tal_pgrep "$T" "_lane-run "); do kill -TERM "$p" 2>/dev/null; done
 i=0; while tal_pgrep "$T" "_lane-run " >/dev/null && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
