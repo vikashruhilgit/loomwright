@@ -38,7 +38,8 @@ fi
 #         unknown on the first ⇒ start=1; --max caps the prefix
 #   U10   (AC6) empty adapter output ⇒ unknown, reason empty_output, start=1 (a policy copy beside a silent shim)
 #   U13   (AC12, AC16) the policy's other branches: an estimate's exit 2, a failing `budget plan`, no origin
-#         remote (no estimate), a later item's unknown answer (the wave stops where it is)
+#         remote (no estimate); a later item's unknown, error or missing estimate ⇒ at most ONE lane (start=1
+#         even after two items fit) and one budget_check row for that answer
 #   U11   (AC13, AC29(c), PIN then NEXT=plan;) a fresh-phase item: PICK's one fit (0), the stub then answering 10 —
 #         the Launch Pad, Supervisor and drain phases all still run and no `budget` argv is logged after `picked`
 echo "-- UB. usage budget A: the start-boundary check before picked"
@@ -267,8 +268,30 @@ leg_p17_branches() {
   printf '0\n20\n' > "$P17_ST/fit"
   o="$(p17_wave --max 3 -- "$P17_A" "$P17_B" "$P17_C")"
   grep -qx 'start=1' <<<"$o" && grep -qx 'verdict=unknown' <<<"$o" && [ "$(p17_argv fit)" = 2 ] \
-    && p17_line "budget: unknown for $P17_B (stale reading; source=env) — the wave stops at 1" && [ "$(p17_argv plan)" = 0 ] \
+    && p17_line "budget: unknown for $P17_B (stale reading; source=env) — at most one lane, starting 1" && [ "$(p17_argv plan)" = 0 ] \
     || { LEG_MSG="later unknown: '$(tr '\n' '|' <<<"$o")'"; return 1; }
+  # two items fit, the third answers unknown / error / has no estimate ⇒ ONE lane, never the fitted prefix of 2,
+  # and exactly one budget_check row for that answer
+  p17_case || { LEG_MSG="scratch"; return 1; }
+  printf '0\n0\n20\n' > "$P17_ST/fit"
+  o="$(p17_wave --max 3 -- "$P17_A" "$P17_B" "$P17_C")"
+  grep -qx 'start=1' <<<"$o" && grep -qx 'verdict=unknown' <<<"$o" && [ "$(p17_argv fit)" = 3 ] \
+    && p17_line "budget: unknown for $P17_C (stale reading; source=env) — at most one lane, starting 1" \
+    && [ "$(jq -c 'select(.event == "budget_check" and .verdict == "unknown")' "$CASE_DIR/wave.jsonl" | grep -c .)" = 1 ] \
+    || { LEG_MSG="third unknown after two fit: '$(tr '\n' '|' <<<"$o")'"; return 1; }
+  p17_case || { LEG_MSG="scratch"; return 1; }
+  printf '0\n0\n2\n' > "$P17_ST/fit"
+  o="$(p17_wave --max 3 -- "$P17_A" "$P17_B" "$P17_C" 2>/dev/null)"
+  grep -qx 'start=1' <<<"$o" && grep -qx 'verdict=error' <<<"$o" \
+    && [ "$(jq -c 'select(.event == "budget_check" and .verdict == "error")' "$CASE_DIR/wave.jsonl" | grep -c .)" = 1 ] \
+    || { LEG_MSG="third error after two fit: '$(tr '\n' '|' <<<"$o")'"; return 1; }
+  p17_case || { LEG_MSG="scratch"; return 1; }
+  printf '0\n0\nnone\n' > "$P17_ST/est"
+  o="$(p17_wave --max 3 -- "$P17_A" "$P17_B" "$P17_C")"
+  grep -qx 'start=1' <<<"$o" && grep -qx 'verdict=unknown' <<<"$o" && [ "$(p17_argv fit)" = 2 ] \
+    && p17_line "budget: no estimate for $P17_C (no estimate: confidence none) — at most one lane, starting 1" \
+    && [ "$(jq -c 'select(.event == "budget_check" and .verdict == "unknown")' "$CASE_DIR/wave.jsonl" | grep -c .)" = 1 ] \
+    || { LEG_MSG="third no-estimate after two fit: '$(tr '\n' '|' <<<"$o")'"; return 1; }
 }
 # U10 — empty adapter output (a policy copy beside a shim that answers nothing)
 leg_p17_empty() {
@@ -310,7 +333,7 @@ LEG_MSG=""; if leg_p17_no_estimate "$DRIVER"; then ok "UB-U6 (AC8): Touches unkn
 LEG_MSG=""; if leg_p17_off "$DRIVER"; then ok "UB-U7 (AC5): the switch off ⇒ no CLI call, ONE budget: off line per run, picked"; else no "UB-U7: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p17_lane "$DRIVER"; then ok "UB-U8 (AC13): inside a lane ⇒ no budget call and no budget line, picked"; else no "UB-U8: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p17_wave; then ok "UB-U9 (AC11): the wave — fit 0, 0, 10 ⇒ start=2, plan --queued names the third; unknown first ⇒ start=1; --max caps the prefix"; else no "UB-U9: $LEG_MSG"; fi
-LEG_MSG=""; if leg_p17_branches; then ok "UB-U13 (AC12, AC16): an estimate's exit 2 ⇒ the ERROR line, no fit; budget plan failing ⇒ budget plan failed (1); no origin ⇒ no estimate, fit --estimate 0; a later item's unknown stops the wave's prefix"; else no "UB-U13: $LEG_MSG"; fi
+LEG_MSG=""; if leg_p17_branches; then ok "UB-U13 (AC12, AC16): an estimate's exit 2 ⇒ the ERROR line, no fit; budget plan failing ⇒ budget plan failed (1); no origin ⇒ no estimate, fit --estimate 0; a later item's unknown, error or missing estimate ⇒ at most one lane plus its budget_check row"; else no "UB-U13: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p17_empty; then ok "UB-U10 (AC6): empty adapter output ⇒ unknown (empty_output), start=1"; else no "UB-U10: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p17_running "$DRIVER"; then ok "UB-U11 (AC13, AC29(c)): PICK's one fit, then the stub answering 10 — every fresh phase still runs and no budget argv follows picked"; else no "UB-U11: $LEG_MSG"; fi
 # AC23 (writer): current-set accepts the new pause_reason, run-level form

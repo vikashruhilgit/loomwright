@@ -47,7 +47,7 @@
 #                jumps ahead). Line: `budget: estimate <p>% (<S>, <confidence>, <n> samples) — fits
 #                (remaining today <r>%)` (a wave names the item: `… samples) for <item> — fits …`).
 #   no estimate  for the FIRST item: `budget fit --estimate 0` — does-not-fit ⇒ defer; fits or unknown ⇒
-#                the fail-open rule (no estimate to size a batch by). For a later item the prefix stops.
+#                the fail-open rule (no estimate to size a batch by). A later item: see `later item` below.
 #   unknown      the first item's answer is unknown (exit 20, a crash code, the watchdog, no CLI, empty
 #                adapter output): start ONE, one line `budget: unknown (<reason>; source=<src>) — fail-open,
 #                starting 1` and one row {"event":"budget_check","verdict":"unknown","reason":…,"source":…}.
@@ -59,8 +59,13 @@
 #                nothing else), then the reason line `budget: <binding> — <item> and <k> more queued;
 #                resumes <resumeAt in local time>`; with nothing started that line (and `park=`) ends
 #                ` — run /automate --resume <run_id> then` and the caller parks the run budget-deferred.
-# Honest limits: a later item's unknown / error / missing estimate stops the wave's prefix where it is
-# (the items before it fit); the resume time is rendered by jq's strflocaltime (TZ decides), else raw.
+#   later item   a LATER wave item's unknown / error / missing estimate is the same one-unit rule, not the
+#                prefix that fitted so far: the wave starts ONE lane (start=1, never more), one line
+#                `budget: unknown for <item> (<reason>; source=<src>) — at most one lane, starting 1` (a
+#                missing estimate reads `budget: no estimate for <item> (<why>) — …`; an error keeps its ERROR
+#                line) and one budget_check row for that answer (skills/automate-loop/lanes.md step 6: "Unknown
+#                or a CLI error ⇒ at most ONE lane").
+# Honest limits: the resume time is rendered by jq's strflocaltime (TZ decides), else raw.
 # bash 3.2 + BSD userland + jq.
 
 set -uo pipefail
@@ -202,13 +207,12 @@ defer() {
   DEFER_MSG="budget: $binding — ${q[0]} and $k more queued; resumes $(local_time "$when")"
 }
 
-# unknown_at <reason> — the first item: the fail-open one-unit rule (its line and session-log row); a later
-# item: the wave's prefix stays where it is
+# unknown_at <reason> — the fail-open one-unit rule, its line and its session-log row: the first item starts
+# alone; a later item caps the whole wave at ONE lane (never the prefix that fitted so far)
 unknown_at() {
-  if [ "$J" = 1 ]; then
-    progress "budget: unknown ($1; source=$A_SOURCE) — fail-open, starting 1"; logrow unknown "$1" "$A_SOURCE"; K=1
-  else progress "budget: unknown$FOR ($1; source=$A_SOURCE) — the wave stops at $K"; fi
-  STOP=unknown
+  if [ "$J" = 1 ]; then progress "budget: unknown ($1; source=$A_SOURCE) — fail-open, starting 1"
+  else progress "budget: unknown$FOR ($1; source=$A_SOURCE) — at most one lane, starting 1"; fi
+  logrow unknown "$1" "$A_SOURCE"; K=1; STOP=unknown
 }
 
 # ---- the prefix: estimate, fit, stop at the first does-not-fit ----------------------------------------------
@@ -226,7 +230,7 @@ for IT in "${ITEMS[@]}"; do
   else
     ask estimate --kind automate-item --size "$SZ" --repo "$REPO"
     case "$A_VERDICT" in
-      error) error_line "$A_REASON"; [ "$J" = 1 ] && K=1; STOP=error; continue ;;
+      error) error_line "$A_REASON"; K=1; STOP=error; continue ;;
       fits) if num_ok "$A_EST" && [ "$A_CONF" != none ] && [ "$A_CONF" != null ]; then EST="$A_EST"; E_CONF="$A_CONF" E_SAMPLES="$A_SAMPLES"
             else WHY="no estimate: confidence $A_CONF"; fi ;;
       *)
@@ -238,7 +242,7 @@ for IT in "${ITEMS[@]}"; do
   fi
   if [ -z "$EST" ]; then
     # no estimate: only the first item asks the cheap "may I start anything?" check
-    [ "$J" = 1 ] || { progress "budget: no estimate$FOR ($WHY) — the wave stops at $K"; STOP=no_estimate; continue; }
+    [ "$J" = 1 ] || { progress "budget: no estimate$FOR ($WHY) — at most one lane, starting 1"; logrow unknown "$WHY" "$A_SOURCE"; K=1; STOP=no_estimate; continue; }
     ask fit --estimate 0
     case "$A_VERDICT" in
       does-not-fit) progress "budget: no estimate$FOR ($WHY) — fit --estimate 0 does not fit"; defer 0; STOP=does-not-fit; continue ;;
@@ -255,7 +259,7 @@ for IT in "${ITEMS[@]}"; do
     fi
     progress "$DESC — fits (remaining today $A_REM%)"; K="$J"
   elif [ "$A_VERDICT" = error ]; then
-    error_line "$A_REASON"; [ "$J" = 1 ] && K=1; STOP=error
+    error_line "$A_REASON"; K=1; STOP=error
   else unknown_at "$A_REASON"; fi
 done
 

@@ -9,6 +9,22 @@ This file covers three owner conditions: AC28 (moving the checkout resolver and 
 green without it), and AC27 (the running-system Validation steps 2 and 3). Two live legs could not be run
 from an agent session. Section 3 says why and gives the exact commands for the owner.
 
+## 0. Owner decisions after the Phase 4.5 escalation (2026-12-02)
+
+The self-heal loop escalated three questions. The owner answered two of them:
+
+- **AC15/AC16 — a later wave item answering unknown, error or with no estimate: cap at ONE lane.** The written
+  rule (`skills/automate-loop/lanes.md` step 6, "Unknown or a CLI error ⇒ at most ONE lane") wins over the
+  fitted prefix the code kept. `automate-budget.sh` now starts one lane (`start=1`) and writes a `budget_check`
+  row for that answer, whichever item gives it. `17-usage-budget.sh` U13 covers it: two items fit, then the
+  third answers unknown, error or has no estimate ⇒ `start=1` and exactly one row. The U13 run on the previous
+  policy, with only its line wording updated, fails with `start=2`.
+- **AC14 — the Status-line clause: amended.** The resume time is shown in `## Current`'s `budget_resume_at`
+  line and in the park message; `## Status:` stays the plain `paused` that the run file's readers match
+  exactly (`loomwright/docs/result-schemas/automate-run.md` "The usage budget").
+
+The third, AC27's live legs (section 3), is still the owner's to run or waive.
+
 ## 1. AC28 — the extraction preserves behaviour
 
 The owner amended AC28 at Phase 1.5 (`SUP-OVERLAP`, proceed-anyway), because #1071 (`afda0a2`) landed on
@@ -235,43 +251,29 @@ RESULT: 77 passed, 0 failed
 rc=0
 ```
 
-### Row 7 re-pointed to `17-usage-budget.sh`
+### Row 7 — a unique literal, pinned by `15-lane-seams.sh` again
 
-Pin mutations row 7 names `test-automate-helpers.d/15-lane-seams.sh` as the pin for "`current-set
---pause-reason budget_deferred` accepted". That file never asserts `budget_deferred`: it pins only the
-template tail (`…|live_lane|phase_relay_unavailable|no_pr_stop|null$`), which stays green because
-`budget_deferred` goes in before `live_lane`. The acceptance is asserted in `17-usage-budget.sh` (U2 and the
-`current-set` check), so the row is re-pointed there. It stays machine-applicable: the mutation is unchanged,
-only the pin file changes.
+As first written, row 7's mutation (flip ` budget_deferred ` → ` ` in `automate-helpers.d/runfile.sh`)
+matches 4 times in that file, so `run-pin-mutations.sh` reports `unverified (mutation_does_not_apply: 4
+matches)`. Since review round 1, `15-lane-seams.sh` asserts `budget_deferred` itself (its BUDGETDEFER legs), so
+the row points back at that file and uses a literal that occurs exactly once (the `CURRENT_PAUSE_ENUM` line):
 
 | Pin | Mutation |
 |-----|----------|
-| `loomwright/scripts/test-automate-next-step.d/17-usage-budget.sh` — `current-set --pause-reason budget_deferred` accepted (UB-U12) | flip ` budget_deferred ` → ` ` in `loomwright/scripts/automate-helpers.d/runfile.sh` |
+| `loomwright/scripts/test-automate-helpers.d/15-lane-seams.sh` — `current-set --pause-reason budget_deferred` accepted (BUDGETDEFER) | flip ` claim_unreadable budget_deferred live_lane ` → ` claim_unreadable live_lane ` in `loomwright/scripts/automate-helpers.d/runfile.sh` |
 
-Red (`CURRENT_PAUSE_ENUM` loses ` budget_deferred `; one line changed):
-
-```
-$ git diff --stat loomwright/scripts/automate-helpers.d/runfile.sh
- loomwright/scripts/automate-helpers.d/runfile.sh | 2 +-
-$ bash loomwright/scripts/test-automate-next-step.sh --part 17-usage-budget
-…
-FAIL: UB-U2/U3: deferred: exit 1 '' next-step: automate-helpers.sh current-set exited 1: automate-helpers: current-set: refused — unknown pause_reason 'budget_deferred'; …
-FAIL: UB-U6: fit 0 ⇒ 10: exit 1 '' argv 'budget fit --estimate 0|budget plan --run automate-2026-10-13-181331 --queued … --reason budget: daily_cap, resumes 2026-12-03T06:00:00.000Z|'
-FAIL: UB-U12: current-set refused budget_deferred
-PASS: 10 FAIL: 3 (part 17-usage-budget)
-rc=1
-```
-
-Green (` claim_unreadable live_lane ` → ` claim_unreadable budget_deferred live_lane `, byte-identical to the
-saved copy; no code file left modified):
+`run-pin-mutations.sh` applies it now (the row above, plus the same mutation against `17-usage-budget.sh`'s
+UB-U12, in a one-section scratch brief; each pin is run unmutated first and must be green, then on the mutant):
 
 ```
-$ git diff --quiet -- loomwright/scripts && echo CODE_CLEAN
-CODE_CLEAN
-$ bash loomwright/scripts/test-automate-next-step.sh --part 17-usage-budget
-…
-PASS: 13 FAIL: 0 (part 17-usage-budget)
-rc=0
+$ grep -c ' claim_unreadable budget_deferred live_lane ' loomwright/scripts/automate-helpers.d/runfile.sh
+1
+$ bash loomwright/scripts/run-pin-mutations.sh <scratch brief> --root "$PWD" --timeout 600
+pin-mutation 1: held — loomwright/scripts/test-automate-helpers.d/15-lane-seams.sh :: flip ` claim_unreadable budget_deferred live_lane ` → ` claim_unreadable live_lane ` in `loomwright/scripts/automate-helpers.d/runfile.sh`
+pin-mutation 2: held — loomwright/scripts/test-automate-next-step.d/17-usage-budget.sh :: flip ` claim_unreadable budget_deferred live_lane ` → ` claim_unreadable live_lane ` in `loomwright/scripts/automate-helpers.d/runfile.sh`
+pin-mutations: 2 held, 0 not_held, 0 unverified (0 cached)
+$ git diff --stat -- loomwright/scripts/automate-helpers.d/runfile.sh
+$
 ```
 
 ### The other rows (run by the Execute Manager with `scripts/run-pin-mutations.sh`)
@@ -288,7 +290,7 @@ the 06 part's rows have no verdict line); subtask 3 has 5 held and 1 not_held (r
 | 4 | `17-usage-budget.sh` — no budget call inside a lane | held |
 | 5 | `17-usage-budget.sh` — `--parallel 3`, `fitCount` 2 ⇒ exactly lanes 1–2 | held |
 | 6 | `17-usage-budget.sh` — unknown ⇒ starting 1 | held |
-| 7 | re-pointed above | `not_held` as written (wrong pin file); red/green against `17-usage-budget.sh` above |
+| 7 | the section above | held (`run-pin-mutations.sh`, the unique literal) |
 | 8, 9 | `06-phase-sessions.sh` — phase kind word / lane run id word deleted | `unverified (pin_red_unmutated)`: the 06 part refuses to run standalone under `run-pin-mutations.sh`; the in-suite controls AN36 and AN36c apply the same mutations and pass in the green run of (a) |
 | 10 | (a) above | red/green by hand above |
 | 11, 12, 13 | (b), (c), (d) above | held; red/green by hand above |
