@@ -26,6 +26,10 @@ fi
 #   R1     the G1 park resumed: RECONCILE takes the claim again and re-enters gate-eval (no stop, no second drain)
 #   G1–G9  gate: assert first (failed ⇒ claimed, gate-eval not called); gate-eval with the holder in its env; PARK ⇒
 #          one handover, label, one send (body), Progress; dev bot none; refused; no checkout; no CLI; CLI fails
+#   G10    the receiver not accepting (exit 11) ⇒ no handover; release, label, one status send to the stand-in; the
+#          driver reads the new result line unchanged (Progress 'handoff: sent not_accepting'). The claim-step stub
+#          answers `receiver` (accepting, exit 0, unless STUB_RCV_RC) into rcv.log only — never a `>>> claim-step`
+#          block or a cs.log line, and it ignores STUB_CS_OUT / STUB_CS_RC — so G2, G4 and G7 keep their pins
 #   E1–E3  MERGE, safe awaiting_merge, escalated ⇒ plain release, the claim-step and CLI logs empty
 #   M1     --merge-parked: take before its gate; PARK ⇒ the same single handover + send
 #   M2/M2c --merge-parked, no claim_holder line, in scope: a refused session holder ⇒ claim_unreadable, no gate-eval
@@ -87,6 +91,11 @@ esac
 exit 0
 '
 P16_CS_BODY='S="${STUB_DIR:?}"
+if [ "${1:-}" = receiver ]; then
+  printf "%s\n" "$*" >> "$S/rcv.log"; rc="${STUB_RCV_RC:-0}"
+  [ "$rc" != 0 ] || printf "{\"v\": 1, \"receiver\": \"%s\", \"accepting\": true, \"reason\": \"switched on\", \"since\": \"2026-12-01T10:00:00.000Z\"}\n" "${3:-}"
+  exit "$rc"
+fi
 { echo ">>> claim-step"; for a in "$@"; do printf "argv: %s\n" "$a"; done; printf "holder: %s\n" "${LOOMWRIGHT_CLAIM_HOLDER-unset}"; echo "<<< claim-step"; } >> "$S/shared.log"
 printf "%s\n" "$*" >> "$S/cs.log"
 if [ -n "${STUB_CS_OUT+x}" ]; then printf "%s\n" "$STUB_CS_OUT"; exit "${STUB_CS_RC:-0}"; fi
@@ -121,7 +130,7 @@ p16_case() {
   git -C "$CASE_ROOT" remote add origin https://github.com/vikashruhilgit/loomwright.git >/dev/null 2>&1
   P16_S="$CASE_DIR/claim"; mkdir -p "$P16_S" "$CASE_DIR/ck/${P16_CS_REL%/*}"
   echo '[]' > "$P16_S/comments.json"; : > "$P16_S/labels"; : > "$P16_S/gh.log"; : > "$P16_S/shared.log"
-  : > "$P16_S/cs.log"; : > "$P16_S/cli.log"; : > "$P16_S/node.log"; echo 2000 > "$P16_S/nextid"
+  : > "$P16_S/cs.log"; : > "$P16_S/cli.log"; : > "$P16_S/node.log"; : > "$P16_S/rcv.log"; echo 2000 > "$P16_S/nextid"
   printf '%s' "$P16_GH_BODY" > "$CASE_BIN/claim-gh"; printf '%s' "$P16_CLI_BODY" > "$CASE_BIN/park-cli"
   printf '#!/usr/bin/env bash\nprintf "node %%s\\n" "$*" >> "${STUB_DIR:?}/node.log"\nexec bash "$@"\n' > "$CASE_BIN/node"
   printf '%s' "$P16_CS_BODY" > "$CASE_DIR/ck/$P16_CS_REL"
@@ -373,6 +382,16 @@ if g_park "STUB_CLI_RC=1" "STUB_CLI_ERR=send refused: bot offline"; then
     ok "G7 (AC send fails) the CLI exits 1 ⇒ handover, label, send, hand-back, release; Progress 'handoff: failed <first stderr line>'"
   else no "G7 send fails: order=$(p16_order) prog=$(p16_prog | tail -n 2)"; fi
 fi
+if g_park "$P16_DEV_VAR=lw-dev" "STUB_RCV_RC=11"; then
+  l="$(tail -n 1 "$CASE_ROOT/.supervisor/logs/auto-2026-11-29-120000.jsonl" 2>/dev/null)"
+  if [ ! -s "$P16_S/cs.log" ] && [ "$(cat "$P16_S/rcv.log")" = "receiver --to pr-merge" ] && [ "$(wc -l < "$P16_S/cli.log" | tr -d ' ')" = 1 ] \
+     && case "$(p16_cli_argv)" in *"--to bot:lw-dev --type status --subject loomwright-handoff vikashruhilgit/loomwright#555 --body-file - ") true ;; *) false ;; esac \
+     && [ "$(p16_order)" = "label cli " ] && grep -q '^DELETE repos/vikashruhilgit/loomwright/issues/comments/50 ' "$P16_S/gh.log" \
+     && grep -qF 'claim released (handover: skipped, parked label: added, handoff: sent not_accepting)' "$CASE_RF" \
+     && [ "$(printf '%s' "$l" | jq -c '[.event, .handover, .handoff, .reason]')" = '["pr_claim_handoff","skipped","sent","not_accepting"]' ]; then
+    ok "G10 (AC receiver, PIN not_accepting) the receiver not accepting (exit 11) ⇒ no handover; release, label, ONE status send to the stand-in (the dev bot); Progress 'claim released (handover: skipped, parked label: added, handoff: sent not_accepting)'"
+  else no "G10 receiver not accepting: rcv=$(cat "$P16_S/rcv.log") cs=$(cat "$P16_S/cs.log") order=$(p16_order) cli=$(p16_cli_argv) prog=$(p16_prog | tail -n 2) log=$l"; fi
+else no "G10 case not built"; fi
 
 # ---- E: every other ending releases plainly ------------------------------------------------------------------
 if p16_case park-first-ready-park; then
