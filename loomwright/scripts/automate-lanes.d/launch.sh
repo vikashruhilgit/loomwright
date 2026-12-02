@@ -183,7 +183,7 @@ _lanes_claim_holder() {
 }
 
 _lanes_spawn() {
-  local prompt="$1" sid="$2" label="$3" in pid st off i s="" ch
+  local prompt="$1" sid="$2" label="$3" in pid st off i s="" ch parent_run
   _lanes_claude_flags "$LN_DIR" || { echo "lane-launch: refused — $LN_LANE — base branch unresolved (status on stderr)"; return 1; }
   ch="$(_lanes_claim_holder)" || { echo "lane-launch: refused — $LN_LANE — claim holder unresolved ($ch)"; return 1; }
   local -a flags=("${LN_FLAGS[@]}")
@@ -197,6 +197,12 @@ _lanes_spawn() {
   [ "$LN_STRIP_OPTOUT" = 1 ] && envu+=(-u LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS)   # --without-gate-optout
   # the holder as a NAME=VALUE word AFTER every -u (env reads options first, then assignments)
   [ -n "$ch" ] && envu+=("LOOMWRIGHT_CLAIM_HOLDER=$ch")
+  # the spawn markers (usage budget A5), also after every -u: a lane session's kind, and the COORDINATOR run's id —
+  # lane.json's parent_run_id (_lane_ctx validated it), never the lane's own run id and never the launcher's env.
+  # The lane's own phase sessions carry the same id (phase.sh _lanes_phase_marks reads the same lane.json)
+  parent_run="$LN_PARENT"
+  envu+=("LOOMWRIGHT_UNATTENDED=automate")
+  envu+=("LOOMWRIGHT_RUN_ID=$parent_run")
   in=/dev/null
   if [ -n "$prompt" ]; then
     in="$LN_ROOT/$LN_LANE.stdin.json"

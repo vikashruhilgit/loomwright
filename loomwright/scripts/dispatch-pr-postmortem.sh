@@ -313,12 +313,15 @@ printf '%s\t%s\n' "$TIMESTAMP" "$PR_URL" > "$MARKER" 2>/dev/null || true
 # delays this dispatcher, and a registry failure never changes the launch (proc-registry.sh's header is the
 # contract; the 1h cap is its kind table's, never a number here). register's --expect waits past the `nohup` /
 # `env` exec stages itself (their lines already carry the final arguments) — never a launcher-side copy.
+# Spawn markers (usage budget A5): the session starts under `env` with the marker LOOMWRIGHT_UNATTENDED set to the
+# kind `worker` (the session only — no helper subprocess); LOOMWRIGHT_RUN_ID reaches it by plain inheritance, so it
+# carries the dispatching session's run id when that session has one and none otherwise (never invented or blanked).
 PM_REGISTRY="$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)/proc-registry.sh"
 pm_register() {
   local p="$1"
   bash "$PM_REGISTRY" register --pid "$p" --kind postmortem --purpose "/pr-postmortem for $PR_URL" --repo "$PWD" --expect "/loomwright:pr-postmortem $PR_URL" --stop-hint "kill -TERM $p (the detached /pr-postmortem session for $PR_URL)"
 }
-( nohup "$CLAUDE_BIN" -p "/loomwright:pr-postmortem $PR_URL" >>"$RUN_LOG" 2>&1 </dev/null & pm_register "$!" </dev/null >/dev/null 2>&1 & ) >/dev/null 2>&1 || true
+( nohup env LOOMWRIGHT_UNATTENDED=worker "$CLAUDE_BIN" -p "/loomwright:pr-postmortem $PR_URL" >>"$RUN_LOG" 2>&1 </dev/null & pm_register "$!" </dev/null >/dev/null 2>&1 & ) >/dev/null 2>&1 || true
 
 log "dispatched /pr-postmortem for $PR_URL ($TRIGGER_REASON; log: $RUN_LOG)"
 exit 0

@@ -965,6 +965,11 @@ esac
 # sibling scripts. See "DEATH DETECTION" inside the trap below.
 # ${15} is the guard session id (the runner's --session-id); ${16} is
 # proc-registry.sh — the wrapper registers itself before the runner starts.
+# Spawn markers (usage budget A5): the runner — and only the runner, never a helper
+# subprocess — starts under `env` with the marker LOOMWRIGHT_UNATTENDED set to the
+# kind `worker`; LOOMWRIGHT_RUN_ID reaches it by plain inheritance, so it carries the
+# dispatching session's run id when that session has one and none otherwise (never
+# invented here, never blanked). The DRY_RUN_DISPATCH line does not show the marker.
 ALLOWED_TOOLS_REAL="$(build_allowed_tools "${HEAD_REF:-HEAD_REF}")"
 # Process registry (af/39e): proc-registry.sh, resolved ABSOLUTE like SALVAGE_BIN and
 # handed to the wrapper as its trailing positional ${16}; the wrapper registers ITSELF
@@ -1053,7 +1058,7 @@ _dreg() {
 _dreg --pid "$$" --purpose "review-drain wrapper for $_pr" --stop-hint "kill -TERM $$ (the review-drain wrapper of $_pr; worktree $_wt, lock $_lock)"
 cd "$_wt" || exit 0
 [ -z "$_term" ] || { _exit_code=143; exit 143; }
-"$_bin" -p --permission-mode "$_pmode" --allowedTools "$_atools" --disallowedTools "$_dtools" --agent "$_runner" --session-id "$_sid" "$_pr" >>"$_log" 2>&1 </dev/null &
+env LOOMWRIGHT_UNATTENDED=worker "$_bin" -p --permission-mode "$_pmode" --allowedTools "$_atools" --disallowedTools "$_dtools" --agent "$_runner" --session-id "$_sid" "$_pr" >>"$_log" 2>&1 </dev/null &
 _cp=$!
 # ... and the runner session as its OWN entry (owner = this wrapper, so a reap reaches it only through
 # that entry); backgrounded, so its bounded --expect wait never delays the wait below.

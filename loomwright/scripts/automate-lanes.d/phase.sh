@@ -44,6 +44,8 @@
 # (run-lock.sh acquire re-enters the coordinator's lock instead of parking run_lock_held; release never matches on it). A lane spawn strips both.
 # When the run file's `## Run Config` carries `claim_holder:` (pr-claim 03, in scope only) the env also carries
 # LOOMWRIGHT_CLAIM_HOLDER set to it, so the session's drain and its fix workers write the PR as the run's holder.
+# Every phase session also carries the two spawn markers (usage budget A5) as NAME=VALUE env words: LOOMWRIGHT_UNATTENDED
+# (its kind) and LOOMWRIGHT_RUN_ID (the coordinator run's id) — _lanes_phase_marks. Its subagents inherit them.
 
 # _lanes_phase_ctx <runfile> <phase> <subcmd> — sets PH_* or dies (exit 1) naming why.
 _lanes_phase_ctx() {
@@ -105,10 +107,27 @@ _lanes_phase_sid() {
   return 0
 }
 
+# _lanes_phase_marks — sets the caller's ph_kind and ph_run (the spawn markers, usage budget A5). ph_kind: `launch-pad`
+# for the Launch Pad phase, `automate` for supervisor and drain (the fix-now re-drain is a drain launch). ph_run: the
+# COORDINATOR run's id from durable state — the run file's own id, except inside a lane (the checkout carries
+# .supervisor/lane.json), where it is lane.json's parent_run_id (a lane's run file is its own, the coordinator's is
+# the parent's), read through the lane context's own validation (_lane_ctx, in a subshell so no LN_* global is
+# set here); a lane.json it refuses, or an unsafe id, falls back to the run file's id. Never the inherited env.
+_lanes_phase_marks() {
+  local p=""
+  case "$PH_PHASE" in launch-pad) ph_kind=launch-pad ;; *) ph_kind=automate ;; esac
+  ph_run="$PH_RUN"
+  if [ -e "$PH_CO/.supervisor/lane.json" ]; then
+    p="$(_lane_ctx "$PH_CO" && printf '%s' "$LN_PARENT")" || p=""
+    case "$p" in ''|.*|*[!A-Za-z0-9_.-]*) ;; *) ph_run="$p" ;; esac
+  fi
+  return 0
+}
+
 # _lanes_phase_spawn <prompt|''> <session_id|''> <verb> <label> <coordinator sid> — the detached launch
 # (caller holds the phase launch lock and passed every gate).
 _lanes_phase_spawn() {
-  local prompt="$1" sid="$2" verb="$3" label="$4" csid="$5" settings in pid st off i s ch
+  local prompt="$1" sid="$2" verb="$3" label="$4" csid="$5" settings in pid st off i s ch ph_kind ph_run
   settings="$(jq -n -c --arg h "bash \"$SELF\" relay-hook" \
     '[{matcher: "AskUserQuestion", hooks: [{type: "command", command: $h}]}] as $r | {hooks: {PreToolUse: $r, PermissionRequest: $r}}')" || return 1
   _lanes_claude_flags "$PH_CO" || return 1
@@ -119,6 +138,11 @@ _lanes_phase_spawn() {
   # every -u (none ⇒ the env is today's); the claim adapter's other settings travel by plain inheritance
   ch="$(_lanes_rc_claim_holder "$PH_AUTO/$PH_RUN.md")"
   [ -n "$ch" ] && envu+=("LOOMWRIGHT_CLAIM_HOLDER=$ch")
+  # the spawn markers (usage budget A5), two more NAME=VALUE words after every -u: the session's kind and the
+  # COORDINATOR run's id, read from durable state, never from this launcher's inherited env (_lanes_phase_marks)
+  _lanes_phase_marks
+  envu+=("LOOMWRIGHT_UNATTENDED=$ph_kind")
+  envu+=("LOOMWRIGHT_RUN_ID=$ph_run")
   in=/dev/null
   if [ -n "$prompt" ]; then
     in="$PH_DIR/stdin.json"
