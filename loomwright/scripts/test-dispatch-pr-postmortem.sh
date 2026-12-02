@@ -36,6 +36,9 @@
 #       subshell, --expect waited past nohup's exec) with the 1h default cap; DRY_RUN registers nothing; an
 #       unwritable registry still launches with exit/stdout unchanged; a mutant with the registration line
 #       deleted registers nothing. The suite exports its own LOOMWRIGHT_PROC_REGISTRY_DIR.
+#   16. (usage budget A5) spawn markers: the real session's env carries LOOMWRIGHT_UNATTENDED with the kind
+#       worker and the dispatching session's LOOMWRIGHT_RUN_ID by inheritance; from a clean (env -i)
+#       dispatching env the run id stays unset (never invented); a flipped kind word reaches the session.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -357,6 +360,60 @@ else
   fi
   pm_stop
   rm -rf "$PM_WD"
+fi
+
+echo "== 16. (usage budget A5) spawn markers: the detached session carries LOOMWRIGHT_UNATTENDED=<worker kind> and inherits the dispatching session's LOOMWRIGHT_RUN_ID (never invented); mutation control =="
+# A stub claude that logs its two markers (one `markers run=… kind=…` line) to MK16_LOG and exits.
+cat > "$PM_BIN/stub-claude-markers" <<'CLEOF'
+#!/usr/bin/env bash
+printf 'markers run=%s kind=%s\n' "${LOOMWRIGHT_RUN_ID-unset}" "${LOOMWRIGHT_UNATTENDED-unset}" >> "$MK16_LOG"
+CLEOF
+chmod +x "$PM_BIN/stub-claude-markers"
+# mk16_run <dispatcher> <with-run-id|clean> — one real launch from a fresh repo; prints the stub's marker line (minus
+# its `markers ` prefix), or nothing when it never ran. with-run-id: the dispatching env carries a run id and a foreign
+# kind; clean: the dispatching env is built with env -i and an explicit whitelist (no marker at all).
+mk16_run() {
+  local wd log; wd="$(fresh_repo)"; log="$wd/markers.log"
+  if [ "$2" = clean ]; then
+    ( cd "$wd" && env -i PATH="$PATH" HOME="$wd/.fakehome" TMPDIR="${TMPDIR:-/tmp}" LOOMWRIGHT_DESKTOP_NOTIFICATIONS=0 \
+        LOOMWRIGHT_SCRIPT_EVENTS=0 LOOMWRIGHT_PROC_REGISTRY_DIR="$PROC_REG_TMP/procs16" MK16_LOG="$log" \
+        LOOMWRIGHT_CLAUDE_BIN="$PM_BIN/stub-claude-markers" bash "$1" "$PR" --fix-cycles 9 --decision ESCALATED >/dev/null 2>&1 )
+  else
+    ( cd "$wd" && LOOMWRIGHT_RUN_ID=automate-2026-12-02-090000 LOOMWRIGHT_UNATTENDED=foreign-kind MK16_LOG="$log" \
+        LOOMWRIGHT_PROC_REGISTRY_DIR="$PROC_REG_TMP/procs16" LOOMWRIGHT_CLAUDE_BIN="$PM_BIN/stub-claude-markers" \
+        bash "$1" "$PR" --fix-cycles 9 --decision ESCALATED >/dev/null 2>&1 )
+  fi
+  wait_for_cmd 10 test -s "$log" >/dev/null 2>&1 || true
+  sed -n '1s/^markers //p' "$log" 2>/dev/null
+  rm -rf "$wd"
+}
+S16A="$(mk16_run "$DISPATCH" with-run-id)"
+if [ "$S16A" = "run=automate-2026-12-02-090000 kind=worker" ]; then
+  ok "session env: the dispatching session's LOOMWRIGHT_RUN_ID passes through; LOOMWRIGHT_UNATTENDED is the dispatcher's own kind worker"
+else
+  no "session markers wrong with a dispatching run id ('$S16A')"
+fi
+S16B="$(mk16_run "$DISPATCH" clean)"
+if [ "$S16B" = "run=unset kind=worker" ]; then
+  ok "session env from a clean (env -i) dispatching env: LOOMWRIGHT_RUN_ID stays unset (never invented), kind worker"
+else
+  no "session markers wrong from a clean dispatching env ('$S16B')"
+fi
+# mutation control = the brief's Pin mutations row for this file: the kind word flipped (gated: once, differs, bash -n)
+MUTD16="$PROC_REG_TMP/mut16"; mkdir -p "$MUTD16"
+for e in "$HERE"/*; do [ "$(basename "$e")" = dispatch-pr-postmortem.sh ] || ln -s "$e" "$MUTD16/$(basename "$e")"; done
+C16="$(grep -cF 'LOOMWRIGHT_UNATTENDED=worker' "$DISPATCH")"
+sed 's/LOOMWRIGHT_UNATTENDED=worker/LOOMWRIGHT_UNATTENDED=automate/' "$DISPATCH" > "$MUTD16/dispatch-pr-postmortem.sh"
+if [ "$C16" != 1 ] || [ ! -s "$MUTD16/dispatch-pr-postmortem.sh" ] || cmp -s "$DISPATCH" "$MUTD16/dispatch-pr-postmortem.sh" \
+   || ! bash -n "$MUTD16/dispatch-pr-postmortem.sh" 2>/dev/null; then
+  no "postmortem kind mutant not built (kind words=$C16)"
+else
+  S16M="$(mk16_run "$MUTD16/dispatch-pr-postmortem.sh" with-run-id)"
+  if [ "$S16M" = "run=automate-2026-12-02-090000 kind=automate" ]; then
+    ok "MUTATION: the kind word flipped to automate reaches the session — the kind assertion goes red"
+  else
+    no "MUTATION (kind word) did not discriminate ('$S16M')"
+  fi
 fi
 
 echo
