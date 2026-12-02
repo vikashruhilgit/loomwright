@@ -67,9 +67,17 @@
 #      (claim_step_unavailable; with no jq the release cannot read the markers, so it reports
 #      release_failed=jq is not installed and the label is still added), the live head
 #      (`gh pr view --json headRefOid`) unreadable or not 40 hex (head_unreadable).
+#   R. ask the receiver first (loomwright-orca docs/HANDOFF.md §"Receiver readiness"), holder in the
+#      CHILD's env, before any GitHub write: `node <checkout>/cli/lib/cli/src/claim-step.js receiver
+#      --to <merge bot>` (the same merge bot step 2 names). Only exit 0 accepts (the exit code decides,
+#      never `accepting` alone); exit 11 (not_accepting), 20 (receiver_unknown), 2 or any other code
+#      (receiver_unavailable) or a watchdog timeout (timeout) ⇒ the receiver fallback (7), no handover.
 #   2. hand over, holder in the CHILD's env: `node <checkout>/cli/lib/cli/src/claim-step.js handover
 #      --repo <o/r> --pr <n> --to ${LOOMWRIGHT_ORCA_MERGE_BOT:-pr-merge} --lease-minutes 60`. Only exit 0
 #      with ONE JSON object whose top-level `ok` is the boolean true is done; anything else is refused.
+#      A refusal with exit 11 or 20 and ONE JSON object whose `reason` is `not-accepting` takes the
+#      receiver fallback (7) with handover=refused (reason from the same exit-code mapping as step R);
+#      every other refusal (held, not-held, lost-race, no parseable answer, a timeout) takes the fallback (5).
 #   3. add `loomwright:parked`.
 #   4. send: "${ORCA_CLI_COMMAND:-orca}" orchestration send --to bot:<merge bot> --type status
 #      --subject "loomwright-handoff <o/r>#<n>" --body-file -   (the loomwright-handoff v1 body on stdin).
@@ -84,6 +92,16 @@
 #   6. send failed after a done handover: hand back (`handover --holder <merge bot> --to <holder>`),
 #      then release (the label is already on).
 #      ⇒ released parked=… handover=done handoff=failed reason=<why> restored=true|false checkout=<src>
+#   7. receiver fallback (the receiver is not taking work): plain release FIRST, then the label, then ONE
+#      status send of the same body to a stand-in: "${ORCA_CLI_COMMAND:-orca}" orchestration send --to
+#      bot:<stand-in> --type status --subject "loomwright-handoff <o/r>#<n>" --body-file -. The stand-in
+#      is $LOOMWRIGHT_ORCA_MERGE_BOT when set and non-empty (it may be the non-accepting bot itself: a
+#      status message moves no claim), else the dev bot when it passes the dev-bot rule below, else none
+#      (no send). A failed send is not retried and nothing is handed back (the claim is already free).
+#      ⇒ released parked=added|failed handover=skipped|refused handoff=sent|failed|skipped
+#        stand_in=<bot|none> reason=<why>[ (<send's first error line>|timeout)] checkout=<src>[ release note]
+#      reasons: not_accepting, receiver_unknown, receiver_unavailable, timeout. stand_in= sits before
+#      reason=, so the driver's reading of parked=/handover=/handoff=/reason= is unchanged.
 # Every claim-step.js call and the send run under a watchdog (LOOMWRIGHT_CLAIM_WATCHDOG_S, default 20 s;
 # a background child plus a process-tree kill, no timeout(1)); a timeout reads reason=timeout.
 # CHECKOUT (read-only; never written, built, git'd or npm'd): $LOOMWRIGHT_ORCA_CHECKOUT when non-empty
@@ -91,8 +109,9 @@
 # in `# loomwright-claim-guard` in the Claude Code user settings file under $HOME
 # ($LOOMWRIGHT_CLAUDE_SETTINGS overrides the file; checkout=claim_guard); else checkout=none.
 # dev-bot: $LOOMWRIGHT_ORCA_DEV_BOT; unset/empty, `none`, failing HOLDER_RE or `loomwright@…` ⇒ none
-# (the last three with a `dev_bot_invalid` stderr line). Every failed/refused/skipped outcome but
-# out_of_scope writes one `pr-claim: park handover= handoff= reason= pr=` stderr line.
+# (the last three with a `dev_bot_invalid` stderr line, at most once per run: the body and the stand-in
+# share one cached check). Every failed/refused/skipped outcome but out_of_scope, and every receiver
+# fallback outcome (sent included), writes one `pr-claim: park handover= handoff= reason= pr=` stderr line.
 #
 # SEAMS (`seams`, a read query for tests; no GitHub call, no scope check, no <pr_url>, exit 0): six fixed
 # `key=value` lines from the constants the park code uses — env_cli, env_checkout, env_dev_bot and
@@ -761,20 +780,105 @@ park_fallback() {
   exit 0
 }
 
+# dev_ok_bot: the ONE dev-bot validity rule (the body's dev-bot: line and the receiver fallback's stand-in
+# both read it). Sets DEV_OK_BOT to the dev bot when it is non-empty, not `none` (any case), passes
+# HOLDER_RE and is not `loomwright@…`; else empty, with one `dev_bot_invalid` stderr line for a set but
+# invalid value. The verdict is cached on the first call, so the warning is written at most once per run.
+DEV_OK_CACHED=0; DEV_OK_BOT=""
+dev_ok_bot() {
+  local dev="${!ENV_DEV_BOT_NAME:-}" ok=1
+  [ "$DEV_OK_CACHED" = 0 ] || return 0
+  DEV_OK_CACHED=1
+  DEV_OK_BOT=""
+  [ -n "$dev" ] || return 0
+  case "$dev" in loomwright@*) ok=0 ;; esac
+  if [ "$(lower "$dev")" = none ] || ! valid_holder "$dev"; then ok=0; fi
+  if [ "$ok" = 0 ]; then warn "dev_bot_invalid value=$dev"; return 0; fi
+  DEV_OK_BOT="$dev"
+}
+
 # handoff_body: the loomwright-handoff v1 body (docs/HANDOFF.md §1; parseHandoff reads it).
 handoff_body() {
-  local dev="${!ENV_DEV_BOT_NAME:-}" why dev_ok
-  if [ -n "$dev" ]; then
-    case "$dev" in loomwright@*) dev_ok=0 ;; *) dev_ok=1 ;; esac
-    if [ "$(lower "$dev")" = none ] || ! valid_holder "$dev"; then dev_ok=0; fi
-    if [ "$dev_ok" = 0 ]; then warn "dev_bot_invalid value=$dev"; dev=none; fi
-  else
-    dev=none
-  fi
+  local dev why
+  dev_ok_bot
+  dev="${DEV_OK_BOT:-none}"
   why="$(one_line "$REASON")"
   [ -n "$why" ] || why=unspecified
   printf '%s\n' "$HANDOFF_HEADER" "repo: $SLUG" "pr: $PRNUM" "project: $REPO" "dev-bot: $dev" \
     "head: $HEAD_SHA" "round: 1" "reason: $why" "holder: $HOLDER"
+}
+
+# rcv_why <exit code>: the receiver answer's reason (loomwright-orca docs/HANDOFF.md §"Receiver readiness"),
+# the ONE mapping the receiver call and a `not-accepting` handover refusal share. Sets RCV_WHY; empty
+# means accepting (exit 0 only).
+RCV_WHY=""
+rcv_why() {
+  case "$1" in
+    0) RCV_WHY="" ;;
+    11) RCV_WHY=not_accepting ;;
+    20) RCV_WHY=receiver_unknown ;;
+    *) RCV_WHY=receiver_unavailable ;;
+  esac
+}
+
+# handover_not_accepting: 0 when the handover was refused `not-accepting` — exit 11 or 20 and ONE JSON
+# object whose `reason` is "not-accepting" (no timeout). Any other refusal returns 1.
+handover_not_accepting() {
+  [ "$RUN_TIMED_OUT" = 0 ] || return 1
+  case "$RUN_RC" in 11|20) ;; *) return 1 ;; esac
+  jq -se 'length == 1 and (.[0] | type == "object") and .[0].reason == "not-accepting"' \
+    <"$TMPD/handover.out" >/dev/null 2>&1
+}
+
+# resolve_stand_in: who the receiver fallback tells. Sets STAND_IN: the merge-bot setting when set and
+# non-empty, else the dev bot when dev_ok_bot accepts it, else empty (none: no send).
+STAND_IN=""
+resolve_stand_in() {
+  STAND_IN=""
+  if [ -n "${!ENV_MERGE_BOT_NAME:-}" ]; then
+    STAND_IN="${!ENV_MERGE_BOT_NAME}"
+    return 0
+  fi
+  dev_ok_bot
+  if [ -n "$DEV_OK_BOT" ]; then
+    STAND_IN="$DEV_OK_BOT"
+  fi
+  return 0
+}
+
+# receiver_fallback_done <sent|failed|skipped> [reason suffix]: the receiver fallback's one result line and
+# its park stderr line. Exits 0.
+RCV_HO=skipped; RCV_REASON=""
+receiver_fallback_done() {
+  local why="$RCV_REASON${2:-}"
+  printf 'released parked=%s handover=%s handoff=%s stand_in=%s reason=%s checkout=%s%s\n' \
+    "$PARKED_STATUS" "$RCV_HO" "$1" "${STAND_IN:-none}" "$why" "$CHECKOUT_SRC" "$REL_NOTE"
+  park_note "$RCV_HO" "$1" "$why"
+  exit 0
+}
+
+# park_receiver_fallback <skipped|refused> <reason>: the receiver is not taking work. Release first, THEN
+# the label, then ONE status send of the handoff body to the stand-in (no retry, no hand-back). Exits 0.
+RCV_HANDOFF=skipped
+park_receiver_fallback() {
+  local err
+  RCV_HO="$1"; RCV_REASON="$2"
+  release_for_park   # receiver fallback (a)
+  add_parked_label
+  resolve_stand_in
+  [ -n "$STAND_IN" ] || receiver_fallback_done skipped
+  run_watched "$TMPD/body" send "$ORCA_CMD" orchestration send --to "bot:$STAND_IN" --type status \
+    --subject "loomwright-handoff $SLUG#$PRNUM" --body-file -
+  if [ "$RUN_TIMED_OUT" = 0 ] && [ "$RUN_RC" = 0 ]; then receiver_fallback_done sent; fi
+  if [ "$RUN_TIMED_OUT" = 1 ]; then err=timeout
+  else
+    err="$(first_line "$TMPD/send.err")"
+    [ -n "$err" ] || err="$(first_line "$TMPD/send.out")"
+    [ -n "$err" ] || err="exit $RUN_RC"
+    err="$(one_line "$err")"
+  fi
+  RCV_HANDOFF=failed   # send failed: no retry, no hand-back
+  receiver_fallback_done "$RCV_HANDOFF" " ($err)"
 }
 
 HEAD_SHA=""; NODE_BIN=""; CLAIM_STEP=""
@@ -798,9 +902,21 @@ cmd_release_parked() {
   [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || park_fallback skipped head_unreadable
   handoff_body >"$TMPD/body"
 
+  # R. ask the receiver before any GitHub write; only exit 0 accepts (the exit code decides).
+  claim_step receiver "$HOLDER" receiver --to "$MERGE_BOT"
+  rcv_why "$RUN_RC"
+  [ "$RUN_TIMED_OUT" = 0 ] || RCV_WHY=timeout
+  [ -z "$RCV_WHY" ] || park_receiver_fallback skipped "$RCV_WHY"
+
   # 2. hand the claim over (no gap, never two holders: claim-step.js is the one implementation).
   claim_step handover "$HOLDER" handover --repo "$SLUG" --pr "$PRNUM" --to "$MERGE_BOT" --lease-minutes 60
-  claim_step_ok handover || park_fallback refused "$(claim_step_why handover)"
+  if ! claim_step_ok handover; then
+    if handover_not_accepting; then
+      rcv_why "$RUN_RC"
+      park_receiver_fallback refused "$RCV_WHY"   # AC4: handover refused not-accepting
+    fi
+    park_fallback refused "$(claim_step_why handover)"
+  fi
 
   # 3. the label, then 4. the send.
   add_parked_label

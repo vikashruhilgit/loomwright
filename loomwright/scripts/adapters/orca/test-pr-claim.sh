@@ -109,7 +109,8 @@ UNSET=(-u LOOMWRIGHT_CLAIM_HOLDER -u LOOMWRIGHT_CLAIM_OWNERS -u LOOMWRIGHT_CLAIM
        -u ORCA_CLI_COMMAND -u LOOMWRIGHT_CLAUDE_SETTINGS -u LOOMWRIGHT_CLAIM_WATCHDOG_S
        -u STUB_FAIL -u STUB_GARBAGE -u STUB_PAGES -u STUB_CREATE_ASSOC -u STUB_HOSTNAME -u STUB_HEAD
        -u STUB_CS_OUT -u STUB_CS_RC -u STUB_CS_SLEEP -u STUB_BACK_OUT -u STUB_BACK_RC
-       -u STUB_ORCA_RC -u STUB_ORCA_ERR -u STUB_ORCA_SLEEP)
+       -u STUB_ORCA_RC -u STUB_ORCA_ERR -u STUB_ORCA_SLEEP
+       -u STUB_RCV_OUT -u STUB_RCV_RC -u STUB_RCV_SLEEP -u STUB_RCV_SNAP)
 
 reset_state() { rm -rf "$S"; mkdir -p "$S"; echo '[]' > "$S/comments.json"; : > "$S/labels"; : > "$S/gh.log"; : > "$S/shared.log"; : > "$S/node.log"; echo 1000 > "$S/nextid"; }
 marker() { printf '<!-- loomwright-claim v1 holder=%s kind=%s lease_until=%s -->' "$1" "$2" "$3"; }
@@ -569,6 +570,10 @@ check $(grep -qE '^#   pr-claim\.sh scope +<pr_url>' "$SUT" && grep -qF 'pr-clai
 # STUB_CS_SLEEP (handover), STUB_BACK_OUT / STUB_BACK_RC (the hand-back, told by --holder),
 # STUB_ORCA_RC / STUB_ORCA_ERR / STUB_ORCA_SLEEP. With no STUB_*_OUT and exit 0, claim-step does
 # the swap the real handover does (posts the --to marker, deletes the from holder's) and says ok.
+# `receiver` (loomwright-orca docs/HANDOFF.md §"Receiver readiness") is answered before any of that and
+# never swaps: STUB_RCV_RC (default 0), STUB_RCV_OUT (default: the contract's one {v, receiver,
+# accepting, reason, since} object for exit 0 / 11 / 20, nothing for any other code), STUB_RCV_SLEEP;
+# STUB_RCV_SNAP=1 copies the park's body file (under $TMPDIR) to rcv.body, so a leg with no send can read it.
 . "$PLUGIN/scripts/wait-lib.sh"
 cat > "$BIN/node" <<'EOF'
 #!/usr/bin/env bash
@@ -589,6 +594,20 @@ done
 { echo ">>> claim-step"; for a in "$@"; do printf 'argv: %s\n' "$a"; done
   echo "stdin-begin"; cat; echo "stdin-end"
   printf 'holder: %s\n' "${LOOMWRIGHT_CLAIM_HOLDER-unset}"; echo "<<< claim-step"; } >> "$S/shared.log"
+if [ "${1:-}" = receiver ]; then
+  [ -z "${STUB_RCV_SNAP:-}" ] || cat "${TMPDIR:?}"/pr-claim.*/body > "$S/rcv.body" 2>/dev/null
+  if [ -n "${STUB_RCV_SLEEP:-}" ]; then sleep "$STUB_RCV_SLEEP" & echo "$$ $!" > "$S/rcv.pids"; wait; fi
+  rc="${STUB_RCV_RC:-0}"
+  if [ -n "${STUB_RCV_OUT+x}" ]; then [ -z "$STUB_RCV_OUT" ] || printf '%s\n' "$STUB_RCV_OUT"
+  else
+    case "$rc" in
+      0) printf '{ "v": 1, "receiver": "%s", "accepting": true, "reason": "%s accepts PR handoffs (switched on by the owner)", "since": "2026-12-01T10:00:00.000Z" }\n' "$to" "$to" ;;
+      11) printf '{ "v": 1, "receiver": "%s", "accepting": false, "reason": "%s is not switched on", "since": null }\n' "$to" "$to" ;;
+      20) printf '{ "v": 1, "receiver": "%s", "accepting": false, "reason": "no receivers mirror", "since": null }\n' "$to" ;;
+    esac
+  fi
+  exit "$rc"
+fi
 if [ "$back" = 1 ]; then out="${STUB_BACK_OUT-}"; given="${STUB_BACK_OUT+x}"; rc="${STUB_BACK_RC:-0}"
 else
   out="${STUB_CS_OUT-}"; given="${STUB_CS_OUT+x}"; rc="${STUB_CS_RC:-0}"
@@ -736,13 +755,15 @@ pp LOOMWRIGHT_ORCA_DEV_BOT=lw-dev -- release "$URL" --parked --reason "$REASON_A
 check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=done handoff=sent checkout=env" ] && [ -z "$ERR" ]; echo $?) \
   "released parked=added handover=done handoff=sent, exit 0, nothing on stderr" "rc=$RC out=$OUT err=$ERR"
 EXPECT_EV="gh PRVIEW pr view 7 -R $P --json headRefOid
+claim-step receiver --to pr-merge
 claim-step handover --repo $P --pr 7 --to pr-merge --lease-minutes 60
 gh POST repos/$P/issues/7/labels loomwright:parked
 orca orchestration send --to bot:pr-merge --type status --subject loomwright-handoff $P#7 --body-file -"
-check $([ "$(nonget)" = "$EXPECT_EV" ]; echo $?) "order: head read, handover --to pr-merge, label add, orca send" "$(nonget | tr '\n' '|')"
-check $([ "$(field_of claim-step 1 holder)" = "$ME" ]; echo $?) "the handover child's LOOMWRIGHT_CLAIM_HOLDER is the run's holder" "$(field_of claim-step 1 holder)"
-check $([ "$(cat "$S/node.log")" = "node $CK/cli/lib/cli/src/claim-step.js handover --repo $P --pr 7 --to pr-merge --lease-minutes 60" ]; echo $?) \
-  "node ran <checkout>/cli/lib/cli/src/claim-step.js handover … exactly" "$(cat "$S/node.log")"
+check $([ "$(nonget)" = "$EXPECT_EV" ]; echo $?) "order: head read, receiver --to pr-merge (accepting, exit 0), handover --to pr-merge, label add, orca send" "$(nonget | tr '\n' '|')"
+check $([ "$(field_of claim-step 1 holder)" = "$ME" ] && [ "$(field_of claim-step 2 holder)" = "$ME" ]; echo $?) "the receiver and the handover children's LOOMWRIGHT_CLAIM_HOLDER is the run's holder" "$(field_of claim-step 1 holder)|$(field_of claim-step 2 holder)"
+check $([ "$(cat "$S/node.log")" = "node $CK/cli/lib/cli/src/claim-step.js receiver --to pr-merge
+node $CK/cli/lib/cli/src/claim-step.js handover --repo $P --pr 7 --to pr-merge --lease-minutes 60" ]; echo $?) \
+  "node ran <checkout>/cli/lib/cli/src/claim-step.js receiver …, then handover … exactly" "$(cat "$S/node.log")"
 EXPECT_ARGV="orchestration
 send
 --to
@@ -814,11 +835,12 @@ b8() { # <desc> <stub out> <stub rc> <reason>
 }
 b8 'lost-race, exit 1' '{"ok":false,"reason":"lost-race"}' 1 lost-race
 EXPECT_EV="gh PRVIEW pr view 7 -R $P --json headRefOid
+claim-step receiver --to pr-merge
 claim-step handover --repo $P --pr 7 --to pr-merge --lease-minutes 60
 gh DELETE repos/$P/issues/comments/50
 gh DELETE repos/$P/issues/7/labels/loomwright%3Aclaimed
 gh POST repos/$P/issues/7/labels loomwright:parked"
-check $([ "$(nonget)" = "$EXPECT_EV" ]; echo $?) "refused: the handover attempt, then the marker delete, then the label add" "$(nonget | tr '\n' '|')"
+check $([ "$(nonget)" = "$EXPECT_EV" ]; echo $?) "refused: the receiver (accepting), the handover attempt, then the marker delete, then the label add" "$(nonget | tr '\n' '|')"
 b8 '{"ok":false,"reason":"held"} exit 1' '{"ok":false,"reason":"held"}' 1 held
 b8 '{"ok":false,"error":…} exit 2' '{"ok":false,"error":"gh: HTTP 502"}' 2 'gh: HTTP 502'
 b8 '{"ok":"true"} (a string)' '{"ok":"true"}' 0 'no ok:true answer (exit 0)'
@@ -931,14 +953,15 @@ check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=done handoff
   && has_err_line "$(note_line done failed "$NOBOT")" && ! grep -q 'restored=false' <<<"$ERR"; echo $?) \
   "handoff=failed reason=<orca's stderr> restored=true, exit 0" "rc=$RC out=$OUT err=$ERR"
 EXPECT_EV="gh PRVIEW pr view 7 -R $P --json headRefOid
+claim-step receiver --to pr-merge
 claim-step handover --repo $P --pr 7 --to pr-merge --lease-minutes 60
 gh POST repos/$P/issues/7/labels loomwright:parked
 orca orchestration send --to bot:pr-merge --type status --subject loomwright-handoff $P#7 --body-file -
 claim-step handover --repo $P --pr 7 --holder pr-merge --to $ME --lease-minutes 60
 gh DELETE repos/$P/issues/comments/1001
 gh DELETE repos/$P/issues/7/labels/loomwright%3Aclaimed"
-check $([ "$(nonget)" = "$EXPECT_EV" ]; echo $?) "order: handover, label, send, hand-back (--holder pr-merge --to <holder>), release" "$(nonget | tr '\n' '|')"
-check $([ "$(field_of claim-step 2 holder)" = pr-merge ] && [ "$(jq length "$S/comments.json")" = 0 ] && has_label loomwright:parked && ! has_label loomwright:claimed; echo $?) \
+check $([ "$(nonget)" = "$EXPECT_EV" ]; echo $?) "order: receiver, handover, label, send, hand-back (--holder pr-merge --to <holder>), release" "$(nonget | tr '\n' '|')"
+check $([ "$(field_of claim-step 3 holder)" = pr-merge ] && [ "$(jq length "$S/comments.json")" = 0 ] && has_label loomwright:parked && ! has_label loomwright:claimed; echo $?) \
   "hand-back runs as pr-merge; afterwards no marker, parked on, claimed off"
 park_state
 pp STUB_ORCA_RC=1 STUB_ORCA_ERR="$NOBOT" STUB_BACK_OUT='{"ok":false,"reason":"not-held"}' STUB_BACK_RC=1 -- release "$URL" --parked
@@ -953,7 +976,7 @@ pp LOOMWRIGHT_CLAIM_WATCHDOG_S=1 STUB_ORCA_SLEEP=30 -- release "$URL" --parked
 t1="$(date +%s)"
 check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=done handoff=failed reason=timeout restored=true checkout=env" ] && [ $((t1 - t0)) -lt 15 ]; echo $?) \
   "a send that hangs past the watchdog ⇒ handoff=failed reason=timeout, hand-back, exit 0, well under the stub's 30 s" "rc=$RC out=$OUT took=$((t1 - t0))s"
-check $([ "$(nonget | sed -n 5p)" = "claim-step handover --repo $P --pr 7 --holder pr-merge --to $ME --lease-minutes 60" ]; echo $?) "the hand-back follows the timed-out send" "$(nonget | tr '\n' '|')"
+check $([ "$(nonget | sed -n 6p)" = "claim-step handover --repo $P --pr 7 --holder pr-merge --to $ME --lease-minutes 60" ]; echo $?) "the hand-back follows the timed-out send" "$(nonget | tr '\n' '|')"
 gone=1; pids="$(cat "$S/orca.pids" 2>/dev/null)"
 [ -n "$pids" ] || gone=0
 for p in $pids; do wait_for_pid_gone "$p" 5 || gone=0; done
@@ -997,6 +1020,113 @@ pp STUB_CS_OUT='{"ok":false,"reason":"held"}' STUB_CS_RC=1 STUB_FAIL="GET#1" -- 
 check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=refused handoff=skipped reason=held checkout=env release_failed=gh: HTTP 502: Bad Gateway" ] && has_label loomwright:parked && ! has_block orca; echo $?) \
   "fallback whose comment read fails ⇒ release_failed=… reported, the label still added, exit 0" "rc=$RC out=$OUT"
 
+echo "== B14: receiver readiness — ask first; not accepting ⇒ release, label, status send to a stand-in =="
+# loomwright-orca docs/HANDOFF.md §"Receiver readiness": `claim-step.js receiver --to <merge bot>` exits 0
+# accepting, 11 not accepting, 20 unknown, 2 bad input / old CLI. Only exit 0 hands over. Each leg pins the
+# exact non-GET call list (head read, the receiver, NO handover, our marker delete, the label, the send),
+# the exact result line and the park stderr line. The merge-bot setting is unset, so the stand-in is the
+# dev bot (lw-dev) unless a leg says otherwise.
+RV_HEAD="gh PRVIEW pr view 7 -R $P --json headRefOid"
+RV_ASK="claim-step receiver --to pr-merge"
+RV_HO="claim-step handover --repo $P --pr 7 --to pr-merge --lease-minutes 60"
+RV_REL="gh DELETE repos/$P/issues/comments/50
+gh DELETE repos/$P/issues/7/labels/loomwright%3Aclaimed
+gh POST repos/$P/issues/7/labels loomwright:parked"
+rv_send() { printf 'orca orchestration send --to bot:%s --type status --subject loomwright-handoff %s#7 --body-file -' "$1" "$P"; }
+rv_ev() { # <skipped|refused> <stand-in|""> — the expected non-GET call list of a receiver fallback
+  printf '%s\n%s\n' "$RV_HEAD" "$RV_ASK"
+  [ "$1" = skipped ] || printf '%s\n' "$RV_HO"
+  printf '%s' "$RV_REL"
+  [ -z "$2" ] || printf '\n%s' "$(rv_send "$2")"
+}
+rcv_fb() { # <desc> <skipped|refused> <reason> [VAR=val …] — the fallback reaches lw-dev and the send succeeds
+  local desc="$1" ho="$2" why="$3"; shift 3
+  park_state
+  pp LOOMWRIGHT_ORCA_DEV_BOT=lw-dev "$@" -- release "$URL" --parked --reason r
+  check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=$ho handoff=sent stand_in=lw-dev reason=$why checkout=env" ] \
+    && [ "$(nonget)" = "$(rv_ev "$ho" lw-dev)" ] && has_err_line "$(note_line "$ho" sent "$why")" \
+    && [ "$(jq length "$S/comments.json")" = 0 ] && has_label loomwright:parked && ! has_label loomwright:claimed \
+    && [ "$(parse_handoff "$S/orca.body")" = ok ] && grep -qx 'dev-bot: lw-dev' "$S/orca.body" && grep -qx 'reason: r' "$S/orca.body" \
+    && [ "$(field_of claim-step 1 holder)" = "$ME" ]; echo $?) \
+    "$desc ⇒ handover=$ho, release then label then ONE status send to bot:lw-dev, reason=$why, exit 0" \
+    "rc=$RC out=$OUT ev=$(nonget | tr '\n' '|') err=$ERR"
+}
+rcv_fb "receiver exit 11 (not accepting)" skipped not_accepting STUB_RCV_RC=11
+rcv_fb "receiver exit 20 (unknown: no mirror)" skipped receiver_unknown STUB_RCV_RC=20
+rcv_fb "receiver exit 2 (bad input / old CLI, nothing printed)" skipped receiver_unavailable STUB_RCV_RC=2
+rcv_fb "receiver exit 7 (an unexpected code)" skipped receiver_unavailable STUB_RCV_RC=7
+rcv_fb "receiver says accepting:true but exits 11 (the exit code decides)" skipped not_accepting STUB_RCV_RC=11 \
+  STUB_RCV_OUT='{ "v": 1, "receiver": "pr-merge", "accepting": true, "reason": "x", "since": null }'
+NA11='{ "ok": false, "reason": "not-accepting", "receiver": { "v": 1, "receiver": "pr-merge", "accepting": false, "reason": "pr-merge is not switched on", "since": null }, "receiverExit": 11, "holder": "'"$ME"'" }'
+NA20='{ "ok": false, "reason": "not-accepting", "receiver": { "v": 1, "receiver": "pr-merge", "accepting": false, "reason": "no receivers mirror", "since": null }, "receiverExit": 20, "holder": "'"$ME"'" }'
+rcv_fb "receiver exit 0, then handover refused not-accepting exit 11" refused not_accepting STUB_CS_OUT="$NA11" STUB_CS_RC=11
+rcv_fb "receiver exit 0, then handover refused not-accepting exit 20" refused receiver_unknown STUB_CS_OUT="$NA20" STUB_CS_RC=20
+# a handover refusal that is not `not-accepting` keeps today's no-send fallback, whatever its exit code
+b8 '{"ok":false,"reason":"held"} exit 11 (not not-accepting)' '{"ok":false,"reason":"held"}' 11 held
+b8 '{"ok":false,"reason":"not-accepting"} but exit 1 (the exit code decides)' '{"ok":false,"reason":"not-accepting"}' 1 not-accepting
+# the receiver watchdog: a hung receiver ⇒ reason=timeout, no handover, its tree gone
+park_state
+t0="$(date +%s)"
+pp LOOMWRIGHT_ORCA_DEV_BOT=lw-dev LOOMWRIGHT_CLAIM_WATCHDOG_S=1 STUB_RCV_SLEEP=30 -- release "$URL" --parked --reason r
+t1="$(date +%s)"
+check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=skipped handoff=sent stand_in=lw-dev reason=timeout checkout=env" ] \
+  && [ "$(nonget)" = "$(rv_ev skipped lw-dev)" ] && has_err_line "$(note_line skipped sent timeout)" && [ $((t1 - t0)) -lt 15 ]; echo $?) \
+  "a receiver hung past the watchdog ⇒ reason=timeout, no handover, release, label, send, well under the stub's 30 s" "rc=$RC out=$OUT ev=$(nonget | tr '\n' '|') took=$((t1 - t0))s"
+gone=1; pids="$(cat "$S/rcv.pids" 2>/dev/null)"
+[ -n "$pids" ] || gone=0
+for p in $pids; do wait_for_pid_gone "$p" 5 || gone=0; done
+check $([ "$gone" = 1 ]; echo $?) "the hung receiver stub and its sleep child are gone" "pids=$pids"
+# the stand-in: the merge-bot setting first (even the non-accepting bot itself: a status message moves no claim)
+park_state
+pp LOOMWRIGHT_ORCA_MERGE_BOT=tony LOOMWRIGHT_ORCA_DEV_BOT=lw-dev STUB_RCV_RC=11 -- release "$URL" --parked --reason r
+check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=skipped handoff=sent stand_in=tony reason=not_accepting checkout=env" ] \
+  && [ "$(nonget)" = "$RV_HEAD
+claim-step receiver --to tony
+$RV_REL
+$(rv_send tony)" ]; echo $?) \
+  "stand-in = the merge-bot setting when set (receiver asked --to tony, send --to bot:tony, stand_in=tony)" "rc=$RC out=$OUT ev=$(nonget | tr '\n' '|')"
+park_state
+pp LOOMWRIGHT_ORCA_DEV_BOT=lw-dev STUB_RCV_RC=11 -- release "$URL" --parked --reason r
+check $([ "$OUT" = "released parked=added handover=skipped handoff=sent stand_in=lw-dev reason=not_accepting checkout=env" ] \
+  && [ "$(field_of orca 1 argv | sed -n '/^--to$/{n;p;}')" = bot:lw-dev ] && ! grep -q dev_bot_invalid <<<"$ERR"; echo $?) \
+  "stand-in = the dev bot when the merge-bot setting is unset (send --to bot:lw-dev, stand_in=lw-dev)" "out=$OUT err=$ERR"
+for v in 'bad bot' 'loomwright@x/y'; do
+  park_state
+  mkdir -p "$T/tmpd-none"; rm -rf "$T/tmpd-none"/*
+  pp TMPDIR="$T/tmpd-none" LOOMWRIGHT_ORCA_DEV_BOT="$v" STUB_RCV_RC=11 STUB_RCV_SNAP=1 -- release "$URL" --parked --reason r
+  check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=skipped handoff=skipped stand_in=none reason=not_accepting checkout=env" ] \
+    && [ "$(nonget)" = "$(rv_ev skipped "")" ] && ! has_block orca && has_err_line "$(note_line skipped skipped not_accepting)" \
+    && [ "$(printf '%s\n' "$ERR" | grep -c 'dev_bot_invalid')" = 1 ] && has_err_line "pr-claim: dev_bot_invalid value=$v" \
+    && grep -qx 'dev-bot: none' "$S/rcv.body" && [ "$(parse_handoff "$S/rcv.body")" = ok ]; echo $?) \
+    "stand-in = none (merge-bot setting unset, dev bot '$v' invalid) ⇒ no send, handoff=skipped stand_in=none, ONE dev_bot_invalid line, body dev-bot: none" \
+    "rc=$RC out=$OUT ev=$(nonget | tr '\n' '|') err=$ERR body=$(tr '\n' '|' < "$S/rcv.body" 2>/dev/null)"
+done
+park_state
+pp STUB_RCV_RC=20 -- release "$URL" --parked --reason r
+check $([ "$OUT" = "released parked=added handover=skipped handoff=skipped stand_in=none reason=receiver_unknown checkout=env" ] && ! has_block orca && [ -z "$(printf '%s\n' "$ERR" | grep dev_bot_invalid)" ]; echo $?) \
+  "stand-in = none with both settings unset ⇒ no send, no dev_bot_invalid line" "out=$OUT err=$ERR"
+# the fallback's send fails: no retry, no hand-back (the claim is already free)
+park_state
+pp LOOMWRIGHT_ORCA_DEV_BOT=lw-dev STUB_RCV_RC=11 STUB_ORCA_RC=1 STUB_ORCA_ERR="$NOBOT" -- release "$URL" --parked --reason r
+check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=skipped handoff=failed stand_in=lw-dev reason=not_accepting ($NOBOT) checkout=env" ] \
+  && [ "$(nonget)" = "$(rv_ev skipped lw-dev)" ] && [ "$(grep -c '^>>> claim-step$' "$S/shared.log")" = 1 ] && [ "$(grep -c '^>>> orca$' "$S/shared.log")" = 1 ] \
+  && has_err_line "$(note_line skipped failed "not_accepting ($NOBOT)")" && [ "$(jq length "$S/comments.json")" = 0 ]; echo $?) \
+  "the fallback send fails ⇒ handoff=failed, reason carries ' (<first error line>)', one send, no hand-back, exit 0" "rc=$RC out=$OUT ev=$(nonget | tr '\n' '|') err=$ERR"
+park_state
+pp LOOMWRIGHT_ORCA_DEV_BOT=lw-dev STUB_RCV_RC=11 LOOMWRIGHT_CLAIM_WATCHDOG_S=1 STUB_ORCA_SLEEP=30 -- release "$URL" --parked --reason r
+check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=skipped handoff=failed stand_in=lw-dev reason=not_accepting (timeout) checkout=env" ] \
+  && [ "$(grep -c '^>>> claim-step$' "$S/shared.log")" = 1 ]; echo $?) \
+  "the fallback send hangs past the watchdog ⇒ handoff=failed reason=not_accepting (timeout), no hand-back" "rc=$RC out=$OUT"
+gone=1; pids="$(cat "$S/orca.pids" 2>/dev/null)"
+[ -n "$pids" ] || gone=0
+for p in $pids; do wait_for_pid_gone "$p" 5 || gone=0; done
+check $([ "$gone" = 1 ]; echo $?) "the hung fallback send stub and its sleep child are gone" "pids=$pids"
+# a label failure on the fallback never stops the send
+park_state
+pp LOOMWRIGHT_ORCA_DEV_BOT=lw-dev STUB_RCV_RC=11 STUB_FAIL="POST#1" -- release "$URL" --parked --reason r
+check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=failed handover=skipped handoff=sent stand_in=lw-dev reason=not_accepting checkout=env" ] && has_block orca; echo $?) \
+  "the fallback's label add fails ⇒ parked=failed, the send still goes, exit 0" "rc=$RC out=$OUT"
+
 echo "== B9: the checkouts were never written =="
 check $([ -z "$CK_DIRTY" ] && [ "$PP_N" -gt 20 ]; echo $?) "file listing, contents and mtimes identical before and after every one of $PP_N legs" "dirty after:$CK_DIRTY"
 
@@ -1036,7 +1166,8 @@ park_state
 pc HOME="$T/home" LOOMWRIGHT_CLAUDE_SETTINGS="$SET/none.json" "$(seam env_cli)=$ORCA_STUB" "$(seam env_checkout)=$CK" \
   "$(seam env_dev_bot)=lw-dev" "$(seam env_merge_bot)=merge-x" -- release "$URL" --parked --reason "seam leg"
 check $([ "$OUT" = "released parked=added handover=done handoff=sent checkout=env" ] && has_block orca \
-  && [ "$(field_of claim-step 1 argv | sed -n '/^--to$/{n;p;}')" = merge-x ] && grep -qx 'dev-bot: lw-dev' "$S/orca.body" \
+  && [ "$(field_of claim-step 1 argv | sed -n '1p;/^--to$/{n;p;}' | tr '\n' ' ')" = "receiver merge-x " ] \
+  && [ "$(field_of claim-step 2 argv | sed -n '1p;/^--to$/{n;p;}' | tr '\n' ' ')" = "handover merge-x " ] && grep -qx 'dev-bot: lw-dev' "$S/orca.body" \
   && [ -f "$CK/$(seam claim_step_rel)" ]; echo $?) "seams: the park run with ONLY the seams names set uses each one (cli, checkout, dev bot, merge bot, claim-step path)" "$OUT"
 park_state
 pc HOME="$T/home" LOOMWRIGHT_CLAUDE_SETTINGS="$SET/guard.json" "$(seam env_cli)=$ORCA_STUB" -- release "$URL" --parked
