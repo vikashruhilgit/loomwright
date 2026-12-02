@@ -840,9 +840,8 @@ resolve_stand_in() {
     return 0
   fi
   dev_ok_bot
-  if [ -n "$DEV_OK_BOT" ]; then
-    STAND_IN="$DEV_OK_BOT"
-  fi
+  # DEV_OK_BOT is empty unless the dev bot passed the rule, so this leaves STAND_IN empty (none) otherwise
+  STAND_IN="$DEV_OK_BOT"
   return 0
 }
 
