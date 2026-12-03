@@ -1,0 +1,96 @@
+{
+  "_comment": "Sample output of report janitor, read by build-capabilities.sh to check field paths and signal types. Captured with: janitor-report.sh --json --root <an empty scratch git repository> on a maintainer machine (the process rows come from that machine). Scrubbed: every string blanked, every number zeroed, duplicate array elements dropped. Regenerate after the emitter changes its output shape.",
+  "output": {
+    "generated_at": "",
+    "groups": [
+      {
+        "group": "",
+        "notes": [],
+        "rows": [
+          {
+            "action": "",
+            "age_s": null,
+            "alt_action": null,
+            "evidence": "",
+            "group": "",
+            "id": "",
+            "owner": "",
+            "reason": "",
+            "state": "",
+            "what": ""
+          }
+        ],
+        "title": ""
+      },
+      {
+        "group": "",
+        "notes": [],
+        "rows": [
+          {
+            "action": "",
+            "age_s": 0,
+            "alt_action": null,
+            "evidence": "",
+            "group": "",
+            "id": "",
+            "owner": "",
+            "reason": "",
+            "state": "",
+            "what": ""
+          }
+        ],
+        "title": ""
+      },
+      {
+        "group": "",
+        "notes": [
+          ""
+        ],
+        "rows": [],
+        "title": ""
+      },
+      {
+        "group": "",
+        "notes": [
+          ""
+        ],
+        "rows": [
+          {
+            "action": "",
+            "age_s": null,
+            "alt_action": null,
+            "evidence": "",
+            "group": "",
+            "id": "",
+            "owner": "",
+            "reason": "",
+            "state": "",
+            "what": ""
+          },
+          {
+            "action": "",
+            "age_s": 0,
+            "alt_action": null,
+            "evidence": "",
+            "group": "",
+            "id": "",
+            "owner": "",
+            "reason": "",
+            "state": "",
+            "what": ""
+          }
+        ],
+        "title": ""
+      }
+    ],
+    "primary": "",
+    "schema_version": 0,
+    "summary": {
+      "actionable": 0,
+      "by_action": {
+        "reap": 0
+      },
+      "rows": 0
+    }
+  }
+}

@@ -37,7 +37,10 @@
 #         follow-up signal, report versions, reports[] == the registry; machine-load really records no version
 #   (RF)  registry fails CLOSED — one mutant of docs/host-surfaces.json per path (missing script, unknown
 #         arg, version mismatch both ways, absent field path, unknown command/action, undeclared arg, a
-#         kernel-limit marker dropped, duplicate id, no refusal, a slow report not background, no registry)
+#         kernel-limit marker dropped, duplicate id, no refusal, a slow report not background, no registry;
+#         a prefix-only arg, --merge-parked / outward not gated, a misplaced {answer} or value-taking flag,
+#         an out-of-order or value-as-parent field path, a signal type the sample or its op contradicts,
+#         an answer value the script never accepts, a referenced report with no sample)
 #   (M)   mutation control: delete an agent in a fixture copy => mutant VALID (non-empty, differs) and
 #         --check exits 1 with exactly ONE line telling the developer what to run
 #   (O)   --check composes with --out FILE: compares against FILE (match => 0; differ => 1, ONE line),
@@ -68,7 +71,7 @@ fixture_copy() {
   cp -R "$PLUGIN/.claude-plugin" "$PLUGIN/agents" "$PLUGIN/commands" "$PLUGIN/skills" "$PLUGIN/hooks" "$1/"
   cp "$PLUGIN/docs/RESULT_SCHEMAS.md" "$PLUGIN/docs/HOOKS.md" "$1/docs/"
   cp -R "$PLUGIN/docs/result-schemas" "$PLUGIN/docs/command-parts" "$1/docs/"
-  cp "$PLUGIN/docs/host-surfaces.json" "$1/docs/"
+  cp "$PLUGIN/docs/host-surfaces.json" "$1/docs/"; cp -R "$PLUGIN/docs/host-surfaces-samples" "$1/docs/"
   # the registry's scripts, their <stem>.d/ dirs and emitters (the generator greps them)
   local p
   for p in $(jq -r '[(.reports[] | .script, .emitter), (.actions[] | .script),
@@ -506,6 +509,12 @@ else no "(CD) an effect_by class exceeds its command's effect"; fi
 if [ "$(q '.commands[] | select(.name == "agent-help") | "\(.effect) \(.needs | length) \(.flags | length)"')" = "read 0 0" ]; then
   ok "(CD) a command with no flags publishes flags [] and effect_by {} (agent-help)"
 else no "(CD) agent-help detail wrong"; fi
+if [ "$(q '.commands[] | select(.name == "setup") | "\(.effect) \(.effect_by.memory) \(.effect_by["--help"]) \(.effect_by.observability) \(.effect_by.telemetry) \(.effect_by.default // "unset")"')" = "outward outward read local-write read unset" ]; then
+  ok "(CD) /setup is outward (memory migrate pushes a branch and opens a PR); --help reads, local modules local-write, the bare dashboard stays outward"
+else no "(CD) /setup effect/effect_by = $(q '.commands[] | select(.name == "setup") | [.effect, .effect_by]' -c)"; fi
+if [ "$(q '.commands[] | select(.name == "code-reviewer") | .effect')" = outward ]; then
+  ok "(CD) /code-reviewer is outward (its Beads step runs bd sync to the remote)"
+else no "(CD) /code-reviewer effect = $(q '.commands[] | select(.name == "code-reviewer") | .effect')"; fi
 
 # (CF) — command frontmatter fails closed; each case is a mutant of the real tree (mutation control).
 fm_mutant "$tmp/cf1" janitor.md '/^effect: /d' && fx_fails "(CF) a missing effect key fails closed, naming the file" "$tmp/cf1" "commands/janitor.md: missing required frontmatter key 'effect'"
@@ -533,6 +542,17 @@ if [ "$(q '[.actions[] | select(.args | index("--force-unlock")) | .manual_only]
 else no "(RG) a --force-unlock action is not manual_only"; fi
 if [ "$(q '.actions[] | select(.id == "guard-restore") | .manual_only')" = true ]; then ok "(RG) the protected-file restore is manual_only"
 else no "(RG) guard-restore not manual_only"; fi
+if [ "$(q '.actions[] | select(.id == "run-lock-force-unlock") | "\(.refuses | length) \(.manual_only) \(.args | join(" "))"')" = "0 true release --owner {answer} --force-unlock" ]; then
+  ok "(RG) run-lock-force-unlock refuses nothing (it breaks unconditionally), stays manual_only, and passes release its required --owner"
+else no "(RG) run-lock-force-unlock = $(q '.actions[] | select(.id == "run-lock-force-unlock") | [.args, .refuses, .manual_only]' -c)"; fi
+if [ "$(q '[.actions[] | select(.id == "followup-bundle" or .id == "backlog-stamp") | .args | join(" ")] | join(" | ")')" = "backlog-stamp {row} {answer} --confirm | followup-bundle {row} --into {answer} --confirm" ] \
+   && [ "$(q '.actions[] | select(.id == "backlog-stamp") | .answer.values | join(",")')" = "done,done_with_escalation,abandoned,kept-open" ]; then
+  ok "(RG) followup-bundle's row is the draft and --into takes the answer; backlog-stamp's answer is its required status"
+else no "(RG) action placement = $(q '[.actions[] | select(.id == "followup-bundle" or .id == "backlog-stamp") | [.args, .answer]]' -c)"; fi
+if [ "$(q '[.signals[] | select(.condition.op == ">" or .condition.op == ">=") | .type] | unique | join(",")')" = number ] \
+   && [ "$(q '.signals[] | select(.id == "postmortems-pending") | .type')" = number ]; then
+  ok "(RG) every numeric signal declares type number (postmortems-pending included)"
+else no "(RG) signal types = $(q '[.signals[] | {id, type}]' -c)"; fi
 if [ "$(q '.signals[] | select(.id == "follow-up-drafts-waiting") | "\(.report) \(.field) \(.condition.op) \(.condition.value) \(.resolved_by.ref)"')" = "backlog totals.follow_up > 0 followup-bundle" ]; then
   ok "(RG) backlog totals.follow_up > 0 resolves to followup-bundle"
 else no "(RG) follow-up signal wrong"; fi
@@ -554,16 +574,33 @@ reg_mutant "$tmp/rf1" '.reports[0].script = "scripts/no-such-report.sh"' && fx_f
 reg_mutant "$tmp/rf2" '(.reports[] | select(.id == "janitor") | .args) = ["--no-such-arg"]' && fx_fails "(RF) a report arg the script never mentions fails closed" "$tmp/rf2" "argument '--no-such-arg' does not appear"
 reg_mutant "$tmp/rf3" '(.reports[] | select(.id == "janitor") | .schema_version) = 2' && fx_fails "(RF) a declared schema_version the emitter does not write fails closed" "$tmp/rf3" "report janitor: declares schema_version 2 but .* emits '1'"
 reg_mutant "$tmp/rf4" '(.reports[] | select(.id == "machine-load") | .schema_version) = 1' && fx_fails "(RF) a version declared for an output that records none fails closed" "$tmp/rf4" "report machine-load: declares schema_version 1 .* emits 'none'"
-reg_mutant "$tmp/rf5" '(.signals[] | select(.id == "follow-up-drafts-waiting") | .field) = "totals.no_such_state"' && fx_fails "(RF) a signal field path absent from the report's documented output fails closed" "$tmp/rf5" "field 'totals.no_such_state' is not in report backlog"
+reg_mutant "$tmp/rf5" '(.signals[] | select(.id == "follow-up-drafts-waiting") | .field) = "totals.no_such_state"' && fx_fails "(RF) a signal field path absent from the report's documented output fails closed" "$tmp/rf5" "field 'totals.no_such_state' is not a path of report backlog's sample output"
 reg_mutant "$tmp/rf6" '(.signals[] | select(.id == "dreaming-ready") | .resolved_by.ref) = "no-such-command"' && fx_fails "(RF) an unknown resolving command fails closed" "$tmp/rf6" "resolving command '/no-such-command' does not exist"
 reg_mutant "$tmp/rf7" '(.signals[] | select(.id == "merged-but-unstamped") | .resolved_by.args) = ["--no-such-flag"]' && fx_fails "(RF) a resolving arg the command does not declare fails closed" "$tmp/rf7" "'--no-such-flag' is not a declared flag or subcommand of /backlog"
 reg_mutant "$tmp/rf8" '(.actions[] | select(.id == "janitor-force-unlock") | .manual_only) = false' && fx_fails "(RF) a --force-unlock action that is not manual_only fails closed" "$tmp/rf8" "passes --force-unlock, so it must be manual_only"
-reg_mutant "$tmp/rf9" '(.actions[] | select(.id == "merge-pr")) |= (.never_from_host = false)' && fx_fails "(RF) a merge (gate-eval) action a host may press fails closed" "$tmp/rf9" "invokes the merge gate \(gate-eval\), so it must be never_from_host"
+reg_mutant "$tmp/rf9" '(.actions[] | select(.id == "merge-pr")) |= (.never_from_host = false)' && fx_fails "(RF) a merge (gate-eval) action a host may press fails closed" "$tmp/rf9" "invokes the merge \(gate-eval\), so it must be never_from_host"
 reg_mutant "$tmp/rf10" '(.actions[] | select(.id == "guard-restore") | .manual_only) = false' && fx_fails "(RF) a protected-file restore that is not manual_only fails closed" "$tmp/rf10" "restores protected files"
 reg_mutant "$tmp/rf11" '.actions += [.actions[0]]' && fx_fails "(RF) a duplicate id fails closed" "$tmp/rf11" "duplicate action id"
 reg_mutant "$tmp/rf12" '(.signals[] | select(.id == "janitor-actionable") | .resolved_by.ref) = "no-such-action"' && fx_fails "(RF) an unknown resolving action fails closed" "$tmp/rf12" "resolving action 'no-such-action' does not exist"
-reg_mutant "$tmp/rf13" '(.actions[] | select(.id == "janitor-act") | .refuses) = []' && fx_fails "(RF) an action that names no refusal fails closed" "$tmp/rf13" "action janitor-act has a missing or ill-typed field"
+reg_mutant "$tmp/rf13" '(.actions[] | select(.id == "janitor-act") | .refuses) = []' && fx_fails "(RF) an action that names no refusal fails closed" "$tmp/rf13" "action janitor-act names no refusal, so it must be manual_only"
 reg_mutant "$tmp/rf15" '(.reports[] | select(.id == "janitor") | .background) = false' && fx_fails "(RF) a report of 5 s or more that is not background fails closed" "$tmp/rf15" "report janitor runs ~[0-9]+ s, so it must be background"
+reg_mutant "$tmp/rf16" '(.reports[] | select(.id == "janitor") | .args) = ["--js"]' && fx_fails "(RF) a report arg that is only a prefix of a real one (--js in --json) fails closed" "$tmp/rf16" "argument '--js' does not appear"
+reg_mutant "$tmp/rf17" '(.actions[] | select(.id == "merge-pr")) |= (.script = "scripts/automate-next-step.sh" | .args = ["--merge-parked"] | .never_from_host = false)' \
+  && cp "$PLUGIN/scripts/automate-next-step.sh" "$tmp/rf17/scripts/" \
+  && fx_fails "(RF) an action running --merge-parked (the merge) that a host may press fails closed" "$tmp/rf17" "invokes the merge \(--merge-parked\), so it must be never_from_host"
+reg_mutant "$tmp/rf18" '(.actions[] | select(.id == "janitor-act") | .effect) = "outward"' && fx_fails "(RF) an outward action that is not manual_only fails closed" "$tmp/rf18" "action janitor-act has effect outward, so it must be manual_only"
+reg_mutant "$tmp/rf19" '(.actions[] | select(.id == "followup-bundle") | .args) = ["followup-bundle", "{row}", "{answer}", "--confirm", "--into"]' && fx_fails "(RF) args ending in a value-taking flag fail closed" "$tmp/rf19" "args end with '--into', which takes a value"
+reg_mutant "$tmp/rf20" '(.actions[] | select(.id == "followup-bundle") | .args) = ["followup-bundle", "{row}", "--into", "--confirm"]' && fx_fails "(RF) an answer the args never place fails closed" "$tmp/rf20" "must hold \{answer\} exactly once"
+reg_mutant "$tmp/rf21" '(.actions[] | select(.id == "followup-bundle") | .args) = ["followup-bundle", "{row}", "--into", "--confirm", "{answer}"]' && fx_fails "(RF) a value-taking flag followed by another option fails closed" "$tmp/rf21" "'--into' takes a value, but '--confirm' follows it"
+reg_mutant "$tmp/rf22" '(.signals[] | select(.id == "janitor-actionable") | .field) = "rows.summary"' && fx_fails "(RF) a path whose words exist but out of order (rows.summary) fails closed" "$tmp/rf22" "field 'rows.summary' is not a path of report janitor's sample output"
+reg_mutant "$tmp/rf23" '(.signals[] | select(.id == "unknown-items") | .field) = "unknown.totals"' && fx_fails "(RF) a path naming a value as a parent (unknown.totals) fails closed" "$tmp/rf23" "field 'unknown.totals' is not a path of report backlog's sample output"
+reg_mutant "$tmp/rf24" '(.signals[] | select(.id == "postmortems-pending") | .field) = "commands.pr_postmortem.threshold"' && fx_fails "(RF) a declared type the sample does not hold fails closed" "$tmp/rf24" "declares type number but report curation-status's sample holds 'string'"
+reg_mutant "$tmp/rf25" '(.signals[] | select(.id == "postmortems-pending") | .type) = "string"' && fx_fails "(RF) a > condition on a non-number type fails closed" "$tmp/rf25" "condition > 0 does not fit its type string"
+reg_mutant "$tmp/rf26" '(.signals[] | select(.id == "postmortems-pending")) |= del(.type)' && fx_fails "(RF) a signal with no declared type fails closed" "$tmp/rf26" "signal postmortems-pending has a missing or ill-typed field"
+reg_mutant "$tmp/rf27" '(.actions[] | select(.id == "backlog-stamp") | .answer.values) += ["bogus-state"]' && fx_fails "(RF) an answer value the script never accepts fails closed" "$tmp/rf27" "answer value 'bogus-state' does not appear"
+reg_mutant "$tmp/rf28" '(.actions[] | select(.id == "run-lock-force-unlock") | .manual_only) = false' && fx_fails "(RF) an action that refuses nothing and is not manual_only fails closed" "$tmp/rf28" "names no refusal, so it must be manual_only"
+fixture_copy "$tmp/rf29"; rm -f "$tmp/rf29/docs/host-surfaces-samples/janitor.json"
+fx_fails "(RF) a referenced report with no sample output fails closed" "$tmp/rf29" "report janitor has no sample output"
 fixture_copy "$tmp/rf14"; rm -f "$tmp/rf14/docs/host-surfaces.json"
 fx_fails "(RF) a missing registry fails closed" "$tmp/rf14" "host-surfaces.json: required source missing"
 

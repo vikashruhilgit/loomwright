@@ -1,0 +1,88 @@
+{
+  "_comment": "Sample output of report feature-scorecard, read by build-capabilities.sh to check field paths and signal types. Captured with: build-feature-scorecard.sh --json in a checkout with no .supervisor/ state. Scrubbed: every string blanked, every number zeroed, duplicate array elements dropped. Regenerate after the emitter changes its output shape.",
+  "output": {
+    "error": null,
+    "features": [
+      {
+        "catch_rate": null,
+        "caught": null,
+        "cost_per_catch": null,
+        "cost_total": null,
+        "critical": false,
+        "id": "",
+        "last_fired": null,
+        "ran": null,
+        "record_paths": [],
+        "runs_available": null,
+        "verdict": ""
+      },
+      {
+        "catch_rate": "",
+        "caught": 0,
+        "cost_per_catch": "",
+        "cost_total": "",
+        "critical": false,
+        "id": "",
+        "last_fired": null,
+        "ran": 0,
+        "record_paths": [
+          ""
+        ],
+        "runs_available": 0,
+        "verdict": ""
+      },
+      {
+        "catch_rate": "",
+        "caught": 0,
+        "cost_per_catch": "",
+        "cost_total": "",
+        "critical": true,
+        "id": "",
+        "last_fired": null,
+        "ran": 0,
+        "record_paths": [
+          ""
+        ],
+        "runs_available": 0,
+        "verdict": ""
+      },
+      {
+        "catch_rate": "",
+        "caught": "",
+        "cost_per_catch": "",
+        "cost_total": "",
+        "critical": false,
+        "id": "",
+        "last_fired": null,
+        "ran": 0,
+        "record_paths": [
+          ""
+        ],
+        "runs_available": 0,
+        "verdict": ""
+      },
+      {
+        "catch_rate": "",
+        "caught": "",
+        "cost_per_catch": "",
+        "cost_total": "",
+        "critical": true,
+        "id": "",
+        "last_fired": null,
+        "ran": 0,
+        "record_paths": [
+          ""
+        ],
+        "runs_available": 0,
+        "verdict": ""
+      }
+    ],
+    "needs_emitter": [
+      ""
+    ],
+    "schema_version": 0,
+    "since": null,
+    "status": "",
+    "unregistered": []
+  }
+}

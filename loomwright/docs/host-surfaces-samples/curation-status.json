@@ -1,0 +1,37 @@
+{
+  "_comment": "Sample output of report curation-status, read by build-capabilities.sh to check field paths and signal types. Captured with: curation-status.sh status --json in a checkout with no .supervisor/ state (the pr_postmortem pending count read through gh). Scrubbed: every string blanked, every number zeroed, duplicate array elements dropped. Regenerate after the emitter changes its output shape.",
+  "output": {
+    "commands": {
+      "dreaming": {
+        "age_days": "",
+        "decline_message": "",
+        "last_run": "",
+        "pending": 0,
+        "ready": "",
+        "threshold": 0,
+        "window": 0
+      },
+      "insights": {
+        "age_days": "",
+        "decline_message": "",
+        "last_run": "",
+        "pending": 0,
+        "ready": "",
+        "threshold": 0,
+        "window": ""
+      },
+      "pr_postmortem": {
+        "age_days": "",
+        "decline_message": "",
+        "last_run": "",
+        "pending": 0,
+        "ready": "",
+        "threshold": "",
+        "window": ""
+      }
+    },
+    "jq": true,
+    "schema_version": 0,
+    "thresholds_unvalidated": true
+  }
+}

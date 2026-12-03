@@ -473,14 +473,28 @@ jq -R -s --arg us "$US" '
 # ---------------------------------------------------------------------------------------------------
 # reports[] / actions[] / signals[] — copied from the hand-written registry docs/host-surfaces.json
 # after a fail-CLOSED validation (contract: docs/CAPABILITIES_CONTRACT.md §"reports[] / actions[] /
-# signals[]"). A token is "in a script" when it occurs in the script or in any file of its sibling
-# `<stem>.d/` directory (where automate-helpers.sh keeps its subcommands). Field paths are dotted;
-# `[]` marks an array; every segment must occur as a whole word in the report's `emitter` (the file that
-# builds AND documents that output) — an honest limit: a word match, not a parse of the output.
+# signals[]"). A literal token is "in a script" when it occurs, bounded by characters outside
+# [A-Za-z0-9_-] (so `--js` is not found inside `--json`), in the script or in any file of its sibling
+# `<stem>.d/` directory (where automate-helpers.sh keeps its subcommands).
+# ACTION ARGS are the whole invocation: `{row}` stands where the `takes` value goes and `{answer}`
+# where the owner's answer goes (one of `answer.values`, or one argument of `answer.text`); each
+# appears iff its source is declared, at most once. A flag is VALUE-TAKING when its script documents
+# it as `<flag> <…>` (the usage text); one in `args` must be followed by a value, never be last or be
+# followed by another option. `answer.requires[<value>]` names the value-taking flags the chosen value
+# needs; the host appends each with one owner-supplied value.
+# FIELD PATHS are dotted; `[]` marks an array. A path is checked against the report's committed sample
+# output docs/host-surfaces-samples/<report>.json (`.output`: a real run, every string blanked and
+# every number zeroed, duplicate array elements dropped): the path must be one of the sample's paths
+# (array indices read as `[]`), and a signal's declared `type` must be the JSON type every sample
+# value at that path has. Each segment must also be a whole word in the report's `emitter`.
 # Kernel limits are pinned here, not left to the registry: an action passing --force-unlock or invoking
-# guard-backstop.sh must be manual_only, and one invoking gate-eval (the merge) must be never_from_host.
+# guard-backstop.sh must be manual_only; one invoking the merge (gate-eval, or automate-next-step's
+# --merge-parked, which runs it) must be never_from_host; any `effect: outward` action must be
+# manual_only; and only a manual_only action may declare no refusal.
 # ---------------------------------------------------------------------------------------------------
 REGISTRY="$ROOT/docs/host-surfaces.json"
+SAMPLES="$ROOT/docs/host-surfaces-samples"
+MERGE_TOKENS='gate-eval --merge-parked'
 reg_fail() { echo "build-capabilities: docs/host-surfaces.json: $1" >&2; exit 1; }
 [ -f "$REGISTRY" ] || reg_fail "required source missing"
 jq -e 'type == "object"' "$REGISTRY" >/dev/null 2>&1 || reg_fail "does not parse as a JSON object"
@@ -490,6 +504,12 @@ shape="$(jq -r '
   def eff: . == "read" or . == "local-write" or . == "outward";
   def path: str and test("^[A-Za-z_][A-Za-z0-9_]*(\\[\\])?(\\.[A-Za-z_][A-Za-z0-9_]*(\\[\\])?)*$");
   def dup($xs): ($xs | group_by(.) | map(select(length > 1) | .[0]));
+  def answer_ok: . == null or ((type == "object") and (
+       ((keys - ["values", "requires"]) == [] and (.values | strs) and (.values | length > 0)
+        and (.requires == null or ((.requires | type == "object")
+             and ((.requires | keys) - .values == []) and all(.requires[]; strs))))
+       or (keys == ["text"] and (.text | str))));
+  def holes: [.args[] | select(test("[{}]"))];
   [ (["reports", "actions", "signals"][] as $k | select((.[$k] | type) != "array") | "\($k) is not an array"),
     ((.reports // [])[] | select(
        ((.id | str) and (.id | test("^[a-z0-9-]+$")) and (.script | str) and (.emitter | str) and (.args | strs)
@@ -498,18 +518,34 @@ shape="$(jq -r '
      | "report \(.id // "?") has a missing or ill-typed field"),
     ((.actions // [])[] | select(
        ((.id | str) and (.id | test("^[a-z0-9-]+$")) and (.script | str) and (.args | strs)
-        and (.takes == null or ((.takes | type == "object") and (.takes.report | str) and (.takes.field | path)))
-        and (.refuses | strs) and (.refuses | length > 0) and (.effect | eff)
+        and has("takes") and (.takes == null or ((.takes | type == "object") and (.takes.report | str) and (.takes.field | path)))
+        and has("answer") and (.answer | answer_ok)
+        and (.refuses | type == "array") and (.refuses | strs) and (.effect | eff)
         and ([.owner_answer_required, .manual_only, .never_from_host] | all(type == "boolean"))) | not)
      | "action \(.id // "?") has a missing or ill-typed field"),
-    ((.actions // [])[] | select(.never_from_host and (.manual_only | not)) | "action \(.id) is never_from_host but not manual_only"),
+    ((.actions // [])[] | select(.args | strs) | . as $a | holes
+     | (map(select(. != "{row}" and . != "{answer}")) | .[] | "action \($a.id): args token \(.) is not {row} or {answer}"),
+       (if (map(select(. == "{row}")) | length) != (if $a.takes == null then 0 else 1 end)
+        then "action \($a.id): args must hold {row} exactly once when takes is set, and never otherwise" else empty end),
+       (if (map(select(. == "{answer}")) | length) != (if $a.answer == null then 0 else 1 end)
+        then "action \($a.id): args must hold {answer} exactly once when answer is set, and never otherwise" else empty end)),
+    ((.actions // [])[] | select(.never_from_host == true and (.manual_only | not)) | "action \(.id) is never_from_host but not manual_only"),
+    ((.actions // [])[] | select(.effect == "outward" and (.manual_only | not)) | "action \(.id) has effect outward, so it must be manual_only"),
+    ((.actions // [])[] | select((.refuses | type) == "array" and (.refuses | length) == 0 and (.manual_only | not))
+     | "action \(.id) names no refusal, so it must be manual_only"),
     ((.signals // [])[] | select(
        ((.id | str) and (.report | str) and (.field | path)
+        and (.type | IN("number", "string", "boolean"))
         and (.condition | type == "object") and (.condition.op | IN(">", ">=", "==", "!=", "startswith"))
         and (.condition.value | type | IN("number", "string", "boolean"))
         and (.resolved_by | type == "object") and (.resolved_by.kind | IN("command", "action", "script"))
         and (.resolved_by.ref | str) and ((.resolved_by.args // []) | strs)) | not)
      | "signal \(.id // "?") has a missing or ill-typed field"),
+    ((.signals // [])[] | select((.type | type) == "string" and (.condition | type) == "object")
+     | select((.condition.value | type) != .type
+              or (.condition.op | IN(">", ">=")) and .type != "number"
+              or .condition.op == "startswith" and .type != "string")
+     | "signal \(.id): condition \(.condition.op) \(.condition.value | tojson) does not fit its type \(.type)"),
     (dup([(.reports // [])[].id]) | .[] | "duplicate report id \(.)"),
     (dup([(.actions // [])[].id]) | .[] | "duplicate action id \(.)"),
     (dup([(.signals // [])[].id]) | .[] | "duplicate signal id \(.)"),
@@ -517,23 +553,47 @@ shape="$(jq -r '
      | "report \(.id) runs ~\(.approx_runtime_s) s, so it must be background")
   ] | .[]' "$REGISTRY" 2>/dev/null)" || reg_fail "shape check did not run"
 [ -z "$shape" ] || reg_fail "$(printf '%s' "$shape" | head -n1)"
-# in_script SCRIPT TOKEN — TOKEN occurs literally in SCRIPT or a file of its `<stem>.d/` directory.
+# tok_esc TOKEN — TOKEN with ERE metacharacters escaped; tok_re TOKEN — it bounded by characters
+# outside [A-Za-z0-9_-] on both sides.
+tok_esc() { printf '%s' "$1" | sed 's/[][\.*^$+?(){}|/]/\\&/g'; }
+tok_re() { printf '(^|[^A-Za-z0-9_-])%s([^A-Za-z0-9_-]|$)' "$(tok_esc "$1")"; }
+# in_script SCRIPT ERE — the ERE matches SCRIPT or a file of its `<stem>.d/` directory.
 in_script() {
   local d="${1%.*}.d"
-  grep -qF -- "$2" "$1" && return 0
-  [ -d "$d" ] && grep -rqF -- "$2" "$d" 2>/dev/null
+  grep -qE -- "$2" "$1" && return 0
+  [ -d "$d" ] && grep -rqE -- "$2" "$d" 2>/dev/null
 }
-# path_in FIELD FILE — every dotted segment of FIELD (`[]` stripped) is a whole word in FILE.
-path_in() {
-  local seg
-  for seg in $(printf '%s' "$1" | tr '.' ' ' | sed 's/\[\]//g'); do grep -qwF -- "$seg" "$2" || return 1; done
+# value_flag SCRIPT FLAG — the script documents FLAG as taking a value (`FLAG <…>` in its usage text).
+value_flag() { in_script "$1" "(^|[^A-Za-z0-9_-])$(tok_esc "$2") <"; }
+# sample_paths REPORT — the report's committed sample paths, one per line (`a.b[].c`); exit 1 if none.
+sample_paths() {
+  local f="$SAMPLES/$1.json"
+  [ -f "$f" ] || return 1
+  jq -r '.output | [paths | map(if type == "number" then "[]" else . end) | join(".")] | unique | .[]' "$f" 2>/dev/null \
+    | sed 's/\.\[\]/[]/g'
+}
+# sample_types REPORT FIELD — the distinct JSON types of the sample's values at FIELD.
+sample_types() {
+  jq -r --arg p "$2" '.output | [paths(true) as $q | select(($q | map(if type == "number" then "[]" else . end) | join(".")
+       | gsub("\\.\\[\\]"; "[]")) == $p) | getpath($q) | type] | unique | join(",")' "$SAMPLES/$1.json"
+}
+# field_ok KIND ID REPORT FIELD — FIELD is in REPORT's sample and its words are in the emitter.
+field_ok() {
+  local em seg sp
+  em="$(jq -r --arg r "$3" '.reports[] | select(.id == $r) | .emitter' "$REGISTRY")"
+  [ -n "$em" ] || reg_fail "$1 $2: unknown report '$3'"
+  sp="$(sample_paths "$3")" || reg_fail "$1 $2: report $3 has no sample output docs/host-surfaces-samples/$3.json"
+  grep -qxF -- "$4" <<<"$sp" || reg_fail "$1 $2: field '$4' is not a path of report $3's sample output (docs/host-surfaces-samples/$3.json)"
+  for seg in $(printf '%s' "$4" | tr '.' ' ' | sed 's/\[\]//g'); do
+    grep -qwF -- "$seg" "$ROOT/$em" || reg_fail "$1 $2: field '$4' is not in report $3's documented output ($em)"
+  done
 }
 check_script() { # check_script KIND ID SCRIPT ARGS(newline-separated)
   case "$3" in scripts/*) ;; *) reg_fail "$1 $2: script '$3' is not under scripts/" ;; esac
   [ -f "$ROOT/$3" ] || reg_fail "$1 $2: script '$3' does not exist"
   while IFS= read -r a; do
-    [ -n "$a" ] || continue
-    in_script "$ROOT/$3" "$a" || reg_fail "$1 $2: argument '$a' does not appear in $3"
+    case "$a" in ''|'{row}'|'{answer}') continue ;; esac
+    in_script "$ROOT/$3" "$(tok_re "$a")" || reg_fail "$1 $2: argument '$a' does not appear in $3"
   done <<<"$4"
 }
 while IFS="$US" read -r id script emitter sv args; do
@@ -543,21 +603,37 @@ while IFS="$US" read -r id script emitter sv args; do
   [ "$found" = "$sv" ] || { [ "$sv" = null ] && [ -z "$found" ]; } \
     || reg_fail "report $id: declares schema_version $sv but $emitter emits '${found:-none}'"
 done < <(jq -r --arg us "$US" '.reports[] | [.id, .script, .emitter, (.schema_version // "null" | tostring), (.args | join(","))] | join($us)' "$REGISTRY")
-emitter_of() { jq -r --arg r "$1" '.reports[] | select(.id == $r) | .emitter' "$REGISTRY"; }
-while IFS="$US" read -r id script args treport tfield nfh mo; do
+while IFS="$US" read -r id script args treport tfield nfh mo avals areq; do
   check_script action "$id" "$script" "$(printf '%s' "$args" | tr ',' '\n')"
   case ",$args," in *,--force-unlock,*) [ "$mo" = true ] || reg_fail "action $id: passes --force-unlock, so it must be manual_only" ;; esac
   [ "${script##*/}" != guard-backstop.sh ] || [ "$mo" = true ] || reg_fail "action $id: restores protected files (guard-backstop.sh), so it must be manual_only"
-  case ",$args," in *,gate-eval,*) [ "$nfh" = true ] || reg_fail "action $id: invokes the merge gate (gate-eval), so it must be never_from_host" ;; esac
-  if [ -n "$treport" ]; then
-    em="$(emitter_of "$treport")"; [ -n "$em" ] || reg_fail "action $id: takes from unknown report '$treport'"
-    path_in "$tfield" "$ROOT/$em" || reg_fail "action $id: field '$tfield' is not in report $treport's documented output ($em)"
-  fi
+  for t in $MERGE_TOKENS; do
+    case ",$args," in *,"$t",*) [ "$nfh" = true ] || reg_fail "action $id: invokes the merge ($t), so it must be never_from_host" ;; esac
+  done
+  # a value-taking flag is followed by its value: never last, never followed by another option
+  prev=""
+  while IFS= read -r a; do
+    if [ -n "$prev" ]; then
+      case "$a" in -*) reg_fail "action $id: '$prev' takes a value, but '$a' follows it" ;; esac
+      prev=""
+    fi
+    case "$a" in -*) value_flag "$ROOT/$script" "$a" && prev="$a" ;; esac
+  done < <(printf '%s\n' "$args" | tr ',' '\n')
+  [ -z "$prev" ] || reg_fail "action $id: args end with '$prev', which takes a value"
+  for v in $(printf '%s' "$avals" | tr ',' ' '); do
+    in_script "$ROOT/$script" "$(tok_re "$v")" || reg_fail "action $id: answer value '$v' does not appear in $script"
+  done
+  for f in $(printf '%s' "$areq" | tr ',' ' '); do
+    value_flag "$ROOT/$script" "$f" || reg_fail "action $id: answer.requires flag '$f' is not a value-taking flag of $script"
+  done
+  [ -z "$treport" ] || field_ok action "$id" "$treport" "$tfield"
 done < <(jq -r --arg us "$US" '.actions[] | [.id, .script, (.args | join(",")), (.takes.report // ""), (.takes.field // ""),
-          (.never_from_host | tostring), (.manual_only | tostring)] | join($us)' "$REGISTRY")
-while IFS="$US" read -r id report field kind ref args; do
-  em="$(emitter_of "$report")"; [ -n "$em" ] || reg_fail "signal $id: unknown report '$report'"
-  path_in "$field" "$ROOT/$em" || reg_fail "signal $id: field '$field' is not in report $report's documented output ($em)"
+          (.never_from_host | tostring), (.manual_only | tostring), ((.answer.values // []) | join(",")),
+          ([(.answer.requires // {})[][]] | unique | join(","))] | join($us)' "$REGISTRY")
+while IFS="$US" read -r id report field ftype kind ref args; do
+  field_ok signal "$id" "$report" "$field"
+  st="$(sample_types "$report" "$field")"
+  [ "$st" = "$ftype" ] || reg_fail "signal $id: declares type $ftype but report $report's sample holds '$st' at $field"
   case "$kind" in
     command)
       cj="$(jq -c --arg n "$ref" '.[] | select(.name == $n)' "$tmpd/commands.json")"
@@ -569,7 +645,7 @@ while IFS="$US" read -r id report field kind ref args; do
     action) jq -e --arg a "$ref" '.actions | any(.id == $a)' "$REGISTRY" >/dev/null || reg_fail "signal $id: resolving action '$ref' does not exist" ;;
     script) check_script signal "$id" "$ref" "$(printf '%s' "$args" | tr ',' '\n')" ;;
   esac
-done < <(jq -r --arg us "$US" '.signals[] | [.id, .report, .field, .resolved_by.kind, .resolved_by.ref, ((.resolved_by.args // []) | join(","))] | join($us)' "$REGISTRY")
+done < <(jq -r --arg us "$US" '.signals[] | [.id, .report, .field, .type, .resolved_by.kind, .resolved_by.ref, ((.resolved_by.args // []) | join(","))] | join($us)' "$REGISTRY")
 jq -S '{reports: (.reports | sort_by(.id)), actions: (.actions | sort_by(.id)),
         signals: (.signals | sort_by(.id) | map(.resolved_by.args //= []))}' "$REGISTRY" > "$tmpd/surfaces.json" \
   || reg_fail "copy failed"

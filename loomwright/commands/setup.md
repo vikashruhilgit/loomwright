@@ -1,11 +1,11 @@
 ---
-description: Umbrella setup command — status dashboard plus guided configuration for every optional plugin capability — observability (local Langfuse + OTel collector), memory in version control, portable house-rule seeding, telemetry, notifications, webhook, Beads, MySQL MCP, opt-in status line, the project's base branch
-effect: local-write
+description: Status dashboard plus guided setup for every optional plugin capability (observability, memory, rules, status line, base branch, providers, telemetry, webhook, Beads, MySQL MCP)
+effect: outward
 needs: [jq]
 exclusive: false
 subcommands: [observability, memory, rules, statusline, base-branch, providers, telemetry, notifications, webhook, beads, mysql-mcp]
 flags: [--help]
-effect_by: {--help: read}
+effect_by: {--help: read, memory: outward, observability: local-write, rules: local-write, statusline: local-write, base-branch: local-write, providers: local-write, webhook: local-write, telemetry: read, notifications: read, beads: read, mysql-mcp: read}
 ---
 
 # Command: /setup
@@ -17,7 +17,7 @@ effect_by: {--help: read}
 /setup observability        # Observability module directly: init | status | remove
 /setup memory               # Put the Twin memory stores under version control IN PLACE (gitignore negation + repo allowlist): status | apply | remove | migrate
 /setup rules                # Seed .agent/rules/ with PORTABLE conventions on a cold-start repo (labelled seeded, not learned): status | (no-arg → seed)
-/setup statusline           # Wire the one-line run report into the user-scope settings file: status | apply | remove
+/setup statusline           # Wire the one-line run report into user-scope settings: status | apply | remove
 /setup base-branch          # View / pin the base (integration) branch in .supervisor/config.json: status | set <branch> | remove
 /setup providers            # Route read and write seats to another AI CLI: status | apply | remove
 /setup telemetry            # DELEGATES to /telemetry (no consent logic duplicated here)
@@ -69,16 +69,16 @@ You are handling the `/setup` slash command inline on the main thread. Parse the
 
 <!-- index-only:begin -->
 5. **Read only this invocation's part.** A section below with a `See` line lives verbatim in a part: `Read` the parsed module's part in full — one Read call per file — and NO other part:
-   - bare `/setup` → `${CLAUDE_PLUGIN_ROOT}/docs/command-parts/setup/dashboard.md`, then each selected module's part below
-   - `observability` → `${CLAUDE_PLUGIN_ROOT}/docs/command-parts/setup/obs.md`
-   - `memory` → `${CLAUDE_PLUGIN_ROOT}/docs/command-parts/setup/memory.md`
-   - `rules` → `${CLAUDE_PLUGIN_ROOT}/docs/command-parts/setup/rules.md`
-   - `statusline` → `${CLAUDE_PLUGIN_ROOT}/docs/command-parts/setup/statusline.md`
-   - `base-branch` → `base-branch.md` (same directory)
-   - `providers` → `providers.md` (same directory)
-   - `telemetry`, `notifications`, `webhook`, `beads`, `mysql-mcp` → `${CLAUDE_PLUGIN_ROOT}/docs/command-parts/setup/other.md`
+   - bare `/setup` → `${CLAUDE_PLUGIN_ROOT}/docs/command-parts/setup/dashboard.md`, then each selected module's part below; the others are in that directory
+   - `observability` → `obs.md`
+   - `memory` → `memory.md`
+   - `rules` → `rules.md`
+   - `statusline` → `statusline.md`
+   - `base-branch` → `base-branch.md`
+   - `providers` → `providers.md`
+   - `telemetry`, `notifications`, `webhook`, `beads`, `mysql-mcp` → `other.md`
    - `--help` / `-h` / `help`, or an unrecognised module → no part (Help and unknown module, below)
-   - examples, only if the user asks → `${CLAUDE_PLUGIN_ROOT}/docs/command-parts/setup/ex.md`
+   - examples, only if the user asks → `ex.md`
 
    In a part, "below"/"above" means the original single-file order.
 <!-- index-only:end -->

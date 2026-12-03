@@ -1,8 +1,33 @@
 {
   "actions": [
     {
+      "answer": {
+        "requires": {
+          "abandoned": [
+            "--reason"
+          ],
+          "done": [
+            "--pr"
+          ],
+          "done_with_escalation": [
+            "--pr",
+            "--owed"
+          ],
+          "kept-open": [
+            "--supersedes"
+          ]
+        },
+        "values": [
+          "done",
+          "done_with_escalation",
+          "abandoned",
+          "kept-open"
+        ]
+      },
       "args": [
         "backlog-stamp",
+        "{row}",
+        "{answer}",
         "--confirm"
       ],
       "effect": "local-write",
@@ -23,10 +48,15 @@
       }
     },
     {
+      "answer": {
+        "text": "the new queue item to write, <queue-dir>/<NN-slug>.md under .supervisor/requirements/ (not in proposed/, not already existing)"
+      },
       "args": [
         "followup-bundle",
-        "--confirm",
-        "--into"
+        "{row}",
+        "--into",
+        "{answer}",
+        "--confirm"
       ],
       "effect": "local-write",
       "id": "followup-bundle",
@@ -45,6 +75,7 @@
       }
     },
     {
+      "answer": null,
       "args": [
         "restore"
       ],
@@ -60,9 +91,11 @@
       "takes": null
     },
     {
+      "answer": null,
       "args": [
         "act",
-        "--confirm"
+        "--confirm",
+        "{row}"
       ],
       "effect": "local-write",
       "id": "janitor-act",
@@ -81,10 +114,12 @@
       }
     },
     {
+      "answer": null,
       "args": [
         "act",
         "--confirm",
-        "--force-unlock"
+        "--force-unlock",
+        "{row}"
       ],
       "effect": "local-write",
       "id": "janitor-force-unlock",
@@ -102,6 +137,7 @@
       }
     },
     {
+      "answer": null,
       "args": [
         "gate-eval"
       ],
@@ -117,8 +153,13 @@
       "takes": null
     },
     {
+      "answer": {
+        "text": "the owner label run-lock.sh status prints for the held lock; any non-empty label satisfies release, because --force-unlock breaks the lock whoever holds it. Nothing re-checks the holder: the owner confirms it is dead first (run-lock.sh liveness prints dead)."
+      },
       "args": [
         "release",
+        "--owner",
+        "{answer}",
         "--force-unlock"
       ],
       "effect": "local-write",
@@ -126,9 +167,7 @@
       "manual_only": true,
       "never_from_host": false,
       "owner_answer_required": true,
-      "refuses": [
-        "a lock whose holder is still alive"
-      ],
+      "refuses": [],
       "script": "scripts/run-lock.sh",
       "takes": null
     }
@@ -442,7 +481,7 @@
     },
     {
       "description": "Review code changes with LSP diagnostics, issue categorization, and pattern detection",
-      "effect": "read",
+      "effect": "outward",
       "effect_by": {},
       "exclusive": false,
       "flags": [
@@ -675,10 +714,21 @@
       ]
     },
     {
-      "description": "Umbrella setup command — status dashboard plus guided configuration for every optional plugin capability — observability (local Langfuse + OTel collector), memory in version control, portable house-rule seeding, telemetry, notifications, webhook, Beads, MySQL MCP, opt-in status line, the project's base branch",
-      "effect": "local-write",
+      "description": "Status dashboard plus guided setup for every optional plugin capability (observability, memory, rules, status line, base branch, providers, telemetry, webhook, Beads, MySQL MCP)",
+      "effect": "outward",
       "effect_by": {
-        "--help": "read"
+        "--help": "read",
+        "base-branch": "local-write",
+        "beads": "read",
+        "memory": "outward",
+        "mysql-mcp": "read",
+        "notifications": "read",
+        "observability": "local-write",
+        "providers": "local-write",
+        "rules": "local-write",
+        "statusline": "local-write",
+        "telemetry": "read",
+        "webhook": "local-write"
       },
       "exclusive": false,
       "flags": [
@@ -1737,7 +1787,8 @@
         "args": [],
         "kind": "command",
         "ref": "dreaming"
-      }
+      },
+      "type": "string"
     },
     {
       "condition": {
@@ -1751,7 +1802,8 @@
         "args": [],
         "kind": "action",
         "ref": "followup-bundle"
-      }
+      },
+      "type": "number"
     },
     {
       "condition": {
@@ -1765,7 +1817,8 @@
         "args": [],
         "kind": "command",
         "ref": "insights"
-      }
+      },
+      "type": "string"
     },
     {
       "condition": {
@@ -1779,7 +1832,8 @@
         "args": [],
         "kind": "action",
         "ref": "janitor-act"
-      }
+      },
+      "type": "number"
     },
     {
       "condition": {
@@ -1795,7 +1849,8 @@
         ],
         "kind": "command",
         "ref": "backlog"
-      }
+      },
+      "type": "number"
     },
     {
       "condition": {
@@ -1809,7 +1864,8 @@
         "args": [],
         "kind": "command",
         "ref": "pr-postmortem"
-      }
+      },
+      "type": "number"
     },
     {
       "condition": {
@@ -1825,7 +1881,8 @@
         ],
         "kind": "command",
         "ref": "propose"
-      }
+      },
+      "type": "string"
     },
     {
       "condition": {
@@ -1841,7 +1898,8 @@
         ],
         "kind": "command",
         "ref": "backlog"
-      }
+      },
+      "type": "number"
     }
   ],
   "skills": [

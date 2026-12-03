@@ -1,0 +1,213 @@
+{
+  "_comment": "Sample output of report backlog, read by build-capabilities.sh to check field paths and signal types. Captured with: automate-helpers.sh backlog --json --root <a copy of scripts/fixtures/backlog-state/tree with dot-supervisor renamed .supervisor>, gh and lane-status stubbed with that fixture's gh/*.json and lane-status.json (as test-automate-helpers.d/18-backlog.sh does). Scrubbed: every string blanked, every number zeroed, duplicate array elements dropped. Regenerate after the emitter changes its output shape.",
+  "output": {
+    "github": "",
+    "item_count": 0,
+    "items": [
+      {
+        "candidates": [],
+        "conflict": null,
+        "evidence": "",
+        "folder": "",
+        "item": "",
+        "lane": null,
+        "path": "",
+        "pr": null,
+        "pr_state": null,
+        "right_size": "",
+        "run": null,
+        "state": "",
+        "via": null
+      },
+      {
+        "candidates": [],
+        "conflict": null,
+        "evidence": "",
+        "folder": "",
+        "item": "",
+        "lane": null,
+        "path": "",
+        "pr": null,
+        "pr_state": null,
+        "right_size": "",
+        "run": null,
+        "state": "",
+        "via": ""
+      },
+      {
+        "candidates": [],
+        "conflict": null,
+        "evidence": "",
+        "folder": "",
+        "item": "",
+        "lane": null,
+        "path": "",
+        "pr": null,
+        "pr_state": null,
+        "right_size": "",
+        "run": "",
+        "state": "",
+        "via": null
+      },
+      {
+        "candidates": [],
+        "conflict": null,
+        "evidence": "",
+        "folder": "",
+        "item": "",
+        "lane": null,
+        "path": "",
+        "pr": "",
+        "pr_state": null,
+        "right_size": "",
+        "run": "",
+        "state": "",
+        "via": null
+      },
+      {
+        "candidates": [],
+        "conflict": null,
+        "evidence": "",
+        "folder": "",
+        "item": "",
+        "lane": null,
+        "path": "",
+        "pr": "",
+        "pr_state": "",
+        "right_size": "",
+        "run": "",
+        "state": "",
+        "via": null
+      },
+      {
+        "candidates": [],
+        "conflict": null,
+        "evidence": "",
+        "folder": "",
+        "item": "",
+        "lane": "",
+        "path": "",
+        "pr": null,
+        "pr_state": null,
+        "right_size": "",
+        "run": null,
+        "state": "",
+        "via": null
+      },
+      {
+        "candidates": [],
+        "conflict": {
+          "item_stamp_date": "",
+          "row": "",
+          "run_date": "",
+          "run_file": "",
+          "run_id": ""
+        },
+        "evidence": "",
+        "folder": "",
+        "item": "",
+        "lane": null,
+        "path": "",
+        "pr": null,
+        "pr_state": null,
+        "right_size": "",
+        "run": "",
+        "state": "",
+        "via": null
+      },
+      {
+        "candidates": [
+          {
+            "number": 0,
+            "title": "",
+            "url": ""
+          }
+        ],
+        "conflict": null,
+        "evidence": "",
+        "folder": "",
+        "item": "",
+        "lane": null,
+        "path": "",
+        "pr": null,
+        "pr_state": null,
+        "right_size": "",
+        "run": null,
+        "state": "",
+        "via": null
+      },
+      {
+        "candidates": [
+          {
+            "number": 0,
+            "title": "",
+            "url": ""
+          }
+        ],
+        "conflict": null,
+        "evidence": "",
+        "folder": "",
+        "item": "",
+        "lane": null,
+        "path": "",
+        "pr": "",
+        "pr_state": "",
+        "right_size": "",
+        "run": null,
+        "state": "",
+        "via": null
+      },
+      {
+        "candidates": [
+          {
+            "number": 0,
+            "title": "",
+            "url": ""
+          }
+        ],
+        "conflict": {
+          "item_stamp_date": "",
+          "row": "",
+          "run_date": "",
+          "run_file": "",
+          "run_id": ""
+        },
+        "evidence": "",
+        "folder": "",
+        "item": "",
+        "lane": null,
+        "path": "",
+        "pr": null,
+        "pr_state": null,
+        "right_size": "",
+        "run": "",
+        "state": "",
+        "via": null
+      }
+    ],
+    "right_size": "",
+    "schema_version": 0,
+    "stale_runs": [
+      {
+        "item": "",
+        "reason": "",
+        "run_file": ""
+      }
+    ],
+    "state_filter": null,
+    "totals": {
+      "abandoned": 0,
+      "brief_shipped": 0,
+      "conflict": 0,
+      "done": 0,
+      "follow_up": 0,
+      "in_flight": 0,
+      "merged_unstamped": 0,
+      "open": 0,
+      "parked": 0,
+      "pr_open": 0,
+      "proposed": 0,
+      "unknown": 0
+    }
+  }
+}

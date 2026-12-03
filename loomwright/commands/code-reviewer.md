@@ -1,6 +1,6 @@
 ---
 description: Review code changes with LSP diagnostics, issue categorization, and pattern detection
-effect: read
+effect: outward
 needs: [git]
 exclusive: false
 flags: [--project]
@@ -30,7 +30,7 @@ flags: [--project]
 ## What This Does
 
 1. **Auto-detects your project** by finding CLAUDE.md
-2. **Auto-detects Beads** — if `.beads/` is present AND `bd --version` succeeds, runs the Beads workflow (claim task, comment, close). Otherwise proceeds without any `bd` commands and relies on the CODE_REVIEW_RESULT block as the sole output channel. Beads integration is opt-in via the presence of `.beads/`.
+2. **Auto-detects Beads** — if `.beads/` is present AND `bd --version` succeeds, runs the Beads workflow (claim task, comment, close). Otherwise proceeds without any `bd` commands and relies on the CODE_REVIEW_RESULT block as the sole output channel. Beads integration is opt-in via the presence of `.beads/`. With Beads active its `bd sync` reaches the remote (`effect: outward`); without it the review writes only an optional `.supervisor/agent-memory-proposals/` file.
 3. **Reads project patterns** from CLAUDE.md
 4. **Reads review rules** from optional `REVIEW.md` (falls back to CLAUDE.md), and the project's applicable **house rules** (advisory; skipped when Supervisor already passed them in) — then answers each one in `house_rule_verdicts`: `followed` / `violated` / `conflicts_with_requirement` / `not_applicable`, with a one-line reason. A verdict never changes the decision.
 5. **Reviews specified files** or recent git changes

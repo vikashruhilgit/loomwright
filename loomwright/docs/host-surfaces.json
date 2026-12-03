@@ -1,5 +1,5 @@
 {
-  "_comment": "Hand-written SOURCE for the reports[] / actions[] / signals[] sections of loomwright/capabilities.json. build-capabilities.sh validates every entry fail-closed and copies the result; never edit capabilities.json by hand. Field meanings and the checks run: docs/CAPABILITIES_CONTRACT.md. approx_runtime_s values are measured (see the contract doc), never guessed.",
+  "_comment": "Hand-written SOURCE for the reports[] / actions[] / signals[] sections of loomwright/capabilities.json. build-capabilities.sh validates every entry fail-closed and copies the result; never edit capabilities.json by hand. Field meanings and the checks run: docs/CAPABILITIES_CONTRACT.md. Field paths are checked against docs/host-surfaces-samples/<report>.json. approx_runtime_s values are measured (see the contract doc), never guessed.",
   "reports": [
     {
       "id": "backlog",
@@ -89,7 +89,8 @@
       "script": "scripts/janitor-report.sh",
       "args": [
         "act",
-        "--confirm"
+        "--confirm",
+        "{row}"
       ],
       "takes": {
         "report": "janitor",
@@ -103,7 +104,8 @@
       "effect": "local-write",
       "owner_answer_required": true,
       "manual_only": false,
-      "never_from_host": false
+      "never_from_host": false,
+      "answer": null
     },
     {
       "id": "janitor-force-unlock",
@@ -111,7 +113,8 @@
       "args": [
         "act",
         "--confirm",
-        "--force-unlock"
+        "--force-unlock",
+        "{row}"
       ],
       "takes": {
         "report": "janitor",
@@ -124,13 +127,16 @@
       "effect": "local-write",
       "owner_answer_required": true,
       "manual_only": true,
-      "never_from_host": false
+      "never_from_host": false,
+      "answer": null
     },
     {
       "id": "backlog-stamp",
       "script": "scripts/automate-helpers.sh",
       "args": [
         "backlog-stamp",
+        "{row}",
+        "{answer}",
         "--confirm"
       ],
       "takes": {
@@ -146,15 +152,40 @@
       "effect": "local-write",
       "owner_answer_required": true,
       "manual_only": false,
-      "never_from_host": false
+      "never_from_host": false,
+      "answer": {
+        "values": [
+          "done",
+          "done_with_escalation",
+          "abandoned",
+          "kept-open"
+        ],
+        "requires": {
+          "done": [
+            "--pr"
+          ],
+          "done_with_escalation": [
+            "--pr",
+            "--owed"
+          ],
+          "abandoned": [
+            "--reason"
+          ],
+          "kept-open": [
+            "--supersedes"
+          ]
+        }
+      }
     },
     {
       "id": "followup-bundle",
       "script": "scripts/automate-helpers.sh",
       "args": [
         "followup-bundle",
-        "--confirm",
-        "--into"
+        "{row}",
+        "--into",
+        "{answer}",
+        "--confirm"
       ],
       "takes": {
         "report": "backlog",
@@ -168,7 +199,10 @@
       "effect": "local-write",
       "owner_answer_required": true,
       "manual_only": false,
-      "never_from_host": false
+      "never_from_host": false,
+      "answer": {
+        "text": "the new queue item to write, <queue-dir>/<NN-slug>.md under .supervisor/requirements/ (not in proposed/, not already existing)"
+      }
     },
     {
       "id": "merge-pr",
@@ -183,23 +217,27 @@
       "effect": "outward",
       "owner_answer_required": false,
       "manual_only": true,
-      "never_from_host": true
+      "never_from_host": true,
+      "answer": null
     },
     {
       "id": "run-lock-force-unlock",
       "script": "scripts/run-lock.sh",
       "args": [
         "release",
+        "--owner",
+        "{answer}",
         "--force-unlock"
       ],
       "takes": null,
-      "refuses": [
-        "a lock whose holder is still alive"
-      ],
+      "refuses": [],
       "effect": "local-write",
       "owner_answer_required": true,
       "manual_only": true,
-      "never_from_host": false
+      "never_from_host": false,
+      "answer": {
+        "text": "the owner label run-lock.sh status prints for the held lock; any non-empty label satisfies release, because --force-unlock breaks the lock whoever holds it. Nothing re-checks the holder: the owner confirms it is dead first (run-lock.sh liveness prints dead)."
+      }
     },
     {
       "id": "guard-restore",
@@ -214,7 +252,8 @@
       "effect": "local-write",
       "owner_answer_required": true,
       "manual_only": true,
-      "never_from_host": false
+      "never_from_host": false,
+      "answer": null
     }
   ],
   "signals": [
@@ -229,7 +268,8 @@
       "resolved_by": {
         "kind": "action",
         "ref": "followup-bundle"
-      }
+      },
+      "type": "number"
     },
     {
       "id": "merged-but-unstamped",
@@ -245,7 +285,8 @@
         "args": [
           "--verify"
         ]
-      }
+      },
+      "type": "number"
     },
     {
       "id": "unknown-items",
@@ -261,7 +302,8 @@
         "args": [
           "--unknown"
         ]
-      }
+      },
+      "type": "number"
     },
     {
       "id": "janitor-actionable",
@@ -274,7 +316,8 @@
       "resolved_by": {
         "kind": "action",
         "ref": "janitor-act"
-      }
+      },
+      "type": "number"
     },
     {
       "id": "dreaming-ready",
@@ -288,7 +331,8 @@
         "kind": "command",
         "ref": "dreaming",
         "args": []
-      }
+      },
+      "type": "string"
     },
     {
       "id": "insights-ready",
@@ -302,7 +346,8 @@
         "kind": "command",
         "ref": "insights",
         "args": []
-      }
+      },
+      "type": "string"
     },
     {
       "id": "postmortems-pending",
@@ -316,7 +361,8 @@
         "kind": "command",
         "ref": "pr-postmortem",
         "args": []
-      }
+      },
+      "type": "number"
     },
     {
       "id": "scorecard-review-verdicts",
@@ -332,7 +378,8 @@
         "args": [
           "--from-scorecard"
         ]
-      }
+      },
+      "type": "string"
     }
   ]
 }

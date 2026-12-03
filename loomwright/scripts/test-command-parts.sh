@@ -507,7 +507,7 @@ else no "could not build the padded mutant — F control inconclusive"; fi
 # M-G — the line naming memory.md removed from /setup's read rule.
 MG="$TMP/mg"; mk_mirror "$MG"; f="$MG/loomwright/commands/setup.md"
 if check_read_rule "$MG/loomwright" setup >/dev/null && check_setup_modules "$f" >/dev/null; then
-  awk '$0 == "<!-- index-only:begin -->" {io = 1} $0 == "<!-- index-only:end -->" {io = 0} io && index($0, "/docs/command-parts/setup/memory.md") {next} {print}' "$PLUGIN/commands/setup.md" > "$f"
+  awk '$0 == "<!-- index-only:begin -->" {io = 1} $0 == "<!-- index-only:end -->" {io = 0} io && (index($0, "/docs/command-parts/setup/memory.md") || index($0, "`memory.md`")) {next} {print}' "$PLUGIN/commands/setup.md" > "$f"
   if mutated "$f" "$PLUGIN/commands/setup.md" && [ "$(wc -l < "$f" | tr -d ' ')" -eq $(( $(wc -l < "$PLUGIN/commands/setup.md" | tr -d ' ') - 1 )) ]; then
     check_setup_modules "$f" >/dev/null && no "MUTATION CONTROL: /setup's read rule without the memory mapping was ACCEPTED (G)" \
       || ok "MUTATION CONTROL: /setup's read rule without the memory mapping is REJECTED (G modules)"
