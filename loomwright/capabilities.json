@@ -727,7 +727,7 @@
         "providers": "local-write",
         "rules": "local-write",
         "statusline": "local-write",
-        "telemetry": "read",
+        "telemetry": "local-write",
         "webhook": "local-write"
       },
       "exclusive": false,

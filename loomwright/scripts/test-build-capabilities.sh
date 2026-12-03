@@ -509,8 +509,8 @@ else no "(CD) an effect_by class exceeds its command's effect"; fi
 if [ "$(q '.commands[] | select(.name == "agent-help") | "\(.effect) \(.needs | length) \(.flags | length)"')" = "read 0 0" ]; then
   ok "(CD) a command with no flags publishes flags [] and effect_by {} (agent-help)"
 else no "(CD) agent-help detail wrong"; fi
-if [ "$(q '.commands[] | select(.name == "setup") | "\(.effect) \(.effect_by.memory) \(.effect_by["--help"]) \(.effect_by.observability) \(.effect_by.telemetry) \(.effect_by.default // "unset")"')" = "outward outward read local-write read unset" ]; then
-  ok "(CD) /setup is outward (memory migrate pushes a branch and opens a PR); --help reads, local modules local-write, the bare dashboard stays outward"
+if [ "$(q '.commands[] | select(.name == "setup") | "\(.effect) \(.effect_by.memory) \(.effect_by["--help"]) \(.effect_by.observability) \(.effect_by.telemetry) \(.effect_by.default // "unset")"')" = "outward outward read local-write local-write unset" ]; then
+  ok "(CD) /setup is outward (memory migrate pushes a branch and opens a PR); --help reads, local modules local-write (telemetry too: it may run the /telemetry enable write to egress.json), the bare dashboard stays outward"
 else no "(CD) /setup effect/effect_by = $(q '.commands[] | select(.name == "setup") | [.effect, .effect_by]' -c)"; fi
 if [ "$(q '.commands[] | select(.name == "code-reviewer") | .effect')" = outward ]; then
   ok "(CD) /code-reviewer is outward (its Beads step runs bd sync to the remote)"
@@ -599,6 +599,23 @@ reg_mutant "$tmp/rf25" '(.signals[] | select(.id == "postmortems-pending") | .ty
 reg_mutant "$tmp/rf26" '(.signals[] | select(.id == "postmortems-pending")) |= del(.type)' && fx_fails "(RF) a signal with no declared type fails closed" "$tmp/rf26" "signal postmortems-pending has a missing or ill-typed field"
 reg_mutant "$tmp/rf27" '(.actions[] | select(.id == "backlog-stamp") | .answer.values) += ["bogus-state"]' && fx_fails "(RF) an answer value the script never accepts fails closed" "$tmp/rf27" "answer value 'bogus-state' does not appear"
 reg_mutant "$tmp/rf28" '(.actions[] | select(.id == "run-lock-force-unlock") | .manual_only) = false' && fx_fails "(RF) an action that refuses nothing and is not manual_only fails closed" "$tmp/rf28" "names no refusal, so it must be manual_only"
+# The kernel pins read the answer too: a pinned token carried by answer.values (substituted into
+# {answer}) or by an answer.requires flag (host-appended) fails closed exactly as one in args would.
+reg_mutant "$tmp/rf30" '(.actions[] | select(.id == "merge-pr")) |= (.args = ["{answer}"] | .answer = {values: ["gate-eval"]} | .effect = "local-write" | .never_from_host = false | .manual_only = false)' \
+  && fx_fails "(RF) gate-eval carried by an answer value on a host-pressable action fails closed" "$tmp/rf30" "action merge-pr: invokes the merge \(gate-eval\), so it must be never_from_host"
+reg_mutant "$tmp/rf31" '(.actions[] | select(.id == "janitor-act")) |= (.args = ["act", "--confirm", "{answer}", "{row}"] | .answer = {values: ["--force-unlock"]})' \
+  && fx_fails "(RF) --force-unlock carried by an answer value on a non-manual_only action fails closed" "$tmp/rf31" "action janitor-act: passes --force-unlock, so it must be manual_only"
+reg_mutant "$tmp/rf32" '(.actions[] | select(.id == "janitor-act")) |= (.args = ["{answer}", "--confirm", "{row}"] | .answer = {values: ["act"], requires: {act: ["--force-unlock"]}})' \
+  && fx_fails "(RF) --force-unlock carried by an answer.requires flag on a non-manual_only action fails closed" "$tmp/rf32" "action janitor-act: passes --force-unlock, so it must be manual_only"
+reg_mutant "$tmp/rf33" '(.actions[] | select(.id == "merge-pr")) |= (.script = "scripts/automate-next-step.sh" | .args = ["{answer}"] | .answer = {values: ["--merge-parked"]} | .effect = "local-write" | .never_from_host = false | .manual_only = false)' \
+  && cp "$PLUGIN/scripts/automate-next-step.sh" "$tmp/rf33/scripts/" \
+  && fx_fails "(RF) --merge-parked carried by an answer value on a host-pressable action fails closed" "$tmp/rf33" "action merge-pr: invokes the merge \(--merge-parked\), so it must be never_from_host"
+# A flag is value-taking only by the script's usage text: janitor-report.sh's header prose quotes
+# `--force-unlock <id>`, yet its usage lists `[--force-unlock]` (boolean), so an option may follow it.
+reg_mutant "$tmp/rf34" '(.actions[] | select(.id == "janitor-force-unlock") | .args) = ["act", "--force-unlock", "--confirm", "{row}"]'
+if bash "$SUT" --root "$tmp/rf34" --out "$tmp/rf34.out.json" 2>"$tmp/rf34.err" >/dev/null; then
+  ok "(RF) a boolean flag only prose quotes as '--flag <id>' may be followed by an option (act --force-unlock --confirm {row} is accepted)"
+else no "(RF) act --force-unlock --confirm {row} was refused: $(head -c 300 "$tmp/rf34.err")"; fi
 fixture_copy "$tmp/rf29"; rm -f "$tmp/rf29/docs/host-surfaces-samples/janitor.json"
 fx_fails "(RF) a referenced report with no sample output fails closed" "$tmp/rf29" "report janitor has no sample output"
 fixture_copy "$tmp/rf14"; rm -f "$tmp/rf14/docs/host-surfaces.json"

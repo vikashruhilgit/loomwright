@@ -487,7 +487,8 @@ jq -R -s --arg us "$US" '
 # every number zeroed, duplicate array elements dropped): the path must be one of the sample's paths
 # (array indices read as `[]`), and a signal's declared `type` must be the JSON type every sample
 # value at that path has. Each segment must also be a whole word in the report's `emitter`.
-# Kernel limits are pinned here, not left to the registry: an action passing --force-unlock or invoking
+# Kernel limits are pinned here, not left to the registry, over EVERY token the invocation can carry
+# (args, each answer value, each answer.requires flag): an action passing --force-unlock or invoking
 # guard-backstop.sh must be manual_only; one invoking the merge (gate-eval, or automate-next-step's
 # --merge-parked, which runs it) must be never_from_host; any `effect: outward` action must be
 # manual_only; and only a manual_only action may declare no refusal.
@@ -563,8 +564,20 @@ in_script() {
   grep -qE -- "$2" "$1" && return 0
   [ -d "$d" ] && grep -rqE -- "$2" "$d" 2>/dev/null
 }
+# usage_text SCRIPT — the usage text of SCRIPT and of its `<stem>.d/` files: every `usage:` line, every
+# `#:` usage-block line, and the body of every function whose name holds `usage`. Prose comments are
+# not usage text: a header sentence quoting `--flag <id>` must not make a boolean flag value-taking.
+usage_text() {
+  local d="${1%.*}.d" f
+  for f in "$1" $( [ -d "$d" ] && find "$d" -type f -name '*.sh' | env LC_ALL=C sort ); do
+    awk 'tolower($0) ~ /usage:/ { print; next }
+         /^#:/ { print; next }
+         /^[A-Za-z_][A-Za-z0-9_]*usage[A-Za-z0-9_]*[[:space:]]*\(\)/ { inf = 1 }
+         inf { print; if ($0 ~ /^}/) inf = 0 }' "$f"
+  done
+}
 # value_flag SCRIPT FLAG — the script documents FLAG as taking a value (`FLAG <…>` in its usage text).
-value_flag() { in_script "$1" "(^|[^A-Za-z0-9_-])$(tok_esc "$2") <"; }
+value_flag() { usage_text "$1" | grep -qE -- "(^|[^A-Za-z0-9_-])$(tok_esc "$2") <"; }
 # sample_paths REPORT — the report's committed sample paths, one per line (`a.b[].c`); exit 1 if none.
 sample_paths() {
   local f="$SAMPLES/$1.json"
@@ -605,10 +618,14 @@ while IFS="$US" read -r id script emitter sv args; do
 done < <(jq -r --arg us "$US" '.reports[] | [.id, .script, .emitter, (.schema_version // "null" | tostring), (.args | join(","))] | join($us)' "$REGISTRY")
 while IFS="$US" read -r id script args treport tfield nfh mo avals areq; do
   check_script action "$id" "$script" "$(printf '%s' "$args" | tr ',' '\n')"
-  case ",$args," in *,--force-unlock,*) [ "$mo" = true ] || reg_fail "action $id: passes --force-unlock, so it must be manual_only" ;; esac
-  [ "${script##*/}" != guard-backstop.sh ] || [ "$mo" = true ] || reg_fail "action $id: restores protected files (guard-backstop.sh), so it must be manual_only"
+  # The kernel pins read every token the invocation can carry: args, each answer value (substituted into
+  # {answer}) and each answer.requires flag (appended by the host) — never args alone.
+  toks=",$args,$avals,$areq,"
+  case "$toks" in *,--force-unlock,*) [ "$mo" = true ] || reg_fail "action $id: passes --force-unlock, so it must be manual_only" ;; esac
+  case "${script##*/}$toks" in guard-backstop.sh*|*[,/]guard-backstop.sh,*)
+    [ "$mo" = true ] || reg_fail "action $id: restores protected files (guard-backstop.sh), so it must be manual_only" ;; esac
   for t in $MERGE_TOKENS; do
-    case ",$args," in *,"$t",*) [ "$nfh" = true ] || reg_fail "action $id: invokes the merge ($t), so it must be never_from_host" ;; esac
+    case "$toks" in *,"$t",*) [ "$nfh" = true ] || reg_fail "action $id: invokes the merge ($t), so it must be never_from_host" ;; esac
   done
   # a value-taking flag is followed by its value: never last, never followed by another option
   prev=""

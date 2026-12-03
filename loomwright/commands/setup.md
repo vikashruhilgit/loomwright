@@ -5,7 +5,7 @@ needs: [jq]
 exclusive: false
 subcommands: [observability, memory, rules, statusline, base-branch, providers, telemetry, notifications, webhook, beads, mysql-mcp]
 flags: [--help]
-effect_by: {--help: read, memory: outward, observability: local-write, rules: local-write, statusline: local-write, base-branch: local-write, providers: local-write, webhook: local-write, telemetry: read, notifications: read, beads: read, mysql-mcp: read}
+effect_by: {--help: read, memory: outward, observability: local-write, rules: local-write, statusline: local-write, base-branch: local-write, providers: local-write, webhook: local-write, telemetry: local-write, notifications: read, beads: read, mysql-mcp: read}
 ---
 
 # Command: /setup
