@@ -52,17 +52,17 @@ readable).
 
 | Item | Agent type | Instances | Calls | Calls per instance | First-call context (mean) | look-up | read | tests/checks | edit/write | git/gh | wait/poll | agent | no tool | other |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| **.supervisor/requirements/qa-split/07-known-answer-set-held-out-from-the-builder.md** | main | 4 | 168 | 42.0 | 106864 | 17.3% | 16.9% | 1.7% | 9.4% | 7.4% | 0.7% | 10.5% | 4.6% | 31.4% |
-| **.supervisor/requirements/qa-split/07-known-answer-set-held-out-from-the-builder.md** | worker | 2 | 140 | 70.0 | 40354 | 16.0% | 15.9% | 4.6% | 14.3% | 2.7% | 23.9% | 0.0% | 1.8% | 20.7% |
-| **.supervisor/requirements/qa-split/07-known-answer-set-held-out-from-the-builder.md** | code-reviewer | 2 | 48 | 24.0 | 70419 | 21.0% | 28.8% | 2.4% | 11.3% | 16.9% | 0.0% | 0.0% | 4.9% | 14.8% |
+| **.supervisor/requirements/qa-split/07-known-answer-set-held-out-from-the-builder.md** | main | 4 | 168 | 42.0 | 106864 | 17.3% | 16.1% | 1.7% | 11.5% | 7.4% | 0.7% | 10.5% | 4.6% | 30.2% |
+| **.supervisor/requirements/qa-split/07-known-answer-set-held-out-from-the-builder.md** | worker | 2 | 140 | 70.0 | 40354 | 16.0% | 15.3% | 4.6% | 15.4% | 2.7% | 23.9% | 0.0% | 1.8% | 20.3% |
+| **.supervisor/requirements/qa-split/07-known-answer-set-held-out-from-the-builder.md** | code-reviewer | 2 | 48 | 24.0 | 70419 | 21.0% | 19.7% | 2.4% | 20.5% | 16.9% | 0.0% | 0.0% | 4.9% | 14.8% |
 | **.supervisor/requirements/qa-split/07-known-answer-set-held-out-from-the-builder.md** | general-purpose | 2 | 26 | 13.0 | 66625 | 13.8% | 13.7% | 8.2% | 19.5% | 20.8% | 0.0% | 0.0% | 8.4% | 15.6% |
 | **.supervisor/requirements/qa-split/07-known-answer-set-held-out-from-the-builder.md** | plan-reviewer | 3 | 28 | 9.3 | 45368 | 63.0% | 25.8% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 11.2% | 0.0% |
 | **.supervisor/requirements/qa-split/07-known-answer-set-held-out-from-the-builder.md** | context-keeper | 5 | 19 | 3.8 | 31814 | 0.0% | 18.6% | 0.0% | 46.4% | 0.0% | 0.0% | 0.0% | 35.0% | 0.0% |
-| **.supervisor/requirements/qa-split/08-eval-harness-and-the-phase-3-gate.md** | main | 4 | 211 | 52.8 | 102997 | 11.1% | 21.8% | 0.3% | 2.9% | 5.5% | 3.9% | 6.6% | 14.4% | 33.4% |
-| **.supervisor/requirements/qa-split/08-eval-harness-and-the-phase-3-gate.md** | worker | 1 | 154 | 154.0 | 40308 | 21.0% | 4.8% | 2.9% | 7.2% | 3.5% | 31.9% | 0.0% | 0.9% | 27.8% |
+| **.supervisor/requirements/qa-split/08-eval-harness-and-the-phase-3-gate.md** | main | 4 | 211 | 52.8 | 102997 | 11.1% | 21.8% | 0.3% | 3.6% | 5.5% | 3.9% | 6.6% | 14.4% | 32.7% |
+| **.supervisor/requirements/qa-split/08-eval-harness-and-the-phase-3-gate.md** | worker | 1 | 154 | 154.0 | 40308 | 21.0% | 4.2% | 2.9% | 13.1% | 3.5% | 31.9% | 0.0% | 0.9% | 22.6% |
 | **.supervisor/requirements/qa-split/08-eval-harness-and-the-phase-3-gate.md** | code-reviewer | 1 | 27 | 27.0 | 67279 | 24.0% | 42.7% | 0.0% | 0.0% | 16.5% | 0.0% | 0.0% | 4.6% | 12.1% |
 | **.supervisor/requirements/qa-split/08-eval-harness-and-the-phase-3-gate.md** | plan-reviewer | 3 | 40 | 13.3 | 45617 | 68.1% | 23.5% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 8.4% | 0.0% |
-| **.supervisor/requirements/qa-split/08-eval-harness-and-the-phase-3-gate.md** | general-purpose | 2 | 21 | 10.5 | 66606 | 11.8% | 30.6% | 0.0% | 20.0% | 11.0% | 0.0% | 0.0% | 10.4% | 16.1% |
+| **.supervisor/requirements/qa-split/08-eval-harness-and-the-phase-3-gate.md** | general-purpose | 2 | 21 | 10.5 | 66606 | 11.8% | 30.6% | 0.0% | 26.2% | 11.0% | 0.0% | 0.0% | 10.4% | 10.0% |
 | **.supervisor/requirements/qa-split/08-eval-harness-and-the-phase-3-gate.md** | context-keeper | 3 | 12 | 4.0 | 31508 | 0.0% | 27.8% | 0.0% | 47.6% | 0.0% | 0.0% | 0.0% | 24.6% | 0.0% |
 
 - **.supervisor/requirements/qa-split/07-known-answer-set-held-out-from-the-builder.md**: single-tool calls 356 of 429 (83.0%); a single-tool look-up directly after another single-tool look-up (same transcript): 2921787 context tokens (4.4% of the item total 65741207)
@@ -98,24 +98,28 @@ than `message.id`-merged messages sees every line as one tool use and reads high
 message's lines (union of their `tool_use` blocks by id), which is the rule the acceptance criteria require.
 
 **Call-kind shares are not directly comparable, and the difference is explained, not tuned away.** Weighted by
-each agent type's context, the item-level shares here are: item 07 look-up 18.3%, read 17.8%, tests/checks
-3.0%, edit/write 11.9%, git/gh 6.8%, wait/poll 8.8%, agent 4.9%, no tool 4.4%, other 24.0%; item 08 look-up
-18.6%, read 14.8%, tests/checks 1.5%, edit/write 5.4%, git/gh 4.9%, wait/poll 17.0%, agent 2.7%, no tool
-7.2%, other 27.9%. Against the hand analysis (look-ups ~25%, tests/checks 17%, reads 6%, waiting 6%) three
+each agent type's context, the item-level shares here are: item 07 look-up 18.3%, read 16.4%, tests/checks
+3.0%, edit/write 14.1%, git/gh 6.8%, wait/poll 8.8%, agent 4.9%, no tool 4.4%, other 23.3%; item 08 look-up
+18.6%, read 14.5%, tests/checks 1.5%, edit/write 8.7%, git/gh 4.9%, wait/poll 17.0%, agent 2.7%, no tool
+7.2%, other 24.9%. Against the hand analysis (look-ups ~25%, tests/checks 17%, reads 6%, waiting 6%) three
 classifier choices account for the gaps, each documented in `token-ledger-call-kinds.sh`'s header:
 
 - A Bash command that sleeps or loops waiting on a result (`until … sleep`, `--wait`) is `wait/poll`, checked
   before tests/checks. Workers mostly wait on a backgrounded test run that way, so their test time lands in
   `wait/poll` (worker: 23.9% and 31.9%) rather than in `tests/checks`.
 - `cat`, `head`, `tail` and `sed -n` are `read`, not look-ups, so reads are larger and look-ups smaller.
-- `other` is large (main thread 31.4% and 33.4%) because the main thread's Bash calls are mostly the plugin's
+- `other` is large (main thread 30.2% and 32.7%) because the main thread's Bash calls are mostly the plugin's
   own driver steps (`bash $P/scripts/supervisor-next-step.sh …`, `run-lock.sh`, `reconcile-jobs.sh`) and inline
   `node -e` / `python3 -` programs. None of those is a look-up, read, test, edit, git or wait by its command
   text, so the classifier leaves them in `other`, its own visible column, instead of guessing.
 
 The classifier was not adjusted to hit the hand analysis's numbers. One rule was added after reading this
 run's `other` bucket: a script under a `tests/` (or `test/`) directory counts as tests/checks
-(`bash selvedge/tests/run.sh` had read as `other`).
+(`bash selvedge/tests/run.sh` had read as `other`). A second rule came from code review: a Bash
+command whose deciding segment writes a file through an unquoted `>`/`>>` redirect or a `| tee <file>` stage
+is edit/write, whatever its first word (`cat > f <<'EOF'` had read as `read`, `echo x > f` as `other`). It
+moved item 07's edit/write share from 11.9% to 14.1% and item 08's from 5.4% to 8.7%, out of read and other;
+the figures above are after that rule.
 
 Verdict: PASS for 2026-12-03-104201-per-item-report-shows-model-calls-and-what-they-did Validation 3
 

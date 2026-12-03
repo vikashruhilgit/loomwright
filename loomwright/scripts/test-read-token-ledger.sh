@@ -879,11 +879,17 @@ pc_ck="$(. "$HERE/token-ledger-call-kinds.sh" && jq -r "$CALL_KIND_JQ"' .[] | ca
  {"name":"Bash","input":{"command":"sed -n 1,20p x"}},
  {"name":"Bash","input":{"command":"sed -i.bak s/a/b/ x"}},
  {"name":"Bash","input":{"command":"frobnicate --all"}},
+ {"name":"Bash","input":{"command":"cat > out.txt <<'EOF'\nhello\nEOF"}},
+ {"name":"Bash","input":{"command":"printf '%s\\n' a >> log.txt"}},
+ {"name":"Bash","input":{"command":"cat x | tee out"}},
+ {"name":"Bash","input":{"command":"cat x 2>/dev/null"}},
+ {"name":"Bash","input":{"command":"grep -q foo f > /dev/null 2>&1"}},
+ {"name":"Bash","input":{"command":"echo \"a > b\""}},
  {"name":"Read"}, {"name":"Glob"}, {"name":"Write"}, {"name":"Agent"}, {"name":"Monitor"}, {"name":"Skill"}, "not an object"]
 JSON
 )"
-[ "$(printf '%s' "$pc_ck" | tr '\n' ',')" = "look-up,tests/checks,tests/checks,wait/poll,git/gh,read,edit/write,other,read,look-up,edit/write,agent,wait/poll,other,other" ] \
-  && ok "call_kind: look-up / tests (by name and by tests/ dir) / wait / git / read / edit / other for Bash; tool names; junk ⇒ other" \
+[ "$(printf '%s' "$pc_ck" | tr '\n' ',')" = "look-up,tests/checks,tests/checks,wait/poll,git/gh,read,edit/write,other,edit/write,edit/write,edit/write,read,look-up,other,read,look-up,edit/write,agent,wait/poll,other,other" ] \
+  && ok "call_kind: look-up / tests (by name and by tests/ dir; a redirect keeps tests) / wait / git / read / edit (incl. heredoc, >>, | tee file; not /dev/null, 2>&1 or a quoted >) / other for Bash; tool names; junk ⇒ other" \
   || no "call_kind: $(printf '%s' "$pc_ck" | tr '\n' ',')"
 [ -x /bin/bash ] && { /bin/bash -n "$HERE/token-ledger-call-kinds.sh" 2>/dev/null && ok "/bin/bash -n token-ledger-call-kinds.sh" || no "token-ledger-call-kinds.sh does not parse under /bin/bash"; }
 
