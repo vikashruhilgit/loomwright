@@ -709,7 +709,7 @@ Mirror of `.skills` in `prompt-token-budgets.json` (gate-checked the same way as
 | `agent-output` | 1495 | 1359 |
 | `agent-teams` | 3231 | 2937 |
 | `async-orchestration` | 8901 | 8091 |
-| `automate-loop` | 59037 | 53670 |
+| `automate-loop` | 65098 | 59180 |
 | `autonomous-loop` | 20355 | 18504 |
 | `beads-workflow` | 1658 | 1507 |
 | `brain-context` | 1809 | 1644 |
@@ -913,7 +913,7 @@ Default model routing for plugin-invoked **async analysis** spawns — backward-
 ```
 read-token-ledger.sh --session <session_id> [--root <checkout>]
 read-token-ledger.sh --run-id  <automate_run_id | run-file path> [--root <checkout>]
-read-token-ledger.sh --per-item <run file | run id> [--projects-dir <dir>] [--root <checkout>]...
+read-token-ledger.sh --per-item <run file | run id> [--projects-dir <dir>] [--root <checkout>]... [--call-mix]
 ```
 
 `--per-item` prints a markdown per-item cost table from real Claude Code transcript usage, not a ledger sum — spec: `docs/OBSERVABILITY.md` §"Per-item `/automate` cost". The rest of this section is about `--session` / `--run-id`, which sum `token_ledger` JSONL events (`emit-token-ledger.sh`'s SubagentStop emissions, `.supervisor/logs/<session_id>.jsonl`) and print exactly one line:

@@ -1609,7 +1609,7 @@
     "state_dir_env": "LOOMWRIGHT_HOST_STATE_DIR"
   },
   "plugin_name": "loomwright",
-  "plugin_version": "18.3.0",
+  "plugin_version": "18.4.0",
   "reports": [
     {
       "approx_runtime_s": 122,
