@@ -1,6 +1,7 @@
 # The /automate coordinator runs one item per session
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1081
 
 **As the** owner running `/automate`,
 **I want** the driver to refuse to start the next item in the same session that ran the previous one, unless I say otherwise,
@@ -86,3 +87,9 @@ loomwright/commands/automate.md
 loomwright/docs/result-schemas/automate-run.md
 loomwright/docs/prompt-token-budgets.json
 loomwright/docs/ARCHITECTURE_CONTRACTS.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-03T11:58:56Z
+- **Brief:** .supervisor/jobs/done/2026-12-03-coordinator-runs-one-item-per-session.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1081
