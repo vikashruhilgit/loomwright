@@ -1,0 +1,338 @@
+#!/usr/bin/env bash
+# test-setup-status.sh — self-test for setup-status.sh (the one machine-readable `/setup` status).
+#
+# Runs the REAL script and the REAL helpers it reuses, in mktemp -d fixtures only: HOME relocated,
+# `env -i` so the caller's DB_* / LOOMWRIGHT_WEBHOOK_URL never leak in, a failing `gh` stub first on
+# PATH, and the docker / bd seams (LOOMWRIGHT_DOCKER_BIN / LOOMWRIGHT_BD_BIN) pointed at stubs.
+#
+#   leg_shape          one object, schema_version 1, every row carrying the six keys, fix/fix_kind null
+#                      exactly when state is done, fix_kind in {runnable, manual_input}
+#   leg_registry       REGISTRY DRIFT: the rows are the Pattern 2 registry's modules, in order, each
+#                      exactly once, and none is the "no check for this module" fallback; a registry
+#                      gaining a module still gets one `unknown` row for it
+#   leg_<module>       each state the module's check can reach (done / missing / partial / unknown)
+#   leg_unknown_helpers a reused helper that prints nothing or fails ⇒ that row is `unknown`, never done
+#   leg_secrets        planted webhook URLs (env, user scope, repo-relative), a telemetry destination,
+#                      DB_* values and OTLP endpoint/headers appear NOWHERE in the output
+#   leg_readonly       the project tree, its .git refs and HOME are byte-identical before and after;
+#                      offline, origin/HEAD is not written (the resolver's set-head is sealed)
+#   leg_network        --network lets the resolver's set-head reach a file:// origin
+#   leg_no_jq / leg_bad_arg  a one-line JSON error object, exit 0
+# bash 3.2 / BSD and Linux.
+
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
+set -u
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SS="$HERE/setup-status.sh"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-setup-status.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+FAILS=0; PASSES=0
+ok() { PASSES=$((PASSES + 1)); }
+no() { FAILS=$((FAILS + 1)); echo "  FAIL: $*"; }
+
+JQ_REAL="$(command -v jq)"; GIT_REAL="$(command -v git)"
+[ -n "$JQ_REAL" ] || { echo "test-setup-status: jq is required"; exit 1; }
+
+STUB="$TMP/stub"; mkdir -p "$STUB"
+printf '#!/bin/sh\nexit 1\n' > "$STUB/gh"; chmod +x "$STUB/gh"
+printf '#!/bin/sh\nexit 0\n' > "$STUB/bd"; chmod +x "$STUB/bd"
+# docker stub: `compose ... ps -q` prints $DOCKER_IDS lines; `inspect` prints one line per id, the
+# health word taken from $DOCKER_HEALTH (comma list, cycled).
+cat > "$STUB/docker" <<'EOF'
+#!/bin/sh
+case "$1" in
+  compose) for i in $(echo "$DOCKER_IDS" | tr ',' ' '); do echo "$i"; done ;;
+  inspect) shift 2; set -- $(echo "$DOCKER_HEALTH" | tr ',' ' '); for h in "$@"; do echo "$h"; done ;;
+esac
+exit 0
+EOF
+chmod +x "$STUB/docker"
+BASEPATH="$STUB:$(dirname "$JQ_REAL"):$(dirname "$GIT_REAL"):/usr/bin:/bin:/usr/sbin:/sbin"
+
+H="$TMP/home"
+CCD="$H/.claude"   # the fixture user-scope config dir
+newhome() { rm -rf "$H"; mkdir -p "$CCD/loomwright"; }
+
+# fixture repo: one commit, origin = https://github.com/acme/widget.git (never fetched), origin/main +
+# origin/HEAD planted locally so the base branch resolves from origin-head.
+R="$TMP/repo"
+newrepo() {
+  rm -rf "$R"; mkdir -p "$R"
+  ( cd "$R" && git init -q -b main 2>/dev/null || git init -q; git checkout -q -B main
+    git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+    git remote add origin https://github.com/acme/widget.git
+    git update-ref refs/remotes/origin/main HEAD
+    git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main )
+}
+
+# run_ss [VAR=value ...] -- [script args] — prints the JSON
+run_ss() {
+  local envs=""
+  while [ $# -gt 0 ] && [ "$1" != "--" ]; do envs="$envs $1"; shift; done
+  [ $# -gt 0 ] && shift
+  # shellcheck disable=SC2086
+  ( cd "$R" 2>/dev/null || cd "$TMP"; env -i HOME="$H" PATH="$BASEPATH" TMPDIR="$TMP" \
+      LOOMWRIGHT_DOCKER_BIN="$TMP/no-docker" LOOMWRIGHT_BD_BIN="$TMP/no-bd" $envs \
+      bash "${SS_UNDER_TEST:-$SS}" --json --root "${ROOT_UNDER_TEST:-$R}" "$@" )
+}
+st() { printf '%s' "$1" | jq -r --arg m "$2" '.modules[] | select(.module == $m) | .state'; }
+fld() { printf '%s' "$1" | jq -r --arg m "$2" --arg f "$3" '.modules[] | select(.module == $m) | .[$f] | if type == "array" then join(",") else tostring end'; }
+expect() { # <json> <module> <state> <label>
+  local got; got="$(st "$1" "$2")"
+  if [ "$got" = "$3" ]; then ok; else no "$4: $2 state=$got, want $3 (detail: $(fld "$1" "$2" detail))"; fi
+}
+
+settings() { printf '%s\n' "$1" > "$CCD/settings.json"; }
+egress() { printf '%s\n' "$1" > "$CCD/loomwright/egress.json"; }
+
+# ---- shape + registry ---------------------------------------------------------------------------
+leg_shape() {
+  newhome; newrepo
+  local out; out="$(run_ss --)"; echo "$out" > "$TMP/shape.json"
+  printf '%s' "$out" | jq -e '.schema_version == 1 and (.generated_at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T")) and .network == false and (.modules | type == "array")' >/dev/null \
+    && ok || no "shape: header keys"
+  printf '%s' "$out" | jq -e 'all(.modules[]; (keys | sort) == ["detail","fix","fix_kind","inputs","module","state"]
+      and (.state | IN("done","missing","partial","unknown"))
+      and ((.state == "done") == (.fix == null)) and ((.fix == null) == (.fix_kind == null))
+      and (.fix_kind == null or (.fix_kind | IN("runnable","manual_input")))
+      and (.inputs | type == "array") and (.detail | length <= 160))' >/dev/null \
+    && ok || no "shape: a row breaks the row contract: $out"
+  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 1 ] && ok || no "shape: output is not one line"
+}
+
+registry_modules() {
+  awk '/^### Pattern 2/ {s = 1; next} s && /^### / {exit} s && /^\| `[^`]+` \|/ {print}' "$1" \
+    | awk -F '|' '{m = $2; gsub(/[ `]/, "", m); print m}'
+}
+leg_registry() {
+  local reg="$HERE/../skills/setup/SKILL.md" want got
+  want="$(registry_modules "$reg")"
+  [ -n "$want" ] && ok || no "registry: no Pattern 2 modules parsed"
+  got="$(jq -r '.modules[].module' "$TMP/shape.json")"
+  [ "$got" = "$want" ] && ok || no "registry drift: rows [$(echo $got)] != registry [$(echo $want)]"
+  [ -z "$(jq -r '.modules[].module' "$TMP/shape.json" | sort | uniq -d)" ] && ok || no "registry: a module has more than one row"
+  jq -e 'all(.modules[]; .detail != "no setup-status check for this module yet")' "$TMP/shape.json" >/dev/null \
+    && ok || no "registry: a registry module has no real check (fallback row present)"
+  # a registry that gains a module still yields exactly one row for it, unknown
+  awk '{print} /^\| `providers` \|/ {print "| `newthing` | `status` | x | y | z |"}' "$reg" > "$TMP/reg.md"
+  local out; out="$(run_ss LOOMWRIGHT_SETUP_REGISTRY="$TMP/reg.md" --)"
+  expect "$out" newthing unknown "registry: an unknown module"
+  [ "$(printf '%s' "$out" | jq '[.modules[] | select(.module == "newthing")] | length')" = 1 ] && ok || no "registry: newthing rows != 1"
+}
+
+# ---- per module ---------------------------------------------------------------------------------
+leg_observability() {
+  newhome; newrepo
+  local D="LOOMWRIGHT_DOCKER_BIN=$STUB/docker" obs="$CCD/loomwright/observability"
+  expect "$(run_ss --)" observability missing "obs no settings"
+  settings '{not json'; expect "$(run_ss --)" observability unknown "obs unparseable settings"
+  settings '{"env":{}}'; expect "$(run_ss --)" observability missing "obs no env block"
+  settings '{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_TRACES_EXPORTER":"console"}}'
+  expect "$(run_ss --)" observability done "obs console"
+  settings '{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_TRACES_EXPORTER":"otlp","OTEL_EXPORTER_OTLP_ENDPOINT":"https://otel.example.invalid:4318"}}'
+  expect "$(run_ss --)" observability done "obs external"
+  settings '{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_TRACES_EXPORTER":"otlp","OTEL_EXPORTER_OTLP_ENDPOINT":"http://localhost:9999"}}'
+  expect "$(run_ss --)" observability partial "obs local endpoint, stack copy missing"
+  mkdir -p "$obs"; : > "$obs/docker-compose.yml"; : > "$obs/.env"
+  expect "$(run_ss --)" observability unknown "obs docker absent"
+  expect "$(run_ss "$D" DOCKER_IDS=a1,b2,c3,d4,e5,f6,a7 DOCKER_HEALTH=healthy,healthy,healthy,healthy,healthy,healthy,healthy --)" observability done "obs 7/7 healthy"
+  expect "$(run_ss "$D" DOCKER_IDS=a1,b2 DOCKER_HEALTH=healthy,starting --)" observability unknown "obs booting"
+  expect "$(run_ss "$D" DOCKER_IDS=a1,b2 DOCKER_HEALTH=healthy,unhealthy --)" observability partial "obs unhealthy"
+  expect "$(run_ss "$D" DOCKER_IDS= --)" observability partial "obs stack down"
+}
+
+leg_telemetry_webhook() {
+  newhome; newrepo
+  local out
+  out="$(run_ss --)"
+  expect "$out" telemetry missing "telemetry unset"; expect "$out" webhook missing "webhook unset"
+  [ "$(fld "$out" webhook fix_kind)" = manual_input ] && [ "$(fld "$out" webhook inputs)" = webhook_url ] && ok || no "webhook missing: fix_kind/inputs"
+  [ "$(fld "$out" telemetry inputs)" = telemetry_repo ] && ok || no "telemetry missing: inputs"
+  egress '{"schema_version":1,"repos":{"acme/widget":{"telemetry":"always_allow","telemetry_repo":"x/y","webhook_url":"https://h.invalid/a"}}}'
+  out="$(run_ss --)"; expect "$out" telemetry done "telemetry enabled"; expect "$out" webhook done "webhook user scope"
+  egress '{"schema_version":1,"repos":{"acme/widget":{"telemetry":"always_allow"}}}'
+  expect "$(run_ss --)" telemetry partial "telemetry consent without destination"
+  egress '{"schema_version":1,"repos":{"acme/widget":{"telemetry":"no"}}}'
+  expect "$(run_ss --)" telemetry done "telemetry declined"
+  expect "$(run_ss LOOMWRIGHT_WEBHOOK_URL=https://env.invalid/x --)" webhook done "webhook env"
+  egress '{broken'
+  out="$(run_ss --)"; expect "$out" telemetry unknown "telemetry unreadable egress"; expect "$out" webhook unknown "webhook unreadable egress"
+  rm -f "$CCD/loomwright/egress.json"
+  mkdir -p "$R/.supervisor"; echo '{"webhook_url":"https://repo.invalid/x"}' > "$R/.supervisor/config.json"
+  out="$(run_ss --)"; expect "$out" webhook missing "webhook repo-requested only"
+  case "$(fld "$out" webhook detail)" in *"not honoured"*) ok ;; *) no "webhook: repo-requested note missing" ;; esac
+  # not a git repo
+  mkdir -p "$TMP/plain"
+  out="$(ROOT_UNDER_TEST="$TMP/plain" run_ss --)"
+  expect "$out" telemetry unknown "telemetry not a repo"; expect "$out" webhook unknown "webhook not a repo"
+}
+
+leg_beads() {
+  newhome; newrepo
+  expect "$(run_ss --)" beads missing "beads no bd"
+  expect "$(run_ss LOOMWRIGHT_BD_BIN="$STUB/bd" --)" beads partial "beads not initialised"
+  mkdir -p "$R/.beads"; expect "$(run_ss LOOMWRIGHT_BD_BIN="$STUB/bd" --)" beads done "beads ready"
+}
+
+leg_mysql() {
+  newhome; newrepo
+  local out
+  out="$(run_ss --)"; expect "$out" mysql-mcp missing "mysql none"
+  [ "$(fld "$out" mysql-mcp inputs)" = "DB_HOST,DB_USER,DB_PASS,DB_NAME" ] && ok || no "mysql: inputs $(fld "$out" mysql-mcp inputs)"
+  out="$(run_ss DB_HOST=h DB_USER=u --)"; expect "$out" mysql-mcp partial "mysql some"
+  [ "$(fld "$out" mysql-mcp inputs)" = "DB_PASS,DB_NAME" ] && ok || no "mysql partial: inputs"
+  expect "$(run_ss DB_HOST=h DB_USER=u DB_PASS=p DB_NAME=n --)" mysql-mcp done "mysql all"
+}
+
+leg_memory() {
+  newhome; newrepo
+  printf 'node_modules/\n' > "$R/.gitignore"
+  expect "$(run_ss --)" memory partial "memory unintended path committable"
+  printf '.claude/\n.supervisor/\n' > "$R/.gitignore"
+  expect "$(run_ss --)" memory missing "memory not configured"
+  ( cd "$R" && env HOME="$H" bash "$HERE/setup-memory.sh" apply </dev/null >/dev/null 2>&1 )
+  expect "$(run_ss --)" memory done "memory applied"
+  printf '<<<<<<< HEAD\na\n=======\nb\n>>>>>>> x\n' > "$R/.gitignore"
+  expect "$(run_ss --)" memory partial "memory unparseable .gitignore"
+  mkdir -p "$TMP/plain2"
+  expect "$(ROOT_UNDER_TEST="$TMP/plain2" run_ss --)" memory unknown "memory not a repo"
+}
+
+leg_rules() {
+  newhome; newrepo
+  expect "$(run_ss --)" rules missing "rules none"
+  ( cd "$R" && env HOME="$H" bash "$HERE/seed-rules.sh" seed --confirm </dev/null >/dev/null 2>&1 )
+  expect "$(run_ss --)" rules done "rules seeded"
+  local f; f="$(ls "$R/.agent/rules/"*.json | head -n 1)"; rm -f "$f"
+  expect "$(run_ss --)" rules partial "rules one category removed"
+}
+
+leg_statusline() {
+  newhome; newrepo
+  expect "$(run_ss --)" statusline missing "statusline absent"
+  settings '{"statusLine":{"type":"command","command":"/somewhere/mine.sh"}}'
+  local out; out="$(run_ss --)"; expect "$out" statusline partial "statusline foreign"
+  [ "$(fld "$out" statusline fix_kind)" = manual_input ] && ok || no "statusline foreign: fix_kind"
+  settings '{nope'; expect "$(run_ss --)" statusline unknown "statusline unparseable"
+  settings '{}'; ( env HOME="$H" bash "$HERE/setup-statusline.sh" apply </dev/null >/dev/null 2>&1 )
+  expect "$(run_ss --)" statusline done "statusline applied"
+}
+
+leg_base_branch() {
+  newhome; newrepo
+  local out
+  out="$(run_ss --)"; expect "$out" base-branch done "base origin-head"
+  case "$(fld "$out" base-branch detail)" in "main (source: origin-head)") ok ;; *) no "base detail: $(fld "$out" base-branch detail)" ;; esac
+  ( cd "$R" && git symbolic-ref -d refs/remotes/origin/HEAD )
+  out="$(run_ss --)"; expect "$out" base-branch unknown "base offline unresolved with origin"
+  [ "$(fld "$out" base-branch inputs)" = branch ] && ok || no "base: inputs"
+  ( cd "$R" && git remote remove origin )
+  expect "$(run_ss --)" base-branch missing "base unresolved, no origin"
+  mkdir -p "$R/.supervisor"; echo '{"base_branch":"main"}' > "$R/.supervisor/config.json"
+  expect "$(run_ss --)" base-branch done "base from config"
+  echo '{"base_branch":"bad..name"}' > "$R/.supervisor/config.json"
+  expect "$(run_ss --)" base-branch partial "base invalid config"
+}
+
+leg_providers() {
+  newhome; newrepo
+  expect "$(run_ss --)" providers missing "providers absent"
+  mkdir -p "$R/.supervisor"; echo '{"routing":{"seats":{}}}' > "$R/.supervisor/config.json"
+  expect "$(run_ss --)" providers done "providers routed"
+  echo '{} {}' > "$R/.supervisor/config.json"
+  expect "$(run_ss --)" providers partial "providers unparseable config"
+}
+
+# a copy of the plugin's scripts dir as symlinks, with the named helpers replaced by $2's body
+stub_plugin() { # <dir> <stub body>
+  local d="$1" f; mkdir -p "$d/scripts" "$d/skills/setup"
+  for f in "$HERE"/*; do ln -s "$f" "$d/scripts/$(basename "$f")"; done
+  rm -f "$d/scripts/setup-status.sh"; cp "$SS" "$d/scripts/setup-status.sh"
+  ln -s "$HERE/../skills/setup/SKILL.md" "$d/skills/setup/SKILL.md"
+  for f in setup-memory.sh seed-rules.sh setup-statusline.sh setup-base-branch.sh setup-routing.sh; do
+    rm -f "$d/scripts/$f"; printf '#!/usr/bin/env bash\n%s\n' "$2" > "$d/scripts/$f"
+  done
+}
+leg_unknown_helpers() {
+  newhome; newrepo
+  local out m
+  stub_plugin "$TMP/p-empty" 'exit 0'
+  stub_plugin "$TMP/p-fail" 'echo "garbage"; exit 2'
+  for p in p-empty p-fail; do
+    out="$(SS_UNDER_TEST="$TMP/$p/scripts/setup-status.sh" run_ss --)"
+    for m in memory rules statusline base-branch providers; do expect "$out" "$m" unknown "helper $p"; done
+  done
+}
+
+# ---- secrets ------------------------------------------------------------------------------------
+leg_secrets() {
+  newhome; newrepo
+  egress '{"schema_version":1,"repos":{"acme/widget":{"telemetry":"always_allow","telemetry_repo":"secretowner/SECRET-TELEMETRY-DEST","webhook_url":"https://hooks.userscope-secret.invalid/SECRET-USERSCOPE-TOKEN"}}}'
+  settings '{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_TRACES_EXPORTER":"otlp","OTEL_EXPORTER_OTLP_ENDPOINT":"https://otel-secret-host.invalid:4318/SECRET-OTLP-PATH","OTEL_EXPORTER_OTLP_HEADERS":"Authorization=Basic SECRET-OTLP-HEADER"}}'
+  mkdir -p "$R/.supervisor"
+  echo '{"webhook_url":"https://repo-secret.invalid/SECRET-REPO-REQUESTED"}' > "$R/.supervisor/config.json"
+  echo '{"telemetry_repo":"reqowner/SECRET-REQUESTED-DEST"}' > "$R/.supervisor/telemetry-consent.json"
+  local out s
+  for envset in "" "LOOMWRIGHT_WEBHOOK_URL=https://hooks.env-secret.invalid/SECRET-ENV-TOKEN LOOMWRIGHT_TELEMETRY_REPO=envowner/SECRET-ENV-DEST"; do
+    # shellcheck disable=SC2086
+    out="$(run_ss $envset DB_HOST=db-secret-host.invalid DB_USER=SECRET-DB-USER DB_PASS=SECRET-DB-PASS DB_NAME=SECRET-DB-NAME --)"
+    printf '%s' "$out" | jq -e . >/dev/null && ok || no "secrets: output not JSON"
+    for s in SECRET userscope-secret env-secret otel-secret-host repo-secret db-secret-host secretowner envowner reqowner hooks. "https://" "http://"; do
+      case "$out" in *"$s"*) no "secrets: '$s' leaked: $out" ;; *) ok ;; esac
+    done
+  done
+  # the detail still says set/unset
+  case "$(fld "$out" webhook detail)" in "set (source: env var)") ok ;; *) no "secrets: webhook detail $(fld "$out" webhook detail)" ;; esac
+}
+
+# ---- read-only + network --------------------------------------------------------------------------
+snap() { # a checksum of the project tree (incl. .git refs/config), git status, and HOME
+  { ( cd "$R" && find . -path ./.git/objects -prune -o -type f -print | env LC_ALL=C sort | while IFS= read -r f; do printf '%s ' "$f"; cksum < "$f"; done
+      git status --porcelain --ignored 2>/dev/null )
+    ( cd "$H" && find . -print | env LC_ALL=C sort | while IFS= read -r f; do printf '%s ' "$f"; [ -f "$f" ] && cksum < "$f" || echo; done )
+  } | cksum
+}
+leg_readonly() {
+  newhome; newrepo
+  printf 'node_modules/\n' > "$R/.gitignore"
+  mkdir -p "$R/.supervisor"; echo '{"routing":{"seats":{}}}' > "$R/.supervisor/config.json"
+  settings '{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1"}}'
+  egress '{"schema_version":1,"repos":{"acme/widget":{"telemetry":"no"}}}'
+  ( cd "$R" && git symbolic-ref -d refs/remotes/origin/HEAD )
+  local before after; before="$(snap)"
+  run_ss LOOMWRIGHT_BD_BIN="$STUB/bd" -- >/dev/null
+  after="$(snap)"
+  [ "$before" = "$after" ] && ok || no "readonly: the project tree or HOME changed"
+  ( cd "$R" && git symbolic-ref -q refs/remotes/origin/HEAD >/dev/null ) && no "readonly: origin/HEAD was written offline" || ok
+  [ -z "$(ls "$TMP" | grep '^setup-status\.')" ] && ok || no "readonly: temp dir left behind"
+}
+leg_network() {
+  newhome
+  local bare="$TMP/bare.git"; rm -rf "$bare" "$R"
+  git init -q --bare "$bare"; ( cd "$bare" && git symbolic-ref HEAD refs/heads/main )
+  mkdir -p "$TMP/seed" && ( cd "$TMP/seed" && git init -q && git checkout -q -B main && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m s && git push -q "$bare" main 2>/dev/null )
+  git clone -q "file://$bare" "$R" 2>/dev/null
+  ( cd "$R" && git symbolic-ref -d refs/remotes/origin/HEAD 2>/dev/null; true )
+  expect "$(run_ss --)" base-branch unknown "network off: file:// origin refused"
+  local out; out="$(run_ss -- --network)"
+  expect "$out" base-branch done "network on: set-head resolves"
+  printf '%s' "$out" | jq -e '.network == true' >/dev/null && ok || no "network: flag not reported"
+}
+
+leg_no_jq_bad_arg() {
+  newhome; newrepo
+  local out
+  out="$(run_ss LOOMWRIGHT_JQ_BIN="$TMP/no-jq" --)"; rc=$?
+  [ "$rc" = 0 ] && [ "$out" = '{"schema_version":1,"error":"jq not found — setup-status.sh --json needs jq"}' ] && ok || no "no jq: rc=$rc out=$out"
+  out="$(run_ss -- --bogus)"; rc=$?
+  [ "$rc" = 0 ] && printf '%s' "$out" | jq -e '.schema_version == 1 and (.error | startswith("usage:"))' >/dev/null && ok || no "bad arg: rc=$rc out=$out"
+}
+
+for leg in leg_shape leg_registry leg_observability leg_telemetry_webhook leg_beads leg_mysql leg_memory \
+           leg_rules leg_statusline leg_base_branch leg_providers leg_unknown_helpers leg_secrets \
+           leg_readonly leg_network leg_no_jq_bad_arg; do
+  echo "-- $leg"; "$leg"
+done
+
+echo "test-setup-status: $PASSES passed, $FAILS failed"
+[ "$FAILS" -eq 0 ]

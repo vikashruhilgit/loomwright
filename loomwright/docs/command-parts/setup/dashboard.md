@@ -1,5 +1,7 @@
 ## No-arg flow — status dashboard
 
+A host app wanting this as data runs the plugin's `scripts/setup-status.sh --json` (one row per module, read-only); the checks below are its prose source.
+
 Run ONE real check per module (never guess; every cell of the dashboard is derived from a command you actually ran):
 
 1. **observability** —
