@@ -38,6 +38,16 @@
 #      (no value) ⇒ usage + exit 1, never a parse-loop hang.
 #  PI23. the fresh-phase driver's `phase=driver` line makes its own transcript
 #      count (and never replaces the timed Supervisor session).
+#  PC1-PC8. model calls (per-item-call-mix): the three call columns appended
+#      after the original eight (count, avg and first-call context, `—` for a
+#      side with no call, sentinels kept), --call-mix rows per agent type with
+#      call-kind shares (even split of a multi-tool call, tool uses unioned
+#      across a message's lines by tool_use id, `other` never dropped), the
+#      single-tool share and look-up-after-look-up input, no-number rows,
+#      a group_by(.ts) de-dup mutation control, classifier absent/broken
+#      (call_kinds_unreadable), --call-mix outside --per-item, and the
+#      classifier's documented mapping. pi_row / pi_rows_after view the first
+#      eight columns (pi_cut8) so the pins above keep checking those exactly.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -338,9 +348,15 @@ pi_run() {  # pi_run <sut> <args...> — stdout → PI_OUT, stderr → PI_ERR, r
   PI_OUT="$(bash "$sut" "$@" 2>"$PI/err")"; PI_RC=$?
   PI_ERR="$(cat "$PI/err")"
 }
-pi_row() { printf '%s\n' "$PI_OUT" | grep -F -- "$1" | head -1; }
+# pi_row / pi_rows_after cut every table row to its first eight columns (pi_cut8), so the pins
+# written before the model-call columns were appended keep checking exactly those columns and
+# their text; the *_full variants return whole rows (the new cells, and every "no number" check).
+pi_cut8() { awk -F'|' 'NF > 10 && /^\| / { s = ""; for (i = 1; i <= 9; i++) s = s $i "|"; print s; next } { print }'; }
+pi_row_full() { printf '%s\n' "$PI_OUT" | grep -F -- "$1" | head -1; }
+pi_row() { pi_row_full "$1" | pi_cut8; }
 # pi_rows_after <item row marker> — the item row and the ↳ rows under it
-pi_rows_after() { awk -v m="$1" 'index($0, m) {on=1; print; next} on && /^\| ↳/ {print; next} on {exit}' <<<"$PI_OUT"; }
+pi_rows_after_full() { awk -v m="$1" 'index($0, m) {on=1; print; next} on && /^\| ↳/ {print; next} on {exit}' <<<"$PI_OUT"; }
+pi_rows_after() { pi_rows_after_full "$1" | pi_cut8; }
 fmt_wall() { local s="$1"; if [ "$s" -ge 3600 ]; then echo "$((s/3600))h $(((s%3600)/60))m $((s%60))s"; else echo "$((s/60))m $((s%60))s"; fi; }
 
 echo "== PI1. --per-item: one row per item, phase rows under it, every token figure labelled real usage (AC1) =="
@@ -430,7 +446,7 @@ grep -qxF "| ↳ Drain 1 — READY | 10-14 10:01:00 → 10:20:00 | 19m 0s | 300 
   && ok "two owned drains ⇒ two Drain sub-rows, the second marked fix-now, each with its own usage" || no "drain rows: $(printf '%s\n' "$pi_b" | grep -F Drain)"
 
 echo "== PI6. --per-item: no resolvable transcript ⇒ exit 0, named no_transcripts reason, no number (AC4) =="
-pi_c="$(pi_rows_after '| **.supervisor/requirements/c.md** |')"
+pi_c="$(pi_rows_after_full '| **.supervisor/requirements/c.md** |')"
 [ "$PI_RC" -eq 0 ] && ok "exit 0 with an item that has no transcripts" || no "rc=$PI_RC"
 grep -q 'per-item: no_transcripts — .supervisor/requirements/c.md' <<<"$PI_ERR" && ok "stderr names no_transcripts for item c" || no "stderr: $PI_ERR"
 [ "$(printf '%s\n' "$pi_c" | wc -l | tr -d ' ')" = 1 ] && [ "$(printf '%s\n' "$pi_c" | sed 's/^| \*\*[^|]*\*\* //' | tr -cd '0-9')" = "" ] \
@@ -485,7 +501,7 @@ echo "== PI14. --per-item: a transcript with no usage record in the item window 
 PIQ="$PI/projects-nousage"; cp -R "$PIP" "$PIQ"
 printf '%s\n' '{"type":"user","timestamp":"2026-10-14T11:10:00Z","message":{"role":"user","content":"hi"}}' > "$PIQ/-fixture-proj/cccccccc-0000-4000-8000-000000000001.jsonl"
 pi_run "$SUT" --per-item "$PIF/run.md" --root "$PI/p" --projects-dir "$PIQ"
-pi_c="$(pi_rows_after '| **.supervisor/requirements/c.md** |')"
+pi_c="$(pi_rows_after_full '| **.supervisor/requirements/c.md** |')"
 [ "$PI_RC" -eq 0 ] && grep -qF 'per-item: no_usage_in_window — .supervisor/requirements/c.md (1 transcript file(s) read' <<<"$PI_ERR" \
   && [ "$(printf '%s\n' "$pi_c" | wc -l | tr -d ' ')" = 1 ] && [ "$(printf '%s\n' "$pi_c" | sed 's/^| \*\*[^|]*\*\* //' | tr -cd '0-9')" = "" ] \
   && grep -qF "| no usage in window |" <<<"$pi_c" \
@@ -493,7 +509,7 @@ pi_c="$(pi_rows_after '| **.supervisor/requirements/c.md** |')"
 # usage only OUTSIDE the item window (after c's park) is still no usage in the window
 printf '%s\n' '{"type":"assistant","timestamp":"2026-10-14T12:00:00Z","message":{"id":"msg_c_late","stop_reason":"end_turn","usage":{"input_tokens":9,"output_tokens":9}}}' >> "$PIQ/-fixture-proj/cccccccc-0000-4000-8000-000000000001.jsonl"
 pi_run "$SUT" --per-item "$PIF/run.md" --root "$PI/p" --projects-dir "$PIQ"
-pi_c="$(pi_rows_after '| **.supervisor/requirements/c.md** |')"
+pi_c="$(pi_rows_after_full '| **.supervisor/requirements/c.md** |')"
 grep -qF 'per-item: no_usage_in_window — .supervisor/requirements/c.md' <<<"$PI_ERR" \
   && [ "$(printf '%s\n' "$pi_c" | sed 's/^| \*\*[^|]*\*\* //' | tr -cd '0-9')" = "" ] \
   && ok "usage only outside pick → park ⇒ no_usage_in_window, no number" || no "out-of-window usage: err=$PI_ERR rows=$pi_c"
@@ -743,6 +759,133 @@ grep -qxF "| ↳ Build | 10-20 10:10:00 → 10:40:00 | 30m 0s | 200 (main 200) |
   && ok "the driver line never stands in for the Supervisor session (Build still ends at sf's pr_created hook row)" \
   || no "driver Build row: $(printf '%s\n' "$pi_d" | grep -F '↳ Build')"
 rm -rf "$PIN"
+
+echo "== PC1. model-call columns appended after the original eight: count, avg and first-call context (AC1) =="
+# Item a's window holds 8 main-thread calls (msg_a1..a7 in session 1, msg_a9 in session 2; msg_a1 is
+# written 3x and copied into session 2, still ONE call) and 2 agent calls (worker 500, code-reviewer 800).
+# avg main = 28210 / 8 = 3526 (rounded), agents = 1300 / 2 = 650; first call main = msg_a1 (1110),
+# agents = mean of each instance's first call (500, 800) = 650.
+pi_run "$SUT" --per-item "$PIF/run.md" --root "$PI/p" --projects-dir "$PIP"
+grep -qF "| Subagent tokens by type (real usage, context/output) | Model calls (main) | Avg context per call (main / agents) | First-call context (main / agents) |" <<<"$PI_OUT" \
+  && grep -qxF "|---|---|---|---|---|---|---|---|---|---|---|" <<<"$PI_OUT" \
+  && ok "header: the three model-call columns come after the original eight" || no "header: $(grep -F '| Item / phase' <<<"$PI_OUT")"
+[ "$(pi_row_full '| **.supervisor/requirements/a.md** |')" = "| **.supervisor/requirements/a.md** | 10-13 15:33:58 → 10-14 01:00:27 | 9h 26m 29s | 29510 (main 28210) | 289 (main 276) | 8 | 7000 | code-reviewer 800/8; worker 500/5 | 10 (main 8) | 3526 / 650 | 1110 / 650 |" ] \
+  && ok "item a: 10 calls (main 8), avg 3526 / 650, first call 1110 / 650" || no "item a full row: $(pi_row_full '| **.supervisor/requirements/a.md** |')"
+pi_af="$(pi_rows_after_full '| **.supervisor/requirements/a.md** |')"
+grep -qxF "| ↳ Launch Pad | 10-13 15:33:58 → 15:46:53 | 12m 55s | 1110 (main 1110) | 5 (main 5) | 1 | 1110 | — | 1 (main 1) | 1110 / — | 1110 / — |" <<<"$pi_af" \
+  && ok "the thrice-written msg_a1 (and its forked copy) is ONE call; a side with no call reads —" || no "Launch Pad full row: $(grep -F 'Launch Pad' <<<"$pi_af")"
+grep -qxF "| ↳ ↳ iter 1 | 10-13 16:27:01 → 17:07:58 | 40m 57s | 3900 (main 3100) | 39 (main 31) | 2 | 3000 | code-reviewer 800/8 | 3 (main 2) | 1550 / 800 | 3000 / 800 |" <<<"$pi_af" \
+  && ok "phase row: first-call main is the EARLIEST main call in the window (msg_a3 3000, not msg_a9 100 at 16:58)" || no "iter 1 full row: $(grep -F 'iter 1' <<<"$pi_af")"
+pi_bf="$(pi_rows_after_full '| **.supervisor/requirements/b.md** |')"
+grep -qxF "| ↳ ↳ after iter 1 (no iter line) | 10-14 09:40:00 → 10:00:00 | 20m 0s | no usage in window | no usage in window | no usage in window | — | — | — | — | — |" <<<"$pi_bf" \
+  && grep -qxF "| ↳ Build | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded |" <<<"$pi_bf" \
+  && ok "no usage in a phase window ⇒ — call cells; a not-recorded span keeps 'not recorded' in them" || no "b sentinel rows: $pi_bf"
+[ "$(pi_row_full '| **.supervisor/requirements/d.md** |')" = "| **.supervisor/requirements/d.md** | not picked | not recorded | not picked | not picked | not picked | not picked | not picked | not picked | not picked | not picked |" ] \
+  && ok "unpicked item d: the new cells read 'not picked' (no number)" || no "d full row: $(pi_row_full '| **.supervisor/requirements/d.md** |')"
+[ "$(pi_row_full '| **.supervisor/requirements/c.md** |')" = "| **.supervisor/requirements/c.md** | no transcripts | no transcripts | no transcripts | no transcripts | no transcripts | no transcripts | no transcripts | — | — | — |" ] \
+  && ok "no-transcript item c: call cells read — (AC5)" || no "c full row: $(pi_row_full '| **.supervisor/requirements/c.md** |')"
+grep -qF "Call mix" <<<"$PI_OUT" && no "a call-mix table printed without --call-mix" || ok "no --call-mix ⇒ no call-mix table"
+
+echo "== PC2. --call-mix: one row per item per agent type, kind shares of context, even split of a multi-tool call (AC2, AC4, AC6) =="
+# main (28210): msg_a1 1110 = Grep (line 2) + Read (line 3 and the fork copy, ONE tool_use id) ⇒ 555 each;
+# a2 2000 Bash grep, a3 3000 Glob, a9 100 Grep (look-up 5655 = 20.0%); a4 4000 `cd … && FIXTURE=1 bash
+# …/test-*.sh` (14.2%); a5 5000 git (17.7%); a6 6000 Edit (21.3%); a7 7000 no content (no tool, 24.8%).
+# worker (500): one call, three tool uses — a test script, an unknown command, an unknown tool ⇒ 1/3 tests, 2/3 other.
+pi_run "$SUT" --per-item "$PIF/run.md" --root "$PI/p" --projects-dir "$PIP" --call-mix
+[ "$PI_RC" -eq 0 ] && ok "--call-mix exits 0" || no "--call-mix rc=$PI_RC"
+grep -qxF "| Item | Agent type | Instances | Calls | Calls per instance | First-call context (mean) | look-up | read | tests/checks | edit/write | git/gh | wait/poll | agent | no tool | other |" <<<"$PI_OUT" \
+  && ok "call-mix header: kind columns in token-ledger-call-kinds.sh's call_kinds order" || no "call-mix header: $(grep -F '| Item | Agent type' <<<"$PI_OUT")"
+pc_mix="$(grep -F '| **.supervisor/requirements/a.md** | ' <<<"$PI_OUT" | grep -vF '| 10-13 ')"
+grep -qxF "| **.supervisor/requirements/a.md** | main | 2 | 8 | 4.0 | 605 | 20.0% | 2.0% | 14.2% | 21.3% | 17.7% | 0.0% | 0.0% | 24.8% | 0.0% |" <<<"$pc_mix" \
+  && ok "main row: 2 sessions, 8 calls, mean first call (1110+100)/2, msg_a1's union of two tool uses split evenly" || no "main mix row: $pc_mix"
+grep -qxF "| **.supervisor/requirements/a.md** | worker | 1 | 1 | 1.0 | 500 | 0.0% | 0.0% | 33.3% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 66.7% |" <<<"$pc_mix" \
+  && ok "worker row: a three-tool call splits 1/3 each; an unknown command and an unknown tool count as other, never dropped (AC6)" || no "worker mix row: $pc_mix"
+grep -qxF "| **.supervisor/requirements/a.md** | code-reviewer | 1 | 1 | 1.0 | 800 | 0.0% | 100.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |" <<<"$pc_mix" \
+  && [ "$(sed -n '2p' <<<"$pc_mix" | cut -d'|' -f3)" = " code-reviewer " ] \
+  && ok "agent rows after main, larger context first (code-reviewer 800 before worker 500)" || no "agent row order: $pc_mix"
+
+echo "== PC3. --call-mix: single-tool share and look-up-after-look-up input per item (AC3) =="
+# single-tool calls: a2 a3 a9 a4 a5 a6 r1 = 7 of 10. a3 (Glob) directly follows a2 (Bash grep) in session 1 ⇒ 3000;
+# a9 (Grep, session 2) follows a3 by timestamp but is the first call of ITS transcript ⇒ not counted.
+grep -qxF -- "- **.supervisor/requirements/a.md**: single-tool calls 7 of 10 (70.0%); a single-tool look-up directly after another single-tool look-up (same transcript): 3000 context tokens (10.2% of the item total 29510)" <<<"$PI_OUT" \
+  && ok "item a: 7 of 10 single-tool calls; 3000 context tokens on a look-up right after a look-up, per transcript" || no "item a mix line: $(grep -F -- '- **.supervisor/requirements/a.md**:' <<<"$PI_OUT")"
+
+echo "== PC4. --call-mix: an item with no number in the table gets one no-number call-mix row (AC5) =="
+pc_c="$(grep -F '| **.supervisor/requirements/c.md** | no transcripts | — |' <<<"$PI_OUT")"
+[ "$(printf '%s\n' "$pc_c" | wc -l | tr -d ' ')" = 1 ] && [ "$(sed 's/^| \*\*[^|]*\*\* //' <<<"$pc_c" | tr -cd '0-9')" = "" ] \
+  && ! grep -qF -- '- **.supervisor/requirements/c.md**:' <<<"$PI_OUT" \
+  && grep -q 'per-item: no_transcripts — .supervisor/requirements/c.md' <<<"$PI_ERR" \
+  && ok "item c: one call-mix row with no number, no summary line, no_transcripts unchanged on stderr" || no "c mix: '$pc_c' err=$PI_ERR"
+grep -qxF "| **.supervisor/requirements/d.md** | not picked | — | — | — | — | — | — | — | — | — | — | — | — | — |" <<<"$PI_OUT" \
+  && ok "unpicked item d: a 'not picked' call-mix row, every cell —" || no "d mix row: $(grep -F 'd.md** | not picked' <<<"$PI_OUT")"
+grep -qF "call_kinds_unreadable" <<<"$PI_ERR" && no "call_kinds_unreadable with the module beside the script" || ok "module readable ⇒ no call_kinds_unreadable"
+# an item whose window has no end (picked, then nothing): the item row is 'not recorded', and so is its call-mix row
+printf '# Automate Run: x\n## Queue\n- [x] q.md\n## Progress\n- 2026-10-15T00:59:00Z run created (session cccccccc-0000-4000-8000-00000000000a)\n- 2026-10-15T01:00:00Z picked q.md\n' > "$PI/res/run-open.md"
+pi_run "$SUT" --per-item "$PI/res/run-open.md" --root "$PI/res" --projects-dir "$PI/res/proj" --call-mix
+[ "$PI_RC" -eq 0 ] && grep -qxF "| **q.md** | not recorded | — | — | — | — | — | — | — | — | — | — | — | — | — |" <<<"$PI_OUT" \
+  && ! grep -qF -- '- **q.md**:' <<<"$PI_OUT" \
+  && ok "no item window end ⇒ one 'not recorded' call-mix row, no summary line" || no "open-window mix: $(grep -F '| **q.md** |' <<<"$PI_OUT")"
+
+echo "== PC5. MUTATION CONTROL: de-duplicating by timestamp instead of message.id changes the call count (AC4) =="
+PIM="$(mktemp -d)"
+cp "$SUT" "$HERE/phase-timing.sh" "$HERE/progress-line-match.sh" "$HERE/token-ledger-call-kinds.sh" "$PIM/"
+sed -i.bak 's/^def dedup_by_msg_id: group_by(\.id)/def dedup_by_msg_id: group_by(.ts)/' "$PIM/read-token-ledger.sh"
+if bash -n "$PIM/read-token-ledger.sh" 2>/dev/null && ! diff -q "$PIM/read-token-ledger.sh" "$SUT" >/dev/null 2>&1; then
+  pi_run "$PIM/read-token-ledger.sh" --per-item "$PIF/run.md" --root "$PI/p" --projects-dir "$PIP"
+  case "$(pi_row_full '| **.supervisor/requirements/a.md** |')" in
+    *"| 10 (main 8) |"*) no "mutation control REFUTED: the group_by(.ts) mutant still counts 10 (main 8)" ;;
+    *"| **.supervisor/requirements/a.md** |"*) ok "mutation control: grouping by timestamp counts msg_a1 more than once — the call count is pinned to the message.id de-dup" ;;
+    *) no "mutation control inconclusive: $(pi_row_full '| **.supervisor/requirements/a.md** |')" ;;
+  esac
+else
+  no "mutation control: could not build the group_by(.ts) mutant"
+fi
+rm -rf "$PIM"
+
+echo "== PC6. --call-mix fail SAFE: classifier absent or broken ⇒ call_kinds_unreadable, tables print, no share (AC7) =="
+for pc_case in absent broken; do
+  PIM="$(mktemp -d)"
+  cp "$SUT" "$HERE/phase-timing.sh" "$HERE/progress-line-match.sh" "$PIM/"
+  [ "$pc_case" = broken ] && printf '%s\n' "CALL_KIND_JQ='def call_kind: ;'" > "$PIM/token-ledger-call-kinds.sh"
+  pi_run "$PIM/read-token-ledger.sh" --per-item "$PIF/run.md" --root "$PI/p" --projects-dir "$PIP" --call-mix
+  pc_main="$(grep -F '| **.supervisor/requirements/a.md** | main |' <<<"$PI_OUT")"
+  { [ "$PI_RC" -eq 0 ] && grep -qF 'per-item: call_kinds_unreadable — ' <<<"$PI_ERR" \
+      && [ "$(pi_row_full '| **.supervisor/requirements/a.md** | 10-13')" = "| **.supervisor/requirements/a.md** | 10-13 15:33:58 → 10-14 01:00:27 | 9h 26m 29s | 29510 (main 28210) | 289 (main 276) | 8 | 7000 | code-reviewer 800/8; worker 500/5 | 10 (main 8) | 3526 / 650 | 1110 / 650 |" ] \
+      && [ "$pc_main" = "| **.supervisor/requirements/a.md** | main | 2 | 8 | 4.0 | 605 | not shown (call_kinds_unreadable) |" ] \
+      && grep -qxF "| Item | Agent type | Instances | Calls | Calls per instance | First-call context (mean) | Call-kind shares |" <<<"$PI_OUT" \
+      && grep -qF "(same transcript): not shown (call_kinds_unreadable)" <<<"$PI_OUT"; } \
+    && ok "classifier $pc_case ⇒ exit 0, call_kinds_unreadable named, both tables print, no call-kind share shown" \
+    || no "classifier $pc_case: rc=$PI_RC err='$(grep -F call_kinds <<<"$PI_ERR")' main='$pc_main'"
+  rm -rf "$PIM"
+done
+pi_run "$SUT" --per-item "$PI/nope.md" --root "$PI/p" --projects-dir "$PIP" --call-mix
+[ "$PI_RC" -eq 0 ] && [ -z "$PI_OUT" ] && grep -q 'per-item: run_file_unreadable' <<<"$PI_ERR" \
+  && ok "unreadable run file with --call-mix ⇒ exit 0, no table, run_file_unreadable" || no "missing run file + --call-mix: rc=$PI_RC out='$PI_OUT' err='$PI_ERR'"
+
+echo "== PC7. --call-mix belongs to --per-item: with --session / --run-id it is a usage error =="
+for pc_m in "--session sa" "--run-id run"; do
+  # shellcheck disable=SC2086
+  pc_err="$(bash "$SUT" $pc_m --root "$PI/p" --call-mix 2>&1 >/dev/null)"; pc_rc=$?
+  [ "$pc_rc" -eq 1 ] && grep -qF "usage: read-token-ledger.sh" <<<"$pc_err" && ok "$pc_m --call-mix ⇒ usage, exit 1" || no "$pc_m --call-mix: rc=$pc_rc err=$pc_err"
+done
+
+echo "== PC8. the classifier: tool names and Bash command text map to the documented kinds =="
+pc_ck="$(. "$HERE/token-ledger-call-kinds.sh" && jq -r "$CALL_KIND_JQ"' .[] | call_kind' <<'JSON'
+[{"name":"Bash","input":{"command":"P=/x; cd $P && grep -rn foo ."}},
+ {"name":"Bash","input":{"command":"FOO=1 bash scripts/ci-local.sh --affected > f 2>&1"}},
+ {"name":"Bash","input":{"command":"bash selvedge/tests/run.sh"}},
+ {"name":"Bash","input":{"command":"until grep -q rc= f; do sleep 10; done"}},
+ {"name":"Bash","input":{"command":"git log --oneline -3"}},
+ {"name":"Bash","input":{"command":"sed -n 1,20p x"}},
+ {"name":"Bash","input":{"command":"sed -i.bak s/a/b/ x"}},
+ {"name":"Bash","input":{"command":"frobnicate --all"}},
+ {"name":"Read"}, {"name":"Glob"}, {"name":"Write"}, {"name":"Agent"}, {"name":"Monitor"}, {"name":"Skill"}, "not an object"]
+JSON
+)"
+[ "$(printf '%s' "$pc_ck" | tr '\n' ',')" = "look-up,tests/checks,tests/checks,wait/poll,git/gh,read,edit/write,other,read,look-up,edit/write,agent,wait/poll,other,other" ] \
+  && ok "call_kind: look-up / tests (by name and by tests/ dir) / wait / git / read / edit / other for Bash; tool names; junk ⇒ other" \
+  || no "call_kind: $(printf '%s' "$pc_ck" | tr '\n' ',')"
+[ -x /bin/bash ] && { /bin/bash -n "$HERE/token-ledger-call-kinds.sh" 2>/dev/null && ok "/bin/bash -n token-ledger-call-kinds.sh" || no "token-ledger-call-kinds.sh does not parse under /bin/bash"; }
 
 echo "== PI11. existing modes unchanged by the per-item flags (AC5) =="
 mr_out="$(bash "$SUT" --session sa --root "$PI/p" --projects-dir "$PIP")"
