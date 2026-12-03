@@ -1,5 +1,9 @@
 ---
 description: Catch up / hand off in 2 minutes — a unified, read-only digest (decision · why · tried/rejected · current state · provenance, with freshness) over the plugin's continuity surfaces
+effect: local-write
+needs: [git, jq]
+exclusive: false
+flags: [--publish]
 ---
 
 > **Read-only on your work; writes only a derived digest.** `/handoff` reads the continuity surfaces the plugin already wrote (`.supervisor/jobs/`, `.supervisor/autonomous/`, `.supervisor/automate/`, `.supervisor/state.md`, plus verified project memory / lessons via the sanctioned `read-project-memory.sh` / `read-lessons.sh` readers) and writes a derived digest to `.supervisor/handoff/digest.md` (gitignored). It touches no code, no agent, no state-of-truth surface, sends nothing anywhere, and always exits 0.

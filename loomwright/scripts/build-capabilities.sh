@@ -377,14 +377,202 @@ jq -R -s --arg us "$US" --arg plugin "$PLUGIN_NAME" --argjson rules "$PRIMARY_RU
                       else ($rules[$blocks | join(",")] // null) end)})
   | sort_by(.name)' "$tmpd/agents.tsv" > "$tmpd/agents.json" || exit 1
 
-# commands[] — file stem + first line of the frontmatter description.
+# ---------------------------------------------------------------------------------------------------
+# commands[] — file stem + first line of the frontmatter description, plus the host-facing detail
+# every command declares in its own frontmatter (all REQUIRED except subcommands/flags/effect_by):
+#   effect: read | local-write | outward   the MOST consequential class any mode of the command has
+#   needs: [a, b]                          hard requirements: tool names (lower-case) or env names
+#                                          (UPPER_CASE); `[]` = none beyond the host
+#   exclusive: true | false                true = one run per checkout (takes the run lock)
+#   subcommands: [a, b]  flags: [--a]      declared surface; each token must appear in the doc body
+#   effect_by: {key: class, ...}           per-mode class; key = a declared subcommand or flag, or
+#                                          `default` (the bare invocation); never above `effect`
+# Lists and the map are YAML flow style on ONE line. Fail-CLOSED: a missing required key, an off-enum
+# value, a value in another form, an undeclared effect_by key, an effect_by class above `effect`, or a
+# declared subcommand/flag the command's doc never mentions exits 1 naming the file.
+# ---------------------------------------------------------------------------------------------------
+eff_rank() { case "$1" in read) echo 0 ;; local-write) echo 1 ;; outward) echo 2 ;; *) echo -1 ;; esac; }
+# flow_list FILE KEY — prints the items of a one-line `[a, b]` value, one per line; returns 3 when the
+# key is present in another form (never parsed as a guess).
+flow_list() {
+  local v; v="$(fmval "$1" "$2")"
+  case "$v" in \[*\]) ;; *) return 3 ;; esac
+  v="${v#\[}"; v="${v%\]}"
+  printf '%s\n' "$v" | tr ',' '\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | grep -v '^$' || true
+}
+cmd_fail() { echo "build-capabilities: commands/$1: $2" >&2; exit 1; }
 : > "$tmpd/commands.tsv"
 while IFS= read -r rel; do
-  printf '%s%s%s\n' "${rel%.md}" "$US" "$(fmval "$ROOT/commands/$rel" description)" >> "$tmpd/commands.tsv"
+  f="$ROOT/commands/$rel"
+  fm="$(frontmatter "$f")"
+  has() { grep -qE "^$1:" <<<"$fm"; }
+  for k in effect needs exclusive; do has "$k" || cmd_fail "$rel" "missing required frontmatter key '$k'"; done
+  eff="$(fmval "$f" effect)"
+  [ "$(eff_rank "$eff")" -ge 0 ] || cmd_fail "$rel" "effect '$eff' is not one of read|local-write|outward"
+  excl="$(fmval "$f" exclusive)"
+  case "$excl" in true|false) ;; *) cmd_fail "$rel" "exclusive '$excl' is not true|false" ;; esac
+  needs="$(flow_list "$f" needs)" || cmd_fail "$rel" "needs is not a one-line [a, b] list"
+  while IFS= read -r n; do
+    [ -n "$n" ] || continue
+    grep -qE '^([a-z][a-z0-9._-]*|[A-Z][A-Z0-9_]*)$' <<<"$n" || cmd_fail "$rel" "needs entry '$n' is neither a tool name nor an ENV_NAME"
+  done <<<"$needs"
+  # The doc body = the file after its frontmatter, plus every split part it points at with a
+  # `<!-- split:begin <path> -->` marker (a part's text IS the command's doc; a missing part fails closed).
+  body="$(awk 'NR == 1 && $0 == "---" { fm = 1; next } fm { if ($0 == "---") fm = 0; next } { print }' "$f")"
+  while IFS= read -r part; do
+    [ -n "$part" ] || continue
+    [ -f "$ROOT/commands/$part" ] || cmd_fail "$rel" "split part '$part' does not exist"
+    body="$body
+$(cat "$ROOT/commands/$part")"
+  done < <(printf '%s\n' "$body" | sed -nE 's/^<!-- split:begin ([^ ]+) -->$/\1/p')
+  subs=""; flags=""
+  if has subcommands; then subs="$(flow_list "$f" subcommands)" || cmd_fail "$rel" "subcommands is not a one-line [a, b] list"; fi
+  if has flags; then flags="$(flow_list "$f" flags)" || cmd_fail "$rel" "flags is not a one-line [a, b] list"; fi
+  while IFS= read -r s; do
+    [ -n "$s" ] || continue
+    grep -qE '^[a-z][a-z0-9-]*$' <<<"$s" || cmd_fail "$rel" "subcommand '$s' is not a bare lower-case word"
+    grep -qwF -- "$s" <<<"$body" || cmd_fail "$rel" "declared subcommand '$s' never appears in the command doc"
+  done <<<"$subs"
+  while IFS= read -r s; do
+    [ -n "$s" ] || continue
+    grep -qE '^--?[a-z][a-z0-9-]*$' <<<"$s" || cmd_fail "$rel" "flag '$s' is not a -/-- option"
+    grep -qE -- "(^|[^a-z0-9-])$s([^a-z0-9-]|\$)" <<<"$body" || cmd_fail "$rel" "declared flag '$s' never appears in the command doc"
+  done <<<"$flags"
+  eby=""
+  if has effect_by; then
+    v="$(fmval "$f" effect_by)"
+    case "$v" in \{*\}) ;; *) cmd_fail "$rel" "effect_by is not a one-line {key: class, ...} map" ;; esac
+    v="${v#\{}"; v="${v%\}}"
+    while IFS= read -r pair; do
+      pair="$(printf '%s' "$pair" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+      [ -n "$pair" ] || continue
+      case "$pair" in *": "*) ;; *) cmd_fail "$rel" "effect_by entry '$pair' is not 'key: class'" ;; esac
+      k="${pair%%: *}"; c="${pair#*: }"
+      { [ "$k" = default ] || grep -qxF -- "$k" <<<"$subs
+$flags"; } \
+        || cmd_fail "$rel" "effect_by key '$k' is not a declared subcommand or flag (or default)"
+      [ "$(eff_rank "$c")" -ge 0 ] || cmd_fail "$rel" "effect_by '$k' class '$c' is not one of read|local-write|outward"
+      [ "$(eff_rank "$c")" -le "$(eff_rank "$eff")" ] || cmd_fail "$rel" "effect_by '$k' is '$c', above the command's effect '$eff'"
+      eby="$eby$k=$c,"
+    done < <(printf '%s\n' "$v" | tr ',' '\n')
+  fi
+  join() { printf '%s\n' "$1" | grep -v '^$' | paste -s -d, -; }
+  printf '%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s\n' "${rel%.md}" "$US" "$(fmval "$f" description)" "$US" "$eff" "$US" \
+    "$(join "$needs")" "$US" "$excl" "$US" "$(join "$subs")" "$US" "$(join "$flags")" "$US" "$eby" >> "$tmpd/commands.tsv"
 done < <(sorted_glob "$ROOT/commands" '*.md')
-jq -R -s --arg us "$US" 'split("\n") | map(select(length > 0) | split($us)
-  | {name: .[0], description: (if (.[1] // "") == "" then null else .[1] end)}) | sort_by(.name)' \
+jq -R -s --arg us "$US" '
+  def csv: split(",") | map(select(length > 0));
+  split("\n") | map(select(length > 0) | split($us)
+  | {name: .[0], description: (if (.[1] // "") == "" then null else .[1] end),
+     effect: .[2], needs: (.[3] | csv | unique), exclusive: (.[4] == "true"),
+     subcommands: (.[5] | csv | unique), flags: (.[6] | csv | unique),
+     effect_by: (.[7] | csv | map(capture("^(?<k>[^=]+)=(?<v>.*)$") | {key: .k, value: .v}) | from_entries)})
+  | sort_by(.name)' \
   "$tmpd/commands.tsv" > "$tmpd/commands.json" || exit 1
+
+# ---------------------------------------------------------------------------------------------------
+# reports[] / actions[] / signals[] — copied from the hand-written registry docs/host-surfaces.json
+# after a fail-CLOSED validation (contract: docs/CAPABILITIES_CONTRACT.md §"reports[] / actions[] /
+# signals[]"). A token is "in a script" when it occurs in the script or in any file of its sibling
+# `<stem>.d/` directory (where automate-helpers.sh keeps its subcommands). Field paths are dotted;
+# `[]` marks an array; every segment must occur as a whole word in the report's `emitter` (the file that
+# builds AND documents that output) — an honest limit: a word match, not a parse of the output.
+# Kernel limits are pinned here, not left to the registry: an action passing --force-unlock or invoking
+# guard-backstop.sh must be manual_only, and one invoking gate-eval (the merge) must be never_from_host.
+# ---------------------------------------------------------------------------------------------------
+REGISTRY="$ROOT/docs/host-surfaces.json"
+reg_fail() { echo "build-capabilities: docs/host-surfaces.json: $1" >&2; exit 1; }
+[ -f "$REGISTRY" ] || reg_fail "required source missing"
+jq -e 'type == "object"' "$REGISTRY" >/dev/null 2>&1 || reg_fail "does not parse as a JSON object"
+shape="$(jq -r '
+  def str: type == "string" and length > 0;
+  def strs: type == "array" and all(.[]; type == "string" and length > 0);
+  def eff: . == "read" or . == "local-write" or . == "outward";
+  def path: str and test("^[A-Za-z_][A-Za-z0-9_]*(\\[\\])?(\\.[A-Za-z_][A-Za-z0-9_]*(\\[\\])?)*$");
+  def dup($xs): ($xs | group_by(.) | map(select(length > 1) | .[0]));
+  [ (["reports", "actions", "signals"][] as $k | select((.[$k] | type) != "array") | "\($k) is not an array"),
+    ((.reports // [])[] | select(
+       ((.id | str) and (.id | test("^[a-z0-9-]+$")) and (.script | str) and (.emitter | str) and (.args | strs)
+        and (.schema_version == null or (.schema_version | type == "number" and . == floor))
+        and (.approx_runtime_s | type == "number" and . >= 0) and (.background | type == "boolean")) | not)
+     | "report \(.id // "?") has a missing or ill-typed field"),
+    ((.actions // [])[] | select(
+       ((.id | str) and (.id | test("^[a-z0-9-]+$")) and (.script | str) and (.args | strs)
+        and (.takes == null or ((.takes | type == "object") and (.takes.report | str) and (.takes.field | path)))
+        and (.refuses | strs) and (.refuses | length > 0) and (.effect | eff)
+        and ([.owner_answer_required, .manual_only, .never_from_host] | all(type == "boolean"))) | not)
+     | "action \(.id // "?") has a missing or ill-typed field"),
+    ((.actions // [])[] | select(.never_from_host and (.manual_only | not)) | "action \(.id) is never_from_host but not manual_only"),
+    ((.signals // [])[] | select(
+       ((.id | str) and (.report | str) and (.field | path)
+        and (.condition | type == "object") and (.condition.op | IN(">", ">=", "==", "!=", "startswith"))
+        and (.condition.value | type | IN("number", "string", "boolean"))
+        and (.resolved_by | type == "object") and (.resolved_by.kind | IN("command", "action", "script"))
+        and (.resolved_by.ref | str) and ((.resolved_by.args // []) | strs)) | not)
+     | "signal \(.id // "?") has a missing or ill-typed field"),
+    (dup([(.reports // [])[].id]) | .[] | "duplicate report id \(.)"),
+    (dup([(.actions // [])[].id]) | .[] | "duplicate action id \(.)"),
+    (dup([(.signals // [])[].id]) | .[] | "duplicate signal id \(.)"),
+    ((.reports // [])[] | select((.approx_runtime_s | type) == "number" and .approx_runtime_s >= 5 and .background != true)
+     | "report \(.id) runs ~\(.approx_runtime_s) s, so it must be background")
+  ] | .[]' "$REGISTRY" 2>/dev/null)" || reg_fail "shape check did not run"
+[ -z "$shape" ] || reg_fail "$(printf '%s' "$shape" | head -n1)"
+# in_script SCRIPT TOKEN — TOKEN occurs literally in SCRIPT or a file of its `<stem>.d/` directory.
+in_script() {
+  local d="${1%.*}.d"
+  grep -qF -- "$2" "$1" && return 0
+  [ -d "$d" ] && grep -rqF -- "$2" "$d" 2>/dev/null
+}
+# path_in FIELD FILE — every dotted segment of FIELD (`[]` stripped) is a whole word in FILE.
+path_in() {
+  local seg
+  for seg in $(printf '%s' "$1" | tr '.' ' ' | sed 's/\[\]//g'); do grep -qwF -- "$seg" "$2" || return 1; done
+}
+check_script() { # check_script KIND ID SCRIPT ARGS(newline-separated)
+  case "$3" in scripts/*) ;; *) reg_fail "$1 $2: script '$3' is not under scripts/" ;; esac
+  [ -f "$ROOT/$3" ] || reg_fail "$1 $2: script '$3' does not exist"
+  while IFS= read -r a; do
+    [ -n "$a" ] || continue
+    in_script "$ROOT/$3" "$a" || reg_fail "$1 $2: argument '$a' does not appear in $3"
+  done <<<"$4"
+}
+while IFS="$US" read -r id script emitter sv args; do
+  check_script report "$id" "$script" "$(printf '%s' "$args" | tr ',' '\n')"
+  [ -f "$ROOT/$emitter" ] || reg_fail "report $id: emitter '$emitter' does not exist"
+  found="$(grep -oE 'schema_version"?[[:space:]]*:[[:space:]]*[0-9]+' "$ROOT/$emitter" | grep -oE '[0-9]+$' | env LC_ALL=C sort -u | paste -s -d, -)"
+  [ "$found" = "$sv" ] || { [ "$sv" = null ] && [ -z "$found" ]; } \
+    || reg_fail "report $id: declares schema_version $sv but $emitter emits '${found:-none}'"
+done < <(jq -r --arg us "$US" '.reports[] | [.id, .script, .emitter, (.schema_version // "null" | tostring), (.args | join(","))] | join($us)' "$REGISTRY")
+emitter_of() { jq -r --arg r "$1" '.reports[] | select(.id == $r) | .emitter' "$REGISTRY"; }
+while IFS="$US" read -r id script args treport tfield nfh mo; do
+  check_script action "$id" "$script" "$(printf '%s' "$args" | tr ',' '\n')"
+  case ",$args," in *,--force-unlock,*) [ "$mo" = true ] || reg_fail "action $id: passes --force-unlock, so it must be manual_only" ;; esac
+  [ "${script##*/}" != guard-backstop.sh ] || [ "$mo" = true ] || reg_fail "action $id: restores protected files (guard-backstop.sh), so it must be manual_only"
+  case ",$args," in *,gate-eval,*) [ "$nfh" = true ] || reg_fail "action $id: invokes the merge gate (gate-eval), so it must be never_from_host" ;; esac
+  if [ -n "$treport" ]; then
+    em="$(emitter_of "$treport")"; [ -n "$em" ] || reg_fail "action $id: takes from unknown report '$treport'"
+    path_in "$tfield" "$ROOT/$em" || reg_fail "action $id: field '$tfield' is not in report $treport's documented output ($em)"
+  fi
+done < <(jq -r --arg us "$US" '.actions[] | [.id, .script, (.args | join(",")), (.takes.report // ""), (.takes.field // ""),
+          (.never_from_host | tostring), (.manual_only | tostring)] | join($us)' "$REGISTRY")
+while IFS="$US" read -r id report field kind ref args; do
+  em="$(emitter_of "$report")"; [ -n "$em" ] || reg_fail "signal $id: unknown report '$report'"
+  path_in "$field" "$ROOT/$em" || reg_fail "signal $id: field '$field' is not in report $report's documented output ($em)"
+  case "$kind" in
+    command)
+      cj="$(jq -c --arg n "$ref" '.[] | select(.name == $n)' "$tmpd/commands.json")"
+      [ -n "$cj" ] || reg_fail "signal $id: resolving command '/$ref' does not exist"
+      for a in $(printf '%s' "$args" | tr ',' ' '); do
+        jq -e --arg a "$a" '(.flags + .subcommands) | index($a)' <<<"$cj" >/dev/null \
+          || reg_fail "signal $id: '$a' is not a declared flag or subcommand of /$ref"
+      done ;;
+    action) jq -e --arg a "$ref" '.actions | any(.id == $a)' "$REGISTRY" >/dev/null || reg_fail "signal $id: resolving action '$ref' does not exist" ;;
+    script) check_script signal "$id" "$ref" "$(printf '%s' "$args" | tr ',' '\n')" ;;
+  esac
+done < <(jq -r --arg us "$US" '.signals[] | [.id, .report, .field, .resolved_by.kind, .resolved_by.ref, ((.resolved_by.args // []) | join(","))] | join($us)' "$REGISTRY")
+jq -S '{reports: (.reports | sort_by(.id)), actions: (.actions | sort_by(.id)),
+        signals: (.signals | sort_by(.id) | map(.resolved_by.args //= []))}' "$REGISTRY" > "$tmpd/surfaces.json" \
+  || reg_fail "copy failed"
 
 # skills[] — frontmatter name, else the directory name.
 : > "$tmpd/skills.tsv"
@@ -582,7 +770,7 @@ jq -n -S \
   --argjson v "$CONTRACT_SCHEMA_VERSION" --arg pn "$PLUGIN_NAME" --arg pv "$PLUGIN_VERSION" \
   --slurpfile agents "$tmpd/agents.json" --slurpfile commands "$tmpd/commands.json" \
   --slurpfile skills "$tmpd/skills.json" --slurpfile schemas "$tmpd/schemas.json" \
-  --slurpfile hooks "$tmpd/hooks.json" \
+  --slurpfile hooks "$tmpd/hooks.json" --slurpfile surfaces "$tmpd/surfaces.json" \
   --arg hsenv "$HOST_VAR" --arg hssd "$HOST_STATE_VAR" --arg hseff "$HOST_EFFECT" '
   {contract_schema_version: $v,
    generated_by: "loomwright/scripts/build-capabilities.sh",
@@ -590,6 +778,7 @@ jq -n -S \
    plugin_version: $pv,
    agents: $agents[0], commands: $commands[0], skills: $skills[0],
    result_schemas: $schemas[0], hooks: $hooks[0],
+   reports: $surfaces[0].reports, actions: $surfaces[0].actions, signals: $surfaces[0].signals,
    host_switch: {env: $hsenv, state_dir_env: $hssd, effect: $hseff}}' > "$tmpd/capabilities.json" || { echo "build-capabilities: assembly failed" >&2; exit 1; }
 
 if [ "$CHECK" -eq 1 ]; then

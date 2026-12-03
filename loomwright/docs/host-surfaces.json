@@ -1,0 +1,338 @@
+{
+  "_comment": "Hand-written SOURCE for the reports[] / actions[] / signals[] sections of loomwright/capabilities.json. build-capabilities.sh validates every entry fail-closed and copies the result; never edit capabilities.json by hand. Field meanings and the checks run: docs/CAPABILITIES_CONTRACT.md. approx_runtime_s values are measured (see the contract doc), never guessed.",
+  "reports": [
+    {
+      "id": "backlog",
+      "script": "scripts/automate-helpers.sh",
+      "args": [
+        "backlog",
+        "--json"
+      ],
+      "emitter": "scripts/automate-helpers.d/backlog.sh",
+      "schema_version": 1,
+      "approx_runtime_s": 122,
+      "background": true
+    },
+    {
+      "id": "backlog-verify-list",
+      "script": "scripts/automate-helpers.sh",
+      "args": [
+        "backlog",
+        "--verify-list",
+        "--json"
+      ],
+      "emitter": "scripts/automate-helpers.d/backlog.sh",
+      "schema_version": 1,
+      "approx_runtime_s": 175,
+      "background": true
+    },
+    {
+      "id": "janitor",
+      "script": "scripts/janitor-report.sh",
+      "args": [
+        "--json"
+      ],
+      "emitter": "scripts/janitor-report.sh",
+      "schema_version": 1,
+      "approx_runtime_s": 190,
+      "background": true
+    },
+    {
+      "id": "loop-evidence",
+      "script": "scripts/build-loop-evidence.sh",
+      "args": [
+        "--jsonl"
+      ],
+      "emitter": "scripts/build-loop-evidence.sh",
+      "schema_version": null,
+      "approx_runtime_s": 35,
+      "background": true
+    },
+    {
+      "id": "feature-scorecard",
+      "script": "scripts/build-feature-scorecard.sh",
+      "args": [
+        "--json"
+      ],
+      "emitter": "scripts/build-feature-scorecard.sh",
+      "schema_version": 1,
+      "approx_runtime_s": 3,
+      "background": false
+    },
+    {
+      "id": "curation-status",
+      "script": "scripts/curation-status.sh",
+      "args": [
+        "status",
+        "--json"
+      ],
+      "emitter": "scripts/curation-status.sh",
+      "schema_version": 2,
+      "approx_runtime_s": 8,
+      "background": true
+    },
+    {
+      "id": "machine-load",
+      "script": "scripts/machine-load.sh",
+      "args": [
+        "--json"
+      ],
+      "emitter": "scripts/machine-load.sh",
+      "schema_version": null,
+      "approx_runtime_s": 0,
+      "background": false
+    }
+  ],
+  "actions": [
+    {
+      "id": "janitor-act",
+      "script": "scripts/janitor-report.sh",
+      "args": [
+        "act",
+        "--confirm"
+      ],
+      "takes": {
+        "report": "janitor",
+        "field": "groups[].rows[].id"
+      },
+      "refuses": [
+        "a row id that is not in a fresh re-read of its group (unknown, gone, or its identity changed since the report)",
+        "a row whose action is none",
+        "any row when --report is passed or CI is set (prints one report-only line, acts on nothing)"
+      ],
+      "effect": "local-write",
+      "owner_answer_required": true,
+      "manual_only": false,
+      "never_from_host": false
+    },
+    {
+      "id": "janitor-force-unlock",
+      "script": "scripts/janitor-report.sh",
+      "args": [
+        "act",
+        "--confirm",
+        "--force-unlock"
+      ],
+      "takes": {
+        "report": "janitor",
+        "field": "groups[].rows[].id"
+      },
+      "refuses": [
+        "a row whose alt_action is not force-unlock",
+        "a row that is not in a fresh re-read of its group"
+      ],
+      "effect": "local-write",
+      "owner_answer_required": true,
+      "manual_only": true,
+      "never_from_host": false
+    },
+    {
+      "id": "backlog-stamp",
+      "script": "scripts/automate-helpers.sh",
+      "args": [
+        "backlog-stamp",
+        "--confirm"
+      ],
+      "takes": {
+        "report": "backlog-verify-list",
+        "field": "items[].item"
+      },
+      "refuses": [
+        "an item already done",
+        "a path outside .supervisor/requirements/",
+        "an absolute home path",
+        "any write without --confirm"
+      ],
+      "effect": "local-write",
+      "owner_answer_required": true,
+      "manual_only": false,
+      "never_from_host": false
+    },
+    {
+      "id": "followup-bundle",
+      "script": "scripts/automate-helpers.sh",
+      "args": [
+        "followup-bundle",
+        "--confirm",
+        "--into"
+      ],
+      "takes": {
+        "report": "backlog",
+        "field": "items[].path"
+      },
+      "refuses": [
+        "a draft that is not a regular file directly under proposed/ named *--dismissed-*.md whose first Decision is follow-up",
+        "an --into target outside .supervisor/requirements/, inside proposed/, or already existing",
+        "any write without --confirm"
+      ],
+      "effect": "local-write",
+      "owner_answer_required": true,
+      "manual_only": false,
+      "never_from_host": false
+    },
+    {
+      "id": "merge-pr",
+      "script": "scripts/automate-helpers.sh",
+      "args": [
+        "gate-eval"
+      ],
+      "takes": null,
+      "refuses": [
+        "any PR unless all seven trusted-merge conditions hold (fail-closed park), and any ctx.json carrying a gate-owned key"
+      ],
+      "effect": "outward",
+      "owner_answer_required": false,
+      "manual_only": true,
+      "never_from_host": true
+    },
+    {
+      "id": "run-lock-force-unlock",
+      "script": "scripts/run-lock.sh",
+      "args": [
+        "release",
+        "--force-unlock"
+      ],
+      "takes": null,
+      "refuses": [
+        "a lock whose holder is still alive"
+      ],
+      "effect": "local-write",
+      "owner_answer_required": true,
+      "manual_only": true,
+      "never_from_host": false
+    },
+    {
+      "id": "guard-restore",
+      "script": "scripts/guard-backstop.sh",
+      "args": [
+        "restore"
+      ],
+      "takes": null,
+      "refuses": [
+        "anything but the exact restore command a backstop block reason named"
+      ],
+      "effect": "local-write",
+      "owner_answer_required": true,
+      "manual_only": true,
+      "never_from_host": false
+    }
+  ],
+  "signals": [
+    {
+      "id": "follow-up-drafts-waiting",
+      "report": "backlog",
+      "field": "totals.follow_up",
+      "condition": {
+        "op": ">",
+        "value": 0
+      },
+      "resolved_by": {
+        "kind": "action",
+        "ref": "followup-bundle"
+      }
+    },
+    {
+      "id": "merged-but-unstamped",
+      "report": "backlog",
+      "field": "totals.merged_unstamped",
+      "condition": {
+        "op": ">",
+        "value": 0
+      },
+      "resolved_by": {
+        "kind": "command",
+        "ref": "backlog",
+        "args": [
+          "--verify"
+        ]
+      }
+    },
+    {
+      "id": "unknown-items",
+      "report": "backlog",
+      "field": "totals.unknown",
+      "condition": {
+        "op": ">",
+        "value": 0
+      },
+      "resolved_by": {
+        "kind": "command",
+        "ref": "backlog",
+        "args": [
+          "--unknown"
+        ]
+      }
+    },
+    {
+      "id": "janitor-actionable",
+      "report": "janitor",
+      "field": "summary.actionable",
+      "condition": {
+        "op": ">",
+        "value": 0
+      },
+      "resolved_by": {
+        "kind": "action",
+        "ref": "janitor-act"
+      }
+    },
+    {
+      "id": "dreaming-ready",
+      "report": "curation-status",
+      "field": "commands.dreaming.ready",
+      "condition": {
+        "op": "==",
+        "value": "yes"
+      },
+      "resolved_by": {
+        "kind": "command",
+        "ref": "dreaming",
+        "args": []
+      }
+    },
+    {
+      "id": "insights-ready",
+      "report": "curation-status",
+      "field": "commands.insights.ready",
+      "condition": {
+        "op": "==",
+        "value": "yes"
+      },
+      "resolved_by": {
+        "kind": "command",
+        "ref": "insights",
+        "args": []
+      }
+    },
+    {
+      "id": "postmortems-pending",
+      "report": "curation-status",
+      "field": "commands.pr_postmortem.pending",
+      "condition": {
+        "op": ">",
+        "value": 0
+      },
+      "resolved_by": {
+        "kind": "command",
+        "ref": "pr-postmortem",
+        "args": []
+      }
+    },
+    {
+      "id": "scorecard-review-verdicts",
+      "report": "feature-scorecard",
+      "field": "features[].verdict",
+      "condition": {
+        "op": "startswith",
+        "value": "review:"
+      },
+      "resolved_by": {
+        "kind": "command",
+        "ref": "propose",
+        "args": [
+          "--from-scorecard"
+        ]
+      }
+    }
+  ]
+}

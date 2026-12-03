@@ -1,5 +1,8 @@
 ---
 description: Read-only post-hoc analysis of an existing PR — categorize each evidenced review round into one of 6 root-cause classes, attribute it to a flow stage, print a root-cause report, and append one fail-safe trend line to .supervisor/postmortem/results.jsonl
+effect: local-write
+needs: [gh, jq]
+exclusive: false
 ---
 
 > **Execute this workflow inline as the main thread.** Do NOT delegate to any agent via the Task tool — `/pr-postmortem` is a thin, read-only analysis shell that runs entirely inline on the main thread. It spawns no sub-agents and makes no extra model/API calls beyond the main thread's own reasoning. The governing protocol is `${CLAUDE_PLUGIN_ROOT}/skills/pr-postmortem/SKILL.md`.

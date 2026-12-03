@@ -758,7 +758,7 @@ Mirror of `.commands` in `prompt-token-budgets.json` (gate-checked the same way)
 | `dreaming` | 39945 | 36313 |
 | `handoff` | 1721 | 1564 |
 | `insights` | 5675 | 5159 |
-| `janitor` | 1470 | 1456 |
+| `janitor` | 1650 | 1497 |
 | `launch-pad` | 6857 | 6439 |
 | `obsidian` | 1518 | 1380 |
 | `orchestrator` | 3859 | 3751 |

@@ -1,5 +1,10 @@
 ---
 description: Autonomously manage development workflow with parallel execution from task pickup to PR creation
+effect: outward
+needs: [git, gh, jq]
+exclusive: true
+flags: [--max-workers, --sequential, --continue, --dry-run, --skip-self-heal, --heal-iterations, --fix-floor, --cheap, --max-tokens, --base-branch, --non-interactive, --skip-preflight-sync, --skip-children-check, --no-until-mergeable, --check-wait-timeout, --review-check-pattern, --auto-review, --no-auto-review, --red-team, --no-red-team, --multi-voter-heal, --no-multi-voter-heal, --voter-provider, --route, --sdk-runner, --legacy]
+effect_by: {--dry-run: read}
 ---
 
 > **Execute this workflow inline as the main thread.** Do not delegate to `loomwright:supervisor-runner` via the Agent tool. A delegated runner is a subagent: it has no ask tool, so every question gate takes its can't-ask branch, and it spends a layer of subagent nesting depth — under a lowered host limit the workflow aborts with "Task/Agent tool unavailable" (`docs/ARCHITECTURE_CONTRACTS.md` §"Subagent nesting"). To run the agent in its own session instead, launch with `claude --agent loomwright:supervisor-runner`.

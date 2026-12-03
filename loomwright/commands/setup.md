@@ -1,5 +1,11 @@
 ---
 description: Umbrella setup command — status dashboard plus guided configuration for every optional plugin capability — observability (local Langfuse + OTel collector), memory in version control, portable house-rule seeding, telemetry, notifications, webhook, Beads, MySQL MCP, opt-in status line, the project's base branch
+effect: local-write
+needs: [jq]
+exclusive: false
+subcommands: [observability, memory, rules, statusline, base-branch, providers, telemetry, notifications, webhook, beads, mysql-mcp]
+flags: [--help]
+effect_by: {--help: read}
 ---
 
 # Command: /setup

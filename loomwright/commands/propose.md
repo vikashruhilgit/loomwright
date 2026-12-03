@@ -1,5 +1,9 @@
 ---
 description: Turn the recorded churn ledger, a Selvedge run's FAIL criteria (--from-verify), the feature scorecard's review: verdicts (--from-scorecard), or what competent apps in this project's domain do (--domain) into candidate work items; a propose-only pass that writes evidence-carrying requirement drafts to .supervisor/requirements/proposed/ for a human to promote or delete
+effect: local-write
+needs: [jq]
+exclusive: false
+flags: [--from-verify, --domain, --from-scorecard]
 ---
 
 > **Read-only on your work; writes only derived drafts.** `/propose` reads a basis the plugin already has (`.supervisor/floor/floor.json` by default, or the committed product store `.agent/product.json` with `--domain`) and writes candidate requirement files to `.supervisor/requirements/proposed/` (gitignored). It touches no code, no agent, no state, no existing surface. It **never queues, dispatches, ranks, scores, or merges** — `proposed/` is deliberately **not** an `/automate --folder` target. Bare `/propose` sends nothing anywhere and makes **zero** external calls; only `--domain` fetches, and only through the one named, overridable seam described below.

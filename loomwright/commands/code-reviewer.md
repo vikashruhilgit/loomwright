@@ -1,5 +1,9 @@
 ---
 description: Review code changes with LSP diagnostics, issue categorization, and pattern detection
+effect: read
+needs: [git]
+exclusive: false
+flags: [--project]
 ---
 
 !`git diff --stat HEAD~1`

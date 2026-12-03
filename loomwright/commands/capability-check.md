@@ -1,5 +1,10 @@
 ---
 description: On-demand scan for Claude Code adoptions (default) or differentiated product directions (--strategy) — propose-only, bounded, human-gated, never self-applies
+effect: local-write
+needs: []
+exclusive: false
+flags: [--strategy, --max-fetches, --update-baseline, --save]
+effect_by: {default: read, --strategy: read, --max-fetches: read}
 ---
 
 > **Read-only / propose-only contract.** `/capability-check` is strictly read-only on the plugin and the codebase. It fetches the live Claude Code changelog/docs and dependency info, diffs them against the tracked capability baseline, and **reports candidate adoptions**. With `--strategy` it instead runs a grounded product-evolution pass and reports candidate **product directions**. In either mode it **never** edits an agent, command, skill, hook, or any plugin file. Adoption is always a separate, human-driven change (typically a `/launch-pad` → `/supervisor` run). The only file it may write is the baseline itself, and only when you pass `--update-baseline`.

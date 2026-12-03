@@ -1,5 +1,8 @@
 ---
 description: List all available agent commands and usage examples
+effect: read
+needs: []
+exclusive: false
 ---
 
 # Command: /agent-help

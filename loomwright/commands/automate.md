@@ -1,5 +1,10 @@
 ---
 description: Generic automation engine — turn any source (prompt / folder / backlog-doc) into a Queue and drive each item through /autonomous + an owned /review-pr drain to a reviewed PR (opt-in trusted auto-merge)
+effect: outward
+needs: [git, gh, jq]
+exclusive: true
+flags: [--folder, --backlog, --limit, --resume, --merge-parked, --sweep, --apply, --auto-merge, --trust-unprotected, --notify, --inline-phases, --non-interactive-fallback, --cheap, --no-cheap, --max-tokens, --no-auto-gates, --parallel]
+effect_by: {--sweep: local-write}
 ---
 
 > **Execute this workflow inline as the main thread.** The `/automate` coordinator is **inline-only** — there is **NO `-runner` agent** for it (agents stay 14). Do not delegate it via the Agent tool: a subagent has no ask tool, so every question gate takes its can't-ask branch, and each Task descendant sits one nesting layer deeper (`docs/ARCHITECTURE_CONTRACTS.md` §"Subagent nesting"). By default each item's phases — Launch Pad, Supervisor, the owned drain — run as their own fresh headless sessions; `--inline-phases` runs `/autonomous` and `/review-pr` inline here instead. `/automate` is a thin orchestration shell over the **`automate-loop` skill** (`skills/automate-loop/SKILL.md`), which is the authoritative loop contract.

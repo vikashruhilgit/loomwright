@@ -1,5 +1,11 @@
 ---
 description: Manage opt-in GitHub Issues telemetry — status, enable, disable, test
+effect: local-write
+needs: [jq]
+exclusive: false
+subcommands: [status, enable, disable, test]
+flags: [--include-result-block]
+effect_by: {status: read, test: read}
 ---
 
 # Command: /telemetry

@@ -1,5 +1,9 @@
 ---
 description: Generate a local, Obsidian-friendly insights dashboard (work · quality · session performance) from the plugin's session logs — read-only, no data leaves your machine
+effect: local-write
+needs: [jq]
+exclusive: false
+flags: [--force]
 ---
 
 > **Read-only on your work; writes only a derived report.** `/insights` reads the session logs the plugin already wrote (`.supervisor/logs/*.jsonl`) — plus, for the Token economics **Per-item cost** subsection only, `/automate` run files and Claude Code's own transcripts (its projects directory, or `LOOMWRIGHT_CC_PROJECTS_DIR`) — and writes a derived dashboard to `.supervisor/insights/` (gitignored). It touches no code, no agent, no state, and sends nothing anywhere. It does **not** compute token/dollar **billing cost** — that data lives in Claude Code's own transcripts (see the Cost note / `ccusage`). Separately it may roll up an advisory **Token economics** section from additive `token_ledger` events (real usage vs transcript-byte proxy) when those lines exist.

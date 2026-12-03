@@ -27,6 +27,9 @@ Counts are not restated here: read them from `capabilities.json` itself (or from
 | `result_schemas[]` | array | One entry per schema section of `docs/RESULT_SCHEMAS.md`, sorted by `name`. |
 | `hooks[]` | array | One entry per leaf of `hooks/hooks.json` (see sort key below). |
 | `host_switch` | object | How a host switches on host mode, and what that does (see `host_switch` below). |
+| `reports[]` | array | Read-only JSON reports a host can run (from `docs/host-surfaces.json`). |
+| `actions[]` | array | Guarded write actions and their host limits (same source). |
+| `signals[]` | array | Report field + condition → the command or action that resolves it (same source). |
 
 ### `host_switch`
 
@@ -57,7 +60,63 @@ A set with no documented rule gets `result_block: null` (never a guess); `result
 
 ### `commands[]`
 
-`name` (file stem — the slash-command name) and `description` (first line of the frontmatter `description`, or `null`).
+| Field | Type | Source / meaning |
+|---|---|---|
+| `name` | string | File stem — the slash-command name. |
+| `description` | string \| null | First line of the frontmatter `description`. |
+| `effect` | string | Frontmatter `effect`: `read` (changes nothing), `local-write` (writes only on this machine — the working tree, `.supervisor/`, a local vault, local git branches/worktrees, local processes), or `outward` (can change something off this machine: a push, a PR, a PR comment, a merge, a metadata-branch push). It is the **most consequential** class any mode of the command can reach. |
+| `needs` | string[] | Frontmatter `needs`, sorted: hard requirements beyond the host itself — tool names (`gh`, `git`, `jq`) or `UPPER_CASE` environment names. Optional opt-in configuration (a webhook URL, a vault path) is not listed. |
+| `exclusive` | bool | Frontmatter `exclusive`: `true` when the command takes the per-checkout run lock (`scripts/run-lock.sh`), so only one such run can hold a checkout at a time — `/automate`, `/autonomous`, `/supervisor`. A host must not start a second exclusive command on the same checkout. |
+| `subcommands` | string[] | Frontmatter `subcommands`, sorted; `[]` when the command has none. |
+| `flags` | string[] | Frontmatter `flags`, sorted; `[]` when none are declared. The user-facing options only — not every internal helper flag the doc mentions. |
+| `effect_by` | object | Frontmatter `effect_by`: per-mode class for the modes whose class differs from `effect`. Keys are a declared subcommand or flag, or `default` (the bare invocation); `{}` when every mode has the command's `effect`. A mode not listed has the command's `effect`. |
+
+**Frontmatter form.** Each key is one line; lists and the map are YAML flow style: `needs: [git, gh, jq]`, `effect_by: {default: read, --verify: outward}`.
+
+**Fail-closed.** Generation exits 1 naming the file when a command lacks `effect`, `needs` or `exclusive`; when `effect` (or an `effect_by` class) is off-enum or `exclusive` is not `true`/`false`; when a list or the map is in another form; when a `needs` entry is neither a tool name nor an env name; when an `effect_by` key is not a declared subcommand, flag or `default`, or its class is above `effect`; or when a declared subcommand or flag never appears in the command's doc (the file body plus every `<!-- split:begin … -->` part it points at).
+
+**Honest limits.** The classification is a hand reading of each command's doc, recorded in that doc's frontmatter: the generator checks its form and that every declared token is documented, not that the class is right. A new write path added to a command without updating `effect` is not caught mechanically. `flags`/`subcommands` are checked to be documented, not that the doc lists no others.
+
+### `reports[]`, `actions[]`, `signals[]`
+
+Copied from the hand-written registry **`loomwright/docs/host-surfaces.json`** after validation (its `_comment` key is not copied). Every list is sorted by `id`; `args` and `refuses` keep their written order (order is their meaning).
+
+**`reports[]`** — read-only reports a host may run and parse.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | Stable id. |
+| `script` | string | The plugin script to run, `scripts/<file>` relative to the plugin root. |
+| `args` | string[] | Arguments, in order (e.g. `["backlog", "--json"]`). |
+| `emitter` | string | The file that builds AND documents the output (`script` itself, or the subcommand file it dispatches to). |
+| `schema_version` | int \| null | The `schema_version` the output records; `null` when it records none (e.g. JSONL with a `type` per line, or a flat object). |
+| `approx_runtime_s` | number | Measured wall time on the maintainer's checkout when the entry was written, rounded. Machine- and history-dependent: an order of magnitude, not a promise. The current values come from one sequential pass on 2026-12-03 over this repo's real `.supervisor/` history (hundreds of requirement items, a loaded machine); `backlog`, `janitor` and `loop-evidence` grow with that history and with `gh` latency. |
+| `background` | bool | `true` when a host should run it off the UI thread. Required (fail-closed) when `approx_runtime_s` is 5 or more. |
+
+**`actions[]`** — guarded write actions a report row (or an owner) can trigger.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id`, `script`, `args` | | As for reports; `args` is the fixed part, the row value is appended. |
+| `takes` | object \| null | `{report, field}`: the report and field path whose value is the action's operand; `null` when no report row feeds it. |
+| `refuses` | string[] | What the script itself refuses (it re-checks; the host's card is not the guard). |
+| `effect` | string | As for commands. |
+| `owner_answer_required` | bool | `true`: every run needs the owner's answer for that row — a host may offer Manual or Ask, never Auto. |
+| `manual_only` | bool | `true`: the owner runs it by hand; a host shows the command, it does not run it. |
+| `never_from_host` | bool | `true`: no host button at all. The merge is the case: it happens only inside `/automate --auto-merge`'s trusted-merge gate. Implies `manual_only`. |
+
+**`signals[]`** — which command resolves which report signal.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | Stable id. |
+| `report`, `field` | string | A `reports[]` id and a dotted field path in its output (`[]` marks an array: `features[].verdict` holds when any element matches). |
+| `condition` | object | `{op, value}`; `op` is one of `>`, `>=`, `==`, `!=`, `startswith`. |
+| `resolved_by` | object | `{kind, ref, args}`: `kind` is `command` (a `commands[]` name; `args` are its declared flags/subcommands), `action` (an `actions[]` id) or `script`. |
+
+**Fail-closed validation.** Generation exits 1 with one `build-capabilities: docs/host-surfaces.json: …` line when the file is missing or not an object; a field is missing or ill-typed; an id repeats; a `script` is not under `scripts/` or does not exist; an `args` token does not occur in the script (or a file of its `<stem>.d/` directory); an `emitter` does not exist; a declared `schema_version` differs from the set of `schema_version: N` values the emitter writes (or `null` is declared and it writes one); a `takes`/signal field path has a segment that is not a whole word in the report's emitter; a signal names an unknown report, command or action, or a command arg that command does not declare. **Kernel limits are pinned in the generator, not trusted to the registry:** an action passing `--force-unlock` or invoking `guard-backstop.sh` (it restores protected files) must be `manual_only`, and one invoking `gate-eval` (the merge) must be `never_from_host`.
+
+**Honest limits.** A field path is checked by a whole-word match against the emitter's text — evidence the field is documented, not a parse of a real output. `approx_runtime_s` is a one-off measurement. `setup status --json` is not listed yet; its report and the base-branch signal arrive in a follow-up.
 
 ### `skills[]`
 
@@ -109,7 +168,7 @@ A set with no documented rule gets `result_block: null` (never a guess); `result
 ## Compatibility policy
 
 - **Adding** a field, or adding entries to a list, is **non-breaking**: `contract_schema_version` stays the same.
-- Filling `host_switch` (published as `null` before, reserved for this) and adding `hooks[].host_mode` are both **additive** under this rule, so `contract_schema_version` stays `1`.
+- Filling `host_switch` (published as `null` before, reserved for this) and adding `hooks[].host_mode` are both **additive** under this rule, so `contract_schema_version` stays `1`. So are the `commands[]` fields `effect`, `needs`, `exclusive`, `subcommands`, `flags`, `effect_by` and the top-level `reports[]`, `actions[]`, `signals[]`.
 - **Removing or renaming** a field, or **changing the meaning** of a field or of an existing value (including the result-schema name normalization above), bumps `contract_schema_version`.
 - **Hosts must ignore fields they do not know**, and must not assume a list's length is fixed between releases.
 - `plugin_version` changes every release and says nothing about contract compatibility; branch on `contract_schema_version`.

@@ -28,6 +28,16 @@
 #         key, an unindexed *_RESULT emission (template or EMIT verb), a stale NOT_EMITTED audit entry, or a
 #         schema_version in an unparsed form => exit 1; emission-vs-consumption control on a fixture
 #   (X)   fail-CLOSED: the index naming a different current schema_version than the split file => exit 1
+#   (CD)  command detail pins: the exclusive set, /automate outward, /backlog per-mode effect_by, sorted
+#         subcommands, no effect_by above effect, empty flags/effect_by published as []/{}
+#   (CF)  command frontmatter fails CLOSED — one mutant of the real tree per path (missing/off-enum key,
+#         non-list needs, bad needs entry, undocumented flag/subcommand, undeclared or too-high effect_by);
+#         a flag documented only in a split part is accepted
+#   (RG)  registry pins: merge never_from_host, --force-unlock and guard restore manual_only, the
+#         follow-up signal, report versions, reports[] == the registry; machine-load really records no version
+#   (RF)  registry fails CLOSED — one mutant of docs/host-surfaces.json per path (missing script, unknown
+#         arg, version mismatch both ways, absent field path, unknown command/action, undeclared arg, a
+#         kernel-limit marker dropped, duplicate id, no refusal, a slow report not background, no registry)
 #   (M)   mutation control: delete an agent in a fixture copy => mutant VALID (non-empty, differs) and
 #         --check exits 1 with exactly ONE line telling the developer what to run
 #   (O)   --check composes with --out FILE: compares against FILE (match => 0; differ => 1, ONE line),
@@ -57,8 +67,40 @@ fixture_copy() {
   mkdir -p "$1/docs" "$1/scripts"
   cp -R "$PLUGIN/.claude-plugin" "$PLUGIN/agents" "$PLUGIN/commands" "$PLUGIN/skills" "$PLUGIN/hooks" "$1/"
   cp "$PLUGIN/docs/RESULT_SCHEMAS.md" "$PLUGIN/docs/HOOKS.md" "$1/docs/"
-  cp -R "$PLUGIN/docs/result-schemas" "$1/docs/"
+  cp -R "$PLUGIN/docs/result-schemas" "$PLUGIN/docs/command-parts" "$1/docs/"
+  cp "$PLUGIN/docs/host-surfaces.json" "$1/docs/"
+  # the registry's scripts, their <stem>.d/ dirs and emitters (the generator greps them)
+  local p
+  for p in $(jq -r '[(.reports[] | .script, .emitter), (.actions[] | .script),
+                     (.signals[] | select(.resolved_by.kind == "script") | .resolved_by.ref)] | unique | .[]' \
+             "$PLUGIN/docs/host-surfaces.json"); do
+    mkdir -p "$1/$(dirname "$p")"; cp "$PLUGIN/$p" "$1/$p"
+    [ ! -d "$PLUGIN/${p%.*}.d" ] || { rm -rf "$1/${p%.*}.d"; cp -R "$PLUGIN/${p%.*}.d" "$1/${p%.*}.d"; }
+  done
   cp "$COMMITTED" "$1/capabilities.json"
+}
+# fx_fails NAME DIR PATTERN — the generator on fixture DIR exits 1 with ONE stderr line matching PATTERN.
+fx_fails() {
+  local rc lines
+  bash "$SUT" --root "$2" --out "$2.out.json" 2>"$2.err" >/dev/null; rc=$?
+  lines="$(wc -l < "$2.err" | tr -d ' ')"
+  if [ "$rc" -eq 1 ] && [ "$lines" = 1 ] && grep -qE -- "$3" "$2.err"; then ok "$1"
+  else no "$1 (rc=$rc lines=$lines err=$(head -c 300 "$2.err"))"; fi
+}
+# fm_mutant DIR FILE SED — copy the fixture, apply SED to commands/FILE; fails the test if nothing changed.
+fm_mutant() {
+  fixture_copy "$1"
+  sed -E "$3" "$PLUGIN/commands/$2" > "$1/commands/$2"
+  cmp -s "$PLUGIN/commands/$2" "$1/commands/$2" && { no "mutant $1 invalid: the sed changed nothing"; return 1; }
+  return 0
+}
+# reg_mutant DIR JQ — copy the fixture, rewrite its registry with JQ; fails the test if nothing changed.
+reg_mutant() {
+  fixture_copy "$1"
+  jq "$2" "$PLUGIN/docs/host-surfaces.json" > "$1/docs/host-surfaces.json"
+  cmp -s <(jq -S . "$PLUGIN/docs/host-surfaces.json") <(jq -S . "$1/docs/host-surfaces.json") \
+    && { no "mutant $1 invalid: the jq changed nothing"; return 1; }
+  return 0
 }
 
 # (D)
@@ -92,7 +134,11 @@ if jq -e --arg v "$want_version" '
          and all(.[]; type == "string" and length > 0))
     and ([.agents, .commands, .skills, .result_schemas, .hooks] | all(type == "array"))
     and (.agents | all('"$S_AGENT"'))
-    and (.commands | all((.name|type=="string") and (.description == null or (.description|type=="string"))))
+    and (.commands | all((.name|type=="string") and (.description == null or (.description|type=="string"))
+         and (.effect | IN("read", "local-write", "outward")) and (.exclusive|type=="boolean")
+         and ([.needs, .subcommands, .flags] | all(type == "array" and all(.[]; type == "string")))
+         and (.effect_by|type=="object")))
+    and ([.reports, .actions, .signals] | all(type == "array" and length > 0))
     and (.skills | all(.name|type=="string"))
     and (.result_schemas | all((.name|type=="string") and (.schema_version == null or (.schema_version|type=="number"))))
     and (.hooks | all((.event|type=="string") and (.matcher == null or (.matcher|type=="string"))
@@ -439,6 +485,87 @@ else
   if [ "$rc" -eq 1 ] && grep -q WORKER_RESULT "$tmp/x.err"; then ok "(X) index/split-file version disagreement fails closed, naming the schema"
   else no "(X) rc=$rc err=$(cat "$tmp/x.err")"; fi
 fi
+
+# (CD) — command detail pins (frontmatter → commands[]).
+if [ "$(q '[.commands[] | select(.exclusive) | .name] | join(",")')" = "automate,autonomous,supervisor" ]; then
+  ok "(CD) exclusive (one run per checkout) is exactly automate, autonomous, supervisor"
+else no "(CD) exclusive set = $(q '[.commands[] | select(.exclusive) | .name] | join(",")')"; fi
+if [ "$(q '.commands[] | select(.name == "automate") | "\(.effect) \(.flags | index("--auto-merge") != null)"')" = "outward true" ]; then
+  ok "(CD) /automate is outward and declares --auto-merge"
+else no "(CD) /automate effect/flags wrong"; fi
+if [ "$(q '.commands[] | select(.name == "backlog") | "\(.effect) \(.effect_by.default) \(.effect_by["--json"]) \(.effect_by["--verify"] // "unset")"')" = "outward read read unset" ]; then
+  ok "(CD) /backlog: outward overall (--verify pushes stamps), the board and --json read-only"
+else no "(CD) /backlog effect_by = $(q '.commands[] | select(.name == "backlog") | .effect_by' -c)"; fi
+if [ "$(q '.commands[] | select(.name == "rules") | .subcommands | join(",")')" = "add,audit,check,list,retract,suggest" ]; then
+  ok "(CD) /rules subcommands parsed and sorted"
+else no "(CD) /rules subcommands = $(q '.commands[] | select(.name == "rules") | .subcommands | join(",")')"; fi
+if [ "$(q '[.commands[] | . as $c | .effect_by | to_entries[]
+           | select(({"read":0,"local-write":1,"outward":2}[.value]) > ({"read":0,"local-write":1,"outward":2}[$c.effect]))] | length')" = 0 ]; then
+  ok "(CD) no effect_by class is above its command's effect"
+else no "(CD) an effect_by class exceeds its command's effect"; fi
+if [ "$(q '.commands[] | select(.name == "agent-help") | "\(.effect) \(.needs | length) \(.flags | length)"')" = "read 0 0" ]; then
+  ok "(CD) a command with no flags publishes flags [] and effect_by {} (agent-help)"
+else no "(CD) agent-help detail wrong"; fi
+
+# (CF) — command frontmatter fails closed; each case is a mutant of the real tree (mutation control).
+fm_mutant "$tmp/cf1" janitor.md '/^effect: /d' && fx_fails "(CF) a missing effect key fails closed, naming the file" "$tmp/cf1" "commands/janitor.md: missing required frontmatter key 'effect'"
+fm_mutant "$tmp/cf2" janitor.md 's/^effect: local-write$/effect: writes/' && fx_fails "(CF) an off-enum effect fails closed" "$tmp/cf2" "effect 'writes' is not one of"
+fm_mutant "$tmp/cf3" janitor.md 's/^exclusive: false$/exclusive: no/' && fx_fails "(CF) a non-boolean exclusive fails closed" "$tmp/cf3" "exclusive 'no' is not true\|false"
+fm_mutant "$tmp/cf4" janitor.md 's/^needs: \[git, jq\]$/needs: git, jq/' && fx_fails "(CF) a needs value that is not a [..] list fails closed" "$tmp/cf4" "needs is not a one-line"
+fm_mutant "$tmp/cf5" janitor.md 's/^needs: \[git, jq\]$/needs: [git, "j q"]/' && fx_fails "(CF) a needs entry that is neither a tool nor an ENV name fails closed" "$tmp/cf5" "needs entry"
+fm_mutant "$tmp/cf6" janitor.md 's/^flags: \[--report, /flags: [--no-such-flag, --report, /' && fx_fails "(CF) a declared flag the doc never mentions fails closed" "$tmp/cf6" "declared flag '--no-such-flag' never appears"
+fm_mutant "$tmp/cf7" rules.md 's/^subcommands: \[list, /subcommands: [vanish, list, /' && fx_fails "(CF) a declared subcommand the doc never mentions fails closed" "$tmp/cf7" "declared subcommand 'vanish' never appears"
+fm_mutant "$tmp/cf8" janitor.md 's/^effect_by: \{--report: read/effect_by: {--undeclared: read/' && fx_fails "(CF) an effect_by key that is not declared fails closed" "$tmp/cf8" "effect_by key '--undeclared' is not a declared"
+fm_mutant "$tmp/cf9" janitor.md 's/^effect_by: \{--report: read/effect_by: {--report: outward/' && fx_fails "(CF) an effect_by class above the command's effect fails closed" "$tmp/cf9" "above the command's effect"
+# a split-part flag is found: dreaming's --agent lives only in docs/command-parts/dreaming/overview.md
+dreaming_body="$(awk 'NR == 1 && $0 == "---" { fm = 1; next } fm { if ($0 == "---") fm = 0; next } { print }' "$PLUGIN/commands/dreaming.md")"
+if grep -qE -- '(^|[^a-z0-9-])--agent([^a-z0-9-]|$)' <<<"$dreaming_body"; then no "(CF) premise: --agent is in dreaming.md itself, so the split-part pin proves nothing"
+elif [ "$(q '.commands[] | select(.name == "dreaming") | .flags | index("--agent") != null')" = true ]; then
+  ok "(CF) a flag documented only in a split part (dreaming --agent) is accepted"
+else no "(CF) dreaming --agent missing"; fi
+
+# (RG) — registry pins: the kernel limits a host must honour.
+if [ "$(q '.actions[] | select(.id == "merge-pr") | "\(.never_from_host) \(.manual_only)"')" = "true true" ]; then
+  ok "(RG) the merge (gate-eval) is never_from_host"
+else no "(RG) merge-pr markers wrong"; fi
+if [ "$(q '[.actions[] | select(.args | index("--force-unlock")) | .manual_only] | unique | join(",")')" = "true" ]; then
+  ok "(RG) every --force-unlock action is manual_only"
+else no "(RG) a --force-unlock action is not manual_only"; fi
+if [ "$(q '.actions[] | select(.id == "guard-restore") | .manual_only')" = true ]; then ok "(RG) the protected-file restore is manual_only"
+else no "(RG) guard-restore not manual_only"; fi
+if [ "$(q '.signals[] | select(.id == "follow-up-drafts-waiting") | "\(.report) \(.field) \(.condition.op) \(.condition.value) \(.resolved_by.ref)"')" = "backlog totals.follow_up > 0 followup-bundle" ]; then
+  ok "(RG) backlog totals.follow_up > 0 resolves to followup-bundle"
+else no "(RG) follow-up signal wrong"; fi
+if [ "$(q '.reports[] | select(.id == "janitor") | "\(.schema_version) \(.background)"')" = "1 true" ] \
+   && [ "$(q '.reports[] | select(.id == "machine-load") | .schema_version')" = null ]; then
+  ok "(RG) report schema versions: janitor 1 (background), machine-load null (records none)"
+else no "(RG) report schema pins wrong"; fi
+if [ "$(q 'has("_comment") | not')" = true ] && [ "$(jq -S '.reports | sort_by(.id)' "$PLUGIN/docs/host-surfaces.json")" = "$(q '.reports' -S)" ]; then
+  ok "(RG) reports[] is the registry's, sorted by id; _comment is not copied"
+else no "(RG) reports[] differs from the registry"; fi
+# A real run agrees with the registry where it is cheap to run (machine-load: ~0 s, no state needed).
+ml="$(bash "$PLUGIN/scripts/machine-load.sh" --json 2>/dev/null)"
+if [ -n "$ml" ] && jq -e 'type == "object" and (has("schema_version") | not)' <<<"$ml" >/dev/null; then
+  ok "(RG) machine-load --json really records no schema_version (registry says null)"
+else no "(RG) machine-load --json output: $ml"; fi
+
+# (RF) — the registry fails closed; each case is a mutant of the real registry.
+reg_mutant "$tmp/rf1" '.reports[0].script = "scripts/no-such-report.sh"' && fx_fails "(RF) a report script that does not exist fails closed" "$tmp/rf1" "script 'scripts/no-such-report.sh' does not exist"
+reg_mutant "$tmp/rf2" '(.reports[] | select(.id == "janitor") | .args) = ["--no-such-arg"]' && fx_fails "(RF) a report arg the script never mentions fails closed" "$tmp/rf2" "argument '--no-such-arg' does not appear"
+reg_mutant "$tmp/rf3" '(.reports[] | select(.id == "janitor") | .schema_version) = 2' && fx_fails "(RF) a declared schema_version the emitter does not write fails closed" "$tmp/rf3" "report janitor: declares schema_version 2 but .* emits '1'"
+reg_mutant "$tmp/rf4" '(.reports[] | select(.id == "machine-load") | .schema_version) = 1' && fx_fails "(RF) a version declared for an output that records none fails closed" "$tmp/rf4" "report machine-load: declares schema_version 1 .* emits 'none'"
+reg_mutant "$tmp/rf5" '(.signals[] | select(.id == "follow-up-drafts-waiting") | .field) = "totals.no_such_state"' && fx_fails "(RF) a signal field path absent from the report's documented output fails closed" "$tmp/rf5" "field 'totals.no_such_state' is not in report backlog"
+reg_mutant "$tmp/rf6" '(.signals[] | select(.id == "dreaming-ready") | .resolved_by.ref) = "no-such-command"' && fx_fails "(RF) an unknown resolving command fails closed" "$tmp/rf6" "resolving command '/no-such-command' does not exist"
+reg_mutant "$tmp/rf7" '(.signals[] | select(.id == "merged-but-unstamped") | .resolved_by.args) = ["--no-such-flag"]' && fx_fails "(RF) a resolving arg the command does not declare fails closed" "$tmp/rf7" "'--no-such-flag' is not a declared flag or subcommand of /backlog"
+reg_mutant "$tmp/rf8" '(.actions[] | select(.id == "janitor-force-unlock") | .manual_only) = false' && fx_fails "(RF) a --force-unlock action that is not manual_only fails closed" "$tmp/rf8" "passes --force-unlock, so it must be manual_only"
+reg_mutant "$tmp/rf9" '(.actions[] | select(.id == "merge-pr")) |= (.never_from_host = false)' && fx_fails "(RF) a merge (gate-eval) action a host may press fails closed" "$tmp/rf9" "invokes the merge gate \(gate-eval\), so it must be never_from_host"
+reg_mutant "$tmp/rf10" '(.actions[] | select(.id == "guard-restore") | .manual_only) = false' && fx_fails "(RF) a protected-file restore that is not manual_only fails closed" "$tmp/rf10" "restores protected files"
+reg_mutant "$tmp/rf11" '.actions += [.actions[0]]' && fx_fails "(RF) a duplicate id fails closed" "$tmp/rf11" "duplicate action id"
+reg_mutant "$tmp/rf12" '(.signals[] | select(.id == "janitor-actionable") | .resolved_by.ref) = "no-such-action"' && fx_fails "(RF) an unknown resolving action fails closed" "$tmp/rf12" "resolving action 'no-such-action' does not exist"
+reg_mutant "$tmp/rf13" '(.actions[] | select(.id == "janitor-act") | .refuses) = []' && fx_fails "(RF) an action that names no refusal fails closed" "$tmp/rf13" "action janitor-act has a missing or ill-typed field"
+reg_mutant "$tmp/rf15" '(.reports[] | select(.id == "janitor") | .background) = false' && fx_fails "(RF) a report of 5 s or more that is not background fails closed" "$tmp/rf15" "report janitor runs ~[0-9]+ s, so it must be background"
+fixture_copy "$tmp/rf14"; rm -f "$tmp/rf14/docs/host-surfaces.json"
+fx_fails "(RF) a missing registry fails closed" "$tmp/rf14" "host-surfaces.json: required source missing"
 
 # (M) — mutation control for the staleness gate.
 fixture_copy "$tmp/fm"

@@ -1,5 +1,9 @@
 ---
 description: Break a goal into minimal actionable tasks with clear acceptance criteria
+effect: local-write
+needs: []
+exclusive: false
+flags: [--project]
 ---
 
 # Command: /orchestrator

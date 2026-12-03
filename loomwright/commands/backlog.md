@@ -1,5 +1,10 @@
 ---
 description: One read-only board of every requirement item's real state — done, in flight, parked, open, unknown — derived each run from run files, live lanes, merged PRs and the item's own stamp, never from a hand-kept label; --verify stamps only what the owner approves per item
+effect: outward
+needs: [git, gh, jq]
+exclusive: false
+flags: [--json, --state, --unknown, --verify]
+effect_by: {default: read, --json: read, --state: read, --unknown: read}
 ---
 
 > **Read-only, except `--verify`'s owner-approved stamps.** `/backlog` derives every value from sources on each run and writes nothing. Only `--verify` writes, and only one item at a time, after the owner answers that item's question. It writes through `backlog-stamp --confirm` and publishes through `meta-sync.sh`. It never runs git, never merges, and never stamps on its own judgement.

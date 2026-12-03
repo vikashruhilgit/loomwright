@@ -1,5 +1,9 @@
 ---
 description: Translate business problems into user stories (Beads-optional) with acceptance criteria
+effect: local-write
+needs: []
+exclusive: false
+flags: [--brainstorm, --mvp-only]
 ---
 
 # Command: /product-owner
