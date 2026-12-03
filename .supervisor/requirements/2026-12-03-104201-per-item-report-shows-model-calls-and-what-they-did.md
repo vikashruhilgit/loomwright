@@ -1,6 +1,7 @@
 # The per-item report shows model calls and what they did
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1076
 
 **As the** owner running `/automate`,
 **I want** the per-item cost report to show how many model calls each phase and agent made, how big each call was, and what kind of work those calls did,
@@ -79,3 +80,9 @@ none
 loomwright/scripts/read-token-ledger.sh
 loomwright/scripts/test-read-token-ledger.sh
 loomwright/scripts/token-ledger-fixtures/per-item
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-03T11:56:54Z
+- **Brief:** .supervisor/jobs/done/2026-12-03-per-item-report-model-calls.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1076
