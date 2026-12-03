@@ -4,7 +4,7 @@ The machine-readable `/setup` status: `scripts/setup-status.sh --json [--root <d
 
 > **Not a hook-validated result block.** This is a script's stdout. No hook validates it, and nothing here is an agent result block.
 
-**Fail-SAFE.** The script always exits 0 and always prints valid JSON, a usage error and a missing `jq` included (the error object below). It writes nothing in the project or under `~/.claude`.
+**Fail-SAFE.** The script always exits 0 and always prints valid JSON, a usage error and a missing `jq` included (the error object below). It writes nothing in the project or under `~/.claude`. With `HOME` unset or empty the user-scope config cannot be located, so every row is `unknown` with `inputs: ["HOME"]`, never guessed. A `providers` row is `done` only when `.routing.seats` names at least one seat (the routing resolver's own reading); an empty `.routing` is `missing`, and a `.routing` or `.routing.seats` that is not an object is `partial`. An observability endpoint on a loopback or any-address host (`localhost`, `127.*`, `[::1]`, `0.0.0.0`) is local, so the local stack is checked.
 
 **Offline by default.** Without `--network`, `gh` resolves to a failing stub and every git remote transport is refused, so a check that would have needed the network reads `unknown` and says so.
 
@@ -30,7 +30,7 @@ Each `modules[]` row:
 | `fix_kind` | `"runnable"` \| `"manual_input"` \| null | `manual_input` when the owner must supply something (a webhook URL, `DB_*` env, a branch name, a destination repo, a decision to replace); `null` exactly when `fix` is |
 | `inputs` | array of strings | The NAMES of what the owner must supply, never a value; `[]` when nothing |
 
-**Secrets never leave.** A webhook URL, the telemetry destination repo, any `DB_*` value and the OTLP endpoint/headers are reported as set or unset only. Each check builds its `detail` from fixed text, and as a second fence every known secret value is scrubbed out of every row's `detail` (replaced by `[redacted]`). The other row fields are fixed text and are never scrubbed.
+**Secrets never leave.** A webhook URL, the telemetry destination repo, any `DB_*` value and the OTLP endpoint/headers are reported as set or unset only. Each check builds its `detail` from fixed text, and as a second fence every known credential value (webhook URL, telemetry destination, `DB_PASS`, the OTLP endpoint/headers) is scrubbed out of every row's `detail` (replaced by `[redacted]`). `DB_HOST`, `DB_USER` and `DB_NAME` are identifiers: the first fence keeps them out, and they are not scrubbed, so `DB_NAME=main` cannot redact a base branch named `main`. The other row fields are fixed text and are never scrubbed.
 
 ### Examples
 

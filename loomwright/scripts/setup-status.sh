@@ -31,8 +31,11 @@
 #
 # SECRETS NEVER LEAVE. A webhook URL, the telemetry destination repo, any DB_* value, and the OTLP
 # endpoint/headers are reported as set/unset only. Each check builds its own detail from fixed text
-# (never echoes a reused script's value line), and as a second fence every known secret value in the
-# environment / user-scope egress file / settings env block is scrubbed out of every row's detail
+# (never echoes a reused script's value line), and as a second fence every known CREDENTIAL value in
+# the environment (webhook URL, telemetry destination, DB_PASS) / user-scope egress file / settings env
+# block is scrubbed out of every row's detail. DB_HOST / DB_USER / DB_NAME are identifiers, not
+# credentials: the first fence keeps them out, and scrubbing them would redact ordinary text
+# (DB_NAME=main redacting the base branch `main`)
 # (the only free-text field; module, state, fix, fix_kind and inputs are fixed text, never scrubbed).
 # Longest secret first, so a secret that prefixes a longer one cannot leave the longer one's suffix;
 # the 160-char cap runs on the scrubbed text, so a secret straddling the cap cannot leak its prefix.
@@ -118,9 +121,12 @@ row() {
 cell() { sed -n "s/^$1//p" | head -n 1; }   # <prefix> — the first matching line's rest
 
 # ---- shared reads --------------------------------------------------------------------------------
-CC_DIR="$HOME/.claude"   # the user-scope config dir the reused helpers read
+# No HOME: the user-scope config cannot be located, and the reused helpers read it — every row is
+# `unknown` (never guessed), and the run still exits 0 with JSON.
+HOME_SET=1; [ -n "${HOME:-}" ] || HOME_SET=0
+CC_DIR="${HOME:-/nonexistent-home}/.claude"   # the user-scope config dir the reused helpers read
 EGRESS_FILE="$CC_DIR/loomwright/egress.json"
-EGRESS_OUT="$(ss_run resolve-egress-config.sh)"
+EGRESS_OUT=""; [ "$HOME_SET" -eq 0 ] || EGRESS_OUT="$(ss_run resolve-egress-config.sh)"
 ekey() { printf '%s\n' "$EGRESS_OUT" | sed -n "s/^$1=//p" | head -n 1; }
 egress_unreadable() { [ -e "$EGRESS_FILE" ] && ! "$JQ" -e 'type == "object"' "$EGRESS_FILE" >/dev/null 2>&1; }
 SETTINGS="$CC_DIR/settings.json"
@@ -149,9 +155,14 @@ check_observability() {
     row observability done "configured — console debug" "" ""; return
   fi
   ep="$("$JQ" -r '.env.OTEL_EXPORTER_OTLP_ENDPOINT // ""' "$SETTINGS" 2>/dev/null)"
-  host="${ep#*://}"; host="${host%%/*}"; host="${host##*@}"; host="${host%:*}"
+  host="${ep#*://}"; host="${host%%/*}"; host="${host##*@}"
   case "$host" in
-    localhost|127.0.0.1) ;;
+    \[*\]*) host="${host#\[}"; host="${host%%\]*}" ;;   # [v6]:port
+    *) host="${host%:*}" ;;
+  esac
+  host="$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')"
+  case "$host" in
+    localhost|127.*|::1|0.0.0.0|::) ;;
     *) row observability done "configured — external endpoint" "" ""; return ;;
   esac
   if [ ! -f "$obs/docker-compose.yml" ] || [ ! -f "$obs/.env" ]; then
@@ -303,7 +314,7 @@ check_base_branch() {
 }
 
 check_providers() {
-  local out r g
+  local out r g n
   out="$(ss_run setup-routing.sh status)"
   r="$(printf '%s\n' "$out" | cell 'config \.routing: ')"
   g="$(printf '%s\n' "$out" | cell 'grants (user scope, this repo): ')"
@@ -314,7 +325,19 @@ check_providers() {
     '"absent"'|absent*|null) row providers missing "not routed (Claude everywhere)" "/setup providers apply" runnable ;;
     UNPARSEABLE*) row providers partial "config.json is not one JSON object — apply would abort" "/setup providers status" manual_input ;;
     "not probed"*) row providers unknown "$r" "/setup providers status" runnable ;;
-    *) row providers done "routed (grants: ${g:-(none)})" "" "" ;;
+    *)
+      # the resolver's own reading (resolve-routing.sh): `.routing` or `.routing.seats` that is not an
+      # object is config_unparseable; the routed seats are the keys of `.routing.seats` — nothing else
+      # counts as routed, and a cell jq cannot read is never guessed done
+      n="$(printf '%s' "$r" | "$JQ" -r 'if type != "object" then "bad"
+           elif (.seats != null and (.seats | type) != "object") then "bad"
+           else ((.seats // {}) | length | tostring) end' 2>/dev/null)"
+      case "$n" in
+        bad) row providers partial ".routing (or .routing.seats) is not an object — the resolver refuses it" "/setup providers status" manual_input ;;
+        0) row providers missing "not routed (no seat routed)" "/setup providers apply" runnable ;;
+        ''|*[!0-9]*) row providers unknown "routing cell unreadable — not probed" "/setup providers status" runnable ;;
+        *) row providers done "routed: $n seat(s) (grants: ${g:-(none)})" "" "" ;;
+      esac ;;
   esac
 }
 
@@ -327,6 +350,10 @@ MODULES="$(registry_modules)"
 [ -n "$MODULES" ] || ss_err "setup registry unreadable: no Pattern 2 rows in skills/setup/SKILL.md"
 
 for m in $MODULES; do
+  if [ "$HOME_SET" -eq 0 ]; then
+    row "$m" unknown "HOME is not set — user-scope config not located, not probed" "re-run with HOME set" manual_input HOME
+    continue
+  fi
   case "$m" in
     observability) check_observability ;;
     telemetry) check_telemetry ;;
@@ -346,7 +373,7 @@ done
 # ---- second fence: scrub every known secret value ------------------------------------------------
 SECRETS="$TMPD/secrets"
 {
-  for v in LOOMWRIGHT_WEBHOOK_URL LOOMWRIGHT_TELEMETRY_REPO DB_HOST DB_USER DB_PASS DB_NAME; do
+  for v in LOOMWRIGHT_WEBHOOK_URL LOOMWRIGHT_TELEMETRY_REPO DB_PASS; do
     eval "printf '%s\n' \"\${$v:-}\""
   done
   for k in WEBHOOK_URL WEBHOOK_URL_SHA256 TELEMETRY_REPO REPO_REQUESTED_WEBHOOK_URL REPO_REQUESTED_TELEMETRY_REPO; do ekey "$k"; done

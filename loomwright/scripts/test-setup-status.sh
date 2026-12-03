@@ -16,7 +16,7 @@
 #                      absent .mcp.json add nothing
 #   leg_secrets        planted webhook URLs (env, user scope, repo-relative), a telemetry destination,
 #                      DB_* values and OTLP endpoint/headers appear NOWHERE in the output; secret
-#                      values that are substrings of fixed text (DB_USER=mysql) scrub detail only; the
+#                      values that are substrings of fixed text (DB_PASS=mysql) scrub detail only; the
 #                      160-char cap runs after the scrub (no straddling-prefix leak, no overlong detail)
 #                      and secrets scrub longest-first (DB_USER=admin + DB_PASS=admin123 leave no `123`)
 #   leg_readonly       the project tree, its .git refs and HOME are byte-identical before and after;
@@ -277,8 +277,18 @@ leg_base_branch() {
 leg_providers() {
   newhome; newrepo
   expect "$(run_ss --)" providers missing "providers absent"
-  mkdir -p "$R/.supervisor"; echo '{"routing":{"seats":{}}}' > "$R/.supervisor/config.json"
+  mkdir -p "$R/.supervisor"; echo '{"routing":{"seats":{"code-reviewer":"openai"}}}' > "$R/.supervisor/config.json"
   expect "$(run_ss --)" providers done "providers routed"
+  # only a routed seat is done: an empty or ill-shaped .routing is never guessed done (the resolver's rule)
+  local rv
+  for rv in '{}' '{"seats":{}}' '{"on_unavailable":"strict"}'; do
+    echo "{\"routing\":$rv}" > "$R/.supervisor/config.json"
+    expect "$(run_ss --)" providers missing "providers routing $rv (no seat routed)"
+  done
+  for rv in 'false' 'true' '"x"' '[]' '0' '{"seats":[]}' '{"seats":"openai"}'; do
+    echo "{\"routing\":$rv}" > "$R/.supervisor/config.json"
+    expect "$(run_ss --)" providers partial "providers routing $rv (resolver: config_unparseable)"
+  done
   echo '{} {}' > "$R/.supervisor/config.json"
   expect "$(run_ss --)" providers partial "providers unparseable config"
   # a config.json WITHOUT a routing key: setup-routing.sh prints jq -c's quoted `"absent"`
@@ -286,6 +296,48 @@ leg_providers() {
   expect "$(run_ss --)" providers missing "providers config without routing key"
   echo '{"routing":null}' > "$R/.supervisor/config.json"
   expect "$(run_ss --)" providers missing "providers routing null"
+}
+
+leg_home_unset() {
+  newhome; newrepo
+  local out rc
+  out="$( cd "$R" && env -i PATH="$BASEPATH" TMPDIR="$TMP" LOOMWRIGHT_DOCKER_BIN="$TMP/no-docker" LOOMWRIGHT_BD_BIN="$TMP/no-bd" \
+      bash "$SS" --json --root "$R" 2>"$TMP/nohome.err" )"; rc=$?
+  [ "$rc" -eq 0 ] && ok || no "HOME unset: exit $rc (stderr: $(head -c 200 "$TMP/nohome.err"))"
+  printf '%s' "$out" | jq -e '.schema_version == 1 and (.modules | length) > 0' >/dev/null && ok || no "HOME unset: not the status JSON: $out"
+  printf '%s' "$out" | jq -e 'all(.modules[]; .state == "unknown" and (.inputs == ["HOME"]))' >/dev/null \
+    && ok || no "HOME unset: a row was decided without HOME: $(printf '%s' "$out" | jq -c '[.modules[] | {module, state}]')"
+  out="$( cd "$R" && env -i HOME= PATH="$BASEPATH" TMPDIR="$TMP" LOOMWRIGHT_DOCKER_BIN="$TMP/no-docker" LOOMWRIGHT_BD_BIN="$TMP/no-bd" \
+      bash "$SS" --json --root "$R" 2>/dev/null )"; rc=$?
+  [ "$rc" -eq 0 ] && printf '%s' "$out" | jq -e 'all(.modules[]; .state == "unknown")' >/dev/null && ok || no "HOME empty: rc=$rc out=$out"
+}
+
+# otlp_settings ENDPOINT — user-scope settings with telemetry on and an OTLP endpoint
+otlp_settings() { settings "{\"env\":{\"CLAUDE_CODE_ENABLE_TELEMETRY\":\"1\",\"OTEL_TRACES_EXPORTER\":\"otlp\",\"OTEL_EXPORTER_OTLP_ENDPOINT\":\"$1\"}}"; }
+leg_obs_local_hosts() {
+  newhome; newrepo
+  local ep
+  # every loopback / any-address spelling is LOCAL (so the stack is checked), never "external"
+  for ep in "http://[::1]:4318" "http://[::1]" "http://0.0.0.0:4318" "http://127.0.0.2:4318" "http://LOCALHOST:4318" "http://user@localhost:4318/v1"; do
+    otlp_settings "$ep"
+    expect "$(run_ss --)" observability partial "obs local endpoint $ep, stack copy missing"
+  done
+  for ep in "https://otel.example.invalid:4318" "http://[2001:db8::1]:4318" "http://10.0.0.5:4318"; do
+    otlp_settings "$ep"
+    expect "$(run_ss --)" observability done "obs external endpoint $ep"
+  done
+}
+
+leg_db_identifiers() {
+  newhome; newrepo
+  mkdir -p "$R/.supervisor"; echo '{"base_branch":"main"}' > "$R/.supervisor/config.json"
+  local out
+  # DB_HOST / DB_USER / DB_NAME are identifiers, not credentials: they must not redact ordinary text
+  out="$(run_ss DB_NAME=main DB_USER=main DB_HOST=main --)"
+  [ "$(fld "$out" base-branch detail)" = "main (source: config)" ] && ok || no "DB identifiers: base-branch detail $(fld "$out" base-branch detail)"
+  # DB_PASS is a credential and still is scrubbed
+  out="$(run_ss DB_PASS=main --)"
+  case "$(fld "$out" base-branch detail)" in *'[redacted]'*) ok ;; *) no "DB_PASS no longer scrubbed: $(fld "$out" base-branch detail)" ;; esac
 }
 
 # a copy of the plugin's scripts dir as symlinks, with the named helpers replaced by $2's body
@@ -329,13 +381,13 @@ leg_secrets() {
   # the detail still says set/unset
   case "$(fld "$out" webhook detail)" in "set (source: env var)") ok ;; *) no "secrets: webhook detail $(fld "$out" webhook detail)" ;; esac
   # secret values that are substrings of FIXED text (module names, fix commands) scrub detail only:
-  # DB_USER=mysql must not turn `mysql-mcp` into `[redacted]-mcp`, nor DB_NAME=app `apply` into `[redacted]ly`
+  # DB_PASS=mysql must not turn `mysql-mcp` into `[redacted]-mcp` (the scrub touches detail only)
   local base; base="$(run_ss --)"
-  out="$(run_ss DB_USER=mysql DB_NAME=app --)"
+  out="$(run_ss DB_PASS=mysql --)"
   printf '%s' "$out" | jq -e . >/dev/null && ok || no "secrets substring: output not JSON"
   [ "$(printf '%s' "$out" | jq -c '[.modules[].module]')" = "$(printf '%s' "$base" | jq -c '[.modules[].module]')" ] \
     && ok || no "secrets substring: module list changed: $(printf '%s' "$out" | jq -c '[.modules[].module]')"
-  [ "$(printf '%s' "$out" | jq -c '[.modules[] | {module, fix, fix_kind, inputs}]')" = "$(printf '%s' "$base" | jq -c '[.modules[] | {module, fix, fix_kind, inputs}] | map(if .module == "mysql-mcp" then .inputs |= map(select(. != "DB_USER" and . != "DB_NAME")) else . end)')" ] \
+  [ "$(printf '%s' "$out" | jq -c '[.modules[] | {module, fix, fix_kind, inputs}]')" = "$(printf '%s' "$base" | jq -c '[.modules[] | {module, fix, fix_kind, inputs}] | map(if .module == "mysql-mcp" then .inputs |= map(select(. != "DB_PASS")) else . end)')" ] \
     && ok || no "secrets substring: a fix/fix_kind/inputs string changed: $(printf '%s' "$out" | jq -c '[.modules[] | {module, fix}]')"
   case "$out" in *'[redacted]-mcp'*|*'[redacted]ly'*) no "secrets substring: fixed text was scrubbed: $out" ;; *) ok ;; esac
   # the 160-char cap runs AFTER the scrub: a secret straddling char 160 of a long detail (a stub
@@ -346,13 +398,13 @@ leg_secrets() {
   printf '%s' "$out" | jq -e . >/dev/null && ok || no "secrets cap: output not JSON"
   case "$out" in *SuperSec*) no "secrets cap: a straddling secret leaked a prefix: $(fld "$out" base-branch detail)" ;; *) ok ;; esac
   stub_plugin "$TMP/p-short" "echo \"base-branch: $(printf '%0100d' 0 | tr 0 x) xxx xxx xxx xxx xxx xxx xxx xxx xxx xxx xxx xxx xxx\""
-  out="$(SS_UNDER_TEST="$TMP/p-short/scripts/setup-status.sh" run_ss DB_NAME=xxx --)"
+  out="$(SS_UNDER_TEST="$TMP/p-short/scripts/setup-status.sh" run_ss DB_PASS=xxx --)"
   printf '%s' "$out" | jq -e '[.modules[].detail | length] | max <= 160' >/dev/null \
     && ok || no "secrets cap: a detail exceeds 160 chars after scrubbing: $(printf '%s' "$out" | jq -c '[.modules[].detail | length]')"
   case "$(fld "$out" base-branch detail)" in *'[redacted]'*) ok ;; *) no "secrets cap: short secret not scrubbed: $(fld "$out" base-branch detail)" ;; esac
   # longest secret first: a short secret that prefixes a longer one leaves no suffix behind
   stub_plugin "$TMP/p-prefix" 'echo "base-branch: user admin pass admin123"'
-  out="$(SS_UNDER_TEST="$TMP/p-prefix/scripts/setup-status.sh" run_ss DB_USER=admin DB_PASS=admin123 --)"
+  out="$(SS_UNDER_TEST="$TMP/p-prefix/scripts/setup-status.sh" run_ss LOOMWRIGHT_TELEMETRY_REPO=admin DB_PASS=admin123 --)"
   case "$(fld "$out" base-branch detail)" in
     *'[redacted]123'*|*admin*) no "secrets order: a prefix secret left a suffix: $(fld "$out" base-branch detail)" ;;
     "user [redacted] pass [redacted]") ok ;;
@@ -418,7 +470,7 @@ leg_no_jq_bad_arg() {
 
 for leg in leg_shape leg_registry leg_observability leg_telemetry_webhook leg_beads leg_mysql leg_mysql_pin leg_memory \
            leg_rules leg_statusline leg_base_branch leg_providers leg_unknown_helpers leg_secrets \
-           leg_readonly leg_network leg_no_jq_bad_arg; do
+           leg_readonly leg_network leg_no_jq_bad_arg leg_home_unset leg_obs_local_hosts leg_db_identifiers; do
   echo "-- $leg"; "$leg"
 done
 
