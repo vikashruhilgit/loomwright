@@ -36,7 +36,9 @@
 # result.md · <run_id>.supervisor-result.md · <run_id>.review-heal-result.md, beside the run file.
 #
 # Spawn: the lane's own nohup `_lane-run` wrapper and flag list (_lanes_claude_flags: LANE_ALLOWED_TOOLS,
-# LANE_DISALLOWED_FIXED + the base-branch pushes, LANE_SYS), cwd = the run's checkout, plus `--settings`
+# LANE_DISALLOWED_FIXED + the base-branch pushes, LANE_SYS, the strict-connector flag with the checkout's
+# phase_mcp_servers set passed inline — a missing name noted in stream.log, a malformed setting refused by name
+# with no process), cwd = the run's checkout, plus `--settings`
 # carrying ONLY the relay hook (PreToolUse + PermissionRequest on the ask-user tool → `automate-lanes.sh
 # relay-hook`) — nothing is written into the checkout's settings files. Env: the lane spawn's (background-wait
 # ceiling 0; the host's runtime-identity vars and LOOMWRIGHT_HOLDER_PID unset), plus LOOMWRIGHT_PHASE_DIR=
@@ -130,7 +132,7 @@ _lanes_phase_spawn() {
   local prompt="$1" sid="$2" verb="$3" label="$4" csid="$5" settings in pid st off i s ch ph_kind ph_run
   settings="$(jq -n -c --arg h "bash \"$SELF\" relay-hook" \
     '[{matcher: "AskUserQuestion", hooks: [{type: "command", command: $h}]}] as $r | {hooks: {PreToolUse: $r, PermissionRequest: $r}}')" || return 1
-  _lanes_claude_flags "$PH_CO" || return 1
+  _lanes_claude_flags "$PH_CO" "$PH_LOG" || { echo "$PH_SUB: refused — $PH_PHASE — $LN_FLAGS_WHY"; return 1; }
   local -a flags=("${LN_FLAGS[@]}" --settings "$settings")
   [ -n "$sid" ] && flags+=(--resume "$sid")
   local -a envu=(-u CLAUDECODE -u CLAUDE_PID -u LOOMWRIGHT_HOLDER_PID)   # a coordinator's holder pin never reaches a phase session
