@@ -378,6 +378,28 @@ jq -R -s --arg us "$US" --arg plugin "$PLUGIN_NAME" --argjson rules "$PRIMARY_RU
   | sort_by(.name)' "$tmpd/agents.tsv" > "$tmpd/agents.json" || exit 1
 
 # ---------------------------------------------------------------------------------------------------
+# PINS_JQ — the ONE kernel-limit rule, as jq defs prepended to every jq program that applies it
+# (commands[] host_limits below, the registry shape check further down). No surface restates a token
+# list of its own. pins($script) over the token array `.`: the [flag, reason] pairs this invocation
+# needs; $script "" means a bare token with no script (a command's flag or subcommand).
+# ---------------------------------------------------------------------------------------------------
+PINS_JQ='
+  def base: (split("/") | last // "") | ascii_downcase;
+  def has_tok($t): any(.[]; ascii_downcase == $t);
+  def pins($script):
+    [ (if has_tok("--force-unlock") then ["manual_only", "passes --force-unlock"] else empty end),
+      (if ($script | base) == "guard-backstop.sh" or has_tok("guard-backstop.sh")
+       then ["manual_only", "restores protected files (guard-backstop.sh)"] else empty end),
+      (if ($script | base) == "guard-arm.sh" or has_tok("guard-arm.sh")
+       then ["manual_only", "disarms the test-integrity guard (guard-arm.sh)"] else empty end),
+      (if has_tok("gate-eval") then ["never_from_host", "invokes the merge (gate-eval)"] else empty end),
+      (if has_tok("--merge-parked") then ["never_from_host", "invokes the merge (--merge-parked)"] else empty end),
+      (if has_tok("--auto-merge") then ["never_from_host", "starts the trusted merge (--auto-merge)"] else empty end),
+      (if ($script | base) == "automate-next-step.sh" or has_tok("automate-next-step.sh")
+       then ["never_from_host", "drives the merge gate (automate-next-step.sh)"] else empty end) ];
+'
+
+# ---------------------------------------------------------------------------------------------------
 # commands[] — file stem + first line of the frontmatter description, plus the host-facing detail
 # every command declares in its own frontmatter (all REQUIRED except subcommands/flags/effect_by):
 #   effect: read | local-write | outward   the MOST consequential class any mode of the command has
@@ -387,6 +409,9 @@ jq -R -s --arg us "$US" --arg plugin "$PLUGIN_NAME" --argjson rules "$PRIMARY_RU
 #   subcommands: [a, b]  flags: [--a]      declared surface; each token must appear in the doc body
 #   effect_by: {key: class, ...}           per-mode class; key = a declared subcommand or flag, or
 #                                          `default` (the bare invocation); never above `effect`
+# Published, not declared: host_limits {token: never_from_host | manual_only} — each declared flag or
+# subcommand the one kernel-limit rule (PINS_JQ) pins, run per single token with no script;
+# never_from_host wins when both apply; {} when none.
 # Lists and the map are YAML flow style on ONE line. Fail-CLOSED: a missing required key, an off-enum
 # value, a value in another form, an undeclared effect_by key, an effect_by class above `effect`, or a
 # declared subcommand/flag the command's doc never mentions exits 1 naming the file.
@@ -460,13 +485,18 @@ $flags"; } \
   printf '%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s\n' "${rel%.md}" "$US" "$(fmval "$f" description)" "$US" "$eff" "$US" \
     "$(join "$needs")" "$US" "$excl" "$US" "$(join "$subs")" "$US" "$(join "$flags")" "$US" "$eby" >> "$tmpd/commands.tsv"
 done < <(sorted_glob "$ROOT/commands" '*.md')
-jq -R -s --arg us "$US" '
+jq -R -s --arg us "$US" "$PINS_JQ"'
   def csv: split(",") | map(select(length > 0));
+  def host_limits: reduce (.subcommands + .flags)[] as $t ({};
+    ([$t] | pins("") | map(.[0])) as $f
+    | if ($f | index("never_from_host")) then .[$t] = "never_from_host"
+      elif ($f | index("manual_only")) then .[$t] = "manual_only" else . end);
   split("\n") | map(select(length > 0) | split($us)
   | {name: .[0], description: (if (.[1] // "") == "" then null else .[1] end),
      effect: .[2], needs: (.[3] | csv | unique), exclusive: (.[4] == "true"),
      subcommands: (.[5] | csv | unique), flags: (.[6] | csv | unique),
-     effect_by: (.[7] | csv | map(capture("^(?<k>[^=]+)=(?<v>.*)$") | {key: .k, value: .v}) | from_entries)})
+     effect_by: (.[7] | csv | map(capture("^(?<k>[^=]+)=(?<v>.*)$") | {key: .k, value: .v}) | from_entries)}
+  | .host_limits = host_limits)
   | sort_by(.name)' \
   "$tmpd/commands.tsv" > "$tmpd/commands.json" || exit 1
 
@@ -494,21 +524,21 @@ jq -R -s --arg us "$US" '
 # word naming what runs (never a placeholder, never an option), so data or typed text cannot choose
 # the subcommand; a free-text `{answer}` sits only right after a value-taking flag, as that flag's
 # value. A script path is `scripts/` plus plain path segments (no `.` or `..` segment).
-# Kernel limits are pinned here by ONE rule (`pins` below) applied to every invocation the registry
-# can describe, over its script and EVERY token it can carry: passing --force-unlock or running
-# guard-backstop.sh needs manual_only; running gate-eval, --merge-parked or automate-next-step.sh (the
-# step driver that reaches the merge gate) needs never_from_host. An action must carry the flag its pins
-# name; a report or a signal has no such flag, so ANY pin on it — or a report passing --confirm, or a
-# signal passing --auto-merge — is refused outright. A signal resolves to a command or an action, never
-# to a script. Any `effect: outward` action must be manual_only; only a manual_only action may declare
-# no refusal.
+# Kernel limits are pinned here by ONE rule (`pins`, PINS_JQ above) applied to every invocation the
+# registry can describe, over its script and EVERY token it can carry: passing --force-unlock or running
+# guard-backstop.sh or guard-arm.sh needs manual_only; running gate-eval, --merge-parked, --auto-merge or
+# automate-next-step.sh (the step driver that reaches the merge gate) needs never_from_host. An action
+# must carry the flag its pins name; a report or a signal has no such flag, so ANY pin on it — or a
+# report passing --confirm — is refused outright. A signal resolves to a command or an action, never to
+# a script, and never to an action that is never_from_host or manual_only (only the owner runs those).
+# Any `effect: outward` action must be manual_only; only a manual_only action may declare no refusal.
 # ---------------------------------------------------------------------------------------------------
 REGISTRY="$ROOT/docs/host-surfaces.json"
 SAMPLES="$ROOT/docs/host-surfaces-samples"
 reg_fail() { echo "build-capabilities: docs/host-surfaces.json: $1" >&2; exit 1; }
 [ -f "$REGISTRY" ] || reg_fail "required source missing"
 jq -e 'type == "object"' "$REGISTRY" >/dev/null 2>&1 || reg_fail "does not parse as a JSON object"
-shape="$(jq -r '
+shape="$(jq -r "$PINS_JQ"'
   def str: type == "string" and length > 0;
   def strs: type == "array" and all(.[]; type == "string" and length > 0);
   def eff: . == "read" or . == "local-write" or . == "outward";
@@ -525,18 +555,6 @@ shape="$(jq -r '
   def tok: . == "{row}" or . == "{answer}" or word;
   def flagword: type == "string" and test("\\A--?[A-Za-z0-9][A-Za-z0-9_-]*\\z");
   def spath: type == "string" and test("\\Ascripts(/[a-z0-9_][a-z0-9_.-]*)+\\z");
-  def base: split("/") | last | ascii_downcase;
-  def has_tok($t): any(.[]; ascii_downcase == $t);
-  # pins($script) over the token array `.`: the [flag, reason] pairs this invocation needs. The ONE
-  # kernel-limit rule — every surface below reads it; none restates a token list of its own.
-  def pins($script):
-    [ (if has_tok("--force-unlock") then ["manual_only", "passes --force-unlock"] else empty end),
-      (if ($script | base) == "guard-backstop.sh" or has_tok("guard-backstop.sh")
-       then ["manual_only", "restores protected files (guard-backstop.sh)"] else empty end),
-      (if has_tok("gate-eval") then ["never_from_host", "invokes the merge (gate-eval)"] else empty end),
-      (if has_tok("--merge-parked") then ["never_from_host", "invokes the merge (--merge-parked)"] else empty end),
-      (if ($script | base) == "automate-next-step.sh" or has_tok("automate-next-step.sh")
-       then ["never_from_host", "drives the merge gate (automate-next-step.sh)"] else empty end) ];
   # atoks: every token the invocation of an action can carry — args, each answer value, each requires flag.
   def atoks: [.args[], (.answer.values // [])[], ((.answer.requires // {}) | .[][])];
   [ (["reports", "actions", "signals"][] as $k | select((.[$k] | type) != "array") | "\($k) is not an array"),
@@ -597,8 +615,7 @@ shape="$(jq -r '
        (if (.args | has_tok("--confirm")) then "report \($r.id): passes --confirm (a confirmed write); a report only reads" else empty end)),
     ((.signals // [])[] | select((.id | str) and (.resolved_by | type) == "object" and (.resolved_by.ref | str)
         and ((.resolved_by.args // []) | strs)) | . as $s | (.resolved_by.args // [])
-     | ((pins($s.resolved_by.ref))[] | "signal \($s.id): its resolution \(.[1]); a signal has no \(.[0]) flag — resolve it to an action that carries it"),
-       (if has_tok("--auto-merge") then "signal \($s.id): resolving args pass --auto-merge; only the owner starts the trusted merge, never a signal" else empty end)),
+     | (pins($s.resolved_by.ref))[] | "signal \($s.id): its resolution \(.[1]); a signal has no \(.[0]) flag, so it may not"),
     ((.signals // [])[] | select((.resolved_by | type) == "object" and .resolved_by.kind == "script")
      | "signal \(.id): resolves to a script; a signal resolves to a command or an action (script work goes through actions[], which carry the kernel pins)"),
     ((.actions // [])[] | select(.never_from_host == true and (.manual_only | not)) | "action \(.id) is never_from_host but not manual_only"),
@@ -733,7 +750,12 @@ while IFS="$US" read -r id report field ftype kind ref args; do
         jq -e --arg a "$a" '(.flags + .subcommands) | index($a)' <<<"$cj" >/dev/null \
           || reg_fail "signal $id: '$a' is not a declared flag or subcommand of /$ref"
       done ;;
-    action) jq -e --arg a "$ref" '.actions | any(.id == $a)' "$REGISTRY" >/dev/null || reg_fail "signal $id: resolving action '$ref' does not exist" ;;
+    action)
+      jq -e --arg a "$ref" '.actions | any(.id == $a)' "$REGISTRY" >/dev/null || reg_fail "signal $id: resolving action '$ref' does not exist"
+      # an owner-only action is never a signal's to resolve to: the signal would put it one press away
+      lim="$(jq -r --arg a "$ref" '.actions[] | select(.id == $a)
+             | if .never_from_host == true then "never_from_host" elif .manual_only == true then "manual_only" else "" end' "$REGISTRY")"
+      [ -z "$lim" ] || reg_fail "signal $id: resolves to action $ref, which is $lim; only the owner runs it" ;;
     *) reg_fail "signal $id: resolving kind '$kind' is not command or action" ;;
   esac
 done < <(jq -r --arg us "$US" '.signals[] | [.id, .report, .field, .type, .resolved_by.kind, .resolved_by.ref, ((.resolved_by.args // []) | join(","))] | join($us)' "$REGISTRY")

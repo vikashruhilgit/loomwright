@@ -29,7 +29,8 @@
 #         schema_version in an unparsed form => exit 1; emission-vs-consumption control on a fixture
 #   (X)   fail-CLOSED: the index naming a different current schema_version than the split file => exit 1
 #   (CD)  command detail pins: the exclusive set, /automate outward, /backlog per-mode effect_by, sorted
-#         subcommands, no effect_by above effect, empty flags/effect_by published as []/{}
+#         subcommands, no effect_by above effect, empty flags/effect_by published as []/{}; host_limits
+#         (only /automate's --auto-merge/--merge-parked pinned; a newly declared pinned flag reaches it)
 #   (CF)  command frontmatter fails CLOSED — one mutant of the real tree per path (missing/off-enum key,
 #         non-list needs, bad needs entry, undocumented flag/subcommand, undeclared or too-high effect_by);
 #         a flag documented only in a split part is accepted
@@ -43,8 +44,9 @@
 #         an answer value the script never accepts, a referenced report with no sample)
 #   (RS)  shapes + the ONE pin rule: a placeholder or option in args[0], a free-text answer outside a
 #         value-taking flag's slot, a token holding a space/comma/`=`, a non-flag requires entry, a `..`
-#         script path, any run of automate-next-step.sh, a signal resolving to a script (merge, restore,
-#         force-unlock, any) or passing --auto-merge / --merge-parked, a report carrying a pin or --confirm
+#         script path, any run of automate-next-step.sh or guard-arm.sh, a signal resolving to a script
+#         (merge, restore, force-unlock, any), to a never_from_host or manual_only action, or passing
+#         --auto-merge / --merge-parked, a report carrying a pin or --confirm
 #   (M)   mutation control: delete an agent in a fixture copy => mutant VALID (non-empty, differs) and
 #         --check exits 1 with exactly ONE line telling the developer what to run
 #   (O)   --check composes with --out FILE: compares against FILE (match => 0; differ => 1, ONE line),
@@ -519,6 +521,22 @@ if [ "$(q '.commands[] | select(.name == "code-reviewer") | .effect')" = outward
   ok "(CD) /code-reviewer is outward (its Beads step runs bd sync to the remote)"
 else no "(CD) /code-reviewer effect = $(q '.commands[] | select(.name == "code-reviewer") | .effect')"; fi
 
+# host_limits: the one kernel-limit rule over each declared flag/subcommand. Only /automate's two merge
+# flags are pinned in the real tree; every other command publishes {}.
+if [ "$(q '.commands[] | select(.name == "automate") | .host_limits' -c)" = '{"--auto-merge":"never_from_host","--merge-parked":"never_from_host"}' ] \
+   && [ "$(q '[.commands[] | select(.name != "automate") | select(.host_limits != {}) | .name] | length')" = 0 ] \
+   && [ "$(q '[.commands[] | select(has("host_limits") | not)] | length')" = 0 ]; then
+  ok "(CD) host_limits: /automate --auto-merge and --merge-parked are never_from_host; every other command publishes {}"
+else no "(CD) host_limits = $(q '[.commands[] | select(.host_limits != {}) | {name, host_limits}]' -c)"; fi
+# A pinned flag a command newly declares reaches its host_limits (mutant: janitor declares the
+# --force-unlock its doc already documents).
+if fm_mutant "$tmp/cd1" janitor.md 's/^flags: \[--report, /flags: [--force-unlock, --report, /'; then
+  if bash "$SUT" --root "$tmp/cd1" --out "$tmp/cd1.out.json" 2>"$tmp/cd1.err" >/dev/null \
+     && [ "$(jq -c '.commands[] | select(.name == "janitor") | .host_limits' "$tmp/cd1.out.json")" = '{"--force-unlock":"manual_only"}' ]; then
+    ok "(CD) a pinned flag a command declares (janitor --force-unlock) is published in its host_limits as manual_only"
+  else no "(CD) janitor --force-unlock host_limits = $(jq -c '.commands[] | select(.name == "janitor") | .host_limits' "$tmp/cd1.out.json" 2>/dev/null) err=$(head -c 300 "$tmp/cd1.err")"; fi
+fi
+
 # (CF) — command frontmatter fails closed; each case is a mutant of the real tree (mutation control).
 fm_mutant "$tmp/cf1" janitor.md '/^effect: /d' && fx_fails "(CF) a missing effect key fails closed, naming the file" "$tmp/cf1" "commands/janitor.md: missing required frontmatter key 'effect'"
 fm_mutant "$tmp/cf2" janitor.md 's/^effect: local-write$/effect: writes/' && fx_fails "(CF) an off-enum effect fails closed" "$tmp/cf2" "effect 'writes' is not one of"
@@ -648,9 +666,17 @@ reg_mutant "$tmp/rs15" '(.signals[] | select(.id == "janitor-actionable") | .res
 reg_mutant "$tmp/rs16" '(.signals[] | select(.id == "janitor-actionable") | .resolved_by) = {kind: "script", ref: "scripts/janitor-report.sh", args: ["--json"]}' \
   && fx_fails "(RS) a signal resolving to ANY script fails closed (script work goes through actions[])" "$tmp/rs16" "signal janitor-actionable: resolves to a script"
 reg_mutant "$tmp/rs17" '(.signals[] | select(.id == "dreaming-ready") | .resolved_by) = {kind: "command", ref: "automate", args: ["--auto-merge"]}' \
-  && fx_fails "(RS) a signal starting /automate --auto-merge fails closed" "$tmp/rs17" "signal dreaming-ready: resolving args pass --auto-merge"
+  && fx_fails "(RS) a signal starting /automate --auto-merge fails closed (the one pin rule)" "$tmp/rs17" "signal dreaming-ready: its resolution starts the trusted merge \(--auto-merge\)"
 reg_mutant "$tmp/rs18" '(.signals[] | select(.id == "dreaming-ready") | .resolved_by) = {kind: "command", ref: "automate", args: ["--merge-parked"]}' \
   && fx_fails "(RS) a signal starting /automate --merge-parked fails closed" "$tmp/rs18" "signal dreaming-ready: its resolution invokes the merge \(--merge-parked\)"
+# a signal never resolves to an owner-only action: it would put that action one press away
+reg_mutant "$tmp/rs32" '(.signals[] | select(.id == "janitor-actionable") | .resolved_by.ref) = "merge-pr"' \
+  && fx_fails "(RS) a signal resolving to the merge action (never_from_host) fails closed" "$tmp/rs32" "signal janitor-actionable: resolves to action merge-pr, which is never_from_host; only the owner runs it"
+reg_mutant "$tmp/rs33" '(.signals[] | select(.id == "janitor-actionable") | .resolved_by.ref) = "run-lock-force-unlock"' \
+  && fx_fails "(RS) a signal resolving to the lock force-unlock action (manual_only) fails closed" "$tmp/rs33" "signal janitor-actionable: resolves to action run-lock-force-unlock, which is manual_only; only the owner runs it"
+# guard-arm.sh disarms the test-integrity guard: the pin fires in the shape check, before any file check
+reg_mutant "$tmp/rs34" '(.actions[] | select(.id == "guard-restore")) |= (.script = "scripts/guard-arm.sh" | .args = ["disarm-session"] | .manual_only = false)' \
+  && fx_fails "(RS) a host-pressable run of guard-arm.sh (disarms the test-integrity guard) fails closed" "$tmp/rs34" "action guard-restore: disarms the test-integrity guard \(guard-arm.sh\), so it must be manual_only"
 reg_mutant "$tmp/rs23" '(.signals[] | select(.id == "merged-but-unstamped") | .resolved_by) = {kind: "command", ref: "automate", args: ["--resume"]}' \
   && fx_fails "(RS) a signal resuming /automate fails closed (a resumed --auto-merge run re-enters the merge gate)" "$tmp/rs23" "signal merged-but-unstamped: resolves to /automate, an exclusive run"
 reg_mutant "$tmp/rs24" '(.signals[] | select(.id == "merged-but-unstamped") | .resolved_by) = {kind: "command", ref: "automate", args: []}' \
