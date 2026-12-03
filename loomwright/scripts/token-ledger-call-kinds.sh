@@ -22,11 +22,11 @@
 #                  node/python/deno --test, -m pytest/unittest or a *test* script
 #   edit/write     Edit, MultiEdit, Write, NotebookEdit; a Bash command whose first word is
 #                  cp/mv/rm/mkdir/touch/chmod/ln/tee/patch/install, or sed/perl -i; or a Bash command
-#                  whose deciding segment writes a file whatever its first word: an unquoted `>`, `>>`,
-#                  `>|` or `&>` redirect to a file (`cat > f <<EOF`, `echo x >> f`, `jq . a > b`), or
-#                  a `| tee <file>` pipeline stage. A redirect to /dev/null, /dev/std*, /dev/tty or
-#                  /dev/fd/*, an fd duplication (`2>&1`, `>&2`), process substitution `>(…)` and a `>`
-#                  inside quotes are not file writes
+#                  whose deciding segment writes a file whatever its first word: a `>`, `>>`, `>|` or
+#                  `&>` redirect to a file (`cat > "$F" <<EOF`, `echo x >> "$LOG"`, `jq . a > b`), or a
+#                  `| tee <file>` pipeline stage; the target may be quoted. A target /dev/null,
+#                  /dev/std*, /dev/tty or /dev/fd/* (quoted or not), an fd duplication (`2>&1`, `>&2`),
+#                  process substitution `>(…)` and a `>` inside quotes are not file writes
 #   git/gh         a Bash command whose first word is git or gh
 #   wait/poll      the host's background-output and monitor tools (TaskOutput, BashOutput, Monitor); a
 #                  Bash command that sleeps, watches (`gh run watch`, `gh pr checks … --watch`,
@@ -43,6 +43,14 @@
 # quotes and path. Precedence, first match wins: wait/poll (over the WHOLE command) → tests/checks →
 # git/gh → edit/write (first word, or a file write in the deciding segment) → read → look-up → other.
 # So a test run or git command that redirects its output (`bash test-x.sh > log`) keeps its own kind.
+#
+# QUOTED TEXT. Every rule above reads the command through ONE blanking step (`ck_blank`) first, so
+# quoted text and heredoc bodies never match a pattern: a heredoc body and its terminator line are
+# removed (the rest of the `<<` line stays), and a quoted string that is not one plain word (letters,
+# digits, `_./@%+=:,~-`, `$`, `{}`) becomes a non-empty placeholder. A plain quoted word ("$F",
+# "/dev/null", "scripts/test-x.sh") is kept as written. So `git commit -m "fix the sleep loop"` is
+# git/gh, `rg "tail -f" docs` is a look-up, a heredoc body that mentions `sleep` is not wait/poll, and
+# `echo x > "out file"` still writes a file.
 #
 # THIS IS A HEURISTIC. It reads command text, not intent: a `grep` of a driver script reads as a
 # look-up, `cat` of a test log reads as a read, `echo` or `printf` of a status line reads as `other`,
@@ -74,16 +82,25 @@ def ck_test($w; $path; $r):
   or (($w | ck_in(["go","cargo"])) and ($r | test("^(test|vet|clippy|check)(\\s|$)")))
   or ($w == "make" and ($r | test("(^|\\s)(test|check|lint)(\\s|$)")))
   or (($w | ck_in(["node","python","python3","deno"])) and ($r | test("--test|-m\\s+(pytest|unittest)|(^|\\s|/)[^\\s/]*test[^\\s/]*\\.(m?js|ts|py)(\\s|$)")));
-# a deciding segment that writes a file: an unquoted >, >>, >| or &> redirect to a path that is not a
-# /dev/ stream, or a `| tee` stage that names a file. Quoted text is blanked first, so `echo "a > b"` is not a write.
+# QUOTE BLANKING — the one helper every pattern rule below reads through (header: QUOTED TEXT).
+# A heredoc body (and its terminator line) is removed, keeping the rest of the `<<` line; then a quoted
+# string that is not one plain word becomes the placeholder "Q" / \u0027Q\u0027. A plain word ("$F",
+# "/dev/null", "scripts/test-x.sh") is kept as written: it cannot hide an operator.
+def ck_plainword: test("^[A-Za-z0-9_./@%+=:,~${}-]*$");
+def ck_blank:
+  gsub("(?<!<)<<-?\\s*(?<q>[\"\u0027]?)(?<d>[A-Za-z_][A-Za-z0-9_]*)\\k<q>(?<r>[^\n]*)(?:\n[\\s\\S]*?)?\n\\t*\\k<d>(?![^\n])"; " H\(.r)")
+  | gsub("(?<!<)<<-?\\s*[\"\u0027]?[A-Za-z_][A-Za-z0-9_]*[\"\u0027]?(?<r>[^\n]*)\n[\\s\\S]*$"; " H\(.r)")
+  | gsub("\"(?<s>(?:[^\"\\\\]|\\\\[\\s\\S])*)\""; if (.s | ck_plainword) then "\"\(.s)\"" else "\"Q\"" end)
+  | gsub("\u0027(?<s>[^\u0027]*)\u0027"; if (.s | ck_plainword) then "\u0027\(.s)\u0027" else "\u0027Q\u0027" end);
+# a write target as written, without its quotes: a file unless it is a /dev/ stream (a blanked "Q" is a file)
+def ck_file_target: gsub("[\"\u0027]"; "") | length > 0 and (test("^/dev/(null|std(in|out|err)|tty|fd/)") | not);
+# a BLANKED deciding segment that writes a file: a >, >>, >| or &> redirect, or a `| tee` stage, to a file target
 def ck_writes_file:
-  gsub("\"[^\"]*\""; "\"\"") | gsub("\u0027[^\u0027]*\u0027"; "\u0027\u0027")
-  | ([scan("(?:^|[^<>&0-9])(?:[0-9]+|&)?>[>|]?\\s*([^\\s;&|<>()]+)") | .[0] | gsub("[\"\u0027]"; "")
-      | select(length > 0 and (test("^/dev/(null|std(in|out|err)|tty|fd/)") | not))] | length > 0)
-    or test("\\|\\s*(sudo\\s+)?tee(\\s+-\\S+)*\\s+[^-\\s>(|;&]");
+  ([scan("(?:^|[^<>&0-9])(?:[0-9]+|&)?>[>|]?\\s*([^\\s;&|<>()]+)") | .[0] | select(ck_file_target)] | length > 0)
+  or ([scan("\\|\\s*(?:sudo\\s+)?tee(?:\\s+-\\S+)*\\s+([^-\\s>(|;&][^\\s;&|<>()]*)") | .[0] | select(ck_file_target)] | length > 0);
 # a Bash command string -> its kind, or "" when no rule matches (call_kind then says other)
 def ck_bash:
-  (if type == "string" then . else "" end) as $c
+  ((if type == "string" then . else "" end) | ck_blank) as $c
   | if ($c | test("(^|[\\s;&|(])sleep\\s|gh\\s+run\\s+watch|gh\\s+pr\\s+checks[^;&|\n]*--watch|\\s--wait(\\s|$|[;&|])|tail\\s+-[fF]")) then "wait/poll"
     else ($c | ck_first_cmd) as $seg
     | ($seg | (capture("^(?<w>\\S+)\\s*(?<r>.*)$") // {w: "", r: ""})) as $p

@@ -825,6 +825,26 @@ pi_run "$SUT" --per-item "$PI/res/run-open.md" --root "$PI/res" --projects-dir "
 [ "$PI_RC" -eq 0 ] && grep -qxF "| **q.md** | not recorded | — | — | — | — | — | — | — | — | — | — | — | — | — |" <<<"$PI_OUT" \
   && ! grep -qF -- '- **q.md**:' <<<"$PI_OUT" \
   && ok "no item window end ⇒ one 'not recorded' call-mix row, no summary line" || no "open-window mix: $(grep -F '| **q.md** |' <<<"$PI_OUT")"
+# every other no-number branch: ONE call-mix row carrying the reason, no digit after the reason cell, no summary line
+pc_none() {  # pc_none <item> <reason> <what> — assert on the current PI_OUT
+  local rows; rows="$(grep -F "| **$1** | $2 |" <<<"$PI_OUT" | grep -vF "| $2 | $2 |")"
+  { [ "$PI_RC" -eq 0 ] && [ "$(printf '%s\n' "$rows" | grep -c .)" = 1 ] \
+      && [ "$(sed 's/^| \*\*[^|]*\*\* | [^|]* //' <<<"$rows" | tr -cd '0-9')" = "" ] \
+      && ! grep -qF -- "- **$1**:" <<<"$PI_OUT"; } \
+    && ok "$3 ⇒ one '$2' call-mix row, no number, no summary line" || no "$3 mix: rc=$PI_RC rows='$rows'"
+}
+pi_run "$SUT" --per-item "$PIF/run.md" --root "$PI/p" --projects-dir "$PIQ" --call-mix
+pc_none ".supervisor/requirements/c.md" "no usage in window" "transcript with no usage in the item window (PI14 fixture)"
+grep -q 'per-item: no_usage_in_window — .supervisor/requirements/c.md' <<<"$PI_ERR" && ok "no_usage_in_window still named under --call-mix" || no "no_usage_in_window under --call-mix: $PI_ERR"
+pi_run "$SUT" --per-item "$PI/sib/run.md" --root "$PI/p" --projects-dir "$PIP" --call-mix
+pc_none ".supervisor/requirements/e.md" "see lane run run-L1" "parent item picked by a sibling lane (PI17 fixture)"
+PIM="$(mktemp -d)"; cp "$SUT" "$HERE/token-ledger-call-kinds.sh" "$HERE/progress-line-match.sh" "$PIM/"
+pi_run "$PIM/read-token-ledger.sh" --per-item "$PIF/run.md" --root "$PI/p" --projects-dir "$PIP" --call-mix
+pc_none ".supervisor/requirements/a.md" "not recorded" "phase-timing.sh absent (phase_timing_unavailable)"
+cp "$HERE/phase-timing.sh" "$PIM/"; printf '%s\n' "PROGRESS_PLAN_END_JQ='def plan_end: ;'" > "$PIM/progress-line-match.sh"
+pi_run "$PIM/read-token-ledger.sh" --per-item "$PIF/run.md" --root "$PI/p" --projects-dir "$PIP" --call-mix
+pc_none ".supervisor/requirements/a.md" "not recorded" "the item renderer fails (a broken plan-end matcher)"
+rm -rf "$PIM"
 
 echo "== PC5. MUTATION CONTROL: de-duplicating by timestamp instead of message.id changes the call count (AC4) =="
 PIM="$(mktemp -d)"
@@ -885,11 +905,21 @@ pc_ck="$(. "$HERE/token-ledger-call-kinds.sh" && jq -r "$CALL_KIND_JQ"' .[] | ca
  {"name":"Bash","input":{"command":"cat x 2>/dev/null"}},
  {"name":"Bash","input":{"command":"grep -q foo f > /dev/null 2>&1"}},
  {"name":"Bash","input":{"command":"echo \"a > b\""}},
+ {"name":"Bash","input":{"command":"cat > \"$F\" <<'EOF'\nx > y; sleep 3\nEOF"}},
+ {"name":"Bash","input":{"command":"echo x >> \"$LOG\""}},
+ {"name":"Bash","input":{"command":"echo x > 'out file.txt'"}},
+ {"name":"Bash","input":{"command":"cat x 2>\"/dev/null\""}},
+ {"name":"Bash","input":{"command":"cat x | tee \"/dev/null\""}},
+ {"name":"Bash","input":{"command":"git commit -m \"fix the sleep loop\""}},
+ {"name":"Bash","input":{"command":"rg \"tail -f\" docs"}},
+ {"name":"Bash","input":{"command":"python3 - <<'EOF'\nimport time; time.sleep(1)\nEOF"}},
+ {"name":"Bash","input":{"command":"sed -n \"s/a -i/b/p\" f"}},
+ {"name":"Bash","input":{"command":"bash \"$HERE/test-x.sh\" > log"}},
  {"name":"Read"}, {"name":"Glob"}, {"name":"Write"}, {"name":"Agent"}, {"name":"Monitor"}, {"name":"Skill"}, "not an object"]
 JSON
 )"
-[ "$(printf '%s' "$pc_ck" | tr '\n' ',')" = "look-up,tests/checks,tests/checks,wait/poll,git/gh,read,edit/write,other,edit/write,edit/write,edit/write,read,look-up,other,read,look-up,edit/write,agent,wait/poll,other,other" ] \
-  && ok "call_kind: look-up / tests (by name and by tests/ dir; a redirect keeps tests) / wait / git / read / edit (incl. heredoc, >>, | tee file; not /dev/null, 2>&1 or a quoted >) / other for Bash; tool names; junk ⇒ other" \
+[ "$(printf '%s' "$pc_ck" | tr '\n' ',')" = "look-up,tests/checks,tests/checks,wait/poll,git/gh,read,edit/write,other,edit/write,edit/write,edit/write,read,look-up,other,edit/write,edit/write,edit/write,read,read,git/gh,look-up,other,read,tests/checks,read,look-up,edit/write,agent,wait/poll,other,other" ] \
+  && ok "call_kind: look-up / tests (by name and by tests/ dir; a redirect keeps tests) / wait / git / read / edit (incl. heredoc, >>, | tee file, a quoted target; not /dev/null quoted or not, 2>&1 or a quoted >) / quoted text and heredoc bodies never match (a quoted sleep or -i, tail -f in a string) / other for Bash; tool names; junk ⇒ other" \
   || no "call_kind: $(printf '%s' "$pc_ck" | tr '\n' ',')"
 [ -x /bin/bash ] && { /bin/bash -n "$HERE/token-ledger-call-kinds.sh" 2>/dev/null && ok "/bin/bash -n token-ledger-call-kinds.sh" || no "token-ledger-call-kinds.sh does not parse under /bin/bash"; }
 
