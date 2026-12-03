@@ -1,0 +1,49 @@
+## SETUP_STATUS_JSON
+
+The machine-readable `/setup` status: `scripts/setup-status.sh --json [--root <dir>] [--network]` prints one line of JSON with a row per module in the `/setup` Pattern 2 registry (`skills/setup/SKILL.md`), in registry order. A host app reads it instead of calling each `setup-*.sh` status path on its own. The module list is read from the registry, never restated by the script; a registry module the script has no check for still gets a row, as `unknown`. `scripts/test-setup-status.sh` covers each state per module, registry drift, planted-secret redaction and read-only behaviour.
+
+> **Not a hook-validated result block.** This is a script's stdout. No hook validates it, and nothing here is an agent result block.
+
+**Fail-SAFE.** The script always exits 0 and always prints valid JSON, a usage error and a missing `jq` included (the error object below). It writes nothing in the project or under `~/.claude`.
+
+**Offline by default.** Without `--network`, `gh` resolves to a failing stub and every git remote transport is refused, so a check that would have needed the network reads `unknown` and says so.
+
+**Versioning.** The document carries `schema_version: 1`. A new key is additive and keeps the version; a breaking change bumps it (`schema-versioning.md`, the `setup-status-json` entry). A client must ignore keys it does not know.
+
+### Keys
+
+| Key | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | Always `1` |
+| `generated_at` | string | UTC ISO 8601 (`YYYY-MM-DDTHH:MM:SSZ`) |
+| `network` | boolean | `true` iff `--network` was given |
+| `modules` | array | One row per registry module, in registry order, each module exactly once |
+
+Each `modules[]` row:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `module` | string | The registry module name (e.g. `base-branch`, `mysql-mcp`) |
+| `state` | `"done"` \| `"missing"` \| `"partial"` \| `"unknown"` | `missing` means the optional module is not set up, not that something is broken; `unknown` means the check could not decide |
+| `detail` | string | A short reason, at most 160 characters |
+| `fix` | string \| null | The command that moves the module on (e.g. `/setup base-branch set <branch>`); `null` exactly when `state` is `done` |
+| `fix_kind` | `"runnable"` \| `"manual_input"` \| null | `manual_input` when the owner must supply something (a webhook URL, `DB_*` env, a branch name, a destination repo, a decision to replace); `null` exactly when `fix` is |
+| `inputs` | array of strings | The NAMES of what the owner must supply, never a value; `[]` when nothing |
+
+**Secrets never leave.** A webhook URL, the telemetry destination repo, any `DB_*` value and the OTLP endpoint/headers are reported as set or unset only. Each check builds its `detail` from fixed text, and as a second fence every known secret value is scrubbed out of every row's `detail` (replaced by `[redacted]`). The other row fields are fixed text and are never scrubbed.
+
+### Examples
+
+A row (abridged document):
+
+```json
+{"schema_version":1,"generated_at":"2026-12-03T10:00:00Z","network":false,"modules":[{"module":"webhook","state":"missing","detail":"not set","fix":"/setup webhook","fix_kind":"manual_input","inputs":["webhook_url"]}]}
+```
+
+The error object (usage error, missing `jq`, unreadable registry), on its own:
+
+```json
+{"schema_version":1,"error":"jq not found — setup-status.sh --json needs jq"}
+```
+
+Control characters in the message (from `--root` or an unknown argument) are replaced by spaces, so the error object is always valid JSON.

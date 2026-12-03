@@ -1134,6 +1134,10 @@
       "schema_version": 2
     },
     {
+      "name": "SETUP_STATUS_JSON",
+      "schema_version": 1
+    },
+    {
       "name": "STATUS_LINE_JSON",
       "schema_version": 1
     },

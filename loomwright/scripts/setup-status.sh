@@ -32,7 +32,8 @@
 # SECRETS NEVER LEAVE. A webhook URL, the telemetry destination repo, any DB_* value, and the OTLP
 # endpoint/headers are reported as set/unset only. Each check builds its own detail from fixed text
 # (never echoes a reused script's value line), and as a second fence every known secret value in the
-# environment / user-scope egress file / settings env block is scrubbed out of the final object.
+# environment / user-scope egress file / settings env block is scrubbed out of every row's detail
+# (the only free-text field; module, state, fix, fix_kind and inputs are fixed text, never scrubbed).
 #
 # READ-ONLY. Reuses each module's own read-only status path — setup-memory.sh check, seed-rules.sh
 # check, setup-statusline.sh check, setup-base-branch.sh status, setup-routing.sh status,
@@ -56,8 +57,11 @@ DOCKER_BOUND="${LOOMWRIGHT_SETUP_STATUS_DOCKER_TIMEOUT:-5}"
 DOCKER="${LOOMWRIGHT_DOCKER_BIN:-docker}"   # test seams, like LOOMWRIGHT_JQ_BIN
 BD="${LOOMWRIGHT_BD_BIN:-bd}"
 
-ss_err() { # <message> — the one-line error object; always exit 0
-  printf '{"schema_version":1,"error":"%s"}\n' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+ss_err() { # <message> — the one-line error object; always exit 0. No jq here (it may be the error):
+  # every control byte (tab, newline, CR, ...) becomes a space — JSON forbids them raw in a string —
+  # then \ and " are escaped. LC_ALL=C keeps tr byte-wise, so UTF-8 text passes through untouched.
+  printf '{"schema_version":1,"error":"%s"}\n' \
+    "$(printf '%s' "$1" | env LC_ALL=C tr '\001-\037\177' ' ' | sed 's/\\/\\\\/g; s/"/\\"/g')"
   exit 0
 }
 
@@ -303,7 +307,9 @@ check_providers() {
   g="$(printf '%s\n' "$out" | cell 'grants (user scope, this repo): ')"
   case "$r" in
     "") row providers unknown "setup-routing.sh status gave no routing cell" "/setup providers status" runnable ;;
-    absent*) row providers missing "not routed (Claude everywhere)" "/setup providers apply" runnable ;;
+    # `"absent"` (jq -c's quoted form: config.json without a routing key), `absent (no config.json)`
+    # and `null` (routing: null) all mean nothing is routed
+    '"absent"'|absent*|null) row providers missing "not routed (Claude everywhere)" "/setup providers apply" runnable ;;
     UNPARSEABLE*) row providers partial "config.json is not one JSON object — apply would abort" "/setup providers status" manual_input ;;
     "not probed"*) row providers unknown "$r" "/setup providers status" runnable ;;
     *) row providers done "routed (grants: ${g:-(none)})" "" "" ;;
@@ -350,9 +356,7 @@ GEN="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
 "$JQ" -cs --arg gen "$GEN" --argjson net "$([ "$NETWORK" -eq 1 ] && echo true || echo false)" \
   --rawfile sec "$SECRETS" '
   ($sec | split("\n") | map(select(length >= 3))) as $s
-  | def scrub: if type == "string" then reduce $s[] as $x (.; split($x) | join("[redacted]"))
-               elif type == "array" then map(scrub)
-               elif type == "object" then with_entries(.value |= scrub) else . end;
-  {schema_version: 1, generated_at: $gen, network: $net, modules: (. | scrub)}' "$ROWS" 2>/dev/null \
+  | def scrub: reduce $s[] as $x (.; split($x) | join("[redacted]"));
+  {schema_version: 1, generated_at: $gen, network: $net, modules: map(.detail |= scrub)}' "$ROWS" 2>/dev/null \
   || ss_err "could not assemble the status object"
 exit 0

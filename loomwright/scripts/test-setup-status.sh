@@ -12,12 +12,16 @@
 #                      gaining a module still gets one `unknown` row for it
 #   leg_<module>       each state the module's check can reach (done / missing / partial / unknown)
 #   leg_unknown_helpers a reused helper that prints nothing or fails ⇒ that row is `unknown`, never done
+#   leg_mysql_pin      the mysql-mcp .mcp.json version pin enriches the detail; an unsafe pin and an
+#                      absent .mcp.json add nothing
 #   leg_secrets        planted webhook URLs (env, user scope, repo-relative), a telemetry destination,
-#                      DB_* values and OTLP endpoint/headers appear NOWHERE in the output
+#                      DB_* values and OTLP endpoint/headers appear NOWHERE in the output; secret
+#                      values that are substrings of fixed text (DB_USER=mysql) scrub detail only
 #   leg_readonly       the project tree, its .git refs and HOME are byte-identical before and after;
 #                      offline, origin/HEAD is not written (the resolver's set-head is sealed)
 #   leg_network        --network lets the resolver's set-head reach a file:// origin
-#   leg_no_jq / leg_bad_arg  a one-line JSON error object, exit 0
+#   leg_no_jq / leg_bad_arg  a one-line JSON error object, exit 0 — valid JSON even when the message
+#                      carries a tab or newline (from an unknown argument or --root)
 # bash 3.2 / BSD and Linux.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
@@ -184,6 +188,23 @@ leg_mysql() {
   expect "$(run_ss DB_HOST=h DB_USER=u DB_PASS=p DB_NAME=n --)" mysql-mcp done "mysql all"
 }
 
+leg_mysql_pin() {
+  newhome; newrepo
+  local p="$TMP/pin/lw" out
+  rm -rf "$TMP/pin"; stub_plugin "$p" 'exit 0'; mkdir -p "$TMP/pin/mysql-mcp"
+  printf '{"mcpServers":{"mysql":{"args":["--from","vikashruhil-mysql-mcp==9.8.7","mysql-mcp"]}}}\n' > "$TMP/pin/mysql-mcp/.mcp.json"
+  out="$(SS_UNDER_TEST="$p/scripts/setup-status.sh" run_ss --)"
+  [ "$(fld "$out" mysql-mcp detail)" = "missing: DB_HOST DB_USER DB_PASS DB_NAME (pinned v9.8.7)" ] && ok || no "mysql pin: detail $(fld "$out" mysql-mcp detail)"
+  out="$(SS_UNDER_TEST="$p/scripts/setup-status.sh" run_ss DB_HOST=h DB_USER=u DB_PASS=p DB_NAME=n --)"
+  [ "$(fld "$out" mysql-mcp detail)" = "configured (pinned v9.8.7)" ] && ok || no "mysql pin done: detail $(fld "$out" mysql-mcp detail)"
+  printf '{"mcpServers":{"mysql":{"args":["x==1.0;rm -rf /"]}}}\n' > "$TMP/pin/mysql-mcp/.mcp.json"
+  out="$(SS_UNDER_TEST="$p/scripts/setup-status.sh" run_ss --)"
+  [ "$(fld "$out" mysql-mcp detail)" = "missing: DB_HOST DB_USER DB_PASS DB_NAME" ] && ok || no "mysql unsafe pin: detail $(fld "$out" mysql-mcp detail)"
+  rm -f "$TMP/pin/mysql-mcp/.mcp.json"
+  out="$(SS_UNDER_TEST="$p/scripts/setup-status.sh" run_ss --)"
+  [ "$(fld "$out" mysql-mcp detail)" = "missing: DB_HOST DB_USER DB_PASS DB_NAME" ] && ok || no "mysql no .mcp.json: detail $(fld "$out" mysql-mcp detail)"
+}
+
 leg_memory() {
   newhome; newrepo
   printf 'node_modules/\n' > "$R/.gitignore"
@@ -196,6 +217,23 @@ leg_memory() {
   expect "$(run_ss --)" memory partial "memory unparseable .gitignore"
   mkdir -p "$TMP/plain2"
   expect "$(ROOT_UNDER_TEST="$TMP/plain2" run_ss --)" memory unknown "memory not a repo"
+  # gated: the findings ledger carries a record outside the allowlist (test-setup-memory.d/04's (m)
+  # fixture: a clean own-slug record plus one foreign record), so setup-memory.sh check says `gated`
+  newrepo
+  mkdir -p "$R/.supervisor/postmortem"
+  printf '{"repo":"acme/widget","number":1}\n{"repo":"otherhub/otherrepo","number":7}\n' > "$R/.supervisor/postmortem/results.jsonl"
+  local out; out="$(run_ss --)"
+  expect "$out" memory partial "memory gated, no allowlist request file"
+  case "$(fld "$out" memory detail)" in *WITHHELD*) ok ;; *) no "memory gated: detail $(fld "$out" memory detail)" ;; esac
+  [ "$(fld "$out" memory fix_kind)" = manual_input ] && ok || no "memory gated: fix_kind $(fld "$out" memory fix_kind)"
+  # ... with a non-empty .agent/meta-allowlist.txt, offline: its request entries need gh ⇒ unknown
+  mkdir -p "$R/.agent"; echo 'otherhub/otherrepo' > "$R/.agent/meta-allowlist.txt"
+  out="$(run_ss --)"
+  expect "$out" memory unknown "memory gated, allowlist requests unverifiable offline"
+  case "$(fld "$out" memory detail)" in *"--network"*) ok ;; *) no "memory gated offline: detail $(fld "$out" memory detail)" ;; esac
+  # an EMPTY request file is not a request: still partial
+  : > "$R/.agent/meta-allowlist.txt"
+  expect "$(run_ss --)" memory partial "memory gated, empty allowlist request file"
 }
 
 leg_rules() {
@@ -241,6 +279,11 @@ leg_providers() {
   expect "$(run_ss --)" providers done "providers routed"
   echo '{} {}' > "$R/.supervisor/config.json"
   expect "$(run_ss --)" providers partial "providers unparseable config"
+  # a config.json WITHOUT a routing key: setup-routing.sh prints jq -c's quoted `"absent"`
+  echo '{"base_branch":"main"}' > "$R/.supervisor/config.json"
+  expect "$(run_ss --)" providers missing "providers config without routing key"
+  echo '{"routing":null}' > "$R/.supervisor/config.json"
+  expect "$(run_ss --)" providers missing "providers routing null"
 }
 
 # a copy of the plugin's scripts dir as symlinks, with the named helpers replaced by $2's body
@@ -283,6 +326,16 @@ leg_secrets() {
   done
   # the detail still says set/unset
   case "$(fld "$out" webhook detail)" in "set (source: env var)") ok ;; *) no "secrets: webhook detail $(fld "$out" webhook detail)" ;; esac
+  # secret values that are substrings of FIXED text (module names, fix commands) scrub detail only:
+  # DB_USER=mysql must not turn `mysql-mcp` into `[redacted]-mcp`, nor DB_NAME=app `apply` into `[redacted]ly`
+  local base; base="$(run_ss --)"
+  out="$(run_ss DB_USER=mysql DB_NAME=app --)"
+  printf '%s' "$out" | jq -e . >/dev/null && ok || no "secrets substring: output not JSON"
+  [ "$(printf '%s' "$out" | jq -c '[.modules[].module]')" = "$(printf '%s' "$base" | jq -c '[.modules[].module]')" ] \
+    && ok || no "secrets substring: module list changed: $(printf '%s' "$out" | jq -c '[.modules[].module]')"
+  [ "$(printf '%s' "$out" | jq -c '[.modules[] | {module, fix, fix_kind, inputs}]')" = "$(printf '%s' "$base" | jq -c '[.modules[] | {module, fix, fix_kind, inputs}] | map(if .module == "mysql-mcp" then .inputs |= map(select(. != "DB_USER" and . != "DB_NAME")) else . end)')" ] \
+    && ok || no "secrets substring: a fix/fix_kind/inputs string changed: $(printf '%s' "$out" | jq -c '[.modules[] | {module, fix}]')"
+  case "$out" in *'[redacted]-mcp'*|*'[redacted]ly'*) no "secrets substring: fixed text was scrubbed: $out" ;; *) ok ;; esac
 }
 
 # ---- read-only + network --------------------------------------------------------------------------
@@ -326,9 +379,22 @@ leg_no_jq_bad_arg() {
   [ "$rc" = 0 ] && [ "$out" = '{"schema_version":1,"error":"jq not found — setup-status.sh --json needs jq"}' ] && ok || no "no jq: rc=$rc out=$out"
   out="$(run_ss -- --bogus)"; rc=$?
   [ "$rc" = 0 ] && printf '%s' "$out" | jq -e '.schema_version == 1 and (.error | startswith("usage:"))' >/dev/null && ok || no "bad arg: rc=$rc out=$out"
+  # control characters in the echoed value must not break the JSON (JSON forbids them raw)
+  local tab nl a
+  tab="$(printf '\t')"; nl="
+"
+  for a in "bo${tab}gus" "bo${nl}gus"; do
+    out="$(run_ss -- "$a")"; rc=$?
+    [ "$rc" = 0 ] && printf '%s' "$out" | jq -e '.schema_version == 1 and (.error | startswith("usage:"))' >/dev/null \
+      && ok || no "bad arg with a control char: rc=$rc out=$out"
+    [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 1 ] && ok || no "bad arg with a control char: output is not one line: $out"
+  done
+  out="$(ROOT_UNDER_TEST="$TMP/no${tab}such" run_ss --)"; rc=$?
+  [ "$rc" = 0 ] && printf '%s' "$out" | jq -e '.schema_version == 1 and (.error | startswith("usage: --root"))' >/dev/null \
+    && ok || no "--root with a tab: rc=$rc out=$out"
 }
 
-for leg in leg_shape leg_registry leg_observability leg_telemetry_webhook leg_beads leg_mysql leg_memory \
+for leg in leg_shape leg_registry leg_observability leg_telemetry_webhook leg_beads leg_mysql leg_mysql_pin leg_memory \
            leg_rules leg_statusline leg_base_branch leg_providers leg_unknown_helpers leg_secrets \
            leg_readonly leg_network leg_no_jq_bad_arg; do
   echo "-- $leg"; "$leg"
