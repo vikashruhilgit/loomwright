@@ -9,7 +9,9 @@
 # USAGE
 #   setup-status.sh [--json] [--root <dir>] [--network]
 #     --json      the only output form (accepted for symmetry with janitor-report.sh --json)
-#     --root      the project to report on (default: the git top-level of $PWD, else $PWD)
+#     --root      the project to report on (default: the git top-level of $PWD, else $PWD); a
+#                 directory inside a git work tree is reported as that work tree's top-level, so
+#                 every row (the reused helpers resolve the top-level themselves) reads one project
 #     --network   allow the two checks that can reach the network: `gh` (the base-branch resolver's
 #                 last step, its required-checks advisory, and setup-memory.sh's allowlist request
 #                 grants) and git's remote transports (the resolver's `git remote set-head origin -a`).
@@ -43,9 +45,11 @@
 # READ-ONLY. Reuses each module's own read-only status path — setup-memory.sh check, seed-rules.sh
 # check, setup-statusline.sh check, setup-base-branch.sh status, setup-routing.sh status,
 # resolve-egress-config.sh — and ports the prose-only checks (observability, telemetry, notifications,
-# webhook, beads, mysql-mcp) from docs/command-parts/setup/dashboard.md. Writes nothing in the
-# project or under ~/.claude; one temp dir under $TMPDIR (the gh stub + captured output) is removed on
-# exit. The observability check runs `docker compose ps` / `docker inspect` against the local daemon
+# webhook, beads, mysql-mcp) from docs/command-parts/setup/dashboard.md. Offline (the default) it
+# writes nothing in the project or under ~/.claude. The one exception is `--network`: the reused
+# base-branch resolver's `git remote set-head origin -a` may then record the remote's default branch
+# as `refs/remotes/origin/HEAD` (plus its reflog entry) in the project's .git — nothing else. One temp
+# dir under $TMPDIR (the gh stub + captured output) is removed on exit. The observability check runs `docker compose ps` / `docker inspect` against the local daemon
 # only when the copied local stack exists, each call bounded to a few seconds.
 #
 # bash 3.2 / BSD userland and Linux; no `timeout`, no `stat`, no `sed -i`.
@@ -89,6 +93,9 @@ if [ -z "$ROOT" ]; then
 fi
 [ -d "$ROOT" ] || ss_err "usage: --root $ROOT is not a directory"
 ROOT="$(cd "$ROOT" && pwd)"
+# a subdirectory of a work tree reports as its top-level: the reused helpers resolve the top-level
+# themselves, so a row that read $ROOT as given (beads' .beads) would disagree with them
+SS_TOP="$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null)" && [ -n "$SS_TOP" ] && [ -d "$SS_TOP" ] && ROOT="$SS_TOP"
 
 TMPD="$(mktemp -d "${TMPDIR:-/tmp}/setup-status.XXXXXX" 2>/dev/null)" || ss_err "could not create a temp dir under \$TMPDIR"
 trap 'rm -rf "$TMPD"' EXIT
@@ -155,6 +162,8 @@ check_observability() {
     row observability done "configured — console debug" "" ""; return
   fi
   ep="$("$JQ" -r '.env.OTEL_EXPORTER_OTLP_ENDPOINT // ""' "$SETTINGS" 2>/dev/null)"
+  # telemetry on, not console, and no endpoint: nothing receives the data — never done
+  if [ -z "$ep" ]; then row observability partial "OTel on but no OTLP endpoint set" "$fix" runnable; return; fi
   host="${ep#*://}"; host="${host%%/*}"; host="${host##*@}"
   case "$host" in
     \[*\]*) host="${host#\[}"; host="${host%%\]*}" ;;   # [v6]:port
@@ -314,7 +323,7 @@ check_base_branch() {
 }
 
 check_providers() {
-  local out r g n
+  local out r g n seats routed reason inp
   out="$(ss_run setup-routing.sh status)"
   r="$(printf '%s\n' "$out" | cell 'config \.routing: ')"
   g="$(printf '%s\n' "$out" | cell 'grants (user scope, this repo): ')"
@@ -336,7 +345,37 @@ check_providers() {
         bad) row providers partial ".routing (or .routing.seats) is not an object — the resolver refuses it" "/setup providers status" manual_input ;;
         0) row providers missing "not routed (no seat routed)" "/setup providers apply" runnable ;;
         ''|*[!0-9]*) row providers unknown "routing cell unreadable — not probed" "/setup providers status" runnable ;;
-        *) row providers done "routed: $n seat(s) (grants: ${g:-(none)})" "" "" ;;
+        *) # config names seats, but routed means a seat RESOLVES off Claude: read the resolver's
+           # own per-seat lines (`  <id>: provider=<p> model=<m> source=<s> reason=<r>`); a seat
+           # without a grant, CLI or valid id resolves to claude with a named reason
+           seats="$(printf '%s\n' "$out" | awk '/^resolved seats \(resolve-routing\.sh\):$/ {s = 1; next}
+             s && /^  [A-Za-z0-9_]+: provider=/ {print}')"
+           if [ -z "$seats" ]; then
+             row providers unknown "routing set, but the resolved seats could not be read — not probed" "/setup providers status" runnable; return
+           fi
+           routed="$(printf '%s\n' "$seats" | awk '{p = ""; s = ""
+             for (i = 2; i <= NF; i++) { if ($i ~ /^provider=/) p = substr($i, 10); if ($i ~ /^source=/) s = substr($i, 8) }
+             if (s == "config" && p != "" && p != "claude") c++ } END {print c + 0}')"
+           if [ "$routed" -gt 0 ]; then
+             row providers done "routed: $routed seat(s) (grants: ${g:-(none)})" "" ""; return
+           fi
+           # the first named reason: a source=config seat's first, else any seat's (unknown_seat
+           # refuses every seat), else none named; a reason token only, never a provider/model value
+           reason="$(printf '%s\n' "$seats" | awk '{r = ""; s = ""
+             for (i = 2; i <= NF; i++) { if ($i ~ /^reason=/) r = substr($i, 8); if ($i ~ /^source=/) s = substr($i, 8) }
+             if (r == "") next; if (s == "config" && cr == "") cr = r; if (ar == "") ar = r }
+             END {print (cr != "" ? cr : ar)}')"
+           case "$reason" in
+             "") reason=no_config_seat_resolved ;;
+             *[!a-z_]*) reason=unrecognised_reason ;;
+           esac
+           case "$reason" in
+             provider_not_granted) inp=provider_grant ;;
+             write_not_granted) inp=provider_write_grant ;;
+             provider_unavailable*) inp=provider_cli ;;
+             *) inp=seat_routing ;;
+           esac
+           row providers partial "seats configured, none resolves to a non-Claude provider ($reason)" "/setup providers apply" manual_input "$inp" ;;
       esac ;;
   esac
 }

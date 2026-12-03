@@ -178,6 +178,9 @@ leg_beads() {
   expect "$(run_ss --)" beads missing "beads no bd"
   expect "$(run_ss LOOMWRIGHT_BD_BIN="$STUB/bd" --)" beads partial "beads not initialised"
   mkdir -p "$R/.beads"; expect "$(run_ss LOOMWRIGHT_BD_BIN="$STUB/bd" --)" beads done "beads ready"
+  # --root at a subdirectory reads the work tree's top-level, like the reused helpers do
+  mkdir -p "$R/sub/deeper"
+  expect "$(ROOT_UNDER_TEST="$R/sub/deeper" run_ss LOOMWRIGHT_BD_BIN="$STUB/bd" --)" beads done "beads --root at a subdirectory"
 }
 
 leg_mysql() {
@@ -277,8 +280,29 @@ leg_base_branch() {
 leg_providers() {
   newhome; newrepo
   expect "$(run_ss --)" providers missing "providers absent"
-  mkdir -p "$R/.supervisor"; echo '{"routing":{"seats":{"code-reviewer":"openai"}}}' > "$R/.supervisor/config.json"
-  expect "$(run_ss --)" providers done "providers routed"
+  # routed for real: a known seat, the provider granted in the user-scope egress file (the shape
+  # `setup-routing.sh apply --grant` writes: repos.<slug>.providers) and its CLI on PATH
+  local cli="$TMP/cli" out; rm -rf "$cli"; mkdir -p "$cli"
+  printf '#!/bin/sh\nexit 0\n' > "$cli/codex"; chmod +x "$cli/codex"
+  mkdir -p "$R/.supervisor"; echo '{"routing":{"seats":{"code_reviewer":"codex"}}}' > "$R/.supervisor/config.json"
+  egress '{"schema_version":1,"repos":{"acme/widget":{"providers":["codex"]}}}'
+  expect "$(run_ss PATH="$cli:$BASEPATH" --)" providers done "providers routed"
+  # granted, CLI absent: the resolver falls back to Claude (provider_unavailable) — not done
+  out="$(run_ss --)"; expect "$out" providers partial "providers granted, CLI absent"
+  case "$(fld "$out" providers detail)" in *provider_unavailable*) ok ;; *) no "providers unavailable: detail $(fld "$out" providers detail)" ;; esac
+  # named in config, never granted: resolves to Claude (provider_not_granted) — not done
+  rm -f "$CCD/loomwright/egress.json"
+  out="$(run_ss PATH="$cli:$BASEPATH" --)"; expect "$out" providers partial "providers named but not granted"
+  case "$(fld "$out" providers detail)" in *provider_not_granted*) ok ;; *) no "providers not granted: detail $(fld "$out" providers detail)" ;; esac
+  case "$(fld "$out" providers detail)" in *codex*) no "providers not granted: detail echoes the provider" ;; *) ok ;; esac
+  [ "$(fld "$out" providers fix)" = "/setup providers apply" ] && [ "$(fld "$out" providers fix_kind)" = manual_input ] \
+    && [ "$(fld "$out" providers inputs)" = provider_grant ] && ok || no "providers not granted: fix/fix_kind/inputs"
+  # a misspelled seat id: the resolver refuses every seat (unknown_seat) — not done
+  echo '{"routing":{"seats":{"code-reviewer":"codex"}}}' > "$R/.supervisor/config.json"
+  egress '{"schema_version":1,"repos":{"acme/widget":{"providers":["codex"]}}}'
+  out="$(run_ss PATH="$cli:$BASEPATH" --)"; expect "$out" providers partial "providers misspelled seat"
+  case "$(fld "$out" providers detail)" in *unknown_seat*) ok ;; *) no "providers misspelled seat: detail $(fld "$out" providers detail)" ;; esac
+  rm -f "$CCD/loomwright/egress.json"
   # only a routed seat is done: an empty or ill-shaped .routing is never guessed done (the resolver's rule)
   local rv
   for rv in '{}' '{"seats":{}}' '{"on_unavailable":"strict"}'; do
@@ -322,6 +346,9 @@ leg_obs_local_hosts() {
     otlp_settings "$ep"
     expect "$(run_ss --)" observability partial "obs local endpoint $ep, stack copy missing"
   done
+  # telemetry on but an empty endpoint: nothing receives the data — partial, never done
+  otlp_settings ""
+  expect "$(run_ss --)" observability partial "obs empty endpoint"
   for ep in "https://otel.example.invalid:4318" "http://[2001:db8::1]:4318" "http://10.0.0.5:4318"; do
     otlp_settings "$ep"
     expect "$(run_ss --)" observability done "obs external endpoint $ep"
@@ -359,6 +386,9 @@ leg_unknown_helpers() {
     out="$(SS_UNDER_TEST="$TMP/$p/scripts/setup-status.sh" run_ss --)"
     for m in memory rules statusline base-branch providers; do expect "$out" "$m" unknown "helper $p"; done
   done
+  # a routing cell that names seats, but no resolved-seats lines to read: never guessed done
+  stub_plugin "$TMP/p-noseats" "echo 'config .routing: {\"seats\":{\"code_reviewer\":\"codex\"}}'"
+  expect "$(SS_UNDER_TEST="$TMP/p-noseats/scripts/setup-status.sh" run_ss --)" providers unknown "providers resolved seats unreadable"
 }
 
 # ---- secrets ------------------------------------------------------------------------------------
@@ -426,10 +456,12 @@ leg_readonly() {
   settings '{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1"}}'
   egress '{"schema_version":1,"repos":{"acme/widget":{"telemetry":"no"}}}'
   ( cd "$R" && git symbolic-ref -d refs/remotes/origin/HEAD )
-  local before after; before="$(snap)"
-  run_ss LOOMWRIGHT_BD_BIN="$STUB/bd" -- >/dev/null
+  local before after out; before="$(snap)"
+  out="$(run_ss LOOMWRIGHT_BD_BIN="$STUB/bd" --)"
   after="$(snap)"
   [ "$before" = "$after" ] && ok || no "readonly: the project tree or HOME changed"
+  # the settings above turn telemetry on with no endpoint key at all: partial, never done
+  expect "$out" observability partial "obs telemetry on, endpoint absent"
   ( cd "$R" && git symbolic-ref -q refs/remotes/origin/HEAD >/dev/null ) && no "readonly: origin/HEAD was written offline" || ok
   [ -z "$(ls "$TMP" | grep '^setup-status\.')" ] && ok || no "readonly: temp dir left behind"
 }
