@@ -714,7 +714,7 @@
       ]
     },
     {
-      "description": "Status dashboard plus guided setup for every optional plugin capability (observability, memory, rules, status line, base branch, providers, telemetry, webhook, Beads, MySQL MCP)",
+      "description": "Status dashboard plus guided setup for every optional plugin capability (observability, memory, rules, status line, base branch, providers, telemetry, notifications, webhook, Beads, MySQL MCP)",
       "effect": "outward",
       "effect_by": {
         "--help": "read",

@@ -41,6 +41,10 @@
 #         a prefix-only arg, --merge-parked / outward not gated, a misplaced {answer} or value-taking flag,
 #         an out-of-order or value-as-parent field path, a signal type the sample or its op contradicts,
 #         an answer value the script never accepts, a referenced report with no sample)
+#   (RS)  shapes + the ONE pin rule: a placeholder or option in args[0], a free-text answer outside a
+#         value-taking flag's slot, a token holding a space/comma/`=`, a non-flag requires entry, a `..`
+#         script path, any run of automate-next-step.sh, a signal resolving to a script (merge, restore,
+#         force-unlock, any) or passing --auto-merge / --merge-parked, a report carrying a pin or --confirm
 #   (M)   mutation control: delete an agent in a fixture copy => mutant VALID (non-empty, differs) and
 #         --check exits 1 with exactly ONE line telling the developer what to run
 #   (O)   --check composes with --out FILE: compares against FILE (match => 0; differ => 1, ONE line),
@@ -74,8 +78,7 @@ fixture_copy() {
   cp "$PLUGIN/docs/host-surfaces.json" "$1/docs/"; cp -R "$PLUGIN/docs/host-surfaces-samples" "$1/docs/"
   # the registry's scripts, their <stem>.d/ dirs and emitters (the generator greps them)
   local p
-  for p in $(jq -r '[(.reports[] | .script, .emitter), (.actions[] | .script),
-                     (.signals[] | select(.resolved_by.kind == "script") | .resolved_by.ref)] | unique | .[]' \
+  for p in $(jq -r '[(.reports[] | .script, .emitter), (.actions[] | .script)] | unique | .[]' \
              "$PLUGIN/docs/host-surfaces.json"); do
     mkdir -p "$1/$(dirname "$p")"; cp "$PLUGIN/$p" "$1/$p"
     [ ! -d "$PLUGIN/${p%.*}.d" ] || { rm -rf "$1/${p%.*}.d"; cp -R "$PLUGIN/${p%.*}.d" "$1/${p%.*}.d"; }
@@ -585,11 +588,10 @@ reg_mutant "$tmp/rf12" '(.signals[] | select(.id == "janitor-actionable") | .res
 reg_mutant "$tmp/rf13" '(.actions[] | select(.id == "janitor-act") | .refuses) = []' && fx_fails "(RF) an action that names no refusal fails closed" "$tmp/rf13" "action janitor-act names no refusal, so it must be manual_only"
 reg_mutant "$tmp/rf15" '(.reports[] | select(.id == "janitor") | .background) = false' && fx_fails "(RF) a report of 5 s or more that is not background fails closed" "$tmp/rf15" "report janitor runs ~[0-9]+ s, so it must be background"
 reg_mutant "$tmp/rf16" '(.reports[] | select(.id == "janitor") | .args) = ["--js"]' && fx_fails "(RF) a report arg that is only a prefix of a real one (--js in --json) fails closed" "$tmp/rf16" "argument '--js' does not appear"
-reg_mutant "$tmp/rf17" '(.actions[] | select(.id == "merge-pr")) |= (.script = "scripts/automate-next-step.sh" | .args = ["--merge-parked"] | .never_from_host = false)' \
-  && cp "$PLUGIN/scripts/automate-next-step.sh" "$tmp/rf17/scripts/" \
+reg_mutant "$tmp/rf17" '(.actions[] | select(.id == "merge-pr")) |= (.args = ["backlog", "--merge-parked"] | .never_from_host = false)' \
   && fx_fails "(RF) an action running --merge-parked (the merge) that a host may press fails closed" "$tmp/rf17" "invokes the merge \(--merge-parked\), so it must be never_from_host"
 reg_mutant "$tmp/rf18" '(.actions[] | select(.id == "janitor-act") | .effect) = "outward"' && fx_fails "(RF) an outward action that is not manual_only fails closed" "$tmp/rf18" "action janitor-act has effect outward, so it must be manual_only"
-reg_mutant "$tmp/rf19" '(.actions[] | select(.id == "followup-bundle") | .args) = ["followup-bundle", "{row}", "{answer}", "--confirm", "--into"]' && fx_fails "(RF) args ending in a value-taking flag fail closed" "$tmp/rf19" "args end with '--into', which takes a value"
+reg_mutant "$tmp/rf19" '(.actions[] | select(.id == "followup-bundle") | .args) = ["followup-bundle", "{row}", "--into", "{answer}", "--confirm", "--into"]' && fx_fails "(RF) args ending in a value-taking flag fail closed" "$tmp/rf19" "args end with '--into', which takes a value"
 reg_mutant "$tmp/rf20" '(.actions[] | select(.id == "followup-bundle") | .args) = ["followup-bundle", "{row}", "--into", "--confirm"]' && fx_fails "(RF) an answer the args never place fails closed" "$tmp/rf20" "must hold \{answer\} exactly once"
 reg_mutant "$tmp/rf21" '(.actions[] | select(.id == "followup-bundle") | .args) = ["followup-bundle", "{row}", "--into", "--confirm", "{answer}"]' && fx_fails "(RF) a value-taking flag followed by another option fails closed" "$tmp/rf21" "'--into' takes a value, but '--confirm' follows it"
 reg_mutant "$tmp/rf22" '(.signals[] | select(.id == "janitor-actionable") | .field) = "rows.summary"' && fx_fails "(RF) a path whose words exist but out of order (rows.summary) fails closed" "$tmp/rf22" "field 'rows.summary' is not a path of report janitor's sample output"
@@ -598,18 +600,85 @@ reg_mutant "$tmp/rf24" '(.signals[] | select(.id == "postmortems-pending") | .fi
 reg_mutant "$tmp/rf25" '(.signals[] | select(.id == "postmortems-pending") | .type) = "string"' && fx_fails "(RF) a > condition on a non-number type fails closed" "$tmp/rf25" "condition > 0 does not fit its type string"
 reg_mutant "$tmp/rf26" '(.signals[] | select(.id == "postmortems-pending")) |= del(.type)' && fx_fails "(RF) a signal with no declared type fails closed" "$tmp/rf26" "signal postmortems-pending has a missing or ill-typed field"
 reg_mutant "$tmp/rf27" '(.actions[] | select(.id == "backlog-stamp") | .answer.values) += ["bogus-state"]' && fx_fails "(RF) an answer value the script never accepts fails closed" "$tmp/rf27" "answer value 'bogus-state' does not appear"
-reg_mutant "$tmp/rf28" '(.actions[] | select(.id == "run-lock-force-unlock") | .manual_only) = false' && fx_fails "(RF) an action that refuses nothing and is not manual_only fails closed" "$tmp/rf28" "names no refusal, so it must be manual_only"
+reg_mutant "$tmp/rf28" '(.actions[] | select(.id == "guard-restore")) |= (.script = "scripts/janitor-report.sh" | .args = ["act"] | .refuses = [] | .manual_only = false)' && fx_fails "(RF) an action that refuses nothing and is not manual_only fails closed" "$tmp/rf28" "action guard-restore names no refusal, so it must be manual_only"
 # The kernel pins read the answer too: a pinned token carried by answer.values (substituted into
 # {answer}) or by an answer.requires flag (host-appended) fails closed exactly as one in args would.
-reg_mutant "$tmp/rf30" '(.actions[] | select(.id == "merge-pr")) |= (.args = ["{answer}"] | .answer = {values: ["gate-eval"]} | .effect = "local-write" | .never_from_host = false | .manual_only = false)' \
+reg_mutant "$tmp/rf30" '(.actions[] | select(.id == "merge-pr")) |= (.args = ["backlog", "{answer}"] | .answer = {values: ["gate-eval"]} | .effect = "local-write" | .never_from_host = false | .manual_only = false)' \
   && fx_fails "(RF) gate-eval carried by an answer value on a host-pressable action fails closed" "$tmp/rf30" "action merge-pr: invokes the merge \(gate-eval\), so it must be never_from_host"
 reg_mutant "$tmp/rf31" '(.actions[] | select(.id == "janitor-act")) |= (.args = ["act", "--confirm", "{answer}", "{row}"] | .answer = {values: ["--force-unlock"]})' \
   && fx_fails "(RF) --force-unlock carried by an answer value on a non-manual_only action fails closed" "$tmp/rf31" "action janitor-act: passes --force-unlock, so it must be manual_only"
-reg_mutant "$tmp/rf32" '(.actions[] | select(.id == "janitor-act")) |= (.args = ["{answer}", "--confirm", "{row}"] | .answer = {values: ["act"], requires: {act: ["--force-unlock"]}})' \
+reg_mutant "$tmp/rf32" '(.actions[] | select(.id == "janitor-act")) |= (.args = ["act", "--confirm", "{answer}", "{row}"] | .answer = {values: ["x"], requires: {x: ["--force-unlock"]}})' \
   && fx_fails "(RF) --force-unlock carried by an answer.requires flag on a non-manual_only action fails closed" "$tmp/rf32" "action janitor-act: passes --force-unlock, so it must be manual_only"
-reg_mutant "$tmp/rf33" '(.actions[] | select(.id == "merge-pr")) |= (.script = "scripts/automate-next-step.sh" | .args = ["{answer}"] | .answer = {values: ["--merge-parked"]} | .effect = "local-write" | .never_from_host = false | .manual_only = false)' \
-  && cp "$PLUGIN/scripts/automate-next-step.sh" "$tmp/rf33/scripts/" \
+reg_mutant "$tmp/rf33" '(.actions[] | select(.id == "merge-pr")) |= (.args = ["backlog", "{answer}"] | .answer = {values: ["--merge-parked"]} | .effect = "local-write" | .never_from_host = false | .manual_only = false)' \
   && fx_fails "(RF) --merge-parked carried by an answer value on a host-pressable action fails closed" "$tmp/rf33" "action merge-pr: invokes the merge \(--merge-parked\), so it must be never_from_host"
+# Shapes are allowlisted, and ONE pin rule covers every surface (reports, actions, signals). Each route a
+# review round found past the older token scan is a mutant here: a placeholder choosing the subcommand,
+# a free-text answer outside a flag's value slot, a signal naming a script, a token hiding a second word.
+reg_mutant "$tmp/rs1" '(.actions[] | select(.id == "merge-pr")) |= (.args = ["{answer}"] | .answer = {text: "x"} | .effect = "local-write" | .never_from_host = false | .manual_only = false)' \
+  && fx_fails "(RS) a free-text {answer} standing where the subcommand goes fails closed (owner types gate-eval)" "$tmp/rs1" "action merge-pr: args\[0\] must be a literal word"
+reg_mutant "$tmp/rs2" '(.actions[] | select(.id == "janitor-act") | .args) = ["{row}", "--confirm"]' \
+  && fx_fails "(RS) a {row} standing where the subcommand goes fails closed (report data picks what runs)" "$tmp/rs2" "action janitor-act: args\[0\] must be a literal word"
+reg_mutant "$tmp/rs3" '(.actions[] | select(.id == "janitor-act") | .args) = ["--confirm", "act", "{row}"]' \
+  && fx_fails "(RS) an option as args[0] fails closed (the subcommand slot is not fixed)" "$tmp/rs3" "action janitor-act: args\[0\] must be a literal word"
+reg_mutant "$tmp/rs4" '(.actions[] | select(.id == "followup-bundle") | .args) = ["followup-bundle", "{answer}", "--into", "{row}", "--confirm"]' \
+  && fx_fails "(RS) a free-text {answer} as a bare positional fails closed" "$tmp/rs4" "free-text \{answer\} must directly follow a value-taking flag .* \(it follows 'followup-bundle'\)"
+reg_mutant "$tmp/rs5" '(.actions[] | select(.id == "followup-bundle") | .args) = ["followup-bundle", "{row}", "--confirm", "{answer}"]' \
+  && fx_fails "(RS) a free-text {answer} after a boolean flag fails closed" "$tmp/rs5" "free-text \{answer\} must directly follow a value-taking flag .* \(it follows '--confirm'\)"
+reg_mutant "$tmp/rs6" '(.actions[] | select(.id == "janitor-act") | .args) = ["act", "--confirm --force-unlock", "{row}"]' \
+  && fx_fails "(RS) an args token holding a space fails closed" "$tmp/rs6" "action janitor-act: args token \"--confirm --force-unlock\" is not one plain word"
+reg_mutant "$tmp/rs7" '(.actions[] | select(.id == "janitor-act") | .args) = ["act", "--confirm", "--force-unlock=1", "{row}"]' \
+  && fx_fails "(RS) a --flag=value token fails closed (it would hide --force-unlock from the pin)" "$tmp/rs7" "action janitor-act: args token \"--force-unlock=1\" is not one plain word"
+reg_mutant "$tmp/rs8" '(.actions[] | select(.id == "janitor-act") | .args) = ["act", "--confirm,--force-unlock", "{row}"]' \
+  && fx_fails "(RS) an args token holding a comma fails closed" "$tmp/rs8" "args token \"--confirm,--force-unlock\" is not one plain word"
+reg_mutant "$tmp/rs9" '(.actions[] | select(.id == "backlog-stamp") | .answer.values) += [" gate-eval"]' \
+  && fx_fails "(RS) an answer value holding a space fails closed" "$tmp/rs9" "action backlog-stamp: answer value \" gate-eval\" is not one plain word"
+reg_mutant "$tmp/rs10" '(.actions[] | select(.id == "backlog-stamp") | .answer.requires.done) = ["--pr x"]' \
+  && fx_fails "(RS) an answer.requires entry that is not one flag fails closed" "$tmp/rs10" "answer.requires entry \"--pr x\" is not a flag"
+reg_mutant "$tmp/rs11" '(.actions[] | select(.id == "janitor-act") | .script) = "scripts/../scripts/janitor-report.sh"' \
+  && fx_fails "(RS) a script path with a .. segment fails closed" "$tmp/rs11" "action janitor-act: script .* is not a plain path under scripts/"
+reg_mutant "$tmp/rs12" '(.actions[] | select(.id == "janitor-act")) |= (.script = "scripts/automate-next-step.sh" | .args = ["status", "{row}"])' \
+  && fx_fails "(RS) any host-pressable run of automate-next-step.sh (the step driver that reaches the merge gate) fails closed" "$tmp/rs12" "action janitor-act: drives the merge gate \(automate-next-step.sh\), so it must be never_from_host"
+# signals: no script resolver, and the pin rule reads their args too
+reg_mutant "$tmp/rs13" '(.signals[] | select(.id == "janitor-actionable") | .resolved_by) = {kind: "script", ref: "scripts/automate-helpers.sh", args: ["gate-eval"]}' \
+  && fx_fails "(RS) a signal resolving to the merge script fails closed" "$tmp/rs13" "signal janitor-actionable: its resolution invokes the merge \(gate-eval\)"
+reg_mutant "$tmp/rs14" '(.signals[] | select(.id == "janitor-actionable") | .resolved_by) = {kind: "script", ref: "scripts/guard-backstop.sh", args: ["restore"]}' \
+  && fx_fails "(RS) a signal resolving to the protected-file restore fails closed" "$tmp/rs14" "signal janitor-actionable: its resolution restores protected files"
+reg_mutant "$tmp/rs15" '(.signals[] | select(.id == "janitor-actionable") | .resolved_by) = {kind: "script", ref: "scripts/run-lock.sh", args: ["release", "--force-unlock"]}' \
+  && fx_fails "(RS) a signal resolving to a lock force-unlock fails closed" "$tmp/rs15" "signal janitor-actionable: its resolution passes --force-unlock"
+reg_mutant "$tmp/rs16" '(.signals[] | select(.id == "janitor-actionable") | .resolved_by) = {kind: "script", ref: "scripts/janitor-report.sh", args: ["--json"]}' \
+  && fx_fails "(RS) a signal resolving to ANY script fails closed (script work goes through actions[])" "$tmp/rs16" "signal janitor-actionable: resolves to a script"
+reg_mutant "$tmp/rs17" '(.signals[] | select(.id == "dreaming-ready") | .resolved_by) = {kind: "command", ref: "automate", args: ["--auto-merge"]}' \
+  && fx_fails "(RS) a signal starting /automate --auto-merge fails closed" "$tmp/rs17" "signal dreaming-ready: resolving args pass --auto-merge"
+reg_mutant "$tmp/rs18" '(.signals[] | select(.id == "dreaming-ready") | .resolved_by) = {kind: "command", ref: "automate", args: ["--merge-parked"]}' \
+  && fx_fails "(RS) a signal starting /automate --merge-parked fails closed" "$tmp/rs18" "signal dreaming-ready: its resolution invokes the merge \(--merge-parked\)"
+reg_mutant "$tmp/rs23" '(.signals[] | select(.id == "merged-but-unstamped") | .resolved_by) = {kind: "command", ref: "automate", args: ["--resume"]}' \
+  && fx_fails "(RS) a signal resuming /automate fails closed (a resumed --auto-merge run re-enters the merge gate)" "$tmp/rs23" "signal merged-but-unstamped: resolves to /automate, an exclusive run"
+reg_mutant "$tmp/rs24" '(.signals[] | select(.id == "merged-but-unstamped") | .resolved_by) = {kind: "command", ref: "automate", args: []}' \
+  && fx_fails "(RS) a signal starting bare /automate fails closed" "$tmp/rs24" "signal merged-but-unstamped: resolves to /automate, an exclusive run"
+reg_mutant "$tmp/rs25" '(.signals[] | select(.id == "merged-but-unstamped") | .resolved_by) = {kind: "command", ref: "supervisor", args: []}' \
+  && fx_fails "(RS) a signal starting any exclusive run (/supervisor) fails closed" "$tmp/rs25" "signal merged-but-unstamped: resolves to /supervisor, an exclusive run"
+reg_mutant "$tmp/rs26" '(.signals[] | select(.id == "janitor-actionable") | .resolved_by.args) = ["--report", "--confirm"]' \
+  && fx_fails "(RS) a signal resolving to an action with args of its own fails closed" "$tmp/rs26" "signal janitor-actionable: resolves to an action, so it carries no args"
+reg_mutant "$tmp/rs27" '(.actions[] | select(.id == "guard-restore")) |= (.script = "scripts/Guard-Backstop.sh" | .manual_only = false)' \
+  && fx_fails "(RS) a case-variant script path fails closed (case-insensitive disks would run the real guard-backstop.sh)" "$tmp/rs27" "action guard-restore: script .* is not a plain path under scripts/"
+reg_mutant "$tmp/rs28" '(.reports[] | select(.id == "backlog") | .args) = ["GATE-EVAL"]' \
+  && fx_fails "(RS) the pins compare tokens case-insensitively" "$tmp/rs28" "report backlog: invokes the merge \(gate-eval\)"
+reg_mutant "$tmp/rs29" '(.actions[] | select(.id == "janitor-act") | .args) = ["act", "--confirm\n", "{row}"]' \
+  && fx_fails "(RS) a token with a trailing newline fails closed in the shape check (not by a later line split)" "$tmp/rs29" "action janitor-act: args token \"--confirm\\\\n\" is not one plain word"
+reg_mutant "$tmp/rs30" '(.actions[] | select(.id == "janitor-act")) += {argv: ["gate-eval"]}' \
+  && fx_fails "(RS) an undocumented key fails closed (it would be copied into the contract unchecked)" "$tmp/rs30" "action janitor-act: unknown key \"argv\""
+reg_mutant "$tmp/rs31" '(.signals[] | select(.id == "janitor-actionable") | .resolved_by) += {script: "scripts/automate-helpers.sh"}' \
+  && fx_fails "(RS) an undocumented resolved_by key fails closed" "$tmp/rs31" "signal janitor-actionable: unknown resolved_by key \"script\""
+# reports: a host runs them freely, so any pin — or a confirmed write — refuses the report outright
+reg_mutant "$tmp/rs19" '(.reports[] | select(.id == "backlog") | .args) = ["gate-eval"]' \
+  && fx_fails "(RS) a report running gate-eval fails closed" "$tmp/rs19" "report backlog: invokes the merge \(gate-eval\); a report has no never_from_host flag"
+reg_mutant "$tmp/rs20" '(.reports[] | select(.id == "janitor") | .args) = ["act", "--force-unlock", "x"]' \
+  && fx_fails "(RS) a report passing --force-unlock fails closed" "$tmp/rs20" "report janitor: passes --force-unlock; a report has no manual_only flag"
+reg_mutant "$tmp/rs21" '(.reports[] | select(.id == "janitor") | .args) = ["act", "--confirm", "x"]' \
+  && fx_fails "(RS) a report passing --confirm (a write) fails closed" "$tmp/rs21" "report janitor: passes --confirm"
+reg_mutant "$tmp/rs22" '(.reports[] | select(.id == "janitor") | .args) = ["--json --confirm"]' \
+  && fx_fails "(RS) a report token holding a space fails closed" "$tmp/rs22" "report janitor: args token \"--json --confirm\" is not one plain word"
+
 # A flag is value-taking only by the script's usage text: janitor-report.sh's header prose quotes
 # `--force-unlock <id>`, yet its usage lists `[--force-unlock]` (boolean), so an option may follow it.
 reg_mutant "$tmp/rf34" '(.actions[] | select(.id == "janitor-force-unlock") | .args) = ["act", "--force-unlock", "--confirm", "{row}"]'

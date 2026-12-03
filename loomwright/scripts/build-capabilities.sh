@@ -487,15 +487,24 @@ jq -R -s --arg us "$US" '
 # every number zeroed, duplicate array elements dropped): the path must be one of the sample's paths
 # (array indices read as `[]`), and a signal's declared `type` must be the JSON type every sample
 # value at that path has. Each segment must also be a whole word in the report's `emitter`.
-# Kernel limits are pinned here, not left to the registry, over EVERY token the invocation can carry
-# (args, each answer value, each answer.requires flag): an action passing --force-unlock or invoking
-# guard-backstop.sh must be manual_only; one invoking the merge (gate-eval, or automate-next-step's
-# --merge-parked, which runs it) must be never_from_host; any `effect: outward` action must be
-# manual_only; and only a manual_only action may declare no refusal.
+# SHAPES are allowlisted, not scanned for bad words. Every token anything here can run — report args,
+# action args, answer values, answer.requires flags, signal args — is one plain word: `{row}`,
+# `{answer}`, or `-`/`--` then [A-Za-z0-9][A-Za-z0-9_.-]* (no space, comma, `=`, quote or `/`, so a
+# token cannot hide a second word, a `--flag=value` form, or a path). An action's args[0] is a literal
+# word naming what runs (never a placeholder, never an option), so data or typed text cannot choose
+# the subcommand; a free-text `{answer}` sits only right after a value-taking flag, as that flag's
+# value. A script path is `scripts/` plus plain path segments (no `.` or `..` segment).
+# Kernel limits are pinned here by ONE rule (`pins` below) applied to every invocation the registry
+# can describe, over its script and EVERY token it can carry: passing --force-unlock or running
+# guard-backstop.sh needs manual_only; running gate-eval, --merge-parked or automate-next-step.sh (the
+# step driver that reaches the merge gate) needs never_from_host. An action must carry the flag its pins
+# name; a report or a signal has no such flag, so ANY pin on it — or a report passing --confirm, or a
+# signal passing --auto-merge — is refused outright. A signal resolves to a command or an action, never
+# to a script. Any `effect: outward` action must be manual_only; only a manual_only action may declare
+# no refusal.
 # ---------------------------------------------------------------------------------------------------
 REGISTRY="$ROOT/docs/host-surfaces.json"
 SAMPLES="$ROOT/docs/host-surfaces-samples"
-MERGE_TOKENS='gate-eval --merge-parked'
 reg_fail() { echo "build-capabilities: docs/host-surfaces.json: $1" >&2; exit 1; }
 [ -f "$REGISTRY" ] || reg_fail "required source missing"
 jq -e 'type == "object"' "$REGISTRY" >/dev/null 2>&1 || reg_fail "does not parse as a JSON object"
@@ -503,7 +512,7 @@ shape="$(jq -r '
   def str: type == "string" and length > 0;
   def strs: type == "array" and all(.[]; type == "string" and length > 0);
   def eff: . == "read" or . == "local-write" or . == "outward";
-  def path: str and test("^[A-Za-z_][A-Za-z0-9_]*(\\[\\])?(\\.[A-Za-z_][A-Za-z0-9_]*(\\[\\])?)*$");
+  def path: str and test("\\A[A-Za-z_][A-Za-z0-9_]*(\\[\\])?(\\.[A-Za-z_][A-Za-z0-9_]*(\\[\\])?)*\\z");
   def dup($xs): ($xs | group_by(.) | map(select(length > 1) | .[0]));
   def answer_ok: . == null or ((type == "object") and (
        ((keys - ["values", "requires"]) == [] and (.values | strs) and (.values | length > 0)
@@ -511,14 +520,33 @@ shape="$(jq -r '
              and ((.requires | keys) - .values == []) and all(.requires[]; strs))))
        or (keys == ["text"] and (.text | str))));
   def holes: [.args[] | select(test("[{}]"))];
+  # word: one plain token; tok: a word or a placeholder; spath: scripts/ plus plain segments.
+  def word: type == "string" and test("\\A-{0,2}[A-Za-z0-9][A-Za-z0-9_.-]*\\z");
+  def tok: . == "{row}" or . == "{answer}" or word;
+  def flagword: type == "string" and test("\\A--?[A-Za-z0-9][A-Za-z0-9_-]*\\z");
+  def spath: type == "string" and test("\\Ascripts(/[a-z0-9_][a-z0-9_.-]*)+\\z");
+  def base: split("/") | last | ascii_downcase;
+  def has_tok($t): any(.[]; ascii_downcase == $t);
+  # pins($script) over the token array `.`: the [flag, reason] pairs this invocation needs. The ONE
+  # kernel-limit rule — every surface below reads it; none restates a token list of its own.
+  def pins($script):
+    [ (if has_tok("--force-unlock") then ["manual_only", "passes --force-unlock"] else empty end),
+      (if ($script | base) == "guard-backstop.sh" or has_tok("guard-backstop.sh")
+       then ["manual_only", "restores protected files (guard-backstop.sh)"] else empty end),
+      (if has_tok("gate-eval") then ["never_from_host", "invokes the merge (gate-eval)"] else empty end),
+      (if has_tok("--merge-parked") then ["never_from_host", "invokes the merge (--merge-parked)"] else empty end),
+      (if ($script | base) == "automate-next-step.sh" or has_tok("automate-next-step.sh")
+       then ["never_from_host", "drives the merge gate (automate-next-step.sh)"] else empty end) ];
+  # atoks: every token the invocation of an action can carry — args, each answer value, each requires flag.
+  def atoks: [.args[], (.answer.values // [])[], ((.answer.requires // {}) | .[][])];
   [ (["reports", "actions", "signals"][] as $k | select((.[$k] | type) != "array") | "\($k) is not an array"),
     ((.reports // [])[] | select(
-       ((.id | str) and (.id | test("^[a-z0-9-]+$")) and (.script | str) and (.emitter | str) and (.args | strs)
+       ((.id | str) and (.id | test("\\A[a-z0-9-]+\\z")) and (.script | str) and (.emitter | str) and (.args | strs)
         and (.schema_version == null or (.schema_version | type == "number" and . == floor))
         and (.approx_runtime_s | type == "number" and . >= 0) and (.background | type == "boolean")) | not)
      | "report \(.id // "?") has a missing or ill-typed field"),
     ((.actions // [])[] | select(
-       ((.id | str) and (.id | test("^[a-z0-9-]+$")) and (.script | str) and (.args | strs)
+       ((.id | str) and (.id | test("\\A[a-z0-9-]+\\z")) and (.script | str) and (.args | strs)
         and has("takes") and (.takes == null or ((.takes | type == "object") and (.takes.report | str) and (.takes.field | path)))
         and has("answer") and (.answer | answer_ok)
         and (.refuses | type == "array") and (.refuses | strs) and (.effect | eff)
@@ -530,6 +558,49 @@ shape="$(jq -r '
         then "action \($a.id): args must hold {row} exactly once when takes is set, and never otherwise" else empty end),
        (if (map(select(. == "{answer}")) | length) != (if $a.answer == null then 0 else 1 end)
         then "action \($a.id): args must hold {answer} exactly once when answer is set, and never otherwise" else empty end)),
+    # keys: only the documented ones (an unknown key would be copied into the contract unchecked)
+    (keys - ["_comment", "reports", "actions", "signals"] | .[] | "unknown top-level key \(tojson)"),
+    ((.reports // [])[] | select(type == "object") | . as $r
+     | keys - ["id", "script", "args", "emitter", "schema_version", "approx_runtime_s", "background"] | .[] | "report \($r.id // "?"): unknown key \(tojson)"),
+    ((.actions // [])[] | select(type == "object") | . as $a
+     | keys - ["id", "script", "args", "takes", "answer", "refuses", "effect", "owner_answer_required", "manual_only", "never_from_host"]
+     | .[] | "action \($a.id // "?"): unknown key \(tojson)"),
+    ((.actions // [])[] | select(type == "object" and (.takes | type) == "object") | . as $a
+     | .takes | keys - ["report", "field"] | .[] | "action \($a.id // "?"): unknown takes key \(tojson)"),
+    ((.signals // [])[] | select(type == "object") | . as $s
+     | (keys - ["id", "report", "field", "type", "condition", "resolved_by"] | .[] | "signal \($s.id // "?"): unknown key \(tojson)"),
+       (if (.resolved_by | type) == "object" then .resolved_by | keys - ["kind", "ref", "args"] | .[] | "signal \($s.id // "?"): unknown resolved_by key \(tojson)" else empty end),
+       (if (.condition | type) == "object" then .condition | keys - ["op", "value"] | .[] | "signal \($s.id // "?"): unknown condition key \(tojson)" else empty end)),
+    ((.signals // [])[] | select((.resolved_by | type) == "object" and .resolved_by.kind == "action" and ((.resolved_by.args // []) | length) > 0)
+     | "signal \(.id): resolves to an action, so it carries no args (the action holds its whole invocation)"),
+    # shapes: plain-word tokens everywhere, plain script paths, a literal non-option args[0]
+    ((.reports // [])[] | select(.args | strs) | . as $r | .args[] | select(word | not)
+     | "report \($r.id): args token \(tojson) is not one plain word"),
+    ((.actions // [])[] | select(.args | strs) | . as $a | .args[] | select(tok | not)
+     | "action \($a.id): args token \(tojson) is not one plain word, {row} or {answer}"),
+    ((.actions // [])[] | select(.answer | answer_ok) | . as $a | (.answer.values // [])[] | select(word | not)
+     | "action \($a.id): answer value \(tojson) is not one plain word"),
+    ((.actions // [])[] | select(.answer | answer_ok) | . as $a | ((.answer.requires // {}) | .[][]) | select(flagword | not)
+     | "action \($a.id): answer.requires entry \(tojson) is not a flag"),
+    ((.signals // [])[] | select(((.resolved_by | type) == "object") and ((.resolved_by.args // []) | strs)) | . as $s
+     | (.resolved_by.args // [])[] | select(word | not) | "signal \($s.id): resolving arg \(tojson) is not one plain word"),
+    ((.reports // [])[], (.actions // [])[] | select(.script | str) | select(.script | spath | not)
+     | "\(if has("emitter") then "report" else "action" end) \(.id): script \(.script | tojson) is not a plain path under scripts/"),
+    ((.actions // [])[] | select(.args | strs) | select((.args | length) == 0 or (.args[0] | word | not) or (.args[0] | startswith("-")))
+     | "action \(.id): args[0] must be a literal word naming what runs (not a placeholder, not an option)"),
+    # kernel pins — one rule over every surface
+    ((.actions // [])[] | select((.id | str) and (.script | str) and (.args | strs) and (.answer | answer_ok)
+        and ([.manual_only, .never_from_host] | all(type == "boolean"))) | . as $a
+     | (atoks | pins($a.script))[] | select($a[.[0]] != true) | "action \($a.id): \(.[1]), so it must be \(.[0])"),
+    ((.reports // [])[] | select((.id | str) and (.script | str) and (.args | strs)) | . as $r
+     | ((.args | pins($r.script))[] | "report \($r.id): \(.[1]); a report has no \(.[0]) flag, so it may not"),
+       (if (.args | has_tok("--confirm")) then "report \($r.id): passes --confirm (a confirmed write); a report only reads" else empty end)),
+    ((.signals // [])[] | select((.id | str) and (.resolved_by | type) == "object" and (.resolved_by.ref | str)
+        and ((.resolved_by.args // []) | strs)) | . as $s | (.resolved_by.args // [])
+     | ((pins($s.resolved_by.ref))[] | "signal \($s.id): its resolution \(.[1]); a signal has no \(.[0]) flag — resolve it to an action that carries it"),
+       (if has_tok("--auto-merge") then "signal \($s.id): resolving args pass --auto-merge; only the owner starts the trusted merge, never a signal" else empty end)),
+    ((.signals // [])[] | select((.resolved_by | type) == "object" and .resolved_by.kind == "script")
+     | "signal \(.id): resolves to a script; a signal resolves to a command or an action (script work goes through actions[], which carry the kernel pins)"),
     ((.actions // [])[] | select(.never_from_host == true and (.manual_only | not)) | "action \(.id) is never_from_host but not manual_only"),
     ((.actions // [])[] | select(.effect == "outward" and (.manual_only | not)) | "action \(.id) has effect outward, so it must be manual_only"),
     ((.actions // [])[] | select((.refuses | type) == "array" and (.refuses | length) == 0 and (.manual_only | not))
@@ -539,7 +610,7 @@ shape="$(jq -r '
         and (.type | IN("number", "string", "boolean"))
         and (.condition | type == "object") and (.condition.op | IN(">", ">=", "==", "!=", "startswith"))
         and (.condition.value | type | IN("number", "string", "boolean"))
-        and (.resolved_by | type == "object") and (.resolved_by.kind | IN("command", "action", "script"))
+        and (.resolved_by | type == "object") and (.resolved_by.kind | IN("command", "action"))
         and (.resolved_by.ref | str) and ((.resolved_by.args // []) | strs)) | not)
      | "signal \(.id // "?") has a missing or ill-typed field"),
     ((.signals // [])[] | select((.type | type) == "string" and (.condition | type) == "object")
@@ -577,7 +648,7 @@ usage_text() {
   done
 }
 # value_flag SCRIPT FLAG — the script documents FLAG as taking a value (`FLAG <…>` in its usage text).
-value_flag() { usage_text "$1" | grep -qE -- "(^|[^A-Za-z0-9_-])$(tok_esc "$2") <"; }
+value_flag() { grep -qE -- "(^|[^A-Za-z0-9_-])$(tok_esc "$2") <" < <(usage_text "$1"); }
 # sample_paths REPORT — the report's committed sample paths, one per line (`a.b[].c`); exit 1 if none.
 sample_paths() {
   local f="$SAMPLES/$1.json"
@@ -616,25 +687,24 @@ while IFS="$US" read -r id script emitter sv args; do
   [ "$found" = "$sv" ] || { [ "$sv" = null ] && [ -z "$found" ]; } \
     || reg_fail "report $id: declares schema_version $sv but $emitter emits '${found:-none}'"
 done < <(jq -r --arg us "$US" '.reports[] | [.id, .script, .emitter, (.schema_version // "null" | tostring), (.args | join(","))] | join($us)' "$REGISTRY")
-while IFS="$US" read -r id script args treport tfield nfh mo avals areq; do
+while IFS="$US" read -r id script args treport tfield atext avals areq; do
   check_script action "$id" "$script" "$(printf '%s' "$args" | tr ',' '\n')"
-  # The kernel pins read every token the invocation can carry: args, each answer value (substituted into
-  # {answer}) and each answer.requires flag (appended by the host) — never args alone.
-  toks=",$args,$avals,$areq,"
-  case "$toks" in *,--force-unlock,*) [ "$mo" = true ] || reg_fail "action $id: passes --force-unlock, so it must be manual_only" ;; esac
-  case "${script##*/}$toks" in guard-backstop.sh*|*[,/]guard-backstop.sh,*)
-    [ "$mo" = true ] || reg_fail "action $id: restores protected files (guard-backstop.sh), so it must be manual_only" ;; esac
-  for t in $MERGE_TOKENS; do
-    case "$toks" in *,"$t",*) [ "$nfh" = true ] || reg_fail "action $id: invokes the merge ($t), so it must be never_from_host" ;; esac
-  done
-  # a value-taking flag is followed by its value: never last, never followed by another option
-  prev=""
+  # (The kernel pins ran in the shape check above, over every token. Tokens are plain words by then —
+  # no comma, space or `=` — so the comma-joined fields below split back exactly.)
+  # a value-taking flag is followed by its value: never last, never followed by another option; a
+  # free-text {answer} is only ever such a value (it never stands where a subcommand or flag goes)
+  prev=""; last=""
   while IFS= read -r a; do
+    if [ "$a" = '{answer}' ] && [ "$atext" = true ] && [ -z "$prev" ]; then
+      reg_fail "action $id: a free-text {answer} must directly follow a value-taking flag of $script (it follows '$last')"
+    fi
     if [ -n "$prev" ]; then
       case "$a" in -*) reg_fail "action $id: '$prev' takes a value, but '$a' follows it" ;; esac
       prev=""
+    else
+      case "$a" in -*) value_flag "$ROOT/$script" "$a" && prev="$a" ;; esac
     fi
-    case "$a" in -*) value_flag "$ROOT/$script" "$a" && prev="$a" ;; esac
+    last="$a"
   done < <(printf '%s\n' "$args" | tr ',' '\n')
   [ -z "$prev" ] || reg_fail "action $id: args end with '$prev', which takes a value"
   for v in $(printf '%s' "$avals" | tr ',' ' '); do
@@ -645,7 +715,7 @@ while IFS="$US" read -r id script args treport tfield nfh mo avals areq; do
   done
   [ -z "$treport" ] || field_ok action "$id" "$treport" "$tfield"
 done < <(jq -r --arg us "$US" '.actions[] | [.id, .script, (.args | join(",")), (.takes.report // ""), (.takes.field // ""),
-          (.never_from_host | tostring), (.manual_only | tostring), ((.answer.values // []) | join(",")),
+          (.answer | type == "object" and has("text") | tostring), ((.answer.values // []) | join(",")),
           ([(.answer.requires // {})[][]] | unique | join(","))] | join($us)' "$REGISTRY")
 while IFS="$US" read -r id report field ftype kind ref args; do
   field_ok signal "$id" "$report" "$field"
@@ -655,12 +725,16 @@ while IFS="$US" read -r id report field ftype kind ref args; do
     command)
       cj="$(jq -c --arg n "$ref" '.[] | select(.name == $n)' "$tmpd/commands.json")"
       [ -n "$cj" ] || reg_fail "signal $id: resolving command '/$ref' does not exist"
+      # an exclusive command owns the checkout for a whole run (/automate, /autonomous, /supervisor), and
+      # /automate reaches the merge gate (a resumed --auto-merge run re-enters it): never a signal's to start
+      [ "$(jq -r '.exclusive' <<<"$cj")" != true ] \
+        || reg_fail "signal $id: resolves to /$ref, an exclusive run (it owns the checkout and may reach the merge gate); only the owner starts it"
       for a in $(printf '%s' "$args" | tr ',' ' '); do
         jq -e --arg a "$a" '(.flags + .subcommands) | index($a)' <<<"$cj" >/dev/null \
           || reg_fail "signal $id: '$a' is not a declared flag or subcommand of /$ref"
       done ;;
     action) jq -e --arg a "$ref" '.actions | any(.id == $a)' "$REGISTRY" >/dev/null || reg_fail "signal $id: resolving action '$ref' does not exist" ;;
-    script) check_script signal "$id" "$ref" "$(printf '%s' "$args" | tr ',' '\n')" ;;
+    *) reg_fail "signal $id: resolving kind '$kind' is not command or action" ;;
   esac
 done < <(jq -r --arg us "$US" '.signals[] | [.id, .report, .field, .type, .resolved_by.kind, .resolved_by.ref, ((.resolved_by.args // []) | join(","))] | join($us)' "$REGISTRY")
 jq -S '{reports: (.reports | sort_by(.id)), actions: (.actions | sort_by(.id)),
