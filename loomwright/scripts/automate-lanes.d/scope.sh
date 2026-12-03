@@ -248,14 +248,18 @@ _lanes_sg_release() {
   bash "$HELPERS" progress-append "$1" "$(now_utc) scope re-gate released $2" >/dev/null 2>&1 </dev/null \
     || { SG_WHY="the release line could not be appended"; return 1; }
 }
-# _lanes_sg_launch <owner command> — the existing decision-free relaunch (LOOMWRIGHT_LANES_SCOPE_LAUNCH: test seam)
+# _lanes_sg_launch <owner command> — the existing decision-free relaunch (LOOMWRIGHT_LANES_SCOPE_LAUNCH: test seam),
+# summarized by its OUTCOME line: the first `lane-launch: ` line (launched, refused, BLOCKED, HELD), never a launch
+# note (a `launch: …` line, such as a missing connector) that lane-launch prints before it. Output with no
+# `lane-launch: ` line falls back to its first non-empty line. One awk read to EOF: no early-exit pipe under pipefail.
 _lanes_sg_launch() {
   local out
   if [ -n "${LOOMWRIGHT_LANES_SCOPE_LAUNCH:-}" ]; then
     # shellcheck disable=SC2086
     out="$($LOOMWRIGHT_LANES_SCOPE_LAUNCH "$LN_DIR" --continue --owner-command "$1" 2>&1 </dev/null)"
   else out="$(bash "$SELF" lane-launch "$LN_DIR" --continue --owner-command "$1" 2>&1 </dev/null)"; fi
-  printf '%s\n' "$out" | sed '/^$/d' | head -1
+  printf '%s\n' "$out" | awk 'o == "" && index($0, "lane-launch: ") == 1 { o = $0 } n == "" && $0 != "" { n = $0 }
+    END { print (o != "" ? o : n) }'
 }
 _lanes_sg_parent() { bash "$HELPERS" progress-append "$LN_PRIMARY/.supervisor/automate/$LN_PARENT.md" "$(now_utc) scope re-gate: $1" >/dev/null 2>&1 </dev/null; }
 
