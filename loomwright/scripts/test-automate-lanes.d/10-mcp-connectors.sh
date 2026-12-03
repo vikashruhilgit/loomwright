@@ -122,10 +122,20 @@ mc_refused "MC6b [1]" '{"phase_mcp_servers": [1]}' "phase_mcp_servers entry 1 is
 mc_refused "MC6c [\"bad name\"]" '{"phase_mcp_servers": ["bad name"]}' 'phase_mcp_servers entry "bad name" is not a name ([A-Za-z0-9_.-]+)'
 mc_refused "MC6d config.json not JSON" '{"phase_mcp_servers": [' "config.json is not readable JSON"
 mc_refused "MC6e config.json an array" '["db"]' "config.json is not one JSON object"
+mc_refused "MC6h phase_mcp_servers null" '{"phase_mcp_servers": null}' "phase_mcp_servers is a null, not an array of names"
+# a trailing newline is not a name: the whole string is matched (Oniguruma's $ alone would admit "db\n")
+mc_refused "MC6i [\"db\\n\"]" '{"phase_mcp_servers": ["db\n"]}' 'phase_mcp_servers entry "db\n" is not a name ([A-Za-z0-9_.-]+)'
+mc_refused "MC6j [\"db\\n\",\"other\"]" '{"phase_mcp_servers": ["db\n", "other"]}' 'phase_mcp_servers entry "db\n" is not a name ([A-Za-z0-9_.-]+)'
 printf '{"mcpServers": {' > "$MCMJ"
 mc_refused "MC6f names requested, .mcp.json not JSON" '{"phase_mcp_servers": ["db"]}' ".mcp.json is not readable JSON"
 mc_cfg '{"phase_mcp_servers": []}'; n0="$(claude_calls)"; mc_lane
 check "MC6g … an unreadable .mcp.json with NO name requested is never read: launched" "$MC_RC:$(( $(claude_calls) - n0 )):$(mc_shape)" "0:1:1:0"
+printf '[]\n' > "$MCMJ"
+mc_refused "MC6k .mcp.json an array" '{"phase_mcp_servers": ["db"]}' ".mcp.json is not one JSON object"
+printf '{"mcpServers": []}\n' > "$MCMJ"
+mc_refused "MC6l .mcp.json mcpServers an array" '{"phase_mcp_servers": ["db"]}' ".mcp.json mcpServers is not an object"
+printf '{"mcpServers": {"db": "str"}}\n' > "$MCMJ"
+mc_refused "MC6m .mcp.json mcpServers.db a string" '{"phase_mcp_servers": ["db"]}' ".mcp.json mcpServers.db is not an object"
 cp "$T/mc.mcp.json" "$MCMJ"
 
 # ---- mutation controls: one per Pin mutations row (each mutant is a bundle copy, run through the same leg) ------

@@ -101,9 +101,10 @@ LN_RESUME_PATH=""; LN_SPAWN_PID=""; LN_SPAWN_SID=""
 # _lanes_mcp_set <checkout> — the session's connector set, read-only. `.supervisor/config.json` key
 # phase_mcp_servers (absent or [] ⇒ the empty set) names project connectors; each is looked up in the checkout's
 # `.mcp.json` under `.mcpServers.<name>`. Sets LN_MCP (the inline {"mcpServers":{…}} JSON of the found ones, ''
-# for none), LN_MCP_MISSING (names not found, space-separated: a name is [A-Za-z0-9_.-]+, so it never splits or
-# globs) and LN_MCP_BAD (why the setting is malformed, '' when it is not). Malformed: a config.json that is not one
-# readable JSON object, a value that is not an array of names, or names requested from a `.mcp.json` that is not one
+# for none), LN_MCP_MISSING (names not found, space-separated: a name is the whole string [A-Za-z0-9_.-]+ —
+# anchored \A…\z, since Oniguruma's $ also matches before a trailing newline — so it never splits or globs) and
+# LN_MCP_BAD (why the setting is malformed, '' when it is not). Malformed: a config.json that is not one readable
+# JSON object, a value that is not an array of names, or names requested from a `.mcp.json` that is not one
 # readable JSON object with an object mcpServers and object definitions. An absent `.mcp.json` is not malformed.
 _lanes_mcp_set() {
   local cf="$1/.supervisor/config.json" mf="$1/.mcp.json" r names t=$'\t'
@@ -112,7 +113,7 @@ _lanes_mcp_set() {
   r="$(jq -r -s 'if length != 1 or (.[0] | type) != "object" then "bad\tconfig.json is not one JSON object"
     else .[0] | if has("phase_mcp_servers") | not then "ok\t"
     elif (.phase_mcp_servers | type) != "array" then "bad\tphase_mcp_servers is a \(.phase_mcp_servers | type), not an array of names"
-    else ([.phase_mcp_servers[] | select(if type == "string" then (test("^[A-Za-z0-9_.-]+$") | not) else true end)]) as $b
+    else ([.phase_mcp_servers[] | select(if type == "string" then (test("\\A[A-Za-z0-9_.-]+\\z") | not) else true end)]) as $b
       | if ($b | length) > 0 then "bad\tphase_mcp_servers entry \($b[0] | tojson) is not a name ([A-Za-z0-9_.-]+)"
         else "ok\t" + (.phase_mcp_servers | unique | join(" ")) end end end' "$cf" 2>/dev/null)" \
     || { LN_MCP_BAD="config.json is not readable JSON"; return 0; }
