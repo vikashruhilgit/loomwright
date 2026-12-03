@@ -7,7 +7,7 @@
 # Usage:
 #   read-token-ledger.sh --session <id>  [--root <checkout>]...
 #   read-token-ledger.sh --run-id  <run_id | run-file path> [--root <checkout>]...
-#   read-token-ledger.sh --per-item <run-file path | run_id> [--projects-dir <dir>] [--root <checkout>]...
+#   read-token-ledger.sh --per-item <run-file path | run_id> [--projects-dir <dir>] [--root <checkout>]... [--call-mix]
 #
 # --session / --run-id print exactly ONE line to stdout (--per-item is a
 # separate report, described at the end of this header):
@@ -105,6 +105,34 @@
 #     main-thread part in brackets; turns = distinct main-thread message ids;
 #     peak context = the largest single main-thread message context; subagent
 #     tokens are summed by agent type (context/output).
+#   * Model calls (three columns appended AFTER those eight, per item and phase
+#     row): one call = one de-duplicated message (the message.id rule above, so
+#     a message written several times is ONE call). `Model calls` = total (main
+#     part in brackets); `Avg context per call` = `<main> / <agents>`;
+#     `First-call context` = `<main> / <agents>`, where main is the context of
+#     the first main-thread call in the window and agents is the mean of each
+#     agent instance's first call in the window. An instance is one transcript
+#     (a main session `<cc id>.jsonl`, or one `agent-<id>.jsonl`). `—` = that
+#     side made no call in the window. A row with no number keeps its sentinel
+#     (`not recorded`, `not picked`, `see lane run …`); the `no transcripts`
+#     row and a phase with no usage in its window read `—` in these cells.
+#   * --call-mix (only with --per-item; with --session / --run-id it is a usage
+#     error): after the table and the session notes, a call-mix table — one row
+#     per item per agent type (the main thread as `main`) over the item window:
+#     instances, calls, calls per instance, mean first-call context, and the
+#     share of that agent type's context spent on each call kind. The kinds and
+#     how a tool use maps to one live ONLY in token-ledger-call-kinds.sh's header
+#     (a heuristic); a call with no tool_use block is `no tool`, and a call with
+#     several tool uses splits its context evenly across their kinds. A message
+#     written as several lines carries the UNION of its lines' tool_use blocks,
+#     de-duplicated by tool_use id (records keep each tool use's id and kind,
+#     never the command text). Under it, one line per item: the share of calls
+#     that used exactly one tool, and the context spent on a single-tool look-up
+#     call that directly followed another single-tool look-up call in the same
+#     instance (ordered by timestamp), with its % of the item's context. An item
+#     with no number in the table gets one call-mix row with its reason and `—`.
+#     Classifier unreadable ⇒ stderr `call_kinds_unreadable`, the tables still
+#     print, and no call-kind share is shown (never a guessed one).
 #   * Phases (by message timestamp, half-open windows): `picked` -> `launch-pad
 #     saved` (Launch Pad) -> `FINALIZE:` (Build) -> `ran /autonomous`
 #     (Phase 4.5, with one sub-row per `Phase 4.5 iter <n>` line, each the END
@@ -145,13 +173,15 @@
 #     `picked in lane <run_id>-L<n>` (cost that lane file), never `not picked`.
 #   * Fail SAFE: always exits 0. An item whose sessions resolve to no
 #     transcript prints a named `no_transcripts` reason on stderr and ONE row
-#     with `no transcripts` in every cell (no number, no phase rows) — never a
-#     0 that reads as cheap. Likewise `no_usage_in_window`: transcripts were read
-#     but none holds a usage record between pick and the item end — ONE row with
-#     `no usage in window` in every cell. Other stderr reasons:
+#     with `no transcripts` in every cell and `—` in its model-call cells (no
+#     number, no phase rows) — never a 0 that reads as cheap. Likewise
+#     `no_usage_in_window`: transcripts were read but none holds a usage record
+#     between pick and the item end — ONE row with `no usage in window` in every
+#     cell and `—` in its model-call cells. Other stderr reasons:
 #     `run_file_unreadable`, `jq_unavailable`, `phase_timing_unavailable`,
 #     `not_picked`, `picked_in_lane`, `tmpdir_unavailable`, `work_after_park`
-#     (informational — the row still prints).
+#     (informational — the row still prints), `call_kinds_unreadable` (--call-mix
+#     only; the tables still print, without call-kind shares).
 #   * Honest limits: the /automate engine's own main-thread tokens count only
 #     when its Claude Code session id is resolvable through the chain above (a
 #     fresh-phase run's `phase=driver` line; run files written before that line
@@ -167,12 +197,13 @@ set -u
 JQ="${LOOMWRIGHT_JQ_BIN:-jq}"
 
 die_usage() {
-  echo "usage: read-token-ledger.sh --session <id> | --run-id <run_id> | --per-item <run file> [--projects-dir <dir>] [--root <checkout>]..." >&2
+  echo "usage: read-token-ledger.sh --session <id> | --run-id <run_id> | --per-item <run file> [--projects-dir <dir>] [--call-mix] [--root <checkout>]..." >&2
   exit 1
 }
 
 MODE=""
 ID=""
+CALL_MIX=0
 NL='
 '
 ROOT=""
@@ -191,6 +222,7 @@ while [ $# -gt 0 ]; do
     --run-id)  need_value "$@"; MODE="run-id"; ID="$2"; shift 2 ;;
     --per-item) need_value "$@"; MODE="per-item"; ID="$2"; shift 2 ;;
     --projects-dir) need_value "$@"; PROJECTS_DIR="$2"; shift 2 ;;
+    --call-mix) CALL_MIX=1; shift ;;
     --root)    need_value "$@"; ROOT="$2"
                case "$NL$ROOTS$NL" in *"$NL$ROOT$NL"*) ;; *) ROOTS="${ROOTS:+$ROOTS$NL}$ROOT" ;; esac
                shift 2 ;;
@@ -200,6 +232,8 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$MODE" ] && [ -n "$ID" ] || die_usage
+# --call-mix belongs to the per-item report: --session / --run-id output never changes
+[ "$CALL_MIX" -eq 0 ] || [ "$MODE" = "per-item" ] || die_usage
 
 # ---- resolve root (mirrors emit-token-ledger.sh's run-root anchoring) -------
 # No --root: run-root.sh's `lw_run_root` (the run's own checkout, or the one a
@@ -359,8 +393,11 @@ pi_cc_ids() {
 
 # pi_extract <projects dir> <cc ids> <out file> — append one compact usage record
 # per transcript line carrying message.usage; prints the transcript-file count.
+# Each record names its instance (the transcript: a main session's cc id, or the
+# agent file's `agent-<id>`) and its tool uses as {id, k} — the tool_use id and
+# its call kind (PI_KIND_DEFS; null when --call-mix is off), never the command text.
 pi_extract() {
-  local projects="$1" ccids="$2" out="$3" cc f at kind n=0
+  local projects="$1" ccids="$2" out="$3" cc f at kind inst n=0
   local had_nullglob=0
   shopt -q nullglob && had_nullglob=1
   shopt -s nullglob
@@ -373,17 +410,21 @@ pi_extract() {
         */subagents/agent-*.jsonl)
           at="$("$JQ" -r '.agentType // empty | strings | split(":") | last' "${f%.jsonl}.meta.json" 2>/dev/null)"
           [ -n "$at" ] || at="(unknown)"
+          inst="$(basename "$f" .jsonl)"
           kind="sub" ;;
-        *) at=""; kind="main" ;;
+        *) at=""; kind="main"; inst="$cc" ;;
       esac
-      "$JQ" -R -c --arg kind "$kind" --arg at "$at" '
+      "$JQ" -R -c --arg kind "$kind" --arg at "$at" --arg inst "$inst" "$PI_KIND_DEFS"'
         def n(x): if (x|type) == "number" then x else 0 end;
         fromjson? | objects | select(.type == "assistant") | .message as $m
         | select(($m|type) == "object" and ($m.id|type) == "string" and ($m.usage|type) == "object")
         | {id: $m.id, ts: ((.timestamp // "") | tostring | sub("\\.[0-9]+Z$"; "Z")), kind: $kind, at: $at,
-           final: ($m.stop_reason != null),
+           inst: $inst, final: ($m.stop_reason != null),
            in: n($m.usage.input_tokens), cc: n($m.usage.cache_creation_input_tokens),
-           cr: n($m.usage.cache_read_input_tokens), out: n($m.usage.output_tokens)}
+           cr: n($m.usage.cache_read_input_tokens), out: n($m.usage.output_tokens),
+           tools: [($m.content // []) | arrays | .[] | objects | select(.type == "tool_use")
+                   | {id: (if (.id | type) == "string" then .id else "noid:\(.name // "")" end),
+                      k: (try call_kind catch "other")}]}
       ' "$f" >> "$out" 2>/dev/null || true
     done
   done <<< "$ccids"
@@ -405,29 +446,69 @@ def win(s; e): if s == null or e == null then "not recorded"
   else "\(s[5:10]) \(s[11:19]) → \(if e[0:10] == s[0:10] then e[11:19] else "\(e[5:10]) \(e[11:19])" end)" end;
 def ctxof: .in + .cc + .cr;
 # (a forked session copies subagent transcripts without their meta.json, so the
-# agent type is taken from any copy that has one)
-def dedup_by_msg_id: group_by(.id) | map((map(select(.final)) | last) as $f | (map(.ts | select(. != "")) | min) as $t | ((map(.at | select(. != "(unknown)")) | first) // .[0].at) as $a | if $f != null then $f + {ts: $t, at: $a} else .[0] + {ts: $t, at: $a, in: (map(.in) | max), cc: (map(.cc) | max), cr: (map(.cr) | max), out: (map(.out) | max)} end);
+# agent type is taken from any copy that has one). One message = ONE call: its tool
+# uses are the union of the tool_use blocks on its lines, de-duplicated by tool_use id
+# (each streamed content block is its own line), and its instance is the first copy read.
+def dedup_by_msg_id: group_by(.id) | map((map(select(.final)) | last) as $f | (map(.ts | select(. != "")) | min) as $t | ((map(.at | select(. != "(unknown)")) | first) // .[0].at) as $a | (map(.tools // []) | add // [] | unique_by(.id)) as $tu | .[0].inst as $in | if $f != null then $f + {ts: $t, at: $a, inst: $in, tools: $tu} else .[0] + {ts: $t, at: $a, inst: $in, tools: $tu, in: (map(.in) | max), cc: (map(.cc) | max), cr: (map(.cr) | max), out: (map(.out) | max)} end);
+def rnd: if . == null then "—" else (. + 0.5 | floor) end;
+def avg(a; b): if b == 0 then "—" else (a / b + 0.5 | floor) end;
+def dec1(x): ((x * 10 + 0.5) | floor) as $t | "\(($t - ($t % 10)) / 10).\($t % 10)";
+def pct(a; b): if b == 0 then "—" else "\(dec1(a * 100 / b))%" end;
+def first_by_inst: group_by(.inst) | map(sort_by(.ts, .id) | first | ctxof);
 ($recs | dedup_by_msg_id | map(select((.ts | type) == "string" and .ts != ""))) as $M
 | def stats($s; $e):
     [$M[] | select(.ts >= $s and .ts < $e)] as $w
     | ($w | map(select(.kind == "main"))) as $m
+    | ($w | map(select(.kind != "main"))) as $a
     | {n: ($w | length), ctx: ($w | map(ctxof) | add // 0), out: ($w | map(.out) | add // 0),
        mctx: ($m | map(ctxof) | add // 0), mout: ($m | map(.out) | add // 0),
        turns: ($m | map(.id) | unique | length),
        peak: ($m | map(ctxof) | max),
-       subs: ($w | map(select(.kind != "main")) | group_by(.at)
-              | map({at: .[0].at, ctx: (map(ctxof) | add), out: (map(.out) | add)}) | sort_by(-.ctx, .at))};
+       subs: ($a | group_by(.at)
+              | map({at: .[0].at, ctx: (map(ctxof) | add), out: (map(.out) | add)}) | sort_by(-.ctx, .at)),
+       # model calls: one de-duplicated message each; first call = earliest by timestamp
+       mn: ($m | length), an: ($a | length), actx: ($a | map(ctxof) | add // 0),
+       mfirst: ($m | sort_by(.ts, .id) | first | if . == null then null else ctxof end),
+       afirst: ($a | first_by_inst | if length == 0 then null else add / length end)};
   # a window with a missing or inverted boundary is "not recorded"; one that holds no
-  # usage record prints "no usage in window" (never a 0 that reads as a cheap phase)
+  # usage record prints "no usage in window" (never a 0 that reads as a cheap phase).
+  # The three model-call cells are appended after the original eight.
   def row($label; $s; $e; $wall; $wincell):
     if $s == null or $e == null or $e < $s then
-      "| \($label) | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded |"
+      "| \($label) | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded |"
     else stats($s; $e) as $x
       | if $x.n == 0 then
-          "| \($label) | \($wincell) | \(fmt($wall)) | no usage in window | no usage in window | no usage in window | — | — |"
-        else "| \($label) | \($wincell) | \(fmt($wall)) | \($x.ctx) (main \($x.mctx)) | \($x.out) (main \($x.mout)) | \($x.turns) | \($x.peak // "—") | \(if ($x.subs | length) == 0 then "—" else ($x.subs | map("\(.at) \(.ctx)/\(.out)") | join("; ")) end) |"
+          "| \($label) | \($wincell) | \(fmt($wall)) | no usage in window | no usage in window | no usage in window | — | — | — | — | — |"
+        else "| \($label) | \($wincell) | \(fmt($wall)) | \($x.ctx) (main \($x.mctx)) | \($x.out) (main \($x.mout)) | \($x.turns) | \($x.peak // "—") | \(if ($x.subs | length) == 0 then "—" else ($x.subs | map("\(.at) \(.ctx)/\(.out)") | join("; ")) end) | \($x.n) (main \($x.mn)) | \(avg($x.mctx; $x.mn)) / \(avg($x.actx; $x.an)) | \($x.mfirst | rnd) / \($x.afirst | rnd) |"
         end
     end;
+  # --call-mix: one row per agent type over the item window, then one summary line.
+  # A call with no tool use is "no tool"; several tool uses split its context evenly.
+  def parts: (.tools // []) as $t | ctxof as $c
+    | if ($t | length) == 0 then [{k: "no tool", c: $c}] else [$t[] | {k: (.k // "other"), c: ($c / ($t | length))}] end;
+  def mixrows($s; $e):
+    (call_kinds | length > 0) as $ok
+    | [$M[] | select(.ts >= $s and .ts < $e) | . + {grp: (if .kind == "main" then "main" else .at end)}]
+    | group_by(.grp)
+    | map({grp: .[0].grp, main: (.[0].kind == "main"), ctx: (map(ctxof) | add), n: length,
+           inst: (map(.inst) | unique | length), first: (first_by_inst | add / length),
+           by: (map(parts[]) | group_by(.k) | map({key: .[0].k, value: (map(.c) | add)}) | from_entries)})
+    | sort_by((if .main then 0 else 1 end), -.ctx, .grp)
+    | .[]
+    | "MIXROW\t| **\($label)** | \(.grp) | \(.inst) | \(.n) | \(dec1(.n / .inst)) | \(.first | rnd) | \(if $ok then (.by as $b | .ctx as $c | [call_kinds[] | pct($b[.] // 0; $c)] | join(" | ")) else "not shown (call_kinds_unreadable)" end) |";
+  def mixnote($s; $e):
+    (call_kinds | length > 0) as $ok
+    | [$M[] | select(.ts >= $s and .ts < $e)] as $w
+    | ($w | length) as $n
+    | ($w | map(select((.tools // []) | length == 1)) | length) as $one
+    | ($w | map(ctxof) | add // 0) as $tot
+    | ($w | group_by(.inst)
+         | map(sort_by(.ts, .id) | . as $q
+               | [range(1; length) | select(($q[.].tools | length) == 1 and ($q[. - 1].tools | length) == 1
+                                          and $q[.].tools[0].k == "look-up" and $q[. - 1].tools[0].k == "look-up")
+                  | $q[.] | ctxof] | add // 0)
+         | add // 0) as $ll
+    | "MIXNOTE\t- **\($label)**: single-tool calls \($one) of \($n) (\(pct($one; $n))); a single-tool look-up directly after another single-tool look-up (same transcript): \(if $ok then "\($ll) context tokens (\(pct($ll; $tot)) of the item total \($tot))" else "not shown (call_kinds_unreadable)" end)";
   ($pt.item // {}) as $I
   | $I.pick as $pick | $I.park as $park | $I.autonomous.end as $ra
   | ($prog | map(select(.ts >= $pick))) as $after
@@ -502,7 +583,11 @@ def dedup_by_msg_id: group_by(.id) | map((map(select(.final)) | last) as $f | (m
      else empty end),
     (range(0; $drains | length) as $k | $drains[$k] as $d
       | row("↳ Drain \($k + 1)\(if $d.fix_now then " (fix-now re-drain)" else "" end)\(if $d.result then " — \($d.result)" else "" end)"; $d.start; $d.end; $d.seconds; win($d.start; $d.end))),
-    row("↳ Decide"; $decide_s; $park_eff; secs($decide_s; $park_eff); win($decide_s; $park_eff))
+    row("↳ Decide"; $decide_s; $park_eff; secs($decide_s; $park_eff); win($decide_s; $park_eff)),
+    # (the caller moves MIXROW / MIXNOTE lines into the call-mix table below the report)
+    (if $mix != "1" then empty
+     elif $pick == null or $iend.e == null or $iend.e < $pick then "MIXNONE\tnot recorded"
+     else mixrows($pick; $iend.e), mixnote($pick; $iend.e) end)
     end
 '
 
@@ -513,6 +598,18 @@ per_item_report() {
   PROGRESS_PLAN_END_JQ=""; . "$(dirname "$0")/progress-line-match.sh" 2>/dev/null
   [ -n "$PROGRESS_PLAN_END_JQ" ] || { PROGRESS_PLAN_END_JQ='def plan_end: false;'
     pi_note "progress_matcher_unreadable — $(dirname "$0")/progress-line-match.sh (Launch Pad and Build spans not recorded)"; }
+  # the one call-kind classifier (token-ledger-call-kinds.sh), --call-mix only; unreadable or not
+  # functional ⇒ named, and the call mix shows no call-kind share (never a guessed one)
+  PI_KIND_DEFS='def call_kind: null; def call_kinds: [];'
+  if [ "$CALL_MIX" -eq 1 ]; then
+    CALL_KIND_JQ=""
+    . "$(dirname "$0")/token-ledger-call-kinds.sh" 2>/dev/null
+    if [ -n "$CALL_KIND_JQ" ] && "$JQ" -n -e "$CALL_KIND_JQ"' ({name: "Read"} | call_kind | type == "string") and (call_kinds | type == "array" and length > 0)' >/dev/null 2>&1; then
+      PI_KIND_DEFS="$CALL_KIND_JQ"
+    else
+      pi_note "call_kinds_unreadable — $(dirname "$0")/token-ledger-call-kinds.sh (call-kind shares not shown)"
+    fi
+  fi
   projects="${PROJECTS_DIR:-${LOOMWRIGHT_CC_PROJECTS_DIR:-$PROJECTS_DEFAULT}}"
   if [ ! -f "$rf" ]; then
     r="$(printf '%s\n' "$ROOTS" | head -1)"
@@ -544,9 +641,20 @@ per_item_report() {
 
   echo "**Run \`$run_id\`** — per-item cost. Every token figure is **real usage** (\`message.usage\` from Claude Code transcripts, each message counted once by \`message.id\`); context = input + cache_creation + cache_read; no dollar figures; the proxy ledger is not mixed in. Phase rows need not add up to their item row: time and tokens in the gaps between phase boundaries belong to no phase."
   echo
-  echo "| Item / phase | Window (UTC) | Wall | Context tokens (real usage) | Output tokens (real usage) | Turns (main) | Peak context (real usage, main) | Subagent tokens by type (real usage, context/output) |"
-  echo "|---|---|---|---|---|---|---|---|"
+  echo "| Item / phase | Window (UTC) | Wall | Context tokens (real usage) | Output tokens (real usage) | Turns (main) | Peak context (real usage, main) | Subagent tokens by type (real usage, context/output) | Model calls (main) | Avg context per call (main / agents) | First-call context (main / agents) |"
+  echo "|---|---|---|---|---|---|---|---|---|---|---|"
   local sess_notes="" root prf label item ptj ccids nfiles prog recs disp rendered nu_s nu_e inlane
+  local mix_rows="" mix_notes="" mix_head mix_dash="" mix_n k
+  # call-mix columns come from the classifier's own kind list (one column when it is unreadable)
+  if [ "$CALL_MIX" -eq 1 ]; then
+    mix_head="$("$JQ" -rn "$PI_KIND_DEFS"' call_kinds | if length == 0 then "Call-kind shares" else join(" | ") end' 2>/dev/null)"
+    [ -n "$mix_head" ] || mix_head="Call-kind shares"
+    mix_n="$("$JQ" -rn "$PI_KIND_DEFS"' call_kinds | length' 2>/dev/null)"
+    case "$mix_n" in ''|*[!0-9]*|0) mix_n=1 ;; esac
+    k=0; while [ "$k" -lt $((mix_n + 4)) ]; do mix_dash="$mix_dash — |"; k=$((k + 1)); done
+  fi
+  # pi_mix_none <label> <reason> — an item with no number in the table: one call-mix row, no number
+  pi_mix_none() { [ "$CALL_MIX" -eq 1 ] || return 0; mix_rows="${mix_rows}| **$1** | $2 |${mix_dash}${NL}"; }
   while IFS='	' read -r root prf lane; do
     [ -n "$root" ] && [ -n "$prf" ] || continue
     prog="$tmp/prog.json"
@@ -558,7 +666,8 @@ per_item_report() {
       [ -f "$pt" ] && ptj="$(bash "$pt" --run "$prf" --item "$item" --logs-dir "$root/.supervisor/logs" 2>/dev/null)"
       if ! printf '%s' "$ptj" | "$JQ" -e '.kind == "item"' >/dev/null 2>&1; then
         pi_note "phase_timing_unavailable — $disp"
-        echo "| **$disp** | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded |"
+        echo "| **$disp** | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded |"
+        pi_mix_none "$disp" "not recorded"
         continue
       fi
       if [ "$(printf '%s' "$ptj" | "$JQ" -r '.item.pick // empty')" = "" ]; then
@@ -570,11 +679,13 @@ per_item_report() {
         [ -z "$lane" ] && inlane="$(pi_lane_of "$prf" "$item")"
         if [ -n "$inlane" ]; then
           pi_note "picked_in_lane — $disp ($inlane)"
-          echo "| **$disp** | picked in lane $inlane | not recorded | see lane run $inlane | see lane run $inlane | see lane run $inlane | see lane run $inlane | see lane run $inlane |"
+          echo "| **$disp** | picked in lane $inlane | not recorded | see lane run $inlane | see lane run $inlane | see lane run $inlane | see lane run $inlane | see lane run $inlane | see lane run $inlane | see lane run $inlane | see lane run $inlane |"
+          pi_mix_none "$disp" "see lane run $inlane"
           continue
         fi
         pi_note "not_picked — $disp"
-        echo "| **$disp** | not picked | not recorded | not picked | not picked | not picked | not picked | not picked |"
+        echo "| **$disp** | not picked | not recorded | not picked | not picked | not picked | not picked | not picked | not picked | not picked | not picked |"
+        pi_mix_none "$disp" "not picked"
         continue
       fi
       ccids="$(pi_cc_ids "$root/.supervisor/logs" "$prf" "$item" "$ptj")"
@@ -588,18 +699,28 @@ per_item_report() {
         else
           pi_note "no_transcripts — $disp (no session id recorded for the item: no session_id line, owner file or run-created session)"
         fi
-        echo "| **$disp** | no transcripts | no transcripts | no transcripts | no transcripts | no transcripts | no transcripts | no transcripts |"
+        echo "| **$disp** | no transcripts | no transcripts | no transcripts | no transcripts | no transcripts | no transcripts | no transcripts | — | — | — |"
+        pi_mix_none "$disp" "no transcripts"
       else
         rendered="$("$JQ" -r -n --argjson pt "$ptj" --slurpfile prog "$prog" --slurpfile recs "$recs" \
-          --arg item "$item" --arg label "$disp" "$PROGRESS_PLAN_END_JQ$PI_JQ" 2>/dev/null)" \
-          || rendered="| **$disp** | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded |"
+          --arg item "$item" --arg label "$disp" --arg mix "$CALL_MIX" "$PROGRESS_PLAN_END_JQ$PI_KIND_DEFS$PI_JQ" 2>/dev/null)" \
+          || rendered="| **$disp** | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded |
+MIXNONE	not recorded"
+        # the call-mix lines leave the table for the call-mix section below it
+        mix_rows="${mix_rows}$(printf '%s\n' "$rendered" | sed -n 's/^MIXROW	//p')"
+        [ -z "$(printf '%s\n' "$rendered" | sed -n '/^MIXROW	/p')" ] || mix_rows="${mix_rows}${NL}"
+        mix_notes="${mix_notes}$(printf '%s\n' "$rendered" | sed -n 's/^MIXNOTE	//p')"
+        [ -z "$(printf '%s\n' "$rendered" | sed -n '/^MIXNOTE	/p')" ] || mix_notes="${mix_notes}${NL}"
+        if [ -n "$(printf '%s\n' "$rendered" | sed -n '/^MIXNONE	/p')" ]; then pi_mix_none "$disp" "not recorded"; fi
+        rendered="$(printf '%s\n' "$rendered" | sed '/^MIX[A-Z]*	/d')"
         case "$rendered" in
           NO_USAGE_IN_WINDOW*)
             # transcripts exist but hold no usage record inside pick -> end: the same
             # no-number treatment as no_transcripts (a 0 would read as a cheap item)
             IFS='	' read -r _ nu_s nu_e <<< "$rendered"
             pi_note "no_usage_in_window — $disp (${nfiles} transcript file(s) read; no assistant message.usage between $nu_s and $nu_e)"
-            echo "| **$disp** | no usage in window | no usage in window | no usage in window | no usage in window | no usage in window | no usage in window | no usage in window |" ;;
+            echo "| **$disp** | no usage in window | no usage in window | no usage in window | no usage in window | no usage in window | no usage in window | no usage in window | — | — | — |"
+            pi_mix_none "$disp" "no usage in window" ;;
           WORK_AFTER_PARK*)
             IFS='	' read -r _ nu_s nu_e <<< "${rendered%%"$NL"*}"
             pi_note "work_after_park — $disp (worked after its first parked line $nu_s; token window runs to $nu_e)"
@@ -613,6 +734,18 @@ per_item_report() {
   if [ -n "$sess_notes" ]; then
     echo
     printf '%s' "$sess_notes"
+  fi
+  if [ "$CALL_MIX" -eq 1 ]; then
+    echo
+    echo "**Call mix** (\`--call-mix\`) — per item and agent type over the item window (\`main\` = the main thread). One call = one model message, counted once by \`message.id\`; an instance is one transcript. Each kind cell is that agent type's share of context tokens; a call with several tool uses splits its context evenly across their kinds, a call with none is \`no tool\`. Kinds and their matching rules: \`token-ledger-call-kinds.sh\` (a heuristic, by tool name and Bash command text)."
+    echo
+    echo "| Item | Agent type | Instances | Calls | Calls per instance | First-call context (mean) | $mix_head |"
+    printf '|---|---|---|---|---|---|'; k=0; while [ "$k" -lt "$mix_n" ]; do printf -- '---|'; k=$((k + 1)); done; echo
+    printf '%s' "$mix_rows"
+    if [ -n "$mix_notes" ]; then
+      echo
+      printf '%s' "$mix_notes"
+    fi
   fi
   rm -rf "$tmp" 2>/dev/null
   return 0
