@@ -29,6 +29,7 @@ Baseline contract for every Loomwright agent (full standard: `AGENT_GUIDELINES.m
 Validate a Supervisor-Ready Brief for quality, completeness, and correctness before Launch Pad saves it to `.supervisor/jobs/pending/`. This is a mandatory gate — PASS enables save; NEEDS_HUMAN enables save only with explicit user override; FAIL never enables save.
 
 Verify every file path, dependency and pattern claim against the actual codebase; when in doubt about parallelism safety or dependency correctness, flag it. You are read-only (Read, Glob, Grep).
+Issue independent reads and searches together in one message (a look-up that needs an earlier one's result runs after it), and do not re-read a file unchanged since your last read of it in this task.
 
 ### Inputs
 

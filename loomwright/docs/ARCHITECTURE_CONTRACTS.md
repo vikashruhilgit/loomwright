@@ -593,17 +593,17 @@ A CI ratchet on **prompt inventory**, in three tables. An **agent's** weight is 
 
 | Agent (`loomwright/agents/<stem>.md`) | Budget (proxy tokens) | Measured (proxy tokens — see ¹) | Preloaded skills |
 |---|---|---|---|
-| `code-reviewer`     | 19452 | 17683¹ | 1 |
+| `code-reviewer`     | 19452 | 18780¹ | 1 |
 | `context-keeper`    | 3921  | 3564¹ | 0 |
 | `execute-manager`   | 21277 | 19342¹ | 2 |
 | `launch-pad`        | 52591 | 47810¹ | 7 |
 | `orchestrator`      | 10357 | 9849¹ | 1 |
-| `plan-reviewer`     | 12462 | 11382¹ | 0 |
+| `plan-reviewer`     | 12462 | 11763¹ | 0 |
 | `product-owner`     | 19533 | 18053¹ | 3 |
 | `red-team-reviewer` | 6666  | 6060¹ | 1 |
 | `review-pr`         | 33564 | 30512¹ | 2 |
 | `rubric-grader`     | 2486  | 2260¹ | 0 |
-| `supervisor`        | 21950 | 19954¹ | 0 |
+| `supervisor`        | 21950 | 21153¹ | 0 |
 | `worker`            | 6423  | 5839¹ | 0 |
 
 ¹ **Marks a LIVE re-measure, not the frozen v15.10.0 baseline.** Every ¹-marked cell in the table above carries a figure re-measured at the event named for it below (since automate-speed/18 every row is ¹-marked, `rubric-grader` included: that item re-baselined every cell to the live measure, so no frozen v15.10.0 cell remains and the events below are history; every row is marked, and the column header deliberately no longer asserts a single version, because most cells are no longer that version's measurement). The marked set has grown several times since this footnote was first written, so it is described here rather than counted. **The first such event, the one-writer-derived-state change (v15.16.0 in progress)** — three cells (`context-keeper`, `execute-manager`, `supervisor`) were re-measured because Subtask 2 of that change deleted prompt-instructed progress-state prose from these agents' `.md`/preloaded skills. Deltas (pre-deletion → post-deletion, both live re-measures, git `36c39de` → `e644d9f`): `context-keeper` 2995 → 2780 (−215); `execute-manager` 25934 → 26357 (**+423, an increase** — a bundled bug fix in the same commit added more prose than the deletion removed); `supervisor` 50459 → 50040 (−419). Budgets for `context-keeper` and `supervisor` were tightened by the same delta (preserving each row's existing safety margin, not reset to a fresh measured+10%) — `context-keeper` 3052 → 2837, keeping its ~1.9% margin (its pre-deletion 2995 already reflected unrelated growth over the frozen v15.10.0 baseline 2774; the post-deletion 2780 lands near that baseline by coincidence); `execute-manager`'s budget was deliberately left unchanged at 28550 since its measured value increased. **`context-keeper` re-measured a second time** (PR #116 bot-review fixes, same v15.16.0 in-progress version): reconciling the `initialize`-vs-Session-derivation contradiction added explanatory prose, moving measured 2780 → 3166 (breaching the 2837 budget); raised to 3483 (measured + ~10%) per the raise rule. The `measured` cell/field above reflected this second live re-measure, not the −215 figure from the paragraph above. **`context-keeper` re-measured a third time** (Fix 7 heal iteration 3): marking `record_review` retained-but-uncalled (operations-table row, the `record_review` Details paragraph, and the Unknown-operation error string) added annotation prose, moving measured 3166 → 3471 (leaving only 12 proxy tokens of headroom against the 3483 budget); raised to 3818 (measured + ~10%) per the initial-budget convention, matching the `plan-reviewer` v15.15.0 precedent rather than the compressed-margin convention used for this row's first two re-measures. The `measured` cell/field above reflected this third live re-measure. **`supervisor` re-measured a second time** (PR #116 review-round follow-up, Finding 1): the Phase 1 ACQUIRE idempotent-branch-creation guard (existing-branch detection + safe-reuse-vs-stop decision) plus Finding 2's falsified-claim rewrites moved measured 50040 → 50959 (+919, a real fix, not bloat); budget raised 50802 → 51700 to restore the ~1.5% margin the pre-Finding-1 state held. **`orchestrator` and `review-pr` are now live re-measures too** (Fix 7, v15.18.0): `orchestrator` re-measured 7877 → 8688 and `review-pr` re-measured 22027 → 25413; `supervisor`'s third re-measure moved 50959 → 51814. **`supervisor` re-measured a fourth time (4f, v15.19.0)** — routing all 7 frontmatter-preloaded skills out of `loomwright:supervisor-runner`'s `skills:` list (see `agents/supervisor.md` §"Preloaded Skill Routing (4f)") moved measured 51814 → 20591, a structural drop rather than an incremental change. **That 20591 was the mid-PR figure**; two later edits in the same PR (the Phase 4.5 heal commit, and a paragraph clarifying that this re-baseline is spawn-time frontmatter weight and NOT a session total) moved it again to **21029**, which is what the `measured` cell/field above then reflected — an end-of-PR live re-measure, deliberately taken after the last prose edit so it could not go stale within its own PR. The 22651 budget is **not** re-raised for that drift (realized margin ~7.7% rather than the ~10% used to derive it): the gate is not breached, 1622 proxy tokens of headroom remain, and re-raising to chase each in-PR edit is the treadmill this frozen-metadata convention exists to prevent.
@@ -733,7 +733,7 @@ Mirror of `.skills` in `prompt-token-budgets.json` (gate-checked the same way as
 | `quality-checklist` | 4262 | 3874 |
 | `review-heal` | 27451 | 24955 |
 | `rules` | 18926 | 17205 |
-| `self-heal-advisory` | 42578 | 38707 |
+| `self-heal-advisory` | 42578 | 40674 |
 | `setup` | 10782 | 9801 |
 | `state-management` | 9105 | 8277 |
 | `supervisor-config` | 5768 | 5243 |
@@ -769,7 +769,7 @@ Mirror of `.commands` in `prompt-token-budgets.json` (gate-checked the same way)
 | `review-pr` | 2947 | 2679 |
 | `rules` | 9081 | 8255 |
 | `setup` | 31199 | 28362 |
-| `supervisor` | 11348 | 10316 |
+| `supervisor` | 11348 | 10666 |
 | `telemetry` | 5328 | 4843 |
 
 ---

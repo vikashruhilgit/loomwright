@@ -11,7 +11,7 @@ This skill is the **Phase 4.5 protocol authority**, split by when each part runs
 
 | File | Read when | Holds |
 |------|-----------|-------|
-| `SKILL.md` (this file) | Phase 4.5 entry; used on every iteration | Part 1's per-iteration advisories (deviations, module shape, house-rule verdicts line, rules-check replay), Part 2's review-and-fix loop, the error-handling table |
+| `SKILL.md` (this file) | once at Phase 4.5 entry and again only after a compaction since that read; its per-iteration steps run every iteration | Part 1's per-iteration advisories (deviations, module shape, house-rule verdicts line, rules-check replay), Part 2's review-and-fix loop, the error-handling table |
 | `on-entry.md` | Phase 4.5 entry, before the first Code Reviewer spawn | on-entry actions 1–5 and the first-iteration pre-review enrichments (prior churn, house rules, brief conformance) |
 | `escalation.md` | only when on-entry step 5 finds `base_mismatch_detected` set, or a fix Task() crashes | base-mismatch cleanup (step 5), fix-task crash handling |
 | `multi-voter.md` | only when `MULTI_VOTER_HEAL == true` | multi-voter verification |
@@ -402,6 +402,7 @@ while heal_iterations < max_heal_iterations:
              4. Commit with message: \"fix: address review feedback (iteration {N})\"
              5. Do NOT address findings outside the listed classes. (You MUST fix other instances of the SAME class per step 1a; you must NOT chase unrelated findings.)
              6. Do NOT fix pre_existing issues or nits.
+             7. Issue independent reads and searches together in one message (a look-up that needs an earlier one's result runs after it), and do not re-read a file unchanged since your last read of it in this task — a file you edited has changed, so re-read it when you need it again.
 
              Emit FIX_RESULT block: schema_version: 1, issues_addressed, files_modified, commit_sha, summary, deviations — and the `summary` MUST include an observable `self_review:` clause from step 3a naming the downstream-regression risk classes you checked (persistence / state / lifecycle / idempotency / concurrency) and the result (`self_review: clean` or `self_review: fixed-in-pass — <what>`). A FIX_RESULT whose summary has NO `self_review:` clause is an incomplete fix. `deviations` is OPTIONAL elsewhere but **CONDITIONAL-MANDATORY**: a FIX_RESULT whose diff edits a test assertion carries no `test:` entry is incomplete — add one (`test: <name> — <code wrong | assertion wrong | env>: <why>`) before emitting. Same shape as `WORKER_RESULT.deviations` (≤12 entries, ≤200 chars each, `plan:`/`edge:`/`open:`/`test:` convention, unprefixed reads as `other:`, never rejected — no validator hook enforces this for FIX_RESULT, it is prompt-contract only).",
     model: "sonnet"   # ONLY when cost_profile=cheap; omit entirely when cost_profile=default
