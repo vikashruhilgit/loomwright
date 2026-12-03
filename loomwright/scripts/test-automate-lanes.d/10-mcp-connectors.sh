@@ -177,4 +177,30 @@ if mc_built lanes-mc6.sh 'mcp_setting_malformed'; then
   mc_cfg '{"phase_mcp_servers": "db"}'; n0="$(claude_calls)"; mc_lane "$MUT/lanes-mc6.sh"
   check "MC7f mutation (malformed refusal deleted) ⇒ the malformed setting starts a process (MC6 red)" "$MC_RC:$(( $(claude_calls) - n0 ))" "0:1"
 else bad "MC7f mutant not built"; fi
+
+# MC8 (AC5, a lane-launch consumer): a scope re-gate relaunch through the REAL launcher — no LOOMWRIGHT_LANES_SCOPE_LAUNCH
+# seam — of a held lane whose config.json names a connector missing from .mcp.json. lane-launch prints the note BEFORE
+# its outcome line, and lane-scope-decide's relaunch line must carry the outcome (pid, session), never the note.
+mc_hold() {   # the lane's run file rewritten as held at the scope re-gate (pause_reason scope_hold)
+  printf '# Automate Run: %s-L1\n\n## Status: paused\n\n## Queue\n- [ ] reqs/a.md\n\n## Current\n- item: reqs/a.md | status: running | pr: null | branch: null\n- pause_reason: scope_hold\n\n## Progress\n- 2026-12-03T10:00:00Z picked reqs/a.md\n- 2026-12-03T10:05:01Z scope_hold — held before the Supervisor phase\n' "$PARENTM" > "$RFML"
+}
+mc_decide() {   # [<entry>] — lane-scope-decide continue (the owner's AUT-OVERLAP answer) on the held lane, waited out
+  MC_OUT="$(LOOMWRIGHT_LANE_RECHECK_S=0 bash "${1:-$S}" lane-scope-decide "$LM" continue --gate AUT-OVERLAP --owner-command "$OWN" 2>&1)"; MC_RC=$?
+  wait_gone "$LM"
+}
+mc_relaunch() { printf '%s\n' "$MC_OUT" | sed -n 's/^lane-scope-decide: relaunch — //p'; }
+mc_cfg '{"phase_mcp_servers": ["ghost"]}'; mc_hold; : > "$LMLOG"; n0="$(claude_calls)"; mc_decide
+check "MC8 scope re-gate continue, [\"ghost\"], the real launcher: released (exit 0), one process, the note in the lane log" \
+  "$MC_RC:$(( $(claude_calls) - n0 )):$(grep -cxF "$MCNOTE" "$LMLOG" | tr -d ' ')" "0:1:1"
+case "$(mc_relaunch)" in
+  "lane-launch: launched L1 (pid "*", session "*") (continue)") ok "MC8b the relaunch line is lane-launch's outcome (pid, session), never the missing-connector note" ;;
+  *) bad "MC8b the relaunch line is lane-launch's outcome" "$MC_OUT" ;;
+esac
+# mutation control: the outcome pick deleted (back to the first non-empty line) ⇒ the relaunch line is the note (MC8b red)
+MC8LIT='o == "" && index($0, "lane-launch: ") == 1 { o = $0 } '
+awk -v a="$MC8LIT" '{ i = index($0, a); if (i) $0 = substr($0, 1, i - 1) substr($0, i + length(a)) } { print }' "$SB" > "$MUT/lanes-mc8.sh"
+if mc_built lanes-mc8.sh "$MC8LIT"; then
+  mc_hold; mc_decide "$MUT/lanes-mc8.sh"
+  check "MC8c mutation (outcome pick deleted) ⇒ the relaunch line is the note (MC8b red)" "$MC_RC:$(mc_relaunch)" "0:$MCNOTE"
+else bad "MC8c mutant not built"; fi
 mc_cfg -; rm -f "$MCMJ" "$MC_ARGV"
