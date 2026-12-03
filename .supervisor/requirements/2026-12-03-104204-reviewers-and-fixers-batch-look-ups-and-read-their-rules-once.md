@@ -1,6 +1,7 @@
 # Reviewers and fixers batch their look-ups and read their rules once
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1089
 
 **As the** owner running `/automate`,
 **I want** the plan reviewer, the code reviewer and the Phase 4.5 fix tasks to batch independent look-ups into one call and not re-read files they already have, and Phase 4.5 to read its protocol once per phase,
@@ -84,3 +85,9 @@ loomwright/commands/supervisor.md
 loomwright/agents/supervisor.md
 loomwright/docs/prompt-token-budgets.json
 loomwright/docs/ARCHITECTURE_CONTRACTS.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-03T16:54:26Z
+- **Brief:** .supervisor/jobs/done/2026-12-03-reviewers-batch-lookups-read-once.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1089
