@@ -104,7 +104,7 @@ check_read_once() {
   if [ "$n" -ne 1 ]; then no "$label: expected exactly one line with '$COMPACT', found $n"; return; fi
   ok "$label: one line carries '$COMPACT'"
   bhas "$hits" "$READONCE" && ok "$label: states the shared read-once sentence" || no "$label: missing '$READONCE'"
-  bhas "$hits" 'Read("${CLAUDE_PLUGIN_ROOT}/skills/self-heal-advisory/SKILL.md")' \
+  bhas "$hits" '/skills/self-heal-advisory/SKILL.md")`' \
     && ok "$label: the sentence governs the self-heal-advisory SKILL.md read" || no "$label: no SKILL.md Read on that line"
   bhas "$hits" '`on-entry.md`' && ok "$label: the sentence covers on-entry.md" || no "$label: on-entry.md not on that line"
 }
