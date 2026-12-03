@@ -10,18 +10,24 @@
 #      table; the function each arm calls is defined by exactly one module; invoking the arm prints
 #      a line only that subcommand's function prints (never empty, never `command not found`),
 #      under bash on PATH and under a 3.x /bin/bash when the host has one.
-#   2. `--help`, `-h`, no-arg, an unknown argument, every argument-parser refusal and every arm's
-#      invocation give the same stdout, stderr and exit code as the last single-file meta-sync.sh
-#      (the BASE blob below, read with `git show`; a named SKIP where that commit is not in the
-#      clone, e.g. a shallow checkout).
+#   2. on the SPLIT commit's tree, `--help`, `-h`, no-arg, an unknown argument, every
+#      argument-parser refusal and every arm's invocation give the same stdout, stderr and exit
+#      code as the last single-file meta-sync.sh (the BASE blob below, read with `git show`; a
+#      named SKIP where either commit is not in the clone, e.g. a shallow checkout). It reads
+#      SPLIT, never this checkout, for the reason check 5 gives. This checkout: --help == -h,
+#      exit 0, empty stderr.
 #   3. a stray file in meta-sync.d/ is never sourced (modules are listed, never globbed).
 #   4. a copy with ONE module removed (each in turn), unreadable or empty, exits non-zero with the
 #      loader's own message `meta-sync: missing module file: meta-sync.d/<name>.sh` as its ONLY
 #      output — and a `pull` then takes no lock, runs no fetch / remote probe (git shim log),
 #      writes no meta-base and leaves no temp dir behind.
-#   5. verbatim move: _ms_bundle's output, with the Modules map, the module loader block and the
-#      source markers removed, equals the BASE blob byte-for-byte — skipped with 2. A copy with one
-#      moved line changed must fail that comparison (gated mutant).
+#   5. verbatim move: the SPLIT commit's _ms_bundle output, with the Modules map, the module
+#      loader block and the source markers removed, equals the BASE blob byte-for-byte — skipped
+#      with 2, or when SPLIT is not in the clone. A copy of the SPLIT tree with one moved line
+#      changed must fail that comparison (gated mutant). It reads SPLIT, never this checkout's
+#      modules: the move is a property of that one commit. Comparing this checkout instead needed
+#      every later meta-sync change to extend a hand-kept patch of "changes since the split"; #1021
+#      did not, which turned this check red on every full clone while CI's shallow clone skipped it.
 #   6. every module is <= 800 lines, passes `bash -n` (and a 3.x `bash -n` when the host has one);
 #      the sourced list and the meta-sync.d/ files are the same set; the Modules map names them in
 #      source order; the map and the loader sit outside the header block `usage` prints.
@@ -32,12 +38,11 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 E="$HERE/meta-sync.sh"
 MOD_DIR="$HERE/meta-sync.d"
-# The last single-file meta-sync.sh (the split's base commit), plus every deliberate change made
-# since, as one patch. A change to meta-sync adds itself to the patch in the same PR, so anything
-# else that moves still fails the comparison.
+# The last single-file meta-sync.sh (the split's base commit).
 BASE=a8819a38100d77fbeddc2ff1a56963e91f172a5d
 BASE_PATH=loomwright/scripts/meta-sync.sh
-BASE_PATCH="$HERE/fixtures/meta-sync-since-split.patch"
+# The split commit itself (automate-speed/20): checks 2 and 5 prove the move on its tree.
+SPLIT=ee7df3ae6a9f5dfc2843042d5a37a0402add2fa2
 MISSING_MSG="meta-sync: missing module file: meta-sync.d"
 BR="as20-modules-probe"
 
@@ -125,6 +130,20 @@ verbatim_ok() {
   strip_split "$T/vb.bundle" > "$T/vb.stripped"
   cmp -s "$T/vb.stripped" "$T/base.sh"
 }
+# split_copy — the SPLIT commit's entry point, the modules it sources and its sibling
+# setup-memory.sh (single-file at SPLIT), from git; prints the entry's path
+split_copy() {
+  local c m; c="$(mktemp -d "$T/split.XXXXXX")"; mkdir -p "$c/meta-sync.d"
+  git -C "$REPO" show "$SPLIT:loomwright/scripts/meta-sync.sh" > "$c/meta-sync.sh" 2>/dev/null \
+    && [ -s "$c/meta-sync.sh" ] || return 1
+  git -C "$REPO" show "$SPLIT:loomwright/scripts/setup-memory.sh" > "$c/setup-memory.sh" 2>/dev/null \
+    && [ -s "$c/setup-memory.sh" ] || return 1
+  for m in $(mods_of "$c/meta-sync.sh"); do
+    git -C "$REPO" show "$SPLIT:loomwright/scripts/meta-sync.d/$m.sh" > "$c/meta-sync.d/$m.sh" 2>/dev/null \
+      && [ -s "$c/meta-sync.d/$m.sh" ] || return 1
+  done
+  echo "$c/meta-sync.sh"
+}
 
 B32=""
 for cand in /bin/bash /usr/local/bin/bash3 /opt/bash3/bin/bash; do
@@ -179,7 +198,9 @@ elif [ -n "$(probe_sub bash "$C" status)" ]; then
   ok "dispatch mutant (status arm deleted) ⇒ the probe fails:$(probe_sub bash "$C" status)"
 else no "dispatch mutant (status arm deleted) still passed the probe — the arm check is vacuous"; fi
 
-echo "== 2. --help / -h / no-arg / refusals / every arm equal the single-file base ($BASE)"
+echo "== 2. --help / -h / no-arg / refusals / every arm: the split commit equals the single-file base ($BASE); this checkout is self-consistent"
+# The equality is a property of the SPLIT commit (the move must not change behaviour), so it is
+# checked on SPLIT's tree, never this checkout's — the lesson check 5 records.
 REPO="$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null)"
 HAVE_BASE=0
 if [ -n "$REPO" ] && git -C "$REPO" cat-file -e "$BASE:$BASE_PATH" 2>/dev/null \
@@ -187,22 +208,21 @@ if [ -n "$REPO" ] && git -C "$REPO" cat-file -e "$BASE:$BASE_PATH" 2>/dev/null \
   HAVE_BASE=1
 fi
 if [ "$HAVE_BASE" = 0 ]; then
-  skp "base blob $BASE:$BASE_PATH not in this clone (shallow checkout?) — the base-equality legs are not run"
+  skp "base blob $BASE:$BASE_PATH not in this clone (shallow checkout?) — the split-equality legs are not run"
+elif ! SE2="$(split_copy)"; then
+  skp "split commit $SPLIT not in this clone (shallow checkout?) — the split-equality legs are not run"
 else
-  # A patch that no longer applies is a failure, never a skip: the comparison below would be vacuous.
-  if ( cd "$T" && patch -s base.sh < "$BASE_PATCH" ) >/dev/null 2>&1; then ok "the deliberate changes since the split apply to the base"
-  else no "$BASE_PATCH does not apply to $BASE:$BASE_PATH"; fi
+  # The base runs beside SPLIT's own sibling setup-memory.sh, so both sides read the same one.
   mkdir -p "$T/basedir"; cp "$T/base.sh" "$T/basedir/meta-sync.sh"
-  cp "$HERE/setup-memory.sh" "$T/basedir/"
-  [ -d "$HERE/setup-memory.d" ] && cp -R "$HERE/setup-memory.d" "$T/basedir/"
-  # same_as_base <label> <args…> — the base copy and the entry, same cwd, same args
+  cp "$(dirname "$SE2")/setup-memory.sh" "$T/basedir/"
+  # same_as_base <label> <args…> — the base copy and the SPLIT entry, same cwd, same args
   same_as_base() {
     local label="$1" brc nrc; shift
     ( cd "$T/cwd" && bash "$T/basedir/meta-sync.sh" "$@" </dev/null >"$T/bo" 2>"$T/be" ); brc=$?
-    ( cd "$T/cwd" && bash "$E" "$@" </dev/null >"$T/no" 2>"$T/ne" ); nrc=$?
+    ( cd "$T/cwd" && bash "$SE2" "$@" </dev/null >"$T/no" 2>"$T/ne" ); nrc=$?
     if [ "$brc" = "$nrc" ] && cmp -s "$T/bo" "$T/no" && cmp -s "$T/be" "$T/ne" && { [ -s "$T/no" ] || [ -s "$T/ne" ]; }; then
-      ok "'$label': stdout ($(wc -l <"$T/no" | tr -d ' ') lines), stderr and exit $nrc equal the base"
-    else no "'$label': differs from the base (rc $brc vs $nrc; stdout $(wc -l <"$T/bo" | tr -d ' ') vs $(wc -l <"$T/no" | tr -d ' ') lines; stderr '$(head -1 "$T/be")' vs '$(head -1 "$T/ne")')"; fi
+      ok "split '$label': stdout ($(wc -l <"$T/no" | tr -d ' ') lines), stderr and exit $nrc equal the base"
+    else no "split '$label': differs from the base (rc $brc vs $nrc; stdout $(wc -l <"$T/bo" | tr -d ' ') vs $(wc -l <"$T/no" | tr -d ' ') lines; stderr '$(head -1 "$T/be")' vs '$(head -1 "$T/ne")')"; fi
   }
   same_as_base "--help" --help
   same_as_base "-h" -h
@@ -226,8 +246,24 @@ else
     [ -n "$sub" ] || continue
     # shellcheck disable=SC2046
     same_as_base "arm $sub" $(args_of "$sub") --root "$R"
-  done <<<"$SUBS"
+  done <<<"$(parser_subs "$SE2")"
+  # Mutation control: one usage line in the SPLIT entry changed ⇒ the --help comparison fails.
+  C="$(split_copy)"
+  awk 'NR > 1 && !d && /^# [A-Za-z]/ { sub(/$/, " [--mutant]"); d = 1 } { print }' "$C" > "$C.t" && mv "$C.t" "$C"
+  ( cd "$T/cwd" && bash "$T/basedir/meta-sync.sh" --help </dev/null >"$T/bo" 2>/dev/null )
+  ( cd "$T/cwd" && bash "$C" --help </dev/null >"$T/no" 2>/dev/null )
+  if ! grep -q -- '--mutant' "$C" || ! bash -n "$C"; then
+    no "split help mutant: not built (awk matched no header line, or bash -n failed)"
+  elif cmp -s "$T/bo" "$T/no"; then
+    no "split help mutant (one header line changed) still compared equal — the comparison is vacuous"
+  else ok "split help mutant (one header line changed) ⇒ the --help comparison fails"; fi
 fi
+# This checkout: --help and -h print the same non-empty help, exit 0, nothing on stderr. Durable
+# properties — never "equal to an old blob".
+( cd "$T/cwd" && bash "$E" --help </dev/null >"$T/h1" 2>"$T/h1e"; echo $? >"$T/h1r"; bash "$E" -h </dev/null >"$T/h2" 2>/dev/null )
+if [ -s "$T/h1" ] && [ ! -s "$T/h1e" ] && [ "$(cat "$T/h1r")" = 0 ] && cmp -s "$T/h1" "$T/h2"; then
+  ok "this checkout: --help == -h ($(wc -l <"$T/h1" | tr -d ' ') lines, exit 0, empty stderr)"
+else no "this checkout's help: rc $(cat "$T/h1r") stderr '$(head -1 "$T/h1e")'; --help/-h disagree or are empty"; fi
 
 echo "== 3. no glob: a stray module file is never sourced"
 C="$(mk_copy)"
@@ -300,14 +336,17 @@ else no "_ms_bundle without $m.sh ⇒ rc=$rc err='$err'"; fi
 echo "== 5. verbatim move: the stripped bundle equals the base byte-for-byte"
 if [ "$HAVE_BASE" = 0 ]; then
   skp "base blob not in this clone — the verbatim-move legs are not run"
+elif ! SE="$(split_copy)"; then
+  skp "split commit $SPLIT not in this clone (shallow checkout?) — the verbatim-move legs are not run"
 else
-  if verbatim_ok "$E"; then
-    ok "bundle minus the Modules map, loader block and markers == $BASE:$BASE_PATH"
-  else no "bundle differs from the base: $(diff "$T/base.sh" "$T/vb.stripped" 2>/dev/null | head -4 | tr '\n' '|')"; fi
+  if verbatim_ok "$SE"; then
+    ok "split $SPLIT bundle minus the Modules map, loader block and markers == $BASE:$BASE_PATH"
+  else no "split bundle differs from the base: $(diff "$T/base.sh" "$T/vb.stripped" 2>/dev/null | head -4 | tr '\n' '|')"; fi
   # Mutation control: one moved line changed (a trailing space on the first line of the last module).
-  m="$(tail -1 <<<"$MODS")"; C="$(mk_copy)"; M="$(dirname "$C")/meta-sync.d/$m.sh"
-  sed '1s/$/ /' "$MOD_DIR/$m.sh" > "$M"
-  if [ ! -s "$M" ] || cmp -s "$MOD_DIR/$m.sh" "$M" || ! bash -n "$M"; then
+  m="$(mods_of "$SE" | tail -1)"; C="$(split_copy)"; M="$(dirname "$C")/meta-sync.d/$m.sh"
+  S0="$(dirname "$SE")/meta-sync.d/$m.sh"
+  sed '1s/$/ /' "$S0" > "$M"
+  if [ ! -s "$M" ] || cmp -s "$S0" "$M" || ! bash -n "$M"; then
     no "verbatim mutant ($m.sh): not built (empty, sed matched nothing, or bash -n failed)"
   elif verbatim_ok "$C"; then
     no "verbatim mutant ($m.sh, one moved line changed) still compared equal — the comparison is vacuous"

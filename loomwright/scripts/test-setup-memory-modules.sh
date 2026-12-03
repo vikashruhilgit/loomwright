@@ -11,19 +11,23 @@
 #      prints something that is NOT the usage text (the `*) usage` branch); a positive control
 #      shows an unknown subcommand does reach usage. Under a bash 3.x on the host (macOS
 #      /bin/bash), `mode` and `check` print the same as under `bash`.
-#   2. `--help`, `-h`, no-arg, an unknown subcommand, `valid-branch` (accepted, refused, missing
-#      name) and every dispatch arm on an identical fresh fixture give the same stdout, stderr
-#      and exit code as the last single-file setup-memory.sh (the BASE blob below, read with
-#      `git show`; a named SKIP where that commit is not in the clone, e.g. a shallow checkout).
+#   2. on the SPLIT commit's tree, `--help`, `-h`, no-arg, an unknown subcommand, `valid-branch`
+#      (accepted, refused, missing name) and every dispatch arm on an identical fresh fixture give
+#      the same stdout, stderr and exit code as the last single-file setup-memory.sh (the BASE blob
+#      below, read with `git show`; a named SKIP where either commit is not in the clone, e.g. a
+#      shallow checkout). It reads SPLIT, never this checkout, for the reason check 5 gives. This
+#      checkout: --help == -h == no-arg, exit 0, empty stderr.
 #   3. a stray file in setup-memory.d/ is never sourced (modules are listed, never globbed).
 #   4. a copy with ONE module removed (each in turn), unreadable, or emptied, exits non-zero with
 #      the loader's own message `setup-memory: missing module file: setup-memory.d/<name>.sh`,
 #      and so does _sm_bundle on a copy without a module.
-#   5. verbatim move: _sm_bundle's output, with the Modules map, the module loader block, the
-#      source markers and every line ending `# cpl-guard` (the allowlist writer's physical-path
-#      containment guard, added after the split — it is the one sanctioned addition to the moved
-#      text) removed, equals the BASE blob byte-for-byte — skipped with 2. A copy with one moved
-#      line changed must fail that comparison (gated mutant).
+#   5. verbatim move: the SPLIT commit's _sm_bundle output, with the Modules map, the module
+#      loader block and the source markers removed, equals the BASE blob byte-for-byte — skipped
+#      with 2, or when SPLIT is not in the clone. A copy of the SPLIT tree with one moved line
+#      changed must fail that comparison (gated mutant). It reads SPLIT, never this checkout's
+#      modules: the move is a property of that one commit, and later fixes edit moved lines on
+#      purpose (the cpl-guard containment lines and F058's valid-branch help line did, which turned
+#      this check red on every full clone while CI's shallow clone skipped it).
 #   6. every module is <= 800 lines, passes `bash -n` (and a 3.x `bash -n` when the host has
 #      one); the sourced list and the setup-memory.d/ files are the same set; the Modules map
 #      names them in source order; `usage` and apply_readiness_event (both resolve a path through
@@ -38,6 +42,8 @@ MOD_DIR="$HERE/setup-memory.d"
 # The last single-file setup-memory.sh (the split's base commit).
 BASE=a8819a38100d77fbeddc2ff1a56963e91f172a5d
 BASE_PATH=loomwright/scripts/setup-memory.sh
+# The split commit itself (automate-speed/20): checks 2 and 5 prove the move on its tree.
+SPLIT=5f6ed39e19c3ac3d1c0c2ba6ffca238595998f1b
 MISSING_MSG="setup-memory: missing module file: setup-memory.d"
 
 pass=0; fail=0; skip=0
@@ -93,19 +99,29 @@ bundle_of() {
   ( eval "$(awk '/^_sm_bundle\(\) \{$/,/^}$/' "$1")"; _sm_bundle "$1" )
 }
 # strip_split <bundle-file> — the bundle without the Modules map (and the blank line closing it),
-# the loader block, the source markers and the `# cpl-guard` lines (containment guard, see check 5)
+# the loader block and the source markers
 strip_split() {
   sed -e '/^# Modules (sourced in this order from setup-memory\.d\/):$/,/^$/d' \
       -e '/^# >>> module loader /,/^# <<< module loader$/d' \
       -e '/^# >>> setup-memory\.d\/[a-z][a-z-]*\.sh$/d' \
-      -e '/^# <<< setup-memory\.d\/[a-z][a-z-]*\.sh$/d' \
-      -e '/# cpl-guard$/d' "$1"
+      -e '/^# <<< setup-memory\.d\/[a-z][a-z-]*\.sh$/d' "$1"
 }
 # verbatim_ok <entry> — 0 iff <entry>'s stripped bundle equals $T/base.sh byte-for-byte
 verbatim_ok() {
   bundle_of "$1" > "$T/vb.bundle" 2>/dev/null && [ -s "$T/vb.bundle" ] || return 1
   strip_split "$T/vb.bundle" > "$T/vb.stripped"
   cmp -s "$T/vb.stripped" "$T/base.sh"
+}
+# split_copy — the SPLIT commit's entry point + the modules it sources, from git; prints its path
+split_copy() {
+  local c m; c="$(mktemp -d "$T/split.XXXXXX")"; mkdir -p "$c/setup-memory.d"
+  git -C "$REPO" show "$SPLIT:loomwright/scripts/setup-memory.sh" > "$c/setup-memory.sh" 2>/dev/null \
+    && [ -s "$c/setup-memory.sh" ] || return 1
+  for m in $(mods_of "$c/setup-memory.sh"); do
+    git -C "$REPO" show "$SPLIT:loomwright/scripts/setup-memory.d/$m.sh" > "$c/setup-memory.d/$m.sh" 2>/dev/null \
+      && [ -s "$c/setup-memory.d/$m.sh" ] || return 1
+  done
+  echo "$c/setup-memory.sh"
 }
 
 MODS="$(mods_of "$E")"; NMOD="$(grep -c . <<<"$MODS")"
@@ -163,7 +179,11 @@ else
   else no "under $B32 these differ from bash:$B32BAD"; fi
 fi
 
-echo "== 2. help / usage errors / valid-branch / every arm equal the single-file base ($BASE)"
+echo "== 2. help / usage errors / valid-branch / every arm: the split commit equals the single-file base ($BASE); this checkout is self-consistent"
+# The equality is a property of the SPLIT commit (the move must not change behaviour), so it is
+# checked on SPLIT's tree, never this checkout's: a later fix changes a help line or an arm's output
+# on purpose, and comparing this checkout to the base turned this check red on every full clone
+# while CI's shallow clone skipped it — the lesson check 5 records.
 REPO="$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null)"
 HAVE_BASE=0
 if [ -n "$REPO" ] && git -C "$REPO" cat-file -e "$BASE:$BASE_PATH" 2>/dev/null \
@@ -171,9 +191,13 @@ if [ -n "$REPO" ] && git -C "$REPO" cat-file -e "$BASE:$BASE_PATH" 2>/dev/null \
   HAVE_BASE=1
 fi
 if [ "$HAVE_BASE" = 0 ]; then
-  skp "base blob $BASE:$BASE_PATH not in this clone (shallow checkout?) — the base-equality legs are not run"
+  skp "base blob $BASE:$BASE_PATH not in this clone (shallow checkout?) — the split-equality legs are not run"
+elif ! SE2="$(split_copy)"; then
+  skp "split commit $SPLIT not in this clone (shallow checkout?) — the split-equality legs are not run"
 else
   mkdir -p "$T/basedir"; cp "$T/base.sh" "$T/basedir/setup-memory.sh"
+  # the subcommands SPLIT's own Usage block documents (a later one has no base to equal)
+  SDOC="$(awk '/^# Usage:$/ { s = 1; next } s && /^#$/ { exit } s && /^#   setup-memory\.sh [a-z]/ { print $3 }' "$SE2" | awk '!seen[$0]++')"
   # one invocation per line: `<label>|<args>` (args word-split; none contains a space)
   CASES="--help|--help
 -h|-h
@@ -183,7 +207,7 @@ valid-branch accepted|valid-branch loomwright-meta
 valid-branch refused|valid-branch off
 valid-branch missing name|valid-branch
 --root without a value|--root"
-  for sub in $DOC; do
+  for sub in $SDOC; do
     [ "$sub" = valid-branch ] && continue
     CASES="$CASES
 $sub|$(arm_args "$sub")"
@@ -193,12 +217,30 @@ $sub|$(arm_args "$sub")"
     # shellcheck disable=SC2086
     { fresh_fixture; run_e "$T/basedir/setup-memory.sh" $args; } ; brc=$RC; cp "$T/o" "$T/bo"; cp "$T/e" "$T/be"
     # shellcheck disable=SC2086
-    { fresh_fixture; run_e "$E" $args; } ; nrc=$RC
+    { fresh_fixture; run_e "$SE2" $args; } ; nrc=$RC
     if [ "$brc" = "$nrc" ] && cmp -s "$T/bo" "$T/o" && cmp -s "$T/be" "$T/e" && { [ -s "$T/o" ] || [ -s "$T/e" ] || [ "$label" = "valid-branch accepted" ]; }; then
-      ok "'$label': stdout ($(wc -l <"$T/o" | tr -d ' ') lines), stderr and exit $nrc equal the base"
-    else no "'$label': differs from the base (rc $brc vs $nrc; stdout $(wc -l <"$T/bo" | tr -d ' ') vs $(wc -l <"$T/o" | tr -d ' ') lines; stderr '$(head -1 "$T/be")' vs '$(head -1 "$T/e")')"; fi
+      ok "split '$label': stdout ($(wc -l <"$T/o" | tr -d ' ') lines), stderr and exit $nrc equal the base"
+    else no "split '$label': differs from the base (rc $brc vs $nrc; stdout $(wc -l <"$T/bo" | tr -d ' ') vs $(wc -l <"$T/o" | tr -d ' ') lines; stderr '$(head -1 "$T/be")' vs '$(head -1 "$T/e")')"; fi
   done <<<"$CASES"
+  # Mutation control: one Usage line in the SPLIT entry changed ⇒ the --help comparison fails.
+  C="$(split_copy)"
+  awk '!d && /^#   setup-memory\.sh [a-z]/ { sub(/$/, " [--mutant]"); d = 1 } { print }' "$C" > "$C.t" && mv "$C.t" "$C"
+  { fresh_fixture; run_e "$T/basedir/setup-memory.sh" --help; } ; brc=$RC; cp "$T/o" "$T/bo"
+  { fresh_fixture; run_e "$C" --help; } ; nrc=$RC
+  if ! grep -q -- '--mutant' "$C" || ! bash -n "$C"; then
+    no "split help mutant: not built (awk matched no Usage line, or bash -n failed)"
+  elif [ "$brc" = "$nrc" ] && cmp -s "$T/bo" "$T/o"; then
+    no "split help mutant (one Usage line changed) still compared equal — the comparison is vacuous"
+  else ok "split help mutant (one Usage line changed) ⇒ the --help comparison fails"; fi
 fi
+# This checkout: --help, -h and no-arg print the same non-empty help, exit 0, nothing on stderr.
+# Durable properties — never "equal to an old blob".
+fresh_fixture; run_e "$E" --help; h1rc=$RC; cp "$T/o" "$T/h1"; cp "$T/e" "$T/h1e"
+fresh_fixture; run_e "$E" -h; cp "$T/o" "$T/h2"
+fresh_fixture; run_e "$E"; cp "$T/o" "$T/h3"
+if [ -s "$T/h1" ] && [ ! -s "$T/h1e" ] && [ "$h1rc" = 0 ] && cmp -s "$T/h1" "$T/h2" && cmp -s "$T/h1" "$T/h3"; then
+  ok "this checkout: --help == -h == no-arg ($(wc -l <"$T/h1" | tr -d ' ') lines, exit 0, empty stderr)"
+else no "this checkout's help: rc $h1rc stderr '$(head -1 "$T/h1e")'; --help/-h/no-arg disagree or are empty"; fi
 
 echo "== 3. no glob: a stray module file is never sourced"
 C="$(mk_copy)"
@@ -246,14 +288,17 @@ else no "_sm_bundle without $m.sh ⇒ rc=$rc err='$err'"; fi
 echo "== 5. verbatim move: the stripped bundle equals the single-file base"
 if [ "$HAVE_BASE" = 0 ]; then
   skp "base blob not in this clone — the verbatim-move legs are not run"
+elif ! SE="$(split_copy)"; then
+  skp "split commit $SPLIT not in this clone (shallow checkout?) — the verbatim-move legs are not run"
 else
-  if verbatim_ok "$E"; then
-    ok "bundle minus the Modules map, loader block, markers and # cpl-guard lines == $BASE:$BASE_PATH byte-for-byte"
-  else no "bundle differs from the base: $(diff "$T/base.sh" "$T/vb.stripped" 2>/dev/null | head -4 | tr '\n' '|')"; fi
+  if verbatim_ok "$SE"; then
+    ok "split $SPLIT bundle minus the Modules map, loader block and markers == $BASE:$BASE_PATH byte-for-byte"
+  else no "split bundle differs from the base: $(diff "$T/base.sh" "$T/vb.stripped" 2>/dev/null | head -4 | tr '\n' '|')"; fi
   # Mutation control: one moved line changed (a trailing space on the first line of the last module).
-  m="$(tail -1 <<<"$MODS")"; C="$(mk_copy)"; M="$(dirname "$C")/setup-memory.d/$m.sh"
-  sed '1s/$/ /' "$MOD_DIR/$m.sh" > "$M"
-  if [ ! -s "$M" ] || cmp -s "$MOD_DIR/$m.sh" "$M" || ! bash -n "$M"; then
+  m="$(mods_of "$SE" | tail -1)"; C="$(split_copy)"; M="$(dirname "$C")/setup-memory.d/$m.sh"
+  S0="$(dirname "$SE")/setup-memory.d/$m.sh"
+  sed '1s/$/ /' "$S0" > "$M"
+  if [ ! -s "$M" ] || cmp -s "$S0" "$M" || ! bash -n "$M"; then
     no "verbatim mutant ($m.sh): not built (empty, sed matched nothing, or bash -n failed)"
   elif verbatim_ok "$C"; then
     no "verbatim mutant ($m.sh, one moved line changed) still compared equal — the comparison is vacuous"
