@@ -110,6 +110,9 @@
 #   SJ lane-status JSON for the Orca panel (09-status-json): run_status / active / park_reason on --json, --list
 #     [--json] [--root] [--all], --inbox --json, --resources --json — committed goldens under
 #     fixtures/lane-status-json/ + the run_status mutation control
+#   MC the connector set (10-mcp-connectors): every phase and lane argv carries the strict-connector flag; the
+#     checkout's phase_mcp_servers names its `.mcp.json` connectors (inline, mid-list); a missing name is noted and
+#     the session starts; a malformed setting refuses with no process — one mutation control per Pin mutations row
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -187,6 +190,9 @@ fi
       printf 'SETENV %s=%s\n' "$n" "${!n-unset}"
     done < "$STUB_ENV_NAMES"
   fi; } >> "$STUB_LOG"
+# STUB_ARGV_LOG (part 10): this call's argv, one NUL-terminated word each (overwritten per call) — a value holding
+# `] [` cannot be told apart on the ARGS line, so the connector legs read argv word by word from here
+[ -n "${STUB_ARGV_LOG:-}" ] && printf '%s\0' "$@" > "$STUB_ARGV_LOG"
 # STUB_HOOK_INPUT (AN group): stand in for the CLI firing the PreToolUse hook that `--settings` carries —
 # run its command with that hook JSON on stdin, in this process's environment, and log its reply.
 if [ -n "${STUB_HOOK_INPUT:-}" ]; then
@@ -300,5 +306,6 @@ tal_part 06-phase-sessions && . "$HERE/test-automate-lanes.d/06-phase-sessions.s
 tal_part 07-evidence-files && . "$HERE/test-automate-lanes.d/07-evidence-files.sh"
 tal_part 08-scope-regate && . "$HERE/test-automate-lanes.d/08-scope-regate.sh"
 tal_part 09-status-json && . "$HERE/test-automate-lanes.d/09-status-json.sh"
+tal_part 10-mcp-connectors && . "$HERE/test-automate-lanes.d/10-mcp-connectors.sh"
 echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]

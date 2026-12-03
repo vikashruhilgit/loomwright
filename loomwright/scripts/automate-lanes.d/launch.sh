@@ -98,23 +98,77 @@ _lanes_gate() {
 # carries LOOMWRIGHT_LANE_RESUME_PATH = LN_RESUME_PATH (set only by a `--resume-run` launch; empty
 # otherwise) — how the lane's own engine learns which resume path it is on (§14 INIT).
 LN_RESUME_PATH=""; LN_SPAWN_PID=""; LN_SPAWN_SID=""
-# _lanes_claude_flags <checkout> — sets the LN_FLAGS array: THE headless-session flag list (stream-json
-# in/out, the pinned permission regime, the allowlist, the deny list with the checkout's own base-branch
-# pushes added, the plugin root, LANE_SYS). One list for a lane (_lanes_spawn) and a phase session
-# (phase.sh _lanes_phase_spawn), so the merge / force-push tripwire can never differ between the two.
-# The base comes from the ONE resolver, resolve-base-branch.sh (via wave.sh _lanes_base_of), run in
-# <checkout>. Unresolved/invalid ⇒
-# fail CLOSED: LN_FLAGS emptied, the status token on stderr, return 1 — a session is never started
-# without its base-branch push tripwire (both callers return 1 before spawning anything).
+# _lanes_mcp_set <checkout> — the session's connector set, read-only. `.supervisor/config.json` key
+# phase_mcp_servers (absent or [] ⇒ the empty set) names project connectors; each is looked up in the checkout's
+# `.mcp.json` under `.mcpServers.<name>`. Sets LN_MCP (the inline {"mcpServers":{…}} JSON of the found ones, ''
+# for none), LN_MCP_MISSING (names not found, space-separated: a name is the whole string [A-Za-z0-9_.-]+ —
+# anchored \A…\z, since Oniguruma's $ also matches before a trailing newline — so it never splits or globs) and
+# LN_MCP_BAD (why the setting is malformed, '' when it is not). Malformed: a config.json that is not one readable
+# JSON object, a value that is not an array of names, or names requested from a `.mcp.json` that is not one
+# readable JSON object with an object mcpServers and object definitions. An absent `.mcp.json` is not malformed.
+_lanes_mcp_set() {
+  local cf="$1/.supervisor/config.json" mf="$1/.mcp.json" r names t=$'\t'
+  LN_MCP=""; LN_MCP_MISSING=""; LN_MCP_BAD=""
+  [ -e "$cf" ] || return 0
+  r="$(jq -r -s 'if length != 1 or (.[0] | type) != "object" then "bad\tconfig.json is not one JSON object"
+    else .[0] | if has("phase_mcp_servers") | not then "ok\t"
+    elif (.phase_mcp_servers | type) != "array" then "bad\tphase_mcp_servers is a \(.phase_mcp_servers | type), not an array of names"
+    else ([.phase_mcp_servers[] | select(if type == "string" then (test("\\A[A-Za-z0-9_.-]+\\z") | not) else true end)]) as $b
+      | if ($b | length) > 0 then "bad\tphase_mcp_servers entry \($b[0] | tojson) is not a name ([A-Za-z0-9_.-]+)"
+        else "ok\t" + (.phase_mcp_servers | unique | join(" ")) end end end' "$cf" 2>/dev/null)" \
+    || { LN_MCP_BAD="config.json is not readable JSON"; return 0; }
+  case "$r" in "bad$t"*) LN_MCP_BAD="${r#bad$t}"; return 0 ;; "ok$t"*) names="${r#ok$t}" ;; *) LN_MCP_BAD="config.json could not be read"; return 0 ;; esac
+  [ -n "$names" ] || return 0
+  if [ ! -e "$mf" ]; then LN_MCP_MISSING="$names"; return 0; fi
+  r="$(jq -c -s --arg w "$names" '($w | split(" ")) as $w
+    | if length != 1 or (.[0] | type) != "object" then {bad: ".mcp.json is not one JSON object"}
+    else (.[0] | if has("mcpServers") then .mcpServers else {} end) as $s
+      | if ($s | type) != "object" then {bad: ".mcp.json mcpServers is not an object"}
+      else [$w[] | select(. as $n | $s | has($n))] as $f
+        | ([$f[] | select(($s[.] | type) != "object")] | first) as $nb
+        | if $nb != null then {bad: ".mcp.json mcpServers.\($nb) is not an object"}
+          else {servers: ([$f[] | {key: ., value: $s[.]}] | from_entries),
+                missing: [$w[] | select(. as $n | $s | has($n) | not)]} end end end' "$mf" 2>/dev/null)" \
+    || { LN_MCP_BAD=".mcp.json is not readable JSON"; return 0; }
+  LN_MCP_BAD="$(jq -r '.bad // ""' <<<"$r")"; [ -z "$LN_MCP_BAD" ] || return 0
+  LN_MCP_MISSING="$(jq -r '.missing | join(" ")' <<<"$r")"
+  jq -e '.servers | length > 0' <<<"$r" >/dev/null && LN_MCP="$(jq -c '{mcpServers: .servers}' <<<"$r")"
+  return 0
+}
+# _lanes_mcp_note <stream log|''> <line> — a launch note: appended to the session's stream log (a non-`{` line, so
+# _lanes_scan_init and the wrapper's result count skip it) and echoed on the launcher's own output.
+_lanes_mcp_note() {
+  [ -n "$1" ] && printf '%s\n' "$2" 2>/dev/null >> "$1"
+  printf '%s\n' "$2"
+}
+# _lanes_claude_flags <checkout> [<stream log>] — sets the LN_FLAGS array: THE headless-session flag list (stream-json
+# in/out, the strict-connector flag and the named connector set, the pinned permission regime, the allowlist, the
+# deny list with the checkout's own base-branch pushes added, the plugin root, LANE_SYS). One list for a lane
+# (_lanes_spawn) and a phase session (phase.sh _lanes_phase_spawn), so the merge / force-push tripwire and the
+# connector set can never differ between the two. The base comes from the ONE resolver, resolve-base-branch.sh
+# (via wave.sh _lanes_base_of), run in <checkout>. Unresolved/invalid, or a malformed connector setting ⇒
+# fail CLOSED: LN_FLAGS emptied, the base's status token on stderr, return 1 — a session is never started
+# without its base-branch push tripwire, nor with every connector loaded (both callers return 1 before spawning
+# anything, printing LN_FLAGS_WHY). A named connector missing from `.mcp.json` is noted (_lanes_mcp_note into
+# <stream log>) and the session starts without it. The connector-set flag takes a variadic value, so it sits
+# mid-list, always followed by another flag.
+LN_FLAGS_WHY=""
 _lanes_claude_flags() {
-  local base disallow
-  LN_FLAGS=()
+  local base disallow n
+  LN_FLAGS=(); LN_FLAGS_WHY=""
+  # the connector setting first: a config.json that is not JSON fails the base resolver too, and checking it
+  # first makes that refusal name the connector setting
+  _lanes_mcp_set "$1"
+  [ -n "$LN_MCP_BAD" ] && { LN_FLAGS_WHY="mcp_setting_malformed: $LN_MCP_BAD"; return 1; }
   if ! base="$(_lanes_base_of "$1" 2>&1)"; then
-    printf '%s\n' "$base" >&2; return 1
+    LN_FLAGS_WHY="base branch unresolved (status on stderr)"; printf '%s\n' "$base" >&2; return 1
   fi
+  for n in $LN_MCP_MISSING; do _lanes_mcp_note "${2:-}" "launch: mcp_connector_missing $n (not in .mcp.json)"; done
   disallow="$LANE_DISALLOWED_FIXED,Bash(git push origin $base:*),Bash(git push origin HEAD:$base:*),Bash(git push origin HEAD:refs/heads/$base:*),Bash(git push -u origin $base:*)"
-  LN_FLAGS=(-p --input-format stream-json --output-format stream-json --verbose
-    --permission-prompt-tool stdio --permission-mode acceptEdits
+  LN_FLAGS=(-p --input-format stream-json --output-format stream-json --verbose)
+  LN_FLAGS+=(--strict-mcp-config)
+  if [ -n "$LN_MCP" ]; then LN_FLAGS+=(--mcp-config "$LN_MCP"); fi
+  LN_FLAGS+=(--permission-prompt-tool stdio --permission-mode acceptEdits
     --allowedTools "$LANE_ALLOWED_TOOLS" --disallowedTools "$disallow"
     --plugin-dir "$PLUGIN_ROOT" --append-system-prompt "$LANE_SYS")
 }
@@ -184,7 +238,7 @@ _lanes_claim_holder() {
 
 _lanes_spawn() {
   local prompt="$1" sid="$2" label="$3" in pid st off i s="" ch parent_run
-  _lanes_claude_flags "$LN_DIR" || { echo "lane-launch: refused — $LN_LANE — base branch unresolved (status on stderr)"; return 1; }
+  _lanes_claude_flags "$LN_DIR" "$LN_LOG" || { echo "lane-launch: refused — $LN_LANE — $LN_FLAGS_WHY"; return 1; }
   ch="$(_lanes_claim_holder)" || { echo "lane-launch: refused — $LN_LANE — claim holder unresolved ($ch)"; return 1; }
   local -a flags=("${LN_FLAGS[@]}")
   [ -n "$sid" ] && flags+=(--resume "$sid")
