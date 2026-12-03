@@ -22,6 +22,10 @@
 #   leg_readonly       the project tree, its .git refs and HOME are byte-identical before and after;
 #                      offline, origin/HEAD is not written (the resolver's set-head is sealed)
 #   leg_network        --network lets the resolver's set-head reach a file:// origin
+#   leg_providers_resolved  the providers row follows the resolver's resolved seats in every case:
+#                      the `.voter_provider` alias routed is done; a routing the resolver refuses for
+#                      every seat is partial with its reason (never "Claude everywhere")
+#   leg_root_gitdir    --root at / inside .git reports the owning work tree; a bare git dir is refused
 #   leg_no_jq / leg_bad_arg  a one-line JSON error object, exit 0 — valid JSON even when the message
 #                      carries a tab or newline (from an unknown argument or --root)
 # bash 3.2 / BSD and Linux.
@@ -322,6 +326,45 @@ leg_providers() {
   expect "$(run_ss --)" providers missing "providers routing null"
 }
 
+# the row is the resolver's resolved seats in EVERY case — not the shape of `.routing`
+leg_providers_resolved() {
+  newhome; newrepo
+  local cli="$TMP/cli-grok" out rv
+  rm -rf "$cli"; mkdir -p "$cli" "$R/.supervisor"
+  printf '#!/bin/sh\nexit 0\n' > "$cli/grok"; chmod +x "$cli/grok"
+  egress '{"schema_version":1,"repos":{"acme/widget":{"providers":["grok"]}}}'
+  # the back-compatible `.voter_provider` alias routes heal_voter with no `.routing` key at all
+  echo '{"voter_provider":"grok"}' > "$R/.supervisor/config.json"
+  out="$(run_ss PATH="$cli:$BASEPATH" --)"; expect "$out" providers done "providers voter_provider alias"
+  case "$(fld "$out" providers detail)" in "routed: 1 seat(s)"*) ok ;; *) no "providers alias: detail $(fld "$out" providers detail)" ;; esac
+  # a routing the resolver refuses for every seat is partial with ITS reason, never "Claude everywhere"
+  for rv in '{"routing":{"default":"grok"}}=routing_default_not_claude' \
+            '{"routing":{"on_unavailable":"x"}}=config_unparseable' '{"routing":"absent"}=config_unparseable'; do
+    echo "${rv%=*}" > "$R/.supervisor/config.json"
+    out="$(run_ss PATH="$cli:$BASEPATH" --)"; expect "$out" providers partial "providers ${rv%=*}"
+    case "$(fld "$out" providers detail)" in *"(${rv##*=})") ok ;; *) no "providers ${rv%=*}: detail $(fld "$out" providers detail)" ;; esac
+    [ "$(fld "$out" providers fix_kind)" = manual_input ] && [ "$(fld "$out" providers inputs)" = seat_routing ] \
+      && ok || no "providers ${rv%=*}: fix_kind/inputs"
+  done
+}
+
+# --root at or inside the repo's .git reports on the work tree that owns it, row for row
+leg_root_gitdir() {
+  newhome; newrepo
+  mkdir -p "$R/.beads"
+  local want got d
+  want="$(run_ss LOOMWRIGHT_BD_BIN="$STUB/bd" -- | jq -c '.modules')"
+  for d in "$R/.git" "$R/.git/refs"; do
+    got="$(ROOT_UNDER_TEST="$d" run_ss LOOMWRIGHT_BD_BIN="$STUB/bd" -- | jq -c '.modules')"
+    [ -n "$want" ] && [ "$got" = "$want" ] && ok || no "--root $d: rows differ from --root \$R: $got"
+  done
+  # a git dir no work tree owns (bare) is refused through the error object
+  rm -rf "$TMP/lone.git"; git init -q --bare "$TMP/lone.git"
+  got="$(ROOT_UNDER_TEST="$TMP/lone.git" run_ss --)"
+  printf '%s' "$got" | jq -e '.schema_version == 1 and (.error | startswith("usage: --root"))' >/dev/null \
+    && ok || no "--root at a bare git dir: not refused: $got"
+}
+
 leg_home_unset() {
   newhome; newrepo
   local out rc
@@ -336,8 +379,11 @@ leg_home_unset() {
   [ "$rc" -eq 0 ] && printf '%s' "$out" | jq -e 'all(.modules[]; .state == "unknown")' >/dev/null && ok || no "HOME empty: rc=$rc out=$out"
 }
 
-# otlp_settings ENDPOINT — user-scope settings with telemetry on and an OTLP endpoint
-otlp_settings() { settings "{\"env\":{\"CLAUDE_CODE_ENABLE_TELEMETRY\":\"1\",\"OTEL_TRACES_EXPORTER\":\"otlp\",\"OTEL_EXPORTER_OTLP_ENDPOINT\":\"$1\"}}"; }
+# otlp_settings_json JSON — user-scope settings with telemetry on and the OTLP endpoint set to the
+# raw JSON value JSON (a string, or a number / object to prove a non-string is no endpoint)
+otlp_settings_json() { settings "{\"env\":{\"CLAUDE_CODE_ENABLE_TELEMETRY\":\"1\",\"OTEL_TRACES_EXPORTER\":\"otlp\",\"OTEL_EXPORTER_OTLP_ENDPOINT\":$1}}"; }
+# otlp_settings ENDPOINT — the same, with the endpoint as a JSON string
+otlp_settings() { otlp_settings_json "\"$1\""; }
 leg_obs_local_hosts() {
   newhome; newrepo
   local ep
@@ -346,9 +392,21 @@ leg_obs_local_hosts() {
     otlp_settings "$ep"
     expect "$(run_ss --)" observability partial "obs local endpoint $ep, stack copy missing"
   done
-  # telemetry on but an empty endpoint: nothing receives the data — partial, never done
-  otlp_settings ""
-  expect "$(run_ss --)" observability partial "obs empty endpoint"
+  # telemetry on but no usable endpoint: nothing receives the data — partial, never done. Empty,
+  # whitespace-only, a scheme with no host, and a non-string JSON value (object, number) alike
+  for ep in "" " " "http://" "  http://  " "http://user@:4318/v1"; do
+    otlp_settings "$ep"
+    expect "$(run_ss --)" observability partial "obs no usable endpoint '$ep'"
+  done
+  for ep in '{}' '4318' '[]' 'true'; do
+    otlp_settings_json "$ep"
+    expect "$(run_ss --)" observability partial "obs non-string endpoint $ep"
+  done
+  # surrounding whitespace is trimmed; a scheme-less host still parses
+  otlp_settings "  https://otel.example.invalid:4318  "
+  expect "$(run_ss --)" observability done "obs external endpoint with surrounding whitespace"
+  otlp_settings "localhost:4318"
+  expect "$(run_ss --)" observability partial "obs scheme-less local endpoint, stack copy missing"
   for ep in "https://otel.example.invalid:4318" "http://[2001:db8::1]:4318" "http://10.0.0.5:4318"; do
     otlp_settings "$ep"
     expect "$(run_ss --)" observability done "obs external endpoint $ep"
@@ -502,7 +560,8 @@ leg_no_jq_bad_arg() {
 
 for leg in leg_shape leg_registry leg_observability leg_telemetry_webhook leg_beads leg_mysql leg_mysql_pin leg_memory \
            leg_rules leg_statusline leg_base_branch leg_providers leg_unknown_helpers leg_secrets \
-           leg_readonly leg_network leg_no_jq_bad_arg leg_home_unset leg_obs_local_hosts leg_db_identifiers; do
+           leg_readonly leg_network leg_no_jq_bad_arg leg_home_unset leg_obs_local_hosts leg_db_identifiers \
+           leg_providers_resolved leg_root_gitdir; do
   echo "-- $leg"; "$leg"
 done
 

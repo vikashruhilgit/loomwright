@@ -8,17 +8,22 @@
 #
 # USAGE
 #   setup-status.sh [--json] [--root <dir>] [--network]
+#   setup-status.sh -h|--help   prints this header as plain text, exit 0 — the ONE non-JSON output
 #     --json      the only output form (accepted for symmetry with janitor-report.sh --json)
 #     --root      the project to report on (default: the git top-level of $PWD, else $PWD); a
 #                 directory inside a git work tree is reported as that work tree's top-level, so
-#                 every row (the reused helpers resolve the top-level themselves) reads one project
+#                 every row (the reused helpers resolve the top-level themselves) reads one project;
+#                 a directory at or inside a work tree's `.git` reports as the work tree owning that
+#                 `.git`, and a git dir no work tree owns (bare, a linked worktree's admin dir) is
+#                 refused with the error object
 #     --network   allow the two checks that can reach the network: `gh` (the base-branch resolver's
 #                 last step, its required-checks advisory, and setup-memory.sh's allowlist request
 #                 grants) and git's remote transports (the resolver's `git remote set-head origin -a`).
 #                 OFF by default: `gh` resolves to a stub that fails and every git transport is
 #                 refused, so a check that would have needed the network reads `unknown` (it says so).
 #
-# OUTPUT (stdout, one JSON object, exit 0 always — a usage error and a missing jq included):
+# OUTPUT (stdout, one JSON object, exit 0 always — a usage error and a missing jq included; -h/--help
+# alone prints plain text):
 #   {schema_version: 1, generated_at: "<UTC ISO-8601>", network: true|false,
 #    modules: [{module, state, detail, fix, fix_kind, inputs}]}
 #   state     done | missing | partial | unknown. `missing` means the optional module is not set up
@@ -96,6 +101,19 @@ ROOT="$(cd "$ROOT" && pwd)"
 # a subdirectory of a work tree reports as its top-level: the reused helpers resolve the top-level
 # themselves, so a row that read $ROOT as given (beads' .beads) would disagree with them
 SS_TOP="$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null)" && [ -n "$SS_TOP" ] && [ -d "$SS_TOP" ] && ROOT="$SS_TOP"
+# at or inside a repo's git dir (`.git`, `.git/refs`) there is no top-level to ask for: report on the
+# work tree that owns that `.git` (its parent); a git dir no work tree owns (bare, or a linked
+# worktree's admin dir) is refused through the error object, never reported as if it were a project
+if [ -z "${SS_TOP:-}" ] && SS_GD="$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null)" && [ -n "$SS_GD" ] && [ -d "$SS_GD" ]; then
+  SS_GD="$(cd "$SS_GD" && pwd -P)"
+  case "$(cd "$ROOT" && pwd -P)/" in
+    "$SS_GD"/*)
+      SS_TOP=""
+      [ "$(basename "$SS_GD")" = .git ] && SS_TOP="$(git -C "$(dirname "$SS_GD")" rev-parse --show-toplevel 2>/dev/null)"
+      [ -n "$SS_TOP" ] && [ -d "$SS_TOP" ] || ss_err "usage: --root $ROOT is inside a git dir no work tree owns"
+      ROOT="$SS_TOP" ;;
+  esac
+fi
 
 TMPD="$(mktemp -d "${TMPDIR:-/tmp}/setup-status.XXXXXX" 2>/dev/null)" || ss_err "could not create a temp dir under \$TMPDIR"
 trap 'rm -rf "$TMPD"' EXIT
@@ -161,15 +179,22 @@ check_observability() {
   if [ "$("$JQ" -r '.env.OTEL_TRACES_EXPORTER // ""' "$SETTINGS" 2>/dev/null)" = console ]; then
     row observability done "configured — console debug" "" ""; return
   fi
-  ep="$("$JQ" -r '.env.OTEL_EXPORTER_OTLP_ENDPOINT // ""' "$SETTINGS" 2>/dev/null)"
-  # telemetry on, not console, and no endpoint: nothing receives the data — never done
-  if [ -z "$ep" ]; then row observability partial "OTel on but no OTLP endpoint set" "$fix" runnable; return; fi
-  host="${ep#*://}"; host="${host%%/*}"; host="${host##*@}"
+  # The endpoint counts only as a JSON string (a number, object, array or bool is no endpoint),
+  # trimmed; then its HOST is parsed — scheme optional, `user@` / path / query / port dropped, a
+  # bracketed v6 read inside its [...]. An empty value or an empty / malformed host means nothing
+  # receives the data: partial, never done. Only a non-empty host is local (stack checked) or external.
+  ep="$("$JQ" -r '.env.OTEL_EXPORTER_OTLP_ENDPOINT | if type == "string" then gsub("^[[:space:]]+|[[:space:]]+$"; "") else "" end' "$SETTINGS" 2>/dev/null)"
+  case "$ep" in *://*) host="${ep#*://}" ;; *) host="$ep" ;; esac
+  host="${host%%[/?#]*}"; host="${host##*@}"
   case "$host" in
     \[*\]*) host="${host#\[}"; host="${host%%\]*}" ;;   # [v6]:port
+    *:*:*) ;;                                           # a bare v6 (no port can be split off)
     *) host="${host%:*}" ;;
   esac
   host="$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')"
+  case "$host" in
+    ""|*[!a-z0-9._:%-]*) row observability partial "OTel on but no usable OTLP endpoint set" "$fix" runnable; return ;;
+  esac
   case "$host" in
     localhost|127.*|::1|0.0.0.0|::) ;;
     *) row observability done "configured — external endpoint" "" ""; return ;;
@@ -323,61 +348,44 @@ check_base_branch() {
 }
 
 check_providers() {
-  local out r g n seats routed reason inp
+  local out r g seats routed reason inp
   out="$(ss_run setup-routing.sh status)"
   r="$(printf '%s\n' "$out" | cell 'config \.routing: ')"
   g="$(printf '%s\n' "$out" | cell 'grants (user scope, this repo): ')"
+  # The row is the RESOLVER's answer, never a reading of `.routing`'s shape: setup-routing.sh status
+  # prints one `  <id>: provider=<p> model=<m> source=<s> reason=<r>` line per seat (resolve-routing.sh
+  # seat <id>) in every case — no config.json, no routing key, `.voter_provider` alias, any `.routing`.
   case "$r" in
-    "") row providers unknown "setup-routing.sh status gave no routing cell" "/setup providers status" runnable ;;
-    # `"absent"` (jq -c's quoted form: config.json without a routing key), `absent (no config.json)`
-    # and `null` (routing: null) all mean nothing is routed
-    '"absent"'|absent*|null) row providers missing "not routed (Claude everywhere)" "/setup providers apply" runnable ;;
-    UNPARSEABLE*) row providers partial "config.json is not one JSON object — apply would abort" "/setup providers status" manual_input ;;
-    "not probed"*) row providers unknown "$r" "/setup providers status" runnable ;;
-    *)
-      # the resolver's own reading (resolve-routing.sh): `.routing` or `.routing.seats` that is not an
-      # object is config_unparseable; the routed seats are the keys of `.routing.seats` — nothing else
-      # counts as routed, and a cell jq cannot read is never guessed done
-      n="$(printf '%s' "$r" | "$JQ" -r 'if type != "object" then "bad"
-           elif (.seats != null and (.seats | type) != "object") then "bad"
-           else ((.seats // {}) | length | tostring) end' 2>/dev/null)"
-      case "$n" in
-        bad) row providers partial ".routing (or .routing.seats) is not an object — the resolver refuses it" "/setup providers status" manual_input ;;
-        0) row providers missing "not routed (no seat routed)" "/setup providers apply" runnable ;;
-        ''|*[!0-9]*) row providers unknown "routing cell unreadable — not probed" "/setup providers status" runnable ;;
-        *) # config names seats, but routed means a seat RESOLVES off Claude: read the resolver's
-           # own per-seat lines (`  <id>: provider=<p> model=<m> source=<s> reason=<r>`); a seat
-           # without a grant, CLI or valid id resolves to claude with a named reason
-           seats="$(printf '%s\n' "$out" | awk '/^resolved seats \(resolve-routing\.sh\):$/ {s = 1; next}
-             s && /^  [A-Za-z0-9_]+: provider=/ {print}')"
-           if [ -z "$seats" ]; then
-             row providers unknown "routing set, but the resolved seats could not be read — not probed" "/setup providers status" runnable; return
-           fi
-           routed="$(printf '%s\n' "$seats" | awk '{p = ""; s = ""
-             for (i = 2; i <= NF; i++) { if ($i ~ /^provider=/) p = substr($i, 10); if ($i ~ /^source=/) s = substr($i, 8) }
-             if (s == "config" && p != "" && p != "claude") c++ } END {print c + 0}')"
-           if [ "$routed" -gt 0 ]; then
-             row providers done "routed: $routed seat(s) (grants: ${g:-(none)})" "" ""; return
-           fi
-           # the first named reason: a source=config seat's first, else any seat's (unknown_seat
-           # refuses every seat), else none named; a reason token only, never a provider/model value
-           reason="$(printf '%s\n' "$seats" | awk '{r = ""; s = ""
-             for (i = 2; i <= NF; i++) { if ($i ~ /^reason=/) r = substr($i, 8); if ($i ~ /^source=/) s = substr($i, 8) }
-             if (r == "") next; if (s == "config" && cr == "") cr = r; if (ar == "") ar = r }
-             END {print (cr != "" ? cr : ar)}')"
-           case "$reason" in
-             "") reason=no_config_seat_resolved ;;
-             *[!a-z_]*) reason=unrecognised_reason ;;
-           esac
-           case "$reason" in
-             provider_not_granted) inp=provider_grant ;;
-             write_not_granted) inp=provider_write_grant ;;
-             provider_unavailable*) inp=provider_cli ;;
-             *) inp=seat_routing ;;
-           esac
-           row providers partial "seats configured, none resolves to a non-Claude provider ($reason)" "/setup providers apply" manual_input "$inp" ;;
-      esac ;;
+    UNPARSEABLE*) row providers partial "config.json is not one JSON object — apply would abort" "/setup providers status" manual_input; return ;;
   esac
+  seats="$(printf '%s\n' "$out" | awk '/^resolved seats \(resolve-routing\.sh\):$/ {s = 1; next}
+    s && /^  [A-Za-z0-9_]+: provider=/ {print}')"
+  if [ -z "$seats" ]; then
+    row providers unknown "setup-routing.sh status gave no resolved seats — not probed" "/setup providers status" runnable; return
+  fi
+  # routed: a seat that resolves to a provider other than claude, from any source (config,
+  # voter_provider_alias, ...); an EMPTY provider (strict + unavailable) is not routed
+  routed="$(printf '%s\n' "$seats" | awk '{p = ""
+    for (i = 2; i <= NF; i++) if ($i ~ /^provider=/) p = substr($i, 10)
+    if (p != "" && p != "claude") c++ } END {print c + 0}')"
+  if [ "$routed" -gt 0 ]; then
+    row providers done "routed: $routed seat(s) (grants: ${g:-(none)})" "" ""; return
+  fi
+  # nothing routed: the first seat's named reason (a token only, never a provider/model value)
+  reason="$(awk '{r = ""
+    for (i = 2; i <= NF; i++) if ($i ~ /^reason=/) r = substr($i, 8)
+    if (r != "") {print r; exit}}' <<<"$seats")"
+  if [ -z "$reason" ]; then
+    row providers missing "not routed (Claude everywhere)" "/setup providers apply" runnable; return
+  fi
+  case "$reason" in *[!a-z_]*) reason=unrecognised_reason ;; esac
+  case "$reason" in
+    provider_not_granted) inp=provider_grant ;;
+    write_not_granted) inp=provider_write_grant ;;
+    provider_unavailable*) inp=provider_cli ;;
+    *) inp=seat_routing ;;
+  esac
+  row providers partial "routing set, but no seat resolves to a non-Claude provider ($reason)" "/setup providers apply" manual_input "$inp"
 }
 
 # ---- registry → rows -----------------------------------------------------------------------------
