@@ -123,6 +123,24 @@ if [ "$RUN_RC" -eq 0 ] && grep -qxF -- '- pause_reason: scope_hold' "$LG_RF" && 
 # no_pr_stop is a deliberate no-PR stop's park: run-level form, the item stays running
 run_h bash "$H" current-set "$LG_RF" --pause-reason no_pr_stop
 if [ "$RUN_RC" -eq 0 ] && grep -qxF -- '- pause_reason: no_pr_stop' "$LG_RF" && [ "$(grep '^- item: ' "$LG_RF")" = "$lg_item0" ]; then ok "NOPRSTOP current-set accepts --pause-reason no_pr_stop (run-level form, item line unchanged)"; else no "NOPRSTOP current-set no_pr_stop wrong (rc=$RUN_RC): $RUN_OUT"; fi
+# budget_deferred (usage budget A) is a start boundary's does-not-fit park: run-level form, the item line untouched
+run_h bash "$H" current-set "$LG_RF" --pause-reason budget_deferred
+if [ "$RUN_RC" -eq 0 ] && grep -qxF -- '- pause_reason: budget_deferred' "$LG_RF" && [ "$(grep '^- item: ' "$LG_RF")" = "$lg_item0" ]; then ok "BUDGETDEFER current-set accepts --pause-reason budget_deferred (run-level form, item line unchanged)"; else no "BUDGETDEFER current-set budget_deferred refused (rc=$RUN_RC): $RUN_OUT"; fi
+# its detail line: written right after pause_reason with --resume-at/--binding, idempotent, replaced on a re-park,
+# refused with any other pause_reason (file byte-unchanged), removed by the next non-budget_deferred write
+bd_bad=""
+run_h bash "$H" current-set "$LG_RF" --pause-reason budget_deferred --resume-at 2026-12-03T06:00:00.000Z --binding daily_cap
+[ "$RUN_RC" -eq 0 ] && [ "$(awk '/^- pause_reason:/ { getline n; print n; exit }' "$LG_RF")" = '- budget_resume_at: 2026-12-03T06:00:00.000Z | binding: daily_cap' ] || bd_bad="$bd_bad write"
+run_h bash "$H" current-set "$LG_RF" --pause-reason budget_deferred --resume-at 2026-12-03T06:00:00.000Z --binding daily_cap
+[ "$RUN_OUT" = "current-set: unchanged" ] || bd_bad="$bd_bad idempotent"
+run_h bash "$H" current-set "$LG_RF" --pause-reason budget_deferred --resume-at 2026-12-04T06:00:00.000Z --binding weekly_cap
+[ "$(grep -c '^- budget_resume_at: ' "$LG_RF")" = 1 ] && grep -qxF -- '- budget_resume_at: 2026-12-04T06:00:00.000Z | binding: weekly_cap' "$LG_RF" || bd_bad="$bd_bad re-park"
+bd_before="$(cat "$LG_RF")"
+run_h bash "$H" current-set "$LG_RF" --pause-reason no_pr_stop --resume-at 2026-12-04T06:00:00.000Z
+[ "$RUN_RC" -ne 0 ] && [ "$(cat "$LG_RF")" = "$bd_before" ] || bd_bad="$bd_bad refusal"
+run_h bash "$H" current-set "$LG_RF" --pause-reason null
+[ "$RUN_RC" -eq 0 ] && ! grep -q '^- budget_resume_at: ' "$LG_RF" && grep -qxF -- '- pause_reason: null' "$LG_RF" || bd_bad="$bd_bad removal"
+if [ -z "$bd_bad" ]; then ok "BUDGETDEFER current-set --resume-at/--binding: the budget_resume_at line after pause_reason, idempotent, replaced on a re-park, refused off budget_deferred, removed by the next other pause_reason"; else no "BUDGETDEFER detail line wrong:$bd_bad — $(tr '\n' '|' < "$LG_RF")"; fi
 # Every enum copy carries live_lane (runfile.sh validator, SKILL §3 template, automate-run.md template); the
 # two templates pin the tail exactly — live_lane, then phase_relay_unavailable (automate-speed/09), then no_pr_stop, then null.
 lg_bad=""

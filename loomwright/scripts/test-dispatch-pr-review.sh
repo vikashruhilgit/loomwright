@@ -75,6 +75,11 @@
 #  48. (af/39e review 2) a TERM that lands before the runner starts (during the wrapper's
 #      own registration): the runner never runs, the exit is 143, teardown completes and
 #      .died records it; a mutant without the pre-launch `_term` check starts the runner.
+#  51. (usage budget A5) spawn markers: the real runner's env carries LOOMWRIGHT_UNATTENDED
+#      with the kind worker (an inherited kind never wins) and the dispatching session's
+#      LOOMWRIGHT_RUN_ID by inheritance; from a clean (env -i) dispatching env the run id
+#      stays unset (never invented); mutation controls: `env -i` on the runner spawn drops
+#      the inherited run id, a flipped kind word reaches the runner.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -1951,6 +1956,87 @@ if [ -z "$f50" ]; then
   ok "allowlist: exactly one guard-backstop.sh entry, Bash(bash <scripts>/guard-backstop.sh restore *); the block reason's restore command matches it, a bare or other-subcommand run does not, nor a restore of a shadow guard-backstop.sh at any other path"
 else
   no "backstop restore allowlist wrong:$f50"
+fi
+
+echo "== 51. (usage budget A5) spawn markers: the detached runner carries LOOMWRIGHT_UNATTENDED=<worker kind> and inherits the dispatching session's LOOMWRIGHT_RUN_ID (never invented); mutation controls =="
+# mk51_stub — a stub claude that logs the runner's two markers (one `markers cwd=… run=… kind=…` line) and finishes
+mk51_stub() {
+  cat > "$FX_BIN/stub-claude" <<CLEOF
+#!/usr/bin/env bash
+if [ "\$1" = "--help" ]; then
+  printf -- '--permission-mode <mode> (choices: "acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan")\n'
+  printf -- '--allowedTools, --allowed-tools <tools...>\n'
+  printf -- '--disallowedTools, --disallowed-tools <tools...>\n'
+  exit 0
+fi
+printf 'markers cwd=%s run=%s kind=%s\n' "\$(pwd)" "\${LOOMWRIGHT_RUN_ID-unset}" "\${LOOMWRIGHT_UNATTENDED-unset}" >> "$FX_CLAUDE_LOG"
+printf '## REVIEW_HEAL_RESULT\n- schema_version: 1\n- decision: PASS\n'
+exit 0
+CLEOF
+  chmod +x "$FX_BIN/stub-claude"
+}
+# mk51_run <dispatcher> <with-run-id|clean> — one real launch from a fresh fixture; prints `run=<v> kind=<v>` (or
+# nothing when the runner never logged). with-run-id: the dispatching env carries a run id and a foreign kind;
+# clean: the dispatching env is built with env -i and an explicit whitelist, so it carries no marker at all.
+mk51_run() {
+  local disp="$1" mode="$2" wt seen
+  fresh_git_repo >/dev/null; mk51_stub
+  if [ "$mode" = clean ]; then
+    ( cd "$FX_REPO" && env -i PATH="$FX_BIN:$PATH" HOME="$FX_REPO/.fakehome" TMPDIR="${TMPDIR:-/tmp}" \
+        LOOMWRIGHT_DESKTOP_NOTIFICATIONS=0 LOOMWRIGHT_SCRIPT_EVENTS=0 LOOMWRIGHT_PROC_REGISTRY_DIR="$LOOMWRIGHT_PROC_REGISTRY_DIR" \
+        LOOMWRIGHT_CLAUDE_BIN="$FX_BIN/stub-claude" bash "$disp" "$PR" >/dev/null 2>&1 )
+  else
+    ( cd "$FX_REPO" && PATH="$FX_BIN:$PATH" HOME="$FX_REPO/.fakehome" LOOMWRIGHT_CLAUDE_BIN="$FX_BIN/stub-claude" \
+        LOOMWRIGHT_RUN_ID=automate-2026-12-02-090000 LOOMWRIGHT_UNATTENDED=foreign-kind \
+        bash "$disp" "$PR" >/dev/null 2>&1 )
+  fi
+  wt="$(expected_wt_path "$FX_REPO")"
+  wait_for_file_content "$FX_CLAUDE_LOG" "markers cwd=$wt" 15 >/dev/null 2>&1 || true
+  seen="$(grep -F "markers cwd=$wt " "$FX_CLAUDE_LOG" 2>/dev/null | head -n 1 | sed -n 's/^markers cwd=[^ ]* //p')"
+  wait_for_no_worktree "$FX_REPO" "$wt" || true
+  rm -rf "$(dirname "$FX_REPO")"
+  printf '%s' "$seen"
+}
+S51A="$(mk51_run "$DISPATCH" with-run-id)"
+if [ "$S51A" = "run=automate-2026-12-02-090000 kind=worker" ]; then
+  ok "runner env: the dispatching session's LOOMWRIGHT_RUN_ID passes through; LOOMWRIGHT_UNATTENDED is the dispatcher's own kind worker (an inherited kind never wins)"
+else
+  no "runner markers wrong with a dispatching run id ('$S51A')"
+fi
+S51B="$(mk51_run "$DISPATCH" clean)"
+if [ "$S51B" = "run=unset kind=worker" ]; then
+  ok "runner env from a clean (env -i) dispatching env: LOOMWRIGHT_RUN_ID stays unset (never invented), kind worker"
+else
+  no "runner markers wrong from a clean dispatching env ('$S51B')"
+fi
+# mutation controls = the brief's two Pin mutations rows for this file, each applied once to a copy (gated: the
+# literal occurs exactly once, the copy differs, bash -n)
+mk51_mutant() { # <from> <to> — echoes the mutant path, or nothing when it cannot be built
+  local m; m="$(mktemp -d)/dispatch-pr-review.sh"
+  [ "$(grep -cF -- "$1" "$DISPATCH")" = 1 ] || { rm -rf "$(dirname "$m")"; return 0; }
+  F51="$1" T51="$2" awk 'n == 0 && (i = index($0, ENVIRON["F51"])) { $0 = substr($0, 1, i - 1) ENVIRON["T51"] substr($0, i + length(ENVIRON["F51"])); n = 1 } { print }' "$DISPATCH" > "$m"
+  if [ -s "$m" ] && ! cmp -s "$m" "$DISPATCH" && bash -n "$m" 2>/dev/null; then printf '%s' "$m"; else rm -rf "$(dirname "$m")"; fi
+}
+M51="$(mk51_mutant 'env LOOMWRIGHT_UNATTENDED=worker' 'env -i LOOMWRIGHT_UNATTENDED=worker')"
+if [ -z "$M51" ]; then
+  no "MUTATION CONTROL (run id pass-through): mutant not built"
+else
+  S51M="$(mk51_run "$M51" with-run-id)"; rm -rf "$(dirname "$M51")"
+  case "$S51M" in
+    "run=automate-2026-12-02-090000 "*) no "MUTATION CONTROL (env -i on the runner spawn) did not discriminate: the run id still passed ('$S51M')" ;;
+    *) ok "MUTATION CONTROL: env -i on the runner spawn drops the inherited LOOMWRIGHT_RUN_ID ('${S51M:-no runner line}') — the pass-through assertion goes red" ;;
+  esac
+fi
+M51="$(mk51_mutant 'LOOMWRIGHT_UNATTENDED=worker' 'LOOMWRIGHT_UNATTENDED=automate')"
+if [ -z "$M51" ]; then
+  no "MUTATION CONTROL (worker kind): mutant not built"
+else
+  S51K="$(mk51_run "$M51" with-run-id)"; rm -rf "$(dirname "$M51")"
+  if [ "$S51K" = "run=automate-2026-12-02-090000 kind=automate" ]; then
+    ok "MUTATION CONTROL: the kind word flipped to automate reaches the runner — the kind assertion goes red"
+  else
+    no "MUTATION CONTROL (worker kind) did not discriminate ('$S51K')"
+  fi
 fi
 
 echo

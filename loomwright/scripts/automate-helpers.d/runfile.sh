@@ -193,7 +193,7 @@ _progress_current_guard() {
 # The documented enums (docs/RESULT_SCHEMAS.md §AUTOMATE_RUN "`## Current` fields";
 # SKILL §3 template). Space-delimited so a `case " $ENUM " in *" $v "*)` test is exact.
 CURRENT_STATUS_ENUM=" running awaiting_merge ready_for_release escalated failed rate_limit drain_died done "
-CURRENT_PAUSE_ENUM=" awaiting_merge ready_for_release awaiting_go escalated limit_reached resume_ambiguous rate_limit drain_died token_ceiling run_lock_held meta_unreachable trail_pr_open closeout_leftover scope_hold claimed claim_unreadable live_lane phase_relay_unavailable no_pr_stop null "
+CURRENT_PAUSE_ENUM=" awaiting_merge ready_for_release awaiting_go escalated limit_reached resume_ambiguous rate_limit drain_died token_ceiling run_lock_held meta_unreachable trail_pr_open closeout_leftover scope_hold claimed claim_unreadable budget_deferred live_lane phase_relay_unavailable no_pr_stop null "
 
 # _current_item_line <runfile> — the FIRST `- item: ` line inside `## Current`, or nothing.
 _current_item_line() {
@@ -253,7 +253,7 @@ _current_build_line() {
 }
 
 # current-set <runfile> [--item <path|null> --status <s|null>] [--pr <url|null>]
-#             [--branch <b|null>] [--pause-reason <r>]
+#             [--branch <b|null>] [--pause-reason <r>] [--resume-at <iso|null>] [--binding <b|null>]
 # SKILL §3 "`## Current` moves only through `current-set`" is the spec. Two legal forms:
 #   ITEM form      — --item AND --status (the literal `null` only when BOTH are
 #                    `null`: "nothing in flight"); --pr/--branch/--pause-reason optional.
@@ -277,6 +277,12 @@ _current_build_line() {
 # `|`, a newline or any other control character (CR, tab, …), a missing/non-run file, a file with no `## Current` heading, and —
 # single-lane mode — a `ready_for_release` status or pause_reason in a checkout whose
 # `.supervisor/lane.json` carries `"single_lane": true` (its READY park is awaiting_merge).
+# The budget-deferred park's detail (usage budget A): `--resume-at` / `--binding` (only with
+# `--pause-reason budget_deferred`, else refused) write the line
+#   - budget_resume_at: <iso|null> | binding: <b|null>
+# right after the `- pause_reason:` line (replacing an existing one); any write whose
+# --pause-reason is not budget_deferred REMOVES it (PICK's `--pause-reason null` included), so it
+# lives exactly as long as the park. `budget_deferred` without either flag leaves it as it is.
 # Values reach awk through the ENVIRONMENT (never awk -v — SKILL Anti-Patterns); the
 # write goes through `_runfile_install … full` (runfile-write's validation).
 # Idempotent: values already present ⇒ `current-set: unchanged`, nothing written.
@@ -284,11 +290,11 @@ current_set() {
   local out="${1:-}"
   [ "$#" -gt 0 ] && shift
   local CS="current-set: refused —"
-  [ -n "$out" ] || die "$CS usage: current-set <runfile> [--item <path|null> --status <s|null>] [--pr <url|null>] [--branch <b|null>] [--pause-reason <r>]"
-  local item="" st="" pr="" br="" reason="" hi=0 hs=0 hp=0 hb=0 hr=0
+  [ -n "$out" ] || die "$CS usage: current-set <runfile> [--item <path|null> --status <s|null>] [--pr <url|null>] [--branch <b|null>] [--pause-reason <r>] [--resume-at <iso|null>] [--binding <b|null>]"
+  local item="" st="" pr="" br="" reason="" hi=0 hs=0 hp=0 hb=0 hr=0 ra="" bd="" hra=0 hbd=0
   while [ "$#" -gt 0 ]; do
     case "$1" in
-      --item|--status|--pr|--branch|--pause-reason)
+      --item|--status|--pr|--branch|--pause-reason|--resume-at|--binding)
         [ "$#" -ge 2 ] || die "$CS $1 needs a value; $out left unchanged"
         case "$1" in
           --item) item="$2"; hi=1 ;;
@@ -296,6 +302,8 @@ current_set() {
           --pr) pr="$2"; hp=1 ;;
           --branch) br="$2"; hb=1 ;;
           --pause-reason) reason="$2"; hr=1 ;;
+          --resume-at) ra="$2"; hra=1 ;;
+          --binding) bd="$2"; hbd=1 ;;
         esac
         case "$2" in
           "") die "$CS $1 value is empty; $out left unchanged" ;;
@@ -323,6 +331,9 @@ current_set() {
   if [ "$hr" = 1 ]; then
     case "$CURRENT_PAUSE_ENUM" in *" $reason "*) ;; *) die "$CS unknown pause_reason '$reason'; $out left unchanged" ;; esac
   fi
+  if { [ "$hra" = 1 ] || [ "$hbd" = 1 ]; } && { [ "$hr" != 1 ] || [ "$reason" != budget_deferred ]; }; then
+    die "$CS --resume-at/--binding need --pause-reason budget_deferred; $out left unchanged"
+  fi
   # Single-lane mode (twin-remediation/08b): a single lane's READY park is `awaiting_merge` (`lane-park`), so
   # `ready_for_release` (the N>1 wave-PR wait, which arms no watcher) is refused — status or pause_reason —
   # in the checkout holding the run file (two levels above `.supervisor/automate/`) when its
@@ -339,6 +350,7 @@ current_set() {
   grep -q '^## Current' "$out" || die "$CS no '## Current' heading in $out; left unchanged"
 
   local old_line new_line="" old_reason new_reason="" change=0 drop_esc=0 drop_ready=0 drop_pend=0
+  local old_bline new_bline="" bud_on=0 drop_bud=0
   old_line="$(_current_item_line "$out")"
   if [ "$hi" = 1 ]; then
     local old_item; old_item="$(_current_field "$old_line" item)"
@@ -371,6 +383,14 @@ current_set() {
     old_reason="$(_current_reason_line "$out")"
     new_reason="- pause_reason: $reason"
     [ "$new_reason" = "$old_reason" ] || change=1
+    # the budget-deferred park's detail line: written with its flags, removed by any other pause_reason
+    old_bline="$(awk '/^## Current/ && !s { s=1; c=1; next } /^## / { c=0 } c && /^- budget_resume_at:/ { print; exit }' "$out")"
+    if [ "$reason" != budget_deferred ]; then
+      if [ -n "$old_bline" ]; then drop_bud=1; change=1; fi
+    elif [ "$hra" = 1 ] || [ "$hbd" = 1 ]; then
+      new_bline="- budget_resume_at: ${ra:-null} | binding: ${bd:-null}"; bud_on=1
+      [ "$new_bline" = "$old_bline" ] || change=1
+    fi
   fi
   if [ "$change" = 0 ]; then echo "current-set: unchanged"; return 0; fi
 
@@ -378,26 +398,29 @@ current_set() {
   local tmp; tmp="$(mktemp "${out}.XXXXXX")"
   CS_ITEM_ON="$hi" CS_NEW_ITEM="$new_line" CS_HAVE_ITEM="$have_item" \
   CS_REASON_ON="$hr" CS_NEW_REASON="$new_reason" CS_DROP_ESC="$drop_esc" CS_DROP_READY="$drop_ready" \
-  CS_DROP_PEND="$drop_pend" awk '
+  CS_DROP_PEND="$drop_pend" CS_BUD_ON="$bud_on" CS_NEW_BUD="$new_bline" CS_DROP_BUD="$drop_bud" awk '
     BEGIN { ion=ENVIRON["CS_ITEM_ON"]; nitem=ENVIRON["CS_NEW_ITEM"]; have=ENVIRON["CS_HAVE_ITEM"]
             ron=ENVIRON["CS_REASON_ON"]; nreason=ENVIRON["CS_NEW_REASON"]; desc=ENVIRON["CS_DROP_ESC"]
-            dready=ENVIRON["CS_DROP_READY"]; dpend=ENVIRON["CS_DROP_PEND"] }
+            dready=ENVIRON["CS_DROP_READY"]; dpend=ENVIRON["CS_DROP_PEND"]
+            bon=ENVIRON["CS_BUD_ON"]; nbud=ENVIRON["CS_NEW_BUD"]; dbud=ENVIRON["CS_DROP_BUD"] }
+    function preason() { print nreason; rdone=1; if (bon == 1) print nbud }
     /^## Current/ && !seen {
       seen=1; c=1; print
       if (ion == 1 && have != 1) { print nitem; idone=1 }
       next
     }
     /^## / {
-      if (c && ron == 1 && !rdone) { print nreason; rdone=1 }
+      if (c && ron == 1 && !rdone) preason()
       c=0; print; next
     }
     c && ion == 1 && !idone && /^- item: / { print nitem; idone=1; next }
-    c && ron == 1 && !rdone && /^- pause_reason:/ { print nreason; rdone=1; next }
+    c && ron == 1 && !rdone && /^- pause_reason:/ { preason(); next }
     c && desc == 1 && /^- escalation_cause:/ { next }
     c && dready == 1 && /^- ready_sha:/ { next }
     c && dpend == 1 && /^- pending_decisions:/ { next }
+    c && (bon == 1 || dbud == 1) && /^- budget_resume_at:/ { next }
     { print }
-    END { if (c && ron == 1 && !rdone) print nreason }
+    END { if (c && ron == 1 && !rdone) preason() }
   ' "$out" > "$tmp" || { rm -f "$tmp"; die "current-set: rewrite failed; $out left unchanged"; }
   _runfile_install "$tmp" "$out" full current-set
   echo "current-set: written"
