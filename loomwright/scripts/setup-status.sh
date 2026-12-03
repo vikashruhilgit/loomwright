@@ -21,7 +21,7 @@
 #    modules: [{module, state, detail, fix, fix_kind, inputs}]}
 #   state     done | missing | partial | unknown. `missing` means the optional module is not set up
 #             (not that something is broken); `unknown` means the check could not decide.
-#   detail    a short reason (<= 160 chars).
+#   detail    a short reason (<= 160 chars — capped after the secret scrub, never before it).
 #   fix       the command that moves the module on (e.g. `/setup base-branch set <branch>`); null
 #             when state is done.
 #   fix_kind  manual_input (the owner must supply something: a webhook URL, DB_* env, a branch name,
@@ -34,6 +34,8 @@
 # (never echoes a reused script's value line), and as a second fence every known secret value in the
 # environment / user-scope egress file / settings env block is scrubbed out of every row's detail
 # (the only free-text field; module, state, fix, fix_kind and inputs are fixed text, never scrubbed).
+# Longest secret first, so a secret that prefixes a longer one cannot leave the longer one's suffix;
+# the 160-char cap runs on the scrubbed text, so a secret straddling the cap cannot leak its prefix.
 #
 # READ-ONLY. Reuses each module's own read-only status path — setup-memory.sh check, seed-rules.sh
 # check, setup-statusline.sh check, setup-base-branch.sh status, setup-routing.sh status,
@@ -109,7 +111,7 @@ row() {
   local m="$1" st="$2" d="$3" fx="$4" fk="$5"; shift 5
   [ "$st" = done ] && { fx=""; fk=""; }
   "$JQ" -cn --arg m "$m" --arg st "$st" --arg d "$d" --arg fx "$fx" --arg fk "$fk" \
-    '{module: $m, state: $st, detail: ($d | .[0:160]), fix: (if $fx == "" then null else $fx end),
+    '{module: $m, state: $st, detail: $d, fix: (if $fx == "" then null else $fx end),
       fix_kind: (if $fx == "" then null elif $fk == "" then "runnable" else $fk end),
       inputs: $ARGS.positional}' --args "$@" >> "$ROWS"
 }
@@ -355,8 +357,8 @@ SECRETS="$TMPD/secrets"
 GEN="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
 "$JQ" -cs --arg gen "$GEN" --argjson net "$([ "$NETWORK" -eq 1 ] && echo true || echo false)" \
   --rawfile sec "$SECRETS" '
-  ($sec | split("\n") | map(select(length >= 3))) as $s
+  ($sec | split("\n") | map(select(length >= 3)) | unique | sort_by(-length)) as $s
   | def scrub: reduce $s[] as $x (.; split($x) | join("[redacted]"));
-  {schema_version: 1, generated_at: $gen, network: $net, modules: map(.detail |= scrub)}' "$ROWS" 2>/dev/null \
+  {schema_version: 1, generated_at: $gen, network: $net, modules: map(.detail |= (scrub | .[0:160]))}' "$ROWS" 2>/dev/null \
   || ss_err "could not assemble the status object"
 exit 0
