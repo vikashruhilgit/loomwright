@@ -1,6 +1,7 @@
 # Phase and lane sessions start without unused connectors
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1090
 
 **As the** owner running `/automate`,
 **I want** the headless sessions `/automate` launches (Launch Pad, Supervisor and review phases, and parallel lanes) to start without my personal connectors,
@@ -78,3 +79,9 @@ loomwright/scripts/test-automate-lanes.sh
 loomwright/scripts/test-automate-lanes.d
 loomwright/skills/automate-loop/lanes.md
 loomwright/skills/supervisor-config/SKILL.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-03T16:52:55Z
+- **Brief:** .supervisor/jobs/done/2026-12-03-phase-lane-sessions-strict-mcp.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1090
