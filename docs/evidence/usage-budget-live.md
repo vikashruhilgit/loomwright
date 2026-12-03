@@ -363,21 +363,87 @@ ls: usage-history.jsonl: No such file or directory
 594c1e5ce11c293efd4a1939a523835d41a309524d19eed34cd58dbb7668c9d9  usage-budget-settings.json
 ```
 
+### Validation 2 — the sandbox run (2026-12-02/03, `vikashruhilgit/studio-sandbox`)
+
+The owner asked for both open legs to be run in the studio-sandbox repo, with the `/automate` commands typed on
+their instruction. The plugin was loaded from this branch at `ae6fcb2` (`claude -p --plugin-dir <worktree>/loomwright`).
+
+**A stand-in budget CLI, not Orca's store.** The guard boundary below still holds, so the budget answer came
+from a stand-in `budget.js` placed in a temp checkout that `LOOMWRIGHT_ORCA_CHECKOUT` named (a setting the
+guard does not protect). It answered `fit` with exit 10 (`does-not-fit`, `binding: daily_cap`, `resumeAt:
+2026-12-03T06:00:00.000Z`) or exit 0 (`fits`), depending on a mode file. The answer still passed through this
+branch's real shim, adapter and `automate-budget.sh`. What this run does NOT show is Orca's own CLI reading a
+genuinely over-cap store; that stays with the owner's commands below.
+
+**Pause (run `automate-2026-12-02-151432`, mode `over`).** PICK parked before `picked`:
+
+```
+- 2026-12-02T15:14:44Z budget: estimate 0.8% (S, medium, 12 samples) — does not fit (remaining today 0.2%)
+- 2026-12-02T15:14:44Z budget: daily_cap — stories-budget/01-add-yawn.md and 0 more queued; resumes 2026-12-03 11:30 IST — run /automate --resume automate-2026-12-02-151432 then
+## Status: paused
+- pause_reason: budget_deferred
+- budget_resume_at: 2026-12-03T06:00:00.000Z | binding: daily_cap
+```
+
+No `.supervisor/run.lock`, no branch, no PR. The stand-in's call log: `estimate --kind automate-item --size S
+--repo vikashruhilgit/studio-sandbox`, `fit --estimate 0.8`, then `plan --run automate-2026-12-02-151432
+--queued stories-budget/01-add-yawn.md --reason budget: daily_cap, resumes 2026-12-03T06:00:00.000Z`.
+
+**Restart (mode `ok`, `/automate --resume automate-2026-12-02-151432`).** The resume asked again (`estimate`,
+`fit` in the call log) and picked the item:
+
+```
+- 2026-12-02T15:16:15Z budget: estimate 0.8% (S, medium, 12 samples) — fits (remaining today 40%)
+- 2026-12-02T15:16:15Z picked stories-budget/01-add-yawn.md
+```
+
+The item then ran Launch Pad, Supervisor and the owned drain (READY, 1 round, 0 findings, `ci` green), and
+parked `awaiting_merge` on studio-sandbox PR #50. No budget call was logged after `picked`. The test PR was
+closed unmerged and the item checked off `# abandoned:`; the run ended `## Status: done`.
+
+**The spawn markers (run `automate-2026-12-03-084758`, one item, mode `ok`).** A recording `claude` first on
+the coordinator's `PATH` appended `RUN_ID=${LOOMWRIGHT_RUN_ID-unset} UNATTENDED=${LOOMWRIGHT_UNATTENDED-unset}`
+for every `claude` the run started, then exec'd the real binary. It was checked first both ways (unset ⇒ `unset`,
+set ⇒ the value). The coordinator itself was started by absolute path, so it is not in the log:
+
+```
+03:18:15Z RUN_ID=unset                       UNATTENDED=unset        (launch.sh's `claude --help` probe)
+03:18:16Z RUN_ID=automate-2026-12-03-084758  UNATTENDED=launch-pad   (Launch Pad phase session)
+03:19:02Z RUN_ID=automate-2026-12-03-084758  UNATTENDED=launch-pad   (a claude it started — inherited)
+03:21:01Z RUN_ID=unset                       UNATTENDED=unset        (probe)
+03:21:01Z RUN_ID=automate-2026-12-03-084758  UNATTENDED=automate     (Supervisor phase session)
+03:21:47Z RUN_ID=automate-2026-12-03-084758  UNATTENDED=automate     (inherited)
+03:28:21Z RUN_ID=unset                       UNATTENDED=unset        (probe)
+03:28:21Z RUN_ID=automate-2026-12-03-084758  UNATTENDED=automate     (drain phase session)
+03:29:07Z RUN_ID=automate-2026-12-03-084758  UNATTENDED=automate     (inherited)
+```
+
+The run file's `phase=launch-pad` / `phase=supervisor` / `phase=drain` session lines (03:20:56Z, 03:28:12Z,
+03:30:21Z) match those three launches. The `worker` kind was not exercised: the owned drain suppresses the
+detached `dispatch-pr-review.sh` path (`suppressed_default_dispatch: true`), so that spawn stays covered by
+`test-dispatch-pr-review.sh` section 51 only. Test PR #51 was closed unmerged and the run ended `done`.
+
+**`ps` does not read another process's environment on this Mac.** `ps -e` is POSIX "every process" (692 lines
+for one `-p`), and `ps eww <pid>` / `ps -E` showed no environment even for a process started under `env
+NAME=value`. The capture this file used to give (below) would therefore report the markers missing; it is
+replaced by the `PATH` recorder above.
+
 ### Validation 2 — what did not run, and why
 
-Validation 2 is **not** marked PASS here. Two of its legs are still open:
+Validation 2 is **not** marked PASS here. The pause, the restart and the markers ran (above); one leg is still
+open. As first written, two legs were open:
 
 1. **The over-cap PICK park.** It needs `LOOMWRIGHT_GUARD_STORE` pointing at an over-cap temp store. On this
    Mac the Orca settings guard refuses any agent command that sets that name: "Only the owner sets it, outside
    Claude Code (docs/GUARD.md)." That refusal is a deliberate boundary, so it was not worked around. The
    park's message and its `budget plan` call are covered statically by `17-usage-budget.sh` U2/U3 with a stub
    CLI.
-2. **`env` inside a real Supervisor phase session.** Starting one needs `phase-launch --owner-command` with the
+2. **`env` inside a real Supervisor phase session** (closed by the sandbox run above). Starting one needs `phase-launch --owner-command` with the
    `/automate` command the owner typed, and no agent may invent one (launch authority,
    `skills/automate-loop/lanes.md` §"Launch authority"). The launch env each spawn path gets is captured with a
    stub `claude` by `06-phase-sessions.sh` AN32–AN35 (green in section 2 (a)).
 
-The owner can finish both from a terminal outside Claude Code (the guard only reads agent commands):
+The owner can finish the first from a terminal outside Claude Code (the guard only reads agent commands):
 
 ```sh
 REAL="$HOME/Library/Application Support/orca/plugins-data/vikashruhilgit.loomwright-orca"
@@ -392,11 +458,10 @@ LOOMWRIGHT_GUARD_STORE="$OVER/storage.json" bash <branch>/loomwright/scripts/aut
 #   budget: <binding> — <item> and 0 more queued; resumes <time> — run /automate --resume <run_id> then
 cat "$OVER/usage-history.jsonl"                                               # the budget plan line
 shasum -a 256 "$REAL"/usage-budget*.json; ls "$REAL"/usage-history.jsonl   # after: unchanged
-# the phase env: in the sandbox, start `/automate --folder .supervisor/requirements/sandbox --limit 1` and,
-# while its Supervisor phase runs:
-ps eww "$(cut -f1 .supervisor/automate/<run_id>.phase/supervisor/pid)" | tr ' ' '\n' | grep '^LOOMWRIGHT_'
-# expect LOOMWRIGHT_RUN_ID=<run_id> and LOOMWRIGHT_UNATTENDED=automate
 ```
+
+(The phase-env capture that used to follow here read `ps eww <pid>`, which shows no environment on this Mac;
+the sandbox run above used a `PATH` recorder instead.)
 
 Then add the outputs and the column-0 `Verdict: PASS for 2026-11-30-214716-budget-a-automate-start-boundaries
 Validation 2` line here.
