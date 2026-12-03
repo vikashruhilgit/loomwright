@@ -27,7 +27,7 @@
 #   automate-next-step.sh <runfile> [--start pick|run|drain] [--result <json> | --result-file <f>]
 #                         [--mode safe|auto-merge] [--non-interactive] [--trust-unprotected]
 #                         [--root <checkout>] [--session-id <sid>] [--notify] [--cheap | --no-cheap]
-#                         [--max-tokens <N>] [--inline-phases] [--owner-command <cmd>]
+#                         [--max-tokens <N>] [--inline-phases] [--owner-command <cmd>] [--same-session]
 #   automate-next-step.sh --resume <automate_dir> [--run <run_id>|latest] --session-id <sid> [same flags]
 #   automate-next-step.sh --merge-parked <automate_dir> --run <run_id> --session-id <sid> [--root <checkout>]
 #   MERGE ONE PARKED ITEM (`/automate --merge-parked <run_id>`): a one-time entry, exclusive with `--resume`,
@@ -82,6 +82,18 @@
 #   first; the start steps `closeout-others` — its `--record` line lands in a `--run <id>` run file — and
 #   `resume-glob --finalize` already ran). It continues through `skills/automate-loop/lanes.md`'s per-wave
 #   loop — single-lane mode for N = 1; a lane's own run file carries no such line.
+#   ONE ITEM PER COORDINATOR SESSION: a sequential fresh-phase run never picks a DIFFERENT item in the session
+#   that drove the previous one to its close. P = the last `picked` item; closed = its `## Queue` row `- [x]`
+#   (a `# skipped:` / `# abandoned:` comment included — every close path writes that row); its coordinator
+#   session = the LAST `session_id <sid> (P) phase=driver` line (written whenever the last one names another
+#   session, so A→B→A ends naming A). When P is closed, the next row N is not P, and
+#   that sid is this call's --session-id, PICK prints `{"do":"done","status":"stopped","stop":"same_session",…}`
+#   — at `pick` before the lock and any write, or at `budget` when this call's RECONCILE closed P (the close-out
+#   stands, then the awaiting_go writes and the release) — unless `--same-session` is given: then ONE
+#   `same-session: continuing <N> in session <sid> (owner passed --same-session)` line. No driver line for P ⇒
+#   ONE `same-session check: skipped — …` line, then picked. Not checked: the first item, a re-pick of P (not
+#   closed), an empty Queue, --inline-phases (no driver line is ever written there), a lane. --same-session is
+#   per invocation (kept in the sidecar for this pass only, never in ## Run Config).
 #   `--start pick` is the loop's per-item entry (the first item of a new run, and every
 #   `{"do":"done","status":"running"}`): PICK → RECONCILE → trail gate → un-stage → budget → `current-set` +
 #   `picked`, then straight on to RUN's `/autonomous` spawn. Both need `--session-id` (the PICK lock is
@@ -158,8 +170,9 @@
 #               `<ts> picked <item>` line (no unchecked row ⇒ terminate), then RUN (fresh phases: `plan`)
 #   plan        fresh phases only: the Launch Pad phase spawn (`what: "launch pad phase"`); the pending
 #               briefs are snapshotted for the ls-diff fallback. Before each fresh spawn (plan, run, drain)
-#               the coordinator's own `session_id <--session-id> (<item>) phase=driver` line, once per
-#               session per item (`read-token-ledger.sh --per-item` counts that session's transcript)
+#               the coordinator's own `session_id <--session-id> (<item>) phase=driver` line (also on
+#               taking the DRAIN report), unless the item's last driver line already names it (A→B→A writes A twice; `read-token-ledger.sh
+#               --per-item` counts each session's transcript once)
 #   plan-result the Launch Pad report: `session_id <sid> (<item>) phase=launch-pad`, the LAUNCH_PAD_RESULT
 #               through validate-launch-pad-result.py --raw and /autonomous PLAN step 4's status mapping
 #               (+ the ls-diff fallback, the rubric-preservation check): saved ⇒ `launch-pad saved
@@ -529,6 +542,8 @@ RF=""; RESULT=""; MODE=""; NONINT=0; TRUST=""; ROOT=""; SID=""; have_result=0
 # AD / RUN_ID are this script's own (set once the run file is known): never inherited from the environment
 AD=""; RUN_ID=""
 START=""; NOTIFY=0; CHEAP=0; NOCHEAP=0; MAXTOK=""; RESUME_DIR=""; RUN_SEL=""; INLINE=0; OWNER_CMD=""
+# SAMESESS: `--same-session` — the owner's override of the one-item-per-session stop (ns_same_session_check)
+SAMESESS=0
 # MP_DIR: `--merge-parked <automate_dir>`. NS_MODE_ARG: the `--mode` THIS command line gave (MODE is refilled
 # from the sidecar below; the parked-open-PR park needs to know whether the owner typed `--auto-merge` now)
 MP_DIR=""; NS_MODE_ARG=""
@@ -564,6 +579,7 @@ while [ "$#" -gt 0 ]; do
       case "$2" in safe|auto-merge) MODE="$2"; NS_MODE_ARG="$2" ;; *) ns_die2 "--mode must be safe|auto-merge: '$2'" ;; esac
       shift 2 ;;
     --non-interactive) NONINT=1; shift ;;
+    --same-session) SAMESESS=1; shift ;;
     --trust-unprotected) TRUST=true; shift ;;
     --root) [ "$#" -ge 2 ] && [ -n "$2" ] || ns_die2 "--root needs a value"; ROOT="$2"; shift 2 ;;
     --session-id) [ "$#" -ge 2 ] && [ -n "$2" ] || ns_die2 "--session-id needs a value"; SID="$2"; shift 2 ;;
@@ -937,7 +953,8 @@ ns_field_ok() {
 # reconcile-status dry-run lines, current-rebuild's line, closeout-others' record lines, the drain_died park
 # line, the live merge-watcher note) are reserved too: a forged one would fake a park or a ground-truth record.
 # So are gate-auto.sh's `auto-answered` / `auto-escalated` records: a forged one would fake an auto-answer in
-# the end-of-run list (`gate-auto.sh list`) or an escalation the owner never saw.
+# the end-of-run list (`gate-auto.sh list`) or an escalation the owner never saw. So are the same-session lines
+# (`same-session: continuing …`, `same-session check: skipped …`): a forged one would fake an owner override.
 NS_RESERVED_PREFIXES='picked
 parked
 budget:
@@ -997,7 +1014,8 @@ reconcile-status:
 current_rebuilt
 cross-run closeout
 drain_died
-merge-watch noted'
+merge-watch noted
+same-session'
 ns_lc() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 NS_RESERVED_LC=""
 # ns_reserved_prefix <text> — print the reserved prefix <text> starts with (leading blanks ignored, case
@@ -1760,6 +1778,73 @@ ns_coordinator_stop() { # <step> — 0 (a `done` stopped instruction; this step 
   ns_err "coordinator_run — $RUN_ID is a --parallel coordinator run (parallel: $n); not picked"
   return 0
 }
+# ONE ITEM PER COORDINATOR SESSION (the header's rule). ns_same_session_check <pick|budget> — 0 when this call must
+# stop `same_session` (NS_SS_P / NS_SS_N / NS_SS_SID set for ns_same_session_stop); 1 go on. A "go on" taken on a
+# closed P is held in the sidecar (`ss_dec`, and the one line to write in `ss_note`) until `picked` consumes it, so
+# the budget step never re-decides it; P still open at `pick` is decided again at `budget` (after RECONCILE).
+NS_SS_P=""; NS_SS_N=""; NS_SS_SID=""
+ns_ss_closed() { # <item> — 0 when ## Queue holds <item>'s row checked (a trailing `# …` comment stripped, as ns_next_item does)
+  local rows
+  rows="$(ns_section '## Queue' | sed -n 's/^- \[x\] //p')"
+  rows="$(printf '%s\n' "$rows" | sed 's/[[:space:]][[:space:]]*#.*$//; s/[[:space:]]*$//')"   # ss: a commented row is closed
+  grep -qxF -- "$1" <<<"$rows"
+}
+ns_ss_driver_sid() { # <item> — the session id of the LAST `session_id <sid> (<item>) phase=driver` ## Progress line
+  ns_section '## Progress' | NS_I="$1" awk '
+    BEGIN { suf = " (" ENVIRON["NS_I"] ") phase=driver" }
+    { x = $0; sub(/^- /, "", x); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
+      if (index(x, "session_id ") != 1) next
+      n = length(x) - length(suf)
+      if (n <= 11 || substr(x, n + 1) != suf) next
+      s = substr(x, 12, n - 11); if (s ~ /^[^ ]+$/) last = s }
+    END { if (last != "") print last }'
+}
+ns_same_session_check() {
+  local l p_item n_item d_sid note=""
+  ns_fresh || return 1
+  ns_lane && return 1
+  [ "$(st ss_dec)" != proceed ] || return 1
+  l="$(ns_last_picked)"; p_item="${l#*"$TAB"}"
+  [ -n "$p_item" ] || return 1
+  ns_ss_closed "$p_item" || return 1
+  n_item="$(ns_next_item)"
+  [ -n "$n_item" ] || return 1
+  [ "$n_item" != "$p_item" ] || return 1
+  d_sid="$(ns_ss_driver_sid "$p_item")"
+  [ -n "$d_sid" ] || note="same-session check: skipped — no phase=driver session line for $p_item"
+  if [ "$d_sid" = "$SID" ]; then
+    if [ "$SAMESESS" != 1 ]; then NS_SS_P="$p_item"; NS_SS_N="$n_item"; NS_SS_SID="$d_sid"; return 0; fi
+    note="same-session: continuing $n_item in session $d_sid (owner passed --same-session)"
+  fi
+  st_set ss_dec proceed; st_set ss_note "$note"
+  return 1
+}
+# ns_same_session_stop <pick|budget> — the `same_session` stop. At `pick` it writes nothing (no lock was taken; a
+# fresh start leaves the sidecar as it was too). At `budget` this call's RECONCILE closed P under the PICK lock: its
+# close-out stands, and the pass ends as the ordinary post-close stop does (ns_awaiting_go's writes and release)
+ns_same_session_stop() {
+  local x w="this step wrote nothing (on a --resume start, the start steps closeout-others and resume-glob --finalize ran first)"
+  if [ "$1" = budget ]; then
+    ns_status paused || return 1
+    ns_call_writer current-set "$RF" --pause-reason awaiting_go || return 1
+    ns_release
+    w="this call's RECONCILE closed $NS_SS_P out (its lines stand); the run is paused awaiting_go and the run lock released"
+  fi
+  x="$("$JQ" -cn --arg f "$RF" --arg p "$NS_SS_P" --arg n "$NS_SS_N" --arg s "$NS_SS_SID" --arg w "$w" '{status: "stopped", stop: "same_session", run_file: $f,
+      message: ("same_session — " + $p + " was closed in this coordinator session (" + $s + "): one item per session. Start a NEW Claude Code session and run /automate --resume there to pick " + $n + " with a fresh context; to continue in this session instead, re-run with --same-session. Nothing picked; " + $w)}')"
+  ns_emit done "$1" "$x"
+  if [ "$1" = pick ]; then
+    if [ "${NS_FRESH_RESUME:-0}" = 1 ] || [ "${first_arm:-0}" = 1 ]; then NS_NOSAVE=1; fi
+  fi
+  ns_err "same_session — $NS_SS_P was closed in session $NS_SS_SID (this one); $NS_SS_N not picked (start a new session, or pass --same-session)"
+  return 0
+}
+ns_same_session_note() { # under the PICK lock: the held decision's one line, once
+  local n; n="$(st ss_note)"
+  [ -n "$n" ] || return 0
+  ns_once once_ss_line ns_progress "$(ns_ts) $n"
+}
+ns_ss_consume() { st_del ss_dec; st_del ss_note; st_del once_ss_line; st_del flag_same_session; SAMESESS=0; }
 ns_resume() {
   local ans="$ANSWER" sel n a; ANSWER=""
   sel="$(st resume_sel)"; n="$(st resume_n)"
@@ -1832,6 +1917,8 @@ ns_pick() {
   local out rc l
   [ "$(ns_run_status)" != done ] || { ns_err "run_done — ## Status: done; nothing to pick — nothing written"; NS_RC=2; return 1; }
   ns_coordinator_stop pick && return 0   # before the PICK lock: every entry that reaches PICK (--start pick included)
+  # one item per coordinator session — after the coordinator stop, before the claim init and the PICK lock: a stop writes nothing
+  ns_same_session_check pick && { ns_same_session_stop pick; return; }
   # the claim holder and the session check, before the PICK lock: a stop writes nothing (ns_claim_init)
   ns_claim_init; [ -n "$NS_EMIT" ] && return 0
   if [ "$(st once_pk_lock)" != true ]; then
@@ -2265,6 +2352,10 @@ ns_trail_unstage() {
 # other answer — an empty one included, read as unknown — goes on to `picked` (a budget answer never fails a run)
 ns_budget() {
   local it out l i=0 park log bnd ra
+  # one item per coordinator session, again after RECONCILE (its close-out of a human-merged P), before the
+  # budget call and `picked`; then the held decision's one line, under the PICK lock
+  ns_same_session_check budget && { ns_same_session_stop budget; return; }
+  ns_same_session_note || return 1
   ns_lane && { NEXT=picked; return 0; }
   it="$(ns_next_item)"
   [ -n "$it" ] || { NEXT=picked; return 0; }
@@ -2306,11 +2397,12 @@ ns_budget_log() { # <json row> — one budget_check row in this session's log (t
 ns_picked() {
   local it
   it="$(ns_next_item)"
-  if [ -z "$it" ]; then st_del in_pick; NEXT=terminate; return 0; fi
+  if [ -z "$it" ]; then st_del in_pick; ns_ss_consume; NEXT=terminate; return 0; fi
   ns_once once_pk_current ns_call_writer current-set "$RF" --item "$it" --status running --pr null --branch null --pause-reason null || return 1
   ns_refresh
   ns_once once_pk_line ns_progress "$(ns_ts) picked $it" || return 1
   st_del bg_out; ns_clear_once once_bg_   # the budget decision is consumed: a later step never re-asks
+  ns_ss_consume                           # so is the same-session decision (and the --same-session this pass carried)
   st_del in_pick
   # a checkpointed pass resumes its Supervisor run (ns_run's --continue spawn), never a fresh Launch Pad
   if ns_fresh && [ -z "$(ns_checkpoint_task)" ]; then NEXT=plan; else NEXT=run; fi
@@ -2349,15 +2441,17 @@ ns_checkpoint_task() {
 # ================================================================================================
 ns_sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }   # one shell word, single-quoted
 ns_phase_sid_ok() { [[ "$SID" =~ ^[A-Za-z0-9_-]{1,128}$ ]]; }   # phase-launch's --coordinator-session charset
-# ns_driver_sid — fresh phases: this loop's OWN `session_id <SID> (<item>) phase=driver` line, once per
-# driver session per item, written before each phase spawn. The coordinator session spends tokens of its own
+# ns_driver_sid — fresh phases: this loop's OWN `session_id <SID> (<item>) phase=driver` line, written before
+# each phase spawn and on taking a DRAIN report (ns_drain_result) unless the item's LAST driver line already names SID (ns_ss_driver_sid — the same last-line
+# rule the one-item-per-session check reads, so A→B→A writes A again and the last line names the session that
+# drove the item to its close; a re-print in the same session writes nothing). The coordinator session spends tokens of its own
 # between the phases (the phase-wait relay, the bookkeeping, the gates, a fix-now re-drain) and
 # read-token-ledger.sh --per-item resolves an item's transcripts from these lines, so without it that session
 # went uncounted. --inline-phases writes none: there this session runs /autonomous itself, and its
 # run-record `session_id` line already resolves to it.
 ns_driver_sid() {
   ns_fresh && ns_phase_sid_ok || return 0
-  grep -qF " session_id $SID ($ITEM) phase=driver" < <(ns_section '## Progress') && return 0
+  [ "$(ns_ss_driver_sid "$ITEM")" = "$SID" ] && return 0
   ns_progress "$(ns_ts) session_id $SID ($ITEM) phase=driver"
 }
 # ns_phase_launch <phase> <prompt> — the runnable phase-launch line (launch authority only when known)
@@ -2576,7 +2670,8 @@ ns_cheap() {
 # inside a lane (lane.json alone decides), on the --merge-parked entry, by the resume entry's own steps (resume /
 # rebuild: the AUT-RESUME ask — whose answer call carries the flag from the sidecar — and its stop, start_new /
 # archive choice and resume_ambiguous park), and on an instruction issued before this run is this session's — a
-# coordinator_run stop and a run_lock_held park (another session holds this run).
+# coordinator_run stop and a run_lock_held park (another session holds this run) — and a same_session stop (at
+# `pick` before the lock; at `budget` its release already wrote the request).
 NS_CHEAP_WRITTEN=0
 ns_cheap_skip() { # 0 ⇒ nothing to write in this call's state
   [ -n "$NS_CHEAP_REQ" ] && [ -z "$MP_DIR" ] && [ "$NS_CHEAP_WRITTEN" = 0 ] || return 0
@@ -2599,7 +2694,7 @@ ns_cheap_persist() {
   local rc0="$NS_RC"
   ns_cheap_skip && return 0
   printf '%s' "$1" | "$JQ" -e '(.step // "" | tostring) as $s | $s == "resume" or $s == "rebuild" or ($s | startswith("merge-"))
-      or .pause_reason == "run_lock_held" or .pause_reason == "resume_ambiguous" or .stop == "coordinator_run"' >/dev/null 2>&1 && return 0
+      or .pause_reason == "run_lock_held" or .pause_reason == "resume_ambiguous" or .stop == "coordinator_run" or .stop == "same_session"' >/dev/null 2>&1 && return 0
   ns_cheap_held || return 0
   ns_cheap_write || { NS_RC="$rc0"; return 1; }
   return 0
@@ -3087,6 +3182,9 @@ ns_drain_result() {
   kind="$(st drain_kind)"; [ -n "$kind" ] || kind=first
   pr="$(ns_drain_pr)"
   [ -n "$pr" ] && [ "$pr" != null ] || { ns_err "drain-result: no PR for this drain — nothing written"; NS_RC=2; return 1; }
+  # the session reporting the drain drives the item to its close (GATE / CHECK OFF follow, no spawn): name it
+  # when the item's last driver line names another session (A→B→A, A back only for the report)
+  ns_driver_sid || return 1   # ss: the drain reporter
   if [ "$(rj "$r" no_terminal_block)" = true ]; then
     ns_drain_phase_sid || return 1   # the phase's tokens were spent: its ledger stays countable
     v="$(bash "$H" reconcile-item "$pr" running 2>/dev/null | tail -n 1)"
@@ -4222,7 +4320,8 @@ elif [ -n "$RESUME_DIR" ]; then
   # else pending (a parked tail's instruction) belongs to a previous pass — a fresh start
   # (a --cheap / --no-cheap given with it is kept for the answer call, as the ask's first call keeps it)
   if [ "$pending_do" = ask ] && [ "$(st next)" = resume ]; then
-    s0="$NS_STATE"; if ns_cheap_carry && [ "$NS_STATE" != "$s0" ]; then st_save || exit 1; fi
+    s0="$NS_STATE"; ns_cheap_carry; [ "$SAMESESS" = 1 ] && st_set flag_same_session true   # kept for the answer call
+    if [ "$NS_STATE" != "$s0" ]; then st_save || exit 1; fi
     printf '%s\n' "$pending"; exit 0
   fi
   ns_sid_ok "$SID" || ns_die2 "session_id_malformed — --session-id '$SID' is not a session id — nothing written"
@@ -4389,6 +4488,9 @@ if [ "$INLINE" = 1 ] && ns_lane && [ "$("$JQ" -r '.parallel // 0' "$ROOT/.superv
   exit 2
 fi
 if [ "$INLINE" = 1 ]; then st_set flag_inline_phases true; elif [ "$(st flag_inline_phases)" = true ]; then INLINE=1; fi
+# --same-session is per invocation: kept for this pass only (an AUT-RESUME / rebuild ask's answer call reaches PICK
+# without repeating it), consumed at `picked` (ns_ss_consume), gone with every fresh entry's reset; never ## Run Config
+if [ "$SAMESESS" = 1 ]; then st_set flag_same_session true; elif [ "$(st flag_same_session)" = true ]; then SAMESESS=1; fi
 # --cheap / --no-cheap outside a lane: written to ## Run Config — the durable record — under the run lock (see
 # THE DURABLE WRITE above: ns_cheap_prerelease / ns_cheap_persist); the request is kept for this tail too (an
 # AUT-RESUME ask, which writes no run file, is answered by a call that may not repeat it), and while unwritten
