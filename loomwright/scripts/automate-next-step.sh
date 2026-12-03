@@ -85,7 +85,8 @@
 #   ONE ITEM PER COORDINATOR SESSION: a sequential fresh-phase run never picks a DIFFERENT item in the session
 #   that drove the previous one to its close. P = the last `picked` item; closed = its `## Queue` row `- [x]`
 #   (a `# skipped:` / `# abandoned:` comment included — every close path writes that row); its coordinator
-#   session = the LAST `session_id <sid> (P) phase=driver` line. When P is closed, the next row N is not P, and
+#   session = the LAST `session_id <sid> (P) phase=driver` line (written whenever the last one names another
+#   session, so A→B→A ends naming A). When P is closed, the next row N is not P, and
 #   that sid is this call's --session-id, PICK prints `{"do":"done","status":"stopped","stop":"same_session",…}`
 #   — at `pick` before the lock and any write, or at `budget` when this call's RECONCILE closed P (the close-out
 #   stands, then the awaiting_go writes and the release) — unless `--same-session` is given: then ONE
@@ -169,8 +170,9 @@
 #               `<ts> picked <item>` line (no unchecked row ⇒ terminate), then RUN (fresh phases: `plan`)
 #   plan        fresh phases only: the Launch Pad phase spawn (`what: "launch pad phase"`); the pending
 #               briefs are snapshotted for the ls-diff fallback. Before each fresh spawn (plan, run, drain)
-#               the coordinator's own `session_id <--session-id> (<item>) phase=driver` line, once per
-#               session per item (`read-token-ledger.sh --per-item` counts that session's transcript)
+#               the coordinator's own `session_id <--session-id> (<item>) phase=driver` line (also on
+#               taking the DRAIN report), unless the item's last driver line already names it (A→B→A writes A twice; `read-token-ledger.sh
+#               --per-item` counts each session's transcript once)
 #   plan-result the Launch Pad report: `session_id <sid> (<item>) phase=launch-pad`, the LAUNCH_PAD_RESULT
 #               through validate-launch-pad-result.py --raw and /autonomous PLAN step 4's status mapping
 #               (+ the ls-diff fallback, the rubric-preservation check): saved ⇒ `launch-pad saved
@@ -2439,15 +2441,17 @@ ns_checkpoint_task() {
 # ================================================================================================
 ns_sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }   # one shell word, single-quoted
 ns_phase_sid_ok() { [[ "$SID" =~ ^[A-Za-z0-9_-]{1,128}$ ]]; }   # phase-launch's --coordinator-session charset
-# ns_driver_sid — fresh phases: this loop's OWN `session_id <SID> (<item>) phase=driver` line, once per
-# driver session per item, written before each phase spawn. The coordinator session spends tokens of its own
+# ns_driver_sid — fresh phases: this loop's OWN `session_id <SID> (<item>) phase=driver` line, written before
+# each phase spawn and on taking a DRAIN report (ns_drain_result) unless the item's LAST driver line already names SID (ns_ss_driver_sid — the same last-line
+# rule the one-item-per-session check reads, so A→B→A writes A again and the last line names the session that
+# drove the item to its close; a re-print in the same session writes nothing). The coordinator session spends tokens of its own
 # between the phases (the phase-wait relay, the bookkeeping, the gates, a fix-now re-drain) and
 # read-token-ledger.sh --per-item resolves an item's transcripts from these lines, so without it that session
 # went uncounted. --inline-phases writes none: there this session runs /autonomous itself, and its
 # run-record `session_id` line already resolves to it.
 ns_driver_sid() {
   ns_fresh && ns_phase_sid_ok || return 0
-  grep -qF " session_id $SID ($ITEM) phase=driver" < <(ns_section '## Progress') && return 0
+  [ "$(ns_ss_driver_sid "$ITEM")" = "$SID" ] && return 0
   ns_progress "$(ns_ts) session_id $SID ($ITEM) phase=driver"
 }
 # ns_phase_launch <phase> <prompt> — the runnable phase-launch line (launch authority only when known)
@@ -3178,6 +3182,9 @@ ns_drain_result() {
   kind="$(st drain_kind)"; [ -n "$kind" ] || kind=first
   pr="$(ns_drain_pr)"
   [ -n "$pr" ] && [ "$pr" != null ] || { ns_err "drain-result: no PR for this drain — nothing written"; NS_RC=2; return 1; }
+  # the session reporting the drain drives the item to its close (GATE / CHECK OFF follow, no spawn): name it
+  # when the item's last driver line names another session (A→B→A, A back only for the report)
+  ns_driver_sid || return 1   # ss: the drain reporter
   if [ "$(rj "$r" no_terminal_block)" = true ]; then
     ns_drain_phase_sid || return 1   # the phase's tokens were spent: its ledger stays countable
     v="$(bash "$H" reconcile-item "$pr" running 2>/dev/null | tail -n 1)"
