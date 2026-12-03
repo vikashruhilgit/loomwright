@@ -379,15 +379,23 @@ jq -R -s --arg us "$US" --arg plugin "$PLUGIN_NAME" --argjson rules "$PRIMARY_RU
 
 # ---------------------------------------------------------------------------------------------------
 # PINS_JQ — the ONE kernel-limit rule, as jq defs prepended to every jq program that applies it
-# (commands[] host_limits below, the registry shape check further down). No surface restates a token
-# list of its own. pins($script) over the token array `.`: the [flag, reason] pairs this invocation
-# needs; $script "" means a bare token with no script (a command's flag or subcommand).
+# (commands[] host_limit / host_limits below, the registry shape check further down). No surface
+# restates a token list of its own. pins($script) over the token array `.`: the [flag, reason] pairs
+# this invocation needs; $script "" means a bare token with no script (a command's flag or subcommand),
+# and "command:<name>" the whole command as an entry point (with no tokens).
+# The rule pins ENTRY POINTS where it can, not tokens: a run-lock.sh run is manual_only unless its
+# first argument is on the read-only allowlist (status, liveness, probe — none of them writes), and
+# /automate, the one command that executes the merge gate, is never_from_host in every mode (a bare or
+# --resume run reloads a run's mode from its sidecar, so a token pin cannot see an --auto-merge run).
 # ---------------------------------------------------------------------------------------------------
 PINS_JQ='
   def base: (split("/") | last // "") | ascii_downcase;
   def has_tok($t): any(.[]; ascii_downcase == $t);
   def pins($script):
-    [ (if has_tok("--force-unlock") then ["manual_only", "passes --force-unlock"] else empty end),
+    [ (if $script == "command:automate" then ["never_from_host", "executes the merge gate (/automate)"] else empty end),
+      (if has_tok("--force-unlock") then ["manual_only", "passes --force-unlock"] else empty end),
+      (if ($script | base) == "run-lock.sh" and ((.[0] // "" | ascii_downcase) | IN("status", "liveness", "probe") | not)
+       then ["manual_only", "changes the run lock (run-lock.sh \(.[0] // ""))"] else empty end),
       (if ($script | base) == "guard-backstop.sh" or has_tok("guard-backstop.sh")
        then ["manual_only", "restores protected files (guard-backstop.sh)"] else empty end),
       (if ($script | base) == "guard-arm.sh" or has_tok("guard-arm.sh")
@@ -409,9 +417,10 @@ PINS_JQ='
 #   subcommands: [a, b]  flags: [--a]      declared surface; each token must appear in the doc body
 #   effect_by: {key: class, ...}           per-mode class; key = a declared subcommand or flag, or
 #                                          `default` (the bare invocation); never above `effect`
-# Published, not declared: host_limits {token: never_from_host | manual_only} — each declared flag or
-# subcommand the one kernel-limit rule (PINS_JQ) pins, run per single token with no script;
-# never_from_host wins when both apply; {} when none.
+# Published, not declared: host_limit never_from_host | manual_only | null — the one kernel-limit rule
+# (PINS_JQ) run over the whole command as an entry point (`command:<name>`, no tokens); and
+# host_limits {token: never_from_host | manual_only} — each declared flag or subcommand the same rule
+# pins, run per single token with no script, {} when none. never_from_host wins when both apply.
 # Lists and the map are YAML flow style on ONE line. Fail-CLOSED: a missing required key, an off-enum
 # value, a value in another form, an undeclared effect_by key, an effect_by class above `effect`, or a
 # declared subcommand/flag the command's doc never mentions exits 1 naming the file.
@@ -487,15 +496,16 @@ $flags"; } \
 done < <(sorted_glob "$ROOT/commands" '*.md')
 jq -R -s --arg us "$US" "$PINS_JQ"'
   def csv: split(",") | map(select(length > 0));
+  def limit: map(.[0]) | if index("never_from_host") then "never_from_host"
+                           elif index("manual_only") then "manual_only" else null end;
   def host_limits: reduce (.subcommands + .flags)[] as $t ({};
-    ([$t] | pins("") | map(.[0])) as $f
-    | if ($f | index("never_from_host")) then .[$t] = "never_from_host"
-      elif ($f | index("manual_only")) then .[$t] = "manual_only" else . end);
+    ([$t] | pins("") | limit) as $l | if $l == null then . else .[$t] = $l end);
   split("\n") | map(select(length > 0) | split($us)
   | {name: .[0], description: (if (.[1] // "") == "" then null else .[1] end),
      effect: .[2], needs: (.[3] | csv | unique), exclusive: (.[4] == "true"),
      subcommands: (.[5] | csv | unique), flags: (.[6] | csv | unique),
      effect_by: (.[7] | csv | map(capture("^(?<k>[^=]+)=(?<v>.*)$") | {key: .k, value: .v}) | from_entries)}
+  | .name as $n | .host_limit = ([] | pins("command:" + $n) | limit)
   | .host_limits = host_limits)
   | sort_by(.name)' \
   "$tmpd/commands.tsv" > "$tmpd/commands.json" || exit 1
@@ -525,9 +535,10 @@ jq -R -s --arg us "$US" "$PINS_JQ"'
 # the subcommand; a free-text `{answer}` sits only right after a value-taking flag, as that flag's
 # value. A script path is `scripts/` plus plain path segments (no `.` or `..` segment).
 # Kernel limits are pinned here by ONE rule (`pins`, PINS_JQ above) applied to every invocation the
-# registry can describe, over its script and EVERY token it can carry: passing --force-unlock or running
-# guard-backstop.sh or guard-arm.sh needs manual_only; running gate-eval, --merge-parked, --auto-merge or
-# automate-next-step.sh (the step driver that reaches the merge gate) needs never_from_host. An action
+# registry can describe, over its script and EVERY token it can carry: passing --force-unlock, running
+# guard-backstop.sh or guard-arm.sh, or running run-lock.sh with a first argument outside its read-only
+# allowlist (status, liveness, probe) needs manual_only; running gate-eval, --merge-parked, --auto-merge
+# or automate-next-step.sh (the step driver that reaches the merge gate) needs never_from_host. An action
 # must carry the flag its pins name; a report or a signal has no such flag, so ANY pin on it — or a
 # report passing --confirm — is refused outright. A signal resolves to a command or an action, never to
 # a script, and never to an action that is never_from_host or manual_only (only the owner runs those).
@@ -746,6 +757,14 @@ while IFS="$US" read -r id report field ftype kind ref args; do
       # /automate reaches the merge gate (a resumed --auto-merge run re-enters it): never a signal's to start
       [ "$(jq -r '.exclusive' <<<"$cj")" != true ] \
         || reg_fail "signal $id: resolves to /$ref, an exclusive run (it owns the checkout and may reach the merge gate); only the owner starts it"
+      # a command the pin rule limits — as a whole (host_limit) or in a flag/subcommand the signal
+      # passes (host_limits) — is the owner's to start, whatever its exclusive flag says
+      lim="$(jq -r '.host_limit // ""' <<<"$cj")"
+      [ -z "$lim" ] || reg_fail "signal $id: resolves to /$ref, which is $lim; only the owner starts it"
+      for a in $(printf '%s' "$args" | tr ',' ' '); do
+        lim="$(jq -r --arg a "$a" '.host_limits[$a] // ""' <<<"$cj")"
+        [ -z "$lim" ] || reg_fail "signal $id: resolves to /$ref $a, which is $lim; only the owner starts it"
+      done
       for a in $(printf '%s' "$args" | tr ',' ' '); do
         jq -e --arg a "$a" '(.flags + .subcommands) | index($a)' <<<"$cj" >/dev/null \
           || reg_fail "signal $id: '$a' is not a declared flag or subcommand of /$ref"

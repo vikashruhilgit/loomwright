@@ -30,7 +30,9 @@
 #   (X)   fail-CLOSED: the index naming a different current schema_version than the split file => exit 1
 #   (CD)  command detail pins: the exclusive set, /automate outward, /backlog per-mode effect_by, sorted
 #         subcommands, no effect_by above effect, empty flags/effect_by published as []/{}; host_limits
-#         (only /automate's --auto-merge/--merge-parked pinned; a newly declared pinned flag reaches it)
+#         (only /automate's --auto-merge/--merge-parked pinned; a newly declared pinned flag reaches it);
+#         host_limit, the whole command as an entry point (the full map: /automate never_from_host,
+#         every other command null — /autonomous and /supervisor never merge)
 #   (CF)  command frontmatter fails CLOSED — one mutant of the real tree per path (missing/off-enum key,
 #         non-list needs, bad needs entry, undocumented flag/subcommand, undeclared or too-high effect_by);
 #         a flag documented only in a split part is accepted
@@ -46,7 +48,10 @@
 #         value-taking flag's slot, a token holding a space/comma/`=`, a non-flag requires entry, a `..`
 #         script path, any run of automate-next-step.sh or guard-arm.sh, a signal resolving to a script
 #         (merge, restore, force-unlock, any), to a never_from_host or manual_only action, or passing
-#         --auto-merge / --merge-parked, a report carrying a pin or --confirm
+#         --auto-merge / --merge-parked, a report carrying a pin or --confirm; run-lock.sh pinned as an
+#         entry point (a host-pressable `release --owner {answer}` with no --force-unlock and a report
+#         running `release` refused; a `status` action stays accepted — positive control); a signal to
+#         /automate --resume refused by its host_limit even with automate.md mutated to exclusive: false
 #   (M)   mutation control: delete an agent in a fixture copy => mutant VALID (non-empty, differs) and
 #         --check exits 1 with exactly ONE line telling the developer what to run
 #   (O)   --check composes with --out FILE: compares against FILE (match => 0; differ => 1, ONE line),
@@ -528,6 +533,15 @@ if [ "$(q '.commands[] | select(.name == "automate") | .host_limits' -c)" = '{"-
    && [ "$(q '[.commands[] | select(has("host_limits") | not)] | length')" = 0 ]; then
   ok "(CD) host_limits: /automate --auto-merge and --merge-parked are never_from_host; every other command publishes {}"
 else no "(CD) host_limits = $(q '[.commands[] | select(.host_limits != {}) | {name, host_limits}]' -c)"; fi
+# host_limit: the same rule over each COMMAND as an entry point. /automate executes the merge gate (a
+# bare or --resume run reloads --auto-merge from its sidecar), so it is never_from_host as a whole;
+# /autonomous and /supervisor never merge, so every other command is null. The whole map is pinned.
+want_hl="$(jq -c -n --argjson names "$(q '[.commands[].name]' -c)" \
+  '[$names[] | {(.): (if . == "automate" then "never_from_host" else null end)}] | add')"
+if [ "$(q '[.commands[] | select(has("host_limit")) | {(.name): .host_limit}] | add' -c)" = "$want_hl" ] \
+   && [ "$(q '.commands | length')" -gt 1 ]; then
+  ok "(CD) host_limit: /automate is never_from_host as a whole; every other command (autonomous, supervisor included) is null"
+else no "(CD) host_limit = $(q '[.commands[] | {(.name): .host_limit}] | add' -c)"; fi
 # A pinned flag a command newly declares reaches its host_limits (mutant: janitor declares the
 # --force-unlock its doc already documents).
 if fm_mutant "$tmp/cd1" janitor.md 's/^flags: \[--report, /flags: [--force-unlock, --report, /'; then
@@ -677,6 +691,30 @@ reg_mutant "$tmp/rs33" '(.signals[] | select(.id == "janitor-actionable") | .res
 # guard-arm.sh disarms the test-integrity guard: the pin fires in the shape check, before any file check
 reg_mutant "$tmp/rs34" '(.actions[] | select(.id == "guard-restore")) |= (.script = "scripts/guard-arm.sh" | .args = ["disarm-session"] | .manual_only = false)' \
   && fx_fails "(RS) a host-pressable run of guard-arm.sh (disarms the test-integrity guard) fails closed" "$tmp/rs34" "action guard-restore: disarms the test-integrity guard \(guard-arm.sh\), so it must be manual_only"
+# run-lock.sh is pinned as an ENTRY POINT: anything but its read-only status/liveness/probe changes the
+# lock, so a release with no --force-unlock token (it breaks a live lock by its public owner label) is
+# refused for a host-pressable action and for a report (its owner value `label` is a word run-lock.sh
+# holds, so nothing but the pin refuses it); a read-only status action stays accepted.
+reg_mutant "$tmp/rs35" '.actions += [{id: "lock-release", script: "scripts/run-lock.sh", args: ["release", "--owner", "{answer}"],
+    answer: {text: "owner label"}, refuses: ["x"], effect: "local-write", owner_answer_required: true,
+    manual_only: false, never_from_host: false, takes: null}]' \
+  && fx_fails "(RS) a host-pressable run-lock.sh release (no --force-unlock token) fails closed" "$tmp/rs35" "action lock-release: changes the run lock \(run-lock.sh release\), so it must be manual_only"
+reg_mutant "$tmp/rs36" '(.reports[] | select(.id == "backlog")) |= (.script = "scripts/run-lock.sh" | .args = ["release", "--owner", "label"])' \
+  && fx_fails "(RS) a report running run-lock.sh release fails closed" "$tmp/rs36" "report backlog: changes the run lock \(run-lock.sh release\); a report has no manual_only flag"
+if reg_mutant "$tmp/rs37" '.actions += [{id: "lock-status", script: "scripts/run-lock.sh", args: ["status"], answer: null,
+    refuses: ["x"], effect: "read", owner_answer_required: false, manual_only: false, never_from_host: false, takes: null}]'; then
+  if bash "$SUT" --root "$tmp/rs37" --out "$tmp/rs37.out.json" 2>"$tmp/rs37.err" >/dev/null \
+     && [ "$(jq -r '.actions[] | select(.id == "lock-status") | .manual_only' "$tmp/rs37.out.json")" = false ]; then
+    ok "(RS) positive control: a host-pressable run-lock.sh status action (read-only allowlist) is accepted"
+  else no "(RS) run-lock.sh status action refused: $(head -c 300 "$tmp/rs37.err")"; fi
+fi
+# /automate is limited as a whole (host_limit), so a signal may not start it even when its exclusive
+# flag is (wrongly) false: the refusal does not hang on that hand-set key.
+if fm_mutant "$tmp/rs38" automate.md 's/^exclusive: true$/exclusive: false/'; then
+  jq '(.signals[] | select(.id == "merged-but-unstamped") | .resolved_by) = {kind: "command", ref: "automate", args: ["--resume"]}' \
+    "$PLUGIN/docs/host-surfaces.json" > "$tmp/rs38/docs/host-surfaces.json"
+  fx_fails "(RS) a signal resuming a non-exclusive /automate fails closed by its host_limit" "$tmp/rs38" "signal merged-but-unstamped: resolves to /automate, which is never_from_host; only the owner starts it"
+fi
 reg_mutant "$tmp/rs23" '(.signals[] | select(.id == "merged-but-unstamped") | .resolved_by) = {kind: "command", ref: "automate", args: ["--resume"]}' \
   && fx_fails "(RS) a signal resuming /automate fails closed (a resumed --auto-merge run re-enters the merge gate)" "$tmp/rs23" "signal merged-but-unstamped: resolves to /automate, an exclusive run"
 reg_mutant "$tmp/rs24" '(.signals[] | select(.id == "merged-but-unstamped") | .resolved_by) = {kind: "command", ref: "automate", args: []}' \
