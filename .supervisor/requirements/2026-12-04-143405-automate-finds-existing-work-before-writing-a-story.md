@@ -78,12 +78,12 @@ none
 ## Touches
 loomwright/scripts/automate-helpers.d/intake.sh
 loomwright/scripts/automate-helpers.sh
-loomwright/scripts/fixtures/automate-helpers-help
-loomwright/scripts/test-automate-helpers.d
+loomwright/scripts/fixtures/automate-helpers-help/intake.golden
+loomwright/scripts/test-automate-helpers.d/21-intake-lookup.sh
 loomwright/scripts/lane-policy.sh
 loomwright/scripts/test-lane-policy.sh
 loomwright/skills/automate-loop/intake.md
 loomwright/commands/automate.md
 loomwright/docs/LANE_GATES.md
 loomwright/docs/ARCHITECTURE_CONTRACTS.md
-changelog.d
+changelog.d/automate-intake-lookup.md

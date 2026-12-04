@@ -88,13 +88,13 @@ loomwright/scripts/automate-helpers.d/config.sh
 loomwright/scripts/automate-helpers.sh
 loomwright/scripts/automate-next-step.sh
 loomwright/scripts/classify-risk.sh
-loomwright/scripts/fixtures/automate-helpers-help
-loomwright/scripts/test-automate-helpers.d
-loomwright/scripts/test-automate-next-step.d
+loomwright/scripts/fixtures/automate-helpers-help/right-size.golden
+loomwright/scripts/test-automate-helpers.d/22-tier.sh
+loomwright/scripts/test-automate-next-step.d/19-tier-route.sh
 loomwright/skills/automate-loop/per-item-loop.md
 loomwright/skills/automate-loop/run-file.md
 loomwright/skills/automate-loop/intake.md
 loomwright/commands/automate.md
 loomwright/docs/result-schemas/automate-run.md
 loomwright/agents/supervisor.md
-changelog.d
+changelog.d/automate-tier-routing.md
