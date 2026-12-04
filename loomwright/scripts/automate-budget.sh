@@ -144,7 +144,7 @@ if [ -n "$SWITCH" ] && [ "${!SWITCH:-}" = off ]; then
 fi
 
 # ---- no budget source configured: no CLI call at all (the kill switch's form) ----------------------------
-if bash "$SHIM" configured 2>/dev/null </dev/null | grep -qm1 '^configured=no'; then
+if grep -qm1 '^configured=no' < <(bash "$SHIM" configured 2>/dev/null </dev/null); then
   OFF_LINE="budget: off (no budget source configured)"
   grep -qF -- " $OFF_LINE" < <(awk '/^## /{ s = ($0 == "## Progress"); next } s' "$RF" 2>/dev/null) || progress "$OFF_LINE"
   finish off "$MAX"
