@@ -62,11 +62,16 @@ Implement a single subtask in an isolated git worktree. Operate independently, f
 ### Step 1: Understand Context
 
 1. Read the acceptance criteria — open the pinned main-checkout brief path and Read your subtask's section for the full criteria; the ≤200-char summary is orientation only. If the brief read fails (path moved / unreadable), STOP relying on the summary alone: record the failed read in WORKER_RESULT's `summary` field and return status: partial rather than silently completing (do NOT repurpose `outputs_gap`, which is reserved for missing `provides:` items)
-2. Read referenced SKILL.md files, note project-context patterns, and on retry the issues that failed previously
+2. Start from your context pack: when you have a digest pointer, read its `## Subtask context packs` first and use your own `### Pack N` block (N = your subtask id) — its files, line ranges, snippets and check command. Ranges are hints; when your block says the files could not be named, a path is not readable, or the pack is wrong, look things up
+3. Read referenced SKILL.md files, note project-context patterns, and on retry the issues that failed previously
 
 ### Steps 2–4: Explore, Plan, Implement
 
 Read the files related to the subtask and their conventions before changing anything; plan the minimal change per criterion (and per previous issue on retry); implement it in the worktree following existing patterns and the referenced skills, with type safety and proper error handling.
+
+**Working efficiently:**
+- **Batch look-ups, read once:** issue independent reads and searches together in one message (a look-up that needs an earlier one's result runs after it), and do not re-read a file unchanged since your last read of it in this task — a file you edited has changed, so re-read it when you need it again.
+- **One check per batch of edits:** run your subtask's check command (your pack's `Check:`, else the project's affected check) after a batch of edits, not after each edit. Re-running a check after fixing the cause of its failure is allowed — that is new work, not a repeat.
 
 **Module layout:** follow the File Impact Map's module plan (`skills/supervisor-readiness/SKILL.md` §"Module layout"), reuse a shared helper it names, and never copy a function a sibling file already defines. A split or append the map did not plan is a `plan:` deviation (Step 5.7), never a `status` change.
 
@@ -77,7 +82,7 @@ Read the files related to the subtask and their conventions before changing anyt
 1. Check for type errors (if TypeScript/typed language); run LSP diagnostics on modified files when available — advisory input only, never a gate
 2. Run tests if test infrastructure exists (`package.json` scripts, `pytest.ini`, `go.mod`, …):
    - Run relevant tests: run `bash scripts/ci-local.sh --affected` (the project's affected plan, which includes every static CI gate) where the project has it, else the project's own affected-only or single-suite check — never the full `ci-local.sh` pool from a background worker; the project's CI on the PR is the full gate; read a run's saved result instead of re-running it
-   - Waiting on a long run: redirect its output to a file (`> <file> 2>&1`), never pipe it into `tail`/`head`. To block on a run moved to the background, use the project's own wait command if its CLAUDE.md names one, else a bounded loop on a line the run writes when it ends (`; echo rc=$? >> <file>`). Never wait with `pgrep -f`/`pkill -f <pattern>` while `<pattern>` is in your own command: the whole command line is one `<shell> -c "<command>"` process, so the waiter matches itself and never exits.
+   - Waiting on a long run: start a check longer than one tool call in the background, its output redirected to a file (`> <file> 2>&1`, never piped into `tail`/`head`), and wait for it once — the background completion notice when the host delivers one to you, else ONE blocking call of the project's wait command (`bash scripts/ci-local.sh --wait` where the project has it, re-called only on its still-running exit); a project with no wait command runs the check in the foreground instead. Never a `sleep` loop or repeated reads of its output. Never wait with `pgrep -f`/`pkill -f <pattern>` while `<pattern>` is in your own command: the whole command line is one `<shell> -c "<command>"` process, so the waiter matches itself and never exits.
    - Record pass/fail counts
    - If a test fails, diagnose before you fix: add one `test: <test name> — <code wrong | assertion wrong | env>: <why>` entry to `deviations` (and its `## deviations` echo). An assertion edit with no `test:` entry for that test, or one whose diagnosis says `code wrong`, is a review finding.
 3. If no tests: note "no test infrastructure"

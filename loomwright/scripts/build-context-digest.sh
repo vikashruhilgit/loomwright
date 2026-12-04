@@ -33,6 +33,18 @@
 #
 # OUTPUT FORMAT
 #   # Context Digest — <brief title, or its basename>
+#   ## Subtask context packs                  (emitted FIRST and budgeted FIRST: one `Pack N` H3 block
+#                                                per subtask id in the brief's Subtask Structure table,
+#                                                rendered from the brief's `## Context Pack` section —
+#                                                format: skills/supervisor-readiness/SKILL.md
+#                                                §"Context Pack". Each block names the subtask's check
+#                                                command and, per path entry, the path, its line range,
+#                                                why it matters and a snippet of at most 3 lines read
+#                                                from THIS checkout. A path that is absolute, has a `..`
+#                                                segment, is missing, escapes the checkout through a
+#                                                symlink, or whose range is outside the file renders
+#                                                "not readable at build time" and no snippet. The
+#                                                check command is rendered, NEVER executed.)
 #   ## File Impact Map                        (verbatim `## File Impact Map` when the brief has one
 #                                                — measured 10/73 briefs; the other 63 fall back to
 #                                                the brief's `## Subtask Structure` table (72/73) +
@@ -226,10 +238,13 @@ case "$UNMATCHED_FENCE_LINE" in ''|*[!0-9]*) UNMATCHED_FENCE_LINE=0 ;; esac
 [ "$UNMATCHED_FENCE_LINE" -gt 0 ] && \
   err "brief has an unclosed code fence at line ${UNMATCHED_FENCE_LINE} — ignoring it so later headings stay visible"
 
+# Optional $2 = 1 (NESTED mode): a heading DEEPER than the matched one is section content, not
+# the end of the section — used for `## Context Pack`, whose per-subtask entries are H3 headings.
+# Every other caller omits $2 and keeps the stop-at-any-heading behaviour above.
 extract_section() {
   awk -v want="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" \
-      -v badfence="$UNMATCHED_FENCE_LINE" '
-    BEGIN { on = 0; infence = 0 }
+      -v badfence="$UNMATCHED_FENCE_LINE" -v nested="${2:-0}" '
+    BEGIN { on = 0; infence = 0; ondepth = 0 }
     {
       line = $0
       if (line ~ /^(```|~~~)/) {
@@ -242,6 +257,9 @@ extract_section() {
       }
       if (!infence && match(line, /^#{1,4}[ \t]+/)) {
         heading = substr(line, RLENGTH + 1)
+        depth = 0
+        while (substr(line, depth + 1, 1) == "#") depth++
+        if (on && nested == 1 && depth > ondepth) { print; next }
         # Strip a leading section NUMBER ("## 5. File Impact Map" -> "File Impact Map").
         # The prefix test below is index()==1, so an unstripped "5. " never matches and the
         # WHOLE digest comes back `_(none found)_` -- measured on
@@ -264,7 +282,7 @@ extract_section() {
         # it is what absorbs the trailing-qualifier drift this builder exists to tolerate.
         if (index(htl, want) == 1) {
           rest = substr(htl, length(want) + 1)
-          if (rest == "" || rest !~ /^[a-z0-9]/) { on = 1; next }
+          if (rest == "" || rest !~ /^[a-z0-9]/) { on = 1; ondepth = depth; next }
         }
         next
       }
@@ -428,6 +446,132 @@ TITLE="$(grep -m1 -E '^# ' "$BRIEF_FILE" 2>/dev/null | sed -E 's/^#[[:space:]]*/
 [ -n "$TITLE" ] || TITLE="$( [ -n "$BRIEF_ARG" ] && [ "$BRIEF_ARG" != "-" ] && basename "$BRIEF_ARG" || echo "context digest" )"
 
 # ---------------------------------------------------------------------------
+# 6. Subtask context packs — one block per subtask id in the Subtask Structure table, rendered
+#    from the brief's `## Context Pack` section (format owned by skills/supervisor-readiness/
+#    SKILL.md §"Context Pack"). Emitted and budgeted FIRST: it is the worker's starting point.
+#    The ids come from the TABLE, not from the pack entries, so a subtask Launch Pad wrote no
+#    entry for still gets a block that tells its worker to look things up.
+# ---------------------------------------------------------------------------
+# clip_words <text> <bytes> -> <text> cut at the last ASCII space within <bytes>. Byte-wise (C
+# locale), so a cut landing inside a multi-byte character drops the whole partial word and
+# never leaves a split character behind. Shared by `clip` below and the pack snippets.
+clip_words() { printf '%s' "$1" | head -c "$2" | env LC_ALL=C sed 's/[^ ]*$//' 2>/dev/null || true; }
+
+PACK_ANCHOR='### Pack'
+PACK_SNIPPET_LINES=3
+PACK_SNIPPET_LINE_MAX=160
+_ROOT_PHYS="$(pwd -P 2>/dev/null || pwd)"
+
+# pack_readable <path> <start> <end> -> exit 0 when the snippet may be read; sets PACK_NLINES.
+# Refuses an absolute path, a `..` segment, a missing / unreadable / symlinked file, a file
+# whose directory resolves outside this checkout, and a range outside the file. Reads only.
+pack_readable() {
+  PACK_NLINES=0
+  case "$1" in ''|/*) return 1 ;; esac
+  case "/$1/" in */../*) return 1 ;; esac
+  [ -f "$1" ] && [ -r "$1" ] && [ ! -L "$1" ] || return 1
+  _pr_dir="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)" || return 1
+  case "$_pr_dir/" in "$_ROOT_PHYS"/*) ;; *) return 1 ;; esac
+  [ -z "$2" ] && return 0
+  PACK_NLINES="$(awk 'END { print NR }' "$1" 2>/dev/null)"
+  case "$PACK_NLINES" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$2" -ge 1 ] && [ "$3" -ge "$2" ] && [ "$2" -le "$PACK_NLINES" ] || return 1
+  return 0
+}
+
+# pack_snippet <path> <start> <end> -> at most PACK_SNIPPET_LINES lines from <start>, each
+# prefixed `  > ` and clipped to PACK_SNIPPET_LINE_MAX bytes on a word boundary. Prints nothing
+# when the lines are not valid UTF-8 (the digest must stay valid UTF-8).
+pack_snippet() {
+  _ps_n=$(( $3 - $2 + 1 ))
+  [ "$_ps_n" -gt "$PACK_SNIPPET_LINES" ] && _ps_n="$PACK_SNIPPET_LINES"
+  [ "$_ps_n" -ge 1 ] || return 0
+  _ps_txt="$(sed -n "$2,$(( $2 + _ps_n - 1 ))p" "$1" 2>/dev/null | tr -d '\r\000')"
+  if command -v iconv >/dev/null 2>&1; then
+    printf '%s' "$_ps_txt" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 || return 0
+  fi
+  printf '%s\n' "$_ps_txt" | while IFS= read -r _ps_line; do
+    if [ "$(blen "$_ps_line")" -gt "$PACK_SNIPPET_LINE_MAX" ]; then
+      _ps_line="$(clip_words "$_ps_line" "$PACK_SNIPPET_LINE_MAX")"
+      _ps_line="${_ps_line% } …"
+    fi
+    printf '  > %s\n' "$_ps_line"
+  done
+}
+
+# pack_block <id> -> the lines under the brief's pack heading for <id>, up to the next heading.
+pack_block() {
+  awk -v anchor="$PACK_ANCHOR" -v want="$1" '
+    index($0, anchor) == 1 && substr($0, length(anchor) + 1) ~ /^[ \t]/ {
+      id = substr($0, length(anchor) + 1); sub(/^[ \t]+/, "", id); sub(/[^0-9A-Za-z].*$/, "", id)
+      on = (id == want && !done); if (on) done = 1; next
+    }
+    /^#/ { on = 0; next }
+    on { print }
+  ' "$WORKDIR/context-pack.md" 2>/dev/null
+}
+
+# render_pack <id> -> the digest block for one subtask.
+render_pack() {
+  _rp_blk="$(pack_block "$1")"
+  _rp_check=""; _rp_unnamed=0; _rp_paths=""
+  _re_check='^[-*][[:space:]]+[Cc]heck:[[:space:]]*(.*)$'
+  _re_unnamed='^[-*][[:space:]]+[Ff]iles:[[:space:]]*unnamed'
+  _re_item='^[-*][[:space:]]+(.+)$'
+  while IFS= read -r _rp_line; do
+    _rp_line="${_rp_line%$'\r'}"
+    if [[ "$_rp_line" =~ $_re_check ]]; then
+      [ -z "$_rp_check" ] && _rp_check="${BASH_REMATCH[1]}"
+    elif [[ "$_rp_line" =~ $_re_unnamed ]]; then
+      _rp_unnamed=1
+    elif [[ "$_rp_line" =~ $_re_item ]]; then
+      _rp_paths="${_rp_paths}${BASH_REMATCH[1]}
+"
+    fi
+  done <<EOF
+$_rp_blk
+EOF
+  _rp_check="${_rp_check%"${_rp_check##*[![:space:]]}"}"
+  case "$_rp_check" in \`*\`) _rp_check="${_rp_check#\`}"; _rp_check="${_rp_check%\`}" ;; esac
+  if [ -n "$_rp_check" ]; then _rp_chk_txt="\`$_rp_check\`"
+  else _rp_chk_txt="_no check command named — use the project's affected check_"; fi
+
+  printf '%s %s\n' "$PACK_ANCHOR" "$1"
+  printf -- '- **Check:** %s\n' "$_rp_chk_txt"
+  if [ "$_rp_unnamed" -eq 1 ] || [ -z "$_rp_paths" ]; then
+    printf "_files could not be named — look things up (brief's Subtask %s section, File Impact Map)_\n" "$1"
+    return 0
+  fi
+  # At most 9 digits per bound, so the arithmetic below can never overflow; a longer number
+  # leaves the whole entry as a path, which then renders as not readable.
+  _re_range='^(.+):([0-9]{1,9})(-([0-9]{1,9}))?$'
+  while IFS= read -r _rp_item; do
+    [ -n "$_rp_item" ] || continue
+    _rp_loc="${_rp_item%% — *}"
+    if [ "$_rp_loc" = "$_rp_item" ]; then _rp_why=""; else _rp_why=" — ${_rp_item#* — }"; fi
+    _rp_loc="$(printf '%s' "$_rp_loc" | tr -d '`' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+    _rp_path="$_rp_loc"; _rp_start=""; _rp_end=""; _rp_range=""
+    if [[ "$_rp_loc" =~ $_re_range ]]; then
+      _rp_path="${BASH_REMATCH[1]}"
+      _rp_start=$(( 10#${BASH_REMATCH[2]} ))
+      if [ -n "${BASH_REMATCH[4]:-}" ]; then _rp_end=$(( 10#${BASH_REMATCH[4]} )); else _rp_end="$_rp_start"; fi
+      _rp_range=":${_rp_start}-${_rp_end}"
+      [ "$_rp_start" = "$_rp_end" ] && _rp_range=":${_rp_start}"
+    fi
+    if pack_readable "$_rp_path" "$_rp_start" "$_rp_end"; then
+      printf -- '- `%s%s`%s\n' "$_rp_path" "$_rp_range" "$_rp_why"
+      [ -n "$_rp_start" ] && pack_snippet "$_rp_path" "$_rp_start" "$_rp_end"
+    else
+      printf -- '- `%s%s`%s — not readable at build time; look it up\n' "$_rp_path" "$_rp_range" "$_rp_why"
+    fi
+  done <<EOF
+$_rp_paths
+EOF
+  return 0
+}
+# (The pack section itself is rendered just before budget allocation, once `blen` exists.)
+
+# ---------------------------------------------------------------------------
 # Assemble + cap + atomic write.
 # ---------------------------------------------------------------------------
 CONTENT="$WORKDIR/content"
@@ -459,7 +603,7 @@ TRUNC_NOTE="$TRUNC_NOTE_LONG"
 # followed by the per-section truncation marker. Never emits a partial trailing line.
 #
 # <budget> is a CONTENT budget and deliberately EXCLUDES the marker: OVERHEAD below
-# already reserves `5 * ${#TRUNC_NOTE}` outside the pool, once per possible section, so
+# already reserves `6 * $(blen "$TRUNC_NOTE")` outside the pool, once per possible section, so
 # subtracting the marker again here would double-charge it. That double-charge is not
 # cosmetic -- it is what turned a section granted a small-but-real budget into a bare
 # marker with zero content (room went negative and clamped to 0), which is the
@@ -489,7 +633,7 @@ clip() {
     # clipping mid-line at the last SPACE within the budget. That is still UTF-8 safe by
     # construction: the cut lands on an ASCII space, never inside a multi-byte sequence.
     if [ -z "$_c_kept" ]; then
-      _c_kept="$(printf '%s' "$_c_body" | head -c "$_c_budget" | sed 's/[^ ]*$//' 2>/dev/null || true)"
+      _c_kept="$(clip_words "$_c_body" "$_c_budget")"
       # Strip the trailing space run so the marker does not read as part of the clipped text.
       _c_kept="${_c_kept% }"
     fi
@@ -501,8 +645,8 @@ clip() {
 CROSS_LANE_EXPLAINER_FULL='_provides / requires / lanes / external_requires together, verbatim from the brief — this IS the producer/consumer + lane-ownership data; lane-collision logic is NOT re-derived here (see skills/supervisor-readiness/SKILL.md §"Lane Declaration Schema")._'
 CROSS_LANE_EXPLAINER="$CROSS_LANE_EXPLAINER_FULL"
 
-# Fixed overhead: title, generated line, five headings, the cross-lane explainer,
-# blank lines, and headroom for the five possible per-section markers.
+# Fixed overhead: title, generated line, six headings, the cross-lane explainer,
+# blank lines, and headroom for the six possible per-section markers.
 # DERIVED, not guessed. `260` was a hand-estimated constant and it was ~21 bytes SHORT of the
 # real frame (title line + generated line + five headings + their blank lines), which is what
 # actually produced the one measured cap overshoot -- the whole-file backstop then fired and
@@ -511,7 +655,8 @@ CROSS_LANE_EXPLAINER="$CROSS_LANE_EXPLAINER_FULL"
 # frame is measured from THE SAME literal strings the emit block below prints. `_FRAME_HEADINGS`
 # is asserted against those printfs by scripts/test-context-digest.sh, so a reworded heading
 # cannot silently desynchronize the two.
-_FRAME_HEADINGS='## File Impact Map
+_FRAME_HEADINGS='## Subtask context packs
+## File Impact Map
 ## Interfaces touched
 ## Conventions
 ## Sibling-subtask summary
@@ -522,10 +667,10 @@ _FRAME_HEADINGS='## File Impact Map
 _FRAME_TITLE_LIT='# Context Digest — '
 _FRAME_GEN_LIT='_Generated 0000-00-00T00:00:00Z — bounded, pointer-handed to every worker on this job. Read only the sections you need._'
 compute_pool() {
-  # 5 headings x (2 newlines after + 1 section-trailing newline + 1 clip newline) = 20 bytes,
+  # 6 headings x (2 newlines after + 1 section-trailing newline + 1 clip newline) = 24 bytes,
   # + 2 newlines after the title line, + 2 after the generated line.
-  _frame=$(( $(blen "$_FRAME_HEADINGS") + $(blen "$_FRAME_TITLE_LIT") + $(blen "$_FRAME_GEN_LIT") + 20 + 4 ))
-  OVERHEAD=$(( _frame + $(blen "$TITLE") + $(blen "$CROSS_LANE_EXPLAINER") + 5 * $(blen "$TRUNC_NOTE") ))
+  _frame=$(( $(blen "$_FRAME_HEADINGS") + $(blen "$_FRAME_TITLE_LIT") + $(blen "$_FRAME_GEN_LIT") + 24 + 4 ))
+  OVERHEAD=$(( _frame + $(blen "$TITLE") + $(blen "$CROSS_LANE_EXPLAINER") + 6 * $(blen "$TRUNC_NOTE") ))
   POOL=$(( MAX - OVERHEAD ))
   [ "$POOL" -lt 0 ] && POOL=0
 }
@@ -550,14 +695,14 @@ compute_pool
 # undefined; the spawn contracts all say "proceed without it") -- a contentless one
 # claims to carry analysis it does not have.
 # ---------------------------------------------------------------------------
-# The floor is DERIVED, not guessed: five sections each need at least one useful line, so the
-# minimum fundable pool is `5 * _FLOOR_MIN_USEFUL`. The old pair (`_CONTENT_FLOOR=300` shrink
+# The floor is DERIVED, not guessed: six sections each need at least one useful line, so the
+# minimum fundable pool is `6 * _FLOOR_MIN_USEFUL`. The old pair (`_CONTENT_FLOOR=300` shrink
 # trigger + a bare `POOL < 1` refusal) let tier 2's overhead shrink push POOL just above zero,
 # after which tier 3 happily wrote a digest whose sections were ALL bare markers — measured at
 # --max-chars 700/800/900: 4 of 5 sections contentless, the exact output tier 3 exists to refuse.
 # Tying both thresholds to the same constant closes that window by construction.
 _FLOOR_MIN_USEFUL=80
-_CONTENT_FLOOR=$(( 5 * _FLOOR_MIN_USEFUL ))
+_CONTENT_FLOOR=$(( 6 * _FLOOR_MIN_USEFUL ))
 if [ "$POOL" -lt "$_CONTENT_FLOOR" ]; then
   TRUNC_NOTE="$TRUNC_NOTE_SHORT"
   CROSS_LANE_EXPLAINER=""
@@ -607,33 +752,55 @@ top_up() {
   eval "$_u_out=\$(( _u_have + _u_want ))"
 }
 
-# Priority order (highest first). File Impact Map is intentionally LAST.
+# The pack section reads snippets from disk, so it is rendered here, once `blen` exists.
+PACKS=""
+_PACK_SECTION="$(extract_section "context pack" 1)"
+if [ -n "$_PACK_SECTION" ]; then
+  printf '%s\n' "$_PACK_SECTION" > "$WORKDIR/context-pack.md" 2>/dev/null || true
+  _PACK_IDS="$(printf '%s\n' "$SUBTASK_SUMMARY" | awk -F'|' '
+    NF >= 3 { id = $2; gsub(/^[ \t]+|[ \t]+$/, "", id); if (id ~ /^[0-9]+[A-Za-z]?$/ && !seen[id]++) print id }')"
+  PACKS="$(
+    _first=1
+    for _pid in $_PACK_IDS; do
+      [ "$_first" -eq 1 ] || printf '\n'
+      _first=0
+      render_pack "$_pid"
+    done
+  )"
+fi
+unset _PACK_SECTION _PACK_IDS
+
+# Priority order (highest first): packs, contracts, interfaces, sibling summary, conventions,
+# File Impact Map intentionally LAST.
 # `INTERFACES` is rendered with a "- " prefix per line, so budget for that growth.
 INTERFACES_RENDERED="$(printf '%s\n' "$INTERFACES" | while IFS= read -r line; do
   [ -n "$line" ] && printf -- '- %s\n' "$line"
 done)"
+L_PACKS="$(blen "$PACKS")"
 L_CONTRACTS="$(blen "$CONTRACTS")"
 L_INTERFACES="$(blen "$INTERFACES_RENDERED")"
 L_SUBTASKS="$(blen "$SUBTASK_SUMMARY")"
 L_CONVENTIONS="$(blen "$CONVENTIONS")"
 L_IMPACT="$(blen "$FILE_IMPACT")"
 
-# Each of the five sections may reserve up to 10% of the pool, so floors claim at most half of
-# it and the priority sweep still controls the other half. `clip` cuts on a LINE boundary, so a
+# Each of the six sections may reserve up to 10% of the pool, so floors claim at most 60% of
+# it and the priority sweep still controls the rest. `clip` cuts on a LINE boundary, so a
 # floor too small to hold one whole line would yield nothing but a marker -- hence the clamp UP
 # to `_FLOOR_MIN_USEFUL`. The clamp is always affordable: the tier-3 refusal above guarantees
-# `POOL >= 5 * _FLOOR_MIN_USEFUL`, so five floors always fit. (The earlier form zeroed the floor
+# `POOL >= 6 * _FLOOR_MIN_USEFUL`, so six floors always fit. (The earlier form zeroed the floor
 # below that threshold and fell back to pure priority order -- which reintroduced the very
 # starvation the floor exists to prevent, at exactly the tight caps where it bites hardest.)
 _FLOOR=$(( POOL / 10 ))
 [ "$_FLOOR" -lt "$_FLOOR_MIN_USEFUL" ] && _FLOOR="$_FLOOR_MIN_USEFUL"
 
+grant B_PACKS       "$L_PACKS"       "$_FLOOR"
 grant B_CONTRACTS   "$L_CONTRACTS"   "$_FLOOR"
 grant B_INTERFACES  "$L_INTERFACES"  "$_FLOOR"
 grant B_SUBTASKS    "$L_SUBTASKS"    "$_FLOOR"
 grant B_CONVENTIONS "$L_CONVENTIONS" "$_FLOOR"
 grant B_IMPACT      "$L_IMPACT"      "$_FLOOR"
 
+top_up B_PACKS       "$L_PACKS"
 top_up B_CONTRACTS   "$L_CONTRACTS"
 top_up B_INTERFACES  "$L_INTERFACES"
 top_up B_SUBTASKS    "$L_SUBTASKS"
@@ -644,6 +811,10 @@ top_up B_IMPACT      "$L_IMPACT"
   printf '# Context Digest — %s\n\n' "$TITLE"
   printf '_Generated %s — bounded, pointer-handed to every worker on this job. Read only the sections you need._\n\n' \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo unknown)"
+
+  printf '## Subtask context packs\n\n'
+  if [ -n "$PACKS" ]; then clip "$PACKS" "$B_PACKS"; else printf '_(none found)_\n'; fi
+  printf '\n'
 
   printf '## File Impact Map\n\n'
   if [ -n "$FILE_IMPACT" ]; then clip "$FILE_IMPACT" "$B_IMPACT"; else printf '_(none found)_\n'; fi

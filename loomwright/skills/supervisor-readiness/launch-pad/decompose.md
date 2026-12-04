@@ -13,6 +13,7 @@
    - **LAUNCHABLE:** Empty `requires` + no file overlap with other LAUNCHABLE subtasks
    - **BLOCKED:** Non-empty `requires`, OR file overlap with a LAUNCHABLE subtask
 5. Estimate batches and recommended worker count (single-subtask brief: 1 batch, 1 worker)
+6. Author the brief's `## Context Pack`: one `### Pack N` entry per subtask (its check command, then its files with line ranges and why, or `files: unnamed` with the reason), from the Phase 3 File Impact Map and the reads already done — no new reads just for the pack. Format and rules: `skills/supervisor-readiness/SKILL.md` §"Context Pack" (do not restate them here)
 
 #### Provides / Requires / External Requires / Lanes Schema
 

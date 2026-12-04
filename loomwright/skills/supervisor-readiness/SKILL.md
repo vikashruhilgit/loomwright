@@ -378,6 +378,23 @@ A subtask's declared `lanes` is the set of paths it is expected to modify/create
 - `lanes` entries share the SAME path space as `provides`/`requires` `path` fields — repo-relative, no leading `./`
 - A same-wave lane overlap (per the reachability test above) between two MUTUALLY-UNREACHABLE subtasks is a genuine authoring defect at brief time, distinct from a worker later writing out of its own lane at runtime. (Phrased as reachability, not as "LAUNCHABLE in the same batch" — the terminology note above is explicit that batch/wave membership is not a valid proxy for this test, and this bullet must not reintroduce the framing it warns against.)
 
+## Context Pack
+
+### Pack 1
+- check: {one command that checks this subtask's work}
+- {repo-relative path}:{start}-{end} — {why this range matters}
+- {repo-relative path}:{line} — {why}
+
+### Pack 2
+- files: unnamed — {reason}
+
+**Authoring rules (Launch Pad Phase 4; this section is the format's single home — other surfaces cite it):**
+- One `### Pack N` entry per subtask, N = its Subtask Structure `#` id. The anchor is `Pack`, never `Subtask`: a `### Subtask N` heading is a contract anchor (`scripts/verify-provides.sh`, `sdk-spike/src/runner.ts`, the digest builder's contracts ladder), and a pack must never be read as a contract block.
+- `check:` names ONE command that checks this subtask's work (a single suite or the project's affected check). It is rendered for the worker, never executed by the builder.
+- One line per path: repo-relative (no leading `/`, no `..` segment), with a `:<start>-<end>` range or a single `:<line>`, then ` — ` and why it matters. Ranges are hints, taken from the Phase 3 File Impact Map and reads already done — no new reads just for the pack.
+- When the files cannot be named, write `- files: unnamed — <reason>` in place of the path lines.
+- `scripts/build-context-digest.sh` renders each entry into the digest's `## Subtask context packs` with a snippet of at most 3 lines per range read from the checkout; an absolute, `..`, missing or out-of-range path renders as not readable, and a subtask with no entry (or `files: unnamed`) tells its worker to look things up. A brief with no `## Context Pack` section still works — that digest section reads `_(none found)_`.
+
 ## Parallelism Analysis
 
 ### Dependency Graph
@@ -435,7 +452,7 @@ Subtask 2 (independent)
 
 ### Section Requirements
 
-**9 required sections** (mandatory — Supervisor relies on them) plus **optional sections**: `Feasibility` (Launch Pad v10.3+, in the table below), `Outcomes Rubric` (v12.2.0+), `Executable Acceptance` (v14.19.0+), `House Rules` (v15.109.0+ — Launch Pad Phase 5 action 6a, emitted only when `read-rules.sh --with-ids` routed ≥1 rule to the File Impact Map; its reader banner is demoted to a `> ` line so it stays one H2 section), `Rule conflicts (open decisions)` (#432 — copied verbatim from the source requirement, or written by Launch Pad Phase 6 action 2b from the owner's answer; Plan Reviewer Criterion 17c), `Touched-file invariants` (conditionally required — whenever the brief modifies an existing script; Plan Reviewer Criterion 18), `Closed enumerations touched` and `Pin mutations` (conditionally required — a new enum value / a new or changed test pin; Plan Reviewer Criterion 19), `Design decisions` (Launch Pad Phase 2.7, only on a trigger; Plan Reviewer Criterion 23), and `Cited-line premise check` (harness-port/03, nested under `## Skill References`) — the sections after Feasibility are documented in `agents/launch-pad.md` or their own blocks above and omitted from the table below:
+**9 required sections** (mandatory — Supervisor relies on them) plus **optional sections**: `Feasibility` (Launch Pad v10.3+, in the table below), `Outcomes Rubric` (v12.2.0+), `Executable Acceptance` (v14.19.0+), `House Rules` (v15.109.0+ — Launch Pad Phase 5 action 6a, emitted only when `read-rules.sh --with-ids` routed ≥1 rule to the File Impact Map; its reader banner is demoted to a `> ` line so it stays one H2 section), `Rule conflicts (open decisions)` (#432 — copied verbatim from the source requirement, or written by Launch Pad Phase 6 action 2b from the owner's answer; Plan Reviewer Criterion 17c), `Touched-file invariants` (conditionally required — whenever the brief modifies an existing script; Plan Reviewer Criterion 18), `Closed enumerations touched` and `Pin mutations` (conditionally required — a new enum value / a new or changed test pin; Plan Reviewer Criterion 19), `Design decisions` (Launch Pad Phase 2.7, only on a trigger; Plan Reviewer Criterion 23), `Context Pack` (Launch Pad Phase 4 — the worker's per-subtask starting files and check command, rendered into the context digest), and `Cited-line premise check` (harness-port/03, nested under `## Skill References`) — the sections after Feasibility are documented in `agents/launch-pad.md` or their own blocks above and omitted from the table below:
 
 | Section | Required? | Used In Phase | Purpose |
 |---------|-----------|---------------|---------|
