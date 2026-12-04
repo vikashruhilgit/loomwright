@@ -415,8 +415,8 @@ for _nb in 'Conventions|/tmp/demo' 'Sibling-subtask summary|Alpha'; do
   _nh="${_nb%%|*}"; _nw="${_nb#*|}"
   _nbody="$(num_body "$_nh")"
   TOTAL=$((TOTAL+1))
-  if [ -n "$_nbody" ] && ! printf '%s\n' "$_nbody" | grep -q 'none found' \
-     && printf '%s\n' "$_nbody" | grep -qF -- "$_nw"; then
+  if [ -n "$_nbody" ] && ! grep -q 'none found' <<<"$_nbody" \
+     && grep -qF -- "$_nw" <<<"$_nbody"; then
     ok "numbered headings (## N. Title) resolve — '## $_nh' carries '$_nw'"
   else
     no "numbered headings did NOT resolve — '## $_nh' is empty/_(none found)_ or lacks '$_nw' (the silent-total-miss regression)"
@@ -893,6 +893,7 @@ lanes:
 - \`src/a.txt:1\` — a single line
 - src/missing.txt:1-2 — a path that does not exist
 - src/a.txt:40-44 — a range past the end of the file
+- src/a.txt:4-100 — a valid start with an end past the end of the file
 - ../outside.txt:1 — escapes the checkout
 - sub/../inside.txt:1 — a dot-dot segment inside the checkout
 - $PK_REPO/abs.txt:1 — an absolute path
@@ -978,9 +979,10 @@ fi
 
 TOTAL=$((TOTAL+1))
 _pk_bad=""
-for _pk_p in 'src/missing.txt:1-2' 'src/a.txt:40-44' '../outside.txt:1' 'sub/../inside.txt:1' \
-             "$PK_REPO/abs.txt:1" 'linkout/outside.txt:1'; do
-  grep -F -- "\`$_pk_p\`" < <(printf '%s' "$PK_PACK1") | grep -qF 'not readable at build time; look it up' \
+for _pk_p in 'src/missing.txt:1-2' 'src/a.txt:40-44' 'src/a.txt:4-100' '../outside.txt:1' \
+             'sub/../inside.txt:1' "$PK_REPO/abs.txt:1" 'linkout/outside.txt:1'; do
+  _pk_hit="$(grep -F -- "\`$_pk_p\`" < <(printf '%s' "$PK_PACK1"))"
+  grep -qF 'not readable at build time; look it up' <<<"$_pk_hit" \
     || _pk_bad="$_pk_bad $_pk_p"
 done
 for _pk_m in PK_OUTSIDE_MARKER PK_DOTDOT_MARKER PK_ABS_MARKER; do
@@ -1026,11 +1028,12 @@ fi
 
 TOTAL=$((TOTAL+1))
 _pk_tail="$(printf '%s\n' "$PK_PACK1" | sed -n '/src\/latin1.txt:1/,$p')"
+_pk_big="$(grep -F '99999999999999999999' < <(printf '%s' "$_pk_tail"))"
 if grep -qF '`src/latin1.txt:1` — a file that is not UTF-8' < <(printf '%s' "$_pk_tail") \
    && ! grep -q 'PK_LATIN1_MARKER' "$PK_OUT" 2>/dev/null \
    && grep -qxF -- '- `src/a.txt` — a path with no range' < <(printf '%s' "$_pk_tail") \
    && ! grep -q '^  > ' < <(printf '%s' "$_pk_tail") \
-   && grep -F '99999999999999999999' < <(printf '%s' "$_pk_tail") | grep -qF 'not readable at build time'; then
+   && grep -qF 'not readable at build time' <<<"$_pk_big"; then
   ok "context packs: a non-UTF-8 file and a path with no range render with no snippet; an oversized bound renders not readable"
 else
   no "context packs: non-UTF-8 / no-range / oversized-bound entry rendered wrongly: $(printf '%s' "$_pk_tail" | tr '\n' ' ' | cut -c1-200)"

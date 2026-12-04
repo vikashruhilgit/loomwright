@@ -478,7 +478,7 @@ pack_readable() {
   [ -z "$2" ] && return 0
   PACK_NLINES="$(awk 'END { print NR }' "$1" 2>/dev/null)"
   case "$PACK_NLINES" in ''|*[!0-9]*) return 1 ;; esac
-  [ "$2" -ge 1 ] && [ "$3" -ge "$2" ] && [ "$2" -le "$PACK_NLINES" ] || return 1
+  [ "$2" -ge 1 ] && [ "$3" -ge "$2" ] && [ "$2" -le "$PACK_NLINES" ] && [ "$3" -le "$PACK_NLINES" ] || return 1
   return 0
 }
 

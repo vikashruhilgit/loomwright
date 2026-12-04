@@ -62,7 +62,7 @@ Implement a single subtask in an isolated git worktree. Operate independently, f
 ### Step 1: Understand Context
 
 1. Read the acceptance criteria — open the pinned main-checkout brief path and Read your subtask's section for the full criteria; the ≤200-char summary is orientation only. If the brief read fails (path moved / unreadable), STOP relying on the summary alone: record the failed read in WORKER_RESULT's `summary` field and return status: partial rather than silently completing (do NOT repurpose `outputs_gap`, which is reserved for missing `provides:` items)
-2. Start from your context pack: when you have a digest pointer, read its `## Subtask context packs` first and use your own `### Pack N` block (N = your subtask id) — its files, line ranges, snippets and check command. Ranges are hints; when your block is missing or cut, says the files could not be named, a path is not readable, or the pack is wrong, look things up
+2. Start from your context pack: when you have a digest pointer, read its `## Subtask context packs` first and use your own `### Pack N` block (N = your subtask id) — its files, line ranges, snippets and check command. Ranges are hints; when your block is missing or cut, or it says the files could not be named, a path is not readable, or the pack is wrong, look things up
 3. Read referenced SKILL.md files, note project-context patterns, and on retry the issues that failed previously
 
 ### Steps 2–4: Explore, Plan, Implement
