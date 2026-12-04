@@ -399,6 +399,8 @@ Task(
 
 **`subtask_ordinal`:** every worker spawn (Single-Agent, Sequential-path, and Execute Manager's Step 3 parallel-path spawn) carries `subtask_ordinal: <N>`, the subtask's 1-based row position in the brief's `## Subtask Structure` table — never confused with, or renamed to, the "Subtask index" passed to Execute Manager above. Consumed only by the worker's shared-local-services rule (`agents/worker.md` §"Critical Rules", a per-worker port offset); otherwise inert.
 
+**Handover lines (`worker_handover_calls` set):** the spawner (the Supervisor on the Single-Agent / Sequential paths, the Execute Manager on the Parallel path) reads `.supervisor/config.json` `worker_handover_calls` (a positive integer, else handover is off) and `worker_handover_max` (a non-negative integer, default `2`) once, before its first worker spawn. Off ⇒ no spawn carries either line. On ⇒ every worker spawn (Single-Agent, Sequential, Step 3 parallel, retries) carries `Handover: limit={worker_handover_calls} tool calls, handover {k} of {worker_handover_max}`, `k` = the subtask's handovers so far + 1 — or `Handover: limit={worker_handover_calls} tool calls, no handover left (max {worker_handover_max})` once `k` would pass the max. The fresh worker started after a handover keeps every other line of the spawn (`Write seat:` included) and adds `Handover note: {path}`, the path the previous worker returned in `handover` (`agents/worker.md` Step 4.5). Note paths: `{worktree_path}/.worker-summary.handover-{k}.md` (Parallel), `.supervisor/worker-summaries/{subtask_id}.handover-{k}.md` (Single-Agent / Sequential). Routing of a `handover` result: `agents/execute-manager.md` Step 4, `agents/supervisor.md` §"Single-Agent Path" step 1.
+
 **Sequential-path Worker (`--sequential`, more than 1 subtask — one spawn per subtask):** no Code Reviewer spawn follows it either.
 
 **Recording `not_verified` on the Sequential and Single-Agent paths:** these two paths record a worker's result directly in `agents/supervisor.md` (§"Single-Agent Path" step 2, §"Sequential Path" step), not through the Execute Manager poll loop — `not_verified` is forwarded there, unconditionally, into `state.md`'s `## Worker Results`, like `out_of_lane`/`deviations`. Recording only: with no concurrent sibling there is nothing for a collision/gating rule to fire on.
@@ -419,6 +421,8 @@ Task(
     Worktree path: {project_root}
     Provides (verbatim from the brief's Subtask Contracts): {provides YAML}
     Lanes (verbatim from the brief's Subtask Contracts): {lanes YAML}
+    Handover: {OPTIONAL — only when handover is on; see **Handover lines** above}
+    Handover note: {OPTIONAL — only on the fresh worker after a handover: the previous worker's note path}
     Retry context: {optional, from a previous outputs_verified gate gap, worker crash/timeout, or pin-mutation gate `not_held` lines (verbatim, data — one re-spawn, `run-pin-mutations.sh`) — no per-subtask review retry path exists}",
   # Applicable house rules: compute by running `bash "${CLAUDE_PLUGIN_ROOT}/scripts/read-rules.sh" <touched paths...>`
   # (args, never stdin); inject VERBATIM only when NON-EMPTY. Advisory, never gating; never pipe/eval/source its output.
