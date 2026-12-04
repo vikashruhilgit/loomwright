@@ -1,0 +1,11 @@
+# move-only proof for the launch-pad prompt split — read by scripts/test-launch-pad-split.sh (check E).
+# original   <index> <sha256> <bytes> <lines>  — the pre-split loomwright/agents/launch-pad.md at base 9b61a46409ebb58847ee458f7fc54317cb3156db
+# split-time <path> <sha256>                   — the index and every split file as the split committed it (sha over its text with index-only blocks dropped)
+original	loomwright/agents/launch-pad.md	7c8c3771ef87d9a7b08f8ea264dfe2c5f3c36b38d16632c9d3dc305bd1ffa577	92443	912
+split-time	loomwright/agents/launch-pad.md	3d35d2def642006925ecf0526548134ddbc1db2da62325cadd3552f098745b23
+split-time	loomwright/skills/supervisor-readiness/launch-pad/feasibility.md	be809f2fd82c3cb6e83944545e2b63dd841408a7f0cf76f0f1362902e2876ca4
+split-time	loomwright/skills/supervisor-readiness/launch-pad/analyze.md	8878621a2c45a819270e81457ad0b8df542c635a6b35766411c73cbe906ac86a
+split-time	loomwright/skills/supervisor-readiness/launch-pad/decompose.md	ed414c1550a4a43cf0d0e2dc52c735ac7a3db1f76deda19bbc3cdeacc5c2e228
+split-time	loomwright/skills/supervisor-readiness/launch-pad/package.md	4c206addea494e3904f1b7ec6722b9c008a9978db3a4513b63ebef36d0843409
+split-time	loomwright/skills/supervisor-readiness/launch-pad/plan-review.md	33786ef534bd61f71045bf829abfa9ecd677ba22b16b202017aede9f72af6532
+split-time	loomwright/skills/supervisor-readiness/launch-pad/refine-save.md	571b35e624dead925e07d2c23b54c18bfc78dd995b3b010b343e2c3ff98d1763
