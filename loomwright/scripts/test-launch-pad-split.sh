@@ -174,7 +174,7 @@ check_cmdnote() {
   n="$(grep -c '^> \*\*Section files:\*\* ' "$root/$CMD" 2>/dev/null)"; n="${n:-0}"
   [ "$n" = "1" ] || { echo "    $CMD: $n '> **Section files:**' line(s) (want exactly 1)"; return 1; }
   line="$(grep '^> \*\*Section files:\*\* ' "$root/$CMD")"
-  printf '%s\n' "$line" | grep -qE 'Read\(\$\{[A-Z][A-Z0-9_]*\}/skills/supervisor-readiness/launch-pad/<file>\)' \
+  grep -qE 'Read\(\$\{[A-Z][A-Z0-9_]*\}/skills/supervisor-readiness/launch-pad/<file>\)' <<<"$line" \
     || { echo "    $CMD: the Section files note lost its Read(<install root>/skills/supervisor-readiness/launch-pad/<file>) instruction"; probs=$((probs+1)); }
   : > "$TMP/cn-want.$$"
   while IFS="$(printf '\t')" read -r f b e; do

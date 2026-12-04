@@ -658,49 +658,49 @@ This file lists every branch (condition → action) and every standing rule stat
 91. LP-026 — untested deterministic branch in agents/launch-pad.md: host CLAUDE.md has a level-2 Shared local services heading whose bounded body is non-empty
 92. LP-027 — untested deterministic branch in agents/launch-pad.md: --skip-validation set
 93. LP-035 — untested deterministic branch in agents/launch-pad.md: --discovery set
-94. LP-042 — untested deterministic branch in agents/launch-pad.md: any check is NO-GO
-95. LP-043 — untested deterministic branch in agents/launch-pad.md: some CAUTION, no NO-GO
-96. LP-044 — untested deterministic branch in agents/launch-pad.md: all checks GO
-97. LP-045 — untested deterministic branch in agents/launch-pad.md: verdict GO
-98. LP-046 — untested deterministic branch in agents/launch-pad.md: verdict CAUTION
-99. LP-047 — untested deterministic branch in agents/launch-pad.md: verdict NO-GO
-100. LP-048 — untested deterministic branch in agents/launch-pad.md: user picks Override
-101. LP-049 — untested deterministic branch in agents/launch-pad.md: user picks Revise goal
-102. LP-050 — untested deterministic branch in agents/launch-pad.md: user picks Abort
-103. LP-052 — untested deterministic branch in agents/launch-pad.md: CLAUDE.md lacks tech-stack info
-104. LP-053 — untested deterministic branch in agents/launch-pad.md: after FEASIBILITY (GO, CAUTION, or overridden NO-GO)
-105. LP-063 — untested deterministic branch in agents/launch-pad.md: neither orientation script exists, both emit nothing, or anything errors
-106. LP-069 — untested deterministic branch in agents/launch-pad.md: contract carries incident_history / lacks it
-107. LP-071 — untested deterministic branch in agents/launch-pad.md: no verified contract and both graph groups empty
-108. LP-075 — untested deterministic branch in agents/launch-pad.md: a token is path:digits with a slash or .ext left side
-109. LP-076 — untested deterministic branch in agents/launch-pad.md: direct git show lookup fails
-110. LP-078 — untested deterministic branch in agents/launch-pad.md: computing the as-of column
-111. LP-079 — untested deterministic branch in agents/launch-pad.md: ≥1 ref / 0 refs
-112. LP-088 — untested deterministic branch in agents/launch-pad.md: brief has a single subtask
-113. LP-096 — untested deterministic branch in agents/launch-pad.md: after DECOMPOSE
-114. LP-097 — untested deterministic branch in agents/launch-pad.md: source_requirement resolved / not resolved
-115. LP-098 — untested deterministic branch in agents/launch-pad.md: every brief
-116. LP-099 — untested deterministic branch in agents/launch-pad.md: the brief has no Base commit line
-117. LP-100 — untested deterministic branch in agents/launch-pad.md: shared_local_services set / unset
-118. LP-102 — untested deterministic branch in agents/launch-pad.md: a CAUTION finding / an overridden NO-GO
-119. LP-103 — untested deterministic branch in agents/launch-pad.md: churn surfaced on a touched path / nothing surfaced
-120. LP-104 — untested deterministic branch in agents/launch-pad.md: ≥1 STALE ref / none
-121. LP-107 — untested deterministic branch in agents/launch-pad.md: Phase 2.5 ran
-122. LP-109 — untested deterministic branch in agents/launch-pad.md: target is this plugin's repo AND the brief modifies the plugin doc surface / otherwise
-123. LP-116 — untested deterministic branch in agents/launch-pad.md: fewer than 3 bullets derivable
-124. LP-133 — untested deterministic branch in agents/launch-pad.md: user picks Override and save
-125. LP-134 — untested deterministic branch in agents/launch-pad.md: user picks Refine further on NEEDS_HUMAN
-126. LP-135 — untested deterministic branch in agents/launch-pad.md: user picks Discard
-127. LP-138 — untested deterministic branch in agents/launch-pad.md: interactive run
-128. LP-141 — untested deterministic branch in agents/launch-pad.md: user picks discard (action 2a)
-129. LP-153 — untested deterministic branch in agents/launch-pad.md: user picks Save and exit
-130. LP-154 — untested deterministic branch in agents/launch-pad.md: user picks Refine further on PASS
-131. LP-155 — untested deterministic branch in agents/launch-pad.md: user picks Edit sections
-132. LP-156 — untested deterministic branch in agents/launch-pad.md: PASS on the 3rd spawn
-133. LP-160 — untested deterministic branch in agents/launch-pad.md: user picks Refine offline
-134. LP-161 — untested deterministic branch in agents/launch-pad.md: user picks Discard after FAIL x3
-135. LP-163 — untested deterministic branch in agents/launch-pad.md: on save
-136. LP-164 — untested deterministic branch in agents/launch-pad.md: after save
+94. LP-042 — untested deterministic branch in skills/supervisor-readiness/launch-pad/feasibility.md: any check is NO-GO
+95. LP-043 — untested deterministic branch in skills/supervisor-readiness/launch-pad/feasibility.md: some CAUTION, no NO-GO
+96. LP-044 — untested deterministic branch in skills/supervisor-readiness/launch-pad/feasibility.md: all checks GO
+97. LP-045 — untested deterministic branch in skills/supervisor-readiness/launch-pad/feasibility.md: verdict GO
+98. LP-046 — untested deterministic branch in skills/supervisor-readiness/launch-pad/feasibility.md: verdict CAUTION
+99. LP-047 — untested deterministic branch in skills/supervisor-readiness/launch-pad/feasibility.md: verdict NO-GO
+100. LP-048 — untested deterministic branch in skills/supervisor-readiness/launch-pad/feasibility.md: user picks Override
+101. LP-049 — untested deterministic branch in skills/supervisor-readiness/launch-pad/feasibility.md: user picks Revise goal
+102. LP-050 — untested deterministic branch in skills/supervisor-readiness/launch-pad/feasibility.md: user picks Abort
+103. LP-052 — untested deterministic branch in skills/supervisor-readiness/launch-pad/feasibility.md: CLAUDE.md lacks tech-stack info
+104. LP-053 — untested deterministic branch in skills/supervisor-readiness/launch-pad/analyze.md: after FEASIBILITY (GO, CAUTION, or overridden NO-GO)
+105. LP-063 — untested deterministic branch in skills/supervisor-readiness/launch-pad/analyze.md: neither orientation script exists, both emit nothing, or anything errors
+106. LP-069 — untested deterministic branch in skills/supervisor-readiness/launch-pad/analyze.md: contract carries incident_history / lacks it
+107. LP-071 — untested deterministic branch in skills/supervisor-readiness/launch-pad/analyze.md: no verified contract and both graph groups empty
+108. LP-075 — untested deterministic branch in skills/supervisor-readiness/launch-pad/analyze.md: a token is path:digits with a slash or .ext left side
+109. LP-076 — untested deterministic branch in skills/supervisor-readiness/launch-pad/analyze.md: direct git show lookup fails
+110. LP-078 — untested deterministic branch in skills/supervisor-readiness/launch-pad/analyze.md: computing the as-of column
+111. LP-079 — untested deterministic branch in skills/supervisor-readiness/launch-pad/analyze.md: ≥1 ref / 0 refs
+112. LP-088 — untested deterministic branch in skills/supervisor-readiness/launch-pad/decompose.md: brief has a single subtask
+113. LP-096 — untested deterministic branch in skills/supervisor-readiness/launch-pad/package.md: after DECOMPOSE
+114. LP-097 — untested deterministic branch in skills/supervisor-readiness/launch-pad/package.md: source_requirement resolved / not resolved
+115. LP-098 — untested deterministic branch in skills/supervisor-readiness/launch-pad/package.md: every brief
+116. LP-099 — untested deterministic branch in skills/supervisor-readiness/launch-pad/package.md: the brief has no Base commit line
+117. LP-100 — untested deterministic branch in skills/supervisor-readiness/launch-pad/package.md: shared_local_services set / unset
+118. LP-102 — untested deterministic branch in skills/supervisor-readiness/launch-pad/package.md: a CAUTION finding / an overridden NO-GO
+119. LP-103 — untested deterministic branch in skills/supervisor-readiness/launch-pad/package.md: churn surfaced on a touched path / nothing surfaced
+120. LP-104 — untested deterministic branch in skills/supervisor-readiness/launch-pad/package.md: ≥1 STALE ref / none
+121. LP-107 — untested deterministic branch in skills/supervisor-readiness/launch-pad/package.md: Phase 2.5 ran
+122. LP-109 — untested deterministic branch in skills/supervisor-readiness/launch-pad/package.md: target is this plugin's repo AND the brief modifies the plugin doc surface / otherwise
+123. LP-116 — untested deterministic branch in skills/supervisor-readiness/launch-pad/package.md: fewer than 3 bullets derivable
+124. LP-133 — untested deterministic branch in skills/supervisor-readiness/launch-pad/refine-save.md: user picks Override and save
+125. LP-134 — untested deterministic branch in skills/supervisor-readiness/launch-pad/refine-save.md: user picks Refine further on NEEDS_HUMAN
+126. LP-135 — untested deterministic branch in skills/supervisor-readiness/launch-pad/refine-save.md: user picks Discard
+127. LP-138 — untested deterministic branch in skills/supervisor-readiness/launch-pad/refine-save.md: interactive run
+128. LP-141 — untested deterministic branch in skills/supervisor-readiness/launch-pad/refine-save.md: user picks discard (action 2a)
+129. LP-153 — untested deterministic branch in skills/supervisor-readiness/launch-pad/refine-save.md: user picks Save and exit
+130. LP-154 — untested deterministic branch in skills/supervisor-readiness/launch-pad/refine-save.md: user picks Refine further on PASS
+131. LP-155 — untested deterministic branch in skills/supervisor-readiness/launch-pad/refine-save.md: user picks Edit sections
+132. LP-156 — untested deterministic branch in skills/supervisor-readiness/launch-pad/refine-save.md: PASS on the 3rd spawn
+133. LP-160 — untested deterministic branch in skills/supervisor-readiness/launch-pad/refine-save.md: user picks Refine offline
+134. LP-161 — untested deterministic branch in skills/supervisor-readiness/launch-pad/refine-save.md: user picks Discard after FAIL x3
+135. LP-163 — untested deterministic branch in skills/supervisor-readiness/launch-pad/refine-save.md: on save
+136. LP-164 — untested deterministic branch in skills/supervisor-readiness/launch-pad/refine-save.md: after save
 137. LP-176 — untested deterministic branch in agents/launch-pad.md: Save and exit or Override and save wrote the brief
 138. LP-177 — untested deterministic branch in agents/launch-pad.md: Phase 6 Discard
 139. LP-178 — untested deterministic branch in agents/launch-pad.md: Phase 1 BLOCKERS, or FAIL x3 then Refine offline / no choice
@@ -836,8 +836,8 @@ This file lists every branch (condition → action) and every standing rule stat
 269. LP-499 — untested deterministic branch in commands/autonomous.md: Launch Pad gates fire / --non-interactive-fallback
 270. LP-500 — untested deterministic branch in commands/autonomous.md: adjudication fires
 271. LP-502 — untested deterministic branch in commands/autonomous.md: requirement rubric not in the saved brief (has_rubric)
-272. LP-519 — untested deterministic branch in agents/launch-pad.md: Phase 4 output template (outside a fence under a CommonMark closer rule)
-273. LP-520 — untested deterministic branch in agents/launch-pad.md: Phase 4 output template (outside a fence under a CommonMark closer rule)
+272. LP-519 — untested deterministic branch in skills/supervisor-readiness/launch-pad/decompose.md: Phase 4 output template (outside a fence under a CommonMark closer rule)
+273. LP-520 — untested deterministic branch in skills/supervisor-readiness/launch-pad/decompose.md: Phase 4 output template (outside a fence under a CommonMark closer rule)
 274. LP-001 — untested standing rule in agents/launch-pad.md (silent deletion undetected): every Launch Pad run
 275. LP-002 — untested standing rule in agents/launch-pad.md (silent deletion undetected): always
 276. LP-003 — untested standing rule in agents/launch-pad.md (silent deletion undetected): a subtask is not genuinely independent (file overlap)
@@ -851,20 +851,20 @@ This file lists every branch (condition → action) and every standing rule stat
 284. LP-014 — untested standing rule in agents/launch-pad.md (silent deletion undetected): every file prediction
 285. LP-015 — untested standing rule in agents/launch-pad.md (silent deletion undetected): a path enters the impact map
 286. LP-017 — untested standing rule in agents/launch-pad.md (silent deletion undetected): clarification is needed
-287. LP-058 — untested standing rule in agents/launch-pad.md (silent deletion undetected): churn reader emits anything or nothing
-288. LP-061 — untested standing rule in agents/launch-pad.md (silent deletion undetected): rule text is read
-289. LP-065 — untested standing rule in agents/launch-pad.md (silent deletion undetected): two file groups overlap
-290. LP-070 — untested standing rule in agents/launch-pad.md (silent deletion undetected): deriving a subsystem id
-291. LP-072 — untested standing rule in agents/launch-pad.md (silent deletion undetected): blast-radius prediction exists
-292. LP-085 — untested standing rule in agents/launch-pad.md (silent deletion undetected): analyzing dependencies
-293. LP-091 — untested standing rule in agents/launch-pad.md (silent deletion undetected): a subtask is purely deletion
-294. LP-092 — untested standing rule in agents/launch-pad.md (silent deletion undetected): a provides entry is vague
-295. LP-093 — untested standing rule in agents/launch-pad.md (silent deletion undetected): an outside-scope dependency
-296. LP-095 — untested standing rule in agents/launch-pad.md (silent deletion undetected): every subtask
-297. LP-119 — untested standing rule in agents/launch-pad.md (silent deletion undetected): naming the digest
-298. LP-137 — untested standing rule in agents/launch-pad.md (silent deletion undetected): a Criterion 14 executable_acceptance issue
-299. LP-173 — untested standing rule in agents/launch-pad.md (silent deletion undetected): naming the brief
-300. LP-174 — untested standing rule in agents/launch-pad.md (silent deletion undetected): naming the brief
+287. LP-058 — untested standing rule in skills/supervisor-readiness/launch-pad/analyze.md (silent deletion undetected): churn reader emits anything or nothing
+288. LP-061 — untested standing rule in skills/supervisor-readiness/launch-pad/analyze.md (silent deletion undetected): rule text is read
+289. LP-065 — untested standing rule in skills/supervisor-readiness/launch-pad/analyze.md (silent deletion undetected): two file groups overlap
+290. LP-070 — untested standing rule in skills/supervisor-readiness/launch-pad/analyze.md (silent deletion undetected): deriving a subsystem id
+291. LP-072 — untested standing rule in skills/supervisor-readiness/launch-pad/analyze.md (silent deletion undetected): blast-radius prediction exists
+292. LP-085 — untested standing rule in skills/supervisor-readiness/launch-pad/decompose.md (silent deletion undetected): analyzing dependencies
+293. LP-091 — untested standing rule in skills/supervisor-readiness/launch-pad/decompose.md (silent deletion undetected): a subtask is purely deletion
+294. LP-092 — untested standing rule in skills/supervisor-readiness/launch-pad/decompose.md (silent deletion undetected): a provides entry is vague
+295. LP-093 — untested standing rule in skills/supervisor-readiness/launch-pad/decompose.md (silent deletion undetected): an outside-scope dependency
+296. LP-095 — untested standing rule in skills/supervisor-readiness/launch-pad/decompose.md (silent deletion undetected): every subtask
+297. LP-119 — untested standing rule in skills/supervisor-readiness/launch-pad/package.md (silent deletion undetected): naming the digest
+298. LP-137 — untested standing rule in skills/supervisor-readiness/launch-pad/refine-save.md (silent deletion undetected): a Criterion 14 executable_acceptance issue
+299. LP-173 — untested standing rule in skills/supervisor-readiness/launch-pad/refine-save.md (silent deletion undetected): naming the brief
+300. LP-174 — untested standing rule in skills/supervisor-readiness/launch-pad/refine-save.md (silent deletion undetected): naming the brief
 301. LP-185 — untested standing rule in agents/launch-pad.md (silent deletion undetected): every run
 302. LP-194 — untested standing rule in agents/launch-pad.md (silent deletion undetected): before offering save
 303. LP-195 — untested standing rule in agents/launch-pad.md (silent deletion undetected): before offering save
@@ -928,18 +928,18 @@ This file lists every branch (condition → action) and every standing rule stat
 361. LP-513 — untested standing rule in commands/autonomous.md (silent deletion undetected): loop writes under .supervisor/
 362. LP-030 — model judgment with no check in agents/launch-pad.md: resolved requirement file is empty or not a story
 363. LP-033 — model judgment with no check in agents/launch-pad.md: goal is clear or a requirement file was read
-364. LP-037 — model judgment with no check in agents/launch-pad.md: goal needs a different stack / a major new dependency
-365. LP-038 — model judgment with no check in agents/launch-pad.md: required dependency deprecated or nonexistent / new dependencies needed
-366. LP-039 — model judgment with no check in agents/launch-pad.md: goal contradicts / stretches the architecture
-367. LP-040 — model judgment with no check in agents/launch-pad.md: too large even under a justified split / borderline
-368. LP-041 — model judgment with no check in agents/launch-pad.md: hard blocker found / potential blocker the user might resolve
-369. LP-064 — model judgment with no check in agents/launch-pad.md: LSP is available
-370. LP-066 — model judgment with no check in agents/launch-pad.md: each predicted file
-371. LP-073 — model judgment with no check in agents/launch-pad.md: a task's acceptance depends on a generated/mechanical validation script
-372. LP-074 — model judgment with no check in agents/launch-pad.md: the goal / requirement cites path:line refs
-373. LP-077 — model judgment with no check in agents/launch-pad.md: excerpt read
-374. LP-082 — model judgment with no check in agents/launch-pad.md: after ANALYZE
-375. LP-084 — model judgment with no check in agents/launch-pad.md: a threshold reason fires / none fires
+364. LP-037 — model judgment with no check in skills/supervisor-readiness/launch-pad/feasibility.md: goal needs a different stack / a major new dependency
+365. LP-038 — model judgment with no check in skills/supervisor-readiness/launch-pad/feasibility.md: required dependency deprecated or nonexistent / new dependencies needed
+366. LP-039 — model judgment with no check in skills/supervisor-readiness/launch-pad/feasibility.md: goal contradicts / stretches the architecture
+367. LP-040 — model judgment with no check in skills/supervisor-readiness/launch-pad/feasibility.md: too large even under a justified split / borderline
+368. LP-041 — model judgment with no check in skills/supervisor-readiness/launch-pad/feasibility.md: hard blocker found / potential blocker the user might resolve
+369. LP-064 — model judgment with no check in skills/supervisor-readiness/launch-pad/analyze.md: LSP is available
+370. LP-066 — model judgment with no check in skills/supervisor-readiness/launch-pad/analyze.md: each predicted file
+371. LP-073 — model judgment with no check in skills/supervisor-readiness/launch-pad/analyze.md: a task's acceptance depends on a generated/mechanical validation script
+372. LP-074 — model judgment with no check in skills/supervisor-readiness/launch-pad/analyze.md: the goal / requirement cites path:line refs
+373. LP-077 — model judgment with no check in skills/supervisor-readiness/launch-pad/analyze.md: excerpt read
+374. LP-082 — model judgment with no check in skills/supervisor-readiness/launch-pad/decompose.md: after ANALYZE
+375. LP-084 — model judgment with no check in skills/supervisor-readiness/launch-pad/decompose.md: a threshold reason fires / none fires
 376. LP-191 — model judgment with no check in agents/launch-pad.md: goal still vague after 2 rounds
 377. LP-192 — model judgment with no check in agents/launch-pad.md: no files match the goal
 378. LP-214 — model judgment with no check in commands/launch-pad.md: complex (>3 subtasks) or plan review wanted / simple, resume or quick fix
@@ -964,7 +964,7 @@ This file lists every branch (condition → action) and every standing rule stat
 397. LP-516 — model judgment with no check in commands/autonomous.md: force-continue without merging
 398. LP-517 — model judgment with no check in commands/autonomous.md: Option C picked, no re-plan
 399. LP-518 — model judgment with no check in commands/autonomous.md: checkpoint abort
-400. LP-534 — model judgment with no check in agents/launch-pad.md: every File Impact Map / a new responsibility lands in a large file
+400. LP-534 — model judgment with no check in skills/supervisor-readiness/launch-pad/analyze.md: every File Impact Map / a new responsibility lands in a large file
 401. LP-535 — model judgment with no check in commands/launch-pad.md: every File Impact Map (command mirror)
 402. LP-008 — narrative / rationale only, low risk (agents/launch-pad.md): a run starts
 403. LP-010 — narrative / rationale only, low risk (agents/launch-pad.md): a run completes
@@ -1000,7 +1000,7 @@ This file lists every branch (condition → action) and every standing rule stat
 433. LP-530 — untested deterministic branch in skills/autonomous-loop/multi-iteration.md: a signal would re-plan AND iteration + 1 > max_iterations
 434. LP-536 — a strict-empty plan_reviewer seat must take NEEDS_HUMAN and never count as a PASS, and a routed answer must pass validate-plan-review-result.py --raw before it can gate a save; no test exercises the seat paragraph
 435. LP-537 — a strict-empty evaluate_reviewer seat must skip the Task and take the ESCALATED branch; no test exercises the seat paragraph
-436. LP-538 — untested standing rule in agents/launch-pad.md (silent deletion undetected): a provides entry a later step of its subtask deletes
+436. LP-538 — untested standing rule in skills/supervisor-readiness/launch-pad/decompose.md (silent deletion undetected): a provides entry a later step of its subtask deletes
 437. LP-540 — untested deterministic branch in agents/launch-pad.md: Phase 2.7 trigger detection and the no-trigger line
 438. LP-541 — untested deterministic branch in commands/launch-pad.md: the Phase 2.7 trigger / no-trigger mirror
 
