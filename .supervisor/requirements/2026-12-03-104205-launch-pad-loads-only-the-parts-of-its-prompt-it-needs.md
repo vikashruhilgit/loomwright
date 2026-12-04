@@ -1,6 +1,7 @@
 # Launch Pad loads only the parts of its prompt it needs
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1096
 
 **As the** owner running `/automate`,
 **I want** the Launch Pad phase to load each section of its instructions only at the step that uses it,
@@ -73,3 +74,9 @@ loomwright/commands/launch-pad.md
 loomwright/skills/SKILLS_INDEX.md
 loomwright/docs/prompt-token-budgets.json
 loomwright/docs/ARCHITECTURE_CONTRACTS.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-04T05:46:03Z
+- **Brief:** .supervisor/jobs/done/2026-12-03-launch-pad-loads-prompt-parts-on-demand.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1096
