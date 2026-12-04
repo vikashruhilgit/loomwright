@@ -31,6 +31,14 @@ and no harness-specific wording.
   shares the folder-qualified key `bl/spec` with `bl/spec`. A key two items share names neither, so a
   merged PR naming `pk/05-shared` (head or title) is evidence for `pk/05-shared` only, and a bare
   `05-shared` or `bl/spec` title is evidence for no item.
+- `stamped/` — four Product-Owner-named items (`{YYYY-MM-DD-HHMMSS}-{slug}.md`) the test copies into
+  one tree beside `tree/`'s (never in the table below), with their own `stamped/gh/merged.json`.
+  Keys are read from the name with the stamp removed: #970's head `fix/28g-claim-holder` carries
+  `ts/…-28g-claim-holder`'s de-stamped slug (evidence, `merged_unstamped`); #971 carries only the
+  short id `29a` (head `fix/29a-at-launch`, title `… - 29a`), a `--verify-list` candidate and never
+  evidence, so `ts/…-29a-kernel-reader` reads `open`; `ts/…-30b-alpha` and `tt/…-30b-beta` share
+  `30b`, so #972's `fix/30b-gamma` is a candidate for neither; and #973's `129a` / `29ax` are no
+  whole-token `29a`.
 - `lane-status.json` — what the stubbed `lane-status --json` prints: a running lane L2 on `bl/10-lane`
   and a removed lane L3 on `bl/14-open` (a removed lane is no claim).
 
