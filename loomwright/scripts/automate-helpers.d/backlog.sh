@@ -21,7 +21,10 @@
 # done abandoned parked proposed follow_up brief_shipped merged_unstamped pr_open in_flight conflict open unknown.
 # One RUN state, `stale_run`, is listed under "runs needing attention" and never counted as an item.
 #
-# PRECEDENCE (first match wins; the evidence names the line it rests on):
+# PRECEDENCE (first match wins; the evidence names the line it rests on). Every `## Status:` line read
+# below is an UNFENCED one: a line inside a closed ``` / ~~~ fence is a quotation (status-stamp.sh's
+# status_unfenced rule — a fence that never closes keeps its lines), so "first status line" means the
+# first one outside a fence.
 #  1. The item's own stamp. is_done (ANY `## Status:` line — so a done stamp appended under a
 #     first-line `pending` reads done) ⇒ `done`, or `abandoned` when the last terminal line is
 #     `## Status: done_with_escalation — ABANDONED (…)`. A first status line `parked (merged … into X)`
@@ -274,6 +277,14 @@ _BL_PREP_AWK='
   # `qq/01-foo` share `01-foo`; `bl/spec` and `x/bl/spec` share `bl/spec`): a shared key cannot
   # say which item a PR shipped, so it is no key at all (the item keeps its candidates)
   function own(k, f) { return (k == "" || (k in KS) || ((k in KO) && KO[k] != f)) ? "" : k }
+  # see(l) — one UNFENCED line of the item: the first status line (fs), the last done line (ld) and
+  # the last dated stamp (sd). The caller drops a closed fence, as status_unfenced does.
+  function see(l,   st) {
+    st = (substr(l, 1, 10) == "## Status:")
+    if (st) { if (fs == "") fs = l; if (l ~ /^## Status:[ \t]*done/) ld = l }
+    if ((st || index(l, "- **Completed:**") == 1 || index(l, "- **Kept open:**") == 1) \
+        && match(l, /[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/)) sd = substr(l, RSTART, RLENGTH)
+  }
   BEGIN {
     FS = "\t"; US = "\037"; RS1 = "\036"; GS = "\035"
     while ((getline l < runs) > 0) {
@@ -298,15 +309,17 @@ _BL_PREP_AWK='
     while ((getline f < list) > 0) {
       rel = substr(f, length(root) + 2); disp = rel
       sub(/^\.supervisor\/requirements\//, "", disp); sub(/\.md$/, "", disp)
-      fs = ""; ld = ""; sd = ""
+      # a `## Status:` line inside a closed ``` / ~~~ fence is a quotation (the status_unfenced rule in
+      # status-stamp.sh): buffer a fence, drop it when it closes, keep it when it never does
+      fs = ""; ld = ""; sd = ""; inf = 0; nb = 0
       while ((getline l < f) > 0) {
         sub(/\r$/, "", l)
-        st = (substr(l, 1, 10) == "## Status:")
-        if (st) { if (fs == "") fs = l; if (l ~ /^## Status:[ \t]*done/) ld = l }
-        if ((st || index(l, "- **Completed:**") == 1 || index(l, "- **Kept open:**") == 1) \
-            && match(l, /[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/)) sd = substr(l, RSTART, RLENGTH)
+        if (l ~ /^(```|~~~)/) { inf = !inf; nb = 0; continue }
+        if (inf) { FB[++nb] = l; continue }
+        see(l)
       }
       close(f)
+      if (inf) for (jb = 1; jb <= nb; jb++) see(FB[jb])
       keys(f); k1 = own(K1, f); k2 = own(K2, f); k3 = own(K3, f)
       key = KD; sub(/^[0-9]+[a-z]?-/, "", key); lk = tolower(key)
       ki = (KI == "") ? "" : tolower(substr(own("\001" KI, f), 2))   # the short id, only when no other item has it
