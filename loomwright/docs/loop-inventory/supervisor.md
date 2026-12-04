@@ -528,7 +528,7 @@ This file lists every branch and rule the Supervisor loop states in prose — th
 | SV-509 | skills/self-heal-advisory/SKILL.md | q: bash "${CLAUDE_PLUGIN_ROOT}/scripts/guard-finalize-publish.sh" write-marker   # append | fix commit moved HEAD | re-run guard-finalize-publish.sh write-marker in its own call before git push; refusal = Point 5 failure | deterministic | prose | script:guard-finalize-publish.sh | test-guard-finalize-publish.sh |
 | SV-510 | skills/self-heal-advisory/SKILL.md | q: git push  # update PR (regular push, NEVER --force) | heal push | regular git push, NEVER --force | rule | step-scoped | - | GAP |
 | SV-511 | skills/self-heal-advisory/SKILL.md | q: Every fix iteration's edits (incl. the step-1a class sweep) are re-reviewed | fix-the-class sweep | re-reviewed by the next iteration, or surfaced via ESCALATED on the final one | rule | step-scoped | - | GAP |
-| SV-512 | skills/self-heal-advisory/SKILL.md | q: if heal_iterations == max_heal_iterations AND (iter_decision != PASS or pending_human): | iterations exhausted and iter_decision != PASS, or a held needs_human item is still unruled | ESCALATED; remaining incl. rule/ci findings and held human items; each unfixed issue itemised escalated_unfixed; PR comment notes an un-re-reviewed final sweep | deterministic | prose | - | GAP |
+| SV-512 | skills/self-heal-advisory/SKILL.md | q: if heal_iterations == max_heal_iterations AND (iter_decision != PASS or pending_human): | iterations exhausted and iter_decision != PASS, or a held needs_human item is still unruled | FINAL-FIX VERIFICATION first (SV-790); only when it is skipped: ESCALATED; remaining incl. rule/ci findings and held human items; each unfixed issue itemised escalated_unfixed; PR comment notes an un-re-reviewed final sweep | deterministic | prose | - | GAP |
 | SV-513 | skills/self-heal-advisory/multi-voter.md | q: turns it ON; the flag wins over config | --multi-voter-heal or .multi_voter_heal true (no --no-multi-voter-heal) | MULTI_VOTER_HEAL on; false ⇒ loop runs exactly as written | deterministic | prose | - | GAP |
 | SV-514 | skills/self-heal-advisory/multi-voter.md | q: remains **THE LLM gating signal** | multi-voter on | code-reviewer CODE_REVIEW_RESULT stays THE LLM gating signal; rule/ci findings never voted away | rule | step-scoped | - | GAP |
 | SV-515 | skills/self-heal-advisory/multi-voter.md | q: a **verification voter** on the same diff scope | verification voter findings | at_floor new-surface findings enter the merge rule; heal_decision never derives from the voter | rule | step-scoped | - | GAP |
@@ -806,6 +806,8 @@ This file lists every branch and rule the Supervisor loop states in prose — th
 | SV-787 | skills/self-heal-advisory/SKILL.md | q: The owner promotes `files` to the default only from | promoting files to the default | only from the read-only --shadow-report over shadow runs | rule | step-scoped | script:heal-review-scope.sh --shadow-report | test-heal-review-scope.sh |
 | SV-788 | skills/self-heal-advisory/SKILL.md | q: missing, non-zero, or unparsable output | heal-review-scope.sh fails at a round | full scope, scope_fallback helper_error; never stops the loop | deterministic | prose | - | test-heal-review-scope-seam.sh |
 | SV-789 | commands/supervisor.md | q: Heal rounds ≥ 2 are shaped by `.supervisor/config.json` `.heal_review_scope` | .heal_review_scope set or absent | rounds ≥ 2 shaped by it, default shadow; authority supervisor-config step 2.11 | deterministic | prose | script:heal-review-scope.sh mode | test-heal-review-scope-seam.sh |
+| SV-790 | skills/self-heal-advisory/SKILL.md | q: # FINAL-FIX VERIFICATION — one review of ONLY the files the final fix changed | iterations exhausted after a fix push, no held human item | one more loop-body pass scoped to the final fix's files in every mode, stopping before the fix Task; clean ⇒ PASS, findings ⇒ ESCALATED itemised as real findings, cannot scope or held item ⇒ the unreviewed escalation | deterministic | prose | script:heal-review-scope.sh scope | test-heal-review-scope-seam.sh |
+| SV-791 | skills/self-heal-advisory/SKILL.md | q: **V — final-fix verification.** | the Loop exit's final-fix verification | steps S, the scope line and R in every mode; round record mode files; scope: full means no verification review, never a full one | deterministic | prose | script:heal-review-scope.sh record | test-heal-review-scope-seam.sh |
 
 ## Gap list (ordered by risk)
 1. SV-010 — branch-first principle only in prose
@@ -1330,8 +1332,8 @@ This file lists every branch and rule the Supervisor loop states in prose — th
 520. SV-777 — write-status mapping only in prose
 
 ## Counts
-- rows: 789
-- deterministic: 419
+- rows: 791
+- deterministic: 421
 - judgment: 30
 - rule: 309
 - story: 31
