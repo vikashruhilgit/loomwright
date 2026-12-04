@@ -569,4 +569,20 @@ PATH="$BL/bin17:$PATH" bash "$H" backlog-stamp bl/14-open abandoned --reason gon
 bl_is "BL17 write failed ⇒ exit 1, the item unchanged, and a lock planted after our release survives our exit" \
   "$BL_RC17 $(grep -c 'write failed' "$BL/out17") $(grep -c 'ABANDONED' "$T17/.supervisor/requirements/bl/14-open.md") $(cat "$BL_LK17" 2>/dev/null || echo removed)" \
   "1 1 0 foreign-holder"
+# ---- BL18 a `## Status:` line inside a closed code fence is a quotation, never the item's status:
+# the first-line rules (parked / open / off-enum) and the displayed terminal line read only unfenced
+# lines, as status-stamp.sh's status_unfenced does (and requirement-heading.sh's writer). A fence that
+# never closes keeps its lines. Each item quotes an example ABOVE its real status line.
+T18="$(bl_tree t18)"; BL_D18="$T18/.supervisor/requirements/fz"; mkdir -p "$BL_D18"
+printf '# a\n\nLegend:\n```\n## Status: pending\n```\n\n## Status: parked (owner decision)\n' > "$BL_D18/01-example-then-parked.md"
+printf '# b\n\nLegend:\n~~~\n## Status: parked (example)\n~~~\n\n## Status: pending\n' > "$BL_D18/02-example-then-pending.md"
+printf '# c\n\n```\n## Status: parked (inside a fence that never closes)\n' > "$BL_D18/03-unclosed-fence.md"
+printf '# d\n\n## Status: done\n- **PR:** https://github.com/acme/widgets/pull/1\n\n```\n## Status: done_with_escalation — ABANDONED (example)\n```\n' > "$BL_D18/04-done-then-example.md"
+printf '# e\n\n```\n## Status: pending\n```\n\n## Status: someday\n' > "$BL_D18/05-example-then-off-enum.md"
+bl_s18() { local i out=""; for i in 01-example-then-parked 02-example-then-pending 03-unclosed-fence 04-done-then-example 05-example-then-off-enum; do
+  bl_run "$1" item-state "fz/$i" --root "$T18"; out="$out$(cut -f1 <<<"$BL_OUT") "; done; printf '%s' "$out"; }
+bl_is "BL18 an example status line in a closed fence is ignored: parked / open / unclosed-fence parked / done (not abandoned) / unknown (not open)" \
+  "$(bl_s18 "$H")" "parked open parked done unknown "
+bl_run "$H" item-state fz/04-done-then-example --root "$T18"
+bl_is "BL18 the done item's evidence is its real stamp, not the fenced example" "$(cut -f3 <<<"$BL_OUT")" "## Status: done"
 rm -rf "$BL"

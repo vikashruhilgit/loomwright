@@ -178,9 +178,15 @@ _rs_skip_path() {
 # or `ready` (the value, then the end of the line or a character that cannot continue the word:
 # `pending — note` counts, `ready_for_release` and `pending-review` do not). The ONE definition of
 # "explicit pending/ready": the D-conflict-1 guard in _rs_process_abandoned below and backlog.sh's
-# `open` state both read it.
+# `open` state both read it. A `## Status:` line inside a closed code fence is a quotation, never the
+# first status line (status-stamp.sh's status_unfenced; without that reader, the plain first line).
 _rs_first_status_open() {
-  local s; s="$(grep -m1 -E '^## Status:' "$1" 2>/dev/null)"
+  local s
+  if declare -F status_unfenced >/dev/null; then
+    s="$(grep -m1 -E '^## Status:' <<<"$(status_unfenced "$1")")"
+  else
+    s="$(grep -m1 -E '^## Status:' "$1" 2>/dev/null)"
+  fi
   grep -qE '^## Status:[[:space:]]*(pending|ready)([^A-Za-z0-9_-]|$)' <<<"$s"
 }
 
