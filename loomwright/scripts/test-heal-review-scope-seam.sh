@@ -322,6 +322,14 @@ check_with_mutant "(j) Loop exit verifies the final fix before the unreviewed es
 check_with_mutant "(j) the verification scopes in every mode" chk_ffv_order "$SKILL" del_lines "$FFV_EVERY"
 check_with_mutant "(j) no fix runs after the verification" chk_ffv_order "$SKILL" del_lines "$FFV_STOP"
 check_with_mutant "(j) a clean verification is PASS" chk_ffv_order "$SKILL" del_lines "$FFV_PASS"
+# Under `full`, step S calls nothing; the verification must call the helper itself, from an anchor taken in every mode.
+FFV_NOKILL="step S's \`full\` kill switch does NOT apply to this one call"
+FFV_ANCHOR='# FINAL-FIX ANCHOR — every iteration, in EVERY mode (`full` included): round_head = $(git rev-parse HEAD)'
+FFV_CALL='heal-review-scope.sh" scope --round {max_heal_iterations+1} --prev {round_head}'
+chk_ffv_full() { grep -qF -- "$FFV_NOKILL" "$1" && grep -qF -- "$FFV_ANCHOR" "$1" && grep -qF -- "$FFV_CALL" "$1"; }
+check_with_mutant "(j) the verification bypasses step S's full kill switch" chk_ffv_full "$SKILL" del_lines "$FFV_NOKILL"
+check_with_mutant "(j) the anchor it scopes from is taken in every mode" chk_ffv_full "$SKILL" del_lines "$FFV_ANCHOR"
+check_with_mutant "(j) it calls the scope helper itself from that anchor" chk_ffv_full "$SKILL" del_lines "$FFV_CALL"
 chk_ffv_scope_line() {
   l="$(guarded_line "$1" "$SCOPE_MARK")"
   [ -n "$l" ] && has "$l" "$FFV_GUARD"
