@@ -17,7 +17,7 @@
 # which every consumer routes to a checkpoint (D1) — so the stderr line for that reason lists the
 # anchors the brief actually carries.
 #
-# `--parse-only` (Launch Pad's pre-review anchor check — agents/launch-pad.md Phase 5.5): runs the
+# `--parse-only` (Launch Pad's pre-review anchor check — skills/supervisor-readiness/launch-pad/plan-review.md): runs the
 # SAME parser but no disk check, printing {"subtask_id":"<id>","status":"parsed","provides_count":N,
 # "source":"verify-provides.sh"} or the usual `unverifiable` object. It answers "can the gate find
 # this subtask's contract?" before any file exists — the question Plan Reviewer (no Bash) cannot run.

@@ -70,6 +70,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/.." && pwd)"
 REPO="$(cd "$PLUGIN/.." && pwd)"
 ASM="$HERE/fixtures/automate-loop-split/assemble.sh"
+# drop_index_only / index_only / blocks / physical: the shared split-marker readers (one copy).
+. "$HERE/fixtures/automate-loop-split/split-markers-lib.sh"
 FIXTURE="$HERE/fixtures/automate-loop-split/move-only.txt"
 SKILL_IDX="loomwright/skills/automate-loop/SKILL.md"
 CMD_IDX="loomwright/commands/automate.md"
@@ -108,21 +110,13 @@ headings() {
     }' "$1"
 }
 
-# drop_index_only <file> — the file (an index or a split file) without its index-only blocks.
-drop_index_only() { awk '$0 == "<!-- index-only:begin -->" {s = 1; next} $0 == "<!-- index-only:end -->" {s = 0; next} !s' "$1"; }
 
-# blocks <index> — one "<file>\t<begin line>\t<end line>" row per split block.
-blocks() {
-  awk '/^<!-- split:begin [^ ]+ -->$/ {f = $3; b = NR} /^<!-- split:end [^ ]+ -->$/ {print f "\t" b "\t" NR}' "$1"
-}
 
 # expected_entries <file-as-named> <split file> — the index entries a split block must hold.
 expected_entries() {
   headings "$2" | awk -v f="$1" 'NR > 1 {print ""} {print; print ""; print "See [" f "](" f ")."}'
 }
 
-# physical <dir> <rel> — the physical absolute path of <dir>/<rel> (empty when the dir is missing).
-physical() { local d; d="$(cd "$1/$(dirname "$2")" 2>/dev/null && pwd -P)" || return 1; echo "$d/$(basename "$2")"; }
 
 # check_entries <index> — B for one index; one line per problem; returns 0 iff none.
 check_entries() {

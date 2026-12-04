@@ -61,6 +61,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/.." && pwd)"
 REPO="$(cd "$PLUGIN/.." && pwd)"
 ASM="$HERE/fixtures/automate-loop-split/assemble.sh"
+# drop_index_only / index_only / blocks / physical: the shared split-marker readers (one copy).
+. "$HERE/fixtures/automate-loop-split/split-markers-lib.sh"
 FIXTURE="$HERE/fixtures/command-parts/move-only.txt"
 BASE="626f35fab85796da1c0a4da0b2e80480a8249a02"
 # SPLIT — the commit whose routers and parts equal every split-time row of the fixture (the unedited
@@ -98,23 +100,13 @@ headings() {
     }' "$1"
 }
 
-# drop_index_only <file> — the file without its index-only blocks.
-drop_index_only() { awk '$0 == "<!-- index-only:begin -->" {s = 1; next} $0 == "<!-- index-only:end -->" {s = 0; next} !s' "$1"; }
-# index_only <file> — the text INSIDE the file's index-only blocks (the read rule).
-index_only() { awk '$0 == "<!-- index-only:begin -->" {s = 1; next} $0 == "<!-- index-only:end -->" {s = 0; next} s' "$1"; }
 
-# blocks <router> — one "<file>\t<begin line>\t<end line>" row per split block.
-blocks() {
-  awk '/^<!-- split:begin [^ ]+ -->$/ {f = $3; b = NR} /^<!-- split:end [^ ]+ -->$/ {print f "\t" b "\t" NR}' "$1"
-}
 
 # expected_entries <path-as-named> <part> — the index entries a split block must hold.
 expected_entries() {
   headings "$2" | awk -v f="$1" 'NR > 1 {print ""} {print; print ""; print "See [" f "](" f ")."}'
 }
 
-# physical <dir> <rel> — the physical absolute path of <dir>/<rel> (fails when the dir is missing).
-physical() { local d; d="$(cd "$1/$(dirname "$2")" 2>/dev/null && pwd -P)" || return 1; echo "$d/$(basename "$2")"; }
 
 # part_files <plugin root> <command> — every *.md under docs/command-parts/<command>/, sorted.
 part_files() { [ -d "$1/docs/command-parts/$2" ] || return 0; find "$1/docs/command-parts/$2" -type f -name '*.md' | env LC_ALL=C sort; }
@@ -535,7 +527,7 @@ else no "the unmutated mirror fails H — the H control is inconclusive"; fi
 nested_tools() {
   mkdir -p "$1/loomwright/scripts/fixtures/automate-loop-split" "$1/loomwright/scripts/fixtures/command-parts"
   cp "$HERE/test-command-parts.sh" "$HERE/hermetic-test-env.sh" "$1/loomwright/scripts/"
-  cp "$ASM" "$1/loomwright/scripts/fixtures/automate-loop-split/"
+  cp "$ASM" "$HERE/fixtures/automate-loop-split/split-markers-lib.sh" "$1/loomwright/scripts/fixtures/automate-loop-split/"
   cp "$FIXTURE" "$1/loomwright/scripts/fixtures/command-parts/"
 }
 if [ -n "${TEST_COMMAND_PARTS_NESTED:-}" ]; then

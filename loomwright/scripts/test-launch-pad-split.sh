@@ -30,6 +30,12 @@
 #   F. READ TABLE — the index-only read table names every split file, in documented (block) order, as
 #      `Read(${<install-root variable>}/skills/supervisor-readiness/launch-pad/<file>)` (the variable is
 #      matched by shape, so this test names no harness token);
+#   F2. COMMAND NOTE — the inline path (/launch-pad, /autonomous, the /automate phase) follows
+#      commands/launch-pad.md, not the index's read table, so its one `> **Section files:**` line must
+#      carry the `Read(${<install-root variable>}/skills/supervisor-readiness/launch-pad/<file>)`
+#      instruction and name every split file with its phase, in block order (`Phase 2.5 \`feasibility.md\``
+#      … `Phase 6 \`refine-save.md\``) — the list and each phase derived from the index's blocks and
+#      each split file's first heading, never a literal;
 #   G. RARE BRANCHES (AC5) — each rare-branch needle occurs in exactly its split file (no other split
 #      file) and nowhere in the index;
 #   E. MOVE-ONLY — the assembly equals the pre-split file byte for byte: its sha256, size and line count
@@ -50,7 +56,10 @@ PLUGIN="$(cd "$HERE/.." && pwd)"
 REPO="$(cd "$PLUGIN/.." && pwd)"
 ASM="$HERE/fixtures/automate-loop-split/assemble.sh"
 FIXTURE="$HERE/fixtures/launch-pad-split/move-only.txt"
+# drop_index_only / index_only / blocks / physical: the shared split-marker readers (one copy).
+. "$HERE/fixtures/automate-loop-split/split-markers-lib.sh"
 IDX="agents/launch-pad.md"                         # plugin-relative
+CMD="commands/launch-pad.md"                       # plugin-relative
 SDIR="skills/supervisor-readiness/launch-pad"     # plugin-relative
 BASE="9b61a46409ebb58847ee458f7fc54317cb3156db"
 # Rare-branch needles (AC5): "<needle>|<split file>".
@@ -71,16 +80,8 @@ sha256() {
 }
 # heads <file> — the naive-toggle heading reader (see the header).
 heads() { awk '/^```/ {f = !f; next} !f && /^#{2,6} /' "$1"; }
-# drop_index_only <file> — the file without its index-only blocks.
-drop_index_only() { awk '$0 == "<!-- index-only:begin -->" {s = 1; next} $0 == "<!-- index-only:end -->" {s = 0; next} !s' "$@"; }
-# index_only <file> — only the lines inside its index-only blocks.
-index_only() { awk '$0 == "<!-- index-only:begin -->" {s = 1; next} $0 == "<!-- index-only:end -->" {s = 0; next} s' "$1"; }
 # outside_blocks <file> — the lines outside split blocks (markers dropped).
 outside_blocks() { awk '/^<!-- split:begin [^ ]+ -->$/ {s = 1; next} /^<!-- split:end [^ ]+ -->$/ {s = 0; next} !s' "$1"; }
-# blocks <index> — one "<file>\t<begin line>\t<end line>" row per split block.
-blocks() { awk '/^<!-- split:begin [^ ]+ -->$/ {f = $3; b = NR} /^<!-- split:end [^ ]+ -->$/ {print f "\t" b "\t" NR}' "$1"; }
-# physical <dir> <rel> — the physical absolute path of <dir>/<rel> (fails when its dir is missing).
-physical() { local d; d="$(cd "$1/$(dirname "$2")" 2>/dev/null && pwd -P)" || return 1; echo "$d/$(basename "$2")"; }
 
 # Every check takes <root> (a plugin root holding $IDX and $SDIR) and prints one line per problem.
 check_assembles() {
@@ -167,6 +168,27 @@ check_readtable() {
   [ -s "$TMP/rt-want.$$" ] && cmp -s "$TMP/rt-want.$$" "$TMP/rt-have.$$" && return 0
   echo "    read table names [$(tr '\n' ' ' < "$TMP/rt-have.$$")] — want [$(tr '\n' ' ' < "$TMP/rt-want.$$")]"; return 1
 }
+# check_cmdnote <root> — F2: the command's Section files note Reads and names every split file + phase.
+check_cmdnote() {
+  local root="$1" probs=0 f b e line n
+  n="$(grep -c '^> \*\*Section files:\*\* ' "$root/$CMD" 2>/dev/null)"; n="${n:-0}"
+  [ "$n" = "1" ] || { echo "    $CMD: $n '> **Section files:**' line(s) (want exactly 1)"; return 1; }
+  line="$(grep '^> \*\*Section files:\*\* ' "$root/$CMD")"
+  printf '%s\n' "$line" | grep -qE 'Read\(\$\{[A-Z][A-Z0-9_]*\}/skills/supervisor-readiness/launch-pad/<file>\)' \
+    || { echo "    $CMD: the Section files note lost its Read(<install root>/skills/supervisor-readiness/launch-pad/<file>) instruction"; probs=$((probs+1)); }
+  : > "$TMP/cn-want.$$"
+  while IFS="$(printf '\t')" read -r f b e; do
+    [ -n "$f" ] || continue
+    printf '%s `%s`\n' "$(heads "$root/agents/$f" | head -1 | sed -E 's/^#+ (Phase [0-9.]+):.*/\1/')" "${f##*/}" >> "$TMP/cn-want.$$"
+  done <<EOF
+$(blocks "$root/$IDX")
+EOF
+  printf '%s\n' "$line" | grep -oE 'Phase [0-9.]+ `[A-Za-z0-9._-]+\.md`' > "$TMP/cn-have.$$"
+  if ! { [ -s "$TMP/cn-want.$$" ] && cmp -s "$TMP/cn-want.$$" "$TMP/cn-have.$$"; }; then
+    echo "    $CMD: the Section files note names [$(tr '\n' ' ' < "$TMP/cn-have.$$")] — want [$(tr '\n' ' ' < "$TMP/cn-want.$$")]"; probs=$((probs+1))
+  fi
+  [ "$probs" -eq 0 ]
+}
 # check_needles <root> — G: each rare-branch needle only in its split file.
 check_needles() {
   local root="$1" probs=0 n f x c
@@ -252,6 +274,10 @@ echo "== F. the read table names every split file, in documented order =="
 if out="$(check_readtable "$PLUGIN")"; then ok "F: the index-only read table Reads all $(wc -l < "$TMP/rt-want.$$" | tr -d ' ') split files under the install root, in block order"
 else no "F:"; printf '%s\n' "$out"; fi
 
+echo "== F2. the command's Section files note Reads every split file, with its phase =="
+if out="$(check_cmdnote "$PLUGIN")"; then ok "F2: $CMD's Section files note Reads under the install root and names all $(wc -l < "$TMP/cn-want.$$" | tr -d ' ') split files with their phase, in block order"
+else no "F2:"; printf '%s\n' "$out"; fi
+
 echo "== G. rare-branch needles live only in their split file (AC5) =="
 if out="$(check_needles "$PLUGIN")"; then ok "G: 'FAIL (attempt < 3)' only in plan-review.md, '- decision: pending-coordinator' only in refine-save.md"
 else no "G:"; printf '%s\n' "$out"; fi
@@ -295,13 +321,13 @@ echo "== M. mutation controls =="
 # A scratch mirror of the split surfaces; it must pass every check before any mutant is judged.
 M="$TMP/m/plug"
 mirror() {
-  rm -rf "$M"; mkdir -p "$M/.claude-plugin" "$M/agents" "$M/$SDIR"
+  rm -rf "$M"; mkdir -p "$M/.claude-plugin" "$M/agents" "$M/commands" "$M/$SDIR"
   printf '{}\n' > "$M/.claude-plugin/plugin.json"
-  cp "$PLUGIN/$IDX" "$M/$IDX"; cp "$PLUGIN/$SDIR"/*.md "$M/$SDIR/"
+  cp "$PLUGIN/$IDX" "$M/$IDX"; cp "$PLUGIN/$CMD" "$M/$CMD"; cp "$PLUGIN/$SDIR"/*.md "$M/$SDIR/"
 }
 mirror
 base_ok=1
-for c in check_assembles check_entries check_orphans check_under check_headings check_core check_readtable check_needles; do
+for c in check_assembles check_entries check_orphans check_under check_headings check_core check_readtable check_cmdnote check_needles; do
   "$c" "$M" >/dev/null || { base_ok=0; no "the unmutated mirror fails $c — mutation controls are inconclusive"; }
 done
 prove="$e_ran"
@@ -323,6 +349,10 @@ if [ "$base_ok" -eq 1 ]; then
   mut "the feasibility.md split:end marker deleted (unclosed block)" check_assembles "$M/$IDX" "$PLUGIN/$IDX"
   awk '$0 == "<!-- index-only:begin -->" {s = 1} $0 == "<!-- index-only:end -->" {s = 0} s {gsub(/launch-pad\/plan-review\.md/, "")} {print}' "$PLUGIN/$IDX" > "$M/$IDX"
   mut "the read-table row's launch-pad/plan-review.md deleted" check_readtable "$M/$IDX" "$PLUGIN/$IDX"
+  awk '{gsub(/, Phase 6 `refine-save\.md`/, "")} {print}' "$PLUGIN/$CMD" > "$M/$CMD"
+  mut "', Phase 6 refine-save.md' deleted from the command's Section files note" check_cmdnote "$M/$CMD" "$PLUGIN/$CMD"
+  awk '/^> \*\*Section files:\*\* / {gsub(/`Read\([^)]*\)`/, "the section file")} {print}' "$PLUGIN/$CMD" > "$M/$CMD"
+  mut "the Read(...) instruction deleted from the command's Section files note" check_cmdnote "$M/$CMD" "$PLUGIN/$CMD"
   awk '$0 == "#### Provides / Requires / External Requires / Lanes Schema" {next} {print}' "$PLUGIN/$IDX" > "$M/$IDX"
   mut "the index's decompose.md entry heading deleted" check_headings "$M/$IDX" "$PLUGIN/$IDX"
   awk '!d && /^<!-- split:begin .*decompose\.md -->$/ {print "### Phase 4: DECOMPOSE (kept in the index)"; print ""; d = 1} {print}' "$PLUGIN/$IDX" > "$M/$IDX"
