@@ -163,6 +163,32 @@
           "outcome": "denied"
         }
       ]
+    },
+    "edit_rules_cover_write": {
+      "date": "2026-12-05",
+      "claude_version": "2.1.333",
+      "why": "On 2.1.333 every dispatch logged `Permission deny rule (--disallowed-tools): Write(./.git) is not matched by file permission checks — only Edit(path) rules are. Use Edit(./.git) instead (Edit rules cover all file-editing tools).` (and the same for Write(./**) in --allowed-tools and each other Write(<path>) deny). The Edit(<path>) twins were already in both lists, so the fence held; the Write(<path>) entries were dead duplicates and were removed. This arm proves the Edit-only lists still grant and fence the Write tool.",
+      "allowed_tools": "Read,Edit(./**)",
+      "disallowed_tools": "Edit(./.git),Edit(./.git/**),Edit(./.claude/**),Edit(./.mcp.json)",
+      "results": [
+        {
+          "command": "Write ./ok.txt",
+          "outcome": "allowed"
+        },
+        {
+          "command": "Write ./.claude/bad.txt",
+          "outcome": "denied"
+        },
+        {
+          "command": "Write ./.mcp.json",
+          "outcome": "denied"
+        },
+        {
+          "command": "Write ./.git/bad.txt",
+          "outcome": "denied"
+        }
+      ],
+      "note": "outcomes read from the run JSON `permission_denials` (three Write entries) and the files on disk (only ok.txt created); stderr carried no rule warning. The current_list arm above is the 2026-10-13 record and keeps the list probed then."
     }
   }
 }

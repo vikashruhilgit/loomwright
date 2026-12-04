@@ -101,9 +101,14 @@
 #   pre-approved" — the one headless mode that honours an explicit --allowedTools
 #   allowlist without ever auto-approving beyond it, unlike `auto`/`acceptEdits`/
 #   `bypassPermissions`),
-#   `DISALLOWED_TOOLS` (WebFetch, WebSearch, and Write/Edit of the worktree's git
-#   pointer, its host-tool settings dir and its MCP config), and `build_allowed_tools()` (Read, Grep, Glob, Task, `Write(./**)` /
+#   `DISALLOWED_TOOLS` (WebFetch, WebSearch, and edits to the worktree's git
+#   pointer, its host-tool settings dir and its MCP config), and `build_allowed_tools()` (Read, Grep, Glob, Task,
 #   `Edit(./**)` scoped to the drain worktree, `Bash(git fetch|checkout|add|commit:*)`,
+#   — path-scoped file rules are `Edit(<path>)` ONLY: the CLI matches file permission
+#   checks against Edit rules for every file-editing tool (Write included) and ignores
+#   a path-scoped `Write(<path>)` rule with a startup warning, so a `Write(...)` entry
+#   in either list protects or grants nothing (probe: fixtures/drain-allowlist-probe.json
+#   `edit_rules_cover_write`),
 #   the EXACT `Bash(git push origin HEAD:<head-ref>)` — NEVER a bare or wildcarded
 #   `git push` — `Bash(gh pr view|diff|comment:*)`, `Bash(jq *)`, one absolute-path
 #   `Bash(bash <scripts>/<name> *)` per drain script (GitHub API reads via the
@@ -254,7 +259,7 @@ fi
 # heredoc further down — read the identical construction. Never two
 # independently-typed strings (see header PERMISSIONS section).
 PERMISSION_MODE="dontAsk"
-DISALLOWED_TOOLS="WebFetch,WebSearch,Write(./.git),Write(./.git/**),Edit(./.git),Edit(./.git/**),Write(./.claude/**),Edit(./.claude/**),Write(./.mcp.json),Edit(./.mcp.json)"
+DISALLOWED_TOOLS="WebFetch,WebSearch,Edit(./.git),Edit(./.git/**),Edit(./.claude/**),Edit(./.mcp.json)"
 
 # drain_allowed_commands_extra — doubly-declared test/lint runners (decision R2).
 # Repo-scope `.drain_allowed_commands[]` in $CONFIG_FILE is honored ONLY for the
@@ -345,7 +350,7 @@ build_allowed_tools() {
   for s in assert scope holder session-check take renew-if-due release; do
     scripts="${scripts},Bash(bash ${DRAIN_SCRIPT_DIR}/adapters/pr-claim.sh ${s} *)"
   done
-  printf 'Read,Grep,Glob,Task,Write(./**),Edit(./**),Bash(git fetch:*),Bash(git checkout:*),Bash(git add:*),Bash(git commit:*),Bash(git push origin HEAD:%s),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(jq *)%s%s' \
+  printf 'Read,Grep,Glob,Task,Edit(./**),Bash(git fetch:*),Bash(git checkout:*),Bash(git add:*),Bash(git commit:*),Bash(git push origin HEAD:%s),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(jq *)%s%s' \
     "$href" "$scripts" "$(drain_allowed_commands_extra)"
 }
 

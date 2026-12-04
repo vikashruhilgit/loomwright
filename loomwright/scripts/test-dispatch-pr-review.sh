@@ -1012,7 +1012,7 @@ if [ "$RUN_RC" -eq 0 ] \
    && grep -q -- 'Bash(git checkout:\*)' < <(printf '%s' "$LINE") \
    && grep -q -- 'Bash(git add:\*)' < <(printf '%s' "$LINE") \
    && grep -q -- 'Bash(git commit:\*)' < <(printf '%s' "$LINE") \
-   && grep -qF -- 'Write(./**),Edit(./**)' < <(printf '%s' "$LINE") \
+   && grep -qF -- 'Read,Grep,Glob,Task,Edit(./**),' < <(printf '%s' "$LINE") \
    && grep -qF -- 'Bash(git push origin HEAD:HEAD_REF),' < <(printf '%s' "$LINE") \
    && grep -q -- 'Bash(gh pr view:\*)' < <(printf '%s' "$LINE") \
    && grep -q -- 'Bash(gh pr diff:\*)' < <(printf '%s' "$LINE") \
@@ -1048,9 +1048,14 @@ case "$AT28" in *'${'*) f28="$f28 unexpanded-variable" ;; esac
 # The push entry is exact — no wildcard after HEAD:<ref> (extra refspec / --force).
 grep -vqxF 'Bash(git push origin HEAD:HEAD_REF)' < <(grep -F 'git push' <<<"$AT28_LINES") && f28="$f28 push-not-exact"
 # Files that would re-point git or re-grant permissions mid-session stay denied.
-for d in 'Write(./.git)' 'Write(./.git/**)' 'Edit(./.git/**)' 'Write(./.claude/**)' 'Edit(./.claude/**)' 'Write(./.mcp.json)'; do
+# Path-scoped file rules must be Edit(<path>): the CLI ignores a path-scoped Write(<path>)
+# rule (it warns at startup and matches nothing), while Edit rules cover every file-editing
+# tool, Write included (probe: edit_rules_cover_write). A Write(...) deny entry is a fence
+# that protects nothing, so none may appear in either list.
+for d in 'Edit(./.git)' 'Edit(./.git/**)' 'Edit(./.claude/**)' 'Edit(./.mcp.json)'; do
   case ",$DT28," in *",$d,"*) ;; *) f28="$f28 not-denied:$d" ;; esac
 done
+case ",$AT28,$DT28," in *",Write("*) f28="$f28 path-scoped-write-rule" ;; esac
 # Drift guard: every plugin script the drain prose names must be admitted. A new
 # `scripts/<x>.sh` call in review-heal (every skills/review-heal/*.md) / the runner without an allowlist entry
 # would be denied at runtime under dontAsk — the same silent breakage as F1.
@@ -1086,7 +1091,8 @@ if [ "$RC29" -eq 0 ] \
    && grep -q -- '--permission-mode dontAsk' < <(printf '%s' "$ARGS_LINE") \
    && grep -q -- 'Read,Grep,Glob,Task' < <(printf '%s' "$ARGS_LINE") \
    && grep -q -- 'Bash(git push origin' < <(printf '%s' "$ARGS_LINE") \
-   && grep -qF -- 'Write(./**),Edit(./**)' < <(printf '%s' "$ARGS_LINE") \
+   && grep -qF -- 'Read,Grep,Glob,Task,Edit(./**),' < <(printf '%s' "$ARGS_LINE") \
+   && ! grep -qF -- 'Write(' < <(printf '%s' "$ARGS_LINE") \
    && grep -q -- '--disallowedTools WebFetch,WebSearch' < <(printf '%s' "$ARGS_LINE") \
    && grep -q -- '--agent loomwright:review-pr-runner' < <(printf '%s' "$ARGS_LINE"); then
   ok "real-path binding: captured args= carries --permission-mode/--allowedTools/--disallowedTools (not just DRY_RUN_DISPATCH) (args='$ARGS_LINE')"
