@@ -5,7 +5,7 @@
 # refined); a finding below it PASSES and is dismissed as a follow-up.
 # BLOCKING is always at or above any floor. Three steps consume it, and all
 # three read it through this script so the rule lives in one place:
-#   - Launch Pad plan review save (agents/launch-pad.md Phase 6),
+#   - Launch Pad plan review save (skills/supervisor-readiness/launch-pad/plan-review.md),
 #   - Supervisor Phase 4.5 review-and-fix (skills/self-heal-advisory/SKILL.md Part 2),
 #   - /review-pr, both the diff-only loop and the --until-mergeable drain
 #     (skills/review-heal/SKILL.md).

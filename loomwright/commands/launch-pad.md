@@ -35,7 +35,7 @@ The Launch Pad agent prepares raw goals for autonomous Supervisor execution. It 
 | `--skip-validation` | No | Skip environment validation (Phase 1) for speed |
 | `--project` | No | Explicit project path (overrides auto-detect) |
 | `--fix-floor <HIGH\|MEDIUM\|LOW>` | No | Lowest plan-review issue severity Launch Pad refines before save (default `MEDIUM`; `.supervisor/config.json` `.fix_floor`) — the same threshold Supervisor Phase 4.5 and `/review-pr` fix by. A PASS carrying an issue at the floor is refined and re-reviewed (uses one of the 3 review attempts); once attempts run out it saves with the issue listed `deferred` — a below-HIGH issue never blocks save. An invalid value aborts (`fix_floor_invalid`). |
-| `--non-interactive` / `--non-interactive-fallback` | No | No human to ask — forwarded from `/autonomous`'s own `--non-interactive-fallback` flag (accepts either spelling). Every question gate takes its named branch per the **Can't-ask rule** (Critical Rules below); executing as a subagent has the same effect. Full contract: `agents/launch-pad.md` §"7-Phase Workflow" Phase 5.5/Phase 6. |
+| `--non-interactive` / `--non-interactive-fallback` | No | No human to ask — forwarded from `/autonomous`'s own `--non-interactive-fallback` flag (accepts either spelling). Every question gate takes its named branch per the **Can't-ask rule** (Critical Rules below); executing as a subagent has the same effect. Full contract: `skills/supervisor-readiness/launch-pad/plan-review.md` (Phase 5.5) and `skills/supervisor-readiness/launch-pad/refine-save.md` (Phase 6). |
 | `--source-requirement <path>` | No | The `/automate` driver's and `/autonomous`'s explicit form (a hand-typed goal never sets it): a relative `.md` file (no `..`) that passes `test -f` is read as the requirement source and recorded as the brief's `Source requirement` exactly as passed, wherever it lives; an unusable value is reported `source_requirement_unresolved: <path>` and ignored. Rule: `agents/launch-pad.md` Phase 2 step 0. |
 | `--no-auto-gates` | No | Always ask the Phase 6 save gate: turns off its `gate-auto.sh` auto answer (`--off`; also `.supervisor/config.json` `{"auto_gates": false}`). |
 
@@ -132,11 +132,13 @@ The Core Principles above are critical rules too. In addition:
 
 ---
 
-**Standard Output Format:** `skills/agent-output/SKILL.md` — Phase 1-6 + Phase 2.5 + Phase 2.7 + Phase 5.5 structured output as documented in `agents/launch-pad.md`.
+**Standard Output Format:** `skills/agent-output/SKILL.md` — Phase 1-6 + Phase 2.5 + Phase 2.7 + Phase 5.5 structured output as documented in `agents/launch-pad.md` and its `skills/supervisor-readiness/launch-pad/` section files.
 
 ---
 
 ## 7-Phase Workflow
+
+> **Section files:** the full text of Phases 2.5, 3, 4, 5, 5.5 and 6 is in `agents/launch-pad.md`'s section files. On entering each of those phases, first `Read(${CLAUDE_PLUGIN_ROOT}/skills/supervisor-readiness/launch-pad/<file>)` for the file it names: Phase 2.5 `feasibility.md`, Phase 3 `analyze.md`, Phase 4 `decompose.md`, Phase 5 `package.md`, Phase 5.5 `plan-review.md`, Phase 6 `refine-save.md`.
 
 ### Phase 1: VALIDATE (Environment Readiness)
 
@@ -214,7 +216,7 @@ Only on a trigger (T1 a Phase 2.5 check 1/2 CAUTION row naming a new dependency;
 3. Include configuration and risk assessment. For each Phase 2.5 CAUTION finding, add a Risk Assessment row with source "Feasibility (Phase 2.5)". Overridden NO-GO findings become HIGH risks.
    When Phase 3 step 8 ran, emit `## Touched-file invariants` immediately before `## Subtask Structure`; otherwise emit no section.
    When Phase 3 step 9 ran, emit `## Closed enumerations touched` and/or `## Pin mutations` after it, before `## Subtask Structure`; otherwise emit neither.
-   When the source requirement carries a `## Rule conflicts (open decisions)` section, copy it into the brief verbatim after `## House Rules`; never author a `Rule override:` line (agent Phase 5 action 6a (iii)).
+   When the source requirement carries a `## Rule conflicts (open decisions)` section, copy it into the brief verbatim after `## House Rules`; never author a `Rule override:` line (`skills/supervisor-readiness/launch-pad/package.md` action 6a (iii)).
 4. Present to user, after `launch-pad-phase.sh 5 <N subtasks, N files>`
 
 ### Phase 5.5: PLAN REVIEW (Mandatory Gate)
@@ -226,13 +228,13 @@ Only on a trigger (T1 a Phase 2.5 check 1/2 CAUTION row naming a new dependency;
    - PASS → proceed to Phase 6 (save enabled; an at-floor issue still open after attempt 3 is listed `deferred`, never blocks)
    - FAIL (attempt < 3) → fix issues (a Criterion 20 PR-body criterion is rewritten to the evidence-file form, never deleted), re-assemble, re-spawn reviewer; a Criterion 22 `missing` requirement line gets coverage, never dropped, and an `extra` unit (refined at the fix floor) is removed or linked to the line it serves
    - FAIL (attempt = 3) → present issues, offer (`LP-FAIL`) "Refine offline" (exit, `status: blocked`) or "Discard" (no save; the 3-spawn cap is never reset within a session)
-   - NEEDS_HUMAN → present issues, offer (`LP-NEEDHUMAN`) "Override and save" or "Refine further" or "Discard"; a Criterion 17c house-rule conflict (an AC contradicting an advisory rule with no owner `Rule override:` line) instead offers (`LP-RULE-OVR`) `record-override` (the owner's note becomes the line) / `honor-rule` / `discard`, and aborts `rule_conflict_non_interactive` when it cannot ask (agent Phase 6 action 2b)
+   - NEEDS_HUMAN → present issues, offer (`LP-NEEDHUMAN`) "Override and save" or "Refine further" or "Discard"; a Criterion 17c house-rule conflict (an AC contradicting an advisory rule with no owner `Rule override:` line) instead offers (`LP-RULE-OVR`) `record-override` (the owner's note becomes the line) / `honor-rule` / `discard`, and aborts `rule_conflict_non_interactive` when it cannot ask (`skills/supervisor-readiness/launch-pad/refine-save.md` action 2b)
 4. End (each decision): `launch-pad-phase.sh 5.5 <decision> (attempt N/3)`
 
 ### Phase 6: REFINE & SAVE (Interactive)
 
-1. Present brief with Plan Review status. Then, before any save question, the outside-Touches check (agent Phase 6 action 1a): `automate-lanes.sh scope-outside` lists the brief paths outside the item's Touches; `outside`/`unreadable` ⇒ ONE `header: "LP-SCOPE"` ask, `Extend Touches` (recorded in the brief's `## Scope widening`) · `Revise plan` · `Stop`; `inside`/`unknown` ⇒ no question; in a `--parallel N > 1` lane no question either, interactive or not — the paths go in `## Scope widening` with `- decision: pending-coordinator` for the coordinator's re-gate; a path the brief already records is never listed again
-2. Options: Save (PASS or user override) / Refine / Edit / Discard. On a PASS a run that could ask first runs `gate-auto.sh decide` exactly as `agents/launch-pad.md` Phase 6 action 3 says (read that action): `answer` saves with no question, `ask` asks as before
+1. Present brief with Plan Review status. Then, before any save question, the outside-Touches check (`skills/supervisor-readiness/launch-pad/refine-save.md` action 1a): `automate-lanes.sh scope-outside` lists the brief paths outside the item's Touches; `outside`/`unreadable` ⇒ ONE `header: "LP-SCOPE"` ask, `Extend Touches` (recorded in the brief's `## Scope widening`) · `Revise plan` · `Stop`; `inside`/`unknown` ⇒ no question; in a `--parallel N > 1` lane no question either, interactive or not — the paths go in `## Scope widening` with `- decision: pending-coordinator` for the coordinator's re-gate; a path the brief already records is never listed again
+2. Options: Save (PASS or user override) / Refine / Edit / Discard. On a PASS a run that could ask first runs `gate-auto.sh decide` exactly as `skills/supervisor-readiness/launch-pad/refine-save.md` action 3 says (read that action): `answer` saves with no question, `ask` asks as before
 3. On save: `mkdir -p .supervisor/jobs/pending`, write `{date}-{slug}.md`
 4. Output exact Supervisor command: `/supervisor job: .supervisor/jobs/pending/{file}.md`
 5. If blockers exist or Plan Review FAIL: don't offer save

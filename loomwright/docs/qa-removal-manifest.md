@@ -423,7 +423,6 @@ Row count: 441
 | `docs/evidence/qa-split-11b1-removal.md` | — | keep | 11b1 | evidence record (history by design) |
 | `docs/evidence/review-gate-rounds.md` | — | keep | 11b1 | evidence record (history) |
 | `loomwright/agents/execute-manager.md` | `outputs_verified gate` | keep | 11b1 | home of the `outputs_verified` gate (the per-subtask gate); not QA |
-| `loomwright/agents/launch-pad.md` | `qa-executor:` | keep | 11b1 | keeps `verify:` bullets and their `qa-executor:` alias when stripping `cmd:` bullets; `qa-executor:` is kept as the `verify:` alias |
 | `loomwright/agents/plan-reviewer.md` | `qa-executor:` | keep | 11b1 | classifier sentence names the `qa-executor:` prefix; `qa-executor:` is kept as the `verify:` alias |
 | `loomwright/docs/IMPROVEMENTS_ROADMAP.md` | — | keep | 11b1 | dated roadmap with resolved verdicts (history) |
 | `loomwright/docs/POINTER_AUDIT.md` | — | keep | 11b1 | dated audit record (history) |
@@ -477,6 +476,7 @@ Row count: 441
 | `loomwright/skills/quality-checklist/` | — | keep | 11b1 | general review checklist, not QA (plan section 6, Phase 4) |
 | `loomwright/skills/self-heal-advisory/completion-tail.md` | `qa-executor:` | keep | 11b1 | documents the `verify:` checks and their `qa-executor:` alias; `qa-executor:` is kept as the `verify:` alias |
 | `loomwright/skills/supervisor-readiness/SKILL.md` | `qa-executor:` | keep | 11b1 | documents the `verify:` kind and its `qa-executor:` alias; `qa-executor:` is kept as the `verify:` alias |
+| `loomwright/skills/supervisor-readiness/launch-pad/refine-save.md` | `qa-executor:` | keep | 11b1 | Launch Pad Phase 6 (moved from `agents/launch-pad.md` by the launch-pad prompt split) keeps `verify:` bullets and their `qa-executor:` alias when stripping `cmd:` bullets; `qa-executor:` is kept as the `verify:` alias |
 | `loomwright/skills/unit-testing/` | — | keep | 11b1 | general testing skill, not QA (plan section 6, Phase 4) |
 
 ## Rollback

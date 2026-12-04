@@ -46,6 +46,8 @@ DD="$PLUGIN/skills/supervisor-readiness/design-decisions.md"
 DD_RUNTIME='${CLAUDE_PLUGIN_ROOT}/skills/supervisor-readiness/design-decisions.md'
 LP="$PLUGIN/agents/launch-pad.md"
 LPC="$PLUGIN/commands/launch-pad.md"
+# Phase 5 moved out of the agents/launch-pad.md index into its on-demand split file.
+LPPKG="$PLUGIN/skills/supervisor-readiness/launch-pad/package.md"
 PR="$PLUGIN/agents/plan-reviewer.md"
 RT="$PLUGIN/agents/red-team-reviewer.md"
 WK="$PLUGIN/agents/worker.md"
@@ -75,7 +77,7 @@ in_order() { [ "$1" -gt 0 ] && [ "$2" -gt "$1" ] && [ "$3" -gt "$2" ]; }
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK" 2>/dev/null' EXIT
 
-for f in "$SR" "$DD" "$LP" "$LPC" "$PR" "$RT" "$WK" "$POL" "$GATES" "$ARCH" "$SCHEMA" "$BUDGETS"; do
+for f in "$SR" "$DD" "$LP" "$LPC" "$LPPKG" "$PR" "$RT" "$WK" "$POL" "$GATES" "$ARCH" "$SCHEMA" "$BUDGETS"; do
   [ -s "$f" ] || no "missing or empty: $f"
 done
 
@@ -183,7 +185,7 @@ bhas "$lp_a" "$CLAUSE" && ok "agent Can't-ask rule carries the Phase 2.7 clause"
 NUM="$(grep -F '> **Phase-numbering convention**' "$LP" | head -1)"
 bhas "$NUM" '**FEASIBILITY (2.5)**, **APPROACH (2.7)** and **PLAN REVIEW (5.5)**' && ok "Phase-numbering convention names 2.7 beside 2.5 and 5.5" \
   || no "Phase-numbering convention line"
-has "$LP" '5a. When Phase 2.7 wrote ≥ 1 entry, emit `## Design decisions` right after `## Task`' && ok "Phase 5 action 5a emits the section" \
+has "$LPPKG" '5a. When Phase 2.7 wrote ≥ 1 entry, emit `## Design decisions` right after `## Task`' && ok "Phase 5 action 5a emits the section" \
   || no "Phase 5 action 5a"
 # The budget is read from prompt-token-budgets.json (its one home), never restated here as a literal.
 LP_BUDGET="$(jq -r '.agents["launch-pad"].budget' "$BUDGETS" 2>/dev/null)"

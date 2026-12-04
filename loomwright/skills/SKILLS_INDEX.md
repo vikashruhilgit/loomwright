@@ -8,7 +8,7 @@ Comprehensive index of all skills available in the Loomwright plugin.
 
 | Skill Name | Directory | Agent Consumers | Token Est. | Version | Last Updated |
 |------------|-----------|-----------------|------------|---------|--------------|
-| Supervisor Readiness | `supervisor-readiness/` | Launch Pad (preload) | ~800 | 1.7.0 | 2026-10-09 |
+| Supervisor Readiness | `supervisor-readiness/` | Launch Pad (preload, `SKILL.md` only; `design-decisions.md` and the `launch-pad/` section files of Phases 2.5–6 are on-demand Reads at phase entry — which file at which phase: the read table in `agents/launch-pad.md` §"7-Phase Workflow") | ~800 | 1.7.0 | 2026-10-09 |
 | Workflow Management | `workflow-management/` | — (removed outright, no replacement Read — see `agents/supervisor.md` §"Preloaded Skill Routing (4f)") | ~1,200 | 1.2.2 | 2026-09-28 |
 | Async Orchestration | `async-orchestration/` | Supervisor (on-demand Read at Phase 2 PLAN entry; `finalize.md` Read at Phase 4 FINALIZE entry only — deliberately NOT preloaded); Execute Manager (preload, `SKILL.md` only) | ~1,600 | 1.7.0 | 2026-10-19 |
 | State Management | `state-management/` | Supervisor (on-demand Read at Phase 4.5 entry — deliberately NOT preloaded); Execute Manager (on-demand Read at Step 1 when resuming from a checkpoint, or on a Context-Keeper state-file error — NOT preloaded) | ~1,500 | 1.6.0 | 2026-10-09 |
