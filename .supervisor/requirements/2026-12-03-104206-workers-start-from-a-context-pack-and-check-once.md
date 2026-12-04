@@ -1,6 +1,7 @@
 # Workers start from a context pack and check once
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1101
 
 **As the** owner running `/automate`,
 **I want** each worker to start with the exact files and line ranges its subtask needs, batch its look-ups, run one check command per batch of edits, and wait for long checks without polling,
@@ -85,3 +86,9 @@ loomwright/docs/result-schemas/context-digest.md
 loomwright/skills/supervisor-readiness/SKILL.md
 loomwright/docs/prompt-token-budgets.json
 loomwright/docs/ARCHITECTURE_CONTRACTS.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-04T13:39:38Z
+- **Brief:** .supervisor/jobs/done/2026-12-04-workers-start-from-a-context-pack.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1101
