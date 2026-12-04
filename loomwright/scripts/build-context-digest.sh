@@ -470,7 +470,10 @@ pack_readable() {
   case "$1" in ''|/*) return 1 ;; esac
   case "/$1/" in */../*) return 1 ;; esac
   [ -f "$1" ] && [ -r "$1" ] && [ ! -L "$1" ] || return 1
-  _pr_dir="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)" || return 1
+  # CDPATH= : under an exported CDPATH, cd resolves a relative dir against CDPATH entries
+  # first and echoes the result to stdout, so _pr_dir would be two lines or a different
+  # directory and the containment test would refuse readable paths.
+  _pr_dir="$(CDPATH= cd -P -- "$(dirname -- "$1")" >/dev/null 2>&1 && pwd -P)" || return 1
   case "$_pr_dir/" in "$_ROOT_PHYS"/*) ;; *) return 1 ;; esac
   [ -z "$2" ] && return 0
   PACK_NLINES="$(awk 'END { print NR }' "$1" 2>/dev/null)"

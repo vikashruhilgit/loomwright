@@ -403,16 +403,25 @@ cat > "$NUMBRIEF" <<'EOF'
 EOF
 OUT_F="$(mktemp -t numout.XXXXXX)"
 bash "$REPO_ROOT/loomwright/scripts/build-context-digest.sh" --brief "$NUMBRIEF" --out "$OUT_F" >/dev/null 2>&1
-EMPTY_N="$(grep -c 'none found' "$OUT_F" 2>/dev/null || true)"
-TOTAL=$((TOTAL+1))
 # Environment, Subtask Structure and Skill References are all present under NUMBERED
-# headings, so Conventions and Sibling-subtask summary must both resolve. Allow the three
-# genuinely-absent sections (Subtask context packs, Interfaces, Cross-lane) to report empty.
-if [ "${EMPTY_N:-9}" -le 4 ]; then
-  ok "numbered headings (## N. Title) resolve — digest is not wholly empty ($EMPTY_N empty sections)"
-else
-  no "numbered headings did NOT resolve — $EMPTY_N of 6 sections empty (the silent-total-miss regression)"
-fi
+# headings, so Conventions and Sibling-subtask summary must both resolve — asserted BY NAME
+# (a count of empty sections drifts whenever a section is added to the digest), each body
+# non-empty, not `_(none found)_`, and carrying the brief's own content.
+# num_body <heading> — the digest body under `## <heading>` up to the next `## `.
+num_body() {
+  H="## $1" awk '$0 == ENVIRON["H"] { f = 1; next } f && /^## / { f = 0 } f' "$OUT_F" 2>/dev/null
+}
+for _nb in 'Conventions|/tmp/demo' 'Sibling-subtask summary|Alpha'; do
+  _nh="${_nb%%|*}"; _nw="${_nb#*|}"
+  _nbody="$(num_body "$_nh")"
+  TOTAL=$((TOTAL+1))
+  if [ -n "$_nbody" ] && ! printf '%s\n' "$_nbody" | grep -q 'none found' \
+     && printf '%s\n' "$_nbody" | grep -qF -- "$_nw"; then
+    ok "numbered headings (## N. Title) resolve — '## $_nh' carries '$_nw'"
+  else
+    no "numbered headings did NOT resolve — '## $_nh' is empty/_(none found)_ or lacks '$_nw' (the silent-total-miss regression)"
+  fi
+done
 rm -f "$NUMBRIEF" "$OUT_F"
 
 # ---------------------------------------------------------------------------
@@ -947,6 +956,24 @@ if [ "$_pk_snip_n" -eq 3 ] \
   ok "context packs: a snippet of at most 3 lines is read from the range (5-line range -> lines 2-4)"
 else
   no "context packs: snippet missing or over 3 lines ($_pk_snip_n snippet lines under src/a.txt:2-6)"
+fi
+
+# An exported CDPATH makes a bare `cd <relative>` inside a $( ) both echo the resolved directory
+# to stdout and resolve against the CDPATH entries before the cwd, so the containment check saw
+# a corrupted (or a different) directory and every readable entry rendered 'not readable' with
+# no snippet. A decoy `src/` outside the checkout, listed in CDPATH ahead of `.`, makes that
+# deterministic: a CDPATH-honouring cd lands in the decoy. The builder must be CDPATH-immune.
+mkdir -p "$ROOT/cdpath-decoy/src"
+PK_CD_OUT="$ROOT/out/pack-cdpath.md"
+( cd "$PK_REPO" && CDPATH="$ROOT/cdpath-decoy:." bash "$BUILDER" --brief "$PK_BRIEF" --out "$PK_CD_OUT" \
+    >/dev/null 2>&1 </dev/null )
+PK_CD_PACK1="$(sed -n '/^### Pack 1$/,/^### Pack 2$/p' "$PK_CD_OUT" 2>/dev/null)"
+TOTAL=$((TOTAL+1))
+if grep -q '^  > PK_L2 beta$' < <(printf '%s' "$PK_CD_PACK1") \
+   && grep -q '^  > PK_L1 alpha$' < <(printf '%s' "$PK_CD_PACK1"); then
+  ok "context packs: snippets still render with CDPATH exported (containment check is CDPATH-immune)"
+else
+  no "context packs: with CDPATH exported, readable entries lost their snippets (cd echoed into \$( ))"
 fi
 
 TOTAL=$((TOTAL+1))

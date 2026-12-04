@@ -110,6 +110,7 @@ This file lists every branch (condition → action) and every standing rule stat
 | LP-086 | skills/supervisor-readiness/launch-pad/decompose.md | q: **LAUNCHABLE:** Empty `requires` + no file overlap with other LAUNCHABLE subtasks | empty requires and no overlap | mark LAUNCHABLE | deterministic | prose | - | GAP |
 | LP-087 | skills/supervisor-readiness/launch-pad/decompose.md | q: **BLOCKED:** Non-empty `requires`, OR file overlap with a LAUNCHABLE subtask | non-empty requires or overlap with a LAUNCHABLE subtask | mark BLOCKED | deterministic | prose | - | GAP |
 | LP-088 | skills/supervisor-readiness/launch-pad/decompose.md | q: single-subtask brief: 1 batch, 1 worker | brief has a single subtask | 1 batch, 1 worker | deterministic | prose | - | GAP |
+| LP-544 | skills/supervisor-readiness/launch-pad/decompose.md | q: Author the brief's `## Context Pack`: one `### Pack N` entry per subtask | every brief, after the parallelism estimate | write one Pack N per subtask (check command, then files with line ranges and why, or files: unnamed with the reason) from the File Impact Map and reads already done; no new reads just for the pack | rule | step-scoped | - | test-context-digest.sh |
 | LP-089 | skills/supervisor-readiness/launch-pad/decompose.md | h: #### Provides / Requires / External Requires / Lanes Schema | every subtask | declare provides / requires / external_requires / lanes lists (Plan Reviewer Criteria 12 and 16) | rule | step-scoped | - | test-verify-provides.sh |
 | LP-090 | skills/supervisor-readiness/launch-pad/decompose.md | q: **Anchor every contract block with `# Subtask N`** | writing a contract block | anchor with # Subtask N, ### Subtask N or subtask_N:; never a slug key (checked at Phase 5.5 action 1b) | deterministic | prose | script:verify-provides.sh | test-verify-provides.sh |
 | LP-091 | skills/supervisor-readiness/launch-pad/decompose.md | q: Purely-deletion subtasks may use `provides: []` but MUST include a justification comment | a subtask is purely deletion | provides: [] with a justification comment on the line above | rule | step-scoped | - | GAP |
@@ -1006,9 +1007,9 @@ This file lists every branch (condition → action) and every standing rule stat
 
 ## Counts
 
-- rows: 543
+- rows: 544
 - deterministic: 343
 - judgment: 48
-- rule: 127
+- rule: 128
 - story: 25
 - GAP: 438
