@@ -26,8 +26,10 @@ fi
 #         `## Current` carries `- budget_resume_at: <resumeAt> | binding: <binding>` right after pause_reason
 #   U3    (AC14) the deferred run resumed with the stub flipped to 0 (the stub's clock is past resumeAt) ⇒ fit is
 #         asked again and the first Queue item is picked; picked's current-set removes the budget_resume_at line
-#   U4    (AC15, PIN fail-open, starting 1) exit 20, a crash code, the watchdog, no CLI ⇒ the pinned unknown line,
+#   U4    (AC15, PIN fail-open, starting 1) exit 20, a crash code, the watchdog ⇒ the pinned unknown line,
 #         the session-log row, picked
+#   U15   no budget source configured (no checkout resolves) ⇒ the kill switch's form: no CLI call, ONE
+#         `budget: off (no budget source configured)` line per run, picked; a 3-item wave starts all 3
 #   U5    (AC16) exit 2 ⇒ the ERROR line on ## Progress and stderr, the error row, picked
 #   U14   (AC6, AC10, AC16) a free-text reason holding ` verdict=fits … reason=…` cannot flip the verdict: exit 10
 #         still parks, exit 2 still writes the ERROR line
@@ -142,19 +144,17 @@ leg_p17_defer() {
 # U4 + U5 — unknown answers and the exit-2 error: the one-unit rule
 leg_p17_unknown() {
   local drv="$1" f want
-  for f in 20 7 hang none; do
+  for f in 20 7 hang; do
     p17_case || { LEG_MSG="scratch"; return 1; }
     case "$f" in
       20) want="budget: unknown (stale reading; source=env) — fail-open, starting 1" ;;
       7) want="budget: unknown (crash: exit 7: TypeError: boom; source=env) — fail-open, starting 1" ;;
       hang) want="budget: unknown (timeout; source=env) — fail-open, starting 1"; printf '%s\n' "$P17_WD_VAR=1" >> "$P17_SF" ;;
-      none) want="budget: unknown (no_cli: no checkout; source=none) — fail-open, starting 1"; printf '%s\n' "$P17_CK_VAR=" >> "$P17_SF" ;;
     esac
     echo "$f" > "$P17_ST/fit"
     p17_pick "$drv"
     [ "$NC_RC" = 0 ] && p17_line "$want" && in_order "$CASE_RF" "$want" "picked $P17_A" && p17_log_row unknown \
       || { LEG_MSG="$f: exit $NC_RC '${NC_OUT:0:160}' ${NC_ERR:0:200} $(sed -n '/^## Progress/,$p' "$CASE_RF" | tr '\n' '|')"; return 1; }
-    if [ "$f" = none ] && [ -s "$P17_ST/argv.log" ]; then LEG_MSG="no CLI, yet argv logged"; return 1; fi
   done
 }
 leg_p17_error() {
@@ -207,6 +207,20 @@ leg_p17_off() {
   o="$(in_case "$drv" "$P17_SF" bash "$HERE/automate-budget.sh" fit --run-file "$CASE_RF" --run-id "$P_RUN" --write -- "$P17_B")"
   [ "$(grep -c "budget: off (" "$CASE_RF")" = 1 ] && grep -qx 'start=1' <<<"$o" && [ ! -s "$P17_ST/argv.log" ] \
     || { LEG_MSG="second boundary: '$o' $(grep -c 'budget: off (' "$CASE_RF") off lines"; return 1; }
+}
+# U15 — no budget source configured: off, not unknown (a user who never installed one is never throttled)
+leg_p17_no_source() {
+  local drv="$1" o line="budget: off (no budget source configured)"
+  p17_case || { LEG_MSG="scratch"; return 1; }
+  printf '%s\n' "$P17_CK_VAR=" >> "$P17_SF"
+  p17_pick "$drv"
+  [ "$NC_RC" = 0 ] && [ ! -s "$P17_ST/argv.log" ] && p17_line "$line" && p17_picked "$P17_A" \
+    && ! grep -q 'fail-open' "$CASE_RF" && ! p17_log_row unknown \
+    || { LEG_MSG="pick: exit $NC_RC argv '$(tr '\n' '|' < "$P17_ST/argv.log")' $(sed -n '/^## Progress/,$p' "$CASE_RF" | tr '\n' '|')"; return 1; }
+  # the wave: every planned lane starts, and the run already carries its one line
+  o="$(p17_wave --max 3 -- "$P17_A" "$P17_B" "$P17_C")"
+  grep -qx 'start=3' <<<"$o" && grep -qx 'verdict=off' <<<"$o" && [ "$(grep -cF "$line" "$CASE_RF")" = 1 ] && [ ! -s "$P17_ST/argv.log" ] \
+    || { LEG_MSG="wave: '$(tr '\n' '|' <<<"$o")' $(grep -cF "$line" "$CASE_RF") off lines"; return 1; }
 }
 # U8 — a lane's PICK
 leg_p17_lane() {
@@ -326,7 +340,8 @@ leg_p17_running() {
 P17_POLICY="$HERE/automate-budget.sh"
 LEG_MSG=""; if leg_p17_fits "$DRIVER"; then ok "UB-U1 (AC7, AC9): fits ⇒ estimate --kind automate-item --size M --repo acme/widgets, fit --estimate 0.8; the pinned estimate line before picked"; else no "UB-U1: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p17_defer "$DRIVER"; then ok "UB-U2/U3 (AC10, AC12, AC14): does-not-fit ⇒ the budget_deferred park (no picked line, the pinned message, lock released, budget plan argv); --resume with the stub flipped asks fit again and picks the first Queue item"; else no "UB-U2/U3: $LEG_MSG"; fi
-LEG_MSG=""; if leg_p17_unknown "$DRIVER"; then ok "UB-U4 (AC15): exit 20 / crash / watchdog / no CLI ⇒ the pinned fail-open line, one budget_check unknown row, picked"; else no "UB-U4: $LEG_MSG"; fi
+LEG_MSG=""; if leg_p17_unknown "$DRIVER"; then ok "UB-U4 (AC15): exit 20 / crash / watchdog ⇒ the pinned fail-open line, one budget_check unknown row, picked"; else no "UB-U4: $LEG_MSG"; fi
+LEG_MSG=""; if leg_p17_no_source "$DRIVER"; then ok "UB-U15: no budget source configured ⇒ no CLI call, ONE budget: off (no budget source configured) line per run, picked; a 3-item wave starts 3"; else no "UB-U15: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p17_error "$DRIVER"; then ok "UB-U5 (AC16): exit 2 ⇒ the ERROR line on ## Progress and stderr, one error row, picked"; else no "UB-U5: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p17_reason_spoof "$DRIVER"; then ok "UB-U14 (AC6, AC10, AC16): a reason holding ' verdict=fits … reason=' — exit 10 still parks budget_deferred, exit 2 still writes the ERROR line"; else no "UB-U14: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p17_no_estimate "$DRIVER"; then ok "UB-U6 (AC8): Touches unknown ⇒ no estimate call; fit --estimate 0 answering 10 defers, 0 starts one"; else no "UB-U6: $LEG_MSG"; fi
