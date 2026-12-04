@@ -446,12 +446,13 @@ if heal_iterations == max_heal_iterations AND (iter_decision != PASS or pending_
   # review has seen. Same executing lens, scoped to the fix — not a new lens and not a new pass over the PR.
   final_fix_verify = "skipped (held human item)" if pending_human else null   # a held item escalates whatever the fix did
   if final_fix_verify == null:
-    run step S of §"Converging re-review" with round = max_heal_iterations + 1 in EVERY mode (`full` and `shadow` included — this is not a heal round)
+    run step S of §"Converging re-review" with round = max_heal_iterations + 1 in EVERY mode (`full` and `shadow` included — this is not a heal round; a `scope: full` answer here means NO verification review, never a full one)
     if it printed `scope: files`:
       run the loop body ONCE more, from PIN MUTATIONS through the HEAL ROUND RECORD: the reviewer prompt carries the
       HEAL RE-REVIEW SCOPE line with would_scope = the final fix's files, and the round record is written with `mode: files`
       (so `--shadow-report` never counts it), and heal_new_findings is NOT incremented (not a heal round). STOP before the fix Task: no fix runs after the verification.
-      An exit that pass takes on its own (a rules-gate leg) ends the phase exactly as written there.
+      An exit that pass takes on its own (a rules-gate leg) ends the phase exactly as written there. A NEEDS_HUMAN review
+      in this pass gets no "fix the rest" round: it is `failed` below, its needs_human items itemised with the at-floor ones.
       final_fix_verify = "passed" if iter_decision == PASS else "failed"   # iter_decision already folds in rule, CI and at-floor findings
     else:
       final_fix_verify = "skipped (" + (scope_fallback reason) + ")"
