@@ -15,7 +15,7 @@
     "review-pr": {"budget": 33564, "measured": 30512, "note": "Raised to live measured + ~10% (pr-claim-02: the preloaded review-heal skill gained the PR claim). LIVE row; history in the ARCHITECTURE_CONTRACTS.md logs"},
     "rubric-grader": {"budget": 2486, "measured": 2260, "note": "Re-baselined to live measured + ~10% (automate-speed/18). LIVE row; history in the ARCHITECTURE_CONTRACTS.md logs"},
     "supervisor": {"budget": 21950, "measured": 21153, "note": "Re-baselined to live measured + ~10% (automate-speed/18). LIVE row; history in the ARCHITECTURE_CONTRACTS.md logs"},
-    "worker": {"budget": 6423, "measured": 5839, "note": "Re-baselined to live measured + ~10% (automate-speed/18). LIVE row; history in the ARCHITECTURE_CONTRACTS.md logs"}
+    "worker": {"budget": 6831, "measured": 6264, "note": "Re-baselined to measured + ~10% (worker-context-pack: start from the pack, batch look-ups, one check per batch, wait once). LIVE row"}
   },
   "skills": {
     "agent-output": {"budget": 1495, "measured": 1359, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},

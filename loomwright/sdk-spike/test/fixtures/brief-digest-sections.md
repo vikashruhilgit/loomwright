@@ -6,6 +6,8 @@ sweep of 73 briefs: `## File Impact Map` appears in only 10/73; `**Tech Stack:**
 those, so it exercises `build-context-digest.sh`'s fallback sourcing:
   - File Impact Map falls back to `## Subtask Structure` + `### File Overlap Matrix`
   - Conventions falls back to `## Environment` + `## Skill References`
+It also carries a `## Context Pack` (Pack 1 names a path this fixture repo does not have, so it
+renders "not readable"; Pack 2 is `files: unnamed`), so every digest section is populated.
 
 Consumed by both `loomwright/scripts/test-context-digest.sh` (digest builder) and
 `loomwright/sdk-spike/test/digest-lanes.test.sh` (brief parser) — a shared fixture keeps the two
@@ -47,6 +49,15 @@ requires:
 lanes:
   - "src/consumer.ts"
 ```
+
+## Context Pack
+
+### Pack 1
+- check: `bash tests/producer.test.sh`
+- src/producer.ts:1-20 — where ProducerGuard is declared
+
+### Pack 2
+- files: unnamed — the consumer's call site is decided by subtask 1's output
 
 ## Parallelism Analysis
 

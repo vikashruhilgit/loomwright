@@ -84,7 +84,7 @@ BIG_BRIEF="$ROOT/big-brief.md"
 } > "$BIG_BRIEF"
 
 # CAP was 500 until v15.20.0's derived content floor landed. A cap that low can no longer
-# produce an honest digest — overhead plus a one-line floor for all five sections needs ~1100 —
+# produce an honest digest — overhead plus a one-line floor for all six sections needs ~920 —
 # so the builder now (correctly) REFUSES at 500, and this test's premise ("a digest is written
 # and is clipped") became unsatisfiable. Raised to the smallest cap that still forces heavy
 # clipping on this deliberately oversized brief while remaining fundable. The tier-3 refusal
@@ -403,16 +403,25 @@ cat > "$NUMBRIEF" <<'EOF'
 EOF
 OUT_F="$(mktemp -t numout.XXXXXX)"
 bash "$REPO_ROOT/loomwright/scripts/build-context-digest.sh" --brief "$NUMBRIEF" --out "$OUT_F" >/dev/null 2>&1
-EMPTY_N="$(grep -c 'none found' "$OUT_F" 2>/dev/null || true)"
-TOTAL=$((TOTAL+1))
 # Environment, Subtask Structure and Skill References are all present under NUMBERED
-# headings, so Conventions and Sibling-subtask summary must both resolve. Allow the two
-# genuinely-absent sections (Interfaces, Cross-lane) to report empty.
-if [ "${EMPTY_N:-9}" -le 3 ]; then
-  ok "numbered headings (## N. Title) resolve — digest is not wholly empty ($EMPTY_N empty sections)"
-else
-  no "numbered headings did NOT resolve — $EMPTY_N of 5 sections empty (the silent-total-miss regression)"
-fi
+# headings, so Conventions and Sibling-subtask summary must both resolve — asserted BY NAME
+# (a count of empty sections drifts whenever a section is added to the digest), each body
+# non-empty, not `_(none found)_`, and carrying the brief's own content.
+# num_body <heading> — the digest body under `## <heading>` up to the next `## `.
+num_body() {
+  H="## $1" awk '$0 == ENVIRON["H"] { f = 1; next } f && /^## / { f = 0 } f' "$OUT_F" 2>/dev/null
+}
+for _nb in 'Conventions|/tmp/demo' 'Sibling-subtask summary|Alpha'; do
+  _nh="${_nb%%|*}"; _nw="${_nb#*|}"
+  _nbody="$(num_body "$_nh")"
+  TOTAL=$((TOTAL+1))
+  if [ -n "$_nbody" ] && ! grep -q 'none found' <<<"$_nbody" \
+     && grep -qF -- "$_nw" <<<"$_nbody"; then
+    ok "numbered headings (## N. Title) resolve — '## $_nh' carries '$_nw'"
+  else
+    no "numbered headings did NOT resolve — '## $_nh' is empty/_(none found)_ or lacks '$_nw' (the silent-total-miss regression)"
+  fi
+done
 rm -f "$NUMBRIEF" "$OUT_F"
 
 # ---------------------------------------------------------------------------
@@ -701,7 +710,7 @@ _failsafe "--max-chars negative (-5): falls back to the default" written \
 _failsafe "--max-chars 30 (below the _min_cap floor of 60): falls back to the default" written \
   --brief "$REPO_ROOT/loomwright/sdk-spike/test/fixtures/brief-digest-sections.md" --max-chars 30
 # Distinct from the floor above: 700 CLEARS _min_cap (60) but cannot fund the real fixed
-# overhead plus a content floor for all five sections. Tier 3 refuses rather than shipping a
+# overhead plus a content floor for all six sections. Tier 3 refuses rather than shipping a
 # digest of headings and empty markers.
 _failsafe "--max-chars 700 (clears _min_cap, below overhead + content floor): tier 3 refuses, nothing written" none \
   --brief "$REPO_ROOT/loomwright/sdk-spike/test/fixtures/brief-digest-sections.md" --max-chars 700
@@ -833,6 +842,321 @@ if [ -z "$SWEEP_BAD" ]; then
   ok "tight-cap sweep (650..2600, $SWEEP_WROTE written / $SWEEP_REFUSED refused): every WRITTEN digest is contentless-free, within cap, backstop-free and valid UTF-8"
 else
   no "tight-cap sweep failures:$SWEEP_BAD — a written digest must be honest at every cap (refusing is fine; shipping headings with no data behind them is not)"
+fi
+
+# =============================================================================
+# Group H — `## Subtask context packs` (format: skills/supervisor-readiness/SKILL.md
+# §"Context Pack"). The builder runs with a sandbox git repo as its cwd/git root, so every
+# snippet it reads comes from files created here, never from the real repo.
+# =============================================================================
+PK_REPO="$ROOT/packrepo"
+mkdir -p "$PK_REPO/src" "$PK_REPO/sub"
+( cd "$PK_REPO" && git init -q 2>/dev/null ) || true
+printf 'PK_L1 alpha\nPK_L2 beta\nPK_L3 gamma\nPK_L4 delta\nPK_L5 epsilon\nPK_L6 zeta\n' > "$PK_REPO/src/a.txt"
+echo 'PK_OUTSIDE_MARKER' > "$ROOT/outside.txt"
+echo 'PK_DOTDOT_MARKER' > "$PK_REPO/inside.txt"
+echo 'PK_ABS_MARKER' > "$PK_REPO/abs.txt"
+ln -s "$ROOT" "$PK_REPO/linkout" 2>/dev/null || true
+# One long line of multi-byte words, so the snippet clip lands among multi-byte characters.
+_pk_long=""; _i=0
+while [ "$_i" -lt 40 ]; do _pk_long="${_pk_long}é—§≤ "; _i=$((_i+1)); done
+printf '%s\n' "$_pk_long" > "$PK_REPO/src/long.txt"
+printf 'caf\351 PK_LATIN1_MARKER\n' > "$PK_REPO/src/latin1.txt"   # not valid UTF-8
+PK_BRIEF="$ROOT/pack-brief.md"
+cat > "$PK_BRIEF" <<EOF
+# Supervisor Job: context pack fixture
+
+## Subtask Structure
+
+| # | Title | Est. Files | Status |
+|---|-------|-----------|--------|
+| 1 | Named files | 1 modify | LAUNCHABLE |
+| 2 | Unnamed files | 1 modify | LAUNCHABLE |
+| 3 | No pack entry | 1 modify | LAUNCHABLE |
+
+### Subtask contracts
+
+\`\`\`yaml
+# Subtask 1 — Named files (LAUNCHABLE)
+provides:
+  - {kind: "file", path: "src/a.txt"}
+requires: []
+lanes:
+  - "src/a.txt"
+\`\`\`
+
+## Context Pack
+
+### Pack 1
+- check: \`touch $ROOT/PK_CHECK_WAS_EXECUTED\`
+- src/a.txt:2-6 — the five-line range
+- \`src/a.txt:1\` — a single line
+- src/missing.txt:1-2 — a path that does not exist
+- src/a.txt:40-44 — a range past the end of the file
+- src/a.txt:4-100 — a valid start with an end past the end of the file
+- ../outside.txt:1 — escapes the checkout
+- sub/../inside.txt:1 — a dot-dot segment inside the checkout
+- $PK_REPO/abs.txt:1 — an absolute path
+- linkout/outside.txt:1 — escapes through a symlink
+- src/long.txt:1 — a long multi-byte line
+- src/latin1.txt:1 — a file that is not UTF-8
+- src/a.txt — a path with no range
+- src/a.txt:99999999999999999999 — a bound too large to be a line number
+
+### Pack 2
+- check: bash tests/two.sh
+- files: unnamed — decided by subtask 1's output
+
+## Parallelism Analysis
+single-agent
+EOF
+PK_OUT="$ROOT/out/pack.md"
+( cd "$PK_REPO" && bash "$BUILDER" --brief "$PK_BRIEF" --out "$PK_OUT" >/dev/null 2>&1 </dev/null )
+PK_PACK1="$(sed -n '/^### Pack 1$/,/^### Pack 2$/p' "$PK_OUT" 2>/dev/null)"
+PK_PACK2="$(sed -n '/^### Pack 2$/,/^### Pack 3$/p' "$PK_OUT" 2>/dev/null)"
+PK_PACK3="$(sed -n '/^### Pack 3$/,/^## /p' "$PK_OUT" 2>/dev/null)"
+PK_RANGE="$(printf '%s\n' "$PK_PACK1" | sed -n '/src\/a.txt:2-6/,/^- /p')"
+
+TOTAL=$((TOTAL+1))
+if [ "$(grep -m1 '^## ' "$PK_OUT" 2>/dev/null)" = "## Subtask context packs" ] \
+   && [ -n "$PK_PACK1" ] && [ -n "$PK_PACK2" ] && [ -n "$PK_PACK3" ]; then
+  ok "context packs: emitted first, one Pack block per Subtask Structure id (1, 2, 3)"
+else
+  no "context packs: section not first or a Pack block missing (first heading: $(grep -m1 '^## ' "$PK_OUT" 2>/dev/null))"
+fi
+
+TOTAL=$((TOTAL+1))
+if grep -qF -- "- **Check:** \`touch $ROOT/PK_CHECK_WAS_EXECUTED\`" < <(printf '%s' "$PK_PACK1") \
+   && grep -qF -- '- **Check:** `bash tests/two.sh`' < <(printf '%s' "$PK_PACK2"); then
+  ok "context packs: each subtask's check command is rendered"
+else
+  no "context packs: a named check command is missing from its Pack block"
+fi
+
+TOTAL=$((TOTAL+1))
+if [ ! -e "$ROOT/PK_CHECK_WAS_EXECUTED" ]; then
+  ok "context packs: the check command is rendered, never executed"
+else
+  no "context packs: the builder EXECUTED a brief's check command"
+fi
+
+TOTAL=$((TOTAL+1))
+if grep -qF '`src/a.txt:2-6` — the five-line range' < <(printf '%s' "$PK_PACK1") \
+   && grep -qF '`src/a.txt:1` — a single line' < <(printf '%s' "$PK_PACK1"); then
+  ok "context packs: each path entry renders its line range and why"
+else
+  no "context packs: a path entry lost its line range or why"
+fi
+
+TOTAL=$((TOTAL+1))
+_pk_snip_n="$(printf '%s\n' "$PK_RANGE" | grep -c '^  > ' || true)"
+if [ "$_pk_snip_n" -eq 3 ] \
+   && grep -q 'PK_L2 beta' < <(printf '%s' "$PK_RANGE") && grep -q 'PK_L4 delta' < <(printf '%s' "$PK_RANGE") \
+   && ! grep -q 'PK_L5' < <(printf '%s' "$PK_RANGE") \
+   && grep -q '^  > PK_L1 alpha$' < <(printf '%s' "$PK_PACK1"); then
+  ok "context packs: a snippet of at most 3 lines is read from the range (5-line range -> lines 2-4)"
+else
+  no "context packs: snippet missing or over 3 lines ($_pk_snip_n snippet lines under src/a.txt:2-6)"
+fi
+
+# An exported CDPATH makes a bare `cd <relative>` inside a $( ) both echo the resolved directory
+# to stdout and resolve against the CDPATH entries before the cwd, so the containment check saw
+# a corrupted (or a different) directory and every readable entry rendered 'not readable' with
+# no snippet. A decoy `src/` outside the checkout, listed in CDPATH ahead of `.`, makes that
+# deterministic: a CDPATH-honouring cd lands in the decoy. The builder must be CDPATH-immune.
+mkdir -p "$ROOT/cdpath-decoy/src"
+PK_CD_OUT="$ROOT/out/pack-cdpath.md"
+( cd "$PK_REPO" && CDPATH="$ROOT/cdpath-decoy:." bash "$BUILDER" --brief "$PK_BRIEF" --out "$PK_CD_OUT" \
+    >/dev/null 2>&1 </dev/null )
+PK_CD_PACK1="$(sed -n '/^### Pack 1$/,/^### Pack 2$/p' "$PK_CD_OUT" 2>/dev/null)"
+TOTAL=$((TOTAL+1))
+if grep -q '^  > PK_L2 beta$' < <(printf '%s' "$PK_CD_PACK1") \
+   && grep -q '^  > PK_L1 alpha$' < <(printf '%s' "$PK_CD_PACK1"); then
+  ok "context packs: snippets still render with CDPATH exported (containment check is CDPATH-immune)"
+else
+  no "context packs: with CDPATH exported, readable entries lost their snippets (cd echoed into \$( ))"
+fi
+
+TOTAL=$((TOTAL+1))
+_pk_bad=""
+for _pk_p in 'src/missing.txt:1-2' 'src/a.txt:40-44' 'src/a.txt:4-100' '../outside.txt:1' \
+             'sub/../inside.txt:1' "$PK_REPO/abs.txt:1" 'linkout/outside.txt:1'; do
+  _pk_hit="$(grep -F -- "\`$_pk_p\`" < <(printf '%s' "$PK_PACK1"))"
+  grep -qF 'not readable at build time; look it up' <<<"$_pk_hit" \
+    || _pk_bad="$_pk_bad $_pk_p"
+done
+for _pk_m in PK_OUTSIDE_MARKER PK_DOTDOT_MARKER PK_ABS_MARKER; do
+  grep -q "$_pk_m" "$PK_OUT" 2>/dev/null && _pk_bad="$_pk_bad leaked:$_pk_m"
+done
+if [ -z "$_pk_bad" ]; then
+  ok "context packs: missing, out-of-range, absolute, dot-dot and symlink-escaping paths render 'not readable' with no snippet"
+else
+  no "context packs: unreadable or unsafe path handled wrongly —$_pk_bad"
+fi
+
+TOTAL=$((TOTAL+1))
+if grep -qF "files could not be named — look things up (brief's Subtask 2 section, File Impact Map)" < <(printf '%s' "$PK_PACK2") \
+   && ! grep -q '^- `' < <(printf '%s' "$PK_PACK2"); then
+  ok "context packs: 'files: unnamed' renders the files could not be named fallback"
+else
+  no "context packs: 'files: unnamed' did not render the cannot-name fallback"
+fi
+
+TOTAL=$((TOTAL+1))
+if grep -qF "files could not be named — look things up (brief's Subtask 3 section, File Impact Map)" < <(printf '%s' "$PK_PACK3") \
+   && grep -qF "_no check command named — use the project's affected check_" < <(printf '%s' "$PK_PACK3"); then
+  ok "context packs: a subtask with no pack entry still gets a block saying the files could not be named"
+else
+  no "context packs: subtask 3 (no pack entry) has no cannot-name block"
+fi
+
+TOTAL=$((TOTAL+1))
+if python3 -c 'import sys; open(sys.argv[1], encoding="utf-8").read()' "$PK_OUT" 2>/dev/null \
+   && grep -q '^  > .* …$' < <(printf '%s' "$PK_PACK1"); then
+  ok "context packs: a long multi-byte snippet line is clipped on a word boundary and the digest stays valid UTF-8"
+else
+  no "context packs: snippet clipping split a multi-byte character or did not mark the clip"
+fi
+
+TOTAL=$((TOTAL+1))
+_pk_none="$(sed -n '/^## Subtask context packs/,/^## File Impact Map/p' "$SMALL_OUT" 2>/dev/null)"
+if grep -qF '_(none found)_' < <(printf '%s' "$_pk_none"); then
+  ok "context packs: a brief with no ## Context Pack section renders _(none found)_"
+else
+  no "context packs: a legacy brief (no ## Context Pack) did not render _(none found)_"
+fi
+
+TOTAL=$((TOTAL+1))
+_pk_tail="$(printf '%s\n' "$PK_PACK1" | sed -n '/src\/latin1.txt:1/,$p')"
+_pk_big="$(grep -F '99999999999999999999' < <(printf '%s' "$_pk_tail"))"
+if grep -qF '`src/latin1.txt:1` — a file that is not UTF-8' < <(printf '%s' "$_pk_tail") \
+   && ! grep -q 'PK_LATIN1_MARKER' "$PK_OUT" 2>/dev/null \
+   && grep -qxF -- '- `src/a.txt` — a path with no range' < <(printf '%s' "$_pk_tail") \
+   && ! grep -q '^  > ' < <(printf '%s' "$_pk_tail") \
+   && grep -qF 'not readable at build time' <<<"$_pk_big"; then
+  ok "context packs: a non-UTF-8 file and a path with no range render with no snippet; an oversized bound renders not readable"
+else
+  no "context packs: non-UTF-8 / no-range / oversized-bound entry rendered wrongly: $(printf '%s' "$_pk_tail" | tr '\n' ' ' | cut -c1-200)"
+fi
+
+# CRLF brief: a carriage return must not leak into the rendered pack lines.
+TOTAL=$((TOTAL+1))
+PK_CRLF="$ROOT/pack-crlf-brief.md"
+printf '# T\r\n\r\n## Subtask Structure\r\n\r\n| # | T |\r\n|---|---|\r\n| 1 | a |\r\n\r\n## Context Pack\r\n\r\n### Pack 1\r\n- check: bash t.sh\r\n- src/a.txt:1 \342\200\224 why\r\n' > "$PK_CRLF"
+PK_CRLF_OUT="$ROOT/out/pack-crlf.md"
+( cd "$PK_REPO" && bash "$BUILDER" --brief "$PK_CRLF" --out "$PK_CRLF_OUT" >/dev/null 2>&1 </dev/null )
+_pk_crlf="$(sed -n '/^## Subtask context packs/,/^## File Impact Map/p' "$PK_CRLF_OUT" 2>/dev/null)"
+if grep -qF -- '- `src/a.txt:1` — why' < <(printf '%s' "$_pk_crlf") \
+   && ! grep -q "$(printf '\r')" < <(printf '%s' "$_pk_crlf"); then
+  ok "context packs: a CRLF brief renders its pack lines with no carriage return"
+else
+  no "context packs: a CRLF brief leaked a carriage return into the pack section"
+fi
+
+# Cap still honoured with a large pack: the pack section shares the one byte pool, so at every
+# cap a WRITTEN digest stays within it, never needs the backstop and has no contentless section.
+PK_BIG="$ROOT/pack-big-brief.md"
+{
+  sed -n '1,/^## Context Pack$/p' "$PK_BRIEF"
+  echo
+  echo '### Pack 1'
+  echo '- check: bash tests/one.sh'
+  _i=0
+  while [ "$_i" -lt 60 ]; do echo "- src/a.txt:1-6 — entry $_i with a plausible reason padding it out"; _i=$((_i+1)); done
+  echo
+  echo '## Parallelism Analysis'
+} > "$PK_BIG"
+PK_SWEEP_BAD=""; PK_SWEEP_WROTE=0; _pc=900
+while [ "$_pc" -le 3000 ]; do
+  _pko="$ROOT/out/pack-sweep-$_pc.md"
+  ( cd "$PK_REPO" && env LC_ALL="$CORPUS_LOCALE" bash "$BUILDER" --brief "$PK_BIG" --out "$_pko" --max-chars "$_pc" >/dev/null 2>&1 </dev/null )
+  if [ -s "$_pko" ]; then
+    PK_SWEEP_WROTE=$((PK_SWEEP_WROTE+1))
+    _psz="$(wc -c < "$_pko" | tr -d '[:space:]')"
+    [ "$_psz" -gt "$_pc" ] && PK_SWEEP_BAD="$PK_SWEEP_BAD cap$_pc:over($_psz)"
+    grep -q 'context-digest truncated at' "$_pko" && PK_SWEEP_BAD="$PK_SWEEP_BAD cap$_pc:backstop"
+    grep -q '^### Pack 1$' "$_pko" || PK_SWEEP_BAD="$PK_SWEEP_BAD cap$_pc:no-pack"
+    _psn="$(awk '/^## /{getline; getline; if ($0 ~ /^_\(truncated/) c++} END{print c+0}' "$_pko")"
+    [ "$_psn" -gt 0 ] && PK_SWEEP_BAD="$PK_SWEEP_BAD cap$_pc:contentless($_psn)"
+  fi
+  rm -f "$_pko"
+  _pc=$(( _pc + 150 ))
+done
+TOTAL=$((TOTAL+1))
+if [ "$PK_SWEEP_WROTE" -ge 10 ] && [ -z "$PK_SWEEP_BAD" ]; then
+  ok "context packs: cap honoured with a large pack ($PK_SWEEP_WROTE caps 900..3000 written, each within cap, backstop-free, no contentless section)"
+else
+  no "context packs: cap not honoured with a large pack (written=$PK_SWEEP_WROTE)$PK_SWEEP_BAD"
+fi
+
+# Many subtasks at the DEFAULT cap: the pack section is filled in tiers, so every block keeps its
+# heading and check line — a whole-section clip in table order dropped the last packs entirely.
+PK_MANY="$ROOT/pack-many-brief.md"
+_i=1; while [ "$_i" -le 40 ]; do echo "PK_MANY_L$_i a plausible source line padded out to a realistic width for a snippet"; _i=$((_i+1)); done > "$PK_REPO/src/many.txt"
+{
+  echo '# Supervisor Job: six context packs'; echo; echo '## Subtask Structure'; echo
+  echo '| # | Title | Est. Files | Status |'; echo '|---|-------|-----------|--------|'
+  _n=1; while [ "$_n" -le 6 ]; do echo "| $_n | Subtask $_n | 1 modify | LAUNCHABLE |"; _n=$((_n+1)); done
+  echo; echo '## Context Pack'
+  _n=1
+  while [ "$_n" -le 6 ]; do
+    echo; echo "### Pack $_n"; echo "- check: bash tests/pk-many-$_n.sh"
+    _e=1
+    while [ "$_e" -le 5 ]; do
+      echo "- src/many.txt:$(( _e * 5 ))-$(( _e * 5 + 4 )) — entry $_e of subtask $_n, a plausible reason this range matters"
+      _e=$((_e+1))
+    done
+    _n=$((_n+1))
+  done
+  echo; echo '## Parallelism Analysis'; echo 'single-agent'
+} > "$PK_MANY"
+PK_MANY_OUT="$ROOT/out/pack-many.md"
+( cd "$PK_REPO" && env LC_ALL="$CORPUS_LOCALE" bash "$BUILDER" --brief "$PK_MANY" --out "$PK_MANY_OUT" >/dev/null 2>&1 </dev/null )
+PK_MANY_BAD=""
+if [ -s "$PK_MANY_OUT" ]; then
+  _n=1
+  while [ "$_n" -le 6 ]; do
+    grep -q "^### Pack $_n\$" "$PK_MANY_OUT" || PK_MANY_BAD="$PK_MANY_BAD pack$_n:no-heading"
+    grep -qF -- "- **Check:** \`bash tests/pk-many-$_n.sh\`" "$PK_MANY_OUT" || PK_MANY_BAD="$PK_MANY_BAD pack$_n:no-check"
+    _n=$((_n+1))
+  done
+  _pmsz="$(wc -c < "$PK_MANY_OUT" | tr -d '[:space:]')"
+  [ "$_pmsz" -gt 6000 ] && PK_MANY_BAD="$PK_MANY_BAD over($_pmsz)"
+  grep -q 'context-digest truncated at' "$PK_MANY_OUT" && PK_MANY_BAD="$PK_MANY_BAD backstop"
+  iconv -f UTF-8 -t UTF-8 "$PK_MANY_OUT" >/dev/null 2>&1 || PK_MANY_BAD="$PK_MANY_BAD not-utf8"
+  # The fixture must really overflow the section, or this case proves nothing.
+  grep -q '^_(truncated' "$PK_MANY_OUT" || PK_MANY_BAD="$PK_MANY_BAD fixture-did-not-overflow"
+else
+  PK_MANY_BAD=" not-written"
+fi
+TOTAL=$((TOTAL+1))
+if [ -z "$PK_MANY_BAD" ]; then
+  ok "context packs: 6 subtasks x 5 ranged entries at the default cap keep every Pack heading and Check line, within cap, backstop-free, valid UTF-8"
+else
+  no "context packs: 6 subtasks x 5 ranged entries at the default cap lost essential pack lines:$PK_MANY_BAD"
+fi
+
+# AC1b — the `### Pack N` anchor is never read as a contract block: on the committed fixture,
+# verify-provides.sh --parse-only gives the same result with and without its `## Context Pack`.
+TOTAL=$((TOTAL+1))
+VP="$REPO_ROOT/loomwright/scripts/verify-provides.sh"
+PK_NOPACK="$ROOT/fixture-no-pack.md"
+awk '/^## Context Pack$/ { skip = 1; next } skip && /^## / { skip = 0 } !skip' "$FIXTURE" > "$PK_NOPACK"
+_pk_vp_bad=""
+if ! grep -q '^## Context Pack$' "$FIXTURE" || grep -q '^## Context Pack$' "$PK_NOPACK"; then
+  _pk_vp_bad=" fixture-shape"
+fi
+for _pk_id in 1 2 3; do
+  _pk_a="$(bash "$VP" "$FIXTURE" "$_pk_id" --parse-only 2>/dev/null)"
+  _pk_b="$(bash "$VP" "$PK_NOPACK" "$_pk_id" --parse-only 2>/dev/null)"
+  [ -n "$_pk_a" ] && [ "$_pk_a" = "$_pk_b" ] || _pk_vp_bad="$_pk_vp_bad id$_pk_id:[$_pk_a]vs[$_pk_b]"
+done
+grep -q '"provides_count":2' < <(bash "$VP" "$FIXTURE" 1 --parse-only 2>/dev/null) || _pk_vp_bad="$_pk_vp_bad id1-count"
+grep -q 'subtask_not_found' < <(bash "$VP" "$FIXTURE" 3 --parse-only 2>/dev/null) || _pk_vp_bad="$_pk_vp_bad still-two-subtasks"
+if [ -z "$_pk_vp_bad" ]; then
+  ok "context packs: verify-provides.sh --parse-only is identical on the fixture with and without its ## Context Pack (still 2 subtasks)"
+else
+  no "context packs: the pack changed what verify-provides.sh parses —$_pk_vp_bad"
 fi
 
 if [ "$FAIL" -eq 0 ]; then
