@@ -458,7 +458,7 @@ if heal_iterations == max_heal_iterations AND (iter_decision != PASS or pending_
       HEAL RE-REVIEW SCOPE line with would_scope = the final fix's files, and the round record is written with `mode: files`
       (so `--shadow-report` never counts it), and heal_new_findings is NOT incremented (not a heal round). STOP before the fix Task: no fix runs after the verification.
       An exit that pass takes on its own (a rules-gate leg) ends the phase exactly as written there. Under `--multi-voter-heal`
-      the pass runs single-voter (no voter, no refute check): multi-voter only picks which findings get fixed, and none is. A NEEDS_HUMAN review
+      the pass runs single-voter (no voter, no refute check): multi-voter only picks which findings get fixed, and this pass fixes nothing. A NEEDS_HUMAN review
       in this pass gets no "fix the rest" round: it is `failed` below, its needs_human items itemised with the at-floor ones.
       final_fix_verify = "passed" if iter_decision == PASS else "failed"   # iter_decision already folds in rule, CI and at-floor findings
     else:

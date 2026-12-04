@@ -343,6 +343,16 @@ chk_ffv_mode() {
 check_with_mutant "(j) the verification's round record says mode files (kept out of --shadow-report)" \
   chk_ffv_mode "$SKILL" strip_in_line '**V — final-fix verification.**' "$FFV_MODE"
 
+# ---- (j2) under --multi-voter-heal the verification runs single-voter (it fixes nothing, so no refute exit)
+MULTIVOTER="$PLUGIN_ROOT/skills/self-heal-advisory/multi-voter.md"
+FFV_SINGLE='the pass runs single-voter (no voter, no refute check)'
+MV_FFV='**Final-fix verification:** the Loop exit'"'"'s one scoped review of the final fix (`SKILL.md`) runs single-voter'
+chk_ffv_single() { grep -qF -- "$FFV_SINGLE" "$1"; }
+check_with_mutant "(j2) SKILL.md: the verification runs single-voter under multi-voter-heal" \
+  chk_ffv_single "$SKILL" strip_in_line "$FFV_SINGLE" "$FFV_SINGLE"
+chk_mv_ffv() { grep -qF -- "$MV_FFV" "$1"; }
+check_with_mutant "(j2) multi-voter.md says the same" chk_mv_ffv "$MULTIVOTER" del_lines "$MV_FFV"
+
 # ---- (k) the reviewer's adversarial-repro classes cover scale and commands the diff tells a reader to run
 CR_SCALE='scale (drive a cap, budget or limit with as many items as a real input carries, at its DEFAULT value'
 CR_CMD='A command, flag or path the diff tells a reader to run or use is a claim too'
