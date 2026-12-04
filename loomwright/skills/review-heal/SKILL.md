@@ -8,7 +8,7 @@ lastUpdated: "2026-10-19"
 
 # Review-Heal Skill
 
-The **single source of truth** for the standalone PR review-and-heal loop: every other surface (the `/review-pr` command, the `loomwright:review-pr-runner` agent, the dispatcher, the `/autonomous` EVALUATE step) consumes the names below **verbatim** and never re-coins them. It mirrors Phase 4.5's semantics exactly; it does **not** invent new ones.
+The **single source of truth** for the standalone PR review-and-heal loop: every other surface (the `/review-pr` command, the `loomwright:review-pr-runner` agent, the dispatcher, the `/autonomous` EVALUATE step) consumes the names below **verbatim** and never re-coins them. It mirrors Phase 4.5's semantics exactly; it does **not** invent new ones. One named exception, not ported yet: Phase 4.5's Loop exit FINAL-FIX VERIFICATION (`skills/self-heal-advisory/SKILL.md`) reviews an exhausted final fix on its own files; this loop's Loop exit still escalates that fix unreviewed.
 
 ---
 

@@ -385,7 +385,7 @@ The standalone PR review-and-heal loop (`/review-pr` + `loomwright:review-pr-run
 
 | Bound | Value | Rationale |
 |-------|-------|-----------|
-| Iteration bound | ≤ 3 review→fix→re-review cycles (default) | The `--heal-iterations` analogue; identical default to Supervisor Phase 4.5's `--heal-iterations 3`. On exhaustion with issues remaining, the loop emits `decision: ESCALATED` (never auto-fixes past the bound, never merges). |
+| Iteration bound | ≤ 3 review→fix→re-review cycles (default) | The `--heal-iterations` analogue; identical default to Supervisor Phase 4.5's `--heal-iterations 3`. On exhaustion with issues remaining, the loop emits `decision: ESCALATED` (never auto-fixes past the bound, never merges) — unlike Phase 4.5, it has no final-fix verification yet. |
 | Runner `maxTurns` | 60 | Sized above the code-reviewer's 40 because the runner additionally hosts up to 3 `code-reviewer` reviews plus up to 3 `general-purpose` fix workers in its own session; on timeout it emits `REVIEW_HEAL_RESULT` with `decision: ESCALATED`. |
 | Per child `code-reviewer` | inherits the code-reviewer's 40-turn budget | Each review iteration is an ordinary `Task(code-reviewer)` with `review_mode: diff_review`, unchanged from Phase 4.5. |
 | Per child `general-purpose` fix worker | bounded fix scope (`new` at or above the fix floor only) | Allowlist Read / Write / Edit / Bash / Glob / Grep, **NO Task** (a fix worker may not dispatch further subagents). |

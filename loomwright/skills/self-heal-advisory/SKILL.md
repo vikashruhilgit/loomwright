@@ -450,7 +450,7 @@ if heal_iterations == max_heal_iterations AND (iter_decision != PASS or pending_
     if it printed `scope: files`:
       run the loop body ONCE more, from PIN MUTATIONS through the HEAL ROUND RECORD: the reviewer prompt carries the
       HEAL RE-REVIEW SCOPE line with would_scope = the final fix's files, and the round record is written with `mode: files`
-      (so `--shadow-report` never counts it). STOP before the fix Task: no fix runs after the verification.
+      (so `--shadow-report` never counts it), and heal_new_findings is NOT incremented (not a heal round). STOP before the fix Task: no fix runs after the verification.
       An exit that pass takes on its own (a rules-gate leg) ends the phase exactly as written there.
       final_fix_verify = "passed" if iter_decision == PASS else "failed"   # iter_decision already folds in rule, CI and at-floor findings
     else:
