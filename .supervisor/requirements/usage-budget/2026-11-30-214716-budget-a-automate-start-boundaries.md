@@ -142,3 +142,10 @@ loomwright/docs/prompt-token-budgets.json
 loomwright/docs/ARCHITECTURE_CONTRACTS.md
 docs/evidence/usage-budget-live.md
 changelog.d
+
+<!-- loomwright:requirement-closeout -->
+## Status: done_with_escalation
+- **Completed:** 2026-12-04T14:54:28Z
+- **Brief:** unknown
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1072
+- **Owed:** AC27 live legs: Validation 2 over-cap PICK park against the real budget.js and the markers inside a real phase session (owner-run; commands in docs/evidence/usage-budget-live.md section 3); Validation 3 Orca gate honouring LOOMWRIGHT_RUN_ID (pending until it ships); fix-now re-drain under a flipped stub CLI not driven end to end
