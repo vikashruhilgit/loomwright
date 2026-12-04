@@ -229,7 +229,10 @@ esac
 
 # ---- (g) every other gate the inventory marks reachable in MN / SA / HP (subtask 2) -------------
 # One assertion per changed gate: its file names its can't-ask status string.
-LP_AGENT="$PLUGIN_ROOT/agents/launch-pad.md"
+# agents/launch-pad.md is a split index too (Phases 2.5-6 live in skills/supervisor-readiness/launch-pad/):
+# read its documented-order assembly; a failed assembly leaves no file, so the surface check below fails.
+LP_AGENT="$AUTO_D/launch-pad.md"
+bash "$HERE/fixtures/automate-loop-split/assemble.sh" "$PLUGIN_ROOT/agents/launch-pad.md" "$LP_AGENT"
 LP_CMD="$PLUGIN_ROOT/commands/launch-pad.md"
 SV_AGENT="$PLUGIN_ROOT/agents/supervisor.md"
 SV_CFG="$PLUGIN_ROOT/skills/supervisor-config/SKILL.md"

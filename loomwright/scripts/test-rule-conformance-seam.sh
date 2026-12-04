@@ -46,7 +46,7 @@
 #           BEHAVIOUR (a model actually flagging the contradiction) is the live probe on those
 #           fixtures, not this test.
 #
-# Env overrides (used by PART 4's re-invocation only): SEAM_LP (agents/launch-pad.md),
+# Env overrides (used by PART 4's re-invocation only): SEAM_LP (assembled agents/launch-pad.md),
 # SEAM_PR (agents/plan-reviewer.md), SEAM_PO / SEAM_POC (agents/ and commands/product-owner.md),
 # SEAM_NO_MUTATION=1
 # (skip PART 4 in the child).
@@ -55,7 +55,7 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/.." && pwd)"
-LP="${SEAM_LP:-$PLUGIN/agents/launch-pad.md}"
+LP="${SEAM_LP:-}"   # empty => the assembled agents/launch-pad.md, built once WORK exists (below)
 PR="${SEAM_PR:-$PLUGIN/agents/plan-reviewer.md}"
 LPC="$PLUGIN/commands/launch-pad.md"
 PO="${SEAM_PO:-$PLUGIN/agents/product-owner.md}"
@@ -80,6 +80,14 @@ bhas() { case "$1" in *"$2"*) return 0 ;; esac; return 1; }  # bhas <text> <lite
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK" 2>/dev/null' EXIT
+# agents/launch-pad.md is an index: Phases 2.5-6 live in skills/supervisor-readiness/launch-pad/*.md.
+# Read the ASSEMBLED text (fixtures/automate-loop-split/assemble.sh), never the index alone; a
+# mutation-control child gets its (mutated) assembled copy through SEAM_LP instead.
+if [ -z "$LP" ]; then
+  LP="$WORK/launch-pad.assembled.md"
+  bash "$HERE/fixtures/automate-loop-split/assemble.sh" "$PLUGIN/agents/launch-pad.md" "$LP" \
+    || { echo "  FAIL: cannot assemble agents/launch-pad.md (index + split files)"; exit 1; }
+fi
 
 echo "PART 1 — Launch Pad (plan side)"
 for f in "$LP" "$LPC"; do [ -s "$f" ] || no "missing or empty: $f"; done

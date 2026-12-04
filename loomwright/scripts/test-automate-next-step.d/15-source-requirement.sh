@@ -73,7 +73,7 @@ case "$s0" in *'WARNING'*'source_requirement_unresolved: <path>'*) ;; *) s2_ok=0
 case "$s0" in *'no `..` segment'*'ends in `.md`'*'`test -f`'*) ;; *) s2_ok=0 ;; esac                                # AC9 the checks
 sr_has "$LP_AGENT" '| `--source-requirement` |' || s2_ok=0
 sr_has commands/launch-pad.md '`--source-requirement`' || s2_ok=0
-sr_has "$LP_AGENT" 'Source requirement:** {repo-root-relative path}' || s2_ok=0
+sr_has skills/supervisor-readiness/launch-pad/package.md 'Source requirement:** {repo-root-relative path}' || s2_ok=0   # Phase 5 (split file)
 if [ "$s2_ok" = 1 ] && [ -n "$s0" ]; then ok "S2 (AC2/AC4/AC7/AC9): Launch Pad's Phase 2 step 0 names --source-requirement as the second setter of source_requirement (path exactly as passed, relative / no .. / .md / test -f), keeps its literal-goal sentence and the .supervisor/requirements/ scope, and carries the source_requirement_unresolved WARNING; both flag tables name the flag"
 else no "S2: Launch Pad step 0 / flag tables miss the --source-requirement rule (step 0 found: $([ -n "$s0" ] && echo yes || echo no))"; fi
 

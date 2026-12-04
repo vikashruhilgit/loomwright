@@ -71,7 +71,14 @@ ORCH="$PLUGIN_ROOT/agents/orchestrator.md"
 SCHEMAS="$PLUGIN_ROOT/docs/result-schemas/worker-result.md"
 ASYNC="$PLUGIN_ROOT/skills/async-orchestration/SKILL.md"
 FAILDOC="$PLUGIN_ROOT/docs/FAILURE_ESCALATION.md"
-LAUNCHPAD="$PLUGIN_ROOT/agents/launch-pad.md"
+# agents/launch-pad.md is an index: Phases 2.5-6 (Phase 5.5's gate-parse check and spawn contract,
+# Phase 4's contract template) live in skills/supervisor-readiness/launch-pad/*.md — read the
+# documented-order assembly (fixtures/automate-loop-split/assemble.sh); a failed assembly leaves no
+# file, so the MISSING-surface check below fails.
+LP_ASM_D="$(mktemp -d "${TMPDIR:-/tmp}/verify-provides-lp.XXXXXX")"; mkdir -p "$LP_ASM_D/agents"
+trap 'rm -rf "$LP_ASM_D"' EXIT
+LAUNCHPAD="$LP_ASM_D/agents/launch-pad.md"
+bash "$HERE/fixtures/automate-loop-split/assemble.sh" "$PLUGIN_ROOT/agents/launch-pad.md" "$LAUNCHPAD"
 REVIEWER="$PLUGIN_ROOT/agents/plan-reviewer.md"
 READINESS="$PLUGIN_ROOT/skills/supervisor-readiness/SKILL.md"
 
@@ -91,7 +98,7 @@ if ! command -v jq >/dev/null 2>&1; then
 fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/verify-provides.XXXXXX")"
-trap 'rm -rf "$TMP"' EXIT
+trap 'rm -rf "$TMP" "$LP_ASM_D"' EXIT
 ROOT="$TMP/root"
 mkdir -p "$ROOT/src" "$ROOT/a" "$ROOT/c" "$TMP/elsewhere" "$TMP/nojq"
 cd "$TMP/elsewhere" || exit 1     # cwd is NOT the root — every hit below proves --root

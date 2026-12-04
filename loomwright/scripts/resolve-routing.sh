@@ -103,7 +103,7 @@ case "$SUBCMD" in
   seats)
     [ $# -eq 1 ] || usage "seats takes no arguments"
     cat <<'SEATS'
-plan_reviewer agents/launch-pad.md PLAN_REVIEW_RESULT validate-plan-review-result.py
+plan_reviewer skills/supervisor-readiness/launch-pad/plan-review.md PLAN_REVIEW_RESULT validate-plan-review-result.py
 orchestrator skills/async-orchestration/SKILL.md Work/Results -
 rubric_grader skills/self-heal-advisory/completion-tail.md rubric_score -
 heal_voter skills/self-heal-advisory/multi-voter.md - -
