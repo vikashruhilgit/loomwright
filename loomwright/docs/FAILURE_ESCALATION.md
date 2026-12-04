@@ -71,7 +71,9 @@ Code Reviewer returns FAIL (iteration < --heal-iterations, default 3)
     → Re-review after fix (next iteration)
 
 Code Reviewer returns FAIL at the final iteration (max --heal-iterations reached)
-    → heal_decision = ESCALATED
+    → The fix task still runs; then the FINAL-FIX VERIFICATION reviews ONLY the files that fix changed (no fix after it)
+    → Clean ⇒ heal_decision = PASS
+    → Findings, or the fix's files cannot be scoped ⇒ heal_decision = ESCALATED
     → Findings posted to the PR as a comment
     → Job moves to done/ with escalation fields (heal reason, heal_remaining_issues)
 

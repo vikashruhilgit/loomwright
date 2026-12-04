@@ -295,6 +295,76 @@ chk_command() {
 check_with_mutant "(i) commands/supervisor.md Phase 4.5 paragraph points at step 2.11 for heal_review_scope" \
   chk_command "$COMMAND" strip_in_line '**Phase 4.5:**' '`skills/supervisor-config/SKILL.md` step 2.11'
 
+# ---- (j) final-fix verification at the Loop exit ------------------------------------------------------
+# A fix on the final allowed iteration gets one review scoped to its own files before the loop escalates
+# for "fix not re-reviewed": in every mode, with no fix after it, and a clean review is PASS.
+FFV_MARK='# FINAL-FIX VERIFICATION — one review of ONLY the files the final fix changed'
+FFV_EVERY='with round = max_heal_iterations + 1 in EVERY mode'
+FFV_STOP='STOP before the fix Task: no fix runs after the verification.'
+FFV_PASS='if final_fix_verify == "passed":'
+FFV_GUARD="or on the Loop exit's FINAL-FIX VERIFICATION in any mode"
+FFV_MODE='its round record carries `mode: files`'
+UNREVIEWED='note="fix not re-reviewed (final heal iteration): "'
+# chk_ffv_order — inside the Loop exit, marker < every-mode scope < stop-before-fix < passed branch <
+# the unchanged unreviewed escalation (so the verification always runs before that fallback).
+chk_ffv_order() {
+  env LC_ALL=C awk -v m="$FFV_MARK" -v e="$FFV_EVERY" -v s="$FFV_STOP" -v p="$FFV_PASS" -v u="$UNREVIEWED" '
+    index($0, "# Loop exit") == 1 && !lx { lx = NR }
+    lx && index($0, m) && !mk { mk = NR }
+    lx && index($0, e) && !ev { ev = NR }
+    lx && index($0, s) && !st { st = NR }
+    lx && index($0, p) && !ps { ps = NR }
+    lx && index($0, u) && !ur { ur = NR }
+    END { exit ((lx && mk && ev && st && ps && ur && mk < ev && ev < st && st < ps && ps < ur) ? 0 : 1) }' "$1"
+}
+check_with_mutant "(j) Loop exit verifies the final fix before the unreviewed escalation" \
+  chk_ffv_order "$SKILL" del_lines "$FFV_MARK"
+check_with_mutant "(j) the verification scopes in every mode" chk_ffv_order "$SKILL" del_lines "$FFV_EVERY"
+check_with_mutant "(j) no fix runs after the verification" chk_ffv_order "$SKILL" del_lines "$FFV_STOP"
+check_with_mutant "(j) a clean verification is PASS" chk_ffv_order "$SKILL" del_lines "$FFV_PASS"
+# Under `full`, step S calls nothing; the verification must call the helper itself, from an anchor taken in every mode.
+FFV_NOKILL="step S's \`full\` kill switch does NOT apply to this one call"
+FFV_ANCHOR='# FINAL-FIX ANCHOR — every iteration, in EVERY mode (`full` included): round_head = $(git rev-parse HEAD)'
+FFV_CALL='heal-review-scope.sh" scope --round {max_heal_iterations+1} --prev {round_head}'
+chk_ffv_full() { grep -qF -- "$FFV_NOKILL" "$1" && grep -qF -- "$FFV_ANCHOR" "$1" && grep -qF -- "$FFV_CALL" "$1"; }
+check_with_mutant "(j) the verification bypasses step S's full kill switch" chk_ffv_full "$SKILL" del_lines "$FFV_NOKILL"
+check_with_mutant "(j) the anchor it scopes from is taken in every mode" chk_ffv_full "$SKILL" del_lines "$FFV_ANCHOR"
+check_with_mutant "(j) it calls the scope helper itself from that anchor" chk_ffv_full "$SKILL" del_lines "$FFV_CALL"
+chk_ffv_scope_line() {
+  l="$(guarded_line "$1" "$SCOPE_MARK")"
+  [ -n "$l" ] && has "$l" "$FFV_GUARD"
+}
+check_with_mutant "(j) the HEAL RE-REVIEW SCOPE line is sent on the verification in any mode" \
+  chk_ffv_scope_line "$SKILL" strip_in_line "$SCOPE_MARK" "$FFV_GUARD"
+chk_ffv_mode() {
+  l="$(line_with "$1" '**V — final-fix verification.**')"
+  [ -n "$l" ] && has "$l" "$FFV_MODE"
+}
+check_with_mutant "(j) the verification's round record says mode files (kept out of --shadow-report)" \
+  chk_ffv_mode "$SKILL" strip_in_line '**V — final-fix verification.**' "$FFV_MODE"
+
+# ---- (j2) under --multi-voter-heal the verification runs single-voter (it fixes nothing, so no refute exit)
+MULTIVOTER="$PLUGIN_ROOT/skills/self-heal-advisory/multi-voter.md"
+FFV_SINGLE='the pass runs single-voter (no voter, no refute check)'
+MV_FFV='**Final-fix verification:** the Loop exit'"'"'s one scoped review of the final fix (`SKILL.md`) runs single-voter'
+chk_ffv_single() { grep -qF -- "$FFV_SINGLE" "$1"; }
+check_with_mutant "(j2) SKILL.md: the verification runs single-voter under multi-voter-heal" \
+  chk_ffv_single "$SKILL" strip_in_line "$FFV_SINGLE" "$FFV_SINGLE"
+chk_mv_ffv() { grep -qF -- "$MV_FFV" "$1"; }
+check_with_mutant "(j2) multi-voter.md says the same" chk_mv_ffv "$MULTIVOTER" del_lines "$MV_FFV"
+
+# ---- (k) the reviewer's adversarial-repro classes cover scale and commands the diff tells a reader to run
+CR_SCALE='scale (drive a cap, budget or limit with as many items as a real input carries, at its DEFAULT value'
+CR_CMD='A command, flag or path the diff tells a reader to run or use is a claim too'
+chk_cr_classes() {
+  l="$(line_with "$1" '**Scratch-dir adversarial repro (ONLY when the spawn prompt carries the EXECUTION DIRECTIVE')"
+  [ -n "$l" ] && has "$l" "$CR_SCALE" && has "$l" "$CR_CMD"
+}
+check_with_mutant "(k) §5 repro classes include scale at the default value" \
+  chk_cr_classes "$REVIEWER" strip_in_line '**Scratch-dir adversarial repro' "$CR_SCALE"
+check_with_mutant "(k) §5 repro classes include a command the diff tells a reader to run" \
+  chk_cr_classes "$REVIEWER" strip_in_line '**Scratch-dir adversarial repro' "$CR_CMD"
+
 echo
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
