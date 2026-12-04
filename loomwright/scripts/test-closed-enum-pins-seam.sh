@@ -35,7 +35,7 @@
 # EXPLICIT LIMIT: this pins WIRING and fixture shape. It cannot prove that a reviewer flags a brief, or
 # that a Phase 4.5 reviewer runs a mutation — both are model behaviour, proven only by a live probe.
 #
-# Env overrides (PART 6's re-invocation only): SEAM_LP (agents/launch-pad.md), SEAM_PR
+# Env overrides (PART 6's re-invocation only): SEAM_LP (assembled agents/launch-pad.md), SEAM_PR
 # (agents/plan-reviewer.md), SEAM_NO_MUTATION=1 (skip PART 6 in the child).
 # bash 3.2 / BSD userland safe; paths from $BASH_SOURCE so it runs from any CWD.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
@@ -44,7 +44,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/.." && pwd)"
 REPO="$(cd "$PLUGIN/.." && pwd)"
-LP="${SEAM_LP:-$PLUGIN/agents/launch-pad.md}"
+LP="${SEAM_LP:-}"   # empty => the assembled agents/launch-pad.md, built once WORK exists (below)
 PR="${SEAM_PR:-$PLUGIN/agents/plan-reviewer.md}"
 CR="$PLUGIN/agents/code-reviewer.md"
 LPC="$PLUGIN/commands/launch-pad.md"
@@ -63,6 +63,14 @@ bhas() { case "$1" in *"$2"*) return 0 ;; esac; return 1; }   # bhas <text> <lit
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK" 2>/dev/null' EXIT
+# agents/launch-pad.md is an index: Phases 2.5-6 live in skills/supervisor-readiness/launch-pad/*.md.
+# Read the ASSEMBLED text (fixtures/automate-loop-split/assemble.sh), never the index alone; a
+# mutation-control child gets its (mutated) assembled copy through SEAM_LP instead.
+if [ -z "$LP" ]; then
+  LP="$WORK/launch-pad.assembled.md"
+  bash "$HERE/fixtures/automate-loop-split/assemble.sh" "$PLUGIN/agents/launch-pad.md" "$LP" \
+    || { echo "  FAIL: cannot assemble agents/launch-pad.md (index + split files)"; exit 1; }
+fi
 
 for f in "$LP" "$PR" "$CR" "$LPC" "$SKILL" "$SCHEMA"; do [ -s "$f" ] || no "missing or empty: $f"; done
 

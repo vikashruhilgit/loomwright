@@ -147,11 +147,12 @@ done
 if [ "$(q '.agents[] | select(.name == "loomwright:execute-manager") | .result_blocks | join(",")')" = "EXECUTE_CHECKPOINT,EXECUTE_RESULT" ]; then
   ok "(A) a multi-block agent lists every emitted block in result_blocks[] (execute-manager: EXECUTE_CHECKPOINT + EXECUTE_RESULT)"
 else no "(A) execute-manager result_blocks = $(q '.agents[] | select(.name == "loomwright:execute-manager") | .result_blocks' -c), want [EXECUTE_CHECKPOINT,EXECUTE_RESULT]"; fi
-# Consumption is not emission: launch-pad's child spawn prompt says "Output a PLAN_REVIEW_RESULT block",
-# supervisor's completion tail "emit[s] a session_end event" into the log — neither is listed.
+# Consumption is not emission: supervisor's completion tail "emit[s] a session_end event" into the log
+# (an audited NOT_EMITTED hit) is not listed, and launch-pad lists only its own LAUNCH_PAD_RESULT (its
+# child spawn prompt's "Output a PLAN_REVIEW_RESULT block" now lives in a split file the scan does not read).
 if [ "$(q '.agents[] | select(.name == "loomwright:launch-pad-runner") | .result_blocks | join(",")')" = LAUNCH_PAD_RESULT ] \
    && [ "$(q '.agents[] | select(.name == "loomwright:supervisor-runner") | .result_blocks | join(",")')" = SUPERVISOR_RESULT ]; then
-  ok "(A) an audited consumption mention (child spawn prompt / log event) is not listed as an emission"
+  ok "(A) an audited consumption mention (log event) and a moved child spawn prompt are not listed as an emission"
 else no "(A) launch-pad-runner / supervisor-runner result_blocks include a consumed block"; fi
 if [ "$(q '[.agents[] | select((.result_blocks | length) == 0 and .result_block != null)] | length')" = 0 ]; then
   ok "(A) no result_block without a result_blocks[] entry"
@@ -412,10 +413,10 @@ else
 fi
 cp "$PLUGIN/agents/worker.md" "$tmp/ff/agents/worker.md"
 # A NOT_EMITTED audit exception whose prompt line is gone must fail — it would mask a real emission.
-grep -v 'Output a PLAN_REVIEW_RESULT block' "$PLUGIN/agents/launch-pad.md" > "$tmp/ff/agents/launch-pad.md"
-if cmp -s "$PLUGIN/agents/launch-pad.md" "$tmp/ff/agents/launch-pad.md"; then no "(F) mutant invalid: launch-pad.md has no 'Output a PLAN_REVIEW_RESULT block' line"
-else fcase "a stale NOT_EMITTED audit exception exits 1" "NOT_EMITTED audit entry 'launch-pad PLAN_REVIEW_RESULT'"; fi
-cp "$PLUGIN/agents/launch-pad.md" "$tmp/ff/agents/launch-pad.md"
+grep -v 'MUST emit a `session_end` event' "$PLUGIN/agents/supervisor.md" > "$tmp/ff/agents/supervisor.md"
+if cmp -s "$PLUGIN/agents/supervisor.md" "$tmp/ff/agents/supervisor.md"; then no "(F) mutant invalid: supervisor.md has no 'MUST emit a \`session_end\` event' line"
+else fcase "a stale NOT_EMITTED audit exception exits 1" "NOT_EMITTED audit entry 'supervisor session_end'"; fi
+cp "$PLUGIN/agents/supervisor.md" "$tmp/ff/agents/supervisor.md"
 # Positive + negative control on one fixture: an emission verb lists the block, consumption prose does not.
 printf '\nALWAYS emit EVAL_RESULT.\nParse the FIX_RESULT block and read RED_TEAM_RESULT.\n' >> "$tmp/ff/agents/worker.md"
 bash "$SUT" --root "$tmp/ff" --out "$tmp/ff.json" 2>/dev/null

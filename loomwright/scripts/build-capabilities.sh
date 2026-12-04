@@ -302,9 +302,9 @@ SCHEMA_NAMES="$(cut -d "$US" -f1 "$tmpd/schemas.tsv" | tr '\n' ' ')"
 NOT_EMITTED=""
 ne() { NOT_EMITTED="$NOT_EMITTED$1 $2
 "; }
-# launch-pad.md Phase 5 — "Output a PLAN_REVIEW_RESULT block." is the last line of the prompt it hands
-# the spawned Plan Reviewer; launch-pad parses the child's block, the Plan Reviewer emits it.
-ne launch-pad PLAN_REVIEW_RESULT
+# (retired: launch-pad PLAN_REVIEW_RESULT — "Output a PLAN_REVIEW_RESULT block." ends the prompt Launch
+# Pad hands the spawned Plan Reviewer; it moved to skills/supervisor-readiness/launch-pad/plan-review.md,
+# which this agents/ scan does not read, so the hit and its exception are gone together.)
 # supervisor.md — "Phase 4.5's completion tail MUST emit a `session_end` event": a JSONL event written to
 # the session log (.supervisor/logs/<session>.jsonl), not a block in the agent's output.
 ne supervisor session_end

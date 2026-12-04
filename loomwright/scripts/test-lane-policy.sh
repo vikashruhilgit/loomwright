@@ -594,10 +594,10 @@ gh_mut g1 scripts/automate-next-step.sh 'header: "AUT-WAIVE", options: ["Waive t
 gh_mut g2 skills/automate-loop/intake.md 'Ask it with `header: "AUT-QUEUE"`' 'Ask it with `header: "AUT-QUEUED"`' G2 'header "AUT-QUEUED" is not a catalog code'
 # G3 — the code kept, a label paraphrased away
 gh_mut g3 skills/automate-loop/resume.md '`Continue` · `Start new` · `Archive`' '`Continue` · `Start over` · `Archive`' G3 'the AUT-RESUME ask does not offer its catalog label(s) "Start new"'
-# G4 — options spelled out with the code dropped (the pre-fix NO-GO line)
-gh_mut g4 agents/launch-pad.md 'with `header: "LP-NO-GO"` and 3 options:' 'with 3 options:' G4 'agents/launch-pad.md'
+# G4 — options spelled out with the code dropped (the pre-fix NO-GO line; Phase 2.5 lives in its split file)
+gh_mut g4 skills/supervisor-readiness/launch-pad/feasibility.md 'with `header: "LP-NO-GO"` and 3 options:' 'with 3 options:' G4 'skills/supervisor-readiness/launch-pad/feasibility.md'
 # G5 — the pre-fix LP-SAVE contract (a noted PASS "gets no code") leaves LP-SAVE-NOTE with no ask site
-gh_mut g5 agents/launch-pad.md '`header: "LP-SAVE-NOTE"` (an `auto` gate by owner decision, asked whenever its auto answer escalates) when it carries any issue or note' \
+gh_mut g5 skills/supervisor-readiness/launch-pad/refine-save.md '`header: "LP-SAVE-NOTE"` (an `auto` gate by owner decision, asked whenever its auto answer escalates) when it carries any issue or note' \
   'no code when it carries any issue or note' G5 'LP-SAVE-NOTE has no'
 bash "$CGH" --bogus >/dev/null 2>&1; rc=$?
 [ "$rc" -eq 2 ] && ok "(gh3) an unknown argument is a usage error (exit 2)" || no "(gh3) rc=$rc"

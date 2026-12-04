@@ -596,7 +596,7 @@ A CI ratchet on **prompt inventory**, in three tables. An **agent's** weight is 
 | `code-reviewer`     | 19452 | 18780¹ | 1 |
 | `context-keeper`    | 3921  | 3564¹ | 0 |
 | `execute-manager`   | 21277 | 19342¹ | 2 |
-| `launch-pad`        | 52591 | 47810¹ | 7 |
+| `launch-pad`        | 34949 | 31771¹ | 7 |
 | `orchestrator`      | 10357 | 9849¹ | 1 |
 | `plan-reviewer`     | 12462 | 11763¹ | 0 |
 | `product-owner`     | 19533 | 18053¹ | 3 |
@@ -621,6 +621,8 @@ A CI ratchet on **prompt inventory**, in three tables. An **agent's** weight is 
 > **Re-measure log (no raise — requirement-to-plan-checks, 2026-11-02):** live weight at origin/main → this PR's head, every `budget` unchanged, per `bash scripts/check-token-budget.sh`: agents `launch-pad` 44872 → 45127 (2430 headroom; the Phase 5.5 `--- SOURCE REQUIREMENT ---` spawn-contract paste and the refine branch's add-coverage rule), `product-owner` 15939 → 16719 (637 headroom; its Output Format and Persist step gained Non-goals, Owner decisions and Validation, plus the missing-proof flag); command `launch-pad` 5143 → 5326 (189 headroom; Criterion 22 in the Phase 5.5 conditional list). No budget breached; none raised, per the anti-treadmill rule. The two agent rows are ¹-marked LIVE rows; all three table cells and JSON `measured` fields carry these end-of-PR figures.
 
 > **Raise log (qa-split/09, the `verify:` kind and the `unknown_kind` refusal, 2026-11-28):** `launch-pad` 47557 → 52591 (measured 47556 → 47810¹) — Phase 6 action 2a's `strip-cmd-bullets` keep list and its non-interactive twin now name `rule:` and `verify:` (with its alias) and say an `unknown_kind` bullet is never flagged, and the preloaded `supervisor-readiness` skill's Executable Acceptance kind bullets gained `verify:` and `unknown_kind` and the new hash input; the breach was 253, restored to measured + ~10% per the raise rule. `plan-reviewer` (Criterion 14's `verify:` and `unknown_kind` LOW issues, live 11382 → 11713) and skills `self-heal-advisory` / `supervisor-readiness` stayed within budget, unchanged.
+
+> **Re-baseline log (launch-pad-prompt-split, 2026-12-04):** agent `launch-pad` 52591 → 34949 (measured 47937 → 31771¹) — Phases 2.5, 3, 4, 5, 5.5 and 6 moved verbatim out of `agents/launch-pad.md` into on-demand `skills/supervisor-readiness/launch-pad/` section files, read at each phase's entry (the index's read table); lowered to measured + ~10%. Skill `supervisor-readiness` 14984 → 34091 (live 13957 → 30991) — the row counts every `*.md` under the directory, so it now carries the six section files; set to measured + ~10%. Command `launch-pad` 6439 → 6612 live (its section-files note and re-pointed pointers; 245 headroom), not raised. Move-only proof: `scripts/test-launch-pad-split.sh`.
 
 > **Re-measure log (no raise — PO/Orchestrator publish-on-write, 2026-11-28):** live weight before → after this change, every `budget` unchanged (none breached), per `bash scripts/check-token-budget.sh`: agents `orchestrator` 9415 → 9849 (508 headroom), `product-owner` 17757 → 18053 (1480); commands `orchestrator` 3508 → 3751 (**108, 2.8%** — the next PR that grows it is likely to breach), `product-owner` 11617 → 11912 (867). The growth is the Persistence Mode publish step (`automate-helpers.sh meta-publish`) and the reworded Collaboration note, each mirrored in the agent and command copies. The four `measured` cells and JSON fields carry these figures.
 
@@ -737,7 +739,7 @@ Mirror of `.skills` in `prompt-token-budgets.json` (gate-checked the same way as
 | `setup` | 10782 | 9801 |
 | `state-management` | 9105 | 8277 |
 | `supervisor-config` | 5768 | 5243 |
-| `supervisor-readiness` | 14984 | 13621 |
+| `supervisor-readiness` | 34091 | 30991 |
 | `telemetry` | 3216 | 2923 |
 | `unit-testing` | 1691 | 1537 |
 | `user-story-writing` | 6381 | 5801 |

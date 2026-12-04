@@ -10,7 +10,7 @@
 #       verdict, an over-long verdict, no args.
 #   T.  the table: `--list` prints exactly the ten phases in run order.
 #   P.  prompt wiring: every phase the table names is called with its id from
-#       agents/launch-pad.md AND commands/launch-pad.md, so a phase the
+#       agents/launch-pad.md (assembled) AND commands/launch-pad.md, so a phase the
 #       prompt drops (or an id the table lacks) turns this red; each file's
 #       rule runs the script through the install root, never a bare
 #       relative scripts/ path.
@@ -22,10 +22,16 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/launch-pad-phase.sh"
-AGENT="$HERE/../agents/launch-pad.md"
 CMD="$HERE/../commands/launch-pad.md"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-lpp.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
+# agents/launch-pad.md is an index: Phases 2.5-6 live in skills/supervisor-readiness/launch-pad/*.md.
+# Read the ASSEMBLED text (index + split files, fixtures/automate-loop-split/assemble.sh), never the
+# index alone; it is written under an agents/ dir so every label still names agents/launch-pad.md.
+mkdir -p "$TMP/agents"
+AGENT="$TMP/agents/launch-pad.md"
+bash "$HERE/fixtures/automate-loop-split/assemble.sh" "$HERE/../agents/launch-pad.md" "$AGENT" \
+  || { echo "  FAIL: cannot assemble agents/launch-pad.md (index + split files)"; exit 1; }
 
 pass=0; fail=0
 ok() { echo "  ok: $1"; pass=$((pass+1)); }
