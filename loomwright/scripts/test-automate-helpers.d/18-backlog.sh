@@ -187,6 +187,34 @@ bl_is "BL2 a key two items share is no evidence: a pk/05-shared head or title is
   "$(bl_coll "$H")" "$BL_COLL_WANT"
 bl_mut_check "pin: a key another item shares stays a key (the pk/05-shared PR is qq/05-shared's evidence too)" \
   '  function own(k, f) { return (k == "" || (k in KS) || ((k in KO) && KO[k] != f)) ? "" : k }' '  function own(k, f) { return k }' bl_coll "$BL_COLL_WANT"
+# Product Owner names items `{YYYY-MM-DD-HHMMSS}-{slug}.md`: fixtures/backlog-state/stamped/ adds four
+# (README there). Keys come from the name with the stamp removed; a short id (`29a`) is a --verify-list
+# candidate only (whole token, head or title, unique across the item set), never evidence.
+TS="$(bl_tree ts)"; cp -R "$BL_FIX/stamped/ts" "$BL_FIX/stamped/tt" "$TS/.supervisor/requirements/"
+mkdir -p "$BL/fixs/gh"; cp "$BL_FIX/lane-status.json" "$BL/fixs/"; cp "$BL_FIX/gh/open.json" "$BL/fixs/gh/"; cp "$BL_FIX/stamped/gh/merged.json" "$BL/fixs/gh/"
+bl_ts() { # <helper> — `<short>=<state>/<candidate numbers>` for the four stamped items
+  BL_FIXDIR_OVR="$BL/fixs" bl_run "$1" backlog --json --root "$TS"
+  jq -r '[.items[] | select(.folder == "ts" or .folder == "tt") | "\(.item | split("/") | last | .[18:21])=\(.state)/\([.candidates[].number] | map(tostring) | join(","))"] | join(" ")' <<<"$BL_OUT"
+}
+BL_TS_WANT="28g=merged_unstamped/970 29a=open/971 30b=open/ 30b=open/"
+bl_is "BL2 a stamped item: a head carrying the de-stamped slug is evidence; a short id alone is a candidate, never evidence; a shared short id and a non-token 129a / 29ax are no candidate" \
+  "$(bl_ts "$H")" "$BL_TS_WANT"
+BL_FIXDIR_OVR="$BL/fixs" bl_run "$H" item-state ts/2026-12-03-170000-28g-claim-holder --root "$TS"
+bl_is "BL2 the stamped item's evidence names the de-stamped key" "$(cut -f1,3 <<<"$BL_OUT")" \
+  "merged_unstamped	merged PR #970 names 28g-claim-holder (head fix/28g-claim-holder)"
+BL_FIXDIR_OVR="$BL/fixs" bl_run "$H" backlog --verify-list ts/2026-12-03-180000-29a-kernel-reader --root "$TS"
+bl_is "BL2 --verify-list offers the short-id PR as the stamped item's candidate" \
+  "$(grep -A1 -F 'verify	ts/2026-12-03-180000-29a-kernel-reader	open' <<<"$BL_OUT" | sed -n 2p)" \
+  "  candidate: #971 https://github.com/acme/widgets/pull/971 — fix(kernel): read the stamp - 29a"
+bl_mut_check "pin: the stamp is not removed before the keys are read (no key, no candidate)" '   # de-stamp' __DELETE__ bl_ts "$BL_TS_WANT"
+bl_mut_check "pin: a short id alone counts as merge evidence (29a reads merged_unstamped)" \
+  '          else if (tok(MT[i], k3, 1)) mk = k3 " (title)"' '          else if (tok(MT[i], k3, 1) || idtok(ML[i], ki)) mk = k3 " (title)"' bl_ts "$BL_TS_WANT"
+bl_mut_check "pin: the short-id candidate match dropped (29a has no candidate)" \
+  '        if (nc < 3 && ((lk != "" && index(ML[i], lk)) || idtok(ML[i], ki))) {' '        if (nc < 3 && lk != "" && index(ML[i], lk)) {' bl_ts "$BL_TS_WANT"
+bl_mut_check "pin: a short id two items share still yields a candidate (30b gets #972)" \
+  '      ki = (KI == "") ? "" : tolower(substr(own("\001" KI, f), 2))' '      ki = tolower(KI)' bl_ts "$BL_TS_WANT"
+bl_mut_check "pin: the short-id match loses its token boundary (129a / 29ax name 29a)" \
+  '      if (b !~ /[A-Za-z0-9]/ && a !~ /[A-Za-z0-9]/) return 1' '      return 1' bl_ts "$BL_TS_WANT"
 
 # ---- BL3 (AC3) parked (merged … into `X` as Part B — …) with X done ⇒ done, naming X; a cycle ⇒ unknown.
 bl_s3() { bl_run "$1" item-state pk/01-merged-into --json --root "$T0"; jq -r '"\(.state) \(.via)"' <<<"$BL_OUT"; }

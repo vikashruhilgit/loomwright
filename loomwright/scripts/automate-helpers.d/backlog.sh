@@ -37,8 +37,10 @@
 #     ## Current names such an item is listed `stale_run`.
 #  2. Merge evidence with no done stamp ⇒ `merged_unstamped`: a run file's plain `- [x] <path>` row
 #     (no `  # ` suffix), a `fleet closeout: <lane> <path> done` line, or a merged PR from the
-#     cached list that names a DISTINCTIVE key of the item as a whole token. The keys: the slug
-#     (basename without `.md`) only when it carries an `NN-`/`NNa-` id prefix, and the
+#     cached list that names a DISTINCTIVE key of the item as a whole token. Keys are read from the
+#     DE-STAMPED slug: the basename without `.md` and without a leading `YYYY-MM-DD-HHMMSS-` stamp
+#     (Product Owner's `{timestamp}-{slug}.md` naming — `2026-12-03-170000-28g-x` ⇒ `28g-x`). The
+#     keys: that slug only when it carries an `NN-`/`NNa-` id prefix, and the
 #     folder-qualified slug `<folder>/<slug>` / `<folder>-<slug>` — each only when no other item
 #     of the whole item set yields the same key (`pk/01-fix` and `qq/01-fix` share `01-fix`, so
 #     only their folder-qualified keys count). A PR names a key when its
@@ -46,8 +48,11 @@
 #     title holds it with no [A-Za-z0-9_/-] after and no [A-Za-z0-9] before (nor `_`/`-` before a
 #     folder-qualified key). A bare id-less slug (`spec`), a substring hit (`x01-fix` for `01-fix`),
 #     a longer sibling (`01-fix-guard` for `01-fix`, `sub-bl/spec` for `bl/spec`) or a longer path
-#     (`bl/spec/notes` for `bl/spec`) is never evidence — only a `--verify-list` candidate. A
-#     false match here would hide steps 3–4, so the rule errs toward no match.
+#     (`bl/spec/notes` for `bl/spec`) is never evidence — only a `--verify-list` candidate. Nor is
+#     the short id alone (`28g`): a `--verify-list` candidate is a merged PR whose head or title
+#     (case-insensitive) holds the de-stamped slug without its id, or the short id as a token with
+#     no [A-Za-z0-9] on either side (`fix/28g-…`, `… - 28g`) when no other item has that id; at
+#     most 3, never evidence. A false match here would hide steps 3–4, so the rule errs toward no match.
 #  3. `conflict` — _bl_is_conflict below (owner decision D-conflict-1).
 #  4. A live claim: an unfinished run's (is_run_file, not is_done) `## Current` item, else a lane's
 #     item from `lane-status --json` (`.lanes[]`, a removed / abandoned lane excluded; absent or
@@ -214,8 +219,8 @@ _BL_RUNS_AWK='
 # draft). last_done_line only DISPLAYS which terminal line is_done matched; whether the item is done is
 # always is_done's answer. The PR match is the precedence-2 rule (whole-token, on a distinctive key
 # only — see the header); m_key names the key and where it matched. Candidates are the looser
-# `--verify-list` match (the slug without its leading `NN-`/`NNa-` id, case-insensitive, head or
-# title), at most 3 — a candidate is never merge evidence.
+# `--verify-list` match (the de-stamped slug without its leading `NN-`/`NNa-` id, case-insensitive,
+# head or title; or the item-unique short id as a whole token), at most 3 — never merge evidence.
 _BL_PREP_AWK='
   function g(f, k, v) { return (k in v) ? v[k] : "" }
   # tok(s, t, fq) — t occurs in s as a whole token: the character after is not [A-Za-z0-9_-] (a
@@ -240,12 +245,28 @@ _BL_PREP_AWK='
     c = substr(h, length(h) - length(t), 1)
     return (c == "/" || (c == "-" && !fq))
   }
-  # keys(f) — the distinctive keys of item f into K1 K2 K3: the id-prefixed slug (`NN-…`), and the
-  # folder-qualified slug (`<folder>/<slug>`, `<folder>-<slug>`); a bare id-less slug (`spec`) is
-  # never one
+  # idtok(s, t) — t occurs in s with no [A-Za-z0-9] on either side (`fix/28g-x`, `… - 28g`; never
+  # `128g` or `28gx`): the short-id match, a --verify-list candidate only, never evidence
+  function idtok(s, t,   off, i, b, a) {
+    if (t == "") return 0
+    off = 0
+    while ((i = index(substr(s, off + 1), t)) > 0) {
+      i += off; b = (i == 1) ? "" : substr(s, i - 1, 1); a = substr(s, i + length(t), 1)
+      if (b !~ /[A-Za-z0-9]/ && a !~ /[A-Za-z0-9]/) return 1
+      off = i
+    }
+    return 0
+  }
+  # keys(f) — the distinctive keys of item f into K1 K2 K3, all on the DE-STAMPED slug KD (the
+  # basename without `.md` and without a leading Product Owner `YYYY-MM-DD-HHMMSS-` stamp): the
+  # id-prefixed slug (`NN-…`), and the folder-qualified slug (`<folder>/<slug>`, `<folder>-<slug>`);
+  # a bare id-less slug (`spec`) is never one. KI is the short id (`28g`, `05`) — never a key.
   function keys(f,   slug, fd) {
     slug = f; sub(/.*\//, "", slug); sub(/\.md$/, "", slug)
+    sub(/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-/, "", slug)   # de-stamp
+    KD = slug
     K1 = (slug ~ /^[0-9]+[a-z]?-./) ? slug : ""
+    KI = K1; sub(/-.*/, "", KI)
     fd = substr(f, length(root) + 2); sub(/^\.supervisor\/requirements\//, "", fd); K2 = ""; K3 = ""
     if (sub(/\/[^\/]*$/, "", fd)) { sub(/.*\//, "", fd); K2 = fd "/" slug; K3 = fd "-" slug }
   }
@@ -270,8 +291,8 @@ _BL_PREP_AWK='
     # every key of the WHOLE item set (not just <list>, which item-state narrows to one item) and its
     # owner; a key a second item also yields is marked shared (KS)
     while ((getline f < items) > 0) {
-      keys(f); kk[1] = K1; kk[2] = K2; kk[3] = K3
-      for (j = 1; j <= 3; j++) if (kk[j] != "") { if ((kk[j] in KO) && KO[kk[j]] != f) KS[kk[j]] = 1; else KO[kk[j]] = f }
+      keys(f); kk[1] = K1; kk[2] = K2; kk[3] = K3; kk[4] = (KI == "") ? "" : "\001" KI   # \001: the short-id namespace
+      for (j = 1; j <= 4; j++) if (kk[j] != "") { if ((kk[j] in KO) && KO[kk[j]] != f) KS[kk[j]] = 1; else KO[kk[j]] = f }
     }
     close(items)   # the board passes the same file as <list>: reopen it from the start
     while ((getline f < list) > 0) {
@@ -286,9 +307,9 @@ _BL_PREP_AWK='
             && match(l, /[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/)) sd = substr(l, RSTART, RLENGTH)
       }
       close(f)
-      slug = f; sub(/.*\//, "", slug); sub(/\.md$/, "", slug)
-      key = slug; sub(/^[0-9]+[a-z]?-/, "", key); lk = tolower(key)
       keys(f); k1 = own(K1, f); k2 = own(K2, f); k3 = own(K3, f)
+      key = KD; sub(/^[0-9]+[a-z]?-/, "", key); lk = tolower(key)
+      ki = (KI == "") ? "" : tolower(substr(own("\001" KI, f), 2))   # the short id, only when no other item has it
       mn = ""; mu = ""; mk = ""; cand = ""; nc = 0
       for (i = 1; i <= nm; i++) {
         h = MH[i]
@@ -301,7 +322,7 @@ _BL_PREP_AWK='
           else if (tok(MT[i], k3, 1)) mk = k3 " (title)"
           if (mk != "") { mn = MN[i]; mu = MU[i] }
         }
-        if (nc < 3 && lk != "" && index(ML[i], lk)) { cand = cand (nc ? RS1 : "") MN[i] GS MU[i] GS MT[i]; nc++ }
+        if (nc < 3 && ((lk != "" && index(ML[i], lk)) || idtok(ML[i], ki))) { cand = cand (nc ? RS1 : "") MN[i] GS MU[i] GS MT[i]; nc++ }
       }
       lk2 = (rel in LL) ? rel : ((disp in LL) ? disp : "")
       lane = ""; lst = ""; lpr = ""
