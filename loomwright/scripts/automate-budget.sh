@@ -36,6 +36,12 @@
 #   kill switch  the setting named by the shim's `seams` (env_switch) set to `off`: no CLI call at all,
 #                start every given item (up to --max), and ONE `budget: off (<NAME>=off)` line per run (none
 #                when the run file already carries one).
+#   no source    the shim's `configured` answers `configured=no` (no budget source is set up on this machine):
+#                the same as the kill switch — no CLI call, every given item starts (up to --max), ONE
+#                `budget: off (no budget source configured)` line per run. A user who never installed a budget
+#                is never throttled: no budget is not an unknown reading. A source that is configured but
+#                broken (its CLI missing or crashing) is still unknown (below), and an answer with no
+#                `configured=` line (an older or faulty adapter) asks as before.
 #   size         `automate-helpers.sh right-size <item> --json`'s file count ⇒ the contract's S (≤ 3) /
 #                M (4–10) / L (> 10); right-size's own small/ok/large labels are never used. No count
 #                (Touches unknown, item unreadable) ⇒ no size, and no estimate is asked: a size is never
@@ -133,6 +139,13 @@ queue_rows() {
 SWITCH="$(bash "$SHIM" seams 2>/dev/null | sed -n 's/^env_switch=//p' | head -n 1)"
 if [ -n "$SWITCH" ] && [ "${!SWITCH:-}" = off ]; then
   OFF_LINE="budget: off ($SWITCH=off)"
+  grep -qF -- " $OFF_LINE" < <(awk '/^## /{ s = ($0 == "## Progress"); next } s' "$RF" 2>/dev/null) || progress "$OFF_LINE"
+  finish off "$MAX"
+fi
+
+# ---- no budget source configured: no CLI call at all (the kill switch's form) ----------------------------
+if bash "$SHIM" configured 2>/dev/null </dev/null | grep -qm1 '^configured=no'; then
+  OFF_LINE="budget: off (no budget source configured)"
   grep -qF -- " $OFF_LINE" < <(awk '/^## /{ s = ($0 == "## Progress"); next } s' "$RF" 2>/dev/null) || progress "$OFF_LINE"
   finish off "$MAX"
 fi

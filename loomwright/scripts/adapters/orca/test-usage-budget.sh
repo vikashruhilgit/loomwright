@@ -222,9 +222,19 @@ check $([ "$(cat "$S/node.log")" = "$CK2/$BREL fit --estimate 0.8" ] && [[ "$OUT
   "the setting wins over a guard entry naming another checkout (source=env)" "out=$OUT log=$(cat "$S/node.log")"
 for fx in none two-diff missing; do
   ub "$ENV_CK=" LOOMWRIGHT_CLAUDE_SETTINGS="$SET/$fx.json" STUB_BUDGET_OUT="$FIT" -- fit --estimate 0
-  check $([ "$OUT" = "$(want unknown null null null none null null null null null 'no_cli: no checkout')" ] && nolog; echo $?) \
-    "setting unset + settings '$fx' ⇒ source=none, verdict=unknown, no node call" "out=$OUT"
+  check $([ "$OUT" = "$(want off null null null none null null null null null 'no budget source: no checkout')" ] && nolog; echo $?) \
+    "setting unset + settings '$fx' ⇒ source=none, verdict=off (no budget source), no node call" "out=$OUT"
+  ub "$ENV_CK=" LOOMWRIGHT_CLAUDE_SETTINGS="$SET/$fx.json" -- configured
+  check $([ "$OUT" = "configured=no source=none reason=no checkout" ] && nolog; echo $?) \
+    "setting unset + settings '$fx' ⇒ configured=no, no node call" "out=$OUT"
 done
+ub -- configured
+check $([ "$OUT" = "configured=yes source=env reason=checkout resolved" ] && nolog; echo $?) "the setting names a checkout ⇒ configured=yes, no node call" "out=$OUT"
+ub "$ENV_CK=" LOOMWRIGHT_CLAUDE_SETTINGS="$SET/guard.json" -- configured
+check $([ "$OUT" = "configured=yes source=claim_guard reason=checkout resolved" ] && nolog; echo $?) "a guard hook entry ⇒ configured=yes (source=claim_guard)" "out=$OUT"
+ub "$ENV_CK=$T/no-such-checkout" -- configured
+check $([ "$OUT" = "configured=yes source=env reason=checkout resolved" ] && nolog; echo $?) \
+  "a resolved checkout with no CLI is still configured=yes (a broken install reads unknown, never silently off)" "out=$OUT"
 ub "$ENV_CK=$CKD" -- fit --estimate 0
 check $([ "$OUT" = "$(want unknown null null null env null null null null null 'no_cli: the budget CLI is not a regular file')" ] && nolog; echo $?) \
   "the CLI path is a directory ⇒ no CLI (unknown, source=env), no node call" "out=$OUT"
@@ -240,6 +250,19 @@ env "${SCRUB[@]}" PATH="$NONODE" STUB_DIR="$S" HOME="$T/home" TMPDIR="$T/tmpd" L
   "$ENV_CK=$CK" "$BASH" "$SHIM" fit --estimate 0 >"$T/o" 2>"$T/e"; RC=$?; OUT="$(cat "$T/o")"
 check $([ "$RC" = 0 ] && [ "$OUT" = "$(want unknown null null null env null null null null null 'no_cli: no node')" ] && nolog; echo $?) \
   "no node on PATH ⇒ no CLI (unknown, source=env), exit 0" "rc=$RC out=$OUT"
+
+echo "== A: adapter selection (the shim) =="
+ub LOOMWRIGHT_BUDGET_ADAPTER=orca STUB_BUDGET_OUT="$FIT" -- fit --estimate 0.8
+check $([[ "$OUT" == "verdict=fits "*" source=env "* ]] && [ -s "$S/node.log" ]; echo $?) "LOOMWRIGHT_BUDGET_ADAPTER=orca ⇒ the same adapter as the default" "out=$OUT"
+for bad in nope 'x/../orca' 'Orca'; do
+  ub LOOMWRIGHT_BUDGET_ADAPTER="$bad" STUB_BUDGET_OUT="$FIT" -- fit --estimate 0.8
+  check $([[ "$OUT" == "verdict=unknown "*" source=none "*" exit=null reason=no_adapter: "* ]] && nolog; echo $?) \
+    "an adapter name '$bad' that is not [a-z0-9-] or has no usage-budget.sh ⇒ unknown (no_adapter), no CLI call" "out=$OUT"
+done
+ub LOOMWRIGHT_BUDGET_ADAPTER=nope -- configured
+check $([ "$OUT" = "configured=yes source=none reason=no_adapter: nope" ]; echo $?) "an unknown adapter is configured=yes, so the caller asks and logs it (never silently off)" "out=$OUT"
+check $([ "$(env "${SCRUB[@]}" LOOMWRIGHT_BUDGET_ADAPTER=nope "$BASH" "$SHIM" seams)" = "env_switch=LOOMWRIGHT_BUDGET" ]; echo $?) \
+  "an unknown adapter's seams still name the kill switch"
 
 echo "== K: the kill switch =="
 ub "$ENV_SW=off" STUB_BUDGET_OUT="$FIT" -- fit --estimate 0.8
