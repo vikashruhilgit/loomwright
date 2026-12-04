@@ -1086,6 +1086,53 @@ else
   no "context packs: cap not honoured with a large pack (written=$PK_SWEEP_WROTE)$PK_SWEEP_BAD"
 fi
 
+# Many subtasks at the DEFAULT cap: the pack section is filled in tiers, so every block keeps its
+# heading and check line — a whole-section clip in table order dropped the last packs entirely.
+PK_MANY="$ROOT/pack-many-brief.md"
+_i=1; while [ "$_i" -le 40 ]; do echo "PK_MANY_L$_i a plausible source line padded out to a realistic width for a snippet"; _i=$((_i+1)); done > "$PK_REPO/src/many.txt"
+{
+  echo '# Supervisor Job: six context packs'; echo; echo '## Subtask Structure'; echo
+  echo '| # | Title | Est. Files | Status |'; echo '|---|-------|-----------|--------|'
+  _n=1; while [ "$_n" -le 6 ]; do echo "| $_n | Subtask $_n | 1 modify | LAUNCHABLE |"; _n=$((_n+1)); done
+  echo; echo '## Context Pack'
+  _n=1
+  while [ "$_n" -le 6 ]; do
+    echo; echo "### Pack $_n"; echo "- check: bash tests/pk-many-$_n.sh"
+    _e=1
+    while [ "$_e" -le 5 ]; do
+      echo "- src/many.txt:$(( _e * 5 ))-$(( _e * 5 + 4 )) — entry $_e of subtask $_n, a plausible reason this range matters"
+      _e=$((_e+1))
+    done
+    _n=$((_n+1))
+  done
+  echo; echo '## Parallelism Analysis'; echo 'single-agent'
+} > "$PK_MANY"
+PK_MANY_OUT="$ROOT/out/pack-many.md"
+( cd "$PK_REPO" && env LC_ALL="$CORPUS_LOCALE" bash "$BUILDER" --brief "$PK_MANY" --out "$PK_MANY_OUT" >/dev/null 2>&1 </dev/null )
+PK_MANY_BAD=""
+if [ -s "$PK_MANY_OUT" ]; then
+  _n=1
+  while [ "$_n" -le 6 ]; do
+    grep -q "^### Pack $_n\$" "$PK_MANY_OUT" || PK_MANY_BAD="$PK_MANY_BAD pack$_n:no-heading"
+    grep -qF -- "- **Check:** \`bash tests/pk-many-$_n.sh\`" "$PK_MANY_OUT" || PK_MANY_BAD="$PK_MANY_BAD pack$_n:no-check"
+    _n=$((_n+1))
+  done
+  _pmsz="$(wc -c < "$PK_MANY_OUT" | tr -d '[:space:]')"
+  [ "$_pmsz" -gt 6000 ] && PK_MANY_BAD="$PK_MANY_BAD over($_pmsz)"
+  grep -q 'context-digest truncated at' "$PK_MANY_OUT" && PK_MANY_BAD="$PK_MANY_BAD backstop"
+  iconv -f UTF-8 -t UTF-8 "$PK_MANY_OUT" >/dev/null 2>&1 || PK_MANY_BAD="$PK_MANY_BAD not-utf8"
+  # The fixture must really overflow the section, or this case proves nothing.
+  grep -q '^_(truncated' "$PK_MANY_OUT" || PK_MANY_BAD="$PK_MANY_BAD fixture-did-not-overflow"
+else
+  PK_MANY_BAD=" not-written"
+fi
+TOTAL=$((TOTAL+1))
+if [ -z "$PK_MANY_BAD" ]; then
+  ok "context packs: 6 subtasks x 5 ranged entries at the default cap keep every Pack heading and Check line, within cap, backstop-free, valid UTF-8"
+else
+  no "context packs: 6 subtasks x 5 ranged entries at the default cap lost essential pack lines:$PK_MANY_BAD"
+fi
+
 # AC1b — the `### Pack N` anchor is never read as a contract block: on the committed fixture,
 # verify-provides.sh --parse-only gives the same result with and without its `## Context Pack`.
 TOTAL=$((TOTAL+1))

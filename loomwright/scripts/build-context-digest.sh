@@ -514,7 +514,12 @@ pack_block() {
   ' "$WORKDIR/context-pack.md" 2>/dev/null
 }
 
-# render_pack <id> -> the digest block for one subtask.
+# render_pack <id> <n> -> the digest block for one subtask, as TIERED records, one per line:
+# `<n><TAB><tier><TAB><entry><TAB><text>`. Tier H = the `### Pack` heading, the check line and
+# the cannot-name fallback (the lines every worker needs); P = one path entry (<entry> = its
+# position in the block); S = a snippet line under path entry <entry>. pack_fit below spends the
+# section budget tier by tier, so a later subtask never loses its heading or check line to an
+# earlier subtask's snippets.
 render_pack() {
   _rp_blk="$(pack_block "$1")"
   _rp_check=""; _rp_unnamed=0; _rp_paths=""
@@ -539,12 +544,13 @@ EOF
   if [ -n "$_rp_check" ]; then _rp_chk_txt="\`$_rp_check\`"
   else _rp_chk_txt="_no check command named — use the project's affected check_"; fi
 
-  printf '%s %s\n' "$PACK_ANCHOR" "$1"
-  printf -- '- **Check:** %s\n' "$_rp_chk_txt"
+  printf '%s\tH\t0\t%s %s\n' "$2" "$PACK_ANCHOR" "$1"
+  printf -- '%s\tH\t0\t- **Check:** %s\n' "$2" "$_rp_chk_txt"
   if [ "$_rp_unnamed" -eq 1 ] || [ -z "$_rp_paths" ]; then
-    printf "_files could not be named — look things up (brief's Subtask %s section, File Impact Map)_\n" "$1"
+    printf "%s\tH\t0\t_files could not be named — look things up (brief's Subtask %s section, File Impact Map)_\n" "$2" "$1"
     return 0
   fi
+  _rp_ord=0
   # At most 9 digits per bound, so the arithmetic below can never overflow; a longer number
   # leaves the whole entry as a path, which then renders as not readable.
   _re_range='^(.+):([0-9]{1,9})(-([0-9]{1,9}))?$'
@@ -561,11 +567,14 @@ EOF
       _rp_range=":${_rp_start}-${_rp_end}"
       [ "$_rp_start" = "$_rp_end" ] && _rp_range=":${_rp_start}"
     fi
+    _rp_ord=$(( _rp_ord + 1 ))
     if pack_readable "$_rp_path" "$_rp_start" "$_rp_end"; then
-      printf -- '- `%s%s`%s\n' "$_rp_path" "$_rp_range" "$_rp_why"
-      [ -n "$_rp_start" ] && pack_snippet "$_rp_path" "$_rp_start" "$_rp_end"
+      printf -- '%s\tP\t%s\t- `%s%s`%s\n' "$2" "$_rp_ord" "$_rp_path" "$_rp_range" "$_rp_why"
+      [ -n "$_rp_start" ] && pack_snippet "$_rp_path" "$_rp_start" "$_rp_end" | while IFS= read -r _rp_sn; do
+        printf '%s\tS\t%s\t%s\n' "$2" "$_rp_ord" "$_rp_sn"
+      done
     else
-      printf -- '- `%s%s`%s — not readable at build time; look it up\n' "$_rp_path" "$_rp_range" "$_rp_why"
+      printf -- '%s\tP\t%s\t- `%s%s`%s — not readable at build time; look it up\n' "$2" "$_rp_ord" "$_rp_path" "$_rp_range" "$_rp_why"
     fi
   done <<EOF
 $_rp_paths
@@ -756,22 +765,126 @@ top_up() {
 }
 
 # The pack section reads snippets from disk, so it is rendered here, once `blen` exists.
-PACKS=""
+# PACKS is the full section text; the R_* arrays hold the same lines as tiered records
+# (render_pack above) for pack_fit below. bash 3.2 has no associative arrays, so they are
+# parallel indexed arrays, only ever read at an index below PK_N (no empty-array expansion).
+PACKS=""; PK_N=0; PK_PACKS=0
 _PACK_SECTION="$(extract_section "context pack" 1)"
 if [ -n "$_PACK_SECTION" ]; then
   printf '%s\n' "$_PACK_SECTION" > "$WORKDIR/context-pack.md" 2>/dev/null || true
   _PACK_IDS="$(printf '%s\n' "$SUBTASK_SUMMARY" | awk -F'|' '
     NF >= 3 { id = $2; gsub(/^[ \t]+|[ \t]+$/, "", id); if (id ~ /^[0-9]+[A-Za-z]?$/ && !seen[id]++) print id }')"
-  PACKS="$(
-    _first=1
+  _PACK_RECS="$(
+    _pn=0
     for _pid in $_PACK_IDS; do
-      [ "$_first" -eq 1 ] || printf '\n'
-      _first=0
-      render_pack "$_pid"
+      _pn=$(( _pn + 1 ))
+      [ "$_pn" -eq 1 ] || printf '%s\tH\t0\t\n' "$_pn"   # blank line between blocks
+      render_pack "$_pid" "$_pn"
     done
   )"
+  while IFS= read -r _pk_l; do
+    case "$_pk_l" in *$'\t'*$'\t'*$'\t'*) ;; *) continue ;; esac
+    R_PK[$PK_N]="${_pk_l%%$'\t'*}"; _pk_l="${_pk_l#*$'\t'}"
+    R_T[$PK_N]="${_pk_l%%$'\t'*}"; _pk_l="${_pk_l#*$'\t'}"
+    R_O[$PK_N]="${_pk_l%%$'\t'*}"; R_TX[$PK_N]="${_pk_l#*$'\t'}"
+    R_LEN[$PK_N]=$(( $(blen "${R_TX[$PK_N]}") + 1 ))
+    [ "$PK_N" -eq 0 ] || PACKS="${PACKS}
+"
+    PACKS="${PACKS}${R_TX[$PK_N]}"
+    PK_PACKS="${R_PK[$PK_N]}"
+    PK_N=$(( PK_N + 1 ))
+  done <<EOF
+$_PACK_RECS
+EOF
 fi
-unset _PACK_SECTION _PACK_IDS
+unset _PACK_SECTION _PACK_IDS _PACK_RECS
+
+# pack_fit <budget> -> the pack section body within <budget> content bytes. A plain `clip` of
+# the whole section spends the budget in table order, so at a real cap the LAST subtasks lost
+# their whole block, check command included. Instead the budget is spent TIER BY TIER:
+#   1. every H line (each block's heading + check line, or its cannot-name fallback) — if even
+#      these do not fit, they are line-clipped like any other section, marker and all;
+#   2. a short cut note per block that has path entries, reserved up front so a block that
+#      loses an entry always says so (skipped when the reserve itself does not fit);
+#   3. path entries round-robin — entry 1 of every block before entry 2 of any — each block
+#      keeping a prefix of its entries;
+#   4. snippet lines in the same round-robin order, only under a kept path entry.
+# Costs are `blen` + 1 newline per line; the body is the kept lines joined by newlines, so it
+# is at most <budget> bytes and the section-level marker (reserved in OVERHEAD) follows it.
+pack_fit() {
+  _pf_b="$1"
+  if [ "$(blen "$PACKS")" -le "$_pf_b" ]; then printf '%s\n' "$PACKS"; return 0; fi
+  _pf_rem=$(( _pf_b + 1 )); _pf_h=""; _pf_sep=""; _pf_max=0; _p=1
+  while [ "$_p" -le "$PK_PACKS" ]; do
+    PK_STOP[$_p]=0; PK_CUT[$_p]=0; PK_HASP[$_p]=0; PK_NOTE[$_p]=""; _p=$(( _p + 1 ))
+  done
+  _i=0
+  while [ "$_i" -lt "$PK_N" ]; do
+    R_KEEP[$_i]=0; _p="${R_PK[$_i]}"
+    case "${R_T[$_i]}" in
+      H) R_KEEP[$_i]=1; _pf_rem=$(( _pf_rem - R_LEN[_i] ))
+         _pf_h="${_pf_h}${_pf_sep}${R_TX[$_i]}"; _pf_sep='
+'
+         case "${R_TX[$_i]}" in "$PACK_ANCHOR "*)
+           PK_NOTE[$_p]="_(cut to fit — look up the rest: brief's Subtask ${R_TX[$_i]#"$PACK_ANCHOR "} section, File Impact Map)_" ;;
+         esac ;;
+      P) PK_HASP[$_p]=1; [ "${R_O[$_i]}" -gt "$_pf_max" ] && _pf_max="${R_O[$_i]}" ;;
+    esac
+    _i=$(( _i + 1 ))
+  done
+  # Tier 1 does not fit: degrade to the ordinary line clip of the heading/check lines.
+  if [ "$_pf_rem" -lt 0 ]; then clip "$_pf_h" "$_pf_b"; return 0; fi
+  # Tier 2: reserve every cut note, or none.
+  _pf_notes=0; _p=1
+  while [ "$_p" -le "$PK_PACKS" ]; do
+    [ "${PK_HASP[$_p]}" -eq 1 ] && _pf_notes=$(( _pf_notes + $(blen "${PK_NOTE[$_p]}") + 1 ))
+    _p=$(( _p + 1 ))
+  done
+  _pf_usenotes=0
+  if [ "$_pf_notes" -le "$_pf_rem" ]; then _pf_usenotes=1; _pf_rem=$(( _pf_rem - _pf_notes )); fi
+  # Tiers 3 and 4: path entries, then snippet lines, round-robin by entry number.
+  for _pf_t in P S; do
+    _o=1
+    while [ "$_o" -le "$_pf_max" ]; do
+      _i=0
+      while [ "$_i" -lt "$PK_N" ]; do
+        if [ "${R_T[$_i]}" = "$_pf_t" ] && [ "${R_O[$_i]}" -eq "$_o" ]; then
+          _p="${R_PK[$_i]}"
+          if [ "$_pf_t" = P ]; then
+            if [ "${PK_STOP[$_p]}" -eq 0 ] && [ "${R_LEN[$_i]}" -le "$_pf_rem" ]; then
+              R_KEEP[$_i]=1; _pf_rem=$(( _pf_rem - R_LEN[_i] ))
+            else
+              PK_STOP[$_p]=1
+            fi
+          elif [ "$_i" -gt 0 ] && [ "${R_KEEP[$(( _i - 1 ))]}" -eq 1 ] && [ "${R_LEN[$_i]}" -le "$_pf_rem" ]; then
+            R_KEEP[$_i]=1; _pf_rem=$(( _pf_rem - R_LEN[_i] ))
+          fi
+        fi
+        _i=$(( _i + 1 ))
+      done
+      _o=$(( _o + 1 ))
+    done
+  done
+  _i=0
+  while [ "$_i" -lt "$PK_N" ]; do
+    [ "${R_KEEP[$_i]}" -eq 1 ] || PK_CUT[${R_PK[$_i]}]=1
+    _i=$(( _i + 1 ))
+  done
+  # Emit the kept lines in block order, each cut block closed by its own note.
+  _pf_out=""; _pf_sep=""; _i=0
+  while [ "$_i" -lt "$PK_N" ]; do
+    _p="${R_PK[$_i]}"
+    if [ "${R_KEEP[$_i]}" -eq 1 ]; then _pf_out="${_pf_out}${_pf_sep}${R_TX[$_i]}"; _pf_sep='
+'; fi
+    _i=$(( _i + 1 ))
+    if [ "$_pf_usenotes" -eq 1 ] && [ "${PK_CUT[$_p]}" -eq 1 ] && [ "${PK_HASP[$_p]}" -eq 1 ] \
+       && { [ "$_i" -ge "$PK_N" ] || [ "${R_PK[$_i]}" != "$_p" ]; }; then
+      _pf_out="${_pf_out}${_pf_sep}${PK_NOTE[$_p]}"
+    fi
+  done
+  printf '%s\n' "$_pf_out"
+  printf '%s\n' "$TRUNC_NOTE"
+}
 
 # Priority order (highest first): packs, contracts, interfaces, sibling summary, conventions,
 # File Impact Map intentionally LAST.
@@ -816,7 +929,7 @@ top_up B_IMPACT      "$L_IMPACT"
     "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo unknown)"
 
   printf '## Subtask context packs\n\n'
-  if [ -n "$PACKS" ]; then clip "$PACKS" "$B_PACKS"; else printf '_(none found)_\n'; fi
+  if [ -n "$PACKS" ]; then pack_fit "$B_PACKS"; else printf '_(none found)_\n'; fi
   printf '\n'
 
   printf '## File Impact Map\n\n'
