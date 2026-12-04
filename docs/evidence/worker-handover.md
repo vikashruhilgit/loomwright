@@ -28,7 +28,8 @@ empty value (`loomwright/scripts/test-result-validators.sh` §B, with a mutation
    ```
 
    `worker_handover_calls` is the tool-call count at which a worker hands over (a positive integer; absent or invalid
-   means handover is off). `worker_handover_max` is the maximum handovers per subtask (default `2`).
+   means handover is off). `worker_handover_max` is the maximum handovers per subtask (default `2`). Leave the `worker`
+   write seat unrouted: a routed seat turns handover off.
 
 ## 2. Run
 

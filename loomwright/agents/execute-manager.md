@@ -85,7 +85,7 @@ Own the entire Phase 3 EXECUTE loop on behalf of the Supervisor. Manage worker l
 5. Parse `cost_profile` from prompt (default: `default`). When `cheap`, Worker Task calls must include `model: "sonnet"` (no Code Reviewer Task is spawned by this agent).
 6. If resume context provided: `Read ${CLAUDE_PLUGIN_ROOT}/skills/state-management/SKILL.md` (not preloaded — its checkpoint/resume protocol and state-file schema), then restore active worker/worktree tracking. Read it the same way when a Context-Keeper call reports a state-file error.
 7. Initialize tool call counter: `tool_calls = 0`
-8. Read `.supervisor/config.json` once (+1 `tool_calls`): `handover_calls` = its `worker_handover_calls` when a positive integer, else unset (handover off); `handover_max` = its `worker_handover_max` when a non-negative integer, else `2`. A missing or unparsable file ⇒ off. `handovers[subtask_id] = 0` for every subtask.
+8. Read `.supervisor/config.json` once (+1 `tool_calls`): `handover_calls` = its `worker_handover_calls` when a positive integer, else unset (handover off); `handover_max` = its `worker_handover_max` when a non-negative integer, else `2`. A missing or unparsable file, or a `Write seat:` line in your own spawn prompt, ⇒ off (on a routed seat workers never commit, so `write-run.sh` would refuse the dirty tree a handover leaves). `handovers[subtask_id]` = 0 when off; when on, the number of `worker_handover: {subtask_id} ` lines (trailing space) already in the state file's `## Decisions Log` — one Grep, +1 `tool_calls`; 0 on a fresh run — so the `handover_max` cap survives an EXECUTE_CHECKPOINT and resume.
 
 ### Step 2a — Dependency Materialization (only if subtask has non-empty `requires`)
 
@@ -256,6 +256,12 @@ for iteration in 1..max_iterations:
             Task(... the Step 3 worker spawn, unchanged, in {worktree_path}, its `Handover:` line for the next k, plus `Handover note: {note}` ...)
             tool_calls += 2
             track the new worker as running for {subtask_id}; skip_to_next_iteration
+
+      # The chain has ended (this result was not handed on). Its notes sit at the worktree root and
+      # FINALIZE step 2 runs `git add -A`, so delete them now (never a glob in the shell):
+      if handovers[subtask_id] > 0:
+        Bash(`find '{worktree_path}' -maxdepth 1 -type f -name '.worker-summary.handover-*.md' -delete`)
+        tool_calls += 1
 
       # The gate's INPUT is the TREE, not the worker's claim: re-run the ONE implementation
       # against the worktree (+1 Bash per subtask). brief_path = the SAME pointer handed to this
@@ -486,7 +492,7 @@ for iteration in 1..max_iterations:
     pass
 ```
 
-**Tool call tracking:** Each Task, TaskOutput, Read, Bash, Grep, Glob call increments the `tool_calls` counter by 1 — including the ONE `verify-provides.sh` Bash call the v12 gate runs per completed subtask and the ONE `run-pin-mutations.sh` Bash call of the pin gate (+2 Bash per subtask on the happy path; `record_decision` Tasks fire only on a mismatch / absent result / unresolved pin verdict; a `not_held` adds at most one re-spawn Task and one script re-run; each worker handover adds one note-check Bash, one `record_decision` and one spawn Task, at most `handover_max` times per subtask). The counter is checked at the end of each iteration. The final count is reported in EXECUTE_RESULT or EXECUTE_CHECKPOINT.
+**Tool call tracking:** Each Task, TaskOutput, Read, Bash, Grep, Glob call increments the `tool_calls` counter by 1 — including the ONE `verify-provides.sh` Bash call the v12 gate runs per completed subtask and the ONE `run-pin-mutations.sh` Bash call of the pin gate (+2 Bash per subtask on the happy path; `record_decision` Tasks fire only on a mismatch / absent result / unresolved pin verdict; a `not_held` adds at most one re-spawn Task and one script re-run; each worker handover adds one note-check Bash, one `record_decision` and one spawn Task, at most `handover_max` times per subtask, plus one note-cleanup Bash when the chain ends). The counter is checked at the end of each iteration. The final count is reported in EXECUTE_RESULT or EXECUTE_CHECKPOINT.
 
 ### Step 5: Output Result
 
@@ -667,7 +673,7 @@ Only the `## Session` block is derived — written by `scripts/emit-progress-eve
 | Routed worker `write_seat_failed:<status>` | Retry once in the same (already restored) worktree with the same `Write seat:` line, then escalate in `subtasks_failed` |
 | Routed worker `write_seat_tampered` | No retry, spawn nothing further, let running workers finish, then EXECUTE_RESULT with it in `subtasks_failed` — the Supervisor stops the run |
 | Pin mutation not_held (`run-pin-mutations.sh`, poll-loop pin gate) | Re-spawn once in the same worktree with the `not_held` lines as `Retry context:`, re-run the script once, then record (`pin_mutations:` decision) and carry it to Phase 4.5 — never adjudication, never a pause |
-| Worker handover (`handover` set, note inside its tree, within `handover_max`) | Record `worker_handover:`, start a fresh worker in the same worktree with `Handover note:` — not a failure, no retry count, no checkpoint. A missing or outside note (`worker_handover_note_missing`) or one past the max (`worker_handover_over_max`) is a plain `partial` |
+| Worker handover (`handover` set, note inside its tree, within `handover_max`) | Record `worker_handover:`, start a fresh worker in the same worktree with `Handover note:` — not a failure, no retry count, no checkpoint. A missing or outside note (`worker_handover_note_missing`) or one past the max (`worker_handover_over_max`) is a plain `partial`. The count is rebuilt from the Decisions Log on resume, so the cap survives a checkpoint; a routed `Write seat:` run has handover off; the chain's notes are deleted once it ends |
 | Worktree creation fails | Report in EXECUTE_RESULT, skip that subtask |
 | Tool budget 55+ | Output EXECUTE_CHECKPOINT immediately |
 | Summary file missing | Fall back to parsing full TaskOutput |
