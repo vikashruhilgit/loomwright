@@ -498,8 +498,11 @@ decision=start
 ```
 
 (`--size S` and `--size L` answer the same `samples=0` for both kinds. `estimate` without `--size` is a
-caller error, `exit=2`.) The check went through the shim to the live source and read the PR's changed-file
-count; it wrote nothing.
+caller error, `exit=2`.) The agent session ran inside an `/automate` run (`LOOMWRIGHT_RUN_ID` and
+`LOOMWRIGHT_UNATTENDED` set), so that `decision=start` is the **running-step exemption** (no `fit` call, no
+line), not a live fit. A standalone check needs both names unset, and the settings guard refuses an agent
+command that unsets `LOOMWRIGHT_UNATTENDED` ("Only the owner changes it"), so it was not worked around. The
+same guard refuses setting the kill switch from an agent command. Nothing above wrote to the store.
 
 ### What did not run, and why — the live step is the owner's
 
