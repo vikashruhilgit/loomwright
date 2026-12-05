@@ -996,6 +996,15 @@ if [ "$rc" -eq 0 ] && [ "$(printf '%s\n' "$added" | grep -c .)" -eq 1 ] \
 else
   no "(gx5d) rc=$rc added=[$added] err=$(cat "$ROOT/gx5d.err" 2>/dev/null)"
 fi
+cp "$GXRF" "$GXRF.bak"
+bash "$GA" record "$GXRF" AUT-OK 'Delete all' x >/dev/null 2>"$ROOT/gx5e.err"; rc=$?
+if cmp -s "$GXRF.bak" "$GXRF" && [ "$rc" -eq 0 ] \
+   && [ "$(grep -c . "$ROOT/gx5e.err")" -eq 1 ] \
+   && grep -qF 'record: refused: destructive' "$ROOT/gx5e.err"; then
+  ok "(gx5e) record AUT-OK 'Delete all' writes nothing, exit 0, stderr names destructive"
+else
+  no "(gx5e) rc=$rc err=$(cat "$ROOT/gx5e.err" 2>/dev/null)"
+fi
 
 gasub "(gx6a) AUT-DEL's ! label Delete all asks destructive with no --destructive" "ask destructive" \
   AUT-DEL --offered 'Delete all' --offered Keep --max-severity NONE
@@ -1059,9 +1068,10 @@ ga_mut_fx() {
     no "$nol"
   fi
 }
-# ga_mut_record <sed> <confirmed> <refuted> <noland> — the copy symlinks helpers AND automate-helpers.d.
+# ga_mut_record <sed> <confirmed> <refuted> <noland> [<code> <label>] — the copy symlinks helpers AND
+# automate-helpers.d; <code>/<label> default to AN-RUBRIC / merge-and-continue.
 ga_mut_record() {
-  local prog="$1" okm="$2" refm="$3" nol="$4" m rf added
+  local prog="$1" okm="$2" refm="$3" nol="$4" code="${5:-AN-RUBRIC}" label="${6:-merge-and-continue}" m rf added
   m="$ROOT/ga-mut-record"; mkdir -p "$m"
   sed "$prog" "$GA" > "$m/gate-auto.sh"
   ln -sfn "$LP" "$m/lane-policy.sh"
@@ -1072,10 +1082,10 @@ ga_mut_record() {
     rf="$GR/.supervisor/automate/gx-m-record.md"
     printf '# Automate Run: gxm\n\n## Status: running\n\n## Progress\n- 2026-10-10T00:00:00Z started\n\n## Queue\n- [ ] a.md\n' > "$rf"
     cp "$rf" "$rf.bak"
-    bash "$m/gate-auto.sh" record "$rf" AN-RUBRIC merge-and-continue x >/dev/null 2>"$ROOT/gx-m-record.err"
+    bash "$m/gate-auto.sh" record "$rf" "$code" "$label" x >/dev/null 2>"$ROOT/gx-m-record.err"
     added="$(diff "$rf.bak" "$rf" | sed -n 's/^> //p')"
     if [ "$(printf '%s\n' "$added" | grep -c .)" -eq 1 ] \
-       && grep -qF 'auto-answered AN-RUBRIC: merge-and-continue — x' <<<"$added"; then
+       && grep -qF "auto-answered $code: $label — x" <<<"$added"; then
       ok "$okm"
     else
       no "$refm (added=[$added])"
@@ -1112,6 +1122,11 @@ ga_mut_record '/record: refused: never_auto/d' \
   "(gx-m-record) CONFIRMED: removing the record refusal appends the auto-answered line" \
   "(gx-m-record) REFUTED: removing the record refusal still writes nothing" \
   "(gx-m-record) the mutation did not land"
+ga_mut_record '/record: refused: destructive/d' \
+  "(gx-m-record-destructive) CONFIRMED: removing the destructive record refusal appends the auto-answered line" \
+  "(gx-m-record-destructive) REFUTED: removing the destructive record refusal still writes nothing" \
+  "(gx-m-record-destructive) the mutation did not land" \
+  AUT-OK 'Delete all'
 ga_mut_fx '/_ga_ask "destructive"/d' \
   "(gx-m-derived) CONFIRMED: deleting the derived destructive ask makes AUT-DEL answer Delete all" \
   "(gx-m-derived) REFUTED: deleting the derived destructive ask still asks destructive" \

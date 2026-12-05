@@ -45,12 +45,13 @@
 #             appends ONE `## Progress` line through `automate-helpers.sh progress-append`:
 #             `<ts> auto-answered <code>: <label> — <reason>[ (item <item>)]`.
 #             Refuses an auto-answered record whose <code> matches the named-code or token part, or
-#             whose <label> matches the label-word part: one stderr line, nothing written, exit 0.
+#             whose <label> matches the label-word part, or whose <label> is destructive
+#             (GA_DESTRUCTIVE_WORDS, as decide): one stderr line, nothing written, exit 0.
 #             <reason> and `--item` are never judged.
 #   record <runfile> <code> --escalated <trigger> [--item <item>]
 #             appends `<ts> auto-escalated <code>: <trigger>[ (item <item>)]`. `--escalated off`
 #             writes nothing: the off switch restores the behaviour before the tier, records included.
-#             An escalated record is never refused by the exclusion.
+#             An escalated record is never refused by the exclusion or the destructive check.
 #             Fail-SAFE: always exit 0; a failed append is reported on stderr and the line is printed on
 #             stdout instead, so it is never lost and never blocks the run. With no run file resolvable
 #             (`<runfile>` empty or `-` and no LOOMWRIGHT_PHASE_DIR — a standalone /launch-pad) the line
@@ -352,6 +353,8 @@ ga_record() {
     # Code (named + token) and label (label words) only. Never the reason or --item.
     _ga_never="$(_ga_never_part "$code" "$label")"
     [ -n "$_ga_never" ] && { echo "$PROG: record: refused: never_auto ($_ga_never) — nothing recorded" >&2; return 0; }
+    # Symmetric with decide: a destructive label is never auto-answered.
+    _ga_bang_is_destructive "$label" && { echo "$PROG: record: refused: destructive — nothing recorded" >&2; return 0; }
     line="$(_ga_now) auto-answered $code: $label — $reason${item:+ (item $item)}"
   fi
   rf="$(_ga_runfile "$rf_arg")"
