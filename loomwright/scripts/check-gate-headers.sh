@@ -15,7 +15,8 @@
 # line and its options list, a blank line apart). A label is QUOTED when it appears as `label` or
 # "label" (a ` (Recommended)` marker allowed).
 #   G1  no `header: ""` / `"header":""` anywhere in the surface (an ask always names its gate);
-#   G2  every `header: "<CODE-shaped>"` names a catalog code (no typo or invented code);
+#   G2  every `header: "<CODE-shaped>"` names a catalog code (no typo or invented code); a header that IS a
+#       catalog code counts whatever its shape (a one-word code such as BUDGET);
 #   G3  a block carrying `header: "<code>"` quotes, in its ask site, every one of that gate's catalog
 #       labels (`?` and `!` stripped; a free-text gate has none) — the catalog's options, not a paraphrase;
 #   G4  a block that quotes every label of a gate names, in it or the block before it, one of the codes
@@ -92,15 +93,14 @@ for path in prose + emitters:
                     anchored.add(m.group(1))
         heads = [m.group(1) if m.group(1) is not None else m.group(2) for m in HDR.finditer(block)]
         for m in re.finditer(r'header:\s*\((.*)', block):   # a jq `header: (if … then "A" else "B" end)`
-            heads += [c for c in re.findall(r'"([^"]*)"', m.group(1)) if SHAPE.match(c) or c == ""]
+            heads += [c for c in re.findall(r'"([^"]*)"', m.group(1)) if SHAPE.match(c) or c in rows or c == ""]
         for h in heads:
             if h == "":
                 say("G1", where, 'an empty header (`header: ""`) — ask with the gate\'s catalog code')
                 continue
-            if not SHAPE.match(h):
-                continue   # a plain-word header outside the catalog (e.g. /telemetry's "Target repo")
             if h not in rows:
-                say("G2", where, 'header "%s" is not a catalog code (lane-policy.sh catalog)' % h)
+                if SHAPE.match(h):   # a plain-word header outside the catalog (e.g. /telemetry's "Target repo") passes
+                    say("G2", where, 'header "%s" is not a catalog code (lane-policy.sh catalog)' % h)
                 continue
             anchored.add(h)
             missing = [l for l in rows[h] if not quoted(l, site)]
