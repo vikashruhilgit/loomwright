@@ -10,6 +10,8 @@
 #       guard_marker are pr-claim.sh's own; the shim prints the same.
 #   V.  the normalized line per CLI exit (0 fits, 10 does-not-fit, 20 unknown, 2 error, 7 crash ⇒ unknown),
 #       the JSON fields, flattened reasons, argv passed verbatim, stdin closed.
+#   RC. record: exit 0 ⇒ recorded (never fits), 2 ⇒ error, 7 and 10 ⇒ unknown with exit=; a missing
+#       adapter answers its no_adapter unknown line.
 #   W.  the watchdog: a hung CLI ⇒ unknown, reason timeout, exit 124, its process tree gone; TERM to the
 #       adapter mid-call ⇒ exit 143, the CLI's tree and the temp dir gone; an invalid watchdog value falls
 #       back to the default (a 2 s CLI is not killed).
@@ -185,6 +187,24 @@ check $([ "$OUT" = "$(want does-not-fit null null null env null null null null 1
 ub STUB_BUDGET_OUT='{"v":1,"fitCount":0,"binding":"weekly floor","resumeAt":"","estimatePct":{"x":1},"reason":"  week\n at  its floor reason=x  "}' STUB_BUDGET_RC=10 -- fit --estimate 1
 check $([ "$OUT" = "$(want does-not-fit 0 weekly_floor null env null null null null 10 'week at its floor reason=x')" ]; echo $?) \
   "values are one token (whitespace ⇒ _, empty or non-scalar ⇒ null); the reason is flattened to one line and stays last" "out=$OUT"
+
+echo "== RC: record — exit 0 ⇒ recorded, exit 2 ⇒ error, anything else ⇒ unknown =="
+ub STUB_BUDGET_OUT='{"v":1,"ok":true}' -- record --kind drain-round --repo o/r --session s1 --files 4 --ok true
+check $([ "$OUT" = "$(want recorded null null null env null null null null 0 'exit 0')" ] \
+  && [ "$(cat "$S/node.log")" = "$CK/$BREL record --kind drain-round --repo o/r --session s1 --files 4 --ok true" ]; echo $?) \
+  "record exit 0 ⇒ verdict=recorded (never fits), the argv verbatim" "out=$OUT log=$(cat "$S/node.log")"
+ub STUB_BUDGET_ERR="budget record: --kind must be one of the closed list" STUB_BUDGET_RC=2 -- record --kind x --ok true
+check $([ "$OUT" = "$(want error null null null env null null null null 2 'budget record: --kind must be one of the closed list')" ]; echo $?) \
+  "record exit 2 ⇒ verdict=error, reason = the first stderr line" "out=$OUT"
+ub STUB_BUDGET_ERR="EACCES: history" STUB_BUDGET_RC=7 -- record --kind launch-pad --ok false
+check $([ "$OUT" = "$(want unknown null null null env null null null null 7 'crash: exit 7: EACCES: history')" ]; echo $?) \
+  "record exit 7 ⇒ verdict=unknown with exit=7" "out=$OUT"
+ub STUB_BUDGET_RC=10 -- record --kind launch-pad --ok true
+check $([ "$OUT" = "$(want unknown null null null env null null null null 10 'exit 10')" ]; echo $?) \
+  "record exit 10 ⇒ verdict=unknown (exit=10), never does-not-fit" "out=$OUT"
+ub LOOMWRIGHT_BUDGET_ADAPTER=nope -- record --kind drain-round --ok true
+check $([[ "$OUT" == "verdict=unknown "*" exit=null reason=no_adapter: nope" ]] && nolog; echo $?) \
+  "a record to a missing adapter ⇒ the no_adapter unknown line, no CLI call" "out=$OUT"
 
 echo "== W: the watchdog =="
 t0="$(date +%s)"

@@ -7,8 +7,10 @@
 # budget CLI ONLY through the vendor-neutral shim scripts/adapters/usage-budget.sh (that shim's
 # implementation header is the authority for the CLI, its normalized answer line and the settings it
 # reads; docs/ARCHITECTURE_CONTRACTS.md names the env contract). Running steps — phase launches, the
-# fix-now re-drain, heal rounds, anything inside a lane — never call this (the start boundary was their
-# check).
+# fix-now re-drain, heal rounds, anything inside a lane — never call `fit` (the start boundary was their
+# check). Usage budget B adds `record` (one line per finished top-level unit: the /automate driver's
+# automate-item, a standalone Launch Pad, a standalone drain round) and `check` (the one start check of a
+# standalone Launch Pad or /review-pr, or a detached drain); both are below `fit`'s policy.
 #
 # USAGE
 #   automate-budget.sh fit --run-file <rf> --run-id <id> [--root <checkout>] [--max <n>]
@@ -71,6 +73,37 @@
 #                missing estimate reads `budget: no estimate for <item> (<why>) — …`; an error keeps its ERROR
 #                line) and one budget_check row for that answer (skills/automate-loop/lanes.md step 6: "Unknown
 #                or a CLI error ⇒ at most ONE lane").
+#
+# RECORD — automate-budget.sh record --kind <automate-item|launch-pad|drain-round> --ok <true|false>
+#   [--run <id>] [--session <id>]… [--files <n>] [--phases <n>] [--started <iso>] [--ended <iso>]
+#   [--repo <o/r>] [--root <dir>] [--run-file <rf>] [--tag <text>]
+#   One `usage-budget.sh record` call, its flags in that order (--repo defaults to the origin remote of
+#   --root; an omitted flag is left out; --ok always sent; repeated session ids sent once). Writes nothing:
+#   the history file is the adapter's, the Progress line the caller's. Usage (exit 2): another kind (`worker`
+#   and every subagent included), --ok missing or not true|false, a non-numeric --files / --phases, a
+#   malformed --started / --ended, a --session outside ^[A-Za-z0-9_-]{1,128}$ or starting `agent-` (a
+#   subagent transcript id: only top-level session ids are recorded).
+#   Output: `outcome=<recorded|skipped|error|failed|off>`, then at most one `progress=<ts> <line>`, the
+#   line ending ` — <tag>` when --tag is given (the driver's exactly-once check greps it):
+#     off       the kill switch, or `configured=no`: no call, no line
+#     recorded  the adapter's verdict=recorded (the CLI's exit 0): `budget record <kind> recorded (ok=<b>)`
+#     error     exit 2: `budget record ERROR (exit 2): <first stderr line>`, the same line on stderr
+#     failed    any other CLI exit: `budget record failed (<exit>): <first stderr line>`
+#     skipped   no CLI exit (no runnable CLI, the watchdog, an unreadable answer): `budget record skipped
+#               (<reason>)` — with --run-file, only when its ## Progress holds no such line yet (one per run)
+#
+# CHECK — automate-budget.sh check --kind <launch-pad|drain-round> [--requirement <path>] [--pr <url>]
+#   [--root <dir>] [--cant-ask]
+#   The start check of a unit Loomwright starts outside /automate. Output: `decision=<start|ask|defer>`,
+#   then `line=<budget line>` (0..2, print each in order), and for ask / defer `reason=` (the CLI's),
+#   `resume_at=` (raw, `null` when absent), `binding=` and `hint=` (`/review-pr <url>` or `/launch-pad …`
+#   after the local resume time).
+#     LOOMWRIGHT_RUN_ID set (a running step of /automate), the kill switch, or `configured=no` ⇒ start, no
+#     call, no line. Size: --requirement's Touches count (launch-pad) or the PR's changedFiles (drain-round,
+#     `gh pr view`) ⇒ S/M/L ⇒ `fit --estimate auto --kind <k> --size <S|M|L>`; no count ⇒ `fit --estimate 0`.
+#     fits ⇒ start. does-not-fit ⇒ ask, or defer when LOOMWRIGHT_UNATTENDED is set or --cant-ask is given.
+#     unknown ⇒ start with `budget: unknown (<reason>; source=<src>) — fail-open, starting 1`; exit 2 ⇒ the
+#     ERROR line (also on stderr), then that unknown line.
 # Honest limits: the resume time is rendered by jq's strflocaltime (TZ decides), else raw.
 # bash 3.2 + BSD userland + jq.
 
@@ -82,12 +115,175 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SHIM="$HERE/adapters/usage-budget.sh"
 H="$HERE/automate-helpers.sh"
 
-ab_usage() { echo "usage: automate-budget.sh fit --run-file <rf> --run-id <id> [--root <checkout>] [--max <n>] [--session-log <jsonl>] [--write] [--] <item>..." >&2; exit 2; }
+ab_usage() {
+  echo "usage: automate-budget.sh fit --run-file <rf> --run-id <id> [--root <checkout>] [--max <n>] [--session-log <jsonl>] [--write] [--] <item>..." >&2
+  echo "       automate-budget.sh record --kind <automate-item|launch-pad|drain-round> --ok <true|false> [--run <id>] [--session <id>]... [--files <n>] [--phases <n>] [--started <iso>] [--ended <iso>] [--repo <o/r>] [--root <dir>] [--run-file <rf>] [--tag <text>]" >&2
+  echo "       automate-budget.sh check --kind <launch-pad|drain-round> [--requirement <path>] [--pr <url>] [--root <dir>] [--cant-ask]" >&2
+  exit 2
+}
 ab_ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+ROOT=""
 
-[ "${1:-}" = fit ] || ab_usage
-shift
-RF="" RUN_ID="" ROOT="" MAX="" SLOG="" WRITE=0
+# the kill switch: its NAME from the shim's seams; true when that setting is `off` (sets SWITCH)
+switched_off() {
+  SWITCH="$(bash "$SHIM" seams 2>/dev/null | sed -n 's/^env_switch=//p' | head -n 1)"
+  [ -n "$SWITCH" ] && [ "${!SWITCH:-}" = off ]
+}
+# no budget source on this machine: the shim's `configured` answers configured=no (no line ⇒ ask as before)
+unconfigured() { grep -qm1 '^configured=no' < <(bash "$SHIM" configured 2>/dev/null </dev/null); }
+
+# ---- one adapter question: A_<field> from its normalized line ----------------------------------------------
+ask() { # <command> [flags…] — sets A_VERDICT A_EXIT A_REASON A_SOURCE A_FIT A_BINDING A_RESUME A_EST A_CONF A_SAMPLES A_REM
+  local line f
+  line="$(bash "$SHIM" "$@" 2>/dev/null </dev/null | grep -m1 '^verdict=' || true)"
+  A_VERDICT="" A_EXIT=null A_REASON="" A_SOURCE=none A_FIT=null A_BINDING=null A_RESUME=null A_EST=null A_CONF=null A_SAMPLES=null A_REM=null
+  if [ -z "$line" ]; then A_VERDICT=unknown; A_REASON=empty_output; return 0; fi
+  # reason= is the LAST field and free text: split at its FIRST occurrence, so words inside the reason
+  # (` verdict=fits …`) never reach the field loop; every field before it is one whitespace-free token
+  A_REASON="${line#* reason=}"; [ "$A_REASON" != "$line" ] || A_REASON=""
+  for f in ${line%% reason=*}; do
+    case "$f" in
+      verdict=*) A_VERDICT="${f#*=}" ;; exit=*) A_EXIT="${f#*=}" ;; source=*) A_SOURCE="${f#*=}" ;;
+      fit_count=*) A_FIT="${f#*=}" ;; binding=*) A_BINDING="${f#*=}" ;; resume_at=*) A_RESUME="${f#*=}" ;;
+      estimate_pct=*) A_EST="${f#*=}" ;; confidence=*) A_CONF="${f#*=}" ;; samples=*) A_SAMPLES="${f#*=}" ;;
+      remaining_pct=*) A_REM="${f#*=}" ;;
+    esac
+  done
+  case "$A_VERDICT" in fits|does-not-fit|unknown|error|recorded) ;; *) A_VERDICT=unknown; A_REASON="unreadable adapter line" ;; esac
+}
+
+num_ok() { [[ "$1" =~ ^[0-9]+(\.[0-9]+)?$ ]]; }
+
+# the contract's size bucket from a file count (S ≤ 3, M 4–10, L > 10); empty when there is no count
+bucket_of() {
+  [[ "${1:-}" =~ ^[0-9]+$ ]] || return 0
+  if [ "$1" -le 3 ]; then echo S; elif [ "$1" -le 10 ]; then echo M; else echo L; fi
+}
+# the bucket from right-size's file count; empty when there is no count
+size_of() {
+  bucket_of "$(cd "$ROOT" 2>/dev/null && bash "$H" right-size "$1" --json --root "$ROOT" 2>/dev/null </dev/null | jq -r '.[0].files // empty' 2>/dev/null)"
+}
+
+# <owner>/<repo> of the origin remote; empty when none
+repo_of() {
+  git -C "$ROOT" remote get-url origin 2>/dev/null \
+    | sed -n -E 's#^(https?://[^/]+/|[^@/]+@[^:/]+:|ssh://[^/]+/)([^/]+)/([^/]+)$#\2/\3#p' | sed 's/\.git$//' | head -n 1
+}
+
+local_time() { # <iso> — the time in this machine's local zone (TZ), else the raw value
+  local t
+  case "$1" in null|'') echo "at an unknown time"; return 0 ;; esac
+  t="$(jq -nr --arg t "$1" '$t | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601 | strflocaltime("%Y-%m-%d %H:%M %Z")' 2>/dev/null)"
+  [ -n "$t" ] && echo "$t" || echo "$1"
+}
+err_text() { echo "budget: ERROR cli rejected Loomwright's call (exit 2): $1 — treating this start as unknown"; }
+
+# ---- record: one finished top-level unit, one adapter call (RECORD above) ----------------------------------
+ab_record() {
+  local kind="" okv="" run="" files="" phases="" started="" ended="" repo="" rf="" tag="" s dup out line err
+  local sess=() argv=() sid_re='^[A-Za-z0-9_-]{1,128}$' iso_re='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9:]+)$'
+  while [ "$#" -gt 0 ]; do
+    [ "$#" -ge 2 ] || ab_usage
+    case "$1" in
+      --kind) kind="$2" ;; --ok) okv="$2" ;; --run) run="$2" ;; --files) files="$2" ;; --phases) phases="$2" ;;
+      --started) started="$2" ;; --ended) ended="$2" ;; --repo) repo="$2" ;; --root) ROOT="$2" ;;
+      --run-file) rf="$2" ;; --tag) tag="$2" ;;
+      --session) case "$2" in agent-*) ab_usage ;; esac   # a subagent transcript is never its own unit
+        [[ "$2" =~ $sid_re ]] || ab_usage
+        dup=0; for s in ${sess[@]+"${sess[@]}"}; do [ "$s" != "$2" ] || dup=1; done
+        [ "$dup" = 1 ] || sess+=("$2") ;;
+      *) ab_usage ;;
+    esac
+    shift 2
+  done
+  case "$kind" in automate-item|launch-pad|drain-round) ;; *) ab_usage ;; esac
+  case "$okv" in true|false) ;; *) ab_usage ;; esac
+  case "$files$phases" in *[!0-9]*) ab_usage ;; esac
+  for s in "$started" "$ended"; do [ -z "$s" ] || [[ "$s" =~ $iso_re ]] || ab_usage; done
+  ! switched_off || { echo "outcome=off"; exit 0; }
+  ! unconfigured || { echo "outcome=off"; exit 0; }   # no budget source: no call, no line
+  [ -n "$ROOT" ] || ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+  [ -n "$repo" ] || repo="$(repo_of)"
+  argv=(record --kind "$kind")
+  [ -z "$repo" ] || argv+=(--repo "$repo")
+  [ -z "$run" ] || argv+=(--run "$run")
+  for s in ${sess[@]+"${sess[@]}"}; do argv+=(--session "$s"); done
+  [ -z "$files" ] || argv+=(--files "$files")
+  [ -z "$phases" ] || argv+=(--phases "$phases")
+  [ -z "$started" ] || argv+=(--started "$started")
+  [ -z "$ended" ] || argv+=(--ended "$ended")
+  ask "${argv[@]}" --ok "$okv"
+  case "$A_VERDICT:$A_EXIT" in
+    recorded:*) out=recorded; line="budget record $kind recorded (ok=$okv)" ;;
+    error:*) out=error; line="budget record ERROR (exit 2): $A_REASON" ;;
+    *:null|*:124|*:0|*:2) out=skipped; line="budget record skipped (${A_REASON:-$A_VERDICT})" ;;
+    *) out=failed; err="${A_REASON#crash: exit "$A_EXIT"}"; err="${err#: }"; [ "$err" != "exit $A_EXIT" ] || err=""
+       line="budget record failed ($A_EXIT)${err:+: $err}" ;;
+  esac
+  if [ "$out" = skipped ] && [ -n "$rf" ] \
+    && awk '/^## /{ s = ($0 == "## Progress"); next } s' "$rf" 2>/dev/null | grep -qF -- " budget record skipped ("; then
+    line=""
+  fi
+  tag="$(printf '%s' "$tag" | tr '\r\n' '  ')"
+  [ -z "$line" ] || line="$line${tag:+ — $tag}"
+  echo "outcome=$out"
+  [ -z "$line" ] || echo "progress=$(ab_ts) $line"
+  [ "$out" != error ] || echo "$line" >&2
+  exit 0
+}
+
+# ---- check: the start check of a standalone unit (CHECK above) ---------------------------------------------
+ab_check() {
+  local kind="" req="" pr="" cant=0 n sz desc binding cmd hint d rem
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cant-ask) cant=1; shift; continue ;;
+      --kind|--requirement|--pr|--root) [ "$#" -ge 2 ] || ab_usage ;;
+      *) ab_usage ;;
+    esac
+    case "$1" in --kind) kind="$2" ;; --requirement) req="$2" ;; --pr) pr="$2" ;; --root) ROOT="$2" ;; esac
+    shift 2
+  done
+  case "$kind" in launch-pad|drain-round) ;; *) ab_usage ;; esac
+  # a running step of /automate: its start boundary was the check — no call at all
+  [ -z "${LOOMWRIGHT_RUN_ID:-}" ] || { echo "decision=start"; exit 0; }
+  ! switched_off || { echo "decision=start"; exit 0; }
+  ! unconfigured || { echo "decision=start"; exit 0; }   # no budget source: no call, no line
+  [ -n "$ROOT" ] || ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+  sz=""
+  if [ "$kind" = launch-pad ] && [ -n "$req" ]; then sz="$(size_of "$req")"
+  elif [ "$kind" = drain-round ] && [ -n "$pr" ]; then
+    n="$("${LOOMWRIGHT_GH_BIN:-gh}" pr view "$pr" --json changedFiles </dev/null 2>/dev/null | jq -r '.changedFiles // empty' 2>/dev/null)"
+    sz="$(bucket_of "$n")"
+  fi
+  if [ -n "$sz" ]; then ask fit --estimate auto --kind "$kind" --size "$sz"; desc="$kind, $sz"
+  else ask fit --estimate 0; desc="$kind, no size"; fi
+  rem=""; [ "$A_REM" = null ] || rem=" (remaining today $A_REM%)"
+  case "$A_VERDICT" in
+    fits) printf 'decision=start\nline=budget: %s — fits%s\n' "$desc" "$rem" ;;
+    does-not-fit)
+      d=ask; { [ -z "${LOOMWRIGHT_UNATTENDED:-}" ] && [ "$cant" = 0 ]; } || d=defer
+      binding="$A_BINDING"; [ "$binding" != null ] || binding=does-not-fit
+      if [ "$kind" = drain-round ]; then cmd="/review-pr ${pr:-<url>}"; else cmd="/launch-pad ${req:-…}"; fi
+      if [ "$A_RESUME" = null ]; then hint="$cmd later (resume time unknown)"; else hint="$cmd after $(local_time "$A_RESUME")"; fi
+      printf 'decision=%s\nline=budget: %s — %s does not fit%s; resumes %s\n' \
+        "$d" "$binding" "$desc" "$rem" "$(local_time "$A_RESUME")"
+      printf 'reason=%s\nresume_at=%s\nbinding=%s\nhint=%s\n' "${A_REASON:-does not fit}" "$A_RESUME" "$binding" "$hint" ;;
+    error)
+      printf 'decision=start\nline=%s\n' "$(err_text "$A_REASON")"; err_text "$A_REASON" >&2
+      printf 'line=budget: unknown (exit 2: %s; source=%s) — fail-open, starting 1\n' "$A_REASON" "$A_SOURCE" ;;
+    *) printf 'decision=start\nline=budget: unknown (%s; source=%s) — fail-open, starting 1\n' "$A_REASON" "$A_SOURCE" ;;
+  esac
+  exit 0
+}
+
+case "${1:-}" in
+  fit) shift ;;
+  record) shift; ab_record "$@" ;;
+  check) shift; ab_check "$@" ;;
+  *) ab_usage ;;
+esac
+RF="" RUN_ID="" MAX="" SLOG="" WRITE=0
 ITEMS=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -136,65 +332,21 @@ queue_rows() {
 }
 
 # ---- the kill switch: no CLI call at all ----------------------------------------------------------------
-SWITCH="$(bash "$SHIM" seams 2>/dev/null | sed -n 's/^env_switch=//p' | head -n 1)"
-if [ -n "$SWITCH" ] && [ "${!SWITCH:-}" = off ]; then
+if switched_off; then
   OFF_LINE="budget: off ($SWITCH=off)"
   grep -qF -- " $OFF_LINE" < <(awk '/^## /{ s = ($0 == "## Progress"); next } s' "$RF" 2>/dev/null) || progress "$OFF_LINE"
   finish off "$MAX"
 fi
 
 # ---- no budget source configured: no CLI call at all (the kill switch's form) ----------------------------
-if grep -qm1 '^configured=no' < <(bash "$SHIM" configured 2>/dev/null </dev/null); then
+if unconfigured; then
   OFF_LINE="budget: off (no budget source configured)"
   grep -qF -- " $OFF_LINE" < <(awk '/^## /{ s = ($0 == "## Progress"); next } s' "$RF" 2>/dev/null) || progress "$OFF_LINE"
   finish off "$MAX"
 fi
 
-# ---- one adapter question: A_<field> from its normalized line ----------------------------------------------
-ask() { # <command> [flags…] — sets A_VERDICT A_EXIT A_REASON A_SOURCE A_FIT A_BINDING A_RESUME A_EST A_CONF A_SAMPLES A_REM
-  local line f
-  line="$(bash "$SHIM" "$@" 2>/dev/null </dev/null | grep -m1 '^verdict=' || true)"
-  A_VERDICT="" A_EXIT=null A_REASON="" A_SOURCE=none A_FIT=null A_BINDING=null A_RESUME=null A_EST=null A_CONF=null A_SAMPLES=null A_REM=null
-  if [ -z "$line" ]; then A_VERDICT=unknown; A_REASON=empty_output; return 0; fi
-  # reason= is the LAST field and free text: split at its FIRST occurrence, so words inside the reason
-  # (` verdict=fits …`) never reach the field loop; every field before it is one whitespace-free token
-  A_REASON="${line#* reason=}"; [ "$A_REASON" != "$line" ] || A_REASON=""
-  for f in ${line%% reason=*}; do
-    case "$f" in
-      verdict=*) A_VERDICT="${f#*=}" ;; exit=*) A_EXIT="${f#*=}" ;; source=*) A_SOURCE="${f#*=}" ;;
-      fit_count=*) A_FIT="${f#*=}" ;; binding=*) A_BINDING="${f#*=}" ;; resume_at=*) A_RESUME="${f#*=}" ;;
-      estimate_pct=*) A_EST="${f#*=}" ;; confidence=*) A_CONF="${f#*=}" ;; samples=*) A_SAMPLES="${f#*=}" ;;
-      remaining_pct=*) A_REM="${f#*=}" ;;
-    esac
-  done
-  case "$A_VERDICT" in fits|does-not-fit|unknown|error) ;; *) A_VERDICT=unknown; A_REASON="unreadable adapter line" ;; esac
-}
-
-num_ok() { [[ "$1" =~ ^[0-9]+(\.[0-9]+)?$ ]]; }
-
-# the contract's size bucket from right-size's file count; empty when there is no count
-size_of() {
-  local n
-  n="$(cd "$ROOT" 2>/dev/null && bash "$H" right-size "$1" --json --root "$ROOT" 2>/dev/null </dev/null | jq -r '.[0].files // empty' 2>/dev/null)"
-  [[ "$n" =~ ^[0-9]+$ ]] || return 0
-  if [ "$n" -le 3 ]; then echo S; elif [ "$n" -le 10 ]; then echo M; else echo L; fi
-}
-
-# <owner>/<repo> of the origin remote; empty when none
-repo_of() {
-  git -C "$ROOT" remote get-url origin 2>/dev/null \
-    | sed -n -E 's#^(https?://[^/]+/|[^@/]+@[^:/]+:|ssh://[^/]+/)([^/]+)/([^/]+)$#\2/\3#p' | sed 's/\.git$//' | head -n 1
-}
-
-local_time() { # <iso> — the time in this machine's local zone (TZ), else the raw value
-  local t
-  case "$1" in null|'') echo "at an unknown time"; return 0 ;; esac
-  t="$(jq -nr --arg t "$1" '$t | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601 | strflocaltime("%Y-%m-%d %H:%M %Z")' 2>/dev/null)"
-  [ -n "$t" ] && echo "$t" || echo "$1"
-}
-
 error_line() { # <adapter reason> — the exit-2 report: Progress line, log row, stderr
-  local l="budget: ERROR cli rejected Loomwright's call (exit 2): $1 — treating this start as unknown"
+  local l; l="$(err_text "$1")"
   progress "$l"; logrow error "$1" "$A_SOURCE"
   echo "$l" >&2
 }
