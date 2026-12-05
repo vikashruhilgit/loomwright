@@ -23,6 +23,7 @@ are per-run flags or not configurable at all.
 - 2026-12-05: one source of truth — a per-repo profile in user scope (`~/.claude/loomwright/`, keyed by repo slug), written only through Loomwright's writer script; Studio edits that profile and keeps no merge policy of its own; Studio approval runs `/automate --merge-parked`. Missing, unreadable or unknown ⇒ safe.
 - 2026-12-05: auto-clean only leftovers that cannot lose work; unpushed or unreachable work always stops for the owner.
 - 2026-12-05 (after Studio's review): an unset repo means `merge: ask`; `required_reviews` and `trust_unprotected` join the profile; `coordinator_model` and `cheap` stay out of it; an explicit `--mode safe` is never raised by the profile; host-callable scripts are declared in `capabilities.json` (separate item 093306).
+- 2026-12-05 (later): 093306 rewritten to add two entries to item 190510's host surfaces registry instead of a second `reports`/`actions` design; it now depends on 190510 and 093304. All open items run from `_BACKLOG-2026-12-05-153000-all-open-items.md`.
 
 ## Order
 | Item | Delivers | Depends on | Can run in parallel with |
@@ -31,7 +32,7 @@ are per-run flags or not configurable at all.
 | 093302 | auto-merge gate uses the resolved base branch | 093301 | none (shares `gate_eval`) |
 | 093303 | one `closeout-settle` leftover handler for all callers | 093302 | none (shares `automate-helpers.sh`, `automate-next-step.sh`) |
 | 093304 | per-repo automation profile (merge, after_merge, cleanup, checks, `required_reviews`, `trust_unprotected`) + `/setup automate` | 093303 | none |
-| 093306 | `capabilities.json` `reports` / `actions`, first entries `automation-profile.get` / `.set` | 093304 | none (declares 093304's script) |
+| 093306 | `automation-profile.get` / `.set` entries in 190510's host surfaces registry | 190510, 093304 | none (declares 093304's script in 190510's registry) |
 
 ## Run
 /loomwright:automate --backlog .supervisor/requirements/_BACKLOG-2026-12-05-093305-trusted-merge-and-hands-off-closeout.md
