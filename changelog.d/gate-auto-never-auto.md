@@ -1,0 +1,4 @@
+<!-- bump: patch -->
+The auto tier refuses merge, push and review gates on its own
+
+`gate-auto.sh` refuses to auto-answer a gate that merges, publishes, pushes, creates or merges a pull request, comments, or reviews, by an exclusion the script holds itself. The exclusion has three parts — named codes, code tokens, and label words — and is checked before the catalog's policy, so a substituted catalog cannot admit one of those gates. `decide` asks `never_auto`, and `record` refuses an excluded auto-answer without writing; an escalated record is still written. `destructive` also fires when the row's own `!` label is destructive, beside the caller's `--destructive` flag. The helper always runs `lane-policy.sh`, `classify-risk.sh` and `automate-helpers.sh` from its own directory and ignores an environment variable that would point it elsewhere.
