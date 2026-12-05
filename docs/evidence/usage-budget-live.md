@@ -472,3 +472,60 @@ The gate's files are present in the checkout (`hooks/claim-guard/lib/hooks/claim
 `budget-prompt.js`; both read `LOOMWRIGHT_RUN_ID`), and the `loomwright-budget-prompt` hook is installed in
 `~/.claude/settings.json`. The step needs the same owner-only over-cap store after PICK, so it is **pending**
 for the owner, as Validation 3 allows. It does not hold the merge of the static proof and the step-2 proof.
+
+## Story B — record actuals, standalone `/launch-pad` and `/review-pr` checks (2026-12-06)
+
+Branch: `feature/usage-budget-b-record-launch-pad-review-pr`. This section is AC19 of
+`2026-12-05-usage-budget-b-record-launch-pad-review-pr`. The static proof is the stub-CLI legs (AC18):
+`test-review-heal-next-step.sh` (the `drain-round` record per round, none under `LOOMWRIGHT_RUN_ID`, the
+`budget_deferred` enum-mirror leg), `test-dispatch-pr-review.sh` (the dispatcher's start check, the
+`.supervisor/review-dispatch-deferred/<pr_hash>` file and nothing new under `.supervisor/review-dispatch/`),
+`test-launch-pad-phase.sh`, `19-budget-record.sh` and `adapters/orca/test-usage-budget.sh`.
+
+### What ran from the agent session (read-only, against the owner's live store)
+
+Before any Story B record exists, the live source answers with no history (the "before" baseline):
+
+```
+$ bash loomwright/scripts/adapters/usage-budget.sh configured
+configured=yes source=claim_guard reason=checkout resolved
+$ bash loomwright/scripts/adapters/usage-budget.sh estimate --kind drain-round --size M
+verdict=fits … source=claim_guard estimate_pct=null confidence=none samples=0 … exit=0 reason=exit 0
+$ bash loomwright/scripts/adapters/usage-budget.sh estimate --kind automate-item --size M
+verdict=fits … source=claim_guard estimate_pct=null confidence=none samples=0 … exit=0 reason=exit 0
+$ bash loomwright/scripts/automate-budget.sh check --kind drain-round --pr <a real PR url> --cant-ask
+decision=start
+```
+
+(`--size S` and `--size L` answer the same `samples=0` for both kinds. `estimate` without `--size` is a
+caller error, `exit=2`.) The check went through the shim to the live source and read the PR's changed-file
+count; it wrote nothing.
+
+### What did not run, and why — the live step is the owner's
+
+The live step records into the owner's history, and it needs one `/automate` item, which only the owner may
+launch (`skills/automate-loop/lanes.md` §"Launch authority"). An agent session does not write the owner's
+store, so **this step is the owner's**. Run it in the sandbox repo (`vikashruhilgit/studio-sandbox`, as in
+Validation 2 above), from a Claude Code session on this branch's plugin:
+
+```sh
+REAL="$HOME/Library/Application Support/orca/plugins-data/vikashruhilgit.loomwright-orca"
+wc -l "$REAL/usage-history.jsonl" 2>/dev/null || echo "no history yet"           # before
+for k in automate-item drain-round; do
+  bash <branch>/loomwright/scripts/adapters/usage-budget.sh estimate --kind "$k" --size M
+done                                       # samples=N before (use the PR's own size bucket)
+# 1. one /automate item, typed by the owner in the sandbox:   /automate --folder <dir with one item> --limit 1
+#    expect, after the item's closeout or terminal park: exactly ONE new automate-item line, and NO
+#    launch-pad / drain-round line from inside it (LOOMWRIGHT_RUN_ID is set in every phase session)
+# 2. one standalone review on an open sandbox PR:              /review-pr <sandbox PR url>
+#    expect: the budget check before round 1 (decision=start, or a BUDGET ask when over budget), then one
+#    drain-round line per round, each with that round's own --started/--ended span
+for k in automate-item drain-round; do
+  bash <branch>/loomwright/scripts/adapters/usage-budget.sh estimate --kind "$k" --size M
+done                                                                              # samples=N+1 each
+tail -n 5 "$REAL/usage-history.jsonl"   # the automate-item line names the item's top-level session ids
+                                        # (the pass's `session_id … phase=` Progress lines), never agent-*
+```
+
+Then paste the before/after `samples=` values and the history lines here, with the column-0 line
+`Verdict: PASS for 2026-12-05-usage-budget-b-record-launch-pad-review-pr AC19`.
