@@ -1848,6 +1848,9 @@ assert_pass "worker: routed_edit with worker_wrote_code false accepted (rule 15)
 r15 worker-r15-null-model.md completed '- routed_edit: {provider: grok, model: null, write_status: ok, worker_wrote_code: false}'
 run_v "$V_WORKER" "$F"
 assert_pass "worker: routed_edit with a null model accepted (write-run.sh prints null when no model is pinned) (rule 15)"
+r15 worker-r15-quoted-false.md completed '- routed_edit: {provider: grok, model: grok-4.7, write_status: ok, worker_wrote_code: "false"}'
+run_v "$V_WORKER" "$F"
+assert_pass "worker: routed_edit with a quoted \"false\" accepted (the parser returns bare scalars as strings, so quoted and bare cannot be told apart) (rule 15)"
 r15 worker-r15-failed.md failed '- routed_edit: {provider: grok, model: grok-4.7, write_status: write_tree_dirty, worker_wrote_code: false}' '- error: write_seat_failed:write_tree_dirty'
 run_v "$V_WORKER" "$F"
 assert_pass "worker: failed routed worker with a refusal write_status accepted (rule 15)"

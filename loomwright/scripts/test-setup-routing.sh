@@ -55,6 +55,9 @@
 #                       write-run.sh's write_status and notes, nothing written; a read seat and
 #                       --grant still apply there; the label-only file (env.OTEL_RESOURCE_ATTRIBUTES
 #                       only) is ok, so the write seat applies; a non-git dir refuses a write seat
+#   c_write_noanswer    write-run.sh --check-repo printing nothing, or write-run.sh missing (a scratch
+#                       copy of the scripts dir) ⇒ --seat <write-seat> REFUSED (write_blocked_here)
+#                       — not checked: …, nothing written
 #   c_grant_write       --grant-write ⇒ only `repos.<slug>.write_grants.<seat>` written (created /
 #                       merged, other keys kept, backup equal to the pre-write file, idempotent,
 #                       appends without reordering); never a seat, never `.providers`
@@ -595,6 +598,34 @@ c_write_blocked() {
   has "$out" "apply: REFUSED (write_blocked_here) — not checked: " && [ ! -e "$(cfg "$r")" ] || { echo "non-git: $out"; return 1; }
 }
 
+# stub_write_run_dir <dir> <engine> <silent|missing> — a scratch scripts dir holding <engine> as
+# setup-routing.sh, its real siblings, and adapters/ symlinked file by file, except
+# adapters/providers/write-run.sh: a stub that prints nothing (silent) or no file at all (missing).
+stub_write_run_dir() {
+  local d="$1" e="$2" mode="$3" f
+  rm -rf "$d"; mkdir -p "$d/adapters/providers"
+  for f in resolve-routing.sh resolve-egress-config.sh setup-providers.sh contained-path-lib.sh; do cp "$HERE/$f" "$d/$f"; done
+  cp "$e" "$d/setup-routing.sh"
+  for f in "$HERE/adapters"/*; do [ "${f##*/}" = providers ] || ln -s "$f" "$d/adapters/${f##*/}"; done
+  for f in "$HERE/adapters/providers"/*; do [ "${f##*/}" = write-run.sh ] || ln -s "$f" "$d/adapters/providers/${f##*/}"; done
+  [ "$mode" = silent ] && printf '#!/usr/bin/env bash\nexit 0\n' > "$d/adapters/providers/write-run.sh"
+  return 0
+}
+
+# c_write_noanswer — when write-run.sh --check-repo gives no answer, or write-run.sh is missing,
+# a write seat is refused as not checked (a routed edit could not be shown to run here).
+c_write_noanswer() {
+  local e="$1" r d; r="$(fresh wn)"
+  d="$T/wn-silent"; stub_write_run_dir "$d" "$e" silent
+  run "$d/setup-routing.sh" "$r" apply --seat "worker=$P_WR"
+  [ "$rc" -eq 0 ] && has "$out" "apply: REFUSED (write_blocked_here) — not checked: write-run.sh --check-repo gave no answer" && [ ! -e "$(cfg "$r")" ] \
+    || { echo "silent write-run.sh: rc=$rc out=$out"; return 1; }
+  d="$T/wn-missing"; stub_write_run_dir "$d" "$e" missing
+  run "$d/setup-routing.sh" "$r" apply --seat "worker=$P_WR"
+  [ "$rc" -eq 0 ] && has "$out" "apply: REFUSED (write_blocked_here) — not checked: write-run.sh is missing at" && [ ! -e "$(cfg "$r")" ] \
+    || { echo "missing write-run.sh: rc=$rc out=$out"; return 1; }
+}
+
 # c_grant_write — writes `repos.<slug>.write_grants.<seat>` ONLY.
 c_grant_write() {
   local e="$1" r s n c; r="$(fresh gw)"; s="$(slug_of gw)"
@@ -673,7 +704,7 @@ c_status_write() {
     || { echo "combined call: $out"; return 1; }
 }
 
-CASES="c_usage c_status_default c_status_routed c_verdict_readonly c_verdict_write c_verdict_refused c_refuse_names c_create c_merge c_idempotent c_array c_on_unavailable c_grant c_remove c_malformed c_symlink c_outside c_inside_link c_ancestor_link c_mode c_no_slug c_write_refused c_write_seat c_write_blocked c_grant_write c_remove_write c_status_write"
+CASES="c_usage c_status_default c_status_routed c_verdict_readonly c_verdict_write c_verdict_refused c_refuse_names c_create c_merge c_idempotent c_array c_on_unavailable c_grant c_remove c_malformed c_symlink c_outside c_inside_link c_ancestor_link c_mode c_no_slug c_write_refused c_write_seat c_write_blocked c_write_noanswer c_grant_write c_remove_write c_status_write"
 
 echo "== setup-routing.sh =="
 for c in $CASES; do

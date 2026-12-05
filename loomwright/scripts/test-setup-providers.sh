@@ -87,6 +87,10 @@
 #      read-only row gets no such line, and the header names the repo; the
 #      label-only file (env.OTEL_RESOURCE_ATTRIBUTES only) prints no line;
 #      outside a git repo the line reads `not checked (not in a git repo)`;
+#      a write-run.sh --check-repo that prints nothing (scratch scripts-dir
+#      copy) reads `not checked (write-run.sh --check-repo gave no answer)`;
+#      with write-run.sh removed from that copy it reads `not checked
+#      (write-run.sh is missing beside the provider launcher)`;
 #      a mutation control (the `blocked here:` printf removed) turns B red
 #   Every run starts from a clean scratch git repo (CHECK_CWD), never this
 #   checkout, whose own root settings files would otherwise decide the
@@ -747,6 +751,16 @@ run_check "$TMP/b-nogit.out" LOOMWRIGHT_PROVIDERS_DIR="$BDIR" >/dev/null
 CHECK_CWD="$CLEAN_REPO"
 assert_eq "B: outside a git repo the line reads not checked" "    blocked here: not checked (not in a git repo)" "$(hint_of "$TMP/b-nogit.out" bwriter)"
 has "B: outside a git repo the header says so" "$(cat "$TMP/b-nogit.out")" "repo checked for write-seat blockers: none (not in a git repo)"
+# write-run.sh --check-repo giving no answer: a scratch copy of the scripts dir whose
+# adapters/providers/write-run.sh is a stub that prints nothing.
+NOANS_D="$TMP/noanswer-scripts"; mkdir -p "$NOANS_D/adapters/providers"
+cp "$ENGINE" "$NOANS_D/setup-providers.sh"
+for f in "$HERE/adapters"/*; do [ "${f##*/}" = providers ] || ln -s "$f" "$NOANS_D/adapters/${f##*/}"; done
+for f in "$HERE/adapters/providers"/*; do [ "${f##*/}" = write-run.sh ] || ln -s "$f" "$NOANS_D/adapters/providers/${f##*/}"; done
+printf '#!/usr/bin/env bash\nexit 0\n' > "$NOANS_D/adapters/providers/write-run.sh"
+assert_eq "B: write-run.sh --check-repo giving no answer reads not checked" "    blocked here: not checked (write-run.sh --check-repo gave no answer)" "$(b_blocked_line "$NOANS_D/setup-providers.sh")"
+rm -f "$NOANS_D/adapters/providers/write-run.sh"
+assert_eq "B: a missing write-run.sh reads not checked" "    blocked here: not checked (write-run.sh is missing beside the provider launcher)" "$(b_blocked_line "$NOANS_D/setup-providers.sh")"
 # Mutation control: the `blocked here:` printf removed must turn B red.
 printf '%s\n' '{"permissions":{"allow":["Bash"]}}' > "$BLOCAL"
 MUT_D="$TMP/mut-blocked"; mkdir -p "$MUT_D"; ln -s "$HERE/adapters" "$MUT_D/adapters"

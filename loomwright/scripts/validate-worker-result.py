@@ -182,9 +182,11 @@ ADDITIONAL RULE (15), added post-hoc for routed write seats
       (agents/worker.md §"Routed write seat"). WHEN PRESENT it must be a
       mapping with non-empty string `provider` and `write_status`, a `model`
       key holding a string or null (write-run.sh's own `model` output), and
-      `worker_wrote_code` the YAML boolean false — any other value (true, a
-      string, null, absent) is blocked: on a routed seat the provider writes
-      the code, never the worker. `write_status` is not checked against
+      `worker_wrote_code` a YAML false spelling (false/False/FALSE, quoted or
+      not — the parser returns bare scalars as strings, so a quoted "false"
+      cannot be told apart and is accepted) — any other value (true, no, 0,
+      any other string, null, absent) is blocked: on a routed seat the
+      provider writes the code, never the worker. `write_status` is not checked against
       write-run.sh's closed list (that header is the list's one home). The
       field's ABSENCE on a routed run is the consumer's check (the Execute
       Manager and the Supervisor read it as `write_seat_failed:undeclared`);
