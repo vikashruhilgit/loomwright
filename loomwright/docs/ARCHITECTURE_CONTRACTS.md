@@ -765,7 +765,7 @@ Mirror of `.commands` in `prompt-token-budgets.json` (gate-checked the same way)
 | `handoff` | 1721 | 1564 |
 | `insights` | 5675 | 5159 |
 | `janitor` | 1470 | 1456 |
-| `launch-pad` | 6857 | 6439 |
+| `launch-pad` | 7847 | 7134 |
 | `obsidian` | 1518 | 1380 |
 | `orchestrator` | 3859 | 3751 |
 | `pr-postmortem` | 2215 | 2013 |
@@ -799,6 +799,7 @@ Every question gate in `agents/`, `commands/` and `skills/` and what it does whe
 | Gate | File / section | Contexts | Current can't-ask behaviour | New can't-ask behaviour |
 |---|---|---|---|---|
 | Product Owner pre-persist soft gate | `agents/product-owner.md` + `commands/product-owner.md` §"Soft gate with user confirmation", §"3a. Pre-persist house-rule check", Critical Rules, checklists; `skills/automate-loop/SKILL.md` §2 "Prompt source" | MI; MN (passed by `/automate --non-interactive-fallback`); HP (`/automate` under `/loop`); SA by auto-delegation only | undefined (the "never persist without confirmation" rule, no branch) | `po_gate: needs_owner (<n> flags)`; nothing persisted, and `/automate` intake stops. Step 4's can't-ask branch records its flags and continues; the Pre-persist house-rule check (Responsibilities 3a, after story drafting) asks per conflict (advisory: the same three options, Proceed = a recorded owner override; `must`: `PO-RULE-MUST`, no override option; an unproven-defect flag: `PO-DEFECT`, Reproduce first / Write it as a probe / Proceed anyway) and its can't-ask branch emits the run's one combined `po_gate` line |
+| Launch Pad budget check before Phase 2 (`BUDGET`, human-only) | `agents/launch-pad.md` + `commands/launch-pad.md` Critical Rules ("Can't-ask rule"), Phase 2 "Budget check"; `scripts/automate-budget.sh` `check` | MI; MN; HP; SA by auto-delegation only; never asked in HR (`LOOMWRIGHT_RUN_ID` set ⇒ `decision=start`, no call: the driver checked the item at PICK) | new gate (usage budget B) | `decision=defer` (also under `LOOMWRIGHT_UNATTENDED`): nothing started or saved; `status: aborted`, summary leading `budget_deferred: … resume after <resumeAt>`; Phase 7 records nothing |
 | Launch Pad Phase 2 clarification (incl. step 0's unusable requirement file) | `agents/launch-pad.md` + `commands/launch-pad.md` Critical Rules ("Can't-ask rule"); agent Phase 2 DISCOVER | MI; MN (flag, forwarded by `/autonomous` PLAN step 1 under `--non-interactive-fallback`); HP (runner in print mode, or inline under headless `/automate --inline-phases`); HR (the `/automate` Launch Pad phase); SA by auto-delegation only | undefined | `status: aborted`, `status_reason: "clarification_needed_non_interactive"` |
 | Launch Pad Phase 2.5 NO-GO | agent §Phase 2.5 "Flow control"; command FEASIBILITY "Flow"; `skills/autonomous-loop/SKILL.md` PLAN step 3 | as above | undefined (still asked regardless of the flag) | `status: aborted`, `status_reason: "no_go_non_interactive"`, with no option auto-picked |
 | Launch Pad Phase 2.7 approach pick (`LP-APPROACH`, human-only) | agent Critical Rules ("Can't-ask rule"), §Phase 2.7 step 3; command Critical Rules, Phase 2.7; `skills/supervisor-readiness/design-decisions.md` §"The `LP-APPROACH` ask"; Plan Reviewer Criterion 23 (23d) | as above | new gate | the default pick recorded `status: unconfirmed`, never asked, never aborted; a T1 entry left `unconfirmed` makes Plan Review NEEDS_HUMAN |
