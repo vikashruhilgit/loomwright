@@ -28,6 +28,21 @@ fi
 #       LOOMWRIGHT_UNATTENDED ⇒ decision=defer
 #   C4  (AC14) drain-round: the PR's changedFiles ⇒ the size bucket, the /review-pr hint; unreadable ⇒ --estimate 0
 #   C5  (AC13) exit 20 ⇒ start with the pinned unknown line; exit 2 ⇒ the ERROR line (stdout and stderr), then it
+# THE DRIVER'S automate-item LEGS (automate-next-step.sh ns_budget_record) run golden cases through the
+# NEXT_STEP_FROM / NEXT_STEP_UNTIL seams with the budget on; the pass gains phase-tagged session lines after its
+# `picked` line (a repeated id, an `agent-*` id, another item's id) and one before it:
+#   D1  (AC2, AC7) SYNC after a merge ⇒ ONE record: --run, the pass's distinct top-level sessions in order, --files
+#       from changedFiles, --phases 3, --ok true; the line tagged with the pass; the rest of the run file is the
+#       golden's; configured=no ⇒ no record argv, no line, the run file exactly the golden's
+#   D2  (AC2) an escalated park ⇒ --ok false, after the park line; the park instruction and exit identical to a
+#       budget-off run
+#   D3  (AC2, AC7) a ready_for_release park ⇒ --ok true; the record's exit 7 ⇒ `budget record failed (7)`, the park
+#       still printed, exit 0
+#   D4  (AC6, PIN pass-key dedup) an awaiting_merge park, the sidecar gone, then SYNC ⇒ ONE record (count 1)
+#   D5  (AC2) RECONCILE finding the PR merged ⇒ --ok true, --files omitted (changedFiles unreadable)
+#   D6  (AC2) the --merge-parked close-out (merge-closeout) ⇒ --ok true
+#   D7  (AC2, AC6) no key for the pass (no ISO `picked` line, or the last one names another item) ⇒ no record
+#   every D leg: no `--kind launch-pad` / `--kind drain-round` record inside the pass
 echo "-- UB2. usage budget B: automate-budget.sh record and check"
 
 P19_SEAMS="$(bash "$HERE/adapters/usage-budget.sh" seams)"
@@ -238,3 +253,143 @@ LEG_MSG=""; if leg_p19_check_size; then ok "UB2-C2 (AC11): four Touches ⇒ fit 
 LEG_MSG=""; if leg_p19_check_nofit; then ok "UB2-C3 (AC12): exit 10 attended ⇒ decision=ask with reason, resume_at, binding, hint; --cant-ask or LOOMWRIGHT_UNATTENDED ⇒ decision=defer"; else no "UB2-C3: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p19_check_pr; then ok "UB2-C4 (AC14): changedFiles 12 ⇒ --size L and the /review-pr hint; an unreadable PR ⇒ fit --estimate 0"; else no "UB2-C4: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p19_check_unknown; then ok "UB2-C5 (AC13): exit 20 ⇒ start with the pinned unknown line; exit 2 ⇒ the ERROR line (stdout and stderr), then the unknown line"; else no "UB2-C5: $LEG_MSG"; fi
+
+# ---- the driver: one automate-item record per pass (ns_budget_record) ----------------------------------------
+P19_ITEM=.supervisor/requirements/automate-followups/39a-sweep-and-janitor.md
+P19_DPR=https://github.com/vikashruhilgit/loomwright/pull/555
+P19_TAG="automate-item $P19_ITEM (pass 2026-10-15T04:06:28Z)"
+P19_SESS="--session coord-1 --session lp-1 --session sup-1"
+# p19_drv_case <fixture> [changedFiles] — the golden case's scratch checkout with the budget on (P19_SF) and the
+# node stub; the pass's session lines added (one before `picked`, never sent); changedFiles given ⇒ a gh row
+p19_drv_case() {
+  local s="2026-10-15T04:06:2" t="2026-10-15T09:5"
+  new_scratch "$FIX/$1" || return 1
+  P19_ST="$CASE_DIR/p19-state"; mkdir -p "$P19_ST"; : > "$P19_ST/argv.log"
+  printf '%s' "$P19_NODE" > "$CASE_BIN/node"; chmod +x "$CASE_BIN/node"
+  P19_SF="$CASE_DIR/seams.p19"
+  printf '%s\n' "$P19_SW_VAR=" "$P19_CK_VAR=$P19_CK" "$P19_WD_VAR=2" "P19_STATE=$P19_ST" TZ=UTC \
+    LOOMWRIGHT_RUN_ID= LOOMWRIGHT_UNATTENDED= > "$P19_SF"
+  [ -z "${2:-}" ] || printf '0\tpr view %s --json changedFiles\t{"changedFiles":%s}\n' "$P19_DPR" "$2" >> "$CASE_GH"
+  awk -v b="- ${s}0Z session_id old-1 ($P19_ITEM) phase=driver" 'index($0, " picked ") && !d { print b; d = 1 } { print }' \
+    "$CASE_RF" > "$CASE_RF.t" && mv "$CASE_RF.t" "$CASE_RF" || return 1
+  printf -- '- %s %s\n' "${t}0:01Z" "session_id coord-1 ($P19_ITEM) phase=driver" "${t}0:02Z" "session_id lp-1 ($P19_ITEM) phase=launch-pad" \
+    "${t}0:03Z" "session_id sup-1 ($P19_ITEM) phase=supervisor" "${t}0:04Z" "session_id agent-a1b2 ($P19_ITEM) phase=drain" \
+    "${t}0:05Z" "session_id coord-1 ($P19_ITEM) phase=driver" "${t}0:06Z" "session_id other-1 (.supervisor/requirements/other.md) phase=driver" \
+    >> "$CASE_RF"
+}
+p19_drv() { # <extra seam lines (NAME=value …)> -- <driver args…> — one driver call under P19_SF + the extra seams
+  local sf="$CASE_DIR/seams.p19x"; cp "$P19_SF" "$sf"
+  while [ "$#" -gt 0 ] && [ "$1" != -- ]; do printf '%s\n' "$1" >> "$sf"; shift; done
+  shift
+  p_seamed "$sf" "$DRIVER" "$@"
+}
+p19_sidecar() { printf '%s\n' "$1" > "$CASE_ROOT/.supervisor/automate/$CASE_RUN.next-step.json"; }
+p19_rec_lines() { grep -c -- " budget record .* — $P19_TAG\$" "$CASE_RF"; }
+p19_no_other_kind() { ! grep -qE '^budget record --kind (launch-pad|drain-round)' "$P19_ST/argv.log"; }
+p19_dmsg() { LEG_MSG="$1: exit $NC_RC '${NC_OUT:0:160}' argv '$(tr '\n' '|' < "$P19_ST/argv.log")' err '${NC_ERR:0:200}' $(sed -n '/^## Progress/,$p' "$CASE_RF" | tail -n 6 | tr '\n' '|')"; }
+# the run file minus the added session lines and the record line, against the golden's expected.md
+p19_golden_rest() {
+  norm "$CASE_RF" | grep -v -e ' session_id [a-z0-9-]* (.*) phase=' -e '^- <TS> budget record ' > "$CASE_DIR/p19.a"
+  norm "$FIX/$1/expected.md" > "$CASE_DIR/p19.x"
+  cmp -s "$CASE_DIR/p19.a" "$CASE_DIR/p19.x"
+}
+
+# D1 — SYNC after a merge; configured=no ⇒ nothing
+leg_p19_drv_sync() {
+  p19_drv_case sync-closeout-no-trail 5 || { LEG_MSG="scratch"; return 1; }
+  p19_drv NEXT_STEP_FROM=sync NEXT_STEP_UNTIL=sync -- --session-id auto-2026-10-15-040641
+  [ "$NC_RC" = 0 ] \
+    && [ "$(cat "$P19_ST/argv.log")" = "budget record --kind automate-item --run $CASE_RUN $P19_SESS --files 5 --phases 3 --ok true" ] \
+    && [ "$(p19_rec_lines)" = 1 ] && grep -qE -- "^- [0-9TZ:-]+ budget record automate-item recorded \(ok=true\) — " "$CASE_RF" \
+    && in_order "$CASE_RF" "closeout: reconciled" "budget record automate-item" && p19_no_other_kind \
+    && p19_golden_rest sync-closeout-no-trail \
+    || { p19_dmsg sync; [ -s "$CASE_DIR/p19.a" ] && LEG_MSG="$LEG_MSG diff: $(diff "$CASE_DIR/p19.x" "$CASE_DIR/p19.a" | head -n 6 | tr '\n' '|')"; return 1; }
+  p19_drv_case sync-closeout-no-trail 5 || { LEG_MSG="scratch"; return 1; }
+  printf '%s\n' "$P19_CK_VAR=" "LOOMWRIGHT_CLAUDE_SETTINGS=$CASE_DIR/no-settings.json" >> "$P19_SF"
+  p19_drv NEXT_STEP_FROM=sync NEXT_STEP_UNTIL=sync -- --session-id auto-2026-10-15-040641
+  [ "$NC_RC" = 0 ] && [ ! -s "$P19_ST/argv.log" ] && ! grep -q ' budget ' "$CASE_RF" && ! grep -q 'budget' <<<"$NC_ERR" \
+    && sed -i.bak '/ session_id [a-z0-9-]* (.*) phase=/d' "$CASE_RF" && rm -f "$CASE_RF.bak" \
+    && [ "$(norm "$CASE_RF")" = "$(norm "$FIX/sync-closeout-no-trail/expected.md")" ] \
+    || { p19_dmsg "configured=no"; return 1; }
+}
+# D2 — an escalated park ⇒ --ok false; the instruction and exit as with the budget off
+leg_p19_drv_escalated() {
+  local off_out off_rc sc='{"park_kind":"escalated","escalation_cause":"check_red_unrelated"}'
+  p19_drv_case sync-closeout-no-trail 5 || { LEG_MSG="scratch"; return 1; }
+  p19_sidecar "$sc"; printf '%s\n' "$P19_SW_VAR=off" >> "$P19_SF"
+  p19_drv NEXT_STEP_FROM=park NEXT_STEP_UNTIL=park -- --session-id auto-2026-10-15-040641
+  off_out="$NC_OUT"; off_rc="$NC_RC"
+  [ ! -s "$P19_ST/argv.log" ] || { p19_dmsg "switch off"; return 1; }
+  p19_drv_case sync-closeout-no-trail 5 || { LEG_MSG="scratch"; return 1; }
+  p19_sidecar "$sc"
+  p19_drv NEXT_STEP_FROM=park NEXT_STEP_UNTIL=park -- --session-id auto-2026-10-15-040641
+  [ "$NC_RC" = 0 ] && [ "$NC_RC" = "$off_rc" ] && [ "$NC_OUT" = "$off_out" ] && printf '%s' "$NC_OUT" | jq -e '.do == "park"' >/dev/null 2>&1 \
+    && [ "$(cat "$P19_ST/argv.log")" = "budget record --kind automate-item --run $CASE_RUN $P19_SESS --files 5 --phases 3 --ok false" ] \
+    && [ "$(p19_rec_lines)" = 1 ] && in_order "$CASE_RF" " parked escalated $P19_DPR" "budget record automate-item recorded (ok=false) — $P19_TAG" \
+    && p19_no_other_kind \
+    || { p19_dmsg escalated; return 1; }
+}
+# D3 — a ready_for_release park ⇒ --ok true; a failing record (exit 7) changes nothing
+leg_p19_drv_release() {
+  p19_drv_case sync-closeout-no-trail 5 || { LEG_MSG="scratch"; return 1; }
+  p19_sidecar '{"park_kind":"ready_for_release"}'; echo 7 > "$P19_ST/record"
+  p19_drv NEXT_STEP_FROM=park NEXT_STEP_UNTIL=park -- --session-id auto-2026-10-15-040641
+  [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "park"' >/dev/null 2>&1 \
+    && [ "$(cat "$P19_ST/argv.log")" = "budget record --kind automate-item --run $CASE_RUN $P19_SESS --files 5 --phases 3 --ok true" ] \
+    && in_order "$CASE_RF" " parked ready_for_release " "budget record failed (7): TypeError: boom — $P19_TAG" \
+    && grep -qxF -- '## Status: paused' "$CASE_RF" && p19_no_other_kind \
+    || { p19_dmsg ready_for_release; return 1; }
+}
+# D4 — awaiting_merge park, then a later closeout of the same pass (the sidecar gone: a new invocation) ⇒ ONE record
+leg_p19_drv_once() {
+  p19_drv_case sync-closeout-no-trail 5 || { LEG_MSG="scratch"; return 1; }
+  p19_sidecar '{"park_kind":"awaiting_merge"}'
+  p19_drv NEXT_STEP_FROM=park NEXT_STEP_UNTIL=park -- --session-id auto-2026-10-15-040641
+  [ "$NC_RC" = 0 ] && [ "$(p19_argv 'record --kind automate-item')" = 1 ] && grep -q -- '--ok true$' "$P19_ST/argv.log" \
+    || { p19_dmsg "awaiting_merge park"; return 1; }
+  rm -f "$CASE_ROOT/.supervisor/automate/$CASE_RUN.next-step.json"
+  p19_drv NEXT_STEP_FROM=sync NEXT_STEP_UNTIL=sync -- --session-id auto-2026-10-15-040641
+  [ "$NC_RC" = 0 ] && grep -q 'closeout: reconciled' "$CASE_RF" && [ "$(p19_argv record)" = 1 ] && [ "$(p19_rec_lines)" = 1 ] \
+    && p19_no_other_kind \
+    || { p19_dmsg "park → closeout"; return 1; }
+}
+# D5 — RECONCILE finds the parked PR merged ⇒ --ok true; changedFiles unreadable ⇒ no --files
+leg_p19_drv_reconcile() {
+  p19_drv_case reconcile-closeout-merged || { LEG_MSG="scratch"; return 1; }
+  p19_drv NEXT_STEP_FROM=reconcile NEXT_STEP_UNTIL=reconcile -- --session-id auto-2026-10-15-040641 --non-interactive
+  [ "$NC_RC" = 0 ] && grep -q 'closeout: reconciled' "$CASE_RF" \
+    && [ "$(cat "$P19_ST/argv.log")" = "budget record --kind automate-item --run $CASE_RUN $P19_SESS --phases 3 --ok true" ] \
+    && [ "$(p19_rec_lines)" = 1 ] && p19_no_other_kind \
+    || { p19_dmsg reconcile; return 1; }
+}
+# D6 — the --merge-parked close-out ⇒ --ok true
+leg_p19_drv_merge_closeout() {
+  p19_drv_case reconcile-closeout-merged 9 || { LEG_MSG="scratch"; return 1; }
+  p19_drv NEXT_STEP_FROM=merge-closeout NEXT_STEP_UNTIL=merge-closeout -- --session-id auto-2026-10-15-040641 --non-interactive
+  [ "$NC_RC" = 0 ] && grep -q 'closeout: reconciled' "$CASE_RF" \
+    && [ "$(cat "$P19_ST/argv.log")" = "budget record --kind automate-item --run $CASE_RUN $P19_SESS --files 9 --phases 3 --ok true" ] \
+    && [ "$(p19_rec_lines)" = 1 ] && p19_no_other_kind \
+    || { p19_dmsg merge-closeout; return 1; }
+}
+# D7 — no key for the pass (no ISO `picked` line, or the last one names another item) ⇒ no record; the park as ever
+leg_p19_drv_nokey() {
+  local v
+  for v in 's/^- 2026-10-15T04:06:28Z picked /- 2026-10-15 04:06 picked /' \
+           's#^- 2026-10-15T04:06:28Z picked .*#- 2026-10-15T04:06:28Z picked .supervisor/requirements/other.md#'; do
+    p19_drv_case sync-closeout-no-trail 5 || { LEG_MSG="scratch"; return 1; }
+    sed "$v" "$CASE_RF" > "$CASE_RF.t" && mv "$CASE_RF.t" "$CASE_RF" || { LEG_MSG="sed"; return 1; }
+    p19_sidecar '{"park_kind":"awaiting_merge"}'
+    p19_drv NEXT_STEP_FROM=park NEXT_STEP_UNTIL=park -- --session-id auto-2026-10-15-040641
+    [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "park"' >/dev/null 2>&1 && grep -q ' parked awaiting_merge ' "$CASE_RF" \
+      && [ ! -s "$P19_ST/argv.log" ] && ! grep -q ' budget record ' "$CASE_RF" \
+      || { p19_dmsg "no pass key ($v)"; return 1; }
+  done
+}
+
+LEG_MSG=""; if leg_p19_drv_sync; then ok "UB2-D1 (AC2, AC7): SYNC after a merge ⇒ one automate-item record (--run, the pass's distinct top-level sessions, --files 5, --phases 3, --ok true), its tagged line, the rest of the run file the golden's; configured=no ⇒ no record, the run file the golden's"; else no "UB2-D1: $LEG_MSG"; fi
+LEG_MSG=""; if leg_p19_drv_escalated; then ok "UB2-D2 (AC2): an escalated park ⇒ --ok false after the park line; the park instruction and exit as with the budget off"; else no "UB2-D2: $LEG_MSG"; fi
+LEG_MSG=""; if leg_p19_drv_release; then ok "UB2-D3 (AC2, AC7): a ready_for_release park ⇒ --ok true; record exit 7 ⇒ the failed line, the park still printed, exit 0"; else no "UB2-D3: $LEG_MSG"; fi
+LEG_MSG=""; if leg_p19_drv_once; then ok "UB2-D4 (AC6): an awaiting_merge park then a closeout of the same pass (new invocation) ⇒ exactly one automate-item record"; else no "UB2-D4: $LEG_MSG"; fi
+LEG_MSG=""; if leg_p19_drv_reconcile; then ok "UB2-D5 (AC2): RECONCILE finding the PR merged ⇒ --ok true, --files omitted when changedFiles is unreadable"; else no "UB2-D5: $LEG_MSG"; fi
+LEG_MSG=""; if leg_p19_drv_merge_closeout; then ok "UB2-D6 (AC2): the --merge-parked close-out ⇒ --ok true"; else no "UB2-D6: $LEG_MSG"; fi
+LEG_MSG=""; if leg_p19_drv_nokey; then ok "UB2-D7 (AC2, AC6): no key for the pass (no ISO picked line, or the last one names another item) ⇒ no record call, no line; the park printed as ever"; else no "UB2-D7: $LEG_MSG"; fi
