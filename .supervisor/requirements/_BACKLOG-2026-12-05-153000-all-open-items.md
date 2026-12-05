@@ -70,7 +70,7 @@ Dependencies between items are read from each item's own `## Depends on`; this o
 
 - Safe mode: lanes never merge; you merge one wave PR per round.
 - Each round ends at a park; `/loomwright:automate --resume` (a fresh session) starts the next round.
-- Wave planner at 3 lanes on 2026-12-05: 21 rounds (7 of 3 items, 7 of 2, 7 of 1). The planner re-plans before every round, so the real count can move.
+- Wave planner at 3 lanes on 2026-12-05: 21 rounds (8 of 3 items, 6 of 2, 7 of 1). The planner re-plans before every round, so the real count can move.
 
 ## Not queued
 - Parked: `final-state/06-corpus-entry3-discriminating-power` (paid eval, operator-run), `provider-routing/06`–`08` (no Copilot / Codex / Antigravity access).
