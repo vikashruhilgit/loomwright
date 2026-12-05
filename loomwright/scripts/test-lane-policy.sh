@@ -35,8 +35,14 @@
 #          AUT-RESUME, LP-SAVE) stay answered by wave-set / resolve / decide; LP-SAVE-NOTE is refused by
 #          all three; MUTATION CONTROLS — _LP_POLICY_EXEMPT emptied, the helper narrowed to `allowed`
 #   (ga)   gate-auto.sh — the auto tier answers each auto code; each escalation trigger (off from every
-#          source, not_auto, label, destructive, severity, high_risk) asks; errors ask; record / list;
-#          MUTATION CONTROLS — one per trigger line, each gated on landed + bash -n
+#          source, never_auto, not_auto, label, destructive, severity, high_risk) asks; errors ask; record /
+#          list; MUTATION CONTROLS — one per trigger line, each gated on landed + bash -n. A substituted
+#          sibling runs through the copied-script-dir fixture (ga_fix), never an environment variable
+#   (gx)   gate-auto.sh's own exclusion and derived destructive — no real `auto` row is excluded or
+#          destructive (iterates the catalog); a substituted catalog (ga-sub/) cannot get a named, token or
+#          label-word code answered; the purpose column is never read; record refuses an excluded code or
+#          label but never reads the reason; the destructive trigger is derived from the `!` label alone;
+#          the LOOMWRIGHT_GATE_AUTO_* variables are ignored; MUTATION CONTROLS — one per part
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -700,6 +706,20 @@ gaeq() {  # gaeq <label> <want> <decide args…> — one leg against the real sc
   got="$(ga "$GA" "$@")"
   [ "$got" = "$want" ] && ok "$label ⇒ '$want'" || no "$label: got '$got', want '$want'"
 }
+# ga_fix <dir> <lane-policy.sh target> [<sed program>] — the copied-script-dir fixture. gate-auto.sh runs
+# its siblings from its own directory only, so a leg substitutes one by copying gate-auto.sh (sed-mutated
+# when a program is given) into <dir> beside a symlinked lane-policy.sh (the given target) and the real
+# classify-risk.sh, automate-helpers.sh AND automate-helpers.d/ (progress-append sources its family files
+# from beside the dispatcher, so the script alone is not enough for a record leg).
+ga_fix() {
+  local d="$1" lp="$2" prog="${3-}"
+  mkdir -p "$d"
+  if [ -n "$prog" ]; then sed "$prog" "$GA" > "$d/gate-auto.sh"; else cp "$GA" "$d/gate-auto.sh"; fi
+  ln -sf "$lp" "$d/lane-policy.sh"
+  ln -sf "$SCRIPT_DIR/classify-risk.sh" "$d/classify-risk.sh"
+  ln -sf "$SCRIPT_DIR/automate-helpers.sh" "$d/automate-helpers.sh"
+  ln -sfn "$SCRIPT_DIR/automate-helpers.d" "$d/automate-helpers.d"
+}
 gaeq "(ga1) AUT-QUEUE with its catalog labels" "answer Process" AUT-QUEUE "${QO[@]}"
 gaeq "(ga2) AUT-RESUME with its labels and --recommended Continue" "answer Continue" AUT-RESUME "${RO[@]}" --recommended Continue
 gaeq "(ga3) LP-SAVE, full labels, NONE, low-risk paths" "answer Save and exit" LP-SAVE "${SF[@]}" --max-severity NONE --risk-paths "$ROOT/ga-low.txt"
@@ -750,7 +770,8 @@ gaeq "(ga10e) LP-SAVE with a non-core subset" "ask label" LP-SAVE --offered 'Sav
 MUT_NB="$ROOT/lane-policy.mut-nobang.sh"
 sed "/_lp_row AUT-QUEUE /s/'Process!|Stop'/'Process|Stop'/" "$LP" > "$MUT_NB"
 if ! cmp -s "$LP" "$MUT_NB" && bash -n "$MUT_NB" 2>/dev/null; then
-  got="$( cd "$GR" && LOOMWRIGHT_GATE_AUTO_LANE_POLICY="$MUT_NB" bash "$GA" decide AUT-QUEUE "${QO[@]}" --root "$GR" 2>/dev/null )"
+  ga_fix "$ROOT/ga-nobang" "$MUT_NB"
+  got="$( cd "$GR" && bash "$ROOT/ga-nobang/gate-auto.sh" decide AUT-QUEUE "${QO[@]}" --root "$GR" 2>/dev/null )"
   [ "$got" = "ask label" ] && ok "(ga10f) a row with no ! label (AUT-QUEUE's ! removed in a copy) ⇒ 'ask label', so (ga1) depends on the marker" || no "(ga10f) got '$got'"
 else
   no "(ga10f) the no-! mutation did not land"
@@ -781,7 +802,8 @@ NJG="$ROOT/nojq-ga"; mkdir -p "$NJG"; for t in dirname git cat awk; do ln -s "$(
 u="$( cd "$GR" && PATH="$NJG" "$BASH_BIN" "$GA" decide AUT-QUEUE "${QO[@]}" --root "$GR" 2>/dev/null )"; urc=$?
 [ "$u" = "ask jq_missing" ] && [ "$urc" -eq 0 ] && ok "(ga14c) no jq ⇒ 'ask jq_missing', exit 0" || no "(ga14c) out='$u' rc=$urc"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$ROOT/empty-catalog.sh"
-u="$( cd "$GR" && LOOMWRIGHT_GATE_AUTO_LANE_POLICY="$ROOT/empty-catalog.sh" bash "$GA" decide AUT-QUEUE "${QO[@]}" --root "$GR" 2>/dev/null )"
+ga_fix "$ROOT/ga-empty" "$ROOT/empty-catalog.sh"
+u="$( cd "$GR" && bash "$ROOT/ga-empty/gate-auto.sh" decide AUT-QUEUE "${QO[@]}" --root "$GR" 2>/dev/null )"
 [ "$u" = "ask catalog_unreadable" ] && ok "(ga14d) a catalog that prints nothing ⇒ 'ask catalog_unreadable'" || no "(ga14d) out='$u'"
 u="$( cd "$GR" && bash "$GA" decide AUT-QUEUE "${QO[@]}" --root "$ROOT/no-such-dir" 2>/dev/null )"
 [ "$u" = "ask root_unreadable" ] && ok "(ga14e) a --root that is not a directory ⇒ 'ask root_unreadable' (its off switches cannot be read)" || no "(ga14e) out='$u'"
@@ -825,11 +847,9 @@ want_lst="$(printf '%s\n' 'Auto-answered gates (2):' '- AUT-QUEUE: Process — q
 # ga_mut <name> <sed program> <label> <want-from-the-real-script> <decide args…>
 ga_mut() {
   local name="$1" prog="$2" label="$3" want="$4" m got; shift 4
-  m="$ROOT/ga-mut-$name"; mkdir -p "$m"
-  sed "$prog" "$GA" > "$m/gate-auto.sh"
+  m="$ROOT/ga-mut-$name"; ga_fix "$m" "$LP" "$prog"
   if [ -s "$m/gate-auto.sh" ] && ! cmp -s "$GA" "$m/gate-auto.sh" && bash -n "$m/gate-auto.sh" 2>/dev/null; then
-    got="$( cd "$GR" && LOOMWRIGHT_GATE_AUTO_LANE_POLICY="$LP" LOOMWRIGHT_GATE_AUTO_CLASSIFY_RISK="$SCRIPT_DIR/classify-risk.sh" \
-      bash "$m/gate-auto.sh" decide "$@" --root "$GR" 2>/dev/null )"
+    got="$( cd "$GR" && bash "$m/gate-auto.sh" decide "$@" --root "$GR" 2>/dev/null )"
     [ "$got" != "$want" ] && ok "(ga-m-$name) CONFIRMED: $label removed ⇒ '$got', its leg FAILS" \
       || no "(ga-m-$name) REFUTED: $label removed and the decision is still '$want' — the leg is vacuous"
   else
@@ -850,6 +870,158 @@ ga_mut label '/_ga_ask label "offered labels/s/|| {.*}/|| :/' "the offered-label
 ga_mut destructive '/_ga_ask destructive/d' "the --destructive line" "ask destructive" AUT-QUEUE "${QO[@]}" --destructive
 ga_mut severity '/BLOCKING|HIGH|MEDIUM) _ga_ask severity/d' "the MEDIUM-or-higher line" "ask severity" LP-SAVE-NOTE "${SC[@]}" --max-severity MEDIUM --risk-paths "$ROOT/ga-low.txt"
 ga_mut highrisk '/_ga_ask high_risk/d' "the high_risk true/null line" "ask high_risk" LP-SAVE-NOTE "${SC[@]}" --max-severity LOW --risk-paths "$ROOT/ga-agents.txt"
+
+# ============================================================================
+echo "== (gx) gate-auto.sh — its own never_auto exclusion, derived destructive, no seams =="
+# ga_offer <labels-joined-by-|> — sets GX_OFFER to one `--offered <label>` pair per label, markers stripped.
+ga_offer() {
+  local IFS='|' l
+  GX_OFFER=()
+  for l in $1; do l="${l%[?!]}"; GX_OFFER+=(--offered "$l"); done
+}
+# (gx1) every real `auto` row, read from the catalog (never a hard-coded list), with its exact labels.
+gx1_n=0; gx1_bad=""
+while IFS="$TAB" read -r c p lb _; do
+  [ "$p" = auto ] || continue
+  gx1_n=$((gx1_n+1)); ga_offer "$lb"
+  got="$(ga "$GA" "$c" "${GX_OFFER[@]}" --max-severity NONE)"
+  case "$got" in "ask never_auto"|"ask destructive"|"") gx1_bad="$gx1_bad $c=>'$got'" ;; esac
+done < <(bash "$LP" catalog 2>/dev/null)
+[ "$gx1_n" -gt 0 ] && [ -z "$gx1_bad" ] \
+  && ok "(gx1) none of the $gx1_n real auto rows prints 'ask never_auto' or 'ask destructive' with its exact labels" \
+  || no "(gx1) auto rows=$gx1_n; excluded or destructive:$gx1_bad"
+
+# ga-sub/ — a copied-script-dir whose lane-policy.sh prints the real catalog with the named rows replacing
+# (or joining) it. Codes and labels only; AUT-OK's purpose deliberately reads like a merge gate.
+GX_ROWS="$ROOT/gx-rows.tsv"
+{ printf 'AN-RUBRIC\tauto\tmerge-and-continue!|stop-here\tgx fixture\n'
+  printf 'SUP-GH-RETRY\tauto\tretry!|abort\tgx fixture\n'
+  printf 'SUP-CHILDREN\tauto\tproceed anyway!|abort\tgx fixture\n'
+  printf 'SUP-PUSH\tauto\tGo!|Stop\tgx fixture\n'
+  printf 'P45-HEAL\tauto\tApply!|Stop\tgx fixture\n'
+  printf 'AUT-XYZ\tauto\tPublish now!|Stop\tgx fixture\n'
+  printf 'AUT-ABC\tauto\tPost comment!|Skip\tgx fixture\n'
+  printf 'AUT-PRC\tauto\tCreate PR!|Wait\tgx fixture\n'
+  printf 'AUT-OK\tauto\tApprove!|Stop\tmerge the PR after review\n'
+  printf 'AUT-DEL\tauto\tDelete all!|Keep\tgx fixture\n'
+  printf 'AUT-KEEP\tauto\tKeep!|Delete all\tgx fixture\n'; } > "$GX_ROWS"
+# gx_fake_lp <path> <rows.tsv> — a fake lane-policy.sh: `catalog` prints <rows> then every real row whose
+# code <rows> does not name.
+gx_fake_lp() {
+  printf '#!/usr/bin/env bash\n[ "${1:-}" = catalog ] || exit 0\nawk -F"\\t" '"'"'NR == FNR { s[$1] = 1; print; next } !($1 in s)'"'"' "%s" <(bash "%s" catalog)\n' \
+    "$2" "$LP" > "$1"
+}
+gx_fake_lp "$ROOT/gx-fake-lp.sh" "$GX_ROWS"
+ga_fix "$ROOT/ga-sub" "$ROOT/gx-fake-lp.sh"
+GXS="$ROOT/ga-sub/gate-auto.sh"
+gxeq() {  # gxeq <label> <want> <code> <labels-joined-by-|> [decide args…] — one leg through ga-sub/
+  local label="$1" want="$2" code="$3" got; ga_offer "$4"; shift 4
+  got="$(ga "$GXS" "$code" "${GX_OFFER[@]}" "$@")"
+  [ "$got" = "$want" ] && ok "$label ⇒ '$want'" || no "$label: got '$got', want '$want'"
+}
+gxeq "(gx2a) ga-sub AN-RUBRIC auto (named, token, label)" "ask never_auto" AN-RUBRIC 'merge-and-continue|stop-here' --max-severity NONE
+gxeq "(gx2b) ga-sub SUP-GH-RETRY auto (named, token)" "ask never_auto" SUP-GH-RETRY 'retry|abort' --max-severity NONE
+gxeq "(gx2c) ga-sub SUP-CHILDREN auto (named only)" "ask never_auto" SUP-CHILDREN 'proceed anyway|abort' --max-severity NONE
+gxeq "(gx2d) ga-sub SUP-PUSH auto (token only)" "ask never_auto" SUP-PUSH 'Go|Stop' --max-severity NONE
+gxeq "(gx2e) ga-sub P45-HEAL auto (token only)" "ask never_auto" P45-HEAL 'Apply|Stop' --max-severity NONE
+gxeq "(gx2f) ga-sub AUT-XYZ 'Publish now' (label only)" "ask never_auto" AUT-XYZ 'Publish now|Stop' --max-severity NONE
+gxeq "(gx2g) ga-sub AUT-ABC 'Post comment' (label only)" "ask never_auto" AUT-ABC 'Post comment|Skip' --max-severity NONE
+gxeq "(gx2h) ga-sub AUT-PRC 'Create PR' (label only)" "ask never_auto" AUT-PRC 'Create PR|Wait' --max-severity NONE
+gxeq "(gx2i) control: ga-sub AUT-QUEUE is still answered" "answer Process" AUT-QUEUE 'Process|Stop' --max-severity NONE
+gaeq "(gx3a) the real AN-RUBRIC (human-only) with its exact labels" "ask never_auto" AN-RUBRIC \
+  --offered continue-to-next-iteration --offered merge-and-continue --offered stop-here --offered force-continue-anyway
+gaeq "(gx3b) the real SUP-GH-RETRY (human-only) with its exact labels" "ask never_auto" SUP-GH-RETRY \
+  --offered retry --offered skip-verify-once --offered abort
+gxeq "(gx4) ga-sub AUT-OK 'Approve' whose purpose reads 'merge the PR after review' — purpose never read" "answer Approve" AUT-OK 'Approve|Stop'
+
+# record — judges <code> and <label> only; never <reason> / --item; --escalated unaffected.
+gx_rf() { printf '# Automate Run: gx\n\n## Status: running\n\n## Progress\n- 2026-11-03T00:00:00Z started\n' > "$1"; }
+gx_rf "$ROOT/gx5.md"; cp "$ROOT/gx5.md" "$ROOT/gx5.before"
+err="$(bash "$GA" record "$ROOT/gx5.md" AN-RUBRIC merge-and-continue x 2>&1 >/dev/null)"; r=$?
+[ "$r" -eq 0 ] && cmp -s "$ROOT/gx5.md" "$ROOT/gx5.before" && grep -q 'never_auto' <<<"$err" \
+  && ok "(gx5a) record AN-RUBRIC merge-and-continue: run file byte-for-byte unchanged, exit 0, stderr names never_auto" \
+  || no "(gx5a) rc=$r err='$err' diff=[$(diff "$ROOT/gx5.before" "$ROOT/gx5.md")]"
+err="$(bash "$GA" record "$ROOT/gx5.md" AUT-OK 'Push now' x 2>&1 >/dev/null)"; r=$?
+[ "$r" -eq 0 ] && cmp -s "$ROOT/gx5.md" "$ROOT/gx5.before" && grep -q 'never_auto' <<<"$err" \
+  && ok "(gx5b) record AUT-OK 'Push now' (the label part): unchanged, exit 0, stderr names never_auto" \
+  || no "(gx5b) rc=$r err='$err' diff=[$(diff "$ROOT/gx5.before" "$ROOT/gx5.md")]"
+bash "$GA" record "$ROOT/gx5.md" AN-RUBRIC --escalated never_auto >/dev/null 2>&1
+added="$(diff "$ROOT/gx5.before" "$ROOT/gx5.md" | sed -n 's/^> //p')"
+[ "$(printf '%s\n' "$added" | grep -c .)" -eq 1 ] && grep -qE "${re_ts}auto-escalated AN-RUBRIC: never_auto\$" <<<"$added" \
+  && ok "(gx5c) record AN-RUBRIC --escalated never_auto appends exactly one auto-escalated line" || no "(gx5c) added: [$added]"
+cp "$ROOT/gx5.md" "$ROOT/gx5.before"
+bash "$GA" record "$ROOT/gx5.md" AUT-RESUME Continue "open PR 7 not high-risk" >/dev/null 2>&1
+added="$(diff "$ROOT/gx5.before" "$ROOT/gx5.md" | sed -n 's/^> //p')"
+[ "$(printf '%s\n' "$added" | grep -c .)" -eq 1 ] && grep -qE "${re_ts}auto-answered AUT-RESUME: Continue — open PR 7 not high-risk\$" <<<"$added" \
+  && ok "(gx5d) record AUT-RESUME Continue 'open PR 7 not high-risk' appends one auto-answered line — the reason is never read" \
+  || no "(gx5d) added: [$added]"
+
+# Part B — destructive derived from the `!` label alone.
+gxeq "(gx6a) ga-sub AUT-DEL 'Delete all!' with no --destructive" "ask destructive" AUT-DEL 'Delete all|Keep'
+gxeq "(gx6b) ga-sub AUT-KEEP 'Keep!|Delete all' — only the ! label is judged" "answer Keep" AUT-KEEP 'Keep|Delete all'
+
+# Part C — the three LOOMWRIGHT_GATE_AUTO_* variables are ignored by the real script.
+printf 'LP-NO-GO\tauto\tOverride and continue!|Revise goal|Abort\tgx7a fixture\n' > "$ROOT/gx7-rows.tsv"
+gx_fake_lp "$ROOT/gx7-fake-lp.sh" "$ROOT/gx7-rows.tsv"
+got="$( cd "$GR" && LOOMWRIGHT_GATE_AUTO_LANE_POLICY="$ROOT/gx7-fake-lp.sh" bash "$GA" decide LP-NO-GO \
+  --offered 'Override and continue' --offered 'Revise goal' --offered Abort --root "$GR" 2>/dev/null )"
+[ "$got" = "ask not_auto" ] && [ "$(bash "$ROOT/gx7-fake-lp.sh" catalog | awk -F"$TAB" '$1 == "LP-NO-GO" { print $2 }')" = auto ] \
+  && ok "(gx7a) LOOMWRIGHT_GATE_AUTO_LANE_POLICY naming a catalog with LP-NO-GO auto is ignored ⇒ 'ask not_auto'" \
+  || no "(gx7a) got '$got'"
+printf '#!/usr/bin/env bash\nprintf %s\\\\n %s\n' "'%s'" "'{\"high_risk\":false}'" > "$ROOT/stub-risk.sh"
+got="$( cd "$GR" && LOOMWRIGHT_GATE_AUTO_CLASSIFY_RISK="$ROOT/stub-risk.sh" bash "$GA" decide LP-SAVE-NOTE "${SC[@]}" \
+  --max-severity LOW --risk-paths "$ROOT/ga-agents.txt" --root "$GR" 2>/dev/null )"
+[ "$got" = "ask high_risk" ] && [ "$(bash "$ROOT/stub-risk.sh")" = '{"high_risk":false}' ] \
+  && ok "(gx7b) LOOMWRIGHT_GATE_AUTO_CLASSIFY_RISK naming a false-saying stub is ignored ⇒ the real classifier ⇒ 'ask high_risk'" \
+  || no "(gx7b) got '$got'"
+printf '#!/usr/bin/env bash\ntouch "%s"\nexit 0\n' "$ROOT/gx7c.marker" > "$ROOT/stub-helpers.sh"
+gx_rf "$ROOT/gx7c.md"; cp "$ROOT/gx7c.md" "$ROOT/gx7c.before"
+LOOMWRIGHT_GATE_AUTO_HELPERS="$ROOT/stub-helpers.sh" bash "$GA" record "$ROOT/gx7c.md" AUT-QUEUE Process x >/dev/null 2>&1
+added="$(diff "$ROOT/gx7c.before" "$ROOT/gx7c.md" | sed -n 's/^> //p')"
+[ ! -e "$ROOT/gx7c.marker" ] && [ "$(printf '%s\n' "$added" | grep -c .)" -eq 1 ] \
+  && grep -qE "${re_ts}auto-answered AUT-QUEUE: Process — x\$" <<<"$added" \
+  && ok "(gx7c) LOOMWRIGHT_GATE_AUTO_HELPERS naming a stub is ignored: no stub marker, one real auto-answered line" \
+  || no "(gx7c) marker=$([ -e "$ROOT/gx7c.marker" ] && echo present || echo absent) added: [$added]"
+n="$(grep -c 'LOOMWRIGHT_GATE_AUTO_' "$GA")"
+[ "$n" = 0 ] && ok "(gx7d) gate-auto.sh names no LOOMWRIGHT_GATE_AUTO_ variable" || no "(gx7d) $n line(s) name one"
+
+# errors still ask — the exclusion never turns an error into an answer.
+gaeq "(gx8) an excluded code absent from the catalog (SUP-PUSH) ⇒ unknown_code, before never_auto" "ask unknown_code" SUP-PUSH --offered Go --offered Stop
+
+# MUTATION CONTROLS — through ga-sub/'s catalog; the mutant must print the stated answer.
+# gx_mut <id> <sed program> <what> <mutant-want glob> <code> <labels-joined-by-|> [decide args…]
+gx_mut() {
+  local id="$1" prog="$2" what="$3" mwant="$4" code="$5" m got; ga_offer "$6"; shift 6
+  m="$ROOT/$(printf '%s' "$id" | tr -cd 'a-z0-9-')"; ga_fix "$m" "$ROOT/gx-fake-lp.sh" "$prog"
+  if [ -s "$m/gate-auto.sh" ] && ! cmp -s "$GA" "$m/gate-auto.sh" && bash -n "$m/gate-auto.sh" 2>/dev/null; then
+    got="$(ga "$m/gate-auto.sh" "$code" "${GX_OFFER[@]}" "$@")"
+    case "$got" in $mwant) ok "$id CONFIRMED: $what ⇒ '$got', its leg FAILS" ;;
+      *) no "$id REFUTED: $what and the decision is '$got', not '$mwant' — the leg is vacuous" ;; esac
+  else
+    no "$id the mutation did not land"
+  fi
+}
+gx_mut "(gx-m-neverauto)" '/_ga_ask never_auto/d' "the never_auto ask line deleted" "answer merge-and-continue" \
+  AN-RUBRIC 'merge-and-continue|stop-here' --max-severity NONE
+gx_mut "(gx-m-named)" 's/^GA_NEVER_CODES=".*"$/GA_NEVER_CODES=""/' "the named-code part emptied" "answer *" \
+  SUP-CHILDREN 'proceed anyway|abort' --max-severity NONE
+gx_mut "(gx-m-token)" 's/^GA_NEVER_TOKENS=".*"$/GA_NEVER_TOKENS=""/' "the code-token part emptied" "answer *" \
+  SUP-PUSH 'Go|Stop' --max-severity NONE
+gx_mut "(gx-m-label)" 's/^GA_NEVER_WORDS=".*"$/GA_NEVER_WORDS=""/' "the label-word part emptied" "answer *" \
+  AUT-XYZ 'Publish now|Stop' --max-severity NONE
+gx_mut "(gx-m-derived)" '/_ga_ask "destructive"/d' "the derived destructive line deleted" "answer Delete all" \
+  AUT-DEL 'Delete all|Keep'
+m="$ROOT/gx-m-record"; ga_fix "$m" "$LP" '/record: refused: never_auto/d'
+if [ -s "$m/gate-auto.sh" ] && ! cmp -s "$GA" "$m/gate-auto.sh" && bash -n "$m/gate-auto.sh" 2>/dev/null; then
+  gx_rf "$ROOT/gx-m-record.md"; cp "$ROOT/gx-m-record.md" "$ROOT/gx-m-record.before"
+  bash "$m/gate-auto.sh" record "$ROOT/gx-m-record.md" AN-RUBRIC merge-and-continue x >/dev/null 2>&1
+  added="$(diff "$ROOT/gx-m-record.before" "$ROOT/gx-m-record.md" | sed -n 's/^> //p')"
+  grep -qE "${re_ts}auto-answered AN-RUBRIC: merge-and-continue — x\$" <<<"$added" \
+    && ok "(gx-m-record) CONFIRMED: the record refusal removed ⇒ the AN-RUBRIC record is appended, (gx5a) FAILS" \
+    || no "(gx-m-record) REFUTED: the record refusal removed and nothing was appended — (gx5a) is vacuous [$added]"
+else
+  no "(gx-m-record) the mutation did not land"
+fi
 
 echo
 echo "RESULT: $pass passed, $fail failed"

@@ -19,12 +19,21 @@
 #                           `{"auto_gates": false}` in <root>/.supervisor/config.json (read with
 #                           `has("auto_gates")` — a `false` never collapses to "unset"; any present
 #                           non-`true` value turns it off, fail toward asking)
+#               never_auto  this script's OWN exclusion, never read from the catalog, so a changed or
+#                           substituted catalog cannot widen the tier: any one part excludes the code —
+#                           GA_NEVER_CODES (named codes), GA_NEVER_TOKENS (a `-`-separated token of the
+#                           code), GA_NEVER_WORDS (a whole word, case-insensitive, of the row's or the
+#                           `--offered` labels, markers and `(Recommended)` stripped). A merge, publish,
+#                           push, PR, comment or review gate is never answered here. Never reads the
+#                           catalog's purpose column. An empty part matches nothing.
 #               not_auto    the code's catalog policy is not `auto` (`allowed` and `human-only` codes
 #                           are never answered here)
 #               label       the `--offered` labels, `(Recommended)` stripped, are not exactly the row's
 #                           labels or its non-`?` core as a set (no `--offered` at all is a mismatch);
 #                           or `--recommended` is not the row's `!` label; or the row has no single `!`
-#               destructive `--destructive` (the answer would delete, discard, merge or push)
+#               destructive `--destructive` (the answer would delete, discard, merge or push), or the
+#                           row's `!` label (marker stripped) holds a whole word of GA_DESTRUCTIVE_WORDS;
+#                           only the `!` label is judged, never the other offered labels
 #               severity    `--max-severity` is MEDIUM or higher, or unparseable; for the codes in
 #                           GA_SEVERITY_REQUIRED (LP-SAVE-NOTE) a missing value asks too
 #               high_risk   classify-risk.sh reports `high_risk` anything but `false` (true, null, or
@@ -35,7 +44,9 @@
 #             `ask config_unreadable`.
 #   record <runfile> <code> <label> <reason> [--item <item>]
 #             appends ONE `## Progress` line through `automate-helpers.sh progress-append`:
-#             `<ts> auto-answered <code>: <label> — <reason>[ (item <item>)]`.
+#             `<ts> auto-answered <code>: <label> — <reason>[ (item <item>)]`. A <code> or <label> the
+#             never_auto exclusion matches is refused: one stderr line, nothing written, exit 0. The
+#             <reason> and <item> are never judged (a real reason says `open PR <n> not high-risk`).
 #   record <runfile> <code> --escalated <trigger> [--item <item>]
 #             appends `<ts> auto-escalated <code>: <trigger>[ (item <item>)]`. `--escalated off`
 #             writes nothing: the off switch restores the behaviour before the tier, records included.
@@ -61,23 +72,73 @@
 # Exit:   decide 0 (its stdout IS the decision) · 2 usage error (still prints `ask usage`) ·
 #         record 0 always · list 0 always.
 # Needs:  jq (absent ⇒ decide prints `ask jq_missing`); bash 3.2-safe.
-# Seams:  LOOMWRIGHT_GATE_AUTO_LANE_POLICY (lane-policy.sh), LOOMWRIGHT_GATE_AUTO_CLASSIFY_RISK
-#         (classify-risk.sh), LOOMWRIGHT_GATE_AUTO_HELPERS (automate-helpers.sh, for progress-append).
+# Seams:  none — lane-policy.sh, classify-risk.sh and automate-helpers.sh always run from GA_DIR (siblings only).
 # Tests:  test-lane-policy.sh, group (ga).
 
 set -uo pipefail   # NO `set -e`: every failure path is an explicit `ask` (decide) or a reported no-op.
 
 PROG="gate-auto.sh"
 GA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-GA_LANE_POLICY="${LOOMWRIGHT_GATE_AUTO_LANE_POLICY:-$GA_DIR/lane-policy.sh}"
-GA_CLASSIFY="${LOOMWRIGHT_GATE_AUTO_CLASSIFY_RISK:-$GA_DIR/classify-risk.sh}"
-GA_HELPERS="${LOOMWRIGHT_GATE_AUTO_HELPERS:-$GA_DIR/automate-helpers.sh}"
+GA_LANE_POLICY="$GA_DIR/lane-policy.sh"
+GA_CLASSIFY="$GA_DIR/classify-risk.sh"
+GA_HELPERS="$GA_DIR/automate-helpers.sh"
 # The codes whose decide needs an explicit --max-severity (D4: a noted PASS without one is asked).
 GA_SEVERITY_REQUIRED="LP-SAVE-NOTE"
+# never_auto — this script's own exclusion, never read from the catalog. Each part is ONE line:
+# named codes, `-`-separated code tokens, and whole label words (`|`-separated, hyphen and space and any
+# other non-alphanumeric character are word boundaries).
+GA_NEVER_CODES="SUP-CHILDREN SUP-GH-RETRY AN-RUBRIC AN-NO-RUBRIC AN-MERGE-VFY AN-PR-BASE AN-ESCALATED AUT-DISMISS AUT-WAIVE"
+GA_NEVER_TOKENS="MERGE MRG PUSH PUB PUBLISH PR GH REVIEW RVW COMMENT CMT RUBRIC HEAL P45 FINAL FINALIZE"
+GA_NEVER_WORDS="publish|merge|merged|push|pushed|pr|pull request|comment|review|re-review|heal|rubric"
+# destructive, derived — a whole word of the row's `!` label (same matching as GA_NEVER_WORDS).
+GA_DESTRUCTIVE_WORDS="delete|discard|drop|remove|abandon|archive|clean up|cleanup|wipe|purge|reset|overwrite|force|kill|prune"
 
 _ga_usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$GA_DIR/gate-auto.sh"; }
 _ga_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 _ga_oneline() { printf '%s' "$1" | tr '\n\r\t' '   '; }
+
+# _ga_words <text> — lower-cased, `(Recommended)` dropped, every run of non-alphanumeric characters
+# (markers, hyphen, space, punctuation) one space, padded with one space each side.
+_ga_words() {
+  local t="$1"
+  t="${t//(Recommended)/}"
+  printf ' %s ' "$(printf '%s' "$t" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' ' ' | tr -s ' ' | sed 's/^ //; s/ $//')"
+}
+
+# _ga_word_hit <words, |-separated> <text> — prints the first word found whole in <text> and returns 0;
+# returns 1 when none is. An empty word list (or an empty word) matches nothing.
+_ga_word_hit() {
+  local list="$1" t w n IFS='|'
+  [ -n "$list" ] || return 1
+  t="$(_ga_words "$2")"
+  for w in $list; do
+    n="$(_ga_words "$w")"
+    [ "$n" != "  " ] || continue
+    case "$t" in *"$n"*) printf '%s' "$w"; return 0 ;; esac
+  done
+  return 1
+}
+
+# _ga_never_auto <code> [<label>…] — the never_auto exclusion, shared by decide and record. Prints the
+# part that matched (`named <code>` / `token <token>` / `label '<word>' in '<label>'`) and returns 0, or
+# returns 1. Reads only its arguments and the GA_NEVER_* lines above — never the catalog.
+_ga_never_auto() {
+  local code l t w IFS=' '
+  code="$(printf '%s' "${1-}" | tr '[:lower:]' '[:upper:]')"; shift
+  if [ -n "$code" ]; then
+    case " $GA_NEVER_CODES " in *" $code "*) printf 'named %s' "$code"; return 0 ;; esac
+    IFS='-'
+    for t in $code; do
+      [ -n "$t" ] || continue
+      case " $GA_NEVER_TOKENS " in *" $t "*) printf 'token %s' "$t"; return 0 ;; esac
+    done
+    IFS=' '
+  fi
+  for l in "$@"; do
+    w="$(_ga_word_hit "$GA_NEVER_WORDS" "$l")" && { printf "label '%s' in '%s'" "$w" "$l"; return 0; }
+  done
+  return 1
+}
 
 # _ga_runfile <given> — prints the resolved run file path (see header), or nothing.
 _ga_runfile() {
@@ -121,8 +182,8 @@ _ga_risk() {
 # ==================================================================================================
 ga_decide() {
   local code="" off=0 destr=0 rec="" rec_set=0 sev="" sev_set=0 rpaths="" rbase="" rhead="" rf_arg=""
-  local root="" rf v row rowj oj l risk r sev_uc
-  local offered=()
+  local root="" rf v row rowj oj l risk r sev_uc why w
+  local offered=() rl=()
   _ga_ask() { printf 'ask %s\n' "$1"; [ -z "${2:-}" ] || echo "$PROG: decide → ask $1 — $2" >&2; return 0; }
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -178,6 +239,11 @@ ga_decide() {
        auto: ($l | map(select(endswith("!")) | sub("!$"; "")))}' <<<"$row" 2>/dev/null)"
   [ -n "$rowj" ] || { _ga_ask catalog_unreadable "cannot parse the $code row"; return 0; }
 
+  # never_auto — gate-auto.sh's own exclusion over the code, the row's labels and the offered labels; it
+  # runs after the row lookup (an excluded code absent from the catalog still asks unknown_code).
+  rl=(); while IFS= read -r l; do rl+=("$l"); done < <(jq -r '.labels[]' <<<"$rowj" 2>/dev/null)
+  why="$(_ga_never_auto "$code" "${rl[@]+"${rl[@]}"}" "${offered[@]+"${offered[@]}"}")" && { _ga_ask never_auto "$code: $why"; return 0; }
+
   # not_auto — the tier check.
   [ "$(jq -r '.policy' <<<"$rowj")" = "auto" ] || { _ga_ask not_auto "$code is $(jq -r '.policy' <<<"$rowj")"; return 0; }
 
@@ -194,8 +260,9 @@ ga_decide() {
       || { _ga_ask label "--recommended '$rec' is not the $code auto label"; return 0; }
   fi
 
-  # destructive
+  # destructive — the caller's --destructive, or derived from the `!` label alone (never another label).
   [ "$destr" = 1 ] && { _ga_ask destructive "--destructive"; return 0; }
+  w="$(_ga_word_hit "$GA_DESTRUCTIVE_WORDS" "$(jq -r '.auto[0]' <<<"$rowj")")" && { _ga_ask "destructive" "the $code ! label holds '$w'"; return 0; }
 
   # severity — parse first (unparseable asks), then the MEDIUM-or-higher trigger on its own line.
   sev_uc="$(printf '%s' "$sev" | tr '[:lower:]' '[:upper:]')"
@@ -219,7 +286,7 @@ ga_decide() {
 # record
 # ==================================================================================================
 ga_record() {
-  local rf_arg="${1-}" code="${2-}" label="${3-}" reason="${4-}" item="" rf line err
+  local rf_arg="${1-}" code="${2-}" label="${3-}" reason="${4-}" item="" rf line err why
   if [ "$#" -lt 4 ]; then
     echo "$PROG: record: usage: record <runfile> <code> <label> <reason> [--item <item>] | record <runfile> <code> --escalated <trigger> [--item <item>] — nothing recorded" >&2
     return 0
@@ -238,6 +305,7 @@ ga_record() {
     [ "$reason" = "off" ] && return 0   # the off switch: no record, exactly as before the tier
     line="$(_ga_now) auto-escalated $code: $reason${item:+ (item $item)}"
   else
+    why="$(_ga_never_auto "$code" "$label")" && { echo "$PROG: record: refused: never_auto — $code: $why; nothing recorded" >&2; return 0; }
     line="$(_ga_now) auto-answered $code: $label — $reason${item:+ (item $item)}"
   fi
   rf="$(_ga_runfile "$rf_arg")"
