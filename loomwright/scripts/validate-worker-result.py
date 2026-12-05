@@ -137,9 +137,11 @@ Part IQ01) — NOT sourced from any hooks.json prompt string, and UNLIKE rules
       each `{part, result, evidence}` with part in checklist|repro|sweep|
       invariants, result in held|fixed|n/a, evidence a non-empty string, and
       every one of the four parts present at least once (agents/worker.md
-      Step 5 item 5). `failed` and `no_changes: true` blocks are exempt from
-      the requirement (a crashed or read-only worker has no diff to review),
-      but WHEN PRESENT there the entry shape is still checked. Appended LAST,
+      Step 5 item 5). `failed`, `no_changes: true` and `handover` (rule 14)
+      blocks are exempt from the requirement (a crashed or read-only worker
+      has no diff to review; a handing-over worker's diff is reviewed whole by
+      the final worker of the chain), but WHEN PRESENT there the entry shape
+      is still checked. Appended after rules 1-12 (only rule 14 follows it),
       so every older rule's reason still wins on a block that breaks both.
       R4 DISCLOSURE: this is a strengthening the original eight-rule prompt
       never stated — added on purpose, by an owner-decided requirement, with
@@ -150,6 +152,24 @@ Part IQ01) — NOT sourced from any hooks.json prompt string, and UNLIKE rules
       be confused with the fix worker's `self_review:` clause inside
       FIX_RESULT.summary (prompt-contract only, no validator) — same word,
       distinct convention.
+
+ADDITIONAL RULE (14), added post-hoc for the worker handover
+(`.supervisor/requirements/2026-12-03-104207-a-long-running-worker-hands-over-to-a-fresh-one.md`)
+— NOT sourced from any hooks.json prompt string:
+
+  (14) handover — OPTIONAL and ADDITIVE at schema_version 2, presence-gated
+      like rules 9-12. A worker that passes its spawn's `Handover:` tool-call
+      limit with work left writes a progress note and returns `status:
+      partial` with `handover: <note path>` (agents/worker.md Step 4.5); its
+      spawner starts a fresh worker from that note. WHEN PRESENT the block
+      must carry `status: partial` and a non-empty string value (not
+      none/null/n/a/na/-) — any other status, or an empty value, is rejected.
+      A handover block is exempt from rule 13's self_review REQUIREMENT (the
+      final worker's review covers the whole subtask); a present self_review
+      is still shape-checked. Appended LAST, after rule 13, so every older
+      rule's reason still wins on a block that breaks both. The note's
+      existence and location are the SPAWNER's check (it can read the tree;
+      this hook validates the block's shape only).
 
 DELIBERATE NON-ADDITIONS / NARROWINGS (recorded, not accidental):
   * The prompt does NOT constrain WORKER_RESULT.status to an enum, so neither
@@ -283,6 +303,17 @@ REASON_SELF_REVIEW_MISSING = (
 REASON_SELF_REVIEW_SHAPE = "self_review must be " + _SELF_REVIEW_SHAPE
 REASON_SELF_REVIEW_PARTS = (
     "self_review is missing part(s) %s — it must be " + _SELF_REVIEW_SHAPE
+)
+
+REASON_HANDOVER_STATUS = (
+    "handover is set but status is %s — a handover is only valid with "
+    "status: partial (agents/worker.md Step 4.5); omit handover when you did "
+    "not hand over at the limit (rule 14)"
+)
+REASON_HANDOVER_VALUE = (
+    "handover, when present, must be the non-empty path of the progress note "
+    "you wrote (not none/null/n/a/na/-); omit the field when you did not hand "
+    "over (rule 14)"
 )
 
 MISSING_BLOCK = (
@@ -530,9 +561,15 @@ def main():
                     emit(False, REASON_NOT_VERIFIED_SHAPE)
 
     # ── (13) self_review — CONDITIONALLY REQUIRED (completed|partial, not
-    # no_changes: true); shape-checked whenever present. Appended LAST.
+    # no_changes: true, not a rule-14 handover); shape-checked whenever present.
+    # has_handover is read here because it exempts the requirement; rule 14
+    # itself (below) still decides whether the handover is valid, so a
+    # handover on the wrong status is blocked there, never let through here.
+    has_handover = present(fields, "handover")
     self_review_required = (
-        schema_version >= 2 and status in ("completed", "partial") and not no_changes
+        schema_version >= 2
+        and status in ("completed", "partial")
+        and not no_changes and not has_handover
     )
     if self_review_required and not present(fields, "self_review"):
         emit(False, REASON_SELF_REVIEW_MISSING % status)
@@ -557,6 +594,16 @@ def main():
         missing_parts = [p for p in SELF_REVIEW_PARTS if p not in seen_parts]
         if self_review_required and missing_parts:
             emit(False, REASON_SELF_REVIEW_PARTS % ", ".join(missing_parts))
+
+    # ── (14) handover — OPTIONAL, ADDITIVE, schema_version stays 2 ───────────
+    # PRESENCE-GATED like rules 9-12; appended after rule 13. Only a `partial`
+    # block may hand over, and the value must name the progress note.
+    if has_handover and status != "partial":
+        emit(False, REASON_HANDOVER_STATUS % (status or "empty"))
+    if has_handover:
+        handover = fields.get("handover")
+        if not isinstance(handover, str) or is_empty_scalar(handover):
+            emit(False, REASON_HANDOVER_VALUE)
 
     emit(True)
 

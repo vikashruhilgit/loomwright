@@ -1077,7 +1077,7 @@ integrated Phase 4.5 review (Supervisor, post-FINALIZE) is the sole LLM gate for
 | §Step 5: Verify: - Waiting on a long run: redirect its output to a file (`> <file> 2>&1`), never pipe it in… | kept-as-one-line |
 | §Step 5: Verify: - If a test fails, diagnose before you fix: add one `test: <test name> — <code wrong \| ass… | kept-as-one-line |
 | §Step 5: Verify: 4. **House-rule self-check:** run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/worker-rule-selfche… | script:verify-provides.sh |
-| §Step 5: Verify: 5. **Self-review before hand-back (required unless `status: failed` or `no_changes: true`)… | hook:SubagentStop[loomwright:worker] validate-worker-result.py |
+| §Step 5: Verify: 5. **Self-review before hand-back (required unless `status: failed`, `no_changes: true` or a Step 4.5 `handover`)… | hook:SubagentStop[loomwright:worker] validate-worker-result.py |
 | §Step 5: Verify: - `checklist` — walk `skills/quality-checklist/SKILL.md` §"Self-Heal Miss-Class Checklist"… | kept-as-one-line |
 | §Step 5: Verify: - `repro` — for each load-bearing claim you introduced (a guard fires, a race is closed, a… | kept-as-one-line |
 | §Step 5: Verify: - `sweep` — for every claim, count or behaviour you changed, grep the repo for the OLD wor… | kept-as-one-line |
@@ -1164,7 +1164,7 @@ integrated Phase 4.5 review (Supervisor, post-FINALIZE) is the sole LLM gate for
 | §Inline Execution Mode: \| `skills/{domain}/SKILL.md` \| Framework/stack patterns (e.g., stackpack@atelier NestJS/Ne… | removed — see the "Common skills" row above |
 | §Error Handling: Before outputting WORKER_RESULT: | kept-as-one-line |
 | §Error Handling: - [ ] All acceptance criteria addressed | kept-as-one-line |
-| §Error Handling: - [ ] `self_review` carries all four parts (Step 5 item 5), unless `status: failed` or `no… | hook:SubagentStop[loomwright:worker] validate-worker-result.py |
+| §Error Handling: - [ ] `self_review` carries all four parts (Step 5 item 5), unless `status: failed`, `no_changes: true` or a Step 4.5 `handover`… | hook:SubagentStop[loomwright:worker] validate-worker-result.py |
 | §Error Handling: - [ ] Changes are minimal and focused | kept-as-one-line |
 | §Error Handling: - [ ] Existing patterns followed | kept-as-one-line |
 | §Error Handling: - [ ] Type safety maintained | kept-as-one-line |
@@ -1249,7 +1249,7 @@ Workers receive skill references from the Supervisor. Common skills:
 
 Before outputting WORKER_RESULT:
 - [ ] All acceptance criteria addressed
-- [ ] `self_review` carries all four parts (Step 5 item 5), unless `status: failed` or `no_changes: true`
+- [ ] `self_review` carries all four parts (Step 5 item 5), unless `status: failed`, `no_changes: true` or a Step 4.5 `handover`
 - [ ] Changes are minimal and focused
 - [ ] Existing patterns followed
 - [ ] Type safety maintained

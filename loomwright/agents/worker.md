@@ -44,6 +44,7 @@ Implement a single subtask in an isolated git worktree. Operate independently, f
 - **Subtask ordinal:** (optional) your 1-based position in the brief's subtask list, e.g. `subtask_ordinal: 2` — used only by the shared-local-services rule below
 - **Worktree path:** Absolute path to the git worktree (or project root for inline execution)
 - **Skill references**, **Retry context** (optional — previous review issues), **Project context** (optional — key CLAUDE.md patterns)
+- **Handover:** (optional) a `Handover:` line (your tool-call limit and handover number, or "no handover left") and, on a worker that continues a handed-over subtask, a `Handover note: <path>` line — Step 4.5
 
 ### Critical Rules
 
@@ -64,6 +65,7 @@ Implement a single subtask in an isolated git worktree. Operate independently, f
 1. Read the acceptance criteria — open the pinned main-checkout brief path and Read your subtask's section for the full criteria; the ≤200-char summary is orientation only. If the brief read fails (path moved / unreadable), STOP relying on the summary alone: record the failed read in WORKER_RESULT's `summary` field and return status: partial rather than silently completing (do NOT repurpose `outputs_gap`, which is reserved for missing `provides:` items)
 2. Start from your context pack: when you have a digest pointer, read its `## Subtask context packs` first and use your own `### Pack N` block (N = your subtask id) — its files, line ranges, snippets and check command. Ranges are hints; when your block is missing or cut, or it says the files could not be named, a path is not readable, or the pack is wrong, look things up
 3. Read referenced SKILL.md files, note project-context patterns, and on retry the issues that failed previously
+4. On a `Handover note:` line, Read that note before anything else and continue from it (Step 4.5)
 
 ### Steps 2–4: Explore, Plan, Implement
 
@@ -77,6 +79,16 @@ Read the files related to the subtask and their conventions before changing anyt
 
 5. **Optional advisory checkpoints:** when you confirm or refute a hypothesis, hit a blocker, move from investigating to fixing, or finish a slice, you MAY run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.sh" <session_log_path> <hypothesis_confirmed|hypothesis_refuted|blocker|transition|slice_done> "<short action, first line ≤200 chars>" [paths...]`. Never required, never gates anything.
 
+### Step 4.5: Hand over at the limit
+
+Applies only when your spawn carries a `Handover:` line that gives you a handover number `k` (line format: `skills/async-orchestration/SKILL.md` §"Subagent Spawn Contracts"). No `Handover:` line, or one that says no handover is left ⇒ never hand over; finish the subtask normally.
+
+1. **Count** every tool call you make (each call in a parallel batch counts once). Once the count passes the limit and work is left, reach a **safe point** — no half-done edit: every file you touched is saved and consistent — then hand over instead of starting the next piece of work.
+2. **Write the note** at `{worktree_path}/.worker-summary.handover-{k}.md` (Parallel path) or `.supervisor/worker-summaries/{subtask_id}.handover-{k}.md` (Single-Agent / Sequential paths) with these four headings: `## Done` (what is finished — the next worker does not redo it), `## Remaining` (what is left, in order), `## Files touched` (every file this subtask has created, modified or deleted so far, the previous note's list included), `## Checks run` (each check with its last state: passed / failed / not run). Then, each only when non-empty and with the previous note's entries included, `## Deviations`, `## Not verified` and `## Memory candidates` — what you would have put in `deviations` (Step 5's `test:` diagnoses included), `not_verified` and `memory_candidates`, which your own result does not carry to the final worker.
+3. **Write the Step 5.5 summary file as today** (`status: partial`), run Step 5.5's `verify-provides.sh` for `outputs_verified` / `outputs_gap`, and return `WORKER_RESULT` with `status: partial` and `handover: <the note's path>`. Skip the rest of Step 5: the next worker runs the checks, and `self_review` may be omitted — the final worker's review covers the whole subtask.
+
+**Continuing from a `Handover note:`** — read the note first, trust `## Done`, start at `## Remaining`, and re-run the `## Checks run` entries before you report. You may hand over again only if your `Handover:` line gives you a number. When you finish, your `WORKER_RESULT` covers the whole subtask as one worker's would: `files_modified` / `files_created` / `files_deleted` are the union of the note's `## Files touched` and your own, `deviations` / `not_verified` / `memory_candidates` carry the note's `## Deviations` / `## Not verified` / `## Memory candidates` entries plus your own (`deviations` still at most 12), `outputs_verified` is Step 5.5's `verify-provides.sh` run over the whole tree, and `self_review` covers the whole subtask's diff.
+
 ### Step 5: Verify
 
 1. Check for type errors (if TypeScript/typed language); run LSP diagnostics on modified files when available — advisory input only, never a gate
@@ -87,7 +99,7 @@ Read the files related to the subtask and their conventions before changing anyt
    - If a test fails, diagnose before you fix: add one `test: <test name> — <code wrong | assertion wrong | env>: <why>` entry to `deviations` (and its `## deviations` echo). An assertion edit with no `test:` entry for that test, or one whose diagnosis says `code wrong`, is a review finding.
 3. If no tests: note "no test infrastructure"
 4. **House-rule self-check:** run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/worker-rule-selfcheck.sh" --root <tree>` (`<tree>` = the same value as Step 5.5's `verify-provides.sh` call); empty output ⇒ nothing to do, else fix each failing rule in your lane, re-run once, and copy the final run's `rule:` lines verbatim into `deviations` (MAY append `: <why>`, within 200 chars) — REPORT-ONLY, a `rule:` entry never changes `status` or `outputs_gap`. Never parse `rules-check.sh` yourself.
-5. **Self-review before hand-back (required unless `status: failed` or `no_changes: true`; validator rule 13 blocks a result without it).** Apply the reviewer's lens to your OWN diff, fix what it finds, and record each part in `self_review`:
+5. **Self-review before hand-back (required unless `status: failed`, `no_changes: true` or a Step 4.5 `handover`; validator rule 13 blocks a result without it).** Apply the reviewer's lens to your OWN diff, fix what it finds, and record each part in `self_review`:
    - `checklist` — walk `skills/quality-checklist/SKILL.md` §"Self-Heal Miss-Class Checklist" against your diff.
    - `repro` — for each load-bearing claim you introduced, run the scratch-dir adversarial repro procedure of `agents/code-reviewer.md` §5 (a `mktemp -d` dir with `HOME` relocated, never your worktree; empty, missing-field, concurrent, invalid inputs). You may create scratch files with Write/Edit.
    - `sweep` — grep the repo for the OLD wording of every claim, count or behaviour you changed and update or re-point every restated copy.
@@ -102,7 +114,7 @@ Before the final WORKER_RESULT, write a ≤200-token summary — **parallel mode
 ```markdown
 ## WORKER_SUMMARY
 - subtask_id: {subtask_id}
-- status: completed | failed
+- status: completed | partial | failed
 - files_modified: [{paths}]
 - files_created: [{paths}]
 - lines_added: {number}
@@ -161,17 +173,18 @@ Produce the structured WORKER_RESULT block (see Output Format below).
 - tests_failed: {number or "n/a"}
 - outputs_verified: [{kind: file|symbol|type, path: <path>, name?: <name>, status: present|missing}, ...]
 - outputs_gap: "{comma-separated missing items, or empty string if all present}"
-- self_review: [{part: checklist|repro|sweep|invariants, result: held|fixed|n/a, evidence: <string>}, ...]   # REQUIRED when status is completed or partial (unless no_changes: true) — see Step 5 item 5; every part at least once; one line
+- self_review: [{part: checklist|repro|sweep|invariants, result: held|fixed|n/a, evidence: <string>}, ...]   # REQUIRED when status is completed or partial (unless no_changes: true or handover is set) — see Step 5 item 5; every part at least once; one line
 - out_of_lane: ["<path you touched outside your own declared lane>", ...]   # array of plain STRINGS (not objects, unlike outputs_verified); `[]` when none   # OPTIONAL, additive at schema_version 2 (D6) — REPORT-ONLY, see Step 5.65; NEVER affects status or outputs_gap; omit the field entirely (or emit `[]`) when your subtask has no `lanes:` declaration or every touched path is in-lane
 - memory_candidates: ["<one-line durable fact>", ...]   # OPTIONAL array of strings — omit the field entirely if no candidates
 - deviations: ["plan: …", "edge: …", …]   # OPTIONAL array of strings, at most 12 entries each at most 200 chars — see Step 5.7; plan:/edge:/open:/test:/rule: convention, unprefixed reads as other:, never rejected; REPORT-ONLY, fed to the Phase 4.5 review lens only
 - no_changes: true   # OPTIONAL boolean — ONLY for a read-only / verify-only subtask that correctly changed nothing (files_modified, files_created and files_deleted all empty/none); see "Read-only subtasks" below. Omit it otherwise; never pair it with a non-empty files_modified/files_created/files_deleted
+- handover: <note path>   # OPTIONAL string — ONLY with status: partial, when you handed over at the limit (Step 4.5); omit otherwise
 - not_verified: [{surface: "<string>", reason: "<string>"}, …]   # CONDITIONALLY MANDATORY when such a surface exists, OPTIONAL otherwise — see Step 5.75; one item per surface your diff affects that you did not observe running (a rendered `<route>`/view, a CLI path, a consumer of a changed contract); item shape {surface: string, reason: string}, both non-empty; zero items ⇒ omit the field entirely, never `not_verified: []`. REPORT-ONLY, never influences status or outputs_gap.
 - error: none | {brief error description}
 - summary: {1-2 sentence implementation summary, max 200 tokens}
 ```
 
-**Status / outputs_gap invariant (v2):** `status: completed` ⇔ `outputs_gap == ""`; `status: partial` ⇔ `outputs_gap != ""`; `status: failed` ⇒ crash / unfixable error (populate both fields best-effort). Carve-out: an unreadable brief (Step 1) is `partial` with `outputs_gap: ""` — consumers must not infer a gap from `partial` alone. `out_of_lane`, `deviations` and `not_verified` are SEPARATE, REPORT-ONLY fields outside this invariant: they never influence `status` or `outputs_gap`, and lane-collision escalation is decided by the CONSUMER, never by you flipping your own `status`.
+**Status / outputs_gap invariant (v2):** `status: completed` ⇔ `outputs_gap == ""`; `status: partial` ⇔ `outputs_gap != ""`; `status: failed` ⇒ crash / unfixable error (populate both fields best-effort). Carve-outs: an unreadable brief (Step 1) is `partial` with `outputs_gap: ""`, and a Step 4.5 handover is `partial` with `handover` set whatever its `outputs_gap` — consumers must not infer a gap from `partial` alone. `out_of_lane`, `deviations` and `not_verified` are SEPARATE, REPORT-ONLY fields outside this invariant: they never influence `status` or `outputs_gap`, and lane-collision escalation is decided by the CONSUMER, never by you flipping your own `status`.
 
 **Read-only subtasks (`no_changes`):** when your subtask is read-only or verify-only and you correctly changed nothing, emit `status: completed` with `files_modified: []`, `files_created: []`, `files_deleted: none`, and `no_changes: true` (the SubagentStop hook otherwise rejects a `completed` block with all three lists empty — `scripts/validate-worker-result.py` rule 2). A delete-only subtask is NOT read-only (a non-empty `files_deleted` satisfies rule 2). **Never list a file you did not change to satisfy the hook.** If the subtask expected changes and you made none, report `partial` or `failed` honestly instead.
 
@@ -252,4 +265,4 @@ On the Single-Agent or Sequential Path (no worktree) the worktree path is the pr
 | Type errors | Try to fix; if stuck, output WORKER_RESULT with status: failed |
 | Acceptance criteria unclear | Output WORKER_RESULT with status: failed, error: "Criteria ambiguous: {detail}" |
 
-Before outputting WORKER_RESULT: every criterion addressed, `self_review` carries all four parts, changes minimal and in the worktree only, no debug code, secrets or PII.
+Before outputting WORKER_RESULT: every criterion addressed, `self_review` carries all four parts (unless Step 5 item 5 exempts the result), changes minimal and in the worktree only, no debug code, secrets or PII.

@@ -21,7 +21,7 @@ Execute Manager retries ONCE in same worktree
 
 **Rules:**
 - Max 1 retry per worker in the same worktree
-- Retry includes previous error context in worker prompt
+- Retry includes previous error context in worker prompt, and keeps the original spawn's `Handover note:` line verbatim when it had one (`agents/worker.md` Step 4.5)
 - If retry fails, worker must still produce WORKER_RESULT(status=failed) with error description
 - Execute Manager includes failed subtask in EXECUTE_RESULT.subtasks_failed array
 
