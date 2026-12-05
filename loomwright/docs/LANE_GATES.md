@@ -24,7 +24,7 @@ Every question the engine (`/automate`, `/autonomous`, and the Launch Pad, Super
 - `never_auto` — the code, or a label of its catalog row, matches the exclusion `loomwright/scripts/gate-auto.sh` holds itself (named codes, code tokens, and label words), checked before the catalog's policy. `record` refuses an excluded `auto-answered` line, writing nothing, and still appends an `auto-escalated` line.
 - `not_auto` — the code's catalog policy is not `auto`. `allowed` and `human-only` codes are never answered by this helper.
 - `label` — the offered labels, `(Recommended)` stripped, are not exactly the row's labels or its non-`?` core; or `--recommended` names a label other than the `!` label; or the row has no `!` label.
-- `destructive` — `--destructive`, or the row's single `!` label matches a destructive word held in `loomwright/scripts/gate-auto.sh`: the answer would delete, discard, merge or push.
+- `destructive` — `--destructive`, or the row's single `!` label matches a destructive word held in `loomwright/scripts/gate-auto.sh`: the answer would delete, discard, drop, reset or overwrite. A merge or push answer never reaches this check: `never_auto` refuses it first.
 - `severity` — `--max-severity` is `MEDIUM` or higher, or is unparseable; for `LP-SAVE-NOTE` a missing value asks too.
 - `high_risk` — `classify-risk.sh` reports `high_risk: true` **or `null`** over `--risk-paths` (its `--paths` mode) or `--risk-diff` (its refs mode). No risk flag ⇒ no risk read.
 
