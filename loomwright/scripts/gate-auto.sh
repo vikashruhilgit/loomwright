@@ -73,7 +73,7 @@
 #         record 0 always · list 0 always.
 # Needs:  jq (absent ⇒ decide prints `ask jq_missing`); bash 3.2-safe.
 # Seams:  none — lane-policy.sh, classify-risk.sh and automate-helpers.sh always run from GA_DIR (siblings only).
-# Tests:  test-lane-policy.sh, group (ga).
+# Tests:  test-lane-policy.sh, groups (ga) and (gx).
 
 set -uo pipefail   # NO `set -e`: every failure path is an explicit `ask` (decide) or a reported no-op.
 
