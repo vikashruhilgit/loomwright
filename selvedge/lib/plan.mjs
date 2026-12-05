@@ -5,6 +5,10 @@
 //   selvedge plan --validate <plan.json> [--criteria <criteria.json>] [--base <ref>]
 //   selvedge plan --freeze <run-dir> [--base <ref>]        validate, stamp plan_revision, hash
 //
+// A freeze records where its selvedge.json came from as `config_source` (plan-runs.mjs): with
+// --base, the ref and the commit it resolved to (resolved before anything is created); without it,
+// the working tree. `selvedge run` reads its config from that source.
+//
 // A run folder is `<repo root>/.selvedge/runs/<run-id>/` (plan-runs.mjs lists its files). The bare
 // form creates one, writes planner-input.json (the TESTABLE criteria only: a vague one never reaches
 // the planner; env_names, the auth.env names a {{NAME}} may use), runs the planner (plan-planner.mjs: SELVEDGE_PLANNER, else `claude -p`), lists every
@@ -36,7 +40,7 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EnvError, REASONS, UsageError, isMain, loadConfig, parseCliArgs, repoRoot } from './env-config.mjs';
+import { EnvError, REASONS, UsageError, configSourceRecord, isMain, loadConfig, parseCliArgs, repoRoot } from './env-config.mjs';
 import { classifyTestability, criteriaSha256, readCriteriaFile } from './criteria.mjs';
 import { PLAN_SCHEMA_VERSION, PLAN_SCOPE, PLAN_TARGETS, problemLine, validatePlan } from './plan-validate.mjs';
 import { RUN_FILES, assertNotFrozen, freezeRun, initRun, prettyJson } from './plan-runs.mjs';
@@ -176,7 +180,8 @@ export function setAsideInvalid(plan, problems, criteria = []) {
 }
 
 // Lint, then freeze. The lint runs before anything is hashed; an invalid plan throws PlanInvalid.
-function freezeChecked({ root, runDir, plan, criteria, config, env }) {
+// `configSource` is where `config` came from (configSourceRecord), recorded for `run` to read.
+function freezeChecked({ root, runDir, plan, criteria, config, configSource, env }) {
   const problems = validatePlan(plan, { criteria, config });
   if (problems.length) throw new PlanInvalid(problems, path.join(runDir, RUN_FILES.plan));
   return freezeRun({
@@ -185,6 +190,7 @@ function freezeChecked({ root, runDir, plan, criteria, config, env }) {
     plan,
     criteriaSha256: criteriaSha256(criteria.criteria),
     plannerTokenBudget: plannerTokenBudget(env),
+    configSource,
   });
 }
 
@@ -233,10 +239,12 @@ function cmdFreeze(args, env) {
   assertNotFrozen(runDir); // before anything is read: a frozen folder is never written again
   plannerTokenBudget(env);
   const criteria = readCriteriaFile(path.join(runDir, RUN_FILES.criteria));
+  // the commit --base names, resolved once; `run` reads that commit's selvedge.json, never the ref's
+  const configSource = configSourceRecord(flags.base);
   const { config, root } = loadConfig({ base: flags.base });
   const read = readPlan(path.join(runDir, RUN_FILES.plan));
   if (read.problems) throw new PlanInvalid(read.problems, path.join(runDir, RUN_FILES.plan));
-  reportFreeze(runDir, freezeChecked({ root, runDir, plan: read.plan, criteria, config, env }));
+  reportFreeze(runDir, freezeChecked({ root, runDir, plan: read.plan, criteria, config, configSource, env }));
   return 0;
 }
 
@@ -246,6 +254,8 @@ function cmdPlan(args, env) {
   const criteriaFile = positional[0];
   // Everything that can refuse the call is checked before a folder exists.
   const criteria = readCriteriaFile(criteriaFile);
+  // the commit --base names, resolved once; `run` reads that commit's selvedge.json, never the ref's
+  const configSource = configSourceRecord(flags.base);
   const { config, root, source } = loadConfig({ base: flags.base });
   const snapshots = snapshotBudget(env);
   const tokenBudget = plannerTokenBudget(env);
@@ -287,7 +297,7 @@ function cmdPlan(args, env) {
     const aside = setAsideInvalid(plan, problems, criteria.criteria);
     if (aside) for (const p of problems) process.stderr.write(`${problemLine(p)}\n`);
     // the set-aside lines only once the rest froze: a freeze that still fails says nothing froze
-    const rec = freezeChecked({ root, runDir, plan, criteria, config, env });
+    const rec = freezeChecked({ root, runDir, plan, criteria, config, configSource, env });
     if (aside) for (const a of aside.setAside) err(`${a.id}: set aside under not_planned (${a.reason}); the other criteria froze`);
     reportFreeze(runDir, rec);
     return 0;

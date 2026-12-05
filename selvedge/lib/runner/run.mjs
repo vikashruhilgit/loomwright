@@ -1,5 +1,6 @@
-// runner/run.mjs — `selvedge run [--trace] [--non-interactive] <run-dir>` and `selvedge run --replay
-// <frozen-run-dir> [--trace] [--non-interactive]`, run by selvedge/bin/selvedge.
+// runner/run.mjs — `selvedge run [--trace] [--non-interactive] [--base <ref>] <run-dir>` and
+// `selvedge run --replay <frozen-run-dir> [--trace] [--non-interactive] [--base <ref>]`, run by
+// selvedge/bin/selvedge.
 //
 // Executes a frozen run folder's plan.json through the guarded browser. No model is called: every
 // step is a typed plan step (runner/steps.mjs), every evidence line is written by this runner
@@ -14,10 +15,19 @@
 //   plan_modified   the sha256 of plan.json's bytes is not the one plan.sha256 records, or not the
 //                   one the folder's own `event: "freeze"` line in runs.jsonl records (a plan.json
 //                   and plan.sha256 edited together are still plan_modified; so is a folder with no
-//                   freeze line)
-//   a config reason selvedge.json (of the repo that holds the run folder) does not load, or its
-//                   auth.signed_in_check is not one plan-step locator form (a CSS or XPath locator
-//                   is config_schema_violation: validateSignedInCheck, auth-state.mjs)
+//                   freeze line), or freeze.json's config_source is not the one that line records
+//                   (deep-equal; both absent agree)
+//   base_mismatch   --base <ref> given, and it does not resolve to the commit the freeze recorded
+//                   (or does not resolve, or the folder records the working tree or no source):
+//                   --base only asserts; the recorded source always wins
+//   a config reason the selvedge.json the freeze recorded (config_source, env-config.mjs
+//                   loadRecordedConfig) does not load, or its auth.signed_in_check is not one
+//                   plan-step locator form (a CSS or XPath locator is config_schema_violation:
+//                   validateSignedInCheck, auth-state.mjs). A recorded base is `<commit>:selvedge.json`
+//                   of the repo that holds the run folder (the commit, never the ref), and anything
+//                   that keeps it from loading is base_config_unreadable; a recorded working tree is
+//                   that repo's working-tree file, as before. A folder that records no source (frozen
+//                   before Selvedge recorded one) reads the working tree, with one stderr line saying so.
 // Then the run claims the folder: run.claim is created exclusively before any hook runs or anything
 // launches, so of two runs started together on one folder exactly one goes on and the other is
 // already_run before it runs a hook. The claim is removed when the run ends, however it ends; a run
@@ -30,10 +40,11 @@
 //                          hook` exits 2; its own reason is taken when it names another)
 // The approved hooks run after the claim and before the first browser launch, reset then seed, each
 // through this CLI's own `selvedge env hook <name>` (so the approval and remote-origin checks stay
-// env.mjs's). A hook that runs and fails is an operation failure: exit 1 and no evidence is written
-// (the claim is removed), so the folder can be run again once the hook is fixed. With a hook run,
-// data_state is managed; with none, unmanaged and plan_time_actions is freeze.json's (what the
-// planner's snapshots did to the app).
+// env.mjs's), with `--base <recorded commit>` when the freeze recorded a base, so the hooks approved
+// and run are the ones of the config the run uses. A hook that runs and fails is an operation
+// failure: exit 1 and no evidence is written (the claim is removed), so the folder can be run again
+// once the hook is fixed. With a hook run, data_state is managed; with none, unmanaged and
+// plan_time_actions is freeze.json's (what the planner's snapshots did to the app).
 // The sign-in check (only when selvedge.json has `auth.signed_in_check` and the plan has a planned
 // criterion; with no `auth` key nothing here changes): after the hooks, before the per-criterion
 // checks, Playwright is resolved (once; the criteria reuse it) and runner/auth-check.mjs checks the
@@ -71,8 +82,9 @@
 // --replay <frozen-run-dir> (replayRun) re-runs a frozen plan unchanged, for regression. Every
 // check above runs against the frozen folder before anything is created, except already_run (a
 // folder that ran is what a replay replays); the freeze-line check there is the frozen run's own
-// line (a replay folder has none: replay the folder it replayed). Then a NEW run folder gets
-// criteria.json, plan.json (the very bytes that were hashed), plan.sha256 and freeze.json copied,
+// line (a replay folder has none: replay the folder it replayed), and the config is the frozen
+// folder's recorded source. Then a NEW run folder gets criteria.json, plan.json and freeze.json
+// (the very bytes that were checked) and plan.sha256,
 // and runs as above with replay_of = the frozen run id (in run_start, verdict.json and the run
 // line), the plan's own plan_revision, planner_tokens 0 and no planner-token budget check (the
 // replay spends none). A replay that writes no evidence (a refusal, a failing hook) leaves no new
@@ -84,9 +96,9 @@
 // Node >= 18, standard library only (Playwright is resolved at run time, never imported here).
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { EnvError, REASONS, UsageError, isMain, isOriginAllowed, loadConfig, parseCliArgs, repoRoot } from '../env-config.mjs';
+import { CONFIG_FILE, EnvError, REASONS, UsageError, isMain, isOriginAllowed, loadConfig, loadRecordedConfig, parseCliArgs, recordedCommit, repoRoot, resolveCommit } from '../env-config.mjs';
 import { authEnvValues, authStatePath, hasState, stateFileProblem, validateSignedInCheck } from '../auth-state.mjs';
 import { PLANNER_TOKEN_BUDGET_ENV } from '../plan-planner.mjs';
 import { FREEZE_EVENT, RUN_FILES, initRun, readRunsLog, runsLogPath } from '../plan-runs.mjs';
@@ -113,13 +125,19 @@ export const RUN_CLAIM_FILE = 'run.claim';
 
 const BLOCKED_LINE = /^BLOCKED ([a-z_]+)$/m;
 
-const USAGE = `Usage: selvedge run [--trace] [--non-interactive] <run-dir>
-       selvedge run --replay <frozen-run-dir> [--trace] [--non-interactive]
+const USAGE = `Usage: selvedge run [--trace] [--non-interactive] [--base <ref>] <run-dir>
+       selvedge run --replay <frozen-run-dir> [--trace] [--non-interactive] [--base <ref>]
 
 Execute a frozen run folder's plan.json in the guarded browser (no model is called), write
 <run-dir>/evidence.jsonl, screenshots/<criterion-id>.png and verdict.json, and append one line to
 .selvedge/runs.jsonl. A folder runs once (already_run); a plan.json whose sha256 is not plan.sha256's
 is refused (plan_modified).
+
+selvedge.json (origins, hooks, auth) is read from the source the plan was frozen against, recorded
+as config_source in freeze.json: with \`plan --base <ref>\`, the commit that ref named at freeze
+(git show <commit>:selvedge.json, never the ref again, never the working tree); without --base, the
+working tree. A folder that records no source reads the working tree and says so on stderr. A
+recorded base that cannot be read is base_config_unreadable.
 
   --replay <frozen-run-dir>  run the frozen plan again, byte for byte, in a NEW run folder
                              (replay_of = the frozen run id); also refused (plan_modified) when the
@@ -129,6 +147,9 @@ is refused (plan_modified).
                              that cannot be redacted is dropped)
   --non-interactive          never wait for a sign-in: a failed auth.signed_in_check makes every
                              criterion BLOCKED needs_auth at once (also when stdin is not a terminal)
+  --base <ref>               an assertion only: <ref> must resolve to the commit the plan was frozen
+                             against, else base_mismatch and nothing runs. The recorded source
+                             always wins; --base never chooses the config
 
 With "auth.signed_in_check" in selvedge.json the sign-in is checked once, before the first criterion,
 with the session \`selvedge auth setup\` stored; on a terminal a failed check asks you to sign in
@@ -143,7 +164,7 @@ stdout: one line per criterion, \`<VERDICT> [<reason>] <criterion-id>\`, then
 \`verdict <VERDICT> <path to verdict.json>\`.
 
 Exit codes (precedence when several apply): 1 any FAIL, else 2 any BLOCKED (or a usage error:
-not_frozen, already_run, plan_modified), else 3 any NOT_VERIFIABLE, else 0.`;
+not_frozen, already_run, plan_modified, base_mismatch), else 3 any NOT_VERIFIABLE, else 0.`;
 
 function err(line) {
   process.stderr.write(`selvedge run: ${line}\n`);
@@ -180,7 +201,7 @@ function runOptions(env) {
   };
 }
 
-// The frozen folder's plan, checked: { plan, planBytes, planSha256, freeze }. Throws EnvError
+// The frozen folder's plan, checked: { plan, planBytes, planSha256, freeze, freezeBytes }. Throws EnvError
 // not_frozen, already_run, plan_modified or plan_invalid (the header's order). With `replay`, a
 // folder that already ran is not refused (it is the one being replayed).
 export function readFrozenRun(runDir, { replay = false } = {}) {
@@ -221,17 +242,32 @@ export function readFrozenRun(runDir, { replay = false } = {}) {
     throw new EnvError(REASONS.plan_invalid, `${planFile} is not a plan (steps_by_criterion of {steps: [...]})`);
   }
   let freeze;
+  let freezeBytes;
   try {
-    freeze = JSON.parse(readFileSync(path.join(runDir, RUN_FILES.freeze), 'utf8'));
+    freezeBytes = readFileSync(path.join(runDir, RUN_FILES.freeze));
+    freeze = JSON.parse(freezeBytes.toString('utf8'));
   } catch (e) {
     throw new EnvError(REASONS.not_frozen, `${path.join(runDir, RUN_FILES.freeze)} cannot be read (${e && e.code ? e.code : firstLine(e)}): the freeze record is missing`);
   }
   if (!isPlainObject(freeze)) throw new EnvError(REASONS.not_frozen, `${path.join(runDir, RUN_FILES.freeze)} is not a freeze record`);
-  return { plan, planBytes: bytes, planSha256: have, freeze };
+  return { plan, planBytes: bytes, planSha256: have, freeze, freezeBytes };
+}
+
+// The same JSON value, whatever the key order (undefined only equals undefined).
+function sameJson(a, b) {
+  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => sameJson(v, b[i]));
+  if (isPlainObject(a) || isPlainObject(b)) {
+    if (!isPlainObject(a) || !isPlainObject(b)) return false;
+    const ka = Object.keys(a).sort();
+    const kb = Object.keys(b).sort();
+    return sameJson(ka, kb) && ka.every((k) => sameJson(a[k], b[k]));
+  }
+  return a === b;
 }
 
 // Throws plan_modified unless runs.jsonl (at `root`) holds the `event: "freeze"` line of run `runId`
-// and every such line records `planSha256` (the sha256 of plan.json's bytes as read now).
+// and every such line records `planSha256` (the sha256 of plan.json's bytes as read now) and the
+// config_source freeze.json records (both absent agree: a folder frozen before it was recorded).
 export function assertFreezeLine(root, runId, planSha256, freeze) {
   const lines = readRunsLog(root).entries.filter((e) => e.event === FREEZE_EVENT && e.run_id === runId);
   if (!lines.length) {
@@ -242,6 +278,41 @@ export function assertFreezeLine(root, runId, planSha256, freeze) {
   if (bad) {
     throw new EnvError(REASONS.plan_modified, `plan.json has sha256 ${planSha256}, but the freeze line for run ${runId} in ${runsLogPath(root)} records ${bad.plan_sha256}: the frozen plan was edited; nothing was run`);
   }
+  const other = lines.find((l) => !sameJson(l.config_source, freeze.config_source));
+  if (other) {
+    const show = (v) => (v === undefined ? 'none' : JSON.stringify(v));
+    throw new EnvError(REASONS.plan_modified, `${RUN_FILES.freeze} records config_source ${show(freeze.config_source)}, but the freeze line for run ${runId} in ${runsLogPath(root)} records ${show(other.config_source)}: the freeze record was edited; nothing was run`);
+  }
+}
+
+// run --base <ref>: an assertion only. Throws base_mismatch unless <ref> resolves (in the repo at
+// `root`) to the commit `source` (a folder's config_source) records; the recorded source always wins.
+function assertRecordedBase(root, ref, source, dir) {
+  if (ref === undefined) return;
+  let recorded = null;
+  try {
+    recorded = source === undefined ? null : recordedCommit(source);
+  } catch {
+    recorded = null; // a record run cannot read: --base cannot be shown to match it
+  }
+  if (recorded === null) {
+    const what = source === undefined ? 'no config source (frozen before Selvedge recorded one)' : `config_source ${JSON.stringify(source)}, not a base`;
+    throw new EnvError(REASONS.base_mismatch, `--base ${ref} given, but ${dir} records ${what}: --base only asserts the recorded source, which always wins; nothing was run`);
+  }
+  const commit = resolveCommit(root, ref);
+  if (commit === null) throw new EnvError(REASONS.base_mismatch, `--base ${ref} does not resolve to a commit, so it cannot be the ${recorded} ${dir} was frozen against (${source.ref}); nothing was run`);
+  if (commit !== recorded) throw new EnvError(REASONS.base_mismatch, `--base ${ref} is ${commit}, but ${dir} was frozen against ${source.ref} = ${recorded}; the recorded source always wins; nothing was run`);
+}
+
+// The config a run uses: the source the folder's freeze recorded (loadRecordedConfig), or, for a
+// folder that records none, the working tree with ONE stderr line naming the folder (none when
+// `quiet`: a replay folder's run, whose replayRun already said it). → loadRecordedConfig's result.
+function recordedConfig(dir, freeze, { quiet = false } = {}) {
+  if (freeze.config_source === undefined) {
+    if (!quiet) err(`${dir} records no config source (frozen before Selvedge recorded one): ${CONFIG_FILE} is read from the working tree; re-plan with --base <ref> to pin it`);
+    return { ...loadConfig({ cwd: dir }), base: null };
+  }
+  return loadRecordedConfig({ cwd: dir, source: freeze.config_source });
 }
 
 // The plan's planner tokens from freeze.json (input + output), or null when unreported.
@@ -263,13 +334,14 @@ function claimRun(runDir) {
   return file;
 }
 
-// Runs the approved reset / seed hooks through `selvedge env hook <name>` at the repo root.
+// Runs the approved reset / seed hooks through `selvedge env hook <name>` at the repo root, with
+// `--base <base>` when the config is a recorded base commit (null: the working tree).
 // → { ran: [names], blockedReason: null | reason }. A hook that fails to run throws an Error.
-function runHooks(config, root, env) {
+function runHooks(config, root, env, base) {
   const ran = [];
   for (const name of RUN_HOOKS) {
     if (!Object.prototype.hasOwnProperty.call(config.hooks, name)) continue;
-    const res = spawnSync('bash', [SELVEDGE_BIN, 'env', 'hook', name], { cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    const res = spawnSync('bash', [SELVEDGE_BIN, 'env', 'hook', name, ...(base ? ['--base', base] : [])], { cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     for (const stream of [res.stdout, res.stderr]) {
       for (const l of String(stream || '').split('\n')) if (l.trim() !== '') err(`hook ${name}: ${l}`);
     }
@@ -291,32 +363,35 @@ function refusedGoto(config, steps) {
   return bad ? { type: bad.type, url: bad.url } : null;
 }
 
-// runPlan(runDir, { env, started, replayOf, trace, interactive }) → Promise<exit code>. Writes the CLI's stdout /
+// runPlan(runDir, { env, started, replayOf, trace, interactive, base }) → Promise<exit code>. Writes the CLI's stdout /
 // stderr itself; `started` (ms) is when the run began, what SELVEDGE_RUN_BUDGET_MS counts from;
 // `replayOf` is the frozen run id a replay folder copies (replayRun), null otherwise.
 // `interactive` is true only when someone can answer the sign-in prompt (cmdRun: stdin is a terminal
-// and no --non-interactive).
-export async function runPlan(runDir, { env = process.env, started = Date.now(), replayOf = null, trace = false, interactive = false } = {}) {
+// and no --non-interactive). `base` is run's --base <ref>, an assertion on the recorded source.
+export async function runPlan(runDir, { env = process.env, started = Date.now(), replayOf = null, trace = false, interactive = false, base = undefined } = {}) {
   const { entry, runBudgetMs, stepTimeoutMs, tokenBudget } = runOptions(env);
 
   const { plan, planSha256, freeze } = readFrozenRun(runDir);
   const runId = path.basename(path.resolve(runDir));
-  // a first run checks its own freeze line, as a replay checks the frozen run's (a replay folder has
-  // none of its own; replayRun checked the one it copies)
-  if (replayOf === null) assertFreezeLine(repoRoot(runDir) || runDir, runId, planSha256, freeze);
-  // selvedge.json of the repo that holds the run folder; the same root holds runs.jsonl.
-  const { config, root } = loadConfig({ cwd: runDir });
+  const logRoot = repoRoot(runDir) || runDir;
+  // a first run checks its own freeze line (plan hash and config_source), as a replay checks the
+  // frozen run's (a replay folder has none of its own; replayRun checked the one it copies)
+  if (replayOf === null) assertFreezeLine(logRoot, runId, planSha256, freeze);
+  assertRecordedBase(logRoot, base, freeze.config_source, runDir);
+  // the selvedge.json the freeze recorded (config_source), of the repo that holds the run folder; the
+  // same root holds runs.jsonl.
+  const { config, root, base: configBase } = recordedConfig(runDir, freeze, { quiet: replayOf !== null });
   validateSignedInCheck(config); // a CSS / XPath sign-in locator: config_schema_violation, nothing claimed
   const claim = claimRun(runDir);
   try {
-    return await claimedRun({ runDir, env, started, replayOf, trace, interactive, entry, runBudgetMs, stepTimeoutMs, tokenBudget, plan, planSha256, freeze, config, root, runId });
+    return await claimedRun({ runDir, env, started, replayOf, trace, interactive, entry, runBudgetMs, stepTimeoutMs, tokenBudget, plan, planSha256, freeze, config, configBase, root, runId });
   } finally {
     rmSync(claim, { force: true });
   }
 }
 
 // The run proper, with the folder claimed (runPlan).
-async function claimedRun({ runDir, env, started, replayOf, trace, interactive, entry, runBudgetMs, stepTimeoutMs, tokenBudget, plan, planSha256, freeze, config, root, runId }) {
+async function claimedRun({ runDir, env, started, replayOf, trace, interactive, entry, runBudgetMs, stepTimeoutMs, tokenBudget, plan, planSha256, freeze, config, configBase, root, runId }) {
   const planned = Object.entries(plan.steps_by_criterion);
   const notPlanned = Array.isArray(plan.not_planned) ? plan.not_planned.filter((np) => isPlainObject(np) && typeof np.id === 'string') : [];
 
@@ -338,7 +413,7 @@ async function claimedRun({ runDir, env, started, replayOf, trace, interactive, 
   }
   // 2. the hooks, before any browser
   if (blockAll === null) {
-    const hooks = runHooks(config, root, env);
+    const hooks = runHooks(config, root, env, configBase);
     hooksRun = hooks.ran;
     if (hooks.blockedReason) {
       err(`${hooks.blockedReason}: a hook did not run; every criterion is BLOCKED and nothing was launched`);
@@ -467,22 +542,26 @@ async function claimedRun({ runDir, env, started, replayOf, trace, interactive, 
   return result.exitCode;
 }
 
-// replayRun(frozenDir, { env, started, trace, interactive }) → Promise<exit code>: the header's --replay.
-export async function replayRun(frozenDir, { env = process.env, started = Date.now(), trace = false, interactive = false } = {}) {
+// replayRun(frozenDir, { env, started, trace, interactive, base }) → Promise<exit code>: the header's
+// --replay. `base` is --base <ref>, asserted against the frozen folder's recorded source.
+export async function replayRun(frozenDir, { env = process.env, started = Date.now(), trace = false, interactive = false, base = undefined } = {}) {
   runOptions(env); // usage first: a bad value creates nothing
-  const { planBytes, planSha256, freeze } = readFrozenRun(frozenDir, { replay: true });
+  const { planBytes, planSha256, freeze, freezeBytes } = readFrozenRun(frozenDir, { replay: true });
   const frozenId = path.basename(path.resolve(frozenDir));
-  // the root loadConfig({ cwd: frozenDir }) resolves, read before selvedge.json is (the header's order)
-  assertFreezeLine(repoRoot(frozenDir) || frozenDir, frozenId, planSha256, freeze);
+  // the root the recorded config resolves, read before selvedge.json is (the header's order)
+  const logRoot = repoRoot(frozenDir) || frozenDir;
+  assertFreezeLine(logRoot, frozenId, planSha256, freeze);
   const criteriaFile = path.join(frozenDir, RUN_FILES.criteria);
   if (!existsSync(criteriaFile)) throw new EnvError(REASONS.not_frozen, `${frozenDir} holds no ${RUN_FILES.criteria}: not a complete frozen run folder; nothing was created`);
-  const { config, root } = loadConfig({ cwd: frozenDir });
+  assertRecordedBase(logRoot, base, freeze.config_source, frozenDir);
+  const { config, root } = recordedConfig(frozenDir, freeze);
   validateSignedInCheck(config); // before the new folder is created
 
   const { runDir } = initRun({ root, criteriaFile });
   try {
     writeFileSync(path.join(runDir, RUN_FILES.plan), planBytes); // the bytes hashed above, unchanged
-    copyFileSync(path.join(frozenDir, RUN_FILES.freeze), path.join(runDir, RUN_FILES.freeze));
+    // the freeze record checked above (its config_source is what the replay's run reads), unchanged
+    writeFileSync(path.join(runDir, RUN_FILES.freeze), freezeBytes);
     writeFileSync(path.join(runDir, RUN_FILES.planSha), `${planSha256}  ${RUN_FILES.plan}\n`, { flag: 'wx' });
     err(`replay of ${frozenId} in ${runDir}`);
     return await runPlan(runDir, { env, started, replayOf: frozenId, trace, interactive });
@@ -503,18 +582,18 @@ function assertDir(dir) {
 }
 
 function cmdRun(argv, started) {
-  const { flags, positional } = parseCliArgs(argv, { values: ['replay'], booleans: ['trace', 'non-interactive'] });
+  const { flags, positional } = parseCliArgs(argv, { values: ['replay', 'base'], booleans: ['trace', 'non-interactive'] });
   const trace = flags.trace === true;
   // someone can answer the sign-in prompt only on a terminal, and never with --non-interactive
   const interactive = flags['non-interactive'] !== true && process.stdin.isTTY === true;
   if (flags.replay !== undefined) {
     if (positional.length) throw new UsageError(`--replay takes the frozen run folder; no other <run-dir> (got ${positional[0]})`);
     assertDir(flags.replay);
-    return replayRun(flags.replay, { started, trace, interactive });
+    return replayRun(flags.replay, { started, trace, interactive, base: flags.base });
   }
   if (positional.length !== 1) throw new UsageError(positional.length === 0 ? 'a <run-dir> is required' : `one <run-dir> only (got ${positional.length})`);
   assertDir(positional[0]);
-  return runPlan(positional[0], { started, trace, interactive });
+  return runPlan(positional[0], { started, trace, interactive, base: flags.base });
 }
 
 async function main(argv) {

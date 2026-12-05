@@ -462,7 +462,8 @@ selvedge plan --freeze <run-dir> [--base <ref>]       lint, stamp plan_revision,
 
 `--init`, `--freeze` and the bare form print the run folder's path on stdout; the rest goes to
 stderr. `--base <ref>` reads the origin allowlist from `<ref>:selvedge.json`, as
-`env check --base` does.
+`env check --base` does. A freeze records that source as `config_source` (below), with the commit
+the ref named at that moment, and `run` reads `selvedge.json` from exactly that commit.
 
 **The run folder** is `.selvedge/runs/<run-id>/` at the repo root, run id
 `<UTC YYYYMMDDTHHMMSSZ>-<6 hex>`. It holds:
@@ -481,7 +482,10 @@ stderr. `--base <ref>` reads the origin allowlist from `<ref>:selvedge.json`, as
 - `plan.sha256` — `<hex>  plan.json`, the sha256 of plan.json's bytes as written (the same line
   `shasum -a 256 plan.json` prints). Its presence means the folder is frozen.
 - `freeze.json` — `{schema_version, ts, run_id, criteria_sha256, plan_sha256, plan_revision,
-  plan_time_actions, planner_tokens, planner_token_budget}`.
+  plan_time_actions, planner_tokens, planner_token_budget, config_source}`. `config_source` is where
+  the freeze read `selvedge.json`: `{"kind": "base", "ref": "<the --base ref>", "commit": "<the sha
+  it resolved to>"}` with `--base`, else `{"kind": "working_tree"}`. A `--base` ref that names no
+  commit is `base_config_unreadable` and nothing is created.
 
 **Freezing** always runs the lint first: an invalid plan is never hashed (`plan_invalid`, no
 `plan.sha256`). The bare form first sets aside each criterion whose own steps broke the lint: it
@@ -492,8 +496,8 @@ moves to `not_planned` with `criterion_plan_invalid` (NOT_VERIFIABLE), its probl
 (`--init`), and its `plan_revision` is 1 + the `event: "freeze"` lines in `.selvedge/runs.jsonl`
 with the same `criteria_sha256`, so every re-plan is a numbered revision. Each freeze appends one
 line to `.selvedge/runs.jsonl`: `{"event": "freeze", ts, run_id, criteria_sha256, plan_sha256,
-plan_revision, plan_time_actions, planner_tokens}`. The count is read, not locked: the trail is an
-audit record, not a lock.
+plan_revision, plan_time_actions, planner_tokens, config_source}`, `config_source` equal to
+`freeze.json`'s. The count is read, not locked: the trail is an audit record, not a lock.
 
 **Plan-time actions.** The sum of `plan_time_actions` over the folder's `snapshots.jsonl` is
 recorded at freeze as `plan_time_actions` in `freeze.json` and in the `runs.jsonl` freeze line, so
@@ -635,9 +639,9 @@ Plan-lint problems (the codes after `plan_invalid:`):
 ## `run` and `verdict`
 
 ```
-selvedge run [--trace] [--non-interactive] <run-dir>
+selvedge run [--trace] [--non-interactive] [--base <ref>] <run-dir>
                                                   execute a frozen run folder's plan.json
-selvedge run --replay <frozen-run-dir> [--trace] [--non-interactive]
+selvedge run --replay <frozen-run-dir> [--trace] [--non-interactive] [--base <ref>]
                                                   run that frozen plan again, in a new run folder
 selvedge verdict <run-dir>                        re-derive verdict.json from the folder's files
 ```
@@ -649,7 +653,8 @@ Each of these exits 2 before anything is written or launched, in this order: a u
 `not_frozen` (no `plan.sha256`), `already_run` (`evidence.jsonl` or `run.claim` exists),
 `plan_modified` (the sha256 of `plan.json`'s bytes is not the one `plan.sha256` records, or not the
 one the folder's own `event: "freeze"` line in `runs.jsonl` records, so a `plan.json` and
-`plan.sha256` edited together are still refused), then a `selvedge.json` reason (including an
+`plan.sha256` edited together are still refused; or `freeze.json`'s `config_source` is not the one
+that freeze line records), `base_mismatch` (below), then a `selvedge.json` reason (including an
 `auth.signed_in_check` locator that is CSS or XPath: `config_schema_violation`). The run then claims
 the folder by creating `run.claim` exclusively, before any hook runs: of two runs started together
 on one folder, one goes on and the other is `already_run` without running a hook. The claim is
@@ -663,6 +668,30 @@ did to the app) is carried into the verdict. A hook that runs and fails exits 1 
 evidence (the claim is removed), so the folder can run again. With `auth.signed_in_check` set, the
 sign-in is checked once after the hooks and before the first criterion; a failed check makes every
 criterion BLOCKED `needs_auth` (see [`auth` and the sign-in check](#auth-and-the-sign-in-check)).
+
+**Which `selvedge.json` a run reads.** The one the plan was frozen against, as the folder's
+`config_source` records it, never one the branch under test can change between plan and run: the
+origin allowlist, the hooks and `auth` all come from it.
+
+- A plan frozen with `--base <ref>`: `<commit>:selvedge.json`, the commit the ref named at freeze,
+  read with `git show` in the repo that holds the run folder. Never the ref again (a branch that
+  moved since cannot change what runs; the ref is kept for display) and never the working tree. The
+  `reset` / `seed` hooks run as `selvedge env hook <name> --base <commit>`, so the hooks approved
+  and run are that commit's. When the commit is gone (its branch deleted and the commit pruned), or
+  its `selvedge.json` is absent, not JSON or not valid, the run exits 2 `base_config_unreadable`:
+  no hook runs, nothing is claimed and no evidence or verdict is written.
+- A plan frozen without `--base`: the working-tree `selvedge.json`, as before (an origin added there
+  after the freeze is honoured).
+- A folder frozen before Selvedge recorded a source (neither `freeze.json` nor its freeze line has
+  `config_source`): the working tree, as before, and stderr says once that the folder records no
+  config source. Re-plan it with `--base` to pin it.
+
+The freeze covers the record the way it covers the plan's hash: `freeze.json` and the folder's
+freeze line must hold the same `config_source`, else `plan_modified`. Editing both copies together
+defeats that, as it would for the hash. `run --base <ref>` (and `run --replay … --base <ref>`) only
+asserts: `<ref>` must resolve to the recorded commit, else exit 2 `base_mismatch` (also when it
+does not resolve, or the folder records the working tree or no source) before anything is claimed
+or created. The recorded source always wins; `--base` never chooses the config.
 
 Each criterion runs in its own fresh guarded context: no cookie or storage carries from one to the
 next (with a stored sign-in session, each starts from that same saved session). A `goto` or `request` origin `selvedge.json` no longer allows is BLOCKED `host_not_allowed`, a `request` a guard layer refuses while it runs is BLOCKED with that layer's reason (`host_not_allowed`, `remote_mutation_refused`, …), an unset
@@ -740,7 +769,8 @@ above), else `3` any NOT_VERIFIABLE, else `0`. stdout holds one line per criteri
 **`--replay <frozen-run-dir>`** runs a frozen plan again, for regression. Every check above runs
 against the frozen folder first, except `already_run` (a folder that ran is the one being replayed);
 the freeze-line check is that run's own line, so a folder with no freeze line (a replay folder) is
-`plan_modified`: replay the folder it replayed. Only then is a new run folder created, holding byte
+`plan_modified`: replay the folder it replayed. The replay reads the frozen folder's recorded
+`config_source`, as `run` does. Only then is a new run folder created, holding byte
 copies of `criteria.json`, `plan.json`, `plan.sha256` and `freeze.json`, and the plan runs there
 unchanged: `replay_of` (in `run_start`, `verdict.json` and the run line) is the frozen run id,
 `plan_revision` is the plan's own, and `planner_tokens` is 0 (no planner-token budget applies). A
@@ -1055,7 +1085,7 @@ and `verdict.json` records each criterion's reason beside its verdict.
 | `config_absent` | config | no `selvedge.json` at the repo root; run `selvedge env init` |
 | `config_invalid_json` | config | `selvedge.json` is not valid JSON |
 | `config_schema_violation` | config | an unknown key (an `auth`, `signed_in_check` or `comment` key included), an unknown hook name, a value of the wrong type (a `comment.redact` entry that is not a valid regular expression included), an `auth.signed_in_check.url` on an origin `origins` does not list, or a sign-in locator that is not one plan-step locator form (CSS or XPath) |
-| `base_config_unreadable` | config | `--base <ref>` given, but `<ref>:selvedge.json` cannot be read |
+| `base_config_unreadable` | config | `--base <ref>` given, but `<ref>:selvedge.json` cannot be read (or `<ref>` names no commit); or `run` cannot use the base its folder recorded at freeze: the commit is gone, or its `selvedge.json` is absent, not JSON or not valid (nothing runs, no fallback to the working tree) |
 | `approve_requires_tty` | usage | `env approve` was run without an interactive terminal |
 | `read_values_public_repo` | usage | `comment`: the base branch's `selvedge.json` sets `comment.read_values`, but the repo is not `PRIVATE` (or its visibility cannot be read) and `--allow-public-values` was not given; nothing is posted |
 | `comment_requires_yes` | usage | `comment` was run without `--yes` and stdin is not a terminal; nothing is posted |
@@ -1066,7 +1096,8 @@ and `verdict.json` records each criterion's reason beside its verdict.
 | `criteria_invalid` | usage | a `criteria.json` is not valid JSON or does not match its schema (an id that is not its text's hash included) |
 | `criteria_not_found` | usage | no criteria were found in the input, or the `criteria.json` file is missing or empty |
 | `planner_failed` | usage | the planner exited non-zero, wrote no plan, or could not be started |
-| `plan_modified` | usage | the sha256 of a run folder's `plan.json` is not the one it was frozen (or run) with; nothing runs and no verdict is derived |
+| `plan_modified` | usage | the sha256 of a run folder's `plan.json` is not the one it was frozen (or run) with, or its `freeze.json` and freeze line record different `config_source`s; nothing runs and no verdict is derived |
+| `base_mismatch` | usage | `run --base <ref>` (or `run --replay … --base <ref>`): `<ref>` does not resolve to the commit the folder was frozen against (or does not resolve, or the folder records the working tree or no source); nothing is claimed or created, and the recorded source always wins |
 | `already_run` | usage | the run folder already holds `evidence.jsonl`, or `run.claim` (another run of it is under way); a frozen plan runs once, a re-run goes through `--replay` |
 | `not_frozen` | usage | the run folder holds no frozen plan (no `plan.sha256`, or no `plan.json` for `verdict`); freeze it with `selvedge plan --freeze` |
 | `evidence_missing` | usage | `verdict` found no usable `evidence.jsonl` in the run folder: it is absent, or a line is not one of the known evidence line kinds |

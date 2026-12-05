@@ -315,6 +315,89 @@ A.writeApproval({ root, identity: A.repoIdentity(root), sha256: A.hooksSha256(co
 RUN_CWD="$RF" RUN_ENV="$STUB" sel failhook run --replay "$FF"
 check "a replay whose approved reset hook fails: exit 1 and no new run folder is left behind" 'rc === 1 && err.includes("hook reset failed") && NEW === "" && launches() === 0'
 
+echo "-- AC3, AC6, AC8 a replay reads the frozen folder's recorded config source (stub browser)"
+# bfolder <label> <repo> <spec JSON> <ref> [direct] — like `folder`, frozen against <ref>
+# (`plan --freeze --base <ref>`), or with `direct` through freezeRun with configSourceRecord(<ref>)
+# itself, bypassing the plan lint (which refuses a goto <ref>'s selvedge.json does not allow) so the
+# runner's own per-criterion re-check is what is tested. The same helper as test-run.sh's.
+bfolder() {
+  local label="$1" repo="$2" ref="$4" mode="${5:-lint}" dir
+  printf '%s\n' "$3" > "$TMP/spec-$label.json"
+  node -e 'for (const c of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).criteria) console.log("- " + c.text)' "$TMP/spec-$label.json" \
+    | (cd "$repo" && bash "$CLI" criteria from-text) > "$TMP/crit-$label.json" 2>"$TMP/o/crit-$label.err"
+  dir="$(cd "$repo" && bash "$CLI" plan --init "$TMP/crit-$label.json" 2>"$TMP/o/init-$label.err")"
+  [ -d "$dir" ] && node "$TMP/gen.mjs" "$TMP/crit-$label.json" "$TMP/spec-$label.json" "$dir" || return 1
+  if [ "$mode" = direct ]; then
+    (cd "$repo" && BREF="$ref" BDIR="$dir" BCRIT="$TMP/crit-$label.json" node --input-type=module -e "
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+const L = (m) => import(pathToFileURL(process.env.SELVEDGE_LIB + '/' + m).href);
+const [P, E, C] = await Promise.all([L('plan-runs.mjs'), L('env-config.mjs'), L('criteria.mjs')]);
+const crit = JSON.parse(readFileSync(process.env.BCRIT, 'utf8'));
+const plan = JSON.parse(readFileSync(process.env.BDIR + '/plan.json', 'utf8'));
+P.freezeRun({ root: E.repoRoot(), runDir: process.env.BDIR, plan, criteriaSha256: C.criteriaSha256(crit.criteria), configSource: E.configSourceRecord(process.env.BREF || undefined) });" 2>"$TMP/o/freeze-$label.err") || return 1
+  else
+    (cd "$repo" && bash "$CLI" plan --freeze "$dir" --base "$ref" >/dev/null 2>"$TMP/o/freeze-$label.err") || return 1
+  fi
+  printf '%s' "$dir"
+}
+gitc() { git -C "$1" -c user.name=t -c user.email=t@example.invalid "${@:2}"; }
+ADDED="http://localhost:1"
+# RM: main allows only the fixture app and has a reset hook writing `base-reset`; the working tree
+# adds an origin and a reset hook writing `wt-reset`. Only main's hooks are approved.
+RM="$TMP/repo-main"; newrepo "$RM"; git -C "$RM" symbolic-ref HEAD refs/heads/main
+printf '{"schema_version":1,"origins":["%s"],"hooks":{"reset":"echo base-reset >> \\"$STUB_PW_LOG\\""}}\n' "$AURL" > "$RM/selvedge.json"
+gitc "$RM" add selvedge.json && gitc "$RM" commit -qm base
+MAIN_SHA="$(git -C "$RM" rev-parse main)"; export RM MAIN_SHA
+(cd "$RM" && node --input-type=module -e "
+import { pathToFileURL } from 'node:url';
+const A = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/env-approvals.mjs').href);
+const E = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/env-config.mjs').href);
+const { config, root } = E.loadConfig({ base: 'main' });
+A.writeApproval({ root, identity: A.repoIdentity(root), sha256: A.hooksSha256(config.hooks) });") \
+  && ok "setup: main's reset hook is approved (only main's)" || ko "setup: approval of main's hooks not written"
+printf '{"schema_version":1,"origins":["%s","%s"],"hooks":{"reset":"echo wt-reset >> \\"$STUB_PW_LOG\\""}}\n' "$AURL" "$ADDED" > "$RM/selvedge.json"
+ADDED_C='{"text":"Port one reads \"stub\"","steps":[{"type":"goto","url":"'"$ADDED"'/"},{"type":"read","property":"text","locator":{"testid":"x"}},{"type":"expect","op":"equals","value":"stub"}]}'
+F3="$(bfolder ac3 "$RM" '{"origins":["$O","'"$ADDED"'"],"criteria":['"$ADDED_C"','"${STUB_C/TEXT/Criterion R1}"']}' main direct)"
+[ -n "$F3" ] && ok "setup: a folder frozen against main through freezeRun (its plan goes to the origin only the working tree adds)" || ko "setup: bfolder ac3: $(cat "$TMP/o/freeze-ac3.err" 2>/dev/null)"
+export FROZEN="$F3"
+RUN_CWD="$RM" RUN_ENV="$STUB" sel ac3 run --replay "$F3"
+check "AC3 run --replay reads the frozen folder's recorded source: the added-origin goto is BLOCKED host_not_allowed, the other PASSes, main's reset hook ran (not the working tree's), not env_hooks_unapproved" \
+  'const v = j(NEW, "verdict.json"); const c = Object.values(v.criteria); NEW !== "" && rc === 2 && c[0].verdict === "BLOCKED" && c[0].reason === "host_not_allowed" && c[1].verdict === "PASS" && txt(E.STUB_PW_LOG) === "base-reset\nlaunch\n" && JSON.stringify(v.hooks_run) === "[\"reset\"]" && v.replay_of === id(FROZEN)'
+check "AC3 the replay folder's freeze.json is the frozen one byte for byte (config_source {kind base, ref main, commit <main's sha>}); no legacy line" \
+  't(NEW, "freeze.json") === t(FROZEN, "freeze.json") && JSON.stringify(j(NEW, "freeze.json").config_source) === JSON.stringify({ kind: "base", ref: "main", commit: E.MAIN_SHA }) && !err.includes("records no config source")'
+cp "$F3/freeze.json" "$TMP/f3-freeze.json"
+node -e 'const fs = require("fs"); const f = process.argv[1]; const z = JSON.parse(fs.readFileSync(f, "utf8")); z.config_source = { kind: "working_tree" }; fs.writeFileSync(f, JSON.stringify(z, null, 2) + "\n");' "$F3/freeze.json"
+RUN_CWD="$RM" RUN_ENV="$STUB" sel ac3-edited run --replay "$F3"
+check "AC3 a frozen folder whose freeze.json config_source disagrees with its freeze line: exit 2 plan_modified, no new folder, no hook, no launch" \
+  'rc === 2 && err.includes("selvedge run: plan_modified") && err.includes("config_source") && NEW === "" && txt(E.STUB_PW_LOG) === ""'
+cp "$TMP/f3-freeze.json" "$F3/freeze.json"
+OTHER_SHA="$(git -C "$RM" commit-tree -m other "main^{tree}" -p main)"; git -C "$RM" branch other "$OTHER_SHA"
+for ref in other no-such-ref; do
+  RUN_CWD="$RM" RUN_ENV="$STUB" sel "ac8-$ref" run --replay "$F3" --base "$ref"
+  check "AC8 run --replay <folder frozen against main> --base $ref: exit 2 base_mismatch, no new folder, no hook, no launch" \
+    'rc === 2 && err.includes("selvedge run: base_mismatch") && NEW === "" && txt(E.STUB_PW_LOG) === ""'
+done
+F8m="$(bfolder ac8m "$RM" "$(stub_spec R2)" main)"
+RUN_CWD="$RM" RUN_ENV="$STUB" sel ac8-main run --replay "$F8m" --base main
+check "AC8 run --replay --base main (the recorded commit's ref): runs normally in a new folder, exit 0, main's hook ran" \
+  'rc === 0 && NEW !== "" && txt(E.STUB_PW_LOG) === "base-reset\nlaunch\n"'
+mv "$RM/selvedge.json" "$TMP/rm-selvedge.json"
+RUN_CWD="$RM" RUN_ENV="$STUB" sel ac3-notree run --replay "$F8m"
+check "AC3 run --replay reads the recorded base even when the working tree has no selvedge.json (the check before the new folder reads it too, not the working tree): exit 0, a new folder, main's hook ran" \
+  'rc === 0 && NEW !== "" && txt(E.STUB_PW_LOG) === "base-reset\nlaunch\n" && !err.includes("config_absent")'
+mv "$TMP/rm-selvedge.json" "$RM/selvedge.json"
+F8w="$(folder ac8w "$R" "$(stub_spec R3)")"
+RUN_ENV="$STUB" sel ac8-wt run --replay "$F8w" --base HEAD
+check "AC8 run --replay --base on a folder that records the working tree: exit 2 base_mismatch, no new folder" \
+  'rc === 2 && err.includes("selvedge run: base_mismatch") && NEW === "" && launches() === 0'
+F6="$(folder ac6 "$R" "$(stub_spec R4)")"
+node -e 'const fs = require("fs"); const [d, log] = process.argv.slice(1); const z = JSON.parse(fs.readFileSync(d + "/freeze.json", "utf8")); delete z.config_source; fs.writeFileSync(d + "/freeze.json", JSON.stringify(z, null, 2) + "\n"); const id = require("path").basename(d); fs.writeFileSync(log, fs.readFileSync(log, "utf8").split("\n").map((l) => { if (!l.trim()) return l; const o = JSON.parse(l); if (o.event === "freeze" && o.run_id === id) delete o.config_source; return JSON.stringify(o); }).join("\n"));' "$F6" "$R/.selvedge/runs.jsonl"
+export FROZEN="$F6"
+RUN_ENV="$STUB" sel ac6 run --replay "$F6"
+check "AC6 replay of a folder frozen before config_source was recorded: it runs from the working tree (exit 0, PASS) and stderr has exactly one line, naming the frozen folder, saying it records no config source" \
+  'const ls = err.split("\n").filter((l) => l.includes("records no config source")); rc === 0 && NEW !== "" && Object.values(j(NEW, "verdict.json").criteria).every((c) => c.verdict === "PASS") && ls.length === 1 && ls[0].includes(FROZEN)'
+
 echo "-- AC27 the README documents run and verdict"
 RD="$PLUGIN_DIR/README.md"
 missing=""

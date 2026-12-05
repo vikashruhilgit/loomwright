@@ -14,7 +14,11 @@
 // `<repo root>/.selvedge/runs.jsonl` is the append-only audit trail across run folders. This module
 // appends one line per freeze:
 //   {"event":"freeze", ts, run_id, criteria_sha256, plan_sha256, plan_revision, plan_time_actions,
-//    planner_tokens}
+//    planner_tokens, config_source}
+// config_source (also the last key of freeze.json) is where the freeze read selvedge.json:
+// {"kind":"base", ref, commit} with --base, else {"kind":"working_tree"} (env-config.mjs
+// configSourceRecord). `run` reads its config from it, and refuses a folder whose freeze.json and
+// freeze line disagree on it (plan_modified), so the freeze covers it as it covers the plan's hash.
 // A plan's revision is 1 + the number of `event: "freeze"` lines with the same criteria_sha256, so
 // every re-plan of the same criteria is a numbered revision in its own folder (00-plan D6). The
 // count is read, not locked: two freezes of the same criteria at the same moment can take the same
@@ -28,7 +32,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { EnvError, REASONS } from './env-config.mjs';
+import { CONFIG_SOURCE_KINDS, EnvError, REASONS } from './env-config.mjs';
 import { PLAN_KEYS } from './plan-validate.mjs';
 
 export const SELVEDGE_DIR = '.selvedge';
@@ -201,11 +205,12 @@ function stampRevision(plan, revision) {
   return out;
 }
 
-// freezeRun({ root, runDir, plan, criteriaSha256, plannerTokenBudget }) → the freeze record.
-// `plan` has passed the plan lint. Stamps plan_revision, writes plan.json, hashes the bytes written,
-// writes freeze.json, then plan.sha256 (the frozen marker, created exclusively), then appends the
-// runs.jsonl freeze line. Throws already_frozen when the folder is frozen.
-export function freezeRun({ root, runDir, plan, criteriaSha256, plannerTokenBudget = null, now = new Date() }) {
+// freezeRun({ root, runDir, plan, criteriaSha256, plannerTokenBudget, configSource }) → the freeze
+// record. `plan` has passed the plan lint. Stamps plan_revision, writes plan.json, hashes the bytes
+// written, writes freeze.json, then plan.sha256 (the frozen marker, created exclusively), then
+// appends the runs.jsonl freeze line. `configSource` (configSourceRecord; the working tree when not
+// given) is written as both records' last key. Throws already_frozen when the folder is frozen.
+export function freezeRun({ root, runDir, plan, criteriaSha256, plannerTokenBudget = null, configSource = { kind: CONFIG_SOURCE_KINDS.working_tree }, now = new Date() }) {
   assertNotFrozen(runDir);
   const runId = path.basename(runDir);
   const planTimeActions = sumPlanTimeActions(runDir);
@@ -227,6 +232,7 @@ export function freezeRun({ root, runDir, plan, criteriaSha256, plannerTokenBudg
     plan_time_actions: planTimeActions,
     planner_tokens: plannerTokens,
     planner_token_budget: plannerTokenBudget,
+    config_source: { ...configSource },
   };
   writeAtomic(path.join(runDir, RUN_FILES.freeze), prettyJson(record));
   try {
@@ -245,6 +251,7 @@ export function freezeRun({ root, runDir, plan, criteriaSha256, plannerTokenBudg
     plan_revision: revision,
     plan_time_actions: planTimeActions,
     planner_tokens: plannerTokens,
+    config_source: { ...configSource },
   };
   mkdirSync(path.dirname(runsLogPath(root)), { recursive: true });
   appendFileSync(runsLogPath(root), `${JSON.stringify(line)}\n`);
