@@ -1733,6 +1733,99 @@ EOF
 run_v "$V_WORKER" "$F"
 assert_pass "worker: [CONTROL] v1 without outputs_verified is still accepted (rules 6/8 stay version-gated)"
 
+# --- rule 14: handover — only with status: partial, non-empty ----------------
+# A worker past its spawn's `Handover:` limit returns status: partial with
+# `handover: <note path>` (agents/worker.md Step 4.5) and may omit self_review
+# (the final worker of the chain reviews the whole subtask). RED ON BASE: before
+# rule 14 the first case was blocked by rule 13 (no self_review), and the
+# completed / empty-value cases were accepted.
+R14_SR='- self_review: [{part: checklist, result: held, evidence: "walked"}, {part: repro, result: held, evidence: "mktemp -d repro"}, {part: sweep, result: n/a, evidence: "no restated claim"}, {part: invariants, result: n/a, evidence: "no invariants section"}]'
+r14() {  # r14 <fixture-name> <status> <outputs_gap> <extra lines, newline-separated (may be empty)>
+  F="$TMPROOT/$1"
+  printf '%s\n' '## WORKER_RESULT' '- schema_version: 2' '- task_id: st1' "- status: $2" \
+    '- files_modified: [a.py]' '- files_created: []' '- files_deleted: none' \
+    '- outputs_verified: [{kind: file, path: a.py, status: present}]' "- outputs_gap: $3" > "$F"
+  [ -n "$4" ] && printf '%s\n' "$4" >> "$F"
+  printf '%s\n' '- summary: rule 14 fixture' >> "$F"
+}
+r14 worker-r14-partial-no-sr.md partial '"b.py"' '- handover: .supervisor/worker-summaries/st1.handover-1.md'
+R14_NO_SR_FILE="$F"
+run_v "$V_WORKER" "$F"
+assert_pass "worker: partial + handover without self_review accepted (rule 14 exempts rule 13)"
+r14 worker-r14-partial-no-gap.md partial '""' '- handover: /wt/st1/.worker-summary.handover-2.md'
+run_v "$V_WORKER" "$F"
+assert_pass "worker: partial + handover with an empty outputs_gap accepted (a handover is partial whatever its gap)"
+r14 worker-r14-partial-sr.md partial '"b.py"' "- handover: .supervisor/worker-summaries/st1.handover-1.md
+$R14_SR"
+run_v "$V_WORKER" "$F"
+assert_pass "worker: partial + handover with a full self_review accepted"
+r14 worker-r14-partial-bad-sr.md partial '"b.py"' '- handover: .supervisor/worker-summaries/st1.handover-1.md
+- self_review: [{part: checklist, result: maybe, evidence: x}]'
+run_v "$V_WORKER" "$F"
+assert_fail "worker: partial + handover with a MALFORMED self_review rejected (shape-checked when present) [rule 13]" "self_review must be"
+r14 worker-r14-partial-some-sr.md partial '"b.py"' '- handover: .supervisor/worker-summaries/st1.handover-1.md
+- self_review: [{part: checklist, result: held, evidence: "walked"}]'
+run_v "$V_WORKER" "$F"
+assert_pass "worker: partial + handover with a well-shaped but incomplete self_review accepted (coverage is not required)"
+r14 worker-r14-completed.md completed '""' "- handover: .supervisor/worker-summaries/st1.handover-1.md
+$R14_SR"
+R14_COMPLETED_FILE="$F"
+run_v "$V_WORKER" "$F"
+assert_fail "worker: handover with status completed rejected (rule 14)" "only valid with status: partial"
+r14 worker-r14-completed-no-sr.md completed '""' '- handover: .supervisor/worker-summaries/st1.handover-1.md'
+run_v "$V_WORKER" "$F"
+assert_fail "worker: handover with status completed and no self_review rejected (the rule-13 exemption never lets it through) (rule 14)" "only valid with status: partial"
+r14 worker-r14-failed.md failed '""' '- handover: .supervisor/worker-summaries/st1.handover-1.md
+- error: build crashed'
+run_v "$V_WORKER" "$F"
+assert_fail "worker: handover with status failed rejected (rule 14)" "status is failed"
+for r14_empty in '""' none null n/a -; do
+  r14 worker-r14-empty.md partial '"b.py"' "- handover: $r14_empty"
+  [ "$r14_empty" = '""' ] && R14_EMPTY_FILE="$TMPROOT/worker-r14-empty-quoted.md" && cp "$F" "$R14_EMPTY_FILE"
+  run_v "$V_WORKER" "$F"
+  assert_fail "worker: partial + empty handover ($r14_empty) rejected (rule 14)" "must be the non-empty path"
+done
+r14 worker-r14-list.md partial '"b.py"' '- handover: [a.md]'
+run_v "$V_WORKER" "$F"
+assert_fail "worker: partial + non-string handover (a list) rejected (rule 14)" "must be the non-empty path"
+r14 worker-r14-partial-absent.md partial '"b.py"' ''
+run_v "$V_WORKER" "$F"
+assert_fail "worker: [CONTROL] partial WITHOUT handover still requires self_review (the exemption is the handover's alone) [rule 13]" "requires self_review"
+
+# MUTATION CONTROLS against COPIES (gated non-empty + differs + compiles) —
+# the brief's ## Pin mutations: each mutant must FLIP its pinned case.
+for r14_mut in status exempt empty; do
+  V_R14="$TMPROOT/r14-$r14_mut/validate-worker-result.py"
+  mkdir -p "$(dirname "$V_R14")"
+  cp "$V_WORKER" "$V_R14"
+  cp "$(dirname "$V_WORKER")/result_block_parser.py" "$(dirname "$V_R14")/result_block_parser.py"
+  python3 - "$V_R14" "$r14_mut" <<'PY'
+import sys
+p, which = sys.argv[1], sys.argv[2]
+src = open(p, encoding="utf-8").read()
+old, new = {
+    "status": ('if has_handover and status != "partial":', 'if has_handover and status == "never":'),
+    "exempt": ("and not no_changes and not has_handover", "and not no_changes"),
+    "empty": ("        if not isinstance(handover, str) or is_empty_scalar(handover):\n"
+              "            emit(False, REASON_HANDOVER_VALUE)\n", "        pass\n"),
+}[which]
+mutated = src.replace(old, new, 1)
+assert mutated != src, "mutation target not found — validator source shape changed"
+open(p, "w", encoding="utf-8").write(mutated)
+PY
+  if [ -s "$V_R14" ] && ! cmp -s "$V_WORKER" "$V_R14" && python3 -m py_compile "$V_R14" 2>/dev/null; then
+    ok "worker: rule 14 mutation control ($r14_mut) — mutant is non-empty, differs and compiles"
+  else
+    no "worker: rule 14 mutation control ($r14_mut) — mutant invalid, cannot be trusted"
+  fi
+done
+run_v "$TMPROOT/r14-status/validate-worker-result.py" "$R14_COMPLETED_FILE"
+assert_pass "worker: rule 14 mutation control — without the status check, handover with status completed FLIPS to accepted"
+run_v "$TMPROOT/r14-exempt/validate-worker-result.py" "$R14_NO_SR_FILE"
+assert_fail "worker: rule 14 mutation control — without the rule-13 exemption, partial + handover without self_review FLIPS to blocked" "requires self_review"
+run_v "$TMPROOT/r14-empty/validate-worker-result.py" "$R14_EMPTY_FILE"
+assert_pass "worker: rule 14 mutation control — without the non-empty check, partial + empty handover FLIPS to accepted"
+
 # ── C. execute-manager validator ─────────────────────────────────────────────
 echo "== C. validate-execute-result.py — 6 rules =="
 
