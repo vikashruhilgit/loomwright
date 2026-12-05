@@ -1,6 +1,7 @@
 # A long-running worker hands over to a fresh one
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1106
 
 **As the** owner running `/automate`,
 **I want** a worker whose context passes a size limit to write a short progress note and stop, so that a fresh worker continues from that note,
@@ -85,3 +86,9 @@ scripts/check-contract-parity.sh
 loomwright/skills/async-orchestration/SKILL.md
 loomwright/docs/prompt-token-budgets.json
 loomwright/docs/ARCHITECTURE_CONTRACTS.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-05T05:14:33Z
+- **Brief:** .supervisor/jobs/done/2026-12-04-worker-hands-over-to-a-fresh-worker.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1106
