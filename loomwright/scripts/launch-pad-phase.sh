@@ -136,7 +136,8 @@ printf '## Phase %s: %s — %s\n' "$phase" "$name" "$verdict"
 # RECORD (header above): after the marker, never instead of it; exit 0 whatever happens.
 # A Launch Pad phase inside /automate: the driver records the whole item, never this phase.
 [ -z "${LOOMWRIGHT_RUN_ID:-}" ] || exit 0
-case "$verdict" in *budget_deferred*) exit 0 ;; esac
+# the word itself (`budget_deferred` or `budget_deferred:`), never a saved path that merely contains it
+case " $verdict " in *" budget_deferred "*|*" budget_deferred:"*) exit 0 ;; esac
 set -f
 # shellcheck disable=SC2086
 set -- $verdict

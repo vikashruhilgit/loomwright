@@ -205,6 +205,10 @@ bwant "B5 (AC3, PIN) LOOMWRIGHT_RUN_ID set (a Launch Pad phase inside /automate)
 brun 0 "$SID_VAR=sess-1" -- 7 aborted budget_deferred: resume after 2026-12-06 06:00 UTC
 bwant "B6 (AC3, AC5) a verdict carrying budget_deferred ⇒ no record call, no line" \
   '## Phase 7: RESULT — aborted budget_deferred: resume after 2026-12-06 06:00 UTC' '' ''
+brun 0 "$SID_VAR=sess-1" -- 7 saved .supervisor/jobs/pending/x-budget_deferred.md
+bwant "B6b (AC3) a saved path merely containing budget_deferred still records" \
+  '## Phase 7: RESULT — saved .supervisor/jobs/pending/x-budget_deferred.md' \
+  'budget record --kind launch-pad --repo acme/widgets --session sess-1 --ok true'
 brun 0 "$CK_VAR=" "$SID_VAR=sess-1" -- 7 saved
 bwant "B7 (AC7) configured=no (no checkout set, no settings file) ⇒ no record call, no line" \
   '## Phase 7: RESULT — saved' '' ''
