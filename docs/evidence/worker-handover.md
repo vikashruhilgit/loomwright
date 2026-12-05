@@ -91,3 +91,16 @@ If any is false, record the lines and the failing condition here, with no verdic
 ```text
 pending — paste the four captures from section 3 here
 ```
+
+## 6. Sandbox attempts (2026-12-05) — no handover observed
+
+Two runs in a sandbox repo, each a one-subtask item, `/automate` with fresh phase sessions and this PR's plugin (`--plugin-dir`):
+
+| Run | `.supervisor/config.json` | Worker's `Handover:` line | Worker's tool calls | Result |
+|---|---|---|---|---|
+| 1 | `{"worker_handover_calls": 12, "worker_handover_max": 2}` | `limit=12 … 1 of 2` | 6 | `completed`, no handover |
+| 2 | `{"worker_handover_calls": 3, "worker_handover_max": 1}` | `limit=3 tool calls, handover 1 of 1` | 3 | `completed`, no handover |
+
+What this shows: Supervisor passes the configured limit to the worker. What it does not show: the handover itself. Both workers batched the whole task into a few large calls (run 2 wrote nine files in one Bash call), so neither passed its limit with work left. The limit counts tool calls, not context size, so a worker that grows its context through a few large calls never hands over.
+
+Validation 4 is waived by the owner for this PR, to be confirmed in real runs after release. Section 5 stays pending and this file carries no verdict line.
