@@ -1826,6 +1826,77 @@ assert_fail "worker: rule 14 mutation control — without the rule-13 exemption,
 run_v "$TMPROOT/r14-empty/validate-worker-result.py" "$R14_EMPTY_FILE"
 assert_pass "worker: rule 14 mutation control — without the non-empty check, partial + empty handover FLIPS to accepted"
 
+# --- rule 15: routed_edit — optional; shape-checked; worker_wrote_code false --
+# A worker on a routed write seat declares `routed_edit: {provider, model,
+# write_status, worker_wrote_code}` (agents/worker.md §"Routed write seat").
+# RED ON BASE: before rule 15 every malformed / `true` case below was accepted.
+r15() {  # r15 <fixture-name> <status> <routed_edit line or empty> [error line]
+  F="$TMPROOT/$1"
+  printf '%s\n' '## WORKER_RESULT' '- schema_version: 2' '- task_id: st1' "- status: $2" \
+    '- files_modified: [a.py]' '- files_created: []' '- files_deleted: none' \
+    '- outputs_verified: [{kind: file, path: a.py, status: present}]' '- outputs_gap: ""' "$R14_SR" > "$F"
+  [ -n "$3" ] && printf '%s\n' "$3" >> "$F"
+  [ -n "${4:-}" ] && printf '%s\n' "$4" >> "$F"
+  printf '%s\n' '- summary: rule 15 fixture' >> "$F"
+}
+r15 worker-r15-absent.md completed ''
+run_v "$V_WORKER" "$F"
+assert_pass "worker: [CONTROL] no routed_edit accepted (optional; absence on a routed run is the consumer's undeclared check)"
+r15 worker-r15-ok.md completed '- routed_edit: {provider: grok, model: grok-4.7, write_status: ok, worker_wrote_code: false}'
+run_v "$V_WORKER" "$F"
+assert_pass "worker: routed_edit with worker_wrote_code false accepted (rule 15)"
+r15 worker-r15-null-model.md completed '- routed_edit: {provider: grok, model: null, write_status: ok, worker_wrote_code: false}'
+run_v "$V_WORKER" "$F"
+assert_pass "worker: routed_edit with a null model accepted (write-run.sh prints null when no model is pinned) (rule 15)"
+r15 worker-r15-failed.md failed '- routed_edit: {provider: grok, model: grok-4.7, write_status: write_tree_dirty, worker_wrote_code: false}' '- error: write_seat_failed:write_tree_dirty'
+run_v "$V_WORKER" "$F"
+assert_pass "worker: failed routed worker with a refusal write_status accepted (rule 15)"
+r15 worker-r15-true.md completed '- routed_edit: {provider: grok, model: grok-4.7, write_status: ok, worker_wrote_code: true}'
+R15_TRUE_FILE="$F"
+run_v "$V_WORKER" "$F"
+assert_fail "worker: routed_edit.worker_wrote_code true blocked (rule 15)" "worker_wrote_code must be the boolean false"
+for r15_bad in no 0 null; do
+  r15 worker-r15-wrote-bad.md completed "- routed_edit: {provider: grok, model: grok-4.7, write_status: ok, worker_wrote_code: $r15_bad}"
+  run_v "$V_WORKER" "$F"
+  assert_fail "worker: routed_edit.worker_wrote_code $r15_bad blocked (only the boolean false passes) (rule 15)" "worker_wrote_code must be the boolean false"
+done
+r15 worker-r15-no-wrote.md completed '- routed_edit: {provider: grok, model: grok-4.7, write_status: ok}'
+run_v "$V_WORKER" "$F"
+assert_fail "worker: routed_edit without worker_wrote_code blocked (rule 15)" "worker_wrote_code must be the boolean false"
+r15 worker-r15-no-model.md completed '- routed_edit: {provider: grok, write_status: ok, worker_wrote_code: false}'
+run_v "$V_WORKER" "$F"
+assert_fail "worker: routed_edit without a model key blocked (rule 15)" "routed_edit, when present, must be"
+for r15_shape in '{provider: "", model: m, write_status: ok, worker_wrote_code: false}' \
+                 '{provider: grok, model: m, write_status: none, worker_wrote_code: false}' \
+                 '{provider: grok, model: [m], write_status: ok, worker_wrote_code: false}' \
+                 '[grok, ok]' 'grok' 'null'; do
+  r15 worker-r15-shape.md completed "- routed_edit: $r15_shape"
+  run_v "$V_WORKER" "$F"
+  assert_fail "worker: malformed routed_edit ($r15_shape) blocked (rule 15)" "routed_edit, when present, must be"
+done
+
+# MUTATION CONTROL against a COPY (gated non-empty + differs + compiles) — the
+# brief's ## Pin mutations: accepting any bool must FLIP the `true` case.
+V_R15="$TMPROOT/r15-anybool/validate-worker-result.py"
+mkdir -p "$(dirname "$V_R15")"
+cp "$V_WORKER" "$V_R15"
+cp "$(dirname "$V_WORKER")/result_block_parser.py" "$(dirname "$V_R15")/result_block_parser.py"
+python3 - "$V_R15" <<'PY'
+import sys
+p = sys.argv[1]
+src = open(p, encoding="utf-8").read()
+mutated = src.replace("if worker_wrote_code is not False:", "if worker_wrote_code is None:", 1)
+assert mutated != src, "mutation target not found — validator source shape changed"
+open(p, "w", encoding="utf-8").write(mutated)
+PY
+if [ -s "$V_R15" ] && ! cmp -s "$V_WORKER" "$V_R15" && python3 -m py_compile "$V_R15" 2>/dev/null; then
+  ok "worker: rule 15 mutation control (anybool) — mutant is non-empty, differs and compiles"
+else
+  no "worker: rule 15 mutation control (anybool) — mutant invalid, cannot be trusted"
+fi
+run_v "$V_R15" "$R15_TRUE_FILE"
+assert_pass "worker: rule 15 mutation control — accepting any bool, worker_wrote_code true FLIPS to accepted"
+
 # ── C. execute-manager validator ─────────────────────────────────────────────
 echo "== C. validate-execute-result.py — 6 rules =="
 

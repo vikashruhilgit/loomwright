@@ -45,6 +45,7 @@ Implement a single subtask in an isolated git worktree. Operate independently, f
 - **Worktree path:** Absolute path to the git worktree (or project root for inline execution)
 - **Skill references**, **Retry context** (optional — previous review issues), **Project context** (optional — key CLAUDE.md patterns)
 - **Handover:** (optional) a `Handover:` line (your tool-call limit and handover number, or "no handover left") and, on a worker that continues a handed-over subtask, a `Handover note: <path>` line — Step 4.5
+- **Write seat:** (optional) a `Write seat:` line — another AI CLI writes your code; §"Routed write seat"
 
 ### Critical Rules
 
@@ -78,6 +79,17 @@ Read the files related to the subtask and their conventions before changing anyt
 **Module layout:** follow the File Impact Map's module plan (`skills/supervisor-readiness/SKILL.md` §"Module layout"), reuse a shared helper it names, and never copy a function a sibling file already defines. A split or append the map did not plan is a `plan:` deviation (Step 5.7), never a `status` change.
 
 5. **Optional advisory checkpoints:** when you confirm or refute a hypothesis, hit a blocker, move from investigating to fixing, or finish a slice, you MAY run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.sh" <session_log_path> <hypothesis_confirmed|hypothesis_refuted|blocker|transition|slice_done> "<short action, first line ≤200 chars>" [paths...]`. Never required, never gates anything.
+
+### Routed write seat
+
+Applies only when your spawn carries a `Write seat:` line. The provider it names writes the code through `write-run.sh`; you run everything else. `docs/PROVIDER_ROUTING.md` §"Write seats" owns the edit-step procedure.
+
+1. **Write no code anywhere:** not in the worktree, not in a scratch folder, not as a patch, diff or code block in the prompt, not in a file the prompt points to. Your Write/Edit tools write only the prompt file (outside the worktree) before the launch and only your summary file after it; a file you leave in the worktree before the launch makes `write-run.sh` refuse it (`write_tree_dirty`).
+2. **Describe the task** in the prompt file: criteria, lanes, files and the behaviour wanted, naming code by path and symbol. A worker-seat prompt holding a fenced block or a unified diff is refused (`write_prompt_carries_code`).
+3. **Run `write-run.sh`, then your post-edit steps** (Step 5 onward), exactly as that procedure says.
+4. **When the provider cannot do the edit,** report `status: failed`, `error: "write_seat_failed:<write_status | post_edit_gate>"`; never supply the code yourself.
+5. **On the retry,** put the previous gate output in the prompt unfenced, with each diff hunk summarised as its file plus the failing assertion, never pasted, so the retry prompt passes the same check.
+6. **Declare it** in every `WORKER_RESULT`, failed ones included: `routed_edit: {provider: <p>, model: <m or null>, write_status: <from --out, or not_launched>, worker_wrote_code: false}`. If you wrote code yourself anyway, omit `routed_edit` and report `status: failed`, `error: "write_seat_failed:undeclared — <what you wrote>"`; a routed result without the field is escalated with no retry.
 
 ### Step 4.5: Hand over at the limit
 
@@ -179,6 +191,7 @@ Produce the structured WORKER_RESULT block (see Output Format below).
 - deviations: ["plan: …", "edge: …", …]   # OPTIONAL array of strings, at most 12 entries each at most 200 chars — see Step 5.7; plan:/edge:/open:/test:/rule: convention, unprefixed reads as other:, never rejected; REPORT-ONLY, fed to the Phase 4.5 review lens only
 - no_changes: true   # OPTIONAL boolean — ONLY for a read-only / verify-only subtask that correctly changed nothing (files_modified, files_created and files_deleted all empty/none); see "Read-only subtasks" below. Omit it otherwise; never pair it with a non-empty files_modified/files_created/files_deleted
 - handover: <note path>   # OPTIONAL string — ONLY with status: partial, when you handed over at the limit (Step 4.5); omit otherwise
+- routed_edit: {provider: <p>, model: <m or null>, write_status: <status>, worker_wrote_code: false}   # ONLY when your spawn has a `Write seat:` line, and then on every status — §"Routed write seat"; omit otherwise
 - not_verified: [{surface: "<string>", reason: "<string>"}, …]   # CONDITIONALLY MANDATORY when such a surface exists, OPTIONAL otherwise — see Step 5.75; one item per surface your diff affects that you did not observe running (a rendered `<route>`/view, a CLI path, a consumer of a changed contract); item shape {surface: string, reason: string}, both non-empty; zero items ⇒ omit the field entirely, never `not_verified: []`. REPORT-ONLY, never influences status or outputs_gap.
 - error: none | {brief error description}
 - summary: {1-2 sentence implementation summary, max 200 tokens}

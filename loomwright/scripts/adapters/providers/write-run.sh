@@ -11,6 +11,7 @@
 #   write-run.sh --provider <name>[:<model>] --seat <write-seat> \
 #       --worktree <dir> --prompt <file> --out <json>
 #   write-run.sh --restore <sha> --worktree <dir>
+#   write-run.sh --check-repo --worktree <dir>
 #
 #   --provider  A provider-table entry (`provider-<name>.sh` beside this file),
 #               optionally `:<model>`. NAME is allowlisted to [A-Za-z0-9_-]
@@ -80,12 +81,31 @@
 #                                 non-ignored changes (so a restore could not tell
 #                                 the provider's files from the caller's)
 #     write_repo_settings_present the worktree root holds a
-#                                 `.claude/settings.local.json` (any content, even
-#                                 gitignored: existence is the test), or a
+#                                 `.claude/settings.local.json` (even gitignored)
+#                                 that is not the label-only file, or a
 #                                 `.claude/settings.json` with a `permissions` key
 #                                 (or one that cannot be parsed): a repo-side file
 #                                 that could widen the pin, which the eligibility
-#                                 probe never tested
+#                                 probe never tested. The label-only file is
+#                                 ACCEPTED: one JSON object whose only key is
+#                                 `env`, whose `env` holds only a string
+#                                 `OTEL_RESOURCE_ATTRIBUTES` — what the telemetry
+#                                 hook set-otel-resource-attrs.sh writes in every
+#                                 telemetry-on repo. It holds no permission, hook
+#                                 or launch setting, so it cannot widen the pin.
+#                                 Any other shape, a symlink, a file jq cannot
+#                                 parse, or jq missing still refuses. The rule's
+#                                 one home is repo_settings_check below, shared
+#                                 with --check-repo MODE.
+#     write_prompt_carries_code   --seat worker only: the prompt file holds a
+#                                 fenced code block (a line starting ``` or ~~~,
+#                                 after optional blanks), a `diff --git` line, or
+#                                 a `--- ` line, then a `+++ ` line, then an
+#                                 `@@ … @@` hunk line. A routed worker describes
+#                                 the task; the provider writes the code. The fix
+#                                 seats' prompts are not checked (they may quote
+#                                 reviewer findings). A pattern check only: code
+#                                 pasted unfenced as prose is not caught
 #   Post-launch:
 #     ok                  the CLI ended inside the bound with exit 0 and the git
 #                         fingerprint is unchanged. The edits stay.
@@ -177,6 +197,16 @@
 #   {"restore_status": "ok" | "restore_head_moved" | "restore_failed",
 #    "sha": "<sha>", "tree_restored": true | false, "notes": "..."?}
 #
+# --check-repo MODE — `write-run.sh --check-repo --worktree <dir>`: the repo-
+# settings checks of write mode (repo_settings_check, the ONE home of that rule)
+# on their own, for `setup-providers.sh check` and `setup-routing.sh apply`, so a
+# repo that would refuse every routed edit says so at setup time. Starts no CLI,
+# reads no grant, writes nothing, and never reports write_tree_dirty (a dirty
+# tree is a launch-time state, not a repo blocker). Prints ONE line of JSON to
+# stdout and exits 0 (2 on a usage error only):
+#   {"repo_check": "ok"}
+#   {"repo_check": "<write_status>", "notes": "..."}
+#
 # CONSENT — the grant is read from the worktree's OWN repo through
 # resolve-egress-config.sh (user scope, keyed by that repo's slug), exactly like
 # lens-run.sh. There is no flag or environment bypass.
@@ -221,13 +251,15 @@ usage_error() {
   printf 'write-run.sh: %s\n' "$1" >&2
   printf 'usage: write-run.sh --provider <name>[:<model>] --seat <write-seat> --worktree <dir> --prompt <file> --out <json>\n' >&2
   printf '       write-run.sh --restore <sha> --worktree <dir>\n' >&2
+  printf '       write-run.sh --check-repo --worktree <dir>\n' >&2
   exit 2
 }
 
 # ---- parse args ---------------------------------------------------------------
-PROVIDER_ARG=""; SEAT=""; WORKTREE=""; PROMPT_FILE=""; OUT_FILE=""; RESTORE_SHA=""; RESTORE_MODE=0
+PROVIDER_ARG=""; SEAT=""; WORKTREE=""; PROMPT_FILE=""; OUT_FILE=""; RESTORE_SHA=""; RESTORE_MODE=0; CHECK_MODE=0
 while [ $# -gt 0 ]; do
   case "$1" in
+    --check-repo) CHECK_MODE=1; shift ;;
     --provider|--seat|--worktree|--prompt|--out|--restore)
       [ $# -ge 2 ] || usage_error "$1 needs a value"
       case "$1" in
@@ -281,6 +313,53 @@ json_str() {
   s="${s//$'\n'/\\n}"
   s="${s//$'\r'/\\r}"
   printf '"%s"' "$s"
+}
+
+# settings_local_is_label_only <file> — 0 ONLY when <file> is a regular file
+# (never a symlink) that jq parses as exactly one JSON object whose only key is
+# `env`, whose `env` is an object holding only `OTEL_RESOURCE_ATTRIBUTES`, a
+# string: the label-only file the telemetry hook writes. jq missing, a parse
+# failure or any other shape is 1 (header §"write_status").
+settings_local_is_label_only() {
+  [ -L "$1" ] && return 1
+  [ -f "$1" ] || return 1
+  command -v jq >/dev/null 2>&1 || return 1
+  jq -se 'length == 1 and (.[0]
+      | type == "object"
+      and (keys == ["env"])
+      and (.env | type == "object")
+      and (.env | keys == ["OTEL_RESOURCE_ATTRIBUTES"])
+      and (.env.OTEL_RESOURCE_ATTRIBUTES | type == "string"))' "$1" >/dev/null 2>&1
+  case "$?" in
+    0) return 0 ;;   # the label-only shape
+    1) return 1 ;;   # parsed, another shape
+    *) return 1 ;;   # not parsed (or jq failed): never accepted
+  esac
+}
+
+# repo_settings_check — the ONE home of the repo-settings rule, used by write
+# mode's pre-launch refusals and by --check-repo MODE. Reads $WT/.claude only.
+# Sets RS_STATUS ("" when nothing blocks, else write_repo_settings_present) and
+# RS_NOTES.
+repo_settings_check() {
+  local d="$WT/.claude"
+  RS_STATUS=""; RS_NOTES=""
+  if [ -e "$d/settings.local.json" ] || [ -L "$d/settings.local.json" ]; then
+    if ! settings_local_is_label_only "$d/settings.local.json"; then
+      RS_STATUS="write_repo_settings_present"
+      RS_NOTES="the worktree root holds .claude/settings.local.json with more than the telemetry label (only env.OTEL_RESOURCE_ATTRIBUTES is accepted), or one that is a symlink or could not be read; it could widen the provider's pin"
+      return 0
+    fi
+  fi
+  if [ -e "$d/settings.json" ] || [ -L "$d/settings.json" ]; then
+    if ! command -v jq >/dev/null 2>&1 \
+       || ! jq -e 'type == "object" and (has("permissions") | not)' "$d/settings.json" >/dev/null 2>&1; then
+      RS_STATUS="write_repo_settings_present"
+      RS_NOTES="the worktree root holds .claude/settings.json with a permissions key (or one that could not be read), which could widen the provider's pin"
+      return 0
+    fi
+  fi
+  return 0
 }
 
 # untracked_all <out> — every untracked file in the worktree, one path per line,
@@ -376,6 +455,19 @@ tree_restore() {
   fi
   return 0
 }
+
+# ---- --check-repo mode (header §"--check-repo MODE") -----------------------------
+if [ "$CHECK_MODE" = "1" ]; then
+  [ "$RESTORE_MODE" = "0" ] && [ -z "$PROVIDER_ARG$SEAT$PROMPT_FILE$OUT_FILE" ] \
+    || usage_error "--check-repo takes only --worktree"
+  repo_settings_check
+  if [ -z "$RS_STATUS" ]; then
+    printf '{"repo_check":"ok"}\n'
+  else
+    printf '{"repo_check":%s,"notes":%s}\n' "$(json_str "$RS_STATUS")" "$(json_str "$RS_NOTES")"
+  fi
+  exit 0
+fi
 
 # ---- --restore mode -------------------------------------------------------------
 if [ "$RESTORE_MODE" = "1" ]; then
@@ -491,19 +583,24 @@ declare -F provider_write_argv >/dev/null 2>&1 \
 [ -z "$(wgit status --porcelain --untracked-files=all 2>/dev/null)" ] \
   || refuse "write_tree_dirty" "the worktree has uncommitted or untracked changes; commit or remove them first"
 
-REPO_SETTINGS_DIR="$WT/.claude"
-if [ -e "$REPO_SETTINGS_DIR/settings.local.json" ] || [ -L "$REPO_SETTINGS_DIR/settings.local.json" ]; then
-  refuse "write_repo_settings_present" "the worktree root holds .claude/settings.local.json, which could widen the provider's pin"
-fi
-if [ -e "$REPO_SETTINGS_DIR/settings.json" ] || [ -L "$REPO_SETTINGS_DIR/settings.json" ]; then
-  SETTINGS_OK=0
-  if command -v jq >/dev/null 2>&1 \
-     && jq -e 'type == "object" and (has("permissions") | not)' "$REPO_SETTINGS_DIR/settings.json" >/dev/null 2>&1; then
-    SETTINGS_OK=1
-  fi
-  [ "$SETTINGS_OK" = "1" ] \
-    || refuse "write_repo_settings_present" "the worktree root holds .claude/settings.json with a permissions key (or one that could not be read), which could widen the provider's pin"
-fi
+repo_settings_check
+[ -z "$RS_STATUS" ] || refuse "write_repo_settings_present" "$RS_NOTES"
+
+# prompt_carries_code <file> — 0 when the prompt holds a fenced code block, a
+# `diff --git` line, or a `--- ` / `+++ ` header pair followed by an `@@ … @@`
+# hunk line (header §"write_status"). Lines that merely start with `+` or `-`
+# (test output, bullet lists) do not count.
+prompt_carries_code() {
+  awk '
+    /^[[:space:]]*(```|~~~)/ { found = 1; exit }
+    /^diff --git / { found = 1; exit }
+    /^@@ .* @@/ && p2 ~ /^--- / && p1 ~ /^\+\+\+ / { found = 1; exit }
+    { p2 = p1; p1 = $0 }
+    END { exit (found ? 0 : 1) }
+  ' "$1" 2>/dev/null
+}
+PROMPT_CODE_NOTES="the worker-seat prompt holds a fenced code block or a unified diff; describe the change and let the provider write the code (summarise a gate-output hunk as file + failing assertion)"
+[ "$SEAT" = "worker" ] && prompt_carries_code "$PROMPT_FILE" && refuse "write_prompt_carries_code" "$PROMPT_CODE_NOTES"
 
 # ---- launch setup ----------------------------------------------------------------
 WRITE_CLI_TIMEOUT="${LOOMWRIGHT_WRITE_CLI_TIMEOUT:-$WRITE_CLI_TIMEOUT_DEFAULT}"

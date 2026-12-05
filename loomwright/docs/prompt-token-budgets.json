@@ -6,7 +6,7 @@
   "agents": {
     "code-reviewer": {"budget": 19452, "measured": 18780, "note": "Re-baselined to live measured + ~10% (automate-speed/18). LIVE row; history in the ARCHITECTURE_CONTRACTS.md logs"},
     "context-keeper": {"budget": 3921, "measured": 3564, "note": "Re-baselined to live measured + ~10% (automate-speed/18). LIVE row; history in the ARCHITECTURE_CONTRACTS.md logs"},
-    "execute-manager": {"budget": 24290, "measured": 22763, "note": "Re-baselined to measured + ~10% (worker-handover: the poll-loop handover branch and the preloaded skill's Handover lines). LIVE row"},
+    "execute-manager": {"budget": 25313, "measured": 23012, "note": "Re-baselined to measured + ~10% (routed write seats: the write_seat_failed:undeclared poll-loop branch). LIVE row"},
     "launch-pad": {"budget": 34949, "measured": 31771, "note": "Re-baselined DOWN to measured + ~10% (launch-pad-prompt-split: Phases 2.5-6 moved to on-demand supervisor-readiness/launch-pad/ files). LIVE row"},
     "orchestrator": {"budget": 10357, "measured": 9849, "note": "Re-baselined to live measured + ~10% (automate-speed/18). LIVE row; history in the ARCHITECTURE_CONTRACTS.md logs"},
     "plan-reviewer": {"budget": 12462, "measured": 11763, "note": "Re-baselined to measured + ~10%: Criterion 23 Approach justification (23a-23d, two categories). LIVE row; history in the ARCHITECTURE_CONTRACTS.md logs"},
@@ -14,13 +14,13 @@
     "red-team-reviewer": {"budget": 6666, "measured": 6060, "note": "Re-baselined to live measured + ~10% (automate-speed/18). LIVE row; history in the ARCHITECTURE_CONTRACTS.md logs"},
     "review-pr": {"budget": 33564, "measured": 30512, "note": "Raised to live measured + ~10% (pr-claim-02: the preloaded review-heal skill gained the PR claim). LIVE row; history in the ARCHITECTURE_CONTRACTS.md logs"},
     "rubric-grader": {"budget": 2486, "measured": 2260, "note": "Re-baselined to live measured + ~10% (automate-speed/18). LIVE row; history in the ARCHITECTURE_CONTRACTS.md logs"},
-    "supervisor": {"budget": 21950, "measured": 21742, "note": "Re-baselined to live measured + ~10% (automate-speed/18). LIVE row; history in the ARCHITECTURE_CONTRACTS.md logs"},
-    "worker": {"budget": 7643, "measured": 7073, "note": "Re-baselined to measured + ~10% (worker-handover: Step 4.5 hand over at the limit, the handover field). LIVE row"}
+    "supervisor": {"budget": 24037, "measured": 21852, "note": "Re-baselined to measured + ~10% (routed write seats: the write_seat_failed:undeclared stop). LIVE row"},
+    "worker": {"budget": 8347, "measured": 7588, "note": "Re-baselined to measured + ~10% (routed write seats: the Routed write seat section, the routed_edit field). LIVE row"}
   },
   "skills": {
     "agent-output": {"budget": 1495, "measured": 1359, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "agent-teams": {"budget": 3231, "measured": 2937, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
-    "async-orchestration": {"budget": 10063, "measured": 9326, "note": "re-baselined to live measured + ~10% (worker-handover: the Handover lines spawn contract)"},
+    "async-orchestration": {"budget": 10366, "measured": 9424, "note": "re-baselined to live measured + ~10% (routed write seats: the worker Write seat line says the routed task writes no code)"},
     "automate-loop": {"budget": 65098, "measured": 59180, "note": "re-baselined to live measured + ~10% (the same_session stop and --same-session); earlier: re-baselined to live measured + ~10% (--merge-parked and the no_pr_stop park together); earlier: re-baselined to live measured + ~10% (dismissed-followups/01: follow_up state + followup-bundle docs)"},
     "autonomous-loop": {"budget": 20355, "measured": 18504, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "beads-workflow": {"budget": 1658, "measured": 1507, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},

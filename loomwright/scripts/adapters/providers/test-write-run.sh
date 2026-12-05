@@ -20,8 +20,14 @@
 #      tree_restored key: provider_unavailable (CLI not on PATH; bad name),
 #      write_claude_is_task_path, provider_not_granted, write_not_granted,
 #      write_unpinnable, write_tree_dirty (untracked file; modified file),
-#      write_repo_settings_present (settings.local.json; settings.json with a
-#      `permissions` key) — and a settings.json WITHOUT `permissions` launches
+#      write_repo_settings_present (a local settings file that is not the
+#      label-only shape; settings.json with a `permissions` key) — and a
+#      settings.json WITHOUT `permissions` launches (the label-only file and
+#      its refused shapes are test-write-run-otel.sh's);
+#      write_prompt_carries_code (--seat worker: a fenced block, a `diff --git`
+#      diff, a `--- `/`+++ `/`@@` hunk) — while a retry prompt carrying gate
+#      output unfenced (lines starting `-` / `+`, no hunk) launches, and a
+#      heal_fix prompt with a fenced block launches (fix seats unchecked)
 #   U. usage errors exit 2 (missing --out, a read seat, a home-mode flag, a
 #      worktree subdir)
 #   S. isolated-only launch: no `launch_provider_cli shell` in write-run.sh, a
@@ -95,13 +101,15 @@ P_MAIN="teststub$RUN_TAG"
 # two concurrent runs can produce the same name.
 P_NP="teststub${RUN_TAG}99000001"
 P_NG="teststub${RUN_TAG}99000002"
+P_HF="teststub${RUN_TAG}99000003"
 F_MAIN="$HERE/provider-$P_MAIN.sh"
 F_NP="$HERE/provider-$P_NP.sh"
 F_NG="$HERE/provider-$P_NG.sh"
+F_HF="$HERE/provider-$P_HF.sh"
 cleanup() {
   chmod -R u+rwx "$TMP" 2>/dev/null
   rm -rf "$TMP"
-  rm -f "$F_MAIN" "$F_NP" "$F_NG"
+  rm -f "$F_MAIN" "$F_NP" "$F_NG" "$F_HF"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -114,8 +122,8 @@ printf '[user]\n\tname = write-test\n\temail = write-test@example.invalid\n[comm
 SLUG="write-test-owner/write-test-repo"
 EGRESS_FILE="$HOME/.claude/loomwright/egress.json"
 mkdir -p "$(dirname "$EGRESS_FILE")"
-jq -n --arg s "$SLUG" --arg m "$P_MAIN" --arg np "$P_NP" \
-  '{schema_version: 1, repos: {($s): {providers: [$m, $np], write_grants: {worker: [$m, $np]}}}}' > "$EGRESS_FILE"
+jq -n --arg s "$SLUG" --arg m "$P_MAIN" --arg np "$P_NP" --arg hf "$P_HF" \
+  '{schema_version: 1, repos: {($s): {providers: [$m, $np, $hf], write_grants: {worker: [$m, $np], heal_fix: [$hf]}}}}' > "$EGRESS_FILE"
 
 REPO="$TMP/repo"
 mkdir -p "$REPO/sub"
@@ -153,6 +161,7 @@ write_provider() {
 write_provider "$F_MAIN" 1
 write_provider "$F_NP" 0
 write_provider "$F_NG" 1
+write_provider "$F_HF" 1
 
 # mkstub <label> <body-lines...> — a stub CLI in $TMP/stub-<label>/ that first
 # appends to $TMP/ran-<label>, then runs the body (cwd = the worktree).
@@ -234,7 +243,7 @@ mkdir -p "$WT/.claude"
 mkstub p7 'exit 0'
 printf '{}\n' > "$WT/.claude/settings.local.json"
 run_write p7 "$P_MAIN" worker
-assert_refusal p7 "P7 settings.local.json present (gitignored)" "write_repo_settings_present"
+assert_refusal p7 "P7 settings.local.json that is not the label-only shape (gitignored)" "write_repo_settings_present"
 rm -f "$WT/.claude/settings.local.json"
 mkstub p7b 'exit 0'
 printf '%s\n' '{"permissions":{"allow":["Bash"]}}' > "$WT/.claude/settings.json"
@@ -245,6 +254,27 @@ printf '%s\n' '{"env":{"A":"b"}}' > "$WT/.claude/settings.json"
 run_write p7c "$P_MAIN" worker
 assert_eq "P7c settings.json without permissions launches (ok)" "ok:yes" "$(jf p7c .write_status):$(ran p7c)"
 rm -rf "$WT/.claude"
+# P8: a worker-seat prompt carrying code refuses; gate output pasted unfenced,
+# and a fix seat's fenced prompt, launch. Each prompt file is outside the tree.
+printf 'Fix it like this:\n```python\nx = 1\n```\n' > "$TMP/prompt-fence.txt"
+printf 'Apply:\ndiff --git a/src.txt b/src.txt\nindex 1..2 100644\n' > "$TMP/prompt-gitdiff.txt"
+printf 'Apply:\n--- a/src.txt\n+++ b/src.txt\n@@ -1 +1 @@\n-original\n+changed\n' > "$TMP/prompt-hunk.txt"
+printf '%s\n' 'Retry: the post-edit gate failed. Gate output:' 'FAIL tests/test_src.py::test_value' \
+  '- tests/test_src.py: assert value == 2 failed (got 1)' '+ 1 of 3 tests failed' '--- summary ---' \
+  'Change src.txt so test_value passes.' > "$TMP/prompt-retry.txt"
+for pc in fence gitdiff hunk; do
+  mkstub "p8$pc" 'exit 0'
+  PROMPT="$TMP/prompt-$pc.txt"; run_write "p8$pc" "$P_MAIN" worker; PROMPT="$TMP/prompt.txt"
+  assert_refusal "p8$pc" "P8 worker prompt with a $pc" "write_prompt_carries_code"
+done
+mkstub p8retry "printf 'retried\\n' > src.txt"
+PROMPT="$TMP/prompt-retry.txt"; run_write p8retry "$P_MAIN" worker; PROMPT="$TMP/prompt.txt"
+assert_eq "P8 an unfenced gate-output retry prompt launches (ok)" "ok:yes" "$(jf p8retry .write_status):$(ran p8retry)"
+reset_wt
+mkstub p8heal "printf 'healed\\n' > src.txt"
+PROMPT="$TMP/prompt-fence.txt"; run_write p8heal "$P_HF" heal_fix; PROMPT="$TMP/prompt.txt"
+assert_eq "P8 a heal_fix prompt with a fenced block launches (fix seats unchecked)" "ok:yes" "$(jf p8heal .write_status):$(ran p8heal)"
+reset_wt
 assert_eq "P the tree is clean after every refusal" "" "$(tree_state)"
 
 echo ""
