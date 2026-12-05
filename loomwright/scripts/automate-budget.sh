@@ -234,7 +234,7 @@ ab_record() {
 
 # ---- check: the start check of a standalone unit (CHECK above) ---------------------------------------------
 ab_check() {
-  local kind="" req="" pr="" cant=0 n sz desc binding cmd hint d
+  local kind="" req="" pr="" cant=0 n sz desc binding cmd hint d rem
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --cant-ask) cant=1; shift; continue ;;
@@ -258,15 +258,16 @@ ab_check() {
   fi
   if [ -n "$sz" ]; then ask fit --estimate auto --kind "$kind" --size "$sz"; desc="$kind, $sz"
   else ask fit --estimate 0; desc="$kind, no size"; fi
+  rem=""; [ "$A_REM" = null ] || rem=" (remaining today $A_REM%)"
   case "$A_VERDICT" in
-    fits) printf 'decision=start\nline=budget: %s — fits (remaining today %s%%)\n' "$desc" "$A_REM" ;;
+    fits) printf 'decision=start\nline=budget: %s — fits%s\n' "$desc" "$rem" ;;
     does-not-fit)
       d=ask; { [ -z "${LOOMWRIGHT_UNATTENDED:-}" ] && [ "$cant" = 0 ]; } || d=defer
       binding="$A_BINDING"; [ "$binding" != null ] || binding=does-not-fit
       if [ "$kind" = drain-round ]; then cmd="/review-pr ${pr:-<url>}"; else cmd="/launch-pad ${req:-…}"; fi
       if [ "$A_RESUME" = null ]; then hint="$cmd later (resume time unknown)"; else hint="$cmd after $(local_time "$A_RESUME")"; fi
-      printf 'decision=%s\nline=budget: %s — %s does not fit (remaining today %s%%); resumes %s\n' \
-        "$d" "$binding" "$desc" "$A_REM" "$(local_time "$A_RESUME")"
+      printf 'decision=%s\nline=budget: %s — %s does not fit%s; resumes %s\n' \
+        "$d" "$binding" "$desc" "$rem" "$(local_time "$A_RESUME")"
       printf 'reason=%s\nresume_at=%s\nbinding=%s\nhint=%s\n' "${A_REASON:-does not fit}" "$A_RESUME" "$binding" "$hint" ;;
     error)
       printf 'decision=start\nline=%s\n' "$(err_text "$A_REASON")"; err_text "$A_REASON" >&2
