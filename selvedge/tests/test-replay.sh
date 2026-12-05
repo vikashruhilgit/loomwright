@@ -316,32 +316,6 @@ RUN_CWD="$RF" RUN_ENV="$STUB" sel failhook run --replay "$FF"
 check "a replay whose approved reset hook fails: exit 1 and no new run folder is left behind" 'rc === 1 && err.includes("hook reset failed") && NEW === "" && launches() === 0'
 
 echo "-- AC3, AC6, AC8 a replay reads the frozen folder's recorded config source (stub browser)"
-# bfolder <label> <repo> <spec JSON> <ref> [direct] — like `folder`, frozen against <ref>
-# (`plan --freeze --base <ref>`), or with `direct` through freezeRun with configSourceRecord(<ref>)
-# itself, bypassing the plan lint (which refuses a goto <ref>'s selvedge.json does not allow) so the
-# runner's own per-criterion re-check is what is tested. The same helper as test-run.sh's.
-bfolder() {
-  local label="$1" repo="$2" ref="$4" mode="${5:-lint}" dir
-  printf '%s\n' "$3" > "$TMP/spec-$label.json"
-  node -e 'for (const c of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).criteria) console.log("- " + c.text)' "$TMP/spec-$label.json" \
-    | (cd "$repo" && bash "$CLI" criteria from-text) > "$TMP/crit-$label.json" 2>"$TMP/o/crit-$label.err"
-  dir="$(cd "$repo" && bash "$CLI" plan --init "$TMP/crit-$label.json" 2>"$TMP/o/init-$label.err")"
-  [ -d "$dir" ] && node "$TMP/gen.mjs" "$TMP/crit-$label.json" "$TMP/spec-$label.json" "$dir" || return 1
-  if [ "$mode" = direct ]; then
-    (cd "$repo" && BREF="$ref" BDIR="$dir" BCRIT="$TMP/crit-$label.json" node --input-type=module -e "
-import { readFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
-const L = (m) => import(pathToFileURL(process.env.SELVEDGE_LIB + '/' + m).href);
-const [P, E, C] = await Promise.all([L('plan-runs.mjs'), L('env-config.mjs'), L('criteria.mjs')]);
-const crit = JSON.parse(readFileSync(process.env.BCRIT, 'utf8'));
-const plan = JSON.parse(readFileSync(process.env.BDIR + '/plan.json', 'utf8'));
-P.freezeRun({ root: E.repoRoot(), runDir: process.env.BDIR, plan, criteriaSha256: C.criteriaSha256(crit.criteria), configSource: E.configSourceRecord(process.env.BREF || undefined) });" 2>"$TMP/o/freeze-$label.err") || return 1
-  else
-    (cd "$repo" && bash "$CLI" plan --freeze "$dir" --base "$ref" >/dev/null 2>"$TMP/o/freeze-$label.err") || return 1
-  fi
-  printf '%s' "$dir"
-}
-gitc() { git -C "$1" -c user.name=t -c user.email=t@example.invalid "${@:2}"; }
 ADDED="http://localhost:1"
 # RM: main allows only the fixture app and has a reset hook writing `base-reset`; the working tree
 # adds an origin and a reset hook writing `wt-reset`. Only main's hooks are approved.
@@ -349,12 +323,7 @@ RM="$TMP/repo-main"; newrepo "$RM"; git -C "$RM" symbolic-ref HEAD refs/heads/ma
 printf '{"schema_version":1,"origins":["%s"],"hooks":{"reset":"echo base-reset >> \\"$STUB_PW_LOG\\""}}\n' "$AURL" > "$RM/selvedge.json"
 gitc "$RM" add selvedge.json && gitc "$RM" commit -qm base
 MAIN_SHA="$(git -C "$RM" rev-parse main)"; export RM MAIN_SHA
-(cd "$RM" && node --input-type=module -e "
-import { pathToFileURL } from 'node:url';
-const A = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/env-approvals.mjs').href);
-const E = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/env-config.mjs').href);
-const { config, root } = E.loadConfig({ base: 'main' });
-A.writeApproval({ root, identity: A.repoIdentity(root), sha256: A.hooksSha256(config.hooks) });") \
+approve_hooks "$RM" main \
   && ok "setup: main's reset hook is approved (only main's)" || ko "setup: approval of main's hooks not written"
 printf '{"schema_version":1,"origins":["%s","%s"],"hooks":{"reset":"echo wt-reset >> \\"$STUB_PW_LOG\\""}}\n' "$AURL" "$ADDED" > "$RM/selvedge.json"
 ADDED_C='{"text":"Port one reads \"stub\"","steps":[{"type":"goto","url":"'"$ADDED"'/"},{"type":"read","property":"text","locator":{"testid":"x"}},{"type":"expect","op":"equals","value":"stub"}]}'
@@ -372,7 +341,7 @@ RUN_CWD="$RM" RUN_ENV="$STUB" sel ac3-edited run --replay "$F3"
 check "AC3 a frozen folder whose freeze.json config_source disagrees with its freeze line: exit 2 plan_modified, no new folder, no hook, no launch" \
   'rc === 2 && err.includes("selvedge run: plan_modified") && err.includes("config_source") && NEW === "" && txt(E.STUB_PW_LOG) === ""'
 cp "$TMP/f3-freeze.json" "$F3/freeze.json"
-OTHER_SHA="$(git -C "$RM" commit-tree -m other "main^{tree}" -p main)"; git -C "$RM" branch other "$OTHER_SHA"
+OTHER_SHA="$(gitc "$RM" commit-tree -m other "main^{tree}" -p main)"; git -C "$RM" branch other "$OTHER_SHA"
 for ref in other no-such-ref; do
   RUN_CWD="$RM" RUN_ENV="$STUB" sel "ac8-$ref" run --replay "$F3" --base "$ref"
   check "AC8 run --replay <folder frozen against main> --base $ref: exit 2 base_mismatch, no new folder, no hook, no launch" \

@@ -239,9 +239,10 @@ function cmdFreeze(args, env) {
   assertNotFrozen(runDir); // before anything is read: a frozen folder is never written again
   plannerTokenBudget(env);
   const criteria = readCriteriaFile(path.join(runDir, RUN_FILES.criteria));
-  // the commit --base names, resolved once; `run` reads that commit's selvedge.json, never the ref's
+  // the commit --base names, resolved once: the lint below reads that recorded commit's selvedge.json
+  // (as `run` will), never the ref again, which could have moved; undefined = the working tree
   const configSource = configSourceRecord(flags.base);
-  const { config, root } = loadConfig({ base: flags.base });
+  const { config, root } = loadConfig({ base: configSource.commit });
   const read = readPlan(path.join(runDir, RUN_FILES.plan));
   if (read.problems) throw new PlanInvalid(read.problems, path.join(runDir, RUN_FILES.plan));
   reportFreeze(runDir, freezeChecked({ root, runDir, plan: read.plan, criteria, config, configSource, env }));
@@ -254,9 +255,10 @@ function cmdPlan(args, env) {
   const criteriaFile = positional[0];
   // Everything that can refuse the call is checked before a folder exists.
   const criteria = readCriteriaFile(criteriaFile);
-  // the commit --base names, resolved once; `run` reads that commit's selvedge.json, never the ref's
+  // the commit --base names, resolved once: the lint below reads that recorded commit's selvedge.json
+  // (as `run` will), never the ref again, which could have moved; undefined = the working tree
   const configSource = configSourceRecord(flags.base);
-  const { config, root, source } = loadConfig({ base: flags.base });
+  const { config, root, source } = loadConfig({ base: configSource.commit });
   const snapshots = snapshotBudget(env);
   const tokenBudget = plannerTokenBudget(env);
 
