@@ -53,6 +53,7 @@
 #       written ONLY AFTER the worktree + RUN_LOG header succeed (never before), so
 #       the marker NEVER lies: marker present <=> a dispatch genuinely started.
 #   PINNED fail-safe order (do NOT reorder): (1) existing-marker-wins exit 0 ->
+#   (1b) the usage-budget start check (BUDGET below; a deferral exits 0, NO marker) ->
 #   (2) verify claude launchable (else exit 0, NO marker) -> (2b) verify a headless
 #   allowlist-honouring permission regime is pinnable (else exit 0, NO marker,
 #   `PERMISSION_REGIME_UNPINNABLE`) -> (3) atomic lock -> (4) sibling worktree ->
@@ -143,6 +144,23 @@
 #   never discover or recommend the escape hatch. No settings file at any tier (a
 #   fresh sandbox) resolves to "unset", which is NOT permissive — the built-in
 #   interactive default is a prompt mode, not an auto-approve one.
+#
+#   BUDGET (step 1b, usage budget B). A detached drain is a unit Loomwright starts
+#   outside /automate, so it is checked once, before the lock: `automate-budget.sh
+#   check --kind drain-round --pr <url> --cant-ask` (a dispatch can never ask). Its
+#   `line=` values are logged. `decision=defer` (does not fit) ⇒ the deferral file
+#   .supervisor/review-dispatch-deferred/<pr_hash> (`pr_url=`, `resume_at=`,
+#   `binding=`, `ts=` lines), one `REVIEW_HEAL_RESULT` block on stdout with
+#   `decision: budget_deferred` (the PR untouched, the hint `/review-pr <url>` after
+#   the resume time), nothing spawned, NO marker, exit 0. The deferral lives in its
+#   OWN directory: every whole-directory reader of .supervisor/review-dispatch/
+#   (Supervisor's until_mergeable_dispatched awk, the completion tail's, and
+#   build-insights.sh's missing-drain reconciliation) must never read the PR as
+#   dispatched, and a later dispatch is never blocked by existing-marker-wins. Any
+#   other answer dispatches as before (fail-open). No check at all when
+#   LOOMWRIGHT_RUN_ID is set (a dispatch inside /automate is a running step); with
+#   no budget source or the kill switch the check makes no call (no `fit`, no
+#   `gh pr view`), so the PR-create hook waits on nothing new.
 #
 # USAGE
 #   dispatch-pr-review.sh <pr-url> [--no-auto-review|--auto-review] \
@@ -586,6 +604,28 @@ if [ -e "$MARKER" ]; then
     log "PR already dispatched this run (marker exists: $MARKER) — skipping re-dispatch"
     exit 0
   fi
+fi
+
+# ---- ①b the usage-budget start check (BUDGET in the header; before lock/worktree/marker) ----
+# A deferral writes ONLY its own file, never $MARKER and nothing under $DISPATCH_DIR.
+DEFER_DIR=".supervisor/review-dispatch-deferred"
+if [ -z "${LOOMWRIGHT_RUN_ID:-}" ]; then
+  BUDGET_OUT="$(bash "$DRAIN_SCRIPT_DIR/automate-budget.sh" check --kind drain-round --pr "$PR_URL" --cant-ask 2>/dev/null </dev/null)" || BUDGET_OUT=""
+  printf '%s\n' "$BUDGET_OUT" | sed -n 's/^line=//p' | while IFS= read -r _bl; do log "$_bl"; done
+  case "$(printf '%s\n' "$BUDGET_OUT" | sed -n 's/^decision=//p' | head -n 1)" in
+    defer|ask)   # ask cannot happen with --cant-ask; a dispatch never asks, so it defers too
+      _bv() { printf '%s\n' "$BUDGET_OUT" | sed -n "s/^$1=//p" | head -n 1; }
+      B_RESUME="$(_bv resume_at)"; B_BINDING="$(_bv binding)"; B_HINT="$(_bv hint)"
+      [ -n "$B_HINT" ] || B_HINT="/review-pr $PR_URL later"
+      mkdir -p "$DEFER_DIR" 2>/dev/null || true
+      printf 'pr_url=%s\nresume_at=%s\nbinding=%s\nts=%s\n' "$PR_URL" "${B_RESUME:-null}" "${B_BINDING:-does-not-fit}" \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" > "$DEFER_DIR/$PR_HASH" 2>/dev/null \
+        || log "cannot write $DEFER_DIR/$PR_HASH (the deferral still stands: nothing dispatched)"
+      printf '## REVIEW_HEAL_RESULT\n- schema_version: 1\n- decision: budget_deferred\n- iterations: 0\n- issues_fixed: 0\n- remaining_issues: 0\n- pr_url: "%s"\n- notified: false\n- summary: "budget_deferred: %s — the drain never started; run %s"\n' \
+        "$PR_URL" "${B_BINDING:-does-not-fit}" "$B_HINT"
+      log "budget_deferred — the review drain was not dispatched (no marker); run $B_HINT"
+      exit 0 ;;   # deferred: no marker, no lock, nothing spawned
+  esac
 fi
 
 # Guard session id — generated ONCE here so both the DRY_RUN preview and the

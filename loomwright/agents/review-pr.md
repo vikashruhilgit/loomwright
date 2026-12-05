@@ -142,7 +142,7 @@ End every run by emitting the `REVIEW_HEAL_RESULT` block defined by the `review-
 ```
 ## REVIEW_HEAL_RESULT
 - schema_version: 1
-- decision: PASS | ESCALATED        # PASS|ESCALATED (default loop); READY added only under --until-mergeable (schema_version: 2)
+- decision: PASS | ESCALATED | budget_deferred   # PASS|ESCALATED (default loop); budget_deferred = never started; READY added only under --until-mergeable (schema_version: 2)
 - iterations: <int>                 # how many review→fix→re-review cycles ran
 - issues_fixed: <int>               # count of new issues at or above the fix floor addressed by fix workers
 - remaining_issues: <int>           # new issues at or above the fix floor still open at exit
@@ -150,7 +150,7 @@ End every run by emitting the `REVIEW_HEAL_RESULT` block defined by the `review-
 - notified: <bool>                  # true if a NEEDS_HUMAN notification was attempted
 ```
 
-In the default loop `decision` is **exactly `PASS | ESCALATED`** (`schema_version: 1`) — there is no `FAIL` in the result block; a reviewer `FAIL` is an internal loop signal. Under `--until-mergeable` the result is at `schema_version: 2`, `READY` is the additional drain terminal decision, and the additive `termination_reason` (`converged | bound_hit | sub_floor_converged | ci_untrusted | claimed | claim_unreadable | claim_lost | claim_holder_not_in_session`) distinguishes WHY the drain stopped where it did (schema owned by `docs/RESULT_SCHEMAS.md`).
+In the default loop `decision` is **exactly `PASS | ESCALATED`** (`schema_version: 1`) for a loop that ran — there is no `FAIL` in the result block; a reviewer `FAIL` is an internal loop signal. `budget_deferred` (either schema version) is a run the usage budget never started: neither `READY` nor `ESCALATED`, a drain that never ran, never a clean review (`review-heal` skill, after its decision-enum line). A detached dispatch is checked by `dispatch-pr-review.sh` before it starts this runner, so this runner never runs the budget check itself. Under `--until-mergeable` the result is at `schema_version: 2`, `READY` is the additional drain terminal decision, and the additive `termination_reason` (`converged | bound_hit | sub_floor_converged | ci_untrusted | claimed | claim_unreadable | claim_lost | claim_holder_not_in_session`) distinguishes WHY the drain stopped where it did (schema owned by `docs/RESULT_SCHEMAS.md`).
 
 ---
 
