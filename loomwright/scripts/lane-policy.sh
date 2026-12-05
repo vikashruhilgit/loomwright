@@ -150,6 +150,8 @@ _lp_catalog_rows() {
     'Product Owner pre-persist unproven-defect flag: a defect story whose only evidence is a code read or a static review (Defect evidence read, unverified)'
   _lp_row LP-CLARIFY   human-only '(free text)' \
     'Launch Pad Phase 2 clarification'
+  _lp_row BUDGET       human-only 'Start anyway|Stop' \
+    'standalone /launch-pad before Phase 2 or standalone /review-pr before its first round: over the usage budget (automate-budget.sh check decision=ask); cannot ask ⇒ budget_deferred, nothing started'
   _lp_row LP-NO-GO     human-only 'Override and continue|Revise goal|Abort' \
     'Launch Pad Phase 2.5 feasibility NO-GO'
   _lp_row LP-APPROACH  human-only 'Keep <chosen>|Switch to <runner-up>|Decide later' \
