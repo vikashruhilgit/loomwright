@@ -28,6 +28,8 @@
 #                            [--root <checkout>]
 #   review-heal-next-step.sh <pr_url> [--result <json> | --result-file <f>] [--root <checkout>]
 #   review-heal-next-step.sh <pr_url> --start fallback [--root <checkout>]
+#   review-heal-next-step.sh <pr_url> --diff-round start | --diff-round end --ok <true|false> [--root <checkout>]
+#   `--diff-round` is the default diff-only loop's round record (BUDGET below), never part of a drain run.
 #   `--start drain` begins one drain run (the flags are taken here and persist in the sidecar for the
 #   run; `--cheap` adds a `model` key naming the Sonnet alias to the `fix worker` and `fallback review`
 #   spawns, and no spawn carries a `model` key without it); while a run's instruction is pending it re-prints it. After a run's `done` it starts a new run
@@ -140,6 +142,22 @@
 # holder lives in the session env: every child this script runs gets LOOMWRIGHT_CLAIM_HOLDER=<holder> in its
 # env, and nothing it prints carries a LOOMWRIGHT_CLAIM_HOLDER= command prefix.
 #
+# BUDGET (usage budget B). Each drain round is one `drain-round` unit: when a round ends — `rh_close_round`,
+# or `result` finding the run ended with a round still open (its bump failed) — the driver makes ONE
+# `automate-budget.sh record --kind drain-round --ok <b> --repo <the PR's owner/repo> [--session <the host's top-level session id>] [--files <n>]
+# --started <the round's open time> --ended <now>` call: --ok false for the round that ends the run ESCALATED;
+# --files is the PR's changedFiles from the round's read (omitted when no read answered it). Its one budget
+# line goes to STDERR (stdout is the one instruction); it never changes an instruction, the result block, the
+# next step or the exit code. No call at all under LOOMWRIGHT_RUN_ID (/automate's owned drain: the driver
+# records the whole item); automate-budget.sh decides the rest (no budget source or the kill switch ⇒ no call; the
+# run lock held by a live /automate run of this same session — its inline drain or fix-now re-drain, no run id in
+# the env ⇒ no call; automate-budget.sh RUNNING STEP).
+# The default diff-only loop has no driver run, so it marks its rounds itself: `--diff-round start` once before
+# its loop (writes <root>/.supervisor/review-heal/<pr_hash>.diff-round, the start time), `--diff-round end --ok
+# <b>` at each iteration's end (one record from that start to now, the PR's changedFiles read with one `gh pr
+# view` by automate-budget.sh after its off guards, so none with no source or the switch; then the mark moves
+# to now). Its budget line goes to stdout; exit 0 on every path but usage (2).
+#
 # Never merges, never approves, never force-pushes: the only PR write is `gh pr comment`, and the one
 # push it hands a fix worker is the regular explicit-refspec push. (The claim's marker comment and label are
 # pr-claim.sh's own writes, CLAIM above.)
@@ -183,7 +201,7 @@ rh_flag_names() { "$JQ" -cn --arg l "$1" '$l | split(",")' 2>/dev/null | rh_name
 # ------------------------------------------------------------------------------------------------
 # arguments
 # ------------------------------------------------------------------------------------------------
-PR=""; START=""; RESULT=""; have_result=0; ROOT="."; run_flags=0
+PR=""; START=""; RESULT=""; have_result=0; ROOT="."; run_flags=0; DIFF_ROUND=""; DIFF_OK=""
 F_MAXR=5; F_PROBES=5; F_FIXFLOOR=""; F_SEV=HIGH; F_REQ=""; F_CWT=1200; F_PAT='*review*,claude*'
 F_NOPM=0; F_PMT=""; F_CHEAP=0; F_CLAIM_HOLDER=""; F_CLAIM_OUTER=0
 while [ "$#" -gt 0 ]; do
@@ -197,6 +215,14 @@ while [ "$#" -gt 0 ]; do
       [ "$#" -ge 2 ] && [ -r "$2" ] || rh_die2 "--result-file needs a readable file"
       RESULT="$(cat "$2")"; have_result=1; shift 2 ;;
     --root) [ "$#" -ge 2 ] && [ -n "$2" ] || rh_die2 "--root needs a value"; ROOT="$2"; shift 2 ;;
+    --diff-round)
+      [ "$#" -ge 2 ] || rh_die2 "--diff-round needs a value (start|end)"
+      case "$2" in start|end) DIFF_ROUND="$2" ;; *) rh_die2 "--diff-round must be start|end: '$2'" ;; esac
+      shift 2 ;;
+    --ok)
+      [ "$#" -ge 2 ] || rh_die2 "--ok needs a value (true|false)"
+      case "$2" in true|false) DIFF_OK="$2" ;; *) rh_die2 "--ok must be true|false: '$2'" ;; esac
+      shift 2 ;;
     --max-rounds)
       [ "$#" -ge 2 ] && [[ "$2" =~ ^[1-9][0-9]{0,3}$ ]] || rh_die2 "--max-rounds needs a positive integer"
       F_MAXR="$2"; run_flags=1; shift 2 ;;
@@ -242,6 +268,10 @@ done
   || rh_die2 "not a PR URL: '$PR'"
 SLUG="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"; NUM="${BASH_REMATCH[3]}"
 [ "$run_flags" = 0 ] || [ "$START" = drain ] || rh_die2 "drain flags are taken by --start drain only (they persist for the run)"
+if [ -n "$DIFF_ROUND" ]; then
+  [ -z "$START" ] && [ "$have_result" = 0 ] || rh_die2 "--diff-round takes no --start or --result (it is the default loop's round record)"
+  case "$DIFF_ROUND:$DIFF_OK" in start:|end:true|end:false) ;; *) rh_die2 "--diff-round start takes no --ok; --diff-round end needs --ok true|false" ;; esac
+elif [ -n "$DIFF_OK" ]; then rh_die2 "--ok is taken by --diff-round end only"; fi
 if [ "$have_result" = 1 ]; then
   [ -z "$START" ] || rh_die2 "--start takes no --result (a report answers the pending spawn)"
   printf '%s' "$RESULT" | "$JQ" -e 'type == "object"' >/dev/null 2>&1 || rh_die2 "--result is not a JSON object"
@@ -265,6 +295,48 @@ SIDECAR="$STATE_DIR/$HASH.next-step.json"
 RESULT_PATH="$STATE_DIR/$HASH.review-heal-result.md"
 USER_DIR="${HOME:-}/.claude/loomwright"
 TRUSTED="$USER_DIR/trusted-actors.json"
+
+# ------------------------------------------------------------------------------------------------
+# the usage budget's drain-round record (BUDGET in the header) — fail-SAFE, always returns 0
+# ------------------------------------------------------------------------------------------------
+rh_ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+# rh_budget_record <ok> <started iso|""> <changed files|""> [--pr] — prints the one budget line (or nothing) on
+# stdout; the caller picks the stream. No call under LOOMWRIGHT_RUN_ID; automate-budget.sh decides everything else
+# (no source, the kill switch, a running step of /automate held by its run lock in this session). `--pr` hands it the PR to read
+# changedFiles itself, after those guards — never a gh read on a machine that records nothing.
+rh_budget_record() {
+  local out rc args sid
+  [ -z "${LOOMWRIGHT_RUN_ID:-}" ] || return 0
+  args=(record --kind drain-round --ok "$1" --repo "$SLUG" --root "$ROOT")
+  sid="${CLAUDE_CODE_SESSION_ID:-}"   # the host's top-level session id (no --session when unset)
+  [ -z "$sid" ] || args+=(--session "$sid")
+  [[ "${3:-}" =~ ^[0-9]+$ ]] && args+=(--files "$3")
+  [ "${4:-}" != --pr ] || args+=(--pr "$PR")
+  [ -z "${2:-}" ] || args+=(--started "$2")
+  args+=(--ended "$(rh_ts)")
+  out="$(bash "$HERE/automate-budget.sh" "${args[@]}" 2>/dev/null </dev/null)"; rc=$?
+  if [ "$rc" -ne 0 ]; then   # exit 2 = record's usage refusal (e.g. an agent-* session id); anything else = it did not run
+    printf 'review-heal-next-step: budget record refused (exit %s): automate-budget.sh record did not run the call; nothing recorded\n' "$rc"
+  else printf '%s\n' "$out" | sed -n 's/^progress=//p'; fi
+  return 0
+}
+
+# --diff-round: the default diff-only loop's round record, outside any drain run (no sidecar read or written)
+if [ -n "$DIFF_ROUND" ]; then
+  [ -z "${LOOMWRIGHT_RUN_ID:-}" ] || exit 0   # /automate's owned drain: the driver records the whole item
+  DIFF_MARK="$STATE_DIR/$HASH.diff-round"
+  if [ "$DIFF_ROUND" = end ]; then
+    diff_started="$(head -n 1 "$DIFF_MARK" 2>/dev/null)"
+    diff_line="$(rh_budget_record "$DIFF_OK" "$diff_started" "" --pr)"   # changedFiles: automate-budget.sh reads it
+    if [ -n "$diff_line" ]; then
+      printf '%s\n' "$diff_line"
+      case "$diff_line" in *" budget record ERROR (exit 2): "*) printf '%s\n' "$diff_line" >&2 ;; esac
+    fi
+  fi
+  # the next iteration starts now (best-effort: a mark that cannot be written leaves the next record without --started)
+  { mkdir -p "$STATE_DIR" && rh_ts > "$DIFF_MARK"; } 2>/dev/null || rh_err "cannot write $DIFF_MARK (the next round record has no start time)"
+  exit 0
+fi
 
 # ------------------------------------------------------------------------------------------------
 # state (the sidecar's JSON, held in RS; written once at exit — a no-result re-print writes nothing)
@@ -502,7 +574,8 @@ rh_round() {
   st_set head_sha "$h"
   gate="$(bash "$HERE/drain-rounds.sh" check "$PR" 2>/dev/null)"; rc=$?
   case "$rc:$gate" in
-    0:OK) st_set round_open true; NEXT=required ;;
+    0:OK) [ "$(st round_open)" = true ] || st_set round_started "$(rh_ts)"   # a re-open on a moved head keeps its start
+          st_set round_open true; NEXT=required ;;
     1:BOUND_HIT)
       st_set termination_reason bound_hit
       rh_escalate_to bound_hit check "$(rh_n last_fixable_count)" "$("$JQ" -rn --arg m "$(st flag_max_rounds)" \
@@ -640,9 +713,12 @@ rh_unknown() { rh_escalate_to "channel_unknown" other 0 "channel_unknown — $1$
 
 rh_read() {
   local core threads comments rollup req rp scoped outputs id ann run_ text aux name c
-  core="$(rh_gh pr view "$PR" --json statusCheckRollup,reviews,latestReviews,reviewDecision,mergeable,mergeStateStatus)" \
+  core="$(rh_gh pr view "$PR" --json statusCheckRollup,reviews,latestReviews,reviewDecision,mergeable,mergeStateStatus,changedFiles)" \
     && printf '%s' "$core" | "$JQ" -e '(.statusCheckRollup | type == "array")' >/dev/null 2>&1 \
     || { rh_unknown "statusCheckRollup unreadable"; return 0; }
+  # the PR's changed-file count, kept for the round's drain-round record (BUDGET in the header) — never a gate input
+  c="$(printf '%s' "$core" | "$JQ" -r '.changedFiles // empty | numbers' 2>/dev/null)"
+  [[ "$c" =~ ^[0-9]+$ ]] && st_set changed_files "$c"
   threads="$(rh_ghread review-threads "$SLUG" "$NUM")" || { rh_unknown "reviewThreads read errored"; return 0; }
   printf '%s' "$threads" | "$JQ" -e '.data.repository.pullRequest.reviewThreads.nodes | type == "array"' >/dev/null 2>&1 \
     || { rh_unknown "reviewThreads returned no parseable thread set"; return 0; }
@@ -1038,7 +1114,15 @@ rh_subfloor() {
 # converged / sub_floor_converged, and every ESCALATED site after the check, via the escalate step). The
 # flag is cleared with the bump, in the same sidecar save, so a replayed/retried call never re-bumps.
 rh_bump() { bash "$HERE/drain-rounds.sh" bump "$PR" >/dev/null 2>&1; }
-rh_close_round() { [ "$(st round_open)" = true ] || return 0; rh_bump || return 1; st_del round_open; }
+# the round's drain-round record (BUDGET in the header) runs after its bump, in the same call; --ok false when this
+# close ends the run ESCALATED (the decision is set before every ESCALATED close, after a READY one)
+rh_budget_round() { # <ok>
+  rh_budget_record "$1" "$(st round_started)" "$(st changed_files)" >&2
+  st_del round_started
+}
+rh_close_round() { [ "$(st round_open)" = true ] || return 0; rh_bump || return 1
+  if [ "$(st decision)" = ESCALATED ]; then rh_budget_round false; else rh_budget_round true; fi
+  st_del round_open; }
 rh_confirm() {
   local sha args line rules out rj_ seen fixed rc live
   sha="$(st pushed_sha)"
@@ -1213,6 +1297,10 @@ rh_result() {
   mkdir -p "$STATE_DIR" 2>/dev/null || { rh_err "cannot create $STATE_DIR"; RC=1; return 1; }
   t="$RESULT_PATH.tmp.$$"
   printf '%s\n' "$block" > "$t" && mv -f "$t" "$RESULT_PATH" || { rm -f "$t"; rh_err "cannot write $RESULT_PATH"; RC=1; return 1; }
+  # a run that ends with a round still open (its bump failed) records that round here, after the block is written
+  if [ "$(st round_open)" = true ]; then
+    if [ "$d" = ESCALATED ]; then rh_once budget_open_round rh_budget_round false; else rh_once budget_open_round rh_budget_round true; fi
+  fi
   NEXT=postmortem
 }
 

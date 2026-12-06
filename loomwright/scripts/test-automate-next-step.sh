@@ -250,6 +250,20 @@
 # Bash 3.2 / BSD-userland safe; everything lives under one work dir removed in a trap.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
+# MARKER-FREE ENV: a run started inside an /automate session inherits LOOMWRIGHT_RUN_ID / LOOMWRIGHT_UNATTENDED,
+# and every leg here expects neither unless it sets one itself. No file blanks a marker (AN37), so this file
+# re-runs itself once under env -i with a whitelist: the base env, hermetic-test-env.sh's exports, the pool's
+# settings (ci-local.sh's leak-gate marker, run-self-tests.sh's knobs) and the suites' own knobs.
+if [ -n "${LOOMWRIGHT_RUN_ID+x}${LOOMWRIGHT_UNATTENDED+x}" ]; then
+  _mf_env=()
+  for _mf_v in HOME PATH TMPDIR USER LOGNAME SHELL LANG LC_ALL LC_CTYPE TZ TERM CI \
+      HERMETIC_SHIM_DIR HERMETIC_EGRESS_LOG HERMETIC_TEST_ENV LOOMWRIGHT_DESKTOP_NOTIFICATIONS LOOMWRIGHT_SCRIPT_EVENTS \
+      LOOMWRIGHT_CI_LOCAL_RUN SELF_TEST_TIMEOUT SELF_TEST_OUT SELF_TEST_JOBS \
+      RH_CASES RH_SKIP_MUTANTS RH_GOLDEN_ACTUAL NS_CASES NS_SKIP_MUTANTS; do
+    [ -z "${!_mf_v+x}" ] || _mf_env+=("$_mf_v=${!_mf_v}")
+  done
+  exec env -i "${_mf_env[@]}" "${BASH:-bash}" "${BASH_SOURCE[0]}" "$@"
+fi
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -268,8 +282,8 @@ TAB="$(printf '\t')"
 # usage: test-automate-next-step.sh [--group <g> | --all | --part <part>]
 # --part <part> runs ONE part after the shared setup — what a part file run directly does (it re-enters this
 # runner for itself), so `bash test-automate-next-step.d/<part>.sh` (a pin-mutation run) is a real test run.
-TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 14-cheap-persist 15-source-requirement 16-pr-claim 17-usage-budget 18-same-session"
-TNS_GROUPS="1=01-golden-idem-gates,02-branches,03-run-drain,06-running-system,07-doc-mirror 2=04-pick-resume,05-fresh-phases,08-coordinator-model,11-mutants-cm,12-dismissed-batch 3=09-mutants-tail,10-mutants-pick-fresh 4=13-merge-parked,14-cheap-persist,15-source-requirement,16-pr-claim,17-usage-budget,18-same-session"
+TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 14-cheap-persist 15-source-requirement 16-pr-claim 17-usage-budget 18-same-session 19-budget-record"
+TNS_GROUPS="1=01-golden-idem-gates,02-branches,03-run-drain,06-running-system,07-doc-mirror 2=04-pick-resume,05-fresh-phases,08-coordinator-model,11-mutants-cm,12-dismissed-batch 3=09-mutants-tail,10-mutants-pick-fresh 4=13-merge-parked,14-cheap-persist,15-source-requirement,16-pr-claim,17-usage-budget,18-same-session,19-budget-record"
 . "$HERE/part-groups-lib.sh"
 if [ "${1:-}" = --part ]; then
   case " $TNS_PARTS " in *" ${2:-} "*) ;; *) echo "  FAIL: --part names no part of TNS_PARTS: '${2:-}'"; exit 1 ;; esac
@@ -3023,6 +3037,7 @@ pg_want 15-source-requirement  && tns_part 15-source-requirement  && . "$TNS_D/1
 pg_want 16-pr-claim           && tns_part 16-pr-claim           && . "$TNS_D/16-pr-claim.sh"
 pg_want 17-usage-budget       && tns_part 17-usage-budget       && . "$TNS_D/17-usage-budget.sh"
 pg_want 18-same-session       && tns_part 18-same-session       && . "$TNS_D/18-same-session.sh"
+pg_want 19-budget-record      && tns_part 19-budget-record      && . "$TNS_D/19-budget-record.sh"
 if [ "$TNS_BEFORE_CM" = 1 ] && [ "$TNS_CM_CHECKED" = 0 ]; then TNS_CM_CHECKED=1; ns_cm_all_check; fi
 [ "$TNS_DONE" = "$PG_SEL" ] || no "parts sourced ($TNS_DONE) differ from the parts selected ($PG_SEL): a TNS_PARTS entry has no source line"
 echo "PASS: $pass FAIL: $fail ($PG_LABEL)"

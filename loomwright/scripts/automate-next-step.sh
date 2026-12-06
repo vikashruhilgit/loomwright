@@ -242,6 +242,13 @@
 #   merge-park  the entry's park: one `PARK: <reason>` line, `awaiting_merge` kept, a watcher only when none is
 #               live, the run lock released
 #
+# USAGE BUDGET B — the pass's ONE `automate-item` record (ns_budget_record; the policy is automate-budget.sh
+# `record`): after a terminal park's writes (`park`: awaiting_merge / ready_for_release ⇒ --ok true, escalated ⇒
+# --ok false) and after a merged closeout (`sync`, `merge-closeout`, RECONCILE's merged close-out, `superseded`
+# ⇒ --ok true), keyed by the pass's `picked` timestamp, so a park followed by a closeout of the same pass records
+# once. No budget source / the kill switch ⇒ no call, no line; the record never changes an instruction, a park
+# or the exit code.
+#
 # WRITERS. The run file is written ONLY through automate-helpers.sh `runfile-write`, `progress-append`,
 # `current-set`, `current-escalation` and `queue-checkoff` (plus the writes the called helpers make
 # themselves: `dismissed-decide`, `validation-gate --waive`, `closeout`, `closeout-classify --record`).
@@ -2172,6 +2179,7 @@ ns_reconcile_merged() { # closeout (with this loop's session id: it re-enters th
     cls="$(printf '%s\n' "$out" | bash "$H" closeout-classify --run "$RUN_ID" --item "$ITEM" --pr "$PR" --record "$RF" 2>/dev/null)"; rc=$?
     [ "$rc" -eq 0 ] || { ns_err "automate-helpers.sh closeout-classify exited $rc"; NS_RC="$rc"; return 1; }
     cls="$(ns_classify_or_leftover "$rc" "$cls" "$RUN_ID" "$ITEM" "$PR")"
+    ns_budget_record true
     st_set once_rc_closeout true
     ns_refresh
     if ! ns_classify_complete "$cls"; then
@@ -3241,6 +3249,7 @@ ns_superseded() {
     else out="$(bash "$H" closeout "$RF" "$ITEM" "$pr" ${SID:+--session-id "$SID"} 2>/dev/null)"; fi
     cls="$(printf '%s\n' "$out" | bash "$H" closeout-classify --run "$RUN_ID" --item "$ITEM" --pr "$pr" --record "$RF" 2>/dev/null)"; rc=$?
     [ "$rc" -eq 0 ] || { ns_err "automate-helpers.sh closeout-classify exited $rc"; NS_RC="$rc"; return 1; }
+    ns_budget_record true
     st_set once_sp_closeout true
     ns_refresh
     if [ "$cls" != complete ]; then st_set leftovers "$cls"; st_set after_leftover awaiting-go; NEXT=leftover; return 0; fi
@@ -3832,6 +3841,73 @@ EOF
 }
 
 # ================================================================================================
+# usage budget B — ns_budget_record <true|false>: the pass's ONE `automate-item` record, made where the pass
+# ends and after that ending's own writes (the header's USAGE BUDGET B). The pass = the last `picked` line,
+# when it names this item (none ⇒ no record: a pass with no key cannot be recorded exactly once); its key
+# (ns_pass_key) gives the record line's tag `automate-item <item> (pass <picked ts>)`, which automate-budget.sh
+# appends to its line — a `budget record …` line ending with it in ## Progress (or the key held in the sidecar,
+# for a retried step) ⇒ already recorded. --session: every distinct top-level id of the pass's `session_id <sid>
+# (<item>) phase=<launch-pad|supervisor|drain|driver>` lines and of its plain `session_id <sid> (<item>)` line (the
+# RUN report's under --inline-phases, the only id such a pass writes) — an `agent-*` or malformed id is never sent;
+# --files: the PR's changedFiles (--pr: automate-budget.sh reads it after its off guards; omitted when
+# unreadable); --phases: launch-pad, supervisor, drain — each counted once it reported a result in the pass (its
+# phase session line, `launch-pad saved`, `ran /autonomous → PR`, a terminal `drain READY|ESCALATED`
+# line; `superseded_by_merge` is no result). An --inline-phases pass writes no Launch Pad line of its own:
+# there /autonomous --single-iteration (its `auto_review suppressed … — running /autonomous --single-iteration`
+# line) ran Launch Pad before Supervisor, so its `ran /autonomous → PR` line counts both (a --continue pass
+# resumes a checkpointed run with no fresh Launch Pad, and counts Supervisor only). Fail-safe: always returns 0 and never changes NS_RC, the
+# emitted instruction or the park; a failed append of the record's line is reported on stderr only.
+# ================================================================================================
+ns_budget_recorded() { # <tag> — 0 when a `budget record …` ## Progress line ends with ` — <tag>`
+  ns_section '## Progress' | NS_T=" — $1" awk '
+    { x = $0; sub(/^- /, "", x); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
+      t = ENVIRON["NS_T"]; m = length(x) - length(t)
+      if (index(x, "budget record ") == 1 && m > 0 && substr(x, m + 1) == t) f = 1 }
+    END { exit !f }'
+}
+ns_budget_record() {
+  local ok="$1" p pi key tag info out l rc0="$NS_RC" a=()
+  p="$(ns_last_picked)"; pi="${p#*"$TAB"}"
+  [ -n "${p%%"$TAB"*}" ] && [ "${pi#./}" = "${ITEM#./}" ] || return 0
+  key="$(ns_pass_key)"; tag="automate-item ${ITEM#./} (pass ${key##*|})"
+  if [ "$(st budget_record_pass)" = "$key" ] || ns_budget_recorded "$tag"; then return 0; fi
+  info="$(ns_section '## Progress' | NS_I="$ITEM" NS_J="${ITEM#./}" awk '
+    { x = $0; sub(/^- /, "", x); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x); L[NR] = x
+      if (index(x, "picked ") == 1) s = NR }
+    END {
+      np = split("launch-pad supervisor drain driver", P, " "); n = 0; inl = 0
+      for (i = s + 1; i <= NR; i++) {
+        x = L[i]
+        if (index(x, "launch-pad saved ") == 1) done["launch-pad"] = 1
+        else if (index(x, "auto_review suppressed (") == 1 && index(x, " — running /autonomous --single-iteration") > 0) inl = 1
+        else if (index(x, "ran /autonomous → PR ") == 1) { done["supervisor"] = 1; if (inl) done["launch-pad"] = 1 }
+        else if (x ~ /^(fix-now re-)?drain (READY|ESCALATED)/) done["drain"] = 1
+        else if (index(x, "session_id ") == 1) {
+          for (j = 0; j <= np; j++) for (k = 1; k <= 2; k++) {
+            suf = " (" (k == 1 ? ENVIRON["NS_I"] : ENVIRON["NS_J"]) ")" (j ? " phase=" P[j] : ""); m = length(x) - length(suf)
+            if (m <= 11 || substr(x, m + 1) != suf) continue
+            sid = substr(x, 12, m - 11); if (j) done[P[j]] = 1
+            if (sid ~ /^[A-Za-z0-9_-]+$/ && length(sid) <= 128 && index(sid, "agent-") != 1 && !(sid in seen)) { seen[sid] = 1; S[++n] = sid }
+          }
+        }
+      }
+      print ("launch-pad" in done) + ("supervisor" in done) + ("drain" in done)
+      for (i = 1; i <= n; i++) print S[i]
+    }')"
+  a=(record --kind automate-item)
+  [ -z "$RUN_ID" ] || a+=(--run "$RUN_ID")
+  while IFS= read -r l; do [ -z "$l" ] || a+=(--session "$l"); done < <(printf '%s\n' "$info" | tail -n +2)
+  # the PR's changedFiles: automate-budget.sh reads it (--pr) only after its off guards — no gh call when off
+  if [ -n "$PR" ] && [ "$PR" != null ]; then a+=(--pr "$PR"); fi
+  l="$(printf '%s\n' "$info" | head -n 1)"; [[ "$l" =~ ^[0-3]$ ]] && a+=(--phases "$l")
+  out="$(bash "$HERE/automate-budget.sh" "${a[@]}" --ok "$ok" --root "$ROOT" --run-file "$RF" --tag "$tag" </dev/null)"
+  st_set budget_record_pass "$key"
+  l="$(printf '%s\n' "$out" | sed -n 's/^progress=//p' | head -n 1)"
+  if [ -n "$l" ] && ! ns_progress "$l"; then NS_RC="$rc0"; ns_err "budget record: its ## Progress line was not written (the record stands)"; fi
+  return 0
+}
+
+# ================================================================================================
 # step: park — the park writes, then watcher / notify / run-lock release
 # ================================================================================================
 ns_park() {
@@ -3879,6 +3955,7 @@ ns_park() {
     *) ns_watch; ns_notify awaiting_merge "PR $PR ready to merge — /automate parked awaiting_merge for $ITEM" ;;
   esac
   ns_claim_finish "$gl"   # after the park writes, before the run-lock release: --parked only after a gate-eval PARK
+  if [ "$kind" = escalated ]; then ns_budget_record false; else ns_budget_record true; fi   # the pass's record, once
   ns_release
   if [ "$(st order)" = park-first ]; then NEXT=decide; return 0; fi
   ns_emit_park park "parked $kind"
@@ -3896,6 +3973,7 @@ ns_sync() {
   fi
   cls="$(printf '%s\n' "$out" | bash "$H" closeout-classify --run "$RUN_ID" --item "$ITEM" --pr "$PR" --record "$RF" 2>/dev/null)"; rc=$?
   [ "$rc" -eq 0 ] || { ns_err "automate-helpers.sh closeout-classify exited $rc"; NS_RC="$rc"; return 1; }
+  ns_budget_record true   # a merged closeout ends the pass (before ns_refresh: ITEM / PR stay the pass's)
   ns_refresh
   if [ "$cls" = complete ]; then NEXT=checkoff; return 0; fi
   st_set leftovers "$cls"; NEXT=leftover
@@ -4138,6 +4216,7 @@ ns_merge_closeout() {
     cls="$(printf '%s\n' "$out" | bash "$H" closeout-classify --run "$RUN_ID" --item "$ITEM" --pr "$PR" --record "$RF" 2>/dev/null)"; rc=$?
     [ "$rc" -eq 0 ] || { ns_err "automate-helpers.sh closeout-classify exited $rc"; NS_RC="$rc"; return 1; }
     cls="$(ns_classify_or_leftover "$rc" "$cls" "$RUN_ID" "$ITEM" "$PR")"
+    ns_budget_record true
     st_set once_mp_closeout true
     ns_refresh
     if ! ns_classify_complete "$cls"; then

@@ -5,7 +5,7 @@
 # scripts/adapters/usage-budget.sh (an exec, nothing added), so no file outside adapters/ names Orca.
 #
 # USAGE:
-#   usage-budget.sh <command> [flags…]   ask the CLI (fit, estimate, plan, status, …; flags passed verbatim)
+#   usage-budget.sh <command> [flags…]   ask the CLI (fit, estimate, plan, record, status, …; flags verbatim)
 #   usage-budget.sh seams                print the setting NAMES and paths tests and core read (SEAMS), no call
 #   usage-budget.sh configured           is a budget source configured here? one line, no CLI call (CONFIGURED)
 #
@@ -18,7 +18,9 @@
 #                  10 ⇒ does-not-fit, 20 ⇒ unknown, 2 ⇒ error (caller misuse), any other code, a watchdog
 #                  timeout, a resolved checkout with no runnable CLI, or the kill switch ⇒ unknown. NO checkout
 #                  resolved at all ⇒ off: no budget source is configured on this machine, which is "no budget",
-#                  not an unknown reading (a user who never installed one is never throttled).
+#                  not an unknown reading (a user who never installed one is never throttled). For `record`
+#                  (append one finished unit's actuals to the CLI's history) exit 0 ⇒ recorded instead of
+#                  fits; exit 2 stays error and every other path stays unknown, with exit=.
 #   fit_count, binding, resume_at, estimate_pct, confidence, samples, remaining_pct
 #                  the CLI's JSON fitCount, binding, resumeAt, estimatePct, confidence, samples and
 #                  remainingTodayPct, read only when stdout is exactly one JSON object; else null.
@@ -166,9 +168,12 @@ json_reason() {
     <"$TMPD/cli.out" 2>/dev/null
 }
 ERR1="$(first_line "$TMPD/cli.err")"
+# record is not a fit question: exit 0 ⇒ recorded, and a 10 is just another non-zero exit (unknown)
+OK_VERDICT=fits NOFIT_VERDICT=does-not-fit
+[ "${1:-}" != record ] || { OK_VERDICT=recorded; NOFIT_VERDICT=unknown; }
 case "$RUN_RC" in
-  0) emit fits "$(json_reason)" 0 ;;
-  10) emit does-not-fit "$(json_reason)" 10 ;;
+  0) emit "$OK_VERDICT" "$(json_reason)" 0 ;;
+  10) emit "$NOFIT_VERDICT" "$(json_reason)" 10 ;;
   20) emit unknown "$(json_reason)" 20 ;;
   2) emit error "$ERR1" 2 ;;
   *) emit unknown "crash: exit $RUN_RC${ERR1:+: $ERR1}" "$RUN_RC" ;;

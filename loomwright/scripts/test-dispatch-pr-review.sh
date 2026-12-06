@@ -80,8 +80,29 @@
 #      LOOMWRIGHT_RUN_ID by inheritance; from a clean (env -i) dispatching env the run id
 #      stays unset (never invented); mutation controls: `env -i` on the runner spawn drops
 #      the inherited run id, a flipped kind word reaches the runner.
+#  52. (usage budget B) step ①b against a stub budget CLI: fits ⇒ one `fit --estimate auto --kind drain-round
+#      --size M` and the dispatch as before; does-not-fit ⇒ no dispatch, nothing under .supervisor/review-dispatch/
+#      (Supervisor's awk finds no match), the .supervisor/review-dispatch-deferred/<pr_hash> file and a
+#      REVIEW_HEAL_RESULT budget_deferred, and a later dispatch is not blocked; LOOMWRIGHT_RUN_ID, no budget
+#      source or the kill switch ⇒ no fit, no gh pr view; unknown ⇒ the fail-open line and the dispatch. Mutation
+#      controls (a copy beside a deferring stub automate-budget.sh): the deferral directory flipped, the early
+#      exit deleted, the LOOMWRIGHT_RUN_ID guard deleted. Every other section runs with the kill switch on.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
+# MARKER-FREE ENV: a run started inside an /automate session inherits LOOMWRIGHT_RUN_ID / LOOMWRIGHT_UNATTENDED,
+# and every leg here expects neither unless it sets one itself. No file blanks a marker (AN37), so this file
+# re-runs itself once under env -i with a whitelist: the base env, hermetic-test-env.sh's exports, the pool's
+# settings (ci-local.sh's leak-gate marker, run-self-tests.sh's knobs) and the suites' own knobs.
+if [ -n "${LOOMWRIGHT_RUN_ID+x}${LOOMWRIGHT_UNATTENDED+x}" ]; then
+  _mf_env=()
+  for _mf_v in HOME PATH TMPDIR USER LOGNAME SHELL LANG LC_ALL LC_CTYPE TZ TERM CI \
+      HERMETIC_SHIM_DIR HERMETIC_EGRESS_LOG HERMETIC_TEST_ENV LOOMWRIGHT_DESKTOP_NOTIFICATIONS LOOMWRIGHT_SCRIPT_EVENTS \
+      LOOMWRIGHT_CI_LOCAL_RUN SELF_TEST_TIMEOUT SELF_TEST_OUT SELF_TEST_JOBS \
+      RH_CASES RH_SKIP_MUTANTS RH_GOLDEN_ACTUAL NS_CASES NS_SKIP_MUTANTS; do
+    [ -z "${!_mf_v+x}" ] || _mf_env+=("$_mf_v=${!_mf_v}")
+  done
+  exec env -i "${_mf_env[@]}" "${BASH:-bash}" "${BASH_SOURCE[0]}" "$@"
+fi
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DISPATCH="$HERE/dispatch-pr-review.sh"
@@ -94,6 +115,16 @@ trap 'rm -rf "$PROC_REG_TMP"' EXIT
 pass=0; fail=0
 ok() { echo "  ok: $1"; pass=$((pass+1)); }
 no() { echo "  FAIL: $1"; fail=$((fail+1)); }
+
+# THE BUDGET: the dispatcher's step ①b runs automate-budget.sh check. Every section but 52 runs with the kill switch
+# on, so no section reaches a real budget source on the machine running this test. The setting NAMES and the stub
+# CLI's relative path come from `adapters/usage-budget.sh seams`, so this file names no vendor string.
+SEAMS="$(bash "$HERE/adapters/usage-budget.sh" seams)"
+seam() { printf '%s\n' "$SEAMS" | sed -n "s/^$1=//p"; }
+SW_VAR="$(seam env_switch)"; CK_VAR="$(seam env_checkout)"; WD_VAR="$(seam env_watchdog)"; BUDGET_REL="$(seam budget_rel)"
+[ -n "$SW_VAR" ] && [ -n "$CK_VAR" ] && [ -n "$WD_VAR" ] && [ -n "$BUDGET_REL" ] \
+  || { echo "  FAIL: adapters/usage-budget.sh seams is incomplete — cannot keep the budget off"; exit 1; }
+export "$SW_VAR=off"
 
 PR="https://github.com/acme/widgets/pull/42"
 PR2="https://github.com/acme/widgets/pull/99"
@@ -2044,6 +2075,159 @@ else
     no "MUTATION CONTROL (worker kind) did not discriminate ('$S51K')"
   fi
 fi
+
+echo "== 52. (usage budget B) step ①b: the start check before the lock — defer to review-dispatch-deferred/, never a marker; no check under LOOMWRIGHT_RUN_ID; mutation controls =="
+# A stub checkout holding an empty CLI file at the seams path, a `node` stub answering as the CLI (logs `budget <argv>`,
+# exits with the code in rc; exit 10 answers a binding and a resume time) and a `gh` stub answering the PR's
+# changedFiles (5 ⇒ size M; logs every call). Every run is a DRY_RUN dispatch in a fresh repo with the budget ON.
+B52="$(mktemp -d)"
+mkdir -p "$B52/ck/$(dirname "$BUDGET_REL")" "$B52/bin" "$B52/state"; : > "$B52/ck/$BUDGET_REL"
+cat > "$B52/bin/node" <<'NODE'
+#!/usr/bin/env bash
+S="${B52_STATE:?}"; shift
+printf 'budget %s\n' "$*" >> "$S/argv.log"
+rc="$(cat "$S/rc" 2>/dev/null || echo 0)"
+case "$rc" in
+  0) echo '{"v":1,"fits":true,"remainingTodayPct":40}' ;;
+  10) echo '{"v":1,"fits":false,"binding":"daily","resumeAt":"2026-12-06T06:00:00Z","remainingTodayPct":2,"reason":"over the daily cap"}' ;;
+  20) echo '{"v":1,"reason":"no readings yet"}' ;;
+esac
+exit "$rc"
+NODE
+cat > "$B52/bin/gh" <<'GH'
+#!/usr/bin/env bash
+printf 'gh %s\n' "$*" >> "${B52_STATE:?}/gh.log"
+case "$*" in "pr view "*" --json changedFiles") echo '{"changedFiles":5}' ;; *) exit 1 ;; esac
+GH
+chmod +x "$B52/bin/node" "$B52/bin/gh"
+# b52_run <cli rc> <dispatcher> [VAR=value…] — sets RUN_OUT RUN_ERR RUN_RC B52_WD B52_ARGV B52_GH
+b52_run() {
+  local rc="$1" disp="$2" envs=(); shift 2
+  envs=("$@")
+  : > "$B52/state/argv.log"; : > "$B52/state/gh.log"; printf '%s\n' "$rc" > "$B52/state/rc"
+  B52_WD="$(fresh_repo)"
+  RUN_OUT="$( cd "$B52_WD" && env -u LOOMWRIGHT_CLAUDE_SETTINGS "$SW_VAR=" "$CK_VAR=$B52/ck" "$WD_VAR=5" \
+      HOME="$B52_WD/.fakehome" B52_STATE="$B52/state" PATH="$B52/bin:$PATH" LOOMWRIGHT_REVIEW_DISPATCH_DRY_RUN=1 \
+      ${envs[@]+"${envs[@]}"} bash "$disp" "$PR" 2>"$B52/state/err" )"
+  RUN_RC=$?
+  RUN_ERR="$(cat "$B52/state/err")"; B52_ARGV="$(cat "$B52/state/argv.log")"; B52_GH="$(cat "$B52/state/gh.log")"
+}
+b52_defer_file() { printf '%s' "$B52_WD/.supervisor/review-dispatch-deferred/$(pr_hash)"; }
+b52_awk_finds() { # Supervisor's until_mergeable_dispatched check (commands/supervisor.md), verbatim but for the URL
+  ( cd "$B52_WD" && awk -v url="$PR" '$0 == url || $2 == url { found=1; exit } END { exit(found ? 0 : 1) }' .supervisor/review-dispatch/* 2>/dev/null )
+}
+b52_dispatched() { case "$RUN_OUT" in *"DRY_RUN_DISPATCH:"*) [ "$(marker_count "$B52_WD")" = 1 ] ;; *) return 1 ;; esac; }
+
+b52_run 0 "$DISPATCH"
+if [ "$RUN_RC" -eq 0 ] && [ "$B52_ARGV" = "budget fit --estimate auto --kind drain-round --size M" ] && b52_dispatched \
+   && grep -qF 'dispatch-pr-review: budget: drain-round, M — fits (remaining today 40%)' <<<"$RUN_ERR" && [ ! -e "$(b52_defer_file)" ]; then
+  ok "fits: one fit call sized by the PR's changed files (5 ⇒ M), the budget line logged, the dispatch proceeds as before"
+else no "fits — rc=$RUN_RC argv [$B52_ARGV] out [$RUN_OUT] err [$RUN_ERR]"; fi
+rm -rf "$B52_WD"
+
+b52_run 10 "$DISPATCH"
+DF52="$(b52_defer_file)"
+if [ "$RUN_RC" -eq 0 ] && [ "$B52_ARGV" = "budget fit --estimate auto --kind drain-round --size M" ] \
+   && [ "$(marker_count "$B52_WD")" = 0 ] && [ -z "$(ls -A "$B52_WD/.supervisor/review-dispatch" 2>/dev/null)" ] && ! b52_awk_finds \
+   && case "$RUN_OUT" in *DRY_RUN_DISPATCH*) false ;; *) true ;; esac \
+   && [ "$(sed -n 's/^pr_url=//p' "$DF52" 2>/dev/null)" = "$PR" ] && grep -qx 'resume_at=2026-12-06T06:00:00Z' "$DF52" \
+   && grep -qx 'binding=daily' "$DF52" && grep -qE '^ts=[0-9]{4}-[0-9]{2}-[0-9]{2}T' "$DF52" \
+   && grep -qx -- '- decision: budget_deferred' <<<"$RUN_OUT" && grep -qF -- "- pr_url: \"$PR\"" <<<"$RUN_OUT" \
+   && grep -qE -- "^- summary: \"budget_deferred: daily — the drain never started; run /review-pr $PR after " <<<"$RUN_OUT"; then
+  ok "does-not-fit (exit 10): no dispatch, NOTHING under .supervisor/review-dispatch/ (Supervisor's awk check finds no match), the deferral file (pr_url, resume_at, binding, ts) and a REVIEW_HEAL_RESULT budget_deferred naming /review-pr <url>"
+else no "does-not-fit — rc=$RUN_RC argv [$B52_ARGV] out [$RUN_OUT] dispatch dir [$(ls -A "$B52_WD/.supervisor/review-dispatch" 2>/dev/null)] deferral [$(cat "$DF52" 2>/dev/null)]"; fi
+# a later dispatch of the same PR is not blocked by the deferral (existing-marker-wins reads only the marker)
+: > "$B52/state/argv.log"; printf '0\n' > "$B52/state/rc"
+RUN_OUT="$( cd "$B52_WD" && env "$SW_VAR=" "$CK_VAR=$B52/ck" "$WD_VAR=5" HOME="$B52_WD/.fakehome" \
+    B52_STATE="$B52/state" PATH="$B52/bin:$PATH" LOOMWRIGHT_REVIEW_DISPATCH_DRY_RUN=1 bash "$DISPATCH" "$PR" 2>/dev/null )"
+if b52_dispatched; then ok "a later dispatch of the deferred PR (now fitting) is not blocked: it dispatches and writes its marker"
+else no "a later dispatch after the deferral did not dispatch (out [$RUN_OUT])"; fi
+rm -rf "$B52_WD"
+
+b52_run 10 "$DISPATCH" LOOMWRIGHT_RUN_ID=automate-2026-12-05-000000
+if [ -z "$B52_ARGV" ] && [ -z "$B52_GH" ] && b52_dispatched && [ ! -e "$(b52_defer_file)" ]; then
+  ok "LOOMWRIGHT_RUN_ID set (a dispatch inside /automate): no fit call, no gh pr view, dispatches as before"
+else no "LOOMWRIGHT_RUN_ID — argv [$B52_ARGV] gh [$B52_GH] out [$RUN_OUT]"; fi
+rm -rf "$B52_WD"
+
+b52_run 10 "$DISPATCH" "$CK_VAR="
+if [ -z "$B52_ARGV" ] && [ -z "$B52_GH" ] && b52_dispatched && ! grep -q 'budget' <<<"$RUN_ERR"; then
+  ok "configured=no (no budget source): no fit call, no gh pr view, no budget line, dispatches as before"
+else no "configured=no — argv [$B52_ARGV] gh [$B52_GH] err [$RUN_ERR]"; fi
+rm -rf "$B52_WD"
+b52_run 10 "$DISPATCH" "$SW_VAR=off"
+if [ -z "$B52_ARGV" ] && [ -z "$B52_GH" ] && b52_dispatched; then ok "the kill switch: no fit call, no gh pr view, dispatches as before"
+else no "kill switch — argv [$B52_ARGV] gh [$B52_GH]"; fi
+rm -rf "$B52_WD"
+
+b52_run 20 "$DISPATCH"
+if b52_dispatched && grep -qF 'dispatch-pr-review: budget: unknown (no readings yet; source=env) — fail-open, starting 1' <<<"$RUN_ERR"; then
+  ok "unknown (exit 20): the fail-open unknown line logged, the dispatch proceeds"
+else no "unknown — out [$RUN_OUT] err [$RUN_ERR]"; fi
+rm -rf "$B52_WD"
+
+# MUTATION CONTROLS — the brief's three Pin mutations rows for this file, each applied once to a copy that sits beside
+# a stub automate-budget.sh (logs each call; answers decision=defer), so the dispatcher's own step is what is tested
+b52_copy() { # <from literal|""> <to> — a dir holding the (mutated) dispatcher and the stub; echoes the dir
+  local d; d="$(mktemp -d)"
+  if [ -z "$1" ]; then cp "$DISPATCH" "$d/dispatch-pr-review.sh"
+  else
+    [ "$(grep -cF -- "$1" "$DISPATCH")" = 1 ] || { rm -rf "$d"; return 0; }
+    F52="$1" T52="$2" awk 'n == 0 && (i = index($0, ENVIRON["F52"])) { $0 = substr($0, 1, i - 1) ENVIRON["T52"] substr($0, i + length(ENVIRON["F52"])); n = 1 } { print }' "$DISPATCH" > "$d/dispatch-pr-review.sh"
+    cmp -s "$d/dispatch-pr-review.sh" "$DISPATCH" && { rm -rf "$d"; return 0; }
+    bash -n "$d/dispatch-pr-review.sh" 2>/dev/null || { rm -rf "$d"; return 0; }
+  fi
+  cat > "$d/automate-budget.sh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${B52_STATE:?}/stub.log"
+printf 'decision=defer\nline=budget: daily — drain-round, M does not fit; resumes later\nreason=over\nresume_at=2026-12-06T06:00:00Z\nbinding=daily\nhint=/review-pr x after 2026-12-06 06:00 UTC\n'
+STUB
+  printf '%s' "$d"
+}
+b52_stub_run() { # <dir> [VAR=value…] — sets RUN_OUT B52_WD B52_STUB
+  local d="$1"; shift
+  : > "$B52/state/stub.log"
+  b52_run 0 "$d/dispatch-pr-review.sh" "$@"
+  B52_STUB="$(cat "$B52/state/stub.log")"
+}
+D52="$(b52_copy "" "")"
+b52_stub_run "$D52"
+if [ -n "$B52_STUB" ] && [ -e "$(b52_defer_file)" ] && [ -z "$(ls -A "$B52_WD/.supervisor/review-dispatch" 2>/dev/null)" ] && ! b52_dispatched; then
+  ok "control copy beside a deferring stub: the check ran with --cant-ask ($(head -n 1 "$B52/state/stub.log")), the deferral file only, no marker"
+else no "control copy — stub [$B52_STUB] out [$RUN_OUT]"; fi
+case "$B52_STUB" in *"--kind drain-round --pr $PR --cant-ask"*) ok "the check names the kind, the PR and --cant-ask (a dispatch never asks)" ;;
+  *) no "the check's argv [$B52_STUB] lacks --kind drain-round --pr <url> --cant-ask" ;; esac
+rm -rf "$B52_WD"
+b52_stub_run "$D52" LOOMWRIGHT_RUN_ID=automate-2026-12-05-000000
+if [ -z "$B52_STUB" ] && b52_dispatched; then ok "control copy under LOOMWRIGHT_RUN_ID: the check is never called, the dispatch proceeds"
+else no "control copy under LOOMWRIGHT_RUN_ID — stub [$B52_STUB] out [$RUN_OUT]"; fi
+rm -rf "$B52_WD" "$D52"
+M52="$(b52_copy 'DEFER_DIR=".supervisor/review-dispatch-deferred"' 'DEFER_DIR=".supervisor/review-dispatch"')"
+if [ -z "$M52" ]; then no "MUTATION CONTROL (deferral directory): mutant not built"
+else
+  b52_stub_run "$M52"
+  if [ -n "$(ls -A "$B52_WD/.supervisor/review-dispatch" 2>/dev/null)" ]; then
+    ok "MUTATION CONTROL: review-dispatch-deferred flipped to review-dispatch writes under .supervisor/review-dispatch/ — the 'nothing under review-dispatch' assertion goes red"
+  else no "MUTATION CONTROL (deferral directory) did not discriminate"; fi
+  rm -rf "$B52_WD" "$M52"
+fi
+M52="$(b52_copy '      exit 0 ;;   # deferred: no marker, no lock, nothing spawned' '      ;;')"
+if [ -z "$M52" ]; then no "MUTATION CONTROL (the deferral's early exit): mutant not built"
+else
+  b52_stub_run "$M52"
+  if b52_dispatched; then ok "MUTATION CONTROL: deleting the deferral's early exit 0 dispatches and writes the marker — the no-marker assertion goes red"
+  else no "MUTATION CONTROL (early exit) did not discriminate (out [$RUN_OUT])"; fi
+  rm -rf "$B52_WD" "$M52"
+fi
+M52="$(b52_copy 'if [ -z "${LOOMWRIGHT_RUN_ID:-}" ]; then' 'if true; then')"
+if [ -z "$M52" ]; then no "MUTATION CONTROL (the LOOMWRIGHT_RUN_ID guard): mutant not built"
+else
+  b52_stub_run "$M52" LOOMWRIGHT_RUN_ID=automate-2026-12-05-000000
+  if [ -n "$B52_STUB" ]; then ok "MUTATION CONTROL: deleting the LOOMWRIGHT_RUN_ID guard runs the check inside /automate — the no-check assertion goes red"
+  else no "MUTATION CONTROL (LOOMWRIGHT_RUN_ID guard) did not discriminate"; fi
+  rm -rf "$B52_WD" "$M52"
+fi
+rm -rf "$B52"
 
 echo
 echo "RESULT: $pass passed, $fail failed"
