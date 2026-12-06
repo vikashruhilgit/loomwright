@@ -1001,7 +1001,7 @@ grep -qE "^trail-pr $P/$ra_rel --reason abandoned\$" "$SPYLOG" && ! grep -q -- '
 grep -qE '^- [^ ]+ sweep \(dry run\): ' "$P/$ra_rel" && grep -qE '^- [^ ]+ process registry: ' "$P/$ra_rel" \
   && ok "(RA) the shared run end ran (process registry + dry sweep lines)" || no "(RA) run-end lines missing"
 [ ! -d "$P/.supervisor/run.lock" ] && ok "(RA) run lock released" || no "(RA) run lock leaked"
-(cd "$P" && bash "$SPYD/automate-helpers.sh" resume-glob "$AUTD") | grep -qxF "$ra_rel" \
+grep -qxF "$ra_rel" < <(cd "$P" && bash "$SPYD/automate-helpers.sh" resume-glob "$AUTD") \
   && no "(RA) resume-glob still lists the archived run" || ok "(RA) resume-glob no longer lists the archived run"
 ra_c1="$(cksum < "$P/$ra_rel")"
 o="$(cd "$P" && bash "$SPYD/automate-helpers.sh" run-archive "$ra_rel" --reason again)"
