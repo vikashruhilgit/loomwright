@@ -153,6 +153,19 @@ if [ -z "$INPUT" ]; then
   exit 0
 fi
 
+# ---- Session dir (run-root.sh lw_session_run_root) -----------------------------
+# Every path below is cwd-relative. The hook process runs in the session's
+# LAUNCH dir; a session working in a linked worktree of the same repo carries
+# that worktree as the payload's `.cwd`, so move there once, before anything
+# reads state. SR_SELF is this script's absolute path, so `dirname` still finds
+# the sibling scripts after the move.
+SR_SELF="$0"
+case "$SR_SELF" in /*) ;; *) SR_SELF="$PWD/$SR_SELF" ;; esac
+if . "$(dirname "$SR_SELF")/run-root.sh" 2>/dev/null; then
+  _sr_dir="$(lw_session_run_root "$INPUT")"
+  [ "$_sr_dir" = "$PWD" ] || cd "$_sr_dir" 2>/dev/null || true
+fi
+
 # ---- Extract source field via jq (required) --------------------------------
 if ! command -v jq >/dev/null 2>&1; then
   exit 0
@@ -173,13 +186,13 @@ SOURCE="$(printf '%s' "$INPUT" | jq -r '.source // empty' 2>/dev/null || true)"
 # where it is. A helper that fails to load with the switch on exits 0.
 SR_HOST=0
 SR_STATE=".supervisor"
-if . "$(dirname "$0")/host-mode.sh" 2>/dev/null; then
+if . "$(dirname "$SR_SELF")/host-mode.sh" 2>/dev/null; then
   if lw_host_mode; then
     SR_HOST=1
     # The run root (run-root.sh's lw_run_root); a dangling link ⇒ this checkout's own toplevel;
     # not a repo, or run-root.sh absent (a standalone copy) ⇒ $PWD. Never the first listed worktree.
     _sr_main=""
-    if . "$(dirname "$0")/run-root.sh" 2>/dev/null; then
+    if . "$(dirname "$SR_SELF")/run-root.sh" 2>/dev/null; then
       _sr_main="$(lw_run_root 2>/dev/null)"
       [ "$?" -ne 3 ] || _sr_main="$(git rev-parse --path-format=absolute --show-toplevel 2>/dev/null)"
     fi
@@ -228,7 +241,7 @@ curation_nudge_line() {
   fi
 
   local script_dir probe line
-  script_dir="$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo .)"
+  script_dir="$(cd "$(dirname "$SR_SELF")" 2>/dev/null && pwd || echo .)"
   probe="$script_dir/curation-status.sh"
   [ -r "$probe" ] || return 0
 
@@ -256,7 +269,7 @@ curation_nudge_line() {
 # bare relative jobs path, no cd, no root derived from the VCS CLI — so no second
 # resolution rule exists for this sibling), then a cheap glob so the common case
 # (no in-progress briefs) costs nothing, then the 24h debounce marker, then the
-# probe. The reconciler is resolved as a SIBLING via `dirname "$0"` — the same
+# probe. The reconciler is resolved as a SIBLING via `dirname "$SR_SELF"` — the same
 # idiom Section 1 uses. It is OFFLINE BY CONSTRUCTION
 # (never calls the forge CLI), so `unknown` here means "no disk evidence", and
 # unknown briefs are deliberately NOT reported on startup: a fresh session with
@@ -283,7 +296,7 @@ stranded_briefs_startup_line() {
   compgen -G ".supervisor/jobs/in-progress/*.md" >/dev/null 2>&1 || return 0
 
   local script_dir reconciler porcelain body="" repaired="" st path ev
-  script_dir="$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo .)"
+  script_dir="$(cd "$(dirname "$SR_SELF")" 2>/dev/null && pwd || echo .)"
   reconciler="$script_dir/reconcile-jobs.sh"
   [ -r "$reconciler" ] || return 0
 
@@ -357,7 +370,7 @@ orphaned_worktrees_block() {
   # repo `.supervisor/` cannot gate the (read-only) report there.
   [ -d ".supervisor" ] || [ "$SR_HOST" = 1 ] || return 0
   local script_dir auditor rows body="" path branch ts sid tag merged salvage any_salvage=0
-  script_dir="$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo .)"
+  script_dir="$(cd "$(dirname "$SR_SELF")" 2>/dev/null && pwd || echo .)"
   auditor="$script_dir/worktree-audit.sh"
   [ -r "$auditor" ] || return 0
   rows="$(bash "$auditor" report 2>/dev/null || true)"
@@ -422,7 +435,7 @@ orphaned_worktrees_block() {
 # presence only — a stale-but-once-synced clone gets no hint (the /automate entry pull covers it).
 meta_branch_hint_line() {
   local here root mode gd
-  here="$(cd "$(dirname "$0")" 2>/dev/null && pwd)" || return 0
+  here="$(cd "$(dirname "$SR_SELF")" 2>/dev/null && pwd)" || return 0
   [ -r "$here/setup-memory.sh" ] || return 0
   root="$PWD"
   if . "$here/run-root.sh" 2>/dev/null; then
@@ -496,7 +509,7 @@ automate_watch_lines() {
 proc_attention_line() {
   [ -d ".supervisor" ] || [ "$SR_HOST" = 1 ] || return 0
   local here line o a u n
-  here="$(cd "$(dirname "$0")" 2>/dev/null && pwd)" || return 0
+  here="$(cd "$(dirname "$SR_SELF")" 2>/dev/null && pwd)" || return 0
   [ -r "$here/proc-registry.sh" ] || return 0
   line="$(bash "$here/proc-registry.sh" summary --scan </dev/null 2>/dev/null | grep '^proc-registry: summary — ' | tail -n 1)"
   case "$line" in *" entries: "*" running, "*" overdue, "*" orphaned, "*" finished"*) ;; *) return 0 ;; esac
@@ -548,7 +561,7 @@ backlog_nudge_line() {
   if [ -f "$marker" ] && [ "$(head -n 1 "$marker" 2>/dev/null)" = "$today" ]; then
     return 0   # backlog-nudge: today's check already ran
   fi
-  here="$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo .)"
+  here="$(cd "$(dirname "$SR_SELF")" 2>/dev/null && pwd || echo .)"
   board="$here/automate-helpers.sh"
   [ -r "$board" ] || return 0
   tmo="${LOOMWRIGHT_SR_BACKLOG_TIMEOUT:-10}"
@@ -592,7 +605,7 @@ backlog_nudge_line() {
 followup_nudge_line() {
   [ -d ".supervisor/requirements/proposed" ] || return 0
   local here helper tmo lim tmp pid i=0 t0 l
-  here="$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo .)"
+  here="$(cd "$(dirname "$SR_SELF")" 2>/dev/null && pwd || echo .)"
   helper="$here/automate-helpers.sh"
   [ -r "$helper" ] || return 0
   tmo="${LOOMWRIGHT_SR_FOLLOWUP_TIMEOUT:-5}"
@@ -824,7 +837,7 @@ observability_probe() {
   # Best-effort desktop notification via the sibling helper. Never fails the
   # hook; notify-desktop.sh itself always exits 0.
   local script_dir
-  script_dir="$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo .)"
+  script_dir="$(cd "$(dirname "$SR_SELF")" 2>/dev/null && pwd || echo .)"
   if [ -r "$script_dir/notify-desktop.sh" ]; then
     printf '{"hook_event_name":"Notification","notification_type":"observability_down","message":"Observability stack is down — restart: docker compose -p loomwright-observability -f ~/.claude/loomwright/observability/docker-compose.yml up -d"}' \
       | bash "$script_dir/notify-desktop.sh" >/dev/null 2>&1 || true
@@ -880,7 +893,7 @@ rules_nudge() {
 
   # Locate the sibling reader. If it's not readable, safe-skip (no nudge).
   local script_dir reader
-  script_dir="$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo .)"
+  script_dir="$(cd "$(dirname "$SR_SELF")" 2>/dev/null && pwd || echo .)"
   reader="$script_dir/read-rules.sh"
   [ -r "$reader" ] || return 0
 
@@ -952,7 +965,7 @@ fi
 # listing — never back to the old claim. Nothing here can fail the hook.
 HAS_UNKNOWN_BRIEF=0
 if compgen -G ".supervisor/jobs/in-progress/*.md" > /dev/null 2>&1; then
-  SR_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo .)"
+  SR_DIR="$(cd "$(dirname "$SR_SELF")" 2>/dev/null && pwd || echo .)"
   RECONCILER="$SR_DIR/reconcile-jobs.sh"
   PORCELAIN=""
   # Same mechanical half as the startup arm: a merge the disk proves is moved
@@ -1082,7 +1095,7 @@ fi
 # Host mode: read-system-contract.sh appends .supervisor/logs/twin.log (a repo
 # write), so this section does not run there.
 if [ "$SR_HOST" != 1 ] && compgen -G ".supervisor/twin/contracts/*.md" > /dev/null 2>&1; then
-  TWIN_DIR_SR="$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo .)"
+  TWIN_DIR_SR="$(cd "$(dirname "$SR_SELF")" 2>/dev/null && pwd || echo .)"
   TWIN_READER="$TWIN_DIR_SR/read-system-contract.sh"
   TWIN_REPAIR="$TWIN_DIR_SR/reprovenance-twin-contracts.sh"
   if [ -r "$TWIN_READER" ]; then
@@ -1173,7 +1186,7 @@ if [ -d ".supervisor/run.lock" ]; then
   # exactly as the next acquire will read it. Unreadable/absent ⇒ unknown.
   LK_ALIVE="unknown"
   if [ -n "$LK_PID" ]; then
-    LK_RL="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/run-lock.sh"
+    LK_RL="$(cd "$(dirname "$SR_SELF")" 2>/dev/null && pwd)/run-lock.sh"
     case "$(bash "$LK_RL" liveness --root "$PWD" 2>/dev/null)" in
       alive) LK_ALIVE="alive" ;;
       dead)  LK_ALIVE="dead" ;;

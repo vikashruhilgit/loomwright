@@ -71,9 +71,13 @@ trap 'exit 0' EXIT
 # missing: the cwd-relative paths, as before. One `git rev-parse` fork.
 STATE_MD=".supervisor/state.md"
 LOG_BASE=".supervisor/logs"
+# The hook payload's `.cwd` (run-root.sh's lw_session_dir) names the checkout the
+# session works in; the process cwd is the session's launch dir.
 _main_root=""
+_rp_input=""
+[ -t 0 ] || _rp_input="$(cat 2>/dev/null || true)"
 if . "${BASH_SOURCE[0]%/*}/run-root.sh" 2>/dev/null; then
-  _main_root="$(lw_run_root)"; _rr_rc=$?
+  _main_root="$(lw_run_root "$(lw_session_dir "$_rp_input")")"; _rr_rc=$?
   [ "$_rr_rc" -ne 3 ] || exit 0
   if [ "$_rr_rc" -eq 0 ] && [ -n "$_main_root" ]; then
     STATE_MD="$_main_root/.supervisor/state.md"
@@ -178,6 +182,10 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"
 [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/build-state.sh" ] || exit 0
 
-bash "$SCRIPT_DIR/build-state.sh" "$session_id" || true
+if [ -n "$_main_root" ]; then
+  bash "$SCRIPT_DIR/build-state.sh" "$session_id" "$_main_root" || true
+else
+  bash "$SCRIPT_DIR/build-state.sh" "$session_id" || true
+fi
 
 exit 0

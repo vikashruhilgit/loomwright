@@ -124,6 +124,17 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 0
 fi
 
+# ---- Session dir (run-root.sh lw_session_run_root) -----------------------------
+# Everything below reads `.supervisor/` and the current branch cwd-relative. The
+# hook process runs in the session's LAUNCH dir; a session working in a linked
+# worktree of the same repo carries that worktree as the payload's `.cwd`, so
+# move there once — the gate and the dispatch then judge the checkout the PR
+# was created from, never the launch checkout's run.
+if . "$SCRIPT_DIR/run-root.sh" 2>/dev/null; then
+  _hd_dir="$(lw_session_run_root "$INPUT")"
+  [ "$_hd_dir" = "$PWD" ] || cd "$_hd_dir" 2>/dev/null || true
+fi
+
 # ---- Defensive: extract tool_name AND command in a SINGLE jq fork (AC6) -----
 # Runs on EVERY Bash tool call, so fork jq ONCE for both fields. @tsv escapes
 # embedded tabs/newlines so a multiline command can't split the fields. Malformed

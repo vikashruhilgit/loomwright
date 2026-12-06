@@ -570,7 +570,7 @@ control new-files-ignored leg_newfile guard-backstop.sh '/bs_note_change new "\$
 control hookspath-skipped leg_hookspath guard-backstop.sh '/# core.hooksPath$/d'
 control opt-out-removed leg_optout guard-backstop.sh '/BS_OPTOUT=1$/d'
 control optout-record-not-required leg_handrun guard-backstop.sh '/\[ -e "\$BS_GD\/\$sid.optout" \] || exit 0$/d'
-control optout-not-recorded leg_optout guard-test-integrity.sh 's/bs_optout_record "\$GUARD_DIR" "\$GUARD_OPTOUT_SID" 1$/:/'
+control optout-not-recorded leg_optout guard-test-integrity.sh 's/bs_optout_record "\$_gd" "\$GUARD_OPTOUT_SID" 1$/:/'
 control stray-optout-kept leg_stray_optout guard-test-integrity.sh '/^bs_optout_record "\$GUARD_DIR" "\$SESSION_ID" 0$/d'
 control unresolved-before-optout leg_unresolved_optout guard-backstop.sh 's/\[ "\$BS_ENV_OPTOUT" = 1 \] && exit 0$/:/'
 control latch-not-consulted leg_latch_consulted guard-test-integrity.sh '/^bs_latch_verdict /d'

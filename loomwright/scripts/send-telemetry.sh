@@ -27,6 +27,17 @@ set -u
 # ---- Resolve paths -----------------------------------------------------------
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 CORE="$SCRIPT_DIR/send-telemetry-core.sh"
+
+# ---- Read stdin, then move to the session dir --------------------------------
+# The log dir below and the core (consent, telemetry-sent.log) are cwd-relative.
+# The hook process runs in the session's LAUNCH dir; a session working in a
+# linked worktree of the same repo carries that worktree as the payload's
+# `.cwd` (run-root.sh's lw_session_run_root), so move there before resolving anything.
+INPUT="$(cat 2>/dev/null || true)"
+if . "$SCRIPT_DIR/run-root.sh" 2>/dev/null; then
+  _st_sd="$(lw_session_run_root "$INPUT")"
+  [ "$_st_sd" = "$PWD" ] || cd "$_st_sd" 2>/dev/null || true
+fi
 LOG_DIR="${PWD}/.supervisor/logs"
 # Host mode (host-mode.sh — the one resolver): off keeps "${PWD}/.supervisor/logs"
 # byte-identical. On, the logs and flags go to the host's state dir (lw_state_dir),
@@ -56,9 +67,7 @@ LOG_FILE="$LOG_DIR/telemetry.log"
 # UTC timestamp helper (date is universally available; portable -u flag)
 UTC_TS="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo unknown)"
 
-# ---- Read stdin --------------------------------------------------------------
-INPUT="$(cat 2>/dev/null || true)"
-
+# ---- Empty payload (stdin was read above) ------------------------------------
 if [ -z "$INPUT" ]; then
   printf '[%s] EMPTY_PAYLOAD CORE_EXIT=- SESSION=- PENDING_FLAG_NEW=false STDERR=-\n' \
     "$UTC_TS" >> "$LOG_FILE" 2>/dev/null || true
