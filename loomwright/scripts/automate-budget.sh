@@ -110,14 +110,19 @@
 #
 # RUNNING STEP (in_running_step; read by `check` and by `record` for launch-pad / drain-round — never for
 #   automate-item, which the driver records while it holds the lock): LOOMWRIGHT_RUN_ID set (a phase session
-#   or a lane: the engine exports it), OR the checkout's run lock (`run-lock.sh status --root <root>`) held by
-#   an /automate run — owner `automate:<run_id>` — that is not reclaimable (`run-lock.sh liveness` alive, or
-#   younger than the lock's 1800s TTL). The second form covers the steps the coordinator runs in its OWN
-#   session, which carries no run id: the --inline-phases /autonomous (its Launch Pad) and owned drain, and
-#   the fix-now re-drain (inline even with fresh phases). The driver holds that lock from PICK through the
-#   pass's park, and across the fix-now re-pass, so a deterministic file read decides — no prose to follow.
-#   Honest limit: a standalone /launch-pad or /review-pr started in a checkout while another session's
-#   /automate holds the lock reads as a running step too (start, no record) — fail-open, never a stall.
+#   or a lane: the engine exports it), OR — in the coordinator's OWN session only — the checkout's run lock
+#   (`run-lock.sh status --root <root>`) held by an /automate run (owner `automate:<run_id>`) whose recorded
+#   `session_id` (the PICK acquire's --session-id: the coordinator's session id) EQUALS the caller's host
+#   session id (HOST_SID below), and that is not reclaimable (`run-lock.sh liveness` alive, or younger than
+#   the lock's 1800s TTL). The second form covers the steps the coordinator runs in its own session, which
+#   carries no run id: the --inline-phases /autonomous (its Launch Pad) and owned drain, and the fix-now
+#   re-drain (inline even with fresh phases). The driver holds that lock from PICK through the pass's park,
+#   and across the fix-now re-pass, so a deterministic file read decides — no prose to follow. Every other
+#   caller is a standalone unit and is checked and recorded: a /launch-pad or /review-pr in a second session
+#   on the same checkout while /automate runs (another session id), and any caller with no host session id
+#   or a lock with no recorded session_id (fail toward checking — the inline coordinator always has its id).
+#   Honest limit: a standalone /launch-pad or /review-pr typed into the coordinator's OWN session while its
+#   /automate pass holds the lock reads as a running step (start, no record) — fail-open, never a stall.
 # Honest limits: the resume time is rendered by jq's strflocaltime (TZ decides), else raw.
 # bash 3.2 + BSD userland + jq.
 
@@ -145,13 +150,20 @@ switched_off() {
 }
 # no budget source on this machine: the shim's `configured` answers configured=no (no line ⇒ ask as before)
 unconfigured() { grep -qm1 '^configured=no' < <(bash "$SHIM" configured 2>/dev/null </dev/null); }
+# the caller's top-level session id, read once from the host's session-id variable ("" when unset)
+HOST_SID="${CLAUDE_CODE_SESSION_ID:-}"
 # a running step of /automate (RUNNING STEP in the header): the run id in the env, or this checkout's run lock
-# held by a live /automate run — the coordinator's own session runs the inline phases and the fix-now re-drain
+# held by a live /automate run of THIS session — the coordinator's own session runs the inline phases and the
+# fix-now re-drain; another session, or no session id on either side, is a standalone unit (checked, recorded)
 in_running_step() {
-  local st age lv
+  local st age lv lk
   [ -z "${LOOMWRIGHT_RUN_ID:-}" ] || return 0
+  [ -n "$HOST_SID" ] || return 1
   st="$(bash "$HERE/run-lock.sh" status --root "${ROOT:-.}" 2>/dev/null </dev/null | head -n 1)"
   case "$st" in "LOCKED owner=automate:"*) ;; *) return 1 ;; esac
+  # the holder's session (run-lock.sh's TSV meta, the key `status` does not print)
+  lk="$(awk -F'\t' '$1 == "session_id" { print $2; exit }' "${ROOT:-.}/.supervisor/run.lock/meta" 2>/dev/null)"
+  [ -n "$lk" ] && [ "$lk" = "$HOST_SID" ] || return 1
   lv="$(bash "$HERE/run-lock.sh" liveness --root "${ROOT:-.}" 2>/dev/null </dev/null | head -n 1)"
   [ "$lv" != alive ] || return 0
   age="${st##* age=}"   # a dead or unknown holder still holds the lock until its TTL (run-lock.sh's reclaim rule)

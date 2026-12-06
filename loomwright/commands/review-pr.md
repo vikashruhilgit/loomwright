@@ -33,11 +33,11 @@ Runs the standalone PR review-and-heal loop against an existing PR URL and leave
 
 Before the first round (step 1 below, either loop) run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/automate-budget.sh" check --kind drain-round --pr <pr-url> [--cant-ask]` once and print every `line=` value, in order (`--cant-ask` when this run executes as a subagent, whose tool set has no ask tool). It sizes the run by the PR's changed files (`fit --estimate 0` when unreadable). Later rounds are never checked.
 
-- `decision=start` → go on. No budget source on the machine, the kill switch, or `LOOMWRIGHT_RUN_ID` set (`/automate`'s owned drain, a running step: the driver checked the item) ⇒ `start` with no call and no line.
+- `decision=start` → go on. No budget source on the machine, the kill switch, or a running step of `/automate` (its owned drain or fix-now re-drain: the driver checked the item; which ones: `scripts/automate-budget.sh`'s RUNNING STEP header) ⇒ `start` with no call and no line.
 - `decision=ask` (attended) → ask once, `header: "BUDGET"`, "Over today's budget (<reason>). Start anyway / Stop", options `Start anyway` · `Stop`. `Start anyway` prints one line `budget: started anyway by the owner (<reason>)` and goes on; `Stop` ends as below.
 - `decision=defer` (cannot ask, or `LOOMWRIGHT_UNATTENDED` set) → nothing starts: no checkout, no claim, no comment. Emit the block below with `decision: budget_deferred`, `iterations: 0`, `issues_fixed: 0`, `remaining_issues: 0`, `notified: false` and `summary: "budget_deferred: <binding> — run <hint>"` (`hint=` names `/review-pr <pr-url>` after the resume time). The PR is untouched.
 
-A detached drain (`review-pr-runner` launched by `scripts/dispatch-pr-review.sh`) never runs this check: the dispatcher ran the same check with `--cant-ask` before taking its lock, unless `LOOMWRIGHT_RUN_ID` was in its environment. Each round that runs is recorded once as a `drain-round` (the default loop's `--diff-round` calls, the drain driver's own record), never under `LOOMWRIGHT_RUN_ID`. The budget settings (kill switch, budget source, watchdog), like the claim env vars above, are listed in `scripts/adapters/usage-budget.sh`'s header.
+A detached drain (`review-pr-runner` launched by `scripts/dispatch-pr-review.sh`) never runs this check: the dispatcher ran the same check with `--cant-ask` before taking its lock, unless `LOOMWRIGHT_RUN_ID` was in its environment. Each round that runs is recorded once as a `drain-round` (the default loop's `--diff-round` calls, the drain driver's own record), never for a running step of `/automate`. The budget settings (kill switch, budget source, watchdog), like the claim env vars above, are listed in `scripts/adapters/usage-budget.sh`'s header.
 
 ## What This Does
 

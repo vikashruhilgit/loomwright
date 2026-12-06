@@ -17,11 +17,14 @@
 #   H.  the unknown-id refusal's hint names every id `--list` prints.
 #   B.  usage budget B, phase 7's `launch-pad` record (AC3, AC7, AC18) against a
 #       stub budget CLI: the argv (--session, --files, --ok true only for
-#       saved), no call under LOOMWRIGHT_RUN_ID (PIN) / budget_deferred /
+#       saved), no call under LOOMWRIGHT_RUN_ID / budget_deferred /
 #       configured=no / the kill switch / the run lock held by a live /automate
-#       run (an --inline-phases Launch Pad; another owner's or a stale lock
-#       still records), the ERROR and failed lines on stderr, and the marker
-#       line and exit 0 unchanged in every case; --files refusals.
+#       run of this session (an --inline-phases Launch Pad; another session, no
+#       session id, another owner's or a stale lock still records), the ERROR
+#       and failed lines on stderr, and the marker line and exit 0 unchanged in
+#       every case; --files refusals. B16 (PIN): against a copy beside a
+#       call-logging stub automate-budget.sh, LOOMWRIGHT_RUN_ID set ⇒ the stub
+#       is never invoked, and deleting the script's guard line turns it red.
 #   K.  MUTATION CONTROLS against COPIES: a dropped table row; an unknown id
 #       printed instead of refused; the em-dash separator changed.
 
@@ -203,7 +206,7 @@ brun 0 -- 7 discarded
 bwant "B4 (AC3) no session id in the environment ⇒ no --session" '## Phase 7: RESULT — discarded' \
   'budget record --kind launch-pad --repo acme/widgets --ok false'
 brun 0 LOOMWRIGHT_RUN_ID=automate-2026-12-05-000000 "$SID_VAR=sess-1" -- 7 --files 5 saved .supervisor/jobs/pending/x.md
-bwant "B5 (AC3, PIN) LOOMWRIGHT_RUN_ID set (a Launch Pad phase inside /automate) ⇒ no record call, no line" "$SAVED" '' ''
+bwant "B5 (AC3) LOOMWRIGHT_RUN_ID set (a Launch Pad phase inside /automate) ⇒ no record call, no line" "$SAVED" '' ''
 brun 0 "$SID_VAR=sess-1" -- 7 aborted budget_deferred: resume after 2026-12-06 06:00 UTC
 bwant "B6 (AC3, AC5) a verdict carrying budget_deferred ⇒ no record call, no line" \
   '## Phase 7: RESULT — aborted budget_deferred: resume after 2026-12-06 06:00 UTC' '' ''
@@ -236,8 +239,14 @@ block() { LOOMWRIGHT_HOLDER_PID=$$ bash "$HERE/run-lock.sh" acquire --owner "$1"
 bunlock() { rm -rf "$BD/proj/.supervisor/run.lock"; }
 block automate:automate-2026-12-05-000000 || no "B13 setup: cannot take the run lock"
 brun 0 "$SID_VAR=coord-1" -- 7 --files 5 saved .supervisor/jobs/pending/x.md
-bwant "B13 (AC3, AC18) the run lock held by a live /automate run (an --inline-phases Launch Pad, no run id) ⇒ no record call, no line" \
+bwant "B13 (AC3, AC18) the run lock held by a live /automate run of this session (an --inline-phases Launch Pad, no run id) ⇒ no record call, no line" \
   "$SAVED" '' ''
+brun 0 "$SID_VAR=sess-1" -- 7 saved
+bwant "B13b (AC3) the same live /automate lock, another session (a standalone /launch-pad in a second terminal) ⇒ the record is made" \
+  '## Phase 7: RESULT — saved' 'budget record --kind launch-pad --repo acme/widgets --session sess-1 --ok true'
+brun 0 -- 7 saved
+bwant "B13c (AC3) the same live /automate lock, no session id in the environment ⇒ the record is made (fail toward recording)" \
+  '## Phase 7: RESULT — saved' 'budget record --kind launch-pad --repo acme/widgets --ok true'
 bunlock; block autonomous || no "B14 setup: cannot take the run lock"
 brun 0 "$SID_VAR=sess-1" -- 7 saved
 bwant "B14 (AC3) a lock held by a standalone /autonomous is no /automate step ⇒ the record is made" '## Phase 7: RESULT — saved' \
@@ -250,6 +259,41 @@ brun 0 "$SID_VAR=sess-1" -- 7 saved
 bwant "B15 (AC3) a stale /automate lock (dead holder, past the TTL) is no running step ⇒ the record is made" '## Phase 7: RESULT — saved' \
   'budget record --kind launch-pad --repo acme/widgets --session sess-1 --ok true'
 bunlock
+# B16 (PIN) — the LOOMWRIGHT_RUN_ID guard itself, not automate-budget.sh's own running-step rule: a copy of the script
+# beside a call-logging stub automate-budget.sh (it answers outcome=recorded to every call), so only the script's own
+# guard can keep the call from happening; the mutation control deletes that guard line in a second copy
+BSTUB="$TMP/bstub"; mkdir -p "$BSTUB/ok" "$BSTUB/mut"
+for bd in ok mut; do
+  cat > "$BSTUB/$bd/automate-budget.sh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${LPP_STUB_LOG:?}"
+echo outcome=recorded
+STUB
+done
+cp "$SCRIPT" "$BSTUB/ok/launch-pad-phase.sh"
+B16_GUARD='[ -z "${LOOMWRIGHT_RUN_ID:-}" ] || exit 0'
+grep -vxF -- "$B16_GUARD" "$SCRIPT" > "$BSTUB/mut/launch-pad-phase.sh"
+# bstub <dir> [VAR=value…] — phase 7 `saved` from that copy in the scratch project; sets BOUT and BSTUBLOG
+bstub() {
+  local d="$1"; shift
+  : > "$BSTUB/stub.log"
+  BOUT="$(cd "$BD/proj" && env -u LOOMWRIGHT_RUN_ID -u "$SID_VAR" LPP_STUB_LOG="$BSTUB/stub.log" "$@" bash "$BSTUB/$d/launch-pad-phase.sh" 7 saved 2>/dev/null)"
+  BSTUBLOG="$(cat "$BSTUB/stub.log")"
+}
+bstub ok
+if [ "$BOUT" = '## Phase 7: RESULT — saved' ] && [ "$BSTUBLOG" = 'record --kind launch-pad --ok true' ]; then
+  ok "B16 control: the copy beside the stub calls automate-budget.sh record once with no run id"
+else no "B16 control — stdout [$BOUT] stub [$BSTUBLOG]"; fi
+bstub ok LOOMWRIGHT_RUN_ID=automate-2026-12-05-000000
+if [ "$BOUT" = '## Phase 7: RESULT — saved' ] && [ -z "$BSTUBLOG" ]; then
+  ok "B16 (AC3, PIN) LOOMWRIGHT_RUN_ID set ⇒ automate-budget.sh is never invoked (the script's own guard, not the policy module's)"
+else no "B16 LOOMWRIGHT_RUN_ID — automate-budget.sh was invoked [$BSTUBLOG]"; fi
+if cmp -s "$BSTUB/mut/launch-pad-phase.sh" "$SCRIPT"; then no "B16 MUTATION CONTROL — the guard line was not found, mutant not built"
+else
+  bstub mut LOOMWRIGHT_RUN_ID=automate-2026-12-05-000000
+  if [ -n "$BSTUBLOG" ]; then ok "B16 MUTATION CONTROL: the LOOMWRIGHT_RUN_ID guard deleted ⇒ automate-budget.sh is invoked — the pin goes red"
+  else no "B16 MUTATION CONTROL — deleting the guard went unnoticed"; fi
+fi
 
 echo "K. mutation controls"
 mutant() {

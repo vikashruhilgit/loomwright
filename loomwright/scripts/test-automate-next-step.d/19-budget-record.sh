@@ -49,6 +49,9 @@ fi
 #       drain-round records and launch-pad-phase.sh 7 make no call and no gh read; automate-item still records;
 #       a lock held by another owner (a standalone /autonomous) or a stale /automate lock ⇒ checked as before
 #   I2  (AC10, AC18) the real driver (NS_REAL_LOCK) prints the fix-now re-drain spawn with the lock held ⇒ the same
+#   I5  (AC3, AC4, AC11, AC14) the lock exempts the coordinator's OWN session only (the caller's host session id equal
+#       to the lock's session_id): another session's caller, no session id, or a lock with no session_id ⇒ checked
+#       (fit called) and recorded
 #   I3  (AC2) an --inline-phases pass (no Launch Pad line of its own) ⇒ --phases 3; an inline --continue pass ⇒ 2
 #   I4  (AC7) configured=no or the kill switch ⇒ the driver's record makes no gh changedFiles read; on ⇒ one
 echo "-- UB2. usage budget B: automate-budget.sh record and check"
@@ -57,6 +60,9 @@ P19_SEAMS="$(bash "$HERE/adapters/usage-budget.sh" seams)"
 p19_seam() { printf '%s\n' "$P19_SEAMS" | sed -n "s/^$1=//p"; }
 P19_CK_VAR="$(p19_seam env_checkout)"; P19_REL="$(p19_seam budget_rel)"
 P19_SW_VAR="$(p19_seam env_switch)"; P19_WD_VAR="$(p19_seam env_watchdog)"
+# the host's session-id setting automate-budget.sh reads for the RUNNING STEP rule (named once here; unset by
+# default in every case, set only by the running-step legs)
+P19_SID_VAR=CLAUDE_CODE_SESSION_ID
 P19_CK="$WORK/p19-checkout"; mkdir -p "$P19_CK/$(dirname "$P19_REL")"; : > "$P19_CK/$P19_REL"
 P19_POLICY="$HERE/automate-budget.sh"
 P19_REQ=.supervisor/requirements/p19/a.md
@@ -96,7 +102,7 @@ p19_case() {
   printf '%s' "$P19_NODE" > "$CASE_BIN/node"; chmod +x "$CASE_BIN/node"
   P19_SF="$CASE_DIR/seams.p19"
   printf '%s\n' "$P19_SW_VAR=" "$P19_CK_VAR=$P19_CK" "$P19_WD_VAR=2" "P19_STATE=$P19_ST" TZ=UTC \
-    LOOMWRIGHT_RUN_ID= LOOMWRIGHT_UNATTENDED= > "$P19_SF"
+    LOOMWRIGHT_RUN_ID= LOOMWRIGHT_UNATTENDED= "$P19_SID_VAR=" > "$P19_SF"
 }
 p19_ab() { in_case "$DRIVER" "$P19_SF" bash "$P19_POLICY" "$@" 2>"$CASE_DIR/p19.err"; }   # sets nothing; stdout
 p19_argv() { grep -c "^budget $1" "$P19_ST/argv.log"; }
@@ -276,7 +282,7 @@ p19_drv_case() {
   printf '%s' "$P19_NODE" > "$CASE_BIN/node"; chmod +x "$CASE_BIN/node"
   P19_SF="$CASE_DIR/seams.p19"
   printf '%s\n' "$P19_SW_VAR=" "$P19_CK_VAR=$P19_CK" "$P19_WD_VAR=2" "P19_STATE=$P19_ST" TZ=UTC \
-    LOOMWRIGHT_RUN_ID= LOOMWRIGHT_UNATTENDED= > "$P19_SF"
+    LOOMWRIGHT_RUN_ID= LOOMWRIGHT_UNATTENDED= "$P19_SID_VAR=" > "$P19_SF"
   [ -z "${2:-}" ] || printf '0\tpr view %s --json changedFiles\t{"changedFiles":%s}\n' "$P19_DPR" "$2" >> "$CASE_GH"
   awk -v b="- ${s}0Z session_id old-1 ($P19_ITEM) phase=driver" 'index($0, " picked ") && !d { print b; d = 1 } { print }' \
     "$CASE_RF" > "$CASE_RF.t" && mv "$CASE_RF.t" "$CASE_RF" || return 1
@@ -433,35 +439,66 @@ leg_p19_inline_lock() {
   p19_case || { LEG_MSG="scratch"; return 1; }
   echo 10 > "$P19_ST/fit"; p19_ghlog; printf '0\tpr view %s --json changedFiles\t{"changedFiles":12}\n' "$P19_PR" >> "$CASE_GH"
   p19_lock "automate:$CASE_RUN" || { LEG_MSG="acquire"; return 1; }
+  printf '%s\n' "$P19_SID_VAR=coord-1" >> "$P19_SF"   # the coordinator's own session, the lock's session_id
   p19_unit_calls "inline" || return 1
   o="$(p19_ab record --kind automate-item --run "$CASE_RUN" --session coord-1 --ok true)"
   p19_has outcome=recorded "$o" && [ "$(p19_argv 'record --kind automate-item')" = 1 ] \
     || { LEG_MSG="the driver's automate-item record under its own lock: '$(tr '\n' '|' <<<"$o")'"; return 1; }
   p19_case || { LEG_MSG="scratch"; return 1; }
   echo 10 > "$P19_ST/fit"; p19_lock autonomous || { LEG_MSG="acquire autonomous"; return 1; }
+  printf '%s\n' "$P19_SID_VAR=coord-1" >> "$P19_SF"
   o="$(p19_ab check --kind launch-pad --requirement "$P19_REQ")"
   p19_has decision=ask "$o" && [ "$(p19_argv fit)" = 1 ] || { LEG_MSG="a standalone /autonomous lock: '$(tr '\n' '|' <<<"$o")'"; return 1; }
   p19_case || { LEG_MSG="scratch"; return 1; }
   echo 10 > "$P19_ST/fit"; p19_stale_lock || { LEG_MSG="stale lock"; return 1; }
+  printf '%s\n' "$P19_SID_VAR=coord-1" >> "$P19_SF"
   o="$(p19_ab check --kind launch-pad --requirement "$P19_REQ")"
   p19_has decision=ask "$o" && [ "$(p19_argv fit)" = 1 ] || { LEG_MSG="a stale /automate lock: '$(tr '\n' '|' <<<"$o")'"; return 1; }
 }
 # I2 — the fix-now re-drain: the real driver prints the re-drain spawn (run inline by the coordinator) holding the run
 # lock (NS_REAL_LOCK) ⇒ that re-drain's start check and round records make no call
 leg_p19_fixnow_lock() {
-  local line st RF ROOT AD RUN_ID
+  local line st lsid RF ROOT AD RUN_ID
   p19_drv_case dismissed-fix-now-re-drain || { LEG_MSG="scratch"; return 1; }
   RF="$CASE_RF" ROOT="$CASE_ROOT" AD="$CASE_ROOT/.supervisor/automate" RUN_ID="$CASE_RUN"
   line="$(grep -m1 '^sidecar: ' "$FIX/dismissed-fix-now-re-drain/next-step.results")"; eval "set -- ${line#sidecar: }"
   printf '%s\n' "$1" > "$AD/$RUN_ID.next-step.json" || { LEG_MSG="sidecar"; return 1; }
   echo 10 > "$P19_ST/fit"; p19_ghlog; printf '0\tpr view %s --json changedFiles\t{"changedFiles":12}\n' "$P19_PR" >> "$CASE_GH"
-  NS_REAL_LOCK=1 p19_drv NEXT_STEP_FROM=fix-now --
+  NS_REAL_LOCK=1 p19_drv NEXT_STEP_FROM=fix-now -- --session-id coord-1   # the coordinator's session id, as PICK stores it
   st="$(in_case "$DRIVER" "$P19_SF" bash "$HERE/run-lock.sh" status 2>/dev/null)"
   [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "spawn" and .what == "fix-now re-drain"' >/dev/null 2>&1 \
     && case "$st" in "LOCKED owner=automate:$CASE_RUN "*) true ;; *) false ;; esac \
     || { p19_dmsg "fix-now spawn (lock: $st)"; return 1; }
   : > "$P19_ST/argv.log"
+  # the inline re-drain runs in the coordinator's session: the one the driver acquired the lock with
+  lsid="$(awk -F'\t' '$1 == "session_id" { print $2 }' "$CASE_ROOT/.supervisor/run.lock/meta" 2>/dev/null)"
+  [ "$lsid" = coord-1 ] || { LEG_MSG="the driver's lock records session_id '$lsid', not coord-1"; return 1; }
+  printf '%s\n' "$P19_SID_VAR=coord-1" >> "$P19_SF"
   p19_unit_calls "fix-now re-drain"
+}
+# I5 — the lock exempts the coordinator's OWN session only: a standalone /launch-pad or /review-pr in another session on
+# the same checkout while /automate holds a live lock (another session id), a caller with no session id, and a lock
+# with no recorded session_id are all standalone units ⇒ check calls fit, launch-pad / drain-round records are made
+leg_p19_other_session() {
+  local o v
+  for v in other none lockless; do
+    p19_case || { LEG_MSG="scratch"; return 1; }
+    echo 10 > "$P19_ST/fit"; p19_ghlog; printf '0\tpr view %s --json changedFiles\t{"changedFiles":12}\n' "$P19_PR" >> "$CASE_GH"
+    p19_lock "automate:$CASE_RUN" || { LEG_MSG="$v: acquire"; return 1; }
+    case "$v" in
+      other) printf '%s\n' "$P19_SID_VAR=other-sess" >> "$P19_SF" ;;
+      lockless) printf '%s\n' "$P19_SID_VAR=coord-1" >> "$P19_SF"
+        grep -v '^session_id' "$CASE_ROOT/.supervisor/run.lock/meta" > "$CASE_DIR/meta.t" \
+          && mv "$CASE_DIR/meta.t" "$CASE_ROOT/.supervisor/run.lock/meta" || { LEG_MSG="$v: meta"; return 1; } ;;
+    esac
+    o="$(p19_ab check --kind launch-pad --requirement "$P19_REQ")"
+    p19_has decision=ask "$o" && [ "$(p19_argv fit)" = 1 ] || { LEG_MSG="$v: check launch-pad '$(tr '\n' '|' <<<"$o")'"; return 1; }
+    o="$(p19_ab record --kind launch-pad --session other-sess --ok true)"
+    p19_has outcome=recorded "$o" || { LEG_MSG="$v: record launch-pad '$(tr '\n' '|' <<<"$o")'"; return 1; }
+    o="$(p19_ab record --kind drain-round --session other-sess --ok true --pr "$P19_PR")"
+    p19_has outcome=recorded "$o" && [ "$(p19_argv 'record --kind drain-round')" = 1 ] \
+      || { LEG_MSG="$v: record drain-round '$(tr '\n' '|' <<<"$o")'"; return 1; }
+  done
 }
 # I3 — --phases under --inline-phases: /autonomous --single-iteration ran Launch Pad before Supervisor (no Launch Pad
 # line of its own) ⇒ 3; a --continue pass (no fresh Launch Pad) ⇒ 2
@@ -510,5 +547,6 @@ LEG_MSG=""; if leg_p19_drv_merge_closeout; then ok "UB2-D6 (AC2): the --merge-pa
 LEG_MSG=""; if leg_p19_drv_nokey; then ok "UB2-D7 (AC2, AC6): no key for the pass (no ISO picked line, or the last one names another item) ⇒ no record call, no line; the park printed as ever"; else no "UB2-D7: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p19_inline_lock; then ok "UB2-I1 (AC10, AC18): under the pass's /automate run lock (--inline-phases: /autonomous's Launch Pad and the owned drain in the coordinator's session, no run id) ⇒ check starts with no fit, launch-pad / drain-round records and launch-pad-phase.sh 7 make no call, no gh read; the driver's automate-item record still made; another owner's or a stale lock ⇒ checked as before"; else no "UB2-I1: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p19_fixnow_lock; then ok "UB2-I2 (AC10, AC18): the real driver prints the fix-now re-drain spawn holding the run lock ⇒ that inline re-drain's check and records make no call"; else no "UB2-I2: $LEG_MSG"; fi
+LEG_MSG=""; if leg_p19_other_session; then ok "UB2-I5 (AC3, AC4, AC11, AC14): a live /automate lock exempts only the coordinator's own session ⇒ another session's standalone /launch-pad or /review-pr, a caller with no session id, and a lock with no recorded session_id are checked (fit called) and recorded"; else no "UB2-I5: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p19_drv_inline_phases; then ok "UB2-I3 (AC2): an --inline-phases pass (no Launch Pad line of its own) ⇒ --phases 3; an inline --continue pass ⇒ --phases 2"; else no "UB2-I3: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p19_drv_nogh; then ok "UB2-I4 (AC7): configured=no or the kill switch ⇒ the driver's record makes no gh changedFiles read; on ⇒ exactly one"; else no "UB2-I4: $LEG_MSG"; fi

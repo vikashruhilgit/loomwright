@@ -86,7 +86,8 @@
 #       line, no runnable CLI ⇒ the skipped line, an agent-* session refused — and every instruction and the
 #       result block equal the budget-off run; `--diff-round start|end --ok` (the default loop's record), its
 #       LOOMWRIGHT_RUN_ID no-op and its usage refusals; the run lock held by a live /automate run (its inline
-#       drain / fix-now re-drain, no run id) ⇒ no record and no gh read, another owner's lock ⇒ recorded;
+#       drain / fix-now re-drain, no run id, the caller's session the lock's) ⇒ no record and no gh read,
+#       another owner's lock, another session or no session id ⇒ recorded;
 #       --diff-round end with no source or the switch ⇒ no gh changedFiles read. Every other leg runs with the
 #       kill switch on.
 #   N   ENUM MIRROR. `budget_deferred` is named on every REVIEW_HEAL_RESULT.decision surface (both schema
@@ -107,6 +108,9 @@
 #         MK2 the `model` merge on the fallback review spawn dropped      ⇒ C
 #         MK3 `flag_cheap` dropped from the sidecar flag object           ⇒ C
 #         MU  the drain-round record call in rh_close_round deleted       ⇒ U1
+#         MU2 rh_budget_record's LOOMWRIGHT_RUN_ID guard deleted, the driver beside a call-logging stub
+#             automate-budget.sh (so the policy module's own running-step rule cannot shadow it) ⇒ U3's
+#             no-call pin (control: the unmutated driver beside the same stub never calls it)
 #         MS  one unguarded merge-command line appended (built here at run time from pieces, so this file
 #             never holds the positive literal on one line)            ⇒ S
 #
@@ -1705,18 +1709,31 @@ done
 # inline owned drain or fix-now re-drain carries no LOOMWRIGHT_RUN_ID, so the lock is what marks it a running step
 u_lock() { LOOMWRIGHT_HOLDER_PID=$$ bash "$HERE/run-lock.sh" acquire --owner "$1" --session-id coord-1 --root "$C_ROOT" >/dev/null 2>&1; }
 u_on 0; u_case fix-round-pushed; u_lock automate:automate-2026-12-05-000000 || no "U12 setup: cannot take the run lock"
+export "$SID_VAR=coord-1"   # the coordinator's own session: the lock's recorded session_id
 u_drive fix-round-pushed
 printf '0\t*\tpr view * --json changedFiles\t{"changedFiles":5}\n' >> "$C/gh.table"
 u_diff --diff-round start; u_diff --diff-round end --ok true; u_d5="$RCV:$OUT"; u_off
 if [ "$(u_argv)" = 0 ] && [ ! -s "$U_STATE/argv.log" ] && ! grep -q 'budget' <<<"$U_ERR" && u_ref_same && [ "$u_d5" = "0:" ] \
    && ! grep -q -- '--json changedFiles$' "$C/calls.log"; then
-  ok "U12 (AC4, AC18) the run lock held by a live /automate run (its inline drain / fix-now re-drain, no run id) ⇒ no round record, no --diff-round record, no gh changedFiles read; the run unchanged"
+  ok "U12 (AC4, AC18) the run lock held by a live /automate run of this session (its inline drain / fix-now re-drain, no run id) ⇒ no round record, no --diff-round record, no gh changedFiles read; the run unchanged"
 else no "U12 /automate run lock — argv [$(tr '\n' '|' < "$U_STATE/argv.log")] diff-round [$u_d5] stderr [$(grep budget <<<"$U_ERR" | tr '\n' '|')]"; fi
 u_on 0; u_case converged-ready; u_lock autonomous || no "U12b setup: cannot take the run lock"
 printf '0\t*\tpr view * --json changedFiles\t{"changedFiles":5}\n' >> "$C/gh.table"
 u_diff --diff-round start; u_diff --diff-round end --ok true; u_off
 if [ "$(u_argv)" = 1 ]; then ok "U12b (AC4) a lock another owner holds (a standalone /autonomous) is no /automate step ⇒ the round is recorded"
 else no "U12b another owner's lock — argv [$(tr '\n' '|' < "$U_STATE/argv.log")]"; fi
+# U12c — the same live /automate lock exempts ONLY the coordinator's session: another session's standalone /review-pr
+# (sess-1 from u_on) and a caller with no session id are standalone drains ⇒ each round is recorded
+u_bad=""
+for u_v in other none; do
+  u_on 0; u_case converged-ready; u_lock automate:automate-2026-12-05-000000 || u_bad="$u_bad [$u_v: lock]"
+  [ "$u_v" = other ] || unset "$SID_VAR"
+  printf '0\t*\tpr view * --json changedFiles\t{"changedFiles":5}\n' >> "$C/gh.table"
+  u_diff --diff-round start; u_diff --diff-round end --ok true; u_off
+  [ "$(u_argv)" = 1 ] || u_bad="$u_bad [$u_v: argv $(tr '\n' '|' < "$U_STATE/argv.log")]"
+done
+[ -z "$u_bad" ] && ok "U12c (AC4, AC14) a live /automate lock held by another session, or a caller with no session id ⇒ the standalone round is recorded" \
+  || no "U12c another session under the /automate lock:$u_bad"
 # U13 — --diff-round end reads changedFiles only after automate-budget.sh's off guards: no source or the switch ⇒ no gh call
 u_bad=""
 for u_v in configured=no switch; do
@@ -2104,6 +2121,29 @@ if [ "${RH_SKIP_MUTANTS:-0}" != 1 ] && [ -z "${RH_CASES:-}" ]; then
     if leg_u_rounds "$m"; then no "MU: deleting the record call in rh_close_round left U1 green"
     else ok "MU: deleting the record call in rh_close_round turns U1 red ($(u_argv) records)"; fi
   else no "MU: mutant not built"; fi
+  # MU2 — U3's LOOMWRIGHT_RUN_ID pin, held by the driver's own guard: beside a stub automate-budget.sh that logs every
+  # call, the unmutated driver never calls it under LOOMWRIGHT_RUN_ID, and the guard-deleted mutant does
+  mu2_stub() { # <dir> — replace the dir's automate-budget.sh link with the call-logging stub
+    rm -f "$1/automate-budget.sh"
+    printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "${RH_MU2_LOG:?}"\necho outcome=recorded\n' > "$1/automate-budget.sh"
+    chmod +x "$1/automate-budget.sh"
+  }
+  mu2_run() { # <driver> — fix-round-pushed under LOOMWRIGHT_RUN_ID; prints the stub's call log
+    export RH_MU2_LOG="$WORK/mu2.log"; : > "$RH_MU2_LOG"
+    u_on 0; export LOOMWRIGHT_RUN_ID=automate-2026-12-05-000000; u_case fix-round-pushed; u_drive fix-round-pushed "$1"; u_off
+    cat "$RH_MU2_LOG"; unset RH_MU2_LOG
+  }
+  mu2_c="$WORK/mut-MU2c"; mkdir -p "$mu2_c"
+  for e in "$HERE"/*; do ln -s "$e" "$mu2_c/$(basename "$e")"; done
+  rm -f "$mu2_c/review-heal-next-step.sh"; cp "$DRIVER" "$mu2_c/review-heal-next-step.sh"; mu2_stub "$mu2_c"
+  if [ -z "$(mu2_run "$mu2_c/review-heal-next-step.sh")" ]; then
+    ok "MU2 control: the driver beside a call-logging stub automate-budget.sh never calls it under LOOMWRIGHT_RUN_ID"
+  else no "MU2 control: the unmutated driver called automate-budget.sh under LOOMWRIGHT_RUN_ID"; fi
+  if m="$(build_mutant U2 '  [ -z "${LOOMWRIGHT_RUN_ID:-}" ] || return 0' '  :')"; then
+    mu2_stub "$(dirname "$m")"
+    if [ -n "$(mu2_run "$m")" ]; then ok "MU2: deleting rh_budget_record's LOOMWRIGHT_RUN_ID guard calls automate-budget.sh — U3's pin goes red"
+    else no "MU2: deleting rh_budget_record's LOOMWRIGHT_RUN_ID guard went unnoticed"; fi
+  else no "MU2: mutant not built"; fi
   # MS — one unguarded merge-command line appended
   if m="$(build_mutant S - "-append:$(printf '%s %s %s "$PR"' "$MP_A" "$MP_B" "$MP_C")")"; then
     if leg_s "$m" /dev/null; then no "MS: an appended merge line left S green"; else ok "MS: an appended merge line turns S red"; fi

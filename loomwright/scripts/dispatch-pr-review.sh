@@ -159,7 +159,8 @@
 #   dispatched, and a later dispatch is never blocked by existing-marker-wins. Any
 #   other answer dispatches as before (fail-open). No check at all when
 #   LOOMWRIGHT_RUN_ID is set (a dispatch inside /automate is a running step; the
-#   check itself also answers start, no call, under a live /automate run lock); with
+#   check itself also answers start, no call, under a live /automate run lock of
+#   the caller's own session — automate-budget.sh RUNNING STEP); with
 #   no budget source or the kill switch the check makes no call (no `fit`, no
 #   `gh pr view`), so the PR-create hook waits on nothing new.
 #

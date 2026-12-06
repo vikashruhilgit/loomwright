@@ -35,9 +35,10 @@
 #   inside /automate: the driver records the whole item) or the verdict
 #   carries `budget_deferred` (a run stopped before discovery never started).
 #   automate-budget.sh decides the rest (no budget source or the kill switch ⇒
-#   no call; the checkout's run lock held by a live /automate run — the
-#   --inline-phases /autonomous's Launch Pad, which runs in the coordinator's
-#   own session with no run id — ⇒ no call, the driver records the item). Its one budget line (recorded / skipped / ERROR / failed) goes
+#   no call; the checkout's run lock held by a live /automate run of this same
+#   session — the --inline-phases /autonomous's Launch Pad, which runs in the
+#   coordinator's own session with no run id — ⇒ no call, the driver records
+#   the item; automate-budget.sh RUNNING STEP). Its one budget line (recorded / skipped / ERROR / failed) goes
 #   to STDERR once, never stdout; a refused call (its non-zero exit) prints
 #   `launch-pad-phase: budget record refused …` to stderr. The marker line and
 #   the exit code never change for any of it.
