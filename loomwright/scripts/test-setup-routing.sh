@@ -50,6 +50,14 @@
 #                       REFUSED (provider_not_write_usable), nothing written to either target; a
 #                       non-write-seat id, claude, a model suffix or an unprobed name is refused too
 #   c_write_seat        --seat <write-seat>=<write-usable> ⇒ written; NO write grant (or grant) written
+#   c_write_blocked     a repo whose root local settings file holds a `permissions` key ⇒ --seat
+#                       <write-seat> and --grant-write are REFUSED (write_blocked_here) naming
+#                       write-run.sh's write_status and notes, nothing written; a read seat and
+#                       --grant still apply there; the label-only file (env.OTEL_RESOURCE_ATTRIBUTES
+#                       only) is ok, so the write seat applies; a non-git dir refuses a write seat
+#   c_write_noanswer    write-run.sh --check-repo printing nothing, or write-run.sh missing (a scratch
+#                       copy of the scripts dir) ⇒ --seat <write-seat> REFUSED (write_blocked_here)
+#                       — not checked: …, nothing written
 #   c_grant_write       --grant-write ⇒ only `repos.<slug>.write_grants.<seat>` written (created /
 #                       merged, other keys kept, backup equal to the pre-write file, idempotent,
 #                       appends without reordering); never a seat, never `.providers`
@@ -64,7 +72,8 @@
 # `del(.routing)` → `del(.)` (c_remove must fail), the usable-verdict gate removed (c_verdict_refused
 # must fail), the already-configured early exit deleted (c_idempotent must fail), the containment call
 # neutralized (`cpl_check_write` → `true`; c_outside must fail), the write-seat gate widened to accept
-# `usable for read-only seats` (c_write_refused must fail).
+# `usable for read-only seats` (c_write_refused must fail), the `--check-repo` refusal branch removed
+# (c_write_blocked must fail).
 # Exit 0 = all pass, 1 = any failure, 2 = fixture setup broken.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
@@ -558,6 +567,65 @@ c_write_seat() {
   has "$out" "apply routing: applied" && untouched "$EGRESS" "$T/ws.egress" || { echo "seat write touched egress: $out"; return 1; }
 }
 
+# c_write_blocked — a write seat is refused at config time where write-run.sh would refuse every
+# routed edit (its --check-repo mode decides; this test restates no rule).
+c_write_blocked() {
+  local e="$1" r s; r="$(fresh wb)"; s="$(slug_of wb)"
+  mkdir -p "$r/.claude"
+  printf '%s\n' '{"permissions":{"allow":["Bash"]}}' > "$r/.claude/settings.local.json"
+  seed_egress "$s"; cp "$EGRESS" "$T/wb.egress"
+  run "$e" "$r" apply --seat "worker=$P_WR"
+  [ "$rc" -eq 0 ] && has "$out" "apply: REFUSED (write_blocked_here) — write_repo_settings_present: " && [ ! -e "$(cfg "$r")" ] \
+    || { echo "--seat worker in a blocked repo: rc=$rc out=$out"; return 1; }
+  run "$e" "$r" apply --grant-write "worker=$P_WR"
+  has "$out" "apply: REFUSED (write_blocked_here) — write_repo_settings_present: " && untouched "$EGRESS" "$T/wb.egress" \
+    || { echo "--grant-write in a blocked repo: $out"; return 1; }
+  # one blocked write seat refuses the WHOLE call, to either target
+  run "$e" "$r" apply --seat "refute=$P_WR" --grant "$P_WR" --seat "heal_fix=$P_WR"
+  has "$out" "apply: REFUSED (write_blocked_here)" && [ ! -e "$(cfg "$r")" ] && untouched "$EGRESS" "$T/wb.egress" \
+    || { echo "mixed call in a blocked repo: $out"; return 1; }
+  # read seats and --grant never ask the repo check
+  run "$e" "$r" apply --seat "refute=$P_WR" --grant "$P_WR"
+  has "$out" "apply routing: applied (created" && has "$out" "apply grant: applied" || { echo "read seat in a blocked repo: $out"; return 1; }
+  # the label-only file the telemetry hook writes does not block
+  jq -n '{env: {OTEL_RESOURCE_ATTRIBUTES: "service.name=wb,service.version=1.0.0"}}' > "$r/.claude/settings.local.json"
+  run "$e" "$r" apply --seat "worker=$P_WR" --grant-write "worker=$P_WR"
+  has "$out" "apply routing: applied" && has "$out" "apply write grant: applied" && [ "$(jq -r '.routing.seats.worker' "$(cfg "$r")")" = "$P_WR" ] \
+    || { echo "label-only file: $out"; return 1; }
+  # outside git a routed edit cannot run: the write seat is refused, not checked
+  r="$T/wb-nogit"; rm -rf "$r"; mkdir -p "$r"
+  run "$e" "$r" apply --seat "worker=$P_WR"
+  has "$out" "apply: REFUSED (write_blocked_here) — not checked: " && [ ! -e "$(cfg "$r")" ] || { echo "non-git: $out"; return 1; }
+}
+
+# stub_write_run_dir <dir> <engine> <silent|missing> — a scratch scripts dir holding <engine> as
+# setup-routing.sh, its real siblings, and adapters/ symlinked file by file, except
+# adapters/providers/write-run.sh: a stub that prints nothing (silent) or no file at all (missing).
+stub_write_run_dir() {
+  local d="$1" e="$2" mode="$3" f
+  rm -rf "$d"; mkdir -p "$d/adapters/providers"
+  for f in resolve-routing.sh resolve-egress-config.sh setup-providers.sh contained-path-lib.sh; do cp "$HERE/$f" "$d/$f"; done
+  cp "$e" "$d/setup-routing.sh"
+  for f in "$HERE/adapters"/*; do [ "${f##*/}" = providers ] || ln -s "$f" "$d/adapters/${f##*/}"; done
+  for f in "$HERE/adapters/providers"/*; do [ "${f##*/}" = write-run.sh ] || ln -s "$f" "$d/adapters/providers/${f##*/}"; done
+  [ "$mode" = silent ] && printf '#!/usr/bin/env bash\nexit 0\n' > "$d/adapters/providers/write-run.sh"
+  return 0
+}
+
+# c_write_noanswer — when write-run.sh --check-repo gives no answer, or write-run.sh is missing,
+# a write seat is refused as not checked (a routed edit could not be shown to run here).
+c_write_noanswer() {
+  local e="$1" r d; r="$(fresh wn)"
+  d="$T/wn-silent"; stub_write_run_dir "$d" "$e" silent
+  run "$d/setup-routing.sh" "$r" apply --seat "worker=$P_WR"
+  [ "$rc" -eq 0 ] && has "$out" "apply: REFUSED (write_blocked_here) — not checked: write-run.sh --check-repo gave no answer" && [ ! -e "$(cfg "$r")" ] \
+    || { echo "silent write-run.sh: rc=$rc out=$out"; return 1; }
+  d="$T/wn-missing"; stub_write_run_dir "$d" "$e" missing
+  run "$d/setup-routing.sh" "$r" apply --seat "worker=$P_WR"
+  [ "$rc" -eq 0 ] && has "$out" "apply: REFUSED (write_blocked_here) — not checked: write-run.sh is missing at" && [ ! -e "$(cfg "$r")" ] \
+    || { echo "missing write-run.sh: rc=$rc out=$out"; return 1; }
+}
+
 # c_grant_write — writes `repos.<slug>.write_grants.<seat>` ONLY.
 c_grant_write() {
   local e="$1" r s n c; r="$(fresh gw)"; s="$(slug_of gw)"
@@ -636,7 +704,7 @@ c_status_write() {
     || { echo "combined call: $out"; return 1; }
 }
 
-CASES="c_usage c_status_default c_status_routed c_verdict_readonly c_verdict_write c_verdict_refused c_refuse_names c_create c_merge c_idempotent c_array c_on_unavailable c_grant c_remove c_malformed c_symlink c_outside c_inside_link c_ancestor_link c_mode c_no_slug c_write_refused c_write_seat c_grant_write c_remove_write c_status_write"
+CASES="c_usage c_status_default c_status_routed c_verdict_readonly c_verdict_write c_verdict_refused c_refuse_names c_create c_merge c_idempotent c_array c_on_unavailable c_grant c_remove c_malformed c_symlink c_outside c_inside_link c_ancestor_link c_mode c_no_slug c_write_refused c_write_seat c_write_blocked c_write_noanswer c_grant_write c_remove_write c_status_write"
 
 echo "== setup-routing.sh =="
 for c in $CASES; do
@@ -664,7 +732,8 @@ mutant remove-deletes-everything '{ if (index($0, "proposed=\"$(jq '\''del(.rout
 mutant no-containment '{ if (index($0, "cpl_check_write \"$1\" \"$CFG\" \"$REPO\" symlink")) sub(/cpl_check_write/, "true"); print }' c_outside
 mutant no-verdict-gate '/^provider_usable\(\) \{/ { print; print "  return 0"; next } { print }' c_verdict_refused
 mutant no-idempotent-exit '/if \[ "\$proposed" = "\$current" \]; then/ { skip = 4 } skip > 0 { skip--; next } { print }' c_idempotent
-mutant write-gate-accepts-read-only '/^provider_write_usable\(\) \{/ { inw = 1 } inw && /"usable for write seats"\) return 0 ;;/ { sub(/"usable for write seats"\)/, "\"usable for read-only seats\"|\"usable for write seats\")"); inw = 0 } { print }' c_write_refused
+mutant write-gate-accepts-read-only '/^provider_write_usable\(\) \{/ { inw = 1 } inw && /"usable for write seats"\) repo_write_ok/ { sub(/"usable for write seats"\)/, "\"usable for read-only seats\"|\"usable for write seats\")"); inw = 0 } { print }' c_write_refused
+mutant no-write-blocked-refusal '{ if (index($0, "[ \"$REPO_CHECK\" = \"ok\" ] && return 0")) $0 = "  return 0"; print }' c_write_blocked
 
 echo
 echo "test-setup-routing: $pass passed, $fail failed"

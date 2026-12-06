@@ -11,6 +11,13 @@
 # It is READ-ONLY toward ~/.claude/settings.json (the telemetry gate source) and
 # never writes it.
 #
+# Routed write seats: when this script creates that overlay it holds only
+# {"env":{"OTEL_RESOURCE_ATTRIBUTES":"<labels>"}} — a label, with no permission,
+# hook or launch setting — so adapters/providers/write-run.sh accepts that exact
+# label-only shape at a checkout root and still refuses any other content (its
+# write_repo_settings_present; the rule lives in write-run.sh only). A file this
+# script merged into, holding other keys, is refused there.
+#
 # Gate: enabled IFF jq is present AND telemetry is on — either
 #   ~/.claude/settings.json .env.CLAUDE_CODE_ENABLE_TELEMETRY == "1"
 #   OR the live env CLAUDE_CODE_ENABLE_TELEMETRY == "1".

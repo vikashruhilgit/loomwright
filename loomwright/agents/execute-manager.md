@@ -216,6 +216,10 @@ for iteration in 1..max_iterations:
         # subtasks_failed and the error verbatim (no schema change: `error` is a free string).
         write_seat_tampered_stop = true; add {task_id: subtask_id, status: failed, error: worker_result.error, retry_count: 0} to subtasks_failed
         skip_to_next_iteration
+      if your spawn has a `Write seat:` line and worker_result is present and (worker_result.routed_edit is absent or its worker_wrote_code is not false):
+        # write_seat_failed:undeclared — whose code the tree holds is unknown, so NO retry (agents/worker.md §"Routed write seat").
+        add {task_id: subtask_id, status: failed, error: "write_seat_failed:undeclared", retry_count: 0} to subtasks_failed
+        skip_to_next_iteration
       if worker_result is present and worker_result.status == "failed" and worker_result.error starts with "write_seat_failed:":
         if not write_retried[subtask_id]:
           # The ONE same-worktree retry. write-run.sh (or the worker's --restore) already put the
@@ -670,6 +674,7 @@ Only the `## Session` block is derived — written by `scripts/emit-progress-eve
 | `outputs_verified` gate gap (a `provides` item missing ON DISK per `verify-provides.sh` — regardless of the worker's `status` — an unverifiable contract routed to checkpoint by D1 or paired with an ABSENT WORKER_RESULT, or a `partial` worker with an empty `outputs_gap` — the Step 1 carve-out) | Emit EXECUTE_CHECKPOINT with `adjudication_required: true` (Step 2b / poll-loop gate); do not mark the subtask complete |
 | Worker crash/timeout | Record error, retry once in same worktree (a worker spawned with `Handover note:` keeps that line), then escalate |
 | Routed worker `write_seat_failed:<status>` | Retry once in the same (already restored) worktree with the same `Write seat:` line, then escalate in `subtasks_failed` |
+| Routed worker result with no `routed_edit` (`write_seat_failed:undeclared`) | No retry (whose code the tree holds is unknown); escalate in `subtasks_failed` |
 | Routed worker `write_seat_tampered` | No retry, spawn nothing further, let running workers finish, then EXECUTE_RESULT with it in `subtasks_failed` — the Supervisor stops the run |
 | Pin mutation not_held (`run-pin-mutations.sh`, poll-loop pin gate) | Re-spawn once in the same worktree with the `not_held` lines as `Retry context:`, re-run the script once, then record (`pin_mutations:` decision) and carry it to Phase 4.5 — never adjudication, never a pause |
 | Worker handover (`handover` set, note inside its tree, within `handover_max`) | Record `worker_handover:`, start a fresh worker in the same worktree with `Handover note:` — not a failure, no retry count, no checkpoint. A missing or outside note (`worker_handover_note_missing`) or one past the max (`worker_handover_over_max`) is a plain `partial`. The count is rebuilt from the Decisions Log on resume, so the cap survives a checkpoint; a routed `Write seat:` run has handover off; a retry or re-spawn of a continuation worker keeps its `Handover note:` line, and Step 5 deletes every worktree subtask's notes (symlinks and unaccepted notes included) |

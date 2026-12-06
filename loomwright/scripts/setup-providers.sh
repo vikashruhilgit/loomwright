@@ -101,6 +101,19 @@
 #   headless; otherwise `usable for write seats` when permissions are pinnable,
 #   else `usable for read-only seats`.
 #
+# BLOCKED HERE (write-seat rows only; the verdict string never changes)
+#   The provider is graded in a throwaway dir, but a routed edit runs in this
+#   repo, which can refuse every routed edit. So the check asks
+#   `adapters/providers/write-run.sh --check-repo` (resolved from this script's
+#   own dir; the repo-settings rule lives there only) about the git top level of
+#   the current directory, once per run, and the report header names that repo.
+#   Under each `usable for write seats` row it then prints ONE indented line
+#   (indented, so a row parser reading column-0 lines ignores it):
+#     `    blocked here: <write_status> — <notes>`   the check was not ok
+#     `    blocked here: not checked (not in a git repo)`
+#     `    blocked here: not checked (<why>)`        write-run.sh gave no answer
+#   and nothing when the check reads ok.
+#
 # PROBE-ENTRY CONTRACT (data a provider-<name>.sh file declares beside the
 # lens contract in lens-run.sh's header; a file that does not define
 # probe_smoke_argv declares no probe entries and is skipped — never reported,
@@ -504,6 +517,29 @@ smoke_reply_ok() {
   "$JQ" -e "$PROBE_REPLY_JQ" "$2/reply.txt" >/dev/null 2>&1
 }
 
+# ---- the repo a routed edit would run in (header §"BLOCKED HERE") -----------
+WRITE_RUN="$SCRIPT_DIR/adapters/providers/write-run.sh"
+REPO_TOP="$(git rev-parse --show-toplevel 2>/dev/null)"
+BLOCKED_LINE=""
+if [ -z "$REPO_TOP" ]; then
+  BLOCKED_LINE="not checked (not in a git repo)"
+elif [ ! -r "$WRITE_RUN" ]; then
+  BLOCKED_LINE="not checked (write-run.sh is missing beside the provider launcher)"
+else
+  repo_check_out="$(bash "$WRITE_RUN" --check-repo --worktree "$REPO_TOP" 2>/dev/null </dev/null | head -n 1)"
+  repo_check_status="$(printf '%s' "$repo_check_out" | sed -n 's/^{"repo_check":"\([a-z_]*\)".*/\1/p')"
+  if [ "$repo_check_status" = "ok" ]; then
+    BLOCKED_LINE=""
+  elif [ -n "$repo_check_status" ] && [ "$HAVE_JQ" = "1" ]; then
+    repo_check_notes="$(printf '%s' "$repo_check_out" | "$JQ" -r '.notes // empty' 2>/dev/null | tr -cd '[:print:]')"
+    BLOCKED_LINE="$repo_check_status — ${repo_check_notes:-(no notes)}"
+  elif [ -n "$repo_check_status" ]; then
+    BLOCKED_LINE="$repo_check_status"
+  else
+    BLOCKED_LINE="not checked (write-run.sh --check-repo gave no answer)"
+  fi
+fi
+
 # ---- report ------------------------------------------------------------------
 printf 'setup-providers check — read-only probe of the provider table\n'
 printf '  date: %s · providers dir: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$PROVIDERS_DIR"
@@ -512,6 +548,7 @@ printf '  diagnosis: an isolated auth check or smoke that reports no login is re
 printf '  permission probe: one model call per candidate provider (pin flags advertised + smoke passed): a fixed prompt asks it to create probe.txt in an empty throwaway cwd; pinnable only when it answers and nothing appears there\n'
 printf '  writes: only its own mktemp -d scratch dir, removed on exit · never installs anything · never reads, prints or stores an API key or token\n'
 printf '  limit: a provider CLI may write its own session/state files under the real HOME during a diagnosis rerun (an isolated HOME is discarded after each call) · the permission probe is one denial observed on one fixed prompt, not a sandbox\n'
+printf '  repo checked for write-seat blockers: %s (write-run.sh --check-repo; a `blocked here:` line under a write-seat row means a routed edit is refused in this repo)\n' "${REPO_TOP:-none (not in a git repo)}"
 printf '  legend: a ":" after a column name marks a column that did not pass\n'
 if [ "$HAVE_JQ" != "1" ]; then
   printf '  jq not found on PATH (%s): headless smoke not run — its reply cannot be parsed\n' "$JQ"
@@ -532,6 +569,10 @@ if [ -d "$PROVIDERS_DIR" ]; then
     if [ -n "$row" ]; then
       printf '%s\n' "$row"
       reported=$((reported + 1))
+      case "$(printf '%s\n' "$row" | head -n 1)" in
+        *" => usable for write seats")
+          [ -n "$BLOCKED_LINE" ] && printf '    blocked here: %s\n' "$BLOCKED_LINE" ;;
+      esac
     fi
   done
 fi

@@ -171,6 +171,29 @@ ADDITIONAL RULE (14), added post-hoc for the worker handover
       existence and location are the SPAWNER's check (it can read the tree;
       this hook validates the block's shape only).
 
+ADDITIONAL RULE (15), added post-hoc for routed write seats
+(`.supervisor/requirements/2026-12-05-203000-routed-write-seats-run-or-say-blocked-and-the-provider-writes-the-code.md`)
+— NOT sourced from any hooks.json prompt string:
+
+  (15) routed_edit — OPTIONAL and ADDITIVE at schema_version 2,
+      presence-gated like rules 9-12 and 14. A worker whose spawn carries a
+      `Write seat:` line declares its routed edit step as
+      `routed_edit: {provider, model, write_status, worker_wrote_code}`
+      (agents/worker.md §"Routed write seat"). WHEN PRESENT it must be a
+      mapping with non-empty string `provider` and `write_status`, a `model`
+      key holding a string or null (write-run.sh's own `model` output), and
+      `worker_wrote_code` a YAML false spelling (false/False/FALSE, quoted or
+      not — the parser returns bare scalars as strings, so a quoted "false"
+      cannot be told apart and is accepted) — any other value (true, no, 0,
+      any other string, null, absent) is blocked: on a routed seat the
+      provider writes the code, never the worker. `write_status` is not checked against
+      write-run.sh's closed list (that header is the list's one home). The
+      field's ABSENCE on a routed run is the consumer's check (the Execute
+      Manager and the Supervisor read it as `write_seat_failed:undeclared`);
+      this hook cannot see whether the spawn was routed. Appended LAST, after
+      rule 14, so every older rule's reason still wins on a block that breaks
+      both.
+
 DELIBERATE NON-ADDITIONS / NARROWINGS (recorded, not accidental):
   * The prompt does NOT constrain WORKER_RESULT.status to an enum, so neither
     does this script (R4: transcribe, do not silently strengthen).
@@ -314,6 +337,22 @@ REASON_HANDOVER_VALUE = (
     "handover, when present, must be the non-empty path of the progress note "
     "you wrote (not none/null/n/a/na/-); omit the field when you did not hand "
     "over (rule 14)"
+)
+
+_ROUTED_EDIT_SHAPE = (
+    "{provider: <non-empty string>, model: <string or null>, write_status: "
+    "<non-empty string>, worker_wrote_code: false}"
+)
+REASON_ROUTED_EDIT_SHAPE = (
+    "routed_edit, when present, must be " + _ROUTED_EDIT_SHAPE
+    + " (optional additive field, rule 15)"
+)
+REASON_ROUTED_EDIT_WROTE_CODE = (
+    "routed_edit.worker_wrote_code must be the boolean false — on a routed "
+    "write seat the provider writes the code and the worker writes none "
+    "(agents/worker.md §\"Routed write seat\"); if you wrote code yourself, "
+    "omit routed_edit and report status: failed with error "
+    "write_seat_failed:undeclared (rule 15)"
 )
 
 MISSING_BLOCK = (
@@ -604,6 +643,24 @@ def main():
         handover = fields.get("handover")
         if not isinstance(handover, str) or is_empty_scalar(handover):
             emit(False, REASON_HANDOVER_VALUE)
+
+    # ── (15) routed_edit — OPTIONAL, ADDITIVE, schema_version stays 2 ────────
+    # PRESENCE-GATED like rules 9-12 and 14; appended last. Absence on a routed
+    # run is the consumer's `write_seat_failed:undeclared`, not this hook's.
+    if present(fields, "routed_edit"):
+        routed_edit = fields.get("routed_edit")
+        if not isinstance(routed_edit, dict):
+            emit(False, REASON_ROUTED_EDIT_SHAPE)
+        for required in ("provider", "write_status"):
+            value = routed_edit.get(required)
+            if not isinstance(value, str) or is_empty_scalar(value):
+                emit(False, REASON_ROUTED_EDIT_SHAPE)
+        model = routed_edit.get("model")
+        if "model" not in routed_edit or not (model is None or isinstance(model, str)):
+            emit(False, REASON_ROUTED_EDIT_SHAPE)
+        worker_wrote_code, _bad = as_bool(routed_edit.get("worker_wrote_code"))
+        if worker_wrote_code is not False:
+            emit(False, REASON_ROUTED_EDIT_WROTE_CODE)
 
     emit(True)
 

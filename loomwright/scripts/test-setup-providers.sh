@@ -80,6 +80,21 @@
 #      prompt LAST
 #   V. setup-providers.sh names no provider's CLI or table name (AC15), read
 #      from the real table files rather than a restated list
+#   B. blocked here: run inside a git repo whose root local settings file holds
+#      a `permissions` key, a `usable for write seats` row is followed by
+#      `    blocked here: write_repo_settings_present — <notes>` (from
+#      write-run.sh --check-repo), the verdict string is unchanged, a
+#      read-only row gets no such line, and the header names the repo; the
+#      label-only file (env.OTEL_RESOURCE_ATTRIBUTES only) prints no line;
+#      outside a git repo the line reads `not checked (not in a git repo)`;
+#      a write-run.sh --check-repo that prints nothing (scratch scripts-dir
+#      copy) reads `not checked (write-run.sh --check-repo gave no answer)`;
+#      with write-run.sh removed from that copy it reads `not checked
+#      (write-run.sh is missing beside the provider launcher)`;
+#      a mutation control (the `blocked here:` printf removed) turns B red
+#   Every run starts from a clean scratch git repo (CHECK_CWD), never this
+#   checkout, whose own root settings files would otherwise decide the
+#   `blocked here:` line.
 #
 # Exit 0 = all pass, 1 = any failure.
 
@@ -251,14 +266,19 @@ add_login_env() {
   printf 'PROVIDER_LOGIN_ENV=("LWPROBE_FAKE_API_KEY")\n' >> "$1/provider-$2.sh"
 }
 
-# run_check <outfile> [ENV=VAL ...] — the engine under the temp HOME/TMPDIR,
-# fake CLIs first on PATH. Prints the engine's exit status.
+# run_check <outfile> [ENV=VAL ...] — the engine (RUN_ENGINE, default the real
+# one) under the temp HOME/TMPDIR, fake CLIs first on PATH, from CHECK_CWD
+# (default: a clean scratch git repo). Prints the engine's exit status.
+CLEAN_REPO="$TMP/clean-repo"
+git init -q "$CLEAN_REPO"
+CHECK_CWD="$CLEAN_REPO"
+RUN_ENGINE="$ENGINE"
 run_check() {
   local out="$1"; shift
-  env HOME="$THOME" TMPDIR="$ETMP" PATH="$BIN:$PATH" \
+  ( cd "$CHECK_CWD" && env HOME="$THOME" TMPDIR="$ETMP" PATH="$BIN:$PATH" \
     LOOMWRIGHT_PROVIDERS_DIR="$PDIR" \
     LOOMWRIGHT_PROVIDER_SMOKE_TIMEOUT=20 LOOMWRIGHT_PROVIDER_QUICK_TIMEOUT=10 \
-    "$@" bash "$ENGINE" check > "$out" 2>"$out.err" </dev/null
+    "$@" bash "$RUN_ENGINE" check ) > "$out" 2>"$out.err" </dev/null
   echo $?
 }
 
@@ -685,6 +705,74 @@ for f in "$REAL_PDIR"/provider-*.sh; do
     if grep -qiF -- "$word" "$ENGINE"; then no "V: engine names '$word' (from $base)"; else ok "V: engine does not name '$word'"; fi
   done
 done
+
+echo "== B: blocked here — the repo a routed edit would run in =="
+BDIR="$TMP/providers-b"; mkdir -p "$BDIR"
+make_stub bwriter 'LOGGED-IN-OK' "$PIN_HELP" pass
+write_provider "$BDIR" bwriter cmd "--pin-a --pin-b" unknown
+add_perm_probe "$BDIR" bwriter
+make_stub breader 'LOGGED-IN-OK' 'usage: stub [--pin-a]' pass
+write_provider "$BDIR" breader cmd "--pin-a --pin-b" unknown
+BREPO="$TMP/blocked-repo"
+git init -q "$BREPO"
+mkdir -p "$BREPO/.claude"
+BLOCAL="$BREPO/.claude/settings.local.json"
+printf '%s\n' '{"permissions":{"allow":["Bash"]}}' > "$BLOCAL"
+BREPO_REAL="$(cd "$BREPO" && pwd -P)"
+# b_blocked_line <engine> — the line under bwriter's row, run from $BREPO.
+b_blocked_line() {
+  CHECK_CWD="$BREPO"; RUN_ENGINE="$1"
+  run_check "$TMP/b.out" LOOMWRIGHT_PROVIDERS_DIR="$BDIR" >/dev/null
+  CHECK_CWD="$CLEAN_REPO"; RUN_ENGINE="$ENGINE"
+  hint_of "$TMP/b.out" bwriter
+}
+B_LINE="$(b_blocked_line "$ENGINE")"
+case "$B_LINE" in
+  "    blocked here: write_repo_settings_present — "?*) ok "B: a write-seat row in a blocked repo is followed by the blocked here: line" ;;
+  *) no "B: a write-seat row in a blocked repo is followed by the blocked here: line (got [$B_LINE])" ;;
+esac
+has "B: the verdict string is unchanged" "$(row_args "$TMP/b.out" bwriter)" "=> usable for write seats"
+case "$(hint_of "$TMP/b.out" breader)" in
+  *"blocked here:"*) no "B: a read-only row gets no blocked here: line" ;;
+  *) ok "B: a read-only row gets no blocked here: line" ;;
+esac
+has "B: the read-only row reads usable for read-only seats" "$(row_args "$TMP/b.out" breader)" "=> usable for read-only seats"
+has "B: the header names the repo checked" "$(cat "$TMP/b.out")" "repo checked for write-seat blockers: $BREPO_REAL"
+assert_eq "B: column-0 rows are still exactly the two provider rows" "2" "$(grep -c '^[^[:space:]].* => ' "$TMP/b.out")"
+jq -n '{env: {OTEL_RESOURCE_ATTRIBUTES: "service.name=blocked-repo,service.version=1.0.0"}}' > "$BLOCAL"
+B_OK_LINE="$(b_blocked_line "$ENGINE")"
+case "$B_OK_LINE" in
+  *"blocked here:"*) no "B: the label-only file prints no blocked here: line (got [$B_OK_LINE])" ;;
+  *) ok "B: the label-only file prints no blocked here: line" ;;
+esac
+BNOGIT="$TMP/not-a-repo"; mkdir -p "$BNOGIT"
+CHECK_CWD="$BNOGIT"
+run_check "$TMP/b-nogit.out" LOOMWRIGHT_PROVIDERS_DIR="$BDIR" >/dev/null
+CHECK_CWD="$CLEAN_REPO"
+assert_eq "B: outside a git repo the line reads not checked" "    blocked here: not checked (not in a git repo)" "$(hint_of "$TMP/b-nogit.out" bwriter)"
+has "B: outside a git repo the header says so" "$(cat "$TMP/b-nogit.out")" "repo checked for write-seat blockers: none (not in a git repo)"
+# write-run.sh --check-repo giving no answer: a scratch copy of the scripts dir whose
+# adapters/providers/write-run.sh is a stub that prints nothing.
+NOANS_D="$TMP/noanswer-scripts"; mkdir -p "$NOANS_D/adapters/providers"
+cp "$ENGINE" "$NOANS_D/setup-providers.sh"
+for f in "$HERE/adapters"/*; do [ "${f##*/}" = providers ] || ln -s "$f" "$NOANS_D/adapters/${f##*/}"; done
+for f in "$HERE/adapters/providers"/*; do [ "${f##*/}" = write-run.sh ] || ln -s "$f" "$NOANS_D/adapters/providers/${f##*/}"; done
+printf '#!/usr/bin/env bash\nexit 0\n' > "$NOANS_D/adapters/providers/write-run.sh"
+assert_eq "B: write-run.sh --check-repo giving no answer reads not checked" "    blocked here: not checked (write-run.sh --check-repo gave no answer)" "$(b_blocked_line "$NOANS_D/setup-providers.sh")"
+rm -f "$NOANS_D/adapters/providers/write-run.sh"
+assert_eq "B: a missing write-run.sh reads not checked" "    blocked here: not checked (write-run.sh is missing beside the provider launcher)" "$(b_blocked_line "$NOANS_D/setup-providers.sh")"
+# Mutation control: the `blocked here:` printf removed must turn B red.
+printf '%s\n' '{"permissions":{"allow":["Bash"]}}' > "$BLOCAL"
+MUT_D="$TMP/mut-blocked"; mkdir -p "$MUT_D"; ln -s "$HERE/adapters" "$MUT_D/adapters"
+awk '{ if (index($0, "printf '\''    blocked here: %s")) sub(/printf .*;;/, ": ;;"); print }' "$ENGINE" > "$MUT_D/setup-providers.sh"
+if [ ! -s "$MUT_D/setup-providers.sh" ] || cmp -s "$MUT_D/setup-providers.sh" "$ENGINE" || ! bash -n "$MUT_D/setup-providers.sh" 2>/dev/null; then
+  no "MUTATION CONTROL no-blocked-line: mutant is empty, identical or does not parse — control inconclusive"
+else
+  case "$(b_blocked_line "$MUT_D/setup-providers.sh")" in
+    *"blocked here:"*) no "MUTATION CONTROL no-blocked-line: B still passes against the mutant" ;;
+    *) ok "MUTATION CONTROL no-blocked-line: B is red against the mutant" ;;
+  esac
+fi
 
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
