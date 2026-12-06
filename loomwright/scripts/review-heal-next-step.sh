@@ -87,7 +87,8 @@
 #   escalate    `escalation_cause` (`automate-helpers.sh escalation-cause` at the check-driven sites)
 #   notify      the terminal PR comment (ESCALATED) and the notification (desktop + webhook)
 #   result      the `REVIEW_HEAL_RESULT` block (rounds read from the ledger) into the result file
-#   postmortem  the churn-gated `dispatch-pr-postmortem.sh` tail — after the block is written
+#   postmortem  the churn-gated `dispatch-pr-postmortem.sh` tail — after the block is written; a run that opened
+#               no drain round (a start refusal) makes no dispatcher call and reports postmortem_dispatched: false
 #   finish      the `done` instruction carrying the block verbatim
 #
 # STATE. `<root>/.supervisor/review-heal/<pr_hash>.next-step.json` (the sidecar: the pending
@@ -575,7 +576,8 @@ rh_round() {
   gate="$(bash "$HERE/drain-rounds.sh" check "$PR" 2>/dev/null)"; rc=$?
   case "$rc:$gate" in
     0:OK) [ "$(st round_open)" = true ] || st_set round_started "$(rh_ts)"   # a re-open on a moved head keeps its start
-          st_set round_open true; NEXT=required ;;
+          # round_opened is sticky for the run (never cleared at the bump): the postmortem tail's precondition
+          st_set round_open true; st_set round_opened true; NEXT=required ;;
     1:BOUND_HIT)
       st_set termination_reason bound_hit
       rh_escalate_to bound_hit check "$(rh_n last_fixable_count)" "$("$JQ" -rn --arg m "$(st flag_max_rounds)" \
@@ -1240,8 +1242,12 @@ rh_result() {
   st_set unresolved_bot_feedback "$ubf"
   nopm="$(st flag_no_postmortem)"
   [ "$("$JQ" -r '.auto_postmortem' "$cfg" 2>/dev/null)" = false ] && nopm=1
-  # postmortem_dispatched — the churn gate's dispatch REQUEST (informational, never a gate input)
-  if [ "$nopm" != 1 ] && { [ "$(rh_n fix_cycles)" -gt "$pmt" ] || [ "$d" = ESCALATED ] \
+  # postmortem_dispatched — the churn gate's dispatch REQUEST (informational, never a gate input). A run that
+  # opened no drain round (a start refusal: claimed, claim_unreadable, claim_holder_not_in_session,
+  # fix_floor_invalid, pr_unreadable, a zero bound) read no review and changed nothing, so there is nothing to
+  # analyze: it never requests the tail, whatever its decision or the fix cycles carried from a prior run
+  if [ "$nopm" != 1 ] && [ "$(st round_opened)" = true ] \
+     && { [ "$(rh_n fix_cycles)" -gt "$pmt" ] || [ "$d" = ESCALATED ] \
        || [ "$(st repeat_check_failure)" = true ] || [ "$ubf" = true ]; }; then pm=true; fi
   st_set postmortem_dispatched "$pm"; st_set pm_threshold "$pmt"
   block="$(printf '%s' "$RS" | "$JQ" -r --arg pr "$PR" --argjson rounds "$rounds" --arg pmt "$pmt" '
@@ -1306,6 +1312,8 @@ rh_result() {
 
 rh_postmortem() {
   local args
+  # no drain round this run ⇒ no dispatcher call at all (its own ESCALATED trigger would launch one)
+  if [ "$(st round_opened)" != true ]; then NEXT=finish; return 0; fi
   args=("$PR" --fix-cycles "$(rh_n fix_cycles)" --decision "$(st decision)" --postmortem-churn-threshold "$(st pm_threshold)")
   [ "$(st repeat_check_failure)" = true ] && args+=(--repeat-check-failure)
   [ "$(st unresolved_bot_feedback)" = true ] && args+=(--unresolved-bot-feedback)

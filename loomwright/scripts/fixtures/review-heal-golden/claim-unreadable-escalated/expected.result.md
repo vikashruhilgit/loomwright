@@ -16,7 +16,7 @@ REVIEW_HEAL_RESULT:
   repeat_check_failure: false
   unresolved_bot_feedback: false
   postmortem_churn_threshold: 2
-  postmortem_dispatched: true
+  postmortem_dispatched: false
   findings_validated: 0
   findings_dismissed: 0
   termination_reason: claim_unreadable
