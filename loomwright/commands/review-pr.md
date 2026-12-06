@@ -29,6 +29,16 @@ Runs the standalone PR review-and-heal loop against an existing PR URL and leave
 | `--claim-outer` | No | off | `--until-mergeable` only: the caller (`/automate`'s owned drain) already holds the claim — the driver takes it (renewing ours), renews it, and never releases it. |
 | `--cheap` | No | off | Cost profile for BOTH loops: the reviewer, fix-worker and earned-fallback Task spawns carry `model: "sonnet"`; absent ⇒ none carries a `model`. Rows and the routed-seat N/A: `docs/ARCHITECTURE_CONTRACTS.md` §"Cost Profiles". |
 
+## Usage budget
+
+Before the first round (step 1 below, either loop) run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/automate-budget.sh" check --kind drain-round --pr <pr-url> [--cant-ask]` once and print every `line=` value, in order (`--cant-ask` when this run executes as a subagent, whose tool set has no ask tool). It sizes the run by the PR's changed files (`fit --estimate 0` when unreadable). Later rounds are never checked.
+
+- `decision=start` → go on. No budget source on the machine, the kill switch, or `LOOMWRIGHT_RUN_ID` set (`/automate`'s owned drain, a running step: the driver checked the item) ⇒ `start` with no call and no line.
+- `decision=ask` (attended) → ask once, `header: "BUDGET"`, "Over today's budget (<reason>). Start anyway / Stop", options `Start anyway` · `Stop`. `Start anyway` prints one line `budget: started anyway by the owner (<reason>)` and goes on; `Stop` ends as below.
+- `decision=defer` (cannot ask, or `LOOMWRIGHT_UNATTENDED` set) → nothing starts: no checkout, no claim, no comment. Emit the block below with `decision: budget_deferred`, `iterations: 0`, `issues_fixed: 0`, `remaining_issues: 0`, `notified: false` and `summary: "budget_deferred: <binding> — run <hint>"` (`hint=` names `/review-pr <pr-url>` after the resume time). The PR is untouched.
+
+A detached drain (`review-pr-runner` launched by `scripts/dispatch-pr-review.sh`) never runs this check: the dispatcher ran the same check with `--cant-ask` before taking its lock, unless `LOOMWRIGHT_RUN_ID` was in its environment. Each round that runs is recorded once as a `drain-round` (the default loop's `--diff-round` calls, the drain driver's own record), never under `LOOMWRIGHT_RUN_ID`. The budget settings (kill switch, budget source, watchdog), like the claim env vars above, are listed in `scripts/adapters/usage-budget.sh`'s header.
+
 ## What This Does
 
 1. **PR-URL → branch resolution.** `HEAD_REF=$(gh pr view <pr-url> --json headRefName --jq '.headRefName')`; `git fetch origin "$HEAD_REF"`; `git checkout "$HEAD_REF"`.
@@ -39,7 +49,7 @@ Runs the standalone PR review-and-heal loop against an existing PR URL and leave
    - **NEEDS_HUMAN, or the loop exhausts with issues remaining** → **STOP. Do NOT auto-fix, do NOT merge.** Post findings to the PR (`gh pr comment`), fire best-effort notifications, exit as `ESCALATED`.
 3. **No auto-merge, no PR creation.** Terminal states leave the PR open: `PASS` (human merges) and `ESCALATED` (human attention).
 
-> **Without `--until-mergeable` the behavior above is byte-for-byte the existing diff-only loop (AC7).** It reads no external state, runs no postmortem tail, and emits only `PASS`/`ESCALATED` at `schema_version: 1`.
+> **Without `--until-mergeable` the behavior above is byte-for-byte the existing diff-only loop (AC7).** It reads no external state, runs no postmortem tail, and emits only `PASS`/`ESCALATED` at `schema_version: 1` (or `budget_deferred` when §"Usage budget" never started it).
 
 ## `--until-mergeable` mode (opt-in drain)
 
@@ -59,7 +69,7 @@ The run ends by emitting a `REVIEW_HEAL_RESULT` block (defined by the `review-he
 ```
 ## REVIEW_HEAL_RESULT
 - schema_version: 1
-- decision: PASS | ESCALATED        # enum — PASS|ESCALATED (default loop); READY is added only under --until-mergeable (v2)
+- decision: PASS | ESCALATED | budget_deferred   # enum — PASS|ESCALATED (default loop); budget_deferred = never started (not READY, not ESCALATED — no review ran); READY is added only under --until-mergeable (v2)
 - iterations: <int>                 # review→fix→re-review cycles run
 - issues_fixed: <int>               # new issues at or above the fix floor addressed by fix workers
 - remaining_issues: <int>           # new issues at or above the fix floor still open at exit

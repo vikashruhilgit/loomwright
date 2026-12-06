@@ -73,7 +73,7 @@
     "product-owner": {"budget": 12779, "measured": 11912, "note": "raised to measured + ~10%: the Defect evidence mirror and the PO-DEFECT unproven-defect flag (#919)"},
     "propose": {"budget": 6018, "measured": 5471, "note": "re-baselined to live measured + ~10% (dismissed-followups/01: follow_up state + followup-bundle docs)"},
     "red-team-reviewer": {"budget": 2046, "measured": 1860, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
-    "review-pr": {"budget": 2947, "measured": 2679, "note": "raised to live measured + ~10% (pr-claim-02: the --claim-holder / --claim-outer rows)"},
+    "review-pr": {"budget": 3498, "measured": 3180, "note": "raised to measured + ~10% (usage budget B: the Usage budget section — the drain-round start check, its BUDGET ask and the budget_deferred result)"},
     "rules": {"budget": 9081, "measured": 8255, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "setup": {"budget": 31199, "measured": 28362, "note": "raise (provider-routing-readonly-seats/07): providers module part + dashboard/usage rows; measured + ~10%"},
     "supervisor": {"budget": 11348, "measured": 10666, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
