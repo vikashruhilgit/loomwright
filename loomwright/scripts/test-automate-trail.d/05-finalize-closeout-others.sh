@@ -1007,3 +1007,25 @@ ra_c1="$(cksum < "$P/$ra_rel")"
 o="$(cd "$P" && bash "$SPYD/automate-helpers.sh" run-archive "$ra_rel" --reason again)"
 [ "$o" = "run-archive: skipped — already done" ] && [ "$ra_c1" = "$(cksum < "$P/$ra_rel")" ] \
   && ok "(RA) a second archive is a no-op ('$o')" || no "(RA) second archive: '$o'"
+# (RA-NT) run-archive --no-trail: the shared run end (_fe_run_end) skips only trail-pr — its line reads
+# `trail-pr: skipped — --no-trail` (printed and appended), no trail-pr call is made, and the archive itself
+# runs exactly as without the flag. A control without the flag calls trail-pr --reason abandoned.
+for rant_pos in after before; do
+  rant_id="automate-rant-$rant_pos"; fe_rf "$rant_id" paused escalated ' ' escalated; spy_reset
+  if [ "$rant_pos" = after ]; then rant_out="$(cd "$P" && bash "$SPYD/automate-helpers.sh" run-archive "$AUTD/$rant_id.md" --reason r --no-trail 2>&1)"
+  else rant_out="$(cd "$P" && bash "$SPYD/automate-helpers.sh" run-archive --no-trail "$AUTD/$rant_id.md" --reason r 2>&1)"; fi
+  { grep -qxF -- "## Status: done" "$P/$AUTD/$rant_id.md" && grep -qxF -- "- [x] $REQ  # abandoned: r" "$P/$AUTD/$rant_id.md"; } \
+    && ok "(RA-NT) run-archive --no-trail ($rant_pos the run file): archived — ## Status: done, the item checked off abandoned" \
+    || no "(RA-NT) --no-trail ($rant_pos) state: $(grep -E '^## Status|^- \[' "$P/$AUTD/$rant_id.md" | tr '\n' '|')"
+  { grep -qxF -- "run-archive: archived $AUTD/$rant_id.md — 1 item(s) abandoned" <<<"$rant_out" && grep -qxF -- 'trail-pr: skipped — --no-trail' <<<"$rant_out"; } \
+    && ok "(RA-NT) … prints the archived line and 'trail-pr: skipped — --no-trail' ($rant_pos)" || no "(RA-NT) --no-trail ($rant_pos) output: $(printf '%s' "$rant_out" | tr '\n' '|')"
+  grep -q '^trail-pr ' "$SPYLOG" 2>/dev/null && no "(RA-NT) --no-trail ($rant_pos) still called trail-pr: $(grep '^trail-pr ' "$SPYLOG" | tr '\n' '|')" \
+    || ok "(RA-NT) … and calls no trail-pr ($rant_pos)"
+  grep -qE '^- [^ ]+ trail-pr: skipped — --no-trail$' "$P/$AUTD/$rant_id.md" && ok "(RA-NT) … its trail line is appended to ## Progress ($rant_pos)" \
+    || no "(RA-NT) --no-trail ($rant_pos): no '<ts> trail-pr: skipped — --no-trail' Progress line"
+  [ ! -d "$P/.supervisor/run.lock" ] && ok "(RA-NT) … run lock released ($rant_pos)" || no "(RA-NT) run lock leaked ($rant_pos)"
+done
+fe_rf automate-rant-control paused escalated ' ' escalated; spy_reset
+(cd "$P" && bash "$SPYD/automate-helpers.sh" run-archive "$AUTD/automate-rant-control.md" --reason r >/dev/null 2>&1)
+grep -qE "^trail-pr $P/$AUTD/automate-rant-control.md --reason abandoned\$" "$SPYLOG" 2>/dev/null \
+  && ok "(RA-NT) control: without --no-trail the same fixture calls trail-pr --reason abandoned" || no "(RA-NT) control: $(tr '\n' '|' < "$SPYLOG" 2>/dev/null)"
