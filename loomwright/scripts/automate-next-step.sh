@@ -246,7 +246,10 @@
 # `record`): after a terminal park's writes (`park`: awaiting_merge / ready_for_release ⇒ --ok true, escalated ⇒
 # --ok false) and after a merged closeout (`sync`, `merge-closeout`, RECONCILE's merged close-out, `superseded`
 # ⇒ --ok true), keyed by the pass's `picked` timestamp, so a park followed by a closeout of the same pass records
-# once. No budget source / the kill switch ⇒ no call, no line; the record never changes an instruction, a park
+# once. Its --session ids are the pass's own sessions only: the phase sessions (`phase=launch-pad|supervisor|
+# drain`) and an inline run's un-suffixed line; never the coordinator's `phase=driver` session, which outlives
+# the item (one coordinator can drive several items, and the CLI attributes a whole session's usage).
+# No budget source / the kill switch ⇒ no call, no line; the record never changes an instruction, a park
 # or the exit code.
 #
 # WRITERS. The run file is written ONLY through automate-helpers.sh `runfile-write`, `progress-append`,
@@ -3875,7 +3878,7 @@ ns_budget_record() {
     { x = $0; sub(/^- /, "", x); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x); L[NR] = x
       if (index(x, "picked ") == 1) s = NR }
     END {
-      np = split("launch-pad supervisor drain driver", P, " "); n = 0; inl = 0
+      np = split("launch-pad supervisor drain", P, " "); n = 0; inl = 0
       for (i = s + 1; i <= NR; i++) {
         x = L[i]
         if (index(x, "launch-pad saved ") == 1) done["launch-pad"] = 1
