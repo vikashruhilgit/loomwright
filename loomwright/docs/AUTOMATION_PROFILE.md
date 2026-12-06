@@ -6,11 +6,12 @@ One setting per repo for how `/automate` may merge that repo's PRs, owned by Loo
 
 ## Where it lives
 
-- `~/.claude/loomwright/automation.json` holds `{"schema_version": 1, "repos": {"<owner>/<repo>": {…}}}`.
+- The files live in the user-scope Loomwright directory, `~/.claude/loomwright/`, written `<scope>` below. `automation-profile.sh path` prints it.
+- `<scope>/automation.json` holds `{"schema_version": 1, "repos": {"<owner>/<repo>": {…}}}`.
 - It lives in user scope, keyed by the GitHub `owner/repo` slug and never by checkout path. This is the same rule as `egress.json`: a repo-relative file could let a repo grant itself a merge.
 - Slugs are stored lowercased.
 - Only `automation-profile.sh set` writes the file. It writes under a lock, through a temp file and rename, with mode 600.
-- Every change appends one line to `~/.claude/loomwright/automation-log.jsonl`: `{ts, repo, key, old, new, by, entry_sha256}`.
+- Every change appends one line to `<scope>/automation-log.jsonl`: `{ts, repo, key, old, new, by, entry_sha256}`.
   - `by` is `setup`, `studio` or `owner`.
   - If the line cannot be appended, the profile is put back as it was. A change that is not logged does not happen.
 
@@ -38,8 +39,8 @@ A key this version does not know is tolerated on read: the report lists it under
 ```json
 {
   "schema_version": 1,
-  "file": {"state": "ok", "path": "~/.claude/loomwright/automation.json", "schema_version": 1},
-  "log": {"state": "ok", "path": "~/.claude/loomwright/automation-log.jsonl"},
+  "file": {"state": "ok", "path": "<scope>/automation.json", "schema_version": 1},
+  "log": {"state": "ok", "path": "<scope>/automation-log.jsonl"},
   "defaults": {"merge": "ask", "required_reviews": 0, "trust_unprotected": false},
   "merge_auto": {"allowed": false, "blocked_by": "all_checks_green — …#700…"},
   "repos": [
@@ -100,7 +101,7 @@ The seven conditions, `--auto-merge`'s opt-in and the single executor are unchan
 
 ## Limits stated plainly
 
-Anything running as the owner can still write `~/.claude/loomwright/automation.json` directly. The single writer and its log make such a change visible (`log_matches_profile: false`); they do not make it impossible.
+Anything running as the owner can still write `<scope>/automation.json` directly. The single writer and its log make such a change visible (`log_matches_profile: false`); they do not make it impossible.
 
 Not yet in the profile:
 - `after_merge`

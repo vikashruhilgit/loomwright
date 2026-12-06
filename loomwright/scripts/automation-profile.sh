@@ -2,17 +2,18 @@
 # automation-profile.sh — the per-repo automation profile: one reader, one writer, one change log.
 #
 # WHY: whether a repo's parked PRs may merge is a fact about the OWNER, not the repo, so it lives in
-# user scope, keyed by the repo's owner/repo slug — the same rule as ~/.claude/loomwright/egress.json
+# user scope, keyed by the repo's owner/repo slug — the same rule as the user-scope egress.json
 # (red-team-hardening item 02: a repo-relative file let a repo grant itself). A host such as Loomwright
 # Studio reads it through the `automation-profile` report and edits it through the
 # `automation-profile-set` action declared in capabilities.json; the merge gate (automate-helpers.sh
 # gate-eval) reads it itself through `gate-read`. Nothing else writes the file, and every write appends
 # one line to the change log, so a change made any other way shows as `log.matches_profile: false`.
 #
-# FILES (all under $HOME/.claude/loomwright/; HOME unset ⇒ nothing is read or written):
+# FILES (all in the user-scope Loomwright dir, $HOME/$AP_SCOPE_REL — `path` prints it; HOME unset ⇒
+# nothing is read or written):
 #   automation.json          {"schema_version": 1, "repos": {"<owner>/<repo>": {<keys>}}}
 #   automation-log.jsonl     one JSON object per change: ts, repo, key, old, new, by, entry_sha256
-#   automation.lock.d/       the writer's mkdir lock (held only for one set)
+#   automation.lock          the writer's lock: an O_EXCL create (set -C), held only for one set
 #
 # KEYS (schema_version 1; each optional — an absent key reads its default):
 #   merge              never | ask | auto   default ask   ask = park awaiting_merge; the owner's (or the
@@ -53,6 +54,8 @@
 #       an unknown --by, merge=auto while unavailable, a profile it cannot read, and a held lock.
 #   automation-profile.sh gate-read --repo <owner/repo>
 #       One line for gate-eval: `<ok|unreadable> <merge> <required_reviews> <trust_unprotected>`.
+#   automation-profile.sh path
+#       The user-scope directory holding the profile and its log (exit 1 when HOME is unset).
 # exit: 0 ok (report / get / gate-read always 0 once the arguments parse) · 1 refused · 2 usage
 #
 # Bash 3.2 / BSD-safe: no GNU-only flags; sha256 via shasum or sha256sum.
@@ -67,10 +70,12 @@ AP_MERGE_AUTO_ALLOWED=0
 AP_MERGE_AUTO_BLOCKED_BY="all_checks_green — merge: auto waits for vikashruhilgit/loomwright#700 (green = every check at the head, requirement 2026-12-05-093301)"
 AP_LOG_KEEP=100
 
-ap_usage() { sed -n '41,56p' "$0" >&2; exit 2; }
+ap_usage() { sed -n '/^# usage:/,/^# exit:/p' "$0" >&2; exit 2; }
 ap_refuse() { printf 'automation-profile: %s\n' "$1" >&2; exit 1; }
 
-ap_dir() { [ -n "${HOME:-}" ] || return 1; printf '%s/.claude/loomwright' "$HOME"; }
+# The one place the user-scope directory is named (beside egress.json; vendor-coupling allowance 1).
+AP_SCOPE_REL=".claude/loomwright"
+ap_dir() { [ -n "${HOME:-}" ] || return 1; printf '%s/%s' "$HOME" "$AP_SCOPE_REL"; }
 
 ap_sha() {
   if command -v shasum >/dev/null 2>&1; then printf '%s' "$1" | shasum -a 256 | awk '{print $1}'
@@ -164,7 +169,7 @@ APSLUGS
   "$JQ" -n -S --argjson file "$AP_FILE_JSON" --arg fstate "$state" --argjson slugs "$slugs" \
     --argjson log "$log" --arg lstate "$AP_LOG_STATE" --argjson shas "$shas" --argjson max "$AP_REVIEWS_MAX" \
     --argjson auto_ok "$([ "$AP_MERGE_AUTO_ALLOWED" = 1 ] && echo true || echo false)" \
-    --arg auto_by "$AP_MERGE_AUTO_BLOCKED_BY" --argjson keep "$AP_LOG_KEEP" --arg ver "$AP_SCHEMA" \
+    --arg auto_by "$AP_MERGE_AUTO_BLOCKED_BY" --argjson keep "$AP_LOG_KEEP" --arg ver "$AP_SCHEMA" --arg scope "$AP_SCOPE_REL" \
     "$AP_ENTRY_OK"'
     {merge: "ask", required_reviews: 0, trust_unprotected: false} as $def
     | def eff($e; $ok):
@@ -175,11 +180,11 @@ APSLUGS
                          else {value: $e[$k], source: "profile"} end)
                       else {value: $def[$k], source: "default"} end)});
     {schema_version: ($ver | tonumber),
-     file: {state: $fstate, path: "~/.claude/loomwright/automation.json",
+     file: {state: $fstate, path: ("~/" + $scope + "/automation.json"),
             schema_version: (if $fstate == "ok" or $fstate == "schema_unknown" then ($file.schema_version // null) else null end)},
      defaults: $def,
      merge_auto: {allowed: $auto_ok, blocked_by: (if $auto_ok then null else $auto_by end)},
-     log: {state: $lstate, path: "~/.claude/loomwright/automation-log.jsonl"},
+     log: {state: $lstate, path: ("~/" + $scope + "/automation-log.jsonl")},
      repos: [ $slugs[] as $r
        | ($file.repos[$r]) as $e
        | (if $fstate != "ok" then $fstate elif $e == null then "absent" elif ($e | entry_ok($max)) then "ok" else "invalid" end) as $st
@@ -271,16 +276,16 @@ ap_set() {
 
   local d f lock log i old new tmp had=0 backup="" canon sha ts line
   d="$(ap_dir)" || ap_refuse "home_unset — HOME is not set, so there is no user-scope profile — nothing written"
-  f="$d/automation.json"; lock="$d/automation.lock.d"; log="$d/automation-log.jsonl"
+  f="$d/automation.json"; lock="$d/automation.lock"; log="$d/automation-log.jsonl"
   [ -d "$d" ] || { mkdir -p "$d" 2>/dev/null && chmod 700 "$d" 2>/dev/null; }
   [ -d "$d" ] || ap_refuse "profile_dir_unwritable — cannot create $d — nothing written"
   i=0
-  until mkdir "$lock" 2>/dev/null; do
+  until ( set -C; : > "$lock" ) 2>/dev/null; do
     i=$((i + 1)); [ "$i" -lt 50 ] || ap_refuse "profile_locked — another writer holds $lock (remove it only if no writer is running) — nothing written"
     sleep 0.1
   done
   AP_LOCK="$lock"
-  trap 'rmdir "$AP_LOCK" 2>/dev/null' EXIT
+  trap 'rm -f "$AP_LOCK" 2>/dev/null' EXIT
 
   ap_load
   case "$AP_STATE" in
@@ -322,6 +327,7 @@ case "$sub" in
   get) ap_get "$@" ;;
   set) ap_set "$@" ;;
   gate-read) ap_gate_read "$@" ;;
+  path) [ "$#" = 0 ] || ap_usage; ap_dir || { echo "automation-profile: HOME is not set" >&2; exit 1; }; echo ;;
   -h|--help|"") ap_usage ;;
-  *) echo "automation-profile: unknown subcommand '$sub' (report|get|set|gate-read)" >&2; exit 2 ;;
+  *) echo "automation-profile: unknown subcommand '$sub' (report|get|set|gate-read|path)" >&2; exit 2 ;;
 esac

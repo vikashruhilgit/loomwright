@@ -444,7 +444,7 @@ _ge_protection_class() {
 #
 # THE REPO'S AUTOMATION PROFILE (read right after the refusal above, before condition 1): the gate runs
 # its sibling `automation-profile.sh gate-read --repo <owner>/<repo>` (the PR URL's slug; the one
-# parser of ~/.claude/loomwright/automation.json). Sibling absent, a failed read or `unreadable`
+# parser of the user-scope automation.json). Sibling absent, a failed read or `unreadable`
 # (HOME unset, malformed file, unknown schema_version, an invalid entry) ⇒ PARK: profile_unreadable;
 # `merge: never` ⇒ PARK: merge_disabled_by_profile. `required_reviews: N` adds to condition 3;
 # `trust_unprotected: true` covers condition 4 exactly as the ctx flag does (condition 4 ONLY). An
@@ -602,7 +602,7 @@ gate_eval() {
   done
 
   # THE REPO'S AUTOMATION PROFILE — read by the gate ITSELF, keyed by the PR URL's owner/repo, through
-  # the sibling automation-profile.sh (the one parser of ~/.claude/loomwright/automation.json; never
+  # the sibling automation-profile.sh (the one parser of the user-scope automation.json; never
   # PATH, never a ctx input). Fail CLOSED: sibling absent, non-zero exit, a line that is not the four
   # documented words, or `unreadable` ⇒ PARK: profile_unreadable. `merge: never` ⇒ PARK:
   # merge_disabled_by_profile (the profile is the ceiling for --auto-merge and --merge-parked alike).

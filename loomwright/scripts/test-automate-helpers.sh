@@ -476,7 +476,7 @@ if [ -n "$TAH_ONLY" ]; then rm -rf "$SPLIT_D"; fi
 # in the same change (and says why); a claim change never needs to.
 # Re-pinned by the automation profile: the gate reads the repo's profile itself (merge never ⇒ park,
 # required_reviews into condition 3, trust_unprotected into condition 4; legs in 06b-gate-profile).
-GE_BODY_CKSUM="571376810 40680"
+GE_BODY_CKSUM="1508903358 40674"
 ge_got="$(awk '/^gate_eval\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$HERE/automate-helpers.sh" | cksum | tr -s ' \t' ' ')"
 if [ "$ge_got" = "$GE_BODY_CKSUM" ]; then ok "gate_eval() body unchanged (cksum $GE_BODY_CKSUM)"
 else no "gate_eval() body changed: cksum '$ge_got', pinned '$GE_BODY_CKSUM'"; fi

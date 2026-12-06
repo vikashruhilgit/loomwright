@@ -267,24 +267,26 @@ mp_ac14() {
 mp_refused() {
   [ "$MP_RC" = 2 ] && [ -z "$MP_OUT" ] && grep -qF -- "$2" <<<"$MP_ERR" && [ "$(snapshot)" = "$MP_SNAP" ] && [ "$(mp_n '^lock ')" = 0 ] || { mp_fail "$1: not refused with nothing written"; return 1; }
 }
+# mp_pfile — the case's profile file (its directory made): `automation-profile.sh path` under the case's HOME
+mp_pfile() { local d; d="$(HOME="$CASE_HOME" bash "$HERE/automation-profile.sh" path)" && mkdir -p "$d" && printf '%s/automation.json' "$d"; }
 mp_prof() { # PROF: the repo's automation profile (the REAL reader, a symlink beside the driver) under the case's HOME
   local drv pf; drv="$(mp_spy "$1")" || { LEG_MSG="spy"; return 1; }
   mp_new || { LEG_MSG="scratch"; return 1; }
-  pf="$CASE_HOME/.claude/loomwright/automation.json"; mkdir -p "${pf%/*}"
+  pf="$(mp_pfile)" || { LEG_MSG="profile path"; return 1; }
   printf '{"schema_version":1,"repos":{"vikashruhilgit/loomwright":{"merge":"never"}}}\n' > "$pf"
   MP_SNAP="$(snapshot)"; mp_call "$drv"
   mp_refused "merge: never" "merge_disabled_by_profile — the automation profile of vikashruhilgit/loomwright reads merge: never" || return 1
   [ "$(mp_n '^helper ')" = 0 ] || { mp_fail "merge: never still called a helper"; return 1; }
   # merge: ask is the owner's launch of --merge-parked as the answer: the gate runs, as with no profile
   mp_new || { LEG_MSG="scratch"; return 1; }
-  pf="$CASE_HOME/.claude/loomwright/automation.json"; mkdir -p "${pf%/*}"
+  pf="$(mp_pfile)" || { LEG_MSG="profile path"; return 1; }
   printf '{"schema_version":1,"repos":{"vikashruhilgit/loomwright":{"merge":"ask"}}}\n' > "$pf"
   mp_call "$drv"
   [ "$MP_RC" = 0 ] && [ "$(mp_n '^helper gate-eval')" = 1 ] && mp_j --arg m "$MP_MSG_GATE" '.step == "awaiting-go" and .message == $m' \
     || { mp_fail "merge: ask did not go through gate-eval"; return 1; }
   # another repo's never does not touch this one
   mp_new || { LEG_MSG="scratch"; return 1; }
-  pf="$CASE_HOME/.claude/loomwright/automation.json"; mkdir -p "${pf%/*}"
+  pf="$(mp_pfile)" || { LEG_MSG="profile path"; return 1; }
   printf '{"schema_version":1,"repos":{"someone/else":{"merge":"never"}}}\n' > "$pf"
   mp_call "$drv"
   [ "$MP_RC" = 0 ] && [ "$(mp_n '^helper gate-eval')" = 1 ] || { mp_fail "another repo's never refused this one"; return 1; }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # test-automation-profile.sh — self-test for automation-profile.sh (the per-repo automation profile:
-# report / get / set / gate-read). Every leg runs against a scratch HOME; the real ~/.claude is never read.
+# report / get / set / gate-read / path). Every leg runs against a scratch HOME; the real one is never read.
 #   S  set: round trip, slug normalisation, atomic file (mode 600), one log line per change (who/what/when +
 #      entry_sha256), a no-op set logs nothing, every refusal writes nothing (unknown key / value / slug / by,
 #      merge=auto while unavailable, an unreadable or unknown-schema file, a held lock), a log that cannot be
@@ -9,10 +9,12 @@
 #      values with their source, every unreadable shape ⇒ defaults + its state, an invalid entry ⇒ invalid,
 #      unknown keys tolerated, a stored auto capped to ask, log_matches_profile flags a hand edit and a
 #      hand-deleted entry, --root resolves the slug from origin, --key prints one value.
+#   P  path: the user-scope directory under HOME; HOME unset ⇒ exit 1.
 #   G  gate-read: the four-word line for ok / absent / never / reviews / trust, `unreadable` for every
 #      malformed shape and HOME unset.
 #   M  mutants (gated: non-empty, differs, parses): AP_MERGE_AUTO_ALLOWED=1 ⇒ set auto succeeds (so the
 #      refusal leg depends on the constant); the log append removed ⇒ the log leg fails.
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SUT="$HERE/automation-profile.sh"
@@ -20,7 +22,9 @@ pass=0; fail=0
 ok() { echo "  ok: $1"; pass=$((pass + 1)); }
 no() { echo "  FAIL: $1"; fail=$((fail + 1)); }
 T="$(mktemp -d)"; T="$(cd "$T" && pwd -P)"; trap 'rm -rf "$T"' EXIT
-H="$T/home"; D="$H/.claude/loomwright"; F="$D/automation.json"; L="$D/automation-log.jsonl"
+H="$T/home"; D="$(HOME="$H" bash "$SUT" path)"; F="$D/automation.json"; L="$D/automation-log.jsonl"
+case "$D" in "$H"/?*) ok "P1 path prints a directory under HOME" ;; *) echo "FAIL: path printed '$D'"; exit 1 ;; esac
+env -u HOME bash "$SUT" path >/dev/null 2>&1; [ "$?" = 1 ] && ok "P2 path with HOME unset ⇒ exit 1" || no "P2 path without HOME"
 ap() { HOME="$H" bash "${AP_SUT:-$SUT}" "$@"; }
 fresh() { rm -rf "$H"; mkdir -p "$H"; }
 raw() { mkdir -p "$D"; printf '%s\n' "$1" > "$F"; }
@@ -61,11 +65,11 @@ for b in 'not json' '{"schema_version":2,"repos":{}}' '{"repos":{}}'; do
   raw "$b"; before="$(snap)"; ap set --repo acme/widgets --key merge --value ask --by owner >/dev/null 2>&1; rc=$?
   [ "$rc" = 1 ] && [ "$(snap)" = "$before" ] && ok "S10 an unreadable/unknown-schema file ($b) is never overwritten" || no "S10 overwrote $b (rc=$rc)"
 done
-fresh; mkdir -p "$D/automation.lock.d"
+fresh; mkdir -p "$D"; : > "$D/automation.lock"
 out="$(ap set --repo acme/widgets --key merge --value ask --by owner 2>&1)"; rc=$?
-[ "$rc" = 1 ] && [ ! -e "$F" ] && grep -q profile_locked <<<"$out" && [ -d "$D/automation.lock.d" ] && ok "S11 a held lock ⇒ profile_locked, nothing written, the other writer's lock left alone" || no "S11 lock (rc=$rc)"
-rmdir "$D/automation.lock.d"
-ap set --repo acme/widgets --key merge --value ask --by owner >/dev/null; [ ! -e "$D/automation.lock.d" ] && ok "S12 the writer removes its own lock" || no "S12 lock left behind"
+[ "$rc" = 1 ] && [ ! -e "$F" ] && grep -q profile_locked <<<"$out" && [ -f "$D/automation.lock" ] && ok "S11 a held lock ⇒ profile_locked, nothing written, the other writer's lock left alone" || no "S11 lock (rc=$rc)"
+rm -f "$D/automation.lock"
+ap set --repo acme/widgets --key merge --value ask --by owner >/dev/null; [ ! -e "$D/automation.lock" ] && ok "S12 the writer removes its own lock" || no "S12 lock left behind"
 # a log that cannot be appended: the profile goes back to what it was
 before_f="$(cat "$F")"; chmod 400 "$L"
 ap set --repo acme/widgets --key merge --value never --by owner >/dev/null 2>&1; rc=$?

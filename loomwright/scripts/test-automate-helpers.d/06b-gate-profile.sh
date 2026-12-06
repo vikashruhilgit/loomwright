@@ -2,11 +2,11 @@
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then exec bash "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/test-automate-helpers.sh" 06b-gate-profile; fi
 echo "== EP. gate-eval reads the repo's automation profile itself (merge never, required_reviews, trust_unprotected) =="
 # Every leg runs the gate copy in $GWD (its sibling automation-profile.sh is the REAL reader) with
-# HOME=$E_HOME, so the profile lives in $E_HOME/.claude/loomwright/automation.json. The PR is
-# acme/widgets#42 (the harness's $PR); its head is $E_PR_HEAD.
+# HOME=$E_HOME, so the profile lives in the directory `automation-profile.sh path` names under it. The
+# PR is acme/widgets#42 (the harness's $PR); its head is $E_PR_HEAD.
 
 E_HOME="$WD/ephome"
-EP_DIR="$E_HOME/.claude/loomwright"
+EP_DIR="$(HOME="$E_HOME" bash "$HERE/automation-profile.sh" path)"
 ep_reset() { rm -rf "$E_HOME"; mkdir -p "$E_HOME"; reset_live; }
 ep_set() { HOME="$E_HOME" bash "$HERE/automation-profile.sh" set --repo "$1" --key "$2" --value "$3" --by owner >/dev/null 2>&1; }
 ep_raw() { mkdir -p "$EP_DIR"; printf '%s\n' "$1" > "$EP_DIR/automation.json"; }
@@ -118,7 +118,7 @@ ep_mutant() {  # ep_mutant <sed expr> <grep that must be gone> <label> <setup fn
 ep_never() { ep_set acme/widgets merge never; }
 ep_two() { ep_set acme/widgets required_reviews 2; printf '[%s]\n' "$(ep_review alice APPROVED "$E_PR_HEAD" 2026-12-01T00:00:00Z)" > "$GH_STUB_DIR/reviews.json"; }
 ep_trust() { ep_set acme/widgets trust_unprotected true; touch "$GH_STUB_DIR/protection-404"; }
-ep_mutant '/echo "PARK: merge_disabled_by_profile"/d' 'echo "PARK: merge_disabled_by_profile"' "never-park deleted" ep_never MERGE
+ep_mutant 's/echo "PARK: merge_disabled_by_profile"; return 0/:/' 'echo "PARK: merge_disabled_by_profile"' "never-park deleted" ep_never MERGE
 ep_mutant 's/if \[ "\$rq_have" -lt "\$prof_reviews" \]; then/if false; then/' 'rq_have" -lt' "required-reviews compare disabled" ep_two MERGE
 ep_mutant '/\[ "\$prof_trust" = "true" \] && trust="true"/d' 'prof_trust" = "true" ] && trust' "profile trust dropped" ep_trust "PARK: unprotected_branch"
 # control: the un-mutated gate on the same three setups
