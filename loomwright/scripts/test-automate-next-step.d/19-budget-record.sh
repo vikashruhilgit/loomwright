@@ -52,7 +52,8 @@ fi
 #   I5  (AC3, AC4, AC11, AC14) the lock exempts the coordinator's OWN session only (the caller's host session id equal
 #       to the lock's session_id): another session's caller, no session id, or a lock with no session_id ⇒ checked
 #       (fit called) and recorded
-#   I3  (AC2) an --inline-phases pass (no Launch Pad line of its own) ⇒ --phases 3; an inline --continue pass ⇒ 2
+#   I3  (AC1, AC2, AC19) an --inline-phases pass (no ` phase=` session line, no Launch Pad line of its own) ⇒
+#       --session from its plain `session_id <sid> (<item>)` line only, --phases 3; an inline --continue pass ⇒ 2
 #   I4  (AC7) configured=no or the kill switch ⇒ the driver's record makes no gh changedFiles read; on ⇒ one
 echo "-- UB2. usage budget B: automate-budget.sh record and check"
 
@@ -272,7 +273,7 @@ LEG_MSG=""; if leg_p19_check_unknown; then ok "UB2-C5 (AC13): exit 20 ⇒ start 
 P19_ITEM=.supervisor/requirements/automate-followups/39a-sweep-and-janitor.md
 P19_DPR=https://github.com/vikashruhilgit/loomwright/pull/555
 P19_TAG="automate-item $P19_ITEM (pass 2026-10-15T04:06:28Z)"
-P19_SESS="--session coord-1 --session lp-1 --session sup-1"
+P19_SESS="--session auto-2026-10-15-040641 --session coord-1 --session lp-1 --session sup-1"   # the fixture's own RUN-report line first
 # p19_drv_case <fixture> [changedFiles] — the golden case's scratch checkout with the budget on (P19_SF) and the
 # node stub; the pass's session lines added (one before `picked`, never sent); changedFiles given ⇒ a gh row
 p19_drv_case() {
@@ -500,21 +501,30 @@ leg_p19_other_session() {
       || { LEG_MSG="$v: record drain-round '$(tr '\n' '|' <<<"$o")'"; return 1; }
   done
 }
-# I3 — --phases under --inline-phases: /autonomous --single-iteration ran Launch Pad before Supervisor (no Launch Pad
-# line of its own) ⇒ 3; a --continue pass (no fresh Launch Pad) ⇒ 2
+# I3 — an --inline-phases pass writes no ` phase=` session line: its one id is the RUN report's plain
+# `session_id <sid> (<item>)` line (the fixture's own), which is sent; a plain agent-* id, a plain repeat, another
+# item's plain line and a plain line before `picked` are not. --phases: /autonomous --single-iteration ran Launch Pad
+# before Supervisor (no Launch Pad line of its own) ⇒ 3; a --continue pass (no fresh Launch Pad) ⇒ 2
+p19_inline_case() { # [extra sed expression] — the driver case as a real inline pass writes it
+  local pre="- 2026-10-15T04:06:20Z session_id old-2 ($P19_ITEM)"
+  p19_drv_case sync-closeout-no-trail 5 || return 1
+  sed -e '/ session_id [a-z0-9-]* (.*) phase=/d' ${1:+-e "$1"} "$CASE_RF" \
+    | awk -v b="$pre" 'index($0, " picked ") && !d { print b; d = 1 } { print }' > "$CASE_RF.t" && mv "$CASE_RF.t" "$CASE_RF" || return 1
+  printf -- '- %s %s\n' "2026-10-15T09:50:01Z" "session_id agent-a1b2 ($P19_ITEM)" "2026-10-15T09:50:02Z" "session_id auto-2026-10-15-040641 ($P19_ITEM)" \
+    "2026-10-15T09:50:03Z" "session_id other-2 (.supervisor/requirements/other.md)" >> "$CASE_RF"
+  ! grep -q ' phase=' "$CASE_RF" && grep -q " session_id old-2 " "$CASE_RF"
+}
 leg_p19_drv_inline_phases() {
-  p19_drv_case sync-closeout-no-trail 5 || { LEG_MSG="scratch"; return 1; }
-  sed '/ session_id lp-1 (.*) phase=launch-pad$/d' "$CASE_RF" > "$CASE_RF.t" && mv "$CASE_RF.t" "$CASE_RF" || { LEG_MSG="sed"; return 1; }
+  p19_inline_case || { LEG_MSG="scratch"; return 1; }
   p19_drv NEXT_STEP_FROM=sync NEXT_STEP_UNTIL=sync -- --session-id auto-2026-10-15-040641
   [ "$NC_RC" = 0 ] \
-    && [ "$(cat "$P19_ST/argv.log")" = "budget record --kind automate-item --run $CASE_RUN --session coord-1 --session sup-1 --files 5 --phases 3 --ok true" ] \
+    && [ "$(cat "$P19_ST/argv.log")" = "budget record --kind automate-item --run $CASE_RUN --session auto-2026-10-15-040641 --files 5 --phases 3 --ok true" ] \
     || { p19_dmsg "inline pass"; return 1; }
-  p19_drv_case sync-closeout-no-trail 5 || { LEG_MSG="scratch"; return 1; }
-  sed -e '/ session_id lp-1 (.*) phase=launch-pad$/d' \
-      -e 's/ — running \/autonomous --single-iteration$/ — running \/loomwright:supervisor --continue task: t-1 (inline — the checkpointed run, no fresh Launch Pad)/' \
-      "$CASE_RF" > "$CASE_RF.t" && mv "$CASE_RF.t" "$CASE_RF" || { LEG_MSG="sed"; return 1; }
+  p19_inline_case 's/ — running \/autonomous --single-iteration$/ — running \/loomwright:supervisor --continue task: t-1 (inline — the checkpointed run, no fresh Launch Pad)/' \
+    || { LEG_MSG="scratch"; return 1; }
   p19_drv NEXT_STEP_FROM=sync NEXT_STEP_UNTIL=sync -- --session-id auto-2026-10-15-040641
-  [ "$NC_RC" = 0 ] && grep -q -- ' --phases 2 --ok true$' "$P19_ST/argv.log" || { p19_dmsg "inline --continue pass"; return 1; }
+  [ "$NC_RC" = 0 ] && grep -q -- ' --session auto-2026-10-15-040641 --files 5 --phases 2 --ok true$' "$P19_ST/argv.log" \
+    || { p19_dmsg "inline --continue pass"; return 1; }
 }
 # I4 — the driver's changedFiles read comes after the off guards: configured=no or the kill switch ⇒ no gh changedFiles
 # call at all; on ⇒ exactly one
@@ -548,5 +558,5 @@ LEG_MSG=""; if leg_p19_drv_nokey; then ok "UB2-D7 (AC2, AC6): no key for the pas
 LEG_MSG=""; if leg_p19_inline_lock; then ok "UB2-I1 (AC10, AC18): under the pass's /automate run lock (--inline-phases: /autonomous's Launch Pad and the owned drain in the coordinator's session, no run id) ⇒ check starts with no fit, launch-pad / drain-round records and launch-pad-phase.sh 7 make no call, no gh read; the driver's automate-item record still made; another owner's or a stale lock ⇒ checked as before"; else no "UB2-I1: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p19_fixnow_lock; then ok "UB2-I2 (AC10, AC18): the real driver prints the fix-now re-drain spawn holding the run lock ⇒ that inline re-drain's check and records make no call"; else no "UB2-I2: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p19_other_session; then ok "UB2-I5 (AC3, AC4, AC11, AC14): a live /automate lock exempts only the coordinator's own session ⇒ another session's standalone /launch-pad or /review-pr, a caller with no session id, and a lock with no recorded session_id are checked (fit called) and recorded"; else no "UB2-I5: $LEG_MSG"; fi
-LEG_MSG=""; if leg_p19_drv_inline_phases; then ok "UB2-I3 (AC2): an --inline-phases pass (no Launch Pad line of its own) ⇒ --phases 3; an inline --continue pass ⇒ --phases 2"; else no "UB2-I3: $LEG_MSG"; fi
+LEG_MSG=""; if leg_p19_drv_inline_phases; then ok "UB2-I3 (AC1, AC2, AC19): an --inline-phases pass (no phase= session line, no Launch Pad line of its own) ⇒ --session from its plain RUN-report line only (no agent-*, repeat, other-item or pre-pass id), --phases 3; an inline --continue pass ⇒ the same --session, --phases 2"; else no "UB2-I3: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p19_drv_nogh; then ok "UB2-I4 (AC7): configured=no or the kill switch ⇒ the driver's record makes no gh changedFiles read; on ⇒ exactly one"; else no "UB2-I4: $LEG_MSG"; fi

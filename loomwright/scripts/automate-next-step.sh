@@ -3847,7 +3847,8 @@ EOF
 # (ns_pass_key) gives the record line's tag `automate-item <item> (pass <picked ts>)`, which automate-budget.sh
 # appends to its line — a `budget record …` line ending with it in ## Progress (or the key held in the sidecar,
 # for a retried step) ⇒ already recorded. --session: every distinct top-level id of the pass's `session_id <sid>
-# (<item>) phase=<launch-pad|supervisor|drain|driver>` lines (an `agent-*` or malformed id is never sent);
+# (<item>) phase=<launch-pad|supervisor|drain|driver>` lines and of its plain `session_id <sid> (<item>)` line (the
+# RUN report's under --inline-phases, the only id such a pass writes) — an `agent-*` or malformed id is never sent;
 # --files: the PR's changedFiles (--pr: automate-budget.sh reads it after its off guards; omitted when
 # unreadable); --phases: launch-pad, supervisor, drain — each counted once it reported a result in the pass (its
 # phase session line, `launch-pad saved`, `ran /autonomous → PR`, a terminal `drain READY|ESCALATED`
@@ -3882,10 +3883,10 @@ ns_budget_record() {
         else if (index(x, "ran /autonomous → PR ") == 1) { done["supervisor"] = 1; if (inl) done["launch-pad"] = 1 }
         else if (x ~ /^(fix-now re-)?drain (READY|ESCALATED)/) done["drain"] = 1
         else if (index(x, "session_id ") == 1) {
-          for (j = 1; j <= np; j++) for (k = 1; k <= 2; k++) {
-            suf = " (" (k == 1 ? ENVIRON["NS_I"] : ENVIRON["NS_J"]) ") phase=" P[j]; m = length(x) - length(suf)
+          for (j = 0; j <= np; j++) for (k = 1; k <= 2; k++) {
+            suf = " (" (k == 1 ? ENVIRON["NS_I"] : ENVIRON["NS_J"]) ")" (j ? " phase=" P[j] : ""); m = length(x) - length(suf)
             if (m <= 11 || substr(x, m + 1) != suf) continue
-            sid = substr(x, 12, m - 11); done[P[j]] = 1
+            sid = substr(x, 12, m - 11); if (j) done[P[j]] = 1
             if (sid ~ /^[A-Za-z0-9_-]+$/ && length(sid) <= 128 && index(sid, "agent-") != 1 && !(sid in seen)) { seen[sid] = 1; S[++n] = sid }
           }
         }
