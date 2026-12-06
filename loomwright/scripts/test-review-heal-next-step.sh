@@ -1563,6 +1563,31 @@ if [ "$K_RUN1" = done ] && [ "$(k_takes)" = "loomwright@test/A " ] && [ "$(k_fie
    && [ "$(claim_n release)" = 1 ]; then
   ok "K: a new run with no session holder over a finished run of A ⇒ claim_holder_not_in_session, no take (never the stale A)"
 else no "K: new run, env unset, over A ⇒ run1 $K_RUN1 takes '$(k_takes)' $(jq -c '{do, termination_reason}' <<<"$OUT" 2>/dev/null)"; fi
+# the postmortem tail's precondition: a run that opened no drain round (a start refusal) requests no postmortem
+# and makes no dispatcher call, whatever its decision; a run that opened a round keeps the churn gate unchanged.
+# side.log carries one `postmortem <argv>` line per dispatcher call (RH_POSTMORTEM_CMD's recorder).
+pm_calls() { grep -c '^postmortem ' "$C/side.log"; }
+drive_case claim-holder-not-in-session "session-check	13	session_mismatch session=unset holder=loomwright@test/golden"
+if [ "$(k_field decision)" = ESCALATED ] && [ "$(k_field termination_reason)" = claim_holder_not_in_session ] \
+   && grep -qx '  rounds: 0' <<<"$(k_block)" && grep -qx '  postmortem_dispatched: false' <<<"$(k_block)" && [ "$(pm_calls)" = 0 ]; then
+  ok "PM: a round-0 claim_holder_not_in_session escalation ⇒ postmortem_dispatched: false, no dispatcher call"
+else no "PM: round-0 claim_holder_not_in_session ⇒ $(k_block | grep -E '^  (rounds|postmortem_dispatched):' | tr -d '\n') dispatcher calls $(pm_calls)"; fi
+# a refusal on a NEW run over a finished one that carries fix cycles past the bar still dispatches nothing
+drive_case fix-round-pushed; pm_before="$(pm_calls)"; pm_run1="$(k_field do)"
+printf 'session-check\t13\tsession_mismatch session=unset holder=loomwright@test/golden\n' >> "$C/claim.tsv"
+drv "$DRIVER" --start drain --postmortem-churn-threshold 0
+if [ "$pm_run1" = done ] && [ "$pm_before" = 1 ] && [ "$(k_field termination_reason)" = claim_holder_not_in_session ] \
+   && grep -qx '  fix_cycles: 1' <<<"$(k_block)" && grep -qx '  postmortem_dispatched: false' <<<"$(k_block)" && [ "$(pm_calls)" = 1 ]; then
+  ok "PM: a refused new run carrying fix_cycles 1 > threshold 0 ⇒ postmortem_dispatched: false, no new dispatcher call"
+else no "PM: carried-work refusal ⇒ run1 $pm_run1 calls before $pm_before after $(pm_calls) $(k_block | grep -E '^  (fix_cycles|postmortem_dispatched):' | tr -d '\n')"; fi
+# controls: an ESCALATED run that opened a round still dispatches — churned (a fix cycle, bound hit) and 0-fix
+for pc in bound-hit-escalated ci-untrusted-escalated; do
+  drive_case "$pc"
+  if [ "$(k_field decision)" = ESCALATED ] && grep -qx '  postmortem_dispatched: true' <<<"$(k_block)" \
+     && [ "$(pm_calls)" = 1 ] && grep -q '^postmortem .* --decision ESCALATED ' "$C/side.log"; then
+    ok "PM: control $pc (a round opened, ESCALATED $(k_field termination_reason)) ⇒ postmortem_dispatched: true, one dispatcher call"
+  else no "PM: control $pc ⇒ $(k_block | grep '^  postmortem_dispatched:') dispatcher calls $(pm_calls)"; fi
+done
 # prompt lint (B4 / C1): the fix-worker pre-push assert sentence, the default loop's five calls, no command prefix
 CLAIM_ASSERT_SENTENCE='CLAIM: immediately before the push run `bash <plugin root>/scripts/adapters/pr-claim.sh assert <pr_url>`; on a non-zero exit do NOT push — answer `{"pushed": false, "push_failed": "claim_lost — <the assert line>"}`.'
 CLAIM_FAIL_CLOSED_SENTENCE='A `pr-claim.sh` scope, holder, session-check or take call that is denied, exits with a code not named here, or prints nothing where it owes a line ends the run `ESCALATED` `claim_unreadable` (fail CLOSED) — never an unclaimed loop.'

@@ -44,6 +44,8 @@ Auto-postmortem is **ON by default within `--until-mergeable`** but **churn-gate
 
 If **NONE** trip (`fix_cycles ≤ threshold` AND `decision != ESCALATED` AND no repeat check failure AND no lingering bot feedback) → **no postmortem is dispatched** (AC9).
 
+**Precondition — the run opened a drain round.** The triggers are read only for a run that passed the round ledger's `check` at least once. A start refusal (`claimed`, `claim_unreadable`, `claim_holder_not_in_session`, `fix_floor_invalid`, `pr_unreadable`, a zero round bound) is `ESCALATED` at round 0 having read no review and changed nothing, so there is nothing to analyze: it reports `postmortem_dispatched: false` and the driver makes no dispatcher call — even when the block carries `fix_cycles` from an earlier run on the PR.
+
 ### Opt-out (AC13)
 
 `--no-auto-postmortem` (or `auto_postmortem: false` in `.supervisor/config.json`) opts out **entirely** — no postmortem regardless of churn. (NB: the config value is the boolean `false`; the dispatcher reads it as a raw value, never via jq `// empty`, so the falsy `false` is not silently coerced away.)
