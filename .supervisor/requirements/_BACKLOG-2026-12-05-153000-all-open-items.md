@@ -66,11 +66,37 @@ On 2026-12-05 the board (`automate-helpers.sh backlog`) showed 43 open items acr
 Dependencies between items are read from each item's own `## Depends on`; this order only decides which ready item goes first.
 
 ## Run
-/loomwright:automate --backlog .supervisor/requirements/_BACKLOG-2026-12-05-153000-all-open-items.md --parallel 3 --limit 43
+/loomwright:automate --backlog .supervisor/requirements/_BACKLOG-2026-12-05-153000-all-open-items.md --parallel 3 --limit 42
 
 - Safe mode: lanes never merge; you merge one wave PR per round.
 - Each round ends at a park; `/loomwright:automate --resume` (a fresh session) starts the next round.
-- Wave planner at 3 lanes on 2026-12-05: 21 rounds (8 of 3 items, 6 of 2, 7 of 1). The planner re-plans before every round, so the real count can move.
+- Wave planner at 3 lanes on 2026-12-06 (42 open; budget-b merged in its own run): 20 rounds, snapshot below. A round is the set of items that run at the same time, one lane each; the run does NOT store this table — it re-plans from the unchecked Queue rows at the start of every round, so the real rounds can move.
+
+## Rounds (snapshot 2026-12-06, `plan-waves --max 3`)
+Ids are the item's time stamp, or `archive-approved NN`. Round 1 starts with the command above; each later round starts with `/loomwright:automate --resume` in a new session, after you merge the previous round's wave PR.
+
+| Round | Items |
+|---|---|
+| 1 | 093301, 190509, 100810 |
+| 2 | 093302, 190508, 045234 |
+| 3 | 093303, 190512, 220040 |
+| 4 | 093304, 190510, 220041 |
+| 5 | 190511, 052813, 052813 |
+| 6 | 093306, 143405, 220043 |
+| 7 | 143406, 100810, archive-approved 10 |
+| 8 | 170050, 100810 |
+| 9 | 220042, 081548, archive-approved 11 |
+| 10 | 220045 |
+| 11 | 082908 |
+| 12 | 082908 |
+| 13 | archive-approved 01 |
+| 14 | archive-approved 02, archive-approved 04 |
+| 15 | archive-approved 03, archive-approved 05 |
+| 16 | archive-approved 06, archive-approved 12 |
+| 17 | archive-approved 07, archive-approved 13 |
+| 18 | archive-approved 08a |
+| 19 | archive-approved 08b, archive-approved 09 |
+| 20 | archive-approved 08c |
 
 ## Not queued
 - Parked: `final-state/06-corpus-entry3-discriminating-power` (paid eval, operator-run), `provider-routing/06`–`08` (no Copilot / Codex / Antigravity access).
