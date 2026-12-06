@@ -32,7 +32,7 @@ One tracked list for every issue the 2026-12-05 Claude-vs-Grok A/B surfaced, so 
 
 ## Test-only changes to undo after the A/B
 - `~/.claude/settings.json` `env.CLAUDE_CODE_ENABLE_TELEMETRY` was set to `"0"`. Restore it from `~/.claude/settings.json.ab-telemetry-bak-20261205`; the owner does this from a terminal.
-- `../lw-ab-grok/loomwright/scripts/adapters/providers/write-run.sh` has a 1500 s cap, marked `--skip-worktree`. Delete the clone when the A/B is finished.
+- `../lw-ab-grok/loomwright/scripts/adapters/providers/write-run.sh` has a 1500 s cap, marked `--skip-worktree`. Delete the clone when the A/B is finished, but only after the `lw-ab-grok-archive` worktree (branch `feature/automate-run-archive`, run-archive work from session "Loomwright run archival workflow") is merged or removed: that worktree lives on this clone's `.git`.
 - User-scope Grok grants for `vikashruhilgit/loomwright`: remove with `bash loomwright/scripts/setup-routing.sh remove` from `../lw-ab-grok` if they are no longer wanted.
 
 ## After the fixes land
