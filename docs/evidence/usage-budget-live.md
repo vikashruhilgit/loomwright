@@ -592,7 +592,7 @@ What this shows:
    to the three phase sessions (`d1b1d42b-…` launch-pad, `2b817679-…` supervisor, `de3d0f03-…` drain). That
    session had been open since 2026-12-04, so the record's `startedAt` and its ~51M cache-read tokens are the
    coordinator's whole history, not the item's. The record contract names only the phase sessions. The fix is
-   vikashruhilgit/loomwright PR #1123, released as v18.11.1.
+   vikashruhilgit/loomwright PR #1123, which ships as v18.11.1.
 
 **Still owed:** once PR #1123 is released and Orca has a fresh usage reading, run one more `/automate` item and
 one standalone review. Check that `samples=` goes up by one for each kind and that the `automate-item` line names
