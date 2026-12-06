@@ -1,6 +1,7 @@
 # Usage budget B — record actual usage, and check before standalone Launch Pad and `/review-pr`
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1116
 
 Request: 2026-11-30, from the Orca coordinator for `orca-plugin-dev` (metadata only); revised the same day with orca-plugin-dev's binding answers to Q1-Q7 (Owner decisions). Contract: `vikashruhilgit/loomwright-orca` `docs/requirements/usage-budget.md` at `7f3a39a`, stories S9 (record what each unit cost), S10 (`budget estimate` / `fit` / `record`) and S7 (fail open). This story reuses story A's vendor-neutral shim (`scripts/adapters/usage-budget.sh`), its fail-open rule and its spawn markers unchanged.
 
@@ -113,3 +114,9 @@ loomwright/docs/ARCHITECTURE_CONTRACTS.md
 loomwright/docs/prompt-token-budgets.json
 docs/evidence/usage-budget-live.md
 changelog.d
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-06T07:14:16Z
+- **Brief:** .supervisor/jobs/done/2026-12-05-usage-budget-b-record-launch-pad-review-pr.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1116
