@@ -86,7 +86,8 @@ ap_sha() {
 # ap_norm_slug <slug> — lowercased slug on stdout, or return 1
 ap_norm_slug() {
   local s; s="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
-  printf '%s' "$s" | grep -Eq '^[a-z0-9_.-]+/[a-z0-9_.-]+$' || return 1
+  local re='^[a-z0-9_.-]+/[a-z0-9_.-]+$'
+  [[ "$s" =~ $re ]] || return 1
   case "$s" in .*|*/.*) return 1 ;; esac
   printf '%s' "$s"
 }
@@ -273,7 +274,7 @@ ap_set() {
         auto) [ "$AP_MERGE_AUTO_ALLOWED" = 1 ] || ap_refuse "merge_auto_unavailable — $AP_MERGE_AUTO_BLOCKED_BY — nothing written"; newv='"auto"' ;;
         *) ap_refuse "invalid_value merge='$AP_VALUE' (never|ask|auto) — nothing written" ;; esac ;;
     required_reviews)
-      printf '%s' "$AP_VALUE" | grep -Eq '^(0|[1-9][0-9]?)$' && [ "$AP_VALUE" -le "$AP_REVIEWS_MAX" ] \
+      case "$AP_VALUE" in 0|[1-9]|[1-9][0-9]) [ "$AP_VALUE" -le "$AP_REVIEWS_MAX" ] ;; *) false ;; esac \
         || ap_refuse "invalid_value required_reviews='$AP_VALUE' (an integer 0..$AP_REVIEWS_MAX) — nothing written"
       newv="$AP_VALUE" ;;
     trust_unprotected)
