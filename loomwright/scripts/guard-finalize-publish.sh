@@ -46,7 +46,8 @@
 # (Phase 4.5 heal pushes included) — it re-checks the children each time.
 #
 # WHERE (run-root.sh, sourced — the one run-root rule every writer uses): `.supervisor/` is read from
-# a RUN ROOT. SESSION_ROOT = `lw_run_root "$PROJ"`: the project dir's own checkout (primary or linked),
+# a RUN ROOT. SESSION_ROOT = `lw_run_root "$PROJ"`, PROJ being the session dir (in a hook, the payload's
+# `.cwd` when it is in the same repo as CLAUDE_PROJECT_DIR — run-root.sh's lw_session_dir): its own checkout (primary or linked),
 # or, for a worker / review-drain worktree, the run root it was linked to at creation (`run-root.sh
 # mark`). A link naming a checkout that no longer exists denies every publish `guard_unavailable:
 # run_root_link_dangling` and write-marker refuses `run_root_link_dangling`; a project dir outside any
@@ -597,6 +598,12 @@ case "$PAYLOAD" in
   *push*|*create*) ;;
   *) allow ;;
 esac
+# The session's checkout: the hook process runs in the session's LAUNCH dir (CLAUDE_PROJECT_DIR), but a
+# session working in a linked worktree of the same repo carries that worktree as the payload's `.cwd`
+# (run-root.sh's lw_session_dir) — the checkout whose run this session drives and whose gates it ran.
+# A `.cwd` in another repo, or none, keeps the project dir. SESSION_ROOT is lazy, so nothing has read
+# PROJ yet.
+[ "$RR_OK" = 1 ] && PROJ="$(lw_session_dir "$PAYLOAD" "$PROJ")"
 
 # (ii) not a live Supervisor run of this repo -> allow (no jq). Host mode with an unloadable resolver
 # cannot tell, so it is never "not live": it falls through and every publish is denied after (iv).

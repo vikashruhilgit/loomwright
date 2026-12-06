@@ -30,6 +30,7 @@ Execute Manager retries ONCE in same worktree
 | Worker error | Retry | Then |
 |---|---|---|
 | `write_seat_failed:<write_status>` (a `write-run.sh` pre-launch refusal, `write_timeout`, `write_failed` or `write_protected_path`), or `write_seat_failed:post_edit_gate` (the launch returned `ok`, a post-edit gate then failed, and the worker ran `write-run.sh --restore`) | ONE retry in the same worktree, which `write-run.sh` (or `--restore`) already put back at the pre-launch commit. Same provider; the retry prompt carries the previous error and gate output. Never a Claude edit mid-run | the retry-fails path above |
+| `write_seat_failed:undeclared` (the retrier's own reading of a routed `WORKER_RESULT` with no `routed_edit`, or one whose `worker_wrote_code` is not `false`: `agents/worker.md` §"Routed write seat"; checked after `write_seat_tampered`, which always wins) | none: whose code the tree holds is unknown, and the tree is not known to be restored | the retry-fails path above |
 | `write_seat_tampered: <write-run notes>` (`write_git_tampered`: the provider committed or rewired git) | none | **stop the whole run**: no further worker spawn, no Claude fallback, no merge, no finalize. Already-running Parallel-Path workers finish on their own bound; the run ends through Phase 4.5's completion tail with `SUPERVISOR_RESULT` `status: failed`, `error: "write_seat_tampered"`, and the brief moves to `failed/` (never resumable). The notes go to the owner (`agents/supervisor.md` §"Write-seat stops") |
 
 ---
@@ -391,6 +392,7 @@ Plan Reviewer returns NEEDS_HUMAN
 | Execute Manager | Inter-subtask gap / outputs_gap | 0 (immediate) | Supervisor → User AskUserQuestion (4 options) |
 | Worker | Pin mutation not_held | 1 (automatic re-spawn) | recorded, carried to Phase 4.5 as BLOCKING (never adjudication) |
 | Worker | Routed edit step failed (`write_seat_failed:<write_status>`) | 1 (same worktree, restored tree, same provider) | Execute Manager / Supervisor → the implementation-failure path |
+| Worker | Routed result with no `routed_edit` (`write_seat_failed:undeclared`) | 0 (never) | Execute Manager / Supervisor → the implementation-failure path |
 | Worker | Routed edit step tampered with git (`write_seat_tampered`) | 0 (never) | run stops → Human (brief → `failed/`) |
 | Execute Manager | Dependency merge conflict | 0 (never) | Supervisor → User manual resolution |
 | Code Reviewer | FAIL decision | 3 (fix + re-review) | Supervisor → Human |

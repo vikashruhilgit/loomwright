@@ -26,7 +26,11 @@
 # `setup-providers.sh check` whose verdict is `usable for read-only seats` or `usable for write
 # seats` (a write-seat-usable provider is also usable read-only); any other verdict, or no row, is
 # REFUSED. A non-Claude provider named by --seat <write-seat> or --grant-write must read exactly
-# `usable for write seats` (else REFUSED provider_not_write_usable; no row is provider_not_probed).
+# `usable for write seats` (else REFUSED provider_not_write_usable; no row is provider_not_probed),
+# AND this repo must not refuse routed edits: `adapters/providers/write-run.sh --check-repo` on the
+# repo's git top level (the one home of that rule; asked once per run) must read `ok`, else REFUSED
+# write_blocked_here naming its write_status and notes (a repo outside git, or no answer from the
+# check, refuses too: a routed edit could not run there). Read seats and --grant never ask it.
 # `claude` is always accepted as a seat value and needs (and takes) no grant. The seat ids are
 # asked of `resolve-routing.sh seats` / `write-seats` and the provider list of the check — none is
 # restated.
@@ -60,8 +64,8 @@
 #   applied (created <file>)   applied  (+ `  backup: <path>`)   removed  (+ `  backup: <path>`)
 #   no-op — <why>              REFUSED (<reason>) — <why>        ABORTED (<reason>) — <why>
 #   REFUSED reasons: unknown_seat | invalid_provider_name | invalid_model | provider_not_probed |
-#                    provider_not_usable | provider_not_write_usable | claude_needs_no_grant |
-#                    no_repo_slug
+#                    provider_not_usable | provider_not_write_usable | write_blocked_here |
+#                    claude_needs_no_grant | no_repo_slug
 #   ABORTED reasons: jq_unavailable | config_unparseable | routing_unexpected_shape |
 #                    egress_unparseable | egress_unexpected_shape | symlink | path_outside_repo |
 #                    containment_unavailable | no_home | seat_list_unavailable | no_backup_name |
@@ -93,6 +97,7 @@ script_dir="$(cd "$(dirname "$0")" && pwd)"
 ROUTING_RESOLVER="$script_dir/resolve-routing.sh"
 EGRESS_RESOLVER="$script_dir/resolve-egress-config.sh"
 PROBE="$script_dir/setup-providers.sh"
+WRITE_RUN="$script_dir/adapters/providers/write-run.sh"
 ME="setup-routing"
 NL=$'\n'
 TAB=$'\t'
@@ -358,7 +363,7 @@ provider_write_usable() {
   load_verdicts
   v="$(verdict_of "$2")"
   case "$v" in
-    "usable for write seats") return 0 ;;
+    "usable for write seats") repo_write_ok "$1" "$3" ;;
     "")
       echo "$1: REFUSED (provider_not_probed) — '$2' has no row in \`setup-providers.sh check\`; nothing was written."
       return 1 ;;
@@ -366,6 +371,36 @@ provider_write_usable() {
       echo "$1: REFUSED (provider_not_write_usable) — \`setup-providers.sh check\` reports '$2' as: $v. Write seat '$3' takes only a provider marked exactly 'usable for write seats'; nothing was written."
       return 1 ;;
   esac
+}
+
+# repo_write_ok <label> <write-seat> — 0 when `write-run.sh --check-repo` reads `ok` on this repo's
+# git top level (asked once per run); else prints REFUSED (write_blocked_here) and returns 1. The
+# repo-settings rule itself lives in write-run.sh only.
+REPO_CHECK=""
+REPO_CHECK_LOADED=0
+repo_write_ok() {
+  local top out st notes
+  if [ "$REPO_CHECK_LOADED" -eq 0 ]; then
+    REPO_CHECK_LOADED=1
+    top="$(git -C "$REPO" rev-parse --show-toplevel 2>/dev/null)" || top=""
+    if [ -z "$top" ]; then
+      REPO_CHECK="not checked: $REPO is not inside a git repository, so a routed edit cannot run there"
+    elif [ ! -r "$WRITE_RUN" ]; then
+      REPO_CHECK="not checked: write-run.sh is missing at $WRITE_RUN"
+    else
+      out="$(bash "$WRITE_RUN" --check-repo --worktree "$top" 2>/dev/null </dev/null | head -n 1)"
+      st="$(printf '%s' "$out" | sed -n 's/^{"repo_check":"\([a-z_]*\)".*/\1/p')"
+      notes="$(printf '%s' "$out" | jq -r '.notes // empty' 2>/dev/null)" || notes=""
+      case "$st" in
+        ok) REPO_CHECK="ok" ;;
+        "") REPO_CHECK="not checked: write-run.sh --check-repo gave no answer for $top" ;;
+        *) REPO_CHECK="$st: ${notes:-(no notes)}" ;;
+      esac
+    fi
+  fi
+  [ "$REPO_CHECK" = "ok" ] && return 0
+  echo "$1: REFUSED (write_blocked_here) — $REPO_CHECK. Write seat '$2' would refuse every routed edit in this repo; nothing was written."
+  return 1
 }
 
 # ---- apply -------------------------------------------------------------------------------

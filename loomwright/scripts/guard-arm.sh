@@ -127,6 +127,20 @@ GUARD_HERE="${BASH_SOURCE[0]%/*}"
 [ "$GUARD_HERE" = "${BASH_SOURCE[0]}" ] && GUARD_HERE="."
 # shellcheck source=run-root.sh
 . "$GUARD_HERE/run-root.sh" 2>/dev/null || true   # trace_log_dir's run root; absent (a standalone copy) => the project dir's toplevel
+# The hook forms (arm-from-payload, disarm-session) read their payload here. The hook process runs in
+# the session's LAUNCH dir; a session working in another checkout (a linked worktree) carries it as
+# the payload's `.cwd`, and `arm` run from that session's Bash tool wrote its marker THERE. The guards
+# judge the union of the two dirs (run-root.sh's lw_guard_alt_dir), so arm-from-payload keeps writing
+# the project dir and disarm-session clears this session's state from both.
+GUARD_PAYLOAD=""; GUARD_ALT_DIR=""
+case "${1:-}" in
+  arm-from-payload|disarm-session)
+    GUARD_PAYLOAD="$(cat 2>/dev/null || true)"
+    if command -v lw_guard_alt_dir >/dev/null 2>&1; then
+      GUARD_ALT_DIR="$(lw_guard_alt_dir "$GUARD_PAYLOAD" "$GUARD_PROJ")" || GUARD_ALT_DIR=""
+    fi
+    ;;
+esac
 # shellcheck source=host-mode.sh
 GUARD_CREATE=0   # 1: host mode, gate dir absent so far — write_marker creates it (the writer form)
 GUARD_HOST_LOADED=0
@@ -387,7 +401,7 @@ cmd_arm() {
 
 cmd_arm_from_payload() {
   local payload role sid have_jq=1
-  payload="$(cat 2>/dev/null || true)"
+  payload="$GUARD_PAYLOAD"
   if command -v jq >/dev/null 2>&1; then
     role="$(printf '%s' "$payload" | jq -r '.tool_input.subagent_type // empty' 2>/dev/null || true)"
   else
@@ -422,10 +436,14 @@ cmd_arm_from_payload() {
 
 cmd_disarm_session() {
   local payload sid
-  payload="$(cat 2>/dev/null || true)"
+  payload="$GUARD_PAYLOAD"
   command -v jq >/dev/null 2>&1 || exit 0
   sid="$(printf '%s' "$payload" | jq -r '.session_id // empty' 2>/dev/null || true)"
   valid_session_id "$sid" || exit 0
+  if [ "$GUARD_HOST_ON" != 1 ] && [ -n "$GUARD_ALT_DIR" ] && [ -d "$GUARD_ALT_DIR" ]; then
+    rm -f "$GUARD_ALT_DIR/$sid.json" 2>/dev/null || true
+    remove_backstop_state "$GUARD_ALT_DIR/$sid"
+  fi
   [ -n "$GUARD_DIR" ] || exit 0
   rm -f "$GUARD_DIR/$sid.json" 2>/dev/null || true
   remove_backstop_state "$GUARD_DIR/$sid"

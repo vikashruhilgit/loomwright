@@ -70,7 +70,7 @@ import json,sys
 def prompt(fields): return "Verify block contains " + ", ".join(fields) + " fields."
 mk=lambda m,f:{"matcher":f"loomwright:{m}","hooks":[{"type":"prompt","prompt":prompt(f),"timeout":30}]}
 h={"hooks":{"SubagentStop":[
-  mk("worker",["schema_version","task_id","status","files_modified","summary","outputs_verified","outputs_gap","out_of_lane","deviations","not_verified","no_changes","self_review","handover"]),
+  mk("worker",["schema_version","task_id","status","files_modified","summary","outputs_verified","outputs_gap","out_of_lane","deviations","not_verified","no_changes","self_review","handover","routed_edit"]),
   mk("execute-manager",["schema_version","subtasks_completed","worktrees","merge_order","summary","completed_so_far","remaining","resume_context","reason","adjudication_required","missing_outputs","adjudication_options","adjudication_kind","colliding_lanes"]),
   mk("supervisor-runner",["schema_version","status","pr_url","heal_loop_ran","heal_iterations","heal_decision","heal_fixable_issues_fixed","heal_remaining_issues","heal_first_decision","heal_new_findings","error","summary","ground_truth","contract_conformance","benchmark_result","risk_classification","heal_dismissed"]),
   mk("plan-reviewer",["schema_version","decision","issues","severity","section","description","summary"]),
@@ -88,6 +88,7 @@ not_verified (optional, additive at schema_version 2 — report-only),
 no_changes (optional, additive at schema_version 2 — read-only subtasks).
 self_review (required for completed/partial at schema_version 2 — rule 13).
 handover (optional, additive at schema_version 2 — only with status: partial, rule 14).
+routed_edit (optional, additive at schema_version 2 — only on a routed write seat, rule 15).
 Other statuses: status: failed, status: partial.
 EOF
   cat >"$d/loomwright/agents/execute-manager.md" <<'EOF'
@@ -524,6 +525,26 @@ if [ -s "$HO_REVERTED" ] && ! cmp -s "$GUARD" "$HO_REVERTED" && bash -n "$HO_REV
   pass=$((pass+1))
 else
   echo "FAIL  handover negation mutant invalid or still matched — the pairing check is vacuous"
+fi
+
+# routed_edit (rule 15, routed write seats) — same pairing as handover above:
+# the MANIFEST row names it AND worker-result.md documents it.
+RE_ROW_RE='^worker\|worker\.md\|WORKER_RESULT\|.*,routed_edit(,[a-z_]+)*$'
+total=$((total+1))
+if grep -qE "$RE_ROW_RE" "$GUARD" && grep -q 'routed_edit: object' "$RESULT_SCHEMAS"; then
+  echo "ok    WORKER_RESULT MANIFEST row carries routed_edit AND worker-result.md documents it (paired)"
+  pass=$((pass+1))
+else
+  echo "FAIL  WORKER_RESULT MANIFEST row / worker-result.md routed_edit pairing missing"
+fi
+RE_REVERTED="$TMP/check-contract-parity-re-reverted.sh"
+sed -E '/^worker\|worker\.md\|WORKER_RESULT\|/s/,routed_edit//' "$GUARD" > "$RE_REVERTED"
+total=$((total+1))
+if [ -s "$RE_REVERTED" ] && ! cmp -s "$GUARD" "$RE_REVERTED" && bash -n "$RE_REVERTED" && ! grep -qE "$RE_ROW_RE" "$RE_REVERTED"; then
+  echo "ok    routed_edit negation mutant is valid (non-empty, differs, parses) and the pairing check no longer matches it"
+  pass=$((pass+1))
+else
+  echo "FAIL  routed_edit negation mutant invalid or still matched — the pairing check is vacuous"
 fi
 
 echo "----"
