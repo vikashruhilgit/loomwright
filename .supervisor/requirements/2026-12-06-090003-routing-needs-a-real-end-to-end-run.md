@@ -22,6 +22,12 @@ Source: Claude-vs-Grok A/B, 2026-12-05. Five gaps in the routed write path surfa
 ## Non-goals
 - Running it in CI. It needs a real provider login and costs money, so it stays hand-run.
 
+## Owner decisions
+- 2026-12-06: the owner wants every finding fixed and then a fair rerun; that rerun is this item's first recorded evidence.
+
+## Assumptions
+- A passing run needs a real provider login. It is hand-run and cost-bearing, never in CI.
+
 ## Validation (must pass before merge)
 1. The script's own self-test (a stub provider) passes.
 2. Pre-push: `bash scripts/ci-local.sh --affected`.
@@ -33,8 +39,8 @@ Source: Claude-vs-Grok A/B, 2026-12-05. Five gaps in the routed write path surfa
 2026-12-05-203001-routed-edit-runs-in-the-background-with-a-configurable-time-limit.md
 2026-12-06-090001-review-loop-honours-the-repos-routing.md
 
-## Touches (to confirm at Launch Pad)
+## Touches
 scripts/smoke-routed-provider.sh
 loomwright/docs/PROVIDER_ROUTING.md
-docs/evidence
+docs/evidence/routed-provider-smoke-grok.md
 changelog.d/routed-provider-smoke.md

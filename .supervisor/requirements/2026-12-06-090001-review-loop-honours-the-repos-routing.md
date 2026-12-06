@@ -26,6 +26,12 @@ Source: Claude-vs-Grok A/B, 2026-12-05 (clone `lw-ab-grok`, PR vikashruhilgit/lo
 ## Non-goals
 - The time limit (`2026-12-05-203001`) and the settings-file and authorship fixes (`2026-12-05-203000`, PR #1115).
 
+## Owner decisions
+- 2026-12-06: the owner decided to fix every finding before rerunning the Claude-vs-Grok comparison; this item is required before the rerun.
+
+## Assumptions
+- Defect evidence: observed — `lw-ab-grok/.supervisor/ab-log.md` lines of 2026-12-05T16:29Z–17:47Z (3 drain commits on #1112 with no write seat); the worktree-config cause is a hypothesis, checked as the first step.
+
 ## Validation (must pass before merge)
 1. `bash loomwright/scripts/test-dispatch-pr-review.sh`, `bash loomwright/scripts/test-resolve-routing.sh`.
 2. Pre-push: `bash scripts/ci-local.sh --affected`.
@@ -35,9 +41,10 @@ Source: Claude-vs-Grok A/B, 2026-12-05 (clone `lw-ab-grok`, PR vikashruhilgit/lo
 ## Depends on
 2026-12-05-203000-routed-write-seats-run-or-say-blocked-and-the-provider-writes-the-code.md
 
-## Touches (to confirm at Launch Pad)
+## Touches
 loomwright/scripts/dispatch-pr-review.sh
 loomwright/scripts/test-dispatch-pr-review.sh
 loomwright/skills/review-heal/SKILL.md
 loomwright/scripts/resolve-routing.sh
+loomwright/scripts/test-resolve-routing.sh
 changelog.d/review-loop-honours-routing.md

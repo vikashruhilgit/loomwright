@@ -59,16 +59,32 @@ Source: Claude-vs-Grok A/B, 2026-12-05 (worker seat routed to `grok:grok-4.7` in
 ## Priority: MVP
 
 ## Depends on
-None.
+none
 
 ## Touches
-- `loomwright/scripts/adapters/providers/write-run.sh`, `test-write-run.sh` (or new `test-write-run-otel.sh`)
-- `loomwright/scripts/setup-providers.sh`, `test-setup-providers.sh`
-- `loomwright/scripts/setup-routing.sh`, `test-setup-routing.sh`
-- `loomwright/scripts/set-otel-resource-attrs.sh` (header text only)
-- `loomwright/scripts/validate-worker-result.py` and its tests
-- `loomwright/agents/worker.md`, `loomwright/agents/execute-manager.md`, `loomwright/agents/supervisor.md` (the `undeclared` handling)
-- `loomwright/skills/async-orchestration/SKILL.md`
-- `loomwright/docs/PROVIDER_ROUTING.md`, `loomwright/docs/RESULT_SCHEMAS.md`
-- `loomwright/docs/prompt-token-budgets.json` + `ARCHITECTURE_CONTRACTS.md` §"Prompt Token Budgets" (if a prompt grows)
-- `changelog.d/routed-write-seats-run-or-say-blocked.md`
+loomwright/agents/execute-manager.md
+loomwright/agents/supervisor.md
+loomwright/agents/worker.md
+loomwright/capabilities.json
+loomwright/docs/ARCHITECTURE_CONTRACTS.md
+loomwright/docs/FAILURE_ESCALATION.md
+loomwright/docs/PROVIDER_ROUTING.md
+loomwright/docs/command-parts/setup/providers.md
+loomwright/docs/prompt-token-budgets.json
+loomwright/docs/result-schemas/schema-versioning.md
+loomwright/docs/result-schemas/worker-result.md
+loomwright/docs/vendor-coupling-manifest.json
+loomwright/scripts/adapters/providers/test-write-run-otel.sh
+loomwright/scripts/adapters/providers/test-write-run.sh
+loomwright/scripts/adapters/providers/write-run.sh
+loomwright/scripts/set-otel-resource-attrs.sh
+loomwright/scripts/setup-providers.sh
+loomwright/scripts/setup-routing.sh
+loomwright/scripts/test-check-contract-parity.sh
+loomwright/scripts/test-result-validators.sh
+loomwright/scripts/test-setup-providers.sh
+loomwright/scripts/test-setup-routing.sh
+loomwright/scripts/validate-worker-result.py
+loomwright/skills/async-orchestration/SKILL.md
+scripts/check-contract-parity.sh
+changelog.d/routed-write-seats-run-or-say-blocked.md

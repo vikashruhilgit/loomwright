@@ -24,13 +24,23 @@ Source: Claude-vs-Grok A/B, 2026-12-05 (clone `lw-ab-claude`, PR vikashruhilgit/
 ## Non-goals
 - Widening the drain to arbitrary shell. The allowlist stays an allowlist.
 
+## Owner decisions
+- 2026-12-06: required before the Claude-vs-Grok rerun (the owner's decision to fix every finding first).
+
+## Assumptions
+- Defect evidence: observed — `lw-ab-claude/.supervisor/ab-log.md` 2026-12-05T17:12:25Z (`drain_done ESCALATED`, allowlist blocked `gh run view` / tests) on PR #1113.
+- It runs after 090001, because both change `dispatch-pr-review.sh` and `review-heal/SKILL.md`.
+
 ## Validation (must pass before merge)
 1. `bash loomwright/scripts/test-dispatch-pr-review.sh`.
 2. Pre-push: `bash scripts/ci-local.sh --affected`.
 
 ## Priority: MVP
 
-## Touches (to confirm at Launch Pad)
+## Depends on
+2026-12-06-090001-review-loop-honours-the-repos-routing.md
+
+## Touches
 loomwright/scripts/dispatch-pr-review.sh
 loomwright/scripts/test-dispatch-pr-review.sh
 loomwright/skills/review-heal/SKILL.md

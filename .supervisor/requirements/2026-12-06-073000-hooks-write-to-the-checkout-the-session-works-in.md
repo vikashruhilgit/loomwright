@@ -64,6 +64,9 @@ One rule in `run-root.sh`, used by every hook-side resolver:
 
 **Rationale:** every Supervisor build run from a worktree hits it (seven sightings in the 'Supervisor in a linked worktree' memory note), each costing a manual log copy or a hand-written marker, and it lets one session's id corrupt another run's state.
 
+## Depends on
+none
+
 ## Touches
 loomwright/scripts/run-root.sh
 loomwright/scripts/emit-progress-event.sh
@@ -71,7 +74,16 @@ loomwright/scripts/emit-token-ledger.sh
 loomwright/scripts/emit-lifecycle.sh
 loomwright/scripts/emit-agent-identity.sh
 loomwright/scripts/guard-finalize-publish.sh
-(D2 full scope adds: build-state.sh, reproject-state-on-terminal.sh, seed-run-owner.sh, close-stranded-run.sh, session-resume.sh, hook-dispatch-on-pr-create.sh, send-telemetry.sh, guard-arm.sh, guard-test-integrity.sh, guard-backstop.sh)
+loomwright/scripts/build-state.sh
+loomwright/scripts/reproject-state-on-terminal.sh
+loomwright/scripts/seed-run-owner.sh
+loomwright/scripts/close-stranded-run.sh
+loomwright/scripts/session-resume.sh
+loomwright/scripts/hook-dispatch-on-pr-create.sh
+loomwright/scripts/send-telemetry.sh
+loomwright/scripts/guard-arm.sh
+loomwright/scripts/guard-test-integrity.sh
+loomwright/scripts/guard-backstop.sh
 loomwright/scripts/test-hook-session-dir.sh
 loomwright/docs/HOOKS.md
 changelog.d/hooks-write-to-the-session-checkout.md

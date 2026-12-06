@@ -40,11 +40,17 @@ Source: Claude-vs-Grok A/B, 2026-12-05. Grok 4.7 (worker seat routed to `grok:gr
 ## Priority: MVP
 
 ## Depends on
-- `.supervisor/requirements/2026-12-05-203000-routed-write-seats-run-or-say-blocked-and-the-provider-writes-the-code.md` (same script; merge first).
+2026-12-05-203000-routed-write-seats-run-or-say-blocked-and-the-provider-writes-the-code.md
 
 ## Touches
-- `loomwright/scripts/adapters/providers/write-run.sh`, `test-write-run.sh`
-- `loomwright/docs/PROVIDER_ROUTING.md`, `loomwright/agents/worker.md`
-- `loomwright/skills/self-heal-advisory/SKILL.md`, `loomwright/skills/review-heal/SKILL.md`, `loomwright/skills/async-orchestration/SKILL.md`
-- `loomwright/skills/supervisor-config/` (the new config key), `loomwright/docs/prompt-token-budgets.json` (if prompts grow)
-- `changelog.d/routed-edit-background-wait.md`
+loomwright/scripts/adapters/providers/write-run.sh
+loomwright/scripts/adapters/providers/test-write-run.sh
+loomwright/docs/PROVIDER_ROUTING.md
+loomwright/agents/worker.md
+loomwright/skills/self-heal-advisory/SKILL.md
+loomwright/skills/review-heal/SKILL.md
+loomwright/skills/async-orchestration/SKILL.md
+loomwright/skills/supervisor-config
+loomwright/docs/prompt-token-budgets.json
+loomwright/docs/ARCHITECTURE_CONTRACTS.md
+changelog.d/routed-edit-background-wait.md

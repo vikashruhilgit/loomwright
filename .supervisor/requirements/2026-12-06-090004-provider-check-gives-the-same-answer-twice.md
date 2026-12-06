@@ -24,13 +24,25 @@ The refusal message did not say which column failed (auth, smoke, permission pro
 - [ ] A single failed model call in the smoke or permission probe is retried once before it downgrades, and the retry is shown.
 - [ ] Tests: a stub provider that fails its first probe call and passes its second is rated usable, with the retry shown. A stub that fails both is downgraded, naming the column.
 
+## Non-goals
+- Making the provider's own model calls deterministic. This item only retries once and names the column.
+
+## Owner decisions
+- none recorded
+
+## Assumptions
+- Defect evidence: observed — on 2026-12-05 `setup-providers.sh check` printed "usable for write seats", then `setup-routing.sh apply` refused `provider_not_write_usable` minutes later, then a re-run passed (this session's own runs, grok 1.0.97).
+
 ## Validation (must pass before merge)
 1. `bash loomwright/scripts/test-setup-providers.sh`, `bash loomwright/scripts/test-setup-routing.sh`.
 2. Pre-push: `bash scripts/ci-local.sh --affected`.
 
 ## Priority: Later
 
-## Touches (to confirm at Launch Pad)
+## Depends on
+2026-12-05-203000-routed-write-seats-run-or-say-blocked-and-the-provider-writes-the-code.md
+
+## Touches
 loomwright/scripts/setup-providers.sh
 loomwright/scripts/setup-routing.sh
 loomwright/scripts/test-setup-providers.sh
