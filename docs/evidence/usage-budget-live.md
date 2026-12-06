@@ -532,3 +532,68 @@ tail -n 5 "$REAL/usage-history.jsonl"   # the automate-item line names the item'
 
 Then paste the before/after `samples=` values and the history lines here, with the column-0 line
 `Verdict: PASS for 2026-12-05-usage-budget-b-record-launch-pad-review-pr AC19`.
+
+### Validation 2 — the live run (2026-12-06, plugin 18.10.0 at `56ea596`)
+
+The owner asked for the run in chat. It ran in a fresh clone of `vikashruhilgit/studio-sandbox` (`main` at
+`ac0f663`), so the two sandbox checkouts with live runs were untouched. The item was one requirement: add a
+`hum.sh` that prints `hmm`.
+
+**Before.** No `usage-history.jsonl` existed. Every `estimate` answered `samples=0 confidence=none`:
+
+```
+$ bash <plugin 18.10.0>/scripts/adapters/usage-budget.sh configured
+configured=yes source=claim_guard reason=checkout resolved
+$ … estimate --kind automate-item|drain-round|launch-pad --size S|M|L
+confidence=none samples=0          (all nine)
+$ wc -l "$REAL/usage-history.jsonl"
+no history file yet
+```
+
+**1. One `/automate` item.** Run `automate-2026-12-06-113225` produced studio-sandbox PR #63. CI was green and
+the drain ended READY after 1 round, so the PR parked `awaiting_merge`. The start check and the record wrote
+these run-file lines:
+
+```
+- 2026-12-06T11:32:33Z budget: unknown (no estimate: confidence none, fit --estimate 0: no fresh usage reading (last 4686 min ago): budget not enforced; source=claim_guard) — fail-open, starting 1
+- 2026-12-06T11:42:32Z budget record automate-item recorded (ok=true) — automate-item .supervisor/requirements/v2/01-add-hum-sh.md (pass 2026-12-06T11:32:33Z)
+```
+
+**2. One standalone review.** `dispatch-pr-review.sh --pr-url <#63>` was run from a session with no
+`LOOMWRIGHT_RUN_ID`. Its start check printed
+`budget: unknown (no fresh usage reading (last 4697 min ago): budget not enforced; source=claim_guard) — fail-open, starting 1`.
+The drain ended READY after 1 round.
+
+**After.** `usage-history.jsonl` holds exactly two lines (token totals listed below them):
+
+```
+{"v":1,"at":"2026-12-06T11:42:29.937Z","kind":"automate-item","repo":"vikashruhilgit/studio-sandbox","runId":"automate-2026-12-06-113225","size":{"files":1,"phases":3,"bucket":"S"},"startedAt":"2026-12-04T17:43:32.430Z","endedAt":"2026-12-06T11:42:24.175Z","ok":true,"pct":null,"confidence":"low","sessions":["01d65cee-…","d1b1d42b-…","2b817679-…","de3d0f03-…"]}
+{"v":1,"at":"2026-12-06T11:44:53.291Z","kind":"drain-round","repo":"vikashruhilgit/studio-sandbox","runId":null,"size":{"files":1,"phases":null,"bucket":"S"},"startedAt":"2026-12-06T11:43:57.000Z","endedAt":"2026-12-06T11:44:53.000Z","ok":true,"pct":null,"confidence":"low","sessions":["e9f1383c-…"]}
+tokens: automate-item {input 654, output 123009, cacheRead 51140040, cacheWrite 1449370}
+        drain-round   {input 28, output 5530, cacheRead 502631, cacheWrite 95343}
+```
+
+What this shows:
+
+- **Exactly one `automate-item` record per pass**, `ok=true`, `phases: 3`, `files: 1`. There is no
+  `launch-pad` or `drain-round` line from inside the item.
+- **One `drain-round` record for the standalone review's one round.** It carries that round's own session and
+  its span (11:43:57–11:44:53).
+- **Both start checks ran first**, and both followed the fail-open rule on `unknown`.
+
+**What did not pass — no Verdict line yet:**
+
+1. **`estimate` still answers `samples=0` for both kinds.** loomwright-orca's `budget-history.ts` counts only
+   records with a numeric `pct`. Both lines have `pct: null`, because the source's usage reading was about 78
+   hours old, so it could not turn tokens into a percentage of the cap. This is the source's input, not
+   Loomwright's record. The "samples=N+1" check passes only after a run made while Orca has a fresh usage
+   reading.
+2. **The `automate-item` line named the coordinator's session** (`01d65cee-…`, the `phase=driver` line) next
+   to the three phase sessions (`d1b1d42b-…` launch-pad, `2b817679-…` supervisor, `de3d0f03-…` drain). That
+   session had been open since 2026-12-04, so the record's `startedAt` and its ~51M cache-read tokens are the
+   coordinator's whole history, not the item's. The record contract names only the phase sessions. The fix is
+   vikashruhilgit/loomwright PR #1123, v18.10.1.
+
+**Still owed:** once PR #1123 is released and Orca has a fresh usage reading, run one more `/automate` item and
+one standalone review. Check that `samples=` goes up by one for each kind and that the `automate-item` line names
+only phase sessions. Then add the column-0 `Verdict: PASS …` line here.
