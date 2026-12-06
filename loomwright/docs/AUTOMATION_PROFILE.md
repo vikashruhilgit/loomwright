@@ -59,7 +59,7 @@ Fields:
 - `file.state` is one of:
   - `absent`;
   - `ok`;
-  - `unreadable`: not exactly one JSON object with an integer `schema_version` and an object `repos`, or HOME unset;
+  - `unreadable`: not exactly one JSON object with an integer `schema_version` and an object `repos`;
   - `schema_unknown`: a `schema_version` other than 1.
 
   Anything but `ok` or `absent` gives every row its file state and the defaults. A host should read that as "safe mode", never as a setting.
@@ -93,9 +93,9 @@ It refuses with exit 1 and writes nothing for:
 
 | Profile read | Gate behaviour |
 |---|---|
-| The read fails: reader absent, HOME unset, malformed file, unknown schema, invalid entry | Parks `profile_unreadable` |
+| The read fails: reader absent, malformed file, unknown schema, invalid entry | Parks `profile_unreadable` |
 | `merge: never` | Parks `merge_disabled_by_profile` before condition 1 |
-| No file, or no entry for this repo | Today's gate, unchanged |
+| No file, no entry for this repo, or HOME unset (no user scope) | Today's gate, unchanged |
 
 The seven conditions, `--auto-merge`'s opt-in and the single executor are unchanged: `skills/automate-loop/modes-and-merge-gate.md` §10.
 

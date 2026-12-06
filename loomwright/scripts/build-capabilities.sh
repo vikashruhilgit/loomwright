@@ -585,7 +585,7 @@ jq -S --slurpfile audit "$tmpd/audit.json" --slurpfile hostrows "$tmpd/host-rows
 # names unique; a script is `scripts/<file>` that exists; args are strings; each `<x>` placeholder in an
 # action's args is `ids` or one of its needs_input, and each needs_input appears as `<x>`; an action's
 # report names a declared report; effect is read|local-write|outward; no arg is a merge word, so no
-# declared action can reach the merge gate (`gh pr merge --squash` keeps its ONE executor). Unknown keys
+# declared action can reach the merge gate (it stays the one merge executor). Unknown keys
 # fail. Output entries carry every field (absent ⇒ its default), sorted by name.
 # ---------------------------------------------------------------------------------------------------
 SURF="$ROOT/docs/host-surfaces.json"

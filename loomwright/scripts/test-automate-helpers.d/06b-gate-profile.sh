@@ -47,10 +47,10 @@ done
 # An unknown key is tolerated (a later version's additive key), never a park.
 ep_reset; ep_raw '{"schema_version":1,"repos":{"acme/widgets":{"merge":"ask","after_merge":"continue"}}}'; gate "$(pass_ctx)"
 ep_case MERGE 1 "an unknown key in the entry is ignored ⇒ MERGE"
-# HOME unset: there is no user scope to read ⇒ profile_unreadable.
+# HOME unset: there is no user scope, so no profile can exist ⇒ the defaults, the gate as before (R11o relies on it).
 ep_reset; rm -f "$GH_STUB_DIR/merge.log"; printf '%s' "$(pass_ctx)" > "$WD/ctx.json"
 RUN_OUT="$( e_git_env env -u HOME PATH="$BIN:$PATH" GH_STUB_DIR="$GH_STUB_DIR" GIT_CEILING_DIRECTORIES="$WD" bash "$GWD/automate-helpers.sh" gate-eval "$PR" "$WD/ctx.json" --root "$E_ROOT" 2>/dev/null )"
-ep_case "PARK: profile_unreadable" 0 "HOME unset ⇒ PARK: profile_unreadable"
+ep_case MERGE 1 "HOME unset ⇒ no profile ⇒ MERGE as before"
 # The sibling reader absent ⇒ profile_unreadable (never a default).
 EP_NOSIB="$(mktemp -d)"; cp "$GWD/automate-helpers.sh" "$GWD/classify-risk.sh" "$GWD/rules-gate-verdict.sh" "$GWD/resolve-base-branch.sh" "$GWD/required-checks-rulesets.sh" "$GWD/protection-paid-plan.sh" "$EP_NOSIB/"
 ep_reset; rm -f "$GH_STUB_DIR/merge.log"

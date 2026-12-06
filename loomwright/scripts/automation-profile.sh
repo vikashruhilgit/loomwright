@@ -32,9 +32,9 @@
 # A slug is lowercased before it is stored or looked up (GitHub slugs are case-insensitive). A key this
 # version does not know is tolerated on read (listed in ignored_keys) and refused by `set`.
 #
-# FAIL-CLOSED READS. `gate-read` prints `unreadable` for: HOME unset, a file that is not a JSON object
+# FAIL-CLOSED READS. `gate-read` prints `unreadable` for: a file that is not a JSON object
 # with an integer schema_version and an object `repos`, a schema_version other than 1, or an entry with
-# an invalid value for a known key. The gate parks profile_unreadable on it, never a default. The report
+# an invalid value for a known key (HOME unset reads as no profile: there is no user scope). The gate parks profile_unreadable on it, never a default. The report
 # prints the defaults for such a row with its state, so a host shows "safe mode", never a guess.
 #
 # merge: auto IS NOT AVAILABLE YET. "Green" must first mean every check at the head, not only the
@@ -112,7 +112,9 @@ ap_load() {
   local d f v
   AP_FILE_JSON='{"schema_version":1,"repos":{}}'
   AP_STATE=unreadable
-  d="$(ap_dir)" || return 0
+  # HOME unset: there is no user scope, so no profile can exist there (a caller who controls the env
+  # could equally point HOME at an empty dir) ⇒ absent, the defaults. `set` refuses it (home_unset).
+  d="$(ap_dir)" || { AP_STATE=absent; return 0; }
   f="$d/automation.json"
   [ -e "$f" ] || { AP_STATE=absent; return 0; }
   [ -f "$f" ] && [ -r "$f" ] || return 0
@@ -138,7 +140,7 @@ AP_LOG_JSON='[]'
 ap_log_load() {
   local d f nonblank all
   AP_LOG_STATE=unreadable; AP_LOG_JSON='[]'
-  d="$(ap_dir)" || return 0
+  d="$(ap_dir)" || { AP_LOG_STATE=absent; return 0; }
   f="$d/automation-log.jsonl"
   [ -e "$f" ] || { AP_LOG_STATE=absent; return 0; }
   [ -f "$f" ] && [ -r "$f" ] || return 0

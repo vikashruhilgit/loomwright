@@ -11,7 +11,7 @@
 #      hand-deleted entry, --root resolves the slug from origin, --key prints one value.
 #   P  path: the user-scope directory under HOME; HOME unset ⇒ exit 1.
 #   G  gate-read: the four-word line for ok / absent / never / reviews / trust, `unreadable` for every
-#      malformed shape and HOME unset.
+#      malformed shape; HOME unset ⇒ absent (defaults).
 #   M  mutants (gated: non-empty, differs, parses): AP_MERGE_AUTO_ALLOWED=1 ⇒ set auto succeeds (so the
 #      refusal leg depends on the constant); the log append removed ⇒ the log leg fails.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
@@ -128,7 +128,7 @@ ap set --repo acme/widgets --key merge --value never --by owner >/dev/null; ap s
 for b in 'not json' '{"schema_version":2,"repos":{}}' '{"schema_version":1,"repos":{"acme/widgets":{"merge":"yes"}}}' '{"schema_version":1,"repos":{"acme/widgets":{"trust_unprotected":1}}}'; do
   raw "$b"; [ "$(ap gate-read --repo acme/widgets)" = "unreadable ask 0 false" ] && ok "G3 $b ⇒ unreadable" || no "G3 $b"
 done
-[ "$(env -u HOME bash "$SUT" gate-read --repo acme/widgets)" = "unreadable ask 0 false" ] && ok "G4 HOME unset ⇒ unreadable" || no "G4"
+[ "$(env -u HOME bash "$SUT" gate-read --repo acme/widgets)" = "ok ask 0 false" ] && jq -e ".file.state == \"absent\" and .log.state == \"absent\"" <<<"$(env -u HOME bash "$SUT" report)" >/dev/null && ok "G4 HOME unset ⇒ no user scope ⇒ absent, defaults (ok ask 0 false)" || no "G4"
 [ "$(ap gate-read --repo not-a-slug)" = "unreadable ask 0 false" ] && ok "G5 an invalid slug ⇒ unreadable" || no "G5"
 
 echo "== M. mutants =="
