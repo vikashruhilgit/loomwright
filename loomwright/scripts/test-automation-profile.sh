@@ -130,6 +130,9 @@ for b in 'not json' '{"schema_version":2,"repos":{}}' '{"schema_version":1,"repo
 done
 [ "$(env -u HOME bash "$SUT" gate-read --repo acme/widgets)" = "ok ask 0 false" ] && jq -e ".file.state == \"absent\" and .log.state == \"absent\"" <<<"$(env -u HOME bash "$SUT" report)" >/dev/null && ok "G4 HOME unset ⇒ no user scope ⇒ absent, defaults (ok ask 0 false)" || no "G4"
 [ "$(ap gate-read --repo not-a-slug)" = "unreadable ask 0 false" ] && ok "G5 an invalid slug ⇒ unreadable" || no "G5"
+raw '{"schema_version":1,"repos":{"acme/widgets":{"merge":"auto","required_reviews":1}}}'
+[ "$(ap gate-read --repo acme/widgets)" = "ok ask 1 false" ] && [ "$(ap get --repo acme/widgets --key merge)" = ask ] \
+  && ok "G6 a stored auto while unavailable ⇒ gate-read prints ask, the same as report/get (one cap, every surface)" || no "G6 $(ap gate-read --repo acme/widgets)"
 
 echo "== M. mutants =="
 M="$T/mut"; mkdir -p "$M"
@@ -137,7 +140,8 @@ sed 's/^AP_MERGE_AUTO_ALLOWED=0$/AP_MERGE_AUTO_ALLOWED=1/' "$SUT" > "$M/a.sh"
 if [ -s "$M/a.sh" ] && ! cmp -s "$SUT" "$M/a.sh" && bash -n "$M/a.sh"; then
   fresh; AP_SUT="$M/a.sh" ap set --repo acme/widgets --key merge --value auto --by owner >/dev/null 2>&1; rc=$?
   [ "$rc" = 0 ] && [ "$(jq -r '.repos["acme/widgets"].merge' "$F")" = auto ] && [ "$(AP_SUT="$M/a.sh" ap get --repo acme/widgets --key merge)" = auto ] \
-    && ok "M1 AP_MERGE_AUTO_ALLOWED=1 ⇒ set auto succeeds and reads auto: S9 and R11 depend on the constant" || no "M1 (rc=$rc)"
+    && [ "$(AP_SUT="$M/a.sh" ap gate-read --repo acme/widgets)" = "ok auto 0 false" ] \
+    && ok "M1 AP_MERGE_AUTO_ALLOWED=1 ⇒ set auto succeeds and reads auto in get and gate-read: S9, R11 and G6 depend on the constant" || no "M1 (rc=$rc)"
 else no "M1 mutant not gated"; fi
 sed '/printf .%s\\n. "\$line" >> "\$log"/s/printf .%s\\n. "\$line" >> "\$log"/true/' "$SUT" > "$M/b.sh"
 if [ -s "$M/b.sh" ] && ! cmp -s "$SUT" "$M/b.sh" && bash -n "$M/b.sh"; then

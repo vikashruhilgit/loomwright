@@ -27,7 +27,7 @@ A key this version does not know is tolerated on read: the report lists it under
 
 **`merge: auto` waits for #700.** Merging without asking is safe only once "green" means every check at the head, not just the required ones (vikashruhilgit/loomwright#700, requirement 2026-12-05-093301). Until the PR that lands it sets `AP_MERGE_AUTO_ALLOWED=1`:
 - `set … merge auto` exits 1 with `merge_auto_unavailable`;
-- a hand-written `auto` reads as `ask`, with source `profile_capped`;
+- a hand-written `auto` reads as `ask` everywhere: `report` and `get` show source `profile_capped`, and `gate-read` (the gate and `--merge-parked`) prints `ask`;
 - the report says so in `merge_auto: {allowed: false, blocked_by: "…"}`.
 
 **A host's own run mode is never raised by the profile.** A run started with `--mode safe` parks at READY under every `merge` value. The profile never changes how a run starts; a merge always happens only in `gate-eval`.

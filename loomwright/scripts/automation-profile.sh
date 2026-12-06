@@ -40,7 +40,8 @@
 # merge: auto IS NOT AVAILABLE YET. "Green" must first mean every check at the head, not only the
 # required ones (vikashruhilgit/loomwright#700, requirement 2026-12-05-093301). Until the PR that lands
 # it sets AP_MERGE_AUTO_ALLOWED=1 here, `set merge auto` exits 1 (merge_auto_unavailable) and a stored
-# `auto` reads as `ask` (source profile_capped). There is deliberately no env or flag override.
+# `auto` reads as `ask` on every surface — report / get (source profile_capped) and gate-read (so
+# gate-eval and --merge-parked see ask too). There is deliberately no env or flag override.
 #
 # usage:
 #   automation-profile.sh report [--json]
@@ -247,11 +248,14 @@ ap_gate_read() {
   local row
   ap_load
   case "$AP_STATE" in absent|ok) ;; *) echo "unreadable ask 0 false"; return 0 ;; esac
-  row="$(printf '%s' "$AP_FILE_JSON" | "$JQ" -r --arg r "$AP_SLUG" --argjson max "$AP_REVIEWS_MAX" "$AP_ENTRY_OK"'
+  # A stored auto is capped to ask here exactly as in the report (profile_capped), so every reader —
+  # the report, get, gate-eval and --merge-parked — sees the same merge value.
+  row="$(printf '%s' "$AP_FILE_JSON" | "$JQ" -r --arg r "$AP_SLUG" --argjson max "$AP_REVIEWS_MAX" \
+    --argjson auto_ok "$([ "$AP_MERGE_AUTO_ALLOWED" = 1 ] && echo true || echo false)" "$AP_ENTRY_OK"'
     .repos[$r] as $e
     | if $e == null then "ok ask 0 false"
       elif ($e | entry_ok($max)) then
-        "ok \($e.merge // "ask") \($e.required_reviews // 0) \(if $e.trust_unprotected == true then "true" else "false" end)"
+        "ok \(if ($e.merge // "ask") == "auto" and ($auto_ok | not) then "ask" else ($e.merge // "ask") end) \($e.required_reviews // 0) \(if $e.trust_unprotected == true then "true" else "false" end)"
       else "unreadable ask 0 false" end' 2>/dev/null)"
   [ -n "$row" ] || row="unreadable ask 0 false"
   printf '%s\n' "$row"
