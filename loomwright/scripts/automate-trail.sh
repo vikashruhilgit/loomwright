@@ -130,7 +130,8 @@
 #       `trail-pr: skipped — --no-trail`.
 #   run-archive <runfile> --reason <text> [--no-trail]
 #       The AUT-RESUME `Archive` answer (SKILL §4 step 4, §5): any run not
-#       already `## Status: done` ⇒ run lock (`automate-archive:<run_id>`), every
+#       already `## Status: done` and not a `--parallel` coordinator run
+#       (`## Run Config` `- parallel:` ⇒ skipped — coordinator run) ⇒ run lock (`automate-archive:<run_id>`), every
 #       `- [ ]` item checked off `# abandoned: <reason>`, `## Status: done`,
 #       `pause_reason: null`, one `abandoned:` Progress line per item and one
 #       `archived:` line, then the same run end as finalize-empty with

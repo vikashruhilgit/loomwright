@@ -212,7 +212,8 @@ _fe_run_end() {
 # the owner's decision to stop a run without finishing it. finalize-empty only accepts the
 # state a merge close-out leaves (its `## Current` item `status: done`), which an abandoned run
 # never reaches, so it is kept strict and this is a separate path. Fires on any run file whose
-# `## Status:` is not already `done`. Under `run-lock.sh acquire --owner
+# `## Status:` is not already `done` and that is not a `--parallel` coordinator run (`## Run Config`
+# `- parallel:` ⇒ `skipped — coordinator run …`: its lanes close through lanes.md). Under `run-lock.sh acquire --owner
 # automate-archive:<run_id>` (held ⇒ one skipped line, nothing written), ONE validated rewrite
 # through `runfile-write` of a staged copy: every `- [ ] <item>` checked off as
 # `- [x] <item>  # abandoned: <reason>` (`queue-checkoff … abandoned`, §5), the first
@@ -232,6 +233,16 @@ _ra_ineligible() {
   st="$(sed -n 's/^## Status:[[:space:]]*\([A-Za-z_]*\).*/\1/p' "$1" 2>/dev/null | head -n1)"
   if [ -z "$st" ]; then echo "no ## Status line"; return 0; fi
   if [ "$st" = done ]; then echo "already done"; return 0; fi
+  # A `--parallel` coordinator run (its `## Run Config` carries `- parallel: N`, the line the driver's
+  # ns_parallel reads) has live lanes, lane PRs and a wave to close; archiving its Queue would skip all of
+  # that, so it is refused like the driver's rebuild / pick refuse it (coordinator_run). Any `parallel:`
+  # key in that section refuses, parseable or not (fail closed).
+  local par
+  par="$(awk '/^## Run Config/{c=1;next} /^## /{c=0} c && /^-[[:space:]]*parallel:/{sub(/^-[[:space:]]*parallel:[[:space:]]*/,""); print; exit}' "$1" 2>/dev/null)"
+  if awk '/^## Run Config/{c=1;next} /^## /{c=0} c && /^-[[:space:]]*parallel:/{f=1} END{exit !f}' "$1" 2>/dev/null; then
+    echo "coordinator run (## Run Config parallel: ${par:-?}) — close it through lanes.md's wave close (fleet-closeout; lane-remove --abandon per lane), never run-archive"
+    return 0
+  fi
   return 0
 }
 

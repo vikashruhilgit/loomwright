@@ -967,6 +967,14 @@ o="$(cd "$P" && bash "$SPYD/automate-helpers.sh" run-archive "$AUTD/not-a-run.md
 [ "$o" = "run-archive: skipped — not a run file (no '# Automate Run:' title)" ] && grep -qxF -- '- [ ] x.md' "$P/$AUTD/not-a-run.md" \
   && ok "(RA) a file with no run title is refused untouched" || no "(RA) not a run file: '$o'"
 rm -f "$P/$AUTD/not-a-run.md"
+fe_rf automate-ra-coord paused live_lane ' ' running
+awk '{ print } /^## Status:/ { print "## Run Config"; print "- mode: safe | limit: 2 | trust_unprotected: false"; print "- parallel: 2" }' "$P/$AUTD/automate-ra-coord.md" > "$P/$AUTD/ra-coord.t" && mv "$P/$AUTD/ra-coord.t" "$P/$AUTD/automate-ra-coord.md"
+ra_cc="$(cksum < "$P/$AUTD/automate-ra-coord.md")"
+o="$(cd "$P" && bash "$SPYD/automate-helpers.sh" run-archive "$AUTD/automate-ra-coord.md" --reason r)"
+case "$o" in "run-archive: skipped — coordinator run (## Run Config parallel: 2) — "*) ra_ok=1 ;; *) ra_ok=0 ;; esac
+[ "$ra_ok" = 1 ] && [ "$ra_cc" = "$(cksum < "$P/$AUTD/automate-ra-coord.md")" ] \
+  && ok "(RA) a --parallel coordinator run (## Run Config parallel: 2) is refused 'skipped — coordinator run …', byte-unchanged" || no "(RA) coordinator run: '$o'"
+rm -f "$P/$AUTD/automate-ra-coord.md"
 bash "$HERE/run-lock.sh" acquire --owner ra-test-holder --root "$P" >/dev/null 2>&1
 o="$(cd "$P" && bash "$SPYD/automate-helpers.sh" run-archive "$ra_rel" --reason "owner said stop")"
 [ "$o" = "run-archive: skipped — run lock held by ra-test-holder" ] && [ "$ra_c0" = "$(cksum < "$P/$ra_rel")" ] \

@@ -1445,6 +1445,16 @@ leg_resume_entry() {
     && [ "$(grep -c '  # abandoned: the owner chose Archive at AUT-RESUME$' "$CASE_RF")" = 2 ] \
     && [ "$(grep -m1 '^- item: ' "$CASE_RF")" = "$cl0" ] \
     || { LEG_MSG="Archive: run file not archived as run-archive writes it: $(grep -E '^## Status|^- \[|^- item: ' "$CASE_RF" | tr '\n' '|')"; return 1; }
+  # Archive on a --parallel coordinator run ⇒ run-archive refuses it: archived false, the run file byte-unchanged
+  new_scratch "$FIX/resume-glob-finalize" || { LEG_MSG="scratch (archive coordinator)"; return 1; }
+  printf '%s\n' "$P_PR_MERGED" >> "$CASE_GH"
+  awk '{ print } /^- auto_review_original: / { print "- parallel: 2" }' "$CASE_RF" > "$CASE_RF.t" && mv "$CASE_RF.t" "$CASE_RF"
+  local cc0; cc0="$(cksum < "$CASE_RF")"
+  p_call "$drv" --resume "$CASE_ROOT/.supervisor/automate" --session-id "$P_SID"; ns_call "$drv" --result '{"answers":["Archive"]}'
+  [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "done" and .choice == "archive" and .archived == false
+      and (.archive_lines[0] | startswith("run-archive: skipped — coordinator run (## Run Config parallel: 2)"))' >/dev/null 2>&1 \
+    && [ "$cc0" = "$(cksum < "$CASE_RF")" ] \
+    || { LEG_MSG="Archive on a coordinator run: exit $NC_RC '${NC_OUT:0:300}', run file $([ "$cc0" = "$(cksum < "$CASE_RF")" ] && echo unchanged || echo CHANGED)"; return 1; }
   # the off switch in ## Run Config ⇒ asked exactly as before (auto_answer null, the trigger named)
   new_scratch "$FIX/resume-glob-finalize" || { LEG_MSG="scratch (off)"; return 1; }
   printf '%s\n' "$P_PR_MERGED" >> "$CASE_GH"
