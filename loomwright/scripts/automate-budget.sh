@@ -266,7 +266,7 @@ ab_record() {
        line="budget record failed ($A_EXIT)${err:+: $err}" ;;
   esac
   if [ "$out" = skipped ] && [ -n "$rf" ] \
-    && awk '/^## /{ s = ($0 == "## Progress"); next } s' "$rf" 2>/dev/null | grep -qF -- " budget record skipped ("; then
+    && grep -qF -- " budget record skipped (" < <(awk '/^## /{ s = ($0 == "## Progress"); next } s' "$rf" 2>/dev/null); then
     line=""
   fi
   tag="$(printf '%s' "$tag" | tr '\r\n' '  ')"

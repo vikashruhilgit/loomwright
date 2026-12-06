@@ -1,5 +1,19 @@
 #!/usr/bin/env bash
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
+# MARKER-FREE ENV: a run started inside an /automate session inherits LOOMWRIGHT_RUN_ID / LOOMWRIGHT_UNATTENDED,
+# and every leg here expects neither unless it sets one itself. No file blanks a marker (AN37), so this file
+# re-runs itself once under env -i with a whitelist: the base env, hermetic-test-env.sh's exports, the pool's
+# settings (ci-local.sh's leak-gate marker, run-self-tests.sh's knobs) and the suites' own knobs.
+if [ -n "${LOOMWRIGHT_RUN_ID+x}${LOOMWRIGHT_UNATTENDED+x}" ]; then
+  _mf_env=()
+  for _mf_v in HOME PATH TMPDIR USER LOGNAME SHELL LANG LC_ALL LC_CTYPE TZ TERM CI \
+      HERMETIC_SHIM_DIR HERMETIC_EGRESS_LOG HERMETIC_TEST_ENV LOOMWRIGHT_DESKTOP_NOTIFICATIONS LOOMWRIGHT_SCRIPT_EVENTS \
+      LOOMWRIGHT_CI_LOCAL_RUN SELF_TEST_TIMEOUT SELF_TEST_OUT SELF_TEST_JOBS \
+      RH_CASES RH_SKIP_MUTANTS RH_GOLDEN_ACTUAL NS_CASES NS_SKIP_MUTANTS; do
+    [ -z "${!_mf_v+x}" ] || _mf_env+=("$_mf_v=${!_mf_v}")
+  done
+  exec env -i "${_mf_env[@]}" "${BASH:-bash}" "${BASH_SOURCE[0]}" "$@"
+fi
 # test-launch-pad-phase.sh — pins launch-pad-phase.sh's output lines.
 # Exit 0 = all pass, 1 = any failure. UNCOUNTED by the doc-currency gate (test-*.sh).
 #
@@ -47,7 +61,6 @@ SW_VAR="$(seam env_switch)"; CK_VAR="$(seam env_checkout)"; WD_VAR="$(seam env_w
 export "$SW_VAR=off"
 # the host's session-id setting launch-pad-phase.sh reads for --session (named once here)
 SID_VAR=CLAUDE_CODE_SESSION_ID
-unset LOOMWRIGHT_RUN_ID
 # agents/launch-pad.md is an index: Phases 2.5-6 live in skills/supervisor-readiness/launch-pad/*.md.
 # Read the ASSEMBLED text (index + split files, fixtures/automate-loop-split/assemble.sh), never the
 # index alone; it is written under an agents/ dir so every label still names agents/launch-pad.md.
@@ -175,7 +188,7 @@ brun() {
   while [ "$#" -gt 0 ] && [ "$1" != -- ]; do envs+=("$1"); shift; done
   shift
   : > "$BD/state/argv.log"; printf '%s\n' "$rc" > "$BD/state/rc"
-  BOUT="$(cd "$BD/proj" && env -u LOOMWRIGHT_RUN_ID -u "$SID_VAR" "$SW_VAR=" "$CK_VAR=$BD/ck" "$WD_VAR=5" \
+  BOUT="$(cd "$BD/proj" && env -u "$SID_VAR" "$SW_VAR=" "$CK_VAR=$BD/ck" "$WD_VAR=5" \
     HOME="$BD/home" LPP_STATE="$BD/state" PATH="$BD/bin:$PATH" ${envs[@]+"${envs[@]}"} bash "$SCRIPT" "$@" 2>"$BD/err")"
   BRC=$?
   BERR="$(cat "$BD/err")"; BARGV="$(cat "$BD/state/argv.log")"
@@ -277,7 +290,7 @@ grep -vxF -- "$B16_GUARD" "$SCRIPT" > "$BSTUB/mut/launch-pad-phase.sh"
 bstub() {
   local d="$1"; shift
   : > "$BSTUB/stub.log"
-  BOUT="$(cd "$BD/proj" && env -u LOOMWRIGHT_RUN_ID -u "$SID_VAR" LPP_STUB_LOG="$BSTUB/stub.log" "$@" bash "$BSTUB/$d/launch-pad-phase.sh" 7 saved 2>/dev/null)"
+  BOUT="$(cd "$BD/proj" && env -u "$SID_VAR" LPP_STUB_LOG="$BSTUB/stub.log" "$@" bash "$BSTUB/$d/launch-pad-phase.sh" 7 saved 2>/dev/null)"
   BSTUBLOG="$(cat "$BSTUB/stub.log")"
 }
 bstub ok

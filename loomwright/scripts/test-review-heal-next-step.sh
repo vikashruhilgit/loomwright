@@ -119,6 +119,20 @@
 # the fixtures). Bash 3.2 / BSD-userland safe; everything lives under one work dir removed in a trap.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
+# MARKER-FREE ENV: a run started inside an /automate session inherits LOOMWRIGHT_RUN_ID / LOOMWRIGHT_UNATTENDED,
+# and every leg here expects neither unless it sets one itself. No file blanks a marker (AN37), so this file
+# re-runs itself once under env -i with a whitelist: the base env, hermetic-test-env.sh's exports, the pool's
+# settings (ci-local.sh's leak-gate marker, run-self-tests.sh's knobs) and the suites' own knobs.
+if [ -n "${LOOMWRIGHT_RUN_ID+x}${LOOMWRIGHT_UNATTENDED+x}" ]; then
+  _mf_env=()
+  for _mf_v in HOME PATH TMPDIR USER LOGNAME SHELL LANG LC_ALL LC_CTYPE TZ TERM CI \
+      HERMETIC_SHIM_DIR HERMETIC_EGRESS_LOG HERMETIC_TEST_ENV LOOMWRIGHT_DESKTOP_NOTIFICATIONS LOOMWRIGHT_SCRIPT_EVENTS \
+      LOOMWRIGHT_CI_LOCAL_RUN SELF_TEST_TIMEOUT SELF_TEST_OUT SELF_TEST_JOBS \
+      RH_CASES RH_SKIP_MUTANTS RH_GOLDEN_ACTUAL NS_CASES NS_SKIP_MUTANTS; do
+    [ -z "${!_mf_v+x}" ] || _mf_env+=("$_mf_v=${!_mf_v}")
+  done
+  exec env -i "${_mf_env[@]}" "${BASH:-bash}" "${BASH_SOURCE[0]}" "$@"
+fi
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -147,7 +161,6 @@ SW_VAR="$(seam env_switch)"; CK_VAR="$(seam env_checkout)"; WD_VAR="$(seam env_w
 [ -n "$SW_VAR" ] && [ -n "$CK_VAR" ] && [ -n "$WD_VAR" ] && [ -n "$BUDGET_REL" ] \
   || { echo "FAIL: adapters/usage-budget.sh seams is incomplete — cannot keep the budget off"; exit 1; }
 export "$SW_VAR=off"
-unset LOOMWRIGHT_RUN_ID
 SID_VAR=CLAUDE_CODE_SESSION_ID   # the host's session-id setting the driver reads for --session (named once here)
 
 WORK="$(mktemp -d)" || { echo "FAIL: mktemp -d"; exit 1; }
@@ -258,6 +271,8 @@ drv() {
     # claim.tsv (or a leg's DRV_CLAIM_CMD) answers through the stand-in above
     unset LOOMWRIGHT_CLAIM_OWNERS LOOMWRIGHT_CLAIM_HOLDER RH_CLAIM_CMD
     [ -n "${DRV_CLAIM_OWNERS:-}" ] && export LOOMWRIGHT_CLAIM_OWNERS="$DRV_CLAIM_OWNERS"
+    # the U legs' run id (the owned drain inside /automate): set for this driver call only, never left behind
+    [ -z "${U_RUN_ID:-}" ] || export LOOMWRIGHT_RUN_ID="$U_RUN_ID"
     [ -n "${DRV_CLAIM_HOLDER:-}" ] && export LOOMWRIGHT_CLAIM_HOLDER="$DRV_CLAIM_HOLDER"
     if [ -n "${DRV_CLAIM_CMD:-}" ]; then export RH_CLAIM_CMD="$DRV_CLAIM_CMD"
     elif [ -f "$C/claim.tsv" ]; then export RH_CLAIM_CMD="$C_BIN/claim"; fi
@@ -1598,9 +1613,9 @@ U_ISO='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'
 u_on() {
   : > "$U_STATE/argv.log"; printf '%s\n' "$1" > "$U_STATE/rc"
   export "$SW_VAR=" "$CK_VAR=${2-$U_CK}" "$WD_VAR=5" U_STATE "$SID_VAR=sess-1"
-  unset LOOMWRIGHT_RUN_ID LOOMWRIGHT_CLAUDE_SETTINGS
+  unset LOOMWRIGHT_CLAUDE_SETTINGS; U_RUN_ID=""
 }
-u_off() { export "$SW_VAR=off"; unset "$CK_VAR" "$WD_VAR" "$SID_VAR" LOOMWRIGHT_RUN_ID; }
+u_off() { export "$SW_VAR=off"; unset "$CK_VAR" "$WD_VAR" "$SID_VAR"; U_RUN_ID=""; }
 # u_case <case> — setup_case plus the node stub and the read's changedFiles (5); U_ERR collects every call's stderr
 u_case() {
   local row out json
@@ -1651,7 +1666,7 @@ if [ "$(u_argv)" = 1 ] && grep -qE "$(u_rec_re false)" "$U_STATE/argv.log"; then
   ok "U2 (AC4) a round that ends the run ESCALATED ⇒ one record with --ok false"
 else no "U2 ESCALATED round — argv [$(tr '\n' '|' < "$U_STATE/argv.log")]"; fi
 
-u_on 0; export LOOMWRIGHT_RUN_ID=automate-2026-12-05-000000; u_case fix-round-pushed; u_drive fix-round-pushed; u_off
+u_on 0; U_RUN_ID=automate-2026-12-05-000000; u_case fix-round-pushed; u_drive fix-round-pushed; u_off
 if [ "$(u_argv)" = 0 ] && ! grep -q 'budget' <<<"$U_ERR" && u_ref_same; then
   ok "U3 (AC4, PIN) LOOMWRIGHT_RUN_ID set (the owned drain inside /automate) ⇒ no record call, no budget line, the run unchanged"
 else no "U3 LOOMWRIGHT_RUN_ID — argv [$(tr '\n' '|' < "$U_STATE/argv.log")]"; fi
@@ -1693,7 +1708,7 @@ if [ "$u_d1" = "0:" ] && [[ "$u_mark" =~ ^$U_ISO$ ]] && [ "$u_d2" = 0 ] && [ "$u
    && ! ls "$C_ROOT"/.supervisor/review-heal/*.next-step.json >/dev/null 2>&1; then
   ok "U9 (AC4) --diff-round: start marks the round (no call), each end makes one record from the mark (the default loop's iteration, --ok as given) with its line on stdout, and no drain sidecar is written"
 else no "U9 --diff-round — start [$u_d1] mark [$u_mark] argv [$(tr '\n' '|' < "$U_STATE/argv.log")] out [$u_d2o]"; fi
-u_on 0; export LOOMWRIGHT_RUN_ID=automate-2026-12-05-000000; u_case converged-ready
+u_on 0; U_RUN_ID=automate-2026-12-05-000000; u_case converged-ready
 u_diff --diff-round start; u_diff --diff-round end --ok true; u_d4="$RCV:$OUT"; u_off
 if [ "$u_d4" = "0:" ] && [ "$(u_argv)" = 0 ] && [ ! -e "$C_ROOT/.supervisor/review-heal" ]; then
   ok "U10 (AC4) --diff-round under LOOMWRIGHT_RUN_ID ⇒ no call, no mark written, nothing printed"
@@ -2130,7 +2145,7 @@ if [ "${RH_SKIP_MUTANTS:-0}" != 1 ] && [ -z "${RH_CASES:-}" ]; then
   }
   mu2_run() { # <driver> — fix-round-pushed under LOOMWRIGHT_RUN_ID; prints the stub's call log
     export RH_MU2_LOG="$WORK/mu2.log"; : > "$RH_MU2_LOG"
-    u_on 0; export LOOMWRIGHT_RUN_ID=automate-2026-12-05-000000; u_case fix-round-pushed; u_drive fix-round-pushed "$1"; u_off
+    u_on 0; U_RUN_ID=automate-2026-12-05-000000; u_case fix-round-pushed; u_drive fix-round-pushed "$1"; u_off
     cat "$RH_MU2_LOG"; unset RH_MU2_LOG
   }
   mu2_c="$WORK/mut-MU2c"; mkdir -p "$mu2_c"

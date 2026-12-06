@@ -89,6 +89,20 @@
 #      exit deleted, the LOOMWRIGHT_RUN_ID guard deleted. Every other section runs with the kill switch on.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
+# MARKER-FREE ENV: a run started inside an /automate session inherits LOOMWRIGHT_RUN_ID / LOOMWRIGHT_UNATTENDED,
+# and every leg here expects neither unless it sets one itself. No file blanks a marker (AN37), so this file
+# re-runs itself once under env -i with a whitelist: the base env, hermetic-test-env.sh's exports, the pool's
+# settings (ci-local.sh's leak-gate marker, run-self-tests.sh's knobs) and the suites' own knobs.
+if [ -n "${LOOMWRIGHT_RUN_ID+x}${LOOMWRIGHT_UNATTENDED+x}" ]; then
+  _mf_env=()
+  for _mf_v in HOME PATH TMPDIR USER LOGNAME SHELL LANG LC_ALL LC_CTYPE TZ TERM CI \
+      HERMETIC_SHIM_DIR HERMETIC_EGRESS_LOG HERMETIC_TEST_ENV LOOMWRIGHT_DESKTOP_NOTIFICATIONS LOOMWRIGHT_SCRIPT_EVENTS \
+      LOOMWRIGHT_CI_LOCAL_RUN SELF_TEST_TIMEOUT SELF_TEST_OUT SELF_TEST_JOBS \
+      RH_CASES RH_SKIP_MUTANTS RH_GOLDEN_ACTUAL NS_CASES NS_SKIP_MUTANTS; do
+    [ -z "${!_mf_v+x}" ] || _mf_env+=("$_mf_v=${!_mf_v}")
+  done
+  exec env -i "${_mf_env[@]}" "${BASH:-bash}" "${BASH_SOURCE[0]}" "$@"
+fi
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DISPATCH="$HERE/dispatch-pr-review.sh"
@@ -111,7 +125,6 @@ SW_VAR="$(seam env_switch)"; CK_VAR="$(seam env_checkout)"; WD_VAR="$(seam env_w
 [ -n "$SW_VAR" ] && [ -n "$CK_VAR" ] && [ -n "$WD_VAR" ] && [ -n "$BUDGET_REL" ] \
   || { echo "  FAIL: adapters/usage-budget.sh seams is incomplete — cannot keep the budget off"; exit 1; }
 export "$SW_VAR=off"
-unset LOOMWRIGHT_RUN_ID
 
 PR="https://github.com/acme/widgets/pull/42"
 PR2="https://github.com/acme/widgets/pull/99"
@@ -2093,7 +2106,7 @@ b52_run() {
   envs=("$@")
   : > "$B52/state/argv.log"; : > "$B52/state/gh.log"; printf '%s\n' "$rc" > "$B52/state/rc"
   B52_WD="$(fresh_repo)"
-  RUN_OUT="$( cd "$B52_WD" && env -u LOOMWRIGHT_RUN_ID -u LOOMWRIGHT_UNATTENDED -u LOOMWRIGHT_CLAUDE_SETTINGS "$SW_VAR=" "$CK_VAR=$B52/ck" "$WD_VAR=5" \
+  RUN_OUT="$( cd "$B52_WD" && env -u LOOMWRIGHT_CLAUDE_SETTINGS "$SW_VAR=" "$CK_VAR=$B52/ck" "$WD_VAR=5" \
       HOME="$B52_WD/.fakehome" B52_STATE="$B52/state" PATH="$B52/bin:$PATH" LOOMWRIGHT_REVIEW_DISPATCH_DRY_RUN=1 \
       ${envs[@]+"${envs[@]}"} bash "$disp" "$PR" 2>"$B52/state/err" )"
   RUN_RC=$?
@@ -2125,7 +2138,7 @@ if [ "$RUN_RC" -eq 0 ] && [ "$B52_ARGV" = "budget fit --estimate auto --kind dra
 else no "does-not-fit — rc=$RUN_RC argv [$B52_ARGV] out [$RUN_OUT] dispatch dir [$(ls -A "$B52_WD/.supervisor/review-dispatch" 2>/dev/null)] deferral [$(cat "$DF52" 2>/dev/null)]"; fi
 # a later dispatch of the same PR is not blocked by the deferral (existing-marker-wins reads only the marker)
 : > "$B52/state/argv.log"; printf '0\n' > "$B52/state/rc"
-RUN_OUT="$( cd "$B52_WD" && env -u LOOMWRIGHT_RUN_ID -u LOOMWRIGHT_UNATTENDED "$SW_VAR=" "$CK_VAR=$B52/ck" "$WD_VAR=5" HOME="$B52_WD/.fakehome" \
+RUN_OUT="$( cd "$B52_WD" && env "$SW_VAR=" "$CK_VAR=$B52/ck" "$WD_VAR=5" HOME="$B52_WD/.fakehome" \
     B52_STATE="$B52/state" PATH="$B52/bin:$PATH" LOOMWRIGHT_REVIEW_DISPATCH_DRY_RUN=1 bash "$DISPATCH" "$PR" 2>/dev/null )"
 if b52_dispatched; then ok "a later dispatch of the deferred PR (now fitting) is not blocked: it dispatches and writes its marker"
 else no "a later dispatch after the deferral did not dispatch (out [$RUN_OUT])"; fi

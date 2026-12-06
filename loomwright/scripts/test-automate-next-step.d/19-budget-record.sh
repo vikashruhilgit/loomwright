@@ -92,8 +92,8 @@ exit 2
 '
 
 # p19_case — a scratch checkout with an origin remote, a requirement of four Touches files (size M), a run file,
-# the node stub and a seams file turning the budget on against the stub checkout (LOOMWRIGHT_RUN_ID and
-# LOOMWRIGHT_UNATTENDED unset); P19_ST is the stub's state dir, P19_SF the seams file
+# the node stub and a seams file turning the budget on against the stub checkout (neither LOOMWRIGHT_RUN_ID
+# nor LOOMWRIGHT_UNATTENDED: the runner re-runs itself marker-free); P19_ST is the stub's state dir, P19_SF the seams file
 p19_case() {
   new_scratch "$FIX/pick-current-set-then-picked" || return 1
   P19_ST="$CASE_DIR/p19-state"; mkdir -p "$P19_ST" "$CASE_ROOT/.supervisor/requirements/p19"; : > "$P19_ST/argv.log"
@@ -103,7 +103,7 @@ p19_case() {
   printf '%s' "$P19_NODE" > "$CASE_BIN/node"; chmod +x "$CASE_BIN/node"
   P19_SF="$CASE_DIR/seams.p19"
   printf '%s\n' "$P19_SW_VAR=" "$P19_CK_VAR=$P19_CK" "$P19_WD_VAR=2" "P19_STATE=$P19_ST" TZ=UTC \
-    LOOMWRIGHT_RUN_ID= LOOMWRIGHT_UNATTENDED= "$P19_SID_VAR=" > "$P19_SF"
+    "$P19_SID_VAR=" > "$P19_SF"
 }
 p19_ab() { in_case "$DRIVER" "$P19_SF" bash "$P19_POLICY" "$@" 2>"$CASE_DIR/p19.err"; }   # sets nothing; stdout
 p19_argv() { grep -c "^budget $1" "$P19_ST/argv.log"; }
@@ -283,7 +283,7 @@ p19_drv_case() {
   printf '%s' "$P19_NODE" > "$CASE_BIN/node"; chmod +x "$CASE_BIN/node"
   P19_SF="$CASE_DIR/seams.p19"
   printf '%s\n' "$P19_SW_VAR=" "$P19_CK_VAR=$P19_CK" "$P19_WD_VAR=2" "P19_STATE=$P19_ST" TZ=UTC \
-    LOOMWRIGHT_RUN_ID= LOOMWRIGHT_UNATTENDED= "$P19_SID_VAR=" > "$P19_SF"
+    "$P19_SID_VAR=" > "$P19_SF"
   [ -z "${2:-}" ] || printf '0\tpr view %s --json changedFiles\t{"changedFiles":%s}\n' "$P19_DPR" "$2" >> "$CASE_GH"
   awk -v b="- ${s}0Z session_id old-1 ($P19_ITEM) phase=driver" 'index($0, " picked ") && !d { print b; d = 1 } { print }' \
     "$CASE_RF" > "$CASE_RF.t" && mv "$CASE_RF.t" "$CASE_RF" || return 1
