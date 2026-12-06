@@ -89,7 +89,8 @@ loomwright/scripts/automate-lanes.sh
 loomwright/scripts/lane-policy.sh
 loomwright/scripts/guard-lane-wait-armed.sh
 loomwright/scripts/test-automate-lanes.d/08-scope-regate.sh
-loomwright/scripts/test-automate-next-step.d
+loomwright/scripts/test-automate-next-step.sh
+loomwright/scripts/test-automate-next-step.d/21-held-lane-requirement-drift.sh
 loomwright/scripts/test-lane-policy.sh
 loomwright/skills/automate-loop/lanes.md
 loomwright/docs/LANE_GATES.md

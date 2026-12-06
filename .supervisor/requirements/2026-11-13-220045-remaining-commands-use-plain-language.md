@@ -2,7 +2,7 @@
 
 ## Status: pending
 
-**As the** owner using the less frequent Loomwright commands (`/verify`, `/handoff`, `/setup`, `/launch-pad`, `/product-owner`, `/pr-postmortem`, `/rules`, `/dreaming`, …),
+**As the** owner using the less frequent Loomwright commands (`/handoff`, `/setup`, `/launch-pad`, `/product-owner`, `/pr-postmortem`, `/rules`, `/dreaming`, …),
 **I want** their reports and questions to follow the same plain-language rule as the main commands,
 **so that** the whole plugin speaks one way, not just the six commands I use most.
 
@@ -52,7 +52,7 @@ The most-used commands carry most of the benefit. This story finishes the job.
 ## Validation (must pass before merge)
 
 1. **Static — CI gates:** `bash scripts/ci-local.sh --affected` passes, including `check-token-budget.sh` and `check-prompt-history-refs.sh`.
-2. **Running system — two reports read plain:** run `/handoff` and `/verify` (or two other covered commands) in a live session with the change installed, and quote the opening of each final report in the PR.
+2. **Running system — two reports read plain:** run `/handoff` and `/setup` (or two other covered commands) in a live session with the change installed, and quote the opening of each final report in the PR.
 
 ## Depends on
 
@@ -60,7 +60,6 @@ The most-used commands carry most of the benefit. This story finishes the job.
 
 ## Touches
 
-loomwright/commands/verify.md
 loomwright/commands/handoff.md
 loomwright/commands/setup.md
 loomwright/commands/launch-pad.md

@@ -110,7 +110,8 @@ loomwright/scripts/classify-risk.sh
 loomwright/scripts/test-classify-risk.sh
 loomwright/scripts/review-heal-next-step.sh
 loomwright/scripts/test-review-heal-next-step.sh
-loomwright/scripts/fixtures/review-heal-golden
+loomwright/scripts/fixtures/review-heal-golden/MAP.tsv
+loomwright/scripts/fixtures/review-heal-golden/trusted-root-changed-escalated/
 loomwright/scripts/dispatch-pr-review.sh
 loomwright/scripts/test-dispatch-pr-review.sh
 loomwright/scripts/automate-lanes.d/phase.sh

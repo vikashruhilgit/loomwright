@@ -95,13 +95,14 @@ none
 ## Touches
 loomwright/scripts/supervisor-next-step.sh
 loomwright/scripts/test-supervisor-next-step.sh
-loomwright/scripts/fixtures/supervisor-golden
+loomwright/scripts/fixtures/supervisor-golden/init-test-guard-unarmed-park/
 loomwright/scripts/review-heal-next-step.sh
 loomwright/scripts/test-review-heal-next-step.sh
 loomwright/scripts/dispatch-pr-review.sh
 loomwright/scripts/test-dispatch-pr-review.sh
 loomwright/scripts/automate-next-step.sh
-loomwright/scripts/test-automate-next-step.d
+loomwright/scripts/test-automate-next-step.sh
+loomwright/scripts/test-automate-next-step.d/20-skip-test-guard.sh
 loomwright/skills/review-heal/SKILL.md
 loomwright/skills/supervisor-config/SKILL.md
 loomwright/skills/autonomous-loop/SKILL.md

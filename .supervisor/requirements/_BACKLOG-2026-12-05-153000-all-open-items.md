@@ -72,31 +72,33 @@ Dependencies between items are read from each item's own `## Depends on`; this o
 - Each round ends at a park; `/loomwright:automate --resume` (a fresh session) starts the next round.
 - Wave planner at 3 lanes on 2026-12-06 (42 open; budget-b merged in its own run): 20 rounds, snapshot below. A round is the set of items that run at the same time, one lane each; the run does NOT store this table — it re-plans from the unchecked Queue rows at the start of every round, so the real rounds can move.
 
-## Rounds (snapshot 2026-12-06, `plan-waves --max 3`)
+## Rounds (snapshot 2026-12-06, `plan-waves --max 3`, after the Touches fixes)
 Ids are the item's time stamp, or `archive-approved NN`. Round 1 starts with the command above; each later round starts with `/loomwright:automate --resume` in a new session, after you merge the previous round's wave PR.
 
 | Round | Items |
 |---|---|
-| 1 | 093301, 190509, 100810 |
-| 2 | 093302, 190508, 045234 |
-| 3 | 093303, 190512, 220040 |
-| 4 | 093304, 190510, 220041 |
-| 5 | 190511, 052813, 052813 |
-| 6 | 093306, 143405, 220043 |
-| 7 | 143406, 100810, archive-approved 10 |
-| 8 | 170050, 100810 |
-| 9 | 220042, 081548, archive-approved 11 |
-| 10 | 220045 |
-| 11 | 082908 |
-| 12 | 082908 |
-| 13 | archive-approved 01 |
-| 14 | archive-approved 02, archive-approved 04 |
-| 15 | archive-approved 03, archive-approved 05 |
-| 16 | archive-approved 06, archive-approved 12 |
-| 17 | archive-approved 07, archive-approved 13 |
+| 1 | 093301 ready-means-every-…, 190509 command-detail-in-…, 100810 selvedge-reads-the… |
+| 2 | 093302 auto-merge-gate-us…, 190508 one-machine-readab…, 045234 held-lane-checks-r… |
+| 3 | 093303 one-close-out-left…, 190512 host-limits-from-o…, 220040 plain-language-rul… |
+| 4 | 093304 per-repo-automatio…, 190510 host-surfaces-regi…, 220041 start-of-session-m… |
+| 5 | 190511 setup-status-repor…, 052813 killed-supervisor-…, 052813 lane-with-hand-mer… |
+| 6 | 093306 capabilities-decla…, 143405 automate-finds-exi…, 220043 ci-check-blocks-un… |
+| 7 | 143406 automate-routes-ea…, 100810 selvedge-read-only…, archive-approved 10 |
+| 8 | 170050 reviewer-checks-wh…, 100810 selvedge-setup-sco… |
+| 9 | 220042 park-notices-say-w…, 081548 selvedge-run-reads…, archive-approved 11 |
+| 10 | 220045 remaining-commands…, archive-approved 04 |
+| 11 | 082908 the-pr-claim-is-lo…, archive-approved 05 |
+| 12 | 082908 the-usage-budget-a…, archive-approved 12 |
+| 13 | archive-approved 01, archive-approved 13 |
+| 14 | archive-approved 02 |
+| 15 | archive-approved 03 |
+| 16 | archive-approved 06 |
+| 17 | archive-approved 07 |
 | 18 | archive-approved 08a |
 | 19 | archive-approved 08b, archive-approved 09 |
 | 20 | archive-approved 08c |
+
+- Size check 2026-12-06: only `190509` reads large (31 files); it edits every command doc's frontmatter on purpose and states why it stays one PR.
 
 ## Not queued
 - Parked: `final-state/06-corpus-entry3-discriminating-power` (paid eval, operator-run), `provider-routing/06`–`08` (no Copilot / Codex / Antigravity access).
