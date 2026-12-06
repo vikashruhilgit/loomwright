@@ -48,6 +48,12 @@
 #     summary`, read-only) then ONE `<ts> sweep (dry run): <summary>` Progress
 #     line (a DRY sweep — never `--apply`) and — branch mode off — trail-unstage
 #     for that run. Nothing else.
+#   * `run-archive` (under `run-lock.sh --owner automate-archive:<run_id>`) rewrites
+#     ONLY a not-done run's `- [ ]` Queue rows (→ `- [x] … # abandoned: <reason>`),
+#     its first `## Status:` line (→ `done`) and its `## Current` `pause_reason`
+#     (→ `null`) in one validated runfile-write, appends Progress lines, then runs
+#     finalize-empty's run end with `trail-pr --reason abandoned`. It closes no PR
+#     and never writes `status: done` on the `## Current` item. Nothing else.
 #   * `closeout-others` runs `closeout` (and, branch mode off, `trail-unstage`)
 #     for OTHER runs' merged in-flight items and appends ONE record line to the
 #     --record run file. Nothing else.
@@ -71,8 +77,9 @@
 # - stage-sync.sh: trail-unstage, trail-gate — trail_unstage, trail_gate, _restage_landed,
 #     _restore_prior, _sync_primary.
 # - closeout.sh: closeout — _run_lock_in, co_release, _co_current, _co_stamped, closeout.
-# - finalize.sh: finalize-empty, closeout-others — fe_release, _fe_ineligible,
-#     _in_lane_clone, _lane_run_id, finalize_empty, closeout_others.
+# - finalize.sh: finalize-empty, run-archive, closeout-others — fe_release, _fe_ineligible,
+#     _in_lane_clone, _lane_run_id, finalize_empty, _fe_resolve, _fe_run_end, _ra_ineligible,
+#     run_archive, closeout_others.
 # - sweep.sh: sweep — _sw_line, _sw_rule, _sw_live_read, _sw_live, _sw_plugin_made, sweep_run.
 # This file keeps the header, the globals (GH, JQ, LSOF, HERE), the module loader, the source
 # lines and main; `--help` greps the whole bundle (_trail_bundle), as the single file did.
@@ -121,6 +128,16 @@
 #       the lane's own ⇒ `skipped — lane clone (not this lane's run)`. --no-trail (any
 #       position) skips only the trail-pr step: its line reads
 #       `trail-pr: skipped — --no-trail`.
+#   run-archive <runfile> --reason <text> [--no-trail]
+#       The AUT-RESUME `Archive` answer (SKILL §4 step 4, §5): any run not
+#       already `## Status: done` ⇒ run lock (`automate-archive:<run_id>`), every
+#       `- [ ]` item checked off `# abandoned: <reason>`, `## Status: done`,
+#       `pause_reason: null`, one `abandoned:` Progress line per item and one
+#       `archived:` line, then the same run end as finalize-empty with
+#       `trail-pr --reason abandoned`. The `## Current` item line and its PR are
+#       left as they are (never stamped done, never closed). Prints
+#       `run-archive: archived <runfile> — <n> item(s) abandoned` + the run-end
+#       lines, or ONE `run-archive: skipped — <reason>` line.
 #   closeout-others <automate_dir> [--record <runfile>]
 #       The cross-run close-out (SKILL §4 "Start order"): closeout of every OTHER
 #       run whose ## Current names a not-done item with a merged PR, mode-off
@@ -253,6 +270,7 @@ main() {
     trail-unstage) trail_unstage "$@" ;;
     trail-gate)    trail_gate "$@" ;;
     finalize-empty) finalize_empty "$@" ;;
+    run-archive)   run_archive "$@" ;;
     closeout-others) closeout_others "$@" ;;
     sweep)         sweep_run "$@" ;;
     ""|-h|--help)  _trail_bundle | grep -E '^#   [a-z]' | sed 's/^#   /  /' ;;

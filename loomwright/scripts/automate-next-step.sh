@@ -337,7 +337,8 @@
 # the time the owned-drain spawn was printed (or the report's `started_at`), so a crash mid-drain
 # leaves no start line — the sidecar's pending spawn is the evidence. Intake (a new run's source →
 # Queue → run file), `init-check` and `meta-entry` stay the coordinator's, before this script is called;
-# Archive / Start new are reported back as a `done` choice and carried out by the model. RECONCILE arms
+# Start new is reported back as a `done` choice and carried out by the model; Archive runs `run-archive`
+# itself and reports its lines (`archived`, `archive_lines`) in the same `done` choice. RECONCILE arms
 # no merge watcher (the park armed one) and runs no `gate-eval` (a re-checked validation park waits for a
 # human merge). The default notifier is desktop-only: no webhook gate type is defined for a sequential
 # park. bash 3.2 + BSD userland + jq.
@@ -1749,10 +1750,20 @@ ns_resume_ambiguous() { # <step> — more than one incomplete run (or a rebuilt 
   [ -n "$(st co_lines)" ] && m="$m; closeout-others at start: $(st co_lines | tr '\n' ';' | tr '\t' ' ')"
   ns_run_park "$1" resume_ambiguous "" 0 "$m"   # the run lock was never taken
 }
-ns_resume_choice() { # <start_new|archive> — the owner's choice; nothing written past the start steps (the model carries it out)
-  local x
-  x="$("$JQ" -cn --arg c "$1" --arg f "$RF" --argjson co "$(ns_co_json)" '{status: "stopped", choice: $c, run_file: $f, closeout_others: $co,
-      message: (if $c == "archive" then "the owner chose Archive — archive the run file (past the start steps — closeout-others, resume-glob --finalize — this script leaves the incomplete run untouched), then start a new run or stop" else "the owner chose Start new — the incomplete run is left as the start steps left it; run intake for the new run" end)}')"
+NS_ARCHIVE_REASON="the owner chose Archive at AUT-RESUME"
+ns_resume_choice() { # <start_new|archive> — the owner's choice. Start new writes nothing past the start steps (intake
+  # is the model's); Archive runs `run-archive` on the run (its own run lock, every unchecked item `# abandoned:`,
+  # `## Status: done`, the trail) and reports its lines — the model never archives a run file by hand
+  local x lines="" archived=false
+  if [ "$1" = archive ]; then
+    lines="$(bash "$H" run-archive "$RF" --reason "$NS_ARCHIVE_REASON" 2>/dev/null)"
+    case "$(printf '%s\n' "$lines" | head -n1)" in "run-archive: archived "*) archived=true ;; esac
+  fi
+  x="$("$JQ" -cn --arg c "$1" --arg f "$RF" --argjson co "$(ns_co_json)" --arg l "$lines" --argjson ok "$archived" '{status: "stopped", choice: $c, run_file: $f, closeout_others: $co}
+      + (if $c == "archive" then {archived: $ok, archive_lines: ($l | split("\n") | map(select(length > 0))),
+          message: (if $ok then "the owner chose Archive — run-archive checked every unchecked item off as abandoned and stamped the run done (archive_lines); its open PR, if any, is left open; start a new run or stop"
+                    else "the owner chose Archive — run-archive did NOT archive the run (archive_lines names why); the run is unchanged past the start steps; resolve that, then re-run /automate --resume and answer Archive again, or start new" end)}
+         else {message: "the owner chose Start new — the incomplete run is left as the start steps left it; run intake for the new run"} end)')"
   ns_emit done resume "$x"
 }
 ns_resume_cant() { # the can't-ask outcome of the resume entry

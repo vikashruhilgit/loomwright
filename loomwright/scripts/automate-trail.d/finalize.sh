@@ -77,25 +77,13 @@ finalize_empty() {
     esac
   done
   if [ -z "$runfile" ] || [ ! -f "$runfile" ]; then echo "$S run file not found"; return 0; fi
-  local rf_dir rf_abs root rf_rel run_id why
+  local rf_abs root rf_rel run_id why
   # Eligibility first (read-only): an ineligible run is a plain skip whatever the
   # checkout looks like, so resume-glob --finalize stays silent about it.
   why="$(_fe_ineligible "$runfile")"
   if [ -n "$why" ]; then echo "$S $why"; return 0; fi
-  if ! command -v git >/dev/null 2>&1; then echo "$S git unavailable"; return 0; fi
-  rf_dir="$(cd "$(dirname "$runfile")" 2>/dev/null && pwd -P)" || { echo "$S run file not found"; return 0; }
-  rf_abs="$rf_dir/$(basename "$runfile")"
-  root="$(git -C "$rf_dir" rev-parse --show-toplevel 2>/dev/null)"
-  if [ -z "$root" ]; then echo "$S not a git checkout"; return 0; fi
-  root="$(cd "$root" && pwd -P)"
-  case "$rf_abs" in "$root"/*) rf_rel="${rf_abs#"$root"/}" ;; *) echo "$S run file outside the checkout"; return 0 ;; esac
-  run_id="$(basename "$runfile" .md)"
-  cd "$root" || { echo "$S cannot enter checkout"; return 0; }
-  # parallel-automate/05: inside a lane clone only the lane's OWN run (lane.json
-  # run_id) may be finalized; another run's file (or an unreadable run_id) is refused.
-  if _in_lane_clone "$root" && [ "$(_lane_run_id "$root")" != "$run_id" ]; then
-    echo "$S lane clone (not this lane's run)"; return 0
-  fi
+  _fe_resolve "$runfile" || { echo "$S $FR_WHY"; return 0; }
+  rf_abs="$FR_ABS"; root="$FR_ROOT"; rf_rel="$FR_REL"; run_id="$FR_RUN"
   why="$(_fe_ineligible "$rf_rel")"
   if [ -n "$why" ]; then echo "$S $why"; return 0; fi
   local HLP="$HERE/automate-helpers.sh"
@@ -142,11 +130,49 @@ finalize_empty() {
   # so _fe_ineligible skips it). Its failure line is appended to ## Progress below and printed;
   # the recovery is a hand `automate-helpers.sh trail-pr <runfile> --reason done` (idempotent).
   # The §6 "Termination" exit of a live loop has the same order and the same recovery.
-  local l
+  _fe_run_end "$root" "$rf_rel" "$rf_abs" "$ts" done "$no_trail"
+  fe_release; trap - EXIT
+  return 0
+}
+
+# _fe_resolve <runfile> — the checkout facts finalize-empty and run-archive both need, as
+# globals: FR_ABS (absolute run file), FR_ROOT (its checkout top level), FR_REL (the run
+# file relative to it), FR_RUN (run id); and it cds into FR_ROOT. Returns 1 with FR_WHY
+# set (the `skipped — <reason>` text) when any of them cannot be read. In a lane clone
+# (parallel-automate/05) only the lane's OWN run (lane.json run_id) is accepted; another
+# run's file, or an unreadable run_id, is refused. Never run in a subshell: the globals
+# and the cd are its output.
+FR_ABS=""; FR_ROOT=""; FR_REL=""; FR_RUN=""; FR_WHY=""
+_fe_resolve() {
+  local d
+  FR_ABS=""; FR_ROOT=""; FR_REL=""; FR_RUN=""; FR_WHY=""
+  if ! command -v git >/dev/null 2>&1; then FR_WHY="git unavailable"; return 1; fi
+  d="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)" || { FR_WHY="run file not found"; return 1; }
+  FR_ABS="$d/$(basename "$1")"
+  FR_ROOT="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)"
+  if [ -z "$FR_ROOT" ]; then FR_WHY="not a git checkout"; return 1; fi
+  FR_ROOT="$(cd "$FR_ROOT" && pwd -P)"
+  case "$FR_ABS" in "$FR_ROOT"/*) FR_REL="${FR_ABS#"$FR_ROOT"/}" ;; *) FR_WHY="run file outside the checkout"; return 1 ;; esac
+  FR_RUN="$(basename "$1" .md)"
+  cd "$FR_ROOT" || { FR_WHY="cannot enter checkout"; return 1; }
+  if _in_lane_clone "$FR_ROOT" && [ "$(_lane_run_id "$FR_ROOT")" != "$FR_RUN" ]; then
+    FR_WHY="lane clone (not this lane's run)"; return 1
+  fi
+  return 0
+}
+
+# _fe_run_end <root> <rf_rel> <rf_abs> <ts> <trail_reason> <no_trail> — the steps every run
+# end runs AFTER `## Status: done` is written (finalize-empty with `done`, run-archive with
+# `abandoned`): trail-pr --reason <trail_reason> and its Progress line, the process registry
+# and dry-run sweep Progress lines, then (unless no_trail) the branch-mode settle, then
+# (branch mode off) trail-unstage. Prints each step's line. Always returns 0.
+_fe_run_end() {
+  local root="$1" rf_rel="$2" rf_abs="$3" ts="$4" treason="$5" no_trail="$6" l
+  local HLP="$HERE/automate-helpers.sh"
   if [ "$no_trail" -eq 1 ]; then
     l="trail-pr: skipped — --no-trail"
   else
-    l="$(bash "$HLP" trail-pr "$rf_abs" --reason done 2>/dev/null | tail -n1)"
+    l="$(bash "$HLP" trail-pr "$rf_abs" --reason "$treason" 2>/dev/null | tail -n1)"
     [ -n "$l" ] || l="trail-pr: skipped — no output"
   fi
   echo "$l"
@@ -176,6 +202,113 @@ finalize_empty() {
     l="$(bash "$HLP" trail-unstage "$rf_abs" 2>/dev/null | tail -n1)"
     echo "${l:-trail-unstage: skipped — no output}"
   fi
+  return 0
+}
+
+# --------------------------------------------------------------------------- #
+# run-archive (SKILL §4 step 4 — the AUT-RESUME `Archive` answer; §5)
+# --------------------------------------------------------------------------- #
+# run-archive <runfile> --reason <text> [--no-trail] — the third writer of `## Status: done`:
+# the owner's decision to stop a run without finishing it. finalize-empty only accepts the
+# state a merge close-out leaves (its `## Current` item `status: done`), which an abandoned run
+# never reaches, so it is kept strict and this is a separate path. Fires on any run file whose
+# `## Status:` is not already `done`. Under `run-lock.sh acquire --owner
+# automate-archive:<run_id>` (held ⇒ one skipped line, nothing written), ONE validated rewrite
+# through `runfile-write` of a staged copy: every `- [ ] <item>` checked off as
+# `- [x] <item>  # abandoned: <reason>` (`queue-checkoff … abandoned`, §5), the first
+# `## Status:` line replaced by `## Status: done`, and `## Current`'s `- pause_reason:` set to
+# `null` (`current-set` run-level form). The `## Current` item line is NOT touched: it keeps the
+# state the item really stopped in (never `done` for unmerged work), and its PR is left as it
+# is — this command closes no PR. Then one `<ts> abandoned: <item> — <reason>` Progress line per
+# item it checked off, one `<ts> archived: <n> item(s) checked off abandoned — <reason>` line
+# (naming ## Current's PR when it is not done and has one), and the shared run end
+# (_fe_run_end) with `trail-pr --reason abandoned`, whose evidence gate keeps any done claim of
+# unmerged work off the trail. --reason is required, one line, no control characters.
+# Prints `run-archive: archived <runfile> — <n> item(s) abandoned` + the run-end lines, or ONE
+# `run-archive: skipped — <reason>` line. Always exit 0 (fail-SAFE emitter, like finalize-empty).
+_ra_ineligible() {
+  local st
+  bash "$HERE/automate-helpers.sh" is-run-file "$1" >/dev/null 2>&1 || { echo "not a run file (no '# Automate Run:' title)"; return 0; }
+  st="$(sed -n 's/^## Status:[[:space:]]*\([A-Za-z_]*\).*/\1/p' "$1" 2>/dev/null | head -n1)"
+  if [ -z "$st" ]; then echo "no ## Status line"; return 0; fi
+  if [ "$st" = done ]; then echo "already done"; return 0; fi
+  return 0
+}
+
+run_archive() {
+  local runfile="" reason="" no_trail=0 S="run-archive: skipped —"
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --reason) reason="${2:-}"; shift 2 || shift ;;
+      --no-trail) no_trail=1; shift ;;
+      *) [ -n "$runfile" ] || runfile="$1"; shift ;;
+    esac
+  done
+  if [ -z "$runfile" ] || [ ! -f "$runfile" ]; then echo "$S run file not found"; return 0; fi
+  case "$reason" in
+    "") echo "$S --reason is required"; return 0 ;;
+    *[[:cntrl:]]*) echo "$S --reason must be one line with no control characters"; return 0 ;;
+  esac
+  local rf_abs root rf_rel run_id why
+  why="$(_ra_ineligible "$runfile")"
+  if [ -n "$why" ]; then echo "$S $why"; return 0; fi
+  _fe_resolve "$runfile" || { echo "$S $FR_WHY"; return 0; }
+  rf_abs="$FR_ABS"; root="$FR_ROOT"; rf_rel="$FR_REL"; run_id="$FR_RUN"
+  local HLP="$HERE/automate-helpers.sh"
+
+  FE_ROOT="$root"; FE_OWNER="automate-archive:$run_id"
+  local lk rc holder
+  lk="$(_run_lock_in "$root" acquire --owner "$FE_OWNER" 2>/dev/null)"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    holder="$(printf '%s\n' "$lk" | sed -n 's/.*run_lock_held owner=\([^ ]*\).*/\1/p' | head -n1)"
+    echo "$S run lock held by ${holder:-unknown}"; return 0
+  fi
+  FE_LOCKED=1
+  trap fe_release EXIT
+  why="$(_ra_ineligible "$rf_rel")"
+  if [ -n "$why" ]; then fe_release; trap - EXIT; echo "$S $why"; return 0; fi
+
+  # The items to check off, read once under the lock (the same `- [ ] ` rows `remaining` counts).
+  local items n=0 item tmp ok=1
+  items="$(sed -n 's/^- \[ \] //p' "$rf_rel")"
+  tmp="$(mktemp "${rf_abs}.ra.XXXXXX")" || { fe_release; trap - EXIT; echo "$S cannot stage the rewrite"; return 0; }
+  cp "$rf_rel" "$tmp" || ok=0
+  while [ "$ok" = 1 ] && IFS= read -r item; do
+    [ -n "$item" ] || continue
+    bash "$HLP" queue-checkoff "$tmp" "$item" "$reason" abandoned >/dev/null 2>&1 || ok=0
+    n=$((n + 1))
+  done <<EOF
+$items
+EOF
+  if [ "$ok" = 1 ]; then
+    awk '!st && /^## Status:/ { print "## Status: done"; st=1; next } { print }' "$tmp" > "$tmp.s" && mv "$tmp.s" "$tmp" || ok=0
+  fi
+  if [ "$ok" != 1 ] \
+     || grep -q '^- \[ \] ' "$tmp" \
+     || ! grep -qx '## Status: done' "$tmp" \
+     || ! bash "$HLP" current-set "$tmp" --pause-reason null >/dev/null 2>&1 \
+     || ! bash "$HLP" runfile-write "$rf_rel" < "$tmp" >/dev/null 2>&1; then
+    rm -f "$tmp" "$tmp.s"; fe_release; trap - EXIT
+    echo "$S runfile-write refused"; return 0
+  fi
+  rm -f "$tmp"
+  local ts cl cs cpr tail_note=""
+  ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  while IFS= read -r item; do
+    [ -n "$item" ] || continue
+    bash "$HLP" progress-append "$rf_rel" "$ts abandoned: $item — $reason" >/dev/null 2>&1
+  done <<EOF
+$items
+EOF
+  cl="$(awk '/^## Current/{c=1;next} /^## /{c=0} c && /^- item: /{print; exit}' "$rf_rel" 2>/dev/null)"
+  cs="$(awk 'BEGIN{FS=" [|] "} {for(i=1;i<=NF;i++) if (index($i, "status: ")==1) {print substr($i, 9); exit}}' <<<"$cl")"
+  cpr="$(awk 'BEGIN{FS=" [|] "} {for(i=1;i<=NF;i++) if (index($i, "pr: ")==1) {print substr($i, 5); exit}}' <<<"$cl")"
+  case "$cpr" in
+    http://*/pull/*|https://*/pull/*) [ "$cs" = done ] || tail_note=" (## Current ${cs:-unknown} item's PR $cpr left as it is — not closed)" ;;
+  esac
+  bash "$HLP" progress-append "$rf_rel" "$ts archived: $n item(s) checked off abandoned — $reason$tail_note" >/dev/null 2>&1
+  echo "run-archive: archived $runfile — $n item(s) abandoned"
+  _fe_run_end "$root" "$rf_rel" "$rf_abs" "$ts" abandoned "$no_trail"
   fe_release; trap - EXIT
   return 0
 }

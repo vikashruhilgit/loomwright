@@ -1397,7 +1397,8 @@ leg_reconcile_leftover() {
 # leg_resume_entry <driver> — AC4: one incomplete run, no --run, can't ask ⇒ the
 # `automate: resume_requires_flag_non_interactive <run_id>` stop, NOTHING written (.supervisor/ byte-unchanged);
 # interactive ⇒ AUT-RESUME (header + the catalog labels), re-printed by a second call; its cant_ask ⇒ the same
-# stop, Start new ⇒ `done` choice start_new — the run file unchanged throughout; continue on a crash-stranded
+# stop, Start new ⇒ `done` choice start_new — the run file unchanged throughout; Archive ⇒ run-archive runs (archived
+# true, every unchecked item `# abandoned:`, `## Status: done`, the ## Current item line unchanged); continue on a crash-stranded
 # config backup ⇒ config.json restored byte-for-byte, the backup deleted, no line. The `auto` tier (D8): the
 # one-run interactive ask carries auto_answer "Continue" (its PR read MERGED ⇒ no risk read) and the driver
 # never acts on it — its cant_ask still stops resume_requires_flag_non_interactive with the run file
@@ -1431,6 +1432,19 @@ leg_resume_entry() {
   [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "done" and .choice == "start_new"' >/dev/null 2>&1 \
     || { LEG_MSG="Start new: exit $NC_RC '${NC_OUT:0:160}' ${NC_ERR:0:120}"; return 1; }
   cmp -s "$FIX/resume-glob-finalize/input.md" "$CASE_RF" || { LEG_MSG="the run file was written by an ask / a stop / a choice"; return 1; }
+  # Archive ⇒ the driver runs run-archive itself (never a hand edit by the model): archived true, every unchecked
+  # item `# abandoned:`, `## Status: done`, the ## Current item line unchanged (never stamped done), no run listed
+  new_scratch "$FIX/resume-glob-finalize" || { LEG_MSG="scratch (archive)"; return 1; }
+  printf '%s\n' "$P_PR_MERGED" >> "$CASE_GH"
+  local cl0; cl0="$(grep -m1 '^- item: ' "$CASE_RF")"
+  p_call "$drv" --resume "$CASE_ROOT/.supervisor/automate" --session-id "$P_SID"; ns_call "$drv" --result '{"answers":["Archive"]}'
+  [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "done" and .choice == "archive" and .archived == true
+      and (.archive_lines[0] | startswith("run-archive: archived ")) and (.archive_lines | any(startswith("trail-pr: ")))' >/dev/null 2>&1 \
+    || { LEG_MSG="Archive: exit $NC_RC '${NC_OUT:0:300}' ${NC_ERR:0:120}"; return 1; }
+  grep -qx '## Status: done' "$CASE_RF" && ! grep -q '^- \[ \] ' "$CASE_RF" \
+    && [ "$(grep -c '  # abandoned: the owner chose Archive at AUT-RESUME$' "$CASE_RF")" = 2 ] \
+    && [ "$(grep -m1 '^- item: ' "$CASE_RF")" = "$cl0" ] \
+    || { LEG_MSG="Archive: run file not archived as run-archive writes it: $(grep -E '^## Status|^- \[|^- item: ' "$CASE_RF" | tr '\n' '|')"; return 1; }
   # the off switch in ## Run Config ⇒ asked exactly as before (auto_answer null, the trigger named)
   new_scratch "$FIX/resume-glob-finalize" || { LEG_MSG="scratch (off)"; return 1; }
   printf '%s\n' "$P_PR_MERGED" >> "$CASE_GH"
