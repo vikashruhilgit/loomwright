@@ -4125,13 +4125,18 @@ ns_mp_ready_line() { ns_section '## Current' | grep -m1 '^- ready_sha: ' || true
 # ns_mp_due <reason> <detail> <message> — the guard's park (written by merge-park, once)
 ns_mp_due() { st_set mp_reason "$1"; st_set mp_detail "$2"; st_set mp_message "$3"; NEXT=merge-park; }
 ns_merge_parked() {
-  local odr v pre
+  local odr v pre mp_slug mp_prof
   # refusals, before the run lock and any write (exit 2 on the first arm: not even the sidecar is saved)
   ns_lane && { ns_mp_refuse "merge_parked_in_lane — .supervisor/lane.json is present: a lane's READY park waits for its wave (lanes.md), never --merge-parked — nothing written"; return 1; }
   [ -z "$(ns_parallel)" ] || { ns_mp_refuse "merge_parked_parallel_parent — ## Run Config reads parallel: $(ns_parallel), a --parallel coordinator run; its items merge through the wave PR — nothing written"; return 1; }
   odr="$(ns_kv "$(ns_section '## Current' | grep -m1 '^- owned_drain_started: ' || true)" owned_drain_result)"
   [ "$STATUS" = awaiting_merge ] && [ "$odr" = READY ] || { ns_mp_refuse "merge_parked_not_awaiting_merge — ## Current reads status: ${STATUS:-none} (owned_drain_result: ${odr:-none}); --merge-parked takes only an item parked awaiting_merge after a READY drain — nothing written"; return 1; }
   case "$PR" in http://*/pull/*|https://*/pull/*) ;; *) ns_mp_refuse "merge_parked_no_pr — ## Current names no PR (${PR:-none}) — nothing written"; return 1 ;; esac
+  # the repo's automation profile (the sibling reader, keyed by the PR's owner/repo): merge: never refuses
+  # here, before the lock and any write. gate-eval reads the same profile and parks never / unreadable too.
+  mp_slug="${PR#*://*/}"; mp_slug="${mp_slug%%/pull/*}"
+  mp_prof="$(bash "$HERE/automation-profile.sh" gate-read --repo "$mp_slug" </dev/null 2>/dev/null)" || mp_prof=""
+  case "$mp_prof" in "ok never "*) ns_mp_refuse "merge_disabled_by_profile — the automation profile of $mp_slug reads merge: never; the owner changes it (automation-profile.sh set --repo $mp_slug --key merge --value ask --by owner) before this item can merge — nothing written"; return 1 ;; esac
   pre="$ITEM|$STATUS|$PR|$odr"
   # the run lock: held from before gate-eval through the closeout (a merge watcher's closeout skips meanwhile)
   ns_lock acquire || { ns_mp_refuse "run_lock_held — another holder has the run lock of $RUN_ID (a merge watcher's closeout, or another session); retry --merge-parked once it is free — nothing written"; return 1; }

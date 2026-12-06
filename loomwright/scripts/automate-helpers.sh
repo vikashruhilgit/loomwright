@@ -439,8 +439,16 @@ _ge_protection_class() {
 # `ctx_carries_gate_owned_key` BEFORE evaluating anything else: `high_risk`,
 # `risk_reasons`, `head_sha`, `base`, `review_decision`,
 # `unresolved_human_thread`, `protection_enforceable`, `checks_green`,
-# `rubric_satisfied`, `rules_gate`, `rules_ok`, `rules_check`. A caller attempting to hand the gate a pre-computed
+# `rubric_satisfied`, `rules_gate`, `rules_ok`, `rules_check`, `required_reviews`. A caller attempting to hand the gate a pre-computed
 # verdict for a gate-owned condition is refused, never silently accepted.
+#
+# THE REPO'S AUTOMATION PROFILE (read right after the refusal above, before condition 1): the gate runs
+# its sibling `automation-profile.sh gate-read --repo <owner>/<repo>` (the PR URL's slug; the one
+# parser of ~/.claude/loomwright/automation.json). Sibling absent, a failed read or `unreadable`
+# (HOME unset, malformed file, unknown schema_version, an invalid entry) ⇒ PARK: profile_unreadable;
+# `merge: never` ⇒ PARK: merge_disabled_by_profile. `required_reviews: N` adds to condition 3;
+# `trust_unprotected: true` covers condition 4 exactly as the ctx flag does (condition 4 ONLY). An
+# absent file or repo entry reads ask / 0 / false, so the gate behaves as it did before the profile.
 #
 # Self-resolution per condition (all fail CLOSED — any read failure ⇒ PARK):
 #   cond 2  `gh pr view <url> --json headRefOid,baseRefName,statusCheckRollup` (this combined
@@ -562,6 +570,9 @@ _ge_protection_class() {
 # evaluated before classify-risk.sh): base_branch_unresolved, base_branch_mismatch.
 # New reason added by ready-sha-missing-not-head-sha-moved (cond 2, checked before the head
 # comparison): ready_sha_missing (an absent / null / "" ctx `ready_sha` — no head moved).
+# New reasons added by the automation profile: profile_unreadable, merge_disabled_by_profile
+# (before cond 1), required_reviews_unmet <have>/<N> and reviews_unreadable (cond 3, after the
+# thread check; read only when the profile's required_reviews > 0).
 gate_eval() {
   local url="$1" ctx="$2"
   shift 2 2>/dev/null || true
@@ -584,11 +595,39 @@ gate_eval() {
   local _ge_k
   for _ge_k in high_risk risk_reasons head_sha base review_decision \
                unresolved_human_thread protection_enforceable checks_green rubric_satisfied \
-               rules_gate rules_ok rules_check; do
+               rules_gate rules_ok rules_check required_reviews; do
     if "$JQ" -e --arg k "$_ge_k" 'has($k)' "$ctx" >/dev/null 2>&1; then
       echo "PARK: ctx_carries_gate_owned_key"; return 0
     fi
   done
+
+  # THE REPO'S AUTOMATION PROFILE — read by the gate ITSELF, keyed by the PR URL's owner/repo, through
+  # the sibling automation-profile.sh (the one parser of ~/.claude/loomwright/automation.json; never
+  # PATH, never a ctx input). Fail CLOSED: sibling absent, non-zero exit, a line that is not the four
+  # documented words, or `unreadable` ⇒ PARK: profile_unreadable. `merge: never` ⇒ PARK:
+  # merge_disabled_by_profile (the profile is the ceiling for --auto-merge and --merge-parked alike).
+  # An absent file or an absent repo entry reads the defaults (ask, 0, false) — the gate as before.
+  local prof_parts prof_owner prof_repo prof_num prof_line prof_state="" prof_merge="" prof_reviews="" prof_trust="" prof_bin
+  prof_parts="$(_ge_pr_parts "$url")"
+  IFS=$'\t' read -r prof_owner prof_repo prof_num <<GEPROF
+$prof_parts
+GEPROF
+  prof_bin="$(dirname "$0")/automation-profile.sh"
+  prof_line=""
+  if [ -r "$prof_bin" ] && [ -n "$prof_owner" ] && [ -n "$prof_repo" ]; then
+    prof_line="$(bash "$prof_bin" gate-read --repo "$prof_owner/$prof_repo" </dev/null 2>/dev/null)" || prof_line=""
+  fi
+  read -r prof_state prof_merge prof_reviews prof_trust <<GEPROFL
+$prof_line
+GEPROFL
+  case "$prof_state|$prof_merge|$prof_trust" in
+    ok\|never\|true|ok\|never\|false|ok\|ask\|true|ok\|ask\|false|ok\|auto\|true|ok\|auto\|false) : ;;
+    *) echo "PARK: profile_unreadable"; return 0 ;;
+  esac
+  case "$prof_reviews" in ''|*[!0-9]*) echo "PARK: profile_unreadable"; return 0 ;; esac
+  if [ "$prof_merge" = "never" ]; then
+    echo "PARK: merge_disabled_by_profile"; return 0
+  fi
 
   # NB: a bash function definition is always global — there is no `local` function
   # scoping — so J() lives until gate_eval returns and the next call redefines it;
@@ -751,6 +790,34 @@ GEPARTS
     echo "PARK: unresolved_human_thread"; return 0
   fi
 
+  # Condition 3, profile part — `required_reviews: N` (N > 0 only; 0 reads nothing). At the LIVE head
+  # cond 2 confirmed: at least N distinct accounts, neither the PR's author nor a Bot, whose LATEST
+  # APPROVED / CHANGES_REQUESTED / DISMISSED review is APPROVED on that exact commit. It only ADDS a
+  # requirement: reviewDecision above and protection below still apply. Fail CLOSED: an unreadable PR
+  # author or review list (every page, `--paginate`, slurped) ⇒ PARK: reviews_unreadable.
+  if [ "$prof_reviews" -gt 0 ]; then
+    local rq_pull rq_rc=0 rq_author rq_rev rq_rev_rc=0 rq_have
+    rq_pull="$("$GH" api "repos/$owner/$repo/pulls/$number" 2>/dev/null)" || rq_rc=$?
+    rq_author=""
+    [ "$rq_rc" -eq 0 ] && rq_author="$(printf '%s' "$rq_pull" | "$JQ" -r 'if type == "object" and (.user.login | type) == "string" then .user.login else empty end' 2>/dev/null)"
+    rq_rev="$("$GH" api "repos/$owner/$repo/pulls/$number/reviews?per_page=100" --paginate 2>/dev/null)" || rq_rev_rc=$?
+    rq_have=""
+    if [ -n "$rq_author" ] && [ "$rq_rev_rc" -eq 0 ]; then
+      rq_have="$(printf '%s' "$rq_rev" | "$JQ" -s -r --arg a "$rq_author" --arg h "$live_head" '
+        if length > 0 and all(.[]; type == "array") then
+          [ add[]
+            | select((.user.login | type) == "string" and .user.login != $a and (.user.type // "") != "Bot")
+            | select(.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED") ]
+          | group_by(.user.login) | map(sort_by(.submitted_at // "") | last)
+          | map(select(.state == "APPROVED" and .commit_id == $h)) | length
+        else empty end' 2>/dev/null)"
+    fi
+    case "$rq_have" in ''|*[!0-9]*) echo "PARK: reviews_unreadable"; return 0 ;; esac
+    if [ "$rq_have" -lt "$prof_reviews" ]; then
+      echo "PARK: required_reviews_unmet $rq_have/$prof_reviews"; return 0
+    fi
+  fi
+
   # Condition 4 — enforceable branch protection OR --trust-unprotected. A 404
   # (matched by gh's `(HTTP 404)` status token) or GitHub's paid-plan 403 means
   # nothing is enforced (false); ANY OTHER error is unreadable ⇒ PARK (never
@@ -793,7 +860,9 @@ GEPARTS
                 [ -n "$required_contexts_json" ] || { echo "PARK: protection_unreadable"; return 0; } ;;
   esac
   if [ "${RSR_REVIEWS:-0}" -ge 1 ] 2>/dev/null; then protection_enforceable="true"; fi
+  # The operator flag (ctx) OR the repo's profile `trust_unprotected: true` — condition 4 ONLY.
   local trust; trust="$(J '.trust_unprotected')"
+  [ "$prof_trust" = "true" ] && trust="true"
   if [ "$protection_enforceable" != "true" ] && [ "$trust" != "true" ]; then
     echo "PARK: unprotected_branch"; return 0
   fi

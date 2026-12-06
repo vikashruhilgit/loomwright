@@ -267,6 +267,28 @@ mp_ac14() {
 mp_refused() {
   [ "$MP_RC" = 2 ] && [ -z "$MP_OUT" ] && grep -qF -- "$2" <<<"$MP_ERR" && [ "$(snapshot)" = "$MP_SNAP" ] && [ "$(mp_n '^lock ')" = 0 ] || { mp_fail "$1: not refused with nothing written"; return 1; }
 }
+mp_prof() { # PROF: the repo's automation profile (the REAL reader, a symlink beside the driver) under the case's HOME
+  local drv pf; drv="$(mp_spy "$1")" || { LEG_MSG="spy"; return 1; }
+  mp_new || { LEG_MSG="scratch"; return 1; }
+  pf="$CASE_HOME/.claude/loomwright/automation.json"; mkdir -p "${pf%/*}"
+  printf '{"schema_version":1,"repos":{"vikashruhilgit/loomwright":{"merge":"never"}}}\n' > "$pf"
+  MP_SNAP="$(snapshot)"; mp_call "$drv"
+  mp_refused "merge: never" "merge_disabled_by_profile — the automation profile of vikashruhilgit/loomwright reads merge: never" || return 1
+  [ "$(mp_n '^helper ')" = 0 ] || { mp_fail "merge: never still called a helper"; return 1; }
+  # merge: ask is the owner's launch of --merge-parked as the answer: the gate runs, as with no profile
+  mp_new || { LEG_MSG="scratch"; return 1; }
+  pf="$CASE_HOME/.claude/loomwright/automation.json"; mkdir -p "${pf%/*}"
+  printf '{"schema_version":1,"repos":{"vikashruhilgit/loomwright":{"merge":"ask"}}}\n' > "$pf"
+  mp_call "$drv"
+  [ "$MP_RC" = 0 ] && [ "$(mp_n '^helper gate-eval')" = 1 ] && mp_j --arg m "$MP_MSG_GATE" '.step == "awaiting-go" and .message == $m' \
+    || { mp_fail "merge: ask did not go through gate-eval"; return 1; }
+  # another repo's never does not touch this one
+  mp_new || { LEG_MSG="scratch"; return 1; }
+  pf="$CASE_HOME/.claude/loomwright/automation.json"; mkdir -p "${pf%/*}"
+  printf '{"schema_version":1,"repos":{"someone/else":{"merge":"never"}}}\n' > "$pf"
+  mp_call "$drv"
+  [ "$MP_RC" = 0 ] && [ "$(mp_n '^helper gate-eval')" = 1 ] || { mp_fail "another repo's never refused this one"; return 1; }
+}
 mp_ac16() {
   local drv s; drv="$(mp_spy "$1")" || { LEG_MSG="spy"; return 1; }
   for s in escalated ready_for_release running done ESCALATED-drain; do
@@ -368,6 +390,7 @@ for mp_leg in "AC1:mp_ac1:MERGE ⇒ gate-eval once, closeout once WITH its trail
   "AC14:mp_ac14:--resume --auto-merge on the parked open PR names --merge-parked, keeps no flag_mode; plain --resume unchanged" \
   "AC16:mp_ac16:## Current not awaiting_merge after READY ⇒ refused by status, nothing written" \
   "AC17:mp_ac17:a lane / a --parallel parent ⇒ refused by name, nothing written" \
+  "PROF:mp_prof:the repo's automation profile: merge: never ⇒ merge_disabled_by_profile, exit 2, nothing written, no helper; merge: ask and another repo's never ⇒ through gate-eval" \
   "AC18:mp_ac18:MERGED at entry ⇒ closeout with no gate; CLOSED ⇒ RECONCILE's report, never checked off" \
   "LEFT:mp_left:a closeout leftover kept ⇒ the entry's own tail (awaiting_go)" \
   "HOST:mp_host:LOOMWRIGHT_HOST_STATE_DIR set ⇒ nothing written under it; the run file and sidecar under the automate dir" \

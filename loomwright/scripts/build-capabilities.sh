@@ -578,11 +578,73 @@ jq -S --slurpfile audit "$tmpd/audit.json" --slurpfile hostrows "$tmpd/host-rows
   | sort_by(.event, (.matcher // ""), ._g, ._l) | map(del(._g, ._l))' "$HOOKS" > "$tmpd/hooks.json" \
   || { echo "build-capabilities: hooks.json did not parse" >&2; exit 1; }
 
+# ---------------------------------------------------------------------------------------------------
+# reports[] / actions[] — what a host may call: docs/host-surfaces.json, validated here (fail CLOSED:
+# any violation exits 1 with ONE line naming the entry). A report is a read-only script printing JSON;
+# an action is a guarded write a host starts only from an owner route. Rules (CAPABILITIES_CONTRACT.md):
+# names unique; a script is `scripts/<file>` that exists; args are strings; each `<x>` placeholder in an
+# action's args is `ids` or one of its needs_input, and each needs_input appears as `<x>`; an action's
+# report names a declared report; effect is read|local-write|outward; no arg is a merge word, so no
+# declared action can reach the merge gate (`gh pr merge --squash` keeps its ONE executor). Unknown keys
+# fail. Output entries carry every field (absent ⇒ its default), sorted by name.
+# ---------------------------------------------------------------------------------------------------
+SURF="$ROOT/docs/host-surfaces.json"
+[ -f "$SURF" ] || { echo "build-capabilities: docs/host-surfaces.json is missing" >&2; exit 1; }
+surf_err="$(jq -r '
+  def strs: type == "array" and all(.[]; type == "string");
+  def intnull: . == null or (type == "number" and floor == . and . >= 0);
+  def script_ok: type == "string" and test("^scripts/[A-Za-z0-9._-]+$");
+  ["--merge-parked", "--auto-merge", "auto-merge", "--trust-unprotected", "gate-eval"] as $merge
+  | if type != "object" or ((.reports | type) != "array") or ((.actions | type) != "array") then "host-surfaces.json: needs object with reports[] and actions[] arrays"
+    elif (keys - ["_comment", "reports", "actions"]) != [] then "host-surfaces.json: unknown top-level key(s) \((keys - ["_comment", "reports", "actions"]) | join(","))"
+    else
+      ([.reports[] | .name] ) as $rn
+      | [ (.reports | to_entries[] | .key as $i | .value as $r
+          | if ($r | type) != "object" then "reports[\($i)]: not an object"
+            elif (($r | keys) - ["name", "script", "args", "schema_version", "typical_seconds", "host_mode_safe", "scope"]) != [] then "reports[\($i)]: unknown key(s)"
+            elif ($r.name | type) != "string" or ($r.name | test("^[a-z0-9][a-z0-9-]*$") | not) then "reports[\($i)].name: must match ^[a-z0-9][a-z0-9-]*$"
+            elif ($r.script | script_ok | not) then "reports[\($i)] \($r.name): script must be scripts/<file>"
+            elif (($r.args // []) | strs | not) then "reports[\($i)] \($r.name): args must be strings"
+            elif ($r.schema_version | intnull | not) or ($r.typical_seconds | intnull | not) then "reports[\($i)] \($r.name): schema_version / typical_seconds must be a non-negative integer"
+            elif ($r.host_mode_safe != null and ($r.host_mode_safe | type) != "boolean" and $r.host_mode_safe != "unknown") then "reports[\($i)] \($r.name): host_mode_safe must be boolean or \"unknown\""
+            elif ($r.scope != null and ($r.scope | type) != "string") then "reports[\($i)] \($r.name): scope must be a string"
+            else empty end),
+          (.actions | to_entries[] | .key as $i | .value as $a
+          | if ($a | type) != "object" then "actions[\($i)]: not an object"
+            elif (($a | keys) - ["name", "report", "script", "args", "effect", "manual_only", "never_from_host", "needs_input", "refuses"]) != [] then "actions[\($i)]: unknown key(s)"
+            elif ($a.name | type) != "string" or ($a.name | test("^[a-z0-9][a-z0-9-]*$") | not) then "actions[\($i)].name: must match ^[a-z0-9][a-z0-9-]*$"
+            elif ($a.script | script_ok | not) then "actions[\($i)] \($a.name): script must be scripts/<file>"
+            elif (($a.args // []) | strs | not) then "actions[\($i)] \($a.name): args must be strings"
+            elif ($a.report != null and (($rn | index($a.report)) == null)) then "actions[\($i)] \($a.name): report \($a.report) is not a declared report"
+            elif (["read", "local-write", "outward"] | index($a.effect)) == null then "actions[\($i)] \($a.name): effect must be read|local-write|outward"
+            elif ($a.manual_only | type) != "boolean" or ($a.never_from_host | type) != "boolean" then "actions[\($i)] \($a.name): manual_only / never_from_host must be booleans"
+            elif (($a.needs_input // []) | strs | not) or any(($a.needs_input // [])[]; test("^[a-z][a-z0-9_]*$") | not) then "actions[\($i)] \($a.name): needs_input must be lowercase names"
+            elif any(($a.args // [])[] | (., (split("=")[])); . as $w | $merge | index($w)) then "actions[\($i)] \($a.name): an arg is a merge word — no declared action may reach the merge gate"
+            elif any(($a.args // [])[] | select(test("^<[^<>]+>$")) | ltrimstr("<") | rtrimstr(">"); . as $p | $p != "ids" and (any(($a.needs_input // [])[]; . == $p) | not)) then "actions[\($i)] \($a.name): a <placeholder> in args is neither ids nor a needs_input"
+            elif any(($a.needs_input // [])[]; . as $n | (($a.args // []) | index("<" + $n + ">")) == null) then "actions[\($i)] \($a.name): a needs_input never appears as <name> in args"
+            elif ($a.refuses != null and ($a.refuses | type) != "string") then "actions[\($i)] \($a.name): refuses must be a string"
+            else empty end),
+          (($rn | group_by(.) | map(select(length > 1) | .[0])) as $d | if ($d | length) > 0 then "reports: duplicate name(s) \($d | join(","))" else empty end),
+          ([.actions[].name] | group_by(.) | map(select(length > 1) | .[0]) as $d | if ($d | length) > 0 then "actions: duplicate name(s) \($d | join(","))" else empty end)
+        ] | first // empty
+    end' "$SURF" 2>/dev/null)" || { echo "build-capabilities: docs/host-surfaces.json did not parse" >&2; exit 1; }
+[ -z "$surf_err" ] || { echo "build-capabilities: $surf_err" >&2; exit 1; }
+for surf_script in $(jq -r '[.reports[].script, .actions[].script] | unique | .[]' "$SURF"); do
+  [ -f "$ROOT/$surf_script" ] || { echo "build-capabilities: docs/host-surfaces.json names $surf_script, which does not exist" >&2; exit 1; }
+done
+jq -S '{reports: ([.reports[] | {name, script, args: (.args // []), schema_version: (.schema_version // null),
+                     typical_seconds: (.typical_seconds // null),
+                     host_mode_safe: (if has("host_mode_safe") then .host_mode_safe else "unknown" end),
+                     scope: (.scope // null)}] | sort_by(.name)),
+         actions: ([.actions[] | {name, report: (.report // null), script, args: (.args // []), effect,
+                     manual_only, never_from_host, needs_input: (.needs_input // []), refuses: (.refuses // null)}] | sort_by(.name))}' \
+  "$SURF" > "$tmpd/surfaces.json" || { echo "build-capabilities: host-surfaces assembly failed" >&2; exit 1; }
+
 jq -n -S \
   --argjson v "$CONTRACT_SCHEMA_VERSION" --arg pn "$PLUGIN_NAME" --arg pv "$PLUGIN_VERSION" \
   --slurpfile agents "$tmpd/agents.json" --slurpfile commands "$tmpd/commands.json" \
   --slurpfile skills "$tmpd/skills.json" --slurpfile schemas "$tmpd/schemas.json" \
-  --slurpfile hooks "$tmpd/hooks.json" \
+  --slurpfile hooks "$tmpd/hooks.json" --slurpfile surf "$tmpd/surfaces.json" \
   --arg hsenv "$HOST_VAR" --arg hssd "$HOST_STATE_VAR" --arg hseff "$HOST_EFFECT" '
   {contract_schema_version: $v,
    generated_by: "loomwright/scripts/build-capabilities.sh",
@@ -590,6 +652,7 @@ jq -n -S \
    plugin_version: $pv,
    agents: $agents[0], commands: $commands[0], skills: $skills[0],
    result_schemas: $schemas[0], hooks: $hooks[0],
+   reports: $surf[0].reports, actions: $surf[0].actions,
    host_switch: {env: $hsenv, state_dir_env: $hssd, effect: $hseff}}' > "$tmpd/capabilities.json" || { echo "build-capabilities: assembly failed" >&2; exit 1; }
 
 if [ "$CHECK" -eq 1 ]; then

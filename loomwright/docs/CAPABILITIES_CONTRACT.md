@@ -27,6 +27,8 @@ Counts are not restated here: read them from `capabilities.json` itself (or from
 | `result_schemas[]` | array | One entry per schema section of `docs/RESULT_SCHEMAS.md`, sorted by `name`. |
 | `hooks[]` | array | One entry per leaf of `hooks/hooks.json` (see sort key below). |
 | `host_switch` | object | How a host switches on host mode, and what that does (see `host_switch` below). |
+| `reports[]` | array | Read-only scripts a host may run, each printing JSON, sorted by `name` (see `reports[]` below). |
+| `actions[]` | array | Guarded write scripts a host may start only from an owner route, sorted by `name` (see `actions[]` below). |
 
 ### `host_switch`
 
@@ -106,10 +108,60 @@ A set with no documented rule gets `result_block: null` (never a guess); `result
 
 **Honest limit:** the audit is a hand audit recorded in the generator. The staleness gate re-runs the generator; it does not re-read the scripts, so a script that starts writing a new file without its audit entry being updated is not caught mechanically. Review the audit entry whenever a hook script's write paths change.
 
+### `reports[]` and `actions[]`
+
+**Source:** `docs/host-surfaces.json`, hand-written and validated by the generator. A violation fails generation with one `build-capabilities: …` line, so nothing invalid is published. The field names follow Loomwright Studio's contract-v2 reader, which already parses them.
+
+**Rules:**
+- Names are unique.
+- A `script` is `scripts/<file>` and must exist.
+- Every `<name>` placeholder in an action's `args` is `ids` or one of its `needs_input`, and every `needs_input` appears as `<name>`.
+- An action's `report` names a declared report.
+- No action arg is a merge word: `--merge-parked`, `--auto-merge`, `auto-merge`, `--trust-unprotected` or `gate-eval`, also when it follows a `=`. So no declared action can reach the merge gate, and `gh pr merge --squash` keeps its one executor.
+- Unknown keys fail.
+
+Each published entry carries every field, with its default when the registry leaves it out.
+
+`reports[]`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | The report's id. |
+| `script` | string | Install-relative script path. |
+| `args` | string[] | Its arguments (default `[]`). |
+| `schema_version` | int \| null | The version of the JSON it prints; `null` when not recorded. |
+| `typical_seconds` | int \| null | How long a run usually takes. |
+| `host_mode_safe` | bool \| `"unknown"` | Whether it may run with the host switch on (default `"unknown"`). |
+| `scope` | string \| null | What it reports on, for example `machine` or `checkout`. |
+
+`actions[]`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | The action's id. |
+| `report` | string \| null | The report whose rows (or subject) it acts on. |
+| `script` | string | Install-relative script path. |
+| `args` | string[] | A template: `<ids>` is the picked row ids, any other `<name>` is the `needs_input` field of that name, and every other word is passed as written. |
+| `effect` | `read` \| `local-write` \| `outward` | What it changes. |
+| `manual_only` | bool | Only the owner may start it. |
+| `never_from_host` | bool | It must not run with the host switch on. |
+| `needs_input` | string[] | The input fields the owner fills. |
+| `refuses` | string \| null | One line: what it refuses to do. |
+
+**The automation profile** (`docs/AUTOMATION_PROFILE.md`) is the first surface published this way:
+- the report `automation-profile`, which prints every repo's profile and change log;
+- the action `automation-profile-set`, which writes one key through the one writer, with `--by studio` fixed in its args so a host's change is always logged as Studio's.
+
+The other reports and `janitor-act` are the entries Studio previously pinned by hand for 18.3.0–18.7.1. They are carried over unchanged, so declaring the sections hides nothing a host already used.
+
+**Honest limits:**
+- The generator cannot prove that a report only reads, or that an action's `effect` is true. Both are the registry author's claim, reviewed with the script.
+- A host must still refuse to run an action outside an owner route.
+
 ## Compatibility policy
 
 - **Adding** a field, or adding entries to a list, is **non-breaking**: `contract_schema_version` stays the same.
-- Filling `host_switch` (published as `null` before, reserved for this) and adding `hooks[].host_mode` are both **additive** under this rule, so `contract_schema_version` stays `1`.
+- Filling `host_switch` (published as `null` before, reserved for this) and adding `hooks[].host_mode` are both **additive** under this rule, so `contract_schema_version` stays `1`. So are `reports[]` and `actions[]`.
 - **Removing or renaming** a field, or **changing the meaning** of a field or of an existing value (including the result-schema name normalization above), bumps `contract_schema_version`.
 - **Hosts must ignore fields they do not know**, and must not assume a list's length is fixed between releases.
 - `plugin_version` changes every release and says nothing about contract compatibility; branch on `contract_schema_version`.

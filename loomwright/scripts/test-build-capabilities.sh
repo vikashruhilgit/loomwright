@@ -56,8 +56,9 @@ q() { local e="$1"; shift; jq -r "$@" "$e" "$tmp/a.json"; }
 fixture_copy() {
   mkdir -p "$1/docs" "$1/scripts"
   cp -R "$PLUGIN/.claude-plugin" "$PLUGIN/agents" "$PLUGIN/commands" "$PLUGIN/skills" "$PLUGIN/hooks" "$1/"
-  cp "$PLUGIN/docs/RESULT_SCHEMAS.md" "$PLUGIN/docs/HOOKS.md" "$1/docs/"
+  cp "$PLUGIN/docs/RESULT_SCHEMAS.md" "$PLUGIN/docs/HOOKS.md" "$PLUGIN/docs/host-surfaces.json" "$1/docs/"
   cp -R "$PLUGIN/docs/result-schemas" "$1/docs/"
+  for s in $(jq -r '[.reports[].script, .actions[].script] | unique | .[]' "$PLUGIN/docs/host-surfaces.json"); do cp "$PLUGIN/$s" "$1/$s"; done
   cp "$COMMITTED" "$1/capabilities.json"
 }
 
@@ -471,6 +472,45 @@ else no "(O) differing --out FILE: rc=$rc lines=$lines err=$(cat "$tmp/o.err")";
 bash "$SUT" --check --out "$tmp/o-absent.json" 2>/dev/null; rc=$?
 if [ "$rc" -eq 1 ] && [ ! -e "$tmp/o-absent.json" ]; then ok "(O) --check --out of an absent FILE exits 1 and creates nothing"
 else no "(O) absent --out FILE: rc=$rc or the file was created"; fi
+
+# (HS) host surfaces: reports[] / actions[] from docs/host-surfaces.json. The two entries Loomwright Studio
+# pins (its lq7) are pinned here field by field; every validation rule fails CLOSED on a fixture mutant.
+if [ "$(q '.reports[] | select(.name == "automation-profile") | [.script, (.args | join(" ")), .schema_version, .typical_seconds, .host_mode_safe, .scope] | map(tostring) | join("|")')" \
+     = "scripts/automation-profile.sh|report --json|1|1|true|machine" ]; then ok "(HS) report automation-profile pinned (script, args, schema_version 1, host_mode_safe, scope machine)"
+else no "(HS) report automation-profile: $(q '.reports[] | select(.name == "automation-profile")' -c)"; fi
+if [ "$(q '.actions[] | select(.name == "automation-profile-set") | [.report, .script, (.args | join(" ")), .effect, .manual_only, .never_from_host, (.needs_input | join(",")), (.refuses != null)] | map(tostring) | join("|")')" \
+     = "automation-profile|scripts/automation-profile.sh|set --repo <repo> --key <key> --value <value> --by studio|local-write|true|false|repo,key,value|true" ]; then
+  ok "(HS) action automation-profile-set pinned (args template with --by studio fixed, local-write, manual_only, needs_input repo/key/value)"
+else no "(HS) action automation-profile-set: $(q '.actions[] | select(.name == "automation-profile-set")' -c)"; fi
+if [ "$(q '[.reports[].name] | join(",")')" = "automation-profile,backlog,curation-status,feature-scorecard,janitor,loop-evidence,machine-load" ] \
+   && [ "$(q '[.actions[].name] | join(",")')" = "automation-profile-set,janitor-act" ] \
+   && [ "$(q '[.reports[] | keys | join(",")] | unique | join(";")')" = "args,host_mode_safe,name,schema_version,scope,script,typical_seconds" ] \
+   && [ "$(q '[.actions[] | keys | join(",")] | unique | join(";")')" = "args,effect,manual_only,name,needs_input,never_from_host,refuses,report,script" ]; then
+  ok "(HS) reports[] / actions[] sorted by name, every entry carries every field"
+else no "(HS) reports/actions shape: $(q '[.reports[].name, .actions[].name] | join(",")')"; fi
+if [ "$(q '.contract_schema_version')" = 1 ]; then ok "(HS) contract_schema_version stays 1 (reports / actions are additive)"; else no "(HS) contract_schema_version changed"; fi
+hs_fail() {  # hs_fail <label> <jq edit of host-surfaces.json> <expected stderr fragment>
+  rm -rf "$tmp/hs"; fixture_copy "$tmp/hs"
+  jq "$2" "$PLUGIN/docs/host-surfaces.json" > "$tmp/hs/docs/host-surfaces.json" || { no "(HS) $1: jq edit failed"; return; }
+  if cmp -s "$PLUGIN/docs/host-surfaces.json" "$tmp/hs/docs/host-surfaces.json"; then no "(HS) $1: mutant identical to the real registry"; return; fi
+  bash "$SUT" --root "$tmp/hs" --out "$tmp/hs.json" 2>"$tmp/hs.err" >/dev/null; local rc=$?
+  if [ "$rc" -eq 1 ] && [ "$(wc -l < "$tmp/hs.err" | tr -d ' ')" = 1 ] && grep -qF -- "$3" "$tmp/hs.err"; then ok "(HS) fail-closed: $1"
+  else no "(HS) $1: rc=$rc err=$(cat "$tmp/hs.err")"; fi
+}
+hs_fail "an action arg that is a merge word" '(.actions[] | select(.name == "janitor-act") | .args) += ["--merge-parked"]' "merge word"
+hs_fail "a merge word after = in an arg" '(.actions[] | select(.name == "janitor-act") | .args) += ["x=gate-eval"]' "merge word"
+hs_fail "a <placeholder> that is not a needs_input" '(.actions[] | select(.name == "automation-profile-set") | .needs_input) = ["repo","key"]' "neither ids nor a needs_input"
+hs_fail "a needs_input missing from args" '(.actions[] | select(.name == "janitor-act") | .needs_input) = ["why"]' "never appears as <name>"
+hs_fail "an action naming an undeclared report" '(.actions[] | select(.name == "janitor-act") | .report) = "nope"' "is not a declared report"
+hs_fail "an effect outside read|local-write|outward" '(.actions[] | select(.name == "janitor-act") | .effect) = "network"' "effect must be"
+hs_fail "an unknown key on a report" '(.reports[0].secret) = 1' "unknown key"
+hs_fail "a duplicate report name" '.reports += [.reports[0]]' "duplicate name"
+hs_fail "a script outside scripts/" '(.reports[0].script) = "../evil.sh"' "script must be scripts/<file>"
+hs_fail "a script that does not exist" '(.reports[0].script) = "scripts/nope.sh"' "does not exist"
+hs_fail "manual_only not a boolean" '(.actions[0].manual_only) = "yes"' "must be booleans"
+rm -rf "$tmp/hs"; fixture_copy "$tmp/hs"; rm "$tmp/hs/docs/host-surfaces.json"
+bash "$SUT" --root "$tmp/hs" --out "$tmp/hs.json" 2>"$tmp/hs.err" >/dev/null; rc=$?
+if [ "$rc" -eq 1 ] && grep -qF 'host-surfaces.json is missing' "$tmp/hs.err"; then ok "(HS) fail-closed: the registry file missing"; else no "(HS) missing registry: rc=$rc"; fi
 
 # (Z)
 bash "$SUT" --bogus >/dev/null 2>&1; rc=$?

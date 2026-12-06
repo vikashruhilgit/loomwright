@@ -1,4 +1,46 @@
 {
+  "actions": [
+    {
+      "args": [
+        "set",
+        "--repo",
+        "<repo>",
+        "--key",
+        "<key>",
+        "--value",
+        "<value>",
+        "--by",
+        "studio"
+      ],
+      "effect": "local-write",
+      "manual_only": true,
+      "name": "automation-profile-set",
+      "needs_input": [
+        "repo",
+        "key",
+        "value"
+      ],
+      "never_from_host": false,
+      "refuses": "an unknown key or value, a repo that is not owner/repo, merge=auto until all-checks-green (#700) lands, an unreadable profile, a held lock; writes only ~/.claude/loomwright/, logs every change, never merges",
+      "report": "automation-profile",
+      "script": "scripts/automation-profile.sh"
+    },
+    {
+      "args": [
+        "act",
+        "--confirm",
+        "<ids>"
+      ],
+      "effect": "local-write",
+      "manual_only": true,
+      "name": "janitor-act",
+      "needs_input": [],
+      "never_from_host": false,
+      "refuses": "acts only on the picked row ids; never merges or pushes",
+      "report": "janitor",
+      "script": "scripts/janitor-report.sh"
+    }
+  ],
   "agents": [
     {
       "model": "inherit",
@@ -1052,6 +1094,88 @@
   },
   "plugin_name": "loomwright",
   "plugin_version": "18.10.0",
+  "reports": [
+    {
+      "args": [
+        "report",
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "automation-profile",
+      "schema_version": 1,
+      "scope": "machine",
+      "script": "scripts/automation-profile.sh",
+      "typical_seconds": 1
+    },
+    {
+      "args": [
+        "backlog",
+        "--json"
+      ],
+      "host_mode_safe": "unknown",
+      "name": "backlog",
+      "schema_version": null,
+      "scope": null,
+      "script": "scripts/automate-helpers.sh",
+      "typical_seconds": null
+    },
+    {
+      "args": [
+        "status",
+        "--json"
+      ],
+      "host_mode_safe": "unknown",
+      "name": "curation-status",
+      "schema_version": null,
+      "scope": null,
+      "script": "scripts/curation-status.sh",
+      "typical_seconds": null
+    },
+    {
+      "args": [
+        "--json"
+      ],
+      "host_mode_safe": "unknown",
+      "name": "feature-scorecard",
+      "schema_version": null,
+      "scope": null,
+      "script": "scripts/build-feature-scorecard.sh",
+      "typical_seconds": null
+    },
+    {
+      "args": [
+        "--json"
+      ],
+      "host_mode_safe": "unknown",
+      "name": "janitor",
+      "schema_version": null,
+      "scope": null,
+      "script": "scripts/janitor-report.sh",
+      "typical_seconds": null
+    },
+    {
+      "args": [
+        "--jsonl"
+      ],
+      "host_mode_safe": "unknown",
+      "name": "loop-evidence",
+      "schema_version": null,
+      "scope": null,
+      "script": "scripts/build-loop-evidence.sh",
+      "typical_seconds": null
+    },
+    {
+      "args": [
+        "--json"
+      ],
+      "host_mode_safe": "unknown",
+      "name": "machine-load",
+      "schema_version": null,
+      "scope": null,
+      "script": "scripts/machine-load.sh",
+      "typical_seconds": null
+    }
+  ],
   "result_schemas": [
     {
       "name": "AUTOMATE_RUN",

@@ -328,6 +328,19 @@ if [ "${1:-}" = "api" ] && [ "${2:-}" = "--method" ] && case "${4:-}" in */rules
   if [ -f "$GH_STUB_DIR/rulesets.json" ]; then cat "$GH_STUB_DIR/rulesets.json"; else echo '[]'; fi
   exit 0
 fi
+#   api repos/.../pulls/<n>/reviews?… [--paginate]  -> cat reviews.json (default `[]`); reviews-fail exits 1
+#   api repos/.../pulls/<n>                          -> cat pull.json (default author `author`); pull-fail exits 1
+if [ "${1:-}" = "api" ] && case "${2:-}" in repos/*/pulls/*/reviews*) true ;; *) false ;; esac; then
+  echo "${2:-}" >> "$GH_STUB_DIR/reviews.log"
+  if [ -f "$GH_STUB_DIR/reviews-fail" ]; then echo "gh: Internal Server Error (HTTP 500)" >&2; exit 1; fi
+  if [ -f "$GH_STUB_DIR/reviews.json" ]; then cat "$GH_STUB_DIR/reviews.json"; else echo '[]'; fi
+  exit 0
+fi
+if [ "${1:-}" = "api" ] && case "${2:-}" in repos/*/pulls/*/*) false ;; repos/*/pulls/*) true ;; *) false ;; esac; then
+  if [ -f "$GH_STUB_DIR/pull-fail" ]; then echo "gh: Internal Server Error (HTTP 500)" >&2; exit 1; fi
+  if [ -f "$GH_STUB_DIR/pull.json" ]; then cat "$GH_STUB_DIR/pull.json"; else echo '{"user":{"login":"author","type":"User"}}'; fi
+  exit 0
+fi
 if [ "${1:-}" = "api" ]; then
   if [ -f "$GH_STUB_DIR/protection-404" ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
   if [ -f "$GH_STUB_DIR/protection-fail" ]; then echo "gh: Internal Server Error (HTTP 500)" >&2; exit 1; fi
@@ -360,8 +373,8 @@ bash "$HERE/fixtures/automate-loop-split/assemble.sh" "$HERE/../docs/result-sche
 # an empty operand on every bash; 20-standalone-guard's SG3 pins it.
 cd() { if [ "$#" -ge 1 ] && [ -z "$1" ]; then echo "cd: empty directory operand (a fixture path is unset)" >&2; return 1; fi; builtin cd "$@"; }
 TAH_D="$HERE/test-automate-helpers.d"
-TAH_PARTS="01-config 02-runfile 03-intake 04-resume 05-gate-eval-harness 05-gate-eval 06-gate-eval-tail 07-rules-gate 08-learning-emit 09-brief-repair 10-reconcile-status 11-ceiling 12-meta 13-plan-waves 14-escalation 15-lane-seams 16-queue-gates 17-right-size 18-backlog 19-followup 20-standalone-guard"
-TAH_PREREQ="05-gate-eval:05-gate-eval-harness 06-gate-eval-tail:05-gate-eval-harness 07-rules-gate:05-gate-eval-harness"
+TAH_PARTS="01-config 02-runfile 03-intake 04-resume 05-gate-eval-harness 05-gate-eval 06-gate-eval-tail 06b-gate-profile 07-rules-gate 08-learning-emit 09-brief-repair 10-reconcile-status 11-ceiling 12-meta 13-plan-waves 14-escalation 15-lane-seams 16-queue-gates 17-right-size 18-backlog 19-followup 20-standalone-guard"
+TAH_PREREQ="05-gate-eval:05-gate-eval-harness 06-gate-eval-tail:05-gate-eval-harness 06b-gate-profile:05-gate-eval-harness 07-rules-gate:05-gate-eval-harness"
 tah_prereq() { local e; for e in $TAH_PREREQ; do [ "${e%%:*}" = "$1" ] && echo "${e#*:}"; done; }
 # A part that does not parse would make `.` fail, skip every leg in it and leave the suite green, which
 # the one-file base could not do. So a part must also pass `-n` before anything is sourced, under the
@@ -438,6 +451,7 @@ fi
 fi
 # <<< runner-only
 tah_run 06-gate-eval-tail && . "$TAH_D/06-gate-eval-tail.sh"
+tah_run 06b-gate-profile && . "$TAH_D/06b-gate-profile.sh"
 tah_run 07-rules-gate && . "$TAH_D/07-rules-gate.sh"
 tah_run 08-learning-emit && . "$TAH_D/08-learning-emit.sh"
 tah_run 09-brief-repair && . "$TAH_D/09-brief-repair.sh"
@@ -460,7 +474,9 @@ if [ -n "$TAH_ONLY" ]; then rm -rf "$SPLIT_D"; fi
 # the env of the driver's child call (automate-next-step.sh), never through an edit here: its body, from
 # `gate_eval() {` to its closing `}` at column 0, against a pinned cksum. A deliberate gate change re-pins this hash
 # in the same change (and says why); a claim change never needs to.
-GE_BODY_CKSUM="4048618512 37047"
+# Re-pinned by the automation profile: the gate reads the repo's profile itself (merge never ⇒ park,
+# required_reviews into condition 3, trust_unprotected into condition 4; legs in 06b-gate-profile).
+GE_BODY_CKSUM="571376810 40680"
 ge_got="$(awk '/^gate_eval\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$HERE/automate-helpers.sh" | cksum | tr -s ' \t' ' ')"
 if [ "$ge_got" = "$GE_BODY_CKSUM" ]; then ok "gate_eval() body unchanged (cksum $GE_BODY_CKSUM)"
 else no "gate_eval() body changed: cksum '$ge_got', pinned '$GE_BODY_CKSUM'"; fi

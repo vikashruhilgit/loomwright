@@ -1,0 +1,44 @@
+{
+  "_comment": "Host-callable reports and actions, copied into capabilities.json reports[] / actions[] by scripts/build-capabilities.sh, which validates every entry (docs/CAPABILITIES_CONTRACT.md §reports[] / actions[]). Edit here, then regenerate; never edit capabilities.json by hand.",
+  "reports": [
+    {
+      "name": "automation-profile",
+      "script": "scripts/automation-profile.sh",
+      "args": ["report", "--json"],
+      "schema_version": 1,
+      "typical_seconds": 1,
+      "host_mode_safe": true,
+      "scope": "machine"
+    },
+    { "name": "backlog", "script": "scripts/automate-helpers.sh", "args": ["backlog", "--json"] },
+    { "name": "curation-status", "script": "scripts/curation-status.sh", "args": ["status", "--json"] },
+    { "name": "feature-scorecard", "script": "scripts/build-feature-scorecard.sh", "args": ["--json"] },
+    { "name": "janitor", "script": "scripts/janitor-report.sh", "args": ["--json"] },
+    { "name": "loop-evidence", "script": "scripts/build-loop-evidence.sh", "args": ["--jsonl"] },
+    { "name": "machine-load", "script": "scripts/machine-load.sh", "args": ["--json"] }
+  ],
+  "actions": [
+    {
+      "name": "automation-profile-set",
+      "report": "automation-profile",
+      "script": "scripts/automation-profile.sh",
+      "args": ["set", "--repo", "<repo>", "--key", "<key>", "--value", "<value>", "--by", "studio"],
+      "effect": "local-write",
+      "manual_only": true,
+      "never_from_host": false,
+      "needs_input": ["repo", "key", "value"],
+      "refuses": "an unknown key or value, a repo that is not owner/repo, merge=auto until all-checks-green (#700) lands, an unreadable profile, a held lock; writes only ~/.claude/loomwright/, logs every change, never merges"
+    },
+    {
+      "name": "janitor-act",
+      "report": "janitor",
+      "script": "scripts/janitor-report.sh",
+      "args": ["act", "--confirm", "<ids>"],
+      "effect": "local-write",
+      "manual_only": true,
+      "never_from_host": false,
+      "needs_input": [],
+      "refuses": "acts only on the picked row ids; never merges or pushes"
+    }
+  ]
+}

@@ -51,6 +51,7 @@ GWD="$WD/gharness"; mkdir -p "$GWD"
 cp "$H" "$GWD/automate-helpers.sh"
 cp "$HERE/resolve-base-branch.sh" "$GWD/resolve-base-branch.sh"   # cond 6's base: the REAL one resolver
 cp "$HERE/required-checks-rulesets.sh" "$HERE/protection-paid-plan.sh" "$GWD/"   # cond 4: the REAL ruleset reader
+cp "$HERE/automation-profile.sh" "$GWD/"   # the REAL profile reader (gate-read); HOME=$WD/nohome ⇒ no profile ⇒ defaults
 cat > "$GWD/classify-risk.sh" <<'RISK'
 #!/usr/bin/env bash
 set -u
@@ -119,6 +120,7 @@ reset_live() {
   rm -f "$GH_STUB_DIR/merge-fail" "$GH_STUB_DIR/merge-time-head" "$GH_STUB_DIR/risk-called.log"
   printf '%s\n' "$RULES_NONE" > "$GH_STUB_DIR/rules.json"
   rm -f "$GH_STUB_DIR/rules-exit" "$GH_STUB_DIR/rules-called.log"
+  rm -f "$GH_STUB_DIR/reviews.json" "$GH_STUB_DIR/reviews-fail" "$GH_STUB_DIR/reviews.log" "$GH_STUB_DIR/pull.json" "$GH_STUB_DIR/pull-fail"
 }
 
 # A fully-passing ctx (the SHRUNK shape — exactly the 6 allowed keys).
@@ -171,7 +173,7 @@ fi
 gate() {  # gate <ctx-json-string> -> sets RUN_OUT/RUN_RC, isolates a fresh merge.log; --root = ${E_GATE_ROOT:-$E_ROOT}
   rm -f "$GH_STUB_DIR/merge.log"
   printf '%s' "$1" > "$WD/ctx.json"
-  RUN_OUT="$( e_git_env env PATH="$BIN:$PATH" GH_STUB_DIR="$GH_STUB_DIR" HOME="$WD/nohome" GIT_CEILING_DIRECTORIES="$WD" bash "$GWD/automate-helpers.sh" gate-eval "$PR" "$WD/ctx.json" --root "${E_GATE_ROOT:-$E_ROOT}" 2>/dev/null )"; RUN_RC=$?
+  RUN_OUT="$( e_git_env env PATH="$BIN:$PATH" GH_STUB_DIR="$GH_STUB_DIR" HOME="${E_HOME:-$WD/nohome}" GIT_CEILING_DIRECTORIES="$WD" bash "$GWD/automate-helpers.sh" gate-eval "$PR" "$WD/ctx.json" --root "${E_GATE_ROOT:-$E_ROOT}" 2>/dev/null )"; RUN_RC=$?
 }
 merges() { [ -f "$GH_STUB_DIR/merge.log" ] && grep -c MERGE_CALLED "$GH_STUB_DIR/merge.log" || echo 0; }
 
