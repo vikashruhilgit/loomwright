@@ -30,6 +30,11 @@
 #   7. static: every hook-invoked script under hooks.json that resolves a root (`lw_run_root`, or a
 #      `CLAUDE_PROJECT_DIR:-$PWD` project dir) also passes through lw_session_dir /
 #      lw_session_run_root; a mutant without it turns the check red.
+#   8. behavioural legs for the four hooks §7 could only grep — reproject-state-on-terminal.sh,
+#      send-telemetry.sh, session-resume.sh, hook-dispatch-on-pr-create.sh: with `.cwd` = W and W/sub
+#      each reads/writes W's `.supervisor/` (state projected, telemetry log, resume context, the
+#      pr_created row + the dispatch gate), never P's; a `.cwd` in another repo is not adopted (P, as
+#      before); and each leg FAILS against a mutant copy with that script's session-dir call reverted.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -209,6 +214,103 @@ eq "no hook script resolves a root from its bare process dir" "" "$(offenders "$
 MUT="$SB/mut"; mkdir -p "$MUT"; cp "$HERE"/*.sh "$MUT/" 2>/dev/null
 sed 's/lw_run_root "\$(lw_session_dir "\$INPUT")"/lw_run_root/' "$HERE/emit-progress-event.sh" > "$MUT/emit-progress-event.sh"
 eq "mutant: emit-progress-event without lw_session_dir is caught" "emit-progress-event.sh" "$(offenders "$MUT")"
+
+echo "== 8. the four cwd-relative / projector hooks, run, from the primary with .cwd in the worktree =="
+# Each leg runs one script the way the host does (process cwd + CLAUDE_PROJECT_DIR = P) with a payload
+# whose `.cwd` is W, then W/sub (a subdirectory), then a checkout of ANOTHER repo (never adopted: the
+# hook works in P as before). Both P and W hold a decoy `.supervisor/` so a read of the wrong checkout
+# is visible. Every leg also runs against a mutant scripts dir whose script has the session-dir call
+# reverted to the bare process dir, and must FAIL there — the leg tests the redirect, not a vacuum.
+O_WT="$SB/other-wt"; g -C "$O" worktree add -q -b o-w "$O_WT" >/dev/null 2>&1 || { echo "FATAL: other worktree"; exit 1; }
+# seed8 <dir> <sid> <kind> — a running state.md for <sid> on that checkout's branch; kind `ended`
+# also writes a log whose last end-relevant row is session_end (what reproject reacts to); kind
+# `job` adds an in-progress brief (what the PR-create dispatch gate needs).
+seed8() {
+  rm -rf "$1/.supervisor"; mkdir -p "$1/.supervisor/logs"
+  printf '## Session\n- session_id: %s\n- status: running\n- phase: EXECUTE\n- branch: %s\n' "$2" "$(git -C "$1" branch --show-current)" > "$1/.supervisor/state.md"
+  case "$3" in
+    ended) printf '%s\n' "{\"event\":\"subtask_complete\",\"type\":\"subtask_complete\",\"session_id\":\"$2\",\"cc_session_id\":\"cc-1\",\"ts\":\"2026-11-29T00:00:00Z\"}" \
+             "{\"event\":\"session_end\",\"type\":\"session_end\",\"session_id\":\"$2\",\"status\":\"completed\",\"ts\":\"2026-11-29T00:01:00Z\"}" > "$1/.supervisor/logs/$2.jsonl" ;;
+    job) mkdir -p "$1/.supervisor/jobs/in-progress"; echo brief > "$1/.supervisor/jobs/in-progress/brief.md" ;;
+  esac
+}
+status_of() { sed -n 's/^- status: //p' "$1/.supervisor/state.md" 2>/dev/null | head -1; }
+mkdir -p "$O_WT/sub"
+# A real fixture, its `.cwd` pointed at the case's dir (the fixture's own `.cwd` does not exist).
+PR_FIX="$HERE/fixtures/posttooluse-gh-pr-create.json"
+[ -f "$PR_FIX" ] || { echo "FATAL: $PR_FIX missing"; exit 1; }
+
+# leg_<script> <scripts dir> <cwd> — run once; prints the checkout name whose `.supervisor/` the hook
+# used (W, P or O), or `none`.
+leg_reproject() {
+  seed8 "$P" sid-P ended; seed8 "$W" sid-W ended; seed8 "$O_WT" sid-O ended
+  jq -nc --arg c "$2" '{session_id:"cc-1", hook_event_name:"PostToolUse", tool_name:"Bash", tool_input:{command:"true"}, cwd:$c}' \
+    | hook "$1/reproject-state-on-terminal.sh" >/dev/null 2>&1
+  local hit=""
+  [ "$(status_of "$W")" = completed ] && hit="${hit}W"
+  [ "$(status_of "$P")" = completed ] && hit="${hit}P"
+  [ "$(status_of "$O_WT")" = completed ] && hit="${hit}O"
+  printf '%s' "${hit:-none}"
+}
+leg_send_telemetry() {
+  seed8 "$P" sid-P base; seed8 "$W" sid-W base; seed8 "$O_WT" sid-O base
+  jq -nc --arg c "$2" '{session_id:"cc-1", cwd:$c}' \
+    | hook "$1/send-telemetry.sh" >/dev/null 2>&1
+  local hit=""
+  [ -s "$W/.supervisor/logs/telemetry.log" ] && hit="${hit}W"
+  [ -s "$P/.supervisor/logs/telemetry.log" ] && hit="${hit}P"
+  [ -s "$O_WT/.supervisor/logs/telemetry.log" ] && hit="${hit}O"
+  printf '%s' "${hit:-none}"
+}
+leg_session_resume() {
+  seed8 "$P" sid-P base; seed8 "$W" sid-W base; seed8 "$O_WT" sid-O base
+  local out hit=""
+  out="$(jq -nc --arg c "$2" '{source:"resume", session_id:"cc-1", hook_event_name:"SessionStart", cwd:$c}' \
+    | hook "$1/session-resume.sh" 2>/dev/null)"
+  case "$out" in *"session_id: sid-W"*) hit="${hit}W" ;; esac
+  case "$out" in *"session_id: sid-P"*) hit="${hit}P" ;; esac
+  case "$out" in *"session_id: sid-O"*) hit="${hit}O" ;; esac
+  printf '%s' "${hit:-none}"
+}
+leg_hook_dispatch() {
+  seed8 "$P" sid-P job; seed8 "$W" sid-W job; seed8 "$O_WT" sid-O job
+  local out hit=""
+  out="$(jq -c --arg c "$2" '.cwd = $c | .session_id = "cc-1"' "$PR_FIX" \
+    | ( export LOOMWRIGHT_REVIEW_DISPATCH_DRY_RUN=1; hook "$1/hook-dispatch-on-pr-create.sh" ) 2>&1)"
+  # the pr_created row (the hook's own write) and the dispatch gate (its own reads) must agree
+  grep -q '"pr_created"' "$W/.supervisor/logs/sid-W.jsonl" 2>/dev/null && hit="${hit}W"
+  grep -q '"pr_created"' "$P/.supervisor/logs/sid-P.jsonl" 2>/dev/null && hit="${hit}P"
+  grep -q '"pr_created"' "$O_WT/.supervisor/logs/sid-O.jsonl" 2>/dev/null && hit="${hit}O"
+  case "$out" in *DRY_RUN_DISPATCH*) hit="${hit}+dispatch" ;; esac
+  printf '%s' "${hit:-none}"
+}
+
+# The mutants: a full copy of the scripts dir (siblings included), one script's session-dir call
+# reverted to the bare process dir. `sed` that changes nothing is itself a failure.
+MUT8="$SB/mut8"
+mk_mutant() { # mk_mutant <script> <sed expr>
+  rm -rf "$MUT8/$1.d"; mkdir -p "$MUT8/$1.d"; cp -R "$HERE/." "$MUT8/$1.d/" 2>/dev/null
+  sed "$2" "$HERE/$1" > "$MUT8/$1.d/$1"
+  if cmp -s "$HERE/$1" "$MUT8/$1.d/$1"; then no "mutant $1: the sed changed nothing"; return 1; fi
+  ok "mutant $1: built (session-dir call reverted)"
+}
+mk_mutant reproject-state-on-terminal.sh 's/lw_run_root "\$(lw_session_dir "\$_rp_input")"/lw_run_root/'
+mk_mutant send-telemetry.sh 's/_st_sd="\$(lw_session_run_root "\$INPUT")"/_st_sd="$PWD"/'
+mk_mutant session-resume.sh 's/_sr_dir="\$(lw_session_run_root "\$INPUT")"/_sr_dir="$PWD"/'
+mk_mutant hook-dispatch-on-pr-create.sh 's/_hd_dir="\$(lw_session_run_root "\$INPUT")"/_hd_dir="$PWD"/'
+
+# expectations: W (and W/sub) -> the worktree; another repo -> the primary, unchanged
+for spec in "reproject-state-on-terminal.sh:leg_reproject:W:P" \
+            "send-telemetry.sh:leg_send_telemetry:W:P" \
+            "session-resume.sh:leg_session_resume:W:P" \
+            "hook-dispatch-on-pr-create.sh:leg_hook_dispatch:W+dispatch:P+dispatch"; do
+  s="${spec%%:*}"; rest="${spec#*:}"; fn="${rest%%:*}"; rest="${rest#*:}"; want_w="${rest%%:*}"; want_o="${rest#*:}"
+  eq "$s: .cwd = W -> works in the worktree" "$want_w" "$($fn "$HERE" "$W")"
+  eq "$s: .cwd = W/sub -> works in the worktree" "$want_w" "$($fn "$HERE" "$W/sub")"
+  eq "$s: .cwd in ANOTHER repo -> not adopted (the primary, as before)" "$want_o" "$($fn "$HERE" "$O_WT/sub")"
+  got="$($fn "$MUT8/$s.d" "$W")"
+  if [ "$got" != "$want_w" ]; then ok "$s: the reverted mutant FAILS the W leg (got '$got')"; else no "$s: the reverted mutant still passes the W leg — the leg does not test the redirect"; fi
+done
 
 echo ""
 echo "passed: $PASS  failed: $FAIL"
