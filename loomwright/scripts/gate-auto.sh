@@ -19,12 +19,20 @@
 #                           `{"auto_gates": false}` in <root>/.supervisor/config.json (read with
 #                           `has("auto_gates")` — a `false` never collapses to "unset"; any present
 #                           non-`true` value turns it off, fail toward asking)
+#               never_auto  the code is on this script's named-code list, or a `-`-separated token of
+#                           the code is on its token list, or any of the row's labels (a trailing `?`/`!`
+#                           and `(Recommended)` stripped) contains one of its label words as a whole
+#                           word — a boundary is a space, a hyphen, or either end of the text. The
+#                           exclusion is this script's own, checked before the catalog policy. An empty
+#                           part matches nothing. The catalog purpose column is never read
 #               not_auto    the code's catalog policy is not `auto` (`allowed` and `human-only` codes
 #                           are never answered here)
 #               label       the `--offered` labels, `(Recommended)` stripped, are not exactly the row's
 #                           labels or its non-`?` core as a set (no `--offered` at all is a mismatch);
 #                           or `--recommended` is not the row's `!` label; or the row has no single `!`
-#               destructive `--destructive` (the answer would delete, discard, merge or push)
+#               destructive `--destructive`, or the row's single `!` label (marker stripped) contains a
+#                           destructive word this script holds, as a whole word under the same boundary
+#                           rule. Either is enough. Offered labels that are not the `!` label are not judged
 #               severity    `--max-severity` is MEDIUM or higher, or unparseable; for the codes in
 #                           GA_SEVERITY_REQUIRED (LP-SAVE-NOTE) a missing value asks too
 #               high_risk   classify-risk.sh reports `high_risk` anything but `false` (true, null, or
@@ -36,9 +44,14 @@
 #   record <runfile> <code> <label> <reason> [--item <item>]
 #             appends ONE `## Progress` line through `automate-helpers.sh progress-append`:
 #             `<ts> auto-answered <code>: <label> — <reason>[ (item <item>)]`.
+#             Refuses an auto-answered record whose <code> matches the named-code or token part, or
+#             whose <label> matches the label-word part, or whose <label> is destructive
+#             (GA_DESTRUCTIVE_WORDS, as decide): one stderr line, nothing written, exit 0.
+#             <reason> and `--item` are never judged.
 #   record <runfile> <code> --escalated <trigger> [--item <item>]
 #             appends `<ts> auto-escalated <code>: <trigger>[ (item <item>)]`. `--escalated off`
 #             writes nothing: the off switch restores the behaviour before the tier, records included.
+#             An escalated record is never refused by the exclusion or the destructive check.
 #             Fail-SAFE: always exit 0; a failed append is reported on stderr and the line is printed on
 #             stdout instead, so it is never lost and never blocks the run. With no run file resolvable
 #             (`<runfile>` empty or `-` and no LOOMWRIGHT_PHASE_DIR — a standalone /launch-pad) the line
@@ -61,17 +74,22 @@
 # Exit:   decide 0 (its stdout IS the decision) · 2 usage error (still prints `ask usage`) ·
 #         record 0 always · list 0 always.
 # Needs:  jq (absent ⇒ decide prints `ask jq_missing`); bash 3.2-safe.
-# Seams:  LOOMWRIGHT_GATE_AUTO_LANE_POLICY (lane-policy.sh), LOOMWRIGHT_GATE_AUTO_CLASSIFY_RISK
-#         (classify-risk.sh), LOOMWRIGHT_GATE_AUTO_HELPERS (automate-helpers.sh, for progress-append).
-# Tests:  test-lane-policy.sh, group (ga).
+# Siblings: lane-policy.sh, classify-risk.sh and automate-helpers.sh always run from this script's own directory; nothing in the environment redirects them.
+# Tests:  test-lane-policy.sh, group (ga) and its (gx) sub-group.
 
 set -uo pipefail   # NO `set -e`: every failure path is an explicit `ask` (decide) or a reported no-op.
 
 PROG="gate-auto.sh"
 GA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-GA_LANE_POLICY="${LOOMWRIGHT_GATE_AUTO_LANE_POLICY:-$GA_DIR/lane-policy.sh}"
-GA_CLASSIFY="${LOOMWRIGHT_GATE_AUTO_CLASSIFY_RISK:-$GA_DIR/classify-risk.sh}"
-GA_HELPERS="${LOOMWRIGHT_GATE_AUTO_HELPERS:-$GA_DIR/automate-helpers.sh}"
+GA_LANE_POLICY="$GA_DIR/lane-policy.sh"
+GA_CLASSIFY="$GA_DIR/classify-risk.sh"
+GA_HELPERS="$GA_DIR/automate-helpers.sh"
+# Exclusion (decide and record) and destructive vocabulary. Each part is one assignment; an empty
+# part matches nothing. never_auto reads the code and the labels only — never the purpose column.
+GA_NEVER_CODES="SUP-CHILDREN SUP-GH-RETRY AN-RUBRIC AN-NO-RUBRIC AN-MERGE-VFY AN-PR-BASE AN-ESCALATED AUT-DISMISS AUT-WAIVE"
+GA_NEVER_TOKENS="MERGE MRG PUSH PUB PUBLISH PR GH REVIEW RVW COMMENT CMT RUBRIC HEAL P45 FINAL FINALIZE"
+GA_NEVER_WORDS="publish|merge|merged|push|pushed|pr|pull request|comment|review|re-review|heal|rubric"
+GA_DESTRUCTIVE_WORDS="delete|discard|drop|remove|abandon|archive|clean up|cleanup|wipe|purge|reset|overwrite|force|kill|prune"
 # The codes whose decide needs an explicit --max-severity (D4: a noted PASS without one is asked).
 GA_SEVERITY_REQUIRED="LP-SAVE-NOTE"
 
@@ -116,12 +134,100 @@ _ga_risk() {
   printf '%s' "$v"
 }
 
+# _ga_text_has_word <pipe-words> <text> — 0 when <text> contains a listed word as a whole word.
+# A trailing `?`/`!` and any `(Recommended)` are stripped first. Case-insensitive. A boundary is the
+# start or end of the text, a space, or a hyphen — nothing else (`pr` does not match Process,
+# Proceed or prune; `pull request` is one phrase; a hyphen inside `re-review` or `merge-and-continue`
+# is a boundary). An empty word list matches nothing: it is never compiled into a pattern.
+_ga_text_has_word() {
+  [ -n "${1:-}" ] || return 1
+  GA_WORDS="$1" GA_TEXT="${2-}" awk 'BEGIN {
+    words = ENVIRON["GA_WORDS"]
+    text = ENVIRON["GA_TEXT"]
+    if (words == "") exit 1
+    gsub(/[[:space:]]*\(Recommended\)/, "", text)
+    sub(/[?!]$/, "", text)
+    gsub(/^[[:space:]]+|[[:space:]]+$/, "", text)
+    text = tolower(text)
+    if (text == "") exit 1
+    n = split(words, w, "|")
+    tlen = length(text)
+    for (i = 1; i <= n; i++) {
+      word = tolower(w[i])
+      wl = length(word)
+      if (wl == 0 || wl > tlen) continue
+      for (pos = 1; pos <= tlen - wl + 1; pos++) {
+        if (substr(text, pos, wl) != word) continue
+        before = (pos == 1) ? "" : substr(text, pos - 1, 1)
+        afterpos = pos + wl
+        after = (afterpos > tlen) ? "" : substr(text, afterpos, 1)
+        if ((before == "" || before == " " || before == "-") &&
+            (after == "" || after == " " || after == "-")) exit 0
+      }
+    }
+    exit 1
+  }' </dev/null
+}
+
+# _ga_code_named <code> — 0 when the code is a whole entry of GA_NEVER_CODES. Empty list: no match.
+_ga_code_named() {
+  [ -n "${GA_NEVER_CODES:-}" ] || return 1
+  [ -n "${1-}" ] || return 1
+  case " $GA_NEVER_CODES " in
+    *" $1 "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# _ga_code_has_token <code> — 0 when a `-`-separated segment equals a GA_NEVER_TOKENS entry.
+# Empty list: no match.
+_ga_code_has_token() {
+  local code="${1-}" rest tok
+  [ -n "${GA_NEVER_TOKENS:-}" ] || return 1
+  [ -n "$code" ] || return 1
+  rest="$code"
+  while [ -n "$rest" ]; do
+    case "$rest" in
+      *-*) tok="${rest%%-*}"; rest="${rest#*-}" ;;
+      *) tok="$rest"; rest="" ;;
+    esac
+    [ -n "$tok" ] || continue
+    case " $GA_NEVER_TOKENS " in
+      *" $tok "*) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# _ga_never_part <code> <labels> — prints `named`, `token` or `label` for the first part that
+# matches, or nothing. <labels> is newline-separated (the row's labels, or the one record label).
+# Shared by decide and record. Does not read a purpose column.
+_ga_never_part() {
+  local code="${1-}" labels="${2-}" part="" lab
+  if _ga_code_named "$code"; then
+    part="named"
+  elif _ga_code_has_token "$code"; then
+    part="token"
+  else
+    while IFS= read -r lab; do
+      [ -n "$lab" ] || continue
+      if _ga_text_has_word "$GA_NEVER_WORDS" "$lab"; then part="label"; break; fi
+    done < <(printf '%s\n' "$labels")
+  fi
+  printf '%s' "$part"
+}
+
+# _ga_bang_is_destructive <label> — 0 when the row's single `!` label matches GA_DESTRUCTIVE_WORDS.
+_ga_bang_is_destructive() {
+  _ga_text_has_word "$GA_DESTRUCTIVE_WORDS" "${1-}"
+}
+
 # ==================================================================================================
 # decide
 # ==================================================================================================
 ga_decide() {
   local code="" off=0 destr=0 rec="" rec_set=0 sev="" sev_set=0 rpaths="" rbase="" rhead="" rf_arg=""
-  local root="" rf v row rowj oj l risk r sev_uc
+  local root="" rf v row rowj oj l risk r sev_uc _ga_never=""
   local offered=()
   _ga_ask() { printf 'ask %s\n' "$1"; [ -z "${2:-}" ] || echo "$PROG: decide → ask $1 — $2" >&2; return 0; }
   while [ "$#" -gt 0 ]; do
@@ -178,6 +284,11 @@ ga_decide() {
        auto: ($l | map(select(endswith("!")) | sub("!$"; "")))}' <<<"$row" 2>/dev/null)"
   [ -n "$rowj" ] || { _ga_ask catalog_unreadable "cannot parse the $code row"; return 0; }
 
+  # never_auto — this script's exclusion, before the catalog policy. One ask; the reason names the part.
+  # Labels only (`.labels`): the purpose column is not in rowj and is not passed.
+  _ga_never="$(_ga_never_part "$code" "$(jq -r '.labels[]' <<<"$rowj")")"
+  [ -n "$_ga_never" ] && { _ga_ask never_auto "excluded ($_ga_never)"; return 0; }
+
   # not_auto — the tier check.
   [ "$(jq -r '.policy' <<<"$rowj")" = "auto" ] || { _ga_ask not_auto "$code is $(jq -r '.policy' <<<"$rowj")"; return 0; }
 
@@ -194,8 +305,9 @@ ga_decide() {
       || { _ga_ask label "--recommended '$rec' is not the $code auto label"; return 0; }
   fi
 
-  # destructive
+  # destructive — the caller's flag, or the row's single ! label (not the other offered labels).
   [ "$destr" = 1 ] && { _ga_ask destructive "--destructive"; return 0; }
+  _ga_bang_is_destructive "$(jq -r '.auto[0]' <<<"$rowj")" && { _ga_ask "destructive" "the ! label is destructive"; return 0; }
 
   # severity — parse first (unparseable asks), then the MEDIUM-or-higher trigger on its own line.
   sev_uc="$(printf '%s' "$sev" | tr '[:lower:]' '[:upper:]')"
@@ -219,7 +331,7 @@ ga_decide() {
 # record
 # ==================================================================================================
 ga_record() {
-  local rf_arg="${1-}" code="${2-}" label="${3-}" reason="${4-}" item="" rf line err
+  local rf_arg="${1-}" code="${2-}" label="${3-}" reason="${4-}" item="" rf line err _ga_never=""
   if [ "$#" -lt 4 ]; then
     echo "$PROG: record: usage: record <runfile> <code> <label> <reason> [--item <item>] | record <runfile> <code> --escalated <trigger> [--item <item>] — nothing recorded" >&2
     return 0
@@ -238,6 +350,11 @@ ga_record() {
     [ "$reason" = "off" ] && return 0   # the off switch: no record, exactly as before the tier
     line="$(_ga_now) auto-escalated $code: $reason${item:+ (item $item)}"
   else
+    # Code (named + token) and label (label words) only. Never the reason or --item.
+    _ga_never="$(_ga_never_part "$code" "$label")"
+    [ -n "$_ga_never" ] && { echo "$PROG: record: refused: never_auto ($_ga_never) — nothing recorded" >&2; return 0; }
+    # Symmetric with decide: a destructive label is never auto-answered.
+    _ga_bang_is_destructive "$label" && { echo "$PROG: record: refused: destructive — nothing recorded" >&2; return 0; }
     line="$(_ga_now) auto-answered $code: $label — $reason${item:+ (item $item)}"
   fi
   rf="$(_ga_runfile "$rf_arg")"
