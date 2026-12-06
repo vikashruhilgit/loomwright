@@ -51,7 +51,7 @@ These names are **coined here**. Treat this section as authoritative; all other 
 ```
 ## REVIEW_HEAL_RESULT
 - schema_version: 1
-- decision: PASS | ESCALATED        # enum — exactly these two values (READY is added under --until-mergeable, schema v2 — see docs/RESULT_SCHEMAS.md)
+- decision: PASS | ESCALATED | budget_deferred   # enum — PASS | ESCALATED from a loop that ran; budget_deferred = it never started (READY is added under --until-mergeable, schema v2 — see docs/RESULT_SCHEMAS.md)
 - iterations: <int>                 # how many review→fix→re-review cycles ran
 - issues_fixed: <int>               # count of new issues at or above the fix floor addressed by fix workers
 - remaining_issues: <int>           # new issues at or above the fix floor still open at exit
@@ -62,6 +62,8 @@ These names are **coined here**. Treat this section as authoritative; all other 
 Under `--until-mergeable` the block stays **`schema_version: 2`** (adds `decision: READY` plus additive, optional drain fields; the authoritative field list is `docs/RESULT_SCHEMAS.md`). There is no schema_version bump beyond 2, and no `gh pr merge` field or path ever exists.
 
 **Decision enum is exactly `PASS | ESCALATED`** — there is no `FAIL` in the *result* block. A reviewer `FAIL` is an internal loop signal that drives a fix iteration; it only becomes a terminal outcome as `ESCALATED` (when the loop exhausts or the reviewer escalates).
+
+**`budget_deferred` is the one value outside that pair, in both schema versions** — the run the usage budget never started (`commands/review-pr.md` §"Usage budget", or the dispatcher's start check): no round ran and the PR is untouched, so it is neither `READY` nor `ESCALATED` but a drain that never ran — an absent review, never a clean one. Its block carries `iterations: 0`, `issues_fixed: 0`, `remaining_issues: 0`, `notified: false` and a `summary` leading `budget_deferred:` that names when to run `/review-pr <url>` again (`docs/result-schemas/review-heal-result.md`).
 
 ---
 
@@ -130,6 +132,8 @@ Mirrors Supervisor Phase 4.5 semantics exactly. **Default bound is 3 iterations*
 heal_iterations = 0
 issues_fixed = 0
 max_heal_iterations = 3            # default; bounded
+review-heal-next-step.sh <pr_url> --diff-round start   # the first round's start mark (usage budget, below)
+end_round(ok) = review-heal-next-step.sh <pr_url> --diff-round end --ok <ok>   # one drain-round record
 
 while heal_iterations < max_heal_iterations:
   if claim held:                    # in scope, every iteration
@@ -139,6 +143,7 @@ while heal_iterations < max_heal_iterations:
       decision = ESCALATED
       termination_reason = claim_lost
       claim = lost
+      end_round(false)
       break                          # nothing more is pushed; the release below still runs
   review = Task(
     subagent_type: "loomwright:code-reviewer",
@@ -156,6 +161,7 @@ while heal_iterations < max_heal_iterations:
   if loop_decision == PASS:
     decision = PASS
     remaining_issues = 0
+    end_round(true)
     break                          # done — DO NOT merge (see "No auto-merge")
 
   if loop_decision == NEEDS_HUMAN:
@@ -164,6 +170,7 @@ while heal_iterations < max_heal_iterations:
     # STOP — do NOT auto-fix, do NOT merge.
     post findings to PR (gh pr comment ...)
     notify (best-effort — see "Notify on NEEDS_HUMAN")
+    end_round(false)
     break
 
   # loop_decision == FAIL — >=1 new issue at or above FIX_FLOOR exists (`fixable`, computed above).
@@ -191,6 +198,7 @@ while heal_iterations < max_heal_iterations:
 
   push_fix_to_pr()                 # fork-aware: same-repo ⇒ release-refold.sh, then git push origin HEAD:<head_ref> (REGULAR, NEVER --force); fork ⇒ no push, degrade to ESCALATED (see "Fork-aware push")
   heal_iterations += 1
+  end_round(false if this iteration ends the run ESCALATED (a fork, a refused re-fold, the bound reached) else true)
 
 # Loop exit
 if heal_iterations == max_heal_iterations and loop_decision != PASS:
@@ -200,6 +208,8 @@ if heal_iterations == max_heal_iterations and loop_decision != PASS:
   notify (best-effort)
 pr-claim.sh release <pr_url>       # every exit after a take (PASS, ESCALATED, claim_lost), once; fail-SAFE
 ```
+
+**Usage budget — one `drain-round` record per iteration.** `end_round` is ONE Bash call, `bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-heal-next-step.sh" <pr_url> --diff-round end --ok <true|false>`, run once at the end of every iteration (`--ok false` for the iteration that ends the run `ESCALATED`); the `--diff-round start` call runs once before the loop. Print the line it prints; it never changes the loop, the result or a decision, and it records nothing for a running step of `/automate` (`automate-budget.sh` RUNNING STEP; the driver records the whole item) or with no budget source on the machine. Skip both calls in sense (b) (the `/autonomous` EVALUATE step), whose own run is the unit. The `--until-mergeable` driver records its rounds itself (§U4).
 
 ### Outcome model
 
@@ -405,6 +415,7 @@ severity_floor = "HIGH"             # default; --severity-floor overrides — TE
 - **CI trust probe (ci-trust-probe-01).** The driver's `probe` step runs `ci-run-probe.sh` on at most `max_probes` red required checks per round (one `gh api .../jobs` call per probed check, no pagination; a check beyond the bound stays an ordinary red required check). Only `untrusted_infra` changes anything: the check goes into `checks_untrusted[]` and leaves the FIX target pool — never spawn a fix worker against a check live evidence says never ran — but it stays a red required check, so READY stays unreachable while one exists (§"READY redefinition"). When those checks are the only remaining blockers, the `decide` step ends the drain `ESCALATED`, `termination_reason: ci_untrusted`.
 - **Round ordinal.** The driver's `round` field is this run's own round ordinal — the `round=<n>` of the marker comment — distinct from the `rounds` the `result` step reports: the ledger's count (`drain-rounds.sh read`) plus the rounds of any earlier runs on this PR (`prior_runs`). A round counts once it passes `drain-rounds.sh check` and is bumped ONCE when it ends — at the `churn` step, or at its terminal exit (READY or ESCALATED) — so `rounds` is the drain rounds actually run (a first-read READY on a first run reports 1) and a READY final round never trips `bound_hit`, which reads the ledger alone.
 - **Notification.** The `notify` step fires the desktop banner (`notify-desktop.sh`) and the webhook (`send-webhook.sh --event-type gate --gate-type review_heal_ready|review_heal_escalated --context <message>`), both best-effort, at every terminal exit.
+- **Usage budget.** Each round is one `drain-round` unit the driver records itself when the round is bumped (`--ok false` for the round that ends the run `ESCALATED`, the round's own start and end times, the PR's changed-file count from the round's read); its one line goes to stderr, never into an instruction or the result block, and nothing is recorded for a running step of `/automate` (the driver's header, BUDGET; `automate-budget.sh` RUNNING STEP).
 
 **NOTE (AC1):** the drain deliberately spawns NO `Task(loomwright:code-reviewer)` of its own — it is heal-only by default. The ONE exception is the earned fallback, gated on `no_review_lens_posted` and capped at exactly one spawn per drain run (the driver's `fallback` step sets `fallback_review_ran` BEFORE the spawn).
 

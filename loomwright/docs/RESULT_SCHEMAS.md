@@ -93,6 +93,8 @@ See [result-schemas/context-digest.md](result-schemas/context-digest.md).
 
 See [result-schemas/review-heal-result.md](result-schemas/review-heal-result.md).
 
+Its `decision` enum (both schema versions) includes `budget_deferred`: the usage budget never started the run, so it is neither `READY` nor `ESCALATED` — a drain that never ran, never a clean review.
+
 ## REVIEW_HEAL_NEXT_STEP
 
 See [result-schemas/review-heal-next-step.md](result-schemas/review-heal-next-step.md).

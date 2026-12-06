@@ -5,6 +5,16 @@
 # its own (exec, nothing added or rewritten): one normalized `verdict=… reason=…` line, exit 0 on every path.
 # Usage, the output fields, `configured`, `seams` and the env an adapter reads: the adapter's own header.
 #
+# THE LINE CONTRACT every adapter speaks (one stdout line, `reason=` last, `null` for an absent value):
+#   verdict=<v> fit_count= binding= resume_at= source= estimate_pct= confidence= samples= remaining_pct=
+#   exit=<the CLI's exit code, null when it did not run> reason=<one line>
+#   fit / estimate / plan: verdict fits (exit 0) | does-not-fit (10) | unknown (20, a crash, no CLI, the
+#   watchdog) | error (2, caller misuse) | off (no source configured).
+#   record --kind <k> --ok <true|false> [--repo] [--run] [--session]… [--files] [--phases] [--started]
+#   [--ended]: append one finished unit to the source's history — verdict recorded (exit 0) | error (2, its
+#   first stderr line as reason) | unknown (anything else, with exit=); the adapter writes the history,
+#   Loomwright never does. A `record` to a missing adapter answers the no_adapter unknown line below.
+#
 # ADAPTER SELECTION: LOOMWRIGHT_BUDGET_ADAPTER names a directory under adapters/ holding a usage-budget.sh
 # (default `orca`, today's only one). An adapter answers `configured=no` / `verdict=off` when its source is
 # not set up on this machine, so a user with no budget source is never throttled; another vendor is one new

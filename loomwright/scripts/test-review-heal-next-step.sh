@@ -79,6 +79,19 @@
 #       test, held literally in this file (not read from the inventory); the inventory cross-check (a prose
 #       row naming this test with no pin is red); one mutation control per pin family (never-merge,
 #       heal-only default, never --force, fork-aware push) on a scratch copy of the skill.
+#   U   USAGE BUDGET B (AC4, AC7, AC1) against a stub budget CLI built from `usage-budget.sh seams`: a two-round
+#       drain makes exactly two `drain-round` records (--repo, --session, --files from the read's changedFiles,
+#       each round's own --started/--ended, --ok true), a round ending the run ESCALATED records --ok false;
+#       none under LOOMWRIGHT_RUN_ID, none with no budget source; exit 2 ⇒ the ERROR line, exit 7 ⇒ the failed
+#       line, no runnable CLI ⇒ the skipped line, an agent-* session refused — and every instruction and the
+#       result block equal the budget-off run; `--diff-round start|end --ok` (the default loop's record), its
+#       LOOMWRIGHT_RUN_ID no-op and its usage refusals; the run lock held by a live /automate run (its inline
+#       drain / fix-now re-drain, no run id, the caller's session the lock's) ⇒ no record and no gh read,
+#       another owner's lock, another session or no session id ⇒ recorded;
+#       --diff-round end with no source or the switch ⇒ no gh changedFiles read. Every other leg runs with the
+#       kill switch on.
+#   N   ENUM MIRROR. `budget_deferred` is named on every REVIEW_HEAL_RESULT.decision surface (both schema
+#       versions in the schema doc, RESULT_SCHEMAS.md, the skill's block, the command's, the runner's).
 #   M   MUTATION CONTROLS — each mutant gated non-empty + differs from the driver + `bash -n` (its anchor
 #       occurring exactly once); each must turn its leg red:
 #         MF  the line that emits the `fallback review` spawn deleted   ⇒ G fallback-no-review-lens (AC8)
@@ -94,6 +107,10 @@
 #         MK1 the `model` merge on the fix worker spawn dropped           ⇒ C
 #         MK2 the `model` merge on the fallback review spawn dropped      ⇒ C
 #         MK3 `flag_cheap` dropped from the sidecar flag object           ⇒ C
+#         MU  the drain-round record call in rh_close_round deleted       ⇒ U1
+#         MU2 rh_budget_record's LOOMWRIGHT_RUN_ID guard deleted, the driver beside a call-logging stub
+#             automate-budget.sh (so the policy module's own running-step rule cannot shadow it) ⇒ U3's
+#             no-call pin (control: the unmutated driver beside the same stub never calls it)
 #         MS  one unguarded merge-command line appended (built here at run time from pieces, so this file
 #             never holds the positive literal on one line)            ⇒ S
 #
@@ -102,6 +119,20 @@
 # the fixtures). Bash 3.2 / BSD-userland safe; everything lives under one work dir removed in a trap.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
+# MARKER-FREE ENV: a run started inside an /automate session inherits LOOMWRIGHT_RUN_ID / LOOMWRIGHT_UNATTENDED,
+# and every leg here expects neither unless it sets one itself. No file blanks a marker (AN37), so this file
+# re-runs itself once under env -i with a whitelist: the base env, hermetic-test-env.sh's exports, the pool's
+# settings (ci-local.sh's leak-gate marker, run-self-tests.sh's knobs) and the suites' own knobs.
+if [ -n "${LOOMWRIGHT_RUN_ID+x}${LOOMWRIGHT_UNATTENDED+x}" ]; then
+  _mf_env=()
+  for _mf_v in HOME PATH TMPDIR USER LOGNAME SHELL LANG LC_ALL LC_CTYPE TZ TERM CI \
+      HERMETIC_SHIM_DIR HERMETIC_EGRESS_LOG HERMETIC_TEST_ENV LOOMWRIGHT_DESKTOP_NOTIFICATIONS LOOMWRIGHT_SCRIPT_EVENTS \
+      LOOMWRIGHT_CI_LOCAL_RUN SELF_TEST_TIMEOUT SELF_TEST_OUT SELF_TEST_JOBS \
+      RH_CASES RH_SKIP_MUTANTS RH_GOLDEN_ACTUAL NS_CASES NS_SKIP_MUTANTS; do
+    [ -z "${!_mf_v+x}" ] || _mf_env+=("$_mf_v=${!_mf_v}")
+  done
+  exec env -i "${_mf_env[@]}" "${BASH:-bash}" "${BASH_SOURCE[0]}" "$@"
+fi
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -120,6 +151,17 @@ clean_verdict named_required claimed claim_unreadable claim_lost claim_holder_no
 pass=0; fail=0
 ok() { echo "  ok: $1"; pass=$((pass + 1)); }
 no() { echo "FAIL: $1"; fail=$((fail + 1)); }
+
+# THE BUDGET: every round close records through automate-budget.sh. Every leg but U runs with the kill switch on,
+# so no leg reaches a real budget source on the machine running this test. The setting NAMES and the stub CLI's
+# relative path come from `adapters/usage-budget.sh seams`, so this file names no vendor string.
+SEAMS="$(bash "$HERE/adapters/usage-budget.sh" seams)"
+seam() { printf '%s\n' "$SEAMS" | sed -n "s/^$1=//p"; }
+SW_VAR="$(seam env_switch)"; CK_VAR="$(seam env_checkout)"; WD_VAR="$(seam env_watchdog)"; BUDGET_REL="$(seam budget_rel)"
+[ -n "$SW_VAR" ] && [ -n "$CK_VAR" ] && [ -n "$WD_VAR" ] && [ -n "$BUDGET_REL" ] \
+  || { echo "FAIL: adapters/usage-budget.sh seams is incomplete — cannot keep the budget off"; exit 1; }
+export "$SW_VAR=off"
+SID_VAR=CLAUDE_CODE_SESSION_ID   # the host's session-id setting the driver reads for --session (named once here)
 
 WORK="$(mktemp -d)" || { echo "FAIL: mktemp -d"; exit 1; }
 WORK_P="$(cd "$WORK" && pwd -P)"
@@ -229,6 +271,8 @@ drv() {
     # claim.tsv (or a leg's DRV_CLAIM_CMD) answers through the stand-in above
     unset LOOMWRIGHT_CLAIM_OWNERS LOOMWRIGHT_CLAIM_HOLDER RH_CLAIM_CMD
     [ -n "${DRV_CLAIM_OWNERS:-}" ] && export LOOMWRIGHT_CLAIM_OWNERS="$DRV_CLAIM_OWNERS"
+    # the U legs' run id (the owned drain inside /automate): set for this driver call only, never left behind
+    [ -z "${U_RUN_ID:-}" ] || export LOOMWRIGHT_RUN_ID="$U_RUN_ID"
     [ -n "${DRV_CLAIM_HOLDER:-}" ] && export LOOMWRIGHT_CLAIM_HOLDER="$DRV_CLAIM_HOLDER"
     if [ -n "${DRV_CLAIM_CMD:-}" ]; then export RH_CLAIM_CMD="$DRV_CLAIM_CMD"
     elif [ -f "$C/claim.tsv" ]; then export RH_CLAIM_CMD="$C_BIN/claim"; fi
@@ -927,14 +971,15 @@ DRV_WAIT_CMD="" WFC_NO_LIST_GRACE=0 drv "$DRIVER" --start drain
 # postmortem recorder and the stub call log (so a wait handed an extra argument shows), normalised; the cksums
 # were taken on base. On a mismatch the bundle is printed for the diff. The out-of-scope claim line
 # (`claim: skipped_out_of_scope`, in the block and in the `done` instruction's copy of it) is the one line the PR
-# claim adds to an out-of-scope run (B6); it is removed before the cksum, so every other byte still pins base.
+# claim adds to an out-of-scope run (B6); it is removed before the cksum, so every other byte still pins base. So is
+# the read's `,changedFiles` field (usage budget B: it only sizes the round's drain-round record, leg U).
 ac9_drv() { drv "$@"; { printf '%s\n' "$OUT"; printf '= %s\n' "$RCV"; } >> "$C/ac9.out"; }
 ac9_bundle() {
   local rf
   rf="$(ls "$C_ROOT"/.supervisor/review-heal/*.review-heal-result.md 2>/dev/null | head -n 1)"
   { cat "$C/ac9.out"; echo '-- result'; [ -n "$rf" ] && cat "$rf"; echo '-- comments'; cat "$C/comments.log"
     echo '-- side'; cat "$C/side.log"; echo '-- calls'; cat "$C/calls.log"; } | norm_text "$HERE" \
-    | sed -e 's/\\n  claim: skipped_out_of_scope//' -e '/^  claim: skipped_out_of_scope$/d'
+    | sed -e 's/\\n  claim: skipped_out_of_scope//' -e '/^  claim: skipped_out_of_scope$/d' -e 's/,mergeStateStatus,changedFiles$/,mergeStateStatus/'
 }
 ac9_check() { # <label> <expected cksum>
   local b got
@@ -1551,6 +1596,184 @@ if cmp -s "$REPO/loomwright/skills/review-heal/SKILL.md" "$d/skills/review-heal/
 elif grep -q 'lacks the claim fail-CLOSED sentence' <<<"$(claim_lint "$d")"; then ok "K mutation: weakening the default loop's claim fail-CLOSED sentence turns the lint red"
 else no "K mutation: weakening the claim fail-CLOSED sentence left the lint green"; fi
 
+echo "U: usage budget B — the drain-round record"
+# A stub checkout holding an empty CLI file at the seams path and a `node` stub in the case's bin answering as the
+# CLI: it logs `budget <argv>` to $U_STATE/argv.log and exits with the code in $U_STATE/rc.
+U_CK="$WORK/budget-ck"; U_STATE="$WORK/budget-state"
+mkdir -p "$U_CK/$(dirname "$BUDGET_REL")" "$U_STATE"; : > "$U_CK/$BUDGET_REL"
+U_NODE='#!/usr/bin/env bash
+S="${U_STATE:?}"; shift
+printf "budget %s\n" "$*" >> "$S/argv.log"
+rc="$(cat "$S/rc" 2>/dev/null || echo 0)"
+case "$rc" in 0) echo "{\"v\":1,\"ok\":true}" ;; 2) echo "budget: bad --kind" >&2 ;; 7) echo "TypeError: boom" >&2 ;; esac
+exit "$rc"
+'
+U_ISO='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'
+# u_on <cli rc> [<checkout>] — the budget ON against the stub for the next drv calls (u_off restores the switch)
+u_on() {
+  : > "$U_STATE/argv.log"; printf '%s\n' "$1" > "$U_STATE/rc"
+  export "$SW_VAR=" "$CK_VAR=${2-$U_CK}" "$WD_VAR=5" U_STATE "$SID_VAR=sess-1"
+  unset LOOMWRIGHT_CLAUDE_SETTINGS; U_RUN_ID=""
+}
+u_off() { export "$SW_VAR=off"; unset "$CK_VAR" "$WD_VAR" "$SID_VAR"; U_RUN_ID=""; }
+# u_case <case> — setup_case plus the node stub and the read's changedFiles (5); U_ERR collects every call's stderr
+u_case() {
+  local row out json
+  setup_case "$FIX/$1"; printf '%s' "$U_NODE" > "$C_BIN/node"; chmod +x "$C_BIN/node"
+  out="$(awk -F'\t' '$3 == "pr view * --json statusCheckRollup*" { print $4 }' "$C/gh.table")"
+  case "$out" in @*) json="$(jq -c '. + {changedFiles: 5}' "$FIX/$1/${out#@}")" ;; *) json="$(printf '%s' "$out" | jq -c '. + {changedFiles: 5}')" ;; esac
+  gh_row 'pr view * --json statusCheckRollup*' 0 "$json"
+  U_ERR=""; U_OUTS=""
+}
+# u_drive <case> [<driver>] — every `call:` of the case's drive file; U_OUTS = each call's stdout + rc, U_ERR = stderr
+u_drive() {
+  local line args d="${2:-$DRIVER}"
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in "call: "*) ;; *) continue ;; esac
+    args="${line#call: }"
+    # shellcheck disable=SC2034  # CASE is read by the eval'd call line
+    CASE="$FIX/$1"
+    eval "drv \"\$d\" $args"
+    U_OUTS="$U_OUTS$(printf '%s' "$OUT" | norm_text "$HERE") = $RCV
+"
+    U_ERR="$U_ERR$ERR
+"
+  done < "$FIX/$1/drive"
+}
+u_argv() { grep -c '^budget record ' "$U_STATE/argv.log" 2>/dev/null || true; }
+u_rec_re() { printf '^budget record --kind drain-round --repo acme/widgets --session sess-1 --files 5 --started %s --ended %s --ok %s$' "$U_ISO" "$U_ISO" "$1"; }
+# the budget-off transcript of fix-round-pushed: the reference every ON run's instructions must equal
+u_off; u_case fix-round-pushed; u_drive fix-round-pushed; U_REF_OUTS="$U_OUTS"
+U_REF_BLOCK="$(cat "$C_ROOT"/.supervisor/review-heal/*.review-heal-result.md 2>/dev/null)"
+u_ref_same() { [ "$U_OUTS" = "$U_REF_OUTS" ] && [ "$(cat "$C_ROOT"/.supervisor/review-heal/*.review-heal-result.md 2>/dev/null)" = "$U_REF_BLOCK" ]; }
+
+# leg_u_rounds <driver> — 0 when a two-round drain made exactly two drain-round records (PIN: one per closed round)
+leg_u_rounds() {
+  u_on 0; u_case fix-round-pushed; u_drive fix-round-pushed "$1"; u_off
+  [ "$(u_argv)" = 2 ] && [ "$(grep -cE "$(u_rec_re true)" "$U_STATE/argv.log")" = 2 ]
+}
+if leg_u_rounds "$DRIVER" && u_ref_same \
+   && [ "$(grep -c 'budget record drain-round recorded (ok=true)' <<<"$U_ERR")" = 2 ] && ! grep -q 'budget record skipped' <<<"$U_ERR"; then
+  ok "U1 (AC4, PIN) two rounds ⇒ exactly two drain-round records (--repo, --session, --files 5, the round's own --started/--ended, --ok true), the recorded line on stderr per round, no skipped line; every instruction and the result block equal the budget-off run"
+else no "U1 two-round drain records — argv [$(tr '\n' '|' < "$U_STATE/argv.log")] stderr [$(grep 'budget record' <<<"$U_ERR" | tr '\n' '|')]"; fi
+# the two rounds' spans are their own: round 2 starts no earlier than round 1 ended
+u_s2="$(sed -n '2s/.* --started \([^ ]*\) .*/\1/p' "$U_STATE/argv.log")"; u_e1="$(sed -n '1s/.* --ended \([^ ]*\) .*/\1/p' "$U_STATE/argv.log")"
+if [ -n "$u_s2" ] && [ -n "$u_e1" ] && ! [[ "$u_s2" < "$u_e1" ]]; then ok "U1b (AC4) round 2's --started ($u_s2) is not before round 1's --ended ($u_e1): no round is attributed the whole run"
+else no "U1b round spans overlap: round 1 ended $u_e1, round 2 started $u_s2"; fi
+
+u_on 0; u_case ci-untrusted-escalated; u_drive ci-untrusted-escalated; u_off
+if [ "$(u_argv)" = 1 ] && grep -qE "$(u_rec_re false)" "$U_STATE/argv.log"; then
+  ok "U2 (AC4) a round that ends the run ESCALATED ⇒ one record with --ok false"
+else no "U2 ESCALATED round — argv [$(tr '\n' '|' < "$U_STATE/argv.log")]"; fi
+
+u_on 0; U_RUN_ID=automate-2026-12-05-000000; u_case fix-round-pushed; u_drive fix-round-pushed; u_off
+if [ "$(u_argv)" = 0 ] && ! grep -q 'budget' <<<"$U_ERR" && u_ref_same; then
+  ok "U3 (AC4, PIN) LOOMWRIGHT_RUN_ID set (the owned drain inside /automate) ⇒ no record call, no budget line, the run unchanged"
+else no "U3 LOOMWRIGHT_RUN_ID — argv [$(tr '\n' '|' < "$U_STATE/argv.log")]"; fi
+
+u_on 0 ""; u_case fix-round-pushed; u_drive fix-round-pushed; u_off
+if [ "$(u_argv)" = 0 ] && [ ! -s "$U_STATE/argv.log" ] && ! grep -q 'budget' <<<"$U_ERR" && u_ref_same; then
+  ok "U4 (AC7) configured=no (no checkout set, no settings file) ⇒ no CLI call at all, no budget line, the run unchanged"
+else no "U4 configured=no — argv [$(tr '\n' '|' < "$U_STATE/argv.log")] stderr [$(grep budget <<<"$U_ERR" | tr '\n' '|')]"; fi
+
+u_on 2; u_case fix-round-pushed; u_drive fix-round-pushed; u_off
+if [ "$(u_argv)" = 2 ] && [ "$(grep -c 'budget record ERROR (exit 2): budget: bad --kind' <<<"$U_ERR")" = 2 ] && u_ref_same; then
+  ok "U5 (AC7) CLI exit 2 ⇒ one ERROR line per round on stderr; instructions, result block and exit codes unchanged"
+else no "U5 exit 2 — stderr [$(grep budget <<<"$U_ERR" | tr '\n' '|')]"; fi
+u_on 7; u_case fix-round-pushed; u_drive fix-round-pushed; u_off
+if [ "$(grep -c 'budget record failed (7): TypeError: boom' <<<"$U_ERR")" = 2 ] && u_ref_same; then
+  ok "U6 (AC7) CLI exit 7 ⇒ the failed line per round on stderr; the run unchanged"
+else no "U6 exit 7 — stderr [$(grep budget <<<"$U_ERR" | tr '\n' '|')]"; fi
+mkdir -p "$WORK/budget-nocli"
+u_on 0 "$WORK/budget-nocli"; u_case fix-round-pushed; u_drive fix-round-pushed; u_off
+if [ "$(u_argv)" = 0 ] && grep -q 'budget record skipped (' <<<"$U_ERR" && u_ref_same; then
+  ok "U7 (AC7) a configured source with no runnable CLI ⇒ the skipped line, no call; the run unchanged"
+else no "U7 no CLI — stderr [$(grep budget <<<"$U_ERR" | tr '\n' '|')]"; fi
+u_on 0; export "$SID_VAR=agent-a1b2c3"; u_case fix-round-pushed; u_drive fix-round-pushed; u_off
+if [ "$(u_argv)" = 0 ] && grep -q 'budget record refused (exit 2)' <<<"$U_ERR" && u_ref_same; then
+  ok "U8 (AC1) a subagent transcript id is refused by record: no call, the refusal on stderr, the run unchanged"
+else no "U8 agent- session — argv [$(tr '\n' '|' < "$U_STATE/argv.log")] stderr [$(grep budget <<<"$U_ERR" | tr '\n' '|')]"; fi
+
+# --diff-round: the default diff-only loop's per-iteration record (one driver call each)
+u_diff() { drv "$DRIVER" "$@"; }
+u_on 0; u_case converged-ready; printf '0\t*\tpr view * --json changedFiles\t{"changedFiles":5}\n' >> "$C/gh.table"
+u_diff --diff-round start; u_d1="$RCV:$OUT"; u_mark="$(cat "$C_ROOT"/.supervisor/review-heal/*.diff-round 2>/dev/null)"
+u_diff --diff-round end --ok true; u_d2="$RCV"; u_d2o="$OUT"
+u_diff --diff-round end --ok false; u_d3="$RCV"
+u_off
+if [ "$u_d1" = "0:" ] && [[ "$u_mark" =~ ^$U_ISO$ ]] && [ "$u_d2" = 0 ] && [ "$u_d3" = 0 ] && [ "$(u_argv)" = 2 ] \
+   && grep -qxE "budget record --kind drain-round --repo acme/widgets --session sess-1 --files 5 --started $u_mark --ended $U_ISO --ok true" "$U_STATE/argv.log" \
+   && [ "$(sed -n 2p "$U_STATE/argv.log" | sed -n 's/.* --ok //p')" = false ] \
+   && grep -qE "^$U_ISO budget record drain-round recorded \(ok=true\)$" <<<"$u_d2o" \
+   && ! ls "$C_ROOT"/.supervisor/review-heal/*.next-step.json >/dev/null 2>&1; then
+  ok "U9 (AC4) --diff-round: start marks the round (no call), each end makes one record from the mark (the default loop's iteration, --ok as given) with its line on stdout, and no drain sidecar is written"
+else no "U9 --diff-round — start [$u_d1] mark [$u_mark] argv [$(tr '\n' '|' < "$U_STATE/argv.log")] out [$u_d2o]"; fi
+u_on 0; U_RUN_ID=automate-2026-12-05-000000; u_case converged-ready
+u_diff --diff-round start; u_diff --diff-round end --ok true; u_d4="$RCV:$OUT"; u_off
+if [ "$u_d4" = "0:" ] && [ "$(u_argv)" = 0 ] && [ ! -e "$C_ROOT/.supervisor/review-heal" ]; then
+  ok "U10 (AC4) --diff-round under LOOMWRIGHT_RUN_ID ⇒ no call, no mark written, nothing printed"
+else no "U10 --diff-round with a run id — [$u_d4] argv [$(tr '\n' '|' < "$U_STATE/argv.log")]"; fi
+u_case converged-ready; u_bad=""
+for u_args in "--diff-round end" "--diff-round start --ok true" "--ok true" "--diff-round middle" "--diff-round end --ok maybe" "--diff-round start --start drain"; do
+  # shellcheck disable=SC2086
+  drv "$DRIVER" $u_args
+  [ "$RCV" = 2 ] && [ -z "$OUT" ] && [ ! -e "$C_ROOT/.supervisor/review-heal" ] || u_bad="$u_bad [$u_args → $RCV]"
+done
+[ -z "$u_bad" ] && ok "U11 --diff-round usage refusals exit 2, print nothing, write nothing" || no "U11 refusals:$u_bad"
+# U12 — the checkout's run lock held by a live /automate run (automate-budget.sh RUNNING STEP): the coordinator's
+# inline owned drain or fix-now re-drain carries no LOOMWRIGHT_RUN_ID, so the lock is what marks it a running step
+u_lock() { LOOMWRIGHT_HOLDER_PID=$$ bash "$HERE/run-lock.sh" acquire --owner "$1" --session-id coord-1 --root "$C_ROOT" >/dev/null 2>&1; }
+u_on 0; u_case fix-round-pushed; u_lock automate:automate-2026-12-05-000000 || no "U12 setup: cannot take the run lock"
+export "$SID_VAR=coord-1"   # the coordinator's own session: the lock's recorded session_id
+u_drive fix-round-pushed
+printf '0\t*\tpr view * --json changedFiles\t{"changedFiles":5}\n' >> "$C/gh.table"
+u_diff --diff-round start; u_diff --diff-round end --ok true; u_d5="$RCV:$OUT"; u_off
+if [ "$(u_argv)" = 0 ] && [ ! -s "$U_STATE/argv.log" ] && ! grep -q 'budget' <<<"$U_ERR" && u_ref_same && [ "$u_d5" = "0:" ] \
+   && ! grep -q -- '--json changedFiles$' "$C/calls.log"; then
+  ok "U12 (AC4, AC18) the run lock held by a live /automate run of this session (its inline drain / fix-now re-drain, no run id) ⇒ no round record, no --diff-round record, no gh changedFiles read; the run unchanged"
+else no "U12 /automate run lock — argv [$(tr '\n' '|' < "$U_STATE/argv.log")] diff-round [$u_d5] stderr [$(grep budget <<<"$U_ERR" | tr '\n' '|')]"; fi
+u_on 0; u_case converged-ready; u_lock autonomous || no "U12b setup: cannot take the run lock"
+printf '0\t*\tpr view * --json changedFiles\t{"changedFiles":5}\n' >> "$C/gh.table"
+u_diff --diff-round start; u_diff --diff-round end --ok true; u_off
+if [ "$(u_argv)" = 1 ]; then ok "U12b (AC4) a lock another owner holds (a standalone /autonomous) is no /automate step ⇒ the round is recorded"
+else no "U12b another owner's lock — argv [$(tr '\n' '|' < "$U_STATE/argv.log")]"; fi
+# U12c — the same live /automate lock exempts ONLY the coordinator's session: another session's standalone /review-pr
+# (sess-1 from u_on) and a caller with no session id are standalone drains ⇒ each round is recorded
+u_bad=""
+for u_v in other none; do
+  u_on 0; u_case converged-ready; u_lock automate:automate-2026-12-05-000000 || u_bad="$u_bad [$u_v: lock]"
+  [ "$u_v" = other ] || unset "$SID_VAR"
+  printf '0\t*\tpr view * --json changedFiles\t{"changedFiles":5}\n' >> "$C/gh.table"
+  u_diff --diff-round start; u_diff --diff-round end --ok true; u_off
+  [ "$(u_argv)" = 1 ] || u_bad="$u_bad [$u_v: argv $(tr '\n' '|' < "$U_STATE/argv.log")]"
+done
+[ -z "$u_bad" ] && ok "U12c (AC4, AC14) a live /automate lock held by another session, or a caller with no session id ⇒ the standalone round is recorded" \
+  || no "U12c another session under the /automate lock:$u_bad"
+# U13 — --diff-round end reads changedFiles only after automate-budget.sh's off guards: no source or the switch ⇒ no gh call
+u_bad=""
+for u_v in configured=no switch; do
+  if [ "$u_v" = switch ]; then u_on 0; export "$SW_VAR=off"; else u_on 0 ""; fi
+  u_case converged-ready; printf '0\t*\tpr view * --json changedFiles\t{"changedFiles":5}\n' >> "$C/gh.table"
+  u_diff --diff-round start; u_diff --diff-round end --ok true; u_d6="$RCV:$OUT"; u_off
+  [ "$u_d6" = "0:" ] && [ ! -s "$U_STATE/argv.log" ] && ! grep -q 'changedFiles' "$C/calls.log" || u_bad="$u_bad [$u_v: $u_d6 gh $(tr '\n' '|' < "$C/calls.log")]"
+done
+[ -z "$u_bad" ] && ok "U13 (AC7) --diff-round end with no budget source or the kill switch ⇒ no gh changedFiles read, no call, nothing printed" \
+  || no "U13 gh read before the off guard:$u_bad"
+
+echo "N: the budget_deferred enum mirror"
+# every surface the brief's "Closed enumerations touched" names for REVIEW_HEAL_RESULT.decision carries the value
+N_BAD=""
+for nf in docs/result-schemas/review-heal-result.md docs/RESULT_SCHEMAS.md skills/review-heal/SKILL.md commands/review-pr.md agents/review-pr.md; do
+  grep -qF 'budget_deferred' "$REPO/loomwright/$nf" || N_BAD="$N_BAD $nf"
+done
+grep -qE '^  decision: enum \[PASS, ESCALATED, budget_deferred\]' "$REPO/loomwright/docs/result-schemas/review-heal-result.md" || N_BAD="$N_BAD v1-enum"
+grep -qE '^  decision: enum \[PASS, ESCALATED, READY, budget_deferred\]' "$REPO/loomwright/docs/result-schemas/review-heal-result.md" || N_BAD="$N_BAD v2-enum"
+grep -qE '^- decision: PASS \| ESCALATED \| budget_deferred +# enum' "$REPO/loomwright/skills/review-heal/SKILL.md" || N_BAD="$N_BAD skill-block"
+grep -qE '^- decision: PASS \| ESCALATED \| budget_deferred +# enum' "$REPO/loomwright/commands/review-pr.md" || N_BAD="$N_BAD command-block"
+grep -qE '^- decision: PASS \| ESCALATED \| budget_deferred +# ' "$REPO/loomwright/agents/review-pr.md" || N_BAD="$N_BAD runner-block"
+[ -z "$N_BAD" ] && ok "N: budget_deferred is named on every REVIEW_HEAL_RESULT.decision surface (both schema versions, the skill, the command and the runner)" \
+  || no "N: budget_deferred missing from:$N_BAD"
+
 echo "P: prose pins"
 PLUGIN="$REPO/loomwright"
 PROSE_PINS="$(cat <<'PROSE_PINS_EOF'
@@ -1908,6 +2131,34 @@ if [ "${RH_SKIP_MUTANTS:-0}" != 1 ] && [ -z "${RH_CASES:-}" ]; then
       if ( leg_c "$m" ) >/dev/null 2>&1; then no "MK$id: the mutant left C green"; else ok "MK$id: dropping the --cheap model path ($id) turns C red"; fi
     else no "MK$id: mutant not built"; fi
   done
+  # MU — the drain-round record call in rh_close_round deleted (the brief's Pin mutations row): U1's count goes red
+  if m="$(build_mutant U '  if [ "$(st decision)" = ESCALATED ]; then rh_budget_round false; else rh_budget_round true; fi' '  :')"; then
+    if leg_u_rounds "$m"; then no "MU: deleting the record call in rh_close_round left U1 green"
+    else ok "MU: deleting the record call in rh_close_round turns U1 red ($(u_argv) records)"; fi
+  else no "MU: mutant not built"; fi
+  # MU2 — U3's LOOMWRIGHT_RUN_ID pin, held by the driver's own guard: beside a stub automate-budget.sh that logs every
+  # call, the unmutated driver never calls it under LOOMWRIGHT_RUN_ID, and the guard-deleted mutant does
+  mu2_stub() { # <dir> — replace the dir's automate-budget.sh link with the call-logging stub
+    rm -f "$1/automate-budget.sh"
+    printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "${RH_MU2_LOG:?}"\necho outcome=recorded\n' > "$1/automate-budget.sh"
+    chmod +x "$1/automate-budget.sh"
+  }
+  mu2_run() { # <driver> — fix-round-pushed under LOOMWRIGHT_RUN_ID; prints the stub's call log
+    export RH_MU2_LOG="$WORK/mu2.log"; : > "$RH_MU2_LOG"
+    u_on 0; U_RUN_ID=automate-2026-12-05-000000; u_case fix-round-pushed; u_drive fix-round-pushed "$1"; u_off
+    cat "$RH_MU2_LOG"; unset RH_MU2_LOG
+  }
+  mu2_c="$WORK/mut-MU2c"; mkdir -p "$mu2_c"
+  for e in "$HERE"/*; do ln -s "$e" "$mu2_c/$(basename "$e")"; done
+  rm -f "$mu2_c/review-heal-next-step.sh"; cp "$DRIVER" "$mu2_c/review-heal-next-step.sh"; mu2_stub "$mu2_c"
+  if [ -z "$(mu2_run "$mu2_c/review-heal-next-step.sh")" ]; then
+    ok "MU2 control: the driver beside a call-logging stub automate-budget.sh never calls it under LOOMWRIGHT_RUN_ID"
+  else no "MU2 control: the unmutated driver called automate-budget.sh under LOOMWRIGHT_RUN_ID"; fi
+  if m="$(build_mutant U2 '  [ -z "${LOOMWRIGHT_RUN_ID:-}" ] || return 0' '  :')"; then
+    mu2_stub "$(dirname "$m")"
+    if [ -n "$(mu2_run "$m")" ]; then ok "MU2: deleting rh_budget_record's LOOMWRIGHT_RUN_ID guard calls automate-budget.sh — U3's pin goes red"
+    else no "MU2: deleting rh_budget_record's LOOMWRIGHT_RUN_ID guard went unnoticed"; fi
+  else no "MU2: mutant not built"; fi
   # MS — one unguarded merge-command line appended
   if m="$(build_mutant S - "-append:$(printf '%s %s %s "$PR"' "$MP_A" "$MP_B" "$MP_C")")"; then
     if leg_s "$m" /dev/null; then no "MS: an appended merge line left S green"; else ok "MS: an appended merge line turns S red"; fi
