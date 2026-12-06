@@ -73,7 +73,7 @@ fi
 # the one-time python3-missing flag file anchors to the same logs dir.
 main_root=""
 if . "$(dirname "${BASH_SOURCE[0]:-$0}")/run-root.sh" 2>/dev/null; then
-  main_root="$(lw_run_root)"; _rr_rc=$?
+  main_root="$(lw_run_root "$(lw_session_dir "$INPUT")")"; _rr_rc=$?
   [ "$_rr_rc" -ne 3 ] || exit 0            # dangling link: write nothing
   [ "$_rr_rc" -eq 0 ] || main_root=""
 fi

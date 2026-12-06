@@ -76,7 +76,7 @@ case "$AGENT_ID" in *[!A-Za-z0-9_-]*) exit 0 ;; esac
 # the repo's first listed worktree) — and refuse when that is not a toplevel.
 # shellcheck source=run-root.sh
 . "$(dirname "${BASH_SOURCE[0]:-$0}")/run-root.sh" 2>/dev/null || exit 0
-main_root="$(lw_run_root)" || exit 0   # 1: not a repo; 3: dangling link (its one stderr line) — write nothing
+main_root="$(lw_run_root "$(lw_session_dir "$INPUT")")" || exit 0   # 1: not a repo; 3: dangling link (its one stderr line) — write nothing
 [ -n "$main_root" ] && [ -d "$main_root" ] || exit 0
 top="$(git -C "$main_root" rev-parse --path-format=absolute --show-toplevel 2>/dev/null)"
 [ "$top" = "$main_root" ] || exit 0

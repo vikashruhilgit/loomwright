@@ -142,7 +142,7 @@ fi
 # ---- Run-root anchoring (R1 fix, load-bearing — run-root.sh, THE rule) -------
 # shellcheck source=run-root.sh
 . "$(dirname "${BASH_SOURCE[0]:-$0}")/run-root.sh" 2>/dev/null || exit 0
-main_root="$(lw_run_root)" || exit 0   # 1: not a repo; 3: dangling link (its one stderr line) — write nothing
+main_root="$(lw_run_root "$(lw_session_dir "$INPUT")")" || exit 0   # 1: not a repo; 3: dangling link (its one stderr line) — write nothing
 [ -n "$main_root" ] && [ -d "$main_root" ] || exit 0        # fail SAFE, never guess
 top="$(git -C "$main_root" rev-parse --path-format=absolute --show-toplevel 2>/dev/null)"
 [ "$top" = "$main_root" ] || exit 0

@@ -43,7 +43,8 @@
 # the session ending (guard-arm.sh disarm-session removes the marker and every `<sid>.*` state entry).
 #
 # INERT PATH: executed with no subcommand and nothing armed under the guard dir, it exits 0 with
-# empty stdout before reading stdin, before defining anything below, with no jq and no git.
+# empty stdout before defining anything below, with no jq and no git (it reads stdin first, to find
+# the session's checkout with run-root.sh's builtin-only lw_guard_alt_dir).
 # bash 3.2 COMPATIBLE ON PURPOSE: no namerefs, no mapfile, no associative arrays.
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
@@ -51,6 +52,17 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   BS_HERE="${BASH_SOURCE[0]%/*}"
   [ "$BS_HERE" = "${BASH_SOURCE[0]}" ] && BS_HERE="."
   BS_PROJ="${CLAUDE_PROJECT_DIR:-$PWD}"
+  # The hook form reads its payload first. The hook process runs in the session's LAUNCH dir; a
+  # session working in another checkout carries it as the payload's `.cwd`, where `guard-arm.sh arm`
+  # run from its Bash tool wrote the marker. The backstop judges a UNION, as guard-test-integrity.sh
+  # does: the project dir's guard dir (unchanged) plus BS_ALT_GD (run-root.sh's builtin-only
+  # lw_guard_alt_dir; never in host mode). bs_main reads BS_PAYLOAD, never stdin again.
+  BS_ALT_GD=""
+  if [ -z "${1:-}" ]; then
+    BS_PAYLOAD="$(cat 2>/dev/null || true)"
+    # shellcheck source=run-root.sh
+    if . "$BS_HERE/run-root.sh" 2>/dev/null; then BS_ALT_GD="$(lw_guard_alt_dir "$BS_PAYLOAD" "$BS_PROJ")" || BS_ALT_GD=""; fi
+  fi
   [ "${1:-}" = restore ] && BS_PROJ="${2:-}"
   BS_GD="$BS_PROJ/.supervisor/guard"; BS_UNRESOLVED=0
   # shellcheck source=host-mode.sh
@@ -61,11 +73,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   elif [ "${LOOMWRIGHT_HOST_MODE:-}" = "1" ]; then
     BS_UNRESOLVED=1
   fi
+  [ "${LOOMWRIGHT_HOST_MODE:-}" = "1" ] && BS_ALT_GD=""
   if [ -z "${1:-}" ] && [ "$BS_UNRESOLVED" = 0 ]; then
     BS_N=0
-    if [ -n "$BS_GD" ] && [ -d "$BS_GD" ]; then
-      for BS_F in "$BS_GD"/*.json; do [ -e "$BS_F" ] && BS_N=$((BS_N + 1)); done
-    fi
+    for BS_D in "$BS_GD" "$BS_ALT_GD"; do
+      [ -n "$BS_D" ] && [ -d "$BS_D" ] || continue
+      for BS_F in "$BS_D"/*.json; do [ -e "$BS_F" ] && BS_N=$((BS_N + 1)); done
+    done
     [ "$BS_N" -gt 0 ] || exit 0
   fi
 fi
@@ -719,7 +733,7 @@ bs_main() {
   BS_ENV_OPTOUT=0
   [ "${LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS:-}" = "1" ] && BS_ENV_OPTOUT=1
   [ "$BS_UNRESOLVED" = 0 ] || bs_fail "test_integrity_backstop: guard_unavailable — the guard state dir is unresolvable (fail closed)"
-  payload="$(cat 2>/dev/null || true)"
+  if [ -n "${BS_PAYLOAD+x}" ]; then payload="$BS_PAYLOAD"; else payload="$(cat 2>/dev/null || true)"; fi
   command -v jq >/dev/null 2>&1 || bs_fail "test_integrity_backstop: guard_unavailable — jq missing (fail closed)"
   f="$(printf '%s' "$payload" | jq -r 'if type == "object" then ((.session_id // "") | tostring), ((.cwd // "") | tostring) else error("x") end' 2>/dev/null)" \
     || bs_fail "test_integrity_backstop: guard_unavailable — payload unparseable (fail closed)"
@@ -727,6 +741,8 @@ bs_main() {
   case "$f" in *"$BS_NL"*) cwd="${f#*"$BS_NL"}" ;; esac
   [ -n "$sid" ] || bs_fail "test_integrity_backstop: guard_unavailable — session_id absent (fail closed)"
   bs_valid_sid "$sid" || exit 0
+  # the project dir's marker first (unchanged); else the session checkout's (BS_ALT_GD, above)
+  if [ ! -e "$BS_GD/$sid.json" ] && [ -n "${BS_ALT_GD:-}" ] && [ -e "$BS_ALT_GD/$sid.json" ]; then BS_GD="$BS_ALT_GD"; fi
   marker="$BS_GD/$sid.json"; manifest="$BS_GD/$sid.manifest"
   [ -e "$marker" ] || exit 0
   # The opt-out re-baselines only when BOTH this process's env carries it AND the session's

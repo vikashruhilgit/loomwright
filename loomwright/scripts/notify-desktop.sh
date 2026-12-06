@@ -242,7 +242,7 @@ ND_LOGS=".supervisor/logs"
 if . "$(dirname "$0")/host-mode.sh" 2>/dev/null; then
   if lw_host_mode; then
     _nd_main=""
-    if . "$(dirname "$0")/run-root.sh" 2>/dev/null; then _nd_main="$(lw_run_root)" || _nd_main=""; fi
+    if . "$(dirname "$0")/run-root.sh" 2>/dev/null; then _nd_main="$(lw_run_root "$(lw_session_dir "$INPUT")")" || _nd_main=""; fi
     if _nd_dir="$(lw_state_dir "${_nd_main:-$PWD}")"; then ND_LOGS="$_nd_dir/logs"; else ND_LOGS=""; fi
   fi
 elif [ "${LOOMWRIGHT_HOST_MODE:-}" = "1" ]; then
