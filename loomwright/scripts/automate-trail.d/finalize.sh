@@ -240,7 +240,7 @@ _ra_ineligible() {
   local par
   par="$(awk '/^## Run Config/{c=1;next} /^## /{c=0} c && /^-[[:space:]]*parallel:/{sub(/^-[[:space:]]*parallel:[[:space:]]*/,""); print; exit}' "$1" 2>/dev/null)"
   if awk '/^## Run Config/{c=1;next} /^## /{c=0} c && /^-[[:space:]]*parallel:/{f=1} END{exit !f}' "$1" 2>/dev/null; then
-    echo "coordinator run (## Run Config parallel: ${par:-?}) — close it through lanes.md's wave close (fleet-closeout; lane-remove --abandon per lane), never run-archive"
+    echo "coordinator run (## Run Config parallel: ${par:-?}) — close it through lanes.md's wave close, never run-archive"
     return 0
   fi
   return 0
