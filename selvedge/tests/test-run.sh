@@ -67,14 +67,15 @@ rh_setup
 R="$TMP/repo"; newrepo "$R"
 export STUB_PW_LOG="$TMP/launches.log"
 
-# run <label> <run-dir> [<env args>…] — `selvedge run <run-dir>` in $R (or $RUN_CWD) with the
-# recording planner shims and `env <env args>`; sets OUT / ERR (files), RC and DIR; empties the
-# launch log first.
+# run <label> <run-dir> [<env args>…] — `selvedge run $RUN_FLAGS <run-dir>` in $R (or $RUN_CWD) with
+# the recording planner shims and `env <env args>`; sets OUT / ERR (files), RC and DIR; empties the
+# launch log first. RUN_FLAGS holds extra `run` flags (e.g. `--base main`), split on spaces.
 run() {
   local label="$1" dir="$2"; shift 2
   OUT="$TMP/o/$label.out"; ERR="$TMP/o/$label.err"
   : > "$STUB_PW_LOG"
-  (cd "${RUN_CWD:-$R}" && env "SELVEDGE_PLANNER=sh $TMP/planner-shim.sh" "PATH=$TMP/stubbin:$PATH" "$@" bash "$CLI" run "$dir" >"$OUT" 2>"$ERR"); RC=$?
+  # shellcheck disable=SC2086  # RUN_FLAGS is split on purpose
+  (cd "${RUN_CWD:-$R}" && env "SELVEDGE_PLANNER=sh $TMP/planner-shim.sh" "PATH=$TMP/stubbin:$PATH" "$@" bash "$CLI" run ${RUN_FLAGS:-} "$dir" >"$OUT" 2>"$ERR"); RC=$?
   DIR="$dir"
   export OUT ERR RC DIR
 }
@@ -140,6 +141,8 @@ out="$(bash "$CLI" 2>&1)"
 grep -qE '^ +run <run-dir> ' <<<"$out" && ok "the CLI help lists run" || ko "help: '$out'"
 DIR="$TMP/none"; run help help
 check "selvedge run help exits 0 and documents SELVEDGE_ENTRY, SELVEDGE_RUN_BUDGET_MS and the exit codes" 'rc === 0 && ["SELVEDGE_ENTRY", "SELVEDGE_RUN_BUDGET_MS", "SELVEDGE_STEP_TIMEOUT_MS", "already_run", "plan_modified"].every((s) => out.includes(s))'
+check "selvedge run help documents --base <ref> as an assertion, base_mismatch, and that the recorded source always wins" \
+  'rc === 0 && /^ +--base <ref> +an assertion only/m.test(out) && out.includes("base_mismatch") && out.includes("The recorded source\n                             always wins") && out.includes("config_source")'
 run nodir "$TMP/no-such-dir" "$STUB"
 check "a <run-dir> that is not a directory: exit 2 (usage); nothing launched" 'rc === 2 && err.includes("is not a directory") && launches() === 0'
 
@@ -313,6 +316,103 @@ check "SELVEDGE_STEP_TIMEOUT_MS=0: a usage error (exit 2) naming it; nothing wri
 rm "$RF/selvedge.json"
 RUN_CWD="$RF" run noconfig "$FF" "$STUB"
 check "no selvedge.json: exit 2 config_absent; nothing written, no browser launched" 'rc === 2 && err.includes("config_absent") && !has("evidence.jsonl") && launches() === 0'
+
+echo "-- the recorded config source: run reads selvedge.json from the base the plan was frozen against (stub browser)"
+ADDED="http://localhost:1"
+# RM: main's selvedge.json allows only the fixture app and has a reset hook writing `base-reset`;
+# the working tree (a PR's edit) adds an origin and changes the reset hook to write `wt-reset`. Only
+# main's hooks are approved.
+RM="$TMP/repo-main"; newrepo "$RM"; git -C "$RM" symbolic-ref HEAD refs/heads/main
+printf '{"schema_version":1,"origins":["%s"],"hooks":{"reset":"echo base-reset >> \\"$STUB_PW_LOG\\""}}\n' "$AURL" > "$RM/selvedge.json"
+gitc "$RM" add selvedge.json && gitc "$RM" commit -qm base
+MAIN_SHA="$(git -C "$RM" rev-parse main)"; export RM MAIN_SHA
+approve_hooks "$RM" main && ok "setup: main's reset hook is approved (only main's)" || ko "setup: approval of main's hooks not written"
+printf '{"schema_version":1,"origins":["%s","%s"],"hooks":{"reset":"echo wt-reset >> \\"$STUB_PW_LOG\\""}}\n' "$AURL" "$ADDED" > "$RM/selvedge.json"
+ADDED_C='{"text":"Port one reads \"stub\"","steps":[{"type":"goto","url":"'"$ADDED"'/"},{"type":"read","property":"text","locator":{"testid":"x"}},{"type":"expect","op":"equals","value":"stub"}]}'
+
+FM="$(bfolder ac2 "$RM" '{"origins":["$O","'"$ADDED"'"],"criteria":['"$ADDED_C"','"${STUB_C/TEXT/Criterion M1}"']}' main direct)"
+[ -n "$FM" ] && ok "setup: a folder frozen against main through freezeRun (its plan goes to the origin only the working tree adds)" || ko "setup: bfolder ac2: $(cat "$TMP/o/freeze-ac2.err" 2>/dev/null)"
+RUN_CWD="$RM" run ac2 "$FM" "$STUB"
+check "AC2 the goto to the origin only the working tree adds is BLOCKED host_not_allowed (main's allowlist), the other criterion PASSes" \
+  'rc === 2 && vc(0).verdict === "BLOCKED" && vc(0).reason === "host_not_allowed" && vc(1).verdict === "PASS" && launches() === 1'
+check "AC2/AC4 the reset hook that ran is main's (its marker, not the working tree's), spawned with --base <recorded commit>; approving only main's hooks is enough (not env_hooks_unapproved)" \
+  'txt(E.STUB_PW_LOG) === "base-reset\nlaunch\n" && JSON.stringify(vj.hooks_run) === "[\"reset\"]" && vj.data_state === "managed" && err.includes("hook reset: selvedge env: config source: " + E.MAIN_SHA + " (git show " + E.MAIN_SHA + ":selvedge.json)") && !err.includes("env_hooks_unapproved")'
+check "AC2 freeze.json records config_source {kind base, ref main, commit <main's sha>}; no legacy line" \
+  'JSON.stringify(JSON.parse(f("freeze.json")).config_source) === JSON.stringify({ kind: "base", ref: "main", commit: E.MAIN_SHA }) && !err.includes("records no config source")'
+
+FA1="$(bfolder ac1 "$RM" "$(stub_spec M2)" main)"
+[ -n "$FA1" ] && ok "setup: a folder frozen with plan --freeze --base main" || ko "setup: bfolder ac1: $(cat "$TMP/o/freeze-ac1.err" 2>/dev/null)"
+export FA1_ID; FA1_ID="$(basename "$FA1")"
+DIR="$FA1"; export DIR
+check "AC1 the record is in freeze.json and, equal, in the folder's runs.jsonl freeze line: {kind base, ref main, commit <40-hex sha>}" \
+  'const l = jl(E.RM + "/.selvedge/runs.jsonl").find((x) => x.event === "freeze" && x.run_id === E.FA1_ID); const z = JSON.parse(f("freeze.json")); JSON.stringify(z.config_source) === JSON.stringify({ kind: "base", ref: "main", commit: E.MAIN_SHA }) && /^[0-9a-f]{40}$/.test(z.config_source.commit) && JSON.stringify(l.config_source) === JSON.stringify(z.config_source)'
+node -e 'const fs = require("fs"); const f = process.argv[1]; const z = JSON.parse(fs.readFileSync(f, "utf8")); z.config_source.ref = "pr"; fs.writeFileSync(f, JSON.stringify(z, null, 2) + "\n");' "$FA1/freeze.json"
+RUN_CWD="$RM" run ac1-edited "$FA1" "$STUB"
+check "AC1 freeze.json's config_source edited: exit 2 plan_modified before any hook runs or a browser launches; no run.claim, no evidence" \
+  'rc === 2 && err.includes("selvedge run: plan_modified") && err.includes("config_source") && txt(E.STUB_PW_LOG) === "" && !has("run.claim") && !has("evidence.jsonl") && !has("verdict.json")'
+FA2="$(bfolder ac1-line "$RM" "$(stub_spec M3)" main)"
+node -e 'const fs = require("fs"); const [f, id] = process.argv.slice(1); fs.writeFileSync(f, fs.readFileSync(f, "utf8").split("\n").map((l) => { if (!l.trim()) return l; const o = JSON.parse(l); if (o.event === "freeze" && o.run_id === id) delete o.config_source; return JSON.stringify(o); }).join("\n"));' "$RM/.selvedge/runs.jsonl" "$(basename "$FA2")"
+RUN_CWD="$RM" run ac1-line "$FA2" "$STUB"
+check "AC1 the freeze line's config_source removed (freeze.json still has it): exit 2 plan_modified, no hook, no launch, no run.claim" \
+  'rc === 2 && err.includes("selvedge run: plan_modified") && txt(E.STUB_PW_LOG) === "" && !has("run.claim") && !has("evidence.jsonl")'
+
+OTHER_SHA="$(gitc "$RM" commit-tree -m other "main^{tree}" -p main)"; git -C "$RM" branch other "$OTHER_SHA"
+F8="$(bfolder ac8 "$RM" "$(stub_spec M4)" main)"
+for spec in 'other|is '"$OTHER_SHA" 'no-such-ref|does not resolve to a commit'; do
+  ref="${spec%%|*}"; export WHY="${spec#*|}"
+  RUN_CWD="$RM" RUN_FLAGS="--base $ref" run "ac8-$ref" "$F8" "$STUB"
+  check "AC8 run --base $ref on a folder frozen against main: exit 2 base_mismatch ($WHY), nothing claimed, no hook, no launch" \
+    'rc === 2 && err.includes("selvedge run: base_mismatch") && err.includes(E.WHY) && txt(E.STUB_PW_LOG) === "" && !has("run.claim") && !has("evidence.jsonl")'
+done
+RUN_CWD="$RM" RUN_FLAGS="--base main" run ac8-main "$F8" "$STUB"
+check "AC8 run --base main (the ref of the recorded commit): runs normally, exit 0, main's hook ran" \
+  'rc === 0 && vc(0).verdict === "PASS" && txt(E.STUB_PW_LOG) === "base-reset\nlaunch\n"'
+
+FG="$(bfolder ac7-bad "$RM" "$(stub_spec M5)" broken direct 2>/dev/null)"
+[ -z "$FG" ] && ok "setup: no branch broken yet (configSourceRecord refuses a ref that names no commit)" || ko "setup: froze against a missing ref"
+git -C "$RM" checkout -q -b broken && printf '{"schema_version":1,' > "$RM/selvedge.json" && gitc "$RM" commit -qam broken && git -C "$RM" checkout -q main
+printf '{"schema_version":1,"origins":["%s","%s"],"hooks":{"reset":"echo wt-reset >> \\"$STUB_PW_LOG\\""}}\n' "$AURL" "$ADDED" > "$RM/selvedge.json"
+FG="$(bfolder ac7b "$RM" "$(stub_spec M5)" broken direct)"
+[ -n "$FG" ] && ok "setup: a folder frozen (through freezeRun) against branch broken, whose selvedge.json is not JSON" || ko "setup: bfolder ac7b: $(cat "$TMP/o/freeze-ac7b.err" 2>/dev/null)"
+RUN_CWD="$RM" run ac7b "$FG" "$STUB"
+check "AC7(b) <commit>:selvedge.json is not valid JSON: exit 2 base_config_unreadable (not config_invalid_json, no working-tree fallback); no evidence.jsonl, no verdict.json, no run.claim, no hook, no launch" \
+  'rc === 2 && err.includes("selvedge run: base_config_unreadable") && !err.includes("selvedge run: config_invalid_json") && !has("evidence.jsonl") && !has("verdict.json") && !has("run.claim") && txt(E.STUB_PW_LOG) === ""'
+
+RG="$TMP/repo-gone"; newrepo "$RG"; git -C "$RG" symbolic-ref HEAD refs/heads/main
+gitc "$RG" add selvedge.json && gitc "$RG" commit -qm base
+git -C "$RG" checkout -q -b gone && printf '{"schema_version":1,"origins":["%s"],"hooks":{}}\n' "$AURL" > "$RG/selvedge.json" && gitc "$RG" commit -qam gone
+GONE_SHA="$(git -C "$RG" rev-parse gone)"
+FGN="$(bfolder ac7a "$RG" "$(stub_spec M6)" gone)"
+git -C "$RG" checkout -q main && git -C "$RG" branch -qD gone && git -C "$RG" reflog expire --expire=now --all && git -C "$RG" gc --prune=now -q
+{ [ -n "$FGN" ] && ! git -C "$RG" cat-file -e "$GONE_SHA^{commit}" 2>/dev/null; } && ok "setup: a folder frozen with --base gone, then branch gone deleted and its commit pruned (reflog expire + gc)" || ko "setup: ac7a: folder='$FGN' commit still present or freeze failed: $(cat "$TMP/o/freeze-ac7a.err" 2>/dev/null)"
+RUN_CWD="$RG" run ac7a "$FGN" "$STUB"
+check "AC7(a) the recorded commit is gone: exit 2 base_config_unreadable; no evidence.jsonl, no verdict.json, no run.claim, no launch" \
+  'rc === 2 && err.includes("selvedge run: base_config_unreadable") && !has("evidence.jsonl") && !has("verdict.json") && !has("run.claim") && launches() === 0'
+
+RW5="$TMP/repo-wt"; newrepo "$RW5"
+FW="$(bfolder ac5 "$RW5" '{"origins":["$O","http://localhost:2"],"criteria":[{"text":"Port two reads \"stub\"","steps":[{"type":"goto","url":"http://localhost:2/"},{"type":"read","property":"text","locator":{"testid":"x"}},{"type":"expect","op":"equals","value":"stub"}]}]}' "" direct)"
+printf '{"schema_version":1,"origins":["%s","http://localhost:2"]}\n' "$AURL" > "$RW5/selvedge.json"
+RUN_CWD="$RW5" run ac5 "$FW" "$STUB"
+check "AC5 a folder frozen without --base records {kind working_tree}, and an origin the working tree adds after the freeze is honoured (PASS, as before); no legacy line" \
+  'rc === 0 && JSON.stringify(JSON.parse(f("freeze.json")).config_source) === "{\"kind\":\"working_tree\"}" && vc(0).verdict === "PASS" && launches() === 1 && !err.includes("records no config source")'
+FW8="$(folder ac8-wt "$RW5" "$(stub_spec M7)")"
+RUN_CWD="$RW5" RUN_FLAGS="--base HEAD" run ac8-wt "$FW8" "$STUB"
+check "AC8 run --base <ref> on a folder that records the working tree: exit 2 base_mismatch, nothing claimed, no launch" \
+  'rc === 2 && err.includes("selvedge run: base_mismatch") && err.includes("not a base") && !has("run.claim") && !has("evidence.jsonl") && launches() === 0'
+
+FL="$(folder ac6 "$R" "$(stub_spec M8)")"
+node -e 'const fs = require("fs"); const [d, log] = process.argv.slice(1); const z = JSON.parse(fs.readFileSync(d + "/freeze.json", "utf8")); delete z.config_source; fs.writeFileSync(d + "/freeze.json", JSON.stringify(z, null, 2) + "\n"); const id = require("path").basename(d); fs.writeFileSync(log, fs.readFileSync(log, "utf8").split("\n").map((l) => { if (!l.trim()) return l; const o = JSON.parse(l); if (o.event === "freeze" && o.run_id === id) delete o.config_source; return JSON.stringify(o); }).join("\n"));' "$FL" "$R/.selvedge/runs.jsonl"
+RUN_CWD="$R" run ac6 "$FL" "$STUB"
+check "AC6 a folder frozen before config_source was recorded (neither freeze.json nor its freeze line has it): it runs from the working tree (exit 0, PASS) and stderr has exactly one line, naming the folder, saying it records no config source" \
+  'const ls = err.split("\n").filter((l) => l.includes("records no config source")); rc === 0 && vc(0).verdict === "PASS" && ls.length === 1 && ls[0].includes(E.DIR) && !("config_source" in JSON.parse(f("freeze.json")))'
+
+# the ref moves after the freeze: main gains the working tree's config (the added origin, the new
+# hook); a folder frozen against main before that still reads the commit main named then
+FMV="$(bfolder moved "$RM" '{"origins":["$O","'"$ADDED"'"],"criteria":['"$ADDED_C"']}' main direct)"
+gitc "$RM" commit -qam 'main moves: the added origin and a new reset hook'
+RUN_CWD="$RM" run moved "$FMV" "$STUB"
+check "the ref moved after the freeze (main now allows the added origin): the run reads the recorded commit, never the ref, so the goto is still BLOCKED host_not_allowed and main's old hook ran" \
+  'const git_head = require("child_process").execFileSync("git", ["-C", E.RM, "rev-parse", "main"], { encoding: "utf8" }).trim(); git_head !== E.MAIN_SHA && vc(0).reason === "host_not_allowed" && txt(E.STUB_PW_LOG) === "base-reset\n"'
 
 echo "-- real Chromium: AC11–AC16, AC21"
 HOME="$REAL_HOME" pw_require_or_skip; pwrc=$?

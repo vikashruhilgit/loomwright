@@ -171,8 +171,8 @@ check "AC6 plan.json is pretty-printed (2 spaces, trailing newline) with plan_re
   'const t = f("plan.json"); t === JSON.stringify(JSON.parse(t), null, 2) + "\n" && JSON.parse(t).plan_revision === 1'
 check "AC6 the stub-reported tokens (111 in / 22 out) are in freeze.json" \
   'const z = j("freeze.json"); JSON.stringify(z.planner_tokens) === JSON.stringify({ input_tokens: 111, output_tokens: 22 }) && z.plan_sha256 === f("plan.sha256").split(" ")[0] && z.run_id === path.basename(dir)'
-check "AC6 runs.jsonl gains one freeze line {event, ts, run_id, criteria_sha256, plan_sha256, plan_revision, plan_time_actions, planner_tokens} carrying the tokens" \
-  'const ls = jl(E.R + "/.selvedge/runs.jsonl"); const l = ls[ls.length - 1]; ls.length === 1 && Object.keys(l).join() === "event,ts,run_id,criteria_sha256,plan_sha256,plan_revision,plan_time_actions,planner_tokens" && l.event === "freeze" && l.run_id === path.basename(dir) && l.plan_sha256 === j("freeze.json").plan_sha256 && l.plan_revision === 1 && l.planner_tokens.input_tokens === 111 && l.planner_tokens.output_tokens === 22 && l.criteria_sha256 === j("plan.json").criteria_sha256'
+check "AC6 runs.jsonl gains one freeze line {event, ts, run_id, criteria_sha256, plan_sha256, plan_revision, plan_time_actions, planner_tokens, config_source} carrying the tokens" \
+  'const ls = jl(E.R + "/.selvedge/runs.jsonl"); const l = ls[ls.length - 1]; ls.length === 1 && Object.keys(l).join() === "event,ts,run_id,criteria_sha256,plan_sha256,plan_revision,plan_time_actions,planner_tokens,config_source" && l.event === "freeze" && l.run_id === path.basename(dir) && l.plan_sha256 === j("freeze.json").plan_sha256 && l.plan_revision === 1 && l.planner_tokens.input_tokens === 111 && l.planner_tokens.output_tokens === 22 && l.criteria_sha256 === j("plan.json").criteria_sha256'
 check "AC6 the planner got SELVEDGE_RUN_DIR, SELVEDGE_CRITERIA (planner-input.json), SELVEDGE_PLAN_OUT (plan.json), SELVEDGE_BIN (this CLI) and SELVEDGE_PLANNER_USAGE" \
   'const v = JSON.parse(txt(E.TMP + "/log-ac6/env.json")); v.SELVEDGE_RUN_DIR === dir && v.SELVEDGE_CRITERIA === dir + "/planner-input.json" && v.SELVEDGE_PLAN_OUT === dir + "/plan.json" && v.SELVEDGE_BIN === E.BIN_REAL && v.SELVEDGE_PLANNER_USAGE === dir + "/planner-usage.json"'
 check "the planner input lists the allowed origins and the criteria_sha256 the plan must carry" \
@@ -180,10 +180,13 @@ check "the planner input lists the allowed origins and the criteria_sha256 the p
 
 check "the planner without --base got SELVEDGE_BASE \"\" (its snapshots read the working tree, as the plan does)" \
   'JSON.parse(txt(E.TMP + "/log-ac6/env.json")).SELVEDGE_BASE === ""'
+check "AC5 a freeze without --base records config_source {\"kind\":\"working_tree\"} as the last key of freeze.json and of its runs.jsonl freeze line" \
+  'const z = j("freeze.json"); const l = jl(E.R + "/.selvedge/runs.jsonl").find((x) => x.run_id === path.basename(dir)); JSON.stringify(z.config_source) === "{\"kind\":\"working_tree\"}" && Object.keys(z).pop() === "config_source" && JSON.stringify(l.config_source) === JSON.stringify(z.config_source) && Object.keys(l).pop() === "config_source"'
 
 echo "-- plan --base <ref>: the planner's snapshots read the same committed allowlist"
 RW="$TMP/repo-wide"; newrepo "$RW"
 git -C "$RW" add selvedge.json && git -C "$RW" -c user.name=t -c user.email=t@t commit -qm base
+RW_HEAD="$(git -C "$RW" rev-parse HEAD)"; export RW RW_HEAD
 # The working tree widens the allowlist with an origin the committed HEAD:selvedge.json lacks.
 printf '{"schema_version":1,"origins":["%s","http://localhost:4999"]}\n' "$AURL" > "$RW/selvedge.json"
 export LOGW="$TMP/log-wide"
@@ -191,6 +194,8 @@ run wide "$RW" "$PLANNER" STUB_PLANNER_MODE=wide STUB_PLANNER_LOG="$LOGW" STUB_W
   STUB_WIDE_RUN_DIR="$TMP/elsewhere" STUB_WIDE_BASE=HEAD~0 -- "$CRITERIA" --base HEAD
 check "plan --base HEAD: the plan freezes (exit 0) and the planner got SELVEDGE_BASE=HEAD" \
   'rc === 0 && has("plan.sha256") && JSON.parse(txt(E.LOGW + "/env.json")).SELVEDGE_BASE === "HEAD"'
+check "AC1 plan --base HEAD records config_source {kind base, ref HEAD, commit <the sha HEAD named>} in freeze.json and, equal, in its runs.jsonl freeze line" \
+  'const z = j("freeze.json"); const l = jl(E.RW + "/.selvedge/runs.jsonl").find((x) => x.event === "freeze" && x.run_id === path.basename(dir)); /^[0-9a-f]{40}$/.test(E.RW_HEAD) && JSON.stringify(z.config_source) === JSON.stringify({ kind: "base", ref: "HEAD", commit: E.RW_HEAD }) && JSON.stringify(l.config_source) === JSON.stringify(z.config_source)'
 check "plan --base HEAD: the planner's snapshot of the working-tree-only origin is BLOCKED host_not_allowed (exit 2)" \
   'txt(E.LOGW + "/wide.rc").trim() === "2" && txt(E.LOGW + "/wide.out").split("\n").includes("BLOCKED host_not_allowed")'
 check "plan --base HEAD: a planner snapshot with --base naming another ref is a usage error (exit 2, conflicts with SELVEDGE_BASE)" \
@@ -205,6 +210,19 @@ check "AC4b planner-input.json carries the two testable criteria and not the vag
   'const p = JSON.parse(txt(E.TMP + "/log-ac6/input.json")); JSON.stringify(p.criteria.map((c) => c.id)) === JSON.stringify([E.C1, E.C3]) && !txt(E.TMP + "/log-ac6/input.json").includes(E.C2) && !txt(E.TMP + "/log-ac6/input.json").includes("looks good")'
 check "AC4b the frozen plan lists it under not_planned with criterion_not_testable and the pre-check rewrite" \
   'const np = j("plan.json").not_planned; np.length === 1 && np[0].id === E.C2 && np[0].reason === "criterion_not_testable" && np[0].rewrite.includes("looks good") && !(E.C2 in j("plan.json").steps_by_criterion)'
+
+echo "-- AC1 plan --freeze --base <ref> records the commit the ref named"
+RW_INIT="$(cd "$RW" && bash "$CLI" plan --init "$CRITERIA" 2>/dev/null)"
+cp "$(head -n 1 "$TMP/o/wide.out")/plan.json" "$RW_INIT/plan.json"
+node -e 'const fs = require("fs"); const f = process.argv[1]; const p = JSON.parse(fs.readFileSync(f, "utf8")); delete p.plan_revision; fs.writeFileSync(f, JSON.stringify(p, null, 2) + "\n");' "$RW_INIT/plan.json"
+run freeze-base "$RW" -- --freeze "$RW_INIT" --base HEAD
+check "AC1 plan --freeze --base HEAD records the same config_source {kind base, ref HEAD, commit <sha>}" \
+  'rc === 0 && JSON.stringify(j("freeze.json").config_source) === JSON.stringify({ kind: "base", ref: "HEAD", commit: E.RW_HEAD })'
+RW_INIT2="$(cd "$RW" && bash "$CLI" plan --init "$CRITERIA" 2>/dev/null)"; export RW_INIT2
+cp "$RW_INIT/plan.json" "$RW_INIT2/plan.json"
+run freeze-badbase "$RW" -- --freeze "$RW_INIT2" --base no-such-ref
+check "plan --freeze --base <a ref that names no commit>: exit 2 base_config_unreadable, nothing frozen" \
+  'rc === 2 && err.includes("base_config_unreadable") && !fs.existsSync(E.RW_INIT2 + "/plan.sha256") && !fs.existsSync(E.RW_INIT2 + "/freeze.json")'
 
 echo "-- AC6 the lint runs before hashing; planner failures"
 runs_before="$(grep -c . "$R/.selvedge/runs.jsonl")"

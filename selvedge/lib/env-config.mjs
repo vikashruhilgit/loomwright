@@ -48,6 +48,7 @@ export const REASONS = Object.freeze({
   config_invalid_json: 'config_invalid_json',
   config_schema_violation: 'config_schema_violation',
   base_config_unreadable: 'base_config_unreadable',
+  base_mismatch: 'base_mismatch',
   approve_requires_tty: 'approve_requires_tty',
   read_values_public_repo: 'read_values_public_repo',
   comment_requires_yes: 'comment_requires_yes',
@@ -416,4 +417,72 @@ export function loadConfig({ cwd = process.cwd(), base } = {}) {
     throw new EnvError(REASONS.config_invalid_json, `${CONFIG_FILE} is not valid JSON: ${err && err.message}`);
   }
   return { config: validateConfig(parsed), raw, root: root || cwd, source };
+}
+
+// ---- the config source a freeze records ---------------------------------------------------------
+// `plan` / `plan --freeze` record where their selvedge.json came from as `config_source` in
+// freeze.json and in the runs.jsonl freeze line (plan-runs.mjs freezeRun), and `run` / `run --replay`
+// read the config from exactly that source (loadRecordedConfig):
+//   {"kind": "base", "ref": "<ref as given to --base>", "commit": "<sha the ref resolved to>"}
+//   {"kind": "working_tree"}                                        (no --base)
+// The commit, never the ref, is what a run reads: a branch that moves between plan and run cannot
+// change the run's allowlist, hooks, auth or budgets. The ref is kept for display only.
+export const CONFIG_SOURCE_KINDS = Object.freeze({ base: 'base', working_tree: 'working_tree' });
+
+// A full object name: sha-1 (40 hex) or sha-256 (64 hex).
+const COMMIT_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+// resolveCommit(root, ref) → the full sha of the commit `ref` names in the repo at `root`, or null
+// (no repo, a ref that starts with `-`, no such ref, or not a commit).
+export function resolveCommit(root, ref) {
+  if (!root || typeof ref !== 'string' || ref === '' || ref.startsWith('-')) return null;
+  try {
+    const out = execFileSync('git', ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    return COMMIT_RE.test(out) ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+// configSourceRecord(base, { cwd }) → the `config_source` a freeze records for `--base <base>`
+// (undefined / null: the working tree). Throws base_config_unreadable when `base` names no commit
+// (the reason loadConfig gives the same ref).
+export function configSourceRecord(base, { cwd = process.cwd() } = {}) {
+  if (base === undefined || base === null) return Object.freeze({ kind: CONFIG_SOURCE_KINDS.working_tree });
+  const root = repoRoot(cwd);
+  const commit = resolveCommit(root, base);
+  if (commit === null) {
+    const why = typeof base !== 'string' || base === '' || base.startsWith('-') ? 'not a usable ref' : root ? 'not a commit' : 'not inside a git work tree';
+    throw new EnvError(REASONS.base_config_unreadable, `cannot read ${base}:${CONFIG_FILE} (${why})`);
+  }
+  return Object.freeze({ kind: CONFIG_SOURCE_KINDS.base, ref: base, commit });
+}
+
+// The base commit a recorded source names (null for the working tree). Throws base_config_unreadable
+// for a record that is neither form above: no fallback to the working tree.
+export function recordedCommit(source) {
+  if (isPlainObject(source) && source.kind === CONFIG_SOURCE_KINDS.working_tree) return null;
+  if (isPlainObject(source) && source.kind === CONFIG_SOURCE_KINDS.base && typeof source.commit === 'string' && COMMIT_RE.test(source.commit)) return source.commit;
+  throw new EnvError(REASONS.base_config_unreadable, `the recorded config source ${JSON.stringify(source)} is not one this Selvedge reads ({"kind":"base","ref":…,"commit":<sha>} or {"kind":"working_tree"}); nothing was run`);
+}
+
+// loadRecordedConfig({ cwd, source }) → loadConfig's { config, raw, root, source } plus `base`: the
+// recorded commit (null for the working tree). The working tree loads exactly as loadConfig({ cwd })
+// does, with loadConfig's own reasons. A recorded base loads `<commit>:selvedge.json`, and ANY
+// failure to use it (the commit is gone, the file is absent, not JSON, or fails validation) is
+// base_config_unreadable, never a fallback to the working tree. Only `run` calls this.
+export function loadRecordedConfig({ cwd = process.cwd(), source } = {}) {
+  const commit = recordedCommit(source);
+  if (commit === null) return { ...loadConfig({ cwd }), base: null };
+  try {
+    return { ...loadConfig({ cwd, base: commit }), base: commit };
+  } catch (e) {
+    if (!(e instanceof EnvError)) throw e;
+    const shown = typeof source.ref === 'string' ? `${source.ref} = ${commit}` : commit;
+    throw new EnvError(REASONS.base_config_unreadable, `the config source recorded at freeze (${shown}) cannot be used: ${e.reason === REASONS.base_config_unreadable ? '' : `${e.reason}: `}${e.message}; nothing was run`);
+  }
 }

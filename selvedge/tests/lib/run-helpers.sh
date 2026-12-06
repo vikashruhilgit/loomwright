@@ -19,6 +19,10 @@
 #   STUB_C, stub_spec <n>…     a spec of criteria the stub page passes (every read is
 #                              $STUB_PW_TEXT, "stub" by default); $SPEC_EXTRA is appended to the
 #                              spec object
+#   bfolder <label> <repo> <spec JSON> <ref> [direct]
+#                              like folder, frozen against <ref> ("" = the working tree)
+#   approve_hooks <repo> [<ref>]   approves <ref>'s hooks (the working tree's without one)
+#   gitc <repo> <git args…>    git with a fixed identity (CI runners have none)
 #
 # The plan generator: node gen.mjs <criteria.json> <spec.json> <run-dir> writes <run-dir>/plan.json
 # for spec.criteria[i] = {text, polarity?, assumptions?, steps} or {text, not_planned: {reason, …}}
@@ -85,3 +89,44 @@ folder() {
 # shellcheck disable=SC2034  # used by the sourcing test
 STUB_C='{"text":"TEXT reads \"stub\"","steps":[{"type":"goto","url":"$O/"},{"type":"read","property":"text","locator":{"testid":"x"}},{"type":"expect","op":"equals","value":"stub"}]}'
 stub_spec() { local out="" n; for n in "$@"; do out="$out${out:+,}${STUB_C/TEXT/Criterion $n}"; done; printf '{"criteria":[%s]%s}' "$out" "${SPEC_EXTRA:-}"; }
+
+# bfolder <label> <repo> <spec JSON> <ref> [direct] — like `folder`, frozen against <ref> ("" for
+# the working tree): `plan --freeze --base <ref>`, or with `direct`, freezeRun called with
+# configSourceRecord(<ref>) itself, bypassing the plan lint (which refuses a goto <ref>'s
+# selvedge.json does not allow) so the runner's own per-criterion re-check is what is tested.
+bfolder() {
+  local label="$1" repo="$2" ref="$4" mode="${5:-lint}" dir
+  printf '%s\n' "$3" > "$TMP/spec-$label.json"
+  node -e 'for (const c of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).criteria) console.log("- " + c.text)' "$TMP/spec-$label.json" \
+    | (cd "$repo" && bash "$CLI" criteria from-text) > "$TMP/crit-$label.json" 2>"$TMP/o/crit-$label.err"
+  dir="$(cd "$repo" && bash "$CLI" plan --init "$TMP/crit-$label.json" 2>"$TMP/o/init-$label.err")"
+  [ -d "$dir" ] && node "$TMP/gen.mjs" "$TMP/crit-$label.json" "$TMP/spec-$label.json" "$dir" || return 1
+  if [ "$mode" = direct ]; then
+    (cd "$repo" && BREF="$ref" BDIR="$dir" BCRIT="$TMP/crit-$label.json" node --input-type=module -e "
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+const L = (m) => import(pathToFileURL(process.env.SELVEDGE_LIB + '/' + m).href);
+const [P, E, C] = await Promise.all([L('plan-runs.mjs'), L('env-config.mjs'), L('criteria.mjs')]);
+const crit = JSON.parse(readFileSync(process.env.BCRIT, 'utf8'));
+const plan = JSON.parse(readFileSync(process.env.BDIR + '/plan.json', 'utf8'));
+P.freezeRun({ root: E.repoRoot(), runDir: process.env.BDIR, plan, criteriaSha256: C.criteriaSha256(crit.criteria), configSource: E.configSourceRecord(process.env.BREF || undefined) });" 2>"$TMP/o/freeze-$label.err") || return 1
+  elif [ -n "$ref" ]; then
+    (cd "$repo" && bash "$CLI" plan --freeze "$dir" --base "$ref" >/dev/null 2>"$TMP/o/freeze-$label.err") || return 1
+  else
+    (cd "$repo" && bash "$CLI" plan --freeze "$dir" >/dev/null 2>"$TMP/o/freeze-$label.err") || return 1
+  fi
+  printf '%s' "$dir"
+}
+# approve_hooks <repo> [<ref>] — records the user's approval of <ref>'s hooks (the working tree's
+# without one), through the library, as `selvedge env approve` would.
+approve_hooks() {
+  (cd "$1" && AREF="${2:-}" node --input-type=module -e "
+import { pathToFileURL } from 'node:url';
+const A = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/env-approvals.mjs').href);
+const E = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/env-config.mjs').href);
+const { config, root } = E.loadConfig({ base: process.env.AREF || undefined });
+A.writeApproval({ root, identity: A.repoIdentity(root), sha256: A.hooksSha256(config.hooks) });")
+}
+# gitc <repo> <git args…> — git in <repo> with a fixed identity: a CI runner has none configured, so a
+# plain `git commit` / `git commit-tree` there fails.
+gitc() { git -C "$1" -c user.name=t -c user.email=t@example.invalid "${@:2}"; }
