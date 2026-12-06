@@ -6,7 +6,7 @@ One tracked list for every issue the 2026-12-05 Claude-vs-Grok A/B surfaced, so 
 
 ## Order (run top to bottom)
 
-- [ ] .supervisor/requirements/2026-12-05-203000-routed-write-seats-run-or-say-blocked-and-the-provider-writes-the-code.md
+- [x] .supervisor/requirements/2026-12-05-203000-routed-write-seats-run-or-say-blocked-and-the-provider-writes-the-code.md
 - [ ] .supervisor/requirements/2026-12-06-073000-hooks-write-to-the-checkout-the-session-works-in.md
 - [ ] .supervisor/requirements/2026-12-06-090001-review-loop-honours-the-repos-routing.md
 - [ ] .supervisor/requirements/2026-12-06-090002-review-loop-can-read-ci-and-run-tests.md
@@ -18,10 +18,10 @@ One tracked list for every issue the 2026-12-05 Claude-vs-Grok A/B surfaced, so 
 
 | # | Finding | Caused by | Item | State (2026-12-06) |
 |---|---|---|---|---|
-| 1 | The telemetry hook's `.claude/settings.local.json` makes `write-run.sh` refuse every routed edit | Loomwright (two features clash) | 203000 | PR #1115 open, CI rerunning |
-| 2 | The readiness check probes an empty temp folder, not the repo | Loomwright | 203000 | PR #1115 |
-| 3 | No test runs the hook and the write check together | Loomwright | 203000 | PR #1115 |
-| 4 | The Claude worker wrote the code and Grok pasted it | Loomwright (nothing enforced authorship) | 203000 (stated limits) | PR #1115 |
+| 1 | The telemetry hook's `.claude/settings.local.json` makes `write-run.sh` refuse every routed edit | Loomwright (two features clash) | 203000 | MERGED #1115 (a837750, v18.9.0, 2026-12-06) |
+| 2 | The readiness check probes an empty temp folder, not the repo | Loomwright | 203000 | MERGED #1115 |
+| 3 | No test runs the hook and the write check together | Loomwright | 203000 | MERGED #1115 |
+| 4 | The Claude worker wrote the code and Grok pasted it | Loomwright (nothing enforced authorship) | 203000 (stated limits) | MERGED #1115 |
 | 5 | Hooks write logs to the launch checkout, not the session's worktree, so false finalize alarms | Loomwright (not Grok-related) | 073000 | approved, building in its own session |
 | 6 | The detached review-and-fix loop pushed Claude-written fixes onto the Grok PR | Loomwright | 090001 | pending |
 | 7 | The review-and-fix loop's allowlist blocked CI reads and tests, so #1113 ended ESCALATED | Loomwright (not Grok-related) | 090002 | pending |
