@@ -226,7 +226,7 @@ render_capabilities() {
   local sh="$WORK/caproot" lw="$repo_root/loomwright" d
   mkdir -p "$sh/.claude-plugin" || return 1
   cp "$1" "$sh/.claude-plugin/plugin.json" || return 1
-  for d in agents commands skills hooks docs; do
+  for d in agents commands skills hooks docs scripts; do   # scripts: the host-surfaces scripts must exist
     [ -e "$lw/$d" ] || continue
     ln -s "$lw/$d" "$sh/$d" || return 1
   done

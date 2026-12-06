@@ -337,6 +337,7 @@ make_caps_fixture() {
   printf '{"hooks": {}}\n' > "$d/loomwright/hooks/hooks.json"
   printf '# Index\n\n## FIX_RESULT\n\nSee [result-schemas/fix.md](result-schemas/fix.md).\n' > "$d/loomwright/docs/RESULT_SCHEMAS.md"
   printf '# FIX_RESULT\n\nschema_version: 1\n' > "$d/loomwright/docs/result-schemas/fix.md"
+  printf '{"reports": [], "actions": []}\n' > "$d/loomwright/docs/host-surfaces.json"
   printf -- '---\nname: loomwright:a\ntools: Read, Bash\n---\nFIX_RESULT:\n' > "$d/loomwright/agents/a.md"
   printf -- '---\ndescription: c\n---\nbody\n' > "$d/loomwright/commands/c.md"
   printf -- '---\nname: s\n---\nbody\n' > "$d/loomwright/skills/s/SKILL.md"
