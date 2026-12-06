@@ -95,6 +95,9 @@ It refuses with exit 1 and writes nothing for:
 |---|---|
 | The read fails: reader absent, malformed file, unknown schema, invalid entry | Parks `profile_unreadable` |
 | `merge: never` | Parks `merge_disabled_by_profile` before condition 1 |
+| `required_reviews: N` (N > 0), fewer than N qualifying approvals on the live head | Parks `required_reviews_unmet <have>/<N>` (condition 3) |
+| `required_reviews: N` (N > 0), the review list or PR author unreadable | Parks `reviews_unreadable` (condition 3) |
+| `trust_unprotected: true` | Condition 4 holds on an unprotected base, as with `--trust-unprotected`; condition 6 still parks |
 | No file, no entry for this repo, or HOME unset (no user scope) | Today's gate, unchanged |
 
 The seven conditions, `--auto-merge`'s opt-in and the single executor are unchanged: `skills/automate-loop/modes-and-merge-gate.md` §10.

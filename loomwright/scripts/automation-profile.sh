@@ -334,6 +334,7 @@ case "$sub" in
   get) ap_get "$@" ;;
   set) ap_set "$@" ;;
   gate-read) ap_gate_read "$@" ;;
+  # ap_dir prints the directory with no newline (it is also used inside $( )); the trailing echo ends the line
   path) [ "$#" = 0 ] || ap_usage; ap_dir || { echo "automation-profile: HOME is not set" >&2; exit 1; }; echo ;;
   -h|--help|"") ap_usage ;;
   *) echo "automation-profile: unknown subcommand '$sub' (report|get|set|gate-read|path)" >&2; exit 2 ;;
