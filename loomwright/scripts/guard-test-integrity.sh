@@ -95,11 +95,22 @@ allow() {
 # project dir passed as <root> may be a linked worktree: host-mode.sh's
 # one-root rule resolves it to the same gate dir guard-arm.sh writes.
 # ---------------------------------------------------------------------------
+GUARD_HERE="${BASH_SOURCE[0]%/*}"
+[ "$GUARD_HERE" = "${BASH_SOURCE[0]}" ] && GUARD_HERE="."
+# The hook process runs in the session's LAUNCH dir; a session working in another checkout (a linked
+# worktree) carries it as the payload's `.cwd`, and `guard-arm.sh arm` run from that session's Bash
+# tool wrote its marker THERE. So the guard judges a UNION: the project dir's guard dir (unchanged)
+# plus GUARD_ALT_DIR, run-root.sh's lw_guard_alt_dir (builtins only — this is the inert path). A
+# marker is keyed by session id, so the union can only make a session more guarded, never less.
+PAYLOAD="$(cat 2>/dev/null || true)"
+GUARD_ALT_DIR=""
+# shellcheck source=run-root.sh
+if . "$GUARD_HERE/run-root.sh" 2>/dev/null; then
+  GUARD_ALT_DIR="$(lw_guard_alt_dir "$PAYLOAD" "$GUARD_PROJ")" || GUARD_ALT_DIR=""
+fi
 GUARD_DIR="$GUARD_PROJ/.supervisor/guard"
 GUARD_HOST_ON=0
 GUARD_UNRESOLVED=0
-GUARD_HERE="${BASH_SOURCE[0]%/*}"
-[ "$GUARD_HERE" = "${BASH_SOURCE[0]}" ] && GUARD_HERE="."
 # shellcheck source=host-mode.sh
 GUARD_UNRESOLVED_WHY="state resolver missing"
 if . "$GUARD_HERE/host-mode.sh" 2>/dev/null; then
@@ -122,6 +133,8 @@ elif [ "${LOOMWRIGHT_HOST_MODE:-}" = "1" ]; then
   GUARD_HOST_ON=1
   GUARD_UNRESOLVED=1
 fi
+# Host mode keeps ONE gate dir per repository (host-mode.sh), so there is no second checkout's dir.
+[ "$GUARD_HOST_ON" = 1 ] && GUARD_ALT_DIR=""
 
 # ---------------------------------------------------------------------------
 # (i) cheap: guard dir absent or empty -> allow, no jq
@@ -129,10 +142,13 @@ fi
 GUARD_FILE_COUNT=0
 if [ "$GUARD_UNRESOLVED" = 1 ]; then
   GUARD_FILE_COUNT=1
-elif [ -n "$GUARD_DIR" ] && [ -d "$GUARD_DIR" ]; then
-  for f in "$GUARD_DIR"/*.json; do
-    [ -e "$f" ] || continue
-    GUARD_FILE_COUNT=$((GUARD_FILE_COUNT + 1))
+else
+  for _gd in "$GUARD_DIR" "$GUARD_ALT_DIR"; do
+    [ -n "$_gd" ] && [ -d "$_gd" ] || continue
+    for f in "$_gd"/*.json; do
+      [ -e "$f" ] || continue
+      GUARD_FILE_COUNT=$((GUARD_FILE_COUNT + 1))
+    done
   done
 fi
 if [ "$GUARD_FILE_COUNT" -eq 0 ]; then
@@ -150,15 +166,17 @@ GUARD_LIB_OK=0
 if [ "${LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS:-}" = "1" ]; then
   if [ "$GUARD_UNRESOLVED" = 0 ] && command -v jq >/dev/null 2>&1 \
      && . "$GUARD_HERE/guard-backstop.sh" 2>/dev/null; then
-    GUARD_OPTOUT_SID="$(jq -r '.session_id // empty' 2>/dev/null || true)"
-    if bs_valid_sid "$GUARD_OPTOUT_SID" && [ -e "$GUARD_DIR/$GUARD_OPTOUT_SID.json" ]; then
-      bs_optout_record "$GUARD_DIR" "$GUARD_OPTOUT_SID" 1
+    GUARD_OPTOUT_SID="$(printf '%s' "$PAYLOAD" | jq -r '.session_id // empty' 2>/dev/null || true)"
+    if bs_valid_sid "$GUARD_OPTOUT_SID"; then
+      for _gd in "$GUARD_DIR" "$GUARD_ALT_DIR"; do
+        [ -n "$_gd" ] && [ -e "$_gd/$GUARD_OPTOUT_SID.json" ] && bs_optout_record "$_gd" "$GUARD_OPTOUT_SID" 1
+      done
     fi
   fi
   allow
 fi
 
-PAYLOAD="$(cat 2>/dev/null || true)"
+# (PAYLOAD was read above, before the guard dir was resolved.)
 
 # The structural backstop's library (guard-backstop.sh): the protected-path
 # predicate, the session-id rule, the latch. Loaded here, past the inert path;
@@ -193,6 +211,10 @@ fi
 # ---------------------------------------------------------------------------
 if [ "$GUARD_LIB_OK" = 1 ]; then
   bs_valid_sid "$SESSION_ID" || allow
+fi
+# The project dir's marker first (unchanged); else the session checkout's (GUARD_ALT_DIR, above).
+if [ ! -e "$GUARD_DIR/$SESSION_ID.json" ] && [ -n "$GUARD_ALT_DIR" ] && [ -e "$GUARD_ALT_DIR/$SESSION_ID.json" ]; then
+  GUARD_DIR="$GUARD_ALT_DIR"
 fi
 MARKER="$GUARD_DIR/$SESSION_ID.json"
 if [ ! -e "$MARKER" ]; then

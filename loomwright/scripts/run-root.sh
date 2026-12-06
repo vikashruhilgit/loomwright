@@ -16,6 +16,31 @@
 # lw_repo_main [dir] — repo IDENTITY, never a state location: the first `git worktree list
 #   --porcelain` entry, accepted only when its own `--show-toplevel` equals it; else prints nothing,
 #   returns 1. (loom-log-owner.sh's `loom_main_root` is a delegate to this.)
+# lw_session_dir <payload> [fallback] — THE dir a HOOK resolves from: the hook payload's `.cwd` (the
+#   directory the session is actually working in) when it is an absolute path to an existing directory
+#   inside the SAME repository as <fallback> (equal absolute `--git-common-dir`); otherwise <fallback>
+#   (default: the hook process's own cwd), unchanged. Claude Code runs a hook process in the session's
+#   LAUNCH dir (`CLAUDE_PROJECT_DIR`), which for a session working in a linked worktree is a different
+#   checkout from the one its Bash tool — and so the driver and every gate reader — uses; resolving
+#   from the bare process cwd split writers from readers (2026-12-05, PR #1115). Every hook-invoked
+#   script passes its payload through this before `lw_run_root`; never a bare process cwd or
+#   `${CLAUDE_PROJECT_DIR:-$PWD}` (`test-hook-session-dir.sh` fails CI on either). A `.cwd` in another
+#   repository, or a fallback outside any repo, keeps the fallback: nothing moves across repositories.
+#   What it prints for an accepted `.cwd` is that checkout's `--show-toplevel` (a session in a subdir
+#   resolves its checkout, never a `.supervisor/` inside the subdir). Always prints a dir and returns
+#   0; jq missing or an unparseable payload ⇒ <fallback>.
+# lw_session_run_root <payload> [fallback] — for a hook that moves into its run root (the cwd-relative
+#   hooks): `lw_run_root` of an accepted `lw_session_dir`, so a marked worker
+#   or review-drain worktree maps to its run root; when `.cwd` is not accepted, or its run root does
+#   not resolve (a dangling link included), <fallback> unchanged. Always prints a dir, returns 0.
+# lw_guard_alt_dir <payload> <project dir> — for the test-integrity GUARDS only, which judge a UNION:
+#   the session's markers under the project dir's `.supervisor/guard` (unchanged) PLUS the ones under
+#   the checkout the session works in. Prints `<root>/.supervisor/guard`, <root> being the payload
+#   `.cwd`'s checkout (the nearest ancestor holding `.git`), or the run root its per-worktree link
+#   names (one hop), when <root> is not the project dir; otherwise nothing (return 1). BUILTINS ONLY —
+#   no jq, no git, no fork — because it runs on the guards' inert path. It does not validate the
+#   repository: markers are keyed by session id, so a wrong extra dir can only make a session MORE
+#   guarded, never less. A `.cwd` holding a JSON escape is not decoded (nothing printed).
 # lw_repo_run_roots [dir] — every run root in the repo, one per line, deduplicated: `lw_run_root` of
 #   each entry of the FULL `git worktree list --porcelain` (never the first entry alone). A listed path
 #   that no longer exists (prunable), a bare entry and a dangling-link entry print nothing — none can
@@ -26,6 +51,7 @@
 #   run-root.sh resolve [dir]          lw_run_root, newline-terminated; exit = its return code
 #   run-root.sh repo-main [dir]        lw_repo_main, newline-terminated
 #   run-root.sh repo-run-roots [dir]   lw_repo_run_roots
+#   run-root.sh session-dir [fallback] lw_session_dir of the hook payload on stdin, newline-terminated
 #   run-root.sh mark <worktree> <dir>  write `lw_run_root <dir>` (always a RESOLVED root, so a link is one
 #                                      hop, never a chain) as `loomwright-run-root` in <worktree>'s
 #                                      per-worktree git dir (`.git/worktrees/<name>/`, which `git worktree
@@ -70,6 +96,55 @@ lw_run_root() {
   fi
   printf '%s' "$_t"
   return 0
+}
+
+lw_session_dir() {
+  local _p="${1:-}" _fb="${2:-$PWD}" _c="" _ct="" _cc="" _fc=""
+  [ -n "$_p" ] && command -v jq >/dev/null 2>&1 \
+    && _c="$(printf '%s' "$_p" | jq -r 'if type == "object" then ((.cwd // "") | tostring) else "" end' 2>/dev/null)" || _c=""
+  case "$_c" in
+    /*) ;;
+    *) printf '%s' "$_fb"; return 0 ;;
+  esac
+  if [ "$_c" = "$_fb" ] || [ ! -d "$_c" ]; then printf '%s' "$_fb"; return 0; fi
+  _ct="$(git -C "$_c" rev-parse --path-format=absolute --show-toplevel --git-common-dir 2>/dev/null)" || _ct=""
+  _cc="${_ct#*$'\n'}"; _ct="${_ct%%$'\n'*}"
+  _fc="$(git -C "$_fb" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || _fc=""
+  if [ -n "$_ct" ] && [ -n "$_cc" ] && [ "$_cc" = "$_fc" ]; then printf '%s' "$_ct"; else printf '%s' "$_fb"; fi
+  return 0
+}
+
+lw_session_run_root() {
+  local _fb="${2:-$PWD}" _d="" _r=""
+  _d="$(lw_session_dir "${1:-}" "$_fb")"
+  if [ "$_d" != "$_fb" ] && _r="$(lw_run_root "$_d" 2>/dev/null)" && [ -n "$_r" ]; then printf '%s' "$_r"; else printf '%s' "$_fb"; fi
+  return 0
+}
+
+lw_guard_alt_dir() {
+  local _p="${1:-}" _proj="${2:-}" _c="" _d="" _g="" _l=""
+  case "$_p" in
+    *'"cwd":"'*) _c="${_p#*\"cwd\":\"}" ;;
+    *'"cwd": "'*) _c="${_p#*\"cwd\": \"}" ;;
+    *) return 1 ;;
+  esac
+  _c="${_c%%\"*}"
+  case "$_c" in /*) ;; *) return 1 ;; esac
+  case "$_c" in *\\*) return 1 ;; esac
+  _d="${_c%/}"
+  while [ -n "$_d" ] && [ ! -e "$_d/.git" ]; do _d="${_d%/*}"; done
+  [ -n "$_d" ] && [ -d "$_d" ] || return 1
+  if [ -f "$_d/.git" ]; then
+    IFS= read -r _g < "$_d/.git" 2>/dev/null || [ -n "$_g" ] || _g=""
+    _g="${_g#gitdir: }"
+    case "$_g" in /*) ;; ?*) _g="$_d/$_g" ;; esac
+    if [ -n "$_g" ] && [ -f "$_g/loomwright-run-root" ]; then
+      IFS= read -r _l < "$_g/loomwright-run-root" 2>/dev/null || [ -n "$_l" ] || _l=""
+      case "$_l" in /*) [ -d "$_l" ] && _d="${_l%/}" ;; esac
+    fi
+  fi
+  [ "$_d" != "${_proj%/}" ] || return 1
+  printf '%s/.supervisor/guard' "$_d"
 }
 
 lw_repo_main() {
@@ -141,6 +216,12 @@ _lw_run_root_main() {
       [ "$_rc" -eq 0 ] && printf '%s\n' "$_o"
       return "$_rc"
       ;;
+    session-dir)
+      [ "$#" -le 2 ] || { printf 'run-root: usage: run-root.sh session-dir [fallback]\n' >&2; return 2; }
+      _o="$(cat 2>/dev/null || true)"
+      printf '%s\n' "$(lw_session_dir "$_o" "${2:-$PWD}")"
+      return 0
+      ;;
     repo-run-roots)
       [ "$#" -le 2 ] || { printf 'run-root: usage: run-root.sh repo-run-roots [dir]\n' >&2; return 2; }
       lw_repo_run_roots "${2:-}"
@@ -150,7 +231,7 @@ _lw_run_root_main() {
       _lw_run_root_mark "$2" "$3"
       ;;
     *)
-      printf 'run-root: usage: run-root.sh resolve|repo-main|repo-run-roots [dir] | mark <worktree> <dir>\n' >&2
+      printf 'run-root: usage: run-root.sh resolve|repo-main|repo-run-roots [dir] | session-dir [fallback] | mark <worktree> <dir>\n' >&2
       return 2
       ;;
   esac
