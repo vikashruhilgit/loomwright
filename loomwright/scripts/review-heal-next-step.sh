@@ -149,11 +149,13 @@
 # --files is the PR's changedFiles from the round's read (omitted when no read answered it). Its one budget
 # line goes to STDERR (stdout is the one instruction); it never changes an instruction, the result block, the
 # next step or the exit code. No call at all under LOOMWRIGHT_RUN_ID (/automate's owned drain: the driver
-# records the whole item); automate-budget.sh decides the rest (no budget source or the kill switch ⇒ no call).
+# records the whole item); automate-budget.sh decides the rest (no budget source or the kill switch ⇒ no call; the
+# run lock held by a live /automate run — its inline drain or fix-now re-drain, no run id in the env ⇒ no call).
 # The default diff-only loop has no driver run, so it marks its rounds itself: `--diff-round start` once before
 # its loop (writes <root>/.supervisor/review-heal/<pr_hash>.diff-round, the start time), `--diff-round end --ok
 # <b>` at each iteration's end (one record from that start to now, the PR's changedFiles read with one `gh pr
-# view`, then the mark moves to now). Its budget line goes to stdout; exit 0 on every path but usage (2).
+# view` by automate-budget.sh after its off guards, so none with no source or the switch; then the mark moves
+# to now). Its budget line goes to stdout; exit 0 on every path but usage (2).
 #
 # Never merges, never approves, never force-pushes: the only PR write is `gh pr comment`, and the one
 # push it hands a fix worker is the regular explicit-refspec push. (The claim's marker comment and label are
@@ -297,8 +299,10 @@ TRUSTED="$USER_DIR/trusted-actors.json"
 # the usage budget's drain-round record (BUDGET in the header) — fail-SAFE, always returns 0
 # ------------------------------------------------------------------------------------------------
 rh_ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
-# rh_budget_record <ok> <started iso|""> <changed files|""> — prints the one budget line (or nothing) on stdout;
-# the caller picks the stream. No call under LOOMWRIGHT_RUN_ID; automate-budget.sh decides everything else.
+# rh_budget_record <ok> <started iso|""> <changed files|""> [--pr] — prints the one budget line (or nothing) on
+# stdout; the caller picks the stream. No call under LOOMWRIGHT_RUN_ID; automate-budget.sh decides everything else
+# (no source, the kill switch, a running step of /automate held by its run lock). `--pr` hands it the PR to read
+# changedFiles itself, after those guards — never a gh read on a machine that records nothing.
 rh_budget_record() {
   local out rc args sid
   [ -z "${LOOMWRIGHT_RUN_ID:-}" ] || return 0
@@ -306,6 +310,7 @@ rh_budget_record() {
   sid="${CLAUDE_CODE_SESSION_ID:-}"   # the host's top-level session id (no --session when unset)
   [ -z "$sid" ] || args+=(--session "$sid")
   [[ "${3:-}" =~ ^[0-9]+$ ]] && args+=(--files "$3")
+  [ "${4:-}" != --pr ] || args+=(--pr "$PR")
   [ -z "${2:-}" ] || args+=(--started "$2")
   args+=(--ended "$(rh_ts)")
   out="$(bash "$HERE/automate-budget.sh" "${args[@]}" 2>/dev/null </dev/null)"; rc=$?
@@ -321,8 +326,7 @@ if [ -n "$DIFF_ROUND" ]; then
   DIFF_MARK="$STATE_DIR/$HASH.diff-round"
   if [ "$DIFF_ROUND" = end ]; then
     diff_started="$(head -n 1 "$DIFF_MARK" 2>/dev/null)"
-    diff_files="$("${LOOMWRIGHT_GH_BIN:-gh}" pr view "$PR" --json changedFiles </dev/null 2>/dev/null | "$JQ" -r '.changedFiles // empty' 2>/dev/null)"
-    diff_line="$(rh_budget_record "$DIFF_OK" "$diff_started" "$diff_files")"
+    diff_line="$(rh_budget_record "$DIFF_OK" "$diff_started" "" --pr)"   # changedFiles: automate-budget.sh reads it
     if [ -n "$diff_line" ]; then
       printf '%s\n' "$diff_line"
       case "$diff_line" in *" budget record ERROR (exit 2): "*) printf '%s\n' "$diff_line" >&2 ;; esac

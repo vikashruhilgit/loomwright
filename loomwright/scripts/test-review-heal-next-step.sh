@@ -85,7 +85,10 @@
 #       none under LOOMWRIGHT_RUN_ID, none with no budget source; exit 2 ⇒ the ERROR line, exit 7 ⇒ the failed
 #       line, no runnable CLI ⇒ the skipped line, an agent-* session refused — and every instruction and the
 #       result block equal the budget-off run; `--diff-round start|end --ok` (the default loop's record), its
-#       LOOMWRIGHT_RUN_ID no-op and its usage refusals. Every other leg runs with the kill switch on.
+#       LOOMWRIGHT_RUN_ID no-op and its usage refusals; the run lock held by a live /automate run (its inline
+#       drain / fix-now re-drain, no run id) ⇒ no record and no gh read, another owner's lock ⇒ recorded;
+#       --diff-round end with no source or the switch ⇒ no gh changedFiles read. Every other leg runs with the
+#       kill switch on.
 #   N   ENUM MIRROR. `budget_deferred` is named on every REVIEW_HEAL_RESULT.decision surface (both schema
 #       versions in the schema doc, RESULT_SCHEMAS.md, the skill's block, the command's, the runner's).
 #   M   MUTATION CONTROLS — each mutant gated non-empty + differs from the driver + `bash -n` (its anchor
@@ -1698,6 +1701,32 @@ for u_args in "--diff-round end" "--diff-round start --ok true" "--ok true" "--d
   [ "$RCV" = 2 ] && [ -z "$OUT" ] && [ ! -e "$C_ROOT/.supervisor/review-heal" ] || u_bad="$u_bad [$u_args → $RCV]"
 done
 [ -z "$u_bad" ] && ok "U11 --diff-round usage refusals exit 2, print nothing, write nothing" || no "U11 refusals:$u_bad"
+# U12 — the checkout's run lock held by a live /automate run (automate-budget.sh RUNNING STEP): the coordinator's
+# inline owned drain or fix-now re-drain carries no LOOMWRIGHT_RUN_ID, so the lock is what marks it a running step
+u_lock() { LOOMWRIGHT_HOLDER_PID=$$ bash "$HERE/run-lock.sh" acquire --owner "$1" --session-id coord-1 --root "$C_ROOT" >/dev/null 2>&1; }
+u_on 0; u_case fix-round-pushed; u_lock automate:automate-2026-12-05-000000 || no "U12 setup: cannot take the run lock"
+u_drive fix-round-pushed
+printf '0\t*\tpr view * --json changedFiles\t{"changedFiles":5}\n' >> "$C/gh.table"
+u_diff --diff-round start; u_diff --diff-round end --ok true; u_d5="$RCV:$OUT"; u_off
+if [ "$(u_argv)" = 0 ] && [ ! -s "$U_STATE/argv.log" ] && ! grep -q 'budget' <<<"$U_ERR" && u_ref_same && [ "$u_d5" = "0:" ] \
+   && ! grep -q -- '--json changedFiles$' "$C/calls.log"; then
+  ok "U12 (AC4, AC18) the run lock held by a live /automate run (its inline drain / fix-now re-drain, no run id) ⇒ no round record, no --diff-round record, no gh changedFiles read; the run unchanged"
+else no "U12 /automate run lock — argv [$(tr '\n' '|' < "$U_STATE/argv.log")] diff-round [$u_d5] stderr [$(grep budget <<<"$U_ERR" | tr '\n' '|')]"; fi
+u_on 0; u_case converged-ready; u_lock autonomous || no "U12b setup: cannot take the run lock"
+printf '0\t*\tpr view * --json changedFiles\t{"changedFiles":5}\n' >> "$C/gh.table"
+u_diff --diff-round start; u_diff --diff-round end --ok true; u_off
+if [ "$(u_argv)" = 1 ]; then ok "U12b (AC4) a lock another owner holds (a standalone /autonomous) is no /automate step ⇒ the round is recorded"
+else no "U12b another owner's lock — argv [$(tr '\n' '|' < "$U_STATE/argv.log")]"; fi
+# U13 — --diff-round end reads changedFiles only after automate-budget.sh's off guards: no source or the switch ⇒ no gh call
+u_bad=""
+for u_v in configured=no switch; do
+  if [ "$u_v" = switch ]; then u_on 0; export "$SW_VAR=off"; else u_on 0 ""; fi
+  u_case converged-ready; printf '0\t*\tpr view * --json changedFiles\t{"changedFiles":5}\n' >> "$C/gh.table"
+  u_diff --diff-round start; u_diff --diff-round end --ok true; u_d6="$RCV:$OUT"; u_off
+  [ "$u_d6" = "0:" ] && [ ! -s "$U_STATE/argv.log" ] && ! grep -q 'changedFiles' "$C/calls.log" || u_bad="$u_bad [$u_v: $u_d6 gh $(tr '\n' '|' < "$C/calls.log")]"
+done
+[ -z "$u_bad" ] && ok "U13 (AC7) --diff-round end with no budget source or the kill switch ⇒ no gh changedFiles read, no call, nothing printed" \
+  || no "U13 gh read before the off guard:$u_bad"
 
 echo "N: the budget_deferred enum mirror"
 # every surface the brief's "Closed enumerations touched" names for REVIEW_HEAL_RESULT.decision carries the value

@@ -3848,9 +3848,13 @@ EOF
 # appends to its line — a `budget record …` line ending with it in ## Progress (or the key held in the sidecar,
 # for a retried step) ⇒ already recorded. --session: every distinct top-level id of the pass's `session_id <sid>
 # (<item>) phase=<launch-pad|supervisor|drain|driver>` lines (an `agent-*` or malformed id is never sent);
-# --files: the PR's changedFiles (omitted when unreadable); --phases: launch-pad, supervisor, drain — each
-# counted once it reported a result in the pass (its phase session line, `launch-pad saved`, `ran /autonomous
-# → PR`, a terminal `drain READY|ESCALATED` line). Fail-safe: always returns 0 and never changes NS_RC, the
+# --files: the PR's changedFiles (--pr: automate-budget.sh reads it after its off guards; omitted when
+# unreadable); --phases: launch-pad, supervisor, drain — each counted once it reported a result in the pass (its
+# phase session line, `launch-pad saved`, `ran /autonomous → PR`, a terminal `drain READY|ESCALATED`
+# line; `superseded_by_merge` is no result). An --inline-phases pass writes no Launch Pad line of its own:
+# there /autonomous --single-iteration (its `auto_review suppressed … — running /autonomous --single-iteration`
+# line) ran Launch Pad before Supervisor, so its `ran /autonomous → PR` line counts both (a --continue pass
+# resumes a checkpointed run with no fresh Launch Pad, and counts Supervisor only). Fail-safe: always returns 0 and never changes NS_RC, the
 # emitted instruction or the park; a failed append of the record's line is reported on stderr only.
 # ================================================================================================
 ns_budget_recorded() { # <tag> — 0 when a `budget record …` ## Progress line ends with ` — <tag>`
@@ -3861,7 +3865,7 @@ ns_budget_recorded() { # <tag> — 0 when a `budget record …` ## Progress line
     END { exit !f }'
 }
 ns_budget_record() {
-  local ok="$1" p pi key tag info files out l rc0="$NS_RC" a=()
+  local ok="$1" p pi key tag info out l rc0="$NS_RC" a=()
   p="$(ns_last_picked)"; pi="${p#*"$TAB"}"
   [ -n "${p%%"$TAB"*}" ] && [ "${pi#./}" = "${ITEM#./}" ] || return 0
   key="$(ns_pass_key)"; tag="automate-item ${ITEM#./} (pass ${key##*|})"
@@ -3870,11 +3874,12 @@ ns_budget_record() {
     { x = $0; sub(/^- /, "", x); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x); L[NR] = x
       if (index(x, "picked ") == 1) s = NR }
     END {
-      np = split("launch-pad supervisor drain driver", P, " "); n = 0
+      np = split("launch-pad supervisor drain driver", P, " "); n = 0; inl = 0
       for (i = s + 1; i <= NR; i++) {
         x = L[i]
         if (index(x, "launch-pad saved ") == 1) done["launch-pad"] = 1
-        else if (index(x, "ran /autonomous → PR ") == 1) done["supervisor"] = 1
+        else if (index(x, "auto_review suppressed (") == 1 && index(x, " — running /autonomous --single-iteration") > 0) inl = 1
+        else if (index(x, "ran /autonomous → PR ") == 1) { done["supervisor"] = 1; if (inl) done["launch-pad"] = 1 }
         else if (x ~ /^(fix-now re-)?drain (READY|ESCALATED)/) done["drain"] = 1
         else if (index(x, "session_id ") == 1) {
           for (j = 1; j <= np; j++) for (k = 1; k <= 2; k++) {
@@ -3891,10 +3896,8 @@ ns_budget_record() {
   a=(record --kind automate-item)
   [ -z "$RUN_ID" ] || a+=(--run "$RUN_ID")
   while IFS= read -r l; do [ -z "$l" ] || a+=(--session "$l"); done < <(printf '%s\n' "$info" | tail -n +2)
-  if [ -n "$PR" ] && [ "$PR" != null ]; then
-    files="$(ns_gh pr view "$PR" --json changedFiles | "$JQ" -r '.changedFiles // empty' 2>/dev/null)"
-    [[ "$files" =~ ^[0-9]{1,9}$ ]] && a+=(--files "$files")
-  fi
+  # the PR's changedFiles: automate-budget.sh reads it (--pr) only after its off guards — no gh call when off
+  if [ -n "$PR" ] && [ "$PR" != null ]; then a+=(--pr "$PR"); fi
   l="$(printf '%s\n' "$info" | head -n 1)"; [[ "$l" =~ ^[0-3]$ ]] && a+=(--phases "$l")
   out="$(bash "$HERE/automate-budget.sh" "${a[@]}" --ok "$ok" --root "$ROOT" --run-file "$RF" --tag "$tag" </dev/null)"
   st_set budget_record_pass "$key"

@@ -158,7 +158,8 @@
 #   build-insights.sh's missing-drain reconciliation) must never read the PR as
 #   dispatched, and a later dispatch is never blocked by existing-marker-wins. Any
 #   other answer dispatches as before (fail-open). No check at all when
-#   LOOMWRIGHT_RUN_ID is set (a dispatch inside /automate is a running step); with
+#   LOOMWRIGHT_RUN_ID is set (a dispatch inside /automate is a running step; the
+#   check itself also answers start, no call, under a live /automate run lock); with
 #   no budget source or the kill switch the check makes no call (no `fit`, no
 #   `gh pr view`), so the PR-create hook waits on nothing new.
 #

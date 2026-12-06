@@ -18,8 +18,10 @@
 #   B.  usage budget B, phase 7's `launch-pad` record (AC3, AC7, AC18) against a
 #       stub budget CLI: the argv (--session, --files, --ok true only for
 #       saved), no call under LOOMWRIGHT_RUN_ID (PIN) / budget_deferred /
-#       configured=no / the kill switch, the ERROR and failed lines on stderr,
-#       and the marker line and exit 0 unchanged in every case; --files refusals.
+#       configured=no / the kill switch / the run lock held by a live /automate
+#       run (an --inline-phases Launch Pad; another owner's or a stale lock
+#       still records), the ERROR and failed lines on stderr, and the marker
+#       line and exit 0 unchanged in every case; --files refusals.
 #   K.  MUTATION CONTROLS against COPIES: a dropped table row; an unknown id
 #       printed instead of refused; the em-dash separator changed.
 
@@ -228,6 +230,26 @@ bwant "B11 (AC1) a subagent transcript id is refused by record: no call, a refus
 brun 0 "$SID_VAR=sess-1" -- 6 saved .supervisor/jobs/pending/x.md
 bwant "B12 only phase 7 records: phase 6's save line makes no call" \
   '## Phase 6: SAVE — saved .supervisor/jobs/pending/x.md' '' ''
+# the project's run lock (automate-budget.sh RUNNING STEP): held by an /automate run, the Launch Pad is the
+# --inline-phases /autonomous's, run in the coordinator's own session with no LOOMWRIGHT_RUN_ID
+block() { LOOMWRIGHT_HOLDER_PID=$$ bash "$HERE/run-lock.sh" acquire --owner "$1" --session-id coord-1 --root "$BD/proj" >/dev/null 2>&1; }
+bunlock() { rm -rf "$BD/proj/.supervisor/run.lock"; }
+block automate:automate-2026-12-05-000000 || no "B13 setup: cannot take the run lock"
+brun 0 "$SID_VAR=coord-1" -- 7 --files 5 saved .supervisor/jobs/pending/x.md
+bwant "B13 (AC3, AC18) the run lock held by a live /automate run (an --inline-phases Launch Pad, no run id) ⇒ no record call, no line" \
+  "$SAVED" '' ''
+bunlock; block autonomous || no "B14 setup: cannot take the run lock"
+brun 0 "$SID_VAR=sess-1" -- 7 saved
+bwant "B14 (AC3) a lock held by a standalone /autonomous is no /automate step ⇒ the record is made" '## Phase 7: RESULT — saved' \
+  'budget record --kind launch-pad --repo acme/widgets --session sess-1 --ok true'
+bunlock; bash -c 'exit 0' & BDEAD=$!; wait "$BDEAD"
+mkdir -p "$BD/proj/.supervisor/run.lock"
+printf 'pid\t%s\nowner\tautomate:automate-x\nsession_id\tcoord-1\nts\t%s\npid_source\tholder_env\n' "$BDEAD" "$(( $(date +%s) - 4000 ))" \
+  > "$BD/proj/.supervisor/run.lock/meta"
+brun 0 "$SID_VAR=sess-1" -- 7 saved
+bwant "B15 (AC3) a stale /automate lock (dead holder, past the TTL) is no running step ⇒ the record is made" '## Phase 7: RESULT — saved' \
+  'budget record --kind launch-pad --repo acme/widgets --session sess-1 --ok true'
+bunlock
 
 echo "K. mutation controls"
 mutant() {

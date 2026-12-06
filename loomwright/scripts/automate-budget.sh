@@ -76,16 +76,19 @@
 #
 # RECORD — automate-budget.sh record --kind <automate-item|launch-pad|drain-round> --ok <true|false>
 #   [--run <id>] [--session <id>]… [--files <n>] [--phases <n>] [--started <iso>] [--ended <iso>]
-#   [--repo <o/r>] [--root <dir>] [--run-file <rf>] [--tag <text>]
+#   [--repo <o/r>] [--root <dir>] [--run-file <rf>] [--tag <text>] [--pr <url>]
 #   One `usage-budget.sh record` call, its flags in that order (--repo defaults to the origin remote of
-#   --root; an omitted flag is left out; --ok always sent; repeated session ids sent once). Writes nothing:
+#   --root; an omitted flag is left out; --ok always sent; repeated session ids sent once; --pr, local only,
+#   fills --files from the PR's changedFiles — one `gh pr view`, read only AFTER the off guards below, so an
+#   unconfigured machine or the kill switch makes no gh call; an unreadable count omits --files). Writes nothing:
 #   the history file is the adapter's, the Progress line the caller's. Usage (exit 2): another kind (`worker`
 #   and every subagent included), --ok missing or not true|false, a non-numeric --files / --phases, a
 #   malformed --started / --ended, a --session outside ^[A-Za-z0-9_-]{1,128}$ or starting `agent-` (a
 #   subagent transcript id: only top-level session ids are recorded).
 #   Output: `outcome=<recorded|skipped|error|failed|off>`, then at most one `progress=<ts> <line>`, the
 #   line ending ` — <tag>` when --tag is given (the driver's exactly-once check greps it):
-#     off       the kill switch, or `configured=no`: no call, no line
+#     off       the kill switch, or `configured=no`, or (launch-pad / drain-round only) a RUNNING STEP of
+#               /automate (below): no call, no line
 #     recorded  the adapter's verdict=recorded (the CLI's exit 0): `budget record <kind> recorded (ok=<b>)`
 #     error     exit 2: `budget record ERROR (exit 2): <first stderr line>`, the same line on stderr
 #     failed    any other CLI exit: `budget record failed (<exit>): <first stderr line>`
@@ -98,12 +101,23 @@
 #   then `line=<budget line>` (0..2, print each in order), and for ask / defer `reason=` (the CLI's),
 #   `resume_at=` (raw, `null` when absent), `binding=` and `hint=` (`/review-pr <url>` or `/launch-pad …`
 #   after the local resume time).
-#     LOOMWRIGHT_RUN_ID set (a running step of /automate), the kill switch, or `configured=no` ⇒ start, no
-#     call, no line. Size: --requirement's Touches count (launch-pad) or the PR's changedFiles (drain-round,
+#     A RUNNING STEP of /automate (below), the kill switch, or `configured=no` ⇒ start, no call, no line.
+#     Size: --requirement's Touches count (launch-pad) or the PR's changedFiles (drain-round,
 #     `gh pr view`) ⇒ S/M/L ⇒ `fit --estimate auto --kind <k> --size <S|M|L>`; no count ⇒ `fit --estimate 0`.
 #     fits ⇒ start. does-not-fit ⇒ ask, or defer when LOOMWRIGHT_UNATTENDED is set or --cant-ask is given.
 #     unknown ⇒ start with `budget: unknown (<reason>; source=<src>) — fail-open, starting 1`; exit 2 ⇒ the
 #     ERROR line (also on stderr), then that unknown line.
+#
+# RUNNING STEP (in_running_step; read by `check` and by `record` for launch-pad / drain-round — never for
+#   automate-item, which the driver records while it holds the lock): LOOMWRIGHT_RUN_ID set (a phase session
+#   or a lane: the engine exports it), OR the checkout's run lock (`run-lock.sh status --root <root>`) held by
+#   an /automate run — owner `automate:<run_id>` — that is not reclaimable (`run-lock.sh liveness` alive, or
+#   younger than the lock's 1800s TTL). The second form covers the steps the coordinator runs in its OWN
+#   session, which carries no run id: the --inline-phases /autonomous (its Launch Pad) and owned drain, and
+#   the fix-now re-drain (inline even with fresh phases). The driver holds that lock from PICK through the
+#   pass's park, and across the fix-now re-pass, so a deterministic file read decides — no prose to follow.
+#   Honest limit: a standalone /launch-pad or /review-pr started in a checkout while another session's
+#   /automate holds the lock reads as a running step too (start, no record) — fail-open, never a stall.
 # Honest limits: the resume time is rendered by jq's strflocaltime (TZ decides), else raw.
 # bash 3.2 + BSD userland + jq.
 
@@ -117,7 +131,7 @@ H="$HERE/automate-helpers.sh"
 
 ab_usage() {
   echo "usage: automate-budget.sh fit --run-file <rf> --run-id <id> [--root <checkout>] [--max <n>] [--session-log <jsonl>] [--write] [--] <item>..." >&2
-  echo "       automate-budget.sh record --kind <automate-item|launch-pad|drain-round> --ok <true|false> [--run <id>] [--session <id>]... [--files <n>] [--phases <n>] [--started <iso>] [--ended <iso>] [--repo <o/r>] [--root <dir>] [--run-file <rf>] [--tag <text>]" >&2
+  echo "       automate-budget.sh record --kind <automate-item|launch-pad|drain-round> --ok <true|false> [--run <id>] [--session <id>]... [--files <n>] [--phases <n>] [--started <iso>] [--ended <iso>] [--repo <o/r>] [--root <dir>] [--run-file <rf>] [--tag <text>] [--pr <url>]" >&2
   echo "       automate-budget.sh check --kind <launch-pad|drain-round> [--requirement <path>] [--pr <url>] [--root <dir>] [--cant-ask]" >&2
   exit 2
 }
@@ -131,6 +145,18 @@ switched_off() {
 }
 # no budget source on this machine: the shim's `configured` answers configured=no (no line ⇒ ask as before)
 unconfigured() { grep -qm1 '^configured=no' < <(bash "$SHIM" configured 2>/dev/null </dev/null); }
+# a running step of /automate (RUNNING STEP in the header): the run id in the env, or this checkout's run lock
+# held by a live /automate run — the coordinator's own session runs the inline phases and the fix-now re-drain
+in_running_step() {
+  local st age lv
+  [ -z "${LOOMWRIGHT_RUN_ID:-}" ] || return 0
+  st="$(bash "$HERE/run-lock.sh" status --root "${ROOT:-.}" 2>/dev/null </dev/null | head -n 1)"
+  case "$st" in "LOCKED owner=automate:"*) ;; *) return 1 ;; esac
+  lv="$(bash "$HERE/run-lock.sh" liveness --root "${ROOT:-.}" 2>/dev/null </dev/null | head -n 1)"
+  [ "$lv" != alive ] || return 0
+  age="${st##* age=}"   # a dead or unknown holder still holds the lock until its TTL (run-lock.sh's reclaim rule)
+  [[ "$age" =~ ^[0-9]+$ ]] && [ "$age" -lt 1800 ]
+}
 
 # ---- one adapter question: A_<field> from its normalized line ----------------------------------------------
 ask() { # <command> [flags…] — sets A_VERDICT A_EXIT A_REASON A_SOURCE A_FIT A_BINDING A_RESUME A_EST A_CONF A_SAMPLES A_REM
@@ -180,14 +206,14 @@ err_text() { echo "budget: ERROR cli rejected Loomwright's call (exit 2): $1 —
 
 # ---- record: one finished top-level unit, one adapter call (RECORD above) ----------------------------------
 ab_record() {
-  local kind="" okv="" run="" files="" phases="" started="" ended="" repo="" rf="" tag="" s dup out line err
+  local kind="" okv="" run="" files="" phases="" started="" ended="" repo="" rf="" tag="" pr="" n s dup out line err
   local sess=() argv=() sid_re='^[A-Za-z0-9_-]{1,128}$' iso_re='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9:]+)$'
   while [ "$#" -gt 0 ]; do
     [ "$#" -ge 2 ] || ab_usage
     case "$1" in
       --kind) kind="$2" ;; --ok) okv="$2" ;; --run) run="$2" ;; --files) files="$2" ;; --phases) phases="$2" ;;
       --started) started="$2" ;; --ended) ended="$2" ;; --repo) repo="$2" ;; --root) ROOT="$2" ;;
-      --run-file) rf="$2" ;; --tag) tag="$2" ;;
+      --run-file) rf="$2" ;; --tag) tag="$2" ;; --pr) pr="$2" ;;
       --session) case "$2" in agent-*) ab_usage ;; esac   # a subagent transcript is never its own unit
         [[ "$2" =~ $sid_re ]] || ab_usage
         dup=0; for s in ${sess[@]+"${sess[@]}"}; do [ "$s" != "$2" ] || dup=1; done
@@ -203,6 +229,13 @@ ab_record() {
   ! switched_off || { echo "outcome=off"; exit 0; }
   ! unconfigured || { echo "outcome=off"; exit 0; }   # no budget source: no call, no line
   [ -n "$ROOT" ] || ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+  # a Launch Pad or drain round run as a step of /automate: the driver records the whole item, never this unit
+  case "$kind" in launch-pad|drain-round) ! in_running_step || { echo "outcome=off"; exit 0; } ;; esac
+  # --pr: the changed-file count, read only now that every off guard has passed
+  if [ -z "$files" ] && [ -n "$pr" ]; then
+    n="$("${LOOMWRIGHT_GH_BIN:-gh}" pr view "$pr" --json changedFiles </dev/null 2>/dev/null | jq -r '.changedFiles // empty' 2>/dev/null)"
+    [[ "$n" =~ ^[0-9]{1,9}$ ]] && files="$n"
+  fi
   [ -n "$repo" ] || repo="$(repo_of)"
   argv=(record --kind "$kind")
   [ -z "$repo" ] || argv+=(--repo "$repo")
@@ -245,11 +278,13 @@ ab_check() {
     shift 2
   done
   case "$kind" in launch-pad|drain-round) ;; *) ab_usage ;; esac
-  # a running step of /automate: its start boundary was the check — no call at all
+  # a running step of /automate (the run id in the env): its start boundary was the check — no call at all
   [ -z "${LOOMWRIGHT_RUN_ID:-}" ] || { echo "decision=start"; exit 0; }
   ! switched_off || { echo "decision=start"; exit 0; }
   ! unconfigured || { echo "decision=start"; exit 0; }   # no budget source: no call, no line
   [ -n "$ROOT" ] || ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+  # an inline step of /automate (the run lock's form, RUNNING STEP in the header): no fit, no gh read
+  ! in_running_step || { echo "decision=start"; exit 0; }
   sz=""
   if [ "$kind" = launch-pad ] && [ -n "$req" ]; then sz="$(size_of "$req")"
   elif [ "$kind" = drain-round ] && [ -n "$pr" ]; then
