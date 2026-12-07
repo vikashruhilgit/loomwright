@@ -273,7 +273,7 @@ LEG_MSG=""; if leg_p19_check_unknown; then ok "UB2-C5 (AC13): exit 20 ⇒ start 
 P19_ITEM=.supervisor/requirements/automate-followups/39a-sweep-and-janitor.md
 P19_DPR=https://github.com/vikashruhilgit/loomwright/pull/555
 P19_TAG="automate-item $P19_ITEM (pass 2026-10-15T04:06:28Z)"
-P19_SESS="--session auto-2026-10-15-040641 --session coord-1 --session lp-1 --session sup-1"   # the fixture's own RUN-report line first
+P19_SESS="--session auto-2026-10-15-040641 --session lp-1 --session sup-1"   # the fixture's own RUN-report line first; never the phase=driver coord-1 / old-1
 # p19_drv_case <fixture> [changedFiles] — the golden case's scratch checkout with the budget on (P19_SF) and the
 # node stub; the pass's session lines added (one before `picked`, never sent); changedFiles given ⇒ a gh row
 p19_drv_case() {
