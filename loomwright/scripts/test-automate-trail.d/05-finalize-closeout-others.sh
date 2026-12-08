@@ -237,6 +237,9 @@ spy_reset
 lst="$(fe_glob)"
 want_rest="$(printf '%s\n' "$AUTD/automate-h-plainx.md" "$AUTD/automate-i-coord.md" "$AUTD/automate-j-unchecked.md")"
 [ "$lst" = "$want_rest" ] && ok "(F2b) resume-glob --finalize closes the skipped and abandoned runs, lists the other three" || no "(F2b) list: $(printf '%s' "$lst" | tr '\n' ' ')"
+# the three refusals are by design (ineligible), so resume-glob prints nothing for them — only the two finalized runs' lines
+! grep -q 'not finalized' "$FX/fe.err" && [ "$(grep -c '^finalize-empty: finalized ' "$FX/fe.err")" = 2 ] \
+  && ok "(F2b) stderr: two finalized lines, no 'not finalized' noise for plain [x] / coordinator / unchecked-row runs" || no "(F2b) stderr: $(tr '\n' '|' < "$FX/fe.err")"
 for r in automate-f-skipped:skipped automate-g-abandoned:abandoned; do
   f="$P/$AUTD/${r%%:*}.md"
   grep -qxF -- "## Status: done" "$f" && grep -qxF -- "- pause_reason: null" "$f" && grep -q " auto-finalized: queue empty after owner check-off (${r#*:})$" "$f" \
