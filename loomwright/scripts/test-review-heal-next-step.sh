@@ -270,6 +270,9 @@ drv() {
     # the PR claim: out of scope (acme is not a claim owner) unless a leg sets DRV_CLAIM_*; a case with a
     # claim.tsv (or a leg's DRV_CLAIM_CMD) answers through the stand-in above
     unset LOOMWRIGHT_CLAIM_OWNERS LOOMWRIGHT_CLAIM_HOLDER RH_CLAIM_CMD
+    # the launcher's review-only signal: never inherited from the suite's own env; a leg sets DRV_PR_IS_FORK
+    unset LOOMWRIGHT_PR_IS_FORK
+    [ -n "${DRV_PR_IS_FORK:-}" ] && export LOOMWRIGHT_PR_IS_FORK="$DRV_PR_IS_FORK"
     [ -n "${DRV_CLAIM_OWNERS:-}" ] && export LOOMWRIGHT_CLAIM_OWNERS="$DRV_CLAIM_OWNERS"
     # the U legs' run id (the owned drain inside /automate): set for this driver call only, never left behind
     [ -z "${U_RUN_ID:-}" ] || export LOOMWRIGHT_RUN_ID="$U_RUN_ID"
@@ -722,6 +725,26 @@ if [ "$(printf '%s' "$OUT" | jq -r '.decision')" = ESCALATED ] && [ "$(printf '%
    && ! grep -q '"what":"fix worker"' "$C/last.out"; then
   ok "B: a fork PR ⇒ no fix spawn, ESCALATED fork_no_push"
 else no "B: fork ⇒ $(printf '%s' "$OUT" | jq -c '{do, what, decision, message}' 2>/dev/null)"; fi
+# the launcher's review-only signal (dispatch-pr-review.sh, permissive regime ⇒ LOOMWRIGHT_PR_IS_FORK=1) on a
+# SAME-repo PR takes the fork branch: no fix worker, ESCALATED fork_no_push; `0` and unset are the controls
+b_review_only() { # <LOOMWRIGHT_PR_IS_FORK value or empty> — one same-repo drain to the decide step
+  setup_case "$FIX/converged-ready"
+  DRV_PR_IS_FORK="$1" drv "$DRIVER" --start drain
+  DRV_PR_IS_FORK="$1" drv "$DRIVER" --result "$GOOD"
+}
+b_review_only 1
+if [ "$(printf '%s' "$OUT" | jq -r '.decision')" = ESCALATED ] && [ "$(printf '%s' "$OUT" | jq -r '.message')" = fork_no_push ] \
+   && ! grep -q '"what":"fix worker"' "$C/last.out" \
+   && [ "$(jq -r '.fork_source // empty' "$C_ROOT"/.supervisor/review-heal/*.next-step.json 2>/dev/null)" = launcher ] \
+   && grep -q 'launched review-only' "$C/comments.log"; then
+  ok "B: LOOMWRIGHT_PR_IS_FORK=1 on a same-repo PR ⇒ no fix spawn, ESCALATED fork_no_push (review-only launch)"
+else no "B: review-only launch ⇒ $(printf '%s' "$OUT" | jq -c '{do, what, decision, message}' 2>/dev/null) fork_source=$(jq -r '.fork_source // "absent"' "$C_ROOT"/.supervisor/review-heal/*.next-step.json 2>/dev/null)"; fi
+for b_v in 0 ''; do
+  b_review_only "$b_v"
+  if [ "$(printf '%s' "$OUT" | jq -r '.do')" = spawn ] && [ "$(printf '%s' "$OUT" | jq -r '.what')" = "fix worker" ]; then
+    ok "B: control LOOMWRIGHT_PR_IS_FORK='${b_v:-unset}' on a same-repo PR ⇒ the fix worker spawn"
+  else no "B: control '${b_v:-unset}' ⇒ $(printf '%s' "$OUT" | jq -c '{do, what, decision, message}' 2>/dev/null)"; fi
+done
 SHA_A=a1b2c3d4e5f60718293a4b5c6d7e8f9012345678; SHA_B=b2c3d4e5f60718293a4b5c6d7e8f901234567890
 b_block() { printf '%s' "$OUT" | jq -r '.review_heal_result' 2>/dev/null; }
 # the scoped wait elapsed ⇒ ESCALATED, the classifier's line copied field by field

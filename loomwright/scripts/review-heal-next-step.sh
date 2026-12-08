@@ -44,7 +44,10 @@
 #   `script:review-heal-next-step.sh <step>`):
 #   start       the PR claim (CLAIM below: scope, holder, session-check, take), fix floor resolved once
 #               (`fix-floor.sh resolve`; refused ⇒ `fix_floor_invalid`, ESCALATED before any fix), the PR's
-#               base / head ref / fork flag (`gh pr view`), `drain-rounds.sh init`
+#               base / head ref / fork flag (`gh pr view`), `drain-rounds.sh init`. The fork flag is
+#               `isCrossRepository` OR the launcher's review-only signal `LOOMWRIGHT_PR_IS_FORK=1`
+#               (dispatch-pr-review.sh sets it for a fork, and for a permissive permission regime); either
+#               ⇒ the decide step never hands out a fix worker (`fork_no_push`)
 #   round       the PR head (`gh pr view --json headRefOid`), `drain-rounds.sh check` (BOUND_HIT ⇒
 #               `bound_hit`; unreadable ⇒ ESCALATED, termination_reason unset)
 #   required    required-check discovery (`drain-gh-read.sh required-checks`; unavailable ⇒ ESCALATED
@@ -459,6 +462,8 @@ RH_CHEAP_MODEL='{"model":"sonnet"}'
 rh_model() { if [ "$(st flag_cheap)" = 1 ]; then printf '%s' "$RH_CHEAP_MODEL"; else printf '{}'; fi; }
 # escalation — every ESCALATED site sets its reason, cause mode and remaining count here, then the
 # escalate step resolves escalation_cause
+# rh_launcher_review_only — the dispatcher's review-only signal (fork PR, or a permissive permission regime)
+rh_launcher_review_only() { [ "${LOOMWRIGHT_PR_IS_FORK:-}" = 1 ]; }
 rh_escalate_to() { # <reason slug> <cause mode: check|findings|other> <remaining> <comment detail> [sha]
   st_set decision ESCALATED; st_set esc_reason "$1"; st_set esc_mode "$2"; st_set remaining "$3"
   st_set esc_detail "$4"; st_set esc_sha "${5:-}"
@@ -562,6 +567,9 @@ rh_start() {
     || { rh_escalate_to pr_unreadable other 0 "pr_unreadable — gh pr view could not read the PR's base / head$(rh_read_why)"; return 0; }
   st_set base "$(rj "$meta" baseRefName)"; st_set head_ref "$(rj "$meta" headRefName)"
   st_set fork "$(printf '%s' "$meta" | "$JQ" -r 'if .isCrossRepository == true then "true" else "false" end')"
+  # the launcher's review-only signal is a fork for every step after this one: a same-repo PR the dispatcher
+  # degraded (permissive permission regime) must take the same no-push branch a real fork takes
+  if rh_launcher_review_only; then st_set fork true; st_set fork_source launcher; fi
   bash "$HERE/drain-rounds.sh" init "$PR" "$(st flag_max_rounds)" >/dev/null 2>&1 \
     || { rh_escalate_to unreadable_round_ledger other 0 "unreadable_round_ledger — drain-rounds.sh init failed"; return 0; }
   NEXT=round
@@ -1047,8 +1055,10 @@ rh_decide() {
     rh_escalate_to findings findings "$nh" "$(stj needs_human | "$JQ" -r '"findings — confirmed findings that need human judgment remain:", (.[] | "- " + .finding + " (" + .source + ")")')"
     return 0
   fi
-  if [ "$(st fork)" = true ]; then
-    rh_escalate_to fork_no_push other "$((af + nh + rff))" "$(stj auto_fixable | "$JQ" -r '"fork_no_push — the PR head is not on origin; findings are posted for a human:", (.[] | "- " + .finding + " (" + .source + ")")')"
+  if [ "$(st fork)" = true ] || rh_launcher_review_only; then
+    local why="the PR head is not on origin"
+    { [ "$(st fork_source)" = launcher ] || rh_launcher_review_only; } && why="the drain was launched review-only (LOOMWRIGHT_PR_IS_FORK=1)"
+    rh_escalate_to fork_no_push other "$((af + nh + rff))" "$(stj auto_fixable | "$JQ" -r --arg why "$why" '"fork_no_push — " + $why + "; findings are posted for a human:", (.[] | "- " + .finding + " (" + .source + ")")')"
     return 0
   fi
   # a full lease right before the spawn (a fix worker can outlast half a lease); a lost claim never spawns it
