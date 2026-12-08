@@ -195,6 +195,58 @@ s1="$(sums | grep -v -e '-eligible\.md$')"; s0r="$(printf '%s\n' "$s0" | grep -v
 [ "$(spy_count '^trail-pr .* --reason done$' "$SPYLOG")" = 2 ] && [ "$(count_creates)" = 2 ] && ok "(F2) mode off: one trail-pr --reason done (one trail PR) per finalized run" || no "(F2) trail calls: $(spy_count '^trail-pr' "$SPYLOG") creates: $(count_creates)"
 [ "$(grep -c '^finalize-empty: finalized ' "$FX/fe.err")" = 2 ] && ! grep -q 'not finalized' "$FX/fe.err" && ok "(F2) stderr: two finalized lines, no ineligible noise" || no "(F2) stderr: $(tr '\n' '|' < "$FX/fe.err")"
 
+# (F2b) the OWNER CHECK-OFF shape: a parked run whose ## Current item the owner checked off
+# `# skipped:` / `# abandoned:` (§5) with nothing left in its Queue finalizes too, whatever its
+# pause_reason. A plain [x] (no owner mark), another unchecked row, or a coordinator run does not.
+new_fixture 209
+( cd "$P" || exit 1; git checkout -q -- README; rm -f stray.txt; rm -f "$AUTD"/*.md )
+fe_ck() { # <run_id> <REQ queue row tail> <extra Run Config line or ''> <extra Queue row or ''>
+  cat > "$P/$AUTD/$1.md" <<RF
+# Automate Run: fixture $1
+## Status: paused
+## Run Config
+- mode: safe
+$3
+## Queue
+- [x] $REQ$2
+$4
+## Current
+- item: $REQ | status: failed | pr: null | branch: null
+- pause_reason: escalated
+## Progress
+- t0 picked $REQ
+RF
+}
+fe_ck automate-f-skipped '  # skipped: superseded by lane L9' '' ''
+fe_ck automate-g-abandoned '  # abandoned: owner dropped it' '' ''
+fe_ck automate-h-plainx '' '' ''
+fe_ck automate-i-coord '  # skipped: superseded' '- parallel: 2' ''
+fe_ck automate-j-unchecked '  # skipped: superseded' '' '- [ ] .supervisor/requirements/f/03-c.md'
+ck_f="$(cd "$P" && bash "$H" finalize-empty "$AUTD/automate-f-skipped.md" --check)"; sf="$(sums)"
+[ "$ck_f" = "finalize-empty: eligible $AUTD/automate-f-skipped.md (owner check-off)" ] && [ "$sf" = "$(sums)" ] && grep -qxF -- "## Status: paused" "$P/$AUTD/automate-f-skipped.md" \
+  && ok "(F2b) --check names the owner check-off shape and writes nothing" || no "(F2b) --check: '$ck_f'"
+ck_h="$(cd "$P" && bash "$H" finalize-empty "$AUTD/automate-h-plainx.md" --check)"
+ck_i="$(cd "$P" && bash "$H" finalize-empty "$AUTD/automate-i-coord.md" --check)"
+ck_j="$(cd "$P" && bash "$H" finalize-empty "$AUTD/automate-j-unchecked.md" --check)"
+[ "$ck_h" = "finalize-empty: skipped — pause_reason escalated, not awaiting_go" ] \
+  && [ "$ck_i" = "finalize-empty: skipped — coordinator run (its lanes close through lanes.md)" ] \
+  && [ "$ck_j" = "finalize-empty: skipped — 1 unchecked item(s) remain" ] \
+  && ok "(F2b) no owner mark / coordinator run / an unchecked row left ⇒ skipped with its reason" || no "(F2b) skips: '$ck_h' | '$ck_i' | '$ck_j'"
+s0="$(sums)"
+spy_reset
+lst="$(fe_glob)"
+want_rest="$(printf '%s\n' "$AUTD/automate-h-plainx.md" "$AUTD/automate-i-coord.md" "$AUTD/automate-j-unchecked.md")"
+[ "$lst" = "$want_rest" ] && ok "(F2b) resume-glob --finalize closes the skipped and abandoned runs, lists the other three" || no "(F2b) list: $(printf '%s' "$lst" | tr '\n' ' ')"
+for r in automate-f-skipped:skipped automate-g-abandoned:abandoned; do
+  f="$P/$AUTD/${r%%:*}.md"
+  grep -qxF -- "## Status: done" "$f" && grep -qxF -- "- pause_reason: null" "$f" && grep -q " auto-finalized: queue empty after owner check-off (${r#*:})$" "$f" \
+    && grep -qF -- "- item: $REQ | status: failed | pr: null" "$f" \
+    && ok "(F2b) ${r%%:*}: done, pause_reason null, 'after owner check-off (${r#*:})', ## Current item line untouched" || no "(F2b) ${r%%:*}: $(grep -E '^## Status|pause_reason|auto-finalized' "$f" | tr '\n' '|')"
+done
+s1="$(sums | grep -v -e '-skipped\.md$' -e '-abandoned\.md$')"; s0r="$(printf '%s\n' "$s0" | grep -v -e '-skipped\.md$' -e '-abandoned\.md$')"
+[ "$s1" = "$s0r" ] && ok "(F2b) the three ineligible runs are byte-untouched" || no "(F2b) an ineligible run was modified"
+[ "$(spy_count '^trail-pr .* --reason done$' "$SPYLOG")" = 2 ] && ok "(F2b) one trail-pr --reason done per finalized run" || no "(F2b) trail calls: $(spy_count '^trail-pr' "$SPYLOG")"
+
 # (F3) branch mode ON: finalized; trail-pr meta-pushes (no PR), no trail-unstage.
 export LOOMWRIGHT_MEMORY_REPO_ALLOWLIST="acme/widgets,vikashruhilgit/loomwright"
 new_fixture 205; bm_switch

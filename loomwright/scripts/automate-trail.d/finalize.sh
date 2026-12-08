@@ -5,15 +5,22 @@
 # the §6 "Termination" exit of a live loop). `closeout` never writes `done`, even
 # when it checks off the last Queue item: it leaves `## Status: paused`,
 # `pause_reason: awaiting_go`, `## Current` item `status: done` (§3 "After a
-# close-out"). This finalizes exactly that state and nothing else. Fires ONLY when
-# ALL hold: `## Status: paused`, `pause_reason: awaiting_go`, `remaining` 0 (no
-# `- [ ]` row), and the `## Current` item line's `status: done` — re-checked under
-# the lock. Then, in order: `run-lock.sh acquire --owner automate-finalize:<run_id>`
+# close-out"). This finalizes that state, and one more (the owner check-off shape
+# below), and nothing else. The CLOSEOUT shape fires when ALL hold: `## Status: paused`,
+# `pause_reason: awaiting_go`, `remaining` 0 (no `- [ ]` row), and the `## Current` item
+# line's `status: done`. The OWNER CHECK-OFF shape fires when ALL hold: `## Status: paused`
+# (any pause_reason), `remaining` 0, the `## Current` item's own Queue row checked off
+# `- [x] <item>  # skipped: …` or `# abandoned: …` (§5 — the owner's recorded decision, the
+# same evidence run-archive writes), and the run is not a `--parallel` coordinator. It closes
+# the gap where an owner skip/abandon of a parked run's last item emptied the Queue but no
+# writer moved `## Status:` off `paused`, leaving a finished run listed as parked
+# (automate-2026-10-15-163325-L5). Both shapes are re-checked under the lock. Then, in order: `run-lock.sh acquire --owner automate-finalize:<run_id>`
 # (held ⇒ one skipped line, nothing written); ONE validated rewrite through
 # `runfile-write` (`## Status: done`, `## Current` `- pause_reason: null` — that
 # line authored by `current-set --pause-reason null` on the staged copy; every
 # other byte unchanged); `progress-append "<ts> auto-finalized: queue empty after
-# closeout"`; `trail-pr <runfile> --reason done` (the SAME call the Queue-resolved
+# closeout"` (the owner check-off shape: `… queue empty after owner check-off
+# (<skipped|abandoned>)`); `trail-pr <runfile> --reason done` (the SAME call the Queue-resolved
 # termination makes) and its line appended; ONE `<ts> process registry: <summary>`
 # Progress line (`proc-registry.sh summary`, read-only; none ⇒ `proc-registry:
 # summary — skipped: no output` — af/39g), then ONE `<ts> sweep (dry run): <summary>`
@@ -25,6 +32,9 @@
 # `_sync_primary` see a dirty index); the lock released in a trap.
 # Prints `finalize-empty: finalized <runfile>` + the trail (+ unstage) lines, or ONE
 # `finalize-empty: skipped — <reason>` line. Always exit 0 (fail-SAFE emitter).
+# `--check` (any position): read-only — the same eligibility and checkout checks, then ONE
+# line, `finalize-empty: eligible <runfile> (<closeout|owner check-off>)` or the skipped
+# line; takes no lock and writes nothing (janitor's stale-state reader uses it).
 FE_ROOT=""
 FE_OWNER=""
 FE_LOCKED=0
@@ -36,19 +46,69 @@ fe_release() {
   return 0
 }
 
+# _fe_current_item <runfile> — the `## Current` item line's item path (text after `- item: `
+# up to the first ` | `); empty when there is none.
+_fe_current_item() {
+  awk '/^## Current/{c=1;next} /^## /{c=0} c && /^- item: /{sub(/^- item: /,""); i=index($0," | "); if (i) $0=substr($0,1,i-1); print; exit}' "$1" 2>/dev/null
+}
+
+# _fe_owner_checkoff <runfile> — prints `skipped` or `abandoned` when the `## Current` item's
+# own Queue row reads `- [x] <item>  # skipped: …` / `# abandoned: …` (queue-checkoff's
+# excluded form, §5); prints nothing otherwise. Read-only; exact string compare, no regex.
+_fe_owner_checkoff() {
+  local item
+  item="$(_fe_current_item "$1")"
+  [ -n "$item" ] && [ "$item" != null ] || return 0
+  FE_ITEM="$item" awk '
+    BEGIN { item=ENVIRON["FE_ITEM"] }
+    /^- \[x\] / {
+      p=substr($0, 7)
+      if (index(p, item "  # skipped: ") == 1) { print "skipped"; exit }
+      if (index(p, item "  # abandoned: ") == 1) { print "abandoned"; exit }
+    }' "$1" 2>/dev/null
+}
+
+# _fe_is_coordinator <runfile> — succeeds when `## Run Config` carries a `- parallel:` line
+# (a `--parallel` coordinator run: its lanes close through lanes.md, never through here).
+_fe_is_coordinator() {
+  awk '/^## Run Config/{c=1;next} /^## /{c=0} c && /^-[[:space:]]*parallel:/{f=1} END{exit !f}' "$1" 2>/dev/null
+}
+
+# _fe_shape <runfile> — for an ELIGIBLE run: `closeout` (awaiting_go + ## Current status done)
+# or `checkoff:<skipped|abandoned>` (the owner check-off shape). Read-only.
+_fe_shape() {
+  local reason cs mk
+  reason="$(_fe_pause_reason "$1")"; cs="$(_fe_current_status "$1")"
+  if [ "$reason" = awaiting_go ] && [ "$cs" = done ]; then echo closeout; return 0; fi
+  mk="$(_fe_owner_checkoff "$1")"; echo "checkoff:${mk:-skipped}"
+}
+
+_fe_pause_reason() {
+  awk '/^## Current/{c=1;next} /^## /{c=0} c && /^- pause_reason:/{sub(/^- pause_reason:[[:space:]]*/,""); sub(/[[:space:]]+$/,""); print; exit}' "$1" 2>/dev/null
+}
+_fe_current_status() {
+  local cl
+  cl="$(awk '/^## Current/{c=1;next} /^## /{c=0} c && /^- item: /{print; exit}' "$1" 2>/dev/null)"
+  awk 'BEGIN{FS=" [|] "} {for(i=1;i<=NF;i++) if (index($i, "status: ")==1) {print substr($i, 9); exit}}' <<<"$cl"
+}
+
 # _fe_ineligible <runfile> — prints why the run is NOT a finalize candidate
-# (nothing when it is). Read-only; the `skipped — <reason>` text.
+# (nothing when it is). Read-only; the `skipped — <reason>` text. The closeout shape's
+# reasons are unchanged; a run whose ## Current item the owner checked off skipped/abandoned
+# passes the pause_reason and ## Current status checks (the owner check-off shape).
 _fe_ineligible() {
-  local rf="$1" st reason n cl cs
+  local rf="$1" st reason n cs mk
   st="$(sed -n 's/^## Status:[[:space:]]*\([A-Za-z_]*\).*/\1/p' "$rf" 2>/dev/null | head -n1)"
   if [ "$st" != "paused" ]; then echo "not paused"; return 0; fi
-  reason="$(awk '/^## Current/{c=1;next} /^## /{c=0} c && /^- pause_reason:/{sub(/^- pause_reason:[[:space:]]*/,""); sub(/[[:space:]]+$/,""); print; exit}' "$rf" 2>/dev/null)"
-  if [ "$reason" != "awaiting_go" ]; then echo "pause_reason ${reason:-absent}, not awaiting_go"; return 0; fi
+  reason="$(_fe_pause_reason "$rf")"
+  mk="$(_fe_owner_checkoff "$rf")"
+  if [ "$reason" != "awaiting_go" ] && [ -z "$mk" ]; then echo "pause_reason ${reason:-absent}, not awaiting_go"; return 0; fi
   n="$(grep -c '^- \[ \] ' "$rf" 2>/dev/null)"; n="${n:-0}"
   if [ "$n" != "0" ]; then echo "$n unchecked item(s) remain"; return 0; fi
-  cl="$(awk '/^## Current/{c=1;next} /^## /{c=0} c && /^- item: /{print; exit}' "$rf" 2>/dev/null)"
-  cs="$(awk 'BEGIN{FS=" [|] "} {for(i=1;i<=NF;i++) if (index($i, "status: ")==1) {print substr($i, 9); exit}}' <<<"$cl")"
-  if [ "$cs" != "done" ]; then echo "## Current status ${cs:-absent}, not done"; return 0; fi
+  cs="$(_fe_current_status "$rf")"
+  if [ "$reason" = "awaiting_go" ] && [ "$cs" = "done" ]; then return 0; fi
+  if [ -z "$mk" ]; then echo "## Current status ${cs:-absent}, not done"; return 0; fi
+  if _fe_is_coordinator "$rf"; then echo "coordinator run (its lanes close through lanes.md)"; return 0; fi
   return 0
 }
 
@@ -69,10 +129,11 @@ finalize_empty() {
   # `trail-pr --reason done`, whose line reads `trail-pr: skipped — --no-trail` (printed and
   # appended where the trail's line goes) — for a caller that publishes nothing, a metadata-mode-off
   # lane's lane-convert-ready re-run (its run history stays in the lane's salvage).
-  local runfile="" no_trail=0 a S="finalize-empty: skipped —"
+  local runfile="" no_trail=0 check=0 a S="finalize-empty: skipped —"
   for a in "$@"; do
     case "$a" in
       --no-trail) no_trail=1 ;;
+      --check) check=1 ;;
       *) [ -n "$runfile" ] || runfile="$a" ;;
     esac
   done
@@ -86,6 +147,11 @@ finalize_empty() {
   rf_abs="$FR_ABS"; root="$FR_ROOT"; rf_rel="$FR_REL"; run_id="$FR_RUN"
   why="$(_fe_ineligible "$rf_rel")"
   if [ -n "$why" ]; then echo "$S $why"; return 0; fi
+  local shape; shape="$(_fe_shape "$rf_rel")"
+  if [ "$check" -eq 1 ]; then
+    case "$shape" in closeout) echo "finalize-empty: eligible $runfile (closeout)" ;; *) echo "finalize-empty: eligible $runfile (owner check-off)" ;; esac
+    return 0
+  fi
   local HLP="$HERE/automate-helpers.sh"
 
   FE_ROOT="$root"; FE_OWNER="automate-finalize:$run_id"
@@ -121,7 +187,9 @@ finalize_empty() {
   fi
   rm -f "$tmp"
   local ts; ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  bash "$HLP" progress-append "$rf_rel" "$ts auto-finalized: queue empty after closeout" >/dev/null 2>&1
+  local fe_line="auto-finalized: queue empty after closeout"
+  case "$shape" in checkoff:*) fe_line="auto-finalized: queue empty after owner check-off (${shape#checkoff:})" ;; esac
+  bash "$HLP" progress-append "$rf_rel" "$ts $fe_line" >/dev/null 2>&1
   echo "finalize-empty: finalized $runfile"
   # ORDER (automate-followups/36 A4 — kept on purpose): `## Status: done` is written ABOVE,
   # BEFORE trail-pr, because the trail PR is what carries that stamp to main; a trail cut

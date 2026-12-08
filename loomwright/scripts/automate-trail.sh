@@ -121,8 +121,9 @@
 #       (`trail-pr --settle`: in branch mode the run file re-pushed alone after
 #       its last line; skipped with --no-trail) (+ trail-unstage) lines, or ONE
 #       `finalize-empty: skipped — <reason>` line. Finalizes ONLY a
-#       paused / awaiting_go / remaining-0 / `## Current` status-done run (the
-#       state closeout leaves after the last check-off); SKILL §4 step 1 runs it
+#       paused / remaining-0 run whose `## Current` item closeout marked done
+#       (awaiting_go) or the owner checked off `# skipped:`/`# abandoned:`;
+#       `--check` prints `eligible` or the skipped line and writes nothing; SKILL §4 step 1 runs it
 #       through `automate-helpers.sh resume-glob <dir> --finalize`. In a lane
 #       clone (`.supervisor/lane.json` present, parallel-automate/05) any run but
 #       the lane's own ⇒ `skipped — lane clone (not this lane's run)`. --no-trail (any
