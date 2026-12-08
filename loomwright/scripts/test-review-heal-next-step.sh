@@ -739,6 +739,17 @@ if [ "$(printf '%s' "$OUT" | jq -r '.decision')" = ESCALATED ] && [ "$(printf '%
    && grep -q 'launched review-only' "$C/comments.log"; then
   ok "B: LOOMWRIGHT_PR_IS_FORK=1 on a same-repo PR ⇒ no fix spawn, ESCALATED fork_no_push (review-only launch)"
 else no "B: review-only launch ⇒ $(printf '%s' "$OUT" | jq -c '{do, what, decision, message}' 2>/dev/null) fork_source=$(jq -r '.fork_source // "absent"' "$C_ROOT"/.supervisor/review-heal/*.next-step.json 2>/dev/null)"; fi
+# a REAL fork dispatched normally also carries LOOMWRIGHT_PR_IS_FORK=1 (dispatch-pr-review.sh sets it for both causes):
+# GitHub's flag names the cause — the comment says the head is not on origin, and no `fork_source: launcher`
+setup_case "$FIX/converged-ready"
+sed 's#@../_common/meta.json#{"baseRefName":"main","headRefName":"feature/widget-config","isCrossRepository":true}#' "$C/gh.table" > "$C/gh.t" && mv "$C/gh.t" "$C/gh.table"
+DRV_PR_IS_FORK=1 drv "$DRIVER" --start drain
+DRV_PR_IS_FORK=1 drv "$DRIVER" --result "$GOOD"
+if [ "$(printf '%s' "$OUT" | jq -r '.message')" = fork_no_push ] && ! grep -q '"what":"fix worker"' "$C/last.out" \
+   && [ "$(jq -r '.fork_source // "absent"' "$C_ROOT"/.supervisor/review-heal/*.next-step.json 2>/dev/null)" = absent ] \
+   && grep -q 'head is not on origin' "$C/comments.log" && ! grep -q 'launched review-only' "$C/comments.log"; then
+  ok "B: a real fork with LOOMWRIGHT_PR_IS_FORK=1 ⇒ fork_no_push labelled by GitHub's flag, not the launcher"
+else no "B: real fork + env ⇒ $(printf '%s' "$OUT" | jq -c '{do, what, message}' 2>/dev/null) fork_source=$(jq -r '.fork_source // "absent"' "$C_ROOT"/.supervisor/review-heal/*.next-step.json 2>/dev/null)"; fi
 for b_v in 0 ''; do
   b_review_only "$b_v"
   if [ "$(printf '%s' "$OUT" | jq -r '.do')" = spawn ] && [ "$(printf '%s' "$OUT" | jq -r '.what')" = "fix worker" ]; then

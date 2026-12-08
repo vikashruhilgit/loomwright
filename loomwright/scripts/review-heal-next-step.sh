@@ -568,8 +568,9 @@ rh_start() {
   st_set base "$(rj "$meta" baseRefName)"; st_set head_ref "$(rj "$meta" headRefName)"
   st_set fork "$(printf '%s' "$meta" | "$JQ" -r 'if .isCrossRepository == true then "true" else "false" end')"
   # the launcher's review-only signal is a fork for every step after this one: a same-repo PR the dispatcher
-  # degraded (permissive permission regime) must take the same no-push branch a real fork takes
-  if rh_launcher_review_only; then st_set fork true; st_set fork_source launcher; fi
+  # degraded (permissive permission regime) must take the same no-push branch a real fork takes. The dispatcher
+  # also sets it for a real fork, so `fork_source: launcher` is recorded only when GitHub did not already say fork
+  if [ "$(st fork)" != true ] && rh_launcher_review_only; then st_set fork true; st_set fork_source launcher; fi
   bash "$HERE/drain-rounds.sh" init "$PR" "$(st flag_max_rounds)" >/dev/null 2>&1 \
     || { rh_escalate_to unreadable_round_ledger other 0 "unreadable_round_ledger — drain-rounds.sh init failed"; return 0; }
   NEXT=round
@@ -1057,7 +1058,7 @@ rh_decide() {
   fi
   if [ "$(st fork)" = true ] || rh_launcher_review_only; then
     local why="the PR head is not on origin"
-    { [ "$(st fork_source)" = launcher ] || rh_launcher_review_only; } && why="the drain was launched review-only (LOOMWRIGHT_PR_IS_FORK=1)"
+    { [ "$(st fork_source)" = launcher ] || [ "$(st fork)" != true ]; } && why="the drain was launched review-only (LOOMWRIGHT_PR_IS_FORK=1)"
     rh_escalate_to fork_no_push other "$((af + nh + rff))" "$(stj auto_fixable | "$JQ" -r --arg why "$why" '"fork_no_push — " + $why + "; findings are posted for a human:", (.[] | "- " + .finding + " (" + .source + ")")')"
     return 0
   fi
