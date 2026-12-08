@@ -140,6 +140,9 @@ no() { echo "  FAIL: $1"; fail=$((fail+1)); }
 PR="https://github.com/acme/widgets/pull/42"
 SCRATCH="$(mktemp -d)"
 trap 'rm -rf "$SCRATCH"' EXIT
+# Every dispatcher copy below sits at $SCRATCH/<dir>/, so $SCRATCH is its plugin root: the real
+# launch refuses PLUGIN_ROOT_UNRESOLVED unless that root carries a loomwright manifest (step ②c).
+mkdir -p "$SCRATCH/.claude-plugin"; printf '{\n  "name": "loomwright"\n}\n' > "$SCRATCH/.claude-plugin/plugin.json"
 
 # ----------------------------------------------------------------------------
 # Direct-call fixtures

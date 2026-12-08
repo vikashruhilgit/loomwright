@@ -56,7 +56,9 @@
 #   (1b) the usage-budget start check (BUDGET below; a deferral exits 0, NO marker) ->
 #   (2) verify claude launchable (else exit 0, NO marker) -> (2b) verify a headless
 #   allowlist-honouring permission regime is pinnable (else exit 0, NO marker,
-#   `PERMISSION_REGIME_UNPINNABLE`) -> (3) atomic lock -> (4) sibling worktree ->
+#   `PERMISSION_REGIME_UNPINNABLE`) -> (2c) verify the folder above the allowlisted
+#   scripts is a loomwright plugin root, the one `--plugin-dir` pins (else exit 0, NO
+#   marker, `PLUGIN_ROOT_UNRESOLVED`) -> (3) atomic lock -> (4) sibling worktree ->
 #   (5) RUN_LOG header -> (6) marker -> (7) launch wrapper.
 #   A given PR is dispatched AT MOST ONCE (re-dispatch on a --continue re-run is
 #   blocked by guard (1)). /review-pr NEVER creates a PR, so no review->review
@@ -74,8 +76,9 @@
 #   impossible. See skills/review-heal/SKILL.md and agents/supervisor.md step 5.5.
 #
 #   FRESH DETACHED PROCESS + TRAP-OWNED CLEANUP (AC3). The launch is a brand-new
-#   detached HEADLESS `claude -p --agent loomwright:review-pr-runner
-#   <pr-url>` OS process, wrapped in a small `bash -c` process that OWNS
+#   detached HEADLESS `claude -p --plugin-dir <this plugin root> --agent
+#   loomwright:review-pr-runner <pr-url>` OS process (`--plugin-dir`: the runner loads
+#   THIS copy, the one whose scripts the allowlist admits; see DRAIN_PLUGIN_ROOT), wrapped in a small `bash -c` process that OWNS
 #   `trap cleanup EXIT`. On EXIT (normal, error, OR crash) the trap removes ONLY
 #   this hash-keyed worktree + lock dir (executable cleanup, NOT a prompt
 #   instruction the agent can skip — the exact reliability failure this saga is
@@ -328,6 +331,18 @@ drain_allowed_commands_extra() {
 # runner calls it, and it runs the other drain scripts itself as subprocesses.
 DRAIN_SCRIPTS="drain-gh-read.sh drain-rounds.sh drain-subfloor-decision.sh fix-floor.sh wait-for-checks.sh ci-run-probe.sh classify-bot-review.sh wrap-external-text.sh rules-gate-verdict.sh release-refold.sh guard-arm.sh notify-desktop.sh send-webhook.sh dispatch-pr-postmortem.sh review-heal-next-step.sh"
 DRAIN_SCRIPT_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
+# DRAIN_PLUGIN_ROOT — the plugin copy the runner LOADS, pinned with --plugin-dir at
+# both invocation sites. Every allowlisted script rule names DRAIN_SCRIPT_DIR, while
+# the runner's prompt names `<plugin root>/scripts/...` with the root of whichever
+# copy it loaded. Without --plugin-dir that was the INSTALLED copy, so a dispatch from
+# a repo checkout ran installed-version prompts whose script calls named a folder the
+# allowlist did not admit (every call refused until the model guessed the checkout
+# path). --plugin-dir REPLACES the installed copy of the same name (source
+# `loomwright@inline`) and `--agent loomwright:review-pr-runner` still resolves
+# (probed: fixtures/drain-plugin-dir-probe.json), so prompts, scripts and allowlist
+# are one copy. Never widen the allowlist to a second folder instead. The real launch
+# refuses (PLUGIN_ROOT_UNRESOLVED, step ②c) when this is not a loomwright plugin root.
+DRAIN_PLUGIN_ROOT="$(cd "$DRAIN_SCRIPT_DIR/.." 2>/dev/null && pwd)"
 
 # build_allowed_tools <head_ref> — the single shared construction for the
 # heal loop's exact tool needs. $1 is the resolved PR head ref for the scoped
@@ -658,8 +673,8 @@ if [ -n "$DRY_RUN" ]; then
     ENV_PREFIX="${ENV_PREFIX}LOOMWRIGHT_PR_IS_FORK=1 "
   fi
   DRY_ALLOWED_TOOLS="$(build_allowed_tools "")"
-  printf 'DRY_RUN_DISPATCH: %snohup %s -p --permission-mode %s --allowedTools %s --disallowedTools %s --agent %s --session-id %s %s\n' \
-    "$ENV_PREFIX" "$CLAUDE_BIN" "$PERMISSION_MODE" "$DRY_ALLOWED_TOOLS" "$DISALLOWED_TOOLS" "$RUNNER" "$GUARD_SESSION_ID" "$PR_URL"
+  printf 'DRY_RUN_DISPATCH: %snohup %s -p --plugin-dir %s --permission-mode %s --allowedTools %s --disallowedTools %s --agent %s --session-id %s %s\n' \
+    "$ENV_PREFIX" "$CLAUDE_BIN" "$DRAIN_PLUGIN_ROOT" "$PERMISSION_MODE" "$DRY_ALLOWED_TOOLS" "$DISALLOWED_TOOLS" "$RUNNER" "$GUARD_SESSION_ID" "$PR_URL"
   printf 'DRY_RUN_GUARD_ARM: %s\n' "$GUARD_SESSION_ID"
   printf 'ts=%s\turl=%s\tregime=%s\n' "$TIMESTAMP" "$PR_URL" "$REGIME_LABEL" > "$MARKER" 2>/dev/null || true
   exit 0
@@ -685,6 +700,20 @@ if ! printf '%s' "$HELP_OUT" | grep -q -- '--permission-mode' \
    || ! printf '%s' "$HELP_OUT" | grep -q -- '--allowedTools' \
    || ! printf '%s' "$HELP_OUT" | grep -q -- '--disallowedTools'; then
   log "PERMISSION_REGIME_UNPINNABLE — '$CLAUDE_BIN --help' does not advertise a headless allowlist-honouring --permission-mode; refusing to dispatch (no marker)"
+  exit 0
+fi
+
+# ---- ②c verify the folder above the allowlisted scripts is a loomwright plugin root --
+# The launch pins `--plugin-dir "$DRAIN_PLUGIN_ROOT"` so the runner loads the copy whose
+# scripts the allowlist admits. From a dispatcher copied somewhere that is not a plugin
+# root, the runner would load the installed copy instead (the prompt/allowlist split
+# --plugin-dir closes), so refuse rather than launch a drain whose every script call is
+# denied (no marker, no lock, no worktree). Real path only, like ②b: DRY_RUN stays
+# independent of the folder layout.
+PLUGIN_MANIFEST="$DRAIN_PLUGIN_ROOT/.claude-plugin/plugin.json"
+if [ -z "$DRAIN_PLUGIN_ROOT" ] || [ ! -r "$PLUGIN_MANIFEST" ] \
+   || ! grep -Eq '"name"[[:space:]]*:[[:space:]]*"loomwright"' "$PLUGIN_MANIFEST" 2>/dev/null; then
+  log "PLUGIN_ROOT_UNRESOLVED — '${DRAIN_PLUGIN_ROOT:-<none>}' (the folder above the allowlisted scripts) has no loomwright .claude-plugin/plugin.json, so --plugin-dir cannot pin the runner to the copy the allowlist admits; refusing to dispatch (no marker)"
   exit 0
 fi
 
@@ -1019,12 +1048,14 @@ esac
 # invented here, never blanked). The DRY_RUN_DISPATCH line does not show the marker.
 ALLOWED_TOOLS_REAL="$(build_allowed_tools "${HEAD_REF:-HEAD_REF}")"
 # Process registry (af/39e): proc-registry.sh, resolved ABSOLUTE like SALVAGE_BIN and
-# handed to the wrapper as its trailing positional ${16}; the wrapper registers ITSELF
+# handed to the wrapper as its positional ${16}; the wrapper registers ITSELF
 # (`$$`) and then its runner session (owner = the wrapper), both kind drain — the cap is
 # proc-registry.sh's, never a number here. proc-registry.sh's header is the contract.
+# The trailing positional ${17} (`_pdir`) is DRAIN_PLUGIN_ROOT, the runner's
+# `--plugin-dir` (the copy whose scripts ALLOWED_TOOLS_REAL admits; step ②c checked it).
 PROC_REGISTRY_BIN="$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)/proc-registry.sh"
 WRAPPER='
-_mg="$1"; _wt="$2"; _lock="$3"; _bin="$4"; _runner="$5"; _pr="$6"; _log="$7"; _salvage="$8"; _pmode="$9"; _atools="${10}"; _dtools="${11}"; _marker="${12}"; _notify="${13}"; _webhook="${14}"; _sid="${15}"; _reg="${16}"
+_mg="$1"; _wt="$2"; _lock="$3"; _bin="$4"; _runner="$5"; _pr="$6"; _log="$7"; _salvage="$8"; _pmode="$9"; _atools="${10}"; _dtools="${11}"; _marker="${12}"; _notify="${13}"; _webhook="${14}"; _sid="${15}"; _reg="${16}"; _pdir="${17}"
 trap_cleanup() {
   _rc="$_exit_code"
   cd "$_mg" 2>/dev/null || cd / 2>/dev/null || true
@@ -1105,7 +1136,7 @@ _dreg() {
 _dreg --pid "$$" --purpose "review-drain wrapper for $_pr" --stop-hint "kill -TERM $$ (the review-drain wrapper of $_pr; worktree $_wt, lock $_lock)"
 cd "$_wt" || exit 0
 [ -z "$_term" ] || { _exit_code=143; exit 143; }
-env LOOMWRIGHT_UNATTENDED=worker "$_bin" -p --permission-mode "$_pmode" --allowedTools "$_atools" --disallowedTools "$_dtools" --agent "$_runner" --session-id "$_sid" "$_pr" >>"$_log" 2>&1 </dev/null &
+env LOOMWRIGHT_UNATTENDED=worker "$_bin" -p --plugin-dir "$_pdir" --permission-mode "$_pmode" --allowedTools "$_atools" --disallowedTools "$_dtools" --agent "$_runner" --session-id "$_sid" "$_pr" >>"$_log" 2>&1 </dev/null &
 _cp=$!
 # ... and the runner session as its OWN entry (owner = this wrapper, so a reap reaches it only through
 # that entry); backgrounded, so its bounded --expect wait never delays the wait below.
@@ -1134,7 +1165,7 @@ exit "$_exit_code"
 # session's env file is never appended to. Fail-safe (the script always exits 0).
 ( cd "$WT_PATH" 2>/dev/null && env -u CLAUDE_ENV_FILE bash "$OTEL_BIN" ) </dev/null >/dev/null 2>&1 || true
 CLAUDE_PROJECT_DIR="$WT_PATH" bash "$GUARD_ARM_BIN" arm dispatcher --session-id "$GUARD_SESSION_ID" >/dev/null 2>&1 || true
-( nohup bash -c "$WRAPPER" _ "$MAIN_GITDIR" "$WT_PATH" "$LOCK_DIR_ABS" "$CLAUDE_BIN" "$RUNNER" "$PR_URL" "$RUN_LOG_ABS" "$SALVAGE_BIN" "$PERMISSION_MODE" "$ALLOWED_TOOLS_REAL" "$DISALLOWED_TOOLS" "$MARKER_ABS" "$NOTIFY_BIN" "$WEBHOOK_BIN" "$GUARD_SESSION_ID" "$PROC_REGISTRY_BIN" >/dev/null 2>&1 & ) >/dev/null 2>&1 || true
+( nohup bash -c "$WRAPPER" _ "$MAIN_GITDIR" "$WT_PATH" "$LOCK_DIR_ABS" "$CLAUDE_BIN" "$RUNNER" "$PR_URL" "$RUN_LOG_ABS" "$SALVAGE_BIN" "$PERMISSION_MODE" "$ALLOWED_TOOLS_REAL" "$DISALLOWED_TOOLS" "$MARKER_ABS" "$NOTIFY_BIN" "$WEBHOOK_BIN" "$GUARD_SESSION_ID" "$PROC_REGISTRY_BIN" "$DRAIN_PLUGIN_ROOT" >/dev/null 2>&1 & ) >/dev/null 2>&1 || true
 
 log "dispatched review-pr-runner for $PR_URL (worktree: $WT_PATH, log: $RUN_LOG)"
 exit 0
