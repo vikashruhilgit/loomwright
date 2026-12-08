@@ -66,7 +66,7 @@ check_prompt() {   # check_prompt <label> <text>
 }
 check_prompt "self-heal-advisory fix worker" "$(after "$SHA" '3. Run type-check and tests locally before finishing' 0)"
 check_prompt "review-heal Step 2" "$(after "$RH" 'Address ONLY these new review findings at or above the fix floor' 3)"
-check_prompt "review-heal Step U4" "$(after "$RH" 'Address ONLY these required-check failures and VALIDATED bot findings' 13)"
+check_prompt "review-heal Step U4" "$(after "$RH" 'Address ONLY these failing checks (required or not) and VALIDATED bot findings' 13)"
 check_prompt "Worker Prompt Template" "$(section "$AO" '^### Worker Prompt Template' '^5\. Output a WORKER_RESULT block')"
 check_prompt "worker.md Step 5" "$(section "$WK" '^### Step 5: Verify' '^3\. If no tests')"
 has "$WK" "the project's CI on the PR is the full gate" && ok "worker.md: the project's CI on the PR is named as the full gate" \

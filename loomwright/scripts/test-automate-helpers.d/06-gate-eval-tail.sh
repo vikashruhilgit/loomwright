@@ -115,6 +115,35 @@ if [ "$RUN_OUT" = "$(printf 'ignore_checks_malformed — .supervisor/config.json
 else
   no "gate malformed ignore_checks wrong (out='$RUN_OUT' merges=$(merges))"
 fi
+reset_live
+# an ARRAY-shaped malformed key: still nothing ignored. Then the same case against a scratch copy whose
+# checks-rollup.sh prints the RAW malformed value on rc 1 (the reader's stdout must never be used on a
+# non-zero read): gate-eval's own `[]` fallback keeps e2e judged — the mutant leaves the park unchanged.
+E6_MAL="$(printf 'ignore_checks_malformed — .supervisor/config.json ignore_checks must be an array of non-empty check names; nothing ignored\nPARK: checks_not_green — e2e, deploy')"
+printf '{"ignore_checks":["e2e", 1]}\n' > "$E6_CFG"; e6_rollup "$E6_NR_RED"
+gate "$(pass_ctx)"
+if [ "$RUN_OUT" = "$E6_MAL" ] && [ "$(merges)" -eq 0 ]; then
+  ok "gate fail-closed: malformed ignore_checks [\"e2e\", 1] ⇒ the advisory line, nothing ignored ⇒ PARK: checks_not_green — e2e, deploy, no merge"
+else
+  no "gate malformed array ignore_checks wrong (out='$RUN_OUT' merges=$(merges))"
+fi
+reset_live
+E6_MD="$(mktemp -d)"; cp -R "$GWD/." "$E6_MD/"
+awk '$0 == "    printf '"'"'[]\\n'"'"'" { print "    \"$1\" -c .ignore_checks \"$2/.supervisor/config.json\""; next } { print }' \
+  "$GWD/checks-rollup.sh" > "$E6_MD/checks-rollup.sh"
+if cmp -s "$GWD/checks-rollup.sh" "$E6_MD/checks-rollup.sh"; then
+  no "gate malformed-ignore mutation control: the mutation did not apply"
+else
+  printf '{"ignore_checks":["e2e", 1]}\n' > "$E6_CFG"; e6_rollup "$E6_NR_RED"
+  rm -f "$GH_STUB_DIR/merge.log"; printf '%s' "$(pass_ctx)" > "$WD/ctx.json"
+  E6_MO="$( e_git_env env PATH="$BIN:$PATH" GH_STUB_DIR="$GH_STUB_DIR" HOME="$WD/nohome" GIT_CEILING_DIRECTORIES="$WD" bash "$E6_MD/automate-helpers.sh" gate-eval "$PR" "$WD/ctx.json" --root "${E_GATE_ROOT:-$E_ROOT}" 2>/dev/null )"
+  if [ "$E6_MO" = "$E6_MAL" ] && [ "$(merges)" -eq 0 ]; then
+    ok "gate (mutant library printing the raw malformed value on rc 1) ⇒ still nothing ignored: PARK: checks_not_green — e2e, deploy"
+  else
+    no "gate kept the ignore reader's stdout on rc 1 (mutant out='$E6_MO' merges=$(merges))"
+  fi
+fi
+rm -rf "$E6_MD"
 rm -f "$E6_CFG"
 reset_live
 

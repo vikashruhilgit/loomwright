@@ -44,6 +44,16 @@ j '[{"name":"p","status":"QUEUED"},{"name":"r","status":"COMPLETED","conclusion"
   && ok "red outranks pending; red carries its detailsUrl" || no "precedence: rc $J_RC $J_OUT"
 j '[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"ci","status":"COMPLETED","conclusion":"FAILURE"}]' '[]'
 [ "$J_RC" = 1 ] && [ "$(jf .judged)" = '["ci"]' ] && ok "one red entry of a duplicated name makes it red, judged once" || no "dedup: $J_OUT"
+# a re-run: with every entry of a name timestamped, the LATEST entry decides (startedAt, else completedAt; gh's
+# zero time 0001-… is no timestamp); any untimed entry of the name falls back to "one red entry makes it red"
+j '[{"name":"e2e","status":"COMPLETED","conclusion":"CANCELLED","startedAt":"2026-12-01T10:00:00Z","completedAt":"2026-12-01T10:05:00Z"},{"name":"e2e","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-01T11:00:00Z","completedAt":"2026-12-01T11:05:00Z"}]' '[]'
+[ "$J_RC" = 0 ] && [ "$(jf .judged)" = '["e2e"]' ] && ok "a superseded CANCELLED run + a newer SUCCESS run of the same name ⇒ green (the latest decides)" || no "latest green: rc $J_RC $J_OUT"
+j '[{"name":"e2e","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-01T10:00:00Z"},{"name":"e2e","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-01T11:00:00Z"}]' '[]'
+[ "$J_RC" = 1 ] && ok "an older SUCCESS + a newer FAILURE ⇒ red" || no "latest red: rc $J_RC $J_OUT"
+j '[{"name":"e2e","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-01T10:00:00Z"},{"name":"e2e","status":"IN_PROGRESS","startedAt":"2026-12-01T11:00:00Z","completedAt":"0001-01-01T00:00:00Z"}]' '[]'
+[ "$J_RC" = 2 ] && [ "$(jf .pending)" = '["e2e"]' ] && ok "an older SUCCESS + a newer running re-run ⇒ pending" || no "latest pending: rc $J_RC $J_OUT"
+j '[{"name":"e2e","status":"COMPLETED","conclusion":"CANCELLED"},{"name":"e2e","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-01T11:00:00Z"}]' '[]'
+[ "$J_RC" = 1 ] && ok "an untimed entry of the name ⇒ every entry counts (the red one wins)" || no "untimed fallback: rc $J_RC $J_OUT"
 j '[{"name":"ci","status":"COMPLETED","conclusion":"FAILURE"},{"context":"Vercel","state":"FAILURE"}]' '["Vercel","ci","absent"]' '["ci"]'
 [ "$J_RC" = 1 ] && [ "$(jf .ignored)" = '["Vercel"]' ] && [ "$(jf '.red | map(.name)')" = '["ci"]' ] \
   && ok "ignore list honoured, but never for a never-ignore (required) name; an absent name is not reported" || no "ignore: $J_OUT"
@@ -118,6 +128,21 @@ echo '{"ignore_checks": "Vercel"}' > "$R/.supervisor/config.json"
 cli '{"headRefOid":"abc","statusCheckRollup":[{"context":"Vercel","state":"FAILURE"}]}' --root "$R"
 [ "$C_RC" = 1 ] && [ "$(printf '%s\n' "$C_OUT" | head -n 1)" = "$CHECKS_ROLLUP_IGNORE_MALFORMED" ] && grep -qx 'red: Vercel' <<<"$C_OUT" \
   && ok "malformed key ⇒ the advisory line first, nothing ignored (red)" || no "cli malformed: rc $C_RC '$C_OUT'"
+# an ARRAY-shaped malformed key: nothing ignored in the CLI either — also when the reader's stdout on rc 1 is
+# not `[]` (a mutant library printing the raw value): the CLI itself uses `[]` on any non-zero read
+echo '{"ignore_checks": ["Vercel", 1]}' > "$R/.supervisor/config.json"
+cli '{"headRefOid":"abc","statusCheckRollup":[{"context":"Vercel","state":"FAILURE"}]}' --root "$R"
+[ "$C_RC" = 1 ] && grep -qx 'red: Vercel' <<<"$C_OUT" && ! grep -q '^ignored:' <<<"$C_OUT" \
+  && ok "malformed [\"Vercel\", 1] ⇒ nothing ignored (red Vercel)" || no "cli malformed array: rc $C_RC '$C_OUT'"
+MUT="$WORK/mut"; mkdir -p "$MUT"
+awk '$0 == "    printf '"'"'[]\\n'"'"'" { print "    \"$1\" -c .ignore_checks \"$2/.supervisor/config.json\""; next } { print }' "$LIB" > "$MUT/checks-rollup.sh"
+if cmp -s "$LIB" "$MUT/checks-rollup.sh"; then no "mutation control: the malformed-branch mutation did not apply"
+else
+  M_OUT="$(cd "$WORK" && LOOMWRIGHT_GH_BIN="$WORK/gh" GH_OUT="$WORK/view.json" GH_LOG="$WORK/gh.log" bash "$MUT/checks-rollup.sh" head https://github.com/a/b/pull/1 --root "$R" 2>/dev/null)"; M_RC=$?
+  [ "$M_RC" = 1 ] && grep -qx 'red: Vercel' <<<"$M_OUT" \
+    && ok "mutation control: a library printing the raw malformed value on rc 1 still ignores nothing through the CLI" \
+    || no "mutation control: the CLI kept the reader's stdout on rc 1: rc $M_RC '$M_OUT'"
+fi
 for u in '' 'nope https://github.com/a/b/pull/1' 'head' 'head https://github.com/a/b/pull/1 --bogus' 'head https://github.com/a/b/pull/1 --sha'; do
   # shellcheck disable=SC2086
   u_out="$(LOOMWRIGHT_GH_BIN="$WORK/gh" bash "$LIB" $u 2>/dev/null)"; u_rc=$?

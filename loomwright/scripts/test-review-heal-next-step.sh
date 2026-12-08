@@ -2047,7 +2047,7 @@ RH-089	skills/review-heal/SKILL.md	**Fail-CLOSED per channel — "unknown ⇒ ne
 RH-090	skills/review-heal/SKILL.md	**Inline threads (R1, unchanged):** if the GraphQL thread query errors
 RH-091	skills/review-heal/SKILL.md	**Thread truncation is unknown too (fail-CLOSED, >100 threads):**
 RH-093	skills/review-heal/SKILL.md	**Check-run output/annotations:** if `statusCheckRollup` itself is unreadable
-RH-095	skills/review-heal/SKILL.md	Gate READY only on the discovered required contexts
+RH-095	skills/review-heal/SKILL.md	The discovered required contexts are the REQUIRED set
 RH-097	skills/review-heal/SKILL.md	**Escape hatch:** `--required-checks all-non-neutral`
 RH-101	skills/review-heal/SKILL.md	**Include/exclude policy (explicit):**
 RH-106	skills/review-heal/SKILL.md	**Never run this wait in the background and never end the turn while waiting

@@ -4,5 +4,7 @@
 # OUTPUT, never the red state ⇒ ONE fallback review spawn; it finds nothing ⇒ READY converged. A red
 # non-required check blocks READY unless the owner exempts it: the config's `ignore_checks:
 # ["claude-review"]` does (reported as checks_ignored), while the check's empty output still reads as no lens.
+# A deliberate golden change (with named-required-ready): before ready-means-every-check-green this case
+# needed no ignore_checks entry; without one the red check now blocks READY, so the fallback would never be reached.
 call: --start drain
 call: --result-file "$CASE/report-1.json"

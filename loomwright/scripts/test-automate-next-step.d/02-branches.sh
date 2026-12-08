@@ -205,3 +205,42 @@ b16_check_d() { [ -z "$DRIVE_ERR" ] && grep -qF -- " — head_checks_unreadable 
 b16_mutant '/^  ns_head_checks || return 0$/d' park-first-ready-park "$(b16_results 0 "$B16_RED")" b16_check_a "head re-read call deleted"
 b16_mutant 's/^    \*) why="\$(printf/    *) return 0; why="$(printf/' park-first-ready-park "$(b16_results 1 "")" b16_check_d "unreadable arm passes through"
 rm -rf "$B16M"
+# B17 — RECONCILE's validation re-check is a READY park too: once the owner's evidence commit makes
+# validation-gate read ok, a red non-required check at the (moved) head refuses the awaiting_merge park — the item
+# stays escalated, re-pointed at check_red / e2e, the refusal on its park line; no awaiting_merge write
+B17_PR="https://github.com/vikashruhilgit/loomwright/pull/548"
+B17_RES="$(printf '%s\n' \
+  "gh: 0${TAB}pr view $B17_PR --json headRefOid,statusCheckRollup${TAB}{\"headRefOid\":\"06ce6f59617b3b515a1950dbeb8b13630b54525c\",\"statusCheckRollup\":[{\"name\":\"ci\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"e2e\",\"status\":\"COMPLETED\",\"conclusion\":\"FAILURE\"}]}" \
+  "gh: 0${TAB}pr view $B17_PR --json state,mergedAt${TAB}{\"state\":\"OPEN\",\"mergedAt\":null}" \
+  "gh: 0${TAB}pr view $B17_PR --json state${TAB}{\"state\":\"OPEN\"}" \
+  "env: NEXT_STEP_FROM=reconcile" "call: --session-id auto-2026-10-15-040641" "expect: park")"
+b17_check() {
+  [ -z "$DRIVE_ERR" ] && grep -qF -- "- validation-gate: ok — " "$CASE_RF" \
+    && grep -qF -- "- escalation_cause: check_red | check: e2e |" "$CASE_RF" \
+    && grep -qF -- " parked escalated $B17_PR — check_red — check_red_after_ready e2e" "$CASE_RF" \
+    && grep -qE '^- item: .* \| status: escalated \|' "$CASE_RF" && ! grep -q 'status: awaiting_merge' "$CASE_RF"
+}
+inline_run gate-validation-recheck-at-reconcile "$B17_RES"
+if b17_check; then
+  ok "B17: RECONCILE validation re-check ok + red non-required e2e at the head ⇒ no awaiting_merge write; escalated check_red (check e2e), 'check_red_after_ready e2e' on the park line"
+else no "B17: the reconcile READY park skipped the head re-read: $DRIVE_ERR"; grep -E 'status:|escalation_cause|parked|validation-gate' "$CASE_RF" | sed 's/^/    /'; fi
+B17M="$WORK/b17-mut"; mkdir -p "$B17M"
+for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || ln -s "$e" "$B17M/$(basename "$e")"; done
+sed 's/&& ! ns_head_verdict; then lp=refused$/\&\& false; then lp=refused/' "$DRIVER" > "$B17M/automate-next-step.sh"
+if cmp -s "$DRIVER" "$B17M/automate-next-step.sh"; then no "B17 mutation control: the mutation did not apply — inconclusive"
+else
+  new_scratch "$FIX/gate-validation-recheck-at-reconcile" && printf '%s\n' "$B17_RES" > "$CASE_DIR/mut.results" \
+    && drive "$FIX/gate-validation-recheck-at-reconcile" "$B17M/automate-next-step.sh" "$CASE_DIR/mut.results"
+  if ! b17_check; then ok "B17 mutation control (reconcile head re-read skipped): the leg fails on the mutant"
+  else no "B17 mutation control: the leg passed with the reconcile head re-read skipped"; fi
+fi
+rm -rf "$B17M"
+# B18 — the head re-read's park-line keys are per park: a refused park's reason and ignored names (the sidecar's
+# head_refusal / checks_ignored) are forgotten by ns_drain_reset, so after the fix-now re-drain a green re-read's
+# awaiting_merge park line never carries a stale ' — check_red_after_ready <name>' (the sidecar is item/PR-bound,
+# so this is the one path that can carry them into a later park)
+inline_run dismissed-fix-now-re-drain "$(sed 's/^sidecar: "{\\"answers\\"/sidecar: "{\\"head_refusal\\":\\"check_red_after_ready e2e\\",\\"checks_ignored\\":\\"ignored: stale-check\\",\\"answers\\"/' "$FIX/dismissed-fix-now-re-drain/next-step.results")"
+B18_SC="$CASE_ROOT/.supervisor/automate/$CASE_RUN.next-step.json"
+if [ -z "$DRIVE_ERR" ] && [ -f "$B18_SC" ] && ! grep -qE 'head_refusal|stale-check' "$B18_SC"; then
+  ok "B18: the fix-now re-drain (ns_drain_reset) clears a refused park's head_refusal / checks_ignored from the sidecar"
+else no "B18: the re-drain kept a head re-read key: $DRIVE_ERR"; [ -f "$B18_SC" ] && jq -c '{head_refusal, checks_ignored}' "$B18_SC" | sed 's/^/    /'; fi

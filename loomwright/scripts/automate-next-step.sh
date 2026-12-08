@@ -2211,16 +2211,22 @@ ns_reconcile_open() { # the PR reads OPEN (or unreadable — reconcile-item's sa
     case "$vg" in
       "validation-gate: ok — "*|"validation-gate: waived — "*)
         ns_once once_rc_vg ns_progress "$vg" || return 1
+        # the READY park's head re-read (ns_head_verdict, the GATE step's own judgement): the evidence commit
+        # moved the head, so a red / pending / unreadable rollup there leaves the item escalated (check_red /
+        # check_pending / other) — never a READY park on it; the single-open-PR park below still follows
         lp=awaiting_merge
-        if ns_lane; then lp="$(bash "$H" lane-park --root "$ROOT" 2>/dev/null | tail -n 1)"; [ "$lp" = awaiting_merge ] || lp=ready_for_release; fi
-        if [ "$lp" = ready_for_release ]; then
+        if [ "$(st once_rc_vg_park)" != true ] && ! ns_head_verdict; then lp=refused
+        elif ns_lane; then lp="$(bash "$H" lane-park --root "$ROOT" 2>/dev/null | tail -n 1)"; [ "$lp" = awaiting_merge ] || lp=ready_for_release; fi
+        if [ "$lp" = refused ]; then
+          ns_rc_head_refuse || return 1
+        elif [ "$lp" = ready_for_release ]; then
           ns_once once_rc_vg_park ns_call_writer current-set "$RF" --item "$ITEM" --status ready_for_release --pause-reason ready_for_release || return 1
           bash "$H" lane-park-notify "$RF" </dev/null >/dev/null 2>&1
           bash "$H" lane-readiness "$ROOT" </dev/null >/dev/null 2>&1
         else
           ns_once once_rc_vg_park ns_call_writer current-set "$RF" --item "$ITEM" --status awaiting_merge --pr "$PR" --branch "${BRANCH:-null}" --pause-reason awaiting_merge || return 1
         fi
-        ns_refresh ;;
+        ns_head_keys_clear; ns_refresh ;;
     esac
   fi
   if [ "$STATUS" = running ]; then
@@ -2257,6 +2263,8 @@ ns_gate_claim() {
   st_set termination_reason "$(ns_kv "$l" termination_reason)"; st_set ready_sha "$(ns_kv "$l" ready_sha)"
   ns_claim_gate gate-eval take; case "$?" in 0) ;; 3) return 0 ;; *) return 1 ;; esac
   ns_once once_gc_line ns_progress "$(ns_ts) claim taken again for $PR — re-entering the gate after the READY drain (ready_sha $(st ready_sha))" || return 1
+  # gate-eval can PARK awaiting_merge at conditions 1–4: the READY park's head re-read first, as ns_after_validation
+  ns_head_checks || return 0
   NEXT=gate-eval
 }
 ns_reconcile() {
@@ -3112,6 +3120,7 @@ ns_drain_reset() { # a new drain: forget the previous drain's report and its onc
   local h; h="$(st drain_report_hash)"
   ns_clear_once once_dr_; ns_clear_once once_sp_
   st_del drain_report; st_del drain_text; st_del drain_report_hash; st_del drain_head_sha; st_del drain_started_at; st_del drain_fresh
+  ns_head_keys_clear   # a refused READY park's reason / ignored names never ride on the new drain's park line
   [ -n "$h" ] && st_set prev_drain_report_hash "$h"
   return 0
 }
@@ -3362,7 +3371,9 @@ ns_gate() {
 # step: validation — af36-remainder/01's gate (FIRST step of a READY GATE pass)
 # ================================================================================================
 # ns_head_checks — the READY park's head re-read, run ONCE at the top of ns_after_validation before any of its
-# three routes (lane, --auto-merge → gate-eval, sequential awaiting_merge), so no READY park — gate-eval's
+# three routes (lane, --auto-merge → gate-eval, sequential awaiting_merge) — and before RECONCILE's gate-claim
+# route re-enters gate-eval, and (through ns_head_verdict) before RECONCILE's validation re-check parks READY —
+# so no READY park — gate-eval's
 # condition 1–4 parks included — stands on a head whose checks turned red after the drain. ONE
 # `checks-rollup.sh head` read of statusCheckRollup at the PR's live head, judged with the root's
 # `ignore_checks`. 0 = every non-ignored check green: the READY route goes on (ignored names and a malformed-key
@@ -3387,26 +3398,57 @@ ns_ignored_fold() { # stdin: checks-rollup / gate-eval lines — keep their igno
     esac
   done
 }
-ns_head_checks() {
-  local out v red pend why reason cause first
+ns_head_keys_clear() { # the head re-read's park-line keys: per READY park, never carried into the next one
+  st_del head_refusal; st_del checks_ignored; st_del checks_advisory
+}
+# ns_head_verdict — the ONE judgement of the head re-read, shared by ns_head_checks and RECONCILE's validation
+# re-check (ns_reconcile_open). Clears the previous park's keys, folds this read's ignored names / malformed
+# advisory, and on a refusal sets HC_REASON / HC_CAUSE / HC_FIRST. 0 = green, 1 = refused (fail CLOSED).
+ns_head_verdict() {
+  local out v red pend why
+  HC_REASON=""; HC_CAUSE=""; HC_FIRST=""
+  ns_head_keys_clear
   out="$(bash "$HERE/checks-rollup.sh" head "$PR" --root "$ROOT" </dev/null 2>/dev/null)"
   ns_ignored_fold <<<"$out"
   v="$(printf '%s\n' "$out" | tail -n 1)"
   red="$(printf '%s\n' "$out" | ns_hc_join 'red: ')"; pend="$(printf '%s\n' "$out" | ns_hc_join 'pending: ')"
   case "$v" in
     "verdict: green") return 0 ;;
-    "verdict: red") [ -n "$red" ] || red=unnamed; reason="check_red_after_ready $red"; cause=check_red; first="$(printf '%s\n' "$out" | sed -n 's/^red: //p' | head -n 1)" ;;
-    "verdict: pending") [ -n "$pend" ] || pend=unnamed; reason="check_pending_after_ready $pend"; cause=check_pending; first="$(printf '%s\n' "$out" | sed -n 's/^pending: //p' | head -n 1)" ;;
-    *) why="$(printf '%s\n' "$out" | ns_hc_join 'reason: ')"; reason="head_checks_unreadable${why:+ ($why)}"; cause=other; first="" ;;
+    "verdict: red") [ -n "$red" ] || red=unnamed; HC_REASON="check_red_after_ready $red"; HC_CAUSE=check_red; HC_FIRST="$(printf '%s\n' "$out" | sed -n 's/^red: //p' | head -n 1)" ;;
+    "verdict: pending") [ -n "$pend" ] || pend=unnamed; HC_REASON="check_pending_after_ready $pend"; HC_CAUSE=check_pending; HC_FIRST="$(printf '%s\n' "$out" | sed -n 's/^pending: //p' | head -n 1)" ;;
+    *) why="$(printf '%s\n' "$out" | ns_hc_join 'reason: ')"; HC_REASON="head_checks_unreadable${why:+ ($why)}"; HC_CAUSE=other ;;
   esac
+  return 1
+}
+ns_head_checks() {
+  ns_head_verdict && return 0
   ns_lane && st_set lane true
   st_set park_kind escalated; st_set order decide-first
-  st_set escalation_cause "$cause"; st_del escalation_check
-  [ -n "$first" ] && st_set escalation_check "$first"
+  st_set escalation_cause "$HC_CAUSE"; st_del escalation_check
+  [ -n "$HC_FIRST" ] && st_set escalation_check "$HC_FIRST"
   [ -n "$(st ready_sha)" ] && st_set escalation_sha "$(st ready_sha)"
-  st_set head_refusal "$reason"
+  st_set head_refusal "$HC_REASON"
   NEXT=dismissed
   return 1
+}
+# ns_rc_head_refuse — RECONCILE's validation re-check refused by the head re-read: the item stays escalated, its
+# escalation line re-pointed at the head's cause (the validation_unrun line's sha kept), and one park line in
+# ns_park's escalated shape carrying the refusal reason, ignored names and advisory. Then the head keys go.
+ns_rc_head_refuse() {
+  local sha line hx a
+  sha="$(ns_section '## Current' | sed -n 's/^- escalation_cause: .* | sha: \([0-9a-fA-F][0-9a-fA-F]*\)$/\1/p' | head -n 1)"
+  line="$(ns_ts) parked escalated $PR — $HC_CAUSE — $HC_REASON"
+  hx="$(st checks_ignored)"; [ -n "$hx" ] && line="$line; $hx"
+  hx="$(st checks_advisory)"; [ -n "$hx" ] && line="$line; $hx"
+  # the line first, once: a retry after a failed escalation write (the cause still validation_unrun) never
+  # appends it twice; the re-pointed cause, written last, is what ends the re-check
+  ns_once once_rc_hc_line ns_progress "$line" || return 1
+  a=(--cause "$HC_CAUSE"); [ -n "$HC_FIRST" ] && a+=(--check "$HC_FIRST"); [ -n "$sha" ] && a+=(--sha "$sha")
+  if ! bash "$H" current-escalation "$RF" "${a[@]}" >/dev/null 2>&1; then
+    a=(--cause "$HC_CAUSE"); [ -n "$sha" ] && a+=(--sha "$sha")
+    ns_call_writer current-escalation "$RF" "${a[@]}" || return 1
+  fi
+  ns_head_keys_clear
 }
 ns_after_validation() {
   ns_head_checks || return 0

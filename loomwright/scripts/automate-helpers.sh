@@ -840,8 +840,9 @@ GEPARTS
       || { echo "PARK: checks_not_green"; return 0; }
   fi
   local ignore_json judged_json judged_rc=0 not_green
+  # a non-zero reader ignores NOTHING whatever it printed (fail toward judging, in this caller too)
   ignore_json="$(checks_rollup_ignore_list "$JQ" "$root" 2>/dev/null)" \
-    || printf '%s\n' "$CHECKS_ROLLUP_IGNORE_MALFORMED"
+    || { ignore_json='[]'; printf '%s\n' "$CHECKS_ROLLUP_IGNORE_MALFORMED"; }
   judged_json="$(checks_rollup_judge "$JQ" "$rollup_json" "${ignore_json:-[]}" "$required_contexts_json")" || judged_rc=$?
   printf '%s' "$judged_json" | "$JQ" -r '(.ignored // [])[] | "ignored: " + .' 2>/dev/null || true
   if [ "$judged_rc" -ne 0 ]; then

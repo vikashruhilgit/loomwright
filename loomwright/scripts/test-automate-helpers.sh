@@ -460,8 +460,9 @@ if [ -n "$TAH_ONLY" ]; then rm -rf "$SPLIT_D"; fi
 # the env of the driver's child call (automate-next-step.sh), never through an edit here: its body, from
 # `gate_eval() {` to its closing `}` at column 0, against a pinned cksum. A deliberate gate change re-pins this hash
 # in the same change (and says why); a claim change never needs to. Last re-pin: condition 5 judges the WHOLE
-# rollup through checks-rollup.sh (ignore_checks honoured, each park names its checks) — a gate change.
-GE_BODY_CKSUM="1621515254 38249"
+# rollup through checks-rollup.sh (ignore_checks honoured, each park names its checks) — a gate change; then a
+# malformed ignore_checks read ignores nothing whatever the reader printed (`[]` on its non-zero exit).
+GE_BODY_CKSUM="1868212365 38372"
 ge_got="$(awk '/^gate_eval\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$HERE/automate-helpers.sh" | cksum | tr -s ' \t' ' ')"
 if [ "$ge_got" = "$GE_BODY_CKSUM" ]; then ok "gate_eval() body unchanged (cksum $GE_BODY_CKSUM)"
 else no "gate_eval() body changed: cksum '$ge_got', pinned '$GE_BODY_CKSUM'"; fi

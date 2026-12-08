@@ -25,7 +25,12 @@
 #   CANCELLED, ACTION_REQUIRED, ERROR, STARTUP_FAILURE, a COMPLETED run with no conclusion) is red. A name
 #   in <ignore_json> is skipped and listed in `ignored` — unless it is in <never_ignore_json> (a caller's
 #   REQUIRED set: an exception widens nothing and never narrows what is required). Names are de-duplicated
-#   in rollup order; one red entry makes its name red. An entry with no name is not judged. Verdict
+#   in rollup order. A name with several entries (a re-run, a superseded run) is judged on its LATEST entry
+#   when every one of its entries carries a timestamp — `startedAt`, else `completedAt` (gh's zero time
+#   `0001-…` counts as none; `gh pr view --json statusCheckRollup` returns both fields on every entry it
+#   has them for, so every caller's read already carries them); entries tied at the latest time all count.
+#   When any entry of the name has no timestamp, every entry counts: one red entry makes its name red.
+#   An entry with no name is not judged. Verdict
 #   precedence: red > pending > green. A rollup or list that is not a JSON array (an unreadable read) prints
 #   verdict `unreadable` with empty lists. Return code = the verdict: 0 green, 1 red, 2 pending, 3 unreadable.
 #
@@ -69,11 +74,16 @@ checks_rollup_judge() {
            and ($co + $sa) != "" then "green"
         else "red" end;
     def dedup: reduce .[] as $n ([]; if index($n) then . else . + [$n] end);
+    def tsv($k): ((.[$k] // "") | tostring) as $v | if $v == "" or ($v | startswith("0001-")) then "" else $v end;
+    def ts: tsv("startedAt") as $s | if $s != "" then $s else tsv("completedAt") end;
     if type != "array" or ($ig | type) != "array" or ($keep | type) != "array" then error("not an array") else . end
     | [.[] | select(type == "object") | {name: (.name // .context // "" | tostring),
-         detailsUrl: (.detailsUrl // .targetUrl // "" | tostring), s: state} | select(.name != "")] as $rows
+         detailsUrl: (.detailsUrl // .targetUrl // "" | tostring), s: state, t: ts} | select(.name != "")] as $rows
     | [$rows[] | select(.name as $n | ($ig | index($n)) != null and ($keep | index($n)) == null)] as $skip
-    | [$rows[] | select(.name as $n | $skip | map(.name) | index($n) | not)] as $j
+    | [$rows[] | select(.name as $n | $skip | map(.name) | index($n) | not)] as $all
+    | (reduce $all[] as $r ({}; .[$r.name] += [$r.t])
+       | with_entries(.value |= (if all(.[]; . != "") then max else null end))) as $latest
+    | [$all[] | select($latest[.name] == null or .t == $latest[.name])] as $j
     | ([$j[] | select(.s == "red")] | reduce .[] as $r ([]; if map(.name) | index($r.name) then . else . + [{name: $r.name, detailsUrl: $r.detailsUrl}] end)) as $red
     | ([$j[] | select(.s == "pending") | .name] | dedup | map(select(. as $n | $red | map(.name) | index($n) | not))) as $pend
     | {verdict: (if ($red | length) > 0 then "red" elif ($pend | length) > 0 then "pending" else "green" end),
@@ -111,8 +121,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   done
   [ -n "$cr_pr" ] || cr_die2 "usage: checks-rollup.sh head <pr_url> [--sha <sha>] [--root <dir>]"
   command -v "$cr_jq" >/dev/null 2>&1 || { printf 'reason: jq not on PATH\nverdict: unreadable\n'; exit 3; }
+  # a non-zero reader ignores NOTHING whatever it printed (fail toward judging, in every caller)
   cr_ig="$(checks_rollup_ignore_list "$cr_jq" "$cr_root" 2>/dev/null)" \
-    || printf '%s\n' "$CHECKS_ROLLUP_IGNORE_MALFORMED"
+    || { cr_ig='[]'; printf '%s\n' "$CHECKS_ROLLUP_IGNORE_MALFORMED"; }
   cr_view="$("${LOOMWRIGHT_GH_BIN:-gh}" pr view "$cr_pr" --json headRefOid,statusCheckRollup </dev/null 2>/dev/null)" \
     || { printf 'reason: gh pr view failed\nverdict: unreadable\n'; exit 3; }
   cr_head="$(printf '%s' "$cr_view" | "$cr_jq" -r '.headRefOid // empty' 2>/dev/null)"
