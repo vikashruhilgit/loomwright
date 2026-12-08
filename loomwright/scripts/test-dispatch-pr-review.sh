@@ -1287,7 +1287,7 @@ fi
 rm -rf "$(dirname "$FX_REPO")"
 
 echo "== 35. MUTATION CONTROL: deleting the regime-probe guard flips BOTH the DRY_RUN and REAL permissive-refused assertions =="
-MUT="$(mktemp -d)/dispatch-mutant.sh"
+MUT="$(plugin_copy_dir)/dispatch-mutant.sh"   # under a plugin root, or step ②c refuses the real-path half before the guard
 # Neutralize the ONE condition that gates REGIME_REFUSED — force it permanently
 # false, so a permissive/unreadable regime is never refused regardless of input.
 sed 's/if \[ "\$PERMISSIVE" -eq 1 \]/if [ "0" -eq 1 ]/' "$DISPATCH" > "$MUT"
@@ -1311,7 +1311,9 @@ else
   H="$(pr_hash)"
   REAL_MARKER="$(cat "$FX_REPO/.supervisor/review-dispatch/$H" 2>/dev/null || true)"
   REAL_FLIPPED=0
-  grep -q 'permissive_refused' < <(printf '%s' "$REAL_MARKER") || REAL_FLIPPED=1
+  # flipped needs a marker that EXISTS (the mutant really dispatched) and lacks the refusal —
+  # an absent marker means an earlier guard stopped the run, which proves nothing about this one
+  [ -n "$REAL_MARKER" ] && ! grep -q 'permissive_refused' < <(printf '%s' "$REAL_MARKER") && REAL_FLIPPED=1
   rm -rf "$(dirname "$FX_REPO")" "$RUN_HOME"
   if [ "$DRY_FLIPPED" -eq 1 ] && [ "$REAL_FLIPPED" -eq 1 ]; then
     ok "mutation control: removing the regime-probe guard flips BOTH dry-run and real-path permissive-refused to non-refused — the guard is load-bearing"
@@ -1417,7 +1419,7 @@ fi
 rm -rf "$(dirname "$FX_REPO")"
 
 echo "== 42. MUTATION CONTROL (BLOCKING): deleting the trap's REVIEW_HEAL_RESULT grep => the .died-marker assertion for the no-result case now FAILS =="
-MUT42="$(mktemp -d)/dispatch-mutant-death.sh"
+MUT42="$(plugin_copy_dir)/dispatch-mutant-death.sh"   # under a plugin root, or step ②c refuses before the trap exists
 # Neutralize the ONE condition that gates death-detection: force the trap to
 # ALWAYS take the "a result was produced" branch, regardless of what (if
 # anything) the runner ever printed to $_log. If death detection is genuinely
@@ -1442,6 +1444,8 @@ else
   wait_for_teardown "$FX_REPO" "$WT" "$LOCK"; TD42=$?
   if [ "$TD42" -ne 0 ]; then
     no "MUTATION CONTROL (BLOCKING): the mutant's trap never finished within the teardown budget — an absent .died proves nothing, control inconclusive"
+  elif ! grep -qF "cwd=$WT" "$FX_CLAUDE_LOG" 2>/dev/null; then
+    no "MUTATION CONTROL (BLOCKING): the mutant never launched the runner (an earlier guard stopped it) — an absent .died proves nothing, control inconclusive"
   elif [ ! -e "$DIED" ]; then
     ok "MUTATION CONTROL (BLOCKING) CONFIRMED: with the trap grep neutralized, the no-result case no longer writes .died (assertion 37 flips to FAIL against the mutant) — death detection IS driven by that grep, not merely asserted"
   else
