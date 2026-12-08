@@ -205,18 +205,34 @@ jq -R -s --arg us "$US" '
 # ---------------------------------------------------------------------------------------------------
 # frontmatter FILE — the block between a line-1 `---` and the next `---` (nothing when line 1 is not `---`).
 frontmatter() { awk 'NR == 1 { if ($0 != "---") exit; f = 1; next } f && $0 == "---" { exit } f { print }' "$1"; }
-# fmval FILE KEY — a top-level frontmatter scalar: surrounding quotes stripped; for a `|`/`>` block
-# scalar, the first line of the block.
-fmval() {
-  frontmatter "$1" | awk -v k="$2" -v q="'" '
-    blk { if ($0 ~ /^[ \t]+[^ \t]/) { sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); print; exit } if ($0 !~ /^[ \t]*$/) exit; next }
-    index($0, k ":") == 1 {
-      v = substr($0, length(k) + 2); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v)
-      if (v == "|" || v == ">" || v == "|-" || v == ">-") { blk = 1; next }
+# FM_AWK — the ONE frontmatter value reader, an awk library shared by fmval and cmd_read (so a fix here
+# reaches every consumer). Set FMK[key] = 1 for each wanted key, then call fm_scan(line) on every
+# frontmatter line in order. A key's value is its FIRST top-level `key:` line, trimmed, one layer of
+# surrounding quotes stripped; for a `|`/`>` block scalar, the first non-blank line of the block, trimmed
+# (a block whose next non-blank line is not indented has no value). Results: FMGOT[k] = the key's line
+# was seen; FMOK[k] = a value was read, in FMV[k]; FMBK = the key whose block is still open ("" = none).
+FM_AWK='
+  function fm_trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+  function fm_scan(line,   k, v, q) {
+    if (FMBK != "") {
+      if (line ~ /^[ \t]+[^ \t]/) { FMV[FMBK] = fm_trim(line); FMOK[FMBK] = 1; FMBK = ""; return }
+      if (line ~ /^[ \t]*$/) return
+      FMBK = ""
+    }
+    for (k in FMK) {
+      if ((k in FMGOT) || index(line, k ":") != 1) continue
+      FMGOT[k] = 1; v = fm_trim(substr(line, length(k) + 2)); q = "\047"
+      if (v == "|" || v == ">" || v == "|-" || v == ">-") { FMBK = k; return }
       if (length(v) >= 2 && ((substr(v, 1, 1) == "\"" && substr(v, length(v), 1) == "\"") || (substr(v, 1, 1) == q && substr(v, length(v), 1) == q)))
         v = substr(v, 2, length(v) - 2)
-      print v; exit
-    }'
+      FMV[k] = v; FMOK[k] = 1; return
+    }
+  }'
+# fmval FILE KEY — a top-level frontmatter scalar, read by FM_AWK.
+fmval() {
+  frontmatter "$1" | awk -v k="$2" "$FM_AWK"'
+    BEGIN { FMK[k] = 1 }
+    { fm_scan($0); if (k in FMOK) { print FMV[k]; exit } if ((k in FMGOT) && FMBK == "") exit }'
 }
 sorted_glob() { # sorted_glob DIR PATTERN — one path per line, locale-independent order
   ( cd "$1" 2>/dev/null && for p in $2; do [ -e "$p" ] && printf '%s\n' "$p"; done ) | env LC_ALL=C sort
@@ -403,61 +419,46 @@ jq -R -s --arg us "$US" --arg plugin "$PLUGIN_NAME" --argjson rules "$PRIMARY_RU
 # subshell): 0 read, 1 local-write, 2 outward, 3 off the enum.
 eff_rank() { case "$1" in read) return 0 ;; local-write) return 1 ;; outward) return 2 ;; *) return 3 ;; esac; }
 # cmd_read FILE — ONE awk pass over a command doc (the per-key fmval/frontmatter calls cost ~25 forks a
-# command). Each frontmatter key is read exactly as fmval reads it (first `key:` line, quotes stripped,
-# a `|`/`>` block scalar = its first line; a block with no first line has no value). Prints
+# command). Each frontmatter key is read by the same FM_AWK reader fmval uses. Prints
 # `has=<key>` per key present, `effect=` / `exclusive=` / `description=` per value read, and `bad=<key>`
 # per list (needs, subcommands, flags) not a one-line `[a, b]` of plain tokens and for an effect_by
 # present but not a one-line `{k: v, ...}` of plain `key: class` pairs with no key repeated. Writes
 # $T/cmd.<list> (items, one per line), $T/cmd.effect_by (`k=v` lines), $T/cmd.body (the file after its
 # frontmatter) and $T/cmd.parts (the `<!-- split:begin <path> -->` paths of that body, in order).
 cmd_read() {
-  T="$tmpd" awk -v q="'" '
-    function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+  T="$tmpd" awk "$FM_AWK"'
     function flow(k,   v, n, j, t, f) {
       f = ENVIRON["T"] "/cmd." k; printf "" > f
-      v = val[k]
-      if (!(k in ok) || v !~ /^\[.*\]$/) { close(f); return 0 }
+      v = FMV[k]
+      if (!(k in FMOK) || v !~ /^\[.*\]$/) { close(f); return 0 }
       n = split(substr(v, 2, length(v) - 2), it, ",")
-      for (j = 1; j <= n; j++) { t = trim(it[j]); if (t == "") continue
+      for (j = 1; j <= n; j++) { t = fm_trim(it[j]); if (t == "") continue
         if (t !~ /^[A-Za-z0-9_.-]+$/) { close(f); return 0 }; print t > f }
       close(f); return 1
     }
     function flowmap(   v, n, j, t, i, mk, c, f) {
       f = ENVIRON["T"] "/cmd.effect_by"; printf "" > f
-      if (!("effect_by" in got)) { close(f); return 1 }
-      v = val["effect_by"]
-      if (!("effect_by" in ok) || v !~ /^\{.*\}$/) { close(f); return 0 }
+      if (!("effect_by" in FMGOT)) { close(f); return 1 }
+      v = FMV["effect_by"]
+      if (!("effect_by" in FMOK) || v !~ /^\{.*\}$/) { close(f); return 0 }
       n = split(substr(v, 2, length(v) - 2), it, ",")
-      for (j = 1; j <= n; j++) { t = trim(it[j]); if (t == "") continue
+      for (j = 1; j <= n; j++) { t = fm_trim(it[j]); if (t == "") continue
         i = index(t, ": "); mk = substr(t, 1, i - 1); c = substr(t, i + 2); sub(/^[ \t]+/, "", c)
         if (i == 0 || mk !~ /^[A-Za-z0-9_.-]+$/ || c !~ /^[A-Za-z0-9_.-]+$/ || (mk in seen)) { close(f); return 0 }
         seen[mk] = 1; print mk "=" c > f }
       close(f); return 1
     }
     BEGIN { nk = split("description effect needs exclusive subcommands flags effect_by", keys, " ")
+      for (j = 1; j <= nk; j++) FMK[keys[j]] = 1
       body = ENVIRON["T"] "/cmd.body"; parts = ENVIRON["T"] "/cmd.parts"; printf "" > body; printf "" > parts }
     NR == 1 && $0 == "---" { infm = 1; next }
     infm && $0 == "---" { infm = 0; next }
-    infm {
-      if (bk != "") {
-        if ($0 ~ /^[ \t]+[^ \t]/) { val[bk] = trim($0); ok[bk] = 1; bk = ""; next }
-        if ($0 ~ /^[ \t]*$/) next
-        bk = ""
-      }
-      for (j = 1; j <= nk; j++) { k = keys[j]
-        if ((k in got) || index($0, k ":") != 1) continue
-        got[k] = 1; v = trim(substr($0, length(k) + 2))
-        if (v == "|" || v == ">" || v == "|-" || v == ">-") { bk = k; break }
-        if (length(v) >= 2 && ((substr(v, 1, 1) == "\"" && substr(v, length(v), 1) == "\"") || (substr(v, 1, 1) == q && substr(v, length(v), 1) == q)))
-          v = substr(v, 2, length(v) - 2)
-        val[k] = v; ok[k] = 1; break }
-      next
-    }
+    infm { fm_scan($0); next }
     { print > body
       if ($0 ~ /^<!-- split:begin [^ ]+ -->$/) print substr($0, 18, length($0) - 21) > parts }
     END { close(body); close(parts)
-      for (j = 1; j <= nk; j++) if (keys[j] in got) print "has=" keys[j]
-      print "effect=" val["effect"]; print "exclusive=" val["exclusive"]; print "description=" val["description"]
+      for (j = 1; j <= nk; j++) if (keys[j] in FMGOT) print "has=" keys[j]
+      print "effect=" FMV["effect"]; print "exclusive=" FMV["exclusive"]; print "description=" FMV["description"]
       if (!flow("needs")) print "bad=needs"; if (!flow("subcommands")) print "bad=subcommands"
       if (!flow("flags")) print "bad=flags"; if (!flowmap()) print "bad=effect_by" }' "$1"
 }

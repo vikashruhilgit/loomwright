@@ -487,8 +487,8 @@ bash "$SUT" --check --out "$tmp/o-absent.json" 2>/dev/null; rc=$?
 if [ "$rc" -eq 1 ] && [ ! -e "$tmp/o-absent.json" ]; then ok "(O) --check --out of an absent FILE exits 1 and creates nothing"
 else no "(O) absent --out FILE: rc=$rc or the file was created"; fi
 
-# (CD) — command detail (effect / needs / exclusive / subcommands / flags / effect_by), on a minimal root
-# carrying one synthetic probe command whose split part alone documents one of its flags.
+# (CD) — command detail (effect / needs / exclusive / subcommands / flags / effect_by), on a fixture_copy
+# of the plugin plus one synthetic probe command whose split part alone documents one of its flags.
 # BASE — the commit before the generator validated command detail. Its generator, read from git, must
 # ACCEPT every mutant below (so each refusal is the new check's, not an older one's). When BASE is not
 # in this clone (a depth-1 CI checkout) one `note:` line is printed and only that half is skipped.
@@ -499,17 +499,8 @@ if git -C "$REPO" cat-file -e "$BASE^{commit}" 2>/dev/null \
    && git -C "$REPO" show "$BASE:loomwright/scripts/build-capabilities.sh" > "$tmp/old-gen.sh" 2>/dev/null && [ -s "$tmp/old-gen.sh" ]; then
   old_gen="$tmp/old-gen.sh"
 else echo "note: base ${BASE:0:7} is not in this clone — the pre-change generator half of (CD) is skipped"; fi
-# A MINIMAL root (one agent, one skill, one result schema, an empty hooks.json, the probe command and its
-# split part), not a fixture_copy of the whole plugin: (CD) runs the generator ~21 times, and the real
-# commands are already covered by (C) / (S) above.
-mkdir -p "$tmp/fc/.claude-plugin" "$tmp/fc/hooks" "$tmp/fc/agents" "$tmp/fc/commands" "$tmp/fc/skills/s" \
-         "$tmp/fc/docs/result-schemas" "$tmp/fc/docs/command-parts/zz-probe"
-cp "$PLUGIN/.claude-plugin/plugin.json" "$tmp/fc/.claude-plugin/plugin.json"
-printf '{"hooks": {}}\n' > "$tmp/fc/hooks/hooks.json"
-printf '# Index\n\n## FIX_RESULT\n\nSee [result-schemas/fix.md](result-schemas/fix.md).\n' > "$tmp/fc/docs/RESULT_SCHEMAS.md"
-printf '# FIX_RESULT\n\nschema_version: 1\n' > "$tmp/fc/docs/result-schemas/fix.md"
-printf -- '---\nname: a\ntools: Read, Bash\n---\nFIX_RESULT:\n' > "$tmp/fc/agents/a.md"
-printf -- '---\nname: s\n---\nbody\n' > "$tmp/fc/skills/s/SKILL.md"
+fixture_copy "$tmp/fc"
+mkdir -p "$tmp/fc/docs/command-parts/zz-probe"
 PROBE="$tmp/fc/commands/zz-probe.md"
 printf -- '---\ndescription: probe\neffect: local-write\nneeds: [git, GH_TOKEN, git]\nexclusive: false\nsubcommands: [purge, list]\nflags: [--dry-run, --only-in-part]\neffect_by: {list: read, --dry-run: read}\n---\nUsage: /zz-probe list | purge [--dry-run]\n<!-- split:begin ../docs/command-parts/zz-probe/part.md -->\n<!-- split:end ../docs/command-parts/zz-probe/part.md -->\n' > "$tmp/probe.md"
 printf 'The --only-in-part flag is documented only in this split part.\n' > "$tmp/fc/docs/command-parts/zz-probe/part.md"
@@ -525,7 +516,7 @@ if [ "$rc" -eq 0 ] && jq -e "$S_CMD_DEF"' .commands | all('"$S_CMD"')' "$tmp/cd.
 else no "(CD) the probe fixture fails the (S) command predicate"; fi
 # --only-in-part appears in the router only inside its frontmatter (never the body), so only the split
 # part's text can satisfy the mention check.
-if ! awk 'NR == 1 && $0 == "---" { fm = 1; next } fm { if ($0 == "---") fm = 0; next } { print }' "$tmp/probe.md" | grep -qF -- '--only-in-part' \
+if ! grep -qF -- '--only-in-part' < <(awk 'NR == 1 && $0 == "---" { fm = 1; next } fm { if ($0 == "---") fm = 0; next } { print }' "$tmp/probe.md") \
    && [ "$rc" -eq 0 ] && jq -e '.commands[] | select(.name == "zz-probe") | .flags | index(["--only-in-part"])' "$tmp/cd.json" >/dev/null; then
   ok "(CD) a flag documented ONLY in a split part (absent from the router body) is accepted"
 else no "(CD) split-part-only flag: rc=$rc err=$(cat "$tmp/cd.err")"; fi
@@ -557,6 +548,7 @@ cd_mutant "a malformed effect_by map (no braces)" 'effect_by is not a one-line {
 cd_mutant "an undocumented flag" 'flag is not mentioned in the doc or its split parts' 's/^flags: \[/flags: [--never-documented, /'
 cd_mutant "an undocumented subcommand" 'subcommand is not mentioned in the doc or its split parts' 's/^subcommands: \[/subcommands: [nowhere, /'
 cd_mutant "an effect_by key that is not declared" 'effect_by key is not a declared subcommand, flag or default' 's/^effect_by: {list: read/effect_by: {status: read/'
+cd_mutant "an off-enum effect_by class" 'effect_by class is not one of the effect classes' 's/^effect_by: {list: read/effect_by: {list: write/'
 cd_mutant "an effect_by class above effect" "above the command's effect" 's/^effect_by: {list: read/effect_by: {list: outward/'
 cd_mutant "a split part that does not exist" 'split part does not exist' 's#^<!-- split:begin ../docs/command-parts/zz-probe/part.md -->$#<!-- split:begin ../docs/command-parts/zz-probe/gone.md -->#'
 
