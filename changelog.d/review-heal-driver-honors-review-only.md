@@ -1,3 +1,0 @@
-<!-- bump: patch -->
-The until-mergeable drain driver now refuses fix and push steps on a review-only launch
-When the dispatcher degrades a detached drain to review-only (a permissive permission regime sets `LOOMWRIGHT_PR_IS_FORK=1`), `review-heal-next-step.sh` now treats that signal as a fork alongside GitHub's `isCrossRepository`. A same-repo PR in a review-only drain therefore ends `ESCALATED fork_no_push` with its findings posted for a human, and the driver never hands the runner a fix worker. Before this, only the model declining the step kept the run review-only. The escalation comment names which signal applied (`fork_source: launcher` in the driver state).
