@@ -2288,7 +2288,7 @@ for C53 in none other loomwright; do
   REF53=0; grep -qF "PLUGIN_ROOT_UNRESOLVED" <<<"$E53" && REF53=1
   if [ "$C53" = loomwright ]; then
     if [ "$RC53" -eq 0 ] && [ "$REF53" -eq 0 ] && [ "$M53" -eq 1 ] && [ "$RAN53" -eq 1 ] \
-       && grep -F "cwd=$WT" "$FX_CLAUDE_LOG" | grep -qF -- "--plugin-dir $R53 "; then
+       && grep -qF -- "--plugin-dir $R53 " < <(grep -F "cwd=$WT" "$FX_CLAUDE_LOG"); then
       ok "②c control: a loomwright manifest above scripts/ launches with --plugin-dir $R53"
     else no "②c control (rc=$RC53 refused=$REF53 marker=$M53 ran=$RAN53 err='$E53')"; fi
   else
