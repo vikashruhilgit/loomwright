@@ -40,5 +40,5 @@ Every script named on this page lives in the plugin's `scripts/` directory and r
 ## See Also
 
 - `scripts/janitor-report.sh` is the engine, and its header is the contract. `scripts/test-janitor-report.sh` tests it on a hermetic fixture.
-- `scripts/proc-registry.sh` (`list --scan`, `reap`, `stop-unregistered`), `run-lock.sh`, `automate-helpers.sh sweep` / `lane-status` / `lane-remove` / `config-restore`, `retention-sweep.sh` and `ci-slot.sh` are the readers and executors it calls.
+- `scripts/proc-registry.sh` (`list --scan`, `reap`, `stop-unregistered`), `run-lock.sh`, `automate-helpers.sh sweep` / `lane-status` / `lane-remove` / `config-restore` / `finalize-empty`, `retention-sweep.sh` and `ci-slot.sh` are the readers and executors it calls.
 - `docs/LANE_GATES.md` lists the `JAN-ACT` gate (human-only). `docs/ARCHITECTURE_CONTRACTS.md` §"Question-gate inventory" holds its can't-ask row.

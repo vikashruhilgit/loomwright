@@ -348,7 +348,7 @@ leg_json_checks() {
   check "leg_json the same row ids, in the same order, as the text table" eval '[ -n "$ids_j" ] && [ "$ids_j" = "$ids_t" ]'
   check "leg_json the summary counts every row" eq "$(jq -r '.summary.rows' <<<"$js")" "$(printf '%s\n' "$ids_j" | awk 'NF { n++ } END { print n + 0 }')"
   check "leg_json every action is in the closed set" \
-    eq "$(jq -r '[.groups[].rows[].action] | map(select(IN("reap","stop-unregistered","sweep-apply","lane-remove","wave-prune","worktree-prune","lock-reclaim","config-restore","none") | not)) | length' <<<"$js")" 0
+    eq "$(jq -r '[.groups[].rows[].action] | map(select(IN("reap","stop-unregistered","sweep-apply","lane-remove","wave-prune","worktree-prune","lock-reclaim","config-restore","run-finalize","none") | not)) | length' <<<"$js")" 0
 }
 
 leg_report_only() {
@@ -711,6 +711,33 @@ leg_cfg_unjudged() {
   leg_end
 }
 
+leg_run_finalize() {
+  local js r id nid out rf nf before
+  mk_fixture
+  # a parked run whose owner skipped its last item: Queue empty, ## Status still paused (the L5 shape)
+  rf="$P/.supervisor/automate/fx-fin.md"
+  printf '# Automate Run: fx-fin\n## Status: paused\n## Run Config\n- mode: safe\n## Queue\n- [x] reqs/a.md  # skipped: superseded by another lane\n## Current\n- item: reqs/a.md | status: failed | pr: null | branch: null\n- pause_reason: escalated\n## Progress\n' > "$rf"
+  # the same shape but the item was never checked off by the owner (plain [x], escalated): not closable here
+  nf="$P/.supervisor/automate/fx-nofin.md"
+  printf '# Automate Run: fx-nofin\n## Status: paused\n## Queue\n- [x] reqs/b.md\n## Current\n- item: reqs/b.md | status: failed | pr: null | branch: null\n- pause_reason: escalated\n## Progress\n' > "$nf"
+  js="$(jr --root "$P" --json 2>/dev/null)"
+  r="$(rows_where "$js" '.group == "stale-state" and .what == "finished run fx-fin still marked paused"')"; id="$(jq -r .id <<<"$r" 2>/dev/null)"
+  check "leg_run_finalize a paused run whose owner skipped its last item: ONE runfin row, action run-finalize, every field filled" \
+    eval '[ -n "$id" ] && has "$id" "runfin-" && full_row "$r" && [ "$(jq -r .action <<<"$r")" = run-finalize ]'
+  r="$(rows_where "$js" '.group == "stale-state" and .what == "run fx-nofin marked paused with an empty queue"')"; nid="$(jq -r .id <<<"$r" 2>/dev/null)"
+  check "leg_run_finalize (control) an empty queue with no owner check-off: action none, the finalize-empty reason shown" \
+    eval '[ -n "$nid" ] && full_row "$r" && [ "$(jq -r .action <<<"$r")" = none ] && has "$(jq -r .reason <<<"$r")" "pause_reason escalated, not awaiting_go"'
+  before="$(cksum < "$nf")"
+  out="$(jr act --confirm --root "$P" "$id" "$nid" 2>/dev/null)"
+  check "leg_run_finalize act --confirm finalizes the skipped run: ## Status done, pause_reason null, the owner check-off Progress line" \
+    eval 'has "$out" "janitor: act $id — run-finalize: finalize-empty: finalized" && grep -q "^## Status: done" "$rf" && grep -q "^- pause_reason: null" "$rf" && grep -q "auto-finalized: queue empty after owner check-off (skipped)" "$rf"'
+  check "leg_run_finalize act --confirm refuses the report-only row and leaves that run file byte-for-byte" \
+    eval 'has "$out" "janitor: refused $nid — a report-only row" && [ "$(cksum < "$nf")" = "$before" ]'
+  js="$(jr --root "$P" --json 2>/dev/null)"
+  check "leg_run_finalize after the act the finished run makes no row" eq "$(nrows "$js" '.what == "finished run fx-fin still marked paused"')" 0
+  leg_end
+}
+
 leg_meta_push_failed() {
   local js r id out mk first why before m0
   mk_fixture
@@ -885,7 +912,7 @@ leg_empty_id() {
 
 # ==== run the legs against the real script ===============================================================
 echo "== janitor-report.sh =="
-for leg in leg_report_fixture leg_report_only leg_noninteractive leg_act_stop leg_act_recycled leg_live_session leg_host_session leg_snapshot_fail leg_reap_host leg_sweep_set leg_lock_reclaim leg_act_reap leg_act_sweep leg_act_lane_remove leg_abandoned_removed leg_act_config_restore leg_nostatus leg_cfg_unjudged leg_meta_push_failed leg_wave_residue leg_worktree_prune leg_siblings leg_linked_run leg_usage leg_empty_id; do
+for leg in leg_report_fixture leg_report_only leg_noninteractive leg_act_stop leg_act_recycled leg_live_session leg_host_session leg_snapshot_fail leg_reap_host leg_sweep_set leg_lock_reclaim leg_act_reap leg_act_sweep leg_act_lane_remove leg_abandoned_removed leg_act_config_restore leg_nostatus leg_cfg_unjudged leg_meta_push_failed leg_run_finalize leg_wave_residue leg_worktree_prune leg_siblings leg_linked_run leg_usage leg_empty_id; do
   LEG_FAIL=0; S="$SUT_REAL"; t0="$(date +%s)"; "$leg"; echo "  ($leg: $(( $(date +%s) - t0 ))s)"
 done
 

@@ -111,7 +111,11 @@
 #                    per `<run_id>.merge-watch` marker whose watcher is gone (no live merge-watch
 #                    registry entry has its pid, and the snapshot shows no automate-merge-watch.sh at
 #                    it) ⇒ none; per `*.meta-push-failed` marker (`automate-helpers.sh
-#                    meta-push-failed <runfile>`) ⇒ none.
+#                    meta-push-failed <runfile>`) ⇒ none; per run file (`# Automate Run:` title) whose
+#                    `## Status:` is `paused`, whose Queue has no `- [ ]` row left and at least one
+#                    `- [x]` row (a finished run still listed as parked) ⇒ ONE `runfin` row: `automate-helpers.sh finalize-empty
+#                    <runfile> --check` says `eligible` ⇒ run-finalize; any other answer ⇒ none, its
+#                    `skipped — <reason>` as the reason (FAIL-CLOSED: no answer is none).
 #   plugin-adjacent  per `<primary>-*` entry beside the primary that is not `<primary>-lanes`, not
 #                    `<run root>-lanes` (a run root at `<primary>-X` reports its lanes folder once, in
 #                    the lanes group) and not a registered worktree of it (a hand-made clone or spike
@@ -161,6 +165,9 @@
 #                      unset, so a cross-session re-entry cannot stand in for the reclaim), so janitor
 #                      never keeps the lock; a refused acquire is reported and nothing else is tried
 #   config-restore     automate-helpers.sh config-restore <run root>/.supervisor/config.json <backup>
+#   run-finalize       automate-helpers.sh finalize-empty <runfile> — writes `## Status: done` with the run's
+#                      done trail; it re-checks its own eligibility under the run lock, so a run that moved
+#                      since the report is a `skipped — <reason>` line, never a write
 #   none               report only; the reason names the native way to close it
 #   force-unlock       NOT an action: a lock row's alt_action (dead holder, younger than 1800 s). Only
 #                      `act --confirm --force-unlock <id>` runs it — `run-lock.sh release --force-unlock
@@ -807,6 +814,26 @@ _jr_c_state() {
     _jr_row mpf "$g" "mpf|$m|$l" "metadata push failure of run $run" "run $run" "$age" "push failed" "${l:-$m}" none \
       "report only — the run's next trail push retries it (\`/automate --resume $run\`), or publish by hand with meta-sync.sh push"
   done
+  # finished runs still listed as parked: `## Status: paused` with no `- [ ]` Queue row left
+  for f in "$ad"/*.md; do
+    [ -f "$f" ] || continue
+    [ "$(_jr_run_status "$f")" = paused ] || continue   # cheap reads first; is-run-file spawns a helper
+    cnt="$(grep -c '^- \[ \] ' "$f" 2>/dev/null)"; [ "${cnt:-0}" = 0 ] || continue
+    grep -q '^- \[x\] ' "$f" 2>/dev/null || continue   # a Queue that held items, all now checked off
+    bash "$JR_AH" is-run-file "$f" >/dev/null 2>&1 || continue
+    run="$(basename "$f" .md)"; mt="$(_jr_mtime "$f")"; age=""; [ -n "$mt" ] && age=$((now - mt))
+    l="$(bash "$JR_AH" finalize-empty "$f" --check 2>/dev/null | head -1)"
+    case "$l" in
+      "finalize-empty: eligible "*)
+        _jr_row runfin "$g" "runfin|$f|$(cksum < "$f" 2>/dev/null)" "finished run $run still marked paused" "run $run" "$age" \
+          "paused, queue empty" "$l" run-finalize \
+          "every Queue item is checked off — run-finalize writes \`## Status: done\` with its done trail (finalize-empty re-checks under the run lock)" "" "$f" ;;
+      *)
+        _jr_row runfin "$g" "runfin|$f|$(cksum < "$f" 2>/dev/null)" "run $run marked paused with an empty queue" "run $run" "$age" \
+          "paused, queue empty" "${l:-finalize-empty --check printed nothing}" none \
+          "report only — finalize-empty will not close it (${l#finalize-empty: skipped — }); \`/automate --resume $run\` or close it by hand" ;;
+    esac
+  done
   return 0
 }
 
@@ -988,7 +1015,7 @@ _jr_json() {
 _jr_group_of_id() {
   case "$1" in
     reg-*|fin-*|unreg-*|scan-*) echo processes ;; lock-*) echo locks ;; lane-*|leaks-*|wave-*) echo lanes ;;
-    wt-*|wtp-*|br-*|brkept-*) echo worktrees ;; cfgbak-*|mw-*|mpf-*|ret-*) echo stale-state ;;
+    wt-*|wtp-*|br-*|brkept-*) echo worktrees ;; cfgbak-*|mw-*|mpf-*|ret-*|runfin-*) echo stale-state ;;
     slot-*|caf-*|sib-*) echo plugin-adjacent ;; ext-*) echo not-the-plugins ;; unk-*) echo unknown ;; *) echo "" ;;
   esac
 }
@@ -1106,6 +1133,7 @@ jr_act() {
         if bash "$JR_AH" config-restore "${data%%"$US"*}" "${data#*"$US"}" >/dev/null 2>&1; then
           echo "janitor: act $id — config-restore: restored ${data%%"$US"*} from ${data#*"$US"} (backup removed)"
         else echo "janitor: act $id — config-restore: failed (nothing else tried)"; fi ;;
+      run-finalize) echo "janitor: act $id — run-finalize: $(_jr_clean "$(bash "$JR_AH" finalize-empty "$data" 2>&1)")" ;;
       *) echo "janitor: refused $id — a report-only row (action none): $(printf '%s' "$row" | cut -f9)" ;;
     esac
   done

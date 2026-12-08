@@ -24,7 +24,8 @@
 # stderr: a finalized run's output lines verbatim (the first names the run), and
 # `resume-glob: <path> not finalized — <line>` for a candidate that WAS eligible
 # but was not finalized (run lock held, a refused write). An ineligible candidate
-# (not paused / another pause_reason / an unchecked row / ## Current not done)
+# (not paused / another pause_reason / an unchecked row / ## Current not done / a
+# --parallel coordinator in the owner check-off shape)
 # prints nothing extra and is listed exactly as the plain form lists it.
 #
 # LANE RUNS (parallel-automate/05, D3): a lane's run file (title run-id token
@@ -53,7 +54,8 @@ resume_glob() {
     case "$out" in
       "finalize-empty: finalized "*) printf '%s\n' "$out" >&2 ;;
       "finalize-empty: skipped — not paused"|"finalize-empty: skipped — pause_reason "*|\
-      "finalize-empty: skipped — "[0-9]*" unchecked item(s) remain"|"finalize-empty: skipped — ## Current status "*) ;;
+      "finalize-empty: skipped — "[0-9]*" unchecked item(s) remain"|"finalize-empty: skipped — ## Current status "*|\
+      "finalize-empty: skipped — coordinator run "*) ;;
       *) printf 'resume-glob: %s not finalized — %s\n' "$f" "$(printf '%s\n' "$out" | head -n1)" >&2 ;;
     esac
   done <<EOF
