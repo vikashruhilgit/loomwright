@@ -1,5 +1,10 @@
 ---
 description: Continuous autonomous mode — chain Launch Pad → Supervisor and loop by default with stacked PRs; rubric / Option-C signals drive re-planning, gate firings can ping a webhook
+effect: outward
+needs: [gh, git, jq]
+exclusive: true
+subcommands: []
+flags: [--requirement, --max-iterations, --single-iteration, --no-stacked-branches, --notify, --non-interactive-fallback, --allow-multi-iteration, --cheap, --max-tokens]
 ---
 
 > **Execute this workflow inline as the main thread.** Do not delegate to any `autonomous-*-runner` via the Agent tool — `/autonomous` runs the entire Launch Pad and Supervisor workflows inline, and both of those require Task descendants (`plan-reviewer`, `orchestrator`, `execute-manager`, `code-reviewer`, etc.). An extra delegation layer would run them as a subagent: it has no ask tool, so every question gate takes its can't-ask branch, and each Task descendant sits one nesting layer deeper (`docs/ARCHITECTURE_CONTRACTS.md` §"Subagent nesting"). `/autonomous` is a thin orchestration shell over Launch Pad's and Supervisor's inline workflows; it introduces no delegated agent.

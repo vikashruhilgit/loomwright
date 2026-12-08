@@ -1,5 +1,10 @@
 ---
 description: Review code changes with LSP diagnostics, issue categorization, and pattern detection
+effect: local-write
+needs: [git]
+exclusive: false
+subcommands: []
+flags: [--project]
 ---
 
 !`git diff --stat HEAD~1`

@@ -1,5 +1,10 @@
 ---
 description: Break a goal into minimal actionable tasks with clear acceptance criteria
+effect: outward
+needs: [git]
+exclusive: false
+subcommands: []
+flags: [--project]
 ---
 
 # Command: /orchestrator

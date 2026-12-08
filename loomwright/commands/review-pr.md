@@ -1,5 +1,10 @@
 ---
 description: Run a bounded review→fix→re-review heal loop against an existing PR URL; never auto-merges
+effect: outward
+needs: [gh, git, jq]
+exclusive: false
+subcommands: []
+flags: [--until-mergeable, --max-rounds, --fix-floor, --severity-floor, --required-checks, --check-wait-timeout, --review-check-pattern, --no-auto-postmortem, --postmortem-churn-threshold, --max-probes, --claim-holder, --claim-outer, --cheap]
 ---
 
 > **Execute this workflow inline as the main thread.** Do not delegate to `loomwright:review-pr-runner` via the Agent tool: under a lowered subagent-nesting limit a delegated runner aborts with "Task/Agent tool unavailable" (rule retained pending owner review — `docs/ARCHITECTURE_CONTRACTS.md` §"Subagent nesting"). To run the agent in its own session instead, launch with `claude --agent loomwright:review-pr-runner`.
