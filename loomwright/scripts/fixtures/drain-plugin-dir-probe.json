@@ -1,6 +1,6 @@
 {
-  "_what": "Live probe behind the detached review drain's `--plugin-dir` pin (dispatch-pr-review.sh DRAIN_PLUGIN_ROOT, step ②c), run 2026-12-08 on macOS against the installed Claude Code CLI 2.1.333 with loomwright 18.11.0 installed from the atelier marketplace. Question: when the dispatcher runs from a repo checkout, does the runner load the copy whose scripts the allowlist admits? Each arm ran `claude -p [--plugin-dir <checkout>/loomwright] --permission-mode dontAsk --allowedTools Read --max-turns 2 --agent <name> --output-format stream-json --verbose <prompt>` with CLAUDECODE and CLAUDE_CODE_ENTRYPOINT unset; the prompt asked the runner, with no tool use, to quote the absolute path its instructions put before `/scripts/notify-desktop.sh` (the runner prompt writes it as `${CLAUDE_PLUGIN_ROOT}/scripts/notify-desktop.sh`). Plugin source and agent list are read from the stream's `system/init` event, never from the model's prose; the expansion is the model's verbatim quote. Paths are shortened: <checkout> is the git worktree the probe ran in, <cache> is ~/.claude/plugins/cache/atelier/loomwright.",
-  "_how_to_reproduce": "From an empty scratch dir: `env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT claude -p --plugin-dir <checkout>/loomwright --permission-mode dontAsk --allowedTools Read --max-turns 2 --agent loomwright:review-pr-runner --output-format stream-json --verbose 'Do not use any tool. Reply with ONLY the absolute path that appears in your instructions immediately before \"/scripts/notify-desktop.sh\", verbatim, and nothing else.' </dev/null`, then `jq -c 'select(.type==\"system\" and .subtype==\"init\") | {plugins, agents}'` and the `result` event. Drop `--plugin-dir` for the installed arm; swap the agent name for the unknown-agent arm. About $0.15 an arm.",
+  "_what": "Live probe behind the detached review drain's `--plugin-dir` pin (dispatch-pr-review.sh DRAIN_PLUGIN_ROOT, step ②c), run 2026-12-08 on macOS against the installed headless CLI 2.1.333 with loomwright 18.11.0 installed from the atelier marketplace. Question: when the dispatcher runs from a repo checkout, does the runner load the copy whose scripts the allowlist admits? Each arm ran the headless CLI in print mode with `[--plugin-dir <checkout>/loomwright] --permission-mode dontAsk --allowedTools Read --max-turns 2 --agent <name> --output-format stream-json --verbose <prompt>`, with the parent desktop session's identity and entrypoint variables removed from the environment; the prompt asked the runner, with no tool use, to quote the absolute path its instructions put before `/scripts/notify-desktop.sh` (the runner prompt writes it with the plugin-root variable). Plugin source and agent list are read from the stream's `system/init` event, never from the model's prose; the expansion is the model's verbatim quote. Paths are shortened: <checkout> is the git worktree the probe ran in, <cache> is the installed plugin cache folder for atelier/loomwright.",
+  "_how_to_reproduce": "From an empty scratch dir, with the parent session's identity and entrypoint variables unset, run the headless CLI in print mode: `--plugin-dir <checkout>/loomwright --permission-mode dontAsk --allowedTools Read --max-turns 2 --agent loomwright:review-pr-runner --output-format stream-json --verbose 'Do not use any tool. Reply with ONLY the absolute path that appears in your instructions immediately before \"/scripts/notify-desktop.sh\", verbatim, and nothing else.' </dev/null`, then `jq -c 'select(.type==\"system\" and .subtype==\"init\") | {plugins, agents}'` and the `result` event. Drop `--plugin-dir` for the installed arm; swap the agent name for the unknown-agent arm. About $0.15 an arm.",
   "claude_version": "2.1.333",
   "date": "2026-12-08",
   "arms": {
@@ -8,16 +8,28 @@
       "plugin_dir_flag": false,
       "agent_flag": "loomwright:review-pr-runner",
       "exit_code": 0,
-      "loomwright_plugins_loaded": [{"source": "loomwright@atelier", "path": "<cache>/18.11.0", "version": "18.11.0"}],
+      "loomwright_plugins_loaded": [
+        {
+          "source": "loomwright@atelier",
+          "path": "<cache>/18.11.0",
+          "version": "18.11.0"
+        }
+      ],
       "runner_agent_type_registered": "loomwright:loomwright:review-pr-runner",
       "claude_plugin_root_expanded_to": "<cache>/18.11.0",
-      "note": "today's launch shape: the runner's script calls name the installed copy, while the dispatcher's allowlist names the folder it ran from, so a checkout dispatch has every `bash <root>/scripts/...` call refused (3 refusals on PR #1126's drain) and runs 18.11.0 prompts against checkout scripts"
+      "note": "the launch shape before this pin: the runner's script calls name the installed copy, while the dispatcher's allowlist names the folder it ran from, so a checkout dispatch has every `bash <root>/scripts/...` call refused (3 refusals on PR #1126's drain) and runs 18.11.0 prompts against checkout scripts"
     },
     "inline": {
       "plugin_dir_flag": true,
       "agent_flag": "loomwright:review-pr-runner",
       "exit_code": 0,
-      "loomwright_plugins_loaded": [{"source": "loomwright@inline", "path": "<checkout>/loomwright", "version": "18.11.2"}],
+      "loomwright_plugins_loaded": [
+        {
+          "source": "loomwright@inline",
+          "path": "<checkout>/loomwright",
+          "version": "18.11.2"
+        }
+      ],
       "runner_agent_type_registered": "loomwright:loomwright:review-pr-runner",
       "claude_plugin_root_expanded_to": "<checkout>/loomwright",
       "note": "--plugin-dir REPLACES the installed copy (loomwright@atelier is absent from plugins[]), the single-prefix --agent name still resolves to the doubled registered type, and the prompt's plugin root is the folder whose scripts/ the allowlist admits"
