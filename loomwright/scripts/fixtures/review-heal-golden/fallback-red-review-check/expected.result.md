@@ -21,6 +21,7 @@ REVIEW_HEAL_RESULT:
   findings_validated: 0
   findings_dismissed: 0
   checks_waited: [ci, claude-review]
+  checks_ignored: [claude-review]
   termination_reason: converged
   claim: skipped_out_of_scope
   severity_floor: HIGH

@@ -21,6 +21,7 @@ REVIEW_HEAL_RESULT:
   findings_validated: 0
   findings_dismissed: 1
   checks_waited: ["Unit Tests", claude-review]
+  checks_ignored: ["Vercel – widgets"]
   termination_reason: converged
   claim: skipped_out_of_scope
   severity_floor: HIGH

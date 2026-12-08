@@ -56,6 +56,14 @@ r="$(bash "$H" sidecar-check "$SD/rh-claim-v1.md")"
 { printf '%s\n' "$RH_GOOD"; printf '%s\n' '- claim: held' '- claim_holder: loomwright@host/x'; } > "$SD/rh-claim-unknown.md"
 r="$(bash "$H" sidecar-check "$SD/rh-claim-unknown.md")"
 case "$r" in "fail $SD/rh-claim-unknown.md: "*"non-schema key claim_holder") ok "beside claim, an unknown key (claim_holder) still fails" ;; *) no "claim_holder: $r" ;; esac
+# ready-means-every-check-green: `checks_ignored` (the owner's ignore_checks names the drain did not judge) is a
+# schema key, so a sidecar carrying it passes; a near-miss key still fails
+{ printf '%s\n' "$RH_GOOD"; printf '%s\n' '- checks_ignored: ["Vercel – widgets", claude-review]'; } > "$SD/rh-ignored.md"
+r="$(bash "$H" sidecar-check "$SD/rh-ignored.md")"
+[ "$r" = "ok $SD/rh-ignored.md" ] && ok "a v2 sidecar carrying checks_ignored passes sidecar-check" || no "rh-ignored: $r"
+{ printf '%s\n' "$RH_GOOD"; printf '%s\n' '- checks_ignore: [claude-review]'; } > "$SD/rh-ignore-typo.md"
+r="$(bash "$H" sidecar-check "$SD/rh-ignore-typo.md")"
+case "$r" in "fail $SD/rh-ignore-typo.md: "*"non-schema key checks_ignore") ok "a near-miss checks_ignore key still fails" ;; *) no "checks_ignore: $r" ;; esac
 r="$(bash "$H" sidecar-check "$SD/absent.md")"; rc=$?
 [ "$r" = "fail $SD/absent.md: file not found" ] && [ "$rc" -eq 0 ] && ok "missing file ⇒ fail line, exit 0" || no "absent: $r rc=$rc"
 

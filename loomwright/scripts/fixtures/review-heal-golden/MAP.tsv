@@ -20,9 +20,9 @@ fallback-ambiguous-output	no_review_lens_posted_ambiguous	a review-producing out
 unknown-channel-escalated	channel_unknown	an errored issue-comment read ⇒ ESCALATED before the fallback trigger
 fix-floor-invalid-escalated	fix_floor_invalid	a refused --fix-floor ⇒ the comment and ESCALATED before any fix
 fallback-once-per-run	fallback_review_ran	the fallback spawns in round 1 and never again in the same drain run
-fallback-red-review-check	no_review_lens_posted_red_check	a red, non-required review-producing check whose output is empty (only a runner annotation) ⇒ the fallback still spawns
+fallback-red-review-check	no_review_lens_posted_red_check	a red, non-required review-producing check (owner-exempt via ignore_checks) whose output is empty (only a runner annotation) ⇒ the fallback still spawns
 clean-review-not-dismissed	clean_verdict	a bot review that raises no issue validated clean: own marker, findings_clean, no dismissed key, READY converged, no fallback
-named-required-ready	named_required	protection unreadable (paid-plan 403) + config required_checks [Unit Tests] ⇒ required_mode named: a red deployment status outside the set never blocks, READY converged
+named-required-ready	named_required	protection unreadable (paid-plan 403) + config required_checks [Unit Tests] ⇒ required_mode named: a red deployment status outside the set, exempt via ignore_checks ⇒ READY converged, checks_ignored
 claimed-escalated	claimed	another holder's live claim ⇒ ESCALATED claimed at start, no round, no comment, no release
 claim-unreadable-escalated	claim_unreadable	take unreadable (exit 12) ⇒ ESCALATED claim_unreadable, never READY, nothing released
 claim-holder-not-in-session	claim_holder_not_in_session	session-check mismatch ⇒ ESCALATED before any claim read or write, the message names the fix

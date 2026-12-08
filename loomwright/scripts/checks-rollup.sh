@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# checks-rollup.sh — sourced library (and a small CLI). The ONE judgement of a PR's WHOLE check rollup and
+# the ONE reader of the owner's `ignore_checks` exceptions, for every reader that decides READY on it: the
+# drain (review-heal-next-step.sh), wait-for-checks.sh (--all-checks), the --auto-merge gate's condition 5
+# (automate-helpers.sh gate-eval) and the /automate GATE step's READY-park re-read (automate-next-step.sh,
+# through the CLI form). READY means no check at the head is failing or still running — required or not —
+# except a check the owner names in `.supervisor/config.json` `ignore_checks`. Restating the state table or
+# the ignore rule in a caller lets it drift, so a caller sources this file instead.
+#
+# checks_rollup_ignore_list <jq_bin> <root> — prints the `ignore_checks` array of <root>/.supervisor/config.json
+#   as compact JSON (de-duplicated, first occurrence kept) and returns 0. A missing or non-JSON file, or no
+#   key, prints `[]` (nothing ignored) and returns 0. A MALFORMED key (not an array of check names — strings
+#   with a non-space character and no control character) prints `[]` — nothing is ignored, fail toward
+#   judging, never toward ignoring — writes the advisory line $CHECKS_ROLLUP_IGNORE_MALFORMED to stderr and
+#   returns 1, so a caller can carry that line wherever it reports advisories.
+#
+# checks_rollup_judge <jq_bin> <rollup_json> <ignore_json> [<never_ignore_json>] — judges every entry of a
+#   `gh pr view --json statusCheckRollup` array (CheckRun {name,status,conclusion} and StatusContext
+#   {context,state} alike) and prints ONE compact JSON object:
+#     {"verdict":"green|red|pending|unreadable","red":[{"name":…,"detailsUrl":…}],"pending":[names],
+#      "ignored":[names],"judged":[names]}
+#   Per entry: pending = a status other than COMPLETED (QUEUED, IN_PROGRESS, WAITING, …), a PENDING/EXPECTED
+#   state, or no status/state/conclusion at all; green = every set conclusion/state field is a green value
+#   (conclusion SUCCESS/NEUTRAL/SKIPPED, state SUCCESS) and one is set; anything else (FAILURE, TIMED_OUT,
+#   CANCELLED, ACTION_REQUIRED, ERROR, STARTUP_FAILURE, a COMPLETED run with no conclusion) is red. A name
+#   in <ignore_json> is skipped and listed in `ignored` — unless it is in <never_ignore_json> (a caller's
+#   REQUIRED set: an exception widens nothing and never narrows what is required). Names are de-duplicated
+#   in rollup order; one red entry makes its name red. An entry with no name is not judged. Verdict
+#   precedence: red > pending > green. A rollup or list that is not a JSON array (an unreadable read) prints
+#   verdict `unreadable` with empty lists. Return code = the verdict: 0 green, 1 red, 2 pending, 3 unreadable.
+#
+# checks_rollup_lines <jq_bin> — stdin: one judgement object. Prints its line form, the verdict LAST:
+#   `ignored: <name>` (each), `red: <name>` (each), `pending: <name>` (each), `verdict: <verdict>`.
+#
+# CLI: bash checks-rollup.sh head <pr_url> [--sha <sha>] [--root <dir>] — one
+#   `${LOOMWRIGHT_GH_BIN:-gh} pr view <pr> --json headRefOid,statusCheckRollup` read, judged with <dir>'s
+#   ignore_checks. Prints, in order: the malformed advisory line (only when the key is malformed), the
+#   checks_rollup_lines output, or for an unreadable read `reason: <why>` then `verdict: unreadable`. The
+#   verdict is ALWAYS the last line. Exit = the verdict's return code (0 green, 1 red, 2 pending,
+#   3 unreadable — a failed read, a rollup that is not an array, or a head other than --sha: never green);
+#   2 is also a usage error (nothing on stdout, a reason on stderr). bash 3.2 + BSD + jq.
+
+CHECKS_ROLLUP_IGNORE_MALFORMED='ignore_checks_malformed — .supervisor/config.json ignore_checks must be an array of non-empty check names; nothing ignored'
+
+checks_rollup_ignore_list() {
+  local v
+  v="$("$1" -c 'if type == "object" and has("ignore_checks") then .ignore_checks else empty end' \
+      "$2/.supervisor/config.json" 2>/dev/null)" || { printf '[]\n'; return 0; }
+  [ -n "$v" ] || { printf '[]\n'; return 0; }
+  v="$(printf '%s' "$v" | "$1" -ce 'if type == "array"
+      and all(.[]; type == "string" and test("\\S") and (explode | any(.[]; . < 32 or . == 127) | not))
+    then reduce .[] as $n ([]; if index($n) then . else . + [$n] end) else empty end' 2>/dev/null)"
+  if [ -z "$v" ]; then
+    printf '[]\n'
+    printf '%s\n' "$CHECKS_ROLLUP_IGNORE_MALFORMED" >&2
+    return 1
+  fi
+  printf '%s\n' "$v"
+}
+
+checks_rollup_judge() {
+  local out
+  out="$(printf '%s' "$2" | "$1" -c --argjson ig "$3" --argjson keep "${4:-[]}" '
+    def up($k): ((.[$k] // "") | if type == "string" then ascii_upcase else tostring end);
+    def state: up("status") as $st | up("state") as $sa | up("conclusion") as $co
+      | if ($st != "" and $st != "COMPLETED") or $sa == "PENDING" or $sa == "EXPECTED"
+           or ($st + $sa + $co) == "" then "pending"
+        elif ($co == "" or ($co | IN("SUCCESS", "NEUTRAL", "SKIPPED"))) and ($sa == "" or $sa == "SUCCESS")
+           and ($co + $sa) != "" then "green"
+        else "red" end;
+    def dedup: reduce .[] as $n ([]; if index($n) then . else . + [$n] end);
+    if type != "array" or ($ig | type) != "array" or ($keep | type) != "array" then error("not an array") else . end
+    | [.[] | select(type == "object") | {name: (.name // .context // "" | tostring),
+         detailsUrl: (.detailsUrl // .targetUrl // "" | tostring), s: state} | select(.name != "")] as $rows
+    | [$rows[] | select(.name as $n | ($ig | index($n)) != null and ($keep | index($n)) == null)] as $skip
+    | [$rows[] | select(.name as $n | $skip | map(.name) | index($n) | not)] as $j
+    | ([$j[] | select(.s == "red")] | reduce .[] as $r ([]; if map(.name) | index($r.name) then . else . + [{name: $r.name, detailsUrl: $r.detailsUrl}] end)) as $red
+    | ([$j[] | select(.s == "pending") | .name] | dedup | map(select(. as $n | $red | map(.name) | index($n) | not))) as $pend
+    | {verdict: (if ($red | length) > 0 then "red" elif ($pend | length) > 0 then "pending" else "green" end),
+       red: $red, pending: $pend, ignored: ([$skip[].name] | dedup), judged: ([$j[].name] | dedup)}' 2>/dev/null)"
+  [ -n "$out" ] || out='{"verdict":"unreadable","red":[],"pending":[],"ignored":[],"judged":[]}'
+  printf '%s\n' "$out"
+  case "$(printf '%s' "$out" | "$1" -r '.verdict' 2>/dev/null)" in
+    green) return 0 ;; red) return 1 ;; pending) return 2 ;; *) return 3 ;;
+  esac
+}
+
+checks_rollup_lines() {
+  # each list in its own parenthesised pipe: an unparenthesised `… as $n |` would scope over the rest, and an
+  # empty list would then print nothing at all — not even the verdict
+  "$1" -r '((.ignored // [])[] | "ignored: " + .),
+    ((.red // [])[] | "red: " + .name), ((.pending // [])[] | "pending: " + .),
+    "verdict: " + (.verdict // "unreadable")' 2>/dev/null || printf 'verdict: unreadable\n'
+}
+
+# ---- CLI ---------------------------------------------------------------------------------------------
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  set -u
+  cr_jq="${JQ:-jq}"
+  cr_die2() { printf 'checks-rollup: %s\n' "$1" >&2; exit 2; }
+  [ "${1:-}" = head ] || cr_die2 "usage: checks-rollup.sh head <pr_url> [--sha <sha>] [--root <dir>]"
+  shift
+  cr_pr=""; cr_sha=""; cr_root="."
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --sha) [ "$#" -ge 2 ] && [ -n "$2" ] || cr_die2 "--sha needs a value"; cr_sha="$2"; shift 2 ;;
+      --root) [ "$#" -ge 2 ] && [ -n "$2" ] || cr_die2 "--root needs a value"; cr_root="$2"; shift 2 ;;
+      -*) cr_die2 "unknown option '$1'" ;;
+      *) [ -z "$cr_pr" ] || cr_die2 "one PR URL only"; cr_pr="$1"; shift ;;
+    esac
+  done
+  [ -n "$cr_pr" ] || cr_die2 "usage: checks-rollup.sh head <pr_url> [--sha <sha>] [--root <dir>]"
+  command -v "$cr_jq" >/dev/null 2>&1 || { printf 'reason: jq not on PATH\nverdict: unreadable\n'; exit 3; }
+  cr_ig="$(checks_rollup_ignore_list "$cr_jq" "$cr_root" 2>/dev/null)" \
+    || printf '%s\n' "$CHECKS_ROLLUP_IGNORE_MALFORMED"
+  cr_view="$("${LOOMWRIGHT_GH_BIN:-gh}" pr view "$cr_pr" --json headRefOid,statusCheckRollup </dev/null 2>/dev/null)" \
+    || { printf 'reason: gh pr view failed\nverdict: unreadable\n'; exit 3; }
+  cr_head="$(printf '%s' "$cr_view" | "$cr_jq" -r '.headRefOid // empty' 2>/dev/null)"
+  if [ -n "$cr_sha" ] && [ "$cr_head" != "$cr_sha" ]; then
+    printf 'reason: sha_mismatch head=%s\nverdict: unreadable\n' "${cr_head:-unknown}"; exit 3
+  fi
+  cr_roll="$(printf '%s' "$cr_view" | "$cr_jq" -c '.statusCheckRollup | if type == "array" then . else error("no rollup") end' 2>/dev/null)" \
+    || { printf 'reason: statusCheckRollup unreadable\nverdict: unreadable\n'; exit 3; }
+  cr_j="$(checks_rollup_judge "$cr_jq" "$cr_roll" "$cr_ig")"; cr_rc=$?
+  printf '%s' "$cr_j" | checks_rollup_lines "$cr_jq"
+  exit "$cr_rc"
+fi

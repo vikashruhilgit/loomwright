@@ -25,6 +25,7 @@
 # USAGE
 #   wait-for-checks.sh <pr_url> --sha <sha> --bound <seconds> \
 #       [--interval <s>] [--required-only | --review-check-pattern <glob>] \
+#       [--all-checks [--ignore-checks <json array>]] \
 #       [--names] [--named-required <json array>] [--call-max <s> [--continue | --restart]]
 #
 #   <pr_url>       the PR being waited on (any bare positional argument).
@@ -47,6 +48,29 @@
 #                  §U2.5's scoped wait). Default when NEITHER flag is passed:
 #                  `*review*,claude*` (skills/review-heal/SKILL.md's own
 #                  documented default).
+#   --all-checks   OPT-IN. Widens the scope to the WHOLE rollup: every check
+#                  at the sha (plus the required contexts — an absent one is
+#                  pending), minus the --ignore-checks names (a required
+#                  context is never ignored). A non-required check is judged
+#                  by checks-rollup.sh's `checks_rollup_judge` (the one state
+#                  table): still running ⇒ not settled, red ⇒ red. `required=`
+#                  then reports that WHOLE scope's verdict: green only when
+#                  every non-ignored check is green, `red` when any is red. A
+#                  non-required pending check is named in `pending=` too, and
+#                  --names covers the whole scope. With no
+#                  --review-check-pattern the review-producing scope is empty
+#                  (the whole rollup is already the scope); with one, those
+#                  checks are still waited on to post, ignored or not.
+#                  --all-checks with --required-only is a usage error: exit 2
+#                  (the one non-zero exit), one `ELAPSED … pending=bad_usage`
+#                  line. A judgement this script cannot compute (the library
+#                  missing, an unreadable judgement) reads `required=unknown`.
+#                  WITHOUT the flag the output line is byte-unchanged.
+#   --ignore-checks <json array>
+#                  the owner's `ignore_checks` names (the caller reads them
+#                  with checks-rollup.sh `checks_rollup_ignore_list`), taken
+#                  only under --all-checks. A value that is not a JSON array
+#                  of strings is ignored (logged): nothing is ignored.
 #   --names        OPT-IN (automate-followups/31). Appends two trailing fields
 #                  to the ONE output line, covering the SAME scoped set
 #                  (required ∪ review-producing, or required only):
@@ -117,7 +141,8 @@
 #   - ALWAYS exits 0 — mirrors dispatch-pr-review.sh / send-webhook.sh's
 #     fire-and-forget convention. A malformed invocation or an unreadable `gh`
 #     read degrades to an ELAPSED-shaped line, never a non-zero exit the
-#     caller would have to special-case.
+#     caller would have to special-case. The one exception: --all-checks
+#     with --required-only exits 2 (still printing the bad_usage line).
 #   - Prints EXACTLY ONE final line to stdout:
 #       SETTLED sha=<sha> required=<green|red|unknown> review_producing=<settled|elapsed>
 #       ELAPSED sha=<sha> required=<green|red|pending|unknown> review_producing=<settled|elapsed> pending=<comma-list|none>
@@ -168,6 +193,10 @@ WFC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
 # The named required set's validation, shared with the drain (--named-required). A missing library refuses
 # every named set: the output with no flag.
 . "$WFC_DIR/required-checks-named.sh" 2>/dev/null || named_required_valid() { return 1; }
+# The whole-rollup judgement (--all-checks), shared with the drain and the merge gate. A missing library reads
+# every judgement as unreadable: required=unknown, fail CLOSED.
+. "$WFC_DIR/checks-rollup.sh" 2>/dev/null \
+  || checks_rollup_judge() { printf '{"verdict":"unreadable","red":[],"pending":[],"ignored":[],"judged":[]}\n'; return 3; }
 
 # ---- Parse args --------------------------------------------------------------
 PR_URL=""
@@ -183,6 +212,9 @@ CONTINUE=0
 RESTART=0
 NAMED_REQ=""
 HAVE_NAMED=0
+ALL_CHECKS=0
+IGNORE_JSON="[]"
+HAVE_IGNORE=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -200,6 +232,12 @@ while [ $# -gt 0 ]; do
       INTERVAL="${1#--interval=}"; shift ;;
     --required-only)
       REQUIRED_ONLY=1; shift ;;
+    --all-checks)
+      ALL_CHECKS=1; shift ;;
+    --ignore-checks)
+      IGNORE_JSON="${2:-}"; HAVE_IGNORE=1; shift; [ $# -gt 0 ] && shift ;;
+    --ignore-checks=*)
+      IGNORE_JSON="${1#--ignore-checks=}"; HAVE_IGNORE=1; shift ;;
     --names)
       NAMES=1; shift ;;
     --named-required)
@@ -227,9 +265,26 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# --all-checks widens the scope; --required-only narrows it: both at once is a contradiction, never guessed.
+if [ "$ALL_CHECKS" -eq 1 ] && [ "$REQUIRED_ONLY" -eq 1 ]; then
+  log "--all-checks and --required-only are mutually exclusive"
+  printf 'ELAPSED sha=%s required=pending review_producing=elapsed pending=bad_usage\n' "${SHA:-unknown}"
+  exit 2
+fi
+# --ignore-checks is taken under --all-checks only, and only as a JSON array of strings (else nothing is ignored).
+if [ "$HAVE_IGNORE" -eq 1 ]; then
+  if [ "$ALL_CHECKS" -eq 0 ]; then
+    log "--ignore-checks is taken with --all-checks only — ignored"
+    IGNORE_JSON="[]"
+  elif ! printf '%s' "$IGNORE_JSON" | "${JQ:-jq}" -e 'type == "array" and all(.[]; type == "string")' >/dev/null 2>&1; then
+    log "--ignore-checks is not a JSON array of check names — nothing ignored"
+    IGNORE_JSON="[]"
+  fi
+fi
+
 # Default scope (§U2.5): required ∪ *review*/claude* when neither
-# --required-only nor --review-check-pattern was passed.
-if [ "$REQUIRED_ONLY" -eq 0 ] && [ "$HAVE_PATTERN" -eq 0 ]; then
+# --required-only nor --review-check-pattern was passed (nor --all-checks: the whole rollup is its scope).
+if [ "$REQUIRED_ONLY" -eq 0 ] && [ "$HAVE_PATTERN" -eq 0 ] && [ "$ALL_CHECKS" -eq 0 ]; then
   REVIEW_PATTERN='*review*,claude*'
   HAVE_PATTERN=1
 fi
@@ -265,6 +320,8 @@ if [ -n "$CALL_MAX" ]; then
   [ "$CALL_MAX" -gt 570 ] && CALL_MAX=570   # stay under the host's 600 s foreground cap
   _scope="required"
   [ "$REQUIRED_ONLY" -eq 0 ] && _scope="review:$REVIEW_PATTERN"
+  # a different scope is a different wait: never resume a narrower wait's deadline (and the reverse)
+  [ "$ALL_CHECKS" -eq 1 ] && _scope="all:$REVIEW_PATTERN|ignore:$IGNORE_JSON"
   _key="$PR_URL|$SHA|$_scope"
   _h=""
   if command -v shasum >/dev/null 2>&1; then
@@ -449,29 +506,37 @@ fi
 names_pending=""
 names_red=""
 compute_names() {
-  local _n _st _sta _con _url _req _up_st _up_sta _up_con _rid _in _nrows _missing _g
+  local _n _st _sta _con _url _req _ig _up_st _up_sta _up_con _rid _in _nrows _missing _g
   names_pending=""
   names_red=""
-  _nrows="$(printf '%s' "$rollup" | "$JQ_BIN" -r --argjson req "$required_contexts_json" '
+  _nrows="$(printf '%s' "$rollup" | "$JQ_BIN" -r --argjson req "$required_contexts_json" --argjson ig "$IGNORE_JSON" '
     .[] | (.name // .context // "") as $n
     | [ $n, (.status // ""), (.state // ""), (.conclusion // ""),
         (.detailsUrl // .targetUrl // ""),
-        (if ($req | index($n)) != null then "1" else "0" end) ] | join("\u001f")
+        (if ($req | index($n)) != null then "1" else "0" end),
+        (if ($ig | index($n)) != null then "1" else "0" end) ] | join("\u001f")
   ' 2>/dev/null || true)"
   # \x1f, not a tab: IFS whitespace (tab) would COLLAPSE empty fields and shift columns.
-  while IFS=$'\x1f' read -r _n _st _sta _con _url _req; do
+  while IFS=$'\x1f' read -r _n _st _sta _con _url _req _ig; do
     [ -n "$_n" ] || continue
     _in=0
     [ "$_req" = "1" ] && _in=1
     if [ "$_in" -eq 0 ] && [ "$REQUIRED_ONLY" -eq 0 ] && review_pattern_match "$_n" "$REVIEW_PATTERN"; then
       _in=1
     fi
+    # --all-checks: every rollup check is in scope, bar an ignored one (a required context is never ignored)
+    if [ "$_in" -eq 0 ] && [ "$ALL_CHECKS" -eq 1 ] && [ "$_ig" != "1" ]; then
+      _in=1
+    fi
     [ "$_in" -eq 1 ] || continue
     _up_st="$(printf '%s' "$_st" | tr '[:lower:]' '[:upper:]')"
     _up_sta="$(printf '%s' "$_sta" | tr '[:lower:]' '[:upper:]')"
     _up_con="$(printf '%s' "$_con" | tr '[:lower:]' '[:upper:]')"
+    # (--all-checks adds checks-rollup.sh's wider pending rule — any status but COMPLETED, an EXPECTED state —
+    # so these names agree with the verdict that judge gives)
     if [ "$_up_st" = "QUEUED" ] || [ "$_up_st" = "IN_PROGRESS" ] || [ "$_up_sta" = "PENDING" ] \
-       || { [ -z "$_up_st$_up_sta$_up_con" ]; }; then
+       || { [ -z "$_up_st$_up_sta$_up_con" ]; } \
+       || { [ "$ALL_CHECKS" -eq 1 ] && { [ "$_up_sta" = "EXPECTED" ] || { [ -n "$_up_st" ] && [ "$_up_st" != "COMPLETED" ]; }; }; }; then
       names_pending="${names_pending:+$names_pending,}$_n"
       continue
     fi
@@ -540,6 +605,8 @@ while :; do
   required_green=1
   rp_settled=1        # vacuously settled when not tracked (--required-only)
   pending_names=""
+  all_unknown=0       # --all-checks: the whole-rollup judgement could not be computed ⇒ required=unknown
+  all_pending_names=""
 
   if [ "$live_sha" = "$SHA" ]; then
     # No required list can exist: this poll's rollup IS the required set.
@@ -586,6 +653,31 @@ EOF_STATS
       required_green=0
     fi
 
+    # --all-checks: every NON-required check at the sha joins the verdict, judged by checks-rollup.sh (the required
+    # contexts keep the stats above; they are the never-ignore set, so an exception never drops one). Still running
+    # ⇒ not settled (named in pending=); red ⇒ required=red; an unreadable judgement ⇒ required=unknown.
+    if [ "$ALL_CHECKS" -eq 1 ]; then
+      _all_j="$(checks_rollup_judge "$JQ_BIN" "$rollup" "$IGNORE_JSON" "$required_contexts_json")"
+      _all_rc=$?
+      if [ "$_all_rc" -eq 3 ]; then
+        all_unknown=1
+      else
+        _all_nr="$(printf '%s' "$_all_j" | "$JQ_BIN" -r --argjson req "$required_contexts_json" '
+          [(.pending // [])[] | select(. as $n | $req | index($n) | not)] as $p
+          | [(.red // [])[] | .name | select(. as $n | $req | index($n) | not)] as $r
+          | "\($p | length)\t\($r | length)\t\($p | join(","))"' 2>/dev/null || printf 'x\tx\t')"
+        IFS=$'\t' read -r _all_np _all_nrd _all_pnames <<EOF_ALL
+$_all_nr
+EOF_ALL
+        case "$_all_np$_all_nrd" in
+          *[!0-9]*|'') all_unknown=1 ;;
+          *)
+            [ "$_all_np" -gt 0 ] && { required_settled=0; all_pending_names="$_all_pnames"; }
+            [ "$_all_nrd" -gt 0 ] && required_green=0 ;;
+        esac
+      fi
+    fi
+
     # Review-producing scope (§U2.5) — bash-native glob match over the FULL
     # rollup (union with required is harmless: a required check that also
     # matches the pattern is already covered by the required stats above).
@@ -607,6 +699,14 @@ EOF_STATS
 $_rows_tsv
 EOF_ROWS
     fi
+    # --all-checks: the non-required checks still running join pending= (a name already listed is not repeated)
+    if [ -n "$all_pending_names" ]; then
+      _old_ifs="$IFS"; IFS=','; set -f   # noglob: a check name is never expanded against the cwd's files
+      for _c_name in $all_pending_names; do
+        case ",$pending_names," in *",$_c_name,"*) ;; *) pending_names="${pending_names:+$pending_names,}$_c_name" ;; esac
+      done
+      set +f; IFS="$_old_ifs"
+    fi
     [ "$NAMES" -eq 1 ] && compute_names
   else
     # Unknown/mismatched sha — never settled. Surface it plainly.
@@ -619,6 +719,7 @@ EOF_ROWS
     _req_field="red"
     [ "$required_green" -eq 1 ] && _req_field="green"
     [ "$protection_unknown" -eq 1 ] && _req_field="unknown"
+    [ "$all_unknown" -eq 1 ] && _req_field="unknown"
     [ -n "$STATE_FILE" ] && rm -f "$STATE_FILE" 2>/dev/null   # terminal ⇒ a later --continue fails closed
     printf 'SETTLED sha=%s required=%s review_producing=settled%s\n' "$SHA" "$_req_field" "$(names_suffix)"
     exit 0
@@ -637,6 +738,7 @@ EOF_ROWS
       [ "$required_green" -eq 1 ] && _req_field="green"
     fi
     [ "$protection_unknown" -eq 1 ] && _req_field="unknown"
+    [ "$all_unknown" -eq 1 ] && _req_field="unknown"
     _rp_field="elapsed"
     [ "$rp_settled" -eq 1 ] && _rp_field="settled"
     [ -n "$pending_names" ] || pending_names="none"
