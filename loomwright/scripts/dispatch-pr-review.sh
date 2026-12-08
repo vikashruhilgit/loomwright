@@ -1048,9 +1048,11 @@ esac
 # invented here, never blanked). The DRY_RUN_DISPATCH line does not show the marker.
 ALLOWED_TOOLS_REAL="$(build_allowed_tools "${HEAD_REF:-HEAD_REF}")"
 # Process registry (af/39e): proc-registry.sh, resolved ABSOLUTE like SALVAGE_BIN and
-# handed to the wrapper as its trailing positional ${16}; the wrapper registers ITSELF
+# handed to the wrapper as its positional ${16}; the wrapper registers ITSELF
 # (`$$`) and then its runner session (owner = the wrapper), both kind drain — the cap is
 # proc-registry.sh's, never a number here. proc-registry.sh's header is the contract.
+# The trailing positional ${17} (`_pdir`) is DRAIN_PLUGIN_ROOT, the runner's
+# `--plugin-dir` (the copy whose scripts ALLOWED_TOOLS_REAL admits; step ②c checked it).
 PROC_REGISTRY_BIN="$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)/proc-registry.sh"
 WRAPPER='
 _mg="$1"; _wt="$2"; _lock="$3"; _bin="$4"; _runner="$5"; _pr="$6"; _log="$7"; _salvage="$8"; _pmode="$9"; _atools="${10}"; _dtools="${11}"; _marker="${12}"; _notify="${13}"; _webhook="${14}"; _sid="${15}"; _reg="${16}"; _pdir="${17}"
