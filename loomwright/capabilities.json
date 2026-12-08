@@ -312,7 +312,7 @@
     },
     {
       "description": "Review code changes with LSP diagnostics, issue categorization, and pattern detection",
-      "effect": "local-write",
+      "effect": "outward",
       "effect_by": {},
       "exclusive": false,
       "flags": [
@@ -566,7 +566,6 @@
         "help": "read",
         "mysql-mcp": "read",
         "notifications": "read",
-        "observability": "local-write",
         "providers": "local-write",
         "rules": "local-write",
         "statusline": "local-write",

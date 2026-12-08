@@ -5,7 +5,7 @@ needs: [gh, git, jq]
 exclusive: false
 subcommands: [observability, memory, rules, statusline, base-branch, providers, telemetry, notifications, webhook, beads, mysql-mcp, help]
 flags: [--help, -h]
-effect_by: {observability: local-write, rules: local-write, statusline: local-write, base-branch: local-write, providers: local-write, telemetry: local-write, webhook: local-write, notifications: read, beads: read, mysql-mcp: read, help: read, --help: read, -h: read}
+effect_by: {rules: local-write, statusline: local-write, base-branch: local-write, providers: local-write, telemetry: local-write, webhook: local-write, notifications: read, beads: read, mysql-mcp: read, help: read, --help: read, -h: read}
 ---
 
 # Command: /setup

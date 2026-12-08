@@ -487,7 +487,7 @@ bash "$SUT" --check --out "$tmp/o-absent.json" 2>/dev/null; rc=$?
 if [ "$rc" -eq 1 ] && [ ! -e "$tmp/o-absent.json" ]; then ok "(O) --check --out of an absent FILE exits 1 and creates nothing"
 else no "(O) absent --out FILE: rc=$rc or the file was created"; fi
 
-# (CD) — command detail (effect / needs / exclusive / subcommands / flags / effect_by), on a fixture copy
+# (CD) — command detail (effect / needs / exclusive / subcommands / flags / effect_by), on a minimal root
 # carrying one synthetic probe command whose split part alone documents one of its flags.
 # BASE — the commit before the generator validated command detail. Its generator, read from git, must
 # ACCEPT every mutant below (so each refusal is the new check's, not an older one's). When BASE is not
@@ -499,9 +499,18 @@ if git -C "$REPO" cat-file -e "$BASE^{commit}" 2>/dev/null \
    && git -C "$REPO" show "$BASE:loomwright/scripts/build-capabilities.sh" > "$tmp/old-gen.sh" 2>/dev/null && [ -s "$tmp/old-gen.sh" ]; then
   old_gen="$tmp/old-gen.sh"
 else echo "note: base ${BASE:0:7} is not in this clone — the pre-change generator half of (CD) is skipped"; fi
-fixture_copy "$tmp/fc"
+# A MINIMAL root (one agent, one skill, one result schema, an empty hooks.json, the probe command and its
+# split part), not a fixture_copy of the whole plugin: (CD) runs the generator ~21 times, and the real
+# commands are already covered by (C) / (S) above.
+mkdir -p "$tmp/fc/.claude-plugin" "$tmp/fc/hooks" "$tmp/fc/agents" "$tmp/fc/commands" "$tmp/fc/skills/s" \
+         "$tmp/fc/docs/result-schemas" "$tmp/fc/docs/command-parts/zz-probe"
+cp "$PLUGIN/.claude-plugin/plugin.json" "$tmp/fc/.claude-plugin/plugin.json"
+printf '{"hooks": {}}\n' > "$tmp/fc/hooks/hooks.json"
+printf '# Index\n\n## FIX_RESULT\n\nSee [result-schemas/fix.md](result-schemas/fix.md).\n' > "$tmp/fc/docs/RESULT_SCHEMAS.md"
+printf '# FIX_RESULT\n\nschema_version: 1\n' > "$tmp/fc/docs/result-schemas/fix.md"
+printf -- '---\nname: a\ntools: Read, Bash\n---\nFIX_RESULT:\n' > "$tmp/fc/agents/a.md"
+printf -- '---\nname: s\n---\nbody\n' > "$tmp/fc/skills/s/SKILL.md"
 PROBE="$tmp/fc/commands/zz-probe.md"
-mkdir -p "$tmp/fc/docs/command-parts/zz-probe"
 printf -- '---\ndescription: probe\neffect: local-write\nneeds: [git, GH_TOKEN, git]\nexclusive: false\nsubcommands: [purge, list]\nflags: [--dry-run, --only-in-part]\neffect_by: {list: read, --dry-run: read}\n---\nUsage: /zz-probe list | purge [--dry-run]\n<!-- split:begin ../docs/command-parts/zz-probe/part.md -->\n<!-- split:end ../docs/command-parts/zz-probe/part.md -->\n' > "$tmp/probe.md"
 printf 'The --only-in-part flag is documented only in this split part.\n' > "$tmp/fc/docs/command-parts/zz-probe/part.md"
 cp "$tmp/probe.md" "$PROBE"

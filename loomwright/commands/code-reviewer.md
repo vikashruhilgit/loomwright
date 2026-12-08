@@ -1,6 +1,6 @@
 ---
 description: Review code changes with LSP diagnostics, issue categorization, and pattern detection
-effect: local-write
+effect: outward
 needs: [git]
 exclusive: false
 subcommands: []
