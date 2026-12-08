@@ -24,6 +24,8 @@
 #   9. launch-form contract: emitted command is headless `nohup claude -p --agent <runner> <url>`
 #      (regression guard — `claude --agent <runner> "<prompt>"` WITHOUT -p starts an
 #      interactive session that hangs when detached; --agent does NOT imply headless).
+#   9b. the runner loads the copy the allowlist admits: `--plugin-dir` is the folder above the
+#      dispatcher's scripts/ and every `Bash(bash <dir>/...)` rule sits under it (29 checks the real args).
 #  10. until-mergeable signal present BY DEFAULT (AC7): LOOMWRIGHT_UNTIL_MERGEABLE=1
 #      is exported into the dispatched invocation by default.
 #  11. --no-until-mergeable opt-out: the signal env var is NOT set (plain diff-only run).
@@ -87,6 +89,9 @@
 #      source or the kill switch ⇒ no fit, no gh pr view; unknown ⇒ the fail-open line and the dispatch. Mutation
 #      controls (a copy beside a deferring stub automate-budget.sh): the deferral directory flipped, the early
 #      exit deleted, the LOOMWRIGHT_RUN_ID guard deleted. Every other section runs with the kill switch on.
+#  53. step ②c: a real launch from a dispatcher copy whose parent has no loomwright manifest (none, or
+#      another plugin's) refuses PLUGIN_ROOT_UNRESOLVED with no marker, lock, worktree or claude run;
+#      control: a loomwright manifest launches with `--plugin-dir <that root>`.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 # MARKER-FREE ENV: a run started inside an /automate session inherits LOOMWRIGHT_RUN_ID / LOOMWRIGHT_UNATTENDED,
@@ -111,6 +116,17 @@ DISPATCH="$HERE/dispatch-pr-review.sh"
 PROC_REG_TMP="$(mktemp -d)"
 export LOOMWRIGHT_PROC_REGISTRY_DIR="$PROC_REG_TMP/procs"
 trap 'rm -rf "$PROC_REG_TMP"' EXIT
+# plugin_copy_dir — a fresh `<root>/scripts` folder whose `<root>` carries a loomwright
+# .claude-plugin/plugin.json, so a dispatcher copied into it passes step ②c (the real launch
+# refuses PLUGIN_ROOT_UNRESOLVED from any other folder). Lives under PROC_REG_TMP, so the
+# root left behind after a leg's own `rm -rf <scripts>` goes with the EXIT trap.
+plugin_copy_dir() {
+  local r; r="$(mktemp -d "$PROC_REG_TMP/plugin.XXXXXX")"
+  mkdir -p "$r/.claude-plugin" "$r/scripts"
+  printf '{\n  "name": "loomwright"\n}\n' > "$r/.claude-plugin/plugin.json"
+  printf '%s' "$r/scripts"
+}
+PLUGIN_ROOT="$(cd "$HERE/.." && pwd)"
 
 pass=0; fail=0
 ok() { echo "  ok: $1"; pass=$((pass+1)); }
@@ -507,6 +523,24 @@ if [ "$RUN_RC" -eq 0 ] \
 else
   no "launch-form wrong (missing -p / --agent <runner> / url, or a /review-pr slash present) (line='$LINE')"
 fi
+# 9b. the runner loads the SAME plugin copy whose scripts the allowlist admits: `--plugin-dir`
+# names the folder above the dispatcher's own scripts/, and every allowlisted script rule sits
+# under that root. Without it the runner loads the installed copy and its prompt's
+# `<plugin root>/scripts/...` calls name a folder the allowlist never admits.
+PD9="$(printf '%s' "$LINE" | perl -ne 'print $1 if /--plugin-dir (\S+) /')"
+AT9="$(printf '%s' "$LINE" | perl -ne 'print $1 if /--allowedTools (.*?) --disallowedTools /')"
+F9=""
+[ "$PD9" = "$PLUGIN_ROOT" ] || F9="$F9 plugin-dir:'$PD9'!='$PLUGIN_ROOT'"
+case "$AT9" in *"Bash(bash $PD9/scripts/review-heal-next-step.sh *)"*) ;; *) F9="$F9 allowlist-not-under-plugin-dir" ;; esac
+[ -n "$PD9" ] && [ "$(printf '%s' "$AT9" | grep -oE 'Bash\(bash /[^ ]+' | grep -vcF "Bash(bash $PD9/scripts/")" = 0 ] \
+  || F9="$F9 a-script-rule-outside-the-plugin-dir"
+# the evidence the shape rests on: under --plugin-dir the copy loads as <name>@inline, the runner
+# resolves, and its prompt's plugin root is the --plugin-dir folder (fixtures/drain-plugin-dir-probe.json)
+FX9="$HERE/fixtures/drain-plugin-dir-probe.json"
+[ "$(jq -r '[.arms.inline.exit_code, .arms.inline.loomwright_plugins_loaded[0].source, .arms.inline.claude_plugin_root_expanded_to, .arms.unknown_agent.exit_code] | map(tostring) | join(" ")' "$FX9" 2>/dev/null)" \
+  = "0 loomwright@inline <checkout>/loomwright 1" ] || F9="$F9 probe-fixture-missing-or-changed"
+if [ -z "$F9" ]; then ok "launch-form: --plugin-dir pins the runner to the copy whose scripts the allowlist admits ($PD9)"
+else no "launch-form plugin copy split:$F9 (line='$LINE')"; fi
 rm -rf "$WD"
 
 echo "== 10. until-mergeable signal present BY DEFAULT (AC7) =="
@@ -678,7 +712,7 @@ rm -rf "$(dirname "$FX_REPO")"
 echo "== 14b. (G2) run-root link is fail-safe: missing run-root.sh / refused mark => one named log line, dispatch proceeds =="
 # A copied scripts dir whose run-root.sh is absent, then one whose run-root.sh refuses `mark`.
 for RR_CASE in missing refused; do
-  RRD="$(mktemp -d)"
+  RRD="$(plugin_copy_dir)"
   for e in "$HERE"/*; do case "$(basename "$e")" in dispatch-pr-review.sh|run-root.sh) ;; *) ln -s "$e" "$RRD/$(basename "$e")" ;; esac; done
   cp "$DISPATCH" "$RRD/dispatch-pr-review.sh"
   if [ "$RR_CASE" = refused ]; then
@@ -1125,8 +1159,9 @@ if [ "$RC29" -eq 0 ] \
    && grep -qF -- 'Read,Grep,Glob,Task,Edit(./**),' < <(printf '%s' "$ARGS_LINE") \
    && ! grep -qF -- 'Write(' < <(printf '%s' "$ARGS_LINE") \
    && grep -q -- '--disallowedTools WebFetch,WebSearch' < <(printf '%s' "$ARGS_LINE") \
+   && grep -qF -- "-p --plugin-dir $PLUGIN_ROOT --permission-mode" < <(printf '%s' "$ARGS_LINE") \
    && grep -q -- '--agent loomwright:review-pr-runner' < <(printf '%s' "$ARGS_LINE"); then
-  ok "real-path binding: captured args= carries --permission-mode/--allowedTools/--disallowedTools (not just DRY_RUN_DISPATCH) (args='$ARGS_LINE')"
+  ok "real-path binding: captured args= carries --plugin-dir/--permission-mode/--allowedTools/--disallowedTools (not just DRY_RUN_DISPATCH) (args='$ARGS_LINE')"
 else
   no "real-path binding wrong — the REAL WRAPPER invocation must carry the pinned flags too (rc=$RC29 args='$ARGS_LINE')"
 fi
@@ -1536,7 +1571,7 @@ rm -rf "$(dirname "$FX_REPO")"
 # mutation control (AC16): a scripts/ dir whose dispatch-pr-review.sh lacks its ONE registration call line (the
 # `_dreg` helper's; gated: the line occurs once in the file, the copy non-empty, differing, bash -n) ⇒ the launch
 # still runs but registers nothing — neither the wrapper entry nor its runner session's
-MUTD45="$(mktemp -d)"
+MUTD45="$(plugin_copy_dir)"
 for e in "$HERE"/*; do [ "$(basename "$e")" = dispatch-pr-review.sh ] || ln -s "$e" "$MUTD45/$(basename "$e")"; done
 C45="$(grep -c '"$_reg" register' "$DISPATCH")"
 grep -v '"$_reg" register' "$DISPATCH" > "$MUTD45/dispatch-pr-review.sh"
@@ -1614,7 +1649,7 @@ dq_kill
 rm -rf "$(dirname "$FX_REPO")"
 # mutation control: WRAPPER without its TERM pass-on (`trap _fwd TERM INT HUP` deleted; gated: exactly one such
 # line, the copy non-empty, differing, bash -n) ⇒ the reap kills the wrapper alone and the runner is orphaned
-MUTD46="$(mktemp -d)"
+MUTD46="$(plugin_copy_dir)"
 for e in "$HERE"/*; do [ "$(basename "$e")" = dispatch-pr-review.sh ] || ln -s "$e" "$MUTD46/$(basename "$e")"; done
 C46="$(grep -c '^trap _fwd TERM INT HUP$' "$DISPATCH")"
 grep -v '^trap _fwd TERM INT HUP$' "$DISPATCH" > "$MUTD46/dispatch-pr-review.sh"
@@ -1639,7 +1674,7 @@ rm -rf "$MUTD46"
 # sleeps past the short grace; its mutation control is the same dir with a proc-registry.sh lacking the GRACE
 # WRAPPER row (gated: one line removed, non-empty, differing, bash -n) — the reproduced bug: KILLed mid-teardown,
 # the lock left behind and no .died.
-MUTD46B="$(mktemp -d)"
+MUTD46B="$(plugin_copy_dir)"
 for e in "$HERE"/*; do case "$(basename "$e")" in worktree-salvage.sh|dispatch-pr-review.sh|proc-registry.sh) ;; *) ln -s "$e" "$MUTD46B/$(basename "$e")" ;; esac; done
 cp "$DISPATCH" "$MUTD46B/dispatch-pr-review.sh"
 cp "$HERE/proc-registry.sh" "$MUTD46B/proc-registry.sh"
@@ -1724,7 +1759,7 @@ rm -rf "$(dirname "$FX_REPO")"
 # mutation control: the launcher's ONE registration call line deleted (the `_dreg` helper's, which the session
 # registration shares with the wrapper's; gated: one such line, the copy non-empty, differing, bash -n) ⇒ the runner
 # runs but no session entry
-MUTD47="$(mktemp -d)"
+MUTD47="$(plugin_copy_dir)"
 for e in "$HERE"/*; do [ "$(basename "$e")" = dispatch-pr-review.sh ] || ln -s "$e" "$MUTD47/$(basename "$e")"; done
 C47="$(grep -c '"$_reg" register' "$DISPATCH")"
 grep -v '"$_reg" register' "$DISPATCH" > "$MUTD47/dispatch-pr-review.sh"
@@ -1784,7 +1819,7 @@ CLEOF
   grep -qx ran "$FX_CLAUDE_LOG" 2>/dev/null && DP_RAN=1
   DP_DIED_RC="$(awk -F'\t' '$1 == "exit_code" { print $2 }' "$DP_MARKER.died" 2>/dev/null)"
 }
-MUTD48="$(mktemp -d)"
+MUTD48="$(plugin_copy_dir)"
 for e in "$HERE"/*; do case "$(basename "$e")" in proc-registry.sh) ;; *) ln -s "$e" "$MUTD48/$(basename "$e")" ;; esac; done
 drain_preterm_run "$MUTD48"
 if [ -n "$DP_WRAP" ] && [ "$DP_TD" -eq 0 ] && [ "$DP_RAN" = 0 ] && [ "$DP_CALLS" = 1 ] && [ "$DP_DIED_RC" = 143 ] \
@@ -1959,7 +1994,7 @@ else
 fi
 # mutation control: a dispatcher without the SessionStart pre-run (in a scratch copy of the
 # scripts dir, so its pre-arm still resolves) latches the drain on that same first call
-MUTD50="$(mktemp -d)"; mkdir -p "$MUTD50/scripts"
+MUTD50="$(dirname "$(plugin_copy_dir)")"   # <root>/scripts beside a loomwright manifest (step ②c)
 cp "$HERE"/*.sh "$MUTD50/scripts/"; cp -R "$HERE/adapters" "$MUTD50/scripts/"
 sed '/^( cd "\$WT_PATH" 2>\/dev\/null && env -u CLAUDE_ENV_FILE/d' "$DISPATCH" > "$MUTD50/scripts/dispatch-pr-review.sh"
 if cmp -s "$DISPATCH" "$MUTD50/scripts/dispatch-pr-review.sh"; then
@@ -2049,7 +2084,7 @@ fi
 # mutation controls = the brief's two Pin mutations rows for this file, each applied once to a copy (gated: the
 # literal occurs exactly once, the copy differs, bash -n)
 mk51_mutant() { # <from> <to> — echoes the mutant path, or nothing when it cannot be built
-  local m; m="$(mktemp -d)/dispatch-pr-review.sh"
+  local m; m="$(plugin_copy_dir)/dispatch-pr-review.sh"
   [ "$(grep -cF -- "$1" "$DISPATCH")" = 1 ] || { rm -rf "$(dirname "$m")"; return 0; }
   F51="$1" T51="$2" awk 'n == 0 && (i = index($0, ENVIRON["F51"])) { $0 = substr($0, 1, i - 1) ENVIRON["T51"] substr($0, i + length(ENVIRON["F51"])); n = 1 } { print }' "$DISPATCH" > "$m"
   if [ -s "$m" ] && ! cmp -s "$m" "$DISPATCH" && bash -n "$m" 2>/dev/null; then printf '%s' "$m"; else rm -rf "$(dirname "$m")"; fi
@@ -2169,7 +2204,7 @@ rm -rf "$B52_WD"
 # MUTATION CONTROLS — the brief's three Pin mutations rows for this file, each applied once to a copy that sits beside
 # a stub automate-budget.sh (logs each call; answers decision=defer), so the dispatcher's own step is what is tested
 b52_copy() { # <from literal|""> <to> — a dir holding the (mutated) dispatcher and the stub; echoes the dir
-  local d; d="$(mktemp -d)"
+  local d; d="$(plugin_copy_dir)"
   if [ -z "$1" ]; then cp "$DISPATCH" "$d/dispatch-pr-review.sh"
   else
     [ "$(grep -cF -- "$1" "$DISPATCH")" = 1 ] || { rm -rf "$d"; return 0; }
@@ -2228,6 +2263,41 @@ else
   rm -rf "$B52_WD" "$M52"
 fi
 rm -rf "$B52"
+
+echo "== 53. step ②c: a real launch from a folder that is not a loomwright plugin root refuses PLUGIN_ROOT_UNRESOLVED =="
+# --plugin-dir is what keeps the runner on the copy the allowlist admits; from a dispatcher whose
+# parent is no loomwright plugin root the runner would load the installed copy, so the real path
+# refuses before any marker, lock, worktree or claude run. Arms: no manifest; a manifest naming
+# another plugin; control: a loomwright manifest launches.
+for C53 in none other loomwright; do
+  R53="$(mktemp -d "$PROC_REG_TMP/root53.XXXXXX")"; mkdir -p "$R53/scripts"
+  for e in "$HERE"/*; do [ "$(basename "$e")" = dispatch-pr-review.sh ] || ln -s "$e" "$R53/scripts/$(basename "$e")"; done
+  cp "$DISPATCH" "$R53/scripts/dispatch-pr-review.sh"
+  case "$C53" in
+    other)      mkdir -p "$R53/.claude-plugin"; printf '{"name": "stackpack"}\n' > "$R53/.claude-plugin/plugin.json" ;;
+    loomwright) mkdir -p "$R53/.claude-plugin"; printf '{"name": "loomwright"}\n' > "$R53/.claude-plugin/plugin.json" ;;
+  esac
+  fresh_git_repo >/dev/null
+  E53="$( cd "$FX_REPO" && PATH="$FX_BIN:$PATH" HOME="$FX_REPO/.fakehome" LOOMWRIGHT_CLAUDE_BIN="$FX_BIN/stub-claude" \
+      bash "$R53/scripts/dispatch-pr-review.sh" "$PR" 2>&1 >/dev/null )"; RC53=$?
+  WT="$(expected_wt_path "$FX_REPO")"; H="$(pr_hash)"
+  [ "$C53" = loomwright ] && { wait_for_file_content "$FX_CLAUDE_LOG" "cwd=$WT" 15 || true; wait_for_teardown "$FX_REPO" "$WT" "$FX_REPO/.supervisor/review-dispatch/$H.lock" || true; }
+  M53=0; [ -f "$FX_REPO/.supervisor/review-dispatch/$H" ] && M53=1
+  L53=0; [ -e "$FX_REPO/.supervisor/review-dispatch/$H.lock" ] && L53=1
+  RAN53=0; grep -qF "cwd=$WT" "$FX_CLAUDE_LOG" 2>/dev/null && RAN53=1
+  REF53=0; grep -qF "PLUGIN_ROOT_UNRESOLVED" <<<"$E53" && REF53=1
+  if [ "$C53" = loomwright ]; then
+    if [ "$RC53" -eq 0 ] && [ "$REF53" -eq 0 ] && [ "$M53" -eq 1 ] && [ "$RAN53" -eq 1 ] \
+       && grep -F "cwd=$WT" "$FX_CLAUDE_LOG" | grep -qF -- "--plugin-dir $R53 "; then
+      ok "②c control: a loomwright manifest above scripts/ launches with --plugin-dir $R53"
+    else no "②c control (rc=$RC53 refused=$REF53 marker=$M53 ran=$RAN53 err='$E53')"; fi
+  else
+    if [ "$RC53" -eq 0 ] && [ "$REF53" -eq 1 ] && [ "$M53" -eq 0 ] && [ "$L53" -eq 0 ] && [ "$RAN53" -eq 0 ] && [ ! -d "$WT" ]; then
+      ok "②c $C53: PLUGIN_ROOT_UNRESOLVED, exit 0, no marker, no lock, no worktree, claude never ran"
+    else no "②c $C53 (rc=$RC53 refused=$REF53 marker=$M53 lock=$L53 ran=$RAN53 wt=$([ -d "$WT" ] && echo y || echo n) err='$E53')"; fi
+  fi
+  rm -rf "$(dirname "$FX_REPO")" "$R53"
+done
 
 echo
 echo "RESULT: $pass passed, $fail failed"
