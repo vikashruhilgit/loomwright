@@ -51,6 +51,7 @@ GWD="$WD/gharness"; mkdir -p "$GWD"
 cp "$H" "$GWD/automate-helpers.sh"
 cp "$HERE/resolve-base-branch.sh" "$GWD/resolve-base-branch.sh"   # cond 6's base: the REAL one resolver
 cp "$HERE/required-checks-rulesets.sh" "$HERE/protection-paid-plan.sh" "$GWD/"   # cond 4: the REAL ruleset reader
+cp "$HERE/checks-rollup.sh" "$GWD/"   # cond 5: the REAL whole-rollup judgement + ignore_checks reader
 cat > "$GWD/classify-risk.sh" <<'RISK'
 #!/usr/bin/env bash
 set -u

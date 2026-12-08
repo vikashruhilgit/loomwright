@@ -298,16 +298,16 @@ fi
 reset_live
 touch "$GH_STUB_DIR/protection-404"; printf '%s\n' "$RS_E2E" > "$GH_STUB_DIR/rulesets.json"
 gate "$(pass_ctx)"
-if [ "$RUN_OUT" = "PARK: checks_not_green" ] && [ "$(merges)" -eq 0 ]; then
-  ok "gate fail-closed: a ruleset-required check absent from the rollup ⇒ PARK: checks_not_green (its list feeds cond 5)"
+if [ "$RUN_OUT" = "PARK: checks_not_green — e2e" ] && [ "$(merges)" -eq 0 ]; then
+  ok "gate fail-closed: a ruleset-required check absent from the rollup ⇒ PARK: checks_not_green — e2e (its list feeds cond 5)"
 else
   no "gate ruleset required-check wrong (out='$RUN_OUT' merges=$(merges))"
 fi
 reset_live
 printf '%s\n' "$RS_E2E" > "$GH_STUB_DIR/rulesets.json"
 gate "$(pass_ctx)"
-if [ "$RUN_OUT" = "PARK: checks_not_green" ] && [ "$(merges)" -eq 0 ]; then
-  ok "gate fail-closed: classic [ci] ∪ ruleset [e2e] — e2e missing ⇒ PARK: checks_not_green (the union is required)"
+if [ "$RUN_OUT" = "PARK: checks_not_green — e2e" ] && [ "$(merges)" -eq 0 ]; then
+  ok "gate fail-closed: classic [ci] ∪ ruleset [e2e] — e2e missing ⇒ PARK: checks_not_green — e2e (the union is required)"
 else
   no "gate classic+ruleset union wrong (out='$RUN_OUT' merges=$(merges))"
 fi
@@ -416,8 +416,8 @@ reset_live
 # (now a FILE READ, never caller-asserted). ---
 printf '{"headRefOid":"%s","baseRefName":"main","statusCheckRollup":[{"name":"ci","conclusion":"FAILURE"}]}\n' "$E_PR_HEAD" > "$GH_STUB_DIR/pr-view.json"
 gate "$(pass_ctx)"
-if [ "$RUN_OUT" = "PARK: checks_not_green" ] && [ "$(merges)" -eq 0 ]; then
-  ok "gate fail-closed: required check 'ci' not green ⇒ PARK, no merge"
+if [ "$RUN_OUT" = "PARK: checks_not_green — ci" ] && [ "$(merges)" -eq 0 ]; then
+  ok "gate fail-closed: required check 'ci' not green ⇒ PARK: checks_not_green — ci, no merge"
 else
   no "gate checks-not-green wrong (out='$RUN_OUT' merges=$(merges))"
 fi
@@ -510,7 +510,7 @@ else
 fi
 git -C "$E_ROOT" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main >/dev/null 2>&1
 reset_live
-NORBB="$(mktemp -d)"; cp "$GWD/automate-helpers.sh" "$GWD/classify-risk.sh" "$GWD/rules-gate-verdict.sh" "$GWD/required-checks-rulesets.sh" "$GWD/protection-paid-plan.sh" "$NORBB/"
+NORBB="$(mktemp -d)"; cp "$GWD/automate-helpers.sh" "$GWD/classify-risk.sh" "$GWD/rules-gate-verdict.sh" "$GWD/required-checks-rulesets.sh" "$GWD/protection-paid-plan.sh" "$GWD/checks-rollup.sh" "$NORBB/"
 printf '%s' "$(pass_ctx)" > "$WD/ctx.json"; rm -f "$GH_STUB_DIR/merge.log"
 RUN_OUT="$( env PATH="$BIN:$PATH" GH_STUB_DIR="$GH_STUB_DIR" HOME="$WD/nohome" GIT_CEILING_DIRECTORIES="$WD" bash "$NORBB/automate-helpers.sh" gate-eval "$PR" "$WD/ctx.json" --root "$E_ROOT" 2>/dev/null )"
 if [ "$RUN_OUT" = "PARK: base_branch_unresolved" ] && [ "$(merges)" -eq 0 ]; then

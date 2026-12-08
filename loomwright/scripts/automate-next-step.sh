@@ -3361,7 +3361,55 @@ ns_gate() {
 # ================================================================================================
 # step: validation — af36-remainder/01's gate (FIRST step of a READY GATE pass)
 # ================================================================================================
+# ns_head_checks — the READY park's head re-read, run ONCE at the top of ns_after_validation before any of its
+# three routes (lane, --auto-merge → gate-eval, sequential awaiting_merge), so no READY park — gate-eval's
+# condition 1–4 parks included — stands on a head whose checks turned red after the drain. ONE
+# `checks-rollup.sh head` read of statusCheckRollup at the PR's live head, judged with the root's
+# `ignore_checks`. 0 = every non-ignored check green: the READY route goes on (ignored names and a malformed-key
+# advisory are kept for the park line). 1 = refused, the escalated park set: `check_red_after_ready <names>`
+# (cause check_red) / `check_pending_after_ready <names>` (cause check_pending) / an unreadable read
+# `head_checks_unreadable` (cause other) — fail CLOSED, a missing or unknown verdict line included. The first
+# named check is the escalation_check; the named reason rides on the park line (head_refusal).
+ns_hc_join() { # <line prefix> — stdin: checks-rollup lines; prints that prefix's values joined ", "
+  awk -v p="$1" 'index($0, p) == 1 { printf "%s%s", (n++ ? ", " : ""), substr($0, length(p) + 1) }'
+}
+ns_ignored_add() { # <name> — one `ignored: <name>` entry on the park line, never twice
+  local cur; cur="$(st checks_ignored)"
+  case "; $cur;" in *"; ignored: $1;"*) return 0 ;; esac
+  st_set checks_ignored "${cur:+$cur; }ignored: $1"
+}
+ns_ignored_fold() { # stdin: checks-rollup / gate-eval lines — keep their ignored names and malformed advisory
+  local l
+  while IFS= read -r l; do
+    case "$l" in
+      "ignored: "?*) ns_ignored_add "${l#ignored: }" ;;
+      "ignore_checks_malformed — "*) st_set checks_advisory "$l" ;;
+    esac
+  done
+}
+ns_head_checks() {
+  local out v red pend why reason cause first
+  out="$(bash "$HERE/checks-rollup.sh" head "$PR" --root "$ROOT" </dev/null 2>/dev/null)"
+  ns_ignored_fold <<<"$out"
+  v="$(printf '%s\n' "$out" | tail -n 1)"
+  red="$(printf '%s\n' "$out" | ns_hc_join 'red: ')"; pend="$(printf '%s\n' "$out" | ns_hc_join 'pending: ')"
+  case "$v" in
+    "verdict: green") return 0 ;;
+    "verdict: red") [ -n "$red" ] || red=unnamed; reason="check_red_after_ready $red"; cause=check_red; first="$(printf '%s\n' "$out" | sed -n 's/^red: //p' | head -n 1)" ;;
+    "verdict: pending") [ -n "$pend" ] || pend=unnamed; reason="check_pending_after_ready $pend"; cause=check_pending; first="$(printf '%s\n' "$out" | sed -n 's/^pending: //p' | head -n 1)" ;;
+    *) why="$(printf '%s\n' "$out" | ns_hc_join 'reason: ')"; reason="head_checks_unreadable${why:+ ($why)}"; cause=other; first="" ;;
+  esac
+  ns_lane && st_set lane true
+  st_set park_kind escalated; st_set order decide-first
+  st_set escalation_cause "$cause"; st_del escalation_check
+  [ -n "$first" ] && st_set escalation_check "$first"
+  [ -n "$(st ready_sha)" ] && st_set escalation_sha "$(st ready_sha)"
+  st_set head_refusal "$reason"
+  NEXT=dismissed
+  return 1
+}
 ns_after_validation() {
+  ns_head_checks || return 0
   if ns_lane; then
     local lp
     lp="$(bash "$H" lane-park --root "$ROOT" 2>/dev/null | tail -n 1)"
@@ -3454,10 +3502,11 @@ ns_gate_eval() {
   if ns_claim_on; then ch_on=1; export LOOMWRIGHT_CLAIM_HOLDER="$CLAIM_H"; fi
   gl="$(bash "$H" gate-eval "$PR" "$CTXF" --root "$ROOT" 2>"$errf")"; rc=$?
   if [ "$ch_on" = 1 ]; then if [ -n "$ch_had" ]; then export LOOMWRIGHT_CLAIM_HOLDER="$ch_prev"; else unset LOOMWRIGHT_CLAIM_HOLDER; fi; fi
-  rm -f "$errf"; gl="$(printf '%s\n' "$gl" | tail -n 1)"
+  # its `ignored: <name>` / malformed-advisory lines come BEFORE the verdict: folded into the park line, never parsed
+  rm -f "$errf"; ns_ignored_fold <<<"$gl"; gl="$(printf '%s\n' "$gl" | tail -n 1)"
   case "$gl" in
     MERGE)
-      ns_progress "$(ns_ts) gate-eval: MERGE" || return 1
+      ns_progress "$(ns_ts) gate-eval: MERGE$(st checks_ignored | sed 's/^./; &/')" || return 1
       ns_claim_finish MERGE   # merged: the plain release
       st_set gate_line MERGE; st_set order merge; NEXT=dismissed; return 0 ;;
     "PARK: "*) ;;
@@ -3960,6 +4009,12 @@ ns_park() {
          fi ;;
     esac
   fi
+  # the GATE head re-read's refusal reason, then every ignored check and a malformed-ignore_checks advisory —
+  # carried on the park line, never silently dropped
+  local hx
+  hx="$(st head_refusal)"; [ -n "$hx" ] && line="$line — $hx"
+  hx="$(st checks_ignored)"; [ -n "$hx" ] && line="$line; $hx"
+  hx="$(st checks_advisory)"; [ -n "$hx" ] && line="$line; $hx"
   ns_progress "$line" || return 1
   case "$kind" in
     escalated)

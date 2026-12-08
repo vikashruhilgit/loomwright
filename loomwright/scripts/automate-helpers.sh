@@ -470,10 +470,14 @@ _ge_protection_class() {
 #           `trust_unprotected` stays a ctx input (an operator flag, not an observable fact).
 #   cond 5  required-check greenness from the SAME protection payload's required-context list
 #           (review-heal/SKILL.md §U2's discovery recipe) cross-referenced against the combined
-#           call's `statusCheckRollup`. An EMPTY required list (404, paid-plan 403, reviews-only
-#           protection) is never vacuously green: the whole rollup is read, and any failing,
-#           pending or in-progress check ⇒ `checks_not_green` (PARK); every check success,
-#           neutral or skipped, or an empty rollup ⇒ holds. Rubric satisfaction is now a FILE READ: ctx's
+#           call's `statusCheckRollup` (a NAMED required context: success or neutral only), THEN
+#           the WHOLE rollup, judged by the sibling checks-rollup.sh (`checks_rollup_judge`):
+#           any failing, pending or in-progress check ⇒ `checks_not_green — <name>[, <name>…]`
+#           (PARK) whether or not protection lists it, an EMPTY required list (404, paid-plan
+#           403, reviews-only protection) included; every check success, neutral or skipped, or
+#           an empty rollup ⇒ holds. `.supervisor/config.json` `ignore_checks` names are skipped
+#           (never a required context) and printed as `ignored: <name>` lines before the verdict;
+#           a malformed key ignores nothing and prints its advisory line. Rubric satisfaction is now a FILE READ: ctx's
 #           `supervisor_result_path` is parsed for a `rubric_score: N/M` line by THIS gate (never
 #           asserted by a caller) — N==M ⇒ satisfied, absent line ⇒ "na" (not a blocker), unreadable
 #           file ⇒ PARK.
@@ -800,33 +804,49 @@ GEPARTS
   fi
 
   # Condition 5 — required checks green (discovery recipe: review-heal/SKILL.md §U2,
-  # here sourced from the SAME branch-protection payload cond 4 already fetched)
-  # AND rubric satisfied (na = not a blocker, now a FILE read — never caller-asserted).
-  # With NO required context (a 404, the paid-plan 403, or reviews-only protection)
-  # the whole rollup is read instead: every check must have concluded success,
-  # neutral or skipped (a StatusContext: state success); a failing, pending or
-  # in-progress check parks; an empty rollup holds.
+  # here sourced from the SAME branch-protection payload cond 4 already fetched),
+  # THEN every check in the rollup green, AND rubric satisfied (na = not a blocker,
+  # now a FILE read — never caller-asserted).
   # A NAMED required context keeps the stricter bar: success or neutral only (a
-  # StatusContext: state success), so a skipped required check parks
-  # checks_not_green (fail closed); loosening it is a gate-behaviour change.
-  local checks_green
-  checks_green="$(printf '%s' "$rollup_json" | "$JQ" -r --argjson req "$required_contexts_json" '
+  # StatusContext: state success), so a skipped required check — or one absent from
+  # the rollup — parks checks_not_green (fail closed); loosening it is a
+  # gate-behaviour change.
+  # The whole-rollup test runs after it, never instead of it: the SAME rollup cond 2
+  # read (no second `gh pr view`) is judged by checks-rollup.sh's checks_rollup_judge
+  # — a failing, pending or in-progress check parks whether or not protection lists
+  # it; success / neutral / skipped (a StatusContext: state success), or an empty
+  # rollup, holds. A check the owner names in .supervisor/config.json
+  # `ignore_checks` is skipped and printed as an `ignored: <name>` line before the
+  # verdict — never a required context. A malformed `ignore_checks` ignores nothing
+  # and prints its advisory line. Each park names its checks:
+  # `PARK: checks_not_green — <name>[, <name>…]`; a missing library or an
+  # unreadable judgement parks bare `PARK: checks_not_green`.
+  local req_bad
+  req_bad="$(printf '%s' "$rollup_json" | "$JQ" -r --argjson req "$required_contexts_json" '
     . as $rollup
-    | if ($req | length) == 0 then
-        all($rollup[]; ( ((.conclusion // "") | ascii_downcase) as $c
-                         | ((.state // "") | ascii_downcase) as $s
-                         | ($c == "success" or $c == "neutral" or $c == "skipped" or $s == "success") ))
-      else
-      ( all($req[]; . as $name
+    | [ $req[] | select(. as $name
           | ( $rollup | map(select((.name // .context // "") == $name))
               | any( ( ((.conclusion // "") | ascii_downcase) as $c
                        | ((.state // "") | ascii_downcase) as $s
                        | ($c == "success" or $c == "neutral" or $s == "success") ) ) )
-        ) )
-      end
-  ' 2>/dev/null)"
-  if [ "$checks_green" != "true" ]; then
-    echo "PARK: checks_not_green"; return 0
+          | not) ]
+    | if length == 0 then "__GREEN__" else join(", ") end
+  ' 2>/dev/null)" || req_bad=""
+  if [ "$req_bad" != "__GREEN__" ]; then
+    echo "PARK: checks_not_green${req_bad:+ — $req_bad}"; return 0
+  fi
+  if ! command -v checks_rollup_judge >/dev/null 2>&1; then
+    . "$(dirname "$0")/checks-rollup.sh" 2>/dev/null \
+      || { echo "PARK: checks_not_green"; return 0; }
+  fi
+  local ignore_json judged_json judged_rc=0 not_green
+  ignore_json="$(checks_rollup_ignore_list "$JQ" "$root" 2>/dev/null)" \
+    || printf '%s\n' "$CHECKS_ROLLUP_IGNORE_MALFORMED"
+  judged_json="$(checks_rollup_judge "$JQ" "$rollup_json" "${ignore_json:-[]}" "$required_contexts_json")" || judged_rc=$?
+  printf '%s' "$judged_json" | "$JQ" -r '(.ignored // [])[] | "ignored: " + .' 2>/dev/null || true
+  if [ "$judged_rc" -ne 0 ]; then
+    not_green="$(printf '%s' "$judged_json" | "$JQ" -r '[(.red // [])[].name] + (.pending // []) | join(", ")' 2>/dev/null)" || not_green=""
+    echo "PARK: checks_not_green${not_green:+ — $not_green}"; return 0
   fi
 
   local srp; srp="$(J '.supervisor_result_path')"

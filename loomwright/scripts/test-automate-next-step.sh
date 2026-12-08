@@ -342,6 +342,10 @@ if [ -n "${GOLDEN_GH_TABLE:-}" ] && [ -f "$GOLDEN_GH_TABLE" ]; then
     case "$all" in $pat) [ -n "$out" ] && printf "%s\n" "$out"; exit "$rc" ;; esac
   done < "$GOLDEN_GH_TABLE"
 fi
+# the GATE READY park head re-read (checks-rollup.sh head) of a case whose table states no head rollup reads
+# GREEN (every golden recorded a green head at its park); a case states a red / pending / unreadable head with
+# its own row, matched first above (02-branches.sh B16)
+case "$all" in "pr view "*" --json headRefOid,statusCheckRollup") printf "%s\n" "{\"statusCheckRollup\":[]}"; exit 0 ;; esac
 echo "gh-stub: unmatched: $all" >&2
 exit 1
 '

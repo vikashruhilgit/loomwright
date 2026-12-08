@@ -8,26 +8,27 @@ e6_rollup() { printf '{"headRefOid":"%s","baseRefName":"main","statusCheckRollup
 E6_RED='[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"CheckRun","name":"claude-review","status":"COMPLETED","conclusion":"FAILURE"}]'
 printf '%s\n' "$E_PAID_403" > "$GH_STUB_DIR/protection-error"; e6_rollup "$E6_RED"
 gate "$(pass_ctx | jq '.trust_unprotected=true')"
-if [ "$RUN_OUT" = "PARK: checks_not_green" ] && [ "$(merges)" -eq 0 ]; then
-  ok "gate fail-closed: paid-plan 403 (no required list) + --trust-unprotected + one FAILURE in the rollup ⇒ PARK: checks_not_green, no merge"
+if [ "$RUN_OUT" = "PARK: checks_not_green — claude-review" ] && [ "$(merges)" -eq 0 ]; then
+  ok "gate fail-closed: paid-plan 403 (no required list) + --trust-unprotected + one FAILURE in the rollup ⇒ PARK: checks_not_green — claude-review, no merge"
 else
   no "gate paid-plan-403 empty-required + failing check FAILED OPEN (out='$RUN_OUT' merges=$(merges))"
 fi
 reset_live
 touch "$GH_STUB_DIR/protection-404"; e6_rollup "$E6_RED"
 gate "$(pass_ctx | jq '.trust_unprotected=true')"
-if [ "$RUN_OUT" = "PARK: checks_not_green" ] && [ "$(merges)" -eq 0 ]; then
-  ok "gate fail-closed: 404 (no required list) + --trust-unprotected + one FAILURE in the rollup ⇒ PARK: checks_not_green, no merge"
+if [ "$RUN_OUT" = "PARK: checks_not_green — claude-review" ] && [ "$(merges)" -eq 0 ]; then
+  ok "gate fail-closed: 404 (no required list) + --trust-unprotected + one FAILURE in the rollup ⇒ PARK: checks_not_green — claude-review, no merge"
 else
   no "gate 404 empty-required + failing check FAILED OPEN (out='$RUN_OUT' merges=$(merges))"
 fi
 reset_live
-for E6_PEND in '[{"__typename":"CheckRun","name":"ci","status":"IN_PROGRESS","conclusion":""}]' \
-               '[{"__typename":"StatusContext","context":"ci/legacy","state":"PENDING"}]'; do
+for E6_P in 'ci|[{"__typename":"CheckRun","name":"ci","status":"IN_PROGRESS","conclusion":""}]' \
+            'ci/legacy|[{"__typename":"StatusContext","context":"ci/legacy","state":"PENDING"}]'; do
+  E6_NAME="${E6_P%%|*}"; E6_PEND="${E6_P#*|}"
   printf '%s\n' "$E_PAID_403" > "$GH_STUB_DIR/protection-error"; e6_rollup "$E6_PEND"
   gate "$(pass_ctx | jq '.trust_unprotected=true')"
-  if [ "$RUN_OUT" = "PARK: checks_not_green" ] && [ "$(merges)" -eq 0 ]; then
-    ok "gate fail-closed: no required list + a check not finished ($E6_PEND) ⇒ PARK: checks_not_green, no merge"
+  if [ "$RUN_OUT" = "PARK: checks_not_green — $E6_NAME" ] && [ "$(merges)" -eq 0 ]; then
+    ok "gate fail-closed: no required list + a check not finished ($E6_PEND) ⇒ PARK: checks_not_green — $E6_NAME, no merge"
   else
     no "gate empty-required + unfinished check FAILED OPEN ($E6_PEND; out='$RUN_OUT' merges=$(merges))"
   fi
@@ -52,11 +53,69 @@ fi
 reset_live
 printf '{"required_pull_request_reviews":{"required_approving_review_count":1}}\n' > "$GH_STUB_DIR/protection.json"; e6_rollup "$E6_RED"
 gate "$(pass_ctx)"
-if [ "$RUN_OUT" = "PARK: checks_not_green" ] && [ "$(merges)" -eq 0 ]; then
-  ok "gate fail-closed: reviews-only protection (no required status checks) + one FAILURE in the rollup ⇒ PARK: checks_not_green, no merge"
+if [ "$RUN_OUT" = "PARK: checks_not_green — claude-review" ] && [ "$(merges)" -eq 0 ]; then
+  ok "gate fail-closed: reviews-only protection (no required status checks) + one FAILURE in the rollup ⇒ PARK: checks_not_green — claude-review, no merge"
 else
   no "gate reviews-only + failing check FAILED OPEN (out='$RUN_OUT' merges=$(merges))"
 fi
+reset_live
+
+# --- Condition 5 judges the WHOLE rollup on a PROTECTED branch too: the required `ci` is
+# green, and a check protection does not list (an e2e suite, a deploy) that is red or
+# still running parks checks_not_green naming it. `ignore_checks` in the --root's
+# .supervisor/config.json skips a check and prints `ignored: <name>` before the verdict;
+# a malformed key ignores nothing and prints its advisory line. ---
+E6_CFG="$E_ROOT/.supervisor/config.json"
+E6_NR_RED='[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"CheckRun","name":"e2e","status":"COMPLETED","conclusion":"FAILURE"},{"__typename":"StatusContext","context":"deploy","state":"ERROR"}]'
+e6_rollup "$E6_NR_RED"
+gate "$(pass_ctx)"
+if [ "$RUN_OUT" = "PARK: checks_not_green — e2e, deploy" ] && [ "$(merges)" -eq 0 ]; then
+  ok "gate fail-closed: protected branch, required ci green + non-required e2e FAILURE / deploy ERROR ⇒ PARK: checks_not_green — e2e, deploy, no merge"
+else
+  no "gate protected + red non-required check FAILED OPEN or unnamed (out='$RUN_OUT' merges=$(merges))"
+fi
+reset_live
+e6_rollup '[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"CheckRun","name":"slow-e2e","status":"IN_PROGRESS","conclusion":""}]'
+gate "$(pass_ctx)"
+if [ "$RUN_OUT" = "PARK: checks_not_green — slow-e2e" ] && [ "$(merges)" -eq 0 ]; then
+  ok "gate fail-closed: protected branch, required ci green + non-required slow-e2e IN_PROGRESS ⇒ PARK: checks_not_green — slow-e2e, no merge"
+else
+  no "gate protected + pending non-required check FAILED OPEN (out='$RUN_OUT' merges=$(merges))"
+fi
+reset_live
+printf '{"ignore_checks":["e2e","deploy"]}\n' > "$E6_CFG"; e6_rollup "$E6_NR_RED"
+gate "$(pass_ctx)"
+if [ "$RUN_OUT" = "$(printf 'ignored: e2e\nignored: deploy\nMERGE')" ] && [ "$(merges)" -eq 1 ]; then
+  ok "gate: ignore_checks [e2e, deploy] ⇒ both skipped, printed as 'ignored: <name>' lines before the one verdict line ⇒ MERGE"
+else
+  no "gate ignore_checks not honoured or not printed (out='$RUN_OUT' merges=$(merges))"
+fi
+reset_live
+printf '{"ignore_checks":["e2e"]}\n' > "$E6_CFG"; e6_rollup "$E6_NR_RED"
+gate "$(pass_ctx)"
+if [ "$RUN_OUT" = "$(printf 'ignored: e2e\nPARK: checks_not_green — deploy')" ] && [ "$(merges)" -eq 0 ]; then
+  ok "gate fail-closed: ignore_checks [e2e] skips e2e only ⇒ 'ignored: e2e' then PARK: checks_not_green — deploy, no merge"
+else
+  no "gate partial ignore_checks wrong (out='$RUN_OUT' merges=$(merges))"
+fi
+reset_live
+printf '{"ignore_checks":["ci"]}\n' > "$E6_CFG"
+e6_rollup '[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"FAILURE"}]'
+gate "$(pass_ctx)"
+if [ "$RUN_OUT" = "PARK: checks_not_green — ci" ] && [ "$(merges)" -eq 0 ]; then
+  ok "gate fail-closed: ignore_checks naming the REQUIRED ci never narrows what is required ⇒ PARK: checks_not_green — ci, no merge"
+else
+  no "gate ignore_checks narrowed a required check (out='$RUN_OUT' merges=$(merges))"
+fi
+reset_live
+printf '{"ignore_checks":"e2e"}\n' > "$E6_CFG"; e6_rollup "$E6_NR_RED"
+gate "$(pass_ctx)"
+if [ "$RUN_OUT" = "$(printf 'ignore_checks_malformed — .supervisor/config.json ignore_checks must be an array of non-empty check names; nothing ignored\nPARK: checks_not_green — e2e, deploy')" ] && [ "$(merges)" -eq 0 ]; then
+  ok "gate fail-closed: malformed ignore_checks (a string) ⇒ the advisory line, nothing ignored ⇒ PARK: checks_not_green — e2e, deploy, no merge"
+else
+  no "gate malformed ignore_checks wrong (out='$RUN_OUT' merges=$(merges))"
+fi
+rm -f "$E6_CFG"
 reset_live
 
 # --- TOCTOU: a push lands AFTER every condition read the head but BEFORE the
@@ -98,7 +157,7 @@ sed 's/^\(  if \[ -r "\$risk_bin" \]; then\)$/  if false \&\& [ -r "$risk_bin" ]
 if [ -s "$MUT/automate-helpers.sh" ] && ! cmp -s "$GWD/automate-helpers.sh" "$MUT/automate-helpers.sh" && bash -n "$MUT/automate-helpers.sh" 2>/dev/null \
    && grep -q 'if false && \[ -r "\$risk_bin" \]; then' "$MUT/automate-helpers.sh"; then
   cp "$GWD/classify-risk.sh" "$MUT/classify-risk.sh"
-  cp "$GWD/rules-gate-verdict.sh" "$GWD/resolve-base-branch.sh" "$GWD/required-checks-rulesets.sh" "$GWD/protection-paid-plan.sh" "$MUT/"
+  cp "$GWD/rules-gate-verdict.sh" "$GWD/resolve-base-branch.sh" "$GWD/required-checks-rulesets.sh" "$GWD/protection-paid-plan.sh" "$GWD/checks-rollup.sh" "$MUT/"
   # Instrument the stub classify-risk.sh to prove (positively) whether it was called.
   printf '#!/usr/bin/env bash\necho called >> "%s/classify-risk-called.log"\necho '"'"'{"high_risk": false, "reasons": [], "source": "classify-risk.sh"}'"'"'\n' "$WD" > "$MUT/classify-risk.sh"
   chmod +x "$MUT/classify-risk.sh"
@@ -118,7 +177,7 @@ if [ -s "$MUT/automate-helpers.sh" ] && ! cmp -s "$GWD/automate-helpers.sh" "$MU
   CTRL="$(mktemp -d)"
   cp "$GWD/automate-helpers.sh" "$CTRL/automate-helpers.sh"
   cp "$MUT/classify-risk.sh" "$CTRL/classify-risk.sh"
-  cp "$GWD/rules-gate-verdict.sh" "$GWD/resolve-base-branch.sh" "$GWD/required-checks-rulesets.sh" "$GWD/protection-paid-plan.sh" "$CTRL/"
+  cp "$GWD/rules-gate-verdict.sh" "$GWD/resolve-base-branch.sh" "$GWD/required-checks-rulesets.sh" "$GWD/protection-paid-plan.sh" "$GWD/checks-rollup.sh" "$CTRL/"
   rm -f "$WD/classify-risk-called.log" "$GH_STUB_DIR/merge.log"
   printf '%s' "$(pass_ctx)" > "$WD/ctx.json"
   CTRL_OUT="$( env PATH="$BIN:$PATH" GH_STUB_DIR="$GH_STUB_DIR" HOME="$WD/nohome" bash "$CTRL/automate-helpers.sh" gate-eval "$PR" "$WD/ctx.json" --root "${E_GATE_ROOT:-$E_ROOT}" 2>/dev/null )"
