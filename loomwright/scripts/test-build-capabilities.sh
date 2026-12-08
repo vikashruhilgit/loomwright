@@ -6,7 +6,9 @@
 #   (D)   determinism: two runs are byte-identical; a fixture copy (different --root) gives the same bytes
 #   (C)   the committed capabilities.json is current (--check exits 0 on the real tree)
 #   (S)   top-level schema: types + plugin_version == plugin.json .version + host_switch an object
-#         {env, state_dir_env, effect} + every hooks[] entry has a string host_mode
+#         {env, state_dir_env, effect} + every hooks[] entry has a string host_mode + every commands[]
+#         entry has the command-detail types (effect enum, exclusive bool, sorted unique string
+#         arrays, effect_by an object whose keys are declared and whose classes never exceed effect)
 #   (N)   one entry per source (agents/*.md, commands/*.md, skills/*/SKILL.md, hooks.json leaves), no
 #         duplicate names — expected counts derived from the source dirs NOW, never hard-coded
 #   (A)   agents: runtime_agent_type derived + matches the probe fixture; tools = tools - disallowedTools;
@@ -32,6 +34,10 @@
 #         --check exits 1 with exactly ONE line telling the developer what to run
 #   (O)   --check composes with --out FILE: compares against FILE (match => 0; differ => 1, ONE line),
 #         and writes nothing
+#   (CD)  command detail: a probe command publishes effect / needs / exclusive / subcommands / flags /
+#         effect_by sorted + de-duplicated, a flag documented ONLY in a split part is accepted, and one
+#         frontmatter mutant per fail-CLOSED rule is refused with ONE line carrying THAT rule's reason
+#         (and accepted by the pre-change generator read from git at BASE, when the clone has it)
 #   (Z)   usage: an unknown argument => exit 2
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -57,7 +63,7 @@ fixture_copy() {
   mkdir -p "$1/docs" "$1/scripts"
   cp -R "$PLUGIN/.claude-plugin" "$PLUGIN/agents" "$PLUGIN/commands" "$PLUGIN/skills" "$PLUGIN/hooks" "$1/"
   cp "$PLUGIN/docs/RESULT_SCHEMAS.md" "$PLUGIN/docs/HOOKS.md" "$1/docs/"
-  cp -R "$PLUGIN/docs/result-schemas" "$1/docs/"
+  cp -R "$PLUGIN/docs/result-schemas" "$PLUGIN/docs/command-parts" "$1/docs/"
   cp "$COMMITTED" "$1/capabilities.json"
 }
 
@@ -85,14 +91,23 @@ want_version="$(jq -r .version "$PLUGIN/.claude-plugin/plugin.json")"
 S_AGENT='(.name|type=="string") and (.runtime_agent_type|type=="string")
          and (.model == null or (.model|type=="string")) and (.tools == null or (.tools|type=="array"))
          and (.result_block == null or (.result_block|type=="string")) and (.result_blocks|type=="array")'
-if jq -e --arg v "$want_version" '
+# The per-command (S) predicate, shared with the (CD) probe below. crank: the effect classes in order
+# (-1 off the enum); an effect_by key is a declared subcommand, flag or `default`, its class <= effect.
+S_CMD_DEF='def crank($x): if $x == "read" then 0 elif $x == "local-write" then 1 elif $x == "outward" then 2 else -1 end;'
+S_CMD='. as $c | (.name|type=="string") and (.description == null or (.description|type=="string"))
+         and (.effect|type=="string") and crank(.effect) >= 0 and (.exclusive|type=="boolean")
+         and ([.needs, .subcommands, .flags] | all(.[]; type == "array" and all(.[]; type == "string") and . == unique))
+         and (.effect_by|type=="object")
+         and (.effect_by | to_entries | all(.[]; .key as $k | crank(.value) >= 0 and crank(.value) <= crank($c.effect)
+              and ($k == "default" or ($c.subcommands + $c.flags | any(.[]; . == $k)))))'
+if jq -e --arg v "$want_version" "$S_CMD_DEF"'
     (.contract_schema_version | type == "number" and . == floor)
     and .plugin_version == $v and (.plugin_version | type == "string")
     and (.host_switch | type == "object" and (keys == ["effect", "env", "state_dir_env"])
          and all(.[]; type == "string" and length > 0))
     and ([.agents, .commands, .skills, .result_schemas, .hooks] | all(type == "array"))
     and (.agents | all('"$S_AGENT"'))
-    and (.commands | all((.name|type=="string") and (.description == null or (.description|type=="string"))))
+    and (.commands | all('"$S_CMD"'))
     and (.skills | all(.name|type=="string"))
     and (.result_schemas | all((.name|type=="string") and (.schema_version == null or (.schema_version|type=="number"))))
     and (.hooks | all((.event|type=="string") and (.matcher == null or (.matcher|type=="string"))
@@ -471,6 +486,70 @@ else no "(O) differing --out FILE: rc=$rc lines=$lines err=$(cat "$tmp/o.err")";
 bash "$SUT" --check --out "$tmp/o-absent.json" 2>/dev/null; rc=$?
 if [ "$rc" -eq 1 ] && [ ! -e "$tmp/o-absent.json" ]; then ok "(O) --check --out of an absent FILE exits 1 and creates nothing"
 else no "(O) absent --out FILE: rc=$rc or the file was created"; fi
+
+# (CD) — command detail (effect / needs / exclusive / subcommands / flags / effect_by), on a fixture copy
+# carrying one synthetic probe command whose split part alone documents one of its flags.
+# BASE — the commit before the generator validated command detail. Its generator, read from git, must
+# ACCEPT every mutant below (so each refusal is the new check's, not an older one's). When BASE is not
+# in this clone (a depth-1 CI checkout) one `note:` line is printed and only that half is skipped.
+BASE="1166b0773a4db1bdb70d8281cdcdff6598f3be4b"
+REPO="$(cd "$PLUGIN/.." && pwd)"
+old_gen=""
+if git -C "$REPO" cat-file -e "$BASE^{commit}" 2>/dev/null \
+   && git -C "$REPO" show "$BASE:loomwright/scripts/build-capabilities.sh" > "$tmp/old-gen.sh" 2>/dev/null && [ -s "$tmp/old-gen.sh" ]; then
+  old_gen="$tmp/old-gen.sh"
+else echo "note: base ${BASE:0:7} is not in this clone — the pre-change generator half of (CD) is skipped"; fi
+fixture_copy "$tmp/fc"
+PROBE="$tmp/fc/commands/zz-probe.md"
+mkdir -p "$tmp/fc/docs/command-parts/zz-probe"
+printf -- '---\ndescription: probe\neffect: local-write\nneeds: [git, GH_TOKEN, git]\nexclusive: false\nsubcommands: [purge, list]\nflags: [--dry-run, --only-in-part]\neffect_by: {list: read, --dry-run: read}\n---\nUsage: /zz-probe list | purge [--dry-run]\n<!-- split:begin ../docs/command-parts/zz-probe/part.md -->\n<!-- split:end ../docs/command-parts/zz-probe/part.md -->\n' > "$tmp/probe.md"
+printf 'The --only-in-part flag is documented only in this split part.\n' > "$tmp/fc/docs/command-parts/zz-probe/part.md"
+cp "$tmp/probe.md" "$PROBE"
+bash "$SUT" --root "$tmp/fc" --out "$tmp/cd.json" 2>"$tmp/cd.err"; rc=$?
+want_probe='{"description":"probe","effect":"local-write","effect_by":{"--dry-run":"read","list":"read"},"exclusive":false,"flags":["--dry-run","--only-in-part"],"name":"zz-probe","needs":["GH_TOKEN","git"],"subcommands":["list","purge"]}'
+got_probe="$(jq -cS '.commands[] | select(.name == "zz-probe")' "$tmp/cd.json" 2>/dev/null)"
+if [ "$rc" -eq 0 ] && [ "$got_probe" = "$want_probe" ]; then
+  ok "(CD) the probe publishes every field: needs/subcommands/flags sorted (codepoint) + de-duplicated, effect_by keys sorted"
+else no "(CD) probe entry: rc=$rc got $got_probe want $want_probe err=$(cat "$tmp/cd.err")"; fi
+if [ "$rc" -eq 0 ] && jq -e "$S_CMD_DEF"' .commands | all('"$S_CMD"')' "$tmp/cd.json" >/dev/null; then
+  ok "(CD) every commands[] entry of the probe fixture satisfies the (S) command predicate"
+else no "(CD) the probe fixture fails the (S) command predicate"; fi
+# --only-in-part appears in the router only inside its frontmatter (never the body), so only the split
+# part's text can satisfy the mention check.
+if ! awk 'NR == 1 && $0 == "---" { fm = 1; next } fm { if ($0 == "---") fm = 0; next } { print }' "$tmp/probe.md" | grep -qF -- '--only-in-part' \
+   && [ "$rc" -eq 0 ] && jq -e '.commands[] | select(.name == "zz-probe") | .flags | index(["--only-in-part"])' "$tmp/cd.json" >/dev/null; then
+  ok "(CD) a flag documented ONLY in a split part (absent from the router body) is accepted"
+else no "(CD) split-part-only flag: rc=$rc err=$(cat "$tmp/cd.err")"; fi
+# cd_mutant <label> <reason needle> <sed expr> — the probe with <sed expr> applied must be refused by the
+# generator (exit 1, ONE `build-capabilities: commands/zz-probe.md: ` line carrying THAT rule's reason, no
+# output file) and accepted (exit 0) by the pre-change generator.
+cd_mutant() {
+  sed "$3" "$tmp/probe.md" > "$PROBE"
+  if [ ! -s "$PROBE" ] || cmp -s "$tmp/probe.md" "$PROBE"; then no "(CD) $1: mutant invalid (the edit changed nothing)"; cp "$tmp/probe.md" "$PROBE"; return; fi
+  rm -f "$tmp/cd.json"
+  bash "$SUT" --root "$tmp/fc" --out "$tmp/cd.json" 2>"$tmp/cd.err" >/dev/null; local rc=$?
+  local lines; lines="$(wc -l < "$tmp/cd.err" | tr -d ' ')"
+  if [ "$rc" -eq 1 ] && [ "$lines" = 1 ] && grep -q '^build-capabilities: commands/zz-probe\.md: ' "$tmp/cd.err" \
+     && grep -qF -- "$2" "$tmp/cd.err" && [ ! -e "$tmp/cd.json" ]; then
+    ok "(CD) $1: refused with ONE line carrying its own reason"
+  else no "(CD) $1: rc=$rc lines=$lines output=$([ -e "$tmp/cd.json" ] && echo written || echo none) err=$(cat "$tmp/cd.err")"; fi
+  if [ -n "$old_gen" ]; then
+    bash "$old_gen" --root "$tmp/fc" --out "$tmp/cd-old.json" 2>"$tmp/cd-old.err" >/dev/null; rc=$?
+    if [ "$rc" -eq 0 ]; then ok "(CD) $1: the pre-change generator (base ${BASE:0:7}) accepts it — the refusal is new"
+    else no "(CD) $1: the pre-change generator exits $rc: $(cat "$tmp/cd-old.err")"; fi
+  fi
+  cp "$tmp/probe.md" "$PROBE"
+}
+cd_mutant "a missing required key (exclusive)" 'missing required frontmatter key' '/^exclusive:/d'
+cd_mutant "an off-enum effect" 'effect is not one of read|local-write|outward' 's/^effect: local-write$/effect: write/'
+cd_mutant "an off-enum exclusive" 'exclusive is not true|false' 's/^exclusive: false$/exclusive: maybe/'
+cd_mutant "a malformed list (needs without brackets)" 'is not a one-line [a, b] list' 's/^needs: .*$/needs: git, jq/'
+cd_mutant "a malformed effect_by map (no braces)" 'effect_by is not a one-line {key: class} map' 's/^effect_by: .*$/effect_by: list: read/'
+cd_mutant "an undocumented flag" 'flag is not mentioned in the doc or its split parts' 's/^flags: \[/flags: [--never-documented, /'
+cd_mutant "an undocumented subcommand" 'subcommand is not mentioned in the doc or its split parts' 's/^subcommands: \[/subcommands: [nowhere, /'
+cd_mutant "an effect_by key that is not declared" 'effect_by key is not a declared subcommand, flag or default' 's/^effect_by: {list: read/effect_by: {status: read/'
+cd_mutant "an effect_by class above effect" "above the command's effect" 's/^effect_by: {list: read/effect_by: {list: outward/'
+cd_mutant "a split part that does not exist" 'split part does not exist' 's#^<!-- split:begin ../docs/command-parts/zz-probe/part.md -->$#<!-- split:begin ../docs/command-parts/zz-probe/gone.md -->#'
 
 # (Z)
 bash "$SUT" --bogus >/dev/null 2>&1; rc=$?
