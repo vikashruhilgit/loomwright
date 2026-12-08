@@ -56,7 +56,9 @@
 #   (1b) the usage-budget start check (BUDGET below; a deferral exits 0, NO marker) ->
 #   (2) verify claude launchable (else exit 0, NO marker) -> (2b) verify a headless
 #   allowlist-honouring permission regime is pinnable (else exit 0, NO marker,
-#   `PERMISSION_REGIME_UNPINNABLE`) -> (3) atomic lock -> (4) sibling worktree ->
+#   `PERMISSION_REGIME_UNPINNABLE`) -> (2c) verify the folder above the allowlisted
+#   scripts is a loomwright plugin root, the one `--plugin-dir` pins (else exit 0, NO
+#   marker, `PLUGIN_ROOT_UNRESOLVED`) -> (3) atomic lock -> (4) sibling worktree ->
 #   (5) RUN_LOG header -> (6) marker -> (7) launch wrapper.
 #   A given PR is dispatched AT MOST ONCE (re-dispatch on a --continue re-run is
 #   blocked by guard (1)). /review-pr NEVER creates a PR, so no review->review
