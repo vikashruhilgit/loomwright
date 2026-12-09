@@ -20,7 +20,8 @@
 #   (o1) opt-out: pause_after_wave on holds wave_closed (with a Progress line) and only wave_closed
 #   (r1) two resumers race: exactly ONE coordinator start; the other reads `held — claimed by`
 #   (r2) a claim whose holder died is reclaimed
-#   (s1) set writes the Run Config lines; scan fires only running coordinator runs, never in a lane clone
+#   (s1) set writes the Run Config lines; scan fires only running coordinator runs, never in a lane clone, and
+#        its SessionStart form (--detach) does nothing under host mode
 #   (c1) contracts: the cause table's causes are current-escalation causes and its versions released;
 #        the headless coordinator's tool policy equals the lane's; the lane-status keys read are documented
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
@@ -289,6 +290,12 @@ out="$(bash "$AR" scan --root "$ROOT/s1/clone" --installed 18.11.11)"
 check "s1b scan in a lane clone does nothing" '[ "$(ncalls lanes)" = 1 ]'
 check "s1c the SessionStart hook runs scan --detach" 'jq -r ".hooks.SessionStart[]?.hooks[]?.command" "$SCRIPT_DIR/../hooks/hooks.json" | grep -q "automate-auto-resume.sh\" scan --detach"'
 check "s1d lane-answer arms the bounded answer check" 'grep -q "automate-auto-resume.sh\" arm-answer" "$SCRIPT_DIR/automate-lanes.d/relay.sh"'
+fixture s1e
+lane s1e L1 escalated escalated push_failed 18.11.9
+LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_AUTO_RESUME_ARM=1 bash "$AR" scan --root "$P" --installed 18.11.11 --detach; sleep 1.5
+check "s1e under host mode the SessionStart scan does nothing (the host scans)" '[ "$(ncalls lanes)" = 0 ]'
+LOOMWRIGHT_AUTO_RESUME_ARM=1 bash "$AR" scan --root "$P" --installed 18.11.11 --detach; sleep 1.5
+check "s1f without host mode the detached scan resumes the lane" '[ "$(ncalls lanes)" = 1 ]'
 
 echo "(c1) contracts"
 enum="$(sed -n 's/.*cause enum \([a-z_|]*\).*/\1/p' "$SCRIPT_DIR/automate-helpers.d/runfile.sh" | head -n 1)"

@@ -99,6 +99,15 @@ w emit-token-ledger.sh '.supervisor/logs/token-ledger-python3-missing.flag'
 # stamp-requirement-status.sh — `{ printf '\n## Status: brief-shipped\n' ...; } >> "$req"`, req = the
 # brief's contained `Source requirement` pointer under .supervisor/requirements/. LOCK is a dir.
 w stamp-requirement-status.sh '.supervisor/requirements/<requirement>.md'
+# automate-auto-resume.sh — `scan --detach` (the SessionStart leaf) backgrounds `scan`, whose fires append
+# `## Progress` through `automate-helpers.sh progress-append` (temp file + mv onto the run file), create the
+# O_EXCL claim `<run_id>.auto-resume.claim` (and its `.reclaim` guard, removed before exit), append the notify
+# latch `<run_id>.auto-resume-notified`, and append `>>` the coordinator log `<run_id>.auto-resume.log`. Its lane
+# actions run lane-launch / lane-answer (lane-side writes live in the lane clones, outside the session's tree).
+w automate-auto-resume.sh '.supervisor/automate/<run_id>.md'
+w automate-auto-resume.sh '.supervisor/automate/<run_id>.auto-resume.claim'
+w automate-auto-resume.sh '.supervisor/automate/<run_id>.auto-resume-notified'
+w automate-auto-resume.sh '.supervisor/automate/<run_id>.auto-resume.log'
 # send-telemetry.sh — `>> "$LOG_FILE"` ($PWD/.supervisor/logs/telemetry.log); `: > "$FLAG"` and
 # `: > "$REPO_UNSET_FLAG"` (telemetry-*-shown-<session or nosession-hour>.flag); it pipes into
 # send-telemetry-core.sh, which appends `>> "$SENT_LOG"` (.supervisor/logs/telemetry-sent.log).

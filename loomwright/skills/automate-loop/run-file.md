@@ -18,6 +18,8 @@
 - cheap: true                     # ONLY present while --cheap is on (written with --cheap, removed by --no-cheap); PERSISTED so a bare --resume keeps the Sonnet profile; any other value reads as off; never inside a lane (lane.json is its record) nor on a --parallel coordinator's run (re-pass --cheap on its --resume)
 - claim_holder: <holder>          # ONLY present in the PR-claim scope (per-item-loop.md "The PR claim"): the run's ONE claim holder, written once by the first PICK, never regenerated (a lane's line is its own holder)
 - coordinator_holder: present|absent   # ONLY with claim_holder and fresh phases: whether this coordinator session's env carries the holder, refreshed at each PICK; absent ⇒ no fix-now
+- pause_after_wave: on|off        # ONLY on a --parallel parent, written by automate-auto-resume.sh set (--pause-after-wave): on ⇒ a merged wave never resumes the run by itself (lanes.md "Auto-resume")
+- auto_resume: on|off             # ONLY on a --parallel parent, written by automate-auto-resume.sh set: off = the owner stopped or paused auto-resume; absent = on
 ## Queue                    # `- [ ]` queued · `- [x]` done (merged) · `- [x] … # skipped|abandoned:` excluded; order = processing order
 - [ ] <requirement path or generated file>
 - [x] <... merged ...>

@@ -34,7 +34,7 @@
 #   automate-auto-resume.sh scan [--root <dir>] [--installed X.Y.Z] [--detach]
 #        every running coordinator run under <root> (default: this checkout): fire install, then answer.
 #        Skipped in a lane clone. --detach (the SessionStart caller) runs it in the background and honours
-#        LOOMWRIGHT_AUTO_RESUME_ARM.
+#        LOOMWRIGHT_AUTO_RESUME_ARM; under host mode (LOOMWRIGHT_HOST_MODE=1) it does nothing — the host scans.
 #   automate-auto-resume.sh watch-wave <parent_runfile> <wave_pr_url>
 #        poll the wave PR; MERGED ⇒ `fire --trigger wave_closed --pr <url>`; CLOSED ⇒ one Progress line.
 #        One watcher per run (marker `<run_id>.wave-watch`); lifetime cap LOOMWRIGHT_AUTO_RESUME_WAVE_MAX_S.
@@ -404,6 +404,8 @@ ar_scan() {
   done
   if [ "$detach" = 1 ]; then
     [ "${LOOMWRIGHT_AUTO_RESUME_ARM:-1}" != 0 ] || return 0
+    # host mode: a hook never writes the session's repo (docs/HOOKS.md §"Host mode": skips) — the host scans
+    [ "${LOOMWRIGHT_HOST_MODE:-}" != 1 ] || return 0
     local -a a=(scan); [ -n "$root" ] && a+=(--root "$root"); [ -n "$inst" ] && a+=(--installed "$inst")
     nohup bash "$SELF" "${a[@]}" </dev/null >/dev/null 2>&1 &
     return 0

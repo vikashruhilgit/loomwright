@@ -640,7 +640,8 @@
       "script": "scripts/session-resume.sh",
       "scripts": [
         "scripts/session-resume.sh",
-        "scripts/stamp-requirement-status.sh"
+        "scripts/stamp-requirement-status.sh",
+        "scripts/automate-auto-resume.sh"
       ],
       "source": "hooks.SessionStart[0].hooks[0]",
       "type": "command",
@@ -648,6 +649,10 @@
         ".supervisor/.curation-nudge-shown",
         ".supervisor/.rules-nudge-shown",
         ".supervisor/.stranded-nudge-shown",
+        ".supervisor/automate/<run_id>.auto-resume-notified",
+        ".supervisor/automate/<run_id>.auto-resume.claim",
+        ".supervisor/automate/<run_id>.auto-resume.log",
+        ".supervisor/automate/<run_id>.md",
         ".supervisor/jobs/done/<brief>.md",
         ".supervisor/jobs/in-progress/<brief>.md",
         ".supervisor/logs/.notified-ids",
