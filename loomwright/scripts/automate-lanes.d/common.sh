@@ -117,6 +117,52 @@ _lane_ctx() {
   return 0
 }
 
+# ---- per-lane host state dir (host mode) ----------------------------------------------------------
+# Under host mode (LOOMWRIGHT_HOST_MODE=1, host-mode.sh) the coordinator's LOOMWRIGHT_HOST_STATE_DIR holds ITS
+# gate state: state.md, guard/, logs/. A lane inheriting it shared ONE state.md and guard/ with every other lane,
+# so the finalize-publish guard read whichever lane wrote last and denied every other lane's push
+# (automate_run_unrun; run automate-2026-12-09-005520). Each lane therefore gets its own dir under the parent's.
+# _lanes_host_state <checkout> [<create 1|0>] — prints the lane's own host state dir, `<parent>/lane-<lane run id>`
+# (lane run id = `<parent run id>-L<n>`, _lane_ctx), and returns 0. Prints nothing, rc 0, when it does not apply:
+# host mode off, no LOOMWRIGHT_HOST_STATE_DIR (the D1 fallback already keys on the lane clone), or <checkout> not a
+# lane. A dir already named `lane-<lane run id>` is kept as is: a session the lane itself started (its phase
+# sessions) carries it already, never nested. create=1 (the launchers): the parent must pass lw_host_state_dir for the
+# primary, the dir is created by _lw_private_mkdir, and it must pass lw_host_state_dir for the lane clone; any
+# failure prints the reason and returns 1 — the caller refuses the launch, never falls back to the shared dir.
+# create=0 (readers): nothing is created; rc 2 when the dir is absent or not private. Runs in a subshell (sets no LN_*).
+_lanes_host_state() (
+  local co="$1" create="${2:-1}" cur name d
+  [ "${LOOMWRIGHT_HOST_MODE:-}" = 1 ] && [ -n "${LOOMWRIGHT_HOST_STATE_DIR:-}" ] || exit 0
+  [ -e "$co/.supervisor/lane.json" ] || exit 0
+  _lane_ctx "$co" || { printf 'not a valid lane: %s' "$co"; exit 1; }
+  . "$HERE/host-mode.sh" 2>/dev/null && command -v _lw_private_mkdir >/dev/null 2>&1 \
+    || { printf 'host-mode.sh unreadable beside %s' "$SELF"; exit 1; }
+  cur="$LOOMWRIGHT_HOST_STATE_DIR"; name="lane-$LN_RUN"
+  while [ "${#cur}" -gt 1 ] && [ "${cur%/}" != "$cur" ]; do cur="${cur%/}"; done
+  if [ "${cur##*/}" = "$name" ]; then d="$cur"
+  else
+    { lw_host_state_dir "$LN_PRIMARY" >/dev/null && lw_host_state_dir "$LN_DIR" >/dev/null; } \
+      || { printf 'LOOMWRIGHT_HOST_STATE_DIR unusable (%s): not an absolute existing directory outside the primary and lane checkouts' "$cur"; exit 1; }
+    d="$cur/$name"
+  fi
+  if [ "$create" = 1 ]; then
+    _lw_private_mkdir "$d" || { printf 'cannot create a private lane host state dir %s' "$d"; exit 1; }
+  else
+    _lw_private_dir "$d" || exit 2
+  fi
+  LOOMWRIGHT_HOST_STATE_DIR="$d" lw_host_state_dir "$LN_DIR" >/dev/null || { printf 'lane host state dir %s is inside the lane checkout' "$d"; exit 1; }
+  printf '%s' "$d"
+)
+# _lanes_state_sup <lane_dir> — the dir lane-status reads the lane's Supervisor state.md and session logs from: the
+# lane's host state dir when it exists and host-mode.sh's lw_state_md_read picks its state.md, else <lane_dir>/.supervisor.
+_lanes_state_sup() (
+  local d
+  if d="$(_lanes_host_state "$1" 0)" && [ -n "$d" ] && . "$HERE/host-mode.sh" 2>/dev/null \
+    && [ "$(LOOMWRIGHT_HOST_STATE_DIR="$d" lw_state_md_read "$1" 2>/dev/null)" = "$d/state.md" ]; then
+    printf '%s' "$d"
+  else printf '%s/.supervisor' "$1"; fi
+)
+
 # ---- shared liveness helper (lane-remove, pick-guard; Subtask 2's lane-status reuses it) ------------
 # lanes_proc_alive <pid> <pid_start> <lane_dir> — 0 only for a VERIFIED live lane process.
 lanes_proc_alive() {
