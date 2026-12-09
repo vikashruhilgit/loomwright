@@ -31,6 +31,9 @@
 # evidence of settlement), or when `--skip-children-check` is given (recorded as `skipped`). It
 # refuses (`session_log_missing`) when the session log is absent or unreadable: the check reports
 # that as `no_identity_rows` for its own fail-SAFE callers, and a gate must not consume it as a pass.
+# One exception, decided after the check runs: a lane checkout whose check READ the lane's other logs
+# (its output's `lane_logs` > 0 — check-children-settled.sh "THE LANE'S LOGS") is judged on the check's
+# own verdict, so a resumed lane whose rows are all in those logs is not refused for the missing one.
 # EXPECTED IDS (agnostic-phase1/02): the check is run with one `--expect-id` per worker id this run
 # recorded — the `### {worker-id} ({subtask-id})` headings and `agent_id:` / `worker_id:` keys under
 # state.md's `## Worker Results` (read_worker_result_ids) plus any explicit `--expect-id <id>`
@@ -523,7 +526,10 @@ if [ "${1:-}" = "write-marker" ]; then
   else
     # check-children-settled.sh reads a missing/unreadable log as `no_identity_rows` (fail-SAFE for
     # its own callers). A gate must not consume that as a pass: no log is no evidence at all.
-    [ -f "$SESSION_LOG" ] && [ -r "$SESSION_LOG" ] || refuse "session_log_missing"
+    # Decided after the check runs: a LANE's resumed session may have no session log while the lane's other logs
+    # (check-children-settled.sh "THE LANE'S LOGS") hold every row — then the check reports `lane_logs` > 0 and its
+    # own verdict decides. Anything else with no session log refuses, exactly as before.
+    log_ok=1; [ -f "$SESSION_LOG" ] && [ -r "$SESSION_LOG" ] || log_ok=0
     # The ids this run spawned and recorded (`## Worker Results` headings / agent_id: keys) are
     # EXPECTED: each must have a terminal row even when its agent_identity row never landed. No
     # section, or an empty one => no --expect-id => the join runs exactly as before. A section with
@@ -551,6 +557,9 @@ EOF
     else
       res="$(bash "$HERE/check-children-settled.sh" --log "$SESSION_LOG" --all ${EXPECT_ARGS[@]+"${EXPECT_ARGS[@]}"} 2>/dev/null)"
     fi
+    lane_logs="$(printf '%s' "$res" | jq -r '.lane_logs // 0' 2>/dev/null)"
+    case "$lane_logs" in ''|*[!0-9]*) lane_logs=0 ;; esac
+    [ "$log_ok" = 1 ] || [ "$lane_logs" -gt 0 ] || refuse "session_log_missing"
     children_status="$(printf '%s' "$res" | jq -r '.status // empty' 2>/dev/null)"
     case "$children_status" in
       # recorded verbatim — `no_identity_rows` is a pass, never `settled` (async-orchestration point 5)
