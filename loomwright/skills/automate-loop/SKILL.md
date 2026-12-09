@@ -258,6 +258,10 @@ See [lanes.md](lanes.md).
 
 See [lanes.md](lanes.md).
 
+### Auto-resume
+
+See [lanes.md](lanes.md).
+
 ### Policy answers
 
 See [lanes.md](lanes.md).

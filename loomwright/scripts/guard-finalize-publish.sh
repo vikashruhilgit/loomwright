@@ -107,7 +107,13 @@
 # READ via `lw_state_md_read`. The run is LIVE on the UNION (read_live_session): the repo state.md
 # (the agent-written seed) OR the gate-dir copy reads running|checkpoint; the session id and branch
 # come from the copy that reads live (lw_state_md_read's file when both do). A missing or stale
-# gate-dir copy never makes the gate allow. Off: the paths above, unchanged. host-mode.sh failing
+# gate-dir copy never makes the gate allow. One exception (read_live_session's FINISHED RUN, run_ended): a
+# gate copy that names the repo seed's own session id and reads completed|completed_with_escalation|failed
+# ENDS the run when that run's gate log ends in a timestamped session_end, the repo seed was last written
+# before it (Context-Keeper re-writes it on a resume), no `/automate` run spawn is pending and no live
+# `supervisor:`/`autonomous:` run-lock holder exists — the repo seed, which nothing closes under host mode,
+# is then not read. Anything it cannot read stays LIVE.
+# Off: the paths above, unchanged. host-mode.sh failing
 # to load with the switch ON denies every publish (`guard_unavailable`) and write-marker refuses
 # `helper_missing` — the marker dir is unknowable;
 # likewise an unresolvable gate dir (an unsafe/unwritable per-user D1 root, host-mode.sh header)
@@ -469,12 +475,101 @@ worker_results_has_content() {
 # either way; LIVE_STATE_MD names the copy that proved live (empty when neither did), and the
 # `## Worker Results` readers above read THAT copy — the expected worker ids belong to the live run,
 # never to a finished seed (wave/w1 integration of #445 x #450). Off: exactly read_session_block.
+#
+# (defined here, above read_live_session, because write-marker mode reads it too)
+# an `/automate` run spawn that has not been answered (#937) keeps the guard on even with no live run:
+# a stale, finished or absent state.md must not make a publish around the spawn free. Builtin glob +
+# a builtin read per sidecar; no external program on this path (none may be on PATH).
+# root_spawn_pending <dir> — exit 0 when <dir>/.supervisor/automate holds a sidecar waiting on run-result
+root_spawn_pending() {
+  local _sc _c
+  for _sc in "$1"/.supervisor/automate/*.next-step.json; do
+    [ -f "$_sc" ] || continue
+    _c=""; IFS= read -r -d '' _c < "$_sc" || true
+    case "$_c" in *'"next": "run-result"'*|*'"next":"run-result"'*) return 0 ;; esac
+  done
+  return 1
+}
+#
+# seed_mtime <file> — the file's mtime in epoch seconds, or nothing. GNU `stat -c %Y` FIRST: BSD
+# `stat -f %m` "succeeds" with garbage on Linux; each answer is checked numeric.
+seed_mtime() {
+  local _m
+  _m="$(stat -c %Y "$1" 2>/dev/null)" || _m=""
+  case "$_m" in ''|*[!0-9]*) _m="$(stat -f %m "$1" 2>/dev/null)" || _m="" ;; esac
+  case "$_m" in ''|*[!0-9]*) return 1 ;; esac
+  printf '%s' "$_m"
+}
+# supervisor_lock_live <root> — 0 (LIVE) unless run-lock.sh says <root>'s run lock is unlocked, held by
+# an owner other than `supervisor:*` / `autonomous:*`, or held by one of those with a `dead` holder. A
+# standalone `/supervisor --continue` (and `/autonomous`) holds that lock for its whole run; a lane's
+# lock is the lane session's (`automate:*`), held for the drain as for the Supervisor run, so it says
+# nothing either way and is not read. run-lock.sh missing, failing or printing anything else: LIVE.
+supervisor_lock_live() {
+  local _st _lv
+  [ -f "$HERE/run-lock.sh" ] || return 0
+  _st="$("${BASH:-bash}" "$HERE/run-lock.sh" status --root "$1" 2>/dev/null)" || return 0
+  case "$_st" in
+    UNLOCKED) return 1 ;;
+    "LOCKED owner=supervisor:"*|"LOCKED owner=autonomous:"*) ;;
+    "LOCKED owner="*) return 1 ;;
+    *) return 0 ;;
+  esac
+  _lv="$("${BASH:-bash}" "$HERE/run-lock.sh" liveness --root "$1" 2>/dev/null)" || return 0
+  [ "$_lv" = dead ] && return 1
+  return 0
+}
+# run_ended <sid> — 0 when the run <sid> provably ENDED and nothing has picked it up since. ALL of:
+#   (1) its gate log `$LOG_DIR/<sid>.jsonl` (a readable regular file) has session_end as the last of
+#       {session_end, subtask_complete} (stale_signal's E1 filter, `.event` only), and that session_end
+#       carries a strict `YYYY-MM-DDTHH:MM:SSZ` `ts`;
+#   (2) the repo seed, when present, was last written BEFORE that ts — a `/supervisor --continue`
+#       resumes through Context-Keeper, which re-writes the seed, so a seed newer than the end (or
+#       written in the same second) is a resumed run, LIVE;
+#   (3) no `/automate` run spawn is pending at the run root (root_spawn_pending: a --continue spawn
+#       about to resume this run);
+#   (4) no live `supervisor:*` / `autonomous:*` run-lock holder at the run root (supervisor_lock_live).
+# Anything unreadable — no log, jq missing or failing, no ts, an mtime that cannot be read — is 1: LIVE.
+run_ended() {
+  local _log _end _m
+  [ -n "$LOG_DIR" ] && [ -n "${1:-}" ] && [ -n "$ROOT" ] || return 1
+  _log="$LOG_DIR/$1.jsonl"
+  [ -f "$_log" ] && [ ! -L "$_log" ] && [ -r "$_log" ] || return 1
+  command -v jq >/dev/null 2>&1 || return 1
+  _end="$(jq -n -R -r '[inputs | fromjson? | objects | select(.event? == "session_end" or .event? == "subtask_complete")]
+      | last // {} | select(.event == "session_end") | .ts
+      | select(type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))
+      | fromdateiso8601' "$_log" 2>/dev/null)" || return 1
+  case "$_end" in ''|*[!0-9]*) return 1 ;; esac
+  if [ -e "$REPO_STATE_MD" ]; then
+    _m="$(seed_mtime "$REPO_STATE_MD")" || return 1
+    [ "$_m" -lt "$_end" ] || return 1
+  fi
+  root_spawn_pending "$ROOT" && return 1
+  supervisor_lock_live "$ROOT" && return 1
+  return 0
+}
+#
+# ONE EXCEPTION, the finished run (LW-C, lanes L1/L3 of automate-2026-12-09-005520): the union does not
+# read the repo seed when the gate copy has already ENDED that same run — lw_state_md_read picked the
+# gate copy (it names the repo seed's session id), it reads completed|completed_with_escalation|failed,
+# and run_ended holds (the log's last event is a timestamped session_end, the seed was written before
+# it, no resume is pending or holding a Supervisor lock). Under host mode nothing deterministic writes
+# the repo seed after Context-Keeper's last write, so it would keep a finished run live forever and gate
+# every later push — a resume's, a fix re-drain's — on a marker only the gone session could write. A
+# gate copy from another session, a missing one, a terminal one the log does not back, or a seed
+# re-written after the end (a resumed run) keeps the union: LIVE.
 LIVE_STATE_MD=""
 read_live_session() {
   local keep="$STATE_MD" other rc
   SESSION_ID=""; SESSION_STATUS=""; SESSION_BRANCH=""; LIVE_STATE_MD=""
   if read_session_block; then LIVE_STATE_MD="$STATE_MD"; return 0; fi
   [ "$HOST_ON" = 1 ] || return 1
+  if [ "$keep" = "$GATE_STATE_MD" ] && [ "$keep" != "$REPO_STATE_MD" ] && [ -n "$SESSION_ID" ]; then
+    case "$SESSION_STATUS" in
+      completed|completed_with_escalation|failed) run_ended "$SESSION_ID" && return 1 ;;
+    esac
+  fi
   other="$GATE_STATE_MD"; [ "$keep" = "$GATE_STATE_MD" ] && other="$REPO_STATE_MD"
   [ "$other" != "$keep" ] || return 1
   STATE_MD="$other"; SESSION_ID=""; SESSION_STATUS=""; SESSION_BRANCH=""
@@ -633,19 +728,6 @@ esac
 # cannot tell, so it is never "not live": it falls through and every publish is denied after (iv).
 resolve_root
 HOST_UNRESOLVED=0
-# an `/automate` run spawn that has not been answered (#937) keeps the guard on even with no live run:
-# a stale, finished or absent state.md must not make a publish around the spawn free. Builtin glob +
-# a builtin read per sidecar; no external program on this path (none may be on PATH).
-# root_spawn_pending <dir> — exit 0 when <dir>/.supervisor/automate holds a sidecar waiting on run-result
-root_spawn_pending() {
-  local _sc _c
-  for _sc in "$1"/.supervisor/automate/*.next-step.json; do
-    [ -f "$_sc" ] || continue
-    _c=""; IFS= read -r -d '' _c < "$_sc" || true
-    case "$_c" in *'"next": "run-result"'*|*'"next":"run-result"'*) return 0 ;; esac
-  done
-  return 1
-}
 SPAWN_PENDING=0
 { root_spawn_pending "$ROOT" || root_spawn_pending "$PROJ"; } && SPAWN_PENDING=1
 

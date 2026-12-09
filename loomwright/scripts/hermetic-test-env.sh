@@ -17,6 +17,7 @@
 #   (a) unsets every env var that routes data OUT (list derived below, next to the `unset`);
 #   (b) exports LOOMWRIGHT_DESKTOP_NOTIFICATIONS=0 — notify-desktop.sh's own "Opt-out gate";
 #   (c) defaults LOOMWRIGHT_SCRIPT_EVENTS=0 — script events off unless a test turns them on (#618);
+#   (c2) exports LOOMWRIGHT_AUTO_RESUME_ARM=0 — auto-resume's automatic callers start no detached process;
 #   (d) prepends a per-process shim dir to PATH whose osascript / notify-send / terminal-notifier /
 #       curl / wget stubs append "<name> <argv>" to $HERMETIC_EGRESS_LOG and exit 0. `gh` is
 #       deliberately NOT stubbed: tests stub gh themselves, and a global stub could mask a test's
@@ -80,6 +81,11 @@ export LOOMWRIGHT_DESKTOP_NOTIFICATIONS=0
 # <root>/.supervisor/logs/ into fixture roots. A test that asserts on events sets
 # LOOMWRIGHT_SCRIPT_EVENTS=1 itself (or unsets it after sourcing this file); a caller's explicit value wins.
 export LOOMWRIGHT_SCRIPT_EVENTS="${LOOMWRIGHT_SCRIPT_EVENTS:-0}"
+
+# (c2) Auto-resume's AUTOMATIC callers (wave-build's wave watcher, lane-answer's bounded answer check, the
+# SessionStart scan, the single-lane merge watcher's fire) start detached processes that would outlive a test and
+# trip ci-local's leak gate. Disarmed in tests; a test that exercises one sets LOOMWRIGHT_AUTO_RESUME_ARM=1 itself.
+export LOOMWRIGHT_AUTO_RESUME_ARM=0
 
 # (d) Recording stubs.
 _hermetic_stub_names="osascript notify-send terminal-notifier curl wget"
