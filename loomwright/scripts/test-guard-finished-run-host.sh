@@ -21,6 +21,10 @@
 #   L2  gate copy reads terminal but the log's last event is NOT session_end -> still live, denied
 #   L3  gate copy from an OLDER session, repo seed names a new live one -> still live, denied (union kept)
 #   L4  resumed run: session_end, then a later subtask_complete     -> live again, denied
+#   R1  resumed: the seed re-written after the session_end (a --continue's Context-Keeper)  -> live, denied
+#   R2  an /automate run spawn pending at the run root (a --continue about to resume)      -> live, denied
+#   R3  a live `supervisor:` run-lock holder at the run root                               -> live, denied
+#   R4  a session_end with no ts (cannot date the end against the seed)                    -> live, denied
 #   W1  lost worker on a live run: write-marker --if-live refuses children_unsettled; push denied
 #
 # HARNESS RULE (as test-guard-finalize-publish.sh): the payload goes to the guard by here-string, never a pipe.
@@ -60,7 +64,12 @@ lane() {
   mkdir -p "$R/.supervisor"
   seed "$PSID"
 }
-seed() { printf '## Session\n- session_id: %s\n- task_id: t1\n- status: running\n- phase: INIT\n\n## Task\nx\n' "$1" > "$R/.supervisor/state.md"; }
+# seed <sid> [touch stamp] — Context-Keeper's last write of the repo seed; dated 2026-12-09 01:30Z (before every
+# fixture's session_end) unless a stamp is given, `now` keeps the write time (a resume re-writing it)
+seed() {
+  printf '## Session\n- session_id: %s\n- task_id: t1\n- status: running\n- phase: INIT\n\n## Task\nx\n' "$1" > "$R/.supervisor/state.md"
+  [ "${2:-}" = now ] || TZ=UTC touch -t "${2:-202612090130.00}" "$R/.supervisor/state.md"
+}
 # log <lines...> — the run's gate-dir session log (owner = the parking session), then the REAL projector
 log() {
   local f="$G/logs/$PSID.jsonl" l
@@ -157,6 +166,38 @@ lane l4; log child-ok subtask end-stranded subtask; fresh
 guard "$PUSH"
 if [ "$RC" = 2 ]; then ok "L4: a run resumed after its session_end (subtask_complete last) -> live, denied"
 else no "L4: rc=$RC out=$OUT"; fi
+
+echo "== a finished-looking run that was picked up again stays live =="
+# R1 — /supervisor --continue: Context-Keeper re-wrote the seed after the stranded close-out's session_end
+lane r1; log child-ok subtask end-stranded; seed "$PSID" now; fresh
+guard "$PUSH"
+if [ "$RC" = 2 ]; then ok "R1: the seed re-written after the session_end (a resume) -> live, denied"
+else no "R1: rc=$RC out=$OUT"; fi
+
+# R2 — an /automate --continue spawn is pending at the run root
+lane r2; log child-ok subtask end-stranded; fresh
+mkdir -p "$R/.supervisor/automate"; printf '{"next": "run-result"}\n' > "$R/.supervisor/automate/run-x.next-step.json"
+guard "$PUSH"
+if [ "$RC" = 2 ]; then ok "R2: an /automate run spawn pending at the run root -> live, denied"
+else no "R2: rc=$RC out=$OUT"; fi
+
+# R3 — a live standalone Supervisor holds the run lock (this test process is the holder)
+lane r3; log child-ok subtask end-stranded; fresh
+if ( cd "$R" && LOOMWRIGHT_HOLDER_PID=$$ "$REALBASH" "$HERE/run-lock.sh" acquire --owner "supervisor:$PSID" --root "$R" ) >/dev/null 2>&1; then
+  guard "$PUSH"
+  if [ "$RC" = 2 ]; then ok "R3: a live supervisor: run-lock holder -> live, denied"
+  else no "R3: rc=$RC out=$OUT"; fi
+  ( cd "$R" && "$REALBASH" "$HERE/run-lock.sh" release --owner "supervisor:$PSID" --root "$R" --force-unlock ) >/dev/null 2>&1
+  guard "$PUSH"
+  if [ "$RC" = 0 ]; then ok "R3 control: the lock released -> the same run reads ended, allowed"
+  else no "R3 control: rc=$RC out=$OUT"; fi
+else no "R3 fixture: run-lock acquire failed"; fi
+
+# R4 — a session_end with no ts: the end cannot be dated against the seed
+lane r4; log child-ok subtask; printf '{"event":"session_end","session_id":"%s","status":"failed"}\n' "$PSID" >> "$G/logs/$PSID.jsonl"; project; fresh
+guard "$PUSH"
+if [ "$RC" = 2 ]; then ok "R4: session_end without a ts -> can't tell, live, denied"
+else no "R4: rc=$RC out=$OUT"; fi
 
 echo "== a lost worker is still refused =="
 # W1 — live run whose worker never reached a terminal row
