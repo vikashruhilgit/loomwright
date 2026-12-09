@@ -3887,6 +3887,44 @@ EOF
   fi
   return 0
 }
+# ns_decide_fixed <pre|post> — run automate-2026-12-09-005520 (lane L3): three drafts the drain had dismissed
+# `already-addressed` were asked about although the drained head held the fix, and "Fix all" cost a ~28 min no-op
+# re-drain. Each undecided per-finding draft of this item is re-checked at the drained head (## Current's
+# `ready_sha` line, else the held drain report's) by `dismissed-recheck`; only its `fixed — <evidence>` line drops the draft (`dismissed-decide … drop
+# --fixed <head> <evidence>`: ledger row `drop` + `fixed`, one Progress line carrying the evidence). Any `keep`, a
+# missing / non-sha head, an unreadable draft ⇒ the draft stays and is classified as before. Post-park the writes
+# run inside ns_lock_window (a refused lock ⇒ NS_LOCK_REFUSED=1, nothing written).
+ns_decide_fixed() {
+  local head kind path line drops="" ev
+  head="$(ns_section '## Current' | sed -n 's/^- ready_sha: \([0-9a-f]\{7,40\}\) .*/\1/p' | head -n 1)"
+  [ -n "$head" ] || head="$(st ready_sha)"
+  case "$head" in ''|*[!0-9a-f]*) return 0 ;; esac
+  while IFS="$TAB" read -r kind path; do
+    [ "$kind" = finding ] && [ -n "$path" ] || continue
+    line="$(bash "$H" dismissed-recheck "$path" "$head" --root "$ROOT" 2>/dev/null | tail -n 1)"
+    case "$line" in "dismissed-recheck: fixed — "*) drops="$drops$path$TAB${line#dismissed-recheck: fixed — }"$'\n' ;; esac
+  done <<EOF
+$(ns_undecided)
+EOF
+  [ -n "$drops" ] || return 0
+  if [ "$1" = post ] && ! ns_lock_window; then
+    ns_err "run lock refused 4 times — the fixed-at-head drops are not written; $NS_NEXT_PICK"; NS_LOCK_REFUSED=1; return 0
+  fi
+  while IFS="$TAB" read -r path ev; do
+    [ -n "$path" ] || continue
+    ns_call_writer_helper dismissed-decide "$RF" "$path" drop --fixed "$head" "$ev" || { [ "$1" = post ] && ns_release; return 1; }
+  done <<EOF
+$drops
+EOF
+  if [ "$1" = post ]; then
+    local i0; ns_refresh; i0="$(st item)"
+    if [ "${ITEM#./}" = "${i0#./}" ] && [ "$PR" = "$(st pr)" ]; then
+      ns_pending_write "$(ns_pending_n)" "$(ns_fixnow_reentered)" || { ns_release; return 1; }
+    fi
+    ns_release
+  fi
+  return 0
+}
 ns_decide_record() { # write the batch line + one dismissed-decide per answer; fix-now answers kept in st fixnow
   local answers est n k=0 f=0 d=0 path dec name auto
   answers="$(st answers)"; [ -n "$answers" ] || answers='[]'
@@ -4011,6 +4049,12 @@ ns_decide() {
       ns_release
     fi
   fi
+  # Before any classification: a per-finding draft the drained head already fixes is dropped with its evidence,
+  # never asked or followed up (ns_decide_fixed — dismissed-recheck decides, never a model verdict)
+  NS_LOCK_REFUSED=0
+  ns_decide_fixed "$post" || return 1
+  if [ "$NS_LOCK_REFUSED" = 1 ]; then ns_emit_park decide "park written; decisions not recorded (run lock held) — $NS_NEXT_PICK"; return 0; fi
+  if [ "$post" = post ] && [ "$(ns_pending_n)" = 0 ] && [ -z "$(ns_undecided)" ]; then ns_emit_park decide "parked; nothing to decide"; return 0; fi
   # ONE snapshot of this item's undecided drafts, classified: a per-finding draft is followed up with no
   # question when it is below MEDIUM or no fix-now is available; the MEDIUM+ rest go into the one batched ask;
   # a summary still undecided (its auto-keep was refused) is the AUT-SUMMARY fallback

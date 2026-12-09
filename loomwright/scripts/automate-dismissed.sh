@@ -111,7 +111,10 @@
 #       message line naming it, before the summary line, which stays LAST. The
 #       unreadable-ledger skip above runs first and auto-keeps nothing. The owner
 #       drops an auto-kept summary by deleting it from `proposed/` (never recreated).
-#   dismissed-decide <runfile> <draft_path> <fix-now|follow-up|drop> [--auto]
+#   dismissed-decide <runfile> <draft_path> <fix-now|follow-up|drop> [--auto | --fixed <head_sha> <evidence>]
+#       `--fixed` (drop only; the driver's fixed-at-head drop after `dismissed-recheck` printed `fixed — <evidence>`):
+#       its ledger row ends with a 4th column `fixed` and its Progress line reads `dismissed: drop <name> — already
+#       fixed at <head7> (no question): <evidence>`; an evidence with a newline is refused.
 #       Refuses (`dismissed-decide: refused — <reason>`) a path that is not a
 #       regular file directly under `proposed/` named `<this run_id>--*--dismissed-*.md`
 #       (or, given a `--parallel` PARENT run file, `<run_id>-L<n>--*--dismissed-*.md` —
@@ -819,13 +822,21 @@ _dismissed_lane_ledger() {
 # dismissed-decide
 # --------------------------------------------------------------------------- #
 dismissed_decide() {
-  local runfile="${1:-}" draft="${2:-}" decision="${3:-}" auto=0
+  local runfile="${1:-}" draft="${2:-}" decision="${3:-}" auto=0 fixed=""
   local refuse="dismissed-decide: refused —"
   case "$decision" in fix-now|follow-up|drop) ;; *) echo "$refuse decision must be fix-now|follow-up|drop"; return 0 ;; esac
   case "${4:-}" in
     "") ;;
     --auto) auto=1 ;;
-    *) echo "$refuse unknown argument '${4:-}' (only --auto)"; return 0 ;;
+    --fixed)
+      # the driver's fixed-at-head drop: <head7> + dismissed-recheck's `fixed — …` evidence, one line each
+      fixed="${6:-}"
+      case "${5:-}" in ''|*[!0-9a-f]*) echo "$refuse --fixed needs <head_sha> <evidence>"; return 0 ;; esac
+      [ -n "$fixed" ] && [ "$decision" = drop ] || { echo "$refuse --fixed records only drop, with its evidence"; return 0; }
+      case "$fixed" in *"
+"*) echo "$refuse --fixed evidence holds a newline"; return 0 ;; esac
+      [ "$#" -le 6 ] || { echo "$refuse unknown argument '${7:-}'"; return 0; } ;;
+    *) echo "$refuse unknown argument '${4:-}' (only --auto, --fixed)"; return 0 ;;
   esac
   # --auto (the automatic follow-up — summary or per-finding draft) records ONLY follow-up.
   if [ "$auto" -eq 1 ] && [ "$decision" != follow-up ]; then
@@ -885,6 +896,7 @@ dismissed_decide() {
   # takes column 2 as the decision, so the extra column never changes what the row decides.
   local acol=""
   [ "$auto" -eq 1 ] && acol=$'\tauto'
+  [ -n "$fixed" ] && acol=$'\tfixed'
   if ! printf '%s%s\t%s\t%s%s\n' "$rows" "$name" "$decision" "$ts" "$acol" >> "$ledger" 2>/dev/null; then
     echo "$refuse ledger not writable ($ledger)"; return 0
   fi
@@ -904,6 +916,8 @@ print(t[:80])' "$f" 2>/dev/null)" || snippet=""
       snippet="followed up automatically (no question)"
     fi
   fi
+  # A fixed-at-head drop names the head and the re-check's evidence, in place of the finding snippet.
+  [ -n "$fixed" ] && snippet="already fixed at ${5:0:7} (no question): $fixed"
 
   case "$decision" in
     follow-up)
@@ -1093,6 +1107,91 @@ dismissed_cost() {
   return 0
 }
 
+# --------------------------------------------------------------------------- #
+# dismissed-recheck <draft_path> <head_sha> [--base <ref>] [--root <checkout>]
+# READ-ONLY. Is this per-finding draft already fixed at <head_sha>? Run automate-2026-12-09-005520 (L3):
+# the drain dismissed three findings `already-addressed` with a path:line and a fix commit, they became
+# MEDIUM+ drafts anyway, the owner answered "Fix all" and a no-op fix re-drain cost ~28 min. Prints ONE line:
+#   dismissed-recheck: fixed — <path>:<n> written by <c7> in this PR[; <path>:<n> …]
+#   dismissed-recheck: keep — <reason>
+# `fixed` ONLY when ALL hold — anything unreadable, ambiguous or missing is `keep` (fail toward asking):
+#   1. the draft's column-0 `- **Reason dismissed:** ` reads already-addressed (any case, `_`/space for `-`);
+#      stale / invalid / below_fix_floor / a free-text reason are disagreements, never "fixed";
+#   2. its `- **Evidence:** ` line cites at least one `<path>:<n>` (or `<path>:<n>-<m>`), and EVERY cited
+#      path resolves at <head_sha> (as written, or a bare basename matching exactly one file there) with
+#      line <n> inside the file;
+#   3. every 7–40-hex token in the evidence that holds a digit names a commit in this checkout that is
+#      <head_sha> or its ancestor (a cited fix commit outside the head's history contradicts "fixed here");
+#   4. at least one cited line, `git blame`d at <head_sha>, was written by a commit that is NOT in the base
+#      branch's history (`git merge-base <head> <base>`): the line the dismissal points at is the PR's own.
+#   <base> is --base, else resolve-base-branch.sh in the checkout (`origin/<b>` when that ref exists).
+# The draft's quoted finding text is never read — only the script-written column-0 metadata lines — and no
+# model verdict is taken on trust: a dismissal whose anchors do not hold at the head is asked as before.
+# LIMIT: a cited line written by the PR proves the PR touched that line, not that it fixes the finding;
+# the drain's own validation produced the claim, and this re-check only refuses one its anchors contradict.
+# Always exits 0.
+# --------------------------------------------------------------------------- #
+dismissed_recheck() {
+  local draft="${1:-}" head="${2:-}" base="" root="" P="dismissed-recheck:"
+  shift 2 2>/dev/null || { echo "$P keep — usage: dismissed-recheck <draft> <head_sha> [--base <ref>] [--root <checkout>]"; return 0; }
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --base) base="${2:-}"; shift 2 2>/dev/null || shift ;;
+      --root) root="${2:-}"; shift 2 2>/dev/null || shift ;;
+      *) echo "$P keep — unknown argument '$1'"; return 0 ;;
+    esac
+  done
+  [ -f "$draft" ] && [ -r "$draft" ] || { echo "$P keep — draft unreadable"; return 0; }
+  [ -n "$root" ] || root="$(_repo_root "$(_abs_dir "$(dirname "$draft")")")"
+  [ -n "$root" ] && git -C "$root" rev-parse --git-dir >/dev/null 2>&1 || { echo "$P keep — no git checkout"; return 0; }
+  local reason ev h mb tok c path n lc hits="" all="" r
+  reason="$(sed -n 's/^- \*\*Reason dismissed:\*\* //p' "$draft" | head -n 1 | tr 'A-Z_ ' 'a-z--' | sed 's/[[:space:]]*$//')"
+  [ "$reason" = already-addressed ] || { echo "$P keep — reason '${reason:-none}' is not already-addressed"; return 0; }
+  ev="$(sed -n 's/^- \*\*Evidence:\*\* //p' "$draft" | head -n 1)"
+  [ -n "$ev" ] || { echo "$P keep — no evidence line"; return 0; }
+  case "$head" in ''|*[!0-9a-f]*) echo "$P keep — head '$head' is not a sha"; return 0 ;; esac
+  h="$(git -C "$root" rev-parse -q --verify "$head^{commit}" 2>/dev/null)" || h=""
+  [ -n "$h" ] || { echo "$P keep — head $head is not in this checkout"; return 0; }
+  if [ -z "$base" ]; then
+    local b; b="$(bash "$SCRIPT_DIR/resolve-base-branch.sh" --repo "$root" 2>/dev/null | tail -n 1)"
+    case "$b" in ''|base_branch_*) echo "$P keep — base branch unresolved"; return 0 ;; esac
+    if git -C "$root" rev-parse -q --verify "refs/remotes/origin/$b" >/dev/null 2>&1; then base="origin/$b"; else base="$b"; fi
+  fi
+  mb="$(git -C "$root" merge-base "$h" "$base" 2>/dev/null)" || mb=""
+  [ -n "$mb" ] || { echo "$P keep — no merge base of $head and $base"; return 0; }
+  # 3. every commit-shaped token must be the head or its ancestor
+  for tok in $(printf '%s\n' "$ev" | grep -oE '(^|[^0-9A-Za-z])[0-9a-f]{7,40}([^0-9A-Za-z]|$)' | grep -oE '[0-9a-f]{7,40}'); do
+    case "$tok" in *[0-9]*) ;; *) continue ;; esac
+    c="$(git -C "$root" rev-parse -q --verify "$tok^{commit}" 2>/dev/null)" || c=""
+    [ -n "$c" ] || { echo "$P keep — cites $tok, not a commit in this checkout"; return 0; }
+    git -C "$root" merge-base --is-ancestor "$c" "$h" 2>/dev/null || { echo "$P keep — cites ${tok}, not in the head's history"; return 0; }
+  done
+  # 2 + 4. every cited path:line resolves at the head; at least one line is the PR's own
+  while IFS= read -r tok; do
+    [ -n "$tok" ] || continue
+    path="${tok%%:*}"; n="${tok#*:}"; n="${n%%-*}"; n=$((10#$n))
+    if ! git -C "$root" cat-file -e "$h:$path" 2>/dev/null; then
+      case "$path" in */*) echo "$P keep — $path does not exist at ${head:0:7}"; return 0 ;; esac
+      r="$(git -C "$root" ls-tree -r --name-only "$h" 2>/dev/null | awk -v b="$path" '{ x = $0; sub(/.*\//, "", x) } x == b')"
+      [ "$(printf '%s\n' "$r" | grep -c .)" = 1 ] || { echo "$P keep — $path does not name exactly one file at ${head:0:7}"; return 0; }
+      path="$r"
+    fi
+    lc="$(git -C "$root" cat-file -p "$h:$path" 2>/dev/null | wc -l | tr -d ' ')"
+    [ "$n" -ge 1 ] && [ "$n" -le "${lc:-0}" ] || { echo "$P keep — $path:$n is past the end of the file at ${head:0:7}"; return 0; }
+    all="$all$path:$n "
+    c="$(git -C "$root" blame -l --porcelain -L "$n,$n" "$h" -- "$path" 2>/dev/null | head -n 1 | cut -d' ' -f1)"
+    case "$c" in [0-9a-f]*) ;; *) continue ;; esac
+    git -C "$root" merge-base --is-ancestor "$c" "$mb" 2>/dev/null && continue
+    hits="$hits${hits:+; }$path:$n written by ${c:0:7} in this PR"
+  done <<EOF
+$(printf '%s\n' "$ev" | grep -oE '[A-Za-z0-9_./@+-]*[A-Za-z0-9_@+-]\.[A-Za-z0-9]+:[0-9]+(-[0-9]+)?' | sed 's|^\./||')
+EOF
+  [ -n "$all" ] || { echo "$P keep — the evidence cites no path:line"; return 0; }
+  [ -n "$hits" ] || { echo "$P keep — no cited line (${all% }) was written by this PR"; return 0; }
+  echo "$P fixed — $hits"
+  return 0
+}
+
 main() {
   local cmd="${1:-}"; shift || true
   case "$cmd" in
@@ -1100,7 +1199,8 @@ main() {
     dismissed-decide)  dismissed_decide "$@" ;;
     dismissed-pending) dismissed_pending "$@" ;;
     dismissed-cost)    dismissed_cost "$@" ;;
-    *) echo "automate-dismissed: unknown subcommand: ${cmd:-<none>} (dismissed-drafts|dismissed-decide|dismissed-pending|dismissed-cost)" ;;
+    dismissed-recheck) dismissed_recheck "$@" ;;
+    *) echo "automate-dismissed: unknown subcommand: ${cmd:-<none>} (dismissed-drafts|dismissed-decide|dismissed-pending|dismissed-cost|dismissed-recheck)" ;;
   esac
   return 0
 }

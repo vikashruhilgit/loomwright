@@ -405,7 +405,42 @@ db_two6() {
   return 0
 }
 
-for db_leg in "AC1:db_ac1:only LOW / INFO per-finding drafts ⇒ no question, each follow-up with the auto ledger column, all listed in the park's auto_followed_up + its message names the count and the hand-drop command" \
+# FIXED — run automate-2026-12-09-005520 L3: drafts the drain dismissed `already-addressed` were asked about although
+# the head already held the fix. Before the ask, each undecided per-finding draft is re-checked against the drained
+# head: dropped (ledger row `drop` + `fixed`, one Progress line carrying the evidence) ONLY when its reason is
+# already-addressed AND every cited path:line resolves at the head AND a cited line was written by the PR's own
+# commits; a cited line older than the PR, or another reason, stays undecided and is asked.
+db_fixed_repo() { # builds main (src/old.js) + the PR commit (src/guard.js); prints the PR head sha
+  ( cd "$CASE_ROOT" && export HOME="$CASE_HOME" && eval "export $GIT_ENV" \
+    && mkdir -p src && printf 'a\nb\nc\n' > src/old.js && git add src/old.js && git commit -qm base \
+    && git checkout -qb feature/fixed && printf 'x\ny\nif (refused) throw err;\nz\n' > src/guard.js \
+    && git add src/guard.js && git commit -qm 'fail fast on a refused request' && git rev-parse HEAD ) 2>/dev/null
+}
+db_fixed() {
+  local drv="$1" head c7 fixed="" kept="" d
+  db_pre "{finding: \"wait_response does not fail fast on a refused request\", reason: already-addressed, source: issue_comments, evidence: \"src/guard.js:3 — the refusal check throws at once\"}, {finding: \"old helper lacks a bounds check\", reason: already-addressed, source: reviews, evidence: \"src/old.js:2 — already bounded\"}, {finding: \"Validate the port range\", reason: \"out of scope\", source: reviews, evidence: \"src/guard.js:3 — separate concern\"}" \
+    || { LEG_MSG="scratch"; return 1; }
+  head="$(db_fixed_repo)"; [ -n "$head" ] || { LEG_MSG="git fixture not built"; return 1; }
+  c7="${head:0:7}"
+  printf '{"base_branch":"main"}\n' > "$CASE_ROOT/.supervisor/config.json"
+  db_call "$drv" "$CASE_DIR/seams.none" --result "{\"drain_result\":\"READY\",\"termination_reason\":\"converged\",\"ready_sha\":\"$head\"}"
+  [ "$DB_RC" = 0 ] && [ "$(db_jq -r .gate)" = AUT-DISMISS ] || { db_fail "want the AUT-DISMISS ask for the two drafts the head does not fix"; return 1; }
+  [ "$(db_jq '.questions[0].drafts | length')" = 2 ] && ! db_jq -r '.questions[0].question' | grep -q 'fail fast' \
+    || { LEG_MSG="asked about $(db_jq '.questions[0].drafts | length') draft(s): $(db_jq -r '.questions[0].question' | head -c 300)"; return 1; }
+  fixed="$(awk -F'\t' '$2 == "drop" && $4 == "fixed" { print $1 }' "$(db_led)" 2>/dev/null)"
+  [ "$(printf '%s\n' "$fixed" | grep -c .)" = 1 ] && [ ! -e "$(db_prop)/$fixed" ] \
+    || { LEG_MSG="ledger fixed-drop rows: '$fixed' (want exactly one, its draft deleted)"; return 1; }
+  grep -qE -- "^- [0-9T:Z-]+ dismissed: drop ${fixed} — already fixed at ${c7} \(no question\): src/guard\.js:3 written by ${c7} in this PR" "$CASE_RF" \
+    || { LEG_MSG="no Progress line naming the fixed-at-head drop with its evidence: $(grep 'dismissed: drop' "$CASE_RF" | head -n 2)"; return 1; }
+  while IFS= read -r d; do db_undecided "$d" && kept="$kept${d##*/} "; done <<EOF
+$(db_findings)
+EOF
+  [ "$(printf '%s' "$kept" | wc -w | tr -d ' ')" = 2 ] || { LEG_MSG="undecided drafts left: '$kept' (want the two the head does not fix)"; return 1; }
+  return 0
+}
+
+for db_leg in "FIXED:db_fixed:an already-addressed draft whose cited line the PR's own commit wrote at the drained head ⇒ dropped with its evidence, no question; a pre-PR line or another reason ⇒ still asked" \
+  "AC1:db_ac1:only LOW / INFO per-finding drafts ⇒ no question, each follow-up with the auto ledger column, all listed in the park's auto_followed_up + its message names the count and the hand-drop command" \
   "AC2:db_ac2:two MEDIUM + one LOW, fix-now available ⇒ ONE AUT-DISMISS question listing only the two MEDIUM (numbered, three labels); Fix selected (note 2) ⇒ that draft's fix-now spawn, the other MEDIUM and the LOW follow-up auto; post-park the D3 hand-off" \
   "AC3:db_ac3:PICK ⇒ no AUT-PENDING, the per-finding draft follow-up auto (interactive and --non-interactive); a refused --auto ⇒ AUT-PENDING is the fallback ask" \
   "AC4:db_ac4:MEDIUM drafts with no fix-now left (fix_now_reentered: true pre-park; a post-park ask — fix-now unavailable line) ⇒ no question, all follow-up auto" \
