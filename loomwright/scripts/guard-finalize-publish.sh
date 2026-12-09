@@ -7,10 +7,16 @@
 #                                                  hooks.json leaf carries NO `|| true` (CLAUDE.md
 #                                                  §"Plugin Hooks"; the second fail-CLOSED command
 #                                                  hook after guard-test-integrity.sh).
-#   guard-finalize-publish.sh write-marker [--skip-children-check] [--expect-id <id>]...
+#   guard-finalize-publish.sh write-marker [--skip-children-check] [--if-live] [--expect-id <id>]...
 #                                                  The ONLY writer of the finalize-gate marker.
 #                                                  Flags in any order; an unknown one refuses
-#                                                  (`bad_args`).
+#                                                  (`bad_args`). `--if-live`: with no live run at
+#                                                  the session's run root it prints
+#                                                  {"status":"not_live",…} and exits 0, writing
+#                                                  nothing (the guard asks no marker there); a
+#                                                  live run gets exactly the checks below. For a
+#                                                  caller that pushes whether or not a run is live
+#                                                  (/automate's push retry).
 #
 # WHY: FINALIZE point 5 (the children-settled check) was a numbered prose step, and a lane ran it
 # AFTER pushing and opening its PR — nothing refused that. Now a Supervisor run cannot `git push` /
@@ -484,7 +490,7 @@ read_live_session() {
 if [ "${1:-}" = "write-marker" ]; then
   refuse() { printf '{"status":"refused","reason":"%s"}\n' "$1"; exit 1; }
   shift
-  skip=0; bad_args=0
+  skip=0; bad_args=0; iflive=0
   EXPECT_ARGS=()   # explicit `--expect-id <id>` args, forwarded verbatim to the join
   # Flags in any order. An unknown argument refuses (`bad_args`) rather than being ignored: a
   # misspelt `--expect-id` silently dropped would pass the check on less evidence than asked for.
@@ -493,6 +499,7 @@ if [ "${1:-}" = "write-marker" ]; then
   while [ $# -gt 0 ]; do
     case "$1" in
       --skip-children-check) skip=1; shift ;;
+      --if-live) iflive=1; shift ;;
       --expect-id)
         if [ $# -ge 2 ] && [ -n "$2" ]; then
           EXPECT_ARGS[${#EXPECT_ARGS[@]}]="--expect-id"; EXPECT_ARGS[${#EXPECT_ARGS[@]}]="$2"; shift 2
@@ -511,7 +518,15 @@ if [ "${1:-}" = "write-marker" ]; then
   [ "$SESSION_RC" = 3 ] && refuse "run_root_link_dangling"
   resolve_root create
   [ "$GATE_UNRESOLVED" = 1 ] && refuse "gate_dir_unresolvable"
-  read_live_session || refuse "no_active_session"
+  # --if-live: no live run here means the guard has no marker to ask for at this root, so there is nothing to
+  # write — `not_live`, exit 0, nothing written or removed. Every other refusal is unchanged (header).
+  if ! read_live_session; then
+    if [ "$iflive" = 1 ]; then
+      [ "$bad_args" = 1 ] && refuse "bad_args"
+      printf '{"status":"not_live","reason":"no_active_session"}\n'; exit 0
+    fi
+    refuse "no_active_session"
+  fi
   MARKER="$LOG_DIR/$SESSION_ID.finalize-gate"
   SESSION_LOG="$LOG_DIR/$SESSION_ID.jsonl"
   rm -f "$MARKER" 2>/dev/null

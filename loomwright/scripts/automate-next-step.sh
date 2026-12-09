@@ -2291,9 +2291,13 @@ ns_push_retry_due() {
   st_set prt_local "$l"; st_set prt_head "$h"; st_set prt_src "$src"
 }
 # step: push-retry — the claim (as the drain takes it), ## Current back to running, ONE Progress line, then ONE
-# `push retry` spawn: the fix worker's push list (refold, the claim assert in scope, the plain push — the
-# publish guard judges it like any push) and, once pushed, the drain's next round (the same /review-pr
-# --until-mergeable invocation: its round ledger is per PR, so the bound carries on). It is the escalated
+# `push retry` spawn: the fix worker's push list (refold, the claim assert in scope, the finalize-gate marker,
+# the plain push — the publish guard judges it like any push) and, once pushed, the drain's next round (the same
+# /review-pr --until-mergeable invocation: its round ledger is per PR, so the bound carries on). The marker line is
+# `guard-finalize-publish.sh write-marker --if-live`, run after the refold so it records the HEAD that is pushed: a
+# resumed session has no marker of its own, and a run still live at the run root (a lane's Supervisor session)
+# gates the push. write-marker runs its own checks (live run, children settled, HEAD); a refusal stops the list
+# and re-parks push_failed with that reason; no live run ⇒ `not_live`, nothing written. It is the escalated
 # drain finishing, not a second one: no fix worker, no new findings asked for, no merge watcher armed here
 ns_push_retry() {
   local l h src x inv
@@ -2312,11 +2316,12 @@ ns_push_retry() {
   ns_claim_on && inv="$inv --claim-outer --claim-holder $CLAIM_H"
   [ "$CHEAP" = 1 ] && inv="$inv --cheap"
   x="$("$JQ" -cn --arg b "$BRANCH" --arg l "$l" --arg h "$h" --arg i "$inv" --arg refold "$HERE/release-refold.sh" \
+      --arg marker "bash $HERE/guard-finalize-publish.sh write-marker --if-live" \
       --arg assert "$(ns_claim_on && printf 'bash %s assert %s' "$NS_CLAIM_SH" "$PR")" '{what: "push retry", branch: $b,
       local_sha: $l, pr_head_sha: $h,
-      push: (["bash " + $refold] + (if $assert == "" then [] else [$assert] end) + ["git push origin HEAD:" + $b]),
+      push: (["bash " + $refold] + (if $assert == "" then [] else [$assert] end) + [$marker, "git push origin HEAD:" + $b]),
       drain_invocation: $i,
-      then: ("run each push line as its own plain Bash call, in order, in this checkout (on " + $b + " at " + $l + "); never a force push, never a workaround if one is refused. Refused or failed ⇒ stop and --result {\"pushed\": false, \"push_failed\": \"<the refusing line, one line>\"} (the driver re-parks escalated push_failed). Pushed ⇒ run the drain_invocation inline (the drain'"'"'s next round), then --result with its DRAIN report: {\"review_heal_result\": <the verbatim terminal REVIEW_HEAL_RESULT text> (or \"review_heal_result_file\"), \"head_sha\": <the pushed head>, \"ready_sha\": <the head it ended READY on>} — or {\"no_terminal_block\": true}. The driver writes the pinned re-drain lines and runs GATE")}')"
+      then: ("run each push line as its own plain Bash call, in order, in this checkout (on " + $b + " at " + $l + "); never a force push, never a workaround if one is refused. Refused or failed (the write-marker line refusing included) ⇒ stop and --result {\"pushed\": false, \"push_failed\": \"<the refusing line, one line>\"} (the driver re-parks escalated push_failed). Pushed ⇒ run the drain_invocation inline (the drain'"'"'s next round), then --result with its DRAIN report: {\"review_heal_result\": <the verbatim terminal REVIEW_HEAL_RESULT text> (or \"review_heal_result_file\"), \"head_sha\": <the pushed head>, \"ready_sha\": <the head it ended READY on>} — or {\"no_terminal_block\": true}. The driver writes the pinned re-drain lines and runs GATE")}')"
   ns_emit spawn push-retry "$x"
   # the persisted default for a no-result call only (as ns_drain's NEXT=drain-result): a --result is routed by
   # the `pending_what = "push retry"` branch of the dispatch below (DRAIN report ⇒ drain-result, refusal ⇒ here)
