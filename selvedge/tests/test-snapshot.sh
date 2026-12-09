@@ -297,6 +297,19 @@ console.log(S.redactValues(new URL('http://localhost/u/' + v + '/x').pathname, [
   && ok "redactValues finds a value in the form a URL path keeps it (a requests path: @ raw, space as %20)" \
   || ko "redactValues path form: $out"
 
+# The path form Chromium itself produces, which is not encodeURI's: `[`, `]` and `%` raw, `\` as `/`
+# (each pair below is a value and the path Chromium 1.65.1 sent for '/u/' + value, probed); and `|`
+# raw, as the WHATWG parser keeps it. Innocent path text around the value stays as it was.
+out="$(SNAP_MODULE="$LIB/snapshot.mjs" node --input-type=module -e "
+import { pathToFileURL } from 'node:url';
+const S = await import(pathToFileURL(process.env.SNAP_MODULE).href);
+const cases = [['p[w d]1', 'p[w%20d]1'], ['50% off', '50%%20off'], ['a\\\\b c', 'a/b%20c'], ['a|b c', 'a%7Cb%20c'], ['a|b c', 'a|b%20c'], ['x\"y{z}', 'x%22y%7Bz%7D']];
+const bad = cases.map(([v, sent]) => [v, S.redactValues('/api/users/' + sent + '/[x]', [{ name: 'PW', value: v }])]).filter(([, got]) => got !== '/api/users/{{PW}}/[x]');
+console.log(bad.length ? JSON.stringify(bad) : 'all');" 2>&1)"
+[ "$out" = 'all' ] \
+  && ok "redactValues finds a value in the path form Chromium sends it ([ ] % raw, \\ as /, space as %20) and the WHATWG form (| raw); the path around it is kept" \
+  || ko "redactValues Chromium path form: $out"
+
 echo "-- a resolved value never reaches the JSON error or stderr (stub Playwright that throws it)"
 TENV="SELVEDGE_PLAYWRIGHT_MODULE=$THROW/index.mjs"
 TSECRET='hunter2: "x\y'
@@ -495,6 +508,13 @@ D="$(rundir ac5-noaction)"
 snap ac5-noaction "$PWENV" -- "$AURL/" --run-dir "$D" --steps "$(steps ac5noaction '[{"type":"goto","url":"'"$AURL"'/cookie?probe='"$AC5_QUERY"'"}]')"
 check "AC5 control: a prefix with no action (a goto only) prints no requests key" \
   'rc === 0 && Object.keys(json()).join() === "schema_version,url,steps_run,failed_step,error,aria_snapshot"'
+D="$(rundir ac5-path)"
+# a {{NAME}} value the page puts in a URL path: Chromium sends 'p[w d]1' as p[w%20d]1 ([ ] raw)
+AC5_PATHV='p[w d]1'
+export AC5_PATHV
+snap ac5-path "$PWENV" AC5_PATHV="$AC5_PATHV" -- "$AURL/sign-in-api" --run-dir "$D" --steps "$(steps ac5path '[{"type":"fill","locator":{"label":"Email"},"value":"{{AC5_PATHV}}"},{"type":"click","locator":{"role":"button","name":"Look up"}},{"type":"wait_for","locator":{"text":"looked up 404"},"state":"visible"}]')"
+check "AC5 a {{NAME}} value in a request path is listed as {{NAME}}, never raw, as Chromium sent it, or URL-encoded" \
+  'rc === 0 && json().requests.some((r) => r.step === 1 && r.method === "GET" && r.path === "/api/users/{{AC5_PATHV}}" && r.status === 404) && !out.includes(E.AC5_PATHV) && !out.includes("p[w%20d]1") && !out.includes(encodeURI(E.AC5_PATHV)) && !out.includes(encodeURIComponent(E.AC5_PATHV))'
 
 echo "-- the url itself does not load"
 C="$(node -e 'const s = require("net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); })')"

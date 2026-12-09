@@ -234,14 +234,20 @@ export function encodedForms(value) {
       forms.add(enc.replace(/'/g, "''"));
     }
   }
-  // URL-encoded, as a page sends the value in a query string, and as a URL path keeps it (`@`, `:`,
-  // `=` raw, a space as %20: a snapshot's `requests` path) (a lone surrogate has no such form)
-  for (const encode of [encodeURIComponent, encodeURI]) {
-    try {
-      forms.add(encode(value));
-    } catch {
-      // keep the other forms
-    }
+  // URL-encoded, as a page sends the value in a query string, and as a URL path keeps it (a
+  // snapshot's `requests` path, a run's `response.path`) (a lone surrogate has no such form). A path
+  // is not encodeURI's form: Chromium's URL parser (probed per printable ASCII character) keeps `[`,
+  // `]` and `%` raw and turns `\` into `/`, and the WHATWG parser (Node's URL) also keeps `|` raw, so
+  // both are derived from encodeURI's. A `?` or `#` ends the path; the part after it is not in it.
+  try {
+    forms.add(encodeURIComponent(value));
+    const uri = encodeURI(value);
+    const chromiumPath = uri.replace(/%5B/g, '[').replace(/%5D/g, ']').replace(/%25/g, '%').replace(/%5C/g, '/');
+    forms.add(uri);
+    forms.add(chromiumPath);
+    forms.add(chromiumPath.replace(/%7C/g, '|'));
+  } catch {
+    // keep the other forms
   }
   forms.delete('');
   return [...forms];

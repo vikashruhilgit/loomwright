@@ -58,13 +58,15 @@
 //                 password"} and sets no cookie; else 400 JSON {"error": "email and password are
 //                 required"}. Every request to /api/login is counted, whatever its method
 //                 (/control/hits?path=/api/login): a run that sends one of its own shows
-//   /sign-in-api  an "Email" and a "Password" field and four buttons, each fetching from the page
+//   /sign-in-api  an "Email" and a "Password" field and five buttons, each fetching from the page
 //                 (what a wait_response step catches): "Submit" POSTs {email, password} as JSON to
 //                 /api/login, reads the reply and shows "status <code>" (data-testid "result");
 //                 "Try twice" POSTs WRONG_PASSWORD, then (after its answer) the field's password, then
 //                 shows "2 attempts done"; "Check" GETs /api/ok (text, not JSON) and shows "checked";
 //                 "Ping" GETs /api/ok and shows "pinged <code>" WITHOUT reading the reply's body (the
-//                 browser then never finishes that body: a body a run cannot read)
+//                 browser then never finishes that body: a body a run cannot read); "Look up" GETs
+//                 /api/users/<the Email field's value> (a value in a URL path; answered 404) and shows
+//                 "looked up <code>"
 //   /api/big      GET: text/plain of BIG_REPLY_CHARS characters (past the runner's 64 KiB reply cap)
 //   /api/ok       GET: text/plain "ok\n" (a body with a trailing newline)
 //   anything else 404 text
@@ -248,6 +250,7 @@ const SIGN_IN_API = page(
 <button type="button" id="twice">Try twice</button>
 <button type="button" id="check">Check</button>
 <button type="button" id="ping">Ping</button>
+<button type="button" id="lookup">Look up</button>
 <p data-testid="result" id="result">idle</p></main>
 <script>
 const result = document.getElementById('result');
@@ -269,6 +272,11 @@ document.getElementById('twice').addEventListener('click', async () => {
 document.getElementById('ping').addEventListener('click', async () => {
   const r = await fetch('/api/ok');
   result.textContent = 'pinged ' + r.status;
+});
+document.getElementById('lookup').addEventListener('click', async () => {
+  const r = await fetch('/api/users/' + document.getElementById('email').value);
+  await r.text();
+  result.textContent = 'looked up ' + r.status;
 });
 document.getElementById('check').addEventListener('click', async () => {
   await (await fetch('/api/ok')).text();
