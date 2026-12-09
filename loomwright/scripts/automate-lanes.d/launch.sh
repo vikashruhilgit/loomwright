@@ -240,6 +240,12 @@ _lanes_spawn() {
   local prompt="$1" sid="$2" label="$3" in pid st off i s="" ch parent_run
   _lanes_claude_flags "$LN_DIR" "$LN_LOG" || { echo "lane-launch: refused — $LN_LANE — $LN_FLAGS_WHY"; return 1; }
   ch="$(_lanes_claim_holder)" || { echo "lane-launch: refused — $LN_LANE — claim holder unresolved ($ch)"; return 1; }
+  # host mode: the lane's OWN host state dir — recorded at its first launch, reused from any coordinator session —
+  # never the coordinator's (_lanes_host_state); unresolvable or a recorded dir failing its re-check ⇒ refused
+  local hs; hs="$(_lanes_host_state "$LN_DIR" 1)" || { echo "lane-launch: refused — $LN_LANE — host_state_dir_unavailable: $hs"; return 1; }
+  # … and its state.md current for the session the lane's repo seed names, before that session (a --continue
+  # Supervisor skips INIT) reaches FINALIZE's guard (_lanes_host_state_seed; advisory, the guard fails closed)
+  _lanes_host_state_seed "$LN_DIR" "$hs"
   local -a flags=("${LN_FLAGS[@]}")
   [ -n "$sid" ] && flags+=(--resume "$sid")
   local -a envu=(-u CLAUDECODE -u CLAUDE_PID -u LOOMWRIGHT_HOLDER_PID)   # a coordinator's holder pin never reaches a lane
@@ -251,6 +257,7 @@ _lanes_spawn() {
   [ "$LN_STRIP_OPTOUT" = 1 ] && envu+=(-u LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS)   # --without-gate-optout
   # the holder as a NAME=VALUE word AFTER every -u (env reads options first, then assignments)
   [ -n "$ch" ] && envu+=("LOOMWRIGHT_CLAIM_HOLDER=$ch")
+  [ -n "$hs" ] && envu+=("LOOMWRIGHT_HOST_STATE_DIR=$hs")
   # the spawn markers (usage budget A5), also after every -u: a lane session's kind, and the COORDINATOR run's id —
   # lane.json's parent_run_id (_lane_ctx validated it), never the lane's own run id and never the launcher's env.
   # The lane's own phase sessions carry the same id (phase.sh _lanes_phase_marks reads the same lane.json)

@@ -7,10 +7,16 @@
 #                                                  hooks.json leaf carries NO `|| true` (CLAUDE.md
 #                                                  §"Plugin Hooks"; the second fail-CLOSED command
 #                                                  hook after guard-test-integrity.sh).
-#   guard-finalize-publish.sh write-marker [--skip-children-check] [--expect-id <id>]...
+#   guard-finalize-publish.sh write-marker [--skip-children-check] [--if-live] [--expect-id <id>]...
 #                                                  The ONLY writer of the finalize-gate marker.
 #                                                  Flags in any order; an unknown one refuses
-#                                                  (`bad_args`).
+#                                                  (`bad_args`). `--if-live`: with no live run at
+#                                                  the session's run root it prints
+#                                                  {"status":"not_live",…} and exits 0, writing
+#                                                  nothing (the guard asks no marker there); a
+#                                                  live run gets exactly the checks below. For a
+#                                                  caller that pushes whether or not a run is live
+#                                                  (/automate's push retry).
 #
 # WHY: FINALIZE point 5 (the children-settled check) was a numbered prose step, and a lane ran it
 # AFTER pushing and opening its PR — nothing refused that. Now a Supervisor run cannot `git push` /
@@ -31,6 +37,9 @@
 # evidence of settlement), or when `--skip-children-check` is given (recorded as `skipped`). It
 # refuses (`session_log_missing`) when the session log is absent or unreadable: the check reports
 # that as `no_identity_rows` for its own fail-SAFE callers, and a gate must not consume it as a pass.
+# One exception, decided after the check runs: a lane checkout whose check READ the lane's other logs
+# (its output's `lane_logs` > 0 — check-children-settled.sh "THE LANE'S LOGS") is judged on the check's
+# own verdict, so a resumed lane whose rows are all in those logs is not refused for the missing one.
 # EXPECTED IDS (agnostic-phase1/02): the check is run with one `--expect-id` per worker id this run
 # recorded — the `### {worker-id} ({subtask-id})` headings and `agent_id:` / `worker_id:` keys under
 # state.md's `## Worker Results` (read_worker_result_ids) plus any explicit `--expect-id <id>`
@@ -481,7 +490,7 @@ read_live_session() {
 if [ "${1:-}" = "write-marker" ]; then
   refuse() { printf '{"status":"refused","reason":"%s"}\n' "$1"; exit 1; }
   shift
-  skip=0; bad_args=0
+  skip=0; bad_args=0; iflive=0
   EXPECT_ARGS=()   # explicit `--expect-id <id>` args, forwarded verbatim to the join
   # Flags in any order. An unknown argument refuses (`bad_args`) rather than being ignored: a
   # misspelt `--expect-id` silently dropped would pass the check on less evidence than asked for.
@@ -490,6 +499,7 @@ if [ "${1:-}" = "write-marker" ]; then
   while [ $# -gt 0 ]; do
     case "$1" in
       --skip-children-check) skip=1; shift ;;
+      --if-live) iflive=1; shift ;;
       --expect-id)
         if [ $# -ge 2 ] && [ -n "$2" ]; then
           EXPECT_ARGS[${#EXPECT_ARGS[@]}]="--expect-id"; EXPECT_ARGS[${#EXPECT_ARGS[@]}]="$2"; shift 2
@@ -508,7 +518,15 @@ if [ "${1:-}" = "write-marker" ]; then
   [ "$SESSION_RC" = 3 ] && refuse "run_root_link_dangling"
   resolve_root create
   [ "$GATE_UNRESOLVED" = 1 ] && refuse "gate_dir_unresolvable"
-  read_live_session || refuse "no_active_session"
+  # --if-live: no live run here means the guard has no marker to ask for at this root, so there is nothing to
+  # write — `not_live`, exit 0, nothing written or removed. Every other refusal is unchanged (header).
+  if ! read_live_session; then
+    if [ "$iflive" = 1 ]; then
+      [ "$bad_args" = 1 ] && refuse "bad_args"
+      printf '{"status":"not_live","reason":"no_active_session"}\n'; exit 0
+    fi
+    refuse "no_active_session"
+  fi
   MARKER="$LOG_DIR/$SESSION_ID.finalize-gate"
   SESSION_LOG="$LOG_DIR/$SESSION_ID.jsonl"
   rm -f "$MARKER" 2>/dev/null
@@ -523,7 +541,10 @@ if [ "${1:-}" = "write-marker" ]; then
   else
     # check-children-settled.sh reads a missing/unreadable log as `no_identity_rows` (fail-SAFE for
     # its own callers). A gate must not consume that as a pass: no log is no evidence at all.
-    [ -f "$SESSION_LOG" ] && [ -r "$SESSION_LOG" ] || refuse "session_log_missing"
+    # Decided after the check runs: a LANE's resumed session may have no session log while the lane's other logs
+    # (check-children-settled.sh "THE LANE'S LOGS") hold every row — then the check reports `lane_logs` > 0 and its
+    # own verdict decides. Anything else with no session log refuses, exactly as before.
+    log_ok=1; [ -f "$SESSION_LOG" ] && [ -r "$SESSION_LOG" ] || log_ok=0
     # The ids this run spawned and recorded (`## Worker Results` headings / agent_id: keys) are
     # EXPECTED: each must have a terminal row even when its agent_identity row never landed. No
     # section, or an empty one => no --expect-id => the join runs exactly as before. A section with
@@ -551,6 +572,9 @@ EOF
     else
       res="$(bash "$HERE/check-children-settled.sh" --log "$SESSION_LOG" --all ${EXPECT_ARGS[@]+"${EXPECT_ARGS[@]}"} 2>/dev/null)"
     fi
+    lane_logs="$(printf '%s' "$res" | jq -r '.lane_logs // 0' 2>/dev/null)"
+    case "$lane_logs" in ''|*[!0-9]*) lane_logs=0 ;; esac
+    [ "$log_ok" = 1 ] || [ "$lane_logs" -gt 0 ] || refuse "session_log_missing"
     children_status="$(printf '%s' "$res" | jq -r '.status // empty' 2>/dev/null)"
     case "$children_status" in
       # recorded verbatim — `no_identity_rows` is a pass, never `settled` (async-orchestration point 5)

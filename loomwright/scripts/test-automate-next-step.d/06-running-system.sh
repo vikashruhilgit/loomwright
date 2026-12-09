@@ -89,3 +89,70 @@ if new_scratch "$FIX/reconcile-closeout-merged"; then
 else
   no "V8: scratch repo not built"
 fi
+
+# ---- VR — the validation gate runs a running-system step that can run before merge (run automate-2026-12-09-005520
+# L3: `validation-gate: unrun — V2 Running system — tuning run` asked AUT-WAIVE for `node selvedge/eval/harness.mjs
+# run --set tuning`, which runs on the PR branch). The owner's rule: validate before merge when possible; waive, merge,
+# then validate only when it is not. The step's own text decides: a local command and no deploy / production /
+# after-merge words ⇒ the `validation run` spawn, never AUT-WAIVE; a FAIL is fixed on the PR (escalated park, no
+# waiver offered); a step that names a deploy / staging, or no command at all, still asks AUT-WAIVE.
+echo "-- VR. validation gate: a pre-merge-runnable running-system step runs, never AUT-WAIVE"
+VR_PR=https://github.com/vikashruhilgit/loomwright/pull/537
+VR_READY='{"drain_result":"READY","termination_reason":"converged","ready_sha":"8f8a52d"}'
+VR_ITEM_REL=.supervisor/requirements/automate-speed/01-question-gates-dont-stall.md
+vr_case() { # <V3 text> — the AUT-WAIVE fixture with its V3 entry replaced; seams none
+  new_scratch "$FIX/gate-validation-waive" || return 1
+  VR_V3="$1" awk 'BEGIN { t = ENVIRON["VR_V3"] } /^3\. Running system: / { print t; next } { print }' "$CASE_ROOT/$VR_ITEM_REL" > "$CASE_DIR/item.t" \
+    && mv "$CASE_DIR/item.t" "$CASE_ROOT/$VR_ITEM_REL" && : > "$CASE_DIR/seams.none"
+}
+vr_call() { VR_OUT="$(in_case "$DRIVER" "$CASE_DIR/seams.none" bash "$DRIVER" "$CASE_RF" "$@" 2>"$CASE_DIR/vr.err")"; VR_RC=$?; }
+vr_jq() { printf '%s' "$VR_OUT" | jq "$@" 2>/dev/null; }
+
+# VR1 — runnable ⇒ the spawn (step, command, evidence file), no ask; its FAIL ⇒ the escalated park, still no ask
+if vr_case '3. **Running system — tuning run:** `node selvedge/eval/harness.mjs run --set tuning` on the new engine version writes a report in which false-PASS is 0 of 12.'; then
+  vr_call --result "$VR_READY"; o1="$VR_OUT"; r1=$VR_RC
+  vr_call --result '{"validation_run":{"step":3,"verdict":"FAIL","note":"the report shows 2 false-PASS of 12"}}'; o2="$VR_OUT"; r2=$VR_RC
+  if [ "$r1" = 0 ] && printf '%s' "$o1" | jq -e '.do == "spawn" and .what == "validation run" and .step == "validation" and .validation_step == 3
+         and .command_untrusted == "node selvedge/eval/harness.mjs run --set tuning" and .title_untrusted == "Running system — tuning run"
+         and .evidence_file == "docs/evidence/01-question-gates-dont-stall-validation-3.md"' >/dev/null 2>&1 \
+     && ! grep -q 'AUT-WAIVE' <<<"$o1$o2" \
+     && [ "$r2" = 0 ] && printf '%s' "$o2" | jq -e '.do == "park" and .escalation_cause == "validation_unrun"' >/dev/null 2>&1 \
+     && grep -qF -- 'validation-runnable: yes — V3 Running system — tuning run' "$CASE_RF" \
+     && grep -qE -- '^- [0-9T:Z-]+ validation run V3: FAIL — the report shows 2 false-PASS of 12' "$CASE_RF" \
+     && ! grep -q 'validation waived' "$CASE_RF"; then
+    ok "VR1: a pre-merge-runnable step ⇒ the validation run spawn (step, command, evidence file), never AUT-WAIVE; its FAIL ⇒ escalated validation_unrun, no waiver offered"
+  else no "VR1: runnable step wrong: rc $r1/$r2, spawn $(printf '%s' "$o1" | jq -c '{do, what, step, command_untrusted, evidence_file, gate}' 2>/dev/null), then $(printf '%s' "$o2" | jq -c '{do, gate, escalation_cause}' 2>/dev/null) $(head -c 300 "$CASE_DIR/vr.err")"; fi
+else no "VR1: scratch not built"; fi
+
+# VR2 — the step needs a deploy / staging ⇒ not runnable before merge ⇒ AUT-WAIVE asked, the reason recorded
+if vr_case '3. **Running system:** `node scripts/smoke.mjs` against the deployed staging site shows the new banner.'; then
+  vr_call --result "$VR_READY"
+  if [ "$VR_RC" = 0 ] && [ "$(vr_jq -r .gate)" = AUT-WAIVE ] \
+     && grep -qE 'cannot run before merge \(V3 Running system: needs (a deploy|staging)' < <(vr_jq -r '.questions[0].question') \
+     && ! grep -q 'validation-runnable' "$CASE_RF"; then
+    ok "VR2: a step that needs a deploy / staging ⇒ AUT-WAIVE is still asked, its question names why it cannot run before merge"
+  else no "VR2: deploy step: rc $VR_RC, $(vr_jq -c '{do, gate, what}') $(vr_jq -r '.questions[0].question' | head -c 300)"; fi
+else no "VR2: scratch not built"; fi
+
+# VR3 — unsure (no command in the step's own text) ⇒ keep asking
+if vr_case '3. Running system: watch one real run in this repo and paste the lines.'; then
+  vr_call --result "$VR_READY"
+  if [ "$VR_RC" = 0 ] && [ "$(vr_jq -r .gate)" = AUT-WAIVE ] && grep -qF 'no command a local runner can run is named in the step' < <(vr_jq -r '.questions[0].question'); then
+    ok "VR3: no command in the step's text ⇒ unsure ⇒ AUT-WAIVE still asked, the question says why"
+  else no "VR3: unsure step: rc $VR_RC, $(vr_jq -c '{do, gate, what}') $(vr_jq -r '.questions[0].question' | head -c 300)"; fi
+else no "VR3: scratch not built"; fi
+
+# VR4 — PASS: the spawn's DRAIN report (the run committed its evidence and ran the drain's next round) ⇒ the pinned
+# `validation re-drain` line, the gate re-reads `ok` from the PR body, the park — never asked, never waived
+if vr_case '3. **Running system — tuning run:** `node selvedge/eval/harness.mjs run --set tuning` writes a report with 0 false-PASS.'; then
+  vr_call --result "$VR_READY"; o1="$VR_OUT"
+  { printf '0\tpr view %s --json body\t%s\n' "$VR_PR" "$(jq -cn '{body: "## Validation\n\nValidation 3 — Running system — tuning run:\n\n```\nfalse-PASS: 0 of 12\n```\n"}')"; cat "$CASE_GH"; } > "$CASE_GH.t" && mv "$CASE_GH.t" "$CASE_GH"
+  vr_rh="$(printf 'REVIEW_HEAL_RESULT:\n  schema_version: 2\n  decision: READY\n  iterations: 1\n  issues_fixed: 0\n  remaining_issues: 0\n  pr_url: "%s"\n  notified: true\n  rounds: 1\n  fix_cycles: 0\n  repeat_check_failure: false\n  unresolved_bot_feedback: false\n  termination_reason: converged\n' "$VR_PR")"
+  vr_call --result "$(jq -cn --arg t "$vr_rh" '{review_heal_result: $t, head_sha: "9a9a9a9", ready_sha: "9a9a9a9"}')"; o2="$VR_OUT"; r2=$VR_RC
+  if printf '%s' "$o1" | jq -e '.what == "validation run"' >/dev/null 2>&1 && [ "$r2" = 0 ] \
+     && printf '%s' "$o2" | jq -e '.do == "park" and (.escalation_cause // "") != "validation_unrun"' >/dev/null 2>&1 \
+     && in_order "$CASE_RF" "validation-runnable: yes — V3" "owned drain started (validation run) — /review-pr $VR_PR" "validation re-drain READY" "validation-gate: ok — " \
+     && ! grep -q 'AUT-WAIVE' <<<"$o1$o2" && ! grep -q 'validation waived' "$CASE_RF"; then
+    ok "VR4: PASS ⇒ the run's DRAIN report writes the validation re-drain lines, the gate reads ok, the park — no AUT-WAIVE, no waiver"
+  else no "VR4: PASS path: rc $r2, $(printf '%s' "$o2" | jq -c '{do, gate, escalation_cause, message}' 2>/dev/null | head -c 400) $(head -c 300 "$CASE_DIR/vr.err")"; fi
+else no "VR4: scratch not built"; fi

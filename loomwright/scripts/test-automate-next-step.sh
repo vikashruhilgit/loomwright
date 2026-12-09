@@ -279,11 +279,13 @@ TAB="$(printf '\t')"
 # this file, group <g> from test-automate-next-step.<g>.sh (which only execs `--group <g>`). TNS_GROUPS is
 # the ONE map; a part in no group, a missing / extra pool entry or an unknown argument fails here, before
 # any setup. `bash test-automate-next-step.sh --all` still runs every part in one process.
+# Rebalanced 2026-12-09: group 2 took 619 s on CI (69 % of the cap) and timed out at 902 s on a runner ~24 %
+# slower than usual, once 05-fresh-phases grew; 12-dismissed-batch (~60 s locally) moved to group 1 (290 s on CI).
 # usage: test-automate-next-step.sh [--group <g> | --all | --part <part>]
 # --part <part> runs ONE part after the shared setup — what a part file run directly does (it re-enters this
 # runner for itself), so `bash test-automate-next-step.d/<part>.sh` (a pin-mutation run) is a real test run.
-TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 14-cheap-persist 15-source-requirement 16-pr-claim 17-usage-budget 18-same-session 19-budget-record"
-TNS_GROUPS="1=01-golden-idem-gates,02-branches,03-run-drain,06-running-system,07-doc-mirror 2=04-pick-resume,05-fresh-phases,08-coordinator-model,11-mutants-cm,12-dismissed-batch 3=09-mutants-tail,10-mutants-pick-fresh 4=13-merge-parked,14-cheap-persist,15-source-requirement,16-pr-claim,17-usage-budget,18-same-session,19-budget-record"
+TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 14-cheap-persist 15-source-requirement 16-pr-claim 17-usage-budget 18-same-session 19-budget-record 20-push-retry"
+TNS_GROUPS="1=01-golden-idem-gates,02-branches,03-run-drain,06-running-system,07-doc-mirror,12-dismissed-batch,20-push-retry 2=04-pick-resume,05-fresh-phases,08-coordinator-model,11-mutants-cm 3=09-mutants-tail,10-mutants-pick-fresh 4=13-merge-parked,14-cheap-persist,15-source-requirement,16-pr-claim,17-usage-budget,18-same-session,19-budget-record"
 . "$HERE/part-groups-lib.sh"
 if [ "${1:-}" = --part ]; then
   case " $TNS_PARTS " in *" ${2:-} "*) ;; *) echo "  FAIL: --part names no part of TNS_PARTS: '${2:-}'"; exit 1 ;; esac
@@ -1748,6 +1750,38 @@ leg_watch_note() {
   [ "$NC_RC" = 0 ] && [ "$c" = 1 ] || { LEG_MSG="dead watcher: exit $NC_RC, $c note line(s) (want still 1)"; return 1; }
   return 0
 }
+# P9u (run automate-2026-12-09-005520) — a resume under a NEWER install: the live watcher of the in-flight PR runs
+# an older install's script ⇒ ONE `merge-watch upgrade` line and ONE launch of this install's watcher (which
+# replaces the old one through its own --stop — automate-merge-watch.sh's UP legs), never the `noted … no second
+# watcher` line; a current-install watcher keeps today's note and no launch. The verdict comes through the
+# NEXT_STEP_WATCH_STALE_CMD seam (this checkout's driver path carries no install version).
+leg_watch_upgrade() {
+  local drv="$1" pr=https://github.com/vikashruhilgit/loomwright/pull/555 wp i c l verdict
+  for verdict in "stale 18.11.7 18.11.9" current; do
+    new_scratch "$FIX/resume-glob-finalize" || { LEG_MSG="scratch"; return 1; }
+    printf '0\tpr view %s --json state,mergedAt\t{"state":"OPEN","mergedAt":null}\n0\tpr list --state open *\t[]\n0\tpr list *\t[]\n0\tauth status*\t\n' "$pr" >> "$CASE_GH"
+    mkdir -p "$CASE_DIR/inst/loomwright/18.11.7/scripts"; printf 'while :; do sleep 1; done\n' > "$CASE_DIR/inst/loomwright/18.11.7/scripts/automate-merge-watch.sh"
+    bash "$CASE_DIR/inst/loomwright/18.11.7/scripts/automate-merge-watch.sh" "$CASE_RF" item "$pr" </dev/null >/dev/null 2>&1 &
+    wp=$!
+    i=0; while [ "$i" -lt 50 ]; do case "$(ps -ww -p "$wp" -o command= 2>/dev/null)" in *automate-merge-watch.sh*) break ;; esac; sleep 0.1; i=$((i + 1)); done
+    printf 'pid\t%s\npr_url\t%s\nstarted\t2026-10-17T09:00:00Z\n' "$wp" "$pr" > "$CASE_ROOT/.supervisor/automate/$P_RUN.merge-watch"
+    printf '#!/usr/bin/env bash\necho "%s"\n' "$verdict" > "$CASE_BIN/stale"; chmod +x "$CASE_BIN/stale"
+    printf 'NEXT_STEP_WATCH_STALE_CMD=%s\n' "$CASE_BIN/stale" > "$CASE_DIR/seams.up"
+    NC_OUT="$(in_case "$drv" "$CASE_DIR/seams.up" bash "$drv" "$CASE_RF" --start pick --session-id "$P_SID" 2>"$CASE_DIR/nc.err")"; NC_RC=$?
+    c="$(grep -c "^watch " "$CASE_DIR/rec.log")"
+    l="$(grep -cE "^- [0-9TZ:-]+ merge-watch upgrade: live pid=$wp runs 18\.11\.7 18\.11\.9 — replacing it with this install's watcher\$" "$CASE_RF")"
+    kill "$wp" 2>/dev/null; wait "$wp" 2>/dev/null
+    printf '%s' "$NC_OUT" | jq -e '.do == "park" and .step == "reconcile"' >/dev/null 2>&1 || { LEG_MSG="$verdict: no open-PR park: '${NC_OUT:0:160}' $(head -c 200 "$CASE_DIR/nc.err")"; return 1; }
+    if [ "$verdict" = current ]; then
+      [ "$c" = 0 ] && [ "$l" = 0 ] && grep -qE " merge-watch noted: live pid=$wp watching $pr — no second watcher armed\$" "$CASE_RF" \
+        || { LEG_MSG="current install: $c launch(es), $l upgrade line(s), note $(grep -c 'merge-watch noted' "$CASE_RF") (want 0, 0, 1)"; return 1; }
+    else
+      [ "$c" = 1 ] && [ "$l" = 1 ] && ! grep -q ' merge-watch noted: ' "$CASE_RF" \
+        || { LEG_MSG="older install: $c launch(es), $l upgrade line(s), note $(grep -c 'merge-watch noted' "$CASE_RF") (want 1, 1, 0)"; return 1; }
+    fi
+  done
+  return 0
+}
 # af/39e AC10/AC11/AC16 — the DEFAULT ns_watch launch (no NEXT_STEP_WATCH_CMD) at the escalated park starts the
 # real automate-merge-watch.sh beside <driver>, with gh stubbed (LOOMWRIGHT_GH_BIN) to read the PR OPEN — one arm for
 # the watcher's state poll, one for its rollup read (made only for an armed settle re-check). The
@@ -2428,6 +2462,91 @@ leg_fresh_checkpoint() {
   done
   return 0
 }
+# leg_fresh_died_head_adopt <driver> [<case>…] — run automate-2026-12-09-005520 (L1): a Supervisor phase opened its PR and died,
+# but .supervisor/state.md named no branch (the shared host-state-dir leftover of #1131), so the live lookup found
+# nothing and the no-PR phase_died line carries no `the phase left PR` annotation. --resume's RECONCILE then reads
+# the branch the checkout is on (a `feature/` branch) and adopts its ONE open PR: the owned drain, never a re-plan —
+# also after a re-pick that never got past PICK (a `picked` line after the died line, as the live lanes had). Zero
+# open PRs ⇒ no adoption, the re-pick's Launch Pad spawn as before; two ⇒ no adoption either (never a guess between
+# PRs), named on one line; the checkout on main ⇒ no lookup at all. Cases default to all five; a mutant names the
+# one case its guard decides, so it runs one scenario, not the whole leg (CI's 900 s per-test watchdog)
+leg_fresh_died_head_adopt() {
+  local drv="$1" c item cases="${*:2}" opr=https://github.com/vikashruhilgit/loomwright/pull/951 sha=5555555555555555555555555555555555555555
+  local died='{"status_reason":"phase_died","no_pr_why":"phase-wait: died — the session ended without writing its result sidecar","session_id":"sup-died-1"}'
+  for c in ${cases:-one one-repicked zero two on-main}; do
+    f_died_supervisor "$drv" || { LEG_MSG="$c: no Supervisor phase spawn (exit $NC_RC) ${NC_ERR:0:160}"; return 1; }
+    item="$(np_item)"
+    # what the live lanes had: state.md rewritten by the phase, but with no `- branch:` line
+    printf -- '- session_id: sup-died-1\n' > "$CASE_ROOT/.supervisor/state.md"
+    : > "$CASE_DIR/seams.none"
+    f_seamed_call "$CASE_DIR/seams.none" "$drv" "$CASE_RF" --result "$died"
+    [ "$NC_RC" = 0 ] && grep -qE -- "^- [0-9TZ:-]+ ran /autonomous — no PR: phase_died \\(phase-wait: died — the session ended without writing its result sidecar\\)\$" "$CASE_RF" \
+      && ! grep -q 'adopted\|the phase left PR' "$CASE_RF" \
+      || { LEG_MSG="$c live: exit $NC_RC '${NC_OUT:0:200}' ${NC_ERR:0:200}"; return 1; }
+    [ "$c" = on-main ] || ( cd "$CASE_ROOT" && git symbolic-ref HEAD refs/heads/feature/died-y ) || { LEG_MSG="$c: HEAD not set"; return 1; }
+    # the live lanes' resume had already re-picked the item (a `picked` line, nothing after it) before it stopped
+    [ "$c" = one-repicked ] && printf -- '- 2026-12-09T03:13:42Z picked %s\n' "$item" >> "$CASE_RF"
+    case "$c" in
+      one|one-repicked) printf '0\tpr list --head feature/died-y --state open *\t[{"url":"%s"}]\n' "$opr" >> "$CASE_GH" ;;
+      zero) printf '0\tpr list --head feature/died-y --state open *\t[]\n' >> "$CASE_GH" ;;
+      two) printf '0\tpr list --head feature/died-y --state open *\t[{"url":"%s"},{"url":"%s/952"}]\n' "$opr" "${opr%/*}" >> "$CASE_GH" ;;
+      # a lookup on main would find this one PR and adopt it: only a feature/ branch is the phase's
+      on-main) printf '0\tpr list --head main --state open *\t[{"url":"%s"}]\n' "$opr" >> "$CASE_GH" ;;
+    esac
+    printf '0\tpr list --state open *\t[]\n' >> "$CASE_GH"
+    printf '0\tpr view %s --json state,mergedAt\t{"state":"OPEN","mergedAt":null}\n0\tpr view %s*\t{"headRefOid":"%s","state":"OPEN"}\n' "$opr" "$opr" "$sha" >> "$CASE_GH"
+    printf '0\tpr list *\t[]\n' >> "$CASE_GH"
+    f_seamed_call "$CASE_DIR/seams.none" "$drv" --resume "$CASE_ROOT/.supervisor/automate" --run "$CASE_RUN" --session-id coord-2
+    case "$c" in
+      one|one-repicked)
+        [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" drain drain && printf '%s' "$NC_OUT" | jq -e --arg p "$opr" '.invocation | startswith("/review-pr " + $p + " ")' >/dev/null 2>&1 \
+          && grep -qxF -- "- item: $item | status: running | pr: $opr | branch: feature/died-y" "$CASE_RF" \
+          && grep -qE -- "^- [0-9TZ:-]+ adopted PR $opr on feature/died-y — the phase_died line named no PR; the checkout's branch feature/died-y has exactly one open PR" "$CASE_RF" \
+          && ! grep -q 'launch-pad saved .*newer' "$CASE_RF" \
+          || { LEG_MSG="$c --resume ⇒ exit $NC_RC '${NC_OUT:0:240}' ${NC_ERR:0:200}; $(sed -n '/^## Current/,$p' "$CASE_RF" | tr '\n' '|' | head -c 900)"; return 1; } ;;
+      *)
+        [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" plan launch-pad && ! grep -q 'adopted PR' "$CASE_RF" \
+          && grep -q "^- item: $item | status: running | pr: null" "$CASE_RF" \
+          || { LEG_MSG="$c --resume ⇒ not the re-pick's Launch Pad spawn, or adopted: exit $NC_RC '${NC_OUT:0:240}' ${NC_ERR:0:200}; $(sed -n '/^## Current/,$p' "$CASE_RF" | tr '\n' '|' | head -c 900)"; return 1; }
+        if [ "$c" = two ]; then
+          grep -qE -- "^- [0-9TZ:-]+ phase_died PR not adopted — the checkout's branch feature/died-y has 2 open PRs, never a guess between them\$" "$CASE_RF" \
+            || { LEG_MSG="two: no not-adopted line; $(sed -n '/^## Progress/,$p' "$CASE_RF" | tr '\n' '|' | head -c 900)"; return 1; }
+        fi
+        ;;
+    esac
+  done
+  return 0
+}
+# leg_fresh_died_continue <driver> [<case>…] — run automate-2026-12-09-005520 (L3): a Supervisor phase died mid-run (the no-PR
+# phase_died line) while its brief was still in .supervisor/jobs/in-progress/ and its work uncommitted. A re-pick
+# continues that Supervisor run (`--continue task: <the saved brief's name>`), exactly as after a checkpoint — never
+# a fresh Launch Pad. The brief moved on to done/ (or never reached in-progress) ⇒ the Launch Pad spawn, unchanged
+leg_fresh_died_continue() {
+  local drv="$1" c tid=2026-12-09-selvedge-x want cases="${*:2}"
+  for c in ${cases:-inprogress repicked done}; do
+    new_scratch "$FIX/run-config-suppress-restore" || { LEG_MSG="scratch"; return 1; }
+    f_claude 1
+    { printf -- '- 2026-12-08T19:51:41Z launch-pad saved .supervisor/jobs/pending/%s.md\n' "$tid"
+      printf -- '- 2026-12-08T19:53:20Z auto_review suppressed (backup %s.config-backup.json) — running the supervisor phase (fresh session)\n' "$CASE_RUN"
+      printf -- '- 2026-12-09T03:11:45Z auto_review restored (config-restore: original absent)\n'
+      printf -- '- 2026-12-09T03:11:45Z ran /autonomous — no PR: phase_died (phase-wait: died — the session ended without writing its result sidecar (supervisor session ended on api_error connection_failed / ENOTFOUND))\n'
+      [ "$c" = repicked ] && printf -- '- 2026-12-09T03:13:42Z picked %s\n' "$(sed -n 's/^- item: \([^ ]*\) .*/\1/p' "$CASE_RF" | head -n 1)"
+      true; } >> "$CASE_RF"
+    if [ "$c" = done ]; then mkdir -p "$CASE_ROOT/.supervisor/jobs/done" && printf '# Brief\n' > "$CASE_ROOT/.supervisor/jobs/done/$tid.md"
+    else mkdir -p "$CASE_ROOT/.supervisor/jobs/in-progress" && printf '# Brief\n' > "$CASE_ROOT/.supervisor/jobs/in-progress/$tid.md"; fi
+    printf '0\tpr list --state open *\t[]\n0\tpr list *\t[]\n' >> "$CASE_GH"
+    f_call "$drv" --start pick --non-interactive --session-id coord-1
+    if [ "$c" = done ]; then
+      [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" plan launch-pad || { LEG_MSG="done ⇒ not the Launch Pad spawn: exit $NC_RC '${NC_OUT:0:240}' ${NC_ERR:0:200}"; return 1; }
+    else
+      want="/loomwright:supervisor --continue task: $tid --non-interactive"
+      [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" run supervisor && printf '%s' "$NC_OUT" | jq -e --arg i "$want" '.invocation == $i' >/dev/null 2>&1 \
+        && grep -qE -- "^- [0-9TZ:-]+ auto_review suppressed \(backup $CASE_RUN\.config-backup\.json\) — running the supervisor phase \(fresh session, --continue task: $tid — " "$CASE_RF" \
+        || { LEG_MSG="$c ⇒ not the --continue spawn: exit $NC_RC '${NC_OUT:0:240}' ${NC_ERR:0:200}"; return 1; }
+    fi
+  done
+  return 0
+}
 # np_lp <driver> <status> <summary> — a Launch Pad phase on an item whose requirement exists ends with that block
 np_lp() {
   # shellcheck disable=SC2059
@@ -3066,6 +3185,7 @@ pg_want 16-pr-claim           && tns_part 16-pr-claim           && . "$TNS_D/16-
 pg_want 17-usage-budget       && tns_part 17-usage-budget       && . "$TNS_D/17-usage-budget.sh"
 pg_want 18-same-session       && tns_part 18-same-session       && . "$TNS_D/18-same-session.sh"
 pg_want 19-budget-record      && tns_part 19-budget-record      && . "$TNS_D/19-budget-record.sh"
+pg_want 20-push-retry         && tns_part 20-push-retry         && . "$TNS_D/20-push-retry.sh"
 if [ "$TNS_BEFORE_CM" = 1 ] && [ "$TNS_CM_CHECKED" = 0 ]; then TNS_CM_CHECKED=1; ns_cm_all_check; fi
 [ "$TNS_DONE" = "$PG_SEL" ] || no "parts sourced ($TNS_DONE) differ from the parts selected ($PG_SEL): a TNS_PARTS entry has no source line"
 echo "PASS: $pass FAIL: $fail ($PG_LABEL)"

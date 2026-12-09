@@ -164,10 +164,12 @@ _lanes_rd_section() {
 #             <reason> — fail CLOSED, so an unreadable section never reads as "no running-system step"
 # An unreadable item file, or one with no `## Validation` section, prints nothing (callers that must
 # fail CLOSED check readability themselves).
-_lanes_validation_rows() {
-  local itemf="$1" body="$2" gh_ok="$3" pr="${4:-}" evdir="${5:-}" n title kind tm st ev sec nvs ents titles evr tab stem
-  tab="$(printf '\t')"; stem="${itemf##*/}"; stem="${stem%.md}"   # the item stem an evidence-file label must name
-  ents="$(awk '
+# _lanes_validation_entries <item_file> [full] — THE entry parse (the one parser _lanes_validation_rows and
+# _lanes_vr_classify share): one `n<TAB>title<TAB>kind` row per entry, numbered as above; with `full`, a 4th
+# column holds the entry's joined text (every line of it, fence lines included, tabs folded to spaces) — the
+# text the pre-merge runnability check reads. `U` alone = a section that exists but yields no entry.
+_lanes_validation_entries() {
+  awk -v wantfull="${2:-}" '
     function flush() {
       if (!cur) return
       t = first
@@ -180,7 +182,7 @@ _lanes_validation_rows() {
       else if (lf ~ /mutation|must catch|repro|must fail/) k = "repro"
       else if (index(lj, "running system")) k = "running-system"
       else k = "other"
-      print num "\t" t "\t" k
+      if (wantfull != "") print num "\t" t "\t" k "\t" full; else print num "\t" t "\t" k
       cur = 0; ne++
     }
     { wasin = inf; fl = ($0 ~ /^[ \t]*(```|~~~)/) }
@@ -195,9 +197,14 @@ _lanes_validation_rows() {
     /^[ \t]*$/ { blank = 1; next }
     cur && ($0 ~ /^[ \t]/ || !blank) { x = $0; gsub(/\t/, " ", x); sub(/^ +/, "", x); full = full " " x; blank = 0; next }
     { flush(); blank = 0 }
-    END { flush(); if (sec && !ne) print "U" }' "$itemf" 2>/dev/null |
+    END { flush(); if (sec && !ne) print "U" }' "$1" 2>/dev/null |
     awk -F'\t' -v OFS='\t' '$0 == "U" { print; next } { r[NR] = $0; if ($1 != "b" && $1 + 0 > m) m = $1 + 0 }
-      END { for (i = 1; i <= NR; i++) { if (!(i in r)) continue; $0 = r[i]; if ($1 == "b") $1 = ++m; print } }')"
+      END { for (i = 1; i <= NR; i++) { if (!(i in r)) continue; $0 = r[i]; if ($1 == "b") $1 = ++m; print } }'
+}
+_lanes_validation_rows() {
+  local itemf="$1" body="$2" gh_ok="$3" pr="${4:-}" evdir="${5:-}" n title kind tm st ev sec nvs ents titles evr tab stem
+  tab="$(printf '\t')"; stem="${itemf##*/}"; stem="${stem%.md}"   # the item stem an evidence-file label must name
+  ents="$(_lanes_validation_entries "$itemf")"
   [ -n "$ents" ] || return 0
   # Fail CLOSED: a section that exists but yields no entry is never "no step" — one row, kind unparsed.
   if [ "$ents" = U ]; then
@@ -547,6 +554,57 @@ _lanes_vg_has() { # <lines> <prefix> [exact] — 0 when a `- [<one token> ]<pref
       if (hit(l)) { f = 1; exit }
       sub(/^[^ ]+ /, "", l); if (hit(l)) { f = 1; exit } }
     END { exit !f }' <<<"$1"
+}
+
+# ==================================================================================================
+# validation-runnable <runfile> <item> <n> — READ-ONLY: can running-system Validation step <n> run on the PR
+# branch BEFORE merge? (run automate-2026-12-09-005520, L3: V2 `node selvedge/eval/harness.mjs run --set
+# tuning` runs on the branch, yet the gate asked AUT-WAIVE.) The owner's rule: validate before merge when
+# possible; waive, merge, then validate only when it is not. Decided from the step's OWN text only (the item
+# file, via _lanes_validation_entries — never the PR, never a model), and conservative: unsure ⇒ `no`, so the
+# owner is still asked. Prints ONE line, always exit 0:
+#   validation-runnable: yes — V<n> <title>: `<command>`   (backticked: a command never holds one, so a reader
+#                                                           takes the LAST backtick span, whatever the title holds)
+#   validation-runnable: no — V<n> <title>: <reason>
+#   validation-runnable: no — <reason>                       (usage, unreadable item, no such running-system step)
+# `yes` needs BOTH: (a) a backticked span whose first word is a local runner (node, bash, sh, python, python3,
+# npm, npx, pnpm, yarn, make, go, cargo, pytest, deno, bun, ruby, java, mvn, gradle, dotnet, or a ./ or scripts/
+# path) — the first such span is the <command>; (b) none of the words that put the step after merge or outside
+# this checkout: deploy, production / prod, staging, release / released, merge / merged, marketplace, install /
+# installed, live, customer, real user, on main, after merge (word-bounded, any case). A `/command` (a slash
+# command such as `/automate`) is not a local runner: it needs a session, so it stays `no`.
+# LIMIT: a runner + no marker is a heuristic for "runs here"; a step that needs a secret or a service the text
+# does not name reads `yes`, its run then fails and the item parks for a fix — never a waiver offered on it.
+_lanes_vr_classify() { # <entry text> — `yes<TAB><command>` or `no<TAB><reason>`
+  local t="$1" lt cmd w
+  lt="$(printf '%s' "$t" | tr 'A-Z' 'a-z')"
+  w="$(printf '%s\n' "$lt" | grep -oE '(^|[^a-z])(deploy(s|ed|ment)?|production|prod|staging|releases?|released|merge[sd]?|marketplace|install(s|ed)?|live|customers?|real users?|on main)([^a-z]|$)' | head -n 1 | sed 's/^[^a-z]*//; s/[^a-z]*$//')"
+  if [ -n "$w" ]; then
+    case "$w" in deploy*) w="a deploy" ;; esac
+    printf 'no\tneeds %s (named in the step)' "$w"; return 0
+  fi
+  cmd="$(printf '%s\n' "$t" | grep -oE '`[^`]+`' | sed 's/^`//; s/`$//' | awk '
+    { w = $1 }
+    w ~ /^(node|bash|sh|python|python3|npm|npx|pnpm|yarn|make|go|cargo|pytest|deno|bun|ruby|java|mvn|gradle|dotnet)$/ || w ~ /^(\.\/|scripts\/)/ { print; exit }')"
+  if [ -z "$cmd" ]; then printf 'no\tno command a local runner can run is named in the step'; return 0; fi
+  printf 'yes\t%s' "$cmd"
+}
+lanes_validation_runnable() {
+  local G="validation-runnable:" rf="${1:-}" item="${2:-}" n="${3:-}" itemf row title kind text v
+  [ -n "$rf" ] && [ -n "$item" ] || { echo "$G no — usage: validation-runnable <runfile> <item> <n>"; return 0; }
+  case "$n" in ''|*[!0-9]*) echo "$G no — '$n' is not an entry number"; return 0 ;; esac
+  itemf="$(_lanes_vg_itemf "$rf" "$item")"
+  [ -f "$itemf" ] && [ -r "$itemf" ] || { echo "$G no — item file unreadable: $item"; return 0; }
+  row="$(_lanes_validation_entries "$itemf" full | awk -F'\t' -v n="$n" '$1 == n' )"
+  [ "$(printf '%s\n' "$row" | grep -c .)" = 1 ] || { echo "$G no — V$n is not exactly one entry of $item"; return 0; }
+  title="$(printf '%s' "$row" | cut -f2)"; kind="$(printf '%s' "$row" | cut -f3)"; text="$(printf '%s' "$row" | cut -f4-)"
+  [ "$kind" = running-system ] || { echo "$G no — V$n is not a running-system step of $item"; return 0; }
+  v="$(_lanes_vr_classify "$text")"
+  case "$v" in
+    yes"	"*) echo "$G yes — V$n $title: \`${v#yes	}\`" ;;
+    *) echo "$G no — V$n $title: ${v#no	}" ;;
+  esac
+  return 0
 }
 
 lanes_validation_gate() {

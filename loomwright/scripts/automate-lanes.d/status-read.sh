@@ -565,7 +565,9 @@ _lanes_lane_json() {
   jq -e 'type == "object" or . == null' >/dev/null 2>&1 <<<"$pdg" || pdg=null
   # A lane closed out as done draws every step done, like a merged one; removed without it, the step it stopped at.
   tst="$state"; [ "$oc" = done ] && tst=done
-  tl="$(_lanes_timeline "$rf" "$sup" "$now" "$tst" "$llu" "$sid")"
+  # host mode: a live lane's Supervisor state and session logs sit in its own host state dir (_lanes_state_sup)
+  local tsup="$sup"; [ "$sup" = "$path/.supervisor" ] && tsup="$(_lanes_state_sup "$path")"
+  tl="$(_lanes_timeline "$rf" "$tsup" "$now" "$tst" "$llu" "$sid")"
   jq -e 'type == "object" or . == null' >/dev/null 2>&1 <<<"$tl" || tl=null
   jq -n -c --arg lane "$lane" --arg path "$path" --arg item "$(_lanes_dash "$item")" --arg run "$run" --argjson pdg "$pdg" --argjson tl "$tl" \
     --arg state "$state" --arg reason "$reason" --arg pid "$(_lanes_dash "$pid")" --arg sid "$(_lanes_dash "$sid")" \

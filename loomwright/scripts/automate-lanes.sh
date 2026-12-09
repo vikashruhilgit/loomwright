@@ -28,6 +28,11 @@
 #        [--without-gate-optout] [--no-cheap]
 #        detached headless launch (or resume by run id — in the lane's LAST session, a fresh one only
 #        when that cannot be resumed — / fixed decision-free continue message); see "Gate opt-out carry"
+#        Host mode with LOOMWRIGHT_HOST_STATE_DIR set: the session gets its OWN <dir>/lane-<lane run id>
+#        (_lanes_host_state; phase-launch on a lane checkout too), chosen at the lane's FIRST launch and recorded
+#        (<parent>.<lane>.host-state below); every later launch reuses the recorded dir from any coordinator
+#        session, re-checked; unresolvable or failing the check ⇒ refused, never the shared dir. Each launch then
+#        seeds that dir's state.md (build-state.sh --seed) before the session starts
 #   lane-launch <lane_dir> --host-denied '<reason>'      record a host-refused spawn as blocked_launch
 #   relay-hook                                           PreToolUse / PermissionRequest hook (stdin: hook JSON)
 #   lane-answer <lane_dir> <tool_use_id> --owner-command '<cmd>' [--via <client>] [--without-gate-optout]
@@ -80,6 +85,8 @@
 #        current directory), newest first: running / paused only, every one with --all
 #   lane-feed <lane_dir|L<n>> [--follow]                 readable narration of the lane's stream log
 #   lane-readiness <lane_dir|L<n>>                       write <run_id>.merge-readiness.md (advisory, never merges)
+#   validation-runnable <runfile> <item> <n>   READ-ONLY: can running-system step <n> run on the branch before
+#                     merge? `yes — V<n> <title>: <command>` / `no — …` from the step's own text (readiness.sh)
 #   validation-gate <runfile> <item> <pr_url> [--waive <n> --words <text>]   READY-park gate (lane AND
 #        sequential; PR-body evidence, else a declared `Verdict: PASS for <item-stem> Validation <n>` line in a
 #        docs/evidence/*.md file the PR changes — unlabelled only in a file it ADDED, another item's line
@@ -158,6 +165,9 @@
 #   <primary>/.supervisor/automate/<parent_run_id>.<lane>.gate-optout  the FACT (never a value) that the lane's
 #                                       first launch ran with the test-integrity guard's opt-out set
 #                                       (`gate_optout_at_launch<TAB><utc>`); coordinator-side, never in lane.json
+#   <primary>/.supervisor/automate/<parent_run_id>.<lane>.host-state  host mode: the lane's host state dir, one
+#                                       absolute path written once (O_EXCL) at its first launch and re-checked on
+#                                       every read (_lanes_host_state); coordinator-side, never in lane.json
 #   <lane>/.supervisor/automate/<run_id>.merge-readiness.md          lane-readiness (written at the lane's
 #                                       ready_for_release park, when the lane is no longer running)
 #
@@ -425,6 +435,7 @@ lanes_main() {
     lane-feed) lanes_feed "$@" ;;
     lane-readiness) lanes_readiness "$@" ;;
     validation-gate) lanes_validation_gate "$@" ;;
+    validation-runnable) lanes_validation_runnable "$@" ;;
     lane-park-notify) lanes_park_notify "$@" ;;
     lane-wait) lanes_wait "$@" ;;
     fleet-closeout) lanes_fleet_closeout "$@" ;;

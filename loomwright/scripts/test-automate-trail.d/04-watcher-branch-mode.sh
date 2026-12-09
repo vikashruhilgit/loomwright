@@ -95,6 +95,34 @@ grep -qE "^- .* merge-watch: replaced watcher pid=$apid for $PRURL \(now watchin
 i=0; while [ -e "$P/$MARK" ] && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i+1)); done
 [ ! -e "$P/$MARK" ] && ok "M2: marker gone after the new watcher exits" || no "M2: marker left"
 
+# UP (run automate-2026-12-09-005520): after a plugin upgrade, a launch from the NEWER install replaces a
+# live watcher of the SAME PR whose script is an OLDER install's (…/loomwright/<ver>/scripts/…), through
+# that watcher's own --stop; a same-version launch still says `already running`. One watcher, never zero.
+INST="$TOP/inst/loomwright"
+for v in 18.11.7 18.11.9; do mkdir -p "$INST/$v"; rm -rf "$INST/$v/scripts"; cp -R "$SPYD" "$INST/$v/scripts"; done
+OLDW="$INST/18.11.7/scripts/automate-merge-watch.sh"; NEWW="$INST/18.11.9/scripts/automate-merge-watch.sh"
+closeout_fixture 39
+spy_reset
+jq '.[0].state = "OPEN"' "$GH_STUB_DIR/prs.json" > "$GH_STUB_DIR/p.tmp" && mv "$GH_STUB_DIR/p.tmp" "$GH_STUB_DIR/prs.json"
+( cd "$P" && LOOMWRIGHT_MERGE_WATCH_INTERVAL=30 LOOMWRIGHT_MERGE_WATCH_MAX_SECONDS=600 nohup bash "$OLDW" "$RF_REL" "$REQ" "$PRURL" </dev/null >"$TOP/wo.log" 2>&1 & )
+i=0; while [ ! -s "$P/$MARK" ] && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i+1)); done
+opid="$(awk -F'\t' '$1=="pid"{print $2}' "$P/$MARK" 2>/dev/null)"
+sleep 0.5   # fixed-sleep-ok: settle — the old watcher is inside its 30s interval nap
+out_same="$(cd "$P" && bash "$OLDW" "$RF_REL" "$REQ" "$PRURL" </dev/null 2>&1)"
+stale_out="$(bash "$NEWW" --stale-check "$opid" "$PRURL" 2>&1)"
+( cd "$P" && LOOMWRIGHT_MERGE_WATCH_INTERVAL=30 LOOMWRIGHT_MERGE_WATCH_MAX_SECONDS=600 nohup bash "$NEWW" "$RF_REL" "$REQ" "$PRURL" </dev/null >"$TOP/wn.log" 2>&1 & )
+i=0; while ! grep -qF "merge-watch: upgraded" "$TOP/wn.log" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i+1)); done
+npid="$(awk -F'\t' '$1=="pid"{print $2}' "$P/$MARK" 2>/dev/null)"
+ncmd="$(ps -ww -p "${npid:-0}" -o command= 2>/dev/null)"
+[ -n "$opid" ] && [ "$out_same" = "merge-watch: already running pid=$opid" ] && ok "UP: a same-install launch for the same PR still says already running" || no "UP: same-install launch: '$out_same'"
+[ "$stale_out" = "stale 18.11.7 18.11.9" ] && ok "UP: --stale-check names the old and new install versions" || no "UP: --stale-check: '$stale_out'"
+[ -n "$opid" ] && ! kill -0 "$opid" 2>/dev/null && ok "UP: the old install's watcher is stopped" || no "UP: old watcher pid=$opid still alive; wn.log: $(cat "$TOP/wn.log" 2>/dev/null)"
+[ -n "$npid" ] && [ "$npid" != "$opid" ] && kill -0 "$npid" 2>/dev/null && case "$ncmd" in *"/18.11.9/scripts/automate-merge-watch.sh"*" $PRURL"*) true ;; *) false ;; esac \
+  && ok "UP: the marker names a live watcher of the same PR running the new install's script" || no "UP: marker/new watcher: pid=$npid cmd='$ncmd'"
+grep -qE "^- .* merge-watch: upgraded watcher pid=$opid \(18\.11\.7\) to 18\.11\.9 for $PRURL" "$P/$RF_REL" && ok "UP: one Progress line names the upgrade" || no "UP: upgrade Progress line missing"
+[ -n "$npid" ] && kill "$npid" 2>/dev/null
+i=0; while [ -e "$P/$MARK" ] && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i+1)); done
+
 # stale-pid safety: a LIVE pid that is not our watcher is never signalled — the
 # marker is reclaimed as stale, for the same PR and for another PR.
 for spr in "$PRURL" "$PRURL2"; do
