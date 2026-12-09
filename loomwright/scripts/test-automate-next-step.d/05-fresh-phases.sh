@@ -33,19 +33,20 @@ else no "F3e: $LEG_MSG"; fi
 LEG_MSG=""
 if leg_fresh_died_continue "$DRIVER"; then ok "F4d (phase_died + in-progress brief): a re-pick continues the died Supervisor run (--continue task: <saved brief>), no Launch Pad; the brief in done/ ⇒ the Launch Pad spawn"
 else no "F4d: $LEG_MSG"; fi
-died_mutant() { # <name> <leg> <anchor> <replacement> — each new phase_died resume guard is load-bearing
+died_mutant() { # <name> <leg> <case> <anchor> <replacement> — each new phase_died resume guard is load-bearing; the
+  # mutant runs only the one case its guard decides
   local m
-  if m="$(build_mutant "died-$1" "$3" "$4" 2>"$WORK/died.err")"; then
+  if m="$(build_mutant "died-$1" "$4" "$5" 2>"$WORK/died.err")"; then
     LEG_MSG=""
-    if "$2" "$m"; then no "F3e/F4d-M ($1): the mutant still passes $2 — the pin is vacuous"
+    if "$2" "$m" "$3"; then no "F3e/F4d-M ($1): the mutant still passes $2 — the pin is vacuous"
     else ok "F3e/F4d-M ($1): the mutant turns $2 red (${LEG_MSG:0:120})"; fi
   else no "F3e/F4d-M ($1): mutant not built: $(cat "$WORK/died.err")"; fi
 }
 if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
-  died_mutant head-off leg_fresh_died_head_adopt 'dl="$(ns_died_head_pr)" || hrc=$?' 'hrc=1'
-  died_mutant guess-between leg_fresh_died_head_adopt 'if [ "$n" -ge 2 ]; then printf' 'if false; then printf'
-  died_mutant any-branch leg_fresh_died_head_adopt 'case "$br" in feature/?*) ;; *) return 1 ;; esac' ':'
-  died_mutant continue-off leg_fresh_died_continue 'index(last, "ran /autonomous — no PR: phase_died (") != 1)) exit' '1)) exit'
+  died_mutant head-off leg_fresh_died_head_adopt one 'dl="$(ns_died_head_pr)" || hrc=$?' 'hrc=1'
+  died_mutant guess-between leg_fresh_died_head_adopt two 'if [ "$n" -ge 2 ]; then printf' 'if false; then printf'
+  died_mutant any-branch leg_fresh_died_head_adopt on-main 'case "$br" in feature/?*) ;; *) return 1 ;; esac' ':'
+  died_mutant continue-off leg_fresh_died_continue inprogress 'index(last, "ran /autonomous — no PR: phase_died (") != 1)) exit' '1)) exit'
 fi
 if leg_fresh_owner_session "$DRIVER"; then ok "F3c (review fixes): a re-printed fresh launch line is rebuilt from the re-printing session's identity — coord-1's re-print byte for byte; coord-2's re-print, the bare re-print after it and the bare --result's Supervisor spawn carry --coordinator-session coord-2 and no owner command (or coord-2's own when it gave one); coord-1 and coord-2 each get ONE phase=driver line, the re-prints none"
 else no "F3c: $LEG_MSG"; fi

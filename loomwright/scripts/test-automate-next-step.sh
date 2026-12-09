@@ -279,11 +279,13 @@ TAB="$(printf '\t')"
 # this file, group <g> from test-automate-next-step.<g>.sh (which only execs `--group <g>`). TNS_GROUPS is
 # the ONE map; a part in no group, a missing / extra pool entry or an unknown argument fails here, before
 # any setup. `bash test-automate-next-step.sh --all` still runs every part in one process.
+# Rebalanced 2026-12-09: group 2 took 619 s on CI (69 % of the cap) and timed out at 902 s on a runner ~24 %
+# slower than usual, once 05-fresh-phases grew; 12-dismissed-batch (~60 s locally) moved to group 1 (290 s on CI).
 # usage: test-automate-next-step.sh [--group <g> | --all | --part <part>]
 # --part <part> runs ONE part after the shared setup — what a part file run directly does (it re-enters this
 # runner for itself), so `bash test-automate-next-step.d/<part>.sh` (a pin-mutation run) is a real test run.
 TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 14-cheap-persist 15-source-requirement 16-pr-claim 17-usage-budget 18-same-session 19-budget-record"
-TNS_GROUPS="1=01-golden-idem-gates,02-branches,03-run-drain,06-running-system,07-doc-mirror 2=04-pick-resume,05-fresh-phases,08-coordinator-model,11-mutants-cm,12-dismissed-batch 3=09-mutants-tail,10-mutants-pick-fresh 4=13-merge-parked,14-cheap-persist,15-source-requirement,16-pr-claim,17-usage-budget,18-same-session,19-budget-record"
+TNS_GROUPS="1=01-golden-idem-gates,02-branches,03-run-drain,06-running-system,07-doc-mirror,12-dismissed-batch 2=04-pick-resume,05-fresh-phases,08-coordinator-model,11-mutants-cm 3=09-mutants-tail,10-mutants-pick-fresh 4=13-merge-parked,14-cheap-persist,15-source-requirement,16-pr-claim,17-usage-budget,18-same-session,19-budget-record"
 . "$HERE/part-groups-lib.sh"
 if [ "${1:-}" = --part ]; then
   case " $TNS_PARTS " in *" ${2:-} "*) ;; *) echo "  FAIL: --part names no part of TNS_PARTS: '${2:-}'"; exit 1 ;; esac
@@ -2424,17 +2426,18 @@ leg_fresh_checkpoint() {
   done
   return 0
 }
-# leg_fresh_died_head_adopt <driver> — run automate-2026-12-09-005520 (L1): a Supervisor phase opened its PR and died,
+# leg_fresh_died_head_adopt <driver> [<case>…] — run automate-2026-12-09-005520 (L1): a Supervisor phase opened its PR and died,
 # but .supervisor/state.md named no branch (the shared host-state-dir leftover of #1131), so the live lookup found
 # nothing and the no-PR phase_died line carries no `the phase left PR` annotation. --resume's RECONCILE then reads
 # the branch the checkout is on (a `feature/` branch) and adopts its ONE open PR: the owned drain, never a re-plan —
 # also after a re-pick that never got past PICK (a `picked` line after the died line, as the live lanes had). Zero
 # open PRs ⇒ no adoption, the re-pick's Launch Pad spawn as before; two ⇒ no adoption either (never a guess between
-# PRs), named on one line; the checkout on main ⇒ no lookup at all
+# PRs), named on one line; the checkout on main ⇒ no lookup at all. Cases default to all five; a mutant names the
+# one case its guard decides, so it runs one scenario, not the whole leg (CI's 900 s per-test watchdog)
 leg_fresh_died_head_adopt() {
-  local drv="$1" c item opr=https://github.com/vikashruhilgit/loomwright/pull/951 sha=5555555555555555555555555555555555555555
+  local drv="$1" c item cases="${*:2}" opr=https://github.com/vikashruhilgit/loomwright/pull/951 sha=5555555555555555555555555555555555555555
   local died='{"status_reason":"phase_died","no_pr_why":"phase-wait: died — the session ended without writing its result sidecar","session_id":"sup-died-1"}'
-  for c in one one-repicked zero two on-main; do
+  for c in ${cases:-one one-repicked zero two on-main}; do
     f_died_supervisor "$drv" || { LEG_MSG="$c: no Supervisor phase spawn (exit $NC_RC) ${NC_ERR:0:160}"; return 1; }
     item="$(np_item)"
     # what the live lanes had: state.md rewritten by the phase, but with no `- branch:` line
@@ -2478,13 +2481,13 @@ leg_fresh_died_head_adopt() {
   done
   return 0
 }
-# leg_fresh_died_continue <driver> — run automate-2026-12-09-005520 (L3): a Supervisor phase died mid-run (the no-PR
+# leg_fresh_died_continue <driver> [<case>…] — run automate-2026-12-09-005520 (L3): a Supervisor phase died mid-run (the no-PR
 # phase_died line) while its brief was still in .supervisor/jobs/in-progress/ and its work uncommitted. A re-pick
 # continues that Supervisor run (`--continue task: <the saved brief's name>`), exactly as after a checkpoint — never
 # a fresh Launch Pad. The brief moved on to done/ (or never reached in-progress) ⇒ the Launch Pad spawn, unchanged
 leg_fresh_died_continue() {
-  local drv="$1" c tid=2026-12-09-selvedge-x want
-  for c in inprogress repicked done; do
+  local drv="$1" c tid=2026-12-09-selvedge-x want cases="${*:2}"
+  for c in ${cases:-inprogress repicked done}; do
     new_scratch "$FIX/run-config-suppress-restore" || { LEG_MSG="scratch"; return 1; }
     f_claude 1
     { printf -- '- 2026-12-08T19:51:41Z launch-pad saved .supervisor/jobs/pending/%s.md\n' "$tid"
