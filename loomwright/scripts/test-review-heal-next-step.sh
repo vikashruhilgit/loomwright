@@ -1515,6 +1515,18 @@ for kc in converged-ready; do
 done
 [ -z "$kbad" ] && ok "K: no emitted command carries a LOOMWRIGHT_CLAIM_HOLDER= prefix; the admit rule admits every write from the holder's session and refuses another holder's" \
   || no "K: no-prefix / admit rule:$kbad"
+# a plain push failure (a publish-guard deny, a rejected push) ⇒ ESCALATED with escalation_cause push_failed — the
+# precise cause /automate's resume keys its push retry on; a write-seat failure (no push was ever attempted) stays
+# `other`, and so does a refold refusal
+for kp in "push_failed|finalize_publish_guard: denied — children_unsettled" "other|write_seat_failed:provider_unavailable — no seat" \
+          "other|write_seat_tampered — HEAD moved"; do
+  setup_case "$FIX/converged-ready"
+  drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
+  drv "$DRIVER" --result "$(jq -cn --arg p "${kp#*|}" '{pushed: false, push_failed: $p}')"
+  if grep -qx "  escalation_cause: ${kp%%|*}" <<<"$(k_block)" && grep -qx '  decision: ESCALATED' <<<"$(k_block)"; then
+    ok "PF: push_failed '${kp#*|}' ⇒ ESCALATED, escalation_cause ${kp%%|*}"
+  else no "PF: push_failed '${kp#*|}' ⇒ $(grep -E '^  (decision|escalation_cause):' <<<"$(k_block)" | tr '\n' ' ') (want ${kp%%|*})"; fi
+done
 # renew answering expired (11): retaken ⇒ the spawn prints; retake refused ⇒ claim_lost before the spawn
 setup_case "$FIX/converged-ready"; printf 'renew\t11\texpired holder=loomwright@test/golden\n' > "$C/claim.tsv"
 drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
@@ -2043,7 +2055,7 @@ RH-373	agents/review-pr.md	End every run by emitting the `REVIEW_HEAL_RESULT` bl
 RH-375	skills/review-heal/SKILL.md	**The loop is executed by `scripts/review-heal-next-step.sh` (automate-speed/12), not re-derived from this section.**
 RH-376	skills/review-heal/SKILL.md	**Which step executes what.**
 RH-377	commands/review-pr.md	**The driver runs the drain.**
-RH-378	skills/review-heal/SKILL.md	**Default 1200 s — measured, not guessed.**
+RH-378	skills/review-heal/SKILL.md	**Default 1800 s — measured, not guessed.**
 RH-379	skills/review-heal/SKILL.md	### Earned Fallback Review — `no_review_lens_posted` (AC3, PINNED)
 RH-379	skills/review-heal/SKILL.md	Moved to `skills/review-heal/fallback-review.md` — read it only when the driver prints a `spawn` with `what: "fallback review"`
 RH-380	skills/review-heal/SKILL.md	### Escalation cause (automate-followups/31)

@@ -50,7 +50,7 @@ if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
   mv_leg Vdr 'ns_field_ok drain_result "$dr" ||' 'true ||'
   mv_leg Vip 'escalation_attempt|items_processed) ns_count_ok "$2" ;;' 'escalation_attempt|items_processed) true ;;'
   mv_leg Vbig 'ns_count_ok() { [[ "$1" =~ ^[0-9]{1,9}$ ]]; }' 'ns_count_ok() { [[ "$1" =~ ^[0-9]+$ ]]; }'
-  mv_leg Vec 'check_pending|check_red_unrelated|check_red|findings|validation_unrun|other) return 0 ;; *) return 1 ;; esac ;;' '*) return 0 ;; esac ;;'
+  mv_leg Vec 'check_pending|check_red_unrelated|check_red|findings|validation_unrun|push_failed|other) return 0 ;; *) return 1 ;; esac ;;' '*) return 0 ;; esac ;;'
   mv_leg Vsha 'ready_sha|escalation_sha) [[' 'ready_sha|escalation_sha) true || [['
   mv_leg Vnote 'progress_note) case "$2" in' 'progress_note) case "x" in'
   # MQp — both post-park --non-interactive guards of the decide step dropped (the first-entry park and
