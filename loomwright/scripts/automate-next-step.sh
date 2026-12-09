@@ -862,8 +862,27 @@ ns_release() {
   ns_lock release || ns_err "run-lock.sh release refused (owner automate:$RUN_ID) — reported, the park stands"; return 0
 }
 ns_watch() {
-  # the PR already has a live watcher of this run (a re-park after RECONCILE's push retry): never a second one
-  ns_watch_live "$PR" >/dev/null && return 0
+  # the PR already has a live watcher of this run (a re-park after RECONCILE's push retry): never a second one —
+  # unless it runs an older install's script (ns_watch_stale): then the new watcher replaces it (its own guard)
+  local wp; wp="$(ns_watch_live "$PR")" && { ns_watch_stale "$wp" >/dev/null || return 0; }
+  ns_watch_launch
+}
+# ns_watch_stale <pid> — 0 (and `stale <old> <new>` printed) when the live watcher <pid> of $PR runs an OLDER
+# install's automate-merge-watch.sh than this driver's (run automate-2026-12-09-005520: watchers kept running
+# 18.11.7 / 18.11.8 after 18.11.9 was installed). The verdict is the watcher's own `--stale-check`; anything but
+# `stale …` ⇒ 1 (keep the live one). NEXT_STEP_WATCH_STALE_CMD is the test seam.
+ns_watch_stale() {
+  local v
+  if [ -n "${NEXT_STEP_WATCH_STALE_CMD:-}" ]; then
+    # shellcheck disable=SC2086
+    v="$($NEXT_STEP_WATCH_STALE_CMD "$1" "$PR" </dev/null 2>/dev/null | tail -n 1)"
+  else
+    v="$(bash "$HERE/automate-merge-watch.sh" --stale-check "$1" "$PR" </dev/null 2>/dev/null | tail -n 1)"
+  fi
+  case "$v" in "stale "*) printf '%s' "$v"; return 0 ;; esac
+  return 1
+}
+ns_watch_launch() {
   if [ -n "${NEXT_STEP_WATCH_CMD:-}" ]; then
     # shellcheck disable=SC2086
     $NEXT_STEP_WATCH_CMD "$RF" "$ITEM" "$PR" </dev/null >/dev/null 2>&1 || ns_err "merge watcher launch failed (reported)"
@@ -2157,8 +2176,16 @@ ns_watch_live() {
 # per-item-loop.md §6 step 1: a live watcher of the in-flight PR is noted with ONE line, never a second watcher
 # (RECONCILE arms none). Once per watcher: the same pid + PR already noted in ## Progress writes nothing
 ns_watch_note() {
-  local pid l
+  local pid l sv
   pid="$(ns_watch_live "$PR")" || return 0
+  # a resume under a newer install: the live watcher runs an older install's script ⇒ launch this install's,
+  # which stops the old one through its own --stop and only then claims the marker (one watcher, never none)
+  if sv="$(ns_watch_stale "$pid")"; then
+    l="merge-watch upgrade: live pid=$pid runs ${sv#stale } — replacing it with this install's watcher"
+    ns_once once_rc_watch_up ns_progress "$(ns_ts) $l" || return 1
+    ns_watch_launch
+    return 0
+  fi
   l="merge-watch noted: live pid=$pid watching $PR — no second watcher armed"
   grep -qF -- " $l" < <(ns_section '## Progress') && return 0
   ns_once once_rc_watch ns_progress "$(ns_ts) $l"

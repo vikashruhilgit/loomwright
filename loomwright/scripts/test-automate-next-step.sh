@@ -1746,6 +1746,38 @@ leg_watch_note() {
   [ "$NC_RC" = 0 ] && [ "$c" = 1 ] || { LEG_MSG="dead watcher: exit $NC_RC, $c note line(s) (want still 1)"; return 1; }
   return 0
 }
+# P9u (run automate-2026-12-09-005520) — a resume under a NEWER install: the live watcher of the in-flight PR runs
+# an older install's script ⇒ ONE `merge-watch upgrade` line and ONE launch of this install's watcher (which
+# replaces the old one through its own --stop — automate-merge-watch.sh's UP legs), never the `noted … no second
+# watcher` line; a current-install watcher keeps today's note and no launch. The verdict comes through the
+# NEXT_STEP_WATCH_STALE_CMD seam (this checkout's driver path carries no install version).
+leg_watch_upgrade() {
+  local drv="$1" pr=https://github.com/vikashruhilgit/loomwright/pull/555 wp i c l verdict
+  for verdict in "stale 18.11.7 18.11.9" current; do
+    new_scratch "$FIX/resume-glob-finalize" || { LEG_MSG="scratch"; return 1; }
+    printf '0\tpr view %s --json state,mergedAt\t{"state":"OPEN","mergedAt":null}\n0\tpr list --state open *\t[]\n0\tpr list *\t[]\n0\tauth status*\t\n' "$pr" >> "$CASE_GH"
+    mkdir -p "$CASE_DIR/inst/loomwright/18.11.7/scripts"; printf 'while :; do sleep 1; done\n' > "$CASE_DIR/inst/loomwright/18.11.7/scripts/automate-merge-watch.sh"
+    bash "$CASE_DIR/inst/loomwright/18.11.7/scripts/automate-merge-watch.sh" "$CASE_RF" item "$pr" </dev/null >/dev/null 2>&1 &
+    wp=$!
+    i=0; while [ "$i" -lt 50 ]; do case "$(ps -ww -p "$wp" -o command= 2>/dev/null)" in *automate-merge-watch.sh*) break ;; esac; sleep 0.1; i=$((i + 1)); done
+    printf 'pid\t%s\npr_url\t%s\nstarted\t2026-10-17T09:00:00Z\n' "$wp" "$pr" > "$CASE_ROOT/.supervisor/automate/$P_RUN.merge-watch"
+    printf '#!/usr/bin/env bash\necho "%s"\n' "$verdict" > "$CASE_BIN/stale"; chmod +x "$CASE_BIN/stale"
+    printf 'NEXT_STEP_WATCH_STALE_CMD=%s\n' "$CASE_BIN/stale" > "$CASE_DIR/seams.up"
+    NC_OUT="$(in_case "$drv" "$CASE_DIR/seams.up" bash "$drv" "$CASE_RF" --start pick --session-id "$P_SID" 2>"$CASE_DIR/nc.err")"; NC_RC=$?
+    c="$(grep -c "^watch " "$CASE_DIR/rec.log")"
+    l="$(grep -cE "^- [0-9TZ:-]+ merge-watch upgrade: live pid=$wp runs 18\.11\.7 18\.11\.9 — replacing it with this install's watcher\$" "$CASE_RF")"
+    kill "$wp" 2>/dev/null; wait "$wp" 2>/dev/null
+    printf '%s' "$NC_OUT" | jq -e '.do == "park" and .step == "reconcile"' >/dev/null 2>&1 || { LEG_MSG="$verdict: no open-PR park: '${NC_OUT:0:160}' $(head -c 200 "$CASE_DIR/nc.err")"; return 1; }
+    if [ "$verdict" = current ]; then
+      [ "$c" = 0 ] && [ "$l" = 0 ] && grep -qE " merge-watch noted: live pid=$wp watching $pr — no second watcher armed\$" "$CASE_RF" \
+        || { LEG_MSG="current install: $c launch(es), $l upgrade line(s), note $(grep -c 'merge-watch noted' "$CASE_RF") (want 0, 0, 1)"; return 1; }
+    else
+      [ "$c" = 1 ] && [ "$l" = 1 ] && ! grep -q ' merge-watch noted: ' "$CASE_RF" \
+        || { LEG_MSG="older install: $c launch(es), $l upgrade line(s), note $(grep -c 'merge-watch noted' "$CASE_RF") (want 1, 1, 0)"; return 1; }
+    fi
+  done
+  return 0
+}
 # af/39e AC10/AC11/AC16 — the DEFAULT ns_watch launch (no NEXT_STEP_WATCH_CMD) at the escalated park starts the
 # real automate-merge-watch.sh beside <driver>, with gh stubbed (LOOMWRIGHT_GH_BIN) to read the PR OPEN — one arm for
 # the watcher's state poll, one for its rollup read (made only for an armed settle re-check). The
