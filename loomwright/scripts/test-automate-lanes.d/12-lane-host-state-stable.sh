@@ -48,11 +48,11 @@ st_log() { ( umask 077; mkdir -p "$1/logs" ); jq -nc --arg s "$2" '{event: "sess
 st_guard() {
   local p; p="$(jq -nc --arg c "$3" --arg cwd "$1" '{hook_event_name: "PreToolUse", session_id: "cc-st", cwd: $cwd, tool_name: "Bash", tool_use_id: "tu-st", tool_input: {command: $c}}')"
   G_OUT="$(cd "$1" && printf '%s' "$p" | env -u LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR="$2" \
-    CLAUDE_PROJECT_DIR="$1" CLAUDE_PLUGIN_ROOT="$(dirname "$HERE")" bash "$HERE/guard-finalize-publish.sh" 2>&1)"; G_RC=$?
+    CLAUDE_PROJECT_DIR="$1" bash "$HERE/guard-finalize-publish.sh" 2>&1)"; G_RC=$?
 }
 st_marker() {
   ( cd "$1" && env -u LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR="$2" CLAUDE_PROJECT_DIR="$1" \
-    CLAUDE_PLUGIN_ROOT="$(dirname "$HERE")" bash "$HERE/guard-finalize-publish.sh" write-marker --skip-children-check ) >/dev/null 2>&1
+    bash "$HERE/guard-finalize-publish.sh" write-marker --skip-children-check ) >/dev/null 2>&1
 }
 st_sid() { sed -n 's/^- session_id: //p' "$1" 2>/dev/null | head -1; }
 st_br() { sed -n 's/^- branch: //p' "$1" 2>/dev/null | head -1; }
