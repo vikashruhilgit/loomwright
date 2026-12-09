@@ -776,7 +776,7 @@ ns_fresh() { [ "$INLINE" != 1 ]; }
 ns_tail_lines() {
   ns_section '## Progress' | awk '
     { l = $0; sub(/^- /, "", l); x = l; sub(/^[^ ]+ /, "", x)
-      if (x ~ /^(owned drain started|drain (READY|ESCALATED)|fix-now re-drain (READY|ESCALATED))/ || l ~ /^(owned drain started|drain (READY|ESCALATED))/) n = 0
+      if (x ~ /^(owned drain started|drain (READY|ESCALATED)|fix-now re-drain (READY|ESCALATED)|push retry re-drain (READY|ESCALATED))/ || l ~ /^(owned drain started|drain (READY|ESCALATED))/) n = 0
       else line[++n] = $0 }
     END { for (i = 1; i <= n; i++) print line[i] }'
 }
@@ -862,6 +862,8 @@ ns_release() {
   ns_lock release || ns_err "run-lock.sh release refused (owner automate:$RUN_ID) — reported, the park stands"; return 0
 }
 ns_watch() {
+  # the PR already has a live watcher of this run (a re-park after RECONCILE's push retry): never a second one
+  ns_watch_live "$PR" >/dev/null && return 0
   if [ -n "${NEXT_STEP_WATCH_CMD:-}" ]; then
     # shellcheck disable=SC2086
     $NEXT_STEP_WATCH_CMD "$RF" "$ITEM" "$PR" </dev/null >/dev/null 2>&1 || ns_err "merge watcher launch failed (reported)"
@@ -942,7 +944,7 @@ ns_field_ok() {
     drain_result) case "$2" in READY|ESCALATED) return 0 ;; *) return 1 ;; esac ;;
     ready_sha|escalation_sha) [[ "$2" =~ ^[0-9a-fA-F]{7,40}$ ]] ;;
     escalation_cause)
-      case "$2" in check_pending|check_red_unrelated|check_red|findings|validation_unrun|other) return 0 ;; *) return 1 ;; esac ;;
+      case "$2" in check_pending|check_red_unrelated|check_red|findings|validation_unrun|push_failed|other) return 0 ;; *) return 1 ;; esac ;;
     escalation_attempt|items_processed) ns_count_ok "$2" ;;
     escalation_run_id) [[ "$2" =~ ^[0-9]{1,20}$ ]] ;;   # an id, never compared — bounded, not narrowed
     progress_note) case "$2" in *$'\n'*|*$'\r'*) return 1 ;; *) return 0 ;; esac ;;
@@ -1358,7 +1360,7 @@ ns_last_picked() { # "<ts>\t<item>" of the last `picked` line in ## Progress
 ns_last_drain_marker() {
   ns_section '## Progress' | while IFS= read -r l; do
     l="$(ns_strip_ts "${l#- }")"
-    case "$l" in "ran /autonomous"*|"owned drain started"*|"drain READY"*|"drain ESCALATED"*|"drain superseded_by_merge"*|"fix-now re-drain READY"*|"fix-now re-drain ESCALATED"*) printf '%s\n' "$l" ;; esac
+    case "$l" in "ran /autonomous"*|"owned drain started"*|"drain READY"*|"drain ESCALATED"*|"drain superseded_by_merge"*|"fix-now re-drain READY"*|"fix-now re-drain ESCALATED"*|"push retry re-drain READY"*|"push retry re-drain ESCALATED"*) printf '%s\n' "$l" ;; esac
   done | tail -n 1
 }
 ns_last_start_ts() { # the timestamp of the last `owned drain started` line
@@ -1538,6 +1540,7 @@ ns_claim_retry() {
     drain) printf '%s' "--resume once it is free: RECONCILE takes the claim again before the owned drain" ;;
     gate-eval) printf '%s' "--resume once it is free: RECONCILE takes the claim again and re-enters the gate (the READY drain is not re-run)" ;;
     fix-now) printf '%s' "the fix-now re-drain is not retried: its finding(s) stay undecided until the next PICK follows them up, and --resume re-parks the open PR" ;;
+    push-retry) printf '%s' "--resume once it is free: RECONCILE takes the claim again before the push retry" ;;
     *) printf '%s' "--resume once it is free" ;;
   esac
 }
@@ -2234,7 +2237,102 @@ ns_reconcile_open() { # the PR reads OPEN (or unreadable — reconcile-item's sa
     ns_emit done reconcile "$("$JQ" -cn --arg p "$PR" '{status: "stopped", message: ("the item is running with open PR " + $p + " and its owned drain already ran without a terminal REVIEW_HEAL_RESULT — the owner decides (a /review-pr by hand, or a skip/abandon check-off), then --resume")}')"
     return 0
   fi
+  # an escalated park whose ONLY cause was a refused fix push, with that fix still on the checkout: retry the
+  # push (guarded) and run the drain's next round, never the terminal park (ns_push_retry_due)
+  if ns_push_retry_due; then NEXT=push-retry; return 0; fi
   ns_open_pr_park   # §8: an open PR blocks PICK
+}
+# ------------------------------------------------------------------------------------------------
+# RECONCILE's push retry. A drain that ESCALATED only because its fix push was refused (the publish guard, a
+# rejected push) left the fix commit on this checkout: the PR never received it. Its park is not terminal —
+# the fix is done, only the push is missing. Due ONLY when all of these hold (anything unreadable ⇒ not due,
+# the terminal open-PR park as before):
+#   - ## Current reads `status: escalated` with `escalation_cause: push_failed` (the drain's own cause since
+#     review-heal-next-step.sh sets it), or `other` (a park from before that cause existed) when the drain's OWN
+#     state file for this PR (.supervisor/review-heal/<pr hash>.next-step.json, driver-written, never model
+#     prose) records decision ESCALATED, esc_reason push_failed, and no write-seat failure in its detail;
+#   - the checkout is ON the item's branch, and its HEAD is strictly ahead of the PR's live head (the PR head
+#     is an ancestor of HEAD, HEAD != head) on an OPEN PR — the unpushed fix, nothing else.
+# A review escalation (findings, a check cause, validation_unrun, any other `other`) never matches: terminal.
+# ------------------------------------------------------------------------------------------------
+ns_pr_hash() { # <pr url> — review-heal-next-step.sh's rh_pr_hash (its state-file key), byte for byte
+  local h=""
+  if command -v shasum >/dev/null 2>&1; then h="$(printf '%s' "$1" | shasum 2>/dev/null | cut -d' ' -f1)"
+  elif command -v sha1sum >/dev/null 2>&1; then h="$(printf '%s' "$1" | sha1sum 2>/dev/null | cut -d' ' -f1)"
+  elif command -v cksum >/dev/null 2>&1; then h="$(printf '%s' "$1" | cksum 2>/dev/null | cut -d' ' -f1)"; fi
+  [ -n "$h" ] || h="$(printf '%s' "$1" | tr -c 'A-Za-z0-9' '-')"
+  printf '%s' "$h"
+}
+ns_drain_push_denied() { # 0 when this PR's drain state records a refused fix push (not a write-seat failure)
+  local f="$ROOT/.supervisor/review-heal/$(ns_pr_hash "$PR").next-step.json"
+  [ -f "$f" ] || return 1
+  "$JQ" -e '.decision == "ESCALATED" and .esc_reason == "push_failed"
+    and ((.esc_detail // "") | startswith("push_failed — write_seat_") | not)' "$f" >/dev/null 2>&1
+}
+ns_push_retry_due() {
+  local cause src br l pv h
+  [ "$STATUS" = escalated ] || return 1
+  case "$BRANCH" in ''|null) return 1 ;; esac
+  cause="$(ns_section '## Current' | grep -m1 '^- escalation_cause: ' | sed 's/^- escalation_cause: //; s/ |.*//')"
+  case "$cause" in
+    push_failed) src="escalation_cause push_failed" ;;
+    other) ns_drain_push_denied || return 1; src="recorded as other before push_failed existed; the drain's state records esc_reason push_failed" ;;
+    *) return 1 ;;
+  esac
+  br="$(git -C "$ROOT" symbolic-ref -q --short HEAD 2>/dev/null)"; [ "$br" = "$BRANCH" ] || return 1
+  l="$(git -C "$ROOT" rev-parse -q --verify HEAD 2>/dev/null)"; [[ "$l" =~ ^[0-9a-f]{40}$ ]] || return 1
+  pv="$(ns_gh pr view "$PR" --json state,headRefOid)"
+  [ "$(printf '%s' "$pv" | "$JQ" -r '.state // empty' 2>/dev/null)" = OPEN ] || return 1
+  h="$(printf '%s' "$pv" | "$JQ" -r '.headRefOid // empty' 2>/dev/null)"; [[ "$h" =~ ^[0-9a-f]{40}$ ]] || return 1
+  [ "$l" != "$h" ] && git -C "$ROOT" merge-base --is-ancestor "$h" "$l" 2>/dev/null || return 1
+  st_set prt_local "$l"; st_set prt_head "$h"; st_set prt_src "$src"
+}
+# step: push-retry — the claim (as the drain takes it), ## Current back to running, ONE Progress line, then ONE
+# `push retry` spawn: the fix worker's push list (refold, the claim assert in scope, the plain push — the
+# publish guard judges it like any push) and, once pushed, the drain's next round (the same /review-pr
+# --until-mergeable invocation: its round ledger is per PR, so the bound carries on). It is the escalated
+# drain finishing, not a second one: no fix worker, no new findings asked for, no merge watcher armed here
+ns_push_retry() {
+  local l h src x inv
+  l="$(st prt_local)"; h="$(st prt_head)"; src="$(st prt_src)"
+  [ -n "$l" ] && [ -n "$h" ] || { ns_err "push-retry: no recorded local / PR head sha — nothing written"; NS_RC=2; return 1; }
+  ns_cheap || return 1
+  ns_claim_gate push-retry take; case "$?" in 0) ;; 3) return 0 ;; *) return 1 ;; esac
+  ns_once once_prt_esc ns_call_writer current-escalation "$RF" --cause null || return 1
+  ns_once once_prt_cur ns_call_writer current-set "$RF" --item "$ITEM" --status running --pause-reason null || return 1
+  ns_status running || return 1
+  ns_once once_prt_line ns_progress "$(ns_ts) push retry: $PR escalated push_failed ($l ahead of PR head $h; $src) — retrying the push through the guarded path, then the drain's next round" || return 1
+  ns_refresh
+  ns_drain_reset; st_set drain_kind pushretry; st_set drain_started_at "$(ns_ts)"; st_set drain_head_sha "$l"
+  st_set item "$ITEM"; st_set pr "$PR"
+  inv="/review-pr $PR --until-mergeable --no-auto-postmortem"
+  ns_claim_on && inv="$inv --claim-outer --claim-holder $CLAIM_H"
+  [ "$CHEAP" = 1 ] && inv="$inv --cheap"
+  x="$("$JQ" -cn --arg b "$BRANCH" --arg l "$l" --arg h "$h" --arg i "$inv" --arg refold "$HERE/release-refold.sh" \
+      --arg assert "$(ns_claim_on && printf 'bash %s assert %s' "$NS_CLAIM_SH" "$PR")" '{what: "push retry", branch: $b,
+      local_sha: $l, pr_head_sha: $h,
+      push: (["bash " + $refold] + (if $assert == "" then [] else [$assert] end) + ["git push origin HEAD:" + $b]),
+      drain_invocation: $i,
+      then: ("run each push line as its own plain Bash call, in order, in this checkout (on " + $b + " at " + $l + "); never a force push, never a workaround if one is refused. Refused or failed ⇒ stop and --result {\"pushed\": false, \"push_failed\": \"<the refusing line, one line>\"} (the driver re-parks escalated push_failed). Pushed ⇒ run the drain_invocation inline (the drain'"'"'s next round), then --result with its DRAIN report: {\"review_heal_result\": <the verbatim terminal REVIEW_HEAL_RESULT text> (or \"review_heal_result_file\"), \"head_sha\": <the pushed head>, \"ready_sha\": <the head it ended READY on>} — or {\"no_terminal_block\": true}. The driver writes the pinned re-drain lines and runs GATE")}')"
+  ns_emit spawn push-retry "$x"
+  NEXT=push-retry-denied
+}
+# step: push-retry-denied — the retried push was refused again: back to the escalated push_failed park (sha = the
+# still-unpushed commit), one line naming the refusal, the watcher only when none is live, the lock released
+ns_push_retry_denied() {
+  local l why
+  l="$(st prt_local)"; why="$(st prt_why)"
+  [ -n "$why" ] || { ns_err "push-retry-denied: no push_failed reason is held — nothing written"; NS_RC=2; return 1; }
+  ns_status paused || return 1
+  ns_once once_prd_cur ns_call_writer current-set "$RF" --item "$ITEM" --status escalated --pr "$PR" --branch "$BRANCH" --pause-reason escalated || return 1
+  ns_once once_prd_esc ns_call_writer current-escalation "$RF" --cause push_failed --sha "$l" || return 1
+  ns_once once_prd_line ns_progress "$(ns_ts) push retry refused: $PR — $why; parked escalated push_failed ($l still unpushed)" || return 1
+  ns_refresh
+  ns_once once_prd_notify ns_notify escalated "PR $PR ESCALATED — the push retry was refused ($why); fix commit $l is still unpushed — do not merge $PR without it"
+  ns_watch
+  ns_claim_finish ""
+  ns_release
+  ns_emit_park push-retry "the push retry of $PR was refused ($why) — parked escalated push_failed; fix commit $l is still on the checkout, unpushed. Clear the refusal, then --resume retries the push"
 }
 # ns_claim_gate_due — 0 when the running item is the run-level claim park gate-eval's assert left behind: pause_reason
 # claimed / claim_unreadable, owned_drain_result READY, a recorded `- ready_sha:` line, auto-merge mode, the claim
@@ -3222,6 +3320,7 @@ ns_drain_start_line() { # <first|fixnow> <pr> — the pinned start line, unless 
   ts="$(rj "$r" started_at)"; [ -n "$ts" ] || ts="$(st drain_started_at)"; [ -n "$ts" ] || ts="$(ns_ts)"
   h="$(rj "$r" head_sha)"; [ -n "$h" ] || h="$(st drain_head_sha)"; [ -n "$h" ] || h=unknown
   [ "$1" = fixnow ] && tag=" (fix-now re-drain)"
+  [ "$1" = pushretry ] && tag=" (push retry)"
   ns_progress "$ts owned drain started$tag — /review-pr $2 --until-mergeable --no-auto-postmortem @ $h"
 }
 ns_owned_drain_line() { # <READY|ESCALATED|superseded_by_merge> — ## Current's owned_drain_* line (the pass's start kept)
@@ -3277,6 +3376,8 @@ ns_drain_result() {
   ns_drain_notes || return 1
   if [ "$kind" = fixnow ]; then
     line="$(ns_ts) fix-now re-drain $dec (${tr:-unknown}, ${rounds:-0} rounds, ${fc:-0} fix cycles)"
+  elif [ "$kind" = pushretry ]; then
+    line="$(ns_ts) push retry re-drain $dec (${tr:-unknown}, ${rounds:-0} rounds, ${fc:-0} fix cycles)"
   else
     note="$(rj "$r" drain_note)"
     if [ -n "$note" ]; then line="$(ns_ts) drain $dec ($note)"; else line="$(ns_ts) drain $dec (${tr:-unknown}, ${rounds:-0} rounds, ${fc:-0} fix cycles)"; fi
@@ -4014,7 +4115,11 @@ ns_park() {
   ns_progress "$line" || return 1
   case "$kind" in
     escalated)
-      ns_notify escalated "PR $PR ESCALATED — /automate parked escalated ($(st escalation_cause)) for $ITEM"
+      if [ "$(st escalation_cause)" = push_failed ]; then
+        ns_notify escalated "PR $PR ESCALATED — /automate parked escalated (push_failed) for $ITEM: the drain's fix commit is unpushed; do not merge $PR without it — clear the refusal, then --resume retries the push"
+      else
+        ns_notify escalated "PR $PR ESCALATED — /automate parked escalated ($(st escalation_cause)) for $ITEM"
+      fi
       ns_watch ;;
     ready_for_release) ns_notify ready_for_release "PR $PR READY — do not merge yet, wave open" ;;
     *) ns_watch; ns_notify awaiting_merge "PR $PR ready to merge — /automate parked awaiting_merge for $ITEM" ;;
@@ -4331,6 +4436,8 @@ ns_dispatch() {
     pending) ns_pending ;;
     reconcile) ns_reconcile ;;
     reconcile-status) ns_reconcile_status ;;
+    push-retry) ns_push_retry ;;
+    push-retry-denied) ns_push_retry_denied ;;
     trail-gate) ns_trail_gate ;;
     trail-unstage) ns_trail_unstage ;;
     budget) ns_budget ;;
@@ -4562,6 +4669,16 @@ elif [ "$pending_do" = spawn ] && ns_is_drain_report "$RESULT" && [ "$(ns_report
 elif [ "$pending_do" = spawn ] && [ "$pending_what" = "owned drain" ]; then
   ns_is_drain_report "$RESULT" || ns_die2 "--result does not answer the owned-drain spawn: send the DRAIN report (review_heal_result | review_heal_result_file | no_terminal_block) — nothing written"
   ns_check_drain_report "$RESULT"; ns_take_drain_report "$RESULT"; NEXT=drain-result
+elif [ "$pending_do" = spawn ] && [ "$pending_what" = "push retry" ]; then
+  # RECONCILE's push retry: refused ⇒ the re-park; pushed ⇒ the drain's next round's DRAIN report
+  if ns_is_drain_report "$RESULT"; then
+    ns_check_drain_report "$RESULT"; ns_take_drain_report "$RESULT"; st_set drain_kind pushretry; NEXT=drain-result
+  else
+    PRT_WHY="$(rj "$RESULT" push_failed)"
+    printf '%s' "$RESULT" | "$JQ" -e '.pushed == false' >/dev/null 2>&1 && [ -n "$PRT_WHY" ] && ns_one_line "$PRT_WHY" && [ "${#PRT_WHY}" -le 500 ] \
+      || ns_die2 "--result does not answer the push retry spawn: send {\"pushed\": false, \"push_failed\": \"<one line>\"} or the drain's DRAIN report — nothing written"
+    st_set prt_why "$PRT_WHY"; NEXT=push-retry-denied
+  fi
 elif [ "$pending_do" = spawn ] && ns_is_drain_report "$RESULT"; then
   # the fix-now re-drain answered with a DRAIN report: the driver writes the pinned re-drain lines
   ns_check_drain_report "$RESULT"; ns_take_drain_report "$RESULT"; st_set drain_kind fixnow; NEXT=drain-result

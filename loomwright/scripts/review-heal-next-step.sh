@@ -464,7 +464,7 @@ rh_model() { if [ "$(st flag_cheap)" = 1 ]; then printf '%s' "$RH_CHEAP_MODEL"; 
 # escalate step resolves escalation_cause
 # rh_launcher_review_only — the dispatcher's review-only signal (fork PR, or a permissive permission regime)
 rh_launcher_review_only() { [ "${LOOMWRIGHT_PR_IS_FORK:-}" = 1 ]; }
-rh_escalate_to() { # <reason slug> <cause mode: check|findings|other> <remaining> <comment detail> [sha]
+rh_escalate_to() { # <reason slug> <cause mode: check|findings|push|other> <remaining> <comment detail> [sha]
   st_set decision ESCALATED; st_set esc_reason "$1"; st_set esc_mode "$2"; st_set remaining "$3"
   st_set esc_detail "$4"; st_set esc_sha "${5:-}"
   NEXT=escalate
@@ -1092,7 +1092,14 @@ rh_fix() {
       if rh_claim_held; then st_set claim lost; fi
       st_set termination_reason claim_lost
       rh_escalate_to claim_lost other "$(st last_fixable_count)" "$pf"
-    else rh_escalate_to push_failed other "$(st last_fixable_count)" "push_failed — $pf"; fi
+    elif [ "${pf#write_seat_}" != "$pf" ]; then
+      # a write seat failed or was tampered with: no push was attempted — never a push to retry
+      rh_escalate_to push_failed other "$(st last_fixable_count)" "push_failed — $pf"
+    else
+      # the push itself was refused (a publish-guard deny, a rejected push): escalation_cause push_failed — the
+      # precise cause /automate's RECONCILE keys its push retry on (the fix commit is on the checkout, unpushed)
+      rh_escalate_to push_failed push "$(st last_fixable_count)" "push_failed — $pf"
+    fi
     return 0
   fi
   af="$(jlen "$(stj auto_fixable)")"
@@ -1207,6 +1214,7 @@ rh_escalate() {
         *) st_set escalation_cause check_red ;;   # an unreadable classifier line fails CLOSED (the classifier's own rule)
       esac ;;
     findings) st_set escalation_cause findings ;;
+    push) st_set escalation_cause push_failed ;;
     *) st_set escalation_cause other ;;
   esac
   NEXT=notify

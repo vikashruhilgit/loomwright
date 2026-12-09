@@ -11,8 +11,8 @@ docdos="$(grep -E '^\| `[a-z]+` \| ' "$DOC" | sed -n 's/^| `\([a-z]*\)` | .*/\1/
 # the spawn's `what` values (automate-speed/09 added "launch pad phase"): the driver's emitters vs the doc's spawn row
 whats="$(grep -oE 'what: "[^"]+"' "$DRIVER" | sed 's/^what: //' | tr -d '"' | env LC_ALL=C sort -u | tr '\n' '|')"
 docwhats="$(grep -E '^\| `spawn` \| ' "$DOC" | grep -oE '`"[^"`]+"`' | tr -d '`"' | env LC_ALL=C sort -u | tr '\n' '|')"
-[ "$whats" = "/autonomous run|fix-now re-drain|launch pad phase|owned drain|" ] && [ "$docwhats" = "$whats" ] \
-  && ok "D: the spawn's what values (/autonomous run | fix-now re-drain | launch pad phase | owned drain) — emitter and doc agree" \
+[ "$whats" = "/autonomous run|fix-now re-drain|launch pad phase|owned drain|push retry|" ] && [ "$docwhats" = "$whats" ] \
+  && ok "D: the spawn's what values (/autonomous run | fix-now re-drain | launch pad phase | owned drain | push retry) — emitter and doc agree" \
   || no "D: what values: driver '$whats' vs doc '$docwhats'"
 # the coordinator_model closed list: the driver's NS_CM_VALUES vs the schema doc's restatement beside the key
 cmv="$(awk "/^NS_CM_VALUES='/{f=1; sub(/^NS_CM_VALUES='/, \"\")} f{ l = \$0; e = sub(/'\$/, \"\", l); print l; if (e) exit }" "$DRIVER" | env LC_ALL=C sort | tr '\n' ' ')"

@@ -1488,6 +1488,18 @@ if [ "$(k_field termination_reason)" = claim_lost ] && grep -qx '  claim: lost' 
    && ! grep -q 'review-heal drain ESCALATED' "$C/comments.log" && grep -q '^claim_lost — held holder=other-bot' <<<"$(k_field message)"; then
   ok "K: a push_failed claim_lost report ⇒ ESCALATED claim_lost, no ESCALATED comment, released once"
 else no "K: push_failed claim_lost ⇒ $(jq -c '{termination_reason, message}' <<<"$OUT" 2>/dev/null) release $(claim_n release)"; fi
+# a plain push failure (a publish-guard deny, a rejected push) ⇒ ESCALATED with escalation_cause push_failed — the
+# precise cause /automate's resume keys its push retry on; a write-seat failure (no push was ever attempted) stays
+# `other`, and so does a refold refusal
+for kp in "push_failed|finalize_publish_guard: denied — children_unsettled" "other|write_seat_failed:provider_unavailable — no seat" \
+          "other|write_seat_tampered — HEAD moved"; do
+  setup_case "$FIX/converged-ready"
+  drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
+  drv "$DRIVER" --result "$(jq -cn --arg p "${kp#*|}" '{pushed: false, push_failed: $p}')"
+  if grep -qx "  escalation_cause: ${kp%%|*}" <<<"$(k_block)" && grep -qx '  decision: ESCALATED' <<<"$(k_block)"; then
+    ok "PF: push_failed '${kp#*|}' ⇒ ESCALATED, escalation_cause ${kp%%|*}"
+  else no "PF: push_failed '${kp#*|}' ⇒ $(grep -E '^  (decision|escalation_cause):' <<<"$(k_block)" | tr '\n' ' ') (want ${kp%%|*})"; fi
+done
 # the no-prefix / admit-rule leg: the guard's admit rule (session env == live holder), ONE test-local copy
 guard_admits() { [ -n "$1" ] && [ "$1" = "$2" ]; }   # <session env holder> <live holder>
 live="$(awk -F'\t' '$2 ~ /^take / {print $1; exit}' "$C/claim.log")"

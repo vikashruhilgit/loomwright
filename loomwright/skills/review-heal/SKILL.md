@@ -44,7 +44,7 @@ These names are **coined here**. Treat this section as authoritative; all other 
 | CI trust probe | **`scripts/ci-run-probe.sh`** | Read-only, bounded (`--max-probes`, default 5) live-infra probe for a single RED REQUIRED check-run: `ran` \| `untrusted_infra` \| `unknown`. |
 | Untrusted-check terminal state | **`ci_untrusted`** (`termination_reason`) | Only `checks_untrusted[]` blockers left ⇒ `ESCALATED`, never READY, never auto-fixed. |
 | PR claim (CLAIM.md v1) | **`claimed`** \| **`claim_unreadable`** \| **`claim_lost`** \| **`claim_holder_not_in_session`** (`termination_reason`); result field **`claim`**; driver flags **`--claim-holder <id>`** / **`--claim-outer`** | Both loops hold the PR claim through `scripts/adapters/pr-claim.sh` (§"Step 1", §U4); each claim exit is `ESCALATED` with no PR comment. `claim` values: `docs/result-schemas/review-heal-result.md`. |
-| Escalation cause | **`escalation_cause`** (`check_pending` \| `check_red_unrelated` \| `check_red` \| `findings` \| `other`) | WHY an `ESCALATED` drain stopped (§"Escalation cause"). Informational — never a gate input, never a merge permission. |
+| Escalation cause | **`escalation_cause`** (`check_pending` \| `check_red_unrelated` \| `check_red` \| `findings` \| `push_failed` \| `other`) | WHY an `ESCALATED` drain stopped (§"Escalation cause"). Informational — never a gate input, never a merge permission. |
 
 ### `REVIEW_HEAL_RESULT` block
 
