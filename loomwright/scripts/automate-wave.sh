@@ -64,6 +64,10 @@
 #                overlap none|<n> file(s) changed by 2+ lanes)`.
 #  12. cleanup   the temporary worktree is removed (the branch stays: it is pushed); last line
 #                `wave-build: opened — <url>` (+ ` (overlap: <n> file(s) …)` when step 4b found shared files).
+#  13. watch     before the last line (opened, and the `done — … already open` re-run): ONE `wave-build: watch —
+#                <line>` from `automate-auto-resume.sh arm-wave-watch <parent_runfile> <url>`, which starts the
+#                detached wave watcher (one per run): the run resumes into the next wave when the PR merges
+#                (skills/automate-loop/lanes.md §"Auto-resume"; disarmed by LOOMWRIGHT_AUTO_RESUME_ARM=0).
 # It NEVER merges any PR (the sole merge executor is automate-helpers.sh gate-eval, SKILL §11), NEVER
 # merges into the base, NEVER pushes or rewrites a lane branch, NEVER force-pushes.
 #
@@ -91,6 +95,11 @@ WB_LOCKF=""; WB_WT=""
 WB_CODE=""; WB_OUTCOME=fail; WB_ROOT=""
 
 _wb() { echo "wave-build: $*"; }
+# _wb_watch <url> — step 13: arm the wave watcher (fail-safe: its line is reported, never a refusal)
+_wb_watch() {
+  local w; w="$(bash "$(dirname "$WAVE_SELF")/automate-auto-resume.sh" arm-wave-watch "$WV_RF" "$1" 2>&1 </dev/null | tail -n 1)"
+  _wb "watch — ${w:-auto-resume: wave watch not armed (no output)}"
+}
 _wb_code() { case "${1:-}" in @*) WB_CODE="${1#@}"; return 0 ;; esac; return 1; }
 _wb_refuse() { _wb_code "${1:-}" && shift; _wb "refused — $*"; exit 1; }
 _wb_stop() { _wb_code "${1:-}" && shift; _wb "STOPPED — $*"; exit 2; }
@@ -148,7 +157,7 @@ wave_build() {
     _wb_refuse @gh_read_failed "cannot read the PRs from $wb (gh pr list failed) — fail closed"
   fi
   url="$(jq -r --arg b "$wb" '[.[] | select(.headRefName == $b and .state == "OPEN") | .url] | first // empty' <<<"$j" 2>/dev/null)"
-  if [ -n "$url" ]; then WB_OUTCOME=pass; WB_CODE=ok; _wb "done — wave PR $url already open"; return 0; fi
+  if [ -n "$url" ]; then WB_OUTCOME=pass; WB_CODE=ok; _wb_watch "$url"; _wb "done — wave PR $url already open"; return 0; fi
   url="$(jq -r --arg b "$wb" '[.[] | select(.headRefName == $b and .state == "MERGED") | .url] | first // empty' <<<"$j" 2>/dev/null)"
   [ -z "$url" ] || _wb_refuse @already_merged "wave PR $url from $wb is already merged — run fleet-closeout"
   # 4. refusals — nothing is created before every one of them passed
@@ -303,6 +312,7 @@ Merging this PR with a merge commit also marks each lane PR above merged on GitH
   if git -C "$primary" worktree remove --force "$wt" >/dev/null 2>&1; then rm -rf "$tmp"; _wb "cleanup — worktree removed ($wb kept, pushed)"
   else _wb "cleanup — WARNING: git worktree remove refused; remove $wt by hand"; fi
   WB_OUTCOME=pass; WB_CODE=ok
+  _wb_watch "$url"
   if [ "$WO_N" = 0 ]; then _wb "opened — $url"
   else _wb "opened — $url (overlap: $WO_N file(s) changed by 2+ lanes of this wave — listed in the PR body; review them before merging)"; fi
   return 0

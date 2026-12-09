@@ -160,6 +160,14 @@ _lanes_policy_apply() {
 # reads that lane awaiting_input again — never held_for_load. A resume refused for a missing gate
 # opt-out (launch contract 3a) keeps the validated answer pending the same way (exit 3, not 4).
 _lanes_pending_file() { printf '%s' "$LN_PRIMARY/.supervisor/automate/$LN_PARENT.$LN_LANE.answer-pending.json"; }
+# _lanes_arm_answer_check — an answer the owner gave must reach the lane: arm the bounded check
+# (automate-auto-resume.sh arm-answer: a detached `fire --trigger answer` after the bound), which delivers a
+# still-HELD answer or continues a lane that did not relaunch after it. Fail-safe, prints nothing; disarmed by
+# LOOMWRIGHT_AUTO_RESUME_ARM=0 (skills/automate-loop/lanes.md §"Auto-resume").
+_lanes_arm_answer_check() {
+  bash "$HERE/automate-auto-resume.sh" arm-answer "$LN_PRIMARY/.supervisor/automate/$LN_PARENT.md" </dev/null >/dev/null 2>&1
+  return 0
+}
 
 # _lanes_validate_answers <question_file> <input JSON> — prints {<question>: "<label[,label…]>"} or
 # fails with the refusal text: exactly the question's own option labels (multiSelect: comma-joined,
@@ -218,6 +226,7 @@ _lanes_answer_write_resume() {
   [ -n "$note" ] && echo "lane-answer: note recorded and delivered to the lane as an annotation (never the decision)"
   _lanes_spawn "" "$sid" "(resume after answer $id via $via)"; rc=$?
   _lanes_launch_unlock
+  _lanes_arm_answer_check
   return "$rc"
 }
 
@@ -270,7 +279,7 @@ lanes_answer() {
     else
       rm -f "$pf.tmp.$$"; echo "lane-answer: answer NOT kept — cannot write $(basename "$pf"); re-send it at the next poll"
     fi
-    _lanes_launch_unlock; return "$rc"
+    _lanes_launch_unlock; _lanes_arm_answer_check; return "$rc"
   fi
   [ "$rc" = 0 ] || { _lanes_launch_unlock; return "$rc"; }
   _lanes_answer_write_resume "$id" "$out" "$note" "$via" "$sid"
