@@ -22,6 +22,8 @@
 #        for a checkout that is not a lane — each stays unsettled; the checked id set never grows
 #   LU5  host mode off, a lane clone: the resumed session's Claude-session log in the lane's .supervisor/logs counts
 #   LU6  MUTATION CONTROL: a copy of the checker with the union switched off turns LU3 back to unsettled
+#   LU7  the session log never written (only the lane's other logs exist): --all --expect-id and --agent-id settle
+#        from them; --all alone stays no_identity_rows; the inverse (no lane) keeps the old missing-log answers
 #
 # ok()/bad() counters, "RESULT: N passed, M failed" tail, exit 1 on any failure; fixtures in mktemp -d; no network.
 # bash 3.2 / BSD userland safe.
@@ -208,6 +210,28 @@ check "LU5 host mode off: the resumed session's Claude-session log in the lane's
 rm "$L5/.supervisor/lane.json"
 R="$(join "$CCS" "$L5" "" "$S5" --all --expect-id "$W9")"
 check "LU5b … a checkout that is not a lane: unchanged, only the session log (unsettled)" "$(st "$R"):$(uns "$R")" "unsettled:$W9"
+
+# ---- LU7: the session log itself never written; only the lane's other logs hold the rows ----------------------
+# (the run's first session died before its first row; the resumed session logged under its own Claude session id)
+L7="$(lane 7)"; S7=77777777-0000-0000-0000-000000000007; W70=a7070707070707070; W71=a7171717171717171
+K7="$(pdir "$STH/session-378/lane-$RUN-L7")"
+rows "$K7/logs/cc-l7.jsonl" cc-l7 "$W70" done
+rows "$OLD2/logs/$S7.jsonl" "$S7" "$W71" done
+R="$(join "$CCS" "$L7" "$K7" "$S7" --all --expect-id "$W70" --expect-id "$W71")"
+check "LU7 no session log at all: --all --expect-id settles from the lane's other logs alone" \
+  "$([ -e "$K7/logs/$S7.jsonl" ] && echo present || echo absent):$(st "$R"):$(uns "$R")" "absent:settled:"
+R="$(join "$CCS" "$L7" "$K7" "$S7" --agent-id "$W70")"
+check "LU7b … --agent-id settles from them too" "$(st "$R")" settled
+R="$(join "$CCS" "$L7" "$K7" "$S7" --all)"
+check "LU7c … --all with no --expect-id: no_identity_rows, as before (the ids come from the session log only)" "$(st "$R")" no_identity_rows
+mv "$L7/.supervisor/lane.json" "$T/l7-lane.json"
+R="$(join "$CCS" "$L7" "$K7" "$S7" --agent-id "$W70")"
+check "LU7d inverse — no session log and no lane: --agent-id unsettled, unchanged" "$(st "$R")" unsettled
+R="$(join "$CCS" "$L7" "$K7" "$S7" --all --expect-id "$W70")"
+check "LU7e … --all --expect-id unsettled, unchanged" "$(st "$R"):$(uns "$R")" "unsettled:$W70"
+R="$(join "$CCS" "$L7" "$K7" "$S7" --all)"
+check "LU7f … --all alone: no_identity_rows, unchanged" "$(st "$R")" no_identity_rows
+mv "$T/l7-lane.json" "$L7/.supervisor/lane.json"
 
 # ---- LU6: MUTATION CONTROL -------------------------------------------------------------------------------------
 LINE='cs_lane_logs   # the lane'"'"'s other logs (header THE LANE'"'"'S LOGS)'
