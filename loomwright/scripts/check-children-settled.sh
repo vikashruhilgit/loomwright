@@ -297,8 +297,7 @@ cs_lane_logs_impl() {
   if [ "${LOOMWRIGHT_HOST_MODE:-}" = "1" ]; then
     . "$(dirname "${BASH_SOURCE[0]}")/host-mode.sh" 2>/dev/null && command -v _lw_private_dir >/dev/null 2>&1 || return 0
     _lw_load_run_root || return 0
-    m="$(git rev-parse --show-toplevel 2>/dev/null)" || return 0
-    m="$(lw_repo_main "$m" 2>/dev/null)" || return 0
+    m="$(lw_run_root 2>/dev/null)" || return 0   # the run root (run-root.sh), as the writers resolve it
     lj="$m/.supervisor/lane.json"; hm=1
   else
     lj="$G/lane.json"
