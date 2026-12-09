@@ -1147,17 +1147,17 @@ Phase 3 gate: **met**.
 
 model-judged criteria, counted apart: 0. Runner flips: 0 of 235 case(s) over 1 run(s) of one frozen plan; planner flips: 0 of 235 case(s) over 1 fresh plan(s).
 
-**Tuning set — selvedge 0.11.0, planner sonnet, 2026-11-23, 72 case(s).**
+**Tuning set — selvedge 0.13.0, planner sonnet, 2026-12-09, 129 case(s).**
 
 Phase 3 gate: not evaluated (the gate reads held-out reports only).
 
 | Rate | Numerator / denominator | Point estimate | 95% interval (Clopper-Pearson) |
 |---|---|---|---|
-| false-PASS (PASS on known-FAIL) | 0 / 12 | 0.0000 | 0.0000 – 0.2646 |
-| false-FAIL (FAIL on known-PASS) | 0 / 60 | 0.0000 | 0.0000 – 0.0596 |
-| abstention (BLOCKED + NOT_VERIFIABLE) | 28 / 72 | 0.3889 | 0.2762 – 0.5111 |
+| false-PASS (PASS on known-FAIL) | 0 / 45 | 0.0000 | 0.0000 – 0.0787 |
+| false-FAIL (FAIL on known-PASS) | 0 / 84 | 0.0000 | 0.0000 – 0.0430 |
+| abstention (BLOCKED + NOT_VERIFIABLE) | 5 / 129 | 0.0388 | 0.0127 – 0.0881 |
 
-model-judged criteria, counted apart: 0. Runner flips: 0 of 63 case(s) over 1 run(s) of one frozen plan; planner flips: 0 of 72 case(s) over 1 fresh plan(s).
+model-judged criteria, counted apart: 0. Runner flips: 0 of 129 case(s) over 1 run(s) of one frozen plan; planner flips: 0 of 129 case(s) over 1 fresh plan(s).
 
 <!-- selvedge-eval-results:end -->
 

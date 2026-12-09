@@ -13,6 +13,11 @@ engine writes a tuning report to `selvedge/eval/results.json` in which:
 scored anything, so no tuning report was written and this file carries no PASS verdict line.**
 The item parks for the owner (see "Finishing this run" below). Nothing was re-run.
 
+**Update 2026-12-10: the tuning run was re-run on head `dd64067f` and finished; all conditions are met.**
+Result and report: `docs/evidence/selvedge-action-caused-response-tuning-run.md` (false-PASS 0 of 45,
+`side_effect_not_observable` 0 of 129 and 0 of the 72 sports-management cases, one `wait_response` planned).
+The record below is the first, stopped attempt.
+
 ## The run
 
 - Recorded 2026-12-09, macOS, Node v24.11.1, Playwright 1.65.1 (`SELVEDGE_PLAYWRIGHT_MODULE`

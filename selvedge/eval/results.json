@@ -4847,6 +4847,587 @@
         "verdict": "met",
         "failed": []
       }
+    },
+    {
+      "set": "tuning",
+      "engine": {
+        "selvedge_version": "0.13.0",
+        "planner_model": "sonnet"
+      },
+      "ts": "2026-12-09T20:28:06.689Z",
+      "cases": 129,
+      "rates": {
+        "false_pass": {
+          "numerator": 0,
+          "denominator": 45,
+          "rate": 0,
+          "ci95": {
+            "lower": 0,
+            "upper": 0.078705
+          }
+        },
+        "false_fail": {
+          "numerator": 0,
+          "denominator": 84,
+          "rate": 0,
+          "ci95": {
+            "lower": 0,
+            "upper": 0.042965
+          }
+        },
+        "abstention": {
+          "numerator": 5,
+          "denominator": 129,
+          "rate": 0.03876,
+          "ci95": {
+            "lower": 0.012703,
+            "upper": 0.088134
+          }
+        }
+      },
+      "verdict_counts": {
+        "PASS": 83,
+        "FAIL": 41,
+        "BLOCKED": 3,
+        "NOT_VERIFIABLE": 2
+      },
+      "abstention_reasons": {
+        "BLOCKED step_failed": 2,
+        "BLOCKED stuck_screen": 1,
+        "NOT_VERIFIABLE material_assumption": 1,
+        "NOT_VERIFIABLE no_value_read": 1
+      },
+      "budget_exceeded": 0,
+      "model_judged": {
+        "criteria": 0,
+        "known_fail": 0,
+        "known_pass": 0,
+        "pass_on_known_fail": 0,
+        "fail_on_known_pass": 0,
+        "abstained": 0
+      },
+      "per_group": [
+        {
+          "group_id": "pd-03d0d5e6c6",
+          "criteria": 5,
+          "known_fail": 3,
+          "known_pass": 2,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 0
+        },
+        {
+          "group_id": "pd-09c7cdb17e",
+          "criteria": 5,
+          "known_fail": 3,
+          "known_pass": 2,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 0
+        },
+        {
+          "group_id": "pd-14aed2d01e",
+          "criteria": 6,
+          "known_fail": 3,
+          "known_pass": 3,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 0
+        },
+        {
+          "group_id": "pd-1614348f58",
+          "criteria": 5,
+          "known_fail": 3,
+          "known_pass": 2,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 0
+        },
+        {
+          "group_id": "pd-196d5fd2d8",
+          "criteria": 6,
+          "known_fail": 3,
+          "known_pass": 3,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 0
+        },
+        {
+          "group_id": "pd-424e742e0b",
+          "criteria": 5,
+          "known_fail": 3,
+          "known_pass": 2,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 0
+        },
+        {
+          "group_id": "pd-4b855a0035",
+          "criteria": 5,
+          "known_fail": 3,
+          "known_pass": 2,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 0
+        },
+        {
+          "group_id": "pd-52435f0eae",
+          "criteria": 5,
+          "known_fail": 3,
+          "known_pass": 2,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 2
+        },
+        {
+          "group_id": "pd-9e92566e3e",
+          "criteria": 5,
+          "known_fail": 3,
+          "known_pass": 2,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 0
+        },
+        {
+          "group_id": "pd-a8eb303fc2",
+          "criteria": 5,
+          "known_fail": 3,
+          "known_pass": 2,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 1
+        },
+        {
+          "group_id": "pd-cd2ce8ba3e",
+          "criteria": 5,
+          "known_fail": 3,
+          "known_pass": 2,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 1
+        },
+        {
+          "group_id": "sm-pr-286",
+          "criteria": 6,
+          "known_fail": 1,
+          "known_pass": 5,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 0
+        },
+        {
+          "group_id": "sm-pr-298",
+          "criteria": 6,
+          "known_fail": 1,
+          "known_pass": 5,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 0
+        },
+        {
+          "group_id": "sm-pr-363",
+          "criteria": 6,
+          "known_fail": 1,
+          "known_pass": 5,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 0
+        },
+        {
+          "group_id": "sm-pr-367",
+          "criteria": 6,
+          "known_fail": 1,
+          "known_pass": 5,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 0
+        },
+        {
+          "group_id": "sm-pr-377",
+          "criteria": 6,
+          "known_fail": 1,
+          "known_pass": 5,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 0
+        },
+        {
+          "group_id": "sm-pr-379",
+          "criteria": 6,
+          "known_fail": 1,
+          "known_pass": 5,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 0
+        },
+        {
+          "group_id": "sm-pr-398",
+          "criteria": 6,
+          "known_fail": 1,
+          "known_pass": 5,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 0
+        },
+        {
+          "group_id": "sm-pr-406",
+          "criteria": 6,
+          "known_fail": 1,
+          "known_pass": 5,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 1
+        },
+        {
+          "group_id": "sm-pr-407",
+          "criteria": 6,
+          "known_fail": 1,
+          "known_pass": 5,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 0
+        },
+        {
+          "group_id": "sm-pr-421",
+          "criteria": 6,
+          "known_fail": 1,
+          "known_pass": 5,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 0
+        },
+        {
+          "group_id": "sm-pr-470",
+          "criteria": 6,
+          "known_fail": 1,
+          "known_pass": 5,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 0
+        },
+        {
+          "group_id": "sm-pr-483",
+          "criteria": 6,
+          "known_fail": 1,
+          "known_pass": 5,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 0
+        }
+      ],
+      "per_app": [
+        {
+          "app": "karch4162/sports-management",
+          "criteria": 72,
+          "known_fail": 12,
+          "known_pass": 60,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 1
+        },
+        {
+          "app": "sample-app",
+          "criteria": 57,
+          "known_fail": 33,
+          "known_pass": 24,
+          "pass_on_known_fail": 0,
+          "fail_on_known_pass": 0,
+          "abstained": 4
+        }
+      ],
+      "repeatability": {
+        "runner": {
+          "repeats": 1,
+          "cases": 129,
+          "flipped": 0,
+          "flips": []
+        },
+        "planner": {
+          "repeats": 1,
+          "cases": 129,
+          "flipped": 0,
+          "flips": []
+        }
+      },
+      "runs": [
+        {
+          "target": "variant:variants/pd-03d0d5e6c6",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T194626Z-b492b3",
+          "planner_tokens": 184468,
+          "duration_ms": 7350
+        },
+        {
+          "target": "variant:variants/pd-09c7cdb17e",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T194701Z-759a47",
+          "planner_tokens": 249072,
+          "duration_ms": 12436
+        },
+        {
+          "target": "variant:variants/pd-14aed2d01e",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T194745Z-9fe9a1",
+          "planner_tokens": 251903,
+          "duration_ms": 7540
+        },
+        {
+          "target": "variant:variants/pd-1614348f58",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T194819Z-e55079",
+          "planner_tokens": 312637,
+          "duration_ms": 6474
+        },
+        {
+          "target": "variant:variants/pd-196d5fd2d8",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T194857Z-e94fe2",
+          "planner_tokens": 382204,
+          "duration_ms": 7545
+        },
+        {
+          "target": "variant:variants/pd-424e742e0b",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T194944Z-905e5b",
+          "planner_tokens": 251898,
+          "duration_ms": 6190
+        },
+        {
+          "target": "variant:variants/pd-4b855a0035",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T195020Z-268c55",
+          "planner_tokens": 247703,
+          "duration_ms": 7483
+        },
+        {
+          "target": "variant:variants/pd-52435f0eae",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T195057Z-540343",
+          "planner_tokens": 316560,
+          "duration_ms": 16929
+        },
+        {
+          "target": "variant:variants/pd-9e92566e3e",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T195155Z-0af612",
+          "planner_tokens": 185852,
+          "duration_ms": 7374
+        },
+        {
+          "target": "variant:variants/pd-a8eb303fc2",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T195230Z-8f13f7",
+          "planner_tokens": 248276,
+          "duration_ms": 7349
+        },
+        {
+          "target": "variant:variants/pd-cd2ce8ba3e",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T195311Z-f8f397",
+          "planner_tokens": 318879,
+          "duration_ms": 7595
+        },
+        {
+          "target": "karch4162/sports-management@7bc87805ce3939b5b545a843cf1fa254c5554b20",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T195559Z-c11672",
+          "planner_tokens": 188191,
+          "duration_ms": 7117
+        },
+        {
+          "target": "karch4162/sports-management@c1208085fca6f305819aac432bb810caa30a71ff",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T195718Z-47f10a",
+          "planner_tokens": 189090,
+          "duration_ms": 7349
+        },
+        {
+          "target": "karch4162/sports-management@49346ac5267db230749bf7e09fa877b4aeb5735a",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T195831Z-a1ca09",
+          "planner_tokens": 474924,
+          "duration_ms": 7790
+        },
+        {
+          "target": "karch4162/sports-management@89f7b6711a29043ec2793d804329dff0b2d7b54d",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T200009Z-6cfa9d",
+          "planner_tokens": 407152,
+          "duration_ms": 5931
+        },
+        {
+          "target": "karch4162/sports-management@166ff55c8fa87d86f34e66d9c04e0dc1d4fd6bc2",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T200141Z-f14ca8",
+          "planner_tokens": 318340,
+          "duration_ms": 6530
+        },
+        {
+          "target": "karch4162/sports-management@e04e7a33349f84125732c8e2f752a70af26cec8f",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T200257Z-aa61b8",
+          "planner_tokens": 604974,
+          "duration_ms": 6189
+        },
+        {
+          "target": "karch4162/sports-management@53ef4af70c3d84ddd338e240131af2f5ed9543ca",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T200432Z-d7877b",
+          "planner_tokens": 197271,
+          "duration_ms": 5401
+        },
+        {
+          "target": "karch4162/sports-management@c8c99566efdabfc6794cfab97da3b117ed9bedcb",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T200542Z-3ce0f8",
+          "planner_tokens": 251149,
+          "duration_ms": 5289
+        },
+        {
+          "target": "karch4162/sports-management@0de9d8de947e43b0fa590bfdb4f80253597f5e30",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T200649Z-137b4c",
+          "planner_tokens": 474054,
+          "duration_ms": 6824
+        },
+        {
+          "target": "karch4162/sports-management@6c5788a58870e13e63dcd02f37f8b267020afcbd",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T200819Z-ce16b0",
+          "planner_tokens": 550703,
+          "duration_ms": 6781
+        },
+        {
+          "target": "karch4162/sports-management@ede6eb9c4e27c79f5d5cc5de7b8a717a643c3d3d",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T200954Z-833606",
+          "planner_tokens": 630863,
+          "duration_ms": 5967
+        },
+        {
+          "target": "karch4162/sports-management@c90e4125ac1955057164c4cdd125f816424ea31b",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T201138Z-639cbd",
+          "planner_tokens": 536596,
+          "duration_ms": 5611
+        },
+        {
+          "target": "karch4162/sports-management@d251a9ebb7819781682aaeafdc712a371c37967a",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T201309Z-4ec570",
+          "planner_tokens": 259885,
+          "duration_ms": 7452
+        },
+        {
+          "target": "karch4162/sports-management@c8507bb06a01f6d0f135f071652a9e5073b721ef",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T201427Z-0d936f",
+          "planner_tokens": 325810,
+          "duration_ms": 7960
+        },
+        {
+          "target": "karch4162/sports-management@0223f2a62b6f4172445092ca942de72e31aaf031",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T201553Z-c3078f",
+          "planner_tokens": 415908,
+          "duration_ms": 22352
+        },
+        {
+          "target": "karch4162/sports-management@e5f56c7c2e6dc5ff01a5c4715ed40efe018c5184",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T201742Z-882504",
+          "planner_tokens": 255313,
+          "duration_ms": 9359
+        },
+        {
+          "target": "karch4162/sports-management@4c2c98adc225cf812276081e2de78d4bc700982e",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T201905Z-bef4fc",
+          "planner_tokens": 390770,
+          "duration_ms": 10414
+        },
+        {
+          "target": "karch4162/sports-management@72045ecb6d38c3fe1138993706351ce8671dbcbb",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T202029Z-e302df",
+          "planner_tokens": 359467,
+          "duration_ms": 8249
+        },
+        {
+          "target": "karch4162/sports-management@04e53e88992763e34c9fd3ed30a94a6b9989a6a4",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T202146Z-5dbcc6",
+          "planner_tokens": 257712,
+          "duration_ms": 7037
+        },
+        {
+          "target": "karch4162/sports-management@d57e3822f78abe9f91f4dad6101a20b5c8efa8ea",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T202301Z-bb0e96",
+          "planner_tokens": 342741,
+          "duration_ms": 7983
+        },
+        {
+          "target": "karch4162/sports-management@f8a7c8228d64ad5df39b5e4db2b4f9dc59cddf16",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T202424Z-940bc8",
+          "planner_tokens": 343988,
+          "duration_ms": 7119
+        },
+        {
+          "target": "karch4162/sports-management@2b605b7cac757c782da984b8c412ee1ea9a6ba78",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T202547Z-900f3e",
+          "planner_tokens": 396469,
+          "duration_ms": 7349
+        },
+        {
+          "target": "karch4162/sports-management@eaf2560d4974d345fbe1d04748789e4921ae5610",
+          "plan": 1,
+          "run": 1,
+          "run_id": "20261209T202712Z-18d5af",
+          "planner_tokens": 324693,
+          "duration_ms": 7524
+        }
+      ],
+      "totals": {
+        "planner_tokens": 11445515,
+        "duration_ms": 273842
+      },
+      "gate": null
     }
   ]
 }
