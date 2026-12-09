@@ -3379,8 +3379,10 @@ ns_gate() {
 # so no READY park — gate-eval's
 # condition 1–4 parks included — stands on a head whose checks turned red after the drain. ONE
 # `checks-rollup.sh head` read of statusCheckRollup at the PR's live head, judged with the root's
-# `ignore_checks`. 0 = every non-ignored check green: the READY route goes on (ignored names and a malformed-key
-# advisory are kept for the park line). 1 = refused, the escalated park set: `check_red_after_ready <names>`
+# `ignore_checks` minus the DISCOVERED required checks (the CLI reads them as the drain does; an unreadable
+# required set ignores nothing and prints the `ignore_checks_unapplied` advisory). 0 = every non-ignored check
+# green: the READY route goes on (ignored names and a malformed-key / unapplied advisory are kept for the park
+# line). 1 = refused, the escalated park set: `check_red_after_ready <names>`
 # (cause check_red) / `check_pending_after_ready <names>` (cause check_pending) / an unreadable read
 # `head_checks_unreadable` (cause other) — fail CLOSED, a missing or unknown verdict line included. The first
 # named check is the escalation_check; the named reason rides on the park line (head_refusal).
@@ -3397,7 +3399,7 @@ ns_ignored_fold() { # stdin: checks-rollup / gate-eval lines — keep their igno
   while IFS= read -r l; do
     case "$l" in
       "ignored: "?*) ns_ignored_add "${l#ignored: }" ;;
-      "ignore_checks_malformed — "*) st_set checks_advisory "$l" ;;
+      "ignore_checks_malformed — "*|"ignore_checks_unapplied — "*) st_set checks_advisory "$l" ;;
     esac
   done
 }

@@ -185,10 +185,35 @@ if [ -z "$DRIVE_ERR" ] && grep -qF -- "- escalation_cause: other" "$CASE_RF" \
    && ! grep -qE ' parked (awaiting_merge|ready_for_release) ' "$CASE_RF"; then
   ok "B16d: an unreadable head rollup (gh pr view fails) ⇒ the READY park refused (escalated, other, 'head_checks_unreadable') — fail CLOSED"
 else no "B16d: unreadable head did not refuse the READY park: $DRIVE_ERR"; grep -E 'escalation_cause|parked' "$CASE_RF" | sed 's/^/    /'; fi
-inline_run park-first-ready-park "$(b16_results 0 "$B16_RED" "file: \"\$ROOT/.supervisor/config.json\" '{\"ignore_checks\":[\"e2e\"]}'")"
+# the head re-read's required-set discovery (checks-rollup.sh: the PR's base, then classic protection ∪ rulesets),
+# read only when an exception skipped a check: <required contexts JSON>
+b16_req_rows() {
+  printf '%s\n' "gh: 0${TAB}pr view * --json baseRefName,url${TAB}{\"baseRefName\":\"main\",\"url\":\"$B16_PR\"}" \
+    "gh: 0${TAB}api --method GET repos/*/branches/main/protection/required_status_checks${TAB}{\"contexts\":$1}" \
+    "gh: 0${TAB}api --method GET repos/*/rules/branches/main*${TAB}[]"
+}
+B16_IG="file: \"\$ROOT/.supervisor/config.json\" '{\"ignore_checks\":[\"e2e\"]}'"
+inline_run park-first-ready-park "$(b16_results 0 "$B16_RED" "$B16_IG" "$(b16_req_rows '["ci"]')")"
 if [ -z "$DRIVE_ERR" ] && grep -qE " parked awaiting_merge $B16_PR — .*; ignored: e2e\$" "$CASE_RF" && ! grep -q 'escalation_cause' "$CASE_RF"; then
-  ok "B16e: ignore_checks [e2e] ⇒ the red e2e is skipped, the READY park stands and its park line says 'ignored: e2e'"
+  ok "B16e: ignore_checks [e2e] (protection requires only ci) ⇒ the red e2e is skipped, the READY park stands and its park line says 'ignored: e2e'"
 else no "B16e: ignored check not honoured / not on the park line: $DRIVE_ERR"; grep -E 'parked|escalation' "$CASE_RF" | sed 's/^/    /'; fi
+# B16f — an exception never drops a REQUIRED check at the head re-read (as at the drain, the wait and condition 5):
+# protection requires e2e, ignore_checks names it, e2e is red ⇒ the READY park is refused, no 'ignored: e2e'
+b16_check_f() {
+  [ -z "$DRIVE_ERR" ] && b16_refused check_red e2e "check_red_after_ready e2e" && ! grep -q 'ignored: e2e' "$CASE_RF"
+}
+B16F_RES="$(b16_results 0 "$B16_RED" "$B16_IG" "$(b16_req_rows '["ci","e2e"]')")"
+inline_run park-first-ready-park "$B16F_RES"
+if b16_check_f; then
+  ok "B16f: protection-required e2e named in ignore_checks + red ⇒ the READY park refused (check_red e2e), never 'ignored: e2e'"
+else no "B16f: a required check was ignored at the head re-read: $DRIVE_ERR"; grep -E 'escalation_cause|parked' "$CASE_RF" | sed 's/^/    /'; fi
+# B16g — the required set unreadable (the protection read fails) ⇒ nothing ignored: refused, fail CLOSED, the
+# ignore_checks_unapplied advisory on the park line
+inline_run park-first-ready-park "$(b16_results 0 "$B16_RED" "$B16_IG" "gh: 0${TAB}pr view * --json baseRefName,url${TAB}{\"baseRefName\":\"main\",\"url\":\"$B16_PR\"}")"
+if [ -z "$DRIVE_ERR" ] && b16_refused check_red e2e "check_red_after_ready e2e" && grep -q '; ignore_checks_unapplied — ' "$CASE_RF" \
+   && ! grep -q 'ignored: e2e' "$CASE_RF"; then
+  ok "B16g: required set unreadable ⇒ ignore_checks not applied, the READY park refused (check_red e2e) with the ignore_checks_unapplied advisory — fail CLOSED"
+else no "B16g: an unreadable required set still honoured ignore_checks: $DRIVE_ERR"; grep -E 'escalation_cause|parked' "$CASE_RF" | sed 's/^/    /'; fi
 # B16 MUTATION CONTROLS: a driver copy (beside symlinked siblings) with the head re-read call deleted, and one
 # whose unreadable arm passes through, must turn B16a / B16d red
 B16M="$WORK/b16-mut"; mkdir -p "$B16M"
@@ -204,6 +229,17 @@ b16_check_a() { [ -z "$DRIVE_ERR" ] && b16_refused check_red e2e "check_red_afte
 b16_check_d() { [ -z "$DRIVE_ERR" ] && grep -qF -- " — head_checks_unreadable (gh pr view failed)" "$CASE_RF" && ! grep -qE ' parked (awaiting_merge|ready_for_release) ' "$CASE_RF"; }
 b16_mutant '/^  ns_head_checks || return 0$/d' park-first-ready-park "$(b16_results 0 "$B16_RED")" b16_check_a "head re-read call deleted"
 b16_mutant 's/^    \*) why="\$(printf/    *) return 0; why="$(printf/' park-first-ready-park "$(b16_results 1 "")" b16_check_d "unreadable arm passes through"
+# B16f's control: a checks-rollup.sh copy beside the mutant driver whose head re-read drops the never-ignore set
+# (the pre-fix CLI) must turn B16f red
+cp "$DRIVER" "$B16M/automate-next-step.sh"; rm -f "$B16M/checks-rollup.sh"
+sed 's/cr_j="\$(checks_rollup_judge "\$cr_jq" "\$cr_roll" "\$cr_ig" "\$cr_keep")"; cr_rc=\$?$/cr_j="$(checks_rollup_judge "$cr_jq" "$cr_roll" "$cr_ig")"; cr_rc=$?/' \
+  "$HERE/checks-rollup.sh" > "$B16M/checks-rollup.sh"
+if cmp -s "$HERE/checks-rollup.sh" "$B16M/checks-rollup.sh"; then no "B16 mutation control (never-ignore dropped): the mutation did not apply — inconclusive"
+else
+  new_scratch "$FIX/park-first-ready-park" || no "B16 mutation control (never-ignore dropped): scratch not built"
+  printf '%s\n' "$B16F_RES" > "$CASE_DIR/mut.results"; drive "$FIX/park-first-ready-park" "$B16M/automate-next-step.sh" "$CASE_DIR/mut.results"
+  if ! b16_check_f; then ok "B16 mutation control (never-ignore dropped): B16f fails on the mutant"; else no "B16 mutation control: B16f passed with the never-ignore set dropped"; fi
+fi
 rm -rf "$B16M"
 # B17 — RECONCILE's validation re-check is a READY park too: once the owner's evidence commit makes
 # validation-gate read ok, a red non-required check at the (moved) head refuses the awaiting_merge park — the item
@@ -247,7 +283,10 @@ else no "B18: the re-drain kept a head re-read key: $DRIVE_ERR"; [ -f "$B18_SC" 
 # B19 — RECONCILE's validation re-check with a GREEN head re-read that skipped an ignore_checks name: the
 # awaiting_merge park stands and one park line names the ignored check (never silently dropped); a mutant that
 # drops the green-route line call must turn the leg red
-B19_RES="$(printf '%s\n' "file: \"\$ROOT/.supervisor/config.json\" '{\"ignore_checks\":[\"e2e\"]}'" "$B17_RES")"
+B19_RES="$(printf '%s\n' "file: \"\$ROOT/.supervisor/config.json\" '{\"ignore_checks\":[\"e2e\"]}'" \
+  "gh: 0${TAB}pr view * --json baseRefName,url${TAB}{\"baseRefName\":\"main\",\"url\":\"$B17_PR\"}" \
+  "gh: 0${TAB}api --method GET repos/*/branches/main/protection/required_status_checks${TAB}{\"contexts\":[\"ci\"]}" \
+  "gh: 0${TAB}api --method GET repos/*/rules/branches/main*${TAB}[]" "$B17_RES")"
 b19_check() {
   [ -z "$DRIVE_ERR" ] && grep -qF -- "- validation-gate: ok — " "$CASE_RF" \
     && grep -qE "^- .* parked awaiting_merge $B17_PR — validation re-check passed at RECONCILE; ignored: e2e\$" "$CASE_RF" \

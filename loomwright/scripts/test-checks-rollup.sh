@@ -6,8 +6,11 @@
 #      rule (same workflowName + name, strictly sequential — never a distinct check or an overlapping run), unreadable input.
 #   I  checks_rollup_ignore_list: absent / valid / malformed (fail toward judging: `[]`, the advisory, rc 1).
 #   L  checks_rollup_lines: the verdict is always the last line, also when every list is empty.
-#   C  the CLI form `head <pr> [--sha] [--root]`: each verdict's exit code, a moved head and an unreadable read are
-#      `verdict: unreadable` (exit 3, never green), the malformed advisory line, usage errors exit 2.
+#   C  the CLI form `head <pr> [--sha] [--root] [--never-ignore]`: each verdict's exit code, a moved head and an
+#      unreadable read are `verdict: unreadable` (exit 3, never green), the malformed advisory line, usage errors exit 2.
+#   R  the CLI's never-ignore set: --never-ignore keeps a required check out of ignore_checks; without it the CLI
+#      discovers the required set (protection ∪ rulesets, a named set where no list) and an unreadable set ignores
+#      nothing (the `ignore_checks_unapplied` advisory); mutation controls for both.
 # Exit 0 = all pass, 1 = any failure. Bash 3.2 / BSD safe.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
@@ -118,10 +121,11 @@ cli() { # <view json> <args…>
   C_OUT="$(cd "$WORK" && LOOMWRIGHT_GH_BIN="$WORK/gh" GH_OUT="$WORK/view.json" GH_LOG="$WORK/gh.log" bash "$LIB" head https://github.com/a/b/pull/1 "$@" 2>/dev/null)"; C_RC=$?
 }
 echo '{"ignore_checks": ["Vercel"]}' > "$R/.supervisor/config.json"; : > "$WORK/gh.log"
-cli '{"headRefOid":"abc","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"},{"context":"Vercel","state":"FAILURE"}]}' --sha abc --root "$R"
+cli '{"headRefOid":"abc","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"},{"context":"Vercel","state":"FAILURE"}]}' --sha abc --root "$R" --never-ignore '["ci"]'
 [ "$C_RC" = 0 ] && [ "$C_OUT" = "ignored: Vercel
 verdict: green" ] && grep -qx 'pr view https://github.com/a/b/pull/1 --json headRefOid,statusCheckRollup' "$WORK/gh.log" \
-  && ok "green with an ignored red status ⇒ exit 0, the ignored line, one gh read" || no "cli green: rc $C_RC '$C_OUT'"
+  && [ "$(wc -l < "$WORK/gh.log" | tr -d ' ')" = 1 ] \
+  && ok "green with an ignored red status (not required) ⇒ exit 0, the ignored line, one gh read" || no "cli green: rc $C_RC '$C_OUT'"
 cli '{"headRefOid":"abc","statusCheckRollup":[{"name":"e2e","status":"COMPLETED","conclusion":"FAILURE"}]}' --sha abc --root "$R"
 [ "$C_RC" = 1 ] && [ "$(printf '%s\n' "$C_OUT" | tail -n 1)" = "verdict: red" ] && grep -qx 'red: e2e' <<<"$C_OUT" \
   && ok "red ⇒ exit 1, named" || no "cli red: rc $C_RC '$C_OUT'"
@@ -154,7 +158,71 @@ else
     && ok "mutation control: a library printing the raw malformed value on rc 1 still ignores nothing through the CLI" \
     || no "mutation control: the CLI kept the reader's stdout on rc 1: rc $M_RC '$M_OUT'"
 fi
-for u in '' 'nope https://github.com/a/b/pull/1' 'head' 'head https://github.com/a/b/pull/1 --bogus' 'head https://github.com/a/b/pull/1 --sha'; do
+echo "== R. the CLI's never-ignore set =="
+# a routing stub: the head rollup, the PR's base, classic protection and the rulesets — each its own answer
+cat > "$WORK/gh2" <<'EOF2'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$GH_LOG"
+case "$*" in
+  "pr view "*" --json headRefOid,statusCheckRollup") cat "$GH_OUT"; exit 0 ;;
+  "pr view "*" --json baseRefName,url") [ "${GH_BASE_RC:-0}" = 0 ] || exit 1
+    printf '{"baseRefName":"main","url":"https://github.com/a/b/pull/1"}\n'; exit 0 ;;
+  "api --method GET repos/a/b/branches/main/protection/required_status_checks")
+    [ "${GH_PROT_RC:-0}" = 0 ] || { printf '%s\n' "$GH_PROT_ERR" >&2; exit "$GH_PROT_RC"; }
+    printf '%s\n' "${GH_PROT:-{\"contexts\":[]\}}"; exit 0 ;;
+  "api --method GET repos/a/b/rules/branches/main?per_page=100 --paginate") printf '[]\n'; exit 0 ;;
+esac
+echo "gh2: unmatched: $*" >&2; exit 1
+EOF2
+chmod +x "$WORK/gh2"
+RED_UT='{"headRefOid":"abc","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"Unit Tests","status":"COMPLETED","conclusion":"FAILURE"}]}'
+printf '%s' "$RED_UT" > "$WORK/view.json"
+echo '{"ignore_checks": ["Unit Tests"]}' > "$R/.supervisor/config.json"
+cli2() { # <lib> <args…> — env GH_PROT / GH_PROT_RC / GH_PROT_ERR / GH_BASE_RC pass through
+  local lib="$1"; shift; : > "$WORK/gh.log"
+  C_OUT="$(cd "$WORK" && LOOMWRIGHT_GH_BIN="$WORK/gh2" GH_OUT="$WORK/view.json" GH_LOG="$WORK/gh.log" bash "$lib" head https://github.com/a/b/pull/1 --root "$R" "$@" 2>/dev/null)"; C_RC=$?
+}
+red_kept() { [ "$C_RC" = 1 ] && grep -qx 'red: Unit Tests' <<<"$C_OUT" && ! grep -q '^ignored:' <<<"$C_OUT" && [ "$(printf '%s\n' "$C_OUT" | tail -n 1)" = "verdict: red" ]; }
+cli2 "$LIB" --never-ignore '["Unit Tests"]'
+red_kept && [ "$(wc -l < "$WORK/gh.log" | tr -d ' ')" = 1 ] \
+  && ok "--never-ignore [\"Unit Tests\"] + ignore_checks [\"Unit Tests\"] + red Unit Tests ⇒ red, exit 1, no 'ignored:' line, no discovery read" \
+  || no "never-ignore: rc $C_RC '$C_OUT'"
+GH_PROT='{"contexts":["Unit Tests"]}' cli2 "$LIB"
+red_kept && grep -q 'required_status_checks' "$WORK/gh.log" \
+  && ok "no --never-ignore: discovered protection-required 'Unit Tests' ⇒ never ignored (red, exit 1)" || no "discovered required: rc $C_RC '$C_OUT'"
+GH_PROT='{"contexts":["ci"]}' cli2 "$LIB"
+[ "$C_RC" = 0 ] && [ "$C_OUT" = "ignored: Unit Tests
+verdict: green" ] && ok "control: discovered required set without 'Unit Tests' ⇒ the exception holds (ignored, green)" \
+  || no "discovered not-required: rc $C_RC '$C_OUT'"
+GH_PROT_RC=1 GH_PROT_ERR='gh: Branch not protected (HTTP 404)' cli2 "$LIB"
+[ "$C_RC" = 0 ] && grep -qx 'ignored: Unit Tests' <<<"$C_OUT" && ok "a verified 404 (no list, no named set) ⇒ nothing required, the exception holds" \
+  || no "verified 404: rc $C_RC '$C_OUT'"
+echo '{"ignore_checks": ["Unit Tests"], "required_checks": ["Unit Tests"]}' > "$R/.supervisor/config.json"
+GH_PROT_RC=1 GH_PROT_ERR='gh: Branch not protected (HTTP 404)' cli2 "$LIB"
+red_kept && ok "no protection list + config required_checks [\"Unit Tests\"] (the drain's named mode) ⇒ never ignored" || no "named set: rc $C_RC '$C_OUT'"
+echo '{"ignore_checks": ["Unit Tests"]}' > "$R/.supervisor/config.json"
+GH_PROT_RC=1 GH_PROT_ERR='gh: Server Error (HTTP 502)' cli2 "$LIB"
+red_kept && [ "$(printf '%s\n' "$C_OUT" | head -n 1)" = "$CHECKS_ROLLUP_REQUIRED_UNREAD (required-checks read failed)" ] \
+  && ok "an unreadable protection read ⇒ nothing ignored (red), the ignore_checks_unapplied advisory first — fail CLOSED" || no "unreadable required: rc $C_RC '$C_OUT'"
+GH_BASE_RC=1 cli2 "$LIB"
+red_kept && grep -q '^ignore_checks_unapplied — ' <<<"$C_OUT" && ok "an unreadable PR base ⇒ nothing ignored (red) — fail CLOSED" || no "base unreadable: rc $C_RC '$C_OUT'"
+# R MUTATION CONTROLS: a CLI that drops the explicit --never-ignore set, and one whose discovery always answers
+# `[]` (the pre-fix CLI), must each turn a leg above red
+sed 's/cr_j="\$(checks_rollup_judge "\$cr_jq" "\$cr_roll" "\$cr_ig" "\$cr_keep")"; cr_rc=\$?$/cr_j="$(checks_rollup_judge "$cr_jq" "$cr_roll" "$cr_ig")"; cr_rc=$?/' "$LIB" > "$MUT/checks-rollup.sh"
+if cmp -s "$LIB" "$MUT/checks-rollup.sh"; then no "R mutation control (never-ignore dropped): the mutation did not apply"
+else
+  cli2 "$MUT/checks-rollup.sh" --never-ignore '["Unit Tests"]'
+  red_kept && no "R mutation control: the leg passed with --never-ignore dropped" || ok "R mutation control (never-ignore dropped): the --never-ignore leg fails on the mutant"
+fi
+sed 's/^  cr_required() {$/  cr_required() { printf "[]\\n"; return 0;/' "$LIB" > "$MUT/checks-rollup.sh"
+if cmp -s "$LIB" "$MUT/checks-rollup.sh"; then no "R mutation control (discovery stubbed): the mutation did not apply"
+else
+  GH_PROT='{"contexts":["Unit Tests"]}' cli2 "$MUT/checks-rollup.sh"
+  red_kept && no "R mutation control: the leg passed with discovery answering []" || ok "R mutation control (discovery answers []): the discovered-required leg fails on the mutant"
+fi
+
+for u in '' 'nope https://github.com/a/b/pull/1' 'head' 'head https://github.com/a/b/pull/1 --bogus' 'head https://github.com/a/b/pull/1 --sha' \
+         'head https://github.com/a/b/pull/1 --never-ignore' 'head https://github.com/a/b/pull/1 --never-ignore {}'; do
   # shellcheck disable=SC2086
   u_out="$(LOOMWRIGHT_GH_BIN="$WORK/gh" bash "$LIB" $u 2>/dev/null)"; u_rc=$?
   [ "$u_rc" = 2 ] && [ -z "$u_out" ] && ok "usage '$u' ⇒ exit 2, nothing on stdout" || no "usage '$u': rc $u_rc '$u_out'"
