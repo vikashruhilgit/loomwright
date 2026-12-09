@@ -137,6 +137,7 @@
 16	loomwright/scripts/test-token-ledger.sh
 3	loomwright/scripts/test-twin-graph.sh
 6	loomwright/scripts/test-validate-code-review-result.sh
+4	loomwright/scripts/test-validate-fix-worker-stop.sh
 78	loomwright/scripts/test-validate-entry.sh
 1	loomwright/scripts/test-verify-provides.sh
 8	loomwright/scripts/test-wait-for-checks.sh
