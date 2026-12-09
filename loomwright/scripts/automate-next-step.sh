@@ -2098,6 +2098,13 @@ ns_pending() {
   # decided (an owner's drop whose rm failed, a follow-up whose rewrite failed, a fix-now-unconfirmed draft)
   # or cannot record (an unwritable ledger). A refused one stays undecided: the AUT-PENDING / AUT-SUMMARY
   # ask below is its fallback.
+  # First the head re-check (ns_decide_fixed, as the decide step runs it): a per-finding draft of ## Current's item
+  # that its ready_sha already fixes is dropped with its evidence — never followed up or asked. Run
+  # automate-2026-12-09-005520 L3: after the fix-now re-drain pushed the fix, dismissed-drafts --after-fix-now
+  # re-wrote three drafts `undecided (fix-now unconfirmed)`, --auto refused them (already decided) and the next
+  # PICK asked AUT-PENDING about all three. PICK holds the run lock here, so the drops are written directly (pre).
+  NS_LOCK_REFUSED=0
+  ns_decide_fixed pre || return 1
   local akind apath
   while IFS="$TAB" read -r akind apath; do
     [ -n "$apath" ] || continue
