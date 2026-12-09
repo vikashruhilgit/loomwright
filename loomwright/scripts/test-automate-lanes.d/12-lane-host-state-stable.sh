@@ -175,17 +175,17 @@ st_launch "$QL2" "$HQ/session-380" "$S"
 check "ST8d no record and no earlier dir: a new one under the current dir, recorded" \
   "$ST_RC:$(st_env)|$(cat "$P/.supervisor/automate/$PQ.L2.host-state" 2>/dev/null)" "0:$HQ/session-380/lane-$PQ-L2|$HQ/session-380/lane-$PQ-L2"
 
-# Mutation controls. (a) the record ignored (the #1131 rule) ⇒ ST2's relaunch from B gets a new dir under B
-L_REC='  { [ -e "$rec" ] || [ -L "$rec" ]; } && { d="$(_lanes_host_state_recorded "$rec")" || { printf '"'"'%s'"'"' "$d"; exit 1; }; printf '"'"'%s'"'"' "$d"; exit 0; }'
-check "ST9 the bundle reads the record on one line" "$(grep -cxF -- "$L_REC" "$SB" | tr -d ' ')" 1
-awk -v l="$L_REC" '$0 == l { next } { print }' "$SB" > "$MUT/st-norec.sh"
+# Mutation controls. (a) the record never found (keyed per process, as if there were none) ⇒ ST2's relaunch from B
+# gets B's dir — the #1131 rule
+L_REC='_lanes_host_state_rec() { printf '"'"'%s'"'"' "$LN_PRIMARY/.supervisor/automate/$LN_PARENT.$LN_LANE.host-state"; }'
+check "ST9 the bundle names the record on one line" "$(grep -cxF -- "$L_REC" "$SB" | tr -d ' ')" 1
+awk -v l="$L_REC" '$0 == l { print "_lanes_host_state_rec() { printf '"'"'%s'"'"' \"$LN_PRIMARY/.supervisor/automate/$LN_PARENT.$LN_LANE.host-state.$$\"; }"; next } { print }' "$SB" > "$MUT/st-norec.sh"
 if [ -s "$MUT/st-norec.sh" ] && ! cmp -s "$SB" "$MUT/st-norec.sh" && bash -n "$MUT/st-norec.sh"; then
   # L1's dir without its state.md (as L2's was before its first seed): only the record keeps the lane there
   mv "$SA1/state.md" "$T/st-sa1-state.md"
   st_launch "$SL1" "$HB" "$MUT/st-norec.sh" --continue
-  check "ST9b mutant (record not read first) ⇒ relaunching L1 from B creates a new dir under B — ST2b would be red" \
-    "$([ -d "$HB/lane-$PST-L1" ] && echo made || echo none)" made
-  rm -rf "$HB/lane-$PST-L1"; mv "$T/st-sa1-state.md" "$SA1/state.md"
+  check "ST9b mutant (record not found) ⇒ L1 relaunched from B gets B's dir — ST2 would be red" "$(st_env)" "$HB/lane-$PST-L1"
+  rm -rf "$HB/lane-$PST-L1"; rm -f "$P/.supervisor/automate/$PST.L1.host-state."*; mv "$T/st-sa1-state.md" "$SA1/state.md"
 else bad "ST9b record mutant not built"; fi
 # (b) the seed call dropped ⇒ an empty dir stays empty on --continue
 L_SEED='  _lanes_host_state_seed "$LN_DIR" "$hs"'

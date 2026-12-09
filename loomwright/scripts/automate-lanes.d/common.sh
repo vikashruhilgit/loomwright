@@ -145,7 +145,7 @@ _lane_ctx() {
 # create=0 (readers): nothing is created or recorded; with no record, rc 2 when the dir is absent or not private.
 # Runs in a subshell (sets no LN_*).
 _lanes_host_state() (
-  local co="$1" create="${2:-1}" cur name d p rec
+  local co="$1" create="${2:-1}" cur name d p rec made=0
   [ "${LOOMWRIGHT_HOST_MODE:-}" = 1 ] || exit 0
   [ -e "$co/.supervisor/lane.json" ] || exit 0
   _lane_ctx "$co" || { printf 'not a valid lane: %s' "$co"; exit 1; }
@@ -165,6 +165,7 @@ _lanes_host_state() (
     if [ "${cur##*/}" != "$name" ]; then
       local a; a="$(_lanes_host_state_adopt "$p" "$name")"; [ -n "$a" ] && d="$a"
     fi
+    [ -e "$d" ] || [ -L "$d" ] || made=1
     _lw_private_mkdir "$d" || { printf 'cannot create a private lane host state dir %s' "$d"; exit 1; }
   else
     _lw_private_dir "$d" || exit 2
@@ -174,10 +175,14 @@ _lanes_host_state() (
   # launch leaves a dir behind.
   LOOMWRIGHT_HOST_STATE_DIR="$d" lw_host_state_dir "$LN_DIR" >/dev/null || { printf 'lane host state dir %s is inside the lane checkout' "$d"; exit 1; }
   if [ "$create" = 1 ]; then
-    # first writer wins (O_EXCL): a launcher that lost the race uses the record the winner wrote
+    # first writer wins (O_EXCL): a launcher that lost the race (two launchers of one lane with separate locks, e.g.
+    # a --continue overlapping a phase-launch) uses the record the winner wrote, and removes the dir it created
+    # itself for nothing — only when it made it and it is still empty (rmdir), never a dir that was already there
     if ! ( set -C; printf '%s\n' "$d" > "$rec" ) 2>/dev/null; then
       { [ -e "$rec" ] || [ -L "$rec" ]; } || { printf 'cannot record the lane host state dir in %s' "$rec"; exit 1; }
+      local mine="$d"
       d="$(_lanes_host_state_recorded "$rec")" || { printf '%s' "$d"; exit 1; }
+      [ "$made" = 1 ] && [ "$mine" != "$d" ] && rmdir "$mine" 2>/dev/null
     fi
   fi
   printf '%s' "$d"
@@ -227,7 +232,10 @@ _lanes_host_state_adopt() {
 # (`build-state.sh --seed`: the session's log when the dir has one, else the live repo seed plus the lane's live
 # branch; it writes nothing for a missing, terminal or other-session seed). A `--continue` Supervisor skips INIT, so
 # without this a dir with no state.md left FINALIZE's guard reading a repo seed with no branch (denied). Advisory:
-# always returns 0 — a dir it could not seed still meets the guard, which fails closed.
+# always returns 0 — a dir it could not seed still meets the guard, which fails closed. The session it seeds is the
+# PLUGIN session state.md names (the one the guard and build-state key on), deliberately not the Claude session
+# `--resume` reuses (_lanes_session_id, the lane table): the two are independent ids and nothing here needs them to
+# agree — a lane whose state.md names no session, or a terminal or other one, is simply not seeded.
 _lanes_host_state_seed() {
   local co hs="${2:-}" sid
   [ -n "$hs" ] || return 0
