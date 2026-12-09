@@ -110,6 +110,10 @@
 #   SJ lane-status JSON for the Orca panel (09-status-json): run_status / active / park_reason on --json, --list
 #     [--json] [--root] [--all], --inbox --json, --resources --json — committed goldens under
 #     fixtures/lane-status-json/ + the run_status mutation control
+#   HS per-lane host state dir (11-lane-host-state): under host mode two lanes of one parent get distinct private
+#     <parent>/lane-<lane run id> dirs (launch, relaunch, --continue, phase-launch; never nested), one lane's state write
+#     never changes what the other's publish guard resolves, lane-status reads the lane's dir, every unusable dir
+#     refuses with no process, host mode off is unchanged — one mutation control per launcher
 #   MC the connector set (10-mcp-connectors): every phase and lane argv carries the strict-connector flag; the
 #     checkout's phase_mcp_servers names its `.mcp.json` connectors (inline, mid-list); a missing name is noted and
 #     the session starts; a malformed setting refuses with no process — one mutation control per Pin mutations row
@@ -164,7 +168,7 @@ export GIT_CONFIG_NOSYSTEM=1
 # phase variables: a run started from inside a live phase session inherits them, and relay-hook routes every
 # question to $LOOMWRIGHT_PHASE_DIR when it is set, so the relay legs would write into that session's REAL phase
 # inbox (dismissed-05 F331). Part 06 (AN) sets both per command, never ambiently; its AN0b leg pins this line.
-unset CLAUDE_PLUGIN_ROOT LOOMWRIGHT_ROOT LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS LOOMWRIGHT_PHASE_DIR LOOMWRIGHT_RUN_LOCK_SESSION_ID
+unset CLAUDE_PLUGIN_ROOT LOOMWRIGHT_ROOT LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS LOOMWRIGHT_PHASE_DIR LOOMWRIGHT_RUN_LOCK_SESSION_ID LOOMWRIGHT_HOST_MODE LOOMWRIGHT_HOST_STATE_DIR
 
 BIN="$T/bin"; mkdir -p "$BIN"
 export STUB_LOG="$T/claude.log"; : > "$STUB_LOG"
@@ -307,5 +311,6 @@ tal_part 07-evidence-files && . "$HERE/test-automate-lanes.d/07-evidence-files.s
 tal_part 08-scope-regate && . "$HERE/test-automate-lanes.d/08-scope-regate.sh"
 tal_part 09-status-json && . "$HERE/test-automate-lanes.d/09-status-json.sh"
 tal_part 10-mcp-connectors && . "$HERE/test-automate-lanes.d/10-mcp-connectors.sh"
+tal_part 11-lane-host-state && . "$HERE/test-automate-lanes.d/11-lane-host-state.sh"
 echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]

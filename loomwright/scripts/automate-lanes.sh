@@ -28,6 +28,8 @@
 #        [--without-gate-optout] [--no-cheap]
 #        detached headless launch (or resume by run id — in the lane's LAST session, a fresh one only
 #        when that cannot be resumed — / fixed decision-free continue message); see "Gate opt-out carry"
+#        Host mode with LOOMWRIGHT_HOST_STATE_DIR set: the session gets its OWN <dir>/lane-<lane run id>
+#        (_lanes_host_state; phase-launch on a lane checkout too); unresolvable ⇒ refused, never the shared dir
 #   lane-launch <lane_dir> --host-denied '<reason>'      record a host-refused spawn as blocked_launch
 #   relay-hook                                           PreToolUse / PermissionRequest hook (stdin: hook JSON)
 #   lane-answer <lane_dir> <tool_use_id> --owner-command '<cmd>' [--via <client>] [--without-gate-optout]
