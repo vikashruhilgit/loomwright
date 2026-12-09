@@ -91,6 +91,9 @@ hs_phase "$D1"; check "HS6b phase-launch on L1 from L1's own env: the same dir, 
 hs_phase "$D1/"; check "HS6c … a trailing slash on the lane's own dir reads the same" "$HS_RC:$(hs_env)" "0:$D1"
 
 # HS7: fail CLOSED — refused, no process, never the shared dir
+# These legs are a lane's FIRST launch, the only one that reads the parent dir: a lane already launched reuses its
+# recorded dir from any coordinator session (part 12). Their records are cleared so L1 and L2 launch as new again.
+rm -f "$P/.supervisor/automate/$PARENTH.L1.host-state" "$P/.supervisor/automate/$PARENTH.L2.host-state"
 n0="$(claude_calls)"
 hs_lane "$LH2" "$S" "$T/host-state/missing"
 has "HS7 parent dir missing: refused naming the reason" "$HS_OUT" "lane-launch: refused — L2 — host_state_dir_unavailable: LOOMWRIGHT_HOST_STATE_DIR unusable"

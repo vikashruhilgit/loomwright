@@ -240,8 +240,12 @@ _lanes_spawn() {
   local prompt="$1" sid="$2" label="$3" in pid st off i s="" ch parent_run
   _lanes_claude_flags "$LN_DIR" "$LN_LOG" || { echo "lane-launch: refused — $LN_LANE — $LN_FLAGS_WHY"; return 1; }
   ch="$(_lanes_claim_holder)" || { echo "lane-launch: refused — $LN_LANE — claim holder unresolved ($ch)"; return 1; }
-  # host mode: the lane's OWN host state dir, never the coordinator's (_lanes_host_state); unresolvable ⇒ refused
+  # host mode: the lane's OWN host state dir — recorded at its first launch, reused from any coordinator session —
+  # never the coordinator's (_lanes_host_state); unresolvable or a recorded dir failing its re-check ⇒ refused
   local hs; hs="$(_lanes_host_state "$LN_DIR" 1)" || { echo "lane-launch: refused — $LN_LANE — host_state_dir_unavailable: $hs"; return 1; }
+  # … and its state.md current for the session the lane's repo seed names, before that session (a --continue
+  # Supervisor skips INIT) reaches FINALIZE's guard (_lanes_host_state_seed; advisory, the guard fails closed)
+  _lanes_host_state_seed "$LN_DIR" "$hs"
   local -a flags=("${LN_FLAGS[@]}")
   [ -n "$sid" ] && flags+=(--resume "$sid")
   local -a envu=(-u CLAUDECODE -u CLAUDE_PID -u LOOMWRIGHT_HOLDER_PID)   # a coordinator's holder pin never reaches a lane

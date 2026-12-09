@@ -114,6 +114,11 @@
 #     <parent>/lane-<lane run id> dirs (launch, relaunch, --continue, phase-launch; never nested), one lane's state write
 #     never changes what the other's publish guard resolves, lane-status reads the lane's dir, every unusable dir
 #     refuses with no process, host mode off is unchanged — one mutation control per launcher
+#   ST a lane's host state dir is fixed for its life (12-lane-host-state-stable): recorded at the first launch
+#     (<primary>/.supervisor/automate/<parent>.<lane>.host-state) and reused by --continue / --resume-run /
+#     phase-launch from another coordinator session's dir; the launchers seed its state.md (build-state.sh --seed)
+#     so a resumed lane's FINALIZE push is allowed while an unrun spawn is still denied; a tampered record or dir
+#     refuses; a pre-record lane adopts its newest earlier dir holding a state.md — mutation controls for both
 #   MC the connector set (10-mcp-connectors): every phase and lane argv carries the strict-connector flag; the
 #     checkout's phase_mcp_servers names its `.mcp.json` connectors (inline, mid-list); a missing name is noted and
 #     the session starts; a malformed setting refuses with no process — one mutation control per Pin mutations row
@@ -312,5 +317,6 @@ tal_part 08-scope-regate && . "$HERE/test-automate-lanes.d/08-scope-regate.sh"
 tal_part 09-status-json && . "$HERE/test-automate-lanes.d/09-status-json.sh"
 tal_part 10-mcp-connectors && . "$HERE/test-automate-lanes.d/10-mcp-connectors.sh"
 tal_part 11-lane-host-state && . "$HERE/test-automate-lanes.d/11-lane-host-state.sh"
+tal_part 12-lane-host-state-stable && . "$HERE/test-automate-lanes.d/12-lane-host-state-stable.sh"
 echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]
