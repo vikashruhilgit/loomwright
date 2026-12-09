@@ -19,7 +19,8 @@ the plan sends itself.
   criterion's last reply, so every `response_*` read (the 64 KiB cut and the redaction included)
   applies to it unchanged. The page's `request`/`response` events are watched from before the
   first step (`lib/runner/action-responses.mjs`), so a response that lands before the step starts
-  is still caught. Nothing matching in time leaves no reply: a response read after it is
+  is still caught. Nothing matching in time leaves no reply, and when the first matching request
+  (by start order) does not answer in time a later one is never read in its place: a response read after it is
   NOT_VERIFIABLE `no_value_read`, never PASS and never a failed step. A caught reply's headers
   never hold `Set-Cookie`, `Cookie` or `Authorization`, as an in-page `fetch` reply's never do.
 - **New read `response_set_cookie:<name>`**: whether the caught response set that cookie, as `set`

@@ -13,10 +13,11 @@
 //       within bodyWaitMs (the step timeout; see the body paragraph below).
 //       → { mark(index), wait({ method, url, after, timeoutMs, blocks }), requests() }
 //   mark(index)       the step at `index` (an action) is about to start
-//   wait(...)         the first matching response whose request started at or after the step `after`
-//                     (by request start order), waiting up to timeoutMs for it → { reply, matched,
-//                     path }: reply is null when nothing matched in time (a later response read then
-//                     reads no value); matched counts the matching responses at the end of the wait;
+//   wait(...)         the response of the first matching request (by request start order) that
+//                     started at or after the step `after` and did not fail, waiting up to timeoutMs
+//                     for it → { reply, matched, path }: reply is null when that request did not
+//                     answer in time, even when a later-started match did (a later response read
+//                     then reads no value); matched counts the matching responses at the end of the wait;
 //                     path is the caught URL's path (never its query). A response the guard's proxy
 //                     answered (403 + its X-Selvedge-Blocked header), or a matching request the
 //                     route layer refused, throws GuardRefusal: it is not the app's reply.
@@ -207,20 +208,23 @@ export function armActionResponses(page, { watch = [], bodyWaitMs = DEFAULT_BODY
     current = index;
   };
 
+  // The one candidate rule: the earliest-started matching request that has not failed. A failed
+  // request (network error, or one the route layer refused) never answers, so it is not a candidate
+  // and the next one by start order is; a refusal is reported below only when nothing is read.
+  // Nothing else is ever read: when that candidate has not answered by the deadline, a later-started
+  // match that did answer is NOT read in its place (it is not the response the action caused first).
   const wait = async ({ method, url, after = -1, timeoutMs = 0, blocks = null }) => {
     const matches = (e) => e.step >= after && e.method === method && urlPatternMatches(url, e.url);
+    const answered = () => entries.filter((e) => matches(e) && e.response).length;
     const deadline = Date.now() + Math.max(0, timeoutMs);
     let chosen = null;
     for (;;) {
-      const live = entries.filter((e) => matches(e) && !e.failed);
-      if (live.length > 0 && live[0].response) {
-        chosen = live[0];
+      const first = entries.find((e) => matches(e) && !e.failed) || null;
+      if (first !== null && first.response) {
+        chosen = first;
         break;
       }
-      if (Date.now() >= deadline) {
-        chosen = live.find((e) => e.response) || null;
-        break;
-      }
+      if (Date.now() >= deadline) break; // the first candidate (if any) did not answer in time
       await sleep(POLL_MS);
     }
     if (chosen === null) {
@@ -228,7 +232,7 @@ export function armActionResponses(page, { watch = [], bodyWaitMs = DEFAULT_BODY
       const refused = Array.isArray(blocks) ? entries.filter((e) => matches(e) && e.failed)
         .map((e) => blocks.find((b) => b && b.url === e.url && GUARD_REASONS.includes(b.reason))).find(Boolean) : null;
       if (refused) throw new GuardRefusal(refused.reason, `${method} ${pathOf(refused.url) || '/'}: the guard refused it (${refused.reason}, ${refused.layer} layer)`);
-      return { reply: null, matched: 0, path: null };
+      return { reply: null, matched: answered(), path: null };
     }
     if (!chosen.caught) chosen.caught = captureReply(chosen.response, bodyWaitMs);
     const reply = await chosen.caught;
@@ -236,8 +240,7 @@ export function armActionResponses(page, { watch = [], bodyWaitMs = DEFAULT_BODY
     if (GUARD_REASONS.includes(blocked)) {
       throw new GuardRefusal(blocked, `${method} ${pathOf(chosen.url) || '/'}: the guard refused it (${blocked}, proxy layer)`);
     }
-    const matched = entries.filter((e) => matches(e) && e.response).length;
-    return { reply, matched, path: pathOf(chosen.url) };
+    return { reply, matched: answered(), path: pathOf(chosen.url) };
   };
 
   const requests = () => entries.filter((e) => e.step >= 0).map((e) => ({

@@ -156,6 +156,71 @@ const out = {
 };
 const bad = Object.entries(out).filter(([, v]) => v !== true).map(([k]) => k);
 process.stdout.write(bad.length ? 'bad ' + bad.join(',') : 'yes');" 2>&1)"
+pick="$(node --input-type=module -e "
+import { EventEmitter } from 'node:events';
+import { pathToFileURL } from 'node:url';
+const A = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/runner/action-responses.mjs').href);
+const S = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/runner/steps.mjs').href);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// a stub page: request(url) starts a request now, answer(req, status, ms) answers it after ms
+const stub = () => {
+  const page = new EventEmitter();
+  const request = (url, method = 'POST') => { const r = { url: () => url, method: () => method }; page.emit('request', r); return r; };
+  const answer = (r, status, ms) => setTimeout(() => page.emit('response', { request: () => r, status: () => status, allHeaders: async () => ({ 'content-type': 'application/json' }), headers: () => ({}), headerValues: async () => [], text: async () => '{}' }), ms);
+  const fail = (r, ms) => setTimeout(() => page.emit('requestfailed', r), ms);
+  return { page, request, answer, fail };
+};
+const O = 'http://h:1';
+const out = {};
+{ // the first-started match answers after the step timeout, a later one at once: nothing is read
+  const s = stub(); const rec = A.armActionResponses(s.page); rec.mark(0);
+  const slow = s.request(O + '/api/login'); s.answer(slow, 401, 600);
+  const fast = s.request(O + '/api/telemetry'); s.answer(fast, 200, 5);
+  const w = await rec.wait({ method: 'POST', url: O + '/api/*', after: 0, timeoutMs: 250 });
+  out.noFallback = w.reply === null && w.path === null && w.matched === 1;
+}
+{ // same exact URL, first slow past the timeout: the second's reply is not read either
+  const s = stub(); const rec = A.armActionResponses(s.page); rec.mark(0);
+  const a = s.request(O + '/api/login'); s.answer(a, 401, 600);
+  const b = s.request(O + '/api/login'); s.answer(b, 200, 5);
+  const w = await rec.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 250 });
+  out.sameUrl = w.reply === null && w.matched === 1;
+}
+{ // AC9: both answer in time, the later-started first: the first-started one is read, matched 2
+  const s = stub(); const rec = A.armActionResponses(s.page); rec.mark(0);
+  const a = s.request(O + '/api/login'); s.answer(a, 401, 120);
+  const b = s.request(O + '/api/telemetry'); s.answer(b, 200, 5);
+  const w = await rec.wait({ method: 'POST', url: O + '/api/*', after: 0, timeoutMs: 1000 });
+  out.firstByStart = w.reply !== null && w.reply.status === 401 && w.path === '/api/login' && w.matched === 2;
+}
+{ // AC7: a response that came before the wait started is caught
+  const s = stub(); const rec = A.armActionResponses(s.page, { watch: [{ method: 'POST', url: O + '/api/login' }] }); rec.mark(0);
+  const a = s.request(O + '/api/login'); s.answer(a, 200, 1); await sleep(30);
+  const w = await rec.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 0 });
+  out.early = w.reply !== null && w.reply.status === 200 && w.matched === 1;
+}
+{ // a first-started match that failed (network error) is no candidate: the next by start order is read
+  const s = stub(); const rec = A.armActionResponses(s.page); rec.mark(0);
+  const a = s.request(O + '/api/login'); s.fail(a, 5);
+  const b = s.request(O + '/api/login'); s.answer(b, 200, 40);
+  const w = await rec.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 1000 });
+  out.failedSkipped = w.reply !== null && w.reply.status === 200 && w.matched === 1;
+}
+{ // AC8: nothing matching: no reply, matched 0; a request before the action is not counted
+  const s = stub(); const rec = A.armActionResponses(s.page);
+  const pre = s.request(O + '/api/login'); s.answer(pre, 200, 1); rec.mark(0);
+  const w = await rec.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 100 });
+  out.none = w.reply === null && w.matched === 0;
+}
+{ // a refused match with no reply read is the guard's answer (BLOCKED), not a missed reply
+  const s = stub(); const rec = A.armActionResponses(s.page); rec.mark(0);
+  const a = s.request(O + '/api/login'); s.fail(a, 1);
+  const blocks = [{ url: O + '/api/login', reason: S.GUARD_REASONS[0], layer: 'route' }];
+  out.refused = await rec.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 100, blocks }).then(() => false, (e) => e instanceof S.GuardRefusal);
+}
+const bad = Object.entries(out).filter(([, v]) => v !== true).map(([k]) => k);
+process.stdout.write(bad.length ? 'bad ' + bad.join(',') : 'yes');" 2>&1)"
+[ "$pick" = "yes" ] && ok "wait_response recorder: the first non-failed match by request start order is read or nothing is (a later match that answered is never read in place of a first one still pending at the timeout; matched still counts it), an early response is caught, a failed first match is skipped, no match reads null with matched 0, a refused match is GuardRefusal" || ko "wait_response recorder selection: $pick"
 [ "$wr" = "yes" ] && ok "wait_response helpers: Set-Cookie summarised as set + HttpOnly/Secure/SameSite (last header wins, never the value), * within one path segment, query ignored, body json/not_json/empty/truncated; a missed wait_response reads null, no reply source throws, response_set_cookie reads not set / null for a request reply" || ko "wait_response helpers: $wr"
 ev="$(node --input-type=module -e "
 import { pathToFileURL } from 'node:url';

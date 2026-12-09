@@ -24,8 +24,9 @@
 // A `wait_response` step line carries `response`: {method, url, path, status, matched, body} — the
 // plan's method and url pattern (its query left out), the caught response's path (never its query),
 // its HTTP status, how many responses matched by the end of the step, and what its body is (json,
-// not_json, empty or truncated: action-responses.mjs BODY_CLASSES). When nothing matched in time,
-// path, status and body are null and matched is 0. No body, header value or query value is written.
+// not_json, empty or truncated: action-responses.mjs BODY_CLASSES). When no reply was read (the
+// first matching request did not answer in time), path, status and body are null and matched still
+// counts the matching responses (0 when none came). No body, header value or query value is written.
 // A `cookie:<name>` read's value is the cookie's fingerprint (steps.mjs cookieFingerprint), never
 // the cookie's value.
 //

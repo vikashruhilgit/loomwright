@@ -639,7 +639,8 @@ criterion's last reply: every `response_*` read applies to it unchanged, the 64 
 redaction included. Its headers never hold `Set-Cookie`, `Cookie` or `Authorization`, as an
 in-page `fetch` reply's never do, so `response_header:set-cookie` reads no value and
 `response_set_cookie:<name>` names the cookie's flags instead. When nothing matches in time there
-is no reply: a response read after it reads no value (NOT_VERIFIABLE `no_value_read`), never PASS
+is no reply, and when the first matching request (by start order) does not answer in time a
+later-started one is not read in its place: a response read after it reads no value (NOT_VERIFIABLE `no_value_read`), never PASS
 and never a failed step. A response a guard layer answered is BLOCKED with that layer's reason, as
 for a `request`. The evidence line of a `wait_response` records the plan's method and URL (its
 query left out), the caught response's path and status, how many responses had matched by the end
@@ -737,7 +738,8 @@ not waited for.
     `{method, url, path, status, matched, body}`, the plan's method and URL without its query, the
     caught response's path (never its query) and status, how many responses matched by the end of
     the step, and `body` (`json`, `not_json`, `empty` or `truncated`), or `path`, `status` and `body`
-    null with `matched` 0 when nothing matched; one per executed step (the stable wait's
+    null when no reply was read (`matched` still counts the responses that came, 0 when none
+    did); one per executed step (the stable wait's
     re-read is a second `read` line).
   - `criterion_end` — `criterion`, `outcome` (`completed`, `step_failed`, `stuck_screen`,
     `budget_exceeded`, `blocked`, `not_planned`), `reason`, `failed_step`, `screenshot`; one per

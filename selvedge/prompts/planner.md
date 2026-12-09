@@ -225,7 +225,8 @@ Positive — "submitting a wrong password answers 401":
 ```
 
 When no matching response comes within the step's time, nothing is read and the criterion is
-NOT_VERIFIABLE, never PASS: name the method and path a snapshot showed, not a guess.
+NOT_VERIFIABLE, never PASS; the same when the first matching request does not answer in time,
+even if a later one does: name the method and path a snapshot showed, not a guess.
 
 `side_effect_not_observable` is the reason only when neither a page nor a reply (a `request`'s,
 or one a `wait_response` caught) shows the effect (an email sent, a job queued that no page or
