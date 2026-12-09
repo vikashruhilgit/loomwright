@@ -776,7 +776,7 @@ ns_fresh() { [ "$INLINE" != 1 ]; }
 ns_tail_lines() {
   ns_section '## Progress' | awk '
     { l = $0; sub(/^- /, "", l); x = l; sub(/^[^ ]+ /, "", x)
-      if (x ~ /^(owned drain started|drain (READY|ESCALATED)|fix-now re-drain (READY|ESCALATED)|push retry re-drain (READY|ESCALATED))/ || l ~ /^(owned drain started|drain (READY|ESCALATED))/) n = 0
+      if (x ~ /^(owned drain started|drain (READY|ESCALATED)|fix-now re-drain (READY|ESCALATED)|push retry re-drain (READY|ESCALATED)|settle re-drain (READY|ESCALATED))/ || l ~ /^(owned drain started|drain (READY|ESCALATED))/) n = 0
       else line[++n] = $0 }
     END { for (i = 1; i <= n; i++) print line[i] }'
 }
@@ -1360,7 +1360,7 @@ ns_last_picked() { # "<ts>\t<item>" of the last `picked` line in ## Progress
 ns_last_drain_marker() {
   ns_section '## Progress' | while IFS= read -r l; do
     l="$(ns_strip_ts "${l#- }")"
-    case "$l" in "ran /autonomous"*|"owned drain started"*|"drain READY"*|"drain ESCALATED"*|"drain superseded_by_merge"*|"fix-now re-drain READY"*|"fix-now re-drain ESCALATED"*|"push retry re-drain READY"*|"push retry re-drain ESCALATED"*) printf '%s\n' "$l" ;; esac
+    case "$l" in "ran /autonomous"*|"owned drain started"*|"drain READY"*|"drain ESCALATED"*|"drain superseded_by_merge"*|"fix-now re-drain READY"*|"fix-now re-drain ESCALATED"*|"push retry re-drain READY"*|"push retry re-drain ESCALATED"*|"settle re-drain READY"*|"settle re-drain ESCALATED"*) printf '%s\n' "$l" ;; esac
   done | tail -n 1
 }
 ns_last_start_ts() { # the timestamp of the last `owned drain started` line
@@ -1541,6 +1541,7 @@ ns_claim_retry() {
     gate-eval) printf '%s' "--resume once it is free: RECONCILE takes the claim again and re-enters the gate (the READY drain is not re-run)" ;;
     fix-now) printf '%s' "the fix-now re-drain is not retried: its finding(s) stay undecided until the next PICK follows them up, and --resume re-parks the open PR" ;;
     push-retry) printf '%s' "--resume once it is free: RECONCILE takes the claim again before the push retry" ;;
+    settle) printf '%s' "--resume once it is free: RECONCILE takes the claim again before the settle re-drain" ;;
     *) printf '%s' "--resume once it is free" ;;
   esac
 }
@@ -2240,6 +2241,8 @@ ns_reconcile_open() { # the PR reads OPEN (or unreadable — reconcile-item's sa
   # an escalated park whose ONLY cause was a refused fix push, with that fix still on the checkout: retry the
   # push (guarded) and run the drain's next round, never the terminal park (ns_push_retry_due)
   if ns_push_retry_due; then NEXT=push-retry; return 0; fi
+  # an escalated check_pending park whose check has since gone green at the same head: the drain's next round
+  if ns_settle_due; then NEXT=settle; return 0; fi
   ns_open_pr_park   # §8: an open PR blocks PICK
 }
 # ------------------------------------------------------------------------------------------------
@@ -2316,6 +2319,62 @@ ns_push_retry() {
       then: ("run each push line as its own plain Bash call, in order, in this checkout (on " + $b + " at " + $l + "); never a force push, never a workaround if one is refused. Refused or failed ⇒ stop and --result {\"pushed\": false, \"push_failed\": \"<the refusing line, one line>\"} (the driver re-parks escalated push_failed). Pushed ⇒ run the drain_invocation inline (the drain'"'"'s next round), then --result with its DRAIN report: {\"review_heal_result\": <the verbatim terminal REVIEW_HEAL_RESULT text> (or \"review_heal_result_file\"), \"head_sha\": <the pushed head>, \"ready_sha\": <the head it ended READY on>} — or {\"no_terminal_block\": true}. The driver writes the pinned re-drain lines and runs GATE")}')"
   ns_emit spawn push-retry "$x"
   NEXT=push-retry-denied
+}
+# ------------------------------------------------------------------------------------------------
+# RECONCILE's settle. A drain that ESCALATED `check_pending` stopped because its check wait elapsed with a scoped
+# check still running — not because anything was wrong. Due ONLY when all hold (anything unreadable ⇒ not due):
+# ## Current reads `status: escalated`, `escalation_cause: check_pending` with a named check and a recorded sha;
+# the checkout is on the item's branch at that sha; and ONE `gh pr view --json state,headRefOid,statusCheckRollup`
+# reads the PR OPEN, its head still that sha, and every rollup entry — the named check included, which must be
+# present — completed and non-red (the merge watcher's `now mergeable` test). It then re-enters the drain for its
+# next round (the drain decides READY; nothing is declared READY here), so a review posted at that head is read.
+# ------------------------------------------------------------------------------------------------
+ns_settle_due() {
+  local l chk sha br hl pv h ok
+  [ "$STATUS" = escalated ] || return 1
+  case "$BRANCH" in ''|null) return 1 ;; esac
+  l="$(ns_section '## Current' | grep -m1 '^- escalation_cause: check_pending ' || true)"; [ -n "$l" ] || return 1
+  chk="$(ns_kv "$l" check)"; sha="$(ns_kv "$l" sha)"
+  case "$chk" in ''|null) return 1 ;; esac
+  [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]] || return 1
+  br="$(git -C "$ROOT" symbolic-ref -q --short HEAD 2>/dev/null)"; [ "$br" = "$BRANCH" ] || return 1
+  hl="$(git -C "$ROOT" rev-parse -q --verify HEAD 2>/dev/null)"; [[ "$hl" =~ ^[0-9a-f]{40}$ ]] || return 1
+  case "$hl" in "$sha"*) ;; *) return 1 ;; esac
+  pv="$(ns_gh pr view "$PR" --json state,headRefOid,statusCheckRollup)"
+  [ "$(printf '%s' "$pv" | "$JQ" -r '.state // empty' 2>/dev/null)" = OPEN ] || return 1
+  h="$(printf '%s' "$pv" | "$JQ" -r '.headRefOid // empty' 2>/dev/null)"
+  [ "$h" = "$hl" ] || return 1
+  ok="$(printf '%s' "$pv" | "$JQ" -r --arg c "$chk" '
+    def green: if has("state") and (has("status") | not) then ((.state // "") | ascii_upcase) == "SUCCESS"
+      else ((.status // "") | ascii_upcase) == "COMPLETED" and ((.conclusion // "") | ascii_upcase | IN("SUCCESS","NEUTRAL","SKIPPED")) end;
+    if (.statusCheckRollup | type) != "array" then "no"
+    elif ([.statusCheckRollup[] | select((.name // .context // "") == $c)] | length) == 0 then "no"
+    elif all(.statusCheckRollup[]; green) then "yes" else "no" end' 2>/dev/null)"
+  [ "$ok" = yes ] || return 1
+  st_set settle_check "$chk"; st_set settle_head "$h"
+}
+# step: settle — the claim, ## Current back to running, ONE Progress line, then the `settle re-drain` spawn (the
+# owned drain's invocation, run inline): the escalated drain's next round, its round ledger per PR
+ns_settle() {
+  local chk h x inv
+  chk="$(st settle_check)"; h="$(st settle_head)"
+  [ -n "$chk" ] && [ -n "$h" ] || { ns_err "settle: no recorded check / head — nothing written"; NS_RC=2; return 1; }
+  ns_cheap || return 1
+  ns_claim_gate settle take; case "$?" in 0) ;; 3) return 0 ;; *) return 1 ;; esac
+  ns_once once_st_esc ns_call_writer current-escalation "$RF" --cause null || return 1
+  ns_once once_st_cur ns_call_writer current-set "$RF" --item "$ITEM" --status running --pause-reason null || return 1
+  ns_status running || return 1
+  ns_once once_st_line ns_progress "$(ns_ts) settle: $PR escalated check_pending ($chk) — every check at $h is completed and green; re-entering the drain for its next round" || return 1
+  ns_refresh
+  ns_drain_reset; st_set drain_kind settle; st_set drain_started_at "$(ns_ts)"; st_set drain_head_sha "$h"
+  st_set item "$ITEM"; st_set pr "$PR"
+  inv="/review-pr $PR --until-mergeable --no-auto-postmortem"
+  ns_claim_on && inv="$inv --claim-outer --claim-holder $CLAIM_H"
+  [ "$CHEAP" = 1 ] && inv="$inv --cheap"
+  x="$("$JQ" -cn --arg h "$h" --arg i "$inv" '{what: "settle re-drain", head_sha: $h, drain_invocation: $i,
+      then: "run the drain_invocation inline (the escalated drain'"'"'s next round), then --result with its DRAIN report: {\"review_heal_result\": <the verbatim terminal REVIEW_HEAL_RESULT text> (or \"review_heal_result_file\"), \"head_sha\": <the head it started on>, \"ready_sha\": <the head it ended READY on>} — or {\"no_terminal_block\": true}. The driver writes the pinned re-drain lines and runs GATE"}')"
+  ns_emit spawn settle "$x"
+  NEXT=drain-result
 }
 # step: push-retry-denied — the retried push was refused again: back to the escalated push_failed park (sha = the
 # still-unpushed commit), one line naming the refusal, the watcher only when none is live, the lock released
@@ -3321,6 +3380,7 @@ ns_drain_start_line() { # <first|fixnow> <pr> — the pinned start line, unless 
   h="$(rj "$r" head_sha)"; [ -n "$h" ] || h="$(st drain_head_sha)"; [ -n "$h" ] || h=unknown
   [ "$1" = fixnow ] && tag=" (fix-now re-drain)"
   [ "$1" = pushretry ] && tag=" (push retry)"
+  [ "$1" = settle ] && tag=" (settle re-drain)"
   ns_progress "$ts owned drain started$tag — /review-pr $2 --until-mergeable --no-auto-postmortem @ $h"
 }
 ns_owned_drain_line() { # <READY|ESCALATED|superseded_by_merge> — ## Current's owned_drain_* line (the pass's start kept)
@@ -3378,6 +3438,8 @@ ns_drain_result() {
     line="$(ns_ts) fix-now re-drain $dec (${tr:-unknown}, ${rounds:-0} rounds, ${fc:-0} fix cycles)"
   elif [ "$kind" = pushretry ]; then
     line="$(ns_ts) push retry re-drain $dec (${tr:-unknown}, ${rounds:-0} rounds, ${fc:-0} fix cycles)"
+  elif [ "$kind" = settle ]; then
+    line="$(ns_ts) settle re-drain $dec (${tr:-unknown}, ${rounds:-0} rounds, ${fc:-0} fix cycles)"
   else
     note="$(rj "$r" drain_note)"
     if [ -n "$note" ]; then line="$(ns_ts) drain $dec ($note)"; else line="$(ns_ts) drain $dec (${tr:-unknown}, ${rounds:-0} rounds, ${fc:-0} fix cycles)"; fi
@@ -4438,6 +4500,7 @@ ns_dispatch() {
     reconcile-status) ns_reconcile_status ;;
     push-retry) ns_push_retry ;;
     push-retry-denied) ns_push_retry_denied ;;
+    settle) ns_settle ;;
     trail-gate) ns_trail_gate ;;
     trail-unstage) ns_trail_unstage ;;
     budget) ns_budget ;;
@@ -4669,6 +4732,9 @@ elif [ "$pending_do" = spawn ] && ns_is_drain_report "$RESULT" && [ "$(ns_report
 elif [ "$pending_do" = spawn ] && [ "$pending_what" = "owned drain" ]; then
   ns_is_drain_report "$RESULT" || ns_die2 "--result does not answer the owned-drain spawn: send the DRAIN report (review_heal_result | review_heal_result_file | no_terminal_block) — nothing written"
   ns_check_drain_report "$RESULT"; ns_take_drain_report "$RESULT"; NEXT=drain-result
+elif [ "$pending_do" = spawn ] && [ "$pending_what" = "settle re-drain" ]; then
+  ns_is_drain_report "$RESULT" || ns_die2 "--result does not answer the settle re-drain spawn: send its DRAIN report — nothing written"
+  ns_check_drain_report "$RESULT"; ns_take_drain_report "$RESULT"; st_set drain_kind settle; NEXT=drain-result
 elif [ "$pending_do" = spawn ] && [ "$pending_what" = "push retry" ]; then
   # RECONCILE's push retry: refused ⇒ the re-park; pushed ⇒ the drain's next round's DRAIN report
   if ns_is_drain_report "$RESULT"; then

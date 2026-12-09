@@ -136,3 +136,66 @@ else no "PR3: $LEG_MSG"; fi
 LEG_MSG=""
 if leg_prr_legacy_and_nothing "$DRIVER"; then ok "PR4: a pre-fix other park is retried only on the drain's own push_failed record (not a write-seat failure); no record, or nothing ahead ⇒ the park as before"
 else no "PR4: $LEG_MSG"; fi
+
+# ---- the check_pending settle (lane L3, PR #1135): the drain's check wait elapsed with a required check still
+# running; that check went green at the same head after the park. A resume re-reads the PR's rollup at the recorded
+# sha and, when the head is unchanged and every check there is completed and green, re-enters the drain (the
+# `settle re-drain` spawn) instead of the terminal park. Pending / red / a moved head ⇒ the park as before.
+# prs_setup <rollup json> [head override] — check_pending | check: ci | sha: <A>, checkout on the branch at A
+prs_setup() {
+  local rollup="$1" head
+  prr_setup - 0 || return 1
+  head="${2:-$PRR_A}"
+  in_case "$DRIVER" "$R_SEAMS" bash "$H" current-escalation "$CASE_RF" --cause check_pending --check ci --sha "$PRR_A" >/dev/null 2>&1 \
+    || { LEG_MSG="current-escalation check_pending refused"; return 1; }
+  printf '0\tpr view %s --json state,headRefOid,statusCheckRollup\t{"state":"OPEN","headRefOid":"%s","statusCheckRollup":%s}\n' "$PRR_PR" "$head" "$rollup" > "$CASE_DIR/gh.pre"
+  cat "$CASE_GH" >> "$CASE_DIR/gh.pre" && mv "$CASE_DIR/gh.pre" "$CASE_GH"
+}
+PRS_GREEN='[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"claude-review","status":"COMPLETED","conclusion":"SUCCESS"},{"context":"legacy","state":"SUCCESS"}]'
+PRS_PEND='[{"name":"ci","status":"IN_PROGRESS","conclusion":""},{"name":"claude-review","status":"COMPLETED","conclusion":"SUCCESS"}]'
+PRS_RED='[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"static","status":"COMPLETED","conclusion":"FAILURE"}]'
+prs_is_spawn() { printf '%s' "$NC_OUT" | jq -e --arg h "$PRR_A" '.do == "spawn" and .step == "settle" and .what == "settle re-drain"
+  and .head_sha == $h and (.drain_invocation | startswith("/review-pr "))' >/dev/null 2>&1; }
+# PS1: green at the unchanged head + a live watcher ⇒ the settle re-drain spawn; its READY DRAIN report runs to a
+# park through GATE (the re-drain lines pinned), no second watcher
+leg_prs_settle() {
+  local drv="$1" w rd
+  prs_setup "$PRS_GREEN" || return 1
+  prr_watcher
+  ns_call "$drv" --start pick --session-id "$P_SID" --non-interactive
+  prs_is_spawn || { prr_kill; LEG_MSG="green ⇒ not the settle spawn: exit $NC_RC '${NC_OUT:0:220}' ${NC_ERR:0:160}"; return 1; }
+  grep -q "^- item: $PRR_ITEM | status: running " "$CASE_RF" && ! grep -q '^- escalation_cause: ' "$CASE_RF" \
+    && grep -qE "^- [0-9TZ:-]+ settle: $PRR_PR escalated check_pending \(ci\) — every check at ${PRR_A} is completed and green; re-entering the drain" "$CASE_RF" \
+    || { prr_kill; LEG_MSG="at the spawn: $(sed -n '/^## Current/,/^## Progress/p' "$CASE_RF" | tr '\n' ';') $(grep 'settle:' "$CASE_RF")"; return 1; }
+  rd="$(jq -cn --arg pr "$PRR_PR" --arg h "$PRR_A" '{review_heal_result: ("REVIEW_HEAL_RESULT:\n  schema_version: 2\n  decision: READY\n  iterations: 1\n  issues_fixed: 0\n  remaining_issues: 0\n  pr_url: \"" + $pr + "\"\n  notified: true\n  rounds: 3\n  max_rounds: 5\n  fix_cycles: 0\n  repeat_check_failure: false\n  unresolved_bot_feedback: false\n  termination_reason: converged\n  rules_gate: none"), head_sha: $h, ready_sha: $h}')"
+  ns_call "$drv" --result "$rd"
+  w="$(grep -c '^watch ' "$CASE_DIR/rec.log")"
+  prr_kill
+  printf '%s' "$NC_OUT" | jq -e '.do == "park"' >/dev/null 2>&1 \
+    || { LEG_MSG="the settle re-drain's report did not reach a park: exit $NC_RC '${NC_OUT:0:220}' ${NC_ERR:0:200}"; return 1; }
+  grep -qE "^- [0-9TZ:-]+ owned drain started \(settle re-drain\) — /review-pr $PRR_PR " "$CASE_RF" \
+    && grep -qE "^- [0-9TZ:-]+ settle re-drain READY \(converged" "$CASE_RF" \
+    || { LEG_MSG="settle re-drain lines missing: $(grep -nE 'drain' "$CASE_RF" | tail -n 4 | tr '\n' ';')"; return 1; }
+  [ "$w" = 0 ] || { LEG_MSG="a second merge watcher was armed ($w)"; return 1; }
+  return 0
+}
+# PS2: still pending, a red other check, or a head that moved past the recorded sha ⇒ the terminal park as before
+leg_prs_terminal() {
+  local drv="$1" c
+  for c in pend red moved; do
+    case "$c" in
+      pend) prs_setup "$PRS_PEND" || return 1 ;;
+      red) prs_setup "$PRS_RED" || return 1 ;;
+      moved) prs_setup "$PRS_GREEN" 0123456789abcdef0123456789abcdef01234567 || return 1 ;;
+    esac
+    ns_call "$drv" --start pick --session-id "$P_SID" --non-interactive
+    prr_is_park && ! grep -q ' settle: ' "$CASE_RF" || { LEG_MSG="$c ⇒ '${NC_OUT:0:200}' ${NC_ERR:0:120} (want the park)"; return 1; }
+  done
+  return 0
+}
+LEG_MSG=""
+if leg_prs_settle "$DRIVER"; then ok "PS1: escalated check_pending, every check green at the unchanged head ⇒ the settle re-drain spawn, its READY report runs through GATE to a park; a live watcher is never doubled"
+else no "PS1: $LEG_MSG"; fi
+LEG_MSG=""
+if leg_prs_terminal "$DRIVER"; then ok "PS2: check_pending still pending, another check red, or the head moved ⇒ the terminal park as before"
+else no "PS2: $LEG_MSG"; fi
