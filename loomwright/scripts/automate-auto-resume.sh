@@ -1,0 +1,504 @@
+#!/usr/bin/env bash
+# automate-auto-resume.sh — resume a `/automate --parallel N` run the owner started, without a click.
+# PROTOCOL AUTHORITY: `skills/automate-loop/lanes.md` §"Auto-resume". A run the owner started is a run the
+# owner wants finished: this script resumes it when a parked step has a mechanical way forward. It is pure
+# bash — no model decides anything here — and it only ever runs commands the plugin already has:
+#
+#   trigger       when                                              what it runs
+#   wave_closed   the wave PR (single-lane mode: the lane's PR)     a coordinator session:
+#                 merged and was closed out                         `/loomwright:automate --resume <run_id>`
+#   install       a lane parked `escalated` on an escalation_cause  `lane-launch <lane> --resume-run <lane run>`
+#                 that the installed version handles (the table
+#                 docs/escalation-cause-fixes.tsv — never a guess)
+#   answer        the owner answered a lane question and the lane   `lane-answer <lane> --deliver-pending` (a
+#                 did not relaunch within LOOMWRIGHT_AUTO_RESUME_    HELD answer) | `lane-launch <lane> --continue`
+#                 ANSWER_WAIT seconds (default 300)                 (an answer written, the lane stalled after it)
+#
+# It NEVER resumes (one `hold — <reason>` line, nothing run) when:
+#   - the run is not a `--parallel` coordinator run, or its `## Status` is not `running`;
+#   - the owner stopped or paused it: `## Run Config` `- auto_resume: off …` (`set <rf> auto_resume off`);
+#   - the token ceiling was hit: `pause_reason: token_ceiling` on the run or on any lane;
+#   - a question to the owner is open: any lane `awaiting_input`, or holding an unanswered question;
+#   - (wave_closed only) the owner chose "pause after each wave": `- pause_after_wave: on`;
+#   - (wave_closed only) another driver is live: `run-lock.sh probe` reads `run_lock_held …`.
+# install, when unsure (the lane's park version is unreadable), resumes nothing and notifies the owner once.
+#
+# Usage:
+#   automate-auto-resume.sh decide <parent_runfile> --trigger wave_closed|install|answer [--pr <url>] [--installed X.Y.Z]
+#        READ-ONLY. One line per action it would take — `resume coordinator — …`, `resume <lane> <action> — …`,
+#        `notify — …` — or ONE `hold — <reason>` line. Exit 0.
+#   automate-auto-resume.sh fire <parent_runfile> --trigger <t> [--pr <url>] [--installed X.Y.Z] [--delay S]
+#        decide, under the run's resume CLAIM, then act. Every action writes ONE `## Progress` line
+#        `auto-resume: <trigger> — <detail> — <outcome>`; a held wave_closed writes `auto-resume: held — …`.
+#        Prints `auto-resume: …` lines. Exit 0 (fail SAFE: a resumer never breaks its caller).
+#   automate-auto-resume.sh scan [--root <dir>] [--installed X.Y.Z] [--detach]
+#        every running coordinator run under <root> (default: this checkout): fire install, then answer.
+#        Skipped in a lane clone. --detach (the SessionStart caller) runs it in the background and honours
+#        LOOMWRIGHT_AUTO_RESUME_ARM.
+#   automate-auto-resume.sh watch-wave <parent_runfile> <wave_pr_url>
+#        poll the wave PR; MERGED ⇒ `fire --trigger wave_closed --pr <url>`; CLOSED ⇒ one Progress line.
+#        One watcher per run (marker `<run_id>.wave-watch`); lifetime cap LOOMWRIGHT_AUTO_RESUME_WAVE_MAX_S.
+#   automate-auto-resume.sh arm-wave-watch <parent_runfile> <wave_pr_url>   (wave-build) detached watch-wave
+#   automate-auto-resume.sh arm-answer <parent_runfile>                     (lane-answer) detached delayed fire
+#   automate-auto-resume.sh set <parent_runfile> pause_after_wave|auto_resume on|off
+#        the ONE writer of the two `## Run Config` lines (+ one Progress line).
+#
+# TWO RESUMERS NEVER BOTH DRIVE A RUN. `fire` first creates `<run_id>.auto-resume.claim` with O_EXCL
+# (`set -C`); a second resumer finds it and prints `auto-resume: held — claimed by pid <p> …`. The claim names
+# its holder (pid + start time): the firing process while it decides and acts; after a coordinator spawn, the
+# spawned session — the claim lives as long as that session does. A claim whose holder is gone (or a recycled
+# pid) is reclaimed under a second O_EXCL guard file, so two reclaimers never both win. A lane action releases
+# the claim when done: the lane's own launch lock and liveness check refuse a second launch. A coordinator
+# resume also needs `run-lock.sh probe` clear, so it never starts beside a live coordinator.
+#
+# Launch authority: the run's start was the owner's command; an auto-resume carries it forward under the owner's
+# standing rule "starting a run means finishing it", and passes `--owner-command 'auto-resume <trigger> of run
+# <run_id> (started by the owner)'` to the lane commands — never a peer message's or a lane's words.
+#
+# LOOMWRIGHT_AUTO_RESUME_ARM=0 disarms the AUTOMATIC callers (arm-wave-watch, arm-answer, scan --detach, the
+# merge watcher's single-lane fire); hermetic-test-env.sh exports it. A direct `fire` is unaffected.
+# Seams: LOOMWRIGHT_GH_BIN, LOOMWRIGHT_JQ_BIN, LOOMWRIGHT_AUTO_RESUME_LANES (automate-lanes.sh),
+#   LOOMWRIGHT_AUTO_RESUME_RUN_LOCK (run-lock.sh), LOOMWRIGHT_AUTO_RESUME_FIXES (the cause table),
+#   LOOMWRIGHT_AUTO_RESUME_STATUS_JSON (a file standing in for `lane-status <rf> --json`),
+#   LOOMWRIGHT_AUTO_RESUME_LAUNCHER (an executable that starts the coordinator: `<exe> <primary> <run_id>
+#   <prompt> <trigger>`; a host that runs coordinators itself sets it), LOOMWRIGHT_AUTO_RESUME_ANSWER_WAIT,
+#   LOOMWRIGHT_AUTO_RESUME_WAVE_INTERVAL, LOOMWRIGHT_AUTO_RESUME_WAVE_MAX_S.
+# bash 3.2 / BSD-userland safe.
+
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)"
+SELF="$HERE/automate-auto-resume.sh"
+GH="${LOOMWRIGHT_GH_BIN:-gh}"
+JQ="${LOOMWRIGHT_JQ_BIN:-jq}"
+LANES="${LOOMWRIGHT_AUTO_RESUME_LANES:-$HERE/automate-lanes.sh}"
+HELPERS="$HERE/automate-helpers.sh"
+RUN_LOCK="${LOOMWRIGHT_AUTO_RESUME_RUN_LOCK:-$HERE/run-lock.sh}"
+FIXES="${LOOMWRIGHT_AUTO_RESUME_FIXES:-$HERE/../docs/escalation-cause-fixes.tsv}"
+ANSWER_WAIT="${LOOMWRIGHT_AUTO_RESUME_ANSWER_WAIT:-300}"
+case "$ANSWER_WAIT" in ''|*[!0-9]*) ANSWER_WAIT=300 ;; esac
+TAB="$(printf '\t')"
+
+# the headless coordinator's tool policy: the lane allowlist and the lane merge / force-push tripwire
+# (automate-lanes.sh LANE_ALLOWED_TOOLS / LANE_DISALLOWED_FIXED — test-automate-auto-resume.sh pins the parity)
+AR_ALLOWED_TOOLS="Bash,Read,Edit,Write,Glob,Grep,Task,Agent,AskUserQuestion"
+AR_DISALLOWED_FIXED="Bash(gh pr merge:*),Bash(gh pr merge *),Bash(*--admin*),Bash(gh api *pulls/*/merge*),Bash(gh api *mergePullRequest*),Bash(gh api *enablePullRequestAutoMerge*),Bash(git push --force:*),Bash(git push -f:*),Bash(git push --force-with-lease:*),Bash(git push *--force*)"
+AR_SYS="You are a HEADLESS /automate coordinator (claude -p) that automate-auto-resume.sh started to continue a run the owner started. No owner is present: every question gate takes its named can't-ask branch, and you never answer a lane question yourself. Wait in the FOREGROUND for background work; never end your turn to wait for it."
+
+now_utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+now_s() { date +%s; }
+# _ar_epoch <iso UTC> — seconds since the epoch, BSD then GNU date; prints nothing when unreadable
+_ar_epoch() {
+  date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$1" +%s 2>/dev/null || date -u -d "$1" +%s 2>/dev/null || true
+}
+# _ar_ver_lt <a> <b> — 0 when version a is strictly older than b (numeric X.Y.Z)
+_ar_ver_lt() {
+  [ "$1" != "$2" ] || return 1
+  [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | head -n 1)" = "$1" ]
+}
+_ar_is_ver() { printf '%s' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; }
+
+# ---- run file readers ---------------------------------------------------------------------------
+_ar_is_run_file() { LC_ALL=C grep -q '^# Automate Run:' "$1" 2>/dev/null; }
+_ar_status() { awk '/^## Status:/ { sub(/^## Status:[[:space:]]*/, ""); sub(/[[:space:]].*$/, ""); print; exit }' "$1" 2>/dev/null; }
+# _ar_rc_get <rf> <key> — the value of `- <key>: <v>` inside ## Run Config (up to ` | ` or a trailing ` — …`)
+_ar_rc_get() {
+  awk -v k="- $2: " '/^## / { c = ($0 ~ /^## Run Config/); next }
+    c && index($0, k) == 1 { v = substr($0, length(k) + 1); sub(/ \| .*$/, "", v); sub(/ — .*$/, "", v); sub(/[[:space:]]+$/, "", v); print v; exit }' "$1" 2>/dev/null
+}
+# _ar_cur_get <rf> <key> — the value of `<key>: <v>` on a `## Current` line (first match)
+_ar_cur_get() {
+  awk -v k="$2" '/^## / { c = ($0 ~ /^## Current/); next }
+    c { n = split($0, a, / \| /); for (i = 1; i <= n; i++) { f = a[i]; sub(/^- /, "", f)
+          if (index(f, k ": ") == 1) { v = substr(f, length(k) + 3); sub(/[[:space:]].*$/, "", v); print v; exit } } }' "$1" 2>/dev/null
+}
+# _ar_rc_set <rf> <key> <value> — replace the `- <key>:` line in ## Run Config, else append it to the block
+_ar_rc_set() {
+  local rf="$1" tmp
+  tmp="$(mktemp "$rf.XXXXXX")" || return 1
+  AR_LINE="- $2: $3" AR_KEY="- $2: " awk '
+    BEGIN { line = ENVIRON["AR_LINE"]; k = ENVIRON["AR_KEY"] }
+    /^## / { if (c && !done) { print line; done = 1 } c = ($0 ~ /^## Run Config/); print; next }
+    c && index($0, k) == 1 { if (!done) { print line; done = 1 } next }
+    { print }
+    END { if (c && !done) print line }' "$rf" > "$tmp" && mv -f "$tmp" "$rf" || { rm -f "$tmp"; return 1; }
+}
+_ar_progress() { bash "$HELPERS" progress-append "$AR_RF" "$(now_utc) auto-resume: $1" >/dev/null 2>&1; return 0; }
+_ar_notify() {
+  local payload
+  payload="$("$JQ" -cn --arg m "$1" '{hook_event_name:"Notification",notification_type:"automate_auto_resume",message:$m}' 2>/dev/null)"
+  [ -n "$payload" ] && printf '%s' "$payload" | bash "$HERE/notify-desktop.sh" >/dev/null 2>&1 </dev/null
+  bash "$HERE/send-webhook.sh" --event-type gate --gate-type automate_auto_resume --context "$1" >/dev/null 2>&1 </dev/null
+  return 0
+}
+
+# _ar_ctx <parent_runfile> — sets AR_RF (absolute), AR_DIR, AR_RUN, AR_PRIMARY; 1 when not a run file
+_ar_ctx() {
+  local d
+  [ -n "${1:-}" ] && [ -f "$1" ] || return 1
+  d="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)" || return 1
+  AR_DIR="$d"; AR_RF="$d/$(basename "$1")"; AR_RUN="$(basename "$1" .md)"
+  AR_PRIMARY="$(cd "$d/../.." 2>/dev/null && pwd -P)"
+  _ar_is_run_file "$AR_RF"
+}
+_ar_lanes_json() {
+  if [ -n "${LOOMWRIGHT_AUTO_RESUME_STATUS_JSON:-}" ]; then cat "$LOOMWRIGHT_AUTO_RESUME_STATUS_JSON" 2>/dev/null
+  else bash "$LANES" lane-status "$AR_RF" --json 2>/dev/null </dev/null; fi
+}
+_ar_installed() {
+  if [ -n "${AR_INSTALLED:-}" ]; then printf '%s' "$AR_INSTALLED"; return 0; fi
+  "$JQ" -r '.version // empty' "$HERE/../.claude-plugin/plugin.json" 2>/dev/null
+}
+# _ar_park_version <lane_path> <lane> — the loomwright version of the lane's LAST session (its stream log's
+# last system/init), i.e. the install that wrote the park; nothing when unreadable
+_ar_park_version() {
+  local log; log="$(dirname "$1")/$2.stream.log"
+  [ -f "$log" ] || return 0
+  grep '^{' "$log" 2>/dev/null | "$JQ" -r -R 'fromjson? | select(.type == "system" and .subtype == "init")
+    | ([.plugins[]? | select(.name == "loomwright") | .version] | first) // empty' 2>/dev/null | tail -n 1
+}
+_ar_fix_for() { awk -F'\t' -v c="$1" '/^#/ || NF < 2 { next } $1 == c { print $2; exit }' "$FIXES" 2>/dev/null; }
+
+# ---- the decision -------------------------------------------------------------------------------
+# _ar_records <trigger> — prints one TSV record per action (kind, lane, path, action, arg, detail) or one
+# `hold<TAB><reason>` record. Reads only.
+AR_PR=""; AR_INSTALLED=""
+_ar_records() {
+  local trig="$1" st v j bad lp pv probe lane rid cause fix now pf held at last a
+  [ -n "$(_ar_rc_get "$AR_RF" parallel)" ] || { printf 'hold\tnot a --parallel coordinator run\n'; return 0; }
+  st="$(_ar_status "$AR_RF")"
+  [ "$st" = running ] || { printf 'hold\trun status is %s, not running\n' "${st:-unreadable}"; return 0; }
+  v="$(_ar_rc_get "$AR_RF" auto_resume)"
+  [ "$v" != off ] || { printf 'hold\tthe owner stopped auto-resume for this run (auto_resume: off)\n'; return 0; }
+  [ "$(_ar_cur_get "$AR_RF" pause_reason)" != token_ceiling ] || { printf 'hold\tthe run token ceiling was hit\n'; return 0; }
+  j="$(_ar_lanes_json)"
+  "$JQ" -e 'type == "object" and (.lanes | type) == "array"' >/dev/null 2>&1 <<<"$j" \
+    || { printf 'hold\tlane status unreadable (fail closed)\n'; return 0; }
+  bad="$("$JQ" -r '[.lanes[] | select(.pause_reason == "token_ceiling") | .lane] | join(" ")' <<<"$j" 2>/dev/null)"
+  [ -z "$bad" ] || { printf 'hold\tthe token ceiling was hit (%s)\n' "$bad"; return 0; }
+  bad="$("$JQ" -r '[.lanes[] | select(.state == "awaiting_input" or (((.questions // []) | length) > 0 and .state != "answer_pending"))
+    | .lane + " " + (((.questions // [])[0].id) // "question")] | join(", ")' <<<"$j" 2>/dev/null)"
+  [ -z "$bad" ] || { printf 'hold\ta question to the owner is open (%s)\n' "$bad"; return 0; }
+  case "$trig" in
+    wave_closed)
+      [ "$(_ar_rc_get "$AR_RF" pause_after_wave)" != on ] \
+        || { printf 'hold\tpause_after_wave is on — the owner resumes each wave (/automate --resume %s)\n' "$AR_RUN"; return 0; }
+      [ -n "$AR_PR" ] || { printf 'hold\twave_closed needs --pr <url>\n'; return 0; }
+      v="$("$GH" pr view "$AR_PR" --json state --jq .state 2>/dev/null </dev/null)"
+      [ "$v" = MERGED ] || { printf 'hold\t%s is not merged (%s)\n' "$AR_PR" "${v:-unreadable}"; return 0; }
+      probe="$(bash "$RUN_LOCK" probe --root "$AR_PRIMARY" 2>/dev/null </dev/null | head -n 1)"
+      case "$probe" in
+        run_lock_clear) ;;
+        *) printf 'hold\tanother driver is live (%s)\n' "${probe:-run-lock probe unreadable}"; return 0 ;;
+      esac
+      printf 'coordinator\t-\t-\tresume\t-\t%s merged\n' "$AR_PR" ;;
+    install)
+      v="$(_ar_installed)"
+      _ar_is_ver "$v" || { printf 'hold\tinstalled version unreadable\n'; return 0; }
+      "$JQ" -r '.lanes[] | select(.state == "escalated" or (.state != "running" and .run_status == "escalated"))
+        | [.lane, .path, .run_id] | @tsv' <<<"$j" 2>/dev/null | while IFS="$TAB" read -r lane lp rid; do
+        cause="$(_ar_cur_get "$lp/.supervisor/automate/$rid.md" escalation_cause)"
+        [ -n "$cause" ] || continue
+        fix="$(_ar_fix_for "$cause")"
+        _ar_is_ver "$fix" || continue                 # no fix covers this cause: the owner decides
+        _ar_ver_lt "$v" "$fix" && continue            # the installed version does not have the fix yet
+        pv="$(_ar_park_version "$lp" "$lane")"
+        if ! _ar_is_ver "$pv"; then
+          printf 'notify\t%s\t%s\t-\t%s\t%s parked escalated (%s); %s handles it from %s, but the version that parked it is unreadable — not resumed\n' \
+            "$lane" "$lp" "$cause@$v" "$lane" "$cause" "$v" "$fix"
+          continue
+        fi
+        _ar_ver_lt "$pv" "$fix" || continue           # parked by an install that already had the fix
+        printf 'lane\t%s\t%s\tresume-run\t%s\t%s parked escalated (%s) under %s; %s handles it (fixed in %s)\n' \
+          "$lane" "$lp" "$rid" "$lane" "$cause" "$pv" "$v" "$fix"
+      done ;;
+    answer)
+      now="$(now_s)"
+      "$JQ" -r '.lanes[] | select(.state == "answer_pending") | [.lane, .path] | @tsv' <<<"$j" 2>/dev/null \
+        | while IFS="$TAB" read -r lane lp; do
+          pf="$AR_DIR/$AR_RUN.$lane.answer-pending.json"
+          held="$(_ar_epoch "$("$JQ" -r '.held_at // empty' "$pf" 2>/dev/null)")"
+          [ -n "$held" ] && [ $((now - held)) -ge "$ANSWER_WAIT" ] || continue
+          printf 'lane\t%s\t%s\tdeliver-pending\t-\t%s answer held %ss without a relaunch\n' "$lane" "$lp" "$lane" $((now - held))
+        done
+      "$JQ" -r '.lanes[] | select(.state == "stalled" and ((.reason // "") | test("--continue")))
+        | [.lane, .path, (.last_launch_utc // "")] | @tsv' <<<"$j" 2>/dev/null \
+        | while IFS="$TAB" read -r lane lp last; do
+          last="$(_ar_epoch "$last")"; [ -n "$last" ] || last=0
+          at=""
+          for a in "$lp"/.supervisor/inbox/answers/*.json; do
+            [ -f "$a" ] || continue
+            [ "$("$JQ" -r '.source // empty' "$a" 2>/dev/null)" = human ] || continue
+            v="$(_ar_epoch "$("$JQ" -r '.at // empty' "$a" 2>/dev/null)")"
+            [ -n "$v" ] || continue
+            { [ -z "$at" ] || [ "$v" -gt "$at" ]; } && at="$v"
+          done
+          [ -n "$at" ] && [ "$at" -gt "$last" ] && [ $((now - at)) -ge "$ANSWER_WAIT" ] || continue
+          printf 'lane\t%s\t%s\tcontinue\t-\t%s answered %ss ago and has not run since\n' "$lane" "$lp" $((now - at))
+        done ;;
+    *) printf 'hold\tunknown trigger %s\n' "$trig" ;;
+  esac
+}
+
+# ---- the claim ----------------------------------------------------------------------------------
+_ar_pid_start() { env TZ=UTC0 LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//'; }
+_ar_claim_file() { printf '%s' "$AR_DIR/$AR_RUN.auto-resume.claim"; }
+_ar_claim_field() { awk -F'\t' -v k="$1" '$1 == k { print $2; exit }' "$(_ar_claim_file)" 2>/dev/null; }
+# _ar_claim_live — 0 when the claim's holder runs (same pid, same start time)
+_ar_claim_live() {
+  local p s; p="$(_ar_claim_field pid)"; s="$(_ar_claim_field pid_start)"
+  case "$p" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$p" 2>/dev/null || return 1
+  [ -z "$s" ] || [ "$(_ar_pid_start "$p")" = "$s" ]
+}
+_ar_claim_write() {   # <pid> <trigger> — O_EXCL; 1 when the file exists
+  ( set -C; printf 'pid\t%s\npid_start\t%s\ntrigger\t%s\nsince\t%s\n' "$1" "$(_ar_pid_start "$1")" "$2" "$(now_utc)" > "$(_ar_claim_file)" ) 2>/dev/null
+}
+# _ar_claim <trigger> — 0 claimed; 1 held (prints why)
+_ar_claim() {
+  local cf g; cf="$(_ar_claim_file)"; g="$cf.reclaim"
+  _ar_claim_write "$$" "$1" && return 0
+  if _ar_claim_live; then
+    echo "auto-resume: held — claimed by pid $(_ar_claim_field pid) ($(_ar_claim_field trigger), since $(_ar_claim_field since))"; return 1
+  fi
+  # a dead holder: reclaim under a second O_EXCL guard (a guard older than 60s is a crashed reclaimer's)
+  if [ -f "$g" ] && [ $(( $(now_s) - $(stat -c %Y "$g" 2>/dev/null || stat -f %m "$g" 2>/dev/null || now_s) )) -gt 60 ]; then rm -f "$g"; fi
+  if ! ( set -C; : > "$g" ) 2>/dev/null; then echo "auto-resume: held — another resumer is reclaiming the claim"; return 1; fi
+  if _ar_claim_live; then rm -f "$g"; echo "auto-resume: held — claimed by pid $(_ar_claim_field pid)"; return 1; fi
+  rm -f "$cf"
+  if _ar_claim_write "$$" "$1"; then rm -f "$g"; return 0; fi
+  rm -f "$g"; echo "auto-resume: held — claim taken by another resumer"; return 1
+}
+_ar_claim_release() { [ "$(_ar_claim_field pid)" = "$$" ] && rm -f "$(_ar_claim_file)"; return 0; }
+_ar_claim_handover() {   # <pid> — the claim now names the spawned coordinator
+  local cf tmp; cf="$(_ar_claim_file)"; tmp="$cf.tmp.$$"
+  printf 'pid\t%s\npid_start\t%s\ntrigger\t%s\nsince\t%s\n' "$1" "$(_ar_pid_start "$1")" "$(_ar_claim_field trigger)" "$(now_utc)" > "$tmp" \
+    && mv -f "$tmp" "$cf"
+}
+
+# ---- actions ------------------------------------------------------------------------------------
+_ar_owner_cmd() { printf 'auto-resume %s of run %s (started by the owner)' "$1" "$AR_RUN"; }
+# _ar_spawn_coordinator <trigger> — prints the spawned pid; 1 when nothing started
+_ar_spawn_coordinator() {
+  local prompt="/loomwright:automate --resume $AR_RUN" log="$AR_DIR/$AR_RUN.auto-resume.log" pid
+  if [ -n "${LOOMWRIGHT_AUTO_RESUME_LAUNCHER:-}" ]; then
+    nohup "$LOOMWRIGHT_AUTO_RESUME_LAUNCHER" "$AR_PRIMARY" "$AR_RUN" "$prompt" "$1" </dev/null >>"$log" 2>&1 &
+    pid=$!
+  else
+    command -v claude >/dev/null 2>&1 || return 1
+    ( cd "$AR_PRIMARY" || exit 1
+      exec env -u CLAUDECODE -u CLAUDE_PID -u LOOMWRIGHT_HOLDER_PID -u LOOMWRIGHT_RUN_LOCK_SESSION_ID -u LOOMWRIGHT_PHASE_DIR \
+        LOOMWRIGHT_UNATTENDED=automate LOOMWRIGHT_RUN_ID="$AR_RUN" LOOMWRIGHT_AUTO_RESUME_TRIGGER="$1" \
+        CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 nohup claude -p "$prompt" --output-format stream-json --verbose \
+        --permission-mode acceptEdits --allowedTools "$AR_ALLOWED_TOOLS" --disallowedTools "$AR_DISALLOWED_FIXED" \
+        --plugin-dir "$(cd "$HERE/.." && pwd -P)" --append-system-prompt "$AR_SYS" ) </dev/null >>"$log" 2>&1 &
+    pid=$!
+  fi
+  sleep 0.2
+  kill -0 "$pid" 2>/dev/null || [ -n "${LOOMWRIGHT_AUTO_RESUME_LAUNCHER:-}" ] || return 1
+  printf '%s' "$pid"
+}
+# _ar_act <trigger> <record> — runs ONE action, records it, prints its outcome line
+_ar_act() {
+  local trig="$1" kind lane lp act arg detail out rc pid cmd
+  IFS="$TAB" read -r kind lane lp act arg detail <<<"$2"
+  cmd="$(_ar_owner_cmd "$trig")"
+  case "$kind" in
+    coordinator)
+      if pid="$(_ar_spawn_coordinator "$trig")"; then
+        _ar_claim_handover "$pid"; AR_KEEP_CLAIM=1
+        _ar_progress "$trig — $detail — resumed the coordinator (pid $pid): /loomwright:automate --resume $AR_RUN"
+        _ar_notify "/automate run $AR_RUN resumed automatically ($trig: $detail)"
+        echo "auto-resume: $trig — resumed the coordinator (pid $pid) — $detail"
+      else
+        _ar_progress "$trig — $detail — FAILED to start the coordinator; run /automate --resume $AR_RUN"
+        _ar_notify "/automate run $AR_RUN could not be resumed automatically ($trig): start it with /automate --resume $AR_RUN"
+        echo "auto-resume: $trig — FAILED to start the coordinator — $detail"
+      fi ;;
+    lane)
+      case "$act" in
+        resume-run) out="$(bash "$LANES" lane-launch "$lp" --owner-command "$cmd" --resume-run "$arg" 2>&1 </dev/null)"; rc=$? ;;
+        continue) out="$(bash "$LANES" lane-launch "$lp" --owner-command "$cmd" --continue 2>&1 </dev/null)"; rc=$? ;;
+        deliver-pending) out="$(bash "$LANES" lane-answer "$lp" --deliver-pending --owner-command "$cmd" 2>&1 </dev/null)"; rc=$? ;;
+        *) out="unknown action $act"; rc=1 ;;
+      esac
+      out="$(printf '%s\n' "$out" | sed '/^$/d' | tail -n 1 | cut -c1-300)"
+      _ar_progress "$trig — $detail — $act: ${out:-no output} (exit $rc)"
+      [ "$rc" = 0 ] || _ar_notify "/automate run $AR_RUN: $lane was not resumed automatically ($trig, exit $rc): ${out:-no output}"
+      echo "auto-resume: $trig — $lane $act (exit $rc) — $detail" ;;
+    notify)
+      # once per (lane, cause@installed): the latch keeps a scan per session start from repeating it
+      local latch="$AR_DIR/$AR_RUN.auto-resume-notified" key="$lane$TAB$arg"
+      grep -qxF "$key" "$latch" 2>/dev/null && return 0
+      printf '%s\n' "$key" >> "$latch" 2>/dev/null
+      _ar_progress "held — $trig: $detail"
+      _ar_notify "/automate run $AR_RUN: $detail — the owner decides"
+      echo "auto-resume: notify — $detail" ;;
+  esac
+}
+
+# ---- subcommands --------------------------------------------------------------------------------
+_ar_parse() {   # sets AR_TRIG, AR_PR, AR_INSTALLED, AR_DELAY from the remaining args
+  AR_TRIG=""; AR_DELAY=0
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --trigger) AR_TRIG="${2:-}"; shift 2 ;;
+      --pr) AR_PR="${2:-}"; shift 2 ;;
+      --installed) AR_INSTALLED="${2:-}"; shift 2 ;;
+      --delay) AR_DELAY="${2:-0}"; case "$AR_DELAY" in ''|*[!0-9]*) AR_DELAY=0 ;; esac; shift 2 ;;
+      *) echo "auto-resume: unknown argument '$1'" >&2; return 1 ;;
+    esac
+  done
+  case "$AR_TRIG" in wave_closed|install|answer) ;; *) echo "auto-resume: --trigger wave_closed|install|answer is required" >&2; return 1 ;; esac
+}
+
+ar_decide() {
+  local rf="${1:-}"; shift || true
+  _ar_parse "$@" || return 2
+  _ar_ctx "$rf" || { echo "hold — not a run file: ${rf:-<none>}"; return 0; }
+  local recs; recs="$(_ar_records "$AR_TRIG")"
+  if [ -z "$recs" ]; then echo "hold — nothing to resume ($AR_TRIG)"; return 0; fi
+  printf '%s\n' "$recs" | while IFS="$TAB" read -r kind lane lp act arg detail; do
+    case "$kind" in
+      hold) echo "hold — $lane" ;;
+      coordinator) echo "resume coordinator — $detail" ;;
+      lane) echo "resume $lane $act — $detail" ;;
+      notify) echo "notify — $detail" ;;
+    esac
+  done
+}
+
+AR_KEEP_CLAIM=0
+ar_fire() {
+  local rf="${1:-}"; shift || true
+  _ar_parse "$@" || return 0
+  [ "$AR_DELAY" -gt 0 ] && sleep "$AR_DELAY"
+  _ar_ctx "$rf" || { echo "auto-resume: held — not a run file: ${rf:-<none>}"; return 0; }
+  _ar_claim "$AR_TRIG" || return 0
+  trap '[ "$AR_KEEP_CLAIM" = 1 ] || _ar_claim_release' EXIT
+  local recs rec n=0
+  recs="$(_ar_records "$AR_TRIG")"
+  if [ -z "$recs" ]; then echo "auto-resume: held — nothing to resume ($AR_TRIG)"; return 0; fi
+  while IFS= read -r rec; do
+    [ -n "$rec" ] || continue
+    case "$rec" in
+      "hold$TAB"*)
+        echo "auto-resume: held — ${rec#hold$TAB}"
+        # a wave close is a one-shot event: say on the run file why the next wave did not start
+        [ "$AR_TRIG" = wave_closed ] && _ar_progress "held — wave_closed (${AR_PR:-no PR}): ${rec#hold$TAB}"
+        return 0 ;;
+    esac
+    _ar_act "$AR_TRIG" "$rec"; n=$((n + 1))
+  done <<<"$recs"
+  return 0
+}
+
+ar_scan() {
+  local root="" detach=0 inst="" f rf
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --root) root="${2:-}"; shift 2 ;;
+      --installed) inst="${2:-}"; shift 2 ;;
+      --detach) detach=1; shift ;;
+      *) echo "auto-resume: scan: unknown argument '$1'" >&2; return 2 ;;
+    esac
+  done
+  if [ "$detach" = 1 ]; then
+    [ "${LOOMWRIGHT_AUTO_RESUME_ARM:-1}" != 0 ] || return 0
+    local -a a=(scan); [ -n "$root" ] && a+=(--root "$root"); [ -n "$inst" ] && a+=(--installed "$inst")
+    nohup bash "$SELF" "${a[@]}" </dev/null >/dev/null 2>&1 &
+    return 0
+  fi
+  [ -n "$root" ] || root="$(git rev-parse --show-toplevel 2>/dev/null)"
+  [ -n "$root" ] && [ -d "$root/.supervisor/automate" ] || return 0
+  [ ! -f "$root/.supervisor/lane.json" ] || return 0          # a lane clone resumes nothing
+  for f in "$root"/.supervisor/automate/*.lanes; do
+    [ -f "$f" ] || continue
+    rf="${f%.lanes}.md"
+    [ -f "$rf" ] && [ "$(_ar_status "$rf")" = running ] || continue
+    if [ -n "$inst" ]; then bash "$SELF" fire "$rf" --trigger install --installed "$inst" </dev/null
+    else bash "$SELF" fire "$rf" --trigger install </dev/null; fi
+    bash "$SELF" fire "$rf" --trigger answer </dev/null
+  done
+  return 0
+}
+
+ar_set() {
+  local rf="${1:-}" key="${2:-}" val="${3:-}"
+  case "$key" in pause_after_wave|auto_resume) ;; *) echo "auto-resume: set: key must be pause_after_wave or auto_resume" >&2; return 2 ;; esac
+  case "$val" in on|off) ;; *) echo "auto-resume: set: value must be on or off" >&2; return 2 ;; esac
+  _ar_ctx "$rf" || { echo "auto-resume: set: refused — not a run file: ${rf:-<none>}" >&2; return 1; }
+  _ar_rc_set "$AR_RF" "$key" "$val" || { echo "auto-resume: set: refused — cannot rewrite $AR_RF" >&2; return 1; }
+  _ar_progress "$key set to $val"
+  echo "auto-resume: $key: $val"
+}
+
+# ---- the wave watcher ---------------------------------------------------------------------------
+AR_WW_MARKER=""
+# removes the marker only while it still names THIS watcher (a replacing watcher owns it then)
+_ar_ww_cleanup() {
+  [ -n "$AR_WW_MARKER" ] && [ "$(awk -F'\t' '$1 == "pid" { print $2 }' "$AR_WW_MARKER" 2>/dev/null)" = "$$" ] && rm -f "$AR_WW_MARKER"
+  return 0
+}
+ar_watch_wave() {
+  local rf="${1:-}" pr="${2:-}" marker opid opr interval max start state
+  [ -n "$pr" ] && _ar_ctx "$rf" || { echo "auto-resume: watch-wave: usage: watch-wave <parent_runfile> <wave_pr_url>"; return 0; }
+  marker="$AR_DIR/$AR_RUN.wave-watch"
+  if [ -f "$marker" ]; then
+    opid="$(awk -F'\t' '$1 == "pid" { print $2 }' "$marker")"; opr="$(awk -F'\t' '$1 == "pr_url" { print $2 }' "$marker")"
+    if [ -n "$opid" ] && kill -0 "$opid" 2>/dev/null && ps -ww -p "$opid" -o command= 2>/dev/null | grep -q 'automate-auto-resume.sh watch-wave'; then
+      if [ "$opr" = "$pr" ]; then echo "auto-resume: already watching $pr (pid $opid)"; return 0; fi
+      kill -TERM "$opid" 2>/dev/null; sleep 0.5
+    fi
+    rm -f "$marker"
+  fi
+  ( set -C; printf 'pid\t%s\npr_url\t%s\nstarted\t%s\n' "$$" "$pr" "$(now_utc)" > "$marker" ) 2>/dev/null \
+    || { echo "auto-resume: already watching (marker $marker)"; return 0; }
+  AR_WW_MARKER="$marker"
+  trap _ar_ww_cleanup EXIT
+  trap 'exit 0' TERM INT HUP
+  interval="${LOOMWRIGHT_AUTO_RESUME_WAVE_INTERVAL:-60}"; case "$interval" in ''|*[!0-9]*) interval=60 ;; esac
+  max="${LOOMWRIGHT_AUTO_RESUME_WAVE_MAX_S:-604800}"; case "$max" in ''|*[!0-9]*) max=604800 ;; esac
+  start="$(now_s)"
+  echo "auto-resume: watching wave PR $pr (pid $$)"
+  while [ $(( $(now_s) - start )) -lt "$max" ]; do
+    state="$("$GH" pr view "$pr" --json state --jq .state 2>/dev/null </dev/null)"
+    case "$state" in
+      MERGED) bash "$SELF" fire "$AR_RF" --trigger wave_closed --pr "$pr" </dev/null; return 0 ;;
+      CLOSED) _ar_progress "wave PR $pr closed unmerged — the run is not resumed"; echo "auto-resume: $pr closed unmerged"; return 0 ;;
+    esac
+    sleep "$interval" & wait $! 2>/dev/null
+  done
+  _ar_progress "stopped watching wave PR $pr after ${max}s — run /automate --resume $AR_RUN after it merges"
+  return 0
+}
+
+ar_arm_wave_watch() {
+  local rf="${1:-}" pr="${2:-}" pid
+  [ "${LOOMWRIGHT_AUTO_RESUME_ARM:-1}" != 0 ] || { echo "auto-resume: wave watch not armed (LOOMWRIGHT_AUTO_RESUME_ARM=0)"; return 0; }
+  _ar_ctx "$rf" && [ -n "$pr" ] || { echo "auto-resume: wave watch not armed (usage: arm-wave-watch <parent_runfile> <wave_pr_url>)"; return 0; }
+  nohup env -u CLAUDECODE -u CLAUDE_PID bash "$SELF" watch-wave "$AR_RF" "$pr" </dev/null >>"$AR_DIR/$AR_RUN.wave-watch.log" 2>&1 &
+  pid=$!
+  echo "auto-resume: watching wave PR $pr (pid $pid) — the run resumes into the next wave when it merges"
+}
+
+ar_arm_answer() {
+  local rf="${1:-}"
+  [ "${LOOMWRIGHT_AUTO_RESUME_ARM:-1}" != 0 ] || return 0
+  _ar_ctx "$rf" || return 0
+  nohup env -u CLAUDECODE -u CLAUDE_PID bash "$SELF" fire "$AR_RF" --trigger answer --delay "$((ANSWER_WAIT + 5))" \
+    </dev/null >>"$AR_DIR/$AR_RUN.auto-resume.log" 2>&1 &
+  return 0
+}
+
+case "${1:-}" in
+  decide) shift; ar_decide "$@" ;;
+  fire) shift; ar_fire "$@" ;;
+  scan) shift; ar_scan "$@" ;;
+  set) shift; ar_set "$@" ;;
+  watch-wave) shift; ar_watch_wave "$@" ;;
+  arm-wave-watch) shift; ar_arm_wave_watch "$@" ;;
+  arm-answer) shift; ar_arm_answer "$@" ;;
+  -h|--help|help) awk 'NR >= 2 && /^#/ { sub(/^# ?/, ""); print; next } NR >= 2 { exit }' "$SELF" ;;
+  *) echo "usage: automate-auto-resume.sh decide|fire|scan|set|watch-wave|arm-wave-watch|arm-answer … (--help)" >&2; exit 2 ;;
+esac
+exit $?

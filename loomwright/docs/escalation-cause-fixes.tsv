@@ -1,0 +1,8 @@
+# escalation-cause-fixes.tsv — which install handles a lane parked `escalated` on a recorded escalation_cause.
+# Read by scripts/automate-auto-resume.sh (trigger `install`); the one authority for "a newer install handles
+# this park". A row means: a resume under version >= fixed_in finishes a park of that cause that an install
+# OLDER than fixed_in wrote. A cause with no row is never auto-resumed (the owner decides).
+# Each row cites the CHANGELOG entry that made the resume handle the cause; add a row only with that evidence.
+# Columns (TAB-separated): cause, fixed_in (X.Y.Z), what a resume under that version does.
+check_pending	18.11.9	RECONCILE settles a check_pending park whose recorded check has gone green (CHANGELOG v18.11.9)
+push_failed	18.11.10	RECONCILE retries the refused fix push and writes the finalize-gate marker first (CHANGELOG v18.11.10)

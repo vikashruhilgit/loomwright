@@ -72,6 +72,10 @@
 #            last reported — silences only that identical line); the watcher keeps
 #            watching for the merge. Any other cause, or no line ⇒ no check
 #            polling at all (today's behavior).
+#   AUTO-RESUME (single-lane mode only): after a closeout that got past its guards, when this run file is
+#            a single-lane lane's (lane.json `"single_lane": true`), it runs `automate-auto-resume.sh fire
+#            <parent run file> --trigger wave_closed --pr <pr_url>` — that script decides whether the parent
+#            run continues (skills/automate-loop/lanes.md §"Auto-resume"); LOOMWRIGHT_AUTO_RESUME_ARM=0 skips it.
 # It never merges, pushes, approves or reruns anything, never picks/RUNs a
 # Queue item, never invokes `/autonomous`.
 #
@@ -460,6 +464,16 @@ esc_recheck() {
   return 0
 }
 
+# single_lane_parent — the PARENT run file when this run file is a single-lane lane's (its checkout's
+# .supervisor/lane.json carries "single_lane": true and names the primary and the parent run); else nothing.
+single_lane_parent() {
+  local lj="${root:-$rf_dir/../..}/.supervisor/lane.json" p r
+  "$JQ" -e '.single_lane == true' "$lj" >/dev/null 2>&1 || return 0
+  p="$("$JQ" -r '.primary // empty' "$lj" 2>/dev/null)"; r="$("$JQ" -r '.parent_run_id // empty' "$lj" 2>/dev/null)"
+  [ -n "$p" ] && [ -n "$r" ] && [ -f "$p/.supervisor/automate/$r.md" ] && printf '%s' "$p/.supervisor/automate/$r.md"
+  return 0
+}
+
 echo "merge-watch: started pid=$$ pr=$pr_url interval=${interval}s cap=${max}s"
 start="$(now)"
 wait_s="$interval"
@@ -541,7 +555,15 @@ while :; do
         notify "$pr_url merged but /automate closeout could not run for $item (run $run_id): $guard"
         echo "merge-watch: closeout skipped — $guard"; exit 0
       fi
-      notify "$pr_url merged — /automate closeout ran for $item (run $run_id); the next item waits for your go"
+      # single-lane mode: the lane's close-out ends its one-item wave — continue the PARENT run
+      # (automate-auto-resume.sh decides; it holds on every "never" condition and on the opt-out)
+      ar="$(single_lane_parent)"
+      if [ -n "$ar" ] && [ "${LOOMWRIGHT_AUTO_RESUME_ARM:-1}" != 0 ]; then
+        notify "$pr_url merged — /automate closeout ran for $item (run $run_id); auto-resume decides the next item"
+        bash "$HERE/automate-auto-resume.sh" fire "$ar" --trigger wave_closed --pr "$pr_url" </dev/null 2>&1
+      else
+        notify "$pr_url merged — /automate closeout ran for $item (run $run_id); the next item waits for your go"
+      fi
       echo "merge-watch: closeout done"; exit 0 ;;
     CLOSED)
       progress "$item gone — $pr_url closed unmerged (no cleanup; §4 gone rules)"
