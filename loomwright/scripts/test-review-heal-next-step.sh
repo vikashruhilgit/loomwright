@@ -1537,7 +1537,7 @@ setup_case "$FIX/converged-ready"
 drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
 fw_first="$OUT"
 if [ "$(k_field what)" = "fix worker" ] && jq -e '.marker | startswith("loomwright-fix-worker: ")' <<<"$OUT" >/dev/null 2>&1 \
-   && jq -r .then <<<"$OUT" | grep -q 'worker_stopped' && jq -r .then <<<"$OUT" | grep -qi 'foreground'; then
+   && grep -q 'worker_stopped' < <(jq -r .then <<<"$OUT") && grep -qi 'foreground' < <(jq -r .then <<<"$OUT"); then
   ok "F: the fix-worker spawn carries the hook's marker line and its then: names the foreground run and the worker_stopped report"
 else no "F: fix spawn marker / then ⇒ $(jq -c '{what, marker, then}' <<<"$OUT" 2>/dev/null)"; fi
 drv "$DRIVER" --result "$(jq -c '. + {attempt: 1}' <<<"$FW_STOP")"

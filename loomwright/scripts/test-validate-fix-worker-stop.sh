@@ -86,7 +86,7 @@ repo a1; T="$WORK/a1.jsonl"; transcript "$T" "$R"
 printf 'two\n' >> "$R/doc.md"; git -C "$R" commit -q -am two
 payload "$WORK/p.json" "$T" "$R" "Fixed the doc line; tests pass."
 run "$WORK/p.json"
-if [ "$RC" = 0 ] && is_block && printf '%s' "$OUT" | jq -r .reason | grep -qi 'not pushed\|unpushed'; then
+if [ "$RC" = 0 ] && is_block && grep -qi 'not pushed\|unpushed' < <(jq -r .reason <<<"$OUT"); then
   ok "A1: an unpushed commit ⇒ {\"decision\": \"block\", …}, the reason names the unpushed work"
 else no "A1: unpushed commit ⇒ rc $RC out $OUT"; fi
 printf '%s' "$OUT" | jq -e 'has("ok") | not' >/dev/null 2>&1 && ok "A1: no \`ok\` key (the prompt-hook shape the runtime ignores)" \
@@ -96,7 +96,7 @@ repo a2; T="$WORK/a2.jsonl"; transcript "$T" "$R"
 printf 'edit\n' >> "$R/doc.md"
 payload "$WORK/p.json" "$T" "$R" "Three tests are still running, and the background wait will report when they finish."
 run "$WORK/p.json"
-if is_block && printf '%s' "$OUT" | jq -r .reason | grep -qi 'uncommitted'; then
+if is_block && grep -qi 'uncommitted' < <(jq -r .reason <<<"$OUT"); then
   ok "A2: an uncommitted edit (the #1130 stop) ⇒ blocked, the reason names the uncommitted work"
 else no "A2: uncommitted edit ⇒ rc $RC out $OUT"; fi
 
@@ -108,7 +108,7 @@ MV_RES='{"type":"user","message":{"role":"user","content":[{"type":"tool_result"
 transcript "$T" "$R" "$BG_USE" "$BG_RES" "$MV_USE" "$MV_RES"
 payload "$WORK/p.json" "$T" "$R" "Waiting for the background tests."
 run "$WORK/p.json"
-if is_block && printf '%s' "$OUT" | jq -r .reason | grep -q 'bggiat0by' && printf '%s' "$OUT" | jq -r .reason | grep -q 'bypt694in'; then
+if is_block && grep -q 'bggiat0by' < <(jq -r .reason <<<"$OUT") && grep -q 'bypt694in' < <(jq -r .reason <<<"$OUT"); then
   ok "A3: clean and pushed but two background jobs still open (run_in_background, moved past its timeout) ⇒ blocked, both ids named"
 else no "A3: open background jobs ⇒ rc $RC out $OUT"; fi
 
@@ -118,14 +118,14 @@ MON_RES='{"type":"user","message":{"role":"user","content":[{"type":"tool_result
 transcript "$T" "$R" "$MON_USE" "$MON_RES"
 payload "$WORK/p.json" "$T" "$R" "Monitoring."
 run "$WORK/p.json"
-is_block && printf '%s' "$OUT" | jq -r .reason | grep -q 'mon42ab' && ok "A4: an open Monitor job ⇒ blocked" || no "A4: open Monitor ⇒ $OUT"
+is_block && grep -q 'mon42ab' < <(jq -r .reason <<<"$OUT") && ok "A4: an open Monitor job ⇒ blocked" || no "A4: open Monitor ⇒ $OUT"
 
 # a checkout path holding a space (`Application Support`) is read whole, not cut at the space
 repo "sp ace"; T="$WORK/sp.jsonl"; transcript "$T" "$R"
 printf 'edit\n' >> "$R/doc.md"
 payload "$WORK/p.json" "$T" "$WORK" "Done."
 run "$WORK/p.json"
-is_block && printf '%s' "$OUT" | jq -r .reason | grep -qF "$R" && ok "A5: a checkout path with a space is read whole ⇒ its uncommitted edit blocks" \
+is_block && grep -qF "$R" < <(jq -r .reason <<<"$OUT") && ok "A5: a checkout path with a space is read whole ⇒ its uncommitted edit blocks" \
   || no "A5: spaced checkout path ⇒ $OUT"
 
 # a payload carrying only transcript_path (the key the hook docs guarantee) is still read
