@@ -184,8 +184,15 @@ def main():
         emit()
     if not isinstance(payload, dict):
         emit()
-    tpath = payload.get("agent_transcript_path")
-    if not isinstance(tpath, str) or not os.path.isfile(tpath):
+    # the subagent's own transcript first; the hook docs guarantee only transcript_path, so fall back to it
+    # (the same ladder as result_block_parser.PAYLOAD_TRANSCRIPT_KEYS) — the marker check still scopes it
+    tpath = None
+    for key in ("agent_transcript_path", "transcript_path"):
+        cand = payload.get(key)
+        if isinstance(cand, str) and os.path.isfile(cand):
+            tpath = cand
+            break
+    if tpath is None:
         emit()
     fields = _marker_fields(tpath)
     if fields is None:

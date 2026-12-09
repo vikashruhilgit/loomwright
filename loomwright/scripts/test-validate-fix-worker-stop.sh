@@ -128,6 +128,13 @@ run "$WORK/p.json"
 is_block && printf '%s' "$OUT" | jq -r .reason | grep -qF "$R" && ok "A5: a checkout path with a space is read whole ⇒ its uncommitted edit blocks" \
   || no "A5: spaced checkout path ⇒ $OUT"
 
+# a payload carrying only transcript_path (the key the hook docs guarantee) is still read
+repo a6; T="$WORK/a6.jsonl"; transcript "$T" "$R"
+printf 'edit\n' >> "$R/doc.md"
+jq -cn --arg t "$T" --arg c "$R" '{agent_type: "general-purpose", transcript_path: $t, cwd: $c}' > "$WORK/p.json"
+run "$WORK/p.json"
+is_block && ok "A6: only transcript_path in the payload ⇒ still read, the uncommitted edit blocks" || no "A6: transcript_path fallback ⇒ $OUT"
+
 echo "B: the same worker after its push passes"
 repo b1; T="$WORK/b1.jsonl"; transcript "$T" "$R"
 printf 'two\n' >> "$R/doc.md"; git -C "$R" commit -q -am two; git -C "$R" push -q origin HEAD:feature/x

@@ -1576,6 +1576,16 @@ drv "$DRIVER" --result "$FW_STOP"
 [ "$(k_field decision)" = ESCALATED ] && [ "$(k_field message)" = fix_worker_unreported_push ] \
   && ok "F: worker_stopped but the PR head moved ⇒ ESCALATED fix_worker_unreported_push, no retry" \
   || no "F: moved head ⇒ $(jq -c '{do, what, decision, message}' <<<"$OUT" 2>/dev/null) $ERR"
+# the PR head UNREADABLE while a worker_stopped report is taken: fail CLOSED, ESCALATED pr_unreadable (the read is
+# retried first, as every PR read is), never a retry spawn
+setup_case "$FIX/converged-ready"
+drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
+printf '1\t*\tpr view * --json headRefOid\t\n' | cat - "$C/gh.table" > "$C/gh.table.new" && mv "$C/gh.table.new" "$C/gh.table"
+drv "$DRIVER" --result "$FW_STOP"
+[ "$(k_field decision)" = ESCALATED ] && [ "$(k_field message)" = pr_unreadable ] \
+  && grep -q 'stopped without a push report and gh pr view could not read the PR head' "$C/comments.log" \
+  && ok "F: worker_stopped with the PR head unreadable ⇒ ESCALATED pr_unreadable, no retry spawn" \
+  || no "F: unreadable head ⇒ $(jq -c '{do, what, decision, message}' <<<"$OUT" 2>/dev/null) $ERR"
 # a REPORTED failure is terminal: push_failed ⇒ ESCALATED with no second fix spawn, and re-sending it changes nothing
 setup_case "$FIX/converged-ready"
 drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
