@@ -206,7 +206,7 @@ rh_flag_names() { "$JQ" -cn --arg l "$1" '$l | split(",")' 2>/dev/null | rh_name
 # arguments
 # ------------------------------------------------------------------------------------------------
 PR=""; START=""; RESULT=""; have_result=0; ROOT="."; run_flags=0; DIFF_ROUND=""; DIFF_OK=""
-F_MAXR=5; F_PROBES=5; F_FIXFLOOR=""; F_SEV=HIGH; F_REQ=""; F_CWT=1200; F_PAT='*review*,claude*'
+F_MAXR=5; F_PROBES=5; F_FIXFLOOR=""; F_SEV=HIGH; F_REQ=""; F_CWT=1800; F_PAT='*review*,claude*'
 F_NOPM=0; F_PMT=""; F_CHEAP=0; F_CLAIM_HOLDER=""; F_CLAIM_OUTER=0
 while [ "$#" -gt 0 ]; do
   case "$1" in

@@ -2055,7 +2055,7 @@ RH-373	agents/review-pr.md	End every run by emitting the `REVIEW_HEAL_RESULT` bl
 RH-375	skills/review-heal/SKILL.md	**The loop is executed by `scripts/review-heal-next-step.sh` (automate-speed/12), not re-derived from this section.**
 RH-376	skills/review-heal/SKILL.md	**Which step executes what.**
 RH-377	commands/review-pr.md	**The driver runs the drain.**
-RH-378	skills/review-heal/SKILL.md	**Default 1200 s — measured, not guessed.**
+RH-378	skills/review-heal/SKILL.md	**Default 1800 s — measured, not guessed.**
 RH-379	skills/review-heal/SKILL.md	### Earned Fallback Review — `no_review_lens_posted` (AC3, PINNED)
 RH-379	skills/review-heal/SKILL.md	Moved to `skills/review-heal/fallback-review.md` — read it only when the driver prints a `spawn` with `what: "fallback review"`
 RH-380	skills/review-heal/SKILL.md	### Escalation cause (automate-followups/31)
