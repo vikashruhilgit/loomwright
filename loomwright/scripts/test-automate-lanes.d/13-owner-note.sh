@@ -1,6 +1,6 @@
+declare -F tal_pgrep >/dev/null && [ -n "${T:-}" ] && [ -d "$T" ] || { echo "${BASH_SOURCE[0]##*/}: run via test-automate-lanes.sh, never standalone (its kills need the suite's \$T)" >&2; exit 2; }
 # test-automate-lanes.d/13-owner-note.sh — sourced by test-automate-lanes.sh (after 08-scope-regate: it reuses the
 # NF fixture — sg_wave / sg_lane / nf_base / nf_fail / nf_resume / nf_lane — and its real driver).
-{ type tal_pgrep >/dev/null 2>&1 && [ -n "${T:-}" ] && [ -d "$T" ]; } || { echo "13-owner-note.sh: run it through test-automate-lanes.sh" >&2; exit 2; }
 #
 # ON — an owner note for a parked lane (run automate-2026-12-09-005520: the owner's instruction for L1 — write the
 # marker, push, re-drain — went to the coordinator, whose `lane-launch --resume-run` "carries no free-text message",
