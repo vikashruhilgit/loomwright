@@ -224,7 +224,19 @@ R="$(join "$CCS" "$L7" "$K7" "$S7" --agent-id "$W70")"
 check "LU7b … --agent-id settles from them too" "$(st "$R")" settled
 R="$(join "$CCS" "$L7" "$K7" "$S7" --all)"
 check "LU7c … --all with no --expect-id: no_identity_rows, as before (the ids come from the session log only)" "$(st "$R")" no_identity_rows
+# write-marker on the same lane: its session_log_missing refusal yields to the lane's logs the check read
+state "$L7/.supervisor/state.md" "$S7" running "" "$W70" "$W71"
+marker "$L7" "$K7"
+check "LU7g write-marker with no session log: settles from the lane's other logs (no session_log_missing)" \
+  "$M_RC:$(printf '%s' "$M_OUT" | jq -r '.children_check // .reason')" "0:settled"
+state "$L7/.supervisor/state.md" "$S7" running "" "$W70" "$W71" a7272727272727272
+marker "$L7" "$K7"
+check "LU7h … a recorded worker with no terminal row anywhere still refuses children_unsettled" \
+  "$M_RC:$(printf '%s' "$M_OUT" | jq -r '.reason')" "1:children_unsettled"
 mv "$L7/.supervisor/lane.json" "$T/l7-lane.json"
+marker "$L7" "$K7"
+check "LU7i … not a lane, no session log: write-marker refuses session_log_missing, unchanged" \
+  "$M_RC:$(printf '%s' "$M_OUT" | jq -r '.reason')" "1:session_log_missing"
 R="$(join "$CCS" "$L7" "$K7" "$S7" --agent-id "$W70")"
 check "LU7d inverse — no session log and no lane: --agent-id unsettled, unchanged" "$(st "$R")" unsettled
 R="$(join "$CCS" "$L7" "$K7" "$S7" --all --expect-id "$W70")"
