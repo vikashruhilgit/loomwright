@@ -2424,6 +2424,90 @@ leg_fresh_checkpoint() {
   done
   return 0
 }
+# leg_fresh_died_head_adopt <driver> — run automate-2026-12-09-005520 (L1): a Supervisor phase opened its PR and died,
+# but .supervisor/state.md named no branch (the shared host-state-dir leftover of #1131), so the live lookup found
+# nothing and the no-PR phase_died line carries no `the phase left PR` annotation. --resume's RECONCILE then reads
+# the branch the checkout is on (a `feature/` branch) and adopts its ONE open PR: the owned drain, never a re-plan —
+# also after a re-pick that never got past PICK (a `picked` line after the died line, as the live lanes had). Zero
+# open PRs ⇒ no adoption, the re-pick's Launch Pad spawn as before; two ⇒ no adoption either (never a guess between
+# PRs), named on one line; the checkout on main ⇒ no lookup at all
+leg_fresh_died_head_adopt() {
+  local drv="$1" c item opr=https://github.com/vikashruhilgit/loomwright/pull/951 sha=5555555555555555555555555555555555555555
+  local died='{"status_reason":"phase_died","no_pr_why":"phase-wait: died — the session ended without writing its result sidecar","session_id":"sup-died-1"}'
+  for c in one one-repicked zero two on-main; do
+    f_died_supervisor "$drv" || { LEG_MSG="$c: no Supervisor phase spawn (exit $NC_RC) ${NC_ERR:0:160}"; return 1; }
+    item="$(np_item)"
+    # what the live lanes had: state.md rewritten by the phase, but with no `- branch:` line
+    printf -- '- session_id: sup-died-1\n' > "$CASE_ROOT/.supervisor/state.md"
+    : > "$CASE_DIR/seams.none"
+    f_seamed_call "$CASE_DIR/seams.none" "$drv" "$CASE_RF" --result "$died"
+    [ "$NC_RC" = 0 ] && grep -qE -- "^- [0-9TZ:-]+ ran /autonomous — no PR: phase_died \\(phase-wait: died — the session ended without writing its result sidecar\\)\$" "$CASE_RF" \
+      && ! grep -q 'adopted\|the phase left PR' "$CASE_RF" \
+      || { LEG_MSG="$c live: exit $NC_RC '${NC_OUT:0:200}' ${NC_ERR:0:200}"; return 1; }
+    [ "$c" = on-main ] || ( cd "$CASE_ROOT" && git symbolic-ref HEAD refs/heads/feature/died-y ) || { LEG_MSG="$c: HEAD not set"; return 1; }
+    # the live lanes' resume had already re-picked the item (a `picked` line, nothing after it) before it stopped
+    [ "$c" = one-repicked ] && printf -- '- 2026-12-09T03:13:42Z picked %s\n' "$item" >> "$CASE_RF"
+    case "$c" in
+      one|one-repicked) printf '0\tpr list --head feature/died-y --state open *\t[{"url":"%s"}]\n' "$opr" >> "$CASE_GH" ;;
+      zero) printf '0\tpr list --head feature/died-y --state open *\t[]\n' >> "$CASE_GH" ;;
+      two) printf '0\tpr list --head feature/died-y --state open *\t[{"url":"%s"},{"url":"%s/952"}]\n' "$opr" "${opr%/*}" >> "$CASE_GH" ;;
+      # a lookup on main would find this one PR and adopt it: only a feature/ branch is the phase's
+      on-main) printf '0\tpr list --head main --state open *\t[{"url":"%s"}]\n' "$opr" >> "$CASE_GH" ;;
+    esac
+    printf '0\tpr list --state open *\t[]\n' >> "$CASE_GH"
+    printf '0\tpr view %s --json state,mergedAt\t{"state":"OPEN","mergedAt":null}\n0\tpr view %s*\t{"headRefOid":"%s","state":"OPEN"}\n' "$opr" "$opr" "$sha" >> "$CASE_GH"
+    printf '0\tpr list *\t[]\n' >> "$CASE_GH"
+    f_seamed_call "$CASE_DIR/seams.none" "$drv" --resume "$CASE_ROOT/.supervisor/automate" --run "$CASE_RUN" --session-id coord-2
+    case "$c" in
+      one|one-repicked)
+        [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" drain drain && printf '%s' "$NC_OUT" | jq -e --arg p "$opr" '.invocation | startswith("/review-pr " + $p + " ")' >/dev/null 2>&1 \
+          && grep -qxF -- "- item: $item | status: running | pr: $opr | branch: feature/died-y" "$CASE_RF" \
+          && grep -qE -- "^- [0-9TZ:-]+ adopted PR $opr on feature/died-y — the phase_died line named no PR; the checkout's branch feature/died-y has exactly one open PR" "$CASE_RF" \
+          && ! grep -q 'launch-pad saved .*newer' "$CASE_RF" \
+          || { LEG_MSG="$c --resume ⇒ exit $NC_RC '${NC_OUT:0:240}' ${NC_ERR:0:200}; $(sed -n '/^## Current/,$p' "$CASE_RF" | tr '\n' '|' | head -c 900)"; return 1; } ;;
+      *)
+        [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" plan launch-pad && ! grep -q 'adopted PR' "$CASE_RF" \
+          && grep -q "^- item: $item | status: running | pr: null" "$CASE_RF" \
+          || { LEG_MSG="$c --resume ⇒ not the re-pick's Launch Pad spawn, or adopted: exit $NC_RC '${NC_OUT:0:240}' ${NC_ERR:0:200}; $(sed -n '/^## Current/,$p' "$CASE_RF" | tr '\n' '|' | head -c 900)"; return 1; }
+        if [ "$c" = two ]; then
+          grep -qE -- "^- [0-9TZ:-]+ phase_died PR not adopted — the checkout's branch feature/died-y has 2 open PRs, never a guess between them\$" "$CASE_RF" \
+            || { LEG_MSG="two: no not-adopted line; $(sed -n '/^## Progress/,$p' "$CASE_RF" | tr '\n' '|' | head -c 900)"; return 1; }
+        fi
+        ;;
+    esac
+  done
+  return 0
+}
+# leg_fresh_died_continue <driver> — run automate-2026-12-09-005520 (L3): a Supervisor phase died mid-run (the no-PR
+# phase_died line) while its brief was still in .supervisor/jobs/in-progress/ and its work uncommitted. A re-pick
+# continues that Supervisor run (`--continue task: <the saved brief's name>`), exactly as after a checkpoint — never
+# a fresh Launch Pad. The brief moved on to done/ (or never reached in-progress) ⇒ the Launch Pad spawn, unchanged
+leg_fresh_died_continue() {
+  local drv="$1" c tid=2026-12-09-selvedge-x want
+  for c in inprogress repicked done; do
+    new_scratch "$FIX/run-config-suppress-restore" || { LEG_MSG="scratch"; return 1; }
+    f_claude 1
+    { printf -- '- 2026-12-08T19:51:41Z launch-pad saved .supervisor/jobs/pending/%s.md\n' "$tid"
+      printf -- '- 2026-12-08T19:53:20Z auto_review suppressed (backup %s.config-backup.json) — running the supervisor phase (fresh session)\n' "$CASE_RUN"
+      printf -- '- 2026-12-09T03:11:45Z auto_review restored (config-restore: original absent)\n'
+      printf -- '- 2026-12-09T03:11:45Z ran /autonomous — no PR: phase_died (phase-wait: died — the session ended without writing its result sidecar (supervisor session ended on api_error connection_failed / ENOTFOUND))\n'
+      [ "$c" = repicked ] && printf -- '- 2026-12-09T03:13:42Z picked %s\n' "$(sed -n 's/^- item: \([^ ]*\) .*/\1/p' "$CASE_RF" | head -n 1)"
+      true; } >> "$CASE_RF"
+    if [ "$c" = done ]; then mkdir -p "$CASE_ROOT/.supervisor/jobs/done" && printf '# Brief\n' > "$CASE_ROOT/.supervisor/jobs/done/$tid.md"
+    else mkdir -p "$CASE_ROOT/.supervisor/jobs/in-progress" && printf '# Brief\n' > "$CASE_ROOT/.supervisor/jobs/in-progress/$tid.md"; fi
+    printf '0\tpr list --state open *\t[]\n0\tpr list *\t[]\n' >> "$CASE_GH"
+    f_call "$drv" --start pick --non-interactive --session-id coord-1
+    if [ "$c" = done ]; then
+      [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" plan launch-pad || { LEG_MSG="done ⇒ not the Launch Pad spawn: exit $NC_RC '${NC_OUT:0:240}' ${NC_ERR:0:200}"; return 1; }
+    else
+      want="/loomwright:supervisor --continue task: $tid --non-interactive"
+      [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" run supervisor && printf '%s' "$NC_OUT" | jq -e --arg i "$want" '.invocation == $i' >/dev/null 2>&1 \
+        && grep -qE -- "^- [0-9TZ:-]+ auto_review suppressed \(backup $CASE_RUN\.config-backup\.json\) — running the supervisor phase \(fresh session, --continue task: $tid — " "$CASE_RF" \
+        || { LEG_MSG="$c ⇒ not the --continue spawn: exit $NC_RC '${NC_OUT:0:240}' ${NC_ERR:0:200}"; return 1; }
+    fi
+  done
+  return 0
+}
 # np_lp <driver> <status> <summary> — a Launch Pad phase on an item whose requirement exists ends with that block
 np_lp() {
   # shellcheck disable=SC2059
