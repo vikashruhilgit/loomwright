@@ -234,15 +234,20 @@ const out = {};
   const w = await rec.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 1000, blocks }).catch(() => null);
   out.liveWaited = w !== null && w.reply !== null && w.reply.status === 200;
 }
-{ // a refusal on a redirect hop names the hop's url; redirectedFrom (first hop) or requestUrl (any hop) is the request's
+{ // a refusal on a redirect hop names the hop's url; redirectedFrom (first hop) or requestUrl (any hop) is the request's;
+  // both are reported at once at the production timeout, never only at the step's deadline
   const s = stub(); const rec = A.armActionResponses(s.page); rec.mark(0);
   const a = s.request(O + '/api/login'); s.fail(a, 1);
   const blocks = [{ url: 'http://remote:2/next', redirectedFrom: O + '/api/login', reason: S.GUARD_REASONS[1], layer: 'route' }];
-  out.refusedHop = await rec.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 100, blocks }).then(() => false, (e) => e instanceof S.GuardRefusal && e.reason === S.GUARD_REASONS[1]);
+  let t0 = Date.now();
+  out.refusedHop = await rec.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 5000, blocks }).then(() => false, (e) => e instanceof S.GuardRefusal && e.reason === S.GUARD_REASONS[1])
+    && Date.now() - t0 < 1000;
   const s2 = stub(); const rec2 = A.armActionResponses(s2.page); rec2.mark(0);
   const c = s2.request(O + '/api/login'); s2.fail(c, 1);
   const blocks2 = [{ url: 'http://remote:2/third', redirectedFrom: O + '/hop1', requestUrl: O + '/api/login', reason: S.GUARD_REASONS[1], layer: 'route' }];
-  out.refusedDeepHop = await rec2.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 100, blocks: blocks2 }).then(() => false, (e) => e instanceof S.GuardRefusal);
+  t0 = Date.now();
+  out.refusedDeepHop = await rec2.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 5000, blocks: blocks2 }).then(() => false, (e) => e instanceof S.GuardRefusal)
+    && Date.now() - t0 < 1000;
 }
 { // a response the guard's proxy answered (403 + X-Selvedge-Blocked with a guard reason) is GuardRefusal
   const s = stub(); const rec = A.armActionResponses(s.page); rec.mark(0);
