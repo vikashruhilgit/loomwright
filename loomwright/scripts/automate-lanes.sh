@@ -203,6 +203,15 @@
 #      without it — also removing it from the spawned environment — and clears the recorded fact once the
 #      gate passes. A recorded fact only ever REFUSES, so a process that forges or deletes the sidecar can
 #      at most block a resume or drop the opt-out; it can never grant it.
+#   3b. Owner note (`--resume-run … --owner-note-file <path>` only): before the lock, the note must be a lane
+#      (else no_such_lane), ride --resume-run (else needs_resume_run) and be a note — a readable file, UTF-8, not
+#      blank, <= 8 KiB (else note_invalid); under the launch lock, before the gate, no live session (else
+#      lane_running) and the run not `## Status: done` (else run_done). Each prints `lane-launch: NOTE_UNDELIVERED —
+#      <lane> — <reason> — …` first and exits 5, no process. After the gate and the own-run checks, right before the
+#      spawn, the note is written into <lane>/.supervisor/inbox/owner-notes/ and run through `meta-sync.sh scrub`
+#      (a hit or a scrub that cannot run ⇒ taken back, note_invalid, exit 5). A launch that then refuses or starts
+#      nothing takes the note back and adds `… — not_launched — …` (its own exit code kept); a started one prints
+#      `lane-launch: NOTE_QUEUED — <lane> — <id> — …`.
 #   4. Spawn: `claude -p` with the lane allowlist / disallow list below, `--plugin-dir` pinned to the
 #      coordinator's plugin root (LOOMWRIGHT_ROOT), `--append-system-prompt` = the fixed headless-lane text, env
 #      CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 with CLAUDE_PID / CLAUDECODE / LOOMWRIGHT_HOLDER_PID unset. Prompt:
