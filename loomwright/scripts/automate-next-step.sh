@@ -2318,6 +2318,8 @@ ns_push_retry() {
       drain_invocation: $i,
       then: ("run each push line as its own plain Bash call, in order, in this checkout (on " + $b + " at " + $l + "); never a force push, never a workaround if one is refused. Refused or failed ⇒ stop and --result {\"pushed\": false, \"push_failed\": \"<the refusing line, one line>\"} (the driver re-parks escalated push_failed). Pushed ⇒ run the drain_invocation inline (the drain'"'"'s next round), then --result with its DRAIN report: {\"review_heal_result\": <the verbatim terminal REVIEW_HEAL_RESULT text> (or \"review_heal_result_file\"), \"head_sha\": <the pushed head>, \"ready_sha\": <the head it ended READY on>} — or {\"no_terminal_block\": true}. The driver writes the pinned re-drain lines and runs GATE")}')"
   ns_emit spawn push-retry "$x"
+  # the persisted default for a no-result call only (as ns_drain's NEXT=drain-result): a --result is routed by
+  # the `pending_what = "push retry"` branch of the dispatch below (DRAIN report ⇒ drain-result, refusal ⇒ here)
   NEXT=push-retry-denied
 }
 # ------------------------------------------------------------------------------------------------
@@ -2374,7 +2376,7 @@ ns_settle() {
   x="$("$JQ" -cn --arg h "$h" --arg i "$inv" '{what: "settle re-drain", head_sha: $h, drain_invocation: $i,
       then: "run the drain_invocation inline (the escalated drain'"'"'s next round), then --result with its DRAIN report: {\"review_heal_result\": <the verbatim terminal REVIEW_HEAL_RESULT text> (or \"review_heal_result_file\"), \"head_sha\": <the head it started on>, \"ready_sha\": <the head it ended READY on>} — or {\"no_terminal_block\": true}. The driver writes the pinned re-drain lines and runs GATE"}')"
   ns_emit spawn settle "$x"
-  NEXT=drain-result
+  NEXT=drain-result   # as ns_drain: the --result is routed by the `pending_what = "settle re-drain"` branch below
 }
 # step: push-retry-denied — the retried push was refused again: back to the escalated push_failed park (sha = the
 # still-unpushed commit), one line naming the refusal, the watcher only when none is live, the lock released
