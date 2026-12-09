@@ -46,16 +46,25 @@
 //                 "password-echo": a page that shows a credential, which a run must redact); without
 //                 one, a 302 redirect to /login. Every request to /account is counted
 //   /control/hits?path=<path>  text: how many requests <path> has had since the server started
-//                 (only /account is counted)
+//                 (only /account and /api/login are counted)
 //   /control/expire-sessions  ends every session, so a saved cookie is no longer accepted; answers
 //                 text "ok"
 //   /api/forecast  GET: with a live API session cookie (selvedge_api, below) 200 JSON
 //                 {"days": [{"day": "mon", "high": 21}, …]}; without one 401 JSON {"error": "unauthorized"}
 //   /api/login    POST JSON {email, password}, both non-empty strings: 200 JSON {"user": {"email"},
 //                 "echo": <the password>} (a reply that holds a credential, which a run must redact)
-//                 and the cookie selvedge_api=<API_COOKIE_PREFIX><random> (path /, HttpOnly); else 400
-//                 JSON {"error": "email and password are required"}. Every POST is counted
-//                 (/control/hits?path=/api/login)
+//                 and the cookie selvedge_api=<API_COOKIE_PREFIX><random> (path /, HttpOnly,
+//                 SameSite=Lax); the password WRONG_PASSWORD answers 401 JSON {"error": "wrong
+//                 password"} and sets no cookie; else 400 JSON {"error": "email and password are
+//                 required"}. Every request to /api/login is counted, whatever its method
+//                 (/control/hits?path=/api/login): a run that sends one of its own shows
+//   /sign-in-api  an "Email" and a "Password" field and four buttons, each fetching from the page
+//                 (what a wait_response step catches): "Submit" POSTs {email, password} as JSON to
+//                 /api/login, reads the reply and shows "status <code>" (data-testid "result");
+//                 "Try twice" POSTs WRONG_PASSWORD, then (after its answer) the field's password, then
+//                 shows "2 attempts done"; "Check" GETs /api/ok (text, not JSON) and shows "checked";
+//                 "Ping" GETs /api/ok and shows "pinged <code>" WITHOUT reading the reply's body (the
+//                 browser then never finishes that body: a body a run cannot read)
 //   /api/big      GET: text/plain of BIG_REPLY_CHARS characters (past the runner's 64 KiB reply cap)
 //   /api/ok       GET: text/plain "ok\n" (a body with a trailing newline)
 //   anything else 404 text
@@ -227,7 +236,46 @@ function cookieValue(header, name) {
 // The value prefix of every /api/login session cookie: a test checks no output holds it.
 export const API_COOKIE_PREFIX = 'apisess-7f3c9d-';
 export const API_COOKIE = 'selvedge_api';
+export const WRONG_PASSWORD = 'wrong-password';
 export const BIG_REPLY_CHARS = 70000;
+
+const SIGN_IN_API = page(
+  'Sign in (API)',
+  `<main><h1>Sign in</h1>
+<label>Email <input type="email" id="email"></label>
+<label>Password <input type="password" id="password"></label>
+<button type="button" id="submit">Submit</button>
+<button type="button" id="twice">Try twice</button>
+<button type="button" id="check">Check</button>
+<button type="button" id="ping">Ping</button>
+<p data-testid="result" id="result">idle</p></main>
+<script>
+const result = document.getElementById('result');
+const post = (password) => fetch('/api/login', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ email: document.getElementById('email').value, password }),
+});
+document.getElementById('submit').addEventListener('click', async () => {
+  const r = await post(document.getElementById('password').value);
+  await r.text();
+  result.textContent = 'status ' + r.status;
+});
+document.getElementById('twice').addEventListener('click', async () => {
+  await (await post('${WRONG_PASSWORD}')).text();
+  await (await post(document.getElementById('password').value)).text();
+  result.textContent = '2 attempts done';
+});
+document.getElementById('ping').addEventListener('click', async () => {
+  const r = await fetch('/api/ok');
+  result.textContent = 'pinged ' + r.status;
+});
+document.getElementById('check').addEventListener('click', async () => {
+  await (await fetch('/api/ok')).text();
+  result.textContent = 'checked';
+});
+</script>`,
+);
 
 const SILENT = page(
   'Account',
@@ -262,8 +310,8 @@ export async function startAppServer({ port: listenPort = 0 } = {}) {
       res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
       res.end(JSON.stringify(body));
     };
+    if (url.pathname === '/api/login') hits.set('/api/login', (hits.get('/api/login') || 0) + 1);
     if (url.pathname === '/api/login' && req.method === 'POST') {
-      hits.set('/api/login', (hits.get('/api/login') || 0) + 1);
       const chunks = [];
       req.on('data', (c) => chunks.push(c));
       req.on('end', () => {
@@ -278,9 +326,13 @@ export async function startAppServer({ port: listenPort = 0 } = {}) {
           json(400, { error: 'email and password are required' });
           return;
         }
+        if (body.password === WRONG_PASSWORD) {
+          json(401, { error: 'wrong password' });
+          return;
+        }
         const id = `${API_COOKIE_PREFIX}${randomBytes(8).toString('hex')}`;
         apiSessions.add(id);
-        json(200, { user: { email: body.email }, echo: body.password }, { 'set-cookie': `${API_COOKIE}=${id}; Path=/; HttpOnly` });
+        json(200, { user: { email: body.email }, echo: body.password }, { 'set-cookie': `${API_COOKIE}=${id}; Path=/; HttpOnly; SameSite=Lax` });
       });
       return;
     }
@@ -324,6 +376,9 @@ export async function startAppServer({ port: listenPort = 0 } = {}) {
         return;
       case '/login':
         send(200, LOGIN);
+        return;
+      case '/sign-in-api':
+        send(200, SIGN_IN_API);
         return;
       case '/account': {
         hits.set('/account', (hits.get('/account') || 0) + 1);

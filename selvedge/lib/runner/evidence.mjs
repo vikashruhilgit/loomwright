@@ -8,7 +8,7 @@
 //   {"kind":"run_start", ts, run_id, plan_sha256, playwright_version, data_state, hooks_run,
 //    plan_time_actions, replay_of}                                       exactly one, the first line
 //   {"kind":"step", criterion, step, type, locator, outcome, value, duration_ms[, error][, stable_wait]
-//    [, request]}                                                        one per executed step
+//    [, request][, response]}                                            one per executed step
 //   {"kind":"criterion_end", criterion, outcome, reason, failed_step, screenshot}
 //                                                                        at most one per criterion
 //   {"kind":"run_end", ts, duration_ms}                                  at most one, the last line
@@ -21,6 +21,11 @@
 // (null when no reply came). The body itself (json or a raw body) and the request headers are never
 // written, as given or resolved. Its reply is evidence only through the reads after it
 // (response_status / response_text / response_json… / response_header:…).
+// A `wait_response` step line carries `response`: {method, url, path, status, matched, body} — the
+// plan's method and url pattern (its query left out), the caught response's path (never its query),
+// its HTTP status, how many responses matched by the end of the step, and what its body is (json,
+// not_json, empty or truncated: action-responses.mjs BODY_CLASSES). When nothing matched in time,
+// path, status and body are null and matched is 0. No body, header value or query value is written.
 // A `cookie:<name>` read's value is the cookie's fingerprint (steps.mjs cookieFingerprint), never
 // the cookie's value.
 //
@@ -43,6 +48,7 @@ import path from 'node:path';
 import { EnvError, REASONS } from '../env-config.mjs';
 import { STEP_TYPES } from '../plan-steps.mjs';
 import { redactValues } from '../snapshot.mjs';
+import { BODY_CLASSES } from './action-responses.mjs';
 
 export const EVIDENCE_FILE = 'evidence.jsonl';
 
@@ -63,7 +69,7 @@ export const EVIDENCE_FIELDS = Object.freeze({
   }),
   [EVIDENCE_KINDS.step]: Object.freeze({
     required: Object.freeze(['criterion', 'step', 'type', 'locator', 'outcome', 'value', 'duration_ms']),
-    optional: Object.freeze(['error', 'stable_wait', 'request']),
+    optional: Object.freeze(['error', 'stable_wait', 'request', 'response']),
   }),
   [EVIDENCE_KINDS.criterion_end]: Object.freeze({
     required: Object.freeze(['criterion', 'outcome', 'reason', 'failed_step', 'screenshot']),
@@ -132,6 +138,11 @@ const FIELD_CHECKS = Object.freeze({
     request: (v) => isPlainObject(v) && Object.keys(v).sort().join() === 'json_keys,method,status,url'
       && isNonEmpty(v.method) && isNonEmpty(v.url) && (v.status === null || isWhole(v.status))
       && (v.json_keys === null || (Array.isArray(v.json_keys) && v.json_keys.every(isString))),
+    response: (v) => isPlainObject(v) && Object.keys(v).sort().join() === 'body,matched,method,path,status,url'
+      && isNonEmpty(v.method) && isNonEmpty(v.url) && isWhole(v.matched)
+      && (v.status === null || isWhole(v.status)) && (v.path === null || isNonEmpty(v.path))
+      && (v.body === null || BODY_CLASSES.includes(v.body))
+      && (v.status === null) === (v.body === null) && (v.status === null) === (v.path === null),
   },
   [EVIDENCE_KINDS.criterion_end]: {
     criterion: isNonEmpty,
@@ -167,6 +178,7 @@ export function evidenceLineProblem(line) {
     const expectOutcome = line.outcome === STEP_OUTCOMES.matched || line.outcome === STEP_OUTCOMES.mismatched;
     if (isExpect !== expectOutcome) return `step: outcome ${line.outcome} does not fit a ${line.type} step`;
     if ((line.type === 'request') !== ('request' in line)) return `step: a request field fits a request step only, and a request step needs one`;
+    if ((line.type === 'wait_response') !== ('response' in line)) return `step: a response field fits a wait_response step only, and a wait_response step needs one`;
   }
   if (line.kind === EVIDENCE_KINDS.criterion_end) {
     const completed = line.outcome === CRITERION_OUTCOMES.completed;
@@ -247,14 +259,39 @@ export function requestRecord(step, status = null) {
   };
 }
 
-// stepLine({ criterion, index, step, outcome, value, durationMs, error, stableWait, status }) → a
-// step line.
+// The URL as written, without its query and fragment (a wait_response's url pattern).
+function withoutQuery(url) {
+  const s = String(url);
+  const cut = s.search(/[?#]/);
+  return cut < 0 ? s : s.slice(0, cut);
+}
+
+// responseRecord(step, caught) → a wait_response step line's `response` field (the header). caught
+// is action-responses.mjs wait()'s result ({ reply, matched, path }), or null (nothing caught).
+export function responseRecord(step, caught = null) {
+  const reply = caught && caught.reply ? caught.reply : null;
+  // path, status and body are all set or all null (the reader's pairing), never a mix
+  const whole = reply !== null && Number.isInteger(reply.status) && BODY_CLASSES.includes(reply.body)
+    && typeof caught.path === 'string' && caught.path !== '';
+  return {
+    method: String(step.method),
+    url: withoutQuery(step.url),
+    path: whole ? caught.path : null,
+    status: whole ? reply.status : null,
+    matched: caught && Number.isInteger(caught.matched) && caught.matched >= 0 ? caught.matched : 0,
+    body: whole ? reply.body : null,
+  };
+}
+
+// stepLine({ criterion, index, step, outcome, value, durationMs, error, stableWait, status, caught })
+// → a step line.
 //   step   the plan step AS GIVEN (never the resolved copy): its type, locator and, for fill /
 //          select, its value ({{NAME}} kept); a request's method, url and json keys (requestRecord)
 //   value  the value a read step read (ignored for every other type)
 //   status a request step's reply status (null: no reply)
+//   caught a wait_response step's wait() result (responseRecord; null: nothing caught)
 // error and stableWait are written only when given.
-export function stepLine({ criterion, index, step, outcome, value = null, durationMs, error, stableWait, status = null }) {
+export function stepLine({ criterion, index, step, outcome, value = null, durationMs, error, stableWait, status = null, caught = null }) {
   let written = null;
   if (step.type === 'read') written = value;
   else if (step.type === 'fill' || step.type === 'select') written = step.value;
@@ -271,6 +308,7 @@ export function stepLine({ criterion, index, step, outcome, value = null, durati
   if (error !== undefined) line.error = error;
   if (stableWait !== undefined) line.stable_wait = stableWait;
   if (step.type === 'request') line.request = requestRecord(step, status);
+  if (step.type === 'wait_response') line.response = responseRecord(step, caught);
   return line;
 }
 

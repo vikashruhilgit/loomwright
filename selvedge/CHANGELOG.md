@@ -8,6 +8,48 @@ Loomwright's version only).
 Format: each release is a heading `## <X.Y.Z> — <YYYY-MM-DD>`; the first such heading is the
 current release, and `selvedge/tests/run.sh` checks it equals `plugin.json`'s `version`.
 
+## 0.13.0 — 2026-12-09
+
+Selvedge reads the HTTP response a click or a form submit caused, not only the reply to a request
+the plan sends itself.
+
+- **New step `wait_response`** (`method`, `url`; a `*` in the path matches within one segment, the
+  query is ignored). It sends nothing: it catches the first matching response whose request the
+  page started after the criterion's last action before it, and that response becomes the
+  criterion's last reply, so every `response_*` read (the 64 KiB cut and the redaction included)
+  applies to it unchanged. The page's `request`/`response` events are watched from before the
+  first step (`lib/runner/action-responses.mjs`), so a response that lands before the step starts
+  is still caught. Nothing matching in time leaves no reply: a response read after it is
+  NOT_VERIFIABLE `no_value_read`, never PASS and never a failed step. A caught reply's headers
+  never hold `Set-Cookie`, `Cookie` or `Authorization`, as an in-page `fetch` reply's never do.
+- **New read `response_set_cookie:<name>`**: whether the caught response set that cookie, as `set`
+  plus the `HttpOnly`, `Secure` and `SameSite=…` flags present, or `not set`; never the value. A
+  comment never publishes it as a read value.
+- **Lint.** A `wait_response` with no action before it in the criterion is the new plan problem
+  `response_without_action`; a response read may follow a `request` or a `wait_response`
+  (`response_without_request` otherwise). Its origin must be in `origins` and allowed by
+  `selvedge.json` (`origin_not_allowed`), and it is never a snapshot prefix step
+  (`prefix_step_not_allowed`).
+- **Evidence.** A `wait_response` step line carries `response` — `{method, url, path, status,
+  matched, body}`, `body` one of `json`, `not_json`, `empty`, `truncated` — and never a body, a
+  header value or a query value.
+- **`selvedge snapshot`** lists, under `requests`, one `{step, method, path, status}` per request
+  each prefix action set off (no body, header or query), so the planner names a response it saw.
+  The planner prompt tells it to use `wait_response` plus a response read for a status, reply or
+  cookie a page action causes before `side_effect_not_observable`; the verifier agent names the
+  `requests` list.
+- **Owner decision, 2026-12-09.** The requirement
+  (`2026-11-23-100810-selvedge-reads-the-response-an-action-caused`) predates 0.11.0's `request`
+  step; the owner chose to build it anyway, reusing the `response_*` reads and the evidence and
+  redaction rules, and restated its Validation 2 so it cannot pass before this change: a tuning
+  run with false-PASS 0, `side_effect_not_observable` no higher than the latest committed tuning
+  report's, and at least one criterion planned with a `wait_response`. Its non-goals 1 ("no API
+  step") and 2 ("no headers other than Set-Cookie flags, no whole bodies") are superseded by the
+  same decision.
+- The 0.13.0 tuning run stopped on an environment failure (`target_unavailable`: `psql` not on
+  `PATH` at the first sports-management target) before it scored anything, so it wrote no report
+  and Validation 2 is not yet met: [`docs/evidence/action-caused-response-read.md`](docs/evidence/action-caused-response-read.md).
+
 ## 0.12.1 — 2026-11-25
 
 - **`response_json_each` never reads a missing field as `null`.** When any element lacks the item,

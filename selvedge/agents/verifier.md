@@ -50,7 +50,9 @@ command printed, never through a shell variable from an earlier call.
    stdout. That path is `<run-dir>` from here on; it holds `criteria.json`.
 3. `selvedge snapshot <url> --run-dir <run-dir>` (add `--steps /dev/stdin` with a heredoc prefix
    for a page state that needs clicks first) — look at each page a criterion needs before you name
-   its controls. Every call counts against the folder's snapshot budget. `BLOCKED
+   its controls. A prefix with an action also prints `requests`, each request it set off as
+   `{step, method, path, status}`: a `wait_response` names one of those, never a guessed path.
+   Every call counts against the folder's snapshot budget. `BLOCKED
    host_not_allowed` means the origin is not in `selvedge.json`: do not retry it; that criterion
    goes under `not_planned`. `NOT_VERIFIABLE exploration_budget` means the budget is spent.
 4. `selvedge plan --validate <run-dir>/plan.json` — after writing the plan there with

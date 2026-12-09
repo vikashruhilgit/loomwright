@@ -2,8 +2,8 @@
 # test-snapshot.sh — pins `selvedge snapshot` (selvedge/lib/snapshot.mjs) and its Playwright
 # resolution (selvedge/lib/snapshot-playwright.mjs): the pre-launch origin checks on the url and on
 # every prefix goto, the prefix lint (validateSteps, prefix mode), {{NAME}} placeholders, the
-# per-run-folder budget, the snapshots.jsonl line, the failing-step report and a fresh browser
-# context per call. Every arm turns red under its row of the brief's pin-mutation table.
+# per-run-folder budget, the snapshots.jsonl line, the failing-step report, a fresh browser
+# context per call and the `requests` list of what each prefix action set off. Every arm turns red under its row of the brief's pin-mutation table.
 #
 # Two parts:
 #   1. no-browser arms (always run): the pre-launch refusals, run with SELVEDGE_PLAYWRIGHT_MODULE
@@ -100,6 +100,7 @@ const v = () => process.env.PW_SECRET;
 const boom = (where) => new Error(`${where} failed for ${v()} (value ${JSON.stringify(v())})`);
 const locator = { fill: async () => { throw boom('locator.fill'); }, ariaSnapshot: async () => '- paragraph: stub tree' };
 const page = {
+  on: () => {},
   setDefaultTimeout: () => { if (process.env.STUB_MODE === 'timeout') throw boom('setDefaultTimeout'); },
   setDefaultNavigationTimeout: () => {},
   goto: async () => ({ status: () => 200, headers: () => ({}) }),
@@ -231,6 +232,10 @@ snap ac9-goto "$STUBENV" -- "$AURL/" --run-dir "$D" --steps "$(steps gotou '[{"t
 check "AC9 a prefix goto to the unlisted localhost:<U>: stdout BLOCKED host_not_allowed naming steps[0], exit 2, nothing launched, U records zero connections" \
   'rc === 2 && out.split("\n").includes("BLOCKED host_not_allowed") && err.includes("steps[0].url") && launches() === 0 && zero(E.ULOG) && rec.outcome === "blocked" && rec.browser_launched === false'
 check "AC9 every refused call above was counted in snapshots.jsonl (one line each)" 'recs.length === 7'
+D="$(rundir prefix-wait-response)"
+snap prefix-wait-response "$STUBENV" -- "$AURL/sign-in-api" --run-dir "$D" --steps "$(steps waitresp '[{"type":"click","locator":{"role":"button","name":"Submit"}},{"type":"wait_response","method":"POST","url":"'"$AURL"'/api/login"}]')"
+check "a wait_response step in the prefix: exit 2 plan_invalid prefix_step_not_allowed naming steps[1] (the snapshot's requests list stands in for it); nothing launched" \
+  'rc === 2 && /plan_invalid: \(prefix\): prefix_step_not_allowed: steps\[1\]: wait_response/.test(err) && launches() === 0'
 D="$(rundir prefix-file)"
 snap prefix-missing "$STUBENV" -- "$AURL/" --run-dir "$D" --steps "$TMP/no-such-prefix.json"
 check "a --steps file that cannot be read: exit 2 plan_invalid plan_schema_violation; nothing launched; still recorded" \
@@ -280,6 +285,17 @@ out="$(SNAP_MODULE="$LIB/snapshot.mjs" node "$TMP/forms.mjs" 2>&1)"
 [ "$out" = all ] \
   && ok "redactValues finds a value in each form Playwright prints it: YAML-escaped text, JSON-quoted name in a single-quoted key, whitespace-normalized, JSON-quoted in an error" \
   || ko "redactValues forms: $out"
+
+# A requests-list path: a value a page put in a URL path, as the URL parser keeps it (`@` raw, a
+# space as %20), which neither the raw nor the encodeURIComponent form matches.
+out="$(SNAP_MODULE="$LIB/snapshot.mjs" node --input-type=module -e "
+import { pathToFileURL } from 'node:url';
+const S = await import(pathToFileURL(process.env.SNAP_MODULE).href);
+const v = 'a@b c';
+console.log(S.redactValues(new URL('http://localhost/u/' + v + '/x').pathname, [{ name: 'PW', value: v }]));" 2>&1)"
+[ "$out" = '/u/{{PW}}/x' ] \
+  && ok "redactValues finds a value in the form a URL path keeps it (a requests path: @ raw, space as %20)" \
+  || ko "redactValues path form: $out"
 
 echo "-- a resolved value never reaches the JSON error or stderr (stub Playwright that throws it)"
 TENV="SELVEDGE_PLAYWRIGHT_MODULE=$THROW/index.mjs"
@@ -457,6 +473,28 @@ check "goto, wait_for, fill, press (with and without a locator), select and chec
   'rc === 0 && (() => { const j = json(); return j.steps_run === 7 && j.failed_step === null && j.aria_snapshot.includes("Hello, carol") && j.aria_snapshot.includes("size L, gift wrap yes, last key Escape"); })()'
 check "plan_time_actions counts the five action steps (fill, press, select, check, press) and never goto or wait_for" \
   'rec.plan_time_actions === 5 && rec.outcome === "ok"'
+
+echo "-- AC5 the requests each prefix action set off: {step, method, path, status}, no body, header or query"
+D="$(rundir ac5)"
+AC5_QUERY='queryval-Kx52'; AC5_BODY='bodyfield-Zq81'; AC5_EMAIL='ac5-probe@example.test'
+export AC5_QUERY AC5_BODY AC5_EMAIL
+# fill, fill, click Submit (step 2: the page POSTs {email, password} as JSON to /api/login), then a
+# goto carrying a query value: goto is not an action, so its request is listed under step 2 too.
+snap ac5 "$PWENV" -- "$AURL/sign-in-api" --run-dir "$D" --steps "$(steps ac5 '[{"type":"fill","locator":{"label":"Email"},"value":"'"$AC5_EMAIL"'"},{"type":"fill","locator":{"label":"Password"},"value":"'"$AC5_BODY"'"},{"type":"click","locator":{"role":"button","name":"Submit"}},{"type":"wait_for","locator":{"text":"status 200"},"state":"visible"},{"type":"goto","url":"'"$AURL"'/cookie?probe='"$AC5_QUERY"'"}]')"
+check "AC5 a prefix with actions: exit 0 and stdout carries requests, each exactly {step, method, path, status}" \
+  'const j = json(); rc === 0 && Array.isArray(j.requests) && j.requests.length > 0 && j.requests.every((r) => Object.keys(r).join() === "step,method,path,status")'
+check "AC5 the Submit click (step 2) set off POST /api/login, answered 200" \
+  'json().requests.some((r) => r.step === 2 && r.method === "POST" && r.path === "/api/login" && r.status === 200)'
+check "AC5 the goto after it is listed under the last action before it (step 2), its path without the query" \
+  'json().requests.some((r) => r.step === 2 && r.method === "GET" && r.path === "/cookie" && r.status === 200)'
+check "AC5 the <url> load before the first action is not listed, and no step names a non-action" \
+  'json().requests.every((r) => r.path !== "/sign-in-api" && [0, 1, 2].includes(r.step))'
+check "AC5 neither the query value nor a body field (the submitted password and email) is anywhere on stdout" \
+  '!out.includes(E.AC5_QUERY) && !out.includes(E.AC5_BODY) && !out.includes(E.AC5_EMAIL) && !out.includes("probe=")'
+D="$(rundir ac5-noaction)"
+snap ac5-noaction "$PWENV" -- "$AURL/" --run-dir "$D" --steps "$(steps ac5noaction '[{"type":"goto","url":"'"$AURL"'/cookie?probe='"$AC5_QUERY"'"}]')"
+check "AC5 control: a prefix with no action (a goto only) prints no requests key" \
+  'rc === 0 && Object.keys(json()).join() === "schema_version,url,steps_run,failed_step,error,aria_snapshot"'
 
 echo "-- the url itself does not load"
 C="$(node -e 'const s = require("net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); })')"
