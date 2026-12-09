@@ -8,6 +8,8 @@
 #
 # Usage: automate-merge-watch.sh <runfile> <item> <pr_url>
 #        automate-merge-watch.sh --stop <runfile> <pr_url>   (closeout step 7c; see --stop below)
+#        automate-merge-watch.sh --stale-check <pid> <pr_url> (read-only: `stale <old> <new>` | `current` |
+#                                                              `unknown — <reason>`; the driver's resume check)
 #
 # Pure bash, no Claude session, no tokens. The launcher detaches it:
 #   env -u CLAUDE_PID -u CLAUDECODE nohup bash automate-merge-watch.sh \
@@ -78,7 +80,14 @@
 # not `*.md`). A live marker pid is trusted only after `ps -ww -p <pid> -o
 # command=` shows an automate-merge-watch.sh process carrying the marker's
 # pr_url (a recycled pid is never signalled — it is reclaimed as stale):
-#   - same pr_url ⇒ `merge-watch: already running pid=<p>`, exit 0;
+#   - same pr_url ⇒ `merge-watch: already running pid=<p>`, exit 0 — UNLESS the live
+#     watcher runs an OLDER install's script (the `<X.Y.Z>/scripts/` directory of its
+#     command-line path, strictly older than this script's; both must be known):
+#     after a plugin upgrade it is stopped through its own `--stop` (or the same TERM
+#     when its script file is gone), and once it is verified gone this watcher claims
+#     the marker, with one `upgraded watcher pid=<p> (<old>) to <new>` ## Progress
+#     line. If it does not stop it keeps watching and this launch exits — one watcher
+#     per PR, never two, never none;
 #   - a DIFFERENT pr_url (the run parked a later item) ⇒ the old watcher is
 #     replaced: TERM (its trap removes its marker; sleeps are interruptible
 #     `sleep & wait`), KILL only if it is still alive after 60s (e.g. mid-
@@ -161,6 +170,40 @@ is_ancestor() {
   return 1
 }
 
+# ---- install versions (run automate-2026-12-09-005520) ----------------------
+# After 18.11.9 was installed, pid 20774 still ran …/loomwright/18.11.7/scripts/automate-merge-watch.sh and
+# pid 62478 …/18.11.8/…: a same-PR launch only said `already running`, so a resume under the new install never
+# replaced them and the old scripts kept running. The install version is the `<X.Y.Z>` directory right above
+# `scripts/` in the script's path (the plugin cache layout); a path without one (a dev checkout) has none.
+mw_ver_of() { printf '%s\n' "$1" | sed -n 's|.*/\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)/scripts/automate-merge-watch\.sh$|\1|p'; }
+mw_self_ver() { mw_ver_of "$HERE/automate-merge-watch.sh"; }
+# mw_ver_lt <a> <b> — 0 when version a is strictly older than b (numeric X.Y.Z)
+mw_ver_lt() {
+  [ "$1" != "$2" ] || return 1
+  [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | head -n 1)" = "$1" ]
+}
+# mw_script_of <pid> — the automate-merge-watch.sh path in <pid>'s command line (one token), else empty
+mw_script_of() {
+  ps -ww -p "$1" -o command= 2>/dev/null | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /automate-merge-watch\.sh$/) { print $i; exit } }'
+}
+# mw_stale <pid> <pr_url> — prints `stale <old> <new>` and returns 0 ONLY when <pid> is our watcher of <pr_url>
+# (is_our_watcher) AND both its script's install version and this script's are known AND its is strictly older;
+# else prints `current` / `unknown — <reason>` and returns 1 (never replace on a guess: an unknown keeps watching)
+mw_stale() {
+  local sp ov nv
+  is_our_watcher "$1" "$2" || { echo "unknown — pid $1 is not a verified watcher of $2"; return 1; }
+  sp="$(mw_script_of "$1")"; ov="$(mw_ver_of "$sp")"; nv="$(mw_self_ver)"
+  [ -n "$ov" ] || { echo "unknown — no install version in ${sp:-its command line}"; return 1; }
+  [ -n "$nv" ] || { echo "unknown — no install version in $HERE"; return 1; }
+  if mw_ver_lt "$ov" "$nv"; then echo "stale $ov $nv"; return 0; fi
+  echo "current"; return 1
+}
+# ---- --stale-check <pid> <pr_url> (the driver's resume check; read-only) ----
+if [ "${1:-}" = --stale-check ]; then
+  case "${2:-}" in ''|*[!0-9]*) echo "unknown — usage: automate-merge-watch.sh --stale-check <pid> <pr_url>"; exit 0 ;; esac
+  mw_stale "$2" "${3:-}"; exit 0
+fi
+
 # ---- --stop <runfile> <pr_url> (closeout, from every path) ------------------
 # Stops THIS run's live watcher of <pr_url> once its PR has been closed out, so a
 # close-out the watcher did not run itself (`/automate --resume`'s RECONCILE,
@@ -240,7 +283,7 @@ notify_as() {
 notify() { notify_as automate_merge_watch "$1"; }
 
 # ---- single instance (per run: one marker, one watched PR) -----------------
-replaced=""
+replaced=""; upgraded=""
 if [ -f "$MARKER" ]; then
   opid="$(marker_field pid)"; opr="$(marker_field pr_url)"
   case "$opid" in ''|*[!0-9]*) opid="" ;; esac
@@ -249,7 +292,23 @@ if [ -f "$MARKER" ]; then
     if [ "$v" -eq 2 ]; then
       echo "merge-watch: already running pid=$opid (cannot verify it: ps unavailable)"; exit 0
     elif [ "$v" -eq 0 ] && [ "$opr" = "$pr_url" ]; then
-      echo "merge-watch: already running pid=$opid"; exit 0
+      # Same PR. An OLDER install's watcher is replaced (an upgrade); anything else keeps it.
+      st="$(mw_stale "$opid" "$pr_url")" || { echo "merge-watch: already running pid=$opid"; exit 0; }
+      ov="$(printf '%s' "$st" | cut -d' ' -f2)"; nv="$(printf '%s' "$st" | cut -d' ' -f3)"
+      # Stopped ONLY through its own sanctioned path: the old install's `--stop <runfile> <pr_url>` (TERM, its
+      # EXIT trap removes its marker), or — its script file already gone — the same TERM that --stop sends.
+      osp="$(mw_script_of "$opid")"
+      if [ -f "$osp" ] && [ -r "$osp" ]; then
+        bash "$osp" --stop "$rf_abs" "$pr_url" </dev/null >/dev/null 2>&1
+      else
+        kill -TERM "$opid" 2>/dev/null
+      fi
+      i=0; while kill -0 "$opid" 2>/dev/null && is_our_watcher "$opid" "$opr" && [ "$i" -lt 75 ]; do sleep 0.2; i=$((i + 1)); done
+      if kill -0 "$opid" 2>/dev/null && is_our_watcher "$opid" "$opr"; then
+        # it still watches the PR: keep it (never zero watchers, never two)
+        echo "merge-watch: already running pid=$opid (an older install, $ov; it did not stop — still watching)"; exit 0
+      fi
+      upgraded="$opid ($ov) to $nv"
     elif [ "$v" -eq 0 ]; then
       # Our watcher, but for ANOTHER PR of this run: the run has moved on, so
       # replace it (TERM — its trap removes its marker; KILL only if it has not
@@ -289,6 +348,10 @@ bash "$HERE/proc-registry.sh" register --pid "$$" --kind merge-watch --purpose "
 # a replacing launch never waits out a 60s/900s foreground `sleep`.
 nap() { sleep "$1" & SLEEP_PID=$!; wait "$SLEEP_PID" 2>/dev/null; SLEEP_PID=""; return 0; }
 
+if [ -n "$upgraded" ]; then
+  progress "upgraded watcher pid=$upgraded for $pr_url (the old install's script stopped; this install watches it now)"
+  echo "merge-watch: upgraded pid=$upgraded watching $pr_url"
+fi
 if [ -n "$replaced" ]; then
   progress "replaced watcher pid=$replaced for $opr (now watching $pr_url); $opr is no longer watched — run /automate --resume after it merges"
   echo "merge-watch: replaced pid=$replaced watching $opr"

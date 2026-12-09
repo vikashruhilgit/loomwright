@@ -28,6 +28,9 @@ LEG_MSG=""
 if leg_watch_note "$DRIVER"; then ok "P9: a live merge watcher of the in-flight open PR ⇒ ONE merge-watch noted line at the open-PR park (not repeated); a dead one ⇒ none"
 else no "P9: $LEG_MSG"; fi
 LEG_MSG=""
+if leg_watch_upgrade "$DRIVER"; then ok "P9u: a resume under a newer install ⇒ the live older-install watcher gets ONE upgrade line + ONE launch of this install's watcher (no 'noted' line); a current-install watcher keeps the note, no launch"
+else no "P9u: $LEG_MSG"; fi
+LEG_MSG=""
 if leg_stops "$DRIVER"; then ok "P10: run_done (--start pick on a done run) / pick_already_started (a pending /autonomous spawn) / run_not_incomplete (--resume --run naming no run) ⇒ exit 2, the exact refusal line, nothing printed, .supervisor/ byte-unchanged, no run lock"
 else no "P10: $LEG_MSG"; fi
 LEG_MSG=""

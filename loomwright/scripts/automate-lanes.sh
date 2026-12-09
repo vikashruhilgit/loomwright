@@ -85,6 +85,8 @@
 #        current directory), newest first: running / paused only, every one with --all
 #   lane-feed <lane_dir|L<n>> [--follow]                 readable narration of the lane's stream log
 #   lane-readiness <lane_dir|L<n>>                       write <run_id>.merge-readiness.md (advisory, never merges)
+#   validation-runnable <runfile> <item> <n>   READ-ONLY: can running-system step <n> run on the branch before
+#                     merge? `yes — V<n> <title>: <command>` / `no — …` from the step's own text (readiness.sh)
 #   validation-gate <runfile> <item> <pr_url> [--waive <n> --words <text>]   READY-park gate (lane AND
 #        sequential; PR-body evidence, else a declared `Verdict: PASS for <item-stem> Validation <n>` line in a
 #        docs/evidence/*.md file the PR changes — unlabelled only in a file it ADDED, another item's line
@@ -433,6 +435,7 @@ lanes_main() {
     lane-feed) lanes_feed "$@" ;;
     lane-readiness) lanes_readiness "$@" ;;
     validation-gate) lanes_validation_gate "$@" ;;
+    validation-runnable) lanes_validation_runnable "$@" ;;
     lane-park-notify) lanes_park_notify "$@" ;;
     lane-wait) lanes_wait "$@" ;;
     fleet-closeout) lanes_fleet_closeout "$@" ;;

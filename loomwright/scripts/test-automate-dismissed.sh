@@ -58,6 +58,14 @@
 #       dismissed-drafts' TSV rows / summary line, dismissed-decide's output and
 #       the drafts byte-identical; a stub dispatcher proves both call sites run it;
 #       mutation control: the call's `>&2` dropped ⇒ decide's stdout changes.
+#   A14. dismissed-recheck on a real two-branch history: `fixed` only when the reason is
+#       already-addressed and a cited path:line the PR's own commit wrote resolves at the head;
+#       each `keep` branch (reason, no evidence, bad / unknown head, no merge base, a cited
+#       commit missing or outside the head's history, a missing path beside a PR line, an
+#       ambiguous basename, past EOF, no path:line, a base-era line, unreadable draft, no
+#       checkout, unknown argument); read-only. A14d: dismissed-decide --fixed refusals write
+#       nothing; a valid one deletes the draft, its ledger row ends `fixed`, its Progress line
+#       names the head and the evidence.
 #   B. (Part B) SKILL-text legs — the prose the inline loop executes: the decision
 #       subsection exists; at an `escalated` park (and under --non-interactive-fallback)
 #       it precedes the park write + the watcher arm, while a sequential interactive
@@ -1451,6 +1459,88 @@ case "$SUB3" in *'[ "$1" = fixnow ] && tag=" (fix-now re-drain)"'*'owned drain s
 grep -qF 'owned drain started (fix-now re-drain) — ' "$RUN_ALL" && grep -qF 'fix-now re-drain <READY\|ESCALATED> (' "$RUN_ALL" && ok "C8 automate-run.md mirrors both pinned lines beside owned_drain_started" || no "C8 automate-run.md mirror missing"
 grep -qF '| `dismissed-cost` |' "$SK" && ok "C8 §1.5 helper table has a dismissed-cost row" || no "C8 §1.5 row missing"
 grep -qF '(each fix-now option shows its derived wall-clock cost)' "$REPO/loomwright/commands/automate.md" && ok "C8 commands/automate.md bullet mirrors the cost" || no "C8 automate.md mirror missing"
+
+# =============================================================================
+echo "== A14. dismissed-recheck: fixed only on PR-written cited lines; every other branch keeps (asks) =="
+# A real two-branch history: main holds src/a.py + two same-named lib/x.py / other/x.py; the PR (head)
+# rewrites src/a.py line 3; an unmerged side branch holds a commit outside the head's history.
+RR="$TOP/rr"; mkdir -p "$RR/src" "$RR/lib" "$RR/other"
+rg() { "$REAL_GIT" -C "$RR" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+rg init -q -b main
+for i in 1 2 3 4 5; do echo "line $i"; done > "$RR/src/a.py"; echo x > "$RR/lib/x.py"; echo x > "$RR/other/x.py"
+rg add -A && rg commit -qm base
+rg checkout -qb side && echo side > "$RR/side.txt" && rg add -A && rg commit -qm side; SIDE="$(rg rev-parse HEAD)"
+rg checkout -q main && rg checkout -qb pr
+sed 's/^line 3$/line 3 fixed/' "$RR/src/a.py" > "$RR/a.tmp" && mv "$RR/a.tmp" "$RR/src/a.py" && rg commit -qam fix
+HEADSHA="$(rg rev-parse HEAD)"; H7="${HEADSHA:0:7}"; BASESHA="$(rg rev-parse main)"
+DR="$RR/.supervisor/requirements/proposed"; mkdir -p "$DR"
+# rd <reason|-> <evidence|-> — write the draft ("-" omits that line); rc <head> [args…] — run the recheck
+rd() { { echo "# Dismissed finding"; [ "$1" = - ] || echo "- **Reason dismissed:** $1"; [ "$2" = - ] || echo "- **Evidence:** $2"; } > "$DR/d.md"; }
+rc() { bash "$H" dismissed-recheck "$DR/d.md" "$@" 2>&1; }
+k() { # <label> <expected output prefix> <actual>
+  case "$3" in "$2"*) ok "$1" ;; *) no "$1: got [$3]" ;; esac; }
+rd already-addressed "the guard is at src/a.py:3"
+k "R1 a cited line the PR wrote ⇒ fixed, naming the line and its commit" "dismissed-recheck: fixed — src/a.py:3 written by $H7 in this PR" "$(rc "$HEADSHA" --base main)"
+rd "Already addressed" "see a.py:3 (commit $H7)"
+k "R2 a bare basename naming one file + a cited head commit + the reason's spacing/case normalised ⇒ fixed" "dismissed-recheck: fixed — src/a.py:3 written by $H7" "$(rc "$HEADSHA" --base main)"
+rd pre_existing "src/a.py:3"
+k "R3 a reason other than already-addressed ⇒ keep" "dismissed-recheck: keep — reason 'pre-existing' is not already-addressed" "$(rc "$HEADSHA" --base main)"
+rd already-addressed -
+k "R4 no Evidence line ⇒ keep" "dismissed-recheck: keep — no evidence line" "$(rc "$HEADSHA" --base main)"
+rd already-addressed "src/a.py:3"
+k "R5 a head that is not a sha ⇒ keep" "dismissed-recheck: keep — head 'HEAD' is not a sha" "$(rc HEAD --base main)"
+k "R6 a head not in the checkout ⇒ keep" "dismissed-recheck: keep — head deadbeef1 is not in this checkout" "$(rc deadbeef1 --base main)"
+k "R7 no merge base with the base ref ⇒ keep" "dismissed-recheck: keep — no merge base of $HEADSHA and nosuchbranch" "$(rc "$HEADSHA" --base nosuchbranch)"
+rd already-addressed "fixed in 1234567abc at src/a.py:3"
+k "R8 a cited commit not in the checkout ⇒ keep" "dismissed-recheck: keep — cites 1234567abc, not a commit in this checkout" "$(rc "$HEADSHA" --base main)"
+rd already-addressed "fixed in ${SIDE:0:9} at src/a.py:3"
+k "R9 a cited commit outside the head's history ⇒ keep, even with a PR-written cited line" "dismissed-recheck: keep — cites ${SIDE:0:9}, not in the head's history" "$(rc "$HEADSHA" --base main)"
+rd already-addressed "src/a.py:3 and src/nope.py:1"
+k "R10 any cited path missing at the head ⇒ keep, even beside a PR-written line" "dismissed-recheck: keep — src/nope.py does not exist at ${HEADSHA:0:7}" "$(rc "$HEADSHA" --base main)"
+rd already-addressed "x.py:1"
+k "R11 a bare basename naming two files ⇒ keep" "dismissed-recheck: keep — x.py does not name exactly one file at ${HEADSHA:0:7}" "$(rc "$HEADSHA" --base main)"
+rd already-addressed "src/a.py:99"
+k "R12 a line past the end of the file ⇒ keep" "dismissed-recheck: keep — src/a.py:99 is past the end of the file" "$(rc "$HEADSHA" --base main)"
+rd already-addressed "fixed earlier in this PR"
+k "R13 no cited path:line ⇒ keep" "dismissed-recheck: keep — the evidence cites no path:line" "$(rc "$HEADSHA" --base main)"
+rd already-addressed "src/a.py:1"
+k "R14 a cited line the base already had (not this PR's) ⇒ keep" "dismissed-recheck: keep — no cited line (src/a.py:1) was written by this PR" "$(rc "$HEADSHA" --base main)"
+k "R15 a draft that does not exist ⇒ keep" "dismissed-recheck: keep — draft unreadable" "$(bash "$H" dismissed-recheck "$DR/none.md" "$HEADSHA" --base main 2>&1)"
+mkdir -p "$TOP/nogit"; printf -- '- **Reason dismissed:** already-addressed\n- **Evidence:** src/a.py:3\n' > "$TOP/nogit/d.md"
+k "R16 a draft outside any git checkout ⇒ keep" "dismissed-recheck: keep — no git checkout" "$(bash "$H" dismissed-recheck "$TOP/nogit/d.md" "$HEADSHA" 2>&1)"
+k "R17 an unknown argument ⇒ keep" "dismissed-recheck: keep — unknown argument '--bogus'" "$(rc "$HEADSHA" --bogus)"
+# read-only: the checkout, its HEAD and the draft are untouched by every call above
+[ -z "$(rg status --porcelain --untracked-files=no)" ] && [ "$(rg rev-parse HEAD)" = "$HEADSHA" ] && [ "$(rg rev-parse --abbrev-ref HEAD)" = pr ] \
+  && ok "R18 read-only: no tracked change, HEAD and branch unchanged" || no "R18 the recheck changed the checkout"
+
+echo "== A14d. dismissed-decide --fixed: drop only, with a sha and a one-line evidence; the ledger row says fixed =="
+fx 14
+mkdir -p "$PROP"; FX="$PROP/$NS--x--dismissed-0123abcd.md"
+mkfx() { printf '# Dismissed finding\n- **Decision:** undecided\n> quoted finding\n' > "$FX"; }
+LF="$AD/$RUN_ID.dismissed-decisions"
+EVL="src/a.py:3 written by $H7 in this PR"
+mkfx; p0="$(progress_n)"
+o1="$(bash "$H" dismissed-decide "$RF" "$FX" drop --fixed HEAD "$EVL")"
+o2="$(bash "$H" dismissed-decide "$RF" "$FX" follow-up --fixed "$HEADSHA" "$EVL")"
+o3="$(bash "$H" dismissed-decide "$RF" "$FX" drop --fixed "$HEADSHA")"
+o4="$(bash "$H" dismissed-decide "$RF" "$FX" drop --fixed "$HEADSHA" "line one
+line two")"
+o5="$(bash "$H" dismissed-decide "$RF" "$FX" drop --fixed "$HEADSHA" "$EVL" extra)"
+o6="$(bash "$H" dismissed-decide "$RF" "$FX" drop --bogus)"
+k "D1 --fixed with a head that is not a sha ⇒ refused" "dismissed-decide: refused — --fixed needs <head_sha> <evidence>" "$o1"
+k "D2 --fixed with follow-up ⇒ refused" "dismissed-decide: refused — --fixed records only drop, with its evidence" "$o2"
+k "D3 --fixed with no evidence ⇒ refused" "dismissed-decide: refused — --fixed records only drop, with its evidence" "$o3"
+k "D4 --fixed evidence holding a newline ⇒ refused" "dismissed-decide: refused — --fixed evidence holds a newline" "$o4"
+k "D5 an argument after --fixed's two ⇒ refused" "dismissed-decide: refused — unknown argument 'extra'" "$o5"
+k "D6 an unknown flag ⇒ refused naming --auto and --fixed" "dismissed-decide: refused — unknown argument '--bogus' (only --auto, --fixed)" "$o6"
+[ -f "$FX" ] && [ ! -e "$LF" ] && [ "$(progress_n)" = "$p0" ] \
+  && ok "D7 every refusal writes nothing (draft kept, no ledger, no Progress line)" || no "D7 refusal side effects"
+o7="$(bash "$H" dismissed-decide "$RF" "$FX" drop --fixed "$HEADSHA" "$EVL")"
+[ "$o7" = "dismissed-decide: drop $(basename "$FX")" ] && [ ! -e "$FX" ] && ok "D8 a valid --fixed drop deletes the draft" || no "D8 valid drop: [$o7] $(ls "$PROP")"
+awk -F'\t' -v n="$(basename "$FX")" '$1 == n && $2 == "drop" && NF == 4 && $4 == "fixed" { f = 1 } END { exit !f }' "$LF" \
+  && ok "D9 its ledger row is drop with a 4th column fixed" || no "D9 ledger: $(tr '\t\n' ' |' < "$LF")"
+grep -qE "^- [0-9T:Z-]+ dismissed: drop $(basename "$FX") — already fixed at $H7 \(no question\): $EVL\$" "$RF" \
+  && ok "D10 its Progress line names the head and the evidence" || no "D10 Progress: $(grep 'dismissed: drop' "$RF")"
 
 echo
 echo "test-automate-dismissed: $pass passed, $fail failed"
