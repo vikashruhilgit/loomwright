@@ -272,6 +272,13 @@ check "r1c one Progress line" '[ "$(prog | grep -c "auto-resume: wave_closed")" 
 out="$(STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/59)"
 check "r1d a third resumer while that coordinator lives is held" '[ "$(ncalls launcher)" = 1 ] && printf "%s" "$out" | grep -q "held — claimed by pid"'
 
+fixture r1e
+out="$(STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/61)"; sleep 0.3
+out="$(STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/61)"
+check "r1e a launcher that returned at once still holds the claim for the grace window" '[ "$(ncalls launcher)" = 1 ] && printf "%s" "$out" | grep -q "held — claimed by pid"'
+sed -i.bak "s/^grace_until${TAB}.*/grace_until${TAB}1/" "$P/.supervisor/automate/$RUN.auto-resume.claim"; rm -f "$P/.supervisor/automate/$RUN.auto-resume.claim.bak"
+out="$(STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/61)"; sleep 0.3
+check "r1f past the grace window (and the launcher gone) the claim is reclaimed" '[ "$(ncalls launcher)" = 2 ]'
 echo "(r2) a dead holder's claim is reclaimed"
 fixture r2
 printf 'pid\t999999\npid_start\tx\ntrigger\twave_closed\nsince\t2026-01-01T00:00:00Z\n' > "$P/.supervisor/automate/$RUN.auto-resume.claim"

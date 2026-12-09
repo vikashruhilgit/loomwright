@@ -46,7 +46,8 @@
 # TWO RESUMERS NEVER BOTH DRIVE A RUN. `fire` first creates `<run_id>.auto-resume.claim` with O_EXCL
 # (`set -C`); a second resumer finds it and prints `auto-resume: held — claimed by pid <p> …`. The claim names
 # its holder (pid + start time): the firing process while it decides and acts; after a coordinator spawn, the
-# spawned session — the claim lives as long as that session does. A claim whose holder is gone (or a recycled
+# spawned session — the claim lives as long as that session does, and at least LOOMWRIGHT_AUTO_RESUME_CLAIM_GRACE
+# seconds (default 300: a host launcher returns before its coordinator takes the run lock). A claim whose holder is gone (or a recycled
 # pid) is reclaimed under a second O_EXCL guard file, so two reclaimers never both win. A lane action releases
 # the claim when done: the lane's own launch lock and liveness check refuse a second launch. A coordinator
 # resume also needs `run-lock.sh probe` clear, so it never starts beside a live coordinator.
@@ -98,7 +99,7 @@ _ar_ver_lt() {
 _ar_is_ver() { printf '%s' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; }
 
 # ---- run file readers ---------------------------------------------------------------------------
-_ar_is_run_file() { LC_ALL=C grep -q '^# Automate Run:' "$1" 2>/dev/null; }
+_ar_is_run_file() { env LC_ALL=C grep -q '^# Automate Run:' "$1" 2>/dev/null; }
 _ar_status() { awk '/^## Status:/ { sub(/^## Status:[[:space:]]*/, ""); sub(/[[:space:]].*$/, ""); print; exit }' "$1" 2>/dev/null; }
 # _ar_rc_get <rf> <key> — the value of `- <key>: <v>` inside ## Run Config (up to ` | ` or a trailing ` — …`)
 _ar_rc_get() {
@@ -245,7 +246,10 @@ _ar_claim_file() { printf '%s' "$AR_DIR/$AR_RUN.auto-resume.claim"; }
 _ar_claim_field() { awk -F'\t' -v k="$1" '$1 == k { print $2; exit }' "$(_ar_claim_file)" 2>/dev/null; }
 # _ar_claim_live — 0 when the claim's holder runs (same pid, same start time)
 _ar_claim_live() {
-  local p s; p="$(_ar_claim_field pid)"; s="$(_ar_claim_field pid_start)"
+  local p s g; p="$(_ar_claim_field pid)"; s="$(_ar_claim_field pid_start)"; g="$(_ar_claim_field grace_until)"
+  # a handed-over claim stays live for the grace window even when the launcher already exited: a host launcher
+  # returns at once, and the started coordinator takes the run lock only a little later
+  case "$g" in ''|*[!0-9]*) ;; *) [ "$(now_s)" -lt "$g" ] && return 0 ;; esac
   case "$p" in ''|*[!0-9]*) return 1 ;; esac
   kill -0 "$p" 2>/dev/null || return 1
   [ -z "$s" ] || [ "$(_ar_pid_start "$p")" = "$s" ]
@@ -269,10 +273,11 @@ _ar_claim() {
   rm -f "$g"; echo "auto-resume: held — claim taken by another resumer"; return 1
 }
 _ar_claim_release() { [ "$(_ar_claim_field pid)" = "$$" ] && rm -f "$(_ar_claim_file)"; return 0; }
-_ar_claim_handover() {   # <pid> — the claim now names the spawned coordinator
+CLAIM_GRACE="${LOOMWRIGHT_AUTO_RESUME_CLAIM_GRACE:-300}"; case "$CLAIM_GRACE" in ''|*[!0-9]*) CLAIM_GRACE=300 ;; esac
+_ar_claim_handover() {   # <pid> — the claim now names the spawned coordinator (+ the grace window)
   local cf tmp; cf="$(_ar_claim_file)"; tmp="$cf.tmp.$$"
-  printf 'pid\t%s\npid_start\t%s\ntrigger\t%s\nsince\t%s\n' "$1" "$(_ar_pid_start "$1")" "$(_ar_claim_field trigger)" "$(now_utc)" > "$tmp" \
-    && mv -f "$tmp" "$cf"
+  printf 'pid\t%s\npid_start\t%s\ntrigger\t%s\nsince\t%s\ngrace_until\t%s\n' "$1" "$(_ar_pid_start "$1")" \
+    "$(_ar_claim_field trigger)" "$(now_utc)" "$(( $(now_s) + CLAIM_GRACE ))" > "$tmp" && mv -f "$tmp" "$cf"
 }
 
 # ---- actions ------------------------------------------------------------------------------------
