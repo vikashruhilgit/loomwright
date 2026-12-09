@@ -19,8 +19,10 @@
 //                     answer in time, even when a later-started match did (a later response read
 //                     then reads no value); matched counts the matching responses at the end of the wait;
 //                     path is the caught URL's path (never its query). A response the guard's proxy
-//                     answered (403 + its X-Selvedge-Blocked header), or a matching request the
-//                     route layer refused, throws GuardRefusal: it is not the app's reply.
+//                     answered (403 + its X-Selvedge-Blocked header) throws GuardRefusal: it is not
+//                     the app's reply. So does a matching request the route layer refused (on its
+//                     own URL or on a redirect hop it set off), once no matching request that did not
+//                     fail is left to wait on: at once, never only at the deadline.
 //   requests()        [{ step, method, path, status }] for every request a marked step set off, in
 //                     start order (status null until its response came). No body, header or query.
 //
@@ -210,12 +212,24 @@ export function armActionResponses(page, { watch = [], bodyWaitMs = DEFAULT_BODY
 
   // The one candidate rule: the earliest-started matching request that has not failed. A failed
   // request (network error, or one the route layer refused) never answers, so it is not a candidate
-  // and the next one by start order is; a refusal is reported below only when nothing is read.
+  // and the next one by start order is; a refusal is reported only when nothing is read: as soon as
+  // no candidate is left (a refused request never answers, so waiting out the deadline adds nothing),
+  // and at the deadline when the candidate left did not answer in time.
   // Nothing else is ever read: when that candidate has not answered by the deadline, a later-started
   // match that did answer is NOT read in its place (it is not the response the action caused first).
   const wait = async ({ method, url, after = -1, timeoutMs = 0, blocks = null }) => {
     const matches = (e) => e.step >= after && e.method === method && urlPatternMatches(url, e.url);
     const answered = () => entries.filter((e) => matches(e) && e.response).length;
+    // A matching request the route layer refused (the guard's, not the app's, answer) → GuardRefusal.
+    // The block names the request's own URL, or — a refused redirect hop — the hop it was redirected
+    // from (redirectedFrom) and the URL the page requested (requestUrl, the same on every hop).
+    const refusal = () => {
+      if (!Array.isArray(blocks)) return null;
+      const refused = entries.filter((e) => matches(e) && e.failed)
+        .map((e) => blocks.find((b) => b && GUARD_REASONS.includes(b.reason)
+          && (b.url === e.url || b.redirectedFrom === e.url || b.requestUrl === e.url))).find(Boolean);
+      return refused ? new GuardRefusal(refused.reason, `${method} ${pathOf(refused.url) || '/'}: the guard refused it (${refused.reason}, ${refused.layer} layer)`) : null;
+    };
     const deadline = Date.now() + Math.max(0, timeoutMs);
     let chosen = null;
     for (;;) {
@@ -224,14 +238,17 @@ export function armActionResponses(page, { watch = [], bodyWaitMs = DEFAULT_BODY
         chosen = first;
         break;
       }
+      if (first === null) {
+        // no candidate left to wait on: a refusal is the answer now, not at the deadline
+        const refused = refusal();
+        if (refused) throw refused;
+      }
       if (Date.now() >= deadline) break; // the first candidate (if any) did not answer in time
       await sleep(POLL_MS);
     }
     if (chosen === null) {
-      // a matching request the route layer refused: the guard's, not the app's, answer
-      const refused = Array.isArray(blocks) ? entries.filter((e) => matches(e) && e.failed)
-        .map((e) => blocks.find((b) => b && b.url === e.url && GUARD_REASONS.includes(b.reason))).find(Boolean) : null;
-      if (refused) throw new GuardRefusal(refused.reason, `${method} ${pathOf(refused.url) || '/'}: the guard refused it (${refused.reason}, ${refused.layer} layer)`);
+      const refused = refusal();
+      if (refused) throw refused;
       return { reply: null, matched: answered(), path: null };
     }
     if (!chosen.caught) chosen.caught = captureReply(chosen.response, bodyWaitMs);

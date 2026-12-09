@@ -218,9 +218,41 @@ const out = {};
   const blocks = [{ url: O + '/api/login', reason: S.GUARD_REASONS[0], layer: 'route' }];
   out.refused = await rec.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 100, blocks }).then(() => false, (e) => e instanceof S.GuardRefusal);
 }
+{ // a refused match with no other candidate is reported at once, never only at the step's deadline
+  const s = stub(); const rec = A.armActionResponses(s.page); rec.mark(0);
+  const a = s.request(O + '/api/login'); s.fail(a, 1);
+  const blocks = [{ url: O + '/api/login', reason: S.GUARD_REASONS[0], layer: 'route' }];
+  const t0 = Date.now();
+  const thrown = await rec.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 5000, blocks }).then(() => false, (e) => e instanceof S.GuardRefusal);
+  out.refusedFast = thrown && Date.now() - t0 < 1000;
+}
+{ // ... but while a later match that did not fail is still pending, it is waited on and read
+  const s = stub(); const rec = A.armActionResponses(s.page); rec.mark(0);
+  const a = s.request(O + '/api/login'); s.fail(a, 1);
+  const b = s.request(O + '/api/login'); s.answer(b, 200, 150);
+  const blocks = [{ url: O + '/api/login', reason: S.GUARD_REASONS[0], layer: 'route' }];
+  const w = await rec.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 1000, blocks }).catch(() => null);
+  out.liveWaited = w !== null && w.reply !== null && w.reply.status === 200;
+}
+{ // a refusal on a redirect hop names the hop's url; redirectedFrom (first hop) or requestUrl (any hop) is the request's
+  const s = stub(); const rec = A.armActionResponses(s.page); rec.mark(0);
+  const a = s.request(O + '/api/login'); s.fail(a, 1);
+  const blocks = [{ url: 'http://remote:2/next', redirectedFrom: O + '/api/login', reason: S.GUARD_REASONS[1], layer: 'route' }];
+  out.refusedHop = await rec.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 100, blocks }).then(() => false, (e) => e instanceof S.GuardRefusal && e.reason === S.GUARD_REASONS[1]);
+  const s2 = stub(); const rec2 = A.armActionResponses(s2.page); rec2.mark(0);
+  const c = s2.request(O + '/api/login'); s2.fail(c, 1);
+  const blocks2 = [{ url: 'http://remote:2/third', redirectedFrom: O + '/hop1', requestUrl: O + '/api/login', reason: S.GUARD_REASONS[1], layer: 'route' }];
+  out.refusedDeepHop = await rec2.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 100, blocks: blocks2 }).then(() => false, (e) => e instanceof S.GuardRefusal);
+}
+{ // a response the guard's proxy answered (403 + X-Selvedge-Blocked with a guard reason) is GuardRefusal
+  const s = stub(); const rec = A.armActionResponses(s.page); rec.mark(0);
+  const a = s.request(O + '/api/login');
+  setTimeout(() => s.page.emit('response', { request: () => a, status: () => 403, allHeaders: async () => ({ 'X-Selvedge-Blocked': S.GUARD_REASONS[0] }), headers: () => ({}), headerValues: async () => [], text: async () => '' }), 5);
+  out.proxyRefused = await rec.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 1000 }).then(() => false, (e) => e instanceof S.GuardRefusal && e.reason === S.GUARD_REASONS[0]);
+}
 const bad = Object.entries(out).filter(([, v]) => v !== true).map(([k]) => k);
 process.stdout.write(bad.length ? 'bad ' + bad.join(',') : 'yes');" 2>&1)"
-[ "$pick" = "yes" ] && ok "wait_response recorder: the first non-failed match by request start order is read or nothing is (a later match that answered is never read in place of a first one still pending at the timeout; matched still counts it), an early response is caught, a failed first match is skipped, no match reads null with matched 0, a refused match is GuardRefusal" || ko "wait_response recorder selection: $pick"
+[ "$pick" = "yes" ] && ok "wait_response recorder: the first non-failed match by request start order is read or nothing is (a later match that answered is never read in place of a first one still pending at the timeout; matched still counts it), an early response is caught, a failed first match is skipped, no match reads null with matched 0, a refused match is GuardRefusal (at once when no live match is left, while a live later match is still waited on and read; a refusal on a redirect hop by redirectedFrom or requestUrl; a proxy 403 with X-Selvedge-Blocked)" || ko "wait_response recorder selection: $pick"
 [ "$wr" = "yes" ] && ok "wait_response helpers: Set-Cookie summarised as set + HttpOnly/Secure/SameSite (last header wins, never the value), * within one path segment, query ignored, body json/not_json/empty/truncated; a missed wait_response reads null, no reply source throws, response_set_cookie reads not set / null for a request reply" || ko "wait_response helpers: $wr"
 ev="$(node --input-type=module -e "
 import { pathToFileURL } from 'node:url';
