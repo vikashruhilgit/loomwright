@@ -25,6 +25,7 @@
 #
 # ok()/bad() counters, "RESULT: N passed, M failed" tail, exit 1 on any failure; fixtures in mktemp -d; no network.
 # bash 3.2 / BSD userland safe.
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CCS="$HERE/check-children-settled.sh"; GUARD="$HERE/guard-finalize-publish.sh"
@@ -39,7 +40,7 @@ trap 'chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT
 export HOME="$T/home"; mkdir -p "$HOME"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 export GIT_CONFIG_NOSYSTEM=1
-unset CLAUDE_PLUGIN_ROOT CLAUDE_PROJECT_DIR LOOMWRIGHT_HOST_MODE LOOMWRIGHT_HOST_STATE_DIR LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS \
+unset CLAUDE_PROJECT_DIR LOOMWRIGHT_HOST_MODE LOOMWRIGHT_HOST_STATE_DIR LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS \
   LOOMWRIGHT_STALE_RUN_SECONDS
 
 RUN=automate-2026-12-09-005520
