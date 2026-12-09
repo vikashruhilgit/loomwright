@@ -96,7 +96,7 @@ _ar_ver_lt() {
   [ "$1" != "$2" ] || return 1
   [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | head -n 1)" = "$1" ]
 }
-_ar_is_ver() { printf '%s' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; }
+_ar_is_ver() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
 
 # ---- run file readers ---------------------------------------------------------------------------
 _ar_is_run_file() { env LC_ALL=C grep -q '^# Automate Run:' "$1" 2>/dev/null; }
@@ -455,7 +455,7 @@ ar_watch_wave() {
   marker="$AR_DIR/$AR_RUN.wave-watch"
   if [ -f "$marker" ]; then
     opid="$(awk -F'\t' '$1 == "pid" { print $2 }' "$marker")"; opr="$(awk -F'\t' '$1 == "pr_url" { print $2 }' "$marker")"
-    if [ -n "$opid" ] && kill -0 "$opid" 2>/dev/null && ps -ww -p "$opid" -o command= 2>/dev/null | grep -q 'automate-auto-resume.sh watch-wave'; then
+    if [ -n "$opid" ] && kill -0 "$opid" 2>/dev/null && grep -q 'automate-auto-resume.sh watch-wave' < <(ps -ww -p "$opid" -o command= 2>/dev/null); then
       if [ "$opr" = "$pr" ]; then echo "auto-resume: already watching $pr (pid $opid)"; return 0; fi
       kill -TERM "$opid" 2>/dev/null; sleep 0.5
     fi

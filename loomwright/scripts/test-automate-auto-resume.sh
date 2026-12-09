@@ -28,6 +28,7 @@
 set -uo pipefail
 unset LOOMWRIGHT_PHASE_DIR
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$SCRIPT_DIR/wait-lib.sh"
 AR="$SCRIPT_DIR/automate-auto-resume.sh"
 
 pass=0; fail=0
@@ -121,27 +122,27 @@ kill_claim() { local p; p="$(awk -F'\t' '$1=="pid"{print $2}' "$P/.supervisor/au
 echo "(t1) trigger wave_closed"
 fixture t1
 out="$(STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/50)"
-sleep 0.3
-check "t1a one coordinator start with the resume prompt" '[ "$(ncalls launcher)" = 1 ] && calls launcher | grep -qF "|$RUN|/loomwright:automate --resume $RUN|wave_closed"'
-check "t1b the started primary is the run's checkout" 'calls launcher | grep -q "^$(cd "$P" && pwd -P)|"'
+wait_for_cmd 5 test -s "$STUB_REC/launcher.calls"
+check "t1a one coordinator start with the resume prompt" '[ "$(ncalls launcher)" = 1 ] && grep -qF "|$RUN|/loomwright:automate --resume $RUN|wave_closed" < <(calls launcher)'
+check "t1b the started primary is the run's checkout" 'grep -q "^$(cd "$P" && pwd -P)|" < <(calls launcher)'
 check "t1c one Progress line names the trigger" '[ "$(prog | grep -c "auto-resume: wave_closed — https://github.com/o/r/pull/50 merged — resumed the coordinator")" = 1 ]'
-check "t1d fire reports it" 'printf "%s" "$out" | grep -q "auto-resume: wave_closed — resumed the coordinator"'
+check "t1d fire reports it" 'grep -q "auto-resume: wave_closed — resumed the coordinator" < <(printf "%s" "$out")'
 check "t1e the claim names the coordinator, not the resumer" '[ -f "$P/.supervisor/automate/$RUN.auto-resume.claim" ]'
 check "t1f no lane command ran" '[ "$(ncalls lanes)" = 0 ]'
 out="$(STUB_GH_STATE=OPEN bash "$AR" decide "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/50)"
-check "t1g an unmerged wave PR holds" 'printf "%s" "$out" | grep -q "^hold — .* is not merged (OPEN)"'
+check "t1g an unmerged wave PR holds" 'grep -q "^hold — .* is not merged (OPEN)" < <(printf "%s" "$out")'
 
 echo "(t2) trigger wave_closed via watch-wave"
 fixture t2
 out="$(STUB_GH_STATE=MERGED LOOMWRIGHT_AUTO_RESUME_WAVE_INTERVAL=1 bash "$AR" watch-wave "$RF" https://github.com/o/r/pull/51)"
-sleep 0.3
-check "t2a the watcher resumed the run once" '[ "$(ncalls launcher)" = 1 ] && prog | grep -q "auto-resume: wave_closed — https://github.com/o/r/pull/51 merged"'
+wait_for_cmd 5 test -s "$STUB_REC/launcher.calls"
+check "t2a the watcher resumed the run once" '[ "$(ncalls launcher)" = 1 ] && grep -q "auto-resume: wave_closed — https://github.com/o/r/pull/51 merged" < <(prog)'
 check "t2b its marker is gone after it exits" '[ ! -f "$P/.supervisor/automate/$RUN.wave-watch" ]'
 fixture t2b
 out="$(STUB_GH_STATE=CLOSED bash "$AR" watch-wave "$RF" https://github.com/o/r/pull/52)"
-check "t2c a wave PR closed unmerged resumes nothing" '[ "$(ncalls launcher)" = 0 ] && prog | grep -q "closed unmerged — the run is not resumed"'
+check "t2c a wave PR closed unmerged resumes nothing" '[ "$(ncalls launcher)" = 0 ] && grep -q "closed unmerged — the run is not resumed" < <(prog)'
 out="$(LOOMWRIGHT_AUTO_RESUME_ARM=0 bash "$AR" arm-wave-watch "$RF" https://github.com/o/r/pull/52)"
-check "t2d arm-wave-watch is disarmed by LOOMWRIGHT_AUTO_RESUME_ARM=0" 'printf "%s" "$out" | grep -q "not armed" && [ ! -f "$P/.supervisor/automate/$RUN.wave-watch" ]'
+check "t2d arm-wave-watch is disarmed by LOOMWRIGHT_AUTO_RESUME_ARM=0" 'grep -q "not armed" < <(printf "%s" "$out") && [ ! -f "$P/.supervisor/automate/$RUN.wave-watch" ]'
 check "t2e wave-build arms the wave watcher" 'grep -q "automate-auto-resume.sh\" arm-wave-watch" "$SCRIPT_DIR/automate-wave.sh"'
 
 echo "(t3) trigger wave_closed via the single-lane merge watcher"
@@ -167,7 +168,7 @@ echo '{"state":"MERGED","headRefOid":"abcdef1"}'
 EOF
 chmod +x "$BIN/gh-json"
 out="$(LOOMWRIGHT_GH_BIN="$BIN/gh-json" LOOMWRIGHT_MERGE_WATCH_INTERVAL=1 LOOMWRIGHT_AUTO_RESUME_ARM=1 bash "$ROOT/t3/mw/automate-merge-watch.sh" "$LC/.supervisor/automate/$RUN-L1.md" x.md https://github.com/o/r/pull/53 2>&1)"
-check "t3a the merge watcher closed out, then fired the PARENT run's wave_closed" 'calls auto-resume | grep -qF "fire $P/.supervisor/automate/$RUN.md --trigger wave_closed --pr https://github.com/o/r/pull/53"'
+check "t3a the merge watcher closed out, then fired the PARENT run's wave_closed" 'grep -qF "fire $P/.supervisor/automate/$RUN.md --trigger wave_closed --pr https://github.com/o/r/pull/53" < <(calls auto-resume)'
 rm -f "$STUB_REC/auto-resume.calls"
 out="$(LOOMWRIGHT_GH_BIN="$BIN/gh-json" LOOMWRIGHT_MERGE_WATCH_INTERVAL=1 LOOMWRIGHT_AUTO_RESUME_ARM=0 bash "$ROOT/t3/mw/automate-merge-watch.sh" "$LC/.supervisor/automate/$RUN-L1.md" x.md https://github.com/o/r/pull/53 2>&1)"
 check "t3b disarmed (LOOMWRIGHT_AUTO_RESUME_ARM=0) it fires nothing" '[ "$(ncalls auto-resume)" = 0 ]'
@@ -179,18 +180,18 @@ lane t4 L2 escalated escalated push_failed 18.11.10
 lane t4 L3 escalated escalated other 18.11.9
 lane t4 L4 ready_for_release ready_for_release "" 18.11.9
 out="$(bash "$AR" fire "$RF" --trigger install --installed 18.11.11)"
-check "t4a ONLY L1 is resumed: lane-launch --resume-run its own run" '[ "$(ncalls lanes)" = 1 ] && calls lanes | grep -qE "^lane-launch $ROOT/t4/lanes/L1 --owner-command auto-resume install of run $RUN \(started by the owner\) --resume-run $RUN-L1$"'
-check "t4b one Progress line names the cause, both versions and the fix" 'prog | grep -q "auto-resume: install — L1 parked escalated (push_failed) under 18.11.9; 18.11.11 handles it (fixed in 18.11.10) — resume-run"'
+check "t4a ONLY L1 is resumed: lane-launch --resume-run its own run" '[ "$(ncalls lanes)" = 1 ] && grep -qE "^lane-launch $ROOT/t4/lanes/L1 --owner-command auto-resume install of run $RUN \(started by the owner\) --resume-run $RUN-L1$" < <(calls lanes)'
+check "t4b one Progress line names the cause, both versions and the fix" 'grep -q "auto-resume: install — L1 parked escalated (push_failed) under 18.11.9; 18.11.11 handles it (fixed in 18.11.10) — resume-run" < <(prog)'
 check "t4c no coordinator start" '[ "$(ncalls launcher)" = 0 ]'
 check "t4d the claim is released after a lane action" '[ ! -f "$P/.supervisor/automate/$RUN.auto-resume.claim" ]'
 fixture t4b
 lane t4b L1 escalated escalated push_failed 18.11.9
 out="$(bash "$AR" decide "$RF" --trigger install --installed 18.11.9)"
-check "t4e an install older than the fix resumes nothing" 'printf "%s" "$out" | grep -q "^hold — nothing to resume (install)"'
+check "t4e an install older than the fix resumes nothing" 'grep -q "^hold — nothing to resume (install)" < <(printf "%s" "$out")'
 fixture t4c
 lane t4c L1 escalated escalated check_pending ""
 out="$(bash "$AR" fire "$RF" --trigger install --installed 18.11.11)"
-check "t4f unsure (park version unreadable): no resume, one notify line" '[ "$(ncalls lanes)" = 0 ] && prog | grep -q "auto-resume: held — install: L1 parked escalated (check_pending); 18.11.11 handles it from 18.11.9, but the version that parked it is unreadable — not resumed"'
+check "t4f unsure (park version unreadable): no resume, one notify line" '[ "$(ncalls lanes)" = 0 ] && grep -q "auto-resume: held — install: L1 parked escalated (check_pending); 18.11.11 handles it from 18.11.9, but the version that parked it is unreadable — not resumed" < <(prog)'
 out="$(bash "$AR" fire "$RF" --trigger install --installed 18.11.11)"
 check "t4g the notify is latched (said once)" '[ "$(prog | grep -c "version that parked it is unreadable")" = 1 ]'
 
@@ -205,19 +206,19 @@ printf '{"answers":{},"source":"human","via":"cli","at":"%s"}\n' "$(iso_ago 30)"
 lane t5 L4 stalled escalated "" 18.11.9 "{\"reason\":\"resume with lane-launch --continue\",\"last_launch_utc\":\"$(iso_ago 100)\"}"
 printf '{"answers":{},"source":"human","via":"cli","at":"%s"}\n' "$(iso_ago 1000)" > "$ROOT/t5/lanes/L4/.supervisor/inbox/answers/toolu_4.json"
 out="$(LOOMWRIGHT_AUTO_RESUME_ANSWER_WAIT=300 bash "$AR" fire "$RF" --trigger answer)"
-check "t5a a HELD answer past the bound is delivered" 'calls lanes | grep -qE "^lane-answer $ROOT/t5/lanes/L1 --deliver-pending --owner-command auto-resume answer of run $RUN"'
-check "t5b an answered lane that did not relaunch is continued" 'calls lanes | grep -qE "^lane-launch $ROOT/t5/lanes/L2 --owner-command .* --continue$"'
-check "t5c inside the bound, and a lane launched after its answer: nothing" '! calls lanes | grep -q "lanes/L3 \|lanes/L4 " && [ "$(ncalls lanes)" = 2 ]'
+check "t5a a HELD answer past the bound is delivered" 'grep -qE "^lane-answer $ROOT/t5/lanes/L1 --deliver-pending --owner-command auto-resume answer of run $RUN" < <(calls lanes)'
+check "t5b an answered lane that did not relaunch is continued" 'grep -qE "^lane-launch $ROOT/t5/lanes/L2 --owner-command .* --continue$" < <(calls lanes)'
+check "t5c inside the bound, and a lane launched after its answer: nothing" '! grep -q "lanes/L3 \|lanes/L4 " < <(calls lanes) && [ "$(ncalls lanes)" = 2 ]'
 check "t5d each resume wrote its own Progress line" '[ "$(prog | grep -c "auto-resume: answer — ")" = 2 ]'
-check "t5e the held-answer line names its lane and the wait" 'prog | grep -qE "^- .*auto-resume: answer — L1 answer held [0-9]+s without a relaunch — "'
-check "t5f the continue line names its lane and how long ago it was answered" 'prog | grep -qE "^- .*auto-resume: answer — L2 answered (99[0-9]|10[0-9][0-9])s ago and has not run since — "'
+check "t5e the held-answer line names its lane and the wait" 'grep -qE "^- .*auto-resume: answer — L1 answer held [0-9]+s without a relaunch — " < <(prog)'
+check "t5f the continue line names its lane and how long ago it was answered" 'grep -qE "^- .*auto-resume: answer — L2 answered (99[0-9]|10[0-9][0-9])s ago and has not run since — " < <(prog)'
 
 echo "(n1) never: a question to the owner is open"
 fixture n1
 lane n1 L1 escalated escalated push_failed 18.11.9
 lane n1 L2 awaiting_input null "" 18.11.11 '{"questions":[{"id":"toolu_q"}]}'
 out="$(bash "$AR" fire "$RF" --trigger install --installed 18.11.11)"
-check "n1a install holds while L2 asks" '[ "$(ncalls lanes)" = 0 ] && printf "%s" "$out" | grep -q "held — a question to the owner is open (L2 toolu_q)"'
+check "n1a install holds while L2 asks" '[ "$(ncalls lanes)" = 0 ] && grep -q "held — a question to the owner is open (L2 toolu_q)" < <(printf "%s" "$out")'
 out="$(STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/54)"
 check "n1b wave_closed holds too" '[ "$(ncalls launcher)" = 0 ]'
 
@@ -225,36 +226,36 @@ echo "(n2) never: the token ceiling was hit"
 fixture n2
 sed -i.bak 's/^- pause_reason: null$/- pause_reason: token_ceiling/' "$RF"; rm -f "$RF.bak"
 out="$(STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/55)"
-check "n2a the run's token ceiling holds" '[ "$(ncalls launcher)" = 0 ] && printf "%s" "$out" | grep -q "held — the run token ceiling was hit"'
+check "n2a the run's token ceiling holds" '[ "$(ncalls launcher)" = 0 ] && grep -q "held — the run token ceiling was hit" < <(printf "%s" "$out")'
 fixture n2b
 lane n2b L1 escalated escalated push_failed 18.11.9
 lane n2b L2 escalated token_ceiling "" 18.11.9
 out="$(bash "$AR" fire "$RF" --trigger install --installed 18.11.11)"
-check "n2b a lane's token ceiling holds" '[ "$(ncalls lanes)" = 0 ] && printf "%s" "$out" | grep -q "held — the token ceiling was hit (L2)"'
+check "n2b a lane's token ceiling holds" '[ "$(ncalls lanes)" = 0 ] && grep -q "held — the token ceiling was hit (L2)" < <(printf "%s" "$out")'
 
 echo "(n3) never: the owner stopped or paused the run"
 fixture n3
 bash "$AR" set "$RF" auto_resume off >/dev/null
 out="$(STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/56)"
-check "n3a auto_resume: off holds" '[ "$(ncalls launcher)" = 0 ] && printf "%s" "$out" | grep -q "held — the owner stopped auto-resume"'
+check "n3a auto_resume: off holds" '[ "$(ncalls launcher)" = 0 ] && grep -q "held — the owner stopped auto-resume" < <(printf "%s" "$out")'
 fixture n3b
 sed -i.bak 's/^## Status: running$/## Status: paused/' "$RF"; rm -f "$RF.bak"
 lane n3b L1 escalated escalated push_failed 18.11.9
 out="$(bash "$AR" fire "$RF" --trigger install --installed 18.11.11)"
-check "n3b a paused run holds" '[ "$(ncalls lanes)" = 0 ] && printf "%s" "$out" | grep -q "held — run status is paused"'
+check "n3b a paused run holds" '[ "$(ncalls lanes)" = 0 ] && grep -q "held — run status is paused" < <(printf "%s" "$out")'
 
 echo "(n4) never: another driver holds the run lock"
 fixture n4
 out="$(STUB_RUNLOCK='run_lock_held owner=automate-lanes:x pid=1 age=5' STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/57)"
-check "n4a a live driver holds the coordinator resume" '[ "$(ncalls launcher)" = 0 ] && printf "%s" "$out" | grep -q "held — another driver is live (run_lock_held"'
+check "n4a a live driver holds the coordinator resume" '[ "$(ncalls launcher)" = 0 ] && grep -q "held — another driver is live (run_lock_held" < <(printf "%s" "$out")'
 
 echo "(o1) opt-out: pause after each wave"
 fixture o1
 lane o1 L1 escalated escalated push_failed 18.11.9
 bash "$AR" set "$RF" pause_after_wave on >/dev/null
-check "o1a set writes the Run Config line" 'awk "/^## Run Config/{c=1;next} /^## /{c=0} c" "$RF" | grep -qx -- "- pause_after_wave: on"'
+check "o1a set writes the Run Config line" 'grep -qx -- "- pause_after_wave: on" < <(awk "/^## Run Config/{c=1;next} /^## /{c=0} c" "$RF")'
 out="$(STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/58)"
-check "o1b wave_closed holds and says why on the run file" '[ "$(ncalls launcher)" = 0 ] && prog | grep -q "auto-resume: held — wave_closed (https://github.com/o/r/pull/58): pause_after_wave is on"'
+check "o1b wave_closed holds and says why on the run file" '[ "$(ncalls launcher)" = 0 ] && grep -q "auto-resume: held — wave_closed (https://github.com/o/r/pull/58): pause_after_wave is on" < <(prog)'
 out="$(bash "$AR" fire "$RF" --trigger install --installed 18.11.11)"
 check "o1c the opt-out is per wave only: install still resumes the lane" '[ "$(ncalls lanes)" = 1 ]'
 bash "$AR" set "$RF" pause_after_wave off >/dev/null
@@ -263,7 +264,7 @@ fixture o1e
 sed -i.bak 's/^- parallel: 3$/-  parallel :  3/' "$RF" && rm -f "$RF.bak"
 printf -- '-  pause_after_wave :  on\n' > "$ROOT/o1e/pl"; awk -v l="$(cat "$ROOT/o1e/pl")" '{ print } /^-  parallel :/ { print l }' "$RF" > "$RF.t" && mv "$RF.t" "$RF"
 out="$(STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/59 2>&1)"
-check "o1e a loosely spaced Run Config is still read (parallel, pause_after_wave)" '[ "$(ncalls launcher)" = 0 ] && printf "%s" "$out" | grep -q "pause_after_wave is on"'
+check "o1e a loosely spaced Run Config is still read (parallel, pause_after_wave)" '[ "$(ncalls launcher)" = 0 ] && grep -q "pause_after_wave is on" < <(printf "%s" "$out")'
 bash "$AR" set "$RF" pause_after_wave off >/dev/null 2>&1
 check "o1f set replaces a loosely spaced line instead of adding one" '[ "$(awk "/^## Run Config/{c=1;next} /^## /{c=0} c" "$RF" | grep -c "pause_after_wave")" = 1 ] && grep -qx -- "- pause_after_wave: off" "$RF"'
 
@@ -273,26 +274,26 @@ fixture r1
 pa=$!
 ( STUB_LAUNCH_SLEEP=6 STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/59 > "$ROOT/r1/b.out" 2>&1 ) &
 pb=$!
-wait "$pa" "$pb"; sleep 0.3
+wait "$pa" "$pb"; wait_for_cmd 5 test -s "$STUB_REC/launcher.calls"
 kill_claim
 check "r1a exactly ONE coordinator start" '[ "$(ncalls launcher)" = 1 ]'
-check "r1b the other resumer was held by the claim" 'cat "$ROOT/r1/a.out" "$ROOT/r1/b.out" | grep -q "auto-resume: held — claim"'
+check "r1b the other resumer was held by the claim" 'grep -q "auto-resume: held — claim" < <(cat "$ROOT/r1/a.out" "$ROOT/r1/b.out")'
 check "r1c one Progress line" '[ "$(prog | grep -c "auto-resume: wave_closed")" = 1 ]'
 out="$(STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/59)"
-check "r1d a third resumer while that coordinator lives is held" '[ "$(ncalls launcher)" = 1 ] && printf "%s" "$out" | grep -q "held — claimed by pid"'
+check "r1d a third resumer while that coordinator lives is held" '[ "$(ncalls launcher)" = 1 ] && grep -q "held — claimed by pid" < <(printf "%s" "$out")'
 
 fixture r1e
-out="$(STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/61)"; sleep 0.3
+out="$(STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/61)"; wait_for_cmd 5 test -s "$STUB_REC/launcher.calls"
 out="$(STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/61)"
-check "r1e a launcher that returned at once still holds the claim for the grace window" '[ "$(ncalls launcher)" = 1 ] && printf "%s" "$out" | grep -q "held — claimed by pid"'
+check "r1e a launcher that returned at once still holds the claim for the grace window" '[ "$(ncalls launcher)" = 1 ] && grep -q "held — claimed by pid" < <(printf "%s" "$out")'
 sed -i.bak "s/^grace_until${TAB}.*/grace_until${TAB}1/" "$P/.supervisor/automate/$RUN.auto-resume.claim"; rm -f "$P/.supervisor/automate/$RUN.auto-resume.claim.bak"
-out="$(STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/61)"; sleep 0.3
+out="$(STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/61)"; wait_for_cmd 5 test "$(ncalls launcher)" = 2
 check "r1f past the grace window (and the launcher gone) the claim is reclaimed" '[ "$(ncalls launcher)" = 2 ]'
 echo "(r2) a dead holder's claim is reclaimed"
 fixture r2
 printf 'pid\t999999\npid_start\tx\ntrigger\twave_closed\nsince\t2026-01-01T00:00:00Z\n' > "$P/.supervisor/automate/$RUN.auto-resume.claim"
 out="$(STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/60)"
-sleep 0.3; kill_claim
+wait_for_cmd 5 test -s "$STUB_REC/launcher.calls"; kill_claim
 check "r2a reclaimed and resumed" '[ "$(ncalls launcher)" = 1 ]'
 
 echo "(s1) scan"
@@ -304,13 +305,13 @@ mkdir -p "$ROOT/s1/clone/.supervisor/automate"; cp "$RF" "$ROOT/s1/clone/.superv
 echo '{}' > "$ROOT/s1/clone/.supervisor/lane.json"
 out="$(bash "$AR" scan --root "$ROOT/s1/clone" --installed 18.11.11)"
 check "s1b scan in a lane clone does nothing" '[ "$(ncalls lanes)" = 1 ]'
-check "s1c the SessionStart hook runs scan --detach" 'jq -r ".hooks.SessionStart[]?.hooks[]?.command" "$SCRIPT_DIR/../hooks/hooks.json" | grep -q "automate-auto-resume.sh\" scan --detach"'
+check "s1c the SessionStart hook runs scan --detach" 'grep -q "automate-auto-resume.sh\" scan --detach" < <(jq -r ".hooks.SessionStart[]?.hooks[]?.command" "$SCRIPT_DIR/../hooks/hooks.json")'
 check "s1d lane-answer arms the bounded answer check" 'grep -q "automate-auto-resume.sh\" arm-answer" "$SCRIPT_DIR/automate-lanes.d/relay.sh"'
 fixture s1e
 lane s1e L1 escalated escalated push_failed 18.11.9
-LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_AUTO_RESUME_ARM=1 bash "$AR" scan --root "$P" --installed 18.11.11 --detach; sleep 1.5
+LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_AUTO_RESUME_ARM=1 bash "$AR" scan --root "$P" --installed 18.11.11 --detach   # host mode returns before anything is backgrounded
 check "s1e under host mode the SessionStart scan does nothing (the host scans)" '[ "$(ncalls lanes)" = 0 ]'
-LOOMWRIGHT_AUTO_RESUME_ARM=1 bash "$AR" scan --root "$P" --installed 18.11.11 --detach; sleep 1.5
+LOOMWRIGHT_AUTO_RESUME_ARM=1 bash "$AR" scan --root "$P" --installed 18.11.11 --detach; wait_for_cmd 10 test -s "$STUB_REC/lanes.calls"
 check "s1f without host mode the detached scan resumes the lane" '[ "$(ncalls lanes)" = 1 ]'
 
 echo "(c1) contracts"
@@ -320,7 +321,7 @@ bad=""
 while IFS="$TAB" read -r c v _; do
   case "$c" in ''|'#'*) continue ;; esac
   case "|$enum|" in *"|$c|"*) ;; *) bad="$bad $c(not a cause)" ;; esac
-  printf '%s\n%s\n' "$v" "$cur" | sort -t. -k1,1n -k2,2n -k3,3n | head -n 1 | grep -qx "$v" || bad="$bad $c($v unreleased)"
+  grep -qx "$v" < <(printf '%s\n%s\n' "$v" "$cur" | sort -t. -k1,1n -k2,2n -k3,3n | head -n 1) || bad="$bad $c($v unreleased)"
 done < "$SCRIPT_DIR/../docs/escalation-cause-fixes.tsv"
 check "c1a every cause-table row is a current-escalation cause at a released version" '[ -n "$enum" ] && [ -z "$bad" ]'
 lane_dis="$(sed -n 's/^LANE_DISALLOWED_FIXED="\(.*\)"$/\1/p' "$SCRIPT_DIR/automate-lanes.sh")"
