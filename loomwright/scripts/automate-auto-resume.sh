@@ -234,7 +234,7 @@ _ar_records() {
             { [ -z "$at" ] || [ "$v" -gt "$at" ]; } && at="$v"
           done
           [ -n "$at" ] && [ "$at" -gt "$last" ] && [ $((now - at)) -ge "$ANSWER_WAIT" ] || continue
-          printf 'lane\t%s\t%s\tcontinue\t-\t%s answered %ss ago and has not run since\n' "$lane" "$lp" $((now - at))
+          printf 'lane\t%s\t%s\tcontinue\t-\t%s answered %ss ago and has not run since\n' "$lane" "$lp" "$lane" $((now - at))
         done ;;
     *) printf 'hold\tunknown trigger %s\n' "$trig" ;;
   esac

@@ -209,6 +209,8 @@ check "t5a a HELD answer past the bound is delivered" 'calls lanes | grep -qE "^
 check "t5b an answered lane that did not relaunch is continued" 'calls lanes | grep -qE "^lane-launch $ROOT/t5/lanes/L2 --owner-command .* --continue$"'
 check "t5c inside the bound, and a lane launched after its answer: nothing" '! calls lanes | grep -q "lanes/L3 \|lanes/L4 " && [ "$(ncalls lanes)" = 2 ]'
 check "t5d each resume wrote its own Progress line" '[ "$(prog | grep -c "auto-resume: answer — ")" = 2 ]'
+check "t5e the held-answer line names its lane and the wait" 'prog | grep -qE "^- .*auto-resume: answer — L1 answer held [0-9]+s without a relaunch — "'
+check "t5f the continue line names its lane and how long ago it was answered" 'prog | grep -qE "^- .*auto-resume: answer — L2 answered (99[0-9]|10[0-9][0-9])s ago and has not run since — "'
 
 echo "(n1) never: a question to the owner is open"
 fixture n1
