@@ -19,7 +19,7 @@ PRR_ITEM=.supervisor/requirements/automate-followups/39a-sweep-and-janitor.md
 prr_setup() {
   local cause="$1" ahead="$2"
   new_scratch "$FIX/resume-glob-finalize" || { LEG_MSG="scratch"; return 1; }
-  ( cd "$CASE_ROOT" && export HOME="$CASE_HOME" && eval "export $GIT_ENV" \
+  ( cd "${CASE_ROOT:?}" || exit 1; export HOME="$CASE_HOME" && eval "export $GIT_ENV" \
       && git checkout -q -b "$PRR_BR" && printf 'a\n' > f && git add f && git commit -qm A \
       && if [ "$ahead" = 1 ]; then printf 'b\n' >> f && git commit -qam B; fi ) >/dev/null 2>&1 || { LEG_MSG="git setup"; return 1; }
   PRR_B="$(git -C "$CASE_ROOT" rev-parse HEAD)"; PRR_A="$(git -C "$CASE_ROOT" rev-parse "HEAD~$ahead")"
