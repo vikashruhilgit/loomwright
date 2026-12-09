@@ -98,6 +98,10 @@ check "HS7b … exit 1, no session started" "$HS_RC:$(( $(claude_calls) - n0 ))"
 hs_lane "$LH2" "$S" "$LH2/.supervisor"
 check "HS7c parent dir inside the lane clone: refused, no session, nothing created in the clone" \
   "$HS_RC:$(( $(claude_calls) - n0 )):$(printf '%s' "$HS_OUT" | grep -c host_state_dir_unavailable | tr -d ' '):$(find "$LH2/.supervisor" -name "lane-$PARENTH-*" | wc -l | tr -d ' ')" "1:0:1:0"
+# an env already NAMED for the lane but inside the lane clone: refused before anything is created (review of #1131)
+hs_lane "$LH2" "$S" "$LH2/.supervisor/lane-$PARENTH-L2"
+check "HS7c2 an already-named dir inside the lane clone: refused, no session, nothing created in the clone" \
+  "$HS_RC:$(( $(claude_calls) - n0 )):$(printf '%s' "$HS_OUT" | grep -c host_state_dir_unavailable | tr -d ' '):$(find "$LH2/.supervisor" -name "lane-$PARENTH-*" | wc -l | tr -d ' ')" "1:0:1:0"
 # a fresh lane whose dir is pre-planted: a symlink elsewhere, then a group-writable dir
 PARENTJ=automate-2026-12-09-010000; RFJ="$P/.supervisor/automate/$PARENTJ.md"
 printf '# Automate Run: %s\n\n## Progress\n' "$PARENTJ" > "$RFJ"
