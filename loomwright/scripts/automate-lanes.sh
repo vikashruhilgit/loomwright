@@ -24,8 +24,13 @@
 #        makes --max-tokens T a WHOLE-RUN ceiling: SPENT = every table lane's ledger TOTAL
 #        (a removed lane's from its parent `fleet closeout: <lane> tokens TOTAL=<n>` line) ⇒ refused
 #        `token_ceiling total=<SPENT> max=<T>` / `token_ceiling ledger_unreadable`, else max_tokens = T − SPENT
-#   lane-launch <lane_dir> --owner-command '<cmd the owner typed>' [--resume-run <run_id> | --continue]
+#   lane-launch <lane_dir> --owner-command '<cmd the owner typed>' [--resume-run <run_id> [--owner-note-file <path>] | --continue]
 #        [--without-gate-optout] [--no-cheap]
+#        --owner-note-file: the owner's free-text note for the lane, a FILE (UTF-8, not blank, <= 8 KiB; never stdin),
+#        queued in <lane>/.supervisor/inbox/owner-notes/ once the gate passed; the lane's driver records it verbatim
+#        and consumes it once on --resume. `NOTE_QUEUED — <lane> — <id>` on success; undeliverable ⇒ first line
+#        `lane-launch: NOTE_UNDELIVERED — <lane> — no_such_lane|lane_running|run_done|note_invalid|needs_resume_run — …`,
+#        exit 5, nothing spawned; a launch refused otherwise keeps its line and exit code + `… — not_launched — …`
 #        detached headless launch (or resume by run id — in the lane's LAST session, a fresh one only
 #        when that cannot be resumed — / fixed decision-free continue message); see "Gate opt-out carry"
 #        Host mode with LOOMWRIGHT_HOST_STATE_DIR set: the session gets its OWN <dir>/lane-<lane run id>
@@ -139,6 +144,9 @@
 #   <lane>/.supervisor/inbox/questions/superseded/<tool_use_id>.json   an abandoned question, moved there by
 #                                       relay-hook when the lane asks a newer one (+ `superseded_by`,
 #                                       `superseded_at`); kept as the record, never pending, never answerable
+#   <lane>/.supervisor/inbox/owner-notes/<id>.json          written by lane-launch --resume-run --owner-note-file
+#                                       (the owner's note, verbatim; never an owner command); the lane's driver
+#                                       moves it to consumed/ (or rejected/) once it has recorded it
 #   <lane>/.supervisor/inbox/answers/<tool_use_id>.json     written by lane-answer (`source: "human"`), or by
 #                                       relay-hook ITSELF — the lane's own hook, not the coordinator — for a
 #                                       policy answer (`source: "policy"`, `policy_sha`, `gate`, `via: "policy"`)

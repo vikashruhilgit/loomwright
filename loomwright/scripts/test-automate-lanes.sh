@@ -318,5 +318,6 @@ tal_part 09-status-json && . "$HERE/test-automate-lanes.d/09-status-json.sh"
 tal_part 10-mcp-connectors && . "$HERE/test-automate-lanes.d/10-mcp-connectors.sh"
 tal_part 11-lane-host-state && . "$HERE/test-automate-lanes.d/11-lane-host-state.sh"
 tal_part 12-lane-host-state-stable && . "$HERE/test-automate-lanes.d/12-lane-host-state-stable.sh"
+tal_part 13-owner-note && . "$HERE/test-automate-lanes.d/13-owner-note.sh"
 echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]
