@@ -55,7 +55,7 @@ ARMS="lane-create:lanes_create lane-launch:lanes_launch relay-hook:lanes_relay_h
 lane-remove:lanes_remove lane-convert-ready:lanes_convert_ready lane-info:lanes_info lane-park:lanes_park
 lane-drain-check:lanes_drain_check init-check:lanes_init_check pick-guard:lanes_pick_guard
 branch-check:lanes_branch_check lane-status:lanes_status lane-feed:lanes_feed lane-readiness:lanes_readiness
-validation-gate:lanes_validation_gate lane-park-notify:lanes_park_notify lane-wait:lanes_wait
+validation-gate:lanes_validation_gate validation-runnable:lanes_validation_runnable lane-park-notify:lanes_park_notify lane-wait:lanes_wait
 fleet-closeout:lanes_fleet_closeout wave-plan:lanes_wave_plan phase-check:lanes_phase_check
 phase-launch:lanes_phase_launch phase-wait:lanes_phase_wait phase-answer:lanes_phase_answer
 scope-outside:lanes_scope_outside lane-scope-check:lanes_scope_check lane-scope-decide:lanes_scope_decide _lane-run:lanes_run_wrapper _merge-hooks:_lanes_merge_hooks"

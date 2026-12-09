@@ -425,7 +425,7 @@ db_fixed() {
   printf '{"base_branch":"main"}\n' > "$CASE_ROOT/.supervisor/config.json"
   db_call "$drv" "$CASE_DIR/seams.none" --result "{\"drain_result\":\"READY\",\"termination_reason\":\"converged\",\"ready_sha\":\"$head\"}"
   [ "$DB_RC" = 0 ] && [ "$(db_jq -r .gate)" = AUT-DISMISS ] || { db_fail "want the AUT-DISMISS ask for the two drafts the head does not fix"; return 1; }
-  [ "$(db_jq '.questions[0].drafts | length')" = 2 ] && ! db_jq -r '.questions[0].question' | grep -q 'fail fast' \
+  [ "$(db_jq '.questions[0].drafts | length')" = 2 ] && ! grep -q 'fail fast' < <(db_jq -r '.questions[0].question') \
     || { LEG_MSG="asked about $(db_jq '.questions[0].drafts | length') draft(s): $(db_jq -r '.questions[0].question' | head -c 300)"; return 1; }
   fixed="$(awk -F'\t' '$2 == "drop" && $4 == "fixed" { print $1 }' "$(db_led)" 2>/dev/null)"
   [ "$(printf '%s\n' "$fixed" | grep -c .)" = 1 ] && [ ! -e "$(db_prop)/$fixed" ] \
