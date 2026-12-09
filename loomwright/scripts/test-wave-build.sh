@@ -213,7 +213,8 @@ check "W1q GUARD: the primary's branch, HEAD, status and index are byte-identica
 check "W1r the wave-build lock is released" "$([ -e "$P/.supervisor/automate/$A.wave-build.lock" ] && echo held || echo free)" free
 check "W1s no lane branch was touched on origin" "$(git --git-dir="$ORIGIN" rev-parse "feature/$A-1"):$(git --git-dir="$ORIGIN" rev-parse "feature/$A-2")" "$SHA11:$SHA12"
 check "W1t one line per step, in order" "$(printf '%s\n' "$out" | sed -n 's/^wave-build: \([a-z]*\) — .*/\1/p' | paste -sd ' ' -)" \
-  "overlap drift drift worktree merge merge ci release push record cleanup opened"
+  "overlap drift drift worktree merge merge ci release push record cleanup watch opened"
+has "W1t2 step 13: the wave watcher line names the PR (disarmed here by hermetic-test-env.sh)" "$out" "wave-build: watch — auto-resume: wave watch not armed (LOOMWRIGHT_AUTO_RESUME_ARM=0)"
 has "W1u the overlap check ran first: no file shared by two lanes" "$out" "wave-build: overlap — none — no file is changed by more than one lane of this wave"
 has "W1v … each lane's other drift is one line (these items declare no Touches)" "$out" "wave-build: drift — L2 changed 1 file(s) with its Touches unknown; no other lane of this wave changed them"
 hasnt "W1w … and a wave with no shared file adds no PR-body section" "$BODY" "Files changed by more than one lane"
@@ -221,7 +222,8 @@ hasnt "W1w … and a wave with no shared file adds no PR-body section" "$BODY" "
 # ---- W2: idempotent re-run (through the helpers dispatcher) -----------------------------------------
 R0="$(refs_state)"; SP="$(cksum < "$RFA")"
 ev_on; out="$(bash "$HERE/automate-helpers.sh" wave-build "$RFA" 2>&1)"; rc=$?; ev_off
-check "W2 re-run with the wave PR open ⇒ done, exit 0 (via automate-helpers.sh)" "$rc:$out" "0:wave-build: done — wave PR https://github.com/o/r/pull/901 already open"
+check "W2 re-run with the wave PR open ⇒ watch, then done, exit 0 (via automate-helpers.sh)" "$rc:$out" "0:wave-build: watch — auto-resume: wave watch not armed (LOOMWRIGHT_AUTO_RESUME_ARM=0)
+wave-build: done — wave PR https://github.com/o/r/pull/901 already open"
 # W2x: the re-run after a hand-opened wave PR is the step's completion report (lanes.md step 9) — it
 # must send `pass ok`, the event that closes the step's open telemetry threads (#630, #640, #658).
 check "W2x … and sends the step's pass ok event" "$(ev_got)" "automate-wave/wave-build/pass/ok"
