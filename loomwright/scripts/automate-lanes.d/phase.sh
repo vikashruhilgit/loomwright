@@ -140,9 +140,10 @@ _lanes_phase_spawn() {
   # every -u (none ⇒ the env is today's); the claim adapter's other settings travel by plain inheritance
   ch="$(_lanes_rc_claim_holder "$PH_AUTO/$PH_RUN.md")"
   [ -n "$ch" ] && envu+=("LOOMWRIGHT_CLAIM_HOLDER=$ch")
-  # host mode, a lane checkout: the lane's OWN host state dir (_lanes_host_state; kept as is when this launcher
-  # already runs in it), never a coordinator's; unresolvable ⇒ refused. Not a lane ⇒ the env is today's
+  # host mode, a lane checkout: the lane's OWN host state dir (_lanes_host_state: the recorded one, from any
+  # coordinator session), never a coordinator's; unresolvable ⇒ refused. Not a lane ⇒ the env is today's
   local hs; hs="$(_lanes_host_state "$PH_CO" 1)" || { echo "$PH_SUB: refused — $PH_PHASE — host_state_dir_unavailable: $hs"; return 1; }
+  _lanes_host_state_seed "$PH_CO" "$hs"   # its state.md current before the phase starts (common.sh)
   [ -n "$hs" ] && envu+=("LOOMWRIGHT_HOST_STATE_DIR=$hs")
   # the spawn markers (usage budget A5), two more NAME=VALUE words after every -u: the session's kind and the
   # COORDINATOR run's id, read from durable state, never from this launcher's inherited env (_lanes_phase_marks)

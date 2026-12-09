@@ -16,7 +16,23 @@
 # is ALSO preserved verbatim — see "Field ownership" below (PR #116 review
 # Finding 4).
 #
-# Usage: build-state.sh <session_id> [main_root]
+# Usage: build-state.sh [--seed] <session_id> [main_root]
+#   --seed      — host mode only (a no-op with the switch off, where the repo
+#                 `state.md` IS the state). For a launcher about to start a
+#                 session that will NOT run INIT (a `/supervisor --continue`, a
+#                 resumed lane): make the gate-dir `state.md` current for
+#                 <session_id> before that session reaches FINALIZE's guard.
+#                 The session's log in the gate dir present ⇒ the normal
+#                 projection below. Absent ⇒ SEED, written only when the gate
+#                 copy does not already name <session_id> and the repo
+#                 `state.md` (the agent-written seed every hook reader already
+#                 trusts — lw_state_md_read's union) names <session_id> with a
+#                 non-terminal status (running|checkpoint|paused): that file
+#                 with its `## Session` block re-written — session_id, the LIVE
+#                 branch (the same rule as every projection), the seed's own
+#                 status and phase, its other keys and sections verbatim. A
+#                 missing, terminal or other-session seed writes nothing, so a
+#                 session that never ran stays unrun.
 #   session_id  — required; the log-file basename (join key resolved by
 #                 emit-progress-event.sh / emit-token-ledger.sh).
 #   main_root   — optional; when omitted, resolved via the SAME run-root
@@ -145,6 +161,8 @@
 set -u
 trap 'exit 0' EXIT
 
+SEED=0
+[ "${1:-}" = "--seed" ] && { SEED=1; shift; }
 SESSION_ID="${1:-}"
 [ -n "$SESSION_ID" ] || exit 0
 SESSION_ID="$(printf '%s' "$SESSION_ID" | tr -cd 'A-Za-z0-9_-')"
@@ -183,6 +201,8 @@ elif [ "${LOOMWRIGHT_HOST_MODE:-}" = "1" ]; then
   exit 0
 fi
 
+# --seed with the switch off: the repo state.md is the state; there is no gate copy to seed
+if [ "$SEED" = 1 ]; then command -v lw_host_mode >/dev/null 2>&1 && lw_host_mode || exit 0; fi
 LOG_FILE="$SUP_DIR/logs/${SESSION_ID}.jsonl"
 OWNER_FILE="$SUP_DIR/logs/${SESSION_ID}.owner"
 STATE_MD="$SUP_DIR/state.md"
@@ -237,8 +257,25 @@ if [ -f "$LOG_FILE" ] && [ -s "$LOG_FILE" ]; then
   LOG_PRESENT=1
 fi
 
+# ---- --seed with no log: the live repo seed + the live branch (header) -------
+SEED_ONLY=0
+if [ "$SEED" = 1 ] && [ "$LOG_PRESENT" -eq 0 ]; then
+  _repo_md="$MAIN_ROOT/.supervisor/state.md"
+  [ -f "$_repo_md" ] && [ ! -L "$_repo_md" ] && [ -r "$_repo_md" ] || exit 0
+  _cur_sid="$(sed -nE 's/^- session_id:[[:space:]]*//p' "$STATE_MD" 2>/dev/null | head -1 | tr -cd 'A-Za-z0-9_-' || true)"
+  [ "$_cur_sid" = "$SESSION_ID" ] && exit 0   # the gate copy is this session's already: never overwritten by a seed
+  _sm_session="$(sed -nE 's/^- session_id:[[:space:]]*//p' "$_repo_md" 2>/dev/null | head -1 | tr -cd 'A-Za-z0-9_-' || true)"
+  [ "$_sm_session" = "$SESSION_ID" ] || exit 0
+  _sm_status="$(sed -nE 's/^- status:[[:space:]]*//p' "$_repo_md" 2>/dev/null | head -1 | tr -d '[:space:]' || true)"
+  case "$_sm_status" in running|checkpoint|paused) ;; *) exit 0 ;; esac
+  STATUS="$_sm_status"
+  PHASE="$(sed -nE 's/^- phase:[[:space:]]*//p' "$_repo_md" 2>/dev/null | head -1 | tr -cd 'A-Za-z0-9_-' || true)"
+  STATE_MD_READ="$_repo_md"
+  SEED_ONLY=1
+fi
+
 PRE_EVENT_RUN=0
-if [ "$LOG_PRESENT" -eq 0 ]; then
+if [ "$LOG_PRESENT" -eq 0 ] && [ "$SEED_ONLY" -eq 0 ]; then
   [ -f "$STATE_MD_READ" ] && [ -r "$STATE_MD_READ" ] || exit 0
   _sm_session="$(sed -nE 's/^- session_id:[[:space:]]*//p' "$STATE_MD_READ" 2>/dev/null | head -1 || true)"
   _sm_session="$(printf '%s' "$_sm_session" | tr -cd 'A-Za-z0-9_-' || true)"
@@ -267,9 +304,10 @@ fi
 # session_end in a shared multi-task /autonomous LOOP log falsely mark task 2
 # "completed" while task 2 was still running; `subtask_complete` carries no
 # task id to disambiguate by, so ordering is the only evidence available).
-STATUS=""
-PHASE=""
-if [ "$LOG_PRESENT" -eq 1 ]; then
+[ "$SEED_ONLY" -eq 1 ] || { STATUS=""; PHASE=""; }
+if [ "$SEED_ONLY" -eq 1 ]; then
+  :   # STATUS / PHASE are the repo seed's (above); no event derivation, no staleness verdict
+elif [ "$LOG_PRESENT" -eq 1 ]; then
   SESSION_END_STATUS="$(jq -R -r 'fromjson? | select(.event? == "session_end") | (.status // empty)' "$LOG_FILE" 2>/dev/null | tail -1)"
   LAST_RELEVANT_EVENT="$(jq -R -r 'fromjson? | select(.event? == "session_end" or .event? == "subtask_complete") | .event' "$LOG_FILE" 2>/dev/null | tail -1)"
 
@@ -341,7 +379,7 @@ iso_to_epoch() {
   printf '%s\n' "$_e"
 }
 
-if [ "$STATUS" = "running" ]; then
+if [ "$STATUS" = "running" ] && [ "$SEED_ONLY" -eq 0 ]; then
   # SEED FIRST, log first line second — the same precedence close-stranded-run.sh
   # applies, for the same reason: the seed is recorded at run creation and keyed
   # to the run id, whereas the log's first line is whoever appended first, which
@@ -394,7 +432,7 @@ if [ "$STATUS" = "running" ]; then
   fi
 fi
 
-[ -n "$STATUS" ] && [ -n "$PHASE" ] || exit 0
+[ -n "$STATUS" ] && { [ -n "$PHASE" ] || [ "$SEED_ONLY" -eq 1 ]; } || exit 0
 
 # ---- The pre-first-event branch may write ONLY the staleness verdict --------
 # A run with no log has no evidence of PROGRESS — only of having begun. If the
@@ -519,7 +557,7 @@ trap 'cleanup_tmp; exit 0' EXIT
     printf -- '- branch: %s\n' "$BRANCH"
   fi
   printf -- '- status: %s\n' "$STATUS"
-  printf -- '- phase: %s\n' "$PHASE"
+  [ -n "$PHASE" ] && printf -- '- phase: %s\n' "$PHASE"
   if [ -n "$PRESERVED_SESSION_LINES" ]; then
     printf '%s\n' "$PRESERVED_SESSION_LINES"
   fi
