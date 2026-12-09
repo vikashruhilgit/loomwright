@@ -324,6 +324,28 @@ WOUT="$(cd "$RI" && CLAUDE_PROJECT_DIR="$RI" "$REALBASH" "$GUARD" write-marker -
   && ok "expect-id: a trailing --expect-id with no value refuses bad_args AND removes the stale marker" \
   || no "expect-id: valueless --expect-id: rc=$WRC out=$WOUT"
 
+echo "== write-marker --if-live (the /automate push retry's marker line) =="
+# no live run: not_live, exit 0, nothing written — the guard asks no marker there
+write_marker "$R0" --if-live
+[ "$WRC" = 0 ] && grep -q '"not_live"' <<<"$WOUT" && [ ! -e "$R0/.supervisor" ] \
+  && ok "--if-live with no state.md -> not_live, exit 0, nothing written" || no "--if-live no state.md: rc=$WRC out=$WOUT"
+write_marker "$RT" --if-live
+[ "$WRC" = 0 ] && grep -q '"not_live"' <<<"$WOUT" && [ ! -e "$RT/.supervisor/logs/$PSID.finalize-gate" ] \
+  && ok "--if-live with a terminal run -> not_live, exit 0, no marker" || no "--if-live terminal: rc=$WRC out=$WOUT"
+write_marker "$RT" "--if-live --bogus"
+[ "$WRC" = 1 ] && grep -q bad_args <<<"$WOUT" && ok "--if-live with an unknown argument and no live run -> still refuses bad_args" \
+  || no "--if-live bad_args: rc=$WRC out=$WOUT"
+# a live run: exactly write-marker's own checks — unsettled refuses (no marker), settled writes one the guard accepts
+RL="$(new_repo running)"; hang_child "$RL"
+write_marker "$RL" --if-live
+[ "$WRC" = 1 ] && grep -q children_unsettled <<<"$WOUT" && [ ! -e "$RL/.supervisor/logs/$PSID.finalize-gate" ] \
+  && ok "--if-live on a live run with a child unsettled -> refuses children_unsettled, no marker" || no "--if-live unsettled: rc=$WRC out=$WOUT"
+RL2="$(new_repo running)"; settle_children "$RL2"
+write_marker "$RL2" --if-live
+run_guard "$RL2" "git push"
+[ "$WRC" = 0 ] && [ "$(jq -r .children_check "$RL2/.supervisor/logs/$PSID.finalize-gate" 2>/dev/null)" = settled ] && [ "$RC" = 0 ] \
+  && ok "--if-live on a live settled run -> marker settled at HEAD, the guard allows the push" || no "--if-live settled: wrc=$WRC out=$WOUT guard rc=$RC"
+
 echo "== expect-id: a labelled Worker Results heading yields the id, not the label =="
 # heading text after `### ` (record_worker appends ` (1)`) | the id the writer must name
 LABEL_CASES=(

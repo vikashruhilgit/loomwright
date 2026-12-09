@@ -199,3 +199,124 @@ else no "PS1: $LEG_MSG"; fi
 LEG_MSG=""
 if leg_prs_terminal "$DRIVER"; then ok "PS2: check_pending still pending, another check red, or the head moved ⇒ the terminal park as before"
 else no "PS2: $LEG_MSG"; fi
+
+# ---- the push retry through the REAL publish guard (lane L1, PR #1130): the lane's Supervisor run still reads
+# running, so the guard gates the retried push and wants a finalize-gate marker for that run's plugin session at
+# HEAD. The spawn's push lines are run here exactly as the model runs them — each one first through the real
+# PreToolUse[Bash] guard (guard-finalize-publish.sh on a hook payload), then as a plain command; only the network
+# is stubbed (origin is a local bare repo). A spawn whose push list writes no marker is denied by the guard.
+PRG_SID=sup-prg-live
+# prg_live <settled|unsettled|-> — a live Supervisor run at the case root on the PR's branch (`-` = no run: the
+# guard is inert), its session log settled (one child with a terminal row) or not (a child with none); origin =
+# a bare repo holding commit A as the PR's branch
+prg_live() {
+  local mode="$1"
+  git init -q --bare "$CASE_DIR/origin.git" && git -C "$CASE_ROOT" remote add origin "$CASE_DIR/origin.git" \
+    && ( cd "$CASE_ROOT" && export HOME="$CASE_HOME" && eval "export $GIT_ENV" && git push -q origin "$PRR_A:refs/heads/$PRR_BR" ) >/dev/null 2>&1 \
+    || { LEG_MSG="origin setup"; return 1; }
+  [ "$mode" = - ] && return 0
+  mkdir -p "$CASE_ROOT/.supervisor/logs"
+  printf '# State\n\n## Session\n- session_id: %s\n- status: running\n- branch: %s\n' "$PRG_SID" "$PRR_BR" > "$CASE_ROOT/.supervisor/state.md"
+  # the log is the PARKING session's (its owner cc-parking); the resume below is a different Claude Code session
+  printf '{"event":"session_start","session_id":"%s","cc_session_id":"cc-parking"}\n{"event":"agent_identity","agent_id":"c1"}\n' "$PRG_SID" > "$CASE_ROOT/.supervisor/logs/$PRG_SID.jsonl"
+  [ "$mode" = settled ] && printf '{"event":"agent_lifecycle","state":"ended","agent_id":"c1","seam":"subagent_stop"}\n' >> "$CASE_ROOT/.supervisor/logs/$PRG_SID.jsonl"
+  return 0
+}
+# prg_fresh — the resume runs from a FRESH session: no finalize-gate marker, no guard state and no session log of
+# its own on disk (only the parking run's state.md + log); the driver call and the hook payload carry ids the
+# parking session never used (PRG_RESUME_SID / cc-lane-resume ≠ cc-parking)
+PRG_RESUME_SID=sess-fresh-resume
+prg_fresh() {
+  local f
+  for f in "$CASE_ROOT"/.supervisor/logs/*.finalize-gate "$CASE_ROOT"/.supervisor/logs/cc-lane-resume.jsonl \
+      "$CASE_ROOT"/.supervisor/logs/"$PRG_RESUME_SID".jsonl "$CASE_ROOT/.supervisor/guard"; do
+    [ -e "$f" ] && { LEG_MSG="not a fresh session: $f exists before the resume"; return 1; }
+  done
+  return 0
+}
+# prg_run_push — run the spawn's push list in order, each line through the real guard hook first. Sets PRG_REFUSED
+# (the refusing line + its output, one line; empty when every line ran) and PRG_LINES (the lines run)
+prg_run_push() {
+  local n i line pl o rc
+  PRG_REFUSED=""; PRG_LINES=""
+  n="$(printf '%s' "$NC_OUT" | jq -r '.push | length' 2>/dev/null)"; case "$n" in ''|*[!0-9]*) PRG_REFUSED="no push list"; return 1 ;; esac
+  i=0
+  while [ "$i" -lt "$n" ]; do
+    line="$(printf '%s' "$NC_OUT" | jq -r --argjson i "$i" '.push[$i]')"; i=$((i + 1))
+    pl="$CASE_DIR/payload.$i.json"
+    jq -cn --arg c "$line" --arg d "$CASE_ROOT" '{session_id: "cc-lane-resume", hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' > "$pl"
+    o="$(in_case "$DRIVER" "$R_SEAMS" env -u LOOMWRIGHT_HOST_MODE CLAUDE_PROJECT_DIR="$CASE_ROOT" bash -c 'bash "$1" < "$2"' _ "$HERE/guard-finalize-publish.sh" "$pl" 2>&1)"; rc=$?
+    [ "$rc" = 0 ] || { PRG_REFUSED="$line — denied by PreToolUse finalize_publish_guard: $(printf '%s' "$o" | tr '\n' ' ' | cut -c1-300)"; return 1; }
+    o="$(in_case "$DRIVER" "$R_SEAMS" env -u LOOMWRIGHT_HOST_MODE CLAUDE_PROJECT_DIR="$CASE_ROOT" bash -c "$line" 2>&1)"; rc=$?
+    PRG_LINES="$PRG_LINES$line$NL_PRG"
+    [ "$rc" = 0 ] || { PRG_REFUSED="$line — exit $rc: $(printf '%s' "$o" | tr '\n' ' ' | cut -c1-300)"; return 1; }
+  done
+  return 0
+}
+NL_PRG='
+'
+prg_origin_head() { git -C "$CASE_DIR/origin.git" rev-parse -q --verify "refs/heads/$PRR_BR" 2>/dev/null; }
+# PR5: a resumed lane session with NO marker, its Supervisor run live and settled ⇒ the push list writes the marker
+# for that run's plugin session at HEAD, and the real guard allows the push (origin moves to the fix commit). With
+# no live run (the guard inert) the same push list still pushes — the marker step writes nothing and refuses nothing
+leg_prg_marker_then_push() {
+  local drv="$1" m
+  for m in settled -; do
+    prr_setup push_failed 1 || return 1
+    prg_live "$m" || return 1
+    prg_fresh || return 1
+    ns_call "$drv" --start pick --session-id "$PRG_RESUME_SID" --non-interactive
+    prr_is_spawn || { LEG_MSG="[$m] not the push retry spawn: exit $NC_RC '${NC_OUT:0:200}' ${NC_ERR:0:160}"; return 1; }
+    prg_run_push || { LEG_MSG="[$m] the retried push was refused: $PRG_REFUSED"; return 1; }
+    [ "$(prg_origin_head)" = "$PRR_B" ] || { LEG_MSG="[$m] origin's $PRR_BR is $(prg_origin_head), not the fix commit $PRR_B"; return 1; }
+    if [ "$m" = settled ]; then
+      jq -e --arg h "$PRR_B" '.head_sha == $h and .children_check == "settled"' "$CASE_ROOT/.supervisor/logs/$PRG_SID.finalize-gate" >/dev/null 2>&1 \
+        || { LEG_MSG="no settled marker at the pushed head for $PRG_SID: $(cat "$CASE_ROOT/.supervisor/logs/$PRG_SID.finalize-gate" 2>&1)"; return 1; }
+    else
+      [ ! -e "$CASE_ROOT/.supervisor/logs" ] || { LEG_MSG="[-] a marker / log dir was written with no live run"; return 1; }
+    fi
+  done
+  return 0
+}
+# PR6: the marker writer refuses (a child with no terminal row) ⇒ the push is never run (origin stays at the PR
+# head), and the refusal reported back re-parks escalated push_failed with write-marker's reason recorded
+leg_prg_marker_refused() {
+  local drv="$1" why
+  prr_setup push_failed 1 || return 1
+  prg_live unsettled || return 1
+  prg_fresh || return 1
+  ns_call "$drv" --start pick --session-id "$PRG_RESUME_SID" --non-interactive
+  prr_is_spawn || { LEG_MSG="not the push retry spawn: exit $NC_RC '${NC_OUT:0:200}' ${NC_ERR:0:160}"; return 1; }
+  prg_run_push && { LEG_MSG="every push line ran with a child unsettled (lines: $(printf '%s' "$PRG_LINES" | tr '\n' ';'))"; return 1; }
+  case "$PRG_REFUSED" in *"guard-finalize-publish.sh write-marker"*children_unsettled*) ;;
+    *) LEG_MSG="the refusing line is not write-marker's children_unsettled: $PRG_REFUSED"; return 1 ;; esac
+  [ "$(prg_origin_head)" = "$PRR_A" ] || { LEG_MSG="origin moved to $(prg_origin_head) though the marker was refused"; return 1; }
+  [ ! -e "$CASE_ROOT/.supervisor/logs/$PRG_SID.finalize-gate" ] || { LEG_MSG="a marker was written for an unsettled run"; return 1; }
+  why="$(printf '%s' "$PRG_REFUSED" | tr -d '"\\' | cut -c1-240)"
+  ns_call "$drv" --result "$(jq -cn --arg w "$why" '{pushed: false, push_failed: $w}')"
+  printf '%s' "$NC_OUT" | jq -e '.do == "park" and .step == "push-retry" and .pause_reason == "escalated"' >/dev/null 2>&1 \
+    && grep -qxF -- "- escalation_cause: push_failed | check: null | run_id: null | attempt: null | sha: $PRR_B" "$CASE_RF" \
+    && grep -qE "^- [0-9TZ:-]+ push retry refused: $PRR_PR — .*children_unsettled.*; parked escalated push_failed \(${PRR_B} still unpushed\)" "$CASE_RF" \
+    || { LEG_MSG="re-park: exit $NC_RC '${NC_OUT:0:200}' $(grep 'push retry refused' "$CASE_RF")"; return 1; }
+  return 0
+}
+# PR7: a review escalation (findings) with a live run and HEAD ahead is still the terminal park — no spawn, so no
+# marker is written and nothing is pushed
+leg_prg_review_terminal() {
+  local drv="$1"
+  prr_setup findings 1 || return 1
+  prg_live settled || return 1
+  ns_call "$drv" --start pick --session-id "$P_SID" --non-interactive
+  prr_is_park && ! grep -q 'push retry' "$CASE_RF" && [ ! -e "$CASE_ROOT/.supervisor/logs/$PRG_SID.finalize-gate" ] \
+    && [ "$(prg_origin_head)" = "$PRR_A" ] || { LEG_MSG="findings + live run ⇒ exit $NC_RC '${NC_OUT:0:200}' ${NC_ERR:0:160}"; return 1; }
+  return 0
+}
+LEG_MSG=""
+if leg_prg_marker_then_push "$DRIVER"; then ok "PR5: a FRESH resumed session (new ids, no marker, guard state or own log) and a live settled run ⇒ the push list writes the marker at HEAD and the REAL guard allows the push; with no live run the same list still pushes, writing nothing"
+else no "PR5: $LEG_MSG"; fi
+LEG_MSG=""
+if leg_prg_marker_refused "$DRIVER"; then ok "PR6: write-marker refuses (a child unsettled) ⇒ no push (origin unchanged, no marker), and the reported refusal re-parks escalated push_failed naming it"
+else no "PR6: $LEG_MSG"; fi
+LEG_MSG=""
+if leg_prg_review_terminal "$DRIVER"; then ok "PR7: a review escalation with a live run stays the terminal park — no marker written, nothing pushed"
+else no "PR7: $LEG_MSG"; fi
