@@ -120,6 +120,14 @@ payload "$WORK/p.json" "$T" "$R" "Monitoring."
 run "$WORK/p.json"
 is_block && printf '%s' "$OUT" | jq -r .reason | grep -q 'mon42ab' && ok "A4: an open Monitor job ⇒ blocked" || no "A4: open Monitor ⇒ $OUT"
 
+# a checkout path holding a space (`Application Support`) is read whole, not cut at the space
+repo "sp ace"; T="$WORK/sp.jsonl"; transcript "$T" "$R"
+printf 'edit\n' >> "$R/doc.md"
+payload "$WORK/p.json" "$T" "$WORK" "Done."
+run "$WORK/p.json"
+is_block && printf '%s' "$OUT" | jq -r .reason | grep -qF "$R" && ok "A5: a checkout path with a space is read whole ⇒ its uncommitted edit blocks" \
+  || no "A5: spaced checkout path ⇒ $OUT"
+
 echo "B: the same worker after its push passes"
 repo b1; T="$WORK/b1.jsonl"; transcript "$T" "$R"
 printf 'two\n' >> "$R/doc.md"; git -C "$R" commit -q -am two; git -C "$R" push -q origin HEAD:feature/x

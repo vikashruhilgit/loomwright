@@ -5,7 +5,7 @@ SubagentStop, `type: command`, matcher `general-purpose` (hooks.json). Scoped by
 matcher: the drain driver's `fix worker` spawn (review-heal-next-step.sh `decide`) carries a `marker`
 line the lead puts first in the worker's prompt:
 
-    loomwright-fix-worker: pr=<url> head_ref=<branch> checkout=<abs path>
+    loomwright-fix-worker: pr=<url> head_ref=<branch> checkout=<abs path>   (checkout last: the rest of the line, spaces kept)
 
 Only a subagent whose FIRST user message holds that line is judged; every other general-purpose agent
 gets `{}` at once (one transcript line read).
@@ -105,7 +105,14 @@ def _marker_fields(path):
         for line in _text_of(msg.get("content")).splitlines():
             line = line.strip()
             if line.startswith(MARKER):
-                return dict(kv.split("=", 1) for kv in line[len(MARKER):].split() if "=" in kv)
+                rest = line[len(MARKER):]
+                # checkout= is the LAST field and takes the rest of the line verbatim: a checkout path
+                # may hold spaces (`~/Library/Application Support/...`); pr= and head_ref= never do
+                head, sep, co = rest.partition(" checkout=")
+                fields = dict(kv.split("=", 1) for kv in head.split() if "=" in kv)
+                if sep:
+                    fields["checkout"] = co.strip()
+                return fields
         return None
     return None
 
