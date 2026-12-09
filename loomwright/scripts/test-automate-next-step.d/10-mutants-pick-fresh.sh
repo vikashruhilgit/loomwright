@@ -129,7 +129,7 @@ if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
     else ok "M9h: the task_id hint dropped ⇒ F4i red ($LEG_MSG)"; fi
   else no "M9h: mutant not built"; fi
   # M9i — the checkpoint read keys on `checkpoint` only (inline's `supervisor_checkpoint` line ignored) ⇒ F4i red
-  if m="$(build_mutant 9i 'index(last, "ran /autonomous — no PR: supervisor_checkpoint (") != 1)) exit' '1)) exit')"; then
+  if m="$(build_mutant 9i 'index(last, "ran /autonomous — no PR: supervisor_checkpoint (") != 1 &&' '1 &&')"; then
     LEG_MSG=""
     if leg_inline_checkpoint "$m"; then no "M9i: F4i stayed green with the supervisor_checkpoint line ignored"
     else ok "M9i: the supervisor_checkpoint line ignored ⇒ F4i red ($LEG_MSG)"; fi

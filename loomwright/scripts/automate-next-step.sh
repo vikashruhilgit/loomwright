@@ -187,7 +187,9 @@
 #   run-record  the `session_id` line, `current-set … --pr --branch` BEFORE the `ran /autonomous → PR`
 #               line (or the pinned no-PR line), the verbatim supervisor-result sidecar + `sidecar-check`;
 #               `phase_died` + the dead phase's OPEN (else MERGED) PR (ns_died_pr) ⇒ adopted: `current-set
-#               --status running --pr --branch`, the `(phase_died — adopted: …)` ran line, NO sidecar
+#               --status running --pr --branch`, the `(phase_died — adopted: …)` ran line, NO sidecar;
+#               on --resume, RECONCILE adopts a no-PR phase_died line's PR: the one it names, else the ONE
+#               open PR on the checkout's feature/ branch (ns_died_head_pr; two or more ⇒ none, one line)
 #   rate-limit  the loop's own session log: a main-scope `failed` row (`rate_limit`, or `unknown` + a
 #               `429` hint ⇒ `reason_hint`) after this item's `picked` line ⇒ the rate_limit park;
 #               else the drain (a PR; an adopted MERGED PR ⇒ `sync` instead); no PR: a deliberate
@@ -2281,14 +2283,23 @@ ns_reconcile() {
   # no PR (a rate_limit park, a RUN that opened none): PICK re-picks the item — unless the owner stopped its plan
   # and its requirement has not changed since (ns_no_pr_stop_unchanged), which would re-run Launch Pad on the same input
   case "$PR" in http://*/pull/*|https://*/pull/*) ;; *)
-    local held dl
-    # a Supervisor phase that died after opening its PR, recorded by a driver that did not adopt it (the no-PR
-    # phase_died line names `the phase left PR <url> open on <branch>`): adopt it now, then reconcile it as any
-    # in-flight PR — never a re-pick, whose fresh Launch Pad would open a second PR for the same item
-    if dl="$(ns_died_line_pr)"; then
+    local held dl hrc=0 how
+    # a Supervisor phase that died after opening its PR, recorded by a driver that did not adopt it: adopt it now,
+    # then reconcile it as any in-flight PR — never a re-pick, whose fresh Launch Pad would open a second PR for the
+    # same item. The PR is the one the no-PR phase_died line names (`the phase left PR <url> open on <branch>`),
+    # else — the line names none (the live lookup read no branch from state.md) — the ONE open PR on the feature/
+    # branch the checkout is on (ns_died_head_pr); two or more is never a guess between them, named on one line
+    how="the phase_died line named it"
+    if ! dl="$(ns_died_line_pr)"; then
+      dl="$(ns_died_head_pr)" || hrc=$?
+      how="the phase_died line named no PR; the checkout's branch ${dl#*"$TAB"} has exactly one open PR"
+    fi
+    if [ "$hrc" = 0 ] && [ -n "$dl" ]; then
       ns_once once_rc_adopt ns_call_writer current-set "$RF" --item "$ITEM" --status running --pr "${dl%%"$TAB"*}" --branch "${dl#*"$TAB"}" --pause-reason null || return 1
       ns_refresh
-      ns_once once_rc_adopt_line ns_progress "$(ns_ts) adopted PR $PR on $BRANCH — the phase_died line named it (the Supervisor phase opened it, then died with no SUPERVISOR_RESULT); reconciled as the in-flight PR, never re-planned" || return 1
+      ns_once once_rc_adopt_line ns_progress "$(ns_ts) adopted PR $PR on $BRANCH — $how (the Supervisor phase opened it, then died with no SUPERVISOR_RESULT); reconciled as the in-flight PR, never re-planned" || return 1
+    elif [ "$hrc" = 2 ]; then
+      ns_once once_rc_adopt_line ns_progress "$(ns_ts) phase_died PR not adopted — the checkout's branch ${dl#*"$TAB"} has ${dl%%"$TAB"*} open PRs, never a guess between them" || return 1
     fi
   esac
   case "$PR" in http://*/pull/*|https://*/pull/*) ;; *)
@@ -2312,20 +2323,59 @@ ns_reconcile() {
   esac
 }
 
-# ns_died_line_pr — "<url>\t<branch>" when this item's LAST `ran /autonomous` line (in its last `picked` segment) is a
-# no-PR phase_died line naming the PR the dead phase left open (`the phase left PR <url> open on <branch> — `), else
-# exit 1. Only that exact annotation counts: it was written after the branch lookup and the already-recorded guard
-ns_died_line_pr() {
-  local l re='the phase left PR (https?://[^[:space:]|]+/pull/[0-9]+) open on ([^[:space:]|]{1,200}) — '
-  l="$(ns_section '## Progress' | NS_I="${ITEM#./}" awk '
+# ns_item_last_ran — this item's LAST `ran /autonomous` line across ALL its `picked` segments (timestamp stripped),
+# else empty; empty too when a `launch-pad saved` line follows it (a newer plan supersedes that RUN). A re-pick that
+# never got past PICK (a `picked` line, nothing after it — a resume that stopped at the fresh Launch Pad's question)
+# does not hide the RUN before it: run automate-2026-12-09-005520, lanes L1/L3
+ns_item_last_ran() {
+  ns_section '## Progress' | NS_I="${ITEM#./}" awk '
     BEGIN { i = ENVIRON["NS_I"] }
     { x = $0; sub(/^- /, "", x); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
-      if (index(x, "picked ") == 1) { p = substr(x, 8); sub(/[ ;,].*/, "", p); sub(/^\.\//, "", p); cur = (p == i); last = ""; next }
-      if (cur && index(x, "ran /autonomous") == 1) last = x }
-    END { print last }')"
+      if (index(x, "picked ") == 1) { p = substr(x, 8); sub(/[ ;,].*/, "", p); sub(/^\.\//, "", p); cur = (p == i); next }
+      if (!cur) next
+      if (index(x, "ran /autonomous") == 1) last = x
+      else if (index(x, "launch-pad saved ") == 1) last = "" }
+    END { print last }'
+}
+# ns_died_line_pr — "<url>\t<branch>" when this item's last RUN (ns_item_last_ran) is a no-PR phase_died line naming
+# the PR the dead phase left open (`the phase left PR <url> open on <branch> — `), else exit 1. Only that exact
+# annotation counts here: it was written after the branch lookup and the already-recorded guard
+ns_died_line_pr() {
+  local l re='the phase left PR (https?://[^[:space:]|]+/pull/[0-9]+) open on ([^[:space:]|]{1,200}) — '
+  l="$(ns_item_last_ran)"
   case "$l" in "ran /autonomous — no PR: phase_died ("*) ;; *) return 1 ;; esac
   [[ "$l" =~ $re ]] || return 1
   printf '%s\t%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+}
+# ns_died_head_pr — when this item's last RUN is a no-PR phase_died line that names no PR: the PR from the branch the
+# checkout is on. Exit 0 with "<url>\t<branch>" when that branch is a Supervisor `feature/` branch with EXACTLY ONE
+# open PR this run file does not already record (another item's); exit 2 with "<count>\t<branch>" when it has two or
+# more (never a guess between them); else exit 1 — not a phase_died line, HEAD detached / on a non-feature branch
+# (main is never the phase's), no open PR, or a gh read that failed (fail CLOSED: nothing adopted, the re-pick as
+# before). Read-only through the driver's gh seam (LOOMWRIGHT_GH_BIN). Run automate-2026-12-09-005520, lane L1: its
+# state.md named no branch (the shared host-state-dir leftover), so PR #1130 went unannounced and unadopted
+ns_died_head_pr() {
+  local l br raw n url
+  l="$(ns_item_last_ran)"
+  case "$l" in "ran /autonomous — no PR: phase_died ("*) ;; *) return 1 ;; esac
+  br="$(git -C "$ROOT" symbolic-ref --short -q HEAD 2>/dev/null)" || return 1
+  case "$br" in feature/?*) ;; *) return 1 ;; esac
+  [[ "$br" =~ ^[^[:space:]|]{1,200}$ ]] || return 1
+  raw="$(ns_gh pr list --head "$br" --state open --json url --limit 20)" || return 1
+  n="$(printf '%s' "$raw" | "$JQ" -r 'if type == "array" then length else error("not an array") end' 2>/dev/null)" || return 1
+  [[ "$n" =~ ^[0-9]+$ ]] || return 1
+  [ "$n" -ge 1 ] || return 1
+  if [ "$n" -ge 2 ]; then printf '%s\t%s' "$n" "$br"; return 2; fi
+  url="$(printf '%s' "$raw" | "$JQ" -r '.[0].url // empty' 2>/dev/null)"
+  ns_pr_ok "$url" || return 1
+  ! ns_pr_recorded "$url" || return 1
+  printf '%s\t%s' "$url" "$br"
+}
+# ns_pr_recorded <url> — the run file already names `PR <url>` (an exact-URL match: NOT followed by a digit, so
+# …/pull/1 never matches a recorded …/pull/12)
+ns_pr_recorded() {
+  NS_U="PR $1" awk 'BEGIN { u = ENVIRON["NS_U"] } { s = $0; while ((i = index(s, u)) > 0) { c = substr(s, i + length(u), 1)
+      if (c !~ /[0-9]/) { f = 1; exit } s = substr(s, i + 1) } } END { exit !f }' "$RF" 2>/dev/null
 }
 
 # step: reconcile-status — on a resume, the dry-run requirement reconcile (§4 step 7): one line per plan row,
@@ -2429,10 +2479,12 @@ ns_picked() {
   # a checkpointed pass resumes its Supervisor run (ns_run's --continue spawn), never a fresh Launch Pad
   if ns_fresh && [ -z "$(ns_checkpoint_task)" ]; then NEXT=plan; else NEXT=run; fi
 }
-# ns_checkpoint_task — the Supervisor task this item's checkpointed pass left to finish, else empty. Keyed on
+# ns_checkpoint_task — the Supervisor task this item's checkpointed (or died) pass left to finish, else empty. Keyed on
 # BOTH durable records: the item's LAST `ran /autonomous` line (across all its `picked` segments) is the no-PR
 # `checkpoint` line (`supervisor_checkpoint` under --inline-phases: an inline RUN reports /autonomous's token, a
-# Supervisor phase or an inline --continue run the SUPERVISOR_RESULT's), and that task's brief is still in
+# Supervisor phase or an inline --continue run the SUPERVISOR_RESULT's) or the no-PR `phase_died` line (a phase that
+# died mid-run — a network blip — whose work the brief in in-progress/ still holds: run automate-2026-12-09-005520,
+# lane L3; a died Launch Pad phase never moved a brief there, so it still re-plans), and that task's brief is still in
 # .supervisor/jobs/in-progress/ (Supervisor INIT moved it there; only FINALIZE moves it on). The task is the line's `--continue task: <id>` (the SUPERVISOR_RESULT's
 # resume hint), else the basename of the brief saved before it (a task id is its brief's name). A `launch-pad
 # saved` line AFTER the checkpoint line is a newer plan and supersedes it. Any part missing or unsafe ⇒ empty: a fresh Launch Pad, as before (wave 7, lane L23: a re-pick after a
@@ -2448,7 +2500,8 @@ ns_checkpoint_task() {
       else if (index(x, "launch-pad saved ") == 1) { b = substr(x, 18); later = 1 } }
     END {
       if (later || (index(last, "ran /autonomous — no PR: checkpoint (") != 1 &&
-          index(last, "ran /autonomous — no PR: supervisor_checkpoint (") != 1)) exit
+          index(last, "ran /autonomous — no PR: supervisor_checkpoint (") != 1 &&
+          index(last, "ran /autonomous — no PR: phase_died (") != 1)) exit
       t = ""; s = last
       while (match(s, /--continue task: [A-Za-z0-9._-]+/)) { t = substr(s, RSTART + 17, RLENGTH - 17); s = substr(s, RSTART + RLENGTH) }
       if (t == "" && rb != "") { t = rb; sub(/^.*\//, "", t); sub(/\.md$/, "", t) }
@@ -2974,9 +3027,7 @@ ns_died_pr() {
   url="${row%%"$TAB"*}"; st="${row#*"$TAB"}"
   ns_pr_ok "$url" || return 0
   case "$st" in OPEN|MERGED) ;; *) return 0 ;; esac
-  # an exact-URL match: `PR <url>` NOT followed by a digit (…/pull/1 never matches a recorded …/pull/12)
-  NS_U="PR $url" awk 'BEGIN { u = ENVIRON["NS_U"] } { s = $0; while ((i = index(s, u)) > 0) { c = substr(s, i + length(u), 1)
-      if (c !~ /[0-9]/) { f = 1; exit } s = substr(s, i + 1) } } END { exit !f }' "$RF" 2>/dev/null && return 0
+  ! ns_pr_recorded "$url" || return 0
   printf '%s\t%s\t%s' "$url" "$br" "$st"
 }
 
