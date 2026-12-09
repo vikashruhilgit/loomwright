@@ -107,7 +107,11 @@
 # READ via `lw_state_md_read`. The run is LIVE on the UNION (read_live_session): the repo state.md
 # (the agent-written seed) OR the gate-dir copy reads running|checkpoint; the session id and branch
 # come from the copy that reads live (lw_state_md_read's file when both do). A missing or stale
-# gate-dir copy never makes the gate allow. Off: the paths above, unchanged. host-mode.sh failing
+# gate-dir copy never makes the gate allow. One exception (read_live_session's FINISHED RUN): a gate copy
+# that names the repo seed's own session id and reads completed|completed_with_escalation|failed, backed by
+# that run's gate log ending in session_end, ENDS the run — the repo seed (Context-Keeper's INIT write,
+# which nothing closes under host mode) is not read, exactly as off mode's one projected file reads it.
+# Off: the paths above, unchanged. host-mode.sh failing
 # to load with the switch ON denies every publish (`guard_unavailable`) and write-marker refuses
 # `helper_missing` — the marker dir is unknowable;
 # likewise an unresolvable gate dir (an unsafe/unwritable per-user D1 root, host-mode.sh header)
@@ -469,12 +473,43 @@ worker_results_has_content() {
 # either way; LIVE_STATE_MD names the copy that proved live (empty when neither did), and the
 # `## Worker Results` readers above read THAT copy — the expected worker ids belong to the live run,
 # never to a finished seed (wave/w1 integration of #445 x #450). Off: exactly read_session_block.
+#
+# run_ended_in_log <sid> — 0 when the run's gate log `$LOG_DIR/<sid>.jsonl` is a readable regular file
+# whose last {session_end, subtask_complete} event is session_end (stale_signal's E1 filter, `.event`
+# only, never a text match). No log dir, no log, jq missing or failing, or any other last event ⇒ 1:
+# CAN'T TELL reads LIVE.
+run_ended_in_log() {
+  local _log _ev
+  [ -n "$LOG_DIR" ] && [ -n "${1:-}" ] || return 1
+  _log="$LOG_DIR/$1.jsonl"
+  [ -f "$_log" ] && [ ! -L "$_log" ] && [ -r "$_log" ] || return 1
+  command -v jq >/dev/null 2>&1 || return 1
+  _ev="$(jq -R -r 'fromjson? | select(.event? == "session_end" or .event? == "subtask_complete") | .event' "$_log" 2>/dev/null)" \
+    || return 1
+  _ev="${_ev##*"$NL"}"
+  [ "$_ev" = session_end ]
+}
+#
+# ONE EXCEPTION, the finished run (LW-C, lanes L1/L3 of automate-2026-12-09-005520): the union never
+# reads the repo seed when the gate copy has already ENDED that same run — lw_state_md_read picked the
+# gate copy (it names the repo seed's session id), it reads completed|completed_with_escalation|failed,
+# and that run's own gate log backs it (run_ended_in_log: the last of {session_end, subtask_complete}
+# is session_end, the projector's rule). Under host mode nothing deterministic writes the repo seed
+# after Context-Keeper's INIT (`running`/`INIT`), so it would keep a finished run live forever and gate
+# every later push — a resume's, a fix re-drain's — on a marker only the gone session could write.
+# This is the verdict off mode reaches on the same log (one file, closed by the same projection). A gate
+# copy from another session, a missing one, or a terminal one the log does not back keeps the union.
 LIVE_STATE_MD=""
 read_live_session() {
   local keep="$STATE_MD" other rc
   SESSION_ID=""; SESSION_STATUS=""; SESSION_BRANCH=""; LIVE_STATE_MD=""
   if read_session_block; then LIVE_STATE_MD="$STATE_MD"; return 0; fi
   [ "$HOST_ON" = 1 ] || return 1
+  if [ "$keep" = "$GATE_STATE_MD" ] && [ "$keep" != "$REPO_STATE_MD" ] && [ -n "$SESSION_ID" ]; then
+    case "$SESSION_STATUS" in
+      completed|completed_with_escalation|failed) run_ended_in_log "$SESSION_ID" && return 1 ;;
+    esac
+  fi
   other="$GATE_STATE_MD"; [ "$keep" = "$GATE_STATE_MD" ] && other="$REPO_STATE_MD"
   [ "$other" != "$keep" ] || return 1
   STATE_MD="$other"; SESSION_ID=""; SESSION_STATUS=""; SESSION_BRANCH=""
