@@ -563,7 +563,8 @@ _lanes_vg_has() { # <lines> <prefix> [exact] — 0 when a `- [<one token> ]<pref
 # possible; waive, merge, then validate only when it is not. Decided from the step's OWN text only (the item
 # file, via _lanes_validation_entries — never the PR, never a model), and conservative: unsure ⇒ `no`, so the
 # owner is still asked. Prints ONE line, always exit 0:
-#   validation-runnable: yes — V<n> <title>: <command>
+#   validation-runnable: yes — V<n> <title>: `<command>`   (backticked: a command never holds one, so a reader
+#                                                           takes the LAST backtick span, whatever the title holds)
 #   validation-runnable: no — V<n> <title>: <reason>
 #   validation-runnable: no — <reason>                       (usage, unreadable item, no such running-system step)
 # `yes` needs BOTH: (a) a backticked span whose first word is a local runner (node, bash, sh, python, python3,
@@ -600,7 +601,7 @@ lanes_validation_runnable() {
   [ "$kind" = running-system ] || { echo "$G no — V$n is not a running-system step of $item"; return 0; }
   v="$(_lanes_vr_classify "$text")"
   case "$v" in
-    yes"	"*) echo "$G yes — V$n $title: ${v#yes	}" ;;
+    yes"	"*) echo "$G yes — V$n $title: \`${v#yes	}\`" ;;
     *) echo "$G no — V$n $title: ${v#no	}" ;;
   esac
   return 0

@@ -3685,7 +3685,9 @@ ns_item_seg_has() {
 ns_spawn_validation_run() {
   local n="$1" vr title cmd stem ef inv x
   vr="$(ns_section '## Progress' | grep -F "validation-runnable: yes — V$n " | tail -n 1)"
-  vr="${vr#*validation-runnable: yes — V$n }"; title="${vr%%: *}"; cmd="${vr#*: }"
+  vr="${vr#*validation-runnable: yes — V$n }"
+  cmd="$(printf '%s' "$vr" | sed -n 's/.*: `\([^`]*\)`$/\1/p')"; title="${vr%: \`"$cmd"\`}"
+  [ -n "$cmd" ] || { ns_err "validation run: no command in the recorded validation-runnable line — nothing spawned"; NS_RC=1; return 1; }
   stem="${ITEM##*/}"; stem="${stem%.md}"; ef="docs/evidence/$stem-validation-$n.md"
   ns_cheap || return 1
   st_set vg_line "$2"; st_set vr_n "$n"

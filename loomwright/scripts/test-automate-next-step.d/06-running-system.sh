@@ -113,7 +113,7 @@ if vr_case '3. **Running system — tuning run:** `node selvedge/eval/harness.mj
   vr_call --result "$VR_READY"; o1="$VR_OUT"; r1=$VR_RC
   vr_call --result '{"validation_run":{"step":3,"verdict":"FAIL","note":"the report shows 2 false-PASS of 12"}}'; o2="$VR_OUT"; r2=$VR_RC
   if [ "$r1" = 0 ] && printf '%s' "$o1" | jq -e '.do == "spawn" and .what == "validation run" and .step == 3
-         and .command_untrusted == "node selvedge/eval/harness.mjs run --set tuning"
+         and .command_untrusted == "node selvedge/eval/harness.mjs run --set tuning" and .title_untrusted == "Running system — tuning run"
          and .evidence_file == "docs/evidence/01-question-gates-dont-stall-validation-3.md"' >/dev/null 2>&1 \
      && ! printf '%s' "$o1$o2" | grep -q 'AUT-WAIVE' \
      && [ "$r2" = 0 ] && printf '%s' "$o2" | jq -e '.do == "park" and .escalation_cause == "validation_unrun"' >/dev/null 2>&1 \
