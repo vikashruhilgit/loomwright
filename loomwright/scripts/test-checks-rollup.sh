@@ -2,7 +2,8 @@
 # test-checks-rollup.sh — self-test for checks-rollup.sh, the one whole-rollup judgement and `ignore_checks`
 # reader (ready-means-every-check-green). Hermetic: a stub `gh` (LOOMWRIGHT_GH_BIN) and a mktemp -d root.
 #   J  checks_rollup_judge: the state table (pending / green / red per CheckRun and StatusContext shape), red >
-#      pending > green, the never-ignore set, de-duplication (one red entry makes the name red), unreadable input.
+#      pending > green, the never-ignore set, de-duplication (one red entry makes the name red), the superseded-run
+#      rule (same workflowName + name, strictly sequential — never a distinct check or an overlapping run), unreadable input.
 #   I  checks_rollup_ignore_list: absent / valid / malformed (fail toward judging: `[]`, the advisory, rc 1).
 #   L  checks_rollup_lines: the verdict is always the last line, also when every list is empty.
 #   C  the CLI form `head <pr> [--sha] [--root]`: each verdict's exit code, a moved head and an unreadable read are
@@ -54,6 +55,16 @@ j '[{"name":"e2e","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-
 [ "$J_RC" = 2 ] && [ "$(jf .pending)" = '["e2e"]' ] && ok "an older SUCCESS + a newer running re-run ⇒ pending" || no "latest pending: rc $J_RC $J_OUT"
 j '[{"name":"e2e","status":"COMPLETED","conclusion":"CANCELLED"},{"name":"e2e","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-01T11:00:00Z"}]' '[]'
 [ "$J_RC" = 1 ] && ok "an untimed entry of the name ⇒ every entry counts (the red one wins)" || no "untimed fallback: rc $J_RC $J_OUT"
+# a superseding entry must share the (workflowName, name) pair and start at or after the other COMPLETED: a distinct
+# check sharing the name, or an overlapping run of the same workflow, is never superseded (one red ⇒ red)
+j '[{"name":"build","workflowName":"CI","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-01T10:00:00Z","completedAt":"2026-12-01T10:05:00Z"},{"name":"build","workflowName":"Docs","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-01T10:06:00Z","completedAt":"2026-12-01T10:07:00Z"}]' '[]'
+[ "$J_RC" = 1 ] && [ "$(jf '.red | map(.name)')" = '["build"]' ] && ok "CI/build FAILURE + a later Docs/build SUCCESS (two workflows, one name) ⇒ red" || no "two workflows: rc $J_RC $J_OUT"
+j '[{"name":"build","workflowName":"CI","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-01T10:00:00Z","completedAt":"2026-12-01T10:05:00Z"},{"name":"build","workflowName":"CI","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-01T10:01:00Z","completedAt":"2026-12-01T10:06:00Z"}]' '[]'
+[ "$J_RC" = 1 ] && ok "overlapping push + pull_request runs of CI/build, FAILURE + SUCCESS ⇒ red" || no "overlapping runs: rc $J_RC $J_OUT"
+j '[{"name":"build","workflowName":"CI","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-01T10:00:00Z","completedAt":"2026-12-01T10:05:00Z"},{"name":"build","workflowName":"CI","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-01T10:05:00Z","completedAt":"2026-12-01T10:09:00Z"}]' '[]'
+[ "$J_RC" = 0 ] && [ "$(jf .judged)" = '["build"]' ] && ok "a sequential re-run of CI/build (FAILURE completed, then SUCCESS started) ⇒ green" || no "sequential re-run: rc $J_RC $J_OUT"
+j '[{"name":"x","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-01T10:00:00Z","completedAt":"2026-12-01T10:00:00Z"},{"name":"x","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-01T10:00:00Z","completedAt":"2026-12-01T10:00:00Z"}]' '[]'
+[ "$J_RC" = 1 ] && [ "$(jf .judged)" = '["x"]' ] && ok "two instant entries at one time never supersede each other (the name stays judged, red)" || no "instant tie: rc $J_RC $J_OUT"
 j '[{"name":"ci","status":"COMPLETED","conclusion":"FAILURE"},{"context":"Vercel","state":"FAILURE"}]' '["Vercel","ci","absent"]' '["ci"]'
 [ "$J_RC" = 1 ] && [ "$(jf .ignored)" = '["Vercel"]' ] && [ "$(jf '.red | map(.name)')" = '["ci"]' ] \
   && ok "ignore list honoured, but never for a never-ignore (required) name; an absent name is not reported" || no "ignore: $J_OUT"

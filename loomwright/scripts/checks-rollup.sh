@@ -25,11 +25,14 @@
 #   CANCELLED, ACTION_REQUIRED, ERROR, STARTUP_FAILURE, a COMPLETED run with no conclusion) is red. A name
 #   in <ignore_json> is skipped and listed in `ignored` — unless it is in <never_ignore_json> (a caller's
 #   REQUIRED set: an exception widens nothing and never narrows what is required). Names are de-duplicated
-#   in rollup order. A name with several entries (a re-run, a superseded run) is judged on its LATEST entry
-#   when every one of its entries carries a timestamp — `startedAt`, else `completedAt` (gh's zero time
-#   `0001-…` counts as none; `gh pr view --json statusCheckRollup` returns both fields on every entry it
-#   has them for, so every caller's read already carries them); entries tied at the latest time all count.
-#   When any entry of the name has no timestamp, every entry counts: one red entry makes its name red.
+#   in rollup order, and EVERY entry of a name counts — one red entry makes its name red — with one
+#   exception: an entry SUPERSEDED by a sequential re-run is not judged. Entry A is superseded only when
+#   another entry B carries the SAME (`workflowName`, name) pair (a StatusContext has no workflowName: "")
+#   and B started strictly after A started AND at or after A completed (A.completedAt <= B.startedAt; gh's
+#   zero time `0001-…` counts as no timestamp). So a distinct check that shares a name (a `build` job in
+#   two workflows), two overlapping runs of one workflow (its push and pull_request runs) and any entry
+#   without the timestamps all count. `gh pr view --json statusCheckRollup` returns workflowName,
+#   startedAt and completedAt on every CheckRun, so every caller's read already carries them.
 #   An entry with no name is not judged. Verdict
 #   precedence: red > pending > green. A rollup or list that is not a JSON array (an unreadable read) prints
 #   verdict `unreadable` with empty lists. Return code = the verdict: 0 green, 1 red, 2 pending, 3 unreadable.
@@ -75,15 +78,20 @@ checks_rollup_judge() {
         else "red" end;
     def dedup: reduce .[] as $n ([]; if index($n) then . else . + [$n] end);
     def tsv($k): ((.[$k] // "") | tostring) as $v | if $v == "" or ($v | startswith("0001-")) then "" else $v end;
-    def ts: tsv("startedAt") as $s | if $s != "" then $s else tsv("completedAt") end;
     if type != "array" or ($ig | type) != "array" or ($keep | type) != "array" then error("not an array") else . end
     | [.[] | select(type == "object") | {name: (.name // .context // "" | tostring),
-         detailsUrl: (.detailsUrl // .targetUrl // "" | tostring), s: state, t: ts} | select(.name != "")] as $rows
+         wf: (.workflowName // "" | tostring), detailsUrl: (.detailsUrl // .targetUrl // "" | tostring),
+         s: state, st: tsv("startedAt"), ct: tsv("completedAt")} | select(.name != "")] as $rows
     | [$rows[] | select(.name as $n | ($ig | index($n)) != null and ($keep | index($n)) == null)] as $skip
     | [$rows[] | select(.name as $n | $skip | map(.name) | index($n) | not)] as $all
-    | (reduce $all[] as $r ({}; .[$r.name] += [$r.t])
-       | with_entries(.value |= (if all(.[]; . != "") then max else null end))) as $latest
-    | [$all[] | select($latest[.name] == null or .t == $latest[.name])] as $j
+    # superseded = a sequential re-run of the SAME (workflowName, name): another entry of that pair started
+    # strictly later, at or after this one completed. A distinct check sharing the name (another workflow), an
+    # overlapping run (push + pull_request) or an untimed entry is never superseded: it counts
+    | ($all | to_entries) as $ix
+    | [$ix[] | .key as $i | .value as $e
+       | select(any($ix[]; .key != $i and .value.wf == $e.wf and .value.name == $e.name
+           and .value.st != "" and $e.ct != "" and $e.ct <= .value.st and $e.st < .value.st) | not)
+       | .value] as $j
     | ([$j[] | select(.s == "red")] | reduce .[] as $r ([]; if map(.name) | index($r.name) then . else . + [{name: $r.name, detailsUrl: $r.detailsUrl}] end)) as $red
     | ([$j[] | select(.s == "pending") | .name] | dedup | map(select(. as $n | $red | map(.name) | index($n) | not))) as $pend
     | {verdict: (if ($red | length) > 0 then "red" elif ($pend | length) > 0 then "pending" else "green" end),

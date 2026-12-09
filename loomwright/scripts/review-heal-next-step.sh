@@ -68,7 +68,8 @@
 #               an errored or truncated gated channel
 #               is UNKNOWN ⇒ ESCALATED before any finding or the fallback trigger is evaluated; the whole
 #               rollup is judged by `checks-rollup.sh` (`checks_rollup_judge`, minus ignore_checks — never a
-#               required check; an unreadable judgement is UNKNOWN too), `checks_waited` = the scoped set ∪
+#               DISCOVERED required check; with no discovered list the rollup-derived required set drops the
+#               ignored names, as at the merge gate; an unreadable judgement is UNKNOWN too), `checks_waited` = the scoped set ∪
 #               that judged scope, `checks_ignored` = the ignored names (a malformed key ignores nothing and
 #               its advisory line rides the ESCALATED comment)
 #   classify    `classify-bot-review.sh` per comment channel, allow-listed check output, the
@@ -752,7 +753,7 @@ rh_wait() {
 rh_unknown() { rh_escalate_to "channel_unknown" other 0 "channel_unknown — $1$(rh_read_why): an unknown gated channel never claims READY"; }
 
 rh_read() {
-  local core threads comments rollup req rp scoped judge nrf waited outputs id ann run_ text aux name c
+  local core threads comments rollup req keep rp scoped judge nrf waited outputs id ann run_ text aux name c
   core="$(rh_gh pr view "$PR" --json statusCheckRollup,reviews,latestReviews,reviewDecision,mergeable,mergeStateStatus,changedFiles)" \
     && printf '%s' "$core" | "$JQ" -e '(.statusCheckRollup | type == "array")' >/dev/null 2>&1 \
     || { rh_unknown "statusCheckRollup unreadable"; return 0; }
@@ -769,9 +770,16 @@ rh_read() {
   printf '%s' "$comments" | "$JQ" -e 'type == "array"' >/dev/null 2>&1 || { rh_unknown "issue_comments returned no array"; return 0; }
   rollup="$(printf '%s' "$core" | "$JQ" -c '[.statusCheckRollup[] | {name: (.name // .context // ""),
       state: ((.conclusion // .state // .status // "") | ascii_upcase), detailsUrl: (.detailsUrl // .targetUrl // "")}]')"
+  # the owner's ignore_checks, read before the required set: with no discovered list (all-non-neutral, the
+  # paid-plan refusal) the required set is DERIVED from the rollup, and a derived set never shields a check from
+  # ignore_checks — only a discovered list (protection, rulesets, a named set) does, as at the merge gate
+  rh_ignore_read
   req="$(stj required_names null)"
+  keep="$req"
   if [ "$req" = null ]; then
-    req="$(printf '%s' "$rollup" | "$JQ" -c '[.[] | select(.state != "NEUTRAL" and .state != "SKIPPED") | .name] | unique')"
+    keep='[]'
+    req="$(printf '%s' "$rollup" | "$JQ" -c --argjson ig "$RH_IGNORE" '[.[] | select(.state != "NEUTRAL" and .state != "SKIPPED") | .name
+        | select(. as $n | $ig | index($n) | not)] | unique')"
   fi
   # review-producing = the rollup checks whose name matches --review-check-pattern (a required one
   # included); the scoped set = required ∪ review-producing
@@ -787,14 +795,15 @@ EOF
   scoped="$(printf '%s' "$req" | "$JQ" -c --argjson rp "$rp" '(. + $rp) | reduce .[] as $n ([]; if index($n) then . else . + [$n] end)')"
   # the WHOLE rollup minus the owner's ignore_checks (never a required check): checks-rollup.sh judges it. Its
   # non-required red / still-running checks join the round's failing list in classify; the annotation reads
-  # below stay on the scoped set
-  rh_ignore_read
-  judge="$(checks_rollup_judge "$JQ" "$(printf '%s' "$core" | "$JQ" -c '.statusCheckRollup')" "$RH_IGNORE" "$req")"
+  # below stay on the scoped set. The never-ignore set is the DISCOVERED list only ($keep). Every failing name the
+  # judgement returns is kept — a required one too (`required: true`): classify adds the ones its required read
+  # missed (a red second entry of a required name), so no entry's verdict is lost to a first-entry read
+  judge="$(checks_rollup_judge "$JQ" "$(printf '%s' "$core" | "$JQ" -c '.statusCheckRollup')" "$RH_IGNORE" "$keep")"
   [ "$(printf '%s' "$judge" | "$JQ" -r '.verdict' 2>/dev/null)" != unreadable ] \
     || { rh_unknown "the whole-rollup judgement (checks-rollup.sh) is unreadable"; return 0; }
-  nrf="$(printf '%s' "$judge" | "$JQ" -c --argjson req "$req" --argjson r "$rollup" '[((.red // []) | map(.name)) + (.pending // []) | .[]
-      | select(. as $n | $req | index($n) | not) | . as $n
-      | {name: $n, detailsUrl: (($r | map(select(.name == $n)) | first // {}).detailsUrl // ""), required: false}]')"
+  nrf="$(printf '%s' "$judge" | "$JQ" -c --argjson req "$req" --argjson r "$rollup" '[((.red // []) | map({name, detailsUrl}))
+      + ((.pending // []) | map(. as $n | {name: $n, detailsUrl: (($r | map(select(.name == $n)) | first // {}).detailsUrl // "")}))
+      | .[] | . + {required: (.name as $n | $req | index($n) != null)}]')"
   waited="$(printf '%s' "$scoped" | "$JQ" -c --argjson j "$judge" '(. + ($j.judged // [])) | reduce .[] as $n ([]; if index($n) then . else . + [$n] end)')"
   outputs='[]'
   while IFS= read -r c; do
@@ -894,8 +903,9 @@ rh_classify() {
       | [$req[] | . as $n | ($r | map(select(.name == $n)) | first) as $c
          | if $c == null then {name: $n, detailsUrl: ""} elif ($g | index($c.state)) then empty else {name: $n, detailsUrl: $c.detailsUrl} end]')"
   # READY means every check at the head is green: the non-required red / still-running checks (rh_read's whole-rollup
-  # judgement, minus ignore_checks) join the same list, each `required: false`, so probe / fix / churn treat them alike
-  rf="$(printf '%s' "$rf" | "$JQ" -c --argjson nr "$(stj round_nr_failing)" '. + $nr')"
+  # judgement, minus ignore_checks) join the same list, each `required: false`, so probe / fix / churn treat them alike;
+  # a required name the first-entry read above passed (a green entry first, a red one after) joins it `required: true`
+  rf="$(printf '%s' "$rf" | "$JQ" -c --argjson nr "$(stj round_nr_failing)" '. as $rf | $rf + [$nr[] | select(.name as $n | $rf | map(.name) | index($n) | not)]')"
   st_setj required_failing "$rf"
   if printf '%s' "$rf" | "$JQ" -e --argjson f "$(stj checks_ever_fixed)" 'map(.name) as $r | any($f[]; . as $x | $r | index($x))' >/dev/null 2>&1; then
     st_set repeat_check_failure true

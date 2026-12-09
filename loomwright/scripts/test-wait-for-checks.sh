@@ -1199,6 +1199,18 @@ D68="$(fresh_stub_dir)"; write_names_stub "$D68" "$N_ROLL_PEND"   # ci in flight
 [ "$(ls "$D68/.supervisor/check-wait" 2>/dev/null | grep -c '\.json$')" = 2 ] \
   && ok "--all-checks and the default scope persist two deadlines" || no "deadline keys: $(ls "$D68/.supervisor/check-wait" 2>/dev/null | tr '\n' ' ')"
 rm -rf "$D68"
+echo "== 69. paid-plan 403 (no discovered list): the rollup-derived required set never shields a check from --ignore-checks =="
+P69_ROLL='[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS","state":""},{"context":"Vercel","state":"FAILURE","targetUrl":"https://vercel.example.invalid/x"}]'
+D69="$(fresh_stub_dir)"
+write_refusal_stub "$D69" "$PAID_BODY" "$PAID_ERR" "$P69_ROLL"
+OUT69="$(WFC_NO_LIST_GRACE=0 GH="$D69/gh" bash "$SUT" "$PR" --sha "$SHA" --bound 10 --interval 1 --all-checks --ignore-checks '["Vercel"]' --names 2>/dev/null)"
+rm -f "$D69/count"
+OUT69C="$(WFC_NO_LIST_GRACE=0 GH="$D69/gh" bash "$SUT" "$PR" --sha "$SHA" --bound 10 --interval 1 --all-checks --names 2>/dev/null)"
+if [ "$OUT69" = "SETTLED sha=deadbeef00 required=green review_producing=settled pending_names=none red_names=none" ] \
+   && [ "$OUT69C" = "SETTLED sha=deadbeef00 required=red review_producing=settled pending_names=none red_names=Vercel@-" ]; then
+  ok "paid-plan + --ignore-checks [Vercel] ⇒ required=green ($OUT69); control without it ⇒ $OUT69C"
+else no "paid-plan ignore: with '$OUT69' without '$OUT69C'"; fi
+rm -rf "$D69"
 
 echo "== 24. no state leaked into this test's cwd =="
 if [ "$LEAK_BEFORE" -eq 1 ] || [ ! -d .supervisor/check-wait ]; then ok "cwd has no new .supervisor/check-wait"; else no "state LEAKED into $(pwd)/.supervisor/check-wait"; fi

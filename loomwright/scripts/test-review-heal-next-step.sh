@@ -1082,6 +1082,19 @@ DRV_WAIT_CMD="" WFC_NO_LIST_GRACE=0 drv "$DRIVER" --result-file "$FIX/converged-
 [ "$(printf '%s' "$OUT" | jq -r '.decision // "none"')" != READY ] && [ "$(nr_side required_mode)" = '"no_required_list"' ] \
   && ok "B: AC 1 control — no config key: no_required_list, the red deployment status blocks READY (unchanged)" \
   || no "B: AC 1 control ⇒ $(nr_what) mode $(nr_side required_mode)"
+# AC6 with NO discovered list (paid-plan 403 ⇒ no_required_list, and --required-checks all-non-neutral), through the
+# REAL wait: the rollup-derived required set never shields a check from ignore_checks, so the ignored red deployment
+# status is skipped and reported (checks_ignored) — the same judgement the merge gate gives that config
+for n_flag in "" all-non-neutral; do
+  paid_case "$NR_CORE"; nr_cfg '{"auto_review": true, "ignore_checks": ["Vercel – widgets"]}'
+  DRV_WAIT_CMD="" WFC_NO_LIST_GRACE=0 drv "$DRIVER" --start drain ${n_flag:+--required-checks "$n_flag"}
+  DRV_WAIT_CMD="" WFC_NO_LIST_GRACE=0 drv "$DRIVER" --result-file "$FIX/converged-ready/report-1.json"
+  if [ "$(printf '%s' "$OUT" | jq -r '.decision')" = READY ] && grep -qx '  termination_reason: converged' < <(b_block) \
+     && grep -qx '  checks_ignored: \["Vercel – widgets"\]' < <(b_block) \
+     && [ "$(nr_side required_mode)" = "\"${n_flag:-no_required_list}\"" ]; then
+    ok "B: AC6 ${n_flag:-no_required_list} + ignore_checks [Vercel – widgets] ⇒ the red status is ignored (checks_ignored), READY converged"
+  else no "B: AC6 ${n_flag:-no_required_list} ignore ⇒ $(nr_what) mode $(nr_side required_mode) $(b_block | grep checks_)"; fi
+done
 # AC 1 — the scoped wait is handed the named set (and only under named)
 setup_case "$FIX/named-required-ready"; drv "$DRIVER" --start drain
 grep -q '^wait .* --call-max 540 --named-required \["Unit Tests"\]$' "$C/calls.log" \

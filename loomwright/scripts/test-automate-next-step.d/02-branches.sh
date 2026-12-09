@@ -244,3 +244,28 @@ B18_SC="$CASE_ROOT/.supervisor/automate/$CASE_RUN.next-step.json"
 if [ -z "$DRIVE_ERR" ] && [ -f "$B18_SC" ] && ! grep -qE 'head_refusal|stale-check' "$B18_SC"; then
   ok "B18: the fix-now re-drain (ns_drain_reset) clears a refused park's head_refusal / checks_ignored from the sidecar"
 else no "B18: the re-drain kept a head re-read key: $DRIVE_ERR"; [ -f "$B18_SC" ] && jq -c '{head_refusal, checks_ignored}' "$B18_SC" | sed 's/^/    /'; fi
+# B19 — RECONCILE's validation re-check with a GREEN head re-read that skipped an ignore_checks name: the
+# awaiting_merge park stands and one park line names the ignored check (never silently dropped); a mutant that
+# drops the green-route line call must turn the leg red
+B19_RES="$(printf '%s\n' "file: \"\$ROOT/.supervisor/config.json\" '{\"ignore_checks\":[\"e2e\"]}'" "$B17_RES")"
+b19_check() {
+  [ -z "$DRIVE_ERR" ] && grep -qF -- "- validation-gate: ok — " "$CASE_RF" \
+    && grep -qE "^- .* parked awaiting_merge $B17_PR — validation re-check passed at RECONCILE; ignored: e2e\$" "$CASE_RF" \
+    && [ "$(grep -c '; ignored: e2e' "$CASE_RF")" = 1 ] \
+    && grep -q 'status: awaiting_merge' "$CASE_RF" && ! grep -q 'check_red_after_ready' "$CASE_RF"
+}
+inline_run gate-validation-recheck-at-reconcile "$B19_RES"
+if b19_check; then
+  ok "B19: RECONCILE validation re-check ok + red e2e named in ignore_checks ⇒ awaiting_merge park, one park line '; ignored: e2e'"
+else no "B19: the reconcile green route dropped the ignored name: $DRIVE_ERR"; grep -E 'status:|parked|ignored|validation-gate' "$CASE_RF" | sed 's/^/    /'; fi
+B19M="$WORK/b19-mut"; mkdir -p "$B19M"
+for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || ln -s "$e" "$B19M/$(basename "$e")"; done
+sed '/^        \[ "\$lp" = refused \] || ns_rc_head_green_line "\$lp" || return 1$/d' "$DRIVER" > "$B19M/automate-next-step.sh"
+if cmp -s "$DRIVER" "$B19M/automate-next-step.sh"; then no "B19 mutation control: the mutation did not apply — inconclusive"
+else
+  new_scratch "$FIX/gate-validation-recheck-at-reconcile" && printf '%s\n' "$B19_RES" > "$CASE_DIR/mut.results" \
+    && drive "$FIX/gate-validation-recheck-at-reconcile" "$B19M/automate-next-step.sh" "$CASE_DIR/mut.results"
+  if ! b19_check; then ok "B19 mutation control (green-route park line dropped): the leg fails on the mutant"
+  else no "B19 mutation control: the leg passed with the green-route park line dropped"; fi
+fi
+rm -rf "$B19M"

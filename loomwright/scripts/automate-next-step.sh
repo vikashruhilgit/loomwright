@@ -2217,6 +2217,9 @@ ns_reconcile_open() { # the PR reads OPEN (or unreadable — reconcile-item's sa
         lp=awaiting_merge
         if [ "$(st once_rc_vg_park)" != true ] && ! ns_head_verdict; then lp=refused
         elif ns_lane; then lp="$(bash "$H" lane-park --root "$ROOT" 2>/dev/null | tail -n 1)"; [ "$lp" = awaiting_merge ] || lp=ready_for_release; fi
+        # a green re-read's ignored names / malformed advisory ride on one park line (ns_park's shape), written
+        # once and BEFORE the park write: a retry after a failed write re-reads, never appends it twice
+        [ "$lp" = refused ] || ns_rc_head_green_line "$lp" || return 1
         if [ "$lp" = refused ]; then
           ns_rc_head_refuse || return 1
         elif [ "$lp" = ready_for_release ]; then
@@ -3450,6 +3453,18 @@ ns_rc_head_refuse() {
   fi
   ns_head_keys_clear
 }
+# ns_rc_head_green_line <awaiting_merge|ready_for_release> — RECONCILE's validation re-check passed the head re-read:
+# when it skipped an ignore_checks name or read a malformed key, ONE park line in ns_park's shape names them (nothing
+# is written when there is nothing to name — the park write itself is unchanged). Once-guarded.
+ns_rc_head_green_line() {
+  local sfx="" hx line
+  hx="$(st checks_ignored)"; [ -n "$hx" ] && sfx="$sfx; $hx"
+  hx="$(st checks_advisory)"; [ -n "$hx" ] && sfx="$sfx; $hx"
+  [ -n "$sfx" ] || return 0
+  if [ "$1" = ready_for_release ]; then line="$(ns_ts) parked ready_for_release — PR $PR READY; do not merge yet — wave open (no merge watcher armed in a lane)"
+  else line="$(ns_ts) parked awaiting_merge $PR — validation re-check passed at RECONCILE"; fi
+  ns_once once_rc_hc_green ns_progress "$line$sfx"
+}
 ns_after_validation() {
   ns_head_checks || return 0
   if ns_lane; then
@@ -3548,7 +3563,7 @@ ns_gate_eval() {
   rm -f "$errf"; ns_ignored_fold <<<"$gl"; gl="$(printf '%s\n' "$gl" | tail -n 1)"
   case "$gl" in
     MERGE)
-      ns_progress "$(ns_ts) gate-eval: MERGE$(st checks_ignored | sed 's/^./; &/')" || return 1
+      ns_progress "$(ns_ts) gate-eval: MERGE$(st checks_ignored | sed 's/^./; &/')$(st checks_advisory | sed 's/^./; &/')" || return 1
       ns_claim_finish MERGE   # merged: the plain release
       st_set gate_line MERGE; st_set order merge; NEXT=dismissed; return 0 ;;
     "PARK: "*) ;;

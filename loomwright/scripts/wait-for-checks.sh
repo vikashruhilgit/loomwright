@@ -50,8 +50,11 @@
 #                  documented default).
 #   --all-checks   OPT-IN. Widens the scope to the WHOLE rollup: every check
 #                  at the sha (plus the required contexts — an absent one is
-#                  pending), minus the --ignore-checks names (a required
-#                  context is never ignored). A non-required check is judged
+#                  pending), minus the --ignore-checks names (a DISCOVERED
+#                  required context — protection, rulesets, --named-required
+#                  — is never ignored; under the paid-plan refusal the
+#                  rollup-derived required set drops the ignored names, as
+#                  the merge gate does). A non-required check is judged
 #                  by checks-rollup.sh's `checks_rollup_judge` (the one state
 #                  table): still running ⇒ not settled, red ⇒ red. `required=`
 #                  then reports that WHOLE scope's verdict: green only when
@@ -609,11 +612,13 @@ while :; do
   all_pending_names=""
 
   if [ "$live_sha" = "$SHA" ]; then
-    # No required list can exist: this poll's rollup IS the required set.
+    # No required list can exist: this poll's rollup IS the required set. A DERIVED set never shields a check from
+    # --ignore-checks (only a discovered list does, as at the merge gate): under --all-checks the ignored names drop
+    # out of it (IGNORE_JSON is `[]` without --all-checks)
     if [ "$no_required_list" -eq 1 ]; then
-      required_contexts_json="$(printf '%s' "$rollup" | "$JQ_BIN" -c '
+      required_contexts_json="$(printf '%s' "$rollup" | "$JQ_BIN" -c --argjson ig "$IGNORE_JSON" '
         [ .[] | select(((.conclusion // "") | ascii_upcase) as $c | $c != "NEUTRAL" and $c != "SKIPPED")
-          | (.name // .context // "") | select(. != "") ] | unique
+          | (.name // .context // "") | select(. != "") | select(. as $n | $ig | index($n) | not) ] | unique
       ' 2>/dev/null || echo '[]')"
       [ -n "$required_contexts_json" ] || required_contexts_json="[]"
     fi
