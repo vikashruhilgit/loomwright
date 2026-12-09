@@ -101,10 +101,13 @@ _ar_is_ver() { printf '%s' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; }
 # ---- run file readers ---------------------------------------------------------------------------
 _ar_is_run_file() { env LC_ALL=C grep -q '^# Automate Run:' "$1" 2>/dev/null; }
 _ar_status() { awk '/^## Status:/ { sub(/^## Status:[[:space:]]*/, ""); sub(/[[:space:]].*$/, ""); print; exit }' "$1" 2>/dev/null; }
-# _ar_rc_get <rf> <key> — the value of `- <key>: <v>` inside ## Run Config (up to ` | ` or a trailing ` — …`)
+# _ar_rc_get <rf> <key> — the value of `- <key>: <v>` inside ## Run Config (up to ` | ` or a trailing ` — …`).
+# Whitespace around `-` and `:` is tolerated, as automate-next-step.sh's ns_parallel reads the same marker;
+# _ar_rc_set matches the same pattern, so it replaces such a line rather than adding a second one.
+# Keys are fixed identifiers ([a-z_]), so they are safe inside the regex.
 _ar_rc_get() {
-  awk -v k="- $2: " '/^## / { c = ($0 ~ /^## Run Config/); next }
-    c && index($0, k) == 1 { v = substr($0, length(k) + 1); sub(/ \| .*$/, "", v); sub(/ — .*$/, "", v); sub(/[[:space:]]+$/, "", v); print v; exit }' "$1" 2>/dev/null
+  awk -v k="$2" 'BEGIN { re = "^-[[:space:]]*" k "[[:space:]]*:" } /^## / { c = ($0 ~ /^## Run Config/); next }
+    c && match($0, re) { v = substr($0, RLENGTH + 1); sub(/^[[:space:]]+/, "", v); sub(/ \| .*$/, "", v); sub(/ — .*$/, "", v); sub(/[[:space:]]+$/, "", v); print v; exit }' "$1" 2>/dev/null
 }
 # _ar_cur_get <rf> <key> — the value of `<key>: <v>` on a `## Current` line (first match)
 _ar_cur_get() {
@@ -116,10 +119,10 @@ _ar_cur_get() {
 _ar_rc_set() {
   local rf="$1" tmp
   tmp="$(mktemp "$rf.XXXXXX")" || return 1
-  AR_LINE="- $2: $3" AR_KEY="- $2: " awk '
-    BEGIN { line = ENVIRON["AR_LINE"]; k = ENVIRON["AR_KEY"] }
+  AR_LINE="- $2: $3" AR_KEY="$2" awk '
+    BEGIN { line = ENVIRON["AR_LINE"]; re = "^-[[:space:]]*" ENVIRON["AR_KEY"] "[[:space:]]*:" }
     /^## / { if (c && !done) { print line; done = 1 } c = ($0 ~ /^## Run Config/); print; next }
-    c && index($0, k) == 1 { if (!done) { print line; done = 1 } next }
+    c && $0 ~ re { if (!done) { print line; done = 1 } next }
     { print }
     END { if (c && !done) print line }' "$rf" > "$tmp" && mv -f "$tmp" "$rf" || { rm -f "$tmp"; return 1; }
 }

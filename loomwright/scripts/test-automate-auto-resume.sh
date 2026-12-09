@@ -259,6 +259,13 @@ out="$(bash "$AR" fire "$RF" --trigger install --installed 18.11.11)"
 check "o1c the opt-out is per wave only: install still resumes the lane" '[ "$(ncalls lanes)" = 1 ]'
 bash "$AR" set "$RF" pause_after_wave off >/dev/null
 check "o1d set replaces the line (one line)" '[ "$(grep -c "^- pause_after_wave:" "$RF")" = 1 ] && grep -qx -- "- pause_after_wave: off" "$RF"'
+fixture o1e
+sed -i.bak 's/^- parallel: 3$/-  parallel :  3/' "$RF" && rm -f "$RF.bak"
+printf -- '-  pause_after_wave :  on\n' > "$ROOT/o1e/pl"; awk -v l="$(cat "$ROOT/o1e/pl")" '{ print } /^-  parallel :/ { print l }' "$RF" > "$RF.t" && mv "$RF.t" "$RF"
+out="$(STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/59 2>&1)"
+check "o1e a loosely spaced Run Config is still read (parallel, pause_after_wave)" '[ "$(ncalls launcher)" = 0 ] && printf "%s" "$out" | grep -q "pause_after_wave is on"'
+bash "$AR" set "$RF" pause_after_wave off >/dev/null 2>&1
+check "o1f set replaces a loosely spaced line instead of adding one" '[ "$(awk "/^## Run Config/{c=1;next} /^## /{c=0} c" "$RF" | grep -c "pause_after_wave")" = 1 ] && grep -qx -- "- pause_after_wave: off" "$RF"'
 
 echo "(r1) two resumers race"
 fixture r1
