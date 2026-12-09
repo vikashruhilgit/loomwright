@@ -175,6 +175,28 @@ st_launch "$QL2" "$HQ/session-380" "$S"
 check "ST8d no record and no earlier dir: a new one under the current dir, recorded" \
   "$ST_RC:$(st_env)|$(cat "$P/.supervisor/automate/$PQ.L2.host-state" 2>/dev/null)" "0:$HQ/session-380/lane-$PQ-L2|$HQ/session-380/lane-$PQ-L2"
 
+# ST10: the live L2 shape. A pre-record lane whose only earlier dir holds a state.md projected FAILED (its session's log
+# ends in a session_end the SessionEnd hook wrote after the deny), and whose repo seed names that session, `running`,
+# with no branch. Adopted, seeded (from the log: still `failed`), the run spawn pending as a --continue spawn: the
+# publish guard still reads the run live (the union with the repo seed), the run-spawn gate matches the adopted copy's
+# branch, so FINALIZE's push is allowed once its marker is written, from a NEW Claude session too
+run lane-create "$RFQ" reqs/a.md 3 --parallel 3 >/dev/null; QL3="$T/work/primary-lanes/$PQ/L3"
+QD3="$HQ/session-374/lane-$PQ-L3"; ( umask 077; mkdir -p "$HQ/session-374" "$HQ/session-381" "$QD3/logs" )
+st_branch "$QL3" feature/st-q3; st_state "$QL3/.supervisor/state.md" sup-Q3
+st_state "$QD3/state.md" sup-Q3 feature/st-q3 failed
+jq -nc '{event: "session_end", status: "failed", session_id: "sup-Q3", cc_session_id: "cc-st"}' > "$QD3/logs/sup-Q3.jsonl"
+st_launch "$QL3" "$HQ/session-381" "$S"
+[ "$ST_RC" = 0 ] || printf '       ST10 launch output: %s\n' "$ST_OUT"
+check "ST10 pre-record lane with a FAILED earlier state.md: adopted and recorded" "$ST_RC:$(st_env):$(cat "$P/.supervisor/automate/$PQ.L3.host-state" 2>/dev/null)" "0:$QD3:$QD3"
+check "ST10b … the seed re-projects from its log: still failed, the branch kept" "$(sed -n 's/^- status: //p' "$QD3/state.md")|$(st_br "$QD3/state.md")" "failed|feature/st-q3"
+st_sidecar "$QL3" ""
+st_guard "$QL3" "$QD3" "git push origin feature/st-q3"
+check "ST10c before FINALIZE's marker: denied for the marker, not automate_run_unrun" \
+  "$G_RC:$(printf '%s' "$G_OUT" | grep -c automate_run_unrun | tr -d ' '):$(printf '%s' "$G_OUT" | grep -c 'no finalize-gate marker' | tr -d ' ')" "2:0:2"
+st_marker "$QL3" "$QD3"; st_guard "$QL3" "$QD3" "git push origin feature/st-q3"
+check "ST10d after the marker: FINALIZE's push is allowed" "$G_RC" 0
+rm -f "$QL3/.supervisor/automate/$PQ-L3.next-step.json"
+
 # Mutation controls. (a) the record never found (keyed per process, as if there were none) ⇒ ST2's relaunch from B
 # gets B's dir — the #1131 rule
 L_REC='_lanes_host_state_rec() { printf '"'"'%s'"'"' "$LN_PRIMARY/.supervisor/automate/$LN_PARENT.$LN_LANE.host-state"; }'
