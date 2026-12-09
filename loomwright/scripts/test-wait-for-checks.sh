@@ -1192,6 +1192,28 @@ write_names_stub "$D67" "$AC_PEND"
 OUT67="$(GH="$D67/gh" bash "$D67/s/wait-for-checks.sh" "$PR" --sha "$SHA" --bound 0 --interval 1 --all-checks 2>/dev/null)"
 case "$OUT67" in *" required=unknown "*) ok "library missing ⇒ $OUT67" ;; *) no "library missing: '$OUT67'" ;; esac
 rm -rf "$D67"
+echo "== 67b. --all-checks, library missing, required ci RED ⇒ required=red, never downgraded to unknown (SETTLED and ELAPSED) =="
+# The unreadable whole-rollup judgement only says the non-required scope is unknown; a red required check is
+# computed independently and must stay red so drain-subfloor-decision.sh's repeat_check_failure still matches.
+D67B="$(fresh_stub_dir)"; mkdir -p "$D67B/s" "$D67B/m"
+cp "$SUT" "$HERE/protection-paid-plan.sh" "$HERE/required-checks-rulesets.sh" "$HERE/required-checks-named.sh" "$HERE/resolve-base-branch.sh" "$D67B/s/" 2>/dev/null
+cp "$D67B/s/"*.sh "$D67B/m/"
+# mutation control: the pre-fix override (all_unknown downgrades unconditionally) at both sites
+sed 's/\[ "\$all_unknown" -eq 1 \] && \[ "\$required_green" -eq 1 \] && _req_field="unknown"/[ "$all_unknown" -eq 1 ] \&\& _req_field="unknown"/' \
+  "$SUT" > "$D67B/m/wait-for-checks.sh"
+# the running claude-review is matched by an explicit review pattern so the SETTLED gate stays open (ELAPSED site)
+AC_CI_RED_RP='{"headRefOid":"deadbeef00","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"FAILURE","state":""},{"name":"claude-review","status":"IN_PROGRESS","conclusion":"","state":""}]}'
+write_names_stub "$D67B" "$AC_CI_RED"
+OUT67B="$(GH="$D67B/gh" bash "$D67B/s/wait-for-checks.sh" "$PR" --sha "$SHA" --bound 0 --interval 1 --all-checks 2>/dev/null)"
+OUT67BM="$(GH="$D67B/gh" bash "$D67B/m/wait-for-checks.sh" "$PR" --sha "$SHA" --bound 0 --interval 1 --all-checks 2>/dev/null)"
+write_names_stub "$D67B" "$AC_CI_RED_RP"
+OUT67E="$(GH="$D67B/gh" bash "$D67B/s/wait-for-checks.sh" "$PR" --sha "$SHA" --bound 0 --interval 1 --all-checks --review-check-pattern 'claude*' 2>/dev/null)"
+OUT67EM="$(GH="$D67B/gh" bash "$D67B/m/wait-for-checks.sh" "$PR" --sha "$SHA" --bound 0 --interval 1 --all-checks --review-check-pattern 'claude*' 2>/dev/null)"
+case "$OUT67B" in "SETTLED sha=deadbeef00 required=red "*) ok "SETTLED: red required ci stays red ⇒ $OUT67B" ;; *) no "SETTLED red required downgraded: '$OUT67B'" ;; esac
+case "$OUT67E" in "ELAPSED sha=deadbeef00 required=red review_producing=elapsed "*) ok "ELAPSED: red required ci stays red ⇒ $OUT67E" ;; *) no "ELAPSED red required downgraded: '$OUT67E'" ;; esac
+case "$OUT67BM|$OUT67EM" in *" required=unknown "*"|"*" required=unknown "*) ok "mutation control: the unconditional override reads unknown at both sites" ;;
+  *) no "mutation control not detected (sed missed?): '$OUT67BM' / '$OUT67EM'" ;; esac
+rm -rf "$D67B"
 echo "== 68. --all-checks keys its own resumable deadline (a narrower wait's state is never resumed) =="
 D68="$(fresh_stub_dir)"; write_names_stub "$D68" "$N_ROLL_PEND"   # ci in flight: neither scope settles
 ( cd "$D68" && GH="$D68/gh" bash "$SUT" "$PR" --sha "$SHA" --bound 30 --interval 1 --call-max 1 >/dev/null 2>&1

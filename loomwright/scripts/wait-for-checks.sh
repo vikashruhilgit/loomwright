@@ -608,7 +608,7 @@ while :; do
   required_green=1
   rp_settled=1        # vacuously settled when not tracked (--required-only)
   pending_names=""
-  all_unknown=0       # --all-checks: the whole-rollup judgement could not be computed ⇒ required=unknown
+  all_unknown=0       # --all-checks: the whole-rollup judgement could not be computed ⇒ required=unknown (a red required check stays red)
   all_pending_names=""
 
   if [ "$live_sha" = "$SHA" ]; then
@@ -660,7 +660,8 @@ EOF_STATS
 
     # --all-checks: every NON-required check at the sha joins the verdict, judged by checks-rollup.sh (the required
     # contexts keep the stats above; they are the never-ignore set, so an exception never drops one). Still running
-    # ⇒ not settled (named in pending=); red ⇒ required=red; an unreadable judgement ⇒ required=unknown.
+    # ⇒ not settled (named in pending=); red ⇒ required=red; an unreadable judgement ⇒ required=unknown, unless a required check is already red
+    # (the required stats above are computed independently, so their red stands).
     if [ "$ALL_CHECKS" -eq 1 ]; then
       _all_j="$(checks_rollup_judge "$JQ_BIN" "$rollup" "$IGNORE_JSON" "$required_contexts_json")"
       _all_rc=$?
@@ -724,7 +725,7 @@ EOF_ROWS
     _req_field="red"
     [ "$required_green" -eq 1 ] && _req_field="green"
     [ "$protection_unknown" -eq 1 ] && _req_field="unknown"
-    [ "$all_unknown" -eq 1 ] && _req_field="unknown"
+    [ "$all_unknown" -eq 1 ] && [ "$required_green" -eq 1 ] && _req_field="unknown"   # a known red required check stays red
     [ -n "$STATE_FILE" ] && rm -f "$STATE_FILE" 2>/dev/null   # terminal ⇒ a later --continue fails closed
     printf 'SETTLED sha=%s required=%s review_producing=settled%s\n' "$SHA" "$_req_field" "$(names_suffix)"
     exit 0
@@ -743,7 +744,7 @@ EOF_ROWS
       [ "$required_green" -eq 1 ] && _req_field="green"
     fi
     [ "$protection_unknown" -eq 1 ] && _req_field="unknown"
-    [ "$all_unknown" -eq 1 ] && _req_field="unknown"
+    [ "$all_unknown" -eq 1 ] && [ "$required_green" -eq 1 ] && _req_field="unknown"   # a known red required check stays red
     _rp_field="elapsed"
     [ "$rp_settled" -eq 1 ] && _rp_field="settled"
     [ -n "$pending_names" ] || pending_names="none"
