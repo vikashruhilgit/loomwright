@@ -132,10 +132,10 @@
 # across files is new: the session log first, then the others sorted — an agent's rows live in one session's log,
 # so the per-agent "first P row / latest rejected" rules read that log's order unchanged. When any other log was
 # read the output carries an additive `"lane_logs": N` (diagnostic only). Suite: test-lane-children-union.sh.
-# HONEST LIMIT: if ONE agent's rows ever split across two of these files (stopped in one session, resumed by
-# SendMessage in a later one), "latest rejected" follows file order (session log, then sorted paths), not wall-clock
+# HONEST LIMIT: if ONE agent's rows ever split across two of these files (stopped in one session, resumed by a
+# message in a later one), "latest rejected" follows file order (session log, then sorted paths), not wall-clock
 # order. Any non-rejected subtask_complete or task_return row still settles it as before; only the A5 rule for a
-# bare SubagentStop `ended` row can read the wrong file's last stop. Extras are de-duplicated by path, not inode.
+# bare stop-seam `ended` row can read the wrong file's last stop. Extras are de-duplicated by path, not inode.
 #
 # Co-located static suite: test-check-children-settled.sh.
 
