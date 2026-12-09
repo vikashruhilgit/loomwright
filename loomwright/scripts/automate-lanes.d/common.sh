@@ -149,6 +149,8 @@ _lanes_host_state() (
   else
     _lw_private_dir "$d" || exit 2
   fi
+  # backstop only: d is a direct child of the validated parent, so this cannot fire once that check passed. Any new
+  # refusal belongs ABOVE the create step (_lw_private_mkdir), never here, or a refused launch leaves a dir behind.
   LOOMWRIGHT_HOST_STATE_DIR="$d" lw_host_state_dir "$LN_DIR" >/dev/null || { printf 'lane host state dir %s is inside the lane checkout' "$d"; exit 1; }
   printf '%s' "$d"
 )
