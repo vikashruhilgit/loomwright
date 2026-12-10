@@ -200,6 +200,79 @@ LEG_MSG=""
 if leg_prs_terminal "$DRIVER"; then ok "PS2: check_pending still pending, another check red, or the head moved ⇒ the terminal park as before"
 else no "PS2: $LEG_MSG"; fi
 
+# ---- the settle at a MOVED head (lane L1, PR #1130): escalated check_pending at sha A; the lane then merged main and
+# pushed B, and the drain's own state file records READY at B. A resume re-reads the PR now: head still B, MERGEABLE,
+# every check green ⇒ that READY goes to GATE (no re-drain spawn) and the item parks as after any READY drain. A READY
+# at B with the head now C, a red check, a PR that is not MERGEABLE, or a state that is not READY ⇒ the park as before.
+# psm_setup <rollup json> [pr head] [mergeable] [drain decision] — check_pending | check: ci | sha: A, checkout at B
+psm_setup() {
+  local rollup="$1" head mg="${3:-MERGEABLE}" dec="${4:-READY}" hash f
+  prr_setup - 1 || return 1
+  head="${2:-$PRR_B}"
+  in_case "$DRIVER" "$R_SEAMS" bash "$H" current-escalation "$CASE_RF" --cause check_pending --check ci --sha "$PRR_A" >/dev/null 2>&1 \
+    || { LEG_MSG="current-escalation check_pending refused"; return 1; }
+  mkdir -p "$CASE_ROOT/${PRR_ITEM%/*}"; printf '# 39a sweep\n\n## Acceptance Criteria\n- [ ] the sweep runs\n' > "$CASE_ROOT/$PRR_ITEM"
+  hash="$(printf '%s' "$PRR_PR" | shasum | cut -d' ' -f1)"
+  mkdir -p "$CASE_ROOT/.supervisor/review-heal"; f="$CASE_ROOT/.supervisor/review-heal/$hash.next-step.json"
+  jq -cn --arg d "$dec" --arg h "$PRR_B" --arg pr "$PRR_PR" '{decision: $d, head_sha: $h, result_text: ("```yaml\nREVIEW_HEAL_RESULT:\n  schema_version: 2\n  decision: " + $d + "\n  iterations: 2\n  issues_fixed: 0\n  remaining_issues: 0\n  pr_url: \"" + $pr + "\"\n  notified: true\n  rounds: 2\n  max_rounds: 5\n  fix_cycles: 0\n  repeat_check_failure: false\n  unresolved_bot_feedback: false\n  termination_reason: converged\n  rules_gate: none\n```")}' > "$f"
+  printf '0\tpr view %s --json state,headRefOid,mergeable,statusCheckRollup\t{"state":"OPEN","headRefOid":"%s","mergeable":"%s","statusCheckRollup":%s}\n' \
+    "$PRR_PR" "$head" "$mg" "$rollup" > "$CASE_DIR/gh.pre"
+  cat "$CASE_GH" >> "$CASE_DIR/gh.pre" && mv "$CASE_DIR/gh.pre" "$CASE_GH"
+}
+# PS3: READY at the moved head B, every check green, MERGEABLE ⇒ no spawn: the settle line, the settle re-drain lines
+# at B, ready_sha B, and GATE's awaiting_merge park — the escalation line gone
+leg_psm_settle() {
+  local drv="$1"
+  psm_setup "$PRS_GREEN" || return 1
+  ns_call "$drv" --start pick --session-id "$P_SID" --non-interactive
+  printf '%s' "$NC_OUT" | jq -e '.do == "park"' >/dev/null 2>&1 && ! printf '%s' "$NC_OUT" | jq -e '.do == "spawn"' >/dev/null 2>&1 \
+    || { LEG_MSG="READY at the moved head ⇒ not a park: exit $NC_RC '${NC_OUT:0:240}' ${NC_ERR:0:200}"; return 1; }
+  grep -qE "^- [0-9TZ:-]+ settle: $PRR_PR escalated check_pending \(ci\) at ${PRR_A}; the head moved to ${PRR_B}, where the drain's own state records READY" "$CASE_RF" \
+    && grep -qE "^- [0-9TZ:-]+ owned drain started \(settle re-drain\) — /review-pr $PRR_PR .* @ ${PRR_B}$" "$CASE_RF" \
+    && grep -qE "^- [0-9TZ:-]+ settle re-drain READY \(converged" "$CASE_RF" \
+    && grep -q "^- ready_sha: ${PRR_B} " "$CASE_RF" \
+    || { LEG_MSG="settle lines missing: $(grep -nE 'settle|drain|ready_sha' "$CASE_RF" | tail -n 6 | tr '\n' ';')"; return 1; }
+  grep -q "^- item: $PRR_ITEM | status: awaiting_merge " "$CASE_RF" && ! grep -q '^- escalation_cause: ' "$CASE_RF" \
+    || { LEG_MSG="not parked awaiting_merge / escalation kept: $(sed -n '/^## Current/,/^## Progress/p' "$CASE_RF" | tr '\n' ';')"; return 1; }
+  return 0
+}
+# PS4: the same in an N > 1 lane ⇒ GATE's lane rule parks ready_for_release (what wave-build needs)
+leg_psm_lane() {
+  local drv="$1"
+  psm_setup "$PRS_GREEN" || return 1
+  printf '{"parallel": 2}\n' > "$CASE_ROOT/.supervisor/lane.json"
+  NS_FRESH=1 ns_call "$drv" --start pick --session-id "$P_SID" --non-interactive
+  grep -q "^- item: $PRR_ITEM | status: ready_for_release " "$CASE_RF" && grep -qE "^- [0-9TZ:-]+ settle re-drain READY " "$CASE_RF" \
+    || { LEG_MSG="lane ⇒ not ready_for_release: exit $NC_RC '${NC_OUT:0:200}' ${NC_ERR:0:200} $(sed -n '/^## Current/,/^## Progress/p' "$CASE_RF" | tr '\n' ';')"; return 1; }
+  return 0
+}
+# PS5: READY at B but the head is now C, a red check at B, B not MERGEABLE, or the drain state not READY ⇒ the
+# terminal park as before: no settle line, the escalation kept
+leg_psm_terminal() {
+  local drv="$1" c
+  for c in head-c red conflicting escalated; do
+    case "$c" in
+      head-c) psm_setup "$PRS_GREEN" 0123456789abcdef0123456789abcdef01234567 || return 1 ;;
+      red) psm_setup "$PRS_RED" || return 1 ;;
+      conflicting) psm_setup "$PRS_GREEN" "" CONFLICTING || return 1 ;;
+      escalated) psm_setup "$PRS_GREEN" "" MERGEABLE ESCALATED || return 1 ;;
+    esac
+    ns_call "$drv" --start pick --session-id "$P_SID" --non-interactive
+    prr_is_park && ! grep -q ' settle: ' "$CASE_RF" && grep -q '^- escalation_cause: check_pending ' "$CASE_RF" \
+      || { LEG_MSG="$c ⇒ '${NC_OUT:0:200}' ${NC_ERR:0:120} (want the escalated park)"; return 1; }
+  done
+  return 0
+}
+LEG_MSG=""
+if leg_psm_settle "$DRIVER"; then ok "PS3: escalated check_pending at A, head moved to B with the drain's READY at B, MERGEABLE, every check green ⇒ that READY runs through GATE to the awaiting_merge park, no re-drain spawn"
+else no "PS3: $LEG_MSG"; fi
+LEG_MSG=""
+if leg_psm_lane "$DRIVER"; then ok "PS4: the same in an N > 1 lane ⇒ parked ready_for_release"
+else no "PS4: $LEG_MSG"; fi
+LEG_MSG=""
+if leg_psm_terminal "$DRIVER"; then ok "PS5: READY at B but the head now C, a red check, not MERGEABLE, or the drain state not READY ⇒ the escalated park as before"
+else no "PS5: $LEG_MSG"; fi
+
 # ---- the push retry through the REAL publish guard (lane L1, PR #1130): the lane's Supervisor run still reads
 # running, so the guard gates the retried push and wants a finalize-gate marker for that run's plugin session at
 # HEAD. The spawn's push lines are run here exactly as the model runs them — each one first through the real

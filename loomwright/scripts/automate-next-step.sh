@@ -2314,6 +2314,8 @@ ns_reconcile_open() { # the PR reads OPEN (or unreadable — reconcile-item's sa
   if ns_push_retry_due; then NEXT=push-retry; return 0; fi
   # an escalated check_pending park whose check has since gone green at the same head: the drain's next round
   if ns_settle_due; then NEXT=settle; return 0; fi
+  # a head-tied escalated park whose head has since moved, the drain's own state READY at the new head: GATE
+  if ns_settle_ready_due; then NEXT=settle-ready; return 0; fi
   ns_open_pr_park   # §8: an open PR blocks PICK
 }
 # ------------------------------------------------------------------------------------------------
@@ -2430,6 +2432,79 @@ ns_settle_due() {
     elif all(.statusCheckRollup[]; green) then "yes" else "no" end' 2>/dev/null)"
   [ "$ok" = yes ] || return 1
   st_set settle_check "$chk"; st_set settle_head "$h"
+}
+# ------------------------------------------------------------------------------------------------
+# RECONCILE's settle at a MOVED head (run automate-2026-12-09-005520, lane L1, PR #1130). A head-tied escalated
+# park (escalation_cause check_pending | check_red_unrelated | check_red, recorded at sha A) whose branch then had
+# to move — main merged in, pushed as B — can never match ns_settle_due (it wants the head still at A), and the
+# re-drain that ran at B and ended READY is recorded only in the drain's own state file. Due ONLY when all hold
+# (anything unreadable ⇒ not due, the terminal open-PR park as before):
+#   - ## Current reads `status: escalated` with one of those causes and a hex `sha` (A);
+#   - the drain's OWN state file for this PR (.supervisor/review-heal/<pr hash>.next-step.json, written by
+#     review-heal-next-step.sh, never model prose) records decision READY at head_sha B, and its result_text is a
+#     REVIEW_HEAL_RESULT block whose decision is READY;
+#   - B is not A, and A is an ancestor of B (the READY came after the escalated head, never before it);
+#   - the checkout is ON the item's branch with HEAD = B (nothing unpushed, nothing newer);
+#   - ONE `gh pr view --json state,headRefOid,mergeable,statusCheckRollup`, read now, says the PR is OPEN, its
+#     head is B (a READY at a sha that is no longer the head never settles), mergeable is MERGEABLE, and the
+#     rollup is non-empty with every entry completed and non-red (the named check, when one is recorded, present).
+# It then takes that READY as the settle drain's report: drain-result and GATE run exactly as after a settle
+# re-drain (validation gate, the lane's park rule, the dismissed-findings step, the park). No re-drain is spawned.
+# ------------------------------------------------------------------------------------------------
+ns_settle_ready_due() {
+  local l cause chk sha f rh rt br hl pv h ok
+  [ "$STATUS" = escalated ] || return 1
+  case "$BRANCH" in ''|null) return 1 ;; esac
+  l="$(ns_section '## Current' | grep -m1 '^- escalation_cause: ' || true)"; [ -n "$l" ] || return 1
+  cause="$(printf '%s' "$l" | sed 's/^- escalation_cause: //; s/ |.*//')"
+  case "$cause" in check_pending|check_red_unrelated|check_red) ;; *) return 1 ;; esac
+  chk="$(ns_kv "$l" check)"; sha="$(ns_kv "$l" sha)"
+  [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]] || return 1
+  f="$ROOT/.supervisor/review-heal/$(ns_pr_hash "$PR").next-step.json"
+  [ -f "$f" ] || return 1
+  rh="$("$JQ" -r 'if .decision == "READY" then (.head_sha // empty) else empty end' "$f" 2>/dev/null)"
+  [[ "$rh" =~ ^[0-9a-f]{40}$ ]] || return 1
+  rt="$("$JQ" -r '.result_text // empty' "$f" 2>/dev/null)"
+  [ "$(printf '%s\n' "$rt" | ns_block_field REVIEW_HEAL_RESULT decision)" = READY ] || return 1
+  case "$rh" in "$sha"*) return 1 ;; esac
+  br="$(git -C "$ROOT" symbolic-ref -q --short HEAD 2>/dev/null)"; [ "$br" = "$BRANCH" ] || return 1
+  hl="$(git -C "$ROOT" rev-parse -q --verify HEAD 2>/dev/null)"; [ "$hl" = "$rh" ] || return 1
+  git -C "$ROOT" merge-base --is-ancestor "$sha" "$rh" 2>/dev/null || return 1
+  pv="$(ns_gh pr view "$PR" --json state,headRefOid,mergeable,statusCheckRollup)"
+  [ "$(printf '%s' "$pv" | "$JQ" -r '.state // empty' 2>/dev/null)" = OPEN ] || return 1
+  h="$(printf '%s' "$pv" | "$JQ" -r '.headRefOid // empty' 2>/dev/null)"
+  [ "$h" = "$rh" ] || return 1
+  [ "$(printf '%s' "$pv" | "$JQ" -r '.mergeable // empty' 2>/dev/null)" = MERGEABLE ] || return 1
+  case "$chk" in ''|null) chk="" ;; esac
+  ok="$(printf '%s' "$pv" | "$JQ" -r --arg c "$chk" '
+    def green: if has("state") and (has("status") | not) then ((.state // "") | ascii_upcase) == "SUCCESS"
+      else ((.status // "") | ascii_upcase) == "COMPLETED" and ((.conclusion // "") | ascii_upcase | IN("SUCCESS","NEUTRAL","SKIPPED")) end;
+    if (.statusCheckRollup | type) != "array" or (.statusCheckRollup | length) == 0 then "no"
+    elif $c != "" and ([.statusCheckRollup[] | select((.name // .context // "") == $c)] | length) == 0 then "no"
+    elif all(.statusCheckRollup[]; green) then "yes" else "no" end' 2>/dev/null)"
+  [ "$ok" = yes ] || return 1
+  st_set settle_check "${chk:-null}"; st_set settle_head "$h"; st_set settle_from "$sha"; st_set settle_cause "$cause"
+}
+# step: settle-ready — the claim, ## Current back to running, ONE Progress line, then the drain's recorded READY
+# (re-read and re-checked against the held head) is taken as the settle drain's report ⇒ drain-result ⇒ GATE
+ns_settle_ready() {
+  local chk h from cause f rt r
+  chk="$(st settle_check)"; h="$(st settle_head)"; from="$(st settle_from)"; cause="$(st settle_cause)"
+  [ -n "$h" ] && [ -n "$from" ] && [ -n "$cause" ] || { ns_err "settle-ready: no recorded head / escalated sha — nothing written"; NS_RC=2; return 1; }
+  f="$ROOT/.supervisor/review-heal/$(ns_pr_hash "$PR").next-step.json"
+  rt="$("$JQ" -r --arg h "$h" 'if .decision == "READY" and .head_sha == $h then (.result_text // empty) else empty end' "$f" 2>/dev/null)"
+  [ -n "$rt" ] || { ns_err "settle-ready: the drain state no longer records READY at $h — nothing written"; NS_RC=2; return 1; }
+  ns_claim_gate settle take; case "$?" in 0) ;; 3) return 0 ;; *) return 1 ;; esac
+  ns_once once_sr_esc ns_call_writer current-escalation "$RF" --cause null || return 1
+  ns_once once_sr_cur ns_call_writer current-set "$RF" --item "$ITEM" --status running --pause-reason null || return 1
+  ns_status running || return 1
+  ns_once once_sr_line ns_progress "$(ns_ts) settle: $PR escalated $cause ($chk) at $from; the head moved to $h, where the drain's own state records READY — the PR is MERGEABLE and every check at $h is completed and green; that READY is the settle re-drain's result, no re-drain spawned" || return 1
+  ns_refresh
+  ns_drain_reset; st_set drain_kind settle; st_set drain_started_at "$(ns_ts)"; st_set drain_head_sha "$h"
+  st_set item "$ITEM"; st_set pr "$PR"
+  r="$("$JQ" -cn --arg t "$rt" --arg h "$h" '{review_heal_result: $t, head_sha: $h, ready_sha: $h}')"
+  ns_take_drain_report "$r"
+  NEXT=drain-result
 }
 # step: settle — the claim, ## Current back to running, ONE Progress line, then the `settle re-drain` spawn (the
 # owned drain's invocation, run inline): the escalated drain's next round, its round ledger per PR
@@ -4685,6 +4760,7 @@ ns_dispatch() {
     push-retry) ns_push_retry ;;
     push-retry-denied) ns_push_retry_denied ;;
     settle) ns_settle ;;
+    settle-ready) ns_settle_ready ;;
     trail-gate) ns_trail_gate ;;
     trail-unstage) ns_trail_unstage ;;
     budget) ns_budget ;;
