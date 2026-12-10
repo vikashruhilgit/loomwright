@@ -1,8 +1,8 @@
 $ gate-eval https://github.com/vikashruhilgit/loomwright/pull/555 "$AD/ctx.json" --root "$ROOT"
-PARK: checks_not_green
+PARK: checks_not_green — ci
 = 0
 $ loop: cp "$PREV" "$ROOT/.gate.line"; cat "$PREV"
-PARK: checks_not_green
+PARK: checks_not_green — ci
 = 0
 $ loop: sed 's/^## Status: running$/## Status: paused/' "$RF" | bash "$H" runfile-write "$RF"
 = 0

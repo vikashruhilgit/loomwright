@@ -64,6 +64,14 @@
 #       (protected > flag > config > paid-plan), the wait and the confirming pass handed the set, a reviews-only
 #       404 ignoring it, `required_check_absent`, a malformed key, usage refusals, --root's config, and no
 #       `--required-checks` in any drain invocation automate-next-step.sh builds.
+#   N   EVERY CHECK AT THE HEAD (ready-means-every-check-green). A running non-required check is waited on
+#       (`--all-checks --ignore-checks <json>` before `--call-max 540`) and listed in checks_waited; a red one is
+#       never READY — the fix worker gets it (`required: false`), or, probed untrusted_infra, ESCALATED
+#       non_required_check_failed naming it and ignore_checks (check-driven cause); the sub-floor confirm (REAL
+#       wait) with a red non-required check ⇒ confirming_pass_failed, green ⇒ sub_floor_converged; ignore_checks
+#       honoured (checks_ignored, `ignored: <name>` in the ESCALATED comment), a required check never ignored, a
+#       malformed key ignores nothing (advisory on stderr and in the comment); named-required-ready with no
+#       ignore entry ⇒ not READY.
 #   T   TRANSIENT READS AND RESTARTS. One failed PR read is retried and the run goes on (no pr_unreadable,
 #       no comment); a read that keeps failing still ends ESCALATED pr_unreadable and the comment names
 #       gh's error. A new run over a finished one carries fix_cycles / issues_fixed / findings_validated and
@@ -675,7 +683,7 @@ awk -F'\t' -v OFS='\t' -v c="$gh_c" '$3 == "pr view * --json headRefOid" && $2 =
 drv "$DRIVER" --start drain; drv "$DRIVER" --result-file "$FIX/sub-floor-converged-ready/report-1.json"
 drv "$DRIVER" --result-file "$FIX/sub-floor-converged-ready/report-2.json"
 if [ "$RCV" = 0 ] && [ "$(printf '%s' "$OUT" | jq -r '.message')" = pushed_sha_superseded ] && grep -qx '  escalation_cause: other' < <(w_block) \
-   && ! grep -q sub_floor_fixed < <(w_block) && [ "$(grep -c -- '--required-only' "$C/calls.log")" = 1 ]; then
+   && ! grep -q sub_floor_fixed < <(w_block) && [ "$(grep -c -- ' --names' "$C/calls.log")" = 1 ]; then
   ok "W: a head moved past the pushed sha ⇒ ESCALATED pushed_sha_superseded at once, never READY"
 else no "W: superseded pushed sha ⇒ rc $RCV, $(printf '%s' "$OUT" | jq -c '{do, decision, message}' 2>/dev/null)"; fi
 setup_case "$FIX/sub-floor-converged-ready"
@@ -694,7 +702,7 @@ drv "$DRIVER" --start drain; drv "$DRIVER" --result-file "$FIX/sub-floor-converg
 drv "$DRIVER" --result-file "$FIX/sub-floor-converged-ready/report-2.json"; w_rcs="$RCV"
 drv "$DRIVER"
 [ "$w_rcs" = 3 ] && [ "$(printf '%s' "$OUT" | jq -r '.termination_reason')" = sub_floor_converged ] \
-  && grep -q "^wait $PR --sha $W_B .*--required-only.* --continue$" "$C/calls.log" \
+  && grep -q "^wait $PR --sha $W_B .*--all-checks --ignore-checks \[\] --names.* --continue$" "$C/calls.log" \
   && ok "W: a confirm read still showing the pre-push head keeps waiting (--continue) on the pushed sha" \
   || no "W: lagging head in confirm ⇒ rcs $w_rcs/$RCV, $(printf '%s' "$OUT" | jq -c '{do, decision, termination_reason}' 2>/dev/null)"
 
@@ -790,7 +798,7 @@ drv "$DRIVER" --start drain; drv "$DRIVER" --result-file "$FIX/sub-floor-converg
 drv "$DRIVER" --result-file "$FIX/sub-floor-converged-ready/report-2.json"
 if [ "$(printf '%s' "$OUT" | jq -r '.message')" = confirming_pass_failed ] && grep -qx '  escalation_cause: check_red' < <(b_block) \
    && grep -qx '  rounds: 1' < <(b_block) && ! grep -q 'termination_reason' < <(b_block) && ! grep -q sub_floor_fixed < <(b_block) \
-   && grep -q "^wait $PR --sha $SHA_B .*--required-only --names" "$C/calls.log"; then
+   && grep -q "^wait $PR --sha $SHA_B .*--all-checks --ignore-checks \[\] --names" "$C/calls.log"; then
   ok "B: a red confirming pass ⇒ ESCALATED check_red, never READY, the ledger bumped"
 else no "B: red confirming pass ⇒ $(printf '%s' "$OUT" | jq -c '{do, decision, message}' 2>/dev/null)"; fi
 # a rules gate `fail` ⇒ a rules_replay finding goes to the fix worker (and the fallback is not earned)
@@ -876,7 +884,7 @@ b_aux_subfloor() { # <extra --start drain flags…> — through the round-1 fix 
 }
 b_aux_subfloor
 if [ "$(printf '%s' "$OUT" | jq -r '.what')" = "validate findings" ] && [ "$(printf '%s' "$OUT" | jq -r '.round')" = 2 ] \
-   && ! grep -q -- '--required-only' "$C/calls.log"; then
+   && ! grep -q -- ' --names' "$C/calls.log"; then
   ok "B: aux-only sub-floor round ⇒ no sub-floor stop (confirm never runs), round 2 re-reads"
 else no "B: aux-only sub-floor ⇒ $(printf '%s' "$OUT" | jq -c '{do, what, round, decision, termination_reason}' 2>/dev/null)"; fi
 drv "$DRIVER" --result '{"findings":[{"id":"r2-1","verdict":"dismissed","finding":"load_config ignores the exit status of jq","reason":"already-addressed","evidence":"src/widget.sh:42 checks it"}]}'
@@ -897,7 +905,7 @@ drv "$DRIVER" --start fallback
 b_aux_subfloor --max-rounds 1
 if [ "$(printf '%s' "$OUT" | jq -r '.decision')" = ESCALATED ] && grep -qx '  termination_reason: bound_hit' < <(b_block) \
    && grep -qx '  rounds: 1' < <(b_block) && grep -q 'earned fallback review never ran' "$C/comments.log" \
-   && ! grep -q -- '--required-only' "$C/calls.log"; then
+   && ! grep -q -- ' --names' "$C/calls.log"; then
   ok "B: aux-only sub-floor at --max-rounds 1 ⇒ ESCALATED bound_hit naming the unrun fallback, never READY"
 else no "B: aux-only sub-floor bound ⇒ $(printf '%s' "$OUT" | jq -c '{do, decision, message}' 2>/dev/null)"; fi
 # required-check metadata unavailable: ESCALATED (cause other) by default; --required-checks all-non-neutral proceeds
@@ -1006,14 +1014,16 @@ DRV_WAIT_CMD="" WFC_NO_LIST_GRACE=0 drv "$DRIVER" --start drain
 # were taken on base. On a mismatch the bundle is printed for the diff. The out-of-scope claim line
 # (`claim: skipped_out_of_scope`, in the block and in the `done` instruction's copy of it) is the one line the PR
 # claim adds to an out-of-scope run (B6); it is removed before the cksum, so every other byte still pins base. So is
-# the read's `,changedFiles` field (usage budget B: it only sizes the round's drain-round record, leg U).
+# the read's `,changedFiles` field (usage budget B: it only sizes the round's drain-round record, leg U), and the
+# wait's `--all-checks --ignore-checks []` (READY means every check at the head is green: the N leg pins it).
 ac9_drv() { drv "$@"; { printf '%s\n' "$OUT"; printf '= %s\n' "$RCV"; } >> "$C/ac9.out"; }
 ac9_bundle() {
   local rf
   rf="$(ls "$C_ROOT"/.supervisor/review-heal/*.review-heal-result.md 2>/dev/null | head -n 1)"
   { cat "$C/ac9.out"; echo '-- result'; [ -n "$rf" ] && cat "$rf"; echo '-- comments'; cat "$C/comments.log"
     echo '-- side'; cat "$C/side.log"; echo '-- calls'; cat "$C/calls.log"; } | norm_text "$HERE" \
-    | sed -e 's/\\n  claim: skipped_out_of_scope//' -e '/^  claim: skipped_out_of_scope$/d' -e 's/,mergeStateStatus,changedFiles$/,mergeStateStatus/'
+    | sed -e 's/\\n  claim: skipped_out_of_scope//' -e '/^  claim: skipped_out_of_scope$/d' -e 's/,mergeStateStatus,changedFiles$/,mergeStateStatus/' \
+          -e 's/ --all-checks --ignore-checks \[\]//'
 }
 ac9_check() { # <label> <expected cksum>
   local b got
@@ -1047,7 +1057,9 @@ ac9_check "classic 404 + rulesets paid-plan 403" 10769817513098
 # drain-named-required-checks — a named required set (`--required-checks name:<a>,<b>` or the ROOT config's
 # `required_checks`) stands in ONLY when the base's protection read leaves no list; a readable list always wins.
 # Precedence: protected > the flag (all-non-neutral | name:) > the config key > the paid-plan refusal > ESCALATED.
-NR_UT_CFG='{"auto_review": true, "required_checks": ["Unit Tests"]}'
+# the red deployment status outside the named set is exempt by the owner (READY means every check at the head is
+# green, so without the exception it blocks — the AC 1 control below and the N leg's named control)
+NR_UT_CFG='{"auto_review": true, "required_checks": ["Unit Tests"], "ignore_checks": ["Vercel – widgets"]}'
 NR_CORE="../named-required-ready/core.json"   # Unit Tests green, claude-review green, a red deployment status
 nr_cfg() { mkdir -p "$C_ROOT/.supervisor" && printf '%s\n' "$1" > "$C_ROOT/.supervisor/config.json"; }
 nr_side() { jq -c --arg k "$1" '.[$k] // "absent"' "$C_ROOT"/.supervisor/review-heal/*.next-step.json 2>/dev/null; }
@@ -1070,6 +1082,19 @@ DRV_WAIT_CMD="" WFC_NO_LIST_GRACE=0 drv "$DRIVER" --result-file "$FIX/converged-
 [ "$(printf '%s' "$OUT" | jq -r '.decision // "none"')" != READY ] && [ "$(nr_side required_mode)" = '"no_required_list"' ] \
   && ok "B: AC 1 control — no config key: no_required_list, the red deployment status blocks READY (unchanged)" \
   || no "B: AC 1 control ⇒ $(nr_what) mode $(nr_side required_mode)"
+# AC6 with NO discovered list (paid-plan 403 ⇒ no_required_list, and --required-checks all-non-neutral), through the
+# REAL wait: the rollup-derived required set never shields a check from ignore_checks, so the ignored red deployment
+# status is skipped and reported (checks_ignored) — the same judgement the merge gate gives that config
+for n_flag in "" all-non-neutral; do
+  paid_case "$NR_CORE"; nr_cfg '{"auto_review": true, "ignore_checks": ["Vercel – widgets"]}'
+  DRV_WAIT_CMD="" WFC_NO_LIST_GRACE=0 drv "$DRIVER" --start drain ${n_flag:+--required-checks "$n_flag"}
+  DRV_WAIT_CMD="" WFC_NO_LIST_GRACE=0 drv "$DRIVER" --result-file "$FIX/converged-ready/report-1.json"
+  if [ "$(printf '%s' "$OUT" | jq -r '.decision')" = READY ] && grep -qx '  termination_reason: converged' < <(b_block) \
+     && grep -qx '  checks_ignored: \["Vercel – widgets"\]' < <(b_block) \
+     && [ "$(nr_side required_mode)" = "\"${n_flag:-no_required_list}\"" ]; then
+    ok "B: AC6 ${n_flag:-no_required_list} + ignore_checks [Vercel – widgets] ⇒ the red status is ignored (checks_ignored), READY converged"
+  else no "B: AC6 ${n_flag:-no_required_list} ignore ⇒ $(nr_what) mode $(nr_side required_mode) $(b_block | grep checks_)"; fi
+done
 # AC 1 — the scoped wait is handed the named set (and only under named)
 setup_case "$FIX/named-required-ready"; drv "$DRIVER" --start drain
 grep -q '^wait .* --call-max 540 --named-required \["Unit Tests"\]$' "$C/calls.log" \
@@ -1090,14 +1115,14 @@ drv "$DRIVER" --result-file "$FIX/named-required-ready/report-1.json"
 setup_case "$FIX/sub-floor-converged-ready"; nr_cfg '{"required_checks": ["ci"]}'; gh_row "$REQ_ROW" 1 "$PAID_REQ_OUT"
 drv "$DRIVER" --start drain; drv "$DRIVER" --result-file "$FIX/sub-floor-converged-ready/report-1.json"
 drv "$DRIVER" --result-file "$FIX/sub-floor-converged-ready/report-2.json"
-grep -q "^wait $PR --sha $SHA_B .*--required-only --names --call-max 540 --named-required \[\"ci\"\]$" "$C/calls.log" \
+grep -q "^wait $PR --sha $SHA_B .*--all-checks --ignore-checks \[\] --names --call-max 540 --named-required \[\"ci\"\]$" "$C/calls.log" \
   && [ "$(printf '%s' "$OUT" | jq -r '.decision')" = READY ] \
   && ok "B: AC 3 under named the SHA-bound confirming pass confirms only the named set (--named-required)" \
   || no "B: AC 3 confirm args ⇒ $(grep "^wait $PR --sha $SHA_B" "$C/calls.log") $(nr_what)"
 setup_case "$FIX/sub-floor-converged-ready"
 drv "$DRIVER" --start drain; drv "$DRIVER" --result-file "$FIX/sub-floor-converged-ready/report-1.json"
 drv "$DRIVER" --result-file "$FIX/sub-floor-converged-ready/report-2.json"
-grep -q "^wait $PR --sha $SHA_B .*--required-only" "$C/calls.log" && ! grep -q -- '--named-required' "$C/calls.log" \
+grep -q "^wait $PR --sha $SHA_B .*--all-checks --ignore-checks \[\] --names" "$C/calls.log" && ! grep -q -- '--named-required' "$C/calls.log" \
   && ok "B: AC 3 control — under protected neither wait carries --named-required" \
   || no "B: AC 3 control ⇒ $(grep '^wait ' "$C/calls.log")"
 # AC 4 — readable protection requiring ci wins: the config set is neither added nor substituted
@@ -1287,6 +1312,138 @@ drv "$DRIVER" --start drain
 ! grep -q 'check-runs/2002' "$C/calls.log" && grep -q 'check-runs/2001' "$C/calls.log" \
   && ok "B: a /job/<digits> URL outside the Actions shape is not read as a check-run id (an Actions one is)" \
   || no "B: non-Actions job URL ⇒ $(grep -o 'check-runs/[0-9]*' "$C/calls.log" | sort -u | tr '\n' ' ')"
+
+# --------------------------------------------------------------------------------------
+# N — READY means every check at the head is green (ready-means-every-check-green): a non-required check (the
+# `e2e` below — neither required nor review-producing) is waited on, blocks READY when red (a fix round, or ESCALATED
+# non_required_check_failed when the probe says it never ran), and only the owner's `ignore_checks` exempts it
+# --------------------------------------------------------------------------------------
+echo "N: non-required checks and ignore_checks"
+N_E2E_OK='{"__typename":"CheckRun","name":"e2e","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/acme/widgets/actions/runs/3003/job/4003"}'
+N_E2E_RED='{"__typename":"CheckRun","name":"e2e","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/acme/widgets/actions/runs/3003/job/4003"}'
+n_core() { # <e2e entry json> — core-green.json with the e2e check appended
+  jq -c --argjson e "$1" '.statusCheckRollup += [$e]' "$FIX/_common/core-green.json"
+}
+n_case() { # <e2e entry json> [config json] — a converged-ready sandbox whose rollup carries e2e
+  setup_case "$FIX/converged-ready"
+  gh_row 'pr view * --json statusCheckRollup*' 0 "$(n_core "$1")"
+  [ "$#" -lt 2 ] || nr_cfg "$2"
+}
+n_side() { jq -c --arg k "$1" '.[$k] // "absent"' "$C_ROOT"/.supervisor/review-heal/*.next-step.json 2>/dev/null; }
+N_HUMAN='{"findings":[{"id":"r1-1","verdict":"confirmed","finding":"load_config ignores the exit status of jq","auto_fixable":false}]}'
+# AC1 — a non-required check still running is WAITED on (the wait gets --all-checks, before --call-max) and is listed
+# in checks_waited once it settles
+n_case "$N_E2E_OK"
+printf '%s\n' "CONTINUE sha=$SHA_A remaining=600 pending=e2e" "SETTLED sha=$SHA_A required=green review_producing=settled" > "$C/seq/wait.lines"
+drv "$DRIVER" --start drain; n_rc="$RCV"; drv "$DRIVER"
+drv "$DRIVER" --result-file "$FIX/converged-ready/report-1.json"
+if [ "$n_rc" = 3 ] && grep -q "^wait $PR --sha $SHA_A .*--review-check-pattern \*review\*,claude\* --all-checks --ignore-checks \[\] --call-max 540$" "$C/calls.log" \
+   && grep -q "^wait $PR --sha $SHA_A .*--all-checks --ignore-checks \[\] --call-max 540 --continue$" "$C/calls.log" \
+   && [ "$(printf '%s' "$OUT" | jq -r '.decision')" = READY ] && grep -qx '  checks_waited: \[ci, claude-review, e2e\]' < <(b_block); then
+  ok "N: AC1 a running non-required check is waited on (--all-checks, resumed) and listed in checks_waited"
+else no "N: AC1 waited ⇒ rc $n_rc, $(nr_what), waits: $(grep '^wait ' "$C/calls.log" | tr '\n' '|') $(b_block | grep checks_waited)"; fi
+# AC2 (converged path) — a red non-required check never lets the round reach READY: it joins required_failing
+# (required: false) and goes to the fix worker like a red required check; its output is never read (not scoped)
+n_case "$N_E2E_RED"
+drv "$DRIVER" --start drain; drv "$DRIVER" --result-file "$FIX/converged-ready/report-1.json"
+if [ "$(printf '%s' "$OUT" | jq -r '.what')" = "fix worker" ] && [ "$(printf '%s' "$OUT" | jq -c '.required_failing')" = '["e2e"]' ] \
+   && [ "$(n_side required_failing | jq -c 'map(select(.name == "e2e") | .required)')" = '[false]' ] \
+   && ! grep -q 'check-runs/4003' "$C/calls.log"; then
+  ok "N: AC2 a red non-required check ⇒ not READY: the fix worker gets it (required: false), its output never read"
+else no "N: AC2 red non-required ⇒ $(nr_what) failing $(n_side required_failing)"; fi
+# AC2 / AC10 — the probe says it never ran (a startup failure, untrusted_infra) ⇒ ESCALATED non_required_check_failed
+# naming it and the owner's lever (check-driven cause, termination_reason unset), never a fix worker; the required
+# twin (ci-untrusted-escalated golden) still ends ci_untrusted
+n_case "$N_E2E_RED"
+echo '{"check":"e2e","verdict":"untrusted_infra","reason":"startup_failure","steps_count":0,"runner_assigned":false,"annotation_match":null,"run_id":"3003"}' > "$C/seq/probe.lines"
+echo "escalation_cause: check_red check=e2e run_id=3003 attempt=1 sha=$SHA_A" > "$C/seq/escalation.lines"
+drv "$DRIVER" --start drain; drv "$DRIVER" --result-file "$FIX/converged-ready/report-1.json"
+if [ "$(printf '%s' "$OUT" | jq -r '.decision')" = ESCALATED ] && [ "$(printf '%s' "$OUT" | jq -r '.message')" = non_required_check_failed ] \
+   && grep -q '^non_required_check_failed e2e — ' "$C/comments.log" && grep -q 'ignore_checks' "$C/comments.log" \
+   && grep -q 'gh run rerun 3003 --failed' "$C/comments.log" && grep -qx '  escalation_cause: check_red' < <(b_block) \
+   && grep -qx '  escalation_check: "e2e"' < <(b_block) && ! grep -q termination_reason < <(b_block) \
+   && grep -q '{check: "e2e", reason: startup_failure, run_id: "3003"}' < <(b_block) \
+   && grep -qx "escalation escalation-cause $PR --sha $SHA_A" "$C/calls.log" && ! grep -q '"what":"fix worker"' "$C/last.out"; then
+  ok "N: AC10 a non-required check probed untrusted_infra ⇒ ESCALATED non_required_check_failed e2e (check-driven, names ignore_checks)"
+else no "N: AC10 untrusted non-required ⇒ $(nr_what) comment: $(head -n 1 "$C/comments.log")"; fi
+# AC2 (sub-floor confirm path, the REAL wait) — the confirming pass judges the whole rollup at the pushed sha: a red
+# non-required check there ⇒ ESCALATED confirming_pass_failed, never READY sub_floor_converged; green ⇒ READY (control)
+n_subfloor() { # <e2e entry json at the pushed sha>
+  setup_case "$FIX/sub-floor-converged-ready"; rm -f "$C/seq/wait.lines"
+  {
+    printf '0\t*\tpr view * --json baseRefName\t{"baseRefName":"main"}\n'
+    printf '0\t*\tapi repos/acme/widgets/branches/main/protection\t{"required_status_checks":{"contexts":["ci"]}}\n'
+    printf '0\t1\tpr view * --json headRefOid,statusCheckRollup\t%s\n' "$(jq -c --arg h "$SHA_A" '{headRefOid: $h, statusCheckRollup}' "$FIX/_common/core-green.json")"
+    printf '0\t*\tpr view * --json headRefOid,statusCheckRollup\t%s\n' "$(n_core "$1" | jq -c --arg h "$SHA_B" '{headRefOid: $h, statusCheckRollup}')"
+  } >> "$C/gh.table"
+  DRV_WAIT_CMD="" drv "$DRIVER" --start drain; DRV_WAIT_CMD="" drv "$DRIVER" --result-file "$FIX/sub-floor-converged-ready/report-1.json"
+  DRV_WAIT_CMD="" drv "$DRIVER" --result-file "$FIX/sub-floor-converged-ready/report-2.json"
+}
+n_subfloor "$N_E2E_RED"
+if [ "$(printf '%s' "$OUT" | jq -r '.message')" = confirming_pass_failed ] && ! grep -q sub_floor_fixed < <(b_block) \
+   && grep -qx '  escalation_cause: check_red' < <(b_block); then
+  ok "N: AC2 sub-floor confirm with a red non-required check (real wait, --all-checks) ⇒ ESCALATED confirming_pass_failed, never READY"
+else no "N: AC2 sub-floor red non-required ⇒ $(printf '%s' "$OUT" | jq -c '{do, what, decision, message, termination_reason}' 2>/dev/null) $(head -c 300 "$C/last.err")"; fi
+n_subfloor "$N_E2E_OK"
+[ "$(printf '%s' "$OUT" | jq -r '.termination_reason')" = sub_floor_converged ] \
+  && ok "N: AC2 control — the same confirm with e2e green ⇒ READY sub_floor_converged" \
+  || no "N: AC2 sub-floor control ⇒ $(printf '%s' "$OUT" | jq -c '{do, what, decision, message, termination_reason}' 2>/dev/null)"
+# AC6 — ignore_checks honoured: the wait is handed the names, the ignored red check neither blocks nor is waited on,
+# and the block reports it (checks_ignored); an ESCALATED comment carries one `ignored: <name>` line
+n_case "$N_E2E_RED" '{"ignore_checks": ["e2e"]}'
+drv "$DRIVER" --start drain; drv "$DRIVER" --result-file "$FIX/converged-ready/report-1.json"
+if [ "$(printf '%s' "$OUT" | jq -r '.decision')" = READY ] && grep -qx '  checks_ignored: \[e2e\]' < <(b_block) \
+   && grep -qx '  checks_waited: \[ci, claude-review\]' < <(b_block) \
+   && grep -q "^wait $PR --sha $SHA_A .*--all-checks --ignore-checks \[\"e2e\"\] --call-max 540$" "$C/calls.log"; then
+  ok "N: AC6 ignore_checks [e2e] ⇒ the red e2e is not judged, READY converged, checks_ignored: [e2e]"
+else no "N: AC6 ignored ⇒ $(nr_what) $(b_block | grep 'checks_')"; fi
+n_case "$N_E2E_RED" '{"ignore_checks": ["e2e"]}'
+drv "$DRIVER" --start drain; drv "$DRIVER" --result "$N_HUMAN"
+[ "$(printf '%s' "$OUT" | jq -r '.message')" = findings ] && grep -qx 'ignored: e2e' "$C/comments.log" \
+  && ok "N: AC6 an ESCALATED run's PR comment carries ignored: e2e (never silently dropped)" \
+  || no "N: AC6 comment ⇒ $(nr_what) comment: $(tr '\n' '|' < "$C/comments.log")"
+# a required check is never ignored: ignore_checks naming the red required ci still fails the round
+n_case "$N_E2E_OK" '{"ignore_checks": ["ci"]}'; gh_row 'pr view * --json statusCheckRollup*' 0 "$(jq -c '.statusCheckRollup[0].conclusion = "FAILURE"' "$FIX/_common/core-green.json")"
+drv "$DRIVER" --start drain; drv "$DRIVER" --result-file "$FIX/converged-ready/report-1.json"
+[ "$(printf '%s' "$OUT" | jq -c '.required_failing')" = '["ci"]' ] && [ "$(n_side checks_ignored)" = '[]' ] \
+  && ok "N: AC8 ignore_checks naming the REQUIRED ci never narrows the required set: ci still fails the round" \
+  || no "N: AC8 required ignored ⇒ $(nr_what) ignored $(n_side checks_ignored)"
+# AC7 — a malformed ignore_checks ignores nothing (fail toward judging): the wait gets [], the red e2e still fails the
+# round, the advisory line is on stderr and in the ESCALATED comment, and no checks_ignored is reported
+for n_bad in '"e2e"' '[""]' '[1]' 'null'; do
+  n_case "$N_E2E_RED" "{\"ignore_checks\": $n_bad}"
+  drv "$DRIVER" --start drain; n_err="$ERR"; drv "$DRIVER" --result "$N_HUMAN"
+  if [ "$(printf '%s' "$OUT" | jq -r '.message')" = findings ] && grep -q '^review-heal-next-step: ignore_checks_malformed — ' <<<"$n_err" \
+     && grep -q '^ignore_checks_malformed — .supervisor/config.json ignore_checks must be an array' "$C/comments.log" \
+     && grep -q "^wait .*--all-checks --ignore-checks \[\] --call-max 540$" "$C/calls.log" \
+     && [ "$(n_side required_failing | jq -c 'map(.name)')" = '["e2e"]' ] && ! grep -q checks_ignored < <(b_block); then
+    ok "N: AC7 ignore_checks $n_bad ⇒ nothing ignored (e2e still failing), the advisory on stderr and in the comment"
+  else no "N: AC7 malformed $n_bad ⇒ $(nr_what) err '${n_err:0:120}' failing $(n_side required_failing)"; fi
+done
+# a required AND a non-required check both probed untrusted_infra ⇒ ci_untrusted as before (non_required_check_failed
+# only when EVERY untrusted blocker is non-required)
+setup_case "$FIX/converged-ready"
+gh_row 'pr view * --json statusCheckRollup*' 0 "$(jq -c --argjson e "$N_E2E_RED" '.statusCheckRollup += [$e]' "$FIX/_common/core-ci-red.json")"
+printf '%s\n' '{"check":"ci","verdict":"untrusted_infra","reason":"zero_steps","run_id":"1001"}' \
+  '{"check":"e2e","verdict":"untrusted_infra","reason":"startup_failure","run_id":"3003"}' > "$C/seq/probe.lines"
+drv "$DRIVER" --start drain; drv "$DRIVER" --result-file "$FIX/converged-ready/report-1.json"
+[ "$(printf '%s' "$OUT" | jq -r '.message')" = ci_untrusted ] && grep -qx '  termination_reason: ci_untrusted' < <(b_block) \
+  && ok "N: a required + a non-required untrusted blocker ⇒ ci_untrusted (unchanged), not non_required_check_failed" \
+  || no "N: mixed untrusted ⇒ $(nr_what)"
+# the library missing beside the driver ⇒ the whole-rollup judgement is unreadable ⇒ ESCALATED channel_unknown (fail CLOSED)
+N_NOLIB="$WORK/nolib"; rm -rf "$N_NOLIB"; mkdir -p "$N_NOLIB" && cp -R "$HERE/." "$N_NOLIB/" && rm -f "$N_NOLIB/checks-rollup.sh"
+setup_case "$FIX/converged-ready"; drv "$N_NOLIB/review-heal-next-step.sh" --start drain
+[ "$(printf '%s' "$OUT" | jq -r '.message')" = channel_unknown ] && grep -q 'checks-rollup.sh' "$C/comments.log" \
+  && ok "N: checks-rollup.sh missing ⇒ ESCALATED channel_unknown, never READY" || no "N: no library ⇒ $(nr_what)"
+rm -rf "$N_NOLIB"
+# AC3 — the named-required-ready golden with NO ignore entry: the red deployment status blocks READY (the golden itself,
+# with ignore_checks, stays READY converged and prints checks_ignored)
+setup_case "$FIX/named-required-ready"; nr_cfg '{"auto_review": true, "required_checks": ["Unit Tests"]}'
+drv "$DRIVER" --start drain; drv "$DRIVER" --result-file "$FIX/named-required-ready/report-1.json"
+[ "$(printf '%s' "$OUT" | jq -r '.decision // "none"')" != READY ] && [ "$(printf '%s' "$OUT" | jq -c '.required_failing')" = '["Vercel – widgets"]' ] \
+  && grep -q 'checks_ignored: \["Vercel – widgets"\]' "$FIX/named-required-ready/expected.result.md" \
+  && ok "N: AC3 named-required-ready with no ignore entry ⇒ not READY (the red Vercel – widgets goes to the fix round)" \
+  || no "N: AC3 named control ⇒ $(nr_what)"
 
 # --------------------------------------------------------------------------------------
 # P — prose pins (automate-speed/12 AC6): every review-heal inventory row that stays in prose and names this
@@ -1990,7 +2147,7 @@ RH-089	skills/review-heal/SKILL.md	**Fail-CLOSED per channel — "unknown ⇒ ne
 RH-090	skills/review-heal/SKILL.md	**Inline threads (R1, unchanged):** if the GraphQL thread query errors
 RH-091	skills/review-heal/SKILL.md	**Thread truncation is unknown too (fail-CLOSED, >100 threads):**
 RH-093	skills/review-heal/SKILL.md	**Check-run output/annotations:** if `statusCheckRollup` itself is unreadable
-RH-095	skills/review-heal/SKILL.md	Gate READY only on the discovered required contexts
+RH-095	skills/review-heal/SKILL.md	The discovered required contexts are the REQUIRED set
 RH-097	skills/review-heal/SKILL.md	**Escape hatch:** `--required-checks all-non-neutral`
 RH-101	skills/review-heal/SKILL.md	**Include/exclude policy (explicit):**
 RH-106	skills/review-heal/SKILL.md	**Never run this wait in the background and never end the turn while waiting
@@ -2026,12 +2183,14 @@ RH-197	skills/review-heal/fallback-review.md	**The issue-comment channel is auth
 RH-198	skills/review-heal/fallback-review.md	**Effect — exactly one fallback review per drain run.**
 RH-199	skills/review-heal/fallback-review.md	**Fail-CLOSED direction is TO RUNNING the review
 RH-200	skills/review-heal/fallback-review.md	**Why the `Task(loomwright:code-reviewer)` spawn is legal here
+RH-107	skills/review-heal/SKILL.md	**Owner exceptions — `ignore_checks`.** A non-required check (an e2e suite, a deploy, a scanner) blocks READY like a required one
 RH-206	skills/review-heal/SKILL.md	**Human signals are surfaced but NEVER blocking**
+RH-208	skills/review-heal/SKILL.md	"Every check at the head green" is enforced by §U2.5
 RH-207	skills/review-heal/SKILL.md	"No unresolved validated bot findings" means: after §U3.5 Validate-Then-Fix
 RH-210	skills/review-heal/SKILL.md	**`sub_floor_converged` is a variant READY, not a separate condition.**
 RH-212	skills/review-heal/SKILL.md	**An `untrusted_infra` required check is not green; READY is unreachable while one exists**
 RH-213	skills/review-heal/SKILL.md	### Terminal states (until-mergeable)
-RH-213	skills/review-heal/SKILL.md	**`READY`** — the READY redefinition above holds: required checks green
+RH-213	skills/review-heal/SKILL.md	**`READY`** — the READY redefinition above holds: every non-ignored check at the head green
 RH-214	skills/review-heal/SKILL.md	**`READY`** — the READY redefinition above holds
 RH-216	skills/review-heal/SKILL.md	**`ESCALATED`** — `--max-rounds` exhausted with signals remaining
 RH-219	skills/review-heal/escalation.md	only human-judgment findings | `findings`

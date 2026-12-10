@@ -55,6 +55,10 @@
 #      no ruleset check); a readable read (200 — even an empty list, or with an
 #      unreadable ruleset read — or a 404 + ruleset list) wins; an absent named
 #      check is pending; a malformed value (a blank name included) is ignored.
+#  60-68. (ready-means-every-check-green) --all-checks: a running non-required check is waited on, a red one reads
+#      required=red (the whole scope's verdict), the default line is unchanged; --ignore-checks drops a named
+#      check (never a required one), a malformed value ignores nothing; --all-checks + --required-only exits 2;
+#      the library missing reads required=unknown; --all-checks keys its own resumable deadline.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -1106,6 +1110,129 @@ nr_names 58 "classic 404 + unreadable ruleset read + named => no list was read: 
   '^SETTLED sha=deadbeef00 required=red .*red_names=Unit Tests@91$' "$NR_UT_RED" 404 fail "$NR_UT"
 nr_refusal 59 "a blank name (\"  \") is not a check name (the drain's rule) => ignored, the paid-plan outcome" \
   '^SETTLED sha=deadbeef00 required=red .*red_names=deploy@88$' "$PAID_BODY" "$PAID_ERR" "$NR_ROLL" '["  "]'
+
+# ----------------------------------------------------------------------------
+# Cases 60-68 (ready-means-every-check-green): --all-checks widens the scope to the whole rollup (required = [ci]
+# here; `e2e` is neither required nor review-producing) and `required=` reports that whole scope's verdict;
+# --ignore-checks names checks left out of it (never a required one).
+# ----------------------------------------------------------------------------
+AC_PEND='{"headRefOid":"deadbeef00","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS","state":""},{"name":"e2e","status":"IN_PROGRESS","conclusion":"","state":""}]}'
+AC_RED='{"headRefOid":"deadbeef00","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS","state":""},{"name":"e2e","status":"COMPLETED","conclusion":"FAILURE","state":"","detailsUrl":"https://github.com/acme/widgets/actions/runs/77/job/1"},{"context":"Vercel","state":"FAILURE","targetUrl":"https://vercel.example.invalid/x"}]}'
+AC_CI_RED='{"headRefOid":"deadbeef00","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"FAILURE","state":"","detailsUrl":"https://github.com/acme/widgets/actions/runs/91/job/1"},{"name":"e2e","status":"COMPLETED","conclusion":"SUCCESS","state":""}]}'
+ac_run() { # <rollup view json> <args…> — sets AC_OUT AC_RC (one poll: --bound 0)
+  local d; d="$(fresh_stub_dir)"; write_names_stub "$d" "$1"; shift
+  AC_OUT="$(GH="$d/gh" bash "$SUT" "$PR" --sha "$SHA" --bound 0 --interval 1 "$@" 2>/dev/null)"; AC_RC=$?
+  rm -rf "$d"
+}
+echo "== 60. --all-checks: a running NON-required check is waited on (not settled, named in pending=); without the flag it is not =="
+ac_run "$AC_PEND" --names
+AC_WITHOUT="$AC_OUT"
+ac_run "$AC_PEND" --all-checks --names
+if [ "$AC_WITHOUT" = "SETTLED sha=deadbeef00 required=green review_producing=settled pending_names=none red_names=none" ] \
+   && [ "$AC_OUT" = "ELAPSED sha=deadbeef00 required=pending review_producing=settled pending=e2e pending_names=e2e red_names=none" ]; then
+  ok "--all-checks waits on the running e2e ($AC_OUT); the default scope does not ($AC_WITHOUT)"
+else no "--all-checks pending: with '$AC_OUT' without '$AC_WITHOUT'"; fi
+echo "== 61. --all-checks: required= is the WHOLE scope's verdict — a red non-required check reads required=red =="
+ac_run "$AC_RED" --all-checks --names
+[ "$AC_OUT" = "SETTLED sha=deadbeef00 required=red review_producing=settled pending_names=none red_names=e2e@77,Vercel@-" ] \
+  && ok "--all-checks red non-required ⇒ required=red, named ($AC_OUT)" || no "--all-checks red: '$AC_OUT'"
+ac_run "$AC_RED" --names
+[ "$AC_OUT" = "SETTLED sha=deadbeef00 required=green review_producing=settled pending_names=none red_names=none" ] \
+  && ok "control: without --all-checks the same rollup reads required=green, byte-unchanged" || no "default scope with red non-required: '$AC_OUT'"
+echo "== 62. --ignore-checks: an ignored red check does not make required=red, and is not named =="
+ac_run "$AC_RED" --all-checks --ignore-checks '["e2e","Vercel"]' --names
+[ "$AC_OUT" = "SETTLED sha=deadbeef00 required=green review_producing=settled pending_names=none red_names=none" ] \
+  && ok "--ignore-checks [e2e, Vercel] ⇒ required=green ($AC_OUT)" || no "--ignore-checks both: '$AC_OUT'"
+ac_run "$AC_RED" --all-checks --ignore-checks '["e2e"]' --names
+[ "$AC_OUT" = "SETTLED sha=deadbeef00 required=red review_producing=settled pending_names=none red_names=Vercel@-" ] \
+  && ok "--ignore-checks [e2e] leaves the red Vercel status judged ⇒ required=red ($AC_OUT)" || no "--ignore-checks e2e only: '$AC_OUT'"
+ac_run "$AC_PEND" --all-checks --ignore-checks '["e2e"]'
+[ "$AC_OUT" = "SETTLED sha=deadbeef00 required=green review_producing=settled" ] \
+  && ok "--ignore-checks [e2e] ⇒ the running e2e is not waited on ($AC_OUT)" || no "--ignore-checks pending: '$AC_OUT'"
+echo "== 63. --ignore-checks never narrows the required set: ignoring the red required ci still reads required=red =="
+ac_run "$AC_CI_RED" --all-checks --ignore-checks '["ci"]' --names
+[ "$AC_OUT" = "SETTLED sha=deadbeef00 required=red review_producing=settled pending_names=none red_names=ci@91" ] \
+  && ok "--ignore-checks [ci] (required) ⇒ still required=red ($AC_OUT)" || no "ignore required: '$AC_OUT'"
+echo "== 64. --all-checks with --required-only ⇒ exit 2 and the bad_usage line =="
+ac_run "$AC_PEND" --all-checks --required-only
+[ "$AC_RC" -eq 2 ] && [ "$AC_OUT" = "ELAPSED sha=deadbeef00 required=pending review_producing=elapsed pending=bad_usage" ] \
+  && ok "--all-checks --required-only ⇒ exit 2, bad_usage" || no "conflict: rc=$AC_RC out='$AC_OUT'"
+echo "== 65. --all-checks: a running non-required check that turns green on the next poll ⇒ SETTLED required=green =="
+D65="$(fresh_stub_dir)"
+cat > "$D65/gh" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  *baseRefName*) printf '{"baseRefName":"main"}\n'; exit 0 ;;
+  *headRefOid*)
+    n=\$(cat "$D65/count" 2>/dev/null || echo 0); n=\$((n+1)); echo "\$n" > "$D65/count"
+    if [ "\$n" -lt 2 ]; then printf '%s\n' '$AC_PEND'
+    else printf '%s\n' '{"headRefOid":"deadbeef00","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS","state":""},{"name":"e2e","status":"COMPLETED","conclusion":"SUCCESS","state":""}]}'; fi
+    exit 0 ;;
+esac
+case "\$*" in *"/rules/branches/"*) echo '[]'; exit 0 ;; esac
+[ "\$1" = "api" ] && { printf '{"required_status_checks":{"contexts":["ci"]}}\n'; exit 0; }
+exit 0
+EOF
+chmod +x "$D65/gh"
+OUT65="$(GH="$D65/gh" bash "$SUT" "$PR" --sha "$SHA" --bound 10 --interval 1 --all-checks 2>/dev/null)"
+[ "$OUT65" = "SETTLED sha=deadbeef00 required=green review_producing=settled" ] && [ "$(cat "$D65/count")" -ge 2 ] \
+  && ok "--all-checks waited for e2e to finish ($(cat "$D65/count") polls): $OUT65" || no "--all-checks settle: '$OUT65' polls $(cat "$D65/count" 2>/dev/null)"
+rm -rf "$D65"
+echo "== 66. a malformed --ignore-checks ignores nothing (logged) =="
+ac_run "$AC_RED" --all-checks --ignore-checks 'e2e' --names
+[ "$AC_OUT" = "SETTLED sha=deadbeef00 required=red review_producing=settled pending_names=none red_names=e2e@77,Vercel@-" ] \
+  && ok "--ignore-checks 'e2e' (not JSON) ⇒ nothing ignored ($AC_OUT)" || no "malformed ignore: '$AC_OUT'"
+ac_run "$AC_RED" --ignore-checks '["ci"]' --names
+[ "$AC_OUT" = "SETTLED sha=deadbeef00 required=green review_producing=settled pending_names=none red_names=none" ] \
+  && ok "--ignore-checks without --all-checks is not taken: the default line, byte-unchanged" || no "ignore without all-checks: '$AC_OUT'"
+echo "== 67. --all-checks with checks-rollup.sh missing beside the script ⇒ required=unknown (fail closed) =="
+D67="$(fresh_stub_dir)"; mkdir -p "$D67/s"
+cp "$SUT" "$HERE/protection-paid-plan.sh" "$HERE/required-checks-rulesets.sh" "$HERE/required-checks-named.sh" "$HERE/resolve-base-branch.sh" "$D67/s/" 2>/dev/null
+write_names_stub "$D67" "$AC_PEND"
+OUT67="$(GH="$D67/gh" bash "$D67/s/wait-for-checks.sh" "$PR" --sha "$SHA" --bound 0 --interval 1 --all-checks 2>/dev/null)"
+case "$OUT67" in *" required=unknown "*) ok "library missing ⇒ $OUT67" ;; *) no "library missing: '$OUT67'" ;; esac
+rm -rf "$D67"
+echo "== 67b. --all-checks, library missing, required ci RED ⇒ required=red, never downgraded to unknown (SETTLED and ELAPSED) =="
+# The unreadable whole-rollup judgement only says the non-required scope is unknown; a red required check is
+# computed independently and must stay red so drain-subfloor-decision.sh's repeat_check_failure still matches.
+D67B="$(fresh_stub_dir)"; mkdir -p "$D67B/s" "$D67B/m"
+cp "$SUT" "$HERE/protection-paid-plan.sh" "$HERE/required-checks-rulesets.sh" "$HERE/required-checks-named.sh" "$HERE/resolve-base-branch.sh" "$D67B/s/" 2>/dev/null
+cp "$D67B/s/"*.sh "$D67B/m/"
+# mutation control: the pre-fix override (all_unknown downgrades unconditionally) at both sites
+sed 's/\[ "\$all_unknown" -eq 1 \] && \[ "\$required_green" -eq 1 \] && _req_field="unknown"/[ "$all_unknown" -eq 1 ] \&\& _req_field="unknown"/' \
+  "$SUT" > "$D67B/m/wait-for-checks.sh"
+# the running claude-review is matched by an explicit review pattern so the SETTLED gate stays open (ELAPSED site)
+AC_CI_RED_RP='{"headRefOid":"deadbeef00","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"FAILURE","state":""},{"name":"claude-review","status":"IN_PROGRESS","conclusion":"","state":""}]}'
+write_names_stub "$D67B" "$AC_CI_RED"
+OUT67B="$(GH="$D67B/gh" bash "$D67B/s/wait-for-checks.sh" "$PR" --sha "$SHA" --bound 0 --interval 1 --all-checks 2>/dev/null)"
+OUT67BM="$(GH="$D67B/gh" bash "$D67B/m/wait-for-checks.sh" "$PR" --sha "$SHA" --bound 0 --interval 1 --all-checks 2>/dev/null)"
+write_names_stub "$D67B" "$AC_CI_RED_RP"
+OUT67E="$(GH="$D67B/gh" bash "$D67B/s/wait-for-checks.sh" "$PR" --sha "$SHA" --bound 0 --interval 1 --all-checks --review-check-pattern 'claude*' 2>/dev/null)"
+OUT67EM="$(GH="$D67B/gh" bash "$D67B/m/wait-for-checks.sh" "$PR" --sha "$SHA" --bound 0 --interval 1 --all-checks --review-check-pattern 'claude*' 2>/dev/null)"
+case "$OUT67B" in "SETTLED sha=deadbeef00 required=red "*) ok "SETTLED: red required ci stays red ⇒ $OUT67B" ;; *) no "SETTLED red required downgraded: '$OUT67B'" ;; esac
+case "$OUT67E" in "ELAPSED sha=deadbeef00 required=red review_producing=elapsed "*) ok "ELAPSED: red required ci stays red ⇒ $OUT67E" ;; *) no "ELAPSED red required downgraded: '$OUT67E'" ;; esac
+case "$OUT67BM|$OUT67EM" in *" required=unknown "*"|"*" required=unknown "*) ok "mutation control: the unconditional override reads unknown at both sites" ;;
+  *) no "mutation control not detected (sed missed?): '$OUT67BM' / '$OUT67EM'" ;; esac
+rm -rf "$D67B"
+echo "== 68. --all-checks keys its own resumable deadline (a narrower wait's state is never resumed) =="
+D68="$(fresh_stub_dir)"; write_names_stub "$D68" "$N_ROLL_PEND"   # ci in flight: neither scope settles
+( cd "$D68" && GH="$D68/gh" bash "$SUT" "$PR" --sha "$SHA" --bound 30 --interval 1 --call-max 1 >/dev/null 2>&1
+  GH="$D68/gh" bash "$SUT" "$PR" --sha "$SHA" --bound 30 --interval 1 --call-max 1 --all-checks >/dev/null 2>&1 )
+[ "$(ls "$D68/.supervisor/check-wait" 2>/dev/null | grep -c '\.json$')" = 2 ] \
+  && ok "--all-checks and the default scope persist two deadlines" || no "deadline keys: $(ls "$D68/.supervisor/check-wait" 2>/dev/null | tr '\n' ' ')"
+rm -rf "$D68"
+echo "== 69. paid-plan 403 (no discovered list): the rollup-derived required set never shields a check from --ignore-checks =="
+P69_ROLL='[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS","state":""},{"context":"Vercel","state":"FAILURE","targetUrl":"https://vercel.example.invalid/x"}]'
+D69="$(fresh_stub_dir)"
+write_refusal_stub "$D69" "$PAID_BODY" "$PAID_ERR" "$P69_ROLL"
+OUT69="$(WFC_NO_LIST_GRACE=0 GH="$D69/gh" bash "$SUT" "$PR" --sha "$SHA" --bound 10 --interval 1 --all-checks --ignore-checks '["Vercel"]' --names 2>/dev/null)"
+rm -f "$D69/count"
+OUT69C="$(WFC_NO_LIST_GRACE=0 GH="$D69/gh" bash "$SUT" "$PR" --sha "$SHA" --bound 10 --interval 1 --all-checks --names 2>/dev/null)"
+if [ "$OUT69" = "SETTLED sha=deadbeef00 required=green review_producing=settled pending_names=none red_names=none" ] \
+   && [ "$OUT69C" = "SETTLED sha=deadbeef00 required=red review_producing=settled pending_names=none red_names=Vercel@-" ]; then
+  ok "paid-plan + --ignore-checks [Vercel] ⇒ required=green ($OUT69); control without it ⇒ $OUT69C"
+else no "paid-plan ignore: with '$OUT69' without '$OUT69C'"; fi
+rm -rf "$D69"
 
 echo "== 24. no state leaked into this test's cwd =="
 if [ "$LEAK_BEFORE" -eq 1 ] || [ ! -d .supervisor/check-wait ]; then ok "cwd has no new .supervisor/check-wait"; else no "state LEAKED into $(pwd)/.supervisor/check-wait"; fi

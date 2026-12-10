@@ -56,7 +56,8 @@
 #               --required-checks (`all-non-neutral`, or `name:` ⇒ `named`) > the ROOT config's
 #               `required_checks` (`named`; malformed ⇒ ESCALATED) > the paid-plan refusal > ESCALATED. A
 #               named set stands in only when the read left no list (rh_no_list)
-#   wait        `wait-for-checks.sh` on the scoped set (`--call-max 540`; CONTINUE ⇒ exit 3, the next
+#   wait        `wait-for-checks.sh` on the WHOLE rollup (`--all-checks --ignore-checks <the ROOT config's
+#               ignore_checks>`, plus the review-producing pattern; `--call-max 540`; CONTINUE ⇒ exit 3, the next
 #               no-result call resumes with `--continue`); ELAPSED ⇒ ESCALATED (check-driven cause); a
 #               `pending=sha_mismatch` line whose re-read head differs ⇒ exit 3, the same round re-opens
 #               at `round` on the new head (no second bump; after 3 re-opens a 4th move ⇒ ESCALATED `head_unstable`);
@@ -65,26 +66,33 @@
 #   read        the all-channel read — one `gh pr view` (rollup + formal reviews) and `drain-gh-read.sh`
 #               review-threads / issue-comments / check-annotations + check-run (output.{title,summary,text});
 #               an errored or truncated gated channel
-#               is UNKNOWN ⇒ ESCALATED before any finding or the fallback trigger is evaluated
+#               is UNKNOWN ⇒ ESCALATED before any finding or the fallback trigger is evaluated; the whole
+#               rollup is judged by `checks-rollup.sh` (`checks_rollup_judge`, minus ignore_checks — never a
+#               DISCOVERED required check; with no discovered list the rollup-derived required set drops the
+#               ignored names, as at the merge gate; an unreadable judgement is UNKNOWN too), `checks_waited` = the scoped set ∪
+#               that judged scope, `checks_ignored` = the ignored names (a malformed key ignores nothing and
+#               its advisory line rides the ESCALATED comment)
 #   classify    `classify-bot-review.sh` per comment channel, allow-listed check output, the
-#               `no_review_lens_posted` trigger, the round's red required checks, the EXTERNAL_TEXT
+#               `no_review_lens_posted` trigger, the round's failing checks — red required ones plus every
+#               non-required red / still-running one (`required: false`, same list), the EXTERNAL_TEXT
 #               envelopes (`wrap-external-text.sh`)
-#   probe       `ci-run-probe.sh` on the red required checks (at most --max-probes)
+#   probe       `ci-run-probe.sh` on the round's failing checks (at most --max-probes)
 #   validate    the `validate findings` spawn and its report: dismissals, rejections, fix floor
 #               (`fix-floor.sh split`)
 #   rules       `rules-gate-verdict.sh` (affirmative mapping; `fail` ⇒ rules_replay findings)
 #   fallback    the earned fallback: `no_review_lens_posted` on a round that would otherwise be READY,
 #               ONE `fallback review` spawn per drain run, its report folded into the round
 #   marker      the dismissed-findings marker comment (one per round with ≥1 new dismissal)
-#   decide      rules escalation / READY converged / ci_untrusted / findings / fork, else the
+#   decide      rules escalation / READY converged / ci_untrusted (every untrusted blocker non-required ⇒
+#               ESCALATED `non_required_check_failed <names>`, check-driven cause) / findings / fork, else the
 #               `fix worker` spawn (regular push only)
 #   fix         the fix worker's report: fix_cycles, issues_fixed, checks_ever_fixed; a worker that stopped
 #               with no push (`worker_stopped`) ⇒ the PR head decides: unmoved ⇒ ONE re-spawn, then
 #               ESCALATED fix_worker_no_push — never a wait for a push
 #   subfloor    the earned-fallback gate (fallback owed ⇒ churn, never `confirm`), then
 #               `drain-subfloor-decision.sh eligible`
-#   confirm     the SHA-bound confirming pass (`wait-for-checks.sh --required-only --names`, plus the
-#               named set under `named`), the rules
+#   confirm     the SHA-bound confirming pass (`wait-for-checks.sh --all-checks --ignore-checks <json>
+#               --names` — its required= is the whole rollup's verdict — plus the named set under `named`), the rules
 #               re-read, `drain-subfloor-decision.sh decide`; a head moved past the pushed sha ⇒
 #               ESCALATED `pushed_sha_superseded` at once (never re-bound, never READY)
 #   churn       anti-churn fingerprints, then `drain-rounds.sh bump` and the next round (a round that ends
@@ -201,6 +209,13 @@ command -v "$JQ" >/dev/null 2>&1 || { rh_err "jq not on PATH"; exit 1; }
 # rh_named_ok — stdin: a JSON value; prints it de-duplicated and returns 0 when it is a valid named set
 # (named_required_valid), else 1. The one validation of a named required set, for the `name:` flag and the config key alike.
 rh_named_ok() { named_required_valid "$JQ"; }
+# The whole-rollup judgement and the owner's `ignore_checks` reader: one library, shared with wait-for-checks.sh and
+# the merge gate. A missing library judges every rollup unreadable (rh_read ends ESCALATED channel_unknown) and
+# ignores nothing: fail CLOSED.
+. "$HERE/checks-rollup.sh" 2>/dev/null || {
+  checks_rollup_judge() { printf '{"verdict":"unreadable","red":[],"pending":[],"ignored":[],"judged":[]}\n'; return 3; }
+  checks_rollup_ignore_list() { printf '[]\n'; }
+  CHECKS_ROLLUP_IGNORE_MALFORMED=""; }
 # rh_flag_names <list> — the `--required-checks name:<list>` value as a JSON array (split on commas, never
 # trimmed: a check name may hold spaces); 1 on an empty list or an empty name (`name:`, `name:,a`, `name:a,`).
 rh_flag_names() { "$JQ" -cn --arg l "$1" '$l | split(",")' 2>/dev/null | rh_named_ok; }
@@ -620,6 +635,17 @@ rh_config_names() {
   printf '%s' "$v" | rh_named_ok || return 2
 }
 
+# rh_ignore_read — RH_IGNORE := the ROOT config's `ignore_checks` (checks_rollup_ignore_list), never in a subshell
+# (it writes the sidecar). A malformed key ignores nothing (fail toward judging) and keeps the advisory line for the
+# ESCALATED comment (`ignore_advisory`); it is also written to stderr.
+RH_IGNORE='[]'
+rh_ignore_read() {
+  RH_IGNORE="$(checks_rollup_ignore_list "$JQ" "$ROOT" 2>/dev/null)" && [ -n "$RH_IGNORE" ] && return 0
+  RH_IGNORE='[]'
+  [ -n "$CHECKS_ROLLUP_IGNORE_MALFORMED" ] || return 0
+  st_set ignore_advisory "$CHECKS_ROLLUP_IGNORE_MALFORMED"; rh_err "$CHECKS_ROLLUP_IGNORE_MALFORMED"
+}
+
 rh_required() {
   local out names rc=0 flag cn crc=0
   out="$(rh_ghread required-checks "$SLUG" "$(st base)")" || rc=$?
@@ -678,7 +704,11 @@ rh_named_absent() {
 rh_wait() {
   local args line h live absent
   h="$(st head_sha)"
-  args=("$PR" --sha "$h" --bound "$(st flag_check_wait_timeout)" --interval 15 --review-check-pattern "$(st flag_pattern)" --call-max 540)
+  # the WHOLE rollup is waited on (every check at the head, required or not), bar the owner's ignore_checks
+  rh_ignore_read
+  args=("$PR" --sha "$h" --bound "$(st flag_check_wait_timeout)" --interval 15 --review-check-pattern "$(st flag_pattern)")
+  args+=(--all-checks --ignore-checks "$RH_IGNORE")
+  args+=(--call-max 540)
   # only a run that chose `named` hands the wait its set; the wait's own readable read still wins over it
   [ "$(st required_mode)" = named ] && args+=(--named-required "$(stj required_names)")
   [ "$(st cont_arm)" = wait ] && args+=(--continue)
@@ -726,7 +756,7 @@ rh_wait() {
 rh_unknown() { rh_escalate_to "channel_unknown" other 0 "channel_unknown — $1$(rh_read_why): an unknown gated channel never claims READY"; }
 
 rh_read() {
-  local core threads comments rollup req rp scoped outputs id ann run_ text aux name c
+  local core threads comments rollup req keep rp scoped judge nrf waited outputs id ann run_ text aux name c
   core="$(rh_gh pr view "$PR" --json statusCheckRollup,reviews,latestReviews,reviewDecision,mergeable,mergeStateStatus,changedFiles)" \
     && printf '%s' "$core" | "$JQ" -e '(.statusCheckRollup | type == "array")' >/dev/null 2>&1 \
     || { rh_unknown "statusCheckRollup unreadable"; return 0; }
@@ -743,9 +773,16 @@ rh_read() {
   printf '%s' "$comments" | "$JQ" -e 'type == "array"' >/dev/null 2>&1 || { rh_unknown "issue_comments returned no array"; return 0; }
   rollup="$(printf '%s' "$core" | "$JQ" -c '[.statusCheckRollup[] | {name: (.name // .context // ""),
       state: ((.conclusion // .state // .status // "") | ascii_upcase), detailsUrl: (.detailsUrl // .targetUrl // "")}]')"
+  # the owner's ignore_checks, read before the required set: with no discovered list (all-non-neutral, the
+  # paid-plan refusal) the required set is DERIVED from the rollup, and a derived set never shields a check from
+  # ignore_checks — only a discovered list (protection, rulesets, a named set) does, as at the merge gate
+  rh_ignore_read
   req="$(stj required_names null)"
+  keep="$req"
   if [ "$req" = null ]; then
-    req="$(printf '%s' "$rollup" | "$JQ" -c '[.[] | select(.state != "NEUTRAL" and .state != "SKIPPED") | .name] | unique')"
+    keep='[]'
+    req="$(printf '%s' "$rollup" | "$JQ" -c --argjson ig "$RH_IGNORE" '[.[] | select(.state != "NEUTRAL" and .state != "SKIPPED") | .name
+        | select(. as $n | $ig | index($n) | not)] | unique')"
   fi
   # review-producing = the rollup checks whose name matches --review-check-pattern (a required one
   # included); the scoped set = required ∪ review-producing
@@ -759,6 +796,18 @@ rh_read() {
 $(printf '%s' "$rollup" | "$JQ" -r '.[].name')
 EOF
   scoped="$(printf '%s' "$req" | "$JQ" -c --argjson rp "$rp" '(. + $rp) | reduce .[] as $n ([]; if index($n) then . else . + [$n] end)')"
+  # the WHOLE rollup minus the owner's ignore_checks (never a required check): checks-rollup.sh judges it. Its
+  # non-required red / still-running checks join the round's failing list in classify; the annotation reads
+  # below stay on the scoped set. The never-ignore set is the DISCOVERED list only ($keep). Every failing name the
+  # judgement returns is kept — a required one too (`required: true`): classify adds the ones its required read
+  # missed (a red second entry of a required name), so no entry's verdict is lost to a first-entry read
+  judge="$(checks_rollup_judge "$JQ" "$(printf '%s' "$core" | "$JQ" -c '.statusCheckRollup')" "$RH_IGNORE" "$keep")"
+  [ "$(printf '%s' "$judge" | "$JQ" -r '.verdict' 2>/dev/null)" != unreadable ] \
+    || { rh_unknown "the whole-rollup judgement (checks-rollup.sh) is unreadable"; return 0; }
+  nrf="$(printf '%s' "$judge" | "$JQ" -c --argjson req "$req" --argjson r "$rollup" '[((.red // []) | map({name, detailsUrl}))
+      + ((.pending // []) | map(. as $n | {name: $n, detailsUrl: (($r | map(select(.name == $n)) | first // {}).detailsUrl // "")}))
+      | .[] | . + {required: (.name as $n | $req | index($n) != null)}]')"
+  waited="$(printf '%s' "$scoped" | "$JQ" -c --argjson j "$judge" '(. + ($j.judged // [])) | reduce .[] as $n ([]; if index($n) then . else . + [$n] end)')"
   outputs='[]'
   while IFS= read -r c; do
     [ -n "$c" ] || continue
@@ -793,6 +842,8 @@ EOF
 $(printf '%s' "$rollup" | "$JQ" -c --argjson s "$scoped" '.[] | select(.name as $n | $s | index($n))')
 EOF
   st_setj round_rollup "$rollup"; st_setj round_required "$req"; st_setj round_rp "$rp"; st_setj round_outputs "$outputs"
+  st_setj round_nr_failing "$nrf"
+  st_setj checks_ignored "$(stj checks_ignored '[]' | "$JQ" -c --argjson j "$judge" 'reduce ($j.ignored // [])[] as $n (.; if index($n) then . else . + [$n] end)')"
   st_setj round_reviews "$(printf '%s' "$core" | "$JQ" -c '[((.reviews // []) + (.latestReviews // []))[]
       | {user: {login: (.author.login // .user.login // "")}, body: (.body // "")}] | unique')"
   st_setj round_threads "$(printf '%s' "$threads" | "$JQ" -c '[.data.repository.pullRequest.reviewThreads.nodes[]
@@ -801,7 +852,7 @@ EOF
   st_setj round_comments "$comments"
   st_set review_decision "$(printf '%s' "$core" | "$JQ" -r '.reviewDecision // empty | tostring')"
   st_setj channels_scanned '["reviews","latestReviews","reviewThreads","issue_comments","check_outputs"]'
-  st_setj checks_waited "$(stj checks_waited '[]' | "$JQ" -c --argjson s "$scoped" --argjson r "$rollup" \
+  st_setj checks_waited "$(stj checks_waited '[]' | "$JQ" -c --argjson s "$waited" --argjson r "$rollup" \
       '. as $w | reduce ($s[] | select(. as $n | $r | map(.name) | index($n))) as $n ($w; if index($n) then . else . + [$n] end)')"
   NEXT=classify
 }
@@ -854,6 +905,10 @@ rh_classify() {
   rf="$(stj round_rollup | "$JQ" -c --argjson req "$(stj round_required)" --argjson g "$GREEN_STATES" '. as $r
       | [$req[] | . as $n | ($r | map(select(.name == $n)) | first) as $c
          | if $c == null then {name: $n, detailsUrl: ""} elif ($g | index($c.state)) then empty else {name: $n, detailsUrl: $c.detailsUrl} end]')"
+  # READY means every check at the head is green: the non-required red / still-running checks (rh_read's whole-rollup
+  # judgement, minus ignore_checks) join the same list, each `required: false`, so probe / fix / churn treat them alike;
+  # a required name the first-entry read above passed (a green entry first, a red one after) joins it `required: true`
+  rf="$(printf '%s' "$rf" | "$JQ" -c --argjson nr "$(stj round_nr_failing)" '. as $rf | $rf + [$nr[] | select(.name as $n | $rf | map(.name) | index($n) | not)]')"
   st_setj required_failing "$rf"
   if printf '%s' "$rf" | "$JQ" -e --argjson f "$(stj checks_ever_fixed)" 'map(.name) as $r | any($f[]; . as $x | $r | index($x))' >/dev/null 2>&1; then
     st_set repeat_check_failure true
@@ -1050,6 +1105,15 @@ rh_decide() {
     NEXT=notify; return 0
   fi
   if [ "$rff" -eq 0 ] && [ "$af" -eq 0 ] && [ "$nh" -eq 0 ] && [ "$untr" -gt 0 ]; then
+    # every untrusted blocker is outside the required set: a named escalation (check-driven cause), never a fix
+    # worker, and the detail names the owner's lever (ignore_checks)
+    if [ "$(stj untrusted_round | "$JQ" -r --argjson rf "$(stj required_failing)" \
+          'all(.[]; .check as $c | (($rf | map(select(.name == $c)) | first // {}).required == false))')" = true ]; then
+      rh_escalate_to non_required_check_failed check "$untr" "$(stj untrusted_round | "$JQ" -r --arg sha "$(st head_sha)" '"non_required_check_failed " + (map(.check) | join(", ")) + " — a check outside the required set is red at " + $sha + " and classified untrusted_infra (it never ran the code), so no fix worker runs; READY needs every check at the head green:",
+          (.[] | "- " + .check + ": classified untrusted_infra (" + .reason + ") — re-run when infra is healthy: `gh run rerun " + (.run_id // "<run_id>") + " --failed`"),
+          "To exempt a check, name it in .supervisor/config.json ignore_checks."')" "$(st head_sha)"
+      return 0
+    fi
     st_set termination_reason ci_untrusted
     rh_escalate_to ci_untrusted other "$untr" "$(stj untrusted_round | "$JQ" -r '"ci_untrusted — the only remaining READY-blockers are required checks classified untrusted_infra:",
         (.[] | "- " + .check + ": classified untrusted_infra (" + .reason + ") — re-run when infra is healthy: `gh run rerun " + (.run_id // "<run_id>") + " --failed`")')"
@@ -1177,7 +1241,9 @@ rh_close_round() { [ "$(st round_open)" = true ] || return 0; rh_bump || return 
 rh_confirm() {
   local sha args line rules out rj_ seen fixed rc live
   sha="$(st pushed_sha)"
-  args=("$PR" --sha "$sha" --bound "$(st flag_check_wait_timeout)" --interval 15 --required-only --names --call-max 540)
+  # the whole rollup at the pushed sha, bar ignore_checks: the line's required= is that whole scope's verdict
+  rh_ignore_read
+  args=("$PR" --sha "$sha" --bound "$(st flag_check_wait_timeout)" --interval 15 --all-checks --ignore-checks "$RH_IGNORE" --names --call-max 540)
   [ "$(st required_mode)" = named ] && args+=(--named-required "$(stj required_names)")
   [ "$(st cont_arm)" = confirm ] && args+=(--continue)
   st_del cont_arm
@@ -1207,7 +1273,7 @@ rh_confirm() {
       NEXT=notify ;;
     "ESCALATED repeat_check_failure="*)
       [ "${out#ESCALATED repeat_check_failure=}" = true ] && st_set repeat_check_failure true
-      rh_escalate_to confirming_pass_failed check "$(st last_fixable_count)" "confirming_pass_failed — the pushed commit's required checks are not green ($line)" "$sha" ;;
+      rh_escalate_to confirming_pass_failed check "$(st last_fixable_count)" "confirming_pass_failed — the pushed commit's checks are not all green ($line)" "$sha" ;;
     *) NEXT=churn ;;
   esac
 }
@@ -1252,12 +1318,18 @@ rh_escalate() {
 }
 
 rh_notify() {
-  local d msg surf
+  local d msg surf ign
   d="$(st decision)"
   # a claim exit posts no PR comment: the PR is (or may be) another holder's, and claim-guard would refuse it
   case "$(st esc_reason)" in claimed|claim_unreadable|claim_lost|claim_holder_not_in_session) st_set once_comment true ;; esac
   if [ "$d" = ESCALATED ] && [ "$(st once_comment)" != true ]; then
-    rh_comment "$(printf 'review-heal drain ESCALATED (%s)\n\n%s\n\nCI review lens: static-only (execution: none)' "$(st esc_reason)" "$(st esc_detail)")"
+    # an owner-ignored check is never silently dropped: one `ignored: <name>` line each (and the malformed-key advisory)
+    ign="$(stj checks_ignored | "$JQ" -r '.[] | "ignored: " + .')"
+    [ -z "$(st ignore_advisory)" ] || ign="${ign:+$ign
+}$(st ignore_advisory)"
+    rh_comment "$(printf 'review-heal drain ESCALATED (%s)\n\n%s\n\n%sCI review lens: static-only (execution: none)' "$(st esc_reason)" "$(st esc_detail)" "${ign:+$ign
+
+}")"
     st_set once_comment true
   fi
   if [ "$d" = READY ]; then msg="ready to merge — $PR ($(st termination_reason)); CI review lens: static-only (execution: none)"
@@ -1328,6 +1400,7 @@ rh_result() {
     "  findings_dismissed: \((.dismissed // []) | length)",
     (if (.clean // []) | length > 0 then "  findings_clean: \(.clean | length)" else empty end),
     (if (.checks_waited // []) | length > 0 then "  checks_waited: " + flist(.checks_waited) else empty end),
+    (if (.checks_ignored // []) | length > 0 then "  checks_ignored: " + flist(.checks_ignored) else empty end),
     (if .termination_reason then "  termination_reason: " + .termination_reason else empty end),
     (if .claim then "  claim: " + .claim else empty end),
     "  severity_floor: " + .flag_severity_floor,

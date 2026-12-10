@@ -1,1 +1,1 @@
-{"auto_review": true, "required_checks": ["Unit Tests"]}
+{"auto_review": true, "required_checks": ["Unit Tests"], "ignore_checks": ["Vercel – widgets"]}
