@@ -209,8 +209,11 @@ psm_setup() {
   local rollup="$1" head mg="${3:-MERGEABLE}" dec="${4:-READY}" hash f
   prr_setup - 1 || return 1
   head="${2:-$PRR_B}"
-  in_case "$DRIVER" "$R_SEAMS" bash "$H" current-escalation "$CASE_RF" --cause check_pending --check ci --sha "$PRR_A" >/dev/null 2>&1 \
-    || { LEG_MSG="current-escalation check_pending refused"; return 1; }
+  # PSM_CAUSE / PSM_CHECK (default check_pending / ci; PSM_CHECK=null writes the line with `check: null`)
+  local cz="${PSM_CAUSE:-check_pending}" ck="${PSM_CHECK:-ci}" ca
+  ca=(--cause "$cz" --sha "$PRR_A"); [ "$ck" = null ] || ca+=(--check "$ck")
+  in_case "$DRIVER" "$R_SEAMS" bash "$H" current-escalation "$CASE_RF" "${ca[@]}" >/dev/null 2>&1 \
+    || { LEG_MSG="current-escalation $cz refused"; return 1; }
   mkdir -p "$CASE_ROOT/${PRR_ITEM%/*}"; printf '# 39a sweep\n\n## Acceptance Criteria\n- [ ] the sweep runs\n' > "$CASE_ROOT/$PRR_ITEM"
   hash="$(printf '%s' "$PRR_PR" | shasum | cut -d' ' -f1)"
   mkdir -p "$CASE_ROOT/.supervisor/review-heal"; f="$CASE_ROOT/.supervisor/review-heal/$hash.next-step.json"
@@ -264,6 +267,33 @@ leg_psm_terminal() {
   done
   return 0
 }
+# PS6: the other head-tied causes and an escalation line with `check: null` (the rollup filter's no-named-check
+# branch) — check_red with a named check settles; check_red_unrelated with check: null settles; check: null with a
+# red rollup does not (the escalation kept, no settle line)
+leg_psm_causes() {
+  local drv="$1" c cz ck rollup want
+  for c in red-named unrelated-null null-red; do
+    case "$c" in
+      red-named) cz=check_red; ck=ci; rollup="$PRS_GREEN"; want=settle ;;
+      unrelated-null) cz=check_red_unrelated; ck=null; rollup="$PRS_GREEN"; want=settle ;;
+      null-red) cz=check_red_unrelated; ck=null; rollup="$PRS_RED"; want=park ;;
+    esac
+    PSM_CAUSE="$cz" PSM_CHECK="$ck" psm_setup "$rollup" || return 1
+    grep -q "^- escalation_cause: $cz | check: $ck | " "$CASE_RF" \
+      || { LEG_MSG="$c: the seeded escalation line is not '$cz | check: $ck': $(grep escalation_cause "$CASE_RF")"; return 1; }
+    ns_call "$drv" --start pick --session-id "$P_SID" --non-interactive
+    if [ "$want" = settle ]; then
+      grep -qE "^- [0-9TZ:-]+ settle: $PRR_PR escalated $cz \($ck\) at ${PRR_A}; the head moved to ${PRR_B}" "$CASE_RF" \
+        && grep -qE "^- [0-9TZ:-]+ settle re-drain READY \(converged" "$CASE_RF" \
+        && grep -q "^- item: $PRR_ITEM | status: awaiting_merge " "$CASE_RF" && ! grep -q '^- escalation_cause: ' "$CASE_RF" \
+        || { LEG_MSG="$c ⇒ not settled to awaiting_merge: exit $NC_RC '${NC_OUT:0:200}' ${NC_ERR:0:160} $(grep -nE 'settle|escalation_cause|status:' "$CASE_RF" | tr '\n' ';')"; return 1; }
+    else
+      prr_is_park && ! grep -q ' settle: ' "$CASE_RF" && grep -q "^- escalation_cause: $cz " "$CASE_RF" \
+        || { LEG_MSG="$c ⇒ '${NC_OUT:0:200}' ${NC_ERR:0:120} (want the escalated park)"; return 1; }
+    fi
+  done
+  return 0
+}
 LEG_MSG=""
 if leg_psm_settle "$DRIVER"; then ok "PS3: escalated check_pending at A, head moved to B with the drain's READY at B, MERGEABLE, every check green ⇒ that READY runs through GATE to the awaiting_merge park, no re-drain spawn"
 else no "PS3: $LEG_MSG"; fi
@@ -273,6 +303,9 @@ else no "PS4: $LEG_MSG"; fi
 LEG_MSG=""
 if leg_psm_terminal "$DRIVER"; then ok "PS5: READY at B but the head now C, a red check, not MERGEABLE, or the drain state not READY ⇒ the escalated park as before"
 else no "PS5: $LEG_MSG"; fi
+LEG_MSG=""
+if leg_psm_causes "$DRIVER"; then ok "PS6: check_red with a named check and check_red_unrelated with check: null settle at the moved head; check: null with a red rollup keeps the escalated park"
+else no "PS6: $LEG_MSG"; fi
 
 # ---- the push retry through the REAL publish guard (lane L1, PR #1130): the lane's Supervisor run still reads
 # running, so the guard gates the retried push and wants a finalize-gate marker for that run's plugin session at
