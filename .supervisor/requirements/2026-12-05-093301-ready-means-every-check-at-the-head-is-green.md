@@ -1,6 +1,7 @@
 # READY means every check at the head is green, not only the required ones
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1130
 
 Source: owner report, 2026-12-05 ("CI is red but LW says all good"), and GitHub issue vikashruhilgit/loomwright#700 (open since 2026-10-24).
 
@@ -71,3 +72,9 @@ loomwright/skills/review-heal/SKILL.md
 loomwright/skills/automate-loop/modes-and-merge-gate.md
 loomwright/docs/RESULT_SCHEMAS.md
 changelog.d/ready-means-every-check-green.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-10T12:44:40Z
+- **Brief:** .supervisor/jobs/done/2026-12-09-ready-means-every-check-green.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1130
