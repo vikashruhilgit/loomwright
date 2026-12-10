@@ -241,6 +241,7 @@ leg_psm_lane() {
   local drv="$1"
   psm_setup "$PRS_GREEN" || return 1
   printf '{"parallel": 2}\n' > "$CASE_ROOT/.supervisor/lane.json"
+  f_claude 1   # a lane runs fresh phases: phase-guard reads this `claude` stub's --help, never the host's own claude
   NS_FRESH=1 ns_call "$drv" --start pick --session-id "$P_SID" --non-interactive
   grep -q "^- item: $PRR_ITEM | status: ready_for_release " "$CASE_RF" && grep -qE "^- [0-9TZ:-]+ settle re-drain READY " "$CASE_RF" \
     || { LEG_MSG="lane ⇒ not ready_for_release: exit $NC_RC '${NC_OUT:0:200}' ${NC_ERR:0:200} $(sed -n '/^## Current/,/^## Progress/p' "$CASE_RF" | tr '\n' ';')"; return 1; }
