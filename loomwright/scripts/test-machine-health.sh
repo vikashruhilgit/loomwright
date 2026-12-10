@@ -89,6 +89,9 @@ check "L1 load from /proc/loadavg" '[ "$(jq -c ".load" <<<"$js")" = "{\"load1\":
 check "L2 memory from /proc/meminfo: total 8192, free 512, available 2048, swap 256/1024, compressed null" \
   '[ "$(jq -c "[.memory.total_mb, .memory.free_mb, .memory.available_mb, .memory.swap_used_mb, .memory.swap_total_mb, .memory.compressed_mb]" <<<"$js")" = "[8192,512,2048,256,1024,null]" ]'
 
+js="$(LOOMWRIGHT_MH_OS=freebsd mh --json --no-procs)"; rc=$?
+check "L3 a third OS reads os other, exit 0, load and memory null" '[ "$rc" = 0 ] && [ "$(jq -c "[.os, .load.load1, .memory.total_mb]" <<<"$js")" = "[\"other\",null,null]" ]'
+
 echo "(W) the disk warn level"
 js="$(LOOMWRIGHT_MH_OS=darwin mh --json --no-procs --disk "$tmp/bigdisk")"
 check "W1 default 10240 MB: / warns, the big disk does not; ONE disk_low warning; source loomwright_default" \

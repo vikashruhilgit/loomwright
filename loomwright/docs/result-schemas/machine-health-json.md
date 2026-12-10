@@ -23,7 +23,7 @@ machine-health.sh --owner-of <pid> [--root <checkout>]...
 |---|---|---|
 | `schema_version` | integer | Always `1` |
 | `generated_at` | string | UTC ISO 8601 time of the sample |
-| `os` | string | `"darwin"` \| `"linux"` \| another `uname -s`, lower-cased |
+| `os` | string | `"darwin"` \| `"linux"` \| `"other"` (any other `uname -s`; no reader runs there, so load and memory read `null`) |
 | `load` | object | `{load1, load5, load15}`: numbers, each `null` when unreadable |
 | `cpus` | integer \| null | Logical CPUs |
 | `admission` | object \| null | `machine-load.sh --json` verbatim: Loomwright's own admission state (`state` `ok`\|`busy`\|`overloaded`\|`unknown`, `busy_at`, `overloaded_at`, `load_per_cpu`, `mem_pressure`); `null` when it printed nothing |

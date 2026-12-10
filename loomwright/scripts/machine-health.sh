@@ -94,6 +94,7 @@ command -v "$JQ" >/dev/null 2>&1 || { [ "$JSON" = 1 ] && printf '{"schema_versio
 
 OS="${LOOMWRIGHT_MH_OS:-}"
 if [ -z "$OS" ]; then case "$(uname -s 2>/dev/null)" in Darwin) OS=darwin ;; Linux) OS=linux ;; *) OS=other ;; esac; fi
+case "$OS" in darwin|linux) ;; *) OS=other ;; esac   # a closed set: no reader for a third OS, so its readings are null
 SYSCTL="${LOOMWRIGHT_MH_SYSCTL:-sysctl}"
 VM_STAT="${LOOMWRIGHT_MH_VM_STAT:-vm_stat}"
 PROC="${LOOMWRIGHT_MH_PROC:-/proc}"
