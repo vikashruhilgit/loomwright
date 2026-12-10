@@ -79,6 +79,9 @@ w validate-launch-pad-result.py -
 w validate-plan-review-result.py -
 w validate-supervisor-result.py -
 w validate-worker-result.py -
+# validate-fix-worker-stop.py — reads the payload, the transcript and the worker checkout through read-only
+# git subprocesses (status --porcelain, rev-parse, merge-base --is-ancestor); prints a decision, writes nothing.
+w validate-fix-worker-stop.py -
 # set-otel-resource-attrs.sh — `jq '.env = (... {OTEL_RESOURCE_ATTRIBUTES:$a})' "$SL" > "$tmp"; mv "$tmp" "$SL"`
 # (or `jq -n ... > "$SL"` when absent), SL="$ROOT/.claude/settings.local.json". Its CLAUDE_ENV_FILE
 # append is the harness's env file, outside the working directory.

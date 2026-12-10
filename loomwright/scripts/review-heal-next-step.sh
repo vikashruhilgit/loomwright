@@ -78,7 +78,9 @@
 #   marker      the dismissed-findings marker comment (one per round with ≥1 new dismissal)
 #   decide      rules escalation / READY converged / ci_untrusted / findings / fork, else the
 #               `fix worker` spawn (regular push only)
-#   fix         the fix worker's report: fix_cycles, issues_fixed, checks_ever_fixed
+#   fix         the fix worker's report: fix_cycles, issues_fixed, checks_ever_fixed; a worker that stopped
+#               with no push (`worker_stopped`) ⇒ the PR head decides: unmoved ⇒ ONE re-spawn, then
+#               ESCALATED fix_worker_no_push — never a wait for a push
 #   subfloor    the earned-fallback gate (fallback owed ⇒ churn, never `confirm`), then
 #               `drain-subfloor-decision.sh eligible`
 #   confirm     the SHA-bound confirming pass (`wait-for-checks.sh --required-only --names`, plus the
@@ -122,7 +124,8 @@
 # the sidecar keeps the failing step — the next no-result call retries it); 2 usage error, a `--result`
 # that does not answer what is pending, is malformed or dismisses a finding without checkable evidence
 # (`rh_check_findings`), or a named refusal (`fallback_already_spawned`,
-# `fallback_not_earned`, `self_review_missing`) — nothing printed, nothing written; 3 the scoped wait
+# `fallback_not_earned`, `self_review_missing`, a `worker_stopped` report for another attempt than the
+# pending spawn's) — nothing printed, nothing written; 3 the scoped wait
 # answered CONTINUE (total budget left), or the PR head moved and the round re-opens on it: nothing
 # printed, call again with no `--result`.
 #
@@ -1068,24 +1071,51 @@ rh_decide() {
     rh_claim_keep renew || return 0
     assert="bash $RH_CLAIM_SCRIPT assert $PR"
   fi
+  # the marker line the lead puts first in the worker's prompt: validate-fix-worker-stop.py (the stop hook) keys on
+  # it to refuse the worker's stop while its fix is uncommitted, unpushed or behind a background job it started
+  local co att
+  co="$(git rev-parse --show-toplevel 2>/dev/null)" || co=""; [ -n "$co" ] || co="$(pwd -P)"
+  att="$(st fix_attempt)"; [[ "$att" =~ ^[0-9]+$ ]] || att=1
+  st_set fix_deep "$(st deep_review_due)"
   rh_emit spawn decide "$("$JQ" -cn --argjson rf "$(stj required_failing_fixable)" --argjson af "$(stj auto_fixable)" \
       --arg deep "$(st deep_review_due)" --arg refold "$HERE/release-refold.sh" --arg ref "$(st head_ref)" --argjson m "$(rh_model)" \
-      --arg assert "$assert" '{what: "fix worker",
-      agent: "general-purpose"} + $m + {tools: ["Read", "Write", "Edit", "Bash", "Glob", "Grep"],
+      --arg assert "$assert" --arg mk "loomwright-fix-worker: pr=$PR head_ref=$(st head_ref) checkout=$co" --argjson att "$att" '{what: "fix worker",
+      agent: "general-purpose"} + $m + (if $att > 1 then {attempt: $att} else {} end) + {tools: ["Read", "Write", "Edit", "Bash", "Glob", "Grep"],
       required_failing: [$rf[].name], findings: [$af[] | {finding, source} + (if .severity then {severity} else {} end) + (if .text then {text} else {} end)],
       fix_the_class: ($deep == "true"),
       push: (["bash " + $refold] + (if $assert == "" then [] else [$assert] end) + ["git push origin HEAD:" + $ref]),
+      marker: $mk,
       contract: "skills/review-heal/SKILL.md §\"Step U4 — The bounded drain loop\" (the fix-worker prompt) and §\"Fork-aware push\"",
       then: ("--result {\"pushed\": true, \"pushed_sha\": \"<the pushed head sha>\", \"self_review\": \"self_review: <risk classes checked> — clean | fixed-in-pass: <what>\"} — or {\"pushed\": false, \"refold_refused\": \"<release-refold.sh reason>\"} / {\"pushed\": false, \"push_failed\": \"<reason>\"}"
-        + (if $assert == "" then "" else " — a non-zero pr-claim.sh assert means do not push: {\"pushed\": false, \"push_failed\": \"claim_lost — <the assert line>\"}" end))}')"
+        + (if $assert == "" then "" else " — a non-zero pr-claim.sh assert means do not push: {\"pushed\": false, \"push_failed\": \"claim_lost — <the assert line>\"}" end)
+        + " — put marker as the first line of the worker prompt and run the worker in the foreground (never in the background). Its return, or its completion notification whatever it says about its own background work, is the stop of the worker: a stopped worker never pushes later, so never wait for its push. Stopped with no push and no failure answer ⇒ {\"pushed\": false, \"worker_stopped\": \"<its last line>\""
+        + (if $att > 1 then ", \"attempt\": " + ($att | tostring) else "" end) + "}")}')"
   st_del deep_review_due
   NEXT=fix
 }
 
 rh_fix() {
-  local why af pf
+  local why af pf ws live
   if [ "$(rj "$ANSWER" pushed)" != true ]; then
-    why="$(rj "$ANSWER" refold_refused)"; pf="$(rj "$ANSWER" push_failed)"
+    why="$(rj "$ANSWER" refold_refused)"; pf="$(rj "$ANSWER" push_failed)"; ws="$(rj "$ANSWER" worker_stopped)"
+    if [ -n "$ws" ]; then
+      # the worker STOPPED without pushing and reported no failure (#1130: its edit uncommitted, its tests in
+      # the background). A stopped subagent never resumes, so this is a failed fix: the PR head decides it —
+      # never a wait for a push. Unmoved ⇒ the same spawn once more; a second stop ⇒ ESCALATED; a head that
+      # moved without a report is never guessed at.
+      live="$(rh_gh pr view "$PR" --json headRefOid | "$JQ" -r '.headRefOid // empty' 2>/dev/null)"
+      if ! rh_sha_ok "$live"; then
+        rh_escalate_to pr_unreadable other "$(st last_fixable_count)" "pr_unreadable — the fix worker stopped without a push report and gh pr view could not read the PR head$(rh_read_why)"
+      elif [ "$live" != "$(st head_sha)" ]; then
+        rh_escalate_to fix_worker_unreported_push other "$(st last_fixable_count)" "fix_worker_unreported_push — the fix worker stopped without a push report, but the PR head moved $(st head_sha) → $live; its last line: $ws"
+      elif [ "$(rh_n fix_stops)" -ge 1 ]; then
+        rh_escalate_to fix_worker_no_push other "$(st last_fixable_count)" "fix_worker_no_push — the fix worker stopped twice without pushing or reporting a failure (the PR head is still $live); its last line: $ws"
+      else
+        st_set fix_stops 1; st_set fix_attempt 2; st_set deep_review_due "$(st fix_deep)"
+        NEXT=decide
+      fi
+      return 0
+    fi
     if [ -n "$why" ]; then rh_escalate_to release_refold_refused other "$(st last_fixable_count)" "release_refold_refused — $why"
     elif [ "${pf#claim_lost}" != "$pf" ]; then
       # the worker's pre-push `pr-claim.sh assert` refused: nothing was pushed
@@ -1103,6 +1133,7 @@ rh_fix() {
     return 0
   fi
   af="$(jlen "$(stj auto_fixable)")"
+  st_del fix_stops; st_del fix_attempt   # the one retry is per spawn: a push resets it
   st_add fix_cycles 1; st_add issues_fixed "$af"
   st_set pushed_sha "$(rj "$ANSWER" pushed_sha)"
   st_setj checks_ever_fixed "$(stj checks_ever_fixed | "$JQ" -c --argjson r "$(stj required_failing_fixable)" '(. + [$r[].name]) | unique')"
@@ -1429,7 +1460,16 @@ rh_check_fix() { # <report>
         *) rh_die2 "self_review_missing — the fix worker printed no self_review: line; re-prompt it once (the fix is incomplete) — nothing written" ;;
       esac ;;
     false)
-      [ -n "$(rj "$1" refold_refused)$(rj "$1" push_failed)" ] || rh_die2 "--result: pushed false needs refold_refused or push_failed — nothing written" ;;
+      if [ "$(printf '%s' "$1" | "$JQ" -r 'has("worker_stopped")' 2>/dev/null)" = true ]; then
+        rh_one_line "$(rj "$1" worker_stopped)" && [ -n "$(rj "$1" worker_stopped)" ] \
+          || rh_die2 "--result: worker_stopped must be one non-empty line (the worker's last line) — nothing written"
+        local want got
+        want="$(printf '%s' "$pending" | "$JQ" -r '.attempt // 1' 2>/dev/null)"
+        got="$(printf '%s' "$1" | "$JQ" -r '.attempt // 1' 2>/dev/null)"
+        [ "$got" = "$want" ] || rh_die2 "--result: worker_stopped answers attempt $got, but the pending fix-worker spawn is attempt $want — nothing written"
+        return 0
+      fi
+      [ -n "$(rj "$1" refold_refused)$(rj "$1" push_failed)" ] || rh_die2 "--result: pushed false needs refold_refused, push_failed or worker_stopped — nothing written" ;;
     *) rh_die2 "--result does not answer the fix worker spawn (pushed true|false) — nothing written" ;;
   esac
 }
