@@ -65,14 +65,14 @@ fallback review round (no findings) and finished READY at 07:28:10.
 
 `REVIEW_HEAL_RESULT` (from the drain's result file):
 
-```text
-decision: READY
-termination_reason: converged
-checks_waited: [ci, slow-e2e]
-```
-
 `checks_waited` names `slow-e2e`, the slow non-required check.
 
 ## Verdict
 
 Verdict: PASS for 2026-12-05-093301-ready-means-every-check-at-the-head-is-green Validation 5
+
+```text
+decision: READY
+termination_reason: converged
+checks_waited: [ci, slow-e2e]
+```
