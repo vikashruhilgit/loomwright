@@ -279,6 +279,10 @@
 #                                                   always runs the real script (a scratch root without a
 #                                                   lock reads run_lock_clear; legs that need a held lock
 #                                                   take a real one)
+#   NEXT_STEP_LANES_CMD   lane-req-version|lane-req-drift <root>
+#                                                   default: bash automate-lanes.sh — the requirement-drift
+#                                                   reader (automate-lanes.d/drift.sh; lane-req-drift
+#                                                   fetches the metadata branch). Called only inside a lane
 #   NEXT_STEP_LOCK_RETRY_SECONDS  pause between the 3 retries of a refused post-release acquire, and
 #                                 between PICK's up to 12 retries while this run's own closeout holds the
 #                                 lock (5; ~60 s at most at PICK)
@@ -766,6 +770,53 @@ ns_scope_hold_due() {
   local n; n="$("$JQ" -r '.parallel // empty' "$ROOT/.supervisor/lane.json" 2>/dev/null)"
   case "$n" in ''|*[!0-9]*) return 0 ;; esac
   [ "$n" -gt 1 ]
+}
+# REQUIREMENT DRIFT (held-lane requirement drift): the ONE reader is automate-lanes.sh's lane-req-version /
+# lane-req-drift (automate-lanes.d/drift.sh); the driver never normalizes or hashes a requirement itself, and a
+# non-lane run never calls it. ns_lanes <subcommand> — that reader on this checkout (NEXT_STEP_LANES_CMD: the seam)
+ns_lanes() {
+  if [ -n "${NEXT_STEP_LANES_CMD:-}" ]; then
+    # shellcheck disable=SC2086
+    $NEXT_STEP_LANES_CMD "$1" "$ROOT" </dev/null
+  else
+    bash "$HERE/automate-lanes.sh" "$1" "$ROOT" </dev/null
+  fi
+}
+# ns_req_version_line — at a lane's Launch Pad save, right after the pinned `launch-pad saved` line: the
+# `requirement version <v12> planned from <item>` line, the version of the lane's own copy of the requirement the
+# brief was planned from. A copy that cannot be read writes no line (reported): the RUN check then reads
+# `unrecorded` and holds the lane (fail CLOSED), so a missing record is never read as a match
+ns_req_version_line() {
+  local v
+  v="$(ns_lanes lane-req-version 2>/dev/null | head -n 1)"
+  [[ "$v" =~ ^[0-9a-f]{12}$ ]] || { ns_err "requirement version not recorded — automate-lanes.sh lane-req-version read no version of ${ITEM#./}; RUN holds the lane for the drift question"; return 0; }
+  ns_progress "$(ns_ts) requirement version $v planned from ${ITEM#./}"
+}
+# ns_req_drift — the RUN check's one read: prints lane-req-drift's line (`same <v>` | `accepted <old>..<new>` |
+# `drift <old>..<new>` | `unreadable — <why>`). A failed call, or anything but exactly ONE line of a known shape,
+# is `unreadable` (fail CLOSED: never read as `same`)
+ns_req_drift() {
+  local out rc l
+  out="$(ns_lanes lane-req-drift 2>&1)"; rc=$?
+  l="$(printf '%s\n' "$out" | grep -E '^(same [0-9a-f]{12}|(accepted|drift) (unrecorded|[0-9a-f]{12})\.\.[0-9a-f]{12}|unreadable — .+)$')"
+  if [ "$rc" != 0 ] || [ -z "$l" ] || [ "$(printf '%s\n' "$l" | wc -l | tr -d ' ')" != 1 ]; then
+    l="unreadable — automate-lanes.sh lane-req-drift exited $rc: $(printf '%s' "${out:-no output}" | head -n 1)"
+  fi
+  printf '%s' "$l" | tr '\n\r' '  '
+}
+# ns_req_hold <reading> — RUN's drift park: the existing scope_hold reason (no new pause_reason), its one
+# `scope_hold — requirement drift <old>..<new> (<item>); …` or `scope_hold — requirement unreadable — <why>; …` line
+# (the shared format lane-scope-check, lane-status --inbox and the Stop guard read), the run-lock release; nothing started
+ns_req_hold() {
+  local it="${ITEM#./}" l m t="; held before the Supervisor phase for the coordinator's drift question (lane-scope-check)"
+  case "$1" in
+    "drift "*) l="scope_hold — requirement drift ${1#drift } ($it)$t"
+      m="the requirement $it changed since this lane's brief was saved (${1#drift })" ;;
+    *) l="scope_hold — requirement unreadable — ${1#unreadable — }$t"
+      m="the requirement $it could not be read (${1#unreadable — }), so whether it changed since this lane's brief was saved is unknown" ;;
+  esac
+  ns_run_park run scope_hold "$(ns_ts) $l" 1 \
+    "parked scope_hold — $m; nothing was started. The coordinator re-checks it (automate-lanes.sh lane-scope-check) and puts the AUT-DRIFT question to the owner (lane-scope-decide). End your turn now. When this session is continued after the coordinator releases the hold, call this driver again with no --result (\`bash $(ns_sq "$HERE/automate-next-step.sh") $(ns_sq "$RF") --session-id <this session id>\`): it compares the requirement again, then resumes at the Supervisor phase (or at a new Launch Pad phase when the owner chose Revise)"
 }
 ns_pause_reason() { ns_section '## Current' | sed -n 's/^- pause_reason: *//p' | head -n 1; }
 ns_interactive() { [ "$NONINT" != 1 ]; }
@@ -2797,8 +2848,31 @@ ns_picked() {
   st_del bg_out; ns_clear_once once_bg_   # the budget decision is consumed: a later step never re-asks
   ns_ss_consume                           # so is the same-session decision (and the --same-session this pass carried)
   st_del in_pick
+  # a checkpointed pass resumes its Supervisor run on the brief an EARLIER segment saved: a lane carries that save's
+  # requirement version into this segment (the drift reader reads the current segment only), so an unchanged
+  # requirement still reads `same` at RUN
+  if ns_lane && [ -n "$(ns_checkpoint_task)" ]; then ns_once once_pk_reqver ns_req_version_carry || return 1; fi
   # a checkpointed pass resumes its Supervisor run (ns_run's --continue spawn), never a fresh Launch Pad
   if ns_fresh && [ -z "$(ns_checkpoint_task)" ]; then NEXT=plan; else NEXT=run; fi
+}
+# ns_req_version_carry — at a re-pick that resumes a checkpointed (or died) pass: the `requirement version <v12> planned
+# from <item>` line of the save that pass built on (the last one after the item's last `launch-pad saved` line before
+# its last `ran /autonomous` line, across its `picked` segments), written again in this segment. None (a brief saved
+# before versions were recorded, an --inline-phases pass) ⇒ nothing written: RUN then reads `unrecorded` and asks
+ns_req_version_carry() {
+  local v
+  v="$(ns_section '## Progress' | NS_I="${ITEM#./}" awk '
+    BEGIN { i = ENVIRON["NS_I"] }
+    { x = $0; sub(/^- /, "", x); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
+      if (index(x, "picked ") == 1) { p = substr(x, 8); sub(/[ ;,].*/, "", p); sub(/^\.\//, "", p); cur = (p == i); next }
+      if (!cur) next
+      if (index(x, "launch-pad saved ") == 1) v = ""
+      else if (index(x, "requirement version ") == 1) { k = split(x, w, " ")
+        if (k >= 5 && w[4] == "planned" && w[5] == "from" && w[3] ~ /^[0-9a-f]+$/ && length(w[3]) == 12) v = w[3] }
+      else if (index(x, "ran /autonomous") == 1) rv = v }
+    END { print rv }')"
+  [ -n "$v" ] || return 0
+  ns_progress "$(ns_ts) requirement version $v planned from ${ITEM#./}"
 }
 # ns_checkpoint_task — the Supervisor task this item's checkpointed (or died) pass left to finish, else empty. Keyed on
 # BOTH durable records: the item's LAST `ran /autonomous` line (across all its `picked` segments) is the no-PR
@@ -2990,6 +3064,9 @@ ns_plan_result() {
   if [ -n "$brief" ]; then
     st_set plan_brief "$brief"
     ns_once once_pl_saved ns_progress "$(ns_ts) launch-pad saved $brief" || return 1
+    # a lane records which version of its requirement this brief was planned from — after the pinned line above,
+    # which stays byte-identical (ns_segment_brief reads substr(x, 18) of it); RUN compares against it
+    if ns_lane; then ns_once once_pl_reqver ns_req_version_line || return 1; fi
     # the scope re-gate: a lane of a --parallel N > 1 wave parks here, before its Supervisor phase writes any
     # code, until the coordinator compares its final file set with the wave's other live lanes
     # (automate-lanes.sh lane-scope-check) and releases it (lane-scope-decide). The pinned saved line above is
@@ -3149,8 +3226,22 @@ ns_run() {
       [ -n "$brief" ] || { NEXT=plan; return 0; }
     fi
     ns_phase_sid_ok || { ns_err "session_id_malformed — phase-launch needs a coordinator session id of [A-Za-z0-9_-]+ (got '$SID') — nothing written"; NS_RC=2; return 1; }
-    ns_driver_sid || return 1
   fi
+  # REQUIREMENT DRIFT — a lane building on a brief saved earlier (the Supervisor phase on it, or a checkpointed run's
+  # --continue) compares its requirement first, at every entry into RUN (a release, lane-launch --continue /
+  # --resume-run, an answer or stall resume) and before RUN writes anything (the driver line, the config suppress).
+  # `same`, or `accepted` (the owner's recorded Continue anyway for this exact old..new pair) runs; `drift` and
+  # `unreadable` start nothing and park scope_hold for the coordinator's AUT-DRIFT question. A retry after this
+  # pass's suppress already ran is past the check; an --inline-phases pass with no checkpoint plans inside RUN
+  # from the current text, so there is no saved brief to compare
+  if ns_lane && { [ -n "$cont" ] || [ -n "$brief" ]; } && [ "$(st suppressed)" != true ]; then
+    x="$(ns_req_drift)"
+    case "$x" in
+      "same "*|"accepted "*) ;;
+      *) ns_req_hold "$x"; return ;;
+    esac
+  fi
+  if ns_fresh; then ns_driver_sid || return 1; fi
   ns_cfg_paths
   if [ "$(st suppressed)" != true ]; then
     # a backup that already exists is a crash-stranded one (RECONCILE restores it): suppressing over it
