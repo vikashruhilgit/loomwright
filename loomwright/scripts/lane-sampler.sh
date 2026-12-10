@@ -71,7 +71,7 @@
 #                  hold rule for this wave's run (no rule ⇒ nothing; the streaks persist in
 #                  <run_id>.hold-streak and share tick's per-run lock, so the two evaluators never both
 #                  enter or release). LOOMWRIGHT_HOLD_CMD names the script.
-# SEAMS           (tests) LOOMWRIGHT_LANE_SAMPLER_OS=darwin|linux (default uname -s);
+# SEAMS            (tests) LOOMWRIGHT_LANE_SAMPLER_OS=darwin|linux (default uname -s);
 #                  LOOMWRIGHT_LANE_SAMPLER_{SYSCTL,VM_STAT,LSOF,PS,PGREP} name the commands;
 #                  LOOMWRIGHT_LANE_SAMPLER_PROC names the /proc dir; LOOMWRIGHT_MACHINE_LOAD_CMD the
 #                  load reader (as ci-slot.sh); LOOMWRIGHT_LANE_SAMPLER_CI_SLOT the slot helper;
