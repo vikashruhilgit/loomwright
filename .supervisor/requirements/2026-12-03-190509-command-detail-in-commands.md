@@ -1,6 +1,7 @@
 # Command detail in `commands[]`: effect, needs, exclusive, subcommands, flags
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1129
 
 > **Origin (2026-12-03).** Items 1 and 6 of the Loomwright Studio host-contract proposal, plus the kernel-limit lessons of closed PR #1079 (branch `claude/caps-contract-fields-37c19d`, head 4eab57e; ESCALATED with one MEDIUM open). Token-level pins were bypassed in every review round (`/automate --resume` re-enters the merge without `--auto-merge`; a plain `run-lock.sh release` breaks a live lock without `--force-unlock`). Use the branch and its escalation comments as evidence, not as the spec.
 
@@ -60,3 +61,9 @@ scripts/test-bump-version.sh
 loomwright/docs/prompt-token-budgets.json
 loomwright/docs/ARCHITECTURE_CONTRACTS.md
 changelog.d/capabilities-command-detail.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-10T12:45:54Z
+- **Brief:** .supervisor/jobs/done/2026-12-09-command-detail-in-commands.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1129
