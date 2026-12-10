@@ -1,0 +1,3 @@
+<!-- bump: patch -->
+The install trigger resumes check-cause parks under the moved-head settle
+`docs/escalation-cause-fixes.tsv` now carries rows for `check_red_unrelated` and `check_red`, and its `check_pending` row moves from 18.11.9 to 18.13.1. Without a row, `automate-auto-resume.sh`'s `install` trigger never resumed those parks. With `check_pending` at 18.11.9, a park written by an install from 18.11.9 to 18.13.0 counted as already handled, so the lane that hit the moved-head gap (parked under 18.13.0) would never have been resumed to settle. A park that 18.13.1 resumes and cannot settle re-parks under 18.13.1 and is not resumed again.
