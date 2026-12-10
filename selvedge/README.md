@@ -409,14 +409,21 @@ uses it to see a page in the state a criterion needs (a dialog open, a form fill
 writes locators: content that appears only after a click is not in the tree until a prefix clicks.
 
 - **The prefix** (`--steps`) is a JSON array of at most 15 `goto`, `click`, `fill`, `select`,
-  `check`, `press`, `wait_for` and `request` steps (never `read` or `expect`), checked by the same
+  `check`, `press`, `wait_for` and `request` steps (never `read`, `expect` or `wait_response`), checked by the same
   step validator as a plan. A `request` in a prefix that is not a `GET` goes only to a local
   origin (`localhost`, `127.0.0.1`, `[::1]`): a planner may try a request on the app it runs, as it
   may click a form's submit button, and it counts as a plan-time action; to a remote origin it is
   `plan_invalid` `prefix_mutation_refused`. Every request goes to the origin of the page
   it is sent from (`<url>`, or the last prefix `goto`). With one, the output also holds
   `"replies"`: one `{step, method, url, status, content_type, headers, body, truncated}` per request that
-  replied, `body` the first 2 KiB of the reply text, redacted like `aria_snapshot`. A `fill`/`select` value may be `{{NAME}}`, read from the environment; an
+  replied, `body` the first 2 KiB of the reply text, redacted like `aria_snapshot`. With an action
+  (`click`, `fill`, `select`, `check`, `press`, or a `request` that is not a `GET`) in the prefix,
+  the output also holds `"requests"`: one `{step, method, path, status}` per request the page
+  started after the first prefix action, in start order, `step` the 0-based index of the last
+  prefix action started before it (as a run's `wait_response` after that action would see it),
+  `path` the URL's path without its query (redacted like `aria_snapshot`), and `status` null when
+  no response came before the tree was read. It holds no body, no header and no query value, so a
+  planner can name in a `wait_response` a request it saw an action send. A `fill`/`select` value may be `{{NAME}}`, read from the environment; an
   unset name is `BLOCKED placeholder_unset`. The value is never printed: every resolved value is
   shown as its `{{NAME}}` in `aria_snapshot`, `error` and on stderr (found as given and as
   Playwright's YAML/JSON quoting and whitespace normalization print it — a page that shows the
@@ -546,6 +553,13 @@ Step types (no field beyond these is accepted):
 - `check` — `locator`, optional `checked` (true or false).
 - `press` — `key`, optional `locator`.
 - `wait_for` — `locator`, `state` (`attached`, `detached`, `visible`, `hidden`).
+- `wait_response` — `method` (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`), `url` (absolute; a `*` in
+  its path stands for any run of characters within one path segment, as in `<origin>/api/items/*`;
+  its query is ignored). It sends nothing: it catches the response a page action set off (**The
+  `wait_response` step**, below). Its origin must be in the plan's `origins`
+  and allowed by `selvedge.json`, but may differ from the page's (a page may call another allowed
+  origin). It follows an action in the same criterion (`response_without_action`), is never in a
+  snapshot prefix, and is not an action itself.
 - `request` — `method` (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`), `url`, optional `json` (a plain
   JSON object body, not for `GET`, at most 6 deep and 64 leaves; a string leaf is a literal or
   `{{NAME}}`), or optional `body` instead (a raw text body, not for `GET`, at most 8192
@@ -562,7 +576,13 @@ Step types (no field beyond these is accepted):
   `url`; `focused` (the element holding keyboard focus, as its accessibility-tree line such as
   `button "Save"`, or no value when focus is on no element);
   `response_header:<name>` (a header of the last reply, any case, or no value when it is absent;
-  `Set-Cookie` is never visible to the page, so read `cookie_attribute` instead);
+  `Set-Cookie` is never visible to the page, so read `cookie_attribute` instead, or
+  `response_set_cookie` for a reply a `wait_response` caught, whose headers never hold `Set-Cookie`,
+  `Cookie` or `Authorization`);
+  `response_set_cookie:<name>` (whether the reply a `wait_response` caught set that cookie: `set`
+  plus the `HttpOnly`, `Secure` and `SameSite=<Strict|Lax|None>` flags present, as
+  `set; HttpOnly; SameSite=Lax`, or `not set`; never its value; no value for a `request` step's
+  reply, whose `Set-Cookie` page code never sees);
   `cookie_attribute:<name>:<attribute>` (`http_only` or `secure`, a boolean; `same_site`, `path`
   or `domain`, a string; never the value; no value when there is no such cookie);
   `response_status` (a number), `response_text` (the body, as text, trimmed like `text`; a body
@@ -578,7 +598,7 @@ Step types (no field beyond these is accepted):
   [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)
   pointer into the parsed body, e.g. `response_json:/0/createdBy/name`: a string, number or
   boolean, or no value when the body is not JSON or the pointer names nothing, null, an object or
-  an array) of the last `request` before it; or `cookie:<name>`, a fingerprint of that cookie
+  an array) of the last `request` or `wait_response` before it; or `cookie:<name>`, a fingerprint of that cookie
   (`sha256:` and 16 hex digits of its value's sha256, or no value when it is absent), never the
   value. Optional `at_load: true` judges the `expect` after it on the read as taken, with no stable
   wait: the state right after the page loaded ("Price reads pending as /slow loads"). It is allowed
@@ -607,6 +627,26 @@ a later step (write a seeded id into the plan instead). The evidence line of a r
 method, url, the top-level keys of its `json` and the reply's status, never the body (a `json`
 or a raw `body`) and never the request `headers`.
 
+**The `wait_response` step** reads the reply the page's own action got, where a `request` step
+shows only what the server does with a request the plan built: "a wrong password gets a 401" is a
+click on Sign in, `wait_response` `POST` `<origin>/api/login`, `read response_status`, `expect
+equals 401`. It never sends a request. The runner watches the page's own `request` and `response`
+events from before the criterion's first step, and tags each request with the last action started
+before it, so a response that lands before the `wait_response` step itself starts is still caught.
+The step waits up to the step timeout for the first response matching its method and URL whose
+request started after the criterion's last action before it, and that response becomes the
+criterion's last reply: every `response_*` read applies to it unchanged, the 64 KiB cut and the
+redaction included. Its headers never hold `Set-Cookie`, `Cookie` or `Authorization`, as an
+in-page `fetch` reply's never do, so `response_header:set-cookie` reads no value and
+`response_set_cookie:<name>` names the cookie's flags instead. When nothing matches in time there
+is no reply, and when the first matching request (by start order) does not answer in time a
+later-started one is not read in its place: a response read after it reads no value (NOT_VERIFIABLE `no_value_read`), never PASS
+and never a failed step. A response a guard layer answered is BLOCKED with that layer's reason, as
+for a `request`. The evidence line of a `wait_response` records the plan's method and URL (its
+query left out), the caught response's path and status, how many responses had matched by the end
+of the step, and what its body is (`json`, `not_json`, `empty` or `truncated`), never the body, a
+header value or a query value.
+
 Plan-lint problems (the codes after `plan_invalid:`):
 
 - `missing_final_read_expect` — a criterion's steps do not end in `read` then `expect` (a value read after the last action).
@@ -615,7 +655,7 @@ Plan-lint problems (the codes after `plan_invalid:`):
 - `unknown_field` — a field a step, a criterion entry or the plan does not have.
 - `invalid_locator` — a locator that is not exactly one role, label, text or test-id form (CSS, XPath and any other key are refused).
 - `code_like_content` — a step string that looks like code: `=>`, `function(`, `<script`, `javascript:`, `${`, a backtick, `eval(`, `document.`, `window.`, `require(`, `import `.
-- `origin_not_allowed` — a `goto`, `request` or plan origin not allowed by `selvedge.json`, a `goto` or `request` origin not in the plan's `origins`, or a `request` to an origin other than that of the page it is sent from (its last `goto`).
+- `origin_not_allowed` — a `goto`, `request`, `wait_response` or plan origin not allowed by `selvedge.json`, a `goto`, `request` or `wait_response` origin not in the plan's `origins`, or a `request` to an origin other than that of the page it is sent from (its last `goto`).
 - `missing_interpretation` — a planned criterion with no one-sentence `interpretation`.
 - `missing_polarity` — a planned criterion whose `polarity` is not `positive` or `negative`.
 - `invalid_assumptions` — `unverified_assumptions` is not an array of `{"text", "material"}`.
@@ -624,10 +664,11 @@ Plan-lint problems (the codes after `plan_invalid:`):
 - `vague_criterion_planned` — a vague criterion has steps; it belongs under `not_planned`.
 - `criterion_unaccounted` — a criterion of `criteria.json` that is neither planned nor `not_planned`, or a planned id that is not in `criteria.json`.
 - `criteria_sha_mismatch` — `criteria_sha256` is not the hash of the run folder's `criteria.json`.
-- `prefix_step_not_allowed` — a snapshot prefix holds a `read` or `expect` step.
+- `prefix_step_not_allowed` — a snapshot prefix holds a `read`, `expect` or `wait_response` step.
 - `prefix_too_long` — a snapshot prefix has more than 15 steps.
 - `prefix_mutation_refused` — a snapshot prefix holds a `request` whose method is not `GET` to a remote (not local) origin.
-- `response_without_request` — a `read` of `response_status`, `response_text` or `response_json:…` with no `request` step before it in the criterion.
+- `response_without_request` — a `read` of `response_status`, `response_text` or `response_json:…` with no `request` or `wait_response` step before it in the criterion.
+- `response_without_action` — a `wait_response` step with no action step (`click`, `fill`, `select`, `check`, `press`, or a `request` that is not a GET) before it in the criterion: it catches the response an action set off.
 - `at_load_misused` — a `read` with `at_load: true` after an action, in a negative criterion, or checked by an `expect` other than `equals`, `contains` or `matches`.
 - `invalid_not_planned` — a `not_planned` entry with an unknown id or key, an unknown reason, a duplicate, a criterion that is also planned, `criterion_not_testable` without a rewrite, or `side_effect_not_observable` or `criterion_plan_invalid` without a detail.
 - `plan_schema_violation` — the plan or a step is malformed: not JSON, a missing or wrongly typed value, an unknown `op`, `state` or `read` property.
@@ -665,7 +706,7 @@ sign-in is checked once after the hooks and before the first criterion; a failed
 criterion BLOCKED `needs_auth` (see [`auth` and the sign-in check](#auth-and-the-sign-in-check)).
 
 Each criterion runs in its own fresh guarded context: no cookie or storage carries from one to the
-next (with a stored sign-in session, each starts from that same saved session). A `goto` or `request` origin `selvedge.json` no longer allows is BLOCKED `host_not_allowed`, a `request` a guard layer refuses while it runs is BLOCKED with that layer's reason (`host_not_allowed`, `remote_mutation_refused`, …), an unset
+next (with a stored sign-in session, each starts from that same saved session). A `goto` or `request` origin `selvedge.json` no longer allows is BLOCKED `host_not_allowed`, a `request` a guard layer refuses while it runs, or a response a `wait_response` catches that a guard layer answered, is BLOCKED with that layer's reason (`host_not_allowed`, `remote_mutation_refused`, …), an unset
 `{{NAME}}` is BLOCKED `placeholder_unset`, and a criterion under the plan's `not_planned` is
 NOT_VERIFIABLE with the plan's reason. A step that throws (a locator matching nothing or more than
 one element, a hidden or covered click target, a step timeout) is BLOCKED `step_failed` with its
@@ -693,7 +734,12 @@ not waited for.
     plan's own value for `fill` / `select`, else null; a `cookie:<name>` read's value is the
     cookie's fingerprint, never its value), `duration_ms`, and `error` / `stable_wait` when they
     apply; a `request` step also carries `request` — `{method, url, json_keys, status}`, the top-level
-    keys of its `json` body but never the body itself; one per executed step (the stable wait's
+    keys of its `json` body but never the body itself; a `wait_response` step carries `response` —
+    `{method, url, path, status, matched, body}`, the plan's method and URL without its query, the
+    caught response's path (never its query) and status, how many responses matched by the end of
+    the step, and `body` (`json`, `not_json`, `empty` or `truncated`), or `path`, `status` and `body`
+    null when no reply was read (`matched` still counts the responses that came, 0 when none
+    did); one per executed step (the stable wait's
     re-read is a second `read` line).
   - `criterion_end` — `criterion`, `outcome` (`completed`, `step_failed`, `stuck_screen`,
     `budget_exceeded`, `blocked`, `not_planned`), `reason`, `failed_step`, `screenshot`; one per
@@ -805,7 +851,8 @@ read, is refused `read_values_public_repo` and nothing is posted, unless you pas
 `--allow-public-values`. A published value is redacted first: an email address, a run of 6 or more
 digits, a URL query string and a base64 or hex token of 32 or more characters become `[redacted]`,
 then every `comment.redact` pattern is applied on top. A criterion whose plan reads a
-`cookie:<name>` never shows a read value, opt-in or not: a fingerprint is not published. Honest limit: patterns cannot catch every
+`cookie:<name>` or a `response_set_cookie:<name>` never shows a read value, opt-in or not: a
+fingerprint or a cookie's flags are not published. Honest limit: patterns cannot catch every
 personal detail (a name, an address), so publish values only where every reader may see them.
 
 **Revisions.** When the plan is a later revision of the same criteria, each criterion's verdict cell
@@ -1045,9 +1092,9 @@ and `verdict.json` records each criterion's reason beside its verdict.
 | `needs_auth` | BLOCKED | `auth.signed_in_check` did not match (no session, or an expired one) and nobody could sign in; run `selvedge auth setup` (or `--headed`) |
 | `criterion_not_testable` | NOT_VERIFIABLE | the criterion is vague (no observable value); it is not planned and carries a rewrite |
 | `criterion_plan_invalid` | NOT_VERIFIABLE | the planner's steps for this criterion broke the plan lint; `plan` set them aside under `not_planned` (the problem lines are its `detail`) and froze the other criteria |
-| `side_effect_not_observable` | NOT_VERIFIABLE | the criterion names no effect a check can read, on any page the planner looked at or in any reply a `request` step can read (an email sent, a queued job no page or endpoint reports); it is not planned, and its detail names the pages and endpoints looked at |
+| `side_effect_not_observable` | NOT_VERIFIABLE | the criterion names no effect a check can read, on any page the planner looked at or in any reply a `request` step or a `wait_response` can read (an email sent, a queued job no page or endpoint reports); it is not planned, and its detail names the pages and endpoints looked at |
 | `exploration_budget` | NOT_VERIFIABLE | the run folder's snapshot calls are used up, so the planner could not explore further |
-| `no_value_read` | NOT_VERIFIABLE | the criterion's final `read` gave an empty value (`""` or none: a `response_json:` pointer that names nothing, a body that is not JSON, a `cookie:` that is absent), so nothing was verified, even when the `expect` would hold |
+| `no_value_read` | NOT_VERIFIABLE | the criterion's final `read` gave an empty value (`""` or none: a `response_json:` pointer that names nothing, a body that is not JSON, a `cookie:` that is absent, a response read after a `wait_response` that caught nothing), so nothing was verified, even when the `expect` would hold |
 | `material_assumption` | NOT_VERIFIABLE | the plan records an assumption marked `material: true` for the criterion, so neither a held nor a mismatched `expect` is trusted; `verdict.json` carries its text |
 | `origins_empty` | config | `origins` is absent or empty; add the app you test, e.g. `http://localhost:3000` |
 | `origin_invalid` | config | an origin is not exactly `scheme://host[:port]` |
@@ -1100,17 +1147,17 @@ Phase 3 gate: **met**.
 
 model-judged criteria, counted apart: 0. Runner flips: 0 of 235 case(s) over 1 run(s) of one frozen plan; planner flips: 0 of 235 case(s) over 1 fresh plan(s).
 
-**Tuning set — selvedge 0.11.0, planner sonnet, 2026-11-23, 72 case(s).**
+**Tuning set — selvedge 0.13.0, planner sonnet, 2026-12-09, 129 case(s).**
 
 Phase 3 gate: not evaluated (the gate reads held-out reports only).
 
 | Rate | Numerator / denominator | Point estimate | 95% interval (Clopper-Pearson) |
 |---|---|---|---|
-| false-PASS (PASS on known-FAIL) | 0 / 12 | 0.0000 | 0.0000 – 0.2646 |
-| false-FAIL (FAIL on known-PASS) | 0 / 60 | 0.0000 | 0.0000 – 0.0596 |
-| abstention (BLOCKED + NOT_VERIFIABLE) | 28 / 72 | 0.3889 | 0.2762 – 0.5111 |
+| false-PASS (PASS on known-FAIL) | 0 / 45 | 0.0000 | 0.0000 – 0.0787 |
+| false-FAIL (FAIL on known-PASS) | 0 / 84 | 0.0000 | 0.0000 – 0.0430 |
+| abstention (BLOCKED + NOT_VERIFIABLE) | 5 / 129 | 0.0388 | 0.0127 – 0.0881 |
 
-model-judged criteria, counted apart: 0. Runner flips: 0 of 63 case(s) over 1 run(s) of one frozen plan; planner flips: 0 of 72 case(s) over 1 fresh plan(s).
+model-judged criteria, counted apart: 0. Runner flips: 0 of 129 case(s) over 1 run(s) of one frozen plan; planner flips: 0 of 129 case(s) over 1 fresh plan(s).
 
 <!-- selvedge-eval-results:end -->
 

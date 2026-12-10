@@ -58,7 +58,7 @@ mkdir -p "$HOME" "$TMP/o"
 unset SELVEDGE_PLANNER SELVEDGE_PLAYWRIGHT_MODULE SELVEDGE_ENTRY SELVEDGE_RUN_BUDGET_MS \
   SELVEDGE_PLANNER_TOKEN_BUDGET SELVEDGE_STEP_TIMEOUT_MS SELVEDGE_RUN_DIR SELVEDGE_BASE NODE_PATH \
   PLAYWRIGHT_DISABLE_FORCED_CHROMIUM_PROXIED_LOOPBACK STUB_PW_GOTO_MS STUB_PW_TEXT STUB_PLANNER_MODE \
-  STUB_PLANNER_LOG SHOP_USER SHOP_BLANK SHOP_UNSET
+  STUB_PLANNER_LOG SHOP_USER SHOP_BLANK SHOP_UNSET WR_PASS
 
 # shellcheck source=lib/run-helpers.sh
 . "$TESTS_DIR/lib/run-helpers.sh"   # the fixture app, newrepo, folder, stub_spec, the planner shims
@@ -121,9 +121,9 @@ reasons="$(node --input-type=module -e "
 import { pathToFileURL } from 'node:url';
 const E = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/env-config.mjs').href);
 console.log(Object.keys(E.REASONS).join('|'));")"
-hits="$(cd "$LIB/runner" && grep -nE "['\"\`]($reasons)['\"\`]" run.mjs steps.mjs execute.mjs evidence.mjs)"
-{ [ -n "$reasons" ] && [ -z "$hits" ]; } && ok "AC1 runner/run.mjs, steps.mjs, execute.mjs and evidence.mjs name no reason as a string literal (REASONS only)" || ko "string-literal reasons: $hits"
-n="$(grep -cE "(from|import\() *['\"]playwright" "$LIB/runner/run.mjs" "$LIB/runner/steps.mjs" "$LIB/runner/execute.mjs" | awk -F: '{s += $2} END {print s + 0}')"
+hits="$(cd "$LIB/runner" && grep -nE "['\"\`]($reasons)['\"\`]" run.mjs steps.mjs execute.mjs evidence.mjs action-responses.mjs)"
+{ [ -n "$reasons" ] && [ -z "$hits" ]; } && ok "AC1 runner/run.mjs, steps.mjs, execute.mjs, evidence.mjs and action-responses.mjs name no reason as a string literal (REASONS only)" || ko "string-literal reasons: $hits"
+n="$(grep -cE "(from|import\() *['\"]playwright" "$LIB/runner/run.mjs" "$LIB/runner/steps.mjs" "$LIB/runner/execute.mjs" "$LIB/runner/action-responses.mjs" | awk -F: '{s += $2} END {print s + 0}')"
 [ "$n" = "0" ] && ok "the runner modules never import playwright by name (resolved at run time)" || ko "runner modules import playwright ($n hits)"
 { grep -qE "import \{[^}]*runStep[^}]*\} from './runner/steps.mjs'" "$LIB/snapshot.mjs" \
   && ! grep -qE "^(async )?function (locate|navigate|runStep)\b" "$LIB/snapshot.mjs" \
@@ -134,6 +134,152 @@ n="$(grep -cE "(from|import\() *['\"]playwright" "$LIB/runner/run.mjs" "$LIB/run
   || ko "a second executor, guard or verdict path"
 { grep -qE "import \{[^}]*isMain[^}]*\} from '../env-config.mjs'" "$LIB/runner/run.mjs" && grep -qF "if (isMain(import.meta.url))" "$LIB/runner/run.mjs"; } \
   && ok "run.mjs guards main() with the one isMain from env-config.mjs" || ko "run.mjs main() is unguarded or isMain is copied"
+
+echo "-- wait_response: the recorder's helpers, the reply reads and the evidence record (no browser)"
+wr="$(node --input-type=module -e "
+import { pathToFileURL } from 'node:url';
+const A = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/runner/action-responses.mjs').href);
+const S = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/runner/steps.mjs').href);
+const set = A.setCookieSummaries(['sid=VAL-9z; Path=/; HttpOnly; SameSite=lax', 'pref=VAL-8y; Secure; SameSite=Bogus; Max-Age=60', 'sid=VAL-7x; HttpOnly; Secure; SameSite=Strict', '=VAL-6w']);
+const read = (property, state) => S.readValue(null, { type: 'read', property }, state).then((v) => v, (e) => 'throws');
+const caught = { reply: { status: 401, text: '', headers: {}, truncated: false, set_cookie: set, body: 'empty' } };
+const out = {
+  set: JSON.stringify(set) === JSON.stringify({ sid: 'set; HttpOnly; Secure; SameSite=Strict', pref: 'set; Secure' }) && !JSON.stringify(set).includes('VAL-'),
+  match: A.urlPatternMatches('http://h:1/api/*', 'http://h:1/api/login?x=1') && !A.urlPatternMatches('http://h:1/api/*', 'http://h:1/api/a/b')
+    && A.urlPatternMatches('http://h:1/api/login?q=1', 'http://h:1/api/login') && !A.urlPatternMatches('http://h:1/api/login', 'http://h:2/api/login'),
+  body: ['', 'x'.repeat(S.RESPONSE_TEXT_CAP + 1), '{\"a\":1}', 'ok'].map(A.bodyClass).join() === 'empty,truncated,json,not_json',
+  hidden: JSON.stringify(A.HIDDEN_REPLY_HEADERS) === JSON.stringify(['set-cookie', 'cookie', 'authorization']),
+  missed: (await read('response_status', { reply: null, replyMissed: true })) === null && (await read('response_set_cookie:sid', { reply: null, replyMissed: true })) === null,
+  nosource: (await read('response_status', { reply: null })) === 'throws',
+  cookie: (await read('response_set_cookie:sid', { reply: caught.reply })) === 'set; HttpOnly; Secure; SameSite=Strict' && (await read('response_set_cookie:other', { reply: caught.reply })) === 'not set'
+    && (await read('response_set_cookie:sid', { reply: { status: 200, text: '', headers: {} } })) === null,
+};
+const bad = Object.entries(out).filter(([, v]) => v !== true).map(([k]) => k);
+process.stdout.write(bad.length ? 'bad ' + bad.join(',') : 'yes');" 2>&1)"
+pick="$(node --input-type=module -e "
+import { EventEmitter } from 'node:events';
+import { pathToFileURL } from 'node:url';
+const A = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/runner/action-responses.mjs').href);
+const S = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/runner/steps.mjs').href);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// a stub page: request(url) starts a request now, answer(req, status, ms) answers it after ms
+const stub = () => {
+  const page = new EventEmitter();
+  const request = (url, method = 'POST') => { const r = { url: () => url, method: () => method }; page.emit('request', r); return r; };
+  const answer = (r, status, ms) => setTimeout(() => page.emit('response', { request: () => r, status: () => status, allHeaders: async () => ({ 'content-type': 'application/json' }), headers: () => ({}), headerValues: async () => [], text: async () => '{}' }), ms);
+  const fail = (r, ms) => setTimeout(() => page.emit('requestfailed', r), ms);
+  return { page, request, answer, fail };
+};
+const O = 'http://h:1';
+const out = {};
+{ // the first-started match answers after the step timeout, a later one at once: nothing is read
+  const s = stub(); const rec = A.armActionResponses(s.page); rec.mark(0);
+  const slow = s.request(O + '/api/login'); s.answer(slow, 401, 600);
+  const fast = s.request(O + '/api/telemetry'); s.answer(fast, 200, 5);
+  const w = await rec.wait({ method: 'POST', url: O + '/api/*', after: 0, timeoutMs: 250 });
+  out.noFallback = w.reply === null && w.path === null && w.matched === 1;
+}
+{ // same exact URL, first slow past the timeout: the second's reply is not read either
+  const s = stub(); const rec = A.armActionResponses(s.page); rec.mark(0);
+  const a = s.request(O + '/api/login'); s.answer(a, 401, 600);
+  const b = s.request(O + '/api/login'); s.answer(b, 200, 5);
+  const w = await rec.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 250 });
+  out.sameUrl = w.reply === null && w.matched === 1;
+}
+{ // AC9: both answer in time, the later-started first: the first-started one is read, matched 2
+  const s = stub(); const rec = A.armActionResponses(s.page); rec.mark(0);
+  const a = s.request(O + '/api/login'); s.answer(a, 401, 120);
+  const b = s.request(O + '/api/telemetry'); s.answer(b, 200, 5);
+  const w = await rec.wait({ method: 'POST', url: O + '/api/*', after: 0, timeoutMs: 1000 });
+  out.firstByStart = w.reply !== null && w.reply.status === 401 && w.path === '/api/login' && w.matched === 2;
+}
+{ // AC7: a response that came before the wait started is caught
+  const s = stub(); const rec = A.armActionResponses(s.page, { watch: [{ method: 'POST', url: O + '/api/login' }] }); rec.mark(0);
+  const a = s.request(O + '/api/login'); s.answer(a, 200, 1); await sleep(30);
+  const w = await rec.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 0 });
+  out.early = w.reply !== null && w.reply.status === 200 && w.matched === 1;
+}
+{ // a first-started match that failed (network error) is no candidate: the next by start order is read
+  const s = stub(); const rec = A.armActionResponses(s.page); rec.mark(0);
+  const a = s.request(O + '/api/login'); s.fail(a, 5);
+  const b = s.request(O + '/api/login'); s.answer(b, 200, 40);
+  const w = await rec.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 1000 });
+  out.failedSkipped = w.reply !== null && w.reply.status === 200 && w.matched === 1;
+}
+{ // AC8: nothing matching: no reply, matched 0; a request before the action is not counted
+  const s = stub(); const rec = A.armActionResponses(s.page);
+  const pre = s.request(O + '/api/login'); s.answer(pre, 200, 1); rec.mark(0);
+  const w = await rec.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 100 });
+  out.none = w.reply === null && w.matched === 0;
+}
+{ // a refused match with no reply read is the guard's answer (BLOCKED), not a missed reply
+  const s = stub(); const rec = A.armActionResponses(s.page); rec.mark(0);
+  const a = s.request(O + '/api/login'); s.fail(a, 1);
+  const blocks = [{ url: O + '/api/login', reason: S.GUARD_REASONS[0], layer: 'route' }];
+  out.refused = await rec.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 100, blocks }).then(() => false, (e) => e instanceof S.GuardRefusal);
+}
+{ // a refused match with no other candidate is reported at once, never only at the step's deadline
+  const s = stub(); const rec = A.armActionResponses(s.page); rec.mark(0);
+  const a = s.request(O + '/api/login'); s.fail(a, 1);
+  const blocks = [{ url: O + '/api/login', reason: S.GUARD_REASONS[0], layer: 'route' }];
+  const t0 = Date.now();
+  const thrown = await rec.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 5000, blocks }).then(() => false, (e) => e instanceof S.GuardRefusal);
+  out.refusedFast = thrown && Date.now() - t0 < 1000;
+}
+{ // ... but while a later match that did not fail is still pending, it is waited on and read
+  const s = stub(); const rec = A.armActionResponses(s.page); rec.mark(0);
+  const a = s.request(O + '/api/login'); s.fail(a, 1);
+  const b = s.request(O + '/api/login'); s.answer(b, 200, 150);
+  const blocks = [{ url: O + '/api/login', reason: S.GUARD_REASONS[0], layer: 'route' }];
+  const w = await rec.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 1000, blocks }).catch(() => null);
+  out.liveWaited = w !== null && w.reply !== null && w.reply.status === 200;
+}
+{ // a refusal on a redirect hop names the hop's url; redirectedFrom (first hop) or requestUrl (any hop) is the request's;
+  // both are reported at once at the production timeout, never only at the step's deadline
+  const s = stub(); const rec = A.armActionResponses(s.page); rec.mark(0);
+  const a = s.request(O + '/api/login'); s.fail(a, 1);
+  const blocks = [{ url: 'http://remote:2/next', redirectedFrom: O + '/api/login', reason: S.GUARD_REASONS[1], layer: 'route' }];
+  let t0 = Date.now();
+  out.refusedHop = await rec.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 5000, blocks }).then(() => false, (e) => e instanceof S.GuardRefusal && e.reason === S.GUARD_REASONS[1])
+    && Date.now() - t0 < 1000;
+  const s2 = stub(); const rec2 = A.armActionResponses(s2.page); rec2.mark(0);
+  const c = s2.request(O + '/api/login'); s2.fail(c, 1);
+  const blocks2 = [{ url: 'http://remote:2/third', redirectedFrom: O + '/hop1', requestUrl: O + '/api/login', reason: S.GUARD_REASONS[1], layer: 'route' }];
+  t0 = Date.now();
+  out.refusedDeepHop = await rec2.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 5000, blocks: blocks2 }).then(() => false, (e) => e instanceof S.GuardRefusal)
+    && Date.now() - t0 < 1000;
+}
+{ // a response the guard's proxy answered (403 + X-Selvedge-Blocked with a guard reason) is GuardRefusal
+  const s = stub(); const rec = A.armActionResponses(s.page); rec.mark(0);
+  const a = s.request(O + '/api/login');
+  setTimeout(() => s.page.emit('response', { request: () => a, status: () => 403, allHeaders: async () => ({ 'X-Selvedge-Blocked': S.GUARD_REASONS[0] }), headers: () => ({}), headerValues: async () => [], text: async () => '' }), 5);
+  out.proxyRefused = await rec.wait({ method: 'POST', url: O + '/api/login', after: 0, timeoutMs: 1000 }).then(() => false, (e) => e instanceof S.GuardRefusal && e.reason === S.GUARD_REASONS[0]);
+}
+const bad = Object.entries(out).filter(([, v]) => v !== true).map(([k]) => k);
+process.stdout.write(bad.length ? 'bad ' + bad.join(',') : 'yes');" 2>&1)"
+[ "$pick" = "yes" ] && ok "wait_response recorder: the first non-failed match by request start order is read or nothing is (a later match that answered is never read in place of a first one still pending at the timeout; matched still counts it), an early response is caught, a failed first match is skipped, no match reads null with matched 0, a refused match is GuardRefusal (at once when no live match is left, while a live later match is still waited on and read; a refusal on a redirect hop by redirectedFrom or requestUrl; a proxy 403 with X-Selvedge-Blocked)" || ko "wait_response recorder selection: $pick"
+[ "$wr" = "yes" ] && ok "wait_response helpers: Set-Cookie summarised as set + HttpOnly/Secure/SameSite (last header wins, never the value), * within one path segment, query ignored, body json/not_json/empty/truncated; a missed wait_response reads null, no reply source throws, response_set_cookie reads not set / null for a request reply" || ko "wait_response helpers: $wr"
+ev="$(node --input-type=module -e "
+import { pathToFileURL } from 'node:url';
+const E = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/runner/evidence.mjs').href);
+const base = { kind: 'step', criterion: 'c-000000000001', step: 3, type: 'wait_response', locator: null, outcome: 'ok', value: null, duration_ms: 5 };
+const rec = { method: 'POST', url: 'http://h:1/api/*', path: '/api/login', status: 401, matched: 2, body: 'json' };
+const none = { method: 'POST', url: 'http://h:1/api/login', path: null, status: null, matched: 0, body: null };
+const P = (l) => E.evidenceLineProblem(l);
+const w = E.stepLine({ criterion: 'c-000000000001', index: 3, step: { type: 'wait_response', method: 'POST', url: 'http://h:1/api/login?token=tq-55#frag' }, outcome: 'ok', durationMs: 1, caught: { reply: { status: 200, body: 'not_json' }, matched: 1, path: '/api/login' } });
+const wn = E.stepLine({ criterion: 'c-000000000001', index: 3, step: { type: 'wait_response', method: 'GET', url: 'http://h:1/x' }, outcome: 'ok', durationMs: 1, caught: { reply: null, matched: 0, path: null } });
+const out = {
+  ok: P({ ...base, response: rec }) === null && P({ ...base, response: none }) === null,
+  extra: P({ ...base, response: { ...rec, text: 'x' } }) !== null,
+  missing: P(base) !== null && P({ ...base, response: { ...rec, body: undefined } }) !== null,
+  elsewhere: P({ ...base, type: 'read', response: rec }) !== null,
+  values: P({ ...base, response: { ...rec, body: 'html' } }) !== null && P({ ...base, response: { ...rec, body: null } }) !== null && P({ ...base, response: { ...rec, matched: -1 } }) !== null,
+  writer: P(w) === null && w.response.url === 'http://h:1/api/login' && !JSON.stringify(w).includes('tq-55') && w.response.status === 200 && w.response.body === 'not_json' && w.response.matched === 1
+    && P(wn) === null && wn.response.status === null && wn.response.matched === 0,
+};
+const bad = Object.entries(out).filter(([, v]) => v !== true).map(([k]) => k);
+process.stdout.write(bad.length ? 'bad ' + bad.join(',') : 'yes');" 2>&1)"
+[ "$ev" = "yes" ] && ok "the evidence reader refuses a wait_response record with an extra or a missing key, a bad body class, or on another step type; the writer's record (query left out) and a nothing-matched record pass it" || ko "wait_response evidence record: $ev"
 
 echo "-- CLI surface and usage"
 out="$(bash "$CLI" 2>&1)"
@@ -404,6 +550,69 @@ try {
     'ids.every((id) => { const e = ev.find((l) => l.kind === "criterion_end" && l.criterion === id); const p = path.join(E.DIR, "screenshots", id + ".png"); return e.screenshot === "screenshots/" + id + ".png" && fs.existsSync(p) && fs.readFileSync(p).subarray(1, 4).toString() === "PNG"; })'
   check "AC16 each criterion runs in a fresh context: the cookie criterion 1 set is absent in criterion 2" \
     'vc(1).verdict === "PASS" && vc(1).read_value === "cookie: none"'
+
+  # wait_response against /sign-in-api: its buttons fetch /api/login (and /api/ok) from the page
+  export WR_PASS_VALUE="wr-Pa55-q81z" API_PREFIX="apisess-7f3c9d-"
+  SI='{"type":"goto","url":"$O/sign-in-api"},{"type":"fill","locator":{"label":"Email"},"value":"ada@example.com"}'
+  SUBMIT='{"type":"click","locator":{"role":"button","name":"Submit"}}'
+  CATCH='{"type":"wait_response","method":"POST","url":"$O/api/login"}'
+  FWR="$(folder wait-response "$R" '{"criteria":[
+{"text":"A wrong password answers 401","steps":['"$SI"',{"type":"fill","locator":{"label":"Password"},"value":"wrong-password"},'"$SUBMIT"','"$CATCH"',{"type":"read","property":"response_status"},{"type":"expect","op":"equals","value":401}]},
+{"text":"The right password answers 401","steps":['"$SI"',{"type":"fill","locator":{"label":"Password"},"value":"{{WR_PASS}}"},'"$SUBMIT"','"$CATCH"',{"type":"read","property":"response_status"},{"type":"expect","op":"equals","value":401}]},
+{"text":"The sign-in reply echoes \"nope\"","steps":['"$SI"',{"type":"fill","locator":{"label":"Password"},"value":"{{WR_PASS}}"},'"$SUBMIT"',{"type":"wait_response","method":"POST","url":"$O/api/login?trace=q-77-secret"},{"type":"read","property":"response_json:/echo"},{"type":"expect","op":"equals","value":"nope"}]},
+{"text":"Signing in sets selvedge_api as \"set; HttpOnly; SameSite=Lax\"","steps":['"$SI"',{"type":"fill","locator":{"label":"Password"},"value":"{{WR_PASS}}"},'"$SUBMIT"','"$CATCH"',{"type":"read","property":"response_header:set-cookie"},{"type":"read","property":"response_set_cookie:selvedge_api"},{"type":"expect","op":"equals","value":"set; HttpOnly; SameSite=Lax"}]},
+{"text":"A sign-in already answered when the wait starts reads 200","steps":['"$SI"',{"type":"fill","locator":{"label":"Password"},"value":"{{WR_PASS}}"},'"$SUBMIT"',{"type":"wait_for","locator":{"text":"status 200"},"state":"visible"},'"$CATCH"',{"type":"read","property":"response_status"},{"type":"expect","op":"equals","value":200}]},
+{"text":"Check answers a sign-in with 200","steps":[{"type":"goto","url":"$O/sign-in-api"},{"type":"click","locator":{"role":"button","name":"Check"}},'"$CATCH"',{"type":"read","property":"response_status"},{"type":"expect","op":"equals","value":200}]},
+{"text":"Trying twice answers the first attempt 401","steps":['"$SI"',{"type":"fill","locator":{"label":"Password"},"value":"{{WR_PASS}}"},{"type":"click","locator":{"role":"button","name":"Try twice"}},{"type":"wait_for","locator":{"text":"2 attempts done"},"state":"visible"},{"type":"wait_response","method":"POST","url":"$O/api/*"},{"type":"read","property":"response_status"},{"type":"expect","op":"equals","value":401}]},
+{"text":"Check answers a JSON field ok equal to \"ok\"","steps":[{"type":"goto","url":"$O/sign-in-api"},{"type":"click","locator":{"role":"button","name":"Check"}},{"type":"wait_response","method":"GET","url":"$O/api/ok"},{"type":"read","property":"response_json:/ok"},{"type":"expect","op":"equals","value":"ok"}]},
+{"text":"Ping answers 200","steps":[{"type":"goto","url":"$O/sign-in-api"},{"type":"click","locator":{"role":"button","name":"Ping"}},{"type":"wait_response","method":"GET","url":"$O/api/ok"},{"type":"read","property":"response_status"},{"type":"expect","op":"equals","value":200}]}]}')"
+  [ -n "$FWR" ] && ok "setup: the wait_response plan freezes (the lint accepts wait_response after a click)" || ko "setup: folder wait-response: $(cat "$TMP/o/freeze-wait-response.err" "$TMP/o/init-wait-response.err" 2>/dev/null)"
+  run wait-response "$FWR" "$PW" "WR_PASS=$WR_PASS_VALUE" SELVEDGE_STEP_TIMEOUT_MS=2000
+  check "AC1 click Submit, wait_response POST /api/login, read response_status, expect equals 401: the fixture answers 401, read value 401, PASS (no request step in the plan)" \
+    'const c = vc(0); c.verdict === "PASS" && c.read_value === 401 && c.matched === true && !JSON.parse(f("plan.json")).steps_by_criterion[ids[0]].steps.some((s) => s.type === "request")'
+  check "AC2 the same plan when the app answers 200: FAIL, its evidence shows the expected value 401 and the read value 200" \
+    'const c = vc(1); const r = ev.filter((l) => l.criterion === ids[1] && l.type === "read"); c.verdict === "FAIL" && c.read_value === 200 && c.expected.op === "equals" && c.expected.value === 401 && r[r.length - 1].value === 200'
+  check "the wait_response step line records method, the url pattern, path, status, matched and body json, and no value" \
+    'const l = ev.find((x) => x.criterion === ids[0] && x.type === "wait_response"); l && l.outcome === "ok" && l.value === null && l.response.method === "POST" && l.response.url === E.AURL + "/api/login" && l.response.path === "/api/login" && l.response.status === 401 && l.response.matched === 1 && l.response.body === "json"'
+  check "AC3 response_json:/echo after wait_response reads the {{WR_PASS}} password the form submitted: the read value is written back as {{WR_PASS}}, and no evidence, verdict, stdout or stderr line holds the value or the url query" \
+    'const r = ev.filter((l) => l.criterion === ids[2] && l.type === "read"); vc(2).verdict === "FAIL" && vc(2).read_value === "{{WR_PASS}}" && r.every((l) => l.value === "{{WR_PASS}}") && ![f("evidence.jsonl"), f("verdict.json"), out, err].some((t) => t.includes(E.WR_PASS_VALUE) || t.includes("q-77-secret"))'
+  check "AC4 response_set_cookie:selvedge_api reads \"set; HttpOnly; SameSite=Lax\" (PASS); response_header:set-cookie of the same caught reply reads no value; no evidence, verdict, stdout or stderr line holds the cookie value" \
+    'const r = ev.filter((l) => l.criterion === ids[3] && l.type === "read"); vc(3).verdict === "PASS" && vc(3).read_value === "set; HttpOnly; SameSite=Lax" && r[0].value === null && ![f("evidence.jsonl"), f("verdict.json"), out, err].some((t) => t.includes(E.API_PREFIX))'
+  check "AC7 a response that arrived before the wait_response step started (a wait_for on its result came first) is still caught: 200, PASS" \
+    'vc(4).verdict === "PASS" && vc(4).read_value === 200'
+  check "AC8 an action that sets off no matching response in the step timeout: the criterion completes, NOT_VERIFIABLE no_value_read (never PASS, never BLOCKED); the step records status null, matched 0, and the read after it reads no value" \
+    'const l = ev.find((x) => x.criterion === ids[5] && x.type === "wait_response"); const e = ev.find((x) => x.kind === "criterion_end" && x.criterion === ids[5]); const r = ev.filter((x) => x.criterion === ids[5] && x.type === "read"); vc(5).verdict === "NOT_VERIFIABLE" && vc(5).reason === "no_value_read" && e.outcome === "completed" && l.outcome === "ok" && l.response.status === null && l.response.matched === 0 && l.response.body === null && l.response.path === null && r.every((x) => x.value === null)'
+  check "AC9 two matching responses (Try twice: 401, then 200): the first one is read (401, PASS) and the step line says 2 matched by the end of the step" \
+    'const l = ev.find((x) => x.criterion === ids[6] && x.type === "wait_response"); vc(6).verdict === "PASS" && vc(6).read_value === 401 && l.response.matched === 2 && l.response.status === 401 && l.response.url === E.AURL + "/api/*"'
+  check "AC10 response_json:/ok into a text body: NOT_VERIFIABLE no_value_read, and the wait_response record names why: body not_json (status 200)" \
+    'const l = ev.find((x) => x.criterion === ids[7] && x.type === "wait_response"); vc(7).verdict === "NOT_VERIFIABLE" && vc(7).reason === "no_value_read" && l.response.body === "not_json" && l.response.status === 200 && l.response.path === "/api/ok"'
+  check "a caught reply whose body the page never reads (Ping reads only the status) never hangs the run: its status reads 200 (PASS) and the record says body truncated (not read whole, so every body read reads no value)" \
+    'const l = ev.find((x) => x.criterion === ids[8] && x.type === "wait_response"); vc(8).verdict === "PASS" && vc(8).read_value === 200 && l.response.status === 200 && l.response.body === "truncated"'
+  node --input-type=module -e "
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+const { renderComment } = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/comment-render.mjs').href);
+const d = process.argv[1];
+const j = (n) => JSON.parse(readFileSync(d + '/' + n, 'utf8'));
+process.stdout.write(renderComment({ verdict: j('verdict.json'), plan: j('plan.json'), criteria: j('criteria.json').criteria, readValues: true }));
+" "$FWR" >"$TMP/wr-comment.md" 2>"$TMP/wr-comment.err"
+  if [ -s "$TMP/wr-comment.md" ] && ! grep -qF "$WR_PASS_VALUE" "$TMP/wr-comment.md" && grep -qF '"{{WR_PASS}}"' "$TMP/wr-comment.md" && ! grep -qF "$API_PREFIX" "$TMP/wr-comment.md" \
+    && ! grep -qF 'q-77-secret' "$TMP/wr-comment.md" && grep -qF '`wait_response` POST /api/login' "$TMP/wr-comment.md" && grep -qF 'a cookie read is never published' "$TMP/wr-comment.md"; then
+    ok "AC3/AC4 the comment (read_values on) shows the echoed password only as {{WR_PASS}}, never the value, the cookie value or the url query; a wait_response shows its method and path; a response_set_cookie read is never published"
+  else
+    ko "wait_response comment: $(cat "$TMP/wr-comment.err") $(grep -nE "wait_response|Read value|$WR_PASS_VALUE|$API_PREFIX|q-77" "$TMP/wr-comment.md" | head -8)"
+  fi
+
+  hits() { node -e 'fetch(process.argv[1]).then((r) => r.text()).then((t) => process.stdout.write(t.trim()))' "$AURL/control/hits?path=/api/login"; }
+  WRONG='{"type":"fill","locator":{"label":"Password"},"value":"wrong-password"}'
+  FWH="$(folder wr-with "$R" '{"criteria":[{"text":"Submitting a wrong password answers 401","steps":['"$SI"','"$WRONG"','"$SUBMIT"','"$CATCH"',{"type":"read","property":"response_status"},{"type":"expect","op":"equals","value":401}]}]}')"
+  FWN="$(folder wr-without "$R" '{"criteria":[{"text":"Submitting a wrong password shows \"status 401\"","steps":['"$SI"','"$WRONG"','"$SUBMIT"',{"type":"read","property":"text","locator":{"testid":"result"}},{"type":"expect","op":"equals","value":"status 401"}]}]}')"
+  h0="$(hits)"; run wr-with "$FWH" "$PW"; h1="$(hits)"
+  check "AC13 setup: the plan with the wait_response step PASSes" 'vc(0).verdict === "PASS" && vc(0).read_value === 401'
+  run wr-without "$FWN" "$PW"; h2="$(hits)"
+  check "AC13 setup: the same plan without the wait_response step PASSes" 'vc(0).verdict === "PASS"'
+  { [ -n "$h0" ] && [ "$((h1 - h0))" = "$((h2 - h1))" ] && [ "$((h1 - h0))" = "1" ]; } \
+    && ok "AC13 a wait_response sends nothing: /control/hits?path=/api/login grows by 1 with the step and by 1 without it" || ko "AC13 hits: $h0 → $h1 (with) → $h2 (without)"
 
   R21="$TMP/repo21"; newrepo "$R21"
   printf -- '- Opening the cart and setting Quantity to 2 shows the Total "12"\n' | (cd "$R21" && bash "$CLI" criteria from-text) > "$TMP/modal-criteria.json" 2>/dev/null

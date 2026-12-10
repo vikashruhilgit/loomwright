@@ -41,6 +41,13 @@
 // `replies` is there only when the prefix holds a request: one {step, method, url, status,
 // content_type, headers, body, truncated} per request that replied, body the first SNAPSHOT_REPLY_BYTES
 // bytes of the reply text (redacted like aria_snapshot), so a planner can see a reply's shape.
+// `requests` is there only when the prefix holds an action (isActionStep): one {step, method, path,
+// status} per request the page started after the first prefix action, in start order, `step` the
+// 0-based index of the last prefix action started before it (as a run's wait_response after that
+// action would see it), `path` the URL path without its query, `status` null when no response came
+// before the tree was read (or the request failed). No body, header or query value is in it; the
+// path is redacted like aria_snapshot. It comes from the one recorder (runner/action-responses.mjs),
+// so a planner can name, in a wait_response, a response it actually saw an action cause.
 // failed_step is null with a non-null error when <url> itself did not load. A navigation (<url> or a
 // prefix goto) answered with an HTTP status >= 400 has failed: the guard's proxy answers an
 // unreachable listed origin with its own 502 page, which must not read as the app's page.
@@ -75,6 +82,7 @@ import { authEnvValues } from './auth-state.mjs';
 import { EnvError, REASONS, UsageError, isLocalOrigin, isMain, isOriginAllowed, loadConfig, parseCliArgs, parseOrigin } from './env-config.mjs';
 import { isActionStep, placeholderNames, resolvePlaceholders, validateSteps } from './plan-steps.mjs';
 import { problemLine } from './plan-validate.mjs';
+import { armActionResponses } from './runner/action-responses.mjs';
 import { openGuardedContext } from './runner/route-guard.mjs';
 import { navigate, runStep } from './runner/steps.mjs';
 import { firstLine, resolvePlaywright } from './snapshot-playwright.mjs';
@@ -111,7 +119,8 @@ Print the accessibility tree of <url> (an origin selvedge.json allows), opened i
 browser, after an optional prefix of plan steps (a JSON array of goto, click, fill, select, check,
 press, wait_for, request; at most 15; a fill/select value may use {{NAME}} from the environment).
 A request in a prefix is a GET only; its status and the first 2 KiB of its reply are printed under
-"replies".
+"replies". With an action in the prefix, each request an action set off is listed under
+"requests" as {step, method, path, status} (no body, header or query).
 
   --run-dir <dir>   the run folder (or SELVEDGE_RUN_DIR); required: each call appends one line to
                     <dir>/snapshots.jsonl and counts against SELVEDGE_SNAPSHOT_BUDGET (default 20).
@@ -216,7 +225,7 @@ const normalizeSpace = (v) => v.replace(/[\u200b\u00ad]/g, '').trim().replace(/\
 
 // encodedForms(value) → every non-empty form the value can take in the printed tree or in an error
 // message (as given, whitespace-normalized, YAML-escaped, JSON-escaped, single-quote-doubled) or in
-// a URL (URL-encoded).
+// a URL (URL-encoded as a query value or as a path keeps it).
 export function encodedForms(value) {
   const forms = new Set();
   for (const base of [value, normalizeSpace(value)]) {
@@ -225,9 +234,18 @@ export function encodedForms(value) {
       forms.add(enc.replace(/'/g, "''"));
     }
   }
-  // URL-encoded, as a page sends the value in a query string (a lone surrogate has no such form)
+  // URL-encoded, as a page sends the value in a query string, and as a URL path keeps it (a
+  // snapshot's `requests` path, a run's `response.path`) (a lone surrogate has no such form). A path
+  // is not encodeURI's form: Chromium's URL parser (probed per printable ASCII character) keeps `[`,
+  // `]` and `%` raw and turns `\` into `/`, and the WHATWG parser (Node's URL) also keeps `|` raw, so
+  // both are derived from encodeURI's. A `?` or `#` ends the path; the part after it is not in it.
   try {
     forms.add(encodeURIComponent(value));
+    const uri = encodeURI(value);
+    const chromiumPath = uri.replace(/%5B/g, '[').replace(/%5D/g, ']').replace(/%25/g, '%').replace(/%5C/g, '/');
+    forms.add(uri);
+    forms.add(chromiumPath);
+    forms.add(chromiumPath.replace(/%7C/g, '|'));
   } catch {
     // keep the other forms
   }
@@ -441,12 +459,16 @@ async function snapshotIn({ url, flags, base, runDir, budget, cwd, env, record, 
   };
   const result = { schema_version: SNAPSHOT_SCHEMA_VERSION, url, steps_run: 0, failed_step: null, error: null, aria_snapshot: null };
   const replies = [];
+  let requests = [];
+  const listsRequests = steps.some((st) => isActionStep(st));
   const guard = await openGuardedContext({ chromium, config });
   try {
     const { page } = guard;
     const ctx = { state: { reply: null }, blocks: guard.blocks };
     page.setDefaultTimeout(STEP_TIMEOUT_MS);
     page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
+    // armed before <url> loads; it reads no body (no wait_response watched), it only lists requests
+    const recorder = listsRequests ? armActionResponses(page) : null;
     try {
       await navigate(page, url);
     } catch (e) {
@@ -454,7 +476,10 @@ async function snapshotIn({ url, flags, base, runDir, budget, cwd, env, record, 
     }
     if (result.error === null) {
       for (const [i, step] of resolved.entries()) {
-        if (isActionStep(step)) record.plan_time_actions += 1;
+        if (isActionStep(step)) {
+          record.plan_time_actions += 1;
+          if (recorder) recorder.mark(i);
+        }
         try {
           const reply = await runPrefixStep(page, step, ctx);
           if (step.type === 'request') {
@@ -473,6 +498,7 @@ async function snapshotIn({ url, flags, base, runDir, budget, cwd, env, record, 
     } catch (e) {
       if (result.error === null) result.error = firstLine(e);
     }
+    if (recorder) requests = recorder.requests();
   } finally {
     await guard.close();
   }
@@ -488,6 +514,9 @@ async function snapshotIn({ url, flags, base, runDir, budget, cwd, env, record, 
   result.error = result.error === null ? null : redactValues(result.error, secrets);
   if (steps.some((st) => st && st.type === 'request')) {
     result.replies = replies.map((r) => ({ ...r, content_type: r.content_type === null ? null : redactValues(r.content_type, secrets), headers: Object.fromEntries(Object.entries(r.headers).map(([k, v]) => [k, redactValues(v, secrets)])), body: redactValues(r.body, secrets) }));
+  }
+  if (listsRequests) {
+    result.requests = requests.map((r) => ({ step: r.step, method: r.method, path: r.path === null ? null : redactValues(r.path, secrets), status: r.status }));
   }
   say(JSON.stringify(result, null, 2));
   if (result.failed_step !== null) {
