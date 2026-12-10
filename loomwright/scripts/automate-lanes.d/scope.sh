@@ -464,7 +464,7 @@ _lanes_scope_held() {
 }
 # _lanes_sg_question — after _lane_ctx + _lanes_sg_check: the OWNER question the held lane's check calls for, the ONE
 # builder of both its `lane-status --inbox` row and `lane-answer <lane> scope_hold`'s validation (so a host shows and
-# answers exactly one question). Sets SQ_Q (an AskUserQuestion-shaped object: header, question, options [{label}]) and
+# answers exactly one question). Sets SQ_Q (a question object in the inbox question shape: header, question, options [{label}]) and
 # SQ_MAP (`<label><TAB><decision><TAB><after|-><TAB><gate>` per option, the lane-scope-decide call that label means).
 #   clear, no widening   header scope_clear, no options, SQ_MAP empty — no owner decision (the coordinator continues it)
 #   clear + widening     header LP-SCOPE: Extend Touches ⇒ continue · Revise plan ⇒ revise · Stop ⇒ drop (--gate LP-SCOPE)
