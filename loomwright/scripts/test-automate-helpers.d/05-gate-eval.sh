@@ -89,12 +89,14 @@ else
 fi
 reset_live
 
+# A PR into a feature branch (`develop`) on a repo whose base resolves to `main` (the harness's
+# origin/HEAD) is not the resolved base ⇒ base_branch_mismatch, in condition 2.
 printf '{"headRefOid":"%s","baseRefName":"develop","statusCheckRollup":[{"name":"ci","conclusion":"SUCCESS"}]}\n' "$E_PR_HEAD" > "$GH_STUB_DIR/pr-view.json"
 gate "$(pass_ctx)"
-if [ "$RUN_OUT" = "PARK: base_not_main" ] && [ "$(merges)" -eq 0 ]; then
-  ok "gate fail-closed: live baseRefName != main ⇒ PARK: base_not_main, no merge"
+if [ "$RUN_OUT" = "PARK: base_branch_mismatch" ] && [ "$(merges)" -eq 0 ] && [ ! -f "$GH_STUB_DIR/risk-called.log" ]; then
+  ok "gate fail-closed: PR into 'develop' on a repo resolving 'main' ⇒ PARK: base_branch_mismatch, classify-risk.sh never called, no merge"
 else
-  no "gate base-not-main wrong (out='$RUN_OUT' merges=$(merges))"
+  no "gate feature-branch base wrong (out='$RUN_OUT' merges=$(merges))"
 fi
 reset_live
 
@@ -490,10 +492,11 @@ else
 fi
 reset_live
 
-# --- Condition 6's diff BASE is self-resolved through the sibling resolve-base-branch.sh
-# (never a hardcoded `main`): the all-green case hands classify-risk.sh the remote-tracking
-# `origin/<resolved base>`; an unresolved base, a missing resolver, or a resolved base that is
-# not the PR's live baseRefName each PARK before classify-risk.sh runs, with no merge. ---
+# --- Condition 2 self-resolves the BASE through the sibling resolve-base-branch.sh (never a
+# hardcoded `main`), once, and condition 6 reuses it as its diff base: the all-green case hands
+# classify-risk.sh the remote-tracking `origin/<resolved base>`; an unresolved base, a missing
+# resolver, or a resolved base that is not the PR's live baseRefName each PARK in condition 2
+# (before condition 3, so before classify-risk.sh runs), with no merge. ---
 gate "$(pass_ctx)"
 if [ "$RUN_OUT" = "MERGE" ] && [ "$(head -n 1 "$GH_STUB_DIR/risk-called.log" 2>/dev/null)" = "origin/main $E_PR_HEAD --root $E_ROOT" ]; then
   ok "gate cond 6: classify-risk.sh gets the RESOLVED remote-tracking base (origin/main from origin/HEAD), not a bare local 'main'"
@@ -536,4 +539,56 @@ else
 fi
 rm -f "$E_ROOT/.supervisor/config.json"
 reset_live
+
+# A repo whose base resolves to `development` (config + the remote-tracking ref present) and a
+# PR into `development`: condition 2 holds and the gate MERGEs once, with classify-risk.sh
+# handed `origin/development` — the base condition 2 resolved, reused by condition 6.
+printf '{"base_branch":"development"}\n' > "$E_ROOT/.supervisor/config.json"
+git -C "$E_ROOT" update-ref refs/remotes/origin/development refs/remotes/origin/main >/dev/null 2>&1
+printf '{"headRefOid":"%s","baseRefName":"development","statusCheckRollup":[{"name":"ci","conclusion":"SUCCESS"}]}\n' "$E_PR_HEAD" > "$GH_STUB_DIR/pr-view.json"
+gate "$(pass_ctx)"
+if [ "$RUN_OUT" = "MERGE" ] && [ "$(merges)" -eq 1 ] \
+   && [ "$(head -n 1 "$GH_STUB_DIR/risk-called.log" 2>/dev/null)" = "origin/development $E_PR_HEAD --root $E_ROOT" ]; then
+  ok "gate cond 2: resolved 'development' + PR into 'development' ⇒ MERGE once, classify-risk.sh gets origin/development (no literal-main check)"
+else
+  no "gate development-base merge wrong (out='$RUN_OUT' merges=$(merges) argv='$(cat "$GH_STUB_DIR/risk-called.log" 2>/dev/null)')"
+fi
+reset_live
+# The base check lives in condition 2, so it parks BEFORE condition 3 is read: a mismatched
+# base with a blocking reviewDecision names the base, never review_decision_blocking.
+printf '{"reviewDecision":"CHANGES_REQUESTED"}\n' > "$GH_STUB_DIR/pr-view-rd.json"
+gate "$(pass_ctx)"
+if [ "$RUN_OUT" = "PARK: base_branch_mismatch" ] && [ "$(merges)" -eq 0 ]; then
+  ok "gate cond 2 precedence: resolved 'development' ≠ live 'main' + CHANGES_REQUESTED ⇒ PARK: base_branch_mismatch (parks before cond 3), no merge"
+else
+  no "gate base-mismatch-before-cond-3 wrong (out='$RUN_OUT' merges=$(merges))"
+fi
+rm -f "$E_ROOT/.supervisor/config.json"
+git -C "$E_ROOT" update-ref -d refs/remotes/origin/development >/dev/null 2>&1
+reset_live
+# The resolver runs AFTER the head checks: a moved head on a repo whose base cannot resolve
+# still parks head_sha_moved, never base_branch_unresolved.
+git -C "$E_ROOT" symbolic-ref --delete refs/remotes/origin/HEAD >/dev/null 2>&1
+printf '%s\n' "$J_MOVE_SHA" > "$GH_STUB_DIR/pr-view.json"
+gate "$(pass_ctx)"
+if [ "$RUN_OUT" = "PARK: head_sha_moved" ] && [ "$(merges)" -eq 0 ]; then
+  ok "gate cond 2 order: moved head + unresolvable base ⇒ PARK: head_sha_moved (the head checks run before the resolver)"
+else
+  no "gate head-before-base order wrong (out='$RUN_OUT' merges=$(merges))"
+fi
+git -C "$E_ROOT" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main >/dev/null 2>&1
+reset_live
+
+# One resolver, two consumers: the gate_eval() body (comments excluded) names the sibling
+# resolve-base-branch.sh exactly once and invokes it exactly once, and condition 6 hands
+# classify-risk.sh `origin/$base_b` — the value condition 2 resolved and checked.
+GE_BODY_CODE="$(awk '/^gate_eval\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$HERE/automate-helpers.sh" | grep -v '^[[:space:]]*#')"
+GE_RBB_NAMES="$(printf '%s\n' "$GE_BODY_CODE" | grep -c 'resolve-base-branch\.sh')"
+GE_RBB_CALLS="$(printf '%s\n' "$GE_BODY_CODE" | grep -c 'bash "\$rbb_bin"')"
+GE_RISK_BASE="$(printf '%s\n' "$GE_BODY_CODE" | grep -c 'bash "\$risk_bin" "origin/\$base_b" "\$live_head"')"
+if [ "$GE_RBB_NAMES" = 1 ] && [ "$GE_RBB_CALLS" = 1 ] && [ "$GE_RISK_BASE" = 1 ]; then
+  ok "gate_eval() resolves the base ONCE (one resolve-base-branch.sh name, one invocation) and cond 6 passes origin/\$base_b to classify-risk.sh"
+else
+  no "gate_eval() resolver count wrong (names=$GE_RBB_NAMES calls=$GE_RBB_CALLS risk-origin-base=$GE_RISK_BASE)"
+fi
 

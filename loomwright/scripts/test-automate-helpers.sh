@@ -79,7 +79,7 @@
 #      REAL rules-gate-verdict.sh / rules-check.sh / rules-replay-lib.sh siblings.
 #      R11 (automate-followups/16): cond 7's checkout pin, on the harness's REAL git
 #      checkout ($E_ROOT, whose HEAD the gh stub reports) — stale HEAD / non-checkout /
-#      no-commit root ⇒ rules_gate_head_mismatch (a missing root names no base, so cond 6
+#      no-commit root ⇒ rules_gate_head_mismatch (a missing root names no base, so cond 2
 #      parks it first ⇒ base_branch_unresolved); tracked edit, deletion,
 #      staged file, untracked file (also under status.showUntrackedFiles=no), dirt in
 #      the harness dir outside agent-memory, a nested x/.supervisor/, dirt seen from a
@@ -459,10 +459,10 @@ if [ -n "$TAH_ONLY" ]; then rm -rf "$SPLIT_D"; fi
 # pr-claim 03: gate_eval() — the one merge executor — is byte-for-byte unchanged. The claim reaches it only through
 # the env of the driver's child call (automate-next-step.sh), never through an edit here: its body, from
 # `gate_eval() {` to its closing `}` at column 0, against a pinned cksum. A deliberate gate change re-pins this hash
-# in the same change (and says why); a claim change never needs to. Last re-pin: condition 5 judges the WHOLE
-# rollup through checks-rollup.sh (ignore_checks honoured, each park names its checks) — a gate change; then a
-# malformed ignore_checks read ignores nothing whatever the reader printed (`[]` on its non-zero exit).
-GE_BODY_CKSUM="1868212365 38372"
+# in the same change (and says why); a claim change never needs to. Last re-pin: auto-merge-configured-base —
+# condition 2 resolves the base ONCE through the sibling resolve-base-branch.sh and requires the live base to equal
+# it (the literal-`main` base check retired); condition 6 reuses that value as its diff base — a gate change.
+GE_BODY_CKSUM="1365998543 38668"
 ge_got="$(awk '/^gate_eval\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$HERE/automate-helpers.sh" | cksum | tr -s ' \t' ' ')"
 if [ "$ge_got" = "$GE_BODY_CKSUM" ]; then ok "gate_eval() body unchanged (cksum $GE_BODY_CKSUM)"
 else no "gate_eval() body changed: cksum '$ge_got', pinned '$GE_BODY_CKSUM'"; fi

@@ -268,7 +268,7 @@ r10_store() {  # r10_store <name> <check> — a committed temp repo + stamped st
   ( cd "$r" && git init -q && git config user.email t@t && git config user.name t && git config commit.gpgsign false \
       && echo init > f && git add f .agent && git commit -qm init \
       && git update-ref refs/remotes/origin/main HEAD \
-      && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main ) >/dev/null 2>&1   # cond 6 resolves its base on disk
+      && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main ) >/dev/null 2>&1   # cond 2 resolves its base on disk
   ( cd "$r" && env -u RULES_CHECK_NO_CMD -u RULES_CHECK_STAMP_FILE HOME="$h" bash "$IWD/rules-check.sh" --confirm </dev/null >/dev/null 2>&1 )
   printf '%s\t%s' "$r" "$h"
 }
@@ -374,8 +374,8 @@ E_PR_HEAD="$E_HEAD"; reset_live
 
 # R11b (AC2) — an unreadable HEAD fails CLOSED, never a match: not a checkout, a repo with no
 # commit, a path that does not exist. nogit/ and emptyrepo/ name their base in a
-# `.supervisor/config.json` (engine-owned, so it is not dirt) so condition 6's resolver answers and
-# the pin is what parks them. A path that does not exist cannot name a base at all, so condition 6
+# `.supervisor/config.json` (engine-owned, so it is not dirt) so condition 2's resolver answers and
+# the pin is what parks them. A path that does not exist cannot name a base at all, so condition 2
 # parks it first — `base_branch_unresolved`, still fail-CLOSED, still before the rules helper.
 mkdir -p "$WD/nogit/.supervisor"
 ( cd "$WD" && git init -q emptyrepo ) >/dev/null 2>&1; mkdir -p "$WD/emptyrepo/.supervisor"
@@ -660,7 +660,7 @@ r11_sm_git() { git -c user.email=t@t -c user.name=t -c commit.gpgsign=false -c p
     && r11_sm_git submodule add -q "$SM_LIB" lib && r11_sm_git commit -qm sub \
     && git config -f .gitmodules submodule.lib.ignore all && git add .gitmodules && r11_sm_git commit -qm ign \
     && git update-ref refs/remotes/origin/main HEAD \
-    && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main ) >/dev/null 2>&1   # cond 6 resolves its base on disk
+    && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main ) >/dev/null 2>&1   # cond 2 resolves its base on disk
 SM_HEAD="$(git -C "$SM_TOP" rev-parse --verify -q HEAD 2>/dev/null)" || SM_HEAD=""
 SM_GD="$(cd "$SM_TOP/lib" 2>/dev/null && git rev-parse --absolute-git-dir 2>/dev/null)" || SM_GD=""
 r11_sm_clean() {  # the fixture is back: lib at its recorded commit, nothing dirty anywhere

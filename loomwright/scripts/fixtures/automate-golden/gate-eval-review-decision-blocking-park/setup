@@ -1,0 +1,6 @@
+# one base commit, then name the base ON DISK, as a clone records it: gate-eval condition 2
+# resolves the base via resolve-base-branch.sh (origin/HEAD step — no remote, so no
+# set-head/network) before this case's later-condition park. Never a hardcoded fallback.
+git commit -q --allow-empty -m base
+git update-ref refs/remotes/origin/main HEAD
+git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
