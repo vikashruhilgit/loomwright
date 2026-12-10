@@ -252,12 +252,14 @@ _lanes_sg_release() {
 # summarized by its OUTCOME line: the first `lane-launch: ` line (launched, refused, BLOCKED, HELD), never a launch
 # note (a `launch: …` line, such as a missing connector) that lane-launch prints before it. Output with no
 # `lane-launch: ` line falls back to its first non-empty line. One awk read to EOF: no early-exit pipe under pipefail.
+# `lane-answer <lane> scope_hold --without-gate-optout` (LN_WITHOUT_OPTOUT=1) carries that flag to the relaunch.
 _lanes_sg_launch() {
-  local out
+  local out wo=""
+  [ "${LN_WITHOUT_OPTOUT:-0}" = 1 ] && wo=--without-gate-optout
   if [ -n "${LOOMWRIGHT_LANES_SCOPE_LAUNCH:-}" ]; then
     # shellcheck disable=SC2086
-    out="$($LOOMWRIGHT_LANES_SCOPE_LAUNCH "$LN_DIR" --continue --owner-command "$1" 2>&1 </dev/null)"
-  else out="$(bash "$SELF" lane-launch "$LN_DIR" --continue --owner-command "$1" 2>&1 </dev/null)"; fi
+    out="$($LOOMWRIGHT_LANES_SCOPE_LAUNCH "$LN_DIR" --continue --owner-command "$1" $wo 2>&1 </dev/null)"
+  else out="$(bash "$SELF" lane-launch "$LN_DIR" --continue --owner-command "$1" $wo 2>&1 </dev/null)"; fi
   printf '%s\n' "$out" | awk 'o == "" && index($0, "lane-launch: ") == 1 { o = $0 } n == "" && $0 != "" { n = $0 }
     END { print (o != "" ? o : n) }'
 }
@@ -528,7 +530,7 @@ _lanes_scope_inbox_rows() {
   done
 }
 
-# lane-answer <lane_dir> scope_hold --owner-command '<cmd>' [--via <client>]   (stdin: {"answers": {"0": "<label>"}})
+# lane-answer <lane_dir> scope_hold --owner-command '<cmd>' [--via <client>] [--without-gate-optout]   (stdin: {"answers": {"0": "<label>"}})
 # _lanes_scope_answer <owner_cmd> <via> — the owner's answer to a held lane's scope question (the `scope_hold` inbox
 # row), from the coordinator or a host: re-runs the check, rebuilds the SAME question (_lanes_sg_question), accepts only
 # one of its labels, records `scope re-gate: <lane> owner answered <gate>: <label> (via <client>)` on the parent run

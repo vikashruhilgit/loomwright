@@ -123,3 +123,12 @@ rm -f "$SGP/.supervisor/automate/$SGPAR.L2.answer-pending.json" "$SGP/.superviso
 check "SQ8 LP-SCOPE / AUT-OVERLAP labels equal the catalog's" \
   "$(bash "$HERE/lane-policy.sh" catalog 2>/dev/null | awk -F'\t' '$1 == "LP-SCOPE" || $1 == "AUT-OVERLAP" { print $1 "=" $3 }' | sort | tr '\n' ' ')" \
   "AUT-OVERLAP=Serialize|Continue in parallel|Defer to next wave|Revise LP-SCOPE=Extend Touches|Revise plan|Stop "
+
+# SQ9 — --without-gate-optout on a scope answer reaches the relaunch (it was accepted and dropped)
+sq_fx_widen
+out="$(sq_ans '{"answers":{"0":"Extend Touches"}}' --owner-command "$OWN" --without-gate-optout)"; rc=$?
+has "SQ9 a scope answer's --without-gate-optout is passed to lane-launch --continue" "$rc|$(cat "$SGR/launch.log")" \
+  "0|LAUNCH $SGL/L2 --continue --owner-command $OWN --without-gate-optout"
+sq_fx_widen
+out="$(sq_ans '{"answers":{"0":"Extend Touches"}}' --owner-command "$OWN")"
+hasnt "SQ9b … and never without it" "$(cat "$SGR/launch.log")" "--without-gate-optout"

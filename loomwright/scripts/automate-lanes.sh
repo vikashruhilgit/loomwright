@@ -46,10 +46,10 @@
 #        the lane reads answer_pending)
 #   lane-answer <lane_dir> --deliver-pending --owner-command '<cmd>' [--without-gate-optout]
 #        deliver a kept answer (the poll; lane-wait reports `deliver <lane> <id>` once admission allows it)
-#   lane-answer <lane_dir> scope_hold --owner-command '<cmd>' [--via <client>]
+#   lane-answer <lane_dir> scope_hold --owner-command '<cmd>' [--via <client>] [--without-gate-optout]
 #        stdin: {"answers":{"0":"<label>"}}; the owner's answer to the scope re-gate question --inbox lists for a
 #        held lane (LP-SCOPE / AUT-OVERLAP): re-checks, accepts only that question's labels, runs the matching
-#        lane-scope-decide with its --gate (scope.sh _lanes_scope_answer)
+#        lane-scope-decide with its --gate (scope.sh _lanes_scope_answer); --without-gate-optout reaches its relaunch
 #   lane-remove <lane_dir> [--stop] [--abandon]          guarded removal (salvages first); --abandon on a
 #        `gone` lane stamps ABANDONED and pushes the lane's metadata through trail-pr's evidence gate;
 #        an unpushed-metadata refusal names the paths (`meta-sync.sh status --paths`); on a single-lane
