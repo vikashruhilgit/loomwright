@@ -4,5 +4,7 @@
 # OLDER than fixed_in wrote. A cause with no row is never auto-resumed (the owner decides).
 # Each row cites the CHANGELOG entry that made the resume handle the cause; add a row only with that evidence.
 # Columns (TAB-separated): cause, fixed_in (X.Y.Z), what a resume under that version does.
-check_pending	18.11.9	RECONCILE settles a check_pending park whose recorded check has gone green (CHANGELOG v18.11.9)
+check_pending	18.13.1	RECONCILE settles a check_pending park whose recorded check has gone green at the same head (CHANGELOG v18.11.9), or whose head moved to where the drain's READY is recorded, MERGEABLE and every check green (CHANGELOG v18.13.1)
+check_red_unrelated	18.13.1	RECONCILE settles the park when the head moved to where the drain's READY is recorded, MERGEABLE and every check green (CHANGELOG v18.13.1)
+check_red	18.13.1	RECONCILE settles the park when the head moved to where the drain's READY is recorded, MERGEABLE and every check green (CHANGELOG v18.13.1)
 push_failed	18.11.10	RECONCILE retries the refused fix push and writes the finalize-gate marker first (CHANGELOG v18.11.10)

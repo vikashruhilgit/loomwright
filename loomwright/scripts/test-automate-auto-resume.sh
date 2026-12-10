@@ -11,7 +11,7 @@
 #   (t4) trigger install — a lane parked escalated push_failed under 18.11.9, installed 18.11.11 (fixed in
 #        18.11.10) ⇒ `lane-launch <lane> --resume-run <lane run>`; parked under a version that had the fix,
 #        a cause no row covers, an install older than the fix ⇒ nothing; an unreadable park version ⇒ no
-#        resume, ONE notify (latched)
+#        resume, ONE notify (latched); check-cause parks 18.13.0 wrote ⇒ resumed by 18.13.1 (moved-head settle)
 #   (t5) trigger answer — a HELD answer older than the bound ⇒ --deliver-pending; a stalled lane answered
 #        after its last launch ⇒ --continue; inside the bound ⇒ nothing
 #   (n1) never: a question to the owner is open        (n2) never: the token ceiling (run and lane)
@@ -190,10 +190,19 @@ out="$(bash "$AR" decide "$RF" --trigger install --installed 18.11.9)"
 check "t4e an install older than the fix resumes nothing" 'grep -q "^hold — nothing to resume (install)" < <(printf "%s" "$out")'
 fixture t4c
 lane t4c L1 escalated escalated check_pending ""
-out="$(bash "$AR" fire "$RF" --trigger install --installed 18.11.11)"
-check "t4f unsure (park version unreadable): no resume, one notify line" '[ "$(ncalls lanes)" = 0 ] && grep -q "auto-resume: held — install: L1 parked escalated (check_pending); 18.11.11 handles it from 18.11.9, but the version that parked it is unreadable — not resumed" < <(prog)'
-out="$(bash "$AR" fire "$RF" --trigger install --installed 18.11.11)"
+out="$(bash "$AR" fire "$RF" --trigger install --installed 18.13.1)"
+check "t4f unsure (park version unreadable): no resume, one notify line" '[ "$(ncalls lanes)" = 0 ] && grep -q "auto-resume: held — install: L1 parked escalated (check_pending); 18.13.1 handles it from 18.13.1, but the version that parked it is unreadable — not resumed" < <(prog)'
+out="$(bash "$AR" fire "$RF" --trigger install --installed 18.13.1)"
 check "t4g the notify is latched (said once)" '[ "$(prog | grep -c "version that parked it is unreadable")" = 1 ]'
+# t4h the moved-head settle (run automate-2026-12-09-005520, L1): check-cause parks written by 18.13.0 are resumed
+# by an 18.13.1 install (each cause's row is 18.13.1); a park 18.13.1 itself wrote is not
+fixture t4h
+lane t4h L1 escalated escalated check_pending 18.13.0
+lane t4h L2 escalated escalated check_red_unrelated 18.13.0
+lane t4h L3 escalated escalated check_red 18.13.0
+lane t4h L4 escalated escalated check_pending 18.13.1
+out="$(bash "$AR" decide "$RF" --trigger install --installed 18.13.1)"
+check "t4h install 18.13.1 resumes the check_pending / check_red_unrelated / check_red parks 18.13.0 wrote, not the one 18.13.1 wrote" 'grep -q "L1 parked escalated (check_pending) under 18.13.0; 18.13.1 handles it (fixed in 18.13.1)" <<<"$out" && grep -q "L2 parked escalated (check_red_unrelated) under 18.13.0" <<<"$out" && grep -q "L3 parked escalated (check_red) under 18.13.0" <<<"$out" && ! grep -q "L4 parked" <<<"$out"'
 
 echo "(t5) trigger answer"
 fixture t5
