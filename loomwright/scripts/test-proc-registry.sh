@@ -1010,7 +1010,7 @@ leg_stop_unreg_nonlookalike() {
 leg_stop_unreg_orphan() {
   local a ls h mh="$WORK/mh-owner.sh" ck="$WORK/ck-orphan"
   new_reg; mkdir -p "$ck"
-  spawn sleep 3031; a=$SP
+  spawn sleep 3031; a=$SP   # fixed-sleep-ok: the long-lived fixture process under test, not a wait
   WAIT_LIB_WHAT="pid $a to exec sleep" wait_for_cmd 5 cmd_is "$a" "sleep 3031"
   WAIT_LIB_WHAT="pid $a to age past 0 s" wait_for_cmd 10 etime_pos "$a"
   ls="$(lstart_of "$a")"; h="$(thash "sleep 3031")"
