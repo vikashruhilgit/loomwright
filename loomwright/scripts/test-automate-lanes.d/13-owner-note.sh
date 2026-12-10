@@ -108,6 +108,13 @@ kill "$on_hp" 2>/dev/null; wait "$on_hp" 2>/dev/null; rm -rf "$SGT.L2.launch.loc
 check "ON10 launch lock busy ⇒ refused exit 1 first, then NOTE_UNDELIVERED not_launched, no spawn, nothing queued" \
   "$rc|$(( $(claude_calls) - n_on ))|$(printf '%s\n' "$out" | head -n 1 | grep -c '^lane-launch: refused — L2 — launch lock busy')|$(printf '%s\n' "$out" | grep -c '^lane-launch: NOTE_UNDELIVERED — L2 — not_launched — ')|$(on_notes)" "1|0|1|1|0"
 
+# ON8b — a host denial is the host's refusal, not the note's: BLOCKED exit 3 first (the blocked_launch state recorded),
+# then NOTE_UNDELIVERED not_launched — never needs_resume_run when --resume-run was given
+n_on="$(claude_calls)"
+out="$(on_launch "$SGL/L2" --host-denied 'policy says no' --resume-run "$NF_RUN" --owner-note-file "$ON_NOTE")"; rc=$?
+check "ON8b --host-denied with a note ⇒ BLOCKED exit 3 first, blocked_launch recorded, then NOTE_UNDELIVERED not_launched" \
+  "$rc|$(( $(claude_calls) - n_on ))|$(printf '%s\n' "$out" | head -n 1 | grep -c '^lane-launch: BLOCKED — L2 — policy says no')|$(printf '%s\n' "$out" | grep -c '^lane-launch: NOTE_UNDELIVERED — L2 — not_launched — ')|$(awk -F'\t' '$1=="L2"{print $8}' "$SGT")|$(on_notes)" "3|0|1|1|blocked_launch|0"
+
 # ON9 — a note the metadata scrub would refuse (the driver copies it verbatim into the run file, whose metadata push
 # that scrub refuses whole) is taken back before the spawn: NOTE_UNDELIVERED note_invalid, exit 5, nothing queued
 printf '#!/usr/bin/env bash\n[ "$1" = scrub ] || exit 0\necho "meta_sync: scrub-hit .supervisor/inbox/owner-notes/x.json:1: home_path" >&2; exit 2\n' > "$SGR/on-scrub.sh"

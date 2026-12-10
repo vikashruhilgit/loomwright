@@ -356,16 +356,19 @@ lanes_launch() {
   # before anything is locked, queued or spawned (_lanes_note_undelivered)
   if [ "$note_set" = 1 ]; then
     _lane_ctx "$dir" || { _lanes_note_undelivered "${dir:-<none>}" no_such_lane "not a lane (no valid .supervisor/lane.json)"; return 5; }
-    if [ -z "$resume_run" ] || [ "$cont" = 1 ] || [ "$denied_set" = 1 ]; then
+    # --host-denied is the host's refusal, not the note's: it keeps BLOCKED exit 3 below (then not_launched)
+    if [ "$denied_set" != 1 ] && { [ -z "$resume_run" ] || [ "$cont" = 1 ]; }; then
       _lanes_note_undelivered "$LN_LANE" needs_resume_run "an owner note rides only on --resume-run <the lane's run_id>"; return 5
     fi
-    why="$(_lanes_note_check "$note_file")" || { _lanes_note_undelivered "$LN_LANE" note_invalid "the note file $why"; return 5; }
+    [ "$denied_set" = 1 ] || why="$(_lanes_note_check "$note_file")" || { _lanes_note_undelivered "$LN_LANE" note_invalid "the note file $why"; return 5; }
     LN_NOTE_FILE="$note_file"
   fi
   [ "$note_set" = 1 ] || _lane_ctx "$dir" || die "lane-launch: not a lane (no valid .supervisor/lane.json): ${dir:-<none>}"
   if [ "$denied_set" = 1 ]; then
     echo "lane-launch: BLOCKED — $LN_LANE — $denied — need the owner"
-    _lt_set "$LN_TABLE" "$LN_LANE" 8 blocked_launch 10 "$denied"; return 3
+    _lt_set "$LN_TABLE" "$LN_LANE" 8 blocked_launch 10 "$denied"
+    [ -n "$LN_NOTE_FILE" ] && _lanes_note_undelivered "$LN_LANE" not_launched "the launch did not start (exit 3, first line above)"
+    return 3
   fi
   if ! _lanes_launch_lock; then
     echo "lane-launch: refused — $LN_LANE — launch lock busy (another launch of this lane is in flight)"
