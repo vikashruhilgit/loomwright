@@ -27,6 +27,8 @@
 #          answered human by decide under a policy naming it; MUTATION CONTROL — flipped to `allowed` ⇒ (sc1) FAILS
 #   (ov)   AUT-OVERLAP (the coordinator's lane scope re-gate) is human-only with its four labels and in
 #          LANE_GATES.md; MUTATION CONTROL — flipped to `allowed` ⇒ (ov1) FAILS
+#   (dr)   AUT-DRIFT (the coordinator's requirement-drift question) is human-only with its three labels, in
+#          LANE_GATES.md, refused by wave-set; MUTATION CONTROL — flipped to `allowed` ⇒ (dr1) FAILS
 #   (ro)   resolve's --stamp-state read executes no check (a marker-writing must-check leaves no marker)
 #   (op)   optional (`?`) labels — LP-SAVE's last-attempt core ask gets the policy answer, any other subset
 #          is human; MUTATION CONTROL — the core match removed ⇒ (op1) FAILS
@@ -521,6 +523,35 @@ if [ -s "$MUT_OV" ] && ! cmp -s "$LP" "$MUT_OV" && bash -n "$MUT_OV" 2>/dev/null
   else ok "(ov3) CONFIRMED: AUT-OVERLAP flipped to allowed fails (ov1) — the pin is load-bearing"; fi
 else
   no "(ov3) the AUT-OVERLAP mutation did not land cleanly"
+fi
+
+# ============================================================================
+echo "== (dr) AUT-DRIFT — the coordinator's requirement-drift question is human-only =="
+# held-lane requirement drift: a held lane whose requirement changed on the metadata branch since its brief was
+# saved (or has no recorded version). Revise / Continue anyway / Defer are real decisions: no policy answers it.
+DR_CANON='{"AUT-DRIFT":"Continue anyway"}'
+jq -n --argjson a "$DR_CANON" --arg s "$(_t_sha "$DR_CANON")" '{policy_sha: $s, sources: [], answers: $a}' > "$ROOT/pol-dr.json"
+Q_DR="$(q1 AUT-DRIFT '["Revise","Continue anyway","Defer"]')"
+dr_check() {
+  [ "$(bash "$1" catalog 2>/dev/null | awk -F'\t' '$1 == "AUT-DRIFT" { print $1 "\t" $2 "\t" $3 }')" \
+      = "AUT-DRIFT${TAB}human-only${TAB}Revise|Continue anyway|Defer" ] \
+    && [ "$(bash "$1" decide "$Q_DR" --policy-json "$ROOT/pol-dr.json" 2>/dev/null)" = "human" ]
+}
+dr_check "$LP" && ok "(dr1) AUT-DRIFT is human-only with its three labels and decide answers human under a policy naming it" \
+  || no "(dr1) AUT-DRIFT is not human-only, or decide auto-answered it: catalog=[$(bash "$LP" catalog | grep '^AUT-DRIFT')]"
+grep -qF '| `AUT-DRIFT` | human-only | `Revise` · `Continue anyway` · `Defer` |' "$MD" \
+  && ok "(dr2) LANE_GATES.md's generated table carries the AUT-DRIFT row" || no "(dr2) AUT-DRIFT row missing from $MD"
+RFDR="$ROOT/dr-run.md"; printf '# Automate Run: dr-run\n\n## Progress\n' > "$RFDR"
+bash "$LP" wave-set "$RFDR" 'AUT-DRIFT=Continue anyway' >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 1 ] && [ ! -e "$ROOT/dr-run.wave-policy.json" ] && ok "(dr3) wave-set refuses AUT-DRIFT (human-only), nothing written" || no "(dr3) rc=$rc"
+# Mutation control (the brief's pin): flip AUT-DRIFT's policy to `allowed` ⇒ (dr1) must FAIL.
+MUT_DR="$ROOT/lane-policy.mut-dr.sh"
+sed '/_lp_row AUT-DRIFT /s/human-only/allowed   /' "$LP" > "$MUT_DR"
+if [ -s "$MUT_DR" ] && ! cmp -s "$LP" "$MUT_DR" && bash -n "$MUT_DR" 2>/dev/null && grep -qF '_lp_row AUT-DRIFT    allowed ' "$MUT_DR"; then
+  if dr_check "$MUT_DR"; then no "(dr4) REFUTED: AUT-DRIFT flipped to allowed still passes (dr1) — the pin is vacuous"
+  else ok "(dr4) CONFIRMED: AUT-DRIFT flipped to allowed fails (dr1) — the pin is load-bearing"; fi
+else
+  no "(dr4) the AUT-DRIFT mutation did not land cleanly"
 fi
 
 # ============================================================================
