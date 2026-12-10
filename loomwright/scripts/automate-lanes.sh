@@ -120,11 +120,19 @@
 #        line (exit 0); exit 1 on usage / an unreadable brief (scope.sh header: the whole contract)
 #   lane-scope-check <lane_dir|L<n>>                    READ-ONLY scope re-gate of a lane held `scope_hold` (an N > 1
 #        lane parks it after its Launch Pad save): its declared set vs every other live lane of the wave — `unreadable
-#        — …` / `overlap — <file> shared with <lane> (…)` lines, else `clear`; then `widening — <path>` lines (exit 0)
-#   lane-scope-decide <lane_dir|L<n>> <continue|serialize|defer|drop|revise> [--after L<m>] [--gate AUT-OVERLAP|LP-SCOPE]
-#        [--owner-command '<cmd>']                      the owner's re-gate answer: release + `lane-launch --continue`,
-#        serialize after L<m> (fetches its exact PR head and prints the merge; refuses a wait cycle or an ended lane),
-#        defer to the next wave, drop (LP-SCOPE Stop: checked off # skipped), or re-plan (scope.sh header)
+#        — …` / `overlap — <file> shared with <lane> (…)` lines and its requirement read (`drift — <item> changed since
+#        the brief was saved (<old>..<new>)` / `unreadable — requirement …`), else `clear`; then `widening — <path>`
+#        lines (exit 0)
+#   lane-scope-decide <lane_dir|L<n>> <continue|serialize|defer|drop|revise> [--after L<m>]
+#        [--gate AUT-OVERLAP|LP-SCOPE|AUT-DRIFT]... [--owner-command '<cmd>']   the owner's re-gate answer: release +
+#        `lane-launch --continue`, serialize after L<m> (fetches its exact PR head and prints the merge; refuses a wait
+#        cycle or an ended lane), defer to the next wave, drop (LP-SCOPE Stop: checked off # skipped), or re-plan;
+#        AUT-DRIFT answers a changed requirement (scope.sh header)
+#   lane-req-drift <lane_dir>                            READ-ONLY: the lane's requirement now vs the version its brief
+#        was planned from — ONE line `same <v>` | `accepted <old>..<new>` | `drift <old>..<new>` (<old> `unrecorded`
+#        when none was recorded) | `unreadable — <why>` (exit 0); exit 1 on usage / not a lane (drift.sh header)
+#   lane-req-version <lane_dir>                          the version of the lane's own requirement copy (12 hex), exit 0;
+#        exit 1 when it cannot be read (drift.sh header)
 #
 # Files (all paths derived; nothing hard-coded):
 #   <lane>/.supervisor/lane.json        D2 marker — the ONE marker lane-create writes (plus the copied
@@ -306,6 +314,8 @@
 # - phase.sh: _lanes_phase_ctx … lanes_phase_answer — fresh session per phase: lanes_phase_check
 #    (`phase-check`), lanes_phase_launch (`phase-launch`), lanes_phase_wait (`phase-wait`),
 #    lanes_phase_answer (`phase-answer`); the phase dir, the relay-hook settings, the spawn env
+# - drift.sh: _lanes_rd_norm … lanes_req_version — the ONE requirement-version reader: lanes_req_drift
+#    (`lane-req-drift`), lanes_req_version (`lane-req-version`), _lanes_rd_check (read by scope.sh and the driver)
 # - scope.sh: lanes_scope_outside … _lanes_scope_inbox_rows — lanes_scope_outside (`scope-outside`): a brief's paths
 #    outside its item's Touches; the scope re-gate: lanes_scope_check (`lane-scope-check`), lanes_scope_decide
 #    (`lane-scope-decide`), _lanes_scope_held (read by `--inbox` and guard-lane-wait-armed.sh) — all through
@@ -428,6 +438,9 @@ _lanes_source wave || { return 1 2>/dev/null || exit 1; }
 # >>> automate-lanes.d/phase.sh
 _lanes_source phase || { return 1 2>/dev/null || exit 1; }
 # <<< automate-lanes.d/phase.sh
+# >>> automate-lanes.d/drift.sh
+_lanes_source drift || { return 1 2>/dev/null || exit 1; }
+# <<< automate-lanes.d/drift.sh
 # >>> automate-lanes.d/scope.sh
 _lanes_source scope || { return 1 2>/dev/null || exit 1; }
 # <<< automate-lanes.d/scope.sh
@@ -464,6 +477,8 @@ lanes_main() {
     scope-outside) lanes_scope_outside "$@" ;;
     lane-scope-check) lanes_scope_check "$@" ;;
     lane-scope-decide) lanes_scope_decide "$@" ;;
+    lane-req-drift) lanes_req_drift "$@" ;;
+    lane-req-version) lanes_req_version "$@" ;;
     _lane-run) lanes_run_wrapper "$@" ;;
     _merge-hooks) _lanes_merge_hooks "$@" ;;
     -h|--help|help) _lanes_usage ;;

@@ -159,6 +159,12 @@ printf '# x\n## Touches\nsrc/a/\n## Depends on\nnone\n' > "$SGR/seed/reqs/x.md"
 printf '# y\n## Touches\nsrc/b/\n## Depends on\nnone\n' > "$SGR/seed/reqs/y.md"
 echo a > "$SGR/seed/src/a/one.ts"; echo b > "$SGR/seed/src/b/two.ts"; echo s > "$SGR/seed/src/shared.ts"
 git -C "$SGR/seed" add -A; git -C "$SGR/seed" commit -qm seed; git -C "$SGR/seed" remote add origin "$SGO"; git -C "$SGR/seed" push -q origin main 2>/dev/null
+# the metadata branch the suite's setup-memory stub names (`on test-meta`): the requirements at the same paths, so a
+# lane's requirement read (drift.sh) compares like for like; the SR legs rewrite it (sg_meta)
+git -C "$SGR/seed" push -q origin main:refs/heads/test-meta 2>/dev/null
+# sr_v <file> — a requirement file's version through the REAL reader (drift.sh's _lanes_rd_version), never a copy of it
+sr_v() { bash -c '. "$1" >/dev/null 2>&1; _lanes_rd_version "$2"' _ "$S" "$1"; }
+SGV_x="$(sr_v "$SGR/seed/reqs/x.md")"; SGV_y="$(sr_v "$SGR/seed/reqs/y.md")"
 cat > "$SGR/bin/gh" <<'GHEOF'
 #!/usr/bin/env bash
 case "$*" in "pr view"*) [ -n "${SG_GH_JSON:-}" ] && { printf '%s\n' "$SG_GH_JSON"; exit 0; } ;; esac
@@ -166,14 +172,18 @@ exit 1
 GHEOF
 chmod +x "$SGR/bin/gh"
 printf 'echo "LAUNCH $*" >> %s; echo "lane-launch: continued"\n' "$SGR/launch.log" > "$SGR/launch.sh"
-# sg_lane <n> <item> <brief lines|-> [<pause>] — (re)build lane L<n>: a clone, lane.json, its run file (+ a saved brief)
+# sg_lane <n> <item> <brief lines|-> [<pause>] — (re)build lane L<n>: a clone, lane.json, its run file (+ a saved brief and,
+# as the driver writes after the save, its `requirement version <v> planned from <item>` line: SG_REQV=none omits it,
+# any other SG_REQV value is recorded instead)
 sg_lane() {
-  local d="$SGL/L$1" run="$SGPAR-L$1" p="${4:-scope_hold}"
+  local d="$SGL/L$1" run="$SGPAR-L$1" p="${4:-scope_hold}" v
+  case "$2" in reqs/x.md) v="$SGV_x" ;; *) v="$SGV_y" ;; esac; v="${SG_REQV:-$v}"
   rm -rf "$d"; git clone -q "$SGO" "$d" 2>/dev/null; mkdir -p "$d/.supervisor/automate" "$d/.supervisor/jobs/pending"
   jq -n --arg l "L$1" --arg r "$run" --arg pa "$SGPAR" --arg pr "$SGP" '{schema_version: 1, lane: $l, run_id: $r, parent_run_id: $pa, primary: $pr, parallel: 2}' > "$d/.supervisor/lane.json"
   { printf '# Automate Run: %s\n\n## Status: %s\n\n## Queue\n- [ ] %s\n\n## Current\n- item: %s | status: running | pr: null | branch: null\n- pause_reason: %s\n\n## Progress\n- 2026-11-04T10:00:00Z picked %s\n' \
       "$run" "$([ "$p" = null ] && echo running || echo paused)" "$2" "$2" "$p" "$2"
-    if [ "$3" != - ]; then printf -- '- 2026-11-04T10:05:00Z launch-pad saved .supervisor/jobs/pending/L%s.md\n' "$1"; fi
+    if [ "$3" != - ]; then printf -- '- 2026-11-04T10:05:00Z launch-pad saved .supervisor/jobs/pending/L%s.md\n' "$1"
+      [ "$v" = none ] || printf -- '- 2026-11-04T10:05:00Z requirement version %s planned from %s\n' "$v" "$2"; fi
     [ "$p" != scope_hold ] || printf -- '- 2026-11-04T10:05:01Z scope_hold — .supervisor/jobs/pending/L%s.md saved; held before the Supervisor phase\n' "$1"
   } > "$d/.supervisor/automate/$run.md"
   [ "$3" = - ] || printf '# Supervisor Job: L%s\n## Subtask Contracts\nlanes:\n%s\n' "$1" "$3" > "$d/.supervisor/jobs/pending/L$1.md"
@@ -547,3 +557,154 @@ nf_base
 nf_m="$(sg_mut nf-any-pending 'select(.do == "done" and .status == "stopped")' 'select(.do != "x")')"
 out=""; if [ -n "$nf_m" ]; then out="$(bash "$nf_m" lane-launch "$SGL/L2" --owner-command "$OWN" --continue 2>&1)"; wait_gone "$SGL/L2" 2>/dev/null; fi
 np_red "NF-M3 reading any pending instruction as stopped turns NF12b red" "$nf_m" "" "$(printf '%s\n' "$out" | grep -o 'lane-launch: refused — L2' | head -1)"
+
+# ---- SR: requirement drift at the scope re-gate (held-lane-requirement-drift) --------------------------------------
+# The held lane L2's requirement reqs/y.md is rewritten on the scratch origin's metadata branch `test-meta` (the
+# suite's setup-memory stub prints `on test-meta`; sg_meta writes the branch the way meta-sync's layout keeps it: the
+# requirement at its own path). lane-scope-check / lane-scope-decide run the REAL entry point and drift.sh's ONE reader.
+# Groups: SR1 drift line, never clear · SR2 unchanged ⇒ today's output · SR3 unreadable (no branch, path missing) ·
+# SR4 a status / close-out change is not drift; a fenced sentinel or `## Status:` line is · SR5 unrecorded · SR6 drift
+# beside an overlap · SRD lane-scope-decide (continue refusals, Continue anyway, accepted / new drift, unreadable,
+# revise's refresh, --gate) · SRI the --inbox AUT-DRIFT row and the Stop guard (both network-free) · SRM the brief's
+# Pin mutations for this part.
+sg_meta() { # <file holding reqs/y.md's new text | rm | -> — test-meta rewritten (rm: the file removed; -: reset to main)
+  local w="$SGR/metaw"
+  rm -rf "$w"; git clone -q "$SGO" "$w" 2>/dev/null; git -C "$w" checkout -q -B test-meta origin/main
+  case "$1" in -) ;; rm) git -C "$w" rm -q reqs/y.md; git -C "$w" commit -qm meta ;; *) cp "$1" "$w/reqs/y.md"; git -C "$w" commit -qam meta ;; esac
+  git -C "$w" push -q -f origin test-meta 2>/dev/null
+}
+SRY="$SGR/seed/reqs/y.md"
+{ cat "$SRY"; printf '\n## Acceptance\n- a line the owner added after the save\n'; } > "$SGR/y2.md"
+{ cat "$SRY"; printf '\n## Acceptance\n- and a third version\n'; } > "$SGR/y3.md"
+{ printf '# y\n## Status: in-progress\n- **PR:** https://github.com/o/r/pull/3\n'; sed 1d "$SRY"; } > "$SGR/y-status.md"
+{ cat "$SRY"; printf '\n<!-- loomwright:requirement-closeout -->\n## Close-out\n- merged in #3\n'; } > "$SGR/y-closeout.md"
+{ cat "$SRY"; printf '\n```\n<!-- loomwright:requirement-closeout -->\n## Status: done\n```\n'; } > "$SGR/y-fenced.md"
+SGV_y2="$(sr_v "$SGR/y2.md")"; SGV_y3="$(sr_v "$SGR/y3.md")"; SGV_yf="$(sr_v "$SGR/y-fenced.md")"
+SR_DRIFT="drift — reqs/y.md changed since the brief was saved ($SGV_y..$SGV_y2)"
+sr_rf="$SGL/L2/.supervisor/automate/$SGPAR-L2.md"
+sr_sums() { printf '%s|%s' "$(cksum < "$sr_rf")" "$(cksum < "$SGRF")"; }
+
+sg_meta "$SGR/y2.md"; sg_fx4
+check "SR1 a held lane whose requirement changed on origin/<meta> ⇒ the drift line, no clear" "$(sgc "$S")" "$SR_DRIFT"
+sg_meta -; sg_fx4
+check "SR2 the requirement unchanged ⇒ the output is today's (clear, no drift line)" "$(sgc "$S")" "clear"
+check "SR2b … the reader itself reads same <v>" "$(bash "$S" lane-req-drift "$SGL/L2" 2>&1)" "same $SGV_y"
+sg_fx4
+check "SR3 an unfetchable metadata branch ⇒ unreadable — requirement …, never clear" "$(STUB_MODE_LINE='on no-such-meta' sgc "$S")" \
+  "unreadable — requirement reqs/y.md: origin/no-such-meta cannot be fetched"
+sg_meta rm; sg_fx4
+check "SR3b the requirement missing on the metadata branch ⇒ unreadable, never clear" "$(sgc "$S")" "unreadable — requirement reqs/y.md: missing on origin/test-meta"
+sg_meta "$SGR/y-status.md"; sg_fx4
+check "SR4 a status-only rewrite on the metadata branch (## Status: + its PR line) is not drift ⇒ clear" "$(sgc "$S")" "clear"
+sg_meta "$SGR/y-closeout.md"; sg_fx4
+check "SR4b a close-out-only stamp on the metadata branch is not drift ⇒ clear" "$(sgc "$S")" "clear"
+sg_meta "$SGR/y-fenced.md"; sg_fx4
+check "SR4c a sentinel and a ## Status: line inside a code fence are content ⇒ drift" "$(sgc "$S")" \
+  "drift — reqs/y.md changed since the brief was saved ($SGV_y..$SGV_yf)"
+sg_meta -; SG_REQV=none sg_fx4
+check "SR5 a brief saved with no recorded version ⇒ drift (unrecorded..<v>), never a match" "$(sgc "$S")" \
+  "drift — reqs/y.md changed since the brief was saved (unrecorded..$SGV_y)"
+sg_meta "$SGR/y2.md"; sg_fx1
+check "SR6 a drift beside a file overlap ⇒ both lines" "$(sgc "$S")" "$(printf '%s\n%s' "$SG_OV_WANT" "$SR_DRIFT")"
+
+# SRD — lane-scope-decide on a drifted lane
+sg_meta "$SGR/y2.md"; sg_fx4; sr_before="$(sr_sums)"
+out="$(sgd "$S" continue --owner-command x)"; rc=$?
+check "SRD1 continue on a drift without --gate AUT-DRIFT ⇒ refused exit 1, nothing written (lane and parent)" "$rc|$(sr_sums)" "1|$sr_before"
+has "SRD1b … naming the AUT-DRIFT answer it needs" "$out" "continue needs the owner's AUT-DRIFT answer (--gate AUT-DRIFT)"
+out="$(sgd "$S" continue --gate AUT-OVERLAP --owner-command x)"; rc=$?
+check "SRD1c another question's gate (AUT-OVERLAP) does not answer it ⇒ refused, nothing written" "$rc|$(sr_sums)" "1|$sr_before"
+: > "$SGR/launch.log"; out="$(sgd "$S" continue --gate AUT-DRIFT --owner-command x)"; rc=$?
+if [ "$rc" = 0 ] && grep -qx -- '- pause_reason: null' "$sr_rf" \
+   && [ "$(grep -c " scope re-gate released (continue — superseded requirement $SGV_y..$SGV_y2)$" "$sr_rf")" = 1 ] \
+   && [ "$(grep -c " scope re-gate: L2 continue on a superseded requirement reqs/y.md ($SGV_y..$SGV_y2); file set: clear$" "$SGRF")" = 1 ] \
+   && grep -qF "LAUNCH $SGL/L2 --continue" "$SGR/launch.log"; then
+  ok "SRD2 continue --gate AUT-DRIFT ⇒ released, ONE lane line (superseded requirement <old>..<new>) and ONE parent line, relaunched"
+else bad "SRD2 Continue anyway" "rc=$rc out=[$out] $(tail -n 2 "$sr_rf" | tr '\n' '|') $(tail -n 1 "$SGRF")"; fi
+check "SRD2b … the reader then reads that exact pair as accepted (not asked again)" "$(bash "$S" lane-req-drift "$SGL/L2" 2>&1)" "accepted $SGV_y..$SGV_y2"
+sg_meta "$SGR/y3.md"
+check "SRD2c a further change (a new <new>) is new drift" "$(bash "$S" lane-req-drift "$SGL/L2" 2>&1)" "drift $SGV_y..$SGV_y3"
+sg_fx4; sr_before="$(sr_sums)"
+out="$(STUB_MODE_LINE='on no-such-meta' sgd "$S" continue --gate AUT-DRIFT --gate AUT-OVERLAP --owner-command x)"; rc=$?
+check "SRD3 continue --gate AUT-DRIFT on an unreadable requirement ⇒ refused exit 1, nothing written" "$rc|$(sr_sums)" "1|$sr_before"
+has "SRD3b … the lane stays held until a re-check reads, or Defer" "$out" "continue is refused on an unreadable requirement"
+sg_meta "$SGR/y2.md"; sg_fx1; sr_before="$(sr_sums)"
+out="$(sgd "$S" continue --gate AUT-DRIFT --owner-command x)"; rc=$?
+check "SRD4 drift beside an overlap: --gate AUT-DRIFT alone ⇒ refused, it needs AUT-OVERLAP too" "$rc|$(sr_sums)" "1|$sr_before"
+out="$(sgd "$S" continue --gate AUT-DRIFT --gate AUT-OVERLAP --owner-command x)"; rc=$?
+check "SRD4b both gates (repeatable --gate) ⇒ released" "$rc|$(sed -n 's/^- pause_reason: //p' "$sr_rf")" "0|null"
+has "SRD4c … the parent line names the drift and the shared file" "$(cat "$SGRF")" "scope re-gate: L2 continue on a superseded requirement reqs/y.md ($SGV_y..$SGV_y2); file set: continue in parallel — shares src/shared.ts with L1"
+sg_fx4; : > "$META_LOG"; out="$(sgd "$S" revise --gate AUT-DRIFT --owner-command x)"; rc=$?
+if [ "$rc" = 0 ] && grep -qxF "meta-sync pull --branch test-meta --root $SGL/L2" "$META_LOG" && grep -q ' scope re-gate released (revise)$' "$sr_rf" \
+   && grep -q 'scope re-gate: L2 revise — re-runs its Launch Pad phase (AUT-DRIFT) on the current requirement, reqs/y.md from origin/test-meta$' "$SGRF"; then
+  ok "SRD5 revise --gate AUT-DRIFT ⇒ the lane's copy refreshed first (meta-sync pull --branch test-meta --root <lane>), then released"
+else bad "SRD5 revise refresh" "rc=$rc out=[$out] meta=[$(cat "$META_LOG")]"; fi
+sg_fx4; sr_before="$(sr_sums)"; out="$(STUB_META_FAIL=1 sgd "$S" revise --gate AUT-DRIFT --owner-command x)"; rc=$?
+check "SRD5b a failed refresh releases nothing (exit 1, lane and parent unchanged)" "$rc|$(sr_sums)" "1|$sr_before"
+mkdir -p "$SGP/reqs"; cp "$SGR/y2.md" "$SGP/reqs/y.md"; sg_fx4
+check "SRD5c branch mode off: the reference copy is the primary's file ⇒ drift" "$(STUB_MODE_LINE=off sgc "$S")" "$SR_DRIFT"
+out="$(STUB_MODE_LINE=off sgd "$S" revise --gate AUT-DRIFT --owner-command x)"; rc=$?
+check "SRD5d … and revise copies the primary's file into the lane before the release" "$rc|$(cmp -s "$SGP/reqs/y.md" "$SGL/L2/reqs/y.md" && echo same)|$(grep -c ' scope re-gate released (revise)$' "$sr_rf")" "0|same|1"
+rm -rf "$SGP/reqs"
+out="$(sgd "$S" continue --gate AUT-NOPE --owner-command x)"; rc=$?
+check "SRD6 an unknown --gate value ⇒ exit 1" "$rc" "1"
+
+# SRI — the driver's drift park read by --inbox and the Stop guard: from the hold line's TEXT, never a fetch
+sr_hold() { printf -- '- 2026-11-04T10:07:00Z scope_hold — requirement %s; held before the Supervisor phase for the coordinator'"'"'s drift question (lane-scope-check)\n' "$1" >> "$sr_rf"; }
+sg_meta -; sg_fx4; sr_hold "drift $SGV_y..$SGV_y2 (reqs/y.md)"
+sr_inbox() { LOOMWRIGHT_LANES_HELPERS="$SGH" bash "$1" lane-status "$SGRF" --inbox 2>&1; }
+sg_inbox="$(sr_inbox "$S")"
+has "SRI1 a drift hold is the AUT-DRIFT row on --inbox" "$sg_inbox" "L2 scope_hold AUT-DRIFT — L2 is held before its Supervisor phase: its requirement changed since the brief was saved"
+has "SRI1b … with the catalog's AUT-DRIFT labels" "$sg_inbox" "options: Revise | Continue anyway | Defer"
+mkdir -p "$SGP/.supervisor/run.lock"; printf 'pid\t1\nowner\tautomate-lanes:%s\nsession_id\tcoord-s\n' "$SGPAR" > "$SGP/.supervisor/run.lock/meta"
+sr_g="$(sg_guard "$HERE/guard-lane-wait-armed.sh")"
+has "SRI2 the Stop guard blocks the coordinator's turn end on the drift hold" "$sr_g" '"decision":"block","reason":"A --parallel lane is held before its Supervisor phase (scope_hold) with no scope re-gate decision: L2.'
+has "SRI2b … its reason names AUT-DRIFT and the drift-held lane" "$sr_g" "Held on requirement drift (AUT-DRIFT): L2."
+check "SRI3 --inbox and the guard fetch nothing (no req-drift ref in the lane)" "$(git -C "$SGL/L2" for-each-ref refs/loomwright | wc -l | tr -d ' ')" "0"
+sg_fx4; sr_hold "unreadable — requirement reqs/y.md: origin/test-meta cannot be fetched"
+has "SRI4 an unreadable-requirement hold is the AUT-DRIFT row too, continue refused until it reads" "$(sr_inbox "$S")" "L2 scope_hold AUT-DRIFT — L2 is held before its Supervisor phase: its requirement could not be read"
+sg_fx4
+has "SRI5 a plain save-time hold stays the AUT-OVERLAP row" "$(sr_inbox "$S")" "L2 scope_hold AUT-OVERLAP — L2 is held before its Supervisor phase (scope_hold)"
+check "SRI5b … and its guard reason names no drift-held lane" "$(sg_guard "$HERE/guard-lane-wait-armed.sh" | grep -c 'Held on requirement drift')" "0"
+rm -rf "$SGP/.supervisor/run.lock"
+
+# SRM — the brief's Pin mutations for this part (built from $SB with sg_mut, gated: anchor once, differs, bash -n)
+sr_red() { # <leg> <mutant> <want: the real script's value> <the mutant's value>
+  [ -n "$2" ] || { bad "$1 mutant not built (anchor not once, empty, no difference, or bash -n failed)"; return; }
+  if [ "$4" != "$3" ]; then ok "$1 (mutant: $(printf '%s' "$4" | tr '\n' ' ' | cut -c1-100))"; else bad "$1 — the mutant still passes: the pin is vacuous"; fi
+}
+sg_meta "$SGR/y2.md"
+m="$(sg_mut sr-noline 'drift) SG_REQ_LINE="drift — $RD_ITEM changed since the brief was saved ($RD_OLD..$RD_NEW)" ;;' '')"
+sg_fx4; sr_red "SRM1 the drift — line deleted turns SR1 red" "$m" "$SR_DRIFT" "$([ -n "$m" ] && sgc "$m")"
+sg_meta -
+m="$(sg_mut sr-same 'if [ "$RD_OLD" = "$RD_NEW" ]; then RD_KIND=same;' 'if false; then RD_KIND=same;')"
+sg_fx4; sr_red "SRM2 the reader printing drift when old = new turns SR2 red" "$m" "clear" "$([ -n "$m" ] && sgc "$m")"
+m="$(sg_mut sr-fetch 'RD_WHY="requirement $RD_ITEM: origin/$mb cannot be fetched"; return 1' 'RD_NEW="$(_lanes_rd_version "$LN_DIR/$RD_ITEM")"; return 0')"
+sg_fx4; sr_red "SRM3 a failed fetch mapped to same turns SR3 red" "$m" "unreadable — requirement reqs/y.md: origin/no-such-meta cannot be fetched" \
+  "$([ -n "$m" ] && STUB_MODE_LINE='on no-such-meta' sgc "$m")"
+sg_meta "$SGR/y-status.md"
+m="$(sg_mut sr-status 'if (L[i] ~ /^## Status:/) { st = 1; continue }' '')"
+sg_fx4; sr_red "SRM4 the ## Status: normalization dropped turns SR4 red" "$m" "clear" "$([ -n "$m" ] && sgc "$m")"
+sg_meta "$SGR/y-closeout.md"
+m="$(sg_mut sr-closeout 'if (t == s) break' '')"
+sg_fx4; sr_red "SRM4b the close-out normalization dropped turns SR4b red" "$m" "clear" "$([ -n "$m" ] && sgc "$m")"
+m="$(sg_mut sr-unread 'if [ "$SG_REQ" = unreadable ]; then' 'if false; then')"
+sg_fx4; [ -z "$m" ] || STUB_MODE_LINE='on no-such-meta' sgd "$m" continue --gate AUT-DRIFT --owner-command x >/dev/null
+sr_red "SRM5 the unreadable refusal deleted turns SRD3 red" "$m" "scope_hold" "$(sed -n 's/^- pause_reason: //p' "$sr_rf")"
+sg_meta -
+m="$(sg_mut sr-unrec 'old = (v == "" ? "unrecorded" : v)' 'old = (v == "" ? nw : v)')"
+SG_REQV=none sg_fx4; sr_red "SRM6 no recorded version read as same turns SR5 red" "$m" "drift — reqs/y.md changed since the brief was saved (unrecorded..$SGV_y)" "$([ -n "$m" ] && sgc "$m")"
+sg_meta "$SGR/y2.md"
+m="$(sg_mut sr-nodrift 'if [ "$SG_REQ" = drift ] && ! _sg_gate AUT-DRIFT; then' 'if false; then')"
+sg_fx4; [ -z "$m" ] || sgd "$m" continue --owner-command x >/dev/null
+sr_red "SRM7 the AUT-DRIFT refusal deleted turns SRD1 red" "$m" "scope_hold" "$(sed -n 's/^- pause_reason: //p' "$sr_rf")"
+m="$(sg_mut sr-tail 'tail="(continue — superseded requirement $RD_OLD..$RD_NEW)"' 'tail="(continue)"')"
+sg_fx4; [ -z "$m" ] || sgd "$m" continue --gate AUT-DRIFT --owner-command x >/dev/null
+sr_red "SRM8 the superseded requirement tail dropped turns SRD2 red" "$m" "1" "$(grep -c "scope re-gate released (continue — superseded requirement $SGV_y..$SGV_y2)" "$sr_rf")"
+m="$(sg_mut sr-pull 'bash "$META_SYNC" pull --branch "$mb" --root "$LN_DIR"' 'true')"
+sg_fx4; : > "$META_LOG"; [ -z "$m" ] || sgd "$m" revise --gate AUT-DRIFT --owner-command x >/dev/null
+sr_red "SRM9 the revise refresh (meta-sync pull) deleted turns SRD5 red" "$m" "1" "$(grep -cxF "meta-sync pull --branch test-meta --root $SGL/L2" "$META_LOG")"
+sg_meta -
+m="$(sg_mut sr-header '{header: "AUT-DRIFT",' '{header: "AUT-OVERLAP",')"
+sg_fx4; sr_hold "drift $SGV_y..$SGV_y2 (reqs/y.md)"
+sr_red "SRM10 the drift inbox row flipped to AUT-OVERLAP turns SRI1 red" "$m" "1" "$([ -n "$m" ] && sr_inbox "$m" | grep -c 'L2 scope_hold AUT-DRIFT')"
