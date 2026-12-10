@@ -34,14 +34,14 @@
 #                  implicit in the prior pseudocode (see §"Termination-only
 #                  severity floor"'s `headRefOid` guard) and is now explicit
 #                  and load-bearing for BOTH call-site shapes (§U2.5's scoped
-#                  wait and the confirming required-check pass).
+#                  wait and the confirming pass).
 #   --bound <s>    hard wall-clock ceiling on the wait, in seconds.
 #   --interval <s> poll interval, in seconds (default 15, matching
 #                  review-heal/SKILL.md's documented poll_interval).
 #   --required-only
-#                  scope = required checks ONLY (used by the confirming
-#                  required-check pass — it never waits on review-producing
-#                  checks, per §"Termination-only severity floor").
+#                  scope = required checks ONLY — it never waits on review-producing
+#                  checks (the confirming pass uses --all-checks instead,
+#                  per §"Termination-only severity floor").
 #   --review-check-pattern <glob>[,<glob>...]
 #                  scope = required checks (always) UNION checks whose name
 #                  matches any of these comma-separated globs (used by
