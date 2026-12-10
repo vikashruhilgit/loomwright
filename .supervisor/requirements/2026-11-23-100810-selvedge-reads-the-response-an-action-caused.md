@@ -1,6 +1,7 @@
 # Selvedge reads the HTTP response an action caused
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1135
 
 **As a** developer checking a pull request with Selvedge,
 **I want** a plan to check the HTTP response that a click or form submit caused (its status, one field of its JSON body, or whether a cookie was set),
@@ -84,3 +85,9 @@ selvedge/eval/results.json
 selvedge/CHANGELOG.md
 selvedge/.claude-plugin/plugin.json
 .claude-plugin/marketplace.json
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-10T12:44:17Z
+- **Brief:** .supervisor/jobs/done/2026-12-09-selvedge-action-caused-response-read.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1135
