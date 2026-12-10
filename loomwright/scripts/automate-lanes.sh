@@ -133,8 +133,8 @@
 #        when none was recorded) | `unreadable — <why>` (exit 0); exit 1 on usage / not a lane (drift.sh header)
 #   lane-req-version <lane_dir>                          the version of the lane's own requirement copy (12 hex), exit 0;
 #        exit 1 when it cannot be read (drift.sh header)
-#   lane-req-carry <lane_dir>                            READ-ONLY: the `requirement version <v12> planned from <item>` line a
-#        re-pick that resumes a checkpointed run writes again (with its accepted pairs), or nothing (exit 0); exit 1 on
+#   lane-req-carry <lane_dir>                            READ-ONLY: the `requirement version <v12|unrecorded> planned from <item>` line
+#        a re-pick that resumes a checkpointed run writes again (with its accepted pairs), or nothing (exit 0); exit 1 on
 #        usage / not a lane / no item (drift.sh header)
 #
 # Files (all paths derived; nothing hard-coded):

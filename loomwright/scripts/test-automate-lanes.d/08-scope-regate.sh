@@ -568,7 +568,7 @@ np_red "NF-M3 reading any pending instruction as stopped turns NF12b red" "$nf_m
 # Groups: SR1 drift line, never clear · SR2 unchanged ⇒ today's output · SR3 unreadable (no branch, path missing) ·
 # SR4 a status / close-out change is not drift; a fenced sentinel or `## Status:` line is · SR5 unrecorded · SR6 drift
 # beside an overlap · SRD lane-scope-decide (continue refusals, Continue anyway, accepted / new drift, unreadable,
-# revise's refresh, --gate) · SRI the --inbox AUT-DRIFT row and the Stop guard (both network-free) · SRM the brief's
+# revise's refresh, --gate) · SRC a checkpoint re-pick's drift park (resumed brief, unrecorded carry, unreadable) · SRI the --inbox AUT-DRIFT row and the Stop guard (both network-free) · SRM the brief's
 # Pin mutations for this part.
 sg_meta() { # <file holding reqs/y.md's new text | rm | -> — test-meta rewritten (rm: the file removed; -: reset to main)
   local w="$SGR/metaw"
@@ -586,6 +586,8 @@ SGV_y2="$(sr_v "$SGR/y2.md")"; SGV_y3="$(sr_v "$SGR/y3.md")"; SGV_yf="$(sr_v "$S
 SR_DRIFT="drift — reqs/y.md changed since the brief was saved ($SGV_y..$SGV_y2)"
 sr_rf="$SGL/L2/.supervisor/automate/$SGPAR-L2.md"
 sr_sums() { printf '%s|%s' "$(cksum < "$sr_rf")" "$(cksum < "$SGRF")"; }
+# sr_hold <reading> — the driver's RUN drift park line (ns_req_hold's shape) appended to L2's run file
+sr_hold() { printf -- '- 2026-11-04T10:07:00Z scope_hold — requirement %s; held before the Supervisor phase for the coordinator'"'"'s drift question (lane-scope-check)\n' "$1" >> "$sr_rf"; }
 
 sg_meta "$SGR/y2.md"; sg_fx4
 check "SR1 a held lane whose requirement changed on origin/<meta> ⇒ the drift line, no clear" "$(sgc "$S")" "$SR_DRIFT"
@@ -652,8 +654,43 @@ rm -rf "$SGP/reqs"
 out="$(sgd "$S" continue --gate AUT-NOPE --owner-command x)"; rc=$?
 check "SRD6 an unknown --gate value ⇒ exit 1" "$rc" "1"
 
+# SRC — a checkpoint re-pick's drift park: the save was in an EARLIER segment (its brief now in jobs/in-progress/), the
+# re-pick's segment holds only the carried version line (or none: a save that recorded no version) and the driver's
+# RUN hold line. The re-gate reads that resumed brief and the requirement, so Continue anyway takes effect; the
+# accepted `unrecorded..<new>` pair is then carried by the next re-pick
+sr_cp() { # <carried version line text | -> <hold reading> — L2 rebuilt as a checkpoint re-pick parked on drift
+  sg_fx4
+  mkdir -p "$SGL/L2/.supervisor/jobs/in-progress"; mv "$SGL/L2/.supervisor/jobs/pending/L2.md" "$SGL/L2/.supervisor/jobs/in-progress/L2.md"
+  awk '!/ scope_hold — /' "$sr_rf" > "$sr_rf.t" && mv "$sr_rf.t" "$sr_rf"
+  { printf -- '- 2026-11-04T10:06:00Z ran /autonomous — no PR: checkpoint (Supervisor checkpointed at Phase 3 EXECUTE; resume with /supervisor --continue task: L2)\n'
+    printf -- '- 2026-11-04T10:07:00Z picked reqs/y.md\n'
+    [ "$1" = - ] || printf -- '- 2026-11-04T10:07:00Z %s\n' "$1"; } >> "$sr_rf"
+  sr_hold "$2"
+}
+sg_meta "$SGR/y2.md"; sr_cp "requirement version $SGV_y planned from reqs/y.md" "drift $SGV_y..$SGV_y2 (reqs/y.md)"
+check "SRC1 a checkpoint re-pick's drift park ⇒ the drift line, the resumed brief's file set read (no unreadable)" "$(sgc "$S")" "$SR_DRIFT"
+: > "$SGR/launch.log"; out="$(sgd "$S" continue --gate AUT-DRIFT --owner-command x)"; rc=$?
+check "SRC1b … continue --gate AUT-DRIFT ⇒ released with the superseded pair, relaunched" \
+  "$rc|$(sed -n 's/^- pause_reason: //p' "$sr_rf")|$(grep -c " scope re-gate released (continue — superseded requirement $SGV_y..$SGV_y2)$" "$sr_rf")|$(grep -c "LAUNCH $SGL/L2 --continue" "$SGR/launch.log")" "0|null|1|1"
+check "SRC1c … and the reader then reads that pair as accepted (the RUN check runs)" "$(bash "$S" lane-req-drift "$SGL/L2" 2>&1)" "accepted $SGV_y..$SGV_y2"
+SG_REQV=none sr_cp - "drift unrecorded..$SGV_y2 (reqs/y.md)"   # the save recorded no version: nothing carried
+check "SRC2 a re-pick with no carried version ⇒ the drift line unrecorded..<new>" "$(sgc "$S")" \
+  "drift — reqs/y.md changed since the brief was saved (unrecorded..$SGV_y2)"
+out="$(sgd "$S" continue --gate AUT-DRIFT --owner-command x)"; rc=$?
+check "SRC2b … continue --gate AUT-DRIFT ⇒ released with the unrecorded pair" "$rc|$(grep -c " scope re-gate released (continue — superseded requirement unrecorded..$SGV_y2)$" "$sr_rf")" "0|1"
+printf -- '- 2026-11-04T10:09:00Z ran /autonomous — no PR: checkpoint (Supervisor checkpointed at Phase 3 EXECUTE; resume with /supervisor --continue task: L2)\n' >> "$sr_rf"
+sr_carry="$(bash "$S" lane-req-carry "$SGL/L2" 2>&1)"
+check "SRC2c … a second checkpoint's re-pick carries the accepted unrecorded pair" "$sr_carry" \
+  "requirement version unrecorded planned from reqs/y.md — carried Continue anyway: unrecorded..$SGV_y2"
+printf -- '- 2026-11-04T10:10:00Z picked reqs/y.md\n- 2026-11-04T10:10:00Z %s\n' "$sr_carry" >> "$sr_rf"
+check "SRC2d … so the RUN check after that re-pick reads it accepted (never asked again)" "$(bash "$S" lane-req-drift "$SGL/L2" 2>&1)" "accepted unrecorded..$SGV_y2"
+sr_cp "requirement version $SGV_y planned from reqs/y.md" "unreadable — requirement reqs/y.md: origin/no-such-meta cannot be fetched"; sr_before="$(sr_sums)"
+check "SRC3 a checkpoint re-pick held on an unreadable requirement ⇒ the unreadable line, never clear" "$(STUB_MODE_LINE='on no-such-meta' sgc "$S")" \
+  "unreadable — requirement reqs/y.md: origin/no-such-meta cannot be fetched"
+out="$(STUB_MODE_LINE='on no-such-meta' sgd "$S" continue --gate AUT-DRIFT --gate AUT-OVERLAP --owner-command x)"; rc=$?
+check "SRC3b … continue refused whatever the gates, the lane stays held, nothing written" "$rc|$(sr_sums)|$(sed -n 's/^- pause_reason: //p' "$sr_rf")" "1|$sr_before|scope_hold"
+
 # SRI — the driver's drift park read by --inbox and the Stop guard: from the hold line's TEXT, never a fetch
-sr_hold() { printf -- '- 2026-11-04T10:07:00Z scope_hold — requirement %s; held before the Supervisor phase for the coordinator'"'"'s drift question (lane-scope-check)\n' "$1" >> "$sr_rf"; }
 sg_meta -; sg_fx4; sr_hold "drift $SGV_y..$SGV_y2 (reqs/y.md)"
 sr_inbox() { LOOMWRIGHT_LANES_HELPERS="$SGH" bash "$1" lane-status "$SGRF" --inbox 2>&1; }
 sg_inbox="$(sr_inbox "$S")"
@@ -711,3 +748,13 @@ sg_meta -
 m="$(sg_mut sr-header '{header: "AUT-DRIFT",' '{header: "AUT-OVERLAP",')"
 sg_fx4; sr_hold "drift $SGV_y..$SGV_y2 (reqs/y.md)"
 sr_red "SRM10 the drift inbox row flipped to AUT-OVERLAP turns SRI1 red" "$m" "1" "$([ -n "$m" ] && sr_inbox "$m" | grep -c 'L2 scope_hold AUT-DRIFT')"
+sg_meta "$SGR/y2.md"
+m="$(sg_mut sr-resumed '[ -n "$SG_BRIEF" ] || SG_BRIEF="$(_lanes_sg_brief "$LN_DIR" "$rf" resumed)"' ':')"
+sr_cp "requirement version $SGV_y planned from reqs/y.md" "drift $SGV_y..$SGV_y2 (reqs/y.md)"
+sr_red "SRM11 the resumed-brief read dropped turns SRC1 red" "$m" "$SR_DRIFT" "$([ -n "$m" ] && sgc "$m")"
+m="$(sg_mut sr-carry-unrec 'pv = (rv == "" ? "unrecorded" : rv)' 'if (rv == "") exit; pv = rv')"
+SG_REQV=none sr_cp - "drift unrecorded..$SGV_y2 (reqs/y.md)"
+printf -- '- 2026-11-04T10:08:00Z scope re-gate released (continue — superseded requirement unrecorded..%s)\n- 2026-11-04T10:09:00Z ran /autonomous — no PR: checkpoint (x)\n' "$SGV_y2" >> "$sr_rf"
+sr_red "SRM12 the unrecorded carry dropped turns SRC2c red" "$m" "requirement version unrecorded planned from reqs/y.md — carried Continue anyway: unrecorded..$SGV_y2" \
+  "$([ -n "$m" ] && bash "$m" lane-req-carry "$SGL/L2" 2>&1)"
+sg_meta -

@@ -34,8 +34,11 @@
 # segments; a `launch-pad saved` or `scope re-gate released (revise` line starts a new plan and clears it — one after
 # that `ran` line leaves nothing to carry, as it leaves no checkpoint to resume), plus the
 # accepted pairs for that version (in force then, or recorded after it with no new plan since). lane-req-carry prints
-# that ONE line — `requirement version <v12> planned from <item>`, with the carried-pairs suffix when there are any —
-# or nothing when no version was recorded (a brief saved before versions were recorded): RUN then reads `unrecorded`.
+# that ONE line — `requirement version <v12> planned from <item>`, with the carried-pairs suffix when there are any.
+# When no version was recorded (a brief saved before versions were recorded, or a copy unreadable at the save) it
+# prints `requirement version unrecorded planned from <item>` with the accepted `unrecorded..<new>` pairs as that
+# suffix, or nothing when there are none: RUN then reads `unrecorded`. The recorded-version read takes that
+# `unrecorded` line as no version plus its carried pairs, so an accepted pair is never asked again.
 # THE ITEM. The lane's lane-table row (column 3, as lane-scope-check reads it), else the one `- [ ] <item>` line
 # lane-create writes to <lane>/.supervisor/lane-backlog.md; it must be a repo-relative path without a `..` part.
 #
@@ -139,8 +142,8 @@ _lanes_rd_recorded() {
       if (index(x, "picked ") == 1 || index(x, "scope re-gate released (revise") == 1) { v = ""; A = "" }
       else if (index(x, "requirement version ") == 1) {
         k = split(x, w, " ")
-        if (k >= 5 && w[4] == "planned" && w[5] == "from" && w[3] ~ /^[0-9a-f]+$/ && length(w[3]) == 12) {
-          v = w[3]; i = index(x, rc)
+        if (k >= 5 && w[4] == "planned" && w[5] == "from" && ((w[3] ~ /^[0-9a-f]+$/ && length(w[3]) == 12) || w[3] == "unrecorded")) {
+          v = (w[3] == "unrecorded" ? "" : w[3]); i = index(x, rc)
           if (i > 0) { n = split(substr(x, i + length(rc)), q, " "); for (j = 1; j <= n; j++) A = A "\n" q[j] "\n" }
         }
       }
@@ -156,23 +159,26 @@ _lanes_rd_carry() {
     sec == "## Progress" && /^- / { x = substr($0, 3); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
       if (index(x, "picked ") == 1) { p = substr(x, 8); sub(/[ ;,].*/, "", p); sub(/^\.\//, "", p); cur = (p == it); next }
       if (!cur) next
-      if (index(x, "launch-pad saved ") == 1 || index(x, "scope re-gate released (revise") == 1) { v = ""; A = ""; rv = "" }
+      if (index(x, "launch-pad saved ") == 1 || index(x, "scope re-gate released (revise") == 1) { v = ""; A = ""; rv = ""; ran = 0 }
       else if (index(x, "requirement version ") == 1) {
         k = split(x, w, " ")
-        if (k >= 5 && w[4] == "planned" && w[5] == "from" && w[3] ~ /^[0-9a-f]+$/ && length(w[3]) == 12) {
-          if (w[3] != v) A = ""
-          v = w[3]; i = index(x, rc)
+        if (k >= 5 && w[4] == "planned" && w[5] == "from" && ((w[3] ~ /^[0-9a-f]+$/ && length(w[3]) == 12) || w[3] == "unrecorded")) {
+          u = (w[3] == "unrecorded" ? "" : w[3])
+          if (u != v) A = ""
+          v = u; i = index(x, rc)
           if (i > 0) { n = split(substr(x, i + length(rc)), q, " "); for (j = 1; j <= n; j++) A = A "\n" q[j] "\n" }
         }
       }
       else if (index(x, acc) == 1) { p = substr(x, length(acc) + 1); sub(/\).*$/, "", p); A = A "\n" p "\n" }
-      else if (index(x, "ran /autonomous") == 1) { rv = v; rA = A } }
+      else if (index(x, "ran /autonomous") == 1) { rv = v; rA = A; ran = 1 } }
     END {
-      if (rv == "") exit
+      if (!ran) exit
+      pv = (rv == "" ? "unrecorded" : rv)
       n = split(v == rv ? A : rA, q, "\n"); o = ""
       for (j = 1; j <= n; j++)
-        if (index(q[j], rv "..") == 1 && length(q[j]) == 26 && q[j] ~ /^[0-9a-f]+\.\.[0-9a-f]+$/ && !(q[j] in D)) { D[q[j]] = 1; o = o " " q[j] }
-      printf "requirement version %s planned from %s%s\n", rv, it, (o == "" ? "" : rc substr(o, 2)) }' "$1" 2>/dev/null
+        if (index(q[j], pv "..") == 1 && length(q[j]) == length(pv) + 14 && q[j] ~ /^([0-9a-f]+|unrecorded)\.\.[0-9a-f]+$/ && !(q[j] in D)) { D[q[j]] = 1; o = o " " q[j] }
+      if (rv == "" && o == "") exit
+      printf "requirement version %s planned from %s%s\n", pv, it, (o == "" ? "" : rc substr(o, 2)) }' "$1" 2>/dev/null
 }
 
 # _lanes_rd_check — after _lane_ctx: the ONE drift read. Sets RD_KIND (same | accepted | drift | unreadable),

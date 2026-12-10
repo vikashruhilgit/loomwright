@@ -78,8 +78,10 @@ lanes_scope_outside() {
 #                                          `plan-waves --touches` failed, no lane-table row) — fail CLOSED: never clear
 #   overlap — <file> shared with <L> (saved brief|reserved Touches)[, …]   one per shared file, sorted
 #   drift — <item> changed since the brief was saved (<old>..<new>)   the requirement read (drift.sh's ONE reader,
-#                                          lane-req-drift; only when the lane saved a brief this pass) differs from
-#                                          the version the save recorded (<old> `unrecorded` when none was)
+#                                          lane-req-drift; when the lane saved a brief this pass, or the driver's RUN
+#                                          check parked it on drift — a checkpoint re-pick, whose set is then read
+#                                          from the brief it resumes) differs from the version the segment recorded
+#                                          (<old> `unrecorded` when none was)
 #   unreadable — requirement <item>: …     that read failed (fetch, missing path, unknown mode) — fail CLOSED
 #   clear                                  only when no line above was printed (an `accepted` pair — the owner's
 #                                          recorded Continue anyway for this exact drift — prints nothing)
@@ -140,16 +142,22 @@ lanes_scope_outside() {
 # The coordinator's writes into a held lane: its run file (the release / serialize lines), its brief's widening line,
 # revise's requirement refresh, serialize's fetch of the other lane's head and its removal (defer).
 
-# _lanes_sg_brief <lane_dir> <runfile> — the brief the lane's current pass saved, as an absolute path: the last
-# `launch-pad saved <brief>` line after the last `picked` line (a `scope re-gate released (revise` line starts the
-# plan over — the driver's ns_segment_brief rule); empty when there is none. Supervisor moves a brief out of
-# jobs/pending/ when it starts, so a recorded path that is gone is looked for by name under the other job folders;
-# found nowhere, the recorded path is returned and reads unreadable (fail CLOSED).
+# _lanes_sg_brief <lane_dir> <runfile> [resumed] — the brief the lane's current pass saved, as an absolute path: the
+# last `launch-pad saved <brief>` line after the last `picked` line (a `scope re-gate released (revise` line starts the
+# plan over — the driver's ns_segment_brief rule); empty when there is none. With `resumed`: the brief a checkpoint
+# re-pick resumes — the last save in ANY earlier segment (a revise release still starts over) — printed only when the
+# current segment holds the driver's RUN drift park (a `scope_hold — requirement ` line), the one park a segment with
+# no save of its own reaches. Supervisor moves a brief out of jobs/pending/ when it starts, so a recorded path that is
+# gone is looked for by name under the other job folders; found nowhere, the recorded path is returned and reads
+# unreadable (fail CLOSED).
 _lanes_sg_brief() {
   local b
-  b="$(awk '/^## / { sec = $0; next } sec == "## Progress" && /^- / { x = substr($0, 3); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
-      if (index(x, "picked ") == 1 || index(x, "scope re-gate released (revise") == 1) b = ""
-      else if (index(x, "launch-pad saved ") == 1) b = substr(x, 18) } END { if (b != "") print b }' "$2" 2>/dev/null)"
+  b="$(awk -v r="${3:-}" '/^## / { sec = $0; next } sec == "## Progress" && /^- / { x = substr($0, 3); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
+      if (index(x, "picked ") == 1) { if (r == "") b = ""; h = 0 }
+      else if (index(x, "scope re-gate released (revise") == 1) { b = ""; h = 0 }
+      else if (index(x, "launch-pad saved ") == 1) b = substr(x, 18)
+      else if (index(x, "scope_hold — requirement ") == 1) h = 1 }
+    END { if (b != "" && (r == "" || h)) print b }' "$2" 2>/dev/null)"
   [ -n "$b" ] || return 0
   case "$b" in /*) ;; *) b="$1/${b#./}" ;; esac
   if [ ! -f "$b" ]; then
@@ -189,17 +197,26 @@ _lanes_sg_wave_rows() {
     END { for (i = 1; i <= k; i++) { split(R[O[i]], c, "\t")
             if (c[8] != "removed" && c[8] != "abandoned" && (n == 0 || (c[3] in W))) print c[1] "\t" c[2] "\t" c[3] "\t" c[4] } }' "$LN_TABLE" 2>/dev/null
 }
+# _lanes_sg_req_held <runfile> — 0 when the current segment (after the last `picked` / revise release) holds the
+# driver's RUN drift park line, `scope_hold — requirement drift …` or `… unreadable …`
+_lanes_sg_req_held() {
+  awk '/^## / { sec = $0; next } sec == "## Progress" && /^- / { x = substr($0, 3); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
+      if (index(x, "picked ") == 1 || index(x, "scope re-gate released (revise") == 1) h = 0
+      else if (index(x, "scope_hold — requirement ") == 1) h = 1 } END { exit !h }' "$1" 2>/dev/null
+}
 # _lanes_sg_check — after _lane_ctx: the comparison lane-scope-check prints. Sets SG_KIND (clear | overlap |
 # unreadable), SG_OUT (the printed lines), SG_FILES / SG_LANES (the shared files / the other lanes, comma-joined),
-# SG_UNREAD (the unreadable parts, `; `-joined), SG_WIDEN (the pending widening, comma-joined), SG_BRIEF, and the
-# requirement read kept apart from the file-set kind: SG_REQ (same | accepted | drift | unreadable, empty with no saved
-# brief) with its printed SG_REQ_LINE (drift / unreadable only) — drift.sh's RD_* hold the pair and the item.
+# SG_UNREAD (the unreadable parts, `; `-joined), SG_WIDEN (the pending widening, comma-joined), SG_BRIEF (this pass's
+# save, else — on a checkpoint re-pick's RUN drift park — the resumed brief), and the requirement read kept apart from
+# the file-set kind: SG_REQ (same | accepted | drift | unreadable, empty with no brief and no RUN drift park) with its
+# printed SG_REQ_LINE (drift / unreadable only) — drift.sh's RD_* hold the pair and the item.
 _lanes_sg_check() {
-  local tmp tab item sl sp si sr sb src f un="" ov rows
+  local tmp tab item sl sp si sr sb src f un="" ov rows rf="$LN_DIR/.supervisor/automate/$LN_RUN.md"
   tab="$(printf '\t')"; SG_KIND=""; SG_OUT=""; SG_FILES=""; SG_LANES=""; SG_UNREAD=""; SG_WIDEN=""; SG_REQ=""; SG_REQ_LINE=""
   tmp="$(mktemp -d 2>/dev/null)" || { SG_KIND=unreadable; SG_UNREAD="no temp dir"; SG_OUT="unreadable — no temp dir"; return 0; }
   item="$(_lt_get "$LN_TABLE" "$LN_LANE" 3 2>/dev/null)"
-  SG_BRIEF="$(_lanes_sg_brief "$LN_DIR" "$LN_DIR/.supervisor/automate/$LN_RUN.md")"
+  SG_BRIEF="$(_lanes_sg_brief "$LN_DIR" "$rf")"
+  [ -n "$SG_BRIEF" ] || SG_BRIEF="$(_lanes_sg_brief "$LN_DIR" "$rf" resumed)"
   if [ -z "$item" ] || [ "$item" = - ]; then un="$LN_LANE has no lane-table row in $LN_PARENT.lanes"
   elif [ -z "$SG_BRIEF" ]; then un="$LN_LANE has no saved brief this pass (no launch-pad saved line in its run file)"
   elif [ ! -f "$SG_BRIEF" ] || [ ! -r "$SG_BRIEF" ]; then un="$LN_LANE brief ${SG_BRIEF#"$LN_DIR"/}"
@@ -233,8 +250,9 @@ _lanes_sg_check() {
   if [ -s "$tmp/un" ]; then SG_KIND=unreadable; SG_UNREAD="$(paste -sd ';' "$tmp/un" | sed 's/;/; /g')"
   elif [ -n "$ov" ]; then SG_KIND=overlap
   else SG_KIND=clear; fi
-  # the requirement read (drift.sh): only for a lane that saved a brief this pass — with none the set reads unreadable
-  if [ -n "$SG_BRIEF" ]; then
+  # the requirement read (drift.sh): for a lane building on a brief (this pass's save, or the one a checkpoint re-pick
+  # resumes) and for any lane the driver's RUN check parked on drift — with neither the set reads unreadable
+  if [ -n "$SG_BRIEF" ] || _lanes_sg_req_held "$rf"; then
     _lanes_rd_check; SG_REQ="$RD_KIND"
     case "$RD_KIND" in
       drift) SG_REQ_LINE="drift — $RD_ITEM changed since the brief was saved ($RD_OLD..$RD_NEW)" ;;

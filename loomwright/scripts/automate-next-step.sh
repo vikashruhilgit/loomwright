@@ -279,7 +279,7 @@
 #                                                   always runs the real script (a scratch root without a
 #                                                   lock reads run_lock_clear; legs that need a held lock
 #                                                   take a real one)
-#   NEXT_STEP_LANES_CMD   lane-req-version|lane-req-drift <root>
+#   NEXT_STEP_LANES_CMD   lane-req-version|lane-req-drift|lane-req-carry <root>
 #                                                   default: bash automate-lanes.sh — the requirement-drift
 #                                                   reader (automate-lanes.d/drift.sh; lane-req-drift
 #                                                   fetches the metadata branch). Called only inside a lane
@@ -772,7 +772,7 @@ ns_scope_hold_due() {
   [ "$n" -gt 1 ]
 }
 # REQUIREMENT DRIFT (held-lane requirement drift): the ONE reader is automate-lanes.sh's lane-req-version /
-# lane-req-drift (automate-lanes.d/drift.sh); the driver never normalizes or hashes a requirement itself, and a
+# lane-req-drift / lane-req-carry (automate-lanes.d/drift.sh); the driver never normalizes or hashes a requirement itself, and a
 # non-lane run never calls it. ns_lanes <subcommand> — that reader on this checkout (NEXT_STEP_LANES_CMD: the seam)
 ns_lanes() {
   if [ -n "${NEXT_STEP_LANES_CMD:-}" ]; then
@@ -2857,16 +2857,17 @@ ns_picked() {
 }
 # ns_req_version_carry — at a re-pick that resumes a checkpointed (or died) pass: the save's record that pass built on,
 # written again in this segment (the drift reader reads the current segment only) — the ONE line automate-lanes.sh
-# lane-req-carry prints (drift.sh CARRY: the version and the owner's accepted Continue anyway pairs for it), never
-# parsed here. None (a brief saved before versions were recorded) ⇒ nothing written: RUN then reads `unrecorded` and
-# asks. A failed or malformed read writes nothing either (reported): RUN then asks, fail CLOSED
+# lane-req-carry prints (drift.sh CARRY: the version and the owner's accepted Continue anyway pairs for it — the
+# version `unrecorded` when the save recorded none and the owner accepted an `unrecorded..<new>` pair), never parsed
+# here. None (no version recorded, no accepted pair) ⇒ nothing written: RUN then reads `unrecorded` and asks. A failed
+# or malformed read writes nothing either (reported): RUN then asks, fail CLOSED
 ns_req_version_carry() {
   local l rc
   l="$(ns_lanes lane-req-carry 2>/dev/null)"; rc=$?
   [ "$rc" = 0 ] || { ns_err "requirement version not carried — automate-lanes.sh lane-req-carry exited $rc; RUN holds the lane for the drift question"; return 0; }
   [ -n "$l" ] || return 0
   case "$l" in *$'\n'*) l="" ;; esac
-  [[ "$l" =~ ^requirement\ version\ [0-9a-f]{12}\ planned\ from\ [^[:space:]] ]] \
+  [[ "$l" =~ ^requirement\ version\ ([0-9a-f]{12}|unrecorded)\ planned\ from\ [^[:space:]] ]] \
     || { ns_err "requirement version not carried — automate-lanes.sh lane-req-carry printed no single version line; RUN holds the lane for the drift question"; return 0; }
   ns_progress "$(ns_ts) $l"
 }
