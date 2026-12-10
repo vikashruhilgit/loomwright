@@ -1196,6 +1196,7 @@ seen="$(lc_seen ci-local-mutant.sh)"
 if ! cmp -s "$R/scripts/ci-local.sh" "$R/scripts/ci-local-mutant.sh" && [ "$seen" = "gate unset,test unset," ]; then
   ok "(LOC) MUTATION CONTROL: without the pin neither sees LC_ALL"
 else no "(LOC) mutation control: seen=[$seen] out=$(cat "$tmp/lc.out")"; fi
+rm -f "$R/scripts/ci-local-mutant.sh"
 unset FIXTURE_LC
 
 # (A)
