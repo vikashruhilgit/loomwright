@@ -120,7 +120,9 @@
 #        line (exit 0); exit 1 on usage / an unreadable brief (scope.sh header: the whole contract)
 #   lane-scope-check <lane_dir|L<n>>                    READ-ONLY scope re-gate of a lane held `scope_hold` (an N > 1
 #        lane parks it after its Launch Pad save): its declared set vs every other live lane of the wave — `unreadable
-#        — …` / `overlap — <file> shared with <lane> (…)` lines, else `clear`; then `widening — <path>` lines (exit 0)
+#        — …` / `overlap — <file> shared with <lane> (…)` lines and its requirement read (`drift — <item> changed since
+#        the brief was saved (<old>..<new>)` / `unreadable — requirement …`), else `clear`; then `widening — <path>`
+#        lines (exit 0)
 #   lane-scope-decide <lane_dir|L<n>> <continue|serialize|defer|drop|revise> [--after L<m>]
 #        [--gate AUT-OVERLAP|LP-SCOPE|AUT-DRIFT]... [--owner-command '<cmd>']   the owner's re-gate answer: release +
 #        `lane-launch --continue`, serialize after L<m> (fetches its exact PR head and prints the merge; refuses a wait
