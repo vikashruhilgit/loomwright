@@ -61,6 +61,8 @@
 #                      LANG=C.UTF-8, which failed self-tests that pass under C. A test that needs
 #                      another locale sets it itself. Honest limit: this covers ci-local only; a
 #                      self-test run directly still gets the caller's locale.
+#                      GitHub CI does not pin it, so a locale-dependent check can differ there:
+#                      `${#var}` counts bytes here and characters under a UTF-8 locale.
 #   TREE MOVED         the key is recomputed after the run; if the tree changed mid-run (a
 #                      concurrent writer on this checkout), the verdict is reported but NOT cached.
 #   RUN LOGS           every run that starts the pool (plain, --force, --affected) keeps its whole
