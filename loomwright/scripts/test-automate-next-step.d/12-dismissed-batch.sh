@@ -29,6 +29,8 @@ fi
 #         undecided, the named outcome kept, no fix-now recorded or spawned; below-MEDIUM still followed up `auto`
 #   LOCK  a refused post-park run lock ⇒ nothing written, the drafts undecided (never a guessed decision)
 #   GATE  a post-park `refuse — …` gate line ⇒ nothing asked, nothing written (park-ask-gate's contract)
+#   PFIXED PICK (resume): a `undecided (fix-now unconfirmed)` draft ## Current's ready_sha already fixes ⇒ dropped
+#         with its evidence before the automatic follow-up, never asked under AUT-PENDING; one it does not fix is asked
 #   TWO legs (the pending-decisions brief; db_two builds the two-item run: item 1's ## Current with
 #         `- pending_decisions: 0 | fix_now_reentered: true` + its Progress lines, then the PICK write of item 2 and
 #         item 2's own picked / park lines — the parked case is item 2):
@@ -439,7 +441,42 @@ EOF
   return 0
 }
 
-for db_leg in "FIXED:db_fixed:an already-addressed draft whose cited line the PR's own commit wrote at the drained head ⇒ dropped with its evidence, no question; a pre-PR line or another reason ⇒ still asked" \
+# PFIXED — run automate-2026-12-09-005520 L3, 16:37Z (18.11.11): after the fix-now re-drain pushed the fix (dd64067f),
+# dismissed-drafts --after-fix-now re-wrote the three drafts `undecided (fix-now unconfirmed)`; the next resume's PICK
+# `pending` step refused their automatic follow-up (the ledger already decided them) and asked AUT-PENDING about all
+# three, although the drained head held every fix. The head re-check runs at PICK too, before the automatic follow-up:
+# a draft fixed at ## Current's ready_sha is dropped with its evidence; one the head does not fix is still asked.
+db_pfixed() {
+  local drv="$1" head c7 d f x n fixed=""
+  new_scratch "$FIX/$DB_PICK" || { LEG_MSG="scratch"; return 1; }
+  printf 'NEXT_STEP_FROM=pending\nNEXT_STEP_UNTIL=pending\n' > "$CASE_DIR/seams.p"; DB_ASKS="$CASE_DIR/asks"; : > "$DB_ASKS"
+  head="$(db_fixed_repo)"; [ -n "$head" ] || { LEG_MSG="git fixture not built"; return 1; }
+  c7="${head:0:7}"
+  printf '{"base_branch":"main"}\n' > "$CASE_ROOT/.supervisor/config.json"
+  awk -v h="$head" '{ print } index($0, "- pending_decisions:") == 1 { print "- ready_sha: " h " | ready_at: 2026-12-09T16:16:08Z | termination_reason: converged" }' \
+    "$CASE_RF" > "$CASE_RF.t" && mv "$CASE_RF.t" "$CASE_RF"
+  d="$(db_findings | head -n 1)"; [ -n "$d" ] || { LEG_MSG="no per-finding draft in the fixture"; return 1; }
+  f="${d%-*}-0badc0de.md"; cp "$d" "$f"
+  # d: fixed at the head (its cited line is the PR's own); f: cites a line older than the PR — still asked
+  for x in "$d:src/guard.js:3 — the refusal check throws at once (fixed in $c7)" "$f:src/old.js:2 — already bounded"; do
+    awk -v ev="${x#*:}" '/^- \*\*Reason dismissed:\*\* / { print "- **Reason dismissed:** already-addressed"; print "- **Evidence:** " ev; next }
+      /^- \*\*Decision:\*\* / { print "- **Decision:** undecided (fix-now unconfirmed)"; next } { print }' "${x%%:*}" > "${x%%:*}.t" && mv "${x%%:*}.t" "${x%%:*}"
+    n="${x%%:*}"; n="${n##*/}"
+    printf '%s\tfix-now\t2026-12-09T13:17:54Z\n%s\tfix-now-unconfirmed\t2026-12-09T16:17:30Z\n' "$n" "$n" >> "$(db_led)"
+  done
+  db_call "$drv" "$CASE_DIR/seams.p" --session-id auto-2026-10-15-040641
+  [ "$DB_RC" = 0 ] && [ "$(db_jq -r .gate)" = AUT-PENDING ] || { db_fail "want AUT-PENDING for the draft the head does not fix"; return 1; }
+  [ "$(db_jq '.questions | length')" = 1 ] && db_jq -e --arg p "$f" '.questions[0].draft == $p' >/dev/null \
+    || { LEG_MSG="asked about $(db_jq -c '[.questions[].draft | split("/") | last]') (want only ${f##*/}; ${d##*/} is fixed at $c7)"; return 1; }
+  fixed="$(awk -F'\t' '$2 == "drop" && $4 == "fixed" { print $1 }' "$(db_led)" 2>/dev/null)"
+  [ "$fixed" = "${d##*/}" ] && [ ! -e "$d" ] || { LEG_MSG="ledger fixed-drop rows: '$fixed' (want ${d##*/}, its draft deleted)"; return 1; }
+  grep -qE -- "^- [0-9T:Z-]+ dismissed: drop ${fixed} — already fixed at ${c7} \(no question\): src/guard\.js:3 written by ${c7} in this PR" "$CASE_RF" \
+    || { LEG_MSG="no Progress line naming the fixed-at-head drop with its evidence: $(grep 'dismissed: drop' "$CASE_RF" | head -n 2)"; return 1; }
+  return 0
+}
+
+for db_leg in "PFIXED:db_pfixed:PICK pending (resume): a fix-now-unconfirmed draft the head already fixes ⇒ dropped with its evidence, not asked under AUT-PENDING; one the head does not fix ⇒ still asked" \
+  "FIXED:db_fixed:an already-addressed draft whose cited line the PR's own commit wrote at the drained head ⇒ dropped with its evidence, no question; a pre-PR line or another reason ⇒ still asked" \
   "AC1:db_ac1:only LOW / INFO per-finding drafts ⇒ no question, each follow-up with the auto ledger column, all listed in the park's auto_followed_up + its message names the count and the hand-drop command" \
   "AC2:db_ac2:two MEDIUM + one LOW, fix-now available ⇒ ONE AUT-DISMISS question listing only the two MEDIUM (numbered, three labels); Fix selected (note 2) ⇒ that draft's fix-now spawn, the other MEDIUM and the LOW follow-up auto; post-park the D3 hand-off" \
   "AC3:db_ac3:PICK ⇒ no AUT-PENDING, the per-finding draft follow-up auto (interactive and --non-interactive); a refused --auto ⇒ AUT-PENDING is the fallback ask" \
@@ -473,6 +510,7 @@ if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
     'every severity classed MEDIUM+'
   db_pin AC2 db_ac2 'if [ "$kind" = finding ] && { [ "$(st fixnow_offer)" != true ] || ns_below_medium "$path"; }; then continue; fi' 'if false; then continue; fi' \
     'the ask built from every undecided per-finding draft'
+  db_pin PFIXED db_pfixed '  ns_decide_fixed pre || return 1' '  true' 'the PICK head re-check skipped'
   db_pin AC3 db_ac3 '    [ -n "$apath" ] || continue' '    [ "$akind" = summary ] && [ -n "$apath" ] || continue' \
     'the PICK auto-follow-up restricted to summary drafts'
   db_pin AC10 db_ac10 '      st_del queue; st_del batch; st_del answers' \

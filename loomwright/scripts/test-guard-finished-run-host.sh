@@ -41,6 +41,10 @@ ok() { echo "  ok: $1"; pass=$((pass+1)); }
 no() { echo "  FAIL: $1"; fail=$((fail+1)); }
 for c in jq git; do command -v "$c" >/dev/null 2>&1 || { echo "FATAL $c required" >&2; exit 1; }; done
 
+# The fixture logs carry fixed 2026-12-09 timestamps, and build-state.sh's staleness backstop turns a run whose
+# newest owner line is LOOMWRIGHT_STALE_RUN_SECONDS (default 86400) old into `failed`. Without this pin every leg
+# that needs a LIVE run (L1) went red the day after the fixture was written. No leg here is about staleness.
+export LOOMWRIGHT_STALE_RUN_SECONDS=3153600000
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/guard-finished-run.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 TMP="$(cd "$TMP" && pwd -P)"

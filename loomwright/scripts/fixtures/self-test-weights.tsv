@@ -8,6 +8,8 @@
 # Pool-group split (2026-11-02): test-automate-trail.sh's 235 s and test-automate-next-step.sh's estimated ~253 s (its local
 # time scaled by trail's CI/local ratio; it had no row and took the default) are divided over their three group entries
 # by each group's measured local share; test-part-groups-lib.sh carries local seconds. Re-measure from CI PASS lines.
+# Lanes pool split (2026-12-10): test-automate-lanes.sh's 52 divided over its two group entries by local share (group 2 =
+# 08-scope-regate + 13-owner-note, 295 s of ~1030 s run concurrently).
 1	loomwright/scripts/adapters/providers/test-lens-compare.sh
 24	loomwright/scripts/adapters/providers/test-lens-run.sh
 37	loomwright/scripts/test-add-orientation.sh
@@ -18,7 +20,8 @@
 15	loomwright/scripts/test-automate-dismissed.sh
 9	loomwright/scripts/test-automate-helpers-dispatch.sh
 86	loomwright/scripts/test-automate-helpers.sh
-52	loomwright/scripts/test-automate-lanes.sh
+32	loomwright/scripts/test-automate-lanes.sh
+20	loomwright/scripts/test-automate-lanes.2.sh
 89	loomwright/scripts/test-automate-next-step.2.sh
 87	loomwright/scripts/test-automate-next-step.3.sh
 146	loomwright/scripts/test-automate-next-step.4.sh
@@ -137,6 +140,7 @@
 16	loomwright/scripts/test-token-ledger.sh
 3	loomwright/scripts/test-twin-graph.sh
 6	loomwright/scripts/test-validate-code-review-result.sh
+4	loomwright/scripts/test-validate-fix-worker-stop.sh
 78	loomwright/scripts/test-validate-entry.sh
 1	loomwright/scripts/test-verify-provides.sh
 8	loomwright/scripts/test-wait-for-checks.sh
