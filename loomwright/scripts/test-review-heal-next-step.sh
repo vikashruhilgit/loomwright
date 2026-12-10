@@ -1368,7 +1368,7 @@ leg_c() { # <driver> — 0 when the fix worker and fallback spawns carry model s
   setup_case "$FIX/converged-ready"; drv "$d" --start drain; drv "$d" --result "$GOOD"; plain="$OUT"
   setup_case "$FIX/converged-ready"; drv "$d" --start drain --cheap; drv "$d" --result "$GOOD"; cheap="$OUT"
   if [ "$(printf '%s' "$cheap" | jq -r '.what' 2>/dev/null)" = "fix worker" ] && [ "$(printf '%s' "$cheap" | jq -r '.model // empty')" = sonnet ] \
-     && [ "$(printf '%s' "$plain" | jq -r 'has("model")')" = false ] && [ "$(printf '%s' "$cheap" | jq -c 'del(.model)')" = "$plain" ]; then
+     && [ "$(printf '%s' "$plain" | jq -r 'has("model")')" = false ] && [ "$(printf '%s' "$cheap" | jq -c 'del(.model, .marker)')" = "$(printf '%s' "$plain" | jq -c 'del(.marker)')" ]; then
     ok "C: --cheap ⇒ the fix worker spawn (printed by a no-flag --result call) carries model sonnet, nothing else differs"
   else no "C: --cheap fix worker ⇒ $(printf '%s' "$cheap" | jq -c '{what, model}' 2>/dev/null) vs plain $(printf '%s' "$plain" | jq -c '{what, model}' 2>/dev/null)"; r=1; fi
   side="$(cat "$C_ROOT"/.supervisor/review-heal/*.next-step.json 2>/dev/null | jq -r '.flag_cheap // empty' 2>/dev/null)"
@@ -1527,6 +1527,81 @@ for kp in "push_failed|finalize_publish_guard: denied — children_unsettled" "o
     ok "PF: push_failed '${kp#*|}' ⇒ ESCALATED, escalation_cause ${kp%%|*}"
   else no "PF: push_failed '${kp#*|}' ⇒ $(grep -E '^  (decision|escalation_cause):' <<<"$(k_block)" | tr '\n' ' ') (want ${kp%%|*})"; fi
 done
+# F — a fix worker that STOPPED without pushing (run automate-2026-12-09-005520 L1, PR #1130: the worker left
+# its edit uncommitted and stopped; the lead then waited for its push with no bound). The report
+# `{"pushed": false, "worker_stopped": …}` with the PR head unmoved is a failed fix: the driver re-prints the
+# same fix-worker spawn ONCE (attempt 2), and a second stop ends the drain ESCALATED fix_worker_no_push
+# (cause other, the worker's last line in the comment). A failure the worker REPORTED is never retried.
+FW_STOP='{"pushed": false, "worker_stopped": "Three tests are still running, and the background wait will report when they finish."}'
+setup_case "$FIX/converged-ready"
+drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
+fw_first="$OUT"
+if [ "$(k_field what)" = "fix worker" ] && jq -e '.marker | startswith("loomwright-fix-worker: ")' <<<"$OUT" >/dev/null 2>&1 \
+   && grep -q 'worker_stopped' < <(jq -r .then <<<"$OUT") && grep -qi 'foreground' < <(jq -r .then <<<"$OUT"); then
+  ok "F: the fix-worker spawn carries the hook's marker line and its then: names the foreground run and the worker_stopped report"
+else no "F: fix spawn marker / then ⇒ $(jq -c '{what, marker, then}' <<<"$OUT" 2>/dev/null)"; fi
+drv "$DRIVER" --result "$(jq -c '. + {attempt: 1}' <<<"$FW_STOP")"
+if [ "$RCV" = 0 ] && [ "$(k_field what)" = "fix worker" ] && [ "$(k_field attempt)" = 2 ] \
+   && [ "$(jq -c 'del(.attempt, .then)' <<<"$OUT")" = "$(jq -c 'del(.attempt, .then)' <<<"$fw_first")" ]; then
+  ok "F: a first worker_stopped with the head unmoved ⇒ the SAME fix-worker spawn again, attempt 2"
+else no "F: first worker_stopped ⇒ rc $RCV $(jq -c '{do, what, attempt}' <<<"$OUT" 2>/dev/null) $ERR"; fi
+drv "$DRIVER" --result "$(jq -c '. + {attempt: 1, worker_stopped: "a different last line"}' <<<"$FW_STOP")"
+[ "$RCV" = 2 ] && [ -z "$OUT" ] && grep -q 'attempt' <<<"$ERR" && ok "F: a report for attempt 1 while attempt 2 is pending is refused (exit 2, nothing written)" \
+  || no "F: stale-attempt report ⇒ rc $RCV $ERR"
+drv "$DRIVER" --result "$(jq -c '. + {attempt: 2}' <<<"$FW_STOP")"
+if [ "$(k_field do)" = done ] && [ "$(k_field decision)" = ESCALATED ] && [ "$(k_field message)" = fix_worker_no_push ] \
+   && grep -qx '  escalation_cause: other' <<<"$(k_block)" && grep -q 'fix_worker_no_push' "$C/comments.log" \
+   && grep -q 'background wait will report' "$C/comments.log"; then
+  ok "F: a second stop without a push ⇒ ESCALATED fix_worker_no_push, cause other, the worker's last line in the comment — no third spawn"
+else no "F: second worker_stopped ⇒ $(jq -c '{do, decision, message}' <<<"$OUT" 2>/dev/null) cause '$(grep '^  escalation_cause:' <<<"$(k_block)")'"; fi
+# the retry is per spawn: a stop, a retry that pushes, then the next round's fix worker stops — it gets its own
+# one retry (attempt 2 again), never an ESCALATED carried over from the earlier spawn
+setup_case "$FIX/converged-ready"
+drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
+drv "$DRIVER" --result "$FW_STOP"
+drv "$DRIVER" --result '{"pushed": true, "pushed_sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", "self_review": "self_review: ordering — clean"}'
+fw_r2="$(k_field what)/$(k_field round)"
+[ "$(k_field what)" = "validate findings" ] && drv "$DRIVER" --result "${GOOD//r1-1/r2-1}"
+if [ "$fw_r2" = "validate findings/2" ] && [ "$(k_field what)" = "fix worker" ] && [ -z "$(k_field attempt)" ]; then
+  drv "$DRIVER" --result "$FW_STOP"
+  [ "$(k_field what)" = "fix worker" ] && [ "$(k_field attempt)" = 2 ] \
+    && ok "F: a retried worker that pushes resets the count — the next round's stopped worker gets its own retry" \
+    || no "F: next-round stop ⇒ $(jq -c '{do, what, attempt, message}' <<<"$OUT" 2>/dev/null) $ERR"
+else no "F: pushed retry ⇒ round-2 '$fw_r2' then $(jq -c '{do, what, attempt}' <<<"$OUT" 2>/dev/null) $ERR"; fi
+# the head MOVED although the worker reports it stopped without pushing: never guessed — ESCALATED at once
+setup_case "$FIX/converged-ready"
+drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
+printf '0\t*\tpr view * --json headRefOid\t@../_common/head-b.json\n' | cat - "$C/gh.table" > "$C/gh.table.new" && mv "$C/gh.table.new" "$C/gh.table"
+drv "$DRIVER" --result "$FW_STOP"
+[ "$(k_field decision)" = ESCALATED ] && [ "$(k_field message)" = fix_worker_unreported_push ] \
+  && ok "F: worker_stopped but the PR head moved ⇒ ESCALATED fix_worker_unreported_push, no retry" \
+  || no "F: moved head ⇒ $(jq -c '{do, what, decision, message}' <<<"$OUT" 2>/dev/null) $ERR"
+# the PR head UNREADABLE while a worker_stopped report is taken: fail CLOSED, ESCALATED pr_unreadable (the read is
+# retried first, as every PR read is), never a retry spawn
+setup_case "$FIX/converged-ready"
+drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
+printf '1\t*\tpr view * --json headRefOid\t\n' | cat - "$C/gh.table" > "$C/gh.table.new" && mv "$C/gh.table.new" "$C/gh.table"
+drv "$DRIVER" --result "$FW_STOP"
+[ "$(k_field decision)" = ESCALATED ] && [ "$(k_field message)" = pr_unreadable ] \
+  && grep -q 'stopped without a push report and gh pr view could not read the PR head' "$C/comments.log" \
+  && ok "F: worker_stopped with the PR head unreadable ⇒ ESCALATED pr_unreadable, no retry spawn" \
+  || no "F: unreadable head ⇒ $(jq -c '{do, what, decision, message}' <<<"$OUT" 2>/dev/null) $ERR"
+# a REPORTED failure is terminal: push_failed ⇒ ESCALATED with no second fix spawn, and re-sending it changes nothing
+setup_case "$FIX/converged-ready"
+drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
+drv "$DRIVER" --result '{"pushed": false, "push_failed": "remote rejected"}'
+fw_n="$(grep -c '"what":"fix worker"' "$C/last.out")"
+drv "$DRIVER" --result '{"pushed": false, "push_failed": "remote rejected"}'
+if grep -qx '  decision: ESCALATED' <<<"$(k_block)" && [ "$fw_n" = 0 ] && ! grep -q '"what":"fix worker"' "$C/last.out"; then
+  ok "F: a worker that REPORTS failure (push_failed) is not retried — ESCALATED, no further fix spawn"
+else no "F: push_failed ⇒ block '$(grep '^  decision:' <<<"$(k_block)")' later spawn: $(cat "$C/last.out")"; fi
+# report validation: worker_stopped must be one non-empty line
+setup_case "$FIX/converged-ready"
+drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
+s1="$(snapshot)"
+drv "$DRIVER" --result '{"pushed": false, "worker_stopped": ""}'
+[ "$RCV" = 2 ] && [ -z "$OUT" ] && [ "$(snapshot)" = "$s1" ] && ok "F: an empty worker_stopped is refused, nothing written" \
+  || no "F: empty worker_stopped ⇒ rc $RCV $ERR"
 # renew answering expired (11): retaken ⇒ the spawn prints; retake refused ⇒ claim_lost before the spawn
 setup_case "$FIX/converged-ready"; printf 'renew\t11\texpired holder=loomwright@test/golden\n' > "$C/claim.tsv"
 drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
@@ -2194,7 +2269,7 @@ if [ "${RH_SKIP_MUTANTS:-0}" != 1 ] && [ -z "${RH_CASES:-}" ]; then
       || no "ME: removing the evidence check still refused the report"
   else no "ME: mutant not built"; fi
   # MK1 / MK2 / MK3 — the --cheap model key: dropped from each spawn, and the flag dropped from the sidecar
-  for mk in "1|agent: \"general-purpose\"} + \$m + {tools:|agent: \"general-purpose\"} + {tools:" \
+  for mk in "1|agent: \"general-purpose\"} + \$m + (if|agent: \"general-purpose\"} + (if" \
             "2|agent: \"loomwright:code-reviewer\"} + \$m + {prompt:|agent: \"loomwright:code-reviewer\"} + {prompt:" \
             "3|flag_cheap: \$ch, |"; do
     id="${mk%%|*}"; rest="${mk#*|}"; an="${rest%%|*}"; re="${rest#*|}"

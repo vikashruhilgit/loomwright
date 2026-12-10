@@ -745,6 +745,19 @@
       "blocking": false,
       "event": "SubagentStop",
       "host_mode": "unaffected",
+      "matcher": "general-purpose",
+      "script": "scripts/validate-fix-worker-stop.py",
+      "scripts": [
+        "scripts/validate-fix-worker-stop.py"
+      ],
+      "source": "hooks.SubagentStop[2].hooks[0]",
+      "type": "command",
+      "writes": []
+    },
+    {
+      "blocking": false,
+      "event": "SubagentStop",
+      "host_mode": "unaffected",
       "matcher": "loomwright:code-reviewer",
       "script": "scripts/validate-code-review-result.py",
       "scripts": [
@@ -784,7 +797,7 @@
       "scripts": [
         "scripts/emit-token-ledger.sh"
       ],
-      "source": "hooks.SubagentStop[7].hooks[0]",
+      "source": "hooks.SubagentStop[8].hooks[0]",
       "type": "command",
       "writes": [
         ".supervisor/logs/<session>.jsonl",
@@ -800,7 +813,7 @@
       "scripts": [
         "scripts/validate-execute-result.py"
       ],
-      "source": "hooks.SubagentStop[3].hooks[0]",
+      "source": "hooks.SubagentStop[4].hooks[0]",
       "type": "command",
       "writes": []
     },
@@ -813,7 +826,7 @@
       "scripts": [
         "scripts/emit-token-ledger.sh"
       ],
-      "source": "hooks.SubagentStop[3].hooks[1]",
+      "source": "hooks.SubagentStop[4].hooks[1]",
       "type": "command",
       "writes": [
         ".supervisor/logs/<session>.jsonl",
@@ -829,7 +842,7 @@
       "scripts": [
         "scripts/validate-launch-pad-result.py"
       ],
-      "source": "hooks.SubagentStop[6].hooks[0]",
+      "source": "hooks.SubagentStop[7].hooks[0]",
       "type": "command",
       "writes": []
     },
@@ -842,7 +855,7 @@
       "scripts": [
         "scripts/emit-token-ledger.sh"
       ],
-      "source": "hooks.SubagentStop[6].hooks[1]",
+      "source": "hooks.SubagentStop[7].hooks[1]",
       "type": "command",
       "writes": [
         ".supervisor/logs/<session>.jsonl",
@@ -858,7 +871,7 @@
       "scripts": [
         "scripts/emit-token-ledger.sh"
       ],
-      "source": "hooks.SubagentStop[8].hooks[0]",
+      "source": "hooks.SubagentStop[9].hooks[0]",
       "type": "command",
       "writes": [
         ".supervisor/logs/<session>.jsonl",
@@ -874,7 +887,7 @@
       "scripts": [
         "scripts/validate-plan-review-result.py"
       ],
-      "source": "hooks.SubagentStop[5].hooks[0]",
+      "source": "hooks.SubagentStop[6].hooks[0]",
       "type": "command",
       "writes": []
     },
@@ -887,7 +900,7 @@
       "scripts": [
         "scripts/emit-token-ledger.sh"
       ],
-      "source": "hooks.SubagentStop[5].hooks[1]",
+      "source": "hooks.SubagentStop[6].hooks[1]",
       "type": "command",
       "writes": [
         ".supervisor/logs/<session>.jsonl",
@@ -903,7 +916,7 @@
       "scripts": [
         "scripts/emit-token-ledger.sh"
       ],
-      "source": "hooks.SubagentStop[9].hooks[0]",
+      "source": "hooks.SubagentStop[10].hooks[0]",
       "type": "command",
       "writes": [
         ".supervisor/logs/<session>.jsonl",
@@ -919,7 +932,7 @@
       "scripts": [
         "scripts/emit-token-ledger.sh"
       ],
-      "source": "hooks.SubagentStop[10].hooks[0]",
+      "source": "hooks.SubagentStop[11].hooks[0]",
       "type": "command",
       "writes": [
         ".supervisor/logs/<session>.jsonl",
@@ -935,7 +948,7 @@
       "scripts": [
         "scripts/emit-token-ledger.sh"
       ],
-      "source": "hooks.SubagentStop[11].hooks[0]",
+      "source": "hooks.SubagentStop[12].hooks[0]",
       "type": "command",
       "writes": [
         ".supervisor/logs/<session>.jsonl",
@@ -951,7 +964,7 @@
       "scripts": [
         "scripts/emit-token-ledger.sh"
       ],
-      "source": "hooks.SubagentStop[12].hooks[0]",
+      "source": "hooks.SubagentStop[13].hooks[0]",
       "type": "command",
       "writes": [
         ".supervisor/logs/<session>.jsonl",
@@ -967,7 +980,7 @@
       "scripts": [
         "scripts/validate-supervisor-result.py"
       ],
-      "source": "hooks.SubagentStop[4].hooks[0]",
+      "source": "hooks.SubagentStop[5].hooks[0]",
       "type": "command",
       "writes": []
     },
@@ -982,7 +995,7 @@
         "scripts/emit-token-ledger.sh",
         "scripts/stamp-requirement-status.sh"
       ],
-      "source": "hooks.SubagentStop[4].hooks[1]",
+      "source": "hooks.SubagentStop[5].hooks[1]",
       "type": "command",
       "writes": [
         ".supervisor/logs/<session>.jsonl",
@@ -1003,7 +1016,7 @@
       "scripts": [
         "scripts/send-webhook.sh"
       ],
-      "source": "hooks.SubagentStop[4].hooks[2]",
+      "source": "hooks.SubagentStop[5].hooks[2]",
       "type": "command",
       "writes": []
     },
@@ -1016,7 +1029,7 @@
       "scripts": [
         "scripts/validate-worker-result.py"
       ],
-      "source": "hooks.SubagentStop[2].hooks[0]",
+      "source": "hooks.SubagentStop[3].hooks[0]",
       "type": "command",
       "writes": []
     },
@@ -1030,7 +1043,7 @@
         "scripts/emit-progress-event.sh",
         "scripts/emit-token-ledger.sh"
       ],
-      "source": "hooks.SubagentStop[2].hooks[1]",
+      "source": "hooks.SubagentStop[3].hooks[1]",
       "type": "command",
       "writes": [
         ".supervisor/logs/<session>.jsonl",
@@ -1056,7 +1069,7 @@
     "state_dir_env": "LOOMWRIGHT_HOST_STATE_DIR"
   },
   "plugin_name": "loomwright",
-  "plugin_version": "18.13.0",
+  "plugin_version": "18.12.1",
   "result_schemas": [
     {
       "name": "AUTOMATE_RUN",
