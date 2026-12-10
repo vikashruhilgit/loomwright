@@ -18,7 +18,7 @@
 # USAGE
 #   drain-subfloor-decision.sh eligible <round.json|->
 #   drain-subfloor-decision.sh decide   <round.json|-> --sha <pushed_sha> \
-#       --wait-line '<the ONE line wait-for-checks.sh --required-only printed>' \
+#       --wait-line '<the ONE line wait-for-checks.sh --all-checks printed>' \
 #       --rules <rules_after verdict> \
 #       [--rules-failed-seen <comma-ids>] [--checks-ever-fixed <comma-names>]
 #
@@ -45,6 +45,9 @@
 #   decide (round inputs must still be eligible, else ⇒ continue):
 #     wait line missing/garbage, ELAPSED, sha= ≠ --sha, no --sha, no jq
 #                                                         ⇒ ESCALATED repeat_check_failure=false
+#     (under --all-checks the line's required= is the WHOLE judged scope's verdict —
+#      every check at the sha bar ignore_checks — so a red non-required check
+#      reads required=red here and never confirms)
 #     SETTLED required=<anything but exactly green> (red, unknown, …)
 #                                                         ⇒ ESCALATED repeat_check_failure=<bool>
 #       (true iff required=red AND a red_names= name ∈ checks_ever_fixed — AC13)

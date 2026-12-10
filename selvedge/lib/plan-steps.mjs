@@ -11,7 +11,7 @@
 // Node >= 18, standard library only.
 import { EnvError, REASONS, isLocalOrigin, isOriginAllowed, parseOrigin } from './env-config.mjs';
 
-export const STEP_TYPES = Object.freeze(['goto', 'click', 'fill', 'select', 'check', 'press', 'wait_for', 'request', 'read', 'expect']);
+export const STEP_TYPES = Object.freeze(['goto', 'click', 'fill', 'select', 'check', 'press', 'wait_for', 'wait_response', 'request', 'read', 'expect']);
 
 // Per step type: the fields it must carry and the ones it may carry (besides `type`).
 export const STEP_FIELDS = Object.freeze({
@@ -22,6 +22,7 @@ export const STEP_FIELDS = Object.freeze({
   check: Object.freeze({ required: Object.freeze(['locator']), optional: Object.freeze(['checked']) }),
   press: Object.freeze({ required: Object.freeze(['key']), optional: Object.freeze(['locator']) }),
   wait_for: Object.freeze({ required: Object.freeze(['locator', 'state']), optional: Object.freeze([]) }),
+  wait_response: Object.freeze({ required: Object.freeze(['method', 'url']), optional: Object.freeze([]) }),
   request: Object.freeze({ required: Object.freeze(['method', 'url']), optional: Object.freeze(['json', 'body', 'headers']) }),
   read: Object.freeze({ required: Object.freeze(['property']), optional: Object.freeze(['locator', 'at_load']) }),
   expect: Object.freeze({ required: Object.freeze(['op', 'value']), optional: Object.freeze([]) }),
@@ -66,6 +67,15 @@ export function isForbiddenHeader(name) {
   return FORBIDDEN_REQUEST_HEADERS.includes(n) || FORBIDDEN_HEADER_PREFIXES.some((x) => n.startsWith(x));
 }
 
+// A `wait_response` step: it sends nothing. It catches the first response whose request the page
+// started after the criterion's last action before it began (runner/action-responses.mjs), and that
+// response becomes the criterion's last reply, read by the same response_* reads as a request's.
+// `method` is one of REQUEST_METHODS; `url` is an absolute URL whose path may hold `*` (any run of
+// characters within one path segment) and whose query is ignored. It must follow an action in the
+// same criterion (plan-validate.mjs response_without_action), its origin passes the goto origin
+// checks but may differ from the page's (a page may call another allowed origin), and it is never a
+// snapshot prefix step. It is not an action itself.
+
 // isActionStep(step) → true for a step that can change app state: ACTION_TYPES, or a `request`
 // whose method is not GET.
 export function isActionStep(step) {
@@ -94,13 +104,21 @@ export const READ_COOKIE_PATTERN = '^cookie:[A-Za-z0-9_.-]+$';
 export const READ_RESPONSE_JSON_EACH_PATTERN = '^response_json_each:(/([^~/|]|~[01])*)*\\|(/([^~/|]|~[01])*)*$';
 export const READ_RESPONSE_JSON_LENGTH_PATTERN = '^response_json_length:(/([^~/]|~[01])*)*$';
 // response_header:<name>: a header of the last reply (its value, or no value when it is absent;
-// Set-Cookie is never readable by page code: read cookie_attribute instead).
+// Set-Cookie is never readable by page code: read cookie_attribute instead, or, for a reply a
+// wait_response caught, response_set_cookie). A caught reply's headers never hold Set-Cookie, Cookie
+// or Authorization either, so it reads what an in-page fetch would.
 export const READ_RESPONSE_HEADER_PATTERN = '^response_header:[A-Za-z0-9][A-Za-z0-9-]*$';
+// response_set_cookie:<name>: whether the reply a wait_response caught set that cookie, as `set`
+// plus the HttpOnly, Secure and SameSite=<Strict|Lax|None> flags present (`set; HttpOnly;
+// SameSite=Lax`), or `not set`; never its value. No value for a request step's reply (page code
+// never sees its Set-Cookie).
+export const READ_RESPONSE_SET_COOKIE_PATTERN = '^response_set_cookie:[A-Za-z0-9_.-]+$';
 // cookie_attribute:<name>:<attribute>: one attribute of the context's cookie of that name (never
 // its value): http_only and secure (booleans), same_site (Strict, Lax or None), path, domain.
 export const COOKIE_ATTRIBUTES = Object.freeze(['http_only', 'secure', 'same_site', 'path', 'domain']);
 export const READ_COOKIE_ATTRIBUTE_PATTERN = `^cookie_attribute:[A-Za-z0-9_.-]+:(${COOKIE_ATTRIBUTES.join('|')})$`;
-// The reads about the last reply of a `request` step (response_without_request without one).
+// The reads about the last reply of a `request` or `wait_response` step (response_without_request
+// without one).
 export const RESPONSE_READ_PREFIX = 'response_';
 // The reads that take no locator.
 export function readTakesNoLocator(p) {
@@ -109,7 +127,7 @@ export function readTakesNoLocator(p) {
 export function isResponseRead(p) {
   return typeof p === 'string' && (p === 'response_status' || p === 'response_text' || new RegExp(READ_RESPONSE_JSON_PATTERN).test(p)
     || new RegExp(READ_RESPONSE_JSON_EACH_PATTERN).test(p) || new RegExp(READ_RESPONSE_JSON_LENGTH_PATTERN).test(p)
-    || new RegExp(READ_RESPONSE_HEADER_PATTERN).test(p));
+    || new RegExp(READ_RESPONSE_HEADER_PATTERN).test(p) || new RegExp(READ_RESPONSE_SET_COOKIE_PATTERN).test(p));
 }
 export function isCookieAttributeRead(p) {
   return typeof p === 'string' && new RegExp(READ_COOKIE_ATTRIBUTE_PATTERN).test(p);
@@ -121,11 +139,12 @@ export function isCookieRead(p) {
 // read is NOT_VERIFIABLE no_value_read, and a locator that matches nothing fails its step).
 export const EXPECT_OPS = Object.freeze(['equals', 'contains', 'absent', 'matches', 'gt', 'lt', 'changed_from']);
 
-// A snapshot prefix: the plan step types except read/expect, at most PREFIX_MAX_STEPS of them. A
+// A snapshot prefix: the plan step types except read/expect/wait_response, at most PREFIX_MAX_STEPS
+// of them (a prefix only sets the page up; a planner sees the replies in the snapshot output). A
 // `request` in a prefix that is not a GET goes only to a local origin (localhost, 127.0.0.1, [::1]):
 // a planner may try a POST against the app it runs, as it may click a form's submit button, and it
 // counts as a plan-time action; to a remote origin it is prefix_mutation_refused.
-export const PREFIX_STEP_TYPES = Object.freeze(STEP_TYPES.filter((t) => t !== 'read' && t !== 'expect'));
+export const PREFIX_STEP_TYPES = Object.freeze(STEP_TYPES.filter((t) => t !== 'read' && t !== 'expect' && t !== 'wait_response'));
 export const PREFIX_MAX_STEPS = 15;
 
 // `{{NAME}}` — an environment variable resolved at run time; allowed only in a fill/select value
@@ -275,6 +294,10 @@ function checkFieldValues(step, at, add) {
     case 'wait_for':
       if (!WAIT_STATES.includes(step.state)) add('plan_schema_violation', `${at}.state must be one of ${WAIT_STATES.join(', ')}`);
       break;
+    case 'wait_response':
+      if (!REQUEST_METHODS.includes(step.method)) add('plan_schema_violation', `${at}.method must be one of ${REQUEST_METHODS.join(', ')}`);
+      if (!nonEmptyString(step.url)) add('plan_schema_violation', `${at}.url must be a non-empty string`);
+      break;
     case 'request':
       if (!REQUEST_METHODS.includes(step.method)) add('plan_schema_violation', `${at}.method must be one of ${REQUEST_METHODS.join(', ')}`);
       if (!nonEmptyString(step.url)) add('plan_schema_violation', `${at}.url must be a non-empty string`);
@@ -309,7 +332,7 @@ function checkFieldValues(step, at, add) {
       break;
     case 'read':
       if (!isReadProperty(step.property)) {
-        add('plan_schema_violation', `${at}.property must be one of ${READ_PROPERTIES.join(', ')}, attribute:<name>, response_json:<JSON Pointer>, response_json_each:<array pointer>|<item pointer>, response_json_length:<pointer>, response_header:<name>, cookie:<name> or cookie_attribute:<name>:<${COOKIE_ATTRIBUTES.join('|')}>`);
+        add('plan_schema_violation', `${at}.property must be one of ${READ_PROPERTIES.join(', ')}, attribute:<name>, response_json:<JSON Pointer>, response_json_each:<array pointer>|<item pointer>, response_json_length:<pointer>, response_header:<name>, response_set_cookie:<name>, cookie:<name> or cookie_attribute:<name>:<${COOKIE_ATTRIBUTES.join('|')}>`);
       } else if (readTakesNoLocator(step.property) && 'locator' in step) {
         add('plan_schema_violation', `${at}: read ${step.property} takes no locator`);
       } else if (!readTakesNoLocator(step.property) && !('locator' in step)) {
@@ -344,15 +367,16 @@ function checkFieldValues(step, at, add) {
 }
 
 // validateSteps(steps, { config, origins, prefix }) → [{ index, code, detail }] (empty when valid).
-//  - config: a loaded selvedge.json (loadConfig().config); every goto origin must be allowed by it
-//    (isOriginAllowed). No config allows nothing: the check fails closed.
-//  - origins: when an array, every goto origin must also be one of these (the plan's `origins`).
+//  - config: a loaded selvedge.json (loadConfig().config); every goto, request and wait_response
+//    origin must be allowed by it (isOriginAllowed). No config allows nothing: the check fails closed.
+//  - origins: when an array, every such origin must also be one of these (the plan's `origins`).
 //  - prefix: a snapshot prefix — only PREFIX_STEP_TYPES, at most PREFIX_MAX_STEPS steps, and a
 //    request that is not a GET only to a local origin (prefix_mutation_refused).
 //  - pageOrigin: the origin of the page before the first step (a snapshot's <url>), or null.
 // A request's url must pass the same origin checks as a goto, and its origin must equal the origin
 // of the page at that point: the last goto before it (else pageOrigin). A cross-origin fetch would
-// depend on the app's CORS policy, not on Selvedge.
+// depend on the app's CORS policy, not on Selvedge. A wait_response's url passes the first two
+// checks only: it sends nothing, and a page action may call another allowed origin.
 // Codes are plan-lint problem codes (PLAN_PROBLEMS in plan-validate.mjs). `index` is 0-based, or
 // null for a problem with the whole list.
 export function validateSteps(steps, { config, origins, prefix = false, pageOrigin = null } = {}) {
@@ -399,7 +423,7 @@ export function validateSteps(steps, { config, origins, prefix = false, pageOrig
     if (t === 'request') {
       for (const k of [...keysOf(step.json), ...keysOf(step.headers)]) if (isCodeLike(k)) add('code_like_content', `${at} key ${JSON.stringify(k.slice(0, 60))} looks like code`);
     }
-    if ((t === 'goto' || t === 'request') && typeof step.url === 'string' && !isCodeLike(step.url)) {
+    if ((t === 'goto' || t === 'request' || t === 'wait_response') && typeof step.url === 'string' && !isCodeLike(step.url)) {
       const origin = urlOrigin(step.url);
       if (!origin || !isOriginAllowed(config, step.url)) {
         add('origin_not_allowed', `${at}.url ${JSON.stringify(step.url)}: origin ${origin || '(none)'} is not allowed by selvedge.json`);

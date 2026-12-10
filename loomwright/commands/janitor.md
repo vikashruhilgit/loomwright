@@ -1,5 +1,11 @@
 ---
 description: One read-only report of everything the plugin left running or lying around — processes, run locks, lanes, worktrees and branches, stale run state, plus report-only plugin-adjacent and not-the-plugin's rows — each with a suggested action; acts only on the rows the owner picks, each through its guarded helper after a re-check
+effect: local-write
+needs: [git, jq]
+exclusive: false
+subcommands: []
+flags: [--report, --json, --non-interactive]
+effect_by: {--report: read, --json: read, --non-interactive: read}
 ---
 
 > **Read-only, except the rows the owner picks.** `/janitor` prints the report and changes nothing. Only after the owner answers the `JAN-ACT` question does it run `act --confirm` on exactly the picked rows. Every action runs through its existing guarded helper after a fresh re-check. It never merges, never pushes, and never acts on a row it was not given.

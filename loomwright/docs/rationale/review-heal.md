@@ -174,7 +174,7 @@ These bullets left the prompt because the script that now runs the step enforces
 - **Reading only one channel (or only metadata).** See §"Why every channel is read" (row RH-269).
 - **Re-implementing the bot regexes.** `bot_author_re` / `review_marker_re` live only in `scripts/classify-bot-review.sh` (row RH-270).
 - **Reinstating a hard-coded BLOCKING/HIGH severity floor.** Validate-Then-Fix replaced it: at the default `FIX_FLOOR` (`MEDIUM`) a validated MEDIUM (like the PR #64 finding) must be fixed. The only fix-time severity gate is the configured `FIX_FLOOR`, read through `scripts/fix-floor.sh`; `--severity-floor` is a termination-time gate only, never a fix-time filter (row RH-271; the not-an-alias rule stays in the skill as row RH-035).
-- **Waiting on the whole rollup (or letting an optional check block/escalate).** The scoped wait observes only required + review-producing checks (row RH-273).
+- **Judging only the required checks (or letting a non-required check be red or running at READY).** The wait and the READY test cover every check at the head; the owner's only exception is `ignore_checks` (row RH-273).
 - **Letting the postmortem tail change the decision.** The decision is emitted before dispatch; the dispatcher always exits 0 and only appends to the trend file (row RH-276).
 - **Dispatching `/pr-postmortem` as a nested `Task`.** `dispatch-pr-postmortem.sh` launches a fresh detached process (row RH-277).
 

@@ -338,7 +338,7 @@ make_caps_fixture() {
   printf '# Index\n\n## FIX_RESULT\n\nSee [result-schemas/fix.md](result-schemas/fix.md).\n' > "$d/loomwright/docs/RESULT_SCHEMAS.md"
   printf '# FIX_RESULT\n\nschema_version: 1\n' > "$d/loomwright/docs/result-schemas/fix.md"
   printf -- '---\nname: loomwright:a\ntools: Read, Bash\n---\nFIX_RESULT:\n' > "$d/loomwright/agents/a.md"
-  printf -- '---\ndescription: c\n---\nbody\n' > "$d/loomwright/commands/c.md"
+  printf -- '---\ndescription: c\neffect: read\nneeds: []\nexclusive: false\nsubcommands: []\nflags: []\n---\nbody\n' > "$d/loomwright/commands/c.md"
   printf -- '---\nname: s\n---\nbody\n' > "$d/loomwright/skills/s/SKILL.md"
   ( cd "$d" && bash loomwright/scripts/build-capabilities.sh ) || return 1
   g "$d" add -A && g "$d" commit -q -m "capability contract"

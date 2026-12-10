@@ -282,6 +282,33 @@ want_problem "an at_load read checked with changed_from is rejected at_load_misu
 validate "$AT_LOAD steps(c1)[1].at_load = 'yes';"
 want_problem "at_load that is not a boolean is rejected plan_schema_violation" "$c1" plan_schema_violation
 
+echo "-- wait_response: after an action, an allowed origin, never a prefix step (AC11, AC12, AC13b)"
+WR="steps(c1).splice(3, 2, { type: 'wait_response', method: 'POST', url: 'http://localhost:4100/api/cart' }, { type: 'read', property: 'response_status' }, { type: 'expect', op: 'equals', value: 200 });"
+validate "$WR"
+[ "$rc" -eq 0 ] && ok "control: click, fill, then wait_response POST to the plan's origin and read response_status is accepted (a wait_response is a reply source)" || ko "wait_response ok: rc=$rc err='$err'"
+validate "crit(c1).steps = [{ type: 'goto', url: 'http://localhost:4100/cart' }, { type: 'wait_response', method: 'GET', url: 'http://localhost:4100/api/cart' }, { type: 'read', property: 'response_status' }, { type: 'expect', op: 'equals', value: 200 }];"
+want_problem "AC11 a wait_response with no action step before it in the criterion is rejected response_without_action" "$c1" response_without_action
+grep -qF 'response_without_request' <<<"$err" && ko "AC11 the response read after that wait_response is not also response_without_request: err='$err'" || ok "AC11 the response read after that wait_response is not also response_without_request"
+validate "crit(c1).steps = [{ type: 'goto', url: 'http://localhost:4100/cart' }, { type: 'click', locator: { role: 'button', name: 'Open cart' } }, { type: 'read', property: 'response_set_cookie:sid' }, { type: 'expect', op: 'equals', value: 'set; HttpOnly' }];"
+want_problem "AC11 a response read (response_set_cookie:<name>) that follows neither a request nor a wait_response keeps response_without_request" "$c1" response_without_request
+grep -qF 'response_without_action' <<<"$err" && ko "AC11 a response read with no reply source is not response_without_action: err='$err'" || ok "AC11 a response read with no reply source is not response_without_action"
+validate "$WR steps(c1)[4] = { type: 'read', property: 'response_set_cookie:selvedge_api' }; steps(c1)[5] = { type: 'expect', op: 'equals', value: 'set; HttpOnly; SameSite=Lax' };"
+[ "$rc" -eq 0 ] && ok "control: read response_set_cookie:<name> (no locator) after a wait_response is accepted" || ko "response_set_cookie ok: rc=$rc err='$err'"
+validate "$WR steps(c1)[4] = { type: 'read', property: 'response_set_cookie:sid', locator: { testid: 'x' } };"
+want_problem "read response_set_cookie:<name> with a locator is rejected plan_schema_violation" "$c1" plan_schema_violation
+validate "$WR p.origins.push('http://localhost:4199'); steps(c1)[3].url = 'http://localhost:4199/api/cart';"
+want_problem "AC12 a wait_response to an origin listed in the plan but not in selvedge.json is rejected origin_not_allowed" "$c1" origin_not_allowed
+validate "$WR steps(c1)[3].url = 'http://localhost:4101/api/cart';"
+want_problem "AC12 a wait_response to an origin in selvedge.json but not in the plan's origins is rejected origin_not_allowed" "$c1" origin_not_allowed
+validate "$WR p.origins.push('http://localhost:4101'); steps(c1)[3].url = 'http://localhost:4101/api/*';"
+[ "$rc" -eq 0 ] && ok "control: a wait_response to another allowed origin of the plan (not the page's) is accepted, with a * in its path" || ko "wait_response cross-origin: rc=$rc err='$err'"
+for bad in "steps(c1)[3].method = 'FETCH';" "steps(c1)[3].url = '';" "delete steps(c1)[3].method;"; do
+  validate "$WR $bad"
+  want_problem "a malformed wait_response ($bad) is rejected plan_schema_violation" "$c1" plan_schema_violation
+done
+validate "$WR steps(c1)[3].json = { a: 1 };"
+want_problem "a wait_response carries no body: json is rejected unknown_field" "$c1" unknown_field
+
 echo "-- interpretation, polarity, assumptions, coverage, criteria_sha256 (AC13)"
 validate "delete crit(c1).interpretation;"
 want_problem "AC13 a planned criterion with no interpretation is rejected missing_interpretation" "$c1" missing_interpretation
@@ -339,6 +366,13 @@ const r = {
 console.log(JSON.stringify(r));')"
 [ "$out" = '{"ok":"","read":"prefix_step_not_allowed","expect":"prefix_step_not_allowed","fifteen":"","sixteen":"prefix_too_long","noconfig":"origin_not_allowed","readidx":2}' ] \
   && ok "prefix mode: read/expect rejected prefix_step_not_allowed (0-based index), 15 steps ok, 16 prefix_too_long, no config allows no goto" || ko "prefix mode: $out"
+out="$(node_eval '
+const cfg = { origins: ["http://localhost:4100"] };
+const steps = [{ type: "goto", url: "http://localhost:4100/" }, { type: "click", locator: { role: "button", name: "Sign in" } }, { type: "wait_response", method: "POST", url: "http://localhost:4100/api/login" }];
+const p = S.validateSteps(steps, { config: cfg, prefix: true });
+console.log(JSON.stringify([p.map((x) => x.code + "@" + x.index).join(","), S.PREFIX_STEP_TYPES.includes("wait_response"), S.STEP_TYPES.includes("wait_response")]));')"
+[ "$out" = '["prefix_step_not_allowed@2",false,true]' ] \
+  && ok "AC13b a snapshot prefix holding a wait_response step is rejected prefix_step_not_allowed (PREFIX_STEP_TYPES leaves it out)" || ko "AC13b prefix wait_response: $out"
 
 echo "-- {{NAME}} placeholders"
 out="$(SHOP_USER='alice$&' node_eval '
@@ -378,7 +412,8 @@ const checks = {
     && d.step_read.properties.property.anyOf[2].pattern === S.READ_RESPONSE_JSON_PATTERN && d.step_read.properties.property.anyOf[3].pattern === S.READ_COOKIE_PATTERN
     && d.step_read.properties.property.anyOf[4].pattern === S.READ_RESPONSE_HEADER_PATTERN && d.step_read.properties.property.anyOf[5].pattern === S.READ_COOKIE_ATTRIBUTE_PATTERN
     && d.step_read.properties.property.anyOf[6].pattern === S.READ_RESPONSE_JSON_EACH_PATTERN && d.step_read.properties.property.anyOf[7].pattern === S.READ_RESPONSE_JSON_LENGTH_PATTERN
-    && d.step_read.properties.property.anyOf.length === 8,
+    && d.step_read.properties.property.anyOf[8].pattern === S.READ_RESPONSE_SET_COOKIE_PATTERN
+    && d.step_read.properties.property.anyOf.length === 9,
   request_bounds: d.step_request.properties.headers.maxProperties === S.REQUEST_HEADERS_MAX && d.step_request.properties.body.maxLength === S.REQUEST_BODY_MAX_CHARS
     && d.step_request.properties.headers.propertyNames.pattern === S.REQUEST_HEADER_NAME_PATTERN,
   request: eq(d.step_request.properties.method.enum, S.REQUEST_METHODS),

@@ -1,5 +1,10 @@
 ---
 description: Adversarial review - break, stress-test, find real-world failures
+effect: read
+needs: []
+exclusive: false
+subcommands: []
+flags: [--focus]
 ---
 
 # Command: /red-team-reviewer

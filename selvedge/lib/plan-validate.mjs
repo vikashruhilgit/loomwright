@@ -14,8 +14,10 @@
 //  - each planned criterion states its interpretation, polarity and unverified assumptions;
 //  - vague criteria are never planned; they sit under not_planned with a rewrite;
 //  - every criterion of criteria.json is accounted for, and criteria_sha256 matches it;
-//  - a read of the last reply (response_status, response_text, response_json:<pointer>) follows a
-//    `request` step of the same criterion (response_without_request);
+//  - a read of the last reply (response_status, response_text, response_json:<pointer>, ...) follows
+//    a `request` or `wait_response` step of the same criterion (response_without_request);
+//  - a `wait_response` follows an action step (isActionStep) of the same criterion: it catches a
+//    response that action set off (response_without_action);
 //  - a read cookie:<name> is a fingerprint, never a value: an expect on it is changed_from only,
 //    against an earlier read of the same cookie (a baseline), so "a cookie exists" is "it changed
 //    from what it was before";
@@ -51,6 +53,7 @@ export const PLAN_PROBLEMS = Object.freeze([
   'prefix_too_long',
   'prefix_mutation_refused',
   'response_without_request',
+  'response_without_action',
   'at_load_misused',
   'invalid_not_planned',
   'plan_schema_violation',
@@ -158,13 +161,18 @@ export function vacuousExpect(read, expect) {
 // The reply and cookie rules (header): one problem per offending step.
 function lintReplyReads(id, steps, add) {
   let requested = false;
+  let acted = false;
   let lastRead = -1;
   steps.forEach((s, i) => {
     if (!isPlainObject(s)) return;
-    if (s.type === 'request') requested = true;
+    if (isActionStep(s)) acted = true;
+    if (s.type === 'wait_response' && !acted) {
+      add(id, 'response_without_action', `steps[${i}] wait_response catches the response an action set off, but no action step (click, fill, select, check, press, or a request that is not a GET) comes before it in this criterion`);
+    }
+    if (s.type === 'request' || s.type === 'wait_response') requested = true;
     if (s.type === 'read') {
       if (isResponseRead(s.property) && !requested) {
-        add(id, 'response_without_request', `steps[${i}] read ${s.property} reads the last reply, but no request step comes before it in this criterion`);
+        add(id, 'response_without_request', `steps[${i}] read ${s.property} reads the last reply, but no request or wait_response step comes before it in this criterion`);
       }
       lastRead = i;
     }

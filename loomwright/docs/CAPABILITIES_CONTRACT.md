@@ -57,7 +57,22 @@ A set with no documented rule gets `result_block: null` (never a guess); `result
 
 ### `commands[]`
 
-`name` (file stem — the slash-command name) and `description` (first line of the frontmatter `description`, or `null`).
+| Field | Type | Derivation |
+|---|---|---|
+| `name` | string | File stem — the slash-command name. |
+| `description` | string \| null | First line of the frontmatter `description`, or `null`. |
+| `effect` | string | Frontmatter `effect`: one of `read` (writes nothing), `local-write` (writes files in the checkout or user scope only) or `outward` (reaches outside the machine — a push, a PR, an issue or comment, a webhook, a `bd sync`, a remote write). It is the **most consequential** class of any mode of the command, including a mode that depends on the environment (a command that runs `bd sync` only when Beads is set up is `outward`). |
+| `needs` | string[] | Frontmatter `needs`: tool names (lower-case, e.g. `git`, `gh`, `jq`) or environment-variable names (`UPPER_CASE`) the command requires. Sorted (codepoint order), de-duplicated; `[]` when none. |
+| `exclusive` | bool | Frontmatter `exclusive`. `true` means the command takes the per-checkout run lock (`run-lock.sh acquire`), so only one such run owns a checkout at a time; `false` otherwise. |
+| `subcommands` | string[] | Frontmatter `subcommands`: the declared subcommands. Sorted, de-duplicated; `[]` when none. |
+| `flags` | string[] | Frontmatter `flags`: the declared flags, written with their dashes (`--resume`, `-h`). Sorted, de-duplicated; `[]` when none. |
+| `effect_by` | object | Frontmatter `effect_by`: a per-mode class, `{key: class}`, keys sorted. A key is a declared subcommand, a declared flag, or `default` (the bare invocation, no subcommand or flag); a class is one of the three `effect` classes and is **never above** `effect`. A mode not listed has the command's `effect`. An invocation's class is the **highest** class of every subcommand and flag it uses, one not listed counting as `effect`; a host must never take the lowest. `{}` when the frontmatter has no `effect_by`. |
+
+**Source form.** Each key sits on ONE frontmatter line: `effect: outward`, `exclusive: false`, the lists in YAML flow style (`needs: [gh, git, jq]`, `flags: []`), the map likewise (`effect_by: {--sweep: local-write}`). Every item, key and class is one plain token. `effect`, `needs`, `exclusive`, `subcommands` and `flags` are required; `effect_by` is optional.
+
+**Fail-closed.** Generation exits 1 with ONE line `build-capabilities: commands/<file>: <reason>`, and writes no output file, when a command's frontmatter: lacks a required key; has an `effect` or `effect_by` class off the enum, or an `exclusive` that is not `true`/`false`; has a list or the map in any other form; names a split part (a `<!-- split:begin <path> -->` marker, path relative to `commands/`) that does not exist; declares a subcommand or flag that neither the doc body nor any split part it names mentions as a whole token (a subcommand as a whole word, a flag bounded by characters outside `[A-Za-z0-9-]`); has an `effect_by` key that is not a declared subcommand, declared flag or `default`; or has an `effect_by` class above `effect`.
+
+**Honest limit:** `effect`, `effect_by`, `needs` and `exclusive` are a **hand reading** of each command's doc (and its split parts), recorded in its frontmatter. The generator checks them for **form**, and checks flags and subcommands only for being **mentioned** in the doc — not for **truth**. A command that starts pushing without its `effect` being raised, or that declares a flag its doc mentions but it does not accept, is not caught mechanically. Review the frontmatter whenever a command's behaviour changes.
 
 ### `skills[]`
 
@@ -110,6 +125,7 @@ A set with no documented rule gets `result_block: null` (never a guess); `result
 
 - **Adding** a field, or adding entries to a list, is **non-breaking**: `contract_schema_version` stays the same.
 - Filling `host_switch` (published as `null` before, reserved for this) and adding `hooks[].host_mode` are both **additive** under this rule, so `contract_schema_version` stays `1`.
+- The `commands[]` fields `effect`, `needs`, `exclusive`, `subcommands`, `flags` and `effect_by` are likewise **additive** under this rule: `contract_schema_version` stays `1`.
 - **Removing or renaming** a field, or **changing the meaning** of a field or of an existing value (including the result-schema name normalization above), bumps `contract_schema_version`.
 - **Hosts must ignore fields they do not know**, and must not assume a list's length is fixed between releases.
 - `plugin_version` changes every release and says nothing about contract compatibility; branch on `contract_schema_version`.

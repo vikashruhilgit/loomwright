@@ -143,3 +143,168 @@ else
   if ! leg_settle_line "$B15B_MUT"; then ok "B15b mutation control: the settle call deleted ⇒ the leg fails ($LEG_MSG)"
   else no "B15b mutation control: the leg passed with the settle call deleted"; fi
 fi
+# B16 — the GATE READY park re-reads statusCheckRollup at the head (ready-means-every-check-green): a check
+# that turned red (or is still running) after a READY drain refuses the READY park ⇒ the escalated park with
+# the EXISTING cause (check_red / check_pending), escalation_check = the first named check, the named reason on
+# the park line. Sequential awaiting_merge, a lane's ready_for_release, and --auto-merge before gate-eval (whose
+# conditions 1–4 can PARK before condition 5 judges any check); an unreadable read refuses too (fail CLOSED).
+B16_PR="https://github.com/vikashruhilgit/loomwright/pull/555"
+B16_SHA="028cbed6b8e3588f93731d6b862f0bc334de1d96"
+B16_ROW="pr view $B16_PR --json headRefOid,statusCheckRollup"
+B16_RED="{\"headRefOid\":\"$B16_SHA\",\"statusCheckRollup\":[{\"name\":\"ci\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"e2e\",\"status\":\"COMPLETED\",\"conclusion\":\"FAILURE\"}]}"
+B16_PEND="{\"headRefOid\":\"$B16_SHA\",\"statusCheckRollup\":[{\"name\":\"ci\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"slow-e2e\",\"status\":\"IN_PROGRESS\",\"conclusion\":null}]}"
+b16_results() { # <gh rc> <gh out> [directive…] — the head row, the extra directives, one non-interactive READY report
+  local rc="$1" out="$2"; shift 2
+  printf '%s\n' "gh: $rc$TAB$B16_ROW$TAB$out" "$@" \
+    "call: --non-interactive --result '{\"drain_result\":\"READY\",\"termination_reason\":\"converged\",\"ready_sha\":\"$B16_SHA\"}'" "expect: park"
+}
+b16_refused() { # <cause> <check> <reason> — the run file holds the refusal, and no READY park line
+  grep -qF -- "- escalation_cause: $1 | check: $2 |" "$CASE_RF" \
+    && grep -qF -- " parked escalated $B16_PR — $1 — $3" "$CASE_RF" \
+    && ! grep -qE ' parked (awaiting_merge|ready_for_release) ' "$CASE_RF"
+}
+inline_run park-first-ready-park "$(b16_results 0 "$B16_RED")"
+if [ -z "$DRIVE_ERR" ] && b16_refused check_red e2e "check_red_after_ready e2e"; then
+  ok "B16a: sequential READY ⇒ the head re-read sees non-required e2e FAILURE ⇒ escalated park (check_red, check e2e), 'check_red_after_ready e2e' on the park line, no awaiting_merge park"
+else no "B16a: sequential red head not refused: $DRIVE_ERR"; grep -E 'escalation_cause|parked' "$CASE_RF" | sed 's/^/    /'; fi
+inline_run park-first-ready-park "$(b16_results 0 "$B16_PEND" "file: \"\$ROOT/.supervisor/lane.json\" '{}'")"
+if [ -z "$DRIVE_ERR" ] && b16_refused check_pending slow-e2e "check_pending_after_ready slow-e2e"; then
+  ok "B16b: a lane's READY (ready_for_release) ⇒ the head re-read sees slow-e2e IN_PROGRESS ⇒ escalated park (check_pending), 'check_pending_after_ready slow-e2e', no ready_for_release park"
+else no "B16b: lane pending head not refused: $DRIVE_ERR"; grep -E 'escalation_cause|parked' "$CASE_RF" | sed 's/^/    /'; fi
+inline_run gate-eval-unprotected-branch-park "$(b16_results 0 "$B16_RED")"
+if [ -z "$DRIVE_ERR" ] && b16_refused check_red e2e "check_red_after_ready e2e" && ! grep -q 'gate-eval' "$CASE_RF"; then
+  ok "B16c: --auto-merge READY whose gate-eval would PARK unprotected_branch (before condition 5) + red e2e ⇒ refused at the head re-read, gate-eval never reached"
+else no "B16c: --auto-merge red head not refused before gate-eval: $DRIVE_ERR"; grep -E 'escalation_cause|parked|gate-eval' "$CASE_RF" | sed 's/^/    /'; fi
+inline_run gate-eval-unprotected-branch-park "$(printf '%s\n' "call: --non-interactive --result '{\"drain_result\":\"READY\",\"termination_reason\":\"converged\",\"ready_sha\":\"$B16_SHA\"}'" "expect: park")"
+if [ -z "$DRIVE_ERR" ] && grep -qF " parked awaiting_merge $B16_PR — gate-eval PARK: unprotected_branch" "$CASE_RF"; then
+  ok "B16c control: the same --auto-merge case with a green head ⇒ gate-eval runs and parks unprotected_branch (the refusal above is the red head's)"
+else no "B16c control: green head did not reach gate-eval: $DRIVE_ERR"; grep -E 'parked|gate-eval' "$CASE_RF" | sed 's/^/    /'; fi
+inline_run park-first-ready-park "$(b16_results 1 "")"
+if [ -z "$DRIVE_ERR" ] && grep -qF -- "- escalation_cause: other" "$CASE_RF" \
+   && grep -qF -- " parked escalated $B16_PR — other — head_checks_unreadable (gh pr view failed)" "$CASE_RF" \
+   && ! grep -qE ' parked (awaiting_merge|ready_for_release) ' "$CASE_RF"; then
+  ok "B16d: an unreadable head rollup (gh pr view fails) ⇒ the READY park refused (escalated, other, 'head_checks_unreadable') — fail CLOSED"
+else no "B16d: unreadable head did not refuse the READY park: $DRIVE_ERR"; grep -E 'escalation_cause|parked' "$CASE_RF" | sed 's/^/    /'; fi
+# the head re-read's required-set discovery (checks-rollup.sh: the PR's base, then classic protection ∪ rulesets),
+# read only when an exception skipped a check: <required contexts JSON>
+b16_req_rows() {
+  printf '%s\n' "gh: 0${TAB}pr view * --json baseRefName,url${TAB}{\"baseRefName\":\"main\",\"url\":\"$B16_PR\"}" \
+    "gh: 0${TAB}api --method GET repos/*/branches/main/protection/required_status_checks${TAB}{\"contexts\":$1}" \
+    "gh: 0${TAB}api --method GET repos/*/rules/branches/main*${TAB}[]"
+}
+B16_IG="file: \"\$ROOT/.supervisor/config.json\" '{\"ignore_checks\":[\"e2e\"]}'"
+inline_run park-first-ready-park "$(b16_results 0 "$B16_RED" "$B16_IG" "$(b16_req_rows '["ci"]')")"
+if [ -z "$DRIVE_ERR" ] && grep -qE " parked awaiting_merge $B16_PR — .*; ignored: e2e\$" "$CASE_RF" && ! grep -q 'escalation_cause' "$CASE_RF"; then
+  ok "B16e: ignore_checks [e2e] (protection requires only ci) ⇒ the red e2e is skipped, the READY park stands and its park line says 'ignored: e2e'"
+else no "B16e: ignored check not honoured / not on the park line: $DRIVE_ERR"; grep -E 'parked|escalation' "$CASE_RF" | sed 's/^/    /'; fi
+# B16f — an exception never drops a REQUIRED check at the head re-read (as at the drain, the wait and condition 5):
+# protection requires e2e, ignore_checks names it, e2e is red ⇒ the READY park is refused, no 'ignored: e2e'
+b16_check_f() {
+  [ -z "$DRIVE_ERR" ] && b16_refused check_red e2e "check_red_after_ready e2e" && ! grep -q 'ignored: e2e' "$CASE_RF"
+}
+B16F_RES="$(b16_results 0 "$B16_RED" "$B16_IG" "$(b16_req_rows '["ci","e2e"]')")"
+inline_run park-first-ready-park "$B16F_RES"
+if b16_check_f; then
+  ok "B16f: protection-required e2e named in ignore_checks + red ⇒ the READY park refused (check_red e2e), never 'ignored: e2e'"
+else no "B16f: a required check was ignored at the head re-read: $DRIVE_ERR"; grep -E 'escalation_cause|parked' "$CASE_RF" | sed 's/^/    /'; fi
+# B16g — the required set unreadable (the protection read fails) ⇒ nothing ignored: refused, fail CLOSED, the
+# ignore_checks_unapplied advisory on the park line
+inline_run park-first-ready-park "$(b16_results 0 "$B16_RED" "$B16_IG" "gh: 0${TAB}pr view * --json baseRefName,url${TAB}{\"baseRefName\":\"main\",\"url\":\"$B16_PR\"}")"
+if [ -z "$DRIVE_ERR" ] && b16_refused check_red e2e "check_red_after_ready e2e" && grep -q '; ignore_checks_unapplied — ' "$CASE_RF" \
+   && ! grep -q 'ignored: e2e' "$CASE_RF"; then
+  ok "B16g: required set unreadable ⇒ ignore_checks not applied, the READY park refused (check_red e2e) with the ignore_checks_unapplied advisory — fail CLOSED"
+else no "B16g: an unreadable required set still honoured ignore_checks: $DRIVE_ERR"; grep -E 'escalation_cause|parked' "$CASE_RF" | sed 's/^/    /'; fi
+# B16 MUTATION CONTROLS: a driver copy (beside symlinked siblings) with the head re-read call deleted, and one
+# whose unreadable arm passes through, must turn B16a / B16d red
+B16M="$WORK/b16-mut"; mkdir -p "$B16M"
+for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || ln -s "$e" "$B16M/$(basename "$e")"; done
+b16_mutant() { # <sed program> <case> <results> <check fn> <label>
+  sed "$1" "$DRIVER" > "$B16M/automate-next-step.sh"
+  if cmp -s "$DRIVER" "$B16M/automate-next-step.sh"; then no "B16 mutation control ($5): the mutation did not apply — inconclusive"; return; fi
+  new_scratch "$FIX/$2" || { no "B16 mutation control ($5): scratch not built"; return; }
+  printf '%s\n' "$3" > "$CASE_DIR/mut.results"; drive "$FIX/$2" "$B16M/automate-next-step.sh" "$CASE_DIR/mut.results"
+  if ! "$4"; then ok "B16 mutation control ($5): the leg fails on the mutant"; else no "B16 mutation control ($5): the leg passed on the mutant"; fi
+}
+b16_check_a() { [ -z "$DRIVE_ERR" ] && b16_refused check_red e2e "check_red_after_ready e2e"; }
+b16_check_d() { [ -z "$DRIVE_ERR" ] && grep -qF -- " — head_checks_unreadable (gh pr view failed)" "$CASE_RF" && ! grep -qE ' parked (awaiting_merge|ready_for_release) ' "$CASE_RF"; }
+b16_mutant '/^  ns_head_checks || return 0$/d' park-first-ready-park "$(b16_results 0 "$B16_RED")" b16_check_a "head re-read call deleted"
+b16_mutant 's/^    \*) why="\$(printf/    *) return 0; why="$(printf/' park-first-ready-park "$(b16_results 1 "")" b16_check_d "unreadable arm passes through"
+# B16f's control: a checks-rollup.sh copy beside the mutant driver whose head re-read drops the never-ignore set
+# (the pre-fix CLI) must turn B16f red
+cp "$DRIVER" "$B16M/automate-next-step.sh"; rm -f "$B16M/checks-rollup.sh"
+sed 's/cr_j="\$(checks_rollup_judge "\$cr_jq" "\$cr_roll" "\$cr_ig" "\$cr_keep")"; cr_rc=\$?$/cr_j="$(checks_rollup_judge "$cr_jq" "$cr_roll" "$cr_ig")"; cr_rc=$?/' \
+  "$HERE/checks-rollup.sh" > "$B16M/checks-rollup.sh"
+if cmp -s "$HERE/checks-rollup.sh" "$B16M/checks-rollup.sh"; then no "B16 mutation control (never-ignore dropped): the mutation did not apply — inconclusive"
+else
+  new_scratch "$FIX/park-first-ready-park" || no "B16 mutation control (never-ignore dropped): scratch not built"
+  printf '%s\n' "$B16F_RES" > "$CASE_DIR/mut.results"; drive "$FIX/park-first-ready-park" "$B16M/automate-next-step.sh" "$CASE_DIR/mut.results"
+  if ! b16_check_f; then ok "B16 mutation control (never-ignore dropped): B16f fails on the mutant"; else no "B16 mutation control: B16f passed with the never-ignore set dropped"; fi
+fi
+rm -rf "$B16M"
+# B17 — RECONCILE's validation re-check is a READY park too: once the owner's evidence commit makes
+# validation-gate read ok, a red non-required check at the (moved) head refuses the awaiting_merge park — the item
+# stays escalated, re-pointed at check_red / e2e, the refusal on its park line; no awaiting_merge write
+B17_PR="https://github.com/vikashruhilgit/loomwright/pull/548"
+B17_RES="$(printf '%s\n' \
+  "gh: 0${TAB}pr view $B17_PR --json headRefOid,statusCheckRollup${TAB}{\"headRefOid\":\"06ce6f59617b3b515a1950dbeb8b13630b54525c\",\"statusCheckRollup\":[{\"name\":\"ci\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"e2e\",\"status\":\"COMPLETED\",\"conclusion\":\"FAILURE\"}]}" \
+  "gh: 0${TAB}pr view $B17_PR --json state,mergedAt${TAB}{\"state\":\"OPEN\",\"mergedAt\":null}" \
+  "gh: 0${TAB}pr view $B17_PR --json state${TAB}{\"state\":\"OPEN\"}" \
+  "env: NEXT_STEP_FROM=reconcile" "call: --session-id auto-2026-10-15-040641" "expect: park")"
+b17_check() {
+  [ -z "$DRIVE_ERR" ] && grep -qF -- "- validation-gate: ok — " "$CASE_RF" \
+    && grep -qF -- "- escalation_cause: check_red | check: e2e |" "$CASE_RF" \
+    && grep -qF -- " parked escalated $B17_PR — check_red — check_red_after_ready e2e" "$CASE_RF" \
+    && grep -qE '^- item: .* \| status: escalated \|' "$CASE_RF" && ! grep -q 'status: awaiting_merge' "$CASE_RF"
+}
+inline_run gate-validation-recheck-at-reconcile "$B17_RES"
+if b17_check; then
+  ok "B17: RECONCILE validation re-check ok + red non-required e2e at the head ⇒ no awaiting_merge write; escalated check_red (check e2e), 'check_red_after_ready e2e' on the park line"
+else no "B17: the reconcile READY park skipped the head re-read: $DRIVE_ERR"; grep -E 'status:|escalation_cause|parked|validation-gate' "$CASE_RF" | sed 's/^/    /'; fi
+B17M="$WORK/b17-mut"; mkdir -p "$B17M"
+for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || ln -s "$e" "$B17M/$(basename "$e")"; done
+sed 's/&& ! ns_head_verdict; then lp=refused$/\&\& false; then lp=refused/' "$DRIVER" > "$B17M/automate-next-step.sh"
+if cmp -s "$DRIVER" "$B17M/automate-next-step.sh"; then no "B17 mutation control: the mutation did not apply — inconclusive"
+else
+  new_scratch "$FIX/gate-validation-recheck-at-reconcile" && printf '%s\n' "$B17_RES" > "$CASE_DIR/mut.results" \
+    && drive "$FIX/gate-validation-recheck-at-reconcile" "$B17M/automate-next-step.sh" "$CASE_DIR/mut.results"
+  if ! b17_check; then ok "B17 mutation control (reconcile head re-read skipped): the leg fails on the mutant"
+  else no "B17 mutation control: the leg passed with the reconcile head re-read skipped"; fi
+fi
+rm -rf "$B17M"
+# B18 — the head re-read's park-line keys are per park: a refused park's reason and ignored names (the sidecar's
+# head_refusal / checks_ignored) are forgotten by ns_drain_reset, so after the fix-now re-drain a green re-read's
+# awaiting_merge park line never carries a stale ' — check_red_after_ready <name>' (the sidecar is item/PR-bound,
+# so this is the one path that can carry them into a later park)
+inline_run dismissed-fix-now-re-drain "$(sed 's/^sidecar: "{\\"answers\\"/sidecar: "{\\"head_refusal\\":\\"check_red_after_ready e2e\\",\\"checks_ignored\\":\\"ignored: stale-check\\",\\"answers\\"/' "$FIX/dismissed-fix-now-re-drain/next-step.results")"
+B18_SC="$CASE_ROOT/.supervisor/automate/$CASE_RUN.next-step.json"
+if [ -z "$DRIVE_ERR" ] && [ -f "$B18_SC" ] && ! grep -qE 'head_refusal|stale-check' "$B18_SC"; then
+  ok "B18: the fix-now re-drain (ns_drain_reset) clears a refused park's head_refusal / checks_ignored from the sidecar"
+else no "B18: the re-drain kept a head re-read key: $DRIVE_ERR"; [ -f "$B18_SC" ] && jq -c '{head_refusal, checks_ignored}' "$B18_SC" | sed 's/^/    /'; fi
+# B19 — RECONCILE's validation re-check with a GREEN head re-read that skipped an ignore_checks name: the
+# awaiting_merge park stands and one park line names the ignored check (never silently dropped); a mutant that
+# drops the green-route line call must turn the leg red
+B19_RES="$(printf '%s\n' "file: \"\$ROOT/.supervisor/config.json\" '{\"ignore_checks\":[\"e2e\"]}'" \
+  "gh: 0${TAB}pr view * --json baseRefName,url${TAB}{\"baseRefName\":\"main\",\"url\":\"$B17_PR\"}" \
+  "gh: 0${TAB}api --method GET repos/*/branches/main/protection/required_status_checks${TAB}{\"contexts\":[\"ci\"]}" \
+  "gh: 0${TAB}api --method GET repos/*/rules/branches/main*${TAB}[]" "$B17_RES")"
+b19_check() {
+  [ -z "$DRIVE_ERR" ] && grep -qF -- "- validation-gate: ok — " "$CASE_RF" \
+    && grep -qE "^- .* parked awaiting_merge $B17_PR — validation re-check passed at RECONCILE; ignored: e2e\$" "$CASE_RF" \
+    && [ "$(grep -c '; ignored: e2e' "$CASE_RF")" = 1 ] \
+    && grep -q 'status: awaiting_merge' "$CASE_RF" && ! grep -q 'check_red_after_ready' "$CASE_RF"
+}
+inline_run gate-validation-recheck-at-reconcile "$B19_RES"
+if b19_check; then
+  ok "B19: RECONCILE validation re-check ok + red e2e named in ignore_checks ⇒ awaiting_merge park, one park line '; ignored: e2e'"
+else no "B19: the reconcile green route dropped the ignored name: $DRIVE_ERR"; grep -E 'status:|parked|ignored|validation-gate' "$CASE_RF" | sed 's/^/    /'; fi
+B19M="$WORK/b19-mut"; mkdir -p "$B19M"
+for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || ln -s "$e" "$B19M/$(basename "$e")"; done
+sed '/^        \[ "\$lp" = refused \] || ns_rc_head_green_line "\$lp" || return 1$/d' "$DRIVER" > "$B19M/automate-next-step.sh"
+if cmp -s "$DRIVER" "$B19M/automate-next-step.sh"; then no "B19 mutation control: the mutation did not apply — inconclusive"
+else
+  new_scratch "$FIX/gate-validation-recheck-at-reconcile" && printf '%s\n' "$B19_RES" > "$CASE_DIR/mut.results" \
+    && drive "$FIX/gate-validation-recheck-at-reconcile" "$B19M/automate-next-step.sh" "$CASE_DIR/mut.results"
+  if ! b19_check; then ok "B19 mutation control (green-route park line dropped): the leg fails on the mutant"
+  else no "B19 mutation control: the leg passed with the green-route park line dropped"; fi
+fi
+rm -rf "$B19M"

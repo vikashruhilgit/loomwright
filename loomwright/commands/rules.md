@@ -1,5 +1,11 @@
 ---
 description: Maintain the committed .agent/rules/ house-rules substrate — list / suggest / add / retract / check / audit project conventions an implementer can read on the DO side, not only get caught on the REVIEW side. Advisory enforcement is wired (never-gating) at the worker / Phase 4.5 / Code Reviewer / SessionStart-nudge seams; `add` (with optional `--supersedes` and repeatable `--applies-to` path routing) and `retract` are both mechanized in add-rule.sh, `check` in rules-check.sh (unattended `check` execution gated via --no-cmd), and `audit` in audit-rules.sh (read-only, re-validates the standing store over time).
+effect: local-write
+needs: [git, jq]
+exclusive: false
+subcommands: [list, suggest, add, retract, check, audit]
+flags: [--supersedes, --applies-to, --enforcement, --check]
+effect_by: {list: read, audit: read}
 ---
 
 > **Reads code read-only on `list` / `suggest` / `audit` / `check`; the write paths are `add` (append-only) and `retract` (curation/anti-rot, remove-only) — both write a single path-contained `*.json` under `.agent/rules/` on explicit confirmation, and both go through the sole-writer `add-rule.sh`.** `.agent/rules/` is the plugin's first **committed-convention** surface — version-controlled, travels with the repo (unlike the gitignored `.supervisor/` / `.claude/agent-memory/`). The protocol authority for every flow is `${CLAUDE_PLUGIN_ROOT}/skills/rules/SKILL.md` — read it at Step 0; when this command and that skill disagree, **the skill wins**.

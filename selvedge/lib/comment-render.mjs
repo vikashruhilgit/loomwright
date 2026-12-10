@@ -11,10 +11,12 @@
 // reason and its unblock hint (BLOCKED / NOT_VERIFIABLE) with, for a criterion the plan lists under
 // not_planned, the planner's detail and rewrite (redacted), the read value only when the caller says it
 // may be shown (always after redaction; never for a criterion whose plan reads a cookie:<name>,
-// whose value is a fingerprint), and the short plan sha256 + revision.
+// whose value is a fingerprint, or a response_set_cookie:<name>), and the short plan sha256 +
+// revision.
 //
 // What the body never carries: an http:// or https:// URL (a goto shows its URL's path only, and every
-// free-text field has each URL rewritten to its path, so no origin and no query string), the header
+// free-text field has each URL rewritten to its path, so no origin and no query string; a request
+// and a wait_response show their method and URL path), the header
 // names Cookie / Set-Cookie / Authorization, a fill or select value, a resolved {{NAME}} value (the
 // renderer never reads the environment), and anything from evidence.jsonl, screenshots or traces (it
 // is never given them).
@@ -111,6 +113,7 @@ export function redactValue(value, patterns = []) {
 }
 
 const COOKIE_READ_PREFIX = 'cookie:';
+const SET_COOKIE_READ_PREFIX = 'response_set_cookie:';
 
 // A plan-step locator as `role "button" name "Save"` / `label "Email"` / `text "…"` / `testid "…"`.
 function locatorText(loc) {
@@ -123,15 +126,15 @@ function locatorText(loc) {
   return parts.join(' ');
 }
 
-// One plan step as type + locator only: a goto shows its URL's path, a request its method and URL
-// path, a read its property, an expect its op. A fill / select value, a request's json body and a
+// One plan step as type + locator only: a goto shows its URL's path, a request and a wait_response
+// their method and URL path (never a query), a read its property, an expect its op. A fill / select value, a request's json body and a
 // press key are never shown.
 function stepText(step) {
   if (!isPlainObject(step)) return '`?`';
   const type = typeof step.type === 'string' ? step.type.replace(/[^a-z_]/g, '') : '?';
   const parts = [`\`${type}\``];
-  if (type === 'request' && typeof step.method === 'string') parts.push(escapeHtml(step.method.replace(/[^A-Z]/g, '')));
-  if (type === 'goto' || type === 'request') {
+  if ((type === 'request' || type === 'wait_response') && typeof step.method === 'string') parts.push(escapeHtml(step.method.replace(/[^A-Z]/g, '')));
+  if (type === 'goto' || type === 'request' || type === 'wait_response') {
     let p = '/';
     try {
       p = new URL(String(step.url)).pathname;
@@ -266,9 +269,11 @@ export function renderComment({ verdict, plan = {}, criteria = [], history = {},
         note('Suggested rewrite', np.rewrite);
       }
     }
-    // A cookie:<name> read is a fingerprint, never shown (even with read_values on): a criterion
-    // whose plan reads a cookie publishes no read value at all.
-    const readsCookie = steps.some((s) => isPlainObject(s) && s.type === 'read' && typeof s.property === 'string' && s.property.startsWith(COOKIE_READ_PREFIX));
+    // A cookie:<name> read is a fingerprint and a response_set_cookie:<name> read names a cookie's
+    // flags; neither is shown (even with read_values on): a criterion whose plan reads a cookie
+    // publishes no read value at all.
+    const readsCookie = steps.some((s) => isPlainObject(s) && s.type === 'read' && typeof s.property === 'string'
+      && (s.property.startsWith(COOKIE_READ_PREFIX) || s.property.startsWith(SET_COOKIE_READ_PREFIX)));
     let shown = c.read_value === null || c.read_value === undefined ? null : redactValue(urlsToPaths(c.read_value), patterns);
     if (!readValues || readsCookie) shown = null;
     if (shown !== null) lines.push(`- **Read value:** "${freeText(shown)}"`);

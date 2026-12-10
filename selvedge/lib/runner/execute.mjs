@@ -25,6 +25,17 @@
 // next criterion. A request is neither counted as an action nor resets the stuck-screen count: it
 // does not change the screen.
 //
+// wait_response steps (action-responses.mjs): the recorder is armed on the page once, before the
+// first step, and every action step (isActionStep) marks its index before it runs, so a response
+// that arrives before the wait_response step starts is still caught. The step sends nothing: it
+// waits up to the step timeout for the first response matching its method and url whose request
+// started at or after the criterion's last action before it, and that response becomes the
+// criterion's last reply (state.reply) for the response_* reads after it. Nothing matching in time
+// leaves no reply (state.replyMissed): a later response read reads no value (NOT_VERIFIABLE
+// no_value_read), never a failed step. A response the guard answered is BLOCKED with the guard's
+// reason, as a request step's is. Like a request, a wait_response is not an action for the
+// stuck-screen count and does not reset it.
+//
 // Stable wait: every expect after a read waits before it is judged, whether its first read would
 // match or not (a negative check such as `changed_from` would otherwise PASS on a read taken before
 // an in-flight side effect landed). First the network goes idle (no
@@ -53,9 +64,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { isStorageStateError, sessionValues } from '../auth-state.mjs';
 import { EnvError, REASONS } from '../env-config.mjs';
-import { ACTION_TYPES } from '../plan-steps.mjs';
+import { ACTION_TYPES, isActionStep } from '../plan-steps.mjs';
 import { NAVIGATION_TIMEOUT_MS, redactValues } from '../snapshot.mjs';
 import { firstLine } from '../snapshot-playwright.mjs';
+import { armActionResponses } from './action-responses.mjs';
 import { CRITERION_OUTCOMES, EVIDENCE_KINDS, STEP_OUTCOMES, stepLine } from './evidence.mjs';
 import { openGuardedContext } from './route-guard.mjs';
 import { GuardRefusal, expectMatches, readEntry, readValue, runStep } from './steps.mjs';
@@ -190,6 +202,9 @@ export async function executeCriterion({ id, steps, resolved, chromium, config, 
     page.setDefaultTimeout(stepTimeoutMs);
     page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
     const tracker = trackRequests(page);
+    // armed before the first step: a response that lands before its wait_response step is caught
+    const responses = armActionResponses(page, { watch: resolved.filter((s) => s && s.type === 'wait_response'), bodyWaitMs: stepTimeoutMs });
+    let lastAction = -1; // the index of the criterion's last action step so far
     const state = { reply: null }; // the criterion's last request reply
     const ctx = { state, blocks: guard.blocks };
     const reads = [];
@@ -205,6 +220,31 @@ export async function executeCriterion({ id, steps, resolved, chromium, config, 
     for (let i = 0; i < resolved.length && result === null; i += 1) {
       const step = resolved[i];
       const t0 = Date.now();
+      if (isActionStep(step)) {
+        responses.mark(i);
+        lastAction = i;
+      }
+
+      if (step.type === 'wait_response') {
+        let caught;
+        try {
+          caught = await responses.wait({ method: step.method, url: step.url, after: lastAction, timeoutMs: stepTimeoutMs, blocks: guard.blocks });
+        } catch (e) {
+          write(stepLine({ criterion: id, index: i, step: steps[i], outcome: STEP_OUTCOMES.failed, durationMs: Date.now() - t0, error: firstLine(e) }));
+          result = e instanceof GuardRefusal ? end(CRITERION_OUTCOMES.blocked, e.reason, i) : end(CRITERION_OUTCOMES.step_failed, REASONS.step_failed, i);
+          break;
+        }
+        if (caught.reply === null) {
+          // nothing matched in time: no reply, so a later response read reads no value (header)
+          state.reply = null;
+          state.replyMissed = true;
+        } else {
+          state.reply = caught.reply;
+          state.replyMissed = false;
+        }
+        write(stepLine({ criterion: id, index: i, step: steps[i], outcome: STEP_OUTCOMES.ok, durationMs: Date.now() - t0, caught }));
+        continue;
+      }
 
       if (step.type === 'read') {
         let value;

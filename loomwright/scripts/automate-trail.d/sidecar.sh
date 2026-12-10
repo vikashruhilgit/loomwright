@@ -36,6 +36,8 @@ RH_V2_ALLOWED = set(RH_V2_REQUIRED + [
     "findings_dismissed", "checks_waited", "termination_reason",
     "severity_floor", "sub_floor_fixed", "rejected_instruction_like",
     "dismissed", "rules_gate", "checks_untrusted",
+    # the ignore_checks names the drain left out of its whole-rollup READY test (owner exceptions).
+    "checks_ignored",
     # automate-followups/31: the escalation cause (present only on ESCALATED).
     "escalation_cause", "escalation_check", "escalation_run_id",
     "escalation_attempt", "escalation_sha",

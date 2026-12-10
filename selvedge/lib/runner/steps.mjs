@@ -31,7 +31,15 @@
 //                              text: a body's trailing newline is not part of its value; every
 //                              body read of a reply cut at RESPONSE_TEXT_CAP is null),
 //                              response_json:<pointer> (a scalar, or null) of state.reply;
-//                              cookie:<name> (cookieFingerprint, or null when there is no cookie)
+//                              response_set_cookie:<name> (the caught reply's set_cookie summary,
+//                              `not set` when it set no such cookie, null for a request step's
+//                              reply) of state.reply;
+//                              cookie:<name> (cookieFingerprint, or null when there is no cookie).
+//                              state.reply is a request step's reply or the response a
+//                              wait_response caught (action-responses.mjs). A response read with no
+//                              reply throws, unless a wait_response ran and caught nothing
+//                              (state.replyMissed): that read is null (no value read), never a
+//                              step failure
 //   readEntry(step, value)     one read as expectMatches takes it: { key, value }, the key naming
 //                              the read's locator and property
 //   expectMatches(step, reads) whether an `expect` step holds over the criterion's reads so far
@@ -75,6 +83,7 @@ const RESPONSE_JSON_PREFIX = 'response_json:';
 const RESPONSE_JSON_EACH_PREFIX = 'response_json_each:';
 const RESPONSE_JSON_LENGTH_PREFIX = 'response_json_length:';
 const RESPONSE_HEADER_PREFIX = 'response_header:';
+const RESPONSE_SET_COOKIE_PREFIX = 'response_set_cookie:';
 const COOKIE_PREFIX = 'cookie:';
 const COOKIE_ATTRIBUTE_PREFIX = 'cookie_attribute:';
 // cookie_attribute's names → the Playwright cookie field.
@@ -333,10 +342,20 @@ export async function readValue(page, step, state = {}) {
     return found ? cookieFingerprint(found.value) : null;
   }
   if (p === 'response_status' || p === 'response_text' || (typeof p === 'string' && (p.startsWith(RESPONSE_JSON_PREFIX) || p.startsWith(RESPONSE_JSON_EACH_PREFIX)
-    || p.startsWith(RESPONSE_JSON_LENGTH_PREFIX) || p.startsWith(RESPONSE_HEADER_PREFIX)))) {
+    || p.startsWith(RESPONSE_JSON_LENGTH_PREFIX) || p.startsWith(RESPONSE_HEADER_PREFIX) || p.startsWith(RESPONSE_SET_COOKIE_PREFIX)))) {
     const reply = state && state.reply;
-    if (!reply) throw new Error(`read ${p}: no request step has replied in this criterion`);
+    if (!reply) {
+      // a wait_response that caught nothing leaves no reply: no value read, not a failed step
+      if (state && state.replyMissed === true) return null;
+      throw new Error(`read ${p}: no request step has replied in this criterion`);
+    }
     if (p === 'response_status') return reply.status;
+    if (p.startsWith(RESPONSE_SET_COOKIE_PREFIX)) {
+      const set = reply.set_cookie;
+      if (set === null || typeof set !== 'object') return null;
+      const name = p.slice(RESPONSE_SET_COOKIE_PREFIX.length);
+      return Object.prototype.hasOwnProperty.call(set, name) ? set[name] : 'not set';
+    }
     if (p.startsWith(RESPONSE_HEADER_PREFIX)) {
       const v = (reply.headers || {})[p.slice(RESPONSE_HEADER_PREFIX.length).toLowerCase()];
       return typeof v === 'string' ? v : null;

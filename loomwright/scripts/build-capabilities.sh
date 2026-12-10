@@ -217,18 +217,34 @@ jq -R -s --arg us "$US" '
 # ---------------------------------------------------------------------------------------------------
 # frontmatter FILE — the block between a line-1 `---` and the next `---` (nothing when line 1 is not `---`).
 frontmatter() { awk 'NR == 1 { if ($0 != "---") exit; f = 1; next } f && $0 == "---" { exit } f { print }' "$1"; }
-# fmval FILE KEY — a top-level frontmatter scalar: surrounding quotes stripped; for a `|`/`>` block
-# scalar, the first line of the block.
-fmval() {
-  frontmatter "$1" | awk -v k="$2" -v q="'" '
-    blk { if ($0 ~ /^[ \t]+[^ \t]/) { sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); print; exit } if ($0 !~ /^[ \t]*$/) exit; next }
-    index($0, k ":") == 1 {
-      v = substr($0, length(k) + 2); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v)
-      if (v == "|" || v == ">" || v == "|-" || v == ">-") { blk = 1; next }
+# FM_AWK — the ONE frontmatter value reader, an awk library shared by fmval and cmd_read (so a fix here
+# reaches every consumer). Set FMK[key] = 1 for each wanted key, then call fm_scan(line) on every
+# frontmatter line in order. A key's value is its FIRST top-level `key:` line, trimmed, one layer of
+# surrounding quotes stripped; for a `|`/`>` block scalar, the first non-blank line of the block, trimmed
+# (a block whose next non-blank line is not indented has no value). Results: FMGOT[k] = the key's line
+# was seen; FMOK[k] = a value was read, in FMV[k]; FMBK = the key whose block is still open ("" = none).
+FM_AWK='
+  function fm_trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+  function fm_scan(line,   k, v, q) {
+    if (FMBK != "") {
+      if (line ~ /^[ \t]+[^ \t]/) { FMV[FMBK] = fm_trim(line); FMOK[FMBK] = 1; FMBK = ""; return }
+      if (line ~ /^[ \t]*$/) return
+      FMBK = ""
+    }
+    for (k in FMK) {
+      if ((k in FMGOT) || index(line, k ":") != 1) continue
+      FMGOT[k] = 1; v = fm_trim(substr(line, length(k) + 2)); q = "\047"
+      if (v == "|" || v == ">" || v == "|-" || v == ">-") { FMBK = k; return }
       if (length(v) >= 2 && ((substr(v, 1, 1) == "\"" && substr(v, length(v), 1) == "\"") || (substr(v, 1, 1) == q && substr(v, length(v), 1) == q)))
         v = substr(v, 2, length(v) - 2)
-      print v; exit
-    }'
+      FMV[k] = v; FMOK[k] = 1; return
+    }
+  }'
+# fmval FILE KEY — a top-level frontmatter scalar, read by FM_AWK.
+fmval() {
+  frontmatter "$1" | awk -v k="$2" "$FM_AWK"'
+    BEGIN { FMK[k] = 1 }
+    { fm_scan($0); if (k in FMOK) { print FMV[k]; exit } if ((k in FMGOT) && FMBK == "") exit }'
 }
 sorted_glob() { # sorted_glob DIR PATTERN — one path per line, locale-independent order
   ( cd "$1" 2>/dev/null && for p in $2; do [ -e "$p" ] && printf '%s\n' "$p"; done ) | env LC_ALL=C sort
@@ -389,13 +405,141 @@ jq -R -s --arg us "$US" --arg plugin "$PLUGIN_NAME" --argjson rules "$PRIMARY_RU
                       else ($rules[$blocks | join(",")] // null) end)})
   | sort_by(.name)' "$tmpd/agents.tsv" > "$tmpd/agents.json" || exit 1
 
-# commands[] — file stem + first line of the frontmatter description.
+# ---------------------------------------------------------------------------------------------------
+# commands[] — file stem + first line of the frontmatter description, plus the detail every command
+# declares in its own frontmatter, each key on ONE line:
+#   effect: read | local-write | outward   the most consequential class of any mode of the command
+#   needs: [a, b]                          tool names (lower-case) or env names (UPPER_CASE); [] = none
+#   exclusive: true | false                true = the command takes the per-checkout run lock
+#   subcommands: [a, b]   flags: [--a]     the declared surface; [] = none
+#   effect_by: {key: class, ...}           OPTIONAL — per-mode class; key = a declared subcommand, a
+#                                          declared flag or `default` (the bare invocation); a class is
+#                                          never above `effect`
+# Lists and the map are YAML flow style on one line; an item / key / class is one plain token
+# ([A-Za-z0-9_.-]). The doc body = the file after its frontmatter plus every split part it names with a
+# `<!-- split:begin <path> -->` marker (path relative to commands/). A subcommand is "mentioned" when it
+# occurs in that body as a whole word; a flag when it occurs bounded by characters outside [A-Za-z0-9-].
+# FAIL-CLOSED, one `build-capabilities: commands/<file>: <reason>` line and exit 1, no output written:
+# a missing key (effect_by excepted); an effect / effect_by class off the enum, or exclusive not a
+# boolean; a list or map in any other form; a split part that does not exist; a declared subcommand or
+# flag the body never mentions; an effect_by key that is not declared; an effect_by class above effect.
+# A HAND reading of each doc: checked here for form (and flags/subcommands for being mentioned), not
+# for truth. Published: effect string, exclusive boolean, needs/subcommands/flags sorted + de-duplicated
+# string arrays, effect_by an object ({} when absent).
+# ---------------------------------------------------------------------------------------------------
+# eff_rank CLASS — the ONE enum check for effect and effect_by classes, as its exit status (no
+# subshell): 0 read, 1 local-write, 2 outward, 3 off the enum.
+eff_rank() { case "$1" in read) return 0 ;; local-write) return 1 ;; outward) return 2 ;; *) return 3 ;; esac; }
+# cmd_read FILE — ONE awk pass over a command doc (the per-key fmval/frontmatter calls cost ~25 forks a
+# command). Each frontmatter key is read by the same FM_AWK reader fmval uses. Prints
+# `has=<key>` per key present, `effect=` / `exclusive=` / `description=` per value read, and `bad=<key>`
+# per list (needs, subcommands, flags) not a one-line `[a, b]` of plain tokens and for an effect_by
+# present but not a one-line `{k: v, ...}` of plain `key: class` pairs with no key repeated. Writes
+# $T/cmd.<list> (items, one per line), $T/cmd.effect_by (`k=v` lines), $T/cmd.body (the file after its
+# frontmatter) and $T/cmd.parts (the `<!-- split:begin <path> -->` paths of that body, in order).
+cmd_read() {
+  T="$tmpd" awk "$FM_AWK"'
+    function flow(k,   v, n, j, t, f) {
+      f = ENVIRON["T"] "/cmd." k; printf "" > f
+      v = FMV[k]
+      if (!(k in FMOK) || v !~ /^\[.*\]$/) { close(f); return 0 }
+      n = split(substr(v, 2, length(v) - 2), it, ",")
+      for (j = 1; j <= n; j++) { t = fm_trim(it[j]); if (t == "") continue
+        if (t !~ /^[A-Za-z0-9_.-]+$/) { close(f); return 0 }; print t > f }
+      close(f); return 1
+    }
+    function flowmap(   v, n, j, t, i, mk, c, f) {
+      f = ENVIRON["T"] "/cmd.effect_by"; printf "" > f
+      if (!("effect_by" in FMGOT)) { close(f); return 1 }
+      v = FMV["effect_by"]
+      if (!("effect_by" in FMOK) || v !~ /^\{.*\}$/) { close(f); return 0 }
+      n = split(substr(v, 2, length(v) - 2), it, ",")
+      for (j = 1; j <= n; j++) { t = fm_trim(it[j]); if (t == "") continue
+        i = index(t, ": "); mk = substr(t, 1, i - 1); c = substr(t, i + 2); sub(/^[ \t]+/, "", c)
+        if (i == 0 || mk !~ /^[A-Za-z0-9_.-]+$/ || c !~ /^[A-Za-z0-9_.-]+$/ || (mk in seen)) { close(f); return 0 }
+        seen[mk] = 1; print mk "=" c > f }
+      close(f); return 1
+    }
+    BEGIN { nk = split("description effect needs exclusive subcommands flags effect_by", keys, " ")
+      for (j = 1; j <= nk; j++) FMK[keys[j]] = 1
+      body = ENVIRON["T"] "/cmd.body"; parts = ENVIRON["T"] "/cmd.parts"; printf "" > body; printf "" > parts }
+    NR == 1 && $0 == "---" { infm = 1; next }
+    infm && $0 == "---" { infm = 0; next }
+    infm { fm_scan($0); next }
+    { print > body
+      if ($0 ~ /^<!-- split:begin [^ ]+ -->$/) print substr($0, 18, length($0) - 21) > parts }
+    END { close(body); close(parts)
+      for (j = 1; j <= nk; j++) if (keys[j] in FMGOT) print "has=" keys[j]
+      print "effect=" FMV["effect"]; print "exclusive=" FMV["exclusive"]; print "description=" FMV["description"]
+      if (!flow("needs")) print "bad=needs"; if (!flow("subcommands")) print "bad=subcommands"
+      if (!flow("flags")) print "bad=flags"; if (!flowmap()) print "bad=effect_by" }' "$1"
+}
+# unmentioned — `s=<tok>` for the first $tmpd/cmd.subcommands token and `f=<tok>` for the first
+# $tmpd/cmd.flags token that never occurs literally in $tmpd/cmd.body with neither neighbour in its
+# class (a subcommand: [A-Za-z0-9_], a whole word; a flag: [A-Za-z0-9-]); nothing when every token does.
+# A fixed-string scan (index()), never a regex built from a token; one awk for both lists.
+unmentioned() {
+  awk 'FILENAME == ARGV[1] { if ($0 != "") { tok[++n] = $0; cls[n] = "[A-Za-z0-9_]"; kind[n] = "s" } next }
+    FILENAME == ARGV[2] { if ($0 != "") { tok[++n] = $0; cls[n] = "[A-Za-z0-9-]"; kind[n] = "f" } next }
+    { for (j = 1; j <= n; j++) {
+        if (j in seen) continue
+        t = tok[j]; off = 0
+        while ((i = index(substr($0, off + 1), t)) > 0) {
+          p = off + i; b = (p > 1) ? substr($0, p - 1, 1) : ""; a = substr($0, p + length(t), 1)
+          if (b !~ cls[j] && a !~ cls[j]) { seen[j] = 1; break }
+          off = p } } }
+    END { for (j = 1; j <= n; j++) if (!(j in seen) && !(kind[j] in done)) { print kind[j] "=" tok[j]; done[kind[j]] = 1 } }' \
+    "$tmpd/cmd.subcommands" "$tmpd/cmd.flags" "$tmpd/cmd.body"
+}
+# joinf FILE — sets J to FILE's lines joined as `a,b,` (builtins only; no item carries a comma).
+joinf() { J=""; while IFS= read -r x; do J="$J$x,"; done < "$1"; }
+cmd_fail() { echo "build-capabilities: commands/$1: $2" >&2; exit 1; }
+NL='
+'
 : > "$tmpd/commands.tsv"
 while IFS= read -r rel; do
-  printf '%s%s%s\n' "${rel%.md}" "$US" "$(fmval "$ROOT/commands/$rel" description)" >> "$tmpd/commands.tsv"
+  f="$ROOT/commands/$rel"
+  have=" "; bad=" "; eff=""; excl=""; desc=""
+  while IFS= read -r l; do
+    case "$l" in
+      has=*) have="$have${l#has=} " ;; bad=*) bad="$bad${l#bad=} " ;;
+      effect=*) eff="${l#effect=}" ;; exclusive=*) excl="${l#exclusive=}" ;; description=*) desc="${l#description=}" ;;
+    esac
+  done < <(cmd_read "$f")
+  for k in effect needs exclusive subcommands flags; do case "$have" in *" $k "*) ;; *) cmd_fail "$rel" "missing required frontmatter key '$k'" ;; esac; done
+  eff_rank "$eff"; erank=$?
+  [ "$erank" -le 2 ] || cmd_fail "$rel" "effect is not one of read|local-write|outward (got '$eff')"
+  case "$excl" in true|false) ;; *) cmd_fail "$rel" "exclusive is not true|false (got '$excl')" ;; esac
+  for k in needs subcommands flags; do case "$bad" in *" $k "*) cmd_fail "$rel" "$k is not a one-line [a, b] list" ;; esac; done
+  case "$bad" in *" effect_by "*) cmd_fail "$rel" "effect_by is not a one-line {key: class} map" ;; esac
+  while IFS= read -r part; do
+    [ -f "$ROOT/commands/$part" ] || cmd_fail "$rel" "split part does not exist: $part"
+    { cat "$ROOT/commands/$part"; echo; } >> "$tmpd/cmd.body"
+  done < "$tmpd/cmd.parts"
+  um_s=""; um_f=""
+  while IFS= read -r l; do case "$l" in s=*) um_s="${l#s=}" ;; f=*) um_f="${l#f=}" ;; esac; done < <(unmentioned)
+  [ -z "$um_s" ] || cmd_fail "$rel" "subcommand is not mentioned in the doc or its split parts: $um_s"
+  [ -z "$um_f" ] || cmd_fail "$rel" "flag is not mentioned in the doc or its split parts: $um_f"
+  joinf "$tmpd/cmd.needs"; j_needs="$J"; joinf "$tmpd/cmd.subcommands"; j_subs="$J"
+  joinf "$tmpd/cmd.flags"; j_flags="$J"; joinf "$tmpd/cmd.effect_by"; j_eby="$J"
+  decl="$NL${j_subs//,/$NL}${j_flags//,/$NL}default$NL"
+  while IFS='=' read -r k c; do
+    case "$decl" in *"$NL$k$NL"*) ;; *) cmd_fail "$rel" "effect_by key is not a declared subcommand, flag or default: $k" ;; esac
+    eff_rank "$c"; crank=$?
+    [ "$crank" -le 2 ] || cmd_fail "$rel" "effect_by class is not one of the effect classes: $k: $c"
+    [ "$crank" -le "$erank" ] || cmd_fail "$rel" "effect_by $k: $c is above the command's effect ($eff)"
+  done < "$tmpd/cmd.effect_by"
+  printf '%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s\n' "${rel%.md}" "$US" "$desc" "$US" "$eff" "$US" \
+    "$j_needs" "$US" "$excl" "$US" "$j_subs" "$US" "$j_flags" "$US" "$j_eby" >> "$tmpd/commands.tsv"
 done < <(sorted_glob "$ROOT/commands" '*.md')
-jq -R -s --arg us "$US" 'split("\n") | map(select(length > 0) | split($us)
-  | {name: .[0], description: (if (.[1] // "") == "" then null else .[1] end)}) | sort_by(.name)' \
+jq -R -s --arg us "$US" '
+  def csv: split(",") | map(select(length > 0));
+  split("\n") | map(select(length > 0) | split($us)
+  | {name: .[0], description: (if (.[1] // "") == "" then null else .[1] end),
+     effect: .[2], needs: (.[3] | csv | unique), exclusive: (.[4] == "true"),
+     subcommands: (.[5] | csv | unique), flags: (.[6] | csv | unique),
+     effect_by: (.[7] | csv | map(capture("^(?<key>[^=]+)=(?<value>.*)$")) | if length == 0 then {} else from_entries end)})
+  | sort_by(.name)' \
   "$tmpd/commands.tsv" > "$tmpd/commands.json" || exit 1
 
 # skills[] — frontmatter name, else the directory name.

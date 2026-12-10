@@ -49,7 +49,10 @@ at most 15 `goto`, `click`, `fill`, `select`, `check`, `press`, `wait_for`, `req
 (`localhost`): try the request your plan will send, to see its reply, rather than guessing a body
 field or a reply pointer. The output then also holds `replies`, each request's `status`,
 `headers` and the first 2 KiB of its `body`, so you can see a reply's shape before you plan a
-read of it. Content that
+read of it. When the prefix holds an action, the output also holds `requests`: one `{step, method,
+path, status}` per request the page started after the first action, `step` the last action before
+it (no body, header or query). Click the button a criterion is about in a prefix to see which
+request it sends, and name that method and path in a `wait_response`. Content that
 only appears after an action (a dialog, a menu, a validation message) is absent from the tree
 until a prefix performs that action, so snapshot the page in the state a criterion needs before
 you name its controls. Every call counts against `snapshot_budget`; `NOT_VERIFIABLE
@@ -114,6 +117,12 @@ Each step is an object with `type` and exactly these fields:
 - `check` — `locator`, optional `checked` (true or false)
 - `press` — `key`, optional `locator`
 - `wait_for` — `locator`, `state` (`attached`, `detached`, `visible`, `hidden`)
+- `wait_response` — `method` (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`), `url` (absolute, its
+  origin one of `origins`; a `*` in its path stands for any text within one path segment, as in
+  `<origin>/api/items/*`; its query is ignored). It sends nothing: it catches the first matching
+  response whose request the page started after the last action before it, and the response
+  reads below then read that response. Only after an action in the same criterion
+  (`response_without_action`), never in a snapshot prefix, and not an action itself
 - `request` — `method` (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`), `url`, optional `json` (a JSON
   object body, not for `GET`; a string leaf may be `{{NAME}}`) or optional `body` (a raw text body
   instead, for a body that is not JSON or is malformed on purpose), optional `headers` (name to
@@ -135,7 +144,10 @@ Each step is an object with `type` and exactly these fields:
   `absent "\"contactEmail\""` on it, because a key returned as `null` is still returned. Do not
   judge "never returns X" by X's value being null: the seeded data may simply hold no X, so the
   bug cannot show in the value. `response_json_length:<pointer>`
-  or `response_header:<name>` of the last `request` before it; `cookie:<name>` (a fingerprint of that
+  or `response_header:<name>` of the last `request` or `wait_response` before it;
+  `response_set_cookie:<name>` of the last `wait_response` (`set` plus the `HttpOnly`, `Secure`
+  and `SameSite=…` flags the response set that cookie with, as `set; HttpOnly; SameSite=Lax`, or
+  `not set`; never its value; `response_header:set-cookie` reads no value); `cookie:<name>` (a fingerprint of that
   cookie, never its value); `cookie_attribute:<name>:<attribute>` (`http_only`, `secure`,
   `same_site`, `path` or `domain` of that cookie: "the cookie is HttpOnly" is
   `cookie_attribute:<name>:http_only` then `equals true`).
@@ -191,8 +203,34 @@ with) is not `side_effect_not_observable`: plan its sign-in with literal values 
 (see `env_names` above), else with `{{NAME}}` values, which a run without them reports as BLOCKED
 `placeholder_unset`.
 
-`side_effect_not_observable` is the reason only when neither a page nor a reply shows the effect
-(an email sent, a job queued that no page or endpoint reports).
+## Criteria about the reply a page action caused: `wait_response`
+
+A criterion about the status, the reply or a cookie that a page's own action causes ("a wrong
+password gets a 401", "the 11th sign-in gets a 429", "saving returns the new id", "signing in sets
+an HttpOnly session cookie") is checked with the action, a `wait_response` naming the request it
+sends (find it in a snapshot's `requests`), and a response read. A `request` step would only show
+what the server does with a request you built, not that the page sends it. Try this before you
+fall back to `side_effect_not_observable`.
+
+Positive — "submitting a wrong password answers 401":
+
+```json
+[{"type": "goto", "url": "<origin>/sign-in"},
+ {"type": "fill", "locator": {"label": "Email"}, "value": "<an account's email, as env_names allows>"},
+ {"type": "fill", "locator": {"label": "Password"}, "value": "wrong-password"},
+ {"type": "click", "locator": {"role": "button", "name": "Sign in"}},
+ {"type": "wait_response", "method": "POST", "url": "<origin>/api/login"},
+ {"type": "read", "property": "response_status"},
+ {"type": "expect", "op": "equals", "value": 401}]
+```
+
+When no matching response comes within the step's time, nothing is read and the criterion is
+NOT_VERIFIABLE, never PASS; the same when the first matching request does not answer in time,
+even if a later one does: name the method and path a snapshot showed, not a guess.
+
+`side_effect_not_observable` is the reason only when neither a page nor a reply (a `request`'s,
+or one a `wait_response` caught) shows the effect (an email sent, a job queued that no page or
+endpoint reports).
 
 ## The rules the lint enforces
 
@@ -226,8 +264,8 @@ with) is not `side_effect_not_observable`: plan its sign-in with literal values 
     {"type": "expect", "op": "changed_from", "value": false}]
    ```
 
-   Only when no page you could snapshot and no reply from a `request` within `origins` shows the
-   side effect, list the criterion under `not_planned` with `side_effect_not_observable`. Its
+   Only when no page you could snapshot and no reply from a `request` or a `wait_response`
+   within `origins` shows the side effect, list the criterion under `not_planned` with `side_effect_not_observable`. Its
    `detail` is required: name the pages and endpoints you looked at and why none of them shows the
    effect (for example, it is an email sent, or a server-side record no page or endpoint lists).
 4. **State what you assumed.** `interpretation` is one sentence; `unverified_assumptions` lists,

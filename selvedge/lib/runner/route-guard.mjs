@@ -25,7 +25,8 @@
 // with its redirect and credentials modes (FETCH_MODE_HEADER, removed before anything is sent).
 //   follow   (every navigation, form and XHR, and a fetch tagged follow): the route layer checks
 //            the hop with checkRequest before sending it — a hop to a remote origin is refused
-//            remote_mutation_refused (layer 'route') — and follows it itself, with the browser's
+//            remote_mutation_refused (layer 'route'; the record names the hop's url, the hop it
+//            was redirected from and the URL the page requested, requestUrl) — and follows it itself, with the browser's
 //            redirect rules for credentials: Authorization is dropped once a hop changes origin,
 //            and cookies go only where the credentials mode lets them (redirectHopHeaders).
 //   manual, error, or unknown (a fetch with no valid tag: a Worker's fetch, a no-cors POST): the
@@ -351,7 +352,7 @@ export async function openGuardedContext({ chromium, config, lookup, routeLayer 
           }
           const hopDecision = checkRequest(config, next, nextMethod);
           if (!hopDecision.allow) {
-            blocks.push(Object.freeze({ reason: hopDecision.reason, origin: hopDecision.origin, host: hopDecision.host, layer: 'route', method: nextMethod, url: next, redirectedFrom: hopUrl }));
+            blocks.push(Object.freeze({ reason: hopDecision.reason, origin: hopDecision.origin, host: hopDecision.host, layer: 'route', method: nextMethod, url: next, redirectedFrom: hopUrl, requestUrl: url }));
             await route.abort('blockedbyclient');
             return;
           }

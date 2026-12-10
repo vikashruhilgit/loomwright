@@ -1,5 +1,10 @@
 ---
 description: Translate business problems into user stories (Beads-optional) with acceptance criteria
+effect: outward
+needs: [git]
+exclusive: false
+subcommands: []
+flags: [--mvp-only, --discovery, --brainstorm, --non-interactive, --project]
 ---
 
 # Command: /product-owner
