@@ -237,7 +237,9 @@ case_ac5_endpoint() {
   newhome; newrepo
   local reg ep out; reg="$(reg_only observability)"
   for ep in "" " " "http://" "http:localhost:4318" "https:/localhost:4318" "http://%" "http://:::" \
-            "localhost:4318:9" "http://." "http://user@:4318/v1" "http://[:::]" "http://x:99999" "http://a b"; do
+            "localhost:4318:9" "http://." "http://user@:4318/v1" "http://[:::]" "http://x:99999" "http://a b" \
+            "http://[:]:4318" "http://[:1]" "http://[1:2]" "http://[1.2:3]" "http://[1:2:3:4:5:6:7:8::]" \
+            "http://[::ffff:1.2.3.04]" "http://999.999.999.999" "http://10.0.0.256" "http://08.0.0.1" "http://4294967296" "http://0x7g.0.0.1"; do
     otlp_settings "$ep"
     out="$(REG_UNDER_TEST="$reg" run_ss --)"
     expect "$out" observability partial "ac5: endpoint '$ep'"
@@ -258,14 +260,17 @@ case_ac6_loopback() {
   for ep in "http://localhost:4318" "LOCALHOST:4318" "http://user@localhost:4318/v1" "http://localhost.:4318" \
             "http://127.0.0.1:4318" "http://127.0.0.2" "http://0" "http://0:4318" "http://0.0.0.0:4318" \
             "http://2130706433:4318" "http://0x7f000001" "http://[::1]:4318" "http://[::]" \
-            "http://[::ffff:127.0.0.1]:4318" "  http://localhost:4318  "; do
+            "http://[::ffff:127.0.0.1]:4318" "  http://localhost:4318  " "http://[0::1]" \
+            "http://[0:0:0:0:0:ffff:7f00:1]" "http://[::127.0.0.1]" "http://0177.0.0.1" "http://0x7f.0.0.1" \
+            "http://017700000001" "http://127.1" "http://foo.localhost:4318"; do
     otlp_settings "$ep"
     out="$(REG_UNDER_TEST="$reg" run_ss --)"
     expect "$out" observability partial "ac6: local endpoint '$ep'"
     detail_has "$out" observability "local stack copy is missing" "ac6: local endpoint '$ep'"
   done
   for ep in "https://otel.example.invalid:4318" "http://[2001:db8::1]:4318" "http://10.0.0.5:4318" \
-            "  https://otel.example.invalid  " "http://3232235521" "http://127.example.com" "http://localhost:4318@evil.example"; do
+            "  https://otel.example.invalid  " "http://3232235521" "http://127.example.com" "http://localhost:4318@evil.example" \
+            "http://[1:2:3:4:5:6:7:8]" "http://[::ffff:10.0.0.1]" "http://0x7f.example" "http://localhost.example"; do
     otlp_settings "$ep"
     out="$(REG_UNDER_TEST="$reg" run_ss --)"
     expect "$out" observability done "ac6: external endpoint '$ep'"
@@ -359,6 +364,16 @@ case_ac9_root() {
   got="$(REG_UNDER_TEST="$reg" ROOT_UNDER_TEST="$TMP/lone.git" run_ss --)"
   printf '%s' "$got" | jq -e '.schema_version == 1 and (.error | startswith("usage: --root"))' >/dev/null \
     && ok || no "ac9: --root at a bare git dir: not refused: $got"
+  # a --root directory cd cannot enter: refused, never a status for the caller's cwd
+  rm -rf "$TMP/noexec"; mkdir -p "$TMP/noexec/.beads"; chmod 000 "$TMP/noexec"
+  got="$(REG_UNDER_TEST="$reg" ROOT_UNDER_TEST="$TMP/noexec" run_ss LOOMWRIGHT_BD_BIN="$STUB/bd" --)"
+  chmod 755 "$TMP/noexec"
+  printf '%s' "$got" | jq -e '.schema_version == 1 and (.error | startswith("usage: --root"))' >/dev/null \
+    && ok || no "ac9: --root unreadable: not refused: $got"
+  # a relative --root never resolves through the caller's CDPATH
+  rm -rf "$TMP/relroot" "$TMP/cdp"; mkdir -p "$TMP/relroot/.beads" "$TMP/cdp/relroot"
+  got="$(REG_UNDER_TEST="$reg" ROOT_UNDER_TEST=relroot run_ss LOOMWRIGHT_BD_BIN="$STUB/bd" CDPATH="$TMP/cdp" -- | jq -c '.modules')"
+  [ "$got" = "$want" ] && ok || no "ac9: --root relative with CDPATH: $got"
 }
 
 case_ac10_secrets() {
@@ -492,7 +507,8 @@ leg_root_env() {
 
 leg_telemetry_webhook() {
   newhome; newrepo
-  local out reg; reg="$TMP/reg-tw.md"
+  local out reg nl="
+"; reg="$TMP/reg-tw.md"
   awk '/^### Pattern 2/ {s = 1; print; next} s && /^### / {s = 0}
     s && /^\| `[^`]+` \|/ { if (index($0, "| `telemetry` |") != 1 && index($0, "| `webhook` |") != 1 && index($0, "| `notifications` |") != 1) next } {print}' "$REG" > "$reg"
   out="$(REG_UNDER_TEST="$reg" run_ss --)"
@@ -507,6 +523,12 @@ leg_telemetry_webhook() {
   egress '{"schema_version":1,"repos":{"acme/widget":{"telemetry":"no"}}}'
   expect "$(REG_UNDER_TEST="$reg" run_ss --)" telemetry done "telemetry declined"
   expect "$(REG_UNDER_TEST="$reg" run_ss LOOMWRIGHT_WEBHOOK_URL=https://env.invalid/x --)" webhook done "webhook env"
+  # an env value the egress resolver refuses (embedded newline) is not a webhook: done comes only from it
+  out="$( cd "$TMP" && env -i HOME="$H" PATH="$BASEPATH" TMPDIR="$TMP" GIT_CEILING_DIRECTORIES="$TMP" GIT_CONFIG_NOSYSTEM=1 \
+      GIT_CONFIG_GLOBAL=/dev/null LOOMWRIGHT_SETUP_REGISTRY="$reg" LOOMWRIGHT_WEBHOOK_URL="https://h.invalid/a${nl}b" \
+      "$BASH" "${SS_UNDER_TEST:-$SS}" --json --root "$R" )"
+  expect "$out" webhook missing "webhook env value the resolver refuses"
+  detail_has "$out" webhook "resolver refused" "webhook env value the resolver refuses"
   egress '{broken'
   out="$(REG_UNDER_TEST="$reg" run_ss --)"
   expect "$out" telemetry unknown "telemetry unreadable egress"; expect "$out" webhook unknown "webhook unreadable egress"
@@ -640,13 +662,20 @@ run_mutants() {
     && killed_by "AC3 providers read from config.json .routing" case_ac3_providers
   mut_apply delete '[ -z "$reason" ] || { row providers partial' && killed_by "AC4 reason check dropped" case_ac4_providers
   mut_apply delete 'otlp_endpoint_ok "$ep" || { row observability partial' && killed_by "AC5 endpoint validation removed" case_ac5_endpoint
-  mut_apply delete '[ "${#h}" -eq 10 ] && [ "$h" -ge 2130706432 ]' && mut_apply delete '\[::ffff:127.*\]) return 0 ;;' \
-    && killed_by "AC6 decimal and ::ffff:127 loopback arms removed" case_ac6_loopback
+  mut_apply delete 'ipv6_expand "$host" >/dev/null || return 1' && mut_apply delete '[ "$rc" -ne 2 ] || return 1' \
+    && killed_by "AC5 bracket / numeric host parse dropped from the shape check" case_ac5_endpoint
+  mut_apply delete 'x="$(ipv6_expand "$h")" && case' && mut_apply delete 'x="$(ipv4_value "$h")" && {' \
+    && killed_by "AC6 parsed IPv6 / IPv4 loopback arms removed" case_ac6_loopback
   mut_apply flip 'row observability partial "local stack booting' 'row observability done "local stack booting' \
     && killed_by "AC6 starting container mapped to done" case_ac6_stack
   mut_apply delete "tr '\\200-\\377' '?'" && killed_by "AC7 high-byte mapping dropped from the error object" case_ac7_robust
   mut_apply delete '[ "$HOME_SET" -eq 1 ] || { row "$m" unknown' && killed_by "AC8 HOME guard deleted" case_ac8_home
   mut_apply delete '[ -n "$SS_TOP" ] || SS_TOP="$(gitdir_owner "$ROOT")"' && killed_by "AC9 .git -> work tree resolution skipped" case_ac9_root
+  mut_apply flip 'ROOT="$(cd "$ROOT" 2>/dev/null && pwd)" && [ -n "$ROOT" ] || ss_err' 'ROOT="$(cd "$ROOT" && pwd)"; true || ss_err' \
+    && killed_by "AC9 unchecked cd into --root" case_ac9_root
+  mut_apply delete 'unset CDPATH' && killed_by "AC9 CDPATH left set" case_ac9_root
+  mut_apply flip 'if [ -n "$(ekey WEBHOOK_URL)" ]; then' 'if [ -n "$(ekey WEBHOOK_URL)${LOOMWRIGHT_WEBHOOK_URL:-}" ]; then' \
+    && killed_by "AC3 webhook done from the raw env var" leg_telemetry_webhook
   mut_apply flip 'map(.detail |= (scrub | .[0:160]))' 'map(.detail |= (.[0:160] | scrub))' && killed_by "AC10 cap before scrub" case_ac10_secrets
   mut_apply delete 'export GIT_ALLOW_PROTOCOL=' && killed_by "AC11 GIT_ALLOW_PROTOCOL export deleted" case_ac11_offline
   mut_apply delete '[ "$NETWORK" -eq 1 ] || ! env LC_ALL=C grep -q' && killed_by "AC11 memory offline verdict passed through" case_ac11_memory

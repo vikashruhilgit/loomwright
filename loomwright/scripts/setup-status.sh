@@ -57,9 +57,14 @@
 #
 # OBSERVABILITY ENDPOINT. With telemetry on and not console mode, ONE anchored URL-shape check runs
 # first (string, trimmed, optional http(s):// scheme, optional userinfo, a bracketed IPv6 or DNS-label
-# host, optional numeric port, optional path); a value it rejects is `partial`. Then a loopback or
-# any-address host (localhost, 127.*, 0, 0.0.0.0, a decimal or hex IPv4 integer in 127/8, [::1], [::],
-# [::ffff:127.*]) is LOCAL and goes to the local-stack check; any other host is `done — external`.
+# host, optional numeric port, optional path); a value it rejects is `partial`. The host is then
+# PARSED, the way a WHATWG URL parser reads it, never matched by spelling: a bracketed host must be an
+# IPv6 address (8 groups of 1-4 hex digits, fewer only with exactly one `::`, an optional trailing
+# dotted IPv4), and a host whose last label is numeric (decimal, 0x hex, leading-0 octal) must be an
+# IPv4 address (at most 4 parts, each in range) — anything else is `partial`. A loopback or
+# any-address host (localhost and *.localhost, IPv4 127/8 or 0.0.0.0 in any spelling, IPv6 ::1, ::,
+# ::ffff:127.0.0.0/104, ::127.0.0.0/104) is LOCAL and goes to the local-stack check; any other host is
+# `done — external`.
 #
 # SECRETS NEVER LEAVE. Each row's detail is built from fixed text (a helper's value line is never
 # echoed), and as a second fence every known CREDENTIAL value — the webhook URL (env, user scope,
@@ -95,7 +100,9 @@ ss_err() { # <message> — print the one-line error object and exit 0. No jq her
   exit 0
 }
 
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# a relative cd must never resolve through the caller's CDPATH (cd would also print the path)
+unset CDPATH
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" && [ -n "$HERE" ] || ss_err "could not locate the script dir"
 SS_BASH="${BASH:-bash}"
 JQ="${LOOMWRIGHT_JQ_BIN:-jq}"
 REGISTRY="${LOOMWRIGHT_SETUP_REGISTRY:-$HERE/../skills/setup/SKILL.md}"
@@ -129,8 +136,8 @@ printf '{}' | "$JQ" -e . >/dev/null 2>&1 || ss_err "jq not found - setup-status.
 gitdir_owner() {
   local gd top
   gd="$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)" && [ -n "$gd" ] && [ -d "$gd" ] || return 0
-  gd="$(cd "$gd" && pwd -P)"
-  case "$(cd "$1" && pwd -P)/" in
+  gd="$(cd "$gd" 2>/dev/null && pwd -P)" && [ -n "$gd" ] || return 1
+  case "$(cd "$1" 2>/dev/null && pwd -P)/" in
     "$gd"/*) ;;
     *) return 0 ;;
   esac
@@ -144,7 +151,7 @@ if [ -z "$ROOT" ]; then
   [ -n "$ROOT" ] || ROOT="$PWD"
 fi
 [ -d "$ROOT" ] || ss_err "usage: --root $ROOT is not a directory"
-ROOT="$(cd "$ROOT" && pwd)"
+ROOT="$(cd "$ROOT" 2>/dev/null && pwd)" && [ -n "$ROOT" ] || ss_err "usage: --root is not accessible (cd into it failed)"
 SS_TOP="$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null)" || SS_TOP=""
 [ -n "$SS_TOP" ] || SS_TOP="$(gitdir_owner "$ROOT")" || ss_err "usage: --root $ROOT is inside a git dir no work tree owns"
 [ -n "$SS_TOP" ] && [ -d "$SS_TOP" ] && ROOT="$SS_TOP"
@@ -205,38 +212,114 @@ otlp_host() {
   printf '%s' "$h" | tr '[:upper:]' '[:lower:]'
 }
 
+# ipv4_value <host> — the WHATWG IPv4 parse of a host. Prints the 32-bit value (exit 0) when the host
+# is an IPv4 address; exit 1 when its last label is not numeric (a DNS name); exit 2 when it ends in a
+# number but is no valid IPv4 address (a part not a number, more than 4 parts, a part out of range).
+ipv4_value() {
+  local h="$1" rest p d base v n dots i=0 acc=0
+  case "${h##*.}" in
+    0x*) case "${h##*.}" in 0x*[!0-9a-f]*) return 1 ;; esac ;;
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  dots="${h//[!.]/}"; n=$((${#dots} + 1))
+  [ "$n" -le 4 ] || return 2
+  rest="$h"
+  while :; do
+    p="${rest%%.*}"
+    case "$p" in
+      0x*) d="${p#0x}"; base=16; case "$d" in *[!0-9a-f]*) return 2 ;; esac ;;
+      0?*) d="${p#0}"; base=8; case "$d" in *[!0-7]*) return 2 ;; esac ;;
+      '') return 2 ;;
+      *) d="$p"; base=10; case "$d" in *[!0-9]*) return 2 ;; esac ;;
+    esac
+    while :; do case "$d" in 0?*) d="${d#0}" ;; *) break ;; esac; done
+    [ -n "$d" ] || d=0
+    [ "${#d}" -le 11 ] || return 2
+    v=$((${base}#$d)); i=$((i + 1))
+    if [ "$i" -lt "$n" ]; then
+      [ "$v" -le 255 ] || return 2
+      acc=$((acc + (v << (8 * (4 - i)))))
+      rest="${rest#*.}"
+    else
+      [ "$v" -lt $((1 << (8 * (5 - n)))) ] || return 2
+      printf '%s' "$((acc + v))"; return 0
+    fi
+  done
+}
+
+# ipv6_groups <text> — <text> as `:`-separated groups of 1-4 hex digits, each printed zero-padded to 4
+# and followed by a space; exit 1 on an empty or malformed group.
+ipv6_groups() {
+  local rest="$1" g
+  while :; do
+    g="${rest%%:*}"
+    case "$g" in ''|?????*|*[!0-9a-f]*) return 1 ;; esac
+    printf '%04x ' "$((16#$g))"
+    case "$rest" in *:*) rest="${rest#*:}" ;; *) return 0 ;; esac
+  done
+}
+
+# ipv6_expand <[host]> — the WHATWG IPv6 parse of a bracketed host: prints the 8 groups, 4 lower-case
+# hex digits each, `:`-joined (exit 0); exit 1 when it is no IPv6 address.
+ipv6_expand() {
+  local s v4 p o i=0 l="" r="" nl nr z=""
+  case "$1" in \[*\]) s="${1#\[}"; s="${s%\]}" ;; *) return 1 ;; esac
+  s="$(printf '%s' "$s" | tr '[:upper:]' '[:lower:]')"
+  case "$s" in *:*) ;; *) return 1 ;; esac
+  case "$s" in *.*)                                  # a trailing dotted IPv4: exactly 4 decimal octets
+    v4="${s##*:}"; s="${s%:*}:"; o=""
+    case "$v4" in *.*.*.*.*|*..*|.*|*.) return 1 ;; *.*.*.*) ;; *) return 1 ;; esac
+    while [ "$i" -lt 4 ]; do
+      p="${v4%%.*}"; v4="${v4#*.}"; i=$((i + 1))
+      case "$p" in ''|*[!0-9]*|0?*|????*) return 1 ;; esac
+      [ "$p" -le 255 ] || return 1
+      o="$o$(printf '%02x' "$p")"; [ "$i" -ne 2 ] || o="$o:"
+    done
+    s="$s$o" ;;
+  esac
+  case "$s" in *:::*|*::*::*) return 1 ;; esac
+  case "$s" in
+    *::*)
+      [ -z "${s%%::*}" ] || l="$(ipv6_groups "${s%%::*}")" || return 1
+      [ -z "${s#*::}" ] || r="$(ipv6_groups "${s#*::}")" || return 1
+      nl="${l//[!\ ]/}"; nr="${r//[!\ ]/}"
+      [ $((${#nl} + ${#nr})) -le 7 ] || return 1
+      i=$((8 - ${#nl} - ${#nr})); while [ "$i" -gt 0 ]; do z="${z}0000 "; i=$((i - 1)); done
+      l="$l$z$r" ;;
+    *) l="$(ipv6_groups "$s")" || return 1; nl="${l//[!\ ]/}"; [ "${#nl}" -eq 8 ] || return 1 ;;
+  esac
+  l="${l% }"; printf '%s' "${l// /:}"
+}
+
 # otlp_endpoint_ok <value> — the ONE anchored URL-shape check (exit 0 = well-formed): optional
 # http(s):// scheme, optional userinfo, a bracketed IPv6 or DNS-label host, optional numeric port
 # (<= 65535), optional path / query / fragment; nothing else, no whitespace or control byte anywhere.
+# The host is then parsed: a bracketed host must be an IPv6 address, a numeric-ending one an IPv4.
 otlp_endpoint_ok() {
-  local LC_ALL=C ep="$1" lbl re hp v6 port
+  local LC_ALL=C ep="$1" lbl re hp host port rc
   lbl='[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?'
   re="^([Hh][Tt][Tt][Pp]([Ss])?://)?([A-Za-z0-9._~%!\$&'()*+,;=:-]+@)?(\\[[0-9A-Fa-f:.]+\\]|${lbl}(\\.${lbl})*\\.?)(:[0-9]{1,5})?([/?#][^[:space:][:cntrl:]]*)?\$"
   [[ $ep =~ $re ]] || return 1
-  hp="$(otlp_hostport "$ep")"
+  hp="$(otlp_hostport "$ep")"; host="$(otlp_host "$ep")"
   case "$hp" in
-    \[*) v6="${hp#\[}"; v6="${v6%%\]*}"; port="${hp#*\]}"; port="${port#:}"
-      case "$v6" in *:*) ;; *) return 1 ;; esac          # an IPv6 literal has a colon
-      case "$v6" in *:::*|*::*::*) return 1 ;; esac      # at most one `::`, never `:::`
+    \[*) port="${hp#*\]}"; port="${port#:}"
+      ipv6_expand "$host" >/dev/null || return 1        # structurally an IPv6 address, or refused
       ;;
-    *:*) port="${hp##*:}" ;;
-    *) port="" ;;
+    *) case "$hp" in *:*) port="${hp##*:}" ;; *) port="" ;; esac
+      ipv4_value "$host" >/dev/null; rc=$?
+      [ "$rc" -ne 2 ] || return 1                       # ends in a number, but no IPv4 address
+      ;;
   esac
   [ -z "$port" ] || [ "$((10#$port))" -le 65535 ] || return 1
   return 0
 }
 
-# is_local_host <host from otlp_host> — loopback or any-address (exit 0 = LOCAL)
+# is_local_host <host from otlp_host> — loopback or any-address, decided on the PARSED address (exit 0 = LOCAL)
 is_local_host() {
-  local h="$1"
-  case "$h" in
-    localhost|0|0.0.0.0|\[::1\]|\[::\]|\[0:0:0:0:0:0:0:1\]|\[0:0:0:0:0:0:0:0\]) return 0 ;;
-    127.*) case "$h" in *[!0-9.]*) return 1 ;; *) return 0 ;; esac ;;
-    \[::ffff:127.*\]) return 0 ;;
-    \[::ffff:7f[0-9a-f][0-9a-f]:*\]) return 0 ;;
-    [1-9]*) case "$h" in *[!0-9]*) ;; *) [ "${#h}" -eq 10 ] && [ "$h" -ge 2130706432 ] && [ "$h" -le 2147483647 ] && return 0 ;; esac ;;
-    0x7f??????) case "${h#0x}" in *[!0-9a-f]*) ;; *) return 0 ;; esac ;;
-  esac
+  local h="$1" x
+  case "$h" in localhost|*.localhost) return 0 ;; esac
+  x="$(ipv6_expand "$h")" && case "$x" in 0000:0000:0000:0000:0000:0000:0000:000[01]|0000:0000:0000:0000:0000:ffff:7f??:????|0000:0000:0000:0000:0000:0000:7f??:????) return 0 ;; esac
+  x="$(ipv4_value "$h")" && { [ "$x" -eq 0 ] || [ $((x >> 24)) -eq 127 ]; } && return 0
   return 1
 }
 
@@ -320,13 +403,16 @@ check_notifications() {
   row notifications done "active (built-in hooks)" "" ""
 }
 
+# done is decided ONLY by the resolver's WEBHOOK_URL (it sanitises the env override and the user scope);
+# the env var only picks the source label
 check_webhook() {
-  local d
-  if [ -n "${LOOMWRIGHT_WEBHOOK_URL:-}" ]; then row webhook done "set (source: env var)" "" ""; return; fi
+  local d src="user-scope config"
+  [ -z "${LOOMWRIGHT_WEBHOOK_URL:-}" ] || src="env var"
+  if [ -n "$(ekey WEBHOOK_URL)" ]; then row webhook done "set (source: $src)" "" ""; return; fi
   if egress_unreadable; then row webhook unknown "user-scope egress file is unreadable or not a JSON object" "/setup webhook" runnable; return; fi
   if [ -z "$(ekey REPO_SLUG)" ]; then row webhook unknown "not a git repo - the webhook is keyed by repo slug" "/setup webhook" runnable; return; fi
-  if [ -n "$(ekey WEBHOOK_URL)" ]; then row webhook done "set (source: user-scope config)" "" ""; return; fi
   d="not set"
+  [ -z "${LOOMWRIGHT_WEBHOOK_URL:-}" ] || d="not set (LOOMWRIGHT_WEBHOOK_URL is set but the egress resolver refused its value)"
   [ -z "$(ekey REPO_REQUESTED_WEBHOOK_URL)" ] || d="not set (a repo-relative webhook_url is present but not honoured)"
   row webhook missing "$d" "/setup webhook" manual_input webhook_url
 }

@@ -8,9 +8,10 @@ and `fix_kind` are null exactly when the row is `done`, `fix_kind` is `runnable`
 carries names, never values. Each row comes from the module's own read-only check: providers from
 `resolve-routing.sh seat` for every listed seat (`done` only when a seat resolves to a non-Claude provider), base
 branch from the base-branch resolver, memory, rules and status line from their helpers' `check`. The observability
-row runs ONE anchored URL-shape check on the OTLP endpoint before the local/external split, so a malformed or
-scheme-confused endpoint reads `partial`, never `done — external endpoint`, and loopback spellings such as `0`,
-`2130706433` and `[::ffff:127.0.0.1]` go to the local-stack check. The script always exits 0 with strict UTF-8
+row runs ONE anchored URL-shape check on the OTLP endpoint, then parses its host as an IPv6 or IPv4 address the
+way a WHATWG URL parser does, before the local/external split, so a malformed or scheme-confused endpoint (`[1:2]`,
+`999.999.999.999`) reads `partial`, never `done — external endpoint`, and loopback spellings such as `0`,
+`0177.0.0.1`, `2130706433`, `[0::1]` and `[::ffff:127.0.0.1]` go to the local-stack check. The script always exits 0 with strict UTF-8
 JSON (a usage error, a missing `jq` or an unusable `--root` prints `{"schema_version":1,"error":"…"}`), scrubs every
 known credential value from `detail` before its 160-character cap, and is offline by default: a `gh` stub and a
 `GIT_ALLOW_PROTOCOL` naming no real transport keep it from writing anything in the project or under the user's
