@@ -8,6 +8,11 @@
 # Every leg runs the REAL reader (the suite's NEXT_STEP_LANES_CMD stub unset) on a real lane: lane.json, the
 # primary's lane table, the requirement in the lane and in the primary (branch mode off) or on a scratch bare
 # origin's metadata branch (branch mode on, LOOMWRIGHT_LANES_SETUP_MEMORY a mode stub; never the network).
+# Sourced by the runner; run directly it re-enters the runner for this part alone.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  exec "${BASH:-bash}" "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/test-automate-next-step.sh" --part 21-held-lane-requirement-drift
+fi
+# Legs:
 #   RD1  AC 1   save (N = 1) ⇒ the version line right after the saved line, equal to lane-req-version; RUN runs
 #   RD2  AC 7   requirement changed in the primary, released ⇒ a bare call and a --start run entry each park
 #               scope_hold with the drift line and write nothing else (no driver line, no suppress, no backup)
@@ -20,10 +25,6 @@
 #   RD9  AC 9/10 the lane's copy unreadable at the save ⇒ no version line, RUN parks `drift unrecorded..<new>`; a
 #               lane.json the reader refuses ⇒ RUN parks `requirement unreadable` (fail CLOSED, never `same`)
 #   RD-M        the brief's Pin mutations (`21-…` rows): each one-line edit turns its leg red
-# Sourced by the runner; run directly it re-enters the runner for this part alone.
-if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-  exec "${BASH:-bash}" "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/test-automate-next-step.sh" --part 21-held-lane-requirement-drift
-fi
 echo "-- RD. held-lane requirement drift: the save's version line and the RUN check"
 RD_PAR=automate-2026-12-10-000000
 RD_BRIEF=.supervisor/jobs/pending/h.md
