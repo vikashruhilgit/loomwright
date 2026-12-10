@@ -462,20 +462,105 @@ _lanes_scope_held() {
         printf '%s\n' "$row"
       done
 }
-# _lanes_scope_inbox_rows <table> — the held lanes as `lane-status --inbox` rows (its JSON shape: at, lane, id, qs):
-# an undecided hold is the AUT-OVERLAP decision (its labels read from the catalog), a serialized one names its wait
+# _lanes_sg_question — after _lane_ctx + _lanes_sg_check: the OWNER question the held lane's check calls for, the ONE
+# builder of both its `lane-status --inbox` row and `lane-answer <lane> scope_hold`'s validation (so a host shows and
+# answers exactly one question). Sets SQ_Q (an AskUserQuestion-shaped object: header, question, options [{label}]) and
+# SQ_MAP (`<label><TAB><decision><TAB><after|-><TAB><gate>` per option, the lane-scope-decide call that label means).
+#   clear, no widening   header scope_clear, no options, SQ_MAP empty — no owner decision (the coordinator continues it)
+#   clear + widening     header LP-SCOPE: Extend Touches ⇒ continue · Revise plan ⇒ revise · Stop ⇒ drop (--gate LP-SCOPE)
+#   overlap | unreadable header AUT-OVERLAP: Serialize ⇒ serialize --after <the one other lane> (offered only when exactly
+#                        one other lane shares files) · Continue in parallel ⇒ continue · Defer to next wave ⇒ defer ·
+#                        Revise ⇒ revise (--gate AUT-OVERLAP); a pending widening is named, and accepted by continue
+# The labels are lane-policy.sh catalog's for those two gates (pinned by the test that reads both).
+_lanes_sg_question() {
+  local item hdr q opts="" tab l
+  tab="$(printf '\t')"; SQ_MAP=""; SQ_Q=""
+  item="$(_lt_get "$LN_TABLE" "$LN_LANE" 3 2>/dev/null)"; case "$item" in ''|-) item="no item" ;; esac
+  if [ "$SG_KIND" = clear ] && [ -z "$SG_WIDEN" ]; then
+    SQ_Q="$(jq -n -c --arg l "$LN_LANE" '{header: "scope_clear", options: [],
+      question: ($l + " is held before its Supervisor phase and its scope check is clear: the coordinator continues it (lane-scope-decide " + $l + " continue) — no owner decision")}')"
+    return 0
+  fi
+  if [ "$SG_KIND" = clear ]; then
+    hdr=LP-SCOPE
+    q="$LN_LANE ($item) plans files outside its Touches: $SG_WIDEN. Extend its Touches to cover them, revise the plan to stay inside them, or stop this item?"
+    SQ_MAP="Extend Touches${tab}continue${tab}-${tab}$hdr
+Revise plan${tab}revise${tab}-${tab}$hdr
+Stop${tab}drop${tab}-${tab}$hdr"
+  else
+    hdr=AUT-OVERLAP
+    if [ "$SG_KIND" = overlap ]; then q="$LN_LANE ($item) shares $SG_FILES with $SG_LANES in this wave."
+    else q="$LN_LANE ($item) cannot be compared with the rest of its wave: $SG_UNREAD${SG_FILES:+; it shares $SG_FILES with $SG_LANES}."; fi
+    [ -z "$SG_WIDEN" ] || q="$q It also plans files outside its Touches: $SG_WIDEN (Continue in parallel or Serialize accepts them)."
+    case "$SG_LANES" in
+      L[0-9]|L[0-9][0-9])
+        q="$q Serialize after $SG_LANES (wait for its PR, then take its head first), continue in parallel, defer to the next wave, or revise the plan to keep off the shared files?"
+        SQ_MAP="Serialize${tab}serialize${tab}$SG_LANES${tab}$hdr
+" ;;
+      *) q="$q Continue in parallel, defer to the next wave, or revise the plan?" ;;
+    esac
+    SQ_MAP="${SQ_MAP}Continue in parallel${tab}continue${tab}-${tab}$hdr
+Defer to next wave${tab}defer${tab}-${tab}$hdr
+Revise${tab}revise${tab}-${tab}$hdr"
+  fi
+  while IFS="$tab" read -r l _; do opts="$opts${opts:+|}$l"; done <<<"$SQ_MAP"
+  SQ_Q="$(jq -n -c --arg h "$hdr" --arg q "$q" --arg o "$opts" '{header: $h, question: $q, options: ($o | split("|") | map({label: .}))}')"
+}
+
+# _lanes_scope_inbox_rows <table> — the held lanes as `lane-status --inbox` rows (its JSON shape: at, lane, id, qs; id
+# `scope_hold`): an undecided hold is the owner question _lanes_sg_question builds from a fresh lane-scope-check — a
+# question a host shows and answers with `lane-answer <lane_dir> scope_hold` — and a serialized one names its wait
+# (no options: nothing to answer). A lane whose context cannot be read is still listed, with no options (fail CLOSED:
+# never silently dropped, never answerable on a guess).
 _lanes_scope_inbox_rows() {
-  local tab lane path at d w labels
+  local tab lane path at d w
   tab="$(printf '\t')"
-  labels="$(bash "$POLICY" catalog 2>/dev/null </dev/null | awk -F'\t' '$1 == "AUT-OVERLAP" { print $3 }')"
   _lanes_scope_held "$1" | while IFS="$tab" read -r lane path at d w; do
     if [ "$d" = 1 ] && [ "$w" != - ]; then
       jq -n -c --arg at "$at" --arg l "$lane" --arg w "$w" '{at: $at, lane: $l, id: "scope_hold", qs: [{header: "scope_wait",
         question: ($l + " waits for " + $w + " (Serialize): re-run lane-scope-decide " + $l + " serialize --after " + $w + " --gate AUT-OVERLAP --owner-command <cmd> once " + $w + " reads ready_for_release"), options: []}]}'
     else
-      jq -n -c --arg at "$at" --arg l "$lane" --arg o "$labels" '{at: $at, lane: $l, id: "scope_hold", qs: [{header: "AUT-OVERLAP",
-        question: ($l + " is held before its Supervisor phase (scope_hold): run lane-scope-check " + $l + " — clear ⇒ lane-scope-decide " + $l + " continue; otherwise ask the owner"),
-        options: ($o | split("|") | map(select(. != "") | {label: .}))}]}'
+      ( if _lane_ctx "$path" >/dev/null 2>&1; then _lanes_sg_check; _lanes_sg_question; fi
+        [ -n "${SQ_Q:-}" ] || SQ_Q="$(jq -n -c --arg l "$lane" '{header: "AUT-OVERLAP", options: [],
+          question: ($l + " is held before its Supervisor phase (scope_hold) and its lane context cannot be read: the owner decides with lane-scope-decide")}')"
+        jq -n -c --arg at "$at" --arg l "$lane" --argjson q "$SQ_Q" '{at: $at, lane: $l, id: "scope_hold", qs: [$q]}' )
     fi
   done
+}
+
+# lane-answer <lane_dir> scope_hold --owner-command '<cmd>' [--via <client>]   (stdin: {"answers": {"0": "<label>"}})
+# _lanes_scope_answer <owner_cmd> <via> — the owner's answer to a held lane's scope question (the `scope_hold` inbox
+# row), from the coordinator or a host: re-runs the check, rebuilds the SAME question (_lanes_sg_question), accepts only
+# one of its labels, records `scope re-gate: <lane> owner answered <gate>: <label> (via <client>)` on the parent run
+# file and applies the matching `lane-scope-decide` (its own refusals, writes and relaunch unchanged; its exit code is
+# returned). Refused, exit 1, nothing written: no held lane, a serialized lane (it waits — nothing to answer), a clear
+# hold with no widening (no owner decision), an answer that is not one of the labels. No owner command ⇒ `BLOCKED`,
+# exit 3. A note is not carried: the decision has no lane session to hand it to.
+_lanes_scope_answer() {
+  local owner="$1" via="$2" in row d w qf out lab m dec after gate tab
+  tab="$(printf '\t')"
+  case "$via" in ''|*[!A-Za-z0-9_.-]*) via=cli ;; esac
+  in="$(cat)"
+  jq -e 'type == "object"' >/dev/null 2>&1 <<<"$in" || die "lane-answer: refused — answers are not a JSON object"
+  row="$(_lanes_scope_held "$LN_TABLE" | awk -F'\t' -v l="$LN_LANE" '$1 == l')"
+  [ -n "$row" ] || die "lane-answer: refused — $LN_LANE is not held at the scope re-gate (no scope_hold question)"
+  IFS="$tab" read -r _ _ _ d w <<<"$row"
+  [ "$d" = 1 ] && [ "$w" != - ] && die "lane-answer: refused — $LN_LANE waits for $w (Serialize): nothing to answer; re-run lane-scope-decide $LN_LANE serialize --after $w --gate AUT-OVERLAP once $w reads ready_for_release"
+  _lanes_sg_check; _lanes_sg_question
+  [ -n "$SQ_MAP" ] || die "lane-answer: refused — $LN_LANE: no owner decision (its scope check is clear with no widening): the coordinator continues it"
+  qf="$(mktemp "${TMPDIR:-/tmp}/lane-scope-q.XXXXXX" 2>/dev/null)" || die "lane-answer: refused — no temp file"
+  jq -n -c --argjson q "$SQ_Q" '{questions: [$q]}' > "$qf"
+  out="$(_lanes_validate_answers "$qf" "$in")" || { rm -f "$qf"; die "lane-answer: refused — $(sed -E 's/^jq: error \(at [^)]*\): //' <<<"$out")"; }
+  rm -f "$qf"
+  lab="$(jq -r 'to_entries[0].value // empty' <<<"$out" 2>/dev/null)"
+  m="$(awk -F'\t' -v l="$lab" '$1 == l' <<<"$SQ_MAP")"
+  [ -n "$m" ] || die "lane-answer: refused — \"$lab\" maps to no scope decision"
+  IFS="$tab" read -r _ dec after gate <<<"$m"
+  [ -n "$owner" ] || { echo "lane-answer: BLOCKED — $LN_LANE — no owner-invoked command — need the owner"; return 3; }
+  [ -z "$(jq -r '.note // empty' <<<"$in" 2>/dev/null)" ] || echo "lane-answer: note not delivered — a scope decision has no lane session to carry it"
+  _lanes_sg_parent "$LN_LANE owner answered $gate: $lab (via $via)" \
+    || echo "lane-answer: WARNING — the parent ## Progress line could not be appended" >&2
+  echo "lane-answer: $LN_LANE $gate — $lab ⇒ lane-scope-decide $dec${after:+ --after $after}" | sed 's/ --after -$//'
+  if [ "$after" = - ]; then lanes_scope_decide "$LN_DIR" "$dec" --gate "$gate" --owner-command "$owner"
+  else lanes_scope_decide "$LN_DIR" "$dec" --after "$after" --gate "$gate" --owner-command "$owner"; fi
 }
