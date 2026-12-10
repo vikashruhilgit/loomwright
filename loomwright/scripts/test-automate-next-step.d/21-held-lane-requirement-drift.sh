@@ -287,7 +287,7 @@ leg_rd11() {
   [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "done" and .status == "stopped"' >/dev/null 2>&1 || { LEG_MSG="the second checkpoint report: $(rd_dump)"; return 1; }
   rd_resume "$drv" coord-3
   [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" run supervisor && printf '%s' "$NC_OUT" | jq -e '.invocation | contains("--continue task: h")' >/dev/null 2>&1 \
-    && [ "$(grep -cF " picked $RD_ITEM" "$CASE_RF")" = 3 ] && ! sed -n '/^## Progress/,$p' "$CASE_RF" | tail -n 3 | grep -q 'scope_hold' \
+    && [ "$(grep -cF " picked $RD_ITEM" "$CASE_RF")" = 3 ] && ! grep -q 'scope_hold' < <(sed -n '/^## Progress/,$p' "$CASE_RF" | tail -n 3) \
     && [ "$(awk -v p=" picked $RD_ITEM" 'index($0, p) { n = NR } { l[NR] = $0 } END { print l[n + 1] }' "$CASE_RF" | sed 's/^- [^ ]* //')" = "requirement version $RD_V0 planned from ${RD_ITEM#./} — carried Continue anyway: $RD_V0..$RD_V1" ] \
     || { LEG_MSG="accepted pair across a second checkpoint re-pick: $(rd_dump)"; return 1; }
   return 0
