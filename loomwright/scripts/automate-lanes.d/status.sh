@@ -94,15 +94,23 @@ _lanes_rf_status() {
 
 # _lanes_run_state_json <parent_runfile> — {run_status, active, park_reason}: run_status = its `## Status`
 # value when running | done | paused, else null (not a readable *.md, or any other value — never guessed);
-# active iff running; park_reason = `## Current`'s pause_reason while paused (`-` / null ⇒ null), else null.
+# active iff running; park_reason = `## Current`'s pause_reason while paused (`-` / null ⇒ null), else null;
+# hold = the run's automate-hold.sh hold object {state, by, since, reason, scope} or null.
 # Always prints one object (fail-SAFE).
 _lanes_run_state_json() {
-  local f="${1:-}" st="" rsj=null pa=-
+  local f="${1:-}" st="" rsj=null pa=- hj
   case "$f" in *.md) [ -f "$f" ] && [ -r "$f" ] && st="$(_lanes_rf_status "$f")" ;; esac
   case "$st" in running|done|paused) rsj="\"$st\""; pa="$(_lanes_runfile_fields "$f" | cut -f2)" ;; esac
-  jq -n -c --argjson rsj "$rsj" --arg pa "$pa" '{run_status: $rsj, active: ($rsj == "running"),
-    park_reason: (if $rsj == "paused" and $pa != "-" and $pa != "null" and $pa != "" then $pa else null end)}' 2>/dev/null \
-    || printf '%s' '{"run_status":null,"active":false,"park_reason":null}'
+  hj="$(_lanes_hold_json "$f")"
+  jq -n -c --argjson rsj "$rsj" --arg pa "$pa" --argjson hj "$hj" '{run_status: $rsj, active: ($rsj == "running"),
+    park_reason: (if $rsj == "paused" and $pa != "-" and $pa != "null" and $pa != "" then $pa else null end), hold: $hj.run}' 2>/dev/null \
+    || printf '%s' '{"run_status":null,"active":false,"park_reason":null,"hold":null}'
+}
+# _lanes_hold_json <parent_runfile> — automate-hold.sh hold-json: {run, lanes: {L<n>: hold}} (fail SAFE: empty)
+_lanes_hold_json() {
+  local j; j="$(bash "${LOOMWRIGHT_HOLD_CMD:-$HERE/automate-hold.sh}" hold-json "${1:-}" 2>/dev/null </dev/null)"
+  jq -e 'type == "object" and has("run") and (.lanes | type) == "object"' >/dev/null 2>&1 <<<"$j" || j='{"run":null,"lanes":{}}'
+  printf '%s' "$j"
 }
 
 # _lanes_run_started_at <runfile> — the time of its first timestamped `## Progress` line (the status document's

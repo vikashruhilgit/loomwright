@@ -46,13 +46,13 @@ sj_gold "SJ1c done run ⇒ run_status done, active false, park_reason null" run-
 sj_gold "SJ1d lane table present, parent run file gone ⇒ null / false / null" run-unreadable "$(sjs "$SJA/$SJ_GONE.md" --json | sj_proj)"
 # SJ2 the added --json key assertion: the three keys ride the full document, appended after `lanes`, every
 # pre-existing key still in its place
-check "SJ2 lane-table --json: the base keys in order, then run_status / active / park_reason" \
+check "SJ2 lane-table --json: the base keys in order, then run_status / active / park_reason / hold" \
   "$(sjs "$SJA/$SJ_RUN.md" --json | jq -c 'keys_unsorted' 2>&1)" \
-  '["schema_version","parent_run_id","primary","generated_at","run_started_at","utc_offset_s","waves","next_wave","machine","memory_pressure","keep_awake_suggestion","lanes","run_status","active","park_reason"]'
+  '["schema_version","parent_run_id","primary","generated_at","run_started_at","utc_offset_s","waves","next_wave","machine","memory_pressure","keep_awake_suggestion","lanes","run_status","active","park_reason","hold"]'
 # SJ3 no lane table: the keys come from a readable <parent_runfile>; none given ⇒ null / false / null
 sj_gold "SJ3 no lane table, readable <parent_runfile> ⇒ its run state" no-table "$(sjs "$SJA/$SJ_NT.md" --json | sj_proj)"
 check "SJ3b no lane table, the base keys unchanged and first" "$(sjs "$SJA/$SJ_NT.md" --json | jq -c 'keys_unsorted' 2>&1)" \
-  '["schema_version","parent_run_id","machine","lanes","run_status","active","park_reason"]'
+  '["schema_version","parent_run_id","machine","lanes","run_status","active","park_reason","hold"]'
 check "SJ3c no lane table, an absent <parent_runfile> ⇒ null / false / null" \
   "$(sjs "$SJA/none.md" --json | sj_proj)" '{"parent_run_id":null,"run_status":null,"active":false,"park_reason":null}'
 printf '# Automate Run: x\n\n## Status: stopping\n\n## Progress\n' > "$SJA/odd.md"
@@ -192,7 +192,7 @@ check "SJ1f paused with pause_reason null / '-' ⇒ run_status paused, park_reas
 # SJ3e no lane table: --tokens keeps --json the base document even beside --inbox (--tokens ignores --json)
 check "SJ3e no lane table, --json --inbox --tokens ⇒ the base document, not the inbox object" \
   "$(sjs "$SJA/$SJ_NT.md" --json --inbox --tokens | jq -c 'keys_unsorted' 2>&1)" \
-  '["schema_version","parent_run_id","machine","lanes","run_status","active","park_reason"]'
+  '["schema_version","parent_run_id","machine","lanes","run_status","active","park_reason","hold"]'
 
 # SJ5f–SJ5h --list fail-SAFE edges: an empty --root, an unreadable automate dir, an unreadable run file (skipped);
 # a coordinator run file whose title line starts with a UTF-8 BOM is still listed

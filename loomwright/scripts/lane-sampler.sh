@@ -67,7 +67,11 @@
 #                  at a threshold), and an unreadable load keeps the previous level; the memory guard
 #                  tripping;
 #                  keep-awake going from held to not held (never at start: keep-awake is optional).
-# SEAMS            (tests) LOOMWRIGHT_LANE_SAMPLER_OS=darwin|linux (default uname -s);
+# HOLD RULE        after each sample, `automate-hold.sh tick-run <parent runfile>` evaluates the owner's
+#                  hold rule for this wave's run (no rule ⇒ nothing; the streaks persist in
+#                  <run_id>.hold-streak and share tick's per-run lock, so the two evaluators never both
+#                  enter or release). LOOMWRIGHT_HOLD_CMD names the script.
+# SEAMS           (tests) LOOMWRIGHT_LANE_SAMPLER_OS=darwin|linux (default uname -s);
 #                  LOOMWRIGHT_LANE_SAMPLER_{SYSCTL,VM_STAT,LSOF,PS,PGREP} name the commands;
 #                  LOOMWRIGHT_LANE_SAMPLER_PROC names the /proc dir; LOOMWRIGHT_MACHINE_LOAD_CMD the
 #                  load reader (as ci-slot.sh); LOOMWRIGHT_LANE_SAMPLER_CI_SLOT the slot helper;
@@ -103,6 +107,7 @@ PGREP="${LOOMWRIGHT_LANE_SAMPLER_PGREP:-pgrep}"
 PROC="${LOOMWRIGHT_LANE_SAMPLER_PROC:-/proc}"
 LOAD_CMD="${LOOMWRIGHT_MACHINE_LOAD_CMD:-$HERE/machine-load.sh}"
 CI_SLOT="${LOOMWRIGHT_LANE_SAMPLER_CI_SLOT:-$HERE/ci-slot.sh}"
+HOLD="${LOOMWRIGHT_HOLD_CMD:-$HERE/automate-hold.sh}"
 NOTIFIER_DIR="${LOOMWRIGHT_LANE_SAMPLER_NOTIFIER_DIR:-$HERE}"
 if [ "${LOOMWRIGHT_LANE_KEEPAWAKE_PROC+set}" = set ]; then KEEPAWAKE="$LOOMWRIGHT_LANE_KEEPAWAKE_PROC"
 elif [ "$OS" = darwin ]; then KEEPAWAKE=caffeinate; else KEEPAWAKE=""; fi
@@ -301,6 +306,9 @@ sampler_loop() {
     else guard=ok; fi
     line="$line memory_guard=$guard"
     printf '%s\n' "$line" >> "$FLEET" 2>/dev/null
+    # the owner's hold rule (automate-hold.sh tick-run): evaluated once per sample for this wave's parent run; no
+    # rule ⇒ nothing. Fail SAFE: it never stops the sampler
+    [ -f "$HOLD" ] && [ -f "$AD/$RUN_ID.md" ] && bash "$HOLD" tick-run "$AD/$RUN_ID.md" </dev/null >/dev/null 2>&1
     if [ "$guard" = tripped ] && [ ! -f "$TRIP" ]; then
       write_trip "$line"
       notify lane_memory_pressure "lane wave $RUN_ID: memory guard tripped (free ${fr} MB, swap ${sw} MB growing) — no new lanes start until it clears; running lanes are left alone"

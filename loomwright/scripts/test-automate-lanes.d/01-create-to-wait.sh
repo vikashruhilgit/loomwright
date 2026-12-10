@@ -162,6 +162,22 @@ out="$(STUB_LOAD=overloaded run lane-launch "$L1" --owner-command "$OWN")"; rc=$
 check "G4g a trip with no sampler_pid: line still holds, and lane-status agrees" "$rc:$(printf '%s\n' "$out" | head -1):$(g4_mp)" "4:lane-launch: HELD — L1 — memory_pressure:true"
 rm -f "$G4_TRIP"
 check "G5 no process while held" "$(claude_calls)" "$n0"
+# GH (Studio D70 AT1): the owner's hold (automate-hold.sh) is admission's FIRST check — HELD exit 4 whatever the load,
+# the lane kept held_for_load, no process; lane-create refuses a new lane while the run is held; released, it admits
+GH_HOLD="$HERE/automate-hold.sh"; printf '#!/usr/bin/env bash\nexit 0\n' > "$T/gh-ar-noop.sh"
+# this suite's parent run file has no ## Run Config (the hold's home): one is added for GH and the file restored after
+cp "$RF" "$T/gh-rf.bak"; printf '## Run Config\n- parallel: 2\n' >> "$RF"
+LOOMWRIGHT_HOLD_NOTIFY_CMD=true bash "$GH_HOLD" hold "$RF" --reason "machine busy" --owner-command '/automate hold' >/dev/null 2>&1
+out="$(LOOMWRIGHT_MACHINE_LOAD_CMD="$T/absent-load.sh" run lane-launch "$L1" --owner-command "$OWN")"; rc=$?
+check "GH1 a held run ⇒ HELD exit 4, reason hold: owner since <ts>, even with the load unknown" \
+  "$rc:$(printf '%s\n' "$out" | head -1 | sed 's/ since 20[0-9TZ:-]*$/ since <ts>/')" "4:lane-launch: HELD — L1 — hold: owner since <ts>"
+check "GH2 … the lane table says held_for_load, no process started" "$(tcol L1 8):$(claude_calls)" "held_for_load:$n0"
+out="$(run lane-create "$RF" reqs/a.md 3 --parallel 2 --max-tokens 1000)"; rc=$?
+has "GH3 lane-create refuses while the run is held" "$rc:$out" "lane-create: refused — the run is held (hold: owner since "
+check "GH4 … and creates nothing" "$([ -e "$LR/L3" ] && echo created || echo none)" none
+LOOMWRIGHT_HOLD_NOTIFY_CMD=true LOOMWRIGHT_HOLD_AUTO_RESUME="$T/gh-ar-noop.sh" bash "$GH_HOLD" release "$RF" --owner-command '/automate release' >/dev/null 2>&1
+check "GH5 released ⇒ the hold line is gone (admission reads the load again)" "$(grep -c '^- hold: ' "$RF")" 0
+cp "$T/gh-rf.bak" "$RF"
 out="$(LOOMWRIGHT_MACHINE_LOAD_CMD="$T/absent-load.sh" CLAUDECODE=1 CLAUDE_PID=4242 LOOMWRIGHT_HOLDER_PID=4242 run lane-launch "$L1" --owner-command "$OWN")"; rc=$?
 check "G6 unknown load admits" "$rc" 0
 has "G7 launched line with session id" "$out" "launched L1"

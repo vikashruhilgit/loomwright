@@ -28,16 +28,18 @@
 #         action: <action> — <reason>      (plus `alt: force-unlock …` on a lock row that offers it)
 #   and the group's `note:` lines; last, ONE `janitor: summary — <R> row(s), <A> actionable …` line.
 #   --json: ONE object {schema_version: 1, primary, generated_at, groups: [{group, title, rows: [{id,
-#     group, what, owner, age_s, state, evidence, action, reason, alt_action}], notes: [..]}], summary:
+#     group, what, owner, age_s, state, evidence, action, reason, alt_action, size_mb}], notes: [..]}], summary:
 #     {rows, actionable, by_action: {<action>: n}}} — the same rows as the text, in the same order.
-#     age_s is an integer or null; alt_action is "force-unlock" or null.
+#     age_s is an integer or null; alt_action is "force-unlock" or null; size_mb is the row's disk use in MB
+#     (`du -sk`, an integer) on a row that names a folder (storage, lane and wave rows), else null — the text
+#     owner line then ends ` · size: <n> MB`.
 #
 # ROW IDS: `<kind>-<h8>`, h8 = the first 8 hex of the SHA-1 (shasum, else sha1sum; else cksum's CRC)
 #   of the row's IDENTITY — what it is plus the state it was judged in, never its age. A row whose
 #   identity changes (a pid recycled, a lock re-taken, a sweep verdict or would-remove set changed, a
 #   look-alike's session ended) gets a NEW id, so
 #   `act` with the old id refuses it. Kinds: reg fin unreg scan lock lane leaks wave wt wtp br brkept
-#   cfgbak mw mpf ret slot caf sib ext unk.
+#   cfgbak mw mpf ret slot caf sib ext unk orph plugv nm scratch.
 #
 # GROUPS (this order; the closed list):
 #   processes        `proc-registry.sh list --scan`: a running entry ⇒ none; overdue / orphaned ⇒
@@ -64,6 +66,12 @@
 #                    — never stop-unregistered or reap. A `# scan: skipped|unavailable — …` line ⇒
 #                    ONE unknown row. The owner column of a registry row says only `plugin — <kind>
 #                    entry`: `list` prints no repo / run.
+#   checkout-orphans `machine-health.sh --json --top 0 --root <primary> --root <run root>`'s `orphans`: a process
+#                    whose cwd is inside this checkout, one of its worktrees or its lanes folder, with no
+#                    live host session on its parent chain and no controlling terminal (machine-health.sh's
+#                    `checkout_orphan` owner rule). Older than the scan threshold (LOOMWRIGHT_PROC_UNREG_MIN_S,
+#                    else 3600) ⇒ stop-unregistered with the row's lstart + cmd_hash + checkout; younger ⇒
+#                    none. A scan that did not run (hermetic skip, ps failed) ⇒ ONE unknown row.
 #   locks            `run-lock.sh status --root <c>` and `liveness --root <c>` for the run root (labelled
 #                    `primary` when it is the primary checkout, else `run root`) and each lane checkout:
 #                    holder alive ⇒ none; holder `dead` while the run its owner label names (`<entry
@@ -116,6 +124,17 @@
 #                    `- [x]` row (a finished run still listed as parked) ⇒ ONE `runfin` row: `automate-helpers.sh finalize-empty
 #                    <runfile> --check` says `eligible` ⇒ run-finalize; any other answer ⇒ none, its
 #                    `skipped — <reason>` as the reason (FAIL-CLOSED: no answer is none).
+#   storage          old loomwright versions in Claude Code's plugin cache (LOOMWRIGHT_PLUGIN_CACHE_DIR, else
+#                    ~/.claude/plugins/cache): `<cache>/<marketplace>/loomwright/<X.Y.Z>/` ⇒
+#                    plugin-version-remove, EXCEPT ⇒ none: the active install (installed_plugins.json —
+#                    LOOMWRIGHT_INSTALLED_PLUGINS_JSON, else ~/.claude/plugins/installed_plugins.json — names
+#                    that version or path; an UNREADABLE file makes every version none, fail CLOSED), the
+#                    install this janitor runs from, a version a live process runs from (the snapshot; no
+#                    snapshot ⇒ none), and a version a lane of this run root recorded (its stream log's last
+#                    system/init, for a lane whose clone is still on disk). Then, report only (none): kept
+#                    worktrees' and lane clones' node_modules, and the host's Claude scratch roots
+#                    (LOOMWRIGHT_CLAUDE_SCRATCH_ROOTS, else /tmp/claude-<uid> and $TMPDIR/claude-<uid>;
+#                    skipped under HERMETIC_TEST_ENV=1 without it). Every row carries size_mb.
 #   plugin-adjacent  per `<primary>-*` entry beside the primary that is not `<primary>-lanes`, not
 #                    `<run root>-lanes` (a run root at `<primary>-X` reports its lanes folder once, in
 #                    the lanes group) and not a registered worktree of it (a hand-made clone or spike
@@ -144,7 +163,13 @@
 #   stop-unregistered  proc-registry.sh stop-unregistered --pid <p> --start <lstart> --hash <hash> --apply
 #                      with the row's recorded lstart + hash (proc-registry re-checks them before TERM and
 #                      before KILL, and refuses a live entry or a pid the scan no longer counts); a
-#                      look-alike under a live host session is a `none` row, so act refuses it
+#                      look-alike under a live host session is a `none` row, so act refuses it. A
+#                      checkout-orphans row adds `--checkout-orphan <checkout>`: proc-registry then re-reads
+#                      machine-health.sh --owner-of <pid> live, in place of the look-alike predicate
+#   plugin-version-remove  janitor's own, after the re-read: the path must be exactly
+#                      `<cache>/<marketplace>/loomwright/<X.Y.Z>` and not a symlink, and the verdict above is
+#                      re-run once more immediately before `rm -rf` of that folder alone (it refuses a version
+#                      that became active, gained a process or a lane in between)
 #   sweep-apply        automate-helpers.sh sweep --apply --root <run root>. Honest limit: sweep has no
 #                      per-path filter, so picking ANY sweep row applies the WHOLE sweep (every
 #                      would-remove row); it runs once per act call
@@ -253,18 +278,22 @@ _jr_human() {
 }
 
 # ---- the row store ------------------------------------------------------------------------------------
-# JR_ROWS: one TSV line per row — id group what owner age_s state evidence action reason alt data
-# (data, never printed, is what the executor needs: \037-separated). JR_NOTES: `group<TAB>note` lines.
+# JR_ROWS: one TSV line per row — id group what owner age_s state evidence action reason alt data size_mb
+# (data, never printed, is what the executor needs: \037-separated; size_mb is an integer or empty). JR_NOTES:
+# `group<TAB>note` lines.
 JR_ROWS=""
 JR_NOTES=""
 
-# _jr_row <kind> <group> <identity> <what> <owner> <age_s> <state> <evidence> <action> <reason> [alt] [data]
+# _jr_row <kind> <group> <identity> <what> <owner> <age_s> <state> <evidence> <action> <reason> [alt] [data] [size_mb]
 _jr_row() {
-  local id
+  local id sz="${13:-}"
   id="$1-$(_jr_hash "$2|$3")"
-  JR_ROWS="$JR_ROWS$id$T$2$T$(_jr_clean "$4")$T$(_jr_clean "$5")$T$6$T$(_jr_clean "$7")$T$(_jr_clean "$8")$T$9$T$(_jr_clean "${10}")$T${11:-}$T${12:-}
+  _jr_is_uint "$sz" || sz=""
+  JR_ROWS="$JR_ROWS$id$T$2$T$(_jr_clean "$4")$T$(_jr_clean "$5")$T$6$T$(_jr_clean "$7")$T$(_jr_clean "$8")$T$9$T$(_jr_clean "${10}")$T${11:-}$T${12:-}$T$sz
 "
 }
+# _jr_size_mb <path> — its disk use in MB (du -sk, rounded down), empty when unreadable
+_jr_size_mb() { local kb; kb="$(du -sk "$1" 2>/dev/null | awk '{ print $1; exit }')"; _jr_is_uint "$kb" && printf '%s' $((kb / 1024)); return 0; }
 _jr_note() { JR_NOTES="$JR_NOTES$1$T$(_jr_clean "$2")
 "; }
 # _jr_unknown <group> <reader> <why> — the fail-SAFE row of a reader that is missing or failed
@@ -600,7 +629,7 @@ _jr_c_lanes() {
         *) act=none; reason="$state — the wave's coordinator owns it (\`/automate --resume $parent\`; fleet-closeout removes it after merge)" ;;
       esac
       _jr_row lane "$g" "lane|$path|$state" "lane $lane of $parent" "run $parent" "$age" "$state${prs:+ (PR $prs)}" \
-        "path $path; item ${item:--}; pr ${pr:--}${why:+; $why}" "$act" "$reason" "" "$path"
+        "path $path; item ${item:--}; pr ${pr:--}${why:+; $why}" "$act" "$reason" "" "$path" "$( [ -d "$path" ] && _jr_size_mb "$path")"
     done <<<"$rows"
     if [ "$n" -eq 0 ]; then skipped=$((skipped + 1)); closed="$closed$parent "; continue; fi
     busy="$busy$parent "
@@ -655,7 +684,7 @@ _jr_c_waves() {
       reason="every lane is removed and run $parent is done — wave-prune moves salvage/ to the janitor archive, deletes the stream logs and stdin files, then removes the empty folder"
     fi
     _jr_row wave "$g" "wave|$w|$rst|$act|$(_jr_hash "$ents")" "wave folder $parent" "run $parent" "$age" \
-      "left on disk after its lanes were removed" "$ev" "$act" "$reason" "" "$w"
+      "left on disk after its lanes were removed" "$ev" "$act" "$reason" "" "$w" "$( [ -n "$kb" ] && echo $((kb / 1024)))"
   done
   return 0
 }
@@ -948,11 +977,160 @@ _jr_c_external() {
   return 0
 }
 
+# ---- group: checkout-orphans --------------------------------------------------------------------------
+# machine-health.sh's `checkout_orphan` processes for this primary and run root (cwd inside the checkout, its
+# worktrees or its lanes folder; no live host session on the chain; no controlling terminal): older than the
+# scan threshold (LOOMWRIGHT_PROC_UNREG_MIN_S, else 3600) ⇒ stop-unregistered (proc-registry.sh's
+# `--checkout-orphan` guard re-reads the owner, lstart and cmd_hash immediately before TERM); younger ⇒ none.
+JR_MH="${LOOMWRIGHT_JANITOR_MACHINE_HEALTH:-$HERE/machine-health.sh}"
+_jr_c_orphans() {
+  local g=checkout-orphans js min rows pid ls et es cmd cwd own h
+  if ! _jr_has_jq; then _jr_unknown "$g" machine-health "(jq not found)"; return 0; fi
+  [ -f "$JR_MH" ] || { _jr_unknown "$g" machine-health "is missing"; return 0; }
+  js="$(bash "$JR_MH" --json --top 0 --root "$JR_PRIMARY" --root "$JR_RUN" 2>/dev/null </dev/null)"
+  if ! printf '%s' "$js" | "$JQ" -e '.processes.state | type == "string"' >/dev/null 2>&1; then
+    _jr_unknown "$g" machine-health "printed no sample"; return 0
+  fi
+  case "$(printf '%s' "$js" | "$JQ" -r .processes.state)" in
+    ok) ;;
+    *) _jr_row orph "$g" "orph|$(printf '%s' "$js" | "$JQ" -r '.processes.state + " " + (.processes.note // "")')" "process scan" "-" "" \
+         "unknown — process scan $(printf '%s' "$js" | "$JQ" -r '.processes.state + " — " + (.processes.note // "")')" "machine-health.sh --json" none \
+         "report only — nothing is listed here without the process scan"
+       return 0 ;;
+  esac
+  min="${LOOMWRIGHT_PROC_UNREG_MIN_S:-}"; _jr_is_uint "$min" || min=3600
+  rows="$(printf '%s' "$js" | "$JQ" -r '.orphans[] | [.pid, .lstart, .etime, (.etime_s // ""), .command, (.cwd // ""), .owner, .cmd_hash]
+    | map(tostring | gsub("[\t\n\u001f]"; " ")) | join("\u001f")' 2>/dev/null)"
+  while IFS="$US" read -r pid ls et es cmd cwd own h; do
+    [ -n "$pid" ] || continue
+    if _jr_is_uint "$es" && [ "$es" -gt "$min" ]; then
+      _jr_row orph "$g" "orph|$pid|$ls|$h|$own" "leaked process pid $pid" "${own#checkout_orphan:} — no live session" "$es" "running" \
+        "cwd $cwd; lstart=$ls; cmd_hash=$h; command: $cmd" stop-unregistered \
+        "its cwd is in this checkout and no live host session is on its parent chain — stop-unregistered re-checks the pid's owner, start time and command hash, then TERM, then KILL after the grace" \
+        "" "$pid$US$ls$US$h$US${own#checkout_orphan:}"
+    else
+      _jr_row orph "$g" "orph|$pid|$ls|$h|$own|young" "leaked process pid $pid" "${own#checkout_orphan:} — no live session" "$es" "running" \
+        "cwd $cwd; lstart=$ls; cmd_hash=$h; command: $cmd" none \
+        "younger than ${min}s — report only for now; it may still be finishing"
+    fi
+  done <<<"$rows"
+  return 0
+}
+
+# ---- group: storage ------------------------------------------------------------------------------------
+# Old loomwright versions in Claude Code's plugin cache (LOOMWRIGHT_PLUGIN_CACHE_DIR, else ~/.claude/plugins/cache):
+# `<cache>/<marketplace>/loomwright/<version>/` ⇒ plugin-version-remove, EXCEPT ⇒ none: the active install
+# (installed_plugins.json — LOOMWRIGHT_INSTALLED_PLUGINS_JSON, else ~/.claude/plugins/installed_plugins.json — whose
+# loomwright@<marketplace> entry names that version or path; an unreadable file makes EVERY version none, fail
+# CLOSED), the install this janitor runs from, a version a live process's command line names (the snapshot), and
+# a version a lane of this run root recorded (its stream log's last system/init plugin version, for a lane whose
+# clone is still on disk). Kept worktrees' node_modules (<primary>/.claude/worktrees/*/node_modules and the lane
+# clones') and the host's Claude scratch roots (LOOMWRIGHT_CLAUDE_SCRATCH_ROOTS, newline-separated, else
+# /tmp/claude-<uid> and $TMPDIR/claude-<uid>; skipped under HERMETIC_TEST_ENV=1 without it) ⇒ none, report only.
+_jr_plugv_cache() { printf '%s' "${LOOMWRIGHT_PLUGIN_CACHE_DIR:-$HOME/.claude/plugins/cache}"; }
+_jr_plugv_installed() { printf '%s' "${LOOMWRIGHT_INSTALLED_PLUGINS_JSON:-$HOME/.claude/plugins/installed_plugins.json}"; }
+# _jr_plugv_init — the protected set, read ONCE per storage reader: JR_PV_LANES = `<version>\t<lane> of <run>` per
+# lane of this run root whose clone is still on disk (its stream log's last system/init loomwright version)
+JR_PV_LANES=""
+_jr_plugv_init() {
+  local t lane lp rest log rv
+  JR_PV_LANES=""
+  for t in "$JR_RUN/.supervisor/automate"/*.lanes; do
+    [ -f "$t" ] || continue
+    while IFS="$T" read -r lane lp rest; do
+      case "$lane" in L[0-9]|L[0-9][0-9]) ;; *) continue ;; esac
+      [ -d "$lp" ] || continue
+      log="$(dirname "$lp")/$lane.stream.log"; [ -f "$log" ] || continue
+      rv="$(grep '"subtype":"init"' "$log" 2>/dev/null | tail -n 1 | "$JQ" -r '([.plugins[]? | select(.name == "loomwright") | .version] | first) // empty' 2>/dev/null)"
+      [ -n "$rv" ] && JR_PV_LANES="$JR_PV_LANES$rv$T$lane of $(basename "$t" .lanes)
+"
+    done < "$t"
+  done
+  return 0
+}
+# _jr_plugv_verdict <version dir> — prints `removable` or the reason it is kept (after _jr_plugv_init)
+_jr_plugv_verdict() {
+  local d="$1" ver mkt inst used rv
+  ver="${d##*/}"; mkt="${d%/loomwright/*}"; mkt="${mkt##*/}"
+  inst="$(_jr_plugv_installed)"
+  used="$("$JQ" -r --arg k "loomwright@$mkt" '(.plugins[$k] // []) | map(.version, .installPath) | .[]' "$inst" 2>/dev/null)" \
+    || { printf 'the active install could not be read (%s) — nothing is removable' "$inst"; return 0; }
+  if grep -qxF -- "$ver" <<<"$used" || grep -qxF -- "$d" <<<"$used"; then printf 'the active install (%s)' "${inst##*/}"; return 0; fi
+  [ "$(cd "$HERE/.." 2>/dev/null && pwd -P)" != "$(cd "$d" 2>/dev/null && pwd -P)" ] || { printf 'the install this janitor runs from'; return 0; }
+  if [ -z "$JR_SNAP_WHY" ]; then
+    rv="$(awk -F'\t' -v p="$d/" 'index($5, p) { print $1; exit }' <<<"$JR_SNAP")"
+    [ -z "$rv" ] || { printf 'in use — pid %s runs from it' "$rv"; return 0; }
+  else
+    printf 'the live-process check could not run (%s)' "$JR_SNAP_WHY"; return 0
+  fi
+  rv="$(awk -F'\t' -v v="$ver" '$1 == v { print $2; exit }' <<<"$JR_PV_LANES")"
+  [ -z "$rv" ] || { printf 'recorded by lane %s' "$rv"; return 0; }
+  printf 'removable'
+}
+_jr_c_storage() {
+  local g=storage cache d v ver sz mt age now n=0 root r uid
+  now="$(_jr_now)"
+  cache="$(_jr_plugv_cache)"
+  if ! _jr_has_jq; then _jr_unknown "$g" "plugin cache" "(jq not found)"
+  else
+    _jr_plugv_init
+    for d in "$cache"/*/loomwright/*/; do
+      [ -d "$d" ] || continue
+      d="${d%/}"; ver="${d##*/}"
+      case "$ver" in [0-9]*.[0-9]*.[0-9]*) ;; *) continue ;; esac
+      [ ! -L "$d" ] || continue
+      n=$((n + 1))
+      v="$(_jr_plugv_verdict "$d")"; sz="$(_jr_size_mb "$d")"
+      mt="$(_jr_mtime "$d")"; age=""; [ -n "$mt" ] && age=$((now - mt))
+      if [ "$v" = removable ]; then
+        _jr_row plugv "$g" "plugv|$d|removable" "loomwright $ver in the plugin cache" "Claude Code's plugin cache" "$age" "not in use" \
+          "$d" plugin-version-remove \
+          "an older version nothing uses — plugin-version-remove re-checks (active install, live processes, live lanes) and deletes only this folder" "" "$d" "$sz"
+      else
+        _jr_row plugv "$g" "plugv|$d|$v" "loomwright $ver in the plugin cache" "Claude Code's plugin cache" "$age" "kept" "$d" none \
+          "report only — $v" "" "" "$sz"
+      fi
+    done
+    [ "$n" -gt 0 ] || _jr_note "$g" "no loomwright versions under $cache"
+  fi
+  for d in "$JR_PRIMARY"/.claude/worktrees/*/node_modules "$JR_RUN-lanes"/*/L*/node_modules; do
+    [ -d "$d" ] || continue
+    _jr_row nm "$g" "nm|$d" "node_modules of ${d%/node_modules}" "the worktree's own" "" "kept" "$d" none \
+      "report only — remove the worktree when its work is done, or \`rm -rf $d\` (a reinstall rebuilds it)" "" "" "$(_jr_size_mb "$d")"
+  done
+  if [ -n "${LOOMWRIGHT_CLAUDE_SCRATCH_ROOTS:-}" ]; then root="$LOOMWRIGHT_CLAUDE_SCRATCH_ROOTS"
+  elif [ "${HERMETIC_TEST_ENV:-}" = 1 ]; then root=""; _jr_note "$g" "Claude scratch roots skipped — HERMETIC_TEST_ENV=1 without LOOMWRIGHT_CLAUDE_SCRATCH_ROOTS"
+  else uid="$(id -u 2>/dev/null)"; root="/tmp/claude-$uid
+${TMPDIR:-/tmp}/claude-$uid"; fi
+  root="$(printf '%s\n' "$root" | while IFS= read -r r; do [ -n "$r" ] && [ -d "$r" ] && (cd "$r" && pwd -P); done | awk 'NF && !s[$0]++')"
+  while IFS= read -r r; do
+    [ -n "$r" ] || continue
+    _jr_row scratch "$g" "scratch|$r" "Claude scratch space $r" "the host (Claude Code), not the plugin" "" "kept" "$r" none \
+      "report only — the host's; it clears with a reboot or the host's own cleanup, or remove a session's folder by hand once that session ended" "" "" "$(_jr_size_mb "$r")"
+  done <<<"$root"
+  return 0
+}
+# _jr_act_plugv <id> <version dir> — the re-check (act just re-ran the storage reader, so the row is still
+# `removable`), then once more immediately before the delete: a strict path shape, not a symlink, still not in use
+_jr_act_plugv() {
+  local d="$2" cache v
+  cache="$(_jr_plugv_cache)"
+  case "$d" in "$cache"/*/loomwright/[0-9]*.[0-9]*.[0-9]*) ;; *) echo "janitor: refused $1 — $d is not a loomwright version folder of $cache"; return 0 ;; esac
+  case "${d#"$cache"/}" in */*/*/*) echo "janitor: refused $1 — $d is not a loomwright version folder of $cache"; return 0 ;; esac
+  [ -d "$d" ] && [ ! -L "$d" ] || { echo "janitor: refused $1 — $d is gone or a symlink"; return 0; }
+  _jr_plugv_init; v="$(_jr_plugv_verdict "$d")"
+  [ "$v" = removable ] || { echo "janitor: refused $1 — $v"; return 0; }
+  if rm -rf "$d" 2>/dev/null && [ ! -e "$d" ]; then echo "janitor: act $1 — plugin-version-remove: deleted $d"
+  else echo "janitor: act $1 — plugin-version-remove: could not delete $d"; fi
+  return 0
+}
+
 # ---- report rendering ---------------------------------------------------------------------------------
-JR_GROUPS="processes locks lanes worktrees stale-state plugin-adjacent not-the-plugins"
+JR_GROUPS="processes checkout-orphans locks lanes worktrees stale-state storage plugin-adjacent not-the-plugins"
 _jr_title() {
   case "$1" in
-    processes) echo "Processes" ;; locks) echo "Run locks" ;; lanes) echo "Lanes" ;;
+    processes) echo "Processes" ;; checkout-orphans) echo "Leaked processes in a checkout" ;; storage) echo "Storage" ;;
+    locks) echo "Run locks" ;; lanes) echo "Lanes" ;;
     worktrees) echo "Worktrees and branches" ;; stale-state) echo "Stale run state" ;;
     plugin-adjacent) echo "Plugin-adjacent (report only)" ;; not-the-plugins) echo "Not the plugin's (report only)" ;;
   esac
@@ -961,7 +1139,8 @@ _jr_collect() {   # _jr_collect <group>...
   local gr
   for gr in "$@"; do
     case "$gr" in
-      processes) _jr_c_processes ;; locks) _jr_c_locks ;; lanes) _jr_c_lanes ;; worktrees) _jr_c_worktrees ;;
+      processes) _jr_c_processes ;; checkout-orphans) _jr_c_orphans ;; storage) _jr_c_storage ;;
+      locks) _jr_c_locks ;; lanes) _jr_c_lanes ;; worktrees) _jr_c_worktrees ;;
       stale-state) _jr_c_state ;; plugin-adjacent) _jr_c_adjacent ;; not-the-plugins) _jr_c_external ;;
     esac
   done
@@ -984,7 +1163,7 @@ _jr_text() {
         if (a >= 60) return sprintf("%dm%02ds", a / 60, a % 60)
         return a "s" }
       $2 == g { n++
-        printf "- %s | %s\n    owner: %s · age: %s · state: %s\n    evidence: %s\n    action: %s — %s\n", $1, $3, $4, hum($5), $6, $7, $8, $9
+        printf "- %s | %s\n    owner: %s · age: %s%s · state: %s\n    evidence: %s\n    action: %s — %s\n", $1, $3, $4, hum($5), ($12 == "" ? "" : " · size: " $12 " MB"), $6, $7, $8, $9
         if ($10 != "") printf "    alt: %s — only after a second JAN-ACT confirmation (act --confirm --force-unlock %s)\n", $10, $1 }
       END { if (!n) print "  (no rows)" }'
     printf '%s' "$JR_NOTES" | awk -F'\t' -v g="$gr" '$1 == g { printf "  note: %s\n", $2 }'
@@ -998,10 +1177,11 @@ _jr_json() {
   fi
   rows="$(printf '%s' "$JR_ROWS" | "$JQ" -Rn '[inputs | select(length > 0) | split("\t")
     | {id: .[0], group: .[1], what: .[2], owner: .[3], age_s: (if (.[4] // "") == "" then null else (.[4] | tonumber) end),
-       state: .[5], evidence: .[6], action: .[7], reason: .[8], alt_action: (if (.[9] // "") == "" then null else .[9] end)}]')"
+       state: .[5], evidence: .[6], action: .[7], reason: .[8], alt_action: (if (.[9] // "") == "" then null else .[9] end),
+       size_mb: (if (.[11] // "") == "" then null else (.[11] | tonumber) end)}]')"
   notes="$(printf '%s' "$JR_NOTES" | "$JQ" -Rn '[inputs | select(length > 0) | split("\t") | {group: .[0], note: .[1]}]')"
   "$JQ" -n --argjson rows "$rows" --argjson notes "$notes" --arg primary "$JR_PRIMARY" --arg at "$(_jr_iso)" --arg order "$JR_GROUPS" '
-    def title: {"processes": "Processes", "locks": "Run locks", "lanes": "Lanes", "worktrees": "Worktrees and branches",
+    def title: {"processes": "Processes", "checkout-orphans": "Leaked processes in a checkout", "storage": "Storage", "locks": "Run locks", "lanes": "Lanes", "worktrees": "Worktrees and branches",
                 "stale-state": "Stale run state", "plugin-adjacent": "Plugin-adjacent (report only)",
                 "not-the-plugins": "Not the plugin'"'"'s (report only)"}[.];
     {schema_version: 1, primary: $primary, generated_at: $at,
@@ -1014,7 +1194,7 @@ _jr_json() {
 # ---- act ----------------------------------------------------------------------------------------------
 _jr_group_of_id() {
   case "$1" in
-    reg-*|fin-*|unreg-*|scan-*) echo processes ;; lock-*) echo locks ;; lane-*|leaks-*|wave-*) echo lanes ;;
+    reg-*|fin-*|unreg-*|scan-*) echo processes ;; orph-*) echo checkout-orphans ;; plugv-*|nm-*|scratch-*) echo storage ;; lock-*) echo locks ;; lane-*|leaks-*|wave-*) echo lanes ;;
     wt-*|wtp-*|br-*|brkept-*) echo worktrees ;; cfgbak-*|mw-*|mpf-*|ret-*|runfin-*) echo stale-state ;;
     slot-*|caf-*|sib-*) echo plugin-adjacent ;; ext-*) echo not-the-plugins ;; unk-*) echo unknown ;; *) echo "" ;;
   esac
@@ -1112,6 +1292,12 @@ jr_act() {
       reap) echo "janitor: act $id — reap: $(_jr_clean "$(_jr_pr reap --apply $data 2>&1)")" ;;
       stop-unregistered)
         local p s h
+        case "$id" in orph-*)
+          local op os oh oc
+          op="${data%%"$US"*}"; os="${data#*"$US"}"; os="${os%%"$US"*}"; oc="${data##*"$US"}"; oh="${data#*"$US"*"$US"}"; oh="${oh%%"$US"*}"
+          echo "janitor: act $id — stop-unregistered (checkout orphan): $(_jr_clean "$(bash "$JR_PR" stop-unregistered --pid "$op" --start "$os" --hash "$oh" --checkout-orphan "$oc" --apply 2>&1)")"
+          continue ;;
+        esac
         p="${data%%"$US"*}"; s="${data#*"$US"}"; s="${s%%"$US"*}"; h="${data##*"$US"}"
         if [ "$JR_SNAP_OWN" = 1 ]; then
           echo "janitor: act $id — stop-unregistered: $(_jr_clean "$(bash "$JR_PR" stop-unregistered --pid "$p" --start "$s" --hash "$h" --apply 2>&1)")"
@@ -1134,6 +1320,7 @@ jr_act() {
           echo "janitor: act $id — config-restore: restored ${data%%"$US"*} from ${data#*"$US"} (backup removed)"
         else echo "janitor: act $id — config-restore: failed (nothing else tried)"; fi ;;
       run-finalize) echo "janitor: act $id — run-finalize: $(_jr_clean "$(bash "$JR_AH" finalize-empty "$data" 2>&1)")" ;;
+      plugin-version-remove) _jr_act_plugv "$id" "$data" ;;
       *) echo "janitor: refused $id — a report-only row (action none): $(printf '%s' "$row" | cut -f9)" ;;
     esac
   done

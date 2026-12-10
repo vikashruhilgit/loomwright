@@ -340,7 +340,7 @@ leg_report_fixture() {
 leg_json_checks() {
   local js="$1" out="$2" ids_t ids_j
   check "leg_json ONE JSON object, schema_version 1, groups[] in the closed order" \
-    eval '[ "$(printf "%s" "$js" | jq -s "length" 2>/dev/null)" = 1 ] && [ "$(jq -r ".schema_version" <<<"$js")" = 1 ] && [ "$(jq -r "[.groups[].group] | join(\" \")" <<<"$js")" = "processes locks lanes worktrees stale-state plugin-adjacent not-the-plugins" ]'
+    eval '[ "$(printf "%s" "$js" | jq -s "length" 2>/dev/null)" = 1 ] && [ "$(jq -r ".schema_version" <<<"$js")" = 1 ] && [ "$(jq -r "[.groups[].group] | join(\" \")" <<<"$js")" = "processes checkout-orphans locks lanes worktrees stale-state storage plugin-adjacent not-the-plugins" ]'
   check "leg_json every row carries id, group, what, owner, age_s, state, evidence, action, reason" \
     eval '[ "$(jq "[.groups[].rows[] | select(has(\"id\") and has(\"group\") and has(\"what\") and has(\"owner\") and has(\"age_s\") and has(\"state\") and has(\"evidence\") and has(\"action\") and has(\"reason\") | not)] | length" <<<"$js")" = 0 ] && [ "$(jq "[.groups[].rows[]] | length" <<<"$js")" -gt 0 ]'
   ids_j="$(jq -r '.groups[].rows[].id' <<<"$js")"
@@ -348,7 +348,7 @@ leg_json_checks() {
   check "leg_json the same row ids, in the same order, as the text table" eval '[ -n "$ids_j" ] && [ "$ids_j" = "$ids_t" ]'
   check "leg_json the summary counts every row" eq "$(jq -r '.summary.rows' <<<"$js")" "$(printf '%s\n' "$ids_j" | awk 'NF { n++ } END { print n + 0 }')"
   check "leg_json every action is in the closed set" \
-    eq "$(jq -r '[.groups[].rows[].action] | map(select(IN("reap","stop-unregistered","sweep-apply","lane-remove","wave-prune","worktree-prune","lock-reclaim","config-restore","run-finalize","none") | not)) | length' <<<"$js")" 0
+    eq "$(jq -r '[.groups[].rows[].action] | map(select(IN("reap","stop-unregistered","plugin-version-remove","sweep-apply","lane-remove","wave-prune","worktree-prune","lock-reclaim","config-restore","run-finalize","none") | not)) | length' <<<"$js")" 0
 }
 
 leg_report_only() {
@@ -910,9 +910,79 @@ leg_empty_id() {
   leg_end
 }
 
+# leg_storage — (D70 AT10) the storage group: a stale loomwright version in the plugin cache is
+# plugin-version-remove with its size; the active install's version and a version a live lane recorded are none;
+# act deletes the stale folder only, and refuses a version that became active between the report and the pick;
+# an unreadable installed_plugins.json makes every version none (fail CLOSED)
+leg_storage() {
+  local js c ij r id out lp
+  mk_fixture
+  c="$WORK/cache$FXN"; ij="$WORK/installed$FXN.json"
+  mkdir -p "$c/mkt/loomwright/1.0.0/scripts" "$c/mkt/loomwright/2.0.0" "$c/mkt/loomwright/1.5.0" "$c/mkt/loomwright/1.1.0"
+  head -c 2097152 /dev/zero > "$c/mkt/loomwright/1.0.0/scripts/blob"
+  printf '{"version":2,"plugins":{"loomwright@mkt":[{"scope":"user","installPath":"%s","version":"2.0.0"}]}}\n' "$c/mkt/loomwright/2.0.0" > "$ij"
+  lp="$P-lanes/fx-st/L1"; mkdir -p "$lp"
+  printf 'L1\t%s\treqs/a.md\tfx-st-L1\t%s\t%s\tsess\trunning\t2001-01-01T00:00:00Z\t-\n' "$lp" "$(dead_pid)" "$FAKE_LSTART" > "$P/.supervisor/automate/fx-st.lanes"
+  printf '{"type":"system","subtype":"init","plugins":[{"name":"loomwright","version":"1.5.0"}]}\n' > "$P-lanes/fx-st/L1.stream.log"
+  export LOOMWRIGHT_PLUGIN_CACHE_DIR="$c" LOOMWRIGHT_INSTALLED_PLUGINS_JSON="$ij"
+  js="$(jr --root "$P" --json 2>/dev/null)"
+  r="$(rows_where "$js" '.what == "loomwright 1.0.0 in the plugin cache"')"; id="$(jq -r .id <<<"$r" 2>/dev/null)"
+  check "leg_storage a stale version is ONE storage row, plugin-version-remove, its size in MB" \
+    eval '[ "$(jq -r "[.group, .action, (.size_mb | tostring)] | join(\"|\")" <<<"$r")" = "storage|plugin-version-remove|2" ]'
+  check "leg_storage the active install's version is none, naming the active install" \
+    eval '[ "$(rows_where "$js" ".what == \"loomwright 2.0.0 in the plugin cache\"" | jq -r "[.action, (.reason | startswith(\"report only — the active install\"))] | map(tostring) | join(\"|\")")" = "none|true" ]'
+  check "leg_storage a version a live lane recorded is none, naming that lane" \
+    eval '[ "$(rows_where "$js" ".what == \"loomwright 1.5.0 in the plugin cache\"" | jq -r "[.action, .reason] | join(\"|\")")" = "none|report only — recorded by lane L1 of fx-st" ]'
+  out="$(jr act --confirm --root "$P" "$id" 2>/dev/null)"
+  check "leg_storage act deletes the stale version folder alone" \
+    eval '[ -n "$id" ] && has "$out" "janitor: act $id — plugin-version-remove: deleted $c/mkt/loomwright/1.0.0" && [ ! -e "$c/mkt/loomwright/1.0.0" ] && [ -d "$c/mkt/loomwright/1.1.0" ] && [ -d "$c/mkt/loomwright/2.0.0" ]'
+  js="$(jr --root "$P" --json 2>/dev/null)"
+  id="$(row_id "$js" '.what == "loomwright 1.1.0 in the plugin cache" and .action == "plugin-version-remove"')"
+  printf '{"version":2,"plugins":{"loomwright@mkt":[{"scope":"user","installPath":"%s","version":"1.1.0"}]}}\n' "$c/mkt/loomwright/1.1.0" > "$ij"
+  out="$(jr act --confirm --root "$P" "$id" 2>/dev/null)"
+  check "leg_storage act refuses a version that became active after the report, and deletes nothing" \
+    eval '[ -n "$id" ] && has "$out" "janitor: refused $id" && ! has "$out" "plugin-version-remove: deleted" && [ -d "$c/mkt/loomwright/1.1.0" ]'
+  printf 'not json' > "$ij"
+  js="$(jr --root "$P" --json 2>/dev/null)"
+  check "leg_storage an unreadable installed_plugins.json makes every version none (fail CLOSED)" \
+    eval '[ "$(nrows "$js" ".group == \"storage\" and (.what | endswith(\"in the plugin cache\"))")" -ge 3 ] && [ "$(nrows "$js" ".action == \"plugin-version-remove\"")" = 0 ]'
+  unset LOOMWRIGHT_PLUGIN_CACHE_DIR LOOMWRIGHT_INSTALLED_PLUGINS_JSON
+  leg_end
+}
+
+# leg_checkout_orphans — the leaked-process group reads machine-health.sh: a skipped scan is ONE unknown row; an
+# orphan older than the threshold is stop-unregistered (owner: the checkout), a younger one none; act's
+# stop-unregistered re-check refuses a pid that is not running (nothing signalled)
+leg_checkout_orphans() {
+  local js mh out id
+  mk_fixture
+  js="$(jr --root "$P" --json 2>/dev/null)"
+  check "leg_checkout_orphans a skipped process scan is ONE unknown row, action none" \
+    eval '[ "$(nrows "$js" ".group == \"checkout-orphans\"")" = 1 ] && [ "$(rows_where "$js" ".group == \"checkout-orphans\"" | jq -r ".action")" = none ] && has "$(rows_where "$js" ".group == \"checkout-orphans\"" | jq -r .state)" "unknown — process scan skipped"'
+  mh="$WORK/mh-stub$FXN.sh"
+  cat > "$mh" <<EOF
+#!/usr/bin/env bash
+cat <<'JSON'
+{"schema_version":1,"processes":{"state":"ok","note":null,"seen":3},"orphans":[
+ {"pid":$(dead_pid),"lstart":"Mon Dec  7 10:00:00 2026","etime":"02:00:00","etime_s":7200,"command":"node server.js","cwd":"$P/web","cmd_hash":"sha1:aa","owner":"checkout_orphan:$P"},
+ {"pid":$(dead_pid),"lstart":"Mon Dec  7 11:59:00 2026","etime":"01:00","etime_s":60,"command":"node dev.js","cwd":"$P","cmd_hash":"sha1:bb","owner":"checkout_orphan:$P"}]}
+JSON
+EOF
+  js="$(LOOMWRIGHT_PROC_UNREG_MIN_S=3600 LOOMWRIGHT_JANITOR_MACHINE_HEALTH="$mh" jr --root "$P" --json 2>/dev/null)"
+  check "leg_checkout_orphans an orphan older than the threshold is stop-unregistered, owned by the checkout" \
+    eval '[ "$(rows_where "$js" ".group == \"checkout-orphans\" and .action == \"stop-unregistered\"" | jq -r "[.owner, .age_s] | map(tostring) | join(\"|\")")" = "$P — no live session|7200" ]'
+  check "leg_checkout_orphans a younger orphan is none" \
+    eval '[ "$(nrows "$js" ".group == \"checkout-orphans\" and .action == \"none\" and .age_s == 60")" = 1 ]'
+  id="$(row_id "$js" '.group == "checkout-orphans" and .action == "stop-unregistered"')"
+  out="$(LOOMWRIGHT_PROC_UNREG_MIN_S=3600 LOOMWRIGHT_JANITOR_MACHINE_HEALTH="$mh" jr act --confirm --root "$P" "$id" 2>/dev/null)"
+  check "leg_checkout_orphans act runs the guarded stop, which refuses a pid that is not running" \
+    eval '[ -n "$id" ] && has "$out" "janitor: act $id — stop-unregistered" && has "$out" "not signalled"'
+  leg_end
+}
+
 # ==== run the legs against the real script ===============================================================
 echo "== janitor-report.sh =="
-for leg in leg_report_fixture leg_report_only leg_noninteractive leg_act_stop leg_act_recycled leg_live_session leg_host_session leg_snapshot_fail leg_reap_host leg_sweep_set leg_lock_reclaim leg_act_reap leg_act_sweep leg_act_lane_remove leg_abandoned_removed leg_act_config_restore leg_nostatus leg_cfg_unjudged leg_meta_push_failed leg_run_finalize leg_wave_residue leg_worktree_prune leg_siblings leg_linked_run leg_usage leg_empty_id; do
+for leg in leg_report_fixture leg_report_only leg_noninteractive leg_act_stop leg_act_recycled leg_live_session leg_host_session leg_snapshot_fail leg_reap_host leg_sweep_set leg_lock_reclaim leg_act_reap leg_act_sweep leg_act_lane_remove leg_abandoned_removed leg_act_config_restore leg_nostatus leg_cfg_unjudged leg_meta_push_failed leg_run_finalize leg_wave_residue leg_worktree_prune leg_siblings leg_linked_run leg_storage leg_checkout_orphans leg_usage leg_empty_id; do
   LEG_FAIL=0; S="$SUT_REAL"; t0="$(date +%s)"; "$leg"; echo "  ($leg: $(( $(date +%s) - t0 ))s)"
 done
 
@@ -1014,6 +1084,11 @@ mk_mutant lanesprimary sub 'for t in "$JR_RUN"/.supervisor/automate/*.lanes; do'
 run_mutant "the lane-table glob flipped back to the primary (a linked-worktree run's lanes not reported)" leg_linked_run
 mk_mutant sibrunlanes del '[ "$f" != "$JR_RUN-lanes" ] || continue'
 run_mutant "the sibling scan's run-root lanes-folder skip dropped (<primary>-X-lanes reported twice)" leg_linked_run
+
+mk_mutant plugvactive sub 'if grep -qxF -- "$ver" <<<"$used" || grep -qxF -- "$d" <<<"$used"; then' 'if false; then'
+run_mutant "the plugin cache's active-install check dropped (the active version offered for removal)" leg_storage
+mk_mutant plugvlane del '[ -z "$rv" ] || { printf '"'"'recorded by lane %s'"'"' "$rv"; return 0; }'
+run_mutant "the plugin cache's live-lane check dropped (a lane's version offered for removal)" leg_storage
 
 echo
 echo "test-janitor-report.sh: $pass passed, $fail failed"

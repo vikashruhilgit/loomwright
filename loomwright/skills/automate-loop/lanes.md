@@ -103,6 +103,15 @@ A run the owner started is resumed without a click when a parked step has a mech
 - **Opt-out — pause after each wave.** `/automate --parallel N --pause-after-wave` (or later) runs `automate-auto-resume.sh set <parent_runfile> pause_after_wave on`; the owner's stop or pause is `set <parent_runfile> auto_resume off`. Both are `## Run Config` lines.
 - **One driver.** A resume takes the run's O_EXCL claim first and a coordinator resume needs `run-lock.sh probe` clear, so two resumers never both drive the run; the single-drain ownership above is unchanged (a resumed lane runs its own §6 loop, one owned drain). Every resume writes one `auto-resume: <trigger> — …` `## Progress` line.
 
+### Hold under load
+
+A soft, sticky hold on a run or one lane (Studio D70): running work finishes its current step, nothing new starts until a release, and no process is signalled (a hard stop stays `lane-remove --stop`). `scripts/automate-hold.sh` is the one writer and its header the contract; the JSON is `docs/result-schemas/automate-hold-json.md`.
+
+- **Who holds.** The owner (`hold <parent_runfile> [--lane L<n>] --reason … --owner-command …`; without the owner's command it is `BLOCKED`, exit 3), or this machine's rule (`rule set <file>`; one rule per machine, none ships). The rule holds after `enter` is met for `enter_for_s` and releases a rule hold after `calm_s` of calm; it never releases an owner hold. `release --after-calm` hands an owner hold to the rule. Low disk only warns unless the rule names `free_disk_mb_below`.
+- **What it stops.** Checked first in admission: `lane-launch` (every form) reads `HELD — <lane> — hold: <by> since <ts>`, exit 4, the lane kept `held_for_load`; `lane-create` refuses; `phase-launch` reads HELD; `ci-slot.sh acquire` from the run's checkout or lanes waits `held for load: hold: …`. A sequential run parks `load_hold` at its next PICK (`hold-guard`) or at the next fresh-phase boundary.
+- **Evaluation.** `lane-sampler.sh` runs `tick-run` each sample; a host calls `tick` on a timer. Each crossing writes one `## Progress` line and one notification (`run_hold_entered` / `run_hold_released`).
+- **The way back.** A release marks the hold `releasing` and runs `automate-auto-resume.sh fire --trigger hold_released`: a kept answer is delivered (`--deliver-pending`), a `held_for_load` lane continues, a `load_hold` lane resumes, and the coordinator resumes only with `run-lock.sh probe` clear, under the auto-resume claim (a second release reads `held — claimed by pid …` and acts on nothing). Auto-resume never resumes held work, for any trigger.
+
 ### Policy answers
 
 A **policy answer** is the owner's own answer to a routine lane question, given in advance and applied by an exact lookup — never a model judgement. The gate catalog, the project-policy stamp, the wave policy, resolve/decide and their limits are owned by `scripts/lane-policy.sh` (`catalog`, `resolve`, `wave-set`, `decide`) and documented in `docs/LANE_GATES.md`; this skill does not restate them.
