@@ -15,6 +15,8 @@ fi
 #   LH3  the way back: released, the parked run reads `resume coordinator` from auto-resume's hold_released (the
 #        run-lock probe clear) and nothing while still held; `--resume` then picks again
 #   LH4  admission unchanged without a hold: an unheld run picks (the `hold-guard` step passes straight on)
+#   LH5  held while the /autonomous RUN phase runs: its report (a PR) parks `load_hold` at `run-record` — the PR
+#        recorded, `auto_review` restored, no owned drain spawned or started; RECONCILE drains it on resume
 echo "-- LH. load hold: hold-guard and the fresh-phase boundaries"
 
 LH_HOLD="$HERE/automate-hold.sh"
@@ -94,7 +96,24 @@ leg_lh_unheld() {
     || { LEG_MSG="exit $NC_RC '${NC_OUT:0:200}' ${NC_ERR:0:200}"; return 1; }
 }
 
+leg_lh_run_record() {
+  local drv="$1" cfg pr=https://github.com/vikashruhilgit/loomwright/pull/542
+  new_scratch "$FIX/run-config-suppress-restore" || { LEG_MSG="scratch"; return 1; }
+  cfg="$CASE_ROOT/.supervisor/config.json"; printf '{"auto_review": true}\n' > "$cfg"; cp "$cfg" "$CASE_DIR/cfg.orig"
+  ns_call "$drv" --start run --session-id s-run
+  [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "spawn" and .what == "/autonomous run"' >/dev/null 2>&1 \
+    || { LEG_MSG="--start run ⇒ exit $NC_RC '${NC_OUT:0:160}' ${NC_ERR:0:160}"; return 1; }
+  lh_hold || { LEG_MSG="hold refused"; return 1; }
+  ns_call "$drv" --result "$R_RUN"
+  [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e --arg pr "$pr" '.do == "park" and .step == "run-record" and .pause_reason == "load_hold"
+      and (.message | contains("the drain of " + $pr + " not started"))' >/dev/null 2>&1 \
+    && grep -qxF -- '- pause_reason: load_hold' "$CASE_RF" && grep -qF -- "| pr: $pr" "$CASE_RF" \
+    && cmp -s "$cfg" "$CASE_DIR/cfg.orig" && ! grep -q 'owned drain started' "$CASE_RF" \
+    || { LEG_MSG="RUN report while held ⇒ exit $NC_RC '${NC_OUT:0:240}' ${NC_ERR:0:200} cfg=$(jq -c . "$cfg" 2>/dev/null)"; return 1; }
+}
+
 LEG_MSG=""; if leg_lh_pick "$DRIVER"; then ok "LH1 (D70 AT2): a held run with no item running parks load_hold at hold-guard — nothing picked, paused, lock released, the hold line kept"; else no "LH1: $LEG_MSG"; fi
 LEG_MSG=""; if leg_lh_phase_boundary "$DRIVER"; then ok "LH2 (D70 AT2): the running Launch Pad phase finishes; its report parks load_hold at plan-result with the item kept and no Supervisor phase started"; else no "LH2: $LEG_MSG"; fi
 LEG_MSG=""; if leg_lh_way_back "$DRIVER"; then ok "LH3 (D70 AT3): held ⇒ hold_released decides nothing; released ⇒ resume coordinator (probe clear) or held (a live driver); --resume then picks"; else no "LH3: $LEG_MSG"; fi
 LEG_MSG=""; if leg_lh_unheld "$DRIVER"; then ok "LH4 (D70 AT8): no hold ⇒ hold-guard passes straight on and the item is picked"; else no "LH4: $LEG_MSG"; fi
+LEG_MSG=""; if leg_lh_run_record "$DRIVER"; then ok "LH5 (D70 AT2): held during the RUN phase ⇒ its PR report parks load_hold at run-record — PR recorded, auto_review restored, no owned drain"; else no "LH5: $LEG_MSG"; fi
