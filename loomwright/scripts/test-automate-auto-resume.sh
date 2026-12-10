@@ -202,7 +202,7 @@ lane t4h L2 escalated escalated check_red_unrelated 18.13.0
 lane t4h L3 escalated escalated check_red 18.13.0
 lane t4h L4 escalated escalated check_pending 18.13.1
 out="$(bash "$AR" decide "$RF" --trigger install --installed 18.13.1)"
-check "t4h install 18.13.1 resumes the check_pending / check_red_unrelated / check_red parks 18.13.0 wrote, not the one 18.13.1 wrote" 'printf "%s" "$out" | grep -q "L1 parked escalated (check_pending) under 18.13.0; 18.13.1 handles it (fixed in 18.13.1)" && printf "%s" "$out" | grep -q "L2 parked escalated (check_red_unrelated) under 18.13.0" && printf "%s" "$out" | grep -q "L3 parked escalated (check_red) under 18.13.0" && ! printf "%s" "$out" | grep -q "L4 parked"'
+check "t4h install 18.13.1 resumes the check_pending / check_red_unrelated / check_red parks 18.13.0 wrote, not the one 18.13.1 wrote" 'grep -q "L1 parked escalated (check_pending) under 18.13.0; 18.13.1 handles it (fixed in 18.13.1)" <<<"$out" && grep -q "L2 parked escalated (check_red_unrelated) under 18.13.0" <<<"$out" && grep -q "L3 parked escalated (check_red) under 18.13.0" <<<"$out" && ! grep -q "L4 parked" <<<"$out"'
 
 echo "(t5) trigger answer"
 fixture t5
