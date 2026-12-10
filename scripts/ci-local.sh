@@ -55,6 +55,12 @@
 #                      if a holder just verified the same tree it returns at once. A slot whose
 #                      holder pid is dead is taken over. Sharing assumes every checkout's `origin`
 #                      is the same remote URL; a clone whose `origin` is a local path does not share.
+#   LOCALE             the script exports LC_ALL=C before anything runs, so every gate and self-test
+#                      gets it whatever the caller's LANG / LC_* say. macOS awk aborts with `towc:
+#                      multibyte conversion failure` on non-UTF-8 input under a UTF-8 locale such as
+#                      LANG=C.UTF-8, which failed self-tests that pass under C. A test that needs
+#                      another locale sets it itself. Honest limit: this covers ci-local only; a
+#                      self-test run directly still gets the caller's locale.
 #   TREE MOVED         the key is recomputed after the run; if the tree changed mid-run (a
 #                      concurrent writer on this checkout), the verdict is reported but NOT cached.
 #   RUN LOGS           every run that starts the pool (plain, --force, --affected) keeps its whole
@@ -186,6 +192,8 @@
 # Self-test: scripts/test-ci-local.sh. Portability: bash 3.2 safe, no GNU-only flags.
 set -euo pipefail
 shopt -s nullglob
+# See LOCALE in the header.
+export LC_ALL=C
 
 force=0; list=0; affected=0; last=0; wait=0
 while [ "$#" -gt 0 ]; do

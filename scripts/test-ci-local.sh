@@ -33,6 +33,8 @@
 #                                       a changed tree lists "cache: miss"
 #   (H)  --help                       → the whole header de-commented, no code; still correct when the
 #                                       first code line after the header changes
+#   (LOC) caller has LANG=C.UTF-8 and no LC_ALL → a gate (early phase) and a pool test both see
+#        LC_ALL=C; MUTATION CONTROL: a copy without the pin leaves LC_ALL unset in both
 #   (Z)  ci.yml names no gates        → exit 1 (no green on zero gates)
 #   (A)  unknown argument             → exit 2
 #   (W)  wiring: ci-local.sh's loomwright glob line is the one run-self-tests.sh uses, and the real
@@ -1174,6 +1176,27 @@ kill_leaks
 CI_LOCAL_LSOF_BOUND=0 run --force
 if [ "$rc" -eq 2 ] && has "CI_LOCAL_LSOF_BOUND must be" && [ ! -s "$FIXTURE_LOG" ]; then ok "(LK18) CI_LOCAL_LSOF_BOUND=0: exit 2, nothing ran"
 else no "(LK18) rc=$rc out=$out"; fi
+
+# (LOC) — the caller's UTF-8 locale never reaches a gate or a test (see LOCALE in ci-local.sh).
+build_fixture
+export FIXTURE_LC="$tmp/lc.log"
+echo 'echo "gate ${LC_ALL:-unset}" >> "$FIXTURE_LC"' > "$R/scripts/check-a.sh"
+echo 'echo "test ${LC_ALL:-unset}" >> "$FIXTURE_LC"' > "$R/scripts/test-extra.sh"
+sed '/^export LC_ALL=C$/d' "$R/scripts/ci-local.sh" > "$R/scripts/ci-local-mutant.sh"
+# lc_seen SCRIPT — run it as a C.UTF-8 caller would; prints the distinct "<kind> <LC_ALL>" lines.
+lc_seen() {
+  : > "$FIXTURE_LC"
+  ( cd "$R" && unset LC_ALL && export LANG=C.UTF-8 && bash "scripts/$1" --force ) > "$tmp/lc.out" 2>&1 || true
+  env LC_ALL=C sort -u "$FIXTURE_LC" | tr '\n' ','
+}
+seen="$(lc_seen ci-local.sh)"
+if [ "$seen" = "gate C,test C," ]; then ok "(LOC) LANG=C.UTF-8 caller: the gate and the test both run under LC_ALL=C"
+else no "(LOC) seen=[$seen] out=$(cat "$tmp/lc.out")"; fi
+seen="$(lc_seen ci-local-mutant.sh)"
+if ! cmp -s "$R/scripts/ci-local.sh" "$R/scripts/ci-local-mutant.sh" && [ "$seen" = "gate unset,test unset," ]; then
+  ok "(LOC) MUTATION CONTROL: without the pin neither sees LC_ALL"
+else no "(LOC) mutation control: seen=[$seen] out=$(cat "$tmp/lc.out")"; fi
+unset FIXTURE_LC
 
 # (A)
 run --bogus
