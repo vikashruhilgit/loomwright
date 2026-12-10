@@ -467,6 +467,9 @@ nf_cp() {
   local tid=nf-task b r
   sg_wave; sg_lane 1 reqs/x.md - null; sg_lane 2 reqs/y.md - null
   jq '.parallel = 1' "$SGL/L2/.supervisor/lane.json" > "$SGR/nf.j" && cp "$SGR/nf.j" "$SGL/L2/.supervisor/lane.json"
+  # the suite's mode stub reads branch mode on (test-meta): the driver's RUN drift check fetches the requirement from
+  # that branch, so origin carries it (unchanged) — else RUN reads `unreadable` and parks scope_hold before the checkpoint
+  git --git-dir="$SGO" update-ref refs/heads/test-meta refs/heads/main
   nf_drv --start run --session-id nf-s >/dev/null
   b=".supervisor/jobs/pending/$tid.md"; r="$SGR/nf.lp"; printf '# Brief\n\n## Task\nx\n' > "$SGL/L2/$b"
   printf 'LAUNCH_PAD_RESULT:\n  schema_version: 1\n  status: saved\n  saved_brief_path: %s\n  summary: Plan Review PASS 1/3\n' "$b" > "$r"
