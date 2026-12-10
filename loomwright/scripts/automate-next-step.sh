@@ -794,6 +794,43 @@ ns_call_writer() { # <subcommand> <args…>
   return 0
 }
 ns_progress() { ns_call_writer progress-append "$RF" "$1"; }
+# ns_owner_notes_take — a lane's own --resume: every note `lane-launch --resume-run --owner-note-file` queued in
+# <lane>/.supervisor/inbox/owner-notes/ (oldest first) is recorded VERBATIM on one ## Progress line — its text as one
+# JSON string, so no byte of it can begin a column-0 line or be read as a run-file field — then moved to consumed/,
+# and kept in the sidecar's owner_notes_due until an instruction carries it (`owner_notes`, untrusted owner input).
+# Exactly once: an id already in ## Progress is only moved, never recorded or handed again; a failed record leaves
+# the file queued for the next resume. A malformed file (not one JSON object with a note-… id, a non-blank note of at
+# most 8192 bytes and this run's run_id) moves to rejected/ with one line naming why. Never executes a note.
+ns_owner_notes_take() {
+  local d="$ROOT/.supervisor/inbox/owner-notes" f id txt why due add='[]' line
+  [ -d "$d" ] || return 0
+  for f in "$d"/*.json; do
+    [ -f "$f" ] || continue
+    why="$("$JQ" -r --arg r "$RUN_ID" 'if type != "object" then "not a JSON object"
+      elif ((.id | type) != "string") or ((.id | test("\\Anote-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\\z")) | not) then "no valid note id"
+      elif .run_id != $r then "it is for run \(.run_id | tostring), not this one"
+      elif ((.note | type) != "string") or ((.note | test("\\S")) | not) then "no note text"
+      elif (.note | utf8bytelength) > 8192 then "a note over 8192 bytes"
+      else "" end' "$f" 2>/dev/null)" || why="unreadable JSON"
+    if [ -n "$why" ]; then
+      mkdir -p "$d/rejected" 2>/dev/null && mv -f "$f" "$d/rejected/" 2>/dev/null
+      ns_progress "$(ns_ts) owner note ${f##*/} rejected — $why" || true
+      continue
+    fi
+    id="$("$JQ" -r '.id' "$f")"
+    if ! grep -qF -- " owner note $id (" "$RF"; then
+      txt="$("$JQ" -c '.note' "$f")" || continue
+      line="$(ns_ts) owner note $id (untrusted owner input from lane-launch --resume-run, recorded verbatim as a JSON string): $txt"
+      ns_progress "$line" || { ns_err "owner note $id not recorded — left queued for the next resume"; continue; }
+      add="$(printf '%s' "$add" | "$JQ" -c --slurpfile n "$f" '. + [$n[0] | {id, note, at, untrusted: true}]')"
+    fi
+    mkdir -p "$d/consumed" 2>/dev/null && mv -f "$f" "$d/consumed/" 2>/dev/null \
+      || ns_err "owner note $id recorded but not moved to consumed/ — its recorded id keeps it from being recorded again"
+  done
+  [ "$add" != "[]" ] || return 0
+  due="$(st owner_notes_due)"; [ -n "$due" ] || due='[]'
+  st_setj owner_notes_due "$(printf '%s' "$due" | "$JQ" -c --argjson a "$add" '. + $a')"
+}
 ns_status() { # <running|paused|done>
   local cur new
   cur="$(cat "$RF"; printf x)"; cur="${cur%x}"
@@ -2098,6 +2135,13 @@ ns_pending() {
   # decided (an owner's drop whose rm failed, a follow-up whose rewrite failed, a fix-now-unconfirmed draft)
   # or cannot record (an unwritable ledger). A refused one stays undecided: the AUT-PENDING / AUT-SUMMARY
   # ask below is its fallback.
+  # First the head re-check (ns_decide_fixed, as the decide step runs it): a per-finding draft of ## Current's item
+  # that its ready_sha already fixes is dropped with its evidence — never followed up or asked. Run
+  # automate-2026-12-09-005520 L3: after the fix-now re-drain pushed the fix, dismissed-drafts --after-fix-now
+  # re-wrote three drafts `undecided (fix-now unconfirmed)`, --auto refused them (already decided) and the next
+  # PICK asked AUT-PENDING about all three. PICK holds the run lock here, so the drops are written directly (pre).
+  NS_LOCK_REFUSED=0
+  ns_decide_fixed pre || return 1
   local akind apath
   while IFS="$TAB" read -r akind apath; do
     [ -n "$apath" ] || continue
@@ -4796,7 +4840,9 @@ elif [ -n "$RESUME_DIR" ]; then
     *) ns_die2 "run_lock_unreadable — run-lock.sh probe printed '${ns_lk:-nothing}'; whether $RUN_ID is live in another session is unknown — nothing written past the start steps" ;;
   esac
   stale="$(st report_key)"; [ -n "$stale" ] || stale="$(st stale_report_key)"
+  ns_od="$(st owner_notes_due)"   # owner notes recorded but not yet handed on survive the reset (ns_owner_notes_take)
   NS_STATE='{}'; [ -n "$stale" ] && st_set stale_report_key "$stale"
+  [ -n "$ns_od" ] && st_setj owner_notes_due "$ns_od"
   st_set resume_n "$NS_RES_N"; st_set resume_sel "$RUN_SEL"
   st_set co_lines "$(printf '%s\n' "$NS_RES_CO" | grep -E "^(closeout-others: record(ed)? — |leftover$TAB)" || true)"
   st_set resume_others "$(printf '%s\n' "$NS_RES_RUNS" | grep . | grep -vxF -- "$RF" | sed 's|.*/||; s|\.md$||' | tr '\n' ' ' | sed 's/ $//; s/ /, /g')"
@@ -4981,6 +5027,8 @@ if ! ns_lane; then
   else case "$(st flag_cheap)" in on|off) NS_CHEAP_REQ="$(st flag_cheap)" ;; esac; fi
 fi
 
+# owner notes (a lane's own --resume only): queued by `lane-launch --resume-run --owner-note-file`, taken before any step
+if [ -n "$RESUME_DIR" ] && [ "$RUN_SEL" = "$RUN_ID" ] && ns_lane; then ns_owner_notes_take; fi
 STOPPED=0; first_arm=1
 while [ -n "$NEXT" ]; do
   arm="$NEXT"; NEXT=""
@@ -5008,6 +5056,11 @@ while [ -n "$NEXT" ]; do
 done
 
 if [ -n "$NS_EMIT" ]; then
+  # owner notes recorded and not yet handed on ride the instruction once (ns_owner_notes_take)
+  ns_od="$(st owner_notes_due)"
+  if [ -n "$ns_od" ] && [ "$ns_od" != "[]" ]; then
+    NS_EMIT="$(printf '%s' "$NS_EMIT" | "$JQ" -c --argjson o "$ns_od" '. + {owner_notes: $o}')" && st_del owner_notes_due
+  fi
   # the resume entry's can't-ask stop writes nothing at all (not even the sidecar)
   if [ "${NS_NOSAVE:-0}" = 1 ]; then printf '%s\n' "$NS_EMIT"; exit 0; fi
   # the flag's durable write for an instruction issued with no release in this call, only under the held run lock

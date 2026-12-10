@@ -24,8 +24,13 @@
 #        makes --max-tokens T a WHOLE-RUN ceiling: SPENT = every table lane's ledger TOTAL
 #        (a removed lane's from its parent `fleet closeout: <lane> tokens TOTAL=<n>` line) ⇒ refused
 #        `token_ceiling total=<SPENT> max=<T>` / `token_ceiling ledger_unreadable`, else max_tokens = T − SPENT
-#   lane-launch <lane_dir> --owner-command '<cmd the owner typed>' [--resume-run <run_id> | --continue]
+#   lane-launch <lane_dir> --owner-command '<cmd the owner typed>' [--resume-run <run_id> [--owner-note-file <path>] | --continue]
 #        [--without-gate-optout] [--no-cheap]
+#        --owner-note-file: the owner's free-text note for the lane, a FILE (UTF-8, not blank, <= 8 KiB; never stdin),
+#        queued in <lane>/.supervisor/inbox/owner-notes/ once the gate passed; the lane's driver records it verbatim
+#        and consumes it once on --resume. `NOTE_QUEUED — <lane> — <id>` on success; undeliverable ⇒ first line
+#        `lane-launch: NOTE_UNDELIVERED — <lane> — no_such_lane|lane_running|run_done|note_invalid|needs_resume_run — …`,
+#        exit 5, nothing spawned; a launch refused otherwise keeps its line and exit code + `… — not_launched — …`
 #        detached headless launch (or resume by run id — in the lane's LAST session, a fresh one only
 #        when that cannot be resumed — / fixed decision-free continue message); see "Gate opt-out carry"
 #        Host mode with LOOMWRIGHT_HOST_STATE_DIR set: the session gets its OWN <dir>/lane-<lane run id>
@@ -139,6 +144,9 @@
 #   <lane>/.supervisor/inbox/questions/superseded/<tool_use_id>.json   an abandoned question, moved there by
 #                                       relay-hook when the lane asks a newer one (+ `superseded_by`,
 #                                       `superseded_at`); kept as the record, never pending, never answerable
+#   <lane>/.supervisor/inbox/owner-notes/<id>.json          written by lane-launch --resume-run --owner-note-file
+#                                       (the owner's note, verbatim; never an owner command); the lane's driver
+#                                       moves it to consumed/ (or rejected/) once it has recorded it
 #   <lane>/.supervisor/inbox/answers/<tool_use_id>.json     written by lane-answer (`source: "human"`), or by
 #                                       relay-hook ITSELF — the lane's own hook, not the coordinator — for a
 #                                       policy answer (`source: "policy"`, `policy_sha`, `gate`, `via: "policy"`)
@@ -195,6 +203,15 @@
 #      without it — also removing it from the spawned environment — and clears the recorded fact once the
 #      gate passes. A recorded fact only ever REFUSES, so a process that forges or deletes the sidecar can
 #      at most block a resume or drop the opt-out; it can never grant it.
+#   3b. Owner note (`--resume-run … --owner-note-file <path>` only): before the lock, the note must be a lane
+#      (else no_such_lane), ride --resume-run (else needs_resume_run) and be a note — a readable file, UTF-8, not
+#      blank, <= 8 KiB (else note_invalid); under the launch lock, before the gate, no live session (else
+#      lane_running) and the run not `## Status: done` (else run_done). Each prints `lane-launch: NOTE_UNDELIVERED —
+#      <lane> — <reason> — …` first and exits 5, no process. After the gate and the own-run checks, right before the
+#      spawn, the note is written into <lane>/.supervisor/inbox/owner-notes/ and run through `meta-sync.sh scrub`
+#      (a hit or a scrub that cannot run ⇒ taken back, note_invalid, exit 5). A launch that then refuses or starts
+#      nothing takes the note back and adds `… — not_launched — …` (its own exit code kept); a started one prints
+#      `lane-launch: NOTE_QUEUED — <lane> — <id> — …`.
 #   4. Spawn: `claude -p` with the lane allowlist / disallow list below, `--plugin-dir` pinned to the
 #      coordinator's plugin root (LOOMWRIGHT_ROOT), `--append-system-prompt` = the fixed headless-lane text, env
 #      CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 with CLAUDE_PID / CLAUDECODE / LOOMWRIGHT_HOLDER_PID unset. Prompt:

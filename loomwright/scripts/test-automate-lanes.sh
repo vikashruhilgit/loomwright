@@ -126,6 +126,17 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 S="$HERE/automate-lanes.sh"
+# ---- pool groups (part-groups-lib.sh) ----------------------------------------------------------------
+# One process ran every part in 782 s on CI (2026-12-09, shard 2/3), 87 % of run-self-tests.sh's 900 s per-test
+# cap, before 13-owner-note joined it. Group 2 (08-scope-regate, with its own fixture, and 13-owner-note, which
+# reuses that fixture) runs from test-automate-lanes.2.sh, concurrently with group 1. TAL_GROUPS is the ONE map.
+# usage: test-automate-lanes.sh [--group <g> | --all]
+TAL_PARTS="01-create-to-wait 02-readiness-to-convert 03-fixes-to-finalize 04-fleet-closeout-to-optout 05-timeline-and-gate 06-phase-sessions 07-evidence-files 08-scope-regate 09-status-json 10-mcp-connectors 11-lane-host-state 12-lane-host-state-stable 13-owner-note"
+TAL_GROUPS="1=01-create-to-wait,02-readiness-to-convert,03-fixes-to-finalize,04-fleet-closeout-to-optout,05-timeline-and-gate,06-phase-sessions,07-evidence-files,09-status-json,10-mcp-connectors,11-lane-host-state,12-lane-host-state-stable 2=08-scope-regate,13-owner-note"
+. "$HERE/part-groups-lib.sh"
+pg_select "$HERE/test-automate-lanes.sh" "$TAL_PARTS" "$TAL_GROUPS" "$@" || exit 1
+set --
+echo "-- test-automate-lanes: $PG_LABEL"
 # A failed mktemp must stop the suite: `cd ""` succeeds, so the old one-liner set T to the CWD.
 T="$(mktemp -d)" && T="$(cd "$T" && pwd -P)" && [ -n "$T" ] && [ -d "$T" ] || { echo "FAIL - mktemp -d failed"; exit 1; }
 BG_PIDS=""
@@ -305,18 +316,21 @@ wait_gone() { local i=0; while tal_pgrep "$1" "_lane-run " " " >/dev/null && [ "
 # glob. A missing or unreadable part is a FAIL, never a silently shorter run.
 # Each part's first line refuses to run unless tal_pgrep is defined and $T is an existing dir, i.e.
 # unless it was sourced from here: run on its own, $T is empty and its kills would match outside the suite.
+# the launch authority every part's lane-launch passes (01 sets the same value; a group without 01 needs it here)
+OWN='/automate --parallel 2'
 tal_part() { [ -r "$HERE/test-automate-lanes.d/$1.sh" ] || { bad "test part missing or unreadable: test-automate-lanes.d/$1.sh"; return 1; }; }
-tal_part 01-create-to-wait && . "$HERE/test-automate-lanes.d/01-create-to-wait.sh"
-tal_part 02-readiness-to-convert && . "$HERE/test-automate-lanes.d/02-readiness-to-convert.sh"
-tal_part 03-fixes-to-finalize && . "$HERE/test-automate-lanes.d/03-fixes-to-finalize.sh"
-tal_part 04-fleet-closeout-to-optout && . "$HERE/test-automate-lanes.d/04-fleet-closeout-to-optout.sh"
-tal_part 05-timeline-and-gate && . "$HERE/test-automate-lanes.d/05-timeline-and-gate.sh"
-tal_part 06-phase-sessions && . "$HERE/test-automate-lanes.d/06-phase-sessions.sh"
-tal_part 07-evidence-files && . "$HERE/test-automate-lanes.d/07-evidence-files.sh"
-tal_part 08-scope-regate && . "$HERE/test-automate-lanes.d/08-scope-regate.sh"
-tal_part 09-status-json && . "$HERE/test-automate-lanes.d/09-status-json.sh"
-tal_part 10-mcp-connectors && . "$HERE/test-automate-lanes.d/10-mcp-connectors.sh"
-tal_part 11-lane-host-state && . "$HERE/test-automate-lanes.d/11-lane-host-state.sh"
-tal_part 12-lane-host-state-stable && . "$HERE/test-automate-lanes.d/12-lane-host-state-stable.sh"
+pg_want 01-create-to-wait && tal_part 01-create-to-wait && . "$HERE/test-automate-lanes.d/01-create-to-wait.sh"
+pg_want 02-readiness-to-convert && tal_part 02-readiness-to-convert && . "$HERE/test-automate-lanes.d/02-readiness-to-convert.sh"
+pg_want 03-fixes-to-finalize && tal_part 03-fixes-to-finalize && . "$HERE/test-automate-lanes.d/03-fixes-to-finalize.sh"
+pg_want 04-fleet-closeout-to-optout && tal_part 04-fleet-closeout-to-optout && . "$HERE/test-automate-lanes.d/04-fleet-closeout-to-optout.sh"
+pg_want 05-timeline-and-gate && tal_part 05-timeline-and-gate && . "$HERE/test-automate-lanes.d/05-timeline-and-gate.sh"
+pg_want 06-phase-sessions && tal_part 06-phase-sessions && . "$HERE/test-automate-lanes.d/06-phase-sessions.sh"
+pg_want 07-evidence-files && tal_part 07-evidence-files && . "$HERE/test-automate-lanes.d/07-evidence-files.sh"
+pg_want 08-scope-regate && tal_part 08-scope-regate && . "$HERE/test-automate-lanes.d/08-scope-regate.sh"
+pg_want 09-status-json && tal_part 09-status-json && . "$HERE/test-automate-lanes.d/09-status-json.sh"
+pg_want 10-mcp-connectors && tal_part 10-mcp-connectors && . "$HERE/test-automate-lanes.d/10-mcp-connectors.sh"
+pg_want 11-lane-host-state && tal_part 11-lane-host-state && . "$HERE/test-automate-lanes.d/11-lane-host-state.sh"
+pg_want 12-lane-host-state-stable && tal_part 12-lane-host-state-stable && . "$HERE/test-automate-lanes.d/12-lane-host-state-stable.sh"
+pg_want 13-owner-note && tal_part 13-owner-note && . "$HERE/test-automate-lanes.d/13-owner-note.sh"
 echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]

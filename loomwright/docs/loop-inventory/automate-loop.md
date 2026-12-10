@@ -530,6 +530,7 @@ This file lists every branch and rule the `/automate` engine prose states — th
 | AL-503 | skills/automate-loop/lanes.md | q: **after the last lane is removed** — `rmdir` the | step 6 | rmdir only when empty; leak check; dry sweep; main health (`main_red` reported, no revert); parent finalize when the Queue is empty; release the wave lock; else `lock kept` | deterministic | step-scoped | script:automate-lanes.sh fleet-closeout | test-automate-lanes.sh |
 | AL-504 | skills/automate-loop/lanes.md | q: Honest limits: a lane counts as merged only when its OWN PR reads `MERGED` | wave PR squash-merged or a lane PR left open | the lane keeps reading `awaiting_merge` and `fleet-closeout` waits | story | rationale:docs/rationale/automate-loop.md#honest-limits-of-the-wave-close | - | GAP |
 | AL-634 | skills/automate-loop/lanes.md | h: ### Auto-resume | a `--parallel` run the owner started: its wave PR merged, an install that handles a parked lane's `escalation_cause`, or an owner answer whose lane did not relaunch within the bound | resume it deterministically (coordinator `--resume`, `lane-launch --resume-run`/`--continue`, `lane-answer --deliver-pending`) under one claim, one Progress line per resume; hold on an open question, a token ceiling, `auto_resume: off`, `pause_after_wave` (wave close only) or a live driver | deterministic | step-scoped | script:automate-auto-resume.sh fire | test-automate-auto-resume.sh |
+| AL-635 | skills/automate-loop/lanes.md | q: **An owner note for a lane that is not running — `--owner-note-file`.** | the owner has an instruction for a parked lane (one not running, its run not done): `lane-launch <lane> --owner-command '<cmd>' --resume-run <the lane's run_id> --owner-note-file <path>` | the note (a file, UTF-8, not blank, ≤ 8 KiB, metadata-scrub clean) is queued in the lane's inbox only once the launch gate passes and the lane starts (`NOTE_QUEUED`); the lane's driver records it verbatim on one `## Progress` line and hands it once as `owner_notes`; an undeliverable note prints `NOTE_UNDELIVERED` first, exit 5, nothing spawned (`no_such_lane` / `needs_resume_run` / `note_invalid` / `lane_running` / `run_done`); any other refused launch keeps its own line and exit code, then `not_launched`, nothing left queued | deterministic | script:automate-lanes.sh lane-launch | script:automate-next-step.sh --resume | test-automate-lanes.sh |
 | AL-505 | skills/automate-loop/lanes.md | h: ### Policy answers | a lane question that is a routine formality | the owner's pre-given answer applied by exact lookup, never a model judgement | rule | step-scoped | script:lane-policy.sh decide | test-lane-policy.sh |
 | AL-506 | skills/automate-loop/lanes.md | q: **Gate catalog — one authority.** | any engine ask | every gate asked with header = its code and the catalog labels (human-only too; decide never answers one); a non-catalog header is always the owner's | rule | step-scoped | script:lane-policy.sh catalog | test-lane-policy.sh |
 | AL-507 | skills/automate-loop/lanes.md | q: **Project policy — human-stamped.** | `.agent/lane-policy.json` | counts only while a `lane-policy` must-rule binds it, it is tracked and the stamp matches; else the whole policy is ignored and reported | deterministic | step-scoped | script:lane-policy.sh resolve | test-lane-policy.sh |
@@ -800,8 +801,8 @@ This file lists every branch and rule the `/automate` engine prose states — th
 143. AL-607 — story/rationale, no test; why the parallel intake lint is information only
 
 ## Counts
-- rows: 632
-- deterministic: 434
+- rows: 633
+- deterministic: 435
 - judgment: 13
 - rule: 140
 - story: 45
