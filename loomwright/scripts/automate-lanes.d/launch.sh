@@ -362,12 +362,17 @@ lanes_launch() {
     why="$(_lanes_note_check "$note_file")" || { _lanes_note_undelivered "$LN_LANE" note_invalid "the note file $why"; return 5; }
     LN_NOTE_FILE="$note_file"
   fi
-  _lane_ctx "$dir" || die "lane-launch: not a lane (no valid .supervisor/lane.json): ${dir:-<none>}"
+  [ "$note_set" = 1 ] || _lane_ctx "$dir" || die "lane-launch: not a lane (no valid .supervisor/lane.json): ${dir:-<none>}"
   if [ "$denied_set" = 1 ]; then
     echo "lane-launch: BLOCKED — $LN_LANE — $denied — need the owner"
     _lt_set "$LN_TABLE" "$LN_LANE" 8 blocked_launch 10 "$denied"; return 3
   fi
-  _lanes_launch_lock || { echo "lane-launch: refused — $LN_LANE — launch lock busy (another launch of this lane is in flight)"; return 1; }
+  if ! _lanes_launch_lock; then
+    echo "lane-launch: refused — $LN_LANE — launch lock busy (another launch of this lane is in flight)"
+    # nothing locked, queued or spawned; a note says so like every other refused launch (exit 1 kept)
+    [ -n "$LN_NOTE_FILE" ] && _lanes_note_undelivered "$LN_LANE" not_launched "the launch did not start (exit 1, first line above)"
+    return 1
+  fi
   local rc res=0; { [ -n "$resume_run" ] || [ "$cont" = 1 ]; } && res=1
   if [ -n "$LN_NOTE_FILE" ]; then
     # the note's own undeliverable states, under the launch lock (so no launch starts in between): a live session

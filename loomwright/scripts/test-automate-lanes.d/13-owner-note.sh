@@ -97,6 +97,17 @@ out="$(on_launch "$SGL/L2" --resume-run "$NF_RUN" --owner-note-file "$ON_NOTE")"
 check "ON8 no owner command ⇒ BLOCKED exit 3 first, then NOTE_UNDELIVERED not_launched, nothing queued" \
   "$rc|$(( $(claude_calls) - n_on ))|$(printf '%s\n' "$out" | head -n 1 | grep -c '^lane-launch: BLOCKED')|$(printf '%s\n' "$out" | grep -c '^lane-launch: NOTE_UNDELIVERED — L2 — not_launched — ')|$(on_notes)" "3|0|1|1|0"
 
+# ON10 — another launch of the lane holds its launch lock: refused exit 1 first, then NOTE_UNDELIVERED not_launched,
+# nothing queued (the lock is held by a live process's holder line, so _lt_lock never reclaims it)
+sleep 30 & on_hp=$!
+mkdir -p "$SGT.L2.launch.lock"
+printf '%s %s\n' "$on_hp" "$(env LC_ALL=C ps -o lstart= -p "$on_hp" | tr -s ' ' | sed 's/^ //; s/ $//')" > "$SGT.L2.launch.lock/holder"
+n_on="$(claude_calls)"
+out="$(LOOMWRIGHT_LANES_LOCK_WAIT_S=1 on_launch "$SGL/L2" --owner-command "$OWN" --resume-run "$NF_RUN" --owner-note-file "$ON_NOTE")"; rc=$?
+kill "$on_hp" 2>/dev/null; wait "$on_hp" 2>/dev/null; rm -rf "$SGT.L2.launch.lock"
+check "ON10 launch lock busy ⇒ refused exit 1 first, then NOTE_UNDELIVERED not_launched, no spawn, nothing queued" \
+  "$rc|$(( $(claude_calls) - n_on ))|$(printf '%s\n' "$out" | head -n 1 | grep -c '^lane-launch: refused — L2 — launch lock busy')|$(printf '%s\n' "$out" | grep -c '^lane-launch: NOTE_UNDELIVERED — L2 — not_launched — ')|$(on_notes)" "1|0|1|1|0"
+
 # ON9 — a note the metadata scrub would refuse (the driver copies it verbatim into the run file, whose metadata push
 # that scrub refuses whole) is taken back before the spawn: NOTE_UNDELIVERED note_invalid, exit 5, nothing queued
 printf '#!/usr/bin/env bash\n[ "$1" = scrub ] || exit 0\necho "meta_sync: scrub-hit .supervisor/inbox/owner-notes/x.json:1: home_path" >&2; exit 2\n' > "$SGR/on-scrub.sh"
