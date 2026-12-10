@@ -38,6 +38,8 @@
 # until the coordinator decides, and lane-wait reports that state only once — so the turn end is blocked naming the
 # lane(s) and `lane-scope-check`. Read through automate-lanes.sh's _lanes_scope_held (scope.sh), only after a cheap
 # grep finds a scope_hold run file; a serialized lane (its scope_wait recorded) is decided and never blocks.
+# A hold the driver parked on requirement drift (its last line `scope_hold — requirement drift|unreadable …`, read as
+# text — no fetch) is named again as the AUT-DRIFT question the coordinator owes; the block itself is the same.
 # The lane states come from `_lanes_quick_state` (automate-lanes.d/status.sh, sourced through
 # automate-lanes.sh): the lane table, lane process liveness (`lanes_proc_alive`), the lane inbox and —
 # for a dead lane whose question was just answered — the last lines of its stream log only; no gh, no ci-slot, no full `lane-status` reconcile —
@@ -118,9 +120,12 @@ while IFS="$TAB" read -r lane path _item run _rest; do
   grep -q '^- pause_reason: *scope_hold' "$path/.supervisor/automate/$run.md" 2>/dev/null && { SH_ANY=1; break; }
 done < "$TABLE"
 if [ -n "$SH_ANY" ] && [ -n "$HOOK_DIR" ] && [ -r "$LANES_SH" ] && . "$LANES_SH" >/dev/null 2>&1 && command -v _lanes_scope_held >/dev/null 2>&1; then
-  UNDEC="$(_lanes_scope_held "$TABLE" 2>/dev/null | awk -F'\t' '$4 == 0 { printf "%s%s", (n++ ? ", " : ""), $1 }')"
+  HELD="$(_lanes_scope_held "$TABLE" 2>/dev/null)"
+  UNDEC="$(printf '%s\n' "$HELD" | awk -F'\t' '$4 == 0 { printf "%s%s", (n++ ? ", " : ""), $1 }')"
+  DRIFT="$(printf '%s\n' "$HELD" | awk -F'\t' '$4 == 0 && ($6 == "drift" || $6 == "unreadable") { printf "%s%s", (n++ ? ", " : ""), $1 }')"
   if [ -n "$UNDEC" ]; then
-    REASON="A --parallel lane is held before its Supervisor phase (scope_hold) with no scope re-gate decision: $UNDEC. Run bash $LANES_SH lane-scope-check <lane_dir> for each, then lane-scope-decide (clear ⇒ continue with no question; otherwise ONE AUT-OVERLAP question to the owner, or LP-SCOPE for a pending widening alone — skills/automate-loop/lanes.md \"Scope re-gate\"), then end the turn."
+    REASON="A --parallel lane is held before its Supervisor phase (scope_hold) with no scope re-gate decision: $UNDEC. Run bash $LANES_SH lane-scope-check <lane_dir> for each, then lane-scope-decide (clear ⇒ continue with no question; otherwise ONE AUT-OVERLAP question to the owner, or LP-SCOPE for a pending widening alone; a drift — line is ONE AUT-DRIFT question (Revise / Continue anyway / Defer, --gate AUT-DRIFT), and an unreadable — requirement line refuses continue — skills/automate-loop/lanes.md \"Scope re-gate\"), then end the turn."
+    [ -z "$DRIFT" ] || REASON="$REASON Held on requirement drift (AUT-DRIFT): $DRIFT."
     OUT="$(jq -n -c --arg r "$REASON" '{decision: "block", reason: $r}' 2>/dev/null)" || allow
     [ -n "$OUT" ] || allow
     printf '%s\n' "$OUT"
