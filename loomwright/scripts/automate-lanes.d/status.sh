@@ -270,6 +270,8 @@ _lanes_wait_print() {
 # host re-invokes the coordinator when it exits, and re-arms it after relaying. Events, one line each:
 #   lane-wait: question <lane> <tool_use_id> asked <asked_at> — <question, clipped by _lanes_clip 160>
 #   lane-wait: state <lane> <state> — pr <url|->   (state ∉ _LANES_WAIT_LIVE and ∉ _LANES_WAIT_QUIET)
+#   lane-wait: deliver <lane> <tool_use_id> — …     (an answer_pending lane whose HELD answer admission would now let
+#                                                    through: _lanes_wait_deliverable; keyed like a state)
 # A state is an event unless it is LIVE (the lane is working) or QUIET (a state the coordinator itself
 # drives and needs no wake-up for: awaiting_merge, awaiting_go, done, removed, abandoned). This is a
 # deny-list on purpose: `_lanes_parked` reports ANY non-empty run-file `pause_reason` as the lane's state
@@ -277,7 +279,8 @@ _lanes_wait_print() {
 # missing them (round 3 found `failed`) — a lane in a missed state was invisible and `idle` fired past
 # it. A new or unknown state (incl. a fail-safe `unknown`) now fails TOWARD notifying, once per entry.
 # then one hint line per event kind present: state events ⇒ `lane-wait: act — …` (handle the lane per
-# SKILL §14 "Lane states", then re-arm); questions ⇒ `lane-wait: relay — …` (last when both). No live
+# SKILL §14 "Lane states", then re-arm); deliveries ⇒ `lane-wait: deliver — …` (run each --deliver-pending under the
+# session's owner command, then re-arm); questions ⇒ `lane-wait: relay — …` (last when present). No live
 # lane left (none created / running / held / answer_pending) and nothing new ⇒ `lane-wait: idle — no
 # lane is running; nothing changes until the owner acts`, exit 0 (never a forever-poll of parked lanes). `--timeout S` (default 0 = none) ⇒
 # `lane-wait: timeout after <S>s — nothing new`, exit 0. Unreadable status ⇒ retried next interval.
@@ -334,6 +337,23 @@ _lanes_quick_state() {
        else printf 'other'; fi ;;
   esac
 }
+# _lanes_wait_deliverable <status doc> <automate dir> <parent> — one "<key>\t<line>" row per lane that reads
+# answer_pending when admission (_lanes_admission, launch.sh — the check that HELD its answer) now passes, else nothing:
+#   deliver <lane> <tool_use_id> — load allows the held answer now: lane-answer <path> --deliver-pending --owner-command '<cmd>'
+# Read-only: it delivers nothing and writes nothing (the delivery is the coordinator's, under its owner command).
+_lanes_wait_deliverable() {
+  local rows lane path id tab
+  tab="$(printf '\t')"
+  rows="$(jq -r '.lanes[]? | select(.state == "answer_pending") | [.lane, .path] | @tsv' <<<"$1" 2>/dev/null)"
+  [ -n "$rows" ] || return 0
+  ( _lane_ctx "$(printf '%s\n' "$rows" | head -1 | cut -f2)" >/dev/null 2>&1 && _lanes_admission >/dev/null 2>&1 ) || return 0
+  while IFS="$tab" read -r lane path; do
+    id="$(jq -r '.tool_use_id // empty' "$2/$3.$lane.answer-pending.json" 2>/dev/null)"
+    case "$id" in ''|*[!A-Za-z0-9_-]*) continue ;; esac
+    printf '\ndeliver %s %s\tdeliver %s %s — load allows the held answer now: lane-answer %s --deliver-pending --owner-command '"'"'<cmd>'"'"'' \
+      "$lane" "$id" "$lane" "$id" "$path"
+  done <<<"$rows"
+}
 lanes_wait() {
   local rf="" iv="${LOOMWRIGHT_LANES_WAIT_INTERVAL_S:-15}" to=0 start doc parent ledger cur keep new live
   while [ "$#" -gt 0 ]; do
@@ -376,11 +396,17 @@ lanes_wait() {
           ( select(($live | index($l.state)) == null and ($quiet | index($l.state)) == null)
             | select($l.state != "awaiting_input" or (($l.questions // []) | length) == 0)
             | "state \($l.lane) \($l.state)\tstate \($l.lane) \($l.state) — pr \($l.pr // "-")\(if $l.state == "stalled" and $l.reason then " — \($l.reason)" else "" end)" )' <<<"$doc" 2>/dev/null)"
-      # Ledger pruned to what is still true: every question key, and state keys still current.
+      # A HELD answer (answer_pending) is live, so it alone never woke the coordinator, and only the coordinator — under
+      # the owner command typed in its session — delivers it (L6, 2026-12-10 13:42Z: it sat pending while lane-wait
+      # ran). Once admission would let the delivery through, it is a `deliver` event (keyed like a state: reported
+      # again after a delivery that was HELD once more). Admission is per machine: one read per poll, only when a lane
+      # reads answer_pending.
+      cur="$cur$(_lanes_wait_deliverable "$doc" "$(dirname "$rf")" "$parent")"
+      # Ledger pruned to what is still true: every question key, and state / deliver keys still current.
       keep="$( { [ -f "$ledger" ] && cat "$ledger"; } 2>/dev/null | while IFS= read -r k; do
         case "$k" in
           question\ *) printf '%s\n' "$k" ;;
-          state\ *) grep -qxF -- "$k" <<<"$(cut -f1 <<<"$cur")" && printf '%s\n' "$k" ;;
+          state\ *|deliver\ *) grep -qxF -- "$k" <<<"$(cut -f1 <<<"$cur")" && printf '%s\n' "$k" ;;
         esac
       done)"
       new="$(printf '%s\n' "$cur" | while IFS= read -r ln; do
@@ -392,7 +418,9 @@ lanes_wait() {
           && mv "$ledger.tmp.$$" "$ledger" 2>/dev/null || rm -f "$ledger.tmp.$$" 2>/dev/null
         printf '%s\n' "$new" | _lanes_wait_print
         grep -q '^state ' <<<"$new" \
-          && echo "lane-wait: act — handle each state line per the automate-loop skill §14 \"Lane states and what the coordinator does\" (report it to the owner; resume a stalled lane once, by the command its reason names; ready_for_release ⇒ wave-end handling; scope_hold ⇒ the scope re-gate: lane-scope-check <lane>, then lane-scope-decide — AUT-OVERLAP asked when it is not clear, AUT-DRIFT when it prints a drift — line (an unreadable — requirement line refuses continue: re-check, or Defer); no_pr_stop ⇒ never resume it, the owner refines the requirement and chooses lane-scope-decide defer or drop; any other state — died / lost_to_reset / escalated / failed / gone or a run-file park such as token_ceiling — the owner decides), then re-arm lane-wait"
+          && echo "lane-wait: act — handle each state line per the automate-loop skill §14 \"Lane states and what the coordinator does\" (report it to the owner; resume a stalled lane once, by the command its reason names; ready_for_release ⇒ wave-end handling; scope_hold ⇒ the scope re-gate: lane-status --inbox shows its question (clear with no widening ⇒ lane-scope-decide <lane> continue; otherwise relay its LP-SCOPE / AUT-OVERLAP / AUT-DRIFT question — AUT-DRIFT when its requirement changed, an unreadable requirement refusing continue until it reads — and record the answer with lane-answer <lane_dir> scope_hold — cannot ask ⇒ leave it, the inbox holds it for the owner); no_pr_stop ⇒ never resume it, the owner refines the requirement and chooses lane-scope-decide defer or drop; any other state — died / lost_to_reset / escalated / failed / gone or a run-file park such as token_ceiling — the owner decides), then re-arm lane-wait"
+        grep -q '^deliver ' <<<"$new" \
+          && echo "lane-wait: deliver — load allows each held answer above now: run its lane-answer <lane_dir> --deliver-pending --owner-command '<the /automate --resume command the owner typed in this session>' (a HELD reply keeps it pending; it is reported again once load allows), then re-arm lane-wait"
         grep -q '^question ' <<<"$new" \
           && echo "lane-wait: relay — show each question to the owner verbatim (lane-status $rf --inbox), deliver only the owner's answer with lane-answer, then re-arm lane-wait"
         return 0

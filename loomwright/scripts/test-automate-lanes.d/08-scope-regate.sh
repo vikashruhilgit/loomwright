@@ -338,7 +338,7 @@ rm -f "$SGL/L1.died"
 # SI — the held lane on lane-status --inbox and --json
 sg_fx1
 sg_inbox="$(LOOMWRIGHT_LANES_HELPERS="$SGH" bash "$S" lane-status "$SGRF" --inbox 2>&1)"
-has "SI1 --inbox lists the held lane under AUT-OVERLAP" "$sg_inbox" "L2 scope_hold AUT-OVERLAP — L2 is held before its Supervisor phase (scope_hold)"
+has "SI1 --inbox lists the held lane under AUT-OVERLAP, as the owner's question" "$sg_inbox" "L2 scope_hold AUT-OVERLAP — L2 (reqs/y.md) shares src/shared.ts with L1 in this wave."
 has "SI1b … with the catalog's AUT-OVERLAP labels" "$sg_inbox" "options: Serialize | Continue in parallel | Defer to next wave | Revise"
 sg_json() { LOOMWRIGHT_LANES_HELPERS="$SGH" bash "$1" lane-status "$SGRF" --json 2>/dev/null | jq -r '.lanes[] | select(.lane == "L2") | .state + " " + ([.timeline.steps[]? | select(.state == "waiting")] | length | tostring)' 2>/dev/null; }
 check "SI2 --json: the lane's state is scope_hold and its current step reads waiting" "$(sg_json "$S")" "scope_hold 1"
@@ -704,7 +704,7 @@ check "SRI3 --inbox and the guard fetch nothing (no req-drift ref in the lane)" 
 sg_fx4; sr_hold "unreadable — requirement reqs/y.md: origin/test-meta cannot be fetched"
 has "SRI4 an unreadable-requirement hold is the AUT-DRIFT row too, continue refused until it reads" "$(sr_inbox "$S")" "L2 scope_hold AUT-DRIFT — L2 is held before its Supervisor phase: its requirement could not be read"
 sg_fx4
-has "SRI5 a plain save-time hold stays the AUT-OVERLAP row" "$(sr_inbox "$S")" "L2 scope_hold AUT-OVERLAP — L2 is held before its Supervisor phase (scope_hold)"
+has "SRI5 a plain save-time hold with no drift is no AUT-DRIFT row (clear here: scope_clear, the coordinator continues it)" "$(sr_inbox "$S")" "L2 scope_hold scope_clear — L2 is held before its Supervisor phase and its scope check is clear"
 check "SRI5b … and its guard reason names no drift-held lane" "$(sg_guard "$HERE/guard-lane-wait-armed.sh" | grep -c 'Held on requirement drift')" "0"
 rm -rf "$SGP/.supervisor/run.lock"
 
@@ -745,7 +745,7 @@ m="$(sg_mut sr-pull 'bash "$META_SYNC" pull --branch "$mb" --root "$LN_DIR"' 'tr
 sg_fx4; : > "$META_LOG"; [ -z "$m" ] || sgd "$m" revise --gate AUT-DRIFT --owner-command x >/dev/null
 sr_red "SRM9 the revise refresh (meta-sync pull) deleted turns SRD5 red" "$m" "1" "$(grep -cxF "meta-sync pull --branch test-meta --root $SGL/L2" "$META_LOG")"
 sg_meta -
-m="$(sg_mut sr-header '{header: "AUT-DRIFT",' '{header: "AUT-OVERLAP",')"
+m="$(sg_mut sr-header 'hdr=AUT-DRIFT; cg="AUT-DRIFT"' 'hdr=AUT-OVERLAP; cg="AUT-DRIFT"')"
 sg_fx4; sr_hold "drift $SGV_y..$SGV_y2 (reqs/y.md)"
 sr_red "SRM10 the drift inbox row flipped to AUT-OVERLAP turns SRI1 red" "$m" "1" "$([ -n "$m" ] && sr_inbox "$m" | grep -c 'L2 scope_hold AUT-DRIFT')"
 sg_meta "$SGR/y2.md"

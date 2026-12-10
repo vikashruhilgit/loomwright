@@ -131,8 +131,8 @@ S="$HERE/automate-lanes.sh"
 # cap, before 13-owner-note joined it. Group 2 (08-scope-regate, with its own fixture, and 13-owner-note, which
 # reuses that fixture) runs from test-automate-lanes.2.sh, concurrently with group 1. TAL_GROUPS is the ONE map.
 # usage: test-automate-lanes.sh [--group <g> | --all]
-TAL_PARTS="01-create-to-wait 02-readiness-to-convert 03-fixes-to-finalize 04-fleet-closeout-to-optout 05-timeline-and-gate 06-phase-sessions 07-evidence-files 08-scope-regate 09-status-json 10-mcp-connectors 11-lane-host-state 12-lane-host-state-stable 13-owner-note"
-TAL_GROUPS="1=01-create-to-wait,02-readiness-to-convert,03-fixes-to-finalize,04-fleet-closeout-to-optout,05-timeline-and-gate,06-phase-sessions,07-evidence-files,09-status-json,10-mcp-connectors,11-lane-host-state,12-lane-host-state-stable 2=08-scope-regate,13-owner-note"
+TAL_PARTS="01-create-to-wait 02-readiness-to-convert 03-fixes-to-finalize 04-fleet-closeout-to-optout 05-timeline-and-gate 06-phase-sessions 07-evidence-files 08-scope-regate 09-status-json 10-mcp-connectors 11-lane-host-state 12-lane-host-state-stable 13-owner-note 14-scope-question"
+TAL_GROUPS="1=01-create-to-wait,02-readiness-to-convert,03-fixes-to-finalize,04-fleet-closeout-to-optout,05-timeline-and-gate,06-phase-sessions,07-evidence-files,09-status-json,10-mcp-connectors,11-lane-host-state,12-lane-host-state-stable 2=08-scope-regate,13-owner-note,14-scope-question"
 . "$HERE/part-groups-lib.sh"
 pg_select "$HERE/test-automate-lanes.sh" "$TAL_PARTS" "$TAL_GROUPS" "$@" || exit 1
 set --
@@ -332,5 +332,6 @@ pg_want 10-mcp-connectors && tal_part 10-mcp-connectors && . "$HERE/test-automat
 pg_want 11-lane-host-state && tal_part 11-lane-host-state && . "$HERE/test-automate-lanes.d/11-lane-host-state.sh"
 pg_want 12-lane-host-state-stable && tal_part 12-lane-host-state-stable && . "$HERE/test-automate-lanes.d/12-lane-host-state-stable.sh"
 pg_want 13-owner-note && tal_part 13-owner-note && . "$HERE/test-automate-lanes.d/13-owner-note.sh"
+pg_want 14-scope-question && tal_part 14-scope-question && . "$HERE/test-automate-lanes.d/14-scope-question.sh"
 echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]
