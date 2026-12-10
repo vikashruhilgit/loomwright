@@ -1,5 +1,10 @@
 ---
 description: Prepare a raw goal for autonomous Supervisor execution with codebase analysis, environment validation, file impact estimation, and save to jobs folder
+effect: local-write
+needs: [git, jq]
+exclusive: false
+subcommands: []
+flags: [--discovery, --skip-validation, --project, --fix-floor, --non-interactive, --non-interactive-fallback, --source-requirement, --no-auto-gates]
 ---
 
 > **Execute this workflow inline as the main thread.** Do not delegate to `loomwright:launch-pad-runner` via the Agent tool. A delegated runner is a subagent: it has no ask tool, so every question gate takes its can't-ask branch. Each layer it adds also uses subagent nesting depth (three layers by default, and a host setting can lower it); under a lowered limit the workflow aborts with "Task/Agent tool unavailable". See `docs/ARCHITECTURE_CONTRACTS.md` §"Subagent nesting". To run the agent in its own session instead, launch with `claude --agent loomwright:launch-pad-runner`.

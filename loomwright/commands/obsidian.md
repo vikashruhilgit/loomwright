@@ -1,5 +1,10 @@
 ---
 description: Project this repo's accumulated knowledge (runs, Twin contracts, lessons, project memory) into a local, fully-linked Obsidian vault — read-only one-way projection, no data leaves your machine
+effect: local-write
+needs: [jq]
+exclusive: false
+subcommands: []
+flags: []
 ---
 
 > **Read-only downstream projection — writes only to a vault you choose.** `/obsidian` READS the artifacts the plugin already wrote (`.supervisor/twin/`, `.supervisor/logs/`, `.supervisor/memory/`) and WRITES only into an external Obsidian vault you configure. It modifies **no** source-of-truth file — no agent, no `/insights`, no `build-insights.sh`, no `supervisor.md`, no `.supervisor/` source — **no agent ever reads the vault back**, and **no data leaves your machine** (it writes local markdown to a local vault directory you chose). The engine behaves identically with or without the vault.

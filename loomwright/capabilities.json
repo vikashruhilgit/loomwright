@@ -198,91 +198,470 @@
   "commands": [
     {
       "description": "List all available agent commands and usage examples",
-      "name": "agent-help"
+      "effect": "read",
+      "effect_by": {},
+      "exclusive": false,
+      "flags": [],
+      "name": "agent-help",
+      "needs": [],
+      "subcommands": []
     },
     {
       "description": "Generic automation engine — turn any source (prompt / folder / backlog-doc) into a Queue and drive each item through /autonomous + an owned /review-pr drain to a reviewed PR (opt-in trusted auto-merge)",
-      "name": "automate"
+      "effect": "outward",
+      "effect_by": {
+        "--apply": "local-write",
+        "--sweep": "local-write"
+      },
+      "exclusive": true,
+      "flags": [
+        "--apply",
+        "--auto-merge",
+        "--backlog",
+        "--cheap",
+        "--folder",
+        "--inline-phases",
+        "--limit",
+        "--max-tokens",
+        "--merge-parked",
+        "--no-auto-gates",
+        "--no-cheap",
+        "--non-interactive-fallback",
+        "--notify",
+        "--parallel",
+        "--resume",
+        "--same-session",
+        "--sweep",
+        "--trust-unprotected"
+      ],
+      "name": "automate",
+      "needs": [
+        "gh",
+        "git",
+        "jq"
+      ],
+      "subcommands": []
     },
     {
       "description": "Continuous autonomous mode — chain Launch Pad → Supervisor and loop by default with stacked PRs; rubric / Option-C signals drive re-planning, gate firings can ping a webhook",
-      "name": "autonomous"
+      "effect": "outward",
+      "effect_by": {},
+      "exclusive": true,
+      "flags": [
+        "--allow-multi-iteration",
+        "--cheap",
+        "--max-iterations",
+        "--max-tokens",
+        "--no-stacked-branches",
+        "--non-interactive-fallback",
+        "--notify",
+        "--requirement",
+        "--single-iteration"
+      ],
+      "name": "autonomous",
+      "needs": [
+        "gh",
+        "git",
+        "jq"
+      ],
+      "subcommands": []
     },
     {
       "description": "One read-only board of every requirement item's real state — done, in flight, parked, open, unknown — derived each run from run files, live lanes, merged PRs and the item's own stamp, never from a hand-kept label; --verify stamps only what the owner approves per item",
-      "name": "backlog"
+      "effect": "outward",
+      "effect_by": {
+        "--json": "read",
+        "--state": "read",
+        "--unknown": "read",
+        "default": "read"
+      },
+      "exclusive": false,
+      "flags": [
+        "--json",
+        "--offline",
+        "--state",
+        "--unknown",
+        "--verify"
+      ],
+      "name": "backlog",
+      "needs": [
+        "gh",
+        "git",
+        "jq"
+      ],
+      "subcommands": []
     },
     {
       "description": "On-demand scan for Claude Code adoptions (default) or differentiated product directions (--strategy) — propose-only, bounded, human-gated, never self-applies",
-      "name": "capability-check"
+      "effect": "local-write",
+      "effect_by": {
+        "--max-fetches": "read",
+        "--strategy": "read",
+        "default": "read"
+      },
+      "exclusive": false,
+      "flags": [
+        "--max-fetches",
+        "--save",
+        "--strategy",
+        "--update-baseline"
+      ],
+      "name": "capability-check",
+      "needs": [],
+      "subcommands": []
     },
     {
       "description": "Review code changes with LSP diagnostics, issue categorization, and pattern detection",
-      "name": "code-reviewer"
+      "effect": "outward",
+      "effect_by": {},
+      "exclusive": false,
+      "flags": [
+        "--project"
+      ],
+      "name": "code-reviewer",
+      "needs": [
+        "git"
+      ],
+      "subcommands": []
     },
     {
       "description": "Reflect on past session logs + worker summaries, collect memory candidates, propose bounded LESSONS, harvest convention findings into proposed .agent/rules/, and write accepted items on per-item approval (read-only until you Accept; nothing reaches the remote without a separate Pre-push confirmation)",
-      "name": "dreaming"
+      "effect": "outward",
+      "effect_by": {},
+      "exclusive": false,
+      "flags": [
+        "--agent",
+        "--force",
+        "--full-model",
+        "--sessions"
+      ],
+      "name": "dreaming",
+      "needs": [
+        "gh",
+        "git",
+        "jq"
+      ],
+      "subcommands": []
     },
     {
       "description": "Catch up / hand off in 2 minutes — a unified, read-only digest (decision · why · tried/rejected · current state · provenance, with freshness) over the plugin's continuity surfaces",
-      "name": "handoff"
+      "effect": "local-write",
+      "effect_by": {},
+      "exclusive": false,
+      "flags": [
+        "--publish"
+      ],
+      "name": "handoff",
+      "needs": [
+        "jq"
+      ],
+      "subcommands": []
     },
     {
       "description": "Generate a local, Obsidian-friendly insights dashboard (work · quality · session performance) from the plugin's session logs — read-only, no data leaves your machine",
-      "name": "insights"
+      "effect": "local-write",
+      "effect_by": {},
+      "exclusive": false,
+      "flags": [
+        "--force"
+      ],
+      "name": "insights",
+      "needs": [
+        "jq"
+      ],
+      "subcommands": []
     },
     {
       "description": "One read-only report of everything the plugin left running or lying around — processes, run locks, lanes, worktrees and branches, stale run state, plus report-only plugin-adjacent and not-the-plugin's rows — each with a suggested action; acts only on the rows the owner picks, each through its guarded helper after a re-check",
-      "name": "janitor"
+      "effect": "local-write",
+      "effect_by": {
+        "--json": "read",
+        "--non-interactive": "read",
+        "--report": "read"
+      },
+      "exclusive": false,
+      "flags": [
+        "--json",
+        "--non-interactive",
+        "--report"
+      ],
+      "name": "janitor",
+      "needs": [
+        "git",
+        "jq"
+      ],
+      "subcommands": []
     },
     {
       "description": "Prepare a raw goal for autonomous Supervisor execution with codebase analysis, environment validation, file impact estimation, and save to jobs folder",
-      "name": "launch-pad"
+      "effect": "local-write",
+      "effect_by": {},
+      "exclusive": false,
+      "flags": [
+        "--discovery",
+        "--fix-floor",
+        "--no-auto-gates",
+        "--non-interactive",
+        "--non-interactive-fallback",
+        "--project",
+        "--skip-validation",
+        "--source-requirement"
+      ],
+      "name": "launch-pad",
+      "needs": [
+        "git",
+        "jq"
+      ],
+      "subcommands": []
     },
     {
       "description": "Project this repo's accumulated knowledge (runs, Twin contracts, lessons, project memory) into a local, fully-linked Obsidian vault — read-only one-way projection, no data leaves your machine",
-      "name": "obsidian"
+      "effect": "local-write",
+      "effect_by": {},
+      "exclusive": false,
+      "flags": [],
+      "name": "obsidian",
+      "needs": [
+        "jq"
+      ],
+      "subcommands": []
     },
     {
       "description": "Break a goal into minimal actionable tasks with clear acceptance criteria",
-      "name": "orchestrator"
+      "effect": "outward",
+      "effect_by": {},
+      "exclusive": false,
+      "flags": [
+        "--project"
+      ],
+      "name": "orchestrator",
+      "needs": [
+        "git"
+      ],
+      "subcommands": []
     },
     {
       "description": "Read-only post-hoc analysis of an existing PR — categorize each evidenced review round into one of 6 root-cause classes, attribute it to a flow stage, print a root-cause report, and append one fail-safe trend line to .supervisor/postmortem/results.jsonl",
-      "name": "pr-postmortem"
+      "effect": "local-write",
+      "effect_by": {},
+      "exclusive": false,
+      "flags": [],
+      "name": "pr-postmortem",
+      "needs": [
+        "gh",
+        "jq"
+      ],
+      "subcommands": []
     },
     {
       "description": "Translate business problems into user stories (Beads-optional) with acceptance criteria",
-      "name": "product-owner"
+      "effect": "outward",
+      "effect_by": {},
+      "exclusive": false,
+      "flags": [
+        "--brainstorm",
+        "--discovery",
+        "--mvp-only",
+        "--non-interactive",
+        "--project"
+      ],
+      "name": "product-owner",
+      "needs": [
+        "git"
+      ],
+      "subcommands": []
     },
     {
       "description": "Turn the recorded churn ledger, a Selvedge run's FAIL criteria (--from-verify), the feature scorecard's review: verdicts (--from-scorecard), or what competent apps in this project's domain do (--domain) into candidate work items; a propose-only pass that writes evidence-carrying requirement drafts to .supervisor/requirements/proposed/ for a human to promote or delete",
-      "name": "propose"
+      "effect": "local-write",
+      "effect_by": {},
+      "exclusive": false,
+      "flags": [
+        "--domain",
+        "--from-scorecard",
+        "--from-verify"
+      ],
+      "name": "propose",
+      "needs": [
+        "jq"
+      ],
+      "subcommands": []
     },
     {
       "description": "Adversarial review - break, stress-test, find real-world failures",
-      "name": "red-team-reviewer"
+      "effect": "read",
+      "effect_by": {},
+      "exclusive": false,
+      "flags": [
+        "--focus"
+      ],
+      "name": "red-team-reviewer",
+      "needs": [],
+      "subcommands": []
     },
     {
       "description": "Run a bounded review→fix→re-review heal loop against an existing PR URL; never auto-merges",
-      "name": "review-pr"
+      "effect": "outward",
+      "effect_by": {},
+      "exclusive": false,
+      "flags": [
+        "--cheap",
+        "--check-wait-timeout",
+        "--claim-holder",
+        "--claim-outer",
+        "--fix-floor",
+        "--max-probes",
+        "--max-rounds",
+        "--no-auto-postmortem",
+        "--postmortem-churn-threshold",
+        "--required-checks",
+        "--review-check-pattern",
+        "--severity-floor",
+        "--until-mergeable"
+      ],
+      "name": "review-pr",
+      "needs": [
+        "gh",
+        "git",
+        "jq"
+      ],
+      "subcommands": []
     },
     {
       "description": "Maintain the committed .agent/rules/ house-rules substrate — list / suggest / add / retract / check / audit project conventions an implementer can read on the DO side, not only get caught on the REVIEW side. Advisory enforcement is wired (never-gating) at the worker / Phase 4.5 / Code Reviewer / SessionStart-nudge seams; `add` (with optional `--supersedes` and repeatable `--applies-to` path routing) and `retract` are both mechanized in add-rule.sh, `check` in rules-check.sh (unattended `check` execution gated via --no-cmd), and `audit` in audit-rules.sh (read-only, re-validates the standing store over time).",
-      "name": "rules"
+      "effect": "local-write",
+      "effect_by": {
+        "audit": "read",
+        "list": "read"
+      },
+      "exclusive": false,
+      "flags": [
+        "--applies-to",
+        "--check",
+        "--enforcement",
+        "--supersedes"
+      ],
+      "name": "rules",
+      "needs": [
+        "git",
+        "jq"
+      ],
+      "subcommands": [
+        "add",
+        "audit",
+        "check",
+        "list",
+        "retract",
+        "suggest"
+      ]
     },
     {
       "description": "Umbrella setup command — status dashboard plus guided configuration for every optional plugin capability — observability (local Langfuse + OTel collector), memory in version control, portable house-rule seeding, telemetry, notifications, webhook, Beads, MySQL MCP, opt-in status line, the project's base branch",
-      "name": "setup"
+      "effect": "outward",
+      "effect_by": {
+        "--help": "read",
+        "-h": "read",
+        "base-branch": "local-write",
+        "beads": "read",
+        "help": "read",
+        "mysql-mcp": "read",
+        "notifications": "read",
+        "providers": "local-write",
+        "rules": "local-write",
+        "statusline": "local-write",
+        "telemetry": "local-write",
+        "webhook": "local-write"
+      },
+      "exclusive": false,
+      "flags": [
+        "--help",
+        "-h"
+      ],
+      "name": "setup",
+      "needs": [
+        "gh",
+        "git",
+        "jq"
+      ],
+      "subcommands": [
+        "base-branch",
+        "beads",
+        "help",
+        "memory",
+        "mysql-mcp",
+        "notifications",
+        "observability",
+        "providers",
+        "rules",
+        "statusline",
+        "telemetry",
+        "webhook"
+      ]
     },
     {
       "description": "Autonomously manage development workflow with parallel execution from task pickup to PR creation",
-      "name": "supervisor"
+      "effect": "outward",
+      "effect_by": {
+        "--dry-run": "read"
+      },
+      "exclusive": true,
+      "flags": [
+        "--auto-review",
+        "--base-branch",
+        "--cheap",
+        "--check-wait-timeout",
+        "--continue",
+        "--dry-run",
+        "--fix-floor",
+        "--heal-iterations",
+        "--legacy",
+        "--max-tokens",
+        "--max-workers",
+        "--multi-voter-heal",
+        "--no-auto-review",
+        "--no-multi-voter-heal",
+        "--no-red-team",
+        "--no-until-mergeable",
+        "--non-interactive",
+        "--red-team",
+        "--review-check-pattern",
+        "--route",
+        "--sdk-runner",
+        "--sequential",
+        "--skip-children-check",
+        "--skip-preflight-sync",
+        "--skip-self-heal",
+        "--voter-provider"
+      ],
+      "name": "supervisor",
+      "needs": [
+        "gh",
+        "git",
+        "jq"
+      ],
+      "subcommands": []
     },
     {
       "description": "Manage opt-in GitHub Issues telemetry — status, enable, disable, test",
-      "name": "telemetry"
+      "effect": "local-write",
+      "effect_by": {
+        "test": "read"
+      },
+      "exclusive": false,
+      "flags": [
+        "--include-result-block"
+      ],
+      "name": "telemetry",
+      "needs": [
+        "git",
+        "jq"
+      ],
+      "subcommands": [
+        "disable",
+        "enable",
+        "status",
+        "test"
+      ]
     }
   ],
   "contract_schema_version": 1,
