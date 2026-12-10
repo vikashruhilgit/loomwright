@@ -142,12 +142,12 @@ run_h bash "$H" current-set "$LG_RF" --pause-reason null
 [ "$RUN_RC" -eq 0 ] && ! grep -q '^- budget_resume_at: ' "$LG_RF" && grep -qxF -- '- pause_reason: null' "$LG_RF" || bd_bad="$bd_bad removal"
 if [ -z "$bd_bad" ]; then ok "BUDGETDEFER current-set --resume-at/--binding: the budget_resume_at line after pause_reason, idempotent, replaced on a re-park, refused off budget_deferred, removed by the next other pause_reason"; else no "BUDGETDEFER detail line wrong:$bd_bad — $(tr '\n' '|' < "$LG_RF")"; fi
 # Every enum copy carries live_lane (runfile.sh validator, SKILL §3 template, automate-run.md template); the
-# two templates pin the tail exactly — live_lane, then phase_relay_unavailable (automate-speed/09), then no_pr_stop, then null.
+# two templates pin the tail exactly — live_lane, then phase_relay_unavailable (automate-speed/09), then no_pr_stop, then load_hold (D70), then null.
 lg_bad=""
 grep -q '^CURRENT_PAUSE_ENUM=.* live_lane ' "$HERE/automate-helpers.d/runfile.sh" || lg_bad="$lg_bad runfile.sh"
-grep -q '^- pause_reason: .*|live_lane|phase_relay_unavailable|no_pr_stop|null$' "$SKILL_FILE" || lg_bad="$lg_bad SKILL§3"
-grep -q '^- pause_reason: .*|live_lane|phase_relay_unavailable|no_pr_stop|null$' "$RUN_DOC" || lg_bad="$lg_bad automate-run.md"
-grep -qF -- '`meta_unreachable`, `closeout_leftover`, `live_lane`, `no_pr_stop` | `current-set <rf> --pause-reason <reason>`' "$SKILL_FILE" || lg_bad="$lg_bad SKILL-transition-table"
+grep -q '^- pause_reason: .*|live_lane|phase_relay_unavailable|no_pr_stop|load_hold|null$' "$SKILL_FILE" || lg_bad="$lg_bad SKILL§3"
+grep -q '^- pause_reason: .*|live_lane|phase_relay_unavailable|no_pr_stop|load_hold|null$' "$RUN_DOC" || lg_bad="$lg_bad automate-run.md"
+grep -qF -- '`meta_unreachable`, `closeout_leftover`, `live_lane`, `no_pr_stop`, `load_hold` | `current-set <rf> --pause-reason <reason>`' "$SKILL_FILE" || lg_bad="$lg_bad SKILL-transition-table"
 if [ -z "$lg_bad" ]; then ok "LANEGUARD live_lane is in every pause_reason enum copy"; else no "LANEGUARD live_lane missing from:$lg_bad"; fi
 # Prose seams (same helper on the real SKILL and on a mutant, like G7): §6 step 1's PICK-time run-lock
 # paragraph runs pick-guard AFTER the acquire and parks live_lane with the lock released; §4's start

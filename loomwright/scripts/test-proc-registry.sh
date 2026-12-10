@@ -1005,12 +1005,34 @@ leg_stop_unreg_nonlookalike() {
 }
 
 # ==== run the legs against the real script =============================================================
+# leg_stop_unreg_orphan — --checkout-orphan: a live process that is NOT a plugin look-alike is stopped only while
+# machine-health --owner-of (the LOOMWRIGHT_PROC_MACHINE_HEALTH stub) still names it that checkout's orphan
+leg_stop_unreg_orphan() {
+  local a ls h mh="$WORK/mh-owner.sh" ck="$WORK/ck-orphan"
+  new_reg; mkdir -p "$ck"
+  spawn sleep 3031; a=$SP
+  WAIT_LIB_WHAT="pid $a to exec sleep" wait_for_cmd 5 cmd_is "$a" "sleep 3031"
+  WAIT_LIB_WHAT="pid $a to age past 0 s" wait_for_cmd 10 etime_pos "$a"
+  ls="$(lstart_of "$a")"; h="$(thash "sleep 3031")"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\t-\\t-\\n" "$MH_OWNER"\n' > "$mh"; chmod +x "$mh"
+  MH_OWNER="checkout_orphan:$ck" LOOMWRIGHT_PROC_MACHINE_HEALTH="$mh" su_run --pid "$a" --start "$ls" --hash "$h" --checkout-orphan "$ck"
+  check "leg_stop_unreg_orphan machine-health still says checkout_orphan:<path> ⇒ the dry run would stop it (no scan predicate)" \
+    eval '[ "$SU_RC" = 0 ] && has "$SU" "would stop unreg-$a (pid $a, unregistered)" && alive "$a"'
+  MH_OWNER="other" LOOMWRIGHT_PROC_MACHINE_HEALTH="$mh" su_run --pid "$a" --start "$ls" --hash "$h" --checkout-orphan "$ck"
+  check "leg_stop_unreg_orphan machine-health now says other ⇒ refused, naming it, alive" \
+    eval '[ "$SU_RC" = 0 ] && [ "$SU" = "not signalled: pid $a is no longer a checkout orphan of $ck (machine-health: other)" ] && alive "$a"'
+  MH_OWNER="checkout_orphan:$WORK/elsewhere" LOOMWRIGHT_PROC_MACHINE_HEALTH="$mh" su_run --pid "$a" --start "$ls" --hash "$h" --checkout-orphan "$ck"
+  check "leg_stop_unreg_orphan an orphan of another checkout ⇒ refused" has "$SU" "not signalled: pid $a is no longer a checkout orphan of $ck"
+  su_run --pid "$a" --start "$ls" --hash "$h"
+  check "leg_stop_unreg_orphan without --checkout-orphan the same non-look-alike fails the scan predicate" has "$SU" "not signalled: pid $a fails the scan predicate"
+}
+
 echo "== proc-registry.sh =="
 for leg in leg_keys leg_id leg_expect leg_failsafe leg_status_done leg_overdue_vs_running leg_classes \
            leg_dryrun leg_apply_classes leg_recheck_kill leg_session_entry leg_no_ppid_signal leg_owned_last leg_apply_more leg_recycled leg_hermetic \
            leg_hermetic_empty leg_default_location leg_header leg_summary_classes leg_summary_recycled leg_summary_zero \
            leg_summary_seam leg_summary_scan leg_summary_hermetic leg_list_scan leg_stop_unreg leg_stop_unreg_recycled \
-           leg_stop_unreg_nonlookalike; do
+           leg_stop_unreg_nonlookalike leg_stop_unreg_orphan; do
   LEG_FAIL=0; S="$SUT_REAL"; "$leg"
 done
 
@@ -1103,6 +1125,8 @@ mk_mutant suhash del '_pr_matches "$pid" "$start" "$hash" ||'
 run_mutant "leg_stop_unreg_recycled stop-unregistered's identity re-check before TERM deleted (a recycled look-alike is TERMed)" leg_stop_unreg_recycled
 mk_mutant sulive del 'case "$PR_LIVE" in *" $pid "*)'
 run_mutant "leg_stop_unreg stop-unregistered's live-entry refusal deleted" leg_stop_unreg
+mk_mutant suorphan del '_pr_su_orphan "$pid" "$orphan" ||'
+run_mutant "leg_stop_unreg_orphan the --checkout-orphan owner re-check deleted (an 'other' process is stoppable)" leg_stop_unreg_orphan
 mk_mutant supred del '_pr_su_counted "$pid" ||'
 run_mutant "leg_stop_unreg_nonlookalike stop-unregistered's scan-predicate refusal deleted (a plain sleep is TERMed)" leg_stop_unreg_nonlookalike
 

@@ -919,8 +919,9 @@ _pr_su_usage() { printf '%s: stop-unregistered — %s\n' "$PR_ME" "$1" >&2; pr_u
 
 # _pr_su_counted <pid> — 0 when the --scan predicate (over PR_SNAP, live set PR_LIVE) counts <pid>.
 _pr_su_orphan() {   # <pid> <checkout> — 0 while machine-health still owns the pid as that checkout's orphan
+  # LOOMWRIGHT_PROC_MACHINE_HEALTH names another machine-health.sh (tests)
   local ow
-  ow="$(bash "$(dirname "${BASH_SOURCE[0]}")/machine-health.sh" --owner-of "$1" --root "$2" 2>/dev/null </dev/null | head -n 1 | cut -f1)"
+  ow="$(bash "${LOOMWRIGHT_PROC_MACHINE_HEALTH:-$(dirname "${BASH_SOURCE[0]}")/machine-health.sh}" --owner-of "$1" --root "$2" 2>/dev/null </dev/null | head -n 1 | cut -f1)"
   [ "$ow" = "checkout_orphan:$2" ] && return 0
   PR_WHY="pid $1 is no longer a checkout orphan of $2 (machine-health: ${ow:-not running})"; return 1
 }

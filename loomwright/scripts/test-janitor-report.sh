@@ -784,8 +784,16 @@ leg_wave_residue() {
   mkdir -p "$P-lanes/w-notable"; printf 'log\n' > "$P-lanes/w-notable/L1.stream.log"
   arch="$XDG_STATE_HOME/loomwright/lane-salvage/proj-lanes"
   mkdir -p "$arch/w-dup/salvage"; printf 'older\n' > "$arch/w-dup/salvage/keep"
+  # size_mb on pre-existing groups: a 3 MB file in a wave folder and in a lane clone (du rounds down to whole MB)
+  dd if=/dev/zero of="$P-lanes/w-run/salvage/big.bin" bs=1024 count=3072 2>/dev/null
+  dd if=/dev/zero of="$P-lanes/fx-wave/L1/big.bin" bs=1024 count=3072 2>/dev/null
   js="$(jr --root "$P" --json 2>/dev/null)"
   r="$(rows_where "$js" '.what == "wave folder w-done"')"; id="$(jq -r .id <<<"$r" 2>/dev/null)"
+  check "leg_wave_residue size_mb: the wave row and the lane row each read 3 MB in --json" \
+    eq "$(jq -r '.groups[].rows[] | select(.what == "wave folder w-run" or .what == "lane L1 of fx-wave") | .size_mb' <<<"$js" | sort -u | tr '\n' ' ')" "3 "
+  out="$(jr --root "$P" 2>/dev/null)"
+  check "leg_wave_residue ... and the text owner line ends with · size: 3 MB for both" \
+    eq "$(grep -A1 -E '\| (wave folder w-run|lane L1 of fx-wave)$' <<<"$out" | grep -c ' · size: 3 MB · ')" 2
   check "leg_wave_residue a done wave's leftover folder is ONE lanes row, action wave-prune, every field filled" \
     eval '[ "$(nrows "$js" ".what == \"wave folder w-done\"")" = 1 ] && full_row "$r" && [ "$(jq -r ".group + \"|\" + .action" <<<"$r")" = "lanes|wave-prune" ] && has "$(jq -r .evidence <<<"$r")" "2 stream log(s); salvage: yes"'
   check "leg_wave_residue ... under a running run it is none, the reason naming the status" \

@@ -27,7 +27,7 @@ The on-disk layout of the `/automate` engine's run file, `.supervisor/automate/<
 - claim_holder: <holder>          # pr-claim 03 — ONLY present in the PR-claim scope: the run's ONE claim holder, written once by PICK ("The PR claim" below), never regenerated; absent ⇒ no claim call, the run file byte-identical to an out-of-scope run's
 - coordinator_holder: present|absent   # pr-claim 03 — ONLY with claim_holder under fresh phases: whether the coordinator session's env carries the holder (`pr-claim.sh session-check`), refreshed at each PICK; absent ⇒ no fix-now
 - pause_after_wave: on|off        # ONLY on a --parallel parent, written by automate-auto-resume.sh set (--pause-after-wave): on ⇒ a merged wave never resumes the run by itself (lanes.md "Auto-resume")
-- auto_resume: on|off             # ONLY on a --parallel parent, written by automate-auto-resume.sh set: off = the owner stopped or paused auto-resume; absent = on
+- auto_resume: on|off             # written by automate-auto-resume.sh set: off = the owner stopped or paused auto-resume; absent = on. Read by every trigger on a --parallel parent, and by hold_released on a sequential run too (its only trigger there)
 - hold: held|releasing | by: owner|rule | since: <ISO-8601 Z> | reason: <text>   # ONLY while the run is held under load; one writer, automate-hold.sh (result-schemas/automate-hold-json.md, lanes.md "Hold under load")
 ## Queue                    # `- [ ]` queued · `- [x]` done (merged) · `- [x] … # skipped|abandoned:` excluded; order = processing order
 - [ ] <requirement path or generated file>

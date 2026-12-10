@@ -111,7 +111,7 @@ _h_field() {
   case "$2" in
     state) r="${r%% | *}"; printf '%s' "${r%% *}" ;;
     reason) case "$r" in *" | reason: "*) printf '%s' "${r#* | reason: }" ;; esac ;;
-    *) printf '%s\n' "$r" | awk -v k="$2" '{ n = split($0, a, / \| /); for (i = 2; i <= n; i++) if (index(a[i], k ": ") == 1) { print substr(a[i], length(k) + 3); exit } }' ;;
+    *) awk -v k="$2" '{ n = split($0, a, / \| /); for (i = 2; i <= n; i++) if (index(a[i], k ": ") == 1) { print substr(a[i], length(k) + 3); exit } }' <<<"$r" ;;
   esac
 }
 _h_rec() { printf '%s | by: %s | since: %s | reason: %s' "$1" "$2" "$3" "$(clean "$4")"; }
