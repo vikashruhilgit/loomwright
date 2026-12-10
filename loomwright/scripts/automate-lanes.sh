@@ -133,6 +133,9 @@
 #        when none was recorded) | `unreadable — <why>` (exit 0); exit 1 on usage / not a lane (drift.sh header)
 #   lane-req-version <lane_dir>                          the version of the lane's own requirement copy (12 hex), exit 0;
 #        exit 1 when it cannot be read (drift.sh header)
+#   lane-req-carry <lane_dir>                            READ-ONLY: the `requirement version <v12> planned from <item>` line a
+#        re-pick that resumes a checkpointed run writes again (with its accepted pairs), or nothing (exit 0); exit 1 on
+#        usage / not a lane / no item (drift.sh header)
 #
 # Files (all paths derived; nothing hard-coded):
 #   <lane>/.supervisor/lane.json        D2 marker — the ONE marker lane-create writes (plus the copied
@@ -314,8 +317,8 @@
 # - phase.sh: _lanes_phase_ctx … lanes_phase_answer — fresh session per phase: lanes_phase_check
 #    (`phase-check`), lanes_phase_launch (`phase-launch`), lanes_phase_wait (`phase-wait`),
 #    lanes_phase_answer (`phase-answer`); the phase dir, the relay-hook settings, the spawn env
-# - drift.sh: _lanes_rd_norm … lanes_req_version — the ONE requirement-version reader: lanes_req_drift
-#    (`lane-req-drift`), lanes_req_version (`lane-req-version`), _lanes_rd_check (read by scope.sh and the driver)
+# - drift.sh: _lanes_rd_norm … lanes_req_carry — the ONE requirement-version reader: lanes_req_drift
+#    (`lane-req-drift`), lanes_req_version (`lane-req-version`), lanes_req_carry (`lane-req-carry`), _lanes_rd_check (read by scope.sh and the driver)
 # - scope.sh: lanes_scope_outside … _lanes_scope_inbox_rows — lanes_scope_outside (`scope-outside`): a brief's paths
 #    outside its item's Touches; the scope re-gate: lanes_scope_check (`lane-scope-check`), lanes_scope_decide
 #    (`lane-scope-decide`), _lanes_scope_held (read by `--inbox` and guard-lane-wait-armed.sh) — all through
@@ -479,6 +482,7 @@ lanes_main() {
     lane-scope-decide) lanes_scope_decide "$@" ;;
     lane-req-drift) lanes_req_drift "$@" ;;
     lane-req-version) lanes_req_version "$@" ;;
+    lane-req-carry) lanes_req_carry "$@" ;;
     _lane-run) lanes_run_wrapper "$@" ;;
     _merge-hooks) _lanes_merge_hooks "$@" ;;
     -h|--help|help) _lanes_usage ;;

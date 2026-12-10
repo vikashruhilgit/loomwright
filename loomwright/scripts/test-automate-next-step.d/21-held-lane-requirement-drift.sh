@@ -24,6 +24,10 @@ fi
 #   RD8  AC 7   a checkpointed run resumed by a --resume re-pick: the save's version carried into the new segment
 #   RD9  AC 9/10 the lane's copy unreadable at the save ⇒ no version line, RUN parks `drift unrecorded..<new>`; a
 #               lane.json the reader refuses ⇒ RUN parks `requirement unreadable` (fail CLOSED, never `same`)
+#   RD10 AC 4   a checkpointed run's re-pick parked on drift, then the owner's Revise ⇒ the checkpoint is dropped: a
+#               NEW Launch Pad phase (never the same drift question again), whose save records the current version
+#   RD11 AC 8   a checkpointed run's re-pick parked on drift, the owner's Continue anyway, a second checkpoint and
+#               re-pick ⇒ the carried line keeps the accepted pair and RUN resumes the run without asking again
 #   RD-M        the brief's Pin mutations (`21-…` rows): each one-line edit turns its leg red
 echo "-- RD. held-lane requirement drift: the save's version line and the RUN check"
 RD_PAR=automate-2026-12-10-000000
@@ -238,6 +242,56 @@ leg_rd8() {
     || { LEG_MSG="changed requirement, checkpoint resume: $(rd_dump)"; return 1; }
   return 0
 }
+rd_resume() { # <driver> <session> — the --resume re-pick (NC_* = its answer)
+  printf '0\tpr list *\t[]\n' >> "$CASE_GH"
+  NC_OUT="$(NS_FRESH=1 NS_REAL_LOCK=1 in_case "$1" "$RD_SEAMS" bash "$1" --resume "$CASE_ROOT/.supervisor/automate" --run "$CASE_RUN" \
+    --session-id "$2" --non-interactive 2>"$CASE_DIR/nc.err")"; NC_RC=$?; NC_ERR="$(cat "$CASE_DIR/nc.err")"
+}
+rd_cp_park() { # <driver> — rd_cp with a change, asserted parked on the drift against the carried version; sets RD_V0 RD_V1
+  rd_cp "$1" 1 || return 1
+  RD_V0="$(rd_ver "$CASE_ROOT/$RD_ITEM")"; RD_V1="$(rd_ver "$RD_PRIM/$RD_ITEM")"
+  [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "park" and .pause_reason == "scope_hold"' >/dev/null 2>&1 \
+    && [ "$(sed -n '/^## Progress/,$p' "$CASE_RF" | grep '^- ' | tail -n 1 | sed 's/^- [^ ]* //')" = "scope_hold — requirement drift $RD_V0..$RD_V1 (${RD_ITEM#./})$RD_TAIL" ] \
+    || { LEG_MSG="checkpoint re-pick drift park: $(rd_dump)"; return 1; }
+}
+# RD10 — AC 4 on a checkpointed lane: Revise (lane-scope-decide's release line, the lane copy refreshed from the
+# primary as revise does with branch mode off) drops the checkpoint, so the next call plans with a NEW Launch Pad phase
+# instead of resuming the run and parking on `drift unrecorded..<new>`; that save records the current version and RUN
+# runs the new brief
+leg_rd10() {
+  local drv="$1" ad b2=.supervisor/jobs/pending/h2.md
+  rd_cp_park "$drv" || return 1
+  cp "$RD_PRIM/$RD_ITEM" "$CASE_ROOT/$RD_ITEM"
+  rd_release "scope re-gate released (revise)"
+  rd_call "$drv" --session-id coord-2
+  [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" plan launch-pad || { LEG_MSG="revise after a checkpoint re-pick ⇒ $(rd_dump)"; return 1; }
+  ad="$CASE_ROOT/.supervisor/automate"
+  printf '# Brief 2\n' > "$CASE_ROOT/$b2"
+  printf 'LAUNCH_PAD_RESULT:\n  schema_version: 1\n  status: saved\n  saved_brief_path: %s\n  summary: PASS\n' "$b2" > "$ad/$CASE_RUN.launch-pad-result.md"
+  rd_call "$drv" --result "$(jq -cn --arg f "$ad/$CASE_RUN.launch-pad-result.md" '{launch_pad_result_file: $f, session_id: "lp-sess-2"}')"
+  [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" run supervisor \
+    && printf '%s' "$NC_OUT" | jq -e --arg b "/loomwright:supervisor job: $b2" '.invocation | startswith($b)' >/dev/null 2>&1 \
+    && [ "$(sed -n '/^## Progress/,$p' "$CASE_RF" | grep ' requirement version ' | tail -n 1 | sed 's/^- [^ ]* //')" = "requirement version $RD_V1 planned from ${RD_ITEM#./}" ] \
+    || { LEG_MSG="the revised save and its RUN (want version $RD_V1, job $b2; got $(printf '%s' "$NC_OUT" | jq -r '.invocation' 2>/dev/null)): $(rd_dump)"; return 1; }
+  return 0
+}
+# RD11 — AC 8 across a checkpoint: the owner's Continue anyway for the carried pair, the run checkpoints again and is
+# re-picked ⇒ the carried line names the accepted pair, and RUN resumes the run (`--continue task:`), no park
+leg_rd11() {
+  local drv="$1" tid=h
+  rd_cp_park "$drv" || return 1
+  rd_release "scope re-gate released (continue — superseded requirement $RD_V0..$RD_V1)"
+  rd_call "$drv" --session-id coord-2
+  [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" run supervisor || { LEG_MSG="accepted after a checkpoint re-pick ⇒ $(rd_dump)"; return 1; }
+  rd_call "$drv" --result "$(jq -cn --arg t "$tid" '{status_reason: "checkpoint", no_pr_why: ("Supervisor checkpointed at Phase 3 EXECUTE; resume with /supervisor --continue task: " + $t), session_id: "sup-2"}')"
+  [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "done" and .status == "stopped"' >/dev/null 2>&1 || { LEG_MSG="the second checkpoint report: $(rd_dump)"; return 1; }
+  rd_resume "$drv" coord-3
+  [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" run supervisor && printf '%s' "$NC_OUT" | jq -e '.invocation | contains("--continue task: h")' >/dev/null 2>&1 \
+    && [ "$(grep -cF " picked $RD_ITEM" "$CASE_RF")" = 3 ] && ! sed -n '/^## Progress/,$p' "$CASE_RF" | tail -n 3 | grep -q 'scope_hold' \
+    && [ "$(awk -v p=" picked $RD_ITEM" 'index($0, p) { n = NR } { l[NR] = $0 } END { print l[n + 1] }' "$CASE_RF" | sed 's/^- [^ ]* //')" = "requirement version $RD_V0 planned from ${RD_ITEM#./} — carried Continue anyway: $RD_V0..$RD_V1" ] \
+    || { LEG_MSG="accepted pair across a second checkpoint re-pick: $(rd_dump)"; return 1; }
+  return 0
+}
 
 # RD9 — fail CLOSED on the driver's own branches: the lane's copy unreadable at the save ⇒ no version line (stderr names
 # it), so RUN reads `unrecorded` and parks on drift (AC 10's RUN side); a lane.json the reader refuses (no run_id:
@@ -270,7 +324,9 @@ for rd_l in rd1:"RD1 (AC 1): a lane's save writes \`requirement version <v12> pl
             rd6:"RD6: branch mode on, the metadata branch fetched into the private ref carries the same requirement ⇒ RUN runs" \
             rd7:"RD7: no lane.json, or an --inline-phases lane pass with no checkpoint ⇒ the reader is never called, no version line" \
             rd8:"RD8 (AC 7): a checkpointed Supervisor run resumed by a --resume re-pick carries its save's version into the new segment: unchanged ⇒ the --continue task: run; changed ⇒ the drift park against the carried version" \
-            rd9:"RD9 (fail closed): the lane's copy unreadable at the save ⇒ no version line, RUN parks on \`drift unrecorded..<new>\`; a lane.json the reader refuses (exit 1) ⇒ RUN parks \`requirement unreadable\`"; do
+            rd9:"RD9 (fail closed): the lane's copy unreadable at the save ⇒ no version line, RUN parks on \`drift unrecorded..<new>\`; a lane.json the reader refuses (exit 1) ⇒ RUN parks \`requirement unreadable\`" \
+            rd10:"RD10 (AC 4): Revise on a checkpointed lane parked on drift drops the checkpoint ⇒ a new Launch Pad phase, its save records the current version and RUN runs the new brief" \
+            rd11:"RD11 (AC 8): Continue anyway on a checkpointed lane, then a second checkpoint and re-pick ⇒ the carried line keeps the accepted pair and RUN resumes the run, not asked again"; do
   LEG_MSG=""
   if "leg_${rd_l%%:*}" "$DRIVER"; then ok "${rd_l#*:}"; else no "${rd_l#*:} — $LEG_MSG"; fi
 done
@@ -310,3 +366,7 @@ rd_m="$(build_mutant rd-unreadable-same '"same "*|"accepted "*) ;;' '"same "*|"a
 rd_mutant "treat unreadable like same in ns_run" rd5 "$rd_m" "$(cat "$WORK/rd.err")"
 rd_m="$(build_mutant rd-nocarry 'if ns_lane && [ -n "$(ns_checkpoint_task)" ]; then ns_once once_pk_reqver ns_req_version_carry || return 1; fi' ':' 2>"$WORK/rd.err")"
 rd_mutant "drop the re-pick's version carry in ns_picked" rd8 "$rd_m" "$(cat "$WORK/rd.err")"
+rd_m="$(build_mutant rd-revise-keeps-cp '      else if (index(x, "scope re-gate released (revise") == 1) later = 1 }' ' }' 2>"$WORK/rd.err")"
+rd_mutant "a Revise keeps the checkpoint in ns_checkpoint_task" rd10 "$rd_m" "$(cat "$WORK/rd.err")"
+rd_m="$(rd_drift_mutant rd-carry-noaccept '(o == "" ? "" : rc substr(o, 2))' '""' 2>"$WORK/rd.err")"
+rd_mutant "drop the accepted pairs from the carried line in drift.sh" rd11 "$rd_m" "$(cat "$WORK/rd.err")"

@@ -1,9 +1,13 @@
-# Evidence — held-lane requirement drift, Validation 5 (a held lane catches a live requirement change)
+# Evidence — held-lane requirement drift, Validation 5 partial sandbox run (unmet: no live coordinator or Launch Pad)
 
-Verdict: PASS for 2026-11-21-045234-held-lane-checks-requirement-drift-before-it-builds Validation 5
+Validation 5 is NOT met: this is a partial sandbox run, not a full `/automate --parallel 2` run.
+The `/automate --parallel 2` coordinator session and the Launch Pad model were stood in (see "What ran live, and what
+stood in" below), so AC 13 is reported unmet. The brief's Risk Assessment rule applies: a partial sandbox run is never
+presented as Validation 5 passing, so this file carries no Validation 5 verdict line. The item parks for the owner's
+`AUT-WAIVE` or a live `/automate --parallel 2` run. The transcript below is kept as partial evidence.
 
-Validation 5 calls for three things on a running system. All three came from the real scripts in one sandbox
-run, made 2026-12-10 against this branch at `4fc32d57` (subtasks 1–3 combined):
+Validation 5 calls for three things on a running system. The scripted part of all three came from the real scripts
+in one sandbox run, made 2026-12-10 against this branch at `4fc32d57` (subtasks 1–3 combined):
 
 - **(a) The drift line.** After the held lane's requirement changed on `origin/loomwright-meta`, `lane-scope-check`
   printed `drift — .supervisor/requirements/2026-12-10-y-report.md changed since the brief was saved

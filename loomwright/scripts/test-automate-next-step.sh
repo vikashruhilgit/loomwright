@@ -285,7 +285,7 @@ TAB="$(printf '\t')"
 # --part <part> runs ONE part after the shared setup — what a part file run directly does (it re-enters this
 # runner for itself), so `bash test-automate-next-step.d/<part>.sh` (a pin-mutation run) is a real test run.
 TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 14-cheap-persist 15-source-requirement 16-pr-claim 17-usage-budget 18-same-session 19-budget-record 20-push-retry 21-held-lane-requirement-drift"
-TNS_GROUPS="1=01-golden-idem-gates,02-branches,03-run-drain,06-running-system,07-doc-mirror,12-dismissed-batch,20-push-retry 2=04-pick-resume,05-fresh-phases,08-coordinator-model,11-mutants-cm 3=09-mutants-tail,10-mutants-pick-fresh 4=13-merge-parked,14-cheap-persist,15-source-requirement,16-pr-claim,17-usage-budget,18-same-session,19-budget-record,21-held-lane-requirement-drift"
+TNS_GROUPS="1=01-golden-idem-gates,02-branches,03-run-drain,06-running-system,07-doc-mirror,12-dismissed-batch,20-push-retry 2=04-pick-resume,05-fresh-phases,08-coordinator-model,11-mutants-cm 3=09-mutants-tail,10-mutants-pick-fresh,21-held-lane-requirement-drift 4=13-merge-parked,14-cheap-persist,15-source-requirement,16-pr-claim,17-usage-budget,18-same-session,19-budget-record"
 . "$HERE/part-groups-lib.sh"
 if [ "${1:-}" = --part ]; then
   case " $TNS_PARTS " in *" ${2:-} "*) ;; *) echo "  FAIL: --part names no part of TNS_PARTS: '${2:-}'"; exit 1 ;; esac
@@ -359,7 +359,7 @@ exit 0
 # leg not about drift (a lane.json with no lane table, primary or metadata branch) builds as before. Part
 # 21-held-lane-requirement-drift unsets the seam and runs the real automate-lanes.sh reader
 REQ_SAME_BODY='#!/usr/bin/env bash
-case "$1" in lane-req-version) echo 0123456789ab ;; lane-req-drift) echo "same 0123456789ab" ;; *) exit 1 ;; esac
+case "$1" in lane-req-version) echo 0123456789ab ;; lane-req-drift) echo "same 0123456789ab" ;; lane-req-carry) ;; *) exit 1 ;; esac
 '
 stage_tree() { # <tree dir> <stage dir>
   local p b t

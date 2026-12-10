@@ -2849,30 +2849,26 @@ ns_picked() {
   ns_ss_consume                           # so is the same-session decision (and the --same-session this pass carried)
   st_del in_pick
   # a checkpointed pass resumes its Supervisor run on the brief an EARLIER segment saved: a lane carries that save's
-  # requirement version into this segment (the drift reader reads the current segment only), so an unchanged
-  # requirement still reads `same` at RUN
+  # requirement version, and the owner's accepted Continue anyway for it, into this segment (the drift reader reads the
+  # current segment only), so an unchanged requirement still reads `same` at RUN and an accepted pair is not re-asked
   if ns_lane && [ -n "$(ns_checkpoint_task)" ]; then ns_once once_pk_reqver ns_req_version_carry || return 1; fi
   # a checkpointed pass resumes its Supervisor run (ns_run's --continue spawn), never a fresh Launch Pad
   if ns_fresh && [ -z "$(ns_checkpoint_task)" ]; then NEXT=plan; else NEXT=run; fi
 }
-# ns_req_version_carry — at a re-pick that resumes a checkpointed (or died) pass: the `requirement version <v12> planned
-# from <item>` line of the save that pass built on (the last one after the item's last `launch-pad saved` line before
-# its last `ran /autonomous` line, across its `picked` segments), written again in this segment. None (a brief saved
-# before versions were recorded, an --inline-phases pass) ⇒ nothing written: RUN then reads `unrecorded` and asks
+# ns_req_version_carry — at a re-pick that resumes a checkpointed (or died) pass: the save's record that pass built on,
+# written again in this segment (the drift reader reads the current segment only) — the ONE line automate-lanes.sh
+# lane-req-carry prints (drift.sh CARRY: the version and the owner's accepted Continue anyway pairs for it), never
+# parsed here. None (a brief saved before versions were recorded) ⇒ nothing written: RUN then reads `unrecorded` and
+# asks. A failed or malformed read writes nothing either (reported): RUN then asks, fail CLOSED
 ns_req_version_carry() {
-  local v
-  v="$(ns_section '## Progress' | NS_I="${ITEM#./}" awk '
-    BEGIN { i = ENVIRON["NS_I"] }
-    { x = $0; sub(/^- /, "", x); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
-      if (index(x, "picked ") == 1) { p = substr(x, 8); sub(/[ ;,].*/, "", p); sub(/^\.\//, "", p); cur = (p == i); next }
-      if (!cur) next
-      if (index(x, "launch-pad saved ") == 1) v = ""
-      else if (index(x, "requirement version ") == 1) { k = split(x, w, " ")
-        if (k >= 5 && w[4] == "planned" && w[5] == "from" && w[3] ~ /^[0-9a-f]+$/ && length(w[3]) == 12) v = w[3] }
-      else if (index(x, "ran /autonomous") == 1) rv = v }
-    END { print rv }')"
-  [ -n "$v" ] || return 0
-  ns_progress "$(ns_ts) requirement version $v planned from ${ITEM#./}"
+  local l rc
+  l="$(ns_lanes lane-req-carry 2>/dev/null)"; rc=$?
+  [ "$rc" = 0 ] || { ns_err "requirement version not carried — automate-lanes.sh lane-req-carry exited $rc; RUN holds the lane for the drift question"; return 0; }
+  [ -n "$l" ] || return 0
+  case "$l" in *$'\n'*) l="" ;; esac
+  [[ "$l" =~ ^requirement\ version\ [0-9a-f]{12}\ planned\ from\ [^[:space:]] ]] \
+    || { ns_err "requirement version not carried — automate-lanes.sh lane-req-carry printed no single version line; RUN holds the lane for the drift question"; return 0; }
+  ns_progress "$(ns_ts) $l"
 }
 # ns_checkpoint_task — the Supervisor task this item's checkpointed (or died) pass left to finish, else empty. Keyed on
 # BOTH durable records: the item's LAST `ran /autonomous` line (across all its `picked` segments) is the no-PR
@@ -2882,7 +2878,10 @@ ns_req_version_carry() {
 # lane L3; a died Launch Pad phase never moved a brief there, so it still re-plans), and that task's brief is still in
 # .supervisor/jobs/in-progress/ (Supervisor INIT moved it there; only FINALIZE moves it on). The task is the line's `--continue task: <id>` (the SUPERVISOR_RESULT's
 # resume hint), else the basename of the brief saved before it (a task id is its brief's name). A `launch-pad
-# saved` line AFTER the checkpoint line is a newer plan and supersedes it. Any part missing or unsafe ⇒ empty: a fresh Launch Pad, as before (wave 7, lane L23: a re-pick after a
+# saved` line AFTER the checkpoint line is a newer plan and supersedes it; so is the owner's Revise at the scope re-gate
+# (a `scope re-gate released (revise` line after it: Revise re-plans from the current requirement, so the next RUN entry
+# goes to a new Launch Pad phase, never back to the drift question). The superseded run's brief stays in in-progress/
+# untouched (only Supervisor's FINALIZE moves a brief) and is no longer resumed, as with a newer save. Any part missing or unsafe ⇒ empty: a fresh Launch Pad, as before (wave 7, lane L23: a re-pick after a
 # checkpoint re-planned an item whose subtasks were already done on its feature branches)
 ns_checkpoint_task() {
   local t
@@ -2892,7 +2891,8 @@ ns_checkpoint_task() {
       if (index(x, "picked ") == 1) { p = substr(x, 8); sub(/[ ;,].*/, "", p); sub(/^\.\//, "", p); cur = (p == i); next }
       if (!cur) next
       if (index(x, "ran /autonomous") == 1) { last = x; rb = b; later = 0 }
-      else if (index(x, "launch-pad saved ") == 1) { b = substr(x, 18); later = 1 } }
+      else if (index(x, "launch-pad saved ") == 1) { b = substr(x, 18); later = 1 }
+      else if (index(x, "scope re-gate released (revise") == 1) later = 1 }
     END {
       if (later || (index(last, "ran /autonomous — no PR: checkpoint (") != 1 &&
           index(last, "ran /autonomous — no PR: supervisor_checkpoint (") != 1 &&

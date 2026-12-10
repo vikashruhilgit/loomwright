@@ -28,6 +28,14 @@
 # equals a version: a brief saved before this reader existed asks once.
 # ACCEPTED. A `scope re-gate released (continue — superseded requirement <old>..<new>)` line in the same segment
 # whose EXACT pair equals this read's: the owner already chose Continue anyway for it. A different <new> is new drift.
+# A version line may carry accepted pairs too (` — carried Continue anyway: <old>..<new>[ <old>..<new>…]`, CARRY below).
+# CARRY. A re-pick that resumes a checkpointed (or died) Supervisor run starts a new segment, so the driver writes the
+# save's record into it again: the version in force at the item's last `ran /autonomous` line (across its `picked`
+# segments; a `launch-pad saved` or `scope re-gate released (revise` line starts a new plan and clears it — one after
+# that `ran` line leaves nothing to carry, as it leaves no checkpoint to resume), plus the
+# accepted pairs for that version (in force then, or recorded after it with no new plan since). lane-req-carry prints
+# that ONE line — `requirement version <v12> planned from <item>`, with the carried-pairs suffix when there are any —
+# or nothing when no version was recorded (a brief saved before versions were recorded): RUN then reads `unrecorded`.
 # THE ITEM. The lane's lane-table row (column 3, as lane-scope-check reads it), else the one `- [ ] <item>` line
 # lane-create writes to <lane>/.supervisor/lane-backlog.md; it must be a repo-relative path without a `..` part.
 #
@@ -39,12 +47,14 @@
 #     unreadable — <why>       <why> starts `requirement <item>` (or `requirement of <lane>` with no item)
 # lane-req-version <lane_dir>  the lane's OWN copy's version (<lane_dir>/<item>), one line, exit 0; exit 1 with
 #                              `automate-lanes: lane-req-version: unreadable — <why>` on stderr when it cannot be read.
-# Both exit 1 with one `automate-lanes: …` stderr line on usage or a directory that is not a lane (_lane_ctx).
+# lane-req-carry <lane_dir>    READ-ONLY: the CARRY line above (or nothing), exit 0; exit 1 when the lane has no item.
+# All three exit 1 with one `automate-lanes: …` stderr line on usage or a directory that is not a lane (_lane_ctx).
 # In-process callers run _lane_ctx, then _lanes_rd_check, and read RD_KIND / RD_OLD / RD_NEW / RD_WHY / RD_ITEM /
 # RD_LINE.
 
 RD_SENTINEL='<!-- loomwright:requirement-closeout -->'
 RD_ACCEPT='scope re-gate released (continue — superseded requirement '
+RD_CARRIED=' — carried Continue anyway: '
 
 # _lanes_rd_norm <file|-> — the normalized requirement text (stdin with `-`)
 _lanes_rd_norm() {
@@ -123,17 +133,46 @@ _lanes_rd_ref() {
 # _lanes_rd_recorded <runfile> <new> — `<old><TAB><0|1>`: the segment's recorded version (`unrecorded` when none)
 # and whether the segment accepted exactly <old>..<new>
 _lanes_rd_recorded() {
-  env LC_ALL=C awk -v acc="$RD_ACCEPT" -v nw="$2" '
+  env LC_ALL=C awk -v acc="$RD_ACCEPT" -v rc="$RD_CARRIED" -v nw="$2" '
     /^## / { sec = $0; next }
     sec == "## Progress" && /^- / { x = substr($0, 3); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
       if (index(x, "picked ") == 1 || index(x, "scope re-gate released (revise") == 1) { v = ""; A = "" }
       else if (index(x, "requirement version ") == 1) {
         k = split(x, w, " ")
-        if (k >= 5 && w[4] == "planned" && w[5] == "from" && w[3] ~ /^[0-9a-f]+$/ && length(w[3]) == 12) v = w[3]
+        if (k >= 5 && w[4] == "planned" && w[5] == "from" && w[3] ~ /^[0-9a-f]+$/ && length(w[3]) == 12) {
+          v = w[3]; i = index(x, rc)
+          if (i > 0) { n = split(substr(x, i + length(rc)), q, " "); for (j = 1; j <= n; j++) A = A "\n" q[j] "\n" }
+        }
       }
       else if (index(x, acc) == 1) { p = substr(x, length(acc) + 1); sub(/\).*$/, "", p); A = A "\n" p "\n" } }
     END { old = (v == "" ? "unrecorded" : v); printf "%s\t%d\n", old, (index(A, "\n" old ".." nw "\n") > 0) }' "$1" 2>/dev/null \
     || printf 'unrecorded\t0\n'
+}
+
+# _lanes_rd_carry <runfile> <item> — the CARRY line (header), or nothing
+_lanes_rd_carry() {
+  env LC_ALL=C awk -v acc="$RD_ACCEPT" -v rc="$RD_CARRIED" -v it="$2" '
+    /^## / { sec = $0; next }
+    sec == "## Progress" && /^- / { x = substr($0, 3); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
+      if (index(x, "picked ") == 1) { p = substr(x, 8); sub(/[ ;,].*/, "", p); sub(/^\.\//, "", p); cur = (p == it); next }
+      if (!cur) next
+      if (index(x, "launch-pad saved ") == 1 || index(x, "scope re-gate released (revise") == 1) { v = ""; A = ""; rv = "" }
+      else if (index(x, "requirement version ") == 1) {
+        k = split(x, w, " ")
+        if (k >= 5 && w[4] == "planned" && w[5] == "from" && w[3] ~ /^[0-9a-f]+$/ && length(w[3]) == 12) {
+          if (w[3] != v) A = ""
+          v = w[3]; i = index(x, rc)
+          if (i > 0) { n = split(substr(x, i + length(rc)), q, " "); for (j = 1; j <= n; j++) A = A "\n" q[j] "\n" }
+        }
+      }
+      else if (index(x, acc) == 1) { p = substr(x, length(acc) + 1); sub(/\).*$/, "", p); A = A "\n" p "\n" }
+      else if (index(x, "ran /autonomous") == 1) { rv = v; rA = A } }
+    END {
+      if (rv == "") exit
+      n = split(v == rv ? A : rA, q, "\n"); o = ""
+      for (j = 1; j <= n; j++)
+        if (index(q[j], rv "..") == 1 && length(q[j]) == 26 && q[j] ~ /^[0-9a-f]+\.\.[0-9a-f]+$/ && !(q[j] in D)) { D[q[j]] = 1; o = o " " q[j] }
+      printf "requirement version %s planned from %s%s\n", rv, it, (o == "" ? "" : rc substr(o, 2)) }' "$1" 2>/dev/null
 }
 
 # _lanes_rd_check — after _lane_ctx: the ONE drift read. Sets RD_KIND (same | accepted | drift | unreadable),
@@ -168,4 +207,12 @@ lanes_req_version() {
   _lanes_rd_item || die "lane-req-version: unreadable — $RD_WHY"
   v="$(_lanes_rd_version "$LN_DIR/$RD_ITEM")" || die "lane-req-version: unreadable — requirement $RD_ITEM: unreadable in the lane"
   printf '%s\n' "$v"
+}
+
+lanes_req_carry() {
+  [ "$#" -eq 1 ] || die "lane-req-carry: usage: lane-req-carry <lane_dir>"
+  _lane_ctx "$1" || die "lane-req-carry: not a lane: $1"
+  _lanes_rd_item || die "lane-req-carry: unreadable — $RD_WHY"
+  _lanes_rd_carry "$LN_DIR/.supervisor/automate/$LN_RUN.md" "$RD_ITEM"
+  return 0
 }
