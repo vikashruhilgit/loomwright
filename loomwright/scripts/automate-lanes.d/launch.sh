@@ -336,7 +336,7 @@ lanes_run_wrapper() {
 }
 
 # ==================================================================================================
-# lane-launch <lane_dir> --owner-command '<cmd>' [--resume-run <run_id> | --continue] [--no-cheap] | --host-denied '<reason>'
+# lane-launch <lane_dir> --owner-command '<cmd>' [--resume-run <run_id> [--owner-note-file <path>] | --continue] [--no-cheap] | --host-denied '<reason>'
 lanes_launch() {
   local dir="" owner="" resume_run="" cont=0 denied="" denied_set=0 note_file="" note_set=0 why
   LN_NOTE_FILE=""; LN_NOTE_ID=""; LN_NOTE_PATH=""
