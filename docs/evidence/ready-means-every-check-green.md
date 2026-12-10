@@ -2,9 +2,8 @@
 
 Requirement: `2026-12-05-093301-ready-means-every-check-at-the-head-is-green`, Validation 5 (running system).
 
-**This file carries no PASS verdict line yet, on purpose.** Validation 5 needs a real PR, real CI and a real
-`/review-pr --until-mergeable` drain, so the owner runs it. Until the verdict line below is added, the `/automate`
-validation gate parks this item `validation_unrun`, by design.
+Validation 5 needs a real PR, real CI and a real `/review-pr --until-mergeable` drain. The owner approved the run
+recorded under `## Run`, on 2026-12-10, and it passed.
 
 ## What the run must show
 
@@ -43,8 +42,37 @@ waited for it before deciding, instead of declaring READY on the required check 
 
 ## Run
 
-Not run yet.
+Run on 2026-12-10, in a public sandbox repo, `vikashruhilgit/lw-v5-sandbox-2026-12-10`, against
+[PR #1](https://github.com/vikashruhilgit/lw-v5-sandbox-2026-12-10/pull/1), a one-line README change at head `24642c4`.
+
+**The repo.** `main` branch protection requires exactly one check, `ci` (`required_status_checks.contexts` = `["ci"]`).
+A second workflow, `slow-e2e` (`sleep 180`), is not required.
+
+**The plugin copy.** The drain ran in a headless session started from the sandbox checkout with
+`claude -p "/loomwright:review-pr <pr_url> --until-mergeable" --plugin-dir <path>/loomwright`, where `<path>` is a
+clone of this branch at `df8b6010`. The session's `system/init` event lists one `loomwright` plugin:
+`path` = `<path>/loomwright`, `source` = `loomwright@inline`, `version` = `18.13.0`. Every drain script it called ran from
+that path, for example `<path>/loomwright/scripts/review-heal-next-step.sh`. The installed plugin was not changed.
+
+**The claim holder.** `--until-mergeable` needs `LOOMWRIGHT_CLAIM_HOLDER` in the session's environment. The session got
+one from this branch's `scripts/adapters/pr-claim.sh holder`, the way `dispatch-pr-review.sh` sets it. An earlier
+attempt without it ended at round 0 with `claim_holder_not_in_session` and did nothing.
+
+**Timeline (UTC).** Both checks started at 07:24:15. `ci` finished at 07:24:19. The drain started at 07:25:00, while
+`slow-e2e` was still running. Its first `review-heal-next-step.sh` call began at 07:25:14 and returned at about 07:27:36.
+`slow-e2e` finished at 07:27:19. So the drain waited for the non-required check before it went on, then ran one
+fallback review round (no findings) and finished READY at 07:28:10.
+
+`REVIEW_HEAL_RESULT` (from the drain's result file):
+
+```text
+decision: READY
+termination_reason: converged
+checks_waited: [ci, slow-e2e]
+```
+
+`checks_waited` names `slow-e2e`, the slow non-required check.
 
 ## Verdict
 
-Not run yet.
+Verdict: PASS for 2026-12-05-093301-ready-means-every-check-at-the-head-is-green Validation 5
