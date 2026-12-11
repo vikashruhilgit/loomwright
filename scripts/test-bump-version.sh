@@ -406,7 +406,7 @@ jq -n '{reports: [{name: "r", script: "scripts/r.sh", args: [], schema_version: 
 g "$D" add -A && g "$D" commit -q -m "cockpit with scripts"; frag "$D" x.md 'X\n'; g "$D" add -A && g "$D" commit -q -m frag
 run_bump "$D"; rc=$?
 check $rc "caps: a bump whose cockpit declares report/action scripts succeeds (shadow root shows scripts/)"
-grep -F 'does not exist' "$TMP/last.out" >&2
+! grep -qF 'does not exist' "$TMP/last.out"; check $? "caps: the bump's output names no missing cockpit script"
 [ "$(g "$D" diff --numstat HEAD -- "$CJ" | awk '{print $1 "+" $2}')" = "1+1" ] && [ "$(jq -r .plugin_version "$D/$CJ")" = "1.2.4" ]
 check $? "caps: with scripts declared, the regenerated contract differs only in plugin_version"
 
