@@ -131,6 +131,10 @@ See [result-schemas/machine-health-json.md](result-schemas/machine-health-json.m
 
 See [result-schemas/status-line-json.md](result-schemas/status-line-json.md).
 
+## SETUP_STATUS_JSON
+
+See [result-schemas/setup-status-json.md](result-schemas/setup-status-json.md).
+
 ## Cited sub-section anchors
 
 Sub-sections that committed prose cites by name as a section of this file but that are not top-level headings above. Each lives inside the split file named here — open it and search for the anchor text. `scripts/test-result-schemas-split.sh` (check F) derives the cited set from the tracked tree and fails when a cited sub-section is missing from this table or the named file does not hold it.

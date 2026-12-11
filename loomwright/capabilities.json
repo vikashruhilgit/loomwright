@@ -1079,7 +1079,9 @@
         "git",
         "jq"
       ],
-      "scripts": [],
+      "scripts": [
+        "scripts/setup-status.sh"
+      ],
       "scripts_by": {
         "base-branch": [
           "scripts/setup-base-branch.sh"
@@ -2178,6 +2180,10 @@
     {
       "name": "REVIEW_HEAL_RESULT",
       "schema_version": 2
+    },
+    {
+      "name": "SETUP_STATUS_JSON",
+      "schema_version": 1
     },
     {
       "name": "STATUS_LINE_JSON",
