@@ -1079,7 +1079,9 @@
         "git",
         "jq"
       ],
-      "scripts": [],
+      "scripts": [
+        "scripts/setup-status.sh"
+      ],
       "scripts_by": {
         "base-branch": [
           "scripts/setup-base-branch.sh"

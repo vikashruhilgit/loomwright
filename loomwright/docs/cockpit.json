@@ -792,6 +792,9 @@
           "script": "setup-routing.sh"
         },
         {
+          "script": "setup-status.sh"
+        },
+        {
           "script": "setup-statusline.sh"
         },
         {
@@ -804,7 +807,6 @@
         "notify-desktop.sh",
         "resolve-base-branch.sh",
         "rules-check.sh",
-        "send-telemetry-core.sh",
         "send-webhook.sh",
         "validate-entry.sh"
       ],
