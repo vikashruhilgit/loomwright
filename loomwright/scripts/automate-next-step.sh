@@ -2343,6 +2343,8 @@ ns_reconcile_open() { # the PR reads OPEN (or unreadable — reconcile-item's sa
   if ns_settle_due; then NEXT=settle; return 0; fi
   # a head-tied escalated park whose head has since moved, the drain's own state READY at the new head: GATE
   if ns_settle_ready_due; then NEXT=settle-ready; return 0; fi
+  # a head-tied escalated park whose head an owner fix moved, no drain yet at the new head: the drain's next round
+  if ns_settle_moved_due; then NEXT=settle; return 0; fi
   ns_open_pr_park   # §8: an open PR blocks PICK
 }
 # ------------------------------------------------------------------------------------------------
@@ -2512,6 +2514,55 @@ ns_settle_ready_due() {
   [ "$ok" = yes ] || return 1
   st_set settle_check "${chk:-null}"; st_set settle_head "$h"; st_set settle_from "$sha"; st_set settle_cause "$cause"
 }
+# ------------------------------------------------------------------------------------------------
+# RECONCILE's settle at a MOVED head with NO drain there (run automate-2026-12-09-005520, lane L6, PR #1155). A
+# head-tied escalated park (cause check_pending | check_red_unrelated | check_red, recorded at sha A) whose owner then
+# moved the head — main merged in to clear a conflict, pushed as B — matches neither settle above: ns_settle_due
+# wants the head still at A, and ns_settle_ready_due wants the drain's READY at B, but no drain has run at B. Due
+# ONLY when all hold (anything unreadable ⇒ not due, the terminal open-PR park as before):
+#   - ## Current reads `status: escalated` with one of those causes and a hex `sha` (A);
+#   - the checkout is ON the item's branch with HEAD = B, B is not A, and A is an ancestor of B (no rewrite);
+#   - the drain's OWN state file for this PR reads, and records its last decision at a head that is not B (READY at
+#     B is ns_settle_ready_due's, dispatched first; any other decision at B means a drain already ran there);
+#   - ONE `gh pr view --json state,headRefOid,mergeable,statusCheckRollup` reads the PR OPEN, its head B (nothing
+#     unpushed), mergeable MERGEABLE, and the rollup non-empty with every entry completed and non-red (the named
+#     check, when one is recorded, present).
+# It then routes to the `settle` step at B: the settle re-drain spawn under the same claim. It never declares READY.
+# ------------------------------------------------------------------------------------------------
+ns_settle_moved_due() {
+  local l cause chk sha f dh br hl pv h ok
+  [ "$STATUS" = escalated ] || return 1
+  case "$BRANCH" in ''|null) return 1 ;; esac
+  l="$(ns_section '## Current' | grep -m1 '^- escalation_cause: ' || true)"; [ -n "$l" ] || return 1
+  cause="$(printf '%s' "$l" | sed 's/^- escalation_cause: //; s/ |.*//')"
+  case "$cause" in check_pending|check_red_unrelated|check_red) ;; *) return 1 ;; esac
+  chk="$(ns_kv "$l" check)"; sha="$(ns_kv "$l" sha)"
+  [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]] || return 1
+  br="$(git -C "$ROOT" symbolic-ref -q --short HEAD 2>/dev/null)"; [ "$br" = "$BRANCH" ] || return 1
+  hl="$(git -C "$ROOT" rev-parse -q --verify HEAD 2>/dev/null)"; [[ "$hl" =~ ^[0-9a-f]{40}$ ]] || return 1
+  case "$hl" in "$sha"*) return 1 ;; esac
+  git -C "$ROOT" merge-base --is-ancestor "$sha" "$hl" 2>/dev/null || return 1
+  f="$ROOT/.supervisor/review-heal/$(ns_pr_hash "$PR").next-step.json"
+  [ -f "$f" ] || return 1
+  dh="$("$JQ" -r '.head_sha // empty' "$f" 2>/dev/null)"
+  [[ "$dh" =~ ^[0-9a-f]{7,40}$ ]] || return 1
+  case "$hl" in "$dh"*) return 1 ;; esac
+  pv="$(ns_gh pr view "$PR" --json state,headRefOid,mergeable,statusCheckRollup)"
+  [ "$(printf '%s' "$pv" | "$JQ" -r '.state // empty' 2>/dev/null)" = OPEN ] || return 1
+  h="$(printf '%s' "$pv" | "$JQ" -r '.headRefOid // empty' 2>/dev/null)"
+  [ "$h" = "$hl" ] || return 1
+  [ "$(printf '%s' "$pv" | "$JQ" -r '.mergeable // empty' 2>/dev/null)" = MERGEABLE ] || return 1
+  case "$chk" in ''|null) chk="" ;; esac
+  ok="$(printf '%s' "$pv" | "$JQ" -r --arg c "$chk" '
+    def green: if has("state") and (has("status") | not) then ((.state // "") | ascii_upcase) == "SUCCESS"
+      else ((.status // "") | ascii_upcase) == "COMPLETED" and ((.conclusion // "") | ascii_upcase | IN("SUCCESS","NEUTRAL","SKIPPED")) end;
+    if (.statusCheckRollup | type) != "array" or (.statusCheckRollup | length) == 0 then "no"
+    elif $c != "" and ([.statusCheckRollup[] | select((.name // .context // "") == $c)] | length) == 0 then "no"
+    elif all(.statusCheckRollup[]; green) then "yes" else "no" end' 2>/dev/null)"
+  [ "$ok" = yes ] || return 1
+  st_set settle_check "${chk:-null}"; st_set settle_head "$h"; st_set settle_from "$sha"; st_set settle_cause "$cause"
+  st_set settle_moved "$h"   # ns_settle names the move only when this equals its settle_head
+}
 # step: settle-ready — the claim, ## Current back to running, ONE Progress line, then the drain's recorded READY
 # (re-read and re-checked against the held head) is taken as the settle drain's report ⇒ drain-result ⇒ GATE
 ns_settle_ready() {
@@ -2544,7 +2595,12 @@ ns_settle() {
   ns_once once_st_esc ns_call_writer current-escalation "$RF" --cause null || return 1
   ns_once once_st_cur ns_call_writer current-set "$RF" --item "$ITEM" --status running --pause-reason null || return 1
   ns_status running || return 1
-  ns_once once_st_line ns_progress "$(ns_ts) settle: $PR escalated check_pending ($chk) — every check at $h is completed and green; re-entering the drain for its next round" || return 1
+  if [ "$(st settle_moved)" = "$h" ] && [ -n "$(st settle_from)" ]; then
+    ns_once once_st_line ns_progress "$(ns_ts) settle: $PR escalated $(st settle_cause) ($chk) at $(st settle_from); the head moved to $h (owner fix), MERGEABLE and every check completed and green — re-entering the drain at $h" || return 1
+  else
+    ns_once once_st_line ns_progress "$(ns_ts) settle: $PR escalated check_pending ($chk) — every check at $h is completed and green; re-entering the drain for its next round" || return 1
+  fi
+  st_del settle_moved; st_del settle_from   # spent: a later settle never reads this one's move (a retry above keeps them)
   ns_refresh
   ns_drain_reset; st_set drain_kind settle; st_set drain_started_at "$(ns_ts)"; st_set drain_head_sha "$h"
   st_set item "$ITEM"; st_set pr "$PR"
