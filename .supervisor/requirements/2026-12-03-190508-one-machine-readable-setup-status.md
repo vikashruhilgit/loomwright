@@ -1,6 +1,7 @@
 # One machine-readable /setup status (`setup-status.sh --json`)
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1152
 
 > **Origin (2026-12-03).** Item 4 of the Loomwright Studio host-contract proposal (Studio's action area reads one status object instead of calling each `setup-*.sh` itself). Prior art: closed PR #1078 (branch `claude/setup-status-json-031d43`, head b7079eb), which ended `/review-pr` ESCALATED with one HIGH open. Its escalation comment lists what held and what did not; use it as evidence, not as the spec.
 
@@ -67,3 +68,9 @@ loomwright/capabilities.json
 loomwright/docs/command-parts/setup/dashboard.md
 loomwright/docs/vendor-coupling-manifest.json
 changelog.d/setup-status-json.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-11T19:00:13Z
+- **Brief:** .supervisor/jobs/done/2026-12-10-setup-status-json.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1152
