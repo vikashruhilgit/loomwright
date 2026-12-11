@@ -29,10 +29,11 @@ mkdir -p "$E_ROOT/sub" "$E_ROOT/.supervisor/automate" "$E_ROOT/$E_MEM/loomwright
     && printf 'ignored.log\nignored-dir/\n' > .gitignore && git add -A && git commit -qm init \
     && git update-ref refs/remotes/origin/main HEAD \
     && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main ) >/dev/null 2>&1
-# ^ origin/HEAD → origin/main, recorded as a clone records it: condition 6 resolves
-# its diff base through the REAL sibling resolve-base-branch.sh in --root (copied
-# beside the gate below), so the checkout names its base on disk — never a
-# hardcoded `main` fallback, and no set-head / gh network step is reached.
+# ^ origin/HEAD → origin/main, recorded as a clone records it: condition 2 resolves
+# the base (condition 6 reuses it as its diff base) through the REAL sibling
+# resolve-base-branch.sh in --root (copied beside the gate below), so the checkout
+# names its base on disk — never a hardcoded `main` fallback, and no set-head / gh
+# network step is reached.
 E_HEAD="$(git -C "$E_ROOT" rev-parse --verify -q HEAD 2>/dev/null)" || E_HEAD=""
 E_TIP="$(git -C "$E_ROOT" commit-tree "HEAD^{tree}" -p HEAD -m tip 2>/dev/null)" || E_TIP=""
 E_PR_HEAD="$E_HEAD"
@@ -49,7 +50,7 @@ fi
 # sibling-lookup precedent already used by Section G.
 GWD="$WD/gharness"; mkdir -p "$GWD"
 cp "$H" "$GWD/automate-helpers.sh"
-cp "$HERE/resolve-base-branch.sh" "$GWD/resolve-base-branch.sh"   # cond 6's base: the REAL one resolver
+cp "$HERE/resolve-base-branch.sh" "$GWD/resolve-base-branch.sh"   # cond 2's base: the REAL one resolver
 cp "$HERE/required-checks-rulesets.sh" "$HERE/protection-paid-plan.sh" "$GWD/"   # cond 4: the REAL ruleset reader
 cp "$HERE/checks-rollup.sh" "$GWD/"   # cond 5: the REAL whole-rollup judgement + ignore_checks reader
 cat > "$GWD/classify-risk.sh" <<'RISK'

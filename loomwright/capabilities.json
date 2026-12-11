@@ -1079,7 +1079,9 @@
         "git",
         "jq"
       ],
-      "scripts": [],
+      "scripts": [
+        "scripts/setup-status.sh"
+      ],
       "scripts_by": {
         "base-branch": [
           "scripts/setup-base-branch.sh"
@@ -2015,7 +2017,7 @@
     "state_dir_env": "LOOMWRIGHT_HOST_STATE_DIR"
   },
   "plugin_name": "loomwright",
-  "plugin_version": "18.16.1",
+  "plugin_version": "18.17.0",
   "reports": [
     {
       "args": [
@@ -2178,6 +2180,10 @@
     {
       "name": "REVIEW_HEAL_RESULT",
       "schema_version": 2
+    },
+    {
+      "name": "SETUP_STATUS_JSON",
+      "schema_version": 1
     },
     {
       "name": "STATUS_LINE_JSON",

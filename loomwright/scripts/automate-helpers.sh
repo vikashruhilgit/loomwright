@@ -448,7 +448,11 @@ _ge_protection_class() {
 # Self-resolution per condition (all fail CLOSED — any read failure ⇒ PARK):
 #   cond 2  `gh pr view <url> --json headRefOid,baseRefName,statusCheckRollup` (this combined
 #           call also feeds cond 5's checks — mirrors review-heal/SKILL.md §U1(a)'s own combined
-#           read). Live `headRefOid` must equal ctx's `ready_sha`; live `baseRefName` must be `main`.
+#           read). Live `headRefOid` must equal ctx's `ready_sha`; live `baseRefName` must equal
+#           the resolved base. After the head checks, the gate ITSELF resolves `<base>` ONCE with
+#           the sibling `"$(dirname "$0")/resolve-base-branch.sh" --repo <root>` (unresolved /
+#           invalid / resolver absent ⇒ `base_branch_unresolved`, never a `main` fallback; not
+#           the live `baseRefName` ⇒ `base_branch_mismatch`); cond 6 reuses that one value.
 #   cond 3  a SEPARATE `gh pr view <url> --json reviewDecision` call (kept apart from cond 2's read
 #           so a reviewDecision-specific failure parks on its OWN named reason,
 #           `review_decision_unreadable`, rather than being masked by cond 2's `head_sha_moved`
@@ -484,8 +488,8 @@ _ge_protection_class() {
 #           asserted by a caller) — N==M ⇒ satisfied, absent line ⇒ "na" (not a blocker), unreadable
 #           file ⇒ PARK.
 #   cond 6  the gate ITSELF resolves `<base>` with the sibling
-#           `"$(dirname "$0")/resolve-base-branch.sh" --repo <root>` (unresolved / invalid / resolver
-#           absent ⇒ `base_branch_unresolved`; not the live `baseRefName` ⇒ `base_branch_mismatch`),
+#           resolver, in cond 2 (above): cond 6 reuses that one value, already checked equal to
+#           the live `baseRefName`, and never calls the resolver again, so the two cannot disagree;
 #           then invokes `"$(dirname "$0")/classify-risk.sh" origin/<base> <live head_sha>
 #           --root <root>` and reads `.high_risk`/`.reasons` from its own output — no ctx input of
 #           any kind feeds this condition any more. NO override of any kind (owner decision R5):
@@ -550,9 +554,11 @@ _ge_protection_class() {
 #
 # Every PARK reason from the pre-self-resolving gate is preserved verbatim:
 # ctx_unreadable, drain_not_ready, sub_floor_not_merge_eligible, head_sha_moved,
-# base_not_main, review_decision_blocking, review_decision_unreadable,
+# review_decision_blocking, review_decision_unreadable,
 # unresolved_human_thread, unprotected_branch, checks_not_green,
-# rubric_unsatisfied, high_risk_diff, merge_command_failed. New reasons added by
+# rubric_unsatisfied, high_risk_diff, merge_command_failed — except the
+# literal-`main` base check's reason, retired into cond 2's resolved-base check
+# (base_branch_unresolved / base_branch_mismatch, below). New reasons added by
 # self-resolution: ctx_carries_gate_owned_key, review_heal_result_unreadable,
 # drain_result_mismatch, protection_unreadable, supervisor_result_unreadable.
 # New reason added by ci-trust-probe-01: ci_untrusted_not_merge_eligible (an
@@ -565,8 +571,9 @@ _ge_protection_class() {
 # rules_check_failed, rules_check_unresolved, rules_unstamped, rules_cmd_disabled,
 # rules_gate_unreadable. New reasons added by condition 7's checkout pin
 # (automate-followups/16, evaluated before the helper call): rules_gate_head_mismatch,
-# rules_gate_dirty_tree. New reasons added by base-branch-configurable (cond 6,
-# evaluated before classify-risk.sh): base_branch_unresolved, base_branch_mismatch.
+# rules_gate_dirty_tree. New reasons added by base-branch-configurable (now cond 2,
+# evaluated after the head checks and before cond 3): base_branch_unresolved,
+# base_branch_mismatch.
 # New reason added by ready-sha-missing-not-head-sha-moved (cond 2, checked before the head
 # comparison): ready_sha_missing (an absent / null / "" ctx `ready_sha` — no head moved).
 gate_eval() {
@@ -681,7 +688,7 @@ gate_eval() {
     rd="$(printf '%s' "$pv2" | "$JQ" -r 'if has("reviewDecision") | not then "unreadable" elif .reviewDecision == null or .reviewDecision == "" then "none" else .reviewDecision end')"
   fi
 
-  # Condition 2 — live head SHA matches the drain's `ready_sha` claim, AND base == main.
+  # Condition 2 — live head SHA matches the drain's `ready_sha` claim, AND the live base is the resolved base.
   # An absent / null / "" `ready_sha` is its own reason, `ready_sha_missing` — never `head_sha_moved`
   # (no head moved; the claim was never made). Read with an explicit has()/!= null/!= "" check, NOT
   # `J`: its `// "__MISSING__"` default coerces only null/false and keeps "" as "".
@@ -692,8 +699,25 @@ gate_eval() {
   if [ "$ready_sha" = "__MISSING__" ] || [ -z "$live_head" ] || [ "$ready_sha" != "$live_head" ]; then
     echo "PARK: head_sha_moved"; return 0
   fi
-  if [ "$live_base" != "main" ]; then
-    echo "PARK: base_not_main"; return 0
+  # The BASE is self-resolved here, ONCE, after the head checks (a moved head still parks
+  # head_sha_moved): the sibling resolve-base-branch.sh (the ONE resolver, never a hardcoded
+  # `main`) run in <checkout>. Condition 6 reuses this value as its diff base, so the two
+  # conditions can never disagree. Fail CLOSED: a missing resolver, an unresolved or
+  # invalid base ⇒ `base_branch_unresolved`; a resolved base that is not the PR's own live
+  # baseRefName ⇒ `base_branch_mismatch`. Neither has an override, and both park before
+  # condition 3 is read.
+  local rbb_bin base_b="" rbb_rc=0
+  rbb_bin="$(dirname "$0")/resolve-base-branch.sh"
+  if [ -r "$rbb_bin" ]; then
+    base_b="$(bash "$rbb_bin" --repo "$root" </dev/null 2>/dev/null)" || rbb_rc=$?
+  else
+    rbb_rc=127
+  fi
+  if [ "$rbb_rc" -ne 0 ] || [ -z "$base_b" ]; then
+    echo "PARK: base_branch_unresolved"; return 0
+  fi
+  if [ "$base_b" != "$live_base" ]; then
+    echo "PARK: base_branch_mismatch"; return 0
   fi
 
   # Condition 3 — reviewDecision not blocking AND no unresolved human/untrusted thread.
@@ -762,7 +786,7 @@ GEPARTS
   # (matched by gh's `(HTTP 404)` status token) or GitHub's paid-plan 403 means
   # nothing is enforced (false); ANY OTHER error is unreadable ⇒ PARK (never
   # silently treated as either protected or unprotected).
-  # The base read is the PR's live baseRefName (cond 2 has already required it to be `main`).
+  # The base read is the PR's live baseRefName (cond 2 has already required it to be the resolved base).
   # Rulesets are read too (required-checks-rulesets.sh, issue #874): an active ruleset that
   # requires a check or an approving review is enforceable protection, and its required checks
   # join cond 5's list. An unreadable ruleset read parks protection_unreadable.
@@ -875,26 +899,10 @@ GEPARTS
   # in cond 2 — no ctx input feeds this condition any more. Read in EXACTLY the
   # cond-3 `unresolved_human_thread` shape: an explicit has() + `type == "boolean"`
   # check, PARK unless the value is the JSON boolean `false`.
-  # The diff's BASE is self-resolved too: the sibling resolve-base-branch.sh (the
-  # ONE resolver, never a hardcoded `main`) run in <checkout>, then compared
-  # against the remote-tracking ref `origin/<base>` (a local branch of that name
-  # may be stale or absent). Fail CLOSED: a missing resolver, an unresolved or
-  # invalid base ⇒ `base_branch_unresolved`; a resolved base that is not the
-  # PR's own live baseRefName ⇒ `base_branch_mismatch` (the range would not be
-  # the PR's diff). Neither has an override.
-  local rbb_bin base_b="" rbb_rc=0
-  rbb_bin="$(dirname "$0")/resolve-base-branch.sh"
-  if [ -r "$rbb_bin" ]; then
-    base_b="$(bash "$rbb_bin" --repo "$root" </dev/null 2>/dev/null)" || rbb_rc=$?
-  else
-    rbb_rc=127
-  fi
-  if [ "$rbb_rc" -ne 0 ] || [ -z "$base_b" ]; then
-    echo "PARK: base_branch_unresolved"; return 0
-  fi
-  if [ "$base_b" != "$live_base" ]; then
-    echo "PARK: base_branch_mismatch"; return 0
-  fi
+  # The diff's BASE is condition 2's resolved base (`base_b`, already checked equal
+  # to the PR's live baseRefName, so the range is the PR's diff) — never a second
+  # resolver call — compared against the remote-tracking ref `origin/<base>` (a
+  # local branch of that name may be stale or absent).
   local risk_bin; risk_bin="$(dirname "$0")/classify-risk.sh"
   local risk_json=""
   if [ -r "$risk_bin" ]; then

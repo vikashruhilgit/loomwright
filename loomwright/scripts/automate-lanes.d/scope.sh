@@ -77,16 +77,26 @@ lanes_scope_outside() {
 #   unreadable — <what>                    one per set that cannot be read (no saved brief, an unreadable brief,
 #                                          `plan-waves --touches` failed, no lane-table row) — fail CLOSED: never clear
 #   overlap — <file> shared with <L> (saved brief|reserved Touches)[, …]   one per shared file, sorted
-#   clear                                  only when neither line above was printed
+#   drift — <item> changed since the brief was saved (<old>..<new>)   the requirement read (drift.sh's ONE reader,
+#                                          lane-req-drift; when the lane saved a brief this pass, or the driver's RUN
+#                                          check parked it on drift — a checkpoint re-pick, whose set is then read
+#                                          from the brief it resumes) differs from the version the segment recorded
+#                                          (<old> `unrecorded` when none was)
+#   unreadable — requirement <item>: …     that read failed (fetch, missing path, unknown mode) — fail CLOSED
+#   clear                                  only when no line above was printed (an `accepted` pair — the owner's
+#                                          recorded Continue anyway for this exact drift — prints nothing)
 #   widening — <path>                      one per path of the brief's `## Scope widening` section marked
 #                                          `- decision: pending-coordinator` (a lane's Launch Pad never asks LP-SCOPE)
 #
-# lane-scope-decide <lane_dir|L<n>> <continue|serialize|defer|drop|revise> [--after L<m>] [--gate AUT-OVERLAP|LP-SCOPE]
-#                   [--owner-command '<cmd>'] — the coordinator's ONE writer for a held lane (the lane's run file
-# must read `pause_reason: scope_hold` and no lane process may run; else refused, exit 1, nothing written). It re-runs
-# the check itself. `--gate` names the question the owner answered; `serialize`, `defer`, `drop` and `revise` always need it,
-# `continue` needs `--gate AUT-OVERLAP` when the check is not `clear` and a gate when a widening is pending (refused
-# otherwise — the coordinator never continues past an overlap on its own). Launching decisions need
+# lane-scope-decide <lane_dir|L<n>> <continue|serialize|defer|drop|revise> [--after L<m>]
+#                   [--gate AUT-OVERLAP|LP-SCOPE|AUT-DRIFT]… [--owner-command '<cmd>'] — the coordinator's ONE writer for a
+# held lane (the lane's run file must read `pause_reason: scope_hold` and no lane process may run; else refused, exit 1,
+# nothing written). It re-runs the check itself. `--gate` (repeatable) names the question(s) the owner answered;
+# `serialize`, `defer`, `drop` and `revise` always need one, `continue` needs `--gate AUT-OVERLAP` when the file-set check
+# is not `clear`, `--gate AUT-DRIFT` when the requirement read is `drift`, and `--gate AUT-OVERLAP` or `LP-SCOPE` when a
+# widening is pending (refused otherwise — the coordinator never continues past an overlap or a drift on its own). An
+# `unreadable` requirement refuses `continue` whatever the gates: the lane stays held until a re-check reads, or Defer.
+# Launching decisions need
 # `--owner-command` (the launch authority: missing ⇒ `lane-scope-decide: BLOCKED — <lane> — no owner-invoked command
 # — need the owner`, exit 3, nothing written).
 #   continue   accepts a pending widening (`- decision: pending-coordinator` ⇒ `- accepted: <gate> <YYYY-MM-DD>` in the
@@ -95,6 +105,9 @@ lanes_scope_outside() {
 #              or `scope re-gate: <lane> continue in parallel — shares <files> with <lanes>` (`— unreadable: …` for an
 #              unreadable set), then `lane-launch <lane_dir> --continue --owner-command '<cmd>'`: the lane's driver
 #              resumes at RUN on the brief its `launch-pad saved` line names — never PICK, never a second Launch Pad.
+#              On a drift (with --gate AUT-DRIFT) the lane line is `scope re-gate released (continue — superseded
+#              requirement <old>..<new>)` — the pair drift.sh then reads `accepted` — and the parent line `scope re-gate:
+#              <lane> continue on a superseded requirement <item> (<old>..<new>); file set: <the line above, lane dropped>`.
 #   serialize  --after L<m> (a live lane of the wave): records `scope re-gate: scope_wait L<m> (serialize)` (lane) and
 #              `scope re-gate: <lane> serialize — scope_wait: L<m>` (parent) once, and stays held until L<m> reads
 #              ready_for_release / awaiting_merge / merged — re-run it then. Refused, nothing written, when L<m> already
@@ -119,23 +132,32 @@ lanes_scope_outside() {
 #              checked off `# skipped:` so no later wave re-plans it. Prints `remaining: <n>`; the coordinator then runs
 #              `trail-pr <parent run file> --reason skipped`, as for any skip check-off.
 #   revise     releases with `scope re-gate released (revise) — keep off: <files>`: the driver re-plans (a new Launch
-#              Pad phase whose prompt names those files) and the new save holds again.
+#              Pad phase whose prompt names those files) and the new save holds again. With --gate AUT-DRIFT (or a
+#              `drift` read) the lane's requirement copy is refreshed FIRST — branch mode: `meta-sync pull --branch <Y>
+#              --root <lane>` (lane-create's call); mode off: the primary's file copied in — so the new phase plans from
+#              the current text; a failed refresh releases nothing. That save records the new version.
 # A lane parked `no_pr_stop` (its plan stopped with no PR, no brief saved) takes `defer` and `drop` here too, with no
 # --gate and no scope check, and nothing else: they are the one way such a lane leaves the wave for a later re-plan.
 # A relaunch that is HELD or BLOCKED is printed after the release line; the release stands (`lane-status` reads it).
 # The coordinator's writes into a held lane: its run file (the release / serialize lines), its brief's widening line,
-# serialize's fetch of the other lane's head and its removal (defer).
+# revise's requirement refresh, serialize's fetch of the other lane's head and its removal (defer).
 
-# _lanes_sg_brief <lane_dir> <runfile> — the brief the lane's current pass saved, as an absolute path: the last
-# `launch-pad saved <brief>` line after the last `picked` line (a `scope re-gate released (revise` line starts the
-# plan over — the driver's ns_segment_brief rule); empty when there is none. Supervisor moves a brief out of
-# jobs/pending/ when it starts, so a recorded path that is gone is looked for by name under the other job folders;
-# found nowhere, the recorded path is returned and reads unreadable (fail CLOSED).
+# _lanes_sg_brief <lane_dir> <runfile> [resumed] — the brief the lane's current pass saved, as an absolute path: the
+# last `launch-pad saved <brief>` line after the last `picked` line (a `scope re-gate released (revise` line starts the
+# plan over — the driver's ns_segment_brief rule); empty when there is none. With `resumed`: the brief a checkpoint
+# re-pick resumes — the last save in ANY earlier segment (a revise release still starts over) — printed only when the
+# current segment holds the driver's RUN drift park (a `scope_hold — requirement ` line), the one park a segment with
+# no save of its own reaches. Supervisor moves a brief out of jobs/pending/ when it starts, so a recorded path that is
+# gone is looked for by name under the other job folders; found nowhere, the recorded path is returned and reads
+# unreadable (fail CLOSED).
 _lanes_sg_brief() {
   local b
-  b="$(awk '/^## / { sec = $0; next } sec == "## Progress" && /^- / { x = substr($0, 3); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
-      if (index(x, "picked ") == 1 || index(x, "scope re-gate released (revise") == 1) b = ""
-      else if (index(x, "launch-pad saved ") == 1) b = substr(x, 18) } END { if (b != "") print b }' "$2" 2>/dev/null)"
+  b="$(awk -v r="${3:-}" '/^## / { sec = $0; next } sec == "## Progress" && /^- / { x = substr($0, 3); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
+      if (index(x, "picked ") == 1) { if (r == "") b = ""; h = 0 }
+      else if (index(x, "scope re-gate released (revise") == 1) { b = ""; h = 0 }
+      else if (index(x, "launch-pad saved ") == 1) b = substr(x, 18)
+      else if (index(x, "scope_hold — requirement ") == 1) h = 1 }
+    END { if (b != "" && (r == "" || h)) print b }' "$2" 2>/dev/null)"
   [ -n "$b" ] || return 0
   case "$b" in /*) ;; *) b="$1/${b#./}" ;; esac
   if [ ! -f "$b" ]; then
@@ -175,15 +197,27 @@ _lanes_sg_wave_rows() {
     END { for (i = 1; i <= k; i++) { split(R[O[i]], c, "\t")
             if (c[8] != "removed" && c[8] != "abandoned" && (n == 0 || (c[3] in W))) print c[1] "\t" c[2] "\t" c[3] "\t" c[4] } }' "$LN_TABLE" 2>/dev/null
 }
+# _lanes_sg_req_held <runfile> — 0 when the current segment (after the last `picked` / revise release) holds the
+# driver's RUN drift park line, `scope_hold — requirement drift …` or `… unreadable …`
+_lanes_sg_req_held() {
+  awk '/^## / { sec = $0; next } sec == "## Progress" && /^- / { x = substr($0, 3); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
+      if (index(x, "picked ") == 1 || index(x, "scope re-gate released (revise") == 1) h = 0
+      else if (index(x, "scope_hold — requirement ") == 1) h = 1 } END { exit !h }' "$1" 2>/dev/null
+}
 # _lanes_sg_check — after _lane_ctx: the comparison lane-scope-check prints. Sets SG_KIND (clear | overlap |
 # unreadable), SG_OUT (the printed lines), SG_FILES / SG_LANES (the shared files / the other lanes, comma-joined),
-# SG_UNREAD (the unreadable parts, `; `-joined), SG_WIDEN (the pending widening, comma-joined), SG_BRIEF.
+# SG_UNREAD (the unreadable parts, `; `-joined), SG_WIDEN (the pending widening, comma-joined), SG_BRIEF (this pass's
+# save, else — on a checkpoint re-pick's RUN drift park — the resumed brief), and the requirement read kept apart from
+# the file-set kind: SG_REQ (same | accepted | drift | unreadable, empty with no brief and no RUN drift park, and with
+# `_lanes_sg_check noreq` — the file-set check alone, network-free, for a hold whose kind is read from its text) with its
+# printed SG_REQ_LINE (drift / unreadable only) — drift.sh's RD_* hold the pair and the item.
 _lanes_sg_check() {
-  local tmp tab item sl sp si sr sb src f un="" ov rows
-  tab="$(printf '\t')"; SG_KIND=""; SG_OUT=""; SG_FILES=""; SG_LANES=""; SG_UNREAD=""; SG_WIDEN=""
+  local tmp tab item sl sp si sr sb src f un="" ov rows rf="$LN_DIR/.supervisor/automate/$LN_RUN.md"
+  tab="$(printf '\t')"; SG_KIND=""; SG_OUT=""; SG_FILES=""; SG_LANES=""; SG_UNREAD=""; SG_WIDEN=""; SG_REQ=""; SG_REQ_LINE=""
   tmp="$(mktemp -d 2>/dev/null)" || { SG_KIND=unreadable; SG_UNREAD="no temp dir"; SG_OUT="unreadable — no temp dir"; return 0; }
   item="$(_lt_get "$LN_TABLE" "$LN_LANE" 3 2>/dev/null)"
-  SG_BRIEF="$(_lanes_sg_brief "$LN_DIR" "$LN_DIR/.supervisor/automate/$LN_RUN.md")"
+  SG_BRIEF="$(_lanes_sg_brief "$LN_DIR" "$rf")"
+  [ -n "$SG_BRIEF" ] || SG_BRIEF="$(_lanes_sg_brief "$LN_DIR" "$rf" resumed)"
   if [ -z "$item" ] || [ "$item" = - ]; then un="$LN_LANE has no lane-table row in $LN_PARENT.lanes"
   elif [ -z "$SG_BRIEF" ]; then un="$LN_LANE has no saved brief this pass (no launch-pad saved line in its run file)"
   elif [ ! -f "$SG_BRIEF" ] || [ ! -r "$SG_BRIEF" ]; then un="$LN_LANE brief ${SG_BRIEF#"$LN_DIR"/}"
@@ -217,7 +251,17 @@ _lanes_sg_check() {
   if [ -s "$tmp/un" ]; then SG_KIND=unreadable; SG_UNREAD="$(paste -sd ';' "$tmp/un" | sed 's/;/; /g')"
   elif [ -n "$ov" ]; then SG_KIND=overlap
   else SG_KIND=clear; fi
-  SG_OUT="$(sed 's/^/unreadable — /' "$tmp/un"; [ -z "$ov" ] || printf '%s\n' "$ov"; [ "$SG_KIND" != clear ] || echo clear)"
+  # the requirement read (drift.sh): for a lane building on a brief (this pass's save, or the one a checkpoint re-pick
+  # resumes) and for any lane the driver's RUN check parked on drift — with neither the set reads unreadable
+  if [ "${1:-}" != noreq ] && { [ -n "$SG_BRIEF" ] || _lanes_sg_req_held "$rf"; }; then
+    _lanes_rd_check; SG_REQ="$RD_KIND"
+    case "$RD_KIND" in
+      drift) SG_REQ_LINE="drift — $RD_ITEM changed since the brief was saved ($RD_OLD..$RD_NEW)" ;;
+      unreadable) SG_REQ_LINE="unreadable — $RD_WHY" ;;
+    esac
+  fi
+  SG_OUT="$(sed 's/^/unreadable — /' "$tmp/un"; [ -z "$ov" ] || printf '%s\n' "$ov"; [ -z "$SG_REQ_LINE" ] || printf '%s\n' "$SG_REQ_LINE"
+    [ "$SG_KIND" != clear ] || [ -n "$SG_REQ_LINE" ] || echo clear)"
   if [ -n "$SG_WIDEN" ]; then
     SG_OUT="$(printf '%s\n' "$SG_OUT"; printf '%s\n' "$SG_WIDEN" | tr ',' '\n' | sed 's/^ *//; /^$/d; s/^/widening — /')"
   fi
@@ -264,19 +308,43 @@ _lanes_sg_launch() {
     END { print (o != "" ? o : n) }'
 }
 _lanes_sg_parent() { bash "$HELPERS" progress-append "$LN_PRIMARY/.supervisor/automate/$LN_PARENT.md" "$(now_utc) scope re-gate: $1" >/dev/null 2>&1 </dev/null; }
+# _sg_gate <code> — inside lanes_scope_decide: 0 when the owner's answer named <code> (one of its --gate values)
+_sg_gate() { case " $gates " in *" $1 "*) return 0 ;; esac; return 1; }
+# _lanes_sg_refresh — revise on a requirement drift: the lane's requirement copy refreshed from where drift.sh reads
+# it (branch mode: meta-sync pull of the lane, lane-create's own call, which also moves meta-sync's base for the item;
+# mode off: the primary's file copied in). Sets SG_REFRESHED; 1 with SG_WHY (nothing is released then).
+_lanes_sg_refresh() {
+  local mb out
+  SG_REFRESHED=""
+  _lanes_rd_item || { SG_WHY="the requirement refresh failed: $RD_WHY"; return 1; }
+  mb="$(_lanes_meta_branch "$LN_DIR")" || { SG_WHY="the requirement refresh failed: the metadata mode is unknown"; return 1; }
+  if [ -n "$mb" ]; then
+    out="$(bash "$META_SYNC" pull --branch "$mb" --root "$LN_DIR" 2>&1 </dev/null)" \
+      || { SG_WHY="the requirement refresh failed: meta-sync pull --branch $mb: $(printf '%s\n' "$out" | sed '/^$/d' | head -1)"; return 1; }
+    SG_REFRESHED="$RD_ITEM from origin/$mb"
+  else
+    { mkdir -p "$(dirname "$LN_DIR/$RD_ITEM")" && cp "$LN_PRIMARY/$RD_ITEM" "$LN_DIR/$RD_ITEM"; } 2>/dev/null \
+      || { SG_WHY="the requirement refresh failed: $RD_ITEM could not be copied from the primary checkout"; return 1; }
+    SG_REFRESHED="$RD_ITEM from the primary checkout"
+  fi
+}
 
 lanes_scope_decide() {
-  local target="" dec="" after="" gate="" own="" dir rf pause pid st line="" tail="" keep tab r ap ai ar ast pr num j sha hr fh br m
+  local target="" dec="" after="" gate="" gates="" own="" dir rf pause pid st line="" tail="" keep tab r ap ai ar ast pr num j sha hr fh br m g wg
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --after|--gate|--owner-command) [ "$#" -ge 2 ] || die "lane-scope-decide: $1 needs a value"
-        case "$1" in --after) after="$2" ;; --gate) gate="$2" ;; *) own="$2" ;; esac; shift 2 ;;
+        case "$1" in --after) after="$2" ;; --owner-command) own="$2" ;;
+          *) case "$2" in ''|AUT-OVERLAP|LP-SCOPE|AUT-DRIFT) gates="$gates $2" ;;   # --gate: one catalog code each (no glob)
+               *) die "lane-scope-decide: --gate must be AUT-OVERLAP, LP-SCOPE or AUT-DRIFT" ;; esac ;;
+        esac; shift 2 ;;
       -*) die "lane-scope-decide: unknown option $1" ;;
       *) if [ -z "$target" ]; then target="$1"; elif [ -z "$dec" ]; then dec="$1"; else die "lane-scope-decide: unexpected argument $1"; fi; shift ;;
     esac
   done
-  case "$dec" in continue|serialize|defer|drop|revise) ;; *) die "lane-scope-decide: usage: lane-scope-decide <lane_dir|L<n>> <continue|serialize|defer|drop|revise> [--after L<m>] [--gate AUT-OVERLAP|LP-SCOPE] [--owner-command '<cmd>']" ;; esac
-  case "$gate" in ''|AUT-OVERLAP|LP-SCOPE) ;; *) die "lane-scope-decide: --gate must be AUT-OVERLAP or LP-SCOPE" ;; esac
+  case "$dec" in continue|serialize|defer|drop|revise) ;; *) die "lane-scope-decide: usage: lane-scope-decide <lane_dir|L<n>> <continue|serialize|defer|drop|revise> [--after L<m>] [--gate AUT-OVERLAP|LP-SCOPE|AUT-DRIFT]… [--owner-command '<cmd>']" ;; esac
+  # --gate is repeatable; `gate` is the answered codes' display form, deduplicated (one code reads as before)
+  for g in $gates; do case ", $gate, " in *", $g, "*) ;; *) gate="${gate:+$gate, }$g" ;; esac; done
   dir="$(_lanes_resolve "$target")"
   _lane_ctx "$dir" || die "lane-scope-decide: not a lane: $target"
   _sgr() { echo "lane-scope-decide: refused — $LN_LANE — $1"; return 1; }
@@ -289,18 +357,26 @@ lanes_scope_decide() {
   esac
   pid="$(_lt_get "$LN_TABLE" "$LN_LANE" 5)"; st="$(_lt_get "$LN_TABLE" "$LN_LANE" 6)"
   if lanes_proc_alive "$pid" "$st" "$LN_DIR"; then _sgr "a lane process runs (pid $pid) — nothing written"; return 1; fi
-  [ "$dec" != drop ] || [ "$gate" = LP-SCOPE ] || [ "$gate" = no_pr_stop ] || { _sgr "drop answers only LP-SCOPE — pass --gate LP-SCOPE; nothing written"; return 1; }
+  [ "$dec" != drop ] || _sg_gate LP-SCOPE || [ "$gate" = no_pr_stop ] || { _sgr "drop answers only LP-SCOPE — pass --gate LP-SCOPE; nothing written"; return 1; }
   case "$dec" in serialize|defer|drop|revise)
-    [ -n "$gate" ] || { _sgr "$dec is the owner's answer — name the question with --gate AUT-OVERLAP|LP-SCOPE; nothing written"; return 1; } ;; esac
+    [ -n "$gate" ] || { _sgr "$dec is the owner's answer — name the question with --gate AUT-OVERLAP|LP-SCOPE|AUT-DRIFT; nothing written"; return 1; } ;; esac
   case "$dec" in continue|serialize|revise)
     [ -n "$own" ] || { echo "lane-scope-decide: BLOCKED — $LN_LANE — no owner-invoked command — need the owner"; return 3; } ;; esac
+  SG_REQ=""; SG_REQ_LINE=""; SG_REFRESHED=""
   [ "$pause" = no_pr_stop ] || _lanes_sg_check
   case "$dec" in
     continue)
-      if [ "$SG_KIND" != clear ] && [ "$gate" != AUT-OVERLAP ]; then
+      # an unreadable requirement is never continued past, whatever the gates (fail CLOSED): re-check, or Defer
+      if [ "$SG_REQ" = unreadable ]; then
+        _sgr "the requirement re-check reads $SG_REQ_LINE — continue is refused on an unreadable requirement, whatever the gate: re-run lane-scope-check once it reads, or Defer; nothing written"; return 1
+      fi
+      if [ "$SG_REQ" = drift ] && ! _sg_gate AUT-DRIFT; then
+        _sgr "the requirement re-check reads $SG_REQ_LINE — continue needs the owner's AUT-DRIFT answer (--gate AUT-DRIFT); nothing written"; return 1
+      fi
+      if [ "$SG_KIND" != clear ] && ! _sg_gate AUT-OVERLAP; then
         _sgr "the re-check reads $SG_KIND ($(printf '%s\n' "$SG_OUT" | head -1)) — continue needs the owner's AUT-OVERLAP answer (--gate AUT-OVERLAP); nothing written"; return 1
       fi
-      if [ -n "$SG_WIDEN" ] && [ -z "$gate" ]; then
+      if [ -n "$SG_WIDEN" ] && ! _sg_gate AUT-OVERLAP && ! _sg_gate LP-SCOPE; then
         _sgr "the brief's widening is pending ($SG_WIDEN) — continue needs the owner's LP-SCOPE answer (--gate LP-SCOPE); nothing written"; return 1
       fi
       case "$SG_KIND" in
@@ -308,10 +384,18 @@ lanes_scope_decide() {
         overlap) line="$LN_LANE continue in parallel — shares $SG_FILES with $SG_LANES" ;;
         *) line="$LN_LANE continue in parallel — unreadable: $SG_UNREAD${SG_FILES:+; shares $SG_FILES with $SG_LANES}" ;;
       esac
-      tail="(continue)" ;;
+      tail="(continue)"
+      if [ "$SG_REQ" = drift ]; then   # the owner's Continue anyway: the exact pair drift.sh reads back as `accepted`
+        tail="(continue — superseded requirement $RD_OLD..$RD_NEW)"
+        line="$LN_LANE continue on a superseded requirement $RD_ITEM ($RD_OLD..$RD_NEW); file set: ${line#"$LN_LANE "}"
+      fi ;;
     revise)
       keep="$SG_FILES"; [ -n "$keep" ] || keep="$SG_WIDEN"
-      tail="(revise)${keep:+ — keep off: $keep}"; line="$LN_LANE revise — re-runs its Launch Pad phase ($gate)" ;;
+      if _sg_gate AUT-DRIFT || [ "$SG_REQ" = drift ]; then   # the new Launch Pad phase reads the current requirement
+        _lanes_sg_refresh || { _sgr "$SG_WHY — nothing released"; return 1; }
+      fi
+      tail="(revise)${keep:+ — keep off: $keep}"
+      line="$LN_LANE revise — re-runs its Launch Pad phase ($gate)${SG_REFRESHED:+ on the current requirement, $SG_REFRESHED}" ;;
     serialize)
       case "$after" in L[0-9]|L[0-9][0-9]) ;; *) _sgr "serialize needs --after L<m> (the lane it waits for); nothing written"; return 1 ;; esac
       r="$(_lanes_sg_wave_rows "$LN_LANE" | awk -F'\t' -v a="$after" '$1 == a')"
@@ -367,10 +451,12 @@ lanes_scope_decide() {
       done
       _lanes_sg_defer "$dec"; return $? ;;
   esac
-  if [ -n "$SG_WIDEN" ] && [ -n "$gate" ] && [ "$dec" != revise ] && [ -n "$SG_BRIEF" ]; then
-    if awk -v g="$gate" -v d="$(date -u +%Y-%m-%d)" '/^## / { s = ($0 == "## Scope widening") }
+  # a widening is accepted only by an answer that listed it: LP-SCOPE or AUT-OVERLAP (never AUT-DRIFT alone)
+  wg=""; if _sg_gate LP-SCOPE; then wg=LP-SCOPE; elif _sg_gate AUT-OVERLAP; then wg=AUT-OVERLAP; fi
+  if [ -n "$SG_WIDEN" ] && [ -n "$wg" ] && [ "$dec" != revise ] && [ -n "$SG_BRIEF" ]; then
+    if awk -v g="$wg" -v d="$(date -u +%Y-%m-%d)" '/^## / { s = ($0 == "## Scope widening") }
         s && /^- decision: pending-coordinator[[:space:]]*$/ { print "- accepted: " g " " d; next } { print }' "$SG_BRIEF" > "$SG_BRIEF.tmp.$$" 2>/dev/null; then
-      mv "$SG_BRIEF.tmp.$$" "$SG_BRIEF"; line="$line; widening accepted ($gate): $SG_WIDEN"
+      mv "$SG_BRIEF.tmp.$$" "$SG_BRIEF"; line="$line; widening accepted ($wg): $SG_WIDEN"
     else rm -f "$SG_BRIEF.tmp.$$"; _sgr "the brief's widening line could not be rewritten — nothing released"; return 1; fi
   fi
   _lanes_sg_release "$rf" "$tail" || { _sgr "$SG_WHY"; return 1; }
@@ -440,13 +526,15 @@ _lanes_sg_wait_broken() {
   [ -f "$f" ] || return 1
   grep -qE '^- pause_reason: *(escalated|failed|drain_died|gone|no_pr_stop)[[:space:]]*$' "$f"
 }
-# _lanes_scope_held <table> — READ-ONLY, fail SAFE: one `lane<TAB>path<TAB>held_at<TAB>decided (0|1)<TAB>scope_wait lane|-`
-# row per lane-table lane whose run file parks `pause_reason: scope_hold`. `decided` = a `scope re-gate` line follows
-# the lane's last `scope_hold —` line, except a serialize whose awaited lane has ended, which reads undecided again
-# (nothing would ever release it). Read by `lane-status --inbox` (_lanes_scope_inbox_rows) and the coordinator's
-# Stop hook guard-lane-wait-armed.sh (an undecided hold blocks the turn end).
+# _lanes_scope_held <table> — READ-ONLY, fail SAFE, network-free: one `lane<TAB>path<TAB>held_at<TAB>decided (0|1)<TAB>
+# scope_wait lane|-<TAB>kind` row per lane-table lane whose run file parks `pause_reason: scope_hold`. `decided` = a
+# `scope re-gate` line follows the lane's last `scope_hold —` line, except a serialize whose awaited lane has ended, which
+# reads undecided again (nothing would ever release it). `kind` is read from that last `scope_hold —` line's TEXT, never
+# from a fetch: `drift` (`scope_hold — requirement drift …`, the driver's RUN park), `unreadable` (`scope_hold —
+# requirement unreadable …`), else `plain` (the save-time hold). Read by `lane-status --inbox` (_lanes_scope_inbox_rows)
+# and the coordinator's Stop hook guard-lane-wait-armed.sh (an undecided hold blocks the turn end).
 _lanes_scope_held() {
-  local tab lane path item run row rl ra rd rw table="$1"
+  local tab lane path item run row rl ra rd rw rk table="$1"
   tab="$(printf '\t')"
   awk -F'\t' '$1 ~ /^L[0-9][0-9]?$/ { if (!($1 in R)) O[++n] = $1; R[$1] = $0 } END { for (i = 1; i <= n; i++) print R[O[i]] }' "$1" 2>/dev/null \
     | while IFS="$tab" read -r lane path item run _; do
@@ -455,35 +543,64 @@ _lanes_scope_held() {
           sec == "## Current" && /^- pause_reason: *scope_hold[[:space:]]*$/ { h = 1 }
           sec == "## Progress" && /^- / { x = substr($0, 3); t = ""
             if (x ~ /^[0-9][0-9][0-9][0-9]-/) { t = x; sub(/ .*/, "", t); sub(/^[^ ]+ /, "", x) }
-            if (index(x, "scope_hold — ") == 1) { at = t; d = 0; w = "-" }
+            if (index(x, "scope_hold — ") == 1) { at = t; d = 0; w = "-"
+              k = (index(x, "scope_hold — requirement drift ") == 1 ? "drift" : (index(x, "scope_hold — requirement unreadable") == 1 ? "unreadable" : "plain")) }
             else if (index(x, "scope re-gate") == 1) { d = 1; if (index(x, "scope re-gate: scope_wait ") == 1) { w = substr(x, 27); sub(/ .*/, "", w) } } }
-          END { if (h) printf "%s\t%s\t%s\t%d\t%s\n", l, p, (at == "" ? "unknown" : at), d, (w == "" ? "-" : w) }' "$path/.supervisor/automate/$run.md" 2>/dev/null)"
+          END { if (h) printf "%s\t%s\t%s\t%d\t%s\t%s\n", l, p, (at == "" ? "unknown" : at), d, (w == "" ? "-" : w), (k == "" ? "plain" : k) }' "$path/.supervisor/automate/$run.md" 2>/dev/null)"
         [ -n "$row" ] || continue
-        IFS="$tab" read -r rl _ ra rd rw <<<"$row"
-        if [ "$rd" = 1 ] && [ "$rw" != - ] && _lanes_sg_wait_broken "$table" "$rw"; then row="$rl$tab$path$tab$ra${tab}0$tab-"; fi
+        IFS="$tab" read -r rl _ ra rd rw rk <<<"$row"
+        if [ "$rd" = 1 ] && [ "$rw" != - ] && _lanes_sg_wait_broken "$table" "$rw"; then row="$rl$tab$path$tab$ra${tab}0$tab-$tab$rk"; fi
         printf '%s\n' "$row"
       done
 }
-# _lanes_sg_question — after _lane_ctx + _lanes_sg_check: the OWNER question the held lane's check calls for, the ONE
-# builder of both its `lane-status --inbox` row and `lane-answer <lane> scope_hold`'s validation (so a host shows and
-# answers exactly one question). Sets SQ_Q (a question object in the inbox question shape: header, question, options [{label}]) and
-# SQ_MAP (`<label><TAB><decision><TAB><after|-><TAB><gate>` per option, the lane-scope-decide call that label means).
+# _lanes_sg_question [<hold kind>] — after _lane_ctx + _lanes_sg_check: the OWNER question the held lane's check calls
+# for, the ONE builder of both its `lane-status --inbox` row and `lane-answer <lane> scope_hold`'s validation (so a host
+# shows and answers exactly one question). <hold kind> is _lanes_scope_held's column 6 (plain | drift | unreadable, read
+# from the hold line's TEXT); the requirement read is SG_REQ when the check made it, else that kind. Sets SQ_Q (a
+# question object in the inbox question shape: header, question, options [{label}]) and SQ_MAP (`<label><TAB><decision>
+# <TAB><after|-><TAB><gate>[ <gate>…]` per option, the lane-scope-decide call that label means; its first gate is the
+# question's header).
+#   requirement drift | unreadable   header AUT-DRIFT: Revise ⇒ revise · Continue anyway ⇒ continue · Defer ⇒ defer
+#                        (--gate AUT-DRIFT); an overlap / unreadable set or a pending widening shown beside it is named,
+#                        and Continue anyway carries its gate too (AUT-OVERLAP, or LP-SCOPE for a widening alone) — ONE
+#                        question; an unreadable requirement says lane-scope-decide refuses continue until it reads
 #   clear, no widening   header scope_clear, no options, SQ_MAP empty — no owner decision (the coordinator continues it)
 #   clear + widening     header LP-SCOPE: Extend Touches ⇒ continue · Revise plan ⇒ revise · Stop ⇒ drop (--gate LP-SCOPE)
 #   overlap | unreadable header AUT-OVERLAP: Serialize ⇒ serialize --after <the one other lane> (offered only when exactly
 #                        one other lane shares files) · Continue in parallel ⇒ continue · Defer to next wave ⇒ defer ·
 #                        Revise ⇒ revise (--gate AUT-OVERLAP); a pending widening is named, and accepted by continue
-# The labels are lane-policy.sh catalog's for those two gates (pinned by the test that reads both).
+# The labels are lane-policy.sh catalog's for those three gates (pinned by the tests that read them).
 _lanes_sg_question() {
-  local item hdr q opts="" tab l
+  local item hdr q opts="" tab l rk="${SG_REQ:-}" cg
   tab="$(printf '\t')"; SQ_MAP=""; SQ_Q=""
+  case "$rk" in drift|unreadable) ;; *) case "${1:-}" in drift|unreadable) rk="$1" ;; esac ;; esac
   item="$(_lt_get "$LN_TABLE" "$LN_LANE" 3 2>/dev/null)"; case "$item" in ''|-) item="no item" ;; esac
-  if [ "$SG_KIND" = clear ] && [ -z "$SG_WIDEN" ]; then
+  if [ "$rk" = drift ] || [ "$rk" = unreadable ]; then
+    hdr=AUT-DRIFT; cg="AUT-DRIFT"
+    if [ "$rk" = drift ]; then
+      q="$LN_LANE is held before its Supervisor phase: its requirement changed since the brief was saved ($item"
+      [ "${SG_REQ:-}" != drift ] || q="$q, $RD_OLD..$RD_NEW"; q="$q)."
+    else
+      q="$LN_LANE is held before its Supervisor phase: its requirement could not be read ($item"
+      [ -z "${SG_REQ_LINE:-}" ] || q="$q — ${SG_REQ_LINE#unreadable — }"; q="$q); continue is refused until it reads."
+    fi
+    case "$SG_KIND" in
+      overlap) q="$q It also shares $SG_FILES with $SG_LANES in this wave (Continue anyway also continues in parallel)."; cg="$cg AUT-OVERLAP" ;;
+      unreadable) q="$q Its file set cannot be compared with the rest of its wave: $SG_UNREAD (Continue anyway also continues in parallel)."; cg="$cg AUT-OVERLAP" ;;
+    esac
+    if [ -n "$SG_WIDEN" ]; then
+      q="$q It also plans files outside its Touches: $SG_WIDEN (Continue anyway accepts them)."
+      case "$cg" in *AUT-OVERLAP*) ;; *) cg="$cg LP-SCOPE" ;; esac
+    fi
+    q="$q Revise the plan on the current requirement, continue anyway, or defer to the next wave?"
+    SQ_MAP="Revise${tab}revise${tab}-${tab}AUT-DRIFT
+Continue anyway${tab}continue${tab}-${tab}$cg
+Defer${tab}defer${tab}-${tab}AUT-DRIFT"
+  elif [ "$SG_KIND" = clear ] && [ -z "$SG_WIDEN" ]; then
     SQ_Q="$(jq -n -c --arg l "$LN_LANE" '{header: "scope_clear", options: [],
       question: ($l + " is held before its Supervisor phase and its scope check is clear: the coordinator continues it (lane-scope-decide " + $l + " continue) — no owner decision")}')"
     return 0
-  fi
-  if [ "$SG_KIND" = clear ]; then
+  elif [ "$SG_KIND" = clear ]; then
     hdr=LP-SCOPE
     q="$LN_LANE ($item) plans files outside its Touches: $SG_WIDEN. Extend its Touches to cover them, revise the plan to stay inside them, or stop this item?"
     SQ_MAP="Extend Touches${tab}continue${tab}-${tab}$hdr
@@ -508,21 +625,26 @@ Revise${tab}revise${tab}-${tab}$hdr"
   while IFS="$tab" read -r l _; do opts="$opts${opts:+|}$l"; done <<<"$SQ_MAP"
   SQ_Q="$(jq -n -c --arg h "$hdr" --arg q "$q" --arg o "$opts" '{header: $h, question: $q, options: ($o | split("|") | map({label: .}))}')"
 }
+# _lanes_sg_held_check <hold kind> — after _lane_ctx: the check _lanes_sg_question builds from. A plain hold makes the
+# full check (its requirement read included, so a drift found at the re-gate is the AUT-DRIFT question); a hold the
+# driver parked on requirement drift (kind drift | unreadable, from its hold line's TEXT) makes the file-set check only:
+# the kind already names the question, and --inbox stays network-free for it. lane-scope-decide re-reads all of it.
+_lanes_sg_held_check() { if [ "${1:-plain}" = plain ]; then _lanes_sg_check; else _lanes_sg_check noreq; fi; }
 
 # _lanes_scope_inbox_rows <table> — the held lanes as `lane-status --inbox` rows (its JSON shape: at, lane, id, qs; id
-# `scope_hold`): an undecided hold is the owner question _lanes_sg_question builds from a fresh lane-scope-check — a
-# question a host shows and answers with `lane-answer <lane_dir> scope_hold` — and a serialized one names its wait
-# (no options: nothing to answer). A lane whose context cannot be read is still listed, with no options (fail CLOSED:
-# never silently dropped, never answerable on a guess).
+# `scope_hold`): an undecided hold is the owner question _lanes_sg_question builds from a fresh check
+# (_lanes_sg_held_check) — a question a host shows and answers with `lane-answer <lane_dir> scope_hold` — and a
+# serialized one names its wait (no options: nothing to answer). A lane whose context cannot be read is still listed,
+# with no options (fail CLOSED: never silently dropped, never answerable on a guess).
 _lanes_scope_inbox_rows() {
-  local tab lane path at d w
+  local tab lane path at d w k
   tab="$(printf '\t')"
-  _lanes_scope_held "$1" | while IFS="$tab" read -r lane path at d w; do
+  _lanes_scope_held "$1" | while IFS="$tab" read -r lane path at d w k; do
     if [ "$d" = 1 ] && [ "$w" != - ]; then
       jq -n -c --arg at "$at" --arg l "$lane" --arg w "$w" '{at: $at, lane: $l, id: "scope_hold", qs: [{header: "scope_wait",
         question: ($l + " waits for " + $w + " (Serialize): re-run lane-scope-decide " + $l + " serialize --after " + $w + " --gate AUT-OVERLAP --owner-command <cmd> once " + $w + " reads ready_for_release"), options: []}]}'
     else
-      ( if _lane_ctx "$path" >/dev/null 2>&1; then _lanes_sg_check; _lanes_sg_question; fi
+      ( if _lane_ctx "$path" >/dev/null 2>&1; then _lanes_sg_held_check "$k"; _lanes_sg_question "$k"; fi
         [ -n "${SQ_Q:-}" ] || SQ_Q="$(jq -n -c --arg l "$lane" '{header: "AUT-OVERLAP", options: [],
           question: ($l + " is held before its Supervisor phase (scope_hold) and its lane context cannot be read: the owner decides with lane-scope-decide")}')"
         jq -n -c --arg at "$at" --arg l "$lane" --argjson q "$SQ_Q" '{at: $at, lane: $l, id: "scope_hold", qs: [$q]}' )
@@ -539,16 +661,17 @@ _lanes_scope_inbox_rows() {
 # hold with no widening (no owner decision), an answer that is not one of the labels. No owner command ⇒ `BLOCKED`,
 # exit 3. A note is not carried: the decision has no lane session to hand it to.
 _lanes_scope_answer() {
-  local owner="$1" via="$2" in row d w qf out lab m dec after gate tab
+  local owner="$1" via="$2" in row d w k qf out lab m dec after gate gates g tab
+  local -a ga=()
   tab="$(printf '\t')"
   case "$via" in ''|*[!A-Za-z0-9_.-]*) via=cli ;; esac
   in="$(cat)"
   jq -e 'type == "object"' >/dev/null 2>&1 <<<"$in" || die "lane-answer: refused — answers are not a JSON object"
   row="$(_lanes_scope_held "$LN_TABLE" | awk -F'\t' -v l="$LN_LANE" '$1 == l')"
   [ -n "$row" ] || die "lane-answer: refused — $LN_LANE is not held at the scope re-gate (no scope_hold question)"
-  IFS="$tab" read -r _ _ _ d w <<<"$row"
+  IFS="$tab" read -r _ _ _ d w k <<<"$row"
   [ "$d" = 1 ] && [ "$w" != - ] && die "lane-answer: refused — $LN_LANE waits for $w (Serialize): nothing to answer; re-run lane-scope-decide $LN_LANE serialize --after $w --gate AUT-OVERLAP once $w reads ready_for_release"
-  _lanes_sg_check; _lanes_sg_question
+  _lanes_sg_held_check "$k"; _lanes_sg_question "$k"
   [ -n "$SQ_MAP" ] || die "lane-answer: refused — $LN_LANE: no owner decision (its scope check is clear with no widening): the coordinator continues it"
   qf="$(mktemp "${TMPDIR:-/tmp}/lane-scope-q.XXXXXX" 2>/dev/null)" || die "lane-answer: refused — no temp file"
   jq -n -c --argjson q "$SQ_Q" '{questions: [$q]}' > "$qf"
@@ -557,12 +680,14 @@ _lanes_scope_answer() {
   lab="$(jq -r 'to_entries[0].value // empty' <<<"$out" 2>/dev/null)"
   m="$(awk -F'\t' -v l="$lab" '$1 == l' <<<"$SQ_MAP")"
   [ -n "$m" ] || die "lane-answer: refused — \"$lab\" maps to no scope decision"
-  IFS="$tab" read -r _ dec after gate <<<"$m"
+  IFS="$tab" read -r _ dec after gates <<<"$m"
+  gate="${gates%% *}"   # the question's header; the rest are the gates its option also answers (AUT-DRIFT's Continue anyway)
+  for g in $gates; do ga+=(--gate "$g"); done
   [ -n "$owner" ] || { echo "lane-answer: BLOCKED — $LN_LANE — no owner-invoked command — need the owner"; return 3; }
   [ -z "$(jq -r '.note // empty' <<<"$in" 2>/dev/null)" ] || echo "lane-answer: note not delivered — a scope decision has no lane session to carry it"
   _lanes_sg_parent "$LN_LANE owner answered $gate: $lab (via $via)" \
     || echo "lane-answer: WARNING — the parent ## Progress line could not be appended" >&2
   echo "lane-answer: $LN_LANE $gate — $lab ⇒ lane-scope-decide $dec${after:+ --after $after}" | sed 's/ --after -$//'
-  if [ "$after" = - ]; then lanes_scope_decide "$LN_DIR" "$dec" --gate "$gate" --owner-command "$owner"
-  else lanes_scope_decide "$LN_DIR" "$dec" --after "$after" --gate "$gate" --owner-command "$owner"; fi
+  if [ "$after" = - ]; then lanes_scope_decide "$LN_DIR" "$dec" "${ga[@]}" --owner-command "$owner"
+  else lanes_scope_decide "$LN_DIR" "$dec" --after "$after" "${ga[@]}" --owner-command "$owner"; fi
 }

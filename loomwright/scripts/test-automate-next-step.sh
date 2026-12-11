@@ -287,8 +287,8 @@ TAB="$(printf '\t')"
 # usage: test-automate-next-step.sh [--group <g> | --all | --part <part>]
 # --part <part> runs ONE part after the shared setup — what a part file run directly does (it re-enters this
 # runner for itself), so `bash test-automate-next-step.d/<part>.sh` (a pin-mutation run) is a real test run.
-TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 05b-fresh-relaunch 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 13b-merge-parked-pins 14-cheap-persist 15-source-requirement 16-pr-claim 17-usage-budget 18-same-session 19-budget-record 20-push-retry 21-load-hold"
-TNS_GROUPS="1=01-golden-idem-gates,06-running-system,07-doc-mirror 2=02-branches 3=03-run-drain 4=04-pick-resume,21-load-hold 5=05-fresh-phases 6=05b-fresh-relaunch 7=08-coordinator-model,10-mutants-pick-fresh 8=09-mutants-tail 9=11-mutants-cm,12-dismissed-batch 10=13-merge-parked,14-cheap-persist 11=13b-merge-parked-pins,15-source-requirement 12=16-pr-claim,17-usage-budget 13=18-same-session,19-budget-record 14=20-push-retry"
+TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 05b-fresh-relaunch 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 13b-merge-parked-pins 14-cheap-persist 15-source-requirement 16-pr-claim 17-usage-budget 18-same-session 19-budget-record 20-push-retry 21-held-lane-requirement-drift 21-load-hold"
+TNS_GROUPS="1=01-golden-idem-gates,06-running-system,07-doc-mirror 2=02-branches 3=03-run-drain 4=04-pick-resume,21-load-hold 5=05-fresh-phases 6=05b-fresh-relaunch 7=08-coordinator-model,10-mutants-pick-fresh 8=09-mutants-tail 9=11-mutants-cm,12-dismissed-batch 10=13-merge-parked,14-cheap-persist,21-held-lane-requirement-drift 11=13b-merge-parked-pins,15-source-requirement 12=16-pr-claim,17-usage-budget 13=18-same-session,19-budget-record 14=20-push-retry"
 . "$HERE/part-groups-lib.sh"
 if [ "${1:-}" = --part ]; then
   case " $TNS_PARTS " in *" ${2:-} "*) ;; *) echo "  FAIL: --part names no part of TNS_PARTS: '${2:-}'"; exit 1 ;; esac
@@ -358,6 +358,12 @@ REC_BODY='#!/usr/bin/env bash
 printf "%s\n" "$*" >> "$NS_REC_LOG"
 exit 0
 '
+# the requirement-drift reader every leg's driver gets (NEXT_STEP_LANES_CMD): an unchanged requirement, so a lane
+# leg not about drift (a lane.json with no lane table, primary or metadata branch) builds as before. Part
+# 21-held-lane-requirement-drift unsets the seam and runs the real automate-lanes.sh reader
+REQ_SAME_BODY='#!/usr/bin/env bash
+case "$1" in lane-req-version) echo 0123456789ab ;; lane-req-drift) echo "same 0123456789ab" ;; lane-req-carry) ;; *) exit 1 ;; esac
+'
 stage_tree() { # <tree dir> <stage dir>
   local p b t
   cp -R "$1/." "$2/" || return 1
@@ -389,6 +395,7 @@ new_scratch() {
   CASE_ROOT_P="$(cd "$CASE_ROOT" && pwd -P)"; CASE_DIR_P="$(cd "$cw" && pwd -P)"
   printf '%s' "$GH_STUB_BODY" > "$CASE_BIN/gh"; chmod +x "$CASE_BIN/gh"
   printf '%s' "$REC_BODY" > "$CASE_BIN/rec"; chmod +x "$CASE_BIN/rec"
+  printf '%s' "$REQ_SAME_BODY" > "$CASE_BIN/req-same"; chmod +x "$CASE_BIN/req-same"
   : > "$cw/rec.log"
   CASE_RF="$CASE_ROOT/.supervisor/automate/$CASE_RUN.md"
   ( cd "$CASE_ROOT" && export HOME="$CASE_HOME" && eval "export $GIT_ENV" && git init -q . && git symbolic-ref HEAD refs/heads/main ) \
@@ -424,7 +431,7 @@ in_case() {
     unset LOOMWRIGHT_GH_BIN LOOMWRIGHT_HOLDER_PID NEXT_STEP_FROM NEXT_STEP_UNTIL NEXT_STEP_CLOSEOUT_OUT LOOMWRIGHT_PHASE_DIR
     export HOME="$CASE_HOME" PATH="$CASE_BIN:$PATH" GOLDEN_GH_TABLE="$CASE_GH" NS_REC_LOG="$CASE_DIR/rec.log"
     eval "export $GIT_ENV"
-    export NEXT_STEP_WATCH_CMD="$CASE_BIN/rec watch" NEXT_STEP_NOTIFY_CMD="$CASE_BIN/rec notify"
+    export NEXT_STEP_WATCH_CMD="$CASE_BIN/rec watch" NEXT_STEP_NOTIFY_CMD="$CASE_BIN/rec notify" NEXT_STEP_LANES_CMD="$CASE_BIN/req-same"
     [ -n "${NS_REAL_LOCK:-}" ] || export NEXT_STEP_LOCK_CMD="$CASE_BIN/rec lock"
     export NEXT_STEP_LOCK_RETRY_SECONDS=0
     export RF="$CASE_RF" ROOT="$CASE_ROOT" AD="$CASE_ROOT/.supervisor/automate" RUN_ID="$CASE_RUN" D="$drv" H="$H"
@@ -3196,6 +3203,7 @@ pg_want 17-usage-budget       && tns_part 17-usage-budget       && . "$TNS_D/17-
 pg_want 18-same-session       && tns_part 18-same-session       && . "$TNS_D/18-same-session.sh"
 pg_want 19-budget-record      && tns_part 19-budget-record      && . "$TNS_D/19-budget-record.sh"
 pg_want 20-push-retry         && tns_part 20-push-retry         && . "$TNS_D/20-push-retry.sh"
+pg_want 21-held-lane-requirement-drift && tns_part 21-held-lane-requirement-drift && . "$TNS_D/21-held-lane-requirement-drift.sh"
 pg_want 21-load-hold          && tns_part 21-load-hold          && . "$TNS_D/21-load-hold.sh"
 pg_tick
 if [ "$TNS_BEFORE_CM" = 1 ] && [ "$TNS_CM_CHECKED" = 0 ]; then TNS_CM_CHECKED=1; ns_cm_all_check; fi
