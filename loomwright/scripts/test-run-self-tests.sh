@@ -39,9 +39,17 @@
 #   (TF) a TERM delivered to a running worker is relayed to its test's process group: the test and its
 #        double-forked child are gone, and the worker still records a verdict (FAIL exit 143);
 #        MUTATION CONTROL: a runner copy without the worker's forwarding traps → the group survives
+#   (TL) the load-adjusted budget (fixture load reader: load per CPU 3.00): a 4 s test under
+#        SELF_TEST_TIMEOUT=2 passes with the default stretch (4 wall s = 1.33 budget s);
+#        MUTATION CONTROL: the same test with SELF_TEST_TIMEOUT_STRETCH=1 times out (exit 124);
+#        a never-exiting test under the same load still times out, no earlier than 2 x 3 wall s and
+#        well before that doubled (the stretch is capped: a hang is never hidden), its report naming
+#        the load-adjusted budget and the peak factor; an unreadable load reading is the strict
+#        side (the 4 s test times out); SELF_TEST_TIMEOUT_STRETCH / SELF_TEST_LOAD_SAMPLE_S not a
+#        positive integer ⇒ exit 1
 #   (TJ) SELF_TEST_TIMEOUT not a positive integer  → exit 1
 #   (W)  wiring: ci.yml's self-test step invokes run-self-tests.sh, and the ci job is capped
-#        with timeout-minutes
+#        with timeout-minutes, and the suite step sets SELF_TEST_TIMEOUT_STRETCH: 1
 #   (AD) machine admission through ci-slot.sh (12 CPUs, 2 slots ⇒ 6 jobs a suite): with two live
 #        6-job holders in two OTHER repos, a bare runner gives up after SELF_TEST_SLOT_WAIT=1
 #        (exit 1, nothing ran); with a longer wait it is queued ("held for load: committed") and
@@ -86,6 +94,10 @@ T="$(mktemp -d "${TMPDIR:-/tmp}/test-run-self-tests.XXXXXX")" || { echo "mktemp 
 trap 'rm -rf "$T"' EXIT
 export XDG_STATE_HOME="$T/state" LOOMWRIGHT_MACHINE_STATE_DIR="$T/machine" LOOMWRIGHT_MACHINE_LOAD_CMD="$T/load.sh"
 export LOOMWRIGHT_CI_SLOT_POLL=0.2 LOOMWRIGHT_MACHINE_LOAD_RECHECK=1
+# The watchdog knobs come from each leg, never from the caller: CI's suite step exports
+# SELF_TEST_TIMEOUT_STRETCH=1, which every nested run here inherited, so the (TL) legs that need the
+# default stretch ran unstretched and failed on CI only.
+unset SELF_TEST_TIMEOUT SELF_TEST_TIMEOUT_STRETCH SELF_TEST_LOAD_SAMPLE_S
 unset LOOMWRIGHT_CI_SLOTS LOOMWRIGHT_CI_CPUS SELF_TEST_SLOT_WAIT
 cat > "$T/load.sh" <<'EOF'
 echo "load1=1.00"; echo "state=$(cat "$(dirname "$0")/load.state" 2>/dev/null || echo ok)"
@@ -382,6 +394,48 @@ if [ -s "$MF/run-self-tests.sh" ] && bash -n "$MF/run-self-tests.sh" && [ "$(dif
   [ -n "$FW_TPID" ] && kill -KILL -- "-$FW_TPID" 2>/dev/null
 else no "(TF) MUTATION CONTROL: mutant not built (empty, invalid, or not exactly the three trap lines removed)"; fi
 
+echo "== (TL) the per-test budget is load-adjusted, and capped: a slow test under load passes, a hang still dies =="
+cat > "$T/loaded.sh" <<'EOF'
+echo "load1=3.00"; echo "cpus=1"; echo "load_per_cpu=3.00"; echo "state=ok"
+EOF
+cat > "$T/noload.sh" <<'EOF'
+echo "load1=unknown"; echo "load_per_cpu=unknown"; echo "state=unknown"
+EOF
+cat > "$T/four.sh" <<'EOF'
+sleep 4; echo four-done
+EOF
+LOOMWRIGHT_MACHINE_LOAD_CMD="$T/loaded.sh" SELF_TEST_TIMEOUT=2 run "$T/tl1.out" "$T/four.sh"; rc=$?
+[ "$rc" -eq 0 ] && ! grep -q TIMEOUT "$T/tl1.out" \
+  && ok "(TL) a 4 s test under a 2 s budget passes at load 3.00 per CPU (4 wall s = 1.33 load-adjusted s)" \
+  || no "(TL) the 4 s test under load rc=$rc: $(cat "$T/tl1.out")"
+LOOMWRIGHT_MACHINE_LOAD_CMD="$T/loaded.sh" SELF_TEST_TIMEOUT=2 SELF_TEST_TIMEOUT_STRETCH=1 run "$T/tl2.out" "$T/four.sh"; rc=$?
+[ "$rc" -eq 1 ] && grep -q "FAIL (exit 124 — TIMEOUT after 2s): $T/four.sh" "$T/tl2.out" \
+  && ok "(TL) MUTATION CONTROL: the same test with SELF_TEST_TIMEOUT_STRETCH=1 times out — the stretch is what passed it" \
+  || no "(TL) MUTATION CONTROL: stretch 1 rc=$rc: $(cat "$T/tl2.out")"
+LOOMWRIGHT_MACHINE_LOAD_CMD="$T/noload.sh" SELF_TEST_TIMEOUT=2 run "$T/tl3.out" "$T/four.sh"; rc=$?
+[ "$rc" -eq 1 ] && grep -q "FAIL (exit 124 — TIMEOUT after 2s): $T/four.sh" "$T/tl3.out" \
+  && ok "(TL) an unreadable load reading is the strict side: the 4 s test times out at 2 s" \
+  || no "(TL) unreadable load rc=$rc: $(cat "$T/tl3.out")"
+rm -f "$T/hang-child.pid"
+t0=$(date +%s)
+LOOMWRIGHT_MACHINE_LOAD_CMD="$T/loaded.sh" SELF_TEST_TIMEOUT=2 run "$T/tl4.out" "$T/hang.sh"; rc=$?
+el=$(( $(date +%s) - t0 ))
+[ "$rc" -eq 1 ] && grep -q "FAIL (exit 124 — TIMEOUT after 2s): $T/hang.sh" "$T/tl4.out" && [ "$el" -ge 6 ] && [ "$el" -lt 30 ] \
+  && ok "(TL) a never-exiting test under the same load still times out (after ${el}s: the 2 s budget stretched at most 3x, never hidden)" \
+  || no "(TL) the hang under load rc=$rc after ${el}s: $(cat "$T/tl4.out")"
+grep -q "budget 2s load-adjusted, peak load factor 3.00x, stretch cap 3x" "$T/tl4.out" \
+  && ok "(TL) the timeout report names the load-adjusted budget, the peak load factor and the cap" \
+  || no "(TL) the timeout report lacks the budget line: $(grep TIMEOUT "$T/tl4.out" | head -2)"
+tl_cpid="$(cat "$T/hang-child.pid" 2>/dev/null || true)"; [ -z "$tl_cpid" ] || kill "$tl_cpid" 2>/dev/null
+for bad in 0 x -1; do
+  SELF_TEST_TIMEOUT_STRETCH="$bad" run "$T/tl5.out" "$T/pass1.sh"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "SELF_TEST_TIMEOUT_STRETCH must be a positive integer" "$T/tl5.out" \
+    && ok "(TL) SELF_TEST_TIMEOUT_STRETCH='$bad' refused (exit 1)" || no "(TL) SELF_TEST_TIMEOUT_STRETCH='$bad' → rc=$rc"
+  SELF_TEST_LOAD_SAMPLE_S="$bad" run "$T/tl6.out" "$T/pass1.sh"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "SELF_TEST_LOAD_SAMPLE_S must be a positive integer" "$T/tl6.out" \
+    && ok "(TL) SELF_TEST_LOAD_SAMPLE_S='$bad' refused (exit 1)" || no "(TL) SELF_TEST_LOAD_SAMPLE_S='$bad' → rc=$rc"
+done
+
 echo "== (TJ) SELF_TEST_TIMEOUT validation =="
 for bad in abc 0 -5; do
   SELF_TEST_TIMEOUT="$bad" run "$T/tj.out" "$T/pass1.sh"; rc=$?
@@ -397,6 +451,9 @@ if [ -f "$CI_YML" ]; then
   grep -qE '^    timeout-minutes: [0-9]+' "$CI_YML" \
     && ok "(W) the ci job carries a timeout-minutes cap (backstop for the per-test watchdog)" \
     || no "(W) ci.yml's ci job has no timeout-minutes — a hung step would run to GitHub's 6-hour default"
+  grep -qE '^          SELF_TEST_TIMEOUT_STRETCH: 1$' "$CI_YML" \
+    && ok "(W) the suite step runs the watchdog unstretched (SELF_TEST_TIMEOUT_STRETCH: 1) — inside its job cap" \
+    || no "(W) ci.yml's suite step does not set SELF_TEST_TIMEOUT_STRETCH: 1 — a load-stretched hang could outlast the job cap unnamed"
 else
   no "(W) ci.yml not found at $CI_YML"
 fi

@@ -1257,8 +1257,15 @@ mkdir -p "$CONC_DIR"
 # delimiter makes that a syntax error the surrounding `2>/dev/null` would hide.
 sed 's#^  _last_line="$(tail -1 "$LOG_FILE" 2>/dev/null || true)"#&; sleep 0.3#' \
   "$SUT" > "$CONC_DIR/widened-locked.sh" 2>/dev/null
-sed 's#^  if ( set -C; : > "$_lock" ) 2>/dev/null; then#  if false; then#' \
+# The control's window is a BARRIER, not the 0.3 s sleep: after its tail read each firing counts itself into
+# "$_lock.readers" and waits (bounded, 30 s) until both have, so both read the seed and both append however late
+# the second one starts. With the sleep, a second firing that started more than 0.3 s after the first (a loaded
+# machine) read the first's line, deduplicated, and the control saw 2. The locked case keeps the sleep: a
+# working lock serialises the pair whatever the timing, and a barrier there would only wait out its bound.
+sed -e 's#^  if ( set -C; : > "$_lock" ) 2>/dev/null; then#  if false; then#' \
+  -e 's#^  _last_line="$(tail -1 "$LOG_FILE" 2>/dev/null || true)"; sleep 0.3$#  _last_line="$(tail -1 "$LOG_FILE" 2>/dev/null || true)"; printf . >> "$_lock.readers"; _b=0; while [ "$(cat "$_lock.readers" 2>/dev/null | wc -c | tr -d " ")" -lt 2 ] \&\& [ "$_b" -lt 600 ]; do sleep 0.05; _b=$((_b + 1)); done#' \
   "$CONC_DIR/widened-locked.sh" > "$CONC_DIR/widened-unlocked.sh" 2>/dev/null
+grep -qF -- '_lock.readers' "$CONC_DIR/widened-unlocked.sh" 2>/dev/null || : > "$CONC_DIR/widened-unlocked.sh"
 
 # ANTI-VACUITY, and each variant is compared against ITS OWN INPUT rather than
 # against $SUT: widened-unlocked differs from $SUT by the splice alone, so a
@@ -1289,7 +1296,7 @@ else
   CONC_A="$(conc_run "$CONC_DIR/widened-locked.sh" "fixture-conc-locked-001")"
   CONC_B="$(conc_run "$CONC_DIR/widened-unlocked.sh" "fixture-conc-unlocked-001")"
   assert_eq "case21a two CONCURRENT firings of one completion append exactly ONE line (seed + 1 = 2) — the read and the append are one critical section" "2" "$CONC_A"
-  assert_eq "case21b MUTATION CONTROL: with the lock neutered and NOTHING else changed, the same two firings append TWO (seed + 2 = 3) — the check-then-act guard this replaced, failing the way it failed in the field" "3" "$CONC_B"
+  assert_eq "case21b MUTATION CONTROL: with the lock neutered (the window a barrier both firings must reach), the same two firings append TWO (seed + 2 = 3) — the check-then-act guard this replaced, failing the way it failed in the field" "3" "$CONC_B"
 fi
 
 # 21c-21e — THE STRADDLE, which is how case 21a still flaked on loaded CI runners with
@@ -1616,14 +1623,38 @@ echo "== 25x. the lock under the two ways it failed on CI: a false win, and a sl
 FW_BIN="$SANDBOX/false-win-bin"; mkdir -p "$FW_BIN"
 printf '#!/bin/sh\n"%s" "$@" 2>/dev/null && exit 0\nfor a in "$@"; do l="$a"; done\n[ -d "$l" ] && exit 0\nexit 1\n' "$(command -v mkdir)" > "$FW_BIN/mkdir"
 chmod +x "$FW_BIN/mkdir"
-sed 's#^  if ( set -C; : > "$_lock" ) 2>/dev/null; then#  if mkdir "$_lock" 2>/dev/null; then#' \
+# The control is a BARRIER, not a race: each racer, once past the lock and after its tail read, counts
+# itself into "$_lock.readers" and waits (bounded, 30 s) until two have. Two count in only when both
+# are inside the section at once — which a false win allows and a working lock never does — so both
+# read the seed and both append, however late the second one starts on a loaded machine. Before this,
+# a second racer that started after the first had appended read that line, deduplicated, and the
+# control saw 2. Only the control carries the barrier; the guarded case runs the plain section.
+sed -e 's#^  if ( set -C; : > "$_lock" ) 2>/dev/null; then#  if mkdir "$_lock" 2>/dev/null; then#' \
+  -e 's#^  _last_line="$(tail -1 "$LOG_FILE" 2>/dev/null || true)"#&; printf . >> "$_lock.readers"; _b=0; while [ "$(cat "$_lock.readers" 2>/dev/null | wc -c | tr -d " ")" -lt 2 ] \&\& [ "$_b" -lt 600 ]; do sleep 0.05; _b=$((_b + 1)); done#' \
   "$CONC_DIR/widened-locked.sh" > "$CONC_DIR/mkdir-primitive.sh" 2>/dev/null
 # 25e THE SLOW HOLDER. The section is stalled past the wait the emitter used to have (20 x 50ms in the
 # shell, 40 x 50ms in the python step). A waiter that gave up then read the log before the holder had
 # appended, and appended too. Each control restores only the old bound, and the duplicate returns.
-sed 's#^  _last_line="$(tail -1 "$LOG_FILE" 2>/dev/null || true)"#&; sleep 2.6#' "$SUT" > "$CONC_DIR/stalled.sh" 2>/dev/null
+# The stall is counted in the WAITER'S TRIES, not in seconds: every failed try (shell loop or python
+# loop) adds one byte to "$_lock.tries", and the lock holder (only it: a waiter that gave up runs the
+# same line unguarded and must not stall), right after its tail read, waits (bounded,
+# 30 s) until the waiter has made 41 tries — one past the old python bound, so past both old bounds —
+# or until the log holds a second line (a waiter that gave up and appended). A waiter on the new
+# 200-try bound reaches 41 and then gets the lock after the holder: ONE line. A waiter on an old bound
+# stops at 20 or 40, appends unguarded, and the holder appends too: the duplicate. Before this the
+# holder slept 2.6 s against a 2 s wait, and on a loaded machine the waiter's 40 sleeps outlasted the
+# 2.6 s, so the control read 2 instead of 3 (case25f on a wave build, 2026-12-11).
+sed -e 's#^  _last_line="$(tail -1 "$LOG_FILE" 2>/dev/null || true)"#&; _b=0; while [ -n "$_have_lock" ] \&\& [ "$(cat "$_lock.tries" 2>/dev/null | wc -c | tr -d " ")" -lt 41 ] \&\& [ "$(wc -l < "$LOG_FILE" | tr -d " ")" -lt 2 ] \&\& [ "$_b" -lt 600 ]; do sleep 0.05; _b=$((_b + 1)); done#' \
+  -e 's#^  sleep 0.05 2>/dev/null || true$#  printf . >> "$_lock.tries"; &#' \
+  -e 's#^        time.sleep(LOCK_WAIT_S)$#        open(lock_path + ".tries", "a").write("."); time.sleep(LOCK_WAIT_S)#' \
+  "$SUT" > "$CONC_DIR/stalled.sh" 2>/dev/null
 sed 's#^_lock_wait_tries=200 #_lock_wait_tries=20 #' "$CONC_DIR/stalled.sh" > "$CONC_DIR/stalled-old-shell.sh" 2>/dev/null
 sed 's#^LOCK_WAIT_TRIES = 200 #LOCK_WAIT_TRIES = 40 #' "$CONC_DIR/stalled.sh" > "$CONC_DIR/stalled-old-python.sh" 2>/dev/null
+# Every injection must have landed, or the barrier is missing and the cases measure the clock again.
+for _inj in 'cat "$_lock.tries"' 'printf . >> "$_lock.tries"' 'lock_path + ".tries"'; do
+  grep -qF -- "$_inj" "$CONC_DIR/stalled.sh" 2>/dev/null || : > "$CONC_DIR/stalled.sh"
+done
+grep -qF -- '_lock.readers' "$CONC_DIR/mkdir-primitive.sh" 2>/dev/null || : > "$CONC_DIR/mkdir-primitive.sh"
 LK_STAGED=1
 for _pair in "mkdir-primitive widened-locked" "stalled-old-shell stalled" "stalled-old-python stalled"; do
   set -- $_pair

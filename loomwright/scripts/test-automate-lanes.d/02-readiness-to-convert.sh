@@ -283,7 +283,7 @@ for p in $(tal_pgrep "$LR2" "_lane-run "); do kill -TERM "$p" 2>/dev/null; done
 # W1 (D8) the total is ONE read-token-ledger.sh call over every root: a parent that ran no session of its
 # own (its root alone is unreadable) with readable lanes is NOT LEDGER_UNREADABLE. The stub models the
 # real reader: roots add up, LEDGER_UNREADABLE=1 only when no root reads.
-export LEDGER_CALLS="$T/ledger.calls"; : > "$LEDGER_CALLS"
+: > "$LEDGER_CALLS"   # LEDGER_CALLS is exported in 00-shared.sh
 cat > "$T/ledger-arg.sh" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >> "$LEDGER_CALLS"
@@ -435,8 +435,6 @@ out="$(run lane-remove "$L10" --stop)"; check "W7h once clean, the stopped lane 
 # hook resolves the lane through the git common dir, so the question still lands in the LANE's inbox.
 run lane-create "$RF" reqs/a.md 11 --parallel 2 >/dev/null; L1="$LR/L11"
 xhook() { hook_in PreToolUse "$1" "$2" | bash "${3:-$S}" relay-hook; }   # <cwd> <tool_use_id> [<script>]
-hso() { jq -r -c ".hookSpecificOutput$1" <<<"$2" 2>/dev/null; }   # <field path> <hook output> — a field of the hook response
-xdec() { hso .permissionDecision "$1"; }
 WT="$LR/L1-42-slug"
 git -C "$L1" worktree add -q -b feature/42-slug "$WT" 2>/dev/null
 out="$(xhook "$WT" toolu_x1)"
@@ -503,7 +501,6 @@ conv_rf() { # <lane_dir> <status> <pause_reason> — a lane run file parked as g
 }
 conv() { LOOMWRIGHT_LANES_META_SYNC="$T/meta-conv.sh" LOOMWRIGHT_LANES_HELPERS="$HERE/automate-helpers.sh" bash "$S" lane-convert-ready "$@" 2>&1; }
 rmv() { LOOMWRIGHT_LANES_META_SYNC="$T/meta-conv.sh" bash "$S" lane-remove "$@" 2>&1; }
-cur_line() { awk '/^## Current/ { c = 1; next } /^## / { c = 0 } c && /^- (item|pause_reason):/' "$1" | tr '\n' '|'; }
 run lane-create "$RF" reqs/b.md 14 --parallel 2 >/dev/null; L14="$LR/L14"; RF12="$L14/.supervisor/automate/$PARENT-L14.md"
 conv_rf "$L14" escalated escalated; SUM12="$(cksum < "$RF12")"; : > "$META_LOG"
 out="$(conv "$L14")"; rc=$?

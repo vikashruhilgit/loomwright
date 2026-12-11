@@ -83,7 +83,7 @@ check "SC8d _lanes_declared's brief half holds no external_requires entry" \
 # SC1/SC3b pin that none is listed, and SC9d removes the reader's lanes-only rule for those entries.
 # SC9: the brief's Pin mutations for scope-outside — each one-line edit turns its pin red.
 SCB="$T/scmut-base"; mkdir -p "$SCB"
-for e in "$HERE"/*; do case "${e##*/}" in automate-lanes.sh|automate-lanes.d) ;; *) ln -s "$e" "$SCB/${e##*/}" ;; esac; done
+_ln=(); for e in "$HERE"/*; do case "${e##*/}" in automate-lanes.sh|automate-lanes.d) ;; *) _ln+=("$e") ;; esac; done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$SCB/"
 # sc_mut <name> <anchor (fixed string, must occur once in $SB)> <sed program> — the mutant's path, or nothing.
 sc_mut() {
   local d="$T/scmut/$1"; mkdir -p "$d"
@@ -518,7 +518,7 @@ sg_red "SM6 scope_hold dropped from the step-state waiting regex turns SI2 red" 
   "$(sg_mut nowait 'answer_pending|scope_hold|ready_for_release' 'answer_pending|ready_for_release')" sg_fx1 "scope_hold 1" json
 # the guard's mutant: its scope-hold condition disabled ⇒ SGd1 red
 sg_gd="$T/sgmut/guard"; mkdir -p "$sg_gd"
-for e in "$HERE"/*; do [ "${e##*/}" = guard-lane-wait-armed.sh ] || ln -s "$e" "$sg_gd/${e##*/}" 2>/dev/null; done
+_ln=(); for e in "$HERE"/*; do [ "${e##*/}" = guard-lane-wait-armed.sh ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$sg_gd/" 2>/dev/null
 sed 's/^  if \[ -n "\$UNDEC" \]; then$/  if false; then/' "$HERE/guard-lane-wait-armed.sh" > "$sg_gd/guard-lane-wait-armed.sh"
 if ! cmp -s "$HERE/guard-lane-wait-armed.sh" "$sg_gd/guard-lane-wait-armed.sh" && bash -n "$sg_gd/guard-lane-wait-armed.sh"; then
   mkdir -p "$SGP/.supervisor/run.lock"; printf 'pid\t1\nowner\tautomate-lanes:%s\nsession_id\tcoord-s\n' "$SGPAR" > "$SGP/.supervisor/run.lock/meta"

@@ -230,7 +230,8 @@
 # verbatim, in base order, into test-automate-helpers.d/NN-<name>.sh, sourced BY NAME at top level; a
 # missing part aborts (exit 1). Section E's all-pass MERGE leg stays inline here, after 05-gate-eval.
 # `bash test-automate-helpers.sh [<part>...]` (names without .sh) runs only those parts plus their
-# prerequisites (the tah_prereq map in the loader below), in base order.
+# prerequisites (the tah_prereq map in the loader below), in base order. With no argument it runs pool
+# group 1 (TAH_GROUPS); `--group <g>` runs group g, `--all` every part in one process.
 # <<< runner-only
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
@@ -244,9 +245,9 @@ ah_build_bundle() {
   local d e
   d="$(mktemp -d)" || return 1
   eval "$(awk '/^_ah_bundle\(\) \{$/,/^}$/' "$HERE/automate-helpers.sh")"
-  for e in "$HERE"/*; do
-    [ "$e" = "$HERE/automate-helpers.sh" ] || ln -s "$e" "$d/$(basename "$e")" || return 1
-  done
+  local _ln; _ln=(); for e in "$HERE"/*; do
+    [ "$e" = "$HERE/automate-helpers.sh" ] || _ln+=("$e")
+  done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$d/" || return 1
   _ah_bundle "$HERE/automate-helpers.sh" > "$d/automate-helpers.sh" && [ -s "$d/automate-helpers.sh" ] || return 1
   echo "$d/automate-helpers.sh"
 }
@@ -360,8 +361,8 @@ bash "$HERE/fixtures/automate-loop-split/assemble.sh" "$HERE/../docs/result-sche
 # an empty operand on every bash; 20-standalone-guard's SG3 pins it.
 cd() { if [ "$#" -ge 1 ] && [ -z "$1" ]; then echo "cd: empty directory operand (a fixture path is unset)" >&2; return 1; fi; builtin cd "$@"; }
 TAH_D="$HERE/test-automate-helpers.d"
-TAH_PARTS="01-config 02-runfile 03-intake 04-resume 05-gate-eval-harness 05-gate-eval 06-gate-eval-tail 07-rules-gate 08-learning-emit 09-brief-repair 10-reconcile-status 11-ceiling 12-meta 13-plan-waves 14-escalation 15-lane-seams 16-queue-gates 17-right-size 18-backlog 19-followup 20-standalone-guard"
-TAH_PREREQ="05-gate-eval:05-gate-eval-harness 06-gate-eval-tail:05-gate-eval-harness 07-rules-gate:05-gate-eval-harness"
+TAH_PARTS="01-config 02-runfile 03-intake 04-resume 05-gate-eval-harness 05-gate-eval 06-gate-eval-tail 07-rules-gate 08-learning-emit 09-brief-repair 10-reconcile-status 11-ceiling 12-meta 13-plan-waves 14-escalation 15-lane-seams 16-queue-gates 17-right-size 18-backlog-fixture 18-backlog 18b-backlog-stamp 19-followup 20-standalone-guard"
+TAH_PREREQ="05-gate-eval:05-gate-eval-harness 06-gate-eval-tail:05-gate-eval-harness 07-rules-gate:05-gate-eval-harness 18-backlog:18-backlog-fixture 18b-backlog-stamp:18-backlog-fixture"
 tah_prereq() { local e; for e in $TAH_PREREQ; do [ "${e%%:*}" = "$1" ] && echo "${e#*:}"; done; }
 # A part that does not parse would make `.` fail, skip every leg in it and leave the suite green, which
 # the one-file base could not do. So a part must also pass `-n` before anything is sourced, under the
@@ -390,6 +391,21 @@ done
 tah_want="$(for tah_p in $TAH_PARTS; do printf 'tah_run %s && . "%s/%s.sh"\n' "$tah_p" '$TAH_D' "$tah_p"; done)"
 tah_have="$(grep -E '^tah_run |\. "\$TAH_D/' "${BASH_SOURCE[0]}")"
 [ "$tah_have" = "$tah_want" ] || { echo "  FAIL: part-source lines differ from TAH_PARTS: want one 'tah_run <part> && . \"\$TAH_D/<part>.sh\"' per part, same name twice, in TAH_PARTS order"; exit 1; }
+# Pool groups (part-groups-lib.sh): no argument runs group 1, `--group <g>` group g (test-automate-helpers.<g>.sh
+# execs it, so the pool runs the groups at once), `--all` every part; part names select as below. A group's
+# parts become the part list, so its prerequisites still come with it (keep a prerequisite in its parts'
+# group, or it runs twice). The one deliberate exception: 18-backlog-fixture is in group 3 and is pulled into
+# group 4 again as 18b-backlog-stamp's prerequisite, because both groups read the board it builds. It asserts
+# nothing, so the second run adds its setup time to group 4, never a check. The map is checked before any
+# leg: every part in exactly one group, a sibling
+# per group >= 2. One process ran every part in 437 s on a quiet CI runner and timed out at 900 s on a
+# loaded wave build (2026-12-11).
+TAH_GROUPS="1=01-config,02-runfile,03-intake,04-resume,05-gate-eval-harness,05-gate-eval,06-gate-eval-tail,07-rules-gate 2=08-learning-emit,09-brief-repair,10-reconcile-status,11-ceiling,12-meta,13-plan-waves,14-escalation,15-lane-seams,16-queue-gates 3=17-right-size,18-backlog-fixture,18-backlog 4=18b-backlog-stamp,19-followup,20-standalone-guard"
+. "$HERE/part-groups-lib.sh"   # pg_select; pg_tick: each part's wall time in the log
+case "${1:-}" in
+  ''|--group|--all) pg_select "$HERE/test-automate-helpers.sh" "$TAH_PARTS" "$TAH_GROUPS" "$@" || exit 1
+                    echo "-- $PG_LABEL"; set -- $PG_SEL ;;
+esac
 TAH_ONLY=""; TAH_SEL=" $TAH_PARTS "
 if [ "$#" -gt 0 ]; then
   TAH_ONLY=1; TAH_SEL=" "
@@ -408,7 +424,7 @@ tah_sel() {
 # tah_done accumulates what was actually sourced, compared with tah_list (selection, base order) before
 # RESULT: a backstop for a source line that is present but never executed.
 tah_done=""
-tah_run() { tah_sel "$1" || return 1; tah_part "$1"; tah_done="$tah_done $1"; }
+tah_run() { tah_sel "$1" || return 1; tah_part "$1"; tah_done="$tah_done $1"; pg_tick "$1"; }
 tah_list=""; for tah_p in $TAH_PARTS; do tah_sel "$tah_p" && { tah_part "$tah_p"; tah_list="$tah_list $tah_p"; }; done
 if [ -n "$TAH_ONLY" ]; then echo "== test-automate-helpers: parts$tah_list (in this order, prerequisites included) =="; fi
 # <<< runner-only
@@ -449,10 +465,13 @@ tah_run 14-escalation && . "$TAH_D/14-escalation.sh"
 tah_run 15-lane-seams && . "$TAH_D/15-lane-seams.sh"
 tah_run 16-queue-gates && . "$TAH_D/16-queue-gates.sh"
 tah_run 17-right-size && . "$TAH_D/17-right-size.sh"
+tah_run 18-backlog-fixture && . "$TAH_D/18-backlog-fixture.sh"
 tah_run 18-backlog && . "$TAH_D/18-backlog.sh"
+tah_run 18b-backlog-stamp && . "$TAH_D/18b-backlog-stamp.sh"
 tah_run 19-followup && . "$TAH_D/19-followup.sh"
 tah_run 20-standalone-guard && . "$TAH_D/20-standalone-guard.sh"
 # >>> runner-only
+pg_tick
 if [ -n "$TAH_ONLY" ]; then rm -rf "$SPLIT_D"; fi
 [ "$tah_done" = "$tah_list" ] || { echo "  FAIL: parts sourced ($tah_done ) differ from parts selected ($tah_list ): a TAH_PARTS entry has no source line, or source lines are out of TAH_PARTS order"; exit 1; }
 # <<< runner-only

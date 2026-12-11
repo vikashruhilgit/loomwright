@@ -187,7 +187,7 @@ done
 bp_on_origin "$PO" "$RQ/ahead.md" && no "BP1 the unlisted local-ahead file was pushed" || ok "BP1 the unlisted local-ahead file stays unpushed"
 bp_on_origin "$PO" "$RQ/old-d.md" && ok "BP1 the unlisted locally deleted file is still on the branch" || no "BP1 the unlisted locally deleted file was deleted from the branch"
 # Mutation control: a whole-set push (no --paths-from) MUST publish the unlisted paths too.
-BPM="$BM_T/bpm"; mkdir -p "$BPM"; for e in "$(dirname "$H")"/*; do ln -s "$e" "$BPM/$(basename "$e")"; done
+BPM="$BM_T/bpm"; mkdir -p "$BPM"; _ln=(); for e in "$(dirname "$H")"/*; do _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$BPM/"
 rm -f "$BPM/automate-helpers.sh"
 sed 's/push --branch "$branch" --paths-from "$pf" --root "$root"/push --branch "$branch" --root "$root"/' "$H" > "$BPM/automate-helpers.sh"
 if cmp -s "$H" "$BPM/automate-helpers.sh"; then no "BP1 mutation control: the patch changed nothing — inconclusive"

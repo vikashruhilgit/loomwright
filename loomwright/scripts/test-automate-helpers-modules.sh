@@ -50,10 +50,10 @@ mk_copy() {
   local s="$T/$1/lw/scripts" e
   mkdir -p "$s" || return 1
   ln -s "$HERE/../skills" "$T/$1/lw/skills" && ln -s "$HERE/../docs" "$T/$1/lw/docs" || return 1
-  for e in "$HERE"/*; do
-    case "$(basename "$e")" in test-automate-helpers.sh|test-automate-helpers.d) continue ;; esac
-    ln -s "$e" "$s/$(basename "$e")" || return 1
-  done
+  local _ln; _ln=(); for e in "$HERE"/*; do
+    case "${e##*/}" in test-automate-helpers.sh|test-automate-helpers.d) continue ;; esac
+    _ln+=("$e")
+  done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$s/" || return 1
   cp "$RUNNER" "$s/test-automate-helpers.sh" && cp -R "$PARTS_D" "$s/test-automate-helpers.d" || return 1
   printf '%s' "$s"
 }
@@ -96,7 +96,7 @@ fi
 C1="$(mk_copy c1)" || C1=""
 L1_WANT="$MSG_MISSING test-automate-helpers.d/18-backlog.sh"
 if [ -n "$C1" ] && rm "$C1/test-automate-helpers.d/18-backlog.sh" && [ ! -e "$C1/test-automate-helpers.d/18-backlog.sh" ]; then
-  run_copy "$C1"
+  run_copy "$C1" --all
   if loader_rejects "$L1_WANT"; then
     ok "L1 a missing part ⇒ exit $RC with '$L1_WANT'"
   else
@@ -112,7 +112,7 @@ L2_WANT="$MSG_PARSE test-automate-helpers.d/11-ceiling.sh"
 L2_P="${C2:-/nonexistent}/test-automate-helpers.d/11-ceiling.sh"
 if [ -n "$C2" ] && printf '\nif then fi )\n' >> "$L2_P" && [ -s "$L2_P" ] && ! cmp -s "$PARTS_D/11-ceiling.sh" "$L2_P" \
    && ! "${BASH:-bash}" -n "$L2_P" 2>/dev/null; then
-  run_copy "$C2"
+  run_copy "$C2" --all
   if loader_rejects "$L2_WANT"; then
     ok "L2 an unparseable part ⇒ exit $RC with '$L2_WANT'"
   else
@@ -180,8 +180,8 @@ lm() {
     no "LM $label: the mutant run never reached the mutated branch (rc=$RC): $(brief_out)"
   fi
 }
-lm "missing-part" m1 "$MSG_MISSING" 'rm "$S/test-automate-helpers.d/18-backlog.sh"' "$L1_WANT"
-lm "unparseable-part" m2 "$MSG_PARSE" 'printf "\nif then fi )\n" >> "$S/test-automate-helpers.d/11-ceiling.sh"' "$L2_WANT"
+lm "missing-part" m1 "$MSG_MISSING" 'rm "$S/test-automate-helpers.d/18-backlog.sh"' "$L1_WANT" --all
+lm "unparseable-part" m2 "$MSG_PARSE" 'printf "\nif then fi )\n" >> "$S/test-automate-helpers.d/11-ceiling.sh"' "$L2_WANT" --all
 lm "part-source" m3 "$MSG_SOURCE" \
   'grep -v "^tah_run 18-backlog && " "$S/test-automate-helpers.sh" > "$S/r" && ! cmp -s "$S/r" "$S/test-automate-helpers.sh" && mv "$S/r" "$S/test-automate-helpers.sh"' \
   "$L3_WANT"
