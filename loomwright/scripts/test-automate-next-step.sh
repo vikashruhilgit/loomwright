@@ -678,9 +678,9 @@ leg_registry_line() {
   [ "$(grep -c . <<<"$r")" = 1 ] && [ -n "$s" ] && [ "$r" = "$((s - 1))" ] \
     || { LEG_MSG="registry line(s) at '$(tr '\n' ' ' <<<"$r")', sweep line at '$s' (want ONE, directly before)"; return 1; }
   rm -rf "$d"; mkdir -p "$d"
-  for e in "$HERE"/*; do
-    case "${e##*/}" in automate-next-step.sh|proc-registry.sh) ;; *) ln -s "$e" "$d/${e##*/}" ;; esac
-  done
+  _ln=(); for e in "$HERE"/*; do
+    case "${e##*/}" in automate-next-step.sh|proc-registry.sh) ;; *) _ln+=("$e") ;; esac
+  done; ln -s "${_ln[@]}" "$d/"
   cp "$drv" "$d/automate-next-step.sh"; printf '#!/usr/bin/env bash\nexit 0\n' > "$d/proc-registry.sh"
   golden_case termination-queue-resolved "$d/automate-next-step.sh"   # differs from expected.md by design
   [ -z "$DRIVE_ERR" ] || { LEG_MSG="silent summary: $DRIVE_ERR"; return 1; }
@@ -698,9 +698,9 @@ leg_registry_line() {
 leg_settle_line() {
   local drv="$1" d="$WORK/settle-spy" e k last
   rm -rf "$d"; mkdir -p "$d"
-  for e in "$HERE"/*; do
-    case "${e##*/}" in automate-next-step.sh|automate-helpers.sh) ;; *) ln -s "$e" "$d/${e##*/}" ;; esac
-  done
+  _ln=(); for e in "$HERE"/*; do
+    case "${e##*/}" in automate-next-step.sh|automate-helpers.sh) ;; *) _ln+=("$e") ;; esac
+  done; ln -s "${_ln[@]}" "$d/"
   cp "$drv" "$d/automate-next-step.sh"
   cat > "$d/automate-helpers.sh" <<SPY
 #!/usr/bin/env bash
@@ -1860,7 +1860,7 @@ leg_watch_registry() {
 mw_mutant() {
   local d="$WORK/mut-mw-$1" e c
   rm -rf "$d"; mkdir -p "$d"
-  for e in "$HERE"/*; do [ "$(basename "$e")" = automate-merge-watch.sh ] || ln -s "$e" "$d/$(basename "$e")"; done
+  _ln=(); for e in "$HERE"/*; do [ "${e##*/}" = automate-merge-watch.sh ] || _ln+=("$e"); done; ln -s "${_ln[@]}" "$d/"
   c="$(grep -c 'proc-registry.sh" register --pid' "$HERE/automate-merge-watch.sh")"
   [ "$c" = 1 ] || { echo "registration line occurs $c time(s)" >&2; return 1; }
   grep -v 'proc-registry.sh" register --pid' "$HERE/automate-merge-watch.sh" > "$d/automate-merge-watch.sh"
@@ -3082,7 +3082,7 @@ build_mutant() {
   # a fresh dir every time: re-linking into a reused one makes `ln -s` follow the old directory
   # symlinks and write self-links into the real scripts/ tree (two mutants sharing a name did)
   d="$WORK/mut-$name"; rm -rf "$d"; mkdir -p "$d"
-  for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || ln -s "$e" "$d/$(basename "$e")"; done
+  _ln=(); for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || _ln+=("$e"); done; ln -s "${_ln[@]}" "$d/"
   case "$repl" in
     -append:*) cp "$DRIVER" "$d/automate-next-step.sh"; printf '%s\n' "${repl#-append:}" >> "$d/automate-next-step.sh" ;;
     *)
@@ -3120,8 +3120,8 @@ build_rf_mutant() {
   local d="$WORK/mut-$1" e l="$2" f="$HERE/automate-helpers.d/runfile.sh" c
   # a fresh dir every time (build_mutant's rule): never re-link into a reused one
   rm -rf "$d"; mkdir -p "$d/automate-helpers.d"
-  for e in "$HERE"/*; do [ "${e##*/}" = automate-helpers.d ] || ln -s "$e" "$d/${e##*/}"; done
-  for e in "$HERE/automate-helpers.d"/*; do [ "${e##*/}" = runfile.sh ] || ln -s "$e" "$d/automate-helpers.d/${e##*/}"; done
+  _ln=(); for e in "$HERE"/*; do [ "${e##*/}" = automate-helpers.d ] || _ln+=("$e"); done; ln -s "${_ln[@]}" "$d/"
+  _ln=(); for e in "$HERE/automate-helpers.d"/*; do [ "${e##*/}" = runfile.sh ] || _ln+=("$e"); done; ln -s "${_ln[@]}" "$d/automate-helpers.d/"
   c="$(grep -cxF -- "$l" "$f")"
   [ "$c" = 1 ] || { echo "drop line occurs $c time(s)" >&2; return 1; }
   grep -vxF -- "$l" "$f" > "$d/automate-helpers.d/runfile.sh"
@@ -3160,7 +3160,7 @@ TNS_D="$HERE/test-automate-next-step.d"
 TNS_DONE=" "; TNS_CM_CHECKED=0; TNS_BEFORE_CM=0
 tns_part() {
   [ -f "$TNS_D/$1.sh" ] && [ -r "$TNS_D/$1.sh" ] || { echo "FAIL: missing test part: test-automate-next-step.d/$1.sh"; exit 1; }
-  TNS_DONE="$TNS_DONE$1 "
+  TNS_DONE="$TNS_DONE$1 "; pg_tick "$1"
   case "$1" in
     0[1-7]-*) TNS_BEFORE_CM=1 ;;
     *) if [ "$TNS_BEFORE_CM" = 1 ] && [ "$TNS_CM_CHECKED" = 0 ]; then TNS_CM_CHECKED=1; ns_cm_all_check; fi ;;
@@ -3187,6 +3187,7 @@ pg_want 18-same-session       && tns_part 18-same-session       && . "$TNS_D/18-
 pg_want 19-budget-record      && tns_part 19-budget-record      && . "$TNS_D/19-budget-record.sh"
 pg_want 20-push-retry         && tns_part 20-push-retry         && . "$TNS_D/20-push-retry.sh"
 pg_want 21-load-hold          && tns_part 21-load-hold          && . "$TNS_D/21-load-hold.sh"
+pg_tick
 if [ "$TNS_BEFORE_CM" = 1 ] && [ "$TNS_CM_CHECKED" = 0 ]; then TNS_CM_CHECKED=1; ns_cm_all_check; fi
 [ "$TNS_DONE" = "$PG_SEL" ] || no "parts sourced ($TNS_DONE) differ from the parts selected ($PG_SEL): a TNS_PARTS entry has no source line"
 echo "PASS: $pass FAIL: $fail ($PG_LABEL)"

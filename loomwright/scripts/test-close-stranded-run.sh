@@ -438,7 +438,7 @@ assert_eq "case4h2 non-owner: exit 0 and .supervisor/ byte-unchanged" "0|$BEFORE
 # mutation control: the arm restored to its silent `exit 0` (no re-projection) -> state.md stays running.
 # The mutant runs from a scratch dir of symlinks to every script here, so its helpers resolve.
 M4H2="$(mktemp -d)"; M4H2="$(cd "$M4H2" && pwd -P)"; CLEANUP_DIRS+=("$M4H2")
-for _f in "$SCRIPT_DIR"/*; do ln -s "$_f" "$M4H2/${_f##*/}" 2>/dev/null || true; done
+_ln=(); for _f in "$SCRIPT_DIR"/*; do _ln+=("$_f"); done; ln -s "${_ln[@]}" "$M4H2/" 2>/dev/null || true
 rm -f "$M4H2/close-stranded-run.sh"
 sed 's/^      bash "\$SCRIPT_DIR\/build-state.sh" "\$PLUGIN_SESSION_ID" "\$main_root" || true$/      :/' "$SUT" > "$M4H2/close-stranded-run.sh"
 if cmp -s "$M4H2/close-stranded-run.sh" "$SUT" || ! bash -n "$M4H2/close-stranded-run.sh" 2>/dev/null; then M4H2_OK=0; else M4H2_OK=1; fi

@@ -755,8 +755,8 @@ has "B: outside a git repo the header says so" "$(cat "$TMP/b-nogit.out")" "repo
 # adapters/providers/write-run.sh is a stub that prints nothing.
 NOANS_D="$TMP/noanswer-scripts"; mkdir -p "$NOANS_D/adapters/providers"
 cp "$ENGINE" "$NOANS_D/setup-providers.sh"
-for f in "$HERE/adapters"/*; do [ "${f##*/}" = providers ] || ln -s "$f" "$NOANS_D/adapters/${f##*/}"; done
-for f in "$HERE/adapters/providers"/*; do [ "${f##*/}" = write-run.sh ] || ln -s "$f" "$NOANS_D/adapters/providers/${f##*/}"; done
+_ln=(); for f in "$HERE/adapters"/*; do [ "${f##*/}" = providers ] || _ln+=("$f"); done; ln -s "${_ln[@]}" "$NOANS_D/adapters/"
+_ln=(); for f in "$HERE/adapters/providers"/*; do [ "${f##*/}" = write-run.sh ] || _ln+=("$f"); done; ln -s "${_ln[@]}" "$NOANS_D/adapters/providers/"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$NOANS_D/adapters/providers/write-run.sh"
 assert_eq "B: write-run.sh --check-repo giving no answer reads not checked" "    blocked here: not checked (write-run.sh --check-repo gave no answer)" "$(b_blocked_line "$NOANS_D/setup-providers.sh")"
 rm -f "$NOANS_D/adapters/providers/write-run.sh"

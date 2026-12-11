@@ -95,3 +95,14 @@ pg_select() {
 }
 
 pg_want() { case "${PG_SEL:-}" in *" $1 "*) return 0 ;; esac; return 1; }
+
+#   pg_tick [<part>]  print `  (part <previous>: <n>s)` for the part timed so far, then start timing <part>
+#     (none = stop). A runner calls it as each part starts and once after the last, so every run's log —
+#     CI's included — carries each part's wall time: the input for rebalancing groups and for spotting a
+#     part that grew, read from a log instead of re-measured. Also used by runners that do not group.
+PG_TICK_PART=""; PG_TICK_T0=0
+pg_tick() {
+  local now; now="$(date +%s)"
+  [ -z "$PG_TICK_PART" ] || echo "  (part $PG_TICK_PART: $(( now - PG_TICK_T0 ))s)"
+  PG_TICK_PART="${1:-}"; PG_TICK_T0="$now"
+}

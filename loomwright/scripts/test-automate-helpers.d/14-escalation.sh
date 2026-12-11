@@ -123,7 +123,7 @@ esc_expect "control: a two-command step of only unrelated test files ⇒ check_r
 # MUTATION CONTROL: a parser that ignores a step's non-test commands (the pre-fix
 # header-only behaviour) must turn the two-command leg check_red_unrelated.
 ESC_MUT="$(mktemp -d)"
-for e in "$(dirname "$H")"/*; do [ "$e" = "$H" ] || ln -s "$e" "$ESC_MUT/$(basename "$e")"; done
+_ln=(); for e in "$(dirname "$H")"/*; do [ "$e" = "$H" ] || _ln+=("$e"); done; ln -s "${_ln[@]}" "$ESC_MUT/"
 sed 's/^      } else bad = 1$/      }/' "$H" > "$ESC_MUT/automate-helpers.sh"
 if [ -s "$ESC_MUT/automate-helpers.sh" ] && ! cmp -s "$H" "$ESC_MUT/automate-helpers.sh" && bash -n "$ESC_MUT/automate-helpers.sh" 2>/dev/null \
    && [ "$(diff "$H" "$ESC_MUT/automate-helpers.sh" | grep -c '^[<>]')" = 2 ]; then
@@ -171,7 +171,7 @@ esc_run "$H" "$ESC_C_URL" "$ESC_C_SHA"; esc_expect "control: a test line with pl
 # MUTATION CONTROL: restore the prefix-only match (path then ` ` or end) ⇒ the `&&` leg
 # turns check_red_unrelated.
 ESC_MUT="$(mktemp -d)"
-for e in "$(dirname "$H")"/*; do [ "$e" = "$H" ] || ln -s "$e" "$ESC_MUT/$(basename "$e")"; done
+_ln=(); for e in "$(dirname "$H")"/*; do [ "$e" = "$H" ] || _ln+=("$e"); done; ln -s "${_ln[@]}" "$ESC_MUT/"
 sed 's#test-\[A-Za-z0-9._-\]+\\\.sh( +\[A-Za-z0-9._\\/=:,@%+-\]+)\*\$/#test-[A-Za-z0-9._-]+\\.sh( |$)/#' "$H" > "$ESC_MUT/automate-helpers.sh"
 if [ -s "$ESC_MUT/automate-helpers.sh" ] && ! cmp -s "$H" "$ESC_MUT/automate-helpers.sh" && bash -n "$ESC_MUT/automate-helpers.sh" 2>/dev/null \
    && [ "$(diff "$H" "$ESC_MUT/automate-helpers.sh" | grep -c '^[<>]')" = 2 ]; then
@@ -199,7 +199,7 @@ esc_run "$H" "$ESC_C_URL" "$ESC_C_SHA"; esc_expect "a '..' test path (unresolvab
 # MUTATION CONTROL: restore the unconditional `${t%/*}/…` arithmetic ⇒ the bare leg
 # (e10b first case) turns check_red_unrelated.
 ESC_MUT="$(mktemp -d)"
-for e in "$(dirname "$H")"/*; do [ "$e" = "$H" ] || ln -s "$e" "$ESC_MUT/$(basename "$e")"; done
+_ln=(); for e in "$(dirname "$H")"/*; do [ "$e" = "$H" ] || _ln+=("$e"); done; ln -s "${_ln[@]}" "$ESC_MUT/"
 sed 's#^  case "\$t" in \*/\*) script="\${t%/\*}/\${base\#test-}" ;; \*) script="\${base\#test-}" ;; esac$#  script="${t%/*}/${base\#test-}"#' "$H" > "$ESC_MUT/automate-helpers.sh"
 if [ -s "$ESC_MUT/automate-helpers.sh" ] && ! cmp -s "$H" "$ESC_MUT/automate-helpers.sh" && bash -n "$ESC_MUT/automate-helpers.sh" 2>/dev/null \
    && [ "$(diff "$H" "$ESC_MUT/automate-helpers.sh" | grep -c '^[<>]')" = 2 ]; then
@@ -214,7 +214,7 @@ rm -rf "$ESC_MUT"
 # AC5 MUTATION CONTROL: a classifier that decides by test name alone (no PR-files comparison —
 # every failing test file read as unrelated) must turn the AC3 related legs red.
 ESC_MUT="$(mktemp -d)"
-for e in "$(dirname "$H")"/*; do [ "$e" = "$H" ] || ln -s "$e" "$ESC_MUT/$(basename "$e")"; done
+_ln=(); for e in "$(dirname "$H")"/*; do [ "$e" = "$H" ] || _ln+=("$e"); done; ln -s "${_ln[@]}" "$ESC_MUT/"
 sed 's/^_esc_related() {$/_esc_related() { return 1/' "$H" > "$ESC_MUT/automate-helpers.sh"
 if [ -s "$ESC_MUT/automate-helpers.sh" ] && ! cmp -s "$H" "$ESC_MUT/automate-helpers.sh" && bash -n "$ESC_MUT/automate-helpers.sh" 2>/dev/null \
    && grep -qxF '_esc_related() { return 1' "$ESC_MUT/automate-helpers.sh"; then
@@ -278,7 +278,7 @@ fi
 # (fixtures/wait-for-checks-line/wsplit.sed, the mutant the reader's own and the drain suites
 # also run) must cut the names again — every V5 leg turns red.
 ESC_MUT="$(mktemp -d)"
-for e in "$(dirname "$H")"/*; do [ "$(basename "$e")" = wait-for-checks-line.sh ] || ln -s "$e" "$ESC_MUT/$(basename "$e")"; done
+_ln=(); for e in "$(dirname "$H")"/*; do [ "${e##*/}" = wait-for-checks-line.sh ] || _ln+=("$e"); done; ln -s "${_ln[@]}" "$ESC_MUT/"
 sed -f "$HERE/fixtures/wait-for-checks-line/wsplit.sed" "$HERE/wait-for-checks-line.sh" > "$ESC_MUT/wait-for-checks-line.sh"
 if [ -s "$ESC_MUT/wait-for-checks-line.sh" ] && ! cmp -s "$HERE/wait-for-checks-line.sh" "$ESC_MUT/wait-for-checks-line.sh" \
    && bash -n "$ESC_MUT/wait-for-checks-line.sh" 2>/dev/null; then

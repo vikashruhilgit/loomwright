@@ -63,9 +63,9 @@ fu_mut_check() {
 fu_dmut_check() {
   local got md e src="$HERE/automate-dismissed.sh"
   md="$(mktemp -d)"
-  for e in "$HERE"/*; do
-    case "${e##*/}" in automate-dismissed.sh|automate-helpers.sh) ;; *) ln -s "$e" "$md/${e##*/}" ;; esac
-  done
+  _ln=(); for e in "$HERE"/*; do
+    case "${e##*/}" in automate-dismissed.sh|automate-helpers.sh) ;; *) _ln+=("$e") ;; esac
+  done; ln -s "${_ln[@]}" "$md/"
   cp "$H" "$md/automate-helpers.sh"
   FU_A="$2" FU_R="$3" awk 'BEGIN { a = ENVIRON["FU_A"]; r = ENVIRON["FU_R"] }
     !d && index($0, a) { d = 1; if (r == "__DELETE__") next; print r; next } { print }' "$src" > "$md/automate-dismissed.sh"

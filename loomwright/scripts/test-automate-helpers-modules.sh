@@ -50,10 +50,10 @@ mk_copy() {
   local s="$T/$1/lw/scripts" e
   mkdir -p "$s" || return 1
   ln -s "$HERE/../skills" "$T/$1/lw/skills" && ln -s "$HERE/../docs" "$T/$1/lw/docs" || return 1
-  for e in "$HERE"/*; do
-    case "$(basename "$e")" in test-automate-helpers.sh|test-automate-helpers.d) continue ;; esac
-    ln -s "$e" "$s/$(basename "$e")" || return 1
-  done
+  _ln=(); for e in "$HERE"/*; do
+    case "${e##*/}" in test-automate-helpers.sh|test-automate-helpers.d) continue ;; esac
+    _ln+=("$e")
+  done; ln -s "${_ln[@]}" "$s/" || return 1
   cp "$RUNNER" "$s/test-automate-helpers.sh" && cp -R "$PARTS_D" "$s/test-automate-helpers.d" || return 1
   printf '%s' "$s"
 }

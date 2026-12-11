@@ -112,7 +112,7 @@ exit "${STUB_CLI_RC:-0}"
 # p16_spy — a scripts/ dir: the real driver + a helper spy whose gate-eval logs and prints $P16_GATE
 p16_spy() {
   local d e; d="$(mktemp -d "$WORK/p16-spy.XXXXXX")" || return 1
-  for e in "$HERE"/*; do case "${e##*/}" in automate-helpers.sh) ;; *) ln -s "$e" "$d/${e##*/}" ;; esac; done
+  _ln=(); for e in "$HERE"/*; do case "${e##*/}" in automate-helpers.sh) ;; *) _ln+=("$e") ;; esac; done; ln -s "${_ln[@]}" "$d/"
   { printf '#!/usr/bin/env bash\nREAL_DIR=%q\n' "$HERE"; cat <<'SPY'
 if [ "${1:-}" = gate-eval ]; then
   printf 'helper gate-eval %s holder=%s\n' "$*" "${LOOMWRIGHT_CLAIM_HOLDER-unset}" >> "$NS_REC_LOG"

@@ -29,7 +29,19 @@
 #          than the flat glob reaches — without the second glob they are committed tests nothing
 #          runs). Future tests are auto-included — anti-drift.
 #   env:   SELF_TEST_JOBS  concurrency (default: the job share of the CI slot it is admitted with)
-#          SELF_TEST_TIMEOUT  per-test wall-clock limit in seconds (default 900). A test still
+#          SELF_TEST_TIMEOUT  per-test budget in seconds (default 900), counted in LOAD-ADJUSTED seconds:
+#          while the machine's load per CPU (machine-load.sh, read every SELF_TEST_LOAD_SAMPLE_S, default
+#          10 s; the reader ci-slot.sh's admission uses, LOOMWRIGHT_MACHINE_LOAD_CMD overriding it) is
+#          above 1, each wall second counts as 1 / (load per CPU) of a budget second, so a test
+#          that is slow only because outside work holds the CPUs gets the time it would have had on an
+#          idle machine. The stretch is clamped: SELF_TEST_TIMEOUT_STRETCH (positive integer, default 3)
+#          is the most one budget second can stretch, so a test that never exits still dies by
+#          SELF_TEST_TIMEOUT x SELF_TEST_TIMEOUT_STRETCH wall seconds at the latest, and at
+#          SELF_TEST_TIMEOUT on an unloaded machine; an unreadable load counts as unloaded (stretch 1,
+#          the strict side). SELF_TEST_TIMEOUT_STRETCH=1 is the plain wall-clock limit (CI's dedicated
+#          runner sets it: its job cap needs the watchdog at 900 s). Why: wave builds on a Mac running
+#          its own lanes (load ~20 on 12 CPUs) timed out seven passing tests at 902 s (2026-12-11).
+#          A test still
 #          running at the limit is a FAILURE (exit 124 in its banner): its process tree and log
 #          tail are printed to stderr THE MOMENT it times out (so a CI log names the hung test
 #          even if the job is later killed), then the whole tree is killed, plus the test's own
@@ -183,6 +195,11 @@ fi
 limit="${SELF_TEST_TIMEOUT:-900}"
 case "$limit" in ''|*[!0-9]*|0) echo "SELF_TEST_TIMEOUT must be a positive integer (seconds), got '$limit'" >&2; exit 1 ;; esac
 export SELF_TEST_TIMEOUT="$limit"
+stretch="${SELF_TEST_TIMEOUT_STRETCH:-3}"
+case "$stretch" in ''|*[!0-9]*|0) echo "SELF_TEST_TIMEOUT_STRETCH must be a positive integer, got '$stretch'" >&2; exit 1 ;; esac
+sample_s="${SELF_TEST_LOAD_SAMPLE_S:-10}"
+case "$sample_s" in ''|*[!0-9]*|0) echo "SELF_TEST_LOAD_SAMPLE_S must be a positive integer (seconds), got '$sample_s'" >&2; exit 1 ;; esac
+export SELF_TEST_TIMEOUT_STRETCH="$stretch" SELF_TEST_LOAD_SAMPLE_S="$sample_s" SELF_TEST_LOAD_READER="${LOOMWRIGHT_MACHINE_LOAD_CMD:-$here/machine-load.sh}"
 slot_wait="${SELF_TEST_SLOT_WAIT:-1800}"
 case "$slot_wait" in ''|*[!0-9]*) echo "SELF_TEST_SLOT_WAIT must be a non-negative integer (seconds), got '$slot_wait'" >&2; exit 1 ;; esac
 slot_helper="$here/ci-slot.sh"
@@ -249,7 +266,10 @@ esac
 #
 # The worker is a file (not a `bash -c` string) so the watchdog's awk program can be quoted
 # normally. Watchdog: no `timeout(1)` (absent on stock macOS) — the test runs in the background
-# and the worker polls it every 0.5 s against SELF_TEST_TIMEOUT. On expiry it collects the test's
+# and the worker polls it every 0.5 s against SELF_TEST_TIMEOUT, counted in load-adjusted seconds
+# (the header's SELF_TEST_TIMEOUT entry: budget milliseconds += wall ms x 1000 / factor, the factor
+# the load per CPU in per-mille clamped to 1000..stretch x 1000, re-read every SELF_TEST_LOAD_SAMPLE_S
+# seconds). On expiry it collects the test's
 # descendants from `ps -A -o pid= -o ppid=` (same flags on BSD and procps), prints them with their
 # command lines plus the log tail to stderr immediately, appends the same to the test's log, then
 # TERMs and (2 s later) KILLs the tree. rc 124 = timed out, matching timeout(1).
@@ -262,9 +282,20 @@ esac
 # never hit. A test in its own group no longer receives a terminal Ctrl-C or a CI cancel, so the
 # worker forwards a TERM/INT/HUP it receives to the test's group, under the same guard.
 cat > "$out/worker.sh" <<'WORKER'
-idx="$1"; t="$2"; limit="$SELF_TEST_TIMEOUT"
+idx="$1"; t="$2"; limit="$SELF_TEST_TIMEOUT"; stretch="${SELF_TEST_TIMEOUT_STRETCH:-1}"
+sample_s="${SELF_TEST_LOAD_SAMPLE_S:-10}"
 log="$SELF_TEST_OUT/$idx.log"
 pid=""
+# load_factor — this machine's load per CPU as a per-mille stretch, clamped to 1000..stretch x 1000;
+# 1000 (no stretch) when the stretch is 1 or the reading is unusable, so a broken reader is the strict side.
+load_factor() {
+  local l=""
+  if [ "$stretch" -gt 1 ]; then
+    l="$(bash "$SELF_TEST_LOAD_READER" 2>/dev/null | awk -F= '$1 == "load_per_cpu" { print $2; exit }')"
+  fi
+  awk -v l="$l" -v m="$stretch" 'BEGIN { if (l !~ /^[0-9]+(\.[0-9]+)?$/) { print 1000; exit }
+    f = int(l * 1000); if (f < 1000) f = 1000; if (f > m * 1000) f = m * 1000; print f }'
+}
 descendants() {
   local c
   for c in $(ps -A -o pid= -o ppid= 2>/dev/null | awk -v p="$1" '$2 == p { print $1 }'); do
@@ -296,8 +327,14 @@ bash "$t" > "$log" 2>&1 < /dev/null &
 pid=$!
 set +m
 timed_out=0
+used=0; fac="$(load_factor)"; peak="$fac"; last="$start"; sampled="$start"
 while kill -0 "$pid" 2>/dev/null; do
-  if [ $(( $(date +%s) - start )) -ge "$limit" ]; then timed_out=1; break; fi
+  now=$(date +%s)
+  if [ "$now" -gt "$last" ]; then used=$(( used + (now - last) * 1000000 / fac )); last="$now"; fi
+  if [ "$used" -ge $(( limit * 1000 )) ]; then timed_out=1; break; fi
+  if [ $(( now - sampled )) -ge "$sample_s" ]; then
+    fac="$(load_factor)"; sampled="$now"; [ "$fac" -le "$peak" ] || peak="$fac"
+  fi
   sleep 0.5
 done
 if [ "$timed_out" -eq 1 ]; then
@@ -308,7 +345,7 @@ if [ "$timed_out" -eq 1 ]; then
   tree_lines="$( { echo "$pid"; descendants "$pid"; } | grep -E '^[0-9]+$')"
   tree_csv="$(printf '%s\n' "$tree_lines" | paste -sd, -)"
   {
-    echo "run-self-tests: TIMEOUT after ${limit}s: $t — still running; process tree:"
+    echo "run-self-tests: TIMEOUT after ${limit}s: $t — still running after $(( $(date +%s) - start ))s wall (budget ${limit}s load-adjusted, peak load factor $(awk -v f="$peak" 'BEGIN { printf "%.2f", f / 1000 }')x, stretch cap ${stretch}x); process tree:"
     ps -o pid= -o ppid= -o etime= -o command= -p "$tree_csv" 2>/dev/null | sed 's/^/    /'
     echo "  last 20 lines of its output:"
     tail -n 20 "$log" 2>/dev/null | sed 's/^/    /'

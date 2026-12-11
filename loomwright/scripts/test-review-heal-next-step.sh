@@ -2352,7 +2352,7 @@ done
 build_mutant() {
   local name="$1" anchor="$2" repl="$3" d c e
   d="$WORK/mut-$name"; mkdir -p "$d"
-  for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || ln -s "$e" "$d/$(basename "$e")"; done
+  _ln=(); for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || _ln+=("$e"); done; ln -s "${_ln[@]}" "$d/"
   case "$repl" in
     -append:*) cp "$DRIVER" "$d/review-heal-next-step.sh"; printf '%s\n' "${repl#-append:}" >> "$d/review-heal-next-step.sh" ;;
     *)
@@ -2373,7 +2373,7 @@ if [ "${RH_SKIP_MUTANTS:-0}" != 1 ] && [ -z "${RH_CASES:-}" ]; then
   anchor='      rh_emit spawn fallback "$('
   if [ "$(grep -cF -- "$anchor" "$DRIVER")" = 1 ]; then
     lineno="$(grep -nF -- "$anchor" "$DRIVER" | cut -d: -f1)"
-    d="$WORK/mut-F"; mkdir -p "$d"; for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || ln -s "$e" "$d/$(basename "$e")"; done
+    d="$WORK/mut-F"; mkdir -p "$d"; _ln=(); for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || _ln+=("$e"); done; ln -s "${_ln[@]}" "$d/"
     awk -v n="$lineno" 'NR == n {print "      :"; next} {print}' "$DRIVER" > "$d/review-heal-next-step.sh"
     if [ -s "$d/review-heal-next-step.sh" ] && ! cmp -s "$DRIVER" "$d/review-heal-next-step.sh" && bash -n "$d/review-heal-next-step.sh"; then
       if run_golden fallback-no-review-lens "$d/review-heal-next-step.sh" 0; then no "MF: deleting the fallback spawn left G green"
@@ -2454,7 +2454,7 @@ if [ "${RH_SKIP_MUTANTS:-0}" != 1 ] && [ -z "${RH_CASES:-}" ]; then
     cat "$RH_MU2_LOG"; unset RH_MU2_LOG
   }
   mu2_c="$WORK/mut-MU2c"; mkdir -p "$mu2_c"
-  for e in "$HERE"/*; do ln -s "$e" "$mu2_c/$(basename "$e")"; done
+  _ln=(); for e in "$HERE"/*; do _ln+=("$e"); done; ln -s "${_ln[@]}" "$mu2_c/"
   rm -f "$mu2_c/review-heal-next-step.sh"; cp "$DRIVER" "$mu2_c/review-heal-next-step.sh"; mu2_stub "$mu2_c"
   if [ -z "$(mu2_run "$mu2_c/review-heal-next-step.sh")" ]; then
     ok "MU2 control: the driver beside a call-logging stub automate-budget.sh never calls it under LOOMWRIGHT_RUN_ID"

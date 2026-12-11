@@ -155,6 +155,17 @@ exit 0
 STUB
 chmod +x "$BIN/gh" "$BIN/lsof"
 export PATH="$BIN:$PATH"
+# Hermetic machine reads every leg shares (leg_storage points the plugin-cache pair at its own fixture,
+# then restores these). Without them each report walked the REAL ~/.claude/plugins cache (a du and a
+# shasum per cached loomwright version, plus jq on installed_plugins.json) and lane-status --leaks parsed
+# the whole live process table — work on the owner's state, and most of a report's time on a busy Mac
+# with many cached versions and sessions. Nothing here asserts on either: leg_storage builds its cache,
+# and every leaks row is read in compare mode with no snapshot (`leaks: unknown — no snapshot`).
+JR_NO_CACHE="$WORK/no-plugin-cache"; mkdir -p "$JR_NO_CACHE"
+JR_NO_INSTALLED="$WORK/no-installed_plugins.json"
+export LOOMWRIGHT_PLUGIN_CACHE_DIR="$JR_NO_CACHE" LOOMWRIGHT_INSTALLED_PLUGINS_JSON="$JR_NO_INSTALLED"
+printf '#!/bin/sh\necho "1 0 /sbin/launchd"\n' > "$BIN/ps-lanes"; chmod +x "$BIN/ps-lanes"
+export LOOMWRIGHT_LANES_PS="$BIN/ps-lanes"
 
 # --- leg harness ----------------------------------------------------------------------------------------
 QUIET=0; LEG_FAIL=0; LEG_PIDS=""
@@ -194,11 +205,12 @@ etime_ge() { local s; s="$(etime_s "$1")"; [ -n "$s" ] && [ "$s" -ge "$2" ]; }
 dead_pid() { local p=99999; while kill -0 "$p" 2>/dev/null; do p=$((p - 1)); done; printf '%s' "$p"; }
 FAKE_LSTART="Mon Jan  1 00:00:00 2001"
 LW="$WORK/lw/loomwright/scripts"; mkdir -p "$LW"
-# lookalike <name> <n> — `sleep <n>` whose argv[0] is a plugin script path, aged past 0 s (sets SP)
+# lookalike <name> <n> — `sleep <n>` whose argv[0] is a plugin script path (sets SP). Its age is waited for by
+# the caller (mk_fixture), once for every fixture process together: each look-alike used to wait out its own
+# second in turn, so a fixture paid one second per look-alike plus two for the watcher, one after another.
 lookalike() {
   spawn bash -c 'exec -a "$0" sleep "$1"' "$LW/$1" "$2"
   WAIT_LIB_WHAT="pid $SP to exec its look-alike line" wait_for_cmd 5 cmd_is "$SP" "$LW/$1 $2"
-  WAIT_LIB_WHAT="pid $SP to age past 0 s" wait_for_cmd 10 etime_ge "$SP" 1
 }
 # mk_lock <checkout> <pid> <age s> <owner> [pid_start]
 mk_lock() {
@@ -265,8 +277,11 @@ mk_fixture() {
   if [ "$watcher" = 1 ]; then
     spawn sleep 3055; WATCH=$SP   # fixed-sleep-ok: a background FIXTURE process (the old watcher), not a wait
     bash "$PRS" register --pid "$WATCH" --kind merge-watch --purpose "old watcher" --max-lifetime 1 --repo "$P" 2>/dev/null
-    WAIT_LIB_WHAT="watcher $WATCH to pass its 1 s cap" wait_for_cmd 10 etime_ge "$WATCH" 2
   fi
+  # the ages, waited for together (the processes age at once): look-alikes past 0 s, the watcher past its 1 s cap
+  WAIT_LIB_WHAT="pid $LEAK to age past 0 s" wait_for_cmd 10 etime_ge "$LEAK" 1
+  WAIT_LIB_WHAT="pid $OTHER to age past 0 s" wait_for_cmd 10 etime_ge "$OTHER" 1
+  [ -z "$WATCH" ] || WAIT_LIB_WHAT="watcher $WATCH to pass its 1 s cap" wait_for_cmd 10 etime_ge "$WATCH" 2
   SNAP_EXTRA="$(printf '900301 1 %s 10-00:00:00 /opt/host/bg-pty-host --session s1\n900302 1 %s 27-00:00:00 python3 /opt/srv/server.py --port 7811\n900303 1 %s 01:00:00 caffeinate -i -w 900399\n' "$FAKE_LSTART" "$FAKE_LSTART" "$FAKE_LSTART")"
   snap
 }
@@ -954,7 +969,7 @@ leg_storage() {
   js="$(jr --root "$P" --json 2>/dev/null)"
   check "leg_storage an unreadable installed_plugins.json makes every version none (fail CLOSED)" \
     eval '[ "$(nrows "$js" ".group == \"storage\" and (.what | endswith(\"in the plugin cache\"))")" -ge 3 ] && [ "$(nrows "$js" ".action == \"plugin-version-remove\"")" = 0 ]'
-  unset LOOMWRIGHT_PLUGIN_CACHE_DIR LOOMWRIGHT_INSTALLED_PLUGINS_JSON
+  export LOOMWRIGHT_PLUGIN_CACHE_DIR="$JR_NO_CACHE" LOOMWRIGHT_INSTALLED_PLUGINS_JSON="$JR_NO_INSTALLED"
   leg_end
 }
 
@@ -1019,7 +1034,7 @@ gate_mutant() {   # gate_mutant <label> — the lesson-fa32a308 gate
 # The mutant runs from $MDIR — a real dir of symlinks to every scripts/ entry — so its readers resolve
 # beside it and nothing is written into the repo.
 MDIR="$WORK/mscripts"; mkdir -p "$MDIR"
-for f in "$HERE"/*; do ln -s "$f" "$MDIR/${f##*/}"; done
+_ln=(); for f in "$HERE"/*; do _ln+=("$f"); done; ln -s "${_ln[@]}" "$MDIR/"
 run_mutant() {   # run_mutant <label> <leg>
   local m="$MDIR/janitor-report.sh"
   gate_mutant "$1" || return 0

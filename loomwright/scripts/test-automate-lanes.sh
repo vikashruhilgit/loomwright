@@ -318,7 +318,7 @@ wait_gone() { local i=0; while tal_pgrep "$1" "_lane-run " " " >/dev/null && [ "
 # unless it was sourced from here: run on its own, $T is empty and its kills would match outside the suite.
 # the launch authority every part's lane-launch passes (01 sets the same value; a group without 01 needs it here)
 OWN='/automate --parallel 2'
-tal_part() { [ -r "$HERE/test-automate-lanes.d/$1.sh" ] || { bad "test part missing or unreadable: test-automate-lanes.d/$1.sh"; return 1; }; }
+tal_part() { [ -r "$HERE/test-automate-lanes.d/$1.sh" ] || { bad "test part missing or unreadable: test-automate-lanes.d/$1.sh"; return 1; }; pg_tick "$1"; }
 pg_want 01-create-to-wait && tal_part 01-create-to-wait && . "$HERE/test-automate-lanes.d/01-create-to-wait.sh"
 pg_want 02-readiness-to-convert && tal_part 02-readiness-to-convert && . "$HERE/test-automate-lanes.d/02-readiness-to-convert.sh"
 pg_want 03-fixes-to-finalize && tal_part 03-fixes-to-finalize && . "$HERE/test-automate-lanes.d/03-fixes-to-finalize.sh"
@@ -333,5 +333,6 @@ pg_want 11-lane-host-state && tal_part 11-lane-host-state && . "$HERE/test-autom
 pg_want 12-lane-host-state-stable && tal_part 12-lane-host-state-stable && . "$HERE/test-automate-lanes.d/12-lane-host-state-stable.sh"
 pg_want 13-owner-note && tal_part 13-owner-note && . "$HERE/test-automate-lanes.d/13-owner-note.sh"
 pg_want 14-scope-question && tal_part 14-scope-question && . "$HERE/test-automate-lanes.d/14-scope-question.sh"
+pg_tick
 echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]

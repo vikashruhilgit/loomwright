@@ -362,11 +362,13 @@ cd() { if [ "$#" -ge 1 ] && [ -z "$1" ]; then echo "cd: empty directory operand 
 TMS_D="$HERE/test-meta-sync.d"
 # tms_part also records the part, so the SG legs below read the names this file sourced.
 TMS_DONE=""
-tms_part() { [ -f "$TMS_D/$1.sh" ] && [ -r "$TMS_D/$1.sh" ] || { echo "  FAIL: missing test part: test-meta-sync.d/$1.sh"; exit 1; }; TMS_DONE="$TMS_DONE $1"; }
+. "$HERE/part-groups-lib.sh"   # pg_tick: each part's wall time in the log
+tms_part() { [ -f "$TMS_D/$1.sh" ] && [ -r "$TMS_D/$1.sh" ] || { echo "  FAIL: missing test part: test-meta-sync.d/$1.sh"; exit 1; }; TMS_DONE="$TMS_DONE $1"; pg_tick "$1"; }
 tms_part 01-sync-core;                . "$TMS_D/01-sync-core.sh"
 tms_part 02-guards-mode-base;         . "$TMS_D/02-guards-mode-base.sh"
 tms_part 03-mutants-scrub-allowlist;  . "$TMS_D/03-mutants-scrub-allowlist.sh"
 tms_part 04-learning-stores;          . "$TMS_D/04-learning-stores.sh"
+pg_tick
 
 # ---- SG. a part refuses to run standalone; a fixture cd group stops on a failed cd ----------
 # A part run alone (`bash <part>`) has no $TROOT / $W, so a `(cd "$W/M" && a; rm …)` group runs its

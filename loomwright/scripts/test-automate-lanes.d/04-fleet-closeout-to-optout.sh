@@ -217,7 +217,7 @@ check "AF14f … and no second registry line" "$(grep -c '^- fleet closeout regi
 # AF14g a silent proc-registry.sh summary (a stub beside a bundle copy; every other entry symlinked) ⇒ the pinned
 # skipped form, still ONE line directly before the sweep line
 RGD="$T/fc-regsilent"; rm -rf "$RGD"; mkdir -p "$RGD"
-for e in "$HERE"/*; do case "${e##*/}" in automate-lanes.sh|proc-registry.sh) ;; *) ln -s "$e" "$RGD/${e##*/}" ;; esac; done
+_ln=(); for e in "$HERE"/*; do case "${e##*/}" in automate-lanes.sh|proc-registry.sh) ;; *) _ln+=("$e") ;; esac; done; ln -s "${_ln[@]}" "$RGD/"
 cp "$SB" "$RGD/automate-lanes.sh"; printf '#!/usr/bin/env bash\nexit 0\n' > "$RGD/proc-registry.sh"
 fc_parent automate-2026-10-11-160000; RF18="$FCRF"
 out="$(FC_S="$RGD/automate-lanes.sh" LOOMWRIGHT_LANES_SWEEP="$T/sw-stub.sh" fc fleet-closeout "$RF18")"

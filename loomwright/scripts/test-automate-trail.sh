@@ -361,7 +361,7 @@ cd() { if [ "$#" -ge 1 ] && [ -z "$1" ]; then echo "cd: empty directory operand 
 TAT_D="$HERE/test-automate-trail.d"
 # tat_part also records the part, so the summary can check that exactly the selected parts were sourced.
 TAT_DONE=" "
-tat_part() { [ -f "$TAT_D/$1.sh" ] && [ -r "$TAT_D/$1.sh" ] || { echo "  FAIL: missing test part: test-automate-trail.d/$1.sh"; exit 1; }; [ "$1" = 00-shared ] || TAT_DONE="$TAT_DONE$1 "; }
+tat_part() { [ -f "$TAT_D/$1.sh" ] && [ -r "$TAT_D/$1.sh" ] || { echo "  FAIL: missing test part: test-automate-trail.d/$1.sh"; exit 1; }; [ "$1" = 00-shared ] || TAT_DONE="$TAT_DONE$1 "; pg_tick "$1"; }
 tat_part 00-shared;                                                       . "$TAT_D/00-shared.sh"
 pg_want 01-sidecar-trail-pr         && tat_part 01-sidecar-trail-pr         && . "$TAT_D/01-sidecar-trail-pr.sh"
 pg_want 02-closeout                 && tat_part 02-closeout                 && . "$TAT_D/02-closeout.sh"
@@ -369,6 +369,7 @@ pg_want 03-stamps-gate              && tat_part 03-stamps-gate              && .
 pg_want 04-watcher-branch-mode      && tat_part 04-watcher-branch-mode      && . "$TAT_D/04-watcher-branch-mode.sh"
 pg_want 05-finalize-closeout-others && tat_part 05-finalize-closeout-others && . "$TAT_D/05-finalize-closeout-others.sh"
 pg_want 06-sweep                    && tat_part 06-sweep                    && . "$TAT_D/06-sweep.sh"
+pg_tick
 
 # ---- SG. a part refuses to run standalone; a fixture cd group stops on a failed cd ----------
 # A part run alone (`bash <part>`) has no $TOP / $P, so a `( cd "$P" && a; rm … )` group once ran its

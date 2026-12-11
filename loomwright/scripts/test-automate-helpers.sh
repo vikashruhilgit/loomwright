@@ -244,9 +244,9 @@ ah_build_bundle() {
   local d e
   d="$(mktemp -d)" || return 1
   eval "$(awk '/^_ah_bundle\(\) \{$/,/^}$/' "$HERE/automate-helpers.sh")"
-  for e in "$HERE"/*; do
-    [ "$e" = "$HERE/automate-helpers.sh" ] || ln -s "$e" "$d/$(basename "$e")" || return 1
-  done
+  _ln=(); for e in "$HERE"/*; do
+    [ "$e" = "$HERE/automate-helpers.sh" ] || _ln+=("$e")
+  done; ln -s "${_ln[@]}" "$d/" || return 1
   _ah_bundle "$HERE/automate-helpers.sh" > "$d/automate-helpers.sh" && [ -s "$d/automate-helpers.sh" ] || return 1
   echo "$d/automate-helpers.sh"
 }
@@ -408,7 +408,8 @@ tah_sel() {
 # tah_done accumulates what was actually sourced, compared with tah_list (selection, base order) before
 # RESULT: a backstop for a source line that is present but never executed.
 tah_done=""
-tah_run() { tah_sel "$1" || return 1; tah_part "$1"; tah_done="$tah_done $1"; }
+. "$HERE/part-groups-lib.sh"   # pg_tick: each part's wall time in the log
+tah_run() { tah_sel "$1" || return 1; tah_part "$1"; tah_done="$tah_done $1"; pg_tick "$1"; }
 tah_list=""; for tah_p in $TAH_PARTS; do tah_sel "$tah_p" && { tah_part "$tah_p"; tah_list="$tah_list $tah_p"; }; done
 if [ -n "$TAH_ONLY" ]; then echo "== test-automate-helpers: parts$tah_list (in this order, prerequisites included) =="; fi
 # <<< runner-only
@@ -453,6 +454,7 @@ tah_run 18-backlog && . "$TAH_D/18-backlog.sh"
 tah_run 19-followup && . "$TAH_D/19-followup.sh"
 tah_run 20-standalone-guard && . "$TAH_D/20-standalone-guard.sh"
 # >>> runner-only
+pg_tick
 if [ -n "$TAH_ONLY" ]; then rm -rf "$SPLIT_D"; fi
 [ "$tah_done" = "$tah_list" ] || { echo "  FAIL: parts sourced ($tah_done ) differ from parts selected ($tah_list ): a TAH_PARTS entry has no source line, or source lines are out of TAH_PARTS order"; exit 1; }
 # <<< runner-only

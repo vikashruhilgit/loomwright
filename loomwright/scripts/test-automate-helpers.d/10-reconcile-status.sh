@@ -236,7 +236,7 @@ rm -rf "${R%/home/alice/proj}"
 RSHM="$(mktemp -d)"
 sed -e 's/^      printf -- '"'"'- \*\*Brief:\*\* %s\\n'"'"' "\${brief_rel:-unknown}"$/      printf -- '"'"'- **Brief:** %s\\n'"'"' "${done_brief:-unknown}"  # mutant B-B/' \
     -e 's/^    af_rel="\${af#"\$proj_root"\/}" .*$/    af_rel="$af"  # mutant B-B/' "$H" > "$RSHM/automate-helpers.sh"
-for e in "$(dirname "$H")"/*; do [ "$(basename "$e")" = automate-helpers.sh ] || ln -s "$e" "$RSHM/$(basename "$e")"; done
+_ln=(); for e in "$(dirname "$H")"/*; do [ "${e##*/}" = automate-helpers.sh ] || _ln+=("$e"); done; ln -s "${_ln[@]}" "$RSHM/"
 if [ "$(grep -c '# mutant B-B' "$RSHM/automate-helpers.sh")" = 2 ] && bash -n "$RSHM/automate-helpers.sh"; then
   R="$(rs_home_repo)"
   if RS_H="$RSHM/automate-helpers.sh" rs_home_check "$R"; then

@@ -49,7 +49,7 @@ MP_MSG_GATE="merged through gate-eval by --merge-parked — the item is closed o
 # mp_spy <driver> — a scripts/ dir: <driver> + the helper spy, every other entry a symlink; prints its driver path
 mp_spy() {
   local d e; d="$(mktemp -d "$WORK/mp-spy.XXXXXX")" || return 1
-  for e in "$HERE"/*; do case "${e##*/}" in automate-next-step.sh|automate-helpers.sh) ;; *) ln -s "$e" "$d/${e##*/}" ;; esac; done
+  _ln=(); for e in "$HERE"/*; do case "${e##*/}" in automate-next-step.sh|automate-helpers.sh) ;; *) _ln+=("$e") ;; esac; done; ln -s "${_ln[@]}" "$d/"
   ln -s "$1" "$d/automate-next-step.sh"
   { printf '#!/usr/bin/env bash\nREAL_DIR=%q\n' "$HERE"; cat <<'SPY'
 case "${1:-}" in
