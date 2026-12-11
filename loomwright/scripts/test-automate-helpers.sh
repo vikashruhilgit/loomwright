@@ -394,7 +394,10 @@ tah_have="$(grep -E '^tah_run |\. "\$TAH_D/' "${BASH_SOURCE[0]}")"
 # Pool groups (part-groups-lib.sh): no argument runs group 1, `--group <g>` group g (test-automate-helpers.<g>.sh
 # execs it, so the pool runs the groups at once), `--all` every part; part names select as below. A group's
 # parts become the part list, so its prerequisites still come with it (keep a prerequisite in its parts'
-# group, or it runs twice). The map is checked before any leg: every part in exactly one group, a sibling
+# group, or it runs twice). The one deliberate exception: 18-backlog-fixture is in group 3 and is pulled into
+# group 4 again as 18b-backlog-stamp's prerequisite, because both groups read the board it builds. It asserts
+# nothing, so the second run adds its setup time to group 4, never a check. The map is checked before any
+# leg: every part in exactly one group, a sibling
 # per group >= 2. One process ran every part in 437 s on a quiet CI runner and timed out at 900 s on a
 # loaded wave build (2026-12-11).
 TAH_GROUPS="1=01-config,02-runfile,03-intake,04-resume,05-gate-eval-harness,05-gate-eval,06-gate-eval-tail,07-rules-gate 2=08-learning-emit,09-brief-repair,10-reconcile-status,11-ceiling,12-meta,13-plan-waves,14-escalation,15-lane-seams,16-queue-gates 3=17-right-size,18-backlog-fixture,18-backlog 4=18b-backlog-stamp,19-followup,20-standalone-guard"
