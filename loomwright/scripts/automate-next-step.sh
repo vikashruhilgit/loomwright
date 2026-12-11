@@ -2600,6 +2600,7 @@ ns_settle() {
   else
     ns_once once_st_line ns_progress "$(ns_ts) settle: $PR escalated check_pending ($chk) — every check at $h is completed and green; re-entering the drain for its next round" || return 1
   fi
+  st_del settle_moved; st_del settle_from   # spent: a later settle never reads this one's move (a retry above keeps them)
   ns_refresh
   ns_drain_reset; st_set drain_kind settle; st_set drain_started_at "$(ns_ts)"; st_set drain_head_sha "$h"
   st_set item "$ITEM"; st_set pr "$PR"
