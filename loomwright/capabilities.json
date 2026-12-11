@@ -471,14 +471,16 @@
         },
         {
           "except": [
-            "check"
+            "check",
+            "mode"
           ],
           "script": "scripts/setup-memory.sh",
           "why": "memory_branch"
         },
         {
           "except": [
-            "check"
+            "check",
+            "mode"
           ],
           "script": "scripts/setup-memory.sh",
           "why": "user_settings"
@@ -1010,14 +1012,16 @@
         },
         {
           "except": [
-            "check"
+            "check",
+            "mode"
           ],
           "script": "scripts/setup-memory.sh",
           "why": "memory_branch"
         },
         {
           "except": [
-            "check"
+            "check",
+            "mode"
           ],
           "script": "scripts/setup-memory.sh",
           "why": "user_settings"

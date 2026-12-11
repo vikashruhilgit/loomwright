@@ -996,7 +996,8 @@
         "user_settings"
       ],
       "except": [
-        "check"
+        "check",
+        "mode"
       ]
     },
     "setup-providers.sh": {
