@@ -1,6 +1,7 @@
 # The auto-merge gate uses the configured base branch, not a literal `main`
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1154
 
 Source: owner request, 2026-12-05 (auto-merge for repos configured for it), found while checking the gate.
 
@@ -55,3 +56,9 @@ loomwright/scripts/automate-helpers.sh
 loomwright/scripts/test-automate-helpers.sh
 loomwright/skills/automate-loop/modes-and-merge-gate.md
 changelog.d/auto-merge-configured-base.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-11T18:59:32Z
+- **Brief:** .supervisor/jobs/done/2026-12-10-auto-merge-gate-configured-base.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1154
