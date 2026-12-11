@@ -718,7 +718,7 @@ Mirror of `.skills` in `prompt-token-budgets.json` (gate-checked the same way as
 | `agent-output` | 1495 | 1359 |
 | `agent-teams` | 3231 | 2937 |
 | `async-orchestration` | 10366 | 9424 |
-| `automate-loop` | 65098 | 59180 |
+| `automate-loop` | 71896 | 65360 |
 | `autonomous-loop` | 20355 | 18504 |
 | `beads-workflow` | 1658 | 1507 |
 | `brain-context` | 1809 | 1644 |

@@ -21,7 +21,7 @@
     "agent-output": {"budget": 1495, "measured": 1359, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "agent-teams": {"budget": 3231, "measured": 2937, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "async-orchestration": {"budget": 10366, "measured": 9424, "note": "re-baselined to live measured + ~10% (routed write seats: the worker Write seat line says the routed task writes no code)"},
-    "automate-loop": {"budget": 65098, "measured": 59180, "note": "re-baselined to live measured + ~10% (the same_session stop and --same-session); earlier: re-baselined to live measured + ~10% (--merge-parked and the no_pr_stop park together); earlier: re-baselined to live measured + ~10% (dismissed-followups/01: follow_up state + followup-bundle docs)"},
+    "automate-loop": {"budget": 71896, "measured": 65360, "note": "re-baselined to live measured + ~10% (held-lane requirement drift merged with main's D70 hold and moved-head settle); earlier: re-baselined to live measured + ~10% (the same_session stop and --same-session); earlier: re-baselined to live measured + ~10% (--merge-parked and the no_pr_stop park together); earlier: re-baselined to live measured + ~10% (dismissed-followups/01: follow_up state + followup-bundle docs)"},
     "autonomous-loop": {"budget": 20355, "measured": 18504, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "beads-workflow": {"budget": 1658, "measured": 1507, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "brain-context": {"budget": 1809, "measured": 1644, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
