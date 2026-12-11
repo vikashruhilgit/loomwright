@@ -10,6 +10,7 @@
 # by each group's measured local share; test-part-groups-lib.sh carries local seconds. Re-measure from CI PASS lines.
 # Lanes pool split (2026-12-10): test-automate-lanes.sh's 52 divided over its two group entries by local share (group 2 =
 # 08-scope-regate + 13-owner-note, 295 s of ~1030 s run concurrently).
+# Load hold (2026-12-10): test-automate-hold.sh and test-machine-health.sh carry local wall-clock seconds (macOS, loaded), not CI times.
 1	loomwright/scripts/adapters/providers/test-lens-compare.sh
 24	loomwright/scripts/adapters/providers/test-lens-run.sh
 37	loomwright/scripts/test-add-orientation.sh
@@ -20,6 +21,7 @@
 15	loomwright/scripts/test-automate-dismissed.sh
 9	loomwright/scripts/test-automate-helpers-dispatch.sh
 86	loomwright/scripts/test-automate-helpers.sh
+30	loomwright/scripts/test-automate-hold.sh
 32	loomwright/scripts/test-automate-lanes.sh
 20	loomwright/scripts/test-automate-lanes.2.sh
 89	loomwright/scripts/test-automate-next-step.2.sh
@@ -73,6 +75,7 @@
 8	loomwright/scripts/test-insights.sh
 7	loomwright/scripts/test-lane-sampler.sh
 20	loomwright/scripts/test-lessons.sh
+6	loomwright/scripts/test-machine-health.sh
 1	loomwright/scripts/test-machine-load.sh
 0	loomwright/scripts/test-measure-heal-signal-distribution.sh
 1	loomwright/scripts/test-measure-heal-signal.sh

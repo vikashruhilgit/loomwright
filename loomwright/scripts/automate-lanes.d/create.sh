@@ -29,6 +29,11 @@ lanes_create() {
   [ "$(basename "$rdir")" = automate ] && [ "$(basename "$(dirname "$rdir")")" = .supervisor ] \
     || die "lane-create: run file must live in <primary>/.supervisor/automate/"
   primary="$(cd "$rdir/../.." && pwd -P)"
+  # a held run starts no new lane (a new wave, or single-lane mode's next item): automate-hold.sh
+  local hw
+  if hw="$(bash "${LOOMWRIGHT_HOLD_CMD:-$HERE/automate-hold.sh}" check "$rdir/$parent.md" 2>/dev/null)" && [ -n "$hw" ]; then
+    die "lane-create: refused — the run is held ($hw); nothing created — release it first (automate-hold.sh release)"
+  fi
   [ "$(git -C "$primary" rev-parse --show-toplevel 2>/dev/null)" = "$primary" ] || die "lane-create: $primary is not a git checkout root"
   [ -f "$primary/$item" ] || die "lane-create: item not found in the primary: $item"
   local url; url="$(git -C "$primary" remote get-url origin 2>/dev/null)"

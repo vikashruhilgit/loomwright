@@ -104,6 +104,11 @@
 #                  `held for load: <state> load1=<n>`; a held caller still times out at --wait.
 #                  The gate never signals any process; `status`, `dir` and `release` never take its
 #                  mutex or run its reader. Lock order is always repo mutex, then machine mutex.
+# HOLD             before the machine gate, a caller whose checkout (or lane clone) belongs to a run
+#                  held under load (automate-hold.sh check-checkout; skills/automate-loop/lanes.md
+#                  "Hold under load") waits, `status` showing `held for load: hold: <by> since <ts>`,
+#                  keeping its ticket; the hold is re-read every poll and is fail-SAFE (unreadable ⇒
+#                  no hold). It never signals a process.
 #
 # Honest limits: (1) pid reuse — a recycled pid makes a dead holder look alive until it exits too
 # (a slot's start time is recorded for humans, not checked). The machine list and the nested-holder
@@ -442,6 +447,8 @@ try_claim() {
     c="$(rec_field "$D/tickets/$t" 5)"
     is_uint "$c" && [ "$c" -gt 0 ] && [ "$h" -ge $((10#$c)) ] || return 1   # FAIR
   done
+  # the owner's hold of this checkout's run (or this lane): no slot until it is released (automate-hold.sh)
+  if [ -n "$HOLD_WHY" ]; then HELD="held for load: $HOLD_WHY"; return 1; fi
   machine_admit || return 1   # MACHINE
   k=1; while [ -e "$D/slots/$k" ]; do k=$((k + 1)); done   # LOWEST
   s="$D/slots/$k"
@@ -551,6 +558,7 @@ cmd_acquire() {
   while :; do
     # +1 s: a mutex held for milliseconds right at the deadline (or with --wait 0) is still waited out.
     read_load; need_ancestry; boot_epoch   # outside every mutex: a slow reader never holds anyone else up
+    read_hold
     if mutex_lock $((deadline + 1)); then
       # Our ticket vanished or was overwritten (a writer outside this mutex): take a fresh one.
       if [ -z "$MY_TICKET" ] || [ "$(rec_field "$D/tickets/$MY_TICKET" 1)" != "$PID" ]; then
@@ -590,6 +598,15 @@ cmd_acquire() {
     sleep "$POLL" >/dev/null 2>&1 &
     wait "$!"
   done
+}
+
+# read_hold — HOLD_WHY = `hold: <by> since <ts>` while this checkout's run (or this lane) is held by
+# automate-hold.sh, else empty. Outside every mutex; fail SAFE (an unreadable hold is no hold).
+read_hold() {
+  HOLD_WHY=""
+  [ -f "$HOLD_CMD" ] || return 0
+  HOLD_WHY="$(bash "$HOLD_CMD" check-checkout "$CHECKOUT" 2>/dev/null </dev/null | head -n 1)" || HOLD_WHY=""
+  return 0
 }
 
 # release_machine PID — drop PID's machine-wide record (no mutex: a remove never waits on the gate).
@@ -649,6 +666,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MD="${LOOMWRIGHT_MACHINE_STATE_DIR:-$HOME/.local/state/loomwright/machine}"
 MLK="$MD/mutex.lnk"
 LOAD_CMD="${LOOMWRIGHT_MACHINE_LOAD_CMD:-$HERE/machine-load.sh}"
+HOLD_CMD="${LOOMWRIGHT_HOLD_CMD:-$HERE/automate-hold.sh}"; HOLD_WHY=""
 RECHECK="${LOOMWRIGHT_MACHINE_LOAD_RECHECK:-15}"; is_uint "$RECHECK" || RECHECK=15; RECHECK=$((10#$RECHECK))
 LOAD_STATE=unknown; LOAD1=unknown; LOAD_AT=""; HELD=""; MACHINE_REC=""; NESTED_IN=""; MH=0; MJ=0; ANCESTRY=""
 RP=""; RF=""; LOAD_STALE=60; BOOT=""; BOOT_READ=0; FOLDED=""

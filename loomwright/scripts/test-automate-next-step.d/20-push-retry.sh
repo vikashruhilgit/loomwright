@@ -307,6 +307,140 @@ LEG_MSG=""
 if leg_psm_causes "$DRIVER"; then ok "PS6: check_red with a named check and check_red_unrelated with check: null settle at the moved head; check: null with a red rollup keeps the escalated park"
 else no "PS6: $LEG_MSG"; fi
 
+# ---- the settle at a MOVED head with NO drain there (lane L6, PR #1155): escalated check_pending at sha A (the
+# drain's own state ESCALATED at A, esc_reason check_wait_elapsed); the owner then merged main into the branch and
+# pushed B. No drain has run at B, so neither settle above matches. A resume re-reads the PR: head B, a descendant of
+# A, the checkout at B, MERGEABLE, every check green ⇒ the `settle re-drain` spawn at B (the drain decides READY;
+# nothing is declared here). A rewrite, an unpushed HEAD, a conflict, a pending / red / empty rollup, a status that
+# is not escalated or a cause that is not head-tied ⇒ not this settle; READY recorded at B ⇒ settle-ready instead.
+# pmv_setup <mode> — modes: l6 (the live shape) rewrite unpushed conflicting pend red empty running cause ready-at-b
+pmv_setup() {
+  local mode="$1" rollup="$PRS_GREEN" mg=MERGEABLE cz=check_pending hash f head ca
+  prr_setup - 1 || return 1
+  case "$mode" in
+    rewrite) ( cd "$CASE_ROOT" && export HOME="$CASE_HOME" && eval "export $GIT_ENV" && git checkout -q --orphan pmv-rw \
+                 && git commit -qm rewritten && git branch -q -f "$PRR_BR" pmv-rw && git checkout -q "$PRR_BR" ) >/dev/null 2>&1 \
+               || { LEG_MSG="rewrite setup"; return 1; }
+             PRR_B="$(git -C "$CASE_ROOT" rev-parse HEAD)" ;;
+    conflicting) mg=CONFLICTING ;;
+    pend) rollup="$PRS_PEND" ;;
+    red) rollup="$PRS_RED" ;;
+    empty) rollup='[]' ;;
+    cause) cz=findings ;;
+  esac
+  head="$PRR_B"
+  if [ "$mode" = unpushed ]; then
+    ( cd "$CASE_ROOT" && export HOME="$CASE_HOME" && eval "export $GIT_ENV" && printf 'c\n' >> f && git commit -qam C ) >/dev/null 2>&1 \
+      || { LEG_MSG="unpushed setup"; return 1; }
+  fi
+  if [ "$mode" = running ]; then
+    in_case "$DRIVER" "$R_SEAMS" bash "$H" current-set "$CASE_RF" --item "$PRR_ITEM" --status awaiting_merge --pr "$PRR_PR" \
+      --branch "$PRR_BR" --pause-reason awaiting_merge >/dev/null 2>&1 || { LEG_MSG="current-set awaiting_merge refused"; return 1; }
+  fi
+  # every mode carries a check and a sha, so each case is refused by its own guard alone; `empty` records no
+  # named check (check: null), so the empty-rollup guard is the one that refuses it, not the missing `ci` entry
+  ca=(--cause "$cz" --sha "$PRR_A"); [ "$mode" = empty ] || ca+=(--check ci)
+  in_case "$DRIVER" "$R_SEAMS" bash "$H" current-escalation "$CASE_RF" "${ca[@]}" >/dev/null 2>&1 \
+    || { LEG_MSG="current-escalation $cz refused"; return 1; }
+  mkdir -p "$CASE_ROOT/${PRR_ITEM%/*}"; printf '# 39a sweep\n\n## Acceptance Criteria\n- [ ] the sweep runs\n' > "$CASE_ROOT/$PRR_ITEM"
+  hash="$(printf '%s' "$PRR_PR" | shasum | cut -d' ' -f1)"
+  mkdir -p "$CASE_ROOT/.supervisor/review-heal"; f="$CASE_ROOT/.supervisor/review-heal/$hash.next-step.json"
+  if [ "$mode" = ready-at-b ]; then
+    jq -cn --arg h "$PRR_B" --arg pr "$PRR_PR" '{decision: "READY", head_sha: $h, result_text: ("REVIEW_HEAL_RESULT:\n  schema_version: 2\n  decision: READY\n  iterations: 2\n  issues_fixed: 0\n  remaining_issues: 0\n  pr_url: \"" + $pr + "\"\n  notified: true\n  rounds: 2\n  max_rounds: 5\n  fix_cycles: 0\n  repeat_check_failure: false\n  unresolved_bot_feedback: false\n  termination_reason: converged\n  rules_gate: none")}' > "$f"
+  else
+    jq -cn --arg h "$PRR_A" '{decision: "ESCALATED", esc_reason: "check_wait_elapsed", head_sha: $h}' > "$f"
+  fi
+  printf '0\tpr view %s --json state,headRefOid,mergeable,statusCheckRollup\t{"state":"OPEN","headRefOid":"%s","mergeable":"%s","statusCheckRollup":%s}\n' \
+    "$PRR_PR" "$head" "$mg" "$rollup" > "$CASE_DIR/gh.pre"
+  cat "$CASE_GH" >> "$CASE_DIR/gh.pre" && mv "$CASE_DIR/gh.pre" "$CASE_GH"
+}
+# PS7: L6's exact shape ⇒ the settle re-drain spawn at B, ## Current running, ONE settle line naming the move; its
+# READY DRAIN report runs through GATE to the awaiting_merge park with ready_sha B
+leg_pmv_settle() {
+  local drv="$1" rd
+  pmv_setup l6 || return 1
+  ns_call "$drv" --start pick --session-id "$P_SID" --non-interactive
+  printf '%s' "$NC_OUT" | jq -e --arg h "$PRR_B" '.do == "spawn" and .step == "settle" and .what == "settle re-drain"
+    and .head_sha == $h and (.drain_invocation | startswith("/review-pr "))' >/dev/null 2>&1 \
+    || { LEG_MSG="L6 shape ⇒ not the settle spawn at B: exit $NC_RC '${NC_OUT:0:240}' ${NC_ERR:0:200}"; return 1; }
+  grep -q "^- item: $PRR_ITEM | status: running " "$CASE_RF" && ! grep -q '^- escalation_cause: ' "$CASE_RF" \
+    && [ "$(grep -c ' settle: ' "$CASE_RF")" = 1 ] \
+    && grep -qE "^- [0-9TZ:-]+ settle: $PRR_PR escalated check_pending \(ci\) at ${PRR_A}; the head moved to ${PRR_B} \(owner fix\), MERGEABLE and every check completed and green — re-entering the drain at ${PRR_B}$" "$CASE_RF" \
+    || { LEG_MSG="at the spawn: $(sed -n '/^## Current/,/^## Progress/p' "$CASE_RF" | tr '\n' ';') $(grep 'settle:' "$CASE_RF")"; return 1; }
+  rd="$(jq -cn --arg pr "$PRR_PR" --arg h "$PRR_B" '{review_heal_result: ("REVIEW_HEAL_RESULT:\n  schema_version: 2\n  decision: READY\n  iterations: 1\n  issues_fixed: 0\n  remaining_issues: 0\n  pr_url: \"" + $pr + "\"\n  notified: true\n  rounds: 3\n  max_rounds: 5\n  fix_cycles: 0\n  repeat_check_failure: false\n  unresolved_bot_feedback: false\n  termination_reason: converged\n  rules_gate: none"), head_sha: $h, ready_sha: $h}')"
+  ns_call "$drv" --result "$rd"
+  printf '%s' "$NC_OUT" | jq -e '.do == "park"' >/dev/null 2>&1 \
+    || { LEG_MSG="the settle re-drain's report did not reach a park: exit $NC_RC '${NC_OUT:0:220}' ${NC_ERR:0:200}"; return 1; }
+  grep -qE "^- [0-9TZ:-]+ owned drain started \(settle re-drain\) — /review-pr $PRR_PR .* @ ${PRR_B}$" "$CASE_RF" \
+    && grep -qE "^- [0-9TZ:-]+ settle re-drain READY \(converged" "$CASE_RF" && grep -q "^- ready_sha: ${PRR_B} " "$CASE_RF" \
+    && grep -q "^- item: $PRR_ITEM | status: awaiting_merge " "$CASE_RF" \
+    || { LEG_MSG="after the report: $(grep -nE 'settle|drain|ready_sha|status:' "$CASE_RF" | tail -n 6 | tr '\n' ';')"; return 1; }
+  return 0
+}
+# PS8: each guard ⇒ not this settle — no spawn, no settle line; escalated ⇒ the escalated open-PR park with the cause
+# kept; awaiting_merge ⇒ no settle; READY recorded at B ⇒ settle-ready (no spawn, its own READY line)
+leg_pmv_guards() {
+  local drv="$1" c
+  for c in rewrite unpushed conflicting pend red empty running cause ready-at-b; do
+    pmv_setup "$c" || return 1
+    ns_call "$drv" --start pick --session-id "$P_SID" --non-interactive
+    ! printf '%s' "$NC_OUT" | jq -e '.do == "spawn"' >/dev/null 2>&1 \
+      || { LEG_MSG="$c ⇒ a spawn: '${NC_OUT:0:200}'"; return 1; }
+    case "$c" in
+      ready-at-b)
+        grep -qE "^- [0-9TZ:-]+ settle: $PRR_PR escalated check_pending \(ci\) at ${PRR_A}; the head moved to ${PRR_B}, where the drain's own state records READY" "$CASE_RF" \
+          && ! grep -q '(owner fix)' "$CASE_RF" \
+          || { LEG_MSG="$c ⇒ not settle-ready: exit $NC_RC '${NC_OUT:0:200}' $(grep 'settle:' "$CASE_RF")"; return 1; } ;;
+      running)
+        ! grep -q ' settle: ' "$CASE_RF" || { LEG_MSG="$c ⇒ a settle line: $(grep 'settle:' "$CASE_RF")"; return 1; } ;;
+      cause)
+        prr_is_park && ! grep -q ' settle: ' "$CASE_RF" && grep -q '^- escalation_cause: findings' "$CASE_RF" \
+          || { LEG_MSG="$c ⇒ '${NC_OUT:0:200}' ${NC_ERR:0:120} (want the escalated park)"; return 1; } ;;
+      *)
+        prr_is_park && ! grep -q ' settle: ' "$CASE_RF" && grep -q '^- escalation_cause: check_pending ' "$CASE_RF" \
+          || { LEG_MSG="$c ⇒ '${NC_OUT:0:200}' ${NC_ERR:0:120} (want the escalated park)"; return 1; } ;;
+    esac
+  done
+  return 0
+}
+LEG_MSG=""
+if leg_pmv_settle "$DRIVER"; then ok "PS7: escalated check_pending at A, the owner moved the head to B (A its ancestor) with no drain at B, MERGEABLE, every check green ⇒ the settle re-drain spawn at B, its READY report through GATE to the park"
+else no "PS7: $LEG_MSG"; fi
+LEG_MSG=""
+if leg_pmv_guards "$DRIVER"; then ok "PS8: a rewrite, an unpushed HEAD, CONFLICTING, pending / red / empty rollup, a status not escalated or a cause not head-tied ⇒ no settle; READY at B ⇒ settle-ready"
+else no "PS8: $LEG_MSG"; fi
+
+# PS9: the moved settle's sidecar keys never label a LATER settle. The settle step deletes settle_moved / settle_from
+# once its line is written (asserted right after the spawn); the re-drain then ESCALATED and the item re-parked
+# check_pending at B itself; the next pick at the unchanged head ⇒ the plain settle line, never a second "(owner fix)"
+leg_pmv_stale() {
+  local drv="$1" sc ed
+  pmv_setup l6 || return 1
+  ns_call "$drv" --start pick --session-id "$P_SID" --non-interactive
+  printf '%s' "$NC_OUT" | jq -e '.do == "spawn" and .step == "settle"' >/dev/null 2>&1 || { LEG_MSG="no first settle spawn: '${NC_OUT:0:200}'"; return 1; }
+  sc="$CASE_ROOT/.supervisor/automate/$P_RUN.next-step.json"
+  jq -e 'has("settle_moved") or has("settle_from") | not' "$sc" >/dev/null 2>&1 \
+    || { LEG_MSG="the moved settle's keys outlived its line: $(jq -c '{settle_moved, settle_from}' "$sc" 2>&1)"; return 1; }
+  ed="$(jq -cn --arg pr "$PRR_PR" --arg h "$PRR_B" '{review_heal_result: ("REVIEW_HEAL_RESULT:\n  schema_version: 2\n  decision: ESCALATED\n  iterations: 1\n  issues_fixed: 0\n  remaining_issues: 1\n  pr_url: \"" + $pr + "\"\n  notified: true\n  rounds: 2\n  max_rounds: 5\n  fix_cycles: 0\n  repeat_check_failure: false\n  unresolved_bot_feedback: false\n  rules_gate: none\n  escalation_cause: findings"), head_sha: $h}')"
+  ns_call "$drv" --result "$ed"
+  printf '%s' "$NC_OUT" | jq -e '.do == "park"' >/dev/null 2>&1 || { LEG_MSG="the ESCALATED re-drain did not park: '${NC_OUT:0:200}' ${NC_ERR:0:160}"; return 1; }
+  [ "$(grep -c '(owner fix)' "$CASE_RF")" = 1 ] || { LEG_MSG="precondition: no moved settle line recorded"; return 1; }
+  in_case "$DRIVER" "$R_SEAMS" bash "$H" current-escalation "$CASE_RF" --cause check_pending --check ci --sha "$PRR_B" >/dev/null 2>&1 \
+    || { LEG_MSG="re-seed check_pending at B refused"; return 1; }
+  printf '0\tpr view %s --json state,headRefOid,statusCheckRollup\t{"state":"OPEN","headRefOid":"%s","statusCheckRollup":%s}\n' "$PRR_PR" "$PRR_B" "$PRS_GREEN" > "$CASE_DIR/gh.pre"
+  cat "$CASE_GH" >> "$CASE_DIR/gh.pre" && mv "$CASE_DIR/gh.pre" "$CASE_GH"
+  ns_call "$drv" --start pick --session-id "$P_SID" --non-interactive
+  printf '%s' "$NC_OUT" | jq -e --arg h "$PRR_B" '.do == "spawn" and .step == "settle" and .head_sha == $h' >/dev/null 2>&1 \
+    || { LEG_MSG="the later settle at B is not a settle spawn: exit $NC_RC '${NC_OUT:0:200}' ${NC_ERR:0:160}"; return 1; }
+  [ "$(grep -c '(owner fix)' "$CASE_RF")" = 1 ] \
+    && grep -qE "^- [0-9TZ:-]+ settle: $PRR_PR escalated check_pending \(ci\) — every check at ${PRR_B} is completed and green; re-entering the drain" "$CASE_RF" \
+    || { LEG_MSG="the later settle was mislabeled: $(grep ' settle: ' "$CASE_RF" | tr '\n' ';')"; return 1; }
+  return 0
+}
+LEG_MSG=""
+if leg_pmv_stale "$DRIVER"; then ok "PS9: a later plain settle at the same head, in the same session, writes the plain settle line — the moved settle's keys never relabel it"
+else no "PS9: $LEG_MSG"; fi
+
 # ---- the push retry through the REAL publish guard (lane L1, PR #1130): the lane's Supervisor run still reads
 # running, so the guard gates the retried push and wants a finalize-gate marker for that run's plugin session at
 # HEAD. The spawn's push lines are run here exactly as the model runs them — each one first through the real

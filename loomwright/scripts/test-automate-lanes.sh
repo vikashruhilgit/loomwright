@@ -107,7 +107,7 @@
 #     changelog.d/ exempt, _lanes_declared's LD_TOUCHES contract kept; one mutation control per Pin mutations row
 #   E890 an escalated / failed / drain_died lane whose PR closed unmerged reads `gone` and lane-remove --abandon
 #     records + pushes it; OPEN / hand-MERGED / unreadable keep the park; rate_limit untouched; mutation control
-#   SJ lane-status JSON for the Orca panel (09-status-json): run_status / active / park_reason on --json, --list
+#   SJ lane-status JSON for the Orca panel (09-status-json): run_status / active / park_reason / hold on --json, --list
 #     [--json] [--root] [--all], --inbox --json, --resources --json — committed goldens under
 #     fixtures/lane-status-json/ + the run_status mutation control
 #   HS per-lane host state dir (11-lane-host-state): under host mode two lanes of one parent get distinct private
