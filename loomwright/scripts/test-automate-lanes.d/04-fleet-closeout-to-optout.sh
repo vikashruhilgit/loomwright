@@ -217,7 +217,7 @@ check "AF14f … and no second registry line" "$(grep -c '^- fleet closeout regi
 # AF14g a silent proc-registry.sh summary (a stub beside a bundle copy; every other entry symlinked) ⇒ the pinned
 # skipped form, still ONE line directly before the sweep line
 RGD="$T/fc-regsilent"; rm -rf "$RGD"; mkdir -p "$RGD"
-_ln=(); for e in "$HERE"/*; do case "${e##*/}" in automate-lanes.sh|proc-registry.sh) ;; *) _ln+=("$e") ;; esac; done; ln -s "${_ln[@]}" "$RGD/"
+_ln=(); for e in "$HERE"/*; do case "${e##*/}" in automate-lanes.sh|proc-registry.sh) ;; *) _ln+=("$e") ;; esac; done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$RGD/"
 cp "$SB" "$RGD/automate-lanes.sh"; printf '#!/usr/bin/env bash\nexit 0\n' > "$RGD/proc-registry.sh"
 fc_parent automate-2026-10-11-160000; RF18="$FCRF"
 out="$(FC_S="$RGD/automate-lanes.sh" LOOMWRIGHT_LANES_SWEEP="$T/sw-stub.sh" fc fleet-closeout "$RF18")"
@@ -496,11 +496,17 @@ ws_leg() { # <merge-watch file the line is read from> <tag> — prints `alive` |
   cmd="$(ws_sub "$cmd" '<runfile> <item> <pr_url>' "'$rf' reqs/a.md '$SLPR'")"
   cmd="$(ws_sub "$cmd" ' automate-merge-watch.sh ' " '$HERE/automate-merge-watch.sh' ")"
   gl="$d/gh-calls"
-  LOOMWRIGHT_GH_BIN="$T/ws-gh" WS_GH_LOG="$gl" LOOMWRIGHT_MERGE_WATCH_INTERVAL=1 bash -c "$cmd" </dev/null >/dev/null 2>&1 & p=$!
-  i=0; while kill -0 "$p" 2>/dev/null && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+  # The host is launched with SIGHUP at its DEFAULT disposition (perl resets it, then execs): a shell cannot
+  # un-ignore a signal it inherited ignored, so a suite started under nohup (or any HUP-ignoring parent)
+  # passed that on to the watcher, the line WITHOUT nohup survived the hang-up too, and SL11c read `alive`.
+  LOOMWRIGHT_GH_BIN="$T/ws-gh" WS_GH_LOG="$gl" LOOMWRIGHT_MERGE_WATCH_INTERVAL=1 \
+    perl -e '$SIG{HUP} = "DEFAULT"; exec @ARGV or die "exec: $!"' bash -c "$cmd" </dev/null >/dev/null 2>&1 & p=$!
+  # Condition waits with bounds that only a broken line reaches (5 s ones read `parent-blocked` / `no-marker`
+  # on a loaded machine, where a fork and a file write can take seconds).
+  WAIT_LIB_WHAT="the launch host to return" wait_for_cmd 30 eval '! kill -0 "$p"' 2>/dev/null
   if kill -0 "$p" 2>/dev/null; then pkill -TERM -P "$p" 2>/dev/null; kill -TERM "$p" 2>/dev/null; wait "$p" 2>/dev/null; echo parent-blocked; return 0; fi
   wait "$p" 2>/dev/null
-  i=0; while [ ! -s "$d/.supervisor/automate/ws-$tag.merge-watch" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+  WAIT_LIB_WHAT="the watcher's marker" wait_for_cmd 30 test -s "$d/.supervisor/automate/ws-$tag.merge-watch" 2>/dev/null
   wp="$(awk -F'\t' '$1 == "pid" { print $2 }' "$d/.supervisor/automate/ws-$tag.merge-watch" 2>/dev/null)"
   [ -n "$wp" ] || { echo no-marker; return 0; }
   kill -HUP "$wp" 2>/dev/null   # the hang-up a host's exit delivers to what it started

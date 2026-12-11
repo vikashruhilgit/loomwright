@@ -281,11 +281,14 @@ TAB="$(printf '\t')"
 # any setup. `bash test-automate-next-step.sh --all` still runs every part in one process.
 # Rebalanced 2026-12-09: group 2 took 619 s on CI (69 % of the cap) and timed out at 902 s on a runner ~24 %
 # slower than usual, once 05-fresh-phases grew; 12-dismissed-batch (~60 s locally) moved to group 1 (290 s on CI).
+# Rebalanced 2026-12-11 to ~150 s a group on a quiet CI runner (its per-part `(part X: Ns)` lines): the four
+# groups took 533 / 443 / 225 / 462 s, and 05-fresh-phases (246 s) and 13-merge-parked (139 s) were each split
+# in two (05b-fresh-relaunch; 13b-merge-parked-pins, both sourcing 13-merge-parked-lib.sh).
 # usage: test-automate-next-step.sh [--group <g> | --all | --part <part>]
 # --part <part> runs ONE part after the shared setup — what a part file run directly does (it re-enters this
 # runner for itself), so `bash test-automate-next-step.d/<part>.sh` (a pin-mutation run) is a real test run.
-TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 14-cheap-persist 15-source-requirement 16-pr-claim 17-usage-budget 18-same-session 19-budget-record 20-push-retry 21-load-hold"
-TNS_GROUPS="1=01-golden-idem-gates,02-branches,03-run-drain,06-running-system,07-doc-mirror,12-dismissed-batch,20-push-retry 2=04-pick-resume,05-fresh-phases,08-coordinator-model,11-mutants-cm 3=09-mutants-tail,10-mutants-pick-fresh,21-load-hold 4=13-merge-parked,14-cheap-persist,15-source-requirement,16-pr-claim,17-usage-budget,18-same-session,19-budget-record"
+TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 05b-fresh-relaunch 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 13b-merge-parked-pins 14-cheap-persist 15-source-requirement 16-pr-claim 17-usage-budget 18-same-session 19-budget-record 20-push-retry 21-load-hold"
+TNS_GROUPS="1=01-golden-idem-gates,06-running-system,07-doc-mirror 2=02-branches 3=03-run-drain 4=04-pick-resume,21-load-hold 5=05-fresh-phases 6=05b-fresh-relaunch 7=08-coordinator-model,10-mutants-pick-fresh 8=09-mutants-tail 9=11-mutants-cm,12-dismissed-batch 10=13-merge-parked,14-cheap-persist 11=13b-merge-parked-pins,15-source-requirement 12=16-pr-claim,17-usage-budget 13=18-same-session,19-budget-record 14=20-push-retry"
 . "$HERE/part-groups-lib.sh"
 if [ "${1:-}" = --part ]; then
   case " $TNS_PARTS " in *" ${2:-} "*) ;; *) echo "  FAIL: --part names no part of TNS_PARTS: '${2:-}'"; exit 1 ;; esac
@@ -678,9 +681,9 @@ leg_registry_line() {
   [ "$(grep -c . <<<"$r")" = 1 ] && [ -n "$s" ] && [ "$r" = "$((s - 1))" ] \
     || { LEG_MSG="registry line(s) at '$(tr '\n' ' ' <<<"$r")', sweep line at '$s' (want ONE, directly before)"; return 1; }
   rm -rf "$d"; mkdir -p "$d"
-  _ln=(); for e in "$HERE"/*; do
+  local _ln; _ln=(); for e in "$HERE"/*; do
     case "${e##*/}" in automate-next-step.sh|proc-registry.sh) ;; *) _ln+=("$e") ;; esac
-  done; ln -s "${_ln[@]}" "$d/"
+  done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$d/"
   cp "$drv" "$d/automate-next-step.sh"; printf '#!/usr/bin/env bash\nexit 0\n' > "$d/proc-registry.sh"
   golden_case termination-queue-resolved "$d/automate-next-step.sh"   # differs from expected.md by design
   [ -z "$DRIVE_ERR" ] || { LEG_MSG="silent summary: $DRIVE_ERR"; return 1; }
@@ -698,9 +701,9 @@ leg_registry_line() {
 leg_settle_line() {
   local drv="$1" d="$WORK/settle-spy" e k last
   rm -rf "$d"; mkdir -p "$d"
-  _ln=(); for e in "$HERE"/*; do
+  local _ln; _ln=(); for e in "$HERE"/*; do
     case "${e##*/}" in automate-next-step.sh|automate-helpers.sh) ;; *) _ln+=("$e") ;; esac
-  done; ln -s "${_ln[@]}" "$d/"
+  done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$d/"
   cp "$drv" "$d/automate-next-step.sh"
   cat > "$d/automate-helpers.sh" <<SPY
 #!/usr/bin/env bash
@@ -1860,7 +1863,7 @@ leg_watch_registry() {
 mw_mutant() {
   local d="$WORK/mut-mw-$1" e c
   rm -rf "$d"; mkdir -p "$d"
-  _ln=(); for e in "$HERE"/*; do [ "${e##*/}" = automate-merge-watch.sh ] || _ln+=("$e"); done; ln -s "${_ln[@]}" "$d/"
+  local _ln; _ln=(); for e in "$HERE"/*; do [ "${e##*/}" = automate-merge-watch.sh ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$d/"
   c="$(grep -c 'proc-registry.sh" register --pid' "$HERE/automate-merge-watch.sh")"
   [ "$c" = 1 ] || { echo "registration line occurs $c time(s)" >&2; return 1; }
   grep -v 'proc-registry.sh" register --pid' "$HERE/automate-merge-watch.sh" > "$d/automate-merge-watch.sh"
@@ -3082,7 +3085,7 @@ build_mutant() {
   # a fresh dir every time: re-linking into a reused one makes `ln -s` follow the old directory
   # symlinks and write self-links into the real scripts/ tree (two mutants sharing a name did)
   d="$WORK/mut-$name"; rm -rf "$d"; mkdir -p "$d"
-  _ln=(); for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || _ln+=("$e"); done; ln -s "${_ln[@]}" "$d/"
+  local _ln; _ln=(); for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$d/"
   case "$repl" in
     -append:*) cp "$DRIVER" "$d/automate-next-step.sh"; printf '%s\n' "${repl#-append:}" >> "$d/automate-next-step.sh" ;;
     *)
@@ -3120,8 +3123,8 @@ build_rf_mutant() {
   local d="$WORK/mut-$1" e l="$2" f="$HERE/automate-helpers.d/runfile.sh" c
   # a fresh dir every time (build_mutant's rule): never re-link into a reused one
   rm -rf "$d"; mkdir -p "$d/automate-helpers.d"
-  _ln=(); for e in "$HERE"/*; do [ "${e##*/}" = automate-helpers.d ] || _ln+=("$e"); done; ln -s "${_ln[@]}" "$d/"
-  _ln=(); for e in "$HERE/automate-helpers.d"/*; do [ "${e##*/}" = runfile.sh ] || _ln+=("$e"); done; ln -s "${_ln[@]}" "$d/automate-helpers.d/"
+  local _ln; _ln=(); for e in "$HERE"/*; do [ "${e##*/}" = automate-helpers.d ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$d/"
+  _ln=(); for e in "$HERE/automate-helpers.d"/*; do [ "${e##*/}" = runfile.sh ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$d/automate-helpers.d/"
   c="$(grep -cxF -- "$l" "$f")"
   [ "$c" = 1 ] || { echo "drop line occurs $c time(s)" >&2; return 1; }
   grep -vxF -- "$l" "$f" > "$d/automate-helpers.d/runfile.sh"
@@ -3171,6 +3174,7 @@ pg_want 02-branches           && tns_part 02-branches           && . "$TNS_D/02-
 pg_want 03-run-drain          && tns_part 03-run-drain          && . "$TNS_D/03-run-drain.sh"
 pg_want 04-pick-resume        && tns_part 04-pick-resume        && . "$TNS_D/04-pick-resume.sh"
 pg_want 05-fresh-phases       && tns_part 05-fresh-phases       && . "$TNS_D/05-fresh-phases.sh"
+pg_want 05b-fresh-relaunch    && tns_part 05b-fresh-relaunch    && . "$TNS_D/05b-fresh-relaunch.sh"
 pg_want 06-running-system     && tns_part 06-running-system     && . "$TNS_D/06-running-system.sh"
 pg_want 07-doc-mirror         && tns_part 07-doc-mirror         && . "$TNS_D/07-doc-mirror.sh"
 pg_want 08-coordinator-model  && tns_part 08-coordinator-model  && . "$TNS_D/08-coordinator-model.sh"
@@ -3179,6 +3183,7 @@ pg_want 10-mutants-pick-fresh && tns_part 10-mutants-pick-fresh && . "$TNS_D/10-
 pg_want 11-mutants-cm         && tns_part 11-mutants-cm         && . "$TNS_D/11-mutants-cm.sh"
 pg_want 12-dismissed-batch    && tns_part 12-dismissed-batch    && . "$TNS_D/12-dismissed-batch.sh"
 pg_want 13-merge-parked       && tns_part 13-merge-parked       && . "$TNS_D/13-merge-parked.sh"
+pg_want 13b-merge-parked-pins && tns_part 13b-merge-parked-pins && . "$TNS_D/13b-merge-parked-pins.sh"
 pg_want 14-cheap-persist      && tns_part 14-cheap-persist      && . "$TNS_D/14-cheap-persist.sh"
 pg_want 15-source-requirement  && tns_part 15-source-requirement  && . "$TNS_D/15-source-requirement.sh"
 pg_want 16-pr-claim           && tns_part 16-pr-claim           && . "$TNS_D/16-pr-claim.sh"

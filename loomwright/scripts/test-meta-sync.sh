@@ -282,6 +282,19 @@
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# ---- pool groups (part-groups-lib.sh) ---------------------------------------
+# One process ran the four parts in 264 s on a quiet CI runner (29 % of run-self-tests.sh's 900 s cap,
+# and over the ~150 s a script may take), and every part is independent after the shared setup. Group 1
+# runs from this file, group <g> from test-meta-sync.<g>.sh (which only execs `--group <g>`), so the pool
+# runs them at once; each group runs the SG legs over the parts it sourced, so every part is still scanned
+# once. TMS_GROUPS is the ONE map, checked before any setup.
+# usage: test-meta-sync.sh [--group <g> | --all]
+TMS_PARTS="01-sync-core 02-guards-mode-base 03-mutants-scrub-allowlist 04-learning-stores"
+TMS_GROUPS="1=01-sync-core 2=02-guards-mode-base,03-mutants-scrub-allowlist 3=04-learning-stores"
+. "$HERE/part-groups-lib.sh"
+pg_select "$HERE/test-meta-sync.sh" "$TMS_PARTS" "$TMS_GROUPS" "$@" || exit 1
+set --
+echo "== test-meta-sync: $PG_LABEL =="
 SUT="$HERE/meta-sync.sh"
 SCRIPT="$SUT"
 BR="loomwright-meta"
@@ -362,12 +375,11 @@ cd() { if [ "$#" -ge 1 ] && [ -z "$1" ]; then echo "cd: empty directory operand 
 TMS_D="$HERE/test-meta-sync.d"
 # tms_part also records the part, so the SG legs below read the names this file sourced.
 TMS_DONE=""
-. "$HERE/part-groups-lib.sh"   # pg_tick: each part's wall time in the log
 tms_part() { [ -f "$TMS_D/$1.sh" ] && [ -r "$TMS_D/$1.sh" ] || { echo "  FAIL: missing test part: test-meta-sync.d/$1.sh"; exit 1; }; TMS_DONE="$TMS_DONE $1"; pg_tick "$1"; }
-tms_part 01-sync-core;                . "$TMS_D/01-sync-core.sh"
-tms_part 02-guards-mode-base;         . "$TMS_D/02-guards-mode-base.sh"
-tms_part 03-mutants-scrub-allowlist;  . "$TMS_D/03-mutants-scrub-allowlist.sh"
-tms_part 04-learning-stores;          . "$TMS_D/04-learning-stores.sh"
+pg_want 01-sync-core && { tms_part 01-sync-core;                . "$TMS_D/01-sync-core.sh"; }
+pg_want 02-guards-mode-base && { tms_part 02-guards-mode-base;         . "$TMS_D/02-guards-mode-base.sh"; }
+pg_want 03-mutants-scrub-allowlist && { tms_part 03-mutants-scrub-allowlist;  . "$TMS_D/03-mutants-scrub-allowlist.sh"; }
+pg_want 04-learning-stores && { tms_part 04-learning-stores;          . "$TMS_D/04-learning-stores.sh"; }
 pg_tick
 
 # ---- SG. a part refuses to run standalone; a fixture cd group stops on a failed cd ----------
@@ -463,5 +475,6 @@ for sg_f in sg_scan_of sg_first_of sg_cd_of; do
   fi
 done
 echo
-echo "test-meta-sync: $pass passed, $fail failed"
+[ "$TMS_DONE " = "$PG_SEL" ] || no "parts sourced ($TMS_DONE) differ from the parts selected ($PG_SEL): a TMS_PARTS entry has no source line"
+echo "test-meta-sync: $pass passed, $fail failed ($PG_LABEL)"
 [ "$fail" -eq 0 ]

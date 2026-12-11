@@ -669,7 +669,7 @@ else no "FP: $FP_MSG"; fi
 # mutation control: a driver copy writing the phase suffix BEFORE the item (`session_id <sid> phase=<p> (<item>)`)
 # ⇒ pi_cc_ids no longer finds `<item>)` after ` (` and --per-item misses the phase ids
 FPM="$(mktemp -d)"
-_ln=(); for e in "$HERE"/*; do [ "$e" = "$DRV" ] || _ln+=("$e"); done; ln -s "${_ln[@]}" "$FPM/"
+_ln=(); for e in "$HERE"/*; do [ "$e" = "$DRV" ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$FPM/"
 sed -E 's/session_id \$sid \(\$ITEM\) phase=([a-z-]+)"/session_id $sid phase=\1 ($ITEM)"/' "$DRV" > "$FPM/automate-next-step.sh"
 if [ "$(grep -c 'phase=[a-z-]* (\$ITEM)"' "$FPM/automate-next-step.sh")" = 3 ] && bash -n "$FPM/automate-next-step.sh"; then
   FP_MSG=""

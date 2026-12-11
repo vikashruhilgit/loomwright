@@ -606,8 +606,8 @@ stub_write_run_dir() {
   rm -rf "$d"; mkdir -p "$d/adapters/providers"
   for f in resolve-routing.sh resolve-egress-config.sh setup-providers.sh contained-path-lib.sh; do cp "$HERE/$f" "$d/$f"; done
   cp "$e" "$d/setup-routing.sh"
-  _ln=(); for f in "$HERE/adapters"/*; do [ "${f##*/}" = providers ] || _ln+=("$f"); done; ln -s "${_ln[@]}" "$d/adapters/"
-  _ln=(); for f in "$HERE/adapters/providers"/*; do [ "${f##*/}" = write-run.sh ] || _ln+=("$f"); done; ln -s "${_ln[@]}" "$d/adapters/providers/"
+  local _ln; _ln=(); for f in "$HERE/adapters"/*; do [ "${f##*/}" = providers ] || _ln+=("$f"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$d/adapters/"
+  _ln=(); for f in "$HERE/adapters/providers"/*; do [ "${f##*/}" = write-run.sh ] || _ln+=("$f"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$d/adapters/providers/"
   [ "$mode" = silent ] && printf '#!/usr/bin/env bash\nexit 0\n' > "$d/adapters/providers/write-run.sh"
   return 0
 }

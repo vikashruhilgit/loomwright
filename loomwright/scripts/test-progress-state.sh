@@ -973,7 +973,7 @@ fi
 scratch_scripts() {
   local d f
   d="$(mktemp -d)"; d="$(cd "$d" && pwd -P)"; CLEANUP_DIRS+=("$d")
-  _ln=(); for f in "$SCRIPT_DIR"/*; do _ln+=("$f"); done; ln -s "${_ln[@]}" "$d/" 2>/dev/null || true
+  local _ln; _ln=(); for f in "$SCRIPT_DIR"/*; do _ln+=("$f"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$d/" 2>/dev/null || true
   rm -f "$d/$3"
   sed "$2" "$SCRIPT_DIR/$3" > "$d/$3"
   if cmp -s "$d/$3" "$SCRIPT_DIR/$3" || [ ! -s "$d/$3" ] || ! bash -n "$d/$3" 2>/dev/null; then MUTOK=0; else MUTOK=1; fi

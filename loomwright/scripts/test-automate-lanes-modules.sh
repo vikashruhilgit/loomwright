@@ -271,13 +271,13 @@ else
   BD="$T/base"; mkdir -p "$BD"
   _ln=(); for e in "$HERE"/*; do
     case "${e##*/}" in automate-lanes.sh|automate-lanes.d) ;; *) _ln+=("$e") ;; esac
-  done; ln -s "${_ln[@]}" "$BD/"
+  done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$BD/"
   cp "$BASE_BLOB" "$BD/automate-lanes.sh"
   # The split as it landed, laid out the same way: its entry point + modules beside the same symlinks.
   SD="$T/splitrun"; mkdir -p "$SD"
   _ln=(); for e in "$HERE"/*; do
     case "${e##*/}" in automate-lanes.sh|automate-lanes.d) ;; *) _ln+=("$e") ;; esac
-  done; ln -s "${_ln[@]}" "$SD/"
+  done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$SD/"
   cp -R "$SPLIT_DIR/." "$SD/"; SE="$SD/automate-lanes.sh"
   # same_as_base <entry> [<arg>] — stdout, stderr and rc of <entry> equal the base file's (paths and
   # bash's `<file>: line <n>:` locations normalised: the move changes the file and line, nothing else)

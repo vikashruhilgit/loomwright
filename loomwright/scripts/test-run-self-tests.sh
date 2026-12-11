@@ -94,6 +94,10 @@ T="$(mktemp -d "${TMPDIR:-/tmp}/test-run-self-tests.XXXXXX")" || { echo "mktemp 
 trap 'rm -rf "$T"' EXIT
 export XDG_STATE_HOME="$T/state" LOOMWRIGHT_MACHINE_STATE_DIR="$T/machine" LOOMWRIGHT_MACHINE_LOAD_CMD="$T/load.sh"
 export LOOMWRIGHT_CI_SLOT_POLL=0.2 LOOMWRIGHT_MACHINE_LOAD_RECHECK=1
+# The watchdog knobs come from each leg, never from the caller: CI's suite step exports
+# SELF_TEST_TIMEOUT_STRETCH=1, which every nested run here inherited, so the (TL) legs that need the
+# default stretch ran unstretched and failed on CI only.
+unset SELF_TEST_TIMEOUT SELF_TEST_TIMEOUT_STRETCH SELF_TEST_LOAD_SAMPLE_S
 unset LOOMWRIGHT_CI_SLOTS LOOMWRIGHT_CI_CPUS SELF_TEST_SLOT_WAIT
 cat > "$T/load.sh" <<'EOF'
 echo "load1=1.00"; echo "state=$(cat "$(dirname "$0")/load.state" 2>/dev/null || echo ok)"

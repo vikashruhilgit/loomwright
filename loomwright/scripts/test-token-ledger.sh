@@ -1257,8 +1257,15 @@ mkdir -p "$CONC_DIR"
 # delimiter makes that a syntax error the surrounding `2>/dev/null` would hide.
 sed 's#^  _last_line="$(tail -1 "$LOG_FILE" 2>/dev/null || true)"#&; sleep 0.3#' \
   "$SUT" > "$CONC_DIR/widened-locked.sh" 2>/dev/null
-sed 's#^  if ( set -C; : > "$_lock" ) 2>/dev/null; then#  if false; then#' \
+# The control's window is a BARRIER, not the 0.3 s sleep: after its tail read each firing counts itself into
+# "$_lock.readers" and waits (bounded, 30 s) until both have, so both read the seed and both append however late
+# the second one starts. With the sleep, a second firing that started more than 0.3 s after the first (a loaded
+# machine) read the first's line, deduplicated, and the control saw 2. The locked case keeps the sleep: a
+# working lock serialises the pair whatever the timing, and a barrier there would only wait out its bound.
+sed -e 's#^  if ( set -C; : > "$_lock" ) 2>/dev/null; then#  if false; then#' \
+  -e 's#^  _last_line="$(tail -1 "$LOG_FILE" 2>/dev/null || true)"; sleep 0.3$#  _last_line="$(tail -1 "$LOG_FILE" 2>/dev/null || true)"; printf . >> "$_lock.readers"; _b=0; while [ "$(cat "$_lock.readers" 2>/dev/null | wc -c | tr -d " ")" -lt 2 ] \&\& [ "$_b" -lt 600 ]; do sleep 0.05; _b=$((_b + 1)); done#' \
   "$CONC_DIR/widened-locked.sh" > "$CONC_DIR/widened-unlocked.sh" 2>/dev/null
+grep -qF -- '_lock.readers' "$CONC_DIR/widened-unlocked.sh" 2>/dev/null || : > "$CONC_DIR/widened-unlocked.sh"
 
 # ANTI-VACUITY, and each variant is compared against ITS OWN INPUT rather than
 # against $SUT: widened-unlocked differs from $SUT by the splice alone, so a
@@ -1289,7 +1296,7 @@ else
   CONC_A="$(conc_run "$CONC_DIR/widened-locked.sh" "fixture-conc-locked-001")"
   CONC_B="$(conc_run "$CONC_DIR/widened-unlocked.sh" "fixture-conc-unlocked-001")"
   assert_eq "case21a two CONCURRENT firings of one completion append exactly ONE line (seed + 1 = 2) — the read and the append are one critical section" "2" "$CONC_A"
-  assert_eq "case21b MUTATION CONTROL: with the lock neutered and NOTHING else changed, the same two firings append TWO (seed + 2 = 3) — the check-then-act guard this replaced, failing the way it failed in the field" "3" "$CONC_B"
+  assert_eq "case21b MUTATION CONTROL: with the lock neutered (the window a barrier both firings must reach), the same two firings append TWO (seed + 2 = 3) — the check-then-act guard this replaced, failing the way it failed in the field" "3" "$CONC_B"
 fi
 
 # 21c-21e — THE STRADDLE, which is how case 21a still flaked on loaded CI runners with

@@ -713,7 +713,7 @@ echo "== 14b. (G2) run-root link is fail-safe: missing run-root.sh / refused mar
 # A copied scripts dir whose run-root.sh is absent, then one whose run-root.sh refuses `mark`.
 for RR_CASE in missing refused; do
   RRD="$(plugin_copy_dir)"
-  _ln=(); for e in "$HERE"/*; do case "${e##*/}" in dispatch-pr-review.sh|run-root.sh) ;; *) _ln+=("$e") ;; esac; done; ln -s "${_ln[@]}" "$RRD/"
+  _ln=(); for e in "$HERE"/*; do case "${e##*/}" in dispatch-pr-review.sh|run-root.sh) ;; *) _ln+=("$e") ;; esac; done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$RRD/"
   cp "$DISPATCH" "$RRD/dispatch-pr-review.sh"
   if [ "$RR_CASE" = refused ]; then
     # Refuses `mark` only; sourced or any other verb delegates to the real run-root.sh (siblings source it).
@@ -1576,7 +1576,7 @@ rm -rf "$(dirname "$FX_REPO")"
 # `_dreg` helper's; gated: the line occurs once in the file, the copy non-empty, differing, bash -n) ⇒ the launch
 # still runs but registers nothing — neither the wrapper entry nor its runner session's
 MUTD45="$(plugin_copy_dir)"
-_ln=(); for e in "$HERE"/*; do [ "${e##*/}" = dispatch-pr-review.sh ] || _ln+=("$e"); done; ln -s "${_ln[@]}" "$MUTD45/"
+_ln=(); for e in "$HERE"/*; do [ "${e##*/}" = dispatch-pr-review.sh ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$MUTD45/"
 C45="$(grep -c '"$_reg" register' "$DISPATCH")"
 grep -v '"$_reg" register' "$DISPATCH" > "$MUTD45/dispatch-pr-review.sh"
 if [ "$C45" != 1 ] || [ ! -s "$MUTD45/dispatch-pr-review.sh" ] || cmp -s "$DISPATCH" "$MUTD45/dispatch-pr-review.sh" \
@@ -1654,7 +1654,7 @@ rm -rf "$(dirname "$FX_REPO")"
 # mutation control: WRAPPER without its TERM pass-on (`trap _fwd TERM INT HUP` deleted; gated: exactly one such
 # line, the copy non-empty, differing, bash -n) ⇒ the reap kills the wrapper alone and the runner is orphaned
 MUTD46="$(plugin_copy_dir)"
-_ln=(); for e in "$HERE"/*; do [ "${e##*/}" = dispatch-pr-review.sh ] || _ln+=("$e"); done; ln -s "${_ln[@]}" "$MUTD46/"
+_ln=(); for e in "$HERE"/*; do [ "${e##*/}" = dispatch-pr-review.sh ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$MUTD46/"
 C46="$(grep -c '^trap _fwd TERM INT HUP$' "$DISPATCH")"
 grep -v '^trap _fwd TERM INT HUP$' "$DISPATCH" > "$MUTD46/dispatch-pr-review.sh"
 if [ "$C46" != 1 ] || [ ! -s "$MUTD46/dispatch-pr-review.sh" ] || cmp -s "$DISPATCH" "$MUTD46/dispatch-pr-review.sh" \
@@ -1679,7 +1679,7 @@ rm -rf "$MUTD46"
 # WRAPPER row (gated: one line removed, non-empty, differing, bash -n) — the reproduced bug: KILLed mid-teardown,
 # the lock left behind and no .died.
 MUTD46B="$(plugin_copy_dir)"
-_ln=(); for e in "$HERE"/*; do case "${e##*/}" in worktree-salvage.sh|dispatch-pr-review.sh|proc-registry.sh) ;; *) _ln+=("$e") ;; esac; done; ln -s "${_ln[@]}" "$MUTD46B/"
+_ln=(); for e in "$HERE"/*; do case "${e##*/}" in worktree-salvage.sh|dispatch-pr-review.sh|proc-registry.sh) ;; *) _ln+=("$e") ;; esac; done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$MUTD46B/"
 cp "$DISPATCH" "$MUTD46B/dispatch-pr-review.sh"
 cp "$HERE/proc-registry.sh" "$MUTD46B/proc-registry.sh"
 cat > "$MUTD46B/worktree-salvage.sh" <<'SALEOF'
@@ -1764,7 +1764,7 @@ rm -rf "$(dirname "$FX_REPO")"
 # registration shares with the wrapper's; gated: one such line, the copy non-empty, differing, bash -n) ⇒ the runner
 # runs but no session entry
 MUTD47="$(plugin_copy_dir)"
-_ln=(); for e in "$HERE"/*; do [ "${e##*/}" = dispatch-pr-review.sh ] || _ln+=("$e"); done; ln -s "${_ln[@]}" "$MUTD47/"
+_ln=(); for e in "$HERE"/*; do [ "${e##*/}" = dispatch-pr-review.sh ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$MUTD47/"
 C47="$(grep -c '"$_reg" register' "$DISPATCH")"
 grep -v '"$_reg" register' "$DISPATCH" > "$MUTD47/dispatch-pr-review.sh"
 if [ "$C47" != 1 ] || [ ! -s "$MUTD47/dispatch-pr-review.sh" ] || cmp -s "$DISPATCH" "$MUTD47/dispatch-pr-review.sh" \
@@ -1824,7 +1824,7 @@ CLEOF
   DP_DIED_RC="$(awk -F'\t' '$1 == "exit_code" { print $2 }' "$DP_MARKER.died" 2>/dev/null)"
 }
 MUTD48="$(plugin_copy_dir)"
-_ln=(); for e in "$HERE"/*; do case "${e##*/}" in proc-registry.sh) ;; *) _ln+=("$e") ;; esac; done; ln -s "${_ln[@]}" "$MUTD48/"
+_ln=(); for e in "$HERE"/*; do case "${e##*/}" in proc-registry.sh) ;; *) _ln+=("$e") ;; esac; done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$MUTD48/"
 drain_preterm_run "$MUTD48"
 if [ -n "$DP_WRAP" ] && [ "$DP_TD" -eq 0 ] && [ "$DP_RAN" = 0 ] && [ "$DP_CALLS" = 1 ] && [ "$DP_DIED_RC" = 143 ] \
    && [ ! -d "$DP_LOCK" ] && [ ! -d "$DP_WT" ]; then
@@ -2275,7 +2275,7 @@ echo "== 53. step ②c: a real launch from a folder that is not a loomwright plu
 # another plugin; control: a loomwright manifest launches.
 for C53 in none other loomwright; do
   R53="$(mktemp -d "$PROC_REG_TMP/root53.XXXXXX")"; mkdir -p "$R53/scripts"
-  _ln=(); for e in "$HERE"/*; do [ "${e##*/}" = dispatch-pr-review.sh ] || _ln+=("$e"); done; ln -s "${_ln[@]}" "$R53/scripts/"
+  _ln=(); for e in "$HERE"/*; do [ "${e##*/}" = dispatch-pr-review.sh ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$R53/scripts/"
   cp "$DISPATCH" "$R53/scripts/dispatch-pr-review.sh"
   case "$C53" in
     other)      mkdir -p "$R53/.claude-plugin"; printf '{"name": "stackpack"}\n' > "$R53/.claude-plugin/plugin.json" ;;

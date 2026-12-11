@@ -95,11 +95,29 @@
 #   refusal and unreadable-lane-status fail-closed each dropped (leg_wave_residue), the wtp row no longer replacing the sweep row (leg_worktree_prune),
 #   the sibling scan's registered-worktree exclusion dropped (leg_siblings), the lane-table glob flipped back to
 #   the primary and the sibling scan's run-root lanes-folder skip dropped (leg_linked_run).
+#
+# POOL GROUPS (part-groups-lib.sh): every leg and every mutation control is a PART named in JR_PARTS (a leg by
+# its function name, a control as m-<its mk_mutant name>), and JR_GROUPS maps each part to exactly one pool
+# group: group 1 runs from this file, group <g> >= 2 from test-janitor-report.<g>.sh (which only execs
+# `--group <g>`), so the pool runs them at once. One process ran all 28 legs and 32 controls in 598 s on a
+# quiet CI runner (66 % of run-self-tests.sh's 900 s cap) and timed out at 902 s on a loaded wave build
+# (2026-12-11). Fail CLOSED, before any fixture: the map (pg_select); a `for leg` name or an mk_mutant name
+# that is not in JR_PARTS; and at the end, the parts that ran must equal the parts selected (JR_DONE), so a
+# part named in the map but never reached fails its group. `--all` runs every part in one process, as before.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SUT_REAL="$HERE/janitor-report.sh"
 S="$SUT_REAL"
+# ---- pool groups (part-groups-lib.sh; the header's POOL GROUPS) ----------------------------------------------
+JR_LEGS="leg_report_fixture leg_report_only leg_noninteractive leg_act_stop leg_act_recycled leg_live_session leg_host_session leg_snapshot_fail leg_reap_host leg_sweep_set leg_lock_reclaim leg_act_reap leg_act_sweep leg_act_lane_remove leg_abandoned_removed leg_act_config_restore leg_nostatus leg_cfg_unjudged leg_meta_push_failed leg_run_finalize leg_wave_residue leg_worktree_prune leg_siblings leg_linked_run leg_storage leg_checkout_orphans leg_usage leg_empty_id"
+JR_MUTS="guard extnone regwrite nosession firstword hostself hostbelow snapopen regsnapopen reapwarn reapbelow noset sweeponce reapquoted locknostatus cfgnostatus cfgunjudged mpfread mpfaction abandongone emptyid waveclone wavedone waveodd wavearch waveunread wtpdup sibwt lanesprimary sibrunlanes plugvactive plugvlane"
+JR_PARTS="$JR_LEGS"; for m in $JR_MUTS; do JR_PARTS="$JR_PARTS m-$m"; done
+JR_GROUPS="1=leg_report_fixture,leg_report_only,leg_noninteractive,leg_act_stop,leg_act_recycled,leg_live_session,leg_host_session,leg_snapshot_fail,leg_reap_host,leg_sweep_set,leg_lock_reclaim,leg_act_reap,leg_act_sweep,leg_act_lane_remove 2=leg_abandoned_removed,leg_act_config_restore,leg_nostatus,leg_cfg_unjudged,leg_meta_push_failed,leg_run_finalize,leg_worktree_prune,leg_siblings,leg_linked_run,leg_storage,leg_checkout_orphans,leg_usage,leg_empty_id 3=leg_wave_residue,m-waveclone 4=m-wavedone,m-waveodd 5=m-wavearch,m-waveunread 6=m-guard,m-extnone,m-regwrite,m-nosession,m-firstword,m-hostself,m-hostbelow,m-snapopen,m-regsnapopen,m-reapwarn,m-reapbelow,m-noset,m-sweeponce,m-reapquoted 7=m-locknostatus,m-cfgnostatus,m-cfgunjudged,m-mpfread,m-mpfaction,m-abandongone,m-emptyid,m-wtpdup,m-sibwt,m-lanesprimary,m-sibrunlanes,m-plugvactive,m-plugvlane"
+. "$HERE/part-groups-lib.sh"
+pg_select "$HERE/test-janitor-report.sh" "$JR_PARTS" "$JR_GROUPS" "$@" || exit 1
+set --
+JR_DONE=" "
 PRS="$HERE/proc-registry.sh"
 RLS="$HERE/run-lock.sh"
 . "$HERE/wait-lib.sh"
@@ -156,7 +174,7 @@ STUB
 chmod +x "$BIN/gh" "$BIN/lsof"
 export PATH="$BIN:$PATH"
 # Hermetic machine reads every leg shares (leg_storage points the plugin-cache pair at its own fixture,
-# then restores these). Without them each report walked the REAL ~/.claude/plugins cache (a du and a
+# then restores these). Without them each report walked the REAL plugin cache under HOME (a du and a
 # shasum per cached loomwright version, plus jq on installed_plugins.json) and lane-status --leaks parsed
 # the whole live process table — work on the owner's state, and most of a report's time on a busy Mac
 # with many cached versions and sessions. Nothing here asserts on either: leg_storage builds its cache,
@@ -1005,7 +1023,10 @@ EOF
 
 # ==== run the legs against the real script ===============================================================
 echo "== janitor-report.sh =="
-for leg in leg_report_fixture leg_report_only leg_noninteractive leg_act_stop leg_act_recycled leg_live_session leg_host_session leg_snapshot_fail leg_reap_host leg_sweep_set leg_lock_reclaim leg_act_reap leg_act_sweep leg_act_lane_remove leg_abandoned_removed leg_act_config_restore leg_nostatus leg_cfg_unjudged leg_meta_push_failed leg_run_finalize leg_wave_residue leg_worktree_prune leg_siblings leg_linked_run leg_storage leg_checkout_orphans leg_usage leg_empty_id; do
+echo "-- $PG_LABEL"
+for leg in $JR_LEGS; do
+  pg_want "$leg" || continue
+  JR_DONE="$JR_DONE$leg "
   LEG_FAIL=0; S="$SUT_REAL"; t0="$(date +%s)"; "$leg"; echo "  ($leg: $(( $(date +%s) - t0 ))s)"
 done
 
@@ -1014,6 +1035,8 @@ echo "== mutation controls =="
 MUT=""
 mk_mutant() {   # mk_mutant <name> del <fixed string> | sub <fixed a> <fixed b>
   local name="$1" mode="$2"
+  MUT_PART="m-$name"
+  case " $JR_PARTS " in *" $MUT_PART "*) ;; *) no "mutation control $name is not in JR_PARTS (it would run in no pool group)"; MUT_PART="" ;; esac
   MUT="$WORK/mutant-$name.sh"
   case "$mode" in
     del) awk -v m="$3" 'index($0, m) == 0' "$SUT_REAL" > "$MUT" ;;
@@ -1034,15 +1057,18 @@ gate_mutant() {   # gate_mutant <label> — the lesson-fa32a308 gate
 # The mutant runs from $MDIR — a real dir of symlinks to every scripts/ entry — so its readers resolve
 # beside it and nothing is written into the repo.
 MDIR="$WORK/mscripts"; mkdir -p "$MDIR"
-_ln=(); for f in "$HERE"/*; do _ln+=("$f"); done; ln -s "${_ln[@]}" "$MDIR/"
+_ln=(); for f in "$HERE"/*; do _ln+=("$f"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$MDIR/"
 run_mutant() {   # run_mutant <label> <leg>
-  local m="$MDIR/janitor-report.sh"
+  local m="$MDIR/janitor-report.sh" t0
+  [ -n "$MUT_PART" ] && pg_want "$MUT_PART" || return 0
+  JR_DONE="$JR_DONE$MUT_PART "; t0="$(date +%s)"
   gate_mutant "$1" || return 0
   rm -f "$m"; cp "$MUT" "$m"
   QUIET=1; LEG_FAIL=0; S="$m"
   "$2"
   QUIET=0; S="$SUT_REAL"
   if [ "$LEG_FAIL" = 1 ]; then ok "$1: the mutant turns $2 red"; else no "$1: the mutant PASSES $2 — the pin is not load-bearing"; fi
+  echo "  ($MUT_PART: $(( $(date +%s) - t0 ))s)"
 }
 
 mk_mutant guard del "printf 'janitor: report only — %s"
@@ -1113,6 +1139,7 @@ run_mutant "the plugin cache's active-install check dropped (the active version 
 mk_mutant plugvlane del '[ -z "$rv" ] || { printf '"'"'recorded by lane %s'"'"' "$rv"; return 0; }'
 run_mutant "the plugin cache's live-lane check dropped (a lane's version offered for removal)" leg_storage
 
+[ "$JR_DONE" = "$PG_SEL" ] || no "parts run ($JR_DONE) differ from the parts selected ($PG_SEL): a JR_PARTS entry has no leg or no mutation control"
 echo
-echo "test-janitor-report.sh: $pass passed, $fail failed"
+echo "test-janitor-report.sh: $pass passed, $fail failed ($PG_LABEL)"
 [ "$fail" -eq 0 ]

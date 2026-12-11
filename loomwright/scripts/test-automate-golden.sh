@@ -176,9 +176,9 @@ build_bundle() { # <dir>
   local d="$1" e
   mkdir -p "$d" || return 1
   eval "$(awk '/^_ah_bundle\(\) \{$/,/^}$/' "$HERE/automate-helpers.sh")"
-  _ln=(); for e in "$HERE"/*; do
+  local _ln; _ln=(); for e in "$HERE"/*; do
     [ "$e" = "$HERE/automate-helpers.sh" ] || _ln+=("$e")
-  done; ln -s "${_ln[@]}" "$d/" || return 1
+  done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$d/" || return 1
   _ah_bundle "$HERE/automate-helpers.sh" > "$d/automate-helpers.sh" && [ -s "$d/automate-helpers.sh" ] || return 1
   echo "$d/automate-helpers.sh"
 }
