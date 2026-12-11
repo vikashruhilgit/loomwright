@@ -15,6 +15,9 @@
 #
 # What sourcing it does:
 #   (a) unsets every env var that routes data OUT (list derived below, next to the `unset`);
+#   (a2) unsets every env var a Loomwright host or launcher puts into a SESSION's environment — the host
+#       switch and a lane's / phase's / drain's routing state — so a test run from inside a Loomwright
+#       session gives the verdict it gives outside one (list and why below, next to its `unset`);
 #   (b) exports LOOMWRIGHT_DESKTOP_NOTIFICATIONS=0 — notify-desktop.sh's own "Opt-out gate";
 #   (c) defaults LOOMWRIGHT_SCRIPT_EVENTS=0 — script events off unless a test turns them on (#618);
 #   (c2) exports LOOMWRIGHT_AUTO_RESUME_ARM=0 — auto-resume's automatic callers start no detached process;
@@ -72,6 +75,25 @@
 # grant consent"), so there is no consent variable to scrub. LOOMWRIGHT_NOTIFY_* and
 # LOOMWRIGHT_WEBHOOK_DRY_RUN only shape or suppress a send — they route nothing out.
 unset LOOMWRIGHT_WEBHOOK_URL LOOMWRIGHT_WEBHOOK_FORMAT LOOMWRIGHT_TELEMETRY_REPO
+
+# >>> session-env-scrub
+# (a2) Session env. A Loomwright host (Loomwright Studio) starts every session with the host switch on
+# (capabilities.json `host_switch`: LOOMWRIGHT_HOST_MODE + LOOMWRIGHT_HOST_STATE_DIR), and the plugin's own
+# launchers put routing state into the sessions they spawn: the lane and phase spawns (automate-lanes.d/launch.sh,
+# phase.sh), the auto-resume coordinator spawn (automate-auto-resume.sh), and the drain and postmortem runner
+# spawns (dispatch-pr-review.sh, dispatch-pr-postmortem.sh). That session's Bash hands all of it to `ci-local`
+# and from there to every test, where it changes the code under test: under the switch the hook helpers wrote to
+# the host state dir while the tests asserted on the fixture's `.supervisor/` (run automate-2026-12-09-005520,
+# wave 2: 32 red self-tests locally, green on GitHub). A test that exercises one of these sets it itself, AFTER
+# this file is sourced. test-hermetic-session-env.sh reads every name the host contract and those launchers set
+# from their source and fails when one is missing here — add the new name here, never a skip there.
+unset LOOMWRIGHT_HOST_MODE LOOMWRIGHT_HOST_STATE_DIR \
+  LOOMWRIGHT_UNATTENDED LOOMWRIGHT_RUN_ID LOOMWRIGHT_LANE_RUN_KIND LOOMWRIGHT_LANE_RESUME_PATH \
+  LOOMWRIGHT_PHASE_DIR LOOMWRIGHT_RUN_LOCK_SESSION_ID LOOMWRIGHT_CLAIM_HOLDER LOOMWRIGHT_HOLDER_PID \
+  LOOMWRIGHT_AUTO_RESUME_TRIGGER LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS \
+  LOOMWRIGHT_UNTIL_MERGEABLE LOOMWRIGHT_FIX_FLOOR LOOMWRIGHT_PR_IS_FORK LOOMWRIGHT_PR_HEAD_REF \
+  LOOMWRIGHT_CHECK_WAIT_TIMEOUT LOOMWRIGHT_REVIEW_CHECK_PATTERN
+# <<< session-env-scrub
 
 # (b) The OS-notifier opt-out that notify-desktop.sh already honours as its first gate.
 export LOOMWRIGHT_DESKTOP_NOTIFICATIONS=0
