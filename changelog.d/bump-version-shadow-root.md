@@ -1,0 +1,3 @@
+<!-- bump: patch -->
+Version bumps on main work again
+`bump-version.sh` regenerates `capabilities.json` against a shadow plugin root. That root linked a hand-kept list of folders without `scripts/`, so once the cockpit check began requiring every report and action script to exist, every bump refused with `script does not exist: scripts/automate-helpers.sh`. The shadow root now mirrors every entry of the plugin root except `plugin.json`, so a new place the generator reads cannot drift the same way. `test-bump-version.sh` bumps a fixture whose cockpit declares report and action scripts and whose command runs one.

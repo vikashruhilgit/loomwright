@@ -220,15 +220,21 @@ render_changelog() {
 }
 
 # render_capabilities <new plugin.json> <out> — regenerate the contract with the REAL generator against
-# a shadow plugin root: the new plugin.json in a private .claude-plugin/, every other source the
-# generator reads symlinked to the live tree (read-only use), so nothing in the repo is touched.
+# a shadow plugin root: the new plugin.json in a private .claude-plugin/, and EVERY other entry of the
+# plugin root (and of its .claude-plugin/) symlinked to the live tree (read-only use), so nothing in the
+# repo is touched. The mirror is the whole root, never a list of the folders the generator reads today:
+# a hand-kept list drifts the moment the generator reads a new place, and the generator's reads are
+# often fail-safe (`[ -f "$ROOT/scripts/x" ]`, `cd "$ROOT/scripts" 2>/dev/null`), so a missing entry
+# reads as "absent", not as an error — that is how a list without scripts/ broke every bump once the
+# cockpit started checking that each report/action script exists.
 render_capabilities() {
-  local sh="$WORK/caproot" lw="$repo_root/loomwright" d
+  local sh="$WORK/caproot" lw="$repo_root/loomwright" e
   mkdir -p "$sh/.claude-plugin" || return 1
   cp "$1" "$sh/.claude-plugin/plugin.json" || return 1
-  for d in agents commands skills hooks docs; do
-    [ -e "$lw/$d" ] || continue
-    ln -s "$lw/$d" "$sh/$d" || return 1
+  for e in "$lw"/* "$lw"/.[!.]* "$lw"/..?* "$lw"/.claude-plugin/* "$lw"/.claude-plugin/.[!.]* "$lw"/.claude-plugin/..?*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue   # an unmatched glob stays literal
+    case "$e" in "$lw/.claude-plugin"|"$lw/.claude-plugin/plugin.json") continue ;; esac
+    ln -s "$e" "$sh/${e#"$lw"/}" || return 1
   done
   bash "$CAPS_GEN" --root "$sh" --out "$2" >/dev/null || return 1
   [ -s "$2" ]
