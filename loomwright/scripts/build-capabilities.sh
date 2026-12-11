@@ -497,6 +497,23 @@ cmd_fail() { echo "build-capabilities: commands/$1: $2" >&2; exit 1; }
 NL='
 '
 : > "$tmpd/commands.tsv"
+: > "$tmpd/cmd-named.tsv"
+# named_scripts FILE — every plugin script the text names, one per line, sorted, as a path relative to scripts/:
+# a token ending in .sh or .py, with or without a leading `.../scripts/`, that is a file under scripts/ (a bare
+# name resolves to scripts/<name>). test-*.sh files are references to tests, never run by a command, so skipped.
+# A bare name that is not directly under scripts/ resolves to the ONE script anywhere under scripts/ with that
+# file name (fixtures and sourced `*.d/` parts excluded), e.g. `lens-run.sh` => adapters/providers/lens-run.sh; two candidates resolve to none.
+( cd "$ROOT/scripts" 2>/dev/null && find . -type f \( -name '*.sh' -o -name '*.py' \) ! -path '*/fixtures/*' ! -path '*.d/*' \
+    | sed 's#^\./##' | awk -F/ '{ n[$NF]++; p[$NF] = $0 } END { for (b in n) if (n[b] == 1) print b "\t" p[b] }' \
+    | env LC_ALL=C sort ) > "$tmpd/script-index.tsv"
+named_scripts() {
+  grep -oE '[A-Za-z0-9_./-]*[A-Za-z0-9_-]+\.(sh|py)' "$1" 2>/dev/null | sed 's#^.*scripts/##' \
+    | while IFS= read -r t; do
+        if [ -f "$ROOT/scripts/$t" ]; then printf '%s\n' "$t"
+        elif [ -f "$ROOT/scripts/${t##*/}" ]; then printf '%s\n' "${t##*/}"
+        else awk -F'\t' -v b="${t##*/}" '$1 == b { print $2 }' "$tmpd/script-index.tsv"; fi
+      done | grep -vE '(^|/)test-' | env LC_ALL=C sort -u
+}
 while IFS= read -r rel; do
   f="$ROOT/commands/$rel"
   have=" "; bad=" "; eff=""; excl=""; desc=""
@@ -516,6 +533,7 @@ while IFS= read -r rel; do
     [ -f "$ROOT/commands/$part" ] || cmd_fail "$rel" "split part does not exist: $part"
     { cat "$ROOT/commands/$part"; echo; } >> "$tmpd/cmd.body"
   done < "$tmpd/cmd.parts"
+  named_scripts "$tmpd/cmd.body" | while IFS= read -r ns; do printf '%s%s%s\n' "${rel%.md}" "$US" "$ns"; done >> "$tmpd/cmd-named.tsv"
   um_s=""; um_f=""
   while IFS= read -r l; do case "$l" in s=*) um_s="${l#s=}" ;; f=*) um_f="${l#f=}" ;; esac; done < <(unmentioned)
   [ -z "$um_s" ] || cmd_fail "$rel" "subcommand is not mentioned in the doc or its split parts: $um_s"
@@ -749,21 +767,27 @@ jq -e 'type == "object"' "$COCKPIT" >/dev/null 2>&1 || { echo "build-capabilitie
 # Which scripts exist, as plugin-relative paths: the jq program below cannot stat.
 jq -r '[(.reports // [])[]?, (.actions // [])[]?] | map(.script? | select(type == "string")) | unique[]' "$COCKPIT" 2>/dev/null \
   | while IFS= read -r s; do
-      case "$s" in /*|*..*) continue ;; esac
+      case "$s" in /*) continue ;; esac
+      case "/$s/" in */../*) continue ;; esac
       [ -f "$ROOT/$s" ] && printf '%s\n' "$s"
     done | jq -R . | jq -s . > "$tmpd/cockpit-scripts.json"
 ck_err="$(jq -r --slurpfile commands "$tmpd/commands.json" --slurpfile have "$tmpd/cockpit-scripts.json" '
   def ptr: type == "string" and test("^(/([^~/]|~[01])*)*$");
   def strs: type == "array" and all(type == "string");
+  # isin(LIST): exact membership. Never `LIST | index($x)`: with an array $x that is a subsequence search,
+  # so ["json"] would pass as "json".
+  def isin($l): . as $x | any($l[]; . == $x);
+  def str: type == "string" and length > 0;
+  def oneline: type == "string" and (explode | all(. >= 32 and . != 127));
   def eff_rank: {"read": 0, "local-write": 1, "outward": 2}[.];
   def keys_ok($where; $req; $opt):
     ( [$req[] as $k | select(has($k) | not) | "\($where): missing required key \($k)"]
-    + [keys[] as $k | select(($req + $opt) | index($k) | not) | "\($where): unknown key \($k)"] );
+    + [keys[] as $k | select($k | isin($req + $opt) | not) | "\($where): unknown key \($k)"] );
   def script_ok($where):
     if (.script | type) != "string" or (.script | length) == 0 then ["\($where): script must be a string"]
-    elif (.script | startswith("/")) or (.script | split("/") | index("..")) or (.script | explode | any(. < 32 or . == 127))
+    elif (.script | startswith("/")) or (.script | split("/") | any(. == "..")) or (.script | explode | any(. < 32 or . == 127))
       then ["\($where): script must be plugin-relative (no leading /, no .. segment, no control character)"]
-    elif (.script as $sc | $have[0] | index($sc) | not) then ["\($where): script does not exist: \(.script)"]
+    elif (.script | isin($have[0]) | not) then ["\($where): script does not exist: \(.script)"]
     else [] end;
   def dup($what; $key): [group_by(.[$key])[] | select(length > 1) | "\($what): duplicate \($key) \(.[0][$key])"];
   ($commands[0] | map({key: .name, value: .}) | from_entries) as $cmds
@@ -771,8 +795,8 @@ ck_err="$(jq -r --slurpfile commands "$tmpd/commands.json" --slurpfile have "$tm
   | if ([.reports, .actions, .signals] | all(type == "array") | not)
       then ["top level: reports, actions and signals must each be an array"]
     else
-      ([.reports[].name] ) as $rn | ([.actions[].name]) as $an
-      | [ (keys[] as $k | select(["_about", "reports", "actions", "signals"] | index($k) | not) | "top level: unknown key \($k)") ]
+      ([.reports[] | objects | .name | select(str)]) as $rn | ([.actions[] | objects | .name | select(str)]) as $an
+      | [ (keys[] as $k | select($k | isin(["_about", "reports", "actions", "signals", "commands"]) | not) | "top level: unknown key \($k)") ]
       # reports
       + [ .reports | to_entries[] | .key as $i | .value as $r | "reports[\($i)]" as $w
           | if ($r | type) != "object" then "\($w): not an object" else
@@ -782,14 +806,14 @@ ck_err="$(jq -r --slurpfile commands "$tmpd/commands.json" --slurpfile have "$tm
             + (if ($r.args | strs) then [] else ["\($w): args must be an array of strings"] end)
             + (if $r.schema_version == null or (($r.schema_version | type) == "number" and $r.schema_version >= 0 and ($r.schema_version | floor) == $r.schema_version) then [] else ["\($w): schema_version must be a non-negative integer or null"] end)
             + (if ($r | has("typical_seconds") | not) or $r.typical_seconds == null or (($r.typical_seconds | type) == "number" and $r.typical_seconds >= 0 and ($r.typical_seconds | floor) == $r.typical_seconds) then [] else ["\($w): typical_seconds must be a non-negative integer or null"] end)
-            + (if [true, false, "unknown"] | index($r.host_mode_safe) then [] else ["\($w): host_mode_safe must be true, false or \"unknown\""] end)
-            + (if $r.scope == null or ($r.scope | type) == "string" then [] else ["\($w): scope must be a string or null"] end)
+            + (if $r.host_mode_safe | isin([true, false, "unknown"]) then [] else ["\($w): host_mode_safe must be true, false or \"unknown\""] end)
+            + (if $r.scope == null or ($r.scope | isin(["checkout", "machine"])) then [] else ["\($w): scope must be checkout, machine or null"] end)
             + (if ($r.check | type) != "object" then ["\($w): check must be an object"] else
-                ( (if ["json", "jsonl"] | index($r.check.format) then [] else ["\($w): check.format must be json or jsonl"] end)
+                ( (if $r.check.format | isin(["json", "jsonl"]) then [] else ["\($w): check.format must be json or jsonl"] end)
                 + (if ($r.check.fields | type) != "object" then ["\($w): check.fields must be an object"] else
                     [ $r.check.fields | to_entries[]
                       | (if (.key | ptr) and .key != "" then empty else "\($w): check.fields key is not a JSON pointer: \(.key)" end),
-                        (if (.value | type) == "string" and (.value | split("|") | length > 0 and all(. as $t | ["number", "string", "boolean", "array", "object", "null"] | index($t)))
+                        (if (.value | type) == "string" and (.value | split("|") | length > 0 and all(isin(["number", "string", "boolean", "array", "object", "null"])))
                          then empty else "\($w): check.fields type must be number|string|boolean|array|object|null (a|b = either): \(.key)" end) ] end) ) end)
             )[] end ]
       + ([.reports[] | select(type == "object")] | dup("reports"; "name"))
@@ -799,14 +823,14 @@ ck_err="$(jq -r --slurpfile commands "$tmpd/commands.json" --slurpfile have "$tm
             ( ($a | keys_ok($w; ["name", "command", "report", "script", "args", "effect", "manual_only", "never_from_host", "needs_input", "refuses"]; []))
             + (if ($a.name | type) == "string" and ($a.name | length) > 0 then [] else ["\($w): name must be a non-empty string"] end)
             + ($a | script_ok($w))
-            + (if $a.report == null or ($rn | index($a.report)) then [] else ["\($w): report is not a declared report: \($a.report)"] end)
-            + (if ["read", "local-write", "outward"] | index($a.effect) then [] else ["\($w): effect must be read, local-write or outward"] end)
-            + (if $cmds[$a.command] == null then ["\($w): command is not a declared command: \($a.command)"]
-               elif (["read", "local-write", "outward"] | index($a.effect)) and (($a.effect | eff_rank) > ($cmds[$a.command].effect | eff_rank))
+            + (if $a.report == null or ($a.report | isin($rn)) then [] else ["\($w): report is not a declared report: \($a.report)"] end)
+            + (if $a.effect | isin(["read", "local-write", "outward"]) then [] else ["\($w): effect must be read, local-write or outward"] end)
+            + (if ($a.command | str | not) or $cmds[$a.command] == null then ["\($w): command is not a declared command: \($a.command)"]
+               elif ($a.effect | isin(["read", "local-write", "outward"])) and (($a.effect | eff_rank) > ($cmds[$a.command].effect | eff_rank))
                  then ["\($w): effect is above its command'"'"'s effect (\($a.effect) > \($a.command): \($cmds[$a.command].effect))"]
                else [] end)
             + (if ($a.manual_only | type) == "boolean" and ($a.never_from_host | type) == "boolean" then [] else ["\($w): manual_only and never_from_host must be booleans"] end)
-            + (if $a.refuses == null or ($a.refuses | type) == "string" then [] else ["\($w): refuses must be a string or null"] end)
+            + (if $a.refuses == null or ($a.refuses | oneline) then [] else ["\($w): refuses must be one line of text or null"] end)
             + (if ($a.args | strs) and ($a.needs_input | strs) then
                 ( [$a.args[] | select(test("^<[^<>]+>$")) | .[1:-1]] as $ph
                 | [ $ph[] | select(. != "ids") | select(. as $p | $a.needs_input | index($p) | not) | "\($w): placeholder <\(.)> is not in needs_input" ]
@@ -820,29 +844,117 @@ ck_err="$(jq -r --slurpfile commands "$tmpd/commands.json" --slurpfile have "$tm
           | if ($s | type) != "object" then "\($w): not an object" else
             ( ($s | keys_ok($w; ["id", "report", "field", "op", "value", "severity", "resolve", "explain"]; []))
             + (if ($s.id | type) == "string" and ($s.id | length) > 0 then [] else ["\($w): id must be a non-empty string"] end)
-            + (if $rn | index($s.report) then [] else ["\($w): report is not a declared report: \($s.report)"] end)
+            + (if $s.report | isin($rn) then [] else ["\($w): report is not a declared report: \($s.report)"] end)
             + (if $s.field | ptr then [] else ["\($w): field is not a JSON pointer: \($s.field)"] end)
-            + (if ["eq", "ne", "gt", "gte", "lt", "lte", "empty", "non_empty"] | index($s.op) | not then ["\($w): op must be one of eq ne gt gte lt lte empty non_empty"]
-               elif (["gt", "gte", "lt", "lte"] | index($s.op)) and (($s.value | type) != "number") then ["\($w): value must be a number for \($s.op)"]
-               elif (["empty", "non_empty"] | index($s.op)) and $s.value != null then ["\($w): value must be null for \($s.op)"]
-               elif (["eq", "ne"] | index($s.op)) and ((["string", "number", "boolean"] | index($s.value | type)) | not) then ["\($w): value must be a string, number or boolean for \($s.op)"]
+            + (if $s.op | isin(["eq", "ne", "gt", "gte", "lt", "lte", "empty", "non_empty"]) | not then ["\($w): op must be one of eq ne gt gte lt lte empty non_empty"]
+               elif ($s.op | isin(["gt", "gte", "lt", "lte"])) and (($s.value | type) != "number") then ["\($w): value must be a number for \($s.op)"]
+               elif ($s.op | isin(["empty", "non_empty"])) and $s.value != null then ["\($w): value must be null for \($s.op)"]
+               elif ($s.op | isin(["eq", "ne"])) and ($s.value | type | isin(["string", "number", "boolean"]) | not) then ["\($w): value must be a string, number or boolean for \($s.op)"]
                else [] end)
-            + (if ["info", "attention", "blocked"] | index($s.severity) then [] else ["\($w): severity must be info, attention or blocked"] end)
-            + (if $s.explain == null or ($s.explain | type) == "string" then [] else ["\($w): explain must be a string or null"] end)
+            + (if $s.severity | isin(["info", "attention", "blocked"]) then [] else ["\($w): severity must be info, attention or blocked"] end)
+            + (if $s.explain == null or ($s.explain | oneline) then [] else ["\($w): explain must be one line of text or null"] end)
             + (if ($s.resolve | type) != "object" then ["\($w): resolve must be an object"]
                elif (($s.resolve | has("action")) == ($s.resolve | has("command"))) then ["\($w): resolve must name exactly one of action or command"]
                elif (($s.resolve | keys) - ["action", "command", "args"]) | length > 0 then ["\($w): resolve: unknown key \((($s.resolve | keys) - ["action", "command", "args"])[0])"]
                elif ($s.resolve | has("args")) and (($s.resolve.args | strs) | not) then ["\($w): resolve.args must be an array of strings"]
                elif ($s.resolve | has("action")) then
-                 (if $an | index($s.resolve.action) then [] else ["\($w): resolve.action is not a declared action: \($s.resolve.action)"] end)
-               elif $cmds[$s.resolve.command] == null then ["\($w): resolve.command is not a declared command: \($s.resolve.command)"]
-               else [ ($s.resolve.args // [])[] | select(startswith("-")) | select(. as $f | $cmds[$s.resolve.command].flags | index($f) | not)
+                 (if $s.resolve.action | isin($an) then [] else ["\($w): resolve.action is not a declared action: \($s.resolve.action)"] end)
+               elif ($s.resolve.command | str | not) or $cmds[$s.resolve.command] == null then ["\($w): resolve.command is not a declared command: \($s.resolve.command)"]
+               else [ ($s.resolve.args // [])[] | select(startswith("-")) | select(isin($cmds[$s.resolve.command].flags) | not)
                       | "\($w): resolve arg \(.) is not a declared flag of \($s.resolve.command)" ] end)
             )[] end ]
       + ([.signals[] | select(type == "object")] | dup("signals"; "id"))
     end
   | .[0] // empty' "$COCKPIT" 2>&1)" || { echo "build-capabilities: docs/cockpit.json: could not be read: $(printf '%s' "$ck_err" | head -1)" >&2; exit 1; }
 if [ -n "$ck_err" ]; then echo "build-capabilities: docs/cockpit.json: $ck_err" >&2; exit 1; fi
+# COCKPIT — commands: per command, the plugin scripts its session runs (`runs`, published as commands[].scripts),
+# the ones its text only names (`mentions`, source-only), the steps of a run script that need the owner's
+# approval, and for a module-taking command the scripts of each module (published as commands[].modules).
+# Fail-CLOSED, keyed to what the command's text names (named_scripts over the doc and its split parts): a
+# named script declared in neither list, a declared script the text does not name, or a command with no entry.
+jq -R -s --arg us "$US" 'split("\n") | map(select(length > 0) | split($us)) | group_by(.[0])
+  | map({key: .[0][0], value: map(.[1])}) | from_entries' "$tmpd/cmd-named.tsv" > "$tmpd/cmd-named.json" \
+  || { echo "build-capabilities: could not collect the scripts commands name" >&2; exit 1; }
+# A run entry's `via`: the plugin-relative doc the command follows that tells the session to run the script — a
+# protocol (docs/PROVIDER_ROUTING.md's routed-seat steps) or a command doc it runs inline (/autonomous runs
+# commands/launch-pad.md and commands/supervisor.md). Checked: the doc exists and names the script. That the command
+# follows the doc is a hand reading. What each via doc names:
+jq -r '[(.commands // {})[]?.runs[]?.via? | select(type == "string")] | unique[]' "$COCKPIT" 2>/dev/null \
+  | while IFS= read -r v; do
+      case "/$v/" in */../*|//*) continue ;; esac
+      [ -f "$ROOT/$v" ] || continue
+      named_scripts "$ROOT/$v" | while IFS= read -r ns; do printf '%s%s%s\n' "$v" "$US" "$ns"; done
+      printf '%s%s\n' "$v" "$US"
+    done > "$tmpd/via.tsv"
+jq -R -s --arg us "$US" 'split("\n") | map(select(length > 0) | split($us)) | group_by(.[0])
+  | map({key: .[0][0], value: map(.[1] // "" | select(length > 0))}) | from_entries' "$tmpd/via.tsv" > "$tmpd/via.json" || exit 1
+cmd_err="$(jq -r --slurpfile commands "$tmpd/commands.json" --slurpfile named "$tmpd/cmd-named.json" \
+  --slurpfile via "$tmpd/via.json" '
+  def isin($l): . as $x | any($l[]; . == $x);
+  def strs: type == "array" and all(type == "string");
+  ($commands[0] | map({key: .name, value: .}) | from_entries) as $cmds
+  | ($named[0]) as $nm
+  | if (.commands | type) != "object" then ["commands: must be an object keyed by command name"] else
+    (.commands) as $dc
+    | [ ($cmds | keys[] | select(. as $c | $dc | has($c) | not) | "commands.\(.): missing (every command declares runs and mentions)"),
+        ($dc | keys[] | select(isin($cmds | keys) | not) | "commands.\(.): not a command"),
+        ($dc | to_entries[] | select(.key | isin($cmds | keys)) | .key as $c | .value as $e | "commands.\($c)" as $w
+         | if ($e | type) != "object" then "\($w): not an object" else
+           ( ([$e | keys[] | select(isin(["runs", "mentions", "modules"]) | not) | "\($w): unknown key \(.)"])
+           + (if ($e.runs | type) != "array" or ($e.runs | all(type == "object" and (.script | type) == "string") | not)
+                then ["\($w): runs must be an array of {script, approval} objects"] else [] end)
+           + (if ($e.mentions | strs) | not then ["\($w): mentions must be an array of script names"] else [] end)
+           )[] end ) ]
+    | if length > 0 then . else
+      [ $dc | to_entries[] | .key as $c | .value as $e | "commands.\($c)" as $w
+        | ([$e.runs[].script]) as $rs | ($e.mentions) as $ms | ($nm[$c] // []) as $n
+        | ( [ $e.runs[] | keys[] | select(isin(["script", "approval", "via"]) | not) | "\($w): runs entry: unknown key \(.)" ]
+          + [ $e.runs[] | select(has("via")) | .script as $s | .via as $v
+              | if ($v | type) != "string" or ($via[0] | has($v) | not) then "\($w): runs \($s): via is not a plugin-relative doc that exists: \($v)"
+                elif ($s | isin($via[0][$v]) | not) then "\($w): runs \($s): the via doc \($v) does not name it"
+                else empty end ]
+          + [ ($rs + $ms) | group_by(.)[] | select(length > 1) | "\($w): script declared twice: \(.[0])" ]
+          + [ $n[] | select(isin($rs + $ms) | not) | "\($w): its text names scripts/\(.) but declares it in neither runs nor mentions" ]
+          + [ ([$e.runs[] | select(has("via") | not) | .script] + $ms)[] | select(isin($n) | not) | "\($w): declares \(.) but its text does not name it" ]
+          + [ $e.runs[] | .script as $s | (.approval // [])
+              | if type != "array" then "\($w): runs \($s): approval must be an array" else
+                  (.[] | if (type != "object") or ((keys - ["why", "when"]) | length > 0) or (has("why") | not)
+                           then "\($w): runs \($s): approval entry must be {why, when}"
+                         elif (.why | isin(["user_settings", "memory_branch", "egress", "file_borne_commands"]) | not)
+                           then "\($w): runs \($s): approval why must be user_settings, memory_branch, egress or file_borne_commands"
+                         elif (has("when") and ((.when | strs) | not)) then "\($w): runs \($s): approval when must be an array of strings"
+                         else empty end) end ]
+          + (if ($e | has("modules") | not) then [] else
+              ($cmds[$c].subcommands) as $subs
+              | if ($e.modules | type) != "object" then ["\($w): modules must be an object"]
+                else ( [ $e.modules | keys[] | select(isin($subs) | not) | "\($w): module \(.) is not a declared subcommand" ]
+                     + [ $subs[] | select(. as $m | $e.modules | has($m) | not) | "\($w): module \(.) is missing (declare [] when it runs none)" ]
+                     + [ $e.modules | to_entries[] | .key as $m
+                         | if (.value | strs) | not then "\($w): module \($m): must be an array of script names"
+                           else (.value[] | select(isin($rs) | not) | "\($w): module \($m): \(.) is not in runs") end ] ) end end) )[] ]
+      end
+  end | .[0] // empty' "$COCKPIT" 2>&1)" || { echo "build-capabilities: docs/cockpit.json: could not be read: $(printf '%s' "$cmd_err" | head -1)" >&2; exit 1; }
+if [ -n "$cmd_err" ]; then echo "build-capabilities: docs/cockpit.json: $cmd_err" >&2; exit 1; fi
+# Published on each commands[] entry, in the shape Studio's command policy reads:
+#   scripts         the run scripts no module claims (every start may run them), plugin-relative, sorted
+#   scripts_by      {module: [scripts]} for a module-taking command, keyed like effect_by; a start naming a module
+#                   runs scripts + scripts_by[module], one naming none (the dashboard) may run all of them; {} otherwise
+#   approval_steps  [{script, subcommand?, why}]: a call of script (with that first argument; no subcommand = every
+#                   call) needs the owner's approval; why is one of the four approval reasons. Sorted.
+jq --slurpfile src "$COCKPIT" '
+  ($src[0].commands) as $dc
+  | map(. as $cmd | $dc[$cmd.name] as $e
+    | ([($e.modules // {})[][]] | unique) as $claimed
+    | . + {scripts: ([$e.runs[].script | select(. as $x | $claimed | index([$x]) | not)] | map("scripts/" + .) | sort),
+           scripts_by: (($e.modules // {}) | map_values(map("scripts/" + .) | sort)),
+           approval_steps: ([$e.runs[] | ("scripts/" + .script) as $s | (.approval // [])[]
+                             | .why as $why
+                             | if ((.when // []) | length) == 0 then {script: $s, why: $why}
+                               else (.when[] | {script: $s, subcommand: ., why: $why}) end]
+                            | unique_by([.script, (.subcommand // ""), .why]) | sort_by(.script, (.subcommand // ""), .why))})' \
+  "$tmpd/commands.json" > "$tmpd/commands.cockpit.json" && mv "$tmpd/commands.cockpit.json" "$tmpd/commands.json" \
+  || { echo "build-capabilities: docs/cockpit.json: commands could not be published" >&2; exit 1; }
+
 # Published: in the source's order (display order), each signal's resolve with its args defaulted to [].
 jq '{reports: [.reports[] | del(.check)],
      actions: [.actions[] | del(.command)],

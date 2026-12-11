@@ -37,7 +37,7 @@ ok() { pass=$((pass + 1)); echo "ok   $1"; }
 no() { fail=$((fail + 1)); echo "FAIL $1"; }
 
 # (P) the published sections are the source, minus its source-only keys
-want="$(jq -S '{reports: [.reports[] | del(.check)], actions: [.actions[] | del(.command)], signals: .signals}' "$SRC")"
+want="$(jq -S '{reports: [.reports[] | del(.check)], actions: [.actions[] | del(.command)], signals: [.signals[] | .resolve.args = (.resolve.args // [])]}' "$SRC")"
 got="$(jq -S '{reports: .reports, actions: .actions, signals: .signals}' "$CAPS")"
 if [ "$want" = "$got" ]; then ok "P  capabilities.json cockpit sections == docs/cockpit.json minus source-only keys"
 else no "P  capabilities.json cockpit sections differ from docs/cockpit.json — run: bash loomwright/scripts/build-capabilities.sh"; fi
@@ -52,7 +52,12 @@ git -C "$co" init -q -b main 2>/dev/null || { git -C "$co" init -q && git -C "$c
 git -C "$co" -c user.email=t@example.invalid -c user.name=t commit -q --allow-empty -m init
 printf '# Item one\n\nA requirement for the cockpit test.\n' > "$co/.supervisor/requirements/q/01-one.md"
 state="$tmp/host-state"; mkdir -p "$state"
-snapshot() { git -C "$co" status --porcelain --ignored; }
+# Every path git sees (untracked files one by one, ignored ones too) plus a checksum of every file outside .git, so
+# a write under an untracked directory such as .supervisor/ is seen, not folded into one `?? .supervisor/` line.
+snapshot() {
+  git -C "$co" status --porcelain --ignored --untracked-files=all
+  ( cd "$co" && find . -path ./.git -prune -o -type f -print | env LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done )
+}
 
 # jtype VALUE-JSON — prints the JSON type name of one value
 jtype() { jq -r 'type' <<<"$1"; }
@@ -65,7 +70,7 @@ while [ "$i" -lt "$nrep" ]; do
   args=(); while IFS= read -r a; do args+=("$a"); done < <(jq -r '.args[]' <<<"$r")
   before="$(snapshot)"
   out="$tmp/$name.out"
-  ( cd "$co" && LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR="$state" bash "$PLUGIN/$script" "${args[@]}" ) >"$out" 2>"$tmp/$name.err" </dev/null
+  ( cd "$co" && LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR="$state" bash "$PLUGIN/$script" ${args[@]+"${args[@]}"} ) >"$out" 2>"$tmp/$name.err" </dev/null
   rc=$?
   [ "$rc" -eq 0 ] && ok "R  $name: exit 0" || { no "R  $name: exit $rc — $(head -c 300 "$tmp/$name.err")"; continue; }
 
@@ -129,7 +134,7 @@ done
 # Every signal names a report that was run.
 while IFS= read -r sid; do
   [ -n "$sid" ] && no "S  signal $sid names a report that is not declared"
-done < <(jq -r '[.reports[].name] as $r | .signals[] | select(.report as $x | $r | index($x) | not) | .id' "$SRC")
+done < <(jq -r '[.reports[].name] as $r | .signals[] | select(.report as $x | any($r[]; . == $x) | not) | .id' "$SRC")
 
 # (A) each action's args are accepted by its script's own parser. Filled with a path that is not a run file and
 # a row id that does not exist, every action must refuse that target, never its arguments (a usage error, exit 2).
@@ -148,7 +153,8 @@ while IFS= read -r a; do
     esac
   done < <(jq -r '.args[]' <<<"$a")
   before="$(snapshot)"
-  ( cd "$co" && LOOMWRIGHT_HOLD_NOTIFY_CMD=true bash "$PLUGIN/$script" "${args[@]}" ) >"$tmp/act.out" 2>&1 </dev/null
+  # env -u CI: janitor's act is report-only when CI is set (GitHub Actions sets it on every step).
+  ( cd "$co" && env -u CI LOOMWRIGHT_HOLD_NOTIFY_CMD=true bash "$PLUGIN/$script" ${args[@]+"${args[@]}"} ) >"$tmp/act.out" 2>&1 </dev/null
   rc=$?
   # A usage error is exit 2; the refusal of the bogus target is a `refused` line (janitor's act reports a
   # refused row id and exits 0, automate-hold exits 1).

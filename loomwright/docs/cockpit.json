@@ -1,10 +1,13 @@
 {
-  "_about": "The one source of capabilities.json's cockpit sections (reports, actions, signals). Read by scripts/build-capabilities.sh, which checks it and publishes it; schema and rules: docs/CAPABILITIES_CONTRACT.md §\"Cockpit\". `check` (reports) and `command` (actions) are source-only and never published. Every report is run by scripts/test-cockpit-reports.sh.",
+  "_about": "The one source of capabilities.json's cockpit: reports, actions and signals (published as top-level sections) and, per command, the scripts its session runs (published as commands[].scripts / scripts_by / approval_steps). Read by scripts/build-capabilities.sh, which checks it and publishes it; schema and rules: docs/CAPABILITIES_CONTRACT.md §\"Cockpit\". Source-only, never published: `check` (reports), `command` (actions), `mentions` and `via` (commands). Every report is run by scripts/test-cockpit-reports.sh.",
   "reports": [
     {
       "name": "backlog",
       "script": "scripts/automate-helpers.sh",
-      "args": ["backlog", "--json"],
+      "args": [
+        "backlog",
+        "--json"
+      ],
       "schema_version": 1,
       "host_mode_safe": true,
       "scope": "checkout",
@@ -22,7 +25,9 @@
     {
       "name": "janitor",
       "script": "scripts/janitor-report.sh",
-      "args": ["--json"],
+      "args": [
+        "--json"
+      ],
       "schema_version": 1,
       "host_mode_safe": true,
       "scope": "checkout",
@@ -40,7 +45,9 @@
     {
       "name": "feature-scorecard",
       "script": "scripts/build-feature-scorecard.sh",
-      "args": ["--json"],
+      "args": [
+        "--json"
+      ],
       "schema_version": 1,
       "host_mode_safe": true,
       "scope": "checkout",
@@ -55,7 +62,10 @@
     {
       "name": "curation-status",
       "script": "scripts/curation-status.sh",
-      "args": ["status", "--json"],
+      "args": [
+        "status",
+        "--json"
+      ],
       "schema_version": 2,
       "host_mode_safe": true,
       "scope": "checkout",
@@ -71,7 +81,9 @@
     {
       "name": "machine-load",
       "script": "scripts/machine-load.sh",
-      "args": ["--json"],
+      "args": [
+        "--json"
+      ],
       "schema_version": null,
       "host_mode_safe": true,
       "scope": "machine",
@@ -87,7 +99,9 @@
     {
       "name": "loop-evidence",
       "script": "scripts/build-loop-evidence.sh",
-      "args": ["--jsonl"],
+      "args": [
+        "--jsonl"
+      ],
       "schema_version": null,
       "host_mode_safe": true,
       "scope": "checkout",
@@ -101,7 +115,9 @@
     {
       "name": "machine-health",
       "script": "scripts/machine-health.sh",
-      "args": ["--json"],
+      "args": [
+        "--json"
+      ],
       "schema_version": 1,
       "host_mode_safe": true,
       "scope": "machine",
@@ -126,7 +142,11 @@
       "command": "janitor",
       "report": "janitor",
       "script": "scripts/janitor-report.sh",
-      "args": ["act", "--confirm", "<ids>"],
+      "args": [
+        "act",
+        "--confirm",
+        "<ids>"
+      ],
       "effect": "outward",
       "manual_only": true,
       "never_from_host": false,
@@ -138,24 +158,45 @@
       "command": "automate",
       "report": null,
       "script": "scripts/automate-hold.sh",
-      "args": ["hold", "<runfile>", "--by", "owner", "--reason", "<reason>", "--owner-command", "<owner_command>"],
+      "args": [
+        "hold",
+        "<runfile>",
+        "--by",
+        "owner",
+        "--reason",
+        "<reason>",
+        "--owner-command",
+        "<owner_command>"
+      ],
       "effect": "outward",
       "manual_only": true,
       "never_from_host": false,
-      "needs_input": ["runfile", "reason", "owner_command"],
-      "refuses": "refuses without the owner's own command (exit 3, nothing written) and refuses a file that is not a run file; never signals a process: running work finishes its step and nothing new starts in the run"
+      "needs_input": [
+        "runfile",
+        "reason",
+        "owner_command"
+      ],
+      "refuses": "refuses an empty owner command (exit 3, nothing written) and refuses a file that is not a run file; never signals a process: running work finishes its step and nothing new starts in the run"
     },
     {
       "name": "automate-release",
       "command": "automate",
       "report": null,
       "script": "scripts/automate-hold.sh",
-      "args": ["release", "<runfile>", "--owner-command", "<owner_command>"],
+      "args": [
+        "release",
+        "<runfile>",
+        "--owner-command",
+        "<owner_command>"
+      ],
       "effect": "outward",
       "manual_only": true,
       "never_from_host": false,
-      "needs_input": ["runfile", "owner_command"],
-      "refuses": "refuses without the owner's own command (exit 3, nothing written) and refuses a file that is not a run file; the held work comes back only through Loomwright's own resume paths"
+      "needs_input": [
+        "runfile",
+        "owner_command"
+      ],
+      "refuses": "refuses an empty owner command (exit 3, nothing written) and refuses a file that is not a run file; the held work comes back only through Loomwright's own resume paths"
     }
   ],
   "signals": [
@@ -166,7 +207,10 @@
       "op": "gt",
       "value": 0,
       "severity": "attention",
-      "resolve": {"action": "janitor-act", "args": []},
+      "resolve": {
+        "action": "janitor-act",
+        "args": []
+      },
       "explain": "Janitor lists leftovers it can clear."
     },
     {
@@ -176,8 +220,11 @@
       "op": "non_empty",
       "value": null,
       "severity": "attention",
-      "resolve": {"command": "janitor", "args": []},
-      "explain": "A run file is unfinished but its item has moved on."
+      "resolve": {
+        "command": "backlog",
+        "args": []
+      },
+      "explain": "A run file is unfinished but its item has moved on: /backlog lists it under runs needing attention; resume or close that run."
     },
     {
       "id": "backlog-unknown",
@@ -186,7 +233,12 @@
       "op": "gt",
       "value": 0,
       "severity": "attention",
-      "resolve": {"command": "backlog", "args": ["--unknown"]},
+      "resolve": {
+        "command": "backlog",
+        "args": [
+          "--unknown"
+        ]
+      },
       "explain": "Some items have no readable state."
     },
     {
@@ -196,8 +248,956 @@
       "op": "gt",
       "value": 0,
       "severity": "attention",
-      "resolve": {"command": "backlog", "args": ["--state", "follow_up"]},
+      "resolve": {
+        "command": "backlog",
+        "args": [
+          "--state",
+          "follow_up"
+        ]
+      },
       "explain": "Follow-up drafts are waiting for a decision."
     }
-  ]
+  ],
+  "commands": {
+    "agent-help": {
+      "runs": [],
+      "mentions": [
+        "add-orientation.sh",
+        "add-rule.sh",
+        "audit-rules.sh",
+        "automate-helpers.d/backlog.sh",
+        "automate-helpers.sh",
+        "build-feature-scorecard.sh",
+        "build-handoff.sh",
+        "build-insights.sh",
+        "build-state.sh",
+        "build-vault.sh",
+        "classify-risk.sh",
+        "curation-status.sh",
+        "hook-dispatch-on-pr-create.sh",
+        "janitor-report.sh",
+        "meta-sync.sh",
+        "notify-desktop.sh",
+        "pr-postmortem-gather.sh",
+        "proc-registry.sh",
+        "propose-common.sh",
+        "propose-domain.sh",
+        "propose-from-verify.sh",
+        "propose-product.sh",
+        "propose-scorecard.sh",
+        "propose-work.sh",
+        "prove-rule-check.sh",
+        "read-lessons.sh",
+        "read-product.sh",
+        "read-project-memory.sh",
+        "read-rules.sh",
+        "reproject-state-on-terminal.sh",
+        "resolve-base-branch.sh",
+        "rules-check.sh",
+        "run-lock.sh",
+        "session-resume.sh",
+        "set-otel-resource-attrs.sh",
+        "setup-providers.sh",
+        "validate-launch-pad-result.py",
+        "worktree-audit.sh",
+        "write-agent-memory.sh"
+      ]
+    },
+    "automate": {
+      "runs": [
+        {
+          "script": "adapters/providers/lens-run.sh",
+          "approval": [
+            {
+              "why": "egress"
+            }
+          ],
+          "via": "commands/supervisor.md"
+        },
+        {
+          "script": "automate-auto-resume.sh",
+          "approval": [
+            {
+              "why": "egress",
+              "when": [
+                "fire",
+                "scan",
+                "watch-wave",
+                "arm-wave-watch",
+                "arm-answer"
+              ]
+            }
+          ]
+        },
+        {
+          "script": "automate-helpers.sh",
+          "approval": [
+            {
+              "why": "memory_branch",
+              "when": [
+                "trail-pr",
+                "closeout",
+                "closeout-others",
+                "finalize-empty",
+                "meta-publish",
+                "lane-convert-ready",
+                "lane-remove",
+                "fleet-closeout"
+              ]
+            },
+            {
+              "why": "egress",
+              "when": [
+                "trail-pr",
+                "closeout",
+                "closeout-others",
+                "finalize-empty",
+                "lane-park-notify"
+              ]
+            }
+          ]
+        },
+        {
+          "script": "automate-lanes.sh",
+          "approval": [
+            {
+              "why": "memory_branch",
+              "when": [
+                "lane-convert-ready",
+                "lane-remove",
+                "fleet-closeout"
+              ]
+            },
+            {
+              "why": "egress",
+              "when": [
+                "lane-park-notify"
+              ]
+            }
+          ],
+          "via": "commands/launch-pad.md"
+        },
+        {
+          "script": "automate-next-step.sh",
+          "approval": [
+            {
+              "why": "memory_branch"
+            },
+            {
+              "why": "egress"
+            }
+          ]
+        },
+        {
+          "script": "classify-risk.sh",
+          "via": "commands/supervisor.md"
+        },
+        {
+          "script": "dispatch-pr-review.sh",
+          "approval": [
+            {
+              "why": "egress"
+            }
+          ],
+          "via": "commands/supervisor.md"
+        },
+        {
+          "script": "fix-floor.sh",
+          "via": "commands/supervisor.md"
+        },
+        {
+          "script": "gate-auto.sh"
+        },
+        {
+          "script": "guard-finalize-publish.sh",
+          "via": "commands/supervisor.md"
+        },
+        {
+          "script": "launch-pad-phase.sh",
+          "via": "commands/launch-pad.md"
+        },
+        {
+          "script": "read-rules.sh",
+          "via": "commands/launch-pad.md"
+        },
+        {
+          "script": "read-token-ledger.sh",
+          "via": "commands/supervisor.md"
+        },
+        {
+          "script": "resolve-base-branch.sh",
+          "via": "commands/supervisor.md"
+        },
+        {
+          "script": "resolve-routing.sh",
+          "via": "commands/supervisor.md"
+        },
+        {
+          "script": "review-heal-next-step.sh",
+          "approval": [
+            {
+              "why": "egress"
+            }
+          ],
+          "via": "commands/review-pr.md"
+        },
+        {
+          "script": "run-lock.sh",
+          "via": "commands/supervisor.md"
+        },
+        {
+          "script": "send-webhook.sh",
+          "approval": [
+            {
+              "why": "egress"
+            }
+          ],
+          "via": "commands/autonomous.md"
+        },
+        {
+          "script": "supervisor-next-step.sh",
+          "via": "commands/supervisor.md"
+        }
+      ],
+      "mentions": [
+        "lane-policy.sh",
+        "setup-memory.sh"
+      ]
+    },
+    "autonomous": {
+      "runs": [
+        {
+          "script": "adapters/providers/lens-run.sh",
+          "approval": [
+            {
+              "why": "egress"
+            }
+          ],
+          "via": "commands/supervisor.md"
+        },
+        {
+          "script": "automate-budget.sh",
+          "via": "commands/launch-pad.md"
+        },
+        {
+          "script": "automate-lanes.sh",
+          "approval": [
+            {
+              "why": "memory_branch",
+              "when": [
+                "lane-convert-ready",
+                "lane-remove",
+                "fleet-closeout"
+              ]
+            },
+            {
+              "why": "egress",
+              "when": [
+                "lane-park-notify"
+              ]
+            }
+          ],
+          "via": "commands/launch-pad.md"
+        },
+        {
+          "script": "classify-risk.sh",
+          "via": "commands/supervisor.md"
+        },
+        {
+          "script": "dispatch-pr-review.sh",
+          "approval": [
+            {
+              "why": "egress"
+            }
+          ],
+          "via": "commands/supervisor.md"
+        },
+        {
+          "script": "fix-floor.sh",
+          "via": "commands/supervisor.md"
+        },
+        {
+          "script": "gate-auto.sh",
+          "via": "commands/launch-pad.md"
+        },
+        {
+          "script": "guard-finalize-publish.sh",
+          "via": "commands/supervisor.md"
+        },
+        {
+          "script": "launch-pad-phase.sh",
+          "via": "commands/launch-pad.md"
+        },
+        {
+          "script": "read-rules.sh",
+          "via": "commands/launch-pad.md"
+        },
+        {
+          "script": "read-token-ledger.sh"
+        },
+        {
+          "script": "reconcile-resume-state.sh",
+          "via": "commands/supervisor.md"
+        },
+        {
+          "script": "resolve-base-branch.sh",
+          "via": "commands/supervisor.md"
+        },
+        {
+          "script": "resolve-routing.sh",
+          "via": "commands/supervisor.md"
+        },
+        {
+          "script": "run-lock.sh",
+          "via": "commands/supervisor.md"
+        },
+        {
+          "script": "send-webhook.sh",
+          "approval": [
+            {
+              "why": "egress"
+            }
+          ]
+        },
+        {
+          "script": "supervisor-next-step.sh",
+          "via": "commands/supervisor.md"
+        }
+      ],
+      "mentions": []
+    },
+    "backlog": {
+      "runs": [
+        {
+          "script": "automate-helpers.sh"
+        },
+        {
+          "script": "meta-sync.sh",
+          "approval": [
+            {
+              "why": "memory_branch",
+              "when": [
+                "push"
+              ]
+            }
+          ]
+        },
+        {
+          "script": "setup-memory.sh"
+        }
+      ],
+      "mentions": [
+        "automate-helpers.d/backlog.sh"
+      ]
+    },
+    "capability-check": {
+      "runs": [
+        {
+          "script": "adapters/providers/lens-run.sh",
+          "approval": [
+            {
+              "why": "egress"
+            }
+          ],
+          "via": "docs/PROVIDER_ROUTING.md"
+        },
+        {
+          "script": "resolve-routing.sh"
+        }
+      ],
+      "mentions": []
+    },
+    "code-reviewer": {
+      "runs": [
+        {
+          "script": "adapters/providers/lens-run.sh",
+          "approval": [
+            {
+              "why": "egress"
+            }
+          ],
+          "via": "docs/PROVIDER_ROUTING.md"
+        },
+        {
+          "script": "resolve-routing.sh"
+        },
+        {
+          "script": "validate-code-review-result.py"
+        }
+      ],
+      "mentions": []
+    },
+    "dreaming": {
+      "runs": [
+        {
+          "script": "adapters/providers/lens-run.sh",
+          "approval": [
+            {
+              "why": "egress"
+            }
+          ],
+          "via": "docs/PROVIDER_ROUTING.md"
+        },
+        {
+          "script": "add-orientation.sh"
+        },
+        {
+          "script": "add-rule.sh"
+        },
+        {
+          "script": "curation-status.sh"
+        },
+        {
+          "script": "harvest-conventions.sh"
+        },
+        {
+          "script": "prove-rule-check.sh",
+          "approval": [
+            {
+              "why": "file_borne_commands"
+            }
+          ]
+        },
+        {
+          "script": "read-project-memory.sh"
+        },
+        {
+          "script": "read-system-contract.sh"
+        },
+        {
+          "script": "resolve-routing.sh"
+        },
+        {
+          "script": "write-agent-memory.sh"
+        },
+        {
+          "script": "write-lessons.sh"
+        },
+        {
+          "script": "write-project-memory.sh"
+        }
+      ],
+      "mentions": [
+        "notify-desktop.sh",
+        "read-lessons.sh",
+        "read-orientation.sh",
+        "rules-check.sh",
+        "session-resume.sh",
+        "worker-rule-selfcheck.sh"
+      ]
+    },
+    "handoff": {
+      "runs": [
+        {
+          "script": "build-handoff.sh"
+        }
+      ],
+      "mentions": [
+        "read-lessons.sh",
+        "read-project-memory.sh"
+      ]
+    },
+    "insights": {
+      "runs": [
+        {
+          "script": "build-insights.sh"
+        },
+        {
+          "script": "curation-status.sh"
+        }
+      ],
+      "mentions": [
+        "build-feature-scorecard.sh",
+        "build-loop-evidence.sh",
+        "emit-token-ledger.sh",
+        "measure-heal-signal.sh",
+        "phase-timing.sh",
+        "run-eval.sh"
+      ]
+    },
+    "janitor": {
+      "runs": [
+        {
+          "script": "janitor-report.sh",
+          "approval": [
+            {
+              "why": "memory_branch",
+              "when": [
+                "act"
+              ]
+            },
+            {
+              "why": "egress",
+              "when": [
+                "act"
+              ]
+            }
+          ]
+        }
+      ],
+      "mentions": [
+        "automate-helpers.sh",
+        "ci-slot.sh",
+        "proc-registry.sh",
+        "retention-sweep.sh",
+        "run-lock.sh"
+      ]
+    },
+    "launch-pad": {
+      "runs": [
+        {
+          "script": "automate-budget.sh"
+        },
+        {
+          "script": "automate-lanes.sh",
+          "approval": [
+            {
+              "why": "memory_branch",
+              "when": [
+                "lane-convert-ready",
+                "lane-remove",
+                "fleet-closeout"
+              ]
+            },
+            {
+              "why": "egress",
+              "when": [
+                "lane-park-notify"
+              ]
+            }
+          ]
+        },
+        {
+          "script": "gate-auto.sh"
+        },
+        {
+          "script": "launch-pad-phase.sh"
+        },
+        {
+          "script": "read-rules.sh"
+        }
+      ],
+      "mentions": [
+        "adapters/usage-budget.sh",
+        "validate-launch-pad-result.py"
+      ]
+    },
+    "obsidian": {
+      "runs": [
+        {
+          "script": "build-vault.sh"
+        }
+      ],
+      "mentions": [
+        "build-insights.sh"
+      ]
+    },
+    "orchestrator": {
+      "runs": [
+        {
+          "script": "automate-helpers.sh",
+          "approval": [
+            {
+              "why": "memory_branch",
+              "when": [
+                "meta-publish"
+              ]
+            }
+          ]
+        }
+      ],
+      "mentions": [
+        "meta-sync.sh",
+        "setup-memory.sh"
+      ]
+    },
+    "pr-postmortem": {
+      "runs": [
+        {
+          "script": "curation-status.sh"
+        },
+        {
+          "script": "pr-postmortem-gather.sh"
+        }
+      ],
+      "mentions": [
+        "automate-helpers.sh"
+      ]
+    },
+    "product-owner": {
+      "runs": [
+        {
+          "script": "automate-helpers.sh",
+          "approval": [
+            {
+              "why": "memory_branch",
+              "when": [
+                "meta-publish"
+              ]
+            }
+          ]
+        },
+        {
+          "script": "read-product.sh"
+        },
+        {
+          "script": "read-rules.sh"
+        },
+        {
+          "script": "resolve-routing.sh"
+        }
+      ],
+      "mentions": [
+        "meta-sync.sh",
+        "propose-product.sh",
+        "setup-memory.sh"
+      ]
+    },
+    "propose": {
+      "runs": [
+        {
+          "script": "propose-domain.sh",
+          "approval": [
+            {
+              "why": "egress"
+            }
+          ]
+        },
+        {
+          "script": "propose-from-verify.sh"
+        },
+        {
+          "script": "propose-scorecard.sh"
+        },
+        {
+          "script": "propose-work.sh"
+        }
+      ],
+      "mentions": [
+        "automate-helpers.sh",
+        "build-feature-scorecard.sh",
+        "build-floor.sh",
+        "propose-common.sh",
+        "propose-product.sh",
+        "read-product.sh"
+      ]
+    },
+    "red-team-reviewer": {
+      "runs": [
+        {
+          "script": "adapters/providers/lens-run.sh",
+          "approval": [
+            {
+              "why": "egress"
+            }
+          ],
+          "via": "docs/PROVIDER_ROUTING.md"
+        },
+        {
+          "script": "resolve-routing.sh"
+        }
+      ],
+      "mentions": []
+    },
+    "review-pr": {
+      "runs": [
+        {
+          "script": "automate-budget.sh"
+        },
+        {
+          "script": "notify-desktop.sh",
+          "via": "skills/review-heal/SKILL.md"
+        },
+        {
+          "script": "review-heal-next-step.sh",
+          "approval": [
+            {
+              "why": "egress"
+            }
+          ]
+        },
+        {
+          "script": "send-webhook.sh",
+          "approval": [
+            {
+              "why": "egress"
+            }
+          ],
+          "via": "skills/review-heal/SKILL.md"
+        }
+      ],
+      "mentions": [
+        "adapters/usage-budget.sh",
+        "ci-run-probe.sh",
+        "dispatch-pr-review.sh",
+        "drain-rounds.sh"
+      ]
+    },
+    "rules": {
+      "runs": [
+        {
+          "script": "add-rule.sh"
+        },
+        {
+          "script": "audit-rules.sh"
+        },
+        {
+          "script": "prove-rule-check.sh",
+          "approval": [
+            {
+              "why": "file_borne_commands"
+            }
+          ]
+        },
+        {
+          "script": "read-rules.sh"
+        },
+        {
+          "script": "rules-check.sh",
+          "approval": [
+            {
+              "why": "file_borne_commands",
+              "when": [
+                "--confirm",
+                "--if-stamped"
+              ]
+            },
+            {
+              "why": "user_settings",
+              "when": [
+                "--confirm"
+              ]
+            }
+          ]
+        }
+      ],
+      "mentions": [
+        "add-orientation.sh",
+        "curate-postmortem.sh",
+        "exec-acceptance-lib.sh",
+        "harvest-conventions.sh",
+        "rules-audit-line.sh",
+        "rules-gate-verdict.sh",
+        "run-ground-truth.sh",
+        "validate-entry.sh",
+        "worker-rule-selfcheck.sh",
+        "write-agent-memory.sh",
+        "write-lessons.sh"
+      ]
+    },
+    "setup": {
+      "runs": [
+        {
+          "script": "meta-sync-rehearsal.sh"
+        },
+        {
+          "script": "migrate-branch-mode.sh",
+          "approval": [
+            {
+              "why": "memory_branch",
+              "when": [
+                "init",
+                "seed",
+                "verify-pr",
+                "rollback"
+              ]
+            },
+            {
+              "why": "egress",
+              "when": [
+                "mode-pr",
+                "untrack-pr",
+                "rollback"
+              ]
+            }
+          ]
+        },
+        {
+          "script": "resolve-egress-config.sh"
+        },
+        {
+          "script": "resolve-routing.sh"
+        },
+        {
+          "script": "seed-rules.sh"
+        },
+        {
+          "script": "set-otel-resource-attrs.sh"
+        },
+        {
+          "script": "setup-base-branch.sh"
+        },
+        {
+          "script": "setup-memory.sh",
+          "approval": [
+            {
+              "why": "user_settings",
+              "when": [
+                "consent"
+              ]
+            }
+          ]
+        },
+        {
+          "script": "setup-providers.sh",
+          "approval": [
+            {
+              "why": "egress",
+              "when": [
+                "check"
+              ]
+            }
+          ]
+        },
+        {
+          "script": "setup-routing.sh",
+          "approval": [
+            {
+              "why": "user_settings",
+              "when": [
+                "apply",
+                "remove"
+              ]
+            },
+            {
+              "why": "egress",
+              "when": [
+                "apply"
+              ]
+            }
+          ]
+        },
+        {
+          "script": "setup-statusline.sh",
+          "approval": [
+            {
+              "why": "user_settings",
+              "when": [
+                "apply",
+                "remove"
+              ]
+            }
+          ]
+        },
+        {
+          "script": "status-line.sh"
+        }
+      ],
+      "mentions": [
+        "add-rule.sh",
+        "meta-sync.sh",
+        "notify-desktop.sh",
+        "resolve-base-branch.sh",
+        "rules-check.sh",
+        "send-telemetry-core.sh",
+        "send-webhook.sh",
+        "validate-entry.sh"
+      ],
+      "modules": {
+        "observability": [
+          "set-otel-resource-attrs.sh"
+        ],
+        "memory": [
+          "meta-sync-rehearsal.sh",
+          "migrate-branch-mode.sh",
+          "setup-memory.sh"
+        ],
+        "rules": [
+          "seed-rules.sh"
+        ],
+        "statusline": [
+          "setup-statusline.sh",
+          "status-line.sh"
+        ],
+        "base-branch": [
+          "setup-base-branch.sh"
+        ],
+        "providers": [
+          "resolve-routing.sh",
+          "setup-providers.sh",
+          "setup-routing.sh"
+        ],
+        "telemetry": [
+          "resolve-egress-config.sh"
+        ],
+        "notifications": [],
+        "webhook": [
+          "resolve-egress-config.sh"
+        ],
+        "beads": [],
+        "mysql-mcp": [],
+        "help": []
+      }
+    },
+    "supervisor": {
+      "runs": [
+        {
+          "script": "adapters/providers/lens-run.sh",
+          "approval": [
+            {
+              "why": "egress"
+            }
+          ]
+        },
+        {
+          "script": "classify-risk.sh"
+        },
+        {
+          "script": "dispatch-pr-review.sh",
+          "approval": [
+            {
+              "why": "egress"
+            }
+          ]
+        },
+        {
+          "script": "fix-floor.sh"
+        },
+        {
+          "script": "guard-finalize-publish.sh"
+        },
+        {
+          "script": "read-token-ledger.sh"
+        },
+        {
+          "script": "reconcile-resume-state.sh"
+        },
+        {
+          "script": "resolve-base-branch.sh"
+        },
+        {
+          "script": "resolve-routing.sh"
+        },
+        {
+          "script": "run-lock.sh"
+        },
+        {
+          "script": "supervisor-next-step.sh"
+        }
+      ],
+      "mentions": [
+        "build-state.sh",
+        "emit-progress-event.sh"
+      ]
+    },
+    "telemetry": {
+      "runs": [
+        {
+          "script": "resolve-egress-config.sh"
+        },
+        {
+          "script": "send-telemetry-core.sh",
+          "approval": [
+            {
+              "why": "egress"
+            }
+          ]
+        }
+      ],
+      "mentions": [
+        "send-telemetry.sh",
+        "setup-memory.sh"
+      ]
+    }
+  }
 }

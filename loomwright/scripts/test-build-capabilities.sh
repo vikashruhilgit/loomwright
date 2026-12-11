@@ -68,10 +68,13 @@ fixture_copy() {
   cp "$PLUGIN/docs/RESULT_SCHEMAS.md" "$PLUGIN/docs/HOOKS.md" "$1/docs/"
   cp -R "$PLUGIN/docs/result-schemas" "$PLUGIN/docs/command-parts" "$1/docs/"
   cp "$COMMITTED" "$1/capabilities.json"
-  # The cockpit source and the scripts it names (the generator checks each one exists).
+  # The cockpit source and every script: the generator checks that each declared script exists, and which
+  # scripts a command's text names is read against scripts/.
   cp "$PLUGIN/docs/cockpit.json" "$1/docs/"
-  local s; while IFS= read -r s; do mkdir -p "$1/$(dirname "$s")"; cp "$PLUGIN/$s" "$1/$s"; done \
-    < <(jq -r '[.reports[].script, .actions[].script] | unique[]' "$PLUGIN/docs/cockpit.json")
+  rm -rf "$1/scripts"; cp -R "$PLUGIN/scripts" "$1/scripts"
+  # ...and each doc a command's run entry names as its `via`, which the generator checks names the script.
+  local v; while IFS= read -r v; do mkdir -p "$1/$(dirname "$v")"; cp "$PLUGIN/$v" "$1/$v"; done \
+    < <(jq -r '[.commands[].runs[].via | select(. != null)] | unique[]' "$PLUGIN/docs/cockpit.json")
 }
 
 # (D)
@@ -512,8 +515,10 @@ PROBE="$tmp/fc/commands/zz-probe.md"
 printf -- '---\ndescription: probe\neffect: local-write\nneeds: [git, GH_TOKEN, git]\nexclusive: false\nsubcommands: [purge, list]\nflags: [--dry-run, --only-in-part]\neffect_by: {list: read, --dry-run: read}\n---\nUsage: /zz-probe list | purge [--dry-run]\n<!-- split:begin ../docs/command-parts/zz-probe/part.md -->\n<!-- split:end ../docs/command-parts/zz-probe/part.md -->\n' > "$tmp/probe.md"
 printf 'The --only-in-part flag is documented only in this split part.\n' > "$tmp/fc/docs/command-parts/zz-probe/part.md"
 cp "$tmp/probe.md" "$PROBE"
+# The probe runs no plugin script; its cockpit entry says so (every command declares one).
+jq '.commands["zz-probe"] = {runs: [], mentions: []}' "$tmp/fc/docs/cockpit.json" > "$tmp/fc-cockpit.json" && mv "$tmp/fc-cockpit.json" "$tmp/fc/docs/cockpit.json"
 bash "$SUT" --root "$tmp/fc" --out "$tmp/cd.json" 2>"$tmp/cd.err"; rc=$?
-want_probe='{"description":"probe","effect":"local-write","effect_by":{"--dry-run":"read","list":"read"},"exclusive":false,"flags":["--dry-run","--only-in-part"],"name":"zz-probe","needs":["GH_TOKEN","git"],"subcommands":["list","purge"]}'
+want_probe='{"approval_steps":[],"description":"probe","effect":"local-write","effect_by":{"--dry-run":"read","list":"read"},"exclusive":false,"flags":["--dry-run","--only-in-part"],"name":"zz-probe","needs":["GH_TOKEN","git"],"scripts":[],"scripts_by":{},"subcommands":["list","purge"]}'
 got_probe="$(jq -cS '.commands[] | select(.name == "zz-probe")' "$tmp/cd.json" 2>/dev/null)"
 if [ "$rc" -eq 0 ] && [ "$got_probe" = "$want_probe" ]; then
   ok "(CD) the probe publishes every field: needs/subcommands/flags sorted (codepoint) + de-duplicated, effect_by keys sorted"
@@ -563,7 +568,7 @@ cd_mutant "a split part that does not exist" 'split part does not exist' 's#^<!-
 # the source minus its source-only keys; janitor-act and the janitor command agree that a picked run-finalize row
 # pushes (outward); and one source mutant per fail-CLOSED rule is refused with ONE `docs/cockpit.json` line
 # carrying THAT rule's reason and no output file. test-cockpit-reports.sh runs the declared reports themselves.
-want_ck="$(jq -S '{reports: [.reports[] | del(.check)], actions: [.actions[] | del(.command)], signals: .signals}' "$PLUGIN/docs/cockpit.json")"
+want_ck="$(jq -S '{reports: [.reports[] | del(.check)], actions: [.actions[] | del(.command)], signals: [.signals[] | .resolve.args = (.resolve.args // [])]}' "$PLUGIN/docs/cockpit.json")"
 got_ck="$(jq -S '{reports: .reports, actions: .actions, signals: .signals}' "$tmp/a.json")"
 if [ "$want_ck" = "$got_ck" ]; then ok "(CK) reports / actions / signals == docs/cockpit.json minus check / command"
 else no "(CK) the published cockpit differs from docs/cockpit.json minus its source-only keys"; fi
@@ -574,6 +579,20 @@ if [ "$(q '[.actions[] | select(.name == "janitor-act") | .effect][0]')" = outwa
    && [ "$(q '[.commands[] | select(.name == "janitor") | .effect][0]')" = outward ]; then
   ok "(CK) janitor-act and the janitor command are both outward (a picked run-finalize row pushes its trail)"
 else no "(CK) janitor-act / janitor command effect is not outward"; fi
+# commands[].scripts / modules: every command carries both; janitor runs janitor-report.sh; setup's modules are its
+# declared subcommands plus default, each module's scripts among the command's scripts.
+if [ "$(q '.commands | all((.scripts | type) == "array" and (.scripts_by | type) == "object" and (.approval_steps | type) == "array")')" = true ]; then
+  ok "(CK) every commands[] entry carries scripts[], scripts_by{} and approval_steps[]"
+else no "(CK) a commands[] entry lacks scripts, scripts_by or approval_steps"; fi
+if [ "$(q '[.commands[] | select(.name == "janitor") | .scripts[]] | index(["scripts/janitor-report.sh"]) != null')" = true ]; then
+  ok "(CK) janitor declares scripts/janitor-report.sh"
+else no "(CK) janitor does not declare janitor-report.sh"; fi
+if [ "$(q '.commands[] | select(.name == "setup") | (.scripts_by | keys) == (.subcommands | sort) and ((.scripts_by | [.[][]] | unique) as $m | all(.scripts[]; . as $x | $m | index([$x]) == null))')" = true ]; then
+  ok "(CK) setup: scripts_by has one key per declared subcommand, and no module script is repeated in scripts"
+else no "(CK) setup modules do not match its subcommands or scripts"; fi
+if [ "$(q '[.commands[].approval_steps[].why] | all(. as $w | ["user_settings", "memory_branch", "egress", "file_borne_commands"] | index([$w]) != null)')" = true ]; then
+  ok "(CK) every approval reason is on the enum"
+else no "(CK) an approval reason is off the enum"; fi
 if [ "$(q '[.reports[], .actions[], .signals[]] | map(has("check") or has("command")) | any')" = false ]; then
   ok "(CK) no source-only key (check, command) is published"
 else no "(CK) a source-only key leaked into the contract"; fi
@@ -604,10 +623,23 @@ ck_mutant "an unknown key" 'unknown key' '.reports[0].typo = 1'
 ck_mutant "a missing required key" 'missing required key' 'del(.reports[0].scope)'
 ck_mutant "a duplicate report name" 'duplicate name' '.reports[1].name = .reports[0].name'
 ck_mutant "a script that does not exist" 'script does not exist' '.reports[0].script = "scripts/no-such-report.sh"'
+ck_mutant "a script whose name holds .. (not a segment) is looked up, not refused as a path" 'script does not exist: scripts/no..such.sh' '.reports[0].script = "scripts/no..such.sh"'
 ck_mutant "an absolute script" 'script must be plugin-relative' '.reports[0].script = "/bin/sh"'
 ck_mutant "a script with a .. segment" 'script must be plugin-relative' '.actions[0].script = "scripts/../scripts/janitor-report.sh"'
 ck_mutant "an off-type schema_version" 'schema_version must be a non-negative integer or null' '.reports[0].schema_version = "1"'
 ck_mutant "an off-enum host_mode_safe" 'host_mode_safe must be true, false or "unknown"' '.reports[0].host_mode_safe = "yes"'
+# An enum or reference value wrapped in an array must not pass as its element (jq `index` would match it).
+ck_mutant "an array-wrapped host_mode_safe" 'host_mode_safe must be true, false or "unknown"' '.reports[0].host_mode_safe = [true]'
+ck_mutant "an array-wrapped check.format" 'check.format must be json or jsonl' '.reports[1].check.format = ["json"]'
+ck_mutant "an array-wrapped action report" 'report is not a declared report' '.actions[0].report = ["janitor"]'
+ck_mutant "an array-wrapped signal report" 'report is not a declared report' '.signals[0].report = ["janitor"]'
+ck_mutant "an array-wrapped op" 'op must be one of' '.signals[0].op = ["gt"]'
+ck_mutant "an array-wrapped severity" 'severity must be info, attention or blocked' '.signals[0].severity = ["attention"]'
+ck_mutant "an array-wrapped resolve.action" 'resolve.action is not a declared action' '.signals[0].resolve.action = ["janitor-act"]'
+ck_mutant "an off-enum scope" 'scope must be checkout, machine or null' '.reports[0].scope = "chekout"'
+ck_mutant "a multi-line refuses" 'refuses must be one line of text or null' '.actions[0].refuses = "a\nb"'
+ck_mutant "an action with no command" 'command is not a declared command' '.actions[0].command = null'
+ck_mutant "a report that is not an object" 'reports[0]: not an object' '.reports[0] = "backlog"'
 ck_mutant "an off-enum check.format" 'check.format must be json or jsonl' '.reports[0].check.format = "text"'
 ck_mutant "a check field that is not a pointer" 'check.fields key is not a JSON pointer' '.reports[0].check.fields["totals"] = "number"'
 ck_mutant "a check field of an unknown type" 'check.fields type must be' '.reports[0].check.fields["/items"] = "list"'
@@ -629,6 +661,24 @@ ck_mutant "a resolve naming both an action and a command" 'resolve must name exa
 ck_mutant "a resolve naming an undeclared action" 'resolve.action is not a declared action' '.signals[0].resolve.action = "nope"'
 ck_mutant "a resolve naming an undeclared command" 'resolve.command is not a declared command' '.signals[1].resolve.command = "nope"'
 ck_mutant "a resolve flag the command does not declare" 'is not a declared flag of' '.signals[2].resolve.args = ["--never-declared"]'
+# commands: what each command runs (runs / mentions / modules / approval)
+ck_mutant "a command with no entry" 'commands.agent-help: missing' 'del(.commands["agent-help"])'
+ck_mutant "an entry for a command that does not exist" 'commands.no-such: not a command' '.commands["no-such"] = {runs: [], mentions: []}'
+ck_mutant "a named script declared nowhere" 'names scripts/janitor-report.sh but declares it in neither runs nor mentions' '.commands.janitor.runs |= map(select(.script != "janitor-report.sh"))'
+ck_mutant "a declared script the text does not name" 'declares janitor-report.sh but its text does not name it' '.commands.telemetry.mentions += ["janitor-report.sh"]'
+ck_mutant "a script in both runs and mentions" 'script declared twice: janitor-report.sh' '.commands.janitor.mentions += ["janitor-report.sh"]'
+ck_mutant "an off-enum approval why" 'approval why must be' '.commands.janitor.runs[0].approval = [{why: "dangerous"}]'
+ck_mutant "a module that is not a declared subcommand" 'module nowhere is not a declared subcommand' '.commands.setup.modules.nowhere = []'
+ck_mutant "a declared module left out" 'module memory is missing' 'del(.commands.setup.modules.memory)'
+ck_mutant "a module script that is not in runs" 'is not in runs' '.commands.setup.modules["base-branch"] += [.commands.setup.mentions[0]]'
+# A command doc that starts naming a script the declaration does not list fails generation (the CI rule).
+cp "$tmp/ck/commands/telemetry.md" "$tmp/ck-telemetry.md"
+printf '\nRun `bash ${CLAUDE_PLUGIN_ROOT}/scripts/janitor-report.sh --json` here.\n' >> "$tmp/ck/commands/telemetry.md"
+bash "$SUT" --root "$tmp/ck" --out "$tmp/ck.json" 2>"$tmp/ck.err" >/dev/null; rc=$?
+if [ "$rc" -eq 1 ] && grep -qF 'commands.telemetry: its text names scripts/janitor-report.sh but declares it in neither runs nor mentions' "$tmp/ck.err"; then
+  ok "(CK) a command doc naming an undeclared script fails generation"
+else no "(CK) undeclared script in a doc: rc=$rc err=$(cat "$tmp/ck.err")"; fi
+cp "$tmp/ck-telemetry.md" "$tmp/ck/commands/telemetry.md"
 rm -f "$CKSRC"
 bash "$SUT" --root "$tmp/ck" --out "$tmp/ck.json" 2>"$tmp/ck.err" >/dev/null; rc=$?
 if [ "$rc" -eq 1 ] && grep -qF 'required source missing: docs/cockpit.json' "$tmp/ck.err"; then ok "(CK) a missing docs/cockpit.json fails CLOSED"
