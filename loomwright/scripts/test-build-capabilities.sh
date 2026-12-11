@@ -674,6 +674,13 @@ ck_mutant "a resolve naming both an action and a command" 'resolve must name exa
 ck_mutant "a resolve naming an undeclared action" 'resolve.action is not a declared action' '.signals[0].resolve.action = "nope"'
 ck_mutant "a resolve naming an undeclared command" 'resolve.command is not a declared command' '.signals[1].resolve.command = "nope"'
 ck_mutant "a resolve flag the command does not declare" 'is not a declared flag of' '.signals[2].resolve.args = ["--never-declared"]'
+ck_mutant "an off-type typical_seconds" 'typical_seconds must be a non-negative integer or null' '.reports[0].typical_seconds = "30"'
+ck_mutant "a fractional typical_seconds" 'typical_seconds must be a non-negative integer or null' '.reports[0].typical_seconds = 1.5'
+ck_mutant "a check that is not an object" 'check must be an object' '.reports[0].check = "json"'
+ck_mutant "check.fields that is not an object" 'check.fields must be an object' '.reports[0].check.fields = []'
+ck_mutant "a resolve that is not an object" 'resolve must be an object' '.signals[0].resolve = "janitor-act"'
+ck_mutant "a resolve with an unknown key" 'resolve: unknown key why' '.signals[0].resolve.why = "x"'
+ck_mutant "resolve.args that is not an array of strings" 'resolve.args must be an array of strings' '.signals[2].resolve.args = "--unknown"'
 # commands: what each command runs (runs / mentions / modules)
 ck_mutant "a command with no entry" 'commands.agent-help: missing' 'del(.commands["agent-help"])'
 ck_mutant "an entry for a command that does not exist" 'commands.no-such: not a command' '.commands["no-such"] = {runs: [], mentions: []}'
