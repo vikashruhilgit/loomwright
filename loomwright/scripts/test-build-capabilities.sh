@@ -590,9 +590,22 @@ else no "(CK) janitor does not declare janitor-report.sh"; fi
 if [ "$(q '.commands[] | select(.name == "setup") | (.scripts_by | keys) == (.subcommands | sort) and ((.scripts_by | [.[][]] | unique) as $m | all(.scripts[]; . as $x | $m | index([$x]) == null))')" = true ]; then
   ok "(CK) setup: scripts_by has one key per declared subcommand, and no module script is repeated in scripts"
 else no "(CK) setup modules do not match its subcommands or scripts"; fi
-if [ "$(q '[.commands[].approval_steps[].why] | all(. as $w | ["user_settings", "memory_branch", "egress", "file_borne_commands"] | index([$w]) != null)')" = true ]; then
-  ok "(CK) every approval reason is on the enum"
-else no "(CK) an approval reason is off the enum"; fi
+# Approvals are per SCRIPT: every command that runs an approval-carrying script publishes the same steps, so
+# no command can admit a script whose outward calls go uncarded (e.g. /backlog and automate-helpers.sh gate-eval).
+ck_ap_ok="$(jq --slurpfile c "$PLUGIN/capabilities.json" '.approvals as $ap
+  | [$c[0].commands[] | .name as $n | (.scripts + [.scripts_by[][]] | unique) as $run
+     | ([$run[] | sub("^scripts/"; "") as $x | ($ap[$x] // empty) as $a | $a.why[]
+         | {script: ("scripts/" + $x), why: .} + (if $a | has("except") then {except: $a.except} else {} end)] | sort_by(.script, .why))
+       == .approval_steps] | all' "$PLUGIN/docs/cockpit.json" 2>/dev/null)"
+if [ "$ck_ap_ok" = true ]; then
+  ok "(CK) every command publishes the approvals of every script it runs, exactly"
+else no "(CK) a command's approval_steps differ from the approvals of the scripts it runs"; fi
+if [ "$(q '[.commands[] | select(.name == "backlog" or .name == "orchestrator" or .name == "product-owner") | .approval_steps[] | select(.script == "scripts/automate-helpers.sh")] | length > 0 and all(.except == ["backlog", "item-state"])')" = true ]; then
+  ok "(CK) automate-helpers.sh needs approval on every call but backlog / item-state, wherever it is admitted"
+else no "(CK) automate-helpers.sh approval is not every-call-but-read-only"; fi
+if [ "$(q '[.commands[] | .approval_steps[] | select(.script == "scripts/rules-check.sh") | has("except")] | . != [] and all(. == false)')" = true ]; then
+  ok "(CK) rules-check.sh (flags in any order) needs approval on every call"
+else no "(CK) rules-check.sh carries an exemption"; fi
 if [ "$(q '[.reports[], .actions[], .signals[]] | map(has("check") or has("command")) | any')" = false ]; then
   ok "(CK) no source-only key (check, command) is published"
 else no "(CK) a source-only key leaked into the contract"; fi
@@ -661,13 +674,32 @@ ck_mutant "a resolve naming both an action and a command" 'resolve must name exa
 ck_mutant "a resolve naming an undeclared action" 'resolve.action is not a declared action' '.signals[0].resolve.action = "nope"'
 ck_mutant "a resolve naming an undeclared command" 'resolve.command is not a declared command' '.signals[1].resolve.command = "nope"'
 ck_mutant "a resolve flag the command does not declare" 'is not a declared flag of' '.signals[2].resolve.args = ["--never-declared"]'
-# commands: what each command runs (runs / mentions / modules / approval)
+# commands: what each command runs (runs / mentions / modules)
 ck_mutant "a command with no entry" 'commands.agent-help: missing' 'del(.commands["agent-help"])'
 ck_mutant "an entry for a command that does not exist" 'commands.no-such: not a command' '.commands["no-such"] = {runs: [], mentions: []}'
 ck_mutant "a named script declared nowhere" 'names scripts/janitor-report.sh but declares it in neither runs nor mentions' '.commands.janitor.runs |= map(select(.script != "janitor-report.sh"))'
 ck_mutant "a declared script the text does not name" 'declares janitor-report.sh but its text does not name it' '.commands.telemetry.mentions += ["janitor-report.sh"]'
 ck_mutant "a script in both runs and mentions" 'script declared twice: janitor-report.sh' '.commands.janitor.mentions += ["janitor-report.sh"]'
-ck_mutant "an off-enum approval why" 'approval why must be' '.commands.janitor.runs[0].approval = [{why: "dangerous"}]'
+ck_mutant "a run entry with an unknown key (approvals live in the approvals table)" 'runs entry: unknown key approval' '.commands.janitor.runs[0].approval = [{why: "egress"}]'
+ck_mutant "runs that is not an array" 'runs must be an array' '.commands.janitor.runs = {}'
+ck_mutant "mentions that is not an array" 'mentions must be an array of script names' '.commands.janitor.mentions = "x.sh"'
+ck_mutant "modules that is not an object" 'modules must be an object' '.commands.setup.modules = []'
+ck_mutant "a via doc that does not exist" 'via is not a doc under commands/, docs/ or skills/ that exists: docs/NO_SUCH.md' '.commands.dreaming.runs |= map(if has("via") then .via = "docs/NO_SUCH.md" else . end)'
+ck_mutant "a via that is a script, not a doc" 'via is not a doc under commands/, docs/ or skills/ that exists: scripts/migrate-branch-mode.sh' '.commands.telemetry.runs += [{script: "meta-sync.sh", via: "scripts/migrate-branch-mode.sh"}]'
+ck_mutant "a via doc that does not name its script" 'the via doc docs/PROVIDER_ROUTING.md does not name it' '.commands.telemetry.runs += [{script: "janitor-report.sh", via: "docs/PROVIDER_ROUTING.md"}]'
+# approvals: {script: {why, except?}} — per script, every call unless its first argument is exempt
+ck_mutant "approvals that is not an object" 'approvals: must be an object keyed by script' '.approvals = []'
+ck_mutant "an approval for a script no command runs" 'approvals.classify-risk-nope.sh: not a script any command runs' '.approvals["classify-risk-nope.sh"] = {why: ["egress"]}'
+ck_mutant "an approval with an unknown key" 'approvals.janitor-report.sh: unknown key when' '.approvals["janitor-report.sh"].when = ["act"]'
+ck_mutant "an off-enum approval why" 'why must be a non-empty array of' '.approvals["janitor-report.sh"].why = ["dangerous"]'
+ck_mutant "an array-wrapped approval why" 'why must be a non-empty array of' '.approvals["janitor-report.sh"].why = [["egress"]]'
+ck_mutant "an empty approval why" 'why must be a non-empty array of' '.approvals["janitor-report.sh"].why = []'
+ck_mutant "a reason listed twice" 'why lists a reason twice' '.approvals["janitor-report.sh"].why = ["egress", "egress"]'
+ck_mutant "an empty except" 'except must be a non-empty array of words or flags' '.approvals["janitor-report.sh"].except = []'
+ck_mutant "an except that is not a word" 'except must be a non-empty array of words or flags' '.approvals["janitor-report.sh"].except = ["a b"]'
+ck_mutant "an except value twice" 'except lists a value twice' '.approvals["janitor-report.sh"].except = ["--json", "--json"]'
+ck_mutant "an except typo (not a case label of the script)" 'except acct is not a case label of scripts/janitor-report.sh' '.approvals["janitor-report.sh"].except = ["acct"]'
+ck_mutant "a flag except on a script that reads flags in any order" 'except --root is a flag, allowed only for a script whose top level dispatches on its first argument' '.approvals["setup-memory.sh"].except = ["check", "--root"]'
 ck_mutant "a module that is not a declared subcommand" 'module nowhere is not a declared subcommand' '.commands.setup.modules.nowhere = []'
 ck_mutant "a declared module left out" 'module memory is missing' 'del(.commands.setup.modules.memory)'
 ck_mutant "a module script that is not in runs" 'is not in runs' '.commands.setup.modules["base-branch"] += [.commands.setup.mentions[0]]'
@@ -679,6 +711,24 @@ if [ "$rc" -eq 1 ] && grep -qF 'commands.telemetry: its text names scripts/janit
   ok "(CK) a command doc naming an undeclared script fails generation"
 else no "(CK) undeclared script in a doc: rc=$rc err=$(cat "$tmp/ck.err")"; fi
 cp "$tmp/ck-telemetry.md" "$tmp/ck/commands/telemetry.md"
+# How a command's text names a script: a bare name resolves through the one file anywhere under scripts/ that has it
+# (lens-run.sh => adapters/providers/lens-run.sh); a bare name two files share names nothing; test-*.sh and a
+# token with a `..` segment name nothing.
+ck_doc() {  # ck_doc <label> <line appended to commands/telemetry.md> <expected error needle, or "" for a clean build>
+  printf '\n%s\n' "$2" >> "$tmp/ck/commands/telemetry.md"
+  bash "$SUT" --root "$tmp/ck" --out "$tmp/ck.json" 2>"$tmp/ck.err" >/dev/null; local rc=$?
+  if [ -z "$3" ]; then
+    if [ "$rc" -eq 0 ]; then ok "(CK) $1"; else no "(CK) $1: rc=$rc err=$(cat "$tmp/ck.err")"; fi
+  elif [ "$rc" -eq 1 ] && grep -qF -- "$3" "$tmp/ck.err"; then ok "(CK) $1"
+  else no "(CK) $1: rc=$rc err=$(cat "$tmp/ck.err")"; fi
+  cp "$tmp/ck-telemetry.md" "$tmp/ck/commands/telemetry.md"
+}
+ck_doc "a bare name resolves through the script index" 'Run `lens-run.sh` here.' 'its text names scripts/adapters/providers/lens-run.sh but declares it in neither'
+mkdir -p "$tmp/ck/scripts/zz-a" "$tmp/ck/scripts/zz-b"; : > "$tmp/ck/scripts/zz-a/zz-dup.sh"; : > "$tmp/ck/scripts/zz-b/zz-dup.sh"
+ck_doc "a bare name two scripts share names nothing" 'Run `zz-dup.sh` here.' ''
+rm -rf "$tmp/ck/scripts/zz-a" "$tmp/ck/scripts/zz-b"
+ck_doc "a test script names nothing" 'See `scripts/test-build-capabilities.sh`.' ''
+ck_doc "a token with a .. segment names nothing" 'Run `scripts/../scripts/janitor-report.sh` here.' ''
 rm -f "$CKSRC"
 bash "$SUT" --root "$tmp/ck" --out "$tmp/ck.json" 2>"$tmp/ck.err" >/dev/null; rc=$?
 if [ "$rc" -eq 1 ] && grep -qF 'required source missing: docs/cockpit.json' "$tmp/ck.err"; then ok "(CK) a missing docs/cockpit.json fails CLOSED"

@@ -307,86 +307,20 @@
       "runs": [
         {
           "script": "adapters/providers/lens-run.sh",
-          "approval": [
-            {
-              "why": "egress"
-            }
-          ],
           "via": "commands/supervisor.md"
         },
         {
-          "script": "automate-auto-resume.sh",
-          "approval": [
-            {
-              "why": "egress",
-              "when": [
-                "fire",
-                "scan",
-                "watch-wave",
-                "arm-wave-watch",
-                "arm-answer"
-              ]
-            }
-          ]
+          "script": "automate-auto-resume.sh"
         },
         {
-          "script": "automate-helpers.sh",
-          "approval": [
-            {
-              "why": "memory_branch",
-              "when": [
-                "trail-pr",
-                "closeout",
-                "closeout-others",
-                "finalize-empty",
-                "meta-publish",
-                "lane-convert-ready",
-                "lane-remove",
-                "fleet-closeout"
-              ]
-            },
-            {
-              "why": "egress",
-              "when": [
-                "trail-pr",
-                "closeout",
-                "closeout-others",
-                "finalize-empty",
-                "lane-park-notify"
-              ]
-            }
-          ]
+          "script": "automate-helpers.sh"
         },
         {
           "script": "automate-lanes.sh",
-          "approval": [
-            {
-              "why": "memory_branch",
-              "when": [
-                "lane-convert-ready",
-                "lane-remove",
-                "fleet-closeout"
-              ]
-            },
-            {
-              "why": "egress",
-              "when": [
-                "lane-park-notify"
-              ]
-            }
-          ],
           "via": "commands/launch-pad.md"
         },
         {
-          "script": "automate-next-step.sh",
-          "approval": [
-            {
-              "why": "memory_branch"
-            },
-            {
-              "why": "egress"
-            }
-          ]
+          "script": "automate-next-step.sh"
         },
         {
           "script": "classify-risk.sh",
@@ -394,11 +328,6 @@
         },
         {
           "script": "dispatch-pr-review.sh",
-          "approval": [
-            {
-              "why": "egress"
-            }
-          ],
           "via": "commands/supervisor.md"
         },
         {
@@ -434,11 +363,6 @@
         },
         {
           "script": "review-heal-next-step.sh",
-          "approval": [
-            {
-              "why": "egress"
-            }
-          ],
           "via": "commands/review-pr.md"
         },
         {
@@ -447,11 +371,6 @@
         },
         {
           "script": "send-webhook.sh",
-          "approval": [
-            {
-              "why": "egress"
-            }
-          ],
           "via": "commands/autonomous.md"
         },
         {
@@ -468,11 +387,6 @@
       "runs": [
         {
           "script": "adapters/providers/lens-run.sh",
-          "approval": [
-            {
-              "why": "egress"
-            }
-          ],
           "via": "commands/supervisor.md"
         },
         {
@@ -481,22 +395,6 @@
         },
         {
           "script": "automate-lanes.sh",
-          "approval": [
-            {
-              "why": "memory_branch",
-              "when": [
-                "lane-convert-ready",
-                "lane-remove",
-                "fleet-closeout"
-              ]
-            },
-            {
-              "why": "egress",
-              "when": [
-                "lane-park-notify"
-              ]
-            }
-          ],
           "via": "commands/launch-pad.md"
         },
         {
@@ -505,11 +403,6 @@
         },
         {
           "script": "dispatch-pr-review.sh",
-          "approval": [
-            {
-              "why": "egress"
-            }
-          ],
           "via": "commands/supervisor.md"
         },
         {
@@ -552,12 +445,7 @@
           "via": "commands/supervisor.md"
         },
         {
-          "script": "send-webhook.sh",
-          "approval": [
-            {
-              "why": "egress"
-            }
-          ]
+          "script": "send-webhook.sh"
         },
         {
           "script": "supervisor-next-step.sh",
@@ -572,15 +460,7 @@
           "script": "automate-helpers.sh"
         },
         {
-          "script": "meta-sync.sh",
-          "approval": [
-            {
-              "why": "memory_branch",
-              "when": [
-                "push"
-              ]
-            }
-          ]
+          "script": "meta-sync.sh"
         },
         {
           "script": "setup-memory.sh"
@@ -594,11 +474,6 @@
       "runs": [
         {
           "script": "adapters/providers/lens-run.sh",
-          "approval": [
-            {
-              "why": "egress"
-            }
-          ],
           "via": "docs/PROVIDER_ROUTING.md"
         },
         {
@@ -611,11 +486,6 @@
       "runs": [
         {
           "script": "adapters/providers/lens-run.sh",
-          "approval": [
-            {
-              "why": "egress"
-            }
-          ],
           "via": "docs/PROVIDER_ROUTING.md"
         },
         {
@@ -631,11 +501,6 @@
       "runs": [
         {
           "script": "adapters/providers/lens-run.sh",
-          "approval": [
-            {
-              "why": "egress"
-            }
-          ],
           "via": "docs/PROVIDER_ROUTING.md"
         },
         {
@@ -651,12 +516,7 @@
           "script": "harvest-conventions.sh"
         },
         {
-          "script": "prove-rule-check.sh",
-          "approval": [
-            {
-              "why": "file_borne_commands"
-            }
-          ]
+          "script": "prove-rule-check.sh"
         },
         {
           "script": "read-project-memory.sh"
@@ -718,21 +578,7 @@
     "janitor": {
       "runs": [
         {
-          "script": "janitor-report.sh",
-          "approval": [
-            {
-              "why": "memory_branch",
-              "when": [
-                "act"
-              ]
-            },
-            {
-              "why": "egress",
-              "when": [
-                "act"
-              ]
-            }
-          ]
+          "script": "janitor-report.sh"
         }
       ],
       "mentions": [
@@ -749,23 +595,7 @@
           "script": "automate-budget.sh"
         },
         {
-          "script": "automate-lanes.sh",
-          "approval": [
-            {
-              "why": "memory_branch",
-              "when": [
-                "lane-convert-ready",
-                "lane-remove",
-                "fleet-closeout"
-              ]
-            },
-            {
-              "why": "egress",
-              "when": [
-                "lane-park-notify"
-              ]
-            }
-          ]
+          "script": "automate-lanes.sh"
         },
         {
           "script": "gate-auto.sh"
@@ -795,15 +625,7 @@
     "orchestrator": {
       "runs": [
         {
-          "script": "automate-helpers.sh",
-          "approval": [
-            {
-              "why": "memory_branch",
-              "when": [
-                "meta-publish"
-              ]
-            }
-          ]
+          "script": "automate-helpers.sh"
         }
       ],
       "mentions": [
@@ -827,15 +649,7 @@
     "product-owner": {
       "runs": [
         {
-          "script": "automate-helpers.sh",
-          "approval": [
-            {
-              "why": "memory_branch",
-              "when": [
-                "meta-publish"
-              ]
-            }
-          ]
+          "script": "automate-helpers.sh"
         },
         {
           "script": "read-product.sh"
@@ -856,12 +670,7 @@
     "propose": {
       "runs": [
         {
-          "script": "propose-domain.sh",
-          "approval": [
-            {
-              "why": "egress"
-            }
-          ]
+          "script": "propose-domain.sh"
         },
         {
           "script": "propose-from-verify.sh"
@@ -886,11 +695,6 @@
       "runs": [
         {
           "script": "adapters/providers/lens-run.sh",
-          "approval": [
-            {
-              "why": "egress"
-            }
-          ],
           "via": "docs/PROVIDER_ROUTING.md"
         },
         {
@@ -909,20 +713,10 @@
           "via": "skills/review-heal/SKILL.md"
         },
         {
-          "script": "review-heal-next-step.sh",
-          "approval": [
-            {
-              "why": "egress"
-            }
-          ]
+          "script": "review-heal-next-step.sh"
         },
         {
           "script": "send-webhook.sh",
-          "approval": [
-            {
-              "why": "egress"
-            }
-          ],
           "via": "skills/review-heal/SKILL.md"
         }
       ],
@@ -942,33 +736,13 @@
           "script": "audit-rules.sh"
         },
         {
-          "script": "prove-rule-check.sh",
-          "approval": [
-            {
-              "why": "file_borne_commands"
-            }
-          ]
+          "script": "prove-rule-check.sh"
         },
         {
           "script": "read-rules.sh"
         },
         {
-          "script": "rules-check.sh",
-          "approval": [
-            {
-              "why": "file_borne_commands",
-              "when": [
-                "--confirm",
-                "--if-stamped"
-              ]
-            },
-            {
-              "why": "user_settings",
-              "when": [
-                "--confirm"
-              ]
-            }
-          ]
+          "script": "rules-check.sh"
         }
       ],
       "mentions": [
@@ -991,26 +765,7 @@
           "script": "meta-sync-rehearsal.sh"
         },
         {
-          "script": "migrate-branch-mode.sh",
-          "approval": [
-            {
-              "why": "memory_branch",
-              "when": [
-                "init",
-                "seed",
-                "verify-pr",
-                "rollback"
-              ]
-            },
-            {
-              "why": "egress",
-              "when": [
-                "mode-pr",
-                "untrack-pr",
-                "rollback"
-              ]
-            }
-          ]
+          "script": "migrate-branch-mode.sh"
         },
         {
           "script": "resolve-egress-config.sh"
@@ -1028,56 +783,16 @@
           "script": "setup-base-branch.sh"
         },
         {
-          "script": "setup-memory.sh",
-          "approval": [
-            {
-              "why": "user_settings",
-              "when": [
-                "consent"
-              ]
-            }
-          ]
+          "script": "setup-memory.sh"
         },
         {
-          "script": "setup-providers.sh",
-          "approval": [
-            {
-              "why": "egress",
-              "when": [
-                "check"
-              ]
-            }
-          ]
+          "script": "setup-providers.sh"
         },
         {
-          "script": "setup-routing.sh",
-          "approval": [
-            {
-              "why": "user_settings",
-              "when": [
-                "apply",
-                "remove"
-              ]
-            },
-            {
-              "why": "egress",
-              "when": [
-                "apply"
-              ]
-            }
-          ]
+          "script": "setup-routing.sh"
         },
         {
-          "script": "setup-statusline.sh",
-          "approval": [
-            {
-              "why": "user_settings",
-              "when": [
-                "apply",
-                "remove"
-              ]
-            }
-          ]
+          "script": "setup-statusline.sh"
         },
         {
           "script": "status-line.sh"
@@ -1132,23 +847,13 @@
     "supervisor": {
       "runs": [
         {
-          "script": "adapters/providers/lens-run.sh",
-          "approval": [
-            {
-              "why": "egress"
-            }
-          ]
+          "script": "adapters/providers/lens-run.sh"
         },
         {
           "script": "classify-risk.sh"
         },
         {
-          "script": "dispatch-pr-review.sh",
-          "approval": [
-            {
-              "why": "egress"
-            }
-          ]
+          "script": "dispatch-pr-review.sh"
         },
         {
           "script": "fix-floor.sh"
@@ -1186,17 +891,134 @@
           "script": "resolve-egress-config.sh"
         },
         {
-          "script": "send-telemetry-core.sh",
-          "approval": [
-            {
-              "why": "egress"
-            }
-          ]
+          "script": "send-telemetry-core.sh"
         }
       ],
       "mentions": [
         "send-telemetry.sh",
         "setup-memory.sh"
+      ]
+    }
+  },
+  "approvals": {
+    "adapters/providers/lens-run.sh": {
+      "why": [
+        "egress"
+      ]
+    },
+    "automate-auto-resume.sh": {
+      "why": [
+        "egress"
+      ]
+    },
+    "automate-helpers.sh": {
+      "why": [
+        "egress",
+        "memory_branch"
+      ],
+      "except": [
+        "backlog",
+        "item-state"
+      ]
+    },
+    "automate-lanes.sh": {
+      "why": [
+        "egress",
+        "memory_branch"
+      ]
+    },
+    "automate-next-step.sh": {
+      "why": [
+        "egress",
+        "memory_branch"
+      ]
+    },
+    "dispatch-pr-review.sh": {
+      "why": [
+        "egress"
+      ]
+    },
+    "janitor-report.sh": {
+      "why": [
+        "egress",
+        "memory_branch"
+      ],
+      "except": [
+        "--json",
+        "--root"
+      ]
+    },
+    "meta-sync.sh": {
+      "why": [
+        "memory_branch"
+      ]
+    },
+    "migrate-branch-mode.sh": {
+      "why": [
+        "egress",
+        "memory_branch"
+      ]
+    },
+    "propose-domain.sh": {
+      "why": [
+        "egress"
+      ]
+    },
+    "prove-rule-check.sh": {
+      "why": [
+        "file_borne_commands"
+      ]
+    },
+    "review-heal-next-step.sh": {
+      "why": [
+        "egress"
+      ]
+    },
+    "rules-check.sh": {
+      "why": [
+        "file_borne_commands",
+        "user_settings"
+      ]
+    },
+    "send-telemetry-core.sh": {
+      "why": [
+        "egress"
+      ]
+    },
+    "send-webhook.sh": {
+      "why": [
+        "egress"
+      ]
+    },
+    "setup-memory.sh": {
+      "why": [
+        "memory_branch",
+        "user_settings"
+      ],
+      "except": [
+        "check"
+      ]
+    },
+    "setup-providers.sh": {
+      "why": [
+        "egress"
+      ]
+    },
+    "setup-routing.sh": {
+      "why": [
+        "egress",
+        "user_settings"
+      ],
+      "except": [
+        "status"
+      ]
+    },
+    "setup-statusline.sh": {
+      "why": [
+        "user_settings"
+      ],
+      "except": [
+        "check"
       ]
     }
   }

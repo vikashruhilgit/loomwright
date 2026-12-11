@@ -503,11 +503,12 @@ NL='
 # name resolves to scripts/<name>). test-*.sh files are references to tests, never run by a command, so skipped.
 # A bare name that is not directly under scripts/ resolves to the ONE script anywhere under scripts/ with that
 # file name (fixtures and sourced `*.d/` parts excluded), e.g. `lens-run.sh` => adapters/providers/lens-run.sh; two candidates resolve to none.
+# A token with a `..` segment names nothing.
 ( cd "$ROOT/scripts" 2>/dev/null && find . -type f \( -name '*.sh' -o -name '*.py' \) ! -path '*/fixtures/*' ! -path '*.d/*' \
     | sed 's#^\./##' | awk -F/ '{ n[$NF]++; p[$NF] = $0 } END { for (b in n) if (n[b] == 1) print b "\t" p[b] }' \
     | env LC_ALL=C sort ) > "$tmpd/script-index.tsv"
 named_scripts() {
-  grep -oE '[A-Za-z0-9_./-]*[A-Za-z0-9_-]+\.(sh|py)' "$1" 2>/dev/null | sed 's#^.*scripts/##' \
+  grep -oE '[A-Za-z0-9_./-]*[A-Za-z0-9_-]+\.(sh|py)' "$1" 2>/dev/null | grep -vE '(^|/)\.\.(/|$)' | sed 's#^.*scripts/##' \
     | while IFS= read -r t; do
         if [ -f "$ROOT/scripts/$t" ]; then printf '%s\n' "$t"
         elif [ -f "$ROOT/scripts/${t##*/}" ]; then printf '%s\n' "${t##*/}"
@@ -796,7 +797,7 @@ ck_err="$(jq -r --slurpfile commands "$tmpd/commands.json" --slurpfile have "$tm
       then ["top level: reports, actions and signals must each be an array"]
     else
       ([.reports[] | objects | .name | select(str)]) as $rn | ([.actions[] | objects | .name | select(str)]) as $an
-      | [ (keys[] as $k | select($k | isin(["_about", "reports", "actions", "signals", "commands"]) | not) | "top level: unknown key \($k)") ]
+      | [ (keys[] as $k | select($k | isin(["_about", "reports", "actions", "signals", "commands", "approvals"]) | not) | "top level: unknown key \($k)") ]
       # reports
       + [ .reports | to_entries[] | .key as $i | .value as $r | "reports[\($i)]" as $w
           | if ($r | type) != "object" then "\($w): not an object" else
@@ -869,7 +870,7 @@ ck_err="$(jq -r --slurpfile commands "$tmpd/commands.json" --slurpfile have "$tm
 if [ -n "$ck_err" ]; then echo "build-capabilities: docs/cockpit.json: $ck_err" >&2; exit 1; fi
 # COCKPIT — commands: per command, the plugin scripts its session runs (`runs`, published as commands[].scripts),
 # the ones its text only names (`mentions`, source-only), the steps of a run script that need the owner's
-# approval, and for a module-taking command the scripts of each module (published as commands[].modules).
+# and for a module-taking command the scripts of each module (published as commands[].scripts_by).
 # Fail-CLOSED, keyed to what the command's text names (named_scripts over the doc and its split parts): a
 # named script declared in neither list, a declared script the text does not name, or a command with no entry.
 jq -R -s --arg us "$US" 'split("\n") | map(select(length > 0) | split($us)) | group_by(.[0])
@@ -877,11 +878,13 @@ jq -R -s --arg us "$US" 'split("\n") | map(select(length > 0) | split($us)) | gr
   || { echo "build-capabilities: could not collect the scripts commands name" >&2; exit 1; }
 # A run entry's `via`: the plugin-relative doc the command follows that tells the session to run the script — a
 # protocol (docs/PROVIDER_ROUTING.md's routed-seat steps) or a command doc it runs inline (/autonomous runs
-# commands/launch-pad.md and commands/supervisor.md). Checked: the doc exists and names the script. That the command
+# commands/launch-pad.md and commands/supervisor.md). Checked: the doc is a .md file under commands/, docs/ or
+# skills/ that exists and names the script. That the command
 # follows the doc is a hand reading. What each via doc names:
 jq -r '[(.commands // {})[]?.runs[]?.via? | select(type == "string")] | unique[]' "$COCKPIT" 2>/dev/null \
   | while IFS= read -r v; do
       case "/$v/" in */../*|//*) continue ;; esac
+      case "$v" in commands/*.md|docs/*.md|skills/*.md) ;; *) continue ;; esac
       [ -f "$ROOT/$v" ] || continue
       named_scripts "$ROOT/$v" | while IFS= read -r ns; do printf '%s%s%s\n' "$v" "$US" "$ns"; done
       printf '%s%s\n' "$v" "$US"
@@ -902,28 +905,20 @@ cmd_err="$(jq -r --slurpfile commands "$tmpd/commands.json" --slurpfile named "$
          | if ($e | type) != "object" then "\($w): not an object" else
            ( ([$e | keys[] | select(isin(["runs", "mentions", "modules"]) | not) | "\($w): unknown key \(.)"])
            + (if ($e.runs | type) != "array" or ($e.runs | all(type == "object" and (.script | type) == "string") | not)
-                then ["\($w): runs must be an array of {script, approval} objects"] else [] end)
+                then ["\($w): runs must be an array of {script, via?} objects"] else [] end)
            + (if ($e.mentions | strs) | not then ["\($w): mentions must be an array of script names"] else [] end)
            )[] end ) ]
     | if length > 0 then . else
       [ $dc | to_entries[] | .key as $c | .value as $e | "commands.\($c)" as $w
         | ([$e.runs[].script]) as $rs | ($e.mentions) as $ms | ($nm[$c] // []) as $n
-        | ( [ $e.runs[] | keys[] | select(isin(["script", "approval", "via"]) | not) | "\($w): runs entry: unknown key \(.)" ]
+        | ( [ $e.runs[] | keys[] | select(isin(["script", "via"]) | not) | "\($w): runs entry: unknown key \(.)" ]
           + [ $e.runs[] | select(has("via")) | .script as $s | .via as $v
-              | if ($v | type) != "string" or ($via[0] | has($v) | not) then "\($w): runs \($s): via is not a plugin-relative doc that exists: \($v)"
+              | if ($v | type) != "string" or ($via[0] | has($v) | not) then "\($w): runs \($s): via is not a doc under commands/, docs/ or skills/ that exists: \($v)"
                 elif ($s | isin($via[0][$v]) | not) then "\($w): runs \($s): the via doc \($v) does not name it"
                 else empty end ]
           + [ ($rs + $ms) | group_by(.)[] | select(length > 1) | "\($w): script declared twice: \(.[0])" ]
           + [ $n[] | select(isin($rs + $ms) | not) | "\($w): its text names scripts/\(.) but declares it in neither runs nor mentions" ]
           + [ ([$e.runs[] | select(has("via") | not) | .script] + $ms)[] | select(isin($n) | not) | "\($w): declares \(.) but its text does not name it" ]
-          + [ $e.runs[] | .script as $s | (.approval // [])
-              | if type != "array" then "\($w): runs \($s): approval must be an array" else
-                  (.[] | if (type != "object") or ((keys - ["why", "when"]) | length > 0) or (has("why") | not)
-                           then "\($w): runs \($s): approval entry must be {why, when}"
-                         elif (.why | isin(["user_settings", "memory_branch", "egress", "file_borne_commands"]) | not)
-                           then "\($w): runs \($s): approval why must be user_settings, memory_branch, egress or file_borne_commands"
-                         elif (has("when") and ((.when | strs) | not)) then "\($w): runs \($s): approval when must be an array of strings"
-                         else empty end) end ]
           + (if ($e | has("modules") | not) then [] else
               ($cmds[$c].subcommands) as $subs
               | if ($e.modules | type) != "object" then ["\($w): modules must be an object"]
@@ -935,23 +930,62 @@ cmd_err="$(jq -r --slurpfile commands "$tmpd/commands.json" --slurpfile named "$
       end
   end | .[0] // empty' "$COCKPIT" 2>&1)" || { echo "build-capabilities: docs/cockpit.json: could not be read: $(printf '%s' "$cmd_err" | head -1)" >&2; exit 1; }
 if [ -n "$cmd_err" ]; then echo "build-capabilities: docs/cockpit.json: $cmd_err" >&2; exit 1; fi
+# COCKPIT — approvals: {script: {why, except?}}, one entry per run script that can reach outside the machine or
+# the owner's settings. Declared per SCRIPT, never per command, because the host admits a whole script: every
+# command that runs the script publishes the same steps. Every call needs the owner's approval except one whose
+# FIRST argument is in `except` (read-only entry points, e.g. janitor-report.sh's report). Fail-CLOSED: the key is
+# a script some command runs; why is a non-empty, duplicate-free list of the four reasons; each except value is a
+# word or flag the script has as a `case` label (a typo cannot publish an exemption that matches nothing), and a
+# flag (`-x`/`--x`) is allowed only when the script's top level dispatches on its first argument
+# (`case "${1:-}" in` / `case "$1" in` at column 0) — a script that reads flags in any order could see the
+# dangerous flag after an exempt one.
+ap_err="$(jq -r '
+  def isin($l): . as $x | any($l[]; . == $x);
+  ([.commands[]?.runs[]?.script?] | unique) as $rs
+  | if (.approvals | type) != "object" then ["approvals: must be an object keyed by script"] else
+    [ .approvals | to_entries[] | .key as $s | .value as $a | "approvals.\($s)" as $w
+      | if ($s | isin($rs) | not) then "\($w): not a script any command runs"
+        elif ($a | type) != "object" then "\($w): must be {why, except?}"
+        elif (($a | keys) - ["why", "except"] | length) > 0 then "\($w): unknown key \((($a | keys) - ["why", "except"])[0])"
+        elif ($a.why | type) != "array" or ($a.why | length) == 0
+             or ($a.why | all(isin(["user_settings", "memory_branch", "egress", "file_borne_commands"])) | not)
+          then "\($w): why must be a non-empty array of user_settings, memory_branch, egress or file_borne_commands"
+        elif ($a.why | length) != ($a.why | unique | length) then "\($w): why lists a reason twice"
+        elif ($a | has("except")) and (($a.except | type) != "array" or ($a.except | length) == 0
+             or ($a.except | all(type == "string" and test("^(--?)?[A-Za-z0-9][A-Za-z0-9_-]*$")) | not))
+          then "\($w): except must be a non-empty array of words or flags"
+        elif ($a | has("except")) and ($a.except | length) != ($a.except | unique | length) then "\($w): except lists a value twice"
+        else empty end ] end
+  | .[0] // empty' "$COCKPIT" 2>&1)" || { echo "build-capabilities: docs/cockpit.json: could not be read: $(printf '%s' "$ap_err" | head -1)" >&2; exit 1; }
+if [ -z "$ap_err" ]; then
+  ap_err="$(jq -r --arg us "$US" '.approvals | to_entries[] | .key as $s | (.value.except // [])[] | "\($s)\($us)\(.)"' "$COCKPIT" \
+    | while IFS="$US" read -r s v; do
+        f="$ROOT/scripts/$s"
+        if ! grep -qE "(^|[[:space:](|])${v}[|)]" "$f" 2>/dev/null; then
+          echo "approvals.$s: except $v is not a case label of scripts/$s"; break
+        fi
+        case "$v" in -*)
+          grep -qE '^case "\$(\{1:-\}|1)" in' "$f" \
+            || { echo "approvals.$s: except $v is a flag, allowed only for a script whose top level dispatches on its first argument"; break; } ;;
+        esac
+      done)"
+fi
+if [ -n "$ap_err" ]; then echo "build-capabilities: docs/cockpit.json: $ap_err" >&2; exit 1; fi
 # Published on each commands[] entry, in the shape Studio's command policy reads:
 #   scripts         the run scripts no module claims (every start may run them), plugin-relative, sorted
 #   scripts_by      {module: [scripts]} for a module-taking command, keyed like effect_by; a start naming a module
 #                   runs scripts + scripts_by[module], one naming none (the dashboard) may run all of them; {} otherwise
-#   approval_steps  [{script, subcommand?, why}]: a call of script (with that first argument; no subcommand = every
-#                   call) needs the owner's approval; why is one of the four approval reasons. Sorted.
+#   approval_steps  [{script, why, except?}], one per (run script, reason) from approvals: a call of script needs
+#                   the owner's approval unless its first argument is in except. Sorted by script, then why.
 jq --slurpfile src "$COCKPIT" '
-  ($src[0].commands) as $dc
+  ($src[0].commands) as $dc | ($src[0].approvals) as $ap
   | map(. as $cmd | $dc[$cmd.name] as $e
     | ([($e.modules // {})[][]] | unique) as $claimed
     | . + {scripts: ([$e.runs[].script | select(. as $x | $claimed | index([$x]) | not)] | map("scripts/" + .) | sort),
            scripts_by: (($e.modules // {}) | map_values(map("scripts/" + .) | sort)),
-           approval_steps: ([$e.runs[] | ("scripts/" + .script) as $s | (.approval // [])[]
-                             | .why as $why
-                             | if ((.when // []) | length) == 0 then {script: $s, why: $why}
-                               else (.when[] | {script: $s, subcommand: ., why: $why}) end]
-                            | unique_by([.script, (.subcommand // ""), .why]) | sort_by(.script, (.subcommand // ""), .why))})' \
+           approval_steps: ([$e.runs[].script as $x | ($ap[$x] // empty) as $a | $a.why[]
+                             | {script: ("scripts/" + $x), why: .} + (if $a | has("except") then {except: $a.except} else {} end)]
+                            | sort_by(.script, .why))})' \
   "$tmpd/commands.json" > "$tmpd/commands.cockpit.json" && mv "$tmpd/commands.cockpit.json" "$tmpd/commands.json" \
   || { echo "build-capabilities: docs/cockpit.json: commands could not be published" >&2; exit 1; }
 

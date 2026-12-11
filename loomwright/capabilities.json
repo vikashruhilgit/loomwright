@@ -277,112 +277,30 @@
         },
         {
           "script": "scripts/automate-auto-resume.sh",
-          "subcommand": "arm-answer",
           "why": "egress"
         },
         {
-          "script": "scripts/automate-auto-resume.sh",
-          "subcommand": "arm-wave-watch",
+          "except": [
+            "backlog",
+            "item-state"
+          ],
+          "script": "scripts/automate-helpers.sh",
           "why": "egress"
         },
         {
-          "script": "scripts/automate-auto-resume.sh",
-          "subcommand": "fire",
-          "why": "egress"
-        },
-        {
-          "script": "scripts/automate-auto-resume.sh",
-          "subcommand": "scan",
-          "why": "egress"
-        },
-        {
-          "script": "scripts/automate-auto-resume.sh",
-          "subcommand": "watch-wave",
-          "why": "egress"
-        },
-        {
+          "except": [
+            "backlog",
+            "item-state"
+          ],
           "script": "scripts/automate-helpers.sh",
-          "subcommand": "closeout",
-          "why": "egress"
-        },
-        {
-          "script": "scripts/automate-helpers.sh",
-          "subcommand": "closeout",
-          "why": "memory_branch"
-        },
-        {
-          "script": "scripts/automate-helpers.sh",
-          "subcommand": "closeout-others",
-          "why": "egress"
-        },
-        {
-          "script": "scripts/automate-helpers.sh",
-          "subcommand": "closeout-others",
-          "why": "memory_branch"
-        },
-        {
-          "script": "scripts/automate-helpers.sh",
-          "subcommand": "finalize-empty",
-          "why": "egress"
-        },
-        {
-          "script": "scripts/automate-helpers.sh",
-          "subcommand": "finalize-empty",
-          "why": "memory_branch"
-        },
-        {
-          "script": "scripts/automate-helpers.sh",
-          "subcommand": "fleet-closeout",
-          "why": "memory_branch"
-        },
-        {
-          "script": "scripts/automate-helpers.sh",
-          "subcommand": "lane-convert-ready",
-          "why": "memory_branch"
-        },
-        {
-          "script": "scripts/automate-helpers.sh",
-          "subcommand": "lane-park-notify",
-          "why": "egress"
-        },
-        {
-          "script": "scripts/automate-helpers.sh",
-          "subcommand": "lane-remove",
-          "why": "memory_branch"
-        },
-        {
-          "script": "scripts/automate-helpers.sh",
-          "subcommand": "meta-publish",
-          "why": "memory_branch"
-        },
-        {
-          "script": "scripts/automate-helpers.sh",
-          "subcommand": "trail-pr",
-          "why": "egress"
-        },
-        {
-          "script": "scripts/automate-helpers.sh",
-          "subcommand": "trail-pr",
           "why": "memory_branch"
         },
         {
           "script": "scripts/automate-lanes.sh",
-          "subcommand": "fleet-closeout",
-          "why": "memory_branch"
-        },
-        {
-          "script": "scripts/automate-lanes.sh",
-          "subcommand": "lane-convert-ready",
-          "why": "memory_branch"
-        },
-        {
-          "script": "scripts/automate-lanes.sh",
-          "subcommand": "lane-park-notify",
           "why": "egress"
         },
         {
           "script": "scripts/automate-lanes.sh",
-          "subcommand": "lane-remove",
           "why": "memory_branch"
         },
         {
@@ -471,22 +389,10 @@
         },
         {
           "script": "scripts/automate-lanes.sh",
-          "subcommand": "fleet-closeout",
-          "why": "memory_branch"
-        },
-        {
-          "script": "scripts/automate-lanes.sh",
-          "subcommand": "lane-convert-ready",
-          "why": "memory_branch"
-        },
-        {
-          "script": "scripts/automate-lanes.sh",
-          "subcommand": "lane-park-notify",
           "why": "egress"
         },
         {
           "script": "scripts/automate-lanes.sh",
-          "subcommand": "lane-remove",
           "why": "memory_branch"
         },
         {
@@ -544,9 +450,38 @@
     {
       "approval_steps": [
         {
-          "script": "scripts/meta-sync.sh",
-          "subcommand": "push",
+          "except": [
+            "backlog",
+            "item-state"
+          ],
+          "script": "scripts/automate-helpers.sh",
+          "why": "egress"
+        },
+        {
+          "except": [
+            "backlog",
+            "item-state"
+          ],
+          "script": "scripts/automate-helpers.sh",
           "why": "memory_branch"
+        },
+        {
+          "script": "scripts/meta-sync.sh",
+          "why": "memory_branch"
+        },
+        {
+          "except": [
+            "check"
+          ],
+          "script": "scripts/setup-memory.sh",
+          "why": "memory_branch"
+        },
+        {
+          "except": [
+            "check"
+          ],
+          "script": "scripts/setup-memory.sh",
+          "why": "user_settings"
         }
       ],
       "description": "One read-only board of every requirement item's real state — done, in flight, parked, open, unknown — derived each run from run files, live lanes, merged PRs and the item's own stamp, never from a hand-kept label; --verify stamps only what the owner approves per item",
@@ -721,13 +656,19 @@
     {
       "approval_steps": [
         {
+          "except": [
+            "--json",
+            "--root"
+          ],
           "script": "scripts/janitor-report.sh",
-          "subcommand": "act",
           "why": "egress"
         },
         {
+          "except": [
+            "--json",
+            "--root"
+          ],
           "script": "scripts/janitor-report.sh",
-          "subcommand": "act",
           "why": "memory_branch"
         }
       ],
@@ -759,22 +700,10 @@
       "approval_steps": [
         {
           "script": "scripts/automate-lanes.sh",
-          "subcommand": "fleet-closeout",
-          "why": "memory_branch"
-        },
-        {
-          "script": "scripts/automate-lanes.sh",
-          "subcommand": "lane-convert-ready",
-          "why": "memory_branch"
-        },
-        {
-          "script": "scripts/automate-lanes.sh",
-          "subcommand": "lane-park-notify",
           "why": "egress"
         },
         {
           "script": "scripts/automate-lanes.sh",
-          "subcommand": "lane-remove",
           "why": "memory_branch"
         }
       ],
@@ -827,8 +756,19 @@
     {
       "approval_steps": [
         {
+          "except": [
+            "backlog",
+            "item-state"
+          ],
           "script": "scripts/automate-helpers.sh",
-          "subcommand": "meta-publish",
+          "why": "egress"
+        },
+        {
+          "except": [
+            "backlog",
+            "item-state"
+          ],
+          "script": "scripts/automate-helpers.sh",
           "why": "memory_branch"
         }
       ],
@@ -871,8 +811,19 @@
     {
       "approval_steps": [
         {
+          "except": [
+            "backlog",
+            "item-state"
+          ],
           "script": "scripts/automate-helpers.sh",
-          "subcommand": "meta-publish",
+          "why": "egress"
+        },
+        {
+          "except": [
+            "backlog",
+            "item-state"
+          ],
+          "script": "scripts/automate-helpers.sh",
           "why": "memory_branch"
         }
       ],
@@ -1005,18 +956,11 @@
         },
         {
           "script": "scripts/rules-check.sh",
-          "subcommand": "--confirm",
           "why": "file_borne_commands"
         },
         {
           "script": "scripts/rules-check.sh",
-          "subcommand": "--confirm",
           "why": "user_settings"
-        },
-        {
-          "script": "scripts/rules-check.sh",
-          "subcommand": "--if-stamped",
-          "why": "file_borne_commands"
         }
       ],
       "description": "Maintain the committed .agent/rules/ house-rules substrate — list / suggest / add / retract / check / audit project conventions an implementer can read on the DO side, not only get caught on the REVIEW side. Advisory enforcement is wired (never-gating) at the worker / Phase 4.5 / Code Reviewer / SessionStart-nudge seams; `add` (with optional `--supersedes` and repeatable `--applies-to` path routing) and `retract` are both mechanized in add-rule.sh, `check` in rules-check.sh (unattended `check` execution gated via --no-cmd), and `audit` in audit-rules.sh (read-only, re-validates the standing store over time).",
@@ -1058,72 +1002,49 @@
       "approval_steps": [
         {
           "script": "scripts/migrate-branch-mode.sh",
-          "subcommand": "init",
-          "why": "memory_branch"
-        },
-        {
-          "script": "scripts/migrate-branch-mode.sh",
-          "subcommand": "mode-pr",
           "why": "egress"
         },
         {
           "script": "scripts/migrate-branch-mode.sh",
-          "subcommand": "rollback",
-          "why": "egress"
-        },
-        {
-          "script": "scripts/migrate-branch-mode.sh",
-          "subcommand": "rollback",
           "why": "memory_branch"
         },
         {
-          "script": "scripts/migrate-branch-mode.sh",
-          "subcommand": "seed",
-          "why": "memory_branch"
-        },
-        {
-          "script": "scripts/migrate-branch-mode.sh",
-          "subcommand": "untrack-pr",
-          "why": "egress"
-        },
-        {
-          "script": "scripts/migrate-branch-mode.sh",
-          "subcommand": "verify-pr",
-          "why": "memory_branch"
-        },
-        {
+          "except": [
+            "check"
+          ],
           "script": "scripts/setup-memory.sh",
-          "subcommand": "consent",
+          "why": "memory_branch"
+        },
+        {
+          "except": [
+            "check"
+          ],
+          "script": "scripts/setup-memory.sh",
           "why": "user_settings"
         },
         {
           "script": "scripts/setup-providers.sh",
-          "subcommand": "check",
           "why": "egress"
         },
         {
+          "except": [
+            "status"
+          ],
           "script": "scripts/setup-routing.sh",
-          "subcommand": "apply",
           "why": "egress"
         },
         {
+          "except": [
+            "status"
+          ],
           "script": "scripts/setup-routing.sh",
-          "subcommand": "apply",
           "why": "user_settings"
         },
         {
-          "script": "scripts/setup-routing.sh",
-          "subcommand": "remove",
-          "why": "user_settings"
-        },
-        {
+          "except": [
+            "check"
+          ],
           "script": "scripts/setup-statusline.sh",
-          "subcommand": "apply",
-          "why": "user_settings"
-        },
-        {
-          "script": "scripts/setup-statusline.sh",
-          "subcommand": "remove",
           "why": "user_settings"
         }
       ],
