@@ -340,6 +340,8 @@ make_caps_fixture() {
   printf -- '---\nname: loomwright:a\ntools: Read, Bash\n---\nFIX_RESULT:\n' > "$d/loomwright/agents/a.md"
   printf -- '---\ndescription: c\neffect: read\nneeds: []\nexclusive: false\nsubcommands: []\nflags: []\n---\nbody\n' > "$d/loomwright/commands/c.md"
   printf -- '---\nname: s\n---\nbody\n' > "$d/loomwright/skills/s/SKILL.md"
+  # The cockpit source the generator requires: no reports, actions or signals; command c runs no script.
+  printf '{"reports": [], "actions": [], "signals": [], "commands": {"c": {"runs": [], "mentions": []}}, "approvals": {}}\n' > "$d/loomwright/docs/cockpit.json"
   ( cd "$d" && bash loomwright/scripts/build-capabilities.sh ) || return 1
   g "$d" add -A && g "$d" commit -q -m "capability contract"
 }

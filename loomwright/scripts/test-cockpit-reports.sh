@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# test-cockpit-reports.sh — runs every report the cockpit declares and checks its output against the declaration.
+#
+# The cockpit (capabilities.json `reports` / `actions` / `signals`, generated from docs/cockpit.json by
+# build-capabilities.sh; contract: docs/CAPABILITIES_CONTRACT.md §"Cockpit") is what Loomwright Studio's Backlog,
+# Cleanup and Insights tabs read. A report whose script, args or output shape drifts from the declaration would
+# empty a tab silently, so this test RUNS each one, the way Studio does (bash, the checkout as cwd, the host switch
+# on), in a scratch git checkout seeded with one requirement:
+#   (P)  the published sections equal the source with its source-only keys (`check`, `command`) removed
+#   (R)  each report exits 0 and prints its declared format: one JSON object (`json`), or JSONL whose every line
+#        is an object (`jsonl`); no top-level `error` string (Studio reads that as unreadable)
+#   (V)  a declared schema_version equals the output's; a null one means the output carries none
+#   (F)  every `check.fields` pointer resolves to a value of its declared type (`a|b` = either)
+#   (S)  every signal's field resolves in its report's output, numeric for gt/gte/lt/lte, an array, object or
+#        string for empty/non_empty, and a scalar for eq/ne
+#   (H)  a report declared host_mode_safe: true leaves `git status --porcelain --ignored` unchanged
+#   (A)  each action's args, its placeholders filled with a path that is not a run file and dummy values, are
+#        accepted by the script's own parser (no usage error, exit 2) and write nothing in the checkout
+# Hermetic except for what the reports read themselves (the process table, the disks); no network is needed —
+# the backlog's GitHub lookup has no remote here.
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLUGIN="$(cd "$HERE/.." && pwd)"
+SRC="$PLUGIN/docs/cockpit.json"
+CAPS="$PLUGIN/capabilities.json"
+command -v jq >/dev/null 2>&1 || { echo "test-cockpit-reports: jq required" >&2; exit 1; }
+[ -f "$SRC" ] || { echo "test-cockpit-reports: $SRC not found" >&2; exit 1; }
+[ -f "$CAPS" ] || { echo "test-cockpit-reports: $CAPS not found" >&2; exit 1; }
+
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/test-cockpit-reports.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+
+pass=0; fail=0
+ok() { pass=$((pass + 1)); echo "ok   $1"; }
+no() { fail=$((fail + 1)); echo "FAIL $1"; }
+
+# (P) the published sections are the source, minus its source-only keys
+want="$(jq -S '{reports: [.reports[] | del(.check)], actions: [.actions[] | del(.command)], signals: [.signals[] | .resolve.args = (.resolve.args // [])]}' "$SRC")"
+got="$(jq -S '{reports: .reports, actions: .actions, signals: .signals}' "$CAPS")"
+if [ "$want" = "$got" ]; then ok "P  capabilities.json cockpit sections == docs/cockpit.json minus source-only keys"
+else no "P  capabilities.json cockpit sections differ from docs/cockpit.json — run: bash loomwright/scripts/build-capabilities.sh"; fi
+ncaps="$(jq '.reports // [] | length' "$CAPS")"
+[ "$ncaps" -gt 0 ] && ok "P  the contract declares $ncaps report(s)" || no "P  the contract declares no report"
+nrep="$(jq '.reports | length' "$SRC")"
+
+# A scratch checkout the way Studio meets a workspace: a git repo with one requirement.
+co="$tmp/checkout"
+mkdir -p "$co/.supervisor/requirements/q"
+git -C "$co" init -q -b main 2>/dev/null || { git -C "$co" init -q && git -C "$co" checkout -q -b main; }
+git -C "$co" -c user.email=t@example.invalid -c user.name=t commit -q --allow-empty -m init
+printf '# Item one\n\nA requirement for the cockpit test.\n' > "$co/.supervisor/requirements/q/01-one.md"
+state="$tmp/host-state"; mkdir -p "$state"
+# Every path git sees (untracked files one by one, ignored ones too) plus a checksum of every file outside .git, so
+# a write under an untracked directory such as .supervisor/ is seen, not folded into one `?? .supervisor/` line.
+snapshot() {
+  git -C "$co" status --porcelain --ignored --untracked-files=all
+  ( cd "$co" && find . -path ./.git -prune -o -type f -print | env LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done )
+}
+
+# jtype VALUE-JSON — prints the JSON type name of one value
+jtype() { jq -r 'type' <<<"$1"; }
+
+i=0
+while [ "$i" -lt "$nrep" ]; do
+  r="$(jq -c ".reports[$i]" "$SRC")"; i=$((i + 1))
+  name="$(jq -r '.name' <<<"$r")"; script="$(jq -r '.script' <<<"$r")"
+  fmt="$(jq -r '.check.format' <<<"$r")"; sv="$(jq -c '.schema_version' <<<"$r")"; safe="$(jq -r '.host_mode_safe' <<<"$r")"
+  args=(); while IFS= read -r a; do args+=("$a"); done < <(jq -r '.args[]' <<<"$r")
+  before="$(snapshot)"
+  out="$tmp/$name.out"
+  ( cd "$co" && LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR="$state" bash "$PLUGIN/$script" ${args[@]+"${args[@]}"} ) >"$out" 2>"$tmp/$name.err" </dev/null
+  rc=$?
+  [ "$rc" -eq 0 ] && ok "R  $name: exit 0" || { no "R  $name: exit $rc — $(head -c 300 "$tmp/$name.err")"; continue; }
+
+  # (R) the format; `doc` is the object the pointers read: the JSON object, or for jsonl each line in turn
+  docs=()
+  case "$fmt" in
+    json)
+      if jq -e 'type == "object"' "$out" >/dev/null 2>&1 && [ "$(jq -s 'length' "$out")" = 1 ]; then
+        ok "R  $name: one JSON object"; docs=("$(jq -c . "$out")")
+      else no "R  $name: not one JSON object"; continue; fi ;;
+    jsonl)
+      bad=0; n=0
+      while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        n=$((n + 1)); jq -e 'type == "object"' <<<"$line" >/dev/null 2>&1 || bad=1; docs+=("$line")
+      done <"$out"
+      if [ "$bad" = 0 ] && [ "$n" -gt 0 ]; then ok "R  $name: $n JSONL object line(s)"; else no "R  $name: not JSONL objects"; continue; fi ;;
+    *) no "R  $name: unknown check.format '$fmt'"; continue ;;
+  esac
+  if jq -e 'has("error") and (.error | type == "string")' <<<"${docs[0]}" >/dev/null 2>&1; then
+    no "R  $name: answers a top-level error: $(jq -r .error <<<"${docs[0]}")"
+  else ok "R  $name: no top-level error"; fi
+
+  # (V) schema_version
+  if [ "$fmt" = json ]; then
+    have="$(jq -c '.schema_version // null' <<<"${docs[0]}")"
+    [ "$have" = "$sv" ] && ok "V  $name: schema_version $sv" || no "V  $name: declares schema_version $sv, prints $have"
+  fi
+
+  # (F) fields
+  while IFS=$'\t' read -r ptr want_t; do
+    [ -n "$ptr" ] || continue
+    for d in "${docs[@]}"; do
+      v="$(jq -c --arg p "$ptr" 'getpath($p | ltrimstr("/") | split("/") | map(gsub("~1"; "/") | gsub("~0"; "~")))' <<<"$d")"
+      t="$(jtype "$v")"
+      case "|$want_t|" in *"|$t|"*) ok "F  $name $ptr is $t" ;; *) no "F  $name $ptr is $t, declared $want_t" ;; esac
+    done
+  done < <(jq -r '.check.fields | to_entries[] | "\(.key)\t\(.value)"' <<<"$r")
+
+  # (S) the signals that read this report
+  while IFS=$'\t' read -r sid ptr op; do
+    [ -n "$sid" ] || continue
+    v="$(jq -c --arg p "$ptr" 'getpath($p | ltrimstr("/") | split("/") | map(gsub("~1"; "/") | gsub("~0"; "~")))' <<<"${docs[0]}")"
+    t="$(jtype "$v")"
+    case "$op" in
+      gt|gte|lt|lte) want_t="number" ;;
+      empty|non_empty) want_t="array|object|string" ;;
+      *) want_t="number|string|boolean" ;;
+    esac
+    case "|$want_t|" in *"|$t|"*) ok "S  signal $sid: $ptr is $t ($op)" ;; *) no "S  signal $sid: $ptr is $t, $op needs $want_t" ;; esac
+  done < <(jq -r --arg n "$name" '.signals[] | select(.report == $n) | "\(.id)\t\(.field)\t\(.op)"' "$SRC")
+
+  # (H) host-mode safe ⇒ the checkout is untouched
+  if [ "$safe" = true ]; then
+    after="$(snapshot)"
+    [ "$before" = "$after" ] && ok "H  $name: checkout unchanged under host mode" \
+      || no "H  $name: host_mode_safe but the checkout changed: $(diff <(echo "$before") <(echo "$after") | head -5 | tr '\n' ' ')"
+  fi
+done
+
+# Every signal names a report that was run.
+while IFS= read -r sid; do
+  [ -n "$sid" ] && no "S  signal $sid names a report that is not declared"
+done < <(jq -r '[.reports[].name] as $r | .signals[] | select(.report as $x | any($r[]; . == $x) | not) | .id' "$SRC")
+
+# (A) each action's args are accepted by its script's own parser. Filled with a path that is not a run file and
+# a row id that does not exist, every action must refuse that target, never its arguments (a usage error, exit 2).
+notrun="$co/not-a-run-file.md"; printf 'not a run file\n' >"$notrun"; git -C "$co" add -A >/dev/null 2>&1
+git -C "$co" -c user.email=t@example.invalid -c user.name=t commit -q -m seed >/dev/null 2>&1
+while IFS= read -r a; do
+  [ -n "$a" ] || continue
+  name="$(jq -r .name <<<"$a")"; script="$(jq -r .script <<<"$a")"
+  args=()
+  while IFS= read -r x; do
+    case "$x" in
+      "<ids>") args+=("nosuch-00000000") ;;
+      "<runfile>") args+=("$notrun") ;;
+      "<"*">") args+=("cockpit test value") ;;
+      *) args+=("$x") ;;
+    esac
+  done < <(jq -r '.args[]' <<<"$a")
+  before="$(snapshot)"
+  # env -u CI: janitor's act is report-only when CI is set (GitHub Actions sets it on every step).
+  ( cd "$co" && env -u CI LOOMWRIGHT_HOLD_NOTIFY_CMD=true bash "$PLUGIN/$script" ${args[@]+"${args[@]}"} ) >"$tmp/act.out" 2>&1 </dev/null
+  rc=$?
+  # A usage error is exit 2; the refusal of the bogus target is a `refused` line (janitor's act reports a
+  # refused row id and exits 0, automate-hold exits 1).
+  if [ "$rc" -eq 2 ]; then no "A  $name: the script refused its declared args as a usage error: $(head -c 300 "$tmp/act.out")"
+  elif grep -q 'refused' "$tmp/act.out"; then ok "A  $name: declared args accepted; bogus target refused (exit $rc)"
+  else no "A  $name: no refusal of a bogus target (exit $rc): $(head -c 300 "$tmp/act.out")"; fi
+  [ "$before" = "$(snapshot)" ] && ok "A  $name: refusal wrote nothing in the checkout" || no "A  $name: a refusal changed the checkout"
+done < <(jq -c '.actions[]' "$SRC")
+
+echo
+echo "test-cockpit-reports: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]
