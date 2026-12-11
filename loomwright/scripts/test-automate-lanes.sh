@@ -130,9 +130,13 @@ S="$HERE/automate-lanes.sh"
 # One process ran every part in 782 s on CI (2026-12-09, shard 2/3), 87 % of run-self-tests.sh's 900 s per-test
 # cap, before 13-owner-note joined it. Group 2 (08-scope-regate, with its own fixture, and 13-owner-note, which
 # reuses that fixture) runs from test-automate-lanes.2.sh, concurrently with group 1. TAL_GROUPS is the ONE map.
+# Rebalanced 2026-12-11: group 1 took 551 s on a quiet CI runner and timed out at 900 s on a loaded Mac. What
+# more than one group reads (exports, stubs, helper definitions) moved into 00-shared.sh, which every group
+# sources first; 03 and 05 were split so only the sections that read 01-create-to-wait's lanes (03b, 05's AJ)
+# stay in its group, and the rest run in groups 3-6 (03c split off 03 for the same reason).
 # usage: test-automate-lanes.sh [--group <g> | --all]
-TAL_PARTS="01-create-to-wait 02-readiness-to-convert 03-fixes-to-finalize 04-fleet-closeout-to-optout 05-timeline-and-gate 06-phase-sessions 07-evidence-files 08-scope-regate 09-status-json 10-mcp-connectors 11-lane-host-state 12-lane-host-state-stable 13-owner-note 14-scope-question"
-TAL_GROUPS="1=01-create-to-wait,02-readiness-to-convert,03-fixes-to-finalize,04-fleet-closeout-to-optout,05-timeline-and-gate,06-phase-sessions,07-evidence-files,09-status-json,10-mcp-connectors,11-lane-host-state,12-lane-host-state-stable 2=08-scope-regate,13-owner-note,14-scope-question"
+TAL_PARTS="01-create-to-wait 02-readiness-to-convert 03-fixes-to-finalize 03b-feed-and-policy 03c-closeout-sidecars 04-fleet-closeout-to-optout 05-timeline-and-gate 05b-validation-gate 06-phase-sessions 07-evidence-files 08-scope-regate 09-status-json 10-mcp-connectors 11-lane-host-state 12-lane-host-state-stable 13-owner-note 14-scope-question"
+TAL_GROUPS="1=01-create-to-wait,02-readiness-to-convert,03b-feed-and-policy,05-timeline-and-gate 2=08-scope-regate,13-owner-note,14-scope-question 3=03-fixes-to-finalize 4=04-fleet-closeout-to-optout,06-phase-sessions 5=05b-validation-gate,07-evidence-files,09-status-json,10-mcp-connectors,11-lane-host-state,12-lane-host-state-stable 6=03c-closeout-sidecars"
 . "$HERE/part-groups-lib.sh"
 pg_select "$HERE/test-automate-lanes.sh" "$TAL_PARTS" "$TAL_GROUPS" "$@" || exit 1
 set --
@@ -319,11 +323,15 @@ wait_gone() { local i=0; while tal_pgrep "$1" "_lane-run " " " >/dev/null && [ "
 # the launch authority every part's lane-launch passes (01 sets the same value; a group without 01 needs it here)
 OWN='/automate --parallel 2'
 tal_part() { [ -r "$HERE/test-automate-lanes.d/$1.sh" ] || { bad "test part missing or unreadable: test-automate-lanes.d/$1.sh"; return 1; }; pg_tick "$1"; }
+tal_part 00-shared && . "$HERE/test-automate-lanes.d/00-shared.sh"
 pg_want 01-create-to-wait && tal_part 01-create-to-wait && . "$HERE/test-automate-lanes.d/01-create-to-wait.sh"
 pg_want 02-readiness-to-convert && tal_part 02-readiness-to-convert && . "$HERE/test-automate-lanes.d/02-readiness-to-convert.sh"
 pg_want 03-fixes-to-finalize && tal_part 03-fixes-to-finalize && . "$HERE/test-automate-lanes.d/03-fixes-to-finalize.sh"
+pg_want 03b-feed-and-policy && tal_part 03b-feed-and-policy && . "$HERE/test-automate-lanes.d/03b-feed-and-policy.sh"
+pg_want 03c-closeout-sidecars && tal_part 03c-closeout-sidecars && . "$HERE/test-automate-lanes.d/03c-closeout-sidecars.sh"
 pg_want 04-fleet-closeout-to-optout && tal_part 04-fleet-closeout-to-optout && . "$HERE/test-automate-lanes.d/04-fleet-closeout-to-optout.sh"
 pg_want 05-timeline-and-gate && tal_part 05-timeline-and-gate && . "$HERE/test-automate-lanes.d/05-timeline-and-gate.sh"
+pg_want 05b-validation-gate && tal_part 05b-validation-gate && . "$HERE/test-automate-lanes.d/05b-validation-gate.sh"
 pg_want 06-phase-sessions && tal_part 06-phase-sessions && . "$HERE/test-automate-lanes.d/06-phase-sessions.sh"
 pg_want 07-evidence-files && tal_part 07-evidence-files && . "$HERE/test-automate-lanes.d/07-evidence-files.sh"
 pg_want 08-scope-regate && tal_part 08-scope-regate && . "$HERE/test-automate-lanes.d/08-scope-regate.sh"

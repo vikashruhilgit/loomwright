@@ -77,6 +77,17 @@ fixture_copy() {
     < <(jq -r '[.commands[].runs[].via | select(. != null)] | unique[]' "$PLUGIN/docs/cockpit.json")
 }
 
+# POOL GROUPS (2026-12-11): the cockpit mutants each run the whole generator, which put this file at 286-427 s on a
+# quiet CI runner. Its legs run as three pool groups (part-groups-lib.sh): main = every leg but the cockpit mutants,
+# ck-a / ck-b = the (CK) fixture legs, split in two. Default: group 1; --group <g>; --all.
+BC_PARTS="main ck-a ck-b"
+BC_GROUPS="1=main 2=ck-a 3=ck-b"
+. "$HERE/part-groups-lib.sh"   # pg_select; pg_want; pg_tick
+pg_select "$HERE/test-build-capabilities.sh" "$BC_PARTS" "$BC_GROUPS" "$@" || exit 1
+echo "== test-build-capabilities: $PG_LABEL =="
+BC_DONE=""
+
+if pg_want main; then BC_DONE="$BC_DONE main"; pg_tick main
 # (D)
 bash "$SUT" --out "$tmp/a.json"; rc1=$?
 bash "$SUT" --out "$tmp/b.json"; rc2=$?
@@ -610,13 +621,13 @@ if [ "$(q '[.reports[], .actions[], .signals[]] | map(has("check") or has("comma
   ok "(CK) no source-only key (check, command) is published"
 else no "(CK) a source-only key leaked into the contract"; fi
 
+fi  # main (to the cockpit fixture)
+
+if pg_want ck-a || pg_want ck-b; then
 fixture_copy "$tmp/ck"
 CKSRC="$tmp/ck/docs/cockpit.json"; cp "$CKSRC" "$tmp/ck-src.json"
-bash "$SUT" --root "$tmp/ck" --check 2>/dev/null; rc=$?
-[ "$rc" -eq 0 ] && ok "(CK) the fixture copy regenerates the committed contract" || no "(CK) fixture --check rc=$rc"
-jq '.signals[0].explain = "mutated"' "$tmp/ck-src.json" > "$CKSRC"
-bash "$SUT" --root "$tmp/ck" --check 2>/dev/null; rc=$?
-[ "$rc" -eq 1 ] && ok "(CK) a cockpit source edit trips the staleness gate (--check exit 1)" || no "(CK) cockpit edit not caught by --check (rc=$rc)"
+fi
+
 # ck_mutant <label> <reason needle> <jq expr over docs/cockpit.json>
 ck_mutant() {
   if ! jq "$3" "$tmp/ck-src.json" > "$CKSRC" 2>/dev/null || cmp -s "$tmp/ck-src.json" "$CKSRC"; then
@@ -631,6 +642,13 @@ ck_mutant() {
   else no "(CK) $1: rc=$rc lines=$lines output=$([ -e "$tmp/ck.json" ] && echo written || echo none) err=$(cat "$tmp/ck.err")"; fi
   cp "$tmp/ck-src.json" "$CKSRC"
 }
+
+if pg_want ck-a; then BC_DONE="$BC_DONE ck-a"; pg_tick ck-a
+bash "$SUT" --root "$tmp/ck" --check 2>/dev/null; rc=$?
+[ "$rc" -eq 0 ] && ok "(CK) the fixture copy regenerates the committed contract" || no "(CK) fixture --check rc=$rc"
+jq '.signals[0].explain = "mutated"' "$tmp/ck-src.json" > "$CKSRC"
+bash "$SUT" --root "$tmp/ck" --check 2>/dev/null; rc=$?
+[ "$rc" -eq 1 ] && ok "(CK) a cockpit source edit trips the staleness gate (--check exit 1)" || no "(CK) cockpit edit not caught by --check (rc=$rc)"
 ck_mutant "a section that is not an array" 'reports, actions and signals must each be an array' '.signals = {}'
 ck_mutant "an unknown key" 'unknown key' '.reports[0].typo = 1'
 ck_mutant "a missing required key" 'missing required key' 'del(.reports[0].scope)'
@@ -670,6 +688,9 @@ ck_mutant "an off-enum op" 'op must be one of' '.signals[0].op = "above"'
 ck_mutant "a gt value that is not a number" 'value must be a number' '.signals[0].value = "0"'
 ck_mutant "a non_empty with a value" 'value must be null' '.signals[1].value = 1'
 ck_mutant "an off-enum severity" 'severity must be info, attention or blocked' '.signals[0].severity = "high"'
+fi  # ck-a
+
+if pg_want ck-b; then BC_DONE="$BC_DONE ck-b"; pg_tick ck-b
 ck_mutant "a resolve naming both an action and a command" 'resolve must name exactly one of action or command' '.signals[0].resolve.command = "janitor"'
 ck_mutant "a resolve naming an undeclared action" 'resolve.action is not a declared action' '.signals[0].resolve.action = "nope"'
 ck_mutant "a resolve naming an undeclared command" 'resolve.command is not a declared command' '.signals[1].resolve.command = "nope"'
@@ -742,10 +763,16 @@ if [ "$rc" -eq 1 ] && grep -qF 'required source missing: docs/cockpit.json' "$tm
 else no "(CK) missing cockpit source: rc=$rc err=$(cat "$tmp/ck.err")"; fi
 cp "$tmp/ck-src.json" "$CKSRC"
 
+fi  # ck-b
+
+if pg_want main; then
 # (Z)
 bash "$SUT" --bogus >/dev/null 2>&1; rc=$?
 if [ "$rc" -eq 2 ]; then ok "(Z) unknown argument: exit 2"; else no "(Z) rc=$rc"; fi
 
+fi  # main (Z)
+pg_tick
+[ "$BC_DONE " = "$PG_SEL" ] || no "parts run ($BC_DONE) differ from the parts selected ($PG_SEL)"
 echo
-echo "test-build-capabilities: $pass passed, $fail failed"
+echo "test-build-capabilities: $pass passed, $fail failed ($PG_LABEL)"
 [ "$fail" -eq 0 ]

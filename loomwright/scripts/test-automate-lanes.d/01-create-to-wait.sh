@@ -1,10 +1,4 @@
 declare -F tal_pgrep >/dev/null && [ -n "${T:-}" ] && [ -d "$T" ] || { echo "${BASH_SOURCE[0]##*/}: run via test-automate-lanes.sh, never standalone (its kills need the suite's \$T)" >&2; exit 2; }
-# af/39e: every lane / phase launch registers in proc-registry.sh — the suite's own registry under $T (sourced at
-# top level, so it holds for every later part), never the real home
-export LOOMWRIGHT_PROC_REGISTRY_DIR="$T/procs"
-# Every base read of a bundle copy run from a scratch dir (the mutants below) needs the real resolver,
-# which is not beside it — the seam points at it (fail CLOSED otherwise: no launch, no lane).
-export LOOMWRIGHT_LANES_RESOLVE_BASE="$HERE/resolve-base-branch.sh"
 
 # ---- A: create (AC1) --------------------------------------------------------------------------------
 # the primary names a required-check set (drain-named-required-checks): the lane's drain reads its own copy
@@ -244,7 +238,6 @@ has "H16b … the status token on stderr" "$out" "base_branch_unresolved"
 
 # ---- I: coordinator never writes into a launched lane (checksum) + mutation control ------------------
 check "I1 lane checksum unchanged across launches" "$(lane_sum "$L1")" "$SUM_L1_BEFORE"
-MUT="$T/mut"; mkdir -p "$MUT"
 awk '{ print } /# >>> spawn/ { print "  touch \"$LN_DIR/.coordinator-write\"" }' "$SB" > "$MUT/automate-lanes.sh"
 LOOMWRIGHT_LANE_RECHECK_S=0 bash "$MUT/automate-lanes.sh" lane-launch "$L1" --owner-command "$OWN" >/dev/null 2>&1
 wait_gone "$L1"
@@ -308,8 +301,6 @@ check "I8 the wrapper registers its session: ONE lane entry, owner_pid = the wra
 check "I9 mutation control: the I6 mutant (launch.sh minus its one registration call line) writes no session entry" "$LMUT_SESS" 0
 
 # ---- J: relay hook (AC6) ----------------------------------------------------------------------------
-Q2='[{"question":"Which color?","header":"Color","multiSelect":false,"options":[{"label":"Red","description":"r"},{"label":"Blue","description":"b"}]},{"question":"Which extras?","header":"Extras","multiSelect":true,"options":[{"label":"A","description":"a"},{"label":"B","description":"b"},{"label":"C","description":"c"}]}]'
-hook_in() { jq -n -c --arg ev "$1" --arg cwd "$2" --arg id "$3" --argjson q "${4:-$Q2}" '{hook_event_name: $ev, cwd: $cwd, tool_use_id: $id, tool_name: "AskUserQuestion", tool_input: {questions: $q}}'; }
 out="$(hook_in PermissionRequest "$L2" toolu_q1 | bash "$S" relay-hook)"
 check "J1 bundled call denied" "$(jq -r '.hookSpecificOutput.decision.behavior' <<<"$out")" deny
 out="$(hook_in PreToolUse "$L2" toolu_q1 | bash "$S" relay-hook)"
@@ -321,7 +312,6 @@ check "J4 outside a lane ⇒ no decision" "$(hook_in PreToolUse "$T" toolu_q9 | 
 check "J5 path-unsafe id ignored" "$(hook_in PreToolUse "$L2" '../x' | bash "$S" relay-hook)" "{}"
 
 # ---- K: lane-answer (AC6) ---------------------------------------------------------------------------
-export STUB_DEFER_LINE="$(jq -n -c --argjson q "$Q2" '{type: "result", subtype: "success", stop_reason: "tool_deferred", session_id: "sess-123", deferred_tool_use: {id: "toolu_q1", name: "AskUserQuestion", input: {questions: $q}}}')"
 STUB_MODE=defer LOOMWRIGHT_LANE_RECHECK_S=0 run lane-launch "$L2" --owner-command "$OWN" >/dev/null; wait_gone "$L2"
 AF="$L2/.supervisor/inbox/answers/toolu_q1.json"
 ans() { printf '%s' "$1" | LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L2" toolu_q1 "${@:2}" 2>&1; }
@@ -465,29 +455,7 @@ printf '# Automate Run: %s\n\n## Progress\n' "$PARENT2" > "$RF2"
 for n in 1 2 3 4 5 6 7; do run lane-create "$RF2" reqs/a.md "$n" --parallel 8 >/dev/null; done
 t2set() { awk -F'\t' -v OFS='\t' -v l="$1" -v c="$2" -v v="$3" '$1 == l { $c = v } { print }' "$TABLE2" > "$TABLE2.t" && mv "$TABLE2.t" "$TABLE2"; }
 tcol2() { awk -F'\t' -v l="$1" -v c="$2" '$1 == l { print $c }' "$TABLE2"; }
-cat > "$T/pgrep-stub" <<'EOF'
-#!/usr/bin/env bash
-case "$*" in
-  *caffeinate*) [ -n "${STUB_CAFF_HELD:-}" ] && { echo 777; exit 0; }; exit 1 ;;
-  *) exit 1 ;;
-esac
-EOF
-cat > "$T/ci-stub.sh" <<'EOF'
-#!/usr/bin/env bash
-[ "${1:-}" = status ] && [ -n "${STUB_CI_JSON:-}" ] && printf '%s\n' "$STUB_CI_JSON"; exit 0
-EOF
-cat > "$T/caff-stub" <<'EOF'
-#!/usr/bin/env bash
-echo "caffeinate $*" >> "$CAFF_LOG"
-EOF
-chmod +x "$T/pgrep-stub" "$T/ci-stub.sh" "$T/caff-stub"
-export LOOMWRIGHT_LANES_PGREP="$T/pgrep-stub" LOOMWRIGHT_LANES_CI_SLOT="$T/ci-stub.sh"
-export LOOMWRIGHT_LANES_CAFFEINATE="$T/caff-stub" CAFF_LOG="$T/caff.log" LOOMWRIGHT_LANES_BOOT_EPOCH=1000000000
-export LOOMWRIGHT_LANES_UNAME=Darwin LOOMWRIGHT_LANES_COORDINATOR_PID=4242
-# pmset stub: prints $PMSET_OUT's content (none by default), so the real Mac's power assertions — the
-# Claude desktop app holds one while it works — never leak into keep_awake.
-printf '%s\n' '#!/usr/bin/env bash' '[ "$*" = "-g assertions" ] && [ -s "${PMSET_OUT:-}" ] && cat "$PMSET_OUT"; exit 0' > "$T/pmset-stub"
-chmod +x "$T/pmset-stub"; export LOOMWRIGHT_LANES_PMSET="$T/pmset-stub" PMSET_OUT="$T/pmset.out"
+# The pgrep / ci-slot / caffeinate / pmset stubs and their exports are set in 00-shared.sh.
 : > "$CAFF_LOG"; : > "$PMSET_OUT"
 sj() { bash "$S" lane-status "$RF2" --json 2>/dev/null; }
 lf() { jq -r --arg l "$1" ".lanes[] | select(.lane == \$l) | $2" <<<"$J"; }

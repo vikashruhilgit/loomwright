@@ -284,13 +284,14 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # ---- pool groups (part-groups-lib.sh) ---------------------------------------
 # One process ran the four parts in 264 s on a quiet CI runner (29 % of run-self-tests.sh's 900 s cap,
-# and over the ~150 s a script may take), and every part is independent after the shared setup. Group 1
+# and over the ~150 s a script may take). 02 and 03 read the git world 01 builds (its origin, clones and
+# helpers), so they stay in 01's group; 04 is independent after the shared setup. Group 1
 # runs from this file, group <g> from test-meta-sync.<g>.sh (which only execs `--group <g>`), so the pool
 # runs them at once; each group runs the SG legs over the parts it sourced, so every part is still scanned
 # once. TMS_GROUPS is the ONE map, checked before any setup.
 # usage: test-meta-sync.sh [--group <g> | --all]
 TMS_PARTS="01-sync-core 02-guards-mode-base 03-mutants-scrub-allowlist 04-learning-stores"
-TMS_GROUPS="1=01-sync-core 2=02-guards-mode-base,03-mutants-scrub-allowlist 3=04-learning-stores"
+TMS_GROUPS="1=01-sync-core,02-guards-mode-base,03-mutants-scrub-allowlist 2=04-learning-stores"
 . "$HERE/part-groups-lib.sh"
 pg_select "$HERE/test-meta-sync.sh" "$TMS_PARTS" "$TMS_GROUPS" "$@" || exit 1
 set --
@@ -372,6 +373,17 @@ SUTB="$TROOT/meta-sync.bundle.sh"
 # successful no-op, so an EMPTY $X ran the group on in the caller's directory (bash 5 refuses it).
 # This cd refuses an empty operand on every bash, so `|| exit 1` stops the group (leg SG3).
 cd() { if [ "$#" -ge 1 ] && [ -z "$1" ]; then echo "cd: empty directory operand (a fixture path is unset)" >&2; return 1; fi; builtin cd "$@"; }
+# build_mutant <dir> <sed-expr> <must-appear> — 0 = mutant built and differs; 1 = inconclusive. Here, not in a part:
+# 03-mutants-scrub-allowlist and 04-learning-stores run in different pool groups and both use it.
+build_mutant() {
+  mkdir -p "$1"; cp "$HERE/setup-memory.sh" "$1/"
+  [ -d "$HERE/setup-memory.d" ] && cp -R "$HERE/setup-memory.d" "$1/"
+  sed -e "$2" "$SUTB" > "$1/meta-sync.sh" || return 1
+  cmp -s "$SUTB" "$1/meta-sync.sh" && return 1
+  grep -qF "$3" "$1/meta-sync.sh" || return 1
+  bash -n "$1/meta-sync.sh" || return 1
+  return 0
+}
 TMS_D="$HERE/test-meta-sync.d"
 # tms_part also records the part, so the SG legs below read the names this file sourced.
 TMS_DONE=""

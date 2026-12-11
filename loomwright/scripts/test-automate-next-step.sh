@@ -3147,6 +3147,11 @@ in_order() { # <file> <fixed string>… — each string on a later line than the
 # coordinator_model. Moved verbatim from the CM section: the loader runs it once per group, after the
 # group's parts 01–07 and before any 08+ part, which is exactly where it ran in the one-process suite.
 ns_cm_all_check() {
+# The n > 0 guard (the check read something) belongs to the golden leg G in 01-golden-idem-gates, which drives
+# every case; another group that printed no instruction has nothing to check.
+case "$PG_SEL" in *" 01-golden-idem-gates "*) ;; *)
+  [ -n "$(cat "$WORK"/case.*/call*.out 2>/dev/null | grep '^{' || true)" ] || { echo "  (CM: this group printed no instruction — nothing to check)"; return 0; } ;;
+esac
 # every instruction leg G printed (spawn / ask / park / done, 41 cases) carries a listed coordinator_model
 cm_all="$(cat "$WORK"/case.*/call*.out 2>/dev/null | grep '^{' || true)"
 cm_all_n="$(printf '%s\n' "$cm_all" | grep -c '^{' | tr -d ' ')"
