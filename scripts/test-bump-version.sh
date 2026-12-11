@@ -387,6 +387,29 @@ run_bump "$D" --dry-run; rc=$?
 [ "$rc" -eq 0 ] && [ "$(tree_sum "$D")" = "$before" ] && grep -qF "also regenerates: $CJ" "$TMP/last.out"
 check $? "caps: --dry-run names the regenerated contract and writes nothing"
 
+# The shadow plugin root must show the generator EVERY source it reads, not a hand-kept list of
+# folders. The minimal fixture above declares no script anywhere, so a shadow root without
+# scripts/ passed it while every real bump failed: the cockpit checks `[ -f "$ROOT/<script>" ]`
+# for each report and action, and command docs resolve the scripts they name under
+# "$ROOT/scripts". This fixture declares a cockpit report and action and a command that runs a
+# script, so a shadow root missing any of them refuses the bump.
+D="$TMP/t17"; make_caps_fixture "$D"
+printf '#!/usr/bin/env bash\necho "{}"\n' > "$D/loomwright/scripts/r.sh"
+printf -- '---\ndescription: c\neffect: read\nneeds: []\nexclusive: false\nsubcommands: []\nflags: []\n---\nRun `scripts/r.sh`.\n' > "$D/loomwright/commands/c.md"
+jq -n '{reports: [{name: "r", script: "scripts/r.sh", args: [], schema_version: 1, host_mode_safe: true, scope: "checkout",
+                   check: {format: "json", fields: {}}}],
+        actions: [{name: "a", command: "c", report: "r", script: "scripts/r.sh", args: [], effect: "read",
+                   manual_only: false, never_from_host: false, needs_input: [], refuses: null}],
+        signals: [], commands: {c: {runs: [{script: "r.sh"}], mentions: []}}, approvals: {}}' > "$D/loomwright/docs/cockpit.json"
+( cd "$D" && bash loomwright/scripts/build-capabilities.sh ) >"$TMP/last.out" 2>&1; check $? "caps precondition: a contract with cockpit report/action scripts generates against the real root"
+[ "$(jq -c "[.commands[] | .scripts] | add" "$D/$CJ")" = '["scripts/r.sh"]' ]; check $? "caps precondition: command c's contract lists the script it runs"
+g "$D" add -A && g "$D" commit -q -m "cockpit with scripts"; frag "$D" x.md 'X\n'; g "$D" add -A && g "$D" commit -q -m frag
+run_bump "$D"; rc=$?
+check $rc "caps: a bump whose cockpit declares report/action scripts succeeds (shadow root shows scripts/)"
+grep -F 'does not exist' "$TMP/last.out" >&2
+[ "$(g "$D" diff --numstat HEAD -- "$CJ" | awk '{print $1 "+" $2}')" = "1+1" ] && [ "$(jq -r .plugin_version "$D/$CJ")" = "1.2.4" ]
+check $? "caps: with scripts declared, the regenerated contract differs only in plugin_version"
+
 # ---- 9c. --check: the content rule (#512) ------------------------------------------------------
 # P7's invariant is the CONTENT of the version files, not the position of the bump commit. Each case
 # is a branch off a base that origin/main points at, so the merge base is real.
