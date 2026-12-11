@@ -673,7 +673,7 @@ ck_mutant "a declared module left out" 'module memory is missing' 'del(.commands
 ck_mutant "a module script that is not in runs" 'is not in runs' '.commands.setup.modules["base-branch"] += [.commands.setup.mentions[0]]'
 # A command doc that starts naming a script the declaration does not list fails generation (the CI rule).
 cp "$tmp/ck/commands/telemetry.md" "$tmp/ck-telemetry.md"
-printf '\nRun `bash ${CLAUDE_PLUGIN_ROOT}/scripts/janitor-report.sh --json` here.\n' >> "$tmp/ck/commands/telemetry.md"
+printf '\nRun `bash scripts/janitor-report.sh --json` here.\n' >> "$tmp/ck/commands/telemetry.md"
 bash "$SUT" --root "$tmp/ck" --out "$tmp/ck.json" 2>"$tmp/ck.err" >/dev/null; rc=$?
 if [ "$rc" -eq 1 ] && grep -qF 'commands.telemetry: its text names scripts/janitor-report.sh but declares it in neither runs nor mentions' "$tmp/ck.err"; then
   ok "(CK) a command doc naming an undeclared script fails generation"
