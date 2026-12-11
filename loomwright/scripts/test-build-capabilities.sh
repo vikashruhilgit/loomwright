@@ -8,7 +8,8 @@
 #   (S)   top-level schema: types + plugin_version == plugin.json .version + host_switch an object
 #         {env, state_dir_env, effect} + every hooks[] entry has a string host_mode + every commands[]
 #         entry has the command-detail types (effect enum, exclusive bool, sorted unique string
-#         arrays, effect_by an object whose keys are declared and whose classes never exceed effect)
+#         arrays, effect_by an object whose keys are declared and whose classes never exceed effect,
+#         host_limit never_from_host | manual_only | null, host_limits an object of declared tokens)
 #   (N)   one entry per source (agents/*.md, commands/*.md, skills/*/SKILL.md, hooks.json leaves), no
 #         duplicate names — expected counts derived from the source dirs NOW, never hard-coded
 #   (A)   agents: runtime_agent_type derived + matches the probe fixture; tools = tools - disallowedTools;
@@ -38,6 +39,17 @@
 #         effect_by sorted + de-duplicated, a flag documented ONLY in a split part is accepted, and one
 #         frontmatter mutant per fail-CLOSED rule is refused with ONE line carrying THAT rule's reason
 #         (and accepted by the pre-change generator read from git at BASE, when the clone has it)
+#   (HL)  host limits: the --host-limit probe of the ONE pin rule (HOST_LIMIT_RULE + host_limit_of) limits
+#         each pinned entry point in every variant (bare /automate, /automate --resume, run-lock.sh release
+#         without --force-unlock, case, path prefix, --flag=value, shell separators), and a scratch generator with that one
+#         entry deleted accepts it (null), so each pin is load-bearing; negative controls stay null;
+#         commands[].host_limit / host_limits pinned for /automate, /janitor, /autonomous, /supervisor; the
+#         pre-change generator (BASE) publishes none; both probes exit 0, write nothing and run no
+#         generation, zero tokens => exit 2; every pinned entry point is named in CAPABILITIES_CONTRACT.md
+#   (HF)  host-limit rule form, against the REAL tree: every pinned command has commands/<name>.md, every
+#         pinned script is a file under scripts/, every subcommand / read-only word is a case label of its
+#         script, every pinned flag is declared by some command — one FAIL (HF) line per broken pin, and
+#         one scratch-generator mutant per rule reported with THAT rule's reason
 #   (CK)  cockpit: reports / actions / signals published from docs/cockpit.json minus its source-only keys;
 #         janitor-act and the janitor command both outward; a source edit trips --check; one source mutant
 #         per fail-CLOSED rule refused with ONE `docs/cockpit.json` line carrying THAT rule's reason
@@ -60,6 +72,8 @@ ok() { pass=$((pass + 1)); echo "ok   $1"; }
 no() { fail=$((fail + 1)); echo "FAIL $1"; }
 # q JQ [jq-options...] — evaluate a jq expression against the freshly generated contract.
 q() { local e="$1"; shift; jq -r "$@" "$e" "$tmp/a.json"; }
+# Test text spells the install-root variable as @R@; (P)'s leaf() and (HL)'s probes substitute this, the one name.
+R_VAR='CLAUDE_PLUGIN_ROOT'
 
 # fixture_copy DIR — the sources the generator reads, copied out of the real plugin tree.
 fixture_copy() {
@@ -120,7 +134,11 @@ S_CMD='. as $c | (.name|type=="string") and (.description == null or (.descripti
          and ([.needs, .subcommands, .flags] | all(.[]; type == "array" and all(.[]; type == "string") and . == unique))
          and (.effect_by|type=="object")
          and (.effect_by | to_entries | all(.[]; .key as $k | crank(.value) >= 0 and crank(.value) <= crank($c.effect)
-              and ($k == "default" or ($c.subcommands + $c.flags | any(.[]; . == $k)))))'
+              and ($k == "default" or ($c.subcommands + $c.flags | any(.[]; . == $k)))))
+         and has("host_limit") and (.host_limit == null or .host_limit == "never_from_host" or .host_limit == "manual_only")
+         and (.host_limits|type=="object")
+         and (.host_limits | to_entries | all(.[]; .key as $k | (.value == "never_from_host" or .value == "manual_only")
+              and ($c.subcommands + $c.flags | any(.[]; . == $k))))'
 if jq -e --arg v "$want_version" "$S_CMD_DEF"'
     (.contract_schema_version | type == "number" and . == floor)
     and .plugin_version == $v and (.plugin_version | type == "string")
@@ -352,9 +370,9 @@ else no "(U) unclassified script host_mode = $(jq -c '[.hooks[] | select(.script
 # (P) — the hook parser fails closed. One single-leaf hooks.json per case, built inside $tmp only.
 fixture_copy "$tmp/fp"
 # leaf CMD -> the generated entry as [script, writes, blocking] (or "rc=N" when the generator failed)
-# Commands spell the install-root variable as @R@; leaf() substitutes the real name (named once here).
+# Commands spell the install-root variable as @R@; leaf() substitutes the real name (R_VAR, named once at the top).
 leaf() {
-  local c="${1//@R@/CLAUDE_PLUGIN_ROOT}"
+  local c="${1//@R@/$R_VAR}"
   jq --arg c "$c" '.hooks = {"SessionStart": [{"hooks": [{"type": "command", "command": $c}]}]}' \
     "$PLUGIN/hooks/hooks.json" > "$tmp/fp/hooks/hooks.json"
   bash "$SUT" --root "$tmp/fp" --out "$tmp/fp.json" 2>/dev/null || { echo "rc=$?"; return; }
@@ -519,7 +537,7 @@ old_gen=""
 if git -C "$REPO" cat-file -e "$BASE^{commit}" 2>/dev/null \
    && git -C "$REPO" show "$BASE:loomwright/scripts/build-capabilities.sh" > "$tmp/old-gen.sh" 2>/dev/null && [ -s "$tmp/old-gen.sh" ]; then
   old_gen="$tmp/old-gen.sh"
-else echo "note: base ${BASE:0:7} is not in this clone — the pre-change generator half of (CD) is skipped"; fi
+else echo "note: base ${BASE:0:7} is not in this clone — the pre-change generator halves of (CD) and (HL) are skipped"; fi
 fixture_copy "$tmp/fc"
 mkdir -p "$tmp/fc/docs/command-parts/zz-probe"
 PROBE="$tmp/fc/commands/zz-probe.md"
@@ -529,7 +547,7 @@ cp "$tmp/probe.md" "$PROBE"
 # The probe runs no plugin script; its cockpit entry says so (every command declares one).
 jq '.commands["zz-probe"] = {runs: [], mentions: []}' "$tmp/fc/docs/cockpit.json" > "$tmp/fc-cockpit.json" && mv "$tmp/fc-cockpit.json" "$tmp/fc/docs/cockpit.json"
 bash "$SUT" --root "$tmp/fc" --out "$tmp/cd.json" 2>"$tmp/cd.err"; rc=$?
-want_probe='{"approval_steps":[],"description":"probe","effect":"local-write","effect_by":{"--dry-run":"read","list":"read"},"exclusive":false,"flags":["--dry-run","--only-in-part"],"name":"zz-probe","needs":["GH_TOKEN","git"],"scripts":[],"scripts_by":{},"subcommands":["list","purge"]}'
+want_probe='{"approval_steps":[],"description":"probe","effect":"local-write","effect_by":{"--dry-run":"read","list":"read"},"exclusive":false,"flags":["--dry-run","--only-in-part"],"host_limit":null,"host_limits":{},"name":"zz-probe","needs":["GH_TOKEN","git"],"scripts":[],"scripts_by":{},"subcommands":["list","purge"]}'
 got_probe="$(jq -cS '.commands[] | select(.name == "zz-probe")' "$tmp/cd.json" 2>/dev/null)"
 if [ "$rc" -eq 0 ] && [ "$got_probe" = "$want_probe" ]; then
   ok "(CD) the probe publishes every field: needs/subcommands/flags sorted (codepoint) + de-duplicated, effect_by keys sorted"
@@ -574,6 +592,181 @@ cd_mutant "an effect_by key that is not declared" 'effect_by key is not a declar
 cd_mutant "an off-enum effect_by class" 'effect_by class is not one of the effect classes' 's/^effect_by: {list: read/effect_by: {list: write/'
 cd_mutant "an effect_by class above effect" "above the command's effect" 's/^effect_by: {list: read/effect_by: {list: outward/'
 cd_mutant "a split part that does not exist" 'split part does not exist' 's#^<!-- split:begin ../docs/command-parts/zz-probe/part.md -->$#<!-- split:begin ../docs/command-parts/zz-probe/gone.md -->#'
+
+# (HL) — host limits: the ONE entry-point pin rule (the generator's HOST_LIMIT_RULE table, evaluated by its one
+# jq def host_limit_of) through the read-only --host-limit probe. Every pinned invocation is shown limited by the
+# real rule AND accepted (null) by a scratch copy of the generator with that one table line deleted, so no pin is
+# decorative; the scratch copies only run the probe, never a generation. Tokens spell the install-root variable
+# as @R@ (substituted with R_VAR).
+hl_re() { printf '%s' "$1" | sed 's/[.]/\\./g'; }
+# hl_line <kind> <token> — a sed -E regex for that one table line (`hl <kind> <token> ...`), the token as group 1
+hl_line() { printf '^(hl[[:space:]]+%s[[:space:]]+%s)([[:space:]]|$)' "$1" "$(hl_re "$2")"; }
+# hl_gen <id> <sed -E program> — HLG = a scratch copy of the generator with the program applied (fails when it
+# changed nothing, so a stale pattern can never pass as a deleted pin)
+hl_gen() {
+  HLG="$tmp/hl-gen-$1.sh"
+  sed -E "$2" "$SUT" > "$HLG"
+  if [ ! -s "$HLG" ] || cmp -s "$SUT" "$HLG"; then no "(HL) scratch generator $1: the edit changed nothing"; return 1; fi
+}
+# hl_drop <id> <kind> <token> — HLG = the generator with that one table line deleted
+hl_drop() { HLN="$2 $3"; hl_gen "drop-$1" "\\#$(hl_line "$2" "$3")#d"; }
+# hl_pin <want> TOKEN... — the real rule limits the invocation to <want>; HLG (its pin deleted) says null
+hl_pin() {
+  local w="$1" got gotd; shift
+  got="$(bash "$SUT" --host-limit "${@//@R@/$R_VAR}" 2>&1)"; gotd="$(bash "$HLG" --host-limit "${@//@R@/$R_VAR}" 2>&1)"
+  if [ "$got" = "$w" ] && [ "$gotd" = null ]; then ok "(HL) [$*] => $w, and null with the '$HLN' pin deleted"
+  else no "(HL) [$*]: got '$got' want '$w'; with the '$HLN' pin deleted got '$gotd' want null"; fi
+}
+# hl_want <want> TOKEN... — the real rule's verdict, exit 0
+hl_want() {
+  local w="$1" got rc; shift
+  got="$(bash "$SUT" --host-limit "${@//@R@/$R_VAR}" 2>&1)"; rc=$?
+  if [ "$rc" -eq 0 ] && [ "$got" = "$w" ]; then ok "(HL) [$*] => $w"; else no "(HL) [$*]: rc=$rc got '$got' want '$w'"; fi
+}
+hl_drop automate command /automate
+hl_pin never_from_host /automate
+hl_pin never_from_host /automate --resume
+hl_pin never_from_host /automate --parallel 3
+hl_pin never_from_host /AUTOMATE --Resume
+hl_pin never_from_host /loomwright:automate --resume
+hl_pin never_from_host '/automate --resume'
+hl_pin never_from_host '/automate|cat'
+hl_drop janitor command /janitor
+hl_pin manual_only /janitor
+hl_pin manual_only /Janitor --report
+hl_drop run-lock script run-lock.sh
+hl_pin manual_only run-lock.sh release
+hl_pin manual_only run-lock.sh
+hl_pin manual_only RUN-LOCK.SH Release
+hl_pin manual_only bash '${@R@}/scripts/run-lock.sh' release
+hl_pin manual_only bash '"${@R@}"/scripts/run-lock.sh' acquire
+hl_pin manual_only run-lock.sh release --force-unlock
+hl_pin manual_only '$(run-lock.sh release)'
+hl_pin manual_only 'run-lock.sh status;run-lock.sh release'
+hl_drop guard-backstop script guard-backstop.sh
+hl_pin manual_only guard-backstop.sh
+hl_pin manual_only bash scripts/guard-backstop.sh status
+hl_drop guard-arm script guard-arm.sh
+hl_pin manual_only guard-arm.sh
+hl_pin manual_only '${@R@}/scripts/GUARD-ARM.SH' status
+hl_pin manual_only 'true&&guard-arm.sh'
+hl_drop next-step script automate-next-step.sh
+hl_pin never_from_host automate-next-step.sh
+hl_pin never_from_host bash '${@R@}/scripts/automate-next-step.sh' --json
+hl_pin never_from_host 'bash scripts/automate-next-step.sh;echo'
+hl_drop gate-eval subcommand gate-eval
+hl_pin never_from_host automate-helpers.sh gate-eval
+hl_pin never_from_host bash scripts/automate-helpers.sh GATE-EVAL ctx.json
+hl_pin never_from_host 'automate-helpers.sh gate-eval;'
+hl_drop auto-merge flag --auto-merge
+hl_pin never_from_host --auto-merge
+hl_pin never_from_host --auto-merge=1
+hl_pin never_from_host --Auto-Merge
+hl_drop merge-parked flag --merge-parked
+hl_pin never_from_host --merge-parked
+hl_pin never_from_host --MERGE-PARKED=yes
+# Negative controls: the read-only allowlist, and the commands that never merge.
+hl_want null run-lock.sh status
+hl_want null run-lock.sh liveness
+hl_want null run-lock.sh probe
+hl_want null RUN-LOCK.SH STATUS
+hl_want null 'run-lock.sh status;'
+hl_want null '${@R@}/scripts/run-lock.sh' probe
+hl_want null /autonomous
+hl_want null /supervisor
+hl_want null /supervisor --auto-review
+hl_want null automate-helpers.sh backlog
+# The published commands[] fields read the same def.
+hl_cmd() {
+  local got; got="$(q '.commands[] | select(.name == $n) | {host_limit, host_limits}' --arg n "$1" -cS)"
+  if [ "$got" = "$2" ]; then ok "(HL) commands[] $1 publishes $2"; else no "(HL) commands[] $1: got $got want $2"; fi
+}
+hl_cmd automate '{"host_limit":"never_from_host","host_limits":{"--auto-merge":"never_from_host","--merge-parked":"never_from_host"}}'
+hl_cmd janitor '{"host_limit":"manual_only","host_limits":{}}'
+hl_cmd autonomous '{"host_limit":null,"host_limits":{}}'
+hl_cmd supervisor '{"host_limit":null,"host_limits":{}}'
+hl_mis=""
+while IFS="$(printf '\t')" read -r n pub; do
+  [ "$(bash "$SUT" --host-limit "/$n" 2>&1)" = "$pub" ] || hl_mis="$hl_mis $n"
+done < <(q '.commands[] | "\(.name)\t\(.host_limit)"')
+if [ -z "$hl_mis" ]; then ok "(HL) every commands[] host_limit equals the --host-limit probe of /<name> (one def)"
+else no "(HL) commands[] host_limit differs from the probe for:$hl_mis"; fi
+if [ -n "$old_gen" ]; then
+  bash "$old_gen" --root "$tmp/fx" --out "$tmp/hl-old.json" 2>"$tmp/hl-old.err" >/dev/null; rc=$?
+  bash "$old_gen" --host-limit /automate >/dev/null 2>&1; rc_p=$?
+  if [ "$rc" -eq 0 ] && [ "$rc_p" -eq 2 ] \
+     && [ "$(jq -c '[.commands[] | select(.name == "automate" or .name == "janitor") | has("host_limit") or has("host_limits")]' "$tmp/hl-old.json")" = '[false,false]' ]; then
+    ok "(HL) the pre-change generator (base ${BASE:0:7}) publishes no host_limit on /automate or /janitor and has no --host-limit"
+  else no "(HL) pre-change generator: rc=$rc probe rc=$rc_p err=$(cat "$tmp/hl-old.err")"; fi
+fi
+# Both probes are read-only: given a real fixture root and --out, each prints, exits 0 and creates no file (a
+# probe that fell through to generation would write --out), and its working dir and TMPDIR stay empty.
+mkdir -p "$tmp/hlw/cwd" "$tmp/hlw/tmp"
+hl_ro() {  # hl_ro <label> <jq -R -e test on the output line> PROBE-ARGS...
+  local l="$1" t="$2" out rc lines; shift 2
+  out="$(cd "$tmp/hlw/cwd" && TMPDIR="$tmp/hlw/tmp" bash "$SUT" --root "$tmp/fx" --out "$tmp/hlw/out.json" "$@" 2>&1)"; rc=$?
+  lines="$(printf '%s\n' "$out" | wc -l | tr -d ' ')"
+  if [ "$rc" -eq 0 ] && [ "$lines" = 1 ] && printf '%s' "$out" | jq -R -e "$t" >/dev/null 2>&1 \
+     && [ ! -e "$tmp/hlw/out.json" ] && [ -z "$(find "$tmp/hlw/cwd" "$tmp/hlw/tmp" -mindepth 1 | head -1)" ]; then
+    ok "(HL) $l: ONE line, exit 0, no file written, no generation"
+  else no "(HL) $l: rc=$rc lines=$lines out=$out out.json=$([ -e "$tmp/hlw/out.json" ] && echo written || echo none)"; fi
+  rm -rf "$tmp/hlw/out.json" "$tmp/hlw/cwd/"* "$tmp/hlw/tmp/"*
+}
+hl_ro "--host-limit /automate --resume" '. == "never_from_host"' --host-limit /automate --resume
+hl_ro "--host-limit-rule" 'fromjson | type == "object" and (.commands | type == "object") and (.flags | type == "object")' --host-limit-rule
+bash "$SUT" --host-limit >/dev/null 2>&1; rc=$?
+if [ "$rc" -eq 2 ]; then ok "(HL) --host-limit with zero tokens: usage error, exit 2"; else no "(HL) --host-limit with zero tokens: rc=$rc"; fi
+# Sync: every pinned entry point in the rule is named (backticked) in CAPABILITIES_CONTRACT.md's list.
+hl_entries="$(bash "$SUT" --host-limit-rule | jq -r '(.commands, .scripts, .subcommands, .flags) | keys[]')"
+hl_undoc=""
+while IFS= read -r e; do
+  [ -n "$e" ] || continue
+  grep -qF -- "\`$e\`" "$PLUGIN/docs/CAPABILITIES_CONTRACT.md" || hl_undoc="$hl_undoc $e"
+done <<< "$hl_entries"
+if [ -n "$hl_entries" ] && [ -z "$hl_undoc" ]; then ok "(HL) every pinned entry point in the rule is named in CAPABILITIES_CONTRACT.md"
+else no "(HL) pinned entry points missing from CAPABILITIES_CONTRACT.md:${hl_undoc:- (the rule printed none)}"; fi
+
+# (HF) — the rule's FORM, against the real tree (never in generation: scripts/test-bump-version.sh runs the real
+# generator on a tree with none of these entry points). hl_form GEN ROOT prints one reason per pin of GEN's table
+# (read through `GEN --host-limit-rule`) that names nothing real at ROOT; nothing when every pin is real.
+hl_form() {
+  local gen="$1" root="$2" rule flags
+  rule="$(bash "$gen" --host-limit-rule 2>/dev/null)"
+  if ! printf '%s' "$rule" | jq -e 'type == "object"' >/dev/null 2>&1; then echo "--host-limit-rule printed no JSON rule"; return; fi
+  # Every flag any command declares (its frontmatter `flags: [...]` line), lower-cased.
+  flags="$(awk 'FNR == 1 { fm = ($0 == "---"); next }
+    fm && $0 == "---" { fm = 0; next }
+    fm && /^flags:/ { sub(/^flags:[ \t]*\[/, ""); sub(/\][ \t]*$/, ""); n = split($0, a, ",")
+      for (i = 1; i <= n; i++) { gsub(/[ \t]/, "", a[i]); if (a[i] != "") print tolower(a[i]) } }' "$root"/commands/*.md)"
+  printf '%s' "$rule" | jq -r '(.commands | keys[] | "command\t\(.)\t-"),
+      (.scripts | to_entries[] | "script\t\(.key)\t-", (.value.read_only[] as $w | "word\t\($w)\t\(.key)")),
+      (.subcommands | to_entries[] | "word\t\(.key)\t\(.value.script)"),
+      (.flags | keys[] | "flag\t\(.)\t-")' \
+    | while IFS="$(printf '\t')" read -r k t s; do
+        case "$k" in
+          command) [ -f "$root/commands/${t#/}.md" ] || echo "pinned command $t has no commands/${t#/}.md" ;;
+          script) [ -f "$root/scripts/$t" ] || echo "pinned script $t is not a file under scripts/" ;;
+          word) grep -qE "(^|[[:space:](|])${t}[|)]" "$root/scripts/$s" 2>/dev/null || echo "$t is not a case label of scripts/$s" ;;
+          flag) printf '%s\n' "$flags" | grep -qxF -- "$t" || echo "pinned flag $t is declared by no command's flags" ;;
+        esac
+      done
+}
+hf_out="$(hl_form "$SUT" "$PLUGIN")"
+if [ -z "$hf_out" ]; then ok "(HF) every pin of the real rule names a real command, script, case label or declared flag"
+else while IFS= read -r r; do no "(HF) $r"; done <<< "$hf_out"; fi
+# hf_mutant <id> <label> <reason> <kind> <token> <stale token> — a scratch generator whose table line names <stale
+# token> instead (still well-formed, so the generator itself accepts it) is reported by hl_form with exactly ONE
+# line carrying THAT rule's reason.
+hf_mutant() {
+  hl_gen "hf-$1" "s#^(hl[[:space:]]+$4[[:space:]]+)$(hl_re "$5")([[:space:]]|\$)#\\1$6\\2#" || return
+  local out lines; out="$(hl_form "$HLG" "$PLUGIN")"; lines="$(printf '%s\n' "$out" | grep -c .)"
+  if [ "$lines" = 1 ] && printf '%s' "$out" | grep -qF -- "$3"; then ok "(HF) $2: reported with its own reason"
+  else no "(HF) $2: got '$out'"; fi
+}
+hf_mutant command "a pinned command with no doc" 'pinned command /janitorx has no commands/janitorx.md' command /janitor /janitorx
+hf_mutant script "a pinned script that is not a file" 'pinned script guard-backstopx.sh is not a file under scripts/' script guard-backstop.sh guard-backstopx.sh
+hf_mutant label "a subcommand word that is not a case label" 'gate-evalx is not a case label of scripts/automate-helpers.sh' subcommand gate-eval gate-evalx
+hf_mutant flag "a pinned flag no command declares" "pinned flag --merge-parkedx is declared by no command's flags" flag --merge-parked --merge-parkedx
 
 # (CK) — the cockpit (reports / actions / signals), generated from docs/cockpit.json. The real contract publishes
 # the source minus its source-only keys; janitor-act and the janitor command agree that a picked run-finalize row

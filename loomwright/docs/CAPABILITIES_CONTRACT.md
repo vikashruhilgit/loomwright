@@ -91,12 +91,40 @@ A set with no documented rule gets `result_block: null` (never a guess); `result
 | `scripts_by` | object | For a module-taking command (`setup`): `{module: [scripts]}`, one key per declared subcommand (`[]` when it runs none), keyed like `effect_by`. A start naming a module runs `scripts` + `scripts_by[module]`; one naming none (the dashboard) may run all of them. `{}` for every other command. |
 | `approval_steps` | object[] | `{script, why, except?}`, one per (run script, reason) from the per-script `approvals`: a call of `script` needs the owner's approval **unless its first argument is one of `except`**; no `except` = every call. A call with no arguments is not exempt. `why` is one of `user_settings` (writes user-scope settings or config outside the checkout), `memory_branch` (writes or pushes the memory / metadata branch), `egress` (sends data off the machine: a webhook, a telemetry issue, a provider CLI, a pushed branch or PR) or `file_borne_commands` (runs command text read from a file, a rule's `check`). Sorted by script, then why. |
 | `effect_by` | object | Frontmatter `effect_by`: a per-mode class, `{key: class}`, keys sorted. A key is a declared subcommand, a declared flag, or `default` (the bare invocation, no subcommand or flag); a class is one of the three `effect` classes and is **never above** `effect`. A mode not listed has the command's `effect`. An invocation's class is the **highest** class of every subcommand and flag it uses, one not listed counting as `effect`; a host must never take the lowest. `{}` when the frontmatter has no `effect_by`. |
+| `host_limit` | string \| null | The host-limit rule (see Host limits below) applied to the bare command `/<name>`: `never_from_host`, `manual_only` or `null`. |
+| `host_limits` | object | `{token: limit}`, one key per declared subcommand or flag that the rule pins on its own, keys sorted; `{}` when none. |
 
 **Source form.** Each key sits on ONE frontmatter line: `effect: outward`, `exclusive: false`, the lists in YAML flow style (`needs: [gh, git, jq]`, `flags: []`), the map likewise (`effect_by: {--sweep: local-write}`). Every item, key and class is one plain token. `effect`, `needs`, `exclusive`, `subcommands` and `flags` are required; `effect_by` is optional.
 
 **Fail-closed.** Generation exits 1 with ONE line `build-capabilities: commands/<file>: <reason>`, and writes no output file, when a command's frontmatter: lacks a required key; has an `effect` or `effect_by` class off the enum, or an `exclusive` that is not `true`/`false`; has a list or the map in any other form; names a split part (a `<!-- split:begin <path> -->` marker, path relative to `commands/`) that does not exist; declares a subcommand or flag that neither the doc body nor any split part it names mentions as a whole token (a subcommand as a whole word, a flag bounded by characters outside `[A-Za-z0-9-]`); has an `effect_by` key that is not a declared subcommand, declared flag or `default`; or has an `effect_by` class above `effect`.
 
 **Honest limit:** `effect`, `effect_by`, `needs` and `exclusive` are a **hand reading** of each command's doc (and its split parts), recorded in its frontmatter. The generator checks them for **form**, and checks flags and subcommands only for being **mentioned** in the doc — not for **truth**. A command that starts pushing without its `effect` being raised, or that declares a flag its doc mentions but it does not accept, is not caught mechanically. Review the frontmatter whenever a command's behaviour changes.
+
+#### Host limits
+
+A host that offers commands as buttons (Loomwright Studio's Manual / Ask / Auto action area) reads `host_limit` and `host_limits` to decide whether it may offer a command, or one of its flags or subcommands, at all:
+
+- `never_from_host`: a host **never** offers it as a button, in any mode.
+- `manual_only`: a host only **shows** it for the owner to run by hand. It never runs it itself, Auto included.
+- `null`: this rule sets no limit. `effect`, `exclusive` and `approval_steps` still apply.
+
+The strictest limit wins (`never_from_host` over `manual_only` over `null`). An invocation's limit is the strictest of its command's `host_limit` and every `host_limits` entry it uses. To evaluate a whole invocation, a host may run the read-only probe `bash <install>/scripts/build-capabilities.sh --host-limit <token>…`, which prints one line and writes nothing. `--host-limit-rule` prints the rule itself as one JSON value.
+
+**The rule.** One table in the generator (`HOST_LIMIT_RULE`) and one jq evaluator (`host_limit_of`); every published host limit comes from them. The rule pins **entry points**: a whole command, a whole script, one subcommand word, one flag. It never lists dangerous arguments, because a denylist misses the variant nobody listed (`/automate --resume` without `--auto-merge`, or `run-lock.sh release` without `--force-unlock`). Its only exemptions are read-only **allowlists** of a script's first argument. Matching is case-insensitive. A script matches by its basename whatever path precedes it (`scripts/…`, or the plugin's install root followed by `/scripts/…`), and a flag matches bare or as `--flag=value`. Quotes are dropped. A token is split into words at whitespace and at the shell separators `;` `&` `|` `(` `)` `<` `>`, so one string holding a whole command line is read word by word. The pinned entry points:
+
+- `/automate`: `never_from_host` as a whole (bare, `--resume`, any flag).
+- `/janitor`: `manual_only` as a whole.
+- `run-lock.sh`: `manual_only` unless its first argument is `status`, `liveness` or `probe`. A bare call is limited, and so is `release` with or without `--force-unlock`.
+- `guard-backstop.sh`: `manual_only`, any arguments.
+- `guard-arm.sh`: `manual_only`, any arguments.
+- `automate-next-step.sh`: `never_from_host`.
+- `gate-eval` (an `automate-helpers.sh` subcommand): `never_from_host`.
+- `--auto-merge`: `never_from_host`.
+- `--merge-parked`: `never_from_host`.
+
+`/autonomous` and `/supervisor` publish `host_limit: null`: they never merge, and they stay `exclusive`.
+
+**Honest limit:** the table is a hand reading of the commands and scripts (2026-12-12), checked for form, not for truth. The self-test checks that each pinned command has its doc, each pinned script exists, each subcommand word and read-only word is a `case` label of its script, each pinned flag is declared by some command, and each pinned entry point is named in the list above. It cannot see a new script or command that reaches a pinned entry point (a wrapper that runs the merge gate, or a new command that merges): someone has to add it to the rule by hand. `host_limits` lists only the declared tokens the rule pins **on their own**. Each read-only allowlist word is trusted to be read-only, like an approval's `except`. The rule tells a host what it may offer. It does not stop anything: Loomwright does not refuse a call from a host that ignores the rule.
 
 ### `skills[]`
 
@@ -151,6 +179,7 @@ A set with no documented rule gets `result_block: null` (never a guess); `result
 - Filling `host_switch` (published as `null` before, reserved for this) and adding `hooks[].host_mode` are both **additive** under this rule, so `contract_schema_version` stays `1`.
 - The `commands[]` fields `effect`, `needs`, `exclusive`, `subcommands`, `flags` and `effect_by` are likewise **additive** under this rule: `contract_schema_version` stays `1`.
 - The cockpit sections `reports[]`, `actions[]` and `signals[]`, and the `commands[]` fields `scripts`, `scripts_by` and `approval_steps`, are **additive** too: `contract_schema_version` stays `1`. Adding a report, action or signal is additive; removing or renaming one, or changing a report's output so its declared `schema_version` changes, is a change a host must be able to see.
+- The `commands[]` fields `host_limit` and `host_limits` are **additive** too: `contract_schema_version` stays `1`. Pinning a new entry point only makes a host stricter.
 - **Removing or renaming** a field, or **changing the meaning** of a field or of an existing value (including the result-schema name normalization above), bumps `contract_schema_version`.
 - **Hosts must ignore fields they do not know**, and must not assume a list's length is fixed between releases.
 - `plugin_version` changes every release and says nothing about contract compatibility; branch on `contract_schema_version`.
