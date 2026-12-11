@@ -643,6 +643,18 @@ hl_pin manual_only bash '"${@R@}"/scripts/run-lock.sh' acquire
 hl_pin manual_only run-lock.sh release --force-unlock
 hl_pin manual_only '$(run-lock.sh release)'
 hl_pin manual_only 'run-lock.sh status;run-lock.sh release'
+# An operator, redirect or separator right after the script is its own word, never the read-only first argument:
+# the shell runs `run-lock.sh release --force-unlock` for the first, a bare run-lock.sh for the others.
+hl_pin manual_only 'run-lock.sh >status release --force-unlock'
+hl_pin manual_only run-lock.sh '>status' release
+hl_pin manual_only 'bash scripts/run-lock.sh <probe release'
+hl_pin manual_only 'run-lock.sh >>liveness acquire'
+hl_pin manual_only 'run-lock.sh; status'
+hl_pin manual_only 'run-lock.sh && status'
+hl_pin manual_only "$(printf 'run-lock.sh\nstatus')"
+# A backslash is shell quoting too: dropped like the quotes.
+hl_pin manual_only 'run-lock\.sh release'
+hl_pin manual_only '\run-lock.sh release'
 hl_drop guard-backstop script guard-backstop.sh
 hl_pin manual_only guard-backstop.sh
 hl_pin manual_only bash scripts/guard-backstop.sh status
@@ -654,14 +666,17 @@ hl_drop next-step script automate-next-step.sh
 hl_pin never_from_host automate-next-step.sh
 hl_pin never_from_host bash '${@R@}/scripts/automate-next-step.sh' --json
 hl_pin never_from_host 'bash scripts/automate-next-step.sh;echo'
+hl_pin never_from_host 'scripts/automate-next\-step.sh'
 hl_drop gate-eval subcommand gate-eval
 hl_pin never_from_host automate-helpers.sh gate-eval
 hl_pin never_from_host bash scripts/automate-helpers.sh GATE-EVAL ctx.json
 hl_pin never_from_host 'automate-helpers.sh gate-eval;'
+hl_pin never_from_host 'automate-helpers.sh gate\-eval'
 hl_drop auto-merge flag --auto-merge
 hl_pin never_from_host --auto-merge
 hl_pin never_from_host --auto-merge=1
 hl_pin never_from_host --Auto-Merge
+hl_pin never_from_host '--auto\-merge'
 hl_drop merge-parked flag --merge-parked
 hl_pin never_from_host --merge-parked
 hl_pin never_from_host --MERGE-PARKED=yes
@@ -671,6 +686,8 @@ hl_want null run-lock.sh liveness
 hl_want null run-lock.sh probe
 hl_want null RUN-LOCK.SH STATUS
 hl_want null 'run-lock.sh status;'
+hl_want null 'run-lock.sh status>/dev/null'
+hl_want null '"run-lock.sh" \status'
 hl_want null '${@R@}/scripts/run-lock.sh' probe
 hl_want null /autonomous
 hl_want null /supervisor
@@ -747,7 +764,7 @@ hl_form() {
           command) [ -f "$root/commands/${t#/}.md" ] || echo "pinned command $t has no commands/${t#/}.md" ;;
           script) [ -f "$root/scripts/$t" ] || echo "pinned script $t is not a file under scripts/" ;;
           word) grep -qE "(^|[[:space:](|])${t}[|)]" "$root/scripts/$s" 2>/dev/null || echo "$t is not a case label of scripts/$s" ;;
-          flag) printf '%s\n' "$flags" | grep -qxF -- "$t" || echo "pinned flag $t is declared by no command's flags" ;;
+          flag) grep -qxF -- "$t" <<<"$flags" || echo "pinned flag $t is declared by no command's flags" ;;
         esac
       done
 }
@@ -760,7 +777,7 @@ else while IFS= read -r r; do no "(HF) $r"; done <<< "$hf_out"; fi
 hf_mutant() {
   hl_gen "hf-$1" "s#^(hl[[:space:]]+$4[[:space:]]+)$(hl_re "$5")([[:space:]]|\$)#\\1$6\\2#" || return
   local out lines; out="$(hl_form "$HLG" "$PLUGIN")"; lines="$(printf '%s\n' "$out" | grep -c .)"
-  if [ "$lines" = 1 ] && printf '%s' "$out" | grep -qF -- "$3"; then ok "(HF) $2: reported with its own reason"
+  if [ "$lines" = 1 ] && grep -qF -- "$3" <<<"$out"; then ok "(HF) $2: reported with its own reason"
   else no "(HF) $2: got '$out'"; fi
 }
 hf_mutant command "a pinned command with no doc" 'pinned command /janitorx has no commands/janitorx.md' command /janitor /janitorx

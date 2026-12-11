@@ -108,15 +108,20 @@ HOST_LIMIT_RULE="$(printf '%s' "$HL" | jq -R -s -c '
         else .[$k + "s"][$t] = $lim end)' 2>&1)" \
   || { echo "build-capabilities: $(printf '%s' "$HOST_LIMIT_RULE" | sed -n '1{s/^jq: error (at [^)]*): //;p;}')" >&2; exit 1; }
 # host_limit_of($rule) — the ONE evaluator of HOST_LIMIT_RULE (see HOST LIMITS above). Per token: lower-case
-# it, drop quotes, split on whitespace and the shell separators ; & | ( ) < > (so `gate-eval;` or `$(run-lock.sh
-# release)` in one string still match); then a `/x` or `/<plugin>:x` word is looked up as command /x, a
-# dashed word up to any `=` as a flag, the word itself as a subcommand, and its basename as a script —
-# a pinned script with a read-only allowlist is exempt only when the very next word is in that list.
+# it, drop the quoting characters " ' ` and backslash, turn a newline into `;`, and split it into words at
+# whitespace with each run of the shell operators ; & | ( ) < > KEPT as a word of its own (so `gate-eval;` or
+# `$(run-lock.sh release)` in one string still match, and `>status` is an operator then its target); then a `/x`
+# or `/<plugin>:x` word is looked up as command /x, a dashed word up to any `=` as a flag, the word itself as a
+# subcommand, and its basename as a script — a pinned script with a read-only allowlist is exempt only when the
+# very next word is in that list, so an operator, a redirect, or a separator right after the script fails closed
+# (allowlist words are [a-z0-9_-] only, so an operator word is never one). Shell expansion is NOT resolved: a
+# glob, a brace list or a $VAR is read as the literal word (docs/CAPABILITIES_CONTRACT.md §"Host limits").
 HOST_LIMIT_DEF='
 def host_limit_rank: if . == "never_from_host" then 2 elif . == "manual_only" then 1 else 0 end;
 def host_limit_of($rule):
-  ("[" + ([34, 39, 96] | implode) + "]") as $quotes
-  | [.[] | tostring | ascii_downcase | gsub($quotes; "") | splits("[\\s;&|()<>]+") | select(length > 0)] as $t
+  ("[" + ([34, 39, 96, 92, 92] | implode) + "]") as $quotes
+  | [.[] | tostring | ascii_downcase | gsub($quotes; "") | gsub("[\\n\\r]"; " ; ")
+     | gsub("(?<op>[;&|()<>]+)"; " \(.op) ") | splits("\\s+") | select(length > 0)] as $t
   | [range(0; $t | length) as $i | $t[$i] as $w | ($w | sub("^.*/"; "")) as $base
      | (if ($w | test("^/[^/]+$")) then $rule.commands["/" + ($w | sub("^/(.*:)?"; ""))] else null end),
        (if ($w | startswith("-")) then $rule.flags[$w | sub("=.*$"; "")] else null end),

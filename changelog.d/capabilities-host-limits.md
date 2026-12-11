@@ -8,7 +8,8 @@ and `--merge-parked` in `host_limits`, and `/janitor` reads `manual_only`. Both 
 points (whole commands, whole scripts, one subcommand word, one flag), with read-only allowlists of a script's first
 argument as the only exemptions, and never lists dangerous tokens. So `/automate --resume` and `run-lock.sh release`
 without `--force-unlock` are limited too, matching is case-insensitive, and a script matches by basename whatever
-path precedes it. Two new read-only probes, `--host-limit <token>…` and `--host-limit-rule`, evaluate or print the
+path precedes it. Shell operators and redirects stay words of their own, so `run-lock.sh >status release` is
+limited too; shell expansion (globs, brace lists, variables) is not resolved, so a host passes literal tokens. Two new read-only probes, `--host-limit <token>…` and `--host-limit-rule`, evaluate or print the
 rule without generating. `test-build-capabilities.sh` shows each pin is load-bearing (deleting it from a scratch
 generator lets the invocation through). It also checks the rule's form against the real tree: every pinned command,
 script, `case` label and declared flag exists. `CAPABILITIES_CONTRACT.md` documents both fields and the pinned entry
