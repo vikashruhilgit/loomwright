@@ -21,7 +21,7 @@ lane-status [<parent_runfile>] --resources --json
 
 ### `--json` — the status document
 
-With a lane table, the document is `_lanes_status_doc`'s object with three run-level keys appended after `lanes`. Every key before them is unchanged by their addition (same values, same order).
+With a lane table, the document is `_lanes_status_doc`'s object with four run-level keys appended after `lanes`. Every key before them is unchanged by their addition (same values, same order).
 
 | Key | Type | Meaning and null rule |
 |---|---|---|
@@ -40,10 +40,11 @@ With a lane table, the document is `_lanes_status_doc`'s object with three run-l
 | `run_status` | string \| null | The parent run file's `## Status` value when it is `"running"`, `"done"` or `"paused"`; `null` when the run file is missing or unreadable or its value is anything else. Never guessed |
 | `active` | boolean | `true` exactly when `run_status` is `"running"` |
 | `park_reason` | string \| null | `## Current`'s `pause_reason` when `run_status` is `"paused"`; `null` otherwise, and `null` when that pause_reason is absent, `-` or `null` |
+| `hold` | object \| null | The run's hold under load (`automate-hold.sh`): `{state, by, since, reason, scope}`, the hold object of `automate-hold-json.md`; `null` when the run is not held, the run file is missing, or the hold cannot be read (fail-SAFE) |
 
-**Which run file the three run-level keys read.** With a lane table: `<primary>/.supervisor/automate/<parent_run_id>.md`. Without one: the `<parent_runfile>` argument, when it was given, ends in `.md` and is readable; otherwise none, giving `run_status: null, active: false, park_reason: null`.
+**Which run file the four run-level keys read.** With a lane table: `<primary>/.supervisor/automate/<parent_run_id>.md`. Without one: the `<parent_runfile>` argument, when it was given, ends in `.md` and is readable; otherwise none, giving `run_status: null, active: false, park_reason: null, hold: null`.
 
-**The no-lane-table document** is `{schema_version: 1, parent_run_id: null, machine, lanes: [], run_status, active, park_reason}` — no other key.
+**The no-lane-table document** is `{schema_version: 1, parent_run_id: null, machine, lanes: [], run_status, active, park_reason, hold}` — no other key.
 
 **`run_status` is not `lanes[].run_status`.** The top-level key is the coordinator run's `## Status`. The per-lane key of the same name is the lane run file's `## Current` item `status` (below).
 
@@ -76,6 +77,7 @@ With a lane table, the document is `_lanes_status_doc`'s object with three run-l
 | `started_at` | string \| null | The timeline's `started_at`, else `last_launch_utc` |
 | `ended_at` | string \| null | When a lane that no longer works stopped; `null` while it runs or waits |
 | `outcome` | string \| null | `"done"` \| `"removed"` \| `"abandoned"` for a removed lane; `null` otherwise |
+| `hold` | object \| null | The hold that applies to this lane (`automate-hold.sh hold-json`): its own lane hold, else the run's (`scope` says which); `null` when neither. A held lane's launch reads `HELD — <lane> — hold: <by> since <ts>` and the table state `held_for_load` |
 | `timeline` | object \| null | The step timeline; its keys are listed in `_lanes_timeline`'s header comment in `status-read.sh`, the one authority for them |
 
 **Example** — the run-level keys, the `{parent_run_id, run_status, active, park_reason}` projection of a full document whose parent run is paused (`run-paused.golden`):

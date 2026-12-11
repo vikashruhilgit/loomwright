@@ -118,6 +118,11 @@
 #       KINDS). Exits 0; a usage error (unknown option, malformed id)
 #       exits 2.
 #   stop-unregistered --pid <p> --start <lstart> --hash <cmd_hash> [--apply]
+#   stop-unregistered --pid <p> --start <lstart> --hash <cmd_hash> --checkout-orphan <path> [--apply]
+#       --checkout-orphan <path> (janitor's checkout-orphans group): condition (2) below is replaced by a LIVE
+#       re-read of machine-health.sh --owner-of <pid> --root <path>, which must still say exactly
+#       `checkout_orphan:<path>` (cwd inside that checkout, no live host session on the chain, no terminal);
+#       (1) and (3) are unchanged, and so is the TERM → wait → re-check → KILL path.
 #       The guarded stop for ONE owner-picked unregistered process (a `list --scan` row: --start and
 #       --hash are its lstart= / cmd_hash= values). It signals only a pid that, at call time, (1) is
 #       not the live process of an entry, (2) is still counted by the --scan predicate (over ONE
@@ -220,6 +225,7 @@ usage: proc-registry.sh register --pid <p> --kind <phase|lane|drain|postmortem|m
        proc-registry.sh summary [--scan]
        proc-registry.sh reap [--apply] [<id>...]
        proc-registry.sh stop-unregistered --pid <p> --start <lstart> --hash <cmd_hash> [--apply]
+       proc-registry.sh stop-unregistered --pid <p> --start <lstart> --hash <cmd_hash> --checkout-orphan <path> [--apply]
 See the header comment of proc-registry.sh for the full contract.
 USAGE
 }
@@ -912,17 +918,24 @@ cmd_reap() {
 _pr_su_usage() { printf '%s: stop-unregistered — %s\n' "$PR_ME" "$1" >&2; pr_usage >&2; }
 
 # _pr_su_counted <pid> — 0 when the --scan predicate (over PR_SNAP, live set PR_LIVE) counts <pid>.
+_pr_su_orphan() {   # <pid> <checkout> — 0 while machine-health still owns the pid as that checkout's orphan
+  # LOOMWRIGHT_PROC_MACHINE_HEALTH names another machine-health.sh (tests)
+  local ow
+  ow="$(bash "${LOOMWRIGHT_PROC_MACHINE_HEALTH:-$(dirname "${BASH_SOURCE[0]}")/machine-health.sh}" --owner-of "$1" --root "$2" 2>/dev/null </dev/null | head -n 1 | cut -f1)"
+  [ "$ow" = "checkout_orphan:$2" ] && return 0
+  PR_WHY="pid $1 is no longer a checkout orphan of $2 (machine-health: ${ow:-not running})"; return 1
+}
 _pr_su_counted() { _pr_unreg_rows "$PR_LIVE" | awk -F'\t' -v p="$1" '$1 == p { f = 1 } END { exit !f }'; }
 
 cmd_stop_unreg() {
-  local apply=0 pid="" start="" hash="" a files f why="" id grace out
+  local apply=0 pid="" start="" hash="" orphan="" a files f why="" id grace out
   while [ "$#" -gt 0 ]; do
     a="$1"; shift
     case "$a" in
       --apply) apply=1 ;;
-      --pid|--start|--hash)
+      --pid|--start|--hash|--checkout-orphan)
         [ "$#" -ge 1 ] || { _pr_su_usage "missing value for $a"; return 2; }
-        case "$a" in --pid) pid="$1" ;; --start) start="$1" ;; *) hash="$1" ;; esac
+        case "$a" in --pid) pid="$1" ;; --start) start="$1" ;; --hash) hash="$1" ;; *) orphan="$1"; [ -n "$orphan" ] || { _pr_su_usage "--checkout-orphan needs a path"; return 2; } ;; esac
         shift ;;
       -h|--help) pr_usage; return 0 ;;
       *) _pr_su_usage "unknown argument $a"; return 2 ;;
@@ -951,7 +964,9 @@ cmd_stop_unreg() {
   # 3. the refusals, in order (each on its own line: a pid that is a live entry, gone, or not counted)
   [ -n "$why" ] || case "$PR_LIVE" in *" $pid "*) why="pid $pid is the live process of a registry entry" ;; esac
   [ -n "$why" ] || [ -n "$(_pr_snap_get "$pid" 3)" ] || why="pid gone"
-  [ -n "$why" ] || _pr_su_counted "$pid" || why="pid $pid fails the scan predicate (not a plugin look-alike, too young, a descendant of a live entry, or this call's own family)"
+  [ -n "$why" ] || [ -n "$orphan" ] || _pr_su_counted "$pid" || why="pid $pid fails the scan predicate (not a plugin look-alike, too young, a descendant of a live entry, or this call's own family)"
+  # --checkout-orphan: the janitor row's own predicate, re-read live (machine-health.sh --owner-of)
+  [ -n "$why" ] || [ -z "$orphan" ] || _pr_su_orphan "$pid" "$orphan" || why="$PR_WHY"
   # 4. from here on every read is LIVE, never the snapshot: the identity re-check immediately before TERM
   PR_SNAP_ON=0
   [ -n "$why" ] || _pr_matches "$pid" "$start" "$hash" || why="no longer matches ($PR_WHY)"

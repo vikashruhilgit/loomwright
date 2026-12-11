@@ -119,6 +119,14 @@ See [result-schemas/validation-location.md](result-schemas/validation-location.m
 
 See [result-schemas/lane-status-json.md](result-schemas/lane-status-json.md).
 
+## AUTOMATE_HOLD_JSON
+
+See [result-schemas/automate-hold-json.md](result-schemas/automate-hold-json.md).
+
+## MACHINE_HEALTH_JSON
+
+See [result-schemas/machine-health-json.md](result-schemas/machine-health-json.md).
+
 ## STATUS_LINE_JSON
 
 See [result-schemas/status-line-json.md](result-schemas/status-line-json.md).

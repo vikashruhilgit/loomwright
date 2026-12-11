@@ -624,7 +624,8 @@ _lanes_status_doc() {
   # clock times ("started 18:22"); `date +%z` is POSIX on BSD and GNU alike.
   local tz; tz="$(date +%z 2>/dev/null)"
   case "$tz" in [+-][0-9][0-9][0-9][0-9]) tz="$(( (10#${tz:1:2} * 3600 + 10#${tz:3:2} * 60) * (${tz:0:1}1) ))" ;; *) tz=null ;; esac
-  printf '%s' "$lanes" | jq -s -c --arg parent "$parent" --arg primary "$primary" --arg at "$(now_utc)" --argjson m "$m" --arg rs "$rs" --argjson tz "$tz" --argjson wv "$wv" \
+  local hj; hj="$(_lanes_hold_json "$prf")"   # status.sh: each lane's effective automate-hold.sh hold
+  printf '%s' "$lanes" | jq -s -c --arg parent "$parent" --arg primary "$primary" --arg at "$(now_utc)" --argjson m "$m" --arg rs "$rs" --argjson tz "$tz" --argjson wv "$wv" --argjson hj "$hj" \
     --arg hint "$hint" --arg mp "$(_lanes_trip_live "$primary/.supervisor/automate/$parent.memory-pressure" && echo true || echo false)" \
     --arg single "$(_lanes_single_parent "$prf" && echo true || echo false)" \
     '. as $L
@@ -639,7 +640,8 @@ _lanes_status_doc() {
       next_wave: (if $single == "true" or ($rest | length) == 0 then null
                   else {wave: ((([$wv[].wave | numbers] | max) // 0) + 1), lanes: [$rest[].lane]} end),
       machine: $m,
-      memory_pressure: ($mp == "true"), keep_awake_suggestion: (if $hint == "" then null else $hint end), lanes: .}'
+      memory_pressure: ($mp == "true"), keep_awake_suggestion: (if $hint == "" then null else $hint end),
+      lanes: [.[] | . + {hold: ($hj.lanes[.lane] // null)}]}'
 }
 
 # _LANES_RENDER_HEAD — jq defs for the header line (hdr) and each lane's first line (lane1), shared by

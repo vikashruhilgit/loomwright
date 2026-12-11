@@ -202,6 +202,11 @@ lanes_phase_launch() {
   done
   _lanes_phase_ctx "$rf" "$ph" phase-launch
   if [ -z "$owner" ]; then echo "phase-launch: BLOCKED — $PH_PHASE — no owner command — need the owner"; return 3; fi
+  # a held run (or held lane) starts no new phase session — the one running finishes (automate-hold.sh)
+  local hw
+  if hw="$(bash "${LOOMWRIGHT_HOLD_CMD:-$HERE/automate-hold.sh}" check-runfile "$rf" 2>/dev/null)" && [ -n "$hw" ]; then
+    echo "phase-launch: HELD — $PH_PHASE — $hw — nothing started; it starts after the release"; return 4
+  fi
   case "$csid" in ''|*[!A-Za-z0-9_-]*) die "phase-launch: --coordinator-session needs the coordinator's session id ([A-Za-z0-9_-]+)" ;; esac
   [ -n "$prompt" ] || die "phase-launch: no phase prompt (pass it after --)"
   mkdir -p "$PH_DIR/inbox/questions" "$PH_DIR/inbox/answers" 2>/dev/null || die "phase-launch: cannot create $PH_DIR"
