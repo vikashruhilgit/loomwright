@@ -21,7 +21,7 @@ lane-status [<parent_runfile>] --resources --json
 
 ### `--json` — the status document
 
-With a lane table, the document is `_lanes_status_doc`'s object with three run-level keys appended after `lanes`. Every key before them is unchanged by their addition (same values, same order).
+With a lane table, the document is `_lanes_status_doc`'s object with four run-level keys appended after `lanes`. Every key before them is unchanged by their addition (same values, same order).
 
 | Key | Type | Meaning and null rule |
 |---|---|---|
@@ -40,10 +40,11 @@ With a lane table, the document is `_lanes_status_doc`'s object with three run-l
 | `run_status` | string \| null | The parent run file's `## Status` value when it is `"running"`, `"done"` or `"paused"`; `null` when the run file is missing or unreadable or its value is anything else. Never guessed |
 | `active` | boolean | `true` exactly when `run_status` is `"running"` |
 | `park_reason` | string \| null | `## Current`'s `pause_reason` when `run_status` is `"paused"`; `null` otherwise, and `null` when that pause_reason is absent, `-` or `null` |
+| `hold` | object \| null | The run's hold under load (`automate-hold.sh`): `{state, by, since, reason, scope}`, the hold object of `automate-hold-json.md`; `null` when the run is not held, the run file is missing, or the hold cannot be read (fail-SAFE) |
 
-**Which run file the three run-level keys read.** With a lane table: `<primary>/.supervisor/automate/<parent_run_id>.md`. Without one: the `<parent_runfile>` argument, when it was given, ends in `.md` and is readable; otherwise none, giving `run_status: null, active: false, park_reason: null`.
+**Which run file the four run-level keys read.** With a lane table: `<primary>/.supervisor/automate/<parent_run_id>.md`. Without one: the `<parent_runfile>` argument, when it was given, ends in `.md` and is readable; otherwise none, giving `run_status: null, active: false, park_reason: null, hold: null`.
 
-**The no-lane-table document** is `{schema_version: 1, parent_run_id: null, machine, lanes: [], run_status, active, park_reason}` — no other key.
+**The no-lane-table document** is `{schema_version: 1, parent_run_id: null, machine, lanes: [], run_status, active, park_reason, hold}` — no other key.
 
 **`run_status` is not `lanes[].run_status`.** The top-level key is the coordinator run's `## Status`. The per-lane key of the same name is the lane run file's `## Current` item `status` (below).
 
@@ -76,6 +77,7 @@ With a lane table, the document is `_lanes_status_doc`'s object with three run-l
 | `started_at` | string \| null | The timeline's `started_at`, else `last_launch_utc` |
 | `ended_at` | string \| null | When a lane that no longer works stopped; `null` while it runs or waits |
 | `outcome` | string \| null | `"done"` \| `"removed"` \| `"abandoned"` for a removed lane; `null` otherwise |
+| `hold` | object \| null | The hold that applies to this lane (`automate-hold.sh hold-json`): its own lane hold, else the run's (`scope` says which); `null` when neither. A held lane's launch reads `HELD — <lane> — hold: <by> since <ts>` and the table state `held_for_load` |
 | `timeline` | object \| null | The step timeline; its keys are listed in `_lanes_timeline`'s header comment in `status-read.sh`, the one authority for them |
 
 **Example** — the run-level keys, the `{parent_run_id, run_status, active, park_reason}` projection of a full document whose parent run is paused (`run-paused.golden`):
@@ -131,18 +133,31 @@ automate-2026-11-07-090000 - - <T>/sj/list/.supervisor/automate/automate-2026-11
 | `parent_run_id` | string \| null | The coordinator run id; `null` with no lane table |
 | `questions` | array \| null | One entry per question (a call with several questions gives several entries sharing a `tool_use_id`); `[]` when none; `null` only when the rows as a whole could not be read — one malformed question never blanks the list (below) |
 | `questions[].lane` | string | `L<n>` |
-| `questions[].tool_use_id` | string | The question call's id; `"scope_hold"` for a lane held at the scope re-gate |
+| `questions[].tool_use_id` | string | The question call's id; `"scope_hold"` for a lane held at the scope re-gate (below) |
 | `questions[].question` | string \| null | The question text; `null` for an unreadable question file, or when the file's `question` is not a string |
 | `questions[].asked_at` | string \| null | When it was asked; `null` where the text view prints `unknown` |
 | `questions[].header` | string \| null | The question's header; `null` where the text view prints `-`, or when the file's `header` is not a string |
 | `questions[].options` | array of strings | The option labels; `[]` when it has none |
 
+**Answering an entry.** Every entry with options is answered by ONE verb, whatever asked it: `automate-lanes.sh lane-answer <lane path> <tool_use_id> --owner-command '<the owner's command>' [--via <client>]` with `{"answers": {"0": "<one of options>"}, "note": "<optional>"}` on stdin (one key per question of the call, `"0"`, `"1"`, …). An entry with `options: []` is informational: no answer is accepted for it. The lane path is the lane's `path` in `lane-status --json`.
+
+**Scope re-gate entries (`tool_use_id: "scope_hold"`).** A lane held `scope_hold` after its Launch Pad save is ONE entry, built from a fresh `lane-scope-check` each time the inbox is read (`scope.sh` `_lanes_sg_question` — the same builder `lane-answer <lane> scope_hold` validates against, so the listed labels are exactly the accepted ones); `asked_at` is when the lane was held. The `header` says which:
+
+| `header` | When | `options` ⇒ the `lane-scope-decide` the answer runs |
+|---|---|---|
+| `LP-SCOPE` | the check is clear and the brief plans files outside the item's Touches (`- decision: pending-coordinator`); the question names them | `Extend Touches` ⇒ `continue` · `Revise plan` ⇒ `revise` · `Stop` ⇒ `drop` (the item checked off `# skipped:`), each `--gate LP-SCOPE` |
+| `AUT-OVERLAP` | the lane shares files with another live lane of the wave, or a set cannot be read; the question names the lanes, the files or what was unreadable, and any pending widening | `Serialize` ⇒ `serialize --after <the other lane>` (offered only when exactly one other lane shares files) · `Continue in parallel` ⇒ `continue` · `Defer to next wave` ⇒ `defer` · `Revise` ⇒ `revise`, each `--gate AUT-OVERLAP` |
+| `scope_clear` | clear, no widening: no owner decision (the coordinator continues it) | `[]` |
+| `scope_wait` | serialized: the lane waits for the lane its question names | `[]` |
+
+An `AUT-OVERLAP` entry with `options: []` is a held lane whose lane context cannot be read (nothing to answer on a guess). `lane-answer <lane path> scope_hold` (with `--without-gate-optout` passed on to its relaunch) re-runs the check and accepts only a label the rebuilt question offers; it records `scope re-gate: <lane> owner answered <header>: <label> (via <client>)` on the coordinator run file, then prints `lane-answer: <lane> <header> — <label> ⇒ lane-scope-decide <decision>` and `lane-scope-decide`'s own lines, and exits with its code (0 decided; 1 refused, nothing written — a label it does not offer, a lane no longer held, a serialized or clear one; 3 `BLOCKED` with no owner command). A `note` is not carried (a scope decision has no lane session to hand it to). The entry leaves the inbox once the decision is recorded.
+
 An unreadable question file (or one with no `questions` array) is ONE entry with `question: null, header: null, options: []` (the text view's `(question unreadable)` row). Each question fails on its own: one that is not an object is likewise ONE entry with `question: null, header: null, options: []` (its `asked_at` kept), a `question` or `header` that is not a string (a number, array or object) is `null` while the question's other fields are kept, an option that is not an object with a `label` is left out of `options`, and every other question, in that file or another lane's, is still listed. No lane table ⇒ `{"schema_version":1,"parent_run_id":null,"questions":[]}`, exit 0.
 
-**Example** (`inbox.golden`: a scope-hold lane, a call with two questions, an unreadable question file):
+**Example** (`inbox.golden`: a scope-hold lane whose lane context cannot be read (no `lane.json`: an `AUT-OVERLAP` entry with no options), a call with two questions, an unreadable question file):
 
 ```json
-{"schema_version":1,"parent_run_id":"automate-2026-11-03-100000","questions":[{"lane":"L2","tool_use_id":"scope_hold","question":"L2 is held before its Supervisor phase (scope_hold): run lane-scope-check L2 — clear ⇒ lane-scope-decide L2 continue; otherwise ask the owner","asked_at":"2026-11-03T09:30:00Z","header":"AUT-OVERLAP","options":["Serialize","Continue in parallel","Defer to next wave","Revise"]},{"lane":"L1","tool_use_id":"toolu_a","question":"Which path?","asked_at":"2026-11-03T10:00:00Z","header":"Path","options":["A","B"]},{"lane":"L1","tool_use_id":"toolu_a","question":"Anything else?","asked_at":"2026-11-03T10:00:00Z","header":null,"options":[]},{"lane":"L1","tool_use_id":"toolu_b","question":null,"asked_at":null,"header":null,"options":[]}]}
+{"schema_version":1,"parent_run_id":"automate-2026-11-03-100000","questions":[{"lane":"L2","tool_use_id":"scope_hold","question":"L2 is held before its Supervisor phase (scope_hold) and its lane context cannot be read: the owner decides with lane-scope-decide","asked_at":"2026-11-03T09:30:00Z","header":"AUT-OVERLAP","options":[]},{"lane":"L1","tool_use_id":"toolu_a","question":"Which path?","asked_at":"2026-11-03T10:00:00Z","header":"Path","options":["A","B"]},{"lane":"L1","tool_use_id":"toolu_a","question":"Anything else?","asked_at":"2026-11-03T10:00:00Z","header":null,"options":[]},{"lane":"L1","tool_use_id":"toolu_b","question":null,"asked_at":null,"header":null,"options":[]}]}
 ```
 
 A shape-malformed question file beside a readable lane (`inbox-malformed.golden`: L1's `toolu_s` asks `"questions":["not an object"]`, its `toolu_o` has options `["x",{"label":"Y"},7]`):

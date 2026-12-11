@@ -142,6 +142,12 @@
 #               more acquires, NEXT_STEP_LOCK_RETRY_SECONDS apart, each refusal re-read; any other holder parks
 #               at once, and the own closeout still holding after the 12th parks the same way
 #   lane-guard  `pick-guard <automate_dir>`: anything but `ok` ⇒ the `live_lane` park
+#   hold-guard  `automate-hold.sh check-runfile <runfile>`: the run (or, in a lane, the lane) is held ⇒ the
+#               `load_hold` park, nothing picked, lock released. The same check runs at the two fresh-phase
+#               boundaries (after the Launch Pad phase, before the drain): held ⇒ the `load_hold` park with the
+#               item kept; the running phase finished, the next does not start. The way back is the hold's
+#               release (automate-auto-resume.sh `hold_released` ⇒ `--resume`); a resume re-picks a no-PR item
+#               (its Launch Pad runs again, as after a rate_limit park) and reconciles one with a PR into its drain
 #   phase-guard fresh phases only (no `--inline-phases`): `phase-check`: anything but `ok` (or a session
 #               id phase-launch cannot carry) ⇒ the `phase_relay_unavailable` park, lock released
 #   ceiling     `ceiling-check` when `--max-tokens` / `## Run Config` `max_tokens` is set: anything but
@@ -2029,12 +2035,24 @@ ns_lane_guard() {
   local out rc l
   out="$(bash "$H" pick-guard "$AD" 2>/dev/null)"; rc=$?
   l="$(printf '%s\n' "$out" | grep . | tail -n 1)"
-  if [ "$rc" -eq 0 ] && [ "$l" = ok ]; then
-    if ns_fresh; then NEXT=phase-guard; else NEXT=ceiling; fi
-    return 0
-  fi
+  if [ "$rc" -eq 0 ] && [ "$l" = ok ]; then NEXT=hold-guard; return 0; fi
   case "$l" in "refuse: "*) ;; *) l="refuse: live_lane — pick-guard answered '${l:-nothing}' (exit $rc), fail CLOSED" ;; esac
   ns_run_park lane-guard live_lane "$(ns_ts) $l" 1 "a lane of an open --parallel wave is live ($l) — parked live_lane; --resume once the wave is over (lane-status)"
+}
+
+# ns_held — prints `hold: <by> since <ts>` and returns 0 while this run (in a lane: the lane or its parent run)
+# is held by automate-hold.sh; fail SAFE — an unreadable hold is no hold
+ns_held() { bash "${LOOMWRIGHT_HOLD_CMD:-$HERE/automate-hold.sh}" check-runfile "$RF" 2>/dev/null; }
+# ns_hold_park <step> <held text> <what stopped> — the load_hold park (run-level; the item, if any, keeps its status)
+ns_hold_park() {
+  ns_run_park "$1" load_hold "$(ns_ts) $2 — parked load_hold, $3" 1 \
+    "the run is held under load ($2) — parked load_hold, $3. End your turn now: the hold's release resumes this run by itself (automate-hold.sh release ⇒ auto-resume hold_released ⇒ /automate --resume $RUN_ID), or run /automate --resume $RUN_ID after it"
+}
+# step: hold-guard — the owner's hold (automate-hold.sh), right after the lane guard: a held run picks nothing
+ns_hold_guard() {
+  local hw
+  if hw="$(ns_held)"; then ns_hold_park hold-guard "$hw" "nothing picked"; return; fi
+  if ns_fresh; then NEXT=phase-guard; else NEXT=ceiling; fi
 }
 
 # step: phase-guard — fresh phases only (automate-speed/09): `phase-check` before anything is picked. A
@@ -2325,6 +2343,8 @@ ns_reconcile_open() { # the PR reads OPEN (or unreadable — reconcile-item's sa
   if ns_settle_due; then NEXT=settle; return 0; fi
   # a head-tied escalated park whose head has since moved, the drain's own state READY at the new head: GATE
   if ns_settle_ready_due; then NEXT=settle-ready; return 0; fi
+  # a head-tied escalated park whose head an owner fix moved, no drain yet at the new head: the drain's next round
+  if ns_settle_moved_due; then NEXT=settle; return 0; fi
   ns_open_pr_park   # §8: an open PR blocks PICK
 }
 # ------------------------------------------------------------------------------------------------
@@ -2494,6 +2514,55 @@ ns_settle_ready_due() {
   [ "$ok" = yes ] || return 1
   st_set settle_check "${chk:-null}"; st_set settle_head "$h"; st_set settle_from "$sha"; st_set settle_cause "$cause"
 }
+# ------------------------------------------------------------------------------------------------
+# RECONCILE's settle at a MOVED head with NO drain there (run automate-2026-12-09-005520, lane L6, PR #1155). A
+# head-tied escalated park (cause check_pending | check_red_unrelated | check_red, recorded at sha A) whose owner then
+# moved the head — main merged in to clear a conflict, pushed as B — matches neither settle above: ns_settle_due
+# wants the head still at A, and ns_settle_ready_due wants the drain's READY at B, but no drain has run at B. Due
+# ONLY when all hold (anything unreadable ⇒ not due, the terminal open-PR park as before):
+#   - ## Current reads `status: escalated` with one of those causes and a hex `sha` (A);
+#   - the checkout is ON the item's branch with HEAD = B, B is not A, and A is an ancestor of B (no rewrite);
+#   - the drain's OWN state file for this PR reads, and records its last decision at a head that is not B (READY at
+#     B is ns_settle_ready_due's, dispatched first; any other decision at B means a drain already ran there);
+#   - ONE `gh pr view --json state,headRefOid,mergeable,statusCheckRollup` reads the PR OPEN, its head B (nothing
+#     unpushed), mergeable MERGEABLE, and the rollup non-empty with every entry completed and non-red (the named
+#     check, when one is recorded, present).
+# It then routes to the `settle` step at B: the settle re-drain spawn under the same claim. It never declares READY.
+# ------------------------------------------------------------------------------------------------
+ns_settle_moved_due() {
+  local l cause chk sha f dh br hl pv h ok
+  [ "$STATUS" = escalated ] || return 1
+  case "$BRANCH" in ''|null) return 1 ;; esac
+  l="$(ns_section '## Current' | grep -m1 '^- escalation_cause: ' || true)"; [ -n "$l" ] || return 1
+  cause="$(printf '%s' "$l" | sed 's/^- escalation_cause: //; s/ |.*//')"
+  case "$cause" in check_pending|check_red_unrelated|check_red) ;; *) return 1 ;; esac
+  chk="$(ns_kv "$l" check)"; sha="$(ns_kv "$l" sha)"
+  [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]] || return 1
+  br="$(git -C "$ROOT" symbolic-ref -q --short HEAD 2>/dev/null)"; [ "$br" = "$BRANCH" ] || return 1
+  hl="$(git -C "$ROOT" rev-parse -q --verify HEAD 2>/dev/null)"; [[ "$hl" =~ ^[0-9a-f]{40}$ ]] || return 1
+  case "$hl" in "$sha"*) return 1 ;; esac
+  git -C "$ROOT" merge-base --is-ancestor "$sha" "$hl" 2>/dev/null || return 1
+  f="$ROOT/.supervisor/review-heal/$(ns_pr_hash "$PR").next-step.json"
+  [ -f "$f" ] || return 1
+  dh="$("$JQ" -r '.head_sha // empty' "$f" 2>/dev/null)"
+  [[ "$dh" =~ ^[0-9a-f]{7,40}$ ]] || return 1
+  case "$hl" in "$dh"*) return 1 ;; esac
+  pv="$(ns_gh pr view "$PR" --json state,headRefOid,mergeable,statusCheckRollup)"
+  [ "$(printf '%s' "$pv" | "$JQ" -r '.state // empty' 2>/dev/null)" = OPEN ] || return 1
+  h="$(printf '%s' "$pv" | "$JQ" -r '.headRefOid // empty' 2>/dev/null)"
+  [ "$h" = "$hl" ] || return 1
+  [ "$(printf '%s' "$pv" | "$JQ" -r '.mergeable // empty' 2>/dev/null)" = MERGEABLE ] || return 1
+  case "$chk" in ''|null) chk="" ;; esac
+  ok="$(printf '%s' "$pv" | "$JQ" -r --arg c "$chk" '
+    def green: if has("state") and (has("status") | not) then ((.state // "") | ascii_upcase) == "SUCCESS"
+      else ((.status // "") | ascii_upcase) == "COMPLETED" and ((.conclusion // "") | ascii_upcase | IN("SUCCESS","NEUTRAL","SKIPPED")) end;
+    if (.statusCheckRollup | type) != "array" or (.statusCheckRollup | length) == 0 then "no"
+    elif $c != "" and ([.statusCheckRollup[] | select((.name // .context // "") == $c)] | length) == 0 then "no"
+    elif all(.statusCheckRollup[]; green) then "yes" else "no" end' 2>/dev/null)"
+  [ "$ok" = yes ] || return 1
+  st_set settle_check "${chk:-null}"; st_set settle_head "$h"; st_set settle_from "$sha"; st_set settle_cause "$cause"
+  st_set settle_moved "$h"   # ns_settle names the move only when this equals its settle_head
+}
 # step: settle-ready — the claim, ## Current back to running, ONE Progress line, then the drain's recorded READY
 # (re-read and re-checked against the held head) is taken as the settle drain's report ⇒ drain-result ⇒ GATE
 ns_settle_ready() {
@@ -2526,7 +2595,12 @@ ns_settle() {
   ns_once once_st_esc ns_call_writer current-escalation "$RF" --cause null || return 1
   ns_once once_st_cur ns_call_writer current-set "$RF" --item "$ITEM" --status running --pause-reason null || return 1
   ns_status running || return 1
-  ns_once once_st_line ns_progress "$(ns_ts) settle: $PR escalated check_pending ($chk) — every check at $h is completed and green; re-entering the drain for its next round" || return 1
+  if [ "$(st settle_moved)" = "$h" ] && [ -n "$(st settle_from)" ]; then
+    ns_once once_st_line ns_progress "$(ns_ts) settle: $PR escalated $(st settle_cause) ($chk) at $(st settle_from); the head moved to $h (owner fix), MERGEABLE and every check completed and green — re-entering the drain at $h" || return 1
+  else
+    ns_once once_st_line ns_progress "$(ns_ts) settle: $PR escalated check_pending ($chk) — every check at $h is completed and green; re-entering the drain for its next round" || return 1
+  fi
+  st_del settle_moved; st_del settle_from   # spent: a later settle never reads this one's move (a retry above keeps them)
   ns_refresh
   ns_drain_reset; st_set drain_kind settle; st_set drain_started_at "$(ns_ts)"; st_set drain_head_sha "$h"
   st_set item "$ITEM"; st_set pr "$PR"
@@ -2999,6 +3073,8 @@ ns_plan_result() {
         "parked scope_hold — this lane's brief $brief is saved; the coordinator re-checks its files against the other live lanes of the wave (automate-lanes.sh lane-scope-check) before any code is written. End your turn now. When this session is continued after the coordinator releases the hold, call this driver again with no --result (\`bash $(ns_sq "$HERE/automate-next-step.sh") $(ns_sq "$RF") --session-id <this session id>\`): it resumes at the Supervisor phase on $brief (or at a new Launch Pad phase when the owner chose Revise)"
       return 0
     fi
+    # the owner's hold: the Launch Pad phase finished; the Supervisor phase does not start while held
+    local hw; if hw="$(ns_held)"; then ns_hold_park plan-result "$hw" "the Supervisor phase not started ($brief saved)"; return 0; fi
     NEXT=run; return 0
   fi
   why="$(printf '%s' "${why:-the Launch Pad phase saved no brief}" | tr '\n\r' '  ')"
@@ -3437,7 +3513,10 @@ EOF
   fi
   if [ -n "$PR" ] && [ "$PR" != null ]; then
     # a phase_died pass adopted a PR that already MERGED: nothing to drain — SYNC closes it out and checks it off
-    if [ "$(st adopted_merged)" = true ]; then NEXT=sync; else NEXT=drain; fi
+    if [ "$(st adopted_merged)" = true ]; then NEXT=sync; return 0; fi
+    # the owner's hold: RUN finished with its PR; the drain does not start while held (RECONCILE drains it on resume)
+    local hw; if hw="$(ns_held)"; then ns_hold_park run-record "$hw" "the drain of $PR not started"; return 0; fi
+    NEXT=drain
     return 0
   fi
   local nsr ncl nl
@@ -4865,6 +4944,7 @@ ns_dispatch() {
     resume-continue) ns_resume_continue ;;
     pick) ns_pick ;;
     lane-guard) ns_lane_guard ;;
+    hold-guard) ns_hold_guard ;;
     phase-guard) ns_phase_guard ;;
     ceiling) ns_ceiling ;;
     meta-push) ns_meta_push ;;

@@ -1448,8 +1448,12 @@
     "state_dir_env": "LOOMWRIGHT_HOST_STATE_DIR"
   },
   "plugin_name": "loomwright",
-  "plugin_version": "18.14.0",
+  "plugin_version": "18.15.0",
   "result_schemas": [
+    {
+      "name": "AUTOMATE_HOLD_JSON",
+      "schema_version": 1
+    },
     {
       "name": "AUTOMATE_RUN",
       "schema_version": 1
@@ -1500,6 +1504,10 @@
     },
     {
       "name": "LAUNCH_PAD_RESULT",
+      "schema_version": 1
+    },
+    {
+      "name": "MACHINE_HEALTH_JSON",
       "schema_version": 1
     },
     {

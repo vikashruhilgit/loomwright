@@ -13,9 +13,20 @@
 #   answer        the owner answered a lane question and the lane   `lane-answer <lane> --deliver-pending` (a
 #                 did not relaunch within LOOMWRIGHT_AUTO_RESUME_    HELD answer) | `lane-launch <lane> --continue`
 #                 ANSWER_WAIT seconds (default 300)                 (an answer written, the lane stalled after it)
+#   hold_released automate-hold.sh released a run or lane hold      per lane: `lane-answer --deliver-pending` (an
+#                 (the owner's `release`, or the owner's rule's     answer kept while held) | `lane-launch --continue`
+#                 calm period) — it marks the hold `releasing`      (a `held_for_load` lane) | `lane-launch --resume-run` (a
+#                 and fires this, then clears the line              lane that parked `load_hold` mid-item); then, run-
+#                                                                   wide only, the coordinator's `--resume` when `run-lock.sh probe`
+#                                                                   reads clear (a parallel run with no live driver,
+#                                                                   or a sequential run parked `load_hold`).
+#                 `--lane L<n>` limits it to that lane (a lane release; never the coordinator)
 #
 # It NEVER resumes (one `hold — <reason>` line, nothing run) when:
-#   - the run is not a `--parallel` coordinator run, or its `## Status` is not `running`;
+#   - the run is held (automate-hold.sh): `hold — run held by <by> since <ts>` — for every trigger; a lane held on
+#     its own is skipped by install and answer (only its own hold_released brings it back);
+#   - the run is not a `--parallel` coordinator run, or its `## Status` is not `running` (hold_released: a
+#     sequential run too, and `paused` with `pause_reason: load_hold`);
 #   - the owner stopped or paused it: `## Run Config` `- auto_resume: off …` (`set <rf> auto_resume off`);
 #   - the token ceiling was hit: `pause_reason: token_ceiling` on the run or on any lane;
 #   - a question to the owner is open: any lane `awaiting_input`, or holding an unanswered question;
@@ -24,7 +35,8 @@
 # install, when unsure (the lane's park version is unreadable), resumes nothing and notifies the owner once.
 #
 # Usage:
-#   automate-auto-resume.sh decide <parent_runfile> --trigger wave_closed|install|answer [--pr <url>] [--installed X.Y.Z]
+#   automate-auto-resume.sh decide <parent_runfile> --trigger wave_closed|install|answer|hold_released [--pr <url>]
+#        [--installed X.Y.Z] [--lane L<n>]
 #        READ-ONLY. One line per action it would take — `resume coordinator — …`, `resume <lane> <action> — …`,
 #        `notify — …` — or ONE `hold — <reason>` line. Exit 0.
 #   automate-auto-resume.sh fire <parent_runfile> --trigger <t> [--pr <url>] [--installed X.Y.Z] [--delay S]
@@ -74,6 +86,7 @@ JQ="${LOOMWRIGHT_JQ_BIN:-jq}"
 LANES="${LOOMWRIGHT_AUTO_RESUME_LANES:-$HERE/automate-lanes.sh}"
 HELPERS="$HERE/automate-helpers.sh"
 RUN_LOCK="${LOOMWRIGHT_AUTO_RESUME_RUN_LOCK:-$HERE/run-lock.sh}"
+HOLD="$HERE/automate-hold.sh"
 FIXES="${LOOMWRIGHT_AUTO_RESUME_FIXES:-$HERE/../docs/escalation-cause-fixes.tsv}"
 ANSWER_WAIT="${LOOMWRIGHT_AUTO_RESUME_ANSWER_WAIT:-300}"
 case "$ANSWER_WAIT" in ''|*[!0-9]*) ANSWER_WAIT=300 ;; esac
@@ -165,9 +178,14 @@ _ar_fix_for() { awk -F'\t' -v c="$1" '/^#/ || NF < 2 { next } $1 == c { print $2
 # ---- the decision -------------------------------------------------------------------------------
 # _ar_records <trigger> — prints one TSV record per action (kind, lane, path, action, arg, detail) or one
 # `hold<TAB><reason>` record. Reads only.
-AR_PR=""; AR_INSTALLED=""
+AR_PR=""; AR_INSTALLED=""; AR_LANE=""
+# _ar_lane_held <lane> — 0 when that lane is held on its own (its <run>.<lane>.hold record reads `held`)
+_ar_lane_held() { case "$(sed -n 1p "$AR_DIR/$AR_RUN.$1.hold" 2>/dev/null)" in "held | "*) return 0 ;; esac; return 1; }
 _ar_records() {
   local trig="$1" st v j bad lp pv probe lane rid cause fix now pf held at last a
+  # a held run resumes nothing, whatever the trigger (automate-hold.sh; a `releasing` hold is the way back itself)
+  v="$(bash "$HOLD" check "$AR_RF" 2>/dev/null)" && { printf 'hold\trun held by %s\n' "${v#hold: }"; return 0; }
+  if [ "$trig" = hold_released ]; then _ar_records_released; return 0; fi
   [ -n "$(_ar_rc_get "$AR_RF" parallel)" ] || { printf 'hold\tnot a --parallel coordinator run\n'; return 0; }
   st="$(_ar_status "$AR_RF")"
   [ "$st" = running ] || { printf 'hold\trun status is %s, not running\n' "${st:-unreadable}"; return 0; }
@@ -200,6 +218,7 @@ _ar_records() {
       _ar_is_ver "$v" || { printf 'hold\tinstalled version unreadable\n'; return 0; }
       "$JQ" -r '.lanes[] | select(.state == "escalated" or (.state != "running" and .run_status == "escalated"))
         | [.lane, .path, .run_id] | @tsv' <<<"$j" 2>/dev/null | while IFS="$TAB" read -r lane lp rid; do
+        _ar_lane_held "$lane" && continue
         cause="$(_ar_cur_get "$lp/.supervisor/automate/$rid.md" escalation_cause)"
         [ -n "$cause" ] || continue
         fix="$(_ar_fix_for "$cause")"
@@ -219,6 +238,7 @@ _ar_records() {
       now="$(now_s)"
       "$JQ" -r '.lanes[] | select(.state == "answer_pending") | [.lane, .path] | @tsv' <<<"$j" 2>/dev/null \
         | while IFS="$TAB" read -r lane lp; do
+          _ar_lane_held "$lane" && continue
           pf="$AR_DIR/$AR_RUN.$lane.answer-pending.json"
           held="$(_ar_epoch "$("$JQ" -r '.held_at // empty' "$pf" 2>/dev/null)")"
           [ -n "$held" ] && [ $((now - held)) -ge "$ANSWER_WAIT" ] || continue
@@ -227,6 +247,7 @@ _ar_records() {
       "$JQ" -r '.lanes[] | select(.state == "stalled" and ((.reason // "") | test("--continue")))
         | [.lane, .path, (.last_launch_utc // "")] | @tsv' <<<"$j" 2>/dev/null \
         | while IFS="$TAB" read -r lane lp last; do
+          _ar_lane_held "$lane" && continue
           last="$(_ar_epoch "$last")"; [ -n "$last" ] || last=0
           at=""
           for a in "$lp"/.supervisor/inbox/answers/*.json; do
@@ -240,6 +261,48 @@ _ar_records() {
           printf 'lane\t%s\t%s\tcontinue\t-\t%s answered %ss ago and has not run since\n' "$lane" "$lp" "$lane" $((now - at))
         done ;;
     *) printf 'hold\tunknown trigger %s\n' "$trig" ;;
+  esac
+}
+
+# _ar_records_released — the hold_released way back (automate-hold.sh release, or the rule's calm period). The run
+# hold is already `releasing` or gone (a run still `held` was refused above). Lanes held on their own stay held.
+_ar_records_released() {
+  local st v j bad lane lp probe par
+  par="$(_ar_rc_get "$AR_RF" parallel)"
+  st="$(_ar_status "$AR_RF")"
+  v="$(_ar_rc_get "$AR_RF" auto_resume)"
+  [ "$v" != off ] || { printf 'hold\tthe owner stopped auto-resume for this run (auto_resume: off)\n'; return 0; }
+  [ "$(_ar_cur_get "$AR_RF" pause_reason)" != token_ceiling ] || { printf 'hold\tthe run token ceiling was hit\n'; return 0; }
+  if [ -z "$par" ]; then
+    # a sequential run: only a `load_hold` park comes back (a running one meets no hold at its next start)
+    [ "$st" = paused ] && [ "$(_ar_cur_get "$AR_RF" pause_reason)" = load_hold ] \
+      || { printf 'hold\tnothing held to bring back (status %s, pause_reason %s)\n' "${st:-unreadable}" "$(_ar_cur_get "$AR_RF" pause_reason)"; return 0; }
+    [ -z "$AR_LANE" ] || { printf 'hold\t--lane on a sequential run\n'; return 0; }
+    probe="$(bash "$RUN_LOCK" probe --root "$AR_PRIMARY" 2>/dev/null </dev/null | head -n 1)"
+    case "$probe" in run_lock_clear) ;; *) printf 'hold\tanother driver is live (%s)\n' "${probe:-run-lock probe unreadable}"; return 0 ;; esac
+    printf 'coordinator\t-\t-\tresume\t-\tthe load_hold park was released\n'
+    return 0
+  fi
+  [ "$st" = running ] || { printf 'hold\trun status is %s, not running\n' "${st:-unreadable}"; return 0; }
+  j="$(_ar_lanes_json)"
+  "$JQ" -e 'type == "object" and (.lanes | type) == "array"' >/dev/null 2>&1 <<<"$j" \
+    || { printf 'hold\tlane status unreadable (fail closed)\n'; return 0; }
+  bad="$("$JQ" -r '[.lanes[] | select(.pause_reason == "token_ceiling") | .lane] | join(" ")' <<<"$j" 2>/dev/null)"
+  [ -z "$bad" ] || { printf 'hold\tthe token ceiling was hit (%s)\n' "$bad"; return 0; }
+  "$JQ" -r --arg only "$AR_LANE" '.lanes[] | select($only == "" or .lane == $only)
+      | select(.state == "answer_pending" or .state == "held_for_load" or (.state != "running" and .pause_reason == "load_hold"))
+      | [.lane, .path, .state, (.run_id // "")] | @tsv' <<<"$j" 2>/dev/null \
+    | while IFS="$TAB" read -r lane lp st rid; do
+      [ -n "$AR_LANE" ] || ! _ar_lane_held "$lane" || continue
+      if [ "$st" = answer_pending ]; then printf 'lane\t%s\t%s\tdeliver-pending\t-\t%s answer kept while held\n' "$lane" "$lp" "$lane"
+      elif [ "$st" = held_for_load ]; then printf 'lane\t%s\t%s\tcontinue\t-\t%s was held_for_load\n' "$lane" "$lp" "$lane"
+      else printf 'lane\t%s\t%s\tresume-run\t%s\t%s parked load_hold\n' "$lane" "$lp" "$rid" "$lane"; fi
+    done
+  [ -z "$AR_LANE" ] || return 0
+  probe="$(bash "$RUN_LOCK" probe --root "$AR_PRIMARY" 2>/dev/null </dev/null | head -n 1)"
+  case "$probe" in
+    run_lock_clear) printf 'coordinator\t-\t-\tresume\t-\tthe run hold was released and no driver is live\n' ;;
+    *) printf 'note\t-\t-\t-\t-\tthe coordinator is live (%s): it meets the released hold at its next start\n' "${probe:-run-lock probe unreadable}" ;;
   esac
 }
 
@@ -352,11 +415,13 @@ _ar_parse() {   # sets AR_TRIG, AR_PR, AR_INSTALLED, AR_DELAY from the remaining
       --trigger) AR_TRIG="${2:-}"; shift 2 ;;
       --pr) AR_PR="${2:-}"; shift 2 ;;
       --installed) AR_INSTALLED="${2:-}"; shift 2 ;;
+      --lane) AR_LANE="${2:-}"; case "$AR_LANE" in L[0-9]|L[0-9][0-9]) ;; *) echo "auto-resume: --lane needs L<n>" >&2; return 1 ;; esac; shift 2 ;;
       --delay) AR_DELAY="${2:-0}"; case "$AR_DELAY" in ''|*[!0-9]*) AR_DELAY=0 ;; esac; shift 2 ;;
       *) echo "auto-resume: unknown argument '$1'" >&2; return 1 ;;
     esac
   done
-  case "$AR_TRIG" in wave_closed|install|answer) ;; *) echo "auto-resume: --trigger wave_closed|install|answer is required" >&2; return 1 ;; esac
+  case "$AR_TRIG" in wave_closed|install|answer|hold_released) ;; *) echo "auto-resume: --trigger wave_closed|install|answer|hold_released is required" >&2; return 1 ;; esac
+  [ -z "$AR_LANE" ] || [ "$AR_TRIG" = hold_released ] || { echo "auto-resume: --lane is for --trigger hold_released" >&2; return 1; }
 }
 
 ar_decide() {
@@ -371,6 +436,7 @@ ar_decide() {
       coordinator) echo "resume coordinator — $detail" ;;
       lane) echo "resume $lane $act — $detail" ;;
       notify) echo "notify — $detail" ;;
+      note) echo "note — $detail" ;;
     esac
   done
 }
@@ -395,6 +461,7 @@ ar_fire() {
         [ "$AR_TRIG" = wave_closed ] && _ar_progress "held — wave_closed (${AR_PR:-no PR}): ${rec#hold$TAB}"
         return 0 ;;
     esac
+    case "$rec" in "note$TAB"*) echo "auto-resume: ${rec##*$TAB}"; _ar_progress "$AR_TRIG — ${rec##*$TAB}"; continue ;; esac
     _ar_act "$AR_TRIG" "$rec"; n=$((n + 1))
   done <<<"$recs"
   return 0

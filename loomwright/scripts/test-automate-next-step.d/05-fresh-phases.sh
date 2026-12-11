@@ -25,7 +25,7 @@ adopt_mutant() { # <name> <anchor> <replacement> — each adoption branch is loa
 if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
   adopt_mutant live-off '      if [ -n "$dpr" ]; then' '      if false; then'
   adopt_mutant reconcile-off 'if ! dl="$(ns_died_line_pr)"; then' 'if true; then'
-  adopt_mutant merged-drains 'if [ "$(st adopted_merged)" = true ]; then NEXT=sync; else NEXT=drain; fi' 'NEXT=drain'
+  adopt_mutant merged-drains 'if [ "$(st adopted_merged)" = true ]; then NEXT=sync; return 0; fi' ':'
 fi
 LEG_MSG=""
 if leg_fresh_died_head_adopt "$DRIVER"; then ok "F3e (phase_died, no annotation): --resume adopts the ONE open PR on the checkout's feature/ branch (also after a bare re-pick) ⇒ the owned drain, never a re-plan; zero or two open PRs ⇒ no adoption (two named on one line), the re-pick's Launch Pad; the checkout on main ⇒ no lookup"

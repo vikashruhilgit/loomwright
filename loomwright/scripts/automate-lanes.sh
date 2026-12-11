@@ -45,7 +45,11 @@
 #        (HELD, or BLOCKED on a missing gate opt-out ⇒ the validated answer is kept coordinator-side,
 #        the lane reads answer_pending)
 #   lane-answer <lane_dir> --deliver-pending --owner-command '<cmd>' [--without-gate-optout]
-#        deliver a kept answer (the poll)
+#        deliver a kept answer (the poll; lane-wait reports `deliver <lane> <id>` once admission allows it)
+#   lane-answer <lane_dir> scope_hold --owner-command '<cmd>' [--via <client>] [--without-gate-optout]
+#        stdin: {"answers":{"0":"<label>"}}; the owner's answer to the scope re-gate question --inbox lists for a
+#        held lane (LP-SCOPE / AUT-OVERLAP): re-checks, accepts only that question's labels, runs the matching
+#        lane-scope-decide with its --gate (scope.sh _lanes_scope_answer); --without-gate-optout reaches its relaunch
 #   lane-remove <lane_dir> [--stop] [--abandon]          guarded removal (salvages first); --abandon on a
 #        `gone` lane stamps ABANDONED and pushes the lane's metadata through trail-pr's evidence gate;
 #        an unpushed-metadata refusal names the paths (`meta-sync.sh status --paths`); on a single-lane
@@ -81,7 +85,7 @@
 #        default: the header line plus one line per lane (state, item, PR, path); --verbose (and --watch)
 #        adds wave PRs, the policy-answer digest, steps, progress, last 3 actions, questions, CI slot,
 #        readiness, machine and keep-awake lines; both plain views end with one `backlog:` pointer line;
-#        --json also carries the parent run's run_status / active / park_reason
+#        --json also carries the parent run's run_status / active / park_reason / hold
 #   lane-status [<parent_runfile>] --inbox [--json]      every lane's pending HUMAN questions, one list,
 #        oldest asked_at first (a policy-answered question has an answer file, so it is not listed)
 #   lane-status [<parent_runfile>] --leaks [--snapshot]  Validation 5 leak check vs the wave-start snapshot

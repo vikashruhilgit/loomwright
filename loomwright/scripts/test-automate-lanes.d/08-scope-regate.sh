@@ -328,7 +328,7 @@ rm -f "$SGL/L1.died"
 # SI — the held lane on lane-status --inbox and --json
 sg_fx1
 sg_inbox="$(LOOMWRIGHT_LANES_HELPERS="$SGH" bash "$S" lane-status "$SGRF" --inbox 2>&1)"
-has "SI1 --inbox lists the held lane under AUT-OVERLAP" "$sg_inbox" "L2 scope_hold AUT-OVERLAP — L2 is held before its Supervisor phase (scope_hold)"
+has "SI1 --inbox lists the held lane under AUT-OVERLAP, as the owner's question" "$sg_inbox" "L2 scope_hold AUT-OVERLAP — L2 (reqs/y.md) shares src/shared.ts with L1 in this wave."
 has "SI1b … with the catalog's AUT-OVERLAP labels" "$sg_inbox" "options: Serialize | Continue in parallel | Defer to next wave | Revise"
 sg_json() { LOOMWRIGHT_LANES_HELPERS="$SGH" bash "$1" lane-status "$SGRF" --json 2>/dev/null | jq -r '.lanes[] | select(.lane == "L2") | .state + " " + ([.timeline.steps[]? | select(.state == "waiting")] | length | tostring)' 2>/dev/null; }
 check "SI2 --json: the lane's state is scope_hold and its current step reads waiting" "$(sg_json "$S")" "scope_hold 1"
