@@ -272,14 +272,14 @@ jobs:
     runs-on: ubuntu-latest
     # Each shard is ~1/3 of the suite's weight (the total is the sum of
     # loomwright/scripts/fixtures/self-test-weights.tsv; read it there, never restate it here) with
-    # a floor of the longest single test (now test-automate-next-step.4.sh, 146 s in the weights
-    # file; test-automate-trail.sh's 235 s set it until the pool-group split cut each of its entries
-    # to ~70–90 s) — a green shard takes ~4-5 min. The cap is the
+    # a floor of the longest single test in that same weights file (read it there too, never restate
+    # it here). CI measured the shards at ~12-17 min (run 48795698162; ~7-16 min on main in run
+    # 48774489568). The cap is the
     # backstop for anything outside run-self-tests.sh's per-test watchdog (SELF_TEST_TIMEOUT 900 s,
     # unstretched here: SELF_TEST_TIMEOUT_STRETCH=1 below).
     # No test is `serial` any more (iq02 T06), so hangs overlap inside the concurrent batch: one
-    # 900 s watchdog window + the shard's own ~5 min + setup fits in 30.
-    timeout-minutes: 30
+    # 900 s (15 min) watchdog window + a ~17 min shard + setup fits in 40.
+    timeout-minutes: 40
     strategy:
       # Every shard reports even when one is red: the `ci` job needs ALL manifests to name each test.
       fail-fast: false
