@@ -195,8 +195,8 @@ _h_parse() {
     case "$1" in
       --lane) H_LANE="${2:-}"; _h_lane_ok "$H_LANE" || die2 "--lane needs L<n>"; shift 2 ;;
       --by) H_BY="${2:-}"; H_BY_SET=1; case "$H_BY" in owner|rule) ;; *) die2 "--by must be owner or rule" ;; esac; shift 2 ;;
-      --reason) H_REASON="${2:-}"; shift 2 ;;
-      --owner-command) H_OWNER="${2:-}"; shift 2 ;;
+      --reason) [ "$#" -ge 2 ] || die2 "--reason needs a value"; H_REASON="$2"; shift 2 ;;
+      --owner-command) [ "$#" -ge 2 ] || die2 "--owner-command needs a value"; H_OWNER="$2"; shift 2 ;;
       --after-calm) H_AFTER_CALM=1; shift ;;
       *) die2 "unknown argument '$1'" ;;
     esac
@@ -464,7 +464,7 @@ h_tick_run() {
 h_tick() {
   local root="" f n=0
   while [ "$#" -gt 0 ]; do
-    case "$1" in --root) root="${2:-}"; shift 2 ;; *) die2 "tick: unknown argument '$1'" ;; esac
+    case "$1" in --root) [ "$#" -ge 2 ] || die2 "tick: --root needs a directory"; root="$2"; shift 2 ;; *) die2 "tick: unknown argument '$1'" ;; esac
   done
   [ -n "$(_h_rule)" ] || { echo "hold: no rule"; return 0; }
   [ -n "$root" ] || root="$(git rev-parse --show-toplevel 2>/dev/null)"
