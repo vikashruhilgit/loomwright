@@ -1,0 +1,203 @@
+{
+  "_about": "The one source of capabilities.json's cockpit sections (reports, actions, signals). Read by scripts/build-capabilities.sh, which checks it and publishes it; schema and rules: docs/CAPABILITIES_CONTRACT.md §\"Cockpit\". `check` (reports) and `command` (actions) are source-only and never published. Every report is run by scripts/test-cockpit-reports.sh.",
+  "reports": [
+    {
+      "name": "backlog",
+      "script": "scripts/automate-helpers.sh",
+      "args": ["backlog", "--json"],
+      "schema_version": 1,
+      "host_mode_safe": true,
+      "scope": "checkout",
+      "check": {
+        "format": "json",
+        "fields": {
+          "/items": "array",
+          "/stale_runs": "array",
+          "/totals/unknown": "number",
+          "/totals/follow_up": "number",
+          "/item_count": "number"
+        }
+      }
+    },
+    {
+      "name": "janitor",
+      "script": "scripts/janitor-report.sh",
+      "args": ["--json"],
+      "schema_version": 1,
+      "host_mode_safe": true,
+      "scope": "checkout",
+      "check": {
+        "format": "json",
+        "fields": {
+          "/primary": "string",
+          "/groups": "array",
+          "/summary/rows": "number",
+          "/summary/actionable": "number",
+          "/summary/by_action": "object"
+        }
+      }
+    },
+    {
+      "name": "feature-scorecard",
+      "script": "scripts/build-feature-scorecard.sh",
+      "args": ["--json"],
+      "schema_version": 1,
+      "host_mode_safe": true,
+      "scope": "checkout",
+      "check": {
+        "format": "json",
+        "fields": {
+          "/status": "string",
+          "/features": "array"
+        }
+      }
+    },
+    {
+      "name": "curation-status",
+      "script": "scripts/curation-status.sh",
+      "args": ["status", "--json"],
+      "schema_version": 2,
+      "host_mode_safe": true,
+      "scope": "checkout",
+      "check": {
+        "format": "json",
+        "fields": {
+          "/commands": "object",
+          "/commands/dreaming": "object",
+          "/commands/insights": "object"
+        }
+      }
+    },
+    {
+      "name": "machine-load",
+      "script": "scripts/machine-load.sh",
+      "args": ["--json"],
+      "schema_version": null,
+      "host_mode_safe": true,
+      "scope": "machine",
+      "check": {
+        "format": "json",
+        "fields": {
+          "/state": "string",
+          "/cpus": "number|null",
+          "/load1": "number|null"
+        }
+      }
+    },
+    {
+      "name": "loop-evidence",
+      "script": "scripts/build-loop-evidence.sh",
+      "args": ["--jsonl"],
+      "schema_version": null,
+      "host_mode_safe": true,
+      "scope": "checkout",
+      "check": {
+        "format": "jsonl",
+        "fields": {
+          "/type": "string"
+        }
+      }
+    },
+    {
+      "name": "machine-health",
+      "script": "scripts/machine-health.sh",
+      "args": ["--json"],
+      "schema_version": 1,
+      "host_mode_safe": true,
+      "scope": "machine",
+      "check": {
+        "format": "json",
+        "fields": {
+          "/load": "object",
+          "/memory": "object",
+          "/disks": "array",
+          "/processes/state": "string",
+          "/top/by_cpu": "array",
+          "/top/by_rss": "array",
+          "/orphans": "array",
+          "/warnings": "array"
+        }
+      }
+    }
+  ],
+  "actions": [
+    {
+      "name": "janitor-act",
+      "command": "janitor",
+      "report": "janitor",
+      "script": "scripts/janitor-report.sh",
+      "args": ["act", "--confirm", "<ids>"],
+      "effect": "outward",
+      "manual_only": true,
+      "never_from_host": false,
+      "needs_input": [],
+      "refuses": "acts only on the picked row ids, each after a fresh re-check, and never merges; a picked run-finalize row pushes that run's trail and may open its trail PR"
+    },
+    {
+      "name": "automate-hold",
+      "command": "automate",
+      "report": null,
+      "script": "scripts/automate-hold.sh",
+      "args": ["hold", "<runfile>", "--by", "owner", "--reason", "<reason>", "--owner-command", "<owner_command>"],
+      "effect": "outward",
+      "manual_only": true,
+      "never_from_host": false,
+      "needs_input": ["runfile", "reason", "owner_command"],
+      "refuses": "refuses without the owner's own command (exit 3, nothing written) and refuses a file that is not a run file; never signals a process: running work finishes its step and nothing new starts in the run"
+    },
+    {
+      "name": "automate-release",
+      "command": "automate",
+      "report": null,
+      "script": "scripts/automate-hold.sh",
+      "args": ["release", "<runfile>", "--owner-command", "<owner_command>"],
+      "effect": "outward",
+      "manual_only": true,
+      "never_from_host": false,
+      "needs_input": ["runfile", "owner_command"],
+      "refuses": "refuses without the owner's own command (exit 3, nothing written) and refuses a file that is not a run file; the held work comes back only through Loomwright's own resume paths"
+    }
+  ],
+  "signals": [
+    {
+      "id": "janitor-actionable",
+      "report": "janitor",
+      "field": "/summary/actionable",
+      "op": "gt",
+      "value": 0,
+      "severity": "attention",
+      "resolve": {"action": "janitor-act", "args": []},
+      "explain": "Janitor lists leftovers it can clear."
+    },
+    {
+      "id": "backlog-stale-runs",
+      "report": "backlog",
+      "field": "/stale_runs",
+      "op": "non_empty",
+      "value": null,
+      "severity": "attention",
+      "resolve": {"command": "janitor", "args": []},
+      "explain": "A run file is unfinished but its item has moved on."
+    },
+    {
+      "id": "backlog-unknown",
+      "report": "backlog",
+      "field": "/totals/unknown",
+      "op": "gt",
+      "value": 0,
+      "severity": "attention",
+      "resolve": {"command": "backlog", "args": ["--unknown"]},
+      "explain": "Some items have no readable state."
+    },
+    {
+      "id": "backlog-follow-up",
+      "report": "backlog",
+      "field": "/totals/follow_up",
+      "op": "gt",
+      "value": 0,
+      "severity": "attention",
+      "resolve": {"command": "backlog", "args": ["--state", "follow_up"]},
+      "explain": "Follow-up drafts are waiting for a decision."
+    }
+  ]
+}

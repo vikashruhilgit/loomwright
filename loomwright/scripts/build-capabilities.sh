@@ -734,11 +734,126 @@ jq -S --slurpfile audit "$tmpd/audit.json" --slurpfile hostrows "$tmpd/host-rows
   | sort_by(.event, (.matcher // ""), ._g, ._l) | map(del(._g, ._l))' "$HOOKS" > "$tmpd/hooks.json" \
   || { echo "build-capabilities: hooks.json did not parse" >&2; exit 1; }
 
+# ---------------------------------------------------------------------------------------------------
+# COCKPIT — reports / actions / signals, the sections Loomwright Studio's Backlog, Cleanup and Insights
+# tabs read (docs/CAPABILITIES_CONTRACT.md §"Cockpit"). ONE source, docs/cockpit.json, checked here and
+# published minus its source-only keys (`check` on a report, `command` on an action). Fail-CLOSED: any
+# inconsistency exits 1 with ONE `build-capabilities: docs/cockpit.json: <where>: <reason>` line. The
+# checks are of FORM and cross-reference (a script exists, an action is no stronger than its command, a
+# signal names a declared report and a declared target, a resolve flag is declared); whether each report
+# really prints what its `check` says is test-cockpit-reports.sh's job, which runs every one.
+# ---------------------------------------------------------------------------------------------------
+COCKPIT="$ROOT/docs/cockpit.json"
+[ -f "$COCKPIT" ] || { echo "build-capabilities: required source missing: docs/cockpit.json" >&2; exit 1; }
+jq -e 'type == "object"' "$COCKPIT" >/dev/null 2>&1 || { echo "build-capabilities: docs/cockpit.json: not a JSON object" >&2; exit 1; }
+# Which scripts exist, as plugin-relative paths: the jq program below cannot stat.
+jq -r '[(.reports // [])[]?, (.actions // [])[]?] | map(.script? | select(type == "string")) | unique[]' "$COCKPIT" 2>/dev/null \
+  | while IFS= read -r s; do
+      case "$s" in /*|*..*) continue ;; esac
+      [ -f "$ROOT/$s" ] && printf '%s\n' "$s"
+    done | jq -R . | jq -s . > "$tmpd/cockpit-scripts.json"
+ck_err="$(jq -r --slurpfile commands "$tmpd/commands.json" --slurpfile have "$tmpd/cockpit-scripts.json" '
+  def ptr: type == "string" and test("^(/([^~/]|~[01])*)*$");
+  def strs: type == "array" and all(type == "string");
+  def eff_rank: {"read": 0, "local-write": 1, "outward": 2}[.];
+  def keys_ok($where; $req; $opt):
+    ( [$req[] as $k | select(has($k) | not) | "\($where): missing required key \($k)"]
+    + [keys[] as $k | select(($req + $opt) | index($k) | not) | "\($where): unknown key \($k)"] );
+  def script_ok($where):
+    if (.script | type) != "string" or (.script | length) == 0 then ["\($where): script must be a string"]
+    elif (.script | startswith("/")) or (.script | split("/") | index("..")) or (.script | explode | any(. < 32 or . == 127))
+      then ["\($where): script must be plugin-relative (no leading /, no .. segment, no control character)"]
+    elif (.script as $sc | $have[0] | index($sc) | not) then ["\($where): script does not exist: \(.script)"]
+    else [] end;
+  def dup($what; $key): [group_by(.[$key])[] | select(length > 1) | "\($what): duplicate \($key) \(.[0][$key])"];
+  ($commands[0] | map({key: .name, value: .}) | from_entries) as $cmds
+  | . as $src
+  | if ([.reports, .actions, .signals] | all(type == "array") | not)
+      then ["top level: reports, actions and signals must each be an array"]
+    else
+      ([.reports[].name] ) as $rn | ([.actions[].name]) as $an
+      | [ (keys[] as $k | select(["_about", "reports", "actions", "signals"] | index($k) | not) | "top level: unknown key \($k)") ]
+      # reports
+      + [ .reports | to_entries[] | .key as $i | .value as $r | "reports[\($i)]" as $w
+          | if ($r | type) != "object" then "\($w): not an object" else
+            ( ($r | keys_ok($w; ["name", "script", "args", "schema_version", "host_mode_safe", "scope", "check"]; ["typical_seconds"]))
+            + (if ($r.name | type) == "string" and ($r.name | length) > 0 then [] else ["\($w): name must be a non-empty string"] end)
+            + ($r | script_ok($w))
+            + (if ($r.args | strs) then [] else ["\($w): args must be an array of strings"] end)
+            + (if $r.schema_version == null or (($r.schema_version | type) == "number" and $r.schema_version >= 0 and ($r.schema_version | floor) == $r.schema_version) then [] else ["\($w): schema_version must be a non-negative integer or null"] end)
+            + (if ($r | has("typical_seconds") | not) or $r.typical_seconds == null or (($r.typical_seconds | type) == "number" and $r.typical_seconds >= 0 and ($r.typical_seconds | floor) == $r.typical_seconds) then [] else ["\($w): typical_seconds must be a non-negative integer or null"] end)
+            + (if [true, false, "unknown"] | index($r.host_mode_safe) then [] else ["\($w): host_mode_safe must be true, false or \"unknown\""] end)
+            + (if $r.scope == null or ($r.scope | type) == "string" then [] else ["\($w): scope must be a string or null"] end)
+            + (if ($r.check | type) != "object" then ["\($w): check must be an object"] else
+                ( (if ["json", "jsonl"] | index($r.check.format) then [] else ["\($w): check.format must be json or jsonl"] end)
+                + (if ($r.check.fields | type) != "object" then ["\($w): check.fields must be an object"] else
+                    [ $r.check.fields | to_entries[]
+                      | (if (.key | ptr) and .key != "" then empty else "\($w): check.fields key is not a JSON pointer: \(.key)" end),
+                        (if (.value | type) == "string" and (.value | split("|") | length > 0 and all(. as $t | ["number", "string", "boolean", "array", "object", "null"] | index($t)))
+                         then empty else "\($w): check.fields type must be number|string|boolean|array|object|null (a|b = either): \(.key)" end) ] end) ) end)
+            )[] end ]
+      + ([.reports[] | select(type == "object")] | dup("reports"; "name"))
+      # actions
+      + [ .actions | to_entries[] | .key as $i | .value as $a | "actions[\($i)]" as $w
+          | if ($a | type) != "object" then "\($w): not an object" else
+            ( ($a | keys_ok($w; ["name", "command", "report", "script", "args", "effect", "manual_only", "never_from_host", "needs_input", "refuses"]; []))
+            + (if ($a.name | type) == "string" and ($a.name | length) > 0 then [] else ["\($w): name must be a non-empty string"] end)
+            + ($a | script_ok($w))
+            + (if $a.report == null or ($rn | index($a.report)) then [] else ["\($w): report is not a declared report: \($a.report)"] end)
+            + (if ["read", "local-write", "outward"] | index($a.effect) then [] else ["\($w): effect must be read, local-write or outward"] end)
+            + (if $cmds[$a.command] == null then ["\($w): command is not a declared command: \($a.command)"]
+               elif (["read", "local-write", "outward"] | index($a.effect)) and (($a.effect | eff_rank) > ($cmds[$a.command].effect | eff_rank))
+                 then ["\($w): effect is above its command'"'"'s effect (\($a.effect) > \($a.command): \($cmds[$a.command].effect))"]
+               else [] end)
+            + (if ($a.manual_only | type) == "boolean" and ($a.never_from_host | type) == "boolean" then [] else ["\($w): manual_only and never_from_host must be booleans"] end)
+            + (if $a.refuses == null or ($a.refuses | type) == "string" then [] else ["\($w): refuses must be a string or null"] end)
+            + (if ($a.args | strs) and ($a.needs_input | strs) then
+                ( [$a.args[] | select(test("^<[^<>]+>$")) | .[1:-1]] as $ph
+                | [ $ph[] | select(. != "ids") | select(. as $p | $a.needs_input | index($p) | not) | "\($w): placeholder <\(.)> is not in needs_input" ]
+                + [ $a.needs_input[] | select(. as $n | $ph | index($n) | not) | "\($w): needs_input \(.) is not used in args" ]
+                + (if ($ph | index("ids")) and $a.report == null then ["\($w): <ids> needs a report (the rows it picks from)"] else [] end) )
+               else ["\($w): args and needs_input must be arrays of strings"] end)
+            )[] end ]
+      + ([.actions[] | select(type == "object")] | dup("actions"; "name"))
+      # signals
+      + [ .signals | to_entries[] | .key as $i | .value as $s | "signals[\($i)]" as $w
+          | if ($s | type) != "object" then "\($w): not an object" else
+            ( ($s | keys_ok($w; ["id", "report", "field", "op", "value", "severity", "resolve", "explain"]; []))
+            + (if ($s.id | type) == "string" and ($s.id | length) > 0 then [] else ["\($w): id must be a non-empty string"] end)
+            + (if $rn | index($s.report) then [] else ["\($w): report is not a declared report: \($s.report)"] end)
+            + (if $s.field | ptr then [] else ["\($w): field is not a JSON pointer: \($s.field)"] end)
+            + (if ["eq", "ne", "gt", "gte", "lt", "lte", "empty", "non_empty"] | index($s.op) | not then ["\($w): op must be one of eq ne gt gte lt lte empty non_empty"]
+               elif (["gt", "gte", "lt", "lte"] | index($s.op)) and (($s.value | type) != "number") then ["\($w): value must be a number for \($s.op)"]
+               elif (["empty", "non_empty"] | index($s.op)) and $s.value != null then ["\($w): value must be null for \($s.op)"]
+               elif (["eq", "ne"] | index($s.op)) and ((["string", "number", "boolean"] | index($s.value | type)) | not) then ["\($w): value must be a string, number or boolean for \($s.op)"]
+               else [] end)
+            + (if ["info", "attention", "blocked"] | index($s.severity) then [] else ["\($w): severity must be info, attention or blocked"] end)
+            + (if $s.explain == null or ($s.explain | type) == "string" then [] else ["\($w): explain must be a string or null"] end)
+            + (if ($s.resolve | type) != "object" then ["\($w): resolve must be an object"]
+               elif (($s.resolve | has("action")) == ($s.resolve | has("command"))) then ["\($w): resolve must name exactly one of action or command"]
+               elif (($s.resolve | keys) - ["action", "command", "args"]) | length > 0 then ["\($w): resolve: unknown key \((($s.resolve | keys) - ["action", "command", "args"])[0])"]
+               elif ($s.resolve | has("args")) and (($s.resolve.args | strs) | not) then ["\($w): resolve.args must be an array of strings"]
+               elif ($s.resolve | has("action")) then
+                 (if $an | index($s.resolve.action) then [] else ["\($w): resolve.action is not a declared action: \($s.resolve.action)"] end)
+               elif $cmds[$s.resolve.command] == null then ["\($w): resolve.command is not a declared command: \($s.resolve.command)"]
+               else [ ($s.resolve.args // [])[] | select(startswith("-")) | select(. as $f | $cmds[$s.resolve.command].flags | index($f) | not)
+                      | "\($w): resolve arg \(.) is not a declared flag of \($s.resolve.command)" ] end)
+            )[] end ]
+      + ([.signals[] | select(type == "object")] | dup("signals"; "id"))
+    end
+  | .[0] // empty' "$COCKPIT" 2>&1)" || { echo "build-capabilities: docs/cockpit.json: could not be read: $(printf '%s' "$ck_err" | head -1)" >&2; exit 1; }
+if [ -n "$ck_err" ]; then echo "build-capabilities: docs/cockpit.json: $ck_err" >&2; exit 1; fi
+# Published: in the source's order (display order), each signal's resolve with its args defaulted to [].
+jq '{reports: [.reports[] | del(.check)],
+     actions: [.actions[] | del(.command)],
+     signals: [.signals[] | .resolve.args = (.resolve.args // [])]}' "$COCKPIT" > "$tmpd/cockpit.json" \
+  || { echo "build-capabilities: docs/cockpit.json: could not be published" >&2; exit 1; }
+
 jq -n -S \
   --argjson v "$CONTRACT_SCHEMA_VERSION" --arg pn "$PLUGIN_NAME" --arg pv "$PLUGIN_VERSION" \
   --slurpfile agents "$tmpd/agents.json" --slurpfile commands "$tmpd/commands.json" \
   --slurpfile skills "$tmpd/skills.json" --slurpfile schemas "$tmpd/schemas.json" \
-  --slurpfile hooks "$tmpd/hooks.json" \
+  --slurpfile hooks "$tmpd/hooks.json" --slurpfile cockpit "$tmpd/cockpit.json" \
   --arg hsenv "$HOST_VAR" --arg hssd "$HOST_STATE_VAR" --arg hseff "$HOST_EFFECT" '
   {contract_schema_version: $v,
    generated_by: "loomwright/scripts/build-capabilities.sh",
@@ -746,6 +861,7 @@ jq -n -S \
    plugin_version: $pv,
    agents: $agents[0], commands: $commands[0], skills: $skills[0],
    result_schemas: $schemas[0], hooks: $hooks[0],
+   reports: $cockpit[0].reports, actions: $cockpit[0].actions, signals: $cockpit[0].signals,
    host_switch: {env: $hsenv, state_dir_env: $hssd, effect: $hseff}}' > "$tmpd/capabilities.json" || { echo "build-capabilities: assembly failed" >&2; exit 1; }
 
 if [ "$CHECK" -eq 1 ]; then

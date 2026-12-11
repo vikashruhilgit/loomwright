@@ -1,4 +1,64 @@
 {
+  "actions": [
+    {
+      "args": [
+        "act",
+        "--confirm",
+        "<ids>"
+      ],
+      "effect": "outward",
+      "manual_only": true,
+      "name": "janitor-act",
+      "needs_input": [],
+      "never_from_host": false,
+      "refuses": "acts only on the picked row ids, each after a fresh re-check, and never merges; a picked run-finalize row pushes that run's trail and may open its trail PR",
+      "report": "janitor",
+      "script": "scripts/janitor-report.sh"
+    },
+    {
+      "args": [
+        "hold",
+        "<runfile>",
+        "--by",
+        "owner",
+        "--reason",
+        "<reason>",
+        "--owner-command",
+        "<owner_command>"
+      ],
+      "effect": "outward",
+      "manual_only": true,
+      "name": "automate-hold",
+      "needs_input": [
+        "runfile",
+        "reason",
+        "owner_command"
+      ],
+      "never_from_host": false,
+      "refuses": "refuses without the owner's own command (exit 3, nothing written) and refuses a file that is not a run file; never signals a process: running work finishes its step and nothing new starts in the run",
+      "report": null,
+      "script": "scripts/automate-hold.sh"
+    },
+    {
+      "args": [
+        "release",
+        "<runfile>",
+        "--owner-command",
+        "<owner_command>"
+      ],
+      "effect": "outward",
+      "manual_only": true,
+      "name": "automate-release",
+      "needs_input": [
+        "runfile",
+        "owner_command"
+      ],
+      "never_from_host": false,
+      "refuses": "refuses without the owner's own command (exit 3, nothing written) and refuses a file that is not a run file; the held work comes back only through Loomwright's own resume paths",
+      "report": null,
+      "script": "scripts/automate-hold.sh"
+    }
+  ],
   "agents": [
     {
       "model": "inherit",
@@ -373,7 +433,7 @@
     },
     {
       "description": "One read-only report of everything the plugin left running or lying around — processes, run locks, lanes, worktrees and branches, stale run state, plus report-only plugin-adjacent and not-the-plugin's rows — each with a suggested action; acts only on the rows the owner picks, each through its guarded helper after a re-check",
-      "effect": "local-write",
+      "effect": "outward",
       "effect_by": {
         "--json": "read",
         "--non-interactive": "read",
@@ -1449,6 +1509,80 @@
   },
   "plugin_name": "loomwright",
   "plugin_version": "18.16.0",
+  "reports": [
+    {
+      "args": [
+        "backlog",
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "backlog",
+      "schema_version": 1,
+      "scope": "checkout",
+      "script": "scripts/automate-helpers.sh"
+    },
+    {
+      "args": [
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "janitor",
+      "schema_version": 1,
+      "scope": "checkout",
+      "script": "scripts/janitor-report.sh"
+    },
+    {
+      "args": [
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "feature-scorecard",
+      "schema_version": 1,
+      "scope": "checkout",
+      "script": "scripts/build-feature-scorecard.sh"
+    },
+    {
+      "args": [
+        "status",
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "curation-status",
+      "schema_version": 2,
+      "scope": "checkout",
+      "script": "scripts/curation-status.sh"
+    },
+    {
+      "args": [
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "machine-load",
+      "schema_version": null,
+      "scope": "machine",
+      "script": "scripts/machine-load.sh"
+    },
+    {
+      "args": [
+        "--jsonl"
+      ],
+      "host_mode_safe": true,
+      "name": "loop-evidence",
+      "schema_version": null,
+      "scope": "checkout",
+      "script": "scripts/build-loop-evidence.sh"
+    },
+    {
+      "args": [
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "machine-health",
+      "schema_version": 1,
+      "scope": "machine",
+      "script": "scripts/machine-health.sh"
+    }
+  ],
   "result_schemas": [
     {
       "name": "AUTOMATE_HOLD_JSON",
@@ -1561,6 +1695,65 @@
     {
       "name": "session_end",
       "schema_version": null
+    }
+  ],
+  "signals": [
+    {
+      "explain": "Janitor lists leftovers it can clear.",
+      "field": "/summary/actionable",
+      "id": "janitor-actionable",
+      "op": "gt",
+      "report": "janitor",
+      "resolve": {
+        "action": "janitor-act",
+        "args": []
+      },
+      "severity": "attention",
+      "value": 0
+    },
+    {
+      "explain": "A run file is unfinished but its item has moved on.",
+      "field": "/stale_runs",
+      "id": "backlog-stale-runs",
+      "op": "non_empty",
+      "report": "backlog",
+      "resolve": {
+        "args": [],
+        "command": "janitor"
+      },
+      "severity": "attention",
+      "value": null
+    },
+    {
+      "explain": "Some items have no readable state.",
+      "field": "/totals/unknown",
+      "id": "backlog-unknown",
+      "op": "gt",
+      "report": "backlog",
+      "resolve": {
+        "args": [
+          "--unknown"
+        ],
+        "command": "backlog"
+      },
+      "severity": "attention",
+      "value": 0
+    },
+    {
+      "explain": "Follow-up drafts are waiting for a decision.",
+      "field": "/totals/follow_up",
+      "id": "backlog-follow-up",
+      "op": "gt",
+      "report": "backlog",
+      "resolve": {
+        "args": [
+          "--state",
+          "follow_up"
+        ],
+        "command": "backlog"
+      },
+      "severity": "attention",
+      "value": 0
     }
   ],
   "skills": [
