@@ -48,8 +48,10 @@
 #         generation, zero tokens => exit 2; every pinned entry point is named in CAPABILITIES_CONTRACT.md
 #   (HF)  host-limit rule form, against the REAL tree: every pinned command has commands/<name>.md, every
 #         pinned script is a file under scripts/, every subcommand / read-only word is a case label of its
-#         script, every pinned flag is declared by some command — one FAIL (HF) line per broken pin, and
-#         one scratch-generator mutant per rule reported with THAT rule's reason
+#         script (a read-only flag only in a script whose top level dispatches on its first argument), every
+#         pinned flag is declared by some command — one FAIL (HF) line per broken pin, and one scratch-generator
+#         mutant per rule reported with THAT rule's reason; and one scratch-generator mutant per fail-CLOSED FORM
+#         rule of the generator's own table parser makes the probe exit 1 with THAT rule's HOST_LIMIT_RULE reason
 #   (CK)  cockpit: reports / actions / signals published from docs/cockpit.json minus its source-only keys;
 #         janitor-act and the janitor command both outward; a source edit trips --check; one source mutant
 #         per fail-CLOSED rule refused with ONE `docs/cockpit.json` line carrying THAT rule's reason
@@ -658,6 +660,13 @@ hl_pin manual_only '\run-lock.sh release'
 hl_drop guard-backstop script guard-backstop.sh
 hl_pin manual_only guard-backstop.sh
 hl_pin manual_only bash scripts/guard-backstop.sh status
+# janitor-report.sh `act` runs `run-lock.sh release --force-unlock` (the janitor-act action is manual_only too);
+# only its read-only report (--json / --root first) is exempt.
+hl_drop janitor-report script janitor-report.sh
+hl_pin manual_only bash scripts/janitor-report.sh act --confirm --force-unlock x
+hl_pin manual_only bash '${@R@}/scripts/janitor-report.sh' act --confirm x
+hl_pin manual_only janitor-report.sh
+hl_pin manual_only 'janitor-report.sh >--json act --confirm x'
 hl_drop guard-arm script guard-arm.sh
 hl_pin manual_only guard-arm.sh
 hl_pin manual_only '${@R@}/scripts/GUARD-ARM.SH' status
@@ -693,6 +702,8 @@ hl_want null /autonomous
 hl_want null /supervisor
 hl_want null /supervisor --auto-review
 hl_want null automate-helpers.sh backlog
+hl_want null bash scripts/janitor-report.sh --json
+hl_want null janitor-report.sh --root . --json
 # The published commands[] fields read the same def.
 hl_cmd() {
   local got; got="$(q '.commands[] | select(.name == $n) | {host_limit, host_limits}' --arg n "$1" -cS)"
@@ -763,7 +774,9 @@ hl_form() {
         case "$k" in
           command) [ -f "$root/commands/${t#/}.md" ] || echo "pinned command $t has no commands/${t#/}.md" ;;
           script) [ -f "$root/scripts/$t" ] || echo "pinned script $t is not a file under scripts/" ;;
-          word) grep -qE "(^|[[:space:](|])${t}[|)]" "$root/scripts/$s" 2>/dev/null || echo "$t is not a case label of scripts/$s" ;;
+          word) if ! grep -qE "(^|[[:space:](|])${t}[|)]" "$root/scripts/$s" 2>/dev/null; then echo "$t is not a case label of scripts/$s"
+                elif [ "${t#-}" != "$t" ] && ! grep -qE '^case "\$(\{1:-\}|1)" in' "$root/scripts/$s"; then
+                  echo "$t is a flag, allowed only for scripts/$s if its top level dispatches on its first argument"; fi ;;
           flag) grep -qxF -- "$t" <<<"$flags" || echo "pinned flag $t is declared by no command's flags" ;;
         esac
       done
@@ -774,8 +787,10 @@ else while IFS= read -r r; do no "(HF) $r"; done <<< "$hf_out"; fi
 # hf_mutant <id> <label> <reason> <kind> <token> <stale token> — a scratch generator whose table line names <stale
 # token> instead (still well-formed, so the generator itself accepts it) is reported by hl_form with exactly ONE
 # line carrying THAT rule's reason.
-hf_mutant() {
-  hl_gen "hf-$1" "s#^(hl[[:space:]]+$4[[:space:]]+)$(hl_re "$5")([[:space:]]|\$)#\\1$6\\2#" || return
+hf_mutant() { hf_mutant_sed "$1" "$2" "$3" "s#^(hl[[:space:]]+$4[[:space:]]+)$(hl_re "$5")([[:space:]]|\$)#\\1$6\\2#"; }
+# hf_mutant_sed <id> <label> <reason> <sed -E program> — the same, for any edit of the table
+hf_mutant_sed() {
+  hl_gen "hf-$1" "$4" || return
   local out lines; out="$(hl_form "$HLG" "$PLUGIN")"; lines="$(printf '%s\n' "$out" | grep -c .)"
   if [ "$lines" = 1 ] && grep -qF -- "$3" <<<"$out"; then ok "(HF) $2: reported with its own reason"
   else no "(HF) $2: got '$out'"; fi
@@ -784,6 +799,29 @@ hf_mutant command "a pinned command with no doc" 'pinned command /janitorx has n
 hf_mutant script "a pinned script that is not a file" 'pinned script guard-backstopx.sh is not a file under scripts/' script guard-backstop.sh guard-backstopx.sh
 hf_mutant label "a subcommand word that is not a case label" 'gate-evalx is not a case label of scripts/automate-helpers.sh' subcommand gate-eval gate-evalx
 hf_mutant flag "a pinned flag no command declares" "pinned flag --merge-parkedx is declared by no command's flags" flag --merge-parked --merge-parkedx
+# run-lock.sh has a `--root)` label but reads its flags in any order, so a read-only flag there is refused.
+hf_mutant_sed flag-word "a read-only flag on a script that reads flags in any order" \
+  '--root is a flag, allowed only for scripts/run-lock.sh if its top level dispatches on its first argument' \
+  's#^(hl[[:space:]]+script[[:space:]]+run-lock[.]sh[[:space:]]+manual_only[[:space:]]+status)#\1 --root#'
+# hp_mutant <id> <reason> <sed -E program> — the generator's own table parser fails CLOSED on FORM: a scratch
+# generator with that one malformed table line makes even the probe exit 1, stdout empty, stderr naming THAT rule.
+# Probe only (no generation). An upper-case entry matters most: input is lower-cased, so it would never match.
+hp_mutant() {
+  hl_gen "hp-$1" "$3" || return
+  local out err rc; out="$(bash "$HLG" --host-limit /x 2>"$tmp/hp.err")"; rc=$?; err="$(cat "$tmp/hp.err")"
+  if [ "$rc" -eq 1 ] && [ -z "$out" ] && grep -qF -- "HOST_LIMIT_RULE: $2" <<<"$err"; then ok "(HF) parser refuses $1: exit 1, '$2'"
+  else no "(HF) parser $1: rc=$rc out='$out' err='$err' want 'HOST_LIMIT_RULE: $2'"; fi
+}
+hp_mutant upper-case 'not lower-case' 's#^(hl[[:space:]]+command[[:space:]]+)/janitor#\1/Janitor#'
+hp_mutant unknown-kind 'unknown kind' 's#^hl([[:space:]]+)flag([[:space:]]+--merge-parked)#hl\1flags\2#'
+hp_mutant bad-limit 'limit is not never_from_host or manual_only' 's#^(hl[[:space:]]+command[[:space:]]+/janitor[[:space:]]+)manual_only#\1never#'
+hp_mutant repeated 'entry repeated' 's#^(hl[[:space:]]+script[[:space:]]+)guard-arm[.]sh#\1guard-backstop.sh#'
+hp_mutant command-shape 'a command is /<name> and nothing else' 's#^(hl[[:space:]]+command[[:space:]]+)/janitor#\1janitor#'
+hp_mutant command-extra 'a command is /<name> and nothing else' 's#^(hl[[:space:]]+command[[:space:]]+/janitor[[:space:]]+manual_only)#\1 --report#'
+hp_mutant script-shape 'a script is <file>.sh|.py then read-only words' 's#^(hl[[:space:]]+script[[:space:]]+guard-arm)[.]sh#\1#'
+hp_mutant script-word 'a script is <file>.sh|.py then read-only words' 's#^(hl[[:space:]]+script[[:space:]]+run-lock[.]sh[[:space:]]+manual_only[[:space:]]+)status#\1stat=us#'
+hp_mutant subcommand-shape 'a subcommand is <word> then its one script' 's#^(hl[[:space:]]+subcommand[[:space:]]+gate-eval[[:space:]]+never_from_host)[[:space:]]+automate-helpers[.]sh#\1#'
+hp_mutant flag-shape 'a flag is --<name> and nothing else' 's#^(hl[[:space:]]+flag[[:space:]]+)--auto-merge#\1auto-merge#'
 
 # (CK) — the cockpit (reports / actions / signals), generated from docs/cockpit.json. The real contract publishes
 # the source minus its source-only keys; janitor-act and the janitor command agree that a picked run-finalize row

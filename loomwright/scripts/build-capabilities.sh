@@ -61,7 +61,9 @@ command -v jq >/dev/null 2>&1 || { echo "build-capabilities: jq is required" >&2
 # `run-lock.sh release` without `--force-unlock`). One table line per pinned entry point:
 #   hl command    /<name>   <limit>            the slash command, whatever follows it
 #   hl script     <file>    <limit> [word...]  the script (matched by basename, any path prefix), unless its
-#                                              FIRST argument is one of the read-only words; none = every call
+#                                              FIRST argument is one of the read-only words; none = every call.
+#                                              A word is [a-z0-9_-], or a flag of them (`--json`) — the self-test
+#                                              allows a flag only for a script dispatching on its first argument
 #   hl subcommand <word>    <limit> <script>   the word anywhere in the invocation; <script> is the script
 #                                              whose `case` label it is (the self-test checks that)
 #   hl flag       --<name>  <limit>            the flag anywhere, bare or as --<name>=<value>
@@ -73,8 +75,9 @@ command -v jq >/dev/null 2>&1 || { echo "build-capabilities: jq is required" >&2
 # keeps its own token list. Fail-CLOSED here on FORM only (kind, limit, token shape, a repeated
 # entry); whether each pin names a real command, script, case label or declared flag is checked by
 # test-build-capabilities.sh (HF) against the real tree, never here: generation must keep running on a
-# plugin tree that has none of these entry points. A HAND reading: a new script or command that reaches
-# a pinned entry point must be added here (docs/CAPABILITIES_CONTRACT.md §"Host limits").
+# plugin tree that has none of these entry points. A HAND reading: any route to a pinned entry point
+# under another name (a script that runs one, a skill, sourcing a script and calling its functions) reads
+# by its own name, so it must be added here by hand (docs/CAPABILITIES_CONTRACT.md §"Host limits").
 # ---------------------------------------------------------------------------------------------------
 HL=""
 hl() { HL="$HL$*
@@ -83,6 +86,7 @@ hl command    /automate              never_from_host
 hl command    /janitor               manual_only
 hl script     run-lock.sh            manual_only      status liveness probe
 hl script     guard-backstop.sh      manual_only
+hl script     janitor-report.sh      manual_only      --json --root
 hl script     guard-arm.sh           manual_only
 hl script     automate-next-step.sh  never_from_host
 hl subcommand gate-eval              never_from_host  automate-helpers.sh
@@ -98,7 +102,7 @@ HOST_LIMIT_RULE="$(printf '%s' "$HL" | jq -R -s -c '
         elif ($lim | IN("never_from_host", "manual_only") | not) then fail("limit is not never_from_host or manual_only: \($l)")
         elif (.[$k + "s"] | has($t)) then fail("entry repeated: \($l)")
         elif $k == "command" and (($t | test("^/[a-z0-9][a-z0-9_-]*$") | not) or ($x | length) > 0) then fail("a command is /<name> and nothing else: \($l)")
-        elif $k == "script" and (($t | test("^[a-z0-9][a-z0-9_.-]*[.](sh|py)$") | not) or ($x | all(test("^[a-z0-9][a-z0-9_-]*$")) | not))
+        elif $k == "script" and (($t | test("^[a-z0-9][a-z0-9_.-]*[.](sh|py)$") | not) or ($x | all(test("^(--?)?[a-z0-9][a-z0-9_-]*$")) | not))
           then fail("a script is <file>.sh|.py then read-only words: \($l)")
         elif $k == "subcommand" and (($t | test("^[a-z0-9][a-z0-9_-]*$") | not) or ($x | length) != 1 or ($x[0] | test("^[a-z0-9][a-z0-9_.-]*[.](sh|py)$") | not))
           then fail("a subcommand is <word> then its one script: \($l)")
@@ -114,7 +118,7 @@ HOST_LIMIT_RULE="$(printf '%s' "$HL" | jq -R -s -c '
 # or `/<plugin>:x` word is looked up as command /x, a dashed word up to any `=` as a flag, the word itself as a
 # subcommand, and its basename as a script — a pinned script with a read-only allowlist is exempt only when the
 # very next word is in that list, so an operator, a redirect, or a separator right after the script fails closed
-# (allowlist words are [a-z0-9_-] only, so an operator word is never one). Shell expansion is NOT resolved: a
+# (allowlist words are [a-z0-9_-] with an optional leading -- only, so an operator word is never one). Shell expansion is NOT resolved: a
 # glob, a brace list or a $VAR is read as the literal word (docs/CAPABILITIES_CONTRACT.md §"Host limits").
 HOST_LIMIT_DEF='
 def host_limit_rank: if . == "never_from_host" then 2 elif . == "manual_only" then 1 else 0 end;
