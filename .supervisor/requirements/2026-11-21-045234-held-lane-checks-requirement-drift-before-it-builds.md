@@ -1,6 +1,7 @@
 # A held lane checks for requirement drift before it builds
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1155
 
 Source: GitHub issue vikashruhilgit/loomwright#964. Seen on loomwright 18.1.2, branch mode on, `/automate --parallel 3`.
 
@@ -98,3 +99,9 @@ loomwright/docs/ARCHITECTURE_CONTRACTS.md
 loomwright/docs/prompt-token-budgets.json
 docs/evidence/held-lane-requirement-drift.md
 changelog.d/held-lane-requirement-drift.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-11T18:58:43Z
+- **Brief:** .supervisor/jobs/done/2026-12-10-held-lane-requirement-drift.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1155
