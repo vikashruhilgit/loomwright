@@ -2,15 +2,7 @@
 # Mutation controls — sed-patched copies; the sibling setup-memory.sh is copied beside each.
 # build_mutant <dir> <sed-expr> <must-appear> — 0 = mutant built and differs; 1 = inconclusive.
 declare -F tms_part >/dev/null && [ -n "${TROOT:-}" ] && [ -d "$TROOT" ] || { echo "${BASH_SOURCE[0]##*/}: run via test-meta-sync.sh, never standalone (its fixtures need the suite's \$TROOT)" >&2; exit 2; }
-build_mutant() {
-  mkdir -p "$1"; cp "$HERE/setup-memory.sh" "$1/"
-  [ -d "$HERE/setup-memory.d" ] && cp -R "$HERE/setup-memory.d" "$1/"
-  sed -e "$2" "$SUTB" > "$1/meta-sync.sh" || return 1
-  cmp -s "$SUTB" "$1/meta-sync.sh" && return 1
-  grep -qF "$3" "$1/meta-sync.sh" || return 1
-  bash -n "$1/meta-sync.sh" || return 1
-  return 0
-}
+# build_mutant is defined in test-meta-sync.sh (04-learning-stores, in another pool group, uses it too).
 
 echo "== 20. mutation control (i): drop the base comparison -> stale-copy assertion must turn red =="
 MUT_I="$TROOT/mutant-i"

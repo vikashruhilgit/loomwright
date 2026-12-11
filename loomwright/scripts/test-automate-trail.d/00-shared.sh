@@ -158,3 +158,26 @@ bm_trail() { (cd "$P" && bash "${BM_HELPER:-$H}" trail-pr "$RF_REL0" --reason "$
 sect="$(awk '/^### Trail PR after merge and at run end/{s=1;next} s&&/^##/{exit} s' "$SKILL")"
 when="$(grep -m1 -F -- '- **When — this is the ONE authoritative trigger list' <<<"$sect")"
 nopark="${when#*No park calls it:\*\*}"
+
+# ---- the merge watcher under test (04-watcher-branch-mode and 04b-watcher-escalated both run it) ----
+WATCH="$SPYD/automate-merge-watch.sh"
+cp "$HERE/automate-merge-watch.sh" "$WATCH"
+MARK=".supervisor/automate/$RUN_ID.merge-watch"
+
+# ---- 05-finalize-closeout-others and 05b-closeout-others both read these ----
+AUTD=".supervisor/automate"
+fe_rf() { # <run_id> <status> <pause_reason> <REQ queue box> <current status>
+  cat > "$P/$AUTD/$1.md" <<RF
+# Automate Run: fixture $1
+## Status: $2
+## Queue
+- [$4] $REQ
+- [x] .supervisor/requirements/f/02-b.md  # skipped: owner said so
+## Current
+- item: $REQ | status: $5 | pr: $PRURL | branch: feature/x
+- pause_reason: $3
+## Progress
+- t0 picked $REQ
+RF
+}
+cls() { bash "$H" closeout-classify "$@"; }

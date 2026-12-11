@@ -205,9 +205,12 @@ T="$HERE/automate-trail.sh"
 # group <g> from test-automate-trail.<g>.sh (which only execs `--group <g>`). TAT_GROUPS is the ONE
 # map; a part in no group, a missing / extra pool entry or an unknown argument fails here, before any
 # setup. `bash test-automate-trail.sh --all` still runs every part in one process.
+# Rebalanced 2026-12-11 to ~150 s a group on a quiet CI runner (its `(part X: Ns)` lines): group 2 took 343 s and
+# group 3 215 s, so 04-watcher-branch-mode and 05-finalize-closeout-others were each split in two (04b-watcher-
+# escalated, 05b-closeout-others; what both halves read moved into 00-shared.sh).
 # usage: test-automate-trail.sh [--group <g> | --all]
-TAT_PARTS="01-sidecar-trail-pr 02-closeout 03-stamps-gate 04-watcher-branch-mode 05-finalize-closeout-others 06-sweep"
-TAT_GROUPS="1=01-sidecar-trail-pr,03-stamps-gate,06-sweep 2=02-closeout,04-watcher-branch-mode 3=05-finalize-closeout-others"
+TAT_PARTS="01-sidecar-trail-pr 02-closeout 03-stamps-gate 04-watcher-branch-mode 04b-watcher-escalated 05-finalize-closeout-others 05b-closeout-others 06-sweep"
+TAT_GROUPS="1=01-sidecar-trail-pr,03-stamps-gate 2=02-closeout 3=04-watcher-branch-mode 4=04b-watcher-escalated,06-sweep 5=05-finalize-closeout-others 6=05b-closeout-others"
 . "$HERE/part-groups-lib.sh"
 pg_select "$HERE/test-automate-trail.sh" "$TAT_PARTS" "$TAT_GROUPS" "$@" || exit 1
 set --
@@ -361,14 +364,17 @@ cd() { if [ "$#" -ge 1 ] && [ -z "$1" ]; then echo "cd: empty directory operand 
 TAT_D="$HERE/test-automate-trail.d"
 # tat_part also records the part, so the summary can check that exactly the selected parts were sourced.
 TAT_DONE=" "
-tat_part() { [ -f "$TAT_D/$1.sh" ] && [ -r "$TAT_D/$1.sh" ] || { echo "  FAIL: missing test part: test-automate-trail.d/$1.sh"; exit 1; }; [ "$1" = 00-shared ] || TAT_DONE="$TAT_DONE$1 "; }
+tat_part() { [ -f "$TAT_D/$1.sh" ] && [ -r "$TAT_D/$1.sh" ] || { echo "  FAIL: missing test part: test-automate-trail.d/$1.sh"; exit 1; }; [ "$1" = 00-shared ] || TAT_DONE="$TAT_DONE$1 "; pg_tick "$1"; }
 tat_part 00-shared;                                                       . "$TAT_D/00-shared.sh"
 pg_want 01-sidecar-trail-pr         && tat_part 01-sidecar-trail-pr         && . "$TAT_D/01-sidecar-trail-pr.sh"
 pg_want 02-closeout                 && tat_part 02-closeout                 && . "$TAT_D/02-closeout.sh"
 pg_want 03-stamps-gate              && tat_part 03-stamps-gate              && . "$TAT_D/03-stamps-gate.sh"
 pg_want 04-watcher-branch-mode      && tat_part 04-watcher-branch-mode      && . "$TAT_D/04-watcher-branch-mode.sh"
+pg_want 04b-watcher-escalated      && tat_part 04b-watcher-escalated      && . "$TAT_D/04b-watcher-escalated.sh"
 pg_want 05-finalize-closeout-others && tat_part 05-finalize-closeout-others && . "$TAT_D/05-finalize-closeout-others.sh"
+pg_want 05b-closeout-others         && tat_part 05b-closeout-others         && . "$TAT_D/05b-closeout-others.sh"
 pg_want 06-sweep                    && tat_part 06-sweep                    && . "$TAT_D/06-sweep.sh"
+pg_tick
 
 # ---- SG. a part refuses to run standalone; a fixture cd group stops on a failed cd ----------
 # A part run alone (`bash <part>`) has no $TOP / $P, so a `( cd "$P" && a; rm … )` group once ran its

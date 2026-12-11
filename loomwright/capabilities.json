@@ -1,4 +1,64 @@
 {
+  "actions": [
+    {
+      "args": [
+        "act",
+        "--confirm",
+        "<ids>"
+      ],
+      "effect": "outward",
+      "manual_only": true,
+      "name": "janitor-act",
+      "needs_input": [],
+      "never_from_host": false,
+      "refuses": "acts only on the picked row ids, each after a fresh re-check, and never merges; a picked run-finalize row pushes that run's trail and may open its trail PR",
+      "report": "janitor",
+      "script": "scripts/janitor-report.sh"
+    },
+    {
+      "args": [
+        "hold",
+        "<runfile>",
+        "--by",
+        "owner",
+        "--reason",
+        "<reason>",
+        "--owner-command",
+        "<owner_command>"
+      ],
+      "effect": "outward",
+      "manual_only": true,
+      "name": "automate-hold",
+      "needs_input": [
+        "runfile",
+        "reason",
+        "owner_command"
+      ],
+      "never_from_host": false,
+      "refuses": "refuses an empty owner command (exit 3, nothing written) and refuses a file that is not a run file; never signals a process: running work finishes its step and nothing new starts in the run",
+      "report": null,
+      "script": "scripts/automate-hold.sh"
+    },
+    {
+      "args": [
+        "release",
+        "<runfile>",
+        "--owner-command",
+        "<owner_command>"
+      ],
+      "effect": "outward",
+      "manual_only": true,
+      "name": "automate-release",
+      "needs_input": [
+        "runfile",
+        "owner_command"
+      ],
+      "never_from_host": false,
+      "refuses": "refuses an empty owner command (exit 3, nothing written) and refuses a file that is not a run file; the held work comes back only through Loomwright's own resume paths",
+      "report": null,
+      "script": "scripts/automate-hold.sh"
+    }
+  ],
   "agents": [
     {
       "model": "inherit",
@@ -197,6 +257,7 @@
   ],
   "commands": [
     {
+      "approval_steps": [],
       "description": "List all available agent commands and usage examples",
       "effect": "read",
       "effect_by": {},
@@ -204,9 +265,65 @@
       "flags": [],
       "name": "agent-help",
       "needs": [],
+      "scripts": [],
+      "scripts_by": {},
       "subcommands": []
     },
     {
+      "approval_steps": [
+        {
+          "script": "scripts/adapters/providers/lens-run.sh",
+          "why": "egress"
+        },
+        {
+          "script": "scripts/automate-auto-resume.sh",
+          "why": "egress"
+        },
+        {
+          "except": [
+            "backlog",
+            "item-state"
+          ],
+          "script": "scripts/automate-helpers.sh",
+          "why": "egress"
+        },
+        {
+          "except": [
+            "backlog",
+            "item-state"
+          ],
+          "script": "scripts/automate-helpers.sh",
+          "why": "memory_branch"
+        },
+        {
+          "script": "scripts/automate-lanes.sh",
+          "why": "egress"
+        },
+        {
+          "script": "scripts/automate-lanes.sh",
+          "why": "memory_branch"
+        },
+        {
+          "script": "scripts/automate-next-step.sh",
+          "why": "egress"
+        },
+        {
+          "script": "scripts/automate-next-step.sh",
+          "why": "memory_branch"
+        },
+        {
+          "script": "scripts/dispatch-pr-review.sh",
+          "why": "egress"
+        },
+        {
+          "script": "scripts/review-heal-next-step.sh",
+          "why": "egress"
+        },
+        {
+          "script": "scripts/send-webhook.sh",
+          "why": "egress"
+        }
+      ],
       "description": "Generic automation engine — turn any source (prompt / folder / backlog-doc) into a Queue and drive each item through /autonomous + an owned /review-pr drain to a reviewed PR (opt-in trusted auto-merge)",
       "effect": "outward",
       "effect_by": {
@@ -240,9 +357,53 @@
         "git",
         "jq"
       ],
+      "scripts": [
+        "scripts/adapters/providers/lens-run.sh",
+        "scripts/automate-auto-resume.sh",
+        "scripts/automate-helpers.sh",
+        "scripts/automate-lanes.sh",
+        "scripts/automate-next-step.sh",
+        "scripts/classify-risk.sh",
+        "scripts/dispatch-pr-review.sh",
+        "scripts/fix-floor.sh",
+        "scripts/gate-auto.sh",
+        "scripts/guard-finalize-publish.sh",
+        "scripts/launch-pad-phase.sh",
+        "scripts/read-rules.sh",
+        "scripts/read-token-ledger.sh",
+        "scripts/resolve-base-branch.sh",
+        "scripts/resolve-routing.sh",
+        "scripts/review-heal-next-step.sh",
+        "scripts/run-lock.sh",
+        "scripts/send-webhook.sh",
+        "scripts/supervisor-next-step.sh"
+      ],
+      "scripts_by": {},
       "subcommands": []
     },
     {
+      "approval_steps": [
+        {
+          "script": "scripts/adapters/providers/lens-run.sh",
+          "why": "egress"
+        },
+        {
+          "script": "scripts/automate-lanes.sh",
+          "why": "egress"
+        },
+        {
+          "script": "scripts/automate-lanes.sh",
+          "why": "memory_branch"
+        },
+        {
+          "script": "scripts/dispatch-pr-review.sh",
+          "why": "egress"
+        },
+        {
+          "script": "scripts/send-webhook.sh",
+          "why": "egress"
+        }
+      ],
       "description": "Continuous autonomous mode — chain Launch Pad → Supervisor and loop by default with stacked PRs; rubric / Option-C signals drive re-planning, gate firings can ping a webhook",
       "effect": "outward",
       "effect_by": {},
@@ -264,9 +425,67 @@
         "git",
         "jq"
       ],
+      "scripts": [
+        "scripts/adapters/providers/lens-run.sh",
+        "scripts/automate-budget.sh",
+        "scripts/automate-lanes.sh",
+        "scripts/classify-risk.sh",
+        "scripts/dispatch-pr-review.sh",
+        "scripts/fix-floor.sh",
+        "scripts/gate-auto.sh",
+        "scripts/guard-finalize-publish.sh",
+        "scripts/launch-pad-phase.sh",
+        "scripts/read-rules.sh",
+        "scripts/read-token-ledger.sh",
+        "scripts/reconcile-resume-state.sh",
+        "scripts/resolve-base-branch.sh",
+        "scripts/resolve-routing.sh",
+        "scripts/run-lock.sh",
+        "scripts/send-webhook.sh",
+        "scripts/supervisor-next-step.sh"
+      ],
+      "scripts_by": {},
       "subcommands": []
     },
     {
+      "approval_steps": [
+        {
+          "except": [
+            "backlog",
+            "item-state"
+          ],
+          "script": "scripts/automate-helpers.sh",
+          "why": "egress"
+        },
+        {
+          "except": [
+            "backlog",
+            "item-state"
+          ],
+          "script": "scripts/automate-helpers.sh",
+          "why": "memory_branch"
+        },
+        {
+          "script": "scripts/meta-sync.sh",
+          "why": "memory_branch"
+        },
+        {
+          "except": [
+            "check",
+            "mode"
+          ],
+          "script": "scripts/setup-memory.sh",
+          "why": "memory_branch"
+        },
+        {
+          "except": [
+            "check",
+            "mode"
+          ],
+          "script": "scripts/setup-memory.sh",
+          "why": "user_settings"
+        }
+      ],
       "description": "One read-only board of every requirement item's real state — done, in flight, parked, open, unknown — derived each run from run files, live lanes, merged PRs and the item's own stamp, never from a hand-kept label; --verify stamps only what the owner approves per item",
       "effect": "outward",
       "effect_by": {
@@ -289,9 +508,21 @@
         "git",
         "jq"
       ],
+      "scripts": [
+        "scripts/automate-helpers.sh",
+        "scripts/meta-sync.sh",
+        "scripts/setup-memory.sh"
+      ],
+      "scripts_by": {},
       "subcommands": []
     },
     {
+      "approval_steps": [
+        {
+          "script": "scripts/adapters/providers/lens-run.sh",
+          "why": "egress"
+        }
+      ],
       "description": "On-demand scan for Claude Code adoptions (default) or differentiated product directions (--strategy) — propose-only, bounded, human-gated, never self-applies",
       "effect": "local-write",
       "effect_by": {
@@ -308,9 +539,20 @@
       ],
       "name": "capability-check",
       "needs": [],
+      "scripts": [
+        "scripts/adapters/providers/lens-run.sh",
+        "scripts/resolve-routing.sh"
+      ],
+      "scripts_by": {},
       "subcommands": []
     },
     {
+      "approval_steps": [
+        {
+          "script": "scripts/adapters/providers/lens-run.sh",
+          "why": "egress"
+        }
+      ],
       "description": "Review code changes with LSP diagnostics, issue categorization, and pattern detection",
       "effect": "outward",
       "effect_by": {},
@@ -322,9 +564,25 @@
       "needs": [
         "git"
       ],
+      "scripts": [
+        "scripts/adapters/providers/lens-run.sh",
+        "scripts/resolve-routing.sh",
+        "scripts/validate-code-review-result.py"
+      ],
+      "scripts_by": {},
       "subcommands": []
     },
     {
+      "approval_steps": [
+        {
+          "script": "scripts/adapters/providers/lens-run.sh",
+          "why": "egress"
+        },
+        {
+          "script": "scripts/prove-rule-check.sh",
+          "why": "file_borne_commands"
+        }
+      ],
       "description": "Reflect on past session logs + worker summaries, collect memory candidates, propose bounded LESSONS, harvest convention findings into proposed .agent/rules/, and write accepted items on per-item approval (read-only until you Accept; nothing reaches the remote without a separate Pre-push confirmation)",
       "effect": "outward",
       "effect_by": {},
@@ -341,9 +599,25 @@
         "git",
         "jq"
       ],
+      "scripts": [
+        "scripts/adapters/providers/lens-run.sh",
+        "scripts/add-orientation.sh",
+        "scripts/add-rule.sh",
+        "scripts/curation-status.sh",
+        "scripts/harvest-conventions.sh",
+        "scripts/prove-rule-check.sh",
+        "scripts/read-project-memory.sh",
+        "scripts/read-system-contract.sh",
+        "scripts/resolve-routing.sh",
+        "scripts/write-agent-memory.sh",
+        "scripts/write-lessons.sh",
+        "scripts/write-project-memory.sh"
+      ],
+      "scripts_by": {},
       "subcommands": []
     },
     {
+      "approval_steps": [],
       "description": "Catch up / hand off in 2 minutes — a unified, read-only digest (decision · why · tried/rejected · current state · provenance, with freshness) over the plugin's continuity surfaces",
       "effect": "local-write",
       "effect_by": {},
@@ -355,9 +629,14 @@
       "needs": [
         "jq"
       ],
+      "scripts": [
+        "scripts/build-handoff.sh"
+      ],
+      "scripts_by": {},
       "subcommands": []
     },
     {
+      "approval_steps": [],
       "description": "Generate a local, Obsidian-friendly insights dashboard (work · quality · session performance) from the plugin's session logs — read-only, no data leaves your machine",
       "effect": "local-write",
       "effect_by": {},
@@ -369,11 +648,34 @@
       "needs": [
         "jq"
       ],
+      "scripts": [
+        "scripts/build-insights.sh",
+        "scripts/curation-status.sh"
+      ],
+      "scripts_by": {},
       "subcommands": []
     },
     {
+      "approval_steps": [
+        {
+          "except": [
+            "--json",
+            "--root"
+          ],
+          "script": "scripts/janitor-report.sh",
+          "why": "egress"
+        },
+        {
+          "except": [
+            "--json",
+            "--root"
+          ],
+          "script": "scripts/janitor-report.sh",
+          "why": "memory_branch"
+        }
+      ],
       "description": "One read-only report of everything the plugin left running or lying around — processes, run locks, lanes, worktrees and branches, stale run state, plus report-only plugin-adjacent and not-the-plugin's rows — each with a suggested action; acts only on the rows the owner picks, each through its guarded helper after a re-check",
-      "effect": "local-write",
+      "effect": "outward",
       "effect_by": {
         "--json": "read",
         "--non-interactive": "read",
@@ -390,9 +692,23 @@
         "git",
         "jq"
       ],
+      "scripts": [
+        "scripts/janitor-report.sh"
+      ],
+      "scripts_by": {},
       "subcommands": []
     },
     {
+      "approval_steps": [
+        {
+          "script": "scripts/automate-lanes.sh",
+          "why": "egress"
+        },
+        {
+          "script": "scripts/automate-lanes.sh",
+          "why": "memory_branch"
+        }
+      ],
       "description": "Prepare a raw goal for autonomous Supervisor execution with codebase analysis, environment validation, file impact estimation, and save to jobs folder",
       "effect": "local-write",
       "effect_by": {},
@@ -412,9 +728,18 @@
         "git",
         "jq"
       ],
+      "scripts": [
+        "scripts/automate-budget.sh",
+        "scripts/automate-lanes.sh",
+        "scripts/gate-auto.sh",
+        "scripts/launch-pad-phase.sh",
+        "scripts/read-rules.sh"
+      ],
+      "scripts_by": {},
       "subcommands": []
     },
     {
+      "approval_steps": [],
       "description": "Project this repo's accumulated knowledge (runs, Twin contracts, lessons, project memory) into a local, fully-linked Obsidian vault — read-only one-way projection, no data leaves your machine",
       "effect": "local-write",
       "effect_by": {},
@@ -424,9 +749,31 @@
       "needs": [
         "jq"
       ],
+      "scripts": [
+        "scripts/build-vault.sh"
+      ],
+      "scripts_by": {},
       "subcommands": []
     },
     {
+      "approval_steps": [
+        {
+          "except": [
+            "backlog",
+            "item-state"
+          ],
+          "script": "scripts/automate-helpers.sh",
+          "why": "egress"
+        },
+        {
+          "except": [
+            "backlog",
+            "item-state"
+          ],
+          "script": "scripts/automate-helpers.sh",
+          "why": "memory_branch"
+        }
+      ],
       "description": "Break a goal into minimal actionable tasks with clear acceptance criteria",
       "effect": "outward",
       "effect_by": {},
@@ -438,9 +785,14 @@
       "needs": [
         "git"
       ],
+      "scripts": [
+        "scripts/automate-helpers.sh"
+      ],
+      "scripts_by": {},
       "subcommands": []
     },
     {
+      "approval_steps": [],
       "description": "Read-only post-hoc analysis of an existing PR — categorize each evidenced review round into one of 6 root-cause classes, attribute it to a flow stage, print a root-cause report, and append one fail-safe trend line to .supervisor/postmortem/results.jsonl",
       "effect": "local-write",
       "effect_by": {},
@@ -451,9 +803,32 @@
         "gh",
         "jq"
       ],
+      "scripts": [
+        "scripts/curation-status.sh",
+        "scripts/pr-postmortem-gather.sh"
+      ],
+      "scripts_by": {},
       "subcommands": []
     },
     {
+      "approval_steps": [
+        {
+          "except": [
+            "backlog",
+            "item-state"
+          ],
+          "script": "scripts/automate-helpers.sh",
+          "why": "egress"
+        },
+        {
+          "except": [
+            "backlog",
+            "item-state"
+          ],
+          "script": "scripts/automate-helpers.sh",
+          "why": "memory_branch"
+        }
+      ],
       "description": "Translate business problems into user stories (Beads-optional) with acceptance criteria",
       "effect": "outward",
       "effect_by": {},
@@ -469,9 +844,22 @@
       "needs": [
         "git"
       ],
+      "scripts": [
+        "scripts/automate-helpers.sh",
+        "scripts/read-product.sh",
+        "scripts/read-rules.sh",
+        "scripts/resolve-routing.sh"
+      ],
+      "scripts_by": {},
       "subcommands": []
     },
     {
+      "approval_steps": [
+        {
+          "script": "scripts/propose-domain.sh",
+          "why": "egress"
+        }
+      ],
       "description": "Turn the recorded churn ledger, a Selvedge run's FAIL criteria (--from-verify), the feature scorecard's review: verdicts (--from-scorecard), or what competent apps in this project's domain do (--domain) into candidate work items; a propose-only pass that writes evidence-carrying requirement drafts to .supervisor/requirements/proposed/ for a human to promote or delete",
       "effect": "local-write",
       "effect_by": {},
@@ -485,9 +873,22 @@
       "needs": [
         "jq"
       ],
+      "scripts": [
+        "scripts/propose-domain.sh",
+        "scripts/propose-from-verify.sh",
+        "scripts/propose-scorecard.sh",
+        "scripts/propose-work.sh"
+      ],
+      "scripts_by": {},
       "subcommands": []
     },
     {
+      "approval_steps": [
+        {
+          "script": "scripts/adapters/providers/lens-run.sh",
+          "why": "egress"
+        }
+      ],
       "description": "Adversarial review - break, stress-test, find real-world failures",
       "effect": "read",
       "effect_by": {},
@@ -497,9 +898,24 @@
       ],
       "name": "red-team-reviewer",
       "needs": [],
+      "scripts": [
+        "scripts/adapters/providers/lens-run.sh",
+        "scripts/resolve-routing.sh"
+      ],
+      "scripts_by": {},
       "subcommands": []
     },
     {
+      "approval_steps": [
+        {
+          "script": "scripts/review-heal-next-step.sh",
+          "why": "egress"
+        },
+        {
+          "script": "scripts/send-webhook.sh",
+          "why": "egress"
+        }
+      ],
       "description": "Run a bounded review→fix→re-review heal loop against an existing PR URL; never auto-merges",
       "effect": "outward",
       "effect_by": {},
@@ -525,9 +941,30 @@
         "git",
         "jq"
       ],
+      "scripts": [
+        "scripts/automate-budget.sh",
+        "scripts/notify-desktop.sh",
+        "scripts/review-heal-next-step.sh",
+        "scripts/send-webhook.sh"
+      ],
+      "scripts_by": {},
       "subcommands": []
     },
     {
+      "approval_steps": [
+        {
+          "script": "scripts/prove-rule-check.sh",
+          "why": "file_borne_commands"
+        },
+        {
+          "script": "scripts/rules-check.sh",
+          "why": "file_borne_commands"
+        },
+        {
+          "script": "scripts/rules-check.sh",
+          "why": "user_settings"
+        }
+      ],
       "description": "Maintain the committed .agent/rules/ house-rules substrate — list / suggest / add / retract / check / audit project conventions an implementer can read on the DO side, not only get caught on the REVIEW side. Advisory enforcement is wired (never-gating) at the worker / Phase 4.5 / Code Reviewer / SessionStart-nudge seams; `add` (with optional `--supersedes` and repeatable `--applies-to` path routing) and `retract` are both mechanized in add-rule.sh, `check` in rules-check.sh (unattended `check` execution gated via --no-cmd), and `audit` in audit-rules.sh (read-only, re-validates the standing store over time).",
       "effect": "local-write",
       "effect_by": {
@@ -546,6 +983,14 @@
         "git",
         "jq"
       ],
+      "scripts": [
+        "scripts/add-rule.sh",
+        "scripts/audit-rules.sh",
+        "scripts/prove-rule-check.sh",
+        "scripts/read-rules.sh",
+        "scripts/rules-check.sh"
+      ],
+      "scripts_by": {},
       "subcommands": [
         "add",
         "audit",
@@ -556,6 +1001,57 @@
       ]
     },
     {
+      "approval_steps": [
+        {
+          "script": "scripts/migrate-branch-mode.sh",
+          "why": "egress"
+        },
+        {
+          "script": "scripts/migrate-branch-mode.sh",
+          "why": "memory_branch"
+        },
+        {
+          "except": [
+            "check",
+            "mode"
+          ],
+          "script": "scripts/setup-memory.sh",
+          "why": "memory_branch"
+        },
+        {
+          "except": [
+            "check",
+            "mode"
+          ],
+          "script": "scripts/setup-memory.sh",
+          "why": "user_settings"
+        },
+        {
+          "script": "scripts/setup-providers.sh",
+          "why": "egress"
+        },
+        {
+          "except": [
+            "status"
+          ],
+          "script": "scripts/setup-routing.sh",
+          "why": "egress"
+        },
+        {
+          "except": [
+            "status"
+          ],
+          "script": "scripts/setup-routing.sh",
+          "why": "user_settings"
+        },
+        {
+          "except": [
+            "check"
+          ],
+          "script": "scripts/setup-statusline.sh",
+          "why": "user_settings"
+        }
+      ],
       "description": "Umbrella setup command — status dashboard plus guided configuration for every optional plugin capability — observability (local Langfuse + OTel collector), memory in version control, portable house-rule seeding, telemetry, notifications, webhook, Beads, MySQL MCP, opt-in status line, the project's base branch",
       "effect": "outward",
       "effect_by": {
@@ -583,6 +1079,42 @@
         "git",
         "jq"
       ],
+      "scripts": [],
+      "scripts_by": {
+        "base-branch": [
+          "scripts/setup-base-branch.sh"
+        ],
+        "beads": [],
+        "help": [],
+        "memory": [
+          "scripts/meta-sync-rehearsal.sh",
+          "scripts/migrate-branch-mode.sh",
+          "scripts/setup-memory.sh"
+        ],
+        "mysql-mcp": [],
+        "notifications": [],
+        "observability": [
+          "scripts/set-otel-resource-attrs.sh"
+        ],
+        "providers": [
+          "scripts/resolve-routing.sh",
+          "scripts/setup-providers.sh",
+          "scripts/setup-routing.sh"
+        ],
+        "rules": [
+          "scripts/seed-rules.sh"
+        ],
+        "statusline": [
+          "scripts/setup-statusline.sh",
+          "scripts/status-line.sh"
+        ],
+        "telemetry": [
+          "scripts/resolve-egress-config.sh"
+        ],
+        "webhook": [
+          "scripts/resolve-egress-config.sh"
+        ]
+      },
       "subcommands": [
         "base-branch",
         "beads",
@@ -599,6 +1131,16 @@
       ]
     },
     {
+      "approval_steps": [
+        {
+          "script": "scripts/adapters/providers/lens-run.sh",
+          "why": "egress"
+        },
+        {
+          "script": "scripts/dispatch-pr-review.sh",
+          "why": "egress"
+        }
+      ],
       "description": "Autonomously manage development workflow with parallel execution from task pickup to PR creation",
       "effect": "outward",
       "effect_by": {
@@ -639,9 +1181,29 @@
         "git",
         "jq"
       ],
+      "scripts": [
+        "scripts/adapters/providers/lens-run.sh",
+        "scripts/classify-risk.sh",
+        "scripts/dispatch-pr-review.sh",
+        "scripts/fix-floor.sh",
+        "scripts/guard-finalize-publish.sh",
+        "scripts/read-token-ledger.sh",
+        "scripts/reconcile-resume-state.sh",
+        "scripts/resolve-base-branch.sh",
+        "scripts/resolve-routing.sh",
+        "scripts/run-lock.sh",
+        "scripts/supervisor-next-step.sh"
+      ],
+      "scripts_by": {},
       "subcommands": []
     },
     {
+      "approval_steps": [
+        {
+          "script": "scripts/send-telemetry-core.sh",
+          "why": "egress"
+        }
+      ],
       "description": "Manage opt-in GitHub Issues telemetry — status, enable, disable, test",
       "effect": "local-write",
       "effect_by": {
@@ -656,6 +1218,11 @@
         "git",
         "jq"
       ],
+      "scripts": [
+        "scripts/resolve-egress-config.sh",
+        "scripts/send-telemetry-core.sh"
+      ],
+      "scripts_by": {},
       "subcommands": [
         "disable",
         "enable",
@@ -1448,7 +2015,81 @@
     "state_dir_env": "LOOMWRIGHT_HOST_STATE_DIR"
   },
   "plugin_name": "loomwright",
-  "plugin_version": "18.15.0",
+  "plugin_version": "18.16.1",
+  "reports": [
+    {
+      "args": [
+        "backlog",
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "backlog",
+      "schema_version": 1,
+      "scope": "checkout",
+      "script": "scripts/automate-helpers.sh"
+    },
+    {
+      "args": [
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "janitor",
+      "schema_version": 1,
+      "scope": "checkout",
+      "script": "scripts/janitor-report.sh"
+    },
+    {
+      "args": [
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "feature-scorecard",
+      "schema_version": 1,
+      "scope": "checkout",
+      "script": "scripts/build-feature-scorecard.sh"
+    },
+    {
+      "args": [
+        "status",
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "curation-status",
+      "schema_version": 2,
+      "scope": "checkout",
+      "script": "scripts/curation-status.sh"
+    },
+    {
+      "args": [
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "machine-load",
+      "schema_version": null,
+      "scope": "machine",
+      "script": "scripts/machine-load.sh"
+    },
+    {
+      "args": [
+        "--jsonl"
+      ],
+      "host_mode_safe": true,
+      "name": "loop-evidence",
+      "schema_version": null,
+      "scope": "checkout",
+      "script": "scripts/build-loop-evidence.sh"
+    },
+    {
+      "args": [
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "machine-health",
+      "schema_version": 1,
+      "scope": "machine",
+      "script": "scripts/machine-health.sh"
+    }
+  ],
   "result_schemas": [
     {
       "name": "AUTOMATE_HOLD_JSON",
@@ -1561,6 +2202,65 @@
     {
       "name": "session_end",
       "schema_version": null
+    }
+  ],
+  "signals": [
+    {
+      "explain": "Janitor lists leftovers it can clear.",
+      "field": "/summary/actionable",
+      "id": "janitor-actionable",
+      "op": "gt",
+      "report": "janitor",
+      "resolve": {
+        "action": "janitor-act",
+        "args": []
+      },
+      "severity": "attention",
+      "value": 0
+    },
+    {
+      "explain": "A run file is unfinished but its item has moved on: /backlog lists it under runs needing attention; resume or close that run.",
+      "field": "/stale_runs",
+      "id": "backlog-stale-runs",
+      "op": "non_empty",
+      "report": "backlog",
+      "resolve": {
+        "args": [],
+        "command": "backlog"
+      },
+      "severity": "attention",
+      "value": null
+    },
+    {
+      "explain": "Some items have no readable state.",
+      "field": "/totals/unknown",
+      "id": "backlog-unknown",
+      "op": "gt",
+      "report": "backlog",
+      "resolve": {
+        "args": [
+          "--unknown"
+        ],
+        "command": "backlog"
+      },
+      "severity": "attention",
+      "value": 0
+    },
+    {
+      "explain": "Follow-up drafts are waiting for a decision.",
+      "field": "/totals/follow_up",
+      "id": "backlog-follow-up",
+      "op": "gt",
+      "report": "backlog",
+      "resolve": {
+        "args": [
+          "--state",
+          "follow_up"
+        ],
+        "command": "backlog"
+      },
+      "severity": "attention",
+      "value": 0
     }
   ],
   "skills": [

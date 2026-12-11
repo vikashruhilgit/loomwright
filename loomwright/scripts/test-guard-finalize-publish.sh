@@ -1811,7 +1811,7 @@ done
 
 # L5 — run-lock.sh unavailable (a guard copy whose \$HERE lacks it, every other helper there) -> denied
 NORL="$TMP/no-run-lock"; mkdir -p "$NORL"
-for f in "$HERE"/*.sh; do [ "${f##*/}" = run-lock.sh ] || ln -s "$f" "$NORL/${f##*/}"; done
+_ln=(); for f in "$HERE"/*.sh; do [ "${f##*/}" = run-lock.sh ] || _ln+=("$f"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$NORL/"
 run_guard_err "$L1_PRI" "$PL1" "$NORL/guard-finalize-publish.sh"
 [ "$RC" = 2 ] && grep -qF "plugin session $SSID" <<<"$OUT" \
   && ok "L5: run-lock.sh unavailable, session_end last -> LIVE, denied" || no "L5: rc=$RC out=$OUT err=$ERR"

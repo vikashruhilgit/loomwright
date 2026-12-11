@@ -94,7 +94,7 @@ else no "B7: $LEG_MSG"; fi
 # B8 — park-first order on the driver itself: watcher armed < run lock released < park-ask-gate
 LEG_MSG=""
 RECD="$WORK/rec-real"; mkdir -p "$RECD"
-for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || ln -s "$e" "$RECD/$(basename "$e")"; done
+_ln=(); for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$RECD/"
 cp "$DRIVER" "$RECD/automate-next-step.sh"; rec_helpers "$RECD/automate-next-step.sh"
 if leg_order "$RECD/automate-next-step.sh"; then ok "B8: park-first READY park — watcher armed, then lock released, then park-ask-gate"
 else no "B8: $LEG_MSG"; fi
@@ -217,7 +217,7 @@ else no "B16g: an unreadable required set still honoured ignore_checks: $DRIVE_E
 # B16 MUTATION CONTROLS: a driver copy (beside symlinked siblings) with the head re-read call deleted, and one
 # whose unreadable arm passes through, must turn B16a / B16d red
 B16M="$WORK/b16-mut"; mkdir -p "$B16M"
-for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || ln -s "$e" "$B16M/$(basename "$e")"; done
+_ln=(); for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$B16M/"
 b16_mutant() { # <sed program> <case> <results> <check fn> <label>
   sed "$1" "$DRIVER" > "$B16M/automate-next-step.sh"
   if cmp -s "$DRIVER" "$B16M/automate-next-step.sh"; then no "B16 mutation control ($5): the mutation did not apply — inconclusive"; return; fi
@@ -261,7 +261,7 @@ if b17_check; then
   ok "B17: RECONCILE validation re-check ok + red non-required e2e at the head ⇒ no awaiting_merge write; escalated check_red (check e2e), 'check_red_after_ready e2e' on the park line"
 else no "B17: the reconcile READY park skipped the head re-read: $DRIVE_ERR"; grep -E 'status:|escalation_cause|parked|validation-gate' "$CASE_RF" | sed 's/^/    /'; fi
 B17M="$WORK/b17-mut"; mkdir -p "$B17M"
-for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || ln -s "$e" "$B17M/$(basename "$e")"; done
+_ln=(); for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$B17M/"
 sed 's/&& ! ns_head_verdict; then lp=refused$/\&\& false; then lp=refused/' "$DRIVER" > "$B17M/automate-next-step.sh"
 if cmp -s "$DRIVER" "$B17M/automate-next-step.sh"; then no "B17 mutation control: the mutation did not apply — inconclusive"
 else
@@ -298,7 +298,7 @@ if b19_check; then
   ok "B19: RECONCILE validation re-check ok + red e2e named in ignore_checks ⇒ awaiting_merge park, one park line '; ignored: e2e'"
 else no "B19: the reconcile green route dropped the ignored name: $DRIVE_ERR"; grep -E 'status:|parked|ignored|validation-gate' "$CASE_RF" | sed 's/^/    /'; fi
 B19M="$WORK/b19-mut"; mkdir -p "$B19M"
-for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || ln -s "$e" "$B19M/$(basename "$e")"; done
+_ln=(); for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$B19M/"
 sed '/^        \[ "\$lp" = refused \] || ns_rc_head_green_line "\$lp" || return 1$/d' "$DRIVER" > "$B19M/automate-next-step.sh"
 if cmp -s "$DRIVER" "$B19M/automate-next-step.sh"; then no "B19 mutation control: the mutation did not apply — inconclusive"
 else

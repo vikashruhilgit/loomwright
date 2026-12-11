@@ -4,7 +4,8 @@
 # notifiers, the coordinator launcher, automate-lanes.sh and run-lock.sh are stubs; no network, no claude.
 #
 # Groups (D70 acceptance tests in brackets):
-#   (a) authority: an owner hold or release without the owner's command is BLOCKED (exit 3), nothing written; --by
+#   (a) authority: an owner hold or release without the owner's command is BLOCKED (exit 3), nothing written; a value
+#       flag with no value is a usage error (exit 2), never a hang; --by
 #       rule without a rule is refused
 #   (b) hold [AT1]: the Run Config `hold:` line and ONE `hold: entered` Progress line; a second hold is a no-op;
 #       nothing is signalled (the running pid lives); check / check-runfile / check-checkout read it from the
@@ -118,6 +119,14 @@ check "a3 --by rule without a rule is refused (exit 1, hold: no rule)" '[ "$rc" 
 bash "$SUT" hold "$RF" --reason busy "${OWN[@]}" >/dev/null
 out="$(bash "$SUT" release "$RF")"; rc=$?
 check "a4 a release without the owner's command is BLOCKED and the hold stays" '[ "$rc" = 3 ] && [ -n "$(hold_line)" ]'
+# A value flag given last with no value is a usage error, never a loop (`shift 2` with one argument left shifts
+# nothing). perl's alarm bounds the run, so the old hang fails the check (exit 142) instead of the suite.
+for vf in --owner-command --reason; do
+  perl -e 'alarm 10; exec @ARGV' bash "$SUT" release "$RF" "$vf" >/dev/null 2>&1; rc=$?
+  check "a5 release … $vf with no value is a usage error (exit 2), not a hang" '[ "$rc" = 2 ]'
+done
+perl -e 'alarm 10; exec @ARGV' bash "$SUT" tick --root >/dev/null 2>&1; rc=$?
+check "a6 tick --root with no value is a usage error (exit 2), not a hang" '[ "$rc" = 2 ]'
 
 echo "(b) hold"
 fixture b parallel

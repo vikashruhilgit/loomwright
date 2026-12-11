@@ -345,7 +345,7 @@ rm -rf "$PM_WD"
 # mutation control: a scripts/ dir whose dispatch-pr-postmortem.sh lacks its ONE registration call line (gated:
 # the line occurs once, the copy non-empty, differing, bash -n) ⇒ no entry appears within the same bounded wait
 MUTD15="$PROC_REG_TMP/mut"; mkdir -p "$MUTD15"
-for e in "$HERE"/*; do [ "$(basename "$e")" = dispatch-pr-postmortem.sh ] || ln -s "$e" "$MUTD15/$(basename "$e")"; done
+_ln=(); for e in "$HERE"/*; do [ "${e##*/}" = dispatch-pr-postmortem.sh ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$MUTD15/"
 C15="$(grep -c 'register --pid' "$DISPATCH")"
 grep -v 'register --pid' "$DISPATCH" > "$MUTD15/dispatch-pr-postmortem.sh"
 if [ "$C15" != 1 ] || [ ! -s "$MUTD15/dispatch-pr-postmortem.sh" ] || cmp -s "$DISPATCH" "$MUTD15/dispatch-pr-postmortem.sh" \
@@ -401,7 +401,7 @@ else
 fi
 # mutation control = the brief's Pin mutations row for this file: the kind word flipped (gated: once, differs, bash -n)
 MUTD16="$PROC_REG_TMP/mut16"; mkdir -p "$MUTD16"
-for e in "$HERE"/*; do [ "$(basename "$e")" = dispatch-pr-postmortem.sh ] || ln -s "$e" "$MUTD16/$(basename "$e")"; done
+_ln=(); for e in "$HERE"/*; do [ "${e##*/}" = dispatch-pr-postmortem.sh ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$MUTD16/"
 C16="$(grep -cF 'LOOMWRIGHT_UNATTENDED=worker' "$DISPATCH")"
 sed 's/LOOMWRIGHT_UNATTENDED=worker/LOOMWRIGHT_UNATTENDED=automate/' "$DISPATCH" > "$MUTD16/dispatch-pr-postmortem.sh"
 if [ "$C16" != 1 ] || [ ! -s "$MUTD16/dispatch-pr-postmortem.sh" ] || cmp -s "$DISPATCH" "$MUTD16/dispatch-pr-postmortem.sh" \

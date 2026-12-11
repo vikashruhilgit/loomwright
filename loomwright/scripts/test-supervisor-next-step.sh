@@ -475,7 +475,7 @@ leg_brace_off() {
 build_mutant() {
   local name="$1" anchor="$2" repl="$3" d c e
   d="$WORK/mut-$name"; mkdir -p "$d"
-  for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || ln -s "$e" "$d/$(basename "$e")"; done
+  local _ln; _ln=(); for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$d/"
   case "$repl" in
     -append:*) cp "$DRIVER" "$d/supervisor-next-step.sh"; printf '%s\n' "${repl#-append:}" >> "$d/supervisor-next-step.sh" ;;
     *)
