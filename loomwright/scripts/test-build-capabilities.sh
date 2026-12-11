@@ -38,6 +38,9 @@
 #         effect_by sorted + de-duplicated, a flag documented ONLY in a split part is accepted, and one
 #         frontmatter mutant per fail-CLOSED rule is refused with ONE line carrying THAT rule's reason
 #         (and accepted by the pre-change generator read from git at BASE, when the clone has it)
+#   (CK)  cockpit: reports / actions / signals published from docs/cockpit.json minus its source-only keys;
+#         janitor-act and the janitor command both outward; a source edit trips --check; one source mutant
+#         per fail-CLOSED rule refused with ONE `docs/cockpit.json` line carrying THAT rule's reason
 #   (Z)   usage: an unknown argument => exit 2
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -65,6 +68,10 @@ fixture_copy() {
   cp "$PLUGIN/docs/RESULT_SCHEMAS.md" "$PLUGIN/docs/HOOKS.md" "$1/docs/"
   cp -R "$PLUGIN/docs/result-schemas" "$PLUGIN/docs/command-parts" "$1/docs/"
   cp "$COMMITTED" "$1/capabilities.json"
+  # The cockpit source and the scripts it names (the generator checks each one exists).
+  cp "$PLUGIN/docs/cockpit.json" "$1/docs/"
+  local s; while IFS= read -r s; do mkdir -p "$1/$(dirname "$s")"; cp "$PLUGIN/$s" "$1/$s"; done \
+    < <(jq -r '[.reports[].script, .actions[].script] | unique[]' "$PLUGIN/docs/cockpit.json")
 }
 
 # (D)
@@ -551,6 +558,82 @@ cd_mutant "an effect_by key that is not declared" 'effect_by key is not a declar
 cd_mutant "an off-enum effect_by class" 'effect_by class is not one of the effect classes' 's/^effect_by: {list: read/effect_by: {list: write/'
 cd_mutant "an effect_by class above effect" "above the command's effect" 's/^effect_by: {list: read/effect_by: {list: outward/'
 cd_mutant "a split part that does not exist" 'split part does not exist' 's#^<!-- split:begin ../docs/command-parts/zz-probe/part.md -->$#<!-- split:begin ../docs/command-parts/zz-probe/gone.md -->#'
+
+# (CK) — the cockpit (reports / actions / signals), generated from docs/cockpit.json. The real contract publishes
+# the source minus its source-only keys; janitor-act and the janitor command agree that a picked run-finalize row
+# pushes (outward); and one source mutant per fail-CLOSED rule is refused with ONE `docs/cockpit.json` line
+# carrying THAT rule's reason and no output file. test-cockpit-reports.sh runs the declared reports themselves.
+want_ck="$(jq -S '{reports: [.reports[] | del(.check)], actions: [.actions[] | del(.command)], signals: .signals}' "$PLUGIN/docs/cockpit.json")"
+got_ck="$(jq -S '{reports: .reports, actions: .actions, signals: .signals}' "$tmp/a.json")"
+if [ "$want_ck" = "$got_ck" ]; then ok "(CK) reports / actions / signals == docs/cockpit.json minus check / command"
+else no "(CK) the published cockpit differs from docs/cockpit.json minus its source-only keys"; fi
+if [ "$(q '[.reports[].name] | index("backlog") != null and index("janitor") != null')" = true ]; then
+  ok "(CK) the Backlog and Cleanup reports (backlog, janitor) are declared"
+else no "(CK) backlog or janitor report missing"; fi
+if [ "$(q '[.actions[] | select(.name == "janitor-act") | .effect][0]')" = outward ] \
+   && [ "$(q '[.commands[] | select(.name == "janitor") | .effect][0]')" = outward ]; then
+  ok "(CK) janitor-act and the janitor command are both outward (a picked run-finalize row pushes its trail)"
+else no "(CK) janitor-act / janitor command effect is not outward"; fi
+if [ "$(q '[.reports[], .actions[], .signals[]] | map(has("check") or has("command")) | any')" = false ]; then
+  ok "(CK) no source-only key (check, command) is published"
+else no "(CK) a source-only key leaked into the contract"; fi
+
+fixture_copy "$tmp/ck"
+CKSRC="$tmp/ck/docs/cockpit.json"; cp "$CKSRC" "$tmp/ck-src.json"
+bash "$SUT" --root "$tmp/ck" --check 2>/dev/null; rc=$?
+[ "$rc" -eq 0 ] && ok "(CK) the fixture copy regenerates the committed contract" || no "(CK) fixture --check rc=$rc"
+jq '.signals[0].explain = "mutated"' "$tmp/ck-src.json" > "$CKSRC"
+bash "$SUT" --root "$tmp/ck" --check 2>/dev/null; rc=$?
+[ "$rc" -eq 1 ] && ok "(CK) a cockpit source edit trips the staleness gate (--check exit 1)" || no "(CK) cockpit edit not caught by --check (rc=$rc)"
+# ck_mutant <label> <reason needle> <jq expr over docs/cockpit.json>
+ck_mutant() {
+  if ! jq "$3" "$tmp/ck-src.json" > "$CKSRC" 2>/dev/null || cmp -s "$tmp/ck-src.json" "$CKSRC"; then
+    no "(CK) $1: mutant invalid (jq failed or changed nothing)"; cp "$tmp/ck-src.json" "$CKSRC"; return
+  fi
+  rm -f "$tmp/ck.json"
+  bash "$SUT" --root "$tmp/ck" --out "$tmp/ck.json" 2>"$tmp/ck.err" >/dev/null; local rc=$?
+  local lines; lines="$(wc -l < "$tmp/ck.err" | tr -d ' ')"
+  if [ "$rc" -eq 1 ] && [ "$lines" = 1 ] && grep -q '^build-capabilities: docs/cockpit\.json: ' "$tmp/ck.err" \
+     && grep -qF -- "$2" "$tmp/ck.err" && [ ! -e "$tmp/ck.json" ]; then
+    ok "(CK) $1: refused with ONE line carrying its own reason"
+  else no "(CK) $1: rc=$rc lines=$lines output=$([ -e "$tmp/ck.json" ] && echo written || echo none) err=$(cat "$tmp/ck.err")"; fi
+  cp "$tmp/ck-src.json" "$CKSRC"
+}
+ck_mutant "a section that is not an array" 'reports, actions and signals must each be an array' '.signals = {}'
+ck_mutant "an unknown key" 'unknown key' '.reports[0].typo = 1'
+ck_mutant "a missing required key" 'missing required key' 'del(.reports[0].scope)'
+ck_mutant "a duplicate report name" 'duplicate name' '.reports[1].name = .reports[0].name'
+ck_mutant "a script that does not exist" 'script does not exist' '.reports[0].script = "scripts/no-such-report.sh"'
+ck_mutant "an absolute script" 'script must be plugin-relative' '.reports[0].script = "/bin/sh"'
+ck_mutant "a script with a .. segment" 'script must be plugin-relative' '.actions[0].script = "scripts/../scripts/janitor-report.sh"'
+ck_mutant "an off-type schema_version" 'schema_version must be a non-negative integer or null' '.reports[0].schema_version = "1"'
+ck_mutant "an off-enum host_mode_safe" 'host_mode_safe must be true, false or "unknown"' '.reports[0].host_mode_safe = "yes"'
+ck_mutant "an off-enum check.format" 'check.format must be json or jsonl' '.reports[0].check.format = "text"'
+ck_mutant "a check field that is not a pointer" 'check.fields key is not a JSON pointer' '.reports[0].check.fields["totals"] = "number"'
+ck_mutant "a check field of an unknown type" 'check.fields type must be' '.reports[0].check.fields["/items"] = "list"'
+ck_mutant "an action naming an undeclared report" 'report is not a declared report' '.actions[0].report = "nope"'
+ck_mutant "an action naming an undeclared command" 'command is not a declared command' '.actions[0].command = "nope"'
+ck_mutant "an off-enum action effect" 'effect must be read, local-write or outward' '.actions[0].effect = "write"'
+ck_mutant "an action effect above its command's" "effect is above its command's effect" '.actions[0].command = "agent-help"'
+ck_mutant "a placeholder missing from needs_input" 'is not in needs_input' '.actions[1].needs_input = ["runfile", "reason"]'
+ck_mutant "a needs_input field no arg uses" 'is not used in args' '.actions[0].needs_input = ["spare"]'
+ck_mutant "<ids> on an action with no report" '<ids> needs a report' '.actions[0].report = null'
+ck_mutant "a signal naming an undeclared report" 'report is not a declared report' '.signals[0].report = "nope"'
+ck_mutant "a duplicate signal id" 'duplicate id' '.signals[1].id = .signals[0].id'
+ck_mutant "a signal field that is not a pointer" 'field is not a JSON pointer' '.signals[0].field = "summary/actionable"'
+ck_mutant "an off-enum op" 'op must be one of' '.signals[0].op = "above"'
+ck_mutant "a gt value that is not a number" 'value must be a number' '.signals[0].value = "0"'
+ck_mutant "a non_empty with a value" 'value must be null' '.signals[1].value = 1'
+ck_mutant "an off-enum severity" 'severity must be info, attention or blocked' '.signals[0].severity = "high"'
+ck_mutant "a resolve naming both an action and a command" 'resolve must name exactly one of action or command' '.signals[0].resolve.command = "janitor"'
+ck_mutant "a resolve naming an undeclared action" 'resolve.action is not a declared action' '.signals[0].resolve.action = "nope"'
+ck_mutant "a resolve naming an undeclared command" 'resolve.command is not a declared command' '.signals[1].resolve.command = "nope"'
+ck_mutant "a resolve flag the command does not declare" 'is not a declared flag of' '.signals[2].resolve.args = ["--never-declared"]'
+rm -f "$CKSRC"
+bash "$SUT" --root "$tmp/ck" --out "$tmp/ck.json" 2>"$tmp/ck.err" >/dev/null; rc=$?
+if [ "$rc" -eq 1 ] && grep -qF 'required source missing: docs/cockpit.json' "$tmp/ck.err"; then ok "(CK) a missing docs/cockpit.json fails CLOSED"
+else no "(CK) missing cockpit source: rc=$rc err=$(cat "$tmp/ck.err")"; fi
+cp "$tmp/ck-src.json" "$CKSRC"
 
 # (Z)
 bash "$SUT" --bogus >/dev/null 2>&1; rc=$?
