@@ -132,3 +132,63 @@ has "SQ9 a scope answer's --without-gate-optout is passed to lane-launch --conti
 sq_fx_widen
 out="$(sq_ans '{"answers":{"0":"Extend Touches"}}' --owner-command "$OWN")"
 hasnt "SQ9b … and never without it" "$(cat "$SGR/launch.log")" "--without-gate-optout"
+
+# SQD — the AUT-DRIFT question on the same inbox row and answer verb (the merge of the owner scope question with the
+# held-lane requirement drift gate): a requirement that changed is ONE AUT-DRIFT question whose labels are the
+# catalog's, and `lane-answer <lane> scope_hold` maps them to `lane-scope-decide … --gate AUT-DRIFT` — so the owner's
+# Continue anyway takes effect (the superseded pair recorded, the lane relaunched, the pair then read `accepted`).
+# Reuses 08's SR fixture: sg_meta / sg_fx4 / sg_fx1 / sr_hold / sr_rf / $SGV_y / $SGV_y2 / $SGR/y2.md.
+# SQD1 — a plain save-time hold whose requirement changed since the save: the full check reads the drift
+sg_meta "$SGR/y2.md"; sg_fx4; : > "$SGR/launch.log"
+j="$(sq_inbox)"
+check "SQD1 a plain hold whose requirement drifted ⇒ ONE AUT-DRIFT question with the catalog's labels" \
+  "$(jq -c '[length, .[0].tool_use_id, .[0].header, .[0].options]' <<<"$j" 2>&1)" '[1,"scope_hold","AUT-DRIFT",["Revise","Continue anyway","Defer"]]'
+has "SQD1b … naming the requirement and the <old>..<new> pair" "$(jq -r '.[0].question' <<<"$j")" "(reqs/y.md, $SGV_y..$SGV_y2)"
+check "SQD1c the AUT-DRIFT labels equal the catalog's" \
+  "$(bash "$HERE/lane-policy.sh" catalog 2>/dev/null | awk -F'\t' '$1 == "AUT-DRIFT" { print $3 }')" "Revise|Continue anyway|Defer"
+out="$(sq_ans '{"answers":{"0":"Extend Touches"}}' --owner-command "$OWN")"; rc=$?
+check "SQD1d another question's label ⇒ refused exit 1, still held, nothing launched" \
+  "$rc|$(sed -n 's/^- pause_reason: //p' "$sr_rf")|$(grep -c . "$SGR/launch.log" | tr -d ' ')" "1|scope_hold|0"
+# SQD2 — Continue anyway ⇒ continue --gate AUT-DRIFT: it takes effect
+out="$(sq_ans '{"answers":{"0":"Continue anyway"}}' --owner-command "$OWN" --via studio)"; rc=$?
+if [ "$rc" = 0 ] && grep -qx -- '- pause_reason: null' "$sr_rf" \
+   && [ "$(grep -c " scope re-gate released (continue — superseded requirement $SGV_y..$SGV_y2)$" "$sr_rf")" = 1 ] \
+   && grep -qF "LAUNCH $SGL/L2 --continue --owner-command $OWN" "$SGR/launch.log"; then
+  ok "SQD2 Continue anyway ⇒ continue --gate AUT-DRIFT: released with the superseded pair, lane-launch --continue"
+else bad "SQD2 Continue anyway" "rc=$rc out=[$out] $(tail -n 2 "$sr_rf" | tr '\n' '|')"; fi
+has "SQD2b the parent run file records the owner's AUT-DRIFT answer" "$(cat "$SGRF")" "scope re-gate: L2 owner answered AUT-DRIFT: Continue anyway (via studio)"
+check "SQD2c … and the reader then reads the pair accepted (not asked again)" "$(bash "$S" lane-req-drift "$SGL/L2" 2>&1)" "accepted $SGV_y..$SGV_y2"
+# SQD3 — the driver's RUN drift park: the row comes from the hold line's TEXT (no fetch), and is answerable
+sg_fx4; sr_hold "drift $SGV_y..$SGV_y2 (reqs/y.md)"; : > "$SGR/launch.log"
+check "SQD3 a RUN drift park ⇒ the AUT-DRIFT question" "$(sq_inbox | jq -c '[.[0].header, .[0].options]')" '["AUT-DRIFT",["Revise","Continue anyway","Defer"]]'
+check "SQD3b … read with no fetch (no req-drift ref in the lane)" "$(git -C "$SGL/L2" for-each-ref refs/loomwright | wc -l | tr -d ' ')" "0"
+out="$(sq_ans '{"answers":{"0":"Continue anyway"}}' --owner-command "$OWN")"; rc=$?
+check "SQD3c … Continue anyway releases it with the superseded pair" \
+  "$rc|$(grep -c " scope re-gate released (continue — superseded requirement $SGV_y..$SGV_y2)$" "$sr_rf")|$(grep -c "LAUNCH $SGL/L2 --continue" "$SGR/launch.log")" "0|1|1"
+# SQD4 — a drift beside an overlap is still ONE question; Continue anyway answers both gates
+sg_fx1; : > "$SGR/launch.log"
+j="$(sq_inbox)"
+check "SQD4 drift beside an overlap ⇒ ONE AUT-DRIFT question" "$(jq -c '[length, .[0].header]' <<<"$j")" '[1,"AUT-DRIFT"]'
+has "SQD4b … naming the shared file and the other lane" "$(jq -r '.[0].question' <<<"$j")" "shares src/shared.ts with L1"
+out="$(sq_ans '{"answers":{"0":"Continue anyway"}}' --owner-command "$OWN")"; rc=$?
+check "SQD4c … Continue anyway ⇒ continue --gate AUT-DRIFT --gate AUT-OVERLAP: released, relaunched" \
+  "$rc|$(sed -n 's/^- pause_reason: //p' "$sr_rf")|$(grep -c "LAUNCH $SGL/L2 --continue" "$SGR/launch.log")" "0|null|1"
+has "SQD4d … the parent line names both the superseded requirement and the shared files" "$(cat "$SGRF")" \
+  "scope re-gate: L2 continue on a superseded requirement reqs/y.md ($SGV_y..$SGV_y2); file set: continue in parallel — shares src/shared.ts with L1"
+# SQD5 — Revise ⇒ revise --gate AUT-DRIFT (the requirement copy refreshed first); Defer ⇒ defer --gate AUT-DRIFT
+sg_fx4; : > "$META_LOG"
+out="$(sq_ans '{"answers":{"0":"Revise"}}' --owner-command "$OWN")"; rc=$?
+has "SQD5 Revise ⇒ revise --gate AUT-DRIFT on the refreshed requirement" "$rc|$(cat "$SGRF")" \
+  "scope re-gate: L2 revise — re-runs its Launch Pad phase (AUT-DRIFT) on the current requirement"
+sg_fx4
+out="$(sq_ans '{"answers":{"0":"Defer"}}' --owner-command "$OWN")"; rc=$?
+check "SQD5b Defer ⇒ defer --gate AUT-DRIFT: removed, Queue row left open" \
+  "$rc|$([ -d "$SGL/L2" ] && echo kept || echo removed)|$(grep -c '^- \[ \] reqs/y.md' "$SGRF" | tr -d ' ')" "0|removed|1"
+# SQD6 — an unreadable requirement: the AUT-DRIFT question says continue is refused, and it is
+sg_fx4; sr_hold "unreadable — requirement reqs/y.md: origin/no-such-meta cannot be fetched"; sq_before="$(cksum < "$sr_rf")"
+j="$(STUB_MODE_LINE='on no-such-meta' sq_inbox)"
+has "SQD6 an unreadable-requirement hold ⇒ AUT-DRIFT, saying continue is refused until it reads" "$(jq -r '.[0].header + " " + .[0].question' <<<"$j")" \
+  "AUT-DRIFT L2 is held before its Supervisor phase: its requirement could not be read"
+out="$(printf '%s' '{"answers":{"0":"Continue anyway"}}' | STUB_MODE_LINE='on no-such-meta' sq_env bash "$S" lane-answer "$SGL/L2" scope_hold --owner-command "$OWN" 2>&1)"; rc=$?
+check "SQD6b … Continue anyway is refused (exit 1), the lane stays held" "$rc|$(sed -n 's/^- pause_reason: //p' "$sr_rf")" "1|scope_hold"
+sg_meta -
