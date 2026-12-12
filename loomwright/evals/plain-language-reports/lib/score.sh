@@ -15,9 +15,11 @@
 #                    and `**` ignored) followed by some text (`none` counts)
 #   terms_explained  every glossary.json .terms entry present in the report's prose is, at its FIRST
 #                    occurrence, on a line that also carries its plain phrase or a parenthetical of two or
-#                    more words. Machine-read text is not prose and is skipped: a `PARK:` line, a fenced
-#                    block (``` or ~~~), and a `*_RESULT` block (a line opening with a `<NAME>_RESULT`
-#                    token, through the next blank line) — skills/plain-language/SKILL.md keeps those
+#                    more words. Machine-read text is not prose and is skipped: a line opening with
+#                    `PARK:` (no bullet, no backtick), a fenced block (``` or ~~~), and a `*_RESULT`
+#                    block (a line that is only a `<NAME>_RESULT` token, optionally with a trailing `:` or
+#                    as an ATX heading `## <NAME>_RESULT`, through the next blank line; a bullet, sentence
+#                    or heading with other words on it is prose) — skills/plain-language/SKILL.md keeps those
 #                    byte-identical, so a term inside them is never the owner-facing first occurrence
 #   details_kept     every keep.txt literal is in the report (fixed-string match)
 # A report with no `Details` heading has no summary, so it scores 0 on the first two.
@@ -47,7 +49,7 @@ PLUGIN="$(cd "$SUITE/../.." && pwd)"
 GLOSSARY="${PLAIN_LANGUAGE_GLOSSARY:-$PLUGIN/skills/plain-language/glossary.json}"
 
 case "${1:-}" in
-  -h|--help) sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
 [ "$#" -le 1 ] || { echo "score.sh: usage: score.sh [<samples dir>]" >&2; exit 2; }
 SAMPLES="${1:-$SUITE/samples/before}"
@@ -86,16 +88,16 @@ summary_of() {
 ere_quote() { printf '%s' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'; }
 
 # prose_of <report> — the report with its machine-read lines blanked (a `PARK:` line, a fenced block, a
-# `*_RESULT` block through the next blank line); line count kept
+# `*_RESULT` block through the next blank line); line count kept. Both openers are matched on the RAW line,
+# never a markup-stripped copy, so a prose bullet or sentence that merely names one is still prose
 prose_of() {
   awk '
     { line = $0; sub(/\r$/, "", line) }
     fence { if (line ~ /^[ \t]*(```|~~~)/) fence = 0; print ""; next }
     line ~ /^[ \t]*(```|~~~)/ { fence = 1; print ""; next }
     result { if (line !~ /[^ \t]/) { result = 0; print; next } print ""; next }
-    { t = line; sub(/^[ \t]*([-*+][ \t]+)?/, "", t); gsub(/[*`#]/, "", t); sub(/^[ \t]+/, "", t) }
-    t ~ /^PARK:/ { print ""; next }
-    t ~ /^[A-Z][A-Z0-9_]*_RESULT([^A-Za-z0-9_]|$)/ { result = 1; print ""; next }
+    line ~ /^[ \t]*PARK:/ { print ""; next }
+    line ~ /^[ \t]*(#+[ \t]+)?[A-Z][A-Z0-9_]*_RESULT:?[ \t]*$/ { result = 1; print ""; next }
     { print line }' "$1"
 }
 

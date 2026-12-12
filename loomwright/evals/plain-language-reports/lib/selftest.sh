@@ -22,7 +22,10 @@
 #   M   machine-read text is not prose (under the REAL glossary, whose terms include `park`): the CLEAN
 #       sample with its `PARK:` line scores 4/4; a `PARK: ready_for_release` line, a fenced
 #       REVIEW_HEAL_RESULT block and an unfenced `*_RESULT` block carrying `decision: READY` cost
-#       nothing; an unexplained term in prose AFTER such a block is still caught
+#       nothing, nor do a `## REVIEW_HEAL_RESULT` token-only heading block and a `SUPERVISOR_RESULT:`
+#       opener block; an unexplained term in prose AFTER such a block is still caught, and so is one
+#       after a line that only NAMES a block (a bullet, a backticked sentence, a heading with more
+#       words) or opens with a backticked `PARK:` — those lines are prose
 #   C   the committed samples/before set under the real glossary: every row scored, none NOT_SCORED
 # bash 3.2 + BSD userland + jq.
 set -uo pipefail
@@ -270,12 +273,41 @@ decision: READY
 \`\`\`
 The lane stopped at READY.
 " 'decision: READY'
+mk "$M" headblock "${mhead}## REVIEW_HEAL_RESULT
+- decision: READY
+- termination_reason: converged
+
+The checks passed.
+" 'REVIEW_HEAL_RESULT'
+mk "$M" colonblock "${mhead}SUPERVISOR_RESULT:
+- status: READY
+
+The checks passed.
+" 'SUPERVISOR_RESULT'
+# a line that only NAMES a result block, or quotes a PARK: code, is prose — what follows it is still read
+mk "$M" namebullet "${mhead}- REVIEW_HEAL_RESULT: decision READY (ready to merge)
+- the lane L8 drain stopped
+" 'REVIEW_HEAL_RESULT'
+mk "$M" namesentence "${mhead}\`SUPERVISOR_RESULT\` came back and the drain kept going.
+The worktree was removed.
+" 'SUPERVISOR_RESULT'
+mk "$M" nameheading "${mhead}## SUPERVISOR_RESULT summary
+The lane stopped.
+" 'SUPERVISOR_RESULT'
+mk "$M" parkprose "${mhead}\`PARK:\` lines mean the lane stopped.
+" 'PARK:'
 score "$M" "$REAL_G"
 expect "M the CLEAN sample with its PARK: line scores 4/4 under the real glossary" clean "4/4 outcome_first:1 decision_stated:1 terms_explained:1 details_kept:1"
 expect "M a PARK: line under Details is not an unexplained term" parkline "4/4"
 expect "M a fenced REVIEW_HEAL_RESULT block with decision: READY is not an unexplained term" fenced "4/4"
 expect "M an unfenced *_RESULT block through the next blank line is not an unexplained term" resultblock "4/4"
 expect "M an unexplained term in prose after a machine-read block is still caught" afterblock "3/4 outcome_first:1 decision_stated:1 terms_explained:0"
+expect "M a heading that is only the ## REVIEW_HEAL_RESULT token opens a block" headblock "4/4"
+expect "M a bare SUPERVISOR_RESULT: opener line opens a block" colonblock "4/4"
+expect "M a prose bullet naming a *_RESULT block is prose, the next line still read" namebullet "3/4 outcome_first:1 decision_stated:1 terms_explained:0"
+expect "M a backticked *_RESULT name in a sentence is prose, the next line still read" namesentence "3/4 outcome_first:1 decision_stated:1 terms_explained:0"
+expect "M a heading with words after the *_RESULT token is prose, the next line still read" nameheading "3/4 outcome_first:1 decision_stated:1 terms_explained:0"
+expect "M a sentence opening with a backticked PARK: is prose, not a PARK: line" parkprose "3/4 outcome_first:1 decision_stated:1 terms_explained:0"
 
 # ---- C: the committed samples under the real glossary ----------------------------------------------
 committed=0
