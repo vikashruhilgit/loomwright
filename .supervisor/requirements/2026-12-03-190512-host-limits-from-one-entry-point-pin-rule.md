@@ -1,6 +1,7 @@
 # Host limits in `commands[]`, from one entry-point pin rule
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1166
 
 > **Origin (2026-12-03).** Items 1 and 6 of the Loomwright Studio host-contract proposal, plus the kernel-limit lessons of closed PR #1079 (branch `claude/caps-contract-fields-37c19d`, head 4eab57e; ESCALATED with one MEDIUM open). Token-level pins were bypassed in every review round (`/automate --resume` re-enters the merge without `--auto-merge`; a plain `run-lock.sh release` breaks a live lock without `--force-unlock`). Use the branch and its escalation comments as evidence, not as the spec.
 
@@ -60,3 +61,9 @@ loomwright/scripts/test-build-capabilities.sh
 loomwright/docs/CAPABILITIES_CONTRACT.md
 loomwright/capabilities.json
 changelog.d/capabilities-host-limits.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-12T18:29:08Z
+- **Brief:** .supervisor/jobs/done/2026-12-12-host-limits-entry-point-pin-rule.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1166
