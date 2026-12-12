@@ -122,6 +122,8 @@ Record `until_mergeable_dispatched: {UM_DISPATCHED}` (and `until_mergeable_log: 
 
 The `SUPERVISOR_RESULT` block (schema v1, validated by the SubagentStop hook) is emitted from Phase 4.5's completion tail — one block per task. Phase 5 LOOP emits nothing. In multi-task sessions, multiple blocks appear in order; the hook validates the last one. See `docs/RESULT_SCHEMAS.md` for the full schema.
 
+**Final report:** Read `${CLAUDE_PLUGIN_ROOT}/skills/plain-language/SKILL.md` before writing it and follow it (plain summary first, technical items under `Details`); the `SUPERVISOR_RESULT` block, state files and `PARK:` lines stay exactly as they are.
+
 ## Gate Decisions
 
 Per-subtask, the deterministic `outputs_verified` + tests/lint gate decides:

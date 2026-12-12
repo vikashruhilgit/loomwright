@@ -1,5 +1,5 @@
 declare -F tal_pgrep >/dev/null && [ -n "${T:-}" ] && [ -d "$T" ] || { echo "${BASH_SOURCE[0]##*/}: run via test-automate-lanes.sh, never standalone (its kills need the suite's \$T)" >&2; exit 2; }
-# test-automate-lanes.d/15-typed-answer.sh — sourced by test-automate-lanes.sh (its own parent run and lane; needs only
+# test-automate-lanes.d/16-typed-answer.sh — sourced by test-automate-lanes.sh (its own parent run and lane; needs only
 # 00-shared's fixture, stubs and helpers).
 #
 # TA — a typed answer ("Other") for a lane question. A host (Loomwright Studio's lane card) passes the owner's own
@@ -105,8 +105,9 @@ check "TA18 a picked-label answer file has no typed key (the pre-typed shape)" \
 zq "$LA" toolu_t2 sess-123
 PFA="$P/.supervisor/automate/$PARENTA.L1.answer-pending.json"; AFA2="$LA/.supervisor/inbox/answers/toolu_t2.json"
 n2="$(claude_calls)"
-out="$(printf '%s' '{"answers":{"1":"C"},"other":{"0":"magenta\u001b[31m"}}' | STUB_LOAD=busy bash "$S" lane-answer "$LA" toolu_t2 --owner-command "$OWN" 2>&1)"; rc=$?
-check "TA19 load busy ⇒ HELD (exit 4); the pending file keeps the typed answer as given, nothing in the lane" \
+printf '%s' '{"answers":{"1":"C"},"other":{"0":"magenta\u001b[31m"}}' > "$T/ta-answers.json"
+out="$(STUB_LOAD=busy bash "$S" lane-answer "$LA" toolu_t2 --owner-command "$OWN" --answers-file "$T/ta-answers.json" </dev/null 2>&1)"; rc=$?
+check "TA19 a typed answer through --answers-file (a host's no-pipe form), load busy ⇒ HELD (exit 4); the pending file keeps the typed answer as given, nothing in the lane" \
   "$rc:$(jq -c '[.answers["1"], .other["0"]]' "$PFA" 2>/dev/null):$([ -e "$AFA2" ] && echo written || echo none):$(( $(claude_calls) - n2 ))" \
   '4:["C","magenta\u001b[31m"]:none:0'
 out="$(LOOMWRIGHT_LANE_RECHECK_S=0 run lane-answer "$LA" --deliver-pending --owner-command "/automate --resume $PARENTA")"; rc=$?

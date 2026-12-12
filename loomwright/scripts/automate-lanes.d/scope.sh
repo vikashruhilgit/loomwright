@@ -678,7 +678,9 @@ _lanes_scope_inbox_rows() {
   done
 }
 
-# lane-answer <lane_dir> scope_hold --owner-command '<cmd>' [--via <client>] [--without-gate-optout]   (stdin: {"answers": {"0": "<label>"}})
+# lane-answer <lane_dir> scope_hold --owner-command '<cmd>' [--via <client>] [--without-gate-optout] [--answer <label> [--note-file <path>] | --answers-file <path>]
+#   (no flag: stdin {"answers": {"0": "<label>"}}; the answer is read once by relay.sh _lanes_answer_input; a note is
+#   accepted and reported "note not delivered": a scope decision carries no note)
 # _lanes_scope_answer <owner_cmd> <via> — the owner's answer to a held lane's scope question (the `scope_hold` inbox
 # row), from the coordinator or a host: re-runs the check, rebuilds the SAME question (_lanes_sg_question), accepts only
 # one of its labels, records `scope re-gate: <lane> owner answered <gate>: <label> (via <client>)` on the parent run
@@ -691,7 +693,7 @@ _lanes_scope_answer() {
   local -a ga=()
   tab="$(printf '\t')"
   case "$via" in ''|*[!A-Za-z0-9_.-]*) via=cli ;; esac
-  in="$(cat)"
+  in="$LN_ANSWER_IN"
   jq -e 'type == "object"' >/dev/null 2>&1 <<<"$in" || die "lane-answer: refused — answers are not a JSON object"
   row="$(_lanes_scope_held "$LN_TABLE" | awk -F'\t' -v l="$LN_LANE" '$1 == l')"
   [ -n "$row" ] || die "lane-answer: refused — $LN_LANE is not held at the scope re-gate (no scope_hold question)"
