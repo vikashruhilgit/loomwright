@@ -5,7 +5,7 @@
 # conflict and nothing said so beforehand. The check is `automate-lanes.sh merge-overlap` (overlap.sh header: what it
 # compares); this file only finds the merge in a command and turns the check into the hook's answer.
 #
-# WHAT IT LOOKS FOR, per simple command of the Bash `command` (a quote-aware split on ; & | && || and newlines):
+# WHAT IT LOOKS FOR, per simple command of the Bash `command` (a quote-aware split on ; & | && || ( ) and newlines):
 #   `gh [-R <repo>] pr merge [<number> | <url> | <branch>] [flags]` (no target ⇒ the cwd branch's PR), and
 #   `gh api … repos/<owner>/<name>/pulls/<n>/merge` with `-X PUT` / `--method PUT`.
 #   HONEST LIMIT: a merge hidden in `eval`, an alias, a script file or a sub-shell string is not seen, and a merge made
