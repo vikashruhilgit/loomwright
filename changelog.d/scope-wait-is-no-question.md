@@ -6,3 +6,4 @@ names the coordinator's next step, the same `serialize` re-run, "now" once the a
 and `lane-scope-check` prints a `waiting —` line first. `lanes.md` step 8a says a serialized lane is not re-gated. A
 coordinator that saw only `scope_hold` for a waiting lane re-gated it and asked the owner AUT-DRIFT while the step was
 the serialize re-run (run automate-2026-12-09-005520).
+An awaited lane already closed out after its merge (`awaiting_go`, or status `done` with no park) reads ready, and `lane-scope-decide … serialize` takes it like a merged one, so a serialized lane never waits on a state that cannot come. The plain `lane-status` line gives a short form; `--json` `reason` keeps the full sentence.

@@ -83,13 +83,20 @@ has "SQW1 the inbox row says there is no owner question, and when the coordinato
   "$(sq_inbox | jq -r '.[0].question')" "L2 waits for L1 (Serialize): no owner question — the coordinator re-runs lane-scope-decide L2 serialize --after L1 --gate AUT-OVERLAP --owner-command <cmd> once L1 reads ready_for_release"
 check "SQW2 lane-status --json carries scope_wait {after, ready:false} for the waiting lane" "$(sqw_json | jq -c '.scope_wait')" '{"after":"L1","ready":false}'
 has "SQW2b … and its reason is the same sentence" "$(sqw_json | jq -r '.reason')" "L2 waits for L1 (Serialize): no owner question"
-has "SQW3 the plain lane-status line names the wait, not a bare scope_hold" "$(sq_env bash "$S" lane-status "$SGRF" 2>&1 | grep '^L2 ')" "L2  scope_hold (L2 waits for L1 (Serialize): no owner question"
+has "SQW3 the plain lane-status line names the wait, not a bare scope_hold" "$(sq_env bash "$S" lane-status "$SGRF" 2>&1 | grep '^L2 ')" "L2  scope_hold (waits for L1 after Serialize, no owner question: re-run the serialize once L1 reads ready_for_release)  item="
 has "SQW4 lane-scope-check's first line on a waiting lane is the wait" "$(sq_env bash "$S" lane-scope-check "$SGL/L2" 2>&1 | head -1)" "waiting — L2 waits for L1 (Serialize): no owner question"
 sed -i.bak 's#^- item: reqs/x.md | status: running | pr: null#- item: reqs/x.md | status: ready_for_release | pr: https://github.com/o/r/pull/7#; s/^- pause_reason: null/- pause_reason: ready_for_release/' "$SGL/L1/.supervisor/automate/$SGPAR-L1.md"
 has "SQW5 once L1 reads ready_for_release, the row says to re-run the serialize now" "$(sq_inbox | jq -r '.[0].question')" \
   "L2 waits for L1 (Serialize) and L1 now reads ready_for_release: no owner question — the coordinator re-runs lane-scope-decide L2 serialize --after L1 --gate AUT-OVERLAP --owner-command <cmd> now"
 check "SQW5b … lane-status --json reads ready:true" "$(sqw_json | jq -c '.scope_wait')" '{"after":"L1","ready":true}'
 has "SQW5c … lane-scope-check's first line says now" "$(sq_env bash "$S" lane-scope-check "$SGL/L2" 2>&1 | head -1)" "and L1 now reads ready_for_release: no owner question"
+has "SQW5d … and the plain line says now" "$(sq_env bash "$S" lane-status "$SGRF" 2>&1 | grep '^L2 ')" "waits for L1 after Serialize, no owner question: re-run the serialize now)"
+sed -i.bak 's#status: ready_for_release | pr:#status: done | pr:#; s/^- pause_reason: ready_for_release/- pause_reason: null/' "$SGL/L1/.supervisor/automate/$SGPAR-L1.md"
+check "SQW5e L1 closed out (status done, no park) still reads ready — never a wait that cannot end" "$(sqw_json | jq -c '.scope_wait')" '{"after":"L1","ready":true}'
+sed -i.bak 's/^- pause_reason: null/- pause_reason: awaiting_go/' "$SGL/L1/.supervisor/automate/$SGPAR-L1.md"
+check "SQW5f L1 closed out awaiting_go reads ready" "$(sqw_json | jq -c '.scope_wait')" '{"after":"L1","ready":true}'
+out="$(sq_env bash "$S" lane-scope-decide "$SGL/L2" serialize --after L1 --gate AUT-OVERLAP --owner-command "$OWN" 2>&1)"
+has "SQW5g lane-scope-decide takes the closed-out L1 like a merged one: past the state gate to L1's PR head (the stub gh has none)" "$out" "L1's PR #7 head unreadable"
 out="$(sq_ans '{"answers":{"0":"Revise"}}' --owner-command "$OWN")"; rc=$?
 check "SQW6 lane-answer still refuses an answer for the waiting lane (exit 1, still held)" "$rc|$(grep -c '^- pause_reason: scope_hold' "$sq_lrf" | tr -d ' ')" "1|1"
 sg_fx1

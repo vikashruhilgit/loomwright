@@ -110,7 +110,7 @@ lanes_scope_outside() {
 #              <lane> continue on a superseded requirement <item> (<old>..<new>); file set: <the line above, lane dropped>`.
 #   serialize  --after L<m> (a live lane of the wave): records `scope re-gate: scope_wait L<m> (serialize)` (lane) and
 #              `scope re-gate: <lane> serialize — scope_wait: L<m>` (parent) once, and stays held until L<m> reads
-#              ready_for_release / awaiting_merge / merged — re-run it then. Refused, nothing written, when L<m> already
+#              ready_for_release / awaiting_merge / merged, or closed out after its merge (awaiting_go / done) — re-run it then. Refused, nothing written, when L<m> already
 #              waits (directly or through others) for this lane: the wait could never end. Refused too when L<m> has
 #              ended (escalated, failed, died, gone, no_pr_stop, removed …; a rate_limit park has not ended, it can be resumed): it
 #              will never read ready without the owner, and a lane already waiting
@@ -422,7 +422,7 @@ lanes_scope_decide() {
         _lanes_sg_parent "$LN_LANE serialize — scope_wait: $after${SG_FILES:+ (shares $SG_FILES)}" \
           || echo "lane-scope-decide: WARNING — the parent ## Progress line could not be appended" >&2
       fi
-      case "$ast" in ready_for_release|awaiting_merge|merged) ;;
+      case "$ast" in ready_for_release|awaiting_merge|merged|awaiting_go|done) ;;   # awaiting_go / done: closed out after its merge
         *) echo "lane-scope-decide: held — $LN_LANE waits for $after ($ast); re-run this command once lane-wait reports $after ready_for_release"; return 0 ;;
       esac
       pr="$(_lanes_dash "$(_lanes_runfile_fields "$ap/.supervisor/automate/$ar.md" | cut -f3)")"; num="${pr##*/}"
@@ -562,18 +562,20 @@ _lanes_scope_held() {
 }
 # _lanes_sg_wait_of <table> <lane> — READ-ONLY, network-free: when <lane> is held and its last decision is `serialize
 # --after L<m>` (_lanes_scope_held: decided, a scope_wait lane), ONE `<L<m>><TAB><ready|waiting><TAB><L<m>'s park>` line,
-# exit 0; else exit 1. `ready` = L<m>'s run file parks ready_for_release or awaiting_merge — the point at which re-running
-# the same serialize integrates its head (lane-scope-decide's own rule, which also takes merged). Read from L<m>'s run
-# file, never from gh, so the inbox and lane-status stay network-free for it.
+# exit 0; else exit 1. `ready` = L<m>'s run file parks ready_for_release, awaiting_merge or awaiting_go, or reads status
+# done with no park (closed out after its merge) — the states in which re-running the same serialize integrates its head
+# (lane-scope-decide's own rule, which also takes merged from gh). Read from L<m>'s run file, never from gh, so the inbox
+# and lane-status stay network-free for it.
 _lanes_sg_wait_of() {
-  local tab row w path run p
+  local tab row w path run p st
   tab="$(printf '\t')"
   row="$(_lanes_scope_held "$1" 2>/dev/null | awk -F'\t' -v l="$2" '$1 == l && $4 == 1 && $5 != "-"')"
   [ -n "$row" ] || return 1
   IFS="$tab" read -r _ _ _ _ w _ <<<"$row"
   IFS="$tab" read -r path run <<<"$(awk -F'\t' -v l="$w" '$1 == l { r = $2 "\t" $4 } END { print r }' "$1" 2>/dev/null)"
-  p="$(_lanes_runfile_fields "$path/.supervisor/automate/$run.md" | cut -f2)"
-  case "$p" in ready_for_release|awaiting_merge) printf '%s\tready\t%s\n' "$w" "$p" ;; *) printf '%s\twaiting\t%s\n' "$w" "${p:--}" ;; esac
+  IFS="$tab" read -r st p _ <<<"$(_lanes_runfile_fields "$path/.supervisor/automate/$run.md")"
+  case "$p" in -|null|'') [ "$st" = done ] && p=done ;; esac
+  case "$p" in ready_for_release|awaiting_merge|awaiting_go|done) printf '%s\tready\t%s\n' "$w" "$p" ;; *) printf '%s\twaiting\t%s\n' "$w" "${p:--}" ;; esac
 }
 # _lanes_sg_wait_text <lane> <after> <ready|waiting> <after's park> — the ONE sentence for a serialized lane, shared by
 # the `--inbox` row, `lane-status`'s reason and lane-scope-check's `waiting —` line. It says plainly that there is no
