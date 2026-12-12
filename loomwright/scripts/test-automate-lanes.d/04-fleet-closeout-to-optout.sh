@@ -779,4 +779,4 @@ has "AF19d a repo whose .agent/generated-files.tsv declares it gets it as the co
   "#     re-run its generator on the merged tree and commit the result
 #     (here: loomwright/capabilities.json — bash loomwright/scripts/build-capabilities.sh)
 #   - anything larger stops the integration: hand it to the owner"
-rm -f "$P/.agent/generated-files.tsv"
+rm -f "$P/.agent/generated-files.tsv"; rmdir "$P/.agent" 2>/dev/null || true
