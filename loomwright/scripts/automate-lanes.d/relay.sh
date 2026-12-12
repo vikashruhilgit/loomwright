@@ -141,8 +141,9 @@ _lanes_policy_apply() {
 }
 
 # ==================================================================================================
-# lane-answer <lane_dir> <tool_use_id> --owner-command '<cmd>' [--via <client>]  (stdin: answers JSON)
-# lane-answer <lane_dir> --deliver-pending --owner-command '<cmd>'
+# lane-answer <lane_dir> <tool_use_id|scope_hold> --owner-command '<cmd>' [--via <client>]
+#             [--answer <label> [--note-file <path>] | --answers-file <path>]   (neither flag: stdin answers JSON)
+# lane-answer <lane_dir> --deliver-pending --owner-command '<cmd>'   (no answer flag: it delivers the stored one)
 #
 # A HELD answer is never lost (parallel-automate/23 F2): when admission holds the resume (exit 4), the
 # VALIDATED answers, the note and `via` — never an owner command — are kept coordinator-side in
@@ -230,11 +231,43 @@ _lanes_answer_write_resume() {
   return "$rc"
 }
 
+# _lanes_answer_input <label> <have_label> <answers_file> <note_file> [<verb>] — the answer JSON lane-answer (both
+# forms: a lane question and scope_hold) and phase-answer validate, read ONCE:
+# `--answer <label>` ⇒ {"answers":{"0":"<label>"}} (with `--note-file <path>`: its text as "note"), `--answers-file <path>`
+# ⇒ that file's JSON, neither ⇒ stdin (the original form, unchanged). The flag forms exist because a host's command gate
+# may refuse every pipe, here-string and redirect (Studio, run automate-2026-12-09-005520, events 112425 / 112428): a
+# coordinator there could not answer any lane at all. Two sources, or a file that cannot be read, is refused. Sets LN_ANSWER_IN.
+_lanes_answer_input() {
+  local label="$1" have_label="$2" afile="$3" nfile="$4" verb="${5:-lane-answer}" note
+  LN_ANSWER_IN=""
+  if [ "$have_label" = 1 ] && [ -n "$afile" ]; then die "$verb: refused — --answer and --answers-file are two answers; pass one"; fi
+  if [ -n "$nfile" ] && [ "$have_label" != 1 ]; then die "$verb: refused — --note-file goes with --answer (an --answers-file or stdin answer carries its own \"note\")"; fi
+  if [ "$have_label" = 1 ]; then
+    [ -n "$label" ] || die "$verb: refused — --answer needs a non-empty label"
+    note=""
+    if [ -n "$nfile" ]; then
+      { [ -f "$nfile" ] && [ -r "$nfile" ]; } || die "$verb: refused — note file unreadable: $nfile"
+      note="$(cat "$nfile")"
+      [ -n "$note" ] || die "$verb: refused — note file is empty: $nfile (leave --note-file out for no note)"
+    fi
+    LN_ANSWER_IN="$(jq -n -c --arg l "$label" --arg n "$note" '{answers: {"0": $l}} + (if $n == "" then {} else {note: $n} end)')" \
+      || die "$verb: refused — the answer could not be built"
+  elif [ -n "$afile" ]; then
+    { [ -f "$afile" ] && [ -r "$afile" ]; } || die "$verb: refused — answers file unreadable: $afile"
+    LN_ANSWER_IN="$(cat "$afile")"
+  else
+    LN_ANSWER_IN="$(cat)"
+  fi
+}
+
 lanes_answer() {
-  local dir="" id="" owner="" via=cli deliver=0
+  local dir="" id="" owner="" via=cli deliver=0 alabel="" ahave=0 afile="" nfile=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --owner-command) _lanes_need "$#" lane-answer "$1"; owner="$2"; shift 2 ;;
+      --answer) _lanes_need "$#" lane-answer "$1"; alabel="$2"; ahave=1; shift 2 ;;
+      --answers-file) _lanes_need "$#" lane-answer "$1"; [ -n "$2" ] || die "lane-answer: refused — --answers-file needs a path"; afile="$2"; shift 2 ;;
+      --note-file) _lanes_need "$#" lane-answer "$1"; [ -n "$2" ] || die "lane-answer: refused — --note-file needs a path"; nfile="$2"; shift 2 ;;
       --via) _lanes_need "$#" lane-answer "$1"; via="${2:-cli}"; shift 2 ;;
       --deliver-pending) deliver=1; shift ;;
       --without-gate-optout) LN_WITHOUT_OPTOUT=1; shift ;;
@@ -244,18 +277,20 @@ lanes_answer() {
   _lane_ctx "$dir" || die "lane-answer: not a lane: ${dir:-<none>}"
   if [ "$deliver" = 1 ]; then
     [ -z "$id" ] || die "lane-answer: --deliver-pending takes no tool_use_id (it delivers the stored one)"
+    { [ "$ahave" = 0 ] && [ -z "$afile$nfile" ]; } || die "lane-answer: --deliver-pending takes no answer (it delivers the stored one)"
     _lanes_deliver_pending "$owner"; return $?
   fi
   # `scope_hold` is the id `lane-status --inbox` gives a lane held at the scope re-gate: the owner's answer there is a
   # scope decision (scope.sh _lanes_scope_answer), never an answer file written into the lane
-  if [ "$id" = scope_hold ]; then _lanes_scope_answer "$owner" "$via"; return $?; fi
+  if [ "$id" = scope_hold ]; then _lanes_answer_input "$alabel" "$ahave" "$afile" "$nfile"; _lanes_scope_answer "$owner" "$via"; return $?; fi
   case "$id" in ''|*[!A-Za-z0-9_-]*) die "lane-answer: bad tool_use_id '$id'" ;; esac
   local qf="$LN_INBOX/questions/$id.json" af="$LN_INBOX/answers/$id.json" last in out rc pf sup
   if sup="$(_lanes_superseded_msg "$LN_INBOX" "$id")"; then die "lane-answer: refused — $sup"; fi
   [ -s "$qf" ] || die "lane-answer: refused — no recorded question $id"
   [ -e "$af" ] && die "lane-answer: refused — $id already answered"
   last="$(_lanes_answer_parked "$id")" || die "lane-answer: refused — $last"
-  in="$(cat)"
+  # read only after every id / state refusal, as stdin always was: a bad or stale id fails fast, never waits on stdin
+  _lanes_answer_input "$alabel" "$ahave" "$afile" "$nfile"; in="$LN_ANSWER_IN"
   jq -e 'type == "object"' >/dev/null 2>&1 <<<"$in" || die "lane-answer: refused — answers are not a JSON object"
   out="$(_lanes_validate_answers "$qf" "$in")" || die "lane-answer: refused — $(sed -E 's/^jq: error \(at [^)]*\): //' <<<"$out")"
   local sid; sid="$(jq -r '.session_id // empty' <<<"$last")"; [ -n "$sid" ] || sid="$(_lanes_session_id)"
