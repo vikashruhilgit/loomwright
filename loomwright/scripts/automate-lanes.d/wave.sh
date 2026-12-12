@@ -122,9 +122,10 @@ _lanes_fc_finalize() {
 #                  `fleet-closeout: pull FAILED — <reason>`, exit 2, nothing else runs. Mode off: skipped.
 #   2. per lane    (lane-status): already `## Status: done` ⇒ closed out. A `.meta-push-failed` marker ⇒
 #                  `human — <lane> meta-push-failed: <reason>`. A `.closeout-leftover` marker (written by
-#                  lane-convert-ready on a close-out leftover — checked before and after the backstop) ⇒
-#                  `human — <lane> closeout leftover: <line 1> — fix it by hand, then remove the marker`,
-#                  never closed out. `merged` (or closeout's `awaiting_go`)
+#                  closeout-settle --record-marker in lane-convert-ready — checked before and after the
+#                  backstop) ⇒ `human — <lane> closeout leftover: <line 1: kind name — why; to salvage:
+#                  command — row 1's whole command when the 200 chars cut it>[ (+<n> more in the marker)]
+#                  — fix it by hand, then remove the marker`, never closed out. `merged` (or closeout's `awaiting_go`)
 #                  with no live lane process and no live merge watcher ⇒ BACKSTOP: `lane-convert-ready
 #                  <lane_dir>` — the existing sanctioned coordinator→lane closeout path (closeout
 #                  --no-trail + A1 finalize + pushes), run again once when that call only converted a
@@ -169,9 +170,19 @@ lanes_fleet_closeout() {
   rf="$primary/.supervisor/automate/$parent.md"; table="$primary/.supervisor/automate/$parent.lanes"
   _lanes_single_parent "$rf" && single=1   # `- parallel: 1` ⇒ the per-lane tokens line (step 5)
   _fc() { echo "fleet-closeout: $*"; }
-  # A lane whose close-out left a step undone (lane-convert-ready's `.closeout-leftover` marker) is the
-  # human's: never closed out, checked off or removed while the marker exists.
-  _fc_leftover() { _fc "human — $lane closeout leftover: $(head -1 "$lo" 2>/dev/null | cut -c1-200) — fix it by hand, then remove the marker $lo"; }
+  # A lane whose close-out left a step undone (the `.closeout-leftover` marker closeout-settle wrote in
+  # lane-convert-ready) is the human's: never closed out, checked off or removed while the marker exists.
+  # Line 1 is settle's ≤ 200-char summary `<kind> <name> — <why>; to salvage: <command>`; the rows after it
+  # are its 8-column leftover rows. When the 200 chars cut the command off, the cut tail is replaced by row
+  # 1's whole command (column 8), so the line always names it; more rows are counted, never dropped.
+  _fc_leftover() {
+    local l1 c8 nr
+    l1="$(head -1 "$lo" 2>/dev/null | cut -c1-200)"
+    c8="$(awk -F'\t' 'NR > 1 && $1 == "leftover" { print $8; exit }' "$lo" 2>/dev/null)"
+    nr="$(awk -F'\t' 'NR > 1 && $1 == "leftover" { n++ } END { print n + 0 }' "$lo" 2>/dev/null)"
+    if [ -n "$c8" ]; then case "$l1" in *"; to salvage: $c8") ;; *) l1="${l1%%; to salvage: *}; to salvage: $c8" ;; esac; fi
+    _fc "human — $lane closeout leftover: $l1$([ "${nr:-0}" -gt 1 ] && printf ' (+%s more in the marker)' "$((nr - 1))") — fix it by hand, then remove the marker $lo"
+  }
   # #618: script events — a fixed code per failure line; `pass` (which closes the open threads of this
   # step) only when this call reported nothing worse. Lane-level lines are lane-remove's own events.
   local fc_bad=0
