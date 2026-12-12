@@ -13,7 +13,8 @@
 #   pr create, Progress line, worktree removed, primary byte-identical) · W2 idempotent re-run (done) ·
 #   W3 refusals (PR not OPEN, lane not parked, branch on origin, local branch, live lock) — nothing
 #   created · W4 STOPs (ci failure, bump failure, conflict) — nothing pushed, worktree kept · W5 no
-#   ci-local / no bump-version ⇒ skipped lines, PR still opened · W6 static guards + mutation controls
+#   ci-local / no bump-version ⇒ skipped lines, PR still opened · W6 static guards + mutation controls ·
+#   W10 a conflict on a file .agent/generated-files.tsv declares is regenerated (mixed / failing ⇒ STOP)
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -432,6 +433,135 @@ check "W8k lane-status still reads the wave record (lanes + PR) with the overlap
   "$(bash "$L" lane-status "$RFC" --json 2>/dev/null | jq -c --arg u "$URL8" '[.waves[] | select(.pr == $u) | .lanes]')" '[["L1","L2"]]'
 check "W8l no lane was held or reordered: both lane PR heads are merged parents" \
   "$(git --git-dir="$ORIGIN" log --merges --format=%P "main..wave/$C-w1" | awk '{ print $2 }' | sort | paste -sd ',' -)" "$(printf '%s\n%s\n' "$(cat "$T/gh/head.31")" "$(cat "$T/gh/head.32")" | sort | paste -sd ',' -)"
+
+# ---- W10: a conflict on a DECLARED generated file is regenerated on the merged tree ------------------
+# .agent/generated-files.tsv declares gen.json, written by tools/gen.sh from inputs/*.txt (a stand-in for
+# loomwright/capabilities.json + build-capabilities.sh). Two lanes each add an input and their own regenerated
+# gen.json ⇒ gen.json conflicts. wave-build regenerates it (both inputs), commits the merge and opens the PR.
+# A mixed conflict (gen.json + a hand-written file) still STOPs, as does a generator that fails.
+git -C "$T/other" pull -q --ff-only origin main 2>/dev/null
+mkdir -p "$T/other/.agent" "$T/other/tools" "$T/other/inputs"
+printf '# fixture\ngen.json\tbash tools/gen.sh\n' > "$T/other/.agent/generated-files.tsv"
+cat > "$T/other/tools/gen.sh" <<'GEOF'
+#!/usr/bin/env bash
+echo "$PWD" >> "$WB_T/gen.calls"
+[ "${STUB_GEN_RC:-0}" = 0 ] || { echo "gen: stub failure"; exit "$STUB_GEN_RC"; }
+[ "${STUB_GEN_MODE:-}" != markers ] || exit 0   # writes nothing: gen.json keeps the merge's conflict markers
+cat inputs/*.txt > gen.json
+[ "${STUB_GEN_MODE:-}" != stray ] || echo stray > extra.txt   # also writes a file it is not declared for
+GEOF
+echo base > "$T/other/inputs/0-base.txt"; echo base > "$T/other/gen.json"; echo hand > "$T/other/hand.txt"
+git -C "$T/other" add -A; git -C "$T/other" commit -qm "generated-file fixture"; git -C "$T/other" push -q origin main 2>/dev/null
+git -C "$P" pull -q --ff-only origin main 2>/dev/null
+pl="$(bash "$L" wave-plan "$RFA" 2>&1)"
+has "W10 wave-plan's conflict rules name the declared generated file and its generator (from the table)" "$pl" \
+  "#     (here: gen.json — bash tools/gen.sh)"
+# w10_lane <parent> <n> <item> <pr> <input> [<hand.txt content>] — an input + its regenerated gen.json (+ hand.txt)
+w10_lane() {
+  local d
+  mk_lane "$1" "$2" "$3" "$4" "inputs/$5.txt" "$5"
+  d="$T/work/primary-lanes/$1/L$2"
+  (cd "$d" && cat inputs/*.txt > gen.json)
+  [ -z "${6:-}" ] || echo "$6" > "$d/hand.txt"
+  git -C "$d" add -A; git -C "$d" commit -qm "lane $2 regenerated gen.json"; git -C "$d" push -q origin "feature/$1-$2" 2>/dev/null
+  git -C "$d" rev-parse HEAD > "$T/gh/head.$4"; git -C "$d" diff --name-only "origin/main...HEAD" > "$T/gh/diff.$4"
+}
+G=automate-2026-12-12-100000; RFG="$P/.supervisor/automate/$G.md"
+mk_parent "$G" "- wave: 1 | items: $IA, $IB"
+w10_lane "$G" 1 "$IA" 61 a; w10_lane "$G" 2 "$IB" 62 b
+: > "$T/gen.calls"
+out="$(wb "$RFG")"; rc=$?
+printf '%s\n' "$out" | sed 's/^/       | /'
+URLG="$(printf '%s\n' "$out" | sed -n 's/^wave-build: opened — \(https:[^ ]*\).*/\1/p')"
+check "W10a two lanes' gen.json conflict ⇒ regenerated, not STOPPED: exit 0, the wave PR opened" "$rc:$([ -n "$URLG" ] && echo opened)" "0:opened"
+has "W10b … one regenerated line naming the file, its generator and the lane" "$out" \
+  "wave-build: regenerated — gen.json by its generator on the merged tree (bash tools/gen.sh), merging L2 (PR #62)"
+check "W10c … the wave branch's gen.json is the generator's output over BOTH lanes' inputs" \
+  "$(git --git-dir="$ORIGIN" show "wave/$G-w1:gen.json" | paste -sd ',' -)" "base,a,b"
+check "W10d … both lane merges are --no-ff merge commits carrying the exact heads, in planner order" \
+  "$(git --git-dir="$ORIGIN" log --first-parent --reverse --merges --format='%P|%s' "main..wave/$G-w1" | awk -F'|' '{ split($1, p, " "); print p[2] "|" $2 }' | paste -sd ';' -)" \
+  "$(cat "$T/gh/head.61")|Merge lane L1 ($IA) PR #61;$(cat "$T/gh/head.62")|Merge lane L2 ($IB) PR #62"
+check "W10e … the generator ran once, inside the temporary worktree" \
+  "$(grep -c . "$T/gen.calls" | tr -d ' '):$(case "$(head -1 "$T/gen.calls")" in "$T/tmp/automate-wave-$G-w1."*/wt) echo in-wt ;; *) head -1 "$T/gen.calls" ;; esac)" "1:in-wt"
+has "W10f … and the wave PR body lists the regenerated file and its lane" "$(cat "$T/gh/create.$(ncreate)")" \
+  "- Regenerated on a merge conflict (by the generator \`.agent/generated-files.tsv\` declares, on the merged tree): gen.json (L2)"
+# W10g — mixed: gen.json AND hand-written hand.txt conflict ⇒ the plain conflict STOP, no regeneration
+H=automate-2026-12-12-110000; RFH="$P/.supervisor/automate/$H.md"
+mk_parent "$H" "- wave: 1 | items: $IA, $IB"
+w10_lane "$H" 1 "$IA" 63 c "hand by L1"; w10_lane "$H" 2 "$IB" 64 d "hand by L2"
+: > "$T/gen.calls"
+out="$(wb "$RFH")"; rc=$?
+KW="$(kept_wt "$out")"
+check "W10g a mixed conflict (generated + hand-written) ⇒ STOPPED merge_conflict naming both files, exit 2" "$rc:$(printf '%s\n' "$out" | tail -n1)" \
+  "2:wave-build: STOPPED — conflict merging L2 (PR #64) in gen.json, hand.txt — integrate by hand per wave-plan's conflict rules; worktree kept at $KW"
+check "W10h … no generator ran, no regenerated line, the merge aborted clean, nothing pushed" \
+  "$(grep -c . "$T/gen.calls" | tr -d ' '):$(printf '%s\n' "$out" | grep -c '^wave-build: regenerated' | tr -d ' '):$(git -C "$KW" status --porcelain | wc -l | tr -d ' '):$(origin_has "wave/$H-w1")" "0:0:0:no"
+drop_local "$KW" "wave/$H-w1"
+# W10i — a generator that fails ⇒ STOPPED regen_failed, the merge aborted, nothing pushed
+I=automate-2026-12-12-120000; RFI="$P/.supervisor/automate/$I.md"
+mk_parent "$I" "- wave: 1 | items: $IA, $IB"
+w10_lane "$I" 1 "$IA" 65 e; w10_lane "$I" 2 "$IB" 66 f
+ev_on; out="$(STUB_GEN_RC=3 wb "$RFI")"; rc=$?; ev_off
+KW="$(kept_wt "$out")"
+check "W10i a failing generator ⇒ STOPPED naming the file, the generator and its exit, exit 2" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c "^wave-build: STOPPED — conflict merging L2 (PR #66) in gen.json: its generator failed (bash tools/gen.sh exit 3) — log .*/regen.log — merge aborted; nothing pushed; worktree kept at " | tr -d ' ')" "2:1"
+check "W10j … one script event fail/regen_failed; merge aborted clean (no MERGE_HEAD); nothing pushed" \
+  "$(ev_got):$(git -C "$KW" rev-parse -q --verify MERGE_HEAD >/dev/null && echo merging || echo none):$(git -C "$KW" status --porcelain | wc -l | tr -d ' '):$(origin_has "wave/$I-w1")" \
+  "automate-wave/wave-build/fail/regen_failed:none:0:no"
+drop_local "$KW" "wave/$I-w1"
+# W10i2/W10i3 — the two failures found AFTER the files are staged still name the conflicted file (gen.json), never
+# an empty `in :` — a generator leaving conflict markers, and one also writing a file it is not declared for
+for w10m in markers stray; do
+  I2="automate-2026-12-12-12$([ "$w10m" = markers ] && echo 1 || echo 2)000"; RFI2="$P/.supervisor/automate/$I2.md"
+  mk_parent "$I2" "- wave: 1 | items: $IA, $IB"
+  w10_lane "$I2" 1 "$IA" "$([ "$w10m" = markers ] && echo 71 || echo 73)" "m1$w10m"; w10_lane "$I2" 2 "$IB" "$([ "$w10m" = markers ] && echo 72 || echo 74)" "m2$w10m"
+  out="$(STUB_GEN_MODE=$w10m wb "$RFI2")"; rc=$?
+  KW="$(kept_wt "$out")"
+  # the stray file stays in the kept worktree as evidence (merge --abort leaves untracked files; the STOP line names it)
+  if [ "$w10m" = markers ]; then why="gen.json still carries conflict markers after its generator ran"; n2=72; left=""
+  else why="its generator also changed files it is not declared for (extra.txt)"; n2=74; left="?? extra.txt"; fi
+  check "W10i-$w10m a generator that $([ "$w10m" = markers ] && echo 'leaves conflict markers' || echo 'writes an undeclared file') ⇒ STOPPED regen_failed naming gen.json, merge aborted clean, nothing pushed" \
+    "$rc:$(printf '%s\n' "$out" | tail -n1):$(git -C "$KW" rev-parse -q --verify MERGE_HEAD >/dev/null && echo merging || echo none):$(git -C "$KW" status --porcelain --untracked-files=all):$(origin_has "wave/$I2-w1")" \
+    "2:wave-build: STOPPED — conflict merging L2 (PR #$n2) in gen.json: $why — merge aborted; nothing pushed; worktree kept at $KW:none:$left:no"
+  drop_local "$KW" "wave/$I2-w1"
+done
+# W10m — the TABLE itself conflicts (two lanes each append their own row) beside a gen.json conflict ⇒ the plain
+# merge_conflict STOP naming both, no generator run: a half-merged table is never read as a declaration
+M10=automate-2026-12-12-125000; RFM10="$P/.supervisor/automate/$M10.md"
+mk_parent "$M10" "- wave: 1 | items: $IA, $IB"
+for n10 in 1 2; do
+  it10="$IA"; [ "$n10" = 1 ] || it10="$IB"
+  w10_lane "$M10" "$n10" "$it10" "7$((4 + n10))" "t$n10"
+  d10="$T/work/primary-lanes/$M10/L$n10"
+  printf 'new%s.json\tbash tools/gen.sh\n' "$n10" >> "$d10/.agent/generated-files.tsv"
+  git -C "$d10" commit -qam "lane $n10 declares new$n10.json"; git -C "$d10" push -q origin "feature/$M10-$n10" 2>/dev/null
+  git -C "$d10" rev-parse HEAD > "$T/gh/head.7$((4 + n10))"; git -C "$d10" diff --name-only "origin/main...HEAD" > "$T/gh/diff.7$((4 + n10))"
+done
+: > "$T/gen.calls"
+out="$(wb "$RFM10")"; rc=$?
+KW="$(kept_wt "$out")"
+check "W10m the table itself conflicted (beside gen.json) ⇒ STOPPED merge_conflict naming both, no generator run, merge aborted clean" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1):$(grep -c . "$T/gen.calls" | tr -d ' '):$(git -C "$KW" status --porcelain | wc -l | tr -d ' ')" \
+  "2:wave-build: STOPPED — conflict merging L2 (PR #76) in .agent/generated-files.tsv, gen.json — integrate by hand per wave-plan's conflict rules; worktree kept at $KW:0:0"
+drop_local "$KW" "wave/$M10-w1"
+# W10k — mutation control: with the table row removed the SAME two-lane fixture STOPs (the table is load-bearing)
+J=automate-2026-12-12-130000; RFJ="$P/.supervisor/automate/$J.md"
+mk_parent "$J" "- wave: 1 | items: $IA, $IB"
+git -C "$T/other" pull -q --ff-only origin main 2>/dev/null
+printf '# fixture, no rows\n' > "$T/other/.agent/generated-files.tsv"
+git -C "$T/other" commit -qam "undeclare gen.json"; git -C "$T/other" push -q origin main 2>/dev/null
+git -C "$P" pull -q --ff-only origin main 2>/dev/null
+w10_lane "$J" 1 "$IA" 67 g; w10_lane "$J" 2 "$IB" 68 h
+out="$(wb "$RFJ")"; rc=$?
+KW="$(kept_wt "$out")"
+check "W10k mutation: gen.json NOT declared ⇒ the same conflict STOPs merge_conflict (the table, not a hard-coded path, decides)" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1)" \
+  "2:wave-build: STOPPED — conflict merging L2 (PR #68) in gen.json — integrate by hand per wave-plan's conflict rules; worktree kept at $KW"
+drop_local "$KW" "wave/$J-w1"
+
+# W10l the repo's own table declares loomwright/capabilities.json with its generator (the live case)
+check "W10l this repo's .agent/generated-files.tsv declares loomwright/capabilities.json ⇒ build-capabilities.sh" \
+  "$(bash -c '. "$1"; _lanes_gen_of "$2" loomwright/capabilities.json' _ "$L" "$(cd "$HERE/../.." && pwd)" 2>/dev/null)" "bash loomwright/scripts/build-capabilities.sh"
 
 # ---- W9: the base comes from resolve-base-branch.sh (AC2 / AC9) -------------------------------------
 # origin/HEAD stays → main, but the gitignored .supervisor/config.json names `release` (a branch one
