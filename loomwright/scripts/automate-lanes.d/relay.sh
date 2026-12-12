@@ -246,6 +246,7 @@ _lanes_answer_input() {
     if [ -n "$nfile" ]; then
       { [ -f "$nfile" ] && [ -r "$nfile" ]; } || die "lane-answer: refused — note file unreadable: $nfile"
       note="$(cat "$nfile")"
+      [ -n "$note" ] || die "lane-answer: refused — note file is empty: $nfile (leave --note-file out for no note)"
     fi
     LN_ANSWER_IN="$(jq -n -c --arg l "$label" --arg n "$note" '{answers: {"0": $l}} + (if $n == "" then {} else {note: $n} end)')" \
       || die "lane-answer: refused — the answer could not be built"

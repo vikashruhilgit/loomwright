@@ -44,8 +44,8 @@
 #        [--answer <label> [--note-file <path>] | --answers-file <path>]
 #        the answer: --answer (question "0"; the note read from --note-file), or --answers-file (a file holding the JSON
 #        below), else stdin: {"answers":{"0":"<label>"},"note":"<optional free text>"} — the flags need no pipe or
-#        redirect (a host's command gate may refuse both); --answer with --answers-file, or --note-file without
-#        --answer, is refused; validates, records, resumes
+#        redirect (a host's command gate may refuse both); --answer with --answers-file, --note-file without
+#        --answer, or an empty --note-file, is refused; validates, records, resumes
 #        (HELD, or BLOCKED on a missing gate opt-out ⇒ the validated answer is kept coordinator-side,
 #        the lane reads answer_pending)
 #   lane-answer <lane_dir> --deliver-pending --owner-command '<cmd>' [--without-gate-optout]

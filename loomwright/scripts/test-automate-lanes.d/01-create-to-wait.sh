@@ -336,6 +336,11 @@ out="$(ansf --answers-file "$T/kf-answers.json" --note-file "$T/kf-note.txt" --o
 check "KF3 --note-file without --answer ⇒ refused exit 1" "$rc|$(printf '%s' "$out" | grep -c 'note-file goes with --answer' | tr -d ' ')" "1|1"
 out="$(ansf --answers-file "$T/kf-missing.json" --owner-command "$OWN")"; rc=$?
 check "KF4 an unreadable --answers-file ⇒ refused exit 1, nothing written" "$rc|$(printf '%s' "$out" | grep -c 'answers file unreadable' | tr -d ' ')|$([ -e "$AF" ] && echo written || echo none)" "1|1|none"
+: > "$T/kf-empty-note.txt"
+out="$(ansf --answer Red --note-file "$T/kf-empty-note.txt" --owner-command "$OWN")"; rc=$?
+check "KF5 an empty --note-file ⇒ refused exit 1, nothing written (never read as no note)" "$rc|$(printf '%s' "$out" | grep -c 'note file is empty' | tr -d ' ')|$([ -e "$AF" ] && echo written || echo none)" "1|1|none"
+out="$(LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L2" --deliver-pending --answer Red --owner-command "$OWN" </dev/null 2>&1)"; rc=$?
+check "KF6 --deliver-pending with an answer flag ⇒ refused exit 1, nothing written" "$rc|$(printf '%s' "$out" | grep -c 'deliver-pending takes no answer' | tr -d ' ')|$([ -e "$AF" ] && echo written || echo none)" "1|1|none"
 n1="$(claude_calls)"
 out="$(ansf --answers-file "$T/kf-answers.json" --owner-command "$OWN" --via test)"; rc=$?
 check "K7 valid multiSelect answer accepted (from --answers-file, no stdin)" "$rc" 0
