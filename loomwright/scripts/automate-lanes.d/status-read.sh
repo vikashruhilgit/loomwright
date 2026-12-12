@@ -625,7 +625,17 @@ _lanes_status_doc() {
   local tz; tz="$(date +%z 2>/dev/null)"
   case "$tz" in [+-][0-9][0-9][0-9][0-9]) tz="$(( (10#${tz:1:2} * 3600 + 10#${tz:3:2} * 60) * (${tz:0:1}1) ))" ;; *) tz=null ;; esac
   local hj; hj="$(_lanes_hold_json "$prf")"   # status.sh: each lane's effective automate-hold.sh hold
-  printf '%s' "$lanes" | jq -s -c --arg parent "$parent" --arg primary "$primary" --arg at "$(now_utc)" --argjson m "$m" --arg rs "$rs" --argjson tz "$tz" --argjson wv "$wv" --argjson hj "$hj" \
+  # sw: each lane held after a `serialize --after L<m>` decision (scope.sh _lanes_sg_wait_of): {after, ready, next}. Its
+  # lane line reads `scope_hold (<next>)` and its JSON carries `scope_wait`, so no reader takes the wait for an undecided
+  # re-gate (2026-12-12: a coordinator saw only `scope_hold`, re-gated L9 and asked the owner AUT-DRIFT).
+  local sw="{}" swl swa sws swp
+  while IFS="$tab" read -r swl swa sws swp; do
+    [ -n "$swl" ] || continue
+    sw="$(jq -c --arg l "$swl" --arg a "$swa" --arg r "$sws" --arg n "$(_lanes_sg_wait_text "$swl" "$swa" "$sws" "$swp")" \
+      '. + {($l): {after: $a, ready: ($r == "ready"), next: $n}}' <<<"$sw" 2>/dev/null)" || sw="{}"
+  done <<<"$(_lanes_scope_held "$table" 2>/dev/null | awk -F'\t' '$4 == 1 && $5 != "-" { print $1 }' | while IFS= read -r swl; do
+      printf '%s\t%s\n' "$swl" "$(_lanes_sg_wait_of "$table" "$swl")"; done)"
+  printf '%s' "$lanes" | jq -s -c --arg parent "$parent" --arg primary "$primary" --arg at "$(now_utc)" --argjson m "$m" --arg rs "$rs" --argjson tz "$tz" --argjson wv "$wv" --argjson hj "$hj" --argjson sw "$sw" \
     --arg hint "$hint" --arg mp "$(_lanes_trip_live "$primary/.supervisor/automate/$parent.memory-pressure" && echo true || echo false)" \
     --arg single "$(_lanes_single_parent "$prf" && echo true || echo false)" \
     '. as $L
@@ -641,7 +651,10 @@ _lanes_status_doc() {
                   else {wave: ((([$wv[].wave | numbers] | max) // 0) + 1), lanes: [$rest[].lane]} end),
       machine: $m,
       memory_pressure: ($mp == "true"), keep_awake_suggestion: (if $hint == "" then null else $hint end),
-      lanes: [.[] | . + {hold: ($hj.lanes[.lane] // null)}]}'
+      lanes: [.[] | . + {hold: ($hj.lanes[.lane] // null)}
+        | if .state == "scope_hold" and $sw[.lane] != null
+          then . + {scope_wait: {after: $sw[.lane].after, ready: $sw[.lane].ready}, reason: $sw[.lane].next}
+          else . + {scope_wait: null} end]}'
 }
 
 # _LANES_RENDER_HEAD — jq defs for the header line (hdr) and each lane's first line (lane1), shared by

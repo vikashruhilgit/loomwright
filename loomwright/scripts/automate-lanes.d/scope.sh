@@ -274,6 +274,13 @@ lanes_scope_check() {
   [ "$#" -eq 1 ] || die "lane-scope-check: usage: lane-scope-check <lane_dir|L<n>>"
   dir="$(_lanes_resolve "$target")"
   _lane_ctx "$dir" || die "lane-scope-check: not a lane: $target"
+  # a serialized lane is not re-gated: its first line says it waits and what the next step is (the lines below are the
+  # same read-only check, for the record — none of them is an owner question while the wait stands)
+  local wl ww wst wp
+  if wl="$(_lanes_sg_wait_of "$LN_TABLE" "$LN_LANE")"; then
+    IFS="$(printf '\t')" read -r ww wst wp <<<"$wl"
+    printf 'waiting — %s\n' "$(_lanes_sg_wait_text "$LN_LANE" "$ww" "$wst" "$wp")"
+  fi
   _lanes_sg_check
   printf '%s\n' "$SG_OUT"
 }
@@ -553,6 +560,33 @@ _lanes_scope_held() {
         printf '%s\n' "$row"
       done
 }
+# _lanes_sg_wait_of <table> <lane> — READ-ONLY, network-free: when <lane> is held and its last decision is `serialize
+# --after L<m>` (_lanes_scope_held: decided, a scope_wait lane), ONE `<L<m>><TAB><ready|waiting><TAB><L<m>'s park>` line,
+# exit 0; else exit 1. `ready` = L<m>'s run file parks ready_for_release or awaiting_merge — the point at which re-running
+# the same serialize integrates its head (lane-scope-decide's own rule, which also takes merged). Read from L<m>'s run
+# file, never from gh, so the inbox and lane-status stay network-free for it.
+_lanes_sg_wait_of() {
+  local tab row w path run p
+  tab="$(printf '\t')"
+  row="$(_lanes_scope_held "$1" 2>/dev/null | awk -F'\t' -v l="$2" '$1 == l && $4 == 1 && $5 != "-"')"
+  [ -n "$row" ] || return 1
+  IFS="$tab" read -r _ _ _ _ w _ <<<"$row"
+  IFS="$tab" read -r path run <<<"$(awk -F'\t' -v l="$w" '$1 == l { r = $2 "\t" $4 } END { print r }' "$1" 2>/dev/null)"
+  p="$(_lanes_runfile_fields "$path/.supervisor/automate/$run.md" | cut -f2)"
+  case "$p" in ready_for_release|awaiting_merge) printf '%s\tready\t%s\n' "$w" "$p" ;; *) printf '%s\twaiting\t%s\n' "$w" "${p:--}" ;; esac
+}
+# _lanes_sg_wait_text <lane> <after> <ready|waiting> <after's park> — the ONE sentence for a serialized lane, shared by
+# the `--inbox` row, `lane-status`'s reason and lane-scope-check's `waiting —` line. It says plainly that there is no
+# owner question (run automate-2026-12-09-005520, 2026-12-12: a coordinator re-gated a waiting L9 as if it were held
+# undecided and asked the owner AUT-DRIFT, while the step was the serialize re-run).
+_lanes_sg_wait_text() {
+  if [ "$3" = ready ]; then
+    printf '%s waits for %s (Serialize) and %s now reads %s: no owner question — the coordinator re-runs lane-scope-decide %s serialize --after %s --gate AUT-OVERLAP --owner-command <cmd> now' "$1" "$2" "$2" "$4" "$1" "$2"
+  else
+    printf '%s waits for %s (Serialize): no owner question — the coordinator re-runs lane-scope-decide %s serialize --after %s --gate AUT-OVERLAP --owner-command <cmd> once %s reads ready_for_release' "$1" "$2" "$1" "$2" "$2"
+  fi
+}
+
 # _lanes_sg_question [<hold kind>] — after _lane_ctx + _lanes_sg_check: the OWNER question the held lane's check calls
 # for, the ONE builder of both its `lane-status --inbox` row and `lane-answer <lane> scope_hold`'s validation (so a host
 # shows and answers exactly one question). <hold kind> is _lanes_scope_held's column 6 (plain | drift | unreadable, read
@@ -641,8 +675,10 @@ _lanes_scope_inbox_rows() {
   tab="$(printf '\t')"
   _lanes_scope_held "$1" | while IFS="$tab" read -r lane path at d w k; do
     if [ "$d" = 1 ] && [ "$w" != - ]; then
-      jq -n -c --arg at "$at" --arg l "$lane" --arg w "$w" '{at: $at, lane: $l, id: "scope_hold", qs: [{header: "scope_wait",
-        question: ($l + " waits for " + $w + " (Serialize): re-run lane-scope-decide " + $l + " serialize --after " + $w + " --gate AUT-OVERLAP --owner-command <cmd> once " + $w + " reads ready_for_release"), options: []}]}'
+      local wst wp
+      IFS="$tab" read -r _ wst wp <<<"$(_lanes_sg_wait_of "$1" "$lane")"
+      jq -n -c --arg at "$at" --arg l "$lane" --arg w "$w" --arg q "$(_lanes_sg_wait_text "$lane" "$w" "${wst:-waiting}" "${wp:--}")" \
+        '{at: $at, lane: $l, id: "scope_hold", qs: [{header: "scope_wait", question: $q, options: []}]}'
     else
       ( if _lane_ctx "$path" >/dev/null 2>&1; then _lanes_sg_held_check "$k"; _lanes_sg_question "$k"; fi
         [ -n "${SQ_Q:-}" ] || SQ_Q="$(jq -n -c --arg l "$lane" '{header: "AUT-OVERLAP", options: [],
