@@ -334,7 +334,9 @@ EOF
 }
 
 # closeout-classify [--run <run_id> --item <path> --pr <url>] [--record <runfile>]
-# SKILL §1.5 / §6 step 1 "Close-out leftover gate" is the spec. Reads ONE closeout
+# SKILL §1.5 / §6 step 1 "Close-out leftover gate" is the spec. Its one caller is closeout-settle
+# (automate-trail.d/closeout-settle.sh), the close-out leftover handler every closeout caller pipes
+# to: classify decides complete-vs-leftover, settle classes each leftover safe/unsafe. Reads ONE closeout
 # invocation's output on stdin and classifies ONLY its `closeout: ` lines (the
 # passed-through `brief-repair:` / `trail-pr:` lines are ignored, except that a
 # non-skip brief-repair line, and a `trail-pr: opened …` / `trail-pr: pushed …` line

@@ -15,7 +15,7 @@ grep -qxF -- "- [x] $REQ" "$P/$RF_REL" && grep -qF -- "- **PR:** $PRURL" "$P/$RE
 grep -qE "^trail-pr $P/$RF_REL --reason closeout\$" "$SPYLOG" && ok "(CO1) A's trail via the dispatcher" || no "(CO1) no trail-pr call for A"
 grep -qE "^closeout $P/$RF_REL $REQ $PRURL\$" "$SPYLOG" && ! grep -q -- '--session-id' "$SPYLOG" && ok "(CO1) closeout called without --session-id (its own lock)" || no "(CO1) closeout call: $(grep '^closeout' "$SPYLOG" | tr '\n' '|')"
 grep -qE '^- .* closeout https://github.com/acme/widgets/pull/7: closeout: checked' "$P/$RF_REL" && ok "(CO1) A's Progress carries its closeout lines" || no "(CO1) A Progress missing closeout lines"
-grep -qx complete <<<"$out" && grep -qxF "closeout-others: recorded — cross-run closeout $RUN_ID $REQ: complete" <<<"$out" && ok "(CO1) classify answer 'complete' + 'recorded — cross-run closeout …' line" || no "(CO1) verdict/record lines missing"
+grep -qx complete <<<"$out" && grep -qxF "closeout-others: recorded — cross-run closeout $RUN_ID $REQ: complete" <<<"$out" && ok "(CO1) closeout-settle answer 'complete' + 'recorded — cross-run closeout …' line" || no "(CO1) verdict/record lines missing"
 grep -qE "^- [^ ]+ cross-run closeout $RUN_ID $REQ: complete\$" "$P/$RBF" && ! grep -q 'https\?://' "$P/$RBF" && ok "(CO1) B's Progress records the cross-run close-out and carries NO PR URL" || no "(CO1) B record: $(grep cross-run "$P/$RBF")"
 [ -z "$(git -C "$P" diff --cached --name-only)" ] && grep -q '^trail-unstage: unstaged' <<<"$out" && ok "(CO1) mode off: no A trail path left staged in the primary index" || no "(CO1) staged: $(git -C "$P" diff --cached --name-only | tr '\n' ' ')"
 o2="$(co_others --record "$RBF")"
@@ -56,10 +56,12 @@ grep -qE "^leftover	$RUN_ID	" <<<"$o" \
   && grep -qE "^- [^ ]+ cross-run closeout $RUN_ID $REQ: leftover sync — " "$P/$RBF" && ! grep -q 'https\?://' "$P/$RBF" \
   && ok "(CO4) a dirty primary ⇒ A's close-out is a sync leftover; B records 'leftover sync — …' with no PR URL" \
   || no "(CO4) out=$(printf '%s' "$o" | tr '\n' '|') B=$(grep 'cross-run' "$P/$RBF")"
-# (CO5)/(CO6) a stubbed closeout-classify (everything else is the real helper).
+# (CO5)/(CO6) a stubbed closeout-settle (CO5: it prints nothing — closeout-others' own fail-CLOSED row) and a
+# stubbed closeout-classify under the REAL settle (CO6: settle passes classify's columns 1-6 through).
 CLD="$TOP/clstub"; mkdir -p "$CLD"; cp -R "$SPYD"/* "$CLD/"
 cat > "$CLD/automate-helpers.sh" <<'SHIM'
 #!/usr/bin/env bash
+if [ "${1:-}" = closeout-settle ] && [ "${CL_STUB:-}" = empty ]; then cat >/dev/null; exit 0; fi
 if [ "${1:-}" = closeout-classify ]; then
   cat >/dev/null
   case "${CL_STUB:-}" in
@@ -71,8 +73,9 @@ exec bash "$(dirname "$0")/automate-helpers.real.sh" "$@"
 SHIM
 closeout_fixture 318; mk_rb
 o="$(CL_STUB=empty CO_H="$CLD/automate-helpers.sh" co_others --record "$RBF")"
-grep -qxF "closeout-others: recorded — cross-run closeout $RUN_ID $REQ: leftover classify — closeout-classify printed nothing" <<<"$o" \
-  && ok "(CO5) classify printed nothing ⇒ fallback 'leftover classify — closeout-classify printed nothing' recorded" \
+grep -qxF "closeout-others: recorded — cross-run closeout $RUN_ID $REQ: leftover classify — closeout-settle printed nothing" <<<"$o" \
+  && grep -qF "${RUN_ID}"$'\t'"${REQ}"$'\t'"${PRURL}"$'\tclassify\tcloseout-settle printed nothing\tunsafe — closeout-settle gave no verdict\t' <<<"$o" \
+  && ok "(CO5) settle printed nothing ⇒ ONE unsafe 8-column row; 'leftover classify — closeout-settle printed nothing' recorded" \
   || no "(CO5) out=$(printf '%s' "$o" | tr '\n' '|')"
 closeout_fixture 319; mk_rb
 o="$(CL_STUB=url CO_H="$CLD/automate-helpers.sh" co_others --record "$RBF")"
@@ -166,7 +169,7 @@ fi
 echo "== K. SKILL wiring (Part A, automate-followups/32) =="
 s6="$(awk '/^## §6 /{s=1;next} s&&/^## /{exit} s' "$SKILL")"
 gate="$(grep -m1 -F '**Close-out leftover gate' <<<"$s6")"
-for t in 'closeout-classify --run <run_id> --item <item> --pr <pr_url> --record <runfile>`' '**Clean up now**' '**Keep and continue**' '**Stop**' 'ONE owner question batching ≤4 leftovers' 'never proceeds silently' '`current-set <runfile> --pause-reason closeout_leftover`' '`worktree-salvage.sh` runs before any `git worktree remove`' 're-classifies ONCE' 'closeout leftover kept: <run_id> <step> <detail>' '`run-lock.sh release`'; do
+for t in 'closeout-settle <runfile> <item> --pr <pr_url>' '**Clean up now**' '**Keep and continue**' '**Stop**' 'ONE owner question batching ≤4 leftovers' 'never proceeds silently' '`current-set <runfile> --pause-reason closeout_leftover`' '`worktree-salvage.sh` runs before any `git worktree remove`' 're-settles ONCE under `--cleanup auto --only-step <the steps answered Clean up now>`' 'closeout leftover kept: <run_id> <step> <detail>' '`run-lock.sh release`'; do
   grep -qF -- "$t" <<<"$gate" && ok "§6 step 1 leftover gate names $t" || no "§6 step 1 leftover gate missing $t"
 done
 s4="$(awk '/^## §4 /{s=1;next} s&&/^## /{exit} s' "$SKILL")"
@@ -174,12 +177,12 @@ grep -qF -- '`meta-entry` (branch mode) → **`closeout-others`** → `resume-gl
 grep -qF -- '`closeout_leftover`, `limit_reached` write the park state' "$SKILL" && ok "trail no-park list names closeout_leftover" || no "no-park list missing closeout_leftover"
 grep -qF -- '**Other runs'"'"' merged items (`closeout-others`' "$SKILL" && ok "§8 names the cross-run close-out" || no "§8 cross-run bullet missing"
 grep -qF 'nothing surfaces a live watcher at SessionStart' "$SKILL" && no "SKILL still says nothing surfaces a live watcher" || ok "SKILL's SessionStart honest limit updated"
-for s in closeout-classify closeout-others; do
+for s in closeout-classify closeout-settle closeout-others; do
   grep -q "^| \`$s\` |" "$SKILL" && ok "§1.5 row: $s" || no "§1.5 row missing: $s"
   grep -q "^  $s " <<<"$(bash "$H" --help)" && ok "--help lists $s" || no "--help missing $s"
 done
 grep -qE '^    closeout-others\) exec bash "\$\(dirname "\$0"\)/automate-trail.sh" "\$cmd" "\$@" ;;' "$H" && ok "dispatcher row: closeout-others → automate-trail.sh" || no "closeout-others dispatcher row missing"
-grep -qF 'closeout-classify' "$HERE/../commands/automate.md" && grep -qF 'closeout-others' "$HERE/../commands/automate.md" && ok "commands/automate.md overview names closeout-classify + closeout-others" || no "commands/automate.md surface missing"
+grep -qF 'closeout-settle' "$HERE/../commands/automate.md" && grep -qF 'closeout-others' "$HERE/../commands/automate.md" && ok "commands/automate.md overview names closeout-settle + closeout-others" || no "commands/automate.md surface missing"
 
 echo "== LN. parallel-automate/05: a lane clone never closes out / finalizes another run (Scope 3 amendment, D2) =="
 # Two-lane fleet against the same old unfinished run A (merged PR): each lane skips with ONE line and
@@ -537,7 +540,7 @@ nt_drv="$HERE/automate-next-step.sh"
 nt_fn() { awk -v f="$2" '$0 ~ "^" f "\\(\\) \\{" { s = 1 } s { print } s && /^\}/ { exit }' "$1"; }
 nt_st5="$(nt_fn "$nt_drv" ns_sync)"
 nt_t1='closeout "$RF" "$ITEM" "$PR" --no-trail ${SID:+--session-id "$SID"}'
-for t in "$nt_t1" 'closeout-classify --run "$RUN_ID" --item "$ITEM" --pr "$PR" --record "$RF"' 'st_set leftovers "$cls"; NEXT=leftover'; do
+for t in "$nt_t1" 'closeout-settle "$RF" "$ITEM" --pr "$PR"' 'st_set leftovers "$cls"; NEXT=leftover'; do
   grep -qF -- "$t" <<<"$nt_st5" && ok "(NT6) driver ns_sync (step 5 SYNC) names $t" || no "(NT6) driver ns_sync (step 5 SYNC) missing $t"
 done
 # BOTH branch modes: SYNC's --no-trail is unconditional (no branch-mode read in the sync step), and
@@ -563,12 +566,12 @@ else
   no "(NT6) step-6 mutant could not be built (empty, identical or bash -n failed)"
 fi
 # The --no-trail rule's own driver leg (the sync arm), with its mutant below.
-nt_sync_ok() {  # <driver> — ok iff the sync arm exists and its function runs closeout --no-trail + closeout-classify
+nt_sync_ok() {  # <driver> — ok iff the sync arm exists and its function pipes closeout --no-trail to closeout-settle
   local b; b="$(nt_fn "$1" ns_sync)"
   if grep -qE '^[[:space:]]+sync\) ns_sync ;;' "$1" && grep -qF 'closeout "$RF" "$ITEM" "$PR" --no-trail' <<<"$b" \
-     && grep -qF 'closeout-classify --run "$RUN_ID" --item "$ITEM" --pr "$PR" --record "$RF"' <<<"$b"; then printf ok; else printf bad; fi
+     && grep -qF 'closeout-settle "$RF" "$ITEM" --pr "$PR"' <<<"$b" && ! grep -qF 'closeout-classify' <<<"$b"; then printf ok; else printf bad; fi
 }
-[ "$(nt_sync_ok "$nt_drv")" = ok ] && ok "(NT6) driver sync arm runs closeout --no-trail, classified by closeout-classify" || no "(NT6) driver sync arm lacks closeout --no-trail / closeout-classify"
+[ "$(nt_sync_ok "$nt_drv")" = ok ] && ok "(NT6) driver sync arm pipes closeout --no-trail to closeout-settle (no classify of its own)" || no "(NT6) driver sync arm lacks closeout --no-trail / closeout-settle"
 nt_ck="$(nt_fn "$nt_drv" ns_checkoff)"
 if grep -qE '^[[:space:]]+checkoff\) ns_checkoff ;;' "$nt_drv" && grep -qF -- 'grep -qxF -- "- [ ] $ITEM"' <<<"$nt_ck" && grep -qF 'queue-checkoff' <<<"$nt_ck"; then
   ok "(NT6) driver checkoff arm calls queue-checkoff only for a still-unchecked row (no double check-off)"
