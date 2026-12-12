@@ -226,6 +226,31 @@ sc LOOMWRIGHT_CLAIM_HOLDER=loomwright@other/2
 check $([ "$RC" = 13 ] && [ "$OUT" = "session_mismatch session=loomwright@other/2 holder=$ME" ]; echo $?) "env different ⇒ 13" "rc=$RC out=$OUT"
 check $([ ! -s "$S/gh.log" ]; echo $?) "session-check made no gh call"
 
+echo "== A16: guard — is a claim-guard watching this session? (no GitHub call) =="
+reset_state
+GH_="$T/guard-home"; GR_="$T/guard-root"; rm -rf "$GH_" "$GR_"; mkdir -p "$GH_/.claude" "$GR_/.claude"
+GM_="$("$BASH" "$SUT" seams | sed -n 's/^guard_marker=//p')"
+gd() { env "${UNSET[@]}" -u CLAUDE_CONFIG_DIR -u ORCA_PANE_KEY -u ORCA_AGENT_PANE PATH="$BIN:$PATH" STUB_DIR="$S" HOME="$GH_" \
+         LOOMWRIGHT_CLAUDE_MANAGED_SETTINGS= "$@" "$BASH" "$SUT" guard --root "$GR_" >"$T/o" 2>"$T/e"; RC=$?; OUT="$(cat "$T/o")"; cat "$T/o" "$T/e" >> "$T/transcript"; }
+gd; check $([ "$RC" = 0 ] && [ "$OUT" = "guard=absent" ]; echo $?) "no settings name the guard ⇒ guard=absent" "rc=$RC out=$OUT"
+echo '{"hooks":{}}' > "$GH_/.claude/settings.json"; echo '{}' > "$GR_/.claude/settings.json"
+gd; check $([ "$OUT" = "guard=absent" ]; echo $?) "settings without the marker ⇒ guard=absent" "out=$OUT"
+printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"node /x/hooks/claim-guard/main.js # %s"}]}]}}\n' "$GM_" > "$GH_/.claude/settings.json"
+gd; check $([ "$RC" = 0 ] && [ "$OUT" = "guard=active source=user_settings" ]; echo $?) "the user settings name the guard ⇒ active source=user_settings" "rc=$RC out=$OUT"
+echo '{}' > "$GH_/.claude/settings.json"; printf '# %s\n' "$GM_" > "$GR_/.claude/settings.local.json"
+gd; check $([ "$OUT" = "guard=active source=project_local_settings" ]; echo $?) "the project's local settings name it ⇒ project_local_settings" "out=$OUT"
+rm -f "$GR_/.claude/settings.local.json"; mkdir -p "$T/guard-cfg"; printf '# %s\n' "$GM_" > "$T/guard-cfg/settings.local.json"
+gd CLAUDE_CONFIG_DIR="$T/guard-cfg"; check $([ "$OUT" = "guard=active source=user_local_settings" ]; echo $?) "CLAUDE_CONFIG_DIR is the user config dir" "out=$OUT"
+printf '# %s\n' "$GM_" > "$T/guard-managed.json"
+gd LOOMWRIGHT_CLAUDE_MANAGED_SETTINGS="$T/nope.json:$T/guard-managed.json"; check $([ "$OUT" = "guard=active source=managed_settings" ]; echo $?) "managed settings name it ⇒ managed_settings" "out=$OUT"
+mkdir -p "$T/guard-dir.json"
+gd LOOMWRIGHT_CLAUDE_SETTINGS="$T/guard-dir.json"; check $([ "$OUT" = "guard=active source=user_settings reason=unreadable" ]; echo $?) "an unreadable settings path ⇒ active, reason=unreadable (fail CLOSED)" "out=$OUT"
+gd ORCA_PANE_KEY=p1; check $([ "$OUT" = "guard=active source=orca_terminal" ]; echo $?) "an Orca terminal ⇒ active source=orca_terminal" "out=$OUT"
+gd; check $([ "$OUT" = "guard=absent" ]; echo $?) "back to no guard ⇒ guard=absent" "out=$OUT"
+env "${UNSET[@]}" "$BASH" "$SUT" guard --bogus >/dev/null 2>&1; RC=$?
+check $([ "$RC" = 2 ]; echo $?) "guard with a bad argument ⇒ exit 2" "rc=$RC"
+check $([ ! -s "$S/gh.log" ]; echo $?) "guard made no gh call"
+
 echo "== A1 / A13: fresh take =="
 reset_state; label loomwright:parked
 pc -- take "$URL"
