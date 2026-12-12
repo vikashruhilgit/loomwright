@@ -116,7 +116,7 @@ lanes_scope_outside() {
 #              will never read ready without the owner, and a lane already waiting
 #              on it reads undecided again (_lanes_scope_held), so the Stop guard and AUT-OVERLAP return. It reads L<m>'s PR head (`gh pr view
 #              --json headRefOid,headRefName`), fetches that branch from origin into the held lane and checks the
-#              fetched head IS that sha, then PRINTS the `git merge --no-ff <sha>` to run in the held lane's checked-out
+#              fetched head IS that sha, then PRINTS the `git -C <lane> merge --no-ff <sha> -m …` to run on the held lane's checked-out
 #              branch — its base, since the Supervisor phase has not created a feature branch yet (ACQUIRE starts the
 #              branch at a local base that origin/<base> is an ancestor of, so it starts from the merge). This script runs
 #              no merge (no lane subcommand merges); a conflict is the owner's, never force-resolved. Re-run once the
@@ -441,9 +441,13 @@ lanes_scope_decide() {
         # automate-lanes.sh executes no merge (the AG6 static guard: no lane subcommand merges): the merge of the exact
         # head is PRINTED, run by hand in the held lane (a conflict is the owner's, never force-resolved), then this
         # same command re-run sees the head in HEAD and releases
-        m="$(printf 'Merge lane %s (%s) PR #%s — serialized before %s (scope re-gate)' "$after" "$ai" "$num" "$LN_LANE")"
-        echo "lane-scope-decide: integrate — $LN_LANE stays held; $after's PR #$num head is fetched: in $LN_DIR run the next line (a conflict stops: the owner resolves it, never forced), then re-run this command"
-        echo "git merge --no-ff $sha -m \"$m\""
+        # The line names the lane with `git -C`, never a `cd <lane> &&` chain: a host gate that refuses chains admits the
+        # one exact `git -C <lane> merge --no-ff <sha> -m "<msg>"` (Studio, run automate-2026-12-09-005520, events 112263
+        # and 112543: a coordinator chained `cd` onto the printed bare merge, twice, and was refused both times)
+        m="$(printf 'Merge lane %s (%s) PR #%s — serialized before %s (scope re-gate)' "$after" "$ai" "$num" "$LN_LANE" | sed 's/[\\"$`]/\\&/g')"
+        local gd="$LN_DIR"; case "$gd" in *[!A-Za-z0-9._/-]*) gd="'$(printf '%s' "$gd" | sed "s/'/'\\\\''/g")'" ;; esac
+        echo "lane-scope-decide: integrate — $LN_LANE stays held; $after's PR #$num head is fetched: run the next line as it is (one command, no cd, no pipe; a conflict stops: the owner resolves it, never forced), then re-run this command"
+        echo "git -C $gd merge --no-ff $sha -m \"$m\""
         return 0
       fi
       tail="(serialized after $after — merged PR #$num head ${sha:0:12})"
