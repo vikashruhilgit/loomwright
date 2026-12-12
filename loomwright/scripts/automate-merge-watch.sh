@@ -6,7 +6,9 @@
 # release; neither park runs trail-pr — closeout's own trail commits the item
 # once its PR has merged).
 #
-# Usage: automate-merge-watch.sh <runfile> <item> <pr_url>
+# Usage: automate-merge-watch.sh <runfile> <item> <pr_url> [--cleanup auto|ask]
+#        (--cleanup: passed to closeout-settle — default ask, any other value is ask; nothing here
+#        sets auto, the setting's source is the caller's)
 #        automate-merge-watch.sh --stop <runfile> <pr_url>   (closeout step 7c; see --stop below)
 #        automate-merge-watch.sh --stale-check <pid> <pr_url> (read-only: `stale <old> <new>` | `current` |
 #                                                              `unknown — <reason>`; the driver's resume check)
@@ -39,8 +41,17 @@
 #                lifetime cap;
 #              - any OTHER lone `closeout: skipped — …` guard line: terminal —
 #                one ## Progress line + a notify naming it, exit;
-#              - otherwise (closeout got past its guards): ONE success notify
-#                (notify-desktop.sh + send-webhook.sh, both fail-safe), exit.
+#              - otherwise (closeout got past its guards): its output is piped to
+#                `automate-helpers.sh closeout-settle <runfile> <item> --pr <pr_url>
+#                --cleanup <--cleanup, default ask> --record-marker` (the ONE leftover
+#                handler, same holder pin): safe leftovers are cleaned under auto;
+#                every leftover left over is named in ONE ## Progress line
+#                (`closeout leftover for <pr>: <step> — <detail> [<class>] to salvage:
+#                <command>; …` + settle's marker line) and in the notify — never
+#                dropped — and settle writes the `<run_id>.closeout-leftover` marker
+#                once ## Current reads done (otherwise the next RECONCILE closes the
+#                item out again); then ONE success notify (notify-desktop.sh +
+#                send-webhook.sh, both fail-safe), exit.
 #   CLOSED ⇒ one `gone` ## Progress line + notify, exit — no cleanup (§4's
 #            `gone` rules stand).
 #   Lifetime cap LOOMWRIGHT_MERGE_WATCH_MAX_SECONDS (default 259200 = 72h) ⇒
@@ -243,8 +254,18 @@ fi
 
 runfile="${1:-}"; item="${2:-}"; pr_url="${3:-}"
 if [ -z "$runfile" ] || [ -z "$item" ] || [ -z "$pr_url" ]; then
-  echo "merge-watch: skipped — usage: automate-merge-watch.sh <runfile> <item> <pr_url>"; exit 0
+  echo "merge-watch: skipped — usage: automate-merge-watch.sh <runfile> <item> <pr_url> [--cleanup auto|ask]"; exit 0
 fi
+# --cleanup auto|ask (default ask; a missing or other value is ask): handed to closeout-settle as is.
+cleanup=ask
+shift 3
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --cleanup) case "${2:-}" in auto|ask) cleanup="$2" ;; *) cleanup=ask ;; esac
+               case "${2:-}" in ''|--*) shift ;; *) shift 2 ;; esac ;;
+    *) shift ;;
+  esac
+done
 if [ ! -f "$runfile" ]; then echo "merge-watch: skipped — run file not found"; exit 0; fi
 rf_dir="$(cd "$(dirname "$runfile")" 2>/dev/null && pwd -P)" || { echo "merge-watch: skipped — run file not found"; exit 0; }
 rf_abs="$rf_dir/$(basename "$runfile")"
@@ -555,14 +576,36 @@ while :; do
         notify "$pr_url merged but /automate closeout could not run for $item (run $run_id): $guard"
         echo "merge-watch: closeout skipped — $guard"; exit 0
       fi
+      # closeout got past its guards: its output goes to the ONE leftover handler (closeout-settle,
+      # automate-trail.d/closeout-settle.sh — its header is the contract), never classified here. It cleans
+      # safe leftovers only under --cleanup auto and owns the marker (--record-marker, passed unconditionally:
+      # the ## Current gate is settle's). The same holder pin as the closeout child above.
+      settled="$(printf '%s\n' "$out" | bash -c 'LOOMWRIGHT_HOLDER_PID=$$; export LOOMWRIGHT_HOLDER_PID; exec env "$@"' _ \
+        bash "$HERE/automate-helpers.sh" closeout-settle "$rf_abs" "$item" --pr "$pr_url" --cleanup "$cleanup" --record-marker 2>/dev/null)"
+      [ -n "$settled" ] && printf '%s\n' "$settled"
+      # every row left over, named: `<step> — <detail> [<class>] would run|to salvage: <command>`
+      left="$(printf '%s\n' "$settled" | awk -F'\t' '
+        $1 == "leftover" { v = ($7 == "safe") ? "would run" : "to salvage"; printf "%s%s — %s [%s] %s: %s", (n++ ? "; " : ""), $5, $6, $7, v, $8 }
+        $1 == "run_lock_held" { printf "%s%s — %s [not cleaned: a live process holds the run lock]", (n++ ? "; " : ""), $5, $6 }')"
+      if [ -z "$left" ] && [ "$(printf '%s\n' "$settled" | tail -n 1)" != complete ]; then
+        left="settle — closeout-settle gave no verdict [unsafe — nothing was classified] to salvage: bash automate-helpers.sh closeout-settle $rf_abs $item --pr $pr_url"
+      fi
+      cleaned="$(printf '%s\n' "$settled" | sed -n 's/^closeout-settle: cleaned \([^ ]* [^ ]*\) — .*/\1/p' | awk '{ printf "%s%s", (n++ ? ", " : ""), $0 }')"
+      mline="$(printf '%s\n' "$settled" | sed -n 's/^closeout-settle: //p' | grep '^marker ' | tail -n 1)"
+      lnote=""
+      if [ -n "$left" ]; then
+        progress "closeout leftover for $pr_url: $left${mline:+; $mline}"
+        lnote="; close-out leftover: $left${mline:+ ($mline)}"
+      fi
+      [ -z "$cleaned" ] || lnote="; cleaned $cleaned$lnote"
       # single-lane mode: the lane's close-out ends its one-item wave — continue the PARENT run
       # (automate-auto-resume.sh decides; it holds on every "never" condition and on the opt-out)
       ar="$(single_lane_parent)"
       if [ -n "$ar" ] && [ "${LOOMWRIGHT_AUTO_RESUME_ARM:-1}" != 0 ]; then
-        notify "$pr_url merged — /automate closeout ran for $item (run $run_id); auto-resume decides the next item"
+        notify "$pr_url merged — /automate closeout ran for $item (run $run_id)$lnote; auto-resume decides the next item"
         bash "$HERE/automate-auto-resume.sh" fire "$ar" --trigger wave_closed --pr "$pr_url" </dev/null 2>&1
       else
-        notify "$pr_url merged — /automate closeout ran for $item (run $run_id); the next item waits for your go"
+        notify "$pr_url merged — /automate closeout ran for $item (run $run_id)$lnote; the next item waits for your go"
       fi
       echo "merge-watch: closeout done"; exit 0 ;;
     CLOSED)

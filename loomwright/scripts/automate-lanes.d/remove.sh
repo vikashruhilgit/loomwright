@@ -344,7 +344,7 @@ _lanes_abandon_meta() {
   echo "lane-remove: $L abandoned — $out"
 }
 
-# lane-convert-ready <lane_dir> — the wave-end `ready_for_release` → `awaiting_merge` conversion: the
+# lane-convert-ready <lane_dir> [--cleanup auto|ask] — the wave-end `ready_for_release` → `awaiting_merge` conversion: the
 # coordinator's one run-file write into a launched lane, and it PUSHES the lane's metadata, so the
 # primary's next meta pull reads awaiting_merge and lane-remove's metadata check (`meta-sync status`)
 # can pass. Under the lane's launch lock (no launch or resume can start mid-conversion). Refusals (exit
@@ -355,8 +355,10 @@ _lanes_abandon_meta() {
 # merged) ⇒ NO current-set; instead `closeout <the lane's run file> <item> <## Current pr> --no-trail`
 # runs inside the lane (automate-followups/38) — the ONE writer of the requirement's done stamp, behind
 # its own evidence gate (PR not MERGED ⇒ it writes nothing), which also checks the item off and
-# reconciles `## Current` to `done` / `awaiting_go`; its lines are echoed indented, closeout-classify
-# reads them and the last line names any leftover (a leftover never changes the exit code) — except
+# reconciles `## Current` to `done` / `awaiting_go`; its lines are echoed indented and piped to
+# `closeout-settle <rf> <item> --pr <pr> --cleanup <--cleanup, default ask> --record-marker` (the ONE
+# leftover handler: safe leftovers cleaned only under auto, its `closeout-settle:` lines echoed indented)
+# and the last line names any leftover with its class (a leftover never changes the exit code) — except
 # the gate's own `pr not merged` skip, the wait for the owner's merge, which the last line names as
 # `closeout waits for the merge` and which is never classified, so it sends no telemetry (#659); no
 # `pr:` in `## Current` ⇒ closeout is not run. Already closed out (`done` / `awaiting_go` — a re-run
@@ -375,7 +377,8 @@ _lanes_abandon_meta() {
 # branch to push. The extras commit names the phase: the conversion (`ready_for_release -> awaiting_merge
 # (wave end)`), a merged re-run (`wave-end re-run (closeout, reads <status> / <pause>)`) or a retry on
 # a closed-out lane (`wave-end re-run (metadata push retry)`). A close-out leftover on a lane whose ## Current
-# then reads done is persisted as `<run_id>.closeout-leftover` (removed by a later complete closeout). A failed push ⇒
+# then reads done is persisted by closeout-settle as `<run_id>.closeout-leftover` (line 1 its human summary;
+# removed by a later settle that ends complete). A failed push ⇒
 # `lane-convert-ready: FAILED — …` and exit 2 (re-run to retry). The last line names the state the lane reads afterwards: `converted <lane> to awaiting_merge` on the
 # conversion, `<lane> reads <status> / <pause_reason> (a re-run converts nothing)` on a re-run.
 _lanes_current_item() { # <runfile> — the `## Current` item path, or nothing
@@ -396,10 +399,18 @@ _lanes_no_host_identity() {
     bash -c 'LOOMWRIGHT_HOLDER_PID=$$; export LOOMWRIGHT_HOLDER_PID; exec env "$@"' _ "$@"
 }
 lanes_convert_ready() {
-  local dir="${1:-}"
-  [ "$#" -le 1 ] || die "lane-convert-ready: unexpected argument '$2'"
+  local dir="${1:-}" cleanup=ask
+  [ "$#" -eq 0 ] || shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      # --cleanup auto|ask (default ask; any other value is ask) — handed to closeout-settle as is.
+      --cleanup) case "${2:-}" in auto|ask) cleanup="$2" ;; *) cleanup=ask ;; esac
+                 case "${2:-}" in ''|--*) shift ;; *) shift 2 ;; esac ;;
+      *) die "lane-convert-ready: unexpected argument '$1'" ;;
+    esac
+  done
   _lane_ctx "$dir" || die "lane-convert-ready: not a lane: ${dir:-<none>}"
-  local L="$LN_LANE" rf pid st status pause pr item mb out rc list phase co cv gw cs="" did fdid lo_detail=""
+  local L="$LN_LANE" rf pid st status pause pr item mb out rc list phase co cv gw cs="" did fdid
   rf="$LN_DIR/.supervisor/automate/$LN_RUN.md"
   _cr_refuse() { _lanes_launch_unlock; echo "lane-convert-ready: refused — $L — $1"; return 1; }
   _lanes_launch_lock || { echo "lane-convert-ready: refused — $L — launch lock busy (a launch or resume of this lane is in flight)"; return 1; }
@@ -437,26 +448,30 @@ lanes_convert_ready() {
         co="$(cd "$LN_DIR" && _lanes_no_host_identity bash "$TRAIL" closeout "$rf" "$item" "$pr" --no-trail 2>/dev/null)"
         printf '%s\n' "$co" | sed '/^$/d; s/^/  /'
         # #659: the evidence gate's `pr not merged` skip is this re-run's documented WAIT (the owner has
-        # not merged yet), not a close-out leftover. closeout-classify would report it as `leftover gate`
+        # not merged yet), not a close-out leftover. closeout-settle would report it as `leftover gate`
         # and send an `automate-closeout` `leftover_gate` warn on every retry. Only the gate's own line
         # counts: it stops closeout before any other step, so it is then the only `closeout:` line.
         gw="$(printf '%s\n' "$co" | awk '/^closeout: / { n++; if (sub(/^closeout: skipped — pr not merged /, "")) g = $0 }
           END { if (n == 1 && g != "") print g }')"
         if [ -n "$gw" ]; then cs="; closeout waits for the merge — pr not merged $gw"
         else
-          cv="$(printf '%s\n' "$co" | bash "$HELPERS" closeout-classify --run "$LN_RUN" --item "${item#./}" --pr "$pr" 2>/dev/null)"
-          if [ "$cv" = complete ]; then cs="; closeout complete"
-          elif [ -z "$cv" ]; then cs="; closeout leftover: classify — closeout-classify printed nothing"
+          # The ONE leftover handler (closeout-settle, automate-trail.d/closeout-settle.sh — its header is the
+          # contract): each leftover is classified safe/unsafe, the safe ones cleaned only under --cleanup auto,
+          # and settle owns the `<run_id>.closeout-leftover` marker (--record-marker, passed unconditionally:
+          # written only when ## Current then reads done — closeout returns early on an already-done ## Current
+          # and phase `closed` runs no closeout, so that leftover is never retried; a leftover short of done
+          # is retried by the next re-run's closeout — and removed when a settle ends complete). Same host
+          # identity unset + holder pin as the closeout child (settle's --cleanup auto lock acquire).
+          cv="$(printf '%s\n' "$co" | (cd "$LN_DIR" && _lanes_no_host_identity bash "$HELPERS" closeout-settle "$rf" "${item#./}" \
+            --pr "$pr" --cleanup "$cleanup" --record-marker) 2>/dev/null)"
+          printf '%s\n' "$cv" | grep '^closeout-settle: ' | sed 's/^/  /'
+          if [ "$(printf '%s\n' "$cv" | tail -n 1)" = complete ]; then cs="; closeout complete"
           elif ! grep -q '^leftover	' <<<"$cv" && grep -q '^run_lock_held	' <<<"$cv"; then
             # automate-followups/36 A1: a LIVE process holds the run lock — not a leftover; nothing ran.
             cs="; closeout deferred: $(printf '%s\n' "$cv" | awk -F'\t' '$1 == "run_lock_held" { printf "%s%s", (n++ ? ", " : ""), $6 }') — re-run lane-convert-ready once it is released"
-          else cs="; closeout leftover: $(printf '%s\n' "$cv" | awk -F'\t' '$1 == "leftover" { printf "%s%s — %s", (n++ ? ", " : ""), $5, $6 }')"
+          elif ! grep -q '^leftover	' <<<"$cv"; then cs="; closeout leftover: settle — closeout-settle gave no verdict (nothing was classified, no marker)"
+          else cs="; closeout leftover: $(printf '%s\n' "$cv" | awk -F'\t' '$1 == "leftover" { printf "%s%s — %s [%s]", (n++ ? ", " : ""), $5, $6, ($7 == "safe" ? "safe" : "unsafe") }')"
           fi
-          # A later closeout that reads complete removes a close-out leftover marker (written below).
-          case "$cs" in
-            "; closeout leftover: "*) lo_detail="${cs#; closeout leftover: }" ;;
-            "; closeout complete") rm -f "$LN_DIR/.supervisor/automate/$LN_RUN.closeout-leftover" 2>/dev/null ;;
-          esac
         fi ;;
     esac
   fi
@@ -466,15 +481,6 @@ lanes_convert_ready() {
   else
     IFS="$(printf '\t')" read -r status pause _ <<<"$(_lanes_runfile_fields "$rf")"
     fdid="reads ${status:--} / ${pause:--} (a re-run converts nothing)"; did="$L $fdid"
-  fi
-  # A close-out leftover on a lane closeout reconciled to ## Current `done` is never retried (closeout
-  # returns early on an already-done ## Current, and phase `closed` runs no closeout), so it is persisted:
-  # `<run_id>.closeout-leftover`, line 1 the leftover detail. fleet-closeout reports it `human —` and
-  # never closes the lane out; lane-remove refuses while it exists. A leftover that left ## Current short
-  # of done needs no marker: the next re-run's closeout retries it.
-  if [ -n "$lo_detail" ] && [ "$status" = done ]; then
-    printf '%s\n' "$lo_detail" > "$LN_DIR/.supervisor/automate/$LN_RUN.closeout-leftover" 2>/dev/null \
-      || cs="$cs (the closeout-leftover marker could not be written)"
   fi
   # A1 (parallel-automate/21): a re-run whose ## Current reads `done` (closeout's done / awaiting_go, or an
   # already-finalized lane) runs `finalize-empty <the lane's run file>` INSIDE the lane, under the launch
