@@ -287,6 +287,10 @@ drv() {
     # the PR claim: out of scope (acme is not a claim owner) unless a leg sets DRV_CLAIM_*; a case with a
     # claim.tsv (or a leg's DRV_CLAIM_CMD) answers through the stand-in above
     unset LOOMWRIGHT_CLAIM_OWNERS LOOMWRIGHT_CLAIM_HOLDER RH_CLAIM_CMD
+    # `pr-claim.sh guard` reads the settings this session loads: only the case's own HOME and root, never the
+    # suite's (a guard installed on the machine, an Orca terminal, managed settings)
+    unset CLAUDE_CONFIG_DIR LOOMWRIGHT_CLAUDE_SETTINGS ORCA_PANE_KEY ORCA_AGENT_PANE
+    export LOOMWRIGHT_CLAUDE_MANAGED_SETTINGS=""
     # the launcher's review-only signal: never inherited from the suite's own env; a leg sets DRV_PR_IS_FORK
     unset LOOMWRIGHT_PR_IS_FORK
     [ -n "${DRV_PR_IS_FORK:-}" ] && export LOOMWRIGHT_PR_IS_FORK="$DRV_PR_IS_FORK"
