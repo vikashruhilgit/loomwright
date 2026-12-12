@@ -77,6 +77,7 @@ repo but keeps this relative layout (`host-mode.sh` header).
 | `companions.json` | Hand-authored (no writer script) | Read by `automate-helpers.sh plan-waves` to expand `## Touches` | tracked | `skills/automate-loop/SKILL.md` (the `plan-waves` row) |
 | `lane-policy.json` (optional) | Hand-authored; honoured only while human-stamped through `rules-check.sh` | Read by `lane-policy.sh resolve`; absent ⇒ no project policy answers | tracked when present (an untracked file is ignored) | `lane-policy.sh` header; `docs/LANE_GATES.md` |
 | `meta-sync-deny.txt` (optional) | Hand-authored | Read by `meta-sync.sh` scrub as data, one ERE per line | tracked when present | §"Metadata branch" |
+| `generated-files.tsv` (optional) | Hand-authored: one `<path><TAB><generator command>` row per committed generated file | Read by `automate-lanes.d/wave.sh` (`_lanes_gen_of`): `wave-build` regenerates a lane-merge conflict whose every path is declared, `wave-plan` prints the rows, the AUT-OVERLAP / AUT-DRIFT question says whether a shared file is regenerated; absent ⇒ none declared, every conflict stops | tracked when present (read from the merged tree / the primary) | `automate-wave.sh` header step 6; `skills/automate-loop/lanes.md` §"Wave close" |
 
 **Why `.agent/` is not under the harness's config directory.** That directory is named after one vendor, and each
 harness reads its own. Conventions stored there would be invisible to every other harness, and every reference to
