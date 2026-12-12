@@ -41,13 +41,18 @@
 #   lane-launch <lane_dir> --host-denied '<reason>'      record a host-refused spawn as blocked_launch
 #   relay-hook                                           PreToolUse / PermissionRequest hook (stdin: hook JSON)
 #   lane-answer <lane_dir> <tool_use_id> --owner-command '<cmd>' [--via <client>] [--without-gate-optout]
-#        stdin: {"answers":{"0":"<label>"},"note":"<optional free text>"}; validates, records, resumes
+#        [--answer <label> [--note-file <path>] | --answers-file <path>]
+#        the answer: --answer (question "0"; the note read from --note-file), or --answers-file (a file holding the JSON
+#        below), else stdin: {"answers":{"0":"<label>"},"note":"<optional free text>"} — the flags need no pipe or
+#        redirect (a host's command gate may refuse both); --answer with --answers-file, --note-file without
+#        --answer, or an empty --note-file, is refused; validates, records, resumes
 #        (HELD, or BLOCKED on a missing gate opt-out ⇒ the validated answer is kept coordinator-side,
 #        the lane reads answer_pending)
 #   lane-answer <lane_dir> --deliver-pending --owner-command '<cmd>' [--without-gate-optout]
 #        deliver a kept answer (the poll; lane-wait reports `deliver <lane> <id>` once admission allows it)
 #   lane-answer <lane_dir> scope_hold --owner-command '<cmd>' [--via <client>] [--without-gate-optout]
-#        stdin: {"answers":{"0":"<label>"}}; the owner's answer to the scope re-gate question --inbox lists for a
+#        [--answer <label> [--note-file <path>] | --answers-file <path>]
+#        the answer as above (--answer, --answers-file, else stdin {"answers":{"0":"<label>"}}); the owner's answer to the scope re-gate question --inbox lists for a
 #        held lane (LP-SCOPE / AUT-OVERLAP): re-checks, accepts only that question's labels, runs the matching
 #        lane-scope-decide with its --gate (scope.sh _lanes_scope_answer); --without-gate-optout reaches its relaunch
 #   lane-remove <lane_dir> [--stop] [--abandon]          guarded removal (salvages first); --abandon on a
@@ -117,7 +122,8 @@
 #        no owner command ⇒ BLOCKED (exit 3, no process)
 #   phase-wait <runfile> <phase> [--timeout S]           `phase-wait: done|running|question|died — …`
 #        (exit 0 / 3 / 5 / 6)
-#   phase-answer <runfile> <phase> <tool_use_id> --owner-command '<cmd>'   stdin: {"answers":{…},"note":"…"};
+#   phase-answer <runfile> <phase> <tool_use_id> --owner-command '<cmd>' [--answer <label> [--note-file <path>] |
+#        --answers-file <path>] (neither: stdin {"answers":{…},"note":"…"}; the flags exactly as lane-answer's);
 #        validates like lane-answer, records, resumes the SAME session (phase.sh header: the whole contract)
 #   scope-outside <item> <brief> [--root <dir>]          READ-ONLY: the brief's paths outside the item's Touches
 #        (Launch Pad's LP-SCOPE list): `inside` | `unknown` | `outside <n>` / `unreadable <n>` then one path per
