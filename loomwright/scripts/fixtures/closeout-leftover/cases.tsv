@@ -1,0 +1,22 @@
+# cases.tsv — the shared close-out leftover cases (make-state.sh beside this file builds each state).
+# One row per case, TAB-separated; `#` lines are comments. Every suite that drives a close-out
+# caller (helper settle, sequential SYNC, the merge watcher, lane-convert-ready) builds each case,
+# runs the REAL closeout through its caller, and asserts this row for it:
+#   case     the make-state.sh case name
+#   rows     the leftover steps closeout-settle prints for it (column 5), in order, comma-separated
+#   class    the class every one of those rows gets (column 7 is `safe`, or starts `unsafe — `)
+#   auto     the action under --cleanup auto: `cleaned` (each row cleaned, one `closeout: cleaned`
+#            Progress line each, the settle ends `complete`) or `kept` (nothing cleaned, the rows printed)
+#   ask      the action under --cleanup ask: always `kept` — ask never cleans
+#   command  a bash glob the FIRST row's column 8 (its command) matches
+# A `kept` row becomes the caller's own action, the same on every path for the same class: asked
+# (AUT-LEFTOVER, sequential interactive), parked (`closeout_leftover`, cannot ask) or recorded (the
+# `<run_id>.closeout-leftover` marker, through --record-marker, for the watcher and a lane).
+# case	rows	class	auto	ask	command
+stale-branch	branch	safe	cleaned	kept	git branch -D feature/x
+clean-worktree	worktree,branch	safe	cleaned	kept	worktree-salvage.sh *wt-pr --reason "automate closeout" --ignored --allow-unsalvaged && git worktree remove *wt-pr
+sync-other-branch	sync	safe	cleaned	kept	git branch -f main origin/main
+unpushed-branch	branch	unsafe	kept	kept	git log --oneline *..feature/x && git push origin feature/x
+dirty-worktree	worktree,branch	unsafe	kept	kept	git -C *wt-pr status
+base-ahead	sync	unsafe	kept	kept	git log --oneline origin/main..main && git branch salvage/main main
+stamp-no-done-brief	stamp	unsafe	kept	kept	bash automate-helpers.sh closeout *

@@ -64,6 +64,13 @@
 #     clean, no live process has its cwd there, and `worktree-salvage.sh
 #     --ignored` printed `ignored: ok`. App-made / lane / unknown-origin worktrees
 #     are reported, never touched. Nothing else.
+#   * `closeout-settle` (after a `closeout`, on its output) classifies each leftover
+#     safe/unsafe (SETTLE_TABLE) and ONLY under `--cleanup auto`, under the run lock, cleans a
+#     safe one: `git branch -D` of the PR's head branch whose tip is an ancestor of the merged
+#     head and is checked out nowhere, a worktree on it removed through closeout's salvage gate
+#     (_co_wt_remove, never --force), or `git branch -f <base> origin/<base>` for a base checked
+#     out nowhere that only fast-forwards; one `## Progress` line each, and with
+#     `--record-marker` the gitignored `<run_id>.closeout-leftover` marker. Nothing else.
 #   * Neither subcommand merges anything (the sole merge executor is `automate-helpers.sh
 #     gate-eval`, SKILL §11), trail-pr never calls `run-lock.sh` (closeout takes it around steps 3–7);
 #     neither runs `git reset`,
@@ -76,11 +83,14 @@
 #     _branch_mode, _trail_meta_fail, _trail_meta_push, trail_pr.
 # - stage-sync.sh: trail-unstage, trail-gate — trail_unstage, trail_gate, _restage_landed,
 #     _restore_prior, _sync_primary.
-# - closeout.sh: closeout — _run_lock_in, co_release, _co_current, _co_stamped, closeout.
+# - closeout.sh: closeout — _run_lock_in, co_release, _co_current, _co_stamped, _co_wt_remove, closeout.
 # - finalize.sh: finalize-empty, run-archive, closeout-others — fe_release, _fe_ineligible,
 #     _in_lane_clone, _lane_run_id, finalize_empty, _fe_resolve, _fe_run_end, _ra_ineligible,
 #     run_archive, closeout_others.
 # - sweep.sh: sweep — _sw_line, _sw_rule, _sw_live_read, _sw_live, _sw_plugin_made, sweep_run.
+# - closeout-settle.sh: closeout-settle — SETTLE_TABLE, _cs_rule, _cs_anc, the _cs_probe_* probes,
+#     _cs_cleaned, _cs_current_done, _cs_release, closeout_settle (sourced last: after sweep.sh, so
+#     outside the closeout-template window test-automate-trail.sh's CL1 guard reads).
 # This file keeps the header, the globals (GH, JQ, LSOF, HERE), the module loader, the source
 # lines and main; `--help` greps the whole bundle (_trail_bundle), as the single file did.
 #
@@ -140,10 +150,17 @@
 #       left as they are (never stamped done, never closed). Prints
 #       `run-archive: archived <runfile> — <n> item(s) abandoned` + the run-end
 #       lines, or ONE `run-archive: skipped — <reason>` line.
+#   closeout-settle <runfile> <item> --pr <pr_url> [--cleanup auto|ask] [--session-id <sid>] [--record-marker]
+#       The ONE close-out leftover handler (stdin = ONE closeout invocation's output):
+#       closeout-classify's complete/leftover split, then each leftover row `safe` or
+#       `unsafe — <why>` from SETTLE_TABLE on live git state; `--cleanup auto` cleans the safe
+#       ones (`closeout-settle: cleaned <kind> <name> — <why>` + one Progress line each), `ask`
+#       (the default) cleans nothing; prints the 8-column `leftover` rows left over and
+#       `complete` last when none is. The module header is the full contract.
 #   closeout-others <automate_dir> [--record <runfile>]
 #       The cross-run close-out (SKILL §4 "Start order"): closeout of every OTHER
 #       run whose ## Current names a not-done item with a merged PR, mode-off
-#       trail-unstage, that closeout's closeout-classify answer, one
+#       trail-unstage, that closeout's closeout-settle answer, one
 #       `closeout-others: record(ed) — cross-run closeout <run_id> <item>: …` line
 #       (no PR URL). Untouched runs print nothing. In a lane clone ONE line
 #       `closeout-others: skipped — lane clone` (the coordinator closes other runs
@@ -260,6 +277,9 @@ _trail_source finalize
 # >>> automate-trail.d/sweep.sh
 _trail_source sweep
 # <<< automate-trail.d/sweep.sh
+# >>> automate-trail.d/closeout-settle.sh
+_trail_source closeout-settle
+# <<< automate-trail.d/closeout-settle.sh
 # --------------------------------------------------------------------------- #
 # dispatch
 # --------------------------------------------------------------------------- #
@@ -275,6 +295,7 @@ main() {
     run-archive)   run_archive "$@" ;;
     closeout-others) closeout_others "$@" ;;
     sweep)         sweep_run "$@" ;;
+    closeout-settle) closeout_settle "$@" ;;
     ""|-h|--help)  _trail_bundle | grep -E '^#   [a-z]' | sed 's/^#   /  /' ;;
     *) echo "automate-trail: unknown subcommand: $cmd" >&2 ;;
   esac
