@@ -263,6 +263,8 @@
       "effect_by": {},
       "exclusive": false,
       "flags": [],
+      "host_limit": null,
+      "host_limits": {},
       "name": "agent-help",
       "needs": [],
       "scripts": [],
@@ -351,6 +353,11 @@
         "--sweep",
         "--trust-unprotected"
       ],
+      "host_limit": "never_from_host",
+      "host_limits": {
+        "--auto-merge": "never_from_host",
+        "--merge-parked": "never_from_host"
+      },
       "name": "automate",
       "needs": [
         "gh",
@@ -419,6 +426,8 @@
         "--requirement",
         "--single-iteration"
       ],
+      "host_limit": null,
+      "host_limits": {},
       "name": "autonomous",
       "needs": [
         "gh",
@@ -502,6 +511,8 @@
         "--unknown",
         "--verify"
       ],
+      "host_limit": null,
+      "host_limits": {},
       "name": "backlog",
       "needs": [
         "gh",
@@ -537,6 +548,8 @@
         "--strategy",
         "--update-baseline"
       ],
+      "host_limit": null,
+      "host_limits": {},
       "name": "capability-check",
       "needs": [],
       "scripts": [
@@ -560,6 +573,8 @@
       "flags": [
         "--project"
       ],
+      "host_limit": null,
+      "host_limits": {},
       "name": "code-reviewer",
       "needs": [
         "git"
@@ -593,6 +608,8 @@
         "--full-model",
         "--sessions"
       ],
+      "host_limit": null,
+      "host_limits": {},
       "name": "dreaming",
       "needs": [
         "gh",
@@ -625,6 +642,8 @@
       "flags": [
         "--publish"
       ],
+      "host_limit": null,
+      "host_limits": {},
       "name": "handoff",
       "needs": [
         "jq"
@@ -644,6 +663,8 @@
       "flags": [
         "--force"
       ],
+      "host_limit": null,
+      "host_limits": {},
       "name": "insights",
       "needs": [
         "jq"
@@ -687,6 +708,8 @@
         "--non-interactive",
         "--report"
       ],
+      "host_limit": "manual_only",
+      "host_limits": {},
       "name": "janitor",
       "needs": [
         "git",
@@ -723,6 +746,8 @@
         "--skip-validation",
         "--source-requirement"
       ],
+      "host_limit": null,
+      "host_limits": {},
       "name": "launch-pad",
       "needs": [
         "git",
@@ -745,6 +770,8 @@
       "effect_by": {},
       "exclusive": false,
       "flags": [],
+      "host_limit": null,
+      "host_limits": {},
       "name": "obsidian",
       "needs": [
         "jq"
@@ -781,6 +808,8 @@
       "flags": [
         "--project"
       ],
+      "host_limit": null,
+      "host_limits": {},
       "name": "orchestrator",
       "needs": [
         "git"
@@ -798,6 +827,8 @@
       "effect_by": {},
       "exclusive": false,
       "flags": [],
+      "host_limit": null,
+      "host_limits": {},
       "name": "pr-postmortem",
       "needs": [
         "gh",
@@ -840,6 +871,8 @@
         "--non-interactive",
         "--project"
       ],
+      "host_limit": null,
+      "host_limits": {},
       "name": "product-owner",
       "needs": [
         "git"
@@ -869,6 +902,8 @@
         "--from-scorecard",
         "--from-verify"
       ],
+      "host_limit": null,
+      "host_limits": {},
       "name": "propose",
       "needs": [
         "jq"
@@ -896,6 +931,8 @@
       "flags": [
         "--focus"
       ],
+      "host_limit": null,
+      "host_limits": {},
       "name": "red-team-reviewer",
       "needs": [],
       "scripts": [
@@ -935,6 +972,8 @@
         "--severity-floor",
         "--until-mergeable"
       ],
+      "host_limit": null,
+      "host_limits": {},
       "name": "review-pr",
       "needs": [
         "gh",
@@ -978,6 +1017,8 @@
         "--enforcement",
         "--supersedes"
       ],
+      "host_limit": null,
+      "host_limits": {},
       "name": "rules",
       "needs": [
         "git",
@@ -1073,6 +1114,8 @@
         "--help",
         "-h"
       ],
+      "host_limit": null,
+      "host_limits": {},
       "name": "setup",
       "needs": [
         "gh",
@@ -1177,6 +1220,8 @@
         "--skip-self-heal",
         "--voter-provider"
       ],
+      "host_limit": null,
+      "host_limits": {},
       "name": "supervisor",
       "needs": [
         "gh",
@@ -1215,6 +1260,8 @@
       "flags": [
         "--include-result-block"
       ],
+      "host_limit": null,
+      "host_limits": {},
       "name": "telemetry",
       "needs": [
         "git",
