@@ -446,7 +446,9 @@ cat > "$T/other/tools/gen.sh" <<'GEOF'
 #!/usr/bin/env bash
 echo "$PWD" >> "$WB_T/gen.calls"
 [ "${STUB_GEN_RC:-0}" = 0 ] || { echo "gen: stub failure"; exit "$STUB_GEN_RC"; }
+[ "${STUB_GEN_MODE:-}" != markers ] || exit 0   # writes nothing: gen.json keeps the merge's conflict markers
 cat inputs/*.txt > gen.json
+[ "${STUB_GEN_MODE:-}" != stray ] || echo stray > extra.txt   # also writes a file it is not declared for
 GEOF
 echo base > "$T/other/inputs/0-base.txt"; echo base > "$T/other/gen.json"; echo hand > "$T/other/hand.txt"
 git -C "$T/other" add -A; git -C "$T/other" commit -qm "generated-file fixture"; git -C "$T/other" push -q origin main 2>/dev/null
@@ -507,6 +509,22 @@ check "W10j … one script event fail/regen_failed; merge aborted clean (no MERG
   "$(ev_got):$(git -C "$KW" rev-parse -q --verify MERGE_HEAD >/dev/null && echo merging || echo none):$(git -C "$KW" status --porcelain | wc -l | tr -d ' '):$(origin_has "wave/$I-w1")" \
   "automate-wave/wave-build/fail/regen_failed:none:0:no"
 drop_local "$KW" "wave/$I-w1"
+# W10i2/W10i3 — the two failures found AFTER the files are staged still name the conflicted file (gen.json), never
+# an empty `in :` — a generator leaving conflict markers, and one also writing a file it is not declared for
+for w10m in markers stray; do
+  I2="automate-2026-12-12-12$([ "$w10m" = markers ] && echo 1 || echo 2)000"; RFI2="$P/.supervisor/automate/$I2.md"
+  mk_parent "$I2" "- wave: 1 | items: $IA, $IB"
+  w10_lane "$I2" 1 "$IA" "$([ "$w10m" = markers ] && echo 71 || echo 73)" "m1$w10m"; w10_lane "$I2" 2 "$IB" "$([ "$w10m" = markers ] && echo 72 || echo 74)" "m2$w10m"
+  out="$(STUB_GEN_MODE=$w10m wb "$RFI2")"; rc=$?
+  KW="$(kept_wt "$out")"
+  # the stray file stays in the kept worktree as evidence (merge --abort leaves untracked files; the STOP line names it)
+  if [ "$w10m" = markers ]; then why="gen.json still carries conflict markers after its generator ran"; n2=72; left=""
+  else why="its generator also changed files it is not declared for (extra.txt)"; n2=74; left="?? extra.txt"; fi
+  check "W10i-$w10m a generator that $([ "$w10m" = markers ] && echo 'leaves conflict markers' || echo 'writes an undeclared file') ⇒ STOPPED regen_failed naming gen.json, merge aborted clean, nothing pushed" \
+    "$rc:$(printf '%s\n' "$out" | tail -n1):$(git -C "$KW" rev-parse -q --verify MERGE_HEAD >/dev/null && echo merging || echo none):$(git -C "$KW" status --porcelain --untracked-files=all):$(origin_has "wave/$I2-w1")" \
+    "2:wave-build: STOPPED — conflict merging L2 (PR #$n2) in gen.json: $why — merge aborted; nothing pushed; worktree kept at $KW:none:$left:no"
+  drop_local "$KW" "wave/$I2-w1"
+done
 # W10k — mutation control: with the table row removed the SAME two-lane fixture STOPs (the table is load-bearing)
 J=automate-2026-12-12-130000; RFJ="$P/.supervisor/automate/$J.md"
 mk_parent "$J" "- wave: 1 | items: $IA, $IB"

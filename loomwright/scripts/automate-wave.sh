@@ -134,16 +134,20 @@ _wb_short_id() {
 # run each generator once on the merged tree, `git add` the files and commit the merge (exit 0, one
 # `regenerated — …` line). Any undeclared path, a conflicted table, no merge in progress ⇒ exit 1 with
 # WB_REGEN_WHY empty (the caller's plain conflict STOP). A generator that fails, leaves conflict markers,
-# or changes any file it was not declared for ⇒ exit 1 with WB_REGEN_WHY set (the caller's regen_failed STOP).
-WB_REGEN_WHY=""; WB_REGEN_ALL=""
+# or changes any file it was not declared for ⇒ exit 1 with WB_REGEN_WHY set (the caller's regen_failed STOP); the
+# caller's `merge --abort` restores tracked files, so an untracked stray stays in the kept worktree as evidence.
+# WB_REGEN_FILES: the conflicted paths as read BEFORE any `git add` (the caller's STOP line names them; after the
+# adds `git diff --diff-filter=U` no longer lists them)
+WB_REGEN_WHY=""; WB_REGEN_ALL=""; WB_REGEN_FILES=""
 _wb_regen() {
   local wt="$1" lane="$2" num="$3" msg="$4" tmp="$5" u p c cmds="" rc stray done_s="" nl
   nl="
 "
-  WB_REGEN_WHY=""
+  WB_REGEN_WHY=""; WB_REGEN_FILES=""
   git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 || return 1
   u="$(git -C "$wt" diff --name-only --diff-filter=U 2>/dev/null)"
   [ -n "$u" ] || return 1
+  WB_REGEN_FILES="$(printf '%s\n' "$u" | paste -sd ',' - | sed 's/,/, /g')"
   while IFS= read -r p; do
     [ -n "$p" ] || continue
     [ "$p" != .agent/generated-files.tsv ] || return 1
@@ -282,7 +286,7 @@ EOF
        && ! _wb_regen "$wt" "$lane" "$num" "$msg" "$tmp"; then
       files="$(git -C "$wt" diff --name-only --diff-filter=U 2>/dev/null | paste -sd ',' - | sed 's/,/, /g')"
       git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 && git -C "$wt" merge --abort >/dev/null 2>&1
-      [ -z "$WB_REGEN_WHY" ] || _wb_stop @regen_failed "conflict merging $lane (PR #$num) in $files: $WB_REGEN_WHY — merge aborted; nothing pushed; worktree kept at $wt"
+      [ -z "$WB_REGEN_WHY" ] || _wb_stop @regen_failed "conflict merging $lane (PR #$num) in ${WB_REGEN_FILES:-$files}: $WB_REGEN_WHY — merge aborted; nothing pushed; worktree kept at $wt"
       if [ -n "$files" ]; then
         _wb_stop @merge_conflict "conflict merging $lane (PR #$num) in $files — integrate by hand per wave-plan's conflict rules; worktree kept at $wt"
       fi
