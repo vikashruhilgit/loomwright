@@ -46,8 +46,11 @@ check "SQ2c no owner command ⇒ BLOCKED exit 3, nothing written" \
   "$rc|$(printf '%s\n' "$out" | head -1)|$(cksum < "$sq_lrf")$(cksum < "$SGL/L2/.supervisor/jobs/pending/L2.md")" \
   "3|lane-answer: BLOCKED — L2 — no owner-invoked command — need the owner|$sq_before"
 
-# SQ3 — Extend Touches ⇒ lane-scope-decide continue --gate LP-SCOPE: widening accepted, released, relaunched
-out="$(sq_ans '{"answers":{"0":"Extend Touches"}}' --owner-command "$OWN" --via studio)"; rc=$?
+# SQ3 — Extend Touches ⇒ lane-scope-decide continue --gate LP-SCOPE: widening accepted, released, relaunched. Answered with
+# --answer and --note-file, no stdin (events 112425 / 112428: a host gate refused the pipe and the here-string).
+printf '%s' 'owner note' > "$T/sq3-note.txt"
+out="$(sq_env bash "$S" lane-answer "$SGL/L2" scope_hold --answer "Extend Touches" --note-file "$T/sq3-note.txt" --owner-command "$OWN" --via studio </dev/null 2>&1)"; rc=$?
+has "SQ3n … the note is read from the file and named as not carried (a scope decision has no session)" "$out" "lane-answer: note not delivered"
 if [ "$rc" = 0 ] && grep -qx -- '- pause_reason: null' "$sq_lrf" && grep -q ' scope re-gate released (continue)$' "$sq_lrf" \
    && grep -qx -- "- accepted: LP-SCOPE $(date -u +%Y-%m-%d)" "$SGL/L2/.supervisor/jobs/pending/L2.md" \
    && grep -qF "LAUNCH $SGL/L2 --continue --owner-command $OWN" "$SGR/launch.log"; then
