@@ -51,7 +51,8 @@
 #        a typed answer ("Other"): {"other":{"<n>":"<text>"}} for a question `answers` picks nothing for; control
 #        characters but newline and tab removed, refused blank or > 2000 chars; delivered as that question's answer
 #   lane-answer <lane_dir> --deliver-pending --owner-command '<cmd>' [--without-gate-optout]
-#        deliver a kept answer (the poll; lane-wait reports `deliver <lane> <id>` once admission allows it)
+#        deliver a kept answer (the poll; lane-wait reports `deliver <lane> <id>` once admission allows it);
+#        takes no answer of its own: --answer, --answers-file or --note-file is refused (stdin is never read)
 #   lane-answer <lane_dir> scope_hold --owner-command '<cmd>' [--via <client>] [--without-gate-optout]
 #        [--answer <label> [--note-file <path>] | --answers-file <path>]
 #        the answer as above (--answer, --answers-file, else stdin {"answers":{"0":"<label>"}}); the owner's answer to the scope re-gate question --inbox lists for a
