@@ -89,11 +89,12 @@ check "TA15d the text is never in the resume's command line or prompt (data only
   "$(printf '%s' "$TA_LAST" | grep -c '\[--resume\] \[sess-123\]' | tr -d ' '):$(printf '%s' "$TA_LAST" | grep -c 'teal' | tr -d ' ')" "1:0"
 wait_gone "$LA"
 out="$(hook_in PreToolUse "$LA" toolu_q1 | bash "$S" relay-hook)"
+TA_HO="$(jq -c '.hookSpecificOutput' <<<"$out")"   # the hook's decision object, read once
 check "TA16 relay-hook on the retry ⇒ allow, the typed text exactly as the question's answer, the pick beside it" \
-  "$(jq -c --arg t "$TXT" '[.hookSpecificOutput.permissionDecision, .hookSpecificOutput.updatedInput.answers["Which color?"] == $t, .hookSpecificOutput.updatedInput.answers["Which extras?"]]' <<<"$out")" \
+  "$(jq -c --arg t "$TXT" '[.permissionDecision, .updatedInput.answers["Which color?"] == $t, .updatedInput.answers["Which extras?"]]' <<<"$TA_HO")" \
   '["allow",true,"A,B"]'
 check "TA16b … delivered like a picked label: answers are plain strings, annotations carry only the note" \
-  "$(jq -c '[(.hookSpecificOutput.updatedInput.answers | map_values(type) | [.[]] | unique), (.hookSpecificOutput.updatedInput.annotations | map_values(keys) | [.[]] | unique)]' <<<"$out")" \
+  "$(jq -c '[(.updatedInput.answers | map_values(type) | [.[]] | unique), (.updatedInput.annotations | map_values(keys) | [.[]] | unique)]' <<<"$TA_HO")" \
   '[["string"],[["notes"]]]'
 out="$(ta '{"other":{"0":"blue","1":"none"}}' --owner-command "$OWN")"; check "TA17 a second answer for the question is refused" "$?" 1
 check "TA18 a picked-label answer file has no typed key (the pre-typed shape)" \
