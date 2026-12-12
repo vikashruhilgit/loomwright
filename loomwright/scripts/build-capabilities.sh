@@ -11,6 +11,7 @@
 # INBOUND (the harness features Loomwright uses); this one is OUTWARD (what Loomwright offers).
 #
 # usage: build-capabilities.sh [--root <plugin-root>] [--out <file>] [--check]
+#        build-capabilities.sh --host-limit <token>...  |  --host-limit-rule
 #   (default)   write <plugin-root>/capabilities.json
 #   --out FILE  write FILE instead (the self-test uses it to build a mutant without touching a tree)
 #   --check     regenerate to a temp file and compare byte-for-byte with <plugin-root>/capabilities.json
@@ -18,7 +19,12 @@
 #               when they differ (the CI / ci-local staleness gate). --check NEVER writes any file.
 #   --root DIR  the plugin root to read (default: this script's parent dir) — lets the test run on a
 #               fixture copy of the plugin tree
-# exit: 0 ok · 1 stale (--check) or a fail-CLOSED source inconsistency · 2 usage
+#   --host-limit TOKEN...  read-only probe: every argument after it is one token of an invocation; print
+#               the HOST LIMITS rule's verdict for it (never_from_host, manual_only or null), ONE line.
+#               Zero tokens is a usage error. Writes nothing, runs no generation.
+#   --host-limit-rule      read-only probe: print HOST_LIMIT_RULE as ONE JSON value. Writes nothing, runs
+#               no generation.
+# exit: 0 ok (a probe included) · 1 stale (--check) or a fail-CLOSED source inconsistency · 2 usage
 #
 # DETERMINISM: every list is sorted (jq sort / sort_by, codepoint order, locale-independent), keys are
 # sorted (jq -S), there are no timestamps, and no path in the output is absolute or depends on --root.
@@ -27,19 +33,120 @@
 # Bash 3.2 / BSD-safe: no GNU-only flags, no `stat`/`date`, `env LC_ALL=C sort` for file order.
 set -uo pipefail
 
-ROOT=""; OUT=""; CHECK=0
+ROOT=""; OUT=""; CHECK=0; PROBE=""
+# Every argument after --host-limit is a token of the invocation, so the loop stops there and "$@" is them.
 while [ $# -gt 0 ]; do
   case "$1" in
     --root) [ $# -ge 2 ] || { echo "build-capabilities: --root needs a directory" >&2; exit 2; }; ROOT="$2"; shift 2 ;;
     --out) [ $# -ge 2 ] || { echo "build-capabilities: --out needs a file" >&2; exit 2; }; OUT="$2"; shift 2 ;;
     --check) CHECK=1; shift ;;
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
-    *) echo "build-capabilities: unknown argument '$1' (usage: [--root DIR] [--out FILE] [--check])" >&2; exit 2 ;;
+    --host-limit-rule) PROBE=rule; shift ;;
+    --host-limit) shift; [ $# -gt 0 ] || { echo "build-capabilities: --host-limit needs at least one token" >&2; exit 2; }
+      PROBE=limit; break ;;
+    -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
+    *) echo "build-capabilities: unknown argument '$1' (usage: [--root DIR] [--out FILE] [--check] | --host-limit TOKEN... | --host-limit-rule)" >&2; exit 2 ;;
   esac
 done
+command -v jq >/dev/null 2>&1 || { echo "build-capabilities: jq is required" >&2; exit 1; }
+
+# ---------------------------------------------------------------------------------------------------
+# HOST LIMITS — the ONE pin rule a host (Loomwright Studio's Manual / Ask / Auto action area) reads to
+# decide whether it may offer an invocation as a button at all:
+#   never_from_host   a host never offers it (it can merge, or drive the run that merges)
+#   manual_only       a host only shows it for the owner to run by hand (it can break a lock or a guard)
+#   null              no limit from this rule
+# The rule pins ENTRY POINTS — a whole command, a whole script, one subcommand word, one flag — and the
+# only exemptions are read-only ALLOWLISTS of a script's first argument. It never lists dangerous tokens:
+# a denylist misses the variant nobody thought of (`/automate --resume` without `--auto-merge`;
+# `run-lock.sh release` without `--force-unlock`). One table line per pinned entry point:
+#   hl command    /<name>   <limit>            the slash command, whatever follows it
+#   hl script     <file>    <limit> [word...]  the script (matched by basename, any path prefix), unless its
+#                                              FIRST argument is one of the read-only words; none = every call.
+#                                              A word is [a-z0-9_-], or a flag of them (`--json`) — the self-test
+#                                              allows a flag only for a script dispatching on its first argument
+#   hl subcommand <word>    <limit> <script>   the word anywhere in the invocation; <script> is the script
+#                                              whose `case` label it is (the self-test checks that)
+#   hl flag       --<name>  <limit>            the flag anywhere, bare or as --<name>=<value>
+# Every token is lower-case. HOST_LIMIT_RULE is the table as ONE JSON value; HOST_LIMIT_DEF holds the one
+# evaluator, `def host_limit_of($rule)`: input = the invocation's token list, output = the STRICTEST
+# limit any pin matches (never_from_host > manual_only > null). Matching is case-insensitive, a token
+# holding whitespace or a shell separator is split into words, quotes are dropped, `/<plugin>:<name>` is `/<name>`. Every jq
+# program that publishes a host limit prefixes HOST_LIMIT_DEF and passes HOST_LIMIT_RULE — no surface
+# keeps its own token list. Fail-CLOSED here on FORM only (kind, limit, token shape, a repeated
+# entry); whether each pin names a real command, script, case label or declared flag is checked by
+# test-build-capabilities.sh (HF) against the real tree, never here: generation must keep running on a
+# plugin tree that has none of these entry points. A HAND reading: any route to a pinned entry point
+# under another name (a script that runs one, a skill, sourcing a script and calling its functions) reads
+# by its own name, so it must be added here by hand (docs/CAPABILITIES_CONTRACT.md §"Host limits").
+# ---------------------------------------------------------------------------------------------------
+HL=""
+hl() { HL="$HL$*
+"; }
+hl command    /automate              never_from_host
+hl command    /janitor               manual_only
+hl script     run-lock.sh            manual_only      status liveness probe
+hl script     guard-backstop.sh      manual_only
+hl script     janitor-report.sh      manual_only      --json --root
+hl script     guard-arm.sh           manual_only
+hl script     automate-next-step.sh  never_from_host
+hl subcommand gate-eval              never_from_host  automate-helpers.sh
+hl flag       --auto-merge           never_from_host
+hl flag       --merge-parked         never_from_host
+HOST_LIMIT_RULE="$(printf '%s' "$HL" | jq -R -s -c '
+  def fail($m): error("HOST_LIMIT_RULE: " + $m);
+  [split("\n")[] | [splits(" +")] | map(select(length > 0)) | select(length > 0)]
+  | reduce .[] as $e ({commands: {}, scripts: {}, subcommands: {}, flags: {}};
+      ($e | join(" ")) as $l | $e[0] as $k | ($e[1] // "") as $t | ($e[2] // "") as $lim | $e[3:] as $x
+      | if ($e | all(. == ascii_downcase) | not) then fail("not lower-case: \($l)")
+        elif ($k | IN("command", "script", "subcommand", "flag") | not) then fail("unknown kind: \($l)")
+        elif ($lim | IN("never_from_host", "manual_only") | not) then fail("limit is not never_from_host or manual_only: \($l)")
+        elif (.[$k + "s"] | has($t)) then fail("entry repeated: \($l)")
+        elif $k == "command" and (($t | test("^/[a-z0-9][a-z0-9_-]*$") | not) or ($x | length) > 0) then fail("a command is /<name> and nothing else: \($l)")
+        elif $k == "script" and (($t | test("^[a-z0-9][a-z0-9_.-]*[.](sh|py)$") | not) or ($x | all(test("^(--?)?[a-z0-9][a-z0-9_-]*$")) | not))
+          then fail("a script is <file>.sh|.py then read-only words: \($l)")
+        elif $k == "subcommand" and (($t | test("^[a-z0-9][a-z0-9_-]*$") | not) or ($x | length) != 1 or ($x[0] | test("^[a-z0-9][a-z0-9_.-]*[.](sh|py)$") | not))
+          then fail("a subcommand is <word> then its one script: \($l)")
+        elif $k == "flag" and (($t | test("^--?[a-z0-9][a-z0-9-]*$") | not) or ($x | length) > 0) then fail("a flag is --<name> and nothing else: \($l)")
+        elif $k == "script" then .scripts[$t] = {limit: $lim, read_only: ($x | unique)}
+        elif $k == "subcommand" then .subcommands[$t] = {limit: $lim, script: $x[0]}
+        else .[$k + "s"][$t] = $lim end)' 2>&1)" \
+  || { echo "build-capabilities: $(printf '%s' "$HOST_LIMIT_RULE" | sed -n '1{s/^jq: error (at [^)]*): //;p;}')" >&2; exit 1; }
+# host_limit_of($rule) — the ONE evaluator of HOST_LIMIT_RULE (see HOST LIMITS above). Per token: lower-case
+# it, drop the quoting characters " ' ` and backslash, turn a newline into `;`, and split it into words at
+# whitespace with each run of the shell operators ; & | ( ) < > KEPT as a word of its own (so `gate-eval;` or
+# `$(run-lock.sh release)` in one string still match, and `>status` is an operator then its target); then a `/x`
+# or `/<plugin>:x` word is looked up as command /x, a dashed word up to any `=` as a flag, the word itself as a
+# subcommand, and its basename as a script — a pinned script with a read-only allowlist is exempt only when the
+# very next word is in that list (a dashed word read up to any `=`, so `--root=<dir>` is `--root`; an
+# undashed `status=x` is not `status`), so an operator, a redirect, or a separator right after the script fails closed
+# (allowlist words are [a-z0-9_-] with an optional leading -- only, so an operator word is never one). Shell expansion is NOT resolved: a
+# glob, a brace list or a $VAR is read as the literal word (docs/CAPABILITIES_CONTRACT.md §"Host limits").
+HOST_LIMIT_DEF='
+def host_limit_rank: if . == "never_from_host" then 2 elif . == "manual_only" then 1 else 0 end;
+def host_limit_of($rule):
+  ("[" + ([34, 39, 96, 92, 92] | implode) + "]") as $quotes
+  | [.[] | tostring | ascii_downcase | gsub($quotes; "") | gsub("[\\n\\r]"; " ; ")
+     | gsub("(?<op>[;&|()<>]+)"; " \(.op) ") | splits("\\s+") | select(length > 0)] as $t
+  | [range(0; $t | length) as $i | $t[$i] as $w | ($w | sub("^.*/"; "")) as $base
+     | (if ($w | test("^/[^/]+$")) then $rule.commands["/" + ($w | sub("^/(.*:)?"; ""))] else null end),
+       (if ($w | startswith("-")) then $rule.flags[$w | sub("=.*$"; "")] else null end),
+       ($rule.subcommands[$w].limit // null),
+       (($rule.scripts[$base] // null) as $s
+        | if $s == null then null
+          elif (($t[$i + 1] // null) as $a | $a != null
+                and (($a | if test("^-[^=]*=") then sub("=.*$"; "") else . end) as $f | any($s.read_only[]; . == $f)))
+            then null
+          else $s.limit end)]
+  | map(select(. != null)) | max_by(host_limit_rank) // null;'
+case "$PROBE" in
+  rule) printf '%s\n' "$HOST_LIMIT_RULE"; exit 0 ;;
+  limit) jq -n -r --argjson rule "$HOST_LIMIT_RULE" "$HOST_LIMIT_DEF"' $ARGS.positional | host_limit_of($rule)' --args -- "$@" \
+           || { echo "build-capabilities: --host-limit could not evaluate the invocation" >&2; exit 1; }
+         exit 0 ;;
+esac
+
 [ -n "$ROOT" ] || ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [ -d "$ROOT" ] || { echo "build-capabilities: plugin root '$ROOT' is not a directory" >&2; exit 2; }
-command -v jq >/dev/null 2>&1 || { echo "build-capabilities: jq is required" >&2; exit 1; }
 
 CONTRACT_SCHEMA_VERSION=1
 MANIFEST="$ROOT/.claude-plugin/plugin.json"
@@ -425,7 +532,7 @@ jq -R -s --arg us "$US" --arg plugin "$PLUGIN_NAME" --argjson rules "$PRIMARY_RU
 # flag the body never mentions; an effect_by key that is not declared; an effect_by class above effect.
 # A HAND reading of each doc: checked here for form (and flags/subcommands for being mentioned), not
 # for truth. Published: effect string, exclusive boolean, needs/subcommands/flags sorted + de-duplicated
-# string arrays, effect_by an object ({} when absent).
+# string arrays, effect_by an object ({} when absent), and host_limit / host_limits from HOST LIMITS above.
 # ---------------------------------------------------------------------------------------------------
 # eff_rank CLASS — the ONE enum check for effect and effect_by classes, as its exit status (no
 # subshell): 0 read, 1 local-write, 2 outward, 3 off the enum.
@@ -551,13 +658,18 @@ while IFS= read -r rel; do
   printf '%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s\n' "${rel%.md}" "$US" "$desc" "$US" "$eff" "$US" \
     "$j_needs" "$US" "$excl" "$US" "$j_subs" "$US" "$j_flags" "$US" "$j_eby" >> "$tmpd/commands.tsv"
 done < <(sorted_glob "$ROOT/commands" '*.md')
-jq -R -s --arg us "$US" '
+# host_limit / host_limits: the HOST LIMITS rule (host_limit_of, the one def) applied to `/<name>`, and to each
+# declared subcommand and flag on its own — {token: limit} for every one it pins, {} when none.
+jq -R -s --arg us "$US" --argjson hlr "$HOST_LIMIT_RULE" "$HOST_LIMIT_DEF"'
   def csv: split(",") | map(select(length > 0));
   split("\n") | map(select(length > 0) | split($us)
   | {name: .[0], description: (if (.[1] // "") == "" then null else .[1] end),
      effect: .[2], needs: (.[3] | csv | unique), exclusive: (.[4] == "true"),
      subcommands: (.[5] | csv | unique), flags: (.[6] | csv | unique),
-     effect_by: (.[7] | csv | map(capture("^(?<key>[^=]+)=(?<value>.*)$")) | if length == 0 then {} else from_entries end)})
+     effect_by: (.[7] | csv | map(capture("^(?<key>[^=]+)=(?<value>.*)$")) | if length == 0 then {} else from_entries end)}
+  | . + {host_limit: (["/" + .name] | host_limit_of($hlr)),
+         host_limits: ([(.subcommands + .flags)[] as $k | ([$k] | host_limit_of($hlr)) as $l
+                        | select($l != null) | {key: $k, value: $l}] | from_entries)})
   | sort_by(.name)' \
   "$tmpd/commands.tsv" > "$tmpd/commands.json" || exit 1
 

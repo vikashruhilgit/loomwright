@@ -15,7 +15,7 @@ closeout: checked — - [x] .supervisor/requirements/automate-followups/11-post-
 closeout: reconciled — ## Current .supervisor/requirements/automate-followups/11-post-park-lifecycle.md status done, pause_reason null
 trail-pr: opened https://github.com/vikashruhilgit/loomwright/pull/311
 = 0
-$ closeout-classify --run automate-2026-09-30-054439 --item .supervisor/requirements/automate-followups/11-post-park-lifecycle.md --pr https://github.com/vikashruhilgit/loomwright/pull/305 --record "$RF" < "$PREV"
+$ closeout-settle "$RF" .supervisor/requirements/automate-followups/11-post-park-lifecycle.md --pr https://github.com/vikashruhilgit/loomwright/pull/305 --session-id bec3aeba-75d5-447b-9d54-88f8a6d4593c < "$PREV"
 complete
 = 0
 $ loop: sed 's/^## Status: running$/## Status: paused/' "$RF" | bash "$H" runfile-write "$RF"
