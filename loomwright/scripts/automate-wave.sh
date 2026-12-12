@@ -50,7 +50,13 @@
 #   5. worktree  `git worktree add -b <wave-branch> <tmp>/wt origin/<base>` off a fresh fetch — never
 #                in the primary's working tree; the primary's checked-out branch and index never change.
 #   6. merge     `git merge --no-ff <sha> -m "Merge lane <L> (<item>) PR #<n>"` per lane, planner order.
-#                A conflict ⇒ `git merge --abort` and STOPPED (exit 2), nothing pushed, worktree kept.
+#                A conflict whose EVERY path is a declared generated file (`.agent/generated-files.tsv`, the
+#                project's own table: `<path><TAB><generator>`, read from the merged tree — this repo declares
+#                `loomwright/capabilities.json`) is regenerated: each generator runs once on the merged tree,
+#                the files are `git add`ed and the merge commits (`wave-build: regenerated — …`). Any other
+#                conflict ⇒ `git merge --abort` and STOPPED (exit 2, `merge_conflict`), nothing pushed,
+#                worktree kept; a generator that fails, leaves markers or changes an undeclared file ⇒ the
+#                same, `regen_failed`. The regenerated files are listed in the wave PR body.
 #   7. ci        `bash scripts/ci-local.sh` in the worktree when it has one (log under <tmp>/); non-zero,
 #                or a worktree the run left dirty ⇒ STOPPED. Absent ⇒ `ci — skipped (…)`.
 #   8. release   `bash scripts/bump-version.sh` when the worktree has it (it writes, never commits), then
@@ -121,6 +127,58 @@ _wb_short_id() {
   case "$d" in .|''|/) printf '%s' "$n"; return 0 ;; esac
   ini="$(printf '%s' "$d" | awk -F- '{ s = ""; if (NF == 1) s = substr($1, 1, 2); else for (i = 1; i <= NF; i++) s = s substr($i, 1, 1); print s }')"
   printf '%s/%s' "$ini" "$n"
+}
+
+# _wb_regen <wt> <lane> <num> <msg> <tmp> — step 6's one recovery from a conflicted lane merge: when EVERY
+# conflicted path is a declared generated file (_lanes_gen_of, the MERGED tree's .agent/generated-files.tsv),
+# run each generator once on the merged tree, `git add` the files and commit the merge (exit 0, one
+# `regenerated — …` line). Any undeclared path, a conflicted table, no merge in progress ⇒ exit 1 with
+# WB_REGEN_WHY empty (the caller's plain conflict STOP). A generator that fails, leaves conflict markers,
+# or changes any file it was not declared for ⇒ exit 1 with WB_REGEN_WHY set (the caller's regen_failed STOP).
+WB_REGEN_WHY=""; WB_REGEN_ALL=""
+_wb_regen() {
+  local wt="$1" lane="$2" num="$3" msg="$4" tmp="$5" u p c cmds="" rc stray done_s="" nl
+  nl="
+"
+  WB_REGEN_WHY=""
+  git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 || return 1
+  u="$(git -C "$wt" diff --name-only --diff-filter=U 2>/dev/null)"
+  [ -n "$u" ] || return 1
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    [ "$p" != .agent/generated-files.tsv ] || return 1
+    c="$(_lanes_gen_of "$wt" "$p")" || return 1
+    case "$nl$cmds$nl" in *"$nl$c$nl"*) ;; *) cmds="${cmds:+$cmds$nl}$c" ;; esac
+  done <<WBEOF
+$u
+WBEOF
+  while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    echo "== $lane PR #$num: $c" >> "$tmp/regen.log"
+    (cd "$wt" && bash -c "$c") >> "$tmp/regen.log" 2>&1 </dev/null; rc=$?
+    [ "$rc" = 0 ] || { WB_REGEN_WHY="its generator failed ($c exit $rc) — log $tmp/regen.log"; return 1; }
+  done <<WBEOF
+$cmds
+WBEOF
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    if grep -qE '^(<<<<<<<|>>>>>>>) ' "$wt/$p" 2>/dev/null; then WB_REGEN_WHY="$p still carries conflict markers after its generator ran"; return 1; fi
+    git -C "$wt" add -- "$p" >/dev/null 2>&1 || { WB_REGEN_WHY="git add $p failed"; return 1; }
+    done_s="${done_s:+$done_s, }$p"
+  done <<WBEOF
+$u
+WBEOF
+  # after the adds, every change must be staged: an unstaged, untracked or still-unmerged path is a file
+  # the generator touched without being declared for it (the lane merge's own changes are all staged)
+  stray="$(git -C "$wt" status --porcelain --untracked-files=all 2>/dev/null \
+    | awk '{ x = substr($0, 1, 2) } substr(x, 2, 1) != " " || x ~ /U/ { print substr($0, 4) }' | head -3 | paste -sd ',' - | sed 's/,/, /g')"
+  [ -z "$stray" ] || { WB_REGEN_WHY="its generator also changed files it is not declared for ($stray)"; return 1; }
+  if ! c="$(git -C "$wt" commit -q -m "$msg" 2>&1 </dev/null)"; then
+    WB_REGEN_WHY="the merge commit failed: $(printf '%s\n' "$c" | sed '/^$/d' | head -1)"; return 1
+  fi
+  WB_REGEN_ALL="${WB_REGEN_ALL:+$WB_REGEN_ALL, }$done_s ($lane)"
+  _wb "regenerated — $done_s by its generator on the merged tree ($(printf '%s\n' "$cmds" | paste -sd ';' - | sed 's/;/; /g')), merging $lane (PR #$num)"
+  return 0
 }
 
 wave_build() {
@@ -220,9 +278,11 @@ EOF
   while IFS="$tab" read -r kind lane path item run pr num sha st; do
     [ "$kind" = ok ] || continue
     msg="Merge lane $lane ($item) PR #$num"
-    if ! out="$(GIT_MERGE_AUTOEDIT=no git -C "$wt" merge -q --no-ff "$sha" -m "$msg" 2>&1 </dev/null)"; then
+    if ! out="$(GIT_MERGE_AUTOEDIT=no git -C "$wt" merge -q --no-ff "$sha" -m "$msg" 2>&1 </dev/null)" \
+       && ! _wb_regen "$wt" "$lane" "$num" "$msg" "$tmp"; then
       files="$(git -C "$wt" diff --name-only --diff-filter=U 2>/dev/null | paste -sd ',' - | sed 's/,/, /g')"
       git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 && git -C "$wt" merge --abort >/dev/null 2>&1
+      [ -z "$WB_REGEN_WHY" ] || _wb_stop @regen_failed "conflict merging $lane (PR #$num) in $files: $WB_REGEN_WHY — merge aborted; nothing pushed; worktree kept at $wt"
       if [ -n "$files" ]; then
         _wb_stop @merge_conflict "conflict merging $lane (PR #$num) in $files — integrate by hand per wave-plan's conflict rules; worktree kept at $wt"
       fi
@@ -290,7 +350,8 @@ $(printf '%s\n' "$WO_LINES" | sed -n 's/^overlap — \(.*\) changed by \(.*\)$/-
 | Lane | Item | PR | Merged head |
 |---|---|---|---|
 $lanes_t
-- Local CI: $cil
+- Local CI: $cil${WB_REGEN_ALL:+
+- Regenerated on a merge conflict (by the generator \`.agent/generated-files.tsv\` declares, on the merged tree): $WB_REGEN_ALL}
 - Release commit: $rel
 $wo_body
 Merging this PR with a merge commit also marks each lane PR above merged on GitHub (their heads are ancestors of this branch; a squash merge would not). Then \`/automate --resume $parent\` runs \`fleet-closeout\`, which closes out and removes every lane. Nothing in the engine merges this PR — that stays the owner's.

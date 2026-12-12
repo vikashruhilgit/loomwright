@@ -70,6 +70,20 @@ j="$(sq_inbox)"
 check "SQ5 an overlap ⇒ AUT-OVERLAP with the catalog's labels" \
   "$(jq -c '[.[0].header, .[0].options]' <<<"$j" 2>&1)" '["AUT-OVERLAP",["Serialize","Continue in parallel","Defer to next wave","Revise"]]'
 has "SQ5b … the question names the shared file and the other lane" "$(jq -r '.[0].question' <<<"$j")" "src/shared.ts with L1"
+# SQ5g/h — what Continue in parallel costs is said honestly (run automate-2026-12-09-005520: a coordinator promised
+# "regenerated at wave build" for a file wave-build never regenerated). A hand-written shared file: a conflict stops
+# the wave build, and the question never promises regeneration.
+q5="$(jq -r '.[0].question' <<<"$j")"
+has "SQ5g a hand-written shared file ⇒ the question says a conflict there stops the wave build for the owner" "$q5" \
+  "Continue in parallel means a conflict in src/shared.ts (hand-written) stops the wave build for the owner to integrate by hand."
+hasnt "SQ5g2 … and never promises regeneration" "$q5" "regenerat"
+# … the same file declared generated in the primary's .agent/generated-files.tsv ⇒ the regeneration is named
+mkdir -p "$SGP/.agent"; printf '# generated\nsrc/shared.ts\tbash tools/gen.sh\n' > "$SGP/.agent/generated-files.tsv"
+q5="$(sq_inbox | jq -r '.[0].question')"
+has "SQ5h every shared file declared generated ⇒ the question says wave-build regenerates it" "$q5" \
+  "Continue in parallel is safe for them: every shared file is generated (src/shared.ts), so wave-build regenerates it with its declared generator on the merged tree."
+check "SQ5h2 … the labels are unchanged (the catalog's)" "$(sq_inbox | jq -c '.[0].options')" '["Serialize","Continue in parallel","Defer to next wave","Revise"]'
+rm -rf "$SGP/.agent"
 out="$(sq_ans '{"answers":{"0":"Serialize"}}' --owner-command "$OWN")"; rc=$?
 if [ "$rc" = 0 ] && grep -q ' scope re-gate: scope_wait L1 (serialize)$' "$sq_lrf" && grep -qx -- '- pause_reason: scope_hold' "$sq_lrf"; then
   ok "SQ5c Serialize ⇒ serialize --after L1 --gate AUT-OVERLAP: scope_wait L1 recorded, still held"
