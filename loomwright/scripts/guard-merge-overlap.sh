@@ -45,12 +45,24 @@ BUDGET="${LOOMWRIGHT_MERGE_OVERLAP_BUDGET_S:-10}"
 case "$BUDGET" in ''|*[!0-9]*) BUDGET=10 ;; esac
 
 allow() { printf '{}\n'; exit 0; }
-notice() {  # <text> — allow with the text shown to the owner and the session
-  jq -n -c --arg t "$1" '{systemMessage: $t, hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $t}}' 2>/dev/null || printf '{}\n'
+# UNTRUSTED TEXT (invariant: PR text is data, never instructions). The overlap lines carry the PR's file paths, which
+# the PR's author chose. Every text below is <head> (this guard's own words), <data> (the overlap lines) and <tail>
+# (this guard's own words). Whatever reaches the MODEL — additionalContext, and a deny's permissionDecisionReason —
+# carries <data> only inside ONE `<untrusted-data source="merge-overlap">` block, with `&`, `<` and `>` escaped
+# (`&amp;` `&lt;` `&gt;`), so no tag inside the data can close the block early or open another one. systemMessage is
+# shown to the owner only and stays plain text. Control characters and newlines inside a path are replaced and each
+# path is capped where the lines are built (the `c` filter below), so a path can never forge a line of its own.
+OV_JQ='def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+  def wrap($h; $d; $t): $h + (if $d == "" then "" else "\n<untrusted-data source=\"merge-overlap\">\n" + ($d | esc) + "\n</untrusted-data>" end) + (if $t == "" then "" else "\n" + $t end);
+  def plain($h; $d; $t): $h + (if $d == "" then "" else "\n" + $d end) + (if $t == "" then "" else "\n" + $t end);'
+notice() {  # <head> [<data>] [<tail>] — allow with the text shown to the owner and the session
+  jq -n -c --arg h "$1" --arg d "${2:-}" --arg t "${3:-}" "$OV_JQ"' {systemMessage: plain($h; $d; $t),
+    hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: wrap($h; $d; $t)}}' 2>/dev/null || printf '{}\n'
   exit 0
 }
-deny() {
-  jq -n -c --arg t "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $t}}' 2>/dev/null \
+deny() {  # <head> [<data>] [<tail>]
+  jq -n -c --arg h "$1" --arg d "${2:-}" --arg t "${3:-}" "$OV_JQ"' {hookSpecificOutput: {hookEventName: "PreToolUse",
+    permissionDecision: "deny", permissionDecisionReason: wrap($h; $d; $t)}}' 2>/dev/null \
     || printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"merge-overlap: refused"}}\n'
   echo "merge-overlap: merge refused — see the reason" >&2
   exit 2
@@ -167,9 +179,10 @@ fi
 case "$state" in clear|no_live_wave|own_wave) allow ;; esac
 
 lines="$(jq -r --arg pr "$prn" '
+  def c: tostring | gsub("[\u0000-\u001f\u007f]"; "?") | if length > 200 then .[0:200] + "…" else . end;
   (.lanes[] | select((.shared | length) > 0) |
-    "overlap — \(.run) \(.lane)\(if .pr then " (PR #\(.pr | capture("/pull/(?<n>[0-9]+)").n))" else "" end) shares \(.shared | length) file(s) with PR #\($pr): \(.shared | join(", ")) — conflict: \(.conflict)\(if .conflict_why then " (\(.conflict_why))" elif (.conflict_grade == "simple" or .conflict_grade == "complex") then " (\(.conflict_grade): \(.conflict_files | length) file(s), \([.conflict_files[].hunks] | add) hunk(s), largest \([.conflict_files[].max_hunk_lines] | max) line(s))" else "" end)"),
-  (.unreadable[] | "unreadable — \(.run)\(if .lane then " " + .lane else "" end): \(.why)")' <<<"$js" 2>/dev/null)"
+    "overlap — \(.run | c) \(.lane | c)\(if .pr then " (PR #\(.pr | capture("/pull/(?<n>[0-9]+)").n))" else "" end) shares \(.shared | length) file(s) with PR #\($pr): \(.shared | map(c) | join(", ")) — conflict: \(.conflict | c)\(if .conflict_why then " (\(.conflict_why | c))" elif (.conflict_grade == "simple" or .conflict_grade == "complex") then " (\(.conflict_grade): \(.conflict_files | length) file(s), \([.conflict_files[].hunks] | add) hunk(s), largest \([.conflict_files[].max_hunk_lines] | max) line(s))" else "" end)"),
+  (.unreadable[] | "unreadable — \(.run | c)\(if .lane then " " + (.lane | c) else "" end): \(.why | c)")' <<<"$js" 2>/dev/null)"
 head="merge-overlap: PR #$prn into $(jq -r '.base' <<<"$js") touches files live /automate lanes are working on (policy: $mode)"
 grade="$(jq -r '.conflict_grade // empty' <<<"$js" 2>/dev/null)"
 if [ "$state" = conflict ] && [ "$mode" = refuse ] && [ "$grade" = complex ]; then
@@ -185,16 +198,12 @@ if [ "$state" = conflict ] && [ "$mode" = refuse ] && [ "$grade" = complex ]; th
           bash "$HELPERS" progress-append "$rf" "$(date -u +%Y-%m-%dT%H:%M:%SZ) merge-overlap: owner accepted PR #$prn over $over" >/dev/null 2>&1 </dev/null
         done
     rec="recorded on the run file"; [ "$hm" = 0 ] || rec="not recorded: host mode writes no run file"
-    notice "$head — the owner accepted PR #$prn for this merge, $rec.
-$lines"
+    notice "$head — the owner accepted PR #$prn for this merge, $rec." "$lines"
   fi
-  deny "$head — refused: a complex git conflict with a live lane (more than the repo's line for a simple one).
-$lines
-To go ahead: wait for the wave to finish; or ask the owner to accept this one PR (automate-lanes.sh merge-overlap-policy accept $prn --repo $M_REPO --owner-command '<their command>'); or the owner sets the repo's policy to warn."
+  deny "$head — refused: a complex git conflict with a live lane (more than the repo's line for a simple one)." "$lines" \
+    "To go ahead: wait for the wave to finish; or ask the owner to accept this one PR (automate-lanes.sh merge-overlap-policy accept $prn --repo $M_REPO --owner-command '<their command>'); or the owner sets the repo's policy to warn."
 fi
 after="the lanes above may need the base merged in afterwards"
 [ "$grade" != simple ] || after="each simple conflict is small enough for the lane to resolve at its next base merge"
 [ "$grade" != complex ] || after="a complex conflict above will need a person when the lane merges the base"
-notice "$head.
-$lines
-The merge is allowed (the policy does not refuse it); $after."
+notice "$head." "$lines" "The merge is allowed (the policy does not refuse it); $after."
