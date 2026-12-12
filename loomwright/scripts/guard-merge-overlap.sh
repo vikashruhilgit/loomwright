@@ -16,10 +16,12 @@
 #   overlap, or conflict under warn, or a lane unreadable                          ⇒ allow, with the check's lines as
 #        `systemMessage` (shown to the owner: `PreToolUse:Bash says: …`) and `hookSpecificOutput.additionalContext`
 #        (shown to the session) — the shape probed on Claude Code 2.1.333 (docs/HOOKS.md "Allow with a notice")
-#   conflict (a real git conflict: `conflict: yes`) under refuse                   ⇒ DENY, naming the lanes, their PRs,
+#   a COMPLEX conflict under refuse (merge-overlap's `conflict_grade`: more conflicted files, hunks or hunk lines than
+#        the repo's line for a simple one, or a binary / delete conflict) ⇒ DENY, naming the lanes, their PRs,
 #        the files, and the ways to go ahead: wait for the wave, the owner's `merge-overlap-policy accept <pr>`, or the
-#        owner setting the repo's mode to warn. A shared file with conflict no / unknown never denies (a held lane has
-#        no head, so it is always unknown — refusing on it would block every such PR for hours)
+#        owner setting the repo's mode to warn. A SIMPLE conflict never denies: the lane resolves it at its next base
+#        merge, and the notice says so (Studio D80: refuse is not rigid). A shared file with conflict no / unknown never
+#        denies (a held lane has no head, so it is always unknown — refusing on it would block every such PR for hours)
 #   an owner accept for this PR (policy/accept/<slug>-<pr>.json) on a deny          ⇒ allow, the accept consumed, and
 #        `merge-overlap: owner accepted PR #<n> over <lanes>` appended to each overlapping wave's run file
 #   the check itself failed (PR unreadable, budget spent, no repo) or the target can't be resolved:
@@ -166,18 +168,19 @@ case "$state" in clear|no_live_wave|own_wave) allow ;; esac
 
 lines="$(jq -r --arg pr "$prn" '
   (.lanes[] | select((.shared | length) > 0) |
-    "overlap — \(.run) \(.lane)\(if .pr then " (PR #\(.pr | capture("/pull/(?<n>[0-9]+)").n))" else "" end) shares \(.shared | length) file(s) with PR #\($pr): \(.shared | join(", ")) — conflict: \(.conflict)\(if .conflict_why then " (\(.conflict_why))" else "" end)"),
+    "overlap — \(.run) \(.lane)\(if .pr then " (PR #\(.pr | capture("/pull/(?<n>[0-9]+)").n))" else "" end) shares \(.shared | length) file(s) with PR #\($pr): \(.shared | join(", ")) — conflict: \(.conflict)\(if .conflict_why then " (\(.conflict_why))" elif (.conflict_grade == "simple" or .conflict_grade == "complex") then " (\(.conflict_grade): \(.conflict_files | length) file(s), \([.conflict_files[].hunks] | add) hunk(s), largest \([.conflict_files[].max_hunk_lines] | max) line(s))" else "" end)"),
   (.unreadable[] | "unreadable — \(.run)\(if .lane then " " + .lane else "" end): \(.why)")' <<<"$js" 2>/dev/null)"
 head="merge-overlap: PR #$prn into $(jq -r '.base' <<<"$js") touches files live /automate lanes are working on (policy: $mode)"
-if [ "$state" = conflict ] && [ "$mode" = refuse ]; then
+grade="$(jq -r '.conflict_grade // empty' <<<"$js" 2>/dev/null)"
+if [ "$state" = conflict ] && [ "$mode" = refuse ] && [ "$grade" = complex ]; then
   slug="$(printf '%s' "$M_REPO" | sed 's#/#__#')"
   store="$( . "$LANES" >/dev/null 2>&1 && _lanes_ov_dir 2>/dev/null )"
   acc="$store/policy/accept/$slug-$prn.json"
   if [ -n "$store" ] && [ -f "$acc" ] && [ "$(jq -r '.pr // empty' "$acc" 2>/dev/null)" = "$prn" ]; then
     rm -f "$acc"
     hm=0; if . "$HERE/host-mode.sh" 2>/dev/null; then lw_host_mode && hm=1; elif [ "${LOOMWRIGHT_HOST_MODE:-}" = 1 ]; then hm=1; fi
-    over="$(jq -r '[.lanes[] | select(.conflict == "yes") | .lane] | join(", ")' <<<"$js")"
-    [ "$hm" = 1 ] || jq -r '[.lanes[] | select(.conflict == "yes") | .primary + "/.supervisor/automate/" + .run + ".md"] | unique[]' <<<"$js" 2>/dev/null \
+    over="$(jq -r '[.lanes[] | select(.conflict_grade == "complex") | .lane] | join(", ")' <<<"$js")"
+    [ "$hm" = 1 ] || jq -r '[.lanes[] | select(.conflict_grade == "complex") | .primary + "/.supervisor/automate/" + .run + ".md"] | unique[]' <<<"$js" 2>/dev/null \
       | while IFS= read -r rf; do
           bash "$HELPERS" progress-append "$rf" "$(date -u +%Y-%m-%dT%H:%M:%SZ) merge-overlap: owner accepted PR #$prn over $over" >/dev/null 2>&1 </dev/null
         done
@@ -185,10 +188,13 @@ if [ "$state" = conflict ] && [ "$mode" = refuse ]; then
     notice "$head — the owner accepted PR #$prn for this merge, $rec.
 $lines"
   fi
-  deny "$head — refused: a real git conflict with a live lane.
+  deny "$head — refused: a complex git conflict with a live lane (more than the repo's line for a simple one).
 $lines
 To go ahead: wait for the wave to finish; or ask the owner to accept this one PR (automate-lanes.sh merge-overlap-policy accept $prn --repo $M_REPO --owner-command '<their command>'); or the owner sets the repo's policy to warn."
 fi
+after="the lanes above may need the base merged in afterwards"
+[ "$grade" != simple ] || after="each simple conflict is small enough for the lane to resolve at its next base merge"
+[ "$grade" != complex ] || after="a complex conflict above will need a person when the lane merges the base"
 notice "$head.
 $lines
-The merge is allowed (the policy does not refuse it); the lanes above may need the base merged in afterwards."
+The merge is allowed (the policy does not refuse it); $after."

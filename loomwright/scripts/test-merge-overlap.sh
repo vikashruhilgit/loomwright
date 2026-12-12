@@ -113,6 +113,7 @@ printf '#!/usr/bin/env bash\necho main\n' > "$T/bin/base"
 chmod +x "$T/bin/gh" "$T/bin/base"
 export LOOMWRIGHT_GH_BIN="$T/bin/gh" LOOMWRIGHT_LANES_RESOLVE_BASE="$T/bin/base"
 mo() { ( cd "$T" && bash "$S" merge-overlap "$@" 2>/dev/null ); }
+P() { ( cd "$T" && bash "$S" merge-overlap-policy "$@" 2>&1 ); }
 idx() { mkdir -p "$T/mo/live-waves"; jq -n -c --arg p "$2" --arg id "$1" '{schema_version:1,repo:"o/n",primary:$p,parent_run_id:$id,base:"main",written_at:"x"}' > "$T/mo/live-waves/$1.json"; }
 idx "$R" "$PRIM"
 
@@ -134,9 +135,29 @@ check "C5 changelog.d/ only ⇒ clear" "$(mo 81 --repo o/n --json | jq -r '[.sta
 t="$(mo 77 --repo o/n)"
 if [ "$MT" != 129 ]; then
   check "C6 the text: one overlap line naming the run, lane, its PR, the file and the conflict" \
-    "$(printf '%s\n' "$t" | grep '^overlap')" "overlap — $R L1 (PR #901) shares 1 file(s) with PR #77: loomwright/scripts/a.sh — conflict: yes"
-  check "C6b the summary line" "$(printf '%s\n' "$t" | tail -1)" "merge-overlap: PR #77 into main overlaps 1 live lane(s) (1 with a real conflict) — policy: warn"
+    "$(printf '%s\n' "$t" | grep '^overlap')" "overlap — $R L1 (PR #901) shares 1 file(s) with PR #77: loomwright/scripts/a.sh — conflict: yes (simple: 1 file(s), 1 hunk(s), largest 2 line(s))"
+  check "C6b the summary line" "$(printf '%s\n' "$t" | tail -1)" "merge-overlap: PR #77 into main overlaps 1 live lane(s) (1 with a real conflict, 0 of them complex) — policy: warn"
 fi
+# ---- (K) grading a real conflict: simple or complex by the owner's thresholds -------------------------------------
+if [ "$MT" != 129 ]; then
+  check "K1 PR #77's conflict reads simple, with its file, hunk count and largest hunk" \
+    "$(jq -c '[.conflict_grade, .lanes[0].conflict_grade, .lanes[0].conflict_files, .policy.simple]' <<<"$j")" \
+    '["simple","simple",[{"path":"loomwright/scripts/a.sh","hunks":1,"max_hunk_lines":2}],{"max_files":2,"max_hunks":3,"max_hunk_lines":20}]'
+  check "K2 a clean shared file grades clean, conflict_files null" "$(mo 78 --repo o/n --json | jq -c '[.conflict_grade, .lanes[0].conflict_grade, .lanes[0].conflict_files]')" '["clean","clean",null]'
+  ( cd "$T" && bash "$S" merge-overlap-policy set warn --repo o/n --simple-max-hunk-lines 1 --owner-command /x >/dev/null )
+  check "K3 the owner's tighter line (hunks of at most 1 line) makes the same conflict complex" \
+    "$(mo 77 --repo o/n --json | jq -r '[.conflict_grade, (.policy.simple.max_hunk_lines | tostring)] | join("|")')" "complex|1"
+  ( cd "$T" && bash "$S" merge-overlap-policy set warn --repo o/n --simple-max-files 4 --owner-command /x >/dev/null )
+  check "K4 set keeps the thresholds it is not given" "$(P get --repo o/n --json | jq -c '.simple')" '{"max_files":4,"max_hunks":3,"max_hunk_lines":1}'
+  rm -f "$T/mo/policy/o__n.json"
+fi
+check "K5 the grade rule: a 0-hunk (binary / delete) file is complex; files, total hunks and the largest hunk each cap it" \
+  "$(bash -c '. "$1" >/dev/null 2>&1; d="$2"; g() { printf "$1" > "$d/k"; _lanes_ov_grade yes "$d/k" 2 3 20; }
+    printf "%s," "$(g "a\t1\t5\n")" "$(g "a\t0\t0\n")" "$(g "a\t1\t1\nb\t1\t1\nc\t1\t1\n")" "$(g "a\t4\t2\n")" "$(g "a\t1\t21\n")" "$(g "a\t2\t20\nb\t1\t20\n")";
+    printf "%s," "$(_lanes_ov_grade no "$d/k" 2 3 20)" "$(_lanes_ov_grade "unknown" "$d/k" 2 3 20)" "$(_lanes_ov_grade null "$d/k" 2 3 20)"' _ "$S" "$T")" \
+  "simple,complex,complex,complex,complex,simple,clean,unknown,null,"
+check "K6 a threshold that is not a whole number is refused" "$(P set warn --repo o/n --simple-max-hunks x --owner-command /x >/dev/null 2>&1; echo $?)" "1"
+
 check "C7 a PR URL names the repo" "$(mo https://github.com/o/n/pull/79 --json | jq -r '[.repo, .pr, .state] | join("|")')" "o/n|79|overlap"
 
 # ---- (R) read-only toward the lane ---------------------------------------------------------------------------------
@@ -183,10 +204,9 @@ out="$(cd "$T" && bash "$S" merge-overlap 2>&1)"; rc=$?
 check "U4 no <pr> ⇒ exit 1 with usage" "$rc|$(printf '%s' "$out" | grep -c usage)" "1|1"
 
 # ---- (P) the policy ------------------------------------------------------------------------------------------------
-P() { ( cd "$T" && bash "$S" merge-overlap-policy "$@" 2>&1 ); }
-check "P1 no policy ⇒ warn (default)" "$(P get --repo o/n)" "merge-overlap-policy: o/n — warn (default)"
+check "P1 no policy ⇒ warn (default)" "$(P get --repo o/n)" "merge-overlap-policy: o/n — warn (default), a simple conflict: at most 2 file(s), 3 hunk(s), 20 line(s) a hunk"
 out="$(P set refuse --repo o/n)"; rc=$?
-check "P2 set with no owner command ⇒ BLOCKED, exit 3, nothing written" "$rc|$out|$(ls "$T/mo/policy" 2>/dev/null | wc -l | tr -d ' ')" \
+check "P2 set with no owner command ⇒ BLOCKED, exit 3, nothing written" "$rc|$out|$(find "$T/mo/policy" -maxdepth 1 -name '*.json' 2>/dev/null | wc -l | tr -d ' ')" \
   "3|merge-overlap-policy: BLOCKED — no owner-invoked command — need the owner|0"
 check "P3 set refuse with the owner's command, read back" "$(P set refuse --repo o/n --owner-command '/x' >/dev/null; P get --repo o/n --json | jq -r '[.mode, .source] | join("|")')" "refuse|config"
 check "P4 merge-overlap carries the repo's mode" "$(mo 79 --repo o/n --json | jq -r '[.policy.mode, .policy.source] | join("|")')" "refuse|config"
@@ -226,7 +246,11 @@ check "G1 warn: gh pr merge of an overlapping PR is allowed with a notice naming
   "$(head -1 <<<"$o" | jq -r '.systemMessage | test("L1 \\(PR #901\\) shares 1 file\\(s\\) with PR #79: docs/y.md")')|$(tail -1 <<<"$o")" "true|rc=0"
 if [ "$MT" != 129 ]; then
   ( cd "$T" && bash "$S" merge-overlap-policy set refuse --repo o/n --owner-command /x >/dev/null )
-  check "G2 refuse: a real conflict (PR #77) is denied" "$(gj 'gh pr merge 77' | tail -1)" "rc=2"
+  o="$(gj 'gh pr merge 77')"
+  check "G2a refuse: a simple conflict (PR #77, 1 hunk) is allowed, the notice says the lane resolves it at its next base merge" \
+    "$(tail -1 <<<"$o")|$(head -1 <<<"$o" | jq -r '.systemMessage | test("conflict: yes \\(simple") and test("next base merge")')" "rc=0|true"
+  ( cd "$T" && bash "$S" merge-overlap-policy set refuse --repo o/n --simple-max-hunk-lines 1 --owner-command /x >/dev/null )
+  check "G2 refuse: a complex conflict (the owner's line: hunks of 1 line) is denied" "$(gj 'gh pr merge 77' | tail -1)" "rc=2"
   check "G3 refuse: a shared file git merges cleanly (PR #78) is allowed" "$(gj 'gh pr merge 78' | tail -1)" "rc=0"
   ( cd "$T" && bash "$S" merge-overlap-policy accept 77 --repo o/n --owner-command /x >/dev/null )
   check "G4 refuse + the owner's accept ⇒ allowed once, recorded on the parent run file" \

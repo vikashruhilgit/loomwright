@@ -10,7 +10,8 @@
 #       `echo 'gh pr merge 3'` is not a merge
 #   (A) the answer: clear / no_live_wave / own_wave ⇒ `{}`; overlap ⇒ allow with systemMessage + additionalContext
 #       naming the lane, its PR and the files; conflict under warn ⇒ allow; conflict under refuse ⇒ deny, exit 2, with
-#       the ways to go ahead; overlap with conflict unknown under refuse ⇒ allow; off ⇒ `{}`
+#       the ways to go ahead when the conflict grades complex; a simple conflict under refuse ⇒ allow with the grade;
+#       overlap with conflict unknown under refuse ⇒ allow; off ⇒ `{}`
 #   (X) the check failing: under warn ⇒ allow with "could not check"; under refuse ⇒ deny
 #   (O) the owner's accept: a deny with an accept file for that PR ⇒ allow, the accept consumed, the line on the run file
 #       (none under host mode, LOOMWRIGHT_HOST_MODE=1)
@@ -38,12 +39,15 @@ EOF
 export LOOMWRIGHT_MERGE_OVERLAP_LANES="$T/lanes.sh"
 RF="$T/primary/.supervisor/automate/automate-x.md"; mkdir -p "$(dirname "$RF")"
 printf '# Automate Run: automate-x\n## Status: running\n## Current\n- item: a | status: running\n## Progress\n- 2026-12-12T00:00:00Z start\n' > "$RF"
-doc() {  # <state> <conflict> [<check_failed> <why>]
-  jq -n -c --arg s "$1" --arg c "$2" --arg f "${3:-false}" --arg y "${4:-}" --arg p "$T/primary" '{schema_version: 1, pr: 77, repo: "o/n", base: "main", state: $s,
+doc() {  # <state> <conflict> [<check_failed> <why>] — a conflict "yes" grades $GRADE (default complex)
+  jq -n -c --arg s "$1" --arg c "$2" --arg f "${3:-false}" --arg y "${4:-}" --arg p "$T/primary" --arg g "${GRADE:-complex}" '
+    ($c | if . == "yes" then $g elif . == "no" then "clean" elif . == "unknown" then "unknown" else null end) as $gr |
+    {schema_version: 1, pr: 77, repo: "o/n", base: "main", state: $s, conflict_grade: (if $s == "overlap" or $s == "conflict" then $gr else null end),
     check_failed: ($f == "true"), why: (if $y == "" then null else $y end), policy: {mode: (env.MO_MODE // "warn"), source: "config", note: null},
     waves: [], unreadable: [],
     lanes: (if $s == "overlap" or $s == "conflict" then [{lane: "L6", run: "automate-x", primary: $p, pr: "https://github.com/o/n/pull/1155",
-      shared: ["loomwright/scripts/automate-lanes.sh"], regenerated: [], conflict: $c, conflict_why: null}] else [] end)}'
+      shared: ["loomwright/scripts/automate-lanes.sh"], regenerated: [], conflict: $c, conflict_why: null, conflict_grade: $gr,
+      conflict_files: (if $c == "yes" then [{path: "loomwright/scripts/automate-lanes.sh", hunks: 5, max_hunk_lines: 65}] else null end)}] else [] end)}'
 }
 run() {  # <command> — the guard's stdout, then `rc=<n>` on the last line
   local o rc
@@ -84,6 +88,9 @@ check "A3 conflict under warn ⇒ allowed (exit 0)" "$(run 'gh pr merge 77' | ta
 export MO_MODE=refuse; MO_JSON="$(doc conflict yes)"; o="$(run 'gh pr merge 77')"
 check "A4 conflict under refuse ⇒ deny, exit 2, the ways to go ahead" \
   "$(head -1 <<<"$o" | jq -r '[.hookSpecificOutput.permissionDecision, (.hookSpecificOutput.permissionDecisionReason | test("merge-overlap-policy accept 77"))] | map(tostring) | join("|")')|$(tail -1 <<<"$o")" "deny|true|rc=2"
+MO_JSON="$(GRADE=simple doc conflict yes)"; o="$(run 'gh pr merge 77')"
+check "A4b a SIMPLE conflict under refuse ⇒ allowed, the notice names the grade and says the lane resolves it" \
+  "$(tail -1 <<<"$o")|$(head -1 <<<"$o" | jq -r '.systemMessage | test("conflict: yes \\(simple: 1 file\\(s\\), 5 hunk\\(s\\), largest 65") and test("next base merge")')" "rc=0|true"
 MO_JSON="$(doc overlap unknown)"
 check "A5 a shared file with conflict unknown under refuse ⇒ allowed" "$(run 'gh pr merge 77' | tail -1)" "rc=0"
 export MO_MODE=off; MO_JSON="$(doc conflict yes)"

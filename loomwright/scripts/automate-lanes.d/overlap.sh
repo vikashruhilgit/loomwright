@@ -20,8 +20,8 @@
 #                                    exists, the parent run file is not `## Status: done`, the lane table exists and
 #                                    at least one lane is live (below); otherwise it is reported `stale` with why and
 #                                    left for /janitor. All writes are fail-SAFE and never change the caller.
-#   policy/<owner>__<name>.json      {schema_version: 1, repo, mode, set_at, owner_command}: the owner's policy for one
-#                                    repo. Absent ⇒ `warn` (source default). An unreadable file or an unknown mode
+#   policy/<owner>__<name>.json      {schema_version: 1, repo, mode, simple: {max_files, max_hunks, max_hunk_lines},
+#                                    set_at, owner_command}: the owner's policy for one repo. Absent ⇒ `warn` (source default). An unreadable file or an unknown mode
 #                                    reads `warn` with a note (never `off`, never `refuse`).
 #
 # A LIVE LANE is a lane-table row (the last row per lane) whose state is not removed / abandoned, whose directory
@@ -41,9 +41,15 @@
 #   Text: one `overlap — …` / `unreadable — …` / `stale — …` line per finding, then ONE summary line. --json: the
 #   MERGE_OVERLAP_JSON v1 document (docs/result-schemas/merge-overlap-json.md, the one authority for its keys).
 #   Exit 0 for every state; 1 on usage.
+#   A real conflict is GRADED (D80: a conflict is not rigid, git resolves most of them): `git merge-tree` already
+#   wrote each conflicted file with its markers into the scratch repo, so each file's hunk count and largest hunk
+#   are read from there, and the conflict is `simple` within the owner's line (`simple` in the policy file, default
+#   at most 2 files, 3 hunks, 20 lines a hunk) or `complex` beyond it or for a binary / delete conflict. The grade is
+#   a measure, not a verdict: one small hunk can still be a semantic clash, so every file is listed.
 # merge-overlap-policy get [--repo <owner/name>] [--json]          the repo's mode and where it came from.
-# merge-overlap-policy set <warn|refuse|off> [--repo <owner/name>] --owner-command '<cmd>'
-#   The ONE writer of the mode.
+# merge-overlap-policy set <warn|refuse|off> [--simple-max-files N] [--simple-max-hunks N] [--simple-max-hunk-lines N]
+#   [--repo <owner/name>] --owner-command '<cmd>'
+#   The ONE writer of the mode and the simple/complex line; a threshold it is not given keeps its current value.
 # merge-overlap-policy accept <pr> [--repo <owner/name>] --owner-command '<cmd>'
 #   The owner's go-ahead for ONE PR that `refuse` denied: policy/accept/<owner>__<name>-<pr>.json, which the merge guard
 #   (guard-merge-overlap.sh) consumes on that PR's next merge, recording `merge-overlap: owner accepted PR #<pr> over
@@ -67,18 +73,41 @@ _lanes_ov_slug() {
 }
 _lanes_ov_repo_of() { _lanes_ov_slug "$(git -C "$1" remote get-url origin 2>/dev/null)"; }
 
-# _lanes_ov_policy <repo> — prints `<mode><TAB><source><TAB><note>` (source: config | default).
+# _lanes_ov_policy <repo> — prints `<mode><TAB><source><TAB><max files><TAB><max hunks><TAB><max hunk lines><TAB><note>`
+# (source: config | default; the note last, so an empty one shifts nothing under a whitespace IFS).
 _lanes_ov_policy() {
-  local d f m
-  d="$(_lanes_ov_dir)" || { printf 'warn\tdefault\tpolicy store unavailable'; return 0; }
+  local d f m t
+  d="$(_lanes_ov_dir)" || { printf 'warn\tdefault\t%s\tpolicy store unavailable' "$OV_SIMPLE_DEFAULT"; return 0; }
   f="$d/policy/$(printf '%s' "$1" | sed 's#/#__#').json"
-  [ -e "$f" ] || { printf 'warn\tdefault\t'; return 0; }
+  [ -e "$f" ] || { printf 'warn\tdefault\t%s\t' "$OV_SIMPLE_DEFAULT"; return 0; }
   m="$(jq -r '.mode // empty' "$f" 2>/dev/null)" || m=""
+  t="$(_lanes_ov_simple_of "$f")"
   case "$m" in
-    warn|refuse|off) printf '%s\tconfig\t' "$m" ;;
-    '') printf 'warn\tdefault\tpolicy file unreadable: %s' "$f" ;;
-    *) printf 'warn\tdefault\tpolicy mode not understood: %s' "$m" ;;
+    warn|refuse|off) printf '%s\tconfig\t%s\t' "$m" "$t" ;;
+    '') printf 'warn\tdefault\t%s\tpolicy file unreadable: %s' "$OV_SIMPLE_DEFAULT" "$f" ;;
+    *) printf 'warn\tdefault\t%s\tpolicy mode not understood: %s' "$t" "$m" ;;
   esac
+}
+
+# The owner's line between a `simple` and a `complex` conflict (Studio D80): a conflict is simple when it has at most
+# max_files conflicted files, at most max_hunks conflict hunks in all, and no hunk longer than max_hunk_lines lines
+# (both sides counted); a conflicted file with no text hunk (binary, modify/delete) is always complex. Defaults below;
+# the policy file's `simple` object overrides each one it sets to a whole number. Printed as files<TAB>hunks<TAB>lines.
+OV_SIMPLE_DEFAULT="$(printf '2\t3\t20')"
+_lanes_ov_simple_of() {
+  jq -r '[(.simple.max_files | if type == "number" and . >= 0 and floor == . then . else 2 end),
+          (.simple.max_hunks | if type == "number" and . >= 0 and floor == . then . else 3 end),
+          (.simple.max_hunk_lines | if type == "number" and . >= 0 and floor == . then . else 20 end)] | @tsv' "$1" 2>/dev/null \
+    || printf '%s' "$OV_SIMPLE_DEFAULT"
+}
+
+# _lanes_ov_grade <conflict> <detail file> <max files> <max hunks> <max lines> — clean | simple | complex | unknown, or
+# null when the conflict was not read. <detail file>: path<TAB>hunks<TAB>largest hunk lines per conflicted file.
+_lanes_ov_grade() {
+  case "$1" in null) echo null; return 0 ;; no) echo clean; return 0 ;; yes) ;; *) echo unknown; return 0 ;; esac
+  [ -s "$2" ] || { echo unknown; return 0; }
+  awk -F'\t' -v mf="$3" -v mh="$4" -v ml="$5" '{ n++; h += $2; if ($2 == 0 || $3 > ml) c = 1 }
+    END { print ((c || n > mf || h > mh) ? "complex" : "simple") }' "$2"
 }
 
 # _lanes_ov_index_write <primary> <parent> — record (or refresh) the live-wave entry. Fail-SAFE: never prints, never
@@ -189,8 +218,24 @@ _lanes_ov_conflict() {
   printf '%s\n' "$cd/objects" > "$s/objects/info/alternates"
   _lanes_ov_run "$s.fetch" "$dl" git -C "$s" fetch -q --no-tags "$url" "+refs/pull/$pr/head:refs/ov/pr"; rc=$?
   case "$rc" in 0) ;; 124) echo "unknown — the time budget ran out fetching PR #$pr"; return 0 ;; *) echo "unknown — PR #$pr head fetch failed"; return 0 ;; esac
-  git -C "$s" merge-tree --write-tree refs/ov/pr "$head" >/dev/null 2>&1; rc=$?
+  git -C "$s" merge-tree --write-tree --name-only refs/ov/pr "$head" > "$s.mt" 2>/dev/null; rc=$?
+  [ "$rc" != 1 ] || _lanes_ov_conflict_detail "$s" "$s.mt" > "$s.detail"
   case "$rc" in 0) echo no ;; 1) echo yes ;; 129) echo "unknown — git merge-tree --write-tree unavailable (git < 2.38)" ;; *) echo "unknown — merge-tree exit $rc" ;; esac
+}
+
+# _lanes_ov_conflict_detail <scratch repo> <merge-tree --name-only output> — path<TAB>hunks<TAB>largest hunk lines per
+# conflicted file, read from the conflict-marked blob merge-tree wrote into the scratch repo. No blob (a delete side)
+# or no marker (a binary file) ⇒ 0 hunks, which grades complex.
+_lanes_ov_conflict_detail() {
+  local s="$1" tree p
+  tree="$(head -1 "$2")"
+  sed -n '2,/^$/p' "$2" | sed '/^$/d' | while IFS= read -r p; do
+    if git -C "$s" cat-file -e "$tree:$p" 2>/dev/null; then
+      git -C "$s" cat-file -p "$tree:$p" 2>/dev/null | awk -v p="$p" 'BEGIN { h = 0; m = 0 }
+        /^<<<<<<< / { h++; c = 1; n = 0; next } /^>>>>>>> / { if (n > m) m = n; c = 0; next } c && !/^=======$/ { n++ }
+        END { printf "%s\t%d\t%d\n", p, h, m }'
+    else printf '%s\t0\t0\n' "$p"; fi
+  done
 }
 
 lanes_merge_overlap() {
@@ -216,6 +261,8 @@ lanes_merge_overlap() {
   local tmp dl tab fail="" base="" prstate="" n=0 rc
   tmp="$(mktemp -d 2>/dev/null)" || { _lanes_ov_emit "$json" "$pr" "$repo" "" "no temp dir" "" "" "" "" 0; return 0; }
   dl=$(( $(date +%s) + budget )); tab="$(printf '\t')"
+  local mode psrc pnote smf smh sml
+  IFS="$(printf '\t')" read -r mode psrc smf smh sml pnote <<<"$(_lanes_ov_policy "$repo")"
   : > "$tmp/lanes.jsonl"; : > "$tmp/unread.jsonl"; : > "$tmp/stale.jsonl"; : > "$tmp/waves.jsonl"; : > "$tmp/text"
   if [ -z "$repo" ]; then fail="the repo is unreadable (no --repo, no PR URL, no GitHub origin here)"
   else
@@ -289,19 +336,23 @@ lanes_merge_overlap() {
           else echo "$f" >> "$tmp/$parent.$l/shared"; fi
         done < "$tmp/files"
         [ -s "$tmp/$parent.$l/shared" ] || [ -s "$tmp/$parent.$l/regen" ] || continue
-        cf=null
+        cf=null; : > "$tmp/$parent.$l/bare.detail"
         if [ -s "$tmp/$parent.$l/shared" ]; then cf="$(_lanes_ov_conflict "$lp" "$OV_HEAD" "$pr" "$dl" "$tmp/$parent.$l/bare" </dev/null)"; fi
+        gr="$(_lanes_ov_grade "$(printf '%s' "$cf" | cut -c1-7 | sed 's/^unknown.*/unknown/')" "$tmp/$parent.$l/bare.detail" "$smf" "$smh" "$sml")"
         w="$(_lanes_runfile_fields "$lp/.supervisor/automate/$lr.md" | cut -f3)"; [ "$w" != - ] || w=""
         jq -n -c --arg w "$parent" --arg p "$p" --arg l "$l" --arg pr "$w" --rawfile s "$tmp/$parent.$l/shared" --rawfile g "$tmp/$parent.$l/regen" --arg c "$cf" \
+          --arg gr "$gr" --rawfile cd "$tmp/$parent.$l/bare.detail" \
           '{lane: $l, run: $w, primary: $p, pr: (if $pr == "" then null else $pr end),
             shared: ($s | split("\n") | map(select(. != ""))), regenerated: ($g | split("\n") | map(select(. != ""))),
             conflict: (if $c == "null" then null elif ($c | startswith("unknown")) then "unknown" else $c end),
-            conflict_why: (if ($c | startswith("unknown — ")) then ($c | sub("^unknown — "; "")) else null end)}' >> "$tmp/lanes.jsonl"
-        _lanes_ov_text_lane "$tmp" "$parent" "$l" "$w" "$pr" "$cf" >> "$tmp/text"
+            conflict_why: (if ($c | startswith("unknown — ")) then ($c | sub("^unknown — "; "")) else null end),
+            conflict_grade: (if $gr == "null" then null else $gr end),
+            conflict_files: (if $c == "yes" then ($cd | split("\n") | map(select(. != "") | split("\t") | {path: .[0], hunks: (.[1] | tonumber), max_hunk_lines: (.[2] | tonumber)})) else null end)}' >> "$tmp/lanes.jsonl"
+        _lanes_ov_text_lane "$tmp" "$parent" "$l" "$w" "$pr" "$cf" "$gr" >> "$tmp/text"
       done <<<"$live"
     done < "$tmp/cand.u"
   fi
-  IFS="$tab" read -r mode psrc pnote <<<"$(_lanes_ov_policy "$repo")"
+  printf '%s\t%s\t%s' "$smf" "$smh" "$sml" > "$tmp/simple"
   _lanes_ov_emit "$json" "$pr" "$repo" "$base" "$fail" "$tmp" "$mode" "$psrc" "$pnote" "$n"
   rm -rf "$tmp"
   return 0
@@ -313,14 +364,17 @@ _lanes_ov_stale() {
 }
 
 _lanes_ov_text_lane() {
-  local tmp="$1" w="$2" l="$3" lpr="$4" pr="$5" cf="$6" ns ng names
+  local tmp="$1" w="$2" l="$3" lpr="$4" pr="$5" cf="$6" gr="${7:-null}" ns ng names gd=""
   ns="$(grep -c . "$tmp/$w.$l/shared" 2>/dev/null)"; ns="${ns:-0}"
   ng="$(grep -c . "$tmp/$w.$l/regen" 2>/dev/null)"; ng="${ng:-0}"
   names="$(paste -sd ',' "$tmp/$w.$l/shared" | sed 's/,/, /g')"
+  case "$gr" in simple|complex)
+    gd=" ($gr: $(awk -F'\t' '{ n++; h += $2; if ($3 > m) m = $3 } END { printf "%d file(s), %d hunk(s), largest %d line(s)", n, h, m }' "$tmp/$w.$l/bare.detail"))" ;;
+  esac
   printf 'overlap — %s %s%s shares %s file(s) with PR #%s%s%s%s\n' "$w" "$l" \
     "$([ -n "$lpr" ] && printf ' (PR #%s)' "$(_lanes_ov_pr_num "$lpr")")" "$ns" "$pr" \
     "$([ -n "$names" ] && printf ': %s' "$names")" \
-    "$([ "$cf" != null ] && printf ' — conflict: %s' "$cf")" \
+    "$([ "$cf" != null ] && printf ' — conflict: %s%s' "$cf" "$gd")" \
     "$([ "$ng" -gt 0 ] && printf ' — regenerated at wave-build: %s' "$(paste -sd ',' "$tmp/$w.$l/regen" | sed 's/,/, /g')")"
 }
 
@@ -329,8 +383,9 @@ _lanes_ov_emit() {
   local json="$1" pr="$2" repo="$3" base="$4" fail="$5" tmp="$6" mode="$7" psrc="$8" pnote="$9" nw="${10:-0}" state
   [ -n "$mode" ] || { mode=warn; psrc=default; }
   [ -n "$tmp" ] && [ -d "$tmp" ] || { tmp=""; }
-  local lanes='[]' unread='[]' stale='[]' waves='[]'
+  local lanes='[]' unread='[]' stale='[]' waves='[]' simple="$OV_SIMPLE_DEFAULT"
   if [ -n "$tmp" ]; then
+    [ ! -s "$tmp/simple" ] || simple="$(cat "$tmp/simple")"
     lanes="$(jq -s -c '.' "$tmp/lanes.jsonl" 2>/dev/null)" || lanes='[]'
     unread="$(jq -s -c '.' "$tmp/unread.jsonl" 2>/dev/null)" || unread='[]'
     stale="$(jq -s -c '.' "$tmp/stale.jsonl" 2>/dev/null)" || stale='[]'
@@ -345,19 +400,23 @@ _lanes_ov_emit() {
   else state=no_live_wave; fi
   if [ "$json" = 1 ]; then
     jq -n -c --argjson pr "${pr:-null}" --arg repo "$repo" --arg base "$base" --arg st "$state" --arg fail "$fail" \
-      --arg m "$mode" --arg s "$psrc" --arg note "$pnote" --argjson w "$waves" --argjson l "$lanes" --argjson u "$unread" --argjson x "$stale" \
+      --arg m "$mode" --arg s "$psrc" --arg note "$pnote" --argjson w "$waves" --argjson l "$lanes" --argjson u "$unread" --argjson x "$stale" --arg sp "$simple" \
       '{schema_version: 1, pr: $pr, repo: (if $repo == "" then null else $repo end), base: (if $base == "" then null else $base end),
         state: $st, check_failed: ($fail != ""), why: (if $fail == "" then null else $fail end),
-        policy: {mode: $m, source: $s, note: (if $note == "" then null else $note end)},
+        policy: {mode: $m, source: $s, note: (if $note == "" then null else $note end),
+          simple: ($sp | split("\t") | map(tonumber) | {max_files: .[0], max_hunks: .[1], max_hunk_lines: .[2]})},
+        conflict_grade: ([$l[].conflict_grade] as $g | if ($g | index("complex")) then "complex" elif ($g | index("simple")) then "simple"
+          elif ($g | index("unknown")) then "unknown" elif ($g | index("clean")) then "clean" else null end),
         waves: $w, lanes: $l, unreadable: $u, stale: $x}'
     return 0
   fi
   [ -z "$tmp" ] || cat "$tmp/text"
-  local nov ncf nwr cft=""
+  local nov ncf nwr ncx cft=""
   nov="$(jq '[.[] | select((.shared | length) > 0)] | length' <<<"$lanes" 2>/dev/null)"
   ncf="$(jq '[.[] | select(.conflict == "yes")] | length' <<<"$lanes" 2>/dev/null)"
   nwr="$(jq '[.[] | select(.own_pr | not)] | length' <<<"$waves" 2>/dev/null)"
-  [ "$state" != conflict ] || cft=" ($ncf with a real conflict)"
+  ncx="$(jq '[.[] | select(.conflict_grade == "complex")] | length' <<<"$lanes" 2>/dev/null)"
+  [ "$state" != conflict ] || cft=" ($ncf with a real conflict, $ncx of them complex)"
   case "$state" in
     unreadable)
       if [ -n "$fail" ]; then echo "merge-overlap: PR #$pr could not be checked — $fail — policy: $mode"
@@ -371,18 +430,22 @@ _lanes_ov_emit() {
 }
 
 lanes_merge_overlap_policy() {
-  local verb="${1:-}" mode="" repo="" oc="" json=0 ocset=0 d f tmp
+  local verb="${1:-}" mode="" repo="" oc="" json=0 ocset=0 d f tmp smf="" smh="" sml=""
   shift 2>/dev/null || true
   case "$verb" in
     get) ;;
     set|accept) mode="${1:-}"; shift 2>/dev/null || true ;;
-    *) die "merge-overlap-policy: usage: merge-overlap-policy get [--repo <owner/name>] [--json] | set <warn|refuse|off> | accept <pr> [--repo <owner/name>] --owner-command '<cmd>'" ;;
+    *) die "merge-overlap-policy: usage: merge-overlap-policy get [--repo <owner/name>] [--json] | set <warn|refuse|off> [--simple-max-files N] [--simple-max-hunks N] [--simple-max-hunk-lines N] | accept <pr> [--repo <owner/name>] --owner-command '<cmd>'" ;;
   esac
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --repo) [ "$#" -ge 2 ] || die "merge-overlap-policy: --repo needs a value"; repo="$2"; shift 2 ;;
       --owner-command) [ "$#" -ge 2 ] || die "merge-overlap-policy: --owner-command needs a value"; oc="$2"; ocset=1; shift 2 ;;
       --json) json=1; shift ;;
+      --simple-max-files|--simple-max-hunks|--simple-max-hunk-lines)
+        [ "$verb" = set ] || die "merge-overlap-policy: $1 goes with set"
+        case "${2:-}" in ''|*[!0-9]*) die "merge-overlap-policy: $1 needs a whole number" ;; esac
+        case "$1" in --simple-max-files) smf="$2" ;; --simple-max-hunks) smh="$2" ;; *) sml="$2" ;; esac; shift 2 ;;
       *) die "merge-overlap-policy: unknown argument $1" ;;
     esac
   done
@@ -390,11 +453,12 @@ lanes_merge_overlap_policy() {
   [ -n "$repo" ] || die "merge-overlap-policy: the repo is unreadable (pass --repo <owner/name>)"
   case "$repo" in */*/*|/*|*/|*..*) die "merge-overlap-policy: not an owner/name: $repo" ;; */*) ;; *) die "merge-overlap-policy: not an owner/name: $repo" ;; esac
   if [ "$verb" = get ]; then
-    local m s n; IFS="$(printf '\t')" read -r m s n <<<"$(_lanes_ov_policy "$repo")"
-    if [ "$json" = 1 ]; then jq -n -c --arg r "$repo" --arg m "$m" --arg s "$s" --arg n "$n" '{schema_version: 1, repo: $r, mode: $m, source: $s, note: (if $n == "" then null else $n end)}'
+    local m s n a b c; IFS="$(printf '\t')" read -r m s a b c n <<<"$(_lanes_ov_policy "$repo")"
+    if [ "$json" = 1 ]; then jq -n -c --arg r "$repo" --arg m "$m" --arg s "$s" --arg n "$n" --argjson a "$a" --argjson b "$b" --argjson c "$c" \
+      '{schema_version: 1, repo: $r, mode: $m, source: $s, note: (if $n == "" then null else $n end), simple: {max_files: $a, max_hunks: $b, max_hunk_lines: $c}}'
     else
       local sfx=""; [ -z "$n" ] || sfx=" — $n"
-      printf 'merge-overlap-policy: %s — %s (%s)%s\n' "$repo" "$m" "$s" "$sfx"
+      printf 'merge-overlap-policy: %s — %s (%s), a simple conflict: at most %s file(s), %s hunk(s), %s line(s) a hunk%s\n' "$repo" "$m" "$s" "$a" "$b" "$c" "$sfx"
     fi
     return 0
   fi
@@ -417,10 +481,12 @@ lanes_merge_overlap_policy() {
     echo "merge-overlap-policy: $repo PR #$mode accepted for its next merge"; return 0
   fi
   f="$d/policy/$(printf '%s' "$repo" | sed 's#/#__#').json"; tmp="$f.tmp.$$"
-  jq -n -c --arg r "$repo" --arg m "$mode" --arg t "$(now_utc)" --arg c "$oc" \
-    '{schema_version: 1, repo: $r, mode: $m, set_at: $t, owner_command: $c}' > "$tmp" 2>/dev/null && mv -f "$tmp" "$f" 2>/dev/null \
+  local cur a b c; cur="$OV_SIMPLE_DEFAULT"; [ ! -e "$f" ] || cur="$(_lanes_ov_simple_of "$f")"   # unset flags keep the current values
+  IFS="$(printf '\t')" read -r a b c <<<"$cur"; a="${smf:-$a}"; b="${smh:-$b}"; c="${sml:-$c}"
+  jq -n -c --arg r "$repo" --arg m "$mode" --arg t "$(now_utc)" --arg oc "$oc" --argjson a "$a" --argjson b "$b" --argjson c "$c" \
+    '{schema_version: 1, repo: $r, mode: $m, simple: {max_files: $a, max_hunks: $b, max_hunk_lines: $c}, set_at: $t, owner_command: $oc}' > "$tmp" 2>/dev/null && mv -f "$tmp" "$f" 2>/dev/null \
     || { rm -f "$tmp"; die "merge-overlap-policy: cannot write $f"; }
-  echo "merge-overlap-policy: $repo set to $mode"
+  echo "merge-overlap-policy: $repo set to $mode (a simple conflict: at most $a file(s), $b hunk(s), $c line(s) a hunk)"
 }
 
 # lane-status --json --scope: each live lane's declared and changed files (_lanes_ov_lane_files), network-free.

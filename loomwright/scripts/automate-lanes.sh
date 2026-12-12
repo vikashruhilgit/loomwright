@@ -146,8 +146,10 @@
 #        files vs every live lane's declared ∪ changed files, for waves on the PR's base found through the live-wave
 #        index or --root; `overlap — …` / `unreadable — …` / `stale — …` lines and one summary line, or
 #        MERGE_OVERLAP_JSON v1 with --json (exit 0); exit 1 on usage (overlap.sh header)
-#   merge-overlap-policy get [--repo <owner/name>] [--json] | set <warn|refuse|off> [--repo <owner/name>] --owner-command '<cmd>'
-#        the owner's per-repo merge-overlap policy; set is its one writer, BLOCKED (exit 3) with no owner command
+#   merge-overlap-policy get [--repo <owner/name>] [--json] | set <warn|refuse|off> [--simple-max-files N]
+#        [--simple-max-hunks N] [--simple-max-hunk-lines N] [--repo <owner/name>] --owner-command '<cmd>' | accept <pr> …
+#        the owner's per-repo merge-overlap policy (its mode and its line between a simple and a complex conflict);
+#        set and accept are its writers, BLOCKED (exit 3) with no owner command
 #
 # Files (all paths derived; nothing hard-coded):
 #   <lane>/.supervisor/lane.json        D2 marker — the ONE marker lane-create writes (plus the copied
