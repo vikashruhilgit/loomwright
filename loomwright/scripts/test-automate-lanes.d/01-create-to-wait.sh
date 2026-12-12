@@ -323,9 +323,22 @@ out="$(ans '{"answers":{"0":"Red"}}' --owner-command "$OWN")"; check "K4 missing
 out="$(ans '{"answers":{"0":"Red","1":"A,B"}}')"; rc=$?
 check "K5 answer without owner command ⇒ BLOCKED exit 3" "$rc" 3
 check "K6 nothing recorded when blocked" "$([ -e "$AF" ] && echo written || echo none)" none
+# KF — the no-stdin forms (run automate-2026-12-09-005520, events 112425 / 112428: a host gate refused the pipe and the
+# here-string, so the coordinator could answer no lane). Stdin stays covered by AI8 (04) and AM (05b).
+ansf() { LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L2" toolu_q1 "$@" </dev/null 2>&1; }
+printf '%s' '{"answers":{"0":"Red","1":"A,B"},"note":"prefer the small diff"}' > "$T/kf-answers.json"
+printf '%s' 'a note' > "$T/kf-note.txt"
+out="$(ansf --answer Red --owner-command "$OWN")"; rc=$?
+check "KF1 --answer answers question 0 only: the two-question call is refused like K4, nothing written" "$rc|$([ -e "$AF" ] && echo written || echo none)" "1|none"
+out="$(ansf --answer Red --answers-file "$T/kf-answers.json" --owner-command "$OWN")"; rc=$?
+check "KF2 --answer with --answers-file ⇒ refused exit 1" "$rc|$(printf '%s' "$out" | grep -c 'two answers' | tr -d ' ')" "1|1"
+out="$(ansf --answers-file "$T/kf-answers.json" --note-file "$T/kf-note.txt" --owner-command "$OWN")"; rc=$?
+check "KF3 --note-file without --answer ⇒ refused exit 1" "$rc|$(printf '%s' "$out" | grep -c 'note-file goes with --answer' | tr -d ' ')" "1|1"
+out="$(ansf --answers-file "$T/kf-missing.json" --owner-command "$OWN")"; rc=$?
+check "KF4 an unreadable --answers-file ⇒ refused exit 1, nothing written" "$rc|$(printf '%s' "$out" | grep -c 'answers file unreadable' | tr -d ' ')|$([ -e "$AF" ] && echo written || echo none)" "1|1|none"
 n1="$(claude_calls)"
-out="$(ans '{"answers":{"0":"Red","1":"A,B"},"note":"prefer the small diff"}' --owner-command "$OWN" --via test)"; rc=$?
-check "K7 valid multiSelect answer accepted" "$rc" 0
+out="$(ansf --answers-file "$T/kf-answers.json" --owner-command "$OWN" --via test)"; rc=$?
+check "K7 valid multiSelect answer accepted (from --answers-file, no stdin)" "$rc" 0
 has "K8 reports the note as delivered" "$out" "note recorded and delivered"
 check "K9 answer file" "$(jq -c '[.answers["Which color?"], .answers["Which extras?"], .note, .source, .via]' "$AF")" '["Red","A,B","prefer the small diff","human","test"]'
 check "K10 resumed once" "$(claude_calls)" "$((n1 + 1))"
