@@ -138,7 +138,7 @@ leg_cs6_marker() {
     if [ "$ans" = none ]; then
       cs_seams "NEXT_STEP_FROM=reconcile" "NEXT_STEP_UNTIL=reconcile" "NEXT_STEP_CLOSEOUT_OUT=$CASE_DIR/co.out"
       p_seamed "$CASE_DIR/seams.cs" "$drv" --session-id "$P_SID"
-      [ "$NC_RC" = 0 ] && [ -z "$NC_OUT" ] && printf '%s' "$NC_ERR" | grep -qE 'stopped after reconcile .* next: (trail-gate|reconcile-status)' && [ ! -e "$mk" ] \
+      [ "$NC_RC" = 0 ] && [ -z "$NC_OUT" ] && grep -qE 'stopped after reconcile .* next: (trail-gate|reconcile-status)' <<<"$NC_ERR" && [ ! -e "$mk" ] \
         || { LEG_MSG="marker: no marker, yet RECONCILE did not go straight on: exit $NC_RC '${NC_OUT:0:200}' ${NC_ERR:0:200}"; return 1; }
       continue
     fi
@@ -172,7 +172,9 @@ for cs_l in $CS_LEGS; do
   else no "$(printf '%s' "$cs_n" | tr a-z A-Z) mutant: not built"; fi
 done
 
-# CS7 (AC5) — the shared fixture set through sequential SYNC
+# CS7 (AC5) — the shared fixture set through sequential SYNC. cases.tsv's class is one value for every row or a
+# comma list, one per row; each question carries its own row's class, and Clean up now only on a safe row.
+cs_row_class() { printf '%s\n' "$1" | awk -F, -v i="$2" '{ print (NF > 1 ? $i : $1) }'; }
 while IFS="$(printf '\t')" read -r c_case c_rows c_class c_auto c_ask c_cmd; do
   case "$c_case" in ''|'#'*) continue ;; esac
   LEG_MSG=""
@@ -180,29 +182,33 @@ while IFS="$(printf '\t')" read -r c_case c_rows c_class c_auto c_ask c_cmd; do
   cs_seams "NEXT_STEP_FROM=sync"
   p_seamed "$CASE_DIR/seams.cs" "$DRIVER" --session-id "$P_SID"
   n_rows="$(printf '%s\n' "$c_rows" | tr ',' '\n' | grep -c .)"
+  cls_json="$(ci=0; while [ "$ci" -lt "$n_rows" ]; do ci=$((ci + 1)); cs_row_class "$c_class" "$ci"; done | jq -Rsc 'split("\n") | map(select(length > 0))')"
   steps="$(printf '%s' "$NC_OUT" | jq -r '[.questions[]?.question | capture("^Close-out left something behind: [^ ]+ (?<s>[^ ]+) — ").s] | join(",")' 2>/dev/null)"
-  if [ "$c_class" = safe ]; then want_cls=' [safe] would run: '; want_opt='["Clean up now","Keep and continue","Stop"]'
-  else want_cls=' [unsafe — '; want_opt='["Keep and continue","Stop"]'; fi
   first_cmd="$(printf '%s' "$NC_OUT" | jq -r '.question // ""' | sed -E 's/.*\] (would run|to salvage): //')"
   # shellcheck disable=SC2254
   case "$first_cmd" in $c_cmd) cmd_ok=1 ;; *) cmd_ok=0 ;; esac
   if [ "$NC_RC" = 0 ] && [ "$steps" = "$c_rows" ] && [ "$cmd_ok" = 1 ] \
-     && printf '%s' "$NC_OUT" | jq -e --arg c "$want_cls" --argjson o "$want_opt" 'all(.questions[]; (.question | contains($c)) and .options == $o)' >/dev/null 2>&1; then
+     && printf '%s' "$NC_OUT" | jq -e --argjson c "$cls_json" '(.questions | length) == ($c | length) and all(range($c | length) as $i | {q: .questions[$i], c: $c[$i]};
+          if .c == "safe" then (.q.question | contains(" [safe] would run: ")) and .q.options == ["Clean up now","Keep and continue","Stop"]
+          else (.q.question | contains(" [unsafe — ")) and .q.options == ["Keep and continue","Stop"] end)' >/dev/null 2>&1; then
     ok "CS7 $c_case: SYNC asks AUT-LEFTOVER — rows $c_rows, $c_class, the first command matching cases.tsv's glob"
   else
     no "CS7 $c_case: want rows $c_rows ($c_class, command $c_cmd) — exit $NC_RC steps '$steps' command '$first_cmd' '${NC_OUT:0:300}' ${NC_ERR:0:160}"; continue
   fi
   if [ "$c_auto" = cleaned ]; then
+    # Clean up now on every safe row (its one re-run settles the whole close-out), Keep and continue on the rest
     cs_seams "NEXT_STEP_UNTIL=checkoff"
-    p_seamed "$CASE_DIR/seams.cs" "$DRIVER" --session-id "$P_SID" --result "$(jq -cn --argjson n "$n_rows" '{answers: [range($n) | "Clean up now"]}')"
+    p_seamed "$CASE_DIR/seams.cs" "$DRIVER" --session-id "$P_SID" --result "$(jq -cn --argjson c "$cls_json" '{answers: [$c[] | if . == "safe" then "Clean up now" else "Keep and continue" end]}')"
     n_cl="$(grep -cE '^- [^ ]+ closeout: cleaned (branch|worktree|sync) ' "$CASE_RF")"
     if [ "$NC_RC" = 0 ] && [ -z "$NC_OUT" ] && [ "$n_cl" = "$n_rows" ] && cs_gone "$c_rows"; then
       ok "CS7 $c_case: Clean up now (--cleanup auto) cleaned $n_rows row(s) — one 'closeout: cleaned' line each, no second ask"
     else no "CS7 $c_case: Clean up now did not clean: exit $NC_RC cleaned-lines $n_cl/$n_rows '${NC_OUT:0:240}' ${NC_ERR:0:200}"; fi
   else
     ns_call "$DRIVER" --result '{"cant_ask":true}'
-    n_pk="$(grep -cF -- " closeout leftover: $CL_RUN_ID " "$CASE_RF")"
-    n_cls="$(grep -F -- " closeout leftover: $CL_RUN_ID " "$CASE_RF" | grep -cF -- "$want_cls")"
+    pk="$(grep -F -- " closeout leftover: $CL_RUN_ID " "$CASE_RF")"
+    n_pk="$(printf '%s\n' "$pk" | grep -c .)"
+    n_cls="$(printf '%s\n' "$pk" | CS_C="$cls_json" awk '{ i++; c = ENVIRON["CS_C"]; gsub(/^\[|\]$|"/, "", c); n = split(c, a, ",")
+      w = (a[i] == "safe") ? " [safe] would run: " : " [unsafe — "; if (index($0, w)) k++ } END { print k + 0 }')"
     if [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "park" and .pause_reason == "closeout_leftover"' >/dev/null 2>&1 \
        && [ "$n_pk" = "$n_rows" ] && [ "$n_cls" = "$n_rows" ] && ! grep -q ' closeout: cleaned ' "$CASE_RF"; then
       ok "CS7 $c_case: kept — cant_ask parks closeout_leftover, $n_rows line(s) carrying the class and command, nothing cleaned"

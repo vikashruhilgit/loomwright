@@ -21,6 +21,8 @@ cs_state() {
 cs_closeout() { bash "$H" closeout "$CL_RF" "$CL_ITEM" "$CL_PR" --no-trail 2>/dev/null; }
 cs_settle() { printf '%s\n' "$1" | bash "$H" closeout-settle "$CL_RF" "$CL_ITEM" "${@:2}" 2>/dev/null; }
 cs_rows() { printf '%s\n' "$1" | grep "^leftover$tab" || true; }
+# cl_row_class <class> <n> — cases.tsv's class for row <n>: one value for every row, or a comma list per row
+cl_row_class() { printf '%s\n' "$1" | awk -F, -v i="$2" '{ print (NF > 1 ? $i : $1) }'; }
 cs_state_sum() {  # the live git state a cleanup could touch: local branches + their tips, worktrees
   git -C "$CL_ROOT" for-each-ref --format='%(refname) %(objectname)' refs/heads 2>/dev/null
   git -C "$CL_ROOT" worktree list --porcelain 2>/dev/null | grep '^worktree '
@@ -72,11 +74,11 @@ while IFS="$tab" read -r c_case c_rows c_class c_auto c_ask c_cmd; do
     else
       rows="$(cs_rows "$ans")"
       steps="$(printf '%s\n' "$rows" | cut -f5 | paste -sd, -)"
-      cls_ok=1
+      cls_ok=1; ri=0
       while IFS= read -r r; do
         [ -n "$r" ] || continue
-        k="$(printf '%s' "$r" | cut -f7)"
-        case "$c_class:$k" in safe:safe|"unsafe:unsafe — "?*) ;; *) cls_ok=0 ;; esac
+        ri=$((ri + 1)); k="$(printf '%s' "$r" | cut -f7)"
+        case "$(cl_row_class "$c_class" "$ri"):$k" in safe:safe|"unsafe:unsafe — "?*) ;; *) cls_ok=0 ;; esac
       done <<EOF
 $rows
 EOF
@@ -88,7 +90,7 @@ EOF
       want6="$(printf '%s\n' "$co" | bash "$H" closeout-classify --run "$CL_RUN_ID" --item "$CL_ITEM" --pr "$CL_PR" 2>/dev/null | grep "^leftover$tab")"
       have6="$(printf '%s\n' "$rows" | cut -f1-6)"
       if [ "$steps" = "$c_rows" ] && [ "$cls_ok" = 1 ] && [ "$cmd_ok" = 1 ] && [ "$have6" = "$want6" ] \
-         && [ "$(cs_state_sum)" = "$before" ] && ! printf '%s\n' "$ans" | grep -q '^closeout-settle: cleaned ' \
+         && [ "$(cs_state_sum)" = "$before" ] && ! grep -q '^closeout-settle: cleaned ' <<<"$ans" \
          && ! grep -q 'closeout: cleaned' "$CL_RF" && [ "$(printf '%s\n' "$ans" | tail -n1)" != complete ] \
          && [ "$(printf '%s\n' "$rows" | head -n1 | awk -F'\t' '{ print NF }')" = 8 ]; then
         ok "CS1 $c_case --cleanup $mode: rows $steps, class $c_class, kept (nothing cleaned; 8 columns, 1–6 = classify's; command '$cmd1')"
@@ -105,11 +107,11 @@ cs_state stale-branch && {
   ans="$(cs_settle "$co" --pr "$CL_PR" --record-marker)"
   l1="$(head -n1 "$MK" 2>/dev/null)"
   [ -f "$MK" ] && [ "$l1" = "branch $CL_HEAD_REF — safe, not cleaned under ask; to salvage: git branch -D $CL_HEAD_REF" ] \
-    && [ "$(tail -n +2 "$MK")" = "$(cs_rows "$ans")" ] && printf '%s\n' "$ans" | grep -qxF "closeout-settle: marker written — $MK" \
+    && [ "$(tail -n +2 "$MK")" = "$(cs_rows "$ans")" ] && grep -qxF "closeout-settle: marker written — $MK" <<<"$ans" \
     && ok "CS2a --record-marker at ## Current done (no --cleanup = ask): marker line 1 '<kind> <name> — safe, not cleaned under ask; to salvage: <command>', then the 8-column rows" \
     || no "CS2a marker: l1='$l1' ans=$(printf '%s' "$ans" | tr '\n\t' '|~')"
   ans="$(cs_settle "$(cs_closeout)" --pr "$CL_PR" --cleanup auto --record-marker)"
-  [ ! -f "$MK" ] && printf '%s\n' "$ans" | grep -qxF "closeout-settle: marker removed — $MK" && [ "$(printf '%s\n' "$ans" | tail -n1)" = complete ] \
+  [ ! -f "$MK" ] && grep -qxF "closeout-settle: marker removed — $MK" <<<"$ans" && [ "$(printf '%s\n' "$ans" | tail -n1)" = complete ] \
     && ok "CS2b a settle that ends complete removes the marker (complete stays the last line)" || no "CS2b marker not removed: $(printf '%s' "$ans" | tr '\n\t' '|~')"
 }
 cs_state unpushed-branch && {
@@ -124,7 +126,7 @@ cs_state stale-branch && {
   # ## Current still awaiting_merge (no closeout ran): nothing written, the reason printed.
   MK="$CL_ROOT/.supervisor/automate/$CL_RUN_ID.closeout-leftover"
   ans="$(cs_settle "closeout: skipped — no done brief" --pr "$CL_PR" --record-marker)"
-  [ ! -f "$MK" ] && printf '%s\n' "$ans" | grep -qxF "closeout-settle: marker not written — ## Current not done (the next closeout retries)" \
+  [ ! -f "$MK" ] && grep -qxF "closeout-settle: marker not written — ## Current not done (the next closeout retries)" <<<"$ans" \
     && ok "CS2d ## Current not done: no marker, 'marker not written — ## Current not done (the next closeout retries)'" || no "CS2d: $(printf '%s' "$ans" | tr '\n\t' '|~')"
 }
 
@@ -141,7 +143,7 @@ cs_state stale-branch && {
   ans="$(cs_settle "$co" --pr "$CL_PR" --cleanup auto)"
   ( cd "$CL_ROOT" || exit 1; bash "$HERE/run-lock.sh" release --owner cs-test-holder >/dev/null 2>&1 )
   kill "$cs_sp" 2>/dev/null; wait "$cs_sp" 2>/dev/null
-  git -C "$CL_ROOT" rev-parse -q --verify "refs/heads/$CL_HEAD_REF" >/dev/null && printf '%s\n' "$ans" | grep -q '^closeout-settle: not cleaned — run lock held' \
+  git -C "$CL_ROOT" rev-parse -q --verify "refs/heads/$CL_HEAD_REF" >/dev/null && grep -q '^closeout-settle: not cleaned — run lock held' <<<"$ans" \
     && [ "$(cs_rows "$ans" | cut -f7)" = safe ] \
     && ok "CS3b --cleanup auto while a live process holds the run lock: nothing cleaned, the safe row printed" || no "CS3b: $(printf '%s' "$ans" | tr '\n\t' '|~')"
 }
@@ -157,7 +159,7 @@ cs_state stale-branch && {
   case "$(cs_rows "$a2" | cut -f7)" in "unsafe — gh pr view failed"*) ok "CS4b gh pr view failing ⇒ unsafe, nothing cleaned" ;; *) no "CS4b: $(printf '%s' "$a2" | tr '\n\t' '|~')" ;; esac
   a3="$(cs_settle "$co" --pr "$CL_PR" --cleanup yes)"; a4="$(cs_settle "$co" --pr "$CL_PR")"; a5="$(cs_settle "$co" --pr "$CL_PR" --cleanup --record-marker)"
   [ "$(cs_rows "$a3" | cut -f7)" = safe ] && [ "$(cs_rows "$a4" | cut -f7)" = safe ] && [ "$(cs_rows "$a5" | cut -f7)" = safe ] \
-    && printf '%s\n' "$a5" | grep -q '^closeout-settle: marker ' && [ "$(cs_state_sum)" = "$before" ] \
+    && grep -q '^closeout-settle: marker ' <<<"$a5" && [ "$(cs_state_sum)" = "$before" ] \
     && ok "CS4c an invalid --cleanup, no --cleanup and a valueless --cleanup all read ask (nothing cleaned; the next flag is not swallowed)" \
     || no "CS4c: a3=$(printf '%s' "$a3" | tr '\n\t' '|~') a5=$(printf '%s' "$a5" | tr '\n\t' '|~')"
   a6="$(printf '' | bash "$H" closeout-settle 2>/dev/null)"

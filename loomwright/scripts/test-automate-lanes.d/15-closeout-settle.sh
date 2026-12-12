@@ -32,6 +32,8 @@ cl_run() {
     bash "$s" lane-convert-ready "$CL_ROOT" "$@" 2>&1
 }
 cl_rows() { grep "^leftover$CL_TAB" "$1" 2>/dev/null || true; }
+# cl_row_class <class> <n> — cases.tsv's class for row <n>: one value for every row, or a comma list per row
+cl_row_class() { printf '%s\n' "$1" | awk -F, -v i="$2" '{ print (NF > 1 ? $i : $1) }'; }
 # cl_sum <rows> — what a settle cleanup of those rows could touch (the head branch, the worktrees, the local
 # base), read BEFORE the call, so closeout's own completed steps are outside it.
 cl_sum() {
@@ -42,8 +44,8 @@ cl_sum() {
 
 # CL0 static: lane-convert-ready's one leftover seam is closeout-settle (AC1)
 grep -q 'closeout-settle "\$rf" "\${item#./}"' "$SB" && grep -q -- '--pr "\$pr" --cleanup "\$cleanup" --record-marker' "$SB" \
-  && ! grep -v '^[[:space:]]*#' "$SC/automate-lanes.d/remove.sh" | grep -q 'closeout-classify' \
-  && ! grep -v '^[[:space:]]*#' "$SC/automate-lanes.d/remove.sh" | grep -q '\.closeout-leftover" *2>/dev/null' \
+  && ! grep -q 'closeout-classify' < <(grep -v '^[[:space:]]*#' "$SC/automate-lanes.d/remove.sh") \
+  && ! grep -q '\.closeout-leftover" *2>/dev/null' < <(grep -v '^[[:space:]]*#' "$SC/automate-lanes.d/remove.sh") \
   && ok "CL0 lane-convert-ready pipes its closeout to closeout-settle … --record-marker, never classifies, never writes the marker itself" \
   || bad "CL0 lane-convert-ready still classifies or writes the marker itself, or its settle call is missing"
 
@@ -74,11 +76,12 @@ while IFS="$CL_TAB" read -r c_case c_rows c_class c_auto c_ask c_cmd; do
     else
       rows="$(cl_rows "$CL_MK")"
       steps="$(printf '%s\n' "$rows" | cut -f5 | paste -sd, -)"
-      cls_ok=1; named=1; tag=unsafe; [ "$c_class" = safe ] && tag=safe
+      cls_ok=1; named=1; ri=0
       while IFS= read -r r; do
         [ -n "$r" ] || continue
-        case "$c_class:$(printf '%s' "$r" | cut -f7)" in safe:safe|"unsafe:unsafe — "?*) ;; *) cls_ok=0 ;; esac
-        case "$last" in *"$(printf '%s' "$r" | cut -f5) — $(printf '%s' "$r" | cut -f6) [$tag]"*) ;; *) named=0 ;; esac
+        ri=$((ri + 1)); rcl="$(cl_row_class "$c_class" "$ri")"
+        case "$rcl:$(printf '%s' "$r" | cut -f7)" in safe:safe|"unsafe:unsafe — "?*) ;; *) cls_ok=0 ;; esac
+        case "$last" in *"$(printf '%s' "$r" | cut -f5) — $(printf '%s' "$r" | cut -f6) [$rcl]"*) ;; *) named=0 ;; esac
       done <<EOF
 $rows
 EOF
@@ -90,7 +93,7 @@ EOF
       case "$rc:$last" in "0:"*"; closeout leftover: "*) ;; *) named=0 ;; esac
       if [ "$steps" = "$c_rows" ] && [ "$cls_ok" = 1 ] && [ "$cmd_ok" = 1 ] && [ "$named" = 1 ] && [ "$l1_ok" = 1 ] \
          && [ "$(cl_sum "$c_rows")" = "$before" ] && ! grep -q 'closeout: cleaned' "$CL_LRF"; then
-        ok "CL1 $c_case --cleanup $mode: rows $steps, class $c_class ⇒ recorded (marker line 1 '<kind> <name> — …', settle's rows; the last line names each [$tag]; nothing cleaned)"
+        ok "CL1 $c_case --cleanup $mode: rows $steps, class $c_class ⇒ recorded (marker line 1 '<kind> <name> — …', settle's rows; the last line names each with its class; nothing cleaned)"
       else
         bad "CL1 $c_case --cleanup $mode: want recorded $c_rows/$c_class/'$c_cmd'" "rc=$rc steps=$steps cls_ok=$cls_ok cmd='$cmd1' named=$named l1='$l1' state=$([ "$(cl_sum "$c_rows")" = "$before" ] && echo same || echo changed) last=$last"
       fi
@@ -123,6 +126,18 @@ else
     out="$(cl_run "$CLM" --cleanup auto)"; rc=$?
     check "CL3 mutation control: with closeout-settle deleted the lane's safe branch is NOT cleaned under auto (CL1 would fail)" \
       "$rc:$(git -C "$CL_ROOT" rev-parse -q --verify "refs/heads/$CL_HEAD_REF" >/dev/null && echo kept || echo gone):$(grep -c 'closeout: cleaned' "$CL_LRF" | tr -d ' ')" "0:kept:0"
+    # CL4 the same mutant IS a settle that prints nothing (no verdict): fail CLOSED — finalize-empty is not run, so
+    # the lane stays done / awaiting_go (never `## Status: done`, which fleet-closeout would close out), no marker
+    # is written by anyone but settle, and the finalize line names why.
+    check "CL4 a silent settle: finalize skipped (named), ## Status not done, no marker, the last line names the no-verdict leftover" \
+      "$(printf '%s\n' "$out" | grep -cxF 'lane-convert-ready: finalize skipped — closeout-settle gave no verdict; re-run lane-convert-ready to settle the close-out again' | tr -d ' '):$(grep -c '^## Status: done' "$CL_LRF" | tr -d ' '):$([ -e "$CL_MK" ] && echo set || echo none):$(printf '%s\n' "$out" | tail -n 1 | grep -c '; closeout leftover: settle — closeout-settle gave no verdict' | tr -d ' ')" \
+      "1:0:none:1"
+    # CL4b the retry (fleet-closeout's next backstop): the done / awaiting_go lane runs closeout + settle again — the
+    # real settle now records the safe branch (ask) in the marker, and only then does finalize-empty run.
+    out="$(cl_run "$S")"; rc=$?
+    check "CL4b the re-run on the unfinalized lane re-settles: the marker is written (settle's), then the lane is finalized" \
+      "$rc:$(printf '%s\n' "$out" | grep -c '^  closeout-settle: marker written — ' | tr -d ' '):$(cl_rows "$CL_MK" | cut -f5,7 | tr '\t' ' '):$(grep -c '^## Status: done' "$CL_LRF" | tr -d ' ')" \
+      "0:1:branch safe:1"
   }
 fi
 rm -rf "$CL_T"

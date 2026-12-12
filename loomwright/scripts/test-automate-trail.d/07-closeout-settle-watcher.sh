@@ -24,6 +24,8 @@ cw_watch() {
       bash "$w" "$CL_RF_REL" "$CL_ITEM" "$CL_PR" "$@" </dev/null 2>&1 )
 }
 cw_rows() { grep "^leftover$CW_TAB" "$1" 2>/dev/null || true; }
+# cw_row_class <class> <n> — cases.tsv's class for row <n>: one value for every row, or a comma list per row
+cw_row_class() { printf '%s\n' "$1" | awk -F, -v i="$2" '{ print (NF > 1 ? $i : $1) }'; }
 # cw_sum <rows> — what a settle cleanup of those leftover rows could touch: the PR head branch + its tip
 # (a branch row), the linked worktrees (a worktree row), the local base tip (a sync row). Read BEFORE the
 # watcher runs, so only state its closeout LEFT is compared — closeout's own completed steps (a
@@ -38,7 +40,7 @@ cw_progress_left() { grep -F "merge-watch: closeout leftover for $CL_PR: " "$CL_
 # --- CW0 static: the watcher's one seam is closeout-settle (AC1, AC6) ---------------------------------------
 CW_SRC="$HERE/automate-merge-watch.sh"
 grep -q 'closeout-settle "\$rf_abs" "\$item" --pr "\$pr_url" --cleanup "\$cleanup" --record-marker' "$CW_SRC" \
-  && ! grep -v '^[[:space:]]*#' "$CW_SRC" | grep -q 'closeout-classify' \
+  && ! grep -q 'closeout-classify' < <(grep -v '^[[:space:]]*#' "$CW_SRC") \
   && ok "CW0a the watcher pipes closeout to closeout-settle … --cleanup \"\$cleanup\" --record-marker and never runs closeout-classify itself" \
   || no "CW0a the watcher's settle call is missing, or it still runs closeout-classify"
 # the settle child carries the same holder pin as the closeout child (the run lock names the settle process)
@@ -71,10 +73,11 @@ while IFS="$CW_TAB" read -r c_case c_rows c_class c_auto c_ask c_cmd; do
     else
       rows="$(cw_rows "$CW_MK")"
       steps="$(printf '%s\n' "$rows" | cut -f5 | paste -sd, -)"
-      cls_ok=1
+      cls_ok=1; ri=0
       while IFS= read -r r; do
         [ -n "$r" ] || continue
-        case "$c_class:$(printf '%s' "$r" | cut -f7)" in safe:safe|"unsafe:unsafe — "?*) ;; *) cls_ok=0 ;; esac
+        ri=$((ri + 1))
+        case "$(cw_row_class "$c_class" "$ri"):$(printf '%s' "$r" | cut -f7)" in safe:safe|"unsafe:unsafe — "?*) ;; *) cls_ok=0 ;; esac
       done <<EOF
 $rows
 EOF

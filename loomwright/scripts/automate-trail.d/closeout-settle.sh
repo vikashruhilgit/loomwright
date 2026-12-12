@@ -73,8 +73,10 @@
 # and decides safe or unsafe itself (the probes below; <why>/<command> empty); `unsafe` is unsafe with
 # that why and command ({pr} {item} {rf} {root} {base} filled in). Safe only when the probe proves:
 #  - probe_branch    the PR's local head branch, its tip an ancestor of the merged headRefOid, checked
-#                   out nowhere (or only in a linked worktree that is itself safe — removed first) ⇒
-#                   `git branch -D <branch>`
+#                   out in NO worktree at probe time ⇒ `git branch -D <branch>`. A branch any worktree
+#                   holds is unsafe (git refuses the delete) — under auto and ask alike; closeout prints
+#                   the worktree row before the branch row, so under auto a safe worktree is removed
+#                   first and the branch, probed after it against live state, then reads no holder
 #  - probe_worktree  each linked worktree on the head branch: HEAD an ancestor of the merged head, clean
 #                   (`git status --porcelain` empty) ⇒ removed through _co_wt_remove (salvage first)
 #  - probe_sync      the primary on another branch, clean (tracked files), the base checked out in NO
@@ -244,32 +246,35 @@ _cs_probe_branch() {
   CS_KIND=branch; CS_RESOLVED=0
   _cs_pr_ready; local rc=$?
   CS_NAME="${CS_HEAD_REF:--}"; [ "$rc" -eq 0 ] || return 0
-  local b="$CS_HEAD_REF" o="$CS_HEAD_OID" tip h held=""
+  local b="$CS_HEAD_REF" o="$CS_HEAD_OID" tip h
   CS_NAME="$b"
   if ! tip="$(git rev-parse -q --verify "refs/heads/$b" 2>/dev/null)"; then
     _cs_unsafe "no local $b any more (the state changed since the close-out)" "git -C $CS_ROOT branch --list $b"; return 0
   fi
-  while IFS= read -r h; do
-    [ -n "$h" ] || continue
+  # AC2(a): safe only when NO worktree has the branch checked out NOW (git refuses the delete otherwise) —
+  # the same answer under auto and ask for the same live state. The first holder names the why and command.
+  h="$(_cs_holders "$b" | head -n1)"
+  if [ -n "$h" ]; then
     if [ "$(cd "$h" 2>/dev/null && pwd -P)" = "$CS_ROOT" ]; then
       _cs_unsafe "$b is checked out in the primary checkout" "git -C $CS_ROOT status"; return 0
     fi
     _cs_wt_class "$h"
-    if [ "$CS_C" != safe ]; then _cs_unsafe "$b is checked out in a worktree that is not safe to remove — $CS_W" "$CS_X"; return 0; fi
-    held="${held:+$held, }$h"
-  done <<EOF
-$(_cs_holders "$b")
-EOF
+    if [ "$CS_C" = safe ]; then
+      _cs_unsafe "$b is checked out in the worktree $h (that worktree is safe to remove; git branch -D refuses while it holds $b)" "$CS_X && git branch -D $b"
+    else
+      _cs_unsafe "$b is checked out in a worktree that is not safe to remove — $CS_W" "$CS_X"
+    fi
+    return 0
+  fi
   if ! _cs_anc "$tip" "$o"; then
     _cs_unsafe "tip ${tip:0:12} is not reachable from the merged head ${o:0:12} (unpushed commits)" \
       "git log --oneline ${o:0:12}..$b && git push origin $b"; return 0
   fi
   CS_C=safe; CS_X="git branch -D $b"
-  if [ -n "$held" ]; then CS_W="tip ${tip:0:12} is an ancestor of merged head ${o:0:12}, checked out only in the safe worktree $held (removed first)"
-  else CS_W="tip ${tip:0:12} is an ancestor of merged head ${o:0:12}, checked out nowhere"; fi
+  CS_W="tip ${tip:0:12} is an ancestor of merged head ${o:0:12}, checked out nowhere"
   [ "$CS_CLEAN" = 1 ] || return 0
-  if [ -z "$held" ] && git branch -D "$b" >/dev/null 2>&1; then _cs_cleaned branch "$b" "$CS_W"; CS_RESOLVED=1; return 0; fi
-  _cs_unsafe "git branch -D $b refused${held:+ (still checked out in $held)}" "git -C $CS_ROOT worktree list"
+  if git branch -D "$b" >/dev/null 2>&1; then _cs_cleaned branch "$b" "$CS_W"; CS_RESOLVED=1; return 0; fi
+  _cs_unsafe "git branch -D $b refused" "git -C $CS_ROOT worktree list"
 }
 
 _cs_probe_sync() {

@@ -471,7 +471,7 @@ closeout_others() {
       echo "${l:-trail-unstage: skipped — no output}"
     fi
     verdict="$(printf '%s\n' "$out" | bash "$HLP" closeout-settle "$f" "$item" --pr "$pr" 2>/dev/null)"
-    printf '%s\n' "$verdict" | grep -qE "^(complete\$|leftover$tab|run_lock_held$tab)" \
+    grep -qE "^(complete\$|leftover$tab|run_lock_held$tab)" <<<"$verdict" \
       || verdict="leftover$tab$run_id$tab$item$tab$pr${tab}classify${tab}closeout-settle printed nothing${tab}unsafe — closeout-settle gave no verdict${tab}bash automate-helpers.sh closeout $f $item $pr"
     printf '%s\n' "$verdict"
     first="$(printf '%s\n' "$verdict" | grep -m1 "^leftover$tab")"

@@ -274,8 +274,8 @@ check "AE4b … and the lane reads ## Status: done / pause_reason null, its trai
 # AE4c the pre-A1 done / awaiting_go state (a lane closed out before this finalize existed) is still reachable
 sed -e 's/^## Status: done$/## Status: paused/' -e 's/^- pause_reason: null$/- pause_reason: awaiting_go/' "$RF92" > "$T/ae4c.rf" && mv "$T/ae4c.rf" "$RF92"
 out="$(STUB_MODE_LINE=off STUB_PR_STATE=MERGED ae lane-convert-ready "$L92")"; rc=$?
-has "AE4c a mode-off re-run on done / awaiting_go names that state (the pre-A1 path, still reachable)" "$out" \
-  "already closed out (## Current done / awaiting_go) — retrying the metadata push only"
+has "AE4c a mode-off re-run on done / awaiting_go names that state and re-settles it (the pre-A1 path, still reachable)" "$out" \
+  "already closed out (## Current done / awaiting_go) — closeout and closeout-settle run again, then the metadata push is retried"
 check "AE4d … and finalizes it (--no-trail), never 'finalize skipped'" \
   "$rc:$(printf '%s\n' "$out" | grep -c '^lane-convert-ready: finalize — finalize-empty: finalized ' | tr -d ' '):$(printf '%s\n' "$out" | grep -c 'finalize skipped' | tr -d ' '):$(grep -c '^## Status: done' "$RF92" | tr -d ' ')" "0:1:0:1"
 check "AE5 a ## Current done / null lane whose ## Status is NOT done is refused (exit 1, nothing written)" \
