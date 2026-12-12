@@ -274,8 +274,8 @@ check "AE4b … and the lane reads ## Status: done / pause_reason null, its trai
 # AE4c the pre-A1 done / awaiting_go state (a lane closed out before this finalize existed) is still reachable
 sed -e 's/^## Status: done$/## Status: paused/' -e 's/^- pause_reason: null$/- pause_reason: awaiting_go/' "$RF92" > "$T/ae4c.rf" && mv "$T/ae4c.rf" "$RF92"
 out="$(STUB_MODE_LINE=off STUB_PR_STATE=MERGED ae lane-convert-ready "$L92")"; rc=$?
-has "AE4c a mode-off re-run on done / awaiting_go names that state (the pre-A1 path, still reachable)" "$out" \
-  "already closed out (## Current done / awaiting_go) — retrying the metadata push only"
+has "AE4c a mode-off re-run on done / awaiting_go names that state and re-settles it (the pre-A1 path, still reachable)" "$out" \
+  "already closed out (## Current done / awaiting_go) — closeout and closeout-settle run again, then the metadata push is retried"
 check "AE4d … and finalizes it (--no-trail), never 'finalize skipped'" \
   "$rc:$(printf '%s\n' "$out" | grep -c '^lane-convert-ready: finalize — finalize-empty: finalized ' | tr -d ' '):$(printf '%s\n' "$out" | grep -c 'finalize skipped' | tr -d ' '):$(grep -c '^## Status: done' "$RF92" | tr -d ' ')" "0:1:0:1"
 check "AE5 a ## Current done / null lane whose ## Status is NOT done is refused (exit 1, nothing written)" \
@@ -291,14 +291,16 @@ ae_rf() { # <runfile> <run_id> <req> <pr> <status>
     "$2" "$3" "$3" "$5" "$4" "$5" > "$1"
 }
 # AE6 a close-out leftover (the AB6 shape: the lane clone on another branch ⇒ closeout's sync skipped) is
-# persisted as `<run_id>.closeout-leftover`, line 1 the leftover detail — a re-run never retries it
-# (## Current already reads done); a later closeout that reads complete removes the marker.
+# persisted as `<run_id>.closeout-leftover` by closeout-settle --record-marker, line 1 its human summary
+# (`<kind> <name> — <why>; to salvage: <command>`; the sync is safe but lane-convert-ready's default is
+# --cleanup ask) — a re-run never retries it (## Current already reads done); a later settle that ends
+# complete removes the marker.
 RAE6=".supervisor/requirements/t/ae6.md"; PRAE6="https://github.com/o/r/pull/93"
 ae_lane "$RF9" "$LR9" 3 "$RAE6" "$PRAE6" awaiting_merge; L93="$ABL"; RF93="$ABRF"; LO93="$L93/.supervisor/automate/$PARENT9-L3.closeout-leftover"
 git -C "$L93" checkout -q -b scratch
 out="$(STUB_PR_STATE=MERGED ae lane-convert-ready "$L93")"; rc=$?
-check "AE6 a closeout leftover ⇒ exit 0 and the marker holds the leftover detail on line 1" "$rc:$(head -1 "$LO93" 2>/dev/null)" \
-  "0:sync — skipped — primary checkout is on scratch (neither main nor the PR head)"
+check "AE6 a closeout leftover ⇒ exit 0 and the marker holds settle's human summary on line 1" "$rc:$(head -1 "$LO93" 2>/dev/null)" \
+  "0:sync main — safe, not cleaned under ask; to salvage: git branch -f main origin/main"
 has "AE6b … the last line still names it" "$(printf '%s\n' "$out" | tail -n1)" "; closeout leftover: sync — skipped — primary checkout is on scratch (neither main nor the PR head)"
 out="$(STUB_PR_STATE=MERGED ae lane-convert-ready "$L93")"; rc=$?
 check "AE6c a re-run (## Current done: no closeout) leaves the marker in place" "$rc:$([ -f "$LO93" ] && echo kept || echo gone)" "0:kept"

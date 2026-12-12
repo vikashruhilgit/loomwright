@@ -82,6 +82,8 @@ The run ends by emitting a `REVIEW_HEAL_RESULT` block (defined by the `review-he
 - notified: <bool>                  # true if a NEEDS_HUMAN notification was attempted
 ```
 
+**Final report:** Read `${CLAUDE_PLUGIN_ROOT}/skills/plain-language/SKILL.md` before writing it and follow it (plain summary first, technical items under `Details`); the `REVIEW_HEAL_RESULT` block and `PARK:` lines stay exactly as they are.
+
 ## Prerequisites
 
 1. **GitHub CLI:** `gh` installed and authenticated (for `gh pr view` and `gh pr comment`).
