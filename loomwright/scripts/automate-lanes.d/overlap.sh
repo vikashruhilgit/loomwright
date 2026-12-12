@@ -621,6 +621,15 @@ lanes_merge_overlap_index() {
 #   <base> moved under <label>: could not read — <why>
 # origin/<base> is read as last fetched: a merge since the checkout's last fetch is not seen. A report, never a repair.
 # Exit 0 always; 1 on usage.
+# _lanes_ov_untrusted <", "-joined paths> — the paths are a PR author's text and this line reaches a model (a park
+# line, a /janitor row), so: each path's control characters replaced and capped at 200, & < > escaped, and the whole
+# list in ONE inline <untrusted-data source="merge-overlap"> block no tag inside it can close (Studio D80, invariant 3).
+_lanes_ov_untrusted() {
+  printf '%s' "$1" | jq -Rrs 'split(", ") | map(gsub("[\u0000-\u001f\u007f]"; "?") | if length > 200 then .[0:200] + "…" else . end)
+    | join(", ") | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")
+    | "<untrusted-data source=\"merge-overlap\">" + . + "</untrusted-data>"' 2>/dev/null \
+    || printf '<untrusted-data source="merge-overlap">(the paths could not be cleaned, left out)</untrusted-data>'
+}
 lanes_merge_overlap_landed() {
   local co="" head=HEAD base="" files="" label="" have_files=0 mb c subj num shared out="" k=0 tmp
   while [ "$#" -gt 0 ]; do
@@ -653,7 +662,7 @@ lanes_merge_overlap_landed() {
     subj="$(git -C "$co" log -1 --format=%s "$c" 2>/dev/null)"
     num="$(printf '%s' "$subj" | sed -nE 's/.*\(#([0-9]+)\)[[:space:]]*$/\1/p' | head -1)"
     [ -n "$num" ] || num="$(printf '%s' "$subj" | sed -nE 's/.*#([0-9]+).*/\1/p' | head -1)"
-    out="${out:+$out; }${num:+#$num }(${c:0:7}) shared $shared"
+    out="${out:+$out; }${num:+#$num }(${c:0:7}) shared $(_lanes_ov_untrusted "$shared")"
   done < "$tmp/commits"
   rm -rf "$tmp"
   if [ -n "$out" ]; then printf '%s moved under %s: %s\n' "$base" "$label" "$out"

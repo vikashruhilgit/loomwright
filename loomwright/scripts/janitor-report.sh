@@ -657,6 +657,15 @@ _jr_c_lanes() {
 # (merge-overlap never compares it), and one `ovpr` row per open PR into a live wave's base under this run root that
 # shares a file with one of its lanes, with the conflict grade merge-overlap read. Both from `automate-lanes.sh
 # merge-overlap-index --open --root <run root>`, run once; janitor compares nothing itself.
+# _jr_ov_untrusted <", "-joined paths> — an open PR's paths are its author's text and /janitor's report reaches a model:
+# control characters replaced, each capped at 200, & < > escaped, inside ONE <untrusted-data source="merge-overlap">
+# block (the same rule as automate-lanes.d/overlap.sh's _lanes_ov_untrusted; Studio D80, invariant 3).
+_jr_ov_untrusted() {
+  printf '%s' "$1" | jq -Rrs 'split(", ") | map(gsub("[\u0000-\u001f\u007f]"; "?") | if length > 200 then .[0:200] + "…" else . end)
+    | join(", ") | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")
+    | "<untrusted-data source=\"merge-overlap\">" + . + "</untrusted-data>"' 2>/dev/null \
+    || printf '<untrusted-data source="merge-overlap">(the paths could not be cleaned, left out)</untrusted-data>'
+}
 _jr_c_overlap() {
   local g=lanes out k a b c d e f h n=0
   [ -f "$JR_AL" ] || { _jr_unknown "$g" "merge-overlap-index" "(automate-lanes.sh not found)"; return 0; }
@@ -671,7 +680,7 @@ _jr_c_overlap() {
       pr)
         n=$((n + 1))
         _jr_row ovpr "$g" "ovpr|$a|$b|$c|$d|$e" "open PR #$a shares files with lane $c of $b" "run $b" "" \
-          "$( [ "$d" = shared ] && echo "shares files" || echo "shares files, conflict: $d")" "files: $e; lane PR: $f" none \
+          "$( [ "$d" = shared ] && echo "shares files" || echo "shares files, conflict: $d")" "files: $(_jr_ov_untrusted "$e"); lane PR: $f" none \
           "report only — merging PR #$a into the base reaches lane $c at its next base merge; the merge guard warns or refuses at merge time per the repo's policy (\`automate-lanes.sh merge-overlap-policy get\`)" ;;
       pr-unreadable) _jr_unknown "$g" "merge-overlap PR #$a" "$b" ;;
       open-unreadable) _jr_unknown "$g" "merge-overlap-index --open ($a)" "$b" ;;
