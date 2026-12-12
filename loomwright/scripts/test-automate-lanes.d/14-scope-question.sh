@@ -105,6 +105,14 @@ q6="$(sq_inbox | jq -r '.[0].question')"
 has "SQ6b … whose question says a conflict in what cannot be compared stops the wave build (never generated-only)" "$q6" \
   "Continue in parallel means a conflict in what cannot be compared stops the wave build for the owner to integrate by hand."
 hasnt "SQ6c … and never promises regeneration" "$q6" "regenerates"
+# SQ6d — an unreadable set whose KNOWN shared files are all declared generated: still never "safe" (what cannot be
+# compared might be anything), but the known generated file is named as regenerated (the note read directly)
+mkdir -p "$T/sq6d/.agent"; printf 'gen.json\tbash tools/gen.sh\n' > "$T/sq6d/.agent/generated-files.tsv"
+q6d="$(bash -c '. "$1"; LN_PRIMARY="$2"; SG_KIND=unreadable; SG_FILES="gen.json"; _lanes_sg_parallel_note' _ "$S" "$T/sq6d" 2>&1)"
+check "SQ6d unreadable + known shared files all generated ⇒ the stop is still said, and the generated file is named as regenerated" "$q6d" \
+  "Continue in parallel means a conflict in what cannot be compared stops the wave build for the owner to integrate by hand — the shared files it does know of (gen.json) are generated and regenerated at wave build."
+hasnt "SQ6d2 … never the generated-only 'safe' sentence" "$q6d" "is safe for them"
+rm -rf "$T/sq6d"
 
 # SQ7 — a clear hold with no widening is no owner decision
 sg_wave; sg_lane 1 reqs/x.md "$SG_B1" null; sg_lane 2 reqs/y.md '  - "src/b/two.ts"'

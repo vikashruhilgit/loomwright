@@ -463,7 +463,7 @@ w10_lane() {
   d="$T/work/primary-lanes/$1/L$2"
   (cd "$d" && cat inputs/*.txt > gen.json)
   [ -z "${6:-}" ] || echo "$6" > "$d/hand.txt"
-  git -C "$d" add -A gen.json hand.txt; git -C "$d" commit -qm "lane $2 regenerated gen.json"; git -C "$d" push -q origin "feature/$1-$2" 2>/dev/null
+  git -C "$d" add -A; git -C "$d" commit -qm "lane $2 regenerated gen.json"; git -C "$d" push -q origin "feature/$1-$2" 2>/dev/null
   git -C "$d" rev-parse HEAD > "$T/gh/head.$4"; git -C "$d" diff --name-only "origin/main...HEAD" > "$T/gh/diff.$4"
 }
 G=automate-2026-12-12-100000; RFG="$P/.supervisor/automate/$G.md"
