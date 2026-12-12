@@ -224,6 +224,14 @@
 #      group stops for an empty and a missing directory, and cd is this runner's empty-operand-refusing
 #      function; SG2 — each part's first command is the re-exec guard naming itself, checked BEFORE a copy
 #      is run alone from a scratch checkout with sentinel .supervisor/automate/ files beside a stub runner.
+#   CS. closeout-settle (21-closeout-settle; the shared fixtures/closeout-leftover/ cases, each a real
+#      scratch repo + the REAL closeout --no-trail piped to the REAL settle): every cases.tsv row under
+#      --cleanup auto (safe ⇒ cleaned, one `closeout: cleaned` Progress line each, ends complete) and
+#      --cleanup ask (nothing cleaned; 8-column rows, columns 1–6 = closeout-classify's, the class and
+#      the command glob); --record-marker written only at ## Current done (line 1 the human summary),
+#      removed on complete; a run_lock_held row passed through and a live lock holder cleaning nothing;
+#      fail closed on no --pr / gh failing / no run file / no closeout: line; --cleanup's ask fallback;
+#      static: one SETTLE_TABLE, one salvage gate (_co_wt_remove), no executed push/merge/reset/stash.
 # >>> runner-only
 #
 # Layout (automate-speed/21): this file is the runner (header, shared setup, summary). The legs moved
@@ -361,7 +369,7 @@ bash "$HERE/fixtures/automate-loop-split/assemble.sh" "$HERE/../docs/result-sche
 # an empty operand on every bash; 20-standalone-guard's SG3 pins it.
 cd() { if [ "$#" -ge 1 ] && [ -z "$1" ]; then echo "cd: empty directory operand (a fixture path is unset)" >&2; return 1; fi; builtin cd "$@"; }
 TAH_D="$HERE/test-automate-helpers.d"
-TAH_PARTS="01-config 02-runfile 03-intake 04-resume 05-gate-eval-harness 05-gate-eval 06-gate-eval-tail 07-rules-gate 08-learning-emit 09-brief-repair 10-reconcile-status 11-ceiling 12-meta 13-plan-waves 14-escalation 15-lane-seams 16-queue-gates 17-right-size 18-backlog-fixture 18-backlog 18b-backlog-stamp 19-followup 20-standalone-guard"
+TAH_PARTS="01-config 02-runfile 03-intake 04-resume 05-gate-eval-harness 05-gate-eval 06-gate-eval-tail 07-rules-gate 08-learning-emit 09-brief-repair 10-reconcile-status 11-ceiling 12-meta 13-plan-waves 14-escalation 15-lane-seams 16-queue-gates 17-right-size 18-backlog-fixture 18-backlog 18b-backlog-stamp 19-followup 20-standalone-guard 21-closeout-settle"
 TAH_PREREQ="05-gate-eval:05-gate-eval-harness 06-gate-eval-tail:05-gate-eval-harness 07-rules-gate:05-gate-eval-harness 18-backlog:18-backlog-fixture 18b-backlog-stamp:18-backlog-fixture"
 tah_prereq() { local e; for e in $TAH_PREREQ; do [ "${e%%:*}" = "$1" ] && echo "${e#*:}"; done; }
 # A part that does not parse would make `.` fail, skip every leg in it and leave the suite green, which
@@ -400,7 +408,7 @@ tah_have="$(grep -E '^tah_run |\. "\$TAH_D/' "${BASH_SOURCE[0]}")"
 # leg: every part in exactly one group, a sibling
 # per group >= 2. One process ran every part in 437 s on a quiet CI runner and timed out at 900 s on a
 # loaded wave build (2026-12-11).
-TAH_GROUPS="1=01-config,02-runfile,03-intake,04-resume,05-gate-eval-harness,05-gate-eval,06-gate-eval-tail,07-rules-gate 2=08-learning-emit,09-brief-repair,10-reconcile-status,11-ceiling,12-meta,13-plan-waves,14-escalation,15-lane-seams,16-queue-gates 3=17-right-size,18-backlog-fixture,18-backlog 4=18b-backlog-stamp,19-followup,20-standalone-guard"
+TAH_GROUPS="1=01-config,02-runfile,03-intake,04-resume,05-gate-eval-harness,05-gate-eval,06-gate-eval-tail,07-rules-gate 2=08-learning-emit,09-brief-repair,10-reconcile-status,11-ceiling,12-meta,13-plan-waves,14-escalation,15-lane-seams,16-queue-gates 3=17-right-size,18-backlog-fixture,18-backlog 4=18b-backlog-stamp,19-followup,20-standalone-guard,21-closeout-settle"
 . "$HERE/part-groups-lib.sh"   # pg_select; pg_tick: each part's wall time in the log
 case "${1:-}" in
   ''|--group|--all) pg_select "$HERE/test-automate-helpers.sh" "$TAH_PARTS" "$TAH_GROUPS" "$@" || exit 1
@@ -470,6 +478,7 @@ tah_run 18-backlog && . "$TAH_D/18-backlog.sh"
 tah_run 18b-backlog-stamp && . "$TAH_D/18b-backlog-stamp.sh"
 tah_run 19-followup && . "$TAH_D/19-followup.sh"
 tah_run 20-standalone-guard && . "$TAH_D/20-standalone-guard.sh"
+tah_run 21-closeout-settle && . "$TAH_D/21-closeout-settle.sh"
 # >>> runner-only
 pg_tick
 if [ -n "$TAH_ONLY" ]; then rm -rf "$SPLIT_D"; fi

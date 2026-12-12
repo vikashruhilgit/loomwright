@@ -1,0 +1,23 @@
+{
+  "_comment": "The one home of the internal-term -> plain-phrase mapping and the owner-report labels. Read by skills/plain-language/SKILL.md (a prompt) and by the readability eval's scorer (jq). Add a term here, never in a prompt.",
+  "schema_version": 1,
+  "labels": {
+    "done": "Done:",
+    "not_done": "Not done:",
+    "decision": "Your decision:",
+    "details": "Details"
+  },
+  "terms": [
+    {"term": "drain", "plain": "the review-and-fix loop that keeps working on the PR until it is ready to merge"},
+    {"term": "heal", "plain": "fix the problems a review found"},
+    {"term": "park", "plain": "pause and wait for you"},
+    {"term": "lane", "plain": "a separate copy of the repo that works on one item alongside others"},
+    {"term": "fragment", "plain": "a short release-note file that goes into the next version's changelog"},
+    {"term": "Phase 4.5", "plain": "the final review of the whole change, after the PR is opened"},
+    {"term": "READY", "plain": "ready to merge", "case_sensitive": true},
+    {"term": "ESCALATED", "plain": "stopped and needs your attention", "case_sensitive": true},
+    {"term": "worktree", "plain": "a separate working folder for one task"},
+    {"term": "run file", "plain": "the progress record of this run"},
+    {"term": "follow-up draft", "plain": "a task written down for later, not started"}
+  ]
+}

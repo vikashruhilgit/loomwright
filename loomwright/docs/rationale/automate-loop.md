@@ -30,7 +30,7 @@ Step 0 guards against prompt drift: if the loop protocol, `/autonomous` or `/rev
 
 ### Why the command keeps a short overview
 
-The command body's overview is a map of the steps `scripts/automate-next-step.sh` runs, not the contract. It stays in the command body (shortened to one line per step) because several tests assert that the command body itself mirrors the surface — that it names `trail-gate`, `closeout`, `closeout-classify`, `closeout-others`, `closeout --no-trail`, `trail-pr`, the "never at a park" trail rule, the qualified single-drain claim, and the derived wall-clock cost of a fix-now option. Each step it names is executed by the driver, and the skill's Coordinator loop forbids re-running one by hand.
+The command body's overview is a map of the steps `scripts/automate-next-step.sh` runs, not the contract. It stays in the command body (shortened to one line per step) because several tests assert that the command body itself mirrors the surface — that it names `trail-gate`, `closeout`, `closeout-settle`, `closeout-others`, `closeout --no-trail`, `trail-pr`, the "never at a park" trail rule, the qualified single-drain claim, and the derived wall-clock cost of a fix-now option. Each step it names is executed by the driver, and the skill's Coordinator loop forbids re-running one by hand.
 
 ### Why the flag list lives in the command only
 
