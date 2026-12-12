@@ -7,7 +7,7 @@
 # archive choice and its can't-ask stops, `current-rebuild`), PICK (the run-lock acquire, `pick-guard`,
 # `ceiling-check`, the `meta-push-failed` report, the pending-decisions ask), RECONCILE (the stranded
 # config-backup restore, the `drain_died` marker, the in-flight item vs `gh`: `closeout` on a merge,
-# classified by `closeout-classify`, the validation re-check, the open-PR park, a skip/abandon
+# settled by `closeout-settle` (a done item's `.closeout-leftover` marker re-settled), the validation re-check, the open-PR park, a skip/abandon
 # `trail-pr`, the `reconcile-status` dry-run lines on a resume), the trail gate and un-stage, the
 # `current-set` + `picked` pair; RUN's bookkeeping (the `.auto_review` suppress / restore that wraps `/autonomous`, the session-id line,
 # the PR record, the supervisor-result sidecar and its `sidecar-check`, the rate-limit park), DRAIN's
@@ -222,8 +222,9 @@
 #   fix-now     the post-park fix-now hand-off (D3) and the fix-now re-drain `spawn` (its DRAIN report
 #               goes through drain-result: the pinned fix-now re-drain lines are the driver's)
 #   park        the park writes + watcher / notify / run-lock release
-#   sync        SYNC after a MERGE: `closeout … --no-trail`, classified by `closeout-classify`
-#   leftover    the close-out leftover gate (AUT-LEFTOVER ask, or the closeout_leftover park); after a
+#   sync        SYNC after a MERGE: `closeout … --no-trail`, settled by `closeout-settle`
+#   leftover    the close-out leftover gate (AUT-LEFTOVER ask — Clean up now only for a `safe` row, re-running
+#               closeout + `closeout-settle --cleanup auto` — or the closeout_leftover park); after a
 #               superseded close-out it goes on to awaiting-go, else to checkoff
 #   checkoff    CHECK OFF + its Progress line
 #   terminate   the two exits: `## Status: done` (`current-set --pause-reason null`, then trail-pr --reason
@@ -262,7 +263,8 @@
 #
 # WRITERS. The run file is written ONLY through automate-helpers.sh `runfile-write`, `progress-append`,
 # `current-set`, `current-escalation` and `queue-checkoff` (plus the writes the called helpers make
-# themselves: `dismissed-decide`, `validation-gate --waive`, `closeout`, `closeout-classify --record`).
+# themselves: `dismissed-decide`, `validation-gate --waive`, `closeout`, `closeout-settle` (its classify `--record`
+# line and its `closeout: cleaned …` lines)).
 # A non-zero writer exit is SURFACED — stderr names it, no instruction is printed, the driver exits with
 # that code and its sidecar stays at the failing step, so the next call retries it.
 #
@@ -301,7 +303,7 @@
 #                               given, is read as the drain report
 #   NEXT_STEP_UNTIL=<step>      stop after <step> finishes (a golden case that ends mid-tail): no
 #                               instruction is printed, the sidecar keeps the next step
-#   NEXT_STEP_CLOSEOUT_OUT=<f>  `sync`, RECONCILE's merged close-out and the superseded drain read
+#   NEXT_STEP_CLOSEOUT_OUT=<f>  `sync`, RECONCILE's merged close-out and marker re-settle, and the superseded drain read
 #                               closeout's output from <f> instead of running closeout
 #                               (the golden leftover case supplies it as fixed input)
 #
@@ -2243,15 +2245,31 @@ ns_after_reconcile() { if [ "$(st resume_status_due)" = true ]; then NEXT=reconc
 ns_after_reconcile_step() { if [ "$(st resume_status_due)" = true ]; then echo reconcile-status; else echo trail-gate; fi; }
 # a closeout's verdict: exactly `complete`, else a leftover (inside the loop a run_lock_held row is one too)
 ns_classify_complete() { [ "$1" = complete ]; }
-# ns_classify_or_leftover <rc> <answer> <run> <item> <pr> — closeout-classify's answer, or — when it exited
-# non-zero or printed nothing — ONE leftover row naming that (fail CLOSED: a crashed or silent classify is
-# never read as a resolved close-out); the row keeps the `leftover\t<run>\t<item>\t<pr>\t<step>\t<detail>` shape.
-# RECONCILE's caller (ns_reconcile_merged) already returns 1 on a non-zero exit, so from there only the
-# printed-nothing branch is reachable; both fail CLOSED
+# ns_classify_or_leftover <rc> <answer> <run> <item> <pr> — closeout-settle's answer (the ONE close-out leftover
+# handler, automate-trail.d/closeout-settle.sh) read the way every caller reads it: its LAST line `complete` ⇒
+# exactly `complete`; else its `leftover\t…` and `run_lock_held\t…` rows (its `closeout-settle: …` notes dropped).
+# A settle that exited non-zero, printed nothing, or printed neither is ONE leftover row naming that (fail
+# CLOSED: a crashed or silent classify is never read as a resolved close-out), in settle's 8-column shape
+# `leftover\t<run>\t<item>\t<pr>\t<step>\t<detail>\t<class>\t<command>` — unsafe, so it is never offered
+# Clean up now. The step callers already return 1 on a non-zero exit, so from there only the printed-nothing
+# branch is reachable; both fail CLOSED
 ns_classify_or_leftover() {
-  if [ "$1" -eq 0 ] && [ -n "$2" ]; then printf '%s' "$2"; return 0; fi
-  ns_err "automate-helpers.sh closeout-classify exited $1$([ -n "$2" ] || printf ' with no answer') for $4 ($5) — kept as a leftover"
-  printf 'leftover\t%s\t%s\t%s\tcloseout-classify\texited %s with no verdict — kept as a leftover' "$3" "$4" "$5" "$1"
+  local rows=""
+  if [ "$1" -eq 0 ] && [ -n "$2" ]; then
+    if [ "$(printf '%s\n' "$2" | grep . | tail -n 1)" = complete ]; then printf 'complete'; return 0; fi
+    rows="$(printf '%s\n' "$2" | grep -E "^(leftover|run_lock_held)$TAB" || true)"
+    if [ -n "$rows" ]; then printf '%s' "$rows"; return 0; fi
+  fi
+  ns_err "automate-helpers.sh closeout-settle exited $1$([ -n "$2" ] || printf ' with no answer') for $4 ($5) — kept as a leftover"
+  printf 'leftover\t%s\t%s\t%s\tcloseout-settle\texited %s with no verdict — kept as a leftover\tunsafe — closeout-settle gave no verdict\tbash automate-helpers.sh closeout %s %s %s' \
+    "$3" "$4" "$5" "$1" "$AD/$3.md" "$4" "$5"
+}
+# ns_lo_class_cmd <class> <command> — one leftover row's class + command as the gate shows it (the AUT-LEFTOVER
+# question and the closeout_leftover park line): `[safe] would run: <command>` / `[unsafe — <why>] to salvage:
+# <command>`. A row settle did not classify (a run_lock_held row) reads unsafe — fail CLOSED
+ns_lo_class_cmd() {
+  local c="${1:-unsafe — not classified by closeout-settle}" x="${2:--}"
+  if [ "$c" = safe ]; then printf '[%s] would run: %s' "$c" "$x"; else printf '[%s] to salvage: %s' "$c" "$x"; fi
 }
 ns_died_marker() { # <pr> — the `.supervisor/review-dispatch/*.died` marker whose pr_url is <pr>
   local f
@@ -2336,8 +2354,8 @@ ns_reconcile_merged() { # closeout (with this loop's session id: it re-enters th
   if [ "$(st once_rc_closeout)" != true ]; then
     if [ -n "${NEXT_STEP_CLOSEOUT_OUT:-}" ]; then out="$(cat "$NEXT_STEP_CLOSEOUT_OUT")"
     else out="$(bash "$H" closeout "$RF" "$ITEM" "$PR" ${SID:+--session-id "$SID"} 2>/dev/null)"; fi
-    cls="$(printf '%s\n' "$out" | bash "$H" closeout-classify --run "$RUN_ID" --item "$ITEM" --pr "$PR" --record "$RF" 2>/dev/null)"; rc=$?
-    [ "$rc" -eq 0 ] || { ns_err "automate-helpers.sh closeout-classify exited $rc"; NS_RC="$rc"; return 1; }
+    cls="$(printf '%s\n' "$out" | bash "$H" closeout-settle "$RF" "$ITEM" --pr "$PR" ${SID:+--session-id "$SID"} 2>/dev/null)"; rc=$?
+    [ "$rc" -eq 0 ] || { ns_err "automate-helpers.sh closeout-settle exited $rc"; NS_RC="$rc"; return 1; }
     cls="$(ns_classify_or_leftover "$rc" "$cls" "$RUN_ID" "$ITEM" "$PR")"
     ns_budget_record true
     st_set once_rc_closeout true
@@ -2345,6 +2363,28 @@ ns_reconcile_merged() { # closeout (with this loop's session id: it re-enters th
     if ! ns_classify_complete "$cls"; then
       st_set leftovers "$cls"; st_set after_leftover "$(ns_after_reconcile_step)"; NEXT=leftover; return 0
     fi
+  fi
+  ns_after_reconcile
+}
+# ns_reconcile_marker — a `## Current` item at `done` whose `<run_id>.closeout-leftover` marker is set (a caller
+# that could not ask — the merge watcher, a lane's lane-convert-ready — recorded what its closeout-settle left):
+# closeout + closeout-settle --record-marker re-run on LIVE state, ONCE per resume, and what is still left goes
+# through the leftover gate. A `complete` re-settle removes the marker (settle's own --record-marker rule), so
+# does a gate that ends with every row kept or cleaned (ns_leftover); Stop and the closeout_leftover park keep it
+ns_reconcile_marker() {
+  local mk="$AD/$RUN_ID.closeout-leftover" out cls rc pr="$PR"
+  if [ ! -f "$mk" ] || [ "$(st once_rc_marker)" = true ]; then ns_after_reconcile; return 0; fi
+  # ## Current's pr, else the marker's own first row's (column 4)
+  case "$pr" in http://*/pull/*|https://*/pull/*) ;; *) pr="$(sed -n 2p "$mk" | cut -f4)" ;; esac
+  if [ -n "${NEXT_STEP_CLOSEOUT_OUT:-}" ]; then out="$(cat "$NEXT_STEP_CLOSEOUT_OUT")"
+  else out="$(bash "$H" closeout "$RF" "$ITEM" "$pr" ${SID:+--session-id "$SID"} 2>/dev/null)"; fi
+  cls="$(printf '%s\n' "$out" | bash "$H" closeout-settle "$RF" "$ITEM" --pr "$pr" --record-marker ${SID:+--session-id "$SID"} 2>/dev/null)"; rc=$?
+  [ "$rc" -eq 0 ] || { ns_err "automate-helpers.sh closeout-settle exited $rc"; NS_RC="$rc"; return 1; }
+  cls="$(ns_classify_or_leftover "$rc" "$cls" "$RUN_ID" "$ITEM" "$pr")"
+  st_set once_rc_marker true
+  ns_refresh
+  if ! ns_classify_complete "$cls"; then
+    st_set leftovers "$cls"; st_set leftover_marker "$mk"; st_set after_leftover "$(ns_after_reconcile_step)"; NEXT=leftover; return 0
   fi
   ns_after_reconcile
 }
@@ -2725,7 +2765,7 @@ ns_reconcile() {
     fi
     ns_after_reconcile; return 0
   fi
-  [ "$STATUS" != done ] || { ns_after_reconcile; return 0; }
+  [ "$STATUS" != done ] || { ns_reconcile_marker; return; }
   # no PR (a rate_limit park, a RUN that opened none): PICK re-picks the item — unless the owner stopped its plan
   # and its requirement has not changed since (ns_no_pr_stop_unchanged), which would re-run Launch Pad on the same input
   case "$PR" in http://*/pull/*|https://*/pull/*) ;; *)
@@ -3814,12 +3854,13 @@ ns_superseded() {
     # the same closeout seam ns_sync and RECONCILE read (a golden case supplies closeout's output)
     if [ -n "${NEXT_STEP_CLOSEOUT_OUT:-}" ]; then out="$(cat "$NEXT_STEP_CLOSEOUT_OUT")"
     else out="$(bash "$H" closeout "$RF" "$ITEM" "$pr" ${SID:+--session-id "$SID"} 2>/dev/null)"; fi
-    cls="$(printf '%s\n' "$out" | bash "$H" closeout-classify --run "$RUN_ID" --item "$ITEM" --pr "$pr" --record "$RF" 2>/dev/null)"; rc=$?
-    [ "$rc" -eq 0 ] || { ns_err "automate-helpers.sh closeout-classify exited $rc"; NS_RC="$rc"; return 1; }
+    cls="$(printf '%s\n' "$out" | bash "$H" closeout-settle "$RF" "$ITEM" --pr "$pr" ${SID:+--session-id "$SID"} 2>/dev/null)"; rc=$?
+    [ "$rc" -eq 0 ] || { ns_err "automate-helpers.sh closeout-settle exited $rc"; NS_RC="$rc"; return 1; }
+    cls="$(ns_classify_or_leftover "$rc" "$cls" "$RUN_ID" "$ITEM" "$pr")"
     ns_budget_record true
     st_set once_sp_closeout true
     ns_refresh
-    if [ "$cls" != complete ]; then st_set leftovers "$cls"; st_set after_leftover awaiting-go; NEXT=leftover; return 0; fi
+    if ! ns_classify_complete "$cls"; then st_set leftovers "$cls"; st_set after_leftover awaiting-go; NEXT=leftover; return 0; fi
   fi
   NEXT=awaiting-go
 }
@@ -4747,50 +4788,59 @@ ns_sync() {
   else
     out="$(bash "$H" closeout "$RF" "$ITEM" "$PR" --no-trail ${SID:+--session-id "$SID"} 2>/dev/null)"
   fi
-  cls="$(printf '%s\n' "$out" | bash "$H" closeout-classify --run "$RUN_ID" --item "$ITEM" --pr "$PR" --record "$RF" 2>/dev/null)"; rc=$?
-  [ "$rc" -eq 0 ] || { ns_err "automate-helpers.sh closeout-classify exited $rc"; NS_RC="$rc"; return 1; }
+  cls="$(printf '%s\n' "$out" | bash "$H" closeout-settle "$RF" "$ITEM" --pr "$PR" ${SID:+--session-id "$SID"} 2>/dev/null)"; rc=$?
+  [ "$rc" -eq 0 ] || { ns_err "automate-helpers.sh closeout-settle exited $rc"; NS_RC="$rc"; return 1; }
+  cls="$(ns_classify_or_leftover "$rc" "$cls" "$RUN_ID" "$ITEM" "$PR")"
   ns_budget_record true   # a merged closeout ends the pass (before ns_refresh: ITEM / PR stay the pass's)
   ns_refresh
-  if [ "$cls" = complete ]; then NEXT=checkoff; return 0; fi
+  if ns_classify_complete "$cls"; then NEXT=checkoff; return 0; fi
   st_set leftovers "$cls"; NEXT=leftover
 }
 
 # ================================================================================================
 # step: leftover — the close-out leftover gate (§6 step 1, also SYNC's)
 # ================================================================================================
+# one `closeout leftover: <run> <step> <detail> [<class>] would run|to salvage: <command>` line per row — the
+# same class and command the AUT-LEFTOVER question names; a RECONCILE-read `<run_id>.closeout-leftover` marker
+# is kept (the next --resume reads it again)
 ns_leftover_park() {
-  local rows tab k r i p s d
+  local rows tab k r i p s d c x
   rows="$(st leftovers)"; tab="$(printf '\t')"
   ns_status paused || return 1
   ns_call_writer current-set "$RF" --pause-reason closeout_leftover || return 1
-  while IFS="$tab" read -r k r i p s d; do
+  while IFS="$tab" read -r k r i p s d c x; do
     [ -n "$k" ] || continue
-    ns_progress "$(ns_ts) closeout leftover: $r $s $d" || return 1
+    ns_progress "$(ns_ts) closeout leftover: $r $s $d $(ns_lo_class_cmd "$c" "$x")" || return 1
   done <<EOF
 $rows
 EOF
   ns_release
   ns_emit_park leftover "parked closeout_leftover — finish the cleanup, then --resume"
 }
+# the question names `<run> <step> — <detail>`, the row's class and command (ns_lo_class_cmd's text); Clean up
+# now is offered ONLY for a `safe` row, and never again after a Clean up now that left it over (leftover_retry)
 ns_leftover_ask() {
   local rows q only="${1:-}"
   rows="$(st leftovers)"
   q="$(printf '%s\n' "$rows" | head -n 4 | "$JQ" -Rcs --arg o "$only" '[split("\n")[] | select(length > 0) | split("\t") |
-       {question: ("Close-out left something behind: " + .[1] + " " + .[4] + " — " + .[5]), header: "AUT-LEFTOVER",
-        options: (if $o == "" then ["Clean up now","Keep and continue","Stop"] else ["Keep and continue","Stop"] end)}]')"
+       ((.[6] // "") | if . == "" then "unsafe — not classified by closeout-settle" else . end) as $c |
+       ((.[7] // "") | if . == "" then "-" else . end) as $x |
+       {question: ("Close-out left something behind: " + .[1] + " " + .[4] + " — " + .[5] + " [" + $c + "] "
+          + (if $c == "safe" then "would run: " else "to salvage: " end) + $x), header: "AUT-LEFTOVER",
+        options: (if $o == "" and $c == "safe" then ["Clean up now","Keep and continue","Stop"] else ["Keep and continue","Stop"] end)}]')"
   ns_emit_ask leftover AUT-LEFTOVER "closeout_leftover park" "$q"
   NEXT=leftover
 }
 ns_leftover() {
   local ans="$ANSWER"; ANSWER=""
-  # the gate entered with no leftover row (a silent classify upstream) is a leftover, never a clean close-out
+  # the gate entered with no leftover row (a silent settle upstream) is a leftover, never a clean close-out
   [ -n "$(st leftovers)" ] || st_set leftovers "$(ns_classify_or_leftover 0 "" "$RUN_ID" "$ITEM" "$PR")"
   if [ -z "$ans" ]; then
     if ns_interactive; then ns_leftover_ask "$(st leftover_retry)"; return 0; fi
     ns_leftover_park; return
   fi
   if [ "$(rj "$ans" cant_ask)" = true ]; then ns_leftover_park; return; fi
-  local rows tab nq i=0 lab k r it p s d rest="" redo=0 out cls crc
+  local rows tab nq i=0 lab k r it p s d c x rest="" redo=0 out cls crc ran=" "
   rows="$(st leftovers | head -n 4)"; tab="$(printf '\t')"
   nq="$(printf '%s\n' "$rows" | grep -c .)"
   [ "$(printf '%s' "$ans" | "$JQ" '[(.answers // [.answer])[]? | strings] | length')" = "$nq" ] \
@@ -4802,16 +4852,20 @@ ns_leftover() {
     i=$((i + 1))
   done
   i=0
-  while IFS="$tab" read -r k r it p s d; do
+  while IFS="$tab" read -r k r it p s d c x; do
     [ -n "$k" ] || continue
     lab="$(printf '%s' "$ans" | "$JQ" -r --argjson i "$i" '(.answers // [.answer])[$i]')"; i=$((i + 1))
     case "$lab" in
       "Stop") ns_leftover_park; return ;;
       "Keep and continue") ns_progress "$(ns_ts) closeout leftover kept: $r $s $d" || return 1 ;;
       "Clean up now")
+        # ONE re-run per close-out: its settle answer already lists every row of that close-out still left
+        case "$ran" in *" $r $it $p "*) continue ;; esac
+        ran="$ran$r $it $p "
+        # the owner's answer IS the cleanup: closeout again, then closeout-settle --cleanup auto (safe rows only)
         out="$(bash "$H" closeout "$AD/$r.md" "$it" "$p" ${SID:+--session-id "$SID"} 2>/dev/null)"
-        cls="$(printf '%s\n' "$out" | bash "$H" closeout-classify --run "$r" --item "$it" --pr "$p" --record "$RF" 2>/dev/null)"; crc=$?
-        # a crashed / silent classify keeps the row a leftover (never "cleaned")
+        cls="$(printf '%s\n' "$out" | bash "$H" closeout-settle "$AD/$r.md" "$it" --pr "$p" --cleanup auto ${SID:+--session-id "$SID"} 2>/dev/null)"; crc=$?
+        # a crashed / silent settle keeps the row a leftover (never "cleaned")
         cls="$(ns_classify_or_leftover "$crc" "$cls" "$r" "$it" "$p")"
         [ "$cls" = complete ] || { rest="$rest$cls"$'\n'; redo=1; } ;;
     esac
@@ -4825,7 +4879,9 @@ EOF
     if ns_interactive; then ns_leftover_ask "$(st leftover_retry)"; return 0; fi
     ns_leftover_park; return
   fi
-  st_del leftovers; st_del leftover_retry
+  # every row kept or cleaned: a `<run_id>.closeout-leftover` marker RECONCILE routed here is resolved
+  [ -z "$(st leftover_marker)" ] || rm -f "$(st leftover_marker)"
+  st_del leftovers; st_del leftover_retry; st_del leftover_marker
   # a superseded-by-merge close-out stops at awaiting_go; SYNC's goes on to CHECK OFF
   NEXT="$(st after_leftover)"; st_del after_leftover; [ -n "$NEXT" ] || NEXT=checkoff
 }
@@ -4989,8 +5045,8 @@ ns_merge_closeout() {
   local out cls rc
   if [ "$(st once_mp_closeout)" != true ]; then
     out="$(bash "$H" closeout "$RF" "$ITEM" "$PR" ${SID:+--session-id "$SID"} 2>/dev/null)"   # WITH its trail (never --no-trail)
-    cls="$(printf '%s\n' "$out" | bash "$H" closeout-classify --run "$RUN_ID" --item "$ITEM" --pr "$PR" --record "$RF" 2>/dev/null)"; rc=$?
-    [ "$rc" -eq 0 ] || { ns_err "automate-helpers.sh closeout-classify exited $rc"; NS_RC="$rc"; return 1; }
+    cls="$(printf '%s\n' "$out" | bash "$H" closeout-settle "$RF" "$ITEM" --pr "$PR" ${SID:+--session-id "$SID"} 2>/dev/null)"; rc=$?
+    [ "$rc" -eq 0 ] || { ns_err "automate-helpers.sh closeout-settle exited $rc"; NS_RC="$rc"; return 1; }
     cls="$(ns_classify_or_leftover "$rc" "$cls" "$RUN_ID" "$ITEM" "$PR")"
     ns_budget_record true
     st_set once_mp_closeout true
