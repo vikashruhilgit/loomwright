@@ -13,6 +13,7 @@
 #       the ways to go ahead; overlap with conflict unknown under refuse ⇒ allow; off ⇒ `{}`
 #   (X) the check failing: under warn ⇒ allow with "could not check"; under refuse ⇒ deny
 #   (O) the owner's accept: a deny with an accept file for that PR ⇒ allow, the accept consumed, the line on the run file
+#       (none under host mode, LOOMWRIGHT_HOST_MODE=1)
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -106,6 +107,12 @@ check "O1 an accept for this PR ⇒ allowed, consumed, recorded on the run file"
 check "O2 used once: the next merge is denied again" "$(run 'gh pr merge 77' | tail -1)" "rc=2"
 printf '{"schema_version":1,"repo":"o/n","pr":78}\n' > "$T/mo/policy/accept/o__n-77.json"
 check "O3 an accept naming another PR does not count" "$(run 'gh pr merge 77' | tail -1)" "rc=2"
+
+printf '{"schema_version":1,"repo":"o/n","pr":77}\n' > "$T/mo/policy/accept/o__n-77.json"
+n0="$(grep -c 'owner accepted' "$RF")"
+o="$(LOOMWRIGHT_HOST_MODE=1 run 'gh pr merge 77')"
+check "O4 host mode: the accept is used, nothing is written to the run file" \
+  "$(tail -1 <<<"$o")|$([ -f "$T/mo/policy/accept/o__n-77.json" ] && echo kept)|$(grep -c 'owner accepted' "$RF")|$(head -1 <<<"$o" | jq -r '.systemMessage | test("not recorded: host mode")')" "rc=0||$n0|true"
 
 echo "test-guard-merge-overlap: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

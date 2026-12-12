@@ -1529,7 +1529,7 @@
     {
       "blocking": true,
       "event": "PreToolUse",
-      "host_mode": "unknown",
+      "host_mode": "skips",
       "matcher": "Bash",
       "script": "scripts/guard-merge-overlap.sh",
       "scripts": [
@@ -1538,7 +1538,7 @@
       "source": "hooks.PreToolUse[1].hooks[2]",
       "type": "command",
       "writes": [
-        "unknown"
+        ".supervisor/automate/<run_id>.md"
       ]
     },
     {

@@ -31,7 +31,8 @@
 # (CLAUDE.md "Failure-Mode Invariants"); every internal error path here is caught and answered, so `onFailure` only
 # acts on a missing script or a hook timeout. Network reads share merge-overlap's budget
 # ($LOOMWRIGHT_MERGE_OVERLAP_BUDGET_S, default 10 s) plus at most that again to resolve a branch target.
-# Read-only except for consuming an accept file and its run-file line. Test seams: LOOMWRIGHT_GH_BIN,
+# Read-only except for consuming an accept file (under ~/, outside every repo) and its run-file line, which skips under
+# host mode (LOOMWRIGHT_HOST_MODE=1: the run file is repo content; docs/HOOKS.md §"Host mode"). Test seams: LOOMWRIGHT_GH_BIN,
 # LOOMWRIGHT_MERGE_OVERLAP_LANES (the automate-lanes.sh to call), LOOMWRIGHT_MERGE_OVERLAP_DIR (overlap.sh header).
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -174,12 +175,14 @@ if [ "$state" = conflict ] && [ "$mode" = refuse ]; then
   acc="$store/policy/accept/$slug-$prn.json"
   if [ -n "$store" ] && [ -f "$acc" ] && [ "$(jq -r '.pr // empty' "$acc" 2>/dev/null)" = "$prn" ]; then
     rm -f "$acc"
+    hm=0; if . "$HERE/host-mode.sh" 2>/dev/null; then lw_host_mode && hm=1; elif [ "${LOOMWRIGHT_HOST_MODE:-}" = 1 ]; then hm=1; fi
     over="$(jq -r '[.lanes[] | select(.conflict == "yes") | .lane] | join(", ")' <<<"$js")"
-    jq -r '[.lanes[] | select(.conflict == "yes") | .primary + "/.supervisor/automate/" + .run + ".md"] | unique[]' <<<"$js" 2>/dev/null \
+    [ "$hm" = 1 ] || jq -r '[.lanes[] | select(.conflict == "yes") | .primary + "/.supervisor/automate/" + .run + ".md"] | unique[]' <<<"$js" 2>/dev/null \
       | while IFS= read -r rf; do
           bash "$HELPERS" progress-append "$rf" "$(date -u +%Y-%m-%dT%H:%M:%SZ) merge-overlap: owner accepted PR #$prn over $over" >/dev/null 2>&1 </dev/null
         done
-    notice "$head — the owner accepted PR #$prn for this merge, recorded on the run file.
+    rec="recorded on the run file"; [ "$hm" = 0 ] || rec="not recorded: host mode writes no run file"
+    notice "$head — the owner accepted PR #$prn for this merge, $rec.
 $lines"
   fi
   deny "$head — refused: a real git conflict with a live lane.

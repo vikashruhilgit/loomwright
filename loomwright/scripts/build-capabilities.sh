@@ -170,6 +170,11 @@ w guard-backstop.sh '.supervisor/guard/<session>.snapshot/<hash>'
 # after the write-marker block. Its marker write (`> "$tmp"; mv -f "$tmp" "$MARKER"`, `rm -f "$MARKER"`) is
 # reached ONLY through `write-marker`, which FINALIZE / self-heal invoke explicitly, never the hook.
 w guard-finalize-publish.sh -
+# guard-merge-overlap.sh — the PreToolUse[Bash] merge guard: runs `automate-lanes.sh merge-overlap` (read-only)
+# and prints a decision. Its one repo write: when it consumes the owner's accept file (under ~/, out of scope) it
+# appends `merge-overlap: owner accepted …` to each overlapping wave's run file through `automate-helpers.sh
+# progress-append`; skipped under host mode.
+w guard-merge-overlap.sh '.supervisor/automate/<run_id>.md'
 # guard-lane-wait-armed.sh — a Stop reminder: reads the run lock, the lane table, the lane-wait marker /
 # seen ledger and each lane's inbox (sourcing automate-lanes.sh for its readers only), prints a decision.
 w guard-lane-wait-armed.sh -
