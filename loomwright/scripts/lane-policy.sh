@@ -137,7 +137,7 @@ _lp_catalog_rows() {
   _lp_row AUT-DISMISS  human-only 'Fix none (follow-up all)|Fix all listed on this PR|Fix selected on this PR?' \
     '/automate ONE batched ask at the park over the MEDIUM+ per-finding dismissed drafts while a fix-now re-drain is available (every other draft is followed up with no question); Fix selected names the draft numbers in the answer note and is offered only when two or more are listed (§6 dismissed-findings decision step)'
   _lp_row AUT-LEFTOVER human-only 'Clean up now?|Keep and continue|Stop' \
-    '/automate close-out leftover gate (cleans up or deletes; Clean up now is offered only when a cleanup is possible)'
+    '/automate close-out leftover gate (cleans up or deletes; Clean up now is offered only for a leftover closeout-settle classes safe)'
   _lp_row AUT-WAIVE    human-only 'Waive this step|Keep parked' \
     '/automate READY park: waive a running-system Validation step validation-gate reports unrun (owner words from the answer note; cannot ask ⇒ stays escalated, validation_unrun)'
   _lp_row AUT-OVERLAP  human-only 'Serialize|Continue in parallel|Defer to next wave|Revise' \

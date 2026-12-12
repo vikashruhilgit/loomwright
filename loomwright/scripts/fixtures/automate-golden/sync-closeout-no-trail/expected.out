@@ -8,6 +8,6 @@ closeout: checked — - [x] .supervisor/requirements/automate-followups/39a-swee
 closeout: reconciled — ## Current .supervisor/requirements/automate-followups/39a-sweep-and-janitor.md status done, pause_reason null
 trail-pr: skipped — --no-trail
 = 0
-$ closeout-classify --run automate-2026-10-13-181331 --item .supervisor/requirements/automate-followups/39a-sweep-and-janitor.md --pr https://github.com/vikashruhilgit/loomwright/pull/555 --record "$RF" < "$PREV"
+$ closeout-settle "$RF" .supervisor/requirements/automate-followups/39a-sweep-and-janitor.md --pr https://github.com/vikashruhilgit/loomwright/pull/555 --session-id auto-2026-10-15-040641 < "$PREV"
 complete
 = 0

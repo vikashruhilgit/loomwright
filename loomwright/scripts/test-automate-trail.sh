@@ -191,6 +191,11 @@
 #      (the escaped-byte check deleted), `prcache` (the per-run gh memo deleted),
 #      `coverdict` (the closeout 3a salvage verdict ignored; non-root only),
 #      `unresolved` (the unresolved-base branch returns 1 without its summary line).
+#   CW. the merge watcher → closeout-settle (07-closeout-settle-watcher, group 3): every
+#      fixtures/closeout-leftover/cases.tsv row through the real watcher under --cleanup auto and
+#      its default (ask) — cleaned, or recorded in the <run_id>.closeout-leftover marker and named
+#      in its Progress line + notify; an invalid / valueless --cleanup is ask; ## Current not done
+#      ⇒ no marker; a mutation control (--record-marker deleted ⇒ nothing recorded).
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/wait-lib.sh"   # bounded condition waits (iq02 T07)
@@ -209,8 +214,8 @@ T="$HERE/automate-trail.sh"
 # group 3 215 s, so 04-watcher-branch-mode and 05-finalize-closeout-others were each split in two (04b-watcher-
 # escalated, 05b-closeout-others; what both halves read moved into 00-shared.sh).
 # usage: test-automate-trail.sh [--group <g> | --all]
-TAT_PARTS="01-sidecar-trail-pr 02-closeout 03-stamps-gate 04-watcher-branch-mode 04b-watcher-escalated 05-finalize-closeout-others 05b-closeout-others 06-sweep"
-TAT_GROUPS="1=01-sidecar-trail-pr,03-stamps-gate 2=02-closeout 3=04-watcher-branch-mode 4=04b-watcher-escalated,06-sweep 5=05-finalize-closeout-others 6=05b-closeout-others"
+TAT_PARTS="01-sidecar-trail-pr 02-closeout 03-stamps-gate 04-watcher-branch-mode 04b-watcher-escalated 05-finalize-closeout-others 05b-closeout-others 06-sweep 07-closeout-settle-watcher"
+TAT_GROUPS="1=01-sidecar-trail-pr,03-stamps-gate 2=02-closeout 3=04-watcher-branch-mode,07-closeout-settle-watcher 4=04b-watcher-escalated,06-sweep 5=05-finalize-closeout-others 6=05b-closeout-others"
 . "$HERE/part-groups-lib.sh"
 pg_select "$HERE/test-automate-trail.sh" "$TAT_PARTS" "$TAT_GROUPS" "$@" || exit 1
 set --
@@ -374,6 +379,7 @@ pg_want 04b-watcher-escalated      && tat_part 04b-watcher-escalated      && . "
 pg_want 05-finalize-closeout-others && tat_part 05-finalize-closeout-others && . "$TAT_D/05-finalize-closeout-others.sh"
 pg_want 05b-closeout-others         && tat_part 05b-closeout-others         && . "$TAT_D/05b-closeout-others.sh"
 pg_want 06-sweep                    && tat_part 06-sweep                    && . "$TAT_D/06-sweep.sh"
+pg_want 07-closeout-settle-watcher && tat_part 07-closeout-settle-watcher && . "$TAT_D/07-closeout-settle-watcher.sh"
 pg_tick
 
 # ---- SG. a part refuses to run standalone; a fixture cd group stops on a failed cd ----------

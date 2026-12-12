@@ -708,15 +708,20 @@ LO191="$L191/.supervisor/automate/$PARENT19-L1.closeout-leftover"
 chmod 444 "$L191/$RQ191"
 out="$(AF_MERGED="$PR191" af fleet-closeout "$RF19")"; rc=$?
 printf '%s\n' "$out" | sed 's/^/       | /'
-check "AF15 a close-out leftover in the backstop ⇒ the marker exists, line 1 the leftover detail" \
-  "$([ -f "$LO191" ] && head -1 "$LO191")" "stamp — skipped — requirement not writable"
-has "AF15b … fleet-closeout reports it as the human's, naming the marker" "$out" \
-  "fleet-closeout: human — L1 closeout leftover: stamp — skipped — requirement not writable — fix it by hand, then remove the marker $LO191"
+# line 1 is closeout-settle's human summary (cut at 200 chars); fleet-closeout's line names the whole salvage
+# command from the marker's first row.
+AF15_L1="stamp $RQ191 — the requirement is not stamped done; to salvage: bash automate-helpers.sh closeout"
+AF15_RF="$L191/.supervisor/automate/$PARENT19-L1.md"
+check "AF15 a close-out leftover in the backstop ⇒ the marker exists, line 1 settle's summary (kind, why, salvage command)" \
+  "$([ -f "$LO191" ] && case "$(head -1 "$LO191")" in "$AF15_L1 "*) echo "line 1 starts: $AF15_L1" ;; *) head -1 "$LO191" ;; esac):$(awk -F'\t' 'NR == 2 { print $5 ":" $6 }' "$LO191" 2>/dev/null)" \
+  "line 1 starts: $AF15_L1:stamp:skipped — requirement not writable"
+has "AF15b … fleet-closeout reports it as the human's, naming the leftover, why, the whole salvage command and the marker" "$out" \
+  "fleet-closeout: human — L1 closeout leftover: $AF15_L1 $AF15_RF $RQ191 $PR191 — fix it by hand, then remove the marker $LO191"
 check "AF15c … exit 0, the item NOT checked off, the lane kept, no backstop/closed-out line" \
   "$rc:$(grep -c '^- \[ \] reqs/a.md$' "$RF19" | tr -d ' '):$([ -d "$L191" ] && echo kept):$(printf '%s\n' "$out" | grep -c 'fleet-closeout: backstop — L1\|check-off — L1\|remove — L1' | tr -d ' ')" "0:1:kept:0"
 out="$(AF_MERGED="$PR191" af fleet-closeout "$RF19")"; rc=$?
 check "AF15d a re-run (the lane now finalized) still reports the marker first and checks nothing off" \
-  "$rc:$(printf '%s\n' "$out" | grep -c '^fleet-closeout: human — L1 closeout leftover: stamp — skipped — requirement not writable' | tr -d ' '):$(grep -c '^- \[ \] reqs/a.md$' "$RF19" | tr -d ' '):$([ -d "$L191" ] && echo kept)" "0:1:1:kept"
+  "$rc:$(printf '%s\n' "$out" | grep -cF "fleet-closeout: human — L1 closeout leftover: $AF15_L1" | tr -d ' '):$(grep -c '^- \[ \] reqs/a.md$' "$RF19" | tr -d ' '):$([ -d "$L191" ] && echo kept)" "0:1:1:kept"
 out="$(af lane-remove "$L191")"; rc=$?
 check "AF15e lane-remove refuses while the marker exists, naming it" "$rc:$(printf '%s\n' "$out" | head -1):$([ -d "$L191" ] && echo kept)" \
   "1:lane-remove: refused — L1 — closeout leftover marker is set:kept"

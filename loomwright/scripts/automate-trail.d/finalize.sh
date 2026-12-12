@@ -404,9 +404,9 @@ EOF
 # — `trail-unstage <that runfile>` (a foreign run's staged trail blobs would ride
 # into the current run's next commit and make `_sync_primary` see a dirty index).
 # Per close-out: `closeout-others: <run_id> <item> <pr>`, that closeout's lines, the
-# unstage line, that closeout's own `closeout-classify` answer (`complete`, its
-# `leftover` rows, or a `run_lock_held` row — classified per invocation, never
-# interleaved), and ONE record line `cross-run closeout <run_id> <item>: <complete |
+# unstage line, that closeout's own `closeout-settle` answer (`complete` last, its
+# 8-column `leftover` rows, or a `run_lock_held` row — per invocation, never
+# interleaved; --cleanup ask, so nothing is cleaned here), and ONE record line `cross-run closeout <run_id> <item>: <complete |
 # leftover <step> — <detail> | run_lock_held — <detail>; retried at the next start>`.
 # A `run_lock_held` answer (a LIVE process holds the run lock) is not a leftover: the
 # engine's close-out leftover gate never sees it, nothing parks, and the next start's
@@ -470,18 +470,19 @@ closeout_others() {
       l="$(bash "$HLP" trail-unstage "$f" 2>/dev/null | tail -n1)"
       echo "${l:-trail-unstage: skipped — no output}"
     fi
-    verdict="$(printf '%s\n' "$out" | bash "$HLP" closeout-classify --run "$run_id" --item "$item" --pr "$pr" 2>/dev/null)"
-    [ -n "$verdict" ] || verdict="leftover$tab$run_id$tab$item$tab$pr${tab}classify${tab}closeout-classify printed nothing"
+    verdict="$(printf '%s\n' "$out" | bash "$HLP" closeout-settle "$f" "$item" --pr "$pr" 2>/dev/null)"
+    grep -qE "^(complete\$|leftover$tab|run_lock_held$tab)" <<<"$verdict" \
+      || verdict="leftover$tab$run_id$tab$item$tab$pr${tab}classify${tab}closeout-settle printed nothing${tab}unsafe — closeout-settle gave no verdict${tab}bash automate-helpers.sh closeout $f $item $pr"
     printf '%s\n' "$verdict"
     first="$(printf '%s\n' "$verdict" | grep -m1 "^leftover$tab")"
     held="$(printf '%s\n' "$verdict" | grep -m1 "^run_lock_held$tab")"
-    if [ "$verdict" = complete ]; then
+    if [ "$(printf '%s\n' "$verdict" | tail -n1)" = complete ]; then
       summ="complete"
     elif [ -z "$first" ] && [ -n "$held" ]; then
       summ="run_lock_held — $(printf '%s' "$held" | cut -f6-); retried at the next start"
       summ="$(printf '%s' "$summ" | sed -E 's#https?://[^[:space:]]+#<url>#g')"
     else
-      summ="leftover $(printf '%s' "$first" | cut -f5) — $(printf '%s' "$first" | cut -f6-)"
+      summ="leftover $(printf '%s' "$first" | cut -f5) — $(printf '%s' "$first" | cut -f6)"
       summ="$(printf '%s' "$summ" | sed -E 's#https?://[^[:space:]]+#<url>#g')"
     fi
     rl="cross-run closeout $run_id $item: $summ"
