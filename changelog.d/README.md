@@ -91,3 +91,4 @@ the re-fold refuses, so revert the bump commit and re-run.
 script, or a scripted bump left stale after `main` moved (for example, a rebase onto a `main` that merged an unfolded
 fragment). In both cases, re-run the script. It re-folds instead of double-bumping. A branch that is only behind
 `main` stays green. On its own, this guard cannot catch a hand bump with no fragment; `--check` above can.
+
