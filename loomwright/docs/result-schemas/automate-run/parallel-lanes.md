@@ -19,7 +19,7 @@ One JSON file per answered lane question, beside its question file `inbox/questi
 | Field | Owner answer (`lane-answer`) | Policy answer (the lane's `relay-hook`) |
 |---|---|---|
 | `answers` | `{"<question text>": "<label[,label…]>", …}` — keyed by the question's text, valued with its own option labels, or with the owner's typed text for a question answered "Other" (the `lane-answer` input is index-keyed, typed answers under `other`; `_lanes_validate_answers` re-keys both) | labels only |
-| `typed` | present only when the owner typed an answer: the question texts answered in the owner's own words (control characters but newline and tab removed, 1–2,000 characters); absent on a picked-label answer, so that file is unchanged | never |
+| `typed` | present only when the owner typed an answer: the question texts answered in the owner's own words (control characters but newline and tab removed first; then at least one non-whitespace character and at most 2,000 characters); absent on a picked-label answer, so that file is unchanged | never |
 | `note` | the owner's optional note, or `null` | `null` — a policy carries no note |
 | `source` | `"human"` | `"policy"` |
 | `via` | the client the owner answered through | `"policy"` |
