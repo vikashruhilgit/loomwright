@@ -585,7 +585,7 @@ _lanes_sg_wait_text() {
   if [ "$3" = ready ]; then
     printf '%s waits for %s (Serialize) and %s now reads %s: no owner question — the coordinator re-runs lane-scope-decide %s serialize --after %s --gate AUT-OVERLAP --owner-command <cmd> now' "$1" "$2" "$2" "$4" "$1" "$2"
   else
-    printf '%s waits for %s (Serialize): no owner question — the coordinator re-runs lane-scope-decide %s serialize --after %s --gate AUT-OVERLAP --owner-command <cmd> once %s reads ready_for_release' "$1" "$2" "$1" "$2" "$2"
+    printf '%s waits for %s (Serialize): no owner question — the coordinator re-runs lane-scope-decide %s serialize --after %s --gate AUT-OVERLAP --owner-command <cmd> once %s reads ready_for_release or closes out' "$1" "$2" "$1" "$2" "$2"
   fi
 }
 
@@ -708,7 +708,7 @@ _lanes_scope_answer() {
   row="$(_lanes_scope_held "$LN_TABLE" | awk -F'\t' -v l="$LN_LANE" '$1 == l')"
   [ -n "$row" ] || die "lane-answer: refused — $LN_LANE is not held at the scope re-gate (no scope_hold question)"
   IFS="$tab" read -r _ _ _ d w k <<<"$row"
-  [ "$d" = 1 ] && [ "$w" != - ] && die "lane-answer: refused — $LN_LANE waits for $w (Serialize): nothing to answer; re-run lane-scope-decide $LN_LANE serialize --after $w --gate AUT-OVERLAP once $w reads ready_for_release"
+  [ "$d" = 1 ] && [ "$w" != - ] && die "lane-answer: refused — $LN_LANE waits for $w (Serialize): nothing to answer; re-run lane-scope-decide $LN_LANE serialize --after $w --gate AUT-OVERLAP once $w reads ready_for_release or closes out"
   _lanes_sg_held_check "$k"; _lanes_sg_question "$k"
   [ -n "$SQ_MAP" ] || die "lane-answer: refused — $LN_LANE: no owner decision (its scope check is clear with no widening): the coordinator continues it"
   qf="$(mktemp "${TMPDIR:-/tmp}/lane-scope-q.XXXXXX" 2>/dev/null)" || die "lane-answer: refused — no temp file"

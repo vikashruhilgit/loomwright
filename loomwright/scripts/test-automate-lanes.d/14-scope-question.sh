@@ -80,10 +80,10 @@ check "SQ5d … the inbox now shows the wait, with no options (nothing to answer
 # AUT-DRIFT — a phantom question — while the step was the serialize re-run once L8 read ready_for_release).
 sqw_json() { sq_env bash "$S" lane-status "$SGRF" --json 2>/dev/null | jq -c '.lanes[] | select(.lane == "L2")'; }
 has "SQW1 the inbox row says there is no owner question, and when the coordinator re-runs the serialize" \
-  "$(sq_inbox | jq -r '.[0].question')" "L2 waits for L1 (Serialize): no owner question — the coordinator re-runs lane-scope-decide L2 serialize --after L1 --gate AUT-OVERLAP --owner-command <cmd> once L1 reads ready_for_release"
+  "$(sq_inbox | jq -r '.[0].question')" "L2 waits for L1 (Serialize): no owner question — the coordinator re-runs lane-scope-decide L2 serialize --after L1 --gate AUT-OVERLAP --owner-command <cmd> once L1 reads ready_for_release or closes out"
 check "SQW2 lane-status --json carries scope_wait {after, ready:false} for the waiting lane" "$(sqw_json | jq -c '.scope_wait')" '{"after":"L1","ready":false}'
 has "SQW2b … and its reason is the same sentence" "$(sqw_json | jq -r '.reason')" "L2 waits for L1 (Serialize): no owner question"
-has "SQW3 the plain lane-status line names the wait, not a bare scope_hold" "$(sq_env bash "$S" lane-status "$SGRF" 2>&1 | grep '^L2 ')" "L2  scope_hold (waits for L1 after Serialize, no owner question: re-run the serialize once L1 reads ready_for_release)  item="
+has "SQW3 the plain lane-status line names the wait, not a bare scope_hold" "$(sq_env bash "$S" lane-status "$SGRF" 2>&1 | grep '^L2 ')" "L2  scope_hold (waits for L1 after Serialize, no owner question: re-run the serialize once L1 reads ready_for_release or closes out)  item="
 has "SQW4 lane-scope-check's first line on a waiting lane is the wait" "$(sq_env bash "$S" lane-scope-check "$SGL/L2" 2>&1 | head -1)" "waiting — L2 waits for L1 (Serialize): no owner question"
 sed -i.bak 's#^- item: reqs/x.md | status: running | pr: null#- item: reqs/x.md | status: ready_for_release | pr: https://github.com/o/r/pull/7#; s/^- pause_reason: null/- pause_reason: ready_for_release/' "$SGL/L1/.supervisor/automate/$SGPAR-L1.md"
 has "SQW5 once L1 reads ready_for_release, the row says to re-run the serialize now" "$(sq_inbox | jq -r '.[0].question')" \
