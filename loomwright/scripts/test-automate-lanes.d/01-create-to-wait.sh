@@ -345,7 +345,7 @@ out="$(ansf --answers-file "" --owner-command "$OWN")"; rc=$?
 check "KF7 an empty --answers-file value ⇒ refused exit 1 (never falls through to stdin)" "$rc|$(printf '%s' "$out" | grep -c 'answers-file needs a path' | tr -d ' ')" "1|1"
 # KF8: the stdin form reads stdin only after every id / state refusal (as it always did): a stale id fails fast with its
 # own reason, never waits on a stdin nobody writes (the pipe below stays open 3s and writes nothing)
-out="$( (sleep 3) | LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L2" toolu_none --owner-command "$OWN" 2>&1)"; rc=$?
+out="$( (sleep 3) | LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L2" toolu_none --owner-command "$OWN" 2>&1)"; rc=$?   # fixed-sleep-ok: the silent stdin writer IS the fixture (lane-answer must refuse the id before it reads stdin), not a wait
 check "KF8 a stdin answer to an unknown id ⇒ refused for the id, not for empty stdin" "$rc|$(printf '%s' "$out" | grep -c 'no recorded question toolu_none' | tr -d ' ')" "1|1"
 n1="$(claude_calls)"
 out="$(ansf --answers-file "$T/kf-answers.json" --owner-command "$OWN" --via test)"; rc=$?
