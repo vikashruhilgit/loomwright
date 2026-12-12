@@ -1,21 +1,22 @@
 ---
 name: agent-output
 description: Standard output format for all agents. Use to ensure consistent, structured communication with clear sections.
-version: "1.0.0"
-lastUpdated: "2026-03"
+version: "1.1.0"
+lastUpdated: "2026-12"
 ---
 
 # Agent Output Format Skill
 
-All agents use this 5-section structure for consistent, structured output.
+All agents use this 5-section structure for consistent, structured output, under a short plain summary for the owner.
 
 ## Quick Rules
 
+- Open with a short plain summary for the owner, **above** the five sections: `Done:` (what happened), `Not done:` (what is left), `Your decision:` (what the owner must decide, or `none`), in everyday words. Wording rules: `skills/plain-language/SKILL.md`
 - Always use 5 sections: Context Read → Current State → Plan → Work/Results → Risks & Next Steps
 - Use Markdown formatting with clear headers
-- Include file:line references for code
+- Include file:line references for code — in the sections, never in the summary
 - Keep sections concise but informative
-- Report Beads task IDs (BD-XX) when applicable
+- Report Beads task IDs (BD-XX) when applicable — in the sections, never in the summary; status codes likewise
 
 ---
 
@@ -174,6 +175,7 @@ bd claim BD-XX  # Start next task
 ## Quality Checklist
 
 Before outputting:
+- [ ] Plain summary first (`Done:` / `Not done:` / `Your decision:`), with no file:line reference, task ID or status code in it
 - [ ] All 5 sections present
 - [ ] File:line references for code mentions
 - [ ] Beads task IDs included (BD-XX format)
@@ -246,5 +248,6 @@ Check type safety, security, tests, patterns
 
 ## See Also
 
+- `skills/plain-language/SKILL.md` - Wording of the owner-facing summary and of internal terms
 - `skills/context-setup/SKILL.md` - Standard context establishment
 - `skills/beads-workflow/SKILL.md` - Beads CLI commands

@@ -2381,6 +2381,9 @@
       "name": "pattern-detector"
     },
     {
+      "name": "plain-language"
+    },
+    {
       "name": "pr-postmortem"
     },
     {

@@ -36,6 +36,8 @@ Every script named on this page lives in the plugin's `scripts/` directory and r
 5. **Act.** Run `janitor-report.sh act --confirm <id>...` with the picked ids, and `janitor-report.sh act --confirm --force-unlock <id>` once per confirmed force-unlock row. `act` re-runs each row's reader immediately before acting and refuses any row whose state changed (`janitor: refused <id> — …`). It then runs only that row's executor and prints `janitor: act <id> — <action>: <what the helper said>`, followed by a fresh `janitor: summary — …` line.
 6. **Report back** every `act` and `refused` line as printed, and the fresh summary line.
 
+**Final report:** Read the plugin's `skills/plain-language/SKILL.md` before writing it and follow it (plain summary first, technical items under `Details`); the report, `act` / `refused` lines and `--json` output are printed as is.
+
 ## Safety
 
 - `act` acts only with `--confirm`, never under `--report`, and never when `CI` is set. That guard lives in the script, so prose cannot skip it.
