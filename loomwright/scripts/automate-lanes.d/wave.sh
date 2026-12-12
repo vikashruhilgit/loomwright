@@ -328,6 +328,7 @@ EOF
   # a refused finalize prints its FAILED line and never strands the lock.
   local fo; fo="$(_lanes_fc_finalize "$rf" "$primary" "$mb" "$sw")"
   [ -z "$fo" ] || printf '%s\n' "$fo"
+  _lanes_rf_done "$rf" && _lanes_ov_index_clear "$parent" "$primary"   # D80 live-wave index (overlap.sh), fail-SAFE
   case "$fo" in *"finalize FAILED"*) _fc_ev fail finalize_failed ;; esac
   if out="$(bash "$RUN_LOCK" release --owner "automate-lanes:$parent" --root "$primary" 2>&1 </dev/null)"; then
     # release exits 0 on a lock it does not own (idempotent), so the lock is read back before the claim.

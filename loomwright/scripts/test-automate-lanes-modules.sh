@@ -58,8 +58,8 @@ branch-check:lanes_branch_check lane-status:lanes_status lane-feed:lanes_feed la
 validation-gate:lanes_validation_gate validation-runnable:lanes_validation_runnable lane-park-notify:lanes_park_notify lane-wait:lanes_wait
 fleet-closeout:lanes_fleet_closeout wave-plan:lanes_wave_plan phase-check:lanes_phase_check
 phase-launch:lanes_phase_launch phase-wait:lanes_phase_wait phase-answer:lanes_phase_answer
-scope-outside:lanes_scope_outside lane-scope-check:lanes_scope_check lane-scope-decide:lanes_scope_decide lane-req-drift:lanes_req_drift lane-req-version:lanes_req_version lane-req-carry:lanes_req_carry _lane-run:lanes_run_wrapper _merge-hooks:_lanes_merge_hooks"
-MODS_WANT="common create launch relay remove notify-guards status-read park-leaks status evidence readiness wave phase drift scope"
+scope-outside:lanes_scope_outside lane-scope-check:lanes_scope_check lane-scope-decide:lanes_scope_decide lane-req-drift:lanes_req_drift lane-req-version:lanes_req_version lane-req-carry:lanes_req_carry merge-overlap:lanes_merge_overlap merge-overlap-policy:lanes_merge_overlap_policy _lane-run:lanes_run_wrapper _merge-hooks:_lanes_merge_hooks"
+MODS_WANT="common create launch relay remove notify-guards status-read park-leaks status evidence readiness wave phase drift scope overlap"
 USAGE_HEAD='# Usage (standalone: `bash automate-lanes.sh <subcmd> ...`):'
 MISSING_MSG='automate-lanes: missing module file: automate-lanes.d/'
 

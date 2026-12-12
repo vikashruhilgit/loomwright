@@ -127,6 +127,10 @@ See [result-schemas/automate-hold-json.md](result-schemas/automate-hold-json.md)
 
 See [result-schemas/machine-health-json.md](result-schemas/machine-health-json.md).
 
+## MERGE_OVERLAP_JSON
+
+See [result-schemas/merge-overlap-json.md](result-schemas/merge-overlap-json.md).
+
 ## STATUS_LINE_JSON
 
 See [result-schemas/status-line-json.md](result-schemas/status-line-json.md).
