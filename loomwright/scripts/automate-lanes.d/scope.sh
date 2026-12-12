@@ -110,13 +110,13 @@ lanes_scope_outside() {
 #              <lane> continue on a superseded requirement <item> (<old>..<new>); file set: <the line above, lane dropped>`.
 #   serialize  --after L<m> (a live lane of the wave): records `scope re-gate: scope_wait L<m> (serialize)` (lane) and
 #              `scope re-gate: <lane> serialize — scope_wait: L<m>` (parent) once, and stays held until L<m> reads
-#              ready_for_release / awaiting_merge / merged — re-run it then. Refused, nothing written, when L<m> already
+#              ready_for_release / awaiting_merge / merged, or closed out after its merge (awaiting_go / done) — re-run it then. Refused, nothing written, when L<m> already
 #              waits (directly or through others) for this lane: the wait could never end. Refused too when L<m> has
 #              ended (escalated, failed, died, gone, no_pr_stop, removed …; a rate_limit park has not ended, it can be resumed): it
 #              will never read ready without the owner, and a lane already waiting
 #              on it reads undecided again (_lanes_scope_held), so the Stop guard and AUT-OVERLAP return. It reads L<m>'s PR head (`gh pr view
 #              --json headRefOid,headRefName`), fetches that branch from origin into the held lane and checks the
-#              fetched head IS that sha, then PRINTS the `git merge --no-ff <sha>` to run in the held lane's checked-out
+#              fetched head IS that sha, then PRINTS the `git -C <lane> merge --no-ff <sha> -m …` to run on the held lane's checked-out
 #              branch — its base, since the Supervisor phase has not created a feature branch yet (ACQUIRE starts the
 #              branch at a local base that origin/<base> is an ancestor of, so it starts from the merge). This script runs
 #              no merge (no lane subcommand merges); a conflict is the owner's, never force-resolved. Re-run once the
@@ -274,6 +274,13 @@ lanes_scope_check() {
   [ "$#" -eq 1 ] || die "lane-scope-check: usage: lane-scope-check <lane_dir|L<n>>"
   dir="$(_lanes_resolve "$target")"
   _lane_ctx "$dir" || die "lane-scope-check: not a lane: $target"
+  # a serialized lane is not re-gated: its first line says it waits and what the next step is (the lines below are the
+  # same read-only check, for the record — none of them is an owner question while the wait stands)
+  local wl ww wst wp
+  if wl="$(_lanes_sg_wait_of "$LN_TABLE" "$LN_LANE")"; then
+    IFS="$(printf '\t')" read -r ww wst wp <<<"$wl"
+    printf 'waiting — %s\n' "$(_lanes_sg_wait_text "$LN_LANE" "$ww" "$wst" "$wp")"
+  fi
   _lanes_sg_check
   printf '%s\n' "$SG_OUT"
 }
@@ -415,7 +422,7 @@ lanes_scope_decide() {
         _lanes_sg_parent "$LN_LANE serialize — scope_wait: $after${SG_FILES:+ (shares $SG_FILES)}" \
           || echo "lane-scope-decide: WARNING — the parent ## Progress line could not be appended" >&2
       fi
-      case "$ast" in ready_for_release|awaiting_merge|merged) ;;
+      case "$ast" in ready_for_release|awaiting_merge|merged|awaiting_go|done) ;;   # awaiting_go / done: closed out after its merge
         *) echo "lane-scope-decide: held — $LN_LANE waits for $after ($ast); re-run this command once lane-wait reports $after ready_for_release"; return 0 ;;
       esac
       pr="$(_lanes_dash "$(_lanes_runfile_fields "$ap/.supervisor/automate/$ar.md" | cut -f3)")"; num="${pr##*/}"
@@ -434,9 +441,13 @@ lanes_scope_decide() {
         # automate-lanes.sh executes no merge (the AG6 static guard: no lane subcommand merges): the merge of the exact
         # head is PRINTED, run by hand in the held lane (a conflict is the owner's, never force-resolved), then this
         # same command re-run sees the head in HEAD and releases
-        m="$(printf 'Merge lane %s (%s) PR #%s — serialized before %s (scope re-gate)' "$after" "$ai" "$num" "$LN_LANE")"
-        echo "lane-scope-decide: integrate — $LN_LANE stays held; $after's PR #$num head is fetched: in $LN_DIR run the next line (a conflict stops: the owner resolves it, never forced), then re-run this command"
-        echo "git merge --no-ff $sha -m \"$m\""
+        # The line names the lane with `git -C`, never a `cd <lane> &&` chain: a host gate that refuses chains admits the
+        # one exact `git -C <lane> merge --no-ff <sha> -m "<msg>"` (Studio, run automate-2026-12-09-005520, events 112263
+        # and 112543: a coordinator chained `cd` onto the printed bare merge, twice, and was refused both times)
+        m="$(printf 'Merge lane %s (%s) PR #%s — serialized before %s (scope re-gate)' "$after" "$ai" "$num" "$LN_LANE" | sed 's/[\\"$`]/\\&/g')"
+        local gd="$LN_DIR"; case "$gd" in *[!A-Za-z0-9._/-]*) gd="'$(printf '%s' "$gd" | sed "s/'/'\\\\''/g")'" ;; esac
+        echo "lane-scope-decide: integrate — $LN_LANE stays held; $after's PR #$num head is fetched: run the next line as it is (one command, no cd, no pipe; a conflict stops: the owner resolves it, never forced), then re-run this command"
+        echo "git -C $gd merge --no-ff $sha -m \"$m\""
         return 0
       fi
       tail="(serialized after $after — merged PR #$num head ${sha:0:12})"
@@ -553,6 +564,35 @@ _lanes_scope_held() {
         printf '%s\n' "$row"
       done
 }
+# _lanes_sg_wait_of <table> <lane> — READ-ONLY, network-free: when <lane> is held and its last decision is `serialize
+# --after L<m>` (_lanes_scope_held: decided, a scope_wait lane), ONE `<L<m>><TAB><ready|waiting><TAB><L<m>'s park>` line,
+# exit 0; else exit 1. `ready` = L<m>'s run file parks ready_for_release, awaiting_merge or awaiting_go, or reads status
+# done with no park (closed out after its merge) — the states in which re-running the same serialize integrates its head
+# (lane-scope-decide's own rule, which also takes merged from gh). Read from L<m>'s run file, never from gh, so the inbox
+# and lane-status stay network-free for it.
+_lanes_sg_wait_of() {
+  local tab row w path run p st
+  tab="$(printf '\t')"
+  row="$(_lanes_scope_held "$1" 2>/dev/null | awk -F'\t' -v l="$2" '$1 == l && $4 == 1 && $5 != "-"')"
+  [ -n "$row" ] || return 1
+  IFS="$tab" read -r _ _ _ _ w _ <<<"$row"
+  IFS="$tab" read -r path run <<<"$(awk -F'\t' -v l="$w" '$1 == l { r = $2 "\t" $4 } END { print r }' "$1" 2>/dev/null)"
+  IFS="$tab" read -r st p _ <<<"$(_lanes_runfile_fields "$path/.supervisor/automate/$run.md")"
+  case "$p" in -|null|'') [ "$st" = done ] && p=done ;; esac
+  case "$p" in ready_for_release|awaiting_merge|awaiting_go|done) printf '%s\tready\t%s\n' "$w" "$p" ;; *) printf '%s\twaiting\t%s\n' "$w" "${p:--}" ;; esac
+}
+# _lanes_sg_wait_text <lane> <after> <ready|waiting> <after's park> — the ONE sentence for a serialized lane, shared by
+# the `--inbox` row, `lane-status`'s reason and lane-scope-check's `waiting —` line. It says plainly that there is no
+# owner question (run automate-2026-12-09-005520, 2026-12-12: a coordinator re-gated a waiting L9 as if it were held
+# undecided and asked the owner AUT-DRIFT, while the step was the serialize re-run).
+_lanes_sg_wait_text() {
+  if [ "$3" = ready ]; then
+    printf '%s waits for %s (Serialize) and %s now reads %s: no owner question — the coordinator re-runs lane-scope-decide %s serialize --after %s --gate AUT-OVERLAP --owner-command <cmd> now' "$1" "$2" "$2" "$4" "$1" "$2"
+  else
+    printf '%s waits for %s (Serialize): no owner question — the coordinator re-runs lane-scope-decide %s serialize --after %s --gate AUT-OVERLAP --owner-command <cmd> once %s reads ready_for_release or closes out' "$1" "$2" "$1" "$2" "$2"
+  fi
+}
+
 # _lanes_sg_question [<hold kind>] — after _lane_ctx + _lanes_sg_check: the OWNER question the held lane's check calls
 # for, the ONE builder of both its `lane-status --inbox` row and `lane-answer <lane> scope_hold`'s validation (so a host
 # shows and answers exactly one question). <hold kind> is _lanes_scope_held's column 6 (plain | drift | unreadable, read
@@ -667,8 +707,10 @@ _lanes_scope_inbox_rows() {
   tab="$(printf '\t')"
   _lanes_scope_held "$1" | while IFS="$tab" read -r lane path at d w k; do
     if [ "$d" = 1 ] && [ "$w" != - ]; then
-      jq -n -c --arg at "$at" --arg l "$lane" --arg w "$w" '{at: $at, lane: $l, id: "scope_hold", qs: [{header: "scope_wait",
-        question: ($l + " waits for " + $w + " (Serialize): re-run lane-scope-decide " + $l + " serialize --after " + $w + " --gate AUT-OVERLAP --owner-command <cmd> once " + $w + " reads ready_for_release"), options: []}]}'
+      local wst wp
+      IFS="$tab" read -r _ wst wp <<<"$(_lanes_sg_wait_of "$1" "$lane")"
+      jq -n -c --arg at "$at" --arg l "$lane" --arg w "$w" --arg q "$(_lanes_sg_wait_text "$lane" "$w" "${wst:-waiting}" "${wp:--}")" \
+        '{at: $at, lane: $l, id: "scope_hold", qs: [{header: "scope_wait", question: $q, options: []}]}'
     else
       ( if _lane_ctx "$path" >/dev/null 2>&1; then _lanes_sg_held_check "$k"; _lanes_sg_question "$k"; fi
         [ -n "${SQ_Q:-}" ] || SQ_Q="$(jq -n -c --arg l "$lane" '{header: "AUT-OVERLAP", options: [],
@@ -696,7 +738,7 @@ _lanes_scope_answer() {
   row="$(_lanes_scope_held "$LN_TABLE" | awk -F'\t' -v l="$LN_LANE" '$1 == l')"
   [ -n "$row" ] || die "lane-answer: refused — $LN_LANE is not held at the scope re-gate (no scope_hold question)"
   IFS="$tab" read -r _ _ _ d w k <<<"$row"
-  [ "$d" = 1 ] && [ "$w" != - ] && die "lane-answer: refused — $LN_LANE waits for $w (Serialize): nothing to answer; re-run lane-scope-decide $LN_LANE serialize --after $w --gate AUT-OVERLAP once $w reads ready_for_release"
+  [ "$d" = 1 ] && [ "$w" != - ] && die "lane-answer: refused — $LN_LANE waits for $w (Serialize): nothing to answer; re-run lane-scope-decide $LN_LANE serialize --after $w --gate AUT-OVERLAP once $w reads ready_for_release or closes out"
   _lanes_sg_held_check "$k"; _lanes_sg_question "$k"
   [ -n "$SQ_MAP" ] || die "lane-answer: refused — $LN_LANE: no owner decision (its scope check is clear with no widening): the coordinator continues it"
   qf="$(mktemp "${TMPDIR:-/tmp}/lane-scope-q.XXXXXX" 2>/dev/null)" || die "lane-answer: refused — no temp file"
