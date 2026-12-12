@@ -139,6 +139,11 @@
 # project_local_settings (<checkout>/.claude/, default $PWD), managed_settings (the macOS and Linux
 # managed-settings.json paths; $LOOMWRIGHT_CLAUDE_MANAGED_SETTINGS, colon-separated, replaces the list —
 # a test seam). A file that exists but cannot be read counts as active (reason=unreadable): fail CLOSED.
+# Where the Orca-terminal signal comes from: it is the pair Orca's own Claude Code agent hooks read to
+# tell they run in an Orca pane. The installed hook (~/.orca/agent-hooks/claude-hook.sh) sets
+# ORCA_PANE_KEY from ORCA_AGENT_PANE when unset, and the hook commands Orca writes into the user's Claude
+# Code settings gate on `${ORCA_PANE_KEY-}${ORCA_AGENT_PANE-}` being non-empty. Checked against that
+# installed hook, not against a contract fixture (the claim markers above are the contract-pinned part).
 # The review-heal driver asks this only when no holder can be resolved (no --holder, no
 # LOOMWRIGHT_CLAIM_HOLDER): with no guard there is nothing to refuse the session's own writes, so it
 # generates a per-run holder instead of refusing the drain (review-heal-next-step.sh CLAIM).
@@ -327,6 +332,7 @@ case "$SUB" in
       [ "$1" = --root ] && [ "$#" -eq 2 ] && [ -n "$2" ] || usage_fail "guard takes only [--root <checkout>]"
       g_root="$2"
     fi
+    # Orca-pane signal: source cited in the GUARD header paragraph (Orca's own agent hook reads this pair).
     if [ -n "${ORCA_PANE_KEY:-}${ORCA_AGENT_PANE:-}" ]; then
       printf 'guard=active source=orca_terminal\n'; exit 0
     fi
