@@ -83,13 +83,14 @@
 #     _branch_mode, _trail_meta_fail, _trail_meta_push, trail_pr.
 # - stage-sync.sh: trail-unstage, trail-gate — trail_unstage, trail_gate, _restage_landed,
 #     _restore_prior, _sync_primary.
-# - closeout.sh: closeout — _run_lock_in, co_release, _co_current, _co_stamped, _co_wt_remove, closeout.
+# - closeout.sh: closeout — _run_lock_in, _co_lock_acquire, co_release, _co_current_line, _co_current,
+#     _co_stamped, _co_wt_remove, _co_wts_on, _co_pr_head, closeout.
 # - finalize.sh: finalize-empty, run-archive, closeout-others — fe_release, _fe_ineligible,
 #     _in_lane_clone, _lane_run_id, finalize_empty, _fe_resolve, _fe_run_end, _ra_ineligible,
 #     run_archive, closeout_others.
 # - sweep.sh: sweep — _sw_line, _sw_rule, _sw_live_read, _sw_live, _sw_plugin_made, sweep_run.
 # - closeout-settle.sh: closeout-settle — SETTLE_TABLE, _cs_rule, _cs_anc, the _cs_probe_* probes,
-#     _cs_cleaned, _cs_current_done, _cs_release, closeout_settle (sourced last: after sweep.sh, so
+#     _cs_cleaned, _cs_current_done, closeout_settle (sourced last: after sweep.sh, so
 #     outside the closeout-template window test-automate-trail.sh's CL1 guard reads).
 # This file keeps the header, the globals (GH, JQ, LSOF, HERE), the module loader, the source
 # lines and main; `--help` greps the whole bundle (_trail_bundle), as the single file did.

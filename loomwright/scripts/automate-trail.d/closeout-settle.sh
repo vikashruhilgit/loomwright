@@ -111,7 +111,7 @@ guard|*|unsafe|a close-out guard stopped it|bash automate-helpers.sh closeout {r
 CS_RF=""; CS_ROOT=""; CS_ITEM=""; CS_PR=""; CS_RUN="-"; CS_STATE_ERR=""
 CS_PR_DONE=0; CS_PR_ERR=""; CS_HEAD_REF=""; CS_HEAD_OID=""
 CS_BASE_DONE=0; CS_BASE=""; CS_BASE_ERR=""
-CS_CLEAN=0; CS_LOCKED=0; CS_OWNER=""
+CS_CLEAN=0                                  # the run lock is closeout's CO_ROOT/CO_OWNER/CO_LOCKED
 CS_RULE=""; CS_WHY=""; CS_CMD=""            # _cs_rule's answer
 CS_C=""; CS_W=""; CS_X=""                   # one probe's answer: class, why, command
 CS_KIND=""; CS_NAME=""                      # the row's kind/name (cleaned lines, marker line 1)
@@ -144,13 +144,11 @@ _cs_unsafe() { CS_C=unsafe; CS_W="$1"; CS_X="$2"; }
 _cs_pr_load() {
   [ "$CS_PR_DONE" = 1 ] && return 0
   CS_PR_DONE=1
-  local view
   if [ -z "$CS_PR" ]; then CS_PR_ERR="no --pr given, so the merged head is unknown"; return 0; fi
-  if ! view="$("$GH" pr view "$CS_PR" --json headRefName,headRefOid 2>/dev/null)"; then
+  if ! _co_pr_head "$CS_PR"; then
     CS_PR_ERR="gh pr view failed, so the merged head is unknown"; return 0
   fi
-  CS_HEAD_REF="$(printf '%s' "$view" | "$JQ" -r '.headRefName // empty' 2>/dev/null)"
-  CS_HEAD_OID="$(printf '%s' "$view" | "$JQ" -r '.headRefOid // empty' 2>/dev/null)"
+  CS_HEAD_REF="$CO_HEAD_REF"; CS_HEAD_OID="$CO_HEAD_OID"
   if [ -z "$CS_HEAD_REF" ] || [ -z "$CS_HEAD_OID" ]; then
     CS_PR_ERR="gh pr view gave no headRefName/headRefOid"; CS_HEAD_REF=""; CS_HEAD_OID=""
   elif ! git cat-file -e "$CS_HEAD_OID^{commit}" 2>/dev/null; then
@@ -167,22 +165,9 @@ _cs_base_load() {
     CS_BASE=""; CS_BASE_ERR="the base branch is unresolved (${b%%$'\n'*})"
   fi
 }
-# _cs_wts_on <branch> — every LINKED worktree (never the primary) with <branch> checked out.
-_cs_wts_on() {
-  local p
-  git worktree list --porcelain 2>/dev/null | awk -v b="refs/heads/$1" '
-    /^worktree /{p=substr($0,10); n++} /^branch /{ if (n>1 && substr($0,8)==b) print p }' |
-  while IFS= read -r p; do
-    [ -n "$p" ] || continue
-    [ "$(cd "$p" 2>/dev/null && pwd -P)" = "$CS_ROOT" ] && continue
-    printf '%s\n' "$p"
-  done
-}
-# _cs_holders <branch> — every worktree (the primary included) with <branch> checked out.
-_cs_holders() {
-  git worktree list --porcelain 2>/dev/null | awk -v b="refs/heads/$1" '
-    /^worktree /{p=substr($0,10)} /^branch /{ if (substr($0,8)==b) print p }'
-}
+# The worktree lookups are closeout's _co_wts_on (closeout.sh): `_co_wts_on <b> "$CS_ROOT"` is every
+# linked worktree on <b> but this checkout (closeout step 3a's set, byte for byte); with `all` it is
+# every holder of <b>, the primary included.
 # _cs_wt_class <wt> — one worktree: CS_C/W/X (safe ⇒ the salvage-then-remove command).
 _cs_wt_class() {
   local wt="$1" h dirty o="$CS_HEAD_OID"
@@ -219,7 +204,7 @@ _cs_probe_worktree() {
   _cs_pr_ready; local rc=$?
   CS_NAME="${CS_HEAD_REF:--}"; [ "$rc" -eq 0 ] || return 0
   local wts wt ucls="" uw="" ux="" un="" sn="" sx="" sw=""
-  wts="$(_cs_wts_on "$CS_HEAD_REF")"
+  wts="$(_co_wts_on "$CS_HEAD_REF" "$CS_ROOT")"
   if [ -z "$wts" ]; then
     CS_NAME="$CS_HEAD_REF"
     _cs_unsafe "no worktree on $CS_HEAD_REF any more (the state changed since the close-out)" "git -C $CS_ROOT worktree list"; return 0
@@ -256,7 +241,7 @@ _cs_probe_branch() {
   fi
   # AC2(a): safe only when NO worktree has the branch checked out NOW (git refuses the delete otherwise) —
   # the same answer under auto and ask for the same live state. The first holder names the why and command.
-  h="$(_cs_holders "$b" | head -n1)"
+  h="$(_co_wts_on "$b" "$CS_ROOT" all | head -n1)"
   if [ -n "$h" ]; then
     if [ "$(cd "$h" 2>/dev/null && pwd -P)" = "$CS_ROOT" ]; then
       _cs_unsafe "$b is checked out in the primary checkout" "git -C $CS_ROOT status"; return 0
@@ -294,7 +279,7 @@ _cs_probe_sync() {
     _cs_unsafe "git status failed in the primary checkout" "git -C $CS_ROOT status"; return 0
   fi
   if [ -n "$dirty" ]; then _cs_unsafe "the primary checkout (on $cur) has uncommitted changes" "git -C $CS_ROOT status"; return 0; fi
-  h="$(_cs_holders "$base" | head -n1)"
+  h="$(_co_wts_on "$base" "$CS_ROOT" all | head -n1)"
   if [ -n "$h" ]; then _cs_unsafe "$base is checked out in $h" "git -C $h status"; return 0; fi
   if ! git fetch -q origin "$base" >/dev/null 2>&1; then
     _cs_unsafe "git fetch origin $base failed" "git -C $CS_ROOT fetch origin $base"; return 0
@@ -316,19 +301,12 @@ _cs_probe_sync() {
 # _cs_current_done — 0 when ## Current's item line names CS_ITEM at status: done.
 _cs_current_done() {
   local line
-  line="$(awk '/^## Current/{c=1;next} /^## /{c=0} c && /^- item: /{print; exit}' "$CS_RF" 2>/dev/null)"
+  line="$(_co_current_line "$CS_RF")"
   [ -n "$line" ] || return 1
   printf '%s\n' "$line" | CS_I="${CS_ITEM#./}" awk 'BEGIN{FS=" [|] "} {sub(/^- /,"")
     for (i = 1; i <= NF; i++) { if (index($i, "item: ") == 1) it = substr($i, 7); if (index($i, "status: ") == 1) st = substr($i, 9) }
     sub(/^\.\//, "", it); sub(/[[:space:]]+$/, "", st)
     exit !(it == ENVIRON["CS_I"] && st == "done") }'
-}
-
-_cs_release() {
-  if [ "$CS_LOCKED" = 1 ] && [ -n "$CS_OWNER" ]; then
-    _run_lock_in "$CS_ROOT" release --owner "$CS_OWNER" >/dev/null 2>&1
-  fi
-  CS_LOCKED=0; return 0
 }
 
 closeout_settle() {
@@ -397,10 +375,10 @@ EOF
   if [ -n "$held" ]; then CS_CLEAN=0; noclean="safe, not cleaned: a live process holds the run lock"; fi
   if [ "$CS_CLEAN" = 1 ] && [ -n "$rows" ]; then
     local lk lrc
-    CS_OWNER="automate-closeout:$CS_RUN"
-    if [ -n "$sid" ]; then lk="$(_run_lock_in "$CS_ROOT" acquire --owner "$CS_OWNER" --session-id "$sid" 2>/dev/null)"; lrc=$?
-    else lk="$(_run_lock_in "$CS_ROOT" acquire --owner "$CS_OWNER" 2>/dev/null)"; lrc=$?; fi
-    if [ "$lrc" -eq 0 ]; then CS_LOCKED=1; trap _cs_release EXIT
+    # closeout's own acquire/release pair (_co_lock_acquire / co_release, closeout.sh).
+    CO_ROOT="$CS_ROOT"; CO_OWNER="automate-closeout:$CS_RUN"
+    lk="$(_co_lock_acquire "$CO_ROOT" "$CO_OWNER" "$sid" 2>/dev/null)"; lrc=$?
+    if [ "$lrc" -eq 0 ]; then CO_LOCKED=1; trap co_release EXIT
     else
       CS_CLEAN=0; noclean="safe, not cleaned: the run lock was held"
       echo "closeout-settle: not cleaned — run lock held ($(_cs_tidy "$(printf '%s\n' "$lk" | head -n1)"))"
@@ -436,7 +414,7 @@ EOF
 $rows
 EOF
   CS_CLEAN="$clean_all"
-  _cs_release; trap - EXIT
+  co_release; trap - EXIT
   [ -z "$out" ] || printf '%s' "$out"
   [ -z "$held" ] || printf '%s' "$held"
 
