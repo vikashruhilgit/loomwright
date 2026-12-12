@@ -4162,10 +4162,12 @@ ns_gate_eval() {
   gl="$(bash "$H" gate-eval "$PR" "$CTXF" --root "$ROOT" 2>"$errf")"; rc=$?
   if [ "$ch_on" = 1 ]; then if [ -n "$ch_had" ]; then export LOOMWRIGHT_CLAIM_HOLDER="$ch_prev"; else unset LOOMWRIGHT_CLAIM_HOLDER; fi; fi
   # its `ignored: <name>` / malformed-advisory lines come BEFORE the verdict: folded into the park line, never parsed
+  # condition 8's one `merge-overlap: …` notice (Studio D80) rides on the MERGE line: never silent, never parsed
+  local ovn; ovn="$(printf '%s\n' "$gl" | grep '^merge-overlap: ' | head -n 1)"
   rm -f "$errf"; ns_ignored_fold <<<"$gl"; gl="$(printf '%s\n' "$gl" | tail -n 1)"
   case "$gl" in
     MERGE)
-      ns_progress "$(ns_ts) gate-eval: MERGE$(st checks_ignored | sed 's/^./; &/')$(st checks_advisory | sed 's/^./; &/')" || return 1
+      ns_progress "$(ns_ts) gate-eval: MERGE$(st checks_ignored | sed 's/^./; &/')$(st checks_advisory | sed 's/^./; &/')${ovn:+; $ovn}" || return 1
       ns_claim_finish MERGE   # merged: the plain release
       st_set gate_line MERGE; st_set order merge; NEXT=dismissed; return 0 ;;
     "PARK: "*) ;;

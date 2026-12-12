@@ -79,11 +79,11 @@ per-item-loop.md|§8 — Single-open-PR invariant (BOTH modes)	pick-time-trail-g
 
 # ---- modes-and-merge-gate.md
 modes-and-merge-gate.md|§9 — Two modes + READY / ESCALATED semantics	escalated-park
-modes-and-merge-gate.md|§10 — Trusted auto-merge gate (7 conditions, fail CLOSED, SELF-RESOLVING)	gate-eval-merge
-modes-and-merge-gate.md|§10 — Trusted auto-merge gate (7 conditions, fail CLOSED, SELF-RESOLVING)|L1.1	gate-eval-drain-not-ready-park
-modes-and-merge-gate.md|§10 — Trusted auto-merge gate (7 conditions, fail CLOSED, SELF-RESOLVING)|L1.2	gate-eval-head-sha-moved-park
-modes-and-merge-gate.md|§10 — Trusted auto-merge gate (7 conditions, fail CLOSED, SELF-RESOLVING)|L1.3	judgment — covered at the step boundary: gate-eval-review-decision-blocking-park
-modes-and-merge-gate.md|§10 — Trusted auto-merge gate (7 conditions, fail CLOSED, SELF-RESOLVING)|L1.4	gate-eval-unprotected-branch-park
-modes-and-merge-gate.md|§10 — Trusted auto-merge gate (7 conditions, fail CLOSED, SELF-RESOLVING)|L1.5	gate-eval-checks-not-green-park
-modes-and-merge-gate.md|§10 — Trusted auto-merge gate (7 conditions, fail CLOSED, SELF-RESOLVING)|L1.6	gate-eval-high-risk-diff-park
-modes-and-merge-gate.md|§10 — Trusted auto-merge gate (7 conditions, fail CLOSED, SELF-RESOLVING)|L1.7	gate-eval-rules-gate-head-mismatch-park
+modes-and-merge-gate.md|§10 — Trusted auto-merge gate (8 conditions, fail CLOSED, SELF-RESOLVING)	gate-eval-merge
+modes-and-merge-gate.md|§10 — Trusted auto-merge gate (8 conditions, fail CLOSED, SELF-RESOLVING)|L1.1	gate-eval-drain-not-ready-park
+modes-and-merge-gate.md|§10 — Trusted auto-merge gate (8 conditions, fail CLOSED, SELF-RESOLVING)|L1.2	gate-eval-head-sha-moved-park
+modes-and-merge-gate.md|§10 — Trusted auto-merge gate (8 conditions, fail CLOSED, SELF-RESOLVING)|L1.3	judgment — covered at the step boundary: gate-eval-review-decision-blocking-park
+modes-and-merge-gate.md|§10 — Trusted auto-merge gate (8 conditions, fail CLOSED, SELF-RESOLVING)|L1.4	gate-eval-unprotected-branch-park
+modes-and-merge-gate.md|§10 — Trusted auto-merge gate (8 conditions, fail CLOSED, SELF-RESOLVING)|L1.5	gate-eval-checks-not-green-park
+modes-and-merge-gate.md|§10 — Trusted auto-merge gate (8 conditions, fail CLOSED, SELF-RESOLVING)|L1.6	gate-eval-high-risk-diff-park
+modes-and-merge-gate.md|§10 — Trusted auto-merge gate (8 conditions, fail CLOSED, SELF-RESOLVING)|L1.7	gate-eval-rules-gate-head-mismatch-park

@@ -105,6 +105,7 @@ a="\$*"; n="\$(printf '%s' "\$a" | sed -nE 's#.*pulls/([0-9]+).*#\1#p')"
 [ "\$n" = 98 ] && exit 1
 [ "\$n" = 99 ] && { sleep 6; exit 0; }
 case "\$a" in
+  "pr list "*) [ -f "$T/open-fail" ] && exit 1; printf '77\n79\n81\n901\n'; exit 0 ;;
   *pulls/*/files*) git -C "$ORIGIN" diff --name-only main "refs/pull/\$n/head" 2>/dev/null; [ "\$n" = 82 ] && echo loomwright/scripts/a.sh; exit 0 ;;
   *) if [ "\$n" = 82 ]; then printf 'dev\topen\n'; else printf 'main\topen\n'; fi ;;
 esac
@@ -170,7 +171,7 @@ check "W2 the wave PR (#900, its wave built line, branch -r2) ⇒ own_wave" "$(m
 rm -f "$T/mo/live-waves/$R.json"
 check "W3 no index entry, --root the primary ⇒ found_by root, same result" \
   "$(mo 79 --repo o/n --root "$PRIM" --json | jq -r '[.state, .waves[0].found_by] | join("|")')" "overlap|root"
-check "W4 neither ⇒ no_live_wave and its text line" "$(mo 79 --repo o/n)" "no live wave for o/n on main"
+check "W4 neither ⇒ no_live_wave and its text line" "$(mo 79 --repo o/n)" "no live wave for o/n on its base"
 idx "$R" "$PRIM"
 check "W5 a PR into another base (dev) ⇒ the main wave is not counted" "$(mo 82 --repo o/n --json | jq -r '[.state, (.waves | length)] | join("|")')" "no_live_wave|0"
 
@@ -185,6 +186,22 @@ rm -f "$T/mo/live-waves/automate-2026-01-0"*.json
 check "S2 a stale entry's text line" "$(idx automate-2026-01-03-000000 "$T/gone"; mo 81 --repo o/n | grep '^stale')" \
   "stale — live-wave entry automate-2026-01-03-000000 ($T/gone): the primary checkout is gone"
 rm -f "$T/mo/live-waves/automate-2026-01-03-000000.json"
+
+# ---- (X) merge-overlap-index: the index's entries and, with --open, the open PRs that share a lane's files (/janitor) --
+X() { ( cd "$T" && bash "$S" merge-overlap-index "$@" 2>/dev/null ); }
+idx automate-2026-01-04-000000 "$T/gone"
+check "X1 the index lists the live wave and a stale entry with why, tab-separated" \
+  "$(X --repo o/n | cut -f1,2,5 | env LC_ALL=C sort | tr '\t\n' '|;')" \
+  "live|$R|main;stale|automate-2026-01-04-000000|the primary checkout is gone;"
+check "X1b --repo keeps only that repo's entries" "$(X --repo x/y | wc -l | tr -d ' ')" "0"
+rm -f "$T/mo/live-waves/automate-2026-01-04-000000.json"
+check "X2 --open: each open PR into the wave's base that shares a lane's file, with its grade and the lane's PR; own and changelog-only PRs skipped" \
+  "$(X --open --root "$PRIM" | grep -v '^live' | tr '\t\n' '|;')" \
+  "pr|77|$R|L1|simple|loomwright/scripts/a.sh|https://github.com/o/n/pull/901;pr|79|$R|L1|clean|docs/y.md|https://github.com/o/n/pull/901;"
+check "X3 --limit cuts the list and says so" "$(X --open --root "$PRIM" --limit 1 | grep -v '^live' | cut -f1 | tr '\n' ',')" "pr,open-more,"
+check "X4 a failed open-PR list is named, never silent" \
+  "$(: > "$T/open-fail"; X --open --root "$PRIM" | grep '^open-unreadable' | cut -f1,2; rm -f "$T/open-fail")" "$(printf 'open-unreadable\t%s' "$R")"
+check "X5 --open without --root is a usage error (exit 1)" "$( (cd "$T" && bash "$S" merge-overlap-index --open >/dev/null 2>&1); echo $?)" "1"
 
 # ---- (U) unreadable ------------------------------------------------------------------------------------------------
 sed -i.bak "s#reqs/l2.md#reqs/missing.md#" "$PRIM/.supervisor/automate/$R.lanes" && rm -f "$PRIM/.supervisor/automate/$R.lanes.bak"
@@ -253,10 +270,31 @@ if [ "$MT" != 129 ]; then
   check "G2 refuse: a complex conflict (the owner's line: hunks of 1 line) is denied" "$(gj 'gh pr merge 77' | tail -1)" "rc=2"
   check "G3 refuse: a shared file git merges cleanly (PR #78) is allowed" "$(gj 'gh pr merge 78' | tail -1)" "rc=0"
   ( cd "$T" && bash "$S" merge-overlap-policy accept 77 --repo o/n --owner-command /x >/dev/null )
+  check "G4a the owner's accept is reported as policy.accept_pending until the guard uses it" "$(mo 77 --repo o/n --json | jq -r .policy.accept_pending)" "true"
   check "G4 refuse + the owner's accept ⇒ allowed once, recorded on the parent run file" \
     "$(gj 'gh pr merge 77' | tail -1)|$(grep -c 'merge-overlap: owner accepted PR #77 over L1' "$PRIM/.supervisor/automate/$R.md")|$(gj 'gh pr merge 77' | tail -1)" "rc=0|1|rc=2"
+  check "G4b ... and false once used" "$(mo 77 --repo o/n --json | jq -r .policy.accept_pending)" "false"
   rm -f "$T/mo/policy/o__n.json"
 fi
+
+# ---- (D) merge-overlap-landed: what moved under a lane (network-free, as last fetched) -----------------------------
+MAINW="$T/mainw"; git clone -q "$ORIGIN" "$MAINW"
+sed -i.bak '5s/.*/landed line 5/' "$MAINW/loomwright/scripts/a.sh" && rm -f "$MAINW/loomwright/scripts/a.sh.bak"
+git -C "$MAINW" commit -q -am "fix: a thing (#1157)"
+echo q > "$MAINW/docs/q.md"; git -C "$MAINW" add -A; git -C "$MAINW" commit -q -m "docs: q (#1160)"
+echo b2 > "$MAINW/loomwright/scripts/b.sh"; git -C "$MAINW" commit -q -am "chore: b without a number"
+git -C "$MAINW" push -q origin HEAD:main
+LD() { ( cd "$T" && bash "$S" merge-overlap-landed "$@" 2>/dev/null ); }
+check "D0 before the lane fetches, origin/main has not moved under it (as last fetched)" "$(LD "$L1" --label L1)" "main moved under L1: 0 commit(s) since its merge-base, none shares its files"
+git -C "$L1" fetch -q origin
+SHA1157="$(git -C "$L1" log --format=%h -1 --grep='#1157' origin/main | cut -c1-7)"
+check "D1 the PR that landed on the lane's own file is named by number, with its sha and the shared file" \
+  "$(LD "$L1" --label L1)" "main moved under L1: #1157 ($SHA1157) shared loomwright/scripts/a.sh"
+SHAB="$(git -C "$L1" log --format=%h -1 origin/main | cut -c1-7)"
+check "D2 --files names the files to compare; a commit with no PR number is named by its sha" \
+  "$(LD "$L1" --label L1 --files 'loomwright/scripts/b.sh, docs/none.md')" "main moved under L1: ($SHAB) shared loomwright/scripts/b.sh"
+check "D3 nothing shared ⇒ the commit count, none shares" "$(LD "$L1" --label L1 --files docs/none.md)" "main moved under L1: 3 commit(s) since its merge-base, none shares its files"
+check "D4 an unreadable head ⇒ could not read, exit 0" "$(LD "$L1" --label L1 --head nope; echo "rc=$?")" "$(printf 'main moved under L1: could not read — no merge-base of nope with origin/main\nrc=0')"
 
 echo "test-merge-overlap: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

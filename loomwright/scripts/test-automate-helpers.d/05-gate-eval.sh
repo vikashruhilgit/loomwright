@@ -513,7 +513,7 @@ else
 fi
 git -C "$E_ROOT" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main >/dev/null 2>&1
 reset_live
-NORBB="$(mktemp -d)"; cp "$GWD/automate-helpers.sh" "$GWD/classify-risk.sh" "$GWD/rules-gate-verdict.sh" "$GWD/required-checks-rulesets.sh" "$GWD/protection-paid-plan.sh" "$GWD/checks-rollup.sh" "$NORBB/"
+NORBB="$(mktemp -d)"; cp "$GWD/automate-helpers.sh" "$GWD/classify-risk.sh" "$GWD/rules-gate-verdict.sh" "$GWD/required-checks-rulesets.sh" "$GWD/protection-paid-plan.sh" "$GWD/automate-lanes.sh" "$GWD/checks-rollup.sh" "$NORBB/"
 printf '%s' "$(pass_ctx)" > "$WD/ctx.json"; rm -f "$GH_STUB_DIR/merge.log"
 RUN_OUT="$( env PATH="$BIN:$PATH" GH_STUB_DIR="$GH_STUB_DIR" HOME="$WD/nohome" GIT_CEILING_DIRECTORIES="$WD" bash "$NORBB/automate-helpers.sh" gate-eval "$PR" "$WD/ctx.json" --root "$E_ROOT" 2>/dev/null )"
 if [ "$RUN_OUT" = "PARK: base_branch_unresolved" ] && [ "$(merges)" -eq 0 ]; then

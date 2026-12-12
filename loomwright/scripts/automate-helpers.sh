@@ -576,6 +576,66 @@ _ge_protection_class() {
 # base_branch_mismatch.
 # New reason added by ready-sha-missing-not-head-sha-moved (cond 2, checked before the head
 # comparison): ready_sha_missing (an absent / null / "" ctx `ready_sha` — no head moved).
+#   cond 8  (Studio D80) evaluated AFTER cond 7: the merge does not break a live parallel wave
+#           beyond the owner's line. The gate ITSELF invokes the sibling
+#           `"$(dirname "$0")/automate-lanes.sh" merge-overlap <url> --json` (no ctx input feeds it;
+#           a ctx `merge_overlap` key is refused as gate-owned) and reads the repo's policy from that
+#           document (`.policy.mode`), or, when the document is unusable, from
+#           `merge-overlap-policy get --json`; a policy that cannot be read is `warn`, the reader's own
+#           default. `off` ⇒ holds silently, without the check. `refuse` with `conflict_grade ==
+#           "complex"` ⇒ `PARK: merge_overlap (complex conflict — L<k> <pr>: <files>; …)`; `refuse` with
+#           the check failed (`check_failed`, the helper absent, non-zero exit or not a v1 document) ⇒
+#           `PARK: merge_overlap (could not check: <why>)` (fail CLOSED). Every other case holds; a
+#           `conflict`, `overlap` or `unreadable` state, or a failed check under `warn`, prints ONE
+#           `merge-overlap: <summary>` line before the verdict, which the driver carries onto its
+#           Progress line (never silent). A `simple` conflict never parks: the lane resolves it at its
+#           next base merge. New reason: merge_overlap.
+# _ge_merge_overlap <pr url> <root> — condition 8's one judgement (header, cond 8). Prints a `PARK: merge_overlap (…)`
+# line, a `merge-overlap: …` notice line, or nothing (holds silently).
+_ge_merge_overlap() {
+  local url="$1" root="$2" lh doc="" mode="" slug why
+  lh="$(dirname "$0")/automate-lanes.sh"
+  slug="$(printf '%s' "$url" | sed -nE 's#^https?://github\.com/([^/]+/[^/]+)/pull/[0-9]+/?$#\1#p')"
+  if [ -f "$lh" ]; then
+    doc="$(cd "$root" 2>/dev/null && bash "$lh" merge-overlap "$url" --json 2>/dev/null)" || doc=""
+  fi
+  if printf '%s' "$doc" | "$JQ" -e 'type == "object" and .schema_version == 1 and (.state | type) == "string"' >/dev/null 2>&1; then
+    mode="$(printf '%s' "$doc" | "$JQ" -r '.policy.mode // empty' 2>/dev/null)"
+  else
+    doc=""
+    if [ -f "$lh" ]; then
+      mode="$(cd "$root" 2>/dev/null && bash "$lh" merge-overlap-policy get ${slug:+--repo "$slug"} --json 2>/dev/null | "$JQ" -r '.mode // empty' 2>/dev/null)"
+    fi
+  fi
+  case "$mode" in warn|refuse|off) ;; *) mode=warn ;; esac
+  [ "$mode" = off ] && return 0
+  if [ -z "$doc" ]; then
+    if [ -f "$lh" ]; then why="the check gave no merge-overlap document"; else why="automate-lanes.sh not found beside the gate"; fi
+  elif [ "$(printf '%s' "$doc" | "$JQ" -r '.check_failed == true')" = true ]; then
+    why="$(printf '%s' "$doc" | "$JQ" -r '.why // "the check failed"')"
+  else
+    why=""
+  fi
+  if [ -n "$why" ]; then
+    if [ "$mode" = refuse ]; then printf 'PARK: merge_overlap (could not check: %s)\n' "$why"
+    else printf 'merge-overlap: could not check: %s\n' "$why"; fi
+    return 0
+  fi
+  local state grade lanes
+  state="$(printf '%s' "$doc" | "$JQ" -r '.state')"
+  grade="$(printf '%s' "$doc" | "$JQ" -r '.conflict_grade // ""')"
+  # one `L<k> <pr or "no PR yet">: <conflict grade>, <files>` entry per lane, "; "-joined
+  lanes="$(printf '%s' "$doc" | "$JQ" -r '[.lanes[]? | "\(.lane) \(.pr // "no PR yet"): \(.conflict_grade // "shared files only"), \((.shared // []) | join(", "))"] | join("; ")')"
+  if [ "$mode" = refuse ] && [ "$grade" = complex ]; then
+    printf 'PARK: merge_overlap (complex conflict — %s)\n' "$lanes"; return 0
+  fi
+  case "$state" in
+    conflict|overlap) printf 'merge-overlap: %s%s — %s\n' "$state" "${grade:+ ($grade)}" "$lanes" ;;
+    unreadable) printf 'merge-overlap: unreadable — %s\n' "$(printf '%s' "$doc" | "$JQ" -r '[.unreadable[]? | "\(.lane // .run): \(.why)"] | join("; ")')" ;;
+  esac
+  return 0
+}
+
 gate_eval() {
   local url="$1" ctx="$2"
   shift 2 2>/dev/null || true
@@ -598,7 +658,7 @@ gate_eval() {
   local _ge_k
   for _ge_k in high_risk risk_reasons head_sha base review_decision \
                unresolved_human_thread protection_enforceable checks_green rubric_satisfied \
-               rules_gate rules_ok rules_check; do
+               rules_gate rules_ok rules_check merge_overlap; do
     if "$JQ" -e --arg k "$_ge_k" 'has($k)' "$ctx" >/dev/null 2>&1; then
       echo "PARK: ctx_carries_gate_owned_key"; return 0
     fi
@@ -1211,6 +1271,14 @@ GEPARTS
         echo "PARK: rules_gate_unreadable"; return 0 ;;
     esac
   fi
+
+  # Condition 8 (Studio D80) — merge overlap with a live parallel wave; see the header.
+  local ov_line
+  ov_line="$(_ge_merge_overlap "$url" "$root")"
+  case "$ov_line" in
+    "PARK: "*) printf '%s\n' "$ov_line"; return 0 ;;
+    ?*) printf '%s\n' "$ov_line" ;;
+  esac
 
   # ALL conditions hold — the ONLY sanctioned `gh pr merge --squash` in the plugin (§11).
   # `--match-head-commit` binds the merge to `live_head`, the exact SHA conditions 2

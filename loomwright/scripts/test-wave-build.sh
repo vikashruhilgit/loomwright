@@ -557,6 +557,9 @@ KW="$(kept_wt "$out")"
 check "W10k mutation: gen.json NOT declared ⇒ the same conflict STOPs merge_conflict (the table, not a hard-coded path, decides)" \
   "$rc:$(printf '%s\n' "$out" | tail -n1)" \
   "2:wave-build: STOPPED — conflict merging L2 (PR #68) in gen.json — integrate by hand per wave-plan's conflict rules; worktree kept at $KW"
+check "W10k2 the merge_conflict stop is preceded by ONE landed line (D80, merge-overlap-landed): a lane-vs-lane conflict, nothing landed on main" \
+  "$(printf '%s\n' "$out" | tail -n2 | head -n1)" \
+  "wave-build: landed — main moved under L2: 0 commit(s) since its merge-base, none shares its files"
 drop_local "$KW" "wave/$J-w1"
 
 # W10l the repo's own table declares loomwright/capabilities.json with its generator (the live case)

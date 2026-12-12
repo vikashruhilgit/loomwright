@@ -39,7 +39,7 @@
 #   identity changes (a pid recycled, a lock re-taken, a sweep verdict or would-remove set changed, a
 #   look-alike's session ended) gets a NEW id, so
 #   `act` with the old id refuses it. Kinds: reg fin unreg scan lock lane leaks wave wt wtp br brkept
-#   cfgbak mw mpf ret slot caf sib ext unk orph plugv nm scratch.
+#   cfgbak mw mpf ret slot caf sib ext unk orph plugv nm scratch ovst ovpr.
 #
 # GROUPS (this order; the closed list):
 #   processes        `proc-registry.sh list --scan`: a running entry ⇒ none; overdue / orphaned ⇒
@@ -98,6 +98,13 @@
 #                    and the folder holds nothing else; otherwise none, the reason naming which check failed
 #                    (FAIL-CLOSED: an unreadable lane-status is none). Its identity carries the sorted entry
 #                    list, so a folder that changed after the report gets a new id.
+#                    Then merge overlap (Studio D80), report only, from ONE `automate-lanes.sh merge-overlap-index
+#                    --open --root <run root>`: an `ovst` row per live-wave index entry that is not live (stale,
+#                    with why; merge-overlap never compares it) ⇒ none, and an `ovpr` row per open PR into a live
+#                    wave's base under this run root that shares a file with one of its lanes (its files, the
+#                    conflict grade merge-overlap read, the lane's PR) ⇒ none. A PR or list it could not read is
+#                    an unknown row; a list cut at its limit, or a checkout with no GitHub origin, is a note. Network: one `gh pr list` per live wave
+#                    and merge-overlap's own bounded reads per open PR (at most 20).
 #   worktrees        `automate-helpers.sh sweep --root <run root>` (dry run; sweep lists every worktree from
 #                    the primary and reads lanes under `<run root>-lanes/` too; it already runs
 #                    `worktree-salvage.sh --check-ignored` per worktree, so a worktree is removable only
@@ -222,6 +229,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 JR_PR="$HERE/proc-registry.sh"
 JR_RL="$HERE/run-lock.sh"
 JR_AH="$HERE/automate-helpers.sh"
+JR_AL="$HERE/automate-lanes.sh"
 JR_CS="$HERE/ci-slot.sh"
 JR_RS="$HERE/retention-sweep.sh"
 JQ="${LOOMWRIGHT_JQ_BIN:-jq}"
@@ -641,6 +649,37 @@ _jr_c_lanes() {
   [ "$found" = 1 ] || _jr_note "$g" "no lane table under $JR_RUN/.supervisor/automate/"
   [ "$skipped" -eq 0 ] || _jr_note "$g" "$skipped wave(s) with every lane removed (a wave folder still on disk is a wave row)"
   _jr_c_waves "$busy" "$closed"
+  _jr_c_overlap
+  return 0
+}
+
+# _jr_c_overlap — merge overlap (Studio D80), report only: one `ovst` row per live-wave index entry that is not live
+# (merge-overlap never compares it), and one `ovpr` row per open PR into a live wave's base under this run root that
+# shares a file with one of its lanes, with the conflict grade merge-overlap read. Both from `automate-lanes.sh
+# merge-overlap-index --open --root <run root>`, run once; janitor compares nothing itself.
+_jr_c_overlap() {
+  local g=lanes out k a b c d e f h n=0
+  [ -f "$JR_AL" ] || { _jr_unknown "$g" "merge-overlap-index" "(automate-lanes.sh not found)"; return 0; }
+  out="$(bash "$JR_AL" merge-overlap-index --open --root "$JR_RUN" 2>/dev/null)" \
+    || { _jr_unknown "$g" "merge-overlap-index" "exited non-zero"; return 0; }
+  while IFS="$T" read -r k a b c d e f; do
+    case "$k" in
+      stale)
+        _jr_row ovst "$g" "ovst|$e|$d" "live-wave index entry $a" "the merge-overlap index" "" "stale — $d" \
+          "$e; primary $b; repo $c" none \
+          "report only — merge-overlap never compares a stale entry; fleet-closeout removes an entry when its run finalizes, so delete $e by hand once that run is gone" ;;
+      pr)
+        n=$((n + 1))
+        _jr_row ovpr "$g" "ovpr|$a|$b|$c|$d|$e" "open PR #$a shares files with lane $c of $b" "run $b" "" \
+          "$( [ "$d" = shared ] && echo "shares files" || echo "shares files, conflict: $d")" "files: $e; lane PR: $f" none \
+          "report only — merging PR #$a into the base reaches lane $c at its next base merge; the merge guard warns or refuses at merge time per the repo's policy (\`automate-lanes.sh merge-overlap-policy get\`)" ;;
+      pr-unreadable) _jr_unknown "$g" "merge-overlap PR #$a" "$b" ;;
+      open-unreadable) _jr_unknown "$g" "merge-overlap-index --open ($a)" "$b" ;;
+      open-skipped) _jr_note "$g" "open PRs into wave $a's base not checked: $b" ;;
+      open-more) _jr_note "$g" "open PRs into wave $a's base: only the first $b were checked against its lanes" ;;
+      unavailable) _jr_note "$g" "merge-overlap index: $a" ;;
+    esac
+  done <<<"$out"
   return 0
 }
 
@@ -1194,7 +1233,7 @@ _jr_json() {
 # ---- act ----------------------------------------------------------------------------------------------
 _jr_group_of_id() {
   case "$1" in
-    reg-*|fin-*|unreg-*|scan-*) echo processes ;; orph-*) echo checkout-orphans ;; plugv-*|nm-*|scratch-*) echo storage ;; lock-*) echo locks ;; lane-*|leaks-*|wave-*) echo lanes ;;
+    reg-*|fin-*|unreg-*|scan-*) echo processes ;; orph-*) echo checkout-orphans ;; plugv-*|nm-*|scratch-*) echo storage ;; lock-*) echo locks ;; lane-*|leaks-*|wave-*|ovst-*|ovpr-*) echo lanes ;;
     wt-*|wtp-*|br-*|brkept-*) echo worktrees ;; cfgbak-*|mw-*|mpf-*|ret-*|runfin-*) echo stale-state ;;
     slot-*|caf-*|sib-*) echo plugin-adjacent ;; ext-*) echo not-the-plugins ;; unk-*) echo unknown ;; *) echo "" ;;
   esac

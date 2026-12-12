@@ -83,6 +83,28 @@ exit 0
 RULES
 chmod +x "$GWD/rules-gate-verdict.sh"
 
+# Condition 8's sibling automate-lanes.sh (Studio D80) — likewise a STUB beside the gate
+# copy: it logs its argv to overlap-called.log and echoes overlap.json for `merge-overlap`
+# (policy.json for `merge-overlap-policy`); overlap-exit makes it fail. reset_live removes
+# both, so the stub answers `no_live_wave` under `warn` and every PRE-EXISTING gate case
+# MERGEs/PARKs exactly as before.
+cat > "$GWD/automate-lanes.sh" <<'LANES'
+#!/usr/bin/env bash
+set -u
+d="${GH_STUB_DIR:-/nonexistent}"
+printf '%s\n' "$*" >> "$d/overlap-called.log" 2>/dev/null
+[ -f "$d/overlap-exit" ] && exit "$(cat "$d/overlap-exit")"
+case "${1:-}" in
+  merge-overlap)
+    if [ -f "$d/overlap.json" ]; then cat "$d/overlap.json"
+    else printf '%s\n' '{"schema_version":1,"pr":1,"repo":"o/r","base":"main","state":"no_live_wave","check_failed":false,"why":null,"policy":{"mode":"warn","source":"default","note":null,"simple":{"max_files":2,"max_hunks":3,"max_hunk_lines":20}},"conflict_grade":null,"waves":[],"lanes":[],"unreadable":[],"stale":[]}'; fi ;;
+  merge-overlap-policy)
+    if [ -f "$d/policy.json" ]; then cat "$d/policy.json"; else printf '%s\n' '{"schema_version":1,"repo":"o/r","mode":"warn","source":"default","note":null}'; fi ;;
+esac
+exit 0
+LANES
+chmod +x "$GWD/automate-lanes.sh"
+
 # Fixture artifact files the gate cross-checks/parses ITSELF (cond 1 cross-check,
 # cond 5 rubric) — no longer caller-asserted ctx fields.
 RHR="$WD/review-heal-result.md"
@@ -121,6 +143,7 @@ reset_live() {
   rm -f "$GH_STUB_DIR/merge-fail" "$GH_STUB_DIR/merge-time-head" "$GH_STUB_DIR/risk-called.log"
   printf '%s\n' "$RULES_NONE" > "$GH_STUB_DIR/rules.json"
   rm -f "$GH_STUB_DIR/rules-exit" "$GH_STUB_DIR/rules-called.log"
+  rm -f "$GH_STUB_DIR/overlap.json" "$GH_STUB_DIR/policy.json" "$GH_STUB_DIR/overlap-exit" "$GH_STUB_DIR/overlap-called.log"
 }
 
 # A fully-passing ctx (the SHRUNK shape — exactly the 6 allowed keys).
