@@ -23,7 +23,8 @@
 #       sample with its `PARK:` line scores 4/4; a `PARK: ready_for_release` line, a fenced
 #       REVIEW_HEAL_RESULT block and an unfenced `*_RESULT` block carrying `decision: READY` cost
 #       nothing, nor do a `## REVIEW_HEAL_RESULT` token-only heading block and a `SUPERVISOR_RESULT:`
-#       opener block; an unexplained term in prose AFTER such a block is still caught, and so is one
+#       opener block, each also with blank lines between opener and body (the Markdown shape); an
+#       unexplained term in prose AFTER such a block (after its body's blank line) is still caught, and so is one
 #       after a line that only NAMES a block (a bullet, a backticked sentence, a heading with more
 #       words) or opens with a backticked `PARK:` — those lines are prose
 #   C   the committed samples/before set under the real glossary: every row scored, none NOT_SCORED
@@ -284,6 +285,25 @@ mk "$M" colonblock "${mhead}SUPERVISOR_RESULT:
 
 The checks passed.
 " 'SUPERVISOR_RESULT'
+# the Markdown shape: opener, blank line(s), body — the blanks after the opener do not end the block
+mk "$M" headblank "${mhead}## REVIEW_HEAL_RESULT
+
+
+- decision: READY
+- termination_reason: converged
+
+The checks passed.
+" 'REVIEW_HEAL_RESULT'
+mk "$M" colonblank "${mhead}SUPERVISOR_RESULT:
+
+- status: READY
+" 'SUPERVISOR_RESULT'
+mk "$M" headblankafter "${mhead}## REVIEW_HEAL_RESULT
+
+- decision: READY
+
+The lane stopped.
+" 'REVIEW_HEAL_RESULT'
 # a line that only NAMES a result block, or quotes a PARK: code, is prose — what follows it is still read
 mk "$M" namebullet "${mhead}- REVIEW_HEAL_RESULT: decision READY (ready to merge)
 - the lane L8 drain stopped
@@ -304,6 +324,9 @@ expect "M an unfenced *_RESULT block through the next blank line is not an unexp
 expect "M an unexplained term in prose after a machine-read block is still caught" afterblock "3/4 outcome_first:1 decision_stated:1 terms_explained:0"
 expect "M a heading that is only the ## REVIEW_HEAL_RESULT token opens a block" headblock "4/4"
 expect "M a bare SUPERVISOR_RESULT: opener line opens a block" colonblock "4/4"
+expect "M a ## REVIEW_HEAL_RESULT heading, blank lines, then its body is one block" headblank "4/4"
+expect "M a SUPERVISOR_RESULT: opener, a blank line, then its body is one block" colonblank "4/4"
+expect "M prose after the body's terminating blank line is still read" headblankafter "3/4 outcome_first:1 decision_stated:1 terms_explained:0"
 expect "M a prose bullet naming a *_RESULT block is prose, the next line still read" namebullet "3/4 outcome_first:1 decision_stated:1 terms_explained:0"
 expect "M a backticked *_RESULT name in a sentence is prose, the next line still read" namesentence "3/4 outcome_first:1 decision_stated:1 terms_explained:0"
 expect "M a heading with words after the *_RESULT token is prose, the next line still read" nameheading "3/4 outcome_first:1 decision_stated:1 terms_explained:0"

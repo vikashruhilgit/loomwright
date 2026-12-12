@@ -18,7 +18,8 @@
 #                    more words. Machine-read text is not prose and is skipped: a line opening with
 #                    `PARK:` (no bullet, no backtick), a fenced block (``` or ~~~), and a `*_RESULT`
 #                    block (a line that is only a `<NAME>_RESULT` token, optionally with a trailing `:` or
-#                    as an ATX heading `## <NAME>_RESULT`, through the next blank line; a bullet, sentence
+#                    as an ATX heading `## <NAME>_RESULT`, through the first blank line after its body —
+#                    blank lines straight after the opener are skipped; a bullet, sentence
 #                    or heading with other words on it is prose) — skills/plain-language/SKILL.md keeps those
 #                    byte-identical, so a term inside them is never the owner-facing first occurrence
 #   details_kept     every keep.txt literal is in the report (fixed-string match)
@@ -49,7 +50,7 @@ PLUGIN="$(cd "$SUITE/../.." && pwd)"
 GLOSSARY="${PLAIN_LANGUAGE_GLOSSARY:-$PLUGIN/skills/plain-language/glossary.json}"
 
 case "${1:-}" in
-  -h|--help) sed -n '2,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,36p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
 [ "$#" -le 1 ] || { echo "score.sh: usage: score.sh [<samples dir>]" >&2; exit 2; }
 SAMPLES="${1:-$SUITE/samples/before}"
@@ -88,14 +89,18 @@ summary_of() {
 ere_quote() { printf '%s' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'; }
 
 # prose_of <report> — the report with its machine-read lines blanked (a `PARK:` line, a fenced block, a
-# `*_RESULT` block through the next blank line); line count kept. Both openers are matched on the RAW line,
-# never a markup-stripped copy, so a prose bullet or sentence that merely names one is still prose
+# `*_RESULT` block through the first blank line after its body); line count kept. Both openers are matched on the RAW line,
+# never a markup-stripped copy, so a prose bullet or sentence that merely names one is still prose.
+# A `*_RESULT` block is `result` 1 from its opener until its first non-blank body line, then 2: blank
+# lines straight after the opener (the Markdown heading, blank line, body shape) are skipped, and only a
+# blank line AFTER a body line ends the block
 prose_of() {
   awk '
     { line = $0; sub(/\r$/, "", line) }
     fence { if (line ~ /^[ \t]*(```|~~~)/) fence = 0; print ""; next }
     line ~ /^[ \t]*(```|~~~)/ { fence = 1; print ""; next }
-    result { if (line !~ /[^ \t]/) { result = 0; print; next } print ""; next }
+    result && line !~ /[^ \t]/ { if (result == 2) result = 0; print ""; next }
+    result { result = 2; print ""; next }
     line ~ /^[ \t]*PARK:/ { print ""; next }
     line ~ /^[ \t]*(#+[ \t]+)?[A-Z][A-Z0-9_]*_RESULT:?[ \t]*$/ { result = 1; print ""; next }
     { print line }' "$1"

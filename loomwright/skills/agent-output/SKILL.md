@@ -190,6 +190,10 @@ Before outputting:
 ### Orchestrator Output (Abbreviated)
 
 ```markdown
+Done: planned the login check as two tasks, the check itself and its tests.
+Not done: no code is written yet.
+Your decision: none
+
 ## Context Read
 **Project:** ~/my-app
 **Architecture:** NestJS + PostgreSQL
@@ -221,6 +225,10 @@ bd claim BD-48
 ### Standalone Code Reviewer Output (Abbreviated — a manually-tracked review, not an Orchestrator subtask)
 
 ```markdown
+Done: reviewed the login check; it passed with no problems found.
+Not done: nothing.
+Your decision: none
+
 ## Context Read
 **Review Scope:** src/auth/jwt.guard.ts
 
