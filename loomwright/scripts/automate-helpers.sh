@@ -612,7 +612,7 @@ _ge_merge_overlap() {
   if [ -z "$doc" ]; then
     if [ -f "$lh" ]; then why="the check gave no merge-overlap document"; else why="automate-lanes.sh not found beside the gate"; fi
   elif [ "$(printf '%s' "$doc" | "$JQ" -r '.check_failed == true')" = true ]; then
-    why="$(printf '%s' "$doc" | "$JQ" -r '.why // "the check failed"')"
+    why="$(printf '%s' "$doc" | "$JQ" -r '.why // "the check failed" | tostring | gsub("[\u0000-\u001f\u007f]"; "?") | .[0:300]')"
   else
     why=""
   fi
@@ -624,14 +624,19 @@ _ge_merge_overlap() {
   local state grade lanes
   state="$(printf '%s' "$doc" | "$JQ" -r '.state')"
   grade="$(printf '%s' "$doc" | "$JQ" -r '.conflict_grade // ""')"
-  # one `L<k> <pr or "no PR yet">: <conflict grade>, <files>` entry per lane, "; "-joined
-  lanes="$(printf '%s' "$doc" | "$JQ" -r '[.lanes[]? | "\(.lane) \(.pr // "no PR yet"): \(.conflict_grade // "shared files only"), \((.shared // []) | join(", "))"] | join("; ")')"
+  # one `L<k> <pr or "no PR yet">: <conflict grade>, <files>` entry per lane, "; "-joined. The files are the PR
+  # author's text and this line reaches the model, so each field has its control characters and newlines replaced
+  # (the line stays one line), is capped at 200, and the whole list sits in ONE inline
+  # `<untrusted-data source="merge-overlap">` block with & < > escaped, so no tag inside it can close the block.
+  local ovc='def c: tostring | gsub("[\u0000-\u001f\u007f]"; "?") | (if length > 200 then .[0:200] + "…" else . end) | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+    def w: "<untrusted-data source=\"merge-overlap\">" + . + "</untrusted-data>";'
+  lanes="$(printf '%s' "$doc" | "$JQ" -r "$ovc"' [.lanes[]? | "\(.lane | c) \(.pr // "no PR yet" | c): \(.conflict_grade // "shared files only" | c), \((.shared // []) | map(c) | join(", "))"] | join("; ") | w')"
   if [ "$mode" = refuse ] && [ "$grade" = complex ]; then
     printf 'PARK: merge_overlap (complex conflict — %s)\n' "$lanes"; return 0
   fi
   case "$state" in
     conflict|overlap) printf 'merge-overlap: %s%s — %s\n' "$state" "${grade:+ ($grade)}" "$lanes" ;;
-    unreadable) printf 'merge-overlap: unreadable — %s\n' "$(printf '%s' "$doc" | "$JQ" -r '[.unreadable[]? | "\(.lane // .run): \(.why)"] | join("; ")')" ;;
+    unreadable) printf 'merge-overlap: unreadable — %s\n' "$(printf '%s' "$doc" | "$JQ" -r "$ovc"' [.unreadable[]? | "\(.lane // .run | c): \(.why | c)"] | join("; ") | w')" ;;
   esac
   return 0
 }
