@@ -277,7 +277,8 @@ _lanes_resolve() {
   esac
 }
 
-# _lanes_timeline <runfile> <supervisor_dir> <now_epoch> <state> <last_launch_utc> [<lane session id>] — the lane's step timeline:
+# _lanes_timeline <runfile> <supervisor_dir> <now_epoch> <state> <last_launch_utc> [<lane session id>] [<live JSON> (phase.sh, the
+# paragraph above _lanes_live_json)] — the lane's step timeline:
 # {started_at, current, label, steps: [{id, name, state, started_at, ended_at, duration_s, lines}],
 #  phase, phase_status, phases: [{phase, at}]} — the last three the lane's Supervisor's (null / []). The seven steps are the per-item loop as
 # a lane records it: pick · plan (Launch Pad) · build (Supervisor up to the PR) · heal (Phase 4.5) ·
@@ -313,7 +314,7 @@ _lanes_resolve() {
 # blocked, an escalated build) reaches no step of its own — it joins the furthest step reached, which the
 # lane state then colors, and every later step stays `pending`. Fail-SAFE: anything unreadable ⇒ `null`.
 _lanes_timeline() {
-  local rf="$1" sm="$2/state.md" now="$3" state="$4" llu="$5" lsid="${6:-}" out sid
+  local rf="$1" sm="$2/state.md" now="$3" state="$4" llu="$5" lsid="${6:-}" lv="${7:-null}" out sid
   PROGRESS_PLAN_END_JQ=""; . "${LOOMWRIGHT_LANES_PROGRESS_MATCH:-$HERE/progress-line-match.sh}" 2>/dev/null   # the one plan-end matcher
   # Validated, never trusted by exit code: under `pipefail` an absent state.md fails the pipeline even
   # when jq printed a good object, and an `|| printf null` there would emit two JSON texts.
@@ -336,8 +337,10 @@ _lanes_timeline() {
     sid="$([ -f "$sm" ] && sed -nE 's/^- session_id:[[:space:]]*//p' "$sm" 2>/dev/null | head -1 | tr -cd 'A-Za-z0-9_-')"
     [ -n "$sid" ] && [ -f "$2/logs/$sid.jsonl" ] && jq -R -r 'fromjson? | select(.event? == "pr_created")
       | "E\tpr_created\t\(.ts // "")\t\(.url // "" | gsub("[\t\n]"; " "))"' "$2/logs/$sid.jsonl" 2>/dev/null
+    jq -r 'select(type == "object") | (.phase as $p | {"launch-pad": "plan", "supervisor": "build", "drain": "drain"}[$p // "" | tostring] | select(. != null) | "L\t\(.)\t\($p)"),
+      (select((.pr | type) == "string" and (.pr | startswith("https://"))) | "E\tpr_created\t\(.pr_created_at // "")\t\(.pr | gsub("[\t\n ]"; ""))")' <<<"$lv" 2>/dev/null
     true
-  } | jq -R -s -c --arg state "$state" --arg llu "$(_lanes_dash "$llu")" --arg lsid "$(_lanes_dash "$lsid")" --argjson now "$now" "${PROGRESS_PLAN_END_JQ:-def plan_end: false;}"'
+  } | jq -R -s -c --arg state "$state" --arg llu "$(_lanes_dash "$llu")" --arg lsid "$(_lanes_dash "$lsid")" --arg psid "$(jq -r '.session_id // empty' <<<"$lv" 2>/dev/null)" --argjson now "$now" "${PROGRESS_PLAN_END_JQ:-def plan_end: false;}"'
     def ep: (try fromdateiso8601 catch null);
     def clip(n): if length > n then .[0:n - 1] + "…" else . end;
     def ids: ["pick", "plan", "build", "heal", "drain", "decide", "merge"];
@@ -373,7 +376,7 @@ _lanes_timeline() {
     | (($s.created // "") | ep) as $se
     | ($se != null and ($pick == null or $se >= $pick.e)) as $sup
     | ($se == null and ($s.status // "") == "running" and $state == "running" and ($s.phase // "") != "") as $live
-    | ($lsid != "" and ($s.session_id // "") == $lsid) as $own
+    | (($lsid != "" and ($s.session_id // "") == $lsid) or ($psid != "" and ($s.session_id // "") == $psid)) as $own
     | (($live or $own) and ($s.phase // "") != "") as $ph
     | ([$p[] | . as $x | ($x.text | cls)[] | {step: ., ts: $x.ts, e: $x.e, text: $x.text}]
        + (if $sup then
@@ -393,7 +396,8 @@ _lanes_timeline() {
             [$rows[] | select(.[0] == "E" and .[1] == "pr_created") | {ts: .[2], e: (.[2] | ep), url: (.[3] // "")}
                | select(.e != null and .e >= $pick.e)] | sort_by(.e) | .[0:1]
             | map({step: "heal", ts, e, text: ("Supervisor opened the PR" + (if .url == "" then "" else " " + .url end) + " — Phase 4.5")})
-          end)) as $ev0
+          end)
+       + [$rows[] | select(.[0] == "L") | {step: .[1], ts: null, e: null, text: ("live: " + .[2] + " phase session running")}]) as $ev0
     | ([($ev0[] | select(.step != "park") | .step), (if $ph then ($s.phase | sstep) else empty end) | ord] | max // 0) as $reach
     | [$ev0[] | if .step == "park" then .step = (if $reach >= ("drain" | ord) then "merge" else ids[$reach] end) else . end] as $ev
     | ([($ev[] | .step), (if $ph then ($s.phase | sstep) else empty end) | ord] | max // 0) as $far
@@ -433,20 +437,6 @@ _lanes_timeline() {
        phases: (if $sup then [$rows[] | select(.[0] == "D") | {phase: .[1], at: .[2]}] | group_by(.phase) | map(min_by(.at)) | sort_by(.at)
                 else [] end)}' 2>/dev/null)"
   if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$out"; then printf '%s' "$out"; else printf 'null'; fi
-}
-
-# _lanes_salvaged_sup <lanes_root> <lane> — the newest copy lane-remove kept of <lane>'s clone (its
-# `salvage/<lane>-removed-<UTC stamp>-<pid>/` dir, the clone's `.supervisor/` saved as `supervisor/`), or nothing.
-# The stamp sorts by time, so the glob's last match is the newest; `L1-` never matches L10's copies.
-_lanes_salvaged_sup() {
-  local d best=""
-  for d in "$1/salvage/$2-removed-"*; do [ -d "$d/supervisor" ] && best="$d"; done
-  printf '%s' "$best"
-}
-
-# _lanes_salvage_time <salvage_dir> — the UTC time in its name (`…-20261015T022615Z-<pid>`) as ISO 8601, or nothing.
-_lanes_salvage_time() {
-  printf '%s' "${1##*/}" | sed -n 's/.*-\([0-9][0-9][0-9][0-9]\)\([0-9][0-9]\)\([0-9][0-9]\)T\([0-9][0-9]\)\([0-9][0-9]\)\([0-9][0-9]\)Z-[0-9]*$/\1-\2-\3T\4:\5:\6Z/p'
 }
 
 # _lanes_last_dated <runfile> — the time of its last dated `## Progress` line, or nothing.
@@ -567,21 +557,22 @@ _lanes_lane_json() {
   tst="$state"; [ "$oc" = done ] && tst=done
   # host mode: a live lane's Supervisor state and session logs sit in its own host state dir (_lanes_state_sup)
   local tsup="$sup"; [ "$sup" = "$path/.supervisor" ] && tsup="$(_lanes_state_sup "$path")"
-  tl="$(_lanes_timeline "$rf" "$tsup" "$now" "$tst" "$llu" "$sid")"
+  local lv rbr prsrc; IFS="$(printf '\t')" read -r lv pr prsrc rbr <<<"$(_lanes_live_merge "$state" "$path" "$root" "$lane" "$run" "$rf" "$tsup" "$(_lanes_dash "$pr")" "$(_lanes_runfile_branch "$rf")")"
+  tl="$(_lanes_timeline "$rf" "$tsup" "$now" "$tst" "$llu" "$sid" "$lv")"
   jq -e 'type == "object" or . == null' >/dev/null 2>&1 <<<"$tl" || tl=null
   jq -n -c --arg lane "$lane" --arg path "$path" --arg item "$(_lanes_dash "$item")" --arg run "$run" --argjson pdg "$pdg" --argjson tl "$tl" \
     --arg state "$state" --arg reason "$reason" --arg pid "$(_lanes_dash "$pid")" --arg sid "$(_lanes_dash "$sid")" \
     --arg llu "$(_lanes_dash "$llu")" --arg status "$(_lanes_dash "$status")" --arg pause "$(_lanes_dash "$pause")" \
     --arg pr "$(_lanes_dash "$pr")" --arg prs "$prs" --arg lp "$(_lanes_dash "$lp")" --arg lm "$lm" --arg la "$la" \
     --argjson qs "$qs" --argjson ci "$cij" --arg held "$held" --arg rdf "$rdf" --arg rds "$rds" --arg rdsum "$rdsum" \
-    --arg br "$(_lanes_runfile_branch "$rf")" --arg oc "$oc" --arg ended "$ended" \
+    --arg br "$(_lanes_dash "$rbr")" --arg prsrc "$(_lanes_dash "$prsrc")" --arg lph "$(jq -r '.phase // empty' <<<"$lv" 2>/dev/null)" --arg oc "$oc" --arg ended "$ended" \
     'def n: if . == "" then null else . end;
      {lane: $lane, path: $path, item: $item, run_id: $run, state: $state, reason: $reason, pid: ($pid | n),
       session_id: ($sid | n), last_launch_utc: ($llu | n), run_status: ($status | n), pause_reason: ($pause | n),
       pr: ($pr | n), pr_state: ($prs | n), branch: ($br | n), last_progress: $lp, last_actions: ($la | split("\n") | map(select(. != ""))),
       last_message: $lm, questions: $qs, ci_slot: $ci, held_for_load: ($held | n),
       readiness: (if $rds == "" then null else {score: $rds, summary: $rdsum, file: $rdf} end), policy: $pdg,
-      started_at: ($tl.started_at // ($llu | n)), ended_at: ($ended | n), outcome: ($oc | n), timeline: $tl}'
+      started_at: ($tl.started_at // ($llu | n)), ended_at: ($ended | n), outcome: ($oc | n), timeline: $tl, pr_source: ($prsrc | n), live_phase: ($lph | n)}'
 }
 
 # _lanes_status_doc <table> <parent> <primary> — the full lane-status JSON document.

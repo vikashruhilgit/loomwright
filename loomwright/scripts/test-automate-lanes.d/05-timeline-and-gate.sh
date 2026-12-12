@@ -217,7 +217,7 @@ aj_state '| 1 | INIT | guard_armed: ok | none |' '| 2 | SELF_HEAL | fix iteratio
 check "AJ8p … its SELF_HEAL table rows reach Heal on a stopped lane (AJ8g's case, now with identity)" \
   "$(ajo died "$AJSID" | jq -r '"\(.current)|\(.steps[3].state)|\(.steps[3].lines[0])"')" "heal|trouble|Supervisor SELF_HEAL: fix iteration 1"
 aj_state '| 1 | INIT | guard_armed: ok | none |' '| 2 | EXECUTE | subtask 1 merged | r |'
-sed 's/(\$lsid != "" and (\$s.session_id \/\/ "") == \$lsid) as \$own/false as $own/' "$SB" > "$MUT/lanes-aj8n.sh"
+sed 's/((\$lsid != "" and (\$s.session_id \/\/ "") == \$lsid) or/(false or/' "$SB" > "$MUT/lanes-aj8n.sh"
 if ! cmp -s "$SB" "$MUT/lanes-aj8n.sh" && bash -n "$MUT/lanes-aj8n.sh"; then
   check "AJ8q mutation (identity never trusted) turns AJ8n red: the stopped lane falls back to Plan, no phase" \
     "$(ajo stalled "$AJSID" "$MUT/lanes-aj8n.sh" | jq -r '"\(.current)|\(.phase)"')" "plan|null"

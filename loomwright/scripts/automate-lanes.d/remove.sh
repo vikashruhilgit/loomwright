@@ -9,6 +9,21 @@ _lanes_stop_pid() { # <pid> <label> — TERM, then KILL after the grace period
   echo "lane-remove: stopped $2 (pid $p)"
 }
 
+# The salvage readers (lane-status reads a removed lane from the copy lane_remove keeps):
+# _lanes_salvaged_sup <lanes_root> <lane> — the newest copy lane-remove kept of <lane>'s clone (its
+# `salvage/<lane>-removed-<UTC stamp>-<pid>/` dir, the clone's `.supervisor/` saved as `supervisor/`), or nothing.
+# The stamp sorts by time, so the glob's last match is the newest; `L1-` never matches L10's copies.
+_lanes_salvaged_sup() {
+  local d best=""
+  for d in "$1/salvage/$2-removed-"*; do [ -d "$d/supervisor" ] && best="$d"; done
+  printf '%s' "$best"
+}
+
+# _lanes_salvage_time <salvage_dir> — the UTC time in its name (`…-20261015T022615Z-<pid>`) as ISO 8601, or nothing.
+_lanes_salvage_time() {
+  printf '%s' "${1##*/}" | sed -n 's/.*-\([0-9][0-9][0-9][0-9]\)\([0-9][0-9]\)\([0-9][0-9]\)T\([0-9][0-9]\)\([0-9][0-9]\)\([0-9][0-9]\)Z-[0-9]*$/\1-\2-\3T\4:\5:\6Z/p'
+}
+
 # _lanes_live_watchers <lane_dir> — prints "<pid>\t<pr_url>" for each live merge watcher of the lane
 # (its marker's pid still runs automate-merge-watch for that marker's PR — a recycled pid is not live).
 _lanes_live_watchers() {
