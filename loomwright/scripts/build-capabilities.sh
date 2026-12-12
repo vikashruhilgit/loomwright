@@ -117,7 +117,8 @@ HOST_LIMIT_RULE="$(printf '%s' "$HL" | jq -R -s -c '
 # `$(run-lock.sh release)` in one string still match, and `>status` is an operator then its target); then a `/x`
 # or `/<plugin>:x` word is looked up as command /x, a dashed word up to any `=` as a flag, the word itself as a
 # subcommand, and its basename as a script — a pinned script with a read-only allowlist is exempt only when the
-# very next word is in that list, so an operator, a redirect, or a separator right after the script fails closed
+# very next word is in that list (a dashed word read up to any `=`, so `--root=<dir>` is `--root`; an
+# undashed `status=x` is not `status`), so an operator, a redirect, or a separator right after the script fails closed
 # (allowlist words are [a-z0-9_-] with an optional leading -- only, so an operator word is never one). Shell expansion is NOT resolved: a
 # glob, a brace list or a $VAR is read as the literal word (docs/CAPABILITIES_CONTRACT.md §"Host limits").
 HOST_LIMIT_DEF='
@@ -132,7 +133,9 @@ def host_limit_of($rule):
        ($rule.subcommands[$w].limit // null),
        (($rule.scripts[$base] // null) as $s
         | if $s == null then null
-          elif (($t[$i + 1] // null) as $a | $a != null and any($s.read_only[]; . == $a)) then null
+          elif (($t[$i + 1] // null) as $a | $a != null
+                and (($a | if test("^-[^=]*=") then sub("=.*$"; "") else . end) as $f | any($s.read_only[]; . == $f)))
+            then null
           else $s.limit end)]
   | map(select(. != null)) | max_by(host_limit_rank) // null;'
 case "$PROBE" in

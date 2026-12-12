@@ -657,6 +657,9 @@ hl_pin manual_only "$(printf 'run-lock.sh\nstatus')"
 # A backslash is shell quoting too: dropped like the quotes.
 hl_pin manual_only 'run-lock\.sh release'
 hl_pin manual_only '\run-lock.sh release'
+# `=` splits only a dashed word: `status=x` is not the read-only `status`.
+hl_pin manual_only run-lock.sh status=x
+hl_pin manual_only run-lock.sh release=status
 hl_drop guard-backstop script guard-backstop.sh
 hl_pin manual_only guard-backstop.sh
 hl_pin manual_only bash scripts/guard-backstop.sh status
@@ -667,6 +670,10 @@ hl_pin manual_only bash scripts/janitor-report.sh act --confirm --force-unlock x
 hl_pin manual_only bash '${@R@}/scripts/janitor-report.sh' act --confirm x
 hl_pin manual_only janitor-report.sh
 hl_pin manual_only 'janitor-report.sh >--json act --confirm x'
+# Only an allowlisted flag reads up to `=`: a flag not on the list stays limited in its equals form too.
+hl_pin manual_only janitor-report.sh --jsonx=1
+hl_pin manual_only janitor-report.sh --force-unlock=1
+hl_pin manual_only 'janitor-report.sh >--root=/p act --confirm x'
 hl_drop guard-arm script guard-arm.sh
 hl_pin manual_only guard-arm.sh
 hl_pin manual_only '${@R@}/scripts/GUARD-ARM.SH' status
@@ -704,6 +711,10 @@ hl_want null /supervisor --auto-review
 hl_want null automate-helpers.sh backlog
 hl_want null bash scripts/janitor-report.sh --json
 hl_want null janitor-report.sh --root . --json
+# An allowlisted flag reads the same in its equals form (its limited forms are pinned in the sections above).
+hl_want null janitor-report.sh --root=/p
+hl_want null bash scripts/janitor-report.sh --ROOT=/p --json
+hl_want null 'janitor-report.sh --root=/p'
 # The published commands[] fields read the same def.
 hl_cmd() {
   local got; got="$(q '.commands[] | select(.name == $n) | {host_limit, host_limits}' --arg n "$1" -cS)"
@@ -822,6 +833,10 @@ hp_mutant script-shape 'a script is <file>.sh|.py then read-only words' 's#^(hl[
 hp_mutant script-word 'a script is <file>.sh|.py then read-only words' 's#^(hl[[:space:]]+script[[:space:]]+run-lock[.]sh[[:space:]]+manual_only[[:space:]]+)status#\1stat=us#'
 hp_mutant subcommand-shape 'a subcommand is <word> then its one script' 's#^(hl[[:space:]]+subcommand[[:space:]]+gate-eval[[:space:]]+never_from_host)[[:space:]]+automate-helpers[.]sh#\1#'
 hp_mutant flag-shape 'a flag is --<name> and nothing else' 's#^(hl[[:space:]]+flag[[:space:]]+)--auto-merge#\1auto-merge#'
+hp_mutant flag-extra 'a flag is --<name> and nothing else' 's#^(hl[[:space:]]+flag[[:space:]]+--auto-merge[[:space:]]+never_from_host)#\1 x#'
+hp_mutant subcommand-word 'a subcommand is <word> then its one script' 's#^(hl[[:space:]]+subcommand[[:space:]]+)gate-eval#\1gate.eval#'
+hp_mutant subcommand-script 'a subcommand is <word> then its one script' 's#^(hl[[:space:]]+subcommand[[:space:]]+gate-eval[[:space:]]+never_from_host[[:space:]]+automate-helpers)[.]sh#\1#'
+hp_mutant subcommand-extra 'a subcommand is <word> then its one script' 's#^(hl[[:space:]]+subcommand[[:space:]]+gate-eval[[:space:]]+never_from_host[[:space:]]+automate-helpers[.]sh)#\1 run-lock.sh#'
 
 # (CK) — the cockpit (reports / actions / signals), generated from docs/cockpit.json. The real contract publishes
 # the source minus its source-only keys; janitor-act and the janitor command agree that a picked run-finalize row
