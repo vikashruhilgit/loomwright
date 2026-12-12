@@ -101,6 +101,10 @@ check "SQ5f Defer to next wave ⇒ defer --gate AUT-OVERLAP: removed, table stat
 sg_fx5
 check "SQ6 unreadable (no saved brief) ⇒ AUT-OVERLAP without Serialize" \
   "$(sq_inbox | jq -c '[.[0].header, .[0].options]')" '["AUT-OVERLAP",["Continue in parallel","Defer to next wave","Revise"]]'
+q6="$(sq_inbox | jq -r '.[0].question')"
+has "SQ6b … whose question says a conflict in what cannot be compared stops the wave build (never generated-only)" "$q6" \
+  "Continue in parallel means a conflict in what cannot be compared stops the wave build for the owner to integrate by hand."
+hasnt "SQ6c … and never promises regeneration" "$q6" "regenerates"
 
 # SQ7 — a clear hold with no widening is no owner decision
 sg_wave; sg_lane 1 reqs/x.md "$SG_B1" null; sg_lane 2 reqs/y.md '  - "src/b/two.ts"'
@@ -184,6 +188,8 @@ sg_fx1; : > "$SGR/launch.log"
 j="$(sq_inbox)"
 check "SQD4 drift beside an overlap ⇒ ONE AUT-DRIFT question" "$(jq -c '[length, .[0].header]' <<<"$j")" '[1,"AUT-DRIFT"]'
 has "SQD4b … naming the shared file and the other lane" "$(jq -r '.[0].question' <<<"$j")" "shares src/shared.ts with L1"
+has "SQD4b2 … and saying what Continue anyway's parallel run costs (a hand-written conflict stops the wave build)" "$(jq -r '.[0].question' <<<"$j")" \
+  "Continue anyway means a conflict in src/shared.ts (hand-written) stops the wave build for the owner to integrate by hand."
 out="$(sq_ans '{"answers":{"0":"Continue anyway"}}' --owner-command "$OWN")"; rc=$?
 check "SQD4c … Continue anyway ⇒ continue --gate AUT-DRIFT --gate AUT-OVERLAP: released, relaunched" \
   "$rc|$(sed -n 's/^- pause_reason: //p' "$sr_rf")|$(grep -c "LAUNCH $SGL/L2 --continue" "$SGR/launch.log")" "0|null|1"

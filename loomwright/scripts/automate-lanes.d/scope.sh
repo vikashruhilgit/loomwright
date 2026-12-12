@@ -572,13 +572,14 @@ _lanes_scope_held() {
 # The labels are lane-policy.sh catalog's for those three gates (pinned by the tests that read them). What
 # "Continue in parallel" costs at wave build is said in the question (_lanes_sg_parallel_note), never in a label.
 #
-# _lanes_sg_parallel_note — after _lanes_sg_check: the ONE sentence saying what a parallel run of the shared files
-# means at wave build. Only when SG_KIND is overlap and EVERY shared file is a declared generated file
+# _lanes_sg_parallel_note [<label>] — after _lanes_sg_check: the ONE sentence saying what a parallel run of the shared
+# files means at wave build, led by the option that continues in parallel (default "Continue in parallel"; the
+# AUT-DRIFT question passes "Continue anyway"), so every question that offers a parallel run says what it costs. Only when SG_KIND is overlap and EVERY shared file is a declared generated file
 # (_lanes_gen_of over the primary's .agent/generated-files.tsv) does it say wave-build regenerates them; otherwise
 # it names the hand-written ones and says a conflict there stops the wave build for the owner (an unreadable set is
 # never called generated-only — what cannot be compared might be anything).
 _lanes_sg_parallel_note() {
-  local f gen="" hand=""
+  local f gen="" hand="" lb="${1:-Continue in parallel}"
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     if _lanes_gen_of "$LN_PRIMARY" "$f" >/dev/null 2>&1; then gen="${gen:+$gen, }$f"; else hand="${hand:+$hand, }$f"; fi
@@ -586,11 +587,11 @@ _lanes_sg_parallel_note() {
 $(printf '%s\n' "$SG_FILES" | awk -F', ' '{ for (i = 1; i <= NF; i++) print $i }')
 SGEOF
   if [ "$SG_KIND" = overlap ] && [ -n "$gen" ] && [ -z "$hand" ]; then
-    printf '%s' "Continue in parallel is safe for them: every shared file is generated ($gen), so wave-build regenerates it with its declared generator on the merged tree."
+    printf '%s' "$lb is safe for them: every shared file is generated ($gen), so wave-build regenerates it with its declared generator on the merged tree."
   elif [ -n "$hand" ]; then
-    printf '%s' "Continue in parallel means a conflict in $hand (hand-written) stops the wave build for the owner to integrate by hand${gen:+ — only $gen is generated and regenerated at wave build}."
+    printf '%s' "$lb means a conflict in $hand (hand-written) stops the wave build for the owner to integrate by hand${gen:+ — only $gen is generated and regenerated at wave build}."
   else
-    printf '%s' "Continue in parallel means a conflict in what cannot be compared stops the wave build for the owner to integrate by hand."
+    printf '%s' "$lb means a conflict in what cannot be compared stops the wave build for the owner to integrate by hand."
   fi
 }
 _lanes_sg_question() {
@@ -608,8 +609,8 @@ _lanes_sg_question() {
       [ -z "${SG_REQ_LINE:-}" ] || q="$q — ${SG_REQ_LINE#unreadable — }"; q="$q); continue is refused until it reads."
     fi
     case "$SG_KIND" in
-      overlap) q="$q It also shares $SG_FILES with $SG_LANES in this wave (Continue anyway also continues in parallel)."; cg="$cg AUT-OVERLAP" ;;
-      unreadable) q="$q Its file set cannot be compared with the rest of its wave: $SG_UNREAD (Continue anyway also continues in parallel)."; cg="$cg AUT-OVERLAP" ;;
+      overlap) q="$q It also shares $SG_FILES with $SG_LANES in this wave (Continue anyway also continues in parallel). $(_lanes_sg_parallel_note 'Continue anyway')"; cg="$cg AUT-OVERLAP" ;;
+      unreadable) q="$q Its file set cannot be compared with the rest of its wave: $SG_UNREAD (Continue anyway also continues in parallel). $(_lanes_sg_parallel_note 'Continue anyway')"; cg="$cg AUT-OVERLAP" ;;
     esac
     if [ -n "$SG_WIDEN" ]; then
       q="$q It also plans files outside its Touches: $SG_WIDEN (Continue anyway accepts them)."
