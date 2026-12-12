@@ -140,4 +140,20 @@ else
       "0:1:branch safe:1"
   }
 fi
+
+# CL5 positive evidence: a closed-out-but-unfinalized lane (done / awaiting_go, its closeout never settled)
+# whose re-run's closeout reads `pr not merged` (a transient `gh pr view` failure) is NOT finalized — the merge
+# wait is not a settle. The control re-run (gh reads again) records the unsafe branch, then finalizes.
+cl_lane unpushed-branch && {
+  (cd "$CL_ROOT" && LOOMWRIGHT_GH_BIN="$CL_GH" bash "$SC/automate-helpers.sh" closeout "$CL_LRF" "$CL_ITEM" "$CL_PR" --no-trail >/dev/null 2>&1)
+  : > "$CL_GH_DIR/pr-view-fail"
+  out="$(cl_run "$S")"; rc=$?
+  rm -f "$CL_GH_DIR/pr-view-fail"
+  check "CL5 done / awaiting_go + gh pr view failing: finalize skipped (the merge wait named), ## Status not done, no marker, feature/x kept" \
+    "$rc:$(printf '%s\n' "$out" | grep -c '^lane-convert-ready: finalize skipped — closeout could not re-read the PR as merged ' | tr -d ' '):$(grep -c '^## Status: done' "$CL_LRF" | tr -d ' '):$([ -e "$CL_MK" ] && echo set || echo none):$(git -C "$CL_ROOT" rev-parse -q --verify "refs/heads/$CL_HEAD_REF" >/dev/null && echo kept)" \
+    "0:1:0:none:kept"
+  out="$(cl_run "$S")"; rc=$?
+  check "CL5b control: gh reads again ⇒ settle records the unsafe branch in the marker, then the lane is finalized" \
+    "$rc:$(cl_rows "$CL_MK" | cut -f5 | paste -sd, -):$(grep -c '^## Status: done' "$CL_LRF" | tr -d ' ')" "0:branch:1"
+}
 rm -rf "$CL_T"

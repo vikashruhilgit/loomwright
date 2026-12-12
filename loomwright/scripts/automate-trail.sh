@@ -150,7 +150,7 @@
 #       left as they are (never stamped done, never closed). Prints
 #       `run-archive: archived <runfile> — <n> item(s) abandoned` + the run-end
 #       lines, or ONE `run-archive: skipped — <reason>` line.
-#   closeout-settle <runfile> <item> --pr <pr_url> [--cleanup auto|ask] [--session-id <sid>] [--record-marker]
+#   closeout-settle <runfile> <item> --pr <pr_url> [--cleanup auto|ask] [--only-step <step>[,<step>...]] [--session-id <sid>] [--record-marker]
 #       The ONE close-out leftover handler (stdin = ONE closeout invocation's output):
 #       closeout-classify's complete/leftover split, then each leftover row `safe` or
 #       `unsafe — <why>` from SETTLE_TABLE on live git state; `--cleanup auto` cleans the safe

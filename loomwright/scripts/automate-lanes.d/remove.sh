@@ -380,8 +380,9 @@ _lanes_abandon_meta() {
 # a closed-out lane (`wave-end re-run (metadata push retry)`). A close-out leftover on a lane whose ## Current
 # then reads done is persisted by closeout-settle as `<run_id>.closeout-leftover` (line 1 its human summary;
 # removed by a later settle that ends complete); a settle that gives no verdict, or a leftover it did not
-# record, skips finalize-empty (`lane-convert-ready: finalize skipped — …`), so the lane is never closed
-# out on an unsettled close-out. A failed push ⇒
+# record — anything short of a settle printing `complete` or `marker written`, including the merge wait
+# and a held run lock — skips finalize-empty (`lane-convert-ready: finalize skipped — …`), so the lane is
+# never closed out on an unsettled close-out. A failed push ⇒
 # `lane-convert-ready: FAILED — …` and exit 2 (re-run to retry). The last line names the state the lane reads afterwards: `converted <lane> to awaiting_merge` on the
 # conversion, `<lane> reads <status> / <pause_reason> (a re-run converts nothing)` on a re-run.
 _lanes_current_item() { # <runfile> — the `## Current` item path, or nothing
@@ -459,7 +460,13 @@ lanes_convert_ready() {
         # counts: it stops closeout before any other step, so it is then the only `closeout:` line.
         gw="$(printf '%s\n' "$co" | awk '/^closeout: / { n++; if (sub(/^closeout: skipped — pr not merged /, "")) g = $0 }
           END { if (n == 1 && g != "") print g }')"
+        # Fail CLOSED on POSITIVE evidence: finalize-empty may run only when this call's settle printed
+        # `complete` or `marker written` (cleared below). Every other outcome — the merge wait (on a
+        # done / awaiting_go lane a transient `gh pr view` failure reads `pr not merged` too), a held run
+        # lock, no verdict, an unrecorded leftover — keeps this reason, so the finalize gate skips.
+        nofin="the close-out was not settled (closeout-settle printed neither complete nor marker written)"
         if [ -n "$gw" ]; then cs="; closeout waits for the merge — pr not merged $gw"
+          nofin="closeout could not re-read the PR as merged $gw"
         else
           # The ONE leftover handler (closeout-settle, automate-trail.d/closeout-settle.sh — its header is the
           # contract): each leftover is classified safe/unsafe, the safe ones cleaned only under --cleanup auto,
@@ -471,14 +478,16 @@ lanes_convert_ready() {
           cv="$(printf '%s\n' "$co" | (cd "$LN_DIR" && _lanes_no_host_identity bash "$HELPERS" closeout-settle "$rf" "${item#./}" \
             --pr "$pr" --cleanup "$cleanup" --record-marker) 2>/dev/null)"
           printf '%s\n' "$cv" | grep '^closeout-settle: ' | sed 's/^/  /'
-          if [ "$(printf '%s\n' "$cv" | tail -n 1)" = complete ]; then cs="; closeout complete"
+          if [ "$(printf '%s\n' "$cv" | tail -n 1)" = complete ]; then cs="; closeout complete"; nofin=""
           elif ! grep -q '^leftover	' <<<"$cv" && grep -q '^run_lock_held	' <<<"$cv"; then
             # automate-followups/36 A1: a LIVE process holds the run lock — not a leftover; nothing ran.
             cs="; closeout deferred: $(printf '%s\n' "$cv" | awk -F'\t' '$1 == "run_lock_held" { printf "%s%s", (n++ ? ", " : ""), $6 }') — re-run lane-convert-ready once it is released"
+            nofin="closeout deferred — a live process holds the run lock"
           elif ! grep -q '^leftover	' <<<"$cv"; then cs="; closeout leftover: settle — closeout-settle gave no verdict (nothing was classified, no marker)"
             nofin="closeout-settle gave no verdict"
           else cs="; closeout leftover: $(printf '%s\n' "$cv" | awk -F'\t' '$1 == "leftover" { printf "%s%s — %s [%s]", (n++ ? ", " : ""), $5, $6, ($7 == "safe" ? "safe" : "unsafe") }')"
-            grep -q '^closeout-settle: marker written — ' <<<"$cv" || nofin="the close-out leftover is not recorded (closeout-settle wrote no marker)"
+            if grep -q '^closeout-settle: marker written — ' <<<"$cv"; then nofin=""
+            else nofin="the close-out leftover is not recorded (closeout-settle wrote no marker)"; fi
           fi
         fi ;;
     esac
@@ -501,8 +510,8 @@ lanes_convert_ready() {
   # One `lane-convert-ready: finalize …` line, printed before the last.
   # The last line keeps naming the state closeout left (`reads done / awaiting_go`) — the finalize line
   # above it names what finalize-empty did to it.
-  # Fail CLOSED on an unsettled close-out: a settle that gave no verdict, or a leftover it did not record
-  # in the marker, ⇒ finalize-empty is NOT run (`finalize skipped — <why>`), so the lane stays done /
+  # Fail CLOSED on an unsettled close-out: unless this call's settle printed `complete` or `marker
+  # written` (or closeout was not run: ## Current has no pr) ⇒ finalize-empty is NOT run (`finalize skipped — <why>`), so the lane stays done /
   # awaiting_go: fleet-closeout reports it `human — … not finalized`, never closes it out, and the next
   # re-run (its backstop) runs closeout and closeout-settle again (the done / awaiting_go phase above).
   local fin="" fe fm

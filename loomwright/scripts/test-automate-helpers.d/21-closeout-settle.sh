@@ -169,4 +169,21 @@ cs_state stale-branch && {
   a8="$(printf '%s\n' "$co" | bash "$H" closeout-settle "$CS_T/no-such-run.md" "$CL_ITEM" --pr "$CL_PR" --cleanup auto 2>/dev/null)"
   case "$(cs_rows "$a8" | cut -f7)" in "unsafe — run file not found"*) [ "$(cs_state_sum)" = "$before" ] && ok "CS4f a missing run file ⇒ every row unsafe, nothing cleaned" || no "CS4f cleaned with no run file" ;; *) no "CS4f: $(printf '%s' "$a8" | tr '\n\t' '|~')" ;; esac
 }
+
+# --- CS5 --only-step: --cleanup auto cleans ONLY the listed steps' rows (the rows an owner chose) ----------
+cs_state clean-worktree && {
+  co="$(cs_closeout)"
+  a1="$(cs_settle "$co" --pr "$CL_PR" --cleanup auto --only-step worktree)"
+  [ ! -d "$CL_WT" ] && git -C "$CL_ROOT" rev-parse -q --verify "refs/heads/$CL_HEAD_REF" >/dev/null \
+    && [ "$(grep -c '^closeout-settle: cleaned worktree ' <<<"$a1" | tr -d ' ')" = 1 ] \
+    && [ "$(cs_rows "$a1" | cut -f5,7 | tr '\t' ' ')" = "branch safe" ] && [ "$(printf '%s\n' "$a1" | tail -n 1)" != complete ] \
+    && ok "CS5a --only-step worktree: the worktree removed, the branch (no holder now, safe) NOT cleaned and printed as a leftover" \
+    || no "CS5a: $(printf '%s' "$a1" | tr '\n\t' '|~')"
+}
+cs_state stale-branch && {
+  co="$(cs_closeout)"; before="$(cs_state_sum)"
+  a1="$(cs_settle "$co" --pr "$CL_PR" --cleanup auto --only-step "")"
+  [ "$(cs_state_sum)" = "$before" ] && [ "$(cs_rows "$a1" | cut -f7)" = safe ] \
+    && ok "CS5b --only-step with an empty list cleans nothing" || no "CS5b: $(printf '%s' "$a1" | tr '\n\t' '|~')"
+}
 rm -rf "$CS_T"

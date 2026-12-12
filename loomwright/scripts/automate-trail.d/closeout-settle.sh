@@ -1,7 +1,7 @@
 # --------------------------------------------------------------------------- #
 # closeout-settle
 # --------------------------------------------------------------------------- #
-# closeout-settle <runfile> <item> --pr <pr_url> [--cleanup auto|ask] [--session-id <sid>] [--record-marker]
+# closeout-settle <runfile> <item> --pr <pr_url> [--cleanup auto|ask] [--only-step <step>[,<step>…]] [--session-id <sid>] [--record-marker]
 # The ONE close-out leftover handler (SKILL §6 step 1 "Close-out leftover gate"). Every caller of
 # `closeout` pipes that ONE invocation's output here (stdin) and acts only on what this prints; no
 # caller classifies or cleans a leftover itself. Steps:
@@ -16,6 +16,9 @@
 #      --owner only — the same _run_lock_in path closeout takes). `--cleanup ask` — the default, and
 #      what any other value falls back to — cleans nothing. Nothing is cleaned while a live process
 #      holds the run lock: a `run_lock_held` row from classify, or a refused acquire, turns cleaning off.
+#      `--only-step <step>[,…]` narrows `--cleanup auto` to the rows whose step (column 5) is listed —
+#      the rows an owner chose to clean; every other row is classified as usual but never cleaned (a
+#      safe one reads `safe`, not cleaned) and is printed as a leftover. An empty list cleans nothing.
 # OUTPUT (stdout; every line is one of these, in this order):
 #  - closeout-settle: cleaned <kind> <name> — <why safe>     one per cleaned leftover, with ONE matching
 #                                                           ## Progress line (`<ts> closeout:` + the same
@@ -329,16 +332,17 @@ _cs_release() {
 }
 
 closeout_settle() {
-  local rf="" item="" pr="" cleanup=ask sid="" mark=0 bad="" tab=$'\t' opt v
+  local rf="" item="" pr="" cleanup=ask sid="" mark=0 bad="" tab=$'\t' opt v only="" only_set=0
   while [ "$#" -gt 0 ]; do
     case "$1" in
       # A value-taking flag never swallows the next flag: `--cleanup --record-marker` is ask + marker.
-      --pr|--cleanup|--session-id)
+      --pr|--cleanup|--session-id|--only-step)
         opt="$1"; v=""
         if [ "$#" -ge 2 ]; then case "$2" in --*) ;; *) v="$2"; shift ;; esac; fi
         case "$opt" in
           --pr) pr="$v" ;;
           --session-id) sid="$v" ;;
+          --only-step) only="$only${only:+,}$v"; only_set=1 ;;
           --cleanup) case "$v" in auto|ask) cleanup="$v" ;; *) cleanup=ask ;; esac ;;
         esac
         shift ;;
@@ -402,9 +406,14 @@ EOF
       echo "closeout-settle: not cleaned — run lock held ($(_cs_tidy "$(printf '%s\n' "$lk" | head -n1)"))"
     fi
   fi
-  local out="" first="" f1 f2 f3 f4 step detail cl cmd why
+  local out="" first="" f1 f2 f3 f4 step detail cl cmd why clean_all="$CS_CLEAN" rnc
   while IFS="$tab" read -r f1 f2 f3 f4 step detail; do
     [ "$f1" = leftover ] || continue
+    # --only-step: a row whose step is not listed is never cleaned (the owner did not choose it)
+    CS_CLEAN="$clean_all"; rnc="$noclean"
+    if [ "$only_set" = 1 ]; then
+      case ",$only," in *",$step,"*) ;; *) CS_CLEAN=0; rnc="safe, not cleaned: not selected (--only-step)" ;; esac
+    fi
     _cs_rule "$step" "$detail"
     CS_KIND="$step"; CS_NAME="$item"; CS_RESOLVED=0
     if [ -n "$CS_STATE_ERR" ]; then
@@ -419,13 +428,14 @@ EOF
     fi
     [ "$CS_RESOLVED" = 1 ] && continue
     cmd="$(_cs_tidy "${CS_X:--}")"
-    if [ "$CS_C" = safe ]; then cl=safe; why="$noclean"
+    if [ "$CS_C" = safe ]; then cl=safe; why="$rnc"
     else why="$(_cs_tidy "$CS_W")"; cl="unsafe — $why"; fi
     out="$out$f1$tab$f2$tab$f3$tab$f4$tab$step$tab$detail$tab$cl$tab$cmd"$'\n'
     [ -n "$first" ] || first="$(_cs_tidy "$CS_KIND $CS_NAME — $why; to salvage: $cmd" | cut -c1-200)"
   done <<EOF
 $rows
 EOF
+  CS_CLEAN="$clean_all"
   _cs_release; trap - EXIT
   [ -z "$out" ] || printf '%s' "$out"
   [ -z "$held" ] || printf '%s' "$held"

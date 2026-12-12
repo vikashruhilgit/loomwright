@@ -15,7 +15,9 @@
 #   command  a bash glob the FIRST row's column 8 (its command) matches
 # A `kept` row becomes the caller's own action, the same on every path for the same class: asked
 # (AUT-LEFTOVER, sequential interactive), parked (`closeout_leftover`, cannot ask) or recorded (the
-# `<run_id>.closeout-leftover` marker, through --record-marker, for the watcher and a lane).
+# `<run_id>.closeout-leftover` marker, through --record-marker, for the watcher and a lane). The sequential
+# gate's Clean up now cleans only the rows answered Clean up now (closeout-settle --only-step), so a
+# `cleaned` case there cleans its safe rows and keeps every row answered Keep and continue.
 # case	rows	class	auto	ask	command
 stale-branch	branch	safe	cleaned	kept	git branch -D feature/x
 clean-worktree	worktree,branch	safe,unsafe	cleaned	kept	worktree-salvage.sh *wt-pr --reason "automate closeout" --ignored --allow-unsalvaged && git worktree remove *wt-pr

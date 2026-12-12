@@ -26,9 +26,13 @@ fi
 # CS7 (AC5) — every row of the shared fixture set fixtures/closeout-leftover/cases.tsv (make-state.sh builds the
 #   state; the REAL closeout and closeout-settle run through the driver's SYNC): the AUT-LEFTOVER ask names each
 #   leftover step of the row with its class, the first question's command matches the row's glob, Clean up now is
-#   offered iff the class is safe; then the row's own action — `auto: cleaned` ⇒ Clean up now cleans every row (one
-#   `closeout: cleaned` Progress line each, the git state cleaned, no second ask); `kept` ⇒ cant_ask parks
-#   closeout_leftover with one line per row carrying the class and the command (nothing cleaned).
+#   offered iff the class is safe; then the row's own action — `auto: cleaned` ⇒ Clean up now on each safe row and
+#   Keep and continue on the rest cleans ONLY the safe rows (one `closeout: cleaned` Progress line each, that git
+#   state cleaned, every kept row's state untouched, no second ask); `kept` ⇒ cant_ask parks closeout_leftover with
+#   one line per row carrying the class and the command (nothing cleaned).
+# CS8 — the owner's Keep wins over a same-close-out Clean up now: clean-worktree under ask, answers [Clean up now
+#   (the safe worktree row), Keep and continue (the branch row, presented unsafe — held by that worktree)] ⇒ the
+#   worktree is removed, feature/x still exists (the re-run's settle is `--only-step worktree`), no second ask.
 # Honest limit: the merge watcher and lane-convert-ready drive the same cases in their own suites
 # (test-automate-trail.sh, test-automate-lanes.sh); this part covers the sequential callers only.
 echo "-- CS. closeout-settle: the sequential close-out callers (one leftover handler)"
@@ -196,13 +200,18 @@ while IFS="$(printf '\t')" read -r c_case c_rows c_class c_auto c_ask c_cmd; do
     no "CS7 $c_case: want rows $c_rows ($c_class, command $c_cmd) — exit $NC_RC steps '$steps' command '$first_cmd' '${NC_OUT:0:300}' ${NC_ERR:0:160}"; continue
   fi
   if [ "$c_auto" = cleaned ]; then
-    # Clean up now on every safe row (its one re-run settles the whole close-out), Keep and continue on the rest
+    # Clean up now on every safe row, Keep and continue on the rest: the one re-run cleans ONLY the safe rows
+    # (--only-step), so a kept row's state survives it
     cs_seams "NEXT_STEP_UNTIL=checkoff"
     p_seamed "$CASE_DIR/seams.cs" "$DRIVER" --session-id "$P_SID" --result "$(jq -cn --argjson c "$cls_json" '{answers: [$c[] | if . == "safe" then "Clean up now" else "Keep and continue" end]}')"
     n_cl="$(grep -cE '^- [^ ]+ closeout: cleaned (branch|worktree|sync) ' "$CASE_RF")"
-    if [ "$NC_RC" = 0 ] && [ -z "$NC_OUT" ] && [ "$n_cl" = "$n_rows" ] && cs_gone "$c_rows"; then
-      ok "CS7 $c_case: Clean up now (--cleanup auto) cleaned $n_rows row(s) — one 'closeout: cleaned' line each, no second ask"
-    else no "CS7 $c_case: Clean up now did not clean: exit $NC_RC cleaned-lines $n_cl/$n_rows '${NC_OUT:0:240}' ${NC_ERR:0:200}"; fi
+    safe_rows="$(ci=0; printf '%s\n' "$c_rows" | tr ',' '\n' | while IFS= read -r cr; do ci=$((ci + 1)); [ "$(cs_row_class "$c_class" "$ci")" = safe ] && printf '%s\n' "$cr"; done | paste -sd, -)"
+    n_safe="$(printf '%s\n' "$safe_rows" | tr ',' '\n' | grep -c .)"
+    kept_ok=1
+    case ",$c_rows,:,$safe_rows," in *,branch,*:*,branch,*) ;; *,branch,*:*) git -C "$CL_ROOT" rev-parse -q --verify "refs/heads/$CL_HEAD_REF" >/dev/null || kept_ok=0 ;; esac
+    if [ "$NC_RC" = 0 ] && [ -z "$NC_OUT" ] && [ "$n_cl" = "$n_safe" ] && cs_gone "$safe_rows" && [ "$kept_ok" = 1 ]; then
+      ok "CS7 $c_case: Clean up now cleaned the $n_safe safe row(s) ($safe_rows) only — one 'closeout: cleaned' line each, kept rows untouched, no second ask"
+    else no "CS7 $c_case: Clean up now did not clean only the safe rows: exit $NC_RC cleaned-lines $n_cl/$n_safe kept_ok=$kept_ok '${NC_OUT:0:240}' ${NC_ERR:0:200}"; fi
   else
     ns_call "$DRIVER" --result '{"cant_ask":true}'
     pk="$(grep -F -- " closeout leftover: $CL_RUN_ID " "$CASE_RF")"
@@ -215,3 +224,19 @@ while IFS="$(printf '\t')" read -r c_case c_rows c_class c_auto c_ask c_cmd; do
     else no "CS7 $c_case: not the classed park: exit $NC_RC lines $n_pk/$n_rows classed $n_cls '${NC_OUT:0:200}'"; fi
   fi
 done < "$CS_FXD/cases.tsv"
+
+# CS8 — Clean up now on the worktree row, Keep and continue on the branch row of the SAME close-out
+LEG_MSG=""
+if cs_case clean-worktree; then
+  cs_seams "NEXT_STEP_FROM=sync"
+  p_seamed "$CASE_DIR/seams.cs" "$DRIVER" --session-id "$P_SID"
+  cs_seams "NEXT_STEP_UNTIL=checkoff"
+  p_seamed "$CASE_DIR/seams.cs" "$DRIVER" --session-id "$P_SID" --result '{"answers":["Clean up now","Keep and continue"]}'
+  if [ "$NC_RC" = 0 ] && [ -z "$NC_OUT" ] && [ ! -d "$CL_WT" ] && git -C "$CL_ROOT" rev-parse -q --verify "refs/heads/$CL_HEAD_REF" >/dev/null \
+     && [ "$(grep -cE '^- [^ ]+ closeout: cleaned worktree ' "$CASE_RF")" = 1 ] && ! grep -qE '^- [^ ]+ closeout: cleaned branch ' "$CASE_RF" \
+     && grep -qF " closeout leftover kept: $CL_RUN_ID branch " "$CASE_RF"; then
+    ok "CS8 clean-worktree [Clean up now, Keep and continue]: the worktree removed, feature/x kept (the owner's Keep wins), no second ask"
+  else
+    no "CS8 clean-worktree [Clean up now, Keep and continue]: exit $NC_RC wt=$([ -d "$CL_WT" ] && echo kept || echo gone) branch=$(git -C "$CL_ROOT" rev-parse -q --verify "refs/heads/$CL_HEAD_REF" >/dev/null && echo kept || echo gone) '${NC_OUT:0:200}' ${NC_ERR:0:200}"
+  fi
+else no "CS8 clean-worktree: ${LEG_MSG:-case not built}"; fi

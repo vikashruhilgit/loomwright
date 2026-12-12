@@ -224,7 +224,7 @@
 #   park        the park writes + watcher / notify / run-lock release
 #   sync        SYNC after a MERGE: `closeout … --no-trail`, settled by `closeout-settle`
 #   leftover    the close-out leftover gate (AUT-LEFTOVER ask — Clean up now only for a `safe` row, re-running
-#               closeout + `closeout-settle --cleanup auto` — or the closeout_leftover park); after a
+#               closeout + `closeout-settle --cleanup auto --only-step <the rows chosen>` — or the closeout_leftover park); after a
 #               superseded close-out it goes on to awaiting-go, else to checkoff
 #   checkoff    CHECK OFF + its Progress line
 #   terminate   the two exits: `## Status: done` (`current-set --pause-reason null`, then trail-pr --reason
@@ -4831,6 +4831,13 @@ ns_leftover_ask() {
   ns_emit_ask leftover AUT-LEFTOVER "closeout_leftover park" "$q"
   NEXT=leftover
 }
+# ns_lo_steps <rows> <answers> <run> <item> <pr> <label> — the comma list of step names (column 5) of the rows of
+# that ONE close-out the owner answered <label> (answers index = row order)
+ns_lo_steps() {
+  printf '%s\n' "$1" | "$JQ" -Rrs --argjson a "$2" --arg r "$3" --arg it "$4" --arg p "$5" --arg l "$6" '
+    [split("\n")[] | select(length > 0) | split("\t")] as $rows | ($a.answers // [$a.answer]) as $ans |
+    [range(0; $rows | length) | select($ans[.] == $l and $rows[.][1] == $r and $rows[.][2] == $it and $rows[.][3] == $p) | $rows[.][4]] | join(",")'
+}
 ns_leftover() {
   local ans="$ANSWER"; ANSWER=""
   # the gate entered with no leftover row (a silent settle upstream) is a leftover, never a clean close-out
@@ -4840,7 +4847,7 @@ ns_leftover() {
     ns_leftover_park; return
   fi
   if [ "$(rj "$ans" cant_ask)" = true ]; then ns_leftover_park; return; fi
-  local rows tab nq i=0 lab k r it p s d c x rest="" redo=0 out cls crc ran=" "
+  local rows tab nq i=0 lab k r it p s d c x rest="" redo=0 out cls crc ran=" " sel kept
   rows="$(st leftovers | head -n 4)"; tab="$(printf '\t')"
   nq="$(printf '%s\n' "$rows" | grep -c .)"
   [ "$(printf '%s' "$ans" | "$JQ" '[(.answers // [.answer])[]? | strings] | length')" = "$nq" ] \
@@ -4862,12 +4869,18 @@ ns_leftover() {
         # ONE re-run per close-out: its settle answer already lists every row of that close-out still left
         case "$ran" in *" $r $it $p "*) continue ;; esac
         ran="$ran$r $it $p "
-        # the owner's answer IS the cleanup: closeout again, then closeout-settle --cleanup auto (safe rows only)
+        # the owner's answer IS the cleanup — of the rows the owner chose, never another: closeout again, then
+        # closeout-settle --cleanup auto --only-step <the steps of this close-out answered Clean up now>, so a row
+        # answered Keep (or presented unsafe, which offers no Clean up now) is never cleaned by it
+        sel="$(ns_lo_steps "$rows" "$ans" "$r" "$it" "$p" "Clean up now")"
+        kept="$(ns_lo_steps "$rows" "$ans" "$r" "$it" "$p" "Keep and continue")"
         out="$(bash "$H" closeout "$AD/$r.md" "$it" "$p" ${SID:+--session-id "$SID"} 2>/dev/null)"
-        cls="$(printf '%s\n' "$out" | bash "$H" closeout-settle "$AD/$r.md" "$it" --pr "$p" --cleanup auto ${SID:+--session-id "$SID"} 2>/dev/null)"; crc=$?
+        cls="$(printf '%s\n' "$out" | bash "$H" closeout-settle "$AD/$r.md" "$it" --pr "$p" --cleanup auto --only-step "$sel" ${SID:+--session-id "$SID"} 2>/dev/null)"; crc=$?
         # a crashed / silent settle keeps the row a leftover (never "cleaned")
         cls="$(ns_classify_or_leftover "$crc" "$cls" "$r" "$it" "$p")"
-        [ "$cls" = complete ] || { rest="$rest$cls"$'\n'; redo=1; } ;;
+        # a row the owner already kept (its `kept` Progress line is written) is not asked about again
+        ns_classify_complete "$cls" || cls="$(printf '%s\n' "$cls" | awk -F'\t' -v k=",$kept," '!($1 == "leftover" && index(k, "," $5 ","))')"
+        ns_classify_complete "$cls" || [ -z "$cls" ] || { rest="$rest$cls"$'\n'; redo=1; } ;;
     esac
   done <<EOF
 $rows

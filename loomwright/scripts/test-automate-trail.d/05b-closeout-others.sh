@@ -169,7 +169,7 @@ fi
 echo "== K. SKILL wiring (Part A, automate-followups/32) =="
 s6="$(awk '/^## §6 /{s=1;next} s&&/^## /{exit} s' "$SKILL")"
 gate="$(grep -m1 -F '**Close-out leftover gate' <<<"$s6")"
-for t in 'closeout-settle <runfile> <item> --pr <pr_url>' '**Clean up now**' '**Keep and continue**' '**Stop**' 'ONE owner question batching ≤4 leftovers' 'never proceeds silently' '`current-set <runfile> --pause-reason closeout_leftover`' '`worktree-salvage.sh` runs before any `git worktree remove`' 're-settles ONCE under `--cleanup auto`' 'closeout leftover kept: <run_id> <step> <detail>' '`run-lock.sh release`'; do
+for t in 'closeout-settle <runfile> <item> --pr <pr_url>' '**Clean up now**' '**Keep and continue**' '**Stop**' 'ONE owner question batching ≤4 leftovers' 'never proceeds silently' '`current-set <runfile> --pause-reason closeout_leftover`' '`worktree-salvage.sh` runs before any `git worktree remove`' 're-settles ONCE under `--cleanup auto --only-step <the steps answered Clean up now>`' 'closeout leftover kept: <run_id> <step> <detail>' '`run-lock.sh release`'; do
   grep -qF -- "$t" <<<"$gate" && ok "§6 step 1 leftover gate names $t" || no "§6 step 1 leftover gate missing $t"
 done
 s4="$(awk '/^## §4 /{s=1;next} s&&/^## /{exit} s' "$SKILL")"
