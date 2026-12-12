@@ -86,6 +86,8 @@
 #        adds wave PRs, the policy-answer digest, steps, progress, last 3 actions, questions, CI slot,
 #        readiness, machine and keep-awake lines; both plain views end with one `backlog:` pointer line;
 #        --json also carries the parent run's run_status / active / park_reason / hold
+#        --json --scope adds `scope` to every lanes[] object: a live lane's declared and changed files, network-free
+#        (overlap.sh); null for a lane that is not live
 #   lane-status [<parent_runfile>] --inbox [--json]      every lane's pending HUMAN questions, one list,
 #        oldest asked_at first (a policy-answered question has an answer file, so it is not listed)
 #   lane-status [<parent_runfile>] --leaks [--snapshot]  Validation 5 leak check vs the wave-start snapshot
@@ -140,6 +142,12 @@
 #   lane-req-carry <lane_dir>                            READ-ONLY: the `requirement version <v12|unrecorded> planned from <item>` line
 #        a re-pick that resumes a checkpointed run writes again (with its accepted pairs), or nothing (exit 0); exit 1 on
 #        usage / not a lane / no item (drift.sh header)
+#   merge-overlap <pr> [--repo <owner/name>] [--root <primary>]... [--json] [--budget <s>]   READ-ONLY (D80): the PR's
+#        files vs every live lane's declared ∪ changed files, for waves on the PR's base found through the live-wave
+#        index or --root; `overlap — …` / `unreadable — …` / `stale — …` lines and one summary line, or
+#        MERGE_OVERLAP_JSON v1 with --json (exit 0); exit 1 on usage (overlap.sh header)
+#   merge-overlap-policy get [--repo <owner/name>] [--json] | set <warn|refuse|off> [--repo <owner/name>] --owner-command '<cmd>'
+#        the owner's per-repo merge-overlap policy; set is its one writer, BLOCKED (exit 3) with no owner command
 #
 # Files (all paths derived; nothing hard-coded):
 #   <lane>/.supervisor/lane.json        D2 marker — the ONE marker lane-create writes (plus the copied
@@ -327,6 +335,9 @@
 #    outside its item's Touches; the scope re-gate: lanes_scope_check (`lane-scope-check`), lanes_scope_decide
 #    (`lane-scope-decide`), _lanes_scope_held (read by `--inbox` and guard-lane-wait-armed.sh) — all through
 #    readiness.sh's _lanes_declared / _lanes_brief_paths / _lanes_is_declared
+# - overlap.sh: _lanes_ov_dir … _lanes_ov_scope_doc — merge overlap (D80): lanes_merge_overlap (`merge-overlap`),
+#    lanes_merge_overlap_policy (`merge-overlap-policy`), the live-wave index (_lanes_ov_index_write from lane-create,
+#    _lanes_ov_index_clear from fleet-closeout) and `lane-status --json --scope` (_lanes_ov_scope_doc)
 # Every module is sourced by name at the position its code held when this was one file (the loader
 # below); the header, the config block, die, _lanes_usage, lanes_main and the direct-run guard stay
 # here. A "see the header in automate-lanes.sh" pointer to a function lands on its module above.
@@ -451,6 +462,9 @@ _lanes_source drift || { return 1 2>/dev/null || exit 1; }
 # >>> automate-lanes.d/scope.sh
 _lanes_source scope || { return 1 2>/dev/null || exit 1; }
 # <<< automate-lanes.d/scope.sh
+# >>> automate-lanes.d/overlap.sh
+_lanes_source overlap || { return 1 2>/dev/null || exit 1; }
+# <<< automate-lanes.d/overlap.sh
 _lanes_usage() { awk '/^# Usage \(standalone/ { on = 1 } on && /^#$/ { exit } on' "$SELF"; }
 
 lanes_main() {
@@ -487,6 +501,8 @@ lanes_main() {
     lane-req-drift) lanes_req_drift "$@" ;;
     lane-req-version) lanes_req_version "$@" ;;
     lane-req-carry) lanes_req_carry "$@" ;;
+    merge-overlap) lanes_merge_overlap "$@" ;;
+    merge-overlap-policy) lanes_merge_overlap_policy "$@" ;;
     _lane-run) lanes_run_wrapper "$@" ;;
     _merge-hooks) _lanes_merge_hooks "$@" ;;
     -h|--help|help) _lanes_usage ;;

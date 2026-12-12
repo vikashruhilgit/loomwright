@@ -12,11 +12,11 @@
 # `--list` needs no lane table (_lanes_list); `--root` / `--all` without `--list`, or `--list` with a
 # <parent_runfile>, is a usage error (exit 2).
 lanes_status() {
-  local rf="" json=0 watch=0 leaks=0 snap=0 res=0 tok=0 ka=0 refresh=0 inbox=0 verbose=0 list=0 root="" rootset=0 all=0
+  local rf="" json=0 scope=0 watch=0 leaks=0 snap=0 res=0 tok=0 ka=0 refresh=0 inbox=0 verbose=0 list=0 root="" rootset=0 all=0
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --inbox) inbox=1 ;;
-      --json) json=1 ;; --watch) watch=1 ;; --leaks) leaks=1 ;; --snapshot) leaks=1; snap=1 ;;
+      --json) json=1 ;; --scope) scope=1 ;; --watch) watch=1 ;; --leaks) leaks=1 ;; --snapshot) leaks=1; snap=1 ;;
       --resources) res=1 ;; --tokens) tok=1 ;; --keep-awake) ka=1 ;; --refresh-readiness) refresh=1 ;;
       --verbose) verbose=1 ;;
       --list) list=1 ;; --all) all=1 ;;
@@ -78,6 +78,7 @@ lanes_status() {
   if [ "$json" = 1 ]; then
     rst="$(_lanes_run_state_json "$primary/.supervisor/automate/$parent.md")"
     out="$(jq -c --argjson rst "$rst" '. + $rst' <<<"$doc" 2>/dev/null)"
+    [ "$scope" = 0 ] || out="$(_lanes_ov_scope_doc "${out:-$doc}" "$table" "$primary")"
     printf '%s\n' "${out:-$doc}"
   elif [ "$verbose" = 1 ]; then _lanes_render "$doc"; else _lanes_render_terse "$doc"; fi
   # The backlog pointer: printed HERE, after the renderer (never inside _lanes_render / _lanes_render_terse,

@@ -1,0 +1,238 @@
+#!/usr/bin/env bash
+# test-merge-overlap.sh — self-test for `automate-lanes.sh merge-overlap`, `merge-overlap-policy`, the live-wave index
+# and `lane-status --json --scope` (automate-lanes.d/overlap.sh; Loomwright Studio D80). Hermetic: a local bare
+# origin with a fake `refs/pull/<n>/head` per PR, a primary and two lane clones of it, a `gh` stub that answers the
+# two PR reads, and a stub base-branch resolver. The real planner (`plan-waves --touches`) reads each lane's Touches.
+#
+# Arms:
+#   (C) the comparison: a shared file with a real conflict ⇒ conflict yes; a shared file git merges cleanly ⇒ no; a
+#       held lane's brief path outside its Touches still counts; a generated file ⇒ regenerated, never an overlap;
+#       changelog.d/ only ⇒ clear; the text lines and the summary line
+#   (W) waves: found through the index alone, through --root alone, neither ⇒ no_live_wave; another base ⇒ not
+#       counted; the wave's own lane PR and wave PR (recorded numbers) ⇒ own_wave
+#   (S) stale index entries (primary gone, run done) are listed and never read as live
+#   (U) unreadable: a lane whose Touches can't be read is listed and the state is unreadable (check_failed false); a
+#       gh failure and a spent time budget ⇒ check_failed true, the budget bounded
+#   (R) read-only: the lane clone's refs, HEAD and status are unchanged, and no FETCH_HEAD is written there
+#   (P) the policy: default warn, set needs an owner command (exit 3, nothing written), set refuse is read back by
+#       merge-overlap, an unknown stored mode reads warn with a note
+#   (I) the index writer and its clear (only for the primary it names)
+#   (L) lane-status --json --scope adds each live lane's declared and changed files
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+S="$HERE/automate-lanes.sh"
+command -v jq >/dev/null 2>&1 || { echo "test-merge-overlap: FATAL: jq required" >&2; exit 1; }
+git merge-tree --write-tree HEAD HEAD >/dev/null 2>&1; MT=$?   # 129 ⇒ git < 2.38 (the conflict arm is skipped)
+
+T="$(mktemp -d "${TMPDIR:-/tmp}/merge-overlap-test.XXXXXX")"; T="$(cd "$T" && pwd -P)"
+trap 'rm -rf "$T"' EXIT
+export LOOMWRIGHT_MERGE_OVERLAP_DIR="$T/mo" GIT_CONFIG_NOSYSTEM=1 HOME="$T/home"
+mkdir -p "$HOME"
+git config --global user.email t@example.invalid; git config --global user.name t; git config --global init.defaultBranch main
+
+pass=0; fail=0
+check() { if [ "$2" = "$3" ]; then pass=$((pass + 1)); echo "ok   $1"; else fail=$((fail + 1)); echo "FAIL $1"; echo "     got:  $2"; echo "     want: $3"; fi; }
+
+# ---- the repo ------------------------------------------------------------------------------------------------------
+SEED="$T/seed"; mkdir -p "$SEED/loomwright/scripts" "$SEED/docs" "$SEED/reqs" "$SEED/changelog.d" "$SEED/.agent"
+git init -q "$SEED"
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo "line $i"; done > "$SEED/loomwright/scripts/a.sh"
+echo b > "$SEED/loomwright/scripts/b.sh"; echo x > "$SEED/docs/x.md"; echo '{}' > "$SEED/cap.json"; : > "$SEED/changelog.d/.keep"
+printf '# l1\n## Touches\nloomwright/scripts/a.sh\ncap.json\n## Depends on\nnone\n' > "$SEED/reqs/l1.md"
+printf '# l2\n## Touches\ndocs/x.md\n## Depends on\nnone\n' > "$SEED/reqs/l2.md"
+printf '# generated\ncap.json\tbash build.sh\n' > "$SEED/.agent/generated-files.tsv"
+git -C "$SEED" add -A && git -C "$SEED" commit -q -m seed
+ORIGIN="$T/origin.git"; git clone -q --bare "$SEED" "$ORIGIN"
+# pr <n> <file>=<sed expr>… — a commit on main pushed as refs/pull/<n>/head
+pr() {
+  local n="$1" w="$T/pr$1" kv f e; shift
+  git clone -q "$ORIGIN" "$w"
+  for kv in "$@"; do f="${kv%%=*}"; e="${kv#*=}"; mkdir -p "$w/$(dirname "$f")"; [ -f "$w/$f" ] || : > "$w/$f"; sed -i.bak "$e" "$w/$f" && rm -f "$w/$f.bak"; done
+  git -C "$w" add -A && git -C "$w" commit -q -m "pr $n" && git -C "$w" push -q origin "HEAD:refs/pull/$n/head"
+}
+pr 77 'loomwright/scripts/a.sh=1s/.*/PR77 line 1/' 'docs/z.md=1i\
+z' 'changelog.d/x.md=1i\
+x'
+pr 78 'loomwright/scripts/a.sh=12s/.*/PR78 line 12/'
+pr 79 'docs/y.md=1i\
+y'
+pr 80 'cap.json=1s/.*/{"a":1}/'
+pr 81 'changelog.d/y.md=1i\
+y'
+
+PRIM="$T/primary"; git clone -q "$ORIGIN" "$PRIM"; git -C "$PRIM" remote set-url origin https://github.com/o/n.git
+R=automate-2026-12-12-000001
+mkdir -p "$PRIM/.supervisor/automate"
+cat > "$PRIM/.supervisor/automate/$R.md" <<EOF
+# Automate Run: $R
+## Status: running
+## Run Config
+- parallel: 2
+## Progress
+- 2026-12-12T00:10:00Z wave built: wave/$R-w1-r2 — PR https://github.com/o/n/pull/900 (lanes: L1 PR #901; L2 PR #902)
+EOF
+# lane <L> <item> <pr url|-> [brief paths…]
+lane() {
+  local l="$1" item="$2" u="$3" d="$T/primary-lanes/$R/$1" b; shift 3
+  git clone -q "$ORIGIN" "$d"; mkdir -p "$d/.supervisor/automate" "$d/.supervisor/jobs/pending"
+  b=".supervisor/jobs/pending/$l-brief.md"
+  { echo "# Supervisor Job: $l"; echo "lanes:"; for p in "$@"; do echo "  - \"$p\""; done; } > "$d/$b"
+  cat > "$d/.supervisor/automate/$R-$l.md" <<EOF
+# Automate Run: $R-$l
+## Status: running
+## Current
+- item: $item | status: running | pr: $u
+## Progress
+- 2026-12-12T00:01:00Z picked $item
+- 2026-12-12T00:02:00Z launch-pad saved $b
+EOF
+  printf '%s\t%s\t%s\t%s\t-\t-\t-\trunning\t-\t-\n' "$l" "$d" "$item" "$R-$l" >> "$PRIM/.supervisor/automate/$R.lanes"
+}
+printf '#lane\tpath\titem\trun_id\tpid\tpid_start\tsession_id\tstate\tlast_launch_utc\tblocked_reason\n' > "$PRIM/.supervisor/automate/$R.lanes"
+lane L1 reqs/l1.md https://github.com/o/n/pull/901 loomwright/scripts/a.sh docs/y.md
+lane L2 reqs/l2.md -
+L1="$T/primary-lanes/$R/L1"
+git -C "$L1" checkout -q -b feat/l1 && sed -i.bak '1s/.*/L1 line 1/' "$L1/loomwright/scripts/a.sh" && rm -f "$L1/loomwright/scripts/a.sh.bak" \
+  && git -C "$L1" commit -q -am "l1 work"
+
+# ---- stubs ---------------------------------------------------------------------------------------------------------
+mkdir -p "$T/bin"
+cat > "$T/bin/gh" <<EOF
+#!/usr/bin/env bash
+# api [--paginate] repos/o/n/pulls/<n>[/files] --jq …
+a="\$*"; n="\$(printf '%s' "\$a" | sed -nE 's#.*pulls/([0-9]+).*#\1#p')"
+[ "\$n" = 98 ] && exit 1
+[ "\$n" = 99 ] && { sleep 6; exit 0; }
+case "\$a" in
+  *pulls/*/files*) git -C "$ORIGIN" diff --name-only main "refs/pull/\$n/head" 2>/dev/null; [ "\$n" = 82 ] && echo loomwright/scripts/a.sh; exit 0 ;;
+  *) if [ "\$n" = 82 ]; then printf 'dev\topen\n'; else printf 'main\topen\n'; fi ;;
+esac
+EOF
+printf '#!/usr/bin/env bash\necho main\n' > "$T/bin/base"
+chmod +x "$T/bin/gh" "$T/bin/base"
+export LOOMWRIGHT_GH_BIN="$T/bin/gh" LOOMWRIGHT_LANES_RESOLVE_BASE="$T/bin/base"
+mo() { ( cd "$T" && bash "$S" merge-overlap "$@" 2>/dev/null ); }
+idx() { mkdir -p "$T/mo/live-waves"; jq -n -c --arg p "$2" --arg id "$1" '{schema_version:1,repo:"o/n",primary:$p,parent_run_id:$id,base:"main",written_at:"x"}' > "$T/mo/live-waves/$1.json"; }
+idx "$R" "$PRIM"
+
+# ---- (C) the comparison --------------------------------------------------------------------------------------------
+j="$(mo 77 --repo o/n --json)"
+if [ "$MT" != 129 ]; then
+  check "C1 a shared file both sides change on the same line ⇒ state conflict, L1 conflict yes" \
+    "$(jq -r '[.state, (.lanes | map(.lane + ":" + (.shared | join(",")) + ":" + .conflict) | join(" ")), .check_failed] | join("|")' <<<"$j")" \
+    "conflict|L1:loomwright/scripts/a.sh:yes|false"
+  check "C2 PR78 changes a.sh far from L1's change ⇒ overlap, conflict no" \
+    "$(mo 78 --repo o/n --json | jq -r '[.state, .lanes[0].conflict] | join("|")')" "overlap|no"
+else echo "ok   C1/C2 skipped: git merge-tree --write-tree unavailable"; fi
+check "C1b L2 (Touches docs/x.md) is not listed; docs/z.md and changelog.d/ are no lane's" "$(jq -r '.lanes | length' <<<"$j")" "1"
+check "C3 a held lane's brief path outside its Touches (docs/y.md) still overlaps" \
+  "$(mo 79 --repo o/n --json | jq -r '[.state, (.lanes[0].lane + ":" + (.lanes[0].shared | join(",")))] | join("|")')" "overlap|L1:docs/y.md"
+check "C4 a file in .agent/generated-files.tsv ⇒ regenerated, never an overlap (state clear, conflict not read)" \
+  "$(mo 80 --repo o/n --json | jq -r '[.state, (.lanes[0].regenerated | join(",")), (.lanes[0].shared | length), (.lanes[0].conflict | tostring)] | join("|")')" "clear|cap.json|0|null"
+check "C5 changelog.d/ only ⇒ clear" "$(mo 81 --repo o/n --json | jq -r '[.state, (.lanes | length)] | join("|")')" "clear|0"
+t="$(mo 77 --repo o/n)"
+if [ "$MT" != 129 ]; then
+  check "C6 the text: one overlap line naming the run, lane, its PR, the file and the conflict" \
+    "$(printf '%s\n' "$t" | grep '^overlap')" "overlap — $R L1 (PR #901) shares 1 file(s) with PR #77: loomwright/scripts/a.sh — conflict: yes"
+  check "C6b the summary line" "$(printf '%s\n' "$t" | tail -1)" "merge-overlap: PR #77 into main overlaps 1 live lane(s) (1 with a real conflict) — policy: warn"
+fi
+check "C7 a PR URL names the repo" "$(mo https://github.com/o/n/pull/79 --json | jq -r '[.repo, .pr, .state] | join("|")')" "o/n|79|overlap"
+
+# ---- (R) read-only toward the lane ---------------------------------------------------------------------------------
+check "R1 the lane clone is untouched: no FETCH_HEAD, no new ref, clean status" \
+  "$([ -e "$L1/.git/FETCH_HEAD" ] && echo fetch-head)|$(git -C "$L1" for-each-ref --format='%(refname)' | grep -c ov)|$(git -C "$L1" status --porcelain | grep -v '^?? .supervisor' | wc -l | tr -d ' ')" "|0|0"
+
+# ---- (W) waves -----------------------------------------------------------------------------------------------------
+check "W1 the wave's own lane PR (#901, its ## Current) ⇒ own_wave" "$(mo 901 --repo o/n --json | jq -r .state)" "own_wave"
+check "W2 the wave PR (#900, its wave built line, branch -r2) ⇒ own_wave" "$(mo 900 --repo o/n --json | jq -r .state)" "own_wave"
+rm -f "$T/mo/live-waves/$R.json"
+check "W3 no index entry, --root the primary ⇒ found_by root, same result" \
+  "$(mo 79 --repo o/n --root "$PRIM" --json | jq -r '[.state, .waves[0].found_by] | join("|")')" "overlap|root"
+check "W4 neither ⇒ no_live_wave and its text line" "$(mo 79 --repo o/n)" "no live wave for o/n on main"
+idx "$R" "$PRIM"
+check "W5 a PR into another base (dev) ⇒ the main wave is not counted" "$(mo 82 --repo o/n --json | jq -r '[.state, (.waves | length)] | join("|")')" "no_live_wave|0"
+
+# ---- (S) stale entries ---------------------------------------------------------------------------------------------
+idx automate-2026-01-01-000000 "$T/gone"
+mkdir -p "$T/donep/.supervisor/automate"; printf '# Automate Run: d\n## Status: done\n' > "$T/donep/.supervisor/automate/automate-2026-01-02-000000.md"
+idx automate-2026-01-02-000000 "$T/donep"
+j="$(mo 79 --repo o/n --json)"
+check "S1 a gone primary and a done run are stale, with why; the live wave still compares" \
+  "$(jq -r '[.state, (.stale | map(.why) | sort | join(","))] | join("|")' <<<"$j")" "overlap|the primary checkout is gone,the run is done"
+rm -f "$T/mo/live-waves/automate-2026-01-0"*.json
+check "S2 a stale entry's text line" "$(idx automate-2026-01-03-000000 "$T/gone"; mo 81 --repo o/n | grep '^stale')" \
+  "stale — live-wave entry automate-2026-01-03-000000 ($T/gone): the primary checkout is gone"
+rm -f "$T/mo/live-waves/automate-2026-01-03-000000.json"
+
+# ---- (U) unreadable ------------------------------------------------------------------------------------------------
+sed -i.bak "s#reqs/l2.md#reqs/missing.md#" "$PRIM/.supervisor/automate/$R.lanes" && rm -f "$PRIM/.supervisor/automate/$R.lanes.bak"
+j="$(mo 81 --repo o/n --json)"
+check "U1 a lane whose Touches can't be read is listed and the state is unreadable, check_failed false" \
+  "$(jq -r '[.state, .check_failed, (.unreadable | map(.lane + ":" + .why) | join(","))] | join("|")' <<<"$j")" \
+  "unreadable|false|L2:Touches unreadable (plan-waves --touches failed)"
+check "U1b a real overlap still outranks it" "$(mo 79 --repo o/n --json | jq -r .state)" "overlap"
+sed -i.bak "s#reqs/missing.md#reqs/l2.md#" "$PRIM/.supervisor/automate/$R.lanes" && rm -f "$PRIM/.supervisor/automate/$R.lanes.bak"
+check "U2 gh fails ⇒ unreadable, check_failed true, why" "$(mo 98 --repo o/n --json | jq -r '[.state, .check_failed, .why] | join("|")')" \
+  "unreadable|true|PR #98 unreadable (gh api failed)"
+s0=$(date +%s); j="$(mo 99 --repo o/n --budget 1 --json)"; el=$(( $(date +%s) - s0 ))
+check "U3 a spent budget ⇒ check_failed true, named, and bounded (< 5 s)" \
+  "$(jq -r '[.check_failed, .why] | join("|")' <<<"$j")|$([ "$el" -lt 5 ] && echo bounded || echo "took ${el}s")" \
+  "true|PR #99 unreadable (the time budget ran out)|bounded"
+out="$(cd "$T" && bash "$S" merge-overlap 2>&1)"; rc=$?
+check "U4 no <pr> ⇒ exit 1 with usage" "$rc|$(printf '%s' "$out" | grep -c usage)" "1|1"
+
+# ---- (P) the policy ------------------------------------------------------------------------------------------------
+P() { ( cd "$T" && bash "$S" merge-overlap-policy "$@" 2>&1 ); }
+check "P1 no policy ⇒ warn (default)" "$(P get --repo o/n)" "merge-overlap-policy: o/n — warn (default)"
+out="$(P set refuse --repo o/n)"; rc=$?
+check "P2 set with no owner command ⇒ BLOCKED, exit 3, nothing written" "$rc|$out|$(ls "$T/mo/policy" 2>/dev/null | wc -l | tr -d ' ')" \
+  "3|merge-overlap-policy: BLOCKED — no owner-invoked command — need the owner|0"
+check "P3 set refuse with the owner's command, read back" "$(P set refuse --repo o/n --owner-command '/x' >/dev/null; P get --repo o/n --json | jq -r '[.mode, .source] | join("|")')" "refuse|config"
+check "P4 merge-overlap carries the repo's mode" "$(mo 79 --repo o/n --json | jq -r '[.policy.mode, .policy.source] | join("|")')" "refuse|config"
+out="$(P set block --repo o/n --owner-command '/x')"; rc=$?
+check "P5 an unknown mode is refused (exit 1), the stored one kept" "$rc|$(P get --repo o/n --json | jq -r .mode)" "1|refuse"
+echo '{"mode":"strict"}' > "$T/mo/policy/o__n.json"
+check "P6 an unknown stored mode reads warn with a note" "$(P get --repo o/n --json | jq -r '[.mode, .source, .note] | join("|")')" "warn|default|policy mode not understood: strict"
+rm -f "$T/mo/policy/o__n.json"
+
+# ---- (I) the index writer ------------------------------------------------------------------------------------------
+rm -f "$T/mo/live-waves/$R.json"
+( . "$S"; _lanes_ov_index_write "$PRIM" "$R" )
+check "I1 lane-create's writer records repo, primary, run and base" \
+  "$(jq -r '[.repo, .primary, .parent_run_id, .base] | join("|")' "$T/mo/live-waves/$R.json")" "o/n|$PRIM|$R|main"
+( . "$S"; _lanes_ov_index_clear "$R" "$T/other" )
+check "I2 the clear leaves an entry naming another primary" "$([ -f "$T/mo/live-waves/$R.json" ] && echo kept)" "kept"
+( . "$S"; _lanes_ov_index_clear "$R" "$PRIM" )
+check "I3 the clear removes the entry for its own primary" "$([ -f "$T/mo/live-waves/$R.json" ] && echo kept)" ""
+( unset LOOMWRIGHT_MERGE_OVERLAP_DIR; export HERMETIC_SHIM_DIR="$T/nope"; . "$S"; _lanes_ov_index_write "$PRIM" "$R"; echo "rc=$?" ) > "$T/i4" 2>&1
+check "I4 an unavailable store (hermetic, no shim dir) writes nothing and never fails the caller" "$(cat "$T/i4")|$([ -d "$HOME/.claude/loomwright" ] && echo home)" "rc=0|"
+
+# ---- (L) lane-status --json --scope --------------------------------------------------------------------------------
+j="$( cd "$PRIM" && LOOMWRIGHT_MACHINE_LOAD_CMD=true bash "$S" lane-status "$PRIM/.supervisor/automate/$R.md" --json --scope 2>/dev/null )"
+check "L1 each live lane gains scope: L1 declared (Touches + brief) and changed" \
+  "$(jq -r '.lanes[] | select(.lane == "L1") | [.scope.read, (.scope.declared | join(",")), (.scope.changed | join(","))] | join("|")' <<<"$j")" \
+  "ok|cap.json,docs/y.md,loomwright/scripts/a.sh|loomwright/scripts/a.sh"
+check "L2 a lane with no brief: its Touches only, nothing changed" \
+  "$(jq -r '.lanes[] | select(.lane == "L2") | [.scope.read, (.scope.declared | join(",")), (.scope.changed | length)] | join("|")' <<<"$j")" "ok|docs/x.md|0"
+check "L3 without --scope the document has no scope key" \
+  "$( cd "$PRIM" && LOOMWRIGHT_MACHINE_LOAD_CMD=true bash "$S" lane-status "$PRIM/.supervisor/automate/$R.md" --json 2>/dev/null | jq -r '[.lanes[] | has("scope")] | any')" "false"
+
+# ---- (G) end to end: the real guard on the real check -------------------------------------------------------------
+idx "$R" "$PRIM"
+gj() { jq -n -c --arg c "$1" --arg d "$PRIM" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' | bash "$HERE/guard-merge-overlap.sh" 2>/dev/null; echo "rc=$?"; }
+o="$(gj 'gh pr merge 79 --squash')"
+check "G1 warn: gh pr merge of an overlapping PR is allowed with a notice naming L1 and docs/y.md" \
+  "$(head -1 <<<"$o" | jq -r '.systemMessage | test("L1 \\(PR #901\\) shares 1 file\\(s\\) with PR #79: docs/y.md")')|$(tail -1 <<<"$o")" "true|rc=0"
+if [ "$MT" != 129 ]; then
+  ( cd "$T" && bash "$S" merge-overlap-policy set refuse --repo o/n --owner-command /x >/dev/null )
+  check "G2 refuse: a real conflict (PR #77) is denied" "$(gj 'gh pr merge 77' | tail -1)" "rc=2"
+  check "G3 refuse: a shared file git merges cleanly (PR #78) is allowed" "$(gj 'gh pr merge 78' | tail -1)" "rc=0"
+  ( cd "$T" && bash "$S" merge-overlap-policy accept 77 --repo o/n --owner-command /x >/dev/null )
+  check "G4 refuse + the owner's accept ⇒ allowed once, recorded on the parent run file" \
+    "$(gj 'gh pr merge 77' | tail -1)|$(grep -c 'merge-overlap: owner accepted PR #77 over L1' "$PRIM/.supervisor/automate/$R.md")|$(gj 'gh pr merge 77' | tail -1)" "rc=0|1|rc=2"
+  rm -f "$T/mo/policy/o__n.json"
+fi
+
+echo "test-merge-overlap: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]

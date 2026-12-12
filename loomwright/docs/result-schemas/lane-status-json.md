@@ -92,6 +92,19 @@ The no-lane-table document read from a readable `<parent_runfile>`, same project
 {"parent_run_id":null,"run_status":"paused","active":false,"park_reason":"limit_reached"}
 ```
 
+### `--json --scope` — each lane's files
+
+`--scope` (with `--json`) adds one key, `scope`, to every `lanes[]` object; nothing else in the document changes, and without the flag the document is byte-identical to the one above (the goldens). It is a separate flag because it runs the planner's `plan-waves --touches` once per live lane, which a frequent status poll should not pay for. Network-free (`automate-lanes.d/overlap.sh` `_lanes_ov_scope_doc`; the same reader `merge-overlap` uses, `MERGE_OVERLAP_JSON`).
+
+| Key | Type | Meaning and null rule |
+|---|---|---|
+| `scope` | object \| null | `null` for a lane that is not live (removed, abandoned, its directory gone, or its run file `## Status: done`) |
+| `scope.read` | string | `ok`, or `unreadable` when a part could not be read (the other parts are still filled) |
+| `scope.why` | string \| null | What could not be read (`Touches unreadable (plan-waves --touches failed)`, `no merge-base with origin/<base>`, `brief … unreadable`); `null` when `read` is `ok` |
+| `scope.base` | string \| null | The base branch the changed set is read against (the primary's, `resolve-base-branch.sh`) |
+| `scope.declared` | array of strings | The item's Touches as the planner reserved them plus the saved brief's paths, `changelog.d/` exempt (`_lanes_sg_set`, the set `lane-scope-check` compares) |
+| `scope.changed` | array of strings | The lane clone's commits since its merge-base with `origin/<base>` plus its uncommitted and untracked paths, without `changelog.d/`, `.supervisor/` and the local permission file (overlap.sh header) |
+
 ### `--list [--json]` — the run list
 
 One JSON array (no wrapping object). One entry per **coordinator run file**: a `<root>/.supervisor/automate/*.md` that carries the `# Automate Run:` title and a `- parallel: <N>` line inside `## Run Config`. A sequential run file or a sidecar is never listed. `--root` defaults to the current directory.

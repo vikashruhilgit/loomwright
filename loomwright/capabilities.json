@@ -1529,6 +1529,21 @@
     {
       "blocking": true,
       "event": "PreToolUse",
+      "host_mode": "unknown",
+      "matcher": "Bash",
+      "script": "scripts/guard-merge-overlap.sh",
+      "scripts": [
+        "scripts/guard-merge-overlap.sh"
+      ],
+      "source": "hooks.PreToolUse[1].hooks[2]",
+      "type": "command",
+      "writes": [
+        "unknown"
+      ]
+    },
+    {
+      "blocking": true,
+      "event": "PreToolUse",
       "host_mode": "redirects",
       "matcher": "Write|Edit",
       "script": "scripts/guard-test-integrity.sh",
@@ -2151,6 +2166,10 @@
     },
     {
       "name": "MACHINE_HEALTH_JSON",
+      "schema_version": 1
+    },
+    {
+      "name": "MERGE_OVERLAP_JSON",
       "schema_version": 1
     },
     {
