@@ -51,7 +51,7 @@
 #   lane-answer <lane_dir> --deliver-pending --owner-command '<cmd>' [--without-gate-optout]
 #        deliver a kept answer (the poll; lane-wait reports `deliver <lane> <id>` once admission allows it)
 #   lane-answer <lane_dir> scope_hold --owner-command '<cmd>' [--via <client>] [--without-gate-optout]
-#        [--answer <label> | --answers-file <path>]
+#        [--answer <label> [--note-file <path>] | --answers-file <path>]
 #        the answer as above (--answer, --answers-file, else stdin {"answers":{"0":"<label>"}}); the owner's answer to the scope re-gate question --inbox lists for a
 #        held lane (LP-SCOPE / AUT-OVERLAP): re-checks, accepts only that question's labels, runs the matching
 #        lane-scope-decide with its --gate (scope.sh _lanes_scope_answer); --without-gate-optout reaches its relaunch

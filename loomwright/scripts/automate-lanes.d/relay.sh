@@ -282,15 +282,15 @@ lanes_answer() {
   fi
   # `scope_hold` is the id `lane-status --inbox` gives a lane held at the scope re-gate: the owner's answer there is a
   # scope decision (scope.sh _lanes_scope_answer), never an answer file written into the lane
-  _lanes_answer_input "$alabel" "$ahave" "$afile" "$nfile"
-  if [ "$id" = scope_hold ]; then _lanes_scope_answer "$owner" "$via"; return $?; fi
+  if [ "$id" = scope_hold ]; then _lanes_answer_input "$alabel" "$ahave" "$afile" "$nfile"; _lanes_scope_answer "$owner" "$via"; return $?; fi
   case "$id" in ''|*[!A-Za-z0-9_-]*) die "lane-answer: bad tool_use_id '$id'" ;; esac
   local qf="$LN_INBOX/questions/$id.json" af="$LN_INBOX/answers/$id.json" last in out rc pf sup
   if sup="$(_lanes_superseded_msg "$LN_INBOX" "$id")"; then die "lane-answer: refused — $sup"; fi
   [ -s "$qf" ] || die "lane-answer: refused — no recorded question $id"
   [ -e "$af" ] && die "lane-answer: refused — $id already answered"
   last="$(_lanes_answer_parked "$id")" || die "lane-answer: refused — $last"
-  in="$LN_ANSWER_IN"
+  # read only after every id / state refusal, as stdin always was: a bad or stale id fails fast, never waits on stdin
+  _lanes_answer_input "$alabel" "$ahave" "$afile" "$nfile"; in="$LN_ANSWER_IN"
   jq -e 'type == "object"' >/dev/null 2>&1 <<<"$in" || die "lane-answer: refused — answers are not a JSON object"
   out="$(_lanes_validate_answers "$qf" "$in")" || die "lane-answer: refused — $(sed -E 's/^jq: error \(at [^)]*\): //' <<<"$out")"
   local sid; sid="$(jq -r '.session_id // empty' <<<"$last")"; [ -n "$sid" ] || sid="$(_lanes_session_id)"
