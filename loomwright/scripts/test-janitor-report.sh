@@ -799,10 +799,12 @@ leg_meta_push_failed() {
 }
 
 # mk_wave <name> <run status|-> [extra entry] — a wave folder holding what lane-remove leaves (L1/L2 stream
-# logs and stdin files, salvage/), its lane table with both lanes removed (dirs gone), and its run file
+# logs and stdin files, L1's live-PR cache from lane-status, salvage/), its lane table with both lanes removed
+# (dirs gone), and its run file
 mk_wave() {
   local w="$P-lanes/$1" l
   mkdir -p "$w/salvage/L1-removed-x"; printf 'kept\n' > "$w/salvage/L1-removed-x/run.md"
+  printf 'feature/x\t2001-01-01T00:00:00Z\t1\t\t\n' > "$w/L1.live-pr"
   for l in L1 L2; do printf 'log\n' > "$w/$l.stream.log"; printf '{}\n' > "$w/$l.stdin.json"
     printf '%s\t%s\t.supervisor/requirements/%s.md\t%s-%s\t%s\t%s\tsess-%s\tremoved\t2001-01-01T00:00:00Z\t-\n' \
       "$l" "$w/$l" "$l" "$1" "$l" "$(dead_pid)" "$FAKE_LSTART" "$l" >> "$P/.supervisor/automate/$1.lanes"
@@ -838,7 +840,7 @@ leg_wave_residue() {
   check "leg_wave_residue a wave that still has a lane clone makes no wave row" eq "$(nrows "$js" '.what == "wave folder fx-wave"')" 0
   out="$(jr act --confirm --root "$P" "$id" 2>/dev/null)"
   check "leg_wave_residue act --confirm archives salvage/, deletes the logs and removes the folder" \
-    eval 'has "$out" "janitor: act $id — wave-prune: archived salvage/ to $arch/w-done/salvage; deleted 4 lane file(s) (stream logs and stdin files); removed $P-lanes/w-done" && [ ! -e "$P-lanes/w-done" ] && [ -f "$arch/w-done/salvage/L1-removed-x/run.md" ]'
+    eval 'has "$out" "janitor: act $id — wave-prune: archived salvage/ to $arch/w-done/salvage; deleted 5 lane file(s) (stream logs, stdin files and live-PR caches); removed $P-lanes/w-done" && [ ! -e "$P-lanes/w-done" ] && [ -f "$arch/w-done/salvage/L1-removed-x/run.md" ]'
   check "leg_wave_residue ... and leaves every other wave folder as it was" \
     eval '[ -f "$P-lanes/w-run/L1.stream.log" ] && [ -f "$P-lanes/w-odd/notes.txt" ] && [ -d "$P-lanes/fx-wave/L1" ] && [ -f "$P-lanes/w-notable/L1.stream.log" ]'
   # fail CLOSED: with lane-status unreadable (no jq) a done wave's folder is none, never wave-prune

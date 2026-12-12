@@ -13,7 +13,9 @@ echo "-- LV. live step and PR for a running lane (the L7 shape)"
 LVR="$T/lv/lanes"; LVD="$LVR/L7"; LVRUN=automate-2026-12-09-005520-L7; LVPSID=sess-phase-64a0; LVLSID=sess-driver-f7d6
 mkdir -p "$LVD/.supervisor/automate/$LVRUN.phase/supervisor" "$T/lv/bin"
 LVD="$(cd "$LVD" && pwd -P)"; LVPH="$LVD/.supervisor/automate/$LVRUN.phase/supervisor"; LVRF="$LVD/.supervisor/automate/$LVRUN.md"
-git -C "$LVD" init -q -b main && git -C "$LVD" commit -q --allow-empty -m base && git -C "$LVD" checkout -q -b feature/x
+git -C "$LVD" init -q -b trunk && git -C "$LVD" commit -q --allow-empty -m base && git -C "$LVD" checkout -q -b feature/x
+printf '{"base_branch":"trunk"}\n' > "$LVD/.supervisor/config.json"   # the lane's base, read through resolve-base-branch.sh
+: "${LOOMWRIGHT_LANES_RESOLVE_BASE:=$HERE/resolve-base-branch.sh}"; export LOOMWRIGHT_LANES_RESOLVE_BASE
 printf '# Automate Run: %s\n\n## Current\n- item: reqs/a.md | status: running\n\n## Progress\n' "$LVRUN" > "$LVRF"
 printf '%s\n' '- 2026-12-11T19:23:24Z run created (lane L7 of p)' '- 2026-12-11T19:23:36Z picked reqs/a.md' \
   '- 2026-12-11T19:48:54Z launch-pad saved .supervisor/jobs/pending/x.md' \
@@ -35,8 +37,10 @@ LVPR=https://github.com/o/r/pull/1173
 export LV_GH_JSON='[{"url":"https://github.com/o/r/pull/1173","createdAt":"2026-12-12T12:52:39Z"},{"url":"https://github.com/o/r/pull/900","createdAt":"2026-11-01T00:00:00Z"}]'
 # lv_spawn <arg>… — a stand-in process whose command line carries `automate-lanes.sh _lane-run <arg>… x` (the
 # ps match both liveness helpers make); prints `<pid>\t<lstart>`. Every path is under $T, so the suite's cleanup reaps it.
+. "$HERE/wait-lib.sh"
+lv_cmd_up() { case "$(ps -ww -o command= -p "$1" 2>/dev/null)" in *"_lane-run "*) return 0 ;; esac; return 1; }   # its bash -c is running
 lv_spawn() { local p; bash -c 'sleep 120; :' automate-lanes.sh _lane-run "$@" x </dev/null >/dev/null 2>&1 & p=$!
-  BG_PIDS="$BG_PIDS $p"; sleep 0.2; printf '%s\t%s' "$p" "$(ps -o lstart= -p "$p" | tr -s ' ' | sed 's/^ //; s/ $//')"; }
+  BG_PIDS="$BG_PIDS $p"; wait_for_cmd 5 lv_cmd_up "$p"; printf '%s\t%s' "$p" "$(ps -o lstart= -p "$p" | tr -s ' ' | sed 's/^ //; s/ $//')"; }
 LVDRV="$(lv_spawn "$LVD")"; LVDPID="${LVDRV%%	*}"; LVDST="${LVDRV#*	}"
 LVPHP="$(lv_spawn "$LVD" "$LVPH/stream.log")"; printf '%s\n' "$LVPHP" > "$LVPH/pid"; printf '%s\n' "$LVPSID" > "$LVPH/session"
 LVNOW="$(jq -n '"2026-12-12T13:30:00Z" | fromdateiso8601')"
@@ -67,9 +71,13 @@ check "LV4 gh failing reads as before (fail SAFE): Build · INIT, no PR, nothing
   "running|supervisor|null|null|feature/x|build|Build · INIT|null:none"
 check "LV4b … and the read after it asks again (TTL 0) and finds the PR" \
   "$(LOOMWRIGHT_LANES_LIVE_PR_TTL_S=0 lv | jq -r '"\(.pr)|\(.timeline.current)"')" "$LVPR|heal"
-rm -f "$LVR/L7.live-pr"; git -C "$LVD" checkout -q main; : > "$LV_GH_LOG"
-check "LV5 the clone on its default branch names no item branch: no gh call, no PR, Build · INIT" \
+rm -f "$LVR/L7.live-pr"; git -C "$LVD" checkout -q trunk; : > "$LV_GH_LOG"
+check "LV5 the clone on its base branch (resolve-base-branch.sh: config) names no item branch: no gh call, no PR, Build · INIT" \
   "$(lv | jq -r "$LVGOT"):$(wc -l < "$LV_GH_LOG" | tr -d ' ')" "running|supervisor|null|null|null|build|Build · INIT|null:0"
+git -C "$LVD" checkout -q feature/x; mv "$LVD/.supervisor/config.json" "$LVD/.supervisor/config.json.lv"
+check "LV5a … and an unresolvable base names none either (the item's branch cannot be told from it): fail SAFE" \
+  "$(PATH="$T/lv/bin:$PATH" LV_GH_FAIL=1 lv | jq -r '"\(.branch)|\(.pr)"')" "null|null"
+mv "$LVD/.supervisor/config.json.lv" "$LVD/.supervisor/config.json"; git -C "$LVD" checkout -q trunk; : > "$LV_GH_LOG"
 lv_state feature/from-state
 : > "$LV_GH_LOG"
 check "LV5b … the state's own branch (its session the live phase's) is read first, and is the branch gh is asked about" \
@@ -91,7 +99,7 @@ LVDRP="$(lv_spawn "$LVD" "$LVDR/stream.log")"; printf '%s\n' "$LVDRP" > "$LVDR/p
 check "LV7 a live drain phase session reaches Drain" "$(lv | jq -r '"\(.live_phase)|\(.timeline.current)"')" "drain|drain"
 kill -TERM "${LVDRP%%	*}" 2>/dev/null
 # LV8: no live phase session ⇒ the old reading, no gh call
-kill -TERM "${LVPHP%%	*}" 2>/dev/null; sleep 0.2; rm -f "$LVR/L7.live-pr"; : > "$LV_GH_LOG"
+kill -TERM "${LVPHP%%	*}" 2>/dev/null; wait_for_pid_gone "${LVPHP%%	*}" 5; rm -f "$LVR/L7.live-pr"; : > "$LV_GH_LOG"
 check "LV8 no live phase session (its wrapper gone) ⇒ today's reading: no live phase, no PR, no gh call" \
   "$(lv | jq -r '"\(.state)|\(.live_phase)|\(.pr)|\(.timeline.label)"'):$(wc -l < "$LV_GH_LOG" | tr -d ' ')" "running|null|null|Build · INIT:0"
 LVPHP="$(lv_spawn "$LVD" "$LVPH/stream.log")"; printf '%s\n' "$LVPHP" > "$LVPH/pid"
