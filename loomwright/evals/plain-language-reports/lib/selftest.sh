@@ -26,7 +26,10 @@
 #       opener block, each also with blank lines between opener and body (the Markdown shape); an
 #       unexplained term in prose AFTER such a block (after its body's blank line) is still caught, and so is one
 #       after a line that only NAMES a block (a bullet, a backticked sentence, a heading with more
-#       words) or opens with a backticked `PARK:` — those lines are prose
+#       words) or opens with a backticked `PARK:` — those lines are prose; a fenced body after a
+#       `## REVIEW_HEAL_RESULT` opener and a blank line is the block's body, so the first blank line after
+#       the fence ends the block and an unexplained term in the next prose line is still caught
+#   H   `score.sh --help` prints the whole header comment, through its EXIT: and HONEST LIMITS: lines
 #   C   the committed samples/before set under the real glossary: every row scored, none NOT_SCORED
 # bash 3.2 + BSD userland + jq.
 set -uo pipefail
@@ -304,6 +307,20 @@ mk "$M" headblankafter "${mhead}## REVIEW_HEAL_RESULT
 
 The lane stopped.
 " 'REVIEW_HEAL_RESULT'
+mk "$M" headfenceafter "Done: x
+Your decision: none
+
+## REVIEW_HEAL_RESULT
+
+\`\`\`
+decision: READY
+\`\`\`
+
+The lane stopped.
+
+## Details
+- see above
+" 'see above'
 # a line that only NAMES a result block, or quotes a PARK: code, is prose — what follows it is still read
 mk "$M" namebullet "${mhead}- REVIEW_HEAL_RESULT: decision READY (ready to merge)
 - the lane L8 drain stopped
@@ -327,10 +344,17 @@ expect "M a bare SUPERVISOR_RESULT: opener line opens a block" colonblock "4/4"
 expect "M a ## REVIEW_HEAL_RESULT heading, blank lines, then its body is one block" headblank "4/4"
 expect "M a SUPERVISOR_RESULT: opener, a blank line, then its body is one block" colonblank "4/4"
 expect "M prose after the body's terminating blank line is still read" headblankafter "3/4 outcome_first:1 decision_stated:1 terms_explained:0"
+expect "M opener, blank, fenced body, blank, then prose: the prose is still read" headfenceafter "2/4 outcome_first:0 decision_stated:1 terms_explained:0"
 expect "M a prose bullet naming a *_RESULT block is prose, the next line still read" namebullet "3/4 outcome_first:1 decision_stated:1 terms_explained:0"
 expect "M a backticked *_RESULT name in a sentence is prose, the next line still read" namesentence "3/4 outcome_first:1 decision_stated:1 terms_explained:0"
 expect "M a heading with words after the *_RESULT token is prose, the next line still read" nameheading "3/4 outcome_first:1 decision_stated:1 terms_explained:0"
 expect "M a sentence opening with a backticked PARK: is prose, not a PARK: line" parkprose "3/4 outcome_first:1 decision_stated:1 terms_explained:0"
+
+# ---- H: --help prints the whole header comment ----------------------------------------------------
+HELP="$(bash "$SCORE" --help)"; RC=$?
+if [ "$RC" = 0 ] && grep -q '^EXIT:' <<<"$HELP" && grep -q '^HONEST LIMITS:' <<<"$HELP"; then
+  ok "H --help prints the header through EXIT: and HONEST LIMITS:"
+else no "H --help: rc=$RC, EXIT:/HONEST LIMITS: missing"; fi
 
 # ---- C: the committed samples under the real glossary ----------------------------------------------
 committed=0

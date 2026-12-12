@@ -19,7 +19,8 @@
 #                    `PARK:` (no bullet, no backtick), a fenced block (``` or ~~~), and a `*_RESULT`
 #                    block (a line that is only a `<NAME>_RESULT` token, optionally with a trailing `:` or
 #                    as an ATX heading `## <NAME>_RESULT`, through the first blank line after its body —
-#                    blank lines straight after the opener are skipped; a bullet, sentence
+#                    blank lines straight after the opener are skipped, and a fenced block there is the
+#                    body; a bullet, sentence
 #                    or heading with other words on it is prose) — skills/plain-language/SKILL.md keeps those
 #                    byte-identical, so a term inside them is never the owner-facing first occurrence
 #   details_kept     every keep.txt literal is in the report (fixed-string match)
@@ -50,7 +51,7 @@ PLUGIN="$(cd "$SUITE/../.." && pwd)"
 GLOSSARY="${PLAIN_LANGUAGE_GLOSSARY:-$PLUGIN/skills/plain-language/glossary.json}"
 
 case "${1:-}" in
-  -h|--help) sed -n '2,36p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "${BASH_SOURCE[0]}"; exit 0 ;;
 esac
 [ "$#" -le 1 ] || { echo "score.sh: usage: score.sh [<samples dir>]" >&2; exit 2; }
 SAMPLES="${1:-$SUITE/samples/before}"
@@ -93,12 +94,13 @@ ere_quote() { printf '%s' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'; }
 # never a markup-stripped copy, so a prose bullet or sentence that merely names one is still prose.
 # A `*_RESULT` block is `result` 1 from its opener until its first non-blank body line, then 2: blank
 # lines straight after the opener (the Markdown heading, blank line, body shape) are skipped, and only a
-# blank line AFTER a body line ends the block
+# blank line AFTER a body line ends the block. A fenced block inside an open `*_RESULT` block is its body
+# (result 2), so the first blank line after the closing fence ends the block
 prose_of() {
   awk '
     { line = $0; sub(/\r$/, "", line) }
     fence { if (line ~ /^[ \t]*(```|~~~)/) fence = 0; print ""; next }
-    line ~ /^[ \t]*(```|~~~)/ { fence = 1; print ""; next }
+    line ~ /^[ \t]*(```|~~~)/ { fence = 1; if (result) result = 2; print ""; next }
     result && line !~ /[^ \t]/ { if (result == 2) result = 0; print ""; next }
     result { result = 2; print ""; next }
     line ~ /^[ \t]*PARK:/ { print ""; next }
