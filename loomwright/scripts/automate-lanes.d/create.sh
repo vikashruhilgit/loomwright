@@ -155,6 +155,7 @@ lanes_create() {
   fi
   printf '%s\t%s\t%s\t%s\t-\t-\t-\tcreated\t-\t-\n' "$lane" "$C" "$(_clean "$item")" "$run_id" >> "$table"
   _lt_unlock "$table"
+  _lanes_ov_index_write "$primary" "$parent" </dev/null   # D80 live-wave index (overlap.sh), fail-SAFE
   echo "lane-create: $lane $C run_id=$run_id item=$item meta=${mb:-off} policy=$ps$([ "$cheap" = 1 ] && printf ' cheap=on')"
 }
 

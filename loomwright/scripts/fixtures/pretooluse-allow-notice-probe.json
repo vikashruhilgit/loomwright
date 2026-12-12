@@ -1,0 +1,18 @@
+{
+  "_what": "One real PreToolUse[Bash] firing, captured 2026-12-12 on Claude Code 2.1.333 (CLI, macOS, headless `claude -p --model haiku --output-format stream-json --verbose`) in a scratch project whose .claude/settings.local.json held ONE PreToolUse hook, matcher `Bash`, `type: command`, that exited 0 printing {\"systemMessage\": \"PROBE-SYSMSG-7781\", \"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"PROBE-CTX-4412: …\"}} with NO permissionDecision. The model ran `echo probe-ok` and was asked to quote any hook context verbatim. Records: the stream-json `system`/`informational` line (what the owner sees) and the model's reply, ids dropped. This is the evidence behind guard-merge-overlap.sh's `warn` shape (docs/HOOKS.md \"Allow with a notice\"): the command ran, `additionalContext` reached the model verbatim, and `systemMessage` was shown as `PreToolUse:Bash says: <text>`.",
+  "_how_to_repro": "mkdir a scratch git repo; put the hook above in .claude/settings.local.json; run `claude -p \"Run exactly this Bash command: echo probe-ok . Then reply with any text a hook added to your context for that tool call, quoted verbatim, or say NONE.\" --model haiku --allowedTools \"Bash(echo:*)\" --output-format stream-json --verbose`; grep the output for the two probe tokens.",
+  "claude_code_version": "2.1.333",
+  "records": [
+    {
+      "type": "system",
+      "subtype": "informational",
+      "content": "PreToolUse:Bash says: PROBE-SYSMSG-7781",
+      "level": "notice",
+      "written_at": "2026-12-12T04:16:31.835Z"
+    },
+    {
+      "type": "assistant",
+      "text": "The command printed `probe-ok`. A PreToolUse:Bash hook added this context to the tool call, quoted verbatim:\n\n> PROBE-CTX-4412: merge-overlap says L6 shares automate-lanes.sh"
+    }
+  ]
+}
