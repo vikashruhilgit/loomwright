@@ -121,8 +121,8 @@
 #       `leftover` row parks closeout_leftover before the PICK lock (a wrapper automate-helpers.sh beside a
 #       driver copy prints the fixed closeout-others answer). P5: current-set BEFORE the `picked` line. P6:
 #       brief-repair-merged through RECONCILE's closeout (the case itself is a pure helper call). P7: a crashed /
-#       silent closeout-classify on the AUT-LEFTOVER Clean up now retry (a wrapper automate-helpers.sh beside a
-#       driver copy) stays a leftover — re-ask, then the closeout_leftover park — never trail gate / PICK; silent at
+#       silent closeout-settle on the AUT-LEFTOVER Clean up now retry of a `safe` row (a wrapper automate-helpers.sh
+#       beside a driver copy) stays a leftover — re-ask, then the closeout_leftover park — never trail gate / PICK; silent at
 #       RECONCILE ⇒ one leftover. P8: a --parallel coordinator run (`- parallel: 2` / `1`) ⇒ --resume --run, the
 #       AUT-RESUME Continue and --start pick print done/stopped coordinator_run, .supervisor/ byte-unchanged, no
 #       lock; a bare start still asks AUT-RESUME / stops resume_requires_flag_non_interactive (AC4). P9: a live merge watcher
@@ -217,10 +217,10 @@
 #         M7l the DRAIN report replay at an open ask dropped          ⇒ R9
 #         M8a the open-PR park skipped (Validation 2 of automate-speed/08) ⇒ P1
 #         M8b the trail-gate park skipped                             ⇒ P1
-#         M8c any closeout-classify answer read as complete           ⇒ P2
+#         M8c any closeout-settle answer read as complete             ⇒ P2
 #         M8d Continue auto-picked when the resume cannot ask         ⇒ P3
 #         M8e the picked line written before current-set               ⇒ P5
-#         M8f the Clean up now retry's classify guard dropped          ⇒ P7
+#         M8f the Clean up now retry's settle guard dropped            ⇒ P7
 #         M8g the coordinator-run (`- parallel:`) detection dropped     ⇒ P8
 #         M8h the live merge-watcher note dropped                       ⇒ P9
 #         M8i the run_done refusal dropped                              ⇒ P10
@@ -287,8 +287,8 @@ TAB="$(printf '\t')"
 # usage: test-automate-next-step.sh [--group <g> | --all | --part <part>]
 # --part <part> runs ONE part after the shared setup — what a part file run directly does (it re-enters this
 # runner for itself), so `bash test-automate-next-step.d/<part>.sh` (a pin-mutation run) is a real test run.
-TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 05b-fresh-relaunch 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 13b-merge-parked-pins 14-cheap-persist 15-source-requirement 16-pr-claim 17-usage-budget 18-same-session 19-budget-record 20-push-retry 21-held-lane-requirement-drift 21-load-hold"
-TNS_GROUPS="1=01-golden-idem-gates,06-running-system,07-doc-mirror 2=02-branches 3=03-run-drain 4=04-pick-resume,21-load-hold 5=05-fresh-phases 6=05b-fresh-relaunch 7=08-coordinator-model,10-mutants-pick-fresh 8=09-mutants-tail 9=11-mutants-cm,12-dismissed-batch 10=13-merge-parked,14-cheap-persist,21-held-lane-requirement-drift 11=13b-merge-parked-pins,15-source-requirement 12=16-pr-claim,17-usage-budget 13=18-same-session,19-budget-record 14=20-push-retry"
+TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 05b-fresh-relaunch 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 13b-merge-parked-pins 14-cheap-persist 15-source-requirement 16-pr-claim 17-usage-budget 18-same-session 19-budget-record 20-push-retry 21-held-lane-requirement-drift 21-load-hold 22-closeout-settle"
+TNS_GROUPS="1=01-golden-idem-gates,06-running-system,07-doc-mirror 2=02-branches,22-closeout-settle 3=03-run-drain 4=04-pick-resume,21-load-hold 5=05-fresh-phases 6=05b-fresh-relaunch 7=08-coordinator-model,10-mutants-pick-fresh 8=09-mutants-tail 9=11-mutants-cm,12-dismissed-batch 10=13-merge-parked,14-cheap-persist,21-held-lane-requirement-drift 11=13b-merge-parked-pins,15-source-requirement 12=16-pr-claim,17-usage-budget 13=18-same-session,19-budget-record 14=20-push-retry"
 . "$HERE/part-groups-lib.sh"
 if [ "${1:-}" = --part ]; then
   case " $TNS_PARTS " in *" ${2:-} "*) ;; *) echo "  FAIL: --part names no part of TNS_PARTS: '${2:-}'"; exit 1 ;; esac
@@ -1389,9 +1389,11 @@ leg_open_pr_park() {
     || { LEG_MSG="trail PR open: not the trail_pr_open park, a picked line, or the lock kept"; return 1; }
   return 0
 }
-# leg_reconcile_leftover <driver> — AC3: RECONCILE's closeout leaves 5 leftovers ⇒ interactive: AUT-LEFTOVER
-# (header "AUT-LEFTOVER", the catalog labels, 4 questions in the first call), no PICK; cant_ask ⇒ the closeout_leftover park
-# (one `closeout leftover:` line per leftover, no trail-pr, no picked); --non-interactive ⇒ that park directly
+# leg_reconcile_leftover <driver> — AC3: RECONCILE's closeout leaves 5 leftovers, each `unsafe` (closeout-settle:
+# an unclassified close-out line) ⇒ interactive: AUT-LEFTOVER (header "AUT-LEFTOVER", 4 questions in the first call,
+# each naming its class and salvage command, Keep and continue / Stop only — never Clean up now on an unsafe row), no
+# PICK; cant_ask ⇒ the closeout_leftover park (one `closeout leftover:` line per leftover carrying the same class and
+# command, no trail-pr, no picked); --non-interactive ⇒ that park directly
 P_LEFT='closeout: bogus — a
 closeout: bogus — b
 closeout: bogus — c
@@ -1407,7 +1409,9 @@ leg_reconcile_leftover() {
     if [ "$mode" = ask ]; then
       p_seamed "$CASE_DIR/seams.lo" "$drv" --session-id "$P_SID"
       [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "ask" and .gate == "AUT-LEFTOVER" and .header == "AUT-LEFTOVER" and (.questions | length) == 4
-          and .options == ["Clean up now","Keep and continue","Stop"] and .cant_ask == "closeout_leftover park"' >/dev/null 2>&1 \
+          and .options == ["Keep and continue","Stop"] and .cant_ask == "closeout_leftover park"
+          and all(.questions[]; .options == ["Keep and continue","Stop"]
+            and (.question | contains(" [unsafe — an unclassified close-out leftover] to salvage: bash automate-helpers.sh closeout ")))' >/dev/null 2>&1 \
         || { LEG_MSG="interactive: not the AUT-LEFTOVER ask: exit $NC_RC '${NC_OUT:0:200}' ${NC_ERR:0:160}"; return 1; }
       p_no_new_pick "$CASE_DIR/before.md" && ! grep -q 'trail-gate' <(diff "$CASE_DIR/before.md" "$CASE_RF") \
         || { LEG_MSG="interactive: the PICK went on past the leftover"; return 1; }
@@ -1417,7 +1421,7 @@ leg_reconcile_leftover() {
     fi
     [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "park" and .pause_reason == "closeout_leftover"' >/dev/null 2>&1 \
       || { LEG_MSG="$mode: not the closeout_leftover park: exit $NC_RC '${NC_OUT:0:200}' ${NC_ERR:0:160}"; return 1; }
-    n="$(grep -cE "^- [0-9TZ:-]+ closeout leftover: $P_RUN unknown bogus — [a-e]\$" "$CASE_RF")"
+    n="$(grep -cE "^- [0-9TZ:-]+ closeout leftover: $P_RUN unknown bogus — [a-e] \[unsafe — an unclassified close-out leftover\] to salvage: bash automate-helpers\.sh closeout [^ ]+ [^ ]+ https://[^ ]+\$" "$CASE_RF")"
     [ "$n" = 5 ] && grep -qx '## Status: paused' "$CASE_RF" && p_no_new_pick "$CASE_DIR/before.md" \
       && ! grep -q 'trail-pr' < <(diff "$CASE_DIR/before.md" "$CASE_RF") \
       || { LEG_MSG="$mode: $n leftover line(s) (want 5), or a picked / trail-pr line, or not paused"; return 1; }
@@ -1563,11 +1567,11 @@ leg_start_closeout_others() {
   grep -qE '^- [0-9TZ:-]+ cross-run closeout automate-2026-09-30-054439 \.supervisor/requirements/x\.md: run_lock_held — ' "$CASE_RF" \
     && ! grep -q 'closeout leftover' "$CASE_RF" && ! grep -q 'pause_reason: closeout_leftover' "$CASE_RF" && [ "$NC_RC" = 0 ] \
     || { LEG_MSG="run_lock_held row: exit $NC_RC '${NC_OUT:0:120}' $(head -c 160 "$CASE_DIR/nc.err") — record line / no leftover gate"; return 1; }
-  printf 'leftover\tautomate-2026-09-30-054439\t.supervisor/requirements/x.md\thttps://github.com/o/r/pull/1\tworktree\tkept /tmp/wt (dirty)\ncloseout-others: record — cross-run closeout automate-2026-09-30-054439 .supervisor/requirements/x.md: leftover worktree — kept /tmp/wt (dirty)\n' > "$co"
+  printf 'leftover\tautomate-2026-09-30-054439\t.supervisor/requirements/x.md\thttps://github.com/o/r/pull/1\tworktree\tkept /tmp/wt (dirty)\tunsafe — the worktree has uncommitted changes\tgit -C /tmp/wt status\ncloseout-others: record — cross-run closeout automate-2026-09-30-054439 .supervisor/requirements/x.md: leftover worktree — kept /tmp/wt (dirty)\n' > "$co"
   new_scratch "$FIX/resume-glob-finalize" || { LEG_MSG="scratch"; return 1; }
   p_call "$drv" --resume "$CASE_ROOT/.supervisor/automate" --run "$P_RUN" --non-interactive --session-id "$P_SID"
   [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "park" and .pause_reason == "closeout_leftover"' >/dev/null 2>&1 \
-    && grep -qE '^- [0-9TZ:-]+ closeout leftover: automate-2026-09-30-054439 worktree kept /tmp/wt \(dirty\)$' "$CASE_RF" \
+    && grep -qE '^- [0-9TZ:-]+ closeout leftover: automate-2026-09-30-054439 worktree kept /tmp/wt \(dirty\) \[unsafe — the worktree has uncommitted changes\] to salvage: git -C /tmp/wt status$' "$CASE_RF" \
     && ! grep -q "^lock acquire " "$CASE_DIR/rec.log" \
     || { LEG_MSG="leftover row: exit $NC_RC '${NC_OUT:0:160}' ${NC_ERR:0:120} (want the closeout_leftover park before the PICK lock)"; return 1; }
   return 0
@@ -1640,48 +1644,69 @@ leg_brief_repair() {
     || { LEG_MSG="exit $NC_RC ${NC_ERR:0:160}; brief-repair line / brief move missing"; return 1; }
   return 0
 }
-# leg_leftover_retry <driver> — a crashed (exit 1) or silent (exit 0, no answer) closeout-classify is never a
-# resolved close-out: on the AUT-LEFTOVER "Clean up now" retry the row stays a leftover (the re-ask without
-# Clean up now, then cant_ask ⇒ the closeout_leftover park naming closeout-classify) — no trail gate, no PICK;
-# a silent classify at RECONCILE itself is one leftover too. A wrapper automate-helpers.sh beside a driver
-# copy makes closeout print nothing and closeout-classify fail once <driver dir>/cls.mode is written
+# leg_leftover_retry <driver> — a crashed (exit 1) or silent (exit 0, no answer) closeout-settle is never a
+# resolved close-out: RECONCILE's settle answers one `safe` row (Clean up now offered, the question naming
+# `[safe] would run: <command>`); on the AUT-LEFTOVER "Clean up now" retry (closeout + `closeout-settle --cleanup
+# auto`) the crashed / silent settle keeps the row a leftover — the re-ask without Clean up now, naming
+# closeout-settle, then cant_ask ⇒ the closeout_leftover park line naming closeout-settle, its class and command —
+# no trail gate, no PICK; a silent settle at RECONCILE itself is one leftover too. A wrapper automate-helpers.sh
+# beside a driver copy, once <driver dir>/cls.mode is written, makes closeout print nothing and closeout-settle
+# answer that one safe row (`safe`), fail (`fail`) or print nothing (`empty`)
 cls_helpers() { # <driver path>
   local d; d="$(dirname "$1")"
   rm -f "$d/automate-helpers.sh"
-  printf '#!/usr/bin/env bash\nm="$(cat "%s/cls.mode" 2>/dev/null)"\nif [ -n "$m" ]; then\n  case "${1:-}" in\n    closeout) exit 0 ;;\n    closeout-classify) cat >/dev/null; [ "$m" = fail ] && exit 1; exit 0 ;;\n  esac\nfi\nexec bash "%s" "$@"\n' "$d" "$H" > "$d/automate-helpers.sh"
+  { printf '#!/usr/bin/env bash\nCLS_DIR=%q\nREAL_H=%q\n' "$d" "$H"; cat <<'STUB'
+m="$(cat "$CLS_DIR/cls.mode" 2>/dev/null)"
+if [ -n "$m" ]; then
+  case "${1:-}" in
+    closeout) exit 0 ;;
+    closeout-settle)
+      cat >/dev/null
+      case "$m" in
+        fail) exit 1 ;;
+        safe) printf 'leftover\t%s\t%s\t%s\tbranch\tskipped — local tip a != merged head b\tsafe\tgit branch -D feature/x\n' "$(basename "$2" .md)" "$3" "$5" ;;
+      esac
+      exit 0 ;;
+  esac
+fi
+exec bash "$REAL_H" "$@"
+STUB
+  } > "$d/automate-helpers.sh"
 }
 leg_leftover_retry() {
   local drv="$1" mode want d; d="$(dirname "$drv")"
   for mode in fail empty; do
     new_scratch "$FIX/reconcile-closeout-merged" || { LEG_MSG="scratch"; return 1; }
-    rm -f "$d/cls.mode"
+    printf 'safe\n' > "$d/cls.mode"
     printf 'closeout: bogus — a\n' > "$CASE_DIR/co.out"
     printf 'NEXT_STEP_FROM=reconcile\nNEXT_STEP_CLOSEOUT_OUT=%s\n' "$CASE_DIR/co.out" > "$CASE_DIR/seams.lo"
     cp "$CASE_RF" "$CASE_DIR/before.md"
     p_seamed "$CASE_DIR/seams.lo" "$drv" --session-id "$P_SID"
-    [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "ask" and .gate == "AUT-LEFTOVER" and (.questions | length) == 1' >/dev/null 2>&1 \
-      || { LEG_MSG="$mode: not the first AUT-LEFTOVER ask: exit $NC_RC '${NC_OUT:0:160}'"; return 1; }
+    [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "ask" and .gate == "AUT-LEFTOVER" and (.questions | length) == 1
+        and .options == ["Clean up now","Keep and continue","Stop"] and (.question | endswith(" [safe] would run: git branch -D feature/x"))' >/dev/null 2>&1 \
+      || { LEG_MSG="$mode: not the first AUT-LEFTOVER ask on a safe row: exit $NC_RC '${NC_OUT:0:200}'"; return 1; }
     printf '%s\n' "$mode" > "$d/cls.mode"
     ns_call "$drv" --result '{"answers":["Clean up now"]}'
     [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "ask" and .gate == "AUT-LEFTOVER" and .options == ["Keep and continue","Stop"]
-        and (.question | contains("closeout-classify"))' >/dev/null 2>&1 \
-      || { LEG_MSG="$mode: Clean up now with a $mode classify was not re-asked as a leftover: exit $NC_RC '${NC_OUT:0:200}' ${NC_ERR:0:120}"; return 1; }
+        and (.question | contains("closeout-settle"))' >/dev/null 2>&1 \
+      || { LEG_MSG="$mode: Clean up now with a $mode settle was not re-asked as a leftover: exit $NC_RC '${NC_OUT:0:200}' ${NC_ERR:0:120}"; return 1; }
     p_no_new_pick "$CASE_DIR/before.md" && ! grep -q 'trail-gate' < <(diff "$CASE_DIR/before.md" "$CASE_RF") \
-      || { LEG_MSG="$mode: the PICK went on past a $mode classify"; return 1; }
+      || { LEG_MSG="$mode: the PICK went on past a $mode settle"; return 1; }
     ns_call "$drv" --result '{"cant_ask":true}'
     want=1; [ "$mode" = empty ] && want=0
     [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "park" and .pause_reason == "closeout_leftover"' >/dev/null 2>&1 \
-      && grep -qE "^- [0-9TZ:-]+ closeout leftover: $P_RUN closeout-classify exited $want with no verdict — kept as a leftover\$" "$CASE_RF" \
-      || { LEG_MSG="$mode: not the closeout_leftover park naming closeout-classify: exit $NC_RC '${NC_OUT:0:160}'"; return 1; }
+      && grep -qE "^- [0-9TZ:-]+ closeout leftover: $P_RUN closeout-settle exited $want with no verdict — kept as a leftover \[unsafe — closeout-settle gave no verdict\] to salvage: bash automate-helpers\.sh closeout " "$CASE_RF" \
+      || { LEG_MSG="$mode: not the closeout_leftover park naming closeout-settle: exit $NC_RC '${NC_OUT:0:160}'"; return 1; }
   done
-  # a silent classify at RECONCILE itself: one leftover row, never an empty gate
+  rm -f "$d/cls.mode"
+  # a silent settle at RECONCILE itself: one leftover row, never an empty gate
   new_scratch "$FIX/reconcile-closeout-merged" || { LEG_MSG="scratch (reconcile)"; return 1; }
   printf 'closeout: bogus — a\n' > "$CASE_DIR/co.out"; printf 'empty\n' > "$d/cls.mode"
   printf 'NEXT_STEP_FROM=reconcile\nNEXT_STEP_CLOSEOUT_OUT=%s\n' "$CASE_DIR/co.out" > "$CASE_DIR/seams.lo"
   p_seamed "$CASE_DIR/seams.lo" "$drv" --session-id "$P_SID"; rm -f "$d/cls.mode"
   [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "ask" and .gate == "AUT-LEFTOVER" and (.questions | length) == 1
-      and (.question | contains("closeout-classify — exited 0 with no verdict"))' >/dev/null 2>&1 \
-    || { LEG_MSG="reconcile: a silent classify is not one leftover: exit $NC_RC '${NC_OUT:0:200}'"; return 1; }
+      and .options == ["Keep and continue","Stop"] and (.question | contains("closeout-settle — exited 0 with no verdict"))' >/dev/null 2>&1 \
+    || { LEG_MSG="reconcile: a silent settle is not one leftover: exit $NC_RC '${NC_OUT:0:200}'"; return 1; }
   return 0
 }
 # leg_coordinator <driver> — a `--parallel` coordinator run (`- parallel: N` in ## Run Config, N = 2 and the
@@ -3205,6 +3230,7 @@ pg_want 19-budget-record      && tns_part 19-budget-record      && . "$TNS_D/19-
 pg_want 20-push-retry         && tns_part 20-push-retry         && . "$TNS_D/20-push-retry.sh"
 pg_want 21-held-lane-requirement-drift && tns_part 21-held-lane-requirement-drift && . "$TNS_D/21-held-lane-requirement-drift.sh"
 pg_want 21-load-hold          && tns_part 21-load-hold          && . "$TNS_D/21-load-hold.sh"
+pg_want 22-closeout-settle    && tns_part 22-closeout-settle    && . "$TNS_D/22-closeout-settle.sh"
 pg_tick
 if [ "$TNS_BEFORE_CM" = 1 ] && [ "$TNS_CM_CHECKED" = 0 ]; then TNS_CM_CHECKED=1; ns_cm_all_check; fi
 [ "$TNS_DONE" = "$PG_SEL" ] || no "parts sourced ($TNS_DONE) differ from the parts selected ($PG_SEL): a TNS_PARTS entry has no source line"
