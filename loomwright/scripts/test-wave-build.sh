@@ -525,6 +525,25 @@ for w10m in markers stray; do
     "2:wave-build: STOPPED — conflict merging L2 (PR #$n2) in gen.json: $why — merge aborted; nothing pushed; worktree kept at $KW:none:$left:no"
   drop_local "$KW" "wave/$I2-w1"
 done
+# W10m — the TABLE itself conflicts (two lanes each append their own row) beside a gen.json conflict ⇒ the plain
+# merge_conflict STOP naming both, no generator run: a half-merged table is never read as a declaration
+M10=automate-2026-12-12-125000; RFM10="$P/.supervisor/automate/$M10.md"
+mk_parent "$M10" "- wave: 1 | items: $IA, $IB"
+for n10 in 1 2; do
+  it10="$IA"; [ "$n10" = 1 ] || it10="$IB"
+  w10_lane "$M10" "$n10" "$it10" "7$((4 + n10))" "t$n10"
+  d10="$T/work/primary-lanes/$M10/L$n10"
+  printf 'new%s.json\tbash tools/gen.sh\n' "$n10" >> "$d10/.agent/generated-files.tsv"
+  git -C "$d10" commit -qam "lane $n10 declares new$n10.json"; git -C "$d10" push -q origin "feature/$M10-$n10" 2>/dev/null
+  git -C "$d10" rev-parse HEAD > "$T/gh/head.7$((4 + n10))"; git -C "$d10" diff --name-only "origin/main...HEAD" > "$T/gh/diff.7$((4 + n10))"
+done
+: > "$T/gen.calls"
+out="$(wb "$RFM10")"; rc=$?
+KW="$(kept_wt "$out")"
+check "W10m the table itself conflicted (beside gen.json) ⇒ STOPPED merge_conflict naming both, no generator run, merge aborted clean" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1):$(grep -c . "$T/gen.calls" | tr -d ' '):$(git -C "$KW" status --porcelain | wc -l | tr -d ' ')" \
+  "2:wave-build: STOPPED — conflict merging L2 (PR #76) in .agent/generated-files.tsv, gen.json — integrate by hand per wave-plan's conflict rules; worktree kept at $KW:0:0"
+drop_local "$KW" "wave/$M10-w1"
 # W10k — mutation control: with the table row removed the SAME two-lane fixture STOPs (the table is load-bearing)
 J=automate-2026-12-12-130000; RFJ="$P/.supervisor/automate/$J.md"
 mk_parent "$J" "- wave: 1 | items: $IA, $IB"
