@@ -44,6 +44,8 @@
 #        stdin: {"answers":{"0":"<label>"},"note":"<optional free text>"}; validates, records, resumes
 #        (HELD, or BLOCKED on a missing gate opt-out ⇒ the validated answer is kept coordinator-side,
 #        the lane reads answer_pending)
+#        a typed answer ("Other"): {"other":{"<n>":"<text>"}} for a question `answers` picks nothing for; control
+#        characters but newline and tab removed, refused blank or > 2000 chars; delivered as that question's answer
 #   lane-answer <lane_dir> --deliver-pending --owner-command '<cmd>' [--without-gate-optout]
 #        deliver a kept answer (the poll; lane-wait reports `deliver <lane> <id>` once admission allows it)
 #   lane-answer <lane_dir> scope_hold --owner-command '<cmd>' [--via <client>] [--without-gate-optout]
@@ -175,7 +177,8 @@
 #                                       (kept; with the L<n>.* logs it is excluded BY EXACT NAME from the
 #                                       --leaks lanes-dir section, so a clean wave reads `leaks: none`)
 #   <primary>/.supervisor/automate/<parent_run_id>.<lane>.answer-pending.json   a HELD lane-answer's
-#                                       validated answers + note + via (never an owner command)
+#                                       validated answers + note + via (never an owner command), and its
+#                                       typed answers (`other`, as given; re-validated at delivery) when it has any
 #   <primary>/.supervisor/automate/<parent_run_id>.memory-pressure   trip file (lane-sampler.sh); read only
 #   <primary>/.supervisor/automate/<parent_run_id>.fleet.log         lane-sampler.sh samples; read only
 #   <primary>/.supervisor/automate/<parent_run_id>.leaks-snapshot    `lane-status --leaks --snapshot` (wave start)

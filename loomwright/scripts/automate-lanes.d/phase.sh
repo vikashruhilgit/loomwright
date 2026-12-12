@@ -24,10 +24,10 @@
 #                                phase is not "nothing happened": the driver still runs its fallbacks on the
 #                                died report (the Launch Pad pending-brief diff; the Supervisor open-PR check)
 #   phase-answer <runfile> <phase> <tool_use_id> --owner-command '<cmd>'   (stdin {"answers":{…},"note":"…"})
-#                                validates exactly as lane-answer (the question's own labels only; a note alone
-#                                refused), writes the answer file, resumes the SAME session with `--resume`,
-#                                returns; the caller goes back to phase-wait. No owner command ⇒ BLOCKED exit 3,
-#                                nothing written.
+#                                validates as lane-answer does (the question's own labels only — a typed `other`
+#                                answer is lane-answer's alone; a note alone refused), writes the answer file,
+#                                resumes the SAME session with `--resume`, returns; the caller goes back to
+#                                phase-wait. No owner command ⇒ BLOCKED exit 3, nothing written.
 #
 # Phase dir (<phase> ∈ launch-pad | supervisor | drain): <checkout>/.supervisor/automate/<run_id>.phase/<phase>/
 #   stream.log  stdin.json  .died  session  pid (<pid>\t<lstart>)  offset (stream.log size at the last spawn)
