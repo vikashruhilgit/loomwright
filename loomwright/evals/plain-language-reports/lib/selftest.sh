@@ -1,0 +1,256 @@
+#!/usr/bin/env bash
+# selftest.sh — the plain-language-reports scorer checked WITHOUT a model and without the network.
+#
+#   bash selftest.sh        one tally `PASS: <n> FAIL: <m>`, exit 1 on any failure
+#
+# Hermetic: every fixture (a glossary, sample dirs) lives in a `mktemp -d` dir; lib/score.sh is run in
+# place with PLAIN_LANGUAGE_GLOSSARY pointing at the fixture glossary. One leg (C) reads the REAL
+# glossary over the committed samples, read-only.
+#   P   the pins: a clean sample scores exactly 4/4; a jargon-heavy one (no summary, no decision line,
+#       unexplained terms, every must-keep literal present) exactly 1/4; a plain one missing one must-keep
+#       literal exactly 3/4; an empty / missing report ⇒ NOT_SCORED empty_report; no must-keep list ⇒
+#       NOT_SCORED no_keep_list; an unreadable glossary (missing, malformed, no labels) ⇒ every row
+#       NOT_SCORED glossary_unreadable; clean + empty ⇒ `average: 4.00/4` and `not_scored: 1`
+#   O   outcome_first is lost for a `<path>:<digits>` reference, a `PARK:` line or a `*_RESULT` token in
+#       the summary, and for an empty summary; the same items under Details cost nothing
+#   D   decision_stated reads its label from the glossary (a fixture label `Decide:` wins over
+#       `Your decision:`); `**Your decision:** none` counts; a bare label with no text does not
+#   T   terms_explained: plain phrase or a parenthetical on the first-occurrence line explains a term; a
+#       later explanation does not; a case_sensitive term (READY) is not matched by `ready`; a term inside
+#       a hyphenated word (`lane-launch`) is not a match; the plural (`lanes`) is
+#   X   exit 0 with NOT_SCORED rows; exit 2 on a missing samples dir; zero scored ⇒ `average: n/a`
+#   C   the committed samples/before set under the real glossary: every row scored, none NOT_SCORED
+# bash 3.2 + BSD userland + jq.
+set -uo pipefail
+
+LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SUITE="$(cd "$LIB/.." && pwd)"
+SCORE="$LIB/score.sh"
+pass=0; fail=0
+ok() { echo "  ok: $1"; pass=$((pass + 1)); }
+no() { echo "FAIL: $1"; fail=$((fail + 1)); }
+WORK="$(mktemp -d)" || { echo "FAIL: mktemp -d"; exit 1; }
+trap 'rm -rf "$WORK"' EXIT
+
+echo "== plain-language-reports eval selftest ($SUITE)"
+command -v jq >/dev/null 2>&1 || no "required tool missing: jq"
+
+G="$WORK/glossary.json"
+cat > "$G" <<'EOF'
+{
+  "schema_version": 1,
+  "labels": {"done": "Done:", "not_done": "Not done:", "decision": "Your decision:", "details": "Details"},
+  "terms": [
+    {"term": "drain", "plain": "the review-and-fix loop"},
+    {"term": "lane", "plain": "a separate copy of the repo"},
+    {"term": "Phase 4.5", "plain": "the final review of the whole change"},
+    {"term": "READY", "plain": "ready to merge", "case_sensitive": true}
+  ]
+}
+EOF
+
+# mk <samples dir> <name> <report text or -none-> [<keep literal>...] — one sample dir; no keep literal ⇒
+# no keep.txt at all
+mk() {
+  local d="$1/$2" body="$3"; shift 3
+  mkdir -p "$d"
+  [ "$body" = "-none-" ] || printf '%s' "$body" > "$d/report.md"
+  if [ "$#" -gt 0 ]; then printf '%s\n' "$@" > "$d/keep.txt"; fi
+}
+# score <samples dir> [<glossary>] — run the scorer, stdout+exit into $OUT / $RC
+score() {
+  local g="${2:-$G}"
+  OUT="$(PLAIN_LANGUAGE_GLOSSARY="$g" bash "$SCORE" "$1" 2>"$WORK/err")"; RC=$?
+}
+# row <name> — the scorer's row for that sample
+row() { printf '%s\n' "$OUT" | awk -v n="$1" '$1 == n { sub(/^[^ ]+ /, ""); print; exit }'; }
+# expect <label> <name> <want-prefix>
+expect() {
+  local got; got="$(row "$2")"
+  case "$got" in "$3"*) ok "$1 ($got)" ;; *) no "$1: want '$3…', got '$got'" ;; esac
+}
+
+CLEAN='Done: the change is reviewed and its pull request is open.
+Not done: nothing.
+Your decision: merge the pull request when you are happy with it.
+
+## Details
+- PR: https://example.invalid/pr/7 (head abc1234)
+- Checks: `ci` and `lint-docs` pass.
+- The review-and-fix loop (drain) ran one round; the final review of the whole change (Phase 4.5) passed.
+- One lane (a separate copy of the repo) did the work; status READY (ready to merge).
+- Result block: REVIEW_HEAL_RESULT at loomwright/docs/x.md:12
+PARK: none
+'
+JARGON='PR #7 is READY after one drain round and Phase 4.5 passed in the lane.
+- PR: https://example.invalid/pr/7 (head abc1234)
+- Checks: `ci`, `lint-docs`.
+'
+
+# ---- P: the pins -----------------------------------------------------------------------------------
+P="$WORK/p"; mkdir -p "$P"
+mk "$P" clean "$CLEAN" 'https://example.invalid/pr/7' 'lint-docs'
+mk "$P" jargon "$JARGON" 'https://example.invalid/pr/7' 'lint-docs'
+mk "$P" dropped "$CLEAN" 'https://example.invalid/pr/7' 'lint-docs' 'suite (2)'
+mk "$P" empty '' 'https://example.invalid/pr/7'
+mk "$P" blank '
+
+' 'https://example.invalid/pr/7'
+mk "$P" missing -none- 'https://example.invalid/pr/7'
+mk "$P" nokeep "$CLEAN"
+mkdir -p "$P/blankkeep"; printf '%s' "$CLEAN" > "$P/blankkeep/report.md"; printf '\n  \n' > "$P/blankkeep/keep.txt"
+score "$P"
+expect "P clean sample scores exactly 4/4" clean "4/4 outcome_first:1 decision_stated:1 terms_explained:1 details_kept:1"
+expect "P jargon-heavy sample scores exactly 1/4" jargon "1/4 outcome_first:0 decision_stated:0 terms_explained:0 details_kept:1"
+expect "P plain sample missing one must-keep literal scores exactly 3/4" dropped "3/4 outcome_first:1 decision_stated:1 terms_explained:1 details_kept:0"
+expect "P empty report ⇒ NOT_SCORED empty_report" empty "NOT_SCORED empty_report"
+expect "P whitespace-only report ⇒ NOT_SCORED empty_report" blank "NOT_SCORED empty_report"
+expect "P missing report.md ⇒ NOT_SCORED empty_report" missing "NOT_SCORED empty_report"
+expect "P no keep.txt ⇒ NOT_SCORED no_keep_list" nokeep "NOT_SCORED no_keep_list"
+expect "P blank keep.txt ⇒ NOT_SCORED no_keep_list" blankkeep "NOT_SCORED no_keep_list"
+if printf '%s\n' "$OUT" | grep -qx 'not_scored: 5'; then ok "P not_scored counts all five NOT_SCORED rows"
+else no "P not_scored: want 5, got '$(printf '%s\n' "$OUT" | grep '^not_scored:')'"; fi
+# (4 + 1 + 3) / 3 scored = 2.67 — the five NOT_SCORED rows are out of the average
+if printf '%s\n' "$OUT" | grep -qx 'average: 2.67/4'; then ok "P average over the three scored rows only (2.67/4)"
+else no "P average: want 2.67/4, got '$(printf '%s\n' "$OUT" | grep '^average:')'"; fi
+
+CE="$WORK/ce"; mkdir -p "$CE"
+mk "$CE" a-clean "$CLEAN" 'https://example.invalid/pr/7'
+mk "$CE" b-empty '' 'https://example.invalid/pr/7'
+score "$CE"
+if [ "$(printf '%s\n' "$OUT" | grep -E '^(average|not_scored):')" = "average: 4.00/4
+not_scored: 1" ]; then ok "P clean + empty sample ⇒ average: 4.00/4, not_scored: 1"
+else no "P clean + empty: got '$(printf '%s\n' "$OUT" | tr '\n' '|')'"; fi
+
+for gcase in missing malformed nolabels; do
+  case "$gcase" in
+    missing) gf="$WORK/no-such-glossary.json" ;;
+    malformed) gf="$WORK/bad.json"; printf '{"labels": ' > "$gf" ;;
+    nolabels) gf="$WORK/nolabels.json"; printf '{"terms": []}\n' > "$gf" ;;
+  esac
+  score "$CE" "$gf"
+  if [ "$(row a-clean)" = "NOT_SCORED glossary_unreadable" ] && [ "$(row b-empty)" = "NOT_SCORED glossary_unreadable" ] \
+     && printf '%s\n' "$OUT" | grep -qx 'not_scored: 2' && printf '%s\n' "$OUT" | grep -qx 'average: n/a' && [ "$RC" = 0 ]; then
+    ok "P $gcase glossary ⇒ every row NOT_SCORED glossary_unreadable, not_scored: 2, average: n/a, exit 0"
+  else no "P $gcase glossary: rc=$RC '$(printf '%s\n' "$OUT" | tr '\n' '|')'"; fi
+done
+
+# ---- O: outcome_first ------------------------------------------------------------------------------
+O="$WORK/o"; mkdir -p "$O"
+base_tail='Not done: nothing.
+Your decision: none
+
+## Details
+- PR: https://example.invalid/pr/7
+'
+mk "$O" pathline "Done: fixed the parser at loomwright/scripts/x.sh:42.
+$base_tail" 'pr/7'
+mk "$O" parkline "Done: stopped.
+PARK: validation_unrun
+$base_tail" 'pr/7'
+mk "$O" result "Done: wrote the SUPERVISOR_RESULT block.
+$base_tail" 'pr/7'
+mk "$O" nosummary "
+
+## Details
+- PR: https://example.invalid/pr/7
+" 'pr/7'
+mk "$O" belowdetails "Done: the parser is fixed.
+$base_tail- loomwright/scripts/x.sh:42
+PARK: validation_unrun
+SUPERVISOR_RESULT
+" 'pr/7'
+mk "$O" timeofday "Done: finished at 10:30 on 2026-12-12.
+$base_tail" 'pr/7'
+score "$O"
+expect "O a path:line in the summary loses outcome_first" pathline "3/4 outcome_first:0"
+expect "O a PARK: line in the summary loses outcome_first" parkline "3/4 outcome_first:0"
+expect "O a *_RESULT token in the summary loses outcome_first" result "3/4 outcome_first:0"
+expect "O a blank summary loses outcome_first (and has no decision line)" nosummary "2/4 outcome_first:0 decision_stated:0"
+expect "O the same items under Details cost nothing" belowdetails "4/4"
+expect "O a time of day is not a path:line" timeofday "4/4"
+
+# ---- D: decision_stated ----------------------------------------------------------------------------
+D="$WORK/d"; mkdir -p "$D"
+mk "$D" bold "Done: x.
+**Your decision:** none
+
+## Details
+y
+" 'y'
+mk "$D" bare "Done: x.
+Your decision:
+
+## Details
+y
+" 'y'
+mk "$D" below "Done: x.
+
+## Details
+Your decision: merge it
+" 'merge it'
+mk "$D" decide "Done: x.
+Decide: merge it
+
+## Details
+y
+" 'y'
+score "$D"
+expect "D **Your decision:** none counts" bold "4/4"
+expect "D a bare label with no text does not count" bare "3/4 outcome_first:1 decision_stated:0"
+expect "D a decision line under Details does not count" below "3/4 outcome_first:1 decision_stated:0"
+expect "D the default label is not Decide:" decide "3/4 outcome_first:1 decision_stated:0"
+jq '.labels.decision = "Decide:"' "$G" > "$WORK/decide.json"
+score "$D" "$WORK/decide.json"
+expect "D the label comes from the glossary (Decide: now counts)" decide "4/4"
+expect "D the label comes from the glossary (Your decision: no longer counts)" bold "3/4 outcome_first:1 decision_stated:0"
+
+# ---- T: terms_explained ----------------------------------------------------------------------------
+T="$WORK/t"; mkdir -p "$T"
+tpl() { printf 'Done: x.\nYour decision: none\n\n## Details\n%s\n' "$1"; }
+mk "$T" plain "$(tpl 'The review-and-fix loop ran; the drain is over.')" 'x'
+mk "$T" paren "$(tpl 'The drain (the loop that fixes review findings) ran.')" 'x'
+mk "$T" later "$(tpl 'The drain ran.
+The drain is the review-and-fix loop.')" 'x'
+mk "$T" lower "$(tpl 'It is ready to go.')" 'x'
+mk "$T" upper "$(tpl 'It is READY.')" 'x'
+mk "$T" hyphen "$(tpl 'Run lane-launch next.')" 'x'
+mk "$T" plural "$(tpl 'Two lanes ran.')" 'x'
+mk "$T" dotted "$(tpl 'Phase 4.5 passed.')" 'x'
+mk "$T" onefword "$(tpl 'The drain (x) ran.')" 'x'
+score "$T"
+expect "T the plain phrase on the first-occurrence line explains the term" plain "4/4"
+expect "T a parenthetical on the first-occurrence line explains the term" paren "4/4"
+expect "T an explanation only on a later line does not" later "3/4 outcome_first:1 decision_stated:1 terms_explained:0"
+expect "T a case_sensitive term (READY) is not matched by lowercase ready" lower "4/4"
+expect "T an uppercase READY with no explanation is unexplained" upper "3/4 outcome_first:1 decision_stated:1 terms_explained:0"
+expect "T a term inside a hyphenated word is not a match" hyphen "4/4"
+expect "T the plural is a match" plural "3/4 outcome_first:1 decision_stated:1 terms_explained:0"
+expect "T a term with a dot (Phase 4.5) matches literally" dotted "3/4 outcome_first:1 decision_stated:1 terms_explained:0"
+expect "T a one-word parenthetical is not an explanation" onefword "3/4 outcome_first:1 decision_stated:1 terms_explained:0"
+
+# ---- X: exit codes and the empty set ---------------------------------------------------------------
+score "$P"; [ "$RC" = 0 ] && ok "X exit 0 with NOT_SCORED rows" || no "X exit with NOT_SCORED rows: $RC"
+score "$WORK/no-such-dir"; [ "$RC" = 2 ] && ok "X a missing samples dir is a usage error (exit 2)" || no "X missing dir: rc=$RC"
+mkdir -p "$WORK/none"; score "$WORK/none"
+if [ "$RC" = 0 ] && [ "$OUT" = "average: n/a
+not_scored: 0" ]; then ok "X an empty samples dir ⇒ average: n/a, not_scored: 0"
+else no "X empty samples dir: rc=$RC '$(printf '%s\n' "$OUT" | tr '\n' '|')'"; fi
+
+# ---- C: the committed samples under the real glossary ----------------------------------------------
+REAL_G="$(cd "$SUITE/../.." && pwd)/skills/plain-language/glossary.json"
+committed=0
+for d in "$SUITE"/samples/*/; do
+  [ -d "$d" ] || continue
+  committed=$((committed + 1))
+  score "${d%/}" "$REAL_G"
+  rows="$(printf '%s\n' "$OUT" | grep -cvE '^(average|not_scored):')"
+  if [ "$RC" = 0 ] && [ "$rows" -gt 0 ] && printf '%s\n' "$OUT" | grep -qx 'not_scored: 0' \
+     && ! printf '%s\n' "$OUT" | grep -q 'NOT_SCORED'; then
+    ok "C ${d%/} — every committed sample scored ($rows rows) under the real glossary"
+  else no "C ${d%/}: rc=$RC '$(printf '%s\n' "$OUT" | tr '\n' '|')'"; fi
+done
+[ "$committed" -gt 0 ] || no "C no committed sample set under $SUITE/samples"
+
+echo "PASS: $pass FAIL: $fail"
+[ "$fail" -eq 0 ]
