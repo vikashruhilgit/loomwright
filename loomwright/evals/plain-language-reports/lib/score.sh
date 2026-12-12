@@ -13,8 +13,12 @@
 #                    no `PARK:` line and no `*_RESULT` token
 #   decision_stated  that summary has a line starting with glossary.json .labels.decision (bullet marks
 #                    and `**` ignored) followed by some text (`none` counts)
-#   terms_explained  every glossary.json .terms entry present in the report is, at its FIRST occurrence,
-#                    on a line that also carries its plain phrase or a parenthetical of two or more words
+#   terms_explained  every glossary.json .terms entry present in the report's prose is, at its FIRST
+#                    occurrence, on a line that also carries its plain phrase or a parenthetical of two or
+#                    more words. Machine-read text is not prose and is skipped: a `PARK:` line, a fenced
+#                    block (``` or ~~~), and a `*_RESULT` block (a line opening with a `<NAME>_RESULT`
+#                    token, through the next blank line) — skills/plain-language/SKILL.md keeps those
+#                    byte-identical, so a term inside them is never the owner-facing first occurrence
 #   details_kept     every keep.txt literal is in the report (fixed-string match)
 # A report with no `Details` heading has no summary, so it scores 0 on the first two.
 #
@@ -31,7 +35,9 @@
 # EXIT: always 0 — the eval is advisory, never a merge gate; 2 on a usage error only.
 # HONEST LIMITS: term matching is whole-word (`-` and `_` count as word characters) with an optional
 # plural `s`, so inflected forms (`parked`, `healing`) are not seen; a parenthetical anywhere on the
-# first-occurrence line counts as the explanation; the path:line check is a pattern, not a parser.
+# first-occurrence line counts as the explanation; the path:line check is a pattern, not a parser; a
+# machine-read block is recognised only by the three shapes above, so an unfenced, unlabelled one (a bare
+# `AUTONOMOUS_RUN` summary) is read as prose.
 # bash 3.2 + BSD userland + jq.
 set -u
 
@@ -79,17 +85,30 @@ summary_of() {
 # ere_quote <text> — the text as an ERE that matches it literally
 ere_quote() { printf '%s' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'; }
 
-# term_explained <report> <term> <plain> <case_sensitive> — 0 when the term is absent, or its first line
-# also carries the plain phrase or a parenthetical of two or more words
+# prose_of <report> — the report with its machine-read lines blanked (a `PARK:` line, a fenced block, a
+# `*_RESULT` block through the next blank line); line count kept
+prose_of() {
+  awk '
+    { line = $0; sub(/\r$/, "", line) }
+    fence { if (line ~ /^[ \t]*(```|~~~)/) fence = 0; print ""; next }
+    line ~ /^[ \t]*(```|~~~)/ { fence = 1; print ""; next }
+    result { if (line !~ /[^ \t]/) { result = 0; print; next } print ""; next }
+    { t = line; sub(/^[ \t]*([-*+][ \t]+)?/, "", t); gsub(/[*`#]/, "", t); sub(/^[ \t]+/, "", t) }
+    t ~ /^PARK:/ { print ""; next }
+    t ~ /^[A-Z][A-Z0-9_]*_RESULT([^A-Za-z0-9_]|$)/ { result = 1; print ""; next }
+    { print line }' "$1"
+}
+
+# term_explained <prose> <term> <plain> <case_sensitive> — 0 when the term is absent from the prose text,
+# or its first line also carries the plain phrase or a parenthetical of two or more words
 term_explained() {
-  local rep="$1" term="$2" plain="$3" cs="$4" pat first line ci=""
+  local prose="$1" term="$2" plain="$3" cs="$4" pat line ci=""
   [ "$cs" = 1 ] || ci="-i"
   pat="(^|[^[:alnum:]_-])$(ere_quote "$term")s?([^[:alnum:]_-]|\$)"
-  first="$(grep -n -E $ci -e "$pat" "$rep" | head -n 1)"
-  [ -n "$first" ] || return 0
-  line="${first#*:}"
-  printf '%s\n' "$line" | grep -q -i -F -e "$plain" && return 0
-  printf '%s\n' "$line" | grep -q -E '\([^()]*[[:alpha:]]+[[:space:]]+[[:alpha:]]+[^()]*\)' && return 0
+  line="$(grep -m 1 -E $ci -e "$pat" <<<"$prose")"
+  [ -n "$line" ] || return 0
+  grep -q -i -F -e "$plain" <<<"$line" && return 0
+  grep -q -E '\([^()]*[[:alpha:]]+[[:space:]]+[[:alpha:]]+[^()]*\)' <<<"$line" && return 0
   return 1
 }
 
@@ -114,11 +133,11 @@ for dir in "$SAMPLES"/*/; do
 
   # outcome_first
   sum_ok=0
-  if [ "$has_summary" = 1 ] && printf '%s\n' "$summary" | grep -q '[^[:space:]]'; then
+  if [ "$has_summary" = 1 ] && grep -q '[^[:space:]]' <<<"$summary"; then
     sum_ok=1
-    printf '%s\n' "$summary" | grep -q -E '[A-Za-z0-9_.~/-]*[./][A-Za-z0-9_.~/-]*:[0-9]+' && sum_ok=0
-    printf '%s\n' "$summary" | grep -q -E '(^|[^A-Za-z_])PARK:' && sum_ok=0
-    printf '%s\n' "$summary" | grep -q -E '[A-Z][A-Z_]*_RESULT' && sum_ok=0
+    grep -q -E '[A-Za-z0-9_.~/-]*[./][A-Za-z0-9_.~/-]*:[0-9]+' <<<"$summary" && sum_ok=0
+    grep -q -E '(^|[^A-Za-z_])PARK:' <<<"$summary" && sum_ok=0
+    grep -q -E '[A-Z][A-Z_]*_RESULT' <<<"$summary" && sum_ok=0
   fi
   [ "$sum_ok" = 1 ] && outcome_first=1
 
@@ -135,11 +154,12 @@ for dir in "$SAMPLES"/*/; do
   fi
   [ "$dec_ok" = 1 ] && decision_stated=1
 
-  # terms_explained — every present term explained at its first occurrence
+  # terms_explained — every term present in the prose explained at its first occurrence
+  prose="$(prose_of "$rep")"
   terms_ok=1
   while IFS="$(printf '\t')" read -r t_term t_plain t_cs; do
     [ -n "$t_term" ] || continue
-    term_explained "$rep" "$t_term" "$t_plain" "$t_cs" || { terms_ok=0; break; }
+    term_explained "$prose" "$t_term" "$t_plain" "$t_cs" || { terms_ok=0; break; }
   done <<EOF
 $terms_tsv
 EOF
@@ -149,7 +169,7 @@ EOF
   keep_ok=1
   while IFS= read -r lit || [ -n "$lit" ]; do
     lit="${lit%$(printf '\r')}"
-    printf '%s' "$lit" | grep -q '[^[:space:]]' || continue
+    grep -q '[^[:space:]]' <<<"$lit" || continue
     grep -q -F -e "$lit" "$rep" || { keep_ok=0; break; }
   done < "$keep"
   [ "$keep_ok" = 1 ] && details_kept=1

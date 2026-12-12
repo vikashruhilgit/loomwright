@@ -19,6 +19,10 @@
 #       later explanation does not; a case_sensitive term (READY) is not matched by `ready`; a term inside
 #       a hyphenated word (`lane-launch`) is not a match; the plural (`lanes`) is
 #   X   exit 0 with NOT_SCORED rows; exit 2 on a missing samples dir; zero scored ⇒ `average: n/a`
+#   M   machine-read text is not prose (under the REAL glossary, whose terms include `park`): the CLEAN
+#       sample with its `PARK:` line scores 4/4; a `PARK: ready_for_release` line, a fenced
+#       REVIEW_HEAL_RESULT block and an unfenced `*_RESULT` block carrying `decision: READY` cost
+#       nothing; an unexplained term in prose AFTER such a block is still caught
 #   C   the committed samples/before set under the real glossary: every row scored, none NOT_SCORED
 # bash 3.2 + BSD userland + jq.
 set -uo pipefail
@@ -63,7 +67,7 @@ score() {
   OUT="$(PLAIN_LANGUAGE_GLOSSARY="$g" bash "$SCORE" "$1" 2>"$WORK/err")"; RC=$?
 }
 # row <name> — the scorer's row for that sample
-row() { printf '%s\n' "$OUT" | awk -v n="$1" '$1 == n { sub(/^[^ ]+ /, ""); print; exit }'; }
+row() { awk -v n="$1" '$1 == n { sub(/^[^ ]+ /, ""); print; exit }' <<<"$OUT"; }
 # expect <label> <name> <want-prefix>
 expect() {
   local got; got="$(row "$2")"
@@ -77,7 +81,7 @@ Your decision: merge the pull request when you are happy with it.
 ## Details
 - PR: https://example.invalid/pr/7 (head abc1234)
 - Checks: `ci` and `lint-docs` pass.
-- The review-and-fix loop (drain) ran one round; the final review of the whole change (Phase 4.5) passed.
+- The drain (the review-and-fix loop) ran one round; Phase 4.5 (the final review of the whole change) passed.
 - One lane (a separate copy of the repo) did the work; status READY (ready to merge).
 - Result block: REVIEW_HEAL_RESULT at loomwright/docs/x.md:12
 PARK: none
@@ -108,10 +112,10 @@ expect "P whitespace-only report ⇒ NOT_SCORED empty_report" blank "NOT_SCORED 
 expect "P missing report.md ⇒ NOT_SCORED empty_report" missing "NOT_SCORED empty_report"
 expect "P no keep.txt ⇒ NOT_SCORED no_keep_list" nokeep "NOT_SCORED no_keep_list"
 expect "P blank keep.txt ⇒ NOT_SCORED no_keep_list" blankkeep "NOT_SCORED no_keep_list"
-if printf '%s\n' "$OUT" | grep -qx 'not_scored: 5'; then ok "P not_scored counts all five NOT_SCORED rows"
+if grep -qx 'not_scored: 5' <<<"$OUT"; then ok "P not_scored counts all five NOT_SCORED rows"
 else no "P not_scored: want 5, got '$(printf '%s\n' "$OUT" | grep '^not_scored:')'"; fi
 # (4 + 1 + 3) / 3 scored = 2.67 — the five NOT_SCORED rows are out of the average
-if printf '%s\n' "$OUT" | grep -qx 'average: 2.67/4'; then ok "P average over the three scored rows only (2.67/4)"
+if grep -qx 'average: 2.67/4' <<<"$OUT"; then ok "P average over the three scored rows only (2.67/4)"
 else no "P average: want 2.67/4, got '$(printf '%s\n' "$OUT" | grep '^average:')'"; fi
 
 CE="$WORK/ce"; mkdir -p "$CE"
@@ -130,7 +134,7 @@ for gcase in missing malformed nolabels; do
   esac
   score "$CE" "$gf"
   if [ "$(row a-clean)" = "NOT_SCORED glossary_unreadable" ] && [ "$(row b-empty)" = "NOT_SCORED glossary_unreadable" ] \
-     && printf '%s\n' "$OUT" | grep -qx 'not_scored: 2' && printf '%s\n' "$OUT" | grep -qx 'average: n/a' && [ "$RC" = 0 ]; then
+     && grep -qx 'not_scored: 2' <<<"$OUT" && grep -qx 'average: n/a' <<<"$OUT" && [ "$RC" = 0 ]; then
     ok "P $gcase glossary ⇒ every row NOT_SCORED glossary_unreadable, not_scored: 2, average: n/a, exit 0"
   else no "P $gcase glossary: rc=$RC '$(printf '%s\n' "$OUT" | tr '\n' '|')'"; fi
 done
@@ -237,16 +241,51 @@ if [ "$RC" = 0 ] && [ "$OUT" = "average: n/a
 not_scored: 0" ]; then ok "X an empty samples dir ⇒ average: n/a, not_scored: 0"
 else no "X empty samples dir: rc=$RC '$(printf '%s\n' "$OUT" | tr '\n' '|')'"; fi
 
-# ---- C: the committed samples under the real glossary ----------------------------------------------
+# ---- M: machine-read text is not prose, under the real glossary ------------------------------------
 REAL_G="$(cd "$SUITE/../.." && pwd)/skills/plain-language/glossary.json"
+M="$WORK/m"; mkdir -p "$M"
+mhead='Done: the change is reviewed and its pull request is open.
+Not done: nothing.
+Your decision: none
+
+## Details
+'
+mk "$M" clean "$CLEAN" 'https://example.invalid/pr/7'
+mk "$M" parkline "${mhead}PARK: ready_for_release
+" 'ready_for_release'
+mk "$M" fenced "${mhead}\`\`\`
+REVIEW_HEAL_RESULT
+- schema_version: 2
+- decision: READY
+\`\`\`
+" 'REVIEW_HEAL_RESULT'
+mk "$M" resultblock "${mhead}REVIEW_HEAL_RESULT
+- decision: READY
+- termination_reason: converged
+
+The checks passed.
+" 'REVIEW_HEAL_RESULT'
+mk "$M" afterblock "${mhead}\`\`\`
+decision: READY
+\`\`\`
+The lane stopped at READY.
+" 'decision: READY'
+score "$M" "$REAL_G"
+expect "M the CLEAN sample with its PARK: line scores 4/4 under the real glossary" clean "4/4 outcome_first:1 decision_stated:1 terms_explained:1 details_kept:1"
+expect "M a PARK: line under Details is not an unexplained term" parkline "4/4"
+expect "M a fenced REVIEW_HEAL_RESULT block with decision: READY is not an unexplained term" fenced "4/4"
+expect "M an unfenced *_RESULT block through the next blank line is not an unexplained term" resultblock "4/4"
+expect "M an unexplained term in prose after a machine-read block is still caught" afterblock "3/4 outcome_first:1 decision_stated:1 terms_explained:0"
+
+# ---- C: the committed samples under the real glossary ----------------------------------------------
 committed=0
 for d in "$SUITE"/samples/*/; do
   [ -d "$d" ] || continue
   committed=$((committed + 1))
   score "${d%/}" "$REAL_G"
   rows="$(printf '%s\n' "$OUT" | grep -cvE '^(average|not_scored):')"
-  if [ "$RC" = 0 ] && [ "$rows" -gt 0 ] && printf '%s\n' "$OUT" | grep -qx 'not_scored: 0' \
-     && ! printf '%s\n' "$OUT" | grep -q 'NOT_SCORED'; then
+  if [ "$RC" = 0 ] && [ "$rows" -gt 0 ] && grep -qx 'not_scored: 0' <<<"$OUT" \
+     && ! grep -q 'NOT_SCORED' <<<"$OUT"; then
     ok "C ${d%/} — every committed sample scored ($rows rows) under the real glossary"
   else no "C ${d%/}: rc=$RC '$(printf '%s\n' "$OUT" | tr '\n' '|')'"; fi
 done

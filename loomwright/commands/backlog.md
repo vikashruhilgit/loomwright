@@ -44,7 +44,7 @@ Every script named on this page lives in the plugin's `scripts/` directory and r
 automate-helpers.sh backlog [--json] [--state <s>] [--unknown] [--offline]
 ```
 
-**Final report:** Read the plugin's `skills/plain-language/SKILL.md` before writing it and follow it (plain summary first, technical items under `Details`); the board and `--json` output are printed as is.
+**Final report:** Read `${CLAUDE_PLUGIN_ROOT}/skills/plain-language/SKILL.md` before writing it and follow it (plain summary first, technical items under `Details`); the board and `--json` output are printed as is.
 
 - **The item set** is every `*.md` under `.supervisor/requirements/`, minus the files `reconcile-status` skips (its `_rs_skip_path`). `proposed/` files are items.
 - **The states** are one closed set, defined once in the header of `scripts/automate-helpers.d/backlog.sh` together with their precedence. `automate-helpers.sh item-state <item>` prints one item's state and the evidence behind it. Four states need the owner's attention: `merged_unstamped` (merge evidence exists but there is no done stamp), `conflict` (an `# abandoned:` / `# skipped:` Queue row disagrees with the item's own explicit `pending`/`ready`), `brief_shipped` (a brief landed, but nobody verified its acceptance criteria) and `unknown` (no status line, or an off-enum one). `follow_up` is a `proposed/` dismissed-finding draft the owner decided `follow-up`, aged from its decision (else the file's mtime); `followup-bundle` turns chosen ones into one runnable requirement file. `stale_run` is a run state, listed under "runs needing attention" and never counted as an item: an unfinished run whose `## Current` names an item that its own stamp says is finished.

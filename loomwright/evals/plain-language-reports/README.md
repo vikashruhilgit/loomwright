@@ -43,7 +43,7 @@ Each criterion is worth one point. It starts at 0 and is set to 1 only when it h
 |---|---|
 | `outcome_first` | the report has a non-empty summary above its first `Details` heading, and that summary carries no `<path>:<digits>` reference, no `PARK:` line and no `*_RESULT` token |
 | `decision_stated` | that summary has a line that starts with the decision label and has some text after it (`none` counts) |
-| `terms_explained` | every glossary term in the report has, at its first occurrence, its plain phrase or a parenthetical of two or more words on the same line |
+| `terms_explained` | every glossary term in the report's prose has, at its first occurrence, its plain phrase or a parenthetical of two or more words on the same line. Machine-read text, which the rule keeps byte-identical, is skipped: `PARK:` lines, fenced blocks, and `*_RESULT` blocks (a line that opens with a `<NAME>_RESULT` token, through the next blank line) |
 | `details_kept` | every must-keep literal in `keep.txt` appears in the report |
 
 The scorer reads the decision label, the `Details` heading name and the term list from
@@ -91,6 +91,9 @@ sample, and it is never fed to the scorer.
   `case_sensitive` in the glossary (for example `READY`) match only in that case.
 - **The parenthetical check is line-level.** Any parenthetical of two or more words on the first-occurrence line
   counts as the explanation, even if it explains a different word on that line.
+- **Machine-read text is found by its shape only.** A `PARK:` line, a fenced block and a block that opens with a
+  `<NAME>_RESULT` token are skipped by `terms_explained`. An unfenced block without that opening token (a bare
+  `AUTONOMOUS_RUN` summary) is read as prose.
 - **The `<path>:<digits>` check is a pattern.** A host with a port (`example.com:443`) also matches it. A time of day
   (`10:30`) does not.
 - **A report with no `Details` heading has no summary**, so it scores 0 on `outcome_first` and on

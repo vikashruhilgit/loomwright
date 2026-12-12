@@ -129,7 +129,7 @@ EVALUATE ▶ PR-base verification ▶ chained review-and-heal ▶ token ceiling
 DONE    ▶ write .supervisor/autonomous/{sid}/summary.md + state.json; echo AUTONOMOUS_RUN (iterations[] is merge order)
 ```
 
-**Final report:** Read the plugin's `skills/plain-language/SKILL.md` before writing it and follow it (plain summary first, technical items under `Details`); the `AUTONOMOUS_RUN` summary, `state.json` and `PARK:` lines stay exactly as they are.
+**Final report:** Read `${CLAUDE_PLUGIN_ROOT}/skills/plain-language/SKILL.md` before writing it and follow it (plain summary first, technical items under `Details`); the `AUTONOMOUS_RUN` summary, `state.json` and `PARK:` lines stay exactly as they are.
 
 `.supervisor/` must stay ignored (a bare line, or `/setup memory`'s managed block; the `state-management` skill ensures it at session start); if you stripped that rule, restore it before running `/autonomous`.
 

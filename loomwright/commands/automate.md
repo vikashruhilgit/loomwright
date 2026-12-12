@@ -123,7 +123,7 @@ A map, not the contract: `scripts/automate-next-step.sh` runs each step below th
 
 > **Invariant (durable):** `/review-pr` / `review-heal` / Supervisor Phase 4.5 still **NEVER merge** — they terminate at `READY` / `PASS` / `ESCALATED` and leave the PR open. The **only** place in the plugin that executes `gh pr merge --squash` is the `automate-loop` `--auto-merge` gate. See `skills/automate-loop/SKILL.md` §11.
 
-**Final report:** Read the plugin's `skills/plain-language/SKILL.md` before writing it and follow it (plain summary first, technical items under `Details`); result blocks, run files and `PARK:` lines stay exactly as they are.
+**Final report:** Read `${CLAUDE_PLUGIN_ROOT}/skills/plain-language/SKILL.md` before writing it and follow it (plain summary first, technical items under `Details`); result blocks, run files and `PARK:` lines stay exactly as they are.
 
 <!-- split:begin ../skills/automate-loop/command-lanes.md -->
 ### Lanes (`--parallel N`) and launch authority

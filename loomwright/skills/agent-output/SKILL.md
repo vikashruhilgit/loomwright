@@ -11,7 +11,7 @@ All agents use this 5-section structure for consistent, structured output, under
 
 ## Quick Rules
 
-- Open with a short plain summary for the owner, **above** the five sections: `Done:` (what happened), `Not done:` (what is left), `Your decision:` (what the owner must decide, or `none`), in everyday words. Wording rules: `skills/plain-language/SKILL.md`
+- Open with a short plain summary for the owner, **above** the five sections: `Done:` (what happened), `Not done:` (what is left), `Your decision:` (what the owner must decide, or `none`), in everyday words. Wording rules: `${CLAUDE_PLUGIN_ROOT}/skills/plain-language/SKILL.md`
 - Always use 5 sections: Context Read → Current State → Plan → Work/Results → Risks & Next Steps
 - Use Markdown formatting with clear headers
 - Include file:line references for code — in the sections, never in the summary
