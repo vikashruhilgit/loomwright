@@ -169,20 +169,43 @@ _lanes_arm_answer_check() {
   return 0
 }
 
-# _lanes_validate_answers <question_file> <input JSON> — prints {<question>: "<label[,label…]>"} or
+# _lanes_validate_answers <question_file> <input JSON> [typed] — prints {<question>: "<label[,label…]>"} or
 # fails with the refusal text: exactly the question's own option labels (multiSelect: comma-joined,
 # every way of cutting the answer at its commas into known labels is tried — a label may itself
 # contain a comma — exactly one cut ⇒ accepted; none ⇒ unknown label, refusing the whole answer;
 # more than one ⇒ ambiguous).
+# `typed` (lane-answer only): a question may instead take the owner's own words from the input's `other`
+# object ({"<index>": "<text>"}, "Other" in a host): only when `answers` picks nothing for it (a pick and a
+# typed answer on one question is refused), every control character but newline and tab removed, then not
+# blank and at most 2,000 characters. The text is the value printed for that question, exactly where a
+# picked label goes. Without `typed`, any `other` is refused (scope_hold, phase-answer, the lane policy).
 _lanes_validate_answers() {
-  jq -c --argjson in "$2" '
+  jq -c --argjson in "$2" --arg typed "${3:-}" '
     def cuts($labels): if length == 0 then [[]] else
       [range(1; length + 1) as $k | (.[0:$k] | join(",") | sub("^ +"; "") | sub(" +$"; "")) as $h
         | select(any($labels[]; . == $h)) | (.[$k:] | cuts($labels))[] | [$h] + .] end;
+    def clean: explode | map(select(. == 9 or . == 10 or (. >= 32 and . != 127 and (. < 128 or . > 159)))) | implode;
     .questions as $qs | ($qs | length) as $n
-    | if ($in.answers | type) != "object" then error("an answer is one of the question'"'"'s own option labels per question (a note alone is never the decision)") else . end
-    | if ([$in.answers | keys[]] | map(tonumber? // -1) | sort) != [range(0; $n)] then error("need exactly one answer for each of the \($n) question(s)") else . end
-    | reduce range(0; $n) as $i ({}; ($in.answers[($i | tostring)]) as $a
+    | (if $in.other == null then {}
+       elif $typed != "typed" then error("a typed answer (\"other\") is not accepted here: answer with one of the question'"'"'s own option labels")
+       elif ($in.other | type) != "object" then error("\"other\" is an object of typed answers keyed by question number")
+       else $in.other end) as $other
+    | ($in.answers // (if $other == {} then null else {} end)) as $picks
+    | if ($picks | type) != "object" then error("an answer is one of the question'"'"'s own option labels per question (a note alone is never the decision)") else . end
+    | ([$picks | keys[]] | map(select(. as $k | $other | has($k)))) as $both
+    | if ($both | length) > 0 then ($both[0] | tonumber? // null) as $b
+        | error("question \(if $b == null then $both[0] else $b + 1 end): both a picked label and a typed answer — give one") else . end
+    | if ([($picks | keys[]), ($other | keys[])] | map(tonumber? // -1) | sort) != [range(0; $n)] then error("need exactly one answer for each of the \($n) question(s)") else . end
+    | reduce range(0; $n) as $i ({}; ($i | tostring) as $k
+        | if ($other | has($k)) then
+            ($other[$k]) as $t
+            | if ($t | type) != "string" then error("question \($i + 1): a typed answer is text")
+              else ($t | clean) as $c
+              | if ($c | test("\\S") | not) then error("question \($i + 1): the typed answer is empty")
+                elif ($c | length) > 2000 then error("question \($i + 1): the typed answer is \($c | length) characters; at most 2000")
+                else . + {($qs[$i].question): $c} end end
+          else
+        ($picks[$k]) as $a
         | [$qs[$i].options[].label] as $labels
         | (if ($a | type) != "string" then []
            elif $qs[$i].multiSelect != true then [$a]
@@ -193,7 +216,13 @@ _lanes_validate_answers() {
         | if ($parts | length) == 0 or any($parts[]; . as $p | ($labels | index($p)) == null)
           then error("question \($i + 1): \"\($a)\" is not one of its options\(if $qs[$i].multiSelect == true then " (multiSelect: comma-joined labels)" else "" end)")
           else . end
-        | . + {($qs[$i].question): ($parts | join(","))})' "$1" 2>&1
+        | . + {($qs[$i].question): ($parts | join(","))} end)' "$1" 2>&1
+}
+
+# _lanes_typed_questions <question_file> <input JSON> — the question texts the input answered with a typed
+# answer (`other`), as a JSON array ([] when none); run only after _lanes_validate_answers accepted it.
+_lanes_typed_questions() {
+  jq -c --argjson in "$2" '.questions as $qs | [($in.other // {}) | keys[] | tonumber | $qs[.].question]' "$1" 2>/dev/null || printf '[]'
 }
 
 # _lanes_answer_parked <tool_use_id> — 0 when the lane's last result parked on exactly that deferred
@@ -205,23 +234,27 @@ _lanes_answer_parked() {
   printf '%s' "$last"
 }
 
-# _lanes_answer_file_write <answer_file> <validated> <note> <via> — THE human answer file (lane-answer and
+# _lanes_answer_file_write <answer_file> <validated> <note> <via> [<typed>] — THE human answer file (lane-answer and
 # phase-answer): {answers, note (null when empty), source: "human", via, at}, written atomically; returns 1
-# (nothing left behind) when it cannot be written.
+# (nothing left behind) when it cannot be written. <typed> (a JSON array of question texts answered in the
+# owner's own words) adds `typed` when it is not empty; with none the file is byte-for-byte the picked-label shape.
 _lanes_answer_file_write() {
   local af="$1"
-  if ! { jq -n --argjson a "$2" --arg note "$3" --arg via "$4" --arg at "$(now_utc)" \
-      '{answers: $a, note: (if $note == "" then null else $note end), source: "human", via: $via, at: $at}' > "$af.tmp.$$" \
+  if ! { jq -n --argjson a "$2" --arg note "$3" --arg via "$4" --arg at "$(now_utc)" --argjson typed "${5:-[]}" \
+      '{answers: $a, note: (if $note == "" then null else $note end), source: "human", via: $via, at: $at}
+       + (if ($typed | length) > 0 then {typed: $typed} else {} end)' > "$af.tmp.$$" \
       && mv "$af.tmp.$$" "$af"; }; then
     rm -f "$af.tmp.$$"; return 1
   fi
 }
 
-# _lanes_answer_write_resume <id> <validated> <note> <via> <sid> — caller holds the launch lock and
-# passed _lanes_gate: writes the lane's answer file, drops any pending copy, resumes the session.
+# _lanes_answer_write_resume <id> <validated> <note> <via> <sid> <typed> — caller holds the launch lock and
+# passed _lanes_gate: writes the lane's answer file, drops any pending copy, resumes the session. The resume
+# names only the id and the client: a typed answer reaches the lane as the answer value alone (relay-hook's
+# updatedInput.answers), never in a command line or the resume prompt.
 _lanes_answer_write_resume() {
-  local id="$1" out="$2" note="$3" via="$4" sid="$5" af="$LN_INBOX/answers/$1.json" rc
-  _lanes_answer_file_write "$af" "$out" "$note" "$via" || { _lanes_launch_unlock; die "lane-answer: cannot write the answer file"; }
+  local id="$1" out="$2" note="$3" via="$4" sid="$5" typed="${6:-[]}" af="$LN_INBOX/answers/$1.json" rc
+  _lanes_answer_file_write "$af" "$out" "$note" "$via" "$typed" || { _lanes_launch_unlock; die "lane-answer: cannot write the answer file"; }
   rm -f "$(_lanes_pending_file)"
   [ -n "$note" ] && echo "lane-answer: note recorded and delivered to the lane as an annotation (never the decision)"
   _lanes_spawn "" "$sid" "(resume after answer $id via $via)"; rc=$?
@@ -257,7 +290,8 @@ lanes_answer() {
   last="$(_lanes_answer_parked "$id")" || die "lane-answer: refused — $last"
   in="$(cat)"
   jq -e 'type == "object"' >/dev/null 2>&1 <<<"$in" || die "lane-answer: refused — answers are not a JSON object"
-  out="$(_lanes_validate_answers "$qf" "$in")" || die "lane-answer: refused — $(sed -E 's/^jq: error \(at [^)]*\): //' <<<"$out")"
+  out="$(_lanes_validate_answers "$qf" "$in" typed)" || die "lane-answer: refused — $(sed -E 's/^jq: error \(at [^)]*\): //' <<<"$out")"
+  local typed; typed="$(_lanes_typed_questions "$qf" "$in")"
   local sid; sid="$(jq -r '.session_id // empty' <<<"$last")"; [ -n "$sid" ] || sid="$(_lanes_session_id)"
   [ -n "$sid" ] || die "lane-answer: refused — no session id to resume"
   local note; note="$(jq -r '.note // ""' <<<"$in")"
@@ -271,8 +305,9 @@ lanes_answer() {
     # — never the owner command — so the owner's answer is not lost while the resume waits.
     pf="$(_lanes_pending_file)"; case "$via" in *[!A-Za-z0-9_.-]*) via=cli ;; esac
     if jq -n -c --arg lane "$LN_LANE" --arg id "$id" --argjson a "$(jq -c '.answers' <<<"$in")" --arg note "$note" \
-        --arg via "$via" --arg at "$(now_utc)" \
-        '{schema_version: 1, lane: $lane, tool_use_id: $id, answers: $a, note: (if $note == "" then null else $note end), via: $via, held_at: $at}' \
+        --arg via "$via" --arg at "$(now_utc)" --argjson o "$(jq -c '.other' <<<"$in")" \
+        '{schema_version: 1, lane: $lane, tool_use_id: $id, answers: $a, note: (if $note == "" then null else $note end), via: $via, held_at: $at}
+         + (if $o == null then {} else {other: $o} end)' \
         > "$pf.tmp.$$" 2>/dev/null && mv "$pf.tmp.$$" "$pf"; then
       if [ "$rc" = 3 ]; then
         echo "lane-answer: answer kept pending ($(basename "$pf")) — $LN_LANE reads answer_pending; deliver it with the opt-out set, or with --without-gate-optout (lane-answer <lane_dir> --deliver-pending --owner-command '<cmd>' [--without-gate-optout])"
@@ -285,7 +320,7 @@ lanes_answer() {
     _lanes_launch_unlock; _lanes_arm_answer_check; return "$rc"
   fi
   [ "$rc" = 0 ] || { _lanes_launch_unlock; return "$rc"; }
-  _lanes_answer_write_resume "$id" "$out" "$note" "$via" "$sid"
+  _lanes_answer_write_resume "$id" "$out" "$note" "$via" "$sid" "$typed"
 }
 
 # _lanes_deliver_pending <owner_cmd> — the delivery form (see lanes_answer). Nothing is written into
@@ -303,8 +338,8 @@ _lanes_deliver_pending() {
   [ -s "$qf" ] || _discard "no recorded question $id"
   [ -e "$af" ] && _discard "$id already answered"
   last="$(_lanes_answer_parked "$id")" || _discard "$last"
-  in="$(jq -c '{answers: .answers, note: .note}' "$pf" 2>/dev/null)" || _discard "pending file unreadable"
-  out="$(_lanes_validate_answers "$qf" "$in")" || _discard "$(sed -E 's/^jq: error \(at [^)]*\): //' <<<"$out")"
+  in="$(jq -c '{answers: .answers, note: .note} + (if .other == null then {} else {other: .other} end)' "$pf" 2>/dev/null)" || _discard "pending file unreadable"
+  out="$(_lanes_validate_answers "$qf" "$in" typed)" || _discard "$(sed -E 's/^jq: error \(at [^)]*\): //' <<<"$out")"
   note="$(jq -r '.note // ""' <<<"$in")"; via="$(jq -r '.via // "cli"' "$pf")"; case "$via" in ''|*[!A-Za-z0-9_.-]*) via=cli ;; esac
   sid="$(jq -r '.session_id // empty' <<<"$last")"; [ -n "$sid" ] || sid="$(_lanes_session_id)"
   [ -n "$sid" ] || die "lane-answer: refused — no session id to resume"
@@ -316,6 +351,6 @@ _lanes_deliver_pending() {
     echo "lane-answer: pending answer kept for $LN_LANE — not delivered"
     return "$rc"
   fi
-  _lanes_answer_write_resume "$id" "$out" "$note" "$via (delivered pending)" "$sid"
+  _lanes_answer_write_resume "$id" "$out" "$note" "$via (delivered pending)" "$sid" "$(_lanes_typed_questions "$qf" "$in")"
 }
 
