@@ -125,7 +125,14 @@ out="$(pans '{"answers":{"0":"Proceed"}}')"; rc=$?
 check "AN14c no --owner-command ⇒ BLOCKED exit 3, nothing written, no resume" \
   "$rc:$out:$([ -e "$AFP" ] && echo written || echo none):$(claude_calls)" "3:phase-answer: BLOCKED — supervisor — no owner command — need the owner:none:$n1"
 HIN2="$(hook_in PreToolUse "$L91" toolu_p1 "$QP")"
-out="$(printf '%s' '{"answers":{"0":"Proceed"},"note":"keep it small"}' | STUB_HOOK_INPUT="$HIN2" bash "$S" phase-answer "$RFL" supervisor toolu_p1 --owner-command "$PHOWN" 2>&1)"; rc=$?
+printf '%s' '{"answers":{"0":"Maybe"}}' > "$T/an-bad.json"
+out="$(bash "$S" phase-answer "$RFL" supervisor toolu_p1 --answers-file "$T/an-bad.json" --owner-command "$PHOWN" </dev/null 2>&1)"; rc=$?
+check "AN14d --answers-file is validated like stdin (an unknown label refused, nothing written)" "$rc:$(printf '%s' "$out" | grep -c '"Maybe" is not one of its options' | tr -d ' '):$([ -e "$AFP" ] && echo written || echo none)" "1:1:none"
+out="$(bash "$S" phase-answer "$RFL" supervisor toolu_p1 --answer Proceed --answers-file "$T/an-bad.json" --owner-command "$PHOWN" </dev/null 2>&1)"; rc=$?
+check "AN14e --answer with --answers-file ⇒ refused (phase-answer names itself)" "$rc:$(printf '%s' "$out" | grep -c 'phase-answer: refused — --answer and --answers-file are two answers' | tr -d ' ')" "1:1"
+printf '%s' 'keep it small' > "$T/an-note.txt"
+# AN15 takes the flag form, no pipe: a host gate that refuses pipes can answer a phase (the stdin form stays in AN14-AN14c)
+out="$(STUB_HOOK_INPUT="$HIN2" bash "$S" phase-answer "$RFL" supervisor toolu_p1 --answer Proceed --note-file "$T/an-note.txt" --owner-command "$PHOWN" </dev/null 2>&1)"; rc=$?
 wait_gone "$L91"
 check "AN15 a valid answer is accepted and resumes (exit 0)" "$rc:$(printf '%s' "$out" | grep -c '^phase-answer: resumed supervisor (pid [0-9]*, session sess-123) (after answer toolu_p1)' | tr -d ' ')" "0:1"
 check "AN15b answer file (human, via phase-answer, note kept)" "$(jq -c '[.answers["Proceed with the plan?"], .note, .source, .via]' "$AFP")" '["Proceed","keep it small","human","phase-answer"]'

@@ -23,7 +23,8 @@
 #                                removes the previous one, so a stale sidecar never reads as this one's). A died
 #                                phase is not "nothing happened": the driver still runs its fallbacks on the
 #                                died report (the Launch Pad pending-brief diff; the Supervisor open-PR check)
-#   phase-answer <runfile> <phase> <tool_use_id> --owner-command '<cmd>'   (stdin {"answers":{…},"note":"…"})
+#   phase-answer <runfile> <phase> <tool_use_id> --owner-command '<cmd>' [--answer <label> [--note-file <path>] |
+#        --answers-file <path>]   (neither flag: stdin {"answers":{…},"note":"…"}; the flags exactly as lane-answer's)
 #                                validates exactly as lane-answer (the question's own labels only; a note alone
 #                                refused), writes the answer file, resumes the SAME session with `--resume`,
 #                                returns; the caller goes back to phase-wait. No owner command ⇒ BLOCKED exit 3,
@@ -267,12 +268,16 @@ lanes_phase_wait() {
   echo "phase-wait: done — session ${sid:-unknown} result $PH_SIDECAR"
 }
 
-# phase-answer <runfile> <phase> <tool_use_id> --owner-command '<cmd>'   (stdin: answers JSON)
+# phase-answer <runfile> <phase> <tool_use_id> --owner-command '<cmd>' [--answer <label> [--note-file <path>] | --answers-file <path>]
+# (neither flag: stdin answers JSON; read once by relay.sh _lanes_answer_input, so a host that refuses pipes can answer)
 lanes_phase_answer() {
-  local rf="" ph="" id="" owner="" qf af last in out sid csid note rc
+  local rf="" ph="" id="" owner="" qf af last in out sid csid note rc alabel="" ahave=0 afile="" nfile=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --owner-command) _lanes_need "$#" phase-answer "$1"; owner="$2"; shift 2 ;;
+      --answer) _lanes_need "$#" phase-answer "$1"; alabel="$2"; ahave=1; shift 2 ;;
+      --answers-file) _lanes_need "$#" phase-answer "$1"; [ -n "$2" ] || die "phase-answer: refused — --answers-file needs a path"; afile="$2"; shift 2 ;;
+      --note-file) _lanes_need "$#" phase-answer "$1"; [ -n "$2" ] || die "phase-answer: refused — --note-file needs a path"; nfile="$2"; shift 2 ;;
       *) if [ -z "$rf" ]; then rf="$1"; elif [ -z "$ph" ]; then ph="$1"; elif [ -z "$id" ]; then id="$1"; else die "phase-answer: unexpected argument '$1'"; fi; shift ;;
     esac
   done
@@ -285,7 +290,7 @@ lanes_phase_answer() {
   last="$(_lanes_phase_last_result)"
   [ "$(jq -r '.stop_reason // empty' <<<"$last" 2>/dev/null)" = "tool_deferred" ] || die "phase-answer: refused — $PH_PHASE did not park on a question"
   [ "$(jq -r '.deferred_tool_use.id // empty' <<<"$last" 2>/dev/null)" = "$id" ] || die "phase-answer: refused — $PH_PHASE is parked on another question"
-  in="$(cat)"
+  _lanes_answer_input "$alabel" "$ahave" "$afile" "$nfile" phase-answer; in="$LN_ANSWER_IN"
   jq -e 'type == "object"' >/dev/null 2>&1 <<<"$in" || die "phase-answer: refused — answers are not a JSON object"
   out="$(_lanes_validate_answers "$qf" "$in")" || die "phase-answer: refused — $(sed -E 's/^jq: error \(at [^)]*\): //' <<<"$out")"
   sid="$(jq -r '.session_id // empty' <<<"$last")"; [ -n "$sid" ] || sid="$(_lanes_phase_sid)"

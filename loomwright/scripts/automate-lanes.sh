@@ -122,7 +122,8 @@
 #        no owner command ⇒ BLOCKED (exit 3, no process)
 #   phase-wait <runfile> <phase> [--timeout S]           `phase-wait: done|running|question|died — …`
 #        (exit 0 / 3 / 5 / 6)
-#   phase-answer <runfile> <phase> <tool_use_id> --owner-command '<cmd>'   stdin: {"answers":{…},"note":"…"};
+#   phase-answer <runfile> <phase> <tool_use_id> --owner-command '<cmd>' [--answer <label> [--note-file <path>] |
+#        --answers-file <path>] (neither: stdin {"answers":{…},"note":"…"}; the flags exactly as lane-answer's);
 #        validates like lane-answer, records, resumes the SAME session (phase.sh header: the whole contract)
 #   scope-outside <item> <brief> [--root <dir>]          READ-ONLY: the brief's paths outside the item's Touches
 #        (Launch Pad's LP-SCOPE list): `inside` | `unknown` | `outside <n>` / `unreadable <n>` then one path per

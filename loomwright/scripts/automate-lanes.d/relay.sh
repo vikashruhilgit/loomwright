@@ -141,8 +141,9 @@ _lanes_policy_apply() {
 }
 
 # ==================================================================================================
-# lane-answer <lane_dir> <tool_use_id> --owner-command '<cmd>' [--via <client>]  (stdin: answers JSON)
-# lane-answer <lane_dir> --deliver-pending --owner-command '<cmd>'
+# lane-answer <lane_dir> <tool_use_id|scope_hold> --owner-command '<cmd>' [--via <client>]
+#             [--answer <label> [--note-file <path>] | --answers-file <path>]   (neither flag: stdin answers JSON)
+# lane-answer <lane_dir> --deliver-pending --owner-command '<cmd>'   (no answer flag: it delivers the stored one)
 #
 # A HELD answer is never lost (parallel-automate/23 F2): when admission holds the resume (exit 4), the
 # VALIDATED answers, the note and `via` — never an owner command — are kept coordinator-side in
@@ -230,28 +231,29 @@ _lanes_answer_write_resume() {
   return "$rc"
 }
 
-# _lanes_answer_input — the answer JSON lane-answer validates, read ONCE (both forms: a lane question and scope_hold):
+# _lanes_answer_input <label> <have_label> <answers_file> <note_file> [<verb>] — the answer JSON lane-answer (both
+# forms: a lane question and scope_hold) and phase-answer validate, read ONCE:
 # `--answer <label>` ⇒ {"answers":{"0":"<label>"}} (with `--note-file <path>`: its text as "note"), `--answers-file <path>`
 # ⇒ that file's JSON, neither ⇒ stdin (the original form, unchanged). The flag forms exist because a host's command gate
 # may refuse every pipe, here-string and redirect (Studio, run automate-2026-12-09-005520, events 112425 / 112428): a
 # coordinator there could not answer any lane at all. Two sources, or a file that cannot be read, is refused. Sets LN_ANSWER_IN.
 _lanes_answer_input() {
-  local label="$1" have_label="$2" afile="$3" nfile="$4" note
+  local label="$1" have_label="$2" afile="$3" nfile="$4" verb="${5:-lane-answer}" note
   LN_ANSWER_IN=""
-  if [ "$have_label" = 1 ] && [ -n "$afile" ]; then die "lane-answer: refused — --answer and --answers-file are two answers; pass one"; fi
-  if [ -n "$nfile" ] && [ "$have_label" != 1 ]; then die "lane-answer: refused — --note-file goes with --answer (an --answers-file or stdin answer carries its own \"note\")"; fi
+  if [ "$have_label" = 1 ] && [ -n "$afile" ]; then die "$verb: refused — --answer and --answers-file are two answers; pass one"; fi
+  if [ -n "$nfile" ] && [ "$have_label" != 1 ]; then die "$verb: refused — --note-file goes with --answer (an --answers-file or stdin answer carries its own \"note\")"; fi
   if [ "$have_label" = 1 ]; then
-    [ -n "$label" ] || die "lane-answer: refused — --answer needs a non-empty label"
+    [ -n "$label" ] || die "$verb: refused — --answer needs a non-empty label"
     note=""
     if [ -n "$nfile" ]; then
-      { [ -f "$nfile" ] && [ -r "$nfile" ]; } || die "lane-answer: refused — note file unreadable: $nfile"
+      { [ -f "$nfile" ] && [ -r "$nfile" ]; } || die "$verb: refused — note file unreadable: $nfile"
       note="$(cat "$nfile")"
-      [ -n "$note" ] || die "lane-answer: refused — note file is empty: $nfile (leave --note-file out for no note)"
+      [ -n "$note" ] || die "$verb: refused — note file is empty: $nfile (leave --note-file out for no note)"
     fi
     LN_ANSWER_IN="$(jq -n -c --arg l "$label" --arg n "$note" '{answers: {"0": $l}} + (if $n == "" then {} else {note: $n} end)')" \
-      || die "lane-answer: refused — the answer could not be built"
+      || die "$verb: refused — the answer could not be built"
   elif [ -n "$afile" ]; then
-    { [ -f "$afile" ] && [ -r "$afile" ]; } || die "lane-answer: refused — answers file unreadable: $afile"
+    { [ -f "$afile" ] && [ -r "$afile" ]; } || die "$verb: refused — answers file unreadable: $afile"
     LN_ANSWER_IN="$(cat "$afile")"
   else
     LN_ANSWER_IN="$(cat)"
@@ -264,8 +266,8 @@ lanes_answer() {
     case "$1" in
       --owner-command) _lanes_need "$#" lane-answer "$1"; owner="$2"; shift 2 ;;
       --answer) _lanes_need "$#" lane-answer "$1"; alabel="$2"; ahave=1; shift 2 ;;
-      --answers-file) _lanes_need "$#" lane-answer "$1"; afile="$2"; shift 2 ;;
-      --note-file) _lanes_need "$#" lane-answer "$1"; nfile="$2"; shift 2 ;;
+      --answers-file) _lanes_need "$#" lane-answer "$1"; [ -n "$2" ] || die "lane-answer: refused — --answers-file needs a path"; afile="$2"; shift 2 ;;
+      --note-file) _lanes_need "$#" lane-answer "$1"; [ -n "$2" ] || die "lane-answer: refused — --note-file needs a path"; nfile="$2"; shift 2 ;;
       --via) _lanes_need "$#" lane-answer "$1"; via="${2:-cli}"; shift 2 ;;
       --deliver-pending) deliver=1; shift ;;
       --without-gate-optout) LN_WITHOUT_OPTOUT=1; shift ;;

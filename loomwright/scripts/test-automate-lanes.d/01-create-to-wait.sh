@@ -341,6 +341,8 @@ out="$(ansf --answer Red --note-file "$T/kf-empty-note.txt" --owner-command "$OW
 check "KF5 an empty --note-file ⇒ refused exit 1, nothing written (never read as no note)" "$rc|$(printf '%s' "$out" | grep -c 'note file is empty' | tr -d ' ')|$([ -e "$AF" ] && echo written || echo none)" "1|1|none"
 out="$(LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L2" --deliver-pending --answer Red --owner-command "$OWN" </dev/null 2>&1)"; rc=$?
 check "KF6 --deliver-pending with an answer flag ⇒ refused exit 1, nothing written" "$rc|$(printf '%s' "$out" | grep -c 'deliver-pending takes no answer' | tr -d ' ')|$([ -e "$AF" ] && echo written || echo none)" "1|1|none"
+out="$(ansf --answers-file "" --owner-command "$OWN")"; rc=$?
+check "KF7 an empty --answers-file value ⇒ refused exit 1 (never falls through to stdin)" "$rc|$(printf '%s' "$out" | grep -c 'answers-file needs a path' | tr -d ' ')" "1|1"
 n1="$(claude_calls)"
 out="$(ansf --answers-file "$T/kf-answers.json" --owner-command "$OWN" --via test)"; rc=$?
 check "K7 valid multiSelect answer accepted (from --answers-file, no stdin)" "$rc" 0
