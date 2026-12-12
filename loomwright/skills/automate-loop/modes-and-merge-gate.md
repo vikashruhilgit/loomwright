@@ -19,7 +19,7 @@ then `--resume`.
 
 ---
 
-## §10 — Trusted auto-merge gate (7 conditions, fail CLOSED, SELF-RESOLVING)
+## §10 — Trusted auto-merge gate (8 conditions, fail CLOSED, SELF-RESOLVING)
 
 > **Execute via the helper, not a re-implementation:** the driver's `gate-eval` step runs `automate-helpers.sh gate-eval <pr_url> <ctx.json> [--root <checkout>]` (§1.5) — the **single** implementation of this gate and the **only** code path that executes `gh pr merge --squash`. It prints `MERGE` (after merging) or `PARK: <reason>` and is self-tested for fail-closed behaviour on every condition. The conditions below are the SPEC `gate-eval` implements — read them to explain a park, never to re-run one. The full recipe and every park reason are `gate_eval()`'s header comment in `automate-helpers.sh`.
 
@@ -62,4 +62,11 @@ then `--resume`.
    - `unreadable`, helper absent/unreadable, non-zero exit, empty / non-JSON / non-object output, a missing / null / non-string `.verdict`, or any unrecognised verdict string ⇒ `PARK: rules_gate_unreadable`.
    Which must-checks count is decided by the rule's `binds` declaration and `rules-check.sh --list-gateable` (`skills/rules/SKILL.md` §8.1/§8.2 — not restated here); an advisory (non-countable) rule's pass/fail is reported, never counted. **Nothing overrides this condition** — not `--trust-unprotected` (cond 4 only), not a config key, not a project file.
 
-On all seven holding: `gh pr merge --squash --match-head-commit <live head> <url>` — the SHA pin binds the merge to the exact head conditions 2, 6 and 7 were evaluated against, so a push landing between those reads and the merge is refused by GitHub and parks `merge_command_failed` instead of merging unchecked code. Then SYNC (`closeout … --no-trail`, whose sync fast-forwards `main`) so the next item branches fresh (§6 step 5).
+8. **The merge does not break a live parallel wave beyond the owner's line (Studio D80) — the gate ITSELF invokes `automate-lanes.sh merge-overlap`.** Evaluated AFTER cond 7. The gate runs its sibling `automate-lanes.sh merge-overlap <url> --json` (`skills/automate-loop/lanes.md` §"Merges into the base mid-wave (merge overlap)"; no `ctx.json` input feeds it, and a ctx `merge_overlap` key parks `ctx_carries_gate_owned_key`). The mode is the repo's own policy, which only the owner sets (`merge-overlap-policy set`), read from the document, or from `merge-overlap-policy get` when the document is unusable; an unreadable policy is `warn`.
+   - `off` ⇒ holds, silently, and the check is not run.
+   - `refuse` with `conflict_grade: complex` ⇒ `PARK: merge_overlap (complex conflict — L<k> <pr>: complex, <files>; …)`. A `simple` conflict never parks: the lane resolves it at its next base merge.
+   - `refuse` with the check failed (`check_failed`, the sibling absent, a non-zero exit, or not a v1 document) ⇒ `PARK: merge_overlap (could not check: <why>)` — fail CLOSED.
+   - Every other case holds. A `conflict`, `overlap` or `unreadable` state, or a failed check under `warn`, prints ONE `merge-overlap: <summary>` line before the verdict, and the driver carries it onto the `gate-eval: MERGE` Progress line, so it is never silent.
+   - No wave anywhere costs nothing: `merge-overlap` reads the live-wave index first and makes no network read when it finds no wave.
+
+On all eight holding: `gh pr merge --squash --match-head-commit <live head> <url>` — the SHA pin binds the merge to the exact head conditions 2, 6 and 7 were evaluated against, so a push landing between those reads and the merge is refused by GitHub and parks `merge_command_failed` instead of merging unchecked code. Then SYNC (`closeout … --no-trail`, whose sync fast-forwards `main`) so the next item branches fresh (§6 step 5).

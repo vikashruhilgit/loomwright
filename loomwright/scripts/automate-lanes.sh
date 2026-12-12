@@ -150,6 +150,12 @@
 #        [--simple-max-hunks N] [--simple-max-hunk-lines N] [--repo <owner/name>] --owner-command '<cmd>' | accept <pr> …
 #        the owner's per-repo merge-overlap policy (its mode and its line between a simple and a complex conflict);
 #        set and accept are its writers, BLOCKED (exit 3) with no owner command
+#   merge-overlap-index [--repo <owner/name>] [--open --root <primary> [--limit N] [--budget s]]   READ-ONLY (D80):
+#        the live-wave index's entries, each `live` or `stale` with why; with --open, the open PRs into each live wave's
+#        base under <primary> that share a file with one of its lanes (for /janitor; overlap.sh header)
+#   merge-overlap-landed <checkout> [--head <rev>] [--base <branch>] [--files <a,b>] [--label <text>]   READ-ONLY,
+#        network-free (D80): the first-parent commits on origin/<base> since <head>'s merge-base that share its files,
+#        by PR number — ONE `<base> moved under <label>: …` line (wave-build's merge_conflict stop carries it)
 #
 # Files (all paths derived; nothing hard-coded):
 #   <lane>/.supervisor/lane.json        D2 marker — the ONE marker lane-create writes (plus the copied
@@ -338,7 +344,7 @@
 #    (`lane-scope-decide`), _lanes_scope_held (read by `--inbox` and guard-lane-wait-armed.sh) — all through
 #    readiness.sh's _lanes_declared / _lanes_brief_paths / _lanes_is_declared
 # - overlap.sh: _lanes_ov_dir … _lanes_ov_scope_doc — merge overlap (D80): lanes_merge_overlap (`merge-overlap`),
-#    lanes_merge_overlap_policy (`merge-overlap-policy`), the live-wave index (_lanes_ov_index_write from lane-create,
+#    lanes_merge_overlap_policy (`merge-overlap-policy`), lanes_merge_overlap_index (`merge-overlap-index`), lanes_merge_overlap_landed (`merge-overlap-landed`), the live-wave index (_lanes_ov_index_write from lane-create,
 #    _lanes_ov_index_clear from fleet-closeout) and `lane-status --json --scope` (_lanes_ov_scope_doc)
 # Every module is sourced by name at the position its code held when this was one file (the loader
 # below); the header, the config block, die, _lanes_usage, lanes_main and the direct-run guard stay
@@ -505,6 +511,8 @@ lanes_main() {
     lane-req-carry) lanes_req_carry "$@" ;;
     merge-overlap) lanes_merge_overlap "$@" ;;
     merge-overlap-policy) lanes_merge_overlap_policy "$@" ;;
+    merge-overlap-index) lanes_merge_overlap_index "$@" ;;
+    merge-overlap-landed) lanes_merge_overlap_landed "$@" ;;
     _lane-run) lanes_run_wrapper "$@" ;;
     _merge-hooks) _lanes_merge_hooks "$@" ;;
     -h|--help|help) _lanes_usage ;;

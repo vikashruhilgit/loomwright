@@ -15,11 +15,11 @@ The machine-readable output of `scripts/automate-lanes.sh merge-overlap <pr> --j
 | `schema_version` | integer | Always `1` |
 | `pr` | integer | The PR number |
 | `repo` | string \| null | `owner/name`: the PR URL's, else `--repo`, else the cwd checkout's `origin`; `null` when none reads |
-| `base` | string \| null | The PR's base branch; `null` when the PR could not be read |
+| `base` | string \| null | The PR's base branch; `null` when the PR could not be read, or was not read because no wave was found (the check reads the live-wave index and `--root` tables first and makes no network read when there is none: `state` is then `no_live_wave`) |
 | `state` | string | One of `conflict` (at least one lane reads `conflict: "yes"`), `overlap` (a shared file, no real conflict), `unreadable` (the check failed, or a lane could not be read and nothing overlapped), `clear` (waves were compared and nothing is shared), `own_wave` (every wave found owns this PR: a lane PR or the wave PR), `no_live_wave` |
 | `check_failed` | boolean | `true` when the check itself could not run: the repo, the PR or its files unreadable, or the budget spent. A lane that cannot be read is NOT a failure: it is listed in `unreadable` |
 | `why` | string \| null | What failed when `check_failed`; `null` otherwise |
-| `policy` | object | `{mode, source, note, simple}`: the repo's mode (`warn` \| `refuse` \| `off`) as `merge-overlap-policy get` reads it; `source` `config` or `default`; `note` names an unreadable or not-understood policy file (read as `warn`), else `null`; `simple` `{max_files, max_hunks, max_hunk_lines}`, the owner's line for a simple conflict (default 2, 3, 20) |
+| `policy` | object | `{mode, source, note, simple}`: the repo's mode (`warn` \| `refuse` \| `off`) as `merge-overlap-policy get` reads it; `source` `config` or `default`; `note` names an unreadable or not-understood policy file (read as `warn`), else `null`; `simple` `{max_files, max_hunks, max_hunk_lines}`, the owner's line for a simple conflict (default 2, 3, 20); `accept_pending` `true` when the owner's one-PR go-ahead for this PR (`merge-overlap-policy accept`) is recorded and not yet used by the merge guard |
 | `conflict_grade` | string \| null | The worst lane grade: `complex` > `simple` > `unknown` > `clean`; `null` when no lane's conflict was read. The guard's `refuse` holds only `complex` |
 | `waves` | array | One `{parent_run_id, primary, found_by, own_pr}` per live wave on the PR's base: `found_by` `index` (the live-wave index) or `root` (`--root`); `own_pr` `true` when the PR is one of that run's own (a lane's `## Current` pr or a `wave built` line's PR, by recorded number) — such a wave is not compared |
 | `lanes` | array | One object per live lane that shares or regenerates a file (below) |
@@ -45,7 +45,7 @@ The machine-readable output of `scripts/automate-lanes.sh merge-overlap <pr> --j
 
 ```json
 {"schema_version":1,"pr":1150,"repo":"vikashruhilgit/loomwright","base":"main","state":"conflict","check_failed":false,"why":null,
- "policy":{"mode":"warn","source":"default","note":null,"simple":{"max_files":2,"max_hunks":3,"max_hunk_lines":20}},
+ "policy":{"mode":"warn","source":"default","note":null,"accept_pending":false,"simple":{"max_files":2,"max_hunks":3,"max_hunk_lines":20}},
  "conflict_grade":"complex",
  "waves":[{"parent_run_id":"automate-2026-12-09-005520","primary":"/Users/me/studio-work/loomwright","found_by":"index","own_pr":false}],
  "lanes":[{"lane":"L6","run":"automate-2026-12-09-005520","primary":"/Users/me/studio-work/loomwright","pr":"https://github.com/vikashruhilgit/loomwright/pull/1155",
