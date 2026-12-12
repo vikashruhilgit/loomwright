@@ -1,6 +1,7 @@
 # One close-out leftover handler for every path
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1173
 
 Source: owner report, 2026-12-05 ("cleanup is not consistent"), and recurring telemetry issues vikashruhilgit/loomwright#1088, #928 (`closeout: leftover_branch`) and #871 (`closeout: leftover_sync`).
 
@@ -78,3 +79,9 @@ loomwright/skills/automate-loop/helpers.md
 loomwright/docs/LANE_GATES.md
 loomwright/scripts/lane-policy.sh
 changelog.d/one-closeout-leftover-handler.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-12T18:28:05Z
+- **Brief:** .supervisor/jobs/done/2026-12-12-one-close-out-leftover-handler-for-every-path.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1173
