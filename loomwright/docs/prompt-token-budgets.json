@@ -18,7 +18,7 @@
     "worker": {"budget": 8347, "measured": 7588, "note": "Re-baselined to measured + ~10% (routed write seats: the Routed write seat section, the routed_edit field). LIVE row"}
   },
   "skills": {
-    "agent-output": {"budget": 1495, "measured": 1359, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
+    "agent-output": {"budget": 1668, "measured": 1516, "note": "raised to live measured + ~10% (plain-language rule: the owner-facing plain summary above the five sections)"},
     "agent-teams": {"budget": 3231, "measured": 2937, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "async-orchestration": {"budget": 10366, "measured": 9424, "note": "re-baselined to live measured + ~10% (routed write seats: the worker Write seat line says the routed task writes no code)"},
     "automate-loop": {"budget": 71896, "measured": 65360, "note": "re-baselined to live measured + ~10% (held-lane requirement drift merged with main's D70 hold and moved-head settle); earlier: re-baselined to live measured + ~10% (the same_session stop and --same-session); earlier: re-baselined to live measured + ~10% (--merge-parked and the no_pr_stop park together); earlier: re-baselined to live measured + ~10% (dismissed-followups/01: follow_up state + followup-bundle docs)"},
@@ -39,6 +39,7 @@
     "monitoring-observability": {"budget": 2092, "measured": 1901, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "mvp-scoping": {"budget": 1850, "measured": 1681, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "pattern-detector": {"budget": 853, "measured": 775, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
+    "plain-language": {"budget": 835, "measured": 759, "note": "new skill dir at measured + ~10% (the shared plain-language report rule; glossary.json is not counted)"},
     "pr-postmortem": {"budget": 7836, "measured": 7124, "note": "re-baselined to live measured + ~10% (approach-decisions/01: the approach_challenged flag H3, Step 3-5 fields and the trend-table row); earlier: automate-speed/18"},
     "preflight-sync": {"budget": 5790, "measured": 5263, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "product-discovery": {"budget": 2059, "measured": 1871, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
@@ -57,7 +58,7 @@
   },
   "commands": {
     "agent-help": {"budget": 26402, "measured": 24001, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
-    "automate": {"budget": 6054, "measured": 5504, "note": "re-baselined to live measured + ~10% (--cheap / --no-cheap persistence and its --parallel coordinator caveat); earlier: automate-speed/18"},
+    "automate": {"budget": 6718, "measured": 6107, "note": "raised to live measured + ~10% (plain-language rule: the final-report pointer line)"},
     "autonomous": {"budget": 4361, "measured": 3964, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "backlog": {"budget": 2704, "measured": 2458, "note": "re-baselined to live measured + ~10% (dismissed-followups/01: follow_up state + followup-bundle docs)"},
     "capability-check": {"budget": 6680, "measured": 6072, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
@@ -65,7 +66,7 @@
     "dreaming": {"budget": 39945, "measured": 36313, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "handoff": {"budget": 1721, "measured": 1564, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "insights": {"budget": 5675, "measured": 5159, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
-    "janitor": {"budget": 1657, "measured": 1506, "note": "re-baselined to live measured + ~10% (command-detail frontmatter keys)"},
+    "janitor": {"budget": 1854, "measured": 1685, "note": "raised to live measured + ~10% (plain-language rule: the final-report pointer line)"},
     "launch-pad": {"budget": 7847, "measured": 7134, "note": "raised to measured + ~10% (usage budget B: the Phase 2 budget check with its BUDGET ask, the Usage budget section and the Phase 7 --files record)"},
     "obsidian": {"budget": 1518, "measured": 1380, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "orchestrator": {"budget": 3859, "measured": 3751, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},

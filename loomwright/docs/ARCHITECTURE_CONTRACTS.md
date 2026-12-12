@@ -715,7 +715,7 @@ Mirror of `.skills` in `prompt-token-budgets.json` (gate-checked the same way as
 
 | Skill dir (`loomwright/skills/<dir>/`) | Budget (proxy tokens) | Measured (proxy tokens) |
 |---|---|---|
-| `agent-output` | 1495 | 1359 |
+| `agent-output` | 1668 | 1516 |
 | `agent-teams` | 3231 | 2937 |
 | `async-orchestration` | 10366 | 9424 |
 | `automate-loop` | 71896 | 65360 |
@@ -736,6 +736,7 @@ Mirror of `.skills` in `prompt-token-budgets.json` (gate-checked the same way as
 | `monitoring-observability` | 2092 | 1901 |
 | `mvp-scoping` | 1850 | 1681 |
 | `pattern-detector` | 853 | 775 |
+| `plain-language` | 835 | 759 |
 | `pr-postmortem` | 7836 | 7124 |
 | `preflight-sync` | 5790 | 5263 |
 | `product-discovery` | 2059 | 1871 |
@@ -759,7 +760,7 @@ Mirror of `.commands` in `prompt-token-budgets.json` (gate-checked the same way)
 | Command doc (`loomwright/commands/<stem>.md`) | Budget (proxy tokens) | Measured (proxy tokens) |
 |---|---|---|
 | `agent-help` | 26402 | 24001 |
-| `automate` | 6054 | 5504 |
+| `automate` | 6718 | 6107 |
 | `autonomous` | 4361 | 3964 |
 | `backlog` | 2704 | 2458 |
 | `capability-check` | 6680 | 6072 |
@@ -767,7 +768,7 @@ Mirror of `.commands` in `prompt-token-budgets.json` (gate-checked the same way)
 | `dreaming` | 39945 | 36313 |
 | `handoff` | 1721 | 1564 |
 | `insights` | 5675 | 5159 |
-| `janitor` | 1657 | 1506 |
+| `janitor` | 1854 | 1685 |
 | `launch-pad` | 7847 | 7134 |
 | `obsidian` | 1518 | 1380 |
 | `orchestrator` | 3859 | 3751 |

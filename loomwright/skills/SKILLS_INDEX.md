@@ -16,7 +16,8 @@ Comprehensive index of all skills available in the Loomwright plugin.
 | Context Setup | `context-setup/` | Launch Pad (preload) | ~500 | 1.1.0 | 2026-08-17 |
 | Claude MD Validation | `claude-md-validation/` | Launch Pad (preload) | ~400 | 1.0.0 | 2026-03 |
 | Agent Teams | `agent-teams/` | — (reference) | ~800 | 1.1.0 | 2026-10-23 |
-| Agent Output | `agent-output/` | — (reference) | ~400 | 1.0.0 | 2026-03 |
+| Agent Output | `agent-output/` | — (reference) | ~400 | 1.1.0 | 2026-12 |
+| Plain Language | `plain-language/` | `/automate`, `/review-pr`, `/supervisor`, `/autonomous`, `/backlog`, `/janitor` (on-demand Read at the final report); `glossary.json` holds the term list | ~800 | 1.0.0 | 2026-12 |
 | Beads Workflow | `beads-workflow/` | Orchestrator (reference), Product Owner (reference) | ~600 | 1.0.0 | 2026-03 |
 | Telemetry | `telemetry/` | — (reference, shell-script-driven) | ~600 | 1.2.0 | 2026-10 |
 | Memory Tool | `memory-tool/` | — (reference) | ~500 | 1.0.0 | 2026-05-10 |
@@ -64,7 +65,7 @@ Comprehensive index of all skills available in the Loomwright plugin.
 
 ---
 
-**Total: 36 skills**
+**Total: 37 skills**
 
 > **Moved (v15.6.0):** the 18 tech-stack skills (Next.js ×5, NestJS ×5, API Gateway ×4, MySQL/PostgreSQL/Redis Caching, Docker) now live in the **stackpack@atelier** plugin — `/plugin install stackpack@atelier`.
 
