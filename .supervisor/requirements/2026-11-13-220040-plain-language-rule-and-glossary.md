@@ -1,6 +1,7 @@
 # Loomwright talks to the owner in plain words: one shared rule, one glossary, and a way to measure it
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1171
 
 **As the** owner running Loomwright commands (`/automate`, `/review-pr`, `/supervisor`, `/backlog`, …),
 **I want** every report and question written for me to lead with the outcome and what I must decide, in everyday words,
@@ -100,3 +101,9 @@ loomwright/docs/ARCHITECTURE_CONTRACTS.md
 loomwright/.claude-plugin/plugin.json
 .claude-plugin/marketplace.json
 changelog.d/plain-language-rule-and-glossary.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-12T18:30:11Z
+- **Brief:** .supervisor/jobs/done/2026-12-12-plain-language-rule-and-glossary.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1171
