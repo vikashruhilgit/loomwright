@@ -43,6 +43,15 @@ _run_lock_in() {
   ( cd "$dir" 2>/dev/null && bash "$HERE/run-lock.sh" "$@" )
 }
 
+# _co_lock_acquire <checkout> <owner> [<sid>] — the close-out run-lock acquire, the ONE copy:
+# closeout and closeout-settle both take `automate-closeout:<run_id>` through here (re-entering a
+# caller's lock with --session-id when one is given). Prints run-lock.sh's answer; returns its status.
+_co_lock_acquire() {
+  if [ -n "${3:-}" ]; then _run_lock_in "$1" acquire --owner "$2" --session-id "$3"
+  else _run_lock_in "$1" acquire --owner "$2"; fi
+}
+
+# co_release — releases the lock CO_ROOT/CO_OWNER/CO_LOCKED name (closeout's and closeout-settle's).
 CO_ROOT=""
 CO_OWNER=""
 CO_LOCKED=0
@@ -54,6 +63,12 @@ co_release() {
   fi
   CO_LOCKED=0
   return 0
+}
+
+# _co_current_line <rf> — the `## Current` section's `- item: ` line (empty when none), the ONE
+# reader of it: _co_current below and closeout-settle's marker gate (_cs_current_done) both use it.
+_co_current_line() {
+  awk '/^## Current/{c=1;next} /^## /{c=0} c && /^- item: /{print; exit}' "$1" 2>/dev/null
 }
 
 # _co_current <rf_rel> <item> <pr_url> — closeout step 7b. Prints ONE line.
@@ -75,7 +90,7 @@ _co_current() {
     echo "$S ## Current not reconciled ($item not checked off)"; return 0
   fi
   local cur_line cur_raw cur_item cur_pr cur_status cur_reason run_status want
-  cur_line="$(awk '/^## Current/{c=1;next} /^## /{c=0} c && /^- item: /{print; exit}' "$rf" 2>/dev/null)"
+  cur_line="$(_co_current_line "$rf")"
   if [ -z "$cur_line" ]; then echo "$S no ## Current item line"; return 0; fi
   _co_field() { awk -v k="$1" 'BEGIN{FS=" [|] "} {sub(/^- /,""); for(i=1;i<=NF;i++) if (index($i, k ": ")==1) {print substr($i, length(k)+3); exit}}' <<<"$cur_line"; }
   cur_raw="$(_co_field item)"; cur_item="${cur_raw#./}"
@@ -118,6 +133,76 @@ _co_stamped() {
     prev && /^## Status:[[:space:]]*done(_with_escalation)?([[:space:]]*$|[[:space:]]+—[[:space:]])/ { f = 1; exit }
     { t = $0; sub(/[[:space:]]+$/, "", t); prev = (t == s) }
     END { exit !f }' 2>/dev/null <<<"$(_unfenced_text "$1")"
+}
+
+# _co_wt_remove <wt> — closeout step 3a's salvage gate, the ONE copy of it: closeout's 3a and
+# closeout-settle (automate-trail.d/closeout-settle.sh) both remove a worktree only through here.
+# Runs from the checkout (the caller's cwd). worktree-salvage.sh <wt> --ignored --allow-unsalvaged
+# first; then `git worktree remove <wt>` (never --force) ONLY when the tree is clean after the
+# salvage AND the salvage's LAST line reads `ignored: ok <n>`. Returns 0 when it removed the
+# worktree; else 1 with CO_WT_WHY set to the kept reason closeout prints after the path:
+# `still dirty after salvage[ (salvaged to <dir>)]`, `(gitignored salvage not verified: <verdict>)`
+# or `(git worktree remove refused)`. The caller owns the tip check (closeout: HEAD == merged head;
+# settle: HEAD an ancestor of it) — this function never reads the PR.
+# --ignored (af/39a): gitignored runtime content (worktree-salvage.sh's salvage
+# list, ign_salvage_list — the drain's records among it) is copied and verified
+# too; ANY last line but `ignored: ok <n>` — a
+# failed entry, or no verdict at all — keeps the worktree (fail closed on a
+# fail-safe emitter). `--allow-unsalvaged`: closeout keeps its prior, tested
+# contract for its OWN merged PR worktree (removed even when it holds gitignored
+# content beyond that list — the M1 `match` leg); only `sweep`, which judges
+# worktrees it did not just drive, fails closed on such content. Honest limit.
+CO_WT_WHY=""
+_co_wt_remove() {
+  local wt="$1" salv co_verdict dirty co_ign
+  CO_WT_WHY=""
+  salv="$(bash "$HERE/worktree-salvage.sh" "$wt" --reason "automate closeout" --ignored --allow-unsalvaged 2>/dev/null)"
+  co_verdict="$(printf '%s\n' "$salv" | tail -n1)"
+  salv="$(printf '%s\n' "$salv" | head -n1)"
+  case "$salv" in "ignored: "*) salv="" ;; esac
+  dirty="$(git -C "$wt" status --porcelain 2>/dev/null)"
+  co_ign=failed
+  case "$co_verdict" in "ignored: ok "*) co_ign=ok ;; esac
+  if [ -n "$dirty" ]; then
+    CO_WT_WHY="still dirty after salvage${salv:+ (salvaged to $salv)}"; return 1
+  elif [ "$co_ign" != ok ]; then
+    CO_WT_WHY="(gitignored salvage not verified: ${co_verdict:-no verdict})"; return 1
+  elif git worktree remove "$wt" >/dev/null 2>&1; then
+    return 0
+  fi
+  CO_WT_WHY="(git worktree remove refused)"; return 1
+}
+
+# _co_wts_on <branch> <root> [all] — the worktrees with <branch> checked out, one path per line, the
+# ONE lookup of them: closeout step 3a and closeout-settle (its worktree probe, and with `all` its
+# branch/sync holder checks) read only this. Runs from the checkout (the caller's cwd). Default: the
+# LINKED worktrees only — never the repo's main worktree (the first porcelain entry), and never a
+# path that resolves (pwd -P) to <root>, the checkout the close-out runs in, which is the primary
+# even when it is itself a linked worktree: closeout never removes the checkout it stands in, so
+# both callers skip it the same way. `all`: every worktree holding <branch>, main and <root>
+# included, as listed (unresolved) — git refuses `branch -D`/`branch -f` while any of them holds it.
+_co_wts_on() {
+  local p
+  git worktree list --porcelain 2>/dev/null | awk -v b="refs/heads/$1" -v all="${3:-}" '
+    /^worktree /{p=substr($0,10); n++} /^branch /{ if ((all == "all" || n>1) && substr($0,8)==b) print p }' |
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    [ "${3:-}" = all ] || [ "$(cd "$p" 2>/dev/null && pwd -P)" != "$2" ] || continue
+    printf '%s\n' "$p"
+  done
+}
+
+# _co_pr_head <pr_url> — the PR's head branch and merged head, the ONE `gh pr view` read of them
+# (closeout and closeout-settle): sets CO_HEAD_REF / CO_HEAD_OID (empty when unread) and returns
+# `gh pr view`'s status; a failed view leaves both empty.
+CO_HEAD_REF=""; CO_HEAD_OID=""
+_co_pr_head() {
+  local view rc
+  view="$("$GH" pr view "$1" --json headRefName,headRefOid 2>/dev/null)"; rc=$?
+  if [ "$rc" -ne 0 ]; then CO_HEAD_REF=""; CO_HEAD_OID=""; return "$rc"; fi
+  CO_HEAD_REF="$(printf '%s' "$view" | "$JQ" -r '.headRefName // empty' 2>/dev/null)"
+  CO_HEAD_OID="$(printf '%s' "$view" | "$JQ" -r '.headRefOid // empty' 2>/dev/null)"
+  return 0
 }
 
 closeout() {
@@ -172,11 +257,7 @@ closeout() {
   # EXECUTION order is 3a → 4 → 3b → 5 → 7 → 7b → 7c → 6, and the blocks below follow it.
   CO_ROOT="$root"; CO_OWNER="automate-closeout:$run_id"
   local lk rc
-  if [ -n "$sid" ]; then
-    lk="$(_run_lock_in "$root" acquire --owner "$CO_OWNER" --session-id "$sid" 2>/dev/null)"; rc=$?
-  else
-    lk="$(_run_lock_in "$root" acquire --owner "$CO_OWNER" 2>/dev/null)"; rc=$?
-  fi
+  lk="$(_co_lock_acquire "$root" "$CO_OWNER" "$sid" 2>/dev/null)"; rc=$?
   if [ "$rc" -ne 0 ]; then
     # The refusal names the holder's liveness (automate-followups/36 A1). run-lock.sh's
     # refusal carries the same `owner=… pid=… age=…` fields `run-lock.sh status` prints;
@@ -204,10 +285,8 @@ closeout() {
   CO_LOCKED=1
   trap co_release EXIT
 
-  local view head_ref head_oid
-  view="$("$GH" pr view "$pr_url" --json headRefName,headRefOid 2>/dev/null)"
-  head_ref="$(printf '%s' "$view" | "$JQ" -r '.headRefName // empty' 2>/dev/null)"
-  head_oid="$(printf '%s' "$view" | "$JQ" -r '.headRefOid // empty' 2>/dev/null)"
+  local head_ref head_oid
+  _co_pr_head "$pr_url"; head_ref="$CO_HEAD_REF"; head_oid="$CO_HEAD_OID"
 
   # The base comes from the ONE resolver (resolve-base-branch.sh). Unresolved/invalid (base_tok set)
   # skips only the base-dependent steps — 3a/3b (they must never touch the base branch, and cannot
@@ -220,7 +299,7 @@ closeout() {
   fi
 
   # ---- 3a. worktrees on the PR's head branch (never the primary; runs 1st) --
-  local wt_line="" wt_list wt salv dirty wrem="" wkeep="" co_verdict co_ign
+  local wt_line="" wt_list wt wrem="" wkeep=""
   if [ -n "$base_tok" ]; then
     wt_line="$S $base_tok (base branch unknown; worktree cleanup not attempted)"; head_ref=""
   elif [ -z "$head_ref" ] || [ -z "$head_oid" ]; then
@@ -228,12 +307,11 @@ closeout() {
   elif [ "$head_ref" = "$base_branch" ]; then
     wt_line="$S head branch is the base branch"; head_ref=""
   else
-    wt_list="$(git worktree list --porcelain 2>/dev/null | awk -v b="refs/heads/$head_ref" '
-      /^worktree /{p=substr($0,10); n++} /^branch /{ if (n>1 && substr($0,8)==b) print p }')"
+    # _co_wts_on: linked worktrees only, never the primary nor a path resolving to this checkout.
+    wt_list="$(_co_wts_on "$head_ref" "$root")"
     local wtip
     while IFS= read -r wt; do
       [ -n "$wt" ] || continue
-      [ "$(cd "$wt" 2>/dev/null && pwd -P)" = "$root" ] && continue
       # Same squash-safe tip check as 3b: `git worktree remove` (no --force)
       # still deletes GITIGNORED content, which worktree-salvage.sh skips by
       # design — so a worktree whose HEAD is not the merged head (a same-named
@@ -243,29 +321,11 @@ closeout() {
         wkeep="${wkeep:+$wkeep, }$wt (tip ${wtip:0:12} != merged head ${head_oid:0:12})"
         continue
       fi
-      # --ignored (af/39a): gitignored runtime content (worktree-salvage.sh's salvage
-      # list, ign_salvage_list — the drain's records among it) is copied and verified
-      # too; ANY last line but `ignored: ok <n>` — a
-      # failed entry, or no verdict at all — keeps the worktree (fail closed on a
-      # fail-safe emitter). `--allow-unsalvaged`: closeout keeps its prior, tested
-      # contract for its OWN merged PR worktree (removed even when it holds gitignored
-      # content beyond that list — the M1 `match` leg); only `sweep`, which judges
-      # worktrees it did not just drive, fails closed on such content. Honest limit.
-      salv="$(bash "$HERE/worktree-salvage.sh" "$wt" --reason "automate closeout" --ignored --allow-unsalvaged 2>/dev/null)"
-      co_verdict="$(printf '%s\n' "$salv" | tail -n1)"
-      salv="$(printf '%s\n' "$salv" | head -n1)"
-      case "$salv" in "ignored: "*) salv="" ;; esac
-      dirty="$(git -C "$wt" status --porcelain 2>/dev/null)"
-      co_ign=failed
-      case "$co_verdict" in "ignored: ok "*) co_ign=ok ;; esac
-      if [ -n "$dirty" ]; then
-        wkeep="${wkeep:+$wkeep, }$wt still dirty after salvage${salv:+ (salvaged to $salv)}"
-      elif [ "$co_ign" != ok ]; then
-        wkeep="${wkeep:+$wkeep, }$wt (gitignored salvage not verified: ${co_verdict:-no verdict})"
-      elif git worktree remove "$wt" >/dev/null 2>&1; then
+      # The salvage gate (worktree-salvage.sh --ignored, clean, `ignored: ok`) is _co_wt_remove's.
+      if _co_wt_remove "$wt"; then
         wrem="${wrem:+$wrem, }$wt"
       else
-        wkeep="${wkeep:+$wkeep, }$wt (git worktree remove refused)"
+        wkeep="${wkeep:+$wkeep, }$wt $CO_WT_WHY"
       fi
     done <<WTLIST
 $wt_list
