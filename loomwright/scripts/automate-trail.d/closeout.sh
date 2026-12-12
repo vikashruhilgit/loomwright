@@ -120,6 +120,44 @@ _co_stamped() {
     END { exit !f }' 2>/dev/null <<<"$(_unfenced_text "$1")"
 }
 
+# _co_wt_remove <wt> — closeout step 3a's salvage gate, the ONE copy of it: closeout's 3a and
+# closeout-settle (automate-trail.d/closeout-settle.sh) both remove a worktree only through here.
+# Runs from the checkout (the caller's cwd). worktree-salvage.sh <wt> --ignored --allow-unsalvaged
+# first; then `git worktree remove <wt>` (never --force) ONLY when the tree is clean after the
+# salvage AND the salvage's LAST line reads `ignored: ok <n>`. Returns 0 when it removed the
+# worktree; else 1 with CO_WT_WHY set to the kept reason closeout prints after the path:
+# `still dirty after salvage[ (salvaged to <dir>)]`, `(gitignored salvage not verified: <verdict>)`
+# or `(git worktree remove refused)`. The caller owns the tip check (closeout: HEAD == merged head;
+# settle: HEAD an ancestor of it) — this function never reads the PR.
+# --ignored (af/39a): gitignored runtime content (worktree-salvage.sh's salvage
+# list, ign_salvage_list — the drain's records among it) is copied and verified
+# too; ANY last line but `ignored: ok <n>` — a
+# failed entry, or no verdict at all — keeps the worktree (fail closed on a
+# fail-safe emitter). `--allow-unsalvaged`: closeout keeps its prior, tested
+# contract for its OWN merged PR worktree (removed even when it holds gitignored
+# content beyond that list — the M1 `match` leg); only `sweep`, which judges
+# worktrees it did not just drive, fails closed on such content. Honest limit.
+CO_WT_WHY=""
+_co_wt_remove() {
+  local wt="$1" salv co_verdict dirty co_ign
+  CO_WT_WHY=""
+  salv="$(bash "$HERE/worktree-salvage.sh" "$wt" --reason "automate closeout" --ignored --allow-unsalvaged 2>/dev/null)"
+  co_verdict="$(printf '%s\n' "$salv" | tail -n1)"
+  salv="$(printf '%s\n' "$salv" | head -n1)"
+  case "$salv" in "ignored: "*) salv="" ;; esac
+  dirty="$(git -C "$wt" status --porcelain 2>/dev/null)"
+  co_ign=failed
+  case "$co_verdict" in "ignored: ok "*) co_ign=ok ;; esac
+  if [ -n "$dirty" ]; then
+    CO_WT_WHY="still dirty after salvage${salv:+ (salvaged to $salv)}"; return 1
+  elif [ "$co_ign" != ok ]; then
+    CO_WT_WHY="(gitignored salvage not verified: ${co_verdict:-no verdict})"; return 1
+  elif git worktree remove "$wt" >/dev/null 2>&1; then
+    return 0
+  fi
+  CO_WT_WHY="(git worktree remove refused)"; return 1
+}
+
 closeout() {
   local runfile="" item="" pr_url="" sid="" no_trail=0 sid_bad=0
   while [ "$#" -gt 0 ]; do
@@ -220,7 +258,7 @@ closeout() {
   fi
 
   # ---- 3a. worktrees on the PR's head branch (never the primary; runs 1st) --
-  local wt_line="" wt_list wt salv dirty wrem="" wkeep="" co_verdict co_ign
+  local wt_line="" wt_list wt wrem="" wkeep=""
   if [ -n "$base_tok" ]; then
     wt_line="$S $base_tok (base branch unknown; worktree cleanup not attempted)"; head_ref=""
   elif [ -z "$head_ref" ] || [ -z "$head_oid" ]; then
@@ -243,29 +281,11 @@ closeout() {
         wkeep="${wkeep:+$wkeep, }$wt (tip ${wtip:0:12} != merged head ${head_oid:0:12})"
         continue
       fi
-      # --ignored (af/39a): gitignored runtime content (worktree-salvage.sh's salvage
-      # list, ign_salvage_list — the drain's records among it) is copied and verified
-      # too; ANY last line but `ignored: ok <n>` — a
-      # failed entry, or no verdict at all — keeps the worktree (fail closed on a
-      # fail-safe emitter). `--allow-unsalvaged`: closeout keeps its prior, tested
-      # contract for its OWN merged PR worktree (removed even when it holds gitignored
-      # content beyond that list — the M1 `match` leg); only `sweep`, which judges
-      # worktrees it did not just drive, fails closed on such content. Honest limit.
-      salv="$(bash "$HERE/worktree-salvage.sh" "$wt" --reason "automate closeout" --ignored --allow-unsalvaged 2>/dev/null)"
-      co_verdict="$(printf '%s\n' "$salv" | tail -n1)"
-      salv="$(printf '%s\n' "$salv" | head -n1)"
-      case "$salv" in "ignored: "*) salv="" ;; esac
-      dirty="$(git -C "$wt" status --porcelain 2>/dev/null)"
-      co_ign=failed
-      case "$co_verdict" in "ignored: ok "*) co_ign=ok ;; esac
-      if [ -n "$dirty" ]; then
-        wkeep="${wkeep:+$wkeep, }$wt still dirty after salvage${salv:+ (salvaged to $salv)}"
-      elif [ "$co_ign" != ok ]; then
-        wkeep="${wkeep:+$wkeep, }$wt (gitignored salvage not verified: ${co_verdict:-no verdict})"
-      elif git worktree remove "$wt" >/dev/null 2>&1; then
+      # The salvage gate (worktree-salvage.sh --ignored, clean, `ignored: ok`) is _co_wt_remove's.
+      if _co_wt_remove "$wt"; then
         wrem="${wrem:+$wrem, }$wt"
       else
-        wkeep="${wkeep:+$wkeep, }$wt (git worktree remove refused)"
+        wkeep="${wkeep:+$wkeep, }$wt $CO_WT_WHY"
       fi
     done <<WTLIST
 $wt_list
