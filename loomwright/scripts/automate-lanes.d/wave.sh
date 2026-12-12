@@ -180,7 +180,16 @@ lanes_fleet_closeout() {
     l1="$(head -1 "$lo" 2>/dev/null | cut -c1-200)"
     c8="$(awk -F'\t' 'NR > 1 && $1 == "leftover" { print $8; exit }' "$lo" 2>/dev/null)"
     nr="$(awk -F'\t' 'NR > 1 && $1 == "leftover" { n++ } END { print n + 0 }' "$lo" 2>/dev/null)"
-    if [ -n "$c8" ]; then case "$l1" in *"; to salvage: $c8") ;; *) l1="${l1%%; to salvage: *}; to salvage: $c8" ;; esac; fi
+    if [ -n "$c8" ]; then
+      case "$l1" in
+        *"; to salvage: $c8") ;;
+        *"; to salvage: "*) l1="${l1%%; to salvage: *}; to salvage: $c8" ;;
+        *) # the cut landed INSIDE the literal: drop its partial prefix (longest first) before appending
+          local sv="; to salvage: " k=13
+          while [ "$k" -gt 0 ]; do case "$l1" in *"${sv:0:k}") l1="${l1%"${sv:0:k}"}"; break ;; esac; k=$((k - 1)); done
+          l1="$l1; to salvage: $c8" ;;
+      esac
+    fi
     _fc "human — $lane closeout leftover: $l1$([ "${nr:-0}" -gt 1 ] && printf ' (+%s more in the marker)' "$((nr - 1))") — fix it by hand, then remove the marker $lo"
   }
   # #618: script events — a fixed code per failure line; `pass` (which closes the open threads of this

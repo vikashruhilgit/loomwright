@@ -715,7 +715,7 @@ Mirror of `.skills` in `prompt-token-budgets.json` (gate-checked the same way as
 
 | Skill dir (`loomwright/skills/<dir>/`) | Budget (proxy tokens) | Measured (proxy tokens) |
 |---|---|---|
-| `agent-output` | 1668 | 1516 |
+| `agent-output` | 1739 | 1581 |
 | `agent-teams` | 3231 | 2937 |
 | `async-orchestration` | 10366 | 9424 |
 | `automate-loop` | 71896 | 65360 |

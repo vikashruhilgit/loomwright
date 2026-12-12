@@ -722,6 +722,16 @@ check "AF15c … exit 0, the item NOT checked off, the lane kept, no backstop/cl
 out="$(AF_MERGED="$PR191" af fleet-closeout "$RF19")"; rc=$?
 check "AF15d a re-run (the lane now finalized) still reports the marker first and checks nothing off" \
   "$rc:$(printf '%s\n' "$out" | grep -cF "fleet-closeout: human — L1 closeout leftover: $AF15_L1" | tr -d ' '):$(grep -c '^- \[ \] reqs/a.md$' "$RF19" | tr -d ' '):$([ -d "$L191" ] && echo kept)" "0:1:1:kept"
+# AF15d2: the 200-char cut landing INSIDE "; to salvage: " (line 1 ends "…; to sa") ⇒ the partial literal is
+# dropped and the whole command appended once — never "…; to sa; to salvage: <cmd>".
+cp "$LO191" "$LO191.bak"
+AF15E_C8="$(awk -F'\t' 'NR == 2 { print $8 }' "$LO191")"
+AF15E_P="stamp x — $(printf 'y%.0s' $(seq 1 183))"
+{ printf '%s; to salvage: %s\n' "$AF15E_P" "$AF15E_C8"; tail -n +2 "$LO191.bak"; } > "$LO191"
+out="$(AF_MERGED="$PR191" af fleet-closeout "$RF19")"; rc=$?
+check "AF15d2 a cut inside the salvage literal ⇒ the partial prefix dropped, the whole command named once" \
+  "$rc:$(printf '%s\n' "$out" | grep -cF "fleet-closeout: human — L1 closeout leftover: $AF15E_P; to salvage: $AF15E_C8 — fix it by hand" | tr -d ' '):$(printf '%s\n' "$out" | grep -c '; to sa; to salvage' | tr -d ' ')" "0:1:0"
+mv "$LO191.bak" "$LO191"
 out="$(af lane-remove "$L191")"; rc=$?
 check "AF15e lane-remove refuses while the marker exists, naming it" "$rc:$(printf '%s\n' "$out" | head -1):$([ -d "$L191" ] && echo kept)" \
   "1:lane-remove: refused — L1 — closeout leftover marker is set:kept"
