@@ -14,6 +14,9 @@
 #   Park-first L2.3-L2.5: the detached merge watcher, the notify and run-lock.sh release cannot run
 #     hermetically; the watcher's marker file is supplied as fixed input, the others write nothing to the run file.
 #   §10 cond 3: the trusted-actor allowlist is user-scope (HOME); the case pins the reviewDecision arm.
+#   §10 cond 8 (Studio D80): gate-eval-merge runs the REAL sibling merge-overlap with no live wave, so it pins the
+#     common path (no gh call, MERGE unchanged); the park and notice arms need a live wave and are pinned in
+#     test-automate-helpers.d/06b-overlap-gate.sh (V1–V13).
 #
 # Steps that need git (closeout, trail-gate, trail-unstage, trail-pr, sweep, gate-eval cond 6/7) run for real
 # inside each case's scratch `git init` checkout (a bare scratch origin where a sync or push is needed — the
@@ -87,3 +90,4 @@ modes-and-merge-gate.md|§10 — Trusted auto-merge gate (8 conditions, fail CLO
 modes-and-merge-gate.md|§10 — Trusted auto-merge gate (8 conditions, fail CLOSED, SELF-RESOLVING)|L1.5	gate-eval-checks-not-green-park
 modes-and-merge-gate.md|§10 — Trusted auto-merge gate (8 conditions, fail CLOSED, SELF-RESOLVING)|L1.6	gate-eval-high-risk-diff-park
 modes-and-merge-gate.md|§10 — Trusted auto-merge gate (8 conditions, fail CLOSED, SELF-RESOLVING)|L1.7	gate-eval-rules-gate-head-mismatch-park
+modes-and-merge-gate.md|§10 — Trusted auto-merge gate (8 conditions, fail CLOSED, SELF-RESOLVING)|L1.8	gate-eval-merge
