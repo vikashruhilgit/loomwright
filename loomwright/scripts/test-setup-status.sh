@@ -28,6 +28,10 @@
 #                        origin/HEAD not written, base-branch unknown with the --network fix;
 #                        --network: the only write is refs/remotes/origin/HEAD
 #   case_ac11_memory     offline, allowlist request entries unverifiable without gh: memory unknown
+#   leg_automate         the per-repo /automate profile row: unset missing, set done, merge: auto
+#                        offline unknown (--network fix), merge: auto + unprotected base partial —
+#                        even with the profile's own required_checks set — config.json required_checks
+#                        clears it, a repo-relative merge key is never read, malformed / no slug
 # bash 3.2 / BSD and Linux: run it under /bin/bash on macOS to exercise 3.2 (the script runs under
 # the same interpreter as this test).
 
@@ -614,14 +618,65 @@ leg_base_branch() {
   [ "$(fld "$out" base-branch detail)" = "unresolved (unrecognised_status)" ] && ok || no "base: unsafe status token echoed: $(fld "$out" base-branch detail)"
 }
 
+# profile <json entry for acme/widget> — the fixture user-scope automation profile (HOME is the fixture)
+profile() { printf '{"schema_version":1,"repos":{"acme/widget":%s}}\n' "$1" > "$CCD/loomwright/automation.json"; }
+# a gh that answers the base branch's protection read: no rulesets, classic protection 404 (unprotected)
+GHNET="$TMP/ghnet"
+mkdir -p "$GHNET"
+cat > "$GHNET/gh" <<'GHEOF'
+#!/bin/sh
+case "$*" in
+  *"/rules/branches/"*) printf '[]\n'; exit 0 ;;
+  *"repo view"*) exit 1 ;;
+esac
+printf '{"message":"Branch not protected","status":"404"}'; echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1
+GHEOF
+chmod +x "$GHNET/gh"
+
+leg_automate() {
+  newhome; newrepo
+  local reg out; reg="$(reg_only automate)"
+  out="$(REG_UNDER_TEST="$reg" run_ss --)"; expect "$out" automate missing "automate unset"
+  [ "$(fld "$out" automate fix)|$(fld "$out" automate fix_kind)" = "/setup automate|runnable" ] && ok || no "automate unset: fix $(fld "$out" automate fix)"
+  # a repo-relative file never sets a profile key
+  mkdir -p "$R/.supervisor"; echo '{"merge":"auto","after_merge":"continue","cleanup":"auto"}' > "$R/.supervisor/config.json"
+  expect "$(REG_UNDER_TEST="$reg" run_ss --)" automate missing "automate: config.json merge key ignored"
+  rm -f "$R/.supervisor/config.json"
+  profile '{"merge":"ask","after_merge":"continue"}'
+  out="$(REG_UNDER_TEST="$reg" run_ss --)"; expect "$out" automate done "automate set, merge ask"
+  [ "$(fld "$out" automate detail)" = "merge: ask, after_merge: continue, cleanup: ask (profile set)" ] && ok || no "automate done detail: $(fld "$out" automate detail)"
+  # merge: auto offline — only the protection read could decide it
+  profile '{"merge":"auto"}'
+  out="$(REG_UNDER_TEST="$reg" run_ss --)"; expect "$out" automate unknown "automate merge auto offline"
+  [ "$(fld "$out" automate fix)|$(fld "$out" automate fix_kind)" = "setup-status.sh --json --network|runnable" ] && ok || no "automate offline fix: $(fld "$out" automate fix)"
+  # --network, unprotected base, no required checks in effect: partial with the /setup automate fix
+  out="$(REG_UNDER_TEST="$reg" run_ss LOOMWRIGHT_GH_BIN="$GHNET/gh" -- --network)"
+  expect "$out" automate partial "automate merge auto, unprotected base"
+  [ "$(fld "$out" automate fix)" = "/setup automate" ] && ok || no "automate partial fix: $(fld "$out" automate fix)"
+  detail_has "$out" automate "no enforceable protection" "automate partial names the condition"
+  # the profile's own required_checks is stored, not read: it never clears the warning
+  profile '{"merge":"auto","required_checks":["ci"]}'
+  expect "$(REG_UNDER_TEST="$reg" run_ss LOOMWRIGHT_GH_BIN="$GHNET/gh" -- --network)" automate partial "automate: profile required_checks does not clear"
+  # config.json required_checks takes effect: no warning, the row is done
+  mkdir -p "$R/.supervisor"; echo '{"required_checks":["ci"]}' > "$R/.supervisor/config.json"
+  expect "$(REG_UNDER_TEST="$reg" run_ss LOOMWRIGHT_GH_BIN="$GHNET/gh" -- --network)" automate done "automate: config.json required_checks clears"
+  rm -f "$R/.supervisor/config.json"
+  echo '{nope' > "$CCD/loomwright/automation.json"
+  expect "$(REG_UNDER_TEST="$reg" run_ss --)" automate partial "automate malformed store"
+  profile '{"merge":"yes"}'
+  expect "$(REG_UNDER_TEST="$reg" run_ss --)" automate partial "automate invalid value"
+  profile '{"merge":"auto"}'; ( cd "$R" && git remote remove origin )
+  expect "$(REG_UNDER_TEST="$reg" run_ss --)" automate unknown "automate no slug"
+}
+
 leg_unknown_helpers() {
   newhome; newrepo
   local out m p
   for p in 'exit 0' 'echo garbage; exit 2'; do
     stub_plugin "$TMP/p-stub" "setup-memory.sh=$p" "seed-rules.sh=$p" "setup-statusline.sh=$p" \
-      "setup-base-branch.sh=$p" "resolve-routing.sh=$p"
+      "setup-base-branch.sh=$p" "resolve-routing.sh=$p" "automation-profile.sh=$p"
     out="$(SS_UNDER_TEST="$TMP/p-stub/scripts/setup-status.sh" run_ss --)"
-    for m in memory rules statusline base-branch providers; do expect "$out" "$m" unknown "helper '$p'"; done
+    for m in memory rules statusline base-branch providers automate; do expect "$out" "$m" unknown "helper '$p'"; done
   done
 }
 
@@ -679,12 +734,14 @@ run_mutants() {
   mut_apply flip 'map(.detail |= (scrub | .[0:160]))' 'map(.detail |= (.[0:160] | scrub))' && killed_by "AC10 cap before scrub" case_ac10_secrets
   mut_apply delete 'export GIT_ALLOW_PROTOCOL=' && killed_by "AC11 GIT_ALLOW_PROTOCOL export deleted" case_ac11_offline
   mut_apply delete '[ "$NETWORK" -eq 1 ] || ! env LC_ALL=C grep -q' && killed_by "AC11 memory offline verdict passed through" case_ac11_memory
+  mut_apply delete 'row automate partial "merge: auto with no required checks' && killed_by "automate unprotected auto-merge row deleted" leg_automate
+  mut_apply flip "grep -q '(source: profile)' <<<\"\$out\"; then" 'true; then' && killed_by "automate unset read as set" leg_automate
 }
 
 for c in case_ac1_registry case_ac2_shape case_ac3_providers case_ac4_providers case_ac5_endpoint case_ac6_loopback \
          case_ac6_stack case_ac7_robust case_ac8_home case_ac9_root case_ac10_secrets case_ac11_offline case_ac11_memory \
          leg_observability_basics leg_root_env leg_telemetry_webhook leg_beads_mysql leg_memory_rules_statusline \
-         leg_base_branch leg_unknown_helpers run_mutants; do
+         leg_base_branch leg_automate leg_unknown_helpers run_mutants; do
   echo "-- $c"; "$c"
 done
 

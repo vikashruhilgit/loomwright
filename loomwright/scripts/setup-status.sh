@@ -15,7 +15,8 @@
 #                 dir no work tree owns (bare, a linked worktree's admin dir) is refused through the
 #                 error object
 #     --network   allow the checks that can reach the network: `gh` (the base-branch resolver's last
-#                 step, its required-checks advisory, setup-memory.sh's allowlist request grants) and
+#                 step, its required-checks advisory, setup-memory.sh's allowlist request grants,
+#                 automation-profile.sh warn's base-branch protection read) and
 #                 git's remote transports (the base-branch resolver's `git remote set-head origin -a`)
 #
 # OFFLINE (the default). Before any helper runs, a temp-dir `gh` stub that exits non-zero goes first
@@ -23,7 +24,8 @@
 # transport, so `git remote set-head origin -a` fails before it connects and `gh` finds nothing. A
 # row only those steps could have decided reads `unknown` with the fix `setup-status.sh --json
 # --network` (base-branch: no config, no origin/HEAD, a remote present; memory: allowlist request
-# entries the memory helper could not check without gh).
+# entries the memory helper could not check without gh; automate: the profile reads `merge: auto`, so
+# only the base branch's protection could decide it — automation-profile.sh warn runs with --offline).
 #
 # WRITES. Offline, nothing in the project and nothing under the user's config dir. With --network the
 # ONLY possible write is the base-branch resolver recording `refs/remotes/origin/HEAD` in the project's
@@ -31,7 +33,7 @@
 # do not exist yet). One temp dir under $TMPDIR (the gh stub, captured output) is
 # removed on exit. Every reused helper is called, never modified: resolve-routing.sh, setup-memory.sh
 # check, seed-rules.sh check, setup-statusline.sh check, setup-base-branch.sh status (which wraps
-# resolve-base-branch.sh), resolve-egress-config.sh. The prose-only checks (observability, telemetry,
+# resolve-base-branch.sh), resolve-egress-config.sh, automation-profile.sh get / warn. The prose-only checks (observability, telemetry,
 # notifications, webhook, beads, mysql-mcp) are ported from docs/command-parts/setup/dashboard.md.
 # When the local observability stack copy exists, `docker compose ps` / `docker inspect` run against
 # the local daemon, each call bounded (LOOMWRIGHT_SETUP_STATUS_DOCKER_TIMEOUT seconds, default 5).
@@ -54,6 +56,13 @@
 # `write-seats` list: done when a seat resolves to a non-Claude provider (any source, the
 # `voter_provider` alias included); else unknown when a seat's answer is unreadable; else partial with
 # the first seat's REASON token; else missing (Claude everywhere).
+#
+# AUTOMATE. From automation-profile.sh (the user-scope per-repo /automate profile; never a repo file):
+# `get`'s advisory first — a malformed store or an invalid value is partial, no owner/repo slug or an
+# unavailable store unknown; then `warn` — `unprotected_auto_merge` is partial (fix /setup automate),
+# `unknown` is unknown (offline: the --network fix); else done when any key reads `(source: profile)`,
+# missing when every key is a default. The detail is fixed text, plus the merge / after_merge /
+# cleanup words when done; the profile's own `required_checks` never clears the warning (warn's rule).
 #
 # OBSERVABILITY ENDPOINT. With telemetry on and not console mode, ONE anchored URL-shape check runs
 # first (string, trimmed, optional http(s):// scheme, optional userinfo, a bracketed IPv6 or DNS-label
@@ -544,6 +553,57 @@ check_providers() {
   row providers missing "not routed (Claude everywhere)" "/setup providers apply" runnable
 }
 
+# ---- automate (the per-repo /automate profile, user scope) ---------------------------------------
+# ap_word <get output> <key> — that key's value word from a `get` line, or nothing when it is not one
+# of the closed words (a value is never echoed unchecked).
+ap_word() {
+  local v; v="$(printf '%s\n' "$1" | cell "$2: ")"; v="${v%% *}"
+  case "$v" in never|ask|auto|stop|continue) printf '%s' "$v" ;; esac
+}
+
+check_automate() {
+  local out adv w wst offline="" m a c
+  out="$(ss_run automation-profile.sh get "$ROOT")"
+  if [ -z "$(ap_word "$out" merge)" ]; then
+    row automate unknown "automation-profile.sh get gave no profile lines" "/setup automate status" runnable; return
+  fi
+  adv="$(printf '%s\n' "$out" | sed -n 's/^\(automation_profile_[a-z_]*\) .*/\1/p' | head -n 1)"
+  case "$adv" in
+    "") ;;
+    automation_profile_malformed)
+      row automate partial "profile store file is malformed - every key reads its default; fix or move it by hand" "/setup automate status" manual_input; return ;;
+    automation_profile_invalid_value)
+      row automate partial "this repo's profile entry holds an invalid value - every key reads its default" "/setup automate status" manual_input; return ;;
+    automation_profile_no_slug)
+      row automate unknown "no origin that resolves to owner/repo - the profile is keyed by repo slug" "/setup automate status" runnable; return ;;
+    automation_profile_store_unavailable)
+      row automate unknown "the user-scope profile store is unavailable - every key reads its default" "/setup automate status" runnable; return ;;
+    *) row automate unknown "automation-profile.sh get gave an unrecognised advisory" "/setup automate status" runnable; return ;;
+  esac
+  [ "$NETWORK" -eq 1 ] || offline=--offline
+  w="$(ss_run automation-profile.sh warn "$ROOT" ${offline:+"$offline"})"
+  wst="$(printf '%s\n' "$w" | sed -n 's/^automation_profile_warn \([a-z_]*\) .*/\1/p' | head -n 1)"
+  case "$wst" in
+    unprotected_auto_merge)
+      row automate partial "merge: auto with no required checks in effect, and the base branch has no enforceable protection" "/setup automate" manual_input
+      ;;
+    unknown)
+      if [ "$NETWORK" -eq 0 ]; then
+        row automate unknown "merge: auto - the base branch protection is not read offline; re-run with --network" "setup-status.sh --json --network" runnable
+      else
+        row automate unknown "merge: auto - the base branch protection could not be read" "/setup automate status" runnable
+      fi ;;
+    none)
+      if grep -q '(source: profile)' <<<"$out"; then
+        m="$(ap_word "$out" merge)"; a="$(ap_word "$out" after_merge)"; c="$(ap_word "$out" cleanup)"
+        row automate done "merge: $m, after_merge: ${a:-?}, cleanup: ${c:-?} (profile set)" "" ""
+      else
+        row automate missing "unset - /automate reads every key's default (see /setup automate status)" "/setup automate" runnable
+      fi ;;
+    *) row automate unknown "automation-profile.sh warn gave no verdict" "/setup automate status" runnable ;;
+  esac
+}
+
 # ---- registry -> rows ----------------------------------------------------------------------------
 registry_modules() {
   awk '/^### Pattern 2/ {s = 1; next} s && /^### / {exit} s && /^\| `[^`]+` \|/ {print}' "$REGISTRY" 2>/dev/null \
@@ -566,6 +626,7 @@ for m in $MODULES; do
     statusline) check_statusline ;;
     base-branch) check_base_branch ;;
     providers) check_providers ;;
+    automate) check_automate ;;
     *) row "$m" unknown "no setup-status check for this module yet" "/setup $m" runnable ;;
   esac
 done

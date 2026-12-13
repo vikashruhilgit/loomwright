@@ -59,6 +59,7 @@ Every row comes from the module's own read-only check, called and never modified
 | `statusline` | `setup-statusline.sh check` | another status line is configured: `replace_confirmation` |
 | `base-branch` | `setup-base-branch.sh status` (the base-branch resolver) | the configured branch is refused, or nothing resolves it: `branch` |
 | `providers` | `resolve-routing.sh seat <id>` for every id `seats` and `write-seats` list | a seat stays on Claude with a reason: `provider_grant` (`provider_not_granted`), `provider_write_grant` (`write_not_granted`), `provider_cli` (`provider_unavailable…`), else `seat_routing` |
+| `automate` | `automation-profile.sh get` (the user-scope per-repo `/automate` profile, never a repo file), then `automation-profile.sh warn` (whether `merge: auto` meets a base with no enforceable protection and no required checks in effect; the protection is read only with `--network`, else the row is `unknown`) | a malformed store, an invalid value, or that `merge: auto` warning: `[]` |
 | any other registry module | no check yet | none — `unknown`, fix `/setup <module>` |
 
 With `HOME` unset or empty every row is `unknown`, fix `re-run with HOME set`, `fix_kind: "manual_input"`, `inputs: ["HOME"]`.

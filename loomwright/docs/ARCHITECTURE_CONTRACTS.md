@@ -718,7 +718,7 @@ Mirror of `.skills` in `prompt-token-budgets.json` (gate-checked the same way as
 | `agent-output` | 1739 | 1581 |
 | `agent-teams` | 3231 | 2937 |
 | `async-orchestration` | 10366 | 9424 |
-| `automate-loop` | 71896 | 65360 |
+| `automate-loop` | 76604 | 69640 |
 | `autonomous-loop` | 20355 | 18504 |
 | `beads-workflow` | 1658 | 1507 |
 | `brain-context` | 1809 | 1644 |
@@ -744,7 +744,7 @@ Mirror of `.skills` in `prompt-token-budgets.json` (gate-checked the same way as
 | `review-heal` | 27451 | 24955 |
 | `rules` | 18926 | 17205 |
 | `self-heal-advisory` | 42578 | 40674 |
-| `setup` | 10782 | 9801 |
+| `setup` | 11859 | 10781 |
 | `state-management` | 9105 | 8277 |
 | `supervisor-config` | 5768 | 5243 |
 | `supervisor-readiness` | 34091 | 30991 |
@@ -760,7 +760,7 @@ Mirror of `.commands` in `prompt-token-budgets.json` (gate-checked the same way)
 | Command doc (`loomwright/commands/<stem>.md`) | Budget (proxy tokens) | Measured (proxy tokens) |
 |---|---|---|
 | `agent-help` | 26402 | 24001 |
-| `automate` | 6718 | 6107 |
+| `automate` | 6912 | 6284 |
 | `autonomous` | 4361 | 3964 |
 | `backlog` | 2704 | 2458 |
 | `capability-check` | 6680 | 6072 |
@@ -778,7 +778,7 @@ Mirror of `.commands` in `prompt-token-budgets.json` (gate-checked the same way)
 | `red-team-reviewer` | 2046 | 1860 |
 | `review-pr` | 3498 | 3180 |
 | `rules` | 9081 | 8255 |
-| `setup` | 31199 | 28362 |
+| `setup` | 32008 | 29098 |
 | `supervisor` | 11348 | 10666 |
 | `telemetry` | 5328 | 4843 |
 

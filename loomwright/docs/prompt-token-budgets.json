@@ -21,7 +21,7 @@
     "agent-output": {"budget": 1739, "measured": 1581, "note": "raised to live measured + ~10% (plain-language rule: the owner-facing plain summary above the five sections)"},
     "agent-teams": {"budget": 3231, "measured": 2937, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "async-orchestration": {"budget": 10366, "measured": 9424, "note": "re-baselined to live measured + ~10% (routed write seats: the worker Write seat line says the routed task writes no code)"},
-    "automate-loop": {"budget": 71896, "measured": 65360, "note": "re-baselined to live measured + ~10% (held-lane requirement drift merged with main's D70 hold and moved-head settle); earlier: re-baselined to live measured + ~10% (the same_session stop and --same-session); earlier: re-baselined to live measured + ~10% (--merge-parked and the no_pr_stop park together); earlier: re-baselined to live measured + ~10% (dismissed-followups/01: follow_up state + followup-bundle docs)"},
+    "automate-loop": {"budget": 76604, "measured": 69640, "note": "re-baselined to live measured + ~10% (per-repo-automation-profile: the profile in §9/§10, gate cond 3b, the cleanup source); earlier: re-baselined to live measured + ~10% (held-lane requirement drift merged with main's D70 hold and moved-head settle); earlier: re-baselined to live measured + ~10% (the same_session stop and --same-session); earlier: re-baselined to live measured + ~10% (--merge-parked and the no_pr_stop park together); earlier: re-baselined to live measured + ~10% (dismissed-followups/01: follow_up state + followup-bundle docs)"},
     "autonomous-loop": {"budget": 20355, "measured": 18504, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "beads-workflow": {"budget": 1658, "measured": 1507, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "brain-context": {"budget": 1809, "measured": 1644, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
@@ -47,7 +47,7 @@
     "review-heal": {"budget": 27451, "measured": 24955, "note": "raised to live measured + ~10% (pr-claim-02: the PR claim in both loops)"},
     "rules": {"budget": 18926, "measured": 17205, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "self-heal-advisory": {"budget": 42578, "measured": 40674, "note": "raise (heal_review_scope): Part 2 gains the converging re-review steps and two guarded reviewer-prompt lines; measured + ~10%"},
-    "setup": {"budget": 10782, "measured": 9801, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
+    "setup": {"budget": 11859, "measured": 10781, "note": "re-baselined to live measured + ~10% (per-repo-automation-profile: the automate registry row); earlier: re-baselined to live measured + ~10% (automate-speed/18)"},
     "state-management": {"budget": 9105, "measured": 8277, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "supervisor-config": {"budget": 5768, "measured": 5243, "note": "raise (provider-routing-readonly-seats/07): step 2.9a parses --route and resolves the heal_voter seat; measured + ~10%"},
     "supervisor-readiness": {"budget": 34091, "measured": 30991, "note": "re-baselined to measured + ~10% (launch-pad-prompt-split: now counts the six on-demand launch-pad/ section files moved from the agent)"},
@@ -58,7 +58,7 @@
   },
   "commands": {
     "agent-help": {"budget": 26402, "measured": 24001, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
-    "automate": {"budget": 6718, "measured": 6107, "note": "raised to live measured + ~10% (plain-language rule: the final-report pointer line)"},
+    "automate": {"budget": 6912, "measured": 6284, "note": "raised to live measured + ~10% (per-repo-automation-profile: the profile as the flags' default source); earlier: raised to live measured + ~10% (plain-language rule: the final-report pointer line)"},
     "autonomous": {"budget": 4361, "measured": 3964, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "backlog": {"budget": 2704, "measured": 2458, "note": "re-baselined to live measured + ~10% (dismissed-followups/01: follow_up state + followup-bundle docs)"},
     "capability-check": {"budget": 6680, "measured": 6072, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
@@ -76,7 +76,7 @@
     "red-team-reviewer": {"budget": 2046, "measured": 1860, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "review-pr": {"budget": 3498, "measured": 3180, "note": "raised to measured + ~10% (usage budget B: the Usage budget section — the drain-round start check, its BUDGET ask and the budget_deferred result)"},
     "rules": {"budget": 9081, "measured": 8255, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
-    "setup": {"budget": 31199, "measured": 28362, "note": "raise (provider-routing-readonly-seats/07): providers module part + dashboard/usage rows; measured + ~10%"},
+    "setup": {"budget": 32008, "measured": 29098, "note": "raised to live measured + ~10% (per-repo-automation-profile: the /setup automate part); earlier: raise (provider-routing-readonly-seats/07): providers module part + dashboard/usage rows; measured + ~10%"},
     "supervisor": {"budget": 11348, "measured": 10666, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "telemetry": {"budget": 5328, "measured": 4843, "note": "re-baselined to live measured + ~10% (automate-speed/18)"}
   }
