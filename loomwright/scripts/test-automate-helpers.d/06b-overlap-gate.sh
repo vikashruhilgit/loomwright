@@ -125,7 +125,8 @@ fi
 reset_live; ov_doc refuse conflict complex
 printf '{"schema_version":1,"repo":"acme/widgets","mode":"off","source":"config","note":null}\n' > "$GH_STUB_DIR/policy.json"
 V15D="$(mktemp -d)"; cp -R "$GWD/." "$V15D/"
-sed '/^    \[ "\$mode" = off \] && return 0$/d' "$GWD/automate-helpers.sh" > "$V15D/automate-helpers.sh"
+# the FIRST `off` return (the one before the check runs); the second, after a document's own mode, stays.
+awk '!d && /^  \[ "\$mode" = off \] && return 0$/ { d = 1; next } { print }' "$GWD/automate-helpers.sh" > "$V15D/automate-helpers.sh"
 if ! cmp -s "$GWD/automate-helpers.sh" "$V15D/automate-helpers.sh" && bash -n "$V15D/automate-helpers.sh"; then
   RUN_OUT="$( e_git_env env PATH="$BIN:$PATH" GH_STUB_DIR="$GH_STUB_DIR" HOME="$WD/nohome" GIT_CEILING_DIRECTORIES="$WD" bash "$V15D/automate-helpers.sh" gate-eval "$PR" "$WD/ctx.json" --root "$E_ROOT" 2>/dev/null )"
   if [ "$(ov_called)" -ge 1 ] && [ "$RUN_OUT" != MERGE ]; then
@@ -134,7 +135,7 @@ if ! cmp -s "$GWD/automate-helpers.sh" "$V15D/automate-helpers.sh" && bash -n "$
     no "V15 mutant went unseen (out='$RUN_OUT' calls=$(ov_called))"
   fi
 else
-  no "V15 mutant not applied (the sed found no early off return)"
+  no "V15 mutant not applied (the awk found no early off return)"
 fi
 rm -rf "$V15D"
 
@@ -159,6 +160,47 @@ if [ "$RUN_OUT" = "$(printf 'merge-overlap: could not check: automate-lanes.sh n
 else
   no "V10 cond-8 sibling absent wrong (out='$RUN_OUT')"
 fi
+
+# V16 — the sibling absent, so the gate reads the STORED policy itself (fail CLOSED): refuse ⇒ PARK (could not check),
+# off ⇒ MERGE silently, warn / a mode not understood / an unreadable file / no file ⇒ MERGE + the notice (the store's
+# own default). Each case is checked against the REAL `merge-overlap-policy get` on the same file, so the gate's
+# reader cannot drift from it. Its mutant drops the gate's own read: refuse then MERGEs.
+V16D="$(mktemp -d)"; cp -R "$GWD/." "$V16D/"; rm -f "$V16D/automate-lanes.sh"
+V16S="$(mktemp -d)"; mkdir -p "$V16S/policy"; V16F="$V16S/policy/acme__widgets.json"
+v16_gate() { rm -f "$GH_STUB_DIR/merge.log"; printf '%s' "$(pass_ctx)" > "$WD/ctx.json"; e_git_env env PATH="$BIN:$PATH" GH_STUB_DIR="$GH_STUB_DIR" HOME="$WD/nohome" LOOMWRIGHT_MERGE_OVERLAP_DIR="$V16S" GIT_CEILING_DIRECTORIES="$WD" bash "$1/automate-helpers.sh" gate-eval "$PR" "$WD/ctx.json" --root "$E_ROOT" 2>/dev/null; }
+v16_real() { LOOMWRIGHT_MERGE_OVERLAP_DIR="$V16S" bash "$HERE/automate-lanes.sh" merge-overlap-policy get --repo acme/widgets --json 2>/dev/null | jq -r '.mode // empty'; }
+V16NC="merge-overlap: could not check: automate-lanes.sh not found beside the gate"
+V16PK="PARK: merge_overlap (could not check: automate-lanes.sh not found beside the gate)"
+V16=""
+for v16c in refuse off warn maybe unreadable absent; do
+  reset_live; rm -f "$V16F"
+  case "$v16c" in
+    unreadable) printf 'not json\n' > "$V16F" ;;
+    absent) ;;
+    *) printf '{"schema_version":1,"repo":"acme/widgets","mode":"%s"}\n' "$v16c" > "$V16F" ;;
+  esac
+  RUN_OUT="$(v16_gate "$V16D")"; v16m="$(v16_real)"
+  case "$v16m" in refuse) v16w="$V16PK:0" ;; off) v16w="MERGE:1" ;; *) v16w="$(printf '%s\nMERGE' "$V16NC"):1" ;; esac
+  [ "$RUN_OUT:$(merges)" = "$v16w" ] && V16="$V16 $v16c=$v16m" || V16="$V16 $v16c=WRONG($v16m: '$RUN_OUT')"
+done
+if [ "$V16" = " refuse=refuse off=off warn=warn maybe=warn unreadable=warn absent=warn" ]; then
+  ok "V16 cond 8: sibling absent ⇒ the gate reads the stored policy itself: refuse PARKs (fail closed), off holds silently, the rest warn — case by case as merge-overlap-policy get reads it"
+else
+  no "V16 cond-8 sibling absent ignored the stored policy ($V16)"
+fi
+reset_live; printf '{"schema_version":1,"repo":"acme/widgets","mode":"refuse"}\n' > "$V16F"
+sed '/^    mode="\$(_ge_ov_stored_mode "\$slug")" ;;$/d' "$V16D/automate-helpers.sh" > "$V16D/automate-helpers.mut" && mv "$V16D/automate-helpers.mut" "$V16D/automate-helpers.sh"
+if ! cmp -s "$GWD/automate-helpers.sh" "$V16D/automate-helpers.sh" && bash -n "$V16D/automate-helpers.sh"; then
+  RUN_OUT="$(v16_gate "$V16D")"
+  if [ "$(printf '%s\n' "$RUN_OUT" | tail -n1)" = MERGE ]; then
+    ok "V16 mutant: the gate's own stored-policy read dropped ⇒ the sibling-absent refuse case MERGEs (V16 can see it)"
+  else
+    no "V16 mutant went unseen (out='$RUN_OUT')"
+  fi
+else
+  no "V16 mutant not applied (the sed found no stored-policy read)"
+fi
+rm -rf "$V16D" "$V16S"; unset -f v16_gate v16_real; unset V16 V16D V16S V16F V16NC V16PK v16c v16m v16w
 
 # V11 — a ctx carrying `merge_overlap` is refused as a gate-owned key, and the sibling never runs.
 reset_live; ov_doc warn clear null
