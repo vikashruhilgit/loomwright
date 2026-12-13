@@ -146,6 +146,25 @@ check "SQ6d unreadable + known shared files all generated ⇒ the stop is still 
 hasnt "SQ6d2 … never the generated-only 'safe' sentence" "$q6d" "is safe for them"
 rm -rf "$T/sq6d"
 
+# SQ6m — run automate-2026-12-09-005520 card #154: a lane that shares files with TWO other lanes is AUT-OVERLAP with no
+# Serialize (it waits for one lane only), and that option set is exactly the catalog's non-`?` core — the set a host
+# checking the card against `lane-policy.sh catalog` accepts (Serialize is `?`).
+# L3 is a second lane on reqs/x.md (the SG origin's requirement files are x and y; the check reads each lane's own
+# Touches from its item) whose saved brief shares src/shared.ts too.
+sg_fx1; sg_lane 3 reqs/x.md "$SG_B1" null
+printf 'L3\t%s\treqs/x.md\t%s-L3\t-\t-\t-\trunning\t-\t-\n' "$SGL/L3" "$SGPAR" >> "$SGT"
+check "SQ6m0 fixture: lane-scope-check finds the shared file with BOTH other lanes" \
+  "$(sq_env bash "$S" lane-scope-check "$SGL/L2" 2>&1)" "overlap — src/shared.ts shared with L1 (saved brief), L3 (saved brief)"
+j="$(sq_inbox)"
+sq6m_core="$(bash "$HERE/lane-policy.sh" catalog 2>/dev/null | awk -F'\t' '$1 == "AUT-OVERLAP" { print $3 }' \
+  | jq -Rc 'split("|") | map(select(endswith("?") | not) | sub("!$"; ""))')"
+check "SQ6m two other lanes share files ⇒ AUT-OVERLAP without Serialize, naming both lanes" \
+  "$(jq -c '[.[0].header, .[0].options]' <<<"$j" 2>&1)|$(jq -r '.[0].question' <<<"$j" | grep -o 'with L1, L3')" \
+  '["AUT-OVERLAP",["Continue in parallel","Defer to next wave","Revise"]]|with L1, L3'
+check "SQ6m2 … whose options are exactly the catalog's AUT-OVERLAP core (its labels without ?)" \
+  "$(jq -c '.[0].options' <<<"$j")" "$sq6m_core"
+rm -rf "$SGL/L3"
+
 # SQ7 — a clear hold with no widening is no owner decision
 sg_wave; sg_lane 1 reqs/x.md "$SG_B1" null; sg_lane 2 reqs/y.md '  - "src/b/two.ts"'
 check "SQ7 clear, no widening ⇒ scope_clear, no options" "$(sq_inbox | jq -c '[.[0].header, .[0].options]')" '["scope_clear",[]]'
@@ -248,7 +267,7 @@ rm -f "$MUT/lanes-lr.sh" "$T/lr-hold.sh" "$T/lr-load.sh" "$SGP/.supervisor/autom
 # SQ8 — the labels the builder offers (and maps) are lane-policy.sh catalog's for the two gates
 check "SQ8 LP-SCOPE / AUT-OVERLAP labels equal the catalog's" \
   "$(bash "$HERE/lane-policy.sh" catalog 2>/dev/null | awk -F'\t' '$1 == "LP-SCOPE" || $1 == "AUT-OVERLAP" { print $1 "=" $3 }' | sort | tr '\n' ' ')" \
-  "AUT-OVERLAP=Serialize|Continue in parallel|Defer to next wave|Revise LP-SCOPE=Extend Touches|Revise plan|Stop "
+  "AUT-OVERLAP=Serialize?|Continue in parallel|Defer to next wave|Revise LP-SCOPE=Extend Touches|Revise plan|Stop "
 
 # SQ9 — --without-gate-optout on a scope answer reaches the relaunch (it was accepted and dropped)
 sq_fx_widen
