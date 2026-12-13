@@ -1,6 +1,7 @@
 # Host surfaces registry: reports, guarded actions and signals
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1181
 
 > **Origin (2026-12-03).** Items 2, 3 and 5 of the Loomwright Studio host-contract proposal. Prior art: closed PR #1079 (branch `claude/caps-contract-fields-37c19d`), whose registry `docs/host-surfaces.json` and validation went through two `/review-pr` runs. Its escalation comments list every bypass found and closed; use them as the adversarial test list.
 
@@ -69,3 +70,9 @@ loomwright/scripts/test-build-capabilities.sh
 loomwright/docs/CAPABILITIES_CONTRACT.md
 loomwright/capabilities.json
 changelog.d/capabilities-host-surfaces-registry.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-13T21:26:38Z
+- **Brief:** .supervisor/jobs/done/2026-12-13-cockpit-host-rules-hardening.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1181
