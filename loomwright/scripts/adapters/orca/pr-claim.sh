@@ -23,6 +23,7 @@
 #   pr-claim.sh scope         <pr_url>                   print in_scope or skipped reason=… (SCOPE)
 #   pr-claim.sh seams                                    print the park's setting NAMES (SEAMS), no call
 #   pr-claim.sh probe-url     <checkout>                 print the scope probe URL of its origin (PROBE)
+#   pr-claim.sh guard         [--root <checkout>]        is a claim-guard watching this session? (GUARD)
 #   <pr_url> is https://github.com/<owner>/<repo>/pull/<n>.
 #
 # HOLDER: --holder <id>, else $LOOMWRIGHT_CLAIM_HOLDER, else (`holder` only, with --run-id) the
@@ -129,6 +130,24 @@
 # origin (out of the claim scope, fail-OPEN); exit 2 for a bad argument. The one copy of the origin
 # rule: the driver and the lane launcher both ask this query.
 #
+# GUARD (`guard [--root <checkout>]`, no GitHub call, no scope check, exit 0; 2 on a bad argument): one
+# line, `guard=absent` or `guard=active source=<where>[ reason=unreadable]`. Active when the session runs
+# in an Orca terminal (ORCA_PANE_KEY or ORCA_AGENT_PANE set: the Orca worker's guard sees its tool calls;
+# source=orca_terminal), or when a Claude Code settings file this session loads names the claim-guard
+# hook marker (the `guard_marker` seam): user_settings ($LOOMWRIGHT_CLAUDE_SETTINGS, else
+# ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json), user_local_settings, project_settings and
+# project_local_settings (<checkout>/.claude/, default $PWD), managed_settings (the macOS and Linux
+# managed-settings.json paths; $LOOMWRIGHT_CLAUDE_MANAGED_SETTINGS, colon-separated, replaces the list —
+# a test seam). A file that exists but cannot be read counts as active (reason=unreadable): fail CLOSED.
+# Where the Orca-terminal signal comes from: it is the pair Orca's own Claude Code agent hooks read to
+# tell they run in an Orca pane. The installed hook (~/.orca/agent-hooks/claude-hook.sh) sets
+# ORCA_PANE_KEY from ORCA_AGENT_PANE when unset, and the hook commands Orca writes into the user's Claude
+# Code settings gate on `${ORCA_PANE_KEY-}${ORCA_AGENT_PANE-}` being non-empty. Checked against that
+# installed hook, not against a contract fixture (the claim markers above are the contract-pinned part).
+# The review-heal driver asks this only when no holder can be resolved (no --holder, no
+# LOOMWRIGHT_CLAIM_HOLDER): with no guard there is nothing to refuse the session's own writes, so it
+# generates a per-run holder instead of refusing the drain (review-heal-next-step.sh CLAIM).
+#
 # TEST SEAMS: LOOMWRIGHT_GH_BIN (the gh binary), LOOMWRIGHT_CLAIM_NOW (epoch seconds standing in
 # for the clock; digits only), LOOMWRIGHT_CLAIM_WATCHDOG_S (the park watchdog, whole seconds).
 # Self-test: test-pr-claim.sh. Portability: bash 3.2, BSD + GNU.
@@ -162,7 +181,8 @@ USAGE='usage: pr-claim.sh {take|renew|renew-if-due|assert|release} <pr_url> [--h
        pr-claim.sh session-check <holder>
        pr-claim.sh scope <pr_url>
        pr-claim.sh seams
-       pr-claim.sh probe-url <checkout>'
+       pr-claim.sh probe-url <checkout>
+       pr-claim.sh guard [--root <checkout>]'
 
 TMPD=""
 # RUN_PID (orca-lib.sh): the watched child of the park, killed with its tree if this script exits early
@@ -304,6 +324,44 @@ case "$SUB" in
     [ "$#" -eq 0 ] || usage_fail "seams takes no argument"
     printf 'env_cli=%s\nenv_checkout=%s\nenv_dev_bot=%s\nenv_merge_bot=%s\nclaim_step_rel=%s\nguard_marker=%s\n' \
       "$ENV_CLI_NAME" "$ENV_CHECKOUT_NAME" "$ENV_DEV_BOT_NAME" "$ENV_MERGE_BOT_NAME" "$CLAIM_STEP_REL" "${GUARD_TAG#\# }"
+    exit 0 ;;
+  guard)
+    # GUARD in the header: is a claim-guard watching this session's tool calls? No GitHub call.
+    g_root="$PWD"
+    if [ "$#" -gt 0 ]; then
+      [ "$1" = --root ] && [ "$#" -eq 2 ] && [ -n "$2" ] || usage_fail "guard takes only [--root <checkout>]"
+      g_root="$2"
+    fi
+    # Orca-pane signal: source cited in the GUARD header paragraph (Orca's own agent hook reads this pair).
+    if [ -n "${ORCA_PANE_KEY:-}${ORCA_AGENT_PANE:-}" ]; then
+      printf 'guard=active source=orca_terminal\n'; exit 0
+    fi
+    g_cfg="${CLAUDE_CONFIG_DIR:-${HOME:-}/.claude}"
+    g_managed="${LOOMWRIGHT_CLAUDE_MANAGED_SETTINGS-/Library/Application Support/ClaudeCode/managed-settings.json:/etc/claude-code/managed-settings.json}"
+    g_list="user_settings=${LOOMWRIGHT_CLAUDE_SETTINGS:-$g_cfg/settings.json}
+user_local_settings=$g_cfg/settings.local.json
+project_settings=$g_root/.claude/settings.json
+project_local_settings=$g_root/.claude/settings.local.json"
+    g_old_ifs="$IFS"; IFS=':'
+    for g_m in $g_managed; do [ -z "$g_m" ] || g_list="$g_list
+managed_settings=$g_m"; done
+    IFS="$g_old_ifs"
+    while IFS= read -r g_line; do
+      g_src="${g_line%%=*}"; g_f="${g_line#*=}"
+      [ -e "$g_f" ] || continue
+      if [ ! -r "$g_f" ] || [ -d "$g_f" ]; then
+        printf 'guard=active source=%s reason=unreadable\n' "$g_src"; exit 0
+      fi
+      grep -qF "${GUARD_TAG#\# }" "$g_f" 2>/dev/null; g_rc=$?
+      case "$g_rc" in
+        0) printf 'guard=active source=%s\n' "$g_src"; exit 0 ;;
+        1) ;;
+        *) printf 'guard=active source=%s reason=unreadable\n' "$g_src"; exit 0 ;;
+      esac
+    done <<EOF
+$g_list
+EOF
+    printf 'guard=absent\n'
     exit 0 ;;
   probe-url)
     [ "$#" -eq 1 ] && [ -n "$1" ] || usage_fail "probe-url takes exactly one <checkout>"

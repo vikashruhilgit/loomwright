@@ -190,11 +190,15 @@ setup_case "$FIX/converged-ready"; printf 'renew-if-due\t10\theld holder=other-b
 drv "$DRIVER" --start drain; drv "$DRIVER" --result-file "$FIX/converged-ready/report-1.json"
 [ "$(k_field termination_reason)" = claim_lost ] && ok "K: renew-if-due answering held ⇒ ESCALATED claim_lost" \
   || no "K: renew-if-due held ⇒ $(jq -c '{do, termination_reason}' <<<"$OUT" 2>/dev/null)"
+# the claim-guard marker, read from the adapter's seams (no core file names a vendor string)
+K_GUARD_MARKER="$(bash "$HERE/adapters/pr-claim.sh" seams | sed -n 's/^guard_marker=//p')"
 # claim_holder_not_in_session with the REAL pr-claim.sh, acme in scope: env unset, env mismatch, an invalid holder —
 # ESCALATED before any claim read or write: no gh call at all (no marker POST, no PR comment)
 for kv in "unset||" "mismatch|loomwright@b/y|--claim-holder loomwright@a/x" "invalid||--claim-holder other-bot@x/y"; do
   kl="${kv%%|*}"; kr="${kv#*|}"; kh="${kr%%|*}"; kf="${kr#*|}"
   setup_case "$FIX/converged-ready"
+  # env unset is refused only while a claim-guard watches the session (otherwise the holder is generated)
+  [ "$kl" = unset ] && mkdir -p "$C_HOME/.claude" && printf '# %s\n' "$K_GUARD_MARKER" > "$C_HOME/.claude/settings.json"
   # shellcheck disable=SC2086
   DRV_CLAIM_OWNERS=acme DRV_CLAIM_HOLDER="$kh" drv "$DRIVER" --start drain $kf
   if [ "$(k_field termination_reason)" = claim_holder_not_in_session ] && [ ! -s "$C/calls.log" ] && [ ! -s "$C/comments.log" ] \
@@ -205,6 +209,36 @@ for kv in "unset||" "mismatch|loomwright@b/y|--claim-holder loomwright@a/x" "inv
 done
 [ "$(jq -r '.flag_claim_holder' "$C_ROOT"/.supervisor/review-heal/*.next-step.json)" = other-bot@x/y ] \
   && ok "K: --claim-holder persists in the sidecar (flag_claim_holder)" || no "K: flag_claim_holder not persisted"
+# env unset under a claim-guard: the refusal names where the guard is installed
+setup_case "$FIX/converged-ready"; mkdir -p "$C_HOME/.claude"; printf '# %s\n' "$K_GUARD_MARKER" > "$C_HOME/.claude/settings.json"
+DRV_CLAIM_OWNERS=acme drv "$DRIVER" --start drain
+grep -qF 'guard=active source=user_settings' <<<"$(k_field message)" \
+  && ok "K: env unset under a claim-guard ⇒ the refusal names where the guard is installed" \
+  || no "K: env unset under a guard ⇒ message $(k_field message)"
+# an interactive session (no --claim-holder, no LOOMWRIGHT_CLAIM_HOLDER) with NO claim-guard watching it: the
+# driver generates a holder for this run instead of refusing — no session-check, take with the generated
+# holder, and the fix worker's pre-push assert names it as a flag (it is in no env), never as a prefix
+setup_case "$FIX/converged-ready"
+printf 'holder\t2\tpr-claim: no holder\nholder\t0\tloomwright@test/review-7-a1b2c3\nguard\t0\tguard=absent\n' > "$C/claim.tsv"
+drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
+KSC="$C_ROOT/.supervisor/review-heal/$(cd "$C_ROOT/.supervisor/review-heal" && ls ./*.next-step.json | head -1)"
+if [ "$(jq -r '.what' <<<"$OUT")" = "fix worker" ] && [ "$(claim_n session-check)" = 0 ] && [ "$(claim_n take)" = 1 ] \
+   && grep -qE "	guard --root " "$C/claim.log" && grep -qE "	holder --run-id review-7-[0-9a-f]{6}\$" "$C/claim.log" \
+   && [ "$(jq -r '.claim_holder_source' "$KSC")" = generated ] && [ "$(jq -r '.claim_holder' "$KSC")" = loomwright@test/review-7-a1b2c3 ] \
+   && [ "$(jq -r '.claim' "$KSC")" = held ] \
+   && [ "$(jq -r '.push[1]' <<<"$OUT")" = "bash $HERE/adapters/pr-claim.sh assert $PR --holder loomwright@test/review-7-a1b2c3" ] \
+   && ! grep -qF 'LOOMWRIGHT_CLAIM_HOLDER=' <<<"$OUT"; then
+  ok "K: no holder anywhere, guard=absent ⇒ a generated per-run holder: take, no session-check, the assert names it (--holder)"
+else no "K: no holder, no guard ⇒ $(jq -c '{do, what, termination_reason, push}' <<<"$OUT" 2>/dev/null); claim log: $(cut -f2 "$C/claim.log" | tr '\n' ';')"; fi
+# guard active (or any answer but guard=absent) ⇒ still claim_holder_not_in_session, nothing generated, no take
+for kg in "guard	0	guard=active source=project_settings" "guard	0	" "guard	3	boom"; do
+  setup_case "$FIX/converged-ready"
+  printf 'holder\t2\tpr-claim: no holder\n%s\n' "$kg" > "$C/claim.tsv"
+  drv "$DRIVER" --start drain
+  if [ "$(k_field termination_reason)" = claim_holder_not_in_session ] && [ "$(claim_n take)" = 0 ] && [ "$(claim_n holder)" = 1 ]; then
+    ok "K: no holder, guard answer '$(printf '%s' "$kg" | cut -f2- | tr '\t' ' ')' ⇒ claim_holder_not_in_session, nothing generated, no take"
+  else no "K: no holder, guard '$kg' ⇒ $(jq -c '{termination_reason}' <<<"$OUT" 2>/dev/null) take $(claim_n take) holder $(claim_n holder)"; fi
+done
 # fail CLOSED on the claim prelude: a scope / holder / session-check / take answer with an exit code the
 # contract does not name, or no line where one is owed, ends the run ESCALATED claim_unreadable — never an
 # unclaimed drain. <label>|<claim.tsv row>|<expected take calls>|<expected release calls>
