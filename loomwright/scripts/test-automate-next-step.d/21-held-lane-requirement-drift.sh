@@ -33,6 +33,8 @@ fi
 #   RD13        the brief no longer checks (a file it modifies deleted, one it creates added) ⇒ the AUT-BRIEF ask;
 #               Start Supervisor on the saved brief ⇒ the Supervisor phase on it
 #   RD14        Re-plan with Launch Pad ⇒ the Launch Pad phase; an unoffered label refused; --non-interactive re-plans
+#   RD15        the save hold released, RUN's drift hold answered Continue anyway, then a --resume re-pick ⇒ brief-resume
+#               carries the version with the accepted pair; the Supervisor phase, no second AUT-DRIFT
 #   RD-M        the brief's Pin mutations (`21-…` rows): each one-line edit turns its leg red
 echo "-- RD. held-lane requirement drift: the save's version line and the RUN check"
 RD_PAR=automate-2026-12-10-000000
@@ -412,6 +414,29 @@ leg_rd14() {
   return 0
 }
 
+# RD15 — the drift hold interleaved: the save-time hold released `continue`, then RUN's own drift check parks the
+# lane again (`scope_hold — requirement drift …`, the coordinator's AUT-DRIFT), the owner's Continue anyway releases it,
+# and the lane is resumed through `--resume` (a re-pick), not `--continue` ⇒ brief-resume carries the save's version
+# WITH the accepted pair, so RUN runs the Supervisor phase on the saved brief and never asks AUT-DRIFT again
+leg_rd15() {
+  local drv="$1" v0 v1 n
+  rd_brief_lane "$drv" || return 1
+  v0="$(sed -n 's/^- [^ ]* requirement version \([0-9a-f]*\) planned from .*/\1/p' "$CASE_RF" | tail -n 1)"
+  printf 'Also: the guard arm names the holder.\n' >> "$RD_PRIM/$RD_ITEM"
+  v1="$(rd_ver "$RD_PRIM/$RD_ITEM")"
+  n="$(rd_progress_n)"
+  rd_call "$drv" --session-id coord-1
+  rd_parked "requirement drift $v0..$v1 (${RD_ITEM#./})$RD_TAIL" "$n" || { LEG_MSG="RUN's drift park after the release: $(rd_dump)"; return 1; }
+  rd_release "scope re-gate released (continue — superseded requirement $v0..$v1)"
+  rd_resume_i "$drv" coord-2
+  rd_sup_ok && [ "$(grep -cF " picked $RD_ITEM" "$CASE_RF")" = 2 ] \
+    && case "$(rd_after_pick 1)" in "brief resumed $RD_BRIEF — scope re-gate released (continue); checked against main: unchanged since its Base commit "*) true ;; *) false ;; esac \
+    && [ "$(rd_after_pick 2)" = "requirement version $v0 planned from ${RD_ITEM#./} — carried Continue anyway: $v0..$v1" ] \
+    && [ "$(grep -c 'scope_hold — requirement drift' "$CASE_RF")" = 1 ] \
+    || { LEG_MSG="--resume after an accepted drift hold: $(rd_dump) | after pick: $(rd_after_pick 1) / $(rd_after_pick 2)"; return 1; }
+  return 0
+}
+
 for rd_l in rd1:"RD1 (AC 1): a lane's save writes \`requirement version <v12> planned from <item>\` directly after the pinned launch-pad saved line, <v12> = lane-req-version; an unchanged requirement runs the Supervisor phase" \
             rd2:"RD2 (AC 7): requirement changed since the save ⇒ a released bare call and a --start run entry each park scope_hold with \`scope_hold — requirement drift <old>..<new> (<item>); …\`, writing nothing else (no suppress, no backup, no driver line)" \
             rd3:"RD3 (AC 8): the owner's Continue anyway recorded for the same old..new pair ⇒ RUN runs the Supervisor phase" \
@@ -425,7 +450,8 @@ for rd_l in rd1:"RD1 (AC 1): a lane's save writes \`requirement version <v12> pl
             rd11:"RD11 (AC 8): Continue anyway on a checkpointed lane, then a second checkpoint and re-pick ⇒ the carried line keeps the accepted pair and RUN resumes the run, not asked again" \
             rd12:"RD12 (L10): a --resume re-pick after a released scope hold, main moved but the brief still checks ⇒ \`brief resumed\` + the save's version carried, the Supervisor phase on the saved brief (no second Launch Pad)" \
             rd13:"RD13: the brief no longer checks against main ⇒ one AUT-BRIEF ask saying why; Start Supervisor on the saved brief ⇒ the Supervisor phase on it" \
-            rd14:"RD14: Re-plan with Launch Pad ⇒ a Launch Pad phase and \`brief not resumed\`; an unoffered label is refused; --non-interactive re-plans with the reason"; do
+            rd14:"RD14: Re-plan with Launch Pad ⇒ a Launch Pad phase and \`brief not resumed\`; an unoffered label is refused; --non-interactive re-plans with the reason" \
+            rd15:"RD15: a drift hold after the released save hold, answered Continue anyway, then a --resume re-pick ⇒ brief-resume carries the save's version with the accepted pair and RUN runs the Supervisor phase, AUT-DRIFT not asked again"; do
   LEG_MSG=""
   if "leg_${rd_l%%:*}" "$DRIVER"; then ok "${rd_l#*:}"; else no "${rd_l#*:} — $LEG_MSG"; fi
 done
@@ -479,3 +505,5 @@ rd_m="$(build_mutant rd-br-nodeleted 'then mm="$mm$p"$'"'"'\n'"'"'; fi ;;' 'then
 rd_mutant "ignore a deleted file the plan modifies in ns_brief_check" rd13 "$rd_m" "$(cat "$WORK/rd.err")"
 rd_m="$(build_mutant rd-br-nostart 'options: ["Start Supervisor on the saved brief", "Re-plan with Launch Pad"]' 'options: ["Re-plan with Launch Pad"]' 2>"$WORK/rd.err")"
 rd_mutant "drop Start Supervisor on the saved brief from the AUT-BRIEF question" rd13 "$rd_m" "$(cat "$WORK/rd.err")"
+rd_m="$(rd_drift_mutant rd-carry-nosaved 'if (sv != "") { rv = v; rA = A; ran = 1 }' '' 2>"$WORK/rd.err")"
+rd_mutant "drop the --saved mode of lane-req-carry in drift.sh" rd15 "$rd_m" "$(cat "$WORK/rd.err")"

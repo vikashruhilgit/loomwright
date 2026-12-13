@@ -3095,9 +3095,9 @@ ns_brief_resume() {
     st_set br_why "$out"
     if ! ns_interactive; then ns_brief_replan "$b" "$out; re-planning (--non-interactive: no one to ask)"; return; fi
     q="$("$JQ" -cn --arg b "$b" --arg w "$out" '[{header: "AUT-BRIEF",
-        question: ("This lane resumed after its scope hold was released, but the brief its Launch Pad saved (" + $b + ") no longer checks against main: " + $w + ". Start the Supervisor phase on that brief anyway, or re-plan with Launch Pad (as long as the first plan, and the new brief is held for the scope check again)?"),
+        question: ("This lane resumed after its scope hold was released, but the brief its Launch Pad saved (" + $b + ") no longer checks against main: " + $w + ". Start the Supervisor phase on that brief anyway, or re-plan with Launch Pad? A re-plan takes about as long as the first plan, and its new brief is held for the scope check again."),
         options: ["Start Supervisor on the saved brief", "Re-plan with Launch Pad"]}]')"
-    ns_emit_ask brief-resume AUT-BRIEF "re-plan" "$q"
+    ns_emit_ask brief-resume AUT-BRIEF "brief not resumed — re-planned with Launch Pad" "$q"
     NEXT=brief-resume
     return 0
   fi
