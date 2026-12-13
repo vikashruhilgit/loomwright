@@ -19,7 +19,8 @@ ov_doc() {
      unreadable:(if $s == "unreadable" then [{run:"automate-x", lane:"L2", why:"no Touches"}] else [] end), stale:[]}' \
     > "$GH_STUB_DIR/overlap.json"
 }
-ov_called() { [ -f "$GH_STUB_DIR/overlap-called.log" ] && grep -c '^merge-overlap ' "$GH_STUB_DIR/overlap-called.log" || echo 0; }
+# grep -c prints 0 AND exits 1 on no match, so `|| echo 0` would print a second 0: count only when the log exists.
+ov_called() { if [ -f "$GH_STUB_DIR/overlap-called.log" ]; then grep -c '^merge-overlap ' "$GH_STUB_DIR/overlap-called.log" || true; else echo 0; fi; }
 LANE_TXT="L6 https://github.com/o/r/pull/9"
 UO='<untrusted-data source="merge-overlap">'; UC='</untrusted-data>'   # the lane list is the PR author's text: one block
 
@@ -108,6 +109,34 @@ if [ "$RUN_OUT" = MERGE ] && [ "$(merges)" -eq 1 ]; then
 else
   no "V8 cond-8 off wrong (out='$RUN_OUT')"
 fi
+
+# V15 — the repo's policy is `off` ⇒ MERGE silently and merge-overlap is NEVER run (the policy is read first). The
+# document the check would give is refuse + complex, so a check that ran anyway would park. Its mutant deletes the
+# early `off` return, so the check runs: the test sees it (a merge-overlap call, a PARK).
+reset_live; ov_doc refuse conflict complex
+printf '{"schema_version":1,"repo":"acme/widgets","mode":"off","source":"config","note":null}\n' > "$GH_STUB_DIR/policy.json"
+gate "$(pass_ctx)"
+if [ "$RUN_OUT" = MERGE ] && [ "$(merges)" -eq 1 ] && [ "$(ov_called)" -eq 0 ] \
+   && grep -qx 'merge-overlap-policy get --repo acme/widgets --json' "$GH_STUB_DIR/overlap-called.log"; then
+  ok "V15 cond 8: policy off ⇒ MERGE silently, the policy read first and merge-overlap never run"
+else
+  no "V15 cond-8 off ran the check (out='$RUN_OUT' calls=$(ov_called) argv='$(cat "$GH_STUB_DIR/overlap-called.log" 2>/dev/null)')"
+fi
+reset_live; ov_doc refuse conflict complex
+printf '{"schema_version":1,"repo":"acme/widgets","mode":"off","source":"config","note":null}\n' > "$GH_STUB_DIR/policy.json"
+V15D="$(mktemp -d)"; cp -R "$GWD/." "$V15D/"
+sed '/^    \[ "\$mode" = off \] && return 0$/d' "$GWD/automate-helpers.sh" > "$V15D/automate-helpers.sh"
+if ! cmp -s "$GWD/automate-helpers.sh" "$V15D/automate-helpers.sh" && bash -n "$V15D/automate-helpers.sh"; then
+  RUN_OUT="$( e_git_env env PATH="$BIN:$PATH" GH_STUB_DIR="$GH_STUB_DIR" HOME="$WD/nohome" GIT_CEILING_DIRECTORIES="$WD" bash "$V15D/automate-helpers.sh" gate-eval "$PR" "$WD/ctx.json" --root "$E_ROOT" 2>/dev/null )"
+  if [ "$(ov_called)" -ge 1 ] && [ "$RUN_OUT" != MERGE ]; then
+    ok "V15 mutant: the early off return deleted ⇒ merge-overlap runs and the verdict changes (V15 can see the check run)"
+  else
+    no "V15 mutant went unseen (out='$RUN_OUT' calls=$(ov_called))"
+  fi
+else
+  no "V15 mutant not applied (the sed found no early off return)"
+fi
+rm -rf "$V15D"
 
 # V9 — clear / no_live_wave / own_wave ⇒ MERGE silently.
 V9=""
