@@ -54,7 +54,9 @@
 #         rule of the generator's own table parser makes the probe exit 1 with THAT rule's HOST_LIMIT_RULE reason
 #   (CK)  cockpit: reports / actions / signals published from docs/cockpit.json minus its source-only keys;
 #         janitor-act and the janitor command both outward; a source edit trips --check; one source mutant
-#         per fail-CLOSED rule refused with ONE `docs/cockpit.json` line carrying THAT rule's reason
+#         per fail-CLOSED rule refused with ONE `docs/cockpit.json` line carrying THAT rule's reason; ck-c: the
+#         host-surface rules (token / script / argv shape, the pin rule on actions / reports / signals), one mutant
+#         per adversarial case plus a read-only run-lock.sh status positive control
 #   (Z)   usage: an unknown argument => exit 2
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -94,10 +96,11 @@ fixture_copy() {
 }
 
 # POOL GROUPS (2026-12-11): the cockpit mutants each run the whole generator, which put this file at 286-427 s on a
-# quiet CI runner. Its legs run as three pool groups (part-groups-lib.sh): main = every leg but the cockpit mutants,
-# ck-a / ck-b = the (CK) fixture legs, split in two. Default: group 1; --group <g>; --all.
-BC_PARTS="main ck-a ck-b"
-BC_GROUPS="1=main 2=ck-a 3=ck-b"
+# quiet CI runner. Its legs run as four pool groups (part-groups-lib.sh): main = every leg but the cockpit mutants,
+# ck-a / ck-b = the (CK) fixture legs, split in two, ck-c = the host-surface rule mutants (token / argv / script
+# shape, the pin rule on actions / reports / signals). Default: group 1; --group <g>; --all.
+BC_PARTS="main ck-a ck-b ck-c"
+BC_GROUPS="1=main 2=ck-a 3=ck-b 4=ck-c"
 . "$HERE/part-groups-lib.sh"   # pg_select; pg_want; pg_tick
 pg_select "$HERE/test-build-capabilities.sh" "$BC_PARTS" "$BC_GROUPS" "$@" || exit 1
 echo "== test-build-capabilities: $PG_LABEL =="
@@ -886,7 +889,7 @@ else no "(CK) a source-only key leaked into the contract"; fi
 
 fi  # main (to the cockpit fixture)
 
-if pg_want ck-a || pg_want ck-b; then
+if pg_want ck-a || pg_want ck-b || pg_want ck-c; then
 fixture_copy "$tmp/ck"
 CKSRC="$tmp/ck/docs/cockpit.json"; cp "$CKSRC" "$tmp/ck-src.json"
 fi
@@ -917,7 +920,7 @@ ck_mutant "an unknown key" 'unknown key' '.reports[0].typo = 1'
 ck_mutant "a missing required key" 'missing required key' 'del(.reports[0].scope)'
 ck_mutant "a duplicate report name" 'duplicate name' '.reports[1].name = .reports[0].name'
 ck_mutant "a script that does not exist" 'script does not exist' '.reports[0].script = "scripts/no-such-report.sh"'
-ck_mutant "a script whose name holds .. (not a segment) is looked up, not refused as a path" 'script does not exist: scripts/no..such.sh' '.reports[0].script = "scripts/no..such.sh"'
+ck_mutant "a script whose name holds .. (not a segment) is refused by the script shape" 'script must be scripts/ plus lowercase plain segments: scripts/no..such.sh' '.reports[0].script = "scripts/no..such.sh"'
 ck_mutant "an absolute script" 'script must be plugin-relative' '.reports[0].script = "/bin/sh"'
 ck_mutant "a script with a .. segment" 'script must be plugin-relative' '.actions[0].script = "scripts/../scripts/janitor-report.sh"'
 ck_mutant "an off-type schema_version" 'schema_version must be a non-negative integer or null' '.reports[0].schema_version = "1"'
@@ -929,7 +932,7 @@ ck_mutant "an array-wrapped action report" 'report is not a declared report' '.a
 ck_mutant "an array-wrapped signal report" 'report is not a declared report' '.signals[0].report = ["janitor"]'
 ck_mutant "an array-wrapped op" 'op must be one of' '.signals[0].op = ["gt"]'
 ck_mutant "an array-wrapped severity" 'severity must be info, attention or blocked' '.signals[0].severity = ["attention"]'
-ck_mutant "an array-wrapped resolve.action" 'resolve.action is not a declared action' '.signals[0].resolve.action = ["janitor-act"]'
+ck_mutant "an array-wrapped resolve.action" 'resolve.action is not a declared action' '.signals[0].resolve = {action: ["janitor-act"]}'
 ck_mutant "an off-enum scope" 'scope must be checkout, machine or null' '.reports[0].scope = "chekout"'
 ck_mutant "a multi-line refuses" 'refuses must be one line of text or null' '.actions[0].refuses = "a\nb"'
 ck_mutant "an action with no command" 'command is not a declared command' '.actions[0].command = null'
@@ -948,14 +951,14 @@ ck_mutant "a signal naming an undeclared report" 'report is not a declared repor
 ck_mutant "a duplicate signal id" 'duplicate id' '.signals[1].id = .signals[0].id'
 ck_mutant "a signal field that is not a pointer" 'field is not a JSON pointer' '.signals[0].field = "summary/actionable"'
 ck_mutant "an off-enum op" 'op must be one of' '.signals[0].op = "above"'
-ck_mutant "a gt value that is not a number" 'value must be a number' '.signals[0].value = "0"'
-ck_mutant "a non_empty with a value" 'value must be null' '.signals[1].value = 1'
+ck_mutant "a gt value that is not a number" 'value must be a number' '(.signals[] | select(.id == "backlog-unknown")).value = "0"'
+ck_mutant "a non_empty with a value" 'value must be null' '(.signals[] | select(.id == "backlog-stale-runs")).value = 1'
 ck_mutant "an off-enum severity" 'severity must be info, attention or blocked' '.signals[0].severity = "high"'
 fi  # ck-a
 
 if pg_want ck-b; then BC_DONE="$BC_DONE ck-b"; pg_tick ck-b
-ck_mutant "a resolve naming both an action and a command" 'resolve must name exactly one of action or command' '.signals[0].resolve.command = "janitor"'
-ck_mutant "a resolve naming an undeclared action" 'resolve.action is not a declared action' '.signals[0].resolve.action = "nope"'
+ck_mutant "a resolve naming both an action and a command" 'resolve must name exactly one of action or command' '.signals[0].resolve.action = "janitor-act"'
+ck_mutant "a resolve naming an undeclared action" 'resolve.action is not a declared action' '.signals[0].resolve = {action: "nope"}'
 ck_mutant "a resolve naming an undeclared command" 'resolve.command is not a declared command' '.signals[1].resolve.command = "nope"'
 ck_mutant "a resolve flag the command does not declare" 'is not a declared flag of' '.signals[2].resolve.args = ["--never-declared"]'
 ck_mutant "an off-type typical_seconds" 'typical_seconds must be a non-negative integer or null' '.reports[0].typical_seconds = "30"'
@@ -1027,6 +1030,105 @@ else no "(CK) missing cockpit source: rc=$rc err=$(cat "$tmp/ck.err")"; fi
 cp "$tmp/ck-src.json" "$CKSRC"
 
 fi  # ck-b
+
+if pg_want ck-c; then BC_DONE="$BC_DONE ck-c"; pg_tick ck-c
+# The host-surface rules: what a host may offer as a button. Allowlists (token, script path, argv shape) and the ONE
+# pin rule (host_limit_of) applied to every action, report and signal. One mutant per adversarial case; the evidence
+# of each mutant under the pre-change generator is docs/evidence/cockpit-host-rules-mutants.md.
+# ck_accept <label> <jq expr over docs/cockpit.json> <jq predicate over the published contract>
+ck_accept() {
+  if ! jq "$2" "$tmp/ck-src.json" > "$CKSRC" 2>/dev/null || cmp -s "$tmp/ck-src.json" "$CKSRC"; then
+    no "(CK) $1: mutant invalid (jq failed or changed nothing)"; cp "$tmp/ck-src.json" "$CKSRC"; return
+  fi
+  rm -f "$tmp/ck.json"
+  bash "$SUT" --root "$tmp/ck" --out "$tmp/ck.json" 2>"$tmp/ck.err" >/dev/null; local rc=$?
+  if [ "$rc" -eq 0 ] && [ "$(jq -r "$3" "$tmp/ck.json" 2>/dev/null)" = true ]; then ok "(CK) $1"
+  else no "(CK) $1: rc=$rc err=$(cat "$tmp/ck.err")"; fi
+  cp "$tmp/ck-src.json" "$CKSRC"
+}
+# A read-only action on a pinned script: run-lock.sh's first argument `status` is on its read-only allowlist.
+LOCK_STATUS='{name: "lock-status", command: "backlog", report: null, script: "scripts/run-lock.sh", args: ["status"], effect: "read", manual_only: false, never_from_host: false, needs_input: [], refuses: "reads the lock only; never takes, breaks or releases it"}'
+ck_accept "positive control: read-only run-lock.sh status action accepted" ".actions += [$LOCK_STATUS]" \
+  '[.actions[] | select(.name == "lock-status")] | length == 1 and .[0].manual_only == false and .[0].args == ["status"]'
+# shapes: keys at every level
+ck_mutant "an unknown key on a check" 'reports[0]: check: unknown key extra' '.reports[0].check.extra = 1'
+ck_mutant "pin only: an unknown key on a report" 'reports[0]: unknown key typo' '.reports[0].typo = 1'
+ck_mutant "pin only: an unknown key on an action" 'actions[0]: unknown key typo' '.actions[0].typo = 1'
+ck_mutant "pin only: an unknown key on a signal" 'signals[0]: unknown key typo' '.signals[0].typo = 1'
+ck_mutant "pin only: an unknown key on a resolve" 'signals[0]: resolve: unknown key typo' '.signals[0].resolve.typo = 1'
+ck_mutant "pin only: a manual_only key on a report" 'reports[0]: unknown key manual_only' '.reports[0].manual_only = true'
+ck_mutant "pin only: a manual_only key on a signal" 'signals[0]: unknown key manual_only' '.signals[0].manual_only = true'
+# the row placeholder iff the row source
+ck_mutant "a report declared with no <ids> in args" 'a report is declared but args has no <ids>' '.actions[0].args = ["act", "--confirm"]'
+# tokens: a plain word or exactly a placeholder, anchored \A…\z (one mutant per forbidden character)
+ck_mutant "a token holding a space" 'reports[0]: args: token is not a plain word or placeholder: "--json x"' '.reports[0].args[1] = "--json x"'
+ck_mutant "a token holding a comma" 'actions[1]: args: token is not a plain word or placeholder: "owner,x"' '.actions[1].args[3] = "owner,x"'
+ck_mutant "a token holding =" 'signals[2]: resolve.args: token is not a plain word or placeholder: "state=x"' '.signals[2].resolve.args[1] = "state=x"'
+ck_mutant "a token ending in a newline" 'reports[1]: args: token is not a plain word or placeholder: "--json\n"' '.reports[1].args[0] = "--json\n"'
+ck_mutant "a token holding a quote" "actions[1]: args: token is not a plain word or placeholder: \"own\\\"er\"" '.actions[1].args[3] = "own\"er"'
+ck_mutant "a token holding a slash" 'reports[0]: args: token is not a plain word or placeholder: "a/b"' '.reports[0].args[1] = "a/b"'
+ck_mutant "a needs_input name that is not a word" 'actions[1]: needs_input: token is not a plain word or placeholder: "re ason"' \
+  '.actions[1].needs_input[1] = "re ason" | .actions[1].args[5] = "<re ason>"'
+# action argv shape
+ck_mutant "a placeholder as args[0]" 'args[0] must be a literal subcommand word' ".actions += [$LOCK_STATUS + {args: [\"<name>\"], needs_input: [\"name\"]}]"
+ck_mutant "an option as args[0]" 'actions[0]: args[0] must be a literal subcommand word' '.actions[0].args = ["--confirm", "act", "<ids>"]'
+ck_mutant "an action with no args (no subcommand)" 'args[0] must be a literal subcommand word' ".actions += [$LOCK_STATUS + {args: []}]"
+ck_mutant "args[0] that is not a case label of the script" 'actions[0]: args[0] is not a case label of the script: acct' '.actions[0].args[0] = "acct"'
+ck_mutant "a free-text placeholder outside a value slot" 'actions[1]: free-text placeholder must follow a value-taking flag: <reason>' \
+  '.actions[1].args = ["hold", "<runfile>", "--by", "owner", "<reason>", "--owner-command", "<owner_command>"]'
+ck_mutant "a free-text placeholder after a flag the script never names" 'actions[1]: flag before a placeholder does not appear in the script: --zz-undeclared' \
+  '.actions[1].args[4] = "--zz-undeclared"'
+ck_mutant "a flag that is only a prefix of a flag the script names" 'actions[1]: flag before a placeholder does not appear in the script: --own' \
+  '.actions[1].args[4] = "--own"'
+# script path shape, and existence in exact case
+ck_mutant "pin only: a script with a .. segment" 'script must be plugin-relative' '.actions[0].script = "scripts/sub/../janitor-report.sh"'
+ck_mutant "a case-variant script path" 'script must be scripts/ plus lowercase plain segments: scripts/Run-Lock.sh' ".actions += [$LOCK_STATUS + {script: \"scripts/Run-Lock.sh\"}]"
+ck_mutant "an upper-case script segment" 'script must be scripts/ plus lowercase plain segments: scripts/AUTOMATE-helpers.sh' '.reports[0].script = "scripts/AUTOMATE-helpers.sh"'
+ck_mutant "a dotted script segment" 'script must be scripts/ plus lowercase plain segments: scripts/automate.helpers.sh' '.reports[0].script = "scripts/automate.helpers.sh"'
+# Existence is exact-case: a lower-case path whose file on disk is mixed-case does not exist (true for [ -f ] on macOS).
+: > "$tmp/ck/scripts/Zz-Case.sh"
+ck_mutant "a script whose file differs only in case does not exist" 'script does not exist: scripts/zz-case.sh' '.reports[0].script = "scripts/zz-case.sh"'
+rm -f "$tmp/ck/scripts/Zz-Case.sh"
+# actions carry the ONE pin rule; an owner-only flag set needs manual_only
+ck_mutant "run-lock.sh release --owner <owner> offered as manual_only false" 'action is weaker than the host-limit rule (manual_only)' \
+  ".actions += [$LOCK_STATUS + {name: \"lock-release\", args: [\"release\", \"--owner\", \"<owner>\"], needs_input: [\"owner\"], effect: \"local-write\"}]"
+ck_mutant "never_from_host without manual_only" 'never_from_host requires manual_only' ".actions += [$LOCK_STATUS + {never_from_host: true}]"
+ck_mutant "effect outward without manual_only" 'effect outward requires manual_only' ".actions += [$LOCK_STATUS + {effect: \"outward\"}]"
+ck_mutant "refuses null without manual_only" 'refuses null requires manual_only' ".actions += [$LOCK_STATUS + {refuses: null}]"
+# reports only read
+ck_mutant "a report running run-lock.sh release" 'reports[0]: report invocation carries a host limit (manual_only)' '.reports[0].script = "scripts/run-lock.sh" | .reports[0].args = ["release"]'
+ck_mutant "a report running automate-helpers.sh gate-eval" 'reports[0]: report invocation carries a host limit (never_from_host)' '.reports[0].args = ["gate-eval", "--json"]'
+ck_mutant "a report passing --confirm" 'reports[1]: report passes --confirm' '.reports[1].args = ["--json", "--confirm"]'
+ck_mutant "a report passing --confirm=<value>" 'reports[1]: report passes --confirm' '.reports[1].args = ["--json", "--confirm=yes"]'
+# signals never resolve to an owner-only target
+ck_mutant "pin only: a signal resolving to a script" 'signals[0]: resolve must name exactly one of action or command' '.signals[0].resolve = {script: "scripts/janitor-report.sh"}'
+ck_mutant "a signal resolving to /automate" 'signals[0]: signal resolves to an exclusive command' '.signals[0].resolve = {command: "automate"}'
+ck_mutant "a signal resolving to /automate --resume" 'signals[0]: signal resolves to an exclusive command' '.signals[0].resolve = {command: "automate", args: ["--resume"]}'
+ck_mutant "a signal resolving to /janitor" 'signals[0]: signal resolves to a host-limited command' '.signals[0].resolve = {command: "janitor"}'
+MERGE_PR='{name: "merge-pr", command: "automate", report: null, script: "scripts/automate-helpers.sh", args: ["gate-eval", "<url>"], effect: "outward", manual_only: true, never_from_host: true, needs_input: ["url"], refuses: "parks unless every trusted-merge condition holds"}'
+FORCE_UNLOCK='{name: "run-lock-force-unlock", command: "automate", report: null, script: "scripts/run-lock.sh", args: ["release", "--force-unlock", "--owner", "<owner>"], effect: "local-write", manual_only: true, never_from_host: false, needs_input: ["owner"], refuses: "breaks only the named owner lock"}'
+ck_mutant "a signal resolving to a never_from_host action (merge-pr)" 'signals[0]: signal resolves to a manual_only or never_from_host action' \
+  ".actions += [$MERGE_PR] | .signals[0].resolve = {action: \"merge-pr\"}"
+ck_mutant "a signal resolving to a manual_only action (run-lock-force-unlock)" 'signals[0]: signal resolves to a manual_only or never_from_host action' \
+  ".actions += [$FORCE_UNLOCK] | .signals[0].resolve = {action: \"run-lock-force-unlock\"}"
+ck_accept "positive control: a signal resolving to a plain action (lock-status) accepted" \
+  ".actions += [$LOCK_STATUS] | .signals[0].resolve = {action: \"lock-status\"}" \
+  '.signals[0].resolve.action == "lock-status" and ([.actions[] | select(.name == "lock-status")] | length == 1)'
+# Fixture-file mutants: each edits a command doc in the fixture tree, then restores it.
+cp "$tmp/ck/commands/automate.md" "$tmp/ck-automate.md"
+sed 's/^exclusive: true$/exclusive: false/' "$tmp/ck-automate.md" > "$tmp/ck/commands/automate.md"
+if cmp -s "$tmp/ck-automate.md" "$tmp/ck/commands/automate.md"; then no "(CK) /automate exclusive flip: fixture edit changed nothing"
+else ck_mutant "a signal resolving to /automate with exclusive off (still host-limited)" 'signals[0]: signal resolves to a host-limited command' '.signals[0].resolve = {command: "automate"}'; fi
+cp "$tmp/ck-automate.md" "$tmp/ck/commands/automate.md"
+# --auto-merge declared on /backlog: the commands check needs the doc body to name a declared flag, so both edits.
+cp "$tmp/ck/commands/backlog.md" "$tmp/ck-backlog.md"
+{ sed 's/^flags: \[\(.*\)\]$/flags: [\1, --auto-merge]/' "$tmp/ck-backlog.md"; printf '\nNever pass --auto-merge here.\n'; } > "$tmp/ck/commands/backlog.md"
+if ! grep -q '^flags: \[.*--auto-merge\]$' "$tmp/ck/commands/backlog.md"; then no "(CK) /backlog --auto-merge: fixture flag edit did not apply"
+else ck_mutant "a signal passing a host-limited flag (/backlog --auto-merge)" 'signals[0]: signal passes a host-limited flag' '.signals[0].resolve = {command: "backlog", args: ["--auto-merge"]}'; fi
+cp "$tmp/ck-backlog.md" "$tmp/ck/commands/backlog.md"
+bash "$SUT" --root "$tmp/ck" --check 2>/dev/null; rc=$?
+[ "$rc" -eq 0 ] && ok "(CK) the fixture is restored after the ck-c mutants" || no "(CK) fixture not restored after ck-c (--check rc=$rc)"
+fi  # ck-c
 
 if pg_want main; then
 # (Z)

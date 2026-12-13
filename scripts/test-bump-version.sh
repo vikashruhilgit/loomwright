@@ -389,17 +389,18 @@ check $? "caps: --dry-run names the regenerated contract and writes nothing"
 
 # The shadow plugin root must show the generator EVERY source it reads, not a hand-kept list of
 # folders. The minimal fixture above declares no script anywhere, so a shadow root without
-# scripts/ passed it while every real bump failed: the cockpit checks `[ -f "$ROOT/<script>" ]`
-# for each report and action, and command docs resolve the scripts they name under
-# "$ROOT/scripts". This fixture declares a cockpit report and action and a command that runs a
-# script, so a shadow root missing any of them refuses the bump.
+# scripts/ passed it while every real bump failed: the cockpit checks that each report's and
+# action's script exists (and reads an action's subcommand from it), and command docs resolve the
+# scripts they name under "$ROOT/scripts". This fixture declares a cockpit report and action and a
+# command that runs a script, so a shadow root missing any of them refuses the bump. The action
+# meets the cockpit's host-surface rules: args[0] a case label of the script, <ids> with its report.
 D="$TMP/t17"; make_caps_fixture "$D"
-printf '#!/usr/bin/env bash\necho "{}"\n' > "$D/loomwright/scripts/r.sh"
+printf '#!/usr/bin/env bash\ncase "${1:-}" in act) exit 0 ;; esac\necho "{}"\n' > "$D/loomwright/scripts/r.sh"
 printf -- '---\ndescription: c\neffect: read\nneeds: []\nexclusive: false\nsubcommands: []\nflags: []\n---\nRun `scripts/r.sh`.\n' > "$D/loomwright/commands/c.md"
 jq -n '{reports: [{name: "r", script: "scripts/r.sh", args: [], schema_version: 1, host_mode_safe: true, scope: "checkout",
                    check: {format: "json", fields: {}}}],
-        actions: [{name: "a", command: "c", report: "r", script: "scripts/r.sh", args: [], effect: "read",
-                   manual_only: false, never_from_host: false, needs_input: [], refuses: null}],
+        actions: [{name: "a", command: "c", report: "r", script: "scripts/r.sh", args: ["act", "<ids>"], effect: "read",
+                   manual_only: false, never_from_host: false, needs_input: [], refuses: "acts only on the picked rows"}],
         signals: [], commands: {c: {runs: [{script: "r.sh"}], mentions: []}}, approvals: {}}' > "$D/loomwright/docs/cockpit.json"
 ( cd "$D" && bash loomwright/scripts/build-capabilities.sh ) >"$TMP/last.out" 2>&1; check $? "caps precondition: a contract with cockpit report/action scripts generates against the real root"
 [ "$(jq -c "[.commands[] | .scripts] | add" "$D/$CJ")" = '["scripts/r.sh"]' ]; check $? "caps precondition: command c's contract lists the script it runs"
