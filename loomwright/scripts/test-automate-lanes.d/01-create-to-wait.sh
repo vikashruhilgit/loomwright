@@ -694,7 +694,9 @@ hasnt "AH1f awaiting_input with its question is reported once, as the question" 
 hasnt "AH1g running / held / created lanes are not events" "$out" "state L2"
 has "AH1h ends with the relay hint" "$(printf '%s\n' "$out" | tail -1)" "lane-wait: relay — show each question to the owner verbatim"
 has "AH1i a mixed batch also carries the state act hint" "$out" "lane-wait: act — handle each state line"
-check "AH2 the seen ledger records every printed key" "$(sort "$LWS" | tr '\n' ',')" "question L6 toolu_r1,state L1 died,state L3 stalled,state L4 blocked_launch,"
+has "AH1j the held_for_load lane (load ok here) is a relaunch event" "$out" "lane-wait: relaunch L5 — "
+hasnt "AH1k … never a state line" "$out" "state L5"
+check "AH2 the seen ledger records every printed key" "$(sort "$LWS" | tr '\n' ',')" "question L6 toolu_r1,relaunch L5,state L1 died,state L3 stalled,state L4 blocked_launch,"
 # AH16 the Stop hook's classifier (_lanes_quick_state: no gh, no ci-slot, a stream-log tail at most) names the same
 # state as lane-status for every live / attention state; the states past awaiting_input read `other`.
 ah16_full="$(bash "$S" lane-status "$RF2" --json 2>/dev/null | jq -r '.lanes[] | "\(.lane) \(.state)"' \
