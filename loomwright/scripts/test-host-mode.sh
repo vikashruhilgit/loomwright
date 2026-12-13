@@ -1063,7 +1063,7 @@ sr_leg() {  # sr_leg <label> — the host-mode checks (C_MODE sd or d1)
   local lbl="$1" s
   sr_fire startup
   [ "$LAST_RC" = 0 ]; rec "$lbl startup: exit 0" $? "rc=$LAST_RC"
-  grep -qF '**Curation cadence:**' <<<"$SR_CTX"; rec "$lbl startup: the curation nudge fired (fixture live)" $? "$SR_CTX"
+  grep -qF '**Past sessions to review:**' <<<"$SR_CTX"; rec "$lbl startup: the curation nudge fired (fixture live)" $? "$SR_CTX"
   grep -qF "**Stranded brief:** $SR_BRIEF" <<<"$SR_CTX" && ! grep -qF '**Repaired brief:**' <<<"$SR_CTX"
   rec "$lbl startup: the merged brief is reported stranded, NOT repaired (--repair-merged skipped)" $? "$SR_CTX"
   [ -f "$C_REPO/$SR_BRIEF" ] && [ ! -e "$C_REPO/.supervisor/jobs/done/${SR_BRIEF##*/}" ]
@@ -1096,7 +1096,7 @@ done
 new_case "l-off" off seeded
 if sr_fixture; then
   sr_fire startup
-  grep -qF '**Curation cadence:**' <<<"$SR_CTX" && [ -f "$C_REPO/.supervisor/.curation-nudge-shown" ]
+  grep -qF '**Past sessions to review:**' <<<"$SR_CTX" && [ -f "$C_REPO/.supervisor/.curation-nudge-shown" ]
   rec "(l) off control: the curation marker lands in the repo" $? "$SR_CTX"
   grep -qF '**Repaired brief:**' <<<"$SR_CTX" && [ ! -e "$C_REPO/$SR_BRIEF" ]
   rec "(l) off control: --repair-merged MOVES the merged brief" $? "$SR_CTX"

@@ -324,20 +324,20 @@ fu_nudge() { # <helper> <days ahead> [<nudge days>] [<root>] — `<exit>|<stdout
   out="$(LOOMWRIGHT_FOLLOWUP_NOW="$((FU_NOW + $2 * 86400))" LOOMWRIGHT_FOLLOWUP_NUDGE_DAYS="${3:-}" bash "$1" followup-nudge --root "${4:-$R}" 2>/dev/null)" || rc=$?
   printf '%s|%s' "$rc" "$out"
 }
-FU_LINE20="automate: 3 follow-up drafts, oldest 20d — /backlog --state follow_up, then followup-bundle"
+FU_LINE20="Follow-up tasks from earlier reviews are waiting: 3 (written down for later, not started), the oldest 20 days old. See them with /backlog --state follow_up, then bundle the ones you want into a work item with followup-bundle"
 fu_is "FU6 the oldest follow-up older than 14 days ⇒ exactly the one nudge line, exit 0" "$(fu_nudge "$H" 20)" "0|$FU_LINE20"
 fu_is "FU6 all younger than the default (10d), or exactly at it (14d) ⇒ nothing, exit 0" "$(fu_nudge "$H" 10) $(fu_nudge "$H" 14)" "0| 0|"
 fu_s6() { fu_nudge "$1" 10; }
 fu_mut_check "pin AC6: the default threshold 14 flipped to 0 (the nudge fires below it)" '_FU_NUDGE_DAYS_DEFAULT=14' '_FU_NUDGE_DAYS_DEFAULT=0' fu_s6 "0|"
 fu_is "FU6 LOOMWRIGHT_FOLLOWUP_NUDGE_DAYS=5 at 10d ⇒ the line; a non-integer reads as 14 (silent at 10d, fires at 20d)" \
   "$(fu_nudge "$H" 10 5) $(fu_nudge "$H" 10 abc) $(fu_nudge "$H" 20 -3)" \
-  "0|automate: 3 follow-up drafts, oldest 10d — /backlog --state follow_up, then followup-bundle 0| 0|$FU_LINE20"
+  "0|Follow-up tasks from earlier reviews are waiting: 3 (written down for later, not started), the oldest 10 days old. See them with /backlog --state follow_up, then bundle the ones you want into a work item with followup-bundle 0| 0|$FU_LINE20"
 # an undecided draft is no follow-up: it neither counts nor ages the nudge
 fu_repo t6u "[$FU_F1]"; printf 'SUPERVISOR_RESULT:\n  schema_version: 1\n  status: completed\n  heal_iterations: 1\n  heal_decision: PASS\n  heal_dismissed: [%s, %s]\n' "$FU_F1" "$FU_F2" > "$AD/$FU_RID.supervisor-result.md"
 bash "$H" dismissed-drafts "$RF" "$FU_ITEM" "$FU_PR" >/dev/null 2>&1
 FU_NOW="$(date -u +%s)"   # after t6u's decide, so its row is no later than the clock reference
 fu_is "FU6 an undecided draft beside one follow-up is not counted" "$(fu_nudge "$H" 20)" \
-  "0|automate: 1 follow-up drafts, oldest 20d — /backlog --state follow_up, then followup-bundle"
+  "0|Follow-up tasks from earlier reviews are waiting: 1 (written down for later, not started), the oldest 20 days old. See them with /backlog --state follow_up, then bundle the ones you want into a work item with followup-bundle"
 mkdir -p "$FU/t6e/.supervisor/requirements/proposed" "$FU/t6n/.supervisor/requirements"
 fu_is "FU6 no drafts, or no proposed/ dir, or no .supervisor at all ⇒ nothing, exit 0" \
   "$(fu_nudge "$H" 99 '' "$FU/t6e") $(fu_nudge "$H" 99 '' "$FU/t6n") $(fu_nudge "$H" 99 '' "$FU/bin")" "0| 0| 0|"

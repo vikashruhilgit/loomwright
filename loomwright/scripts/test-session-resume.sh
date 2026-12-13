@@ -256,7 +256,7 @@ fi
 # fires: `case "$SOURCE" in resume|clear|compact) ;; *) exit 0 ;; esac` bails on
 # source=startup, and EVERY nudge test still passes if it only ever feeds
 # {"source":"resume"}. Group (h) is the one that would catch that.
-CURATION_MARK="**Curation cadence:**"
+CURATION_MARK="**Past sessions to review:**"
 
 # make_curation_pending <repo> — give a repo enough local corpus that the probe
 # reports /dreaming and /insights as ready (thresholds lowered to 1 so the
@@ -1054,7 +1054,7 @@ test_stranded_mutation_control() {
     || no "(v/AC-13) expected one JSON document, got $(json_docs "$out")"
   ctx="$(ctx_of "$out")"
   case "$ctx" in
-    "**Curation cadence:**"*) ok "(v/AC-13) additionalContext STARTS with the curation line" ;;
+    "**Past sessions to review:**"*) ok "(v/AC-13) additionalContext STARTS with the curation line" ;;
     *) no "(v/AC-13) additionalContext does not start with the curation line: $(printf '%s' "$ctx" | head -c 80)" ;;
   esac
   # Exactly one \n between the halves: the char right before the stranded mark
@@ -2089,7 +2089,7 @@ echo "== (fn1)-(fn4) follow-up nudge (dismissed-followups/01): startup-arm block
 # with a fixed mtime FN_MT (python's os.utime — no `touch -t`/`date -d`), no ledger, so its age is
 # (LOOMWRIGHT_FOLLOWUP_NOW - FN_MT) / 86400 whole days: the legs pin the age through the NOW seam.
 FN_MT=1767225600
-FNLINE='automate: 1 follow-up drafts, oldest 20d — /backlog --state follow_up, then followup-bundle'
+FNLINE='Follow-up tasks from earlier reviews are waiting: 1 (written down for later, not started), the oldest 20 days old. See them with /backlog --state follow_up, then bundle the ones you want into a work item with followup-bundle'
 fn_tree() {
   local p="$1/.supervisor/requirements/proposed"
   mkdir -p "$p"

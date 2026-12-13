@@ -924,7 +924,7 @@ cmd_nudge() {
 
   [ -n "$parts" ] || return 0
 
-  printf '**Curation cadence:** %s — thresholds are UNVALIDATED guesses; run the command(s), or set LOOMWRIGHT_CURATION_NUDGE=0 to silence.\n' "$parts"
+  printf '**Past sessions to review:** %s — the counts that trigger this reminder are rough, unvalidated guesses; run the command(s) named to review them, or set LOOMWRIGHT_CURATION_NUDGE=0 to stop this reminder.\n' "$parts"
   return 0
 }
 
