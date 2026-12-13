@@ -892,7 +892,8 @@ exact_case_file() {  # exact_case_file <plugin-relative path> — 0 when every s
   while [ -n "$rest" ]; do
     case "$rest" in */*) seg="${rest%%/*}"; rest="${rest#*/}" ;; *) seg="$rest"; rest="" ;; esac
     [ -n "$seg" ] || return 1
-    ls -1a "$dir/" 2>/dev/null | grep -Fxq -- "$seg" || return 1   # trailing /: follow a symlinked dir (bump's shadow root)
+    # Never `ls | grep -q` under pipefail: grep's first-match exit EPIPEs ls and the pipeline reads a present file as absent.
+    grep -Fxq -- "$seg" < <(ls -1a "$dir/" 2>/dev/null) || return 1   # trailing /: follow a symlinked dir (bump's shadow root)
     dir="$dir/$seg"
   done
   [ -f "$dir" ]

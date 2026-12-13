@@ -6,7 +6,7 @@ Row kinds:
 
 - **new rule:** a rule this change adds. At base the mutant is accepted (rc 0), or refused only by a different, pre-existing reason; after, it is refused by its own new reason.
 - **pin only:** a rule already shipped at base. The mutant is refused by the same reason at base and after; the row pins it with a test.
-- **control:** the positive control, accepted at base and after.
+- **control:** a positive control, accepted at base and after.
 
 The case-variant row is accepted at base because the base existence test (`[ -f "$ROOT/$s" ]`) is true for `scripts/Run-Lock.sh` on a case-insensitive filesystem; on Linux base refuses it as `script does not exist`. The changed generator refuses it by the path shape first, and the exact-case existence set refuses a lower-case path whose file is mixed-case (`scripts/zz-case.sh` row) on both.
 
@@ -54,5 +54,6 @@ The case-variant row is accepted at base because the base existence test (`[ -f 
 | a signal resolving to /janitor | new rule | 0 | `(none)` | 1 | `signals[0]: signal resolves to a host-limited command` |
 | a signal resolving to a never_from_host action (merge-pr) | new rule | 0 | `(none)` | 1 | `signals[0]: signal resolves to a manual_only or never_from_host action` |
 | a signal resolving to a manual_only action (run-lock-force-unlock) | new rule | 0 | `(none)` | 1 | `signals[0]: signal resolves to a manual_only or never_from_host action` |
+| positive control: a signal resolving to a plain action (lock-status) accepted | control | 0 | `(none)` | 0 | `(none)` |
 | a signal resolving to /automate with exclusive off (still host-limited) | new rule | 0 | `(none)` | 1 | `signals[0]: signal resolves to a host-limited command` |
 | a signal passing a host-limited flag (/backlog --auto-merge) | new rule | 0 | `(none)` | 1 | `signals[0]: signal passes a host-limited flag` |

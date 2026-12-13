@@ -1111,6 +1111,9 @@ ck_mutant "a signal resolving to a never_from_host action (merge-pr)" 'signals[0
   ".actions += [$MERGE_PR] | .signals[0].resolve = {action: \"merge-pr\"}"
 ck_mutant "a signal resolving to a manual_only action (run-lock-force-unlock)" 'signals[0]: signal resolves to a manual_only or never_from_host action' \
   ".actions += [$FORCE_UNLOCK] | .signals[0].resolve = {action: \"run-lock-force-unlock\"}"
+ck_accept "positive control: a signal resolving to a plain action (lock-status) accepted" \
+  ".actions += [$LOCK_STATUS] | .signals[0].resolve = {action: \"lock-status\"}" \
+  '.signals[0].resolve.action == "lock-status" and ([.actions[] | select(.name == "lock-status")] | length == 1)'
 # Fixture-file mutants: each edits a command doc in the fixture tree, then restores it.
 cp "$tmp/ck/commands/automate.md" "$tmp/ck-automate.md"
 sed 's/^exclusive: true$/exclusive: false/' "$tmp/ck-automate.md" > "$tmp/ck/commands/automate.md"
