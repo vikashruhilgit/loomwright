@@ -146,8 +146,12 @@ rm -rf "$T/sq6d"
 # SQ6m — run automate-2026-12-09-005520 card #154: a lane that shares files with TWO other lanes is AUT-OVERLAP with no
 # Serialize (it waits for one lane only), and that option set is exactly the catalog's non-`?` core — the set a host
 # checking the card against `lane-policy.sh catalog` accepts (Serialize is `?`).
-sg_fx1; sg_lane 3 reqs/z.md "$SG_B1" null
-printf 'L3\t%s\treqs/z.md\t%s-L3\t-\t-\t-\trunning\t-\t-\n' "$SGL/L3" "$SGPAR" >> "$SGT"
+# L3 is a second lane on reqs/x.md (the SG origin's requirement files are x and y; the check reads each lane's own
+# Touches from its item) whose saved brief shares src/shared.ts too.
+sg_fx1; sg_lane 3 reqs/x.md "$SG_B1" null
+printf 'L3\t%s\treqs/x.md\t%s-L3\t-\t-\t-\trunning\t-\t-\n' "$SGL/L3" "$SGPAR" >> "$SGT"
+check "SQ6m0 fixture: lane-scope-check finds the shared file with BOTH other lanes" \
+  "$(sq_env bash "$S" lane-scope-check "$SGL/L2" 2>&1)" "overlap — src/shared.ts shared with L1 (saved brief), L3 (saved brief)"
 j="$(sq_inbox)"
 sq6m_core="$(bash "$HERE/lane-policy.sh" catalog 2>/dev/null | awk -F'\t' '$1 == "AUT-OVERLAP" { print $3 }' \
   | jq -Rc 'split("|") | map(select(endswith("?") | not) | sub("!$"; ""))')"
