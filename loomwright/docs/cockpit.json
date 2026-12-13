@@ -134,6 +134,27 @@
           "/warnings": "array"
         }
       }
+    },
+    {
+      "name": "setup-status",
+      "script": "scripts/setup-status.sh",
+      "args": [
+        "--json"
+      ],
+      "schema_version": 1,
+      "host_mode_safe": true,
+      "scope": "checkout",
+      "typical_seconds": 2,
+      "check": {
+        "format": "json",
+        "fields": {
+          "/generated_at": "string",
+          "/network": "boolean",
+          "/modules": "array",
+          "/modules/9/module": "string",
+          "/modules/9/state": "string"
+        }
+      }
     }
   ],
   "actions": [
@@ -243,6 +264,21 @@
         ]
       },
       "explain": "Follow-up drafts are waiting for a decision."
+    },
+    {
+      "id": "setup-base-branch",
+      "report": "setup-status",
+      "field": "/modules/9/state",
+      "op": "ne",
+      "value": "done",
+      "severity": "attention",
+      "resolve": {
+        "command": "setup",
+        "args": [
+          "base-branch"
+        ]
+      },
+      "explain": "The base branch is not set up or could not be resolved: /setup base-branch shows it and sets it."
     }
   ],
   "commands": {
