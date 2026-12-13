@@ -103,6 +103,19 @@ check "E9 N > 1 makes NO mode read: outputs byte-identical to base, the loud stu
        # shellcheck disable=SC2086
        LOOMWRIGHT_LANES_SETUP_MEMORY="$T/mode-fail.sh" run init-check $a; done | tr '\n' '|'):$(wc -l < "$E_MODE_LOG" | tr -d ' ')" \
   "ok|ok|refuse: auto_merge_with_parallel|refuse: parallel_out_of_range|:0"
+# E10 (per-repo automation profile, AC14): a checkout whose profile reads `merge: auto` (planted in the test's own
+# store through LOOMWRIGHT_AUTOMATION_PROFILE_DIR, never the developer's) ⇒ stdout still exactly `ok` (N = 2 and
+# N = 1) plus ONE stderr line; --auto-merge still refused; the same checkout with no profile entry ⇒ no stderr line
+E_AP="$T/ap-repo"; E_APS="$T/ap-store"; mkdir -p "$E_APS"
+git init -q "$E_AP" && git -C "$E_AP" remote add origin https://github.com/acme/widgets.git
+printf '{"schema_version":1,"repos":{"acme/widgets":{"merge":"auto"}}}\n' > "$E_APS/automation.json"
+e_ap() { ( cd "$E_AP" && LOOMWRIGHT_AUTOMATION_PROFILE_DIR="$E_APS" bash "$S" init-check "$@" 2>"$T/ap.err"; echo "rc=$?" ); }
+E_APL="profile merge: auto does not apply to lanes — this --parallel run is safe"
+check "E10 merge: auto + --parallel 2 ⇒ stdout ok, exit 0, ONE stderr line" "$(e_ap --parallel 2 | tr '\n' '|')$(cat "$T/ap.err")" "ok|rc=0|$E_APL"
+check "E10b … --parallel 1 ⇒ the same" "$(e_ap --parallel 1 | tr '\n' '|')$(cat "$T/ap.err")" "ok|rc=0|$E_APL"
+check "E10c … --auto-merge with --parallel still refused auto_merge_with_parallel" "$(e_ap --parallel 2 --auto-merge | tr '\n' '|')" "refuse: auto_merge_with_parallel|rc=1|"
+printf '{"schema_version":1,"repos":{"acme/widgets":{"merge":"ask"}}}\n' > "$E_APS/automation.json"
+check "E10d merge: ask ⇒ ok and no stderr line" "$(e_ap --parallel 2 | tr '\n' '|')$(cat "$T/ap.err")" "ok|rc=0|"
 
 # ---- F: launch authority, regime, host denial (AC Scope 17) -----------------------------------------
 SUM_L1_BEFORE="$(lane_sum "$L1")"
