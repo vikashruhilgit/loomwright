@@ -146,6 +146,8 @@ _lp_catalog_rows() {
     '/automate --parallel N>1 coordinator scope re-gate: a held lane whose requirement changed on the metadata branch since its brief was saved, or has no recorded version (automate-lanes.sh lane-req-drift); Revise re-plans with the current requirement; answered through lane-scope-decide --gate AUT-DRIFT; cannot ask ⇒ the lane stays held'
   _lp_row AUT-BRIEF    human-only 'Start Supervisor on the saved brief|Re-plan with Launch Pad' \
     '/automate lane re-picked after its scope hold was released (automate-next-step.sh brief-resume): the brief its Launch Pad saved no longer checks against main (its Base commit, files it modifies gone, files it creates added); the question says why; cannot ask ⇒ re-plans with Launch Pad'
+  _lp_row AUT-MERGED   human-only 'Close out anyway (salvage the commits)|Keep the lane open' \
+    '/automate --parallel coordinator wave close: a lane whose PR the owner merged by hand (parked escalated, failed or drain_died, or its process dead) is held because the merged head leaves lane commits out or is not in the lane clone (fleet-closeout human — <lane> AUT-MERGED line, hold marker in the lanes root); ONE ask naming the lane, the PR and the commits left out; answered through lane-handmerge-decide close (a verified local git bundle of those commits first, nothing pushed) or keep; cannot ask ⇒ nothing closed, the lane stays open with the reason named'
   _lp_row PO-ASSUME    human-only 'Proceed anyway|Refine requirements|Abort' \
     'Product Owner assumption-check soft gate, pre-persist house-rule check, missing-proof (no Validation) flag and contract-change flag (/automate prompt intake)'
   _lp_row PO-RULE-MUST human-only 'Refine requirements|Change the rule via /rules|Abort' \
