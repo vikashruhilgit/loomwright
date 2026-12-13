@@ -2278,19 +2278,6 @@
   ],
   "signals": [
     {
-      "explain": "Janitor lists leftovers it can clear.",
-      "field": "/summary/actionable",
-      "id": "janitor-actionable",
-      "op": "gt",
-      "report": "janitor",
-      "resolve": {
-        "action": "janitor-act",
-        "args": []
-      },
-      "severity": "attention",
-      "value": 0
-    },
-    {
       "explain": "A run file is unfinished but its item has moved on: /backlog lists it under runs needing attention; resume or close that run.",
       "field": "/stale_runs",
       "id": "backlog-stale-runs",

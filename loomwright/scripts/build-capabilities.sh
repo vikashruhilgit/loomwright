@@ -876,20 +876,34 @@ jq -S --slurpfile audit "$tmpd/audit.json" --slurpfile hostrows "$tmpd/host-rows
 # published minus its source-only keys (`check` on a report, `command` on an action). Fail-CLOSED: any
 # inconsistency exits 1 with ONE `build-capabilities: docs/cockpit.json: <where>: <reason>` line. The
 # checks are of FORM and cross-reference (a script exists, an action is no stronger than its command, a
-# signal names a declared report and a declared target, a resolve flag is declared); whether each report
+# signal names a declared report and a declared target, a resolve flag is declared) plus the host-surface
+# rules: allowlisted token, script-path and action-argv shapes, and the ONE pin rule (host_limit_of, prefixed
+# from HOST_LIMIT_DEF) applied to every action, report and signal; whether each report
 # really prints what its `check` says is test-cockpit-reports.sh's job, which runs every one.
 # ---------------------------------------------------------------------------------------------------
 COCKPIT="$ROOT/docs/cockpit.json"
 [ -f "$COCKPIT" ] || { echo "build-capabilities: required source missing: docs/cockpit.json" >&2; exit 1; }
 jq -e 'type == "object"' "$COCKPIT" >/dev/null 2>&1 || { echo "build-capabilities: docs/cockpit.json: not a JSON object" >&2; exit 1; }
-# Which scripts exist, as plugin-relative paths: the jq program below cannot stat.
+# Which scripts exist, as plugin-relative paths: the jq program below cannot stat. EXACT CASE: each segment must be
+# a directory entry byte-for-byte (`ls -a` output compared with grep -Fx), never `[ -f "$ROOT/$s" ]` alone, which
+# is true for a case variant (`scripts/Run-Lock.sh`) on a case-insensitive filesystem (macOS) and false on Linux.
+exact_case_file() {  # exact_case_file <plugin-relative path> — 0 when every segment exists in exactly this case
+  local rest="$1" dir="$ROOT" seg
+  while [ -n "$rest" ]; do
+    case "$rest" in */*) seg="${rest%%/*}"; rest="${rest#*/}" ;; *) seg="$rest"; rest="" ;; esac
+    [ -n "$seg" ] || return 1
+    ls -1a "$dir/" 2>/dev/null | grep -Fxq -- "$seg" || return 1   # trailing /: follow a symlinked dir (bump's shadow root)
+    dir="$dir/$seg"
+  done
+  [ -f "$dir" ]
+}
 jq -r '[(.reports // [])[]?, (.actions // [])[]?] | map(.script? | select(type == "string")) | unique[]' "$COCKPIT" 2>/dev/null \
   | while IFS= read -r s; do
-      case "$s" in /*) continue ;; esac
+      case "$s" in /*|'') continue ;; esac
       case "/$s/" in */../*) continue ;; esac
-      [ -f "$ROOT/$s" ] && printf '%s\n' "$s"
+      exact_case_file "$s" && printf '%s\n' "$s"
     done | jq -R . | jq -s . > "$tmpd/cockpit-scripts.json"
-ck_err="$(jq -r --slurpfile commands "$tmpd/commands.json" --slurpfile have "$tmpd/cockpit-scripts.json" '
+ck_err="$(jq -r --argjson hlr "$HOST_LIMIT_RULE" --slurpfile commands "$tmpd/commands.json" --slurpfile have "$tmpd/cockpit-scripts.json" "$HOST_LIMIT_DEF"'
   def ptr: type == "string" and test("^(/([^~/]|~[01])*)*$");
   def strs: type == "array" and all(type == "string");
   # isin(LIST): exact membership. Never `LIST | index($x)`: with an array $x that is a subsequence search,
@@ -898,6 +912,17 @@ ck_err="$(jq -r --slurpfile commands "$tmpd/commands.json" --slurpfile have "$tm
   def str: type == "string" and length > 0;
   def oneline: type == "string" and (explode | all(. >= 32 and . != 127));
   def eff_rank: {"read": 0, "local-write": 1, "outward": 2}[.];
+  # Token allowlists, anchored \A…\z (never ^…$, which a trailing newline passes). A plain word holds no space,
+  # tab, comma, =, quote, slash, backslash, newline or control character; a placeholder is <lower_word>.
+  def plainword: type == "string" and test("\\A-{0,2}[A-Za-z0-9][A-Za-z0-9_.-]*\\z");
+  def placeholder: type == "string" and test("\\A<[a-z][a-z0-9_]*>\\z");
+  # Every runnable token with where it sits and whether a placeholder may stand there (action args only).
+  def tok_sites:
+    ( (.reports | to_entries[] | select((.value | type) == "object" and (.value.args | strs)) | {w: "reports[\(.key)]: args", t: .value.args[], ph: false}),
+      (.actions | to_entries[] | select((.value | type) == "object" and (.value.args | strs) and (.value.needs_input | strs))
+       | ({w: "actions[\(.key)]: needs_input", t: .value.needs_input[], ph: false}, {w: "actions[\(.key)]: args", t: .value.args[], ph: true})),
+      (.signals | to_entries[] | select((.value | type) == "object" and (.value.resolve | type) == "object" and (.value.resolve.args | strs))
+       | {w: "signals[\(.key)]: resolve.args", t: .value.resolve.args[], ph: false}) );
   def keys_ok($where; $req; $opt):
     ( [$req[] as $k | select(has($k) | not) | "\($where): missing required key \($k)"]
     + [keys[] as $k | select($k | isin($req + $opt) | not) | "\($where): unknown key \($k)"] );
@@ -905,6 +930,7 @@ ck_err="$(jq -r --slurpfile commands "$tmpd/commands.json" --slurpfile have "$tm
     if (.script | type) != "string" or (.script | length) == 0 then ["\($where): script must be a string"]
     elif (.script | startswith("/")) or (.script | split("/") | any(. == "..")) or (.script | explode | any(. < 32 or . == 127))
       then ["\($where): script must be plugin-relative (no leading /, no .. segment, no control character)"]
+    elif (.script | test("\\Ascripts/([a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.(sh|py)\\z") | not) then ["\($where): script must be scripts/ plus lowercase plain segments: \(.script)"]
     elif (.script | isin($have[0]) | not) then ["\($where): script does not exist: \(.script)"]
     else [] end;
   def dup($what; $key): [group_by(.[$key])[] | select(length > 1) | "\($what): duplicate \($key) \(.[0][$key])"];
@@ -933,6 +959,10 @@ ck_err="$(jq -r --slurpfile commands "$tmpd/commands.json" --slurpfile have "$tm
                       | (if (.key | ptr) and .key != "" then empty else "\($w): check.fields key is not a JSON pointer: \(.key)" end),
                         (if (.value | type) == "string" and (.value | split("|") | length > 0 and all(isin(["number", "string", "boolean", "array", "object", "null"])))
                          then empty else "\($w): check.fields type must be number|string|boolean|array|object|null (a|b = either): \(.key)" end) ] end) ) end)
+            + (if ($r.check | type) == "object" then [ $r.check | keys[] | select(isin(["format", "fields"]) | not) | "\($w): check: unknown key \(.)" ] else [] end)
+            # A report only reads: its whole invocation carries no host limit, and it never passes --confirm.
+            + (if ($r.script | type) == "string" and ($r.args | strs) then (([$r.script] + $r.args | host_limit_of($hlr)) as $l | if $l != null then ["\($w): report invocation carries a host limit (\($l))"] else [] end) else [] end)
+            + (if ($r.args | strs) and any($r.args[]; . == "--confirm" or startswith("--confirm=")) then ["\($w): report passes --confirm"] else [] end)
             )[] end ]
       + ([.reports[] | select(type == "object")] | dup("reports"; "name"))
       # actions
@@ -953,8 +983,19 @@ ck_err="$(jq -r --slurpfile commands "$tmpd/commands.json" --slurpfile have "$tm
                 ( [$a.args[] | select(test("^<[^<>]+>$")) | .[1:-1]] as $ph
                 | [ $ph[] | select(. != "ids") | select(. as $p | $a.needs_input | index($p) | not) | "\($w): placeholder <\(.)> is not in needs_input" ]
                 + [ $a.needs_input[] | select(. as $n | $ph | index($n) | not) | "\($w): needs_input \(.) is not used in args" ]
-                + (if ($ph | index("ids")) and $a.report == null then ["\($w): <ids> needs a report (the rows it picks from)"] else [] end) )
+                + (if ($ph | index("ids")) and $a.report == null then ["\($w): <ids> needs a report (the rows it picks from)"] else [] end)
+                + (if $a.report != null and (any($a.args[]; . == "<ids>") | not) then ["\($w): a report is declared but args has no <ids>"] else [] end)
+                # argv shape: args[0] is the literal subcommand (a case label of the script: the shell loop below); a
+                # free-text placeholder (any but <ids>) sits at index 1 (the one positional slot) or right after a --flag.
+                + (if ($a.args | length) == 0 or ($a.args[0] | startswith("<") or startswith("-")) then ["\($w): args[0] must be a literal subcommand word"] else [] end)
+                + [ range(1; $a.args | length) as $k | select(($a.args[$k] | placeholder) and $a.args[$k] != "<ids>" and $k != 1 and ($a.args[$k - 1] | startswith("--") | not)) | "\($w): free-text placeholder must follow a value-taking flag: \($a.args[$k])" ]
+                # the ONE pin rule (host_limit_of) over the whole invocation: an action may be stricter, never weaker
+                + (if ($a.script | type) == "string" then (([$a.script] + $a.args | host_limit_of($hlr)) as $l | if ($l == "never_from_host" and $a.never_from_host != true) or ($l == "manual_only" and $a.manual_only != true) then ["\($w): action is weaker than the host-limit rule (\($l))"] else [] end) else [] end)
+                )
                else ["\($w): args and needs_input must be arrays of strings"] end)
+            + (if $a.never_from_host == true and $a.manual_only != true then ["\($w): never_from_host requires manual_only"] else [] end)
+            + (if $a.effect == "outward" and $a.manual_only != true then ["\($w): effect outward requires manual_only"] else [] end)
+            + (if ($a | has("refuses")) and $a.refuses == null and $a.manual_only != true then ["\($w): refuses null requires manual_only"] else [] end)
             )[] end ]
       + ([.actions[] | select(type == "object")] | dup("actions"; "name"))
       # signals
@@ -975,15 +1016,39 @@ ck_err="$(jq -r --slurpfile commands "$tmpd/commands.json" --slurpfile have "$tm
                elif (($s.resolve | has("action")) == ($s.resolve | has("command"))) then ["\($w): resolve must name exactly one of action or command"]
                elif (($s.resolve | keys) - ["action", "command", "args"]) | length > 0 then ["\($w): resolve: unknown key \((($s.resolve | keys) - ["action", "command", "args"])[0])"]
                elif ($s.resolve | has("args")) and (($s.resolve.args | strs) | not) then ["\($w): resolve.args must be an array of strings"]
-               elif ($s.resolve | has("action")) then
-                 (if $s.resolve.action | isin($an) then [] else ["\($w): resolve.action is not a declared action: \($s.resolve.action)"] end)
+               elif ($s.resolve | has("action")) and ($s.resolve.action | isin($an) | not) then ["\($w): resolve.action is not a declared action: \($s.resolve.action)"]
+               # A signal is offered as a one-click fix: it never resolves to an owner-only target (an action, a
+               # command or a flag the ONE pin rule limits). Command facts: the generated commands.json.
+               elif ($s.resolve | has("action")) and any($src.actions[] | objects; .name == $s.resolve.action and (.manual_only == true or .never_from_host == true)) then ["\($w): signal resolves to a manual_only or never_from_host action"]
+               elif ($s.resolve | has("action")) then []
                elif ($s.resolve.command | str | not) or $cmds[$s.resolve.command] == null then ["\($w): resolve.command is not a declared command: \($s.resolve.command)"]
                else [ ($s.resolve.args // [])[] | select(startswith("-")) | select(isin($cmds[$s.resolve.command].flags) | not)
-                      | "\($w): resolve arg \(.) is not a declared flag of \($s.resolve.command)" ] end)
+                      | "\($w): resolve arg \(.) is not a declared flag of \($s.resolve.command)" ]
+                 + (if $cmds[$s.resolve.command].exclusive == true then ["\($w): signal resolves to an exclusive command"] else [] end)
+                 + (if $cmds[$s.resolve.command].exclusive != true and $cmds[$s.resolve.command].host_limit != null then ["\($w): signal resolves to a host-limited command"] else [] end)
+                 + (if $cmds[$s.resolve.command].exclusive != true and $cmds[$s.resolve.command].host_limit == null and any(($s.resolve.args // [])[]; . as $t | ($cmds[$s.resolve.command].host_limits | has($t)) or (([$t] | host_limit_of($hlr)) != null)) then ["\($w): signal passes a host-limited flag"] else [] end)
+               end)
             )[] end ]
       + ([.signals[] | select(type == "object")] | dup("signals"; "id"))
+      # every runnable token: a plain word, or exactly a placeholder where one may stand (action args)
+      + [ $src | tok_sites | select((.t | plainword) or (.ph and (.t | placeholder)) | not) | "\(.w): token is not a plain word or placeholder: \(.t | tojson)" ]
     end
   | .[0] // empty' "$COCKPIT" 2>&1)" || { echo "build-capabilities: docs/cockpit.json: could not be read: $(printf '%s' "$ck_err" | head -1)" >&2; exit 1; }
+if [ -n "$ck_err" ]; then echo "build-capabilities: docs/cockpit.json: $ck_err" >&2; exit 1; fi
+# COCKPIT — action argv against the script's text (jq cannot read a file): args[0] is a `case` label of the script (the
+# approvals `except` idiom below), and each --flag right before a free-text placeholder appears in the script (grep -F).
+# Both read text, so a word in a comment satisfies them (docs/CAPABILITIES_CONTRACT.md §"Cockpit" honest limit).
+ck_err="$(jq -r --arg us "$US" '.actions | to_entries[] | .key as $i | .value as $a
+  | "\($i)\($us)\($a.script)\($us)case\($us)\($a.args[0])",
+    (range(1; $a.args | length) as $k | select(($a.args[$k] | test("\\A<[a-z][a-z0-9_]*>\\z")) and $a.args[$k] != "<ids>" and ($a.args[$k - 1] | startswith("--")))
+     | "\($i)\($us)\($a.script)\($us)flag\($us)\($a.args[$k - 1])")' "$COCKPIT" \
+  | while IFS="$US" read -r i s kind v; do
+      f="$ROOT/$s"; v_re="$(printf '%s' "$v" | sed 's/[.]/[.]/g')"
+      case "$kind" in
+        case) grep -qE "(^|[[:space:](|])${v_re}[|)]" "$f" 2>/dev/null || { echo "actions[$i]: args[0] is not a case label of the script: $v"; break; } ;;
+        flag) grep -qF -- "$v" "$f" 2>/dev/null || { echo "actions[$i]: flag before a placeholder does not appear in the script: $v"; break; } ;;
+      esac
+    done)" || { echo "build-capabilities: docs/cockpit.json: could not be read: action argv check failed" >&2; exit 1; }
 if [ -n "$ck_err" ]; then echo "build-capabilities: docs/cockpit.json: $ck_err" >&2; exit 1; fi
 # COCKPIT — commands: per command, the plugin scripts its session runs (`runs`, published as commands[].scripts),
 # the ones its text only names (`mentions`, source-only), the steps of a run script that need the owner's
