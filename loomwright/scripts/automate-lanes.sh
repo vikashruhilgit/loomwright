@@ -232,7 +232,8 @@
 #      memory_pressure`; machine-load.sh (`LOOMWRIGHT_MACHINE_LOAD_CMD` seam) `overloaded` ⇒ HELD `load
 #      overloaded`; `busy` ⇒ HELD `load busy` when any lane of this wave launched within
 #      LOOMWRIGHT_LANE_RECHECK_S (default 60) seconds; `ok` / `unknown` ⇒ launch. HELD = exit 4, no
-#      process, lane table state `held_for_load`.
+#      process, lane table state `held_for_load`. A coordinator waiting in lane-wait is woken by `relaunch
+#      <lane>` once admission would let that launch through; it re-runs lane-launch under its owner command.
 #   3a. Gate opt-out carry (every RESUME — lane-answer's resume, --deliver-pending, --resume-run,
 #      --continue): when the lane's <lane>.gate-optout fact is recorded (its first launch ran with
 #      LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1, the same predicate guard-test-integrity.sh applies) and this

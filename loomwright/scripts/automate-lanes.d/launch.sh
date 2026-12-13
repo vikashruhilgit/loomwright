@@ -11,10 +11,17 @@ _lanes_regime_ok() {
 # _lanes_admission — prints the HELD reason and returns 1 when the launch must hold. The owner's HOLD
 # (automate-hold.sh: the run's `- hold: held` line, or this lane's own <parent>.<lane>.hold) is checked FIRST,
 # before the memory trip and the load read: a held lane always reads `hold: <by> since <ts>`, whatever the load.
-_lanes_admission() {
+_lanes_admission() { _lanes_admission_hold && _lanes_admission_machine; }
+# _lanes_admission_hold — the owner-hold half of admission, for LN_LANE (the run's hold, or that lane's own).
+_lanes_admission_hold() {
   local hw
   if hw="$(bash "${LOOMWRIGHT_HOLD_CMD:-$HERE/automate-hold.sh}" check "$LN_PRIMARY/.supervisor/automate/$LN_PARENT.md" --lane "$LN_LANE" 2>/dev/null)" \
      && [ -n "$hw" ]; then printf '%s' "$hw"; return 1; fi
+  return 0
+}
+# _lanes_admission_machine — the machine half (the memory trip, then the ONE load read), the same for every lane of
+# the run: lane-wait reads it once per poll and checks each lane's hold on its own (_lanes_wait_deliverable).
+_lanes_admission_machine() {
   _lanes_trip_live "$LN_PRIMARY/.supervisor/automate/$LN_PARENT.memory-pressure" && { printf 'memory_pressure'; return 1; }
   local cmd="${LOOMWRIGHT_MACHINE_LOAD_CMD:-$HERE/machine-load.sh}" st=unknown
   if [ -f "$cmd" ]; then st="$(bash "$cmd" --json 2>/dev/null | jq -r '.state // "unknown"' 2>/dev/null | head -1)"; fi

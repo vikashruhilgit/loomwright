@@ -13,7 +13,10 @@ declare -F tal_pgrep >/dev/null && [ -n "${T:-}" ] && [ -d "$T" ] || { echo "${B
 # LH — a HELD answer is delivered while the coordinator waits (L6, 13:42Z: `lane-answer` printed HELD — load busy, the
 # answer stayed answer_pending, and lane-wait counted answer_pending as live, so it never woke the coordinator).
 # lane-wait now reports `deliver <lane> <id>` once admission would let the delivery through.
-echo "-- SQ. scope re-gate question for the owner; LH. held answer delivered while lane-wait runs"
+#
+# LR — a lane HELD at launch is relaunched while the coordinator waits: lane-wait reports `relaunch <lane>` once
+# admission (that lane's own hold, the memory trip, the one load read) would let its launch through.
+echo "-- SQ. scope re-gate question for the owner; LH. held answer delivered while lane-wait runs; LR. HELD lane relaunched"
 sq_env() { LOOMWRIGHT_LANES_HELPERS="$SGH" LOOMWRIGHT_LANES_SCOPE_LAUNCH="bash $SGR/launch.sh" LOOMWRIGHT_GH_BIN="$SGR/bin/gh" "$@"; }
 sq_inbox() { sq_env bash "$S" lane-status "$SGRF" --inbox --json 2>/dev/null | jq -c '[.questions[] | select(.lane == "L2")]' 2>/dev/null; }
 sq_ans() { printf '%s' "$1" | sq_env bash "$S" lane-answer "$SGL/L2" scope_hold "${@:2}" 2>&1; }
@@ -173,6 +176,74 @@ out="$(STUB_LOAD=overloaded sq_env bash "$S" lane-wait "$SGRF" --interval 1 --ti
 out="$(STUB_LOAD=ok sq_env bash "$S" lane-wait "$SGRF" --interval 1 --timeout 5 2>&1)"
 has "LH4 a delivery held again (load busy in between) is reported again once load allows" "$out" "lane-wait: deliver L2 toolu_lh1 — "
 rm -f "$SGP/.supervisor/automate/$SGPAR.L2.answer-pending.json" "$SGP/.supervisor/automate/$SGPAR.lane-wait-seen"
+
+# LR — lane-wait wakes the coordinator to relaunch a lane HELD at launch once admission allows (run
+# automate-2026-12-09-005520, 2026-12-13: L10 read held_for_load "load busy" 80+ min after its scope re-gate relaunch,
+# load ~5 on 12 cores, while the coordinator sat in lane-wait — held_for_load is live and nothing reported it).
+# lr_fx <L1 state> <L1 session> <L1 last launch> — L2 held_for_load (session sess-lr, no question, no held answer).
+lr_fx() {
+  sg_wave; sg_lane 1 reqs/x.md "$SG_B1" null; sg_lane 2 reqs/y.md '  - "src/b/two.ts"' null
+  rm -f "$SGL/L2.stream.log" "$SGP/.supervisor/automate/$SGPAR.lane-wait-seen"
+  awk -F'\t' -v OFS='\t' -v s1="$1" -v i1="$2" -v t1="$3" '$1 == "L1" { $8 = s1; $7 = i1; $9 = t1; if (s1 == "held_for_load") $10 = "load busy" }
+    $1 == "L2" { $8 = "held_for_load"; $7 = "sess-lr"; $10 = "load busy" } { print }' "$SGT" > "$SGT.t" && mv "$SGT.t" "$SGT"
+}
+lr_wait() { sq_env bash "${LR_S:-$S}" lane-wait "$SGRF" --interval 1 --timeout "$1" 2>&1; }
+LR_NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+lr_fx removed - "$LR_NOW"
+check "LR0 fixture: the lane reads held_for_load (no question, no held answer)" \
+  "$(sq_env bash "$S" lane-status "$SGRF" --json 2>/dev/null | jq -r '.lanes[] | select(.lane == "L2") | .state')" held_for_load
+out="$(STUB_LOAD=busy LOOMWRIGHT_LANE_RECHECK_S=60 lr_wait 2)"; rc=$?
+check "LR1 busy and a wave lane launched within 60s ⇒ admission still holds: no relaunch (timeout)" "$rc|$out" "0|lane-wait: timeout after 2s — nothing new"
+out="$(STUB_LOAD=overloaded lr_wait 2)"
+check "LR1b overloaded ⇒ no relaunch either" "$out" "lane-wait: timeout after 2s — nothing new"
+out="$(STUB_LOAD=ok lr_wait 5)"; rc=$?
+has "LR2 load ok ⇒ lane-wait reports the HELD lane for relaunch" "$rc|$out" "0|lane-wait: relaunch L2 — "
+has "LR2b … naming its lane-launch, --continue for a lane with a recorded session" "$out" \
+  "lane-launch $SGL/L2 --continue --owner-command '<cmd>'"
+has "LR2c … and a relaunch hint line" "$(printf '%s\n' "$out" | tail -1)" "lane-wait: relaunch — admission allows each HELD lane above now"
+check "LR2d … one event: no state line for the held lane" "$(printf '%s\n' "$out" | grep -c '^lane-wait: state ' | tr -d ' ')" 0
+out="$(STUB_LOAD=ok lr_wait 2)"
+check "LR3 reported once: the next watcher, nothing changed, times out" "$out" "lane-wait: timeout after 2s — nothing new"
+out="$(STUB_LOAD=overloaded lr_wait 2)"
+out="$(STUB_LOAD=ok lr_wait 5)"
+has "LR4 a launch HELD again (admission held in between) is reported again once admission allows" "$out" "lane-wait: relaunch L2 — "
+lr_fx removed - 2026-11-04T10:00:00Z
+out="$(STUB_LOAD=busy LOOMWRIGHT_LANE_RECHECK_S=60 lr_wait 5)"
+has "LR5 busy with no wave launch in the last 60s ⇒ admission passes: relaunch" "$out" "lane-wait: relaunch L2 — "
+# LR6 — the owner hold is per lane: L2 held by the owner is never reported, and does not silence L1 (also HELD at its
+# first launch, no session ⇒ the plain launch)
+printf '%s\n' '#!/usr/bin/env bash' '[ "$1" = check ] && [ "${4:-}" = L2 ] && echo "hold: owner since 2026-12-13T07:00:00Z"' 'exit 0' > "$T/lr-hold.sh"
+lr_fx held_for_load - -
+out="$(LOOMWRIGHT_HOLD_CMD="$T/lr-hold.sh" STUB_LOAD=ok lr_wait 5)"
+has "LR6 a lane the owner did not hold is reported beside an owner-held one" "$out" "lane-wait: relaunch L1 — "
+hasnt "LR6b … the owner-held lane is not" "$out" "relaunch L2"
+has "LR6c … a lane with no recorded session is named the plain launch" "$out" "lane-launch $SGL/L1 --owner-command '<cmd>'"
+hasnt "LR6d … never --continue (it has no session to continue)" "$out" "$SGL/L1 --continue"
+# LR7 — one machine-load read per poll for admission, however many lanes it covers (lane-status --json reads it once
+# more for its machine line): two HELD lanes and one held answer, one poll that reports
+printf '{"schema_version":1,"lane":"L2","tool_use_id":"toolu_lr7","answers":{"0":"Yes"},"note":null,"via":"cli","held_at":"2026-11-04T10:11:00Z"}\n' \
+  > "$SGP/.supervisor/automate/$SGPAR.L2.answer-pending.json"
+mkdir -p "$SGL/L2/.supervisor/inbox/questions"
+printf '{"id":"toolu_lr7","asked_at":"2026-11-04T10:10:00Z","questions":[{"question":"Ship it?","header":"Ship","options":[{"label":"Yes"},{"label":"No"}]}]}\n' \
+  > "$SGL/L2/.supervisor/inbox/questions/toolu_lr7.json"
+printf 'question L2 toolu_lr7\n' > "$SGP/.supervisor/automate/$SGPAR.lane-wait-seen"
+sg_lane 3 reqs/z.md - null; printf 'L3\t%s\treqs/z.md\t%s-L3\t-\t-\t-\theld_for_load\t-\tload busy\n' "$SGL/L3" "$SGPAR" >> "$SGT"
+printf '%s\n' '#!/usr/bin/env bash' 'echo x >> "$LR_LOAD_LOG"; printf '"'"'{"load1":1,"cpus":8,"state":"ok"}\n'"'" > "$T/lr-load.sh"
+export LR_LOAD_LOG="$T/lr-load.log"; : > "$LR_LOAD_LOG"
+out="$(LOOMWRIGHT_MACHINE_LOAD_CMD="$T/lr-load.sh" lr_wait 5)"
+has "LR7 a held answer and two HELD lanes are reported in one poll: deliver" "$out" "lane-wait: deliver L2 toolu_lr7 — "
+has "LR7b … and relaunch L1" "$out" "lane-wait: relaunch L1 — "
+has "LR7c … and relaunch L3" "$out" "lane-wait: relaunch L3 — "
+check "LR7d … with ONE admission load read (the other is lane-status's machine line)" "$(wc -l < "$LR_LOAD_LOG" | tr -d ' ')" 2
+rm -rf "$SGL/L3" "$SGL/L2/.supervisor/inbox" "$SGP/.supervisor/automate/$SGPAR.L2.answer-pending.json"
+# LR8 — mutation control: the bundle with held lanes dropped from the relaunch read never reports LR2's lane
+sed 's/select(.state == "held_for_load") | \[.lane, .path, (.session_id \/\/ "")\]/select(false) | [.lane, .path, (.session_id \/\/ "")]/' "$SB" > "$MUT/lanes-lr.sh"
+if ! cmp -s "$SB" "$MUT/lanes-lr.sh" && bash -n "$MUT/lanes-lr.sh"; then
+  lr_fx removed - 2026-11-04T10:00:00Z
+  out="$(LR_S="$MUT/lanes-lr.sh" STUB_LOAD=ok lr_wait 2)"
+  check "LR8 mutation control: without the held-lane read lane-wait never wakes for L2 (the L10 bug)" "$out" "lane-wait: timeout after 2s — nothing new"
+else bad "LR8 relaunch mutant not built"; fi
+rm -f "$MUT/lanes-lr.sh" "$T/lr-hold.sh" "$T/lr-load.sh" "$SGP/.supervisor/automate/$SGPAR.lane-wait-seen"
 
 # SQ8 — the labels the builder offers (and maps) are lane-policy.sh catalog's for the two gates
 check "SQ8 LP-SCOPE / AUT-OVERLAP labels equal the catalog's" \
