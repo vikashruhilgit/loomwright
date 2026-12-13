@@ -29,6 +29,8 @@ fi
 #                    re-plans (the brief still in in-progress/, so ns_checkpoint_task returns empty too)
 #   DP8  (AC4)       a lane resumed either way ⇒ the save's requirement version carried into the new segment; unchanged
 #                    ⇒ the Supervisor spawn, changed ⇒ the scope_hold drift park and nothing spawned
+#   DP9  (AC10)      a resume line whose segment stopped before the Supervisor RUN line (a scope_hold, an exit-2
+#                    RUN refusal) is not counted: one resume that spawned and died ⇒ `died resume 2 of 2`, never the park
 #   DP-M             the brief's Pin mutations: each one-line edit turns its leg red
 echo "-- DP. a died Supervisor phase resumes its saved brief (killed-supervisor-phase-resumes)"
 DP_TID=2026-12-14-died-x
@@ -75,8 +77,8 @@ leg_dp1() {
   l="died phase resumed $b — --continue task: $DP_TID (brief in .supervisor/jobs/in-progress/); the Supervisor phase died with no PR ($DP_WHY); died resume 1 of 2"
   dp_inv_ok "/loomwright:supervisor --continue task: $DP_TID --non-interactive" \
     && [ "$(dp_n "$(dp_esc "$l")\$")" = 1 ] && [ "$(dp_n 'died phase')" = 1 ] \
-    && dp_after_last_pick | grep -qF -- " $l" && ! grep -q 'session_id .* phase=launch-pad' "$CASE_RF" \
-    && dp_after_last_pick | grep -qF -- "$DP_RUNL (fresh session, --continue task: $DP_TID — " \
+    && grep -qF -- " $l" < <(dp_after_last_pick) && ! grep -q 'session_id .* phase=launch-pad' "$CASE_RF" \
+    && grep -qF -- "$DP_RUNL (fresh session, --continue task: $DP_TID — " < <(dp_after_last_pick) \
     || { LEG_MSG="in-progress ⇒ $(dp_dump)"; return 1; }
 }
 # DP2 — AC2: the brief still in pending/ ⇒ `job: <that brief>`; the sidecar's stale plan_brief is wiped by the entry
@@ -88,8 +90,8 @@ leg_dp2() {
   dp_pick "$drv"
   l="died phase resumed $b — job: $b (brief still in .supervisor/jobs/pending/); the Supervisor phase died with no PR ($DP_WHY); died resume 1 of 2"
   dp_inv_ok "/loomwright:supervisor job: $b --non-interactive" \
-    && [ "$(dp_n "$(dp_esc "$l")\$")" = 1 ] && [ "$(dp_n 'died phase')" = 1 ] && dp_after_last_pick | grep -qF -- " $l" \
-    && dp_after_last_pick | grep -qF -- "$DP_RUNL (fresh session)" \
+    && [ "$(dp_n "$(dp_esc "$l")\$")" = 1 ] && [ "$(dp_n 'died phase')" = 1 ] && grep -qF -- " $l" < <(dp_after_last_pick) \
+    && grep -qF -- "$DP_RUNL (fresh session)" < <(dp_after_last_pick) \
     || { LEG_MSG="pending ⇒ $(dp_dump)"; return 1; }
 }
 # DP3 — AC6: checkpoint → the --continue re-pick (no brief record in its segment) → that resumed phase died
@@ -179,6 +181,25 @@ leg_dp7() {
   dp_plan_ok && [ "$(dp_n 'died phase resumed')" = 2 ] && [ -f "$CASE_ROOT/$b" ] \
     || { LEG_MSG="the re-pick after the limit park ⇒ $(dp_dump)"; return 1; }
 }
+# DP9 — AC10: only a resume that reached the Supervisor spawn counts toward the bound — seg2 wrote its resume line and
+# stopped before the RUN line (a lane's scope_hold, released Continue anyway); seg3 resumed again, spawned and died
+leg_dp9() {
+  local drv="$1" b=".supervisor/jobs/in-progress/$DP_TID.md" k
+  dp_new "$drv" || return 1; dp_died_seg1; dp_brief in-progress
+  k="died phase resumed $b — --continue task: $DP_TID (brief in .supervisor/jobs/in-progress/); the Supervisor phase died with no PR ($DP_WHY); died resume"
+  dp_p 3 "picked $DP_ITEM"
+  dp_p 3 "$k 1 of 2"
+  dp_p 3 "scope_hold — requirement drift aaaaaaaaaaaa..bbbbbbbbbbbb (${DP_ITEM#./}); held for the owner"
+  dp_p 4 "picked $DP_ITEM"
+  dp_p 4 "$k 1 of 2"
+  dp_p 4 "$DP_RUNL (fresh session, --continue task: $DP_TID — the checkpointed run, no fresh Launch Pad)"
+  dp_p 5 "auto_review restored (config-restore: original absent)"
+  dp_p 5 "$DP_DIED"
+  dp_pick "$drv"
+  dp_inv_ok "/loomwright:supervisor --continue task: $DP_TID --non-interactive" \
+    && grep -qF -- " $k 2 of 2" < <(dp_after_last_pick) && [ "$(dp_n 'parked no_pr_stop')" = 0 ] \
+    || { LEG_MSG="an unspawned resume counted ⇒ $(dp_dump)"; return 1; }
+}
 # DP8 — AC4: a lane — the real reader (lane-req-carry / lane-req-drift), the run file renamed to the lane's run id,
 # lane.json, the primary's lane table, the requirement in the lane and in the primary (branch mode off)
 DP_PAR=automate-2026-12-14-000000
@@ -212,19 +233,19 @@ leg_dp8() {
     case "$c" in *-drift) printf 'Also: the guard arm names the holder.\n' >> "$DP_PRIM/$DP_ITEM" ;; esac
     dp_resume "$drv" "$DP_SEAMS"
     seg="$(dp_after_last_pick)"
-    printf '%s\n' "$seg" | grep -qE -- "^- [0-9TZ:-]+ requirement version $DP_V planned from $(dp_esc "${DP_ITEM#./}")\$" \
+    grep -qE -- "^- [0-9TZ:-]+ requirement version $DP_V planned from $(dp_esc "${DP_ITEM#./}")\$" <<<"$seg" \
       || { LEG_MSG="lane $c: no carried version line in the re-pick's segment: $(dp_dump)"; return 1; }
     case "$c" in
       *-drift)
         v2="$(grep -v '^## Status:' "$DP_PRIM/$DP_ITEM" | git hash-object --stdin | cut -c1-12)"
         [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "park" and .pause_reason == "scope_hold"' >/dev/null 2>&1 \
-          && printf '%s\n' "$seg" | grep -qF -- " scope_hold — requirement drift $DP_V..$v2 (${DP_ITEM#./}); " \
-          && ! printf '%s\n' "$seg" | grep -qF -- "$DP_RUNL" \
+          && grep -qF -- " scope_hold — requirement drift $DP_V..$v2 (${DP_ITEM#./}); " <<<"$seg" \
+          && ! grep -qF -- "$DP_RUNL" <<<"$seg" \
           || { LEG_MSG="lane $c ⇒ not the drift park: $(dp_dump)"; return 1; } ;;
       *)
         inv="/loomwright:supervisor --continue task: $DP_TID --non-interactive"
         [ "$f" = pending ] && inv="/loomwright:supervisor job: .supervisor/jobs/pending/$DP_TID.md --non-interactive"
-        dp_inv_ok "$inv" && printf '%s\n' "$seg" | grep -qF -- " died phase resumed " \
+        dp_inv_ok "$inv" && grep -qF -- " died phase resumed " <<<"$seg" \
           || { LEG_MSG="lane $c ⇒ not the resume: $(dp_dump)"; return 1; } ;;
     esac
   done
@@ -244,6 +265,8 @@ LEG_MSG=""; if leg_dp6 "$DRIVER"; then ok "DP6 (AC9): the brief in done/, failed
 else no "DP6: $LEG_MSG"; fi
 LEG_MSG=""; if leg_dp7 "$DRIVER"; then ok "DP7 (AC10): a third died re-pick ⇒ parked no_pr_stop phase_died_resume_limit, nothing spawned, run lock released, _lanes_no_pr_stop_cause = phase_died_resume_limit; the next --resume re-plans (brief still in in-progress/)"
 else no "DP7: $LEG_MSG"; fi
+LEG_MSG=""; if leg_dp9 "$DRIVER"; then ok "DP9 (AC10): a resume line whose segment never reached the Supervisor RUN line is not counted ⇒ one spawned-and-died resume re-picks as 'died resume 2 of 2', not the phase_died_resume_limit park"
+else no "DP9: $LEG_MSG"; fi
 LEG_MSG=""; if leg_dp8 "$DRIVER"; then ok "DP8 (AC4): a lane resumed either way carries the save's requirement version into the new segment; unchanged ⇒ the Supervisor spawn, changed ⇒ the scope_hold drift park, nothing spawned"
 else no "DP8: $LEG_MSG"; fi
 
@@ -258,11 +281,12 @@ dp_mutant() { # <name> <leg> <anchor> <replacement> [<case>…] — each new gua
 if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
   dp_mutant pending-class leg_dp2 '  elif [ -f "$ROOT/.supervisor/jobs/pending/$nm.md" ]; then c=pending;' '  elif false; then c=pending;'
   dp_mutant supervisor-run-line leg_dp4 '      if (!rs) exit' '      if (0) exit' in-progress
-  dp_mutant brief-per-segment leg_dp3 'cur = (p == i); sup = 0; next }' 'cur = (p == i); sup = 0; b = ""; next }'
+  dp_mutant brief-per-segment leg_dp3 'cur = (p == i); sup = 0; pend = 0; next }' 'cur = (p == i); sup = 0; pend = 0; b = ""; next }'
   dp_mutant segment-brief leg_dp2 '{ b = substr(x, 20); sub(/ .*/, "", b) } }' '{ } }'
   dp_mutant not-resumed-line leg_dp6 'ns_once once_pk_died ns_progress "$(ns_ts) died phase not resumed — $db is ${dc#gone:}; re-planning with Launch Pad" || return 1' ':' done
   dp_mutant bound leg_dp7 'NS_DIED_RESUMES=2' 'NS_DIED_RESUMES=9'
   dp_mutant limit-supersedes leg_dp7 'else if (index(x, "parked no_pr_stop — phase_died_resume_limit") == 1) later = 1' 'else if (0) later = 1'
+  dp_mutant count-spawned-only leg_dp9 '{ b = substr(x, 20); sub(/ .*/, "", b); pend = 1 }' '{ b = substr(x, 20); sub(/ .*/, "", b); n++ }'
   dp_mutant lane-carry leg_dp8 'if ns_lane; then ns_once once_pk_died_reqver ns_req_version_carry || return 1; fi' ':' pending
   dp_mutant resume-line leg_dp1 'ns_once once_pk_died ns_progress "$(ns_ts) died phase resumed $db — $dc; the Supervisor phase died with no PR ($dw); died resume $((dn + 1)) of $NS_DIED_RESUMES" || return 1' ':'
 fi

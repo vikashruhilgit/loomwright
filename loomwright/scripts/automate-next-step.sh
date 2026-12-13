@@ -3270,22 +3270,24 @@ NS_DIED_RESUMES=2
 # Pad phase never writes it, so its died line re-plans even when an earlier segment saved a brief. <brief> is the
 # latest brief record across the item's segments at that line (`launch-pad saved`, `brief resumed`, `died phase
 # resumed`), so a checkpoint → `--continue` re-pick → died chain still finds it; <task> the line's `--continue task:
-# <id>`, else `-`; <resumes> the `died phase resumed` lines between the last save (or Revise) and that line — the
-# resumes that ran and died; <why> its parenthetical. A newer plan after it (a save, a Revise) or the limit park
-# (`parked no_pr_stop — phase_died_resume_limit`) ends it, as a later save ends a checkpoint: nothing
+# <id>`, else `-`; <resumes> the `died phase resumed` lines between the last save (or Revise) and that line whose own
+# segment then reached the Supervisor RUN line — the resumes that spawned and died (a resume that stopped before the
+# spawn — a scope_hold, an exit-2 RUN refusal — is not counted); <why> its parenthetical. A newer plan after it (a
+# save, a Revise) or the limit park (`parked no_pr_stop — phase_died_resume_limit`) ends it, as a later save ends a
+# checkpoint: nothing
 ns_died_rec() {
   ns_section '## Progress' | NS_I="${ITEM#./}" awk '
     BEGIN { i = ENVIRON["NS_I"] }
     { x = $0; sub(/^- /, "", x); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
-      if (index(x, "picked ") == 1) { p = substr(x, 8); sub(/[ ;,].*/, "", p); sub(/^\.\//, "", p); cur = (p == i); sup = 0; next }
+      if (index(x, "picked ") == 1) { p = substr(x, 8); sub(/[ ;,].*/, "", p); sub(/^\.\//, "", p); cur = (p == i); sup = 0; pend = 0; next }
       if (!cur) next
       if (index(x, "ran /autonomous") == 1) { last = x; rb = b; rs = sup; rn = n; sup = 0; later = 0 }
-      else if (index(x, "launch-pad saved ") == 1) { b = substr(x, 18); n = 0; sup = 0; later = 1 }
-      else if (index(x, "scope re-gate released (revise") == 1) { n = 0; sup = 0; later = 1 }
+      else if (index(x, "launch-pad saved ") == 1) { b = substr(x, 18); n = 0; sup = 0; pend = 0; later = 1 }
+      else if (index(x, "scope re-gate released (revise") == 1) { n = 0; sup = 0; pend = 0; later = 1 }
       else if (index(x, "brief resumed ") == 1) { b = substr(x, 15); sub(/ .*/, "", b) }
-      else if (index(x, "died phase resumed ") == 1) { b = substr(x, 20); sub(/ .*/, "", b); n++ }
+      else if (index(x, "died phase resumed ") == 1) { b = substr(x, 20); sub(/ .*/, "", b); pend = 1 }
       else if (index(x, "parked no_pr_stop — phase_died_resume_limit") == 1) later = 1
-      else if (index(x, "auto_review suppressed (backup ") == 1 && index(x, "— running the supervisor phase (fresh session") > 0) sup = 1 }
+      else if (index(x, "auto_review suppressed (backup ") == 1 && index(x, "— running the supervisor phase (fresh session") > 0) { sup = 1; if (pend) { n++; pend = 0 } } }
     END {
       if (later || index(last, "ran /autonomous — no PR: phase_died (") != 1) exit
       if (!rs) exit
