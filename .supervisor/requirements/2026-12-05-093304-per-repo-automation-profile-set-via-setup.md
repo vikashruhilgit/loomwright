@@ -1,6 +1,7 @@
 # A per-repo automation profile (merge, continue, cleanup), set through `/setup automate`
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1185
 
 Source: owner request, 2026-12-05 — "LW should merge the PR based on project configuration … check all again that CI and review are good, merge it itself and move on to the next"; cleanup and "start a new session / release the lock" should also be configuration.
 
@@ -104,3 +105,9 @@ loomwright/skills/automate-loop/per-item-loop.md
 loomwright/docs/prompt-token-budgets.json
 loomwright/docs/ARCHITECTURE_CONTRACTS.md
 changelog.d/per-repo-automation-profile.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-13T21:25:53Z
+- **Brief:** .supervisor/jobs/done/2026-12-13-per-repo-automation-profile.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1185
