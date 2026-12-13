@@ -27,6 +27,8 @@
 #          answered human by decide under a policy naming it; MUTATION CONTROL — flipped to `allowed` ⇒ (sc1) FAILS
 #   (ov)   AUT-OVERLAP (the coordinator's lane scope re-gate) is human-only with its four labels and in
 #          LANE_GATES.md; MUTATION CONTROL — flipped to `allowed` ⇒ (ov1) FAILS
+#   (ovo)  AUT-OVERLAP's Serialize is optional — the multi-lane ask without it passes the catalog label
+#          check, an ask missing a required label fails it; MUTATION CONTROL — the `?` removed ⇒ (ovo1) FAILS
 #   (dr)   AUT-DRIFT (the coordinator's requirement-drift question) is human-only with its three labels, in
 #          LANE_GATES.md, refused by wave-set; MUTATION CONTROL — flipped to `allowed` ⇒ (dr1) FAILS
 #   (ro)   resolve's --stamp-state read executes no check (a marker-writing must-check leaves no marker)
@@ -509,12 +511,12 @@ jq -n --argjson a "$OV_CANON" --arg s "$(_t_sha "$OV_CANON")" '{policy_sha: $s, 
 Q_OV="$(q1 AUT-OVERLAP '["Serialize","Continue in parallel","Defer to next wave","Revise"]')"
 ov_check() {
   [ "$(bash "$1" catalog 2>/dev/null | awk -F'\t' '$1 == "AUT-OVERLAP" { print $1 "\t" $2 "\t" $3 }')" \
-      = "AUT-OVERLAP${TAB}human-only${TAB}Serialize|Continue in parallel|Defer to next wave|Revise" ] \
+      = "AUT-OVERLAP${TAB}human-only${TAB}Serialize?|Continue in parallel|Defer to next wave|Revise" ] \
     && [ "$(bash "$1" decide "$Q_OV" --policy-json "$ROOT/pol-ov.json" 2>/dev/null)" = "human" ]
 }
 ov_check "$LP" && ok "(ov1) AUT-OVERLAP is human-only with its four labels and decide answers human under a policy naming it" \
   || no "(ov1) AUT-OVERLAP is not human-only, or decide auto-answered it: catalog=[$(bash "$LP" catalog | grep '^AUT-OVERLAP')]"
-grep -qF '| `AUT-OVERLAP` | human-only | `Serialize` · `Continue in parallel` · `Defer to next wave` · `Revise` |' "$MD" \
+grep -qF '| `AUT-OVERLAP` | human-only | `Serialize?` · `Continue in parallel` · `Defer to next wave` · `Revise` |' "$MD" \
   && ok "(ov2) LANE_GATES.md's generated table carries the AUT-OVERLAP row" || no "(ov2) AUT-OVERLAP row missing from $MD"
 MUT_OV="$ROOT/lane-policy.mut-ov.sh"
 sed '/_lp_row AUT-OVERLAP /s/human-only/allowed   /' "$LP" > "$MUT_OV"
@@ -524,6 +526,48 @@ if [ -s "$MUT_OV" ] && ! cmp -s "$LP" "$MUT_OV" && bash -n "$MUT_OV" 2>/dev/null
 else
   no "(ov3) the AUT-OVERLAP mutation did not land cleanly"
 fi
+
+# ============================================================================
+echo "== (ovo) AUT-OVERLAP's Serialize is optional — the multi-lane overlap ask =="
+# Run automate-2026-12-09-005520, card #154: L10 shared files with BOTH L11 and L12, so the coordinator
+# (automate-lanes.d/scope.sh _lanes_sg_question) asked AUT-OVERLAP with no Serialize — it waits for ONE other
+# lane — and a host checking the card's labels against a catalog that listed Serialize as required rejected a
+# valid question. The catalog marks Serialize `?`: the ask offers every label or exactly the non-`?` core.
+# decide's set match (the full labels or the core) is the label check; it runs only for a policy-answerable
+# row, so these legs reach it through a copy with AUT-OVERLAP's tier flipped to `allowed` — the labels and the
+# match code are the real ones. The real human-only row still sends every AUT-OVERLAP ask to the human (ov1).
+MUT_OVA="$ROOT/lane-policy.ovo-allowed.sh"
+sed '/_lp_row AUT-OVERLAP /s/human-only/allowed   /' "$LP" > "$MUT_OVA"
+Q_OVO_CORE="$(q1 AUT-OVERLAP '["Continue in parallel","Defer to next wave","Revise"]')"
+Q_OVO_FULL="$(q1 AUT-OVERLAP '["Serialize","Continue in parallel","Defer to next wave","Revise"]')"
+Q_OVO_NOREV="$(q1 AUT-OVERLAP '["Serialize","Continue in parallel","Defer to next wave"]')"
+Q_OVO_NOREV_CORE="$(q1 AUT-OVERLAP '["Continue in parallel","Defer to next wave"]')"
+ovo_dec() { bash "$1" decide "$2" --policy-json "$ROOT/pol-ov.json" 2>/dev/null; }
+if grep -qF '_lp_row AUT-OVERLAP  allowed ' "$MUT_OVA" && bash -n "$MUT_OVA" 2>/dev/null; then
+  [ "$(ovo_dec "$MUT_OVA" "$Q_OVO_CORE")" = '{"0":"Continue in parallel"}' ] \
+    && ok "(ovo1) the multi-lane ask without Serialize passes the catalog label check" \
+    || no "(ovo1) the multi-lane ask without Serialize failed the label check: $(ovo_dec "$MUT_OVA" "$Q_OVO_CORE")"
+  [ "$(ovo_dec "$MUT_OVA" "$Q_OVO_FULL")" = '{"0":"Continue in parallel"}' ] \
+    && ok "(ovo2) the one-other-lane ask with Serialize still passes it" || no "(ovo2) $(ovo_dec "$MUT_OVA" "$Q_OVO_FULL")"
+  [ "$(ovo_dec "$MUT_OVA" "$Q_OVO_NOREV")" = "human" ] \
+    && ok "(ovo3) an ask missing the required Revise fails it (human)" || no "(ovo3) $(ovo_dec "$MUT_OVA" "$Q_OVO_NOREV")"
+  [ "$(ovo_dec "$MUT_OVA" "$Q_OVO_NOREV_CORE")" = "human" ] \
+    && ok "(ovo4) an ask missing Revise and Serialize fails it (human)" || no "(ovo4) $(ovo_dec "$MUT_OVA" "$Q_OVO_NOREV_CORE")"
+  # (ovo5) MUTATION CONTROL: Serialize required again (the `?` removed) ⇒ (ovo1) fails — card #154's rejection.
+  MUT_OVR="$ROOT/lane-policy.ovo-required.sh"
+  sed "/_lp_row AUT-OVERLAP /s/'Serialize?|/'Serialize|/" "$MUT_OVA" > "$MUT_OVR"
+  if ! cmp -s "$MUT_OVA" "$MUT_OVR" && bash -n "$MUT_OVR" 2>/dev/null && grep -qF "_lp_row AUT-OVERLAP  allowed    'Serialize|" "$MUT_OVR"; then
+    [ "$(ovo_dec "$MUT_OVR" "$Q_OVO_CORE")" = "human" ] \
+      && ok "(ovo5) CONFIRMED: with Serialize required the multi-lane ask fails the label check — (ovo1) is load-bearing" \
+      || no "(ovo5) REFUTED: with Serialize required the multi-lane ask still passes — (ovo1) is vacuous"
+  else
+    no "(ovo5) the Serialize-required mutation did not land cleanly"
+  fi
+else
+  no "(ovo) the AUT-OVERLAP allowed-tier copy did not land cleanly"
+fi
+[ "$(bash "$LP" decide "$Q_OVO_CORE" --policy-json "$ROOT/pol-ov.json" 2>/dev/null)" = "human" ] \
+  && ok "(ovo6) the real human-only row still sends the multi-lane ask to the human" || no "(ovo6) decide auto-answered a human-only AUT-OVERLAP ask"
 
 # ============================================================================
 echo "== (dr) AUT-DRIFT — the coordinator's requirement-drift question is human-only =="
