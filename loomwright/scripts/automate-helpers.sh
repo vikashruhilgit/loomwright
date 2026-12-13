@@ -582,8 +582,9 @@ _ge_protection_class() {
 #           `"$(dirname "$0")/automate-lanes.sh" merge-overlap-policy get [--repo <owner/name>] --json`
 #           (the repo the PR url names, as merge-overlap resolves it): `off` ⇒ holds silently, without
 #           the check — merge-overlap is never run. When the sibling gives no mode (absent or failing)
-#           the gate reads the repo's stored policy file ITSELF (`_ge_ov_stored_mode`, the same store), so
-#           the sibling absent under `refuse` still parks. Otherwise it invokes the sibling's
+#           the gate reads the repo's stored policy itself through the sibling's own store reader
+#           (`_ge_ov_stored_mode` sources automate-lanes.d/overlap.sh), so the entry point absent under
+#           `refuse` still parks. Otherwise it invokes the sibling's
 #           `merge-overlap <url> --json` (no ctx input feeds it; a ctx `merge_overlap` key is refused as
 #           gate-owned), whose usable document's `.policy.mode` wins. Only a policy that is not stored,
 #           or cannot be read at all, is `warn` — the store's own default, as `merge-overlap-policy get` says. `refuse` with `conflict_grade ==
@@ -594,24 +595,16 @@ _ge_protection_class() {
 #           `merge-overlap: <summary>` line before the verdict, which the driver carries onto its
 #           Progress line (never silent). A `simple` conflict never parks: the lane resolves it at its
 #           next base merge. New reason: merge_overlap.
-# _ge_ov_stored_mode <owner/name> — the repo's STORED merge-overlap mode, read straight from the policy store with no
-# sibling: the same store and file automate-lanes.d/overlap.sh `_lanes_ov_policy` reads ($LOOMWRIGHT_MERGE_OVERLAP_DIR,
-# else $HERMETIC_SHIM_DIR/merge-overlap under HERMETIC_TEST_ENV=1, else ~/.claude/loomwright/merge-overlap;
-# policy/<owner>__<name>.json, `.mode`). Prints warn|refuse|off, or nothing when no policy is stored or it cannot be read
-# (no store, no file, unreadable, a mode not understood) — the reader's own answer there is its default, `warn`.
-# test-automate-helpers 06b V16 pins it against the real `merge-overlap-policy get` case by case.
+# _ge_ov_stored_mode <owner/name> — the repo's STORED merge-overlap mode, read without the automate-lanes.sh entry point
+# by the sibling's OWN store reader: it sources automate-lanes.d/overlap.sh (function definitions only) in a subshell and
+# asks `_lanes_ov_policy`, the one reader `merge-overlap-policy get` and merge-overlap use, so the store path and the
+# file's reading live in one place. Prints warn|refuse|off (`warn` is that reader's own answer for no store, no file,
+# an unreadable file or a mode not understood), or nothing when there is no repo or the module itself is absent.
 _ge_ov_stored_mode() {
-  local repo="$1" d f m
-  [ -n "$repo" ] || return 0
-  if [ -n "${LOOMWRIGHT_MERGE_OVERLAP_DIR:-}" ]; then d="$LOOMWRIGHT_MERGE_OVERLAP_DIR"
-  elif [ "${HERMETIC_TEST_ENV:-}" = 1 ]; then
-    [ -n "${HERMETIC_SHIM_DIR:-}" ] && [ -d "$HERMETIC_SHIM_DIR" ] || return 0
-    d="$HERMETIC_SHIM_DIR/merge-overlap"
-  elif [ -n "${HOME:-}" ]; then d="$HOME/.claude/loomwright/merge-overlap"
-  else return 0; fi
-  f="$d/policy/$(printf '%s' "$repo" | sed 's#/#__#').json"
-  [ -f "$f" ] || return 0
-  m="$("$JQ" -r '.mode // empty' "$f" 2>/dev/null)" || m=""
+  local repo="$1" mod m
+  mod="$(dirname "$0")/automate-lanes.d/overlap.sh"
+  [ -n "$repo" ] && [ -f "$mod" ] || return 0
+  m="$( ( . "$mod" >/dev/null 2>&1 || exit 0; _lanes_ov_policy "$repo" ) 2>/dev/null | head -n1 | cut -f1 )"
   case "$m" in warn|refuse|off) printf '%s' "$m" ;; esac
   return 0
 }
@@ -624,8 +617,9 @@ _ge_merge_overlap() {
   # The policy FIRST, resolved the way merge-overlap resolves it (the PR url's owner/name, else the root's origin;
   # the same per-repo store): `off` holds silently WITHOUT the check, so the check is never run for an `off` repo.
   # The sibling's `merge-overlap-policy get` is asked first; when it gives no mode (the sibling absent or failing)
-  # the gate reads the stored policy ITSELF, so an absent sibling under `refuse` still parks (fail CLOSED).
-  # Only a policy that is not stored or cannot be read at all is `warn`, the store's own default.
+  # the gate reads the stored policy itself through the sibling's store reader module, so an absent entry point under
+  # `refuse` still parks (fail CLOSED). Only a policy that is not stored or cannot be read at all — or no reader at
+  # all, the whole sibling missing — is `warn`, the store's own default; that case still prints "could not check".
   if [ -f "$lh" ]; then
     mode="$(cd "$root" 2>/dev/null && bash "$lh" merge-overlap-policy get ${slug:+--repo "$slug"} --json 2>/dev/null | "$JQ" -r '.mode // empty' 2>/dev/null)"
   fi
