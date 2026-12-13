@@ -72,6 +72,10 @@
 #       draft past the threshold ⇒ exactly followup-nudge's line (fn1); younger ⇒ zero bytes (fn2);
 #       a hung reader ⇒ killed at LOOMWRIGHT_SR_FOLLOWUP_TIMEOUT, no line, rc 0 (fn3); the pin
 #       mutation (the startup_arm_emit call deleted), gated (fn4).
+#   (sb1)-(sb3) the startup size bound: all eight blocks firing with enough leftover worktrees to
+#       pass 8000 characters ⇒ one envelope of at most 8000 (sb1); every one-line notice and the
+#       stranded block in full, the follow-up line still last (sb2); only worktree rows dropped, from
+#       the end, replaced by one "… and <k> more" line, plus a gated no-budget mutant (sb3).
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -631,8 +635,10 @@ echo
 # WITH prior context — and every fresh session was silent. The startup arm now
 # composes the stranded line with the curation line into ONE envelope, and the
 # groups below pin each obligation the header's SEAM NOTE names.
-STRANDED_MARK="**Stranded brief:**"
-STRANDED_BRIEF_LINE="**Stranded brief:** .supervisor/jobs/in-progress/b.md"
+STRANDED_MARK="**Finished work still filed as in progress:**"
+STRANDED_BRIEF_LINE="**Finished work still filed as in progress:** .supervisor/jobs/in-progress/b.md"
+# The W6 trailer up to the reconciler path (which differs per copied-hook dir).
+STRANDED_TRAILER="Do not resume these: their work is done, but the job file was never moved to .supervisor/jobs/done/. Move it with: \`bash "
 STRANDED_MARKER=".supervisor/.stranded-nudge-shown"
 SECTION1_STRANDED_HDR="### Stranded briefs — lifecycle move never ran (NOT resumable)"
 SECTION1_UNVERIFIED_HDR="### In-progress briefs (state UNVERIFIED — reconciler unavailable)"
@@ -730,9 +736,9 @@ test_stranded_fires_on_startup() {
   grep -qF -- "--repair" <<< "$ctx" \
     && ok "(o) additionalContext carries the --repair trailer" \
     || no "(o) --repair trailer missing: $ctx"
-  grep -qF -- "Not resumable" <<< "$ctx" \
-    && ok "(o) the trailer says NOT resumable (classification, never a completion claim)" \
-    || no "(o) 'Not resumable' wording missing: $ctx"
+  grep -qF -- "$STRANDED_TRAILER" <<< "$ctx" \
+    && ok "(o) the trailer says not to resume them and how to move the job file" \
+    || no "(o) trailer wording missing ('$STRANDED_TRAILER'): $ctx"
 }
 test_stranded_fires_on_startup
 
@@ -1059,7 +1065,7 @@ test_stranded_mutation_control() {
   esac
   # Exactly one \n between the halves: the char right before the stranded mark
   # is a newline and the one before THAT is not.
-  local before="${ctx%%\*\*Stranded brief:\*\**}"
+  local before="${ctx%%\*\*Finished work still filed as in progress:\*\**}"
   [ "${#before}" -lt "${#ctx}" ] && ok "(v/AC-13) the stranded line is present after the curation line" \
     || no "(v/AC-13) stranded line missing from the composed envelope: $ctx"
   case "$before" in
@@ -1077,7 +1083,7 @@ test_stranded_mutation_control() {
   [ "$(json_docs "$out")" = "1" ] && ok "(v/left-empty) one JSON document with the curation probe absent" \
     || no "(v/left-empty) expected one JSON document: $out"
   case "$ctx" in
-    "**Stranded brief:**"*) ok "(v/left-empty) additionalContext starts with the stranded line — no leading separator when the curation half is empty" ;;
+    "**Finished work still filed as in progress:**"*) ok "(v/left-empty) additionalContext starts with the stranded line — no leading separator when the curation half is empty" ;;
     *) no "(v/left-empty) unexpected leading bytes: $(printf '%s' "$ctx" | head -c 60)" ;;
   esac
   grep -qF -- "$CURATION_MARK" <<< "$ctx" && no "(v/left-empty) curation line present without its probe" \
@@ -1087,7 +1093,9 @@ test_stranded_mutation_control
 
 # ---------------------------------------------------------------------------
 echo "== (w) orphaned-worktrees section fires on startup AND resume when the sibling reports a row =="
-ORPHAN_HDR="### Orphaned worktrees (advisory)"
+ORPHAN_HDR="### Leftover working folders (worktrees)"
+# The W9 trailer (no row carries salvage), pinned whole.
+ORPHAN_TRAILER='These separate working folders for one task (worktrees) were made by an earlier run and never removed. See them with `git worktree list`; remove one you no longer need with `git worktree remove <path>`, or keep it and stop this reminder with the plugin'"'"'s `scripts/worktree-audit.sh note removed <abs-path>` run from this repo. Nothing here removes anything.'
 ORPHAN_ROW_PATH="/tmp/example-project-BD-15a"
 # stub_auditor <dir> <rows|""> — a sibling worktree-audit.sh whose `report` prints
 # exactly the given rows (or nothing). Everything else is a no-op.
@@ -1107,7 +1115,8 @@ test_orphans_fire() {
     grep -qF -- "$ORPHAN_HDR" <<< "$ctx" && ok "(w) $arm carries the orphaned-worktrees header" || no "(w) $arm header missing: $ctx"
     grep -qF -- "- $ORPHAN_ROW_PATH (branch: feature/BD-15a" <<< "$ctx" && ok "(w) $arm carries the row's path + branch" || no "(w) $arm row missing: $ctx"
     grep -qF -- 'git worktree remove <path>' <<< "$ctx" && ok "(w) $arm carries the by-hand hint" || no "(w) $arm hint missing"
-    grep -qF -- 'nothing here removes anything' <<< "$ctx" && ok "(w) $arm says it removes nothing" || no "(w) $arm removal disclaimer missing"
+    grep -qF -- 'Nothing here removes anything.' <<< "$ctx" && ok "(w) $arm says it removes nothing" || no "(w) $arm removal disclaimer missing"
+    grep -qxF -- "$ORPHAN_TRAILER" <<< "$ctx" && ok "(w) $arm carries the exact no-salvage trailer as a whole line" || no "(w) $arm exact trailer missing: $ctx"
   done
 }
 test_orphans_fire
@@ -1190,7 +1199,7 @@ test_orphans_header_mutant() {
   local d mut r ctx
   d="$(mktmp)"; copy_hook_full "$d"; stub_auditor "$d" "$ORPHAN_ROW"
   mut="$d/session-resume.sh"
-  sed -i.bak 's|### Orphaned worktrees (advisory)\\n||' "$mut" && rm -f "$mut.bak"
+  sed -i.bak 's|### Leftover working folders (worktrees)||' "$mut" && rm -f "$mut.bak"
   if gate_mutant "$HOOK" "$mut" "(y)"; then
     r="$(new_repo)"; make_plugin_active "$r"
     ctx="$(ctx_of "$(run_alt_hook_raw "$mut" "$r" startup)")"
@@ -1207,6 +1216,8 @@ echo "== (w2) any_salvage branch: a salvage-carrying row swaps the by-hand wordi
 # ORPHAN_SALVAGE_ROW mirrors worktree-audit.sh's real 7-field shape: the extra
 # `merged` + `salvage: N files` fields are ADDITIVE past the original 5.
 SALVAGE_MARK="salvage: 3 files"
+# The W10 trailer (some row carries salvage), pinned whole.
+ORPHAN_SALVAGE_TRAILER='These separate working folders for one task (worktrees) were made by an earlier run and never removed. A folder marked `salvage: N files` holds work that was never committed or pushed — save it first with `bash scripts/worktree-salvage.sh <path>` before removing anything; a folder marked only `merged` (no salvage) is safe to remove with `git worktree remove <path>`. See them with `git worktree list`; keep one and stop this reminder with the plugin'"'"'s `scripts/worktree-audit.sh note removed <abs-path>` run from this repo. Nothing here removes anything.'
 ORPHAN_SALVAGE_ROW="$(printf 'orphan\t%s\tfeature/BD-15a\t2026-09-11T12:00:00Z\t00893aaf-4c1e-4f6b-9a2d-1b3c5d7e9f01\tmerged\t%s\n' "$ORPHAN_ROW_PATH" "$SALVAGE_MARK")"
 test_orphans_salvage_fires() {
   local d r out ctx arm
@@ -1219,13 +1230,14 @@ test_orphans_salvage_fires() {
     grep -qF -- "$ORPHAN_HDR" <<< "$ctx" && ok "(w2) $arm carries the orphaned-worktrees header" || no "(w2) $arm header missing: $ctx"
     grep -qF -- "- $ORPHAN_ROW_PATH (branch: feature/BD-15a" <<< "$ctx" && ok "(w2) $arm carries the row's path + branch" || no "(w2) $arm row missing: $ctx"
     grep -qF -- "$SALVAGE_MARK" <<< "$ctx" && ok "(w2) $arm row carries the salvage count" || no "(w2) $arm salvage count missing: $ctx"
-    # (a) AC-7: no "remove by hand" removal instruction anywhere once ANY row
-    # in the report carries salvage bytes.
-    grep -qF -- "remove by hand" <<< "$ctx" && no "(w2) $arm STILL carries the by-hand removal instruction (AC-7 violation)" \
+    # (a) AC-7: no plain "remove one you no longer need" instruction anywhere once
+    # ANY row in the report carries salvage bytes.
+    grep -qF -- "remove one you no longer need" <<< "$ctx" && no "(w2) $arm STILL carries the by-hand removal instruction (AC-7 violation)" \
       || ok "(w2) $arm drops the by-hand removal instruction when salvage is present"
     # (b) the worktree-salvage.sh pointer/guidance DOES appear instead.
     grep -qF -- "worktree-salvage.sh" <<< "$ctx" && ok "(w2) $arm points at worktree-salvage.sh" || no "(w2) $arm missing the worktree-salvage.sh pointer"
-    grep -qF -- 'nothing here removes anything' <<< "$ctx" && ok "(w2) $arm still says it removes nothing" || no "(w2) $arm removal disclaimer missing"
+    grep -qF -- 'Nothing here removes anything.' <<< "$ctx" && ok "(w2) $arm still says it removes nothing" || no "(w2) $arm removal disclaimer missing"
+    grep -qxF -- "$ORPHAN_SALVAGE_TRAILER" <<< "$ctx" && ok "(w2) $arm carries the exact salvage trailer as a whole line" || no "(w2) $arm exact salvage trailer missing: $ctx"
   done
 }
 test_orphans_salvage_fires
@@ -1248,7 +1260,7 @@ test_orphans_merged_clean_regression() {
   trailerplain="${ctxplain##*$'\n'}"
   [ "$trailer" = "$trailerplain" ] && ok "(w3) merged-but-clean trailer wording is byte-for-byte identical to the plain-orphan trailer" \
     || no "(w3) trailer wording DIFFERS: merged-clean=[$trailer] plain=[$trailerplain]"
-  grep -qF -- "remove by hand" <<< "$ctx" && ok "(w3) merged-but-clean row still gets the original by-hand instruction" \
+  grep -qF -- "remove one you no longer need" <<< "$ctx" && ok "(w3) merged-but-clean row still gets the original by-hand instruction" \
     || no "(w3) by-hand instruction missing on a merged-but-clean row"
   grep -qF -- "worktree-salvage.sh" <<< "$ctx" && no "(w3) merged-but-clean row wrongly points at worktree-salvage.sh" \
     || ok "(w3) no worktree-salvage.sh pointer on a merged-but-clean row"
@@ -1258,7 +1270,7 @@ test_orphans_merged_clean_regression
 # ============================================================================
 # The MECHANICAL half (v15.84.0) — groups (z1)–(z4). A brief whose merge the
 # disk PROVES is moved to done/ by the hook itself (`--repair-merged`), on both
-# arms, and reported as `**Repaired brief:**` / a "### Repaired briefs" section.
+# arms, and reported as `**Finished job filed away:**` / a "### Repaired briefs" section.
 # A brief the disk can only stamp stranded_closed keeps the advisory path above
 # byte-for-byte (groups (o)–(v) are the regression fence for that).
 echo
@@ -1286,11 +1298,11 @@ test_repaired_on_startup() {
   [ "$(lastrc)" -eq 0 ] && ok "(z1) exits 0" || no "(z1) rc=$(lastrc)"
   [ -f "$r/.supervisor/jobs/done/2026-09-03-example-feature.md" ] && [ ! -f "$r/.supervisor/jobs/in-progress/2026-09-03-example-feature.md" ] \
     && ok "(z1) the brief was MOVED to done/ by the hook" || no "(z1) brief not moved (done: $(ls "$r/.supervisor/jobs/done" | tr '\n' ' '))"
-  grep -qF -- "**Repaired brief:** .supervisor/jobs/in-progress/2026-09-03-example-feature.md" <<< "$ctx" \
+  grep -qF -- "**Finished job filed away:** .supervisor/jobs/in-progress/2026-09-03-example-feature.md was moved to .supervisor/jobs/done/ at session start because its work had already finished — evidence: " <<< "$ctx" \
     && ok "(z1) additionalContext reports the repair by the brief's original path" || no "(z1) repaired line missing: $ctx"
   grep -qF -- "pull/42" <<< "$ctx" && ok "(z1) and carries the PR URL from the merge evidence" || no "(z1) PR URL missing: $ctx"
   grep -qF -- "$STRANDED_MARK" <<< "$ctx" && no "(z1) a repaired brief was ALSO reported stranded" || ok "(z1) no stranded line for a repaired brief"
-  grep -qF -- "Not resumable" <<< "$ctx" && no "(z1) the --repair trailer appeared with nothing left to repair" || ok "(z1) no --repair trailer when nothing is left stranded"
+  grep -qF -- "Do not resume these" <<< "$ctx" && no "(z1) the --repair trailer appeared with nothing left to repair" || ok "(z1) no --repair trailer when nothing is left stranded"
   [ -f "$r/$STRANDED_MARKER" ] && no "(z1) a repaired-only emission burned the 24h nudge window" || ok "(z1) repaired-only emission does not stamp the debounce marker"
   # Idempotent: a second startup with nothing left in in-progress/ is silent.
   ctx="$(run_hook_ctx "$r" startup)"
@@ -1307,7 +1319,7 @@ test_repair_ignores_debounce() {
   [ -f "$r/.supervisor/jobs/done/2026-09-03-example-feature.md" ] \
     && ok "(z2) merged brief moved despite the fresh nudge marker" || no "(z2) debounce blocked the mechanical move"
   [ -f "$r/.supervisor/jobs/in-progress/b.md" ] && ok "(z2) stranded_closed brief left in place (advisory-only state)" || no "(z2) --repair-merged moved a stranded_closed brief"
-  grep -qF -- "**Repaired brief:**" <<< "$ctx" && ok "(z2) repaired line reported" || no "(z2) repaired line missing: $ctx"
+  grep -qF -- "**Finished job filed away:**" <<< "$ctx" && ok "(z2) repaired line reported" || no "(z2) repaired line missing: $ctx"
   grep -qF -- "$STRANDED_MARK" <<< "$ctx" && no "(z2) debounced advisory leaked" || ok "(z2) the debounced stranded advisory stayed suppressed"
 }
 test_repair_ignores_debounce
@@ -1332,7 +1344,7 @@ test_optout_still_repairs() {
   ctx="$( cd "$r" && printf '{"source":"startup"}' | LOOMWRIGHT_STRANDED_NUDGE=0 bash "$HOOK" | jq -r '.hookSpecificOutput.additionalContext // ""' 2>/dev/null )"
   [ -f "$r/.supervisor/jobs/done/2026-09-03-example-feature.md" ] \
     && ok "(z5) merged brief moved with the nudge opted out" || no "(z5) the opt-out suppressed the mechanical move"
-  grep -qF -- "**Repaired brief:**" <<< "$ctx" && ok "(z5) repaired line still reported" || no "(z5) repaired line missing under opt-out: $ctx"
+  grep -qF -- "**Finished job filed away:**" <<< "$ctx" && ok "(z5) repaired line still reported" || no "(z5) repaired line missing under opt-out: $ctx"
   grep -qF -- "$STRANDED_MARK" <<< "$ctx" && no "(z5) the advisory leaked past the opt-out" || ok "(z5) the stranded_closed advisory stayed silenced"
   [ -f "$r/.supervisor/jobs/in-progress/b.md" ] && ok "(z5) stranded_closed still not moved" || no "(z5) opt-out path moved a stranded_closed brief"
 }
@@ -1538,7 +1550,7 @@ test_branch_mode_hint() {
   git -C "$r" remote add origin "https://unreachable.invalid/acme/widgets.git"
   printf '.supervisor/\n' > "$r/.gitignore"
   bash "$SCRIPT_DIR/setup-memory.sh" --root "$r" apply --branch-mode loomwright-meta >/dev/null 2>&1; rm -f "$r"/.gitignore.backup.*
-  hint='run history is on branch `loomwright-meta` and has not been pulled — run `meta-sync.sh pull`'
+  hint='past runs for this project are recorded on branch `loomwright-meta`, and this copy has not fetched them yet — get them with `meta-sync.sh pull`'
   ctx_s="$(PATH="$gshim:$PATH" run_hook_ctx "$r" startup)"
   n="$(printf '%s\n' "$ctx_s" | grep -cF "$hint")"
   [ "$n" = 1 ] && ok "branch mode: startup carries exactly ONE meta-base hint line" || no "branch mode: startup hint count=$n ctx='$ctx_s'"
@@ -1553,7 +1565,7 @@ test_branch_mode_hint() {
   make_plugin_active "$r"
   printf 'deadbeef\n' > "$r/.git/meta-base"
   ctx_s="$(run_hook_ctx "$r" startup)"; ctx_r="$(run_hook_ctx "$r" resume)"
-  if grep -qF 'has not been pulled' < <(printf '%s\n%s' "$ctx_s" "$ctx_r"); then no "branch mode: meta-base present still emits the hint"; else ok "branch mode: meta-base present ⇒ no hint line"; fi
+  if grep -qF 'has not fetched them yet' < <(printf '%s\n%s' "$ctx_s" "$ctx_r"); then no "branch mode: meta-base present still emits the hint"; else ok "branch mode: meta-base present ⇒ no hint line"; fi
   # Mode off ⇒ byte-identical to a copy of the hook whose hint function returns nothing.
   mutd="$(mktmp)"; cp "$SCRIPT_DIR"/*.sh "$SCRIPT_DIR"/*.py "$mutd/" 2>/dev/null; cp -R "$SCRIPT_DIR/setup-memory.d" "$mutd/"
   awk '/^meta_branch_hint_line\(\) \{$/ { print; print "  return 0"; next } { print }' "$HOOK" > "$mutd/session-resume.sh"
@@ -1631,7 +1643,7 @@ test_branch_mode_single_read
 # hook with no run-root.sh beside it reads $PWD. Every run exits 0.
 test_branch_mode_hint_run_root() {
   local p l gl hint n ctx sd
-  hint='run history is on branch `loomwright-meta` and has not been pulled — run `meta-sync.sh pull`'
+  hint='past runs for this project are recorded on branch `loomwright-meta`, and this copy has not fetched them yet — get them with `meta-sync.sh pull`'
   p="$(new_repo)"; printf '.supervisor/\n' > "$p/.gitignore"
   bash "$SCRIPT_DIR/setup-memory.sh" --root "$p" apply --branch-mode loomwright-meta >/dev/null 2>&1; rm -f "$p"/.gitignore.backup.*
   git -C "$p" add .gitignore >/dev/null 2>&1 && git -C "$p" commit -qm mode >/dev/null 2>&1
@@ -1723,7 +1735,7 @@ printf '# Automate Run: t\n## Status: done\n## Queue\n- [x] .supervisor/requirem
   > "$R/.supervisor/automate/automate-2026-09-01-100000.md"
 : > "$AGHLOG"; c="$(au_hook "$R" startup PATH="$AGH:$PATH")"
 [ "$(lastrc)" = 0 ] && [ ! -s "$AGHLOG" ] && ! grep -q 'merged but not closed out' <<<"$c" && ok "(zb) startup: zero gh calls, no merge check (the startup arm stays offline)" || no "(zb) startup gh calls: $(wc -l < "$AGHLOG")"
-grep -qxF -- '1 backlog items need a stamp — run /backlog --verify' <<<"$c" && ok "(zb) the backlog nudge ran in that same startup (its line printed) with gh still called zero times" || no "(zb) backlog nudge did not run: $c"
+grep -qxF -- 'Backlog items waiting for you to confirm whether they are done: 1. Check and mark them with /backlog --verify' <<<"$c" && ok "(zb) the backlog nudge ran in that same startup (its line printed) with gh still called zero times" || no "(zb) backlog nudge did not run: $c"
 # (zc) gh absent / failing / hanging ⇒ `merge state unverified`, exit 0.
 ULINE='automate: automate-a item q/7.md PR https://github.com/acme/w/pull/7 merge state unverified'
 c="$(au_hook "$R" resume LOOMWRIGHT_GH_BIN="$AGH/no-such-gh")"
@@ -1777,7 +1789,7 @@ sleep 1 & SPID=$!
 printf 'pid\t%s\npr_url\t%s\nstarted\tx\n' "$WPID" "$WPR" > "$R3/.supervisor/automate/automate-w.merge-watch"
 printf 'pid\t%s\npr_url\t%s\nstarted\tx\n' "$SPID" "https://github.com/acme/w/pull/32" > "$R3/.supervisor/automate/automate-recycled.merge-watch"
 printf 'pid\t999999\npr_url\t%s\nstarted\tx\n' "https://github.com/acme/w/pull/33" > "$R3/.supervisor/automate/automate-dead.merge-watch"
-WLINE="automate: merge watcher live pid=$WPID PR $WPR (run automate-w)"
+WLINE="automate: a background watcher (pid $WPID) is waiting for PR $WPR to be merged, then it finishes run automate-w"
 : > "$AGHLOG"
 for src in startup resume; do
   c="$(au_hook "$R3" "$src")"
@@ -1810,7 +1822,7 @@ echo "== (bp1)-(bp6) Background processes attention line (af/39g AC3): startup-a
 # sleeper is killed and its repo dir removed: the snapshot keeps it "running", the missing repo makes
 # it orphaned, and nothing is left alive for the ci-local leak gate.
 BP="$(mktmp)"; BPREG="$BP/reg"; mkdir -p "$BPREG"; BPSNAP="$BP/snap"
-BPLINE='**Background processes:** 1 item(s) need attention (0 overdue, 1 orphaned, 0 unregistered) — inspect with `proc-registry.sh list --scan`; stop registered ones with `proc-registry.sh reap` (dry run first), unregistered ones with `/janitor`'
+BPLINE='**Background processes:** 1 need a look — 0 running longer than expected, 1 still running after the process that started them ended, 0 that look like the plugin'"'"'s but are not in its process list. List them with `proc-registry.sh list --scan`; stop the plugin'"'"'s own with `proc-registry.sh reap` (without --apply it only shows what it would stop), and the others with `/janitor`'
 mkdir -p "$BP/gone-repo"
 sleep 300 & BPPID=$!
 LOOMWRIGHT_PROC_REGISTRY_DIR="$BPREG" bash "$SCRIPT_DIR/proc-registry.sh" register --pid "$BPPID" --kind lane \
@@ -1862,18 +1874,18 @@ if [ "$(ls "$BPREG"/*.json 2>/dev/null | wc -l | tr -d ' ')" = 1 ] && [ -s "$BPS
   BPU="$BP/unreg-snap"
   printf '900201 1 Mon Jan  1 00:00:00 2001 2-00:00:00 bash /opt/lw/loomwright/scripts/leaked.sh\n' > "$BPU"
   c="$(ctx_of "$(bp_hook "$HOOK" "$BPR" startup LOOMWRIGHT_PROC_REGISTRY_DIR="$BPEMPTY" LOOMWRIGHT_PROC_PS_SNAPSHOT="$BPU")")"
-  grep -qxF -- '**Background processes:** 1 item(s) need attention (0 overdue, 0 orphaned, 1 unregistered) — inspect with `proc-registry.sh list --scan`; stop registered ones with `proc-registry.sh reap` (dry run first), unregistered ones with `/janitor`' <<<"$c" \
+  grep -qxF -- '**Background processes:** 1 need a look — 0 running longer than expected, 0 still running after the process that started them ended, 1 that look like the plugin'"'"'s but are not in its process list. List them with `proc-registry.sh list --scan`; stop the plugin'"'"'s own with `proc-registry.sh reap` (without --apply it only shows what it would stop), and the others with `/janitor`' <<<"$c" \
     && ok "(bp5) an unregistered look-alike alone ⇒ the line, counted as unregistered" || no "(bp5) ctx: $c"
   BPPLAIN="$(new_repo)"
   raw="$(bp_hook "$HOOK" "$BPPLAIN" startup)"
   [ "$(lastrc)" = 0 ] && [ -z "$raw" ] && ok "(bp5) a repo with no .supervisor/ stays silent even with an orphaned entry" || no "(bp5) plain repo printed: $raw"
-  # (bp6) mutation controls (every mutant gated first). M1: delete `need attention` ⇒ (bp1) red.
+  # (bp6) mutation controls (every mutant gated first). M1: delete `need a look` ⇒ (bp1) red.
   # M2: treat an unavailable summary as one item ⇒ (bp4) red.
   BPM="$(mktmp)"; cp "$SCRIPT_DIR"/*.sh "$BPM/" 2>/dev/null
-  sed 's/need attention//' "$HOOK" > "$BPM/session-resume.sh"
-  if gate_mutant "$HOOK" "$BPM/session-resume.sh" "(bp6) M1 'need attention' deleted"; then
+  sed 's/need a look//' "$HOOK" > "$BPM/session-resume.sh"
+  if gate_mutant "$HOOK" "$BPM/session-resume.sh" "(bp6) M1 'need a look' deleted"; then
     c="$(ctx_of "$(bp_hook "$BPM/session-resume.sh" "$BPR" startup)")"
-    ! grep -qxF -- "$BPLINE" <<<"$c" && ok "(bp6) M1: without 'need attention' the (bp1) exact-line assertion turns red" || no "(bp6) M1 did not discriminate"
+    ! grep -qxF -- "$BPLINE" <<<"$c" && ok "(bp6) M1: without 'need a look' the (bp1) exact-line assertion turns red" || no "(bp6) M1 did not discriminate"
   fi
   sed 's/^  case "\$line" in \*" entries: "\*.*$/  case "$line" in *"summary — unavailable"*) line="proc-registry: summary — 1 entries: 0 running, 1 overdue, 0 orphaned, 0 finished" ;; esac  # mutant: unavailable = 1 item/' \
     "$HOOK" > "$BPM/session-resume.sh"
@@ -1893,7 +1905,7 @@ echo "== (bn1)-(bn6) backlog stamp nudge (parallel-automate/25): startup-arm blo
 # totals.merged_unstamped + totals.conflict. Real-reader legs run $HOOK in place (real siblings);
 # reader-stub legs copy the hook beside a stub automate-helpers.sh (bn_dir) that logs every call
 # and then execs the real reader, fails, prints non-JSON or hangs, per BN_MODE.
-BNLINE='1 backlog items need a stamp — run /backlog --verify'
+BNLINE='Backlog items waiting for you to confirm whether they are done: 1. Check and mark them with /backlog --verify'
 BNMARK='.supervisor/.backlog-nudge-shown'
 BNTODAY="$(date +%Y-%m-%d)"
 BNYDAY="$(date -v-1d +%Y-%m-%d 2>/dev/null || date -d yesterday +%Y-%m-%d 2>/dev/null || echo 2000-01-01)"
@@ -2122,6 +2134,80 @@ if gate_mutant "$HOOK" "$BM/fn4.sh" "(fn4) followup_nudge_line call deleted"; th
   c="$(ctx_of "$(run_alt_hook_raw "$BD/session-resume.sh" "$FF" startup LOOMWRIGHT_FOLLOWUP_NOW="$((FN_MT + 20 * 86400))" LOOMWRIGHT_FOLLOWUP_NUDGE_DAYS=14)")"
   [ "$c" != "$FNLINE" ] && ok "(fn4) without the call the (fn1) exact-line assertion turns red" || no "(fn4) did not discriminate: ctx=$c"
 fi
+
+echo "== (sb1)-(sb3) startup size bound: all eight blocks at once, past 8000 characters ⇒ only leftover-worktree rows give way =="
+# One repo where every startup block fires: curation, stranded, SB_ROWS leftover worktrees (a stub
+# auditor), the branch-mode run-history hint, a live merge watcher, the (bp) registry's orphaned
+# entry, the (bn) merged_unstamped item and the (fn) follow-up draft. The hook copy sits among
+# symlinks to the real siblings, so only worktree-audit.sh is a stub.
+SB_ROWS=80
+sb_dir() { # <hook> — prints a dir with a copy of <hook>, the real siblings (symlinked) and the stub auditor
+  local d f; d="$(mktmp)"
+  for f in "$SCRIPT_DIR"/*; do ln -s "$f" "$d/" 2>/dev/null; done
+  rm -f "$d/session-resume.sh" "$d/worktree-audit.sh"; cp "$1" "$d/session-resume.sh"
+  stub_auditor "$d" "$(for i in $(seq 1 "$SB_ROWS"); do printf 'orphan\t/tmp/sb-wt-%03d-example-project-feature-branch\tfeature/sb-%03d\t2026-09-11T12:00:00Z\t00893aaf-4c1e-4f6b-9a2d-1b3c5d7e9f01\n' "$i" "$i"; done)"
+  printf '%s' "$d"
+}
+sb_repo() { # <watcher pid> <pr url> — prints a fresh repo where all eight blocks fire
+  local r; r="$(new_repo)"; make_plugin_active "$r"; printf '.supervisor/\n' > "$r/.gitignore"
+  bash "$SCRIPT_DIR/setup-memory.sh" --root "$r" apply --branch-mode loomwright-meta >/dev/null 2>&1; rm -f "$r"/.gitignore.backup.*
+  make_curation_pending "$r"; make_stranded_fixture "$r"; bn_tree "$r"; fn_tree "$r"
+  printf 'pid\t%s\npr_url\t%s\nstarted\tx\n' "$1" "$2" > "$r/.supervisor/automate/automate-sb.merge-watch"
+  printf '%s' "$r"
+}
+sb_run() { # <hook dir> <repo> — raw stdout; rc to RCFILE
+  run_alt_hook_raw "$1/session-resume.sh" "$2" startup LOOMWRIGHT_PROC_REGISTRY_DIR="$BPREG" LOOMWRIGHT_PROC_PS_SNAPSHOT="$BPSNAP" \
+    LOOMWRIGHT_FOLLOWUP_NOW="$((FN_MT + 20 * 86400))" LOOMWRIGHT_FOLLOWUP_NUDGE_DAYS=14
+}
+SB_MORE_ERE='^- … and [0-9]+ more — see them with `git worktree list`$'
+SBPR="https://github.com/acme/w/pull/41"
+SBW="$(mktmp)"; printf '#!/usr/bin/env bash\nwhile :; do sleep 1; done\n' > "$SBW/automate-merge-watch.sh"
+bash "$SBW/automate-merge-watch.sh" x q/41.md "$SBPR" & SBPID=$!
+SBWLINE="automate: a background watcher (pid $SBPID) is waiting for PR $SBPR to be merged, then it finishes run automate-sb"
+if [ "$(ls "$BPREG"/*.json 2>/dev/null | wc -l | tr -d ' ')" = 1 ] && [ -s "$BPSNAP" ]; then
+  SBD="$(sb_dir "$HOOK")"; SBR="$(sb_repo "$SBPID" "$SBPR")"
+  # The curation line, read independently BEFORE the hook stamps its marker.
+  SBCUR="$(cd "$SBR" && bash "$SCRIPT_DIR/curation-status.sh" nudge 2>/dev/null)"
+  raw="$(sb_run "$SBD" "$SBR")"; c="$(ctx_of "$raw")"
+  n="$(printf '%s' "$c" | jq -Rs 'length' 2>/dev/null)"   # characters, as the envelope's field counts them
+  # (sb1) one envelope, rc 0, at most 8000 characters.
+  [ "$(lastrc)" = 0 ] && [ "$(json_docs "$raw")" = 1 ] && [ -n "$n" ] && [ "$n" -le 8000 ] \
+    && ok "(sb1) all eight blocks ⇒ ONE envelope of $n characters (≤ 8000), rc 0" || no "(sb1) rc=$(lastrc) docs=$(json_docs "$raw") length=$n"
+  # (sb2) every one-line notice and the stranded block are there in full, in the arm's order.
+  sb_has() { grep -qxF -- "$2" <<<"$c" && ok "(sb2) $1 present in full" || no "(sb2) $1 missing or cut: [$2]"; }
+  [ -n "$SBCUR" ] && ok "(sb2) fixture: the curation probe prints a line" || no "(sb2) fixture: no curation line"
+  sb_has "the curation line" "$SBCUR"
+  grep -qF -- "$STRANDED_BRIEF_LINE — evidence: " <<<"$c" && grep -qF -- "$STRANDED_TRAILER" <<<"$c" \
+    && ok "(sb2) the stranded line and its trailer present" || no "(sb2) stranded block missing"
+  sb_has "the run-history hint" '**Run history:** past runs for this project are recorded on branch `loomwright-meta`, and this copy has not fetched them yet — get them with `meta-sync.sh pull` (the plugin'"'"'s `scripts/meta-sync.sh pull --branch loomwright-meta`)'
+  sb_has "the watcher line" "$SBWLINE"
+  sb_has "the background-processes line" "$BPLINE"
+  grep -qxE -- '^Backlog items waiting for you to confirm whether they are done: [0-9]+\. Check and mark them with /backlog --verify$' <<<"$c" \
+    && ok "(sb2) the backlog line present in full" || no "(sb2) backlog line missing or cut"
+  [ "${c##*$'\n'}" = "$FNLINE" ] && ok "(sb2) the follow-up line is present in full and still LAST" || no "(sb2) last line is not the follow-up line: [${c##*$'\n'}]"
+  # (sb3) only leftover-worktree rows were dropped: from the end, replaced by ONE "… and <k> more" line.
+  shown="$(grep -c '^- /tmp/sb-wt-' <<<"$c")"; more="$(grep -E -- "$SB_MORE_ERE" <<<"$c")"
+  k="$(sed -n 's/^- … and \([0-9][0-9]*\) more — .*/\1/p' <<<"$more")"
+  [ "$(grep -cE -- "$SB_MORE_ERE" <<<"$c")" = 1 ] && [ -n "$k" ] && [ "$k" -ge 1 ] && [ $((shown + k)) = "$SB_ROWS" ] \
+    && ok "(sb3) $shown rows shown + one '… and $k more' line = all $SB_ROWS" || no "(sb3) shown=$shown more=[$more]"
+  grep -qF -- '- /tmp/sb-wt-001-' <<<"$c" && ! grep -qF -- "- /tmp/sb-wt-$(printf '%03d' "$SB_ROWS")-" <<<"$c" \
+    && ok "(sb3) rows were dropped from the END (the first kept, the last gone)" || no "(sb3) wrong rows dropped"
+  grep -qxF -- "$ORPHAN_HDR" <<<"$c" && grep -qxF -- "$ORPHAN_TRAILER" <<<"$c" \
+    && ok "(sb3) the section keeps its heading and its whole trailer" || no "(sb3) heading or trailer cut"
+  # (sb3) mutant: the startup arm calls orphaned_worktrees_block with no budget ⇒ the fixture really
+  # passes 8000 characters (the last-resort cap then cuts the follow-up line, and no "… more" line prints).
+  sed 's/^  orphans="\$(orphaned_worktrees_block "\$room")"$/  orphans="$(orphaned_worktrees_block)"/' "$HOOK" > "$BM/sb3.sh"
+  if gate_mutant "$HOOK" "$BM/sb3.sh" "(sb3) budget argument dropped"; then
+    SBD="$(sb_dir "$BM/sb3.sh")"; SBR="$(sb_repo "$SBPID" "$SBPR")"
+    c="$(ctx_of "$(sb_run "$SBD" "$SBR")")"
+    [ "${c##*$'\n'}" != "$FNLINE" ] && ! grep -qE -- "$SB_MORE_ERE" <<<"$c" \
+      && ok "(sb3) mutant: without the budget the follow-up line is cut and no '… more' line prints — (sb2)/(sb3) turn red" \
+      || no "(sb3) mutant did not discriminate"
+  fi
+else
+  no "(sb) fixture: the (bp) registry entry or snapshot is missing"
+fi
+kill "$SBPID" 2>/dev/null; wait "$SBPID" 2>/dev/null
 
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1

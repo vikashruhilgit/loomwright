@@ -23,23 +23,27 @@
 #      `gh repo view` — may hit the network per run, and only when no
 #      `.base_branch` is configured and origin/HEAD is unset) classifies every
 #      brief in .supervisor/jobs/in-progress/, and ONLY `stranded_*` states are reported
-#      — one `**Stranded brief:**` line each plus a `--repair` trailer. A fresh
+#      — one `**Finished work still filed as in progress:** <path> — evidence: <ev>`
+#      line each plus a `Do not resume these: …` trailer naming `--repair`. A fresh
 #      session is the one with no prior context, so it is exactly where a brief
 #      whose work already shipped must be surfaced (2026-09-05: a merged brief
 #      sat unnoticed for five days because every fresh session was silent), and
-#   3. the orphaned-worktrees section (orphaned_worktrees_block, below — also on
-#      resume/clear/compact): the sibling worktree-audit.sh `report` lists Bash-
-#      tool worktree adds in a plugin-run repo that were recorded, never seen
-#      removed, and git still lists. Empty report ⇒ no section.
+#   3. the leftover-worktrees section (orphaned_worktrees_block, below — also on
+#      resume/clear/compact), headed `### Leftover working folders (worktrees)`:
+#      the sibling worktree-audit.sh `report` lists Bash-tool worktree adds in a
+#      plugin-run repo that were recorded, never seen removed, and git still
+#      lists. Empty report ⇒ no section. On startup it is the ONE block that
+#      gives way to the arm's size bound (startup_arm_emit, STARTUP_MAX_CHARS).
 #   4. the branch-mode run-history hint (meta_branch_hint_line, below),
 #   5. the live /automate merge-watcher lines (automate_watch_lines, below —
 #      also on resume/clear/compact): LOCAL ONLY (a marker file, `kill -0`, `ps`), and
 #   6. the background-process attention line (proc_attention_line, below — also on
-#      resume/clear/compact): ONE `**Background processes:** <n> item(s) need
-#      attention (…)` line when the sibling `proc-registry.sh summary --scan` counts
+#      resume/clear/compact): ONE `**Background processes:** <n> need a look — …`
+#      line when the sibling `proc-registry.sh summary --scan` counts
 #      anything overdue / orphaned / unregistered. LOCAL ONLY (one `ps` snapshot).
 #   7. the backlog stamp nudge (backlog_nudge_line, below — startup ONLY): ONE
-#      `<N> backlog items need a stamp — run /backlog --verify` line when the
+#      `Backlog items waiting for you to confirm whether they are done: <n>. Check
+#      and mark them with /backlog --verify` line when the
 #      sibling `automate-helpers.sh backlog --json --offline` counts N > 0 items
 #      `merged_unstamped` or `conflict`. OFFLINE (no gh, no right-size call),
 #      run at most once per calendar day (.supervisor/.backlog-nudge-shown),
@@ -323,8 +327,8 @@ stranded_briefs_startup_line() {
   while IFS=$'\t' read -r st path ev; do
     [ -n "${st:-}" ] || continue
     case "$st" in
-      repaired)   repaired="${repaired}**Repaired brief:** ${path} → .supervisor/jobs/done/ (moved mechanically at SessionStart) — evidence: ${ev}"$'\n' ;;
-      stranded_*) body="${body}**Stranded brief:** ${path} — evidence: ${ev}"$'\n' ;;
+      repaired)   repaired="${repaired}**Finished job filed away:** ${path} was moved to .supervisor/jobs/done/ at session start because its work had already finished — evidence: ${ev}. Nothing to do."$'\n' ;;
+      stranded_*) body="${body}**Finished work still filed as in progress:** ${path} — evidence: ${ev}"$'\n' ;;
       *) ;;
     esac
   done <<< "$porcelain"
@@ -340,7 +344,7 @@ stranded_briefs_startup_line() {
 
   # The wording is deliberately DISTINCT from every Section-1 header so the
   # startup-path tests can assert those headers absent by exact literal.
-  [ -n "$body" ] && body="${body}Not resumable — the lifecycle move never ran. Finish it with: \`bash $reconciler --repair\`"
+  [ -n "$body" ] && body="${body}Do not resume these: their work is done, but the job file was never moved to .supervisor/jobs/done/. Move it with: \`bash $reconciler --repair\`"
   body="${repaired}${body}"
 
   # Defensive cap, far inside the 10K additionalContext limit — same idiom as
@@ -352,12 +356,12 @@ stranded_briefs_startup_line() {
   # Braced redirection: same load-bearing shape as the curation marker above.
   # Stamped only when an ADVISORY line went out; a repaired-only emission does
   # not burn the window (nothing is left to nudge about).
-  case "$body" in *"**Stranded brief:**"*) [ -n "$marker" ] && { : > "$marker"; } 2>/dev/null || true ;; esac
+  case "$body" in *"**Finished work still filed as in progress:**"*) [ -n "$marker" ] && { : > "$marker"; } 2>/dev/null || true ;; esac
   printf '%s' "$body"
   return 0
 }
 
-# orphaned_worktrees_block: the ADVISORY orphaned-worktree section (v15.66.0),
+# orphaned_worktrees_block [<budget>]: the ADVISORY leftover-worktree section (v15.66.0),
 # shared by the startup and resume arms. The sibling worktree-audit.sh `report`
 # folds .supervisor/logs/worktrees.log by path and prints ONE tab-separated row
 # per Bash-tool add in a plugin-run repo recorded, never seen removed, and git STILL
@@ -365,11 +369,19 @@ stranded_briefs_startup_line() {
 # or unreadable sibling, or an empty report ⇒ NO output, so a repo with nothing
 # orphaned stays byte-identical to the pre-change envelope. Nothing here runs a
 # removal: the hint is a command for the human, never one this hook executes.
+# <budget> (startup arm only; a non-number or absent ⇒ unbounded): the most
+# characters the whole section may take. When the full section does not fit,
+# rows are dropped FROM THE END and replaced by ONE
+# `- … and <k> more — see them with `git worktree list`` line; the heading and
+# the trailer are never cut. When not even the heading, that line and the
+# trailer fit, the section is left out (NO output).
 orphaned_worktrees_block() {
   # Under host mode worktrees.log lives in the state dir, not the repo, so the
   # repo `.supervisor/` cannot gate the (read-only) report there.
   [ -d ".supervisor" ] || [ "$SR_HOST" = 1 ] || return 0
-  local script_dir auditor rows body="" path branch ts sid tag merged salvage any_salvage=0
+  local budget="${1:-}" script_dir auditor rows path branch ts sid tag merged salvage any_salvage=0
+  local hdr='### Leftover working folders (worktrees)' intro trailer shown="" more="" n=0 i=0 fixed used=0 rem need
+  local -a lines=()
   script_dir="$(cd "$(dirname "$SR_SELF")" 2>/dev/null && pwd || echo .)"
   auditor="$script_dir/worktree-audit.sh"
   [ -r "$auditor" ] || return 0
@@ -379,8 +391,7 @@ orphaned_worktrees_block() {
   # `merged` and `salvage: N files` — ADDITIVE at the end of the row. Reading
   # them into two MORE named `read` variables is what keeps this additive: an
   # old-shape row (exactly 5 fields) simply leaves merged/salvage empty, so
-  # the line below is byte-identical to the pre-queue-hygiene/01 output for
-  # every worktree this feature does not classify.
+  # the row line is unchanged for every worktree this feature does not classify.
   while IFS=$'\t' read -r tag path branch ts sid merged salvage; do
     [ "${tag:-}" = "orphan" ] && [ -n "${path:-}" ] || continue
     local tail=""
@@ -389,19 +400,43 @@ orphaned_worktrees_block() {
       tail="${tail}, ${salvage}"
       any_salvage=1
     fi
-    body="${body}- ${path} (branch: ${branch:--}, created: ${ts:--}, session: ${sid:--}${tail})"$'\n'
+    lines[n]="- ${path} (branch: ${branch:--}, created: ${ts:--}, session: ${sid:--}${tail})"
+    n=$((n + 1))
   done <<< "$rows"
-  [ -n "$body" ] || return 0
+  [ "$n" -gt 0 ] || return 0
   # A `salvage: N files` row holds uncommitted-or-unpushed bytes `main` never
-  # got — removal advice for THAT worktree is wrong, so when ANY row carries
-  # salvage the whole trailer drops the "remove by hand" instruction and
-  # points at worktree-salvage.sh instead (queue-hygiene/01 AC-7). A report
-  # with no salvage row keeps the original wording byte-for-byte.
+  # got — plain removal advice is wrong for THAT worktree, so when ANY row
+  # carries salvage the trailer leads with worktree-salvage.sh and offers
+  # removal only for a `merged` row without salvage (queue-hygiene/01 AC-7).
+  intro='These separate working folders for one task (worktrees) were made by an earlier run and never removed.'
   if [ "$any_salvage" -eq 1 ]; then
-    printf '### Orphaned worktrees (advisory)\n%sInspect with \`git worktree list\`. A row carrying \`salvage: N files\` holds uncommitted or unpushed content — rescue it FIRST with \`bash scripts/worktree-salvage.sh <path>\` before any removal; a clean `merged` row may be removed with \`git worktree remove <path>\`. Keep one and stop this advisory with the plugin'"'"'s \`scripts/worktree-audit.sh note removed <abs-path>\` run from this repo — nothing here removes anything.' "$body"
+    trailer="$intro A folder marked \`salvage: N files\` holds work that was never committed or pushed — save it first with \`bash scripts/worktree-salvage.sh <path>\` before removing anything; a folder marked only \`merged\` (no salvage) is safe to remove with \`git worktree remove <path>\`. See them with \`git worktree list\`; keep one and stop this reminder with the plugin's \`scripts/worktree-audit.sh note removed <abs-path>\` run from this repo. Nothing here removes anything."
   else
-    printf '### Orphaned worktrees (advisory)\n%sInspect with \`git worktree list\`; remove by hand with \`git worktree remove <path>\`, or keep one and stop this advisory with the plugin'"'"'s \`scripts/worktree-audit.sh note removed <abs-path>\` run from this repo — nothing here removes anything.' "$body"
+    trailer="$intro See them with \`git worktree list\`; remove one you no longer need with \`git worktree remove <path>\`, or keep it and stop this reminder with the plugin's \`scripts/worktree-audit.sh note removed <abs-path>\` run from this repo. Nothing here removes anything."
   fi
+  for ((i = 0; i < n; i++)); do used=$((used + ${#lines[i]} + 1)); done
+  fixed=$(( ${#hdr} + 1 + ${#trailer} ))
+  case "$budget" in ''|*[!0-9]*) budget="" ;; esac
+  if [ -z "$budget" ] || [ $((fixed + used)) -le "$budget" ]; then
+    for ((i = 0; i < n; i++)); do shown="${shown}${lines[i]}"$'\n'; done
+  else
+    # Keep row i only if, with it, the rows left after it still have room for
+    # the one "… and <k> more" line.
+    used=0
+    for ((i = 0; i < n; i++)); do
+      rem=$((n - i - 1)); need=$((used + ${#lines[i]} + 1))
+      if [ "$rem" -gt 0 ]; then
+        more="- … and $rem more — see them with \`git worktree list\`"
+        need=$((need + ${#more} + 1))
+      fi
+      [ $((fixed + need)) -le "$budget" ] || break
+      shown="${shown}${lines[i]}"$'\n'; used=$((used + ${#lines[i]} + 1))
+    done
+    more="- … and $((n - i)) more — see them with \`git worktree list\`"
+    [ $((fixed + used + ${#more} + 1)) -le "$budget" ] || return 0
+    shown="${shown}${more}"$'\n'
+  fi
+  printf '%s\n%s%s' "$hdr" "$shown" "$trailer"
   return 0
 }
 
@@ -448,7 +483,7 @@ meta_branch_hint_line() {
   gd="$(git -C "$root" rev-parse --absolute-git-dir 2>/dev/null)" || return 0
   [ -n "$gd" ] || return 0
   [ -e "$gd/meta-base" ] && return 0
-  printf '**Run history:** run history is on branch `%s` and has not been pulled — run `meta-sync.sh pull` (the plugin'"'"'s `scripts/meta-sync.sh pull --branch %s`)' "${mode#on }" "${mode#on }"
+  printf '**Run history:** past runs for this project are recorded on branch `%s`, and this copy has not fetched them yet — get them with `meta-sync.sh pull` (the plugin'"'"'s `scripts/meta-sync.sh pull --branch %s`)' "${mode#on }" "${mode#on }"
 }
 
 # load_meta_hint — computes the hint AT MOST ONCE per invocation into $META_HINT (one
@@ -464,8 +499,9 @@ load_meta_hint() {
   META_HINT_LOADED=1
 }
 
-# automate_watch_lines — one `automate: merge watcher live pid=<p> PR <url> (run
-# <run_id>)` line per `.supervisor/automate/<run_id>.merge-watch` marker whose pid
+# automate_watch_lines — one `automate: a background watcher (pid <p>) is waiting for
+# PR <url> to be merged, then it finishes run <run_id>` line per
+# `.supervisor/automate/<run_id>.merge-watch` marker whose pid
 # is alive AND whose `ps -ww -p <pid> -o command=` shows automate-merge-watch.sh
 # carrying the marker's pr_url — the watcher's own liveness test (is_our_watcher).
 # LOCAL ONLY (no forge call), so the startup arm may run it. A stale marker (dead
@@ -485,15 +521,15 @@ automate_watch_lines() {
     cmd="$(ps -ww -p "$pid" -o command= 2>/dev/null)"
     case "$cmd" in *automate-merge-watch.sh*) ;; *) continue ;; esac
     case "$cmd" in *" $pr"|*" $pr "*) ;; *) continue ;; esac
-    out="${out}automate: merge watcher live pid=$pid PR $pr (run $(basename "$m" .merge-watch))"$'\n'
+    out="${out}automate: a background watcher (pid $pid) is waiting for PR $pr to be merged, then it finishes run $(basename "$m" .merge-watch)"$'\n'
   done
   printf '%s' "${out%$'\n'}"
   return 0
 }
 
 # proc_attention_line — startup-arm block 6, and the resume/clear/compact sibling of
-# automate_watch_lines (af/39g): ONE `**Background processes:** <n> item(s) need attention
-# (<o> overdue, <a> orphaned, <u> unregistered) — …` line when the sibling proc-registry.sh's
+# automate_watch_lines (af/39g): ONE `**Background processes:** <n> need a look — <o> running
+# longer than expected, <a> still running after …, <u> that look like the plugin's …` line when the sibling proc-registry.sh's
 # `summary --scan` counts anything overdue, orphaned or unregistered; otherwise NOTHING. The
 # registry is reached ONLY through that one call — classification lives in proc-registry.sh
 # (its header is the contract; one `ps` snapshot, no network), never re-derived here. Fail-safe:
@@ -521,12 +557,13 @@ proc_attention_line() {
   [ -n "$o" ] && [ -n "$a" ] || return 0
   n=$((o + a + u))
   [ "$n" -gt 0 ] || return 0
-  printf '**Background processes:** %s item(s) need attention (%s overdue, %s orphaned, %s unregistered) — inspect with `proc-registry.sh list --scan`; stop registered ones with `proc-registry.sh reap` (dry run first), unregistered ones with `/janitor`' "$n" "$o" "$a" "$u"
+  printf '**Background processes:** %s need a look — %s running longer than expected, %s still running after the process that started them ended, %s that look like the plugin'"'"'s but are not in its process list. List them with `proc-registry.sh list --scan`; stop the plugin'"'"'s own with `proc-registry.sh reap` (without --apply it only shows what it would stop), and the others with `/janitor`' "$n" "$o" "$a" "$u"
   return 0
 }
 
-# backlog_nudge_line — startup-arm block 7 (parallel-automate/25): ONE line, `<N> backlog items need a
-# stamp — run /backlog --verify`, when the backlog board counts N > 0 items in state `merged_unstamped`
+# backlog_nudge_line — startup-arm block 7 (parallel-automate/25): ONE line, `Backlog items waiting for you
+# to confirm whether they are done: <n>. Check and mark them with /backlog --verify`, when the backlog board
+# counts n > 0 items in state `merged_unstamped`
 # or `conflict`; otherwise NOTHING. Every number is the board's own (`totals` of the sibling
 # `automate-helpers.sh backlog --json --offline`), never re-derived here. Gate ORDER mirrors
 # curation_nudge_line: (a) permanent opt-out LOOMWRIGHT_BACKLOG_NUDGE=0|off|false|no; (b) the OWN
@@ -589,7 +626,7 @@ backlog_nudge_line() {
   # Braced redirection: same load-bearing shape as the curation marker above.
   { printf '%s\n' "$today" > "$marker"; } 2>/dev/null || true
   [ "$n" -gt 0 ] || return 0
-  printf '%s backlog items need a stamp — run /backlog --verify' "$n"
+  printf 'Backlog items waiting for you to confirm whether they are done: %s. Check and mark them with /backlog --verify' "$n"
   return 0
 }
 
@@ -705,17 +742,29 @@ automate_inflight_lines() {
   return 0
 }
 
+# SIZE BOUND (STARTUP_MAX_CHARS — the same 8000 as the resume arm's MAX_CHARS, inside SessionStart's
+# 10,000-char additionalContext cap): every other block is read FIRST, and the leftover-worktrees
+# section gets only the room they leave (`room`), so it is the one block that gives way — its rows are
+# dropped from the end (orphaned_worktrees_block). The final cap below is a last resort for a startup
+# whose OTHER blocks alone pass the bound; it cuts from the end.
+STARTUP_MAX_CHARS=8000
 startup_arm_emit() {
-  local curation="" stranded="" orphans="" metahint="" watchers="" procs="" backlog="" followup="" body="" nl
+  local curation="" stranded="" orphans="" metahint="" watchers="" procs="" backlog="" followup="" body="" nl rest="" room part
   nl=$'\n'
   curation="$(curation_nudge_line)"
   stranded="$(stranded_briefs_startup_line)"
-  orphans="$(orphaned_worktrees_block)"
   load_meta_hint; metahint="$META_HINT"
   watchers="$(automate_watch_lines 2>/dev/null)"
   procs="$(proc_attention_line 2>/dev/null)"
   backlog="$(backlog_nudge_line 2>/dev/null)"
   followup="$(followup_nudge_line 2>/dev/null)"
+  for part in "$curation" "$stranded" "$metahint" "$watchers" "$procs" "$backlog" "$followup"; do
+    [ -n "$part" ] && rest="${rest:+$rest$nl}$part"
+  done
+  room=$((STARTUP_MAX_CHARS - ${#rest}))
+  [ -n "$rest" ] && room=$((room - 1))
+  [ "$room" -gt 0 ] || room=0
+  orphans="$(orphaned_worktrees_block "$room")"
   body="$curation"
   [ -n "$stranded" ] && body="${body:+$body$nl}$stranded"
   [ -n "$orphans" ] && body="${body:+$body$nl}$orphans"
@@ -725,6 +774,9 @@ startup_arm_emit() {
   [ -n "$backlog" ] && body="${body:+$body$nl}$backlog"
   [ -n "$followup" ] && body="${body:+$body$nl}$followup"
   [ -n "$body" ] || return 0
+  if [ "${#body}" -gt "$STARTUP_MAX_CHARS" ]; then
+    body="$(printf '%s' "$body" | head -c "$((STARTUP_MAX_CHARS - 32))")"$'\n'"... [truncated]"
+  fi
   printf '%s' "$body" \
     | { iconv -c -f UTF-8 -t UTF-8 2>/dev/null || cat; } \
     | jq -Rs '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: .}}' 2>/dev/null \
