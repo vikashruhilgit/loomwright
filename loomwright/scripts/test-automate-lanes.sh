@@ -106,7 +106,15 @@
 #     Touches — outside / inside / unknown / unreadable (fail CLOSED: every brief path), companions included,
 #     changelog.d/ exempt, _lanes_declared's LD_TOUCHES contract kept; one mutation control per Pin mutations row
 #   E890 an escalated / failed / drain_died lane whose PR closed unmerged reads `gone` and lane-remove --abandon
-#     records + pushes it; OPEN / hand-MERGED / unreadable keep the park; rate_limit untouched; mutation control
+#     records + pushes it; OPEN / unreadable keep the park; hand-MERGED reads `merged` naming the park (E890b/c/m2);
+#     rate_limit untouched; mutation control; a died lane reads its PR: MERGED ⇒ merged, OPEN ⇒ died unchanged (E890s-u)
+#   HM a lane whose PR the owner merged by hand closes out (04): escalated / failed / drain_died parks, a died lane
+#     and a stalled one whose PR is adopted from its branch — lane-status merged + reason, ONE hand-merged line
+#     (dismissed findings counted), closed out / checked off / removed, the wave lock released; commits the merged
+#     head leaves out ⇒ AUT-MERGED hold (marker in the lanes root, lane-status names it), lane-handmerge-decide
+#     close ⇒ a verified salvage bundle, then the close-out (the kept branch dropped, closeout re-run)
+#   HN today's outputs beat a hand merge: OPEN waits, CLOSED is gone, meta-push-failed / closeout leftover markers
+#     win; the owner's keep waits; decide with no hold, lane-convert-ready without --hand-merged and on an OPEN PR refuse
 #   SJ lane-status JSON for the Orca panel (09-status-json): run_status / active / park_reason / hold on --json, --list
 #     [--json] [--root] [--all], --inbox --json, --resources --json — committed goldens under
 #     fixtures/lane-status-json/ + the run_status mutation control

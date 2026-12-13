@@ -148,7 +148,16 @@ _lanes_fc_finalize() {
 #                  with no live lane process and no live merge watcher ⇒ BACKSTOP: `lane-convert-ready
 #                  <lane_dir>` — the existing sanctioned coordinator→lane closeout path (closeout
 #                  --no-trail + A1 finalize + pushes), run again once when that call only converted a
-#                  ready_for_release lane. `gone` ⇒ `human — <lane> gone (PR closed unmerged): lane-remove
+#                  ready_for_release lane. A hand-merged lane (`merged` from an `escalated` / `failed` /
+#                  `drain_died` park or a `died` / `stalled` / `lost_to_reset` lane — handmerge.sh's
+#                  _lanes_hm_gate, after every check above): the owner's `keep` ⇒ `waiting — <lane> kept open
+#                  by the owner (AUT-MERGED)`; the PR not re-reading MERGED / its head unreadable ⇒ `waiting —
+#                  <lane> hand-merged: <why>`; lane commits the merged head leaves out (or a head the lane
+#                  clone lacks) not covered by the owner's `close` salvage ⇒ the hold marker `<lanes_root>/
+#                  <lane>.handmerge-hold` + `human — <lane> AUT-MERGED: … — ask the owner: lane-handmerge-decide
+#                  <lane_dir> close|keep`, never closed out; else ONE `hand-merged — <lane> was <parked <park>|
+#                  <dead state>>; the owner merged <pr> outside the run — closing it out[; dismissed findings
+#                  recorded: <n>]` line and the backstop as `lane-convert-ready <lane_dir> --hand-merged`. `gone` ⇒ `human — <lane> gone (PR closed unmerged): lane-remove
 #                  <lane_dir> --abandon` (never auto-abandoned). Anything else ⇒ `waiting — <lane> <state>`.
 #   3. check-off   each closed-out lane whose item is still `- [ ]` in the parent `## Queue`:
 #                  `queue-checkoff <parent_runfile> <item>` + `fleet closeout: <lane> <item> done (PR <url>)`.
@@ -184,7 +193,7 @@ lanes_fleet_closeout() {
   [ -n "$rf" ] && [ "$#" -le 1 ] || die "usage: fleet-closeout <parent_runfile>"
   _lanes_parent_of "$rf" || { echo "fleet-closeout: refused — $LP_WHY"; return 1; }
   local parent="$LP_PARENT" primary="$LP_PRIMARY" table mb out rc tab doc closed="" n
-  local lane path item run state lrf mk lo w pid st lpr detail single=0 tk
+  local lane path item run state reason lrf mk lo w pid st lpr detail single=0 tk hmf=""
   tab="$(printf '\t')"
   rf="$primary/.supervisor/automate/$parent.md"; table="$primary/.supervisor/automate/$parent.lanes"
   _lanes_single_parent "$rf" && single=1   # `- parallel: 1` ⇒ the per-lane tokens line (step 5)
@@ -227,7 +236,7 @@ lanes_fleet_closeout() {
   else _fc "pull — skipped (metadata mode off)"; fi
   # 2. per lane
   doc="$(_lanes_status_doc "$table" "$parent" "$primary")"
-  while IFS="$tab" read -r lane path item run state; do
+  while IFS="$tab" read -r lane path item run state reason; do
     [ -n "$lane" ] || continue
     lrf="$path/.supervisor/automate/$run.md"; mk="$path/.supervisor/automate/$run.meta-push-failed"
     lo="$path/.supervisor/automate/$run.closeout-leftover"
@@ -244,7 +253,8 @@ lanes_fleet_closeout() {
         if lanes_proc_alive "$pid" "$st" "$path"; then _fc "waiting — $lane live lane process (pid $pid)"; continue; fi
         w="$(_lanes_live_watchers "$path" | head -1)"
         if [ -n "$w" ]; then _fc "waiting — $lane live merge watcher (pid ${w%%"$tab"*})"; continue; fi
-        out="$(bash "$SELF" lane-convert-ready "$path" 2>&1 </dev/null)"; rc=$?
+        hmf=""; [ "$state" != merged ] || _lanes_hm_gate || continue   # hand-merged (handmerge.sh): hold / wait, else hmf=--hand-merged
+        out="$(bash "$SELF" lane-convert-ready "$path" $hmf 2>&1 </dev/null)"; rc=$?
         case "$(printf '%s\n' "$out" | tail -1)" in
           "lane-convert-ready: converted $lane to awaiting_merge"*)   # a ready_for_release lane: the merged re-run follows
             out="$(bash "$SELF" lane-convert-ready "$path" 2>&1 </dev/null)"; rc=$? ;;
@@ -266,7 +276,7 @@ lanes_fleet_closeout() {
       *) _fc "waiting — $lane $state" ;;
     esac
   done <<EOF
-$(jq -r '.lanes[] | [.lane, .path, .item, .run_id, .state] | @tsv' <<<"$doc" 2>/dev/null)
+$(jq -r '.lanes[] | [.lane, .path, .item, .run_id, .state, (.reason // "")] | @tsv' <<<"$doc" 2>/dev/null)
 EOF
   # 3. parent check-off
   while IFS="$tab" read -r lane path item run; do

@@ -63,16 +63,23 @@
 #        an unpushed-metadata refusal names the paths (`meta-sync.sh status --paths`); on a single-lane
 #        parent (`## Run Config` `- parallel: 1`) it first appends `fleet closeout: <lane> tokens TOTAL=<n>`
 #        to the parent `## Progress` unless that lane already has one
-#   lane-convert-ready <lane_dir>                        wave end: ready_for_release → awaiting_merge, then
+#   lane-convert-ready <lane_dir> [--hand-merged]        wave end: ready_for_release → awaiting_merge, then
 #        push the lane's metadata (non-claim files by exact list + trail-pr's evidence-gated list); a
 #        re-run once the PR merged first runs `closeout … --no-trail` inside the lane (the done stamp),
-#        then, branch mode only, `finalize-empty` on the lane's run file (`## Status: done`)
+#        then, branch mode only, `finalize-empty` on the lane's run file (`## Status: done`);
+#        --hand-merged (fleet-closeout's hand-merged step) also closes out an `escalated` / `failed` /
+#        `drain_died` park or a dead lane's `running` run file whose PR the owner merged by hand
 #   fleet-closeout <parent_runfile>                      wave close, stepwise + idempotent (re-run on every
 #        coordinator --resume): meta pull · per-lane backstop (lane-convert-ready on a merged lane) ·
 #        parent Queue check-off · primary sync · lane-remove · lanes dir, leaks, main health, then — Queue
 #        empty — the parent finalize (`## Status: done`, wave line cleared, trail-pr --reason done) and the
 #        lock release; a single-lane parent also gets `fleet closeout: <lane> tokens TOTAL=<n>` per lane,
-#        written BEFORE that lane's lane-remove
+#        written BEFORE that lane's lane-remove; a lane whose PR the owner merged by hand while it was
+#        parked escalated / failed / drain_died or dead is closed out the same way (`hand-merged — …`),
+#        or held for the owner (`human — <lane> AUT-MERGED: …`) when the merged head leaves lane commits out
+#   lane-handmerge-decide <lane_dir> close|keep          the owner's AUT-MERGED answer for a held hand-merged
+#        lane: close ⇒ a verified `git bundle` of the left-out commits under <primary>-lanes/<parent>/salvage/
+#        (nothing pushed) and the next fleet-closeout closes the lane out; keep ⇒ the lane stays open
 #   wave-plan <parent_runfile> [--wave-branch <name>]    READ-ONLY: prints the operator's wave-branch
 #        integration commands (one `git merge --no-ff <head sha>` per lane) and the conflict rules;
 #        the preview / manual fallback of automate-wave.sh `wave-build`, which runs those same steps
@@ -347,6 +354,9 @@
 #    lanes_readiness (`lane-readiness`), lanes_validation_gate (`validation-gate`)
 # - wave.sh: _lanes_base_of … lanes_wave_plan — WAVE CLOSE: lanes_fleet_closeout (`fleet-closeout`),
 #    _lanes_wave_resolve (automate-wave.sh sources this file for it), lanes_wave_plan (`wave-plan`)
+# - handmerge.sh: _lanes_hm_field … lanes_handmerge_decide — a lane whose PR the owner merged by hand: the
+#    merged-head check, the AUT-MERGED hold, fleet-closeout's hand-merged step (_lanes_hm_gate),
+#    lane-convert-ready's hand-merged phase, lanes_handmerge_decide (`lane-handmerge-decide`)
 # - phase.sh: _lanes_phase_ctx … lanes_phase_answer — fresh session per phase: lanes_phase_check
 #    (`phase-check`), lanes_phase_launch (`phase-launch`), lanes_phase_wait (`phase-wait`),
 #    lanes_phase_answer (`phase-answer`); the phase dir, the relay-hook settings, the spawn env; the live
@@ -475,6 +485,9 @@ _lanes_source readiness || { return 1 2>/dev/null || exit 1; }
 # >>> automate-lanes.d/wave.sh
 _lanes_source wave || { return 1 2>/dev/null || exit 1; }
 # <<< automate-lanes.d/wave.sh
+# >>> automate-lanes.d/handmerge.sh
+_lanes_source handmerge || { return 1 2>/dev/null || exit 1; }
+# <<< automate-lanes.d/handmerge.sh
 # >>> automate-lanes.d/phase.sh
 _lanes_source phase || { return 1 2>/dev/null || exit 1; }
 # <<< automate-lanes.d/phase.sh
@@ -512,6 +525,7 @@ lanes_main() {
     lane-park-notify) lanes_park_notify "$@" ;;
     lane-wait) lanes_wait "$@" ;;
     fleet-closeout) lanes_fleet_closeout "$@" ;;
+    lane-handmerge-decide) lanes_handmerge_decide "$@" ;;
     wave-plan) lanes_wave_plan "$@" ;;
     phase-check) lanes_phase_check "$@" ;;
     phase-launch) lanes_phase_launch "$@" ;;
