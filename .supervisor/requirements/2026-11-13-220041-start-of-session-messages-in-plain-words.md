@@ -1,6 +1,7 @@
 # Start-of-session messages say what is waiting in plain words
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1180
 
 **As the** owner opening a new Claude session in a Loomwright project,
 **I want** the notices at the top of the session to say in everyday words what is waiting for me and what to run,
@@ -71,3 +72,9 @@ loomwright/scripts/test-session-resume.sh
 loomwright/scripts/test-automate-helpers.d/19-followup.sh
 loomwright/scripts/fixtures/automate-helpers-help/followup.golden
 changelog.d/start-of-session-messages-in-plain-words.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-13T21:27:22Z
+- **Brief:** .supervisor/jobs/done/2026-12-13-start-of-session-messages-in-plain-words.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1180
