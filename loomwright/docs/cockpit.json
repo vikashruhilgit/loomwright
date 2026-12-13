@@ -762,6 +762,9 @@
     "setup": {
       "runs": [
         {
+          "script": "automation-profile.sh"
+        },
+        {
           "script": "meta-sync-rehearsal.sh"
         },
         {
@@ -833,6 +836,9 @@
           "resolve-routing.sh",
           "setup-providers.sh",
           "setup-routing.sh"
+        ],
+        "automate": [
+          "automation-profile.sh"
         ],
         "telemetry": [
           "resolve-egress-config.sh"
@@ -933,6 +939,15 @@
       "why": [
         "egress",
         "memory_branch"
+      ]
+    },
+    "automation-profile.sh": {
+      "why": [
+        "user_settings"
+      ],
+      "except": [
+        "get",
+        "warn"
       ]
     },
     "dispatch-pr-review.sh": {
