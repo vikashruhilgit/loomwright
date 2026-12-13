@@ -140,8 +140,8 @@ _lp_catalog_rows() {
     '/automate close-out leftover gate (cleans up or deletes; Clean up now is offered only for a leftover closeout-settle classes safe)'
   _lp_row AUT-WAIVE    human-only 'Waive this step|Keep parked' \
     '/automate READY park: waive a running-system Validation step validation-gate reports unrun (owner words from the answer note; cannot ask ⇒ stays escalated, validation_unrun)'
-  _lp_row AUT-OVERLAP  human-only 'Serialize|Continue in parallel|Defer to next wave|Revise' \
-    '/automate --parallel N>1 coordinator scope re-gate: a lane held scope_hold after its Launch Pad save shares files with another live lane of the wave (or its set is unreadable); ONE ask naming the lane, the other lanes, the shared files and any pending widening; answered through lane-scope-decide; cannot ask ⇒ the lane stays held'
+  _lp_row AUT-OVERLAP  human-only 'Serialize?|Continue in parallel|Defer to next wave|Revise' \
+    '/automate --parallel N>1 coordinator scope re-gate: a lane held scope_hold after its Launch Pad save shares files with another live lane of the wave (or its set is unreadable); ONE ask naming the lane, the other lanes, the shared files and any pending widening; Serialize (wait for that lane) is offered only when exactly one other lane shares files; answered through lane-scope-decide; cannot ask ⇒ the lane stays held'
   _lp_row AUT-DRIFT    human-only 'Revise|Continue anyway|Defer' \
     '/automate --parallel N>1 coordinator scope re-gate: a held lane whose requirement changed on the metadata branch since its brief was saved, or has no recorded version (automate-lanes.sh lane-req-drift); Revise re-plans with the current requirement; answered through lane-scope-decide --gate AUT-DRIFT; cannot ask ⇒ the lane stays held'
   _lp_row PO-ASSUME    human-only 'Proceed anyway|Refine requirements|Abort' \
