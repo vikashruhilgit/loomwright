@@ -314,7 +314,8 @@
 # LOOMWRIGHT_LANES_RESUME_GRACE_S (default 120: the answer-relaunch gap read as running, not stalled),
 # LOOMWRIGHT_LANES_TRAIL (default: the helpers path — whose `trail-pr` runs the lane's gated push),
 # LOOMWRIGHT_LANES_NOTIFY_DESKTOP / LOOMWRIGHT_LANES_SEND_WEBHOOK (lane-park-notify's two notifiers),
-# LOOMWRIGHT_LANES_POLICY (lane-policy.sh path), LOOMWRIGHT_LANES_RUN_LOCK (run-lock.sh path, fleet-closeout),
+# LOOMWRIGHT_LANES_LIVE_PR_TTL_S (default 60: how long lane-status waits before re-asking gh about a running lane's
+# branch that had no PR), LOOMWRIGHT_LANES_POLICY (lane-policy.sh path), LOOMWRIGHT_LANES_RUN_LOCK (run-lock.sh path, fleet-closeout),
 # LOOMWRIGHT_LANES_SCOPE_LAUNCH (the command lane-scope-decide relaunches through instead of `lane-launch`).
 #
 # Modules (sourced in this order from automate-lanes.d/):
@@ -346,7 +347,8 @@
 #    _lanes_wave_resolve (automate-wave.sh sources this file for it), lanes_wave_plan (`wave-plan`)
 # - phase.sh: _lanes_phase_ctx … lanes_phase_answer — fresh session per phase: lanes_phase_check
 #    (`phase-check`), lanes_phase_launch (`phase-launch`), lanes_phase_wait (`phase-wait`),
-#    lanes_phase_answer (`phase-answer`); the phase dir, the relay-hook settings, the spawn env
+#    lanes_phase_answer (`phase-answer`); the phase dir, the relay-hook settings, the spawn env; the live
+#    reading lane-status takes for a running lane (_lanes_live_phase, _lanes_live_pr, _lanes_live_json)
 # - drift.sh: _lanes_rd_norm … lanes_req_carry — the ONE requirement-version reader: lanes_req_drift
 #    (`lane-req-drift`), lanes_req_version (`lane-req-version`), lanes_req_carry (`lane-req-carry`), _lanes_rd_check (read by scope.sh and the driver)
 # - scope.sh: lanes_scope_outside … _lanes_scope_inbox_rows — lanes_scope_outside (`scope-outside`): a brief's paths

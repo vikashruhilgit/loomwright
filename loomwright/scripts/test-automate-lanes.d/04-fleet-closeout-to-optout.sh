@@ -70,6 +70,8 @@ check "AF2e … and the wave end waits on it" "$(printf '%s\n' "$out" | tail -n1
 rm -f "$L102/junk.txt"
 # a local branch in the primary whose newest PR merged at its tip — the dry sweep's would-remove candidate
 git -C "$P" branch feature/af-swept 2>/dev/null; AFSW_OID="$(git -C "$P" rev-parse feature/af-swept)"
+# lane-status's live-PR cache (phase.sh _lanes_live_pr) survives lane-remove beside the stream logs: kept, no leak (AF3f)
+printf 'feature/x\t2001-01-01T00:00:00Z\t1\t\t\n' > "$LR10/L2.live-pr"
 out="$(AF_SWEPT_OID="$AFSW_OID" AF_MERGED="$PR101 $PR102" AF_CI=failure af fleet-closeout "$RF10")"; rc=$?
 printf '%s\n' "$out" | sed 's/^/       | /'
 check "AF3 the next call removes it: exit 0" "$rc" 0
