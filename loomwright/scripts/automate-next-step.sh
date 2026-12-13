@@ -3072,7 +3072,7 @@ ns_budget_log() { # <json row> — one budget_check row in this session's log (t
 
 # step: picked — current-set BEFORE the `picked` line (the reverse trips progress-append's exit 3), then RUN
 ns_picked() {
-  local it
+  local it dr dc db dt dn dw
   it="$(ns_next_item)"
   if [ -z "$it" ]; then st_del in_pick; ns_ss_consume; NEXT=terminate; return 0; fi
   ns_once once_pk_current ns_call_writer current-set "$RF" --item "$it" --status running --pr null --branch null --pause-reason null || return 1
@@ -3081,6 +3081,30 @@ ns_picked() {
   st_del bg_out; ns_clear_once once_bg_   # the budget decision is consumed: a later step never re-asks
   ns_ss_consume                           # so is the same-session decision (and the --same-session this pass carried)
   st_del in_pick
+  # a Supervisor phase that died with no PR resumes on the brief it ran on (ns_died_resume), named on one line: a lane
+  # carries the save's requirement version into this segment as a checkpoint does; a brief no longer resumable re-plans
+  # with its reason; a died resume past the bound parks no_pr_stop (the owner's return is the remedy, as for a gate stop)
+  if ns_fresh; then
+    dr="$(ns_died_resume)"
+    if [ -n "$dr" ]; then
+      IFS="$TAB" read -r dc db dt dn dw <<<"$dr"
+      case "$dc" in
+        continue|pending)
+          if [ "$dc" = continue ]; then dc="--continue task: $dt (brief in .supervisor/jobs/in-progress/)"
+          else dc="job: $db (brief still in .supervisor/jobs/pending/)"; fi
+          ns_once once_pk_died ns_progress "$(ns_ts) died phase resumed $db — $dc; the Supervisor phase died with no PR ($dw); died resume $((dn + 1)) of $NS_DIED_RESUMES" || return 1
+          if ns_lane; then ns_once once_pk_died_reqver ns_req_version_carry || return 1; fi
+          NEXT=run; return 0 ;;
+        limit)
+          ns_run_park picked no_pr_stop "$(ns_ts) parked no_pr_stop — phase_died_resume_limit; $db died again after $NS_DIED_RESUMES died resumes" 1 \
+            "$ITEM stopped with no PR (phase_died_resume_limit: its Supervisor phase died again after $NS_DIED_RESUMES died resumes of $db) — parked no_pr_stop; the next re-pick re-plans with Launch Pad. $(ns_no_pr_stop_next)"
+          return ;;
+        *)
+          ns_once once_pk_died ns_progress "$(ns_ts) died phase not resumed — $db is ${dc#gone:}; re-planning with Launch Pad" || return 1
+          NEXT=plan; return 0 ;;
+      esac
+    fi
+  fi
   # a checkpointed pass resumes its Supervisor run on the brief an EARLIER segment saved: a lane carries that save's
   # requirement version, and the owner's accepted Continue anyway for it, into this segment (the drift reader reads the
   # current segment only), so an unchanged requirement still reads `same` at RUN and an accepted pair is not re-asked
@@ -3236,12 +3260,78 @@ ns_req_version_carry() { # [--saved] — brief-resume's carry: the version of th
     || { ns_err "requirement version not carried — automate-lanes.sh lane-req-carry printed no single version line; RUN holds the lane for the drift question"; return 0; }
   ns_progress "$(ns_ts) $l"
 }
+# NS_DIED_RESUMES — at most this many died resumes per saved brief (ns_died_resume); one more died phase parks
+# no_pr_stop `phase_died_resume_limit` and the re-pick after that park re-plans
+NS_DIED_RESUMES=2
+# ns_died_rec — this item's died SUPERVISOR phase, when its LAST `ran /autonomous` line (across all its `picked`
+# segments) is a no-PR `phase_died` line: "<brief>\t<task>\t<resumes>\t<why>", else nothing. It is a Supervisor
+# phase's only when the died line's own `picked` segment holds, before it, the RUN line ns_run writes before every
+# fresh Supervisor spawn (`auto_review suppressed (backup …) — running the supervisor phase (fresh session…`); a Launch
+# Pad phase never writes it, so its died line re-plans even when an earlier segment saved a brief. <brief> is the
+# latest brief record across the item's segments at that line (`launch-pad saved`, `brief resumed`, `died phase
+# resumed`), so a checkpoint → `--continue` re-pick → died chain still finds it; <task> the line's `--continue task:
+# <id>`, else `-`; <resumes> the `died phase resumed` lines between the last save (or Revise) and that line — the
+# resumes that ran and died; <why> its parenthetical. A newer plan after it (a save, a Revise) or the limit park
+# (`parked no_pr_stop — phase_died_resume_limit`) ends it, as a later save ends a checkpoint: nothing
+ns_died_rec() {
+  ns_section '## Progress' | NS_I="${ITEM#./}" awk '
+    BEGIN { i = ENVIRON["NS_I"] }
+    { x = $0; sub(/^- /, "", x); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
+      if (index(x, "picked ") == 1) { p = substr(x, 8); sub(/[ ;,].*/, "", p); sub(/^\.\//, "", p); cur = (p == i); sup = 0; next }
+      if (!cur) next
+      if (index(x, "ran /autonomous") == 1) { last = x; rb = b; rs = sup; rn = n; sup = 0; later = 0 }
+      else if (index(x, "launch-pad saved ") == 1) { b = substr(x, 18); n = 0; sup = 0; later = 1 }
+      else if (index(x, "scope re-gate released (revise") == 1) { n = 0; sup = 0; later = 1 }
+      else if (index(x, "brief resumed ") == 1) { b = substr(x, 15); sub(/ .*/, "", b) }
+      else if (index(x, "died phase resumed ") == 1) { b = substr(x, 20); sub(/ .*/, "", b); n++ }
+      else if (index(x, "parked no_pr_stop — phase_died_resume_limit") == 1) later = 1
+      else if (index(x, "auto_review suppressed (backup ") == 1 && index(x, "— running the supervisor phase (fresh session") > 0) sup = 1 }
+    END {
+      if (later || index(last, "ran /autonomous — no PR: phase_died (") != 1) exit
+      if (!rs) exit
+      t = "-"; s = last
+      while (match(s, /--continue task: [A-Za-z0-9._-]+/)) { t = substr(s, RSTART + 17, RLENGTH - 17); s = substr(s, RSTART + RLENGTH) }
+      w = last; sub(/^ran \/autonomous [^ ]+ no PR: phase_died \(/, "", w); sub(/\)$/, "", w); gsub(/\t/, " ", w); if (w == "") w = "-"
+      if (rb == "") rb = "-"
+      printf "%s\t%s\t%d\t%s\n", rb, t, rn, w }'
+}
+# ns_died_name <brief> <task> — the Supervisor task a died phase's record names: the task, else the brief's basename
+ns_died_name() {
+  local t="$2"
+  if [ "$t" = - ] || [ -z "$t" ]; then t="${1##*/}"; t="${t%.md}"; fi
+  [ "$t" = - ] && t=""
+  printf '%s' "$t"
+}
+# ns_died_resume — how a re-pick treats this item's died Supervisor phase (ns_died_rec), one line
+# "<class>\t<brief>\t<task>\t<resumes>\t<why>", else nothing (no died Supervisor phase: the routing as before). <class>:
+#   continue  the brief is in .supervisor/jobs/in-progress/ (Supervisor INIT moved it): `--continue task: <task>`
+#   pending   it never left .supervisor/jobs/pending/ (the phase died before INIT): `job: <brief>`, the same brief
+#   limit     either of those, after NS_DIED_RESUMES died resumes of it: the phase_died_resume_limit park
+#   gone:<where>  in done/ or failed/, or in no jobs folder: re-planned, <where> named on the not-resumed line
+# <brief> is the brief's current repo-relative path (its file name when gone). An unsafe task name ⇒ nothing (fail
+# closed: the re-plan as before)
+ns_died_resume() {
+  local d b t n w nm c
+  d="$(ns_died_rec)"; [ -n "$d" ] || return 0
+  IFS="$TAB" read -r b t n w <<<"$d"
+  nm="$(ns_died_name "$b" "$t")"
+  case "$nm" in ''|.*|*[!A-Za-z0-9._-]*) return 0 ;; esac
+  if [ -f "$ROOT/.supervisor/jobs/in-progress/$nm.md" ]; then c=continue; b=".supervisor/jobs/in-progress/$nm.md"
+  elif [ -f "$ROOT/.supervisor/jobs/pending/$nm.md" ]; then c=pending; b=".supervisor/jobs/pending/$nm.md"
+  elif [ -f "$ROOT/.supervisor/jobs/done/$nm.md" ]; then c="gone:in .supervisor/jobs/done/"; b="$nm.md"
+  elif [ -f "$ROOT/.supervisor/jobs/failed/$nm.md" ]; then c="gone:in .supervisor/jobs/failed/"; b="$nm.md"
+  else c="gone:in neither .supervisor/jobs/pending/ nor .supervisor/jobs/in-progress/"; b="$nm.md"; fi
+  case "$c" in continue|pending) [ "$n" -lt "$NS_DIED_RESUMES" ] || c=limit ;; esac
+  w="$("$JQ" -rn --arg s "$w" '$s | if length > 160 then .[0:159] + "…" else . end' 2>/dev/null)" || w="-"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$c" "$b" "$nm" "$n" "${w:--}"
+}
 # ns_checkpoint_task — the Supervisor task this item's checkpointed (or died) pass left to finish, else empty. Keyed on
 # BOTH durable records: the item's LAST `ran /autonomous` line (across all its `picked` segments) is the no-PR
 # `checkpoint` line (`supervisor_checkpoint` under --inline-phases: an inline RUN reports /autonomous's token, a
-# Supervisor phase or an inline --continue run the SUPERVISOR_RESULT's) or the no-PR `phase_died` line (a phase that
-# died mid-run — a network blip — whose work the brief in in-progress/ still holds: run automate-2026-12-09-005520,
-# lane L3; a died Launch Pad phase never moved a brief there, so it still re-plans), and that task's brief is still in
+# Supervisor phase or an inline --continue run the SUPERVISOR_RESULT's) or a died Supervisor phase's no-PR `phase_died`
+# line (ns_died_rec: a phase that died mid-run — a network blip — whose work the brief in in-progress/ still holds: run
+# automate-2026-12-09-005520, lane L3; a died Launch Pad phase never wrote the Supervisor RUN line, so it still
+# re-plans), and that task's brief is still in
 # .supervisor/jobs/in-progress/ (Supervisor INIT moved it there; only FINALIZE moves it on). The task is the line's `--continue task: <id>` (the SUPERVISOR_RESULT's
 # resume hint), else the basename of the brief saved before it (a task id is its brief's name). A `launch-pad
 # saved` line AFTER the checkpoint line is a newer plan and supersedes it; so is the owner's Revise at the scope re-gate
@@ -3250,7 +3340,7 @@ ns_req_version_carry() { # [--saved] — brief-resume's carry: the version of th
 # untouched (only Supervisor's FINALIZE moves a brief) and is no longer resumed, as with a newer save. Any part missing or unsafe ⇒ empty: a fresh Launch Pad, as before (wave 7, lane L23: a re-pick after a
 # checkpoint re-planned an item whose subtasks were already done on its feature branches)
 ns_checkpoint_task() {
-  local t
+  local t d b x
   t="$(ns_section '## Progress' | NS_I="${ITEM#./}" awk '
     BEGIN { i = ENVIRON["NS_I"] }
     { x = $0; sub(/^- /, "", x); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
@@ -3261,12 +3351,13 @@ ns_checkpoint_task() {
       else if (index(x, "scope re-gate released (revise") == 1) later = 1 }
     END {
       if (later || (index(last, "ran /autonomous — no PR: checkpoint (") != 1 &&
-          index(last, "ran /autonomous — no PR: supervisor_checkpoint (") != 1 &&
-          index(last, "ran /autonomous — no PR: phase_died (") != 1)) exit
+          index(last, "ran /autonomous — no PR: supervisor_checkpoint (") != 1)) exit
       t = ""; s = last
       while (match(s, /--continue task: [A-Za-z0-9._-]+/)) { t = substr(s, RSTART + 17, RLENGTH - 17); s = substr(s, RSTART + RLENGTH) }
       if (t == "" && rb != "") { t = rb; sub(/^.*\//, "", t); sub(/\.md$/, "", t) }
       print t }')"
+  # a died Supervisor phase (ns_died_rec — never a died Launch Pad phase, never past a newer plan or the limit park)
+  if [ -z "$t" ] && d="$(ns_died_rec)" && [ -n "$d" ]; then IFS="$TAB" read -r b t x <<<"$d"; t="$(ns_died_name "$b" "$t")"; fi
   case "$t" in ''|.*|*[!A-Za-z0-9._-]*) return 0 ;; esac
   [ -f "$ROOT/.supervisor/jobs/in-progress/$t.md" ] || return 0
   printf '%s' "$t"
@@ -3305,11 +3396,13 @@ ns_phase_then() {
 }
 # ns_segment_brief — the brief this item's pass saved: the last `launch-pad saved <brief>` line after its
 # last `picked` line (the durable record a `--start run` re-entry reads; the sidecar may be gone), or the
-# brief a re-pick after a released scope hold resumed (`brief resumed <brief> — …`, brief-resume)
+# brief a re-pick after a released scope hold resumed (`brief resumed <brief> — …`, brief-resume), or the pending brief
+# a re-pick after a died Supervisor phase resumed (`died phase resumed <brief> — job: …`, ns_picked)
 ns_segment_brief() {
   ns_section '## Progress' | awk '{ x = $0; sub(/^- /, "", x); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
       if (index(x, "picked ") == 1 || index(x, "scope re-gate released (revise") == 1) b = ""; else if (index(x, "launch-pad saved ") == 1) b = substr(x, 18)
-      else if (index(x, "brief resumed ") == 1) { b = substr(x, 15); sub(/ .*/, "", b) } } END { if (b != "") print b }'
+      else if (index(x, "brief resumed ") == 1) { b = substr(x, 15); sub(/ .*/, "", b) }
+      else if (index(x, "died phase resumed ") == 1) { b = substr(x, 20); sub(/ .*/, "", b) } } END { if (b != "") print b }'
 }
 # ns_revise_note — the files a `scope re-gate released (revise) — keep off: <files>` line (lane-scope-decide revise)
 # names, when it is the last scope re-gate line after this pass's last `picked` line; else empty
@@ -3826,14 +3919,15 @@ ns_429_hint() { # <payload session id> <row ts> — the closest-preceding STOP_F
 # ns_no_pr_class <status_reason> — why a RUN or Launch Pad phase opened no PR, as far as the next step goes:
 #   owner  someone decided (Refine offline, Discard, an abort, Launch Pad's own BLOCKERS): the same requirement gets
 #          the same answer, so a re-pick waits for it to change (ns_no_pr_stop_unchanged)
-#   gate   a named gate stopped with nobody to ask, or a saved brief failed a check: the owner's --resume is the remedy
+#   gate   a named gate stopped with nobody to ask, or a saved brief failed a check (its Supervisor phase died past the
+#          resume bound, phase_died_resume_limit — the picked step's own park): the owner's --resume is the remedy
 #   empty  anything else is a failure, not a decision (phase_died, a malformed block, a concurrent session, a
 #          checkpoint, supervisor_failed_other, an unknown token): a lane reads `stalled`, resumed by --resume-run (a bare
 #          call re-prints the done/stopped) — `_lanes_driver_stopped` in automate-lanes.d/common.sh
 ns_no_pr_class() {
   case "${1:-}" in
     launch_pad_blocked|user_discarded_at_phase_6|user_aborted_at_launch_pad|user_aborted_at_no_go|user_aborted_at_plan_review_fail) printf owner ;;
-    launch_pad_cant_ask_non_interactive|non_interactive_without_fallback|preflight_overlap_detected|rubric_dropped_from_brief) printf gate ;;
+    launch_pad_cant_ask_non_interactive|non_interactive_without_fallback|preflight_overlap_detected|rubric_dropped_from_brief|phase_died_resume_limit) printf gate ;;
   esac
 }
 ns_item_cksum() { # the requirement's content fingerprint, one word; an unreadable file reads `missing`

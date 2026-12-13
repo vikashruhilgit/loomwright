@@ -46,5 +46,5 @@ if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
   died_mutant head-off leg_fresh_died_head_adopt one 'dl="$(ns_died_head_pr)" || hrc=$?' 'hrc=1'
   died_mutant guess-between leg_fresh_died_head_adopt two 'if [ "$n" -ge 2 ]; then printf' 'if false; then printf'
   died_mutant any-branch leg_fresh_died_head_adopt on-main 'case "$br" in feature/?*) ;; *) return 1 ;; esac' ':'
-  died_mutant continue-off leg_fresh_died_continue inprogress 'index(last, "ran /autonomous — no PR: phase_died (") != 1)) exit' '1)) exit'
+  died_mutant continue-off leg_fresh_died_continue inprogress 'index(last, "ran /autonomous — no PR: phase_died (") != 1) exit' '1) exit'
 fi
