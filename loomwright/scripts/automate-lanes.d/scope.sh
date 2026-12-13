@@ -143,7 +143,7 @@ lanes_scope_outside() {
 # revise's requirement refresh, serialize's fetch of the other lane's head and its removal (defer).
 
 # _lanes_sg_brief <lane_dir> <runfile> [resumed] — the brief the lane's current pass saved, as an absolute path: the
-# last `launch-pad saved <brief>` line after the last `picked` line (a `scope re-gate released (revise` line starts the
+# last `launch-pad saved <brief>` line (or the driver brief-resume's `brief resumed <brief> — …`) after the last `picked` line (a `scope re-gate released (revise` line starts the
 # plan over — the driver's ns_segment_brief rule); empty when there is none. With `resumed`: the brief a checkpoint
 # re-pick resumes — the last save in ANY earlier segment (a revise release still starts over) — printed only when the
 # current segment holds the driver's RUN drift park (a `scope_hold — requirement ` line), the one park a segment with
@@ -156,6 +156,7 @@ _lanes_sg_brief() {
       if (index(x, "picked ") == 1) { if (r == "") b = ""; h = 0 }
       else if (index(x, "scope re-gate released (revise") == 1) { b = ""; h = 0 }
       else if (index(x, "launch-pad saved ") == 1) b = substr(x, 18)
+      else if (index(x, "brief resumed ") == 1) { b = substr(x, 15); sub(/ .*/, "", b) }
       else if (index(x, "scope_hold — requirement ") == 1) h = 1 }
     END { if (b != "" && (r == "" || h)) print b }' "$2" 2>/dev/null)"
   [ -n "$b" ] || return 0

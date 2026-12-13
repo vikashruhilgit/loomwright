@@ -173,7 +173,16 @@
 #               launch was its boundary); start=0 ⇒ the RUN-level budget-deferred park (no `picked` line, lock
 #               released); the decision is held until `picked` consumes it — no later step of the pass asks again
 #   picked      `current-set … --status running --pr null --branch null --pause-reason null` BEFORE the
-#               `<ts> picked <item>` line (no unchecked row ⇒ terminate), then RUN (fresh phases: `plan`)
+#               `<ts> picked <item>` line (no unchecked row ⇒ terminate), then RUN (fresh phases: `plan`; a
+#               lane re-picked after the coordinator released its scope hold, its saved brief still pending:
+#               `brief-resume`)
+#   brief-resume a lane's re-pick after a released scope hold (ns_released_brief): the brief its Launch Pad
+#               saved is checked against main (ns_brief_check — its Base commit in main's history, every file
+#               it modifies still there, none it creates added since) ⇒ `brief resumed <brief> — …` + the
+#               save's requirement version carried (lane-req-carry --saved), then RUN: the Supervisor phase on
+#               that brief, never a second Launch Pad. A failed check asks AUT-BRIEF (why, then `Start
+#               Supervisor on the saved brief` · `Re-plan with Launch Pad`); can't ask ⇒ `brief not resumed
+#               <brief> — <why>; …` and `plan`, as before
 #   plan        fresh phases only: the Launch Pad phase spawn (`what: "launch pad phase"`); the pending
 #               briefs are snapshotted for the ls-diff fallback. Before each fresh spawn (plan, run, drain)
 #               the coordinator's own `session_id <--session-id> (<item>) phase=driver` line (also on
@@ -782,12 +791,13 @@ ns_scope_hold_due() {
 # REQUIREMENT DRIFT (held-lane requirement drift): the ONE reader is automate-lanes.sh's lane-req-version /
 # lane-req-drift / lane-req-carry (automate-lanes.d/drift.sh); the driver never normalizes or hashes a requirement itself, and a
 # non-lane run never calls it. ns_lanes <subcommand> — that reader on this checkout (NEXT_STEP_LANES_CMD: the seam)
-ns_lanes() {
+ns_lanes() { # <subcommand> [<arg>…] — run as `<subcommand> <ROOT> [<arg>…]`
+  local sub="$1"; shift
   if [ -n "${NEXT_STEP_LANES_CMD:-}" ]; then
     # shellcheck disable=SC2086
-    $NEXT_STEP_LANES_CMD "$1" "$ROOT" </dev/null
+    $NEXT_STEP_LANES_CMD "$sub" "$ROOT" "$@" </dev/null
   else
-    bash "$HERE/automate-lanes.sh" "$1" "$ROOT" </dev/null
+    bash "$HERE/automate-lanes.sh" "$sub" "$ROOT" "$@" </dev/null
   fi
 }
 # ns_req_version_line — at a lane's Launch Pad save, right after the pinned `launch-pad saved` line: the
@@ -2966,8 +2976,140 @@ ns_picked() {
   # requirement version, and the owner's accepted Continue anyway for it, into this segment (the drift reader reads the
   # current segment only), so an unchanged requirement still reads `same` at RUN and an accepted pair is not re-asked
   if ns_lane && [ -n "$(ns_checkpoint_task)" ]; then ns_once once_pk_reqver ns_req_version_carry || return 1; fi
-  # a checkpointed pass resumes its Supervisor run (ns_run's --continue spawn), never a fresh Launch Pad
-  if ns_fresh && [ -z "$(ns_checkpoint_task)" ]; then NEXT=plan; else NEXT=run; fi
+  # a checkpointed pass resumes its Supervisor run (ns_run's --continue spawn), never a fresh Launch Pad; a lane
+  # re-picked after the coordinator released its scope hold resumes the brief that hold was over (brief-resume)
+  if ns_fresh && [ -z "$(ns_checkpoint_task)" ]; then
+    if ns_lane && [ -n "$(ns_released_brief)" ]; then NEXT=brief-resume; else NEXT=plan; fi
+  else NEXT=run; fi
+}
+# ns_released_brief — the brief a lane's scope hold was over, when the coordinator released that hold with
+# `continue` and nothing has superseded the brief since; else empty. Read across ALL of this item's `picked`
+# segments (a `--resume` re-picks the item after the release: run automate-2026-12-09-005520, lane L10, whose
+# re-pick re-ran Launch Pad for about 2.5 hours and held again): the last `launch-pad saved <brief>` (or a
+# `brief resumed <brief>` an earlier re-pick wrote), then a `scope_hold — ` park line, then a `scope re-gate
+# released (continue` line. A Revise release, a `brief not resumed` line or a `ran /autonomous` line after the
+# save ends it (a re-plan, or the Supervisor phase ran: a checkpoint is ns_checkpoint_task's). The brief must
+# still be a file under .supervisor/jobs/pending/ (Supervisor moves it on when it starts)
+ns_released_brief() {
+  local b
+  b="$(ns_section '## Progress' | NS_I="${ITEM#./}" awk '
+    BEGIN { i = ENVIRON["NS_I"] }
+    { x = $0; sub(/^- /, "", x); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
+      if (index(x, "picked ") == 1) { p = substr(x, 8); sub(/[ ;,].*/, "", p); sub(/^\.\//, "", p); cur = (p == i); next }
+      if (!cur) next
+      if (index(x, "launch-pad saved ") == 1) { b = substr(x, 18); h = 0; r = 0 }
+      else if (index(x, "brief resumed ") == 1) { b = substr(x, 15); sub(/ .*/, "", b); h = 0; r = 1 }
+      else if (index(x, "brief not resumed ") == 1 || index(x, "scope re-gate released (revise") == 1 || index(x, "ran /autonomous") == 1) { b = ""; h = 0; r = 0 }
+      else if (index(x, "scope_hold — ") == 1) { h = 1; r = 0 }
+      else if (index(x, "scope re-gate released (continue") == 1) { if (h) r = 1; h = 0 } }
+    END { if (b != "" && r) print b }')"
+  case "$b" in *..*) return 0 ;; .supervisor/jobs/pending/*.md|./.supervisor/jobs/pending/*.md) ;; *) return 0 ;; esac
+  [ -f "$ROOT/${b#./}" ] || return 0
+  printf '%s' "$b"
+}
+# ns_brief_files <brief file> — `M<TAB><path>` / `C<TAB><path>` for each entry of the brief's File Impact Map
+# table, from its "Modify" and "Create" columns: the backticked repo paths outside parentheses (an entry's notes
+# name functions and other files in parentheses, never a file of the plan)
+ns_brief_files() {
+  awk -F'|' '
+    function em(k, c,   d, i, j, n, ch, t) {
+      d = 0; n = length(c)
+      for (i = 1; i <= n; i++) {
+        ch = substr(c, i, 1)
+        if (ch == "(") d++
+        else if (ch == ")") { if (d > 0) d-- }
+        else if (ch == "`") {
+          t = substr(c, i + 1); j = index(t, "`"); if (j == 0) break
+          t = substr(t, 1, j - 1); i += j
+          if (d == 0 && t ~ /^[A-Za-z0-9._][A-Za-z0-9._\/-]*$/ && index(t, "..") == 0 && (index(t, "/") || index(t, "."))) print k "\t" t
+        } } }
+    /^#/ { s = ($0 ~ /^#+[[:space:]]+File Impact Map[[:space:]]*$/); hd = 0; next }
+    !s || $0 !~ /^[[:space:]]*\|/ { next }
+    !hd { cm = 0; cc = 0; for (i = 2; i < NF; i++) { if ($i ~ /Modify/) cm = i; else if ($i ~ /Create/) cc = i }; hd = 1; next }
+    $0 ~ /^[[:space:]]*\|[-:|[:space:]]*$/ { next }
+    { if (cm) em("M", $cm); if (cc) em("C", $cc) }' "$1" 2>/dev/null
+}
+ns_br_list() { # <newline list> — the first five, comma-joined, then `+<n> more`
+  printf '%s\n' "$1" | awk 'NF { n++; if (n <= 5) o = o (n > 1 ? ", " : "") $0 } END { if (n > 5) o = o " +" (n - 5) " more"; print o }'
+}
+# ns_brief_check <brief> — is the brief a released scope hold was over still a plan for main as the checkout has
+# it now (main may have moved since: the PICK's trail-gate synced it)? Exit 0 with the one-line summary the
+# `brief resumed` line carries; exit 1 with why not. Mechanical, against the brief's own records: its
+# `**Base commit:**` is in this checkout and an ancestor of HEAD; every file its File Impact Map modifies that
+# existed at that base still exists at HEAD (not deleted or moved by merged work); none it creates was added on
+# main since. The files of the plan that merged work CHANGED since the base are named in the summary, not
+# judged: the Supervisor phase reads them at HEAD (its line counts are "at base"), and its review is the check
+ns_brief_check() {
+  local f="$ROOT/${1#./}" base hd k p mm="" cc="" ch n
+  base="$(sed -n 's/^[-*[:space:]]*\*\*Base commit:\*\*[[:space:]]*`\{0,1\}\([0-9a-f]\{7,40\}\).*/\1/p' "$f" 2>/dev/null | head -n 1)"
+  [ -n "$base" ] || { printf 'it records no Base commit to compare main against'; return 1; }
+  hd="$(git -C "$ROOT" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" || { printf 'this checkout has no HEAD commit to compare it against'; return 1; }
+  base="$(git -C "$ROOT" rev-parse -q --verify "$base^{commit}" 2>/dev/null)" || { printf 'its Base commit %s is not in this checkout' "$base"; return 1; }
+  git -C "$ROOT" merge-base --is-ancestor "$base" "$hd" 2>/dev/null || { printf 'main (%s) does not contain its Base commit %s' "${hd:0:8}" "${base:0:8}"; return 1; }
+  [ -n "$(ns_brief_files "$f")" ] || { printf 'its File Impact Map names no file to check'; return 1; }
+  while IFS="$TAB" read -r k p; do
+    [ -n "$p" ] || continue
+    case "$k" in
+      M) if git -C "$ROOT" cat-file -e "$base:$p" 2>/dev/null && ! git -C "$ROOT" cat-file -e "$hd:$p" 2>/dev/null; then mm="$mm$p"$'\n'; fi ;;
+      C) if ! git -C "$ROOT" cat-file -e "$base:$p" 2>/dev/null && git -C "$ROOT" cat-file -e "$hd:$p" 2>/dev/null; then cc="$cc$p"$'\n'; fi ;;
+    esac
+  done <<EOF2
+$(ns_brief_files "$f")
+EOF2
+  if [ -n "$mm" ] || [ -n "$cc" ]; then
+    k=""
+    [ -z "$mm" ] || k="main deleted or moved files it modifies since its Base commit ${base:0:8}: $(ns_br_list "$mm")"
+    [ -z "$cc" ] || k="${k:+$k; }main already has files it creates, added since its Base commit ${base:0:8}: $(ns_br_list "$cc")"
+    printf '%s' "$k"; return 1
+  fi
+  if [ "$base" = "$hd" ]; then printf 'checked against main: unchanged since its Base commit %s' "${base:0:8}"; return 0; fi
+  n="$(git -C "$ROOT" rev-list --count "$base..$hd" 2>/dev/null)"
+  ch="$(git -C "$ROOT" diff --name-only "$base" "$hd" 2>/dev/null | grep -Fx -f <(ns_brief_files "$f" | cut -f2) 2>/dev/null)"
+  printf 'checked against main: %s..%s (%s commits) — every file it modifies is still there, none it creates was added; changed on main since: %s' \
+    "${base:0:8}" "${hd:0:8}" "${n:-?}" "$([ -n "$ch" ] && ns_br_list "$ch" || printf 'none of its files')"
+}
+
+# ------------------------------------------------------------------------------------------------
+# step: brief-resume — a lane re-picked after its scope hold was released goes on with the brief that hold was over
+# ------------------------------------------------------------------------------------------------
+# ns_brief_carry <brief> <why> — the `brief resumed` line (ns_segment_brief reads it as this segment's brief), then
+# the save's requirement version carried into the segment (the drift reader reads the current segment only), so
+# RUN's drift check compares against the version the brief was planned from — the owner's Continue anyway pairs
+# for it included
+ns_brief_carry() {
+  ns_once once_br_line ns_progress "$(ns_ts) brief resumed $1 — scope re-gate released (continue); $2" || return 1
+  ns_once once_br_reqver ns_req_version_carry --saved || return 1
+  NEXT=run
+}
+ns_brief_replan() { # <brief> <why> — the brief is not resumed: the Launch Pad phase plans the item again
+  ns_once once_br_line ns_progress "$(ns_ts) brief not resumed $1 — $2" || return 1
+  NEXT=plan
+}
+ns_brief_resume() {
+  local ans="$ANSWER" b out lab q
+  ANSWER=""
+  b="$(ns_released_brief)"
+  [ -n "$b" ] || { NEXT=plan; return 0; }
+  if [ -z "$ans" ]; then
+    if out="$(ns_brief_check "$b")"; then ns_brief_carry "$b" "$out"; return; fi
+    st_set br_why "$out"
+    if ! ns_interactive; then ns_brief_replan "$b" "$out; re-planning (--non-interactive: no one to ask)"; return; fi
+    q="$("$JQ" -cn --arg b "$b" --arg w "$out" '[{header: "AUT-BRIEF",
+        question: ("This lane resumed after its scope hold was released, but the brief its Launch Pad saved (" + $b + ") no longer checks against main: " + $w + ". Start the Supervisor phase on that brief anyway, or re-plan with Launch Pad? A re-plan takes about as long as the first plan, and its new brief is held for the scope check again."),
+        options: ["Start Supervisor on the saved brief", "Re-plan with Launch Pad"]}]')"
+    ns_emit_ask brief-resume AUT-BRIEF "brief not resumed — re-planned with Launch Pad" "$q"
+    NEXT=brief-resume
+    return 0
+  fi
+  out="$(st br_why)"
+  if [ "$(rj "$ans" cant_ask)" = true ]; then ns_brief_replan "$b" "$out; re-planning (the ask tool is unavailable)"; return; fi
+  lab="$(printf '%s' "$ans" | "$JQ" -r '(.answers // [.answer])[0] // empty' 2>/dev/null)"
+  printf '%s' "$PENDING_TEXT" | "$JQ" -e --arg l "$lab" '.questions[0].options | index($l) != null' >/dev/null 2>&1 \
+    || { ns_err "brief-resume: '$lab' is not an option of the AUT-BRIEF question — nothing written"; NS_RC=2; return 1; }
+  case "$lab" in
+    "Start Supervisor on the saved brief") ns_brief_carry "$b" "the owner chose Start Supervisor on the saved brief (AUT-BRIEF) although $out" ;;
+    *) ns_brief_replan "$b" "the owner chose Re-plan with Launch Pad (AUT-BRIEF): $out" ;;
+  esac
 }
 # ns_req_version_carry — at a re-pick that resumes a checkpointed (or died) pass: the save's record that pass built on,
 # written again in this segment (the drift reader reads the current segment only) — the ONE line automate-lanes.sh
@@ -2975,9 +3117,9 @@ ns_picked() {
 # version `unrecorded` when the save recorded none and the owner accepted an `unrecorded..<new>` pair), never parsed
 # here. None (no version recorded, no accepted pair) ⇒ nothing written: RUN then reads `unrecorded` and asks. A failed
 # or malformed read writes nothing either (reported): RUN then asks, fail CLOSED
-ns_req_version_carry() {
+ns_req_version_carry() { # [--saved] — brief-resume's carry: the version of the brief a released hold was over
   local l rc
-  l="$(ns_lanes lane-req-carry 2>/dev/null)"; rc=$?
+  l="$(ns_lanes lane-req-carry "$@" 2>/dev/null)"; rc=$?
   [ "$rc" = 0 ] || { ns_err "requirement version not carried — automate-lanes.sh lane-req-carry exited $rc; RUN holds the lane for the drift question"; return 0; }
   [ -n "$l" ] || return 0
   case "$l" in *$'\n'*) l="" ;; esac
@@ -3053,10 +3195,12 @@ ns_phase_then() {
   printf '%s' "run launch: it starts the $1 phase as its own headless session in this checkout (\`phase-launch: BLOCKED — … no owner command\` ⇒ add --owner-command '<the /automate command the owner typed in this session>' before \` -- \` and run it again; never invent one). Then run \`$w\` (Bash timeout 600000) until it exits 0 — exit 3 (running): run it again; exit 5 (\`phase-wait: question — <tool_use_id> <question file>\`): ask the owner with ONE structured ask-user question carrying that question file's header, question text and option labels verbatim (never answer it yourself; when the ask tool is unavailable, the gate's named can't-ask status), then \`$a --answer '<label>'\` (a note: write it to a file and add --note-file <path>; several questions: --answers-file <path> holding {\"answers\":{\"0\":\"<label>\",…},\"note\":\"<optional>\"}; never a pipe, here-string or redirect, which a host may refuse), and run phase-wait again; exit 6 (\`phase-wait: died — …\`): report the failure to the owner, then --result $3; exit 0 (\`phase-wait: done — session <sid> result <file>\`): --result $2"
 }
 # ns_segment_brief — the brief this item's pass saved: the last `launch-pad saved <brief>` line after its
-# last `picked` line (the durable record a `--start run` re-entry reads; the sidecar may be gone)
+# last `picked` line (the durable record a `--start run` re-entry reads; the sidecar may be gone), or the
+# brief a re-pick after a released scope hold resumed (`brief resumed <brief> — …`, brief-resume)
 ns_segment_brief() {
   ns_section '## Progress' | awk '{ x = $0; sub(/^- /, "", x); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
-      if (index(x, "picked ") == 1 || index(x, "scope re-gate released (revise") == 1) b = ""; else if (index(x, "launch-pad saved ") == 1) b = substr(x, 18) } END { if (b != "") print b }'
+      if (index(x, "picked ") == 1 || index(x, "scope re-gate released (revise") == 1) b = ""; else if (index(x, "launch-pad saved ") == 1) b = substr(x, 18)
+      else if (index(x, "brief resumed ") == 1) { b = substr(x, 15); sub(/ .*/, "", b) } } END { if (b != "") print b }'
 }
 # ns_revise_note — the files a `scope re-gate released (revise) — keep off: <files>` line (lane-scope-decide revise)
 # names, when it is the last scope re-gate line after this pass's last `picked` line; else empty
@@ -5122,6 +5266,7 @@ ns_dispatch() {
     trail-unstage) ns_trail_unstage ;;
     budget) ns_budget ;;
     picked) ns_picked ;;
+    brief-resume) ns_brief_resume ;;
     plan) ns_plan ;;
     plan-result) ns_plan_result ;;
     run) ns_run ;;

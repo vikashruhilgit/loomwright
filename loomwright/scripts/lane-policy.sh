@@ -144,6 +144,8 @@ _lp_catalog_rows() {
     '/automate --parallel N>1 coordinator scope re-gate: a lane held scope_hold after its Launch Pad save shares files with another live lane of the wave (or its set is unreadable); ONE ask naming the lane, the other lanes, the shared files and any pending widening; Serialize (wait for that lane) is offered only when exactly one other lane shares files; answered through lane-scope-decide; cannot ask ⇒ the lane stays held'
   _lp_row AUT-DRIFT    human-only 'Revise|Continue anyway|Defer' \
     '/automate --parallel N>1 coordinator scope re-gate: a held lane whose requirement changed on the metadata branch since its brief was saved, or has no recorded version (automate-lanes.sh lane-req-drift); Revise re-plans with the current requirement; answered through lane-scope-decide --gate AUT-DRIFT; cannot ask ⇒ the lane stays held'
+  _lp_row AUT-BRIEF    human-only 'Start Supervisor on the saved brief|Re-plan with Launch Pad' \
+    '/automate lane re-picked after its scope hold was released (automate-next-step.sh brief-resume): the brief its Launch Pad saved no longer checks against main (its Base commit, files it modifies gone, files it creates added); the question says why; cannot ask ⇒ re-plans with Launch Pad'
   _lp_row PO-ASSUME    human-only 'Proceed anyway|Refine requirements|Abort' \
     'Product Owner assumption-check soft gate, pre-persist house-rule check, missing-proof (no Validation) flag and contract-change flag (/automate prompt intake)'
   _lp_row PO-RULE-MUST human-only 'Refine requirements|Change the rule via /rules|Abort' \

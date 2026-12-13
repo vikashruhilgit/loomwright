@@ -105,7 +105,7 @@ if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
     else ok "M9d: discarded mapped to the saved branch ⇒ F3 red ($LEG_MSG)"; fi
   else no "M9d: mutant not built"; fi
   # M9e — the re-pick ignores the checkpoint (PICK always plans first under fresh phases) ⇒ F4 red
-  if m="$(build_mutant 9e '  if ns_fresh && [ -z "$(ns_checkpoint_task)" ]; then NEXT=plan;' '  if ns_fresh; then NEXT=plan;')"; then
+  if m="$(build_mutant 9e '  if ns_fresh && [ -z "$(ns_checkpoint_task)" ]; then' '  if ns_fresh; then')"; then
     LEG_MSG=""
     if leg_fresh_checkpoint "$m"; then no "M9e: F4 stayed green with the re-pick planning a checkpointed item afresh"
     else ok "M9e: a checkpointed item re-picked into a fresh Launch Pad ⇒ F4 red ($LEG_MSG)"; fi
