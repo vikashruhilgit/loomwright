@@ -45,6 +45,12 @@
 #   c_store_not_dir   a store path that is a file ⇒ get defaults + `automation_profile_store_unavailable`,
 #                     set refused; `--by=<who>` is accepted
 #   c_usage           missing / unknown subcommand, unknown key on get ⇒ exit 2
+#   c_set_invalid_entry  a stored invalid value (merge "yes") or unknown key: a set that does not repair it is
+#                     refused `automation_profile_refused <key> — entry still invalid:`, json + log
+#                     byte-identical (a no-op set too); a set that repairs it succeeds and get reads profile
+#   c_slug_case       GitHub slugs are case-insensitive: origin Owner/Repo reads an owner/repo entry and
+#                     origin owner/repo an Owner/Repo one; set updates the stored key in place (no second
+#                     entry) and writes a new entry lowercase; two entries differing only in case ⇒ malformed
 # Mutation controls (gated: non-empty + differs + bash -n, on a scratch copy beside copies of the
 # siblings it loads from its own directory) — each must turn its case red.
 # Exit 0 = all pass, 1 = any failure, 2 = fixture setup broken.
@@ -78,8 +84,9 @@ HSTORE=".claude/loomwright"
 # Fixture repos: R (origin github owner/repo, base main via config), R2 (origin github other/two),
 # NOORIGIN (a git repo with no origin ⇒ `local:` slug), NOTGIT (a plain dir).
 mkrepo() { git init -q "$1" && git -C "$1" commit -q --allow-empty -m init && { [ -z "${2:-}" ] || git -C "$1" remote add origin "$2"; }; }
-R="$T/r"; R2="$T/r2"; NOORIGIN="$T/noorigin"; NOTGIT="$T/notgit"
+R="$T/r"; R2="$T/r2"; NOORIGIN="$T/noorigin"; NOTGIT="$T/notgit"; RC="$T/rc"
 mkrepo "$R" https://github.com/owner/repo.git || setup_fail "repo R"
+mkrepo "$RC" https://github.com/Owner/Repo.git || setup_fail "repo RC"
 mkrepo "$R2" git@github.com:other/two.git || setup_fail "repo R2"
 mkrepo "$NOORIGIN" || setup_fail "repo NOORIGIN"
 GL="$T/gl"; mkrepo "$GL" https://gitlab.example.com/grp/proj.git || setup_fail "repo GL"
@@ -419,7 +426,50 @@ c_usage() {
   done
 }
 
-CASES="c_set_home c_set_refuses_run_keys c_get_lines c_get_unset c_malformed c_invalid_value c_no_slug c_set_refusals c_atomic_merge c_malformed_refused c_concurrent c_hermetic c_repo_relative c_warn c_warn_profile_checks c_store_not_dir c_usage"
+c_set_invalid_entry() {
+  local s="$1" d e out rc j0 l0
+  for e in '{"merge":"yes","required_reviews":2}' '{"bogus":1,"required_reviews":2}'; do
+    d="$(st setinv)"
+    plant "$d" "{\"schema_version\":1,\"repos\":{\"owner/repo\":$e}}"
+    printf 'seed\n' > "$d/automation.log"
+    j0="$(sum "$d/automation.json")"; l0="$(sum "$d/automation.log")"
+    for a in required_reviews=3 required_reviews=2; do   # a change, then a no-op
+      rc=0; out="$(ap "$s" "$d" set "$R" "$a" --by setup 2>&1)" || rc=$?
+      [ "$rc" = 1 ] && [ "$(printf '%s\n' "$out" | grep -c '^automation_profile_refused .* — entry still invalid: ')" = 1 ] \
+        && [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 1 ] \
+        && [ "$(sum "$d/automation.json")" = "$j0" ] && [ "$(sum "$d/automation.log")" = "$l0" ] \
+        || { echo "$e / $a not refused: rc=$rc $out"; return 1; }
+    done
+    [ -z "$(ls -A "$d" | grep -v '^automation\.\(json\|log\)$')" ] || { echo "$e: leftovers $(ls -A "$d")"; return 1; }
+  done
+  # a set that repairs the bad value succeeds, and get then reads the profile
+  d="$(st setinv)"; plant "$d" '{"schema_version":1,"repos":{"owner/repo":{"merge":"yes","required_reviews":2}}}'
+  out="$(ap "$s" "$d" set "$R" merge=ask required_reviews=3 --by setup 2>&1)" || { echo "repair refused: $out"; return 1; }
+  out="$(ap "$s" "$d" get "$R" required_reviews 2>&1)"
+  [ "$out" = "required_reviews: 3 (source: profile)" ] || { echo "after repair: $out"; return 1; }
+}
+
+c_slug_case() {
+  local s="$1" d out
+  d="$(st slugcase)"; plant "$d" '{"schema_version":1,"repos":{"owner/repo":{"merge":"never","required_reviews":2}}}'
+  out="$(ap "$s" "$d" get "$RC" required_reviews --value 2>&1)"
+  [ "$out" = 2 ] || { echo "origin Owner/Repo did not read owner/repo: $out"; return 1; }
+  d="$(st slugcase)"; plant "$d" '{"schema_version":1,"repos":{"Owner/Repo":{"merge":"never"}}}'
+  out="$(ap "$s" "$d" get "$R" merge 2>&1)"
+  [ "$out" = "merge: never (source: profile)" ] || { echo "origin owner/repo did not read Owner/Repo: $out"; return 1; }
+  out="$(ap "$s" "$d" set "$RC" required_reviews=1 --by setup 2>&1)" || { echo "set over Owner/Repo: $out"; return 1; }
+  jq -e '.repos == {"Owner/Repo": {"merge":"never","required_reviews":1}}' "$d/automation.json" >/dev/null \
+    || { echo "set did not update the stored key in place: $(cat "$d/automation.json")"; return 1; }
+  d="$(st slugcase)"
+  ap "$s" "$d" set "$RC" merge=auto --by setup >/dev/null 2>&1 || { echo "fresh set"; return 1; }
+  jq -e '.repos | keys == ["owner/repo"]' "$d/automation.json" >/dev/null || { echo "new entry not lowercase: $(cat "$d/automation.json")"; return 1; }
+  d="$(st slugcase)"; plant "$d" '{"schema_version":1,"repos":{"owner/repo":{"merge":"auto"},"Owner/Repo":{"merge":"never"}}}'
+  out="$(ap "$s" "$d" get "$R" 2>&1)"
+  all_default "$out" && [ "$(printf '%s\n' "$out" | grep -c '^automation_profile_malformed — .*differing only in case')" = 1 ] \
+    || { echo "two case-variant entries: $out"; return 1; }
+}
+
+CASES="c_set_home c_set_refuses_run_keys c_get_lines c_get_unset c_malformed c_invalid_value c_no_slug c_set_refusals c_atomic_merge c_malformed_refused c_concurrent c_hermetic c_repo_relative c_warn c_warn_profile_checks c_store_not_dir c_usage c_set_invalid_entry c_slug_case"
 
 echo "== automation-profile.sh =="
 for c in $CASES; do
@@ -443,7 +493,8 @@ mutant() {
   fi
 }
 mutant no-refused-token '{ if (index($0, "printf '\''automation_profile_refused %s")) sub(/automation_profile_refused /, ""); print }' c_set_refusals
-mutant no-value-validation '{ if (index($0, "ap_valid($k)'\'' >/dev/null 2>&1 || return 1")) next; print }' c_set_refusals
+# (both validation layers off: the per-value check and the whole-entry check after the merge, which alone still refuses)
+mutant no-value-validation '{ if (index($0, "ap_valid($k)'\'' >/dev/null 2>&1 || return 1")) next; if (index($0, "if [ -n \"$bad\" ]; then")) sub(/if \[ -n "\$bad" \]; then/, "if false; then"); print }' c_set_refusals
 mutant malformed-to-ok '{ gsub(/automation_profile_malformed/, "automation_profile_ok"); print }' c_malformed
 mutant no-log-append '{ if (index($0, "printf '\''%s\\n'\'' \"$line\" >> \"$log\"")) sub(/>> "\$log"/, "> /dev/null"); print }' c_atomic_merge
 mutant hermetic-falls-to-home '{ if (index($0, "[ -n \"${HERMETIC_SHIM_DIR:-}\" ] && [ -d \"$HERMETIC_SHIM_DIR\" ] || return 1")) sub(/\|\| return 1/, "|| { printf '\''%s'\'' \"$HOME/'"$HSTORE"'\"; return 0; }"); print }' c_hermetic
@@ -452,6 +503,8 @@ mutant no-invalid-value-token '{ gsub(/automation_profile_invalid_value/, "autom
 mutant store-is-repo-config '{ if (index($0, "AP_FILE=\"$dir/automation.json\"")) sub(/\$dir\/automation\.json/, "$root/.supervisor/config.json"); print }' c_repo_relative
 mutant profile-checks-count '{ if (index($0, "[ ! -f \"$cfg\" ] || rcj=")) $0 = "  rcj=\"$(ap_value required_checks | cut -f1)\""; print }' c_warn_profile_checks
 mutant no-change-filter '{ if (index($0, "select(($e | has($k) | not) or $e[$k] != $p[$k])")) next; print }' c_atomic_merge
+mutant set-skips-entry-check '{ if (index($0, "if [ -n \"$bad\" ]; then")) sub(/if \[ -n "\$bad" \]; then/, "if false; then"); print }' c_set_invalid_entry
+mutant slug-case-kept '{ if (index($0, "| tr '\''[:upper:]'\'' '\''[:lower:]'\''")) $0 = "    | cat"; print }' c_slug_case
 mutant no-writer-lock '{ if (index($0, "until ( set -C; : > \"$lock\" ) 2>/dev/null; do")) sub(/until \( set -C; : > "\$lock" \) 2>\/dev\/null; do/, "until true; do"); print }' c_concurrent
 
 echo

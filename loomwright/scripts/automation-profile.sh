@@ -15,7 +15,10 @@
 #        makes the store unavailable)
 #   A repo-relative file (`.supervisor/config.json` or any other) is NEVER read for a profile key: a
 #   cloned repo must not be able to grant itself auto-merge. The slug is the one resolve-egress-config.sh
-#   prints (`REPO_SLUG=`); a `local:<name>` or empty slug is unresolvable here.
+#   prints (`REPO_SLUG=`), LOWERCASED (GitHub slugs are case-insensitive: Acme/Widgets and acme/widgets are
+#   one repo); a `local:<name>` or empty slug is unresolvable here. An entry is found case-insensitively
+#   (`set` writes a new entry under the lowercase slug and updates an existing one under its stored key);
+#   two entries for one repo that differ only in case make the file malformed (fail toward safe).
 #
 # KEYS (fixed order; every key optional; absent ⇒ the default in brackets)
 #   merge              never | ask | auto                      [ask]
@@ -50,8 +53,10 @@
 #       (automation.json and automation.log stay byte-identical): an unknown key, an invalid value, a
 #       key given twice, a missing or unknown --by, an unresolvable slug, an unavailable store, a
 #       store file that is malformed / a symlink / not a regular file (never overwritten or
-#       repaired), a held writer lock. A valid set keeps every other repo's entry and every other
-#       key of this repo, writes a temp file in the store directory and `mv`s it over the target,
+#       repaired), a held writer lock, and a result that would leave this repo's entry invalid (an
+#       invalid value or unknown key already stored and not repaired by this set:
+#       `automation_profile_refused <key> — entry still invalid: …`). A valid set keeps every other
+#       repo's entry and every other key of this repo, writes a temp file in the store directory and `mv`s it over the target,
 #       then appends one log line per CHANGED key and prints one stdout line per changed key
 #       (`automation_profile_set: <slug> <key>: <old|unset> → <new>`). A set that changes nothing
 #       writes nothing, logs nothing and prints `automation_profile_set: no-op — …`. Writers
@@ -103,6 +108,14 @@ def ap_valid($k):
   elif $k == "ignore_checks" or $k == "required_checks" then type == "array" and all(.[]; ap_name_ok)
   else false end;
 def ap_text: if type == "string" then . else tojson end;
+# ap_bad — on an entry object: one `<key>\t<why>` string per invalid value or unknown key (empty when valid).
+def ap_bad: . as $e
+  | [ap_keys[] as $k | select(($e | has($k)) and ($e[$k] | ap_valid($k) | not))
+      | "\($k)\t\($e[$k] | tojson | .[0:80]) is not a valid \($k)"]
+    + [$e | keys_unsorted[] | select(ap_is_key(.) | not)
+      | "\(tojson | .[0:80])\tnot a profile key"];
+# ap_entry_keys($s) — on the store document: the .repos keys naming slug $s (already lowercase), any case.
+def ap_entry_keys($s): [.repos | keys_unsorted[] | select(ascii_downcase == $s)];
 '
 
 ap_is_key() { case " $AP_KEYS " in *" $1 "*) return 0 ;; esac; return 1; }
@@ -137,19 +150,21 @@ ap_store_dir() {
   printf '%s' "$HOME/.claude/loomwright"
 }
 
-# ap_slug <root> — prints resolve-egress-config.sh's REPO_SLUG for <root> (possibly `local:…` or empty).
+# ap_slug <root> — prints resolve-egress-config.sh's REPO_SLUG for <root>, lowercased (possibly `local:…` or empty).
 ap_slug() {
   [ -d "$1" ] || return 0
-  ( cd "$1" 2>/dev/null && bash "$HERE/resolve-egress-config.sh" 2>/dev/null </dev/null ) | sed -n 's/^REPO_SLUG=//p' | head -n 1
+  ( cd "$1" 2>/dev/null && bash "$HERE/resolve-egress-config.sh" 2>/dev/null </dev/null ) | sed -n 's/^REPO_SLUG=//p' | head -n 1 \
+    | tr '[:upper:]' '[:lower:]'
 }
 
 ap_slug_ok() { [[ "$1" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; }
 
 # ap_classify <file> <slug> — sets AP_STATE (absent | malformed | invalid | ok), AP_WHY, AP_BADKEY,
-# AP_ENTRY (this repo's entry as compact JSON when ok). Never writes.
+# AP_ENTRY (this repo's entry as compact JSON when ok) and AP_EKEY (the stored .repos key that names <slug>,
+# any case; <slug> itself when there is none). Never writes.
 ap_classify() {
-  local f="$1" s="$2" out st a b
-  AP_STATE=absent; AP_WHY=""; AP_BADKEY=""; AP_ENTRY='{}'
+  local f="$1" s="$2" out st a b c
+  AP_STATE=absent; AP_WHY=""; AP_BADKEY=""; AP_ENTRY='{}'; AP_EKEY="$2"
   if [ ! -e "$f" ] && [ ! -L "$f" ]; then return 0; fi
   if [ ! -f "$f" ] || [ ! -r "$f" ]; then AP_STATE=malformed; AP_WHY="not a readable regular file"; return 0; fi
   if ! jq_works; then AP_STATE=malformed; AP_WHY="jq is unavailable, so the file cannot be read"; return 0; fi
@@ -158,23 +173,23 @@ ap_classify() {
     else .[0] as $d
     | if $d.schema_version != 1 then "malformed\tschema_version is not 1"
       elif ($d.repos | type) != "object" then "malformed\t.repos is not an object"
-      elif ($d.repos | has($s) | not) then "absent\t"
-      elif ($d.repos[$s] | type) != "object" then "malformed\tthe entry for \($s) is not an object"
-      else $d.repos[$s] as $e
-      | ([ap_keys[] as $k | select(($e | has($k)) and ($e[$k] | ap_valid($k) | not))
-          | "invalid\t\($k)\t\($e[$k] | tojson | .[0:80]) is not a valid \($k)"]
-         + [$e | keys_unsorted[] | select(ap_is_key(.) | not)
-          | "invalid\t\(tojson | .[0:80])\tnot a profile key"]) as $bad
-      | if ($bad | length) > 0 then $bad[0] else "ok\t\($e | tojson)" end
+      else ($d | ap_entry_keys($s)) as $ks
+      | if ($ks | length) == 0 then "absent\t"
+      elif ($ks | length) > 1 then "malformed\t\($ks | length) entries name \($s) (differing only in case)"
+      elif ($d.repos[$ks[0]] | type) != "object" then "malformed\tthe entry for \($ks[0]) is not an object"
+      else $d.repos[$ks[0]] as $e
+      | ($e | ap_bad) as $bad
+      | if ($bad | length) > 0 then "invalid\t\($bad[0])\t\($ks[0])" else "ok\t\($e | tojson)\t\($ks[0])" end
+      end
       end
     end' "$f" 2>/dev/null)" || { AP_STATE=malformed; AP_WHY="not valid JSON"; return 0; }
-  IFS="$TAB" read -r st a b <<EOF
+  IFS="$TAB" read -r st a b c <<EOF
 $out
 EOF
   case "$st" in
     absent) AP_STATE=absent ;;
-    ok) AP_STATE=ok; AP_ENTRY="$a" ;;
-    invalid) AP_STATE=invalid; AP_BADKEY="$a"; AP_WHY="$b" ;;
+    ok) AP_STATE=ok; AP_ENTRY="$a"; AP_EKEY="$b" ;;
+    invalid) AP_STATE=invalid; AP_BADKEY="$a"; AP_WHY="$b"; AP_EKEY="$c" ;;
     malformed) AP_STATE=malformed; AP_WHY="$a" ;;
     *) AP_STATE=malformed; AP_WHY="not valid JSON" ;;
   esac
@@ -318,9 +333,18 @@ cmd_set() {
   esac
   if [ -e "$f" ]; then cur="$(jq -c . "$f")" || { ap_unlock; refuse store "$f could not be read"; }
   else cur='{"schema_version":1,"repos":{}}'; fi
-  new="$(printf '%s' "$cur" | jq -c --arg s "$slug" --argjson p "$patch" '.repos[$s] = ((.repos[$s] // {}) + $p)')" \
+  # the entry is written under the key it is stored with (any case), a new one under the lowercase slug
+  local ekey="$AP_EKEY" bad
+  new="$(printf '%s' "$cur" | jq -c --arg s "$ekey" --argjson p "$patch" '.repos[$s] = ((.repos[$s] // {}) + $p)')" \
     || { ap_unlock; refuse store "the new profile could not be built"; }
-  changes="$(jq -rn --arg s "$slug" --argjson old "$cur" --argjson p "$patch" "$AP_JQ_DEFS"'
+  # the result must be an entry `get` honours: a set over an invalid stored value or unknown key that it does
+  # not repair is refused (else it would report success while every key still reads its default)
+  bad="$(printf '%s' "$new" | jq -r --arg s "$ekey" "$AP_JQ_DEFS"'.repos[$s] | ap_bad | .[0] // empty' 2>/dev/null)" \
+    || { ap_unlock; refuse store "the new profile could not be validated"; }
+  if [ -n "$bad" ]; then
+    ap_unlock; refuse "$(one_line "${bad%%"$TAB"*}")" "entry still invalid: $(one_line "${bad#*"$TAB"}") in $f (repo $ekey); give that key a valid value in the same set (an unknown key: edit the file)"
+  fi
+  changes="$(jq -rn --arg s "$ekey" --argjson old "$cur" --argjson p "$patch" "$AP_JQ_DEFS"'
     ($old.repos[$s] // {}) as $e
     | ap_keys[] as $k | select($p | has($k))
     | select(($e | has($k) | not) or $e[$k] != $p[$k])

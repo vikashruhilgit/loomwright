@@ -503,7 +503,8 @@ if [ -n "$TAH_ONLY" ]; then rm -rf "$SPLIT_D"; fi
 # automate-lanes.sh merge-overlap and parks merge_overlap under the owner's `refuse` on a complex conflict or a
 # failed check; `merge_overlap` joins the refused ctx keys — a gate change.
 # Re-pinned for per-repo-automation-profile: the merge: never pre-check, condition 3b required_reviews and the profile's trust_unprotected OR in condition 4; `required_reviews` joins the refused ctx keys — a gate change.
-GE_BODY_CKSUM="1089766341 41239"
+# Re-pinned for per-repo-automation-profile: condition 3b counts only OWNER / MEMBER / COLLABORATOR approvals (authorAssociation; absent ⇒ reviews_unreadable) — a gate change.
+GE_BODY_CKSUM="2633348532 41701"
 ge_got="$(awk '/^gate_eval\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$HERE/automate-helpers.sh" | cksum | tr -s ' \t' ' ')"
 if [ "$ge_got" = "$GE_BODY_CKSUM" ]; then ok "gate_eval() body unchanged (cksum $GE_BODY_CKSUM)"
 else no "gate_eval() body changed: cksum '$ge_got', pinned '$GE_BODY_CKSUM'"; fi

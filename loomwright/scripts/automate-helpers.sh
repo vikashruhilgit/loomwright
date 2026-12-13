@@ -483,11 +483,13 @@ _ge_protection_class() {
 #           COND 3b — the second half of cond 3, evaluated right after the threads check — only when the
 #           profile's `required_reviews` is N >= 1 (absent or 0 ⇒ no read at all): a FRESH
 #           `gh pr view <url> --json author,reviews`. For each distinct account that is not the PR
-#           author, its LATEST review among APPROVED / CHANGES_REQUESTED / DISMISSED (by submittedAt;
+#           author AND whose review's `authorAssociation` is OWNER, MEMBER or COLLABORATOR (an outside
+#           account — CONTRIBUTOR, NONE, … — never counts: anyone can approve on a public repo), its
+#           LATEST review among APPROVED / CHANGES_REQUESTED / DISMISSED (by submittedAt;
 #           COMMENTED and PENDING never change it) counts when that state is APPROVED and the review's
 #           commit is the live head cond 2 confirmed. Fewer than N ⇒ `PARK: required_reviews_unmet
-#           <have>/<N>`; a failed read, non-JSON, a missing/empty author login or a non-array
-#           `reviews` ⇒ `PARK: reviews_unreadable` (fail CLOSED). It only adds: cond 3's
+#           <have>/<N>`; a failed read, non-JSON, a missing/empty author login, a non-array
+#           `reviews` or a review with no string `authorAssociation` ⇒ `PARK: reviews_unreadable` (fail CLOSED). It only adds: cond 3's
 #           reviewDecision and cond 4's protection still apply; a ctx `required_reviews` is refused.
 #   cond 4  `gh api repos/<owner>/<repo>/branches/<live base>/protection` UNIONED with the base's
 #           active rulesets (`rules/branches/<base>`, required-checks-rulesets.sh): a ruleset that
@@ -926,8 +928,11 @@ GEPARTS
   fi
 
   # Condition 3b — the profile's required_reviews (header, cond 3b). N absent, 0 or not an integer
-  # ⇒ no read. Otherwise a FRESH author + reviews read: per distinct non-author account, its latest
-  # APPROVED / CHANGES_REQUESTED / DISMISSED review counts when it is APPROVED on the live head.
+  # ⇒ no read. Otherwise a FRESH author + reviews read: per distinct non-author account with write-level
+  # standing on the repo (authorAssociation OWNER / MEMBER / COLLABORATOR — on a public repo anyone can
+  # submit an APPROVED review, so an outside account never counts), its latest APPROVED /
+  # CHANGES_REQUESTED / DISMISSED review counts when it is APPROVED on the live head. A review with no
+  # string authorAssociation makes the whole read unreadable (fail CLOSED).
   local need; need="$(_ge_profile "$root" required_reviews)"
   case "$need" in ''|*[!0-9]*|????*) need=0 ;; esac   # outside 0..999 ⇒ the default
   if [ "$need" -ge 1 ]; then
@@ -935,12 +940,14 @@ GEPARTS
     rv="$("$GH" pr view "$url" --json author,reviews 2>/dev/null)" || rv_rc=$?
     have="$(printf '%s' "$rv" | "$JQ" -r --arg head "$live_head" '
       if type == "object" and (.author.login | type) == "string" and .author.login != ""
-         and (.reviews | type) == "array" and all(.reviews[]; type == "object") then
+         and (.reviews | type) == "array"
+         and all(.reviews[]; type == "object" and (.authorAssociation | type) == "string") then
         .author.login as $author
         | [ .reviews[]
             | select(.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED")
             | select((.author.login | type) == "string" and .author.login != "")
-            | select(.author.login != $author) ]
+            | select(.author.login != $author)
+            | select(.authorAssociation == "OWNER" or .authorAssociation == "MEMBER" or .authorAssociation == "COLLABORATOR") ]
         | sort_by(.submittedAt // "") | group_by(.author.login) | map(last)
         | map(select(.state == "APPROVED" and (.commit.oid // "") == $head)) | length
       else "unreadable" end' 2>/dev/null)" || have=""

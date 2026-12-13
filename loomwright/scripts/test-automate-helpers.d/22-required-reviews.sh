@@ -34,8 +34,9 @@ ap_profile() {
   if [ -z "$1" ]; then rm -f "$AP_STORE/automation.json"; return 0; fi
   jq -n --argjson e "$1" '{schema_version: 1, repos: {"acme/widgets": $e}}' > "$AP_STORE/automation.json"
 }
-# rv <login> <state> <submittedAt seconds> <commit oid> — one review node, gh's `pr view --json reviews` shape.
-rv() { jq -nc --arg a "$1" --arg s "$2" --arg t "2026-12-01T00:00:$3Z" --arg c "$4" '{author: {login: $a}, state: $s, submittedAt: $t, commit: {oid: $c}}'; }
+# rv <login> <state> <submittedAt seconds> <commit oid> [<authorAssociation>] — one review node, gh's `pr view
+# --json reviews` shape (gh 2.102.0 carries `authorAssociation` beside `author`); the association defaults to MEMBER.
+rv() { jq -nc --arg a "$1" --arg s "$2" --arg t "2026-12-01T00:00:$3Z" --arg c "$4" --arg as "${5:-MEMBER}" '{author: {login: $a}, authorAssociation: $as, state: $s, submittedAt: $t, commit: {oid: $c}}'; }
 # ap_reviews <review node>… — the PR (author `pr-author`) and its reviews, in the order given.
 ap_reviews() { printf '%s\n' "$@" | jq -s '{author: {login: "pr-author"}, reviews: .}' > "$GH_STUB_DIR/reviews.json"; }
 ap_reset() { reset_live; rm -f "$GH_STUB_DIR/reviews.json" "$GH_STUB_DIR/reviews-fail" "$GH_STUB_DIR/reviews.log"; ap_profile ''; }
@@ -242,12 +243,45 @@ else
   no "AP15 automation-profile.sh names gh pr merge"
 fi
 
+# AP16 — only OWNER / MEMBER / COLLABORATOR approvals count (on a public repo anyone can approve): two outside
+# approvals (CONTRIBUTOR, NONE) on the head leave 0/2; one outside + one COLLABORATOR leave 1/2; OWNER + COLLABORATOR
+# MERGE; a review with no authorAssociation fails CLOSED as reviews_unreadable.
+ap_reset; ap_profile '{"required_reviews":2}'
+ap_reviews "$(rv drive-by APPROVED 01 "$E_PR_HEAD" CONTRIBUTOR)" "$(rv stranger APPROVED 02 "$E_PR_HEAD" NONE)"
+ap_gate "$(pass_ctx)"; AP16A="$RUN_OUT"
+ap_reviews "$(rv drive-by APPROVED 01 "$E_PR_HEAD" CONTRIBUTOR)" "$(rv carol APPROVED 02 "$E_PR_HEAD" COLLABORATOR)"
+ap_gate "$(pass_ctx)"; AP16B="$RUN_OUT"
+ap_reviews "$(rv owner APPROVED 01 "$E_PR_HEAD" OWNER)" "$(rv carol APPROVED 02 "$E_PR_HEAD" COLLABORATOR)" "$(rv alice COMMENTED 03 "$E_PR_HEAD" | jq -c 'del(.authorAssociation)')"
+ap_gate "$(pass_ctx)"; AP16C="$RUN_OUT"
+ap_reviews "$(rv owner APPROVED 01 "$E_PR_HEAD" OWNER)" "$(rv carol APPROVED 02 "$E_PR_HEAD" COLLABORATOR)"
+ap_gate "$(pass_ctx)"
+if [ "$AP16A" = "PARK: required_reviews_unmet 0/2" ] && [ "$AP16B" = "PARK: required_reviews_unmet 1/2" ] \
+   && [ "$AP16C" = "PARK: reviews_unreadable" ] && [ "$RUN_OUT" = MERGE ] && [ "$(merges)" -eq 1 ]; then
+  ok "AP16 outside approvers (CONTRIBUTOR / NONE) are not counted (0/2, 1/2); OWNER + COLLABORATOR ⇒ MERGE; no authorAssociation ⇒ reviews_unreadable"
+else
+  no "AP16 association filter wrong (outside='$AP16A' mixed='$AP16B' missing='$AP16C' trusted='$RUN_OUT')"
+fi
+
+# AP17 — GitHub slugs are case-insensitive: an origin of Acme/Widgets reads the acme/widgets entry, so the gate
+# still parks merge: never and counts required_reviews.
+ap_reset; git -C "$E_ROOT" config remote.origin.url https://github.com/Acme/Widgets.git
+ap_profile '{"merge":"never"}'
+ap_gate "$(pass_ctx)"; AP17A="$RUN_OUT"
+ap_profile '{"required_reviews":1}'
+ap_gate "$(pass_ctx)"; AP17B="$RUN_OUT"
+git -C "$E_ROOT" config remote.origin.url https://github.com/acme/widgets.git
+if [ "$AP17A" = "PARK: merge_disabled_by_profile" ] && [ "$AP17B" = "PARK: reviews_unreadable" ] && [ "$(merges)" -eq 0 ]; then
+  ok "AP17 origin Acme/Widgets reads the acme/widgets entry: merge: never parks, required_reviews 1 reads the reviews"
+else
+  no "AP17 mixed-case origin skipped the profile (never='$AP17A' reviews='$AP17B')"
+fi
+
 # Restore the harness for later parts: no profile reader beside the gate, no origin URL (config only — the
 # remote-tracking refs condition 2 reads stay), no wrapper state; AP-end checks the base still resolves.
 rm -f "$GWD/automation-profile.sh" "$GWD/resolve-egress-config.sh" "$GH_STUB_DIR/reviews.json" "$GH_STUB_DIR/reviews.log"
 git -C "$E_ROOT" config --remove-section remote.origin 2>/dev/null || true
 rm -rf "$AP_STORE" "$AP_BIN"
-unset AP_STORE AP_BIN OLD_SHA AP0 AP2A AP3A AP6A AP7A AP7B AP9 AP9_WANT AP10A AP11A AP11B AP11C AP13A
+unset AP_STORE AP_BIN OLD_SHA AP0 AP2A AP3A AP6A AP7A AP7B AP9 AP9_WANT AP10A AP11A AP11B AP11C AP13A AP16A AP16B AP16C AP17A AP17B
 reset_live
 gate "$(pass_ctx)"
 if [ "$RUN_OUT" = MERGE ] && [ -z "$(git -C "$E_ROOT" config --get remote.origin.url 2>/dev/null)" ] \

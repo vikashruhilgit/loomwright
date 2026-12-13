@@ -134,9 +134,10 @@
 #   PICK lock it raises a `(source: default)` field to the profile's value (`merge: auto` ⇒ `mode: auto-merge
 #   (source: profile)`, `trust_unprotected: true` ⇒ `trust_unprotected: true (source: profile)`) and puts a
 #   `(source: profile)` field the profile no longer backs back to its default — never a `(source: flag)` or legacy
-#   field, never a field this call's --mode / --trust-unprotected decides. `after_merge: continue` is the
-#   same-session rule's profile branch (above); `cleanup: auto` makes every plain closeout-settle call (RECONCILE's
-#   merged close-out, its --record-marker re-settle, superseded, sync, merge-closeout) and the merge watcher's launch
+#   field; a `(source: default|profile)` field this call's --mode / --trust-unprotected decides is rewritten
+#   `<value> (source: flag)`, so the owner's flag outlasts the invocation and no later PICK raises it.
+#   `after_merge: continue` is the same-session rule's profile branch (above); `cleanup: auto` makes every plain
+#   closeout-settle call (RECONCILE's merged close-out, its --record-marker re-settle, superseded, sync, merge-closeout) and the merge watcher's launch
 #   `--cleanup auto` (else `--cleanup ask`, and the launch line as before). The merge itself stays gate-eval's.
 #
 # STEPS — each is ONE `case` arm of ns_dispatch (the strings inventory homes cite as
@@ -2156,20 +2157,26 @@ ns_pick() {
 #   mode: safe (source: default)               + profile merge: auto           ⇒ mode: auto-merge (source: profile)
 #   trust_unprotected: false (source: default) + profile trust_unprotected: true ⇒ trust_unprotected: true (source: profile)
 # and a `(source: profile)` field whose profile key no longer says so goes back to its `(source: default)` value.
-# A `(source: flag)` field, a legacy field with no marker, and a field this call's own flag decides (--mode /
-# --trust-unprotected, kept for the tail) are never touched. No change ⇒ nothing written.
+# A field this call's own flag decides (--mode / --trust-unprotected, kept for the tail) is written as the owner's:
+# a `(source: default)` or `(source: profile)` field becomes `<value> (source: flag)`, so a later flag-less PICK
+# never raises it again. A `(source: flag)` field and a legacy field with no marker are never touched. No change ⇒
+# nothing written.
 ns_profile_cfg() {
   local m t nm nt new e rc
   ns_lane && return 0
   [ -n "$CFG" ] || return 0
   m="$(ns_kv "$CFG" mode)"; t="$(ns_kv "$CFG" trust_unprotected)"; nm="$m"; nt="$t"
-  if [ -z "$MODE" ]; then
+  if [ -n "$MODE" ]; then
+    case "$m" in *" (source: default)"|*" (source: profile)") nm="$MODE (source: flag)" ;; esac
+  else
     case "$m" in
       "safe (source: default)") [ "$(ns_profile merge)" != auto ] || nm="auto-merge (source: profile)" ;;
       "auto-merge (source: profile)") [ "$(ns_profile merge)" = auto ] || nm="safe (source: default)" ;;
     esac
   fi
-  if [ -z "$TRUST" ]; then
+  if [ -n "$TRUST" ]; then
+    case "$t" in *" (source: default)"|*" (source: profile)") nt="true (source: flag)" ;; esac
+  else
     case "$t" in
       "false (source: default)") [ "$(ns_profile trust_unprotected)" != true ] || nt="true (source: profile)" ;;
       "true (source: profile)") [ "$(ns_profile trust_unprotected)" = true ] || nt="false (source: default)" ;;
