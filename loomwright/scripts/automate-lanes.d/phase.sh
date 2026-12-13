@@ -87,6 +87,136 @@ _lanes_phase_alive() {
   return 1
 }
 
+# ---- live reading for lane-status (status-read.sh _lanes_lane_json): a running lane's phase session and PR ----
+# _lanes_pick_ts <runfile> — the time of the run file's last dated `picked` `## Progress` line, or nothing.
+_lanes_pick_ts() {
+  [ -f "${1:-}" ] || return 0
+  awk '/^## / { sec = $0; next }
+    sec == "## Progress" && /^- [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z picked / { t = substr($0, 3, 20) }
+    END { if (t != "") print t }' "$1" 2>/dev/null
+}
+
+# _lanes_live_phase <lane_dir> <run_id> — `<phase>\t<session id>` for the lane's VERIFIED live phase session
+# (drain, then supervisor, then launch-pad: _lanes_phase_alive — the recorded pid lives with its recorded start
+# and runs `_lane-run <checkout> <that phase's stream.log>`), the session id from the phase dir's `session`
+# file (empty when not cached yet). Prints nothing when no phase session runs or nothing can be read — and with
+# no `ps`, which _lanes_phase_alive's gate callers read as alive: an observer never names an unverified phase.
+_lanes_live_phase() (
+  local co d ph sid
+  command -v ps >/dev/null 2>&1 || return 0
+  co="$(cd "${1:-}" 2>/dev/null && pwd -P)" || return 0
+  d="$co/.supervisor/automate"; [ -d "$d" ] || return 0
+  case "${2:-}" in ''|.*|*[!A-Za-z0-9_.-]*) return 0 ;; esac
+  PH_CO="$co"
+  for ph in drain supervisor launch-pad; do
+    PH_DIR="$d/$2.phase/$ph"; PH_LOG="$PH_DIR/stream.log"
+    if _lanes_phase_alive 2>/dev/null; then
+      sid="$(sed -n 1p "$PH_DIR/session" 2>/dev/null | tr -cd 'A-Za-z0-9_-')"
+      printf '%s\t%s' "$ph" "$sid"; return 0
+    fi
+  done
+  return 0
+)
+
+# _lanes_session_branch <state.md> <session id> — `## Session`'s `branch:` when that section's `session_id`
+# equals <session id> (the live phase session's: the state is this item's), else nothing. Never a guess: no
+# id, another session's state, or no branch line ⇒ nothing.
+_lanes_session_branch() {
+  [ -n "${2:-}" ] && [ -f "${1:-}" ] || return 0
+  awk -v want="$2" '/^## / { sec = $0; next }
+    sec == "## Session" && /^- session_id:/ { v = $0; sub(/^- session_id:[ \t]*/, "", v); sub(/[ \t]+$/, "", v); id = v }
+    sec == "## Session" && /^- branch:/ { v = $0; sub(/^- branch:[ \t]*/, "", v); sub(/[ \t]+$/, "", v); b = v }
+    END { if (id == want && b != "" && b != "-" && b != "null") printf "%s", b }' "$1" 2>/dev/null | tr -d '\r'
+}
+
+# _lanes_clone_branch <lane_dir> <live phase> — the branch checked out in the lane clone while its supervisor or
+# drain phase session runs there (the Supervisor checks the item's feature branch out in the clone), or nothing:
+# a detached HEAD, the clone's base branch (the ONE resolver, wave.sh _lanes_base_of; `main`/`master` too), an
+# unresolvable base (fail SAFE: the item's branch cannot be told from the base), any other phase, or an unreadable clone. The state.md branch comes first; this covers a reader whose state.md carries none (the repo
+# copy — build-state.sh projects `branch:` into the host state dir only).
+_lanes_clone_branch() {
+  local b base
+  case "${2:-}" in supervisor|drain) ;; *) return 0 ;; esac
+  b="$(git -C "$1" symbolic-ref --quiet --short HEAD 2>/dev/null)" || return 0
+  case "$b" in ''|main|master) return 0 ;; esac
+  base="$(_lanes_base_of "$1" 2>/dev/null)" && [ -n "$base" ] || return 0
+  [ "$b" = "$base" ] && return 0
+  printf '%s' "$b"
+}
+
+# _lanes_live_pr <lane_dir> <lanes_root> <lane> <branch> <pick_ts> — `<url>\t<createdAt>` of the newest PR
+# whose head is <branch> (`gh pr list --head <branch> --state all`, run in the lane clone, through $LANES_GH)
+# created at or after <pick_ts>; nothing when there is none, gh fails, or anything is unreadable. A PR from
+# before the pick (a previous attempt on a reused branch name) never counts. Cached in
+# `<lanes_root>/<lane>.live-pr` (`<branch>\t<pick_ts>\t<fetched epoch>\t<url>\t<createdAt>`): a found PR is
+# reused for the same branch and pick (it does not go away); a miss is re-asked after
+# LOOMWRIGHT_LANES_LIVE_PR_TTL_S seconds (default 60), so a polling client costs one gh call a minute per lane.
+_lanes_live_pr() {
+  local path="$1" root="$2" lane="$3" br="$4" pick="$5" cf now ttl cb cp cfe cu cc j row pe
+  [ -n "$br" ] && [ -n "$pick" ] && [ -d "$path" ] || return 0
+  case "$br" in -*|*[!A-Za-z0-9._/-]*) return 0 ;; esac
+  pe="$(_lanes_epoch "$pick")" || return 0
+  cf="$root/$lane.live-pr"; now="$(date -u +%s)"
+  ttl="${LOOMWRIGHT_LANES_LIVE_PR_TTL_S:-60}"; case "$ttl" in ''|*[!0-9]*) ttl=60 ;; esac
+  if [ -f "$cf" ] && IFS="$(printf '\t')" read -r cb cp cfe cu cc < "$cf" && [ "$cb" = "$br" ] && [ "$cp" = "$pick" ]; then
+    case "$cu" in https://*) printf '%s\t%s' "$cu" "$cc"; return 0 ;; esac
+    case "$cfe" in ''|*[!0-9]*) ;; *) [ $((now - cfe)) -lt "$ttl" ] && return 0 ;; esac
+  fi
+  j="$(cd "$path" && "$LANES_GH" pr list --head "$br" --state all --json url,createdAt --limit 20 2>/dev/null </dev/null)" || return 0
+  row="$(jq -r --argjson pe "$pe" 'if type == "array" then
+      [.[] | select((.url | type) == "string" and (.url | startswith("https://")) and (.createdAt | type) == "string")
+       | . + {e: (.createdAt | try fromdateiso8601 catch null)} | select(.e != null and .e >= $pe)]
+      | sort_by(.e) | last | if . == null then "" else "\(.url)\t\(.createdAt)" end
+    else error("not a list") end' <<<"$j" 2>/dev/null)" || return 0
+  { printf '%s\t%s\t%s\t%s\n' "$br" "$pick" "$now" "$row" > "$cf.tmp.$$" && mv -f "$cf.tmp.$$" "$cf"; } 2>/dev/null || rm -f "$cf.tmp.$$" 2>/dev/null
+  [ -n "$row" ] && printf '%s' "$row"
+  return 0
+}
+
+# The live reading (_lanes_timeline's <live JSON> — null/absent ⇒ none): while a lane runs, its run file learns its
+# step and PR only when a phase session hands back to the driver (run automate-2026-12-09-005520 L7: "Build ·
+# INIT", no PR, from the Supervisor phase's start at 09:34Z, while PR #1173 opened at 12:52Z and Phase 4.5 ran
+# 3+ hours). {phase, session_id, pr, pr_created_at}: `phase` is the VERIFIED live phase session
+# (launch-pad / supervisor / drain, _lanes_phase_alive) and reaches its step (Plan / Build / Drain) undated;
+# `session_id` is that phase session's id, and a state whose `## Session` `session_id` equals it is this
+# item's, trusted like the lane's own (the phase session, not the lane driver, runs the Supervisor); `pr` is
+# the PR `gh pr list --head <branch>` found for the item's branch, a dated Heal start at `pr_created_at` when
+# that is at or after the pick (the same rule as `pr_created`).
+#
+# _lanes_live_merge <lane state> <lane_dir> <lanes_root> <lane> <run_id> <runfile> <state sup dir> <run-file PR> <run-file
+# branch> — `<live JSON>\t<pr>\t<pr_source>\t<branch>` for _lanes_lane_json: the live reading (_lanes_live_json) for
+# a `running` lane, else `null`; the run file's PR (source run_file), else the live one (source live), else `-`; the
+# run file's branch, else the live one, else `-` (the caller's _lanes_dash empties a `-`).
+_lanes_live_merge() {
+  local lv=null pr="${8:-}" br="${9:-}" src=- lpr
+  [ "${1:-}" = running ] && lv="$(_lanes_live_json "$2" "$3" "$4" "$5" "$6" "$7" "$pr" "$br")"
+  jq -e 'type == "object"' >/dev/null 2>&1 <<<"$lv" || lv=null
+  if [ -n "$pr" ]; then src=run_file
+  else lpr="$(jq -r '.pr // empty' <<<"$lv" 2>/dev/null)"; case "$lpr" in https://*) pr="$lpr"; src=live ;; esac; fi
+  [ -n "$br" ] || br="$(jq -r '.branch // empty' <<<"$lv" 2>/dev/null)"
+  printf '%s\t%s\t%s\t%s' "$(jq -c . <<<"$lv" 2>/dev/null || echo null)" "${pr:--}" "$src" "${br:--}"
+}
+
+# _lanes_live_json <lane_dir> <lanes_root> <lane> <run_id> <runfile> <state sup dir> <run-file PR> <run-file branch>
+# — the timeline's live reading for a RUNNING lane: {phase, session_id, branch, pr, pr_created_at}, or `null`
+# when no phase session runs. `branch` is the run file's, else the Supervisor state's `## Session` branch when
+# that state is the live phase session's; `pr` is looked up (_lanes_live_pr) only while the run file has none.
+_lanes_live_json() {
+  local path="$1" root="$2" lane="$3" run="$4" rf="$5" tsup="$6" rpr="$7" rbr="$8" lp ph="" sid="" br pr="" pc="" row
+  lp="$(_lanes_live_phase "$path" "$run")"
+  [ -n "$lp" ] || { printf 'null'; return 0; }
+  IFS="$(printf '\t')" read -r ph sid <<<"$lp"
+  br="$rbr"; [ -n "$br" ] || br="$(_lanes_session_branch "$tsup/state.md" "$sid")"
+  [ -n "$br" ] || br="$(_lanes_clone_branch "$path" "$ph")"
+  if [ -z "$rpr" ] && [ -n "$br" ]; then
+    row="$(_lanes_live_pr "$path" "$root" "$lane" "$br" "$(_lanes_pick_ts "$rf")")"
+    [ -n "$row" ] && IFS="$(printf '\t')" read -r pr pc <<<"$row"
+  fi
+  jq -n -c --arg ph "$ph" --arg sid "$sid" --arg br "$br" --arg pr "$pr" --arg pc "$pc" \
+    'def n: if . == "" then null else . end; {phase: $ph, session_id: ($sid | n), branch: ($br | n), pr: ($pr | n), pr_created_at: ($pc | n)}' 2>/dev/null \
+    || printf 'null'
+}
+
 # _lanes_phase_last_result — the last `"type":"result"` line written since the last spawn's offset.
 _lanes_phase_last_result() {
   local off; off="$(cat "$PH_DIR/offset" 2>/dev/null)"; case "$off" in ''|*[!0-9]*) off=0 ;; esac

@@ -92,7 +92,8 @@
 #                    as-is (`leaks: unknown — no snapshot …` included). A parent whose every lane is
 #                    removed makes no lane row (a note counts them). Then one `wave` row per
 #                    `<run root>-lanes/<wave>/` folder with no `L*/` clone left and no lane row above:
-#                    lane-remove leaves the wave's `L<n>.stream.log`, `L<n>.stdin.json` and `salvage/` there
+#                    lane-remove leaves the wave's `L<n>.stream.log`, `L<n>.stdin.json`, `L<n>.live-pr` (lane-status's
+#                    live-PR cache) and `salvage/` there
 #                    and nothing else removes them. wave-prune only when its `.lanes` table exists,
 #                    `lane-status` read every lane removed / abandoned, its run file says `## Status: done`
 #                    and the folder holds nothing else; otherwise none, the reason naming which check failed
@@ -178,7 +179,7 @@
 #                      <archive>/<run root name>-lanes/<wave>/salvage (archive = LOOMWRIGHT_JANITOR_ARCHIVE,
 #                      else $XDG_STATE_HOME/loomwright/lane-salvage, else ~/.local/state/loomwright/
 #                      lane-salvage); an existing copy there refuses, a failed move deletes nothing; then
-#                      only `L<n>.stream.log` / `L<n>.stdin.json` are deleted and the folder is rmdir'd (never
+#                      only `L<n>.stream.log` / `L<n>.stdin.json` / `L<n>.live-pr` are deleted and the folder is rmdir'd (never
 #                      rm -rf: anything else left keeps it, and the act line names what), then
 #                      `<run root>-lanes` itself when empty
 #   worktree-prune     git -C <primary> worktree prune -v. Like sweep-apply it has no per-path filter: picking
@@ -645,8 +646,8 @@ _jr_c_lanes() {
 }
 
 # _jr_c_waves <busy parents> <closed parents> — one row per `<run root>-lanes/<wave>/` folder that no lane clone uses any more.
-# lane-remove deletes the clone `L<n>/` but leaves the wave's `L<n>.stream.log`, `L<n>.stdin.json` and
-# `salvage/` beside it, and nothing else ever removes them; a table that says every lane is removed is not
+# lane-remove deletes the clone `L<n>/` but leaves the wave's `L<n>.stream.log`, `L<n>.stdin.json`,
+# `L<n>.live-pr` and `salvage/` beside it, and nothing else ever removes them; a table that says every lane is removed is not
 # proof the folder is gone.
 _jr_c_waves() {
   local g=lanes busy=" $1" closed=" $2" ad="$JR_RUN/.supervisor/automate" w parent d clone ents e odd nlog rst kb mt now age act reason ev
@@ -663,7 +664,7 @@ _jr_c_waves() {
       [ -n "$e" ] || continue
       case "$e" in
         L[0-9]*.stream.log) nlog=$((nlog + 1)) ;;
-        L[0-9]*.stdin.json|salvage) ;;
+        L[0-9]*.stdin.json|L[0-9]*.live-pr|salvage) ;;   # live-pr: lane-status's live-PR cache (automate-lanes.d/phase.sh)
         *) odd="$odd$e " ;;
       esac
     done <<<"$ents"
@@ -681,7 +682,7 @@ _jr_c_waves() {
       act=none; reason="it holds entries a lane run does not write (${odd% }) — report only; check them by hand"
     else
       act=wave-prune
-      reason="every lane is removed and run $parent is done — wave-prune moves salvage/ to the janitor archive, deletes the stream logs and stdin files, then removes the empty folder"
+      reason="every lane is removed and run $parent is done — wave-prune moves salvage/ to the janitor archive, deletes the stream logs, stdin files and live-PR caches, then removes the empty folder"
     fi
     _jr_row wave "$g" "wave|$w|$rst|$act|$(_jr_hash "$ents")" "wave folder $parent" "run $parent" "$age" \
       "left on disk after its lanes were removed" "$ev" "$act" "$reason" "" "$w" "$( [ -n "$kb" ] && echo $((kb / 1024)))"
@@ -1237,16 +1238,16 @@ _jr_act_wave() {
     fi
     out="archived salvage/ to $dest/salvage; "
   fi
-  for f in "$w"/L[0-9]*.stream.log "$w"/L[0-9]*.stdin.json; do
+  for f in "$w"/L[0-9]*.stream.log "$w"/L[0-9]*.stdin.json "$w"/L[0-9]*.live-pr; do
     [ -f "$f" ] || continue
     rm -f "$f" && n=$((n + 1))
   done
   if rmdir "$w" 2>/dev/null; then
     rmdir "$JR_RUN-lanes" 2>/dev/null   # only when no other wave is left
-    echo "janitor: act $1 — wave-prune: ${out}deleted $n lane file(s) (stream logs and stdin files); removed $w"
+    echo "janitor: act $1 — wave-prune: ${out}deleted $n lane file(s) (stream logs, stdin files and live-PR caches); removed $w"
   else
     left="$(cd "$w" 2>/dev/null && ls -A 2>/dev/null | tr '\n' ' ')"
-    echo "janitor: act $1 — wave-prune: ${out}deleted $n lane file(s) (stream logs and stdin files); $w kept — it still holds: ${left:-?}"
+    echo "janitor: act $1 — wave-prune: ${out}deleted $n lane file(s) (stream logs, stdin files and live-PR caches); $w kept — it still holds: ${left:-?}"
   fi
   return 0
 }

@@ -63,9 +63,11 @@ With a lane table, the document is `_lanes_status_doc`'s object with four run-le
 | `last_launch_utc` | string \| null | When the lane was last launched |
 | `run_status` | string \| null | The lane run file's `## Current` item `status` |
 | `pause_reason` | string \| null | The lane run file's `## Current` `pause_reason` |
-| `pr` | string \| null | The lane's PR URL |
+| `pr` | string \| null | The lane's PR URL: the run file's `## Current` `pr:`; while that is absent and the lane runs a verified live phase session, the newest PR `gh pr list --head <branch> --state all` finds for the item's branch that was created at or after the item's `picked` line (`pr_source` says which); `null` when neither has one |
+| `pr_source` | string \| null | `"run_file"` \| `"live"` (the `gh` lookup above, cached in `<lanes root>/<lane>.live-pr`; a miss is re-asked after `LOOMWRIGHT_LANES_LIVE_PR_TTL_S` seconds, default 60) \| `null` when `pr` is `null` |
+| `live_phase` | string \| null | The phase session running for a `running` lane: `"launch-pad"` \| `"supervisor"` \| `"drain"`, verified as `phase-wait` verifies it (the recorded pid lives with its recorded start and runs that phase's `_lane-run`); `null` when none runs or the lane is not `running`. It reaches its timeline step (Plan / Build / Drain) while the run file has no line for it yet |
 | `pr_state` | string \| null | The PR state read for a PR-carrying park (`merged`, `gone`, `awaiting_merge`); `null` when not read |
-| `branch` | string \| null | `## Current`'s `branch:` field |
+| `branch` | string \| null | `## Current`'s `branch:` field; while that is absent and a phase session runs, the Supervisor state's `## Session` `branch:` when that state's `session_id` is the phase session's, else the branch checked out in the lane clone during a supervisor or drain phase (never its default branch) |
 | `last_progress` | string | The last `## Progress` line, without its `- `; `""` when none |
 | `last_actions` | array of strings | The last three tool calls in the stream log |
 | `last_message` | string | The last assistant text in the stream log (≤ 300 chars); `""` when none |
