@@ -594,7 +594,7 @@ check_automate() {
         row automate unknown "merge: auto - the base branch protection could not be read" "/setup automate status" runnable
       fi ;;
     none)
-      if printf '%s\n' "$out" | grep -q '(source: profile)'; then
+      if grep -q '(source: profile)' <<<"$out"; then
         m="$(ap_word "$out" merge)"; a="$(ap_word "$out" after_merge)"; c="$(ap_word "$out" cleanup)"
         row automate done "merge: $m, after_merge: ${a:-?}, cleanup: ${c:-?} (profile set)" "" ""
       else

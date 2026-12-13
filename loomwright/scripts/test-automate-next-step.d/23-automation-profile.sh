@@ -15,7 +15,8 @@ fi
 #               trust_unprotected: true raises `false (source: default)` to `true (source: profile)` (AC11)
 #   AP2  (AC6, AC7) merge: auto + `(source: flag)` (no flag on the call) ⇒ never raised; `--mode safe` (and
 #               `--trust-unprotected`) on a `(source: default|profile)` line ⇒ rewritten `(source: flag)`, and a later
-#               flag-less PICK keeps it; a legacy line with no marker ⇒ ## Run Config byte-unchanged (AC21)
+#               flag-less PICK keeps it; a later different --mode replaces a `(source: flag)` mode (both ways), kept by
+#               a later flag-less PICK; a legacy line with no marker ⇒ ## Run Config byte-unchanged (AC21)
 #   AP3  a `(source: profile)` field the profile no longer backs (merge: ask, merge: never) goes back to its default
 #   AP4  (AC20) keys planted only in `.supervisor/config.json` (flat and store-shaped) ⇒ nothing raised, the same-session
 #               stop unchanged
@@ -102,6 +103,17 @@ leg_ap_noraise() {
   ap_pick "$drv" --mode safe --trust-unprotected
   [ "$NC_RC" = 0 ] && ap_picked "$AP_A" && [ "$(ap_mode_line)" = '- mode: safe (source: flag) | limit: 5 | trust_unprotected: true (source: flag)' ] \
     || { LEG_MSG="--mode safe --trust-unprotected over a profile line ⇒ $(ap_dump)"; return 1; }
+  # a later different --mode replaces a (source: flag) mode (the owner's latest word), and a flag-less PICK keeps it
+  local f t
+  for f in 'safe|auto-merge' 'auto-merge|safe'; do
+    t="- mode: ${f#*|} (source: flag) | limit: 5 | trust_unprotected: false (source: default)"
+    ap_pick_case "- mode: ${f%%|*} (source: flag) | limit: 5 | trust_unprotected: false (source: default)" && ap_plant '{"merge":"ask"}' "$AP_SF" || { LEG_MSG="scratch"; return 1; }
+    ap_pick "$drv" --mode "${f#*|}"
+    [ "$NC_RC" = 0 ] && ap_picked "$AP_A" && [ "$(ap_mode_line)" = "$t" ] || { LEG_MSG="--mode ${f#*|} over a ${f%%|*} (source: flag) line ⇒ $(ap_dump)"; return 1; }
+    ap_pick_case "$t" && ap_plant '{"merge":"ask"}' "$AP_SF" || { LEG_MSG="scratch"; return 1; }
+    ap_pick "$drv"
+    [ "$NC_RC" = 0 ] && ap_picked "$AP_A" && [ "$(ap_mode_line)" = "$t" ] || { LEG_MSG="flag-less PICK after --mode ${f#*|} ⇒ $(ap_dump)"; return 1; }
+  done
 }
 # AP3 — a profile-raised field goes back once the profile no longer backs it (merge: never included: lowered, not refused)
 leg_ap_lower() {
@@ -272,7 +284,7 @@ leg_ap_doc() {
 }
 
 for ap_l in leg_ap_raise:"AP1 (AC6, AC11): merge: auto raises a (source: default) mode to auto-merge (source: profile); trust_unprotected: true raises its default field too" \
-    leg_ap_noraise:"AP2 (AC6, AC7, AC21): a (source: flag) line or a legacy line ⇒ never raised (legacy byte-unchanged); --mode safe / --trust-unprotected on a default or profile line ⇒ (source: flag), kept by a later flag-less PICK" \
+    leg_ap_noraise:"AP2 (AC6, AC7, AC21): a (source: flag) line or a legacy line ⇒ never raised (legacy byte-unchanged); --mode safe / --trust-unprotected on a default or profile line ⇒ (source: flag), a later --mode replaces a (source: flag) mode, each kept by a later flag-less PICK" \
     leg_ap_lower:"AP3: a (source: profile) field the profile no longer backs (ask, never) goes back to its default; never is not refused there" \
     leg_ap_repo_relative:"AP4 (AC20): merge / after_merge / trust keys planted only in .supervisor/config.json ⇒ nothing raised, the same_session stop kept" \
     leg_ap_ready_park:"AP5 (AC7, AC8): a (source: flag) safe run READY under merge: auto / ask / never ⇒ parked awaiting_merge, no gate-eval" \

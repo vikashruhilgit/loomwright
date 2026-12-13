@@ -129,8 +129,8 @@ all_default() {   # all_default <output> — every key line reads its default
   local o="$1" kv
   for kv in "merge: ask" "after_merge: stop" "cleanup: ask" "required_reviews: 0" "trust_unprotected: false" \
             "ignore_checks: []" "required_checks: []" "auto_gates: true"; do
-    printf '%s\n' "$o" | grep -qxF -- "$kv (source: default)" && continue
-    printf '%s\n' "$o" | grep -q -- "^$(printf '%s' "$kv" | sed 's/[][]/\\&/g') (source: default) (not yet read: " && continue
+    grep -qxF -- "$kv (source: default)" <<<"$o" && continue
+    grep -q -- "^$(printf '%s' "$kv" | sed 's/[][]/\\&/g') (source: default) (not yet read: " <<<"$o" && continue
     echo "missing default line: $kv"; return 1
   done
   [ "$(printf '%s\n' "$o" | grep -c '(source: profile)')" = 0 ] || { echo "a profile source survived"; return 1; }
@@ -288,9 +288,9 @@ c_atomic_merge() {
   [ "$(wc -l < "$l" | tr -d ' ')" = 3 ] || { echo "log after seeds: $(cat "$l")"; return 1; }
   out="$(ap "$s" "$d" set "$R" merge=auto cleanup=auto --by owner 2>&1)" || { echo "set: $out"; return 1; }
   [ "$(wc -l < "$l" | tr -d ' ')" = 4 ] || { echo "one changed key must add one log line: $(cat "$l")"; return 1; }
-  tail -n 1 "$l" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z owner/repo merge: ask → auto by owner$' \
+  grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z owner/repo merge: ask → auto by owner$' < <(tail -n 1 "$l") \
     || { echo "log form: $(tail -n 1 "$l")"; return 1; }
-  sed -n 1p "$l" | grep -Eq 'Z other/two merge: unset → never by studio$' || { echo "unset form: $(sed -n 1p "$l")"; return 1; }
+  grep -Eq 'Z other/two merge: unset → never by studio$' < <(sed -n 1p "$l") || { echo "unset form: $(sed -n 1p "$l")"; return 1; }
   [ "$(jq -cS '.repos["other/two"]' "$f")" = '{"merge":"never"}' ] || { echo "other repo lost"; return 1; }
   [ "$(jq -cS '.repos["owner/repo"]' "$f")" = '{"cleanup":"auto","merge":"auto"}' ] || { echo "other key lost"; return 1; }
   out="$(ap "$s" "$d" set "$R" merge=auto --by owner 2>&1)" || { echo "no-op rc"; return 1; }

@@ -735,7 +735,7 @@ run_mutants() {
   mut_apply delete 'export GIT_ALLOW_PROTOCOL=' && killed_by "AC11 GIT_ALLOW_PROTOCOL export deleted" case_ac11_offline
   mut_apply delete '[ "$NETWORK" -eq 1 ] || ! env LC_ALL=C grep -q' && killed_by "AC11 memory offline verdict passed through" case_ac11_memory
   mut_apply delete 'row automate partial "merge: auto with no required checks' && killed_by "automate unprotected auto-merge row deleted" leg_automate
-  mut_apply flip "grep -q '(source: profile)'; then" 'true; then' && killed_by "automate unset read as set" leg_automate
+  mut_apply flip "grep -q '(source: profile)' <<<\"\$out\"; then" 'true; then' && killed_by "automate unset read as set" leg_automate
 }
 
 for c in case_ac1_registry case_ac2_shape case_ac3_providers case_ac4_providers case_ac5_endpoint case_ac6_loopback \
