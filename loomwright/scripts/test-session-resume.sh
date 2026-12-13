@@ -76,6 +76,11 @@
 #       pass 8000 characters ⇒ one envelope of at most 8000 (sb1); every one-line notice and the
 #       stranded block in full, the follow-up line still last (sb2); only worktree rows dropped, from
 #       the end, replaced by one "… and <k> more" line, plus a gated no-budget mutant (sb3).
+#   (sb4)-(sb6) the size bound's edges: a bound (0, 100) too small for the leftover-worktrees heading,
+#       its "… and <k> more" line and its trailer ⇒ no section, zero bytes (sb4); a bound that fits
+#       exactly those three ⇒ heading + "… and 1 more" + trailer, one char less ⇒ zero bytes (sb5); the
+#       other notices alone past 8000 (many live watcher markers) ⇒ at most 8000 characters ending
+#       "... [truncated]" and no worktree section (sb6) — each with a gated mutant of the branch it pins.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -2208,6 +2213,87 @@ else
   no "(sb) fixture: the (bp) registry entry or snapshot is missing"
 fi
 kill "$SBPID" 2>/dev/null; wait "$SBPID" 2>/dev/null
+
+echo "== (sb4)-(sb6) startup size bound edges: a section that cannot fit is left out; other notices alone past 8000 ⇒ last-resort cut =="
+# sb_bound_dir <max> [<hook>] — a copy_hook_full dir holding <hook> (default the real one) with its
+# STARTUP_MAX_CHARS set to <max>, plus a stub auditor reporting the one ORPHAN_ROW. Prints the dir.
+sb_bound_dir() {
+  local d; d="$(mktmp)"; copy_hook_full "$d"; stub_auditor "$d" "$ORPHAN_ROW"
+  sed "s/^STARTUP_MAX_CHARS=8000\$/STARTUP_MAX_CHARS=$1/" "${2:-$HOOK}" > "$d/session-resume.sh"
+  printf '%s' "$d"
+}
+# sb_bound_ok <dir> <max> — the sed above really set the bound (else every leg below is vacuous).
+sb_bound_ok() { grep -qx "STARTUP_MAX_CHARS=$2" "$1/session-resume.sh"; }
+# sb_orphan_only <dir> — raw startup stdout over a fresh plugin repo where ONLY the worktree section can fire.
+sb_orphan_only() { local r; r="$(new_repo)"; make_plugin_active "$r"; run_alt_hook_raw "$1/session-resume.sh" "$r" startup; }
+# Positive control: the same dir shape at the real bound prints the section, so a silent leg below is the bound's doing.
+d="$(sb_bound_dir 8000)"; c="$(ctx_of "$(sb_orphan_only "$d")")"
+grep -qxF -- "$ORPHAN_HDR" <<<"$c" && grep -qF -- "- $ORPHAN_ROW_PATH (branch: " <<<"$c" \
+  && ok "(sb4) control: at the 8000 bound the stub's row and heading print" || no "(sb4) control: no section at 8000: [$c]"
+# (sb4) a bound with no room for the heading, the "… and 1 more" line and the trailer ⇒ no section at all.
+for max in 0 100; do
+  d="$(sb_bound_dir "$max")"
+  if sb_bound_ok "$d" "$max"; then
+    raw="$(sb_orphan_only "$d")"
+    [ "$(lastrc)" = 0 ] && [ -z "$raw" ] && ok "(sb4) bound $max ⇒ the section is left out: zero bytes, rc 0" \
+      || no "(sb4) bound $max: rc=$(lastrc) out=[$raw]"
+  else no "(sb4) fixture: STARTUP_MAX_CHARS=$max not set"; fi
+done
+# (sb4) mutant: the "not even the heading fits" guard's `|| return 0` dropped ⇒ bound 100 prints something.
+sed 's/ -le "\$budget" \] || return 0$/ -le "$budget" ] || :/' "$HOOK" > "$BM/sb4.sh"
+if gate_mutant "$HOOK" "$BM/sb4.sh" "(sb4) section-drop guard removed"; then
+  raw="$(sb_orphan_only "$(sb_bound_dir 100 "$BM/sb4.sh")")"
+  [ -n "$raw" ] && ok "(sb4) mutant: without the guard bound 100 is no longer silent — (sb4) turns red" || no "(sb4) mutant did not discriminate"
+fi
+# (sb5) exact fit: room for the heading, ONE "… and 1 more" line and the trailer, not the row ⇒ exactly those
+# three lines; one character less ⇒ zero bytes (the <= boundary of the same guard).
+SB_MORE1='- … and 1 more — see them with `git worktree list`'
+SB_FIT=$(( ${#ORPHAN_HDR} + 1 + ${#SB_MORE1} + 1 + ${#ORPHAN_TRAILER} ))
+d="$(sb_bound_dir "$SB_FIT")"
+if sb_bound_ok "$d" "$SB_FIT"; then
+  c="$(ctx_of "$(sb_orphan_only "$d")")"
+  [ "$(lastrc)" = 0 ] && [ "$c" = "$ORPHAN_HDR"$'\n'"$SB_MORE1"$'\n'"$ORPHAN_TRAILER" ] \
+    && ok "(sb5) bound $SB_FIT (exact fit) ⇒ heading + '… and 1 more' + trailer, the row dropped" || no "(sb5) exact fit: rc=$(lastrc) ctx=[$c]"
+else no "(sb5) fixture: STARTUP_MAX_CHARS=$SB_FIT not set"; fi
+d="$(sb_bound_dir "$((SB_FIT - 1))")"
+if sb_bound_ok "$d" "$((SB_FIT - 1))"; then
+  raw="$(sb_orphan_only "$d")"
+  [ "$(lastrc)" = 0 ] && [ -z "$raw" ] && ok "(sb5) bound $((SB_FIT - 1)) (one short) ⇒ zero bytes" || no "(sb5) one short: rc=$(lastrc) out=[$raw]"
+else no "(sb5) fixture: STARTUP_MAX_CHARS=$((SB_FIT - 1)) not set"; fi
+# (sb6) the OTHER notices alone pass 8000: SB6_N live watcher markers (one watcher process whose command
+# line carries every PR url, so each marker's liveness test passes) plus the stub's one orphan row.
+SB6_N=70
+SB6_URLS=(); for i in $(seq 1 "$SB6_N"); do SB6_URLS+=("https://github.com/acme/w/pull/$((1000 + i))"); done
+bash "$SBW/automate-merge-watch.sh" x q/sb6.md "${SB6_URLS[@]}" & SB6PID=$!
+sb6_run() { # <hook> — raw startup stdout over a fresh repo carrying the SB6_N markers
+  local r d i; r="$(new_repo)"; make_plugin_active "$r"; mkdir -p "$r/.supervisor/automate"
+  for i in $(seq 1 "$SB6_N"); do
+    printf 'pid\t%s\npr_url\t%s\nstarted\tx\n' "$SB6PID" "${SB6_URLS[i-1]}" > "$r/.supervisor/automate/automate-sb6-$(printf '%03d' "$i").merge-watch"
+  done
+  d="$(mktmp)"; copy_hook_full "$d"; stub_auditor "$d" "$ORPHAN_ROW"; cp "$1" "$d/session-resume.sh"
+  run_alt_hook_raw "$d/session-resume.sh" "$r" startup
+}
+sb6_len() { printf '%s' "$1" | jq -Rs 'length' 2>/dev/null; }
+raw="$(sb6_run "$HOOK")"; c="$(ctx_of "$raw")"; n="$(sb6_len "$c")"
+[ "$(lastrc)" = 0 ] && [ "$(json_docs "$raw")" = 1 ] && [ -n "$n" ] && [ "$n" -le 8000 ] \
+  && ok "(sb6) $SB6_N watcher lines ⇒ ONE envelope of $n characters (≤ 8000), rc 0" || no "(sb6) rc=$(lastrc) docs=$(json_docs "$raw") length=$n"
+[ "${c##*$'\n'}" = "... [truncated]" ] && ok "(sb6) the envelope ends '... [truncated]'" || no "(sb6) last line: [${c##*$'\n'}]"
+grep -qF -- "automate: a background watcher (pid $SB6PID) is waiting for PR ${SB6_URLS[0]} to be merged, then it finishes run automate-sb6-001" <<<"$c" \
+  && ok "(sb6) fixture: the watcher lines fire (the first one present)" || no "(sb6) fixture: no watcher line"
+grep -qF -- "$ORPHAN_HDR" <<<"$c" && no "(sb6) the worktree section printed with no room left" || ok "(sb6) no room left ⇒ no worktree section"
+# (sb6) mutant: the last-resort cut deleted ⇒ the envelope passes 8000 (the fixture really is over the bound).
+sed '/^  if \[ "\${#body}" -gt "\$STARTUP_MAX_CHARS" \]; then$/,/^  fi$/d' "$HOOK" > "$BM/sb6a.sh"
+if gate_mutant "$HOOK" "$BM/sb6a.sh" "(sb6) last-resort cut removed"; then
+  n="$(sb6_len "$(ctx_of "$(sb6_run "$BM/sb6a.sh")")")"
+  [ -n "$n" ] && [ "$n" -gt 8000 ] && ok "(sb6) mutant: without the cut the envelope is $n characters — (sb6) turns red" || no "(sb6) cut mutant did not discriminate: length=$n"
+fi
+# (sb6) mutant: the room clamp deleted ⇒ a negative room reads as "no budget" and the section prints in full.
+sed '/^  \[ "\$room" -gt 0 \] || room=0$/d' "$HOOK" > "$BM/sb6b.sh"
+if gate_mutant "$HOOK" "$BM/sb6b.sh" "(sb6) room clamp removed"; then
+  c="$(ctx_of "$(sb6_run "$BM/sb6b.sh")")"
+  grep -qF -- "$ORPHAN_HDR" <<<"$c" && ok "(sb6) mutant: without the clamp the worktree section prints — (sb6) turns red" || no "(sb6) clamp mutant did not discriminate"
+fi
+kill "$SB6PID" 2>/dev/null; wait "$SB6PID" 2>/dev/null
 
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
