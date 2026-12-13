@@ -1,0 +1,458 @@
+#!/usr/bin/env bash
+# automation-profile.sh — the ONE reader/writer of the per-repo automation profile: how `/automate`
+# behaves on a repo (merge by itself? continue after a merge? clean up without asking?), set by the
+# owner through `/setup automate` (or Studio) and read by the driver, the merge gate and setup-status.
+#
+# WHERE IT LIVES — user scope only, keyed by repo slug:
+#   <store>/automation.json   {"schema_version": 1, "repos": {"<owner>/<repo>": {<key>: <value>, …}}}
+#   <store>/automation.log    one line per CHANGED key per `set`:
+#                             `<utc ISO-8601 Z> <owner/repo> <key>: <old|unset> → <new> by <by>`
+#   <store> resolves per call, first match wins:
+#     1. $LOOMWRIGHT_AUTOMATION_PROFILE_DIR when non-empty (the test seam)
+#     2. under HERMETIC_TEST_ENV=1: $HERMETIC_SHIM_DIR/automation; a HERMETIC_SHIM_DIR that is not a
+#        directory makes the store UNAVAILABLE (never a fall-through to $HOME)
+#     3. the harness's per-user loomwright config dir under $HOME (see ap_store_dir; an empty HOME
+#        makes the store unavailable)
+#   A repo-relative file (`.supervisor/config.json` or any other) is NEVER read for a profile key: a
+#   cloned repo must not be able to grant itself auto-merge. The slug is the one resolve-egress-config.sh
+#   prints (`REPO_SLUG=`); a `local:<name>` or empty slug is unresolvable here.
+#
+# KEYS (fixed order; every key optional; absent ⇒ the default in brackets)
+#   merge              never | ask | auto                      [ask]
+#   after_merge        stop | continue                         [stop]
+#   cleanup            ask | auto                              [ask]
+#   required_reviews   integer 0..999                          [0]
+#   trust_unprotected  true | false                            [false]
+#   ignore_checks      JSON array of check names               [[]]   (stored, not yet read)
+#   required_checks    JSON array of check names               [[]]   (stored, not yet read)
+#   auto_gates         true | false                            [true] (stored, not yet read)
+#   A check name is a string with a non-space character and no control character. The three
+#   "not yet read" keys are stored and reported; the drain, the gate and gate-auto.sh still read
+#   .supervisor/config.json for them. `coordinator_model` and `cheap` are per-run choices, not keys.
+#
+# SUBCOMMANDS
+#   get <repo_root> [<key> [--value]]
+#       No key: one `<key>: <value> (source: profile|default)` line per key, in the order above.
+#       <key>: that key's line only. <key> --value: the bare value (the form scripts read).
+#       The three not-yet-read keys' lines end ` (not yet read: …)`. Exit 0 (2 on a usage error).
+#       FAIL TOWARD SAFE: when the store file is malformed (not one JSON object, schema_version not 1,
+#       .repos or this repo's entry not an object, unreadable), when this repo's entry holds an
+#       invalid value or an unknown key, when the slug does not resolve to owner/repo, or when the
+#       store is unavailable, EVERY key reads its default (source: default) and ONE advisory line is
+#       printed — `automation_profile_malformed — …`, `automation_profile_invalid_value <key> — …`,
+#       `automation_profile_no_slug — …` or `automation_profile_store_unavailable — …`. It goes first
+#       on stdout, or to stderr in the --value form (so stdout stays the bare value). A missing file
+#       or no entry for the repo is not an advisory: an unset repo just reads its defaults.
+#   set <repo_root> <key>=<value>… --by setup|studio|owner
+#       Values: the enum words, a decimal integer, true|false, or a JSON array for the two check lists.
+#       Every argument is validated before anything is read or written. A refusal prints ONE stderr
+#       line `automation_profile_refused <key|--by|slug|store> — <why>`, exits 1 and writes nothing
+#       (automation.json and automation.log stay byte-identical): an unknown key, an invalid value, a
+#       key given twice, a missing or unknown --by, an unresolvable slug, an unavailable store, a
+#       store file that is malformed / a symlink / not a regular file (never overwritten or
+#       repaired), a held writer lock. A valid set keeps every other repo's entry and every other
+#       key of this repo, writes a temp file in the store directory and `mv`s it over the target,
+#       then appends one log line per CHANGED key and prints one stdout line per changed key
+#       (`automation_profile_set: <slug> <key>: <old|unset> → <new>`). A set that changes nothing
+#       writes nothing, logs nothing and prints `automation_profile_set: no-op — …`. Writers
+#       serialise on an O_EXCL lock file in the store directory. Usage errors exit 2.
+#   warn <repo_root> [--offline]
+#       Advisory for `/setup` status: ONE stdout line `automation_profile_warn <state> — <detail>`,
+#       exit 0 (2 on a usage error). <state>:
+#         unprotected_auto_merge  merge reads `auto`, no required checks take effect (neither a valid
+#                                 `.supervisor/config.json` `required_checks` — the key the drain and
+#                                 the gate read — nor a required list from the base branch's
+#                                 protection), and the base has no enforceable protection (classic
+#                                 404 "Branch not protected", or GitHub's paid-plan refusal)
+#         none                    merge is not `auto`, or a required list / protection exists
+#         unknown                 the protection could not be read (--offline, no gh, a non-github.com
+#                                 origin, an unresolved base, any other failed read)
+#       The profile's own `required_checks` NEVER counts (stored, not yet read). The protection read
+#       is drain-gh-read.sh `required-checks` (classic ∪ rulesets), with LOOMWRIGHT_GH_BIN as the gh
+#       binary seam; the base is resolve-base-branch.sh's answer. --offline makes no network read.
+#
+# Portability: bash 3.2 / BSD userland. jq is probed functionally (absent or broken ⇒ get/warn read
+# defaults with an advisory, set refuses). Siblings are loaded from this script's own directory.
+
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ME="automation-profile"
+AP_KEYS="merge after_merge cleanup required_reviews trust_unprotected ignore_checks required_checks auto_gates"
+AP_NOTE='(not yet read: the drain, gate and gate-auto read .supervisor/config.json for this key)'
+AP_LOCK=""
+TAB="$(printf '\t')"
+
+usage_die() {
+  printf '%s: usage error: %s\n' "$ME" "$1" >&2
+  printf '%s: usage: automation-profile.sh get <repo_root> [<key> [--value]] | set <repo_root> <key>=<value>... --by setup|studio|owner | warn <repo_root> [--offline]\n' "$ME" >&2
+  exit 2
+}
+
+# The value rules, once, in jq — `get` validates a stored entry and `set` a new value with them.
+AP_JQ_DEFS='
+def ap_keys: ["merge","after_merge","cleanup","required_reviews","trust_unprotected","ignore_checks","required_checks","auto_gates"];
+def ap_is_key($k): ap_keys | any(. == $k);
+def ap_name_ok: type == "string" and test("\\S") and (explode | any(.[]; . < 32 or . == 127) | not);
+def ap_valid($k):
+  if $k == "merge" then . == "never" or . == "ask" or . == "auto"
+  elif $k == "after_merge" then . == "stop" or . == "continue"
+  elif $k == "cleanup" then . == "ask" or . == "auto"
+  elif $k == "required_reviews" then type == "number" and . == floor and . >= 0 and . <= 999
+  elif $k == "trust_unprotected" or $k == "auto_gates" then type == "boolean"
+  elif $k == "ignore_checks" or $k == "required_checks" then type == "array" and all(.[]; ap_name_ok)
+  else false end;
+def ap_text: if type == "string" then . else tojson end;
+'
+
+ap_is_key() { case " $AP_KEYS " in *" $1 "*) return 0 ;; esac; return 1; }
+
+ap_default() {
+  case "$1" in
+    merge|cleanup) printf 'ask' ;;
+    after_merge) printf 'stop' ;;
+    required_reviews) printf '0' ;;
+    trust_unprotected) printf 'false' ;;
+    ignore_checks|required_checks) printf '[]' ;;
+    auto_gates) printf 'true' ;;
+  esac
+}
+
+jq_works() {
+  command -v jq >/dev/null 2>&1 || return 1
+  printf '{}' | jq -e . >/dev/null 2>&1
+}
+
+# one_line <text> — control characters (newlines included) shown as `?`, capped: one safe line.
+one_line() { printf '%s' "$1" | tr '\000-\037\177' '?' | cut -c1-160; }
+
+# ap_store_dir — the store directory (see the header); returns 1 when the store is unavailable.
+ap_store_dir() {
+  if [ -n "${LOOMWRIGHT_AUTOMATION_PROFILE_DIR:-}" ]; then printf '%s' "$LOOMWRIGHT_AUTOMATION_PROFILE_DIR"; return 0; fi
+  if [ "${HERMETIC_TEST_ENV:-}" = 1 ]; then
+    [ -n "${HERMETIC_SHIM_DIR:-}" ] && [ -d "$HERMETIC_SHIM_DIR" ] || return 1
+    printf '%s' "$HERMETIC_SHIM_DIR/automation"; return 0
+  fi
+  [ -n "${HOME:-}" ] || return 1
+  printf '%s' "$HOME/.claude/loomwright"
+}
+
+# ap_slug <root> — prints resolve-egress-config.sh's REPO_SLUG for <root> (possibly `local:…` or empty).
+ap_slug() {
+  [ -d "$1" ] || return 0
+  ( cd "$1" 2>/dev/null && bash "$HERE/resolve-egress-config.sh" 2>/dev/null </dev/null ) | sed -n 's/^REPO_SLUG=//p' | head -n 1
+}
+
+ap_slug_ok() { [[ "$1" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; }
+
+# ap_classify <file> <slug> — sets AP_STATE (absent | malformed | invalid | ok), AP_WHY, AP_BADKEY,
+# AP_ENTRY (this repo's entry as compact JSON when ok). Never writes.
+ap_classify() {
+  local f="$1" s="$2" out st a b
+  AP_STATE=absent; AP_WHY=""; AP_BADKEY=""; AP_ENTRY='{}'
+  if [ ! -e "$f" ] && [ ! -L "$f" ]; then return 0; fi
+  if [ ! -f "$f" ] || [ ! -r "$f" ]; then AP_STATE=malformed; AP_WHY="not a readable regular file"; return 0; fi
+  if ! jq_works; then AP_STATE=malformed; AP_WHY="jq is unavailable, so the file cannot be read"; return 0; fi
+  out="$(jq -rs --arg s "$s" "$AP_JQ_DEFS"'
+    if length != 1 or (.[0] | type) != "object" then "malformed\tnot exactly one JSON object"
+    else .[0] as $d
+    | if $d.schema_version != 1 then "malformed\tschema_version is not 1"
+      elif ($d.repos | type) != "object" then "malformed\t.repos is not an object"
+      elif ($d.repos | has($s) | not) then "absent\t"
+      elif ($d.repos[$s] | type) != "object" then "malformed\tthe entry for \($s) is not an object"
+      else $d.repos[$s] as $e
+      | ([ap_keys[] as $k | select(($e | has($k)) and ($e[$k] | ap_valid($k) | not))
+          | "invalid\t\($k)\t\($e[$k] | tojson | .[0:80]) is not a valid \($k)"]
+         + [$e | keys_unsorted[] | select(ap_is_key(.) | not)
+          | "invalid\t\(tojson | .[0:80])\tnot a profile key"]) as $bad
+      | if ($bad | length) > 0 then $bad[0] else "ok\t\($e | tojson)" end
+      end
+    end' "$f" 2>/dev/null)" || { AP_STATE=malformed; AP_WHY="not valid JSON"; return 0; }
+  IFS="$TAB" read -r st a b <<EOF
+$out
+EOF
+  case "$st" in
+    absent) AP_STATE=absent ;;
+    ok) AP_STATE=ok; AP_ENTRY="$a" ;;
+    invalid) AP_STATE=invalid; AP_BADKEY="$a"; AP_WHY="$b" ;;
+    malformed) AP_STATE=malformed; AP_WHY="$a" ;;
+    *) AP_STATE=malformed; AP_WHY="not valid JSON" ;;
+  esac
+}
+
+# ap_resolve <root> — the effective profile. Sets AP_SLUG, AP_FILE, AP_STATE (absent | ok | malformed |
+# invalid | no_slug | unavailable), AP_ENTRY (only ever non-empty when ok) and AP_ADVISORY (one line,
+# empty when there is nothing to say).
+ap_resolve() {
+  local root="$1" dir
+  AP_SLUG="$(ap_slug "$root")"; AP_FILE=""; AP_ENTRY='{}'; AP_ADVISORY=""; AP_WHY=""; AP_BADKEY=""
+  if ! dir="$(ap_store_dir)"; then
+    AP_STATE=unavailable
+    AP_ADVISORY="automation_profile_store_unavailable — no profile store (HOME is empty, or HERMETIC_TEST_ENV=1 without a shim dir); every key reads its default"
+    return 0
+  fi
+  if [ -e "$dir" ] && [ ! -d "$dir" ]; then
+    AP_STATE=unavailable
+    AP_ADVISORY="automation_profile_store_unavailable — $(one_line "$dir") is not a directory; every key reads its default"
+    return 0
+  fi
+  AP_FILE="$dir/automation.json"
+  if ! ap_slug_ok "$AP_SLUG"; then
+    AP_STATE=no_slug
+    AP_ADVISORY="automation_profile_no_slug — $(one_line "$root") has no origin that resolves to owner/repo (slug: ${AP_SLUG:-none}); every key reads its default"
+    return 0
+  fi
+  ap_classify "$AP_FILE" "$AP_SLUG"
+  case "$AP_STATE" in
+    malformed)
+      AP_ADVISORY="automation_profile_malformed — $AP_FILE: $AP_WHY; every key reads its default" ;;
+    invalid)
+      AP_ADVISORY="automation_profile_invalid_value $AP_BADKEY — $AP_WHY in $AP_FILE (repo $AP_SLUG); every key reads its default"
+      AP_ENTRY='{}' ;;
+  esac
+}
+
+# ap_value <key> — prints `<value>\t<source>` from the resolved entry (defaults unless AP_STATE is ok).
+ap_value() {
+  local k="$1" v
+  if [ "$AP_STATE" = ok ]; then
+    v="$(printf '%s' "$AP_ENTRY" | jq -r --arg k "$k" "$AP_JQ_DEFS"'if has($k) then .[$k] | ap_text else empty end' 2>/dev/null)"
+    if [ -n "$v" ]; then printf '%s\tprofile' "$v"; return 0; fi
+  fi
+  printf '%s\tdefault' "$(ap_default "$k")"
+}
+
+ap_line() {
+  local k="$1" vs v src
+  vs="$(ap_value "$k")"; v="${vs%"$TAB"*}"; src="${vs##*"$TAB"}"
+  case "$k" in
+    ignore_checks|required_checks|auto_gates) printf '%s: %s (source: %s) %s\n' "$k" "$v" "$src" "$AP_NOTE" ;;
+    *) printf '%s: %s (source: %s)\n' "$k" "$v" "$src" ;;
+  esac
+}
+
+cmd_get() {
+  local root="" key="" bare=0 k vs
+  [ $# -ge 1 ] || usage_die "get needs <repo_root>"
+  root="$1"; shift
+  if [ $# -ge 1 ]; then key="$1"; shift; ap_is_key "$key" || usage_die "unknown key: $(one_line "$key") (keys: $AP_KEYS)"; fi
+  if [ $# -ge 1 ]; then [ "$1" = --value ] || usage_die "unknown argument: $(one_line "$1")"; bare=1; shift; fi
+  [ $# -eq 0 ] || usage_die "too many arguments"
+  ap_resolve "$root"
+  if [ "$bare" -eq 1 ]; then
+    [ -z "$AP_ADVISORY" ] || printf '%s\n' "$AP_ADVISORY" >&2
+    vs="$(ap_value "$key")"; printf '%s\n' "${vs%"$TAB"*}"
+    return 0
+  fi
+  [ -z "$AP_ADVISORY" ] || printf '%s\n' "$AP_ADVISORY"
+  if [ -n "$key" ]; then ap_line "$key"; return 0; fi
+  for k in $AP_KEYS; do ap_line "$k"; done
+  return 0
+}
+
+refuse() { printf 'automation_profile_refused %s — %s\n' "$1" "$2" >&2; exit 1; }
+
+ap_unlock() { [ -z "$AP_LOCK" ] || rm -f "$AP_LOCK" 2>/dev/null; AP_LOCK=""; }
+
+# ap_value_json <key> <raw> — the JSON for a `set` value, or nothing (return 1) when it is not valid.
+ap_value_json() {
+  local k="$1" raw="$2" j
+  case "$k" in
+    merge|after_merge|cleanup) j="$(jq -cn --arg v "$raw" '$v')" || return 1 ;;
+    required_reviews) [[ "$raw" =~ ^(0|[1-9][0-9]{0,2})$ ]] || return 1; j="$raw" ;;
+    trust_unprotected|auto_gates) case "$raw" in true|false) j="$raw" ;; *) return 1 ;; esac ;;
+    ignore_checks|required_checks)
+      j="$(printf '%s' "$raw" | jq -cs 'if length == 1 then .[0] else error("not one JSON value") end' 2>/dev/null)" || return 1 ;;
+    *) return 1 ;;
+  esac
+  printf '%s' "$j" | jq -e --arg k "$k" "$AP_JQ_DEFS"'ap_valid($k)' >/dev/null 2>&1 || return 1
+  printf '%s' "$j"
+}
+
+cmd_set() {
+  local root="" by="" by_given=0 patch='{}' arg k raw j seen=" " dir slug f lock tries cur new changes ts line
+  [ $# -ge 1 ] || usage_die "set needs <repo_root>"
+  root="$1"; shift
+  jq_works || refuse store "jq is unavailable or broken, so nothing can be validated or written"
+  local pairs=0
+  while [ $# -gt 0 ]; do
+    arg="$1"
+    case "$arg" in
+      --by) [ $# -ge 2 ] || refuse --by "--by needs a value (setup|studio|owner)"; by="$2"; by_given=1; shift 2; continue ;;
+      --by=*) by="${arg#--by=}"; by_given=1; shift; continue ;;
+      -*) usage_die "unknown flag: $(one_line "$arg")" ;;
+      *=*) k="${arg%%=*}"; raw="${arg#*=}" ;;
+      *) refuse "$(one_line "$arg")" "not a <key>=<value> pair" ;;
+    esac
+    case "$k" in
+      coordinator_model|cheap) refuse "$k" "not a profile key: it is a per-run choice, never stored (keys: $AP_KEYS)" ;;
+    esac
+    ap_is_key "$k" || refuse "$(one_line "$k")" "not a profile key (keys: $AP_KEYS)"
+    case "$seen" in *" $k "*) refuse "$k" "given twice in one set" ;; esac
+    seen="$seen$k "
+    j="$(ap_value_json "$k" "$raw")" || refuse "$k" "invalid value $(one_line "$raw") ($(ap_value_rule "$k"))"
+    patch="$(printf '%s' "$patch" | jq -c --arg k "$k" --argjson v "$j" '.[$k] = $v')" || refuse "$k" "could not be encoded"
+    pairs=$((pairs + 1))
+    shift
+  done
+  [ "$pairs" -gt 0 ] || usage_die "set needs at least one <key>=<value>"
+  [ "$by_given" -eq 1 ] || refuse --by "missing: name who sets this (setup|studio|owner)"
+  case "$by" in setup|studio|owner) ;; *) refuse --by "$(one_line "$by") is not one of setup|studio|owner" ;; esac
+  dir="$(ap_store_dir)" || refuse store "no profile store (HOME is empty, or HERMETIC_TEST_ENV=1 without a shim dir)"
+  slug="$(ap_slug "$root")"
+  ap_slug_ok "$slug" || refuse slug "$(one_line "$root") has no origin that resolves to owner/repo (slug: ${slug:-none})"
+  f="$dir/automation.json"
+  if [ -e "$dir" ] && [ ! -d "$dir" ]; then refuse store "$dir is not a directory"; fi
+  ( umask 077; mkdir -p "$dir" ) 2>/dev/null || refuse store "cannot create $dir"
+  lock="$dir/.automation.lock"; tries=0
+  until ( set -C; : > "$lock" ) 2>/dev/null; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 50 ] || refuse store "another writer holds $lock (remove it if no set is running)"
+    sleep 0.1
+  done
+  AP_LOCK="$lock"; trap 'ap_unlock' EXIT
+  if [ -L "$f" ]; then ap_unlock; refuse store "$f is a symlink; set replaces files, so it is never written through a link"; fi
+  ap_classify "$f" "$slug"
+  case "$AP_STATE" in
+    malformed) ap_unlock; refuse store "$f is malformed ($AP_WHY); set never overwrites or repairs it — fix or move it first" ;;
+  esac
+  if [ -e "$f" ]; then cur="$(jq -c . "$f")" || { ap_unlock; refuse store "$f could not be read"; }
+  else cur='{"schema_version":1,"repos":{}}'; fi
+  new="$(printf '%s' "$cur" | jq -c --arg s "$slug" --argjson p "$patch" '.repos[$s] = ((.repos[$s] // {}) + $p)')" \
+    || { ap_unlock; refuse store "the new profile could not be built"; }
+  changes="$(jq -rn --arg s "$slug" --argjson old "$cur" --argjson p "$patch" "$AP_JQ_DEFS"'
+    ($old.repos[$s] // {}) as $e
+    | ap_keys[] as $k | select($p | has($k))
+    | select(($e | has($k) | not) or $e[$k] != $p[$k])
+    | "\($k)\t\(if $e | has($k) then $e[$k] | ap_text else "unset" end)\t\($p[$k] | ap_text)"')" \
+    || { ap_unlock; refuse store "the change list could not be computed"; }
+  if [ -z "$changes" ]; then
+    ap_unlock
+    printf 'automation_profile_set: no-op — %s already has %s\n' "$slug" "$(printf '%s' "$patch" | jq -r 'keys_unsorted | join(", ")')"
+    return 0
+  fi
+  local tmp
+  tmp="$(mktemp "$dir/.automation.json.XXXXXX" 2>/dev/null)" || { ap_unlock; refuse store "cannot create a temp file in $dir"; }
+  if ! printf '%s' "$new" | jq . > "$tmp" 2>/dev/null || ! mv -f "$tmp" "$f" 2>/dev/null; then
+    rm -f "$tmp" 2>/dev/null; ap_unlock; refuse store "the write to $f failed"
+  fi
+  ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  local log="$dir/automation.log" lk lo ln
+  while IFS="$TAB" read -r lk lo ln; do
+    [ -n "$lk" ] || continue
+    line="$ts $slug $lk: $lo → $ln by $by"
+    printf '%s\n' "$line" >> "$log" 2>/dev/null \
+      || printf 'automation_profile_log_failed — %s was written but %s could not be appended\n' "$f" "$log" >&2
+    printf 'automation_profile_set: %s %s: %s → %s\n' "$slug" "$lk" "$lo" "$ln"
+  done <<EOF
+$changes
+EOF
+  ap_unlock
+  return 0
+}
+
+ap_value_rule() {
+  case "$1" in
+    merge) printf 'never|ask|auto' ;;
+    after_merge) printf 'stop|continue' ;;
+    cleanup) printf 'ask|auto' ;;
+    required_reviews) printf 'an integer 0..999' ;;
+    trust_unprotected|auto_gates) printf 'true|false' ;;
+    ignore_checks|required_checks) printf 'a JSON array of check names, e.g. ["ci"]' ;;
+  esac
+}
+
+# origin_is_github <root> — 0 when origin is a github.com remote (ssh or https form).
+origin_is_github() {
+  local u
+  u="$(git -C "$1" remote get-url origin 2>/dev/null)" || return 1
+  case "$u" in
+    git@github.com:*|ssh://git@github.com/*|https://github.com/*|http://github.com/*|https://*@github.com/*) return 0 ;;
+  esac
+  return 1
+}
+
+cmd_warn() {
+  local root offline=0 vs merge msrc cfg rcj gh base rd rc=0 err errf why
+  [ $# -ge 1 ] || usage_die "warn needs <repo_root>"
+  root="$1"; shift
+  while [ $# -gt 0 ]; do
+    case "$1" in --offline) offline=1; shift ;; *) usage_die "unknown argument: $(one_line "$1")" ;; esac
+  done
+  ap_resolve "$root"
+  vs="$(ap_value merge)"; merge="${vs%"$TAB"*}"; msrc="${vs##*"$TAB"}"
+  if [ "$merge" != auto ]; then
+    printf 'automation_profile_warn none — merge: %s (source: %s); nothing merges by itself here\n' "$merge" "$msrc"
+    return 0
+  fi
+  # The required_checks that take effect: the config key the drain and the gate read — never the
+  # profile's own required_checks, which is stored but not yet read by either.
+  cfg="$root/.supervisor/config.json"; rcj=""
+  [ ! -f "$cfg" ] || rcj="$(jq -c '.required_checks' "$cfg" 2>/dev/null)"
+  if [ -n "$rcj" ] && . "$HERE/required-checks-named.sh" 2>/dev/null \
+     && printf '%s' "$rcj" | named_required_valid jq >/dev/null; then
+    printf 'automation_profile_warn none — merge: auto, and required_checks in .supervisor/config.json takes effect\n'
+    return 0
+  fi
+  if [ "$offline" -eq 1 ]; then
+    printf 'automation_profile_warn unknown — merge: auto; the base branch protection is not read offline (re-run with --network)\n'
+    return 0
+  fi
+  if ! ap_slug_ok "$AP_SLUG" || ! origin_is_github "$root"; then
+    printf 'automation_profile_warn unknown — merge: auto; origin is not a github.com repo, so the protection was not read\n'
+    return 0
+  fi
+  gh="${LOOMWRIGHT_GH_BIN:-gh}"
+  if ! command -v "$gh" >/dev/null 2>&1; then
+    printf 'automation_profile_warn unknown — merge: auto; no gh to read the base branch protection with\n'
+    return 0
+  fi
+  base="$(bash "$HERE/resolve-base-branch.sh" --repo "$root" 2>/dev/null </dev/null)" || base=""
+  if [ -z "$base" ]; then
+    printf 'automation_profile_warn unknown — merge: auto; the base branch did not resolve (/setup base-branch)\n'
+    return 0
+  fi
+  errf="$(mktemp 2>/dev/null)" || { printf 'automation_profile_warn unknown — merge: auto; mktemp failed\n'; return 0; }
+  rd="$(GH="$gh" bash "$HERE/drain-gh-read.sh" required-checks "$AP_SLUG" "$base" </dev/null 2>"$errf")" || rc=$?
+  err="$(cat "$errf" 2>/dev/null)"; rm -f "$errf"
+  if [ "$rc" -eq 0 ]; then
+    printf 'automation_profile_warn none — merge: auto, and %s has a readable protection\n' "$base"
+    return 0
+  fi
+  case "$err" in
+    *"ruleset read failed"*)
+      printf 'automation_profile_warn unknown — merge: auto; the ruleset read for %s failed: %s\n' "$base" "$(one_line "$(printf '%s\n' "$err" | head -n 1)")"
+      return 0 ;;
+  esac
+  . "$HERE/protection-paid-plan.sh" 2>/dev/null || protection_paid_plan_refusal() { return 1; }
+  if protection_paid_plan_refusal "$rd $err"; then
+    why="GitHub's paid-plan refusal (a private repo on GitHub Free cannot protect a branch)"
+  else
+    case "$rd $err" in
+      *"Branch not protected"*) why="not protected (HTTP 404 Branch not protected)" ;;
+      *'"message":"Not Found"'*|*"gh: Not Found (HTTP 404)"*)
+        # the token cannot see the protection: nothing is known about it
+        printf 'automation_profile_warn unknown — merge: auto; the protection of %s is not visible to this token (HTTP 404 Not Found)\n' "$base"
+        return 0 ;;
+      *"(HTTP 404)"*|*'"status":"404"'*)
+        printf 'automation_profile_warn none — merge: auto; %s has a protection without required status checks\n' "$base"
+        return 0 ;;
+      *)
+        printf 'automation_profile_warn unknown — merge: auto; the protection read for %s failed: %s\n' "$base" "$(one_line "$(printf '%s\n' "${err:-$rd}" | head -n 1)")"
+        return 0 ;;
+    esac
+  fi
+  printf 'automation_profile_warn unprotected_auto_merge — merge: auto with no required checks in effect, and %s has no enforceable protection: %s\n' "$base" "$why"
+  return 0
+}
+
+SUBCMD="${1:-}"
+[ $# -gt 0 ] && shift
+case "$SUBCMD" in
+  get) cmd_get "$@" ;;
+  set) cmd_set "$@" ;;
+  warn) cmd_warn "$@" ;;
+  -h|--help) sed -n '2,/^$/{s/^# \{0,1\}//;p;}' "$0"; exit 0 ;;
+  '') usage_die "missing subcommand" ;;
+  *) usage_die "unknown subcommand: $(one_line "$SUBCMD")" ;;
+esac
