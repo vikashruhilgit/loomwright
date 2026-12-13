@@ -529,7 +529,7 @@ automate_watch_lines() {
 
 # proc_attention_line — startup-arm block 6, and the resume/clear/compact sibling of
 # automate_watch_lines (af/39g): ONE `**Background processes:** <n> need a look — <o> running
-# longer than expected, <a> still running after …, <u> that look like the plugin's …` line when the sibling proc-registry.sh's
+# longer than expected, <a> still running though the run …, <u> that look like the plugin's …` line when the sibling proc-registry.sh's
 # `summary --scan` counts anything overdue, orphaned or unregistered; otherwise NOTHING. The
 # registry is reached ONLY through that one call — classification lives in proc-registry.sh
 # (its header is the contract; one `ps` snapshot, no network), never re-derived here. Fail-safe:
@@ -557,7 +557,7 @@ proc_attention_line() {
   [ -n "$o" ] && [ -n "$a" ] || return 0
   n=$((o + a + u))
   [ "$n" -gt 0 ] || return 0
-  printf '**Background processes:** %s need a look — %s running longer than expected, %s still running after the process that started them ended, %s that look like the plugin'"'"'s but are not in its process list. List them with `proc-registry.sh list --scan`; stop the plugin'"'"'s own with `proc-registry.sh reap` (without --apply it only shows what it would stop), and the others with `/janitor`' "$n" "$o" "$a" "$u"
+  printf '**Background processes:** %s need a look — %s running longer than expected, %s still running though the run that started them is gone or finished, %s that look like the plugin'"'"'s but are not in its process list. List them with `proc-registry.sh list --scan`; stop the plugin'"'"'s own with `proc-registry.sh reap` (without --apply it only shows what it would stop), and the others with `/janitor`' "$n" "$o" "$a" "$u"
   return 0
 }
 

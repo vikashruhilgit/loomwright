@@ -49,7 +49,7 @@ $ jq -c 'select(.type=="system" and .subtype=="hook_response" and .hook_event=="
   "hook_event": "SessionStart",
   "exit_code": 0,
   "outcome": "success",
-  "output": "{\n  \"hookSpecificOutput\": {\n    \"hookEventName\": \"SessionStart\",\n    \"additionalContext\": \"**Background processes:** 1 need a look — 0 running longer than expected, 0 still running after the process that started them ended, 1 that look like the plugin's but are not in its process list. List them with `proc-registry.sh list --scan`; stop the plugin's own with `proc-registry.sh reap` (without --apply it only shows what it would stop), and the others with `/janitor`\\nFollow-up tasks from earlier reviews are waiting: 332 (written down for later, not started), the oldest 46 days old. See them with /backlog --state follow_up, then bundle the ones you want into a work item with followup-bundle\"\n  }\n}\n"
+  "output": "{\n  \"hookSpecificOutput\": {\n    \"hookEventName\": \"SessionStart\",\n    \"additionalContext\": \"**Background processes:** 1 need a look — 0 running longer than expected, 0 still running though the run that started them is gone or finished, 1 that look like the plugin's but are not in its process list. List them with `proc-registry.sh list --scan`; stop the plugin's own with `proc-registry.sh reap` (without --apply it only shows what it would stop), and the others with `/janitor`\\nFollow-up tasks from earlier reviews are waiting: 332 (written down for later, not started), the oldest 46 days old. See them with /backlog --state follow_up, then bundle the ones you want into a work item with followup-bundle\"\n  }\n}\n"
 }
 ```
 
@@ -59,7 +59,7 @@ Run from the repo root right after (a), in the same environment.
 
 ```text
 $ printf '{"source":"startup"}' | bash loomwright/scripts/session-resume.sh | jq -r .hookSpecificOutput.additionalContext
-**Background processes:** 1 need a look — 0 running longer than expected, 0 still running after the process that started them ended, 1 that look like the plugin's but are not in its process list. List them with `proc-registry.sh list --scan`; stop the plugin's own with `proc-registry.sh reap` (without --apply it only shows what it would stop), and the others with `/janitor`
+**Background processes:** 1 need a look — 0 running longer than expected, 0 still running though the run that started them is gone or finished, 1 that look like the plugin's but are not in its process list. List them with `proc-registry.sh list --scan`; stop the plugin's own with `proc-registry.sh reap` (without --apply it only shows what it would stop), and the others with `/janitor`
 Follow-up tasks from earlier reviews are waiting: 332 (written down for later, not started), the oldest 46 days old. See them with /backlog --state follow_up, then bundle the ones you want into a work item with followup-bundle
 ```
 
