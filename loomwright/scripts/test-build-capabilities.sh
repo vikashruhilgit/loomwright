@@ -1078,6 +1078,8 @@ ck_mutant "a free-text placeholder outside a value slot" 'actions[1]: free-text 
   '.actions[1].args = ["hold", "<runfile>", "--by", "owner", "<reason>", "--owner-command", "<owner_command>"]'
 ck_mutant "a free-text placeholder after a flag the script never names" 'actions[1]: flag before a placeholder does not appear in the script: --zz-undeclared' \
   '.actions[1].args[4] = "--zz-undeclared"'
+ck_mutant "a flag that is only a prefix of a flag the script names" 'actions[1]: flag before a placeholder does not appear in the script: --own' \
+  '.actions[1].args[4] = "--own"'
 # script path shape, and existence in exact case
 ck_mutant "pin only: a script with a .. segment" 'script must be plugin-relative' '.actions[0].script = "scripts/sub/../janitor-report.sh"'
 ck_mutant "a case-variant script path" 'script must be scripts/ plus lowercase plain segments: scripts/Run-Lock.sh' ".actions += [$LOCK_STATUS + {script: \"scripts/Run-Lock.sh\"}]"

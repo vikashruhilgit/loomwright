@@ -34,6 +34,7 @@ The case-variant row is accepted at base because the base existence test (`[ -f 
 | args[0] that is not a case label of the script | new rule | 0 | `(none)` | 1 | `actions[0]: args[0] is not a case label of the script: acct` |
 | a free-text placeholder outside a value slot | new rule | 0 | `(none)` | 1 | `actions[1]: free-text placeholder must follow a value-taking flag: <reason>` |
 | a free-text placeholder after a flag the script never names | new rule | 0 | `(none)` | 1 | `actions[1]: flag before a placeholder does not appear in the script: --zz-undeclared` |
+| a flag that is only a prefix of a flag the script names | new rule | 0 | `(none)` | 1 | `actions[1]: flag before a placeholder does not appear in the script: --own` |
 | a script with a .. segment | pin only | 1 | `actions[0]: script must be plugin-relative (no leading /, no .. segment, no control character)` | 1 | `actions[0]: script must be plugin-relative (no leading /, no .. segment, no control character)` |
 | a case-variant script path | new rule | 0 | `(none)` | 1 | `actions[3]: script must be scripts/ plus lowercase plain segments: scripts/Run-Lock.sh` |
 | an upper-case script segment | new rule | 0 | `(none)` | 1 | `reports[0]: script must be scripts/ plus lowercase plain segments: scripts/AUTOMATE-helpers.sh` |

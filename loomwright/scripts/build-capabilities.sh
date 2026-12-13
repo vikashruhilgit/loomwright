@@ -1036,19 +1036,27 @@ ck_err="$(jq -r --argjson hlr "$HOST_LIMIT_RULE" --slurpfile commands "$tmpd/com
   | .[0] // empty' "$COCKPIT" 2>&1)" || { echo "build-capabilities: docs/cockpit.json: could not be read: $(printf '%s' "$ck_err" | head -1)" >&2; exit 1; }
 if [ -n "$ck_err" ]; then echo "build-capabilities: docs/cockpit.json: $ck_err" >&2; exit 1; fi
 # COCKPIT — action argv against the script's text (jq cannot read a file): args[0] is a `case` label of the script (the
-# approvals `except` idiom below), and each --flag right before a free-text placeholder appears in the script (grep -F).
-# Both read text, so a word in a comment satisfies them (docs/CAPABILITIES_CONTRACT.md §"Cockpit" honest limit).
+# approvals `except` idiom below), and each --flag right before a free-text placeholder appears in the script as a
+# WHOLE token (never a substring: `--own` is not in a script that has only `--owner`). Both read text, so a word in
+# a comment satisfies them (docs/CAPABILITIES_CONTRACT.md §"Cockpit" honest limit). The loop is a function and its
+# regexes variables, never inline in $(...): bash 3.2 (/bin/bash on macOS) mis-parses a `(` in a pattern there.
+ck_argv_check() {  # stdin: "<i>US<script>USlabel|flagUS<word>" records; prints the first refusal, if any
+  local i s kind v f v_re
+  local label_pre='(^|[[:space:](|])' label_post='[|)]' edge='[^A-Za-z0-9_-]'
+  while IFS="$US" read -r i s kind v; do
+    f="$ROOT/$s"; v_re="$(printf '%s' "$v" | sed 's/[.]/[.]/g')"   # tokens are plain words: `.` is the only metachar
+    if [ "$kind" = label ]; then
+      grep -qE -- "${label_pre}${v_re}${label_post}" "$f" 2>/dev/null || { echo "actions[$i]: args[0] is not a case label of the script: $v"; return 0; }
+    else
+      grep -qE -- "(^|${edge})${v_re}(${edge}|\$)" "$f" 2>/dev/null || { echo "actions[$i]: flag before a placeholder does not appear in the script: $v"; return 0; }
+    fi
+  done
+}
 ck_err="$(jq -r --arg us "$US" '.actions | to_entries[] | .key as $i | .value as $a
-  | "\($i)\($us)\($a.script)\($us)case\($us)\($a.args[0])",
+  | "\($i)\($us)\($a.script)\($us)label\($us)\($a.args[0])",
     (range(1; $a.args | length) as $k | select(($a.args[$k] | test("\\A<[a-z][a-z0-9_]*>\\z")) and $a.args[$k] != "<ids>" and ($a.args[$k - 1] | startswith("--")))
      | "\($i)\($us)\($a.script)\($us)flag\($us)\($a.args[$k - 1])")' "$COCKPIT" \
-  | while IFS="$US" read -r i s kind v; do
-      f="$ROOT/$s"; v_re="$(printf '%s' "$v" | sed 's/[.]/[.]/g')"
-      case "$kind" in
-        case) grep -qE "(^|[[:space:](|])${v_re}[|)]" "$f" 2>/dev/null || { echo "actions[$i]: args[0] is not a case label of the script: $v"; break; } ;;
-        flag) grep -qF -- "$v" "$f" 2>/dev/null || { echo "actions[$i]: flag before a placeholder does not appear in the script: $v"; break; } ;;
-      esac
-    done)" || { echo "build-capabilities: docs/cockpit.json: could not be read: action argv check failed" >&2; exit 1; }
+  | ck_argv_check)" || { echo "build-capabilities: docs/cockpit.json: could not be read: action argv check failed" >&2; exit 1; }
 if [ -n "$ck_err" ]; then echo "build-capabilities: docs/cockpit.json: $ck_err" >&2; exit 1; fi
 # COCKPIT — commands: per command, the plugin scripts its session runs (`runs`, published as commands[].scripts),
 # the ones its text only names (`mentions`, source-only), the steps of a run script that need the owner's
