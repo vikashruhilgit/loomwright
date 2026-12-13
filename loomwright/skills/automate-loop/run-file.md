@@ -10,7 +10,7 @@
 ## Source
 - <user prompt text | folder <dir> | backlog <_BACKLOG.md> | ...>     # folder/backlog path repo-relative; every run-file write rewrites an absolute one under the checkout root
 ## Run Config
-- mode: safe|auto-merge | limit: 5 | trust_unprotected: false
+- mode: safe (source: default) | limit: 5 | trust_unprotected: false (source: default)   # mode: safe|auto-merge, trust_unprotected: true|false, each (source: flag|profile|default): INIT writes `(source: flag)` only for a mode / trust flag the owner gave (--auto-merge, --mode, --trust-unprotected), else the default line shown; PICK raises a `(source: default)` field from the repo's automation profile to `(source: profile)`, and back once the profile no longer says so (automate-next-step.sh); a line with no `(source: …)` is legacy, read as is, never rewritten
 - auto_review_original: <true|false|absent> | config_backup: <run_id>.config-backup.json
 - max_tokens: <N|absent>          # ONLY present when --max-tokens was passed; opt-in, PERSISTED (unlike --notify) so a bare --resume still enforces it
 - parallel: <N|absent>            # present on any --parallel parent run, 1 included (N = 1 = single-lane mode, §14); absent on every sequential run and inside every lane
