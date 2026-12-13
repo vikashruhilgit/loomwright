@@ -232,6 +232,13 @@
 #      removed on complete; a run_lock_held row passed through and a live lock holder cleaning nothing;
 #      fail closed on no --pr / gh failing / no run file / no closeout: line; --cleanup's ask fallback;
 #      static: one SETTLE_TABLE, one salvage gate (_co_wt_remove), no executed push/merge/reset/stash.
+#   AP. gate-eval and the per-repo automation profile (22-required-reviews; sourced in base order before
+#      07-rules-gate, which tears Section E's harness down): the REAL sibling automation-profile.sh beside
+#      the gate copy, a scratch store via LOOMWRIGHT_AUTOMATION_PROFILE_DIR. merge: never parks
+#      merge_disabled_by_profile before condition 1; a ctx required_reviews is refused; condition 3b counts
+#      distinct non-author accounts whose latest APPROVED/CHANGES_REQUESTED/DISMISSED review is APPROVED on
+#      the live head (required_reviews_unmet <have>/<N>, reviews_unreadable on any bad read, no read at 0);
+#      profile trust_unprotected ORs into condition 4 and never overrides condition 6.
 # >>> runner-only
 #
 # Layout (automate-speed/21): this file is the runner (header, shared setup, summary). The legs moved
@@ -369,8 +376,8 @@ bash "$HERE/fixtures/automate-loop-split/assemble.sh" "$HERE/../docs/result-sche
 # an empty operand on every bash; 20-standalone-guard's SG3 pins it.
 cd() { if [ "$#" -ge 1 ] && [ -z "$1" ]; then echo "cd: empty directory operand (a fixture path is unset)" >&2; return 1; fi; builtin cd "$@"; }
 TAH_D="$HERE/test-automate-helpers.d"
-TAH_PARTS="01-config 02-runfile 03-intake 04-resume 05-gate-eval-harness 05-gate-eval 06-gate-eval-tail 06b-overlap-gate 07-rules-gate 08-learning-emit 09-brief-repair 10-reconcile-status 11-ceiling 12-meta 13-plan-waves 14-escalation 15-lane-seams 16-queue-gates 17-right-size 18-backlog-fixture 18-backlog 18b-backlog-stamp 19-followup 20-standalone-guard 21-closeout-settle"
-TAH_PREREQ="05-gate-eval:05-gate-eval-harness 06-gate-eval-tail:05-gate-eval-harness 06b-overlap-gate:05-gate-eval-harness 07-rules-gate:05-gate-eval-harness 18-backlog:18-backlog-fixture 18b-backlog-stamp:18-backlog-fixture"
+TAH_PARTS="01-config 02-runfile 03-intake 04-resume 05-gate-eval-harness 05-gate-eval 06-gate-eval-tail 06b-overlap-gate 22-required-reviews 07-rules-gate 08-learning-emit 09-brief-repair 10-reconcile-status 11-ceiling 12-meta 13-plan-waves 14-escalation 15-lane-seams 16-queue-gates 17-right-size 18-backlog-fixture 18-backlog 18b-backlog-stamp 19-followup 20-standalone-guard 21-closeout-settle"
+TAH_PREREQ="05-gate-eval:05-gate-eval-harness 06-gate-eval-tail:05-gate-eval-harness 06b-overlap-gate:05-gate-eval-harness 22-required-reviews:05-gate-eval-harness 07-rules-gate:05-gate-eval-harness 18-backlog:18-backlog-fixture 18b-backlog-stamp:18-backlog-fixture"
 tah_prereq() { local e; for e in $TAH_PREREQ; do [ "${e%%:*}" = "$1" ] && echo "${e#*:}"; done; }
 # A part that does not parse would make `.` fail, skip every leg in it and leave the suite green, which
 # the one-file base could not do. So a part must also pass `-n` before anything is sourced, under the
@@ -408,7 +415,7 @@ tah_have="$(grep -E '^tah_run |\. "\$TAH_D/' "${BASH_SOURCE[0]}")"
 # leg: every part in exactly one group, a sibling
 # per group >= 2. One process ran every part in 437 s on a quiet CI runner and timed out at 900 s on a
 # loaded wave build (2026-12-11).
-TAH_GROUPS="1=01-config,02-runfile,03-intake,04-resume,05-gate-eval-harness,05-gate-eval,06-gate-eval-tail,06b-overlap-gate,07-rules-gate 2=08-learning-emit,09-brief-repair,10-reconcile-status,11-ceiling,12-meta,13-plan-waves,14-escalation,15-lane-seams,16-queue-gates 3=17-right-size,18-backlog-fixture,18-backlog 4=18b-backlog-stamp,19-followup,20-standalone-guard,21-closeout-settle"
+TAH_GROUPS="1=01-config,02-runfile,03-intake,04-resume,05-gate-eval-harness,05-gate-eval,06-gate-eval-tail,06b-overlap-gate,22-required-reviews,07-rules-gate 2=08-learning-emit,09-brief-repair,10-reconcile-status,11-ceiling,12-meta,13-plan-waves,14-escalation,15-lane-seams,16-queue-gates 3=17-right-size,18-backlog-fixture,18-backlog 4=18b-backlog-stamp,19-followup,20-standalone-guard,21-closeout-settle"
 . "$HERE/part-groups-lib.sh"   # pg_select; pg_tick: each part's wall time in the log
 case "${1:-}" in
   ''|--group|--all) pg_select "$HERE/test-automate-helpers.sh" "$TAH_PARTS" "$TAH_GROUPS" "$@" || exit 1
@@ -463,6 +470,7 @@ fi
 # <<< runner-only
 tah_run 06-gate-eval-tail && . "$TAH_D/06-gate-eval-tail.sh"
 tah_run 06b-overlap-gate && . "$TAH_D/06b-overlap-gate.sh"
+tah_run 22-required-reviews && . "$TAH_D/22-required-reviews.sh"
 tah_run 07-rules-gate && . "$TAH_D/07-rules-gate.sh"
 tah_run 08-learning-emit && . "$TAH_D/08-learning-emit.sh"
 tah_run 09-brief-repair && . "$TAH_D/09-brief-repair.sh"
@@ -494,7 +502,8 @@ if [ -n "$TAH_ONLY" ]; then rm -rf "$SPLIT_D"; fi
 # Re-pinned for merge-overlap-gate (Studio D80): condition 8, after condition 7, asks the sibling
 # automate-lanes.sh merge-overlap and parks merge_overlap under the owner's `refuse` on a complex conflict or a
 # failed check; `merge_overlap` joins the refused ctx keys — a gate change.
-GE_BODY_CKSUM="239070880 38954"
+# Re-pinned for per-repo-automation-profile: the merge: never pre-check, condition 3b required_reviews and the profile's trust_unprotected OR in condition 4; `required_reviews` joins the refused ctx keys — a gate change.
+GE_BODY_CKSUM="1089766341 41239"
 ge_got="$(awk '/^gate_eval\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$HERE/automate-helpers.sh" | cksum | tr -s ' \t' ' ')"
 if [ "$ge_got" = "$GE_BODY_CKSUM" ]; then ok "gate_eval() body unchanged (cksum $GE_BODY_CKSUM)"
 else no "gate_eval() body changed: cksum '$ge_got', pinned '$GE_BODY_CKSUM'"; fi
