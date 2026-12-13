@@ -148,9 +148,10 @@
 #        when none was recorded) | `unreadable — <why>` (exit 0); exit 1 on usage / not a lane (drift.sh header)
 #   lane-req-version <lane_dir>                          the version of the lane's own requirement copy (12 hex), exit 0;
 #        exit 1 when it cannot be read (drift.sh header)
-#   lane-req-carry <lane_dir>                            READ-ONLY: the `requirement version <v12|unrecorded> planned from <item>` line
+#   lane-req-carry <lane_dir> [--saved]                  READ-ONLY: the `requirement version <v12|unrecorded> planned from <item>` line
 #        a re-pick that resumes a checkpointed run writes again (with its accepted pairs), or nothing (exit 0); exit 1 on
-#        usage / not a lane / no item (drift.sh header)
+#        usage / not a lane / no item (drift.sh header). --saved: the line for the item's last save (the driver's
+#        brief-resume after a released scope hold)
 #   merge-overlap <pr> [--repo <owner/name>] [--root <primary>]... [--json] [--budget <s>]   READ-ONLY (D80): the PR's
 #        files vs every live lane's declared ∪ changed files, for waves on the PR's base found through the live-wave
 #        index or --root; `overlap — …` / `unreadable — …` / `stale — …` lines and one summary line, or

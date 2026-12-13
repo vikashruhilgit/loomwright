@@ -50,7 +50,9 @@
 #     unreadable — <why>       <why> starts `requirement <item>` (or `requirement of <lane>` with no item)
 # lane-req-version <lane_dir>  the lane's OWN copy's version (<lane_dir>/<item>), one line, exit 0; exit 1 with
 #                              `automate-lanes: lane-req-version: unreadable — <why>` on stderr when it cannot be read.
-# lane-req-carry <lane_dir>    READ-ONLY: the CARRY line above (or nothing), exit 0; exit 1 when the lane has no item.
+# lane-req-carry <lane_dir> [--saved]  READ-ONLY: the CARRY line above (or nothing), exit 0; exit 1 when the lane has no
+#                              item. --saved: the same line for the item's last SAVE instead of its last RUN (the
+#                              version in force now, its accepted pairs since the save) — the driver's brief-resume
 # All three exit 1 with one `automate-lanes: …` stderr line on usage or a directory that is not a lane (_lane_ctx).
 # In-process callers run _lane_ctx, then _lanes_rd_check, and read RD_KIND / RD_OLD / RD_NEW / RD_WHY / RD_ITEM /
 # RD_LINE.
@@ -152,9 +154,11 @@ _lanes_rd_recorded() {
     || printf 'unrecorded\t0\n'
 }
 
-# _lanes_rd_carry <runfile> <item> — the CARRY line (header), or nothing
+# _lanes_rd_carry <runfile> <item> [saved] — the CARRY line (header), or nothing. With `saved`: the record of the
+# item's LAST save rather than of its last RUN — the version in force now and the accepted pairs for it since that
+# save (the driver's brief-resume, after a released scope hold, resumes a brief no RUN has started on)
 _lanes_rd_carry() {
-  env LC_ALL=C awk -v acc="$RD_ACCEPT" -v rc="$RD_CARRIED" -v it="$2" '
+  env LC_ALL=C awk -v acc="$RD_ACCEPT" -v rc="$RD_CARRIED" -v it="$2" -v sv="${3:-}" '
     /^## / { sec = $0; next }
     sec == "## Progress" && /^- / { x = substr($0, 3); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
       if (index(x, "picked ") == 1) { p = substr(x, 8); sub(/[ ;,].*/, "", p); sub(/^\.\//, "", p); cur = (p == it); next }
@@ -172,6 +176,7 @@ _lanes_rd_carry() {
       else if (index(x, acc) == 1) { p = substr(x, length(acc) + 1); sub(/\).*$/, "", p); A = A "\n" p "\n" }
       else if (index(x, "ran /autonomous") == 1) { rv = v; rA = A; ran = 1 } }
     END {
+      if (sv != "") { rv = v; rA = A; ran = 1 }
       if (!ran) exit
       pv = (rv == "" ? "unrecorded" : rv)
       n = split(v == rv ? A : rA, q, "\n"); o = ""
@@ -216,9 +221,11 @@ lanes_req_version() {
 }
 
 lanes_req_carry() {
-  [ "$#" -eq 1 ] || die "lane-req-carry: usage: lane-req-carry <lane_dir>"
+  local sv=""
+  [ "$#" -eq 2 ] && [ "$2" = --saved ] && { sv=saved; set -- "$1"; }
+  [ "$#" -eq 1 ] || die "lane-req-carry: usage: lane-req-carry <lane_dir> [--saved]"
   _lane_ctx "$1" || die "lane-req-carry: not a lane: $1"
   _lanes_rd_item || die "lane-req-carry: unreadable — $RD_WHY"
-  _lanes_rd_carry "$LN_DIR/.supervisor/automate/$LN_RUN.md" "$RD_ITEM"
+  _lanes_rd_carry "$LN_DIR/.supervisor/automate/$LN_RUN.md" "$RD_ITEM" "$sv"
   return 0
 }
