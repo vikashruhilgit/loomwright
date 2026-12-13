@@ -156,6 +156,12 @@ lanes_init_check() {
     m="$(bash "$SETUP_MEMORY" --root "${root:-$PWD}" mode 2>/dev/null </dev/null | head -1)"
     case "$m" in "on "?*) ;; *) echo "refuse: single_lane_requires_branch_mode"; return 1 ;; esac
   fi
+  # The per-repo automation profile's `merge: auto` never reaches a lane (a lane's driver never reads the profile's
+  # merge, after_merge or trust_unprotected): said once, on STDERR only, so stdout stays the one ok line
+  local pr; pr="$(git rev-parse --show-toplevel 2>/dev/null)" || pr=""
+  if [ "$(bash "$HERE/automation-profile.sh" get "${pr:-$PWD}" merge --value 2>/dev/null </dev/null | head -n 1)" = auto ]; then
+    echo "profile merge: auto does not apply to lanes — this --parallel run is safe" >&2
+  fi
   echo ok
 }
 

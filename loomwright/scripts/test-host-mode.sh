@@ -1063,8 +1063,8 @@ sr_leg() {  # sr_leg <label> — the host-mode checks (C_MODE sd or d1)
   local lbl="$1" s
   sr_fire startup
   [ "$LAST_RC" = 0 ]; rec "$lbl startup: exit 0" $? "rc=$LAST_RC"
-  grep -qF '**Curation cadence:**' <<<"$SR_CTX"; rec "$lbl startup: the curation nudge fired (fixture live)" $? "$SR_CTX"
-  grep -qF "**Stranded brief:** $SR_BRIEF" <<<"$SR_CTX" && ! grep -qF '**Repaired brief:**' <<<"$SR_CTX"
+  grep -qF '**Past sessions to review:**' <<<"$SR_CTX"; rec "$lbl startup: the curation nudge fired (fixture live)" $? "$SR_CTX"
+  grep -qF "**Finished work still filed as in progress:** $SR_BRIEF" <<<"$SR_CTX" && ! grep -qF '**Finished job filed away:**' <<<"$SR_CTX"
   rec "$lbl startup: the merged brief is reported stranded, NOT repaired (--repair-merged skipped)" $? "$SR_CTX"
   [ -f "$C_REPO/$SR_BRIEF" ] && [ ! -e "$C_REPO/.supervisor/jobs/done/${SR_BRIEF##*/}" ]
   rec "$lbl startup: the brief was not moved" $?
@@ -1096,9 +1096,9 @@ done
 new_case "l-off" off seeded
 if sr_fixture; then
   sr_fire startup
-  grep -qF '**Curation cadence:**' <<<"$SR_CTX" && [ -f "$C_REPO/.supervisor/.curation-nudge-shown" ]
+  grep -qF '**Past sessions to review:**' <<<"$SR_CTX" && [ -f "$C_REPO/.supervisor/.curation-nudge-shown" ]
   rec "(l) off control: the curation marker lands in the repo" $? "$SR_CTX"
-  grep -qF '**Repaired brief:**' <<<"$SR_CTX" && [ ! -e "$C_REPO/$SR_BRIEF" ]
+  grep -qF '**Finished job filed away:**' <<<"$SR_CTX" && [ ! -e "$C_REPO/$SR_BRIEF" ]
   rec "(l) off control: --repair-merged MOVES the merged brief" $? "$SR_CTX"
   git -C "$C_REPO" checkout -q -- .supervisor/jobs >/dev/null 2>&1   # restore the brief for resume
   rm -rf "$C_REPO/.supervisor/jobs/done"
@@ -1117,7 +1117,7 @@ OWT="$C_DIR/orphan-wt"
 [ -f "$C_SD/logs/worktrees.log" ] && [ ! -d "$C_REPO/.supervisor" ]
 rec "(l) orphan: worktrees.log is in the state dir and the repo has no .supervisor/ (precondition)" $?
 sr_fire startup
-grep -q '### Orphaned worktrees' <<<"$SR_CTX" && grep -qF "orphan-wt" <<<"$SR_CTX"
+grep -qF '### Leftover working folders (worktrees)' <<<"$SR_CTX" && grep -qF "orphan-wt" <<<"$SR_CTX"
 rec "(l) orphan: the orphaned-worktree block runs with no repo .supervisor/" $? "rc=$LAST_RC ctx=$SR_CTX"
 : > "$C_RC"; repo_clean_checks "(l) orphan"; replay
 

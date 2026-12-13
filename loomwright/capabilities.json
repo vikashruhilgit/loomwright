@@ -1044,6 +1044,14 @@
     {
       "approval_steps": [
         {
+          "except": [
+            "get",
+            "warn"
+          ],
+          "script": "scripts/automation-profile.sh",
+          "why": "user_settings"
+        },
+        {
           "script": "scripts/migrate-branch-mode.sh",
           "why": "egress"
         },
@@ -1093,11 +1101,12 @@
           "why": "user_settings"
         }
       ],
-      "description": "Umbrella setup command — status dashboard plus guided configuration for every optional plugin capability — observability (local Langfuse + OTel collector), memory in version control, portable house-rule seeding, telemetry, notifications, webhook, Beads, MySQL MCP, opt-in status line, the project's base branch",
+      "description": "Umbrella setup command — status dashboard plus guided configuration for every optional plugin capability — observability (local Langfuse + OTel collector), memory in version control, portable house-rule seeding, telemetry, notifications, webhook, Beads, MySQL MCP, opt-in status line, the project's base branch, the per-repo /automate profile",
       "effect": "outward",
       "effect_by": {
         "--help": "read",
         "-h": "read",
+        "automate": "local-write",
         "base-branch": "local-write",
         "beads": "read",
         "help": "read",
@@ -1126,6 +1135,9 @@
         "scripts/setup-status.sh"
       ],
       "scripts_by": {
+        "automate": [
+          "scripts/automation-profile.sh"
+        ],
         "base-branch": [
           "scripts/setup-base-branch.sh"
         ],
@@ -1161,6 +1173,7 @@
         ]
       },
       "subcommands": [
+        "automate",
         "base-branch",
         "beads",
         "help",
@@ -2079,7 +2092,7 @@
     "state_dir_env": "LOOMWRIGHT_HOST_STATE_DIR"
   },
   "plugin_name": "loomwright",
-  "plugin_version": "18.18.0",
+  "plugin_version": "18.19.0",
   "reports": [
     {
       "args": [
@@ -2277,19 +2290,6 @@
     }
   ],
   "signals": [
-    {
-      "explain": "Janitor lists leftovers it can clear.",
-      "field": "/summary/actionable",
-      "id": "janitor-actionable",
-      "op": "gt",
-      "report": "janitor",
-      "resolve": {
-        "action": "janitor-act",
-        "args": []
-      },
-      "severity": "attention",
-      "value": 0
-    },
     {
       "explain": "A run file is unfinished but its item has moved on: /backlog lists it under runs needing attention; resume or close that run.",
       "field": "/stale_runs",

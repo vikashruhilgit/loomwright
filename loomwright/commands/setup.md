@@ -1,11 +1,11 @@
 ---
-description: Umbrella setup command — status dashboard plus guided configuration for every optional plugin capability — observability (local Langfuse + OTel collector), memory in version control, portable house-rule seeding, telemetry, notifications, webhook, Beads, MySQL MCP, opt-in status line, the project's base branch
+description: Umbrella setup command — status dashboard plus guided configuration for every optional plugin capability — observability (local Langfuse + OTel collector), memory in version control, portable house-rule seeding, telemetry, notifications, webhook, Beads, MySQL MCP, opt-in status line, the project's base branch, the per-repo /automate profile
 effect: outward
 needs: [gh, git, jq]
 exclusive: false
-subcommands: [observability, memory, rules, statusline, base-branch, providers, telemetry, notifications, webhook, beads, mysql-mcp, help]
+subcommands: [observability, memory, rules, statusline, base-branch, providers, automate, telemetry, notifications, webhook, beads, mysql-mcp, help]
 flags: [--help, -h]
-effect_by: {rules: local-write, statusline: local-write, base-branch: local-write, providers: local-write, telemetry: local-write, webhook: local-write, notifications: read, beads: read, mysql-mcp: read, help: read, --help: read, -h: read}
+effect_by: {rules: local-write, statusline: local-write, base-branch: local-write, providers: local-write, automate: local-write, telemetry: local-write, webhook: local-write, notifications: read, beads: read, mysql-mcp: read, help: read, --help: read, -h: read}
 ---
 
 # Command: /setup
@@ -20,6 +20,7 @@ effect_by: {rules: local-write, statusline: local-write, base-branch: local-writ
 /setup statusline           # Wire the one-line run report into the user-scope settings file: status | apply | remove
 /setup base-branch          # View / pin the base (integration) branch in .supervisor/config.json: status | set <branch> | remove
 /setup providers            # Route read and write seats to another AI CLI: status | apply | remove
+/setup automate             # This repo's /automate profile, in user scope: status | (no-arg → walk through)
 /setup telemetry            # DELEGATES to /telemetry (no consent logic duplicated here)
 /setup notifications        # Status + guidance (notification hooks are always-on)
 /setup webhook              # Status + guided write of the user-scope webhook URL (LOOMWRIGHT_WEBHOOK_URL still wins when set)
@@ -30,7 +31,7 @@ effect_by: {rules: local-write, statusline: local-write, base-branch: local-writ
 
 ## Parameters
 
-- **module** (optional): one of `observability`, `telemetry`, `notifications`, `webhook`, `beads`, `mysql-mcp`, `memory`, `rules`, `statusline`, `base-branch`, `providers` — the `skills/setup/SKILL.md` Pattern 2 registry is the authority (`test-setup-module-registry.sh` checks this list against it).
+- **module** (optional): one of `observability`, `telemetry`, `notifications`, `webhook`, `beads`, `mysql-mcp`, `memory`, `rules`, `statusline`, `base-branch`, `providers`, `automate` — the `skills/setup/SKILL.md` Pattern 2 registry is the authority (`test-setup-module-registry.sh` checks this list against it).
   - If omitted: run the full status dashboard, then offer configuration via `AskUserQuestion` (multi-select).
   - If `--help`, `-h` or `help`, or unrecognised: see Help and unknown module below — never the dashboard.
 - **subcommand** (optional, second positional arg): one from the module's registry Subcommands cell (the help prints them; every `status` is a read-only report). If omitted, the module's check step decides — e.g. observability: unconfigured → offer `init`; configured → offer `status` / `remove` / reconfigure. Why a module requires or lacks `remove`, or never replaces a foreign status line unasked: its registry row and part.
@@ -53,7 +54,7 @@ Settled design facts (do not re-litigate at runtime):
 
 # Agent Prompt
 
-You are handling the `/setup` slash command inline on the main thread. Parse the FIRST positional argument as the module and the SECOND as the subcommand — one from that module's Subcommands cell in the skill's Pattern 2 registry. For `memory status`, `rules status`, `base-branch status` and `providers status`, run the Check + Report steps ONLY and STOP — they are read-only, so never fall through to that module's Offer/Apply flow.
+You are handling the `/setup` slash command inline on the main thread. Parse the FIRST positional argument as the module and the SECOND as the subcommand — one from that module's Subcommands cell in the skill's Pattern 2 registry. For `memory status`, `rules status`, `base-branch status`, `providers status` and `automate status`, run the Check + Report steps ONLY and STOP — they are read-only, so never fall through to that module's Offer/Apply flow.
 
 ## Step 0 — Load the protocol authority (every invocation)
 
@@ -76,6 +77,7 @@ You are handling the `/setup` slash command inline on the main thread. Parse the
    - `statusline` → `${CLAUDE_PLUGIN_ROOT}/docs/command-parts/setup/statusline.md`
    - `base-branch` → `base-branch.md` (same directory)
    - `providers` → `providers.md` (same directory)
+   - `automate` → `automate.md` (same directory)
    - `telemetry`, `notifications`, `webhook`, `beads`, `mysql-mcp` → `${CLAUDE_PLUGIN_ROOT}/docs/command-parts/setup/other.md`
    - `--help` / `-h` / `help`, or an unrecognised module → no part (Help and unknown module, below)
    - examples, only if the user asks → `${CLAUDE_PLUGIN_ROOT}/docs/command-parts/setup/ex.md`
@@ -255,6 +257,11 @@ See [../docs/command-parts/setup/base-branch.md](../docs/command-parts/setup/bas
 
 See [../docs/command-parts/setup/providers.md](../docs/command-parts/setup/providers.md).
 <!-- split:end ../docs/command-parts/setup/providers.md -->
+<!-- split:begin ../docs/command-parts/setup/automate.md -->
+## Module: automate
+
+See [../docs/command-parts/setup/automate.md](../docs/command-parts/setup/automate.md).
+<!-- split:end ../docs/command-parts/setup/automate.md -->
 <!-- split:begin ../docs/command-parts/setup/other.md -->
 ## Module: telemetry
 
@@ -301,11 +308,13 @@ See [../docs/command-parts/setup/other.md](../docs/command-parts/setup/other.md)
   - `<project>/.claude/settings.local.json` — project-scope, gitignored-by-convention; sanctioned for the `remove` subflow's `jq 'del(.env.OTEL_RESOURCE_ATTRIBUTES)'` (backup-first, like the user-scope merge) and — via the invoked `set-otel-resource-attrs.sh` script — the init-tail per-project label. The script write uses parse-gate (`jq empty`, no clobber on unparseable) + atomic tmp-file-`mv` + idempotent skip-if-unchanged; it does NOT back up (a single-key idempotent merge has nothing destructive to roll back), and
   - **memory** (`/setup memory`) — **the only module with a `.gitignore` write class:** (a) `<project>/.gitignore`, ONLY via `setup-memory.sh apply` / `remove` after an explicit consent-bearing confirm: backup-first (a timestamped `<project>/.gitignore.backup.<ts>` sibling, pid-suffixed on a same-second collision so no backup overwrites another), atomic (tmp-file + `mv`), confined to a sentinel-delimited managed block plus commenting out pre-existing directory-shaped `.claude/` / `.supervisor/` excludes — the recursive `**` family (`.claude/**`, `**/.claude/`, `**/.claude/**`) included, never the `X/*` working form — and **idempotent by byte-comparison** (no write when the computed file already matches). It **ABORTS with no write and no backup** on an absent, non-regular, symlinked, NUL-containing, conflict-marked or sentinel-unbalanced `.gitignore` — never a partial write or blind repair; (b) `<project>/.supervisor/config.json` key `.setup_memory.repo_allowlist` — a parse-gated (`jq empty`), backup-first, atomic jq merge that keeps every unrelated key, stores a JSON **array** and never overwrites a non-empty one. No `~/.claude/settings.json`; under `~/.claude/` ONE file only — the user-scope learning-store consent record (named in the engine paragraph above), written only by `setup-memory.sh consent grant` / `decline` after an explicit Accept / Decline (other repos' entries kept, atomic, never over a malformed file). It **NEVER runs `git add`, `git rm`, `git commit` or any other history-touching git command** — un-ignoring is not committing; un-committing is the user's own `git rm --cached`.
 
-  - **statusline** (`/setup statusline`) — **the only module whose write domain is the USER-SCOPE settings document:** that JSON ONLY (the path Pattern 3 governs), ONLY via `setup-statusline.sh apply` / `remove` after an explicit confirm: backup-first (a timestamped `.backup.<ts>` sibling, pid- then counter-suffixed on a same-second collision; an apply that cannot get a free backup name ABORTS rather than write unbacked-up), parse-gated (`jq empty` — unparseable ⇒ ABORT with **no write and no backup**), atomic (tmp-file + `mv`), and **idempotent by byte-comparison**. It touches exactly TWO keys, `statusLine` and the namespaced restore record `loomwrightStatusLinePrior`; every other key at every level is preserved (`test-setup-statusline.sh` DIFFS the two documents with those keys removed). **NOTHING ELSE under `~/.claude/`** — no sidecar state file, no project write, no `.gitignore` write, no history-touching git command. A pre-existing `statusLine` this plugin did not write is PRESERVED and reported; replacing it needs the explicit `--replace` flag, and `remove` restores the recorded value verbatim.
+  - **statusline** (`/setup statusline`) — **the only module whose write domain is the USER-SCOPE settings document:** its `statusLine` and `loomwrightStatusLinePrior` keys ONLY, via `setup-statusline.sh apply` / `remove` after an explicit confirm, every other key preserved; **NOTHING ELSE under `~/.claude/`**, no project write, no `.gitignore` write, no git history. A `statusLine` this plugin did not write is PRESERVED; replacing it needs `--replace`, and `remove` restores it (write rules: its registry row and part).
 
   - **base-branch** (`/setup base-branch`): `<project>/.supervisor/config.json` key `.base_branch` ONLY, via `setup-base-branch.sh set` / `remove` (write rules: its part).
 
   - **providers** (`/setup providers`): `.routing` in `<project>/.supervisor/config.json` and this repo's grant in the user-scope `egress.json`, ONLY, via `setup-routing.sh` (write rules: its part).
+
+  - **automate** (`/setup automate`): this repo's user-scope `automation.json` entry and `automation.log`, ONLY via `automation-profile.sh set … --by setup` after an explicit confirm (write rules: its part).
 
   - **rules** (`/setup rules`): `<project>/.agent/rules/<category>.json` ONLY, written ONLY via `seed-rules.sh seed --confirm` (which authors every rule through the sole writer `add-rule.sh`), and ONLY after an explicit confirm. `check` and a bare `seed` write NOTHING — every writer invocation is stdin-detached, so this module NEVER prompts and an unconfirmed run cannot write. No `~/.claude/` write of any kind, no `.gitignore` write, no `git add`/`rm`/`commit`, and no rule object built by hand.
 

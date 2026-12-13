@@ -32,7 +32,8 @@
 #   automate-next-step.sh --merge-parked <automate_dir> --run <run_id> --session-id <sid> [--root <checkout>]
 #   MERGE ONE PARKED ITEM (`/automate --merge-parked <run_id>`): a one-time entry, exclusive with `--resume`,
 #   `--start` and `--result`, for ONE item parked `awaiting_merge` after a READY drain. It refuses (exit 2,
-#   nothing written) a lane, a `--parallel` parent and any other `## Current`; takes the run lock; reads the PR
+#   nothing written) a lane, a `--parallel` parent, a repo whose automation profile reads `merge: never`
+#   (`merge_disabled_by_profile`) and any other `## Current`; takes the run lock; reads the PR
 #   (`reconcile-item`): MERGED ⇒ closeout WITH its trail + CHECK OFF, no gate; CLOSED / gone ⇒ RECONCILE's
 #   report, never checked off; OPEN ⇒ the guard (the `- ready_sha:` line READY recorded — never the live head,
 #   never the sidecar — the live head, the checkout's HEAD, PR feedback newer than `ready_at`, `behind_by` on
@@ -90,7 +91,10 @@
 #   that sid is this call's --session-id, PICK prints `{"do":"done","status":"stopped","stop":"same_session",…}`
 #   — at `pick` before the lock and any write, or at `budget` when this call's RECONCILE closed P (the close-out
 #   stands, then the awaiting_go writes and the release) — unless `--same-session` is given: then ONE
-#   `same-session: continuing <N> in session <sid> (owner passed --same-session)` line. No driver line for P ⇒
+#   `same-session: continuing <N> in session <sid> (owner passed --same-session)` line; or unless P closed as
+#   MERGED (its row `- [x]` with no `# skipped:` / `# abandoned:` comment) and the automation profile reads
+#   `after_merge: continue`: then ONE `same-session: continuing <N> in session <sid> (profile after_merge:
+#   continue)` line (`--limit` still bounds the run). No driver line for P ⇒
 #   ONE `same-session check: skipped — …` line, then picked. Not checked: the first item, a re-pick of P (not
 #   closed), an empty Queue, --inline-phases (no driver line is ever written there), a lane. --same-session is
 #   per invocation (kept in the sidecar for this pass only, never in ## Run Config).
@@ -123,6 +127,19 @@
 #   sidecar for the rest of this item's tail (a later call without them keeps them; an explicit one
 #   still applies). Pending state is bound to the item + PR its tail started for: when `## Current`
 #   names another item or PR, the sidecar (flags included) is discarded and the call is a fresh entry.
+#   THE AUTOMATION PROFILE (automation-profile.sh, user scope, per repo; ns_profile). `## Run Config`'s `mode:` and
+#   `trust_unprotected:` fields carry ` (source: flag|profile|default)` (the INIT line; a field with no marker is a
+#   legacy line, read and kept as it is); every reader strips the suffix. Outside a lane: PICK refuses an auto-merge
+#   run on a `merge: never` repo (`merge_disabled_by_profile`, exit 2, before the lock, nothing written); under the
+#   PICK lock it raises a `(source: default)` field to the profile's value (`merge: auto` ⇒ `mode: auto-merge
+#   (source: profile)`, `trust_unprotected: true` ⇒ `trust_unprotected: true (source: profile)`) and puts a
+#   `(source: profile)` field the profile no longer backs back to its default — never a `(source: flag)` or legacy
+#   field; a `(source: default|profile)` field this call's --mode / --trust-unprotected decides, and a
+#   `(source: flag)` mode field a later --mode replaces, is rewritten `<value> (source: flag)`, so the owner's
+#   latest flag outlasts the invocation and no later PICK raises it.
+#   `after_merge: continue` is the same-session rule's profile branch (above); `cleanup: auto` makes every plain
+#   closeout-settle call (RECONCILE's merged close-out, its --record-marker re-settle, superseded, sync, merge-closeout) and the merge watcher's launch
+#   `--cleanup auto` (else `--cleanup ask`, and the launch line as before). The merge itself stays gate-eval's.
 #
 # STEPS — each is ONE `case` arm of ns_dispatch (the strings inventory homes cite as
 #   `script:automate-next-step.sh <step>`):
@@ -140,7 +157,9 @@
 #               `run_lock_degraded` ⇒ one note), then `## Status: running`. A refusal held by this run's own
 #               closeout (`run_lock_held owner=automate-closeout:<run_id> …`) is waited out first: up to 12
 #               more acquires, NEXT_STEP_LOCK_RETRY_SECONDS apart, each refusal re-read; any other holder parks
-#               at once, and the own closeout still holding after the 12th parks the same way
+#               at once, and the own closeout still holding after the 12th parks the same way. Before the lock,
+#               an auto-merge run on a profile `merge: never` repo ⇒ `merge_disabled_by_profile` (exit 2, nothing
+#               written); under it, the profile's mode / trust on a `(source: default)` field (ns_profile_cfg)
 #   lane-guard  `pick-guard <automate_dir>`: anything but `ok` ⇒ the `live_lane` park
 #   hold-guard  `automate-hold.sh check-runfile <runfile>`: the run (or, in a lane, the lane) is held ⇒ the
 #               `load_hold` park, nothing picked, lock released. The same check runs at the two fresh-phase
@@ -241,7 +260,8 @@
 #               + the dry sweep line, then trail-pr --settle: the run file re-pushed alone, its line on
 #               stderr) or the limit_reached park; otherwise `{"do":"done","status":"running"}`
 #               (next PICK)
-#   merge-parked  `--merge-parked`: the refusals (a lane, a `--parallel` parent, `## Current` not
+#   merge-parked  `--merge-parked`: the refusals (a lane, a `--parallel` parent, the profile's `merge: never` —
+#               `merge_disabled_by_profile` —, `## Current` not
 #               `awaiting_merge` with `owned_drain_result: READY`, no PR — exit 2, nothing written), the run-lock
 #               acquire (refused ⇒ `run_lock_held`, exit 2), the same reads again under the lock (changed ⇒
 #               release, `merge_parked_state_changed`, exit 2), `reconcile-item`: merged ⇒ merge-closeout; open ⇒
@@ -761,11 +781,23 @@ ns_refresh() {
   PENDING_LINE="$(ns_section '## Current' | grep -m1 '^- pending_decisions: ' || true)"
   CFG="$(ns_section '## Run Config' | grep -m1 '^- mode: ' || true)"
 }
-ns_mode() { if [ -n "$MODE" ]; then echo "$MODE"; else local m; m="$(ns_kv "$CFG" mode)"; echo "${m:-safe}"; fi; }
+# ## Run Config's `mode:` and `trust_unprotected:` fields may end ` (source: flag|profile|default)` (who set the
+# value); every reader strips that suffix first. A field with no marker is a legacy line, read as it is.
+ns_cfg_val() { local v; v="$(ns_kv "$CFG" "$1")"; printf '%s' "${v% (source: *)}"; }
+ns_mode() { if [ -n "$MODE" ]; then echo "$MODE"; else local m; m="$(ns_cfg_val mode)"; echo "${m:-safe}"; fi; }
 ns_trust() {
   if [ -n "$TRUST" ]; then echo true; return; fi
-  case "$(ns_kv "$CFG" trust_unprotected)" in true) echo true ;; *) echo false ;; esac
+  case "$(ns_cfg_val trust_unprotected)" in true) echo true ;; *) echo false ;; esac
 }
+# THE AUTOMATION PROFILE (per repo, user scope): automation-profile.sh is its ONE reader. ns_profile <key> prints the
+# key's bare value for this checkout (`get <root> <key> --value`; its advisory lines are dropped here — `/setup
+# automate` shows them), which is the key's default whenever the profile is unset or unreadable. No repo-relative file
+# is ever read for it. A lane never reads the profile's merge, after_merge or trust_unprotected (every such caller
+# checks ns_lane first); cleanup applies everywhere.
+ns_profile() { bash "$HERE/automation-profile.sh" get "${ROOT:-.}" "$1" --value 2>/dev/null </dev/null | head -n 1; }
+# ns_cleanup — the --cleanup value every plain closeout-settle call and the merge watcher get: auto only when the
+# profile reads `cleanup: auto`, else ask (closeout-settle's own default)
+ns_cleanup() { if [ "$(ns_profile cleanup)" = auto ]; then echo auto; else echo ask; fi; }
 # a count the driver compares with `[ -ge/-lt ]` is 1–9 digits: a longer one overflows test's integer
 # ("integer expected", the test is false) — refused, never read as a small number (fail CLOSED)
 ns_count_ok() { [[ "$1" =~ ^[0-9]{1,9}$ ]]; }
@@ -988,12 +1020,16 @@ ns_watch_stale() {
   case "$v" in "stale "*) printf '%s' "$v"; return 0 ;; esac
   return 1
 }
+# the watcher's close-out (an owner's hand merge) settles as the driver's own do: `--cleanup auto` is appended
+# only under the profile's `cleanup: auto`; otherwise the launch line is the watcher's default (ask)
 ns_watch_launch() {
+  local cl=""
+  [ "$(ns_cleanup)" = auto ] && cl=1
   if [ -n "${NEXT_STEP_WATCH_CMD:-}" ]; then
     # shellcheck disable=SC2086
-    $NEXT_STEP_WATCH_CMD "$RF" "$ITEM" "$PR" </dev/null >/dev/null 2>&1 || ns_err "merge watcher launch failed (reported)"
+    $NEXT_STEP_WATCH_CMD "$RF" "$ITEM" "$PR" ${cl:+--cleanup auto} </dev/null >/dev/null 2>&1 || ns_err "merge watcher launch failed (reported)"
   else
-    nohup bash "$HERE/automate-merge-watch.sh" "$RF" "$ITEM" "$PR" \
+    nohup bash "$HERE/automate-merge-watch.sh" "$RF" "$ITEM" "$PR" ${cl:+--cleanup auto} \
       </dev/null >"$AD/$RUN_ID.merge-watch.log" 2>&1 &
   fi
   return 0
@@ -1941,6 +1977,16 @@ ns_ss_closed() { # <item> — 0 when ## Queue holds <item>'s row checked (a trai
   rows="$(printf '%s\n' "$rows" | sed 's/[[:space:]][[:space:]]*#.*$//; s/[[:space:]]*$//')"   # ss: a commented row is closed
   grep -qxF -- "$1" <<<"$rows"
 }
+# ns_ss_merged <item> — 0 when <item> was closed as MERGED: ## Queue holds its checked row and no checked row of it
+# carries a `# skipped:` / `# abandoned:` comment (CHECK OFF and closeout write a merged row bare). The one case the
+# profile's `after_merge: continue` goes on for; a skip or an abandon keeps the same_session stop
+ns_ss_merged() {
+  ns_section '## Queue' | NS_I="$1" awk 'BEGIN { i = ENVIRON["NS_I"] }
+    index($0, "- [x] ") == 1 { r = substr($0, 7); p = r; sub(/[[:space:]][[:space:]]*#.*$/, "", p); sub(/[[:space:]]*$/, "", p)
+      if (p != i) next
+      if (r ~ /#[[:space:]]*(skipped|abandoned):/) bad = 1; else ok = 1 }
+    END { exit !(ok && !bad) }'
+}
 ns_ss_driver_sid() { # <item> — the session id of the LAST `session_id <sid> (<item>) phase=driver` ## Progress line
   ns_section '## Progress' | NS_I="$1" awk '
     BEGIN { suf = " (" ENVIRON["NS_I"] ") phase=driver" }
@@ -1965,8 +2011,14 @@ ns_same_session_check() {
   d_sid="$(ns_ss_driver_sid "$p_item")"
   [ -n "$d_sid" ] || note="same-session check: skipped — no phase=driver session line for $p_item"
   if [ "$d_sid" = "$SID" ]; then
-    if [ "$SAMESESS" != 1 ]; then NS_SS_P="$p_item"; NS_SS_N="$n_item"; NS_SS_SID="$d_sid"; return 0; fi
-    note="same-session: continuing $n_item in session $d_sid (owner passed --same-session)"
+    if [ "$SAMESESS" = 1 ]; then
+      note="same-session: continuing $n_item in session $d_sid (owner passed --same-session)"
+    elif ns_ss_merged "$p_item" && [ "$(ns_profile after_merge)" = continue ]; then
+      # the owner's standing answer for this repo: after a MERGED item, go on in this session (a lane returned above)
+      note="same-session: continuing $n_item in session $d_sid (profile after_merge: continue)"
+    else
+      NS_SS_P="$p_item"; NS_SS_N="$n_item"; NS_SS_SID="$d_sid"; return 0
+    fi
   fi
   st_set ss_dec proceed; st_set ss_note "$note"
   return 1
@@ -2069,6 +2121,14 @@ ns_pick() {
   local out rc l
   [ "$(ns_run_status)" != done ] || { ns_err "run_done — ## Status: done; nothing to pick — nothing written"; NS_RC=2; return 1; }
   ns_coordinator_stop pick && return 0   # before the PICK lock: every entry that reaches PICK (--start pick included)
+  # the profile's `merge: never` refuses an auto-merge run (--auto-merge / --mode auto-merge, or a Run Config mode the
+  # owner set) before anything is written; a mode an earlier PICK raised from the profile is put back by ns_profile_cfg
+  # instead. A lane never reads the profile's merge
+  if ! ns_lane && [ "$(ns_mode)" = auto-merge ] && { [ -n "$MODE" ] || [ "$(ns_kv "$CFG" mode)" != "auto-merge (source: profile)" ]; } \
+     && [ "$(ns_profile merge)" = never ]; then
+    ns_err "merge_disabled_by_profile — this repo's automation profile reads merge: never, and this run is mode auto-merge (--auto-merge / --mode auto-merge, or ## Run Config); re-run without --auto-merge, or change the profile with /setup automate — nothing written"
+    NS_RC=2; return 1
+  fi
   # one item per coordinator session — after the coordinator stop, before the claim init and the PICK lock: a stop writes nothing
   ns_same_session_check pick && { ns_same_session_stop pick; return; }
   # the claim holder and the session check, before the PICK lock: a stop writes nothing (ns_claim_init)
@@ -2089,8 +2149,57 @@ ns_pick() {
     if [ -n "$l" ]; then ns_once once_pk_degraded ns_progress "$(ns_ts) $l — the run lock is TTL-only; proceeding" || return 1; fi
   fi
   ns_claim_record || return 1   # under the lock: `- claim_holder:` once, `- coordinator_holder:` refreshed
+  ns_profile_cfg || return 1    # under the lock: the profile's merge / trust_unprotected on a (source: default) field
   ns_status running || return 1
   NEXT=lane-guard
+}
+# ns_profile_cfg — under the PICK lock, outside a lane: the automation profile applied to ## Run Config's mode line,
+# in place (ns_cheap_cfg's runfile-write form), only on a field whose marker says the value is not the owner's:
+#   mode: safe (source: default)               + profile merge: auto           ⇒ mode: auto-merge (source: profile)
+#   trust_unprotected: false (source: default) + profile trust_unprotected: true ⇒ trust_unprotected: true (source: profile)
+# and a `(source: profile)` field whose profile key no longer says so goes back to its `(source: default)` value.
+# A field this call's own flag decides (--mode / --trust-unprotected, kept for the tail) is written as the owner's:
+# a `(source: default)` or `(source: profile)` field becomes `<value> (source: flag)`, so a later flag-less PICK
+# never raises it again; a `(source: flag)` mode field takes this call's --mode (the owner's latest word wins — a
+# no-op when equal). A flag-less PICK never touches a `(source: flag)` field, and a legacy field with no marker is
+# never touched. No change ⇒ nothing written.
+ns_profile_cfg() {
+  local m t nm nt new e rc
+  ns_lane && return 0
+  [ -n "$CFG" ] || return 0
+  m="$(ns_kv "$CFG" mode)"; t="$(ns_kv "$CFG" trust_unprotected)"; nm="$m"; nt="$t"
+  if [ -n "$MODE" ]; then
+    case "$m" in *" (source: default)"|*" (source: profile)"|*" (source: flag)") nm="$MODE (source: flag)" ;; esac
+  else
+    case "$m" in
+      "safe (source: default)") [ "$(ns_profile merge)" != auto ] || nm="auto-merge (source: profile)" ;;
+      "auto-merge (source: profile)") [ "$(ns_profile merge)" = auto ] || nm="safe (source: default)" ;;
+    esac
+  fi
+  if [ -n "$TRUST" ]; then
+    case "$t" in *" (source: default)"|*" (source: profile)") nt="true (source: flag)" ;; esac
+  else
+    case "$t" in
+      "false (source: default)") [ "$(ns_profile trust_unprotected)" != true ] || nt="true (source: profile)" ;;
+      "true (source: profile)") [ "$(ns_profile trust_unprotected)" = true ] || nt="false (source: default)" ;;
+    esac
+  fi
+  [ "$nm" != "$m" ] || [ "$nt" != "$t" ] || return 0
+  new="$(NS_M="$nm" NS_T="$nt" awk 'BEGIN { m = ENVIRON["NS_M"]; t = ENVIRON["NS_T"] }
+    /^## / { c = ($0 == "## Run Config" || index($0, "## Run Config ") == 1); print; next }
+    c && !d && index($0, "- mode: ") == 1 {
+      n = split(substr($0, 3), a, / \| /); l = ""
+      for (i = 1; i <= n; i++) {
+        if (index(a[i], "mode: ") == 1) a[i] = "mode: " m
+        else if (index(a[i], "trust_unprotected: ") == 1) a[i] = "trust_unprotected: " t
+        l = l (i > 1 ? " | " : "") a[i]
+      }
+      print "- " l; d = 1; next }
+    { print }' "$RF"; printf x)"
+  new="${new%x}"
+  e="$(printf '%s' "$new" | bash "$H" runfile-write "$RF" 2>&1 >/dev/null)"; rc=$?
+  [ "$rc" -eq 0 ] || { ns_err "automate-helpers.sh runfile-write exited $rc${e:+: $e}"; NS_RC="$rc"; return 1; }
+  ns_refresh
 }
 
 # step: lane-guard — `pick-guard` right after the acquire (§6 step 1 "Lane guard", §14)
@@ -2364,7 +2473,7 @@ ns_reconcile_merged() { # closeout (with this loop's session id: it re-enters th
   if [ "$(st once_rc_closeout)" != true ]; then
     if [ -n "${NEXT_STEP_CLOSEOUT_OUT:-}" ]; then out="$(cat "$NEXT_STEP_CLOSEOUT_OUT")"
     else out="$(bash "$H" closeout "$RF" "$ITEM" "$PR" ${SID:+--session-id "$SID"} 2>/dev/null)"; fi
-    cls="$(printf '%s\n' "$out" | bash "$H" closeout-settle "$RF" "$ITEM" --pr "$PR" ${SID:+--session-id "$SID"} 2>/dev/null)"; rc=$?
+    cls="$(printf '%s\n' "$out" | bash "$H" closeout-settle "$RF" "$ITEM" --pr "$PR" --cleanup "$(ns_cleanup)" ${SID:+--session-id "$SID"} 2>/dev/null)"; rc=$?
     [ "$rc" -eq 0 ] || { ns_err "automate-helpers.sh closeout-settle exited $rc"; NS_RC="$rc"; return 1; }
     cls="$(ns_classify_or_leftover "$rc" "$cls" "$RUN_ID" "$ITEM" "$PR")"
     ns_budget_record true
@@ -2388,7 +2497,7 @@ ns_reconcile_marker() {
   case "$pr" in http://*/pull/*|https://*/pull/*) ;; *) pr="$(sed -n 2p "$mk" | cut -f4)" ;; esac
   if [ -n "${NEXT_STEP_CLOSEOUT_OUT:-}" ]; then out="$(cat "$NEXT_STEP_CLOSEOUT_OUT")"
   else out="$(bash "$H" closeout "$RF" "$ITEM" "$pr" ${SID:+--session-id "$SID"} 2>/dev/null)"; fi
-  cls="$(printf '%s\n' "$out" | bash "$H" closeout-settle "$RF" "$ITEM" --pr "$pr" --record-marker ${SID:+--session-id "$SID"} 2>/dev/null)"; rc=$?
+  cls="$(printf '%s\n' "$out" | bash "$H" closeout-settle "$RF" "$ITEM" --pr "$pr" --cleanup "$(ns_cleanup)" --record-marker ${SID:+--session-id "$SID"} 2>/dev/null)"; rc=$?
   [ "$rc" -eq 0 ] || { ns_err "automate-helpers.sh closeout-settle exited $rc"; NS_RC="$rc"; return 1; }
   cls="$(ns_classify_or_leftover "$rc" "$cls" "$RUN_ID" "$ITEM" "$pr")"
   st_set once_rc_marker true
@@ -3998,7 +4107,7 @@ ns_superseded() {
     # the same closeout seam ns_sync and RECONCILE read (a golden case supplies closeout's output)
     if [ -n "${NEXT_STEP_CLOSEOUT_OUT:-}" ]; then out="$(cat "$NEXT_STEP_CLOSEOUT_OUT")"
     else out="$(bash "$H" closeout "$RF" "$ITEM" "$pr" ${SID:+--session-id "$SID"} 2>/dev/null)"; fi
-    cls="$(printf '%s\n' "$out" | bash "$H" closeout-settle "$RF" "$ITEM" --pr "$pr" ${SID:+--session-id "$SID"} 2>/dev/null)"; rc=$?
+    cls="$(printf '%s\n' "$out" | bash "$H" closeout-settle "$RF" "$ITEM" --pr "$pr" --cleanup "$(ns_cleanup)" ${SID:+--session-id "$SID"} 2>/dev/null)"; rc=$?
     [ "$rc" -eq 0 ] || { ns_err "automate-helpers.sh closeout-settle exited $rc"; NS_RC="$rc"; return 1; }
     cls="$(ns_classify_or_leftover "$rc" "$cls" "$RUN_ID" "$ITEM" "$pr")"
     ns_budget_record true
@@ -4934,7 +5043,7 @@ ns_sync() {
   else
     out="$(bash "$H" closeout "$RF" "$ITEM" "$PR" --no-trail ${SID:+--session-id "$SID"} 2>/dev/null)"
   fi
-  cls="$(printf '%s\n' "$out" | bash "$H" closeout-settle "$RF" "$ITEM" --pr "$PR" ${SID:+--session-id "$SID"} 2>/dev/null)"; rc=$?
+  cls="$(printf '%s\n' "$out" | bash "$H" closeout-settle "$RF" "$ITEM" --pr "$PR" --cleanup "$(ns_cleanup)" ${SID:+--session-id "$SID"} 2>/dev/null)"; rc=$?
   [ "$rc" -eq 0 ] || { ns_err "automate-helpers.sh closeout-settle exited $rc"; NS_RC="$rc"; return 1; }
   cls="$(ns_classify_or_leftover "$rc" "$cls" "$RUN_ID" "$ITEM" "$PR")"
   ns_budget_record true   # a merged closeout ends the pass (before ns_refresh: ITEM / PR stay the pass's)
@@ -5120,6 +5229,7 @@ ns_merge_parked() {
   # refusals, before the run lock and any write (exit 2 on the first arm: not even the sidecar is saved)
   ns_lane && { ns_mp_refuse "merge_parked_in_lane — .supervisor/lane.json is present: a lane's READY park waits for its wave (lanes.md), never --merge-parked — nothing written"; return 1; }
   [ -z "$(ns_parallel)" ] || { ns_mp_refuse "merge_parked_parallel_parent — ## Run Config reads parallel: $(ns_parallel), a --parallel coordinator run; its items merge through the wave PR — nothing written"; return 1; }
+  [ "$(ns_profile merge)" != never ] || { ns_mp_refuse "merge_disabled_by_profile — this repo's automation profile reads merge: never, so --merge-parked never merges here; merge the PR by hand (its merge watcher closes the item out), or change the profile with /setup automate — nothing written"; return 1; }
   odr="$(ns_kv "$(ns_section '## Current' | grep -m1 '^- owned_drain_started: ' || true)" owned_drain_result)"
   [ "$STATUS" = awaiting_merge ] && [ "$odr" = READY ] || { ns_mp_refuse "merge_parked_not_awaiting_merge — ## Current reads status: ${STATUS:-none} (owned_drain_result: ${odr:-none}); --merge-parked takes only an item parked awaiting_merge after a READY drain — nothing written"; return 1; }
   case "$PR" in http://*/pull/*|https://*/pull/*) ;; *) ns_mp_refuse "merge_parked_no_pr — ## Current names no PR (${PR:-none}) — nothing written"; return 1 ;; esac
@@ -5204,7 +5314,7 @@ ns_merge_closeout() {
   local out cls rc
   if [ "$(st once_mp_closeout)" != true ]; then
     out="$(bash "$H" closeout "$RF" "$ITEM" "$PR" ${SID:+--session-id "$SID"} 2>/dev/null)"   # WITH its trail (never --no-trail)
-    cls="$(printf '%s\n' "$out" | bash "$H" closeout-settle "$RF" "$ITEM" --pr "$PR" ${SID:+--session-id "$SID"} 2>/dev/null)"; rc=$?
+    cls="$(printf '%s\n' "$out" | bash "$H" closeout-settle "$RF" "$ITEM" --pr "$PR" --cleanup "$(ns_cleanup)" ${SID:+--session-id "$SID"} 2>/dev/null)"; rc=$?
     [ "$rc" -eq 0 ] || { ns_err "automate-helpers.sh closeout-settle exited $rc"; NS_RC="$rc"; return 1; }
     cls="$(ns_classify_or_leftover "$rc" "$cls" "$RUN_ID" "$ITEM" "$PR")"
     ns_budget_record true

@@ -427,7 +427,9 @@ _ge_protection_class() {
 #        # against the LIVE `gh pr view --json headRefOid` (never trusted alone). Absent, null
 #        # or "" ⇒ PARK: ready_sha_missing (never head_sha_moved; the live head is never substituted).
 #     "trust_unprotected": true|false,              # cond 4 override — a legitimate operator flag,
-#        # NOT a fact the gate can observe, so it stays a ctx input.
+#        # NOT a fact the gate can observe, so it stays a ctx input. The per-repo automation
+#        # profile's own `trust_unprotected` is read by the gate ITSELF (cond 4, below) and only
+#        # ORs into this flag — the ctx can never turn a profile `true` off, nor carry the profile's value.
 #     "review_heal_result_path": "<path>",          # cond 1/1b cross-check — a file containing the
 #        # verbatim REVIEW_HEAL_RESULT block the owned drain emitted; drain_result/termination_reason
 #        # above MUST match the block's own decision/termination_reason, or the gate PARKs — the
@@ -443,8 +445,21 @@ _ge_protection_class() {
 # `ctx_carries_gate_owned_key` BEFORE evaluating anything else: `high_risk`,
 # `risk_reasons`, `head_sha`, `base`, `review_decision`,
 # `unresolved_human_thread`, `protection_enforceable`, `checks_green`,
-# `rubric_satisfied`, `rules_gate`, `rules_ok`, `rules_check`. A caller attempting to hand the gate a pre-computed
-# verdict for a gate-owned condition is refused, never silently accepted.
+# `rubric_satisfied`, `rules_gate`, `rules_ok`, `rules_check`, `merge_overlap`, `required_reviews`. A caller
+# attempting to hand the gate a pre-computed verdict for a gate-owned condition is refused, never silently accepted.
+#
+# PER-REPO AUTOMATION PROFILE — read by the gate ITSELF through the sibling
+# `"$(dirname "$0")/automation-profile.sh" get <root> <key> --value` (never PATH; the profile is user
+# scope only, keyed by <root>'s origin slug — a repo-relative file is never read). Three keys reach the
+# gate; none adds a numbered condition (the gate stays eight conditions): the PRE-CHECK `merge: never` ⇒
+# `PARK: merge_disabled_by_profile`, right after the gate-owned key refusal and before cond 1 (the slot
+# `ctx_carries_gate_owned_key` sits in); cond 3b's `required_reviews: N` (cond 3, below); and cond 4's
+# `trust_unprotected: true`, which ORs into ctx's `trust_unprotected` and never turns it off.
+# A profile the sibling cannot give (sibling absent, a non-zero exit, a value outside the key's domain)
+# reads as the key's default — `merge: ask`, `required_reviews: 0`, `trust_unprotected: false` — the
+# profile's own fail-toward-default rule (automation-profile.sh's header): every default is the gate as
+# it was before the profile, so a profile can only narrow the gate (never, N reviews) or widen it the
+# one way --trust-unprotected already can, and an unreadable profile does neither.
 #
 # Self-resolution per condition (all fail CLOSED — any read failure ⇒ PARK):
 #   cond 2  `gh pr view <url> --json headRefOid,baseRefName,statusCheckRollup` (this combined
@@ -465,6 +480,17 @@ _ge_protection_class() {
 #           fail-CLOSED "absent file ⇒ nobody trusted" resolution as `wrap-external-text.sh`, no
 #           `bot_author_re` fallback here) blocks; `hasNextPage` (truncated >100 threads) blocks;
 #           any GraphQL read error blocks.
+#           COND 3b — the second half of cond 3, evaluated right after the threads check — only when the
+#           profile's `required_reviews` is N >= 1 (absent or 0 ⇒ no read at all): a FRESH
+#           `gh pr view <url> --json author,reviews`. For each distinct account that is not the PR
+#           author AND whose review's `authorAssociation` is OWNER, MEMBER or COLLABORATOR (an outside
+#           account — CONTRIBUTOR, NONE, … — never counts: anyone can approve on a public repo), its
+#           LATEST review among APPROVED / CHANGES_REQUESTED / DISMISSED (by submittedAt;
+#           COMMENTED and PENDING never change it) counts when that state is APPROVED and the review's
+#           commit is the live head cond 2 confirmed. Fewer than N ⇒ `PARK: required_reviews_unmet
+#           <have>/<N>`; a failed read, non-JSON, a missing/empty author login, a non-array
+#           `reviews` or a review with no string `authorAssociation` ⇒ `PARK: reviews_unreadable` (fail CLOSED). It only adds: cond 3's
+#           reviewDecision and cond 4's protection still apply; a ctx `required_reviews` is refused.
 #   cond 4  `gh api repos/<owner>/<repo>/branches/<live base>/protection` UNIONED with the base's
 #           active rulesets (`rules/branches/<base>`, required-checks-rulesets.sh): a ruleset that
 #           requires a check or >=1 approving review is enforceable, its checks join cond 5's list,
@@ -474,7 +500,9 @@ _ge_protection_class() {
 #           message — a private repo on GitHub Free cannot have branch protection) likewise reads
 #           as not enforceable (false), so `--trust-unprotected` covers it (`_ge_protection_class`).
 #           ANY OTHER error, any other 403 included ⇒ `protection_unreadable` (PARK).
-#           `trust_unprotected` stays a ctx input (an operator flag, not an observable fact).
+#           `trust_unprotected` stays a ctx input (an operator flag, not an observable fact); the
+#           profile's `trust_unprotected: true` ORs into it, read only when nothing is enforceable
+#           and the ctx flag is not already true.
 #   cond 5  required-check greenness from the SAME protection payload's required-context list
 #           (review-heal/SKILL.md §U2's discovery recipe) cross-referenced against the combined
 #           call's `statusCheckRollup` (a NAMED required context: success or neutral only), THEN
@@ -494,7 +522,8 @@ _ge_protection_class() {
 #           then invokes `"$(dirname "$0")/classify-risk.sh" origin/<base> <live head_sha>
 #           --root <root>` and reads `.high_risk`/`.reasons` from its own output — no ctx input of
 #           any kind feeds this condition any more. NO override of any kind (owner decision R5):
-#           not `--trust-unprotected` (cond 4 only), not a config key, not an exclude list.
+#           not `--trust-unprotected` (cond 4 only), not a config key, not the automation profile,
+#           not an exclude list.
 #   cond 7  evaluated AFTER cond 6. PIN FIRST (automate-followups/16), before the helper runs:
 #           `git -C <root> rev-parse HEAD` must equal the live head SHA cond 2 confirmed, else
 #           `rules_gate_head_mismatch` (a non-checkout root / unreadable or empty HEAD parks the
@@ -595,6 +624,8 @@ _ge_protection_class() {
 #           `merge-overlap: <summary>` line before the verdict, which the driver carries onto its
 #           Progress line (never silent). A `simple` conflict never parks: the lane resolves it at its
 #           next base merge. New reason: merge_overlap.
+# New reasons added by per-repo-automation-profile (no new numbered condition): merge_disabled_by_profile
+# (the pre-check before cond 1), required_reviews_unmet and reviews_unreadable (cond 3b).
 # _ge_ov_stored_mode <owner/name> — the repo's STORED merge-overlap mode, read without the automate-lanes.sh entry point
 # by the sibling's OWN store reader: it sources automate-lanes.d/overlap.sh (function definitions only) in a subshell and
 # asks `_lanes_ov_policy`, the one reader `merge-overlap-policy get` and merge-overlap use, so the store path and the
@@ -671,6 +702,18 @@ _ge_merge_overlap() {
   return 0
 }
 
+# _ge_profile <root> <key> — the per-repo automation profile's bare value for <key> (header, PER-REPO
+# AUTOMATION PROFILE), read by the sibling automation-profile.sh, never PATH. Prints nothing when the
+# sibling is absent or exits non-zero, so each caller applies the key's default; the sibling's own
+# advisory lines (stderr) are dropped here — the gate's stdout stays its verdict.
+_ge_profile() {
+  local bin v
+  bin="$(dirname "$0")/automation-profile.sh"
+  [ -f "$bin" ] || return 0
+  v="$(bash "$bin" get "$1" "$2" --value </dev/null 2>/dev/null)" || return 0
+  printf '%s' "$v" | head -n 1
+}
+
 gate_eval() {
   local url="$1" ctx="$2"
   shift 2 2>/dev/null || true
@@ -693,11 +736,18 @@ gate_eval() {
   local _ge_k
   for _ge_k in high_risk risk_reasons head_sha base review_decision \
                unresolved_human_thread protection_enforceable checks_green rubric_satisfied \
-               rules_gate rules_ok rules_check merge_overlap; do
+               rules_gate rules_ok rules_check merge_overlap required_reviews; do
     if "$JQ" -e --arg k "$_ge_k" 'has($k)' "$ctx" >/dev/null 2>&1; then
       echo "PARK: ctx_carries_gate_owned_key"; return 0
     fi
   done
+
+  # PROFILE PRE-CHECK (not a numbered condition) — the repo's automation profile says this repo never
+  # merges by itself: park before any condition is read. Defence in depth: the driver already refuses
+  # `--merge-parked` and an auto-merge PICK on such a repo.
+  if [ "$(_ge_profile "$root" merge)" = "never" ]; then
+    echo "PARK: merge_disabled_by_profile"; return 0
+  fi
 
   # NB: a bash function definition is always global — there is no `local` function
   # scoping — so J() lives until gate_eval returns and the next call redefines it;
@@ -877,7 +927,39 @@ GEPARTS
     echo "PARK: unresolved_human_thread"; return 0
   fi
 
-  # Condition 4 — enforceable branch protection OR --trust-unprotected. A 404
+  # Condition 3b — the profile's required_reviews (header, cond 3b). N absent, 0 or not an integer
+  # ⇒ no read. Otherwise a FRESH author + reviews read: per distinct non-author account with write-level
+  # standing on the repo (authorAssociation OWNER / MEMBER / COLLABORATOR — on a public repo anyone can
+  # submit an APPROVED review, so an outside account never counts), its latest APPROVED /
+  # CHANGES_REQUESTED / DISMISSED review counts when it is APPROVED on the live head. A review with no
+  # string authorAssociation makes the whole read unreadable (fail CLOSED).
+  local need; need="$(_ge_profile "$root" required_reviews)"
+  case "$need" in ''|*[!0-9]*|????*) need=0 ;; esac   # outside 0..999 ⇒ the default
+  if [ "$need" -ge 1 ]; then
+    local rv rv_rc=0 have
+    rv="$("$GH" pr view "$url" --json author,reviews 2>/dev/null)" || rv_rc=$?
+    have="$(printf '%s' "$rv" | "$JQ" -r --arg head "$live_head" '
+      if type == "object" and (.author.login | type) == "string" and .author.login != ""
+         and (.reviews | type) == "array"
+         and all(.reviews[]; type == "object" and (.authorAssociation | type) == "string") then
+        .author.login as $author
+        | [ .reviews[]
+            | select(.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED")
+            | select((.author.login | type) == "string" and .author.login != "")
+            | select(.author.login != $author)
+            | select(.authorAssociation == "OWNER" or .authorAssociation == "MEMBER" or .authorAssociation == "COLLABORATOR") ]
+        | sort_by(.submittedAt // "") | group_by(.author.login) | map(last)
+        | map(select(.state == "APPROVED" and (.commit.oid // "") == $head)) | length
+      else "unreadable" end' 2>/dev/null)" || have=""
+    if [ "$rv_rc" -ne 0 ] || [ -z "$live_head" ]; then have=""; fi
+    case "$have" in ''|*[!0-9]*) echo "PARK: reviews_unreadable"; return 0 ;; esac
+    if [ "$have" -lt "$need" ]; then
+      echo "PARK: required_reviews_unmet $have/$need"; return 0
+    fi
+  fi
+
+  # Condition 4 — enforceable branch protection OR --trust-unprotected (or the profile's
+  # trust_unprotected: true, ORed in below). A 404
   # (matched by gh's `(HTTP 404)` status token) or GitHub's paid-plan 403 means
   # nothing is enforced (false); ANY OTHER error is unreadable ⇒ PARK (never
   # silently treated as either protected or unprotected).
@@ -920,6 +1002,8 @@ GEPARTS
   esac
   if [ "${RSR_REVIEWS:-0}" -ge 1 ] 2>/dev/null; then protection_enforceable="true"; fi
   local trust; trust="$(J '.trust_unprotected')"
+  # The profile's trust_unprotected only ORs in (read only when it could matter).
+  if [ "$protection_enforceable" != "true" ] && [ "$trust" != "true" ] && [ "$(_ge_profile "$root" trust_unprotected)" = "true" ]; then trust="true"; fi
   if [ "$protection_enforceable" != "true" ] && [ "$trust" != "true" ]; then
     echo "PARK: unprotected_branch"; return 0
   fi
