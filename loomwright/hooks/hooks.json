@@ -292,6 +292,12 @@
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/guard-finalize-publish.sh\"",
             "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/guard-merge-overlap.sh\"",
+            "timeout": 30,
+            "onFailure": "block"
           }
         ]
       },
