@@ -379,6 +379,7 @@
         }
       ],
       "mentions": [
+        "automation-profile.sh",
         "lane-policy.sh",
         "setup-memory.sh"
       ]
