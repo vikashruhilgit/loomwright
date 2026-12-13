@@ -646,8 +646,8 @@ _jr_c_lanes() {
 }
 
 # _jr_c_waves <busy parents> <closed parents> — one row per `<run root>-lanes/<wave>/` folder that no lane clone uses any more.
-# lane-remove deletes the clone `L<n>/` but leaves the wave's `L<n>.stream.log`, `L<n>.stdin.json` and
-# `salvage/` beside it, and nothing else ever removes them; a table that says every lane is removed is not
+# lane-remove deletes the clone `L<n>/` but leaves the wave's `L<n>.stream.log`, `L<n>.stdin.json`,
+# `L<n>.live-pr` and `salvage/` beside it, and nothing else ever removes them; a table that says every lane is removed is not
 # proof the folder is gone.
 _jr_c_waves() {
   local g=lanes busy=" $1" closed=" $2" ad="$JR_RUN/.supervisor/automate" w parent d clone ents e odd nlog rst kb mt now age act reason ev
