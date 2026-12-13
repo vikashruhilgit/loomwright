@@ -55,7 +55,9 @@
 #                `loomwright/capabilities.json`) is regenerated: each generator runs once on the merged tree,
 #                the files are `git add`ed and the merge commits (`wave-build: regenerated — …`). Any other
 #                conflict ⇒ `git merge --abort` and STOPPED (exit 2, `merge_conflict`), nothing pushed,
-#                worktree kept; a generator that fails, leaves markers or changes an undeclared file ⇒ the
+#                worktree kept, the stop line preceded by ONE `wave-build: landed — <base> moved under <L>: …` line
+#                (merge-overlap-landed, D80: the PRs on origin/<base> since the lane's merge-base that share a
+#                conflicted file, or that none does); a generator that fails, leaves markers or changes an undeclared file ⇒ the
 #                same, `regen_failed`. The regenerated files are listed in the wave PR body.
 #   7. ci        `bash scripts/ci-local.sh` in the worktree when it has one (log under <tmp>/); non-zero,
 #                or a worktree the run left dirty ⇒ STOPPED. Absent ⇒ `ci — skipped (…)`.
@@ -288,6 +290,9 @@ EOF
       git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 && git -C "$wt" merge --abort >/dev/null 2>&1
       [ -z "$WB_REGEN_WHY" ] || _wb_stop @regen_failed "conflict merging $lane (PR #$num) in ${WB_REGEN_FILES:-$files}: $WB_REGEN_WHY — merge aborted; nothing pushed; worktree kept at $wt"
       if [ -n "$files" ]; then
+        # D80 Part E.5: name what landed on the base since this lane's merge-base and shares a conflicted file (a
+        # report, network-free, read from the primary's fresh origin/<base>), one line before the stop
+        _wb "landed — $( (lanes_merge_overlap_landed "$primary" --head "$sha" --base "$base" --files "$files" --label "$lane") 2>/dev/null </dev/null)"
         _wb_stop @merge_conflict "conflict merging $lane (PR #$num) in $files — integrate by hand per wave-plan's conflict rules; worktree kept at $wt"
       fi
       _wb_stop @merge_failed "merging $lane (PR #$num) failed: $(printf '%s\n' "$out" | sed '/^$/d' | head -1) — worktree kept at $wt"

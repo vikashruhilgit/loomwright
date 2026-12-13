@@ -7,6 +7,7 @@
   cond 5  required-check greenness from the SAME protection payload's required-context list
   cond 6  the gate ITSELF resolves `<base>` with the sibling
   cond 7  evaluated AFTER cond 6. PIN FIRST (automate-followups/16), before the helper runs:
+  cond 8  (Studio D80) evaluated AFTER cond 7: the merge does not break a live parallel wave
   brief-repair: repaired <brief_path> → <done_path> (<pr_url>)
   brief-repair: skipped — <reason>
   plan\t<repo-relative file>\t<status line the file would get>\t<evidence>

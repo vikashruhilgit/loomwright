@@ -238,6 +238,21 @@ _lanes_ov_conflict_detail() {
   done
 }
 
+# _lanes_ov_wave_live <primary> <parent run id> — 0 when that wave is live (the primary exists, its parent run file is not
+# `## Status: done`, its lane table exists and holds a live lane), with OV_LIVE set to its live lanes
+# (lane<TAB>path<TAB>item<TAB>run file per line); else 1 with OV_STALE saying why. The ONE liveness rule of a wave.
+_lanes_ov_wave_live() {
+  local p="$1" parent="$2" t="$1/.supervisor/automate/$2.lanes"
+  OV_LIVE=""; OV_STALE=""
+  [ -d "$p" ] || { OV_STALE="the primary checkout is gone"; return 1; }
+  [ -f "$p/.supervisor/automate/$parent.md" ] || { OV_STALE="no parent run file"; return 1; }
+  if _lanes_rf_done "$p/.supervisor/automate/$parent.md"; then OV_STALE="the run is done"; return 1; fi
+  [ -f "$t" ] || { OV_STALE="no lane table"; return 1; }
+  OV_LIVE="$(_lanes_ov_live_lanes "$t" </dev/null)"
+  [ -n "$OV_LIVE" ] || { OV_STALE="no live lane"; return 1; }
+  return 0
+}
+
 lanes_merge_overlap() {
   local pr="" repo="" json=0 budget="${LOOMWRIGHT_MERGE_OVERLAP_BUDGET_S:-10}" roots=() a
   while [ "$#" -gt 0 ]; do
@@ -264,23 +279,11 @@ lanes_merge_overlap() {
   local mode psrc pnote smf smh sml
   IFS="$(printf '\t')" read -r mode psrc smf smh sml pnote <<<"$(_lanes_ov_policy "$repo")"
   : > "$tmp/lanes.jsonl"; : > "$tmp/unread.jsonl"; : > "$tmp/stale.jsonl"; : > "$tmp/waves.jsonl"; : > "$tmp/text"
-  if [ -z "$repo" ]; then fail="the repo is unreadable (no --repo, no PR URL, no GitHub origin here)"
-  else
-    _lanes_ov_run "$tmp/meta" "$dl" "$LANES_GH" api "repos/$repo/pulls/$pr" --jq '[.base.ref, .state] | @tsv'; rc=$?
-    if [ "$rc" = 0 ]; then IFS="$tab" read -r base prstate < "$tmp/meta"
-    elif [ "$rc" = 124 ]; then fail="PR #$pr unreadable (the time budget ran out)"
-    else fail="PR #$pr unreadable (gh api failed)"; fi
-    if [ -z "$fail" ]; then
-      _lanes_ov_run "$tmp/files.raw" "$dl" "$LANES_GH" api --paginate "repos/$repo/pulls/$pr/files" --jq '.[] | .filename, (.previous_filename // empty)'; rc=$?
-      if [ "$rc" = 0 ]; then awk 'NF && !/^changelog\.d\//' "$tmp/files.raw" | env LC_ALL=C sort -u > "$tmp/files"
-      elif [ "$rc" = 124 ]; then fail="PR #$pr files unreadable (the time budget ran out)"
-      else fail="PR #$pr files unreadable (gh api failed)"; fi
-    fi
-  fi
-  [ -n "$base" ] || [ -n "$fail" ] || fail="PR #$pr has no readable base branch"
-  # The waves: index entries of this repo, then each --root's lane tables (deduplicated by primary + parent).
+  # The waves FIRST, from local reads only: index entries of this repo, then each --root's lane tables
+  # (deduplicated by primary + parent). No candidate at all ⇒ no_live_wave with NO network read, so a merge with no
+  # wave anywhere (the common case) costs nothing.
   local d e p parent src t
-  if [ -z "$fail" ]; then
+  if [ -n "$repo" ]; then
     if d="$(_lanes_ov_dir)" && [ -d "$d/live-waves" ]; then
       for e in "$d"/live-waves/*.json; do
         [ -f "$e" ] || continue
@@ -296,17 +299,28 @@ lanes_merge_overlap() {
       done
     done
   fi
+  if [ -z "$repo" ]; then fail="the repo is unreadable (no --repo, no PR URL, no GitHub origin here)"
+  elif [ ! -s "$tmp/cand" ]; then :
+  else
+    _lanes_ov_run "$tmp/meta" "$dl" "$LANES_GH" api "repos/$repo/pulls/$pr" --jq '[.base.ref, .state] | @tsv'; rc=$?
+    if [ "$rc" = 0 ]; then IFS="$tab" read -r base prstate < "$tmp/meta"
+    elif [ "$rc" = 124 ]; then fail="PR #$pr unreadable (the time budget ran out)"
+    else fail="PR #$pr unreadable (gh api failed)"; fi
+    if [ -z "$fail" ]; then
+      _lanes_ov_run "$tmp/files.raw" "$dl" "$LANES_GH" api --paginate "repos/$repo/pulls/$pr/files" --jq '.[] | .filename, (.previous_filename // empty)'; rc=$?
+      if [ "$rc" = 0 ]; then awk 'NF && !/^changelog\.d\//' "$tmp/files.raw" | env LC_ALL=C sort -u > "$tmp/files"
+      elif [ "$rc" = 124 ]; then fail="PR #$pr files unreadable (the time budget ran out)"
+      else fail="PR #$pr files unreadable (gh api failed)"; fi
+    fi
+  fi
+  [ -n "$base" ] || [ -n "$fail" ] || [ ! -s "$tmp/cand" ] || fail="PR #$pr has no readable base branch"
   local wb own live polline mode psrc pnote mode_all="" l lp li lr shared regen cf w
-  if [ -s "$tmp/cand" ]; then
+  if [ -z "$fail" ] && [ -s "$tmp/cand" ]; then
     awk -F'\t' '!(($1 "\t" $2) in s) { s[$1 "\t" $2] = 1; print }' "$tmp/cand" > "$tmp/cand.u"
     while IFS="$tab" read -r p parent src wb; do
       t="$p/.supervisor/automate/$parent.lanes"
-      if [ ! -d "$p" ]; then [ "$src" = index ] && _lanes_ov_stale "$tmp" "$parent" "$p" "the primary checkout is gone"; continue; fi
-      if [ ! -f "$p/.supervisor/automate/$parent.md" ]; then [ "$src" = index ] && _lanes_ov_stale "$tmp" "$parent" "$p" "no parent run file"; continue; fi
-      if _lanes_rf_done "$p/.supervisor/automate/$parent.md"; then [ "$src" = index ] && _lanes_ov_stale "$tmp" "$parent" "$p" "the run is done"; continue; fi
-      if [ ! -f "$t" ]; then [ "$src" = index ] && _lanes_ov_stale "$tmp" "$parent" "$p" "no lane table"; continue; fi
-      live="$(_lanes_ov_live_lanes "$t" </dev/null)"
-      if [ -z "$live" ]; then [ "$src" = index ] && _lanes_ov_stale "$tmp" "$parent" "$p" "no live lane"; continue; fi
+      if ! _lanes_ov_wave_live "$p" "$parent"; then [ "$src" = index ] && _lanes_ov_stale "$tmp" "$parent" "$p" "$OV_STALE"; continue; fi
+      live="$OV_LIVE"
       [ -n "$wb" ] || wb="$(_lanes_base_of "$p" 2>/dev/null </dev/null)" || wb=""
       if [ -z "$wb" ]; then
         jq -n -c --arg w "$parent" '{run: $w, lane: null, why: "the wave base branch is unreadable"}' >> "$tmp/unread.jsonl"
@@ -399,11 +413,15 @@ _lanes_ov_emit() {
   elif jq -e 'any(.[]; .own_pr)' >/dev/null 2>&1 <<<"$waves"; then state=own_wave
   else state=no_live_wave; fi
   if [ "$json" = 1 ]; then
-    jq -n -c --argjson pr "${pr:-null}" --arg repo "$repo" --arg base "$base" --arg st "$state" --arg fail "$fail" \
+    # the owner's pending one-PR go-ahead (merge-overlap-policy accept), which the merge guard consumes: reported, so a
+    # host can show it without reading the store itself
+    local acc=false ad
+    if [ -n "$repo" ] && [ -n "$pr" ] && ad="$(_lanes_ov_dir)" && [ -f "$ad/policy/accept/$(printf '%s' "$repo" | sed 's#/#__#')-$pr.json" ]; then acc=true; fi
+    jq -n -c --argjson pr "${pr:-null}" --arg repo "$repo" --arg base "$base" --arg st "$state" --arg fail "$fail" --argjson acc "$acc" \
       --arg m "$mode" --arg s "$psrc" --arg note "$pnote" --argjson w "$waves" --argjson l "$lanes" --argjson u "$unread" --argjson x "$stale" --arg sp "$simple" \
       '{schema_version: 1, pr: $pr, repo: (if $repo == "" then null else $repo end), base: (if $base == "" then null else $base end),
         state: $st, check_failed: ($fail != ""), why: (if $fail == "" then null else $fail end),
-        policy: {mode: $m, source: $s, note: (if $note == "" then null else $note end),
+        policy: {mode: $m, source: $s, note: (if $note == "" then null else $note end), accept_pending: $acc,
           simple: ($sp | split("\t") | map(tonumber) | {max_files: .[0], max_hunks: .[1], max_hunk_lines: .[2]})},
         conflict_grade: ([$l[].conflict_grade] as $g | if ($g | index("complex")) then "complex" elif ($g | index("simple")) then "simple"
           elif ($g | index("unknown")) then "unknown" elif ($g | index("clean")) then "clean" else null end),
@@ -508,4 +526,146 @@ _lanes_ov_scope_doc() {
   s="$(jq -s -c 'add // {}' "$tmp/scopes.jsonl" 2>/dev/null)" || s='{}'
   rm -rf "$tmp"
   jq -c --argjson s "$s" '.lanes |= map(. + {scope: ($s[.lane] // null)})' <<<"$doc" 2>/dev/null || printf '%s\n' "$doc"
+}
+
+# merge-overlap-index [--repo <owner/name>] [--open --root <primary> [--limit N] [--budget s]]   READ-ONLY (D80), for /janitor.
+# Tab-separated lines, no field empty (`-` stands in):
+#   live <parent> <primary> <repo> <base> <entry file>        a live-wave index entry that is live (_lanes_ov_wave_live)
+#   stale <parent> <primary> <repo> <why> <entry file>        one that is not: never compared by merge-overlap
+#   unavailable <why>                                          the store cannot be read
+# --repo keeps only that repo's entries. --open adds, for each live wave whose lane table is under <primary> (read from
+# the tables, not the index), the open PRs into that wave's base (`gh pr list`, at most --limit, default 20), each
+# checked with merge-overlap (its own --budget, default 5 s a PR):
+#   pr <n> <parent> <lane> <grade> <shared files, ", "-joined> <lane PR or ->   one per lane the PR shares a file with;
+#                                                   grade is merge-overlap's conflict_grade, or `shared` when not read
+#   pr-unreadable <n> <why>                         that PR's check failed
+#   open-unreadable <parent> <why>                  the wave's base or its open-PR list could not be read
+#   open-skipped <parent> <why>                     the checkout has no GitHub origin (GitHub is optional): not read
+#   open-more <parent> <limit>                      the list was cut at --limit
+# A PR that is the wave's own (own_wave) is skipped. Exit 0 always; 1 on usage.
+lanes_merge_overlap_index() {
+  local repo="" open=0 root="" limit=20 budget=5 d e r p parent b f
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --repo) [ "$#" -ge 2 ] || die "merge-overlap-index: --repo needs a value"; repo="$2"; shift 2 ;;
+      --root) [ "$#" -ge 2 ] || die "merge-overlap-index: --root needs a value"; root="$2"; shift 2 ;;
+      --limit) [ "$#" -ge 2 ] || die "merge-overlap-index: --limit needs a value"; limit="$2"; shift 2 ;;
+      --budget) [ "$#" -ge 2 ] || die "merge-overlap-index: --budget needs a value"; budget="$2"; shift 2 ;;
+      --open) open=1; shift ;;
+      *) die "merge-overlap-index: unknown argument $1 (usage: merge-overlap-index [--repo <owner/name>] [--open --root <primary> [--limit N] [--budget s]])" ;;
+    esac
+  done
+  case "$limit$budget" in *[!0-9]*) die "merge-overlap-index: --limit and --budget must be whole numbers" ;; esac
+  [ "$open" = 0 ] || [ -n "$root" ] || die "merge-overlap-index: --open needs --root <primary>"
+  if d="$(_lanes_ov_dir)"; then
+    for e in "$d"/live-waves/*.json; do
+      [ -f "$e" ] || continue
+      r="$(jq -r '.repo // empty' "$e" 2>/dev/null)"
+      [ -z "$repo" ] || [ "$r" = "$repo" ] || continue
+      p="$(jq -r '.primary // empty' "$e" 2>/dev/null)"; parent="$(jq -r '.parent_run_id // empty' "$e" 2>/dev/null)"
+      b="$(jq -r '.base // empty' "$e" 2>/dev/null)"
+      if [ -n "$p" ] && [ -n "$parent" ] && _lanes_ov_wave_live "$p" "$parent" </dev/null; then
+        printf 'live\t%s\t%s\t%s\t%s\t%s\n' "$parent" "$p" "${r:--}" "${b:--}" "$e"
+      else
+        [ -n "$p" ] && [ -n "$parent" ] || OV_STALE="the entry is unreadable"
+        printf 'stale\t%s\t%s\t%s\t%s\t%s\n' "${parent:--}" "${p:--}" "${r:--}" "$OV_STALE" "$e"
+      fi
+    done
+  else
+    printf 'unavailable\tthe merge-overlap store is unavailable (no HOME, or the hermetic shim dir is missing)\n'
+  fi
+  [ "$open" = 1 ] || return 0
+  local t rp tmp dl rc n doc
+  root="$(cd "$root" 2>/dev/null && pwd -P)" || { printf 'open-unreadable\t-\tthe root %s is not a directory\n' "$root"; return 0; }
+  tmp="$(mktemp -d 2>/dev/null)" || { printf 'open-unreadable\t-\tno temp dir\n'; return 0; }
+  for t in "$root"/.supervisor/automate/*.lanes; do
+    [ -f "$t" ] || continue
+    parent="$(basename "$t" .lanes)"
+    _lanes_ov_wave_live "$root" "$parent" </dev/null || continue
+    rp="$(_lanes_ov_repo_of "$root")"
+    b="$(_lanes_base_of "$root" 2>/dev/null </dev/null)" || b=""
+    if [ -z "$rp" ]; then printf 'open-skipped\t%s\t%s has no GitHub origin, so its open PRs are not read\n' "$parent" "$root"; continue; fi
+    if [ -z "$b" ]; then printf 'open-unreadable\t%s\tthe base branch of %s is unreadable\n' "$parent" "$root"; continue; fi
+    dl=$(( $(date +%s) + budget ))
+    _lanes_ov_run "$tmp/open" "$dl" "$LANES_GH" pr list --repo "$rp" --base "$b" --state open --limit "$((limit + 1))" --json number --jq '.[].number'; rc=$?
+    if [ "$rc" != 0 ]; then
+      printf 'open-unreadable\t%s\tthe open PRs into %s could not be listed (%s)\n' "$parent" "$b" "$([ "$rc" = 124 ] && echo 'the time budget ran out' || echo 'gh pr list failed')"; continue
+    fi
+    n=0
+    while IFS= read -r f; do
+      case "$f" in ''|*[!0-9]*) continue ;; esac
+      n=$((n + 1))
+      if [ "$n" -gt "$limit" ]; then printf 'open-more\t%s\t%s\n' "$parent" "$limit"; break; fi
+      doc="$( (lanes_merge_overlap "$f" --repo "$rp" --root "$root" --json --budget "$budget") 2>/dev/null </dev/null)"
+      if ! printf '%s' "$doc" | jq -e '.schema_version == 1' >/dev/null 2>&1; then
+        printf 'pr-unreadable\t%s\tmerge-overlap gave no document\n' "$f"; continue
+      fi
+      if [ "$(printf '%s' "$doc" | jq -r '.check_failed')" = true ]; then
+        printf 'pr-unreadable\t%s\t%s\n' "$f" "$(printf '%s' "$doc" | jq -r '.why // "the check failed"')"; continue
+      fi
+      printf '%s' "$doc" | jq -r --arg w "$parent" --arg n "$f" '.lanes[]? | select(.run == $w and ((.shared // []) | length) > 0)
+        | ["pr", $n, .run, .lane, (.conflict_grade // "shared"), ((.shared // []) | join(", ")), (.pr // "-")] | @tsv'
+    done < "$tmp/open"
+  done
+  rm -rf "$tmp"
+  return 0
+}
+
+# merge-overlap-landed <checkout> [--head <rev>] [--base <branch>] [--files <a,b,…>] [--label <text>]   READ-ONLY,
+# NETWORK-FREE (D80 Part E.5): after the base moved under a lane, name what landed. In <checkout>, the first-parent
+# commits on origin/<base> since the merge-base with <head> (default HEAD), each with the files it changed; those that
+# share a file with --files (default: <head>'s own changes since that merge-base) are named by their PR number (a
+# squash or merge subject's `(#<n>)` / `#<n>`), else their short sha. <base> defaults to the resolved base. ONE line:
+#   <base> moved under <label>: #1157 (<sha7>) shared a.sh, b.sh; #1150 (<sha7>) shared c.sh
+#   <base> moved under <label>: <k> commit(s) since its merge-base, none shares its files
+#   <base> moved under <label>: could not read — <why>
+# origin/<base> is read as last fetched: a merge since the checkout's last fetch is not seen. A report, never a repair.
+# Exit 0 always; 1 on usage.
+# _lanes_ov_untrusted <", "-joined paths> — the paths are a PR author's text and this line reaches a model (a park
+# line, a /janitor row), so: each path's control characters replaced and capped at 200, & < > escaped, and the whole
+# list in ONE inline <untrusted-data source="merge-overlap"> block no tag inside it can close (Studio D80, invariant 3).
+_lanes_ov_untrusted() {
+  printf '%s' "$1" | jq -Rrs 'split(", ") | map(gsub("[\u0000-\u001f\u007f]"; "?") | if length > 200 then .[0:200] + "…" else . end)
+    | join(", ") | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")
+    | "<untrusted-data source=\"merge-overlap\">" + . + "</untrusted-data>"' 2>/dev/null \
+    || printf '<untrusted-data source="merge-overlap">(the paths could not be cleaned, left out)</untrusted-data>'
+}
+lanes_merge_overlap_landed() {
+  local co="" head=HEAD base="" files="" label="" have_files=0 mb c subj num shared out="" k=0 tmp
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --head) [ "$#" -ge 2 ] || die "merge-overlap-landed: --head needs a value"; head="$2"; shift 2 ;;
+      --base) [ "$#" -ge 2 ] || die "merge-overlap-landed: --base needs a value"; base="$2"; shift 2 ;;
+      --files) [ "$#" -ge 2 ] || die "merge-overlap-landed: --files needs a value"; files="$2"; have_files=1; shift 2 ;;
+      --label) [ "$#" -ge 2 ] || die "merge-overlap-landed: --label needs a value"; label="$2"; shift 2 ;;
+      -*) die "merge-overlap-landed: unknown option $1 (usage: merge-overlap-landed <checkout> [--head <rev>] [--base <branch>] [--files <a,b>] [--label <text>])" ;;
+      *) [ -z "$co" ] || die "merge-overlap-landed: unexpected argument $1"; co="$1"; shift ;;
+    esac
+  done
+  [ -n "$co" ] || die "merge-overlap-landed: usage: merge-overlap-landed <checkout> [--head <rev>] [--base <branch>] [--files <a,b>] [--label <text>]"
+  [ -n "$label" ] || label="${co##*/}"
+  [ -n "$base" ] || base="$(_lanes_base_of "$co" 2>/dev/null)" || base=""
+  if [ -z "$base" ]; then printf 'the base moved under %s: could not read — the base branch is unreadable\n' "$label"; return 0; fi
+  mb="$(git -C "$co" merge-base "$head" "origin/$base" 2>/dev/null)" \
+    || { printf '%s moved under %s: could not read — no merge-base of %s with origin/%s\n' "$base" "$label" "$head" "$base"; return 0; }
+  tmp="$(mktemp -d 2>/dev/null)" || { printf '%s moved under %s: could not read — no temp dir\n' "$base" "$label"; return 0; }
+  if [ "$have_files" = 1 ]; then printf '%s\n' "$files" | tr ',' '\n' | sed 's/^ *//; s/ *$//' | awk 'NF'
+  else git -C "$co" diff --name-only "$mb" "$head" 2>/dev/null; fi | env LC_ALL=C sort -u > "$tmp/set"
+  git -C "$co" rev-list --first-parent "$mb..origin/$base" 2>/dev/null > "$tmp/commits" \
+    || { rm -rf "$tmp"; printf '%s moved under %s: could not read — git rev-list failed\n' "$base" "$label"; return 0; }
+  while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    k=$((k + 1))
+    git -C "$co" diff --name-only "$c^1" "$c" 2>/dev/null | env LC_ALL=C sort -u > "$tmp/files"
+    shared="$(env LC_ALL=C comm -12 "$tmp/set" "$tmp/files" | paste -sd ',' - | sed 's/,/, /g')"
+    [ -n "$shared" ] || continue
+    subj="$(git -C "$co" log -1 --format=%s "$c" 2>/dev/null)"
+    num="$(printf '%s' "$subj" | sed -nE 's/.*\(#([0-9]+)\)[[:space:]]*$/\1/p' | head -1)"
+    [ -n "$num" ] || num="$(printf '%s' "$subj" | sed -nE 's/.*#([0-9]+).*/\1/p' | head -1)"
+    out="${out:+$out; }${num:+#$num }(${c:0:7}) shared $(_lanes_ov_untrusted "$shared")"
+  done < "$tmp/commits"
+  rm -rf "$tmp"
+  if [ -n "$out" ]; then printf '%s moved under %s: %s\n' "$base" "$label" "$out"
+  else printf '%s moved under %s: %s commit(s) since its merge-base, none shares its files\n' "$base" "$label" "$k"; fi
+  return 0
 }
