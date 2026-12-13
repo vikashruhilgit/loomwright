@@ -72,4 +72,5 @@ Before this change the same two notices read
 The other startup notices (curation, finished-but-unfiled jobs, leftover worktrees, run history, merge watcher,
 backlog) had nothing to report in this checkout at capture time, so their new wording is proven by
 `loomwright/scripts/test-session-resume.sh` (each line pinned exactly, plus `(sb1)`–`(sb3)` for the 8000-character
-startup bound with all eight notices firing at once), not by this file.
+startup bound with all eight notices firing at once, and `(sb4)`–`(sb6)` for its edges, including the last-resort
+`... [truncated]` cut when the other notices alone pass the bound), not by this file.
