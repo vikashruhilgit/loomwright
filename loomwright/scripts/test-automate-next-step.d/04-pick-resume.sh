@@ -64,7 +64,7 @@ else no "P13: $LEG_MSG"; fi
 # with a fixed mtime (python's os.utime), so its age is pinned through LOOMWRIGHT_FOLLOWUP_NOW.
 leg_followup_nudge() {
   local drv="$1" mt=1767225600 p d line want
-  line='automate: 1 follow-up drafts, oldest 20d — /backlog --state follow_up, then followup-bundle'
+  line='Follow-up tasks from earlier reviews are waiting: 1 (written down for later, not started), the oldest 20 days old. See them with /backlog --state follow_up, then bundle the ones you want into a work item with followup-bundle'
   want="next-step: $line (reported — not a block)"
   fn_case() { # <now days> — a fresh scratch with one follow-up draft and the pending-only seams
     new_scratch "$FIX/pick-current-set-then-picked" || return 1
@@ -86,11 +86,11 @@ leg_followup_nudge() {
   [ "$NC_RC" = 0 ] && ! grep -qF -- "$line" <<<"$NC_ERR" || { LEG_MSG="replay: exit $NC_RC, the line was repeated: '${NC_ERR:0:240}'"; return 1; }
   fn_case 20 || { LEG_MSG="scratch (non-interactive)"; return 1; }
   p_seamed "$CASE_DIR/seams.fu" "$drv" --session-id "$P_SID" --non-interactive
-  [ "$NC_RC" = 0 ] && ! grep -qF -- "follow-up drafts" <<<"$NC_ERR" && [ "$(fn_next)" = reconcile ] \
+  [ "$NC_RC" = 0 ] && ! grep -qF -- "Follow-up tasks from earlier reviews" <<<"$NC_ERR" && [ "$(fn_next)" = reconcile ] \
     || { LEG_MSG="--non-interactive: exit $NC_RC, next=$(fn_next), stderr '${NC_ERR:0:240}'"; return 1; }
   fn_case 10 || { LEG_MSG="scratch (younger)"; return 1; }
   p_seamed "$CASE_DIR/seams.fu" "$drv" --session-id "$P_SID"
-  [ "$NC_RC" = 0 ] && ! grep -qF -- "follow-up drafts" <<<"$NC_ERR" && [ "$(fn_next)" = reconcile ] \
+  [ "$NC_RC" = 0 ] && ! grep -qF -- "Follow-up tasks from earlier reviews" <<<"$NC_ERR" && [ "$(fn_next)" = reconcile ] \
     || { LEG_MSG="younger than the threshold: exit $NC_RC, next=$(fn_next), stderr '${NC_ERR:0:240}'"; return 1; }
   return 0
 }

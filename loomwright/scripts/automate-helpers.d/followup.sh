@@ -1,7 +1,7 @@
 # --help usage (the `#:  ` lines): this family's segment of automate-helpers.sh --help, assembled
 # by the dispatcher's _ah_usage in _AH_HELP_SEGMENTS order; fixture: fixtures/automate-helpers-help/followup.golden.
 #:  followup-bundle  <draft>... --into <path.md> [--confirm] [--root <checkout>]  # dismissed-followups/01: the owner's verb for follow-up drafts — validates EVERY named draft (a regular file directly under proposed/, named *--dismissed-*.md, first Decision `follow-up`) and the --into target (under .supervisor/requirements/, not in proposed/, not existing) before any write; without --confirm prints the exact requirement file and writes nothing (exit 0); with it writes that ONE `## Status: pending` file (provenance quote, `> `-quoted findings, Acceptance criteria, Depends on none, the drafts' Touches union), removes exactly the named drafts, and appends one `dismissed: bundled <draft> → <file>` Progress line per draft whose run file exists; never git, never gh; a refusal exits 1 with nothing written
-#:  followup-nudge   [--root <checkout>]                # dismissed-followups/01: READ-ONLY — ONE `automate: <n> follow-up drafts, oldest <d>d — /backlog --state follow_up, then followup-bundle` line when the oldest follow-up draft is older than LOOMWRIGHT_FOLLOWUP_NUDGE_DAYS days (default 14; a non-integer reads as the default), else nothing (no drafts, all younger, no or unreadable proposed/); always exit 0
+#:  followup-nudge   [--root <checkout>]                # dismissed-followups/01: READ-ONLY — ONE `Follow-up tasks from earlier reviews are waiting: <n> (written down for later, not started), the oldest <d> days old. See them with /backlog --state follow_up, then bundle the ones you want into a work item with followup-bundle` line when the oldest follow-up draft is older than LOOMWRIGHT_FOLLOWUP_NUDGE_DAYS days (default 14; a non-integer reads as the default), else nothing (no drafts, all younger, no or unreadable proposed/); always exit 0
 
 # --------------------------------------------------------------------------- #
 # followup — a `follow-up` decision on a dismissed finding as tracked work (dismissed-followups/01).
@@ -161,7 +161,7 @@ followup_nudge() {
   [ -n "$rows" ] || return 0
   read -r n oldest <<<"$(env LC_ALL=C awk -F '\t' '$2 ~ /^[0-9]+$/ { n++; if ($2 + 0 > m) m = $2 + 0 } END { print n + 0, m + 0 }' <<<"$rows")"
   { [ "${n:-0}" -gt 0 ] && [ "${oldest:-0}" -gt "$days" ]; } 2>/dev/null || return 0
-  printf 'automate: %s follow-up drafts, oldest %sd — /backlog --state follow_up, then followup-bundle\n' "$n" "$oldest"
+  printf 'Follow-up tasks from earlier reviews are waiting: %s (written down for later, not started), the oldest %s days old. See them with /backlog --state follow_up, then bundle the ones you want into a work item with followup-bundle\n' "$n" "$oldest"
   return 0
 }
 
