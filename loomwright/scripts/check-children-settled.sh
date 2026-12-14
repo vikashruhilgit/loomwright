@@ -107,8 +107,10 @@
 # check` path — this script cannot tell "rejected, retrying" from "rejected at the cap" and does not
 # guess. `--agent-id` performs no allowlist validation beyond what `jq --arg` already
 # escapes safely; an id with no matching row is simply reported `unsettled`, never an error. Pure
-# jq/POSIX-sh — no GNU/BSD-grep dependency (unlike verify-provides.sh, this join is JSONL filtering,
-# not a file-content grep), bash 3.2 / BSD userland safe.
+# jq/POSIX-sh — no GNU/BSD-grep-specific dependency (unlike verify-provides.sh, this join is JSONL filtering,
+# not a file-content grep): the only file-content grep is THE JOB'S SESSIONS' POSIX `grep -qF` prefilter, an
+# optimisation only — a sibling log it passes is still confirmed by the jq read of its `agent_id` values, and one it
+# rejects names no recorded id at all. bash 3.2 / BSD userland safe.
 #
 # THE LANE'S LOGS (an `/automate --parallel` lane checkout only — its repo's `.supervisor/lane.json` names the lane
 # run id): a lane resumed by a later session leaves its children's terminal rows in more than one log, and a gate
@@ -137,6 +139,25 @@
 # order. Any non-rejected subtask_complete or task_return row still settles it as before; only the A5 rule for an
 # `ended` row whose `seam` is "subagent_stop" can read the wrong file's last stop. Extras are de-duplicated by
 # path, not inode.
+#
+# THE JOB'S SESSIONS (any checkout, lane or not): a Supervisor phase that died and was resumed with
+# `/supervisor --continue` (by hand, or by `/automate --resume`'s died-phase resume) is a NEW Claude Code session, so
+# the same ownership rule leaves the workers that finished before the death in the DEAD session's log, beside the
+# resumed one. A gate that read only the resumed session's log refused every such run `children_unsettled: <the
+# pre-death worker>` (live, 2026-12-14: subtask 1's worker settled in the killed session's log), so a killed-then-
+# resumed sequential run could not publish without `--skip-children-check`. So the join also reads, as TERMINAL
+# EVIDENCE ONLY, every other `*.jsonl` in the session log's own `logs/` dir (off: the run root's `.supervisor/logs/`; host:
+# `<gate dir>/logs/`, read only when that dir is private — host-mode.sh _lw_private_dir — and each file owned by
+# this user) that holds a row whose `agent_id` IS one of the job's recorded workers: the `--expect-id` ids (FINALIZE
+# point 5 and write-marker pass `## Worker Results`'s ids), or `--agent-id`'s id. The recorded workers ARE the job:
+# the sessions that spawned them are its sessions, whichever session or driver started them and however many
+# resumes there were — no session list to keep. Not read: `--all` without `--expect-id` (output unchanged), logs in
+# any other dir, the dir of a `--log` that is not in a dir named `logs`, and sibling logs naming none of the recorded ids (another job's sessions, the driver's). The checked
+# ids never grow, so a recorded worker with no terminal row anywhere (killed mid-run) stays `unsettled`. When any
+# such log was read the output carries an additive `"job_logs": N` (diagnostic only; `lane_logs` counts the lane's
+# logs alone, and a log both reads would find is counted once, as a lane log). write-marker's `session_log_missing`
+# rule is unchanged. The HONEST LIMIT above (row order across files) applies the same way.
+# Suite: test-resumed-session-children-union.sh.
 #
 # Co-located static suite: test-check-children-settled.sh.
 
@@ -332,10 +353,53 @@ cs_lane_logs_impl() {
   done
   return 0
 }
+# cs_has <file> — exit 0 when <file> (by inode) is already one of the extras
+cs_has() {
+  local _h
+  for _h in ${CS_SRC[@]+"${CS_SRC[@]}"}; do [ "$_h" -ef "$1" ] && return 0; done
+  return 1
+}
+# cs_job_logs_impl — THE JOB'S SESSIONS (header): the logs beside the session log that hold a row for one of the
+# job's recorded workers (the `--expect-id` ids; `--agent-id`'s one id). Adds only files the lane read did not.
+CS_JOB=0
+cs_job_logs_impl() {
+  local L ids f priv="" pat=()
+  L="${log%/*}"
+  # the same guard as the lane read: only a session log that sits in a `logs/` dir (the writers' layout) — an
+  # arbitrary `--log` path never has its directory scanned
+  [ "${L##*/}" = logs ] && [ "$L" != "$log" ] && [ -d "$L" ] && [ ! -L "$L" ] || return 0
+  if [ "$mode" = agent ]; then ids="$agent_id$NL"; else ids="$expect_ids"; fi
+  [ -n "$ids" ] || return 0
+  if [ "${LOOMWRIGHT_HOST_MODE:-}" = "1" ]; then
+    command -v _lw_private_dir >/dev/null 2>&1 || . "$(dirname "${BASH_SOURCE[0]}")/host-mode.sh" 2>/dev/null
+    command -v _lw_private_dir >/dev/null 2>&1 && _lw_private_dir "$L" || return 0
+    priv=private
+  fi
+  while IFS= read -r f; do [ -n "$f" ] && pat[${#pat[@]}]="-e" && pat[${#pat[@]}]="$f"; done <<EOF
+$ids
+EOF
+  [ ${#pat[@]} -gt 0 ] || return 0
+  for f in "$L"/*.jsonl; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    [ -f "$log" ] && [ "$f" -ef "$log" ] && continue
+    cs_has "$f" && continue
+    # a cheap fixed-string prefilter, then the exact read: some row's agent_id IS one of the recorded ids
+    grep -qF "${pat[@]}" -- "$f" 2>/dev/null || continue
+    [ -n "$(jq -R -r --arg ids "$ids" '
+      ($ids | split("\n") | map(select(. != ""))) as $w
+      | (fromjson? // empty) | objects | (.agent_id? // empty) | strings
+      | select(. as $a | $w | index([$a]) != null) | "y"' "$f" 2>/dev/null | head -1)" ] || continue
+    local n=$CS_EXTRA
+    cs_add "$f" $priv
+    [ "$CS_EXTRA" -gt "$n" ] && CS_JOB=$((CS_JOB + 1))
+  done
+  return 0
+}
 # cs_lane_logs — CS_SRC = the session log (when readable), then the extras sorted and deduped; CS_EXTRA = their count
 cs_lane_logs() {
   local _f _x=()
   cs_lane_logs_impl
+  cs_job_logs_impl   # the job's other sessions (header THE JOB'S SESSIONS)
   while IFS= read -r _f; do [ -n "$_f" ] && _x[${#_x[@]}]="$_f"; done <<EOF
 $( [ "$CS_EXTRA" -gt 0 ] && printf '%s\n' "${CS_SRC[@]}" | env LC_ALL=C sort -u)
 EOF
@@ -446,10 +510,10 @@ if [ "$mode" = "agent" ]; then
   if [ -n "$ewr" ]; then
     if [ "$ewr" = "1" ]; then ewr_bool=true; else ewr_bool=false; fi
     jq -n -c --arg id "$agent_id" --argjson ewr "$ewr_bool" --argjson rej "$rej" --arg s "$SELF" \
-      --argjson ll "$CS_EXTRA" '{agent_id: $id, status: "settled", ended_without_result: $ewr, rejected_stops: $rej, source: $s} + (if $ll > 0 then {lane_logs: $ll} else {} end)'
+      --argjson ll "$((CS_EXTRA - CS_JOB))" --argjson jl "$CS_JOB" '{agent_id: $id, status: "settled", ended_without_result: $ewr, rejected_stops: $rej, source: $s} + (if $ll > 0 then {lane_logs: $ll} else {} end) + (if $jl > 0 then {job_logs: $jl} else {} end)'
   else
     jq -n -c --arg id "$agent_id" --argjson rej "$rej" --arg s "$SELF" \
-      --argjson ll "$CS_EXTRA" '{agent_id: $id, status: "unsettled", ended_without_result: false, rejected_stops: $rej, source: $s} + (if $ll > 0 then {lane_logs: $ll} else {} end)'
+      --argjson ll "$((CS_EXTRA - CS_JOB))" --argjson jl "$CS_JOB" '{agent_id: $id, status: "unsettled", ended_without_result: false, rejected_stops: $rej, source: $s} + (if $ll > 0 then {lane_logs: $ll} else {} end) + (if $jl > 0 then {job_logs: $jl} else {} end)'
   fi
   exit 0
 fi
@@ -485,5 +549,5 @@ EOF
 if [ "$unsettled" = "[]" ]; then status="settled"; else status="unsettled"; fi
 
 jq -n -c --argjson u "$unsettled" --argjson e "$ewr_ids" --argjson r "$rej_ids" --arg st "$status" --arg s "$SELF" \
-  --argjson ll "$CS_EXTRA" '{status: $st, unsettled_agent_ids: $u, ended_without_result_ids: $e, rejected_stop_ids: $r, source: $s} + (if $ll > 0 then {lane_logs: $ll} else {} end)'
+  --argjson ll "$((CS_EXTRA - CS_JOB))" --argjson jl "$CS_JOB" '{status: $st, unsettled_agent_ids: $u, ended_without_result_ids: $e, rejected_stop_ids: $r, source: $s} + (if $ll > 0 then {lane_logs: $ll} else {} end) + (if $jl > 0 then {job_logs: $jl} else {} end)'
 exit 0
