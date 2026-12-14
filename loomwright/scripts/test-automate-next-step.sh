@@ -287,8 +287,8 @@ TAB="$(printf '\t')"
 # usage: test-automate-next-step.sh [--group <g> | --all | --part <part>]
 # --part <part> runs ONE part after the shared setup — what a part file run directly does (it re-enters this
 # runner for itself), so `bash test-automate-next-step.d/<part>.sh` (a pin-mutation run) is a real test run.
-TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 05b-fresh-relaunch 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 13b-merge-parked-pins 14-cheap-persist 15-source-requirement 16-pr-claim 17-usage-budget 18-same-session 19-budget-record 20-push-retry 21-held-lane-requirement-drift 21-load-hold 22-closeout-settle 23-automation-profile"
-TNS_GROUPS="1=01-golden-idem-gates,06-running-system,07-doc-mirror 2=02-branches,22-closeout-settle 3=03-run-drain 4=04-pick-resume,21-load-hold 5=05-fresh-phases 6=05b-fresh-relaunch 7=08-coordinator-model,10-mutants-pick-fresh 8=09-mutants-tail 9=11-mutants-cm,12-dismissed-batch 10=13-merge-parked,14-cheap-persist,21-held-lane-requirement-drift 11=13b-merge-parked-pins,15-source-requirement 12=16-pr-claim,17-usage-budget 13=18-same-session,19-budget-record 14=20-push-retry,23-automation-profile"
+TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 05b-fresh-relaunch 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 13b-merge-parked-pins 14-cheap-persist 15-source-requirement 16-pr-claim 17-usage-budget 18-same-session 19-budget-record 20-push-retry 21-held-lane-requirement-drift 21-load-hold 22-closeout-settle 23-automation-profile 24-died-phase-resume"
+TNS_GROUPS="1=01-golden-idem-gates,06-running-system,07-doc-mirror 2=02-branches,22-closeout-settle 3=03-run-drain 4=04-pick-resume,21-load-hold 5=05-fresh-phases 6=05b-fresh-relaunch 7=08-coordinator-model,10-mutants-pick-fresh 8=09-mutants-tail 9=11-mutants-cm,12-dismissed-batch 10=13-merge-parked,14-cheap-persist,21-held-lane-requirement-drift 11=13b-merge-parked-pins,15-source-requirement 12=16-pr-claim,17-usage-budget 13=18-same-session,19-budget-record,24-died-phase-resume 14=20-push-retry,23-automation-profile"
 . "$HERE/part-groups-lib.sh"
 if [ "${1:-}" = --part ]; then
   case " $TNS_PARTS " in *" ${2:-} "*) ;; *) echo "  FAIL: --part names no part of TNS_PARTS: '${2:-}'"; exit 1 ;; esac
@@ -2502,7 +2502,7 @@ leg_fresh_checkpoint() {
 # nothing and the no-PR phase_died line carries no `the phase left PR` annotation. --resume's RECONCILE then reads
 # the branch the checkout is on (a `feature/` branch) and adopts its ONE open PR: the owned drain, never a re-plan —
 # also after a re-pick that never got past PICK (a `picked` line after the died line, as the live lanes had). Zero
-# open PRs ⇒ no adoption, the re-pick's Launch Pad spawn as before; two ⇒ no adoption either (never a guess between
+# open PRs ⇒ no adoption, the re-pick's died-phase resume on the saved brief (part 24); two ⇒ no adoption either (never a guess between
 # PRs), named on one line; the checkout on main ⇒ no lookup at all. Cases default to all five; a mutant names the
 # one case its guard decides, so it runs one scenario, not the whole leg (CI's 900 s per-test watchdog)
 leg_fresh_died_head_adopt() {
@@ -2540,9 +2540,12 @@ leg_fresh_died_head_adopt() {
           && ! grep -q 'launch-pad saved .*newer' "$CASE_RF" \
           || { LEG_MSG="$c --resume ⇒ exit $NC_RC '${NC_OUT:0:240}' ${NC_ERR:0:200}; $(sed -n '/^## Current/,$p' "$CASE_RF" | tr '\n' '|' | head -c 900)"; return 1; } ;;
       *)
-        [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" plan launch-pad && ! grep -q 'adopted PR' "$CASE_RF" \
+        # no adoption: the re-pick resumes the died Supervisor phase on its saved brief, still in pending/ here
+        # (the phase died before Supervisor INIT moved it) — `job: <brief>`, never a fresh Launch Pad (part 24)
+        [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" run supervisor && ! grep -q 'adopted PR' "$CASE_RF" \
+          && printf '%s' "$NC_OUT" | jq -e '.invocation | startswith("/loomwright:supervisor job: .supervisor/jobs/pending/r.md")' >/dev/null 2>&1 \
           && grep -q "^- item: $item | status: running | pr: null" "$CASE_RF" \
-          || { LEG_MSG="$c --resume ⇒ not the re-pick's Launch Pad spawn, or adopted: exit $NC_RC '${NC_OUT:0:240}' ${NC_ERR:0:200}; $(sed -n '/^## Current/,$p' "$CASE_RF" | tr '\n' '|' | head -c 900)"; return 1; }
+          || { LEG_MSG="$c --resume ⇒ not the re-pick's died-phase resume, or adopted: exit $NC_RC '${NC_OUT:0:240}' ${NC_ERR:0:200}; $(sed -n '/^## Current/,$p' "$CASE_RF" | tr '\n' '|' | head -c 900)"; return 1; }
         if [ "$c" = two ]; then
           grep -qE -- "^- [0-9TZ:-]+ phase_died PR not adopted — the checkout's branch feature/died-y has 2 open PRs, never a guess between them\$" "$CASE_RF" \
             || { LEG_MSG="two: no not-adopted line; $(sed -n '/^## Progress/,$p' "$CASE_RF" | tr '\n' '|' | head -c 900)"; return 1; }
@@ -2555,7 +2558,7 @@ leg_fresh_died_head_adopt() {
 # leg_fresh_died_continue <driver> [<case>…] — run automate-2026-12-09-005520 (L3): a Supervisor phase died mid-run (the no-PR
 # phase_died line) while its brief was still in .supervisor/jobs/in-progress/ and its work uncommitted. A re-pick
 # continues that Supervisor run (`--continue task: <the saved brief's name>`), exactly as after a checkpoint — never
-# a fresh Launch Pad. The brief moved on to done/ (or never reached in-progress) ⇒ the Launch Pad spawn, unchanged
+# a fresh Launch Pad. The brief moved on to done/ ⇒ the Launch Pad spawn (part 24 covers pending/, failed/, gone)
 leg_fresh_died_continue() {
   local drv="$1" c tid=2026-12-09-selvedge-x want cases="${*:2}"
   for c in ${cases:-inprogress repicked done}; do
@@ -3232,6 +3235,7 @@ pg_want 21-held-lane-requirement-drift && tns_part 21-held-lane-requirement-drif
 pg_want 21-load-hold          && tns_part 21-load-hold          && . "$TNS_D/21-load-hold.sh"
 pg_want 22-closeout-settle    && tns_part 22-closeout-settle    && . "$TNS_D/22-closeout-settle.sh"
 pg_want 23-automation-profile && tns_part 23-automation-profile && . "$TNS_D/23-automation-profile.sh"
+pg_want 24-died-phase-resume  && tns_part 24-died-phase-resume  && . "$TNS_D/24-died-phase-resume.sh"
 pg_tick
 if [ "$TNS_BEFORE_CM" = 1 ] && [ "$TNS_CM_CHECKED" = 0 ]; then TNS_CM_CHECKED=1; ns_cm_all_check; fi
 [ "$TNS_DONE" = "$PG_SEL" ] || no "parts sourced ($TNS_DONE) differ from the parts selected ($PG_SEL): a TNS_PARTS entry has no source line"
