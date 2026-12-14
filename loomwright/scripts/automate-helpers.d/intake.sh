@@ -157,15 +157,18 @@ resolve_backlog_dir() {
 # - Candidates (paths relative to the cwd, the repo root the engine runs from): the top-level
 #    `*.md` of .supervisor/requirements/ (never `_BACKLOG-*`) and of .supervisor/jobs/<state>/ for
 #    pending, in-progress, done, failed. An absent directory adds nothing (a fresh repo has no
-#    jobs/done/).
+#    jobs/done/), but only when its parents (.supervisor, .supervisor/jobs) are searchable
+#    directories: a parent that cannot be searched makes every child look absent, so it is
+#    `unreadable`, never `none` (`_il_dir_check`).
 # - A candidate matches when the key is a whole token (not preceded by [A-Za-z0-9], not followed by
 #    [0-9], so ENT-104 never matches ENT-10442) in its file NAME, case-insensitively, or in its first
 #    `# ` heading line, case-sensitively. The body is never read for the key.
 # - Each match prints `match: <kind> <state> <path>`, sorted by path. A job's state is its folder;
 #    a requirement's state is `_il_req_state`'s.
 # - Then ONE verdict line, the first rule that holds:
-#     unreadable — <why>   a directory that exists but is not a listable directory, or an
-#                          unreadable candidate (never read as `none`)
+#     unreadable — <why>   a directory (or a parent of one) that exists but is not a listable
+#                          directory, or a candidate that is not a readable regular file
+#                          (never read as `none`)
 #     ambiguous            two or more live jobs (pending / in-progress)
 #     in_flight <path>     exactly one live job (live requirements beside it are listed only)
 #     ambiguous            two or more live requirements, or one whose state is not
@@ -182,7 +185,7 @@ resolve_backlog_dir() {
 _il_req_state() {
   local f="$1" l w
   if is_done "$f"; then echo done; return 0; fi
-  l="$(status_unfenced "$f")" || l="$(cat "$f" 2>/dev/null)" || l=""
+  l="$(status_unfenced "$f")" || l="$(cat "$f" 2>/dev/null)" || return 1   # cannot read ≠ no stamp
   if is_not_ready "$f"; then
     w="$(_il_status_word "$l" notready)"
     echo "${w:-proposed}"   # is_not_ready held, so one of its two words applies
@@ -203,31 +206,56 @@ _il_status_word() {
     }
     END { if (last != "") print last }' <<<"$1"
 }
+# _il_dir_check <dir> — `absent` (nothing there: a fresh repo), `ok` (a listable directory), or the
+# <why> of an `unreadable` verdict. A path only reads `absent` when nothing is there AND its parent is
+# a searchable directory; an unsearchable parent makes every child look absent, so the caller checks
+# the parents first (.supervisor, then .supervisor/jobs) and stops at the first that is not `ok`.
+_il_dir_check() {
+  if [ ! -e "$1" ] && [ ! -L "$1" ]; then echo absent
+  elif [ ! -d "$1" ]; then echo "$1 is not a directory"
+  elif [ ! -r "$1" ] || [ ! -x "$1" ]; then echo "$1 is not readable"
+  else echo ok; fi
+}
 intake_lookup() {
   [ "$#" -eq 1 ] || die 'intake-lookup: usage: intake-lookup "<prompt>"'
-  local key re d f base hd kind st why="" rows="" tab nlj=0 lj="" nlr=0 nlo=0 lr="" dn=""
+  local key re d p c f base hd kind st why="" rows="" tab nlj=0 lj="" nlr=0 nlo=0 lr="" dn=""
   tab="$(printf '\t')"
   key="$(env LC_ALL=C awk 'match($0, /[A-Z][A-Z0-9]+-[0-9]+/) { print substr($0, RSTART, RLENGTH); exit }' <<<"${1-}")"
   if [ -z "$key" ]; then echo "intake-lookup: no key"; return 0; fi
   re="(^|[^A-Za-z0-9])${key}($|[^0-9])"
   for d in .supervisor/requirements .supervisor/jobs/pending .supervisor/jobs/in-progress .supervisor/jobs/done .supervisor/jobs/failed; do
-    if [ ! -e "$d" ] && [ ! -L "$d" ]; then continue; fi
-    if [ ! -d "$d" ]; then [ -n "$why" ] || why="$d is not a directory"; continue; fi
-    if [ ! -r "$d" ] || [ ! -x "$d" ]; then [ -n "$why" ] || why="$d is not readable"; continue; fi
+    c=ok
+    for p in .supervisor .supervisor/jobs "$d"; do
+      case "$d" in
+        "$p"/*|"$p") ;;
+        *) continue ;;   # .supervisor/jobs is no parent of .supervisor/requirements
+      esac
+      c="$(_il_dir_check "$p")"
+      [ "$c" = ok ] || break
+    done
+    if [ "$c" = absent ]; then continue; fi
+    if [ "$c" != ok ]; then [ -n "$why" ] || why="$c"; continue; fi
     for f in "$d"/*.md; do
-      [ -f "$f" ] || continue
       base="${f##*/}"
       if [ "$d" = .supervisor/requirements ]; then
         case "$base" in
           _BACKLOG-*) continue ;;
         esac
       fi
+      if [ ! -f "$f" ]; then
+        # nothing there (the unmatched glob itself) or a directory: not a candidate. Anything else
+        # (a dangling symlink, a fifo, an entry stat cannot reach) cannot be looked at: unreadable.
+        if { [ ! -e "$f" ] && [ ! -L "$f" ]; } || [ -d "$f" ]; then continue; fi
+        [ -n "$why" ] || why="$f is not a regular file"; continue
+      fi
       if [ ! -r "$f" ]; then [ -n "$why" ] || why="$f is not readable"; continue; fi
       hd="$(env LC_ALL=C awk '/^# / { print; exit }' "$f" 2>/dev/null)" \
         || { [ -n "$why" ] || why="$f is not readable"; continue; }
       if env LC_ALL=C grep -qiE -- "$re" <<<"$base" \
          || { [ -n "$hd" ] && env LC_ALL=C grep -qE -- "$re" <<<"$hd"; }; then
-        if [ "$d" = .supervisor/requirements ]; then kind=requirement; st="$(_il_req_state "$f")"
+        if [ "$d" = .supervisor/requirements ]; then
+          kind=requirement
+          st="$(_il_req_state "$f")" || { [ -n "$why" ] || why="$f is not readable"; continue; }
         else kind=job; st="${d##*/}"; fi
         rows="$rows$f$tab$kind$tab$st
 "

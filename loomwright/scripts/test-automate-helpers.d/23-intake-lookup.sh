@@ -151,6 +151,39 @@ else
   chmod 644 "$IL_R/$IL_REQ/other.md"
 fi
 
+# --- AC11: a PARENT that cannot be searched makes every child look absent — still unreadable, never none.
+il_reset
+il_put "$IL_REQ/ent-10442.md" '# R\n## Status: pending\n'
+printf 'not a dir\n' > "$IL_R/$IL_J"
+il_is "IL19 unreadable: .supervisor/jobs is a regular file (beats reuse)" "match: requirement pending $IL_REQ/ent-10442.md
+intake-lookup: unreadable — $IL_J is not a directory (ticket ENT-10442)" "ENT-10442"
+il_reset; rm -rf "$IL_R/.supervisor"; printf 'not a dir\n' > "$IL_R/.supervisor"
+il_is "IL19b unreadable: .supervisor is a regular file" "intake-lookup: unreadable — .supervisor is not a directory (ticket ENT-10442)" "ENT-10442"
+il_reset   # requirements/ only: no .supervisor/jobs at all
+il_is "IL19c a fresh repo with requirements/ but no jobs/ dir still reads none" "intake-lookup: none (ticket ENT-10442)" "ENT-10442"
+il_reset
+ln -s "$IL_R/no-such-target.md" "$IL_R/$IL_REQ/ent-10442.md"
+il_is "IL19d unreadable: a dangling *.md symlink candidate (cannot be looked at)" "intake-lookup: unreadable — $IL_REQ/ent-10442.md is not a regular file (ticket ENT-10442)" "ENT-10442"
+il_reset
+mkdir -p "$IL_R/$IL_REQ/sub.md"
+il_is "IL19e a directory named *.md is not a candidate ⇒ none" "intake-lookup: none (ticket ENT-10442)" "ENT-10442"
+if [ "$IL_ROOT" = 1 ]; then
+  echo "  SKIP: IL20 / IL20b / IL20c unreadable parent — chmod leaves it searchable when running as root"
+else
+  il_reset
+  il_put "$IL_J/in-progress/ent-10442.md" '# Job\n'
+  chmod 000 "$IL_R/$IL_J"
+  il_is "IL20 unreadable: a chmod 000 .supervisor/jobs (a live in-progress brief behind it)" "intake-lookup: unreadable — $IL_J is not readable (ticket ENT-10442)" "ENT-10442"
+  il_reset
+  il_put "$IL_J/in-progress/ent-10442.md" '# Job\n'
+  chmod 600 "$IL_R/$IL_J"
+  il_is "IL20b unreadable: a chmod 600 (listable, not searchable) .supervisor/jobs" "intake-lookup: unreadable — $IL_J is not readable (ticket ENT-10442)" "ENT-10442"
+  il_reset
+  il_put "$IL_J/in-progress/ent-10442.md" '# Job\n'
+  chmod 000 "$IL_R/.supervisor"
+  il_is "IL20c unreadable: a chmod 000 .supervisor" "intake-lookup: unreadable — .supervisor is not readable (ticket ENT-10442)" "ENT-10442"
+fi
+
 # --- AC1: usage errors exit 1; every verdict exits 0 (asserted by il_is above).
 il_reset
 RUN_OUT="$(cd "$IL_R" && bash "$H" intake-lookup 2>/dev/null)"; IL_RC1=$?
