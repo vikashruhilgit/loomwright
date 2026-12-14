@@ -397,11 +397,12 @@ offer_ok() {  # offer_ok <code> <payload file> — 0 when that question's labels
   row="$(bash "$HERE/lane-policy.sh" catalog 2>/dev/null | awk -F'\t' -v c="$1" '$1 == c { print $3 }')"
   got="$(jq -r --arg c "$1" '[.questions[] | select(.header == $c) | .options[].label] | sort | join("|")' "$2")"
   [ -n "$row" ] && [ -n "$got" ] || return 2
-  ROW="$row" GOT="$got" python3 -c '
+  ROW="$row" GOT="$got" python3 - <<'PY'
 import os, sys
 labs = os.environ["ROW"].split("|"); got = set(os.environ["GOT"].split("|"))
 every = {l.rstrip("?!") for l in labs}; required = {l.rstrip("!") for l in labs if not l.endswith("?")}
-sys.exit(0 if got in (every, required) else 1)'
+sys.exit(0 if got in (every, required) else 1)
+PY
 }
 CARDS="$FIX/studio-cards"
 offer_ok LP-RULE-OVR "$CARDS/card-186.json" && ok "card #186 (first LP-RULE-OVR ask) offers the catalog labels" || no "card #186 offer refused by the catalog"
