@@ -704,6 +704,19 @@ test('a hand-merged lane the owner kept open on AUT-MERGED is not finished: its 
   await ui.unmount()
 })
 
+test('a hand-merged lane fleet-closeout is closing out (hand_merged: closing) has landed: a finished row, never a held card', async ($, on) => {
+  const calls: Call[] = []
+  const closing = { ...RAIL_DOC.lanes[0], lane: 'L3', state: 'merged', hand_merged: 'closing', pr: 'https://github.com/o/r/pull/49', timeline: null }
+  stub(on, calls, () => ({ exitCode: 0, stdout: JSON.stringify({ ...RAIL_DOC, lanes: [...RAIL_DOC.lanes, closing] }) }))
+  on('ui.toast', async () => ({ value: undefined }))
+  await $.command.run(RUN)
+  const ui = await $.ui.mount({ plugin: 'loomwright-lanes', surface: 'desktop', ...PANE })
+  expect(await ui.find({ type: 'Text', text: /^Finished · 1$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /merged by hand/ })).toBeUndefined()
+  expect(await ui.find({ key: 'L3-step-pick' })).toBeUndefined()
+  await ui.unmount()
+})
+
 test('a lane held scope_hold reads as waiting for the owner: the ❓ glyph and one toast', async ($, on) => {
   const calls: Call[] = []
   const toasts: string[] = []
