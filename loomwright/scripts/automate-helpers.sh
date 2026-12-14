@@ -1460,6 +1460,7 @@ main() {
     resolve-folder)  resolve_folder "$@" ;;
     resolve-backlog) resolve_backlog "$@" ;;
     queue-confirm)   queue_confirm "$@" ;;
+    intake-lookup)   intake_lookup "$@" ;;
     resume-glob)     resume_glob "$@" ;;
     reconcile-item)  reconcile_item "$@" ;;
     park-ask-gate)   park_ask_gate "$@" ;;

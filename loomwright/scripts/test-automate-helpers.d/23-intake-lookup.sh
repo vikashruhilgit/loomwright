@@ -1,0 +1,179 @@
+# =============================================================================
+# IL. intake-lookup — the prompt-source lookup of existing work, before /product-owner writes a story.
+# Run alone (`bash <this file>`), this part re-runs the suite for itself and nothing else (see 01-config.sh).
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then exec bash "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/test-automate-helpers.sh" 23-intake-lookup; fi
+echo "== IL. intake-lookup: leftmost ticket key vs file names + first headings of requirements and job briefs; one verdict =="
+# Each leg builds a fresh fixture repo root in mktemp (il_reset), then runs the $H bundle's intake-lookup
+# from inside it: the helper reads .supervisor/ relative to the cwd.
+IL_T="$(mktemp -d)"; IL_T="$(cd "$IL_T" && pwd -P)"
+IL_R="$IL_T/repo"
+IL_REQ=".supervisor/requirements"; IL_J=".supervisor/jobs"
+il_reset() { chmod -R u+rwx "$IL_R" 2>/dev/null; rm -rf "$IL_R"; mkdir -p "$IL_R/$IL_REQ"; }
+# il_put <repo-relative path> <content> — one fixture file, its directory made first.
+il_put() { mkdir -p "$IL_R/$(dirname "$1")"; printf '%b' "$2" > "$IL_R/$1"; }
+il() { RUN_OUT="$(cd "$IL_R" && bash "$H" intake-lookup "$@" 2>/dev/null)"; RUN_RC=$?; }
+# il_is <label> <expected stdout> <prompt> — exact stdout and exit 0.
+il_is() {
+  il "$3"
+  if [ "$RUN_RC" -eq 0 ] && [ "$RUN_OUT" = "$2" ]; then ok "$1"
+  else no "$1 (rc=$RUN_RC):\n$RUN_OUT\n-- want:\n$2"; fi
+}
+IL_ROOT=0; [ "$(id -u)" -eq 0 ] && IL_ROOT=1
+
+# --- AC3: no key ⇒ exactly the no-key line, even with matching-looking files on disk.
+il_reset
+il_put "$IL_REQ/2026-12-04-add-a-footer-link.md" '# Add a footer link\n## Status: pending\n'
+il_is "IL1 no key: exactly 'intake-lookup: no key', nothing else" "intake-lookup: no key" "add a footer link"
+
+# --- AC2: the key inside a URL is found (the leftmost token).
+il_reset
+il_put "$IL_REQ/story.md" '# ENT-10442 Footer link\n## Status: pending\n'
+il_is "IL2 key extracted from a URL prompt (…/browse/ENT-10442)" "match: requirement pending $IL_REQ/story.md
+intake-lookup: reuse $IL_REQ/story.md (ticket ENT-10442)" "fix https://x.atlassian.net/browse/ENT-10442 please"
+il_is "IL2b the FIRST (leftmost) key is taken: ABC-1 before ENT-10442 ⇒ ticket ABC-1" \
+  "intake-lookup: none (ticket ABC-1)" "ABC-1 then ENT-10442"
+
+# --- AC2: whole token — ENT-104 never matches ENT-10442 (name or heading).
+il_reset
+il_put "$IL_REQ/2026-12-04-ENT-10442-footer.md" '# ENT-10442 Footer link\n## Status: pending\n'
+il_is "IL3 whole token: ENT-104 does not match ENT-10442" "intake-lookup: none (ticket ENT-104)" "ENT-104 footer"
+
+# --- AC2: the file NAME is compared case-insensitively (hub's PO stories are lower-case).
+il_reset
+il_put "$IL_REQ/2026-12-04-143405-ent-10442-add-footer.md" '# Add footer link\n## Status: pending\n'
+il_is "IL4 lower-case file name …-ent-10442-…md matches ENT-10442" "match: requirement pending $IL_REQ/2026-12-04-143405-ent-10442-add-footer.md
+intake-lookup: reuse $IL_REQ/2026-12-04-143405-ent-10442-add-footer.md (ticket ENT-10442)" "ENT-10442"
+
+# --- AC2: the first heading is compared case-sensitively; a heading-only match counts.
+il_reset
+il_put "$IL_REQ/story-a.md" '# ENT-10442 Add footer link\n'
+il_is "IL5 heading-only match ('# ENT-10442 …', no stamp ⇒ state none) ⇒ reuse" "match: requirement none $IL_REQ/story-a.md
+intake-lookup: reuse $IL_REQ/story-a.md (ticket ENT-10442)" "ENT-10442"
+il_reset
+il_put "$IL_REQ/story-b.md" '# ent-10442 add footer link\n## Status: pending\n'
+il_is "IL5b heading is case-sensitive: '# ent-10442 …' does not match" "intake-lookup: none (ticket ENT-10442)" "ENT-10442"
+
+# --- AC2: the body is never read for the key; only the FIRST heading is.
+il_reset
+il_put "$IL_REQ/story-c.md" '# Add footer link\n## Status: pending\n\nTracks ENT-10442 in the body.\n# ENT-10442 a second heading\n'
+il_is "IL6 a key only in the body (or a later heading) never matches" "intake-lookup: none (ticket ENT-10442)" "ENT-10442"
+
+# --- AC2: _BACKLOG-* requirements are never matched.
+il_reset
+il_put "$IL_REQ/_BACKLOG-ENT-10442.md" '# ENT-10442 backlog\n'
+il_is "IL7 _BACKLOG-* is never matched (no match line)" "intake-lookup: none (ticket ENT-10442)" "ENT-10442"
+
+# --- AC2: no .supervisor/ at all (fresh repo) ⇒ none, exit 0.
+il_reset; rm -rf "$IL_R/.supervisor"
+il_is "IL8 absent directories add no matches (fresh repo) ⇒ none" "intake-lookup: none (ticket ENT-10442)" "ENT-10442"
+
+# --- AC6: reuse — one live requirement stamped ready.
+il_reset
+il_put "$IL_REQ/ent-10442-ready.md" '# Footer\n## Status: pending\n## Status: ready\n'
+il_is "IL9 reuse: one requirement whose LAST stamp is ready" "match: requirement ready $IL_REQ/ent-10442-ready.md
+intake-lookup: reuse $IL_REQ/ent-10442-ready.md (ticket ENT-10442)" "ENT-10442"
+
+# --- AC7: in_flight — one in-progress job; a live requirement beside it is listed only.
+il_reset
+il_put "$IL_REQ/ent-10442-story.md" '# Footer\n## Status: pending\n'
+il_put "$IL_J/in-progress/2026-12-14-footer.md" '# Supervisor Job: ENT-10442 footer\n'
+il_is "IL10 in_flight: one in-progress job + a live requirement ⇒ in_flight (precedence over reuse)" "match: job in-progress $IL_J/in-progress/2026-12-14-footer.md
+match: requirement pending $IL_REQ/ent-10442-story.md
+intake-lookup: in_flight $IL_J/in-progress/2026-12-14-footer.md (ticket ENT-10442)" "ENT-10442 footer"
+il_reset
+il_put "$IL_J/pending/ent-10442.md" '# Job\n'
+il_is "IL10b in_flight: one pending job alone" "match: job pending $IL_J/pending/ent-10442.md
+intake-lookup: in_flight $IL_J/pending/ent-10442.md (ticket ENT-10442)" "ENT-10442"
+
+# --- AC8: done — a jobs/done brief alone; a done_with_escalation requirement alone; both ⇒ the first by path.
+il_reset
+il_put "$IL_J/done/2026-12-01-ent-10442.md" '# Job\n'
+il_is "IL11 done: a jobs/done brief alone" "match: job done $IL_J/done/2026-12-01-ent-10442.md
+intake-lookup: done $IL_J/done/2026-12-01-ent-10442.md (ticket ENT-10442)" "ENT-10442"
+il_reset
+il_put "$IL_REQ/ent-10442.md" '# Footer\n## Status: pending\n## Status: done_with_escalation (PR #3, merge abc1234)\n'
+il_is "IL11b done: a requirement stamped done_with_escalation (suffixed) reads state done" "match: requirement done $IL_REQ/ent-10442.md
+intake-lookup: done $IL_REQ/ent-10442.md (ticket ENT-10442)" "ENT-10442"
+il_put "$IL_J/done/ENT-10442-b.md" '# Job\n'
+il_is "IL11c done: both listed, the verdict names the first in path order" "match: job done $IL_J/done/ENT-10442-b.md
+match: requirement done $IL_REQ/ent-10442.md
+intake-lookup: done $IL_J/done/ENT-10442-b.md (ticket ENT-10442)" "ENT-10442"
+
+# --- AC9: ambiguous — two live requirements; two live jobs; one unrecognised stamp.
+il_reset
+il_put "$IL_REQ/a-ent-10442.md" '# A\n## Status: pending\n'
+il_put "$IL_REQ/b-ent-10442.md" '# B\n## Status: ready\n'
+il_is "IL12 ambiguous: two live requirements, both listed" "match: requirement pending $IL_REQ/a-ent-10442.md
+match: requirement ready $IL_REQ/b-ent-10442.md
+intake-lookup: ambiguous (ticket ENT-10442)" "ENT-10442"
+il_reset
+il_put "$IL_J/pending/a-ent-10442.md" '# A\n'
+il_put "$IL_J/in-progress/b-ent-10442.md" '# B\n'
+il_put "$IL_REQ/ent-10442.md" '# R\n## Status: pending\n'
+il_is "IL12b ambiguous: two live jobs (precedence over in_flight and reuse)" "match: job in-progress $IL_J/in-progress/b-ent-10442.md
+match: job pending $IL_J/pending/a-ent-10442.md
+match: requirement pending $IL_REQ/ent-10442.md
+intake-lookup: ambiguous (ticket ENT-10442)" "ENT-10442"
+il_reset
+il_put "$IL_REQ/ent-10442.md" '# R\n## Status: in_progress\n'
+il_is "IL12c ambiguous: one requirement with an unrecognised stamp (fails toward asking)" "match: requirement in_progress $IL_REQ/ent-10442.md
+intake-lookup: ambiguous (ticket ENT-10442)" "ENT-10442"
+
+# --- AC10: jobs/failed alone ⇒ none, listed; proposed / parked requirements ⇒ listed, none.
+il_reset
+il_put "$IL_J/failed/ent-10442.md" '# Job\n'
+il_is "IL13 jobs/failed brief alone ⇒ listed, verdict none" "match: job failed $IL_J/failed/ent-10442.md
+intake-lookup: none (ticket ENT-10442)" "ENT-10442"
+il_reset
+il_put "$IL_REQ/a-ent-10442.md" '# A\n## Status: proposed\n'
+il_put "$IL_REQ/b-ent-10442.md" '# B\n## Status: pending\n## Status: parked (owner)\n'
+il_is "IL14 proposed / parked requirements ⇒ listed with their word, verdict none" "match: requirement proposed $IL_REQ/a-ent-10442.md
+match: requirement parked $IL_REQ/b-ent-10442.md
+intake-lookup: none (ticket ENT-10442)" "ENT-10442"
+
+# --- AC11: unreadable — never read as none; precedence over every other verdict.
+il_reset
+il_put "$IL_J/in-progress/ent-10442.md" '# Job\n'
+printf 'not a dir\n' > "$IL_R/$IL_J/pending"
+il_is "IL15 unreadable: jobs/pending exists but is not a directory (beats in_flight)" "match: job in-progress $IL_J/in-progress/ent-10442.md
+intake-lookup: unreadable — $IL_J/pending is not a directory (ticket ENT-10442)" "ENT-10442"
+if [ "$IL_ROOT" = 1 ]; then
+  echo "  SKIP: IL16 / IL16b unreadable — chmod 000 leaves it readable when running as root"
+else
+  il_reset
+  il_put "$IL_J/done/ent-10442.md" '# Job\n'
+  chmod 000 "$IL_R/$IL_J/done"
+  il_is "IL16 unreadable: a chmod 000 jobs/done directory" "intake-lookup: unreadable — $IL_J/done is not readable (ticket ENT-10442)" "ENT-10442"
+  il_reset
+  il_put "$IL_REQ/other.md" '# Other\n'
+  chmod 000 "$IL_R/$IL_REQ/other.md"
+  il_is "IL16b unreadable: a candidate *.md that is not readable" "intake-lookup: unreadable — $IL_REQ/other.md is not readable (ticket ENT-10442)" "ENT-10442"
+  chmod 644 "$IL_R/$IL_REQ/other.md"
+fi
+
+# --- AC1: usage errors exit 1; every verdict exits 0 (asserted by il_is above).
+il_reset
+RUN_OUT="$(cd "$IL_R" && bash "$H" intake-lookup 2>/dev/null)"; IL_RC1=$?
+RUN_OUT="$(cd "$IL_R" && bash "$H" intake-lookup "ENT-1" "extra" 2>/dev/null)"; IL_RC2=$?
+if [ "$IL_RC1" -eq 1 ] && [ "$IL_RC2" -eq 1 ]; then ok "IL17 usage: no prompt ⇒ exit 1; a second argument ⇒ exit 1"
+else no "IL17 usage exits wrong (no arg rc=$IL_RC1, two args rc=$IL_RC2)"; fi
+
+# --- AC1: read-only — the fixture tree's listing is the same before and after a run over every kind.
+il_reset
+il_put "$IL_REQ/a-ent-10442.md" '# A\n## Status: pending\n'
+il_put "$IL_REQ/_BACKLOG-x.md" '# Backlog\n'
+il_put "$IL_J/pending/ent-10442.md" '# J\n'
+il_put "$IL_J/in-progress/x.md" '# X\n'
+il_put "$IL_J/done/ent-10442.md" '# D\n'
+il_put "$IL_J/failed/ent-10442.md" '# F\n'
+IL_BEFORE="$(cd "$IL_R" && find . -print | env LC_ALL=C sort)"
+il "ENT-10442"
+IL_AFTER="$(cd "$IL_R" && find . -print | env LC_ALL=C sort)"
+if [ "$RUN_RC" -eq 0 ] && [ "$IL_BEFORE" = "$IL_AFTER" ] && [ -n "$RUN_OUT" ]; then
+  ok "IL18 read-only: the fixture tree's listing is unchanged by a run"
+else no "IL18 read-only broken (rc=$RUN_RC):\n--- before\n$IL_BEFORE\n--- after\n$IL_AFTER"; fi
+
+# AC13's --help line is checked by the runner's every-run intake.golden check (test-automate-helpers.sh, after
+# the gate_eval cksum), not here: a no-argument run selects group 1 only, which never sources this part.
+
+chmod -R u+rwx "$IL_T" 2>/dev/null; rm -rf "$IL_T"

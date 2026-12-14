@@ -3,6 +3,7 @@
 #:  resolve-folder   <dir>                              # §2 list *.md not done and not proposed|parked
 #:  resolve-backlog  <backlog.md>                       # §2 dependency-ordered items honoring done/✅ markers AND the referenced file's own ## Status: done stamp (is_done); dir-fallback path also skips proposed|parked, per is_not_ready
 #:  queue-confirm    <source> <n> <limit> | --lane-backlog  # §2 "--limit N" gate AUT-QUEUE: `skip — backlog queue <n> ≤ limit <limit>` for a backlog source whose Queue is not longer than --limit (owner decision D1), `skip — lane backlog …` with --lane-backlog, else `ask` (folder/prompt, n > limit, a non-integer, an unknown source: fail toward asking); exit 0 (a missing argument, or any positional beside --lane-backlog, 1)
+#:  intake-lookup    "<prompt>"                         # §2 prompt source, before /product-owner: READ-ONLY lookup of the prompt's leftmost ticket key ([A-Z][A-Z0-9]+-[0-9]+, whole token) in the file names (case-insensitive) and first `# ` headings (case-sensitive) of .supervisor/requirements/*.md (never _BACKLOG-*) and .supervisor/jobs/{pending,in-progress,done,failed}/*.md; one `match: <kind> <state> <path>` line per match, then ONE `intake-lookup: no key|none|reuse <path>|in_flight <path>|done <path>|ambiguous|unreadable — <why>` verdict line (all but `no key` end ` (ticket <KEY>)`); writes nothing; exit 0 (a missing prompt or a 2nd argument, 1)
 
 # resolve-folder <dir> — every *.md NOT marked "## Status: done" and not
 # "## Status: proposed|parked" (sorted).
@@ -147,5 +148,111 @@ resolve_backlog_dir() {
     is_not_ready "$f" && continue
     echo "$f"
   done | env LC_ALL=C sort
+}
+
+# intake-lookup "<prompt>" — SKILL §2 prompt source: before /product-owner writes a story, does
+# existing work already cover the prompt's ticket? READ-ONLY: it writes nothing anywhere.
+# - The key is the FIRST (leftmost) `[A-Z][A-Z0-9]+-[0-9]+` token of the prompt, a URL included
+#    (`…/browse/ENT-10442`). No key ⇒ `intake-lookup: no key` and nothing else; no fuzzy match.
+# - Candidates (paths relative to the cwd, the repo root the engine runs from): the top-level
+#    `*.md` of .supervisor/requirements/ (never `_BACKLOG-*`) and of .supervisor/jobs/<state>/ for
+#    pending, in-progress, done, failed. An absent directory adds nothing (a fresh repo has no
+#    jobs/done/).
+# - A candidate matches when the key is a whole token (not preceded by [A-Za-z0-9], not followed by
+#    [0-9], so ENT-104 never matches ENT-10442) in its file NAME, case-insensitively, or in its first
+#    `# ` heading line, case-sensitively. The body is never read for the key.
+# - Each match prints `match: <kind> <state> <path>`, sorted by path. A job's state is its folder;
+#    a requirement's state is `_il_req_state`'s.
+# - Then ONE verdict line, the first rule that holds:
+#     unreadable — <why>   a directory that exists but is not a listable directory, or an
+#                          unreadable candidate (never read as `none`)
+#     ambiguous            two or more live jobs (pending / in-progress)
+#     in_flight <path>     exactly one live job (live requirements beside it are listed only)
+#     ambiguous            two or more live requirements, or one whose state is not
+#                          pending / ready / none (an unrecognised stamp fails toward asking)
+#     reuse <path>         exactly one live requirement, state pending / ready / none
+#     done <path>          the first done requirement or jobs/done brief, in path order
+#     none                 nothing else (jobs/failed briefs and proposed / parked
+#                          requirements are listed as context only)
+#    each followed by ` (ticket <KEY>)`. Exit 0 on every verdict; anything but exactly one
+#    argument is a usage error (exit 1).
+# _il_req_state <file> — `done` (is_done: done_with_escalation and suffixed stamps too), else
+# `proposed` / `parked` (is_not_ready), else the leading word of the LAST unfenced `## Status:`
+# line (`unknown` when that line has none), else `none` (no stamp at all).
+_il_req_state() {
+  local f="$1" l w
+  if is_done "$f"; then echo done; return 0; fi
+  l="$(status_unfenced "$f")" || l="$(cat "$f" 2>/dev/null)" || l=""
+  if is_not_ready "$f"; then
+    w="$(_il_status_word "$l" notready)"
+    echo "${w:-proposed}"   # is_not_ready held, so one of its two words applies
+    return 0
+  fi
+  w="$(_il_status_word "$l" any)"
+  echo "${w:-none}"
+}
+# _il_status_word <text> <any|notready> — the leading word of the last `## Status:` line in <text>
+# (`unknown` when it has none); with `notready`, of the last line whose word is proposed or parked.
+_il_status_word() {
+  env LC_ALL=C awk -v mode="$2" '
+    /^## Status:/ {
+      s = $0; sub(/^## Status:[[:space:]]*/, "", s)
+      if (mode == "notready") {
+        if (match(s, /^(proposed|parked)([^A-Za-z0-9_]|$)/)) { t = substr(s, 1, RLENGTH); sub(/[^A-Za-z0-9_]$/, "", t); last = t }
+      } else last = match(s, /^[A-Za-z0-9_-]+/) ? substr(s, 1, RLENGTH) : "unknown"
+    }
+    END { if (last != "") print last }' <<<"$1"
+}
+intake_lookup() {
+  [ "$#" -eq 1 ] || die 'intake-lookup: usage: intake-lookup "<prompt>"'
+  local key re d f base hd kind st why="" rows="" tab nlj=0 lj="" nlr=0 nlo=0 lr="" dn=""
+  tab="$(printf '\t')"
+  key="$(env LC_ALL=C awk 'match($0, /[A-Z][A-Z0-9]+-[0-9]+/) { print substr($0, RSTART, RLENGTH); exit }' <<<"${1-}")"
+  if [ -z "$key" ]; then echo "intake-lookup: no key"; return 0; fi
+  re="(^|[^A-Za-z0-9])${key}($|[^0-9])"
+  for d in .supervisor/requirements .supervisor/jobs/pending .supervisor/jobs/in-progress .supervisor/jobs/done .supervisor/jobs/failed; do
+    if [ ! -e "$d" ] && [ ! -L "$d" ]; then continue; fi
+    if [ ! -d "$d" ]; then [ -n "$why" ] || why="$d is not a directory"; continue; fi
+    if [ ! -r "$d" ] || [ ! -x "$d" ]; then [ -n "$why" ] || why="$d is not readable"; continue; fi
+    for f in "$d"/*.md; do
+      [ -f "$f" ] || continue
+      base="${f##*/}"
+      if [ "$d" = .supervisor/requirements ]; then
+        case "$base" in
+          _BACKLOG-*) continue ;;
+        esac
+      fi
+      if [ ! -r "$f" ]; then [ -n "$why" ] || why="$f is not readable"; continue; fi
+      hd="$(env LC_ALL=C awk '/^# / { print; exit }' "$f" 2>/dev/null)" \
+        || { [ -n "$why" ] || why="$f is not readable"; continue; }
+      if env LC_ALL=C grep -qiE -- "$re" <<<"$base" \
+         || { [ -n "$hd" ] && env LC_ALL=C grep -qE -- "$re" <<<"$hd"; }; then
+        if [ "$d" = .supervisor/requirements ]; then kind=requirement; st="$(_il_req_state "$f")"
+        else kind=job; st="${d##*/}"; fi
+        rows="$rows$f$tab$kind$tab$st
+"
+      fi
+    done
+  done
+  if [ -n "$rows" ]; then rows="$(printf '%s' "$rows" | env LC_ALL=C sort)"; fi
+  while IFS="$tab" read -r f kind st; do
+    [ -n "$f" ] || continue
+    printf 'match: %s %s %s\n' "$kind" "$st" "$f"
+    case "$kind:$st" in
+      job:pending|job:in-progress) nlj=$((nlj + 1)); [ -n "$lj" ] || lj="$f" ;;
+      job:done|requirement:done) [ -n "$dn" ] || dn="$f" ;;
+      job:failed|requirement:proposed|requirement:parked) ;;
+      requirement:pending|requirement:ready|requirement:none) nlr=$((nlr + 1)); [ -n "$lr" ] || lr="$f" ;;
+      requirement:*) nlr=$((nlr + 1)); nlo=$((nlo + 1)) ;;
+    esac
+  done <<<"$rows"
+  if [ -n "$why" ]; then echo "intake-lookup: unreadable — $why (ticket $key)"
+  elif [ "$nlj" -ge 2 ]; then echo "intake-lookup: ambiguous (ticket $key)"
+  elif [ "$nlj" -eq 1 ]; then echo "intake-lookup: in_flight $lj (ticket $key)"
+  elif [ "$nlr" -ge 2 ] || [ "$nlo" -ge 1 ]; then echo "intake-lookup: ambiguous (ticket $key)"
+  elif [ "$nlr" -eq 1 ]; then echo "intake-lookup: reuse $lr (ticket $key)"
+  elif [ -n "$dn" ]; then echo "intake-lookup: done $dn (ticket $key)"
+  else echo "intake-lookup: none (ticket $key)"
+  fi
 }
 
