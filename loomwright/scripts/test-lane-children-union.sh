@@ -18,12 +18,15 @@
 #   LU3  the driver's FINALIZE read (live L3, supervisor-next-step.sh's call shape): workers split across the old
 #        coordinator dir, an earlier lane dir and the kept dir settle; --agent-id reads the same union
 #   LU4  still fail-CLOSED: a worker with no terminal row anywhere; a terminal row only in ANOTHER lane's dir, in a
-#        group-writable dir, in a non-session log of a coordinator dir, under a gate dir not named for the lane, or
-#        for a checkout that is not a lane — each stays unsettled; the checked id set never grows
+#        group-writable dir, in a non-session log of a coordinator dir, or under a gate dir not named for the lane —
+#        each stays unsettled; the checked id set never grows. A checkout that is not a lane gets no lane read
+#        (lane_logs 0); a log beside its session log naming the expected id is still read, as one of the job's
+#        sessions (job_logs — check-children-settled.sh "THE JOB'S SESSIONS", test-resumed-session-children-union.sh)
 #   LU5  host mode off, a lane clone: the resumed session's Claude-session log in the lane's .supervisor/logs counts
 #   LU6  MUTATION CONTROL: a copy of the checker with the union switched off turns LU3 back to unsettled
 #   LU7  the session log never written (only the lane's other logs exist): --all --expect-id and --agent-id settle
-#        from them; --all alone stays no_identity_rows; the inverse (no lane) keeps the old missing-log answers
+#        from them; --all alone stays no_identity_rows; the inverse (no lane) reads no lane log — the sibling log
+#        naming the expected id settles as a job log, and write-marker still refuses session_log_missing
 #
 # ok()/bad() counters, "RESULT: N passed, M failed" tail, exit 1 on any failure; fixtures in mktemp -d; no network.
 # bash 3.2 / BSD userland safe.
@@ -193,7 +196,8 @@ R="$(join "$CCS" "$L3" "$STH/session-378" "$S3" --all --expect-id "$W7")"
 check "LU4f a gate dir not named for the lane (a coordinator's own dir) reads only its own log" "$(st "$R"):$(uns "$R")" "unsettled:$W7"
 mv "$L3/.supervisor/lane.json" "$T/l3-lane.json"
 R="$(join "$CCS" "$L3" "$K3" "$S3" --all --expect-id "$W7")"
-check "LU4g a checkout that is not a lane (no lane.json) reads only its own log" "$(st "$R"):$(uns "$R")" "unsettled:$W7"
+check "LU4g a checkout that is not a lane (no lane.json): no lane read; only its gate dir's logs naming the expected id (job_logs)" \
+  "$(st "$R"):$(printf '%s' "$R" | jq -r '(.lane_logs // 0|tostring) + "/" + (.job_logs // 0|tostring)')" "settled:0/1"
 mv "$T/l3-lane.json" "$L3/.supervisor/lane.json"
 # the id set never grows: a child with only an identity row in another log is not added to --all
 rows "$K3/logs/cc-other.jsonl" cc-other a5555555555555555 lost
@@ -209,7 +213,8 @@ R="$(join "$CCS" "$L5" "" "$S5" --all --expect-id "$W9")"
 check "LU5 host mode off: the resumed session's Claude-session log in the lane's .supervisor/logs settles" "$(st "$R")" settled
 rm "$L5/.supervisor/lane.json"
 R="$(join "$CCS" "$L5" "" "$S5" --all --expect-id "$W9")"
-check "LU5b … a checkout that is not a lane: unchanged, only the session log (unsettled)" "$(st "$R"):$(uns "$R")" "unsettled:$W9"
+check "LU5b … a checkout that is not a lane: no lane read; the sibling log naming the expected id is a job log" \
+  "$(st "$R"):$(printf '%s' "$R" | jq -r '(.lane_logs // 0|tostring) + "/" + (.job_logs // 0|tostring)')" "settled:0/1"
 
 # ---- LU7: the session log itself never written; only the lane's other logs hold the rows ----------------------
 # (the run's first session died before its first row; the resumed session logged under its own Claude session id)
@@ -238,9 +243,11 @@ marker "$L7" "$K7"
 check "LU7i … not a lane, no session log: write-marker refuses session_log_missing, unchanged" \
   "$M_RC:$(printf '%s' "$M_OUT" | jq -r '.reason')" "1:session_log_missing"
 R="$(join "$CCS" "$L7" "$K7" "$S7" --agent-id "$W70")"
-check "LU7d inverse — no session log and no lane: --agent-id unsettled, unchanged" "$(st "$R")" unsettled
+check "LU7d inverse — no session log and no lane: no lane read; --agent-id settles from the job log naming it" \
+  "$(st "$R"):$(printf '%s' "$R" | jq -r '(.lane_logs // 0|tostring) + "/" + (.job_logs // 0|tostring)')" "settled:0/1"
 R="$(join "$CCS" "$L7" "$K7" "$S7" --all --expect-id "$W70")"
-check "LU7e … --all --expect-id unsettled, unchanged" "$(st "$R"):$(uns "$R")" "unsettled:$W70"
+check "LU7e … --all --expect-id: no lane read, the job log settles it (test-resumed-session-children-union.sh)" \
+  "$(st "$R"):$(printf '%s' "$R" | jq -r '(.lane_logs // 0|tostring) + "/" + (.job_logs // 0|tostring)')" "settled:0/1"
 R="$(join "$CCS" "$L7" "$K7" "$S7" --all)"
 check "LU7f … --all alone: no_identity_rows, unchanged" "$(st "$R")" no_identity_rows
 mv "$T/l7-lane.json" "$L7/.supervisor/lane.json"

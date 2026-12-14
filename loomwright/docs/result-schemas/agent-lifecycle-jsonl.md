@@ -285,6 +285,19 @@ ids checked never grow — `--all` still takes them from the session log's ident
 the output carries an additive `"lane_logs": N` (diagnostic only). Pinned by
 `scripts/test-lane-children-union.sh`.
 
+**The job's sessions (any checkout, lane or not):** a Supervisor phase that died and was resumed with
+`/supervisor --continue` (by hand, or by `/automate --resume`'s died-phase resume) is a new Claude Code
+session, so the workers that finished before the death have their rows in the dead session's log, beside
+the resumed one. The join also reads, as terminal evidence only, every other `*.jsonl` in the session
+log's own dir (host mode off: the run root's `.supervisor/logs/`; host mode: `<gate dir>/logs/`, only when
+that dir is private, and only files owned by this user) that holds a row whose `agent_id` is one of the
+job's recorded workers — the `--expect-id` ids (FINALIZE point 5 and `write-marker` pass `## Worker
+Results`'s ids) or `--agent-id`'s id. `--all` without `--expect-id` is unchanged, a sibling log naming none
+of those ids is not read, and the ids checked never grow: a recorded worker with no terminal row anywhere
+stays `unsettled`. When any such log was read the output carries an additive `"job_logs": N` (diagnostic
+only; a log the lane read already found counts under `lane_logs` alone). Pinned by
+`scripts/test-resumed-session-children-union.sh`.
+
 `ended_without_result` / `ended_without_result_ids` (the same reader-derived state defined above: a
 NON-REJECTED terminal row that is a `subtask_complete` with `result_block_present: false`, an
 `agent_lifecycle: failed` row, or — only when none of those nor a `token_ledger` row exists — an
