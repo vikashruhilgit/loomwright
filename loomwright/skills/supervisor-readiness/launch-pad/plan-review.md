@@ -26,7 +26,12 @@ attempt = 0
 max_attempts = 3
 
 loop:
-  cap = plan-review-cap.sh next --spent attempt ...   # action 1d; exhausted ⇒ no spawn
+  cap = plan-review-cap.sh next --spent attempt ...   # action 1d, before EVERY spawn
+  if cap starts with "exhausted":
+    → spawn nothing; take the exhausted path for the latest decision
+      (refine-save.md: PASS ⇒ action 3 save, at-floor issues deferred;
+       FAIL or NEEDS_HUMAN ⇒ action 4 LP-FAIL), and leave the loop
+  # cap is "review N/3" or "confirm 4/3 owner_resolved=<gate>"
   attempt += 1
   result = spawn_plan_reviewer(brief, claude_md_context, source_requirement)
 

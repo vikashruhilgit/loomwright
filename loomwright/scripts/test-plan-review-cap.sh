@@ -13,7 +13,8 @@
 #       answer; with a HIGH / BLOCKING / unknown severity; when an owner answer already used it.
 #   H.  hard ceiling: no input spawns a 5th review, and a 4th only on the confirming path.
 #   C.  refusals: exit 2, empty stdout, a reason.
-#   P.  prose wiring: plan-review.md and refine-save.md decide through `plan-review-cap.sh next`.
+#   P.  prose wiring: plan-review.md and refine-save.md decide through `plan-review-cap.sh next`, and
+#       the Retry loop pseudocode spawns nothing when it prints `exhausted`.
 #   K.  MUTATION CONTROLS against COPIES: dropping the severity guard, the ceiling guard, or
 #       raising MAX_ATTEMPTS each turn a case red.
 
@@ -151,6 +152,15 @@ if grep -q 'confirming review' "$LP_DIR/refine-save.md" 2>/dev/null; then
   ok "P refine-save.md action 2b names the confirming review"
 else
   no "P refine-save.md action 2b does not name the confirming review"
+fi
+
+# the Retry loop pseudocode gates the spawn on the cap line, never computes it and spawns anyway
+loopblk="$(awk '/^loop:$/{on=1} on{print} on && /spawn_plan_reviewer\(/{exit}' "$LP_DIR/plan-review.md" 2>/dev/null)"
+if printf '%s\n' "$loopblk" | grep -q 'if cap starts with "exhausted":' \
+   && printf '%s\n' "$loopblk" | grep -q 'spawn nothing'; then
+  ok "P plan-review.md Retry loop skips the spawn when the cap prints exhausted"
+else
+  no "P plan-review.md Retry loop does not gate spawn_plan_reviewer on the cap"
 fi
 
 # K — mutation controls against copies
