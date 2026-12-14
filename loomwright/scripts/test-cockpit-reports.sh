@@ -10,9 +10,12 @@
 #   (R)  each report exits 0 and prints its declared format: one JSON object (`json`), or JSONL whose every line
 #        is an object (`jsonl`); no top-level `error` string (Studio reads that as unreadable)
 #   (V)  a declared schema_version equals the output's; a null one means the output carries none
-#   (F)  every `check.fields` pointer resolves to a value of its declared type (`a|b` = either)
-#   (S)  every signal's field resolves in its report's output, numeric for gt/gte/lt/lte, an array, object or
-#        string for empty/non_empty, and a scalar for eq/ne
+#   (J)  the one RFC 6901 resolver (ptr_get) F and S use: on a literal document, an array index resolves, a
+#        numeric segment on an object is a key, `~1` is `/`, and a step that does not apply is null
+#   (F)  every `check.fields` pointer resolves (RFC 6901: a numeric segment indexes an array) to a value of its
+#        declared type (`a|b` = either)
+#   (S)  every signal's field resolves (RFC 6901: array indices resolve) in its report's output, numeric for
+#        gt/gte/lt/lte, an array, object or string for empty/non_empty, and a scalar for eq/ne
 #   (H)  a report declared host_mode_safe: true leaves `git status --porcelain --ignored` unchanged
 #   (A)  each action's args, its placeholders filled with a path that is not a run file and dummy values, are
 #        accepted by the script's own parser (no usage error, exit 2) and write nothing in the checkout
@@ -62,6 +65,24 @@ snapshot() {
 # jtype VALUE-JSON — prints the JSON type name of one value
 jtype() { jq -r 'type' <<<"$1"; }
 
+# PTR_GET — the ONE RFC 6901 resolver legs F, S and J use: split on `/`, unescape `~1` then `~0`; a segment
+# `0` or `[1-9][0-9]*` indexes an array, any segment is a key of an object; a step that does not apply (a
+# word on an array, an index past the end, a scalar) is null, never a jq error. `"" | split("/")` is [] in jq,
+# so the tail is split with a trailing `/` added and its last element dropped (`/` is the key "").
+PTR_GET='def ptr_get($p): if $p == "" then . else
+  reduce (($p[1:] + "/") | split("/") | .[:-1][] | gsub("~1"; "/") | gsub("~0"; "~")) as $k (.;
+    if type == "array" then (if ($k | test("^(0|[1-9][0-9]*)$")) then .[$k | tonumber] else null end)
+    elif type == "object" then .[$k] else null end) end;'
+
+# (J) the resolver itself, on a literal document: array indices resolve, a numeric segment on an object is a
+# key, `~1` is `/`, and a step that does not apply is null
+jdoc='{"a":[{"b":1}],"0":{"x":2},"c/d":3}'
+for jcase in '/a/0/b 1' '/0/x 2' '/c~1d 3' '/a/x null' '/a/5/b null'; do
+  jp="${jcase%% *}"; jwant="${jcase#* }"
+  jgot="$(jq -c --arg p "$jp" "$PTR_GET"' ptr_get($p)' <<<"$jdoc" 2>&1)"
+  [ "$jgot" = "$jwant" ] && ok "J  ptr_get $jp is $jwant" || no "J  ptr_get $jp is $jgot, want $jwant"
+done
+
 i=0
 while [ "$i" -lt "$nrep" ]; do
   r="$(jq -c ".reports[$i]" "$SRC")"; i=$((i + 1))
@@ -104,7 +125,7 @@ while [ "$i" -lt "$nrep" ]; do
   while IFS=$'\t' read -r ptr want_t; do
     [ -n "$ptr" ] || continue
     for d in "${docs[@]}"; do
-      v="$(jq -c --arg p "$ptr" 'getpath($p | ltrimstr("/") | split("/") | map(gsub("~1"; "/") | gsub("~0"; "~")))' <<<"$d")"
+      v="$(jq -c --arg p "$ptr" "$PTR_GET"' ptr_get($p)' <<<"$d")"
       t="$(jtype "$v")"
       case "|$want_t|" in *"|$t|"*) ok "F  $name $ptr is $t" ;; *) no "F  $name $ptr is $t, declared $want_t" ;; esac
     done
@@ -113,7 +134,7 @@ while [ "$i" -lt "$nrep" ]; do
   # (S) the signals that read this report
   while IFS=$'\t' read -r sid ptr op; do
     [ -n "$sid" ] || continue
-    v="$(jq -c --arg p "$ptr" 'getpath($p | ltrimstr("/") | split("/") | map(gsub("~1"; "/") | gsub("~0"; "~")))' <<<"${docs[0]}")"
+    v="$(jq -c --arg p "$ptr" "$PTR_GET"' ptr_get($p)' <<<"${docs[0]}")"
     t="$(jtype "$v")"
     case "$op" in
       gt|gte|lt|lte) want_t="number" ;;

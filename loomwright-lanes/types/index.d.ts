@@ -45,6 +45,9 @@ export type LaneRow = {
   ended_at?: string | null
   /** How a removed lane ended: `done` (closed out), `removed` (taken out unfinished), `abandoned`; null for a live lane. */
   outcome?: 'done' | 'removed' | 'abandoned' | null
+  /** A lane reading `merged` because the owner merged its PR by hand: `closing` (the next fleet-closeout closes it out),
+   *  `held` (waiting on the owner's AUT-MERGED answer) or `kept` (the owner kept it open) — `held` / `kept` have not landed; null otherwise. */
+  hand_merged?: 'closing' | 'held' | 'kept' | null
   /** The seven-step rail (pick · plan · build · heal · drain · decide · merge), or null. */
   timeline?: LaneTimeline | null
 }

@@ -106,7 +106,23 @@
 #     Touches — outside / inside / unknown / unreadable (fail CLOSED: every brief path), companions included,
 #     changelog.d/ exempt, _lanes_declared's LD_TOUCHES contract kept; one mutation control per Pin mutations row
 #   E890 an escalated / failed / drain_died lane whose PR closed unmerged reads `gone` and lane-remove --abandon
-#     records + pushes it; OPEN / hand-MERGED / unreadable keep the park; rate_limit untouched; mutation control
+#     records + pushes it; OPEN / unreadable keep the park; hand-MERGED reads `merged` naming the park (E890b/c/m2);
+#     rate_limit untouched; mutation control; a died lane reads its PR: MERGED ⇒ merged, OPEN ⇒ died unchanged (E890s-u)
+#   HM a lane whose PR the owner merged by hand closes out (04): escalated / failed / drain_died parks, a died lane
+#     and a stalled one whose PR is adopted from its branch — lane-status merged + reason, ONE hand-merged line
+#     (dismissed findings counted), closed out / checked off / removed, the wave lock released; commits the merged
+#     head leaves out ⇒ AUT-MERGED hold (marker in the lanes root, lane-status names it), lane-handmerge-decide
+#     close ⇒ a verified salvage bundle, then the close-out (the kept branch dropped, closeout re-run); lane-status
+#     --json hand_merged closing / held (HM1e, HM3g); the AUT-MERGED markers read leaks: none at wave close (HM5d)
+#   HN today's outputs beat a hand merge: OPEN waits, CLOSED is gone, meta-push-failed / closeout leftover markers
+#     win; the owner's keep waits (hand_merged kept, its wave stays open — HN9b); decide with no hold,
+#     lane-convert-ready without --hand-merged and on an OPEN PR refuse
+#   HO the hand-merged fail-closed branches: a merged head the lane clone does not hold ⇒ the second AUT-MERGED
+#     hold wording, lane-convert-ready --hand-merged refuses it, close bundles the branch's commits not on origin
+#     (HO1-HO5); a failed / headless merged-head read ⇒ `waiting — <lane> hand-merged: <why>` (HO2/HO3); a bundle
+#     changed after the decision re-holds (HO6); decide on a PR no longer MERGED refuses (HO7); keep ⇒ waits, then
+#     close ⇒ closed out (HO8/HO10/HO13); _lanes_hm_drop keeps the branch when its tip moves / bundle breaks after
+#     the gate (HO11/HO12); lane-remove passes an unpushed branch only when the bundle holds every commit (HO9c/HO13b)
 #   SJ lane-status JSON for the Orca panel (09-status-json): run_status / active / park_reason / hold on --json, --list
 #     [--json] [--root] [--all], --inbox --json, --resources --json — committed goldens under
 #     fixtures/lane-status-json/ + the run_status mutation control

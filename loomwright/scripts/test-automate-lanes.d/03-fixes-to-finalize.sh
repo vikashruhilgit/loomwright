@@ -408,8 +408,9 @@ e9_rf "$RFE9" 1 "$RE9" "$PRE9" escalated escalated
 check "E890a escalated + PR OPEN ⇒ still escalated, PR read as awaiting_merge" \
   "$(STUB_PR_STATE=OPEN e9_read L1 | cut -d'|' -f1-2)" "escalated|awaiting_merge"
 out="$(STUB_PR_STATE=MERGED e9_read L1)"
-check "E890b escalated + PR merged by hand ⇒ keeps the escalated park (never auto-read merged)" "$(printf '%s' "$out" | cut -d'|' -f1-2)" "escalated|merged"
-has "E890c … and the reason sends it to a human" "$out" "PR merged outside the run while parked escalated"
+check "E890b escalated + PR merged by hand ⇒ reads merged (the next fleet-closeout closes it out)" "$(printf '%s' "$out" | cut -d'|' -f1-2)" "merged|merged"
+check "E890c … and the reason names the park and the close-out, never a human check" "$(printf '%s' "$out" | cut -d'|' -f3-)" \
+  "PR merged outside the run while parked escalated — the next fleet-closeout closes the lane out"
 check "E890d escalated + PR unreadable ⇒ fails toward escalated, never gone" \
   "$(E9_GH="$T/e9-gh-fail" e9_read L1 | cut -d'|' -f1)" "escalated"
 check "E890e escalated + PR CLOSED unmerged ⇒ gone" "$(STUB_PR_STATE=CLOSED e9_read L1)" "gone|gone|PR closed unmerged"
@@ -437,6 +438,8 @@ for pk in failed drain_died; do
   e9_rf "$RFE92" 2 "$RE92" "$PRE92" "$pk" "$pk"
   check "E890l $pk + PR CLOSED unmerged ⇒ gone" "$(STUB_PR_STATE=CLOSED e9_read L2 | cut -d'|' -f1)" gone
   check "E890m $pk + PR OPEN ⇒ keeps the $pk park" "$(STUB_PR_STATE=OPEN e9_read L2 | cut -d'|' -f1)" "$pk"
+  check "E890m2 $pk + PR merged by hand ⇒ merged, the park named" "$(STUB_PR_STATE=MERGED e9_read L2)" \
+    "merged|merged|PR merged outside the run while parked $pk — the next fleet-closeout closes the lane out"
 done
 e9_rf "$RFE92" 2 "$RE92" "$PRE92" rate_limit rate_limit
 check "E890n rate_limit (resumable, not ended) + PR CLOSED ⇒ keeps rate_limit" "$(STUB_PR_STATE=CLOSED e9_read L2 | cut -d'|' -f1)" rate_limit
@@ -455,3 +458,13 @@ check "E890q mutation: escalated + PR CLOSED reads escalated (the #890 bug)" \
   "$(E9_S="$MUT/automate-lanes.sh" STUB_PR_STATE=CLOSED e9_read L2 | cut -d'|' -f1)" escalated
 out="$(E9_S="$MUT/automate-lanes.sh" STUB_PR_STATE=CLOSED e9 lane-remove "$LE92" --abandon 2>&1)"; rc=$?
 check "E890r mutation: lane-remove --abandon refuses and keeps the lane" "$rc:$([ -d "$LE92" ] && echo kept || echo removed)" "1:kept"
+# E890s a dead lane (process gone, run file still running) reads its recorded PR: MERGED ⇒ merged naming the
+# dead state; OPEN ⇒ today's died classification and reason, unchanged.
+printf '# Automate Run: %s-L2\n\n## Status: running\n\n## Queue\n- [ ] %s\n\n## Current\n- item: %s | status: running | pr: %s | branch: feature/e890\n- pause_reason: null\n\n## Progress\n' \
+  "$PARENT9E" "$RE92" "$RE92" "$PRE92" > "$RFE92"
+printf 'died_at\t2026-11-11T00:00:00Z\n' > "$LR9E/L2.died"
+check "E890s died + PR merged by hand ⇒ merged, the dead state named" "$(STUB_PR_STATE=MERGED e9_read L2)" \
+  "merged|merged|PR merged outside the run while the lane was died — the next fleet-closeout closes the lane out"
+check "E890t died + PR OPEN ⇒ still died, today's reason" "$(STUB_PR_STATE=OPEN e9_read L2 | cut -d'|' -f1-2)" "died|null"
+has "E890u … reason unchanged" "$(STUB_PR_STATE=OPEN e9_read L2)" "process exited with no terminal result (2026-11-11T00:00:00Z)"
+rm -f "$LR9E/L2.died"

@@ -83,9 +83,14 @@ const WAITING = new Set(['awaiting_input', 'answer_pending', 'scope_hold'])
 const PARKED = new Set(['ready_for_release', 'awaiting_merge'])
 const TROUBLE = new Set(['stalled', 'died', 'lost_to_reset', 'missing', 'blocked_launch', 'gone', 'escalated', 'failed', 'rate_limit', 'drain_died', 'no_pr_stop', 'abandoned'])
 
-/** Its item landed: merged, or closed out (and removed) as done. */
+/** A hand-merged lane waiting on the owner's AUT-MERGED answer (`held`) or kept open by it (`kept`): its PR merged, but the lane did not land. */
+function handHeld(l: LaneRow): boolean {
+  return l.hand_merged === 'held' || l.hand_merged === 'kept'
+}
+
+/** Its item landed: merged (never a held or kept hand-merged lane), or closed out (and removed) as done. */
 function landed(l: LaneRow): boolean {
-  return l.state === 'merged' || l.state === 'done' || l.outcome === 'done'
+  return (l.state === 'merged' && !handHeld(l)) || l.state === 'done' || l.outcome === 'done'
 }
 
 /** No longer part of the work: landed, or taken out of the wave (removed, abandoned). Drawn as one compact row. */
@@ -95,7 +100,7 @@ function finished(l: LaneRow): boolean {
 
 function glyph(l: LaneRow): string {
   if (l.state === 'running') return '▶'
-  if (WAITING.has(l.state)) return '❓'
+  if (WAITING.has(l.state) || handHeld(l)) return '❓'
   if (TROUBLE.has(l.state)) return '⚠'
   if (l.state === 'held_for_load') return '⏸'
   return '■'
@@ -105,7 +110,7 @@ type Tone = 'success' | 'error' | 'warning' | 'suggestion' | 'subtle' | undefine
 
 function tone(l: LaneRow): Tone {
   if (l.state === 'running') return 'suggestion'
-  if (WAITING.has(l.state) || l.state === 'held_for_load') return 'warning'
+  if (WAITING.has(l.state) || l.state === 'held_for_load' || handHeld(l)) return 'warning'
   if (TROUBLE.has(l.state)) return 'error'
   if (['ready_for_release', 'awaiting_merge', 'merged', 'done'].includes(l.state)) return 'success'
   return undefined
@@ -131,6 +136,8 @@ function label(l: LaneRow): string {
   if (l.state === 'awaiting_input') return 'waiting for you'
   if (l.state === 'answer_pending') return 'answer held'
   if (PARKED.has(l.state)) return 'ready to merge'
+  if (l.hand_merged === 'held') return 'merged by hand · waiting for you'
+  if (l.hand_merged === 'kept') return 'merged by hand · kept open'
   return l.state.replace(/_/g, ' ')
 }
 
