@@ -463,7 +463,7 @@ _lanes_last_dated() {
 _lanes_lane_json() {
   local lane="$1" path="$2" item="$3" run="$4" pid="$5" st="$6" sid="$7" ts="$8" llu="$9" why="${10}" now="${11}" ci="${12}" apf="${13:-}"
   local fcpr="${14:-}" sup sv="" oc="" ended="" tst
-  local root log died rf status pause pr lp pd state reason="" held="" qs nq pk prs="" le be rdf rds="" rdsum="" lm la cij rs
+  local root log died rf status pause pr lp pd state reason="" held="" qs nq pk prs="" le be rdf rds="" rdsum="" lm la cij rs hpr
   root="$(dirname "$path")"; log="$root/$lane.stream.log"; died="$root/$lane.died"
   sup="$path/.supervisor"
   case "$ts" in
@@ -516,12 +516,13 @@ _lanes_lane_json() {
       elif [ "$nq" -gt 0 ]; then state=awaiting_input; reason="question $(jq -r '.[0].id' <<<"$qs")"
       elif pk="$(_lanes_parked "$status" "$pause")"; then
         state="$pk"; [ "$pk" = no_pr_stop ] && reason="$(_lanes_no_pr_stop_cause "$rf") — no PR and nothing to continue: the owner refines the requirement, then lane-scope-decide $lane defer | drop"
-        # Every PR-carrying park reads its live PR (#890): CLOSED ⇒ gone (what --abandon records); MERGED ⇒ merged for READY parks only.
+        # Every PR-carrying park reads its live PR (#890): CLOSED ⇒ gone (what --abandon records); MERGED ⇒ merged
+        # (a non-READY park keeps its park in the reason, or the AUT-MERGED hold / keep reason: handmerge.sh).
         if [ -n "$(_lanes_dash "$pr")" ]; then
           case "$pk" in
             awaiting_merge|ready_for_release|escalated|failed|drain_died)
               prs="$(bash "$HELPERS" reconcile-item "$pr" "$pk" 2>/dev/null | head -1)"
-              case "$prs:$pk" in merged:awaiting_merge|merged:ready_for_release) state=merged ;; merged:*) reason="PR merged outside the run while parked $pk — a human checks it before closing the lane out" ;; gone:*) state=gone; reason="PR closed unmerged" ;; awaiting_merge:*) ;; *) prs="" ;; esac ;;
+              case "$prs:$pk" in merged:awaiting_merge|merged:ready_for_release) state=merged ;; merged:*) state=merged; reason="$(_lanes_hm_reason "$root" "$lane")"; [ -n "$reason" ] || reason="PR merged outside the run while parked $pk — the next fleet-closeout closes the lane out" ;; gone:*) state=gone; reason="PR closed unmerged" ;; awaiting_merge:*) ;; *) prs="" ;; esac ;;
           esac
         fi
       elif be="$(_lanes_boot_epoch)" && le="$(_lanes_epoch "$(_lanes_dash "$llu")")" && [ "$be" -gt "$le" ]; then
@@ -532,7 +533,13 @@ _lanes_lane_json() {
         state=running; reason="resuming after answer $rs"
       else
         state=stalled; reason="$(_lanes_stalled_reason "$path" "$run" "$rf" "$(_lanes_dash "$pr")" "$log" "$now")"
-      fi ;;
+      fi
+      # A dead lane whose recorded (or adoptable) PR the owner merged by hand reads merged; any other PR state keeps it.
+      case "$state" in died|stalled|lost_to_reset) hpr="$(_lanes_hm_pr "$path" "$root" "$lane" "$rf" "$(_lanes_dash "$pr")")"
+        [ -n "$hpr" ] && [ "$(bash "$HELPERS" reconcile-item "$hpr" "$state" 2>/dev/null | head -1)" = merged ] && prs=merged
+        if [ "$prs" = merged ]; then reason="$(_lanes_hm_reason "$root" "$lane")"
+          [ -n "$reason" ] || reason="PR merged outside the run while the lane was $state — the next fleet-closeout closes the lane out"; state=merged; fi ;;
+      esac ;;
   esac
   fi
   case "$state" in
@@ -565,14 +572,14 @@ _lanes_lane_json() {
     --arg llu "$(_lanes_dash "$llu")" --arg status "$(_lanes_dash "$status")" --arg pause "$(_lanes_dash "$pause")" \
     --arg pr "$(_lanes_dash "$pr")" --arg prs "$prs" --arg lp "$(_lanes_dash "$lp")" --arg lm "$lm" --arg la "$la" \
     --argjson qs "$qs" --argjson ci "$cij" --arg held "$held" --arg rdf "$rdf" --arg rds "$rds" --arg rdsum "$rdsum" \
-    --arg br "$(_lanes_dash "$rbr")" --arg prsrc "$(_lanes_dash "$prsrc")" --arg lph "$(jq -r '.phase // empty' <<<"$lv" 2>/dev/null)" --arg oc "$oc" --arg ended "$ended" \
+    --arg br "$(_lanes_dash "$rbr")" --arg prsrc "$(_lanes_dash "$prsrc")" --arg lph "$(jq -r '.phase // empty' <<<"$lv" 2>/dev/null)" --arg oc "$oc" --arg ended "$ended" --arg hm "$(_lanes_hm_kind "$state" "$reason" "$root" "$lane")" \
     'def n: if . == "" then null else . end;
      {lane: $lane, path: $path, item: $item, run_id: $run, state: $state, reason: $reason, pid: ($pid | n),
       session_id: ($sid | n), last_launch_utc: ($llu | n), run_status: ($status | n), pause_reason: ($pause | n),
       pr: ($pr | n), pr_state: ($prs | n), branch: ($br | n), last_progress: $lp, last_actions: ($la | split("\n") | map(select(. != ""))),
       last_message: $lm, questions: $qs, ci_slot: $ci, held_for_load: ($held | n),
       readiness: (if $rds == "" then null else {score: $rds, summary: $rdsum, file: $rdf} end), policy: $pdg,
-      started_at: ($tl.started_at // ($llu | n)), ended_at: ($ended | n), outcome: ($oc | n), timeline: $tl, pr_source: ($prsrc | n), live_phase: ($lph | n)}'
+      started_at: ($tl.started_at // ($llu | n)), ended_at: ($ended | n), outcome: ($oc | n), timeline: $tl, pr_source: ($prsrc | n), live_phase: ($lph | n), hand_merged: ($hm | n)}'
 }
 
 # _lanes_status_doc <table> <parent> <primary> — the full lane-status JSON document.
@@ -599,7 +606,7 @@ _lanes_status_doc() {
   # waves: every wave PR this run opened, oldest first, read from wave-build's `## Progress` record
   # (`<ts> wave built: <branch> — PR <url> (lanes: L1 PR #n, …; …)`; a hand-built wave writes the same line,
   # its timestamp sometimes left out). No gh call: lane-status is polled, so the PR's own state is not read
-  # here — a wave's `state` is `merged` once every lane it names is merged or closed out as done (a lane PR
+  # here — a wave's `state` is `merged` once every lane it names is merged (never a `hand_merged` held / kept one) or closed out as done (a lane PR
   # reads merged only once the wave PR landed it), `open` otherwise, null when the line names no lanes.
   # next_wave: the lanes no built wave names yet and still in the table's live states — the wave being
   # worked now — numbered one past the last built wave; null in single-lane mode (`- parallel: 1`).
@@ -630,7 +637,7 @@ _lanes_status_doc() {
     --arg hint "$hint" --arg mp "$(_lanes_trip_live "$primary/.supervisor/automate/$parent.memory-pressure" && echo true || echo false)" \
     --arg single "$(_lanes_single_parent "$prf" && echo true || echo false)" \
     '. as $L
-     | def landed: .state == "merged" or .state == "done" or .outcome == "done";
+     | def landed: (.state == "merged" and .hand_merged != "held" and .hand_merged != "kept") or .state == "done" or .outcome == "done";
      ([$wv[].lanes[]]) as $built
      | ([$L[] | select(.lane as $x | ($built | index($x)) == null) | select(.state != "removed" and .state != "abandoned")]) as $rest
      | {schema_version: 1, parent_run_id: $parent, primary: $primary, generated_at: $at,

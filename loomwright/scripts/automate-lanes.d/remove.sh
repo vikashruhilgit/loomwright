@@ -154,7 +154,9 @@ _lanes_remove_refusals() {
   for b in $heads; do
     u="$(git -C "$LN_DIR" rev-list --count "$b" --not --remotes=origin 2>/dev/null)" || u=""
     case "$u" in ''|*[!0-9]*) _refuse "branch $b: unpushed-commit count unreadable"; return 1 ;; esac   # UNPUSHED-UNREADABLE
-    [ "$u" -gt 0 ] && { _refuse "branch $b has $u commit(s) not on origin"; return 1; }
+    # a hand-merged lane's left-out commits pass ONLY when the owner's verified AUT-MERGED `close` salvage
+    # bundle holds every one of them (handmerge.sh _lanes_hm_bundled); any other unpushed commit refuses
+    [ "$u" -gt 0 ] && ! _lanes_hm_bundled "$LN_ROOT" "$L" "$LN_DIR" "$b" && { _refuse "branch $b has $u commit(s) not on origin"; return 1; }
   done
   # <<< unpushed-commit check
   return 0
@@ -359,7 +361,7 @@ _lanes_abandon_meta() {
   echo "lane-remove: $L abandoned — $out"
 }
 
-# lane-convert-ready <lane_dir> [--cleanup auto|ask] — the wave-end `ready_for_release` → `awaiting_merge` conversion: the
+# lane-convert-ready <lane_dir> [--cleanup auto|ask] [--hand-merged] — the wave-end `ready_for_release` → `awaiting_merge` conversion: the
 # coordinator's one run-file write into a launched lane, and it PUSHES the lane's metadata, so the
 # primary's next meta pull reads awaiting_merge and lane-remove's metadata check (`meta-sync status`)
 # can pass. Under the lane's launch lock (no launch or resume can start mid-conversion). Refusals (exit
@@ -400,6 +402,13 @@ _lanes_abandon_meta() {
 # never closed out on an unsettled close-out. A failed push ⇒
 # `lane-convert-ready: FAILED — …` and exit 2 (re-run to retry). The last line names the state the lane reads afterwards: `converted <lane> to awaiting_merge` on the
 # conversion, `<lane> reads <status> / <pause_reason> (a re-run converts nothing)` on a re-run.
+# --hand-merged (fleet-closeout's hand-merged step, handmerge.sh): a run file parked `escalated` / `failed` /
+# `drain_died`, or a dead lane's still-`running` one, is accepted too (every other shape keeps the `not
+# ready_for_release` refusal) — only after _lanes_hm_prepare re-reads the PR as MERGED and re-runs the
+# merged-head check itself (fail CLOSED: a refusal, nothing written), records an adopted PR (`current-set
+# --pr`) and brings `## Status:` to `paused` (runfile-write); the close-out then runs as the merged re-run
+# above. When the owner's verified `close` salvage covers left-out commits of the head branch, the branch
+# closeout keeps is dropped (_lanes_hm_drop) and closeout runs once more, so settle reads it deleted.
 _lanes_current_item() { # <runfile> — the `## Current` item path, or nothing
   awk '/^## / { sec = $0; next }
     sec == "## Current" && /^- item:/ { v = $0; sub(/^- item: */, "", v); sub(/ *\|.*/, "", v); print v; exit }' "$1" 2>/dev/null
@@ -418,13 +427,14 @@ _lanes_no_host_identity() {
     bash -c 'LOOMWRIGHT_HOLDER_PID=$$; export LOOMWRIGHT_HOLDER_PID; exec env "$@"' _ "$@"
 }
 lanes_convert_ready() {
-  local dir="${1:-}" cleanup=ask
+  local dir="${1:-}" cleanup=ask hm=0
   [ "$#" -eq 0 ] || shift
   while [ "$#" -gt 0 ]; do
     case "$1" in
       # --cleanup auto|ask (default ask; any other value is ask) — handed to closeout-settle as is.
       --cleanup) case "${2:-}" in auto|ask) cleanup="$2" ;; *) cleanup=ask ;; esac
                  case "${2:-}" in ''|--*) shift ;; *) shift 2 ;; esac ;;
+      --hand-merged) hm=1; shift ;;
       *) die "lane-convert-ready: unexpected argument '$1'" ;;
     esac
   done
@@ -449,11 +459,18 @@ lanes_convert_ready() {
       if _lanes_rf_done "$rf"; then
         phase=closed; echo "lane-convert-ready: $L already closed out and finalized (## Status: done) — retrying the metadata push only"
       else _cr_refuse "run file reads status ${status:--} / pause_reason ${pause:--}, not ready_for_release"; return 1; fi ;;
-    *) _cr_refuse "run file reads status ${status:--} / pause_reason ${pause:--}, not ready_for_release"; return 1 ;;
+    *) if [ "$hm" = 1 ] && _lanes_hm_shape "$status" "$pause"; then
+         phase=handmerge; echo "lane-convert-ready: $L reads ${status:--} / ${pause:--} — hand-merged: the PR is re-read before the close-out"
+       else _cr_refuse "run file reads status ${status:--} / pause_reason ${pause:--}, not ready_for_release"; return 1; fi ;;
   esac
   item="$(_lanes_current_item "$rf")"
   case "$item" in ''|null|-) _cr_refuse "run file has no ## Current item"; return 1 ;; esac
   if ! mb="$(_lanes_meta_branch "$LN_DIR")"; then _cr_refuse "metadata mode unknown (the conversion could not be pushed)"; return 1; fi
+  HM_DROP=""
+  if [ "$phase" = handmerge ]; then
+    _lanes_hm_prepare "$rf" "$item" "$pr" || { _cr_refuse "$HM_WHY"; return 1; }
+    pr="$HM_PR"; phase=closeout
+  fi
   if [ "$phase" = convert ]; then
     out="$(bash "$HELPERS" current-set "$rf" --item "$item" --status awaiting_merge --pause-reason awaiting_merge 2>&1)" \
       || { _cr_refuse "current-set failed: $(printf '%s' "$out" | tr '\n' ' ')"; return 1; }
@@ -468,6 +485,9 @@ lanes_convert_ready() {
         # A fresh run-lock acquire (no --session-id): host identity unset, holder pinned to the
         # closeout process (_lanes_no_host_identity).
         co="$(cd "$LN_DIR" && _lanes_no_host_identity bash "$TRAIL" closeout "$rf" "$item" "$pr" --no-trail 2>/dev/null)"
+        if [ -n "$HM_DROP" ] && _lanes_hm_drop "$co"; then
+          co="$(cd "$LN_DIR" && _lanes_no_host_identity bash "$TRAIL" closeout "$rf" "$item" "$pr" --no-trail 2>/dev/null)"
+        fi
         printf '%s\n' "$co" | sed '/^$/d; s/^/  /'
         # #659: the evidence gate's `pr not merged` skip is this re-run's documented WAIT (the owner has
         # not merged yet), not a close-out leftover. closeout-settle would report it as `leftover gate`

@@ -7,17 +7,25 @@ cat > "$T/af-gh" <<'EOF'
 echo "gh $*" >> "$T_AFGH"
 case "$1" in
   auth) exit 0 ;;
-  pr) if [ "$2" = list ]; then   # the dry sweep's read: `pr list --state all --head <B> --json …`
+  pr) if [ "$2" = list ] && [ "$3" = --head ]; then   # lane-status's adoptable-PR read (AF_ADOPT="<branch>=<pr>")
+        if [ -n "${AF_ADOPT:-}" ] && [ "$4" = "${AF_ADOPT%%=*}" ]; then printf '[{"url":"%s","createdAt":"2026-12-01T00:00:01Z"}]\n' "${AF_ADOPT#*=}"; else echo '[]'; fi
+        exit 0
+      fi
+      if [ "$2" = list ]; then   # the dry sweep's read: `pr list --state all --head <B> --json …`
         if [ -n "${AF_SWEPT_OID:-}" ] && [ "$6" = feature/af-swept ]; then
           printf '[{"number":7,"state":"MERGED","headRefOid":"%s","mergedAt":"2026-10-10T00:00:00Z"}]\n' "$AF_SWEPT_OID"
         else echo '[]'; fi
         exit 0
       fi
       [ "$2" = view ] || exit 1
+      # AF_HEADFAIL="<pr> …": the merged-head read (`pr view <pr> --json headRefName,headRefOid`) fails (HO2)
+      case " ${AF_HEADFAIL:-} " in *" $3 "*) [ "${5:-}" = headRefName,headRefOid ] && exit 1 ;; esac
       st=OPEN; case " ${AF_MERGED:-} " in *" $3 "*) st=MERGED ;; esac; case " ${AF_CLOSED:-} " in *" $3 "*) st=CLOSED ;; esac
       ma=null; [ "$st" = MERGED ] && ma='"2026-10-10T00:00:00Z"'
       n="${3##*/}"; oid="$(printf '%040d' "$n")"; case " ${AF_NOHEAD:-} " in *" $3 "*) oid="" ;; esac
-      printf '{"state":"%s","mergedAt":%s,"headRefName":"feature/af%s","headRefOid":"%s"}\n' "$st" "$ma" "$n" "$oid" ;;
+      ref="feature/af$n"   # AF_HEADS="<pr>=<ref>@<oid> …": a real head branch + merged head (the hand-merged HM cases)
+      for h in ${AF_HEADS:-}; do case "$h" in "$3="*) v="${h#*=}"; ref="${v%@*}"; oid="${v#*@}" ;; esac; done
+      printf '{"state":"%s","mergedAt":%s,"headRefName":"%s","headRefOid":"%s"}\n' "$st" "$ma" "$ref" "$oid" ;;
   api) case "$2" in
          */check-runs*) printf '{"check_runs":[{"name":"ci","conclusion":"%s","started_at":"2026-10-10T00:00:00Z"}]}\n' "${AF_CI:-success}" ;;
          *) exit 1 ;;
@@ -797,3 +805,253 @@ has "AF19d a repo whose .agent/generated-files.tsv declares it gets it as the co
 #     (here: loomwright/capabilities.json — bash loomwright/scripts/build-capabilities.sh)
 #   - anything larger stops the integration: hand it to the owner"
 rm -f "$P/.agent/generated-files.tsv"; rmdir "$P/.agent" 2>/dev/null || true
+
+# ---- HM: a lane whose PR the owner merged by hand closes out (hand-merged lane close-out) --------------
+# Parent HM: L1 escalated / L2 failed / L3 drain_died parks, L4 died mid-phase (PR in its run file), L5
+# stalled (PR adopted from its branch), L6 escalated with two lane commits the merged head leaves out — every
+# PR MERGED. Parent HN: today's outputs (OPEN, CLOSED, a meta-push-failed marker, a closeout leftover) and the
+# owner's `keep`. Same real helpers / closeout / finalize / run-lock and af-gh stub as AF.
+bash "$HERE/run-lock.sh" release --owner "automate-lanes:$PARENT10" --root "$P" >/dev/null 2>&1
+PARHM=automate-2026-12-14-100000; RFHM="$P/.supervisor/automate/$PARHM.md"; LRHM="$T/work/primary-lanes/$PARHM"
+printf '# Automate Run: %s\n\n## Status: running\n\n## Run Config\n- parallel: 6\n\n## Queue\n- [ ] reqs/a.md\n- [ ] reqs/b.md\n\n## Current\n- item: null | status: null\n- wave: 1 | items: reqs/a.md, reqs/b.md\n\n## Progress\n' "$PARHM" > "$RFHM"
+bash "$HERE/run-lock.sh" acquire --owner "automate-lanes:$PARHM" --root "$P" >/dev/null 2>&1
+HMP="https://github.com/o/r/pull"
+af lane-status "$RFHM" --leaks --snapshot >/dev/null 2>&1   # wave start: the leak baseline (HM5d)
+ae_lane "$RFHM" "$LRHM" 1 ".supervisor/requirements/t/hm1.md" "$HMP/201" escalated; LHM1="$ABL"
+printf 'draft-a.md\tdrop\t2026-12-01T00:00:00Z\ndraft-b.md\tfollow-up\t2026-12-01T00:00:00Z\nsummary-member\tabcd1234\tsum.md\ndraft-a.md\tdrop\t2026-12-01T00:00:01Z\n' \
+  > "$LHM1/.supervisor/automate/$PARHM-L1.dismissed-decisions"
+ae_lane "$RFHM" "$LRHM" 2 ".supervisor/requirements/t/hm2.md" "$HMP/202" failed
+ae_lane "$RFHM" "$LRHM" 3 ".supervisor/requirements/t/hm3.md" "$HMP/203" drain_died
+# hm_dead <runfile> <req> <pr|null> <branch> — a dead lane's run file: still `## Status: running`, no pause_reason
+hm_dead() {
+  printf '# Automate Run: %s\n\n## Status: running\n\n## Source\n- backlog: lane\n\n## Run Config\n- limit: 1\n\n## Queue\n- [ ] %s\n\n## Current\n- item: %s | status: running | pr: %s | branch: %s\n- pause_reason: null\n\n## Progress\n- 2026-12-01T00:00:00Z picked %s\n' \
+    "$(basename "$1" .md)" "$2" "$2" "$3" "$4" "$2" > "$1"
+}
+ae_lane "$RFHM" "$LRHM" 4 ".supervisor/requirements/t/hm4.md" "$HMP/204" escalated; LHM4="$ABL"
+hm_dead "$ABRF" ".supervisor/requirements/t/hm4.md" "$HMP/204" feature/hm4; printf 'died_at\t2026-12-01T00:00:00Z\n' > "$LRHM/L4.died"
+ae_lane "$RFHM" "$LRHM" 5 ".supervisor/requirements/t/hm5.md" "$HMP/205" escalated; LHM5="$ABL"
+hm_dead "$ABRF" ".supervisor/requirements/t/hm5.md" null feature/hm5
+ae_lane "$RFHM" "$LRHM" 6 ".supervisor/requirements/t/hm6.md" "$HMP/206" escalated reqs/b.md; LHM6="$ABL"
+# L6's head branch: two commits past the merged head (its clone's HEAD), never pushed
+HM6OID="$(git -C "$LHM6" rev-parse HEAD)"; HM6T="$(git -C "$LHM6" rev-parse 'HEAD^{tree}')"
+HM6C1="$(git -C "$LHM6" commit-tree "$HM6T" -p "$HM6OID" -m hm6-1)"; HM6C2="$(git -C "$LHM6" commit-tree "$HM6T" -p "$HM6C1" -m hm6-2)"
+git -C "$LHM6" branch feature/hm6 "$HM6C2"
+hm() { AF_MERGED="$HMP/201 $HMP/202 $HMP/203 $HMP/204 $HMP/205 $HMP/206" AF_ADOPT="feature/hm5=$HMP/205" \
+  AF_HEADS="$HMP/206=feature/hm6@$HM6OID" af "$@"; }
+hm_salv() { local d b=""; for d in "$1/salvage/$2-removed-"*; do [ -d "$d/supervisor" ] && b="$d"; done; printf '%s' "$b"; }   # the newest salvage copy of <lane>
+hm_field() { awk -F'\t' -v k="$2" 'NR > 1 && $1 == k { print $2; exit }' "$1" 2>/dev/null; }   # a `<key>\t<value>` marker row
+hm_read() { hm lane-status "$1" --json 2>/dev/null | jq -r --arg l "$2" '.lanes[] | select(.lane == $l) | "\(.state)|\(.pr_state // "null")|\(.reason)"'; }
+# HM1 lane-status (AC4): each reads merged, the old "a human checks it" reason gone
+for n in 1 2 3; do pk="$(sed -n "${n}p" <<<"escalated
+failed
+drain_died")"
+  check "HM1 L$n parked $pk + PR merged by hand ⇒ merged, reason names the park and the next fleet-closeout" "$(hm_read "$RFHM" "L$n")" \
+    "merged|merged|PR merged outside the run while parked $pk — the next fleet-closeout closes the lane out"
+done
+check "HM1b L4 died mid-phase, its recorded PR merged ⇒ merged, reason names the dead state" "$(hm_read "$RFHM" L4)" \
+  "merged|merged|PR merged outside the run while the lane was died — the next fleet-closeout closes the lane out"
+check "HM1c L5 stalled, the PR adopted from its branch merged ⇒ merged" "$(hm_read "$RFHM" L5)" \
+  "merged|merged|PR merged outside the run while the lane was stalled — the next fleet-closeout closes the lane out"
+hasnt "HM1d no lane reads 'a human checks it'" "$(hm lane-status "$RFHM" --json)" "a human checks it"
+check "HM1e hand_merged: closing for every hand-merged lane before the gate runs" \
+  "$(hm lane-status "$RFHM" --json | jq -r '[.lanes[] | "\(.lane)=\(.hand_merged)"] | join(" ")')" "L1=closing L2=closing L3=closing L4=closing L5=closing L6=closing"
+out="$(hm fleet-closeout "$RFHM")"; rc=$?
+printf '%s\n' "$out" | sed 's/^/       | /'
+check "HM2 exit 0" "$rc" 0
+check "HM2b L1 (AC1): ONE hand-merged line naming the park, the PR and the dismissed findings recorded" \
+  "$(printf '%s\n' "$out" | grep -c '^fleet-closeout: hand-merged — L1 ' | tr -d ' '):$(printf '%s\n' "$out" | grep '^fleet-closeout: hand-merged — L1 ')" \
+  "1:fleet-closeout: hand-merged — L1 was parked escalated; the owner merged $HMP/201 outside the run — closing it out; dismissed findings recorded: 2"
+has "HM2c L2 failed" "$out" "fleet-closeout: hand-merged — L2 was parked failed; the owner merged $HMP/202 outside the run — closing it out
+fleet-closeout: backstop — L2 lane-convert-ready (exit 0) — lane-convert-ready: finalize — finalize-empty: finalized"
+has "HM2d L3 drain_died" "$out" "fleet-closeout: hand-merged — L3 was parked drain_died; the owner merged $HMP/203 outside the run — closing it out"
+has "HM2e L4 died (AC2): the line names the dead state, and its running run file ends ## Status: done" "$out" \
+  "fleet-closeout: hand-merged — L4 was died; the owner merged $HMP/204 outside the run — closing it out"
+has "HM2f … L4's backstop finalized it" "$(printf '%s\n' "$out" | grep '^fleet-closeout: backstop — L4 ')" "now ## Status: done"
+has "HM2g L5 stalled: the adopted PR closes it out" "$out" "fleet-closeout: hand-merged — L5 was stalled; the owner merged $HMP/205 outside the run — closing it out"
+has "HM2h … L5's backstop finalized it" "$(printf '%s\n' "$out" | grep '^fleet-closeout: backstop — L5 ')" "now ## Status: done"
+for n in 1 2 3 4 5; do has "HM2i L$n removed" "$out" "fleet-closeout: remove — L$n removed"; done
+check "HM2j the adopted PR was recorded in L5's run file (its salvage) through current-set --pr" \
+  "$(grep -c "^- item: .supervisor/requirements/t/hm5.md | status: done | pr: $HMP/205 | branch: feature/hm5$" "$(hm_salv "$LRHM" L5)/supervisor/automate/$PARHM-L5.md" | tr -d ' ')" 1
+check "HM2k L4's salvaged run file reads ## Status: done" "$(grep -c '^## Status: done' "$(hm_salv "$LRHM" L4)/supervisor/automate/$PARHM-L4.md" | tr -d ' ')" 1
+# HM3 (AC5 + AC7): L6's merged head leaves two lane commits out ⇒ not closed; the hold names them
+HMH="fleet-closeout: human — L6 AUT-MERGED: $HMP/206 merged at ${HM6OID:0:12} leaves out 2 commit(s) of feature/hm6 (${HM6C2:0:7} ${HM6C1:0:7}) — ask the owner: lane-handmerge-decide $LHM6 close|keep"
+check "HM3 L6 held: the AUT-MERGED human line" "$(printf '%s\n' "$out" | grep '^fleet-closeout: human — L6 ')" "$HMH"
+hasnt "HM3b … no hand-merged line, no backstop for L6" "$out" "— L6 was parked"
+check "HM3c … L6 kept, its Queue row unchecked, the hold marker in the lanes root (never the lane)" \
+  "$([ -d "$LHM6" ] && echo kept):$(grep -c '^- \[ \] reqs/b.md$' "$RFHM" | tr -d ' '):$([ -f "$LRHM/L6.handmerge-hold" ] && echo held):$(ls "$LHM6/.supervisor/automate" | grep -c handmerge | tr -d ' ')" "kept:1:held:0"
+check "HM3d reqs/a.md checked off once, the lock kept for L6" \
+  "$(grep -c '^- \[x\] reqs/a.md$' "$RFHM" | tr -d ' '):$(bash "$HERE/run-lock.sh" status --root "$P" | cut -c1-6)" "1:LOCKED"
+check "HM3e lane-status (a run that cannot ask): merged, the reason is the hold's" "$(hm_read "$RFHM" L6)" "merged|merged|${HMH#fleet-closeout: human — L6 }"
+check "HM3g … its hand_merged reads held (not landed)" "$(hm lane-status "$RFHM" --json | jq -r '.lanes[] | select(.lane == "L6") | .hand_merged')" held
+out="$(hm fleet-closeout "$RFHM")"
+check "HM3f a re-run asks again, still closes nothing" "$(printf '%s\n' "$out" | grep '^fleet-closeout: human — L6 '):$([ -d "$LHM6" ] && echo kept)" "$HMH:kept"
+# HM4 the owner's `close`: a verified bundle of exactly the left-out commits, then the next call closes L6 out
+out="$(hm lane-handmerge-decide "$LHM6" close)"; rc=$?
+HMB="$(hm_field "$LRHM/L6.handmerge-decision" bundle)"
+check "HM4 lane-handmerge-decide close: exit 0, the salvage line, the hold cleared" \
+  "$rc:$out:$([ -f "$LRHM/L6.handmerge-hold" ] && echo held || echo cleared)" \
+  "0:lane-handmerge-decide: L6 close — salvaged 2 commit(s) of feature/hm6 to $HMB (verified); the next fleet-closeout closes the lane out:cleared"
+check "HM4b … the bundle sits under <primary>-lanes/<parent>/salvage/, verifies, and holds the left-out tip" \
+  "$(dirname "$HMB"):$(git -C "$LHM6" bundle verify -q "$HMB" >/dev/null 2>&1 && echo verified):$(git bundle list-heads "$HMB" | cut -d' ' -f1)" "$LRHM/salvage:verified:$HM6C2"
+has "HM4c … one parent Progress line records the decision (no absolute path)" "$(cat "$RFHM")" \
+  "- lane hand-merged: L6 ($PARHM-L6) — owner AUT-MERGED close for $HMP/206; salvage kept at <primary>-lanes/$PARHM/salvage/${HMB##*/}"
+out="$(hm fleet-closeout "$RFHM")"; rc=$?
+printf '%s\n' "$out" | sed 's/^/       | /'
+has "HM4d L6 closes out" "$out" "fleet-closeout: hand-merged — L6 was parked escalated; the owner merged $HMP/206 outside the run — closing it out"
+has "HM4e … its backstop finalized it" "$(printf '%s\n' "$out" | grep '^fleet-closeout: backstop — L6 ')" "now ## Status: done"
+has "HM4f … checked off and removed" "$out" "fleet-closeout: check-off — L6 reqs/b.md
+fleet-closeout: sync — "
+has "HM4g … removed" "$out" "fleet-closeout: remove — L6 removed"
+check "HM4h … closeout kept feature/hm6, so it was dropped (its commits in the verified bundle) and closeout ran once more" \
+  "$(grep -c "^closeout $LRHM/L6/.supervisor/automate/$PARHM-L6.md " "$T_ABSPY" | tr -d ' ')" 2
+# HM5 (AC3) every lane closed out ⇒ the parent finalizes and the wave lock is released
+check "HM5 wave end: Queue empty, parent done, lock released" \
+  "$(grep -c '^- \[ \] ' "$RFHM" | tr -d ' '):$(grep -c '^## Status: done$' "$RFHM" | tr -d ' '):$(printf '%s\n' "$out" | tail -n1):$(bash "$HERE/run-lock.sh" status --root "$P")" \
+  "0:1:fleet-closeout: wave closed — lock released:UNLOCKED"
+check "HM5b the bundle outlives the lane" "$([ -s "$HMB" ] && echo kept)" kept
+check "HM5d the AUT-MERGED markers left in the lanes root are kept artifacts, not leaks" \
+  "$([ -f "$LRHM/L6.handmerge-decision" ] && echo decision):$(printf '%s\n' "$out" | grep '^fleet-closeout: leaks — ' | cut -d' ' -f1-5)" "decision:fleet-closeout: leaks — leaks: none"
+check "HM5c (AC9) the gh calls were reads only" \
+  "$(grep -E '^gh pr (merge|close|edit|ready)|^gh api .*(-X|--method) ' "$T_AFGH" | wc -l | tr -d ' ')" 0
+
+# HN: today's outputs on a parent whose lanes are not closable (AC6, AC8), and the owner's `keep`
+PARHN=automate-2026-12-14-110000; RFHN="$P/.supervisor/automate/$PARHN.md"; LRHN="$T/work/primary-lanes/$PARHN"
+printf '# Automate Run: %s\n\n## Queue\n- [ ] reqs/a.md\n\n## Progress\n' "$PARHN" > "$RFHN"
+for n in 1 2 3 4 5; do ae_lane "$RFHN" "$LRHN" "$n" ".supervisor/requirements/t/hn$n.md" "$HMP/30$n" escalated; done
+echo "push_failed — rejected 5 times" > "$LRHN/L3/.supervisor/automate/$PARHN-L3.meta-push-failed"
+printf 'gate pr — not merged; to salvage: gh pr view x\nleftover\t-\t-\t-\tgate\tpr\tunsafe\tgh pr view x\n' > "$LRHN/L4/.supervisor/automate/$PARHN-L4.closeout-leftover"
+HN5OID="$(git -C "$LRHN/L5" rev-parse HEAD)"; HN5C="$(git -C "$LRHN/L5" commit-tree "$(git -C "$LRHN/L5" rev-parse 'HEAD^{tree}')" -p "$HN5OID" -m hn5)"
+git -C "$LRHN/L5" branch feature/hn5 "$HN5C"
+hn() { AF_MERGED="$HMP/303 $HMP/304 $HMP/305" AF_CLOSED="$HMP/302" AF_HEADS="$HMP/305=feature/hn5@$HN5OID" af "$@"; }
+out="$(hn fleet-closeout "$RFHN")"; rc=$?
+check "HN1 (AC8) escalated + PR OPEN ⇒ today's waiting line" "$(printf '%s\n' "$out" | grep -- ' — L1 ')" "fleet-closeout: waiting — L1 escalated"
+check "HN2 (AC8) escalated + PR CLOSED unmerged ⇒ today's gone line" "$(printf '%s\n' "$out" | grep -- ' — L2 ')" \
+  "fleet-closeout: human — L2 gone (PR closed unmerged): lane-remove $LRHN/L2 --abandon"
+check "HN3 (AC6) a meta-push-failed marker beats the MERGED PR" "$(printf '%s\n' "$out" | grep -- ' — L3 ')" \
+  "fleet-closeout: human — L3 meta-push-failed: push_failed — rejected 5 times"
+check "HN4 (AC6) a closeout leftover marker beats the MERGED PR" "$(printf '%s\n' "$out" | grep -c -- '^fleet-closeout: human — L4 closeout leftover: ' | tr -d ' '):$(printf '%s\n' "$out" | grep -c 'hand-merged — L4' | tr -d ' ')" "1:0"
+check "HN5 every lane kept, nothing checked off" "$(for n in 1 2 3 4 5; do [ -d "$LRHN/L$n" ] && printf k; done):$(grep -c '^- \[ \] reqs/a.md$' "$RFHN" | tr -d ' ')" "kkkkk:1"
+has "HN6 L5 held (one commit left out)" "$out" "fleet-closeout: human — L5 AUT-MERGED: $HMP/305 merged at ${HN5OID:0:12} leaves out 1 commit(s) of feature/hn5 (${HN5C:0:7})"
+out="$(hn lane-handmerge-decide "$LRHN/L5" keep)"; rc=$?
+check "HN7 lane-handmerge-decide keep: exit 0, no bundle" "$rc:$out:$(ls "$LRHN/salvage" 2>/dev/null | grep -c bundle | tr -d ' ')" \
+  "0:lane-handmerge-decide: L5 keep — the lane stays open; fleet-closeout waits on it (AUT-MERGED):0"
+out="$(hn fleet-closeout "$RFHN")"
+check "HN8 a kept lane waits" "$(printf '%s\n' "$out" | grep -- ' — L5 ')" "fleet-closeout: waiting — L5 kept open by the owner (AUT-MERGED)"
+check "HN9 lane-status names the keep" "$(hn lane-status "$RFHN" --json | jq -r '.lanes[] | select(.lane == "L5") | "\(.state)|\(.reason)"')" \
+  "merged|kept open by the owner (AUT-MERGED); to close it out after all: lane-handmerge-decide $LRHN/L5 close"
+printf '%s\n' "- 2026-12-14T11:00:00Z wave built: wave/hn-w1 — PR $HMP/399 (lanes: L5 PR #305; ci pass)" >> "$RFHN"
+check "HN9b a kept lane reads hand_merged kept and its wave stays open (not landed)" \
+  "$(hn lane-status "$RFHN" --json | jq -r '"\(.lanes[] | select(.lane == "L5") | .hand_merged)|\(.waves[0].state)"')" "kept|open"
+check "HN10 lane-handmerge-decide with no hold to answer is refused, nothing written" \
+  "$(hn lane-handmerge-decide "$LRHN/L1" close; echo "rc=$?"):$(ls "$LRHN" | grep -c 'L1.handmerge' | tr -d ' ')" \
+  "lane-handmerge-decide: refused — L1 — no AUT-MERGED hold to answer (fleet-closeout writes it when a hand-merged PR leaves lane commits out)
+rc=1:0"
+check "HN11 lane-convert-ready without --hand-merged still refuses an escalated lane (not ready_for_release)" \
+  "$(hn lane-convert-ready "$LRHN/L1" | tail -n1)" "lane-convert-ready: refused — L1 — run file reads status escalated / pause_reason escalated, not ready_for_release"
+check "HN12 lane-convert-ready --hand-merged on an OPEN PR refuses (fail CLOSED), the run file untouched" \
+  "$(hn lane-convert-ready "$LRHN/L1" --hand-merged | tail -n1):$(grep -c '^## Status: paused' "$LRHN/L1/.supervisor/automate/$PARHN-L1.md" | tr -d ' ')" \
+  "lane-convert-ready: refused — L1 — hand-merged: $HMP/301 reads awaiting_merge, not merged:1"
+
+# HO: the hand-merged fail-closed / data-safety branches (handmerge.sh, remove.sh's hand-merged phase). L1 a
+# merged head the lane clone does not hold (`unreadable`), L2 the merged-head read failing then the owner's
+# keep-then-close, L3 a PR view with no merged head, L4 / L5 a `close` whose branch tip moves / bundle breaks
+# between the gate and closeout (the race _lanes_hm_drop re-checks). Same af-gh stub; TRAIL is ho-spy.sh, which
+# runs a lane's $HO_RACE row (move a branch / corrupt a bundle) right before that lane's closeout, then ab-spy.
+cat > "$T/ho-spy.sh" <<HOEOF
+#!/usr/bin/env bash
+if [ "\$1" = closeout ] && [ -n "\${HO_RACE:-}" ] && [ -f "\$HO_RACE" ]; then
+  while IFS="\$(printf '\t')" read -r rf act a b c; do
+    [ "\$rf" = "\$2" ] || continue
+    case "\$act" in tip) git -C "\$a" branch -f "\$b" "\$c" >/dev/null 2>&1 ;; bundle) printf x >> "\$a" ;; esac
+  done < "\$HO_RACE"
+fi
+exec "$T/ab-spy.sh" "\$@"
+HOEOF
+chmod +x "$T/ho-spy.sh"
+PARHO=automate-2026-12-14-120000; RFHO="$P/.supervisor/automate/$PARHO.md"; LRHO="$T/work/primary-lanes/$PARHO"
+printf '# Automate Run: %s\n\n## Queue\n- [ ] reqs/a.md\n\n## Progress\n' "$PARHO" > "$RFHO"
+for n in 1 2 3 4 5; do ae_lane "$RFHO" "$LRHO" "$n" ".supervisor/requirements/t/ho$n.md" "$HMP/40$n" escalated; done
+ho_commit() { git -C "$1" commit-tree "$(git -C "$1" rev-parse "$2^{tree}")" -p "$2" -m "$3"; }   # <lane_dir> <parent> <msg>, never pushed
+ho_rf() { printf '%s/L%s/.supervisor/automate/%s-L%s.md' "$LRHO" "$1" "$PARHO" "$1"; }
+ho_co() { grep -c "^closeout $(ho_rf "$1") " "$T_ABSPY" | tr -d ' '; }   # closeout calls for L<n>
+HOABS=abcdef0123456789abcdef0123456789abcdef01   # a merged head no lane clone holds
+HO1C="$(ho_commit "$LRHO/L1" HEAD ho1)"; git -C "$LRHO/L1" branch feature/ho1 "$HO1C"; git -C "$LRHO/L1" branch ho1-copy "$HO1C"
+for n in 2 4 5; do eval "HO${n}OID=\"\$(git -C \"\$LRHO/L$n\" rev-parse HEAD)\""; eval "HO${n}C=\"\$(ho_commit \"\$LRHO/L$n\" HEAD ho$n)\""
+  eval "git -C \"\$LRHO/L$n\" branch feature/ho$n \"\$HO${n}C\""; done
+HO4M="$(ho_commit "$LRHO/L4" "$HO4C" ho4-moved)"
+HO_MERGED="$HMP/401 $HMP/402 $HMP/403 $HMP/404 $HMP/405"; HO_HEADFAIL="$HMP/402"; HO_RACE=""
+ho() { AF_MERGED="$HO_MERGED" AF_HEADFAIL="$HO_HEADFAIL" AF_NOHEAD="$HMP/403" HO_RACE="$HO_RACE" \
+  AF_HEADS="$HMP/401=feature/ho1@$HOABS $HMP/402=feature/ho2@$HO2OID $HMP/404=feature/ho4@$HO4OID $HMP/405=feature/ho5@$HO5OID" \
+  REMOTE11="$T/remote-af" LOOMWRIGHT_LANES_META_SYNC="$T/meta-f11.sh" LOOMWRIGHT_LANES_HELPERS="$SC/automate-helpers.sh" \
+  LOOMWRIGHT_LANES_TRAIL="$T/ho-spy.sh" LOOMWRIGHT_GH_BIN="$T/af-gh" bash "$S" "$@" 2>&1; }
+out="$(ho fleet-closeout "$RFHO")"
+printf '%s\n' "$out" | sed 's/^/       | /'
+HOH1="fleet-closeout: human — L1 AUT-MERGED: $HMP/401 merged at ${HOABS:0:12}, which the lane clone does not hold, so the commits of feature/ho1 it leaves out cannot be counted — ask the owner: lane-handmerge-decide $LRHO/L1 close|keep"
+check "HO1 a merged head the lane clone does not hold ⇒ the second AUT-MERGED hold wording" "$(printf '%s\n' "$out" | grep -- ' — L1 ')" "$HOH1"
+check "HO1b … the hold marker written, nothing decided, the lane kept" \
+  "$([ -f "$LRHO/L1.handmerge-hold" ] && echo held):$([ -f "$LRHO/L1.handmerge-decision" ] && echo decided || echo none):$([ -d "$LRHO/L1" ] && echo kept)" "held:none:kept"
+check "HO1c … lane-status hand_merged reads held" "$(ho lane-status "$RFHO" --json | jq -r '.lanes[] | select(.lane == "L1") | .hand_merged')" held
+check "HO2 the merged-head read fails ⇒ waiting — <lane> hand-merged: <why>, no hold written" \
+  "$(printf '%s\n' "$out" | grep -- ' — L2 '):$([ -f "$LRHO/L2.handmerge-hold" ] && echo held || echo none)" \
+  "fleet-closeout: waiting — L2 hand-merged: gh pr view $HMP/402 failed, so the merged head is unknown:none"
+check "HO3 a PR view with no merged head ⇒ waiting — <lane> hand-merged: <why>" "$(printf '%s\n' "$out" | grep -- ' — L3 ')" \
+  "fleet-closeout: waiting — L3 hand-merged: gh pr view $HMP/403 gave no head branch / merged head"
+HOS1="$(cksum < "$(ho_rf 1)")"
+check "HO4 lane-convert-ready --hand-merged on a held lane refuses with the hold reason, the run file untouched" \
+  "$(ho lane-convert-ready "$LRHO/L1" --hand-merged | tail -n1):$(cksum < "$(ho_rf 1)")" \
+  "lane-convert-ready: refused — L1 — hand-merged: ${HOH1#fleet-closeout: human — L1 }:$HOS1"
+out="$(ho lane-handmerge-decide "$LRHO/L1" close)"; rc=$?
+HOB1="$(hm_field "$LRHO/L1.handmerge-decision" bundle)"
+check "HO5 close on an unreadable head: the branch's commits not on origin are salvaged, verified" \
+  "$rc:$out:$(hm_field "$LRHO/L1.handmerge-decision" commits)" \
+  "0:lane-handmerge-decide: L1 close — salvaged 1 commit(s) of feature/ho1 to $HOB1 (verified); the next fleet-closeout closes the lane out:$HO1C"
+check "HO5b … the bundle holds refs/heads/feature/ho1 at its tip and verifies in the lane clone" \
+  "$(git bundle list-heads "$HOB1"):$(git -C "$LRHO/L1" bundle verify -q "$HOB1" >/dev/null 2>&1 && echo verified)" "$HO1C refs/heads/feature/ho1:verified"
+# HO6 the bundle changes after the decision ⇒ the close no longer covers the head: held again (fail CLOSED)
+cp "$HOB1" "$T/ho1.bundle.bak"; printf x >> "$HOB1"; HO_HEADFAIL=""
+out="$(ho fleet-closeout "$RFHO")"
+printf '%s\n' "$out" | sed 's/^/       | /'
+check "HO6 a changed salvage bundle ⇒ L1 held again, kept" "$(printf '%s\n' "$out" | grep -- ' — L1 '):$([ -d "$LRHO/L1" ] && echo kept)" "$HOH1:kept"
+cp "$T/ho1.bundle.bak" "$HOB1"
+has "HO6b L2's merged-head read back ⇒ held (one commit left out)" "$out" "fleet-closeout: human — L2 AUT-MERGED: $HMP/402 merged at ${HO2OID:0:12} leaves out 1 commit(s) of feature/ho2 (${HO2C:0:7})"
+# HO7 the owner answers while the PR no longer reads MERGED ⇒ refused, nothing recorded
+HO_MERGED="$HMP/401 $HMP/403 $HMP/404 $HMP/405"
+check "HO7 lane-handmerge-decide when the PR no longer reads MERGED is refused, nothing recorded" \
+  "$(ho lane-handmerge-decide "$LRHO/L2" close; echo "rc=$?"):$([ -f "$LRHO/L2.handmerge-decision" ] && echo decided || echo none)" \
+  "lane-handmerge-decide: refused — L2 — $HMP/402 reads awaiting_merge, not merged — re-run once it reads
+rc=1:none"
+HO_MERGED="$HMP/401 $HMP/402 $HMP/403 $HMP/404 $HMP/405"
+check "HO8 keep" "$(ho lane-handmerge-decide "$LRHO/L2" keep)" "lane-handmerge-decide: L2 keep — the lane stays open; fleet-closeout waits on it (AUT-MERGED)"
+for n in 4 5; do ho lane-handmerge-decide "$LRHO/L$n" close >/dev/null; done
+HOB5="$(hm_field "$LRHO/L5.handmerge-decision" bundle)"
+# HO9 one fleet-closeout: L1's close-out drops feature/ho1 but lane-remove refuses an unpushed commit no bundle
+# holds; L2 kept waits; L4's tip moves / L5's bundle breaks between the gate and closeout ⇒ the branch is kept
+git -C "$LRHO/L1" branch ho1-extra "$(ho_commit "$LRHO/L1" "$HO1C" ho1-extra)"
+printf '%s\ttip\t%s\tfeature/ho4\t%s\n%s\tbundle\t%s\n' "$(ho_rf 4)" "$LRHO/L4" "$HO4M" "$(ho_rf 5)" "$HOB5" > "$T/ho-race"; HO_RACE="$T/ho-race"
+out="$(ho fleet-closeout "$RFHO")"
+printf '%s\n' "$out" | sed 's/^/       | /'
+HO_RACE=""
+has "HO9 L1 closes out (its close covers the unreadable head)" "$out" "fleet-closeout: hand-merged — L1 was parked escalated; the owner merged $HMP/401 outside the run — closing it out"
+check "HO9b … feature/ho1 dropped (closeout ran twice), ho1-copy kept" \
+  "$(ho_co 1):$(git -C "$LRHO/L1" rev-parse -q --verify refs/heads/feature/ho1 >/dev/null && echo kept || echo dropped):$(git -C "$LRHO/L1" rev-parse -q --verify refs/heads/ho1-copy >/dev/null && echo kept)" "2:dropped:kept"
+check "HO9c … lane-remove refuses ho1-extra's commit the salvage bundle does not hold" "$(printf '%s\n' "$out" | grep -- '^fleet-closeout: waiting — L1 ')" \
+  "fleet-closeout: waiting — L1 branch ho1-extra has 2 commit(s) not on origin"
+check "HO10 keep ⇒ L2 waits, kept" "$(printf '%s\n' "$out" | grep -- ' — L2 '):$([ -d "$LRHO/L2" ] && echo kept)" "fleet-closeout: waiting — L2 kept open by the owner (AUT-MERGED):kept"
+check "HO11 the tip moved after the gate ⇒ closeout ran once, feature/ho4 kept at the moved tip, L4 kept" \
+  "$(ho_co 4):$(git -C "$LRHO/L4" rev-parse -q --verify refs/heads/feature/ho4):$([ -d "$LRHO/L4" ] && echo kept)" "1:$HO4M:kept"
+check "HO12 the bundle broke after the gate ⇒ closeout ran once, feature/ho5 kept, L5 kept" \
+  "$(ho_co 5):$(git -C "$LRHO/L5" rev-parse -q --verify refs/heads/feature/ho5):$([ -d "$LRHO/L5" ] && echo kept)" "1:$HO5C:kept"
+has "HO11b … closeout-settle recorded the kept branch as a leftover the owner fixes by hand" "$out" \
+  "fleet-closeout: human — L4 closeout leftover: branch feature/ho4 — tip ${HO4M:0:12} is not reachable from the merged head ${HO4OID:0:12}"
+hasnt "HO12b … L4 is not removed" "$out" "remove — L4 removed"
+hasnt "HO12c … L5 is not removed" "$out" "remove — L5 removed"
+# HO13 the extra branch gone: L1's remaining unpushed branch (ho1-copy) is all in the bundle ⇒ removed; L2 keep → close
+git -C "$LRHO/L1" branch -D ho1-extra >/dev/null
+out="$(ho lane-handmerge-decide "$LRHO/L2" close)"
+check "HO13 keep then close: the salvage is written" "$out" \
+  "lane-handmerge-decide: L2 close — salvaged 1 commit(s) of feature/ho2 to $(hm_field "$LRHO/L2.handmerge-decision" bundle) (verified); the next fleet-closeout closes the lane out"
+out="$(ho fleet-closeout "$RFHO")"
+printf '%s\n' "$out" | sed 's/^/       | /'
+has "HO13b … L1 removed: ho1-copy's commit not on origin is held by the verified bundle" "$out" "fleet-closeout: remove — L1 removed"
+has "HO13c … L2 closes out after the keep" "$out" "fleet-closeout: hand-merged — L2 was parked escalated; the owner merged $HMP/402 outside the run — closing it out"
+has "HO13d … and is removed" "$out" "fleet-closeout: remove — L2 removed"
