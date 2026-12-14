@@ -24,7 +24,12 @@
 #       sets only, so a block
 #       quoting AUT-DISMISS's labels is not also asked to name AUT-PENDING (a subset of them);
 #   G5  every catalog code has at least one `header: "<code>"` ask site in the surface, or — for a
-#       supervisor gate — an `sn_ask <step> <code>` emitter call (sn_ask's header IS its gate code).
+#       supervisor gate — an `sn_ask <step> <code>` emitter call (sn_ask's header IS its gate code);
+#   G6  every catalog code is named (`<code>`, in backticks) in `docs/ARCHITECTURE_CONTRACTS.md`
+#       §"Question-gate inventory", which says what the gate does when nobody can answer it. A RATCHET: the
+#       codes the inventory described by name only when G6 landed are grandfathered below; a new code must be
+#       named, and a grandfathered code once named must leave the list (it cannot silently drop out again).
+#       #1191 review: AUT-CONFLICT reached the catalog with no inventory row.
 #
 # Usage: check-gate-headers.sh [--root <plugin dir>]   (default: this script's plugin, ../)
 # Exit:  0 clean · 1 drift (one `check-gate-headers: <rule> <where> — <what>` line each) · 2 usage /
@@ -116,6 +121,24 @@ for path in prose + emitters:
 for code in rows:
     if code not in anchored:
         say("G5", "catalog", '%s has no `header: "%s"` ask site in agents/ commands/ skills/ or a next-step emitter' % (code, code))
+# G6 — grandfathered at landing (described by name only); shrink-only
+G6_OLD = set("""AUT-QUEUE AUT-SUMMARY LP-SAVE SUP-CHILDREN AUT-SOURCE AUT-PENDING AUT-DISMISS AUT-LEFTOVER AUT-BRIEF
+PO-ASSUME LP-CLARIFY LP-NO-GO LP-NEEDHUMAN LP-EXEC-ACC LP-RULE-OVR LP-FAIL LP-MEMORY SUP-INIT SUP-OVERLAP
+SUP-ADJ-GAP SUP-ADJ-LANE SUP-GH-RETRY AN-RUBRIC AN-NO-RUBRIC AN-MERGE-VFY AN-PR-BASE AN-ESCALATED""".split())
+ac = os.path.join(root, "docs", "ARCHITECTURE_CONTRACTS.md")
+inv = None
+if os.path.isfile(ac):
+    m = re.search(r'^## Question-gate inventory\n(.*?)(?=^## |\Z)', open(ac, encoding="utf-8").read(), re.S | re.M)
+    inv = m.group(1) if m else None
+if inv is None:
+    say("G6", "docs/ARCHITECTURE_CONTRACTS.md", 'no "## Question-gate inventory" section to check the catalog against')
+else:
+    for code in rows:
+        named = ("`%s`" % code) in inv
+        if not named and code not in G6_OLD:
+            say("G6", "docs/ARCHITECTURE_CONTRACTS.md", '%s has no Question-gate inventory row naming `%s` (what it does when nobody can answer)' % (code, code))
+        elif named and code in G6_OLD:
+            say("G6", "scripts/check-gate-headers.sh", '%s is now named in the inventory: drop it from G6_OLD' % code)
 for line in bad:
     print(line)
 sys.exit(1 if bad else 0)
