@@ -31,6 +31,8 @@ fi
 #                    ⇒ the Supervisor spawn, changed ⇒ the scope_hold drift park and nothing spawned
 #   DP9  (AC10)      a resume line whose segment stopped before the Supervisor RUN line (a scope_hold, an exit-2
 #                    RUN refusal) is not counted: one resume that spawned and died ⇒ `died resume 2 of 2`, never the park
+#   DP10 (AC10)      a resume killed after its spawn (its RUN line, no `ran /autonomous` line) is counted by the label
+#                    as by the bound: the --resume re-pick says `died resume 2 of 2`; when that one dies, the park
 #   DP-M             the brief's Pin mutations: each one-line edit turns its leg red
 echo "-- DP. a died Supervisor phase resumes its saved brief (killed-supervisor-phase-resumes)"
 DP_TID=2026-12-14-died-x
@@ -57,10 +59,10 @@ dp_pick() { # <driver> — the --start pick re-pick (PICK's trail-gate reads no 
   printf '0\tpr list --state open *\t[]\n0\tpr list *\t[]\n' >> "$CASE_GH"
   f_call "$1" --start pick --non-interactive --session-id coord-1
 }
-dp_resume() { # <driver> <seams> — the --resume re-pick
+dp_resume() { # <driver> <seams> [<session id>] — the --resume re-pick (coord-2 unless named)
   printf '0\tpr list --state open *\t[]\n0\tpr list *\t[]\n' >> "$CASE_GH"
   NC_OUT="$(NS_FRESH=1 NS_REAL_LOCK=1 in_case "$1" "$2" bash "$1" --resume "$CASE_ROOT/.supervisor/automate" --run "$CASE_RUN" \
-    --session-id coord-2 --non-interactive 2>"$CASE_DIR/nc.err")"; NC_RC=$?; NC_ERR="$(cat "$CASE_DIR/nc.err")"
+    --session-id "${3:-coord-2}" --non-interactive 2>"$CASE_DIR/nc.err")"; NC_RC=$?; NC_ERR="$(cat "$CASE_DIR/nc.err")"
 }
 dp_n() { grep -cE -- "^- [0-9TZ:-]+ $1" "$CASE_RF"; }   # <ERE after the timestamp> — matching ## Progress lines
 dp_after_last_pick() { awk -v p=" picked $DP_ITEM" 'index($0, p) { n = NR } { l[NR] = $0 } END { for (i = n + 1; i in l; i++) print l[i] }' "$CASE_RF"; }
@@ -200,6 +202,30 @@ leg_dp9() {
     && grep -qF -- " $k 2 of 2" < <(dp_after_last_pick) && [ "$(dp_n 'parked no_pr_stop')" = 0 ] \
     || { LEG_MSG="an unspawned resume counted ⇒ $(dp_dump)"; return 1; }
 }
+# DP10 — AC10: the label and the bound count the same resumes — seg2's resume spawned (its RUN line printed) and the
+# session was killed before any `ran /autonomous` line; the --resume re-pick counts that spawn: `died resume 2 of 2`
+# (never a second `1 of 2`), and once that resume dies too the next re-pick parks phase_died_resume_limit
+leg_dp10() {
+  local drv="$1" b=".supervisor/jobs/in-progress/$DP_TID.md" k seg last
+  dp_new "$drv" || return 1; dp_died_seg1; dp_brief in-progress
+  k="died phase resumed $b — --continue task: $DP_TID (brief in .supervisor/jobs/in-progress/); the Supervisor phase died with no PR ($DP_WHY); died resume"
+  dp_pick "$drv"
+  seg="$(dp_after_last_pick)"
+  dp_inv_ok "/loomwright:supervisor --continue task: $DP_TID --non-interactive" && grep -qF -- " $k 1 of 2" <<<"$seg" \
+    && grep -qF -- "$DP_RUNL (fresh session, --continue task: $DP_TID — " <<<"$seg" \
+    || { LEG_MSG="first died re-pick ⇒ $(dp_dump)"; return 1; }
+  dp_resume "$drv" "$R_SEAMS" coord-1   # the coordinator's own --resume (it holds the PICK lock the pick took)
+  seg="$(dp_after_last_pick)"
+  dp_inv_ok "/loomwright:supervisor --continue task: $DP_TID --non-interactive" && grep -qF -- " $k 2 of 2" <<<"$seg" \
+    && [ "$(dp_n "$(dp_esc "$k 1 of 2")\$")" = 1 ] && [ "$(dp_n 'parked no_pr_stop')" = 0 ] \
+    || { LEG_MSG="the --resume re-pick after a killed spawn ⇒ $(dp_dump)"; return 1; }
+  dp_p 7 "auto_review restored (config-restore: original absent)"
+  dp_p 7 "$DP_DIED"
+  dp_resume "$drv" "$R_SEAMS" coord-1
+  last="$(sed -n '/^## Progress/,$p' "$CASE_RF" | grep '^- ' | tail -n 1 | sed 's/^- [^ ]* //')"
+  [ "$NC_RC" = 0 ] && [ "$last" = "parked no_pr_stop — phase_died_resume_limit; $b died again after 2 died resumes" ] \
+    && [ "$(dp_n 'died phase resumed')" = 2 ] || { LEG_MSG="the died re-pick after '2 of 2' ⇒ $(dp_dump)"; return 1; }
+}
 # DP8 — AC4: a lane — the real reader (lane-req-carry / lane-req-drift), the run file renamed to the lane's run id,
 # lane.json, the primary's lane table, the requirement in the lane and in the primary (branch mode off)
 DP_PAR=automate-2026-12-14-000000
@@ -267,6 +293,8 @@ LEG_MSG=""; if leg_dp7 "$DRIVER"; then ok "DP7 (AC10): a third died re-pick ⇒ 
 else no "DP7: $LEG_MSG"; fi
 LEG_MSG=""; if leg_dp9 "$DRIVER"; then ok "DP9 (AC10): a resume line whose segment never reached the Supervisor RUN line is not counted ⇒ one spawned-and-died resume re-picks as 'died resume 2 of 2', not the phase_died_resume_limit park"
 else no "DP9: $LEG_MSG"; fi
+LEG_MSG=""; if leg_dp10 "$DRIVER"; then ok "DP10 (AC10): a resume killed after its spawn (RUN line, no ran line) is counted by the --resume re-pick's label too ⇒ 'died resume 2 of 2', and when that one dies the next re-pick parks phase_died_resume_limit"
+else no "DP10: $LEG_MSG"; fi
 LEG_MSG=""; if leg_dp8 "$DRIVER"; then ok "DP8 (AC4): a lane resumed either way carries the save's requirement version into the new segment; unchanged ⇒ the Supervisor spawn, changed ⇒ the scope_hold drift park, nothing spawned"
 else no "DP8: $LEG_MSG"; fi
 
@@ -287,6 +315,13 @@ if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
   dp_mutant bound leg_dp7 'NS_DIED_RESUMES=2' 'NS_DIED_RESUMES=9'
   dp_mutant limit-supersedes leg_dp7 'else if (index(x, "parked no_pr_stop — phase_died_resume_limit") == 1) later = 1' 'else if (0) later = 1'
   dp_mutant count-spawned-only leg_dp9 '{ b = substr(x, 20); sub(/ .*/, "", b); pend = 1 }' '{ b = substr(x, 20); sub(/ .*/, "", b); n++ }'
+  # the label read at the last `ran /autonomous` line (the count frozen there) while the bound counts on: DP10 red
+  if m="$(build_mutant2 dp-label-at-ran '{ last = x; rb = b; rs = sup; sup = 0; later = 0 }' '{ last = x; rb = b; rs = sup; rn = n; sup = 0; later = 0 }' \
+      'printf "%s\t%s\t%d\t%s\n", rb, t, n, w }' 'printf "%s\t%s\t%d\t%s\n", rb, t, rn, w }' 2>"$WORK/dp.err")"; then
+    LEG_MSG=""
+    if leg_dp10 "$m"; then no "DP-M (label-at-ran): the mutant still passes leg_dp10 — the pin is vacuous"
+    else ok "DP-M (label-at-ran): the mutant turns leg_dp10 red (${LEG_MSG:0:120})"; fi
+  else no "DP-M (label-at-ran): mutant not built: $(cat "$WORK/dp.err")"; fi
   dp_mutant lane-carry leg_dp8 'if ns_lane; then ns_once once_pk_died_reqver ns_req_version_carry || return 1; fi' ':' pending
   dp_mutant resume-line leg_dp1 'ns_once once_pk_died ns_progress "$(ns_ts) died phase resumed $db — $dc; the Supervisor phase died with no PR ($dw); died resume $((dn + 1)) of $NS_DIED_RESUMES" || return 1' ':'
 fi

@@ -3270,18 +3270,21 @@ NS_DIED_RESUMES=2
 # Pad phase never writes it, so its died line re-plans even when an earlier segment saved a brief. <brief> is the
 # latest brief record across the item's segments at that line (`launch-pad saved`, `brief resumed`, `died phase
 # resumed`), so a checkpoint → `--continue` re-pick → died chain still finds it; <task> the line's `--continue task:
-# <id>`, else `-`; <resumes> the `died phase resumed` lines between the last save (or Revise) and that line whose own
-# segment then reached the Supervisor RUN line — the resumes that spawned and died (a resume that stopped before the
-# spawn — a scope_hold, an exit-2 RUN refusal — is not counted); <why> its parenthetical. A newer plan after it (a
-# save, a Revise) or the limit park (`parked no_pr_stop — phase_died_resume_limit`) ends it, as a later save ends a
-# checkpoint: nothing
+# <id>`, else `-`; <resumes> the `died phase resumed` lines since the last save (or Revise), up to the end of
+# ## Progress, whose own segment then reached the Supervisor RUN line — every resume that spawned, a resume killed
+# after its spawn with no `ran /autonomous` line of its own included (a resume that stopped before the spawn — a
+# scope_hold, an exit-2 RUN refusal — is not counted, nor is the current segment's resume before its RUN line). The
+# re-pick's label (`died resume <resumes + 1> of N`) and its limit check (<resumes> >= N) read this one number, so the
+# k-th spawned resume is always labelled `k of N` and the park follows the one labelled `N of N`; <why> its
+# parenthetical. A newer plan after it (a save, a Revise) or the limit park (`parked no_pr_stop —
+# phase_died_resume_limit`) ends it, as a later save ends a checkpoint: nothing
 ns_died_rec() {
   ns_section '## Progress' | NS_I="${ITEM#./}" awk '
     BEGIN { i = ENVIRON["NS_I"] }
     { x = $0; sub(/^- /, "", x); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
       if (index(x, "picked ") == 1) { p = substr(x, 8); sub(/[ ;,].*/, "", p); sub(/^\.\//, "", p); cur = (p == i); sup = 0; pend = 0; next }
       if (!cur) next
-      if (index(x, "ran /autonomous") == 1) { last = x; rb = b; rs = sup; rn = n; sup = 0; later = 0 }
+      if (index(x, "ran /autonomous") == 1) { last = x; rb = b; rs = sup; sup = 0; later = 0 }
       else if (index(x, "launch-pad saved ") == 1) { b = substr(x, 18); n = 0; sup = 0; pend = 0; later = 1 }
       else if (index(x, "scope re-gate released (revise") == 1) { n = 0; sup = 0; pend = 0; later = 1 }
       else if (index(x, "brief resumed ") == 1) { b = substr(x, 15); sub(/ .*/, "", b) }
@@ -3295,7 +3298,7 @@ ns_died_rec() {
       while (match(s, /--continue task: [A-Za-z0-9._-]+/)) { t = substr(s, RSTART + 17, RLENGTH - 17); s = substr(s, RSTART + RLENGTH) }
       w = last; sub(/^ran \/autonomous [^ ]+ no PR: phase_died \(/, "", w); sub(/\)$/, "", w); gsub(/\t/, " ", w); if (w == "") w = "-"
       if (rb == "") rb = "-"
-      printf "%s\t%s\t%d\t%s\n", rb, t, rn, w }'
+      printf "%s\t%s\t%d\t%s\n", rb, t, n, w }'
 }
 # ns_died_name <brief> <task> — the Supervisor task a died phase's record names: the task, else the brief's basename
 ns_died_name() {
