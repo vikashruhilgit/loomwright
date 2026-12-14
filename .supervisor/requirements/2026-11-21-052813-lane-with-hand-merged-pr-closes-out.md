@@ -1,6 +1,7 @@
 # A lane whose PR the owner merged by hand closes out
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1189
 
 Source: GitHub issue vikashruhilgit/loomwright#964, "Related gaps seen in the same run", first bullet. Seen on loomwright 18.1.2, branch mode on, `/automate --parallel 3`.
 
@@ -84,3 +85,9 @@ loomwright/docs/ARCHITECTURE_CONTRACTS.md
 loomwright/docs/prompt-token-budgets.json
 docs/evidence/hand-merged-lane-closeout.md
 changelog.d/hand-merged-lane-closeout.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-14T04:59:52Z
+- **Brief:** .supervisor/jobs/done/2026-12-14-hand-merged-lane-closes-out.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1189
