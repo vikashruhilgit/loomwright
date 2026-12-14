@@ -107,8 +107,10 @@
 # check` path — this script cannot tell "rejected, retrying" from "rejected at the cap" and does not
 # guess. `--agent-id` performs no allowlist validation beyond what `jq --arg` already
 # escapes safely; an id with no matching row is simply reported `unsettled`, never an error. Pure
-# jq/POSIX-sh — no GNU/BSD-grep dependency (unlike verify-provides.sh, this join is JSONL filtering,
-# not a file-content grep), bash 3.2 / BSD userland safe.
+# jq/POSIX-sh — no GNU/BSD-grep-specific dependency (unlike verify-provides.sh, this join is JSONL filtering,
+# not a file-content grep): the only file-content grep is THE JOB'S SESSIONS' POSIX `grep -qF` prefilter, an
+# optimisation only — a sibling log it passes is still confirmed by the jq read of its `agent_id` values, and one it
+# rejects names no recorded id at all. bash 3.2 / BSD userland safe.
 #
 # THE LANE'S LOGS (an `/automate --parallel` lane checkout only — its repo's `.supervisor/lane.json` names the lane
 # run id): a lane resumed by a later session leaves its children's terminal rows in more than one log, and a gate
@@ -144,13 +146,13 @@
 # resumed one. A gate that read only the resumed session's log refused every such run `children_unsettled: <the
 # pre-death worker>` (live, 2026-12-14: subtask 1's worker settled in the killed session's log), so a killed-then-
 # resumed sequential run could not publish without `--skip-children-check`. So the join also reads, as TERMINAL
-# EVIDENCE ONLY, every other `*.jsonl` in the session log's own dir (off: the run root's `.supervisor/logs/`; host:
+# EVIDENCE ONLY, every other `*.jsonl` in the session log's own `logs/` dir (off: the run root's `.supervisor/logs/`; host:
 # `<gate dir>/logs/`, read only when that dir is private — host-mode.sh _lw_private_dir — and each file owned by
 # this user) that holds a row whose `agent_id` IS one of the job's recorded workers: the `--expect-id` ids (FINALIZE
 # point 5 and write-marker pass `## Worker Results`'s ids), or `--agent-id`'s id. The recorded workers ARE the job:
 # the sessions that spawned them are its sessions, whichever session or driver started them and however many
 # resumes there were — no session list to keep. Not read: `--all` without `--expect-id` (output unchanged), logs in
-# any other dir, and sibling logs naming none of the recorded ids (another job's sessions, the driver's). The checked
+# any other dir, the dir of a `--log` that is not in a dir named `logs`, and sibling logs naming none of the recorded ids (another job's sessions, the driver's). The checked
 # ids never grow, so a recorded worker with no terminal row anywhere (killed mid-run) stays `unsettled`. When any
 # such log was read the output carries an additive `"job_logs": N` (diagnostic only; `lane_logs` counts the lane's
 # logs alone, and a log both reads would find is counted once, as a lane log). write-marker's `session_log_missing`
@@ -363,7 +365,9 @@ CS_JOB=0
 cs_job_logs_impl() {
   local L ids f priv="" pat=()
   L="${log%/*}"
-  [ "$L" != "$log" ] && [ -d "$L" ] && [ ! -L "$L" ] || return 0
+  # the same guard as the lane read: only a session log that sits in a `logs/` dir (the writers' layout) — an
+  # arbitrary `--log` path never has its directory scanned
+  [ "${L##*/}" = logs ] && [ "$L" != "$log" ] && [ -d "$L" ] && [ ! -L "$L" ] || return 0
   if [ "$mode" = agent ]; then ids="$agent_id$NL"; else ids="$expect_ids"; fi
   [ -n "$ids" ] || return 0
   if [ "${LOOMWRIGHT_HOST_MODE:-}" = "1" ]; then

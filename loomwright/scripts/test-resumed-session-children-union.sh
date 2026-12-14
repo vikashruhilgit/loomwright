@@ -17,7 +17,7 @@
 #   RS3  --agent-id for the killed session's worker, read through the resumed session's log, settles
 #   RS4  still fail-CLOSED: a recorded worker killed mid-run (a `working` row only, in the killed log) stays
 #        unsettled, and write-marker refuses children_unsettled; a terminal row only in a log OUTSIDE the session
-#        log's dir is never read; a sibling log naming none of the job's recorded workers is never read
+#        log's dir is never read, nor the dir of an arbitrary --log not in a `logs/` dir; a sibling log naming none of the job's recorded workers is never read
 #        (job_logs counts only the job's sessions); the checked id set never grows
 #   RS5  --all with no --expect-id: unchanged (only the session log, no job_logs)
 #   RS6  host mode: the same split inside the gate dir's logs/ settles; a group-writable gate dir is not read
@@ -137,6 +137,12 @@ check "RS4e … a sibling log naming none of the job's recorded workers is not r
 R4f="$(join "$CCS" "$A" --log ".supervisor/logs/$R.jsonl" --all --expect-id "$W2")"
 check "RS4f the checked ids never grow: the killed session's CK1/W1 are not checked when not expected" \
   "$(st "$R4f"):$(jl "$R4f")" "settled:0"
+mkdir -p "$T/arbitrary/scratch"; cp "$A/.supervisor/logs/$K.jsonl" "$A/.supervisor/logs/$R.jsonl" "$T/arbitrary/scratch/"
+R4h="$(join "$CCS" "$A" --log "$T/arbitrary/scratch/$R.jsonl" --all --expect-id "$W1" --expect-id "$W2")"
+check "RS4h an arbitrary --log dir (not named logs) is never scanned: the sibling holding W1's rows is not read" \
+  "$(st "$R4h"):$(uns "$R4h"):$(jl "$R4h")" "unsettled:$W1:0"
+R4i="$(join "$CCS" "$A" --log "$T/arbitrary/scratch/$R.jsonl" --agent-id "$W1")"
+check "RS4i … --agent-id through it stays unsettled too" "$(st "$R4i"):$(jl "$R4i")" "unsettled:0"
 mkdir -p "$T/nolog/.supervisor/logs"; git init -q "$T/nolog"
 R4g="$(join "$CCS" "$T/nolog" --log ".supervisor/logs/$R.jsonl" --all --expect-id "$W1")"
 check "RS4g no session log and no sibling: --all --expect-id unsettled, unchanged" "$(st "$R4g"):$(uns "$R4g")" "unsettled:$W1"

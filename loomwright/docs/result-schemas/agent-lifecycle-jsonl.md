@@ -290,7 +290,7 @@ the output carries an additive `"lane_logs": N` (diagnostic only). Pinned by
 session, so the workers that finished before the death have their rows in the dead session's log, beside
 the resumed one. The join also reads, as terminal evidence only, every other `*.jsonl` in the session
 log's own dir (host mode off: the run root's `.supervisor/logs/`; host mode: `<gate dir>/logs/`, only when
-that dir is private, and only files owned by this user) that holds a row whose `agent_id` is one of the
+that dir is private, and only files owned by this user; a `--log` whose dir is not named `logs` has no siblings read) that holds a row whose `agent_id` is one of the
 job's recorded workers — the `--expect-id` ids (FINALIZE point 5 and `write-marker` pass `## Worker
 Results`'s ids) or `--agent-id`'s id. `--all` without `--expect-id` is unchanged, a sibling log naming none
 of those ids is not read, and the ids checked never grow: a recorded worker with no terminal row anywhere
