@@ -1,6 +1,7 @@
 # A killed Supervisor phase resumes instead of re-planning
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1188
 
 Source: GitHub issue vikashruhilgit/loomwright#964, "Related gaps seen in the same run", second bullet. Seen on loomwright 18.1.2, branch mode on, `/automate --parallel 3`.
 
@@ -77,3 +78,9 @@ loomwright/skills/automate-loop/per-item-loop.md
 loomwright/docs/loop-inventory/automate-loop.md
 docs/evidence/killed-supervisor-phase-resumes.md
 changelog.d/killed-supervisor-phase-resumes.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-14T04:58:57Z
+- **Brief:** .supervisor/jobs/done/2026-12-14-killed-supervisor-phase-resumes.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1188
