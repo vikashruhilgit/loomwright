@@ -56,7 +56,10 @@
 #         janitor-act and the janitor command both outward; a source edit trips --check; one source mutant
 #         per fail-CLOSED rule refused with ONE `docs/cockpit.json` line carrying THAT rule's reason; ck-c: the
 #         host-surface rules (token / script / argv shape, the pin rule on actions / reports / signals), one mutant
-#         per adversarial case plus a read-only run-lock.sh status positive control
+#         per adversarial case plus a read-only run-lock.sh status positive control; and the setup-status pins:
+#         the setup-base-branch signal's /modules/<N>/state row is base-branch in a live setup-status.sh run (row 8
+#         is refused), its resolve words are /setup subcommands, and its wrong-path / wrong-type / undeclared-flag /
+#         exclusive / owner-only-action / duplicate-id mutants are each refused with that rule's reason
 #   (Z)   usage: an unknown argument => exit 2
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -1126,6 +1129,48 @@ cp "$tmp/ck/commands/backlog.md" "$tmp/ck-backlog.md"
 if ! grep -q '^flags: \[.*--auto-merge\]$' "$tmp/ck/commands/backlog.md"; then no "(CK) /backlog --auto-merge: fixture flag edit did not apply"
 else ck_mutant "a signal passing a host-limited flag (/backlog --auto-merge)" 'signals[0]: signal passes a host-limited flag' '.signals[0].resolve = {command: "backlog", args: ["--auto-merge"]}'; fi
 cp "$tmp/ck-backlog.md" "$tmp/ck/commands/backlog.md"
+# setup-base-branch: RFC 6901 addresses setup-status.sh's modules[] by position, so the signal reads row N.
+# ss_signal_pin <cockpit-json> — passes only when row N of a live, offline setup-status.sh run (a scratch git
+# checkout, stdin closed) is base-branch with a string state, N read from the signal's /modules/<N>/state field;
+# prints why on a fail. A reorder of skills/setup/SKILL.md's module table fails here, never silently.
+ss_signal_pin() {
+  local f n out
+  f="$(jq -r '[.signals[] | select(.id == "setup-base-branch")] | if length == 1 then .[0].field else "" end' "$1")"
+  case "$f" in /modules/*/state) n="${f#/modules/}"; n="${n%/state}" ;; *) echo "field '$f' is not /modules/<N>/state"; return 1 ;; esac
+  case "$n" in ''|*[!0-9]*|0?*) echo "field $f has no row index"; return 1 ;; esac
+  if [ ! -d "$tmp/ss-co/.git" ]; then
+    mkdir -p "$tmp/ss-co"
+    git -C "$tmp/ss-co" init -q -b main 2>/dev/null || git -C "$tmp/ss-co" init -q
+  fi
+  out="$(bash "$HERE/setup-status.sh" --json --root "$tmp/ss-co" </dev/null)"
+  [ "$(jq -r --argjson n "$n" '.modules[$n].module == "base-branch" and (.modules[$n].state | type) == "string"' <<<"$out" 2>/dev/null)" = true ] \
+    && return 0
+  echo "row $n is $(jq -r --argjson n "$n" '.modules[$n].module // "absent"' <<<"$out" 2>/dev/null), not base-branch"; return 1
+}
+if why="$(ss_signal_pin "$PLUGIN/docs/cockpit.json")"; then
+  ok "(CK) setup-base-branch: its /modules/<N>/state row is base-branch (string state) in a live setup-status.sh run"
+else no "(CK) setup-base-branch row pin: $why"; fi
+jq '(.signals[] | select(.id == "setup-base-branch")).field = "/modules/8/state"' "$PLUGIN/docs/cockpit.json" > "$tmp/ss-row8.json"
+if why="$(ss_signal_pin "$tmp/ss-row8.json")"; then no "(CK) setup-base-branch row pin passed a signal on row 8"
+else case "$why" in
+  "row 8 is statusline, not base-branch") ok "(CK) setup-base-branch row pin refuses /modules/8/state ($why)" ;;
+  *) no "(CK) setup-base-branch on row 8 failed for another reason: $why" ;;
+esac; fi
+# Its non-dashed resolve words must be /setup subcommands (the generator checks dashed args against flags only).
+if [ "$(jq -r --slurpfile c "$COMMITTED" '([$c[0].commands[] | select(.name == "setup") | .subcommands[]]) as $sub
+      | [.signals[] | select(.id == "setup-base-branch")] as $s
+      | ($s | length) == 1 and $s[0].resolve.command == "setup"
+        and ([$s[0].resolve.args[] | select(startswith("-") | not)] | length > 0 and all(. as $a | $sub | any(.[]; . == $a)))' \
+      "$PLUGIN/docs/cockpit.json")" = true ]; then
+  ok "(CK) setup-base-branch: every resolve word is a subcommand of /setup in the committed contract"
+else no "(CK) setup-base-branch: a resolve word is not a /setup subcommand (or the signal is not one /setup signal)"; fi
+SSB='(.signals[] | select(.id == "setup-base-branch"))'
+ck_mutant "setup-base-branch: a field that is not a pointer" 'field is not a JSON pointer' "$SSB.field = \"modules[9].state\""
+ck_mutant "setup-base-branch: gt on a string value" 'value must be a number for gt' "$SSB.op = \"gt\""
+ck_mutant "setup-base-branch: a dashed resolve arg /setup does not declare" 'is not a declared flag of setup' "$SSB.resolve.args = [\"--base-branch\"]"
+ck_mutant "setup-base-branch: resolving to /automate" 'signal resolves to an exclusive command' "$SSB.resolve = {command: \"automate\"}"
+ck_mutant "setup-base-branch: resolving to janitor-act" 'signal resolves to a manual_only or never_from_host action' "$SSB.resolve = {action: \"janitor-act\"}"
+ck_mutant "a second setup-status signal with a duplicate id" 'duplicate id' ".signals += [$SSB + {field: \"/modules/10/state\"}]"
 bash "$SUT" --root "$tmp/ck" --check 2>/dev/null; rc=$?
 [ "$rc" -eq 0 ] && ok "(CK) the fixture is restored after the ck-c mutants" || no "(CK) fixture not restored after ck-c (--check rc=$rc)"
 fi  # ck-c

@@ -2165,6 +2165,17 @@
       "schema_version": 1,
       "scope": "machine",
       "script": "scripts/machine-health.sh"
+    },
+    {
+      "args": [
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "setup-status",
+      "schema_version": 1,
+      "scope": "checkout",
+      "script": "scripts/setup-status.sh",
+      "typical_seconds": 2
     }
   ],
   "result_schemas": [
@@ -2333,6 +2344,21 @@
       },
       "severity": "attention",
       "value": 0
+    },
+    {
+      "explain": "The base branch is not set up or could not be resolved: /setup base-branch shows it and sets it.",
+      "field": "/modules/9/state",
+      "id": "setup-base-branch",
+      "op": "ne",
+      "report": "setup-status",
+      "resolve": {
+        "args": [
+          "base-branch"
+        ],
+        "command": "setup"
+      },
+      "severity": "attention",
+      "value": "done"
     }
   ],
   "skills": [
