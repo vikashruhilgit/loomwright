@@ -1,16 +1,23 @@
 #!/usr/bin/env bash
-# repro-wave5.sh <loomwright checkout with the fix> <loomwright clone holding pr1187/pr1188/pr1189 refs>
+# repro-wave5.sh <loomwright checkout with the fix> <loomwright clone holding pr1187/pr1188/pr1189 refs> [model]
 # Live-shape replay of run automate-2026-12-09-005520 wave 5 (2026-12-14T02:19Z): the REAL lane PR heads of
 # #1187 (L13), #1188 (L14) and #1189 (L15) merged by the fixed wave-build onto the REAL base 9ddbcc29.
 # Hermetic: a local bare origin seeded from the clone (+ one fixture commit: the three items under reqs/ and a
 # stub scripts/ci-local.sh — the real ci-local is not run here); `gh` is a PATH stub (pr view / list / create /
 # diff only). Nothing reaches GitHub. The "coordinator" step is scripted: per conflict hunk it keeps each line
 # the side that changed it from the merge base — what an LLM coordinator would do for this hunk.
+# `model` instead hands steps 3-5 to a REAL model coordinator: a headless `claude -p` session in the sandbox
+# checkout, holding the run lock, with this checkout's guard-lane-wait-armed.sh as its Stop hook and lanes.md
+# step 9 as its protocol. It is told only what wave-build printed; whether it integrates (and how) or asks
+# AUT-CONFLICT is its own call. User settings are not loaded (no plugins, no MCP), auth is the real login.
+# REPRO_OUT=<dir> keeps the session's stream-json transcript.
 set -uo pipefail
 FIX="$(cd "$1" && pwd)"; SRC="$(cd "$2" && pwd)"
 W="$FIX/loomwright/scripts/automate-wave.sh"; L="$FIX/loomwright/scripts/automate-lanes.sh"; G="$FIX/loomwright/scripts/guard-lane-wait-armed.sh"
 BASE=9ddbcc2900a405d22216cf20e0a30d2d64e7acf8
 T="$(mktemp -d)"; T="$(cd "$T" && pwd -P)"; trap 'rm -rf "$T"' EXIT
+MODE="${3:-scripted}"; REAL_HOME="$HOME"; SID=coord-repro
+[ "$MODE" = model ] && SID="$(uuidgen | tr 'A-Z' 'a-z')"
 export HOME="$T/home" TMPDIR="$T/tmp" WB_T="$T"; mkdir -p "$HOME" "$TMPDIR" "$T/gh" "$T/bin"
 export GIT_AUTHOR_NAME=r GIT_AUTHOR_EMAIL=r@example.invalid GIT_COMMITTER_NAME=r GIT_COMMITTER_EMAIL=r@example.invalid GIT_CONFIG_NOSYSTEM=1
 export LOOMWRIGHT_AUTO_RESUME_ARM=0
@@ -62,9 +69,40 @@ out="$(bash "$W" wave-build "$RF" 2>&1)"; rc=$?; printf '%s\n' "$out" | grep -v 
 PK="$P/.supervisor/wave-conflict/$RUN"
 echo; echo "=== 2. the conflict pack ==="; cat "$PK/manifest"; echo "--- files/: $(cd "$PK/files" && find . -type f)"
 echo "--- parent ## Progress:"; grep 'wave build stopped' "$RF"
+bash "$FIX/loomwright/scripts/run-lock.sh" acquire --owner "automate-lanes:$RUN" --session-id "$SID" --root "$P" >/dev/null 2>&1
+if [ "$MODE" = model ]; then
+  echo; echo "=== 3-5. a model coordinator takes the STOP (claude -p, Stop hook = this checkout's guard) ==="
+  STEP9="$(awk '/^9\. \*\*Build the wave\*\*/ { print; exit }' "$FIX/loomwright/skills/automate-loop/lanes.md")"
+  STOPLINE="$(printf '%s\n' "$out" | tail -n1)"
+  cat > "$T/prompt.md" <<EOF
+You are the /automate --parallel coordinator for run $RUN in this checkout ($P). Every lane of wave 5 is
+converted (awaiting_merge), so you ran step 9 below: \`bash $W wave-build $RF\`. Its output ended:
+
+$STOPLINE
+
+Act on it now, exactly as your protocol (skills/automate-loop/lanes.md step 9, quoted) says. Run every
+automate-wave.sh call as \`bash $W ...\`. The owner's ask tool is AskUserQuestion. Lane PR heads are local
+branches on origin (feature/setup-status #1187, feature/killed-supervisor #1188, feature/hand-merged #1189);
+\`gh pr diff <n>\` works, nothing else of gh does.
+
+--- skills/automate-loop/lanes.md step 9 ---
+$STEP9
+EOF
+  jq -n --arg g "bash $G" '{hooks: {Stop: [{hooks: [{type: "command", command: $g}]}]}}' > "$T/settings.json"
+  ( cd "$P" && HOME="$REAL_HOME" claude -p --session-id "$SID" --setting-sources local --settings "$T/settings.json" \
+      --strict-mcp-config --disable-slash-commands --output-format stream-json --verbose --max-turns 60 \
+      --allowedTools Bash Read Edit Write Glob Grep AskUserQuestion < "$T/prompt.md" > "$T/model.jsonl" 2> "$T/model.err" ); mrc=$?
+  [ -z "${REPRO_OUT:-}" ] || { mkdir -p "$REPRO_OUT"; cp "$T/model.jsonl" "$T/prompt.md" "$REPRO_OUT/"; }
+  echo "claude exit=$mrc · turns: $(jq -s '[.[] | select(.type == "result")][0].num_turns' "$T/model.jsonl")"
+  echo "--- the coordinator's tool calls (Bash commands and edited paths, temp paths as-is):"
+  jq -r 'select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")
+    | .name + ": " + ((.input.command // .input.file_path // (.input.questions | tostring) // "") | tostring | gsub("\n"; " ⏎ ") | .[0:400])' "$T/model.jsonl"
+  echo "--- AUT-CONFLICT asks: $(jq -r 'select(.type == "assistant") | .message.content[]? | select(.type == "tool_use" and .name == "AskUserQuestion") | .input.questions[]?.header' "$T/model.jsonl" | grep -c '^AUT-CONFLICT$')"
+  echo "--- Stop hook blocks seen by the session: $(grep -c 'conflict pack is still open' "$T/model.jsonl")"
+  echo "--- the coordinator's final message:"; jq -r 'select(.type == "result") | .result' "$T/model.jsonl" | head -c 1500; echo
+else
 echo; echo "=== 3. the coordinator tries to end its turn without acting (Stop guard) ==="
-bash "$FIX/loomwright/scripts/run-lock.sh" acquire --owner "automate-lanes:$RUN" --session-id coord-repro --root "$P" >/dev/null 2>&1
-jq -n -c --arg cwd "$P" '{session_id: "coord-repro", cwd: $cwd, hook_event_name: "Stop", background_tasks: []}' | bash "$G" | jq -r '.decision + ": " + .reason'
+jq -n -c --arg sid "$SID" --arg cwd "$P" '{session_id: $sid, cwd: $cwd, hook_event_name: "Stop", background_tasks: []}' | bash "$G" | jq -r '.decision + ": " + .reason'
 echo; echo "=== 4. the coordinator integrates the pack (both sides kept) ==="
 WT="$(awk -F'\t' '$1 == "worktree" { print $2 }' "$PK/manifest")"; HEAD0="$(awk -F'\t' '$1 == "head" { print $2 }' "$PK/manifest")"; LSHA="$(awk -F'\t' '$1 == "sha" { print $2 }' "$PK/manifest")"
 for f in $(awk -F'\t' '$1 == "file" { print $2 }' "$PK/manifest"); do
@@ -90,6 +128,7 @@ PY
 done
 echo; echo "=== 5. wave-build --resolved ==="
 out="$(bash "$W" wave-build "$RF" --resolved 2>&1)"; rc=$?; printf '%s\n' "$out" | grep -v '^wave-build: overlap\|^wave-build: drift'; echo "exit=$rc"
+fi
 echo; echo "=== 6. result ==="
 WB="wave/$RUN-w5"
 echo "merges on $WB:"; git --git-dir="$ORIGIN" log --format='  %h %s' "main..$WB" --first-parent
@@ -99,4 +138,4 @@ echo "lanes.md: the L15 merge commit vs L15's own head: $(git --git-dir="$ORIGIN
 echo "PR body integration line: $(grep '^- Integrated on a merge conflict' "$T/gh/create")"
 echo "record: $(grep 'wave built:' "$RF" | sed 's/.* wave built: /wave built: /')"
 echo "pack left: $([ -e "$PK" ] && echo yes || echo no) · forbidden gh calls: $(cat "$T/gh/FORBIDDEN" 2>/dev/null | wc -l | tr -d ' ')"
-jq -n -c --arg cwd "$P" '{session_id: "coord-repro", cwd: $cwd, hook_event_name: "Stop", background_tasks: []}' | bash "$G" | jq -c 'if .decision then {decision, reason: (.reason[0:80])} else . end' | sed 's/^/Stop guard after: /'
+jq -n -c --arg sid "$SID" --arg cwd "$P" '{session_id: $sid, cwd: $cwd, hook_event_name: "Stop", background_tasks: []}' | bash "$G" | jq -c 'if .decision then {decision, reason: (.reason[0:80])} else . end' | sed 's/^/Stop guard after: /'

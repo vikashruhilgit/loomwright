@@ -392,8 +392,13 @@ wave_build() {
     done <<WBEOF
 $(_wb_pack_get "$pk" file)
 WBEOF
-  elif [ -f "$pk/manifest" ] && git -C "$primary" rev-parse -q --verify "refs/heads/$wb" >/dev/null 2>&1; then
-    _wb_refuse @conflict_pack_open "$wb holds a stopped build's conflict pack ($pk) — integrate it and run wave-build $rf --wave-branch $wb --resolved"
+  elif [ -f "$pk/manifest" ]; then
+    # an open pack blocks every plain build of this run, whatever --wave-branch asks for: the refusal names the
+    # branch the pack records (the stopped build's), never the one just requested
+    local pkb; pkb="$(_wb_pack_get "$pk" branch)"
+    if [ -n "$pkb" ] && git -C "$primary" rev-parse -q --verify "refs/heads/$pkb" >/dev/null 2>&1; then
+      _wb_refuse @conflict_pack_open "$pkb holds a stopped build's conflict pack ($pk) — integrate it and run wave-build $rf --wave-branch $pkb --resolved"
+    fi
   fi
   if [ "$resolved" = 0 ] && git -C "$primary" rev-parse -q --verify "refs/heads/$wb" >/dev/null 2>&1; then
     _wb_refuse @branch_exists "local branch $wb already exists (a STOPPED build? see git worktree list) — remove it (git worktree remove <path>; git branch -D $wb) or pass --wave-branch"

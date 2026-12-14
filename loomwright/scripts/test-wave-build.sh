@@ -614,6 +614,10 @@ out="$(wb "$RFK")"; rc=$?
 check "W11d a plain re-run while the pack is open ⇒ refused naming --resolved, exit 1, nothing created" \
   "$rc:$(printf '%s\n' "$out" | tail -n1):$(refs_state | cksum)" \
   "1:wave-build: refused — wave/$K-w5 holds a stopped build's conflict pack ($PACK) — integrate it and run wave-build $RFK --wave-branch wave/$K-w5 --resolved:$(printf '%s\n' "$R11" | cksum)"
+out="$(wb "$RFK" --wave-branch wave/other-name)"; rc=$?
+check "W11d2 … a plain re-run asking another --wave-branch is refused too, naming the branch the pack records (not the requested one)" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1):$(refs_state | cksum)" \
+  "1:wave-build: refused — wave/$K-w5 holds a stopped build's conflict pack ($PACK) — integrate it and run wave-build $RFK --wave-branch wave/$K-w5 --resolved:$(printf '%s\n' "$R11" | cksum)"
 out="$(wb "$RFK" --resolved)"; rc=$?
 check "W11e --resolved with conflict markers still in the pack ⇒ refused naming the file, exit 1, nothing changed" \
   "$rc:$(printf '%s\n' "$out" | tail -n1):$(refs_state | cksum):$(ncreate)" \
