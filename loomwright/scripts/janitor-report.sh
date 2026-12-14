@@ -733,7 +733,7 @@ _jr_c_waves() {
       act=none; reason="it holds entries a lane run does not write (${odd% }) — report only; check them by hand"
     else
       act=wave-prune
-      reason="every lane is removed and run $parent is done — wave-prune moves salvage/ to the janitor archive, deletes the stream logs, stdin files and live-PR caches, then removes the empty folder"
+      reason="every lane is removed and run $parent is done — wave-prune moves salvage/ to the janitor archive, deletes the stream logs, stdin files, live-PR caches and hand-merge markers, then removes the empty folder"
     fi
     _jr_row wave "$g" "wave|$w|$rst|$act|$(_jr_hash "$ents")" "wave folder $parent" "run $parent" "$age" \
       "left on disk after its lanes were removed" "$ev" "$act" "$reason" "" "$w" "$( [ -n "$kb" ] && echo $((kb / 1024)))"
@@ -1295,10 +1295,10 @@ _jr_act_wave() {
   done
   if rmdir "$w" 2>/dev/null; then
     rmdir "$JR_RUN-lanes" 2>/dev/null   # only when no other wave is left
-    echo "janitor: act $1 — wave-prune: ${out}deleted $n lane file(s) (stream logs, stdin files and live-PR caches); removed $w"
+    echo "janitor: act $1 — wave-prune: ${out}deleted $n lane file(s) (stream logs, stdin files, live-PR caches and hand-merge markers); removed $w"
   else
     left="$(cd "$w" 2>/dev/null && ls -A 2>/dev/null | tr '\n' ' ')"
-    echo "janitor: act $1 — wave-prune: ${out}deleted $n lane file(s) (stream logs, stdin files and live-PR caches); $w kept — it still holds: ${left:-?}"
+    echo "janitor: act $1 — wave-prune: ${out}deleted $n lane file(s) (stream logs, stdin files, live-PR caches and hand-merge markers); $w kept — it still holds: ${left:-?}"
   fi
   return 0
 }

@@ -866,7 +866,7 @@ leg_wave_residue() {
   check "leg_wave_residue a wave that still has a lane clone makes no wave row" eq "$(nrows "$js" '.what == "wave folder fx-wave"')" 0
   out="$(jr act --confirm --root "$P" "$id" 2>/dev/null)"
   check "leg_wave_residue act --confirm archives salvage/, deletes the logs and removes the folder" \
-    eval 'has "$out" "janitor: act $id — wave-prune: archived salvage/ to $arch/w-done/salvage; deleted 5 lane file(s) (stream logs, stdin files and live-PR caches); removed $P-lanes/w-done" && [ ! -e "$P-lanes/w-done" ] && [ -f "$arch/w-done/salvage/L1-removed-x/run.md" ]'
+    eval 'has "$out" "janitor: act $id — wave-prune: archived salvage/ to $arch/w-done/salvage; deleted 5 lane file(s) (stream logs, stdin files, live-PR caches and hand-merge markers); removed $P-lanes/w-done" && [ ! -e "$P-lanes/w-done" ] && [ -f "$arch/w-done/salvage/L1-removed-x/run.md" ]'
   check "leg_wave_residue ... and leaves every other wave folder as it was" \
     eval '[ -f "$P-lanes/w-run/L1.stream.log" ] && [ -f "$P-lanes/w-odd/notes.txt" ] && [ -d "$P-lanes/fx-wave/L1" ] && [ -f "$P-lanes/w-notable/L1.stream.log" ]'
   local hid; hid="$(row_id "$js" '.what == "wave folder w-hm" and .action == "wave-prune"')"
