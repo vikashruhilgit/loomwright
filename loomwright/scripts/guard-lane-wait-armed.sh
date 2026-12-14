@@ -142,9 +142,10 @@ fi
 
 WCP="$ROOT/.supervisor/wave-conflict/$RUN"
 if [ -f "$WCP/manifest" ]; then
-  WC="$(awk -F'\t' '$1 == "lane" && !l { l = $2 } $1 == "pr" && !p { p = $2 } $1 == "file" || $1 == "generated" { f = f (f ? ", " : "") $2 }
-    END { printf "%s PR #%s: %s", l, p, f }' "$WCP/manifest" 2>/dev/null)"
-  REASON="wave-build STOPPED on a merge conflict in $RUN ($WC) and its conflict pack is still open: $WCP. Integrate it: edit each file under $WCP/files/ to keep both lanes' changes, then run bash ${HOOK_DIR:+$HOOK_DIR/}automate-wave.sh wave-build $RF --resolved as a BACKGROUND command. Only when you cannot resolve it safely, ask the owner ONE question with header AUT-CONFLICT (Resolve with my note / Keep parked) (skills/automate-loop/lanes.md step 9). Never end the turn on a free-text report of the conflict; once the owner answered Keep parked, end the turn."
+  WC="$(awk -F'\t' '$1 == "lane" && !l { l = $2 } $1 == "branch" && !b { b = $2 } $1 == "pr" && !p { p = $2 } $1 == "file" || $1 == "generated" { f = f (f ? ", " : "") $2 }
+    END { printf "%s PR #%s: %s\t%s", l, p, f, b }' "$WCP/manifest" 2>/dev/null)"
+  WCB="${WC##*'	'}"; WC="${WC%'	'*}"
+  REASON="wave-build STOPPED on a merge conflict in $RUN ($WC) and its conflict pack is still open: $WCP. Integrate it: edit each file under $WCP/files/ to keep both lanes' changes, then run bash ${HOOK_DIR:+$HOOK_DIR/}automate-wave.sh wave-build $RF${WCB:+ --wave-branch $WCB} --resolved as a BACKGROUND command. Only when you cannot resolve it safely, ask the owner ONE question with header AUT-CONFLICT (Resolve with my note / Keep parked) (skills/automate-loop/lanes.md step 9). Never end the turn on a free-text report of the conflict; once the owner answered Keep parked, end the turn."
   OUT="$(jq -n -c --arg r "$REASON" '{decision: "block", reason: $r}' 2>/dev/null)" || allow
   [ -n "$OUT" ] || allow
   printf '%s\n' "$OUT"

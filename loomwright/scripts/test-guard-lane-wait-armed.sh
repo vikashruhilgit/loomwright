@@ -125,7 +125,10 @@ hook "$(pl "$COORD")"; shape W1
 check "W1 coordinator + an open conflict pack ⇒ block" "$(dec)" block
 R="$(jq -r .reason <<<"$OUT")"
 has "W1b the reason names the lane, PR, file and the pack" "$R" "wave-build STOPPED on a merge conflict in $PARENT (L15 PR #1189: loomwright/skills/automate-loop/lanes.md) and its conflict pack is still open: $WCP."
-has "W1c … and the --resolved step with this checkout's automate-wave.sh" "$R" "run bash $HERE/automate-wave.sh wave-build $RF --resolved as a BACKGROUND command"
+has "W1c … and the --resolved step with this checkout's automate-wave.sh" "$R" "run bash $HERE/automate-wave.sh wave-build $RF --wave-branch wave/$PARENT-w5 --resolved as a BACKGROUND command"
+sed -i.bak '/^branch	/d' "$WCP/manifest"; rm -f "$WCP/manifest.bak"
+hook "$(pl "$COORD")"; shape W1e
+has "W1e a pack with no branch line names no --wave-branch" "$(jq -r .reason <<<"$OUT")" "wave-build $RF --resolved as a BACKGROUND command"
 has "W1d … and the ONE catalog question when it cannot be resolved, never free text" "$R" "ask the owner ONE question with header AUT-CONFLICT (Resolve with my note / Keep parked)"
 hook "$(pl sess-someone-else)"; shape W3
 check "W3 … another session is allowed" "$OUT" "{}"

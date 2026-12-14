@@ -393,7 +393,7 @@ wave_build() {
 $(_wb_pack_get "$pk" file)
 WBEOF
   elif [ -f "$pk/manifest" ] && git -C "$primary" rev-parse -q --verify "refs/heads/$wb" >/dev/null 2>&1; then
-    _wb_refuse @conflict_pack_open "$wb holds a stopped build's conflict pack ($pk) — integrate it and run wave-build $rf --resolved"
+    _wb_refuse @conflict_pack_open "$wb holds a stopped build's conflict pack ($pk) — integrate it and run wave-build $rf --wave-branch $wb --resolved"
   fi
   if [ "$resolved" = 0 ] && git -C "$primary" rev-parse -q --verify "refs/heads/$wb" >/dev/null 2>&1; then
     _wb_refuse @branch_exists "local branch $wb already exists (a STOPPED build? see git worktree list) — remove it (git worktree remove <path>; git branch -D $wb) or pass --wave-branch"
@@ -477,7 +477,7 @@ EOF
         _wb "landed — $( (lanes_merge_overlap_landed "$primary" --head "$sha" --base "$base" --files "$files" --label "$lane") 2>/dev/null </dev/null)"
         if [ "$pk_ok" = 1 ]; then
           bash "$HELPERS" progress-append "$WV_RF" "$(date -u +%Y-%m-%dT%H:%M:%SZ) wave build stopped: conflict merging $lane (PR #$num) in $files — conflict pack .supervisor/wave-conflict/$parent" >/dev/null 2>&1 </dev/null
-          _wb_stop @merge_conflict "conflict merging $lane (PR #$num) in $files — integrate it: edit each file under $pk/files/ to keep both sides (wave-plan's conflict rules), then run wave-build $rf --resolved; if it cannot be resolved safely, ask the owner ONE AUT-CONFLICT question; worktree kept at $wt"
+          _wb_stop @merge_conflict "conflict merging $lane (PR #$num) in $files — integrate it: edit each file under $pk/files/ to keep both sides (wave-plan's conflict rules), then run wave-build $rf --wave-branch $wb --resolved; if it cannot be resolved safely, ask the owner ONE AUT-CONFLICT question; worktree kept at $wt"
         fi
         bash "$HELPERS" progress-append "$WV_RF" "$(date -u +%Y-%m-%dT%H:%M:%SZ) wave build stopped: conflict merging $lane (PR #$num) in $files — no conflict pack: $WB_PACK_WHY" >/dev/null 2>&1 </dev/null
         _wb_stop @merge_conflict "conflict merging $lane (PR #$num) in $files — no conflict pack ($WB_PACK_WHY): ask the owner ONE AUT-CONFLICT question; worktree kept at $wt"
