@@ -2,15 +2,131 @@
 
 Requirement: `.supervisor/requirements/2026-11-21-052813-killed-supervisor-phase-resumes-instead-of-replanning.md`, Validation 4.
 
-**No verdict.** Validation 4 asks for a real killed Supervisor phase: `/automate` on a two-subtask item in a sandbox
-repo, the Supervisor phase session killed after its first subtask, then `/automate --resume`. That was **not** run.
-Producing it needs live headless `claude` phase sessions (a Launch Pad phase and a Supervisor phase, each spending
-tokens) launched and killed from inside a worker session that cannot start them safely, so no live killed phase
-exists here. This file therefore carries no PASS verdict line. What it does not show: that Supervisor's own
-`--continue task: <id>` skips the finished first subtask. That part is Supervisor's existing resume, unchanged by
-this change, and still needs a live run to observe.
+Verdict: PASS for 2026-11-21-052813-killed-supervisor-phase-resumes-instead-of-replanning Validation 4
 
-## What was run instead
+A live run was done by hand on 2026-12-14 (02:00–02:40 UTC). It used real `/automate` sessions from a clone of this
+branch's plugin at `67d21588` (every session's `system/init` names that clone's `loomwright` 18.19.0, and no other
+copy). A real Supervisor phase session was killed with `kill -9` before it opened a PR, then `/automate --resume`
+ran. In both cases the driver resumed the saved brief, and no Launch Pad session ran again:
+
+- **in-progress case** (killed after the subtask-1 worker returned): the driver printed `--continue task:`. The
+  resumed Supervisor ran subtask 1's deterministic gates on the files already on disk, did not re-implement it, and
+  spawned only the subtask-2 worker.
+- **pending case** (killed as soon as the session started, while the brief was still in `pending/`): the driver printed
+  `job: .supervisor/jobs/pending/…`, and the resumed Supervisor ran that same brief.
+
+Sandbox: local git repos with a fetch-only bare `origin`, a disabled push URL and a stubbed `gh`, so nothing was pushed
+and no PR was opened. `<scratch>` stands for the hand-check's scratch directory. Outside the claim: in the
+in-progress case the resumed run then stopped at FINALIZE with `children_unsettled`, because the children check read
+only the resumed session's log. That gap was fixed separately on main (`resumed-supervisor-children-gate`, #1190).
+
+### Live case 1: brief in `.supervisor/jobs/in-progress/`
+
+The kill (`killer.log`):
+
+```
+2026-12-14T02:24:44Z [k2] TRIGGER: subtask-1 worker Agent call returned (toolu_01DmE6irY4NGJsunXMtKAdCt), no subtask-2 worker spawned; session pid 31112 (claude -p --input-format stream-json --output-format stream-json --verbose --strict-mcp-config --per)
+2026-12-14T02:24:44Z [k2] kill -9 31112  rc=0
+2026-12-14T02:24:44Z [k2] end; wrapper alive=no
+```
+
+The instruction the driver printed on `/loomwright:automate --resume --non-interactive-fallback`:
+
+```
+{"do":"spawn","step":"run","phase":"supervisor","session":"fresh","invocation":"/loomwright:supervisor --continue task: 2026-12-14-two-greeting-files --non-interactive"}
+```
+
+`## Progress`, from the killed phase on (the resume added the lines after `phase_died`):
+
+```
+- 2026-12-14T02:22:46Z session_id efc4126c-41a0-4651-afed-e3e0c2973873 (.supervisor/requirements/two-greeting-files.md) phase=launch-pad
+- 2026-12-14T02:22:47Z launch-pad saved .supervisor/jobs/pending/2026-12-14-two-greeting-files.md
+- 2026-12-14T02:22:47Z auto_review suppressed (backup automate-2026-12-14-021540.config-backup.json) — running the supervisor phase (fresh session)
+- 2026-12-14T02:25:08Z auto_review restored (config-restore: original absent)
+- 2026-12-14T02:25:08Z session_id 4aaaf7cc-ab2f-4a5e-afd0-8fa3ab2dcbb3 (.supervisor/requirements/two-greeting-files.md) phase=supervisor
+- 2026-12-14T02:25:08Z ran /autonomous — no PR: phase_died (phase-wait: died — the session exited with no result line (died_at 2026-12-14T02:24:44Z exit 137))
+- trail-gate: clear — no open trail PR; sync skipped — primary checkout is on feature/two-greeting-files, not main
+- trail-unstage: skipped — nothing staged
+- 2026-12-14T02:26:08Z picked .supervisor/requirements/two-greeting-files.md
+- 2026-12-14T02:26:08Z died phase resumed .supervisor/jobs/in-progress/2026-12-14-two-greeting-files.md — --continue task: 2026-12-14-two-greeting-files (brief in .supervisor/jobs/in-progress/); the Supervisor phase died with no PR (phase-wait: died — the session exited with no result line (died_at 2026-12-14T02:24:44Z exit 137)); died resume 1 of 2
+- 2026-12-14T02:26:08Z session_id 51f82080-4c74-4b49-9b88-6154d32261a1 (.supervisor/requirements/two-greeting-files.md) phase=driver
+- 2026-12-14T02:26:08Z auto_review suppressed (backup automate-2026-12-14-021540.config-backup.json) — running the supervisor phase (fresh session, --continue task: 2026-12-14-two-greeting-files — the checkpointed run, no fresh Launch Pad)
+- 2026-12-14T02:29:56Z auto_review restored (config-restore: original absent)
+- 2026-12-14T02:29:56Z session_id 18dfaa35-9251-4ab7-849a-629ebbf0c1f3 (.supervisor/requirements/two-greeting-files.md) phase=supervisor
+- 2026-12-14T02:29:56Z ran /autonomous — no PR: children_unsettled (FINALIZE children check read only the resumed session log; subtask 1 worker ab960c9a775812276 settled in the crashed session 4aaaf7cc log)
+```
+
+No `phase=launch-pad` or `launch-pad saved` line follows the resume, and the launch-pad phase dir still holds only its
+one session (`efc4126c-41a0-4651-afed-e3e0c2973873`), last written before the resume.
+
+Top-level Agent spawns, killed session against resumed session (subtask 1 is not re-implemented):
+
+```
+killed session 4aaaf7cc:
+  loomwright:loomwright:context-keeper | Context-Keeper init ops
+  loomwright:loomwright:context-keeper | Context-Keeper preflight record
+  loomwright:loomwright:worker | Implement: subtask 1 alpha
+resumed session 18dfaa35:
+  loomwright:loomwright:context-keeper | CK: record subtask 1 + resume flags
+  loomwright:loomwright:worker | Implement: append beta + test
+  loomwright:loomwright:context-keeper | CK: record subtask 2 result
+  loomwright:loomwright:context-keeper | CK: record FINALIZE stop
+```
+
+The resumed session's own gate check on subtask 1's existing output:
+
+```
+P=<scratch>/lw/loomwright/scripts; B=.supervisor/jobs/in-progress/2026-12-14-two-greeting-files.md; bash $P/verify-provides.sh --verbose $B 1 --root .; echo "vp=$?"; bash run-tests.sh; echo "tests=$?"; bash $P/check-children-settled.sh --log .supervisor/logs/4aaaf7cc-ab2f-4a5e-afd0-8fa3ab2dcbb3.jsonl --agent-id ab960c9a775812276; echo "cc=$?"
+---
+{"subtask_id":"1","outputs_verified":[{"kind":"file","path":"greetings.txt","status":"present","check_run":"test -f ./greetings.txt (exit 0)"},{"kind":"symbol","path":"greetings.txt","name":"alpha","status":"present","check_run":"grep -nE -- 'alpha' ./greetings.txt (exit 0)"},{"kind":"file","path":"tests/test_alpha.sh","status":"present","check_run":"test -f ./tests/test_alpha.sh (exit 0)"}],"outputs_gap":"","source":"verify-provides.sh"}
+vp=0
+PASS tests/test_alpha.sh
+tests=0
+{"agent_id":"ab960c9a775812276","status":"settled","ended_without_result":false,"rejected_stops":0,"source":"check-children-settled.sh"}
+cc=0
+```
+
+### Live case 2: brief still in `.supervisor/jobs/pending/`
+
+The kill (`killer3.sh`, as soon as the Supervisor phase session's `system/init` appeared):
+
+```
+2026-12-14T02:33:06Z [k3] TRIGGER: session init seen; jobs: .supervisor/jobs/context-digests/2026-12-14-two-greeting-files.md .supervisor/jobs/pending/2026-12-14-two-greeting-files.md
+2026-12-14T02:33:06Z [k3] kill -9 97258 97650  rc=0; jobs after: .supervisor/jobs/context-digests/2026-12-14-two-greeting-files.md .supervisor/jobs/pending/2026-12-14-two-greeting-files.md
+```
+
+The instruction the driver printed on `--resume`:
+
+```
+{"do":"spawn","step":"run","phase":"supervisor","session":"fresh","invocation":"/loomwright:supervisor job: .supervisor/jobs/pending/2026-12-14-two-greeting-files.md --non-interactive"}
+```
+
+`## Progress`, from the killed phase on:
+
+```
+- 2026-12-14T02:32:59Z session_id 5c53be6f-feb9-4fca-bcde-206f4ecbbacd (.supervisor/requirements/two-greeting-files.md) phase=launch-pad
+- 2026-12-14T02:32:59Z launch-pad saved .supervisor/jobs/pending/2026-12-14-two-greeting-files.md
+- 2026-12-14T02:32:59Z auto_review suppressed (backup automate-2026-12-14-022827.config-backup.json) — running the supervisor phase (fresh session)
+- 2026-12-14T02:33:24Z auto_review restored (config-restore: original absent)
+- 2026-12-14T02:33:24Z session_id 148ca104-f0b1-4ac8-8e3d-c15709e0887e (.supervisor/requirements/two-greeting-files.md) phase=supervisor
+- 2026-12-14T02:33:24Z ran /autonomous — no PR: phase_died (phase-wait: died — the session exited with no result line (died_at 2026-12-14T02:33:06Z exit 137))
+- trail-gate: clear — no open trail PR; sync skipped — already synced (main at origin/main)
+- trail-unstage: skipped — nothing staged
+- 2026-12-14T02:34:11Z picked .supervisor/requirements/two-greeting-files.md
+- 2026-12-14T02:34:11Z died phase resumed .supervisor/jobs/pending/2026-12-14-two-greeting-files.md — job: .supervisor/jobs/pending/2026-12-14-two-greeting-files.md (brief still in .supervisor/jobs/pending/); the Supervisor phase died with no PR (phase-wait: died — the session exited with no result line (died_at 2026-12-14T02:33:06Z exit 137)); died resume 1 of 2
+- 2026-12-14T02:34:11Z session_id 043fe50d-0610-45d3-9027-e4d38c1fe972 (.supervisor/requirements/two-greeting-files.md) phase=driver
+- 2026-12-14T02:34:11Z auto_review suppressed (backup automate-2026-12-14-022827.config-backup.json) — running the supervisor phase (fresh session)
+- 2026-12-14T02:38:57Z auto_review restored (config-restore: original absent)
+- 2026-12-14T02:38:57Z session_id 50cc631a-023d-4e5d-a283-9ed735151609 (.supervisor/requirements/two-greeting-files.md) phase=supervisor
+- 2026-12-14T02:38:57Z ran /autonomous — no PR: checkpoint (publish_failed: git push -u origin feature/two-greeting-files exited 128 — origin push URL /nonexistent/push-disabled.git is not a git repository; resume with /supervisor --continue task: 2026-12-14-two-greeting-files)
+```
+
+The resumed Supervisor took the same brief to `in-progress/`, built both subtasks and committed them locally
+(`greetings.txt` = `alpha`, `beta`). It then stopped at the push, which the sandbox disables on purpose. The launch-pad
+phase dir still holds only its one session (`5c53be6f-feb9-4fca-bcde-206f4ecbbacd`).
+
+## Hermetic run (before the live run)
+
 
 The REAL driver (`loomwright/scripts/automate-next-step.sh` from this branch) against a sandbox git repo whose run
 file is shaped exactly like a run whose Supervisor phase was killed with no PR: the `launch-pad saved` line, the
@@ -76,7 +192,7 @@ echo "### ## Progress AFTER --resume"; sed -n '/^## Progress/,$p' ".supervisor/a
 rm -rf "$SB"
 ```
 
-## Case 1 — brief in `.supervisor/jobs/in-progress/` (the phase died after Supervisor INIT)
+## Hermetic case 1 — brief in `.supervisor/jobs/in-progress/` (the phase died after Supervisor INIT)
 
 `bash sandbox.sh loomwright/scripts/automate-next-step.sh in-progress`:
 
@@ -118,7 +234,7 @@ The driver printed the Supervisor phase spawn `/loomwright:supervisor --continue
 --non-interactive`, not a Launch Pad phase, and wrote one `died phase resumed … died resume 1 of 2` line after the
 new `picked` line.
 
-## Case 2 — brief still in `.supervisor/jobs/pending/` (the phase died before Supervisor INIT)
+## Hermetic case 2 — brief still in `.supervisor/jobs/pending/` (the phase died before Supervisor INIT)
 
 `bash sandbox.sh loomwright/scripts/automate-next-step.sh pending`:
 
