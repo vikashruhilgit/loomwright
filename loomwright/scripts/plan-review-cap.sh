@@ -25,7 +25,7 @@
 #
 # USAGE
 #   plan-review-cap.sh next --spent <n> [--last PASS|FAIL|NEEDS_HUMAN]
-#                           [--owner-resolved LP-RULE-OVR|LP-EXEC-ACC]
+#                           [--owner-resolved LP-RULE-OVR|LP-EXEC-ACC]...
 #                           [--max-severity BLOCKING|HIGH|MEDIUM|LOW|NONE]
 #       --spent           reviews already spawned this session (0 before the first).
 #       --last            the decision of the latest review (needed once --spent >= 1
@@ -36,13 +36,18 @@
 #                         `strip-cmd-bullets` (interactive only: the non-interactive
 #                         auto-strip is not an owner answer). Every 17c / Criterion 14
 #                         issue of that review must be answered. Only with
-#                         --last NEEDS_HUMAN.
+#                         --last NEEDS_HUMAN. REPEATABLE: one review can fire both
+#                         (refine-save.md action 2a, then 2b) before its one
+#                         re-review, so pass one flag per gate the owner answered;
+#                         a gate given twice counts once. Both still earn ONE
+#                         confirming review, never one each.
 #       --max-severity    the highest severity among that review's issues (NONE when
 #                         it had none). Absent ⇒ unknown, which never earns the
 #                         confirming review.
 #     Prints ONE line:
 #       review <n>/3                         attempt <n> is a normal one: spawn it.
-#       confirm <n>/3 owner_resolved=<gate>  the confirming review: spawn it; a FAIL or
+#       confirm <n>/3 owner_resolved=<gates> the confirming review (<gates>: the answered
+#                                            gates, sorted, comma-joined): spawn it; a FAIL or
 #                                            NEEDS_HUMAN from it ends the session
 #                                            (action 4), a PASS enables save.
 #       exhausted <spent>/3                  spawn nothing: the cap is used up.
@@ -71,7 +76,7 @@ case "$verb" in
   *) refuse "unknown verb '$verb' (only: next)" ;;
 esac
 
-spent="" last="" owner="" maxsev=""
+spent="" last="" maxsev="" has_rule=0 has_exec=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --spent|--last|--owner-resolved|--max-severity)
@@ -79,7 +84,12 @@ while [ "$#" -gt 0 ]; do
       case "$1" in
         --spent) spent="$2" ;;
         --last) last="$2" ;;
-        --owner-resolved) owner="$2" ;;
+        --owner-resolved)
+          case "$2" in
+            LP-RULE-OVR) has_rule=1 ;;
+            LP-EXEC-ACC) has_exec=1 ;;
+            *) refuse "--owner-resolved must be LP-RULE-OVR or LP-EXEC-ACC, got '$2'" ;;
+          esac ;;
         --max-severity) maxsev="$2" ;;
       esac
       shift 2 ;;
@@ -95,10 +105,10 @@ case "$last" in
   ''|PASS|FAIL|NEEDS_HUMAN) ;;
   *) refuse "--last must be PASS, FAIL or NEEDS_HUMAN, got '$last'" ;;
 esac
-case "$owner" in
-  ''|LP-RULE-OVR|LP-EXEC-ACC) ;;
-  *) refuse "--owner-resolved must be LP-RULE-OVR or LP-EXEC-ACC, got '$owner'" ;;
-esac
+# owner = the answered gates, sorted and comma-joined (each once), empty when none
+owner=""
+[ "$has_exec" -eq 1 ] && owner="LP-EXEC-ACC"
+[ "$has_rule" -eq 1 ] && owner="${owner:+$owner,}LP-RULE-OVR"
 case "$maxsev" in
   ''|BLOCKING|HIGH|MEDIUM|LOW|NONE) ;;
   *) refuse "--max-severity must be BLOCKING, HIGH, MEDIUM, LOW or NONE, got '$maxsev'" ;;

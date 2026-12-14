@@ -8,6 +8,8 @@
 #       (fixtures/plan-review-cap/l18-review-sequence.tsv). PASS, PASS, then NEEDS_HUMAN on
 #       17c at attempt 3; the owner answered LP-RULE-OVR record-override. The session must
 #       get ONE confirming review (it used to end in LP-FAIL with no PR), and nothing after it.
+#   B.  both owner gates (LP-EXEC-ACC and LP-RULE-OVR) answered on one review: still exactly one
+#       confirming review, and still a hard ceiling of 4.
 #   N.  normal attempts 1..3 whatever the last decision.
 #   E.  the confirming review is NOT granted: after a FAIL or a PASS at the cap; with no owner
 #       answer; with a HIGH / BLOCKING / unknown severity; when an owner answer already used it.
@@ -94,6 +96,19 @@ run_table() {
     "confirm 4/3 owner_resolved=LP-RULE-OVR" next --spent 3 --last NEEDS_HUMAN --owner-resolved LP-RULE-OVR --max-severity MEDIUM
   expect "$s" "L6 an owner LP-EXEC-ACC answer earns it" \
     "confirm 4/3 owner_resolved=LP-EXEC-ACC" next --spent 3 --last NEEDS_HUMAN --owner-resolved LP-EXEC-ACC --max-severity LOW
+  # B — both owner gates fired on one review (refine-save.md action 2a, then 2b, one re-review)
+  expect "$s" "B1 both answered: still exactly ONE confirming review, both gates named" \
+    "confirm 4/3 owner_resolved=LP-EXEC-ACC,LP-RULE-OVR" next --spent 3 --last NEEDS_HUMAN --owner-resolved LP-RULE-OVR --owner-resolved LP-EXEC-ACC --max-severity MEDIUM
+  expect "$s" "B2 flag order does not matter" \
+    "confirm 4/3 owner_resolved=LP-EXEC-ACC,LP-RULE-OVR" next --spent 3 --last NEEDS_HUMAN --owner-resolved LP-EXEC-ACC --owner-resolved LP-RULE-OVR --max-severity LOW
+  expect "$s" "B3 both answered again after the confirming review: no second one (hard 4 ceiling)" \
+    "exhausted 4/3" next --spent 4 --last NEEDS_HUMAN --owner-resolved LP-RULE-OVR --owner-resolved LP-EXEC-ACC --max-severity MEDIUM
+  expect "$s" "B4 both answered, a 5th review is never granted" \
+    "exhausted 5/3" next --spent 5 --last NEEDS_HUMAN --owner-resolved LP-RULE-OVR --owner-resolved LP-EXEC-ACC --max-severity NONE
+  expect "$s" "B5 both answered but a HIGH issue open" \
+    "exhausted 3/3" next --spent 3 --last NEEDS_HUMAN --owner-resolved LP-RULE-OVR --owner-resolved LP-EXEC-ACC --max-severity HIGH
+  expect "$s" "B6 a gate given twice counts once" \
+    "confirm 4/3 owner_resolved=LP-RULE-OVR" next --spent 3 --last NEEDS_HUMAN --owner-resolved LP-RULE-OVR --owner-resolved LP-RULE-OVR --max-severity MEDIUM
 
   # N — normal attempts
   expect "$s" "N1 before the first review" "review 1/3" next --spent 0
@@ -133,6 +148,7 @@ run_table() {
   refused "$s" "C9 unknown severity" next --spent 3 --last NEEDS_HUMAN --owner-resolved LP-RULE-OVR --max-severity CRITICAL
   refused "$s" "C10 flag missing its value" next --spent
   refused "$s" "C11 unknown argument" next --spent 1 --cap 5
+  refused "$s" "C12 a bad second --owner-resolved" next --spent 3 --last NEEDS_HUMAN --owner-resolved LP-RULE-OVR --owner-resolved LP-SCOPE --max-severity MEDIUM
 }
 
 
@@ -148,6 +164,11 @@ for f in plan-review.md refine-save.md; do
     no "P $f does not call plan-review-cap.sh next"
   fi
 done
+if grep -q 'owner-resolved LP-EXEC-ACC --owner-resolved LP-RULE-OVR' "$LP_DIR/refine-save.md" 2>/dev/null; then
+  ok "P refine-save.md wires the both-fire (2a then 2b) call"
+else
+  no "P refine-save.md does not wire the both-fire (2a then 2b) call"
+fi
 if grep -q 'confirming review' "$LP_DIR/refine-save.md" 2>/dev/null; then
   ok "P refine-save.md action 2b names the confirming review"
 else
