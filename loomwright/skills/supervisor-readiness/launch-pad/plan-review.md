@@ -55,7 +55,8 @@ loop:
           RE-RUN MATERIALIZE, re-review (consumes an attempt; at the cap this owner
           answer earns the one confirming review, plan-review-cap.sh), loop
         → strip-cmd-bullets: remove flagged bullets, RE-RUN MATERIALIZE,
-          re-review (consumes an attempt), loop
+          re-review (consumes an attempt; at the cap this owner
+          answer earns the one confirming review, plan-review-cap.sh), loop
         → discard: exit (status: discarded)
     elif any(issue.category == "rule_conformance" and issue.description.startswith("17c:")
              for issue in result.issues):
