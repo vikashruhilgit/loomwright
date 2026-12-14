@@ -193,6 +193,17 @@ This file lists every branch and rule the `/automate` engine prose states — th
 | AL-171 | skills/automate-loop/intake.md | q: **0 generated files ⇒ report + stop** (never wedge) | prompt produced 0 files | record `done`, `remaining: 0`, a Progress note; stop | deterministic | step-scoped | - | GAP |
 | AL-172 | skills/automate-loop/intake.md | q: **`po_gate: needs_owner` ⇒ report + stop, the same terminal shape as 0 generated files.** | PO ends `po_gate: needs_owner` | record `done`, `remaining: 0`, note names the gate and flags; never enqueue, re-run PO without the flag, or choose "Proceed anyway" | deterministic | step-scoped | - | GAP |
 | AL-173 | skills/automate-loop/intake.md | q: the intake runs `/product-owner "<prompt>" --non-interactive` | `--non-interactive-fallback` prompt intake | pass `--non-interactive` to `/product-owner` | deterministic | step-scoped | - | GAP |
+| AL-646 | skills/automate-loop/intake.md | q: **Look up existing work first.** | a prompt source, a bare `/automate`'s `AUT-SOURCE` answer included | run `intake-lookup "<prompt>"` before any story is written; only `no key`, `none` and a `Start new` answer go on to `/product-owner`; `reuse` queues its file instead | deterministic | step-scoped | script:automate-helpers.sh intake-lookup | test-automate-helpers.sh |
+| AL-647 | skills/automate-loop/intake.md | h: ### Existing work — `intake-lookup` (prompt source) | prompt intake, after `meta-entry` and `pick-guard`, before any run file exists (folder and backlog sources unchanged) | `intake-lookup` prints one `match: <kind> <state> <path>` line per requirement or job brief naming the prompt's first ticket key, then ONE verdict line; show every match numbered from 1 | deterministic | step-scoped | script:automate-helpers.sh intake-lookup | test-automate-helpers.sh |
+| AL-648 | skills/automate-loop/intake.md | q: A non-zero exit or a missing verdict line reads as `unreadable`, never as `none`. | `intake-lookup` exits non-zero or prints no verdict line | read it as `unreadable` (ask `AUT-EXISTING`, or the can't-ask stop), never as `none` | deterministic | step-scoped | - | GAP |
+| AL-649 | skills/automate-loop/intake.md | q: **`intake-lookup: no key`** or **`intake-lookup: none (ticket <KEY>)`** | verdict `no key` or `none` | run `/product-owner` as the prompt source says; listed `jobs/failed/` briefs and `proposed` / `parked` requirements are context only | deterministic | step-scoped | script:automate-helpers.sh intake-lookup | test-automate-helpers.sh |
+| AL-650 | skills/automate-loop/intake.md | q: **`intake-lookup: reuse <path> (ticket <KEY>)`** ⇒ no `/product-owner` | verdict `reuse <path>` | `<path>` is the single Queue item, no `/product-owner`; once the run file exists ONE `## Progress` line `intake reused <path> (ticket <KEY>)`; then the Queue confirm as for any prompt source | deterministic | step-scoped | - | GAP |
+| AL-651 | skills/automate-loop/intake.md | q: **The ask is gate `AUT-EXISTING`** | verdict `in_flight`, `done`, `ambiguous` or `unreadable`, and the run can ask | ask `header: "AUT-EXISTING"` naming the ticket and the numbered matches: `in_flight` ⇒ `Resume` · `Start new` · `Stop`; `ambiguous` ⇒ `Use a listed match` · `Start new` · `Stop`; `done` (looks finished, names the file) and `unreadable` (names why) ⇒ `Start new` · `Stop`; human-only | deterministic | step-scoped | script:lane-policy.sh catalog | test-lane-policy.sh |
+| AL-652 | skills/automate-loop/intake.md | q: **`Resume`** prints the command that continues that work and stops, writing nothing | answer `Resume` | print `/automate --resume <run_id>` when `resume-glob` lists an incomplete run whose `## Current` or `## Queue` names the brief or its source requirement, else `/supervisor job: <path>`; stop, nothing written | deterministic | step-scoped | - | GAP |
+| AL-653 | skills/automate-loop/intake.md | q: **`Use a listed match`** takes the match's number from the answer note | answer `Use a listed match` | a requirement not `done` / `proposed` / `parked` is reused as for `reuse`; a `pending` / `in-progress` job is resumed as for `Resume`; no number, an unlisted number or any other match ⇒ ask again, never guess | judgment | prose | - | GAP |
+| AL-654 | skills/automate-loop/intake.md | q: **`Start new`** runs `/product-owner` as "Prompt source" says. | answer `Start new` or `Stop` | `Start new` ⇒ `/product-owner` as for a prompt source; `Stop` ⇒ nothing written, no run file, no story | deterministic | step-scoped | - | GAP |
+| AL-655 | skills/automate-loop/intake.md | q: print `automate: existing_work_non_interactive <verdict> <paths>` | cannot ask (`--non-interactive-fallback` or no ask tool) on `in_flight`, `done`, `ambiguous` or `unreadable` | ask nothing, create no run file, print `automate: existing_work_non_interactive <verdict> <paths>` (every match path) and stop; `reuse` and `none` proceed without asking | deterministic | step-scoped | - | GAP |
+| AL-656 | commands/automate.md | q: First, `intake-lookup` matches the prompt's ticket key against existing requirements and briefs | a `"<prompt>"` source | `intake-lookup` first: `reuse` queues that file without `/product-owner`, other matches ask `AUT-EXISTING`, a run that cannot ask prints `automate: existing_work_non_interactive <verdict> <paths>` and stops | deterministic | global | script:automate-helpers.sh intake-lookup | test-automate-helpers.sh |
 | AL-174 | skills/automate-loop/intake.md | h: ### Folder source — `/automate --folder <dir>` | a folder source | enqueue every not-done `.md` in the directory | deterministic | step-scoped | script:automate-helpers.sh resolve-folder | test-automate-helpers.sh |
 | AL-175 | skills/automate-loop/intake.md | q: **skipping any already marked `## Status: done`** | a folder file is stamped done | exclude it from the Queue (not enqueued then checked) | deterministic | step-scoped | script:automate-helpers.sh resolve-folder | test-automate-helpers.sh |
 | AL-176 | skills/automate-loop/intake.md | q: Order = directory order unless a sibling `_BACKLOG.md` documents a build order | a sibling `_BACKLOG.md` has a build order | defer to backlog-doc ordering; else directory order | deterministic | step-scoped | - | GAP |
@@ -672,148 +683,154 @@ This file lists every branch and rule the `/automate` engine prose states — th
 4. AL-214 — the can't-ask single-incomplete-run stop must write nothing and pick nothing; untested, a regression continues a run on the owner's behalf
 5. AL-099 — a headless tick without --resume must stop, and that stop must also stop /loop; untested
 6. AL-170 — a bare /automate that cannot ask must create no run file; untested
-7. AL-575 — the coordinator relaying a phase question verbatim and never answering it itself is prose the model follows; phase-wait / phase-answer are tested (test-automate-lanes.sh part 06), the coordinator's adherence is not
-8. AL-581 — running a fresh spawn's launch line instead of the workflow inline is the model's adherence; the spawn fields are tested, the adherence is not
-9. AL-296 — every park must stop the loop with its pause_reason; untested
-10. AL-335 — a merge while a question is pending must leave unanswered drafts undecided and record later answers under the lock; untested
-11. AL-096 — untested deterministic park/stop/fail-closed branch — --parallel N ⇒ absent ⇒ no lane code path; N = 1 ⇒ single-lane mode needing branch mode; refused with...
-12. AL-098 — untested deterministic park/stop/fail-closed branch — a tick ends with done or paused ⇒ the /loop driver stops
-13. AL-159 — untested deterministic park/stop/fail-closed branch — --non-interactive-fallback ⇒ queue-confirm skipped, ambiguous resume and flagless resume fail closed, PO ...
-14. AL-171 — untested deterministic park/stop/fail-closed branch — prompt produced 0 files ⇒ record done, remaining: 0, a Progress note; stop
-15. AL-245 — untested deterministic park/stop/fail-closed branch — acquire succeeds degraded ⇒ note once in Progress and proceed; not a park
-16. AL-252 — untested deterministic park/stop/fail-closed branch — non-interactive PICK with pending decisions ⇒ never ask, never block; count stays in ## Current
-17. AL-276 — untested deterministic park/stop/fail-closed branch — waive answered with no note ⇒ ask once more; a second empty note is Keep parked; a waive refusal is Keep ...
-18. AL-318 — untested deterministic park/stop/fail-closed branch — dismissed-drafts printed unreadable <path> ⇒ show it as a warning in the question, never skip silently
-19. AL-327 — untested deterministic park/stop/fail-closed branch — park-first step 4 ⇒ best-effort ready-to-merge notify
-20. AL-472 — untested deterministic park/stop/fail-closed branch — a lane park; a rate_limit park in any lane ⇒ park that lane only; rate_limit pauses launching and reports...
-21. AL-525 — untested deterministic park/stop/fail-closed branch — a prompt source ⇒ PO stories become the Queue (plan-doc order); 1 ⇒ single item, N ⇒ loop; po_gate: n...
-22. AL-532 — untested deterministic park/stop/fail-closed branch — --sweep with a source or --resume ⇒ one refusal line, nothing run
-23. AL-536 — untested deterministic park/stop/fail-closed branch — --non-interactive-fallback ⇒ passthrough; queue-confirm skipped; ambiguous and flagless resumes fail clos...
-24. AL-547 — untested deterministic park/stop/fail-closed branch — each item ⇒ lock + guard → RECONCILE + classified closeout → trail-gate → trail-unstage → budget (sta...
-25. AL-060 — untested deterministic branch — --max-tokens was passed ⇒ write max_tokens: into ## Run Config so a bare --resume still enforces it
-26. AL-061 — untested deterministic branch — a --parallel parent run (N = 1 included) ⇒ write parallel: <N>; absent on sequential runs and inside ever...
-27. AL-064 — untested deterministic branch — a run's status changes ⇒ running / paused / done per the bullets below
-28. AL-090 — untested deterministic branch — /automate is invoked ⇒ parse prompt / --folder / --backlog / --limit / --resume / --sweep / mode and pass...
-29. AL-165 — untested deterministic branch — a prompt source ⇒ run /product-owner on the prompt and enqueue the generated files
-30. AL-168 — untested deterministic branch — count of generated files ⇒ 1 ⇒ single-item run; N ⇒ loop
-31. AL-172 — untested deterministic branch — PO ends po_gate: needs_owner ⇒ record done, remaining: 0, note names the gate and flags; never enqueue, r...
-32. AL-173 — untested deterministic branch — --non-interactive-fallback prompt intake ⇒ pass --non-interactive to /product-owner
-33. AL-176 — untested deterministic branch — a sibling _BACKLOG.md has a build order ⇒ defer to backlog-doc ordering; else directory order
-34. AL-186 — untested deterministic branch — --non-interactive-fallback ⇒ enforce the cap without prompt, no queue-confirm call, no Progress line
-35. AL-192 — untested deterministic branch — every start ⇒ init-check (with --parallel) → meta-entry → closeout-others → resume-glob --finalize ...
-36. AL-195 — untested deterministic branch — --resume of an existing run ⇒ not guarded at start; guarded at every PICK instead
-37. AL-208 — untested deterministic branch — reconciling ⇒ read the requirement's done stamp
-38. AL-216 — untested deterministic branch — --resume with no id ⇒ target the most-recent incomplete run
-39. AL-226 — untested deterministic branch — each unchecked Queue item ⇒ process top-down through RECONCILE → RUN → DRAIN → GATE → SYNC → CH...
-40. AL-300 — untested deterministic branch — building learning-emit args ⇒ parse repo and number from pr_url
-41. AL-443 — untested deterministic branch — any --parallel parent run ⇒ write - parallel: N (absent on sequential runs and in lanes)
-42. AL-447 — untested deterministic branch — each coordinator wave ⇒ meta pull → closeout-others → reconcile lanes → plan → snapshot → creat...
-43. AL-526 — untested deterministic branch — bare /automate ⇒ RESUME first, else ask; can't ask ⇒ no_source_non_interactive / resume_requires_flag_n...
-44. AL-535 — untested deterministic branch — --notify ⇒ passthrough to inner /autonomous
-45. AL-010 — untested safety rule — a contract changes ⇒ prose is the spec; the helper conforms, never the reverse
-46. AL-053 — untested safety rule — N = 1 or a sequential run ⇒ the plan-waves planner is never called (right-size's read-only --touches read excepted)
-47. AL-057 — untested safety rule — any helper call ⇒ no source-repo edits or git mutations except gate-eval's merge, brief-repair's jobs mov...
-48. AL-072 — untested safety rule — a rewrite ⇒ only Queue checkboxes and the Current block; Status/Source/Run Config change rarely and atomi...
-49. AL-073 — untested safety rule — run end ⇒ optionally append ONE terminal line to the session log; never the source of truth
-50. AL-100 — untested safety rule — adding a source ⇒ three concrete resolvers, never a pluggable framework
-51. AL-107 — untested safety rule — claiming merge state ⇒ verify via gh pr view --json state,mergedAt / git branch --contains
-52. AL-114 — untested safety rule — own agent_lifecycle: failed row with rate_limit (or unknown + 429 hint) ⇒ park rate_limit and stop; never...
-53. AL-115 — untested safety rule — a 429 text hint ⇒ write a separate reason_hint: rate_limit; never change reason
-54. AL-120 — untested safety rule — an escalated PR ⇒ park; resolve or mark skipped/abandoned, then --resume
-55. AL-138 — untested safety rule — a qualifying rate-limit row after this item's picked line ⇒ park before DRAIN/GATE, no retry; resume via ...
-56. AL-158 — untested safety rule — NO-GO, Plan Review FAIL×3, adjudication, rubric gate ⇒ bubble up; never auto-pick an adjudication option
-57. AL-180 — untested safety rule — an item closes out ⇒ stamp the requirement and check the run Queue; never tick _BACKLOG.md
-58. AL-207 — untested safety rule — reconciling a merge ⇒ verify the branch reached main; never assert merged from memory
-59. AL-224 — untested safety rule — an escalated-parked run ⇒ mark the item skipped/abandoned, then --resume
-60. AL-299 — untested safety rule — learning record logic ⇒ the helper owns it; never restated in prose
-61. AL-404 — untested safety rule — READY from any review step ⇒ READY leaves the PR open; the merge is the engine's own step
-62. AL-465 — untested safety rule — a wave continued in a new session ⇒ resume only on the owner's typed --resume; a hand-over note may prepa...
-63. AL-496 — untested safety rule — integrating a wave by hand ⇒ marker-only conflicts resolved in the merge commit; anything larger goes to ...
-64. AL-522 — untested safety rule — /automate invoked ⇒ run inline on the main thread; never delegate via the Agent tool (no runner agent)
-65. AL-523 — untested safety rule — inlined inner workflows ⇒ let them spawn their own Task children; never collapse the per-item loop into m...
-66. AL-542 — untested safety rule — reading plugin files at runtime ⇒ use ${CLAUDE_PLUGIN_ROOT}, never loomwright/...
-67. AL-003 — untested rule — a new source kind is wanted ⇒ intake only converts the source into the Queue once; /backlog is not a sepa...
-68. AL-004 — untested rule — a proposed feature is outside prompt/folder/backlog-doc sources, a runner agent, QA-in-loop ⇒ out of scop...
-69. AL-005 — untested rule — always ⇒ /automate runs inline; no runner agent is added
-70. AL-008 — untested rule — always ⇒ the single run file is the only tracking artifact
-71. AL-091 — model-judged branch, no test — bare /automate ⇒ resume an incomplete run, else ask what to automate
-72. AL-097 — untested rule — driven by /loop headless ⇒ use /loop /loomwright:automate; bare /automate is unknown under claude -p
-73. AL-101 — untested rule — tracking state ⇒ only the run file persists; everything else is a named sidecar
-74. AL-110 — untested rule — suppress timing ⇒ toggle around RUN; DRAIN is too late
-75. AL-118 — untested rule — reading unresolved threads ⇒ use GraphQL only
-76. AL-126 — untested rule — --limit N ⇒ cap processed items; store the full Queue
-77. AL-127 — untested rule — a run ⇒ one run file, no manifest/runs/progress/dashboard file
-78. AL-166 — untested rule — prompt intake ⇒ reuse Product Owner's story-file output, no new code path
-79. AL-169 — model-judged branch, no test — bare /automate ⇒ RESUME first; else ask "What do you want to automate?" and treat the answer as a prompt ...
-80. AL-183 — untested rule — sequential run or N = 1 ⇒ no lint, no prompt, no gate
-81. AL-184 — untested rule — --limit N ⇒ Queue holds the full list; limit caps completed items (default 5)
-82. AL-215 — untested rule — a source flag while an incomplete run exists, cannot ask ⇒ not an implied start new: no PO run, no Queue,...
-83. AL-236 — model-judged branch, no test — interactive leftover ⇒ ask Clean up now (a `safe` row only) / Keep and continue / Stop, ≤4 per q...
-84. AL-291 — untested rule — any other failure reason, or unknown without a 429 hint ⇒ take the existing failure path unchanged
-85. AL-297 — untested rule — inner correctness gates ⇒ bubble up; passthrough flags forwarded
-86. AL-305 — untested rule — emitting a learning line ⇒ always pass a real --repo and --plugin-version; an empty repo is silently invi...
-87. AL-395 — untested rule — --parallel N lanes ⇒ the invariant holds per lane; the coordinator opens no item PR
-88. AL-398 — untested rule — escalated ⇒ stay paused escalated until a human resolves it; no second PR
-89. AL-409 — model-judged branch, no test — an escalated park ⇒ proceed by resolving the PR, marking the item skipped/abandoned, or (validation_unrun...
-90. AL-428 — model-judged branch, no test — rules_gate_dirty_tree on a clean checkout ⇒ commit an ignore line or use the global ignore; .git/info/exc...
-91. AL-513 — untested rule — lanes and parent state ⇒ per-bullet rules below
-92. AL-002 — story/rationale, no test; the only copy of this context — always ⇒ /autonomous nests inside the per-item loop, which nests inside /automate; the engine drives /aut...
-93. AL-075 — story/rationale, no test; the only copy of this context — incident ⇒ why ## Current is never left to prose
-94. AL-149 — story/rationale, no test; the only copy of this context — manual push, reverted work, offline machine, stale clone, managed-set conflict, consent-blind abort ⇒ six...
-95. AL-150 — story/rationale, no test; the only copy of this context — /automate --parallel N ⇒ command-level summary of lanes, launch authority, wave close and policy answers
-96. AL-241 — story/rationale, no test; the only copy of this context — incident ⇒ why PICK syncs before un-staging
-97. AL-282 — story/rationale, no test; the only copy of this context — honest limits of the validation gate ⇒ a caller skipping this prose bypasses it; title/repro classificati...
-98. AL-311 — story/rationale, no test; the only copy of this context — a run outside the engine ⇒ no online repair; offline SessionStart classification or manual --repair
-99. AL-333 — story/rationale, no test; the only copy of this context — incident ⇒ why post-release writes are locked
-100. AL-336 — story/rationale, no test; the only copy of this context — honest limits of the post-park lock ⇒ a human merge takes no lock; the lock is cooperative
-101. AL-340 — story/rationale, no test; the only copy of this context — honest limits of the decision step ⇒ 2 × --max-rounds real bound; learning line reflects the first drain...
-102. AL-345 — story/rationale, no test; the only copy of this context — auto-merged items then a lasting park ⇒ their trail rides the next closeout / skip / run end, or a hand t...
-103. AL-354 — story/rationale, no test; the only copy of this context — origin/main moved the ledger after the trail branch was cut ⇒ the trail PR conflicts and syncs refuse (fa...
-104. AL-370 — story/rationale, no test; the only copy of this context — incident ⇒ why a sync alone never appends
-105. AL-378 — story/rationale, no test; the only copy of this context — watcher design ⇒ rejected: dies with the session, unverified headless
-106. AL-400 — story/rationale, no test; the only copy of this context — option (a) ⇒ rejected: not the drain's job, weakens gate condition 2
-107. AL-401 — story/rationale, no test; the only copy of this context — option (b) second form ⇒ rejected: stamps would stay off main
-108. AL-402 — story/rationale, no test; the only copy of this context — option (c) ⇒ not possible: strict checks have no path filter
-109. AL-403 — story/rationale, no test; the only copy of this context — another merge to the base while an item PR is open ⇒ PR stays BEHIND; owner updates it; under --auto-merg...
-110. AL-424 — story/rationale, no test; the only copy of this context — high-risk honest limit ⇒ nearly every agent-orchestration PR parks by construction — intended
-111. AL-427 — story/rationale, no test; the only copy of this context — checkout-pin honest limits ⇒ named uncovered cases (excluded paths, repo config, global ignore, hard link...
-112. AL-429 — story/rationale, no test; the only copy of this context — the drain stops checking the PR head out on the main checkout ⇒ every --auto-merge would park rules_gate_...
-113. AL-436 — story/rationale, no test; the only copy of this context — a readable store with no countable must rule ⇒ verdict none, condition holds; a legacy stamp with an empt...
-114. AL-504 — story/rationale, no test; the only copy of this context — wave PR squash-merged or a lane PR left open ⇒ the lane keeps reading awaiting_merge and fleet-closeout w...
-115. AL-512 — story/rationale, no test; the only copy of this context — policy honest limits ⇒ a created lane keeps its policy; a tampered lane.json can only answer an allowed g...
-116. AL-543 — story/rationale, no test; the only copy of this context — the overview ⇒ a map of the protocol; the skill is the contract
-117. AL-558 — no test asserts the absence of a prose tail as such; Step 0 names exactly the skill split files on disk (test-automate-loop-split.sh F), and legacy-tail.md is gone
-118. AL-559 — the coordinator loop (run next-step; do the one instruction; report the result) is prose the model follows; the driver's instruction contract is tested, the model's adherence is not
-119. AL-568 — the coordinator's start call is prose the model follows; the resume entry it calls is tested, the model making that call is not
-120. AL-569 — doing exactly the one printed instruction is the model's adherence; the instruction contract is tested, the adherence is not
-121. AL-570 — reading the step's split file on a non-zero driver exit, instead of improvising the step, is prose-only; untested
-122. AL-571 — the main thread's one run-file write (an owner-requested skip/abandon check-off) is prose-only; `queue-checkoff` is tested, the boundary is not
-123. AL-574 — the coordinator not reading the phase workflows is asserted only from a real coordinator transcript (the owner's running-system step), never by a test
-124. AL-586 — no test asserts the fresh Supervisor phase prompt's --cheap / --max-tokens forwarding or that --notify is dropped there
-125. AL-588 — story/rationale, no test; why a RESUME finalizes before listing
-126. AL-589 — story/rationale, no test; why a lane clone skips the cross-run close-out
-127. AL-591 — story/rationale, no test; why the primary stays locked for a whole wave
-128. AL-592 — story/rationale, no test; why single-lane mode needs branch mode
-129. AL-593 — story/rationale, no test; why the coordinator arms a lane watcher
-130. AL-594 — story/rationale, no test; how lane-status reads the step timeline
-131. AL-595 — story/rationale, no test; honest limits of kept answers and lane resumes
-132. AL-596 — story/rationale, no test; why the wave end pushes non-claim files by exact list
-133. AL-597 — story/rationale, no test; watcher survival and the whole-run ceiling decisions
-134. AL-598 — story/rationale, no test; why lane token totals are real now
-135. AL-599 — story/rationale, no test; why the leak check reads markers and this run's processes
-136. AL-600 — story/rationale, no test; what keep-awake counts
-137. AL-601 — story/rationale, no test; why the engine owns the merge step
-138. AL-602 — story/rationale, no test; why the merge gate is self-resolving
-139. AL-603 — story/rationale, no test; how condition 1 treats unusual drain results
-140. AL-604 — story/rationale, no test; how the checkout pin reads a clean tree
-141. AL-605 — story/rationale, no test; why the Queue is confirmed and when the confirm is skipped
-142. AL-606 — story/rationale, no test; why a named file's stamp counts as done and the backlog doc is never ticked
-143. AL-607 — story/rationale, no test; why the parallel intake lint is information only
+7. AL-655 — a prompt intake that cannot ask on in_flight / done / ambiguous / unreadable must write no run file and no story; untested, a regression writes a duplicate story or picks for the owner
+8. AL-575 — the coordinator relaying a phase question verbatim and never answering it itself is prose the model follows; phase-wait / phase-answer are tested (test-automate-lanes.sh part 06), the coordinator's adherence is not
+9. AL-581 — running a fresh spawn's launch line instead of the workflow inline is the model's adherence; the spawn fields are tested, the adherence is not
+10. AL-296 — every park must stop the loop with its pause_reason; untested
+11. AL-335 — a merge while a question is pending must leave unanswered drafts undecided and record later answers under the lock; untested
+12. AL-096 — untested deterministic park/stop/fail-closed branch — --parallel N ⇒ absent ⇒ no lane code path; N = 1 ⇒ single-lane mode needing branch mode; refused with...
+13. AL-098 — untested deterministic park/stop/fail-closed branch — a tick ends with done or paused ⇒ the /loop driver stops
+14. AL-159 — untested deterministic park/stop/fail-closed branch — --non-interactive-fallback ⇒ queue-confirm skipped, ambiguous resume and flagless resume fail closed, PO ...
+15. AL-171 — untested deterministic park/stop/fail-closed branch — prompt produced 0 files ⇒ record done, remaining: 0, a Progress note; stop
+16. AL-648 — untested deterministic park/stop/fail-closed branch — intake-lookup exits non-zero or prints no verdict ⇒ read unreadable (ask or stop), never none
+17. AL-654 — untested deterministic park/stop/fail-closed branch — AUT-EXISTING Stop ⇒ nothing written; Start new ⇒ /product-owner as for a prompt source
+18. AL-652 — untested deterministic park/stop/fail-closed branch — AUT-EXISTING Resume ⇒ print /automate --resume <run_id> or /supervisor job: <path> and stop, nothing written
+19. AL-245 — untested deterministic park/stop/fail-closed branch — acquire succeeds degraded ⇒ note once in Progress and proceed; not a park
+20. AL-252 — untested deterministic park/stop/fail-closed branch — non-interactive PICK with pending decisions ⇒ never ask, never block; count stays in ## Current
+21. AL-276 — untested deterministic park/stop/fail-closed branch — waive answered with no note ⇒ ask once more; a second empty note is Keep parked; a waive refusal is Keep ...
+22. AL-318 — untested deterministic park/stop/fail-closed branch — dismissed-drafts printed unreadable <path> ⇒ show it as a warning in the question, never skip silently
+23. AL-327 — untested deterministic park/stop/fail-closed branch — park-first step 4 ⇒ best-effort ready-to-merge notify
+24. AL-472 — untested deterministic park/stop/fail-closed branch — a lane park; a rate_limit park in any lane ⇒ park that lane only; rate_limit pauses launching and reports...
+25. AL-525 — untested deterministic park/stop/fail-closed branch — a prompt source ⇒ PO stories become the Queue (plan-doc order); 1 ⇒ single item, N ⇒ loop; po_gate: n...
+26. AL-532 — untested deterministic park/stop/fail-closed branch — --sweep with a source or --resume ⇒ one refusal line, nothing run
+27. AL-536 — untested deterministic park/stop/fail-closed branch — --non-interactive-fallback ⇒ passthrough; queue-confirm skipped; ambiguous and flagless resumes fail clos...
+28. AL-547 — untested deterministic park/stop/fail-closed branch — each item ⇒ lock + guard → RECONCILE + classified closeout → trail-gate → trail-unstage → budget (sta...
+29. AL-060 — untested deterministic branch — --max-tokens was passed ⇒ write max_tokens: into ## Run Config so a bare --resume still enforces it
+30. AL-061 — untested deterministic branch — a --parallel parent run (N = 1 included) ⇒ write parallel: <N>; absent on sequential runs and inside ever...
+31. AL-064 — untested deterministic branch — a run's status changes ⇒ running / paused / done per the bullets below
+32. AL-090 — untested deterministic branch — /automate is invoked ⇒ parse prompt / --folder / --backlog / --limit / --resume / --sweep / mode and pass...
+33. AL-165 — untested deterministic branch — a prompt source ⇒ run /product-owner on the prompt and enqueue the generated files
+34. AL-168 — untested deterministic branch — count of generated files ⇒ 1 ⇒ single-item run; N ⇒ loop
+35. AL-172 — untested deterministic branch — PO ends po_gate: needs_owner ⇒ record done, remaining: 0, note names the gate and flags; never enqueue, r...
+36. AL-173 — untested deterministic branch — --non-interactive-fallback prompt intake ⇒ pass --non-interactive to /product-owner
+37. AL-650 — untested deterministic branch — intake-lookup verdict reuse ⇒ queue that file without /product-owner and record intake reused <path> (ticket <KEY>) once
+38. AL-176 — untested deterministic branch — a sibling _BACKLOG.md has a build order ⇒ defer to backlog-doc ordering; else directory order
+39. AL-186 — untested deterministic branch — --non-interactive-fallback ⇒ enforce the cap without prompt, no queue-confirm call, no Progress line
+40. AL-192 — untested deterministic branch — every start ⇒ init-check (with --parallel) → meta-entry → closeout-others → resume-glob --finalize ...
+41. AL-195 — untested deterministic branch — --resume of an existing run ⇒ not guarded at start; guarded at every PICK instead
+42. AL-208 — untested deterministic branch — reconciling ⇒ read the requirement's done stamp
+43. AL-216 — untested deterministic branch — --resume with no id ⇒ target the most-recent incomplete run
+44. AL-226 — untested deterministic branch — each unchecked Queue item ⇒ process top-down through RECONCILE → RUN → DRAIN → GATE → SYNC → CH...
+45. AL-300 — untested deterministic branch — building learning-emit args ⇒ parse repo and number from pr_url
+46. AL-443 — untested deterministic branch — any --parallel parent run ⇒ write - parallel: N (absent on sequential runs and in lanes)
+47. AL-447 — untested deterministic branch — each coordinator wave ⇒ meta pull → closeout-others → reconcile lanes → plan → snapshot → creat...
+48. AL-526 — untested deterministic branch — bare /automate ⇒ RESUME first, else ask; can't ask ⇒ no_source_non_interactive / resume_requires_flag_n...
+49. AL-535 — untested deterministic branch — --notify ⇒ passthrough to inner /autonomous
+50. AL-010 — untested safety rule — a contract changes ⇒ prose is the spec; the helper conforms, never the reverse
+51. AL-053 — untested safety rule — N = 1 or a sequential run ⇒ the plan-waves planner is never called (right-size's read-only --touches read excepted)
+52. AL-057 — untested safety rule — any helper call ⇒ no source-repo edits or git mutations except gate-eval's merge, brief-repair's jobs mov...
+53. AL-072 — untested safety rule — a rewrite ⇒ only Queue checkboxes and the Current block; Status/Source/Run Config change rarely and atomi...
+54. AL-073 — untested safety rule — run end ⇒ optionally append ONE terminal line to the session log; never the source of truth
+55. AL-100 — untested safety rule — adding a source ⇒ three concrete resolvers, never a pluggable framework
+56. AL-107 — untested safety rule — claiming merge state ⇒ verify via gh pr view --json state,mergedAt / git branch --contains
+57. AL-114 — untested safety rule — own agent_lifecycle: failed row with rate_limit (or unknown + 429 hint) ⇒ park rate_limit and stop; never...
+58. AL-115 — untested safety rule — a 429 text hint ⇒ write a separate reason_hint: rate_limit; never change reason
+59. AL-120 — untested safety rule — an escalated PR ⇒ park; resolve or mark skipped/abandoned, then --resume
+60. AL-138 — untested safety rule — a qualifying rate-limit row after this item's picked line ⇒ park before DRAIN/GATE, no retry; resume via ...
+61. AL-158 — untested safety rule — NO-GO, Plan Review FAIL×3, adjudication, rubric gate ⇒ bubble up; never auto-pick an adjudication option
+62. AL-180 — untested safety rule — an item closes out ⇒ stamp the requirement and check the run Queue; never tick _BACKLOG.md
+63. AL-207 — untested safety rule — reconciling a merge ⇒ verify the branch reached main; never assert merged from memory
+64. AL-224 — untested safety rule — an escalated-parked run ⇒ mark the item skipped/abandoned, then --resume
+65. AL-299 — untested safety rule — learning record logic ⇒ the helper owns it; never restated in prose
+66. AL-404 — untested safety rule — READY from any review step ⇒ READY leaves the PR open; the merge is the engine's own step
+67. AL-465 — untested safety rule — a wave continued in a new session ⇒ resume only on the owner's typed --resume; a hand-over note may prepa...
+68. AL-496 — untested safety rule — integrating a wave by hand ⇒ marker-only conflicts resolved in the merge commit; anything larger goes to ...
+69. AL-522 — untested safety rule — /automate invoked ⇒ run inline on the main thread; never delegate via the Agent tool (no runner agent)
+70. AL-523 — untested safety rule — inlined inner workflows ⇒ let them spawn their own Task children; never collapse the per-item loop into m...
+71. AL-542 — untested safety rule — reading plugin files at runtime ⇒ use ${CLAUDE_PLUGIN_ROOT}, never loomwright/...
+72. AL-003 — untested rule — a new source kind is wanted ⇒ intake only converts the source into the Queue once; /backlog is not a sepa...
+73. AL-004 — untested rule — a proposed feature is outside prompt/folder/backlog-doc sources, a runner agent, QA-in-loop ⇒ out of scop...
+74. AL-005 — untested rule — always ⇒ /automate runs inline; no runner agent is added
+75. AL-008 — untested rule — always ⇒ the single run file is the only tracking artifact
+76. AL-091 — model-judged branch, no test — bare /automate ⇒ resume an incomplete run, else ask what to automate
+77. AL-097 — untested rule — driven by /loop headless ⇒ use /loop /loomwright:automate; bare /automate is unknown under claude -p
+78. AL-101 — untested rule — tracking state ⇒ only the run file persists; everything else is a named sidecar
+79. AL-110 — untested rule — suppress timing ⇒ toggle around RUN; DRAIN is too late
+80. AL-118 — untested rule — reading unresolved threads ⇒ use GraphQL only
+81. AL-126 — untested rule — --limit N ⇒ cap processed items; store the full Queue
+82. AL-127 — untested rule — a run ⇒ one run file, no manifest/runs/progress/dashboard file
+83. AL-166 — untested rule — prompt intake ⇒ reuse Product Owner's story-file output, no new code path
+84. AL-169 — model-judged branch, no test — bare /automate ⇒ RESUME first; else ask "What do you want to automate?" and treat the answer as a prompt ...
+85. AL-653 — model-judged branch, no test — AUT-EXISTING Use a listed match ⇒ the numbered match is reused or resumed; any other answer asks again
+86. AL-183 — untested rule — sequential run or N = 1 ⇒ no lint, no prompt, no gate
+87. AL-184 — untested rule — --limit N ⇒ Queue holds the full list; limit caps completed items (default 5)
+88. AL-215 — untested rule — a source flag while an incomplete run exists, cannot ask ⇒ not an implied start new: no PO run, no Queue,...
+89. AL-236 — model-judged branch, no test — interactive leftover ⇒ ask Clean up now (a `safe` row only) / Keep and continue / Stop, ≤4 per q...
+90. AL-291 — untested rule — any other failure reason, or unknown without a 429 hint ⇒ take the existing failure path unchanged
+91. AL-297 — untested rule — inner correctness gates ⇒ bubble up; passthrough flags forwarded
+92. AL-305 — untested rule — emitting a learning line ⇒ always pass a real --repo and --plugin-version; an empty repo is silently invi...
+93. AL-395 — untested rule — --parallel N lanes ⇒ the invariant holds per lane; the coordinator opens no item PR
+94. AL-398 — untested rule — escalated ⇒ stay paused escalated until a human resolves it; no second PR
+95. AL-409 — model-judged branch, no test — an escalated park ⇒ proceed by resolving the PR, marking the item skipped/abandoned, or (validation_unrun...
+96. AL-428 — model-judged branch, no test — rules_gate_dirty_tree on a clean checkout ⇒ commit an ignore line or use the global ignore; .git/info/exc...
+97. AL-513 — untested rule — lanes and parent state ⇒ per-bullet rules below
+98. AL-002 — story/rationale, no test; the only copy of this context — always ⇒ /autonomous nests inside the per-item loop, which nests inside /automate; the engine drives /aut...
+99. AL-075 — story/rationale, no test; the only copy of this context — incident ⇒ why ## Current is never left to prose
+100. AL-149 — story/rationale, no test; the only copy of this context — manual push, reverted work, offline machine, stale clone, managed-set conflict, consent-blind abort ⇒ six...
+101. AL-150 — story/rationale, no test; the only copy of this context — /automate --parallel N ⇒ command-level summary of lanes, launch authority, wave close and policy answers
+102. AL-241 — story/rationale, no test; the only copy of this context — incident ⇒ why PICK syncs before un-staging
+103. AL-282 — story/rationale, no test; the only copy of this context — honest limits of the validation gate ⇒ a caller skipping this prose bypasses it; title/repro classificati...
+104. AL-311 — story/rationale, no test; the only copy of this context — a run outside the engine ⇒ no online repair; offline SessionStart classification or manual --repair
+105. AL-333 — story/rationale, no test; the only copy of this context — incident ⇒ why post-release writes are locked
+106. AL-336 — story/rationale, no test; the only copy of this context — honest limits of the post-park lock ⇒ a human merge takes no lock; the lock is cooperative
+107. AL-340 — story/rationale, no test; the only copy of this context — honest limits of the decision step ⇒ 2 × --max-rounds real bound; learning line reflects the first drain...
+108. AL-345 — story/rationale, no test; the only copy of this context — auto-merged items then a lasting park ⇒ their trail rides the next closeout / skip / run end, or a hand t...
+109. AL-354 — story/rationale, no test; the only copy of this context — origin/main moved the ledger after the trail branch was cut ⇒ the trail PR conflicts and syncs refuse (fa...
+110. AL-370 — story/rationale, no test; the only copy of this context — incident ⇒ why a sync alone never appends
+111. AL-378 — story/rationale, no test; the only copy of this context — watcher design ⇒ rejected: dies with the session, unverified headless
+112. AL-400 — story/rationale, no test; the only copy of this context — option (a) ⇒ rejected: not the drain's job, weakens gate condition 2
+113. AL-401 — story/rationale, no test; the only copy of this context — option (b) second form ⇒ rejected: stamps would stay off main
+114. AL-402 — story/rationale, no test; the only copy of this context — option (c) ⇒ not possible: strict checks have no path filter
+115. AL-403 — story/rationale, no test; the only copy of this context — another merge to the base while an item PR is open ⇒ PR stays BEHIND; owner updates it; under --auto-merg...
+116. AL-424 — story/rationale, no test; the only copy of this context — high-risk honest limit ⇒ nearly every agent-orchestration PR parks by construction — intended
+117. AL-427 — story/rationale, no test; the only copy of this context — checkout-pin honest limits ⇒ named uncovered cases (excluded paths, repo config, global ignore, hard link...
+118. AL-429 — story/rationale, no test; the only copy of this context — the drain stops checking the PR head out on the main checkout ⇒ every --auto-merge would park rules_gate_...
+119. AL-436 — story/rationale, no test; the only copy of this context — a readable store with no countable must rule ⇒ verdict none, condition holds; a legacy stamp with an empt...
+120. AL-504 — story/rationale, no test; the only copy of this context — wave PR squash-merged or a lane PR left open ⇒ the lane keeps reading awaiting_merge and fleet-closeout w...
+121. AL-512 — story/rationale, no test; the only copy of this context — policy honest limits ⇒ a created lane keeps its policy; a tampered lane.json can only answer an allowed g...
+122. AL-543 — story/rationale, no test; the only copy of this context — the overview ⇒ a map of the protocol; the skill is the contract
+123. AL-558 — no test asserts the absence of a prose tail as such; Step 0 names exactly the skill split files on disk (test-automate-loop-split.sh F), and legacy-tail.md is gone
+124. AL-559 — the coordinator loop (run next-step; do the one instruction; report the result) is prose the model follows; the driver's instruction contract is tested, the model's adherence is not
+125. AL-568 — the coordinator's start call is prose the model follows; the resume entry it calls is tested, the model making that call is not
+126. AL-569 — doing exactly the one printed instruction is the model's adherence; the instruction contract is tested, the adherence is not
+127. AL-570 — reading the step's split file on a non-zero driver exit, instead of improvising the step, is prose-only; untested
+128. AL-571 — the main thread's one run-file write (an owner-requested skip/abandon check-off) is prose-only; `queue-checkoff` is tested, the boundary is not
+129. AL-574 — the coordinator not reading the phase workflows is asserted only from a real coordinator transcript (the owner's running-system step), never by a test
+130. AL-586 — no test asserts the fresh Supervisor phase prompt's --cheap / --max-tokens forwarding or that --notify is dropped there
+131. AL-588 — story/rationale, no test; why a RESUME finalizes before listing
+132. AL-589 — story/rationale, no test; why a lane clone skips the cross-run close-out
+133. AL-591 — story/rationale, no test; why the primary stays locked for a whole wave
+134. AL-592 — story/rationale, no test; why single-lane mode needs branch mode
+135. AL-593 — story/rationale, no test; why the coordinator arms a lane watcher
+136. AL-594 — story/rationale, no test; how lane-status reads the step timeline
+137. AL-595 — story/rationale, no test; honest limits of kept answers and lane resumes
+138. AL-596 — story/rationale, no test; why the wave end pushes non-claim files by exact list
+139. AL-597 — story/rationale, no test; watcher survival and the whole-run ceiling decisions
+140. AL-598 — story/rationale, no test; why lane token totals are real now
+141. AL-599 — story/rationale, no test; why the leak check reads markers and this run's processes
+142. AL-600 — story/rationale, no test; what keep-awake counts
+143. AL-601 — story/rationale, no test; why the engine owns the merge step
+144. AL-602 — story/rationale, no test; why the merge gate is self-resolving
+145. AL-603 — story/rationale, no test; how condition 1 treats unusual drain results
+146. AL-604 — story/rationale, no test; how the checkout pin reads a clean tree
+147. AL-605 — story/rationale, no test; why the Queue is confirmed and when the confirm is skipped
+148. AL-606 — story/rationale, no test; why a named file's stamp counts as done and the backlog doc is never ticked
+149. AL-607 — story/rationale, no test; why the parallel intake lint is information only
 
 ## Counts
-- rows: 643
-- deterministic: 445
-- judgment: 13
+- rows: 654
+- deterministic: 455
+- judgment: 14
 - rule: 140
 - story: 45
-- GAP: 143
+- GAP: 149
