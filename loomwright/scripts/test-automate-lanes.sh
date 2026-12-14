@@ -117,6 +117,12 @@
 #   HN today's outputs beat a hand merge: OPEN waits, CLOSED is gone, meta-push-failed / closeout leftover markers
 #     win; the owner's keep waits (hand_merged kept, its wave stays open — HN9b); decide with no hold,
 #     lane-convert-ready without --hand-merged and on an OPEN PR refuse
+#   HO the hand-merged fail-closed branches: a merged head the lane clone does not hold ⇒ the second AUT-MERGED
+#     hold wording, lane-convert-ready --hand-merged refuses it, close bundles the branch's commits not on origin
+#     (HO1-HO5); a failed / headless merged-head read ⇒ `waiting — <lane> hand-merged: <why>` (HO2/HO3); a bundle
+#     changed after the decision re-holds (HO6); decide on a PR no longer MERGED refuses (HO7); keep ⇒ waits, then
+#     close ⇒ closed out (HO8/HO10/HO13); _lanes_hm_drop keeps the branch when its tip moves / bundle breaks after
+#     the gate (HO11/HO12); lane-remove passes an unpushed branch only when the bundle holds every commit (HO9c/HO13b)
 #   SJ lane-status JSON for the Orca panel (09-status-json): run_status / active / park_reason / hold on --json, --list
 #     [--json] [--root] [--all], --inbox --json, --resources --json — committed goldens under
 #     fixtures/lane-status-json/ + the run_status mutation control
