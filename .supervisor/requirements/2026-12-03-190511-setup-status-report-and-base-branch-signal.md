@@ -1,6 +1,7 @@
 # Register setup-status as a host report, with its first signal
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1187
 
 > **Origin (2026-12-03).** The join of the setup-status story and the host-surfaces registry story: the closed PR #1079's contract deferred "`setup status --json` is not listed yet; its report and the base-branch signal arrive in a follow-up".
 
@@ -48,3 +49,9 @@ loomwright/docs/CAPABILITIES_CONTRACT.md
 loomwright/capabilities.json
 loomwright/scripts/test-build-capabilities.sh
 changelog.d/capabilities-setup-status-report.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-14T04:57:23Z
+- **Brief:** .supervisor/jobs/done/2026-12-14-setup-status-report-and-base-branch-signal.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1187
