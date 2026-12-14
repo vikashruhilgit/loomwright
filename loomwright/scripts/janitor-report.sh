@@ -93,7 +93,8 @@
 #                    removed makes no lane row (a note counts them). Then one `wave` row per
 #                    `<run root>-lanes/<wave>/` folder with no `L*/` clone left and no lane row above:
 #                    lane-remove leaves the wave's `L<n>.stream.log`, `L<n>.stdin.json`, `L<n>.live-pr` (lane-status's
-#                    live-PR cache) and `salvage/` there
+#                    live-PR cache), `L<n>.handmerge-hold` / `L<n>.handmerge-decision` (a hand-merged lane's
+#                    AUT-MERGED markers) and `salvage/` there
 #                    and nothing else removes them. wave-prune only when its `.lanes` table exists,
 #                    `lane-status` read every lane removed / abandoned, its run file says `## Status: done`
 #                    and the folder holds nothing else; otherwise none, the reason naming which check failed
@@ -186,7 +187,8 @@
 #                      <archive>/<run root name>-lanes/<wave>/salvage (archive = LOOMWRIGHT_JANITOR_ARCHIVE,
 #                      else $XDG_STATE_HOME/loomwright/lane-salvage, else ~/.local/state/loomwright/
 #                      lane-salvage); an existing copy there refuses, a failed move deletes nothing; then
-#                      only `L<n>.stream.log` / `L<n>.stdin.json` / `L<n>.live-pr` are deleted and the folder is rmdir'd (never
+#                      only `L<n>.stream.log` / `L<n>.stdin.json` / `L<n>.live-pr` / `L<n>.handmerge-hold` /
+#                      `L<n>.handmerge-decision` are deleted and the folder is rmdir'd (never
 #                      rm -rf: anything else left keeps it, and the act line names what), then
 #                      `<run root>-lanes` itself when empty
 #   worktree-prune     git -C <primary> worktree prune -v. Like sweep-apply it has no per-path filter: picking
@@ -695,7 +697,7 @@ _jr_c_overlap() {
 
 # _jr_c_waves <busy parents> <closed parents> — one row per `<run root>-lanes/<wave>/` folder that no lane clone uses any more.
 # lane-remove deletes the clone `L<n>/` but leaves the wave's `L<n>.stream.log`, `L<n>.stdin.json`,
-# `L<n>.live-pr` and `salvage/` beside it, and nothing else ever removes them; a table that says every lane is removed is not
+# `L<n>.live-pr`, `L<n>.handmerge-hold` / `L<n>.handmerge-decision` and `salvage/` beside it, and nothing else ever removes them; a table that says every lane is removed is not
 # proof the folder is gone.
 _jr_c_waves() {
   local g=lanes busy=" $1" closed=" $2" ad="$JR_RUN/.supervisor/automate" w parent d clone ents e odd nlog rst kb mt now age act reason ev
@@ -713,6 +715,7 @@ _jr_c_waves() {
       case "$e" in
         L[0-9]*.stream.log) nlog=$((nlog + 1)) ;;
         L[0-9]*.stdin.json|L[0-9]*.live-pr|salvage) ;;   # live-pr: lane-status's live-PR cache (automate-lanes.d/phase.sh)
+        L[0-9]*.handmerge-hold|L[0-9]*.handmerge-decision) ;;   # AUT-MERGED markers (automate-lanes.d/handmerge.sh)
         *) odd="$odd$e " ;;
       esac
     done <<<"$ents"
@@ -1286,7 +1289,7 @@ _jr_act_wave() {
     fi
     out="archived salvage/ to $dest/salvage; "
   fi
-  for f in "$w"/L[0-9]*.stream.log "$w"/L[0-9]*.stdin.json "$w"/L[0-9]*.live-pr; do
+  for f in "$w"/L[0-9]*.stream.log "$w"/L[0-9]*.stdin.json "$w"/L[0-9]*.live-pr "$w"/L[0-9]*.handmerge-hold "$w"/L[0-9]*.handmerge-decision; do
     [ -f "$f" ] || continue
     rm -f "$f" && n=$((n + 1))
   done

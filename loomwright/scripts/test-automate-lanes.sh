@@ -112,9 +112,11 @@
 #     and a stalled one whose PR is adopted from its branch — lane-status merged + reason, ONE hand-merged line
 #     (dismissed findings counted), closed out / checked off / removed, the wave lock released; commits the merged
 #     head leaves out ⇒ AUT-MERGED hold (marker in the lanes root, lane-status names it), lane-handmerge-decide
-#     close ⇒ a verified salvage bundle, then the close-out (the kept branch dropped, closeout re-run)
+#     close ⇒ a verified salvage bundle, then the close-out (the kept branch dropped, closeout re-run); lane-status
+#     --json hand_merged closing / held (HM1e, HM3g); the AUT-MERGED markers read leaks: none at wave close (HM5d)
 #   HN today's outputs beat a hand merge: OPEN waits, CLOSED is gone, meta-push-failed / closeout leftover markers
-#     win; the owner's keep waits; decide with no hold, lane-convert-ready without --hand-merged and on an OPEN PR refuse
+#     win; the owner's keep waits (hand_merged kept, its wave stays open — HN9b); decide with no hold,
+#     lane-convert-ready without --hand-merged and on an OPEN PR refuse
 #   SJ lane-status JSON for the Orca panel (09-status-json): run_status / active / park_reason / hold on --json, --list
 #     [--json] [--root] [--all], --inbox --json, --resources --json — committed goldens under
 #     fixtures/lane-status-json/ + the run_status mutation control

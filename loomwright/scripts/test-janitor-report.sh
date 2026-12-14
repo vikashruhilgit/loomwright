@@ -841,6 +841,7 @@ leg_wave_residue() {
   local js id did out arch r
   mk_fixture --lanes
   mk_wave w-done done; mk_wave w-run running; mk_wave w-odd done notes.txt; mk_wave w-dup done
+  mk_wave w-hm done L1.handmerge-hold; printf 'AUT-MERGED close\n' > "$P-lanes/w-hm/L1.handmerge-decision"   # AUT-MERGED markers
   mkdir -p "$P-lanes/w-notable"; printf 'log\n' > "$P-lanes/w-notable/L1.stream.log"
   arch="$XDG_STATE_HOME/loomwright/lane-salvage/proj-lanes"
   mkdir -p "$arch/w-dup/salvage"; printf 'older\n' > "$arch/w-dup/salvage/keep"
@@ -868,6 +869,10 @@ leg_wave_residue() {
     eval 'has "$out" "janitor: act $id — wave-prune: archived salvage/ to $arch/w-done/salvage; deleted 5 lane file(s) (stream logs, stdin files and live-PR caches); removed $P-lanes/w-done" && [ ! -e "$P-lanes/w-done" ] && [ -f "$arch/w-done/salvage/L1-removed-x/run.md" ]'
   check "leg_wave_residue ... and leaves every other wave folder as it was" \
     eval '[ -f "$P-lanes/w-run/L1.stream.log" ] && [ -f "$P-lanes/w-odd/notes.txt" ] && [ -d "$P-lanes/fx-wave/L1" ] && [ -f "$P-lanes/w-notable/L1.stream.log" ]'
+  local hid; hid="$(row_id "$js" '.what == "wave folder w-hm" and .action == "wave-prune"')"
+  out="$(jr act --confirm --root "$P" "$hid" 2>/dev/null)"
+  check "leg_wave_residue a done wave holding AUT-MERGED markers (handmerge-hold / -decision) is wave-prune, and act deletes them" \
+    eval '[ -n "$hid" ] && has "$out" "deleted 7 lane file(s)" && [ ! -e "$P-lanes/w-hm" ]'
   # fail CLOSED: with lane-status unreadable (no jq) a done wave's folder is none, never wave-prune
   out="$(env LOOMWRIGHT_JQ_BIN="$WORK/no-such-jq" LOOMWRIGHT_PROC_PS_SNAPSHOT="$SNAP" CI= bash "$S" --root "$P" 2>/dev/null)"
   check "leg_wave_residue a lane table lane-status cannot read leaves the wave report-only (none, 'could not be read')" \

@@ -814,6 +814,7 @@ PARHM=automate-2026-12-14-100000; RFHM="$P/.supervisor/automate/$PARHM.md"; LRHM
 printf '# Automate Run: %s\n\n## Status: running\n\n## Run Config\n- parallel: 6\n\n## Queue\n- [ ] reqs/a.md\n- [ ] reqs/b.md\n\n## Current\n- item: null | status: null\n- wave: 1 | items: reqs/a.md, reqs/b.md\n\n## Progress\n' "$PARHM" > "$RFHM"
 bash "$HERE/run-lock.sh" acquire --owner "automate-lanes:$PARHM" --root "$P" >/dev/null 2>&1
 HMP="https://github.com/o/r/pull"
+af lane-status "$RFHM" --leaks --snapshot >/dev/null 2>&1   # wave start: the leak baseline (HM5d)
 ae_lane "$RFHM" "$LRHM" 1 ".supervisor/requirements/t/hm1.md" "$HMP/201" escalated; LHM1="$ABL"
 printf 'draft-a.md\tdrop\t2026-12-01T00:00:00Z\ndraft-b.md\tfollow-up\t2026-12-01T00:00:00Z\nsummary-member\tabcd1234\tsum.md\ndraft-a.md\tdrop\t2026-12-01T00:00:01Z\n' \
   > "$LHM1/.supervisor/automate/$PARHM-L1.dismissed-decisions"
@@ -850,6 +851,8 @@ check "HM1b L4 died mid-phase, its recorded PR merged ⇒ merged, reason names t
 check "HM1c L5 stalled, the PR adopted from its branch merged ⇒ merged" "$(hm_read "$RFHM" L5)" \
   "merged|merged|PR merged outside the run while the lane was stalled — the next fleet-closeout closes the lane out"
 hasnt "HM1d no lane reads 'a human checks it'" "$(hm lane-status "$RFHM" --json)" "a human checks it"
+check "HM1e hand_merged: closing for every hand-merged lane before the gate runs" \
+  "$(hm lane-status "$RFHM" --json | jq -r '[.lanes[] | "\(.lane)=\(.hand_merged)"] | join(" ")')" "L1=closing L2=closing L3=closing L4=closing L5=closing L6=closing"
 out="$(hm fleet-closeout "$RFHM")"; rc=$?
 printf '%s\n' "$out" | sed 's/^/       | /'
 check "HM2 exit 0" "$rc" 0
@@ -877,6 +880,7 @@ check "HM3c … L6 kept, its Queue row unchecked, the hold marker in the lanes r
 check "HM3d reqs/a.md checked off once, the lock kept for L6" \
   "$(grep -c '^- \[x\] reqs/a.md$' "$RFHM" | tr -d ' '):$(bash "$HERE/run-lock.sh" status --root "$P" | cut -c1-6)" "1:LOCKED"
 check "HM3e lane-status (a run that cannot ask): merged, the reason is the hold's" "$(hm_read "$RFHM" L6)" "merged|merged|${HMH#fleet-closeout: human — L6 }"
+check "HM3g … its hand_merged reads held (not landed)" "$(hm lane-status "$RFHM" --json | jq -r '.lanes[] | select(.lane == "L6") | .hand_merged')" held
 out="$(hm fleet-closeout "$RFHM")"
 check "HM3f a re-run asks again, still closes nothing" "$(printf '%s\n' "$out" | grep '^fleet-closeout: human — L6 '):$([ -d "$LHM6" ] && echo kept)" "$HMH:kept"
 # HM4 the owner's `close`: a verified bundle of exactly the left-out commits, then the next call closes L6 out
@@ -903,6 +907,8 @@ check "HM5 wave end: Queue empty, parent done, lock released" \
   "$(grep -c '^- \[ \] ' "$RFHM" | tr -d ' '):$(grep -c '^## Status: done$' "$RFHM" | tr -d ' '):$(printf '%s\n' "$out" | tail -n1):$(bash "$HERE/run-lock.sh" status --root "$P")" \
   "0:1:fleet-closeout: wave closed — lock released:UNLOCKED"
 check "HM5b the bundle outlives the lane" "$([ -s "$HMB" ] && echo kept)" kept
+check "HM5d the AUT-MERGED markers left in the lanes root are kept artifacts, not leaks" \
+  "$([ -f "$LRHM/L6.handmerge-decision" ] && echo decision):$(printf '%s\n' "$out" | grep '^fleet-closeout: leaks — ' | cut -d' ' -f1-5)" "decision:fleet-closeout: leaks — leaks: none"
 check "HM5c (AC9) the gh calls were reads only" \
   "$(grep -E '^gh pr (merge|close|edit|ready)|^gh api .*(-X|--method) ' "$T_AFGH" | wc -l | tr -d ' ')" 0
 
@@ -931,6 +937,9 @@ out="$(hn fleet-closeout "$RFHN")"
 check "HN8 a kept lane waits" "$(printf '%s\n' "$out" | grep -- ' — L5 ')" "fleet-closeout: waiting — L5 kept open by the owner (AUT-MERGED)"
 check "HN9 lane-status names the keep" "$(hn lane-status "$RFHN" --json | jq -r '.lanes[] | select(.lane == "L5") | "\(.state)|\(.reason)"')" \
   "merged|kept open by the owner (AUT-MERGED); to close it out after all: lane-handmerge-decide $LRHN/L5 close"
+printf '%s\n' "- 2026-12-14T11:00:00Z wave built: wave/hn-w1 — PR $HMP/399 (lanes: L5 PR #305; ci pass)" >> "$RFHN"
+check "HN9b a kept lane reads hand_merged kept and its wave stays open (not landed)" \
+  "$(hn lane-status "$RFHN" --json | jq -r '"\(.lanes[] | select(.lane == "L5") | .hand_merged)|\(.waves[0].state)"')" "kept|open"
 check "HN10 lane-handmerge-decide with no hold to answer is refused, nothing written" \
   "$(hn lane-handmerge-decide "$LRHN/L1" close; echo "rc=$?"):$(ls "$LRHN" | grep -c 'L1.handmerge' | tr -d ' ')" \
   "lane-handmerge-decide: refused — L1 — no AUT-MERGED hold to answer (fleet-closeout writes it when a hand-merged PR leaves lane commits out)

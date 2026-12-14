@@ -204,6 +204,8 @@
 #   <primary>-lanes/<parent_run_id>/L<n>.stream.log         the lane's stream-json output (outside the lane)
 #   <primary>-lanes/<parent_run_id>/L<n>.died               written by the nohup wrapper when the process
 #                                       exits with no terminal `result` line since its launch
+#   <primary>-lanes/<parent_run_id>/L<n>.handmerge-hold     fleet-closeout's AUT-MERGED hold / the owner's
+#   <primary>-lanes/<parent_run_id>/L<n>.handmerge-decision lane-handmerge-decide answer (handmerge.sh)
 #   <primary>-lanes/<parent_run_id>/salvage/                lane-create / lane-remove salvage copies
 #                                       (kept; with the L<n>.* logs it is excluded BY EXACT NAME from the
 #                                       --leaks lanes-dir section, so a clean wave reads `leaks: none`)

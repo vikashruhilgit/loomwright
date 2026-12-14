@@ -29,6 +29,17 @@ _lanes_hm_reason() {
   elif [ -f "$h" ]; then head -1 "$h" 2>/dev/null | cut -c1-400; fi
 }
 
+# _lanes_hm_kind <lane-status state> <reason> <lanes_root> <lane> — lane-status JSON's `hand_merged`: for a
+# `merged` lane that is hand-merged, `kept` (the owner's AUT-MERGED keep), `held` (the AUT-MERGED hold is
+# open) or `closing` (the next fleet-closeout closes it out); nothing otherwise (a READY lane's merge, or any
+# other state). `held` / `kept` are NOT landed: readers (the wave view, the /lanes pane) must not count them.
+_lanes_hm_kind() {
+  [ "$1" = merged ] && [ -n "$(_lanes_hm_was "$2" "$3" "$4")" ] || return 0
+  if [ "$(_lanes_hm_field "$3/$4.handmerge-decision" decision)" = keep ]; then printf kept
+  elif [ -f "$3/$4.handmerge-hold" ]; then printf held
+  else printf closing; fi
+}
+
 # _lanes_hm_was <lane-status reason> <lanes_root> <lane> — what the lane was when its PR merged by hand:
 # `parked <park>` or `<died|stalled|lost_to_reset>`; nothing for a lane that is not hand-merged (a READY
 # lane's merge). Read from status-read.sh's reason, else from a hold / decision marker.
