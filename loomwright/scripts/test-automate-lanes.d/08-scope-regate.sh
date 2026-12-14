@@ -239,6 +239,10 @@ sg_fx1; mkdir -p "$SGL/L1/.supervisor/jobs/done"; mv "$SGL/L1/.supervisor/jobs/p
 check "SG9b … and in jobs/done/" "$(sgc "$S")" "$SG_OV_WANT"
 sg_fx1; rm -f "$SGL/L1/.supervisor/jobs/pending/L1.md"
 check "SG9c a brief found nowhere ⇒ unreadable, never clear" "$(sgc "$S")" "unreadable — L1 brief .supervisor/jobs/pending/L1.md"
+# a sibling re-picked after its Supervisor phase died before INIT: the driver's `died phase resumed <brief> — …` line is
+# that segment's brief record (ns_segment_brief), so its brief — not its reserved Touches (src/a/, clear here) — is compared
+sg_died() { sg_fx1; printf -- '- 2026-11-04T10:06:00Z ran /autonomous — no PR: phase_died (the session ended)\n- 2026-11-04T10:07:00Z picked reqs/x.md\n- 2026-11-04T10:07:00Z died phase resumed .supervisor/jobs/pending/L1.md — job: .supervisor/jobs/pending/L1.md (brief still in .supervisor/jobs/pending/); the Supervisor phase died with no PR (the session ended); died resume 1 of 2\n' >> "$SGL/L1/.supervisor/automate/$SGPAR-L1.md"; }
+sg_died; check "SG9d a sibling's pending died resume ⇒ its resumed brief is compared (named overlap, never reserved Touches)" "$(sgc "$S")" "$SG_OV_WANT"
 out="$(bash "$S" lane-scope-check 2>&1)"; rc=$?; check "SG8 usage ⇒ exit 1" "$rc" "1"
 
 # SD — lane-scope-decide
@@ -529,6 +533,8 @@ sg_red "SM5 defer skipping the un-claim (table state) turns SD7 red" \
   "$(sg_mut noclaim '_lt_set "$LN_TABLE" "$LN_LANE" 8 abandoned ||' 'true ||')" sg_fx1 abandoned defer
 sg_red "SM6 scope_hold dropped from the step-state waiting regex turns SI2 red" \
   "$(sg_mut nowait 'answer_pending|scope_hold|ready_for_release' 'answer_pending|ready_for_release')" sg_fx1 "scope_hold 1" json
+sg_red "SM6b the died phase resumed brief record dropped from _lanes_sg_brief turns SG9d red" \
+  "$(sg_mut diedbrief 'else if (index(x, "died phase resumed ") == 1) { b = substr(x, 20); sub(/ .*/, "", b) }' '')" sg_died "$SG_OV_WANT" check
 # the guard's mutant: its scope-hold condition disabled ⇒ SGd1 red
 sg_gd="$T/sgmut/guard"; mkdir -p "$sg_gd"
 _ln=(); for e in "$HERE"/*; do [ "${e##*/}" = guard-lane-wait-armed.sh ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$sg_gd/" 2>/dev/null
