@@ -220,9 +220,8 @@ _wb_pack_dir() { printf '%s/.supervisor/wave-conflict/%s' "$1" "$2"; }
 # _wb_pack_write <pack> <wt> <lane> <num> <sha> <item> <msg> <wb> <files, newline-separated> — 0 written, 1 with
 # WB_PACK_WHY set (nothing left behind). Runs while the merge is still in progress (the markers are on disk).
 _wb_pack_write() {
-  local pk="$1" wt="$2" lane="$3" num="$4" sha="$5" item="$6" msg="$7" wb="$8" u="$9" p head tab nl
-  tab="$(printf '\t')"; nl="
-"
+  local pk="$1" wt="$2" lane="$3" num="$4" sha="$5" item="$6" msg="$7" wb="$8" u="$9" p head tab
+  tab="$(printf '\t')"
   WB_PACK_WHY=""
   head="$(git -C "$wt" rev-parse -q --verify HEAD 2>/dev/null)" || { WB_PACK_WHY="the wave branch tip is unreadable"; return 1; }
   rm -rf "$pk"; mkdir -p "$pk/files" 2>/dev/null || { WB_PACK_WHY="cannot create $pk"; return 1; }
@@ -231,7 +230,9 @@ _wb_pack_write() {
     || { rm -rf "$pk"; WB_PACK_WHY="cannot write $pk/manifest"; return 1; }
   while IFS= read -r p; do
     [ -n "$p" ] || continue
-    case "$p" in *"$tab"*|*"$nl"*) rm -rf "$pk"; WB_PACK_WHY="$p has a tab or newline in its name"; return 1 ;; esac
+    # a tab would break the manifest's key<TAB>value lines. A newline cannot reach here: the list is read one line
+    # at a time, and git quotes such a name ("a\nb"), which then fails the -f check below (no conflict text)
+    case "$p" in *"$tab"*) rm -rf "$pk"; WB_PACK_WHY="$p has a tab in its name"; return 1 ;; esac
     if [ "$p" = .agent/generated-files.tsv ]; then rm -rf "$pk"; WB_PACK_WHY="the generated-files table itself conflicted"; return 1; fi
     if _lanes_gen_of "$wt" "$p" >/dev/null 2>&1; then printf 'generated\t%s\n' "$p" >> "$pk/manifest"; continue; fi
     if [ ! -f "$wt/$p" ] || [ -L "$wt/$p" ] || ! grep -qE '^(<<<<<<<|>>>>>>>) ' "$wt/$p" 2>/dev/null; then
@@ -251,7 +252,7 @@ _wb_pack_get() { awk -F'\t' -v k="$2" '$1 == k { print substr($0, length(k) + 2)
 # is committed (one `resolved — …` line, the pack removed); 1 with WB_PACK_WHY set and the merge aborted (the wave
 # branch, its worktree and the pack exactly as before — the caller refuses)
 _wb_integrate() {
-  local pk="$1" wt="$2" lane num sha msg u want p c cmds="" rc stray hand="" nl
+  local pk="$1" wt="$2" lane num sha msg u want p c cmds="" rc stray hand="" nl gens
   nl="
 "
   WB_PACK_WHY=""
@@ -261,7 +262,8 @@ _wb_integrate() {
     WB_PACK_WHY="the merge of $lane (PR #$num) did not start in $wt"; return 1
   fi
   u="$(git -C "$wt" diff --name-only --diff-filter=U 2>/dev/null | env LC_ALL=C sort)"
-  want="$({ _wb_pack_get "$pk" file; _wb_pack_get "$pk" generated; } | env LC_ALL=C sort)"
+  gens="$(_wb_pack_get "$pk" generated)"   # read once: the dedupe loop and the apply loop both walk it
+  want="$({ _wb_pack_get "$pk" file; printf '%s\n' "$gens"; } | sed '/^$/d' | env LC_ALL=C sort)"
   if [ "$u" != "$want" ]; then
     git -C "$wt" merge --abort >/dev/null 2>&1
     WB_PACK_WHY="the conflict pack is stale: merging $lane now conflicts in [$(printf '%s' "$u" | paste -sd ',' -)], the pack names [$(printf '%s' "$want" | paste -sd ',' -)] — run wave-build again from a fresh branch"
@@ -280,7 +282,7 @@ WBEOF
     c="$(_lanes_gen_of "$wt" "$p")" || { git -C "$wt" merge --abort >/dev/null 2>&1; WB_PACK_WHY="$p is no longer declared in .agent/generated-files.tsv"; return 1; }
     case "$nl$cmds$nl" in *"$nl$c$nl"*) ;; *) cmds="${cmds:+$cmds$nl}$c" ;; esac
   done <<WBEOF
-$(_wb_pack_get "$pk" generated)
+$gens
 WBEOF
   while IFS= read -r c; do
     [ -n "$c" ] || continue
@@ -295,7 +297,7 @@ WBEOF
     git -C "$wt" add -- "$p" >/dev/null 2>&1 || { git -C "$wt" merge --abort >/dev/null 2>&1; WB_PACK_WHY="git add $p failed"; return 1; }
     hand="${hand:+$hand, }$p"
   done <<WBEOF
-$(_wb_pack_get "$pk" generated)
+$gens
 WBEOF
   stray="$(git -C "$wt" status --porcelain --untracked-files=all 2>/dev/null \
     | awk '{ x = substr($0, 1, 2) } substr(x, 2, 1) != " " || x ~ /U/ { print substr($0, 4) }' | head -3 | paste -sd ',' - | sed 's/,/, /g')"
