@@ -1,0 +1,40 @@
+{
+  "kind": "owner_question",
+  "questions": [
+    {
+      "header": "LP-RULE-OVR",
+      "multiSelect": false,
+      "options": [
+        {
+          "description": "Record the override with the suggested reason",
+          "label": "record-override"
+        },
+        {
+          "description": "Discard the plan",
+          "label": "discard"
+        }
+      ],
+      "question": "L18 — You chose to keep the plan and record an exception to the house rule about keeping lists up to date (the glossary file's note listing its readers will stay out of date). The exception needs your reason in your own words. Pick the suggested reason below, or choose Other and type your own."
+    },
+    {
+      "header": "LP-SCOPE",
+      "multiSelect": false,
+      "options": [
+        {
+          "description": "Accept the widening and continue",
+          "label": "Extend Touches"
+        },
+        {
+          "description": "Re-run Launch Pad to stay inside Touches",
+          "label": "Revise plan"
+        },
+        {
+          "description": "Drop this item",
+          "label": "Stop"
+        }
+      ],
+      "question": "L17 (.supervisor/requirements/2026-12-04-143405-automate-finds-existing-work-before-writing-a-story.md) plans files outside its Touches: loomwright/scripts/test-automate-helpers.d/23-intake-lookup.sh, loomwright/scripts/test-automate-helpers.sh, loomwright/skills/automate-loop/helpers.md, loomwright/docs/loop-inventory/automate-loop.md, loomwright/scripts/test-non-interactive-gates-seam.sh, docs/evidence/automate-intake-lookup.md. Extend its Touches to cover them, revise the plan to stay inside them, or stop this item?"
+    }
+  ],
+  "tool": "AskUserQuestion"
+}

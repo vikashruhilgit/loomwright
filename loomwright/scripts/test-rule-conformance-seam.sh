@@ -385,6 +385,31 @@ INV="$(block "$ARCH" '^## Question-gate inventory' '^## Failure Escalation Summa
 INVROW="$(grep -F '| Launch Pad house-rule override NEEDS_HUMAN |' <<<"$INV")"
 grep -qF 'rule_conflict_non_interactive' <<<"$INVROW" \
   && ok "question-gate inventory row names rule_conflict_non_interactive" || no "question-gate inventory row"
+# 5d2 — the empty-note re-ask offers the catalog's labels (Studio card #188, run automate-2026-12-09-005520
+# lane L18, 2026-12-14): the first LP-RULE-OVR ask (#186) offered all three labels; its empty-note re-ask (#188)
+# came back as `record-override | discard`, because the prose said only "ask again". The Manager's catalog
+# label match refused it and the card reached the owner. Pin both real payloads against the catalog: a
+# label set the ask may offer is every label, or only the non-`?` ones (lane-policy.sh header).
+offer_ok() {  # offer_ok <code> <payload file> — 0 when that question's labels are an offer the catalog allows
+  local row got
+  row="$(bash "$HERE/lane-policy.sh" catalog 2>/dev/null | awk -F'\t' -v c="$1" '$1 == c { print $3 }')"
+  got="$(jq -r --arg c "$1" '[.questions[] | select(.header == $c) | .options[].label] | sort | join("|")' "$2")"
+  [ -n "$row" ] && [ -n "$got" ] || return 2
+  ROW="$row" GOT="$got" python3 -c '
+import os, sys
+labs = os.environ["ROW"].split("|"); got = set(os.environ["GOT"].split("|"))
+every = {l.rstrip("?!") for l in labs}; required = {l.rstrip("!") for l in labs if not l.endswith("?")}
+sys.exit(0 if got in (every, required) else 1)'
+}
+CARDS="$FIX/studio-cards"
+offer_ok LP-RULE-OVR "$CARDS/card-186.json" && ok "card #186 (first LP-RULE-OVR ask) offers the catalog labels" || no "card #186 offer refused by the catalog"
+offer_ok LP-RULE-OVR "$CARDS/card-188.json"; rc=$?
+[ "$rc" -eq 1 ] && ok "card #188 (the empty-note re-ask as emitted) is NOT a catalog offer — an emitter defect, not a catalog gap" \
+  || no "card #188 offer rc=$rc (0 = the catalog now allows dropping honor-rule; decide that on purpose)"
+REASK="$(grep -F 'An empty note records nothing' <<<"$A2B")"
+for s in 'ask again' '`LP-RULE-OVR`' 'same three options'; do
+  bhas "$REASK" "$s" && ok "2b empty-note re-ask names $s" || no "2b empty-note re-ask lacks $s (it must offer what #186 offered)"
+done
 # 5e — fixtures.
 for f in rules/advisory.json brief-no-override.md brief-override.md story-conflict.md README.md; do
   [ -s "$ADV/$f" ] && ok "advisory fixture present: $f" || no "advisory fixture missing/empty: $f"

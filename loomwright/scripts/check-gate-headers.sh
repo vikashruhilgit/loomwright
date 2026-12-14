@@ -29,7 +29,13 @@
 #       §"Question-gate inventory", which says what the gate does when nobody can answer it. A RATCHET: the
 #       codes the inventory described by name only when G6 landed are grandfathered below; a new code must be
 #       named, and a grandfathered code once named must leave the list (it cannot silently drop out again).
-#       #1191 review: AUT-CONFLICT reached the catalog with no inventory row.
+#       #1191 review: AUT-CONFLICT reached the catalog with no inventory row;
+#   G7  an imperative re-ask in the prose (`ask again` / `ask ONE follow-up question`, opening its clause) names,
+#       in that clause, the gate it asks (a catalog code) and, unless the gate is free text, quotes every one of
+#       its catalog labels or says it offers `the same options` (`same <n> options`, `same labels`). Why: the
+#       G3 site of a gate already quotes its labels, so a bare "ask again" in it read clean while the re-ask was
+#       left to the model — Studio card #188 (2026-12-14) re-asked LP-RULE-OVR with `honor-rule` dropped, the
+#       Manager's catalog match refused it, and the card reached the owner.
 #
 # Usage: check-gate-headers.sh [--root <plugin dir>]   (default: this script's plugin, ../)
 # Exit:  0 clean · 1 drift (one `check-gate-headers: <rule> <where> — <what>` line each) · 2 usage /
@@ -118,6 +124,25 @@ for path in prose + emitters:
             codes = by_set[s]
             if not any(re.search(r'(?<![A-Z0-9-])' + re.escape(c) + r'(?![A-Z0-9-])', before) for c in codes):
                 say("G4", where, 'spells out the options of %s without naming its code' % " / ".join(codes))
+# G7 — the clause runs from the last `.`/`;`/`⇒` boundary before the re-ask to the next `;` or sentence end
+REASK = re.compile(r'(?:^|[:;,\u21d2]\s*|\.\s+|\*\*\s*)(ask again|ask ONE follow-up question)\b')
+SAME = re.compile(r'\bsame (?:(?:two|three|four|five|\d) )?(?:options|labels)\b')
+for path in prose:
+    rel = os.path.relpath(path, root)
+    with open(path, encoding="utf-8") as fh:
+        for n, line in enumerate(fh, 1):
+            for m in REASK.finditer(line):
+                a = max(line.rfind(". ", 0, m.start(1)), line.rfind(";", 0, m.start(1)), line.rfind("\u21d2", 0, m.start(1)))
+                b = [i for i in (line.find(". ", m.end(1)), line.find(";", m.end(1))) if i >= 0]
+                clause = line[a + 1 if a >= 0 else 0:min(b) if b else len(line)]
+                where = "%s:%d" % (rel, n)
+                codes = [c for c in rows if re.search(r'(?<![A-Z0-9-])' + re.escape(c) + r'(?![A-Z0-9-])', clause)]
+                if not codes:
+                    say("G7", where, '"%s" names no gate code — say which gate it re-asks, with its labels' % m.group(1))
+                    continue
+                for c in codes:
+                    if rows[c] and not SAME.search(clause) and not all(quoted(l, clause) for l in rows[c]):
+                        say("G7", where, '"%s" offers neither every %s label nor "the same options"' % (m.group(1), c))
 for code in rows:
     if code not in anchored:
         say("G5", "catalog", '%s has no `header: "%s"` ask site in agents/ commands/ skills/ or a next-step emitter' % (code, code))
