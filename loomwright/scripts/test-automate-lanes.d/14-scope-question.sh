@@ -80,7 +80,7 @@ has "SQ5b … the question names the shared file and the other lane" "$(jq -r '.
 # "regenerated at wave build" for a file wave-build never regenerated). A hand-written shared file: a conflict stops
 # the wave build, and the question never promises regeneration.
 q5="$(jq -r '.[0].question' <<<"$j")"
-has "SQ5g a hand-written shared file ⇒ the question says a conflict there stops the wave build for the owner" "$q5" \
+has "SQ5g a hand-written shared file ⇒ the question says a conflict there stops the wave build until the coordinator integrates it (or asks AUT-CONFLICT)" "$q5" \
   "Continue in parallel means a conflict in src/shared.ts (hand-written) stops the wave build until the coordinator integrates it (or asks you AUT-CONFLICT when it cannot)."
 hasnt "SQ5g2 … and never promises regeneration" "$q5" "regenerat"
 # … the same file declared generated in the primary's .agent/generated-files.tsv ⇒ the regeneration is named

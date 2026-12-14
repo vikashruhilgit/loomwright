@@ -620,7 +620,8 @@ _lanes_sg_wait_text() {
 # files means at wave build, led by the option that continues in parallel (default "Continue in parallel"; the
 # AUT-DRIFT question passes "Continue anyway"), so every question that offers a parallel run says what it costs. Only when SG_KIND is overlap and EVERY shared file is a declared generated file
 # (_lanes_gen_of over the primary's .agent/generated-files.tsv) does it say wave-build regenerates them; otherwise
-# it names the hand-written ones and says a conflict there stops the wave build for the owner (an unreadable set is
+# it names the hand-written ones and says a conflict there stops the wave build until the coordinator integrates it
+# from its conflict pack (or asks the owner AUT-CONFLICT when it cannot; wave-build step 6) (an unreadable set is
 # never called generated-only — what cannot be compared might be anything — though its known generated files are
 # still named as regenerated).
 _lanes_sg_parallel_note() {
