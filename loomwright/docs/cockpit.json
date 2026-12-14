@@ -628,6 +628,9 @@
           "script": "launch-pad-phase.sh"
         },
         {
+          "script": "plan-review-cap.sh"
+        },
+        {
           "script": "read-rules.sh"
         }
       ],

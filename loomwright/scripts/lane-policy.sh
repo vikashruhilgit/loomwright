@@ -175,7 +175,7 @@ _lp_catalog_rows() {
   _lp_row LP-RULE-OVR  human-only 'record-override|honor-rule|discard' \
     'Launch Pad Plan Review 17c: an AC contradicts an advisory house rule with no owner override (owner words from the answer note; cannot ask ⇒ rule_conflict_non_interactive)'
   _lp_row LP-FAIL      human-only 'Refine offline|Discard' \
-    'Plan Review FAIL after the third attempt'
+    'Plan Review FAIL after the third attempt, or the cap used up after a NEEDS_HUMAN or the one owner-resolved confirming review (plan-review-cap.sh)'
   _lp_row LP-MEMORY    human-only '(free text)' \
     'Launch Pad project-memory candidate facts'
   _lp_row SUP-INIT     human-only '(free text)' \
