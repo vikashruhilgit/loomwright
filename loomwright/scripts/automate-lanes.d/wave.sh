@@ -553,12 +553,12 @@ EOF
   _lanes_wave_overlap
   printf '%s\n' "$WO_LINES" | sed '/^$/d; s/^/# /'
   echo "# Conflict rules (Part S):"
-  echo "#   - a marker-only conflict is resolved in the merge commit itself"
+  echo "#   - a marker-only conflict is resolved in the merge commit itself (wave-build: edit its conflict pack, then --resolved)"
   echo "#   - a conflict on a generated file is regenerated, never hand-resolved:"
   echo "#     re-run its generator on the merged tree and commit the result"
   # the project's declared generated files (.agent/generated-files.tsv) — wave-build regenerates these itself
   _lanes_gen_table "$primary" | awk -F'\t' '{ print "#     (here: " $1 " — " $2 ")" }'
-  echo "#   - anything larger stops the integration: hand it to the owner"
+  echo "#   - anything larger (the two sides contradict) is the owner's ONE AUT-CONFLICT question"
   echo "#   - never rewrite or push a lane branch"
   echo "#   - a lane broken on the wave branch is fixed on its own PR, and its new head is re-merged"
   return 0

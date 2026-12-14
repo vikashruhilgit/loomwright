@@ -117,6 +117,20 @@ hook "$(pl "$COORD")"; shape B3
 check "B3 a marker whose pid is alive but not a lane-wait (pid reuse) ⇒ block" "$(dec)" block
 kill "$REUSE" 2>/dev/null; rm -f "$MARK"
 
+# ---- W: an open wave-build conflict pack blocks the coordinator's turn end (the live wave-5 stop) ------------
+WCP="$P/.supervisor/wave-conflict/$PARENT"; mkdir -p "$WCP/files"
+printf 'lane\tL15\npr\t1189\nsha\t%040d\nbranch\twave/%s-w5\nfile\tloomwright/skills/automate-loop/lanes.md\n' 0 "$PARENT" > "$WCP/manifest"
+printf '%s %s\n' "$$" "$(date +%s)" > "$MARK"   # a live marker pid is not a lane-wait: the watcher check is not what blocks
+hook "$(pl "$COORD")"; shape W1
+check "W1 coordinator + an open conflict pack ⇒ block" "$(dec)" block
+R="$(jq -r .reason <<<"$OUT")"
+has "W1b the reason names the lane, PR, file and the pack" "$R" "wave-build STOPPED on a merge conflict in $PARENT (L15 PR #1189: loomwright/skills/automate-loop/lanes.md) and its conflict pack is still open: $WCP."
+has "W1c … and the --resolved step with this checkout's automate-wave.sh" "$R" "run bash $HERE/automate-wave.sh wave-build $RF --resolved as a BACKGROUND command"
+has "W1d … and the ONE catalog question when it cannot be resolved, never free text" "$R" "ask the owner ONE question with header AUT-CONFLICT (Resolve with my note / Keep parked)"
+hook "$(pl sess-someone-else)"; shape W3
+check "W3 … another session is allowed" "$OUT" "{}"
+rm -rf "$P/.supervisor/wave-conflict" "$MARK"
+
 # ---- A: allow cases ---------------------------------------------------------------------------------
 hook "$(pl sess-someone-else)"; shape A2
 check "A2 another session (not the lock's) ⇒ allow" "$OUT" "{}"

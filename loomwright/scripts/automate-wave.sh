@@ -7,7 +7,7 @@
 # readers (_lanes_state_of, _lt_lock), so what it builds is exactly what `wave-plan` prints.
 #
 # Usage:
-#   wave-build <parent_runfile> [--wave-branch <name>]
+#   wave-build <parent_runfile> [--wave-branch <name>] [--resolved]
 #       Performs the steps `automate-lanes.sh wave-plan` prints and stops at an OPEN wave PR. One
 #       `wave-build: <step> — <detail>` line per step; the LAST line is the result (`opened`, `done`,
 #       `STOPPED` or `refused`). It can run 15+ minutes (the local CI), so the coordinator runs it as a
@@ -54,11 +54,24 @@
 #                project's own table: `<path><TAB><generator>`, read from the merged tree — this repo declares
 #                `loomwright/capabilities.json`) is regenerated: each generator runs once on the merged tree,
 #                the files are `git add`ed and the merge commits (`wave-build: regenerated — …`). Any other
-#                conflict ⇒ `git merge --abort` and STOPPED (exit 2, `merge_conflict`), nothing pushed,
-#                worktree kept, the stop line preceded by ONE `wave-build: landed — <base> moved under <L>: …` line
+#                conflict ⇒ the CONFLICT PACK is written (<primary>/.supervisor/wave-conflict/<run_id>/: a manifest and
+#                each conflicted hand-written file with its markers; see "the conflict pack" below), then `git merge
+#                --abort` and STOPPED (exit 2, `merge_conflict`), nothing pushed, worktree kept, one parent `## Progress`
+#                line `wave build stopped: conflict merging <L> (PR #n) in <files> — conflict pack …`, the stop line
+#                naming the pack and `--resolved` (a conflict no pack can carry — no marker text, or the table itself
+#                conflicted — says `no conflict pack (<why>)` and AUT-CONFLICT instead), preceded by ONE `wave-build: landed — <base> moved under <L>: …` line
 #                (merge-overlap-landed, D80: the PRs on origin/<base> since the lane's merge-base that share a
 #                conflicted file, or that none does); a generator that fails, leaves markers or changes an undeclared file ⇒ the
 #                same, `regen_failed`. The regenerated files are listed in the wave PR body.
+#   6b. --resolved  after a merge_conflict STOP, once the coordinator edited the pack's files: refused (exit 1,
+#                nothing changed) with no pack, a pack for another branch, a wave branch that moved, a kept worktree
+#                gone or not clean, a lane head that moved, a pack file still carrying markers, or a merge whose
+#                conflicted set is no longer the pack's; else the kept worktree is reused, lanes already on the
+#                branch print `(already on <branch>)`, the stopped lane is merged `--no-commit`, ONLY the pack's
+#                files are taken in (plus its generated paths regenerated), the merge committed with its usual message
+#                (`wave-build: resolved — <files> merging <L> (PR #n), integrated from the conflict pack`), the pack
+#                removed, and steps 6–13 continue as on a first build; the PR body and the record line name the
+#                integrated files (`integrated <files> (<L>)`). An already-open wave PR still reads `done` first.
 #   7. ci        `bash scripts/ci-local.sh` in the worktree when it has one (log under <tmp>/); non-zero,
 #                or a worktree the run left dirty ⇒ STOPPED. Absent ⇒ `ci — skipped (…)`.
 #   8. release   `bash scripts/bump-version.sh` when the worktree has it (it writes, never commits), then
@@ -187,20 +200,139 @@ WBEOF
   return 0
 }
 
+# ---- the conflict pack (run automate-2026-12-09-005520, wave 5, 2026-12-14) ------------------------------------
+# A hand-written conflict used to end the build on a free-text STOP the owner had to integrate by hand (git merge,
+# ci-local, gh pr create in a temporary worktree the coordinator's checkout confinement cannot even reach). Now the
+# stop writes a PACK inside the primary checkout, <primary>/.supervisor/wave-conflict/<run_id>/ — never under
+# .supervisor/automate/ (run state no session may edit):
+#   manifest   `<key><TAB><value>` lines: lane, pr, sha (the lane head), item, msg (the merge message), branch
+#              (the wave branch), worktree (the kept one), head (the wave branch tip the merge ran on), then one
+#              `file` line per conflicted hand-written path and one `generated` line per conflicted path the
+#              project's .agent/generated-files.tsv declares (regenerated at --resolved, never hand-edited)
+#   files/<p>  each `file` path as the merge left it, conflict markers included — the coordinator edits these
+# `wave-build <rf> --resolved` re-checks the pack against the kept branch, redoes the lane's merge itself, takes in
+# ONLY the pack's files (so the resolution cannot reach any other path), runs the generators, commits the merge,
+# removes the pack and finishes the build. A conflict a pack cannot carry (no marker text: a modify/delete or a
+# binary file, or the generated-files table itself) stops with no pack: the coordinator asks AUT-CONFLICT.
+WB_PACK_WHY=""; WB_INTEG_ALL=""
+# _wb_pack_dir <primary> <parent>
+_wb_pack_dir() { printf '%s/.supervisor/wave-conflict/%s' "$1" "$2"; }
+# _wb_pack_write <pack> <wt> <lane> <num> <sha> <item> <msg> <wb> <files, newline-separated> — 0 written, 1 with
+# WB_PACK_WHY set (nothing left behind). Runs while the merge is still in progress (the markers are on disk).
+_wb_pack_write() {
+  local pk="$1" wt="$2" lane="$3" num="$4" sha="$5" item="$6" msg="$7" wb="$8" u="$9" p head tab nl
+  tab="$(printf '\t')"; nl="
+"
+  WB_PACK_WHY=""
+  head="$(git -C "$wt" rev-parse -q --verify HEAD 2>/dev/null)" || { WB_PACK_WHY="the wave branch tip is unreadable"; return 1; }
+  rm -rf "$pk"; mkdir -p "$pk/files" 2>/dev/null || { WB_PACK_WHY="cannot create $pk"; return 1; }
+  { printf 'lane\t%s\npr\t%s\nsha\t%s\nitem\t%s\nmsg\t%s\nbranch\t%s\nworktree\t%s\nhead\t%s\n' \
+      "$lane" "$num" "$sha" "$item" "$msg" "$wb" "$wt" "$head"; } > "$pk/manifest" \
+    || { rm -rf "$pk"; WB_PACK_WHY="cannot write $pk/manifest"; return 1; }
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    case "$p" in *"$tab"*|*"$nl"*) rm -rf "$pk"; WB_PACK_WHY="$p has a tab or newline in its name"; return 1 ;; esac
+    if [ "$p" = .agent/generated-files.tsv ]; then rm -rf "$pk"; WB_PACK_WHY="the generated-files table itself conflicted"; return 1; fi
+    if _lanes_gen_of "$wt" "$p" >/dev/null 2>&1; then printf 'generated\t%s\n' "$p" >> "$pk/manifest"; continue; fi
+    if [ ! -f "$wt/$p" ] || [ -L "$wt/$p" ] || ! grep -qE '^(<<<<<<<|>>>>>>>) ' "$wt/$p" 2>/dev/null; then
+      rm -rf "$pk"; WB_PACK_WHY="$p has no conflict text to edit (deleted on one side, a link or a binary file)"; return 1
+    fi
+    mkdir -p "$pk/files/$(dirname "$p")" && cp "$wt/$p" "$pk/files/$p" \
+      || { rm -rf "$pk"; WB_PACK_WHY="cannot copy $p into the pack"; return 1; }
+    printf 'file\t%s\n' "$p" >> "$pk/manifest"
+  done <<WBEOF
+$u
+WBEOF
+  return 0
+}
+# _wb_pack_get <pack> <key> — the first value of <key> (`file` / `generated`: every value, one per line)
+_wb_pack_get() { awk -F'\t' -v k="$2" '$1 == k { print substr($0, length(k) + 2); if (k != "file" && k != "generated") exit }' "$1/manifest" 2>/dev/null; }
+# _wb_integrate <pack> <wt> — redo the pack's lane merge (--no-commit) and take the coordinator's files: 0 the merge
+# is committed (one `resolved — …` line, the pack removed); 1 with WB_PACK_WHY set and the merge aborted (the wave
+# branch, its worktree and the pack exactly as before — the caller refuses)
+_wb_integrate() {
+  local pk="$1" wt="$2" lane num sha msg u want p c cmds="" rc stray hand="" nl
+  nl="
+"
+  WB_PACK_WHY=""
+  lane="$(_wb_pack_get "$pk" lane)"; num="$(_wb_pack_get "$pk" pr)"; sha="$(_wb_pack_get "$pk" sha)"; msg="$(_wb_pack_get "$pk" msg)"
+  GIT_MERGE_AUTOEDIT=no git -C "$wt" merge -q --no-ff --no-commit "$sha" >/dev/null 2>&1 </dev/null
+  if ! git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
+    WB_PACK_WHY="the merge of $lane (PR #$num) did not start in $wt"; return 1
+  fi
+  u="$(git -C "$wt" diff --name-only --diff-filter=U 2>/dev/null | env LC_ALL=C sort)"
+  want="$({ _wb_pack_get "$pk" file; _wb_pack_get "$pk" generated; } | env LC_ALL=C sort)"
+  if [ "$u" != "$want" ]; then
+    git -C "$wt" merge --abort >/dev/null 2>&1
+    WB_PACK_WHY="the conflict pack is stale: merging $lane now conflicts in [$(printf '%s' "$u" | paste -sd ',' -)], the pack names [$(printf '%s' "$want" | paste -sd ',' -)] — run wave-build again from a fresh branch"
+    return 1
+  fi
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    cp "$pk/files/$p" "$wt/$p" 2>/dev/null && git -C "$wt" add -- "$p" >/dev/null 2>&1 \
+      || { git -C "$wt" merge --abort >/dev/null 2>&1; WB_PACK_WHY="cannot take $p from the pack"; return 1; }
+    hand="${hand:+$hand, }$p"
+  done <<WBEOF
+$(_wb_pack_get "$pk" file)
+WBEOF
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    c="$(_lanes_gen_of "$wt" "$p")" || { git -C "$wt" merge --abort >/dev/null 2>&1; WB_PACK_WHY="$p is no longer declared in .agent/generated-files.tsv"; return 1; }
+    case "$nl$cmds$nl" in *"$nl$c$nl"*) ;; *) cmds="${cmds:+$cmds$nl}$c" ;; esac
+  done <<WBEOF
+$(_wb_pack_get "$pk" generated)
+WBEOF
+  while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    (cd "$wt" && bash -c "$c") >> "$(dirname "$wt")/regen.log" 2>&1 </dev/null; rc=$?
+    [ "$rc" = 0 ] || { git -C "$wt" merge --abort >/dev/null 2>&1; WB_PACK_WHY="a generator failed ($c exit $rc)"; return 1; }
+  done <<WBEOF
+$cmds
+WBEOF
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    if grep -qE '^(<<<<<<<|>>>>>>>) ' "$wt/$p" 2>/dev/null; then git -C "$wt" merge --abort >/dev/null 2>&1; WB_PACK_WHY="$p still carries conflict markers after its generator ran"; return 1; fi
+    git -C "$wt" add -- "$p" >/dev/null 2>&1 || { git -C "$wt" merge --abort >/dev/null 2>&1; WB_PACK_WHY="git add $p failed"; return 1; }
+    hand="${hand:+$hand, }$p"
+  done <<WBEOF
+$(_wb_pack_get "$pk" generated)
+WBEOF
+  stray="$(git -C "$wt" status --porcelain --untracked-files=all 2>/dev/null \
+    | awk '{ x = substr($0, 1, 2) } substr(x, 2, 1) != " " || x ~ /U/ { print substr($0, 4) }' | head -3 | paste -sd ',' - | sed 's/,/, /g')"
+  [ -z "$stray" ] || { git -C "$wt" merge --abort >/dev/null 2>&1; WB_PACK_WHY="files outside the pack changed ($stray)"; return 1; }
+  if ! c="$(git -C "$wt" commit -q -m "$msg" 2>&1 </dev/null)"; then
+    git -C "$wt" merge --abort >/dev/null 2>&1; WB_PACK_WHY="the merge commit failed: $(printf '%s\n' "$c" | sed '/^$/d' | head -1)"; return 1
+  fi
+  rm -rf "$pk"
+  WB_INTEG_ALL="${WB_INTEG_ALL:+$WB_INTEG_ALL, }$hand ($lane)"
+  _wb "resolved — $hand merging $lane (PR #$num), integrated from the conflict pack"
+  return 0
+}
+
 wave_build() {
-  local rf="" wb=""
+  local rf="" wb="" resolved=0
   trap _wb_on_exit EXIT
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --wave-branch) [ "$#" -ge 2 ] || _wb_refuse "--wave-branch needs a value"; wb="$2"; shift 2 ;;
+      --resolved) resolved=1; shift ;;
       -*) _wb_refuse "unknown flag '$1'" ;;
       *) [ -z "$rf" ] || _wb_refuse "unexpected argument '$1'"; rf="$1"; shift ;;
     esac
   done
-  [ -n "$rf" ] || _wb_refuse "usage: wave-build <parent_runfile> [--wave-branch <name>]"
+  [ -n "$rf" ] || _wb_refuse "usage: wave-build <parent_runfile> [--wave-branch <name>] [--resolved]"
   # 0. single-lane mode (`## Run Config` `- parallel: 1`): there is no wave — each lane parks
   # awaiting_merge on its own PR — so nothing is built and nothing is created.
   if _lanes_single_parent "$rf"; then _wb_refuse "single-lane mode (no wave PR)"; fi
+  # --resolved needs the pack a conflict STOP wrote — checked first, so it names the pack whatever else is missing
+  local pk=""
+  if [ "$resolved" = 1 ]; then
+    _lanes_parent_of "$rf" || _wb_refuse "$LP_WHY"
+    pk="$(_wb_pack_dir "$LP_PRIMARY" "$LP_PARENT")"
+    # no pack: refused here unless the wave still resolves — then an already-open wave PR reads done (step 3) first
+    [ -f "$pk/manifest" ] || _lanes_wave_resolve "$rf" "$wb" \
+      || _wb_refuse @no_conflict_pack "--resolved: no conflict pack at $pk (nothing stopped on a conflict)"
+  fi
   # 1. resolve — the same resolver wave-plan prints from
   _lanes_wave_resolve "$rf" "$wb" || _wb_refuse "$WV_WHY"
   local parent="$WV_PARENT" primary="$WV_PRIMARY" base="$WV_BASE" k="$WV_K" tab n=0 bad=0
@@ -221,7 +353,11 @@ wave_build() {
     _wb_refuse @gh_read_failed "cannot read the PRs from $wb (gh pr list failed) — fail closed"
   fi
   url="$(jq -r --arg b "$wb" '[.[] | select(.headRefName == $b and .state == "OPEN") | .url] | first // empty' <<<"$j" 2>/dev/null)"
-  if [ -n "$url" ]; then WB_OUTCOME=pass; WB_CODE=ok; _wb_watch "$url"; _wb "done — wave PR $url already open"; return 0; fi
+  if [ -n "$url" ]; then
+    # an open wave PR ends any conflict this run stopped on (integrated, or rebuilt from a fresh branch)
+    pk="$(_wb_pack_dir "$primary" "$parent")"; [ ! -d "$pk" ] || { rm -rf "$pk"; _wb "cleanup — conflict pack $pk removed (the wave PR is open)"; }
+    WB_OUTCOME=pass; WB_CODE=ok; _wb_watch "$url"; _wb "done — wave PR $url already open"; return 0
+  fi
   url="$(jq -r --arg b "$wb" '[.[] | select(.headRefName == $b and .state == "MERGED") | .url] | first // empty' <<<"$j" 2>/dev/null)"
   [ -z "$url" ] || _wb_refuse @already_merged "wave PR $url from $wb is already merged — run fleet-closeout"
   # 4. refusals — nothing is created before every one of them passed
@@ -231,7 +367,35 @@ wave_build() {
     2) ;;
     *) _wb_refuse @origin_unreadable "cannot read origin (git ls-remote exit $rc) — fail closed" ;;
   esac
-  if git -C "$primary" rev-parse -q --verify "refs/heads/$wb" >/dev/null 2>&1; then
+  [ -n "$pk" ] || pk="$(_wb_pack_dir "$primary" "$parent")"
+  local pk_wt="" pk_head="" cur
+  if [ "$resolved" = 1 ]; then
+    [ -f "$pk/manifest" ] || _wb_refuse @no_conflict_pack "--resolved: no conflict pack at $pk (nothing stopped on a conflict)"
+    # the pack must still describe the kept build: same branch, its tip unmoved, its worktree clean and idle, the
+    # lane's PR head unchanged, every hand-written file free of markers — else refused, nothing touched
+    [ "$(_wb_pack_get "$pk" branch)" = "$wb" ] || _wb_refuse @conflict_pack_stale "the conflict pack is for $(_wb_pack_get "$pk" branch), not $wb — pass the same --wave-branch as the stopped build"
+    pk_wt="$(_wb_pack_get "$pk" worktree)"; pk_head="$(_wb_pack_get "$pk" head)"
+    cur="$(git -C "$primary" rev-parse -q --verify "refs/heads/$wb" 2>/dev/null)" \
+      || _wb_refuse @conflict_pack_stale "the conflict pack is stale: $wb no longer exists — run wave-build again"
+    [ "$cur" = "$pk_head" ] || _wb_refuse @conflict_pack_stale "the conflict pack is stale: $wb is at ${cur:0:12} not the ${pk_head:0:12} the stop recorded — run wave-build again from a fresh branch"
+    [ "$(git -C "$pk_wt" symbolic-ref -q HEAD 2>/dev/null)" = "refs/heads/$wb" ] \
+      || _wb_refuse @conflict_pack_stale "the conflict pack's worktree $pk_wt is gone or not on $wb — run wave-build again from a fresh branch"
+    if git -C "$pk_wt" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 || [ -n "$(git -C "$pk_wt" status --porcelain 2>/dev/null)" ]; then
+      _wb_refuse @conflict_pack_stale "the kept worktree $pk_wt is not clean — the pack is the only place to integrate; restore it (git -C $pk_wt merge --abort / checkout .) and re-run --resolved"
+    fi
+    local pf
+    while IFS= read -r pf; do
+      [ -n "$pf" ] || continue
+      [ -f "$pk/files/$pf" ] || _wb_refuse @conflict_pack_unresolved "$pf is missing from the conflict pack — restore it, then re-run --resolved"
+      ! grep -qE '^(<<<<<<<|>>>>>>>) ' "$pk/files/$pf" 2>/dev/null \
+        || _wb_refuse @conflict_pack_unresolved "$pf in the conflict pack still carries conflict markers — finish integrating it, then re-run --resolved"
+    done <<WBEOF
+$(_wb_pack_get "$pk" file)
+WBEOF
+  elif [ -f "$pk/manifest" ] && git -C "$primary" rev-parse -q --verify "refs/heads/$wb" >/dev/null 2>&1; then
+    _wb_refuse @conflict_pack_open "$wb holds a stopped build's conflict pack ($pk) — integrate it and run wave-build $rf --resolved"
+  fi
+  if [ "$resolved" = 0 ] && git -C "$primary" rev-parse -q --verify "refs/heads/$wb" >/dev/null 2>&1; then
     _wb_refuse @branch_exists "local branch $wb already exists (a STOPPED build? see git worktree list) — remove it (git worktree remove <path>; git branch -D $wb) or pass --wave-branch"
   fi
   LN_TABLE="$WV_TABLE"; LN_PRIMARY="$primary"; LN_PARENT="$parent"
@@ -270,34 +434,58 @@ EOF
   while IFS= read -r wo_line; do [ -n "$wo_line" ] && _wb "$wo_line"; done <<EOF
 $WO_LINES
 EOF
-  # 5. worktree — off the fresh origin/<base>, never in the primary's working tree
+  # 5. worktree — off the fresh origin/<base>, never in the primary's working tree (--resolved: the stopped
+  # build's kept worktree, on the branch the pack was checked against above)
   local tmp wt ids="" lanes_s="" lanes_t=""
-  tmp="$(mktemp -d "${TMPDIR:-/tmp}/automate-wave-$parent-w$k.XXXXXX" 2>/dev/null)" || _wb_refuse @worktree_failed "mktemp failed"
-  wt="$tmp/wt"
-  if ! out="$(git -C "$primary" worktree add -q --no-track -b "$wb" "$wt" "$bsha" 2>&1 </dev/null)"; then
-    rm -rf "$tmp"; _wb_refuse @worktree_failed "git worktree add failed: $(printf '%s\n' "$out" | head -1)"
+  if [ "$resolved" = 1 ]; then
+    wt="$pk_wt"; tmp="$(dirname "$wt")"
+    _wb "worktree — $wt on $wb (the stopped build's, at ${pk_head:0:12})"
+  else
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/automate-wave-$parent-w$k.XXXXXX" 2>/dev/null)" || _wb_refuse @worktree_failed "mktemp failed"
+    wt="$tmp/wt"
+    if ! out="$(git -C "$primary" worktree add -q --no-track -b "$wb" "$wt" "$bsha" 2>&1 </dev/null)"; then
+      rm -rf "$tmp"; _wb_refuse @worktree_failed "git worktree add failed: $(printf '%s\n' "$out" | head -1)"
+    fi
+    _wb "worktree — $wt on $wb off origin/$base ${bsha:0:12}"
   fi
   WB_WT="$wt"
-  _wb "worktree — $wt on $wb off origin/$base ${bsha:0:12}"
   # 6. merges, planner order, exact head shas
-  local msg files
+  local msg files mnote=""
   while IFS="$tab" read -r kind lane path item run pr num sha st; do
     [ "$kind" = ok ] || continue
     msg="Merge lane $lane ($item) PR #$num"
-    if ! out="$(GIT_MERGE_AUTOEDIT=no git -C "$wt" merge -q --no-ff "$sha" -m "$msg" 2>&1 </dev/null)" \
+    if [ "$resolved" = 1 ] && [ "$lane" = "$(_wb_pack_get "$pk" lane)" ] && [ -f "$pk/manifest" ]; then
+      # the lane the stop was on: its PR head must be the one the pack was cut from, then the coordinator's
+      # integration is taken in (_wb_integrate); any mismatch refuses with the branch exactly as it was
+      [ "$sha" = "$(_wb_pack_get "$pk" sha)" ] \
+        || _wb_refuse @conflict_pack_stale "the conflict pack is stale: $lane PR #$num head moved to ${sha:0:12} since the stop — run wave-build again from a fresh branch"
+      _wb_integrate "$pk" "$wt" || _wb_refuse @conflict_pack_stale "$WB_PACK_WHY"
+    elif [ "$resolved" = 1 ] && git -C "$wt" merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
+      mnote=" (already on $wb)"
+    elif ! out="$(GIT_MERGE_AUTOEDIT=no git -C "$wt" merge -q --no-ff "$sha" -m "$msg" 2>&1 </dev/null)" \
        && ! _wb_regen "$wt" "$lane" "$num" "$msg" "$tmp"; then
       files="$(git -C "$wt" diff --name-only --diff-filter=U 2>/dev/null | paste -sd ',' - | sed 's/,/, /g')"
-      git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 && git -C "$wt" merge --abort >/dev/null 2>&1
+      [ -z "$WB_REGEN_WHY" ] || { git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 && git -C "$wt" merge --abort >/dev/null 2>&1; }
       [ -z "$WB_REGEN_WHY" ] || _wb_stop @regen_failed "conflict merging $lane (PR #$num) in ${WB_REGEN_FILES:-$files}: $WB_REGEN_WHY — merge aborted; nothing pushed; worktree kept at $wt"
       if [ -n "$files" ]; then
+        # The conflict pack (header above): written while the markers are still on disk, then the merge aborts
+        local pk_ok=0
+        _wb_pack_write "$pk" "$wt" "$lane" "$num" "$sha" "$item" "$msg" "$wb" "$(git -C "$wt" diff --name-only --diff-filter=U 2>/dev/null)" && pk_ok=1
+        git -C "$wt" merge --abort >/dev/null 2>&1
         # D80 Part E.5: name what landed on the base since this lane's merge-base and shares a conflicted file (a
         # report, network-free, read from the primary's fresh origin/<base>), one line before the stop
         _wb "landed — $( (lanes_merge_overlap_landed "$primary" --head "$sha" --base "$base" --files "$files" --label "$lane") 2>/dev/null </dev/null)"
-        _wb_stop @merge_conflict "conflict merging $lane (PR #$num) in $files — integrate by hand per wave-plan's conflict rules; worktree kept at $wt"
+        if [ "$pk_ok" = 1 ]; then
+          bash "$HELPERS" progress-append "$WV_RF" "$(date -u +%Y-%m-%dT%H:%M:%SZ) wave build stopped: conflict merging $lane (PR #$num) in $files — conflict pack .supervisor/wave-conflict/$parent" >/dev/null 2>&1 </dev/null
+          _wb_stop @merge_conflict "conflict merging $lane (PR #$num) in $files — integrate it: edit each file under $pk/files/ to keep both sides (wave-plan's conflict rules), then run wave-build $rf --resolved; if it cannot be resolved safely, ask the owner ONE AUT-CONFLICT question; worktree kept at $wt"
+        fi
+        bash "$HELPERS" progress-append "$WV_RF" "$(date -u +%Y-%m-%dT%H:%M:%SZ) wave build stopped: conflict merging $lane (PR #$num) in $files — no conflict pack: $WB_PACK_WHY" >/dev/null 2>&1 </dev/null
+        _wb_stop @merge_conflict "conflict merging $lane (PR #$num) in $files — no conflict pack ($WB_PACK_WHY): ask the owner ONE AUT-CONFLICT question; worktree kept at $wt"
       fi
+      git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 && git -C "$wt" merge --abort >/dev/null 2>&1
       _wb_stop @merge_failed "merging $lane (PR #$num) failed: $(printf '%s\n' "$out" | sed '/^$/d' | head -1) — worktree kept at $wt"
     fi
-    _wb "merge — $lane ($item) PR #$num ${sha:0:12}"
+    _wb "merge — $lane ($item) PR #$num ${sha:0:12}$mnote"; mnote=""
     ids="${ids:+$ids, }$(_wb_short_id "$item")"
     lanes_s="${lanes_s:+$lanes_s, }$lane PR #$num"
     lanes_t="$lanes_t| $lane | \`$item\` | #$num | \`$sha\` |
@@ -360,7 +548,8 @@ $(printf '%s\n' "$WO_LINES" | sed -n 's/^overlap — \(.*\) changed by \(.*\)$/-
 |---|---|---|---|
 $lanes_t
 - Local CI: $cil${WB_REGEN_ALL:+
-- Regenerated on a merge conflict (by the generator \`.agent/generated-files.tsv\` declares, on the merged tree): $WB_REGEN_ALL}
+- Regenerated on a merge conflict (by the generator \`.agent/generated-files.tsv\` declares, on the merged tree): $WB_REGEN_ALL}${WB_INTEG_ALL:+
+- Integrated on a merge conflict (by the coordinator, from the conflict pack — review it before merging): $WB_INTEG_ALL}
 - Release commit: $rel
 $wo_body
 Merging this PR with a merge commit also marks each lane PR above merged on GitHub (their heads are ancestors of this branch; a squash merge would not). Then \`/automate --resume $parent\` runs \`fleet-closeout\`, which closes out and removes every lane. Nothing in the engine merges this PR — that stays the owner's.
@@ -375,12 +564,13 @@ Merging this PR with a merge commit also marks each lane PR above merged on GitH
   # 11. record
   local line rel_s=skipped; [ -z "$ver" ] || rel_s="v$ver"
   local wo_s="none"; [ "$WO_N" = 0 ] || wo_s="$WO_N file(s) changed by 2+ lanes"
-  line="$(date -u +%Y-%m-%dT%H:%M:%SZ) wave built: $wb — PR $url (lanes: $lanes_s; ci $ci; release $rel_s; overlap $wo_s)"
+  line="$(date -u +%Y-%m-%dT%H:%M:%SZ) wave built: $wb — PR $url (lanes: $lanes_s; ci $ci; release $rel_s; overlap $wo_s${WB_INTEG_ALL:+; integrated $WB_INTEG_ALL})"
   if bash "$HELPERS" progress-append "$WV_RF" "$line" >/dev/null 2>&1; then _wb "record — $parent ## Progress: $line"
   else _wb "record — WARNING: the ## Progress line could not be appended to $parent.md: $line"; fi
   # 12. cleanup — the branch stays (it is pushed); the temporary worktree goes
   if git -C "$primary" worktree remove --force "$wt" >/dev/null 2>&1; then rm -rf "$tmp"; _wb "cleanup — worktree removed ($wb kept, pushed)"
   else _wb "cleanup — WARNING: git worktree remove refused; remove $wt by hand"; fi
+  [ ! -d "$pk" ] || { rm -rf "$pk"; _wb "cleanup — conflict pack $pk removed (the wave PR is open)"; }
   WB_OUTCOME=pass; WB_CODE=ok
   _wb_watch "$url"
   if [ "$WO_N" = 0 ]; then _wb "opened — $url"

@@ -634,9 +634,9 @@ SGEOF
   if [ "$SG_KIND" = overlap ] && [ -n "$gen" ] && [ -z "$hand" ]; then
     printf '%s' "$lb is safe for them: every shared file is generated ($gen), so wave-build regenerates it with its declared generator on the merged tree."
   elif [ -n "$hand" ]; then
-    printf '%s' "$lb means a conflict in $hand (hand-written) stops the wave build for the owner to integrate by hand${gen:+ — only $gen is generated and regenerated at wave build}."
+    printf '%s' "$lb means a conflict in $hand (hand-written) stops the wave build until the coordinator integrates it (or asks you AUT-CONFLICT when it cannot)${gen:+ — only $gen is generated and regenerated at wave build}."
   else
-    printf '%s' "$lb means a conflict in what cannot be compared stops the wave build for the owner to integrate by hand${gen:+ — the shared files it does know of ($gen) are generated and regenerated at wave build}."
+    printf '%s' "$lb means a conflict in what cannot be compared stops the wave build until the coordinator integrates it (or asks you AUT-CONFLICT when it cannot)${gen:+ — the shared files it does know of ($gen) are generated and regenerated at wave build}."
   fi
 }
 _lanes_sg_question() {
