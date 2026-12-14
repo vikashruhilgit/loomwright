@@ -389,7 +389,9 @@ grep -qF 'rule_conflict_non_interactive' <<<"$INVROW" \
 # lane L18, 2026-12-14): the first LP-RULE-OVR ask (#186) offered all three labels; its empty-note re-ask (#188)
 # came back as `record-override | discard`, because the prose said only "ask again". The Manager's catalog
 # label match refused it and the card reached the owner. Pin both real payloads against the catalog: a
-# label set the ask may offer is every label, or only the non-`?` ones (lane-policy.sh header).
+# label set the ask may offer is every label, or only the non-`?` ones (lane-policy.sh header). The fixtures are
+# `approvals.payload_json` of ids 186 and 188 verbatim, minus the envelope's `tool` key (the ask tool's name, a
+# vendor-coupling token the check never reads).
 offer_ok() {  # offer_ok <code> <payload file> — 0 when that question's labels are an offer the catalog allows
   local row got
   row="$(bash "$HERE/lane-policy.sh" catalog 2>/dev/null | awk -F'\t' -v c="$1" '$1 == c { print $3 }')"

@@ -35,6 +35,5 @@
       ],
       "question": "L17 (.supervisor/requirements/2026-12-04-143405-automate-finds-existing-work-before-writing-a-story.md) plans files outside its Touches: loomwright/scripts/test-automate-helpers.d/23-intake-lookup.sh, loomwright/scripts/test-automate-helpers.sh, loomwright/skills/automate-loop/helpers.md, loomwright/docs/loop-inventory/automate-loop.md, loomwright/scripts/test-non-interactive-gates-seam.sh, docs/evidence/automate-intake-lookup.md. Extend its Touches to cover them, revise the plan to stay inside them, or stop this item?"
     }
-  ],
-  "tool": "AskUserQuestion"
+  ]
 }

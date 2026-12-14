@@ -25,6 +25,5 @@
     }
   ],
   "source": "lane-question",
-  "tool": "AskUserQuestion",
   "tool_use_id": "toolu_01DSfFnFPJn1WjbBWLHcjXU7"
 }
