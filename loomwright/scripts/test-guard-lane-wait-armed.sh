@@ -119,6 +119,7 @@ kill "$REUSE" 2>/dev/null; rm -f "$MARK"
 
 # ---- W: an open wave-build conflict pack blocks the coordinator's turn end (the live wave-5 stop) ------------
 WCP="$P/.supervisor/wave-conflict/$PARENT"; mkdir -p "$WCP/files"
+git -C "$P" branch "wave/$PARENT-w5" main   # the stopped build's kept branch: a pack is open only while it exists
 printf 'lane\tL15\npr\t1189\nsha\t%040d\nbranch\twave/%s-w5\nfile\tloomwright/skills/automate-loop/lanes.md\n' 0 "$PARENT" > "$WCP/manifest"
 printf '%s %s\n' "$$" "$(date +%s)" > "$MARK"   # a live marker pid is not a lane-wait: the watcher check is not what blocks
 hook "$(pl "$COORD")"; shape W1
@@ -128,10 +129,67 @@ has "W1b the reason names the lane, PR, file and the pack" "$R" "wave-build STOP
 has "W1c … and the --resolved step with this checkout's automate-wave.sh" "$R" "run bash $HERE/automate-wave.sh wave-build $RF --wave-branch wave/$PARENT-w5 --resolved as a BACKGROUND command"
 sed -i.bak '/^branch	/d' "$WCP/manifest"; rm -f "$WCP/manifest.bak"
 hook "$(pl "$COORD")"; shape W1e
-has "W1e a pack with no branch line names no --wave-branch" "$(jq -r .reason <<<"$OUT")" "wave-build $RF --resolved as a BACKGROUND command"
+check "W1e a pack with no branch line is not open (wave-build would not refuse; automate-next-step does not route): no conflict-pack block" "$(jq -r '.reason // ""' <<<"$OUT" | grep -c 'conflict pack' | tr -d ' ')" 0
 has "W1d … and the ONE catalog question when it cannot be resolved, never free text" "$R" "ask the owner ONE question with header AUT-CONFLICT (Resolve with my note / Keep parked)"
 hook "$(pl sess-someone-else)"; shape W3
 check "W3 … another session is allowed" "$OUT" "{}"
+printf 'branch\twave/%s-w5\n' "$PARENT" >> "$WCP/manifest"
+
+# ---- H: a HOST-WOKEN coordinator (run automate-2026-12-09-005520, 2026-12-15) -----------------------------
+# A host (Studio's kernel) ran wave-build as its own step and woke the run in a fresh session per wake with a plain
+# `/loomwright:automate --resume <run_id>`. No such session ever re-takes the run lock, whose holder (the first
+# coordinator) is long dead — so condition 3 never held and the pack sat open through four woken coordinators.
+LOCKMETA="$P/.supervisor/run.lock/meta"; cp "$LOCKMETA" "$T/lockmeta.live"
+sleep 0 & DEADH=$!; wait "$DEADH" 2>/dev/null
+awk -F'\t' -v OFS='\t' -v d="$DEADH" '$1 == "pid" { $2 = d } $1 == "pid_start" { next } { print }' "$T/lockmeta.live" > "$LOCKMETA"
+TP="$T/woken.jsonl"
+mk_tp() { # <command-args> — a transcript whose first user turn is the /automate slash command, as the SDK records it
+  printf '%s\n' '{"type":"attachment","attachment":{"type":"hook_success","hookName":"SessionStart:startup"}}' > "$TP"
+  jq -n -c --arg a "$1" '{type: "user", message: {role: "user", content: ("<command-message>loomwright:automate</command-message>\n<command-name>/loomwright:automate</command-name>\n<command-args>" + $a + "</command-args>")}}' >> "$TP"
+}
+plw() { pl sess-woken-1 "$(printf '.transcript_path = "%s"%s' "$TP" "${1:+ | $1}")"; }
+mk_tp "--resume $PARENT"
+hook "$(plw)"; shape H1
+check "H1 a woken coordinator (dead lock holder, transcript /automate --resume <this run>) + an open pack ⇒ block" "$(dec)" block
+has "H1b … with the integrate-or-ask reason" "$(jq -r .reason <<<"$OUT")" "--wave-branch wave/$PARENT-w5 --resolved as a BACKGROUND command. Only when you cannot resolve it safely, ask the owner ONE question with header AUT-CONFLICT"
+mk_tp "--resume automate-2026-01-01-000000"
+hook "$(plw)"; shape H3
+check "H3 a transcript resuming ANOTHER run is allowed" "$OUT" "{}"
+mk_tp ""
+hook "$(plw)"; shape H4
+check "H4 a bare /automate (names no run) in this primary is a coordinator of it ⇒ block" "$(dec)" block
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"fix the readme"}}' > "$TP"
+hook "$(plw)"; shape H5
+check "H5 a session that is not /automate (someone working in the primary) is allowed" "$OUT" "{}"
+mk_tp "--resume $PARENT"
+hook "$(pl sess-woken-1 '.transcript_path = "/nonexistent/t.jsonl"')"; shape H6
+check "H6 an unreadable transcript ⇒ allowed (fail safe)" "$OUT" "{}"
+cp "$T/lockmeta.live" "$LOCKMETA"
+hook "$(plw)"; shape H7
+check "H7 the lock holder ALIVE (a live coordinator owns the run) ⇒ another session is allowed" "$OUT" "{}"
+awk -F'\t' -v OFS='\t' -v d="$DEADH" '$1 == "pid" { $2 = d } $1 == "pid_start" { next } { print }' "$T/lockmeta.live" > "$LOCKMETA"
+rm -rf "$P/.supervisor/wave-conflict"
+hook "$(plw)"; shape H8
+check "H8 no pack ⇒ a woken (non-lock) session is never nudged about lanes (condition 3 still holds there)" "$OUT" "{}"
+mkdir -p "$WCP/files"; printf 'lane\tL15\npr\t1189\nbranch\twave/%s-w5\nfile\tloomwright/skills/automate-loop/lanes.md\n' "$PARENT" > "$WCP/manifest"
+# the --resolved build already running: the wave-build lock's live holder, or a running background wave-build
+mkdir -p "$AD/$PARENT.wave-build.lock"; printf '%s %s\n' "$$" "x" > "$AD/$PARENT.wave-build.lock/holder"
+hook "$(plw)"; shape H9
+check "H9 a live wave-build lock holder (the --resolved build integrating it) ⇒ allowed" "$OUT" "{}"
+hook "$(pl "$COORD")"; shape H9b
+check "H9b … for the lock's own coordinator too: no conflict-pack block (it would only ask for a second build)" "$(jq -r '.reason // ""' <<<"$OUT" | grep -c 'conflict pack' | tr -d ' ')" 0
+printf '%s x\n' "$DEADH" > "$AD/$PARENT.wave-build.lock/holder"
+hook "$(plw)"; shape H10
+check "H10 a DEAD wave-build lock holder ⇒ block again" "$(dec)" block
+hook "$(plw '.background_tasks = [{"id": "b1", "status": "running", "command": "bash automate-wave.sh wave-build x --resolved"}]')"; shape H11
+check "H11 a running background wave-build ⇒ allowed" "$OUT" "{}"
+rm -rf "$AD/$PARENT.wave-build.lock"
+git -C "$P" branch -D "wave/$PARENT-w5" >/dev/null 2>&1
+hook "$(plw)"; shape H12
+check "H12 a STALE pack (its branch gone: wave-build would not refuse) ⇒ allowed" "$OUT" "{}"
+hook "$(pl "$COORD")"; shape H12b
+check "H12b … and the lock's coordinator is not blocked on it either (the B-group lane check takes over)" "$(jq -r '.reason // ""' <<<"$OUT" | grep -c 'conflict pack' | tr -d ' ')" 0
+cp "$T/lockmeta.live" "$LOCKMETA"
 rm -rf "$P/.supervisor/wave-conflict" "$MARK"
 
 # ---- A: allow cases ---------------------------------------------------------------------------------
@@ -244,7 +302,7 @@ chmod 644 "$TABLE"
 
 # ---- E: mutation control — the session-id match is load-bearing ----------------------------------------
 MUT="$T/mut"; mkdir -p "$MUT"; cp "$S" "$MUT/"; cp -R "$HERE/automate-lanes.d" "$MUT/"  # the entry sources its modules from beside it
-grep -v '\[ "\$LOCK_SID" = "\$SID" \] || allow' "$H" > "$MUT/guard-lane-wait-armed.sh"
+sed 's/^\[ -n "\$LOCK_SID" \] && \[ "\$LOCK_SID" = "\$SID" \] && COORD=1$/COORD=1/' "$H" > "$MUT/guard-lane-wait-armed.sh"
 if ! cmp -s "$H" "$MUT/guard-lane-wait-armed.sh" && bash -n "$MUT/guard-lane-wait-armed.sh"; then ok "E0 mutant valid (differs, bash -n)"; else bad "E0 mutant invalid"; fi
 hook "$(pl sess-someone-else)"; check "E1 the real hook allows another session" "$OUT" "{}"
 hook "$(pl sess-someone-else)" "$MUT/guard-lane-wait-armed.sh"

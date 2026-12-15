@@ -46,6 +46,13 @@
 # lane, its PR, the files and the two ways out — integrate it and run `wave-build --resolved`, or ask the owner ONE
 # AUT-CONFLICT question — never a free-text report the owner has to act on (skills/automate-loop/lanes.md step 9).
 # The live coordinator ended its session on such a report and the run sat paused, unseen, for an hour.
+# HOST-WOKEN COORDINATOR (run automate-2026-12-09-005520, 2026-12-15): this block alone also applies when condition 3
+# fails, to a main-thread session in the primary whose transcript opens with the `/automate` command for this run (or
+# for no named run) while the run lock's holder is not running (`run-lock.sh liveness` = dead). A host that wakes the run
+# in a fresh session per step end (Studio's kernel) never re-takes the lock, so condition 3 held for none of its
+# sessions. The block is skipped while a wave-build is running (a live `<run_id>.wave-build.lock` holder, or a running
+# background task naming wave-build: the `--resolved` build is already integrating it) and when the pack is not open (its
+# manifest names no branch, or one that is no longer a local branch, so wave-build would not refuse).
 # The lane states come from `_lanes_quick_state` (automate-lanes.d/status.sh, sourced through
 # automate-lanes.sh): the lane table, lane process liveness (`lanes_proc_alive`), the lane inbox and —
 # for a dead lane whose question was just answered — the last lines of its stream log only; no gh, no ci-slot, no full `lane-status` reconcile —
@@ -77,9 +84,11 @@ FIELDS="$(jq -r 'if type != "object" then error("not an object") else . end
       (if (has("agent_type") and .agent_type != null and .agent_type != "") then "1" else "0" end),
       ((.session_id // "") | tostring | gsub("[\u001f\n]"; "")),
       ((.cwd // "") | tostring | gsub("[\u001f\n]"; "")),
-      (if any((.background_tasks // [])[]?; ((.status // "running") == "running") and (tostring | test("lane-wait"))) then "1" else "0" end)
+      ((.transcript_path // "") | tostring | gsub("[\u001f\n]"; "")),
+      (if any((.background_tasks // [])[]?; ((.status // "running") == "running") and (tostring | test("lane-wait"))) then "1" else "0" end),
+      (if any((.background_tasks // [])[]?; ((.status // "running") == "running") and (tostring | test("wave-build"))) then "1" else "0" end)
     ] | join("\u001f")' <<<"$IN" 2>/dev/null)" || allow
-IFS="$(printf '\037')" read -r ACTIVE HAS_AGENT SID CWD BG_WAIT <<<"$FIELDS"
+IFS="$(printf '\037')" read -r ACTIVE HAS_AGENT SID CWD TPATH BG_WAIT BG_WB <<<"$FIELDS"
 [ "${ACTIVE:-1}" = 0 ] || allow
 [ "${HAS_AGENT:-1}" = 0 ] || allow
 [ -n "${SID:-}" ] || allow
@@ -101,9 +110,16 @@ META="$ROOT/.supervisor/run.lock/meta"
 OWNER="$(awk -F'\t' '$1 == "owner" { v = $2 } END { print v }' "$META" 2>/dev/null)" || allow
 LOCK_SID="$(awk -F'\t' '$1 == "session_id" { v = $2 } END { print v }' "$META" 2>/dev/null)" || allow
 case "$OWNER" in automate-lanes:*) ;; *) allow ;; esac
-[ -n "$LOCK_SID" ] && [ "$LOCK_SID" = "$SID" ] || allow
 RUN="${OWNER#automate-lanes:}"
 case "$RUN" in ''|.*|*/*|*[!A-Za-z0-9._-]*) allow ;; esac
+# COORD=1: this session is the lock's own (condition 3). Otherwise only the WAVE CONFLICT block below may still apply,
+# to a HOST-WOKEN coordinator: a host that resumes the run in a fresh session per wake (Studio's kernel) never re-takes
+# the run lock, so its session_id stays the long-dead first coordinator's and condition 3 never held for any of them
+# (run automate-2026-12-09-005520, 2026-12-15: four woken coordinators, none blocked, the pack sat open).
+COORD=0
+[ -n "$LOCK_SID" ] && [ "$LOCK_SID" = "$SID" ] && COORD=1
+WCP="$ROOT/.supervisor/wave-conflict/$RUN"
+[ "$COORD" = 1 ] || [ -f "$WCP/manifest" ] || allow
 
 AD="$ROOT/.supervisor/automate"
 RF="$AD/$RUN.md"; TABLE="$AD/$RUN.lanes"; MARK="$AD/$RUN.lane-wait.pid"; SEEN="$AD/$RUN.lane-wait-seen"
@@ -126,7 +142,7 @@ while IFS="$TAB" read -r lane path _item run _rest; do
   case "$lane" in L[0-9]|L[0-9][0-9]) ;; *) continue ;; esac
   grep -q '^- pause_reason: *scope_hold' "$path/.supervisor/automate/$run.md" 2>/dev/null && { SH_ANY=1; break; }
 done < "$TABLE"
-if [ -n "$SH_ANY" ] && [ -n "$HOOK_DIR" ] && [ -r "$LANES_SH" ] && . "$LANES_SH" >/dev/null 2>&1 && command -v _lanes_scope_held >/dev/null 2>&1; then
+if [ "$COORD" = 1 ] && [ -n "$SH_ANY" ] && [ -n "$HOOK_DIR" ] && [ -r "$LANES_SH" ] && . "$LANES_SH" >/dev/null 2>&1 && command -v _lanes_scope_held >/dev/null 2>&1; then
   HELD="$(_lanes_scope_held "$TABLE" 2>/dev/null)"
   UNDEC="$(printf '%s\n' "$HELD" | awk -F'\t' '$4 == 0 { printf "%s%s", (n++ ? ", " : ""), $1 }')"
   DRIFT="$(printf '%s\n' "$HELD" | awk -F'\t' '$4 == 0 && ($6 == "drift" || $6 == "unreadable") { printf "%s%s", (n++ ? ", " : ""), $1 }')"
@@ -140,8 +156,39 @@ if [ -n "$SH_ANY" ] && [ -n "$HOOK_DIR" ] && [ -r "$LANES_SH" ] && . "$LANES_SH"
   fi
 fi
 
-WCP="$ROOT/.supervisor/wave-conflict/$RUN"
-if [ -f "$WCP/manifest" ]; then
+# host_woken — 0 when this non-lock session is a coordinator of $RUN a host woke: the lock's holder is not running
+# (run-lock.sh liveness, THE liveness rule) AND the session's own transcript opens with the `/automate` command whose
+# arguments name this run (or no run: a bare `/automate` / `--resume`). Any read failure ⇒ 1 (allow).
+host_woken() {
+  local lv cmd ids
+  [ -n "$HOOK_DIR" ] && [ -r "$HOOK_DIR/run-lock.sh" ] || return 1
+  lv="$(bash "$HOOK_DIR/run-lock.sh" liveness --root "$ROOT" 2>/dev/null </dev/null)" || return 1
+  [ "$lv" = dead ] || return 1
+  [ -n "${TPATH:-}" ] && [ -f "$TPATH" ] || return 1
+  cmd="$(head -n 200 "$TPATH" 2>/dev/null | grep -m1 -oE '<command-name>/(loomwright:)?automate</command-name>[^<]*<command-args>[^<]*</command-args>')"
+  [ -n "$cmd" ] || return 1
+  ids="$(printf '%s\n' "${cmd#*<command-args>}" | grep -oE 'automate-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}')"
+  [ -z "$ids" ] || [ "$ids" = "$RUN" ] || return 1
+  return 0
+}
+# pack_pending — 0 when the open pack is still the coordinator's to act on: it records a branch that is still a local
+# branch (wave-build's own conflict_pack_open condition, the same predicate as automate-next-step's
+# ns_wave_conflict_json; a stale or branch-less pack is not open) and no wave-build is running — a
+# live holder of `<run_id>.wave-build.lock` or a running background wave-build is the `--resolved` build already
+# integrating it, so blocking would only ask for a second one
+pack_pending() {
+  local b h
+  b="$(awk -F'\t' '$1 == "branch" { print substr($0, 8); exit }' "$WCP/manifest" 2>/dev/null)"
+  [ -n "$b" ] && git -C "$ROOT" rev-parse -q --verify "refs/heads/$b" >/dev/null 2>&1 || return 1
+  [ "${BG_WB:-0}" = 1 ] && return 1
+  h="$(awk 'NR == 1 { print $1 }' "$AD/$RUN.wave-build.lock/holder" 2>/dev/null)"
+  case "$h" in ''|*[!0-9]*) ;; *) kill -0 "$h" 2>/dev/null && return 1 ;; esac
+  return 0
+}
+if [ "$COORD" = 0 ]; then
+  [ -f "$WCP/manifest" ] && pack_pending && host_woken || allow
+fi
+if [ -f "$WCP/manifest" ] && pack_pending; then
   WC="$(awk -F'\t' '$1 == "lane" && !l { l = $2 } $1 == "branch" && !b { b = $2 } $1 == "pr" && !p { p = $2 } $1 == "file" || $1 == "generated" { f = f (f ? ", " : "") $2 }
     END { printf "%s PR #%s: %s\t%s", l, p, f, b }' "$WCP/manifest" 2>/dev/null)"
   WCB="${WC##*'	'}"; WC="${WC%'	'*}"
@@ -151,6 +198,7 @@ if [ -f "$WCP/manifest" ]; then
   printf '%s\n' "$OUT"
   exit 0
 fi
+[ "$COORD" = 1 ] || allow
 
 watcher_live && allow
 [ "${BG_WAIT:-0}" = 1 ] && allow

@@ -610,15 +610,23 @@ check "W11b … the pack: a manifest naming lane, PR, head, wave branch, worktre
   "lane=L2|pr=82|sha=$H82|branch=wave/$K-w5|worktree=$KW|file=doc.md:2"
 check "W11c … the stop is recorded on the parent ## Progress (a host sees it), the merge aborted, nothing pushed" \
   "$(grep -c "wave build stopped: conflict merging L2 (PR #82) in doc.md — conflict pack .supervisor/wave-conflict/$K$" "$RFK" | tr -d ' '):$(git -C "$KW" status --porcelain | wc -l | tr -d ' '):$(origin_has "wave/$K-w5")" "1:0:no"
+# W11n — the live 2026-12-15 sequence: a host ran this build as its own step, so the STOPPED line went to the host's log,
+# and the host woke a fresh coordinator with a plain `/automate --resume <run_id>`. The resume driver reads THIS pack (the
+# real writer's manifest, not a fixture) and routes to the same --resolved command the STOP line names
+NSO="$(cd "$P" && bash "$HERE/automate-next-step.sh" --resume "$P/.supervisor/automate" --run "$K" --non-interactive --session-id sess-woken-w11 2>/dev/null)"
+check "W11n a woken coordinator's --resume reads the real pack: next=wave_conflict, its integrate == the STOP line's --resolved command, AUT-CONFLICT" \
+  "$(printf '%s' "$NSO" | jq -r --arg ws "$HERE/automate-wave.sh" '[.stop, .next, .wave_conflict.lane, (.wave_conflict.pr | tostring), (.wave_conflict.files | join(",")), .wave_conflict.question.header,
+      (.wave_conflict.integrate == ("bash " + $ws + " wave-build " + .run_file + " --wave-branch " + .wave_conflict.branch + " --resolved") | tostring), .wave_conflict.branch] | join("|")' 2>/dev/null)" \
+  "coordinator_run|wave_conflict|L2|82|doc.md|AUT-CONFLICT|true|wave/$K-w5"
 R11="$(refs_state)"; n11="$(ncreate)"
 out="$(wb "$RFK")"; rc=$?
-check "W11d a plain re-run while the pack is open ⇒ refused naming --resolved, exit 1, nothing created" \
+check "W11d a plain re-run while the pack is open ⇒ refused naming the exact integrate-or-ask step (files, --resolved, AUT-CONFLICT), exit 1, nothing created" \
   "$rc:$(printf '%s\n' "$out" | tail -n1):$(refs_state | cksum)" \
-  "1:wave-build: refused — wave/$K-w5 holds a stopped build's conflict pack ($PACK) — integrate it and run wave-build $RFK --wave-branch wave/$K-w5 --resolved:$(printf '%s\n' "$R11" | cksum)"
+  "1:wave-build: refused — wave/$K-w5 holds a stopped build's conflict pack ($PACK) for L2 (PR #82) in doc.md — a plain wave-build cannot run while it is open; integrate it: edit each file under $PACK/files/ to keep both sides (wave-plan's conflict rules), then run wave-build $RFK --wave-branch wave/$K-w5 --resolved; if it cannot be resolved safely, ask the owner ONE AUT-CONFLICT question (Resolve with my note · Keep parked):$(printf '%s\n' "$R11" | cksum)"
 out="$(wb "$RFK" --wave-branch wave/other-name)"; rc=$?
 check "W11d2 … a plain re-run asking another --wave-branch is refused too, naming the branch the pack records (not the requested one)" \
   "$rc:$(printf '%s\n' "$out" | tail -n1):$(refs_state | cksum)" \
-  "1:wave-build: refused — wave/$K-w5 holds a stopped build's conflict pack ($PACK) — integrate it and run wave-build $RFK --wave-branch wave/$K-w5 --resolved:$(printf '%s\n' "$R11" | cksum)"
+  "1:wave-build: refused — wave/$K-w5 holds a stopped build's conflict pack ($PACK) for L2 (PR #82) in doc.md — a plain wave-build cannot run while it is open; integrate it: edit each file under $PACK/files/ to keep both sides (wave-plan's conflict rules), then run wave-build $RFK --wave-branch wave/$K-w5 --resolved; if it cannot be resolved safely, ask the owner ONE AUT-CONFLICT question (Resolve with my note · Keep parked):$(printf '%s\n' "$R11" | cksum)"
 out="$(wb "$RFK" --resolved)"; rc=$?
 check "W11e --resolved with conflict markers still in the pack ⇒ refused naming the file, exit 1, nothing changed" \
   "$rc:$(printf '%s\n' "$out" | tail -n1):$(refs_state | cksum):$(ncreate)" \

@@ -25,6 +25,9 @@ LEG_MSG=""
 if leg_coordinator "$DRIVER"; then ok "P8: a --parallel coordinator run (parallel: 2 / single-lane 1; also parallel:2 / a trailing comment / an extra space before parallel:) ⇒ --resume --run, Continue and --start pick print done/stopped coordinator_run, a bare start asks AUT-RESUME / stops resume_requires_flag_non_interactive, nothing written, no run lock"
 else no "P8: $LEG_MSG"; fi
 LEG_MSG=""
+if leg_coordinator_wave_conflict "$DRIVER"; then ok "P8b: an open wave conflict pack (the live 2026-12-15 sequence: wave-build run as a host step STOPPED, the host woke a fresh coordinator) ⇒ --resume --run, Continue and --start pick route next=wave_conflict naming the files, the exact --resolved command and the ONE AUT-CONFLICT question, never a plain wave-build or an owner command, nothing written; a branch-less manifest, a stale pack (branch gone) and single-lane mode take the plain coordinator_run stop"
+else no "P8b: $LEG_MSG"; fi
+LEG_MSG=""
 if leg_watch_note "$DRIVER"; then ok "P9: a live merge watcher of the in-flight open PR ⇒ ONE merge-watch noted line at the open-PR park (not repeated); a dead one ⇒ none"
 else no "P9: $LEG_MSG"; fi
 LEG_MSG=""

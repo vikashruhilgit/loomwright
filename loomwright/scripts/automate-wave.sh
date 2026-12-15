@@ -516,10 +516,17 @@ $(_wb_pack_get "$pk" file)
 WBEOF
   elif [ -f "$pk/manifest" ]; then
     # an open pack blocks every plain build of this run, whatever --wave-branch asks for: the refusal names the
-    # branch the pack records (the stopped build's), never the one just requested
+    # branch the pack records (the stopped build's), never the one just requested. "Open" = a branch line naming a local
+    # branch — the same predicate as automate-next-step's ns_wave_conflict_json and guard-lane-wait-armed's pack_pending
     local pkb; pkb="$(_wb_pack_get "$pk" branch)"
     if [ -n "$pkb" ] && git -C "$primary" rev-parse -q --verify "refs/heads/$pkb" >/dev/null 2>&1; then
-      _wb_refuse @conflict_pack_open "$pkb holds a stopped build's conflict pack ($pk) — integrate it and run wave-build $rf --wave-branch $pkb --resolved"
+      # the refusal is the step itself, not a pointer to it: a host that ran this build as its own step hands the
+      # coordinator only this line (run automate-2026-12-09-005520, 2026-12-15), so it names the files, the --resolved
+      # command and the one question — the same step automate-next-step routes every coordinator entry to
+      local pkl pkn pkf
+      pkl="$(_wb_pack_get "$pk" lane)"; pkn="$(_wb_pack_get "$pk" pr)"
+      pkf="$( { _wb_pack_get "$pk" file; _wb_pack_get "$pk" generated; } | sed '/^$/d' | paste -sd ',' - | sed 's/,/, /g')"
+      _wb_refuse @conflict_pack_open "$pkb holds a stopped build's conflict pack ($pk) for ${pkl:-a lane} (PR #${pkn:-?}) in ${pkf:-its files} — a plain wave-build cannot run while it is open; integrate it: edit each file under $pk/files/ to keep both sides (wave-plan's conflict rules), then run wave-build $rf --wave-branch $pkb --resolved; if it cannot be resolved safely, ask the owner ONE AUT-CONFLICT question (Resolve with my note · Keep parked)"
     fi
   fi
   # a local branch of that name: judged after the lane checks and the fetch (below), reclaimed only as a dead build
