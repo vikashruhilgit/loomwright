@@ -253,8 +253,9 @@ check "W3f the wave branch already on origin with no open PR ⇒ refused, exit 1
   "$rc:$(printf '%s\n' "$out" | grep -c '^wave-build: refused — wave/exists already exists on origin with no open PR' | tr -d ' '):$(refs_state)" "1:1:$R0"
 git -C "$P" branch wave/local-only "$MAIN0"; R0="$(refs_state)"
 out="$(wb "$RFA" --wave-branch wave/local-only)"; rc=$?
-check "W3g a local branch of that name (a STOPPED build's) ⇒ refused, exit 1, nothing created" \
-  "$rc:$(printf '%s\n' "$out" | grep -c '^wave-build: refused — local branch wave/local-only already exists' | tr -d ' '):$(refs_state)" "1:1:$R0"
+check "W3g a local branch of that name that is not a dead wave-build's (no lane merge, no wave-build worktree) ⇒ refused with the AUT-REBUILD ask, exit 1, nothing created" \
+  "$rc:$(printf '%s\n' "$out" | grep -c '^wave-build: refused — local branch wave/local-only already exists and is not a dead wave-build'"'"'s (it holds no lane merge of this wave and no wave-build worktree) — nothing changed; ask the owner ONE AUT-REBUILD question' | tr -d ' '):$(refs_state)" "1:1:$R0"
+hasnt "W3g2 … and never tells anyone to run git by hand" "$out" "git branch -D"
 git -C "$P" branch -D wave/local-only >/dev/null
 out="$(STUB_LIST_FAIL=1 wb "$RFA" --wave-branch wave/list-fail)"; rc=$?
 check "W3h gh pr list unreadable ⇒ refused (fail closed), exit 1" "$rc:$(printf '%s\n' "$out" | grep -c '^wave-build: refused — cannot read the PRs from wave/list-fail' | tr -d ' ')" "1:1"
@@ -658,6 +659,108 @@ mk_parent "$L2" "- wave: 1 | items: $IA, $IB"
 out="$(wb "$RFL2" --resolved)"; rc=$?
 check "W11p --resolved with no conflict pack ⇒ refused, exit 1" "$rc:$(printf '%s\n' "$out" | tail -n1)" \
   "1:wave-build: refused — --resolved: no conflict pack at $P/.supervisor/wave-conflict/$L2 (nothing stopped on a conflict)"
+
+# ---- W12: a dead build recovers itself (run automate-2026-12-09-005520, wave 6, 2026-12-14) ----------------
+# wave-build merged both lanes into its local wave branch, then its process was killed in local CI (exit 143):
+# no lock holder, nothing on origin, no PR — only the local branch and its kept worktree. A re-run used to refuse
+# `branch_exists` and tell the owner to `git worktree remove` / `git branch -D` by hand. Now it reclaims a branch
+# that is provably its own dead build and rebuilds; anything else is ONE AUT-REBUILD ask, never shell steps.
+D=automate-2026-12-14-170000; RFD="$P/.supervisor/automate/$D.md"
+mk_parent "$D" "- wave: 6 | items: $IA, $IB"
+mk_lane "$D" 1 "$IA" 61 d1.txt "dead one"
+mk_lane "$D" 2 "$IB" 62 d2.txt "dead two"
+out="$(STUB_CI_RC=143 wb "$RFD")"; rc=$?
+KW="$(kept_wt "$out")"; DTIP="$(git -C "$P" rev-parse -q --verify "refs/heads/wave/$D-w6")"
+check "W12 fixture: the killed build left the local branch (both lane merges) and its worktree, nothing on origin" \
+  "$rc:$([ -d "$KW" ] && echo kept):$(git -C "$P" log --merges --format=%s "origin/main..wave/$D-w6" | wc -l | tr -d ' '):$(origin_has "wave/$D-w6")" "2:kept:2:no"
+# the process was killed, not stopped: its lock holder is a dead pid (reclaimed), and CI left a file in the worktree
+mkdir "$P/.supervisor/automate/$D.wave-build.lock"; printf '999999 Mon Dec 14 17:02:06 2026\n' > "$P/.supervisor/automate/$D.wave-build.lock/holder"
+echo partial > "$KW/ci-leftover.txt"
+NC0="$(ncreate)"
+out="$(wb "$RFD")"; rc=$?
+printf '%s\n' "$out" | sed 's/^/       | /'
+check "W12a a re-run reclaims its own dead build and opens the wave PR, exit 0" "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c '^wave-build: opened — https://' | tr -d ' ')" "0:1"
+has "W12b … one reclaimed line naming the branch, its old tip and why it is dead" "$out" \
+  "wave-build: reclaimed — wave/$D-w6 at ${DTIP:0:12}: a dead build's (lane merges L1 PR #61, L2 PR #62; no live wave-build, not on origin, no PR) — its worktree and branch removed, rebuilding from origin/main"
+check "W12c … the old worktree and its temporary folder are gone, one new PR, the branch on origin with both merges and the release commit" \
+  "$([ -e "$KW" ] && echo wt):$([ -e "$(dirname "$KW")" ] && echo tmp):$(( $(ncreate) - NC0 )):$(git --git-dir="$ORIGIN" log --first-parent --format=%s "main..wave/$D-w6" | sed 's/ (.*//' | paste -sd ',' -)" \
+  "::1:chore(release): v1.1.0 — fold wave 6 fragments,Merge lane L2,Merge lane L1"
+check "W12d … the parent ## Progress records the reclaimed tip (recoverable) before the wave built line" \
+  "$(grep -c "wave build reclaimed: wave/$D-w6 at $DTIP — a dead build's (lane merges L1 PR #61, L2 PR #62)" "$RFD" | tr -d ' '):$(grep -c "wave built: wave/$D-w6 — PR" "$RFD" | tr -d ' ')" "1:1"
+# --- ambiguous: refused, nothing touched, ONE AUT-REBUILD ask that names a fresh branch ---
+amb_line() { printf "ask the owner ONE AUT-REBUILD question (Build on a fresh branch ⇒ run wave-build %s --wave-branch %s · Keep parked)" "$1" "$2"; }
+# (a) a commit that is not a lane merge of this wave (someone's hand work on the branch)
+out="$(STUB_CI_RC=143 wb "$RFD" --wave-branch wave/hand)"; KW="$(kept_wt "$out")"
+echo "hand edit" > "$KW/hand.txt"; git -C "$KW" add hand.txt; git -C "$KW" commit -qm "hand fix on the wave branch"
+R0="$(refs_state)"
+out="$(wb "$RFD" --wave-branch wave/hand)"; rc=$?
+check "W12e a branch carrying a commit that is not one of this wave's lane merges ⇒ refused, exit 1, refs and worktrees untouched" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c "^wave-build: refused — local branch wave/hand already exists and is not a dead wave-build's (it carries $(git -C "$KW" rev-parse --short=12 HEAD) \"hand fix on the wave branch\", not one of this wave's lane merges) — nothing changed; $(amb_line "$RFD" wave/hand-r2)\$" | tr -d ' '):$(refs_state)" "1:1:$R0"
+# (b) the suggested fresh branch skips a name already taken (locally, here)
+git -C "$P" branch wave/hand-r2 "$MAIN0"
+out="$(wb "$RFD" --wave-branch wave/hand)"
+has "W12f … the fresh branch it names is the first -r<n> free locally and on origin" "$out" "$(amb_line "$RFD" wave/hand-r3)"
+git -C "$P" branch -D wave/hand-r2 >/dev/null; drop_local "$KW" wave/hand
+# (c) the branch checked out somewhere that is not a wave-build worktree
+out="$(STUB_CI_RC=143 wb "$RFD" --wave-branch wave/elsewhere)"; KW="$(kept_wt "$out")"
+git -C "$P" worktree remove --force "$KW"; rm -rf "$(dirname "$KW")"; git -C "$P" worktree add -q "$T/my-checkout" wave/elsewhere
+R0="$(refs_state)"
+out="$(wb "$RFD" --wave-branch wave/elsewhere)"; rc=$?
+check "W12g a branch checked out outside wave-build's own temporary worktrees ⇒ refused, exit 1, untouched" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c "is not a dead wave-build's (it is checked out at $T/my-checkout, not a wave-build worktree)" | tr -d ' '):$(refs_state)" "1:1:$R0"
+git -C "$P" worktree remove --force "$T/my-checkout"; git -C "$P" branch -D wave/elsewhere >/dev/null
+# (d) a CLOSED PR once came from the branch
+out="$(STUB_CI_RC=143 wb "$RFD" --wave-branch wave/closed-pr)"; KW="$(kept_wt "$out")"
+jq -c '. + [{number: 977, url: "https://github.com/o/r/pull/977", state: "CLOSED", headRefName: "wave/closed-pr"}]' "$T/gh/prs.json" > "$T/gh/prs.tmp" && mv "$T/gh/prs.tmp" "$T/gh/prs.json"
+R0="$(refs_state)"
+out="$(wb "$RFD" --wave-branch wave/closed-pr)"; rc=$?
+check "W12h a branch some PR came from (closed) ⇒ refused, exit 1, untouched" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c "is not a dead wave-build's (PR #977 (CLOSED) came from it)" | tr -d ' '):$(refs_state)" "1:1:$R0"
+drop_local "$KW" wave/closed-pr
+# (e) a dead build whose worktree folder is already gone (TMPDIR cleaned) is still its own: reclaimed
+out="$(STUB_CI_RC=143 wb "$RFD" --wave-branch wave/tmp-gone)"; KW="$(kept_wt "$out")"; rm -rf "$(dirname "$KW")"
+out="$(wb "$RFD" --wave-branch wave/tmp-gone)"; rc=$?
+check "W12i a dead build whose temporary folder was cleaned away is reclaimed (its worktree record goes with it)" \
+  "$rc:$(printf '%s\n' "$out" | grep -c '^wave-build: reclaimed — wave/tmp-gone at ' | tr -d ' '):$(git -C "$P" worktree list --porcelain | grep -c "^worktree $(dirname "$KW")" | tr -d ' ')" "0:1:0"
+# (f) a build that reached its release commit and then stopped at the push (push_failed): the tip is the release
+# commit, which the dead-build check allows only at the tip — reclaimed, rebuilt and pushed on the re-run
+printf '#!/usr/bin/env bash\nwhile read -r o n r; do case "$r" in refs/heads/wave/push-fail) echo "rejected by stub" >&2; exit 1 ;; esac; done\nexit 0\n' > "$ORIGIN/hooks/pre-receive"; chmod +x "$ORIGIN/hooks/pre-receive"
+out="$(wb "$RFD" --wave-branch wave/push-fail)"; rc=$?; KW="$(kept_wt "$out")"
+rm -f "$ORIGIN/hooks/pre-receive"
+PTIP="$(git -C "$P" rev-parse -q --verify refs/heads/wave/push-fail)"
+check "W12k fixture: a push_failed STOP after the release commit — exit 2, the release commit at the tip, nothing on origin" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c '^wave-build: STOPPED — the push of wave/push-fail failed' | tr -d ' '):$(git -C "$P" log -1 --format=%s wave/push-fail | grep -c '^chore(release): v1.1.0 — fold wave 6 fragments' | tr -d ' '):$(origin_has wave/push-fail)" "2:1:1:no"
+out="$(wb "$RFD" --wave-branch wave/push-fail)"; rc=$?
+check "W12l … a re-run reclaims it (lane merges then the release commit at the tip) and opens the wave PR" \
+  "$rc:$(printf '%s\n' "$out" | grep -c "^wave-build: reclaimed — wave/push-fail at ${PTIP:0:12}: a dead build's (lane merges L1 PR #61, L2 PR #62; " | tr -d ' '):$(printf '%s\n' "$out" | tail -n1 | grep -c '^wave-build: opened — https://' | tr -d ' '):$([ -e "$KW" ] && echo wt):$(origin_has wave/push-fail)" "0:1:1::yes"
+# (g) a locked worktree on the branch is never reclaimed (someone pinned it on purpose)
+out="$(STUB_CI_RC=143 wb "$RFD" --wave-branch wave/locked-wt)"; KW="$(kept_wt "$out")"
+git -C "$P" worktree lock --reason "kept for inspection" "$KW"
+R0="$(refs_state)"
+out="$(wb "$RFD" --wave-branch wave/locked-wt)"; rc=$?
+check "W12m a dead build whose worktree is locked ⇒ refused with the AUT-REBUILD ask, exit 1, refs and worktrees untouched" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c "^wave-build: refused — local branch wave/locked-wt already exists and is not a dead wave-build's (its worktree $KW is locked) — nothing changed; $(amb_line "$RFD" wave/locked-wt-r2)\$" | tr -d ' '):$(refs_state):$([ -d "$KW" ] && echo kept)" "1:1:$R0:kept"
+git -C "$P" worktree unlock "$KW"; drop_local "$KW" wave/locked-wt
+# (h) a same-named local branch with unrelated history (an orphan): no merge-base with origin/main ⇒ refused, untouched
+OTREE="$(git -C "$P" mktree </dev/null)"; OSHA="$(git -C "$P" commit-tree "$OTREE" -m "orphan root" </dev/null)"
+git -C "$P" branch wave/orphan "$OSHA"; R0="$(refs_state)"
+out="$(wb "$RFD" --wave-branch wave/orphan)"; rc=$?
+check "W12n a local wave branch of unrelated history (orphan) ⇒ refused with the AUT-REBUILD ask, exit 1, untouched" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c "^wave-build: refused — local branch wave/orphan already exists and is not a dead wave-build's (it shares no history with origin/main) — nothing changed; $(amb_line "$RFD" wave/orphan-r2)\$" | tr -d ' '):$(refs_state)" "1:1:$R0"
+git -C "$P" branch -D wave/orphan >/dev/null
+# (i) the reclaim itself fails (git branch -D refused: the ref is locked by another git) ⇒ refused reclaim_failed,
+# exit 1, naming the failure; the branch stays and nothing is built
+out="$(STUB_CI_RC=143 wb "$RFD" --wave-branch wave/reclaim-fail)"; KW="$(kept_wt "$out")"
+RLOCK="$P/.git/refs/heads/wave/reclaim-fail.lock"; : > "$RLOCK"; NC0="$(ncreate)"
+ev_on; out="$(wb "$RFD" --wave-branch wave/reclaim-fail)"; rc=$?; ev_off
+check "W12o a reclaim whose git branch -D fails ⇒ refused naming it, exit 1, one fail reclaim_failed event, no PR, nothing on origin, the branch kept" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c "^wave-build: refused — reclaiming the dead build on wave/reclaim-fail failed: removed worktree $KW; git branch -D wave/reclaim-fail failed: .* — the branch is kept, and a re-run reclaims the rest\$" | tr -d ' '):$(ev_got):$(( $(ncreate) - NC0 )):$(origin_has wave/reclaim-fail):$(git -C "$P" rev-parse -q --verify refs/heads/wave/reclaim-fail >/dev/null && echo kept)" \
+  "1:1:automate-wave/wave-build/fail/reclaim_failed:0:no:kept"
+rm -f "$RLOCK"
+out="$(wb "$RFD" --wave-branch wave/reclaim-fail)"; rc=$?
+check "W12p … and once the lock is gone, a re-run reclaims the half-reclaimed branch (no worktree left, its lane merges still prove it) and opens the wave PR" \
+  "$rc:$(printf '%s\n' "$out" | grep -c '^wave-build: reclaimed — wave/reclaim-fail at ' | tr -d ' '):$(printf '%s\n' "$out" | tail -n1 | grep -c '^wave-build: opened — https://' | tr -d ' '):$(origin_has wave/reclaim-fail)" "0:1:1:yes"
+check "W12j no forbidden gh call in W12" "$(cat "$T/gh/FORBIDDEN" 2>/dev/null)" ""
 
 # ---- W9: the base comes from resolve-base-branch.sh (AC2 / AC9) -------------------------------------
 # origin/HEAD stays → main, but the gitignored .supervisor/config.json names `release` (a branch one

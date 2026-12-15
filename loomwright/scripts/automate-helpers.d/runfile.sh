@@ -525,6 +525,12 @@ current_escalation() {
 # `|` or a newline, `--items` with `--wave null`, a missing/non-run file, no
 # `## Current` heading. Values reach awk through the ENVIRONMENT; the write goes
 # through `_runfile_install … full`. Identical line ⇒ `current-wave: unchanged`.
+# Wave numbers are unique across the WHOLE run (run automate-2026-12-09-005520, 2026-12-14: a re-plan's plan-waves
+# restarted at `wave 1`, so its sixth wave was recorded `- wave: 1` and built as `…-w1`, beside wave 1's `…-w1-r2`):
+# a --wave at or below the highest wave this run already BUILT — read from the `## Progress` `wave built: <branch>`
+# lines, `wave/<run>-w<k>` or a `-w<k>-r<n>` rebuild — is written as that highest + 1, and the output says so
+# (`current-wave: written (wave <n>: wave <k> is already built in this run — …)`). plan-waves numbers each plan from
+# 1; this writer is where the run's numbering lives. A wave above every built one is written as asked.
 current_wave() {
   local out="${1:-}"
   [ "$#" -gt 0 ] && shift
@@ -554,7 +560,16 @@ current_wave() {
   [ "$items" = null ] || items="$(printf '%s' "$items" | awk -F',' '{ o=""; for (i=1;i<=NF;i++) { v=$i; gsub(/^[ ]+|[ ]+$/, "", v); if (v != "") o = (o == "" ? v : o ", " v) } print o }')"
   [ -n "$items" ] || die "$CW --items holds no item; $out left unchanged"
 
-  local old_line new_line=""
+  local old_line new_line="" hiw="" asked="" cw_note=""
+  if [ "$wave" != null ]; then
+    hiw="$(awk '/^## / { sec = $0; next } sec == "## Progress" && / wave built: / { b = $0; sub(/^.* wave built: /, "", b); sub(/ .*/, "", b)
+             if (match(b, /-w[0-9]+(-r[0-9]+)?$/)) { k = substr(b, RSTART + 2); sub(/-r[0-9]+$/, "", k); if (k + 0 > m) m = k + 0 } }
+           END { if (m > 0) print m }' "$out")"
+    if [ -n "$hiw" ] && [ "$wave" -le "$hiw" ]; then
+      asked="$wave"; wave=$((hiw + 1))
+      cw_note=" (wave $wave: wave $asked is already built in this run — numbering continues after wave $hiw, the highest built)"
+    fi
+  fi
   old_line="$(awk '/^## Current/ && !s { s=1; c=1; next } /^## / { c=0 } c && /^- wave:/ { print; exit }' "$out")"
   [ "$wave" = null ] || new_line="- wave: $wave | items: $items"
   if [ "$new_line" = "$old_line" ]; then echo "current-wave: unchanged"; return 0; fi
@@ -579,7 +594,7 @@ current_wave() {
     }
   ' "$out" > "$tmp" || { rm -f "$tmp"; die "current-wave: rewrite failed; $out left unchanged"; }
   _runfile_install "$tmp" "$out" full current-wave
-  echo "current-wave: written"
+  echo "current-wave: written$cw_note"
 }
 
 # current-rebuild <runfile> — SKILL §4 RECONCILE repair for a `## Current` an
