@@ -30,7 +30,8 @@
 #       codes the inventory described by name only when G6 landed are grandfathered below; a new code must be
 #       named, and a grandfathered code once named must leave the list (it cannot silently drop out again).
 #       #1191 review: AUT-CONFLICT reached the catalog with no inventory row;
-#   G7  an imperative re-ask in the prose (`ask again` / `ask ONE follow-up question`, opening its clause) names,
+#   G7  an imperative re-ask in the prose (`ask again` / `ask ONE follow-up question`, opening its clause, a
+#       `- ` / `* ` bullet or a `1. ` item; `Ask` capitalised too) names,
 #       in that clause, the gate it asks (a catalog code) and, unless the gate is free text, quotes every one of
 #       its catalog labels or says it offers `the same options` (`same <n> options`, `same labels`). Why: the
 #       G3 site of a gate already quotes its labels, so a bare "ask again" in it read clean while the re-ask was
@@ -125,7 +126,8 @@ for path in prose + emitters:
             if not any(re.search(r'(?<![A-Z0-9-])' + re.escape(c) + r'(?![A-Z0-9-])', before) for c in codes):
                 say("G4", where, 'spells out the options of %s without naming its code' % " / ".join(codes))
 # G7 — the clause runs from the last `.`/`;`/`⇒` boundary before the re-ask to the next `;` or sentence end
-REASK = re.compile(r'(?:^|[:;,\u21d2]\s*|\.\s+|\*\*\s*)(ask again|ask ONE follow-up question)\b')
+# boundaries: line start (also after a `- ` / `* ` bullet or a `1. ` number), `:` `;` `,` `⇒`, a sentence end, `**`
+REASK = re.compile(r'(?:^\s*(?:[-*]\s+|\d+\.\s+)?|[:;,\u21d2]\s*|\.\s+|\*\*\s*)([Aa]sk again|[Aa]sk ONE follow-up question)\b')
 SAME = re.compile(r'\bsame (?:(?:two|three|four|five|\d) )?(?:options|labels)\b')
 for path in prose:
     rel = os.path.relpath(path, root)

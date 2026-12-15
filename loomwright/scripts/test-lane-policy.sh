@@ -688,6 +688,13 @@ gh_mut g7po agents/product-owner.md 'No reason in the note ⇒ ask ONE follow-up
   'No reason in the note ⇒ ask ONE follow-up question for it' G7 'agents/product-owner.md'
 gh_mut g7lab commands/product-owner.md 'No proof in the note ⇒ ask ONE follow-up question for it (`PO-ASSUME`, the same options)' \
   'No proof in the note ⇒ ask ONE follow-up question for it (`PO-ASSUME`: "Proceed anyway" / "Abort")' G7 'offers neither every PO-ASSUME label'
+# G7 at a list-item start: a bare re-ask as a `- ` bullet, a `1. ` item, or a capitalised sentence start
+gh_mut g7bul skills/supervisor-readiness/launch-pad/refine-save.md 'An empty note records nothing: ask again — the same `LP-RULE-OVR` question with the same three options' \
+  $'An empty note records nothing.\n     - ask again' G7 '"ask again" names no gate code'
+gh_mut g7num skills/supervisor-readiness/launch-pad/refine-save.md 'An empty note records nothing: ask again — the same `LP-RULE-OVR` question with the same three options' \
+  $'An empty note records nothing.\n     1. ask again' G7 '"ask again" names no gate code'
+gh_mut g7cap skills/supervisor-readiness/launch-pad/refine-save.md 'An empty note records nothing: ask again — the same `LP-RULE-OVR` question with the same three options' \
+  'An empty note records nothing. Ask again' G7 '"Ask again" names no gate code'
 bash "$CGH" --bogus >/dev/null 2>&1; rc=$?
 [ "$rc" -eq 2 ] && ok "(gh3) an unknown argument is a usage error (exit 2)" || no "(gh3) rc=$rc"
 bash "$CGH" --root "$ROOT/gh-none" >/dev/null 2>&1; rc=$?
