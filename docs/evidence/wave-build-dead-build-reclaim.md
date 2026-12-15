@@ -35,5 +35,5 @@ line already says `wave: 1`, and nothing rewrites it until the next plan, so the
 
 ## Hermetic tests
 
-- `test-wave-build.sh` W12 (W12a–W12j) and W3g/W3g2: 11 failing before the fix, `passed: 147 failed: 0` after.
+- `test-wave-build.sh` W12 (W12a–W12m) and W3g/W3g2: 11 failing before the fix, `passed: 150 failed: 0` after. W12k–l (a build stopped at the push, its release commit at the tip, is reclaimed) and W12m (a locked worktree is never reclaimed) are load-bearing: removing the release-tip allowance fails W12l alone, removing the locked check fails W12m alone.
 - `test-automate-helpers.d/15-lane-seams.sh`: the re-plan renumbering test fails before the fix, passes after.

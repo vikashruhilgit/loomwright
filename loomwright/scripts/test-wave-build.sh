@@ -722,6 +722,25 @@ out="$(STUB_CI_RC=143 wb "$RFD" --wave-branch wave/tmp-gone)"; KW="$(kept_wt "$o
 out="$(wb "$RFD" --wave-branch wave/tmp-gone)"; rc=$?
 check "W12i a dead build whose temporary folder was cleaned away is reclaimed (its worktree record goes with it)" \
   "$rc:$(printf '%s\n' "$out" | grep -c '^wave-build: reclaimed — wave/tmp-gone at ' | tr -d ' '):$(git -C "$P" worktree list --porcelain | grep -c "^worktree $(dirname "$KW")" | tr -d ' ')" "0:1:0"
+# (f) a build that reached its release commit and then stopped at the push (push_failed): the tip is the release
+# commit, which the dead-build check allows only at the tip — reclaimed, rebuilt and pushed on the re-run
+printf '#!/usr/bin/env bash\nwhile read -r o n r; do case "$r" in refs/heads/wave/push-fail) echo "rejected by stub" >&2; exit 1 ;; esac; done\nexit 0\n' > "$ORIGIN/hooks/pre-receive"; chmod +x "$ORIGIN/hooks/pre-receive"
+out="$(wb "$RFD" --wave-branch wave/push-fail)"; rc=$?; KW="$(kept_wt "$out")"
+rm -f "$ORIGIN/hooks/pre-receive"
+PTIP="$(git -C "$P" rev-parse -q --verify refs/heads/wave/push-fail)"
+check "W12k fixture: a push_failed STOP after the release commit — exit 2, the release commit at the tip, nothing on origin" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c '^wave-build: STOPPED — the push of wave/push-fail failed' | tr -d ' '):$(git -C "$P" log -1 --format=%s wave/push-fail | grep -c '^chore(release): v1.1.0 — fold wave 6 fragments' | tr -d ' '):$(origin_has wave/push-fail)" "2:1:1:no"
+out="$(wb "$RFD" --wave-branch wave/push-fail)"; rc=$?
+check "W12l … a re-run reclaims it (lane merges then the release commit at the tip) and opens the wave PR" \
+  "$rc:$(printf '%s\n' "$out" | grep -c "^wave-build: reclaimed — wave/push-fail at ${PTIP:0:12}: a dead build's (lane merges L1 PR #61, L2 PR #62; " | tr -d ' '):$(printf '%s\n' "$out" | tail -n1 | grep -c '^wave-build: opened — https://' | tr -d ' '):$([ -e "$KW" ] && echo wt):$(origin_has wave/push-fail)" "0:1:1::yes"
+# (g) a locked worktree on the branch is never reclaimed (someone pinned it on purpose)
+out="$(STUB_CI_RC=143 wb "$RFD" --wave-branch wave/locked-wt)"; KW="$(kept_wt "$out")"
+git -C "$P" worktree lock --reason "kept for inspection" "$KW"
+R0="$(refs_state)"
+out="$(wb "$RFD" --wave-branch wave/locked-wt)"; rc=$?
+check "W12m a dead build whose worktree is locked ⇒ refused with the AUT-REBUILD ask, exit 1, refs and worktrees untouched" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c "^wave-build: refused — local branch wave/locked-wt already exists and is not a dead wave-build's (its worktree $KW is locked) — nothing changed; $(amb_line "$RFD" wave/locked-wt-r2)\$" | tr -d ' '):$(refs_state):$([ -d "$KW" ] && echo kept)" "1:1:$R0:kept"
+git -C "$P" worktree unlock "$KW"; drop_local "$KW" wave/locked-wt
 check "W12j no forbidden gh call in W12" "$(cat "$T/gh/FORBIDDEN" 2>/dev/null)" ""
 
 # ---- W9: the base comes from resolve-base-branch.sh (AC2 / AC9) -------------------------------------
