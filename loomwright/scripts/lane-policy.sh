@@ -118,7 +118,8 @@ _lp_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # `catalog` above); neither marker is ever part of the label itself.
 # OWNER-ONLY LABELS — an optional fifth `_lp_row` argument, printed as the fifth TSV field (empty when
 # absent): the row's labels, joined by `|`, that no automatic answer may pick, even in a host's
-# auto mode that otherwise answers human-only gates (Loomwright Studio's D65). Mark only an option that
+# auto mode that otherwise answers human-only gates (Loomwright Studio's auto mode, its D65, holds a
+# marked pick for the owner, its D92). Mark only an option that
 # throws away or overwrites a lane's work, or that has an automatic answer decide how two lanes' work is
 # combined — never one that only postpones work. Each is one of the row's own labels (markers off), and
 # only a `human-only` row carries any, so `decide`, `wave-set` and gate-auto.sh, which never answer such a
