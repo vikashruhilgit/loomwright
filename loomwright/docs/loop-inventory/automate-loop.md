@@ -536,6 +536,7 @@ This file lists every branch and rule the `/automate` engine prose states — th
 | AL-489 | skills/automate-loop/lanes.md | q: **On each `--resume`.** `lane-status`; then `fleet-closeout <parent_runfile>` alone closes out | single-lane `--resume` | `fleet-closeout` closes out merged/awaiting_go/done lanes, writes the tokens line before `lane-remove`, then picks the next item into a NEW lane | deterministic | step-scoped | script:automate-lanes.sh fleet-closeout | test-automate-lanes.sh |
 | AL-490 | skills/automate-loop/lanes.md | q: **A single lane parked `escalated` (or any non-merged park).** | single lane in a non-merged park | `waiting — L<n> <state>`; next item does not start; `lane-remove` writes the tokens line before deleting | deterministic | step-scoped | script:automate-lanes.sh lane-remove | test-automate-lanes.sh |
 | AL-491 | skills/automate-loop/lanes.md | q: **Watcher survival.** | single-lane merge watcher | armed by the lane, never the coordinator; fallback `--resume` → `fleet-closeout` → `lane-convert-ready` | rule | step-scoped | script:automate-lanes.sh lane-convert-ready | test-automate-lanes.sh |
+| AL-659 | skills/automate-loop/lanes.md | h: ### Per-PR mode (`wave: off`) | the profile's `wave: off`, `--parallel N > 1` | the first `lane-create` records `- wave_mode: off` once; lanes carry `per_pr` and park `awaiting_merge` on their own PR; no wave PR (`wave-build` refuses); `lane-base-check` names each ready PR behind its base for the lane's base re-pass | deterministic | step-scoped | script:automate-lanes.sh lane-base-check | test-automate-lanes.sh |
 | AL-492 | skills/automate-loop/lanes.md | h: ### Wave close — `wave-build`, then `fleet-closeout` | wave end | `wave-build` → owner merges → `lane-convert-ready` per merged lane → `fleet-closeout`; a sequential run never calls them | deterministic | step-scoped | script:automate-wave.sh wave-build | test-wave-build.sh |
 | AL-493 | skills/automate-loop/lanes.md | q: **`wave-build <parent_runfile> [--wave-branch <name>]` — the one writer of a wave branch.** | building the wave | refuse (exit 1) on missing/unparked/unopened lanes or existing branches; open PR ⇒ `done`; else temp worktree merges, CI, release commit, publish, open PR; STOPPED exit 2 on conflict/CI/release/publish failure | deterministic | step-scoped | script:automate-wave.sh wave-build | test-wave-build.sh |
 | AL-494 | skills/automate-loop/lanes.md | q: It takes its own per-run lock, never `run-lock.sh` | `wave-build` locking | its own per-run lock, never `run-lock.sh` | rule | step-scoped | script:automate-wave.sh wave-build | test-wave-build.sh |
@@ -831,8 +832,8 @@ This file lists every branch and rule the `/automate` engine prose states — th
 150. AL-607 — story/rationale, no test; why the parallel intake lint is information only
 
 ## Counts
-- rows: 656
-- deterministic: 457
+- rows: 657
+- deterministic: 458
 - judgment: 14
 - rule: 140
 - story: 45

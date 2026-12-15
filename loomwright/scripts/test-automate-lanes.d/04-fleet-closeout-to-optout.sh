@@ -618,7 +618,7 @@ check "AG6b mutation (an executable git push) is caught by the static guard" "$(
 # automate-trail.sh AND its automate-trail.d/ modules (the trail code moved there, automate-speed/19)
 ag7_callers() { grep -lE 'fleet-closeout|wave-plan' "$1"/automate-helpers.d/*.sh "$1/automate-trail.sh" "$1"/automate-trail.d/*.sh "$1/automate-dismissed.sh" 2>/dev/null | wc -l | tr -d ' '; }
 check "AG7 A5: no sequential-loop script calls fleet-closeout or wave-plan (only the helpers dispatch arm)" \
-  "$(ag7_callers "$HERE"):$(grep -cE '^ +fleet-closeout\|wave-plan\) exec bash "\$\(dirname "\$0"\)/automate-lanes.sh"' "$HERE/automate-helpers.sh" | tr -d ' ')" "0:1"
+  "$(ag7_callers "$HERE"):$(grep -cE '^ +fleet-closeout\|wave-plan\|lane-base-check\) exec bash "\$\(dirname "\$0"\)/automate-lanes.sh"' "$HERE/automate-helpers.sh" | tr -d ' ')" "0:1"
 # AG7a planted violation: a fleet-closeout call in one automate-trail.d/ MODULE (scratch copy) is counted
 mkdir -p "$MUT/ag7"; cp -R "$HERE/automate-helpers.d" "$HERE/automate-trail.d" "$HERE/automate-trail.sh" "$HERE/automate-dismissed.sh" "$MUT/ag7/"
 printf '%s\n' '  bash "$HERE/automate-lanes.sh" fleet-closeout "$rf"' >> "$MUT/ag7/automate-trail.d/sweep.sh"

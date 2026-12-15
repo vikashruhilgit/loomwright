@@ -29,9 +29,14 @@
 #   ignore_checks      JSON array of check names               [[]]   (stored, not yet read)
 #   required_checks    JSON array of check names               [[]]   (stored, not yet read)
 #   auto_gates         true | false                            [true] (stored, not yet read)
+#   wave               on | off                                [on]
 #   A check name is a string with a non-space character and no control character. The three
 #   "not yet read" keys are stored and reported; the drain, the gate and gate-auto.sh still read
 #   .supervisor/config.json for them. `coordinator_model` and `cheap` are per-run choices, not keys.
+#   `wave` is read once per `/automate --parallel N` run (N > 1), by its FIRST lane-create: `on` builds one
+#   wave PR per wave (wave-build) and writes nothing; `off` is recorded on the parent's `## Run Config` as
+#   `- wave_mode: off (source: profile)` and parks each lane on its own PR (skills/automate-loop/lanes.md
+#   "Per-PR mode"). A run already started keeps its mode: no `wave_mode` line means wave mode.
 #
 # SUBCOMMANDS
 #   get <repo_root> [<key> [--value]]
@@ -52,7 +57,10 @@
 #       {"schema_version": 1, "repo": "<owner/repo>"|null, "advisory": "<the one advisory line>"|null,
 #        "keys": {"<key>": {"value": <typed>, "source": "profile"|"default", "not_yet_read": true|false}, …}}
 #       one entry per key in the order above, each value typed (number, boolean, array or string).
-#       Same fail-toward-safe defaults and advisory text; never writes; exit 0 (2 on a usage error).
+#       Same fail-toward-safe defaults and advisory text; never writes; exit 0 (2 on a usage error). A
+#       built-in default that fails its own rule (a plugin bug, never a stored value) ⇒ ONE
+#       {"schema_version":1,"error":"the default for <key> is invalid"} on stdout, a line naming the key on
+#       stderr, exit 1.
 #       jq unavailable ⇒ the constant object {"schema_version":1,"error":"jq unavailable"}, exit 0.
 #   set <repo_root> <key>=<value>… --by setup|studio|owner
 #   set --key <key> --value <value> [--key <key> --value <value>]… --by setup|studio|owner
@@ -96,7 +104,7 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ME="automation-profile"
-AP_KEYS="merge after_merge cleanup required_reviews trust_unprotected ignore_checks required_checks auto_gates"
+AP_KEYS="merge after_merge cleanup required_reviews trust_unprotected ignore_checks required_checks auto_gates wave"
 AP_NOTE='(not yet read: the drain, gate and gate-auto read .supervisor/config.json for this key)'
 AP_LOCK=""
 TAB="$(printf '\t')"
@@ -109,13 +117,14 @@ usage_die() {
 
 # The value rules, once, in jq — `get` validates a stored entry and `set` a new value with them.
 AP_JQ_DEFS='
-def ap_keys: ["merge","after_merge","cleanup","required_reviews","trust_unprotected","ignore_checks","required_checks","auto_gates"];
+def ap_keys: ["merge","after_merge","cleanup","required_reviews","trust_unprotected","ignore_checks","required_checks","auto_gates","wave"];
 def ap_is_key($k): ap_keys | any(. == $k);
 def ap_name_ok: type == "string" and test("\\S") and (explode | any(.[]; . < 32 or . == 127) | not);
 def ap_valid($k):
   if $k == "merge" then . == "never" or . == "ask" or . == "auto"
   elif $k == "after_merge" then . == "stop" or . == "continue"
   elif $k == "cleanup" then . == "ask" or . == "auto"
+  elif $k == "wave" then . == "on" or . == "off"
   elif $k == "required_reviews" then type == "number" and . == floor and . >= 0 and . <= 999
   elif $k == "trust_unprotected" or $k == "auto_gates" then type == "boolean"
   elif $k == "ignore_checks" or $k == "required_checks" then type == "array" and all(.[]; ap_name_ok)
@@ -141,6 +150,7 @@ ap_default() {
     trust_unprotected) printf 'false' ;;
     ignore_checks|required_checks) printf '[]' ;;
     auto_gates) printf 'true' ;;
+    wave) printf 'on' ;;
   esac
 }
 
@@ -242,6 +252,8 @@ ap_resolve() {
 
 # ap_value <key> [--json] — prints `<value>\t<source>` from the resolved entry (defaults unless AP_STATE is
 # ok). The value is its text form (a string bare, anything else as JSON); --json: compact typed JSON.
+# A built-in default that fails its own rule (a plugin bug) is never printed as "": --json says so on
+# stderr, naming the key, and returns 1.
 ap_value() {
   local k="$1" f=ap_text v
   [ "${2:-}" != --json ] || f=tojson
@@ -250,7 +262,9 @@ ap_value() {
     if [ -n "$v" ]; then printf '%s\tprofile' "$v"; return 0; fi
   fi
   v="$(ap_default "$k")"
-  [ "$f" = ap_text ] || v="$(ap_value_json "$k" "$v")"
+  if [ "$f" != ap_text ]; then
+    v="$(ap_value_json "$k" "$v")" || { printf '%s: internal error: the default for %s fails its own rule (%s)\n' "$ME" "$k" "$(ap_value_rule "$k")" >&2; return 1; }
+  fi
   printf '%s\tdefault' "$v"
 }
 
@@ -273,7 +287,7 @@ cmd_get_json() {
   if ! jq_works; then printf '{"schema_version":1,"error":"jq unavailable"}\n'; return 0; fi
   ap_resolve "$root"
   for k in $AP_KEYS; do
-    vs="$(ap_value "$k" --json)"
+    vs="$(ap_value "$k" --json)" || { printf '{"schema_version":1,"error":"the default for %s is invalid"}\n' "$k"; return 1; }
     nyr=false; ! ap_not_yet_read "$k" || nyr=true
     keys="$(printf '%s' "$keys" | jq -c --arg k "$k" --argjson v "${vs%"$TAB"*}" --arg s "${vs##*"$TAB"}" --argjson n "$nyr" \
       '. + {($k): {value: $v, source: $s, not_yet_read: $n}}')" \
@@ -288,7 +302,7 @@ cmd_get_json() {
 cmd_get() {
   local root="" key="" bare=0 k vs
   [ $# -ge 1 ] || usage_die "get needs <repo_root>"
-  [ "$1" != --json ] || { shift; cmd_get_json "$@"; return 0; }
+  [ "$1" != --json ] || { shift; cmd_get_json "$@"; return; }
   root="$1"; shift
   if [ $# -ge 1 ]; then key="$1"; shift; ap_is_key "$key" || usage_die "unknown key: $(one_line "$key") (keys: $AP_KEYS)"; fi
   if [ $# -ge 1 ]; then [ "$1" = --value ] || usage_die "unknown argument: $(one_line "$1")"; bare=1; shift; fi
@@ -313,7 +327,7 @@ ap_unlock() { [ -z "$AP_LOCK" ] || rm -f "$AP_LOCK" 2>/dev/null; AP_LOCK=""; }
 ap_value_json() {
   local k="$1" raw="$2" j
   case "$k" in
-    merge|after_merge|cleanup) j="$(jq -cn --arg v "$raw" '$v')" || return 1 ;;
+    merge|after_merge|cleanup|wave) j="$(jq -cn --arg v "$raw" '$v')" || return 1 ;;
     required_reviews) [[ "$raw" =~ ^(0|[1-9][0-9]{0,2})$ ]] || return 1; j="$raw" ;;
     trust_unprotected|auto_gates) case "$raw" in true|false) j="$raw" ;; *) return 1 ;; esac ;;
     ignore_checks|required_checks)
@@ -431,6 +445,7 @@ ap_value_rule() {
     merge) printf 'never|ask|auto' ;;
     after_merge) printf 'stop|continue' ;;
     cleanup) printf 'ask|auto' ;;
+    wave) printf 'on|off' ;;
     required_reviews) printf 'an integer 0..999' ;;
     trust_unprotected|auto_gates) printf 'true|false' ;;
     ignore_checks|required_checks) printf 'a JSON array of check names, e.g. ["ci"]' ;;

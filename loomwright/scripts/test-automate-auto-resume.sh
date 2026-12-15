@@ -172,6 +172,17 @@ check "t3a the merge watcher closed out, then fired the PARENT run's wave_closed
 rm -f "$STUB_REC/auto-resume.calls"
 out="$(LOOMWRIGHT_GH_BIN="$BIN/gh-json" LOOMWRIGHT_MERGE_WATCH_INTERVAL=1 LOOMWRIGHT_AUTO_RESUME_ARM=0 bash "$ROOT/t3/mw/automate-merge-watch.sh" "$LC/.supervisor/automate/$RUN-L1.md" x.md https://github.com/o/r/pull/53 2>&1)"
 check "t3b disarmed (LOOMWRIGHT_AUTO_RESUME_ARM=0) it fires nothing" '[ "$(ncalls auto-resume)" = 0 ]'
+# per-PR mode (the profile's `wave: off`): an N > 1 lane whose lane.json carries per_pr: true fires the parent
+# the same way — its merge closes its own item, and the coordinator re-passes the others and starts the next
+printf '{"schema_version":1,"lane":"L1","run_id":"%s-L1","parent_run_id":"%s","primary":"%s","parallel":3,"per_pr":true}\n' "$RUN" "$RUN" "$P" > "$LC/.supervisor/lane.json"
+rm -f "$STUB_REC/auto-resume.calls" "$LC/.supervisor/automate/$RUN-L1.merge-watch"
+out="$(LOOMWRIGHT_GH_BIN="$BIN/gh-json" LOOMWRIGHT_MERGE_WATCH_INTERVAL=1 LOOMWRIGHT_AUTO_RESUME_ARM=1 bash "$ROOT/t3/mw/automate-merge-watch.sh" "$LC/.supervisor/automate/$RUN-L1.md" x.md https://github.com/o/r/pull/54 2>&1)"
+check "t3c a per_pr lane's merge watcher closed out, then fired the PARENT run's wave_closed" 'grep -qF "fire $P/.supervisor/automate/$RUN.md --trigger wave_closed --pr https://github.com/o/r/pull/54" < <(calls auto-resume)'
+# a wave lane (N > 1, neither key) fires nothing: its merge is the wave PR's, watched by wave-build's watcher
+printf '{"schema_version":1,"lane":"L1","run_id":"%s-L1","parent_run_id":"%s","primary":"%s","parallel":3}\n' "$RUN" "$RUN" "$P" > "$LC/.supervisor/lane.json"
+rm -f "$STUB_REC/auto-resume.calls" "$LC/.supervisor/automate/$RUN-L1.merge-watch"
+out="$(LOOMWRIGHT_GH_BIN="$BIN/gh-json" LOOMWRIGHT_MERGE_WATCH_INTERVAL=1 LOOMWRIGHT_AUTO_RESUME_ARM=1 bash "$ROOT/t3/mw/automate-merge-watch.sh" "$LC/.supervisor/automate/$RUN-L1.md" x.md https://github.com/o/r/pull/55 2>&1)"
+check "t3d a wave lane (neither single_lane nor per_pr) fires nothing" '[ "$(ncalls auto-resume)" = 0 ]'
 
 echo "(t4) trigger install"
 fixture t4

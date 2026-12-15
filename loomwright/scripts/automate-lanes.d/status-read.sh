@@ -609,7 +609,7 @@ _lanes_status_doc() {
   # here — a wave's `state` is `merged` once every lane it names is merged (never a `hand_merged` held / kept one) or closed out as done (a lane PR
   # reads merged only once the wave PR landed it), `open` otherwise, null when the line names no lanes.
   # next_wave: the lanes no built wave names yet and still in the table's live states — the wave being
-  # worked now — numbered one past the last built wave; null in single-lane mode (`- parallel: 1`).
+  # worked now — numbered one past the last built wave; null in single-lane (`- parallel: 1`) and per-PR (`- wave_mode: off`) mode. wave_mode: lane-status-json.md.
   local wv; wv="$(awk '/^## / { sec = $0; next } sec == "## Progress" && /^- .*wave built/' "$primary/.supervisor/automate/$parent.md" 2>/dev/null \
     | jq -R -s -c '[split("\n")[]
         | . as $line
@@ -635,7 +635,7 @@ _lanes_status_doc() {
       printf '%s\t%s\n' "$swl" "$(_lanes_sg_wait_of "$table" "$swl")"; done)"
   printf '%s' "$lanes" | jq -s -c --arg parent "$parent" --arg primary "$primary" --arg at "$(now_utc)" --argjson m "$m" --arg rs "$rs" --argjson tz "$tz" --argjson wv "$wv" --argjson hj "$hj" --argjson sw "$sw" \
     --arg hint "$hint" --arg mp "$(_lanes_trip_live "$primary/.supervisor/automate/$parent.memory-pressure" && echo true || echo false)" \
-    --arg single "$(_lanes_single_parent "$prf" && echo true || echo false)" \
+    --arg single "$(_lanes_single_parent "$prf" && echo true || echo false)" --arg wm "$(_lanes_wave_mode "$prf")" \
     '. as $L
      | def landed: (.state == "merged" and .hand_merged != "held" and .hand_merged != "kept") or .state == "done" or .outcome == "done";
      ([$wv[].lanes[]]) as $built
@@ -645,7 +645,8 @@ _lanes_status_doc() {
       waves: [$wv[] | . as $w | [$L[] | select(.lane as $x | ($w.lanes | index($x)) != null)] as $mine
         | $w + {state: (if ($w.lanes | length) == 0 then null
                         elif ($mine | length) == ($w.lanes | length) and all($mine[]; landed) then "merged" else "open" end)}],
-      next_wave: (if $single == "true" or ($rest | length) == 0 then null
+      wave_mode: (if $wm == "" then null else $wm end),
+      next_wave: (if $single == "true" or $wm == "off" or ($rest | length) == 0 then null
                   else {wave: ((([$wv[].wave | numbers] | max) // 0) + 1), lanes: [$rest[].lane]} end),
       machine: $m,
       memory_pressure: ($mp == "true"), keep_awake_suggestion: (if $hint == "" then null else $hint end),

@@ -30,6 +30,9 @@
 #   c_registry          AC4/AC5: the cockpit report and action entries, `--by studio`, manual_only true,
 #                       host_limit_of null, and capabilities.json publishing both minus check / command
 #   c_sample            AC8: on a fixture with an empty store, get --json equals (jq -S) the committed sample
+#   c_bad_default       a copy of the script whose `wave` default fails its own rule: get --json exits 1 with
+#                       {"schema_version":1,"error":"the default for wave is invalid"} and a stderr line naming
+#                       wave — never a key whose value is "" (ap_value used to drop ap_value_json's status)
 # Mutation controls (gated: non-empty + differs + parses, on a scratch copy) — each must turn its case red.
 # Exit 0 = all pass, 1 = any failure, 2 = fixture setup broken.
 
@@ -42,7 +45,7 @@ COCKPIT="$PLUGIN/docs/cockpit.json"
 CAPS="$PLUGIN/capabilities.json"
 SAMPLE="$PLUGIN/docs/host-surfaces-samples/automation-profile.get.json"
 SIBLINGS="resolve-egress-config.sh resolve-base-branch.sh drain-gh-read.sh required-checks-rulesets.sh required-checks-named.sh protection-paid-plan.sh"
-KEY_ORDER='["merge","after_merge","cleanup","required_reviews","trust_unprotected","ignore_checks","required_checks","auto_gates"]'
+KEY_ORDER='["merge","after_merge","cleanup","required_reviews","trust_unprotected","ignore_checks","required_checks","auto_gates","wave"]'
 
 pass=0; fail=0
 ok() { pass=$((pass+1)); printf '  ok   %s\n' "$1"; }
@@ -75,7 +78,7 @@ sum() { if [ -e "$1" ]; then cksum < "$1"; else echo absent; fi; }
 plant() { mkdir -p "$1"; printf '%s' "$2" > "$1/automation.json"; }
 tree_sum() { ( cd "$1" && find . -path ./.git -prune -o -type f -print | env LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done ); }
 
-FULL_SET=(merge=auto after_merge=continue cleanup=auto required_reviews=2 trust_unprotected=true auto_gates=false 'ignore_checks=["q\"b\\s é"]' 'required_checks=["ci"]')
+FULL_SET=(merge=auto after_merge=continue cleanup=auto required_reviews=2 trust_unprotected=true auto_gates=false wave=off 'ignore_checks=["q\"b\\s é"]' 'required_checks=["ci"]')
 
 c_json_shape() {
   local s="$1" d out other
@@ -88,10 +91,10 @@ c_json_shape() {
     and .schema_version == 1 and .repo == "owner/repo" and .advisory == null
     and (.keys | keys_unsorted) == $order
     and all(.keys[]; (keys_unsorted == ["value","source","not_yet_read"]) and .source == "profile")
-    and ([.keys[] | .value | type] == ["string","string","string","number","boolean","array","array","boolean"])
-    and ([.keys[] | .not_yet_read] == [false,false,false,false,false,true,true,true])
+    and ([.keys[] | .value | type] == ["string","string","string","number","boolean","array","array","boolean","string"])
+    and ([.keys[] | .not_yet_read] == [false,false,false,false,false,true,true,true,false])
     and .keys.merge.value == "auto" and .keys.required_reviews.value == 2 and .keys.trust_unprotected.value == true
-    and .keys.required_checks.value == ["ci"] and .keys.auto_gates.value == false' >/dev/null \
+    and .keys.required_checks.value == ["ci"] and .keys.auto_gates.value == false and .keys.wave.value == "off"' >/dev/null \
     || { echo "shape: $out"; return 1; }
   [ "$(printf '%s' "$out" | jq -c '.keys.ignore_checks.value')" = '["q\"b\\s é"]' ] || { echo "check name did not round-trip: $out"; return 1; }
   other="$(ap "$s" "$d" get --json "$R")" || { echo "get --json <root> rc"; return 1; }
@@ -106,7 +109,7 @@ c_json_advisory() {
     txt="$(ap "$s" "$d" get "$R" | head -n 1)"
     [ "$(printf '%s' "$out" | jq -r '.advisory')" = "$txt" ] || { echo "advisory differs from text get for $body: $out / $txt"; return 1; }
     printf '%s' "$out" | jq -e '.advisory | startswith("automation_profile_")' >/dev/null || { echo "no advisory for $body"; return 1; }
-    printf '%s' "$out" | jq -e 'all(.keys[]; .source == "default") and .keys.merge.value == "ask" and .keys.auto_gates.value == true' >/dev/null \
+    printf '%s' "$out" | jq -e 'all(.keys[]; .source == "default") and .keys.merge.value == "ask" and .keys.auto_gates.value == true and .keys.wave.value == "on"' >/dev/null \
       || { echo "not all defaults for $body: $out"; return 1; }
   done
   d="$(st adv-noslug)"; root="$NOORIGIN"
@@ -148,7 +151,8 @@ required_reviews: 0 (source: default)
 trust_unprotected: false (source: default)
 ignore_checks: [] (source: default) (not yet read: the drain, gate and gate-auto read .supervisor/config.json for this key)
 required_checks: [] (source: default) (not yet read: the drain, gate and gate-auto read .supervisor/config.json for this key)
-auto_gates: true (source: default) (not yet read: the drain, gate and gate-auto read .supervisor/config.json for this key)"
+auto_gates: true (source: default) (not yet read: the drain, gate and gate-auto read .supervisor/config.json for this key)
+wave: on (source: default)"
   [ "$out" = "$want" ] || { echo "text get: $out"; return 1; }
   [ "$(ap "$s" "$d" get "$R" merge)" = "merge: auto (source: profile)" ] || { echo "get <key>"; return 1; }
   [ "$(ap "$s" "$d" get "$R" merge --value)" = auto ] || { echo "get <key> --value"; return 1; }
@@ -185,7 +189,7 @@ merge|yes
 required_reviews|-1
 EOF
   e1="$(apc "$s" "$d" set --key bogus --value 1 --by studio 2>&1 >/dev/null)"
-  [ "$e1" = "automation_profile_refused bogus — not a profile key (keys: merge after_merge cleanup required_reviews trust_unprotected ignore_checks required_checks auto_gates)" ] \
+  [ "$e1" = "automation_profile_refused bogus — not a profile key (keys: merge after_merge cleanup required_reviews trust_unprotected ignore_checks required_checks auto_gates wave)" ] \
     || { echo "unknown key line: $e1"; return 1; }
   rc1=0; e1="$(apc "$s" "$d" set --key merge --value auto --key merge --value ask --by studio 2>&1 >/dev/null)" || rc1=$?
   rc2=0; e2="$(ap "$s" "$d" set "$R" merge=auto merge=ask --by studio 2>&1 >/dev/null)" || rc2=$?
@@ -247,7 +251,23 @@ c_sample() {
 }
 
 echo "== automation-profile.sh host entry points =="
-for c in c_json_shape c_json_advisory c_json_no_write c_json_no_jq c_text_unchanged c_set_pair c_set_pair_refusals c_set_pair_usage c_sample; do
+# c_bad_default <script> — break <script>'s wave default in a scratch copy, then read get --json from it.
+c_bad_default() {
+  local s="$1" d c out err rc=0
+  c="$T/bad-default-$$-$RANDOM"; mkdir -p "$c"
+  for d in $SIBLINGS; do cp "$HERE/$d" "$c/$d"; done
+  awk '{ if (index($0, "wave) printf '\''on'\'' ;;")) sub(/printf '\''on'\''/, "printf '\''maybe'\''"); print }' "$s" > "$c/automation-profile.sh"
+  cmp -s "$c/automation-profile.sh" "$s" && { echo "the wave default was not broken in the copy"; return 1; }
+  bash -n "$c/automation-profile.sh" || { echo "broken copy does not parse"; return 1; }
+  d="$(st bad-default)"
+  out="$(apc "$c/automation-profile.sh" "$d" get --json 2>"$T/bad-default.err")" || rc=$?
+  err="$(cat "$T/bad-default.err")"
+  [ "$rc" = 1 ] || { echo "rc=$rc out=$out"; return 1; }
+  [ "$out" = '{"schema_version":1,"error":"the default for wave is invalid"}' ] || { echo "out: $out"; return 1; }
+  [ "$err" = "automation-profile: internal error: the default for wave fails its own rule (on|off)" ] || { echo "stderr: $err"; return 1; }
+}
+
+for c in c_json_shape c_json_advisory c_json_no_write c_json_no_jq c_text_unchanged c_set_pair c_set_pair_refusals c_set_pair_usage c_sample c_bad_default; do
   if msg="$($c "$SCRIPT" 2>&1)"; then ok "$c"; else no "$c" "$msg"; fi
 done
 if msg="$(c_registry "$COCKPIT" "$CAPS" 2>&1)"; then ok "c_registry"; else no "c_registry" "$msg"; fi
@@ -276,7 +296,8 @@ mutant_cockpit() {
   else ok "MUTATION CONTROL $name: c_registry is red against the mutant"; fi
 }
 mutant default-merge-never '{ if (index($0, "merge|cleanup) printf '\''ask'\'' ;;")) sub(/printf '\''ask'\''/, "printf '\''never'\''"); print }' c_sample
-mutant no-json-dispatch '{ if (index($0, "cmd_get_json \"$@\"; return 0;")) next; print }' c_json_shape
+mutant no-json-dispatch '{ if (index($0, "cmd_get_json \"$@\"; return; }")) next; print }' c_json_shape
+mutant swallow-bad-default '{ if (index($0, "v=\"$(ap_value_json \"$k\" \"$v\")\" || {")) $0 = "    v=\"$(ap_value_json \"$k\" \"$v\")\""; print }' c_bad_default
 mutant no-key-check '{ if (index($0, "ap_is_key \"$k\" || refuse")) next; print }' c_set_pair_refusals
 mutant_cockpit by-owner '(.actions[] | select(.name == "automation-profile.set") | .args) |= map(if . == "studio" then "owner" else . end)'
 mutant_cockpit not-manual-only '(.actions[] | select(.name == "automation-profile.set") | .manual_only) = false'

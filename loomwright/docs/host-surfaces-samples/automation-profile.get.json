@@ -42,6 +42,11 @@
       "value": true,
       "source": "default",
       "not_yet_read": true
+    },
+    "wave": {
+      "value": "on",
+      "source": "default",
+      "not_yet_read": false
     }
   }
 }

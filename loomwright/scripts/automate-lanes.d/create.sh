@@ -69,6 +69,22 @@ lanes_create() {
       fi
     fi
   fi
+  # Per-PR mode (the automation profile's `wave: off`, N > 1 only): the run's mode is recorded ONCE, by its
+  # first lane (an empty lane table), so a profile change never flips a run mid-way; a run with lanes and no
+  # `wave_mode` line started before the key existed and stays `on`. Single-lane mode never reads it.
+  # The read and the record run under the lane-table lock (the lock every lane-table writer takes), so two
+  # concurrent first creates cannot both record: the second finds the line and only reads it.
+  local perpr=0 wm=""
+  if [ "$single" = 0 ] && [ "$par" -gt 1 ]; then
+    _lt_lock "$table" || { echo "lane-create: refused — lane table lock busy (live holder): $table.lock" >&2; return 1; }
+    wm="$(_lanes_wave_mode "$runfile")"
+    if [ -z "$wm" ]; then
+      if [ -s "$table" ] && awk -F'\t' '$1 ~ /^L[0-9][0-9]?$/ { f = 1 } END { exit !f }' "$table" 2>/dev/null; then wm=on
+      else wm="$(_lanes_wave_mode_record "$runfile" "$primary")"; fi
+    fi
+    _lt_unlock "$table"
+    [ "$wm" = off ] && perpr=1
+  fi
   if [ -e "$C" ]; then
     local sv; sv="$(_lanes_salvage "$C" "$lroot/salvage" "$lane-leftover")"
     echo "lane-create: refused — leftover lane directory $C (salvaged to ${sv:-<salvage failed>}); never reused" >&2
@@ -131,10 +147,11 @@ lanes_create() {
     END { exit !f }' "$runfile" 2>/dev/null && ag=1
   jq -n --arg lane "$lane" --arg run "$run_id" --arg parent "$parent" --arg primary "$primary" \
     --argjson parallel "$par" --argjson mt "$mt" --arg created "$(now_utc)" --argjson policy "$pj" \
-    --argjson single "$single" --argjson cheap "$cheap" --argjson ag "$ag" \
+    --argjson single "$single" --argjson cheap "$cheap" --argjson ag "$ag" --argjson perpr "$perpr" \
     '{schema_version: 1, lane: $lane, run_id: $run, parent_run_id: $parent, primary: $primary,
       parallel: $parallel, max_tokens: $mt, created: $created, policy: $policy}
       + (if $single == 1 then {single_lane: true} else {} end)
+      + (if $perpr == 1 then {per_pr: true} else {} end)
       + (if $cheap == 1 then {cheap: true} else {} end)
       + (if $ag == 1 then {auto_gates: false} else {} end)' > "$C/.supervisor/lane.json" \
     || { _abort "cannot write lane.json"; return 1; }
@@ -156,6 +173,6 @@ lanes_create() {
   printf '%s\t%s\t%s\t%s\t-\t-\t-\tcreated\t-\t-\n' "$lane" "$C" "$(_clean "$item")" "$run_id" >> "$table"
   _lt_unlock "$table"
   _lanes_ov_index_write "$primary" "$parent" </dev/null   # D80 live-wave index (overlap.sh), fail-SAFE
-  echo "lane-create: $lane $C run_id=$run_id item=$item meta=${mb:-off} policy=$ps$([ "$cheap" = 1 ] && printf ' cheap=on')"
+  echo "lane-create: $lane $C run_id=$run_id item=$item meta=${mb:-off} policy=$ps$([ "$cheap" = 1 ] && printf ' cheap=on')$([ "$perpr" = 1 ] && printf ' wave=off')"
 }
 

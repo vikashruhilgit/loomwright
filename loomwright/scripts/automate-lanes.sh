@@ -77,6 +77,10 @@
 #        written BEFORE that lane's lane-remove; a lane whose PR the owner merged by hand while it was
 #        parked escalated / failed / drain_died or dead is closed out the same way (`hand-merged — …`),
 #        or held for the owner (`human — <lane> AUT-MERGED: …`) when the merged head leaves lane commits out
+#   lane-base-check <parent_runfile>                     READ-ONLY, per-PR mode (`wave_mode: off`) only: one
+#        `re-pass — <lane> <pr> is <k> commit(s) behind <base> — lane-launch … --resume-run <run_id>` line per
+#        lane parked awaiting_merge on an older base (GitHub compare behind_by), `current —` / `unknown —`
+#        otherwise, then `<n> to re-pass`; never launches, fetches, merges or pushes
 #   lane-handmerge-decide <lane_dir> close|keep          the owner's AUT-MERGED answer for a held hand-merged
 #        lane: close ⇒ a verified `git bundle` of the left-out commits under <primary>-lanes/<parent>/salvage/
 #        (nothing pushed) and the next fleet-closeout closes the lane out; keep ⇒ the lane stays open
@@ -92,7 +96,8 @@
 #        parallel_out_of_range · auto_merge_with_parallel (any N) · N = 1 only: single_lane_requires_branch_mode
 #        (setup-memory.sh mode, --root = this checkout's top level, must print `on <branch>`)
 #   lane-park [--root <dir>]                             READ-ONLY: the READY park a run writes here, one line,
-#        exit 0: `awaiting_merge` (no lane.json — not a lane — or `"single_lane": true`) | `ready_for_release`
+#        exit 0: `awaiting_merge` (no lane.json — not a lane — or `"single_lane": true`, or `"per_pr": true`:
+#        per-PR mode) | `ready_for_release`
 #        (any other lane.json, an unreadable one included: the park that arms no watcher)
 #   lane-drain-check <lane_dir>                          READ-ONLY drain guard at a lane's park, one line, exit 0:
 #        `drain-guard: ok — …` | `drain-guard: violation — <reason>` (a dispatch marker for the lane's PR,
@@ -188,7 +193,13 @@
 #                                       lane.json carries `policy`: lane-policy.sh `resolve`'s object, run in
 #                                       the PRIMARY at lane-create (the rules stamp is per clone), or null;
 #                                       and `"single_lane": true` (appended last) ONLY from an explicit
-#                                       `--parallel 1` — absent otherwise, never inferred from `parallel`.
+#                                       `--parallel 1` — absent otherwise, never inferred from `parallel`;
+#                                       and `"per_pr": true` ONLY in an N > 1 lane whose parent records
+#                                       `- wave_mode: off` in `## Run Config` (per-PR mode). The FIRST
+#                                       lane-create of an N > 1 run (an empty lane table) writes that line
+#                                       once when the automation profile's `wave` key reads `off`
+#                                       (automation-profile.sh, user scope), with one `wave mode: off …`
+#                                       Progress line; no line means wave mode, so a run never flips mid-way.
 #   <lane>/.supervisor/automate/<run_id>.closeout-leftover   lane-convert-ready's close-out leftover marker
 #                                       (line 1: the leftover); fleet-closeout reports it `human —`, lane-remove
 #                                       refuses while it exists; removed by a later complete closeout or by hand
@@ -360,6 +371,8 @@
 #    lanes_readiness (`lane-readiness`), lanes_validation_gate (`validation-gate`)
 # - wave.sh: _lanes_base_of … lanes_wave_plan — WAVE CLOSE: lanes_fleet_closeout (`fleet-closeout`),
 #    _lanes_wave_resolve (automate-wave.sh sources this file for it), lanes_wave_plan (`wave-plan`)
+# - wave-mode.sh: _lanes_wave_mode … lanes_base_check — per-PR mode (`wave: off`): the recorded mode,
+#    its one-time `## Run Config` record (from lane-create), lanes_base_check (`lane-base-check`, the merge queue)
 # - handmerge.sh: _lanes_hm_field … lanes_handmerge_decide — a lane whose PR the owner merged by hand: the
 #    merged-head check, the AUT-MERGED hold, fleet-closeout's hand-merged step (_lanes_hm_gate),
 #    lane-convert-ready's hand-merged phase, lanes_handmerge_decide (`lane-handmerge-decide`)
@@ -491,6 +504,9 @@ _lanes_source readiness || { return 1 2>/dev/null || exit 1; }
 # >>> automate-lanes.d/wave.sh
 _lanes_source wave || { return 1 2>/dev/null || exit 1; }
 # <<< automate-lanes.d/wave.sh
+# >>> automate-lanes.d/wave-mode.sh
+_lanes_source wave-mode || { return 1 2>/dev/null || exit 1; }
+# <<< automate-lanes.d/wave-mode.sh
 # >>> automate-lanes.d/handmerge.sh
 _lanes_source handmerge || { return 1 2>/dev/null || exit 1; }
 # <<< automate-lanes.d/handmerge.sh
@@ -531,6 +547,7 @@ lanes_main() {
     lane-park-notify) lanes_park_notify "$@" ;;
     lane-wait) lanes_wait "$@" ;;
     fleet-closeout) lanes_fleet_closeout "$@" ;;
+    lane-base-check) lanes_base_check "$@" ;;
     lane-handmerge-decide) lanes_handmerge_decide "$@" ;;
     wave-plan) lanes_wave_plan "$@" ;;
     run-owner-note) lanes_run_owner_note "$@" ;;

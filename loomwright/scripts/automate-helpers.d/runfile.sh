@@ -275,8 +275,8 @@ _current_build_line() {
 # a half-null item form, an item form missing --item or --status, a run-level form
 # missing --pause-reason (or carrying --pr/--branch), an empty value or one holding
 # `|`, a newline or any other control character (CR, tab, …), a missing/non-run file, a file with no `## Current` heading, and —
-# single-lane mode — a `ready_for_release` status or pause_reason in a checkout whose
-# `.supervisor/lane.json` carries `"single_lane": true` (its READY park is awaiting_merge).
+# single-lane and per-PR mode — a `ready_for_release` status or pause_reason in a checkout whose
+# `.supervisor/lane.json` carries `"single_lane": true` or `"per_pr": true` (its READY park is awaiting_merge).
 # The budget-deferred park's detail (usage budget A): `--resume-at` / `--binding` (only with
 # `--pause-reason budget_deferred`, else refused) write the line
 #   - budget_resume_at: <iso|null> | binding: <b|null>
@@ -343,6 +343,10 @@ current_set() {
     local sl_json; sl_json="$(cd "$(dirname "$out")/../.." 2>/dev/null && pwd -P)/.supervisor/lane.json"
     if [ -f "$sl_json" ] && "$JQ" -e 'type == "object" and .single_lane == true' "$sl_json" >/dev/null 2>&1; then
       die "$CS ready_for_release in a single_lane checkout (lane.json \"single_lane\": true — its READY park is awaiting_merge, see lane-park); $out left unchanged"
+    fi
+    # per-PR mode (the profile's `wave: off`): the same refusal — no wave PR will ever collect this lane
+    if [ -f "$sl_json" ] && "$JQ" -e 'type == "object" and .per_pr == true' "$sl_json" >/dev/null 2>&1; then
+      die "$CS ready_for_release in a per_pr checkout (lane.json \"per_pr\": true — per-PR mode, its READY park is awaiting_merge, see lane-park); $out left unchanged"
     fi
   fi
   [ -f "$out" ] || die "$CS run file not found: $out"
