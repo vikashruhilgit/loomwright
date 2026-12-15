@@ -258,6 +258,10 @@ See [lanes.md](lanes.md).
 
 See [lanes.md](lanes.md).
 
+### Per-PR mode (`wave: off`)
+
+See [lanes.md](lanes.md).
+
 ### Wave close — `wave-build`, then `fleet-closeout`
 
 See [lanes.md](lanes.md).

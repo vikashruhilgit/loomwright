@@ -22,6 +22,7 @@ BRP_ITEM=.supervisor/requirements/automate-followups/39a-sweep-and-janitor.md
 brp_setup() {
   local conflict="$1" perpr="$2" behind="$3"
   new_scratch "$FIX/resume-glob-finalize" || { LEG_MSG="scratch"; return 1; }
+  f_claude 1   # the fresh form's PICK runs phase-check, which reads `claude --help`: never the machine's own claude (CI has none)
   ( cd "${CASE_ROOT:?}" || exit 1; export HOME="$CASE_HOME" && eval "export $GIT_ENV" \
       && git init -q --bare "$CASE_DIR/origin.git" && git remote add origin "$CASE_DIR/origin.git" \
       && printf '0\n' > f && git add f && git commit -qm O && git push -q origin HEAD:main \

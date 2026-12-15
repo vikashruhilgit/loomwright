@@ -609,9 +609,7 @@ _lanes_status_doc() {
   # here — a wave's `state` is `merged` once every lane it names is merged (never a `hand_merged` held / kept one) or closed out as done (a lane PR
   # reads merged only once the wave PR landed it), `open` otherwise, null when the line names no lanes.
   # next_wave: the lanes no built wave names yet and still in the table's live states — the wave being
-  # worked now — numbered one past the last built wave; null in single-lane mode (`- parallel: 1`) and in
-  # per-PR mode (`- wave_mode: off`), which build no wave. wave_mode: the run's recorded `on` | `off`, null
-  # when it recorded none (a sequential or single-lane run, or one started before the key existed: `on`).
+  # worked now — numbered one past the last built wave; null in single-lane (`- parallel: 1`) and per-PR (`- wave_mode: off`) mode. wave_mode: lane-status-json.md.
   local wv; wv="$(awk '/^## / { sec = $0; next } sec == "## Progress" && /^- .*wave built/' "$primary/.supervisor/automate/$parent.md" 2>/dev/null \
     | jq -R -s -c '[split("\n")[]
         | . as $line
@@ -737,44 +735,6 @@ _lanes_tokens() {
 _lanes_single_parent() {
   awk '/^## / { c = ($0 ~ /^## Run Config[[:space:]]*$/); next }
        c && /^- parallel:[[:space:]]*1[[:space:]]*$/ { f = 1 } END { exit !f }' "${1:-/dev/null}" 2>/dev/null
-}
-
-# ---- per-PR mode (the automation profile's `wave: off`) ---------------------------------------------
-# _lanes_wave_mode <parent_runfile> — `on` | `off` from its `## Run Config` `- wave_mode: <v>[ (source: …)]`
-# line (the one record of the run's mode); prints nothing when the run has no such line (a run started
-# before the key existed, a sequential run, single-lane mode). A value other than on|off prints `on`.
-_lanes_wave_mode() {
-  awk '/^## / { c = ($0 ~ /^## Run Config[[:space:]]*$/); next }
-       c && /^-[[:space:]]*wave_mode:/ { v = $0; sub(/^-[[:space:]]*wave_mode:[[:space:]]*/, "", v); sub(/[[:space:]].*/, "", v)
-         print (v == "off" ? "off" : "on"); exit }' "${1:-/dev/null}" 2>/dev/null
-}
-# _lanes_wave_off <parent_runfile> — 0 when the run recorded `- wave_mode: off` (per-PR mode), else 1.
-_lanes_wave_off() { [ "$(_lanes_wave_mode "${1:-}")" = off ]; }
-# _lanes_wave_mode_record <parent_runfile> <primary> — the FIRST lane-create of an N > 1 run reads the repo's
-# automation profile once (`automation-profile.sh get <primary> wave`, user scope only). `off` is recorded as
-# `- wave_mode: off (source: profile)` in `## Run Config`, with ONE `## Progress` line; `on`, the default, and a
-# profile that cannot be read write nothing (no line means wave mode). Prints the mode the run now has, read
-# back from the file: `on` when the run has no `## Run Config` block to hold the line.
-_lanes_wave_mode_record() {
-  local rf="$1" root="$2" line v tmp ap="${LOOMWRIGHT_LANES_PROFILE:-$HERE/automation-profile.sh}"
-  line="$(bash "$ap" get "$root" wave 2>/dev/null </dev/null | grep -m1 '^wave: ')"
-  v="$(printf '%s' "$line" | sed -nE 's/^wave: (on|off) \(source: profile\)$/\1/p')"
-  [ "$v" = off ] || { echo on; return 0; }
-  grep -q '^## Run Config[[:space:]]*$' "$rf" 2>/dev/null || { echo on; return 0; }
-  # the parent run file has ONE writer path: stage the edit, then ONE validated `runfile-write` (as every other
-  # parent write here: _lanes_sg_release, the hand-merged paused write); a refused write records nothing (on)
-  tmp="$(mktemp "${TMPDIR:-/tmp}/lane-wave-mode.XXXXXX" 2>/dev/null)" || { echo on; return 0; }
-  LN_LINE="- wave_mode: off (source: profile)" awk '
-    BEGIN { line = ENVIRON["LN_LINE"] }
-    /^## / { if (c && !done) { print line; done = 1 } c = ($0 ~ /^## Run Config[[:space:]]*$/); print; next }
-    c && /^-[[:space:]]*wave_mode[[:space:]]*:/ { if (!done) { print line; done = 1 } next }
-    { print }
-    END { if (c && !done) print line }' "$rf" > "$tmp" 2>/dev/null \
-    && bash "$HELPERS" runfile-write "$rf" < "$tmp" >/dev/null 2>&1 || { rm -f "$tmp"; echo on; return 0; }
-  rm -f "$tmp"
-  v="$(_lanes_wave_mode "$rf")"; [ -n "$v" ] || v=on
-  [ "$v" != off ] || bash "$HELPERS" progress-append "$rf" "$(now_utc) wave mode: off (source: profile) — each lane parks on its own PR and is merged on its own; no wave PR (lanes.md \"Per-PR mode\")" >/dev/null 2>&1 </dev/null
-  echo "$v"
 }
 
 # _lanes_lane_total <lane run_id> <lane path> — the lane's read-token-ledger.sh TOTAL (the same
