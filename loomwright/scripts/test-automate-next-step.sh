@@ -1834,6 +1834,57 @@ leg_coordinator_wave_conflict() {
     || { LEG_MSG="single-lane run routed to a wave conflict: '${NC_OUT:0:300}'"; return 1; }
   return 0
 }
+# leg_coordinator_owner_rulings <driver> — the live sequence of run automate-2026-12-09-005520 (2026-12-15): the owner's
+# 10:23 reply ruled "build wave 6 with --wave-branch wave/<run>-w6, leave the dead -w1 alone"; it lived only in the
+# prompt of the session that got it, and the coordinator woken at 11:51 ran a plain wave-build. Once `run-owner-note`
+# recorded it, EVERY coordinator entry (--resume --run, Continue, --start pick) carries it as owner_rulings (the note
+# verbatim, untrusted; the ruled branch) and its message names the exact wave-build command; the entry still writes
+# nothing; a `wave built:` line after the ruling ends it. Before any note the stop carries no owner_rulings.
+leg_coordinator_owner_rulings() {
+  local drv="$1" ad s0 ws hs nf out wb6 rf0
+  ws="$(cd "$(dirname "$drv")" && pwd)/automate-wave.sh"; hs="$(cd "$(dirname "$drv")" && pwd)/automate-helpers.sh"
+  new_scratch "$FIX/resume-glob-finalize" || { LEG_MSG="scratch"; return 1; }
+  awk '{ print } /^## Run Config$/ { print "- parallel: 3" }' "$CASE_RF" > "$CASE_RF.t" && mv "$CASE_RF.t" "$CASE_RF"
+  ad="$CASE_ROOT/.supervisor/automate"; wb6="wave/$P_RUN-w6"
+  p_call "$drv" --resume "$ad" --run "$P_RUN" --non-interactive --session-id "$P_SID"
+  [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.stop == "coordinator_run" and (has("owner_rulings") | not)' >/dev/null 2>&1 \
+    || { LEG_MSG="no note yet: not a plain coordinator_run stop: exit $NC_RC '${NC_OUT:0:300}'"; return 1; }
+  # the live reply's shape: the ruled branch after --wave-branch, two other branches only mentioned
+  nf="$CASE_DIR/reply.txt"
+  printf 'Owner rulings for wave 6, in this order:\n1. L17 (#1195) first: fix in the lane before any wave build.\n2. Then build wave 6 from L16 (#1193) and L17 (#1195) with wave-build --wave-branch %s. Leave the dead build'"'"'s local branch wave/%s-w1 and its worktree alone: no janitor, no hand git. Do not use -w1-r2.\n' "$wb6" "$P_RUN" > "$nf"
+  out="$(bash "$hs" run-owner-note "$CASE_RF" --note-file "$nf" 2>&1)" \
+    || { LEG_MSG="run-owner-note refused: $out"; return 1; }
+  case "$out" in *"run-owner-note: RECORDED — $P_RUN — note-"*"run-owner-note: ruling — wave_branch $wb6 "*) ;;
+    *) LEG_MSG="run-owner-note output: $out"; return 1 ;; esac
+  grep -q "^- [0-9TZ:-]* owner ruling: wave_branch $wb6 (from owner note note-" "$CASE_RF" || { LEG_MSG="no ruling line in the run file"; return 1; }
+  s0="$(snapshot)"
+  or_ok() { # <step>
+    printf '%s' "$NC_OUT" | jq -e --arg s "$1" --arg ws "$ws" --arg wb "$wb6" --rawfile n "$nf" '.do == "done" and .stop == "coordinator_run" and .step == $s
+        and .owner_rulings.wave_branch.branch == $wb and (.owner_rulings.wave_branch.note | startswith("note-"))
+        and (.owner_rulings.notes | length) == 1 and .owner_rulings.notes[0].note == $n and .owner_rulings.notes[0].untrusted == true
+        and .owner_rulings.notes[0].id == .owner_rulings.wave_branch.note
+        and (.run_file as $rf | .message | contains("bash " + $ws + " wave-build " + $rf + " --wave-branch " + $wb))
+        and (.message | contains("untrusted owner input"))' >/dev/null 2>&1
+  }
+  p_call "$drv" --resume "$ad" --run "$P_RUN" --non-interactive --session-id "$P_SID"
+  [ "$NC_RC" = 0 ] && or_ok rebuild || { LEG_MSG="woken --resume --run after the note: exit $NC_RC '${NC_OUT:0:400}' ${NC_ERR:0:160}"; return 1; }
+  [ "$s0" = "$(snapshot)" ] && ! grep -q '^lock acquire ' "$CASE_DIR/rec.log" \
+    || { LEG_MSG="the woken --resume --run entry wrote .supervisor/ or took the run lock"; return 1; }
+  rf0="$(cksum < "$CASE_RF")"
+  p_call "$drv" --resume "$ad" --session-id "$P_SID"
+  ns_call "$drv" --result '{"answers":["Continue"]}'
+  [ "$NC_RC" = 0 ] && or_ok rebuild || { LEG_MSG="Continue after the note: exit $NC_RC '${NC_OUT:0:400}'"; return 1; }
+  ns_call "$drv" --start pick --session-id "$P_SID"
+  [ "$NC_RC" = 0 ] && or_ok pick || { LEG_MSG="--start pick after the note: exit $NC_RC '${NC_OUT:0:400}'"; return 1; }
+  [ "$rf0" = "$(cksum < "$CASE_RF")" ] && ! grep -q '^lock acquire ' "$CASE_DIR/rec.log" \
+    || { LEG_MSG="the Continue / --start pick entry wrote the run file or took the run lock"; return 1; }
+  # the wave the ruling was for is built ⇒ it no longer stands, for the next wave
+  printf -- '- 2099-01-01T00:00:00Z wave built: %s — PR https://github.com/o/r/pull/1 (lanes: L16 PR #1193; ci pass; release skipped; overlap none)\n' "$wb6" >> "$CASE_RF"
+  p_call "$drv" --resume "$ad" --run "$P_RUN" --non-interactive --session-id "$P_SID"
+  [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.stop == "coordinator_run" and (has("owner_rulings") | not)' >/dev/null 2>&1 \
+    || { LEG_MSG="the ruling outlived its wave build: '${NC_OUT:0:300}'"; return 1; }
+  return 0
+}
 # leg_watch_note <driver> — per-item-loop.md §6 step 1: a LIVE `<run_id>.merge-watch` watcher of the in-flight
 # OPEN PR is noted with ONE `merge-watch noted:` line at the open-PR park (a second --start pick adds none);
 # once the watcher is dead nothing is noted. The fake watcher is a real process whose argv carries

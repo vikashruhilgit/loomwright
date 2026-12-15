@@ -124,6 +124,8 @@
 #:  phase-wait       <runfile> <phase> [--timeout S]    # automate-speed/09: delegated to automate-lanes.sh — blocks at most S s (default 540): `phase-wait: done — session <sid> result <sidecar>` (0) | `running — session <sid>` (3) | `question — <tool_use_id> <question file>` (5) | `died — <reason>` (6)
 #:  phase-answer     <runfile> <phase> <tool_use_id> --owner-command '<cmd>'  # automate-speed/09: delegated to automate-lanes.sh — `--answer <label> [--note-file <path>]` | `--answers-file <path>` | stdin {"answers":{…},"note":"…"}: validates exactly as lane-answer (only the question's own labels; a note alone refused), writes the answer file, resumes the SAME session with --resume; no owner command ⇒ `BLOCKED` (exit 3, nothing written)
 #:  fleet-closeout   <parent_runfile>                   # parallel-automate/21: delegated to automate-lanes.sh — wave close in the coordinator's primary, stepwise + idempotent (re-run on every --resume): meta pull, per-lane backstop (lane-convert-ready on a merged lane), parent Queue check-off, primary sync, lane-remove, then lanes dir / leaks / main health / run-lock release; one `fleet-closeout: <step> — <detail>` line each; never merges; exit 0 (pull failure 2)
+#:  run-owner-note   <parent_runfile> --note-file <path>  # delegated to automate-lanes.sh — records the owner's reply to a coordinator run verbatim on its ## Progress; one `--wave-branch <b>` in it becomes the `owner ruling: wave_branch` the next wave-build reads
+#:  run-owner-rulings <parent_runfile> [--json]  # delegated to automate-lanes.sh — READ-ONLY: the owner's standing notes and wave-branch ruling (recorded since the last `wave built:`)
 #:  wave-plan        <parent_runfile> [--wave-branch <name>]  # parallel-automate/21: delegated to automate-lanes.sh — READ-ONLY: prints the operator's wave-branch integration commands (one `git merge --no-ff <head sha>` per lane) + the conflict rules; executes no git mutation, push or gh write
 #:  wave-build       <parent_runfile> [--wave-branch <name>]  # delegated to automate-wave.sh — runs what wave-plan prints and stops at an OPEN wave PR: temp worktree off fresh origin/<base>, `--no-ff` merge of each lane PR head in planner order, ci-local.sh, the release commit last, regular push of the wave branch only, `gh pr create`, one parent ## Progress line; never merges a PR or pushes a lane branch; exit 0 opened/done (already open), 1 refused (nothing created), 2 STOPPED (worktree kept, nothing pushed); run it as a BACKGROUND command
 #
@@ -1499,7 +1501,7 @@ main() {
     lane-convert-ready) exec bash "$(dirname "$0")/automate-lanes.sh" "$cmd" "$@" ;;
     lane-info|lane-park|init-check|pick-guard|branch-check) exec bash "$(dirname "$0")/automate-lanes.sh" "$cmd" "$@" ;;
     lane-status|lane-feed|lane-readiness|lane-drain-check|validation-gate|validation-runnable|lane-park-notify|lane-wait|phase-check|phase-launch|phase-wait|phase-answer) exec bash "$(dirname "$0")/automate-lanes.sh" "$cmd" "$@" ;;
-    fleet-closeout|wave-plan) exec bash "$(dirname "$0")/automate-lanes.sh" "$cmd" "$@" ;;
+    fleet-closeout|wave-plan|run-owner-note|run-owner-rulings) exec bash "$(dirname "$0")/automate-lanes.sh" "$cmd" "$@" ;;
     # The wave-branch writer — the sibling automate-wave.sh, the fourth carve-out.
     wave-build) exec bash "$(dirname "$0")/automate-wave.sh" "$cmd" "$@" ;;
     ""|-h|--help)

@@ -378,7 +378,8 @@ EOF
 # base or the branch name. READ-ONLY: it reads the lane table, the parent `## Current` wave line
 # (`- wave: <k> | items: …`; absent ⇒ the lane table order, wave 1), each lane's `## Current` pr and
 # that PR's head + state (ONE `gh pr view <pr> --json headRefOid,state` read per lane). Sets WV_PARENT,
-# WV_PRIMARY, WV_RF, WV_TABLE, WV_BASE, WV_K, WV_WB (default `wave/<run_id>-w<k>`), WV_SRC and WV_ROWS —
+# WV_PRIMARY, WV_RF, WV_TABLE, WV_BASE, WV_K, WV_WB (the owner's ruled branch — WV_RULED / WV_RULED_NOTE, see
+# _lanes_ruled_wave_branch — else `wave/<run_id>-w<k>`; a given <wave branch> wins over both), WV_SRC and WV_ROWS —
 # one TSV row per wave entry, in planner order: <kind> <lane> <path> <item> <run_id> <pr> <num> <sha>
 # <pr_state>, every empty field `-`. kind: `ok` · `nolane` (a wave item with no lane-table row) · `nopr`
 # (no numeric PR in the lane's run file) · `nohead` (the head sha unreadable). Returns 1 with WV_WHY
@@ -398,6 +399,14 @@ _lanes_wave_resolve() {
   items="$(printf '%s' "$wl" | sed -n 's/^- wave: [^|]*| *items: *//p' \
     | awk '{ n = split($0, a, /, */); for (i = 1; i <= n; i++) { sub(/ +$/, "", a[i]); if (a[i] != "") print a[i] } }')"
   [ -n "$WV_K" ] || WV_K=1
+  # no --wave-branch: the owner's standing ruling for this wave (run-owner-note) names it, else the default. Read here,
+  # in the ONE resolver, so wave-plan and wave-build both follow it whatever the coordinator session remembers
+  # (run automate-2026-12-09-005520, 2026-12-15: the ruling to build wave/…-w6 reached only the session that got the
+  # owner's reply; the coordinator woken next ran a plain wave-build and rebuilt the dead -w1)
+  WV_RULED=""; WV_RULED_NOTE=""
+  if IFS="$tab" read -r WV_RULED WV_RULED_NOTE <<<"$(_lanes_ruled_wave_branch "$WV_RF")" && [ -n "$WV_RULED" ]; then
+    [ -n "$wb" ] || wb="$WV_RULED"
+  else WV_RULED=""; WV_RULED_NOTE=""; fi
   [ -n "$wb" ] || wb="wave/$WV_PARENT-w$WV_K"
   git check-ref-format --branch "$wb" >/dev/null 2>&1 || { WV_WHY="'$wb' is not a valid branch name"; return 1; }
   # The plan prints the name into shell commands: a git-legal `$`, `(`, `&`, `;`, quote … is refused too.
@@ -564,3 +573,139 @@ EOF
   return 0
 }
 
+
+# ---- the owner's standing rulings for a coordinator run (run-owner-note / run-owner-rulings) -------------------
+# An owner's reply to a coordinator run (a host's run card, a chat) used to live only in the prompt of the ONE session
+# that received it. Run automate-2026-12-09-005520, 2026-12-15: the 10:23 reply ruled "fix L17 in the lane, then build
+# wave 6 with --wave-branch wave/…-w6, leave the dead -w1 alone"; coordinator 621 passed the lane part on, and
+# coordinator 625, woken at 11:51 when L17 parked, never saw the reply and ran a plain wave-build, which reclaimed and
+# rebuilt the dead -w1. `run-owner-note` makes the reply part of the run: it is recorded VERBATIM (one JSON string)
+# on the parent's `## Progress`, and a wave branch it names after `--wave-branch` becomes one `owner ruling:` line
+# that the wave resolver reads. Every later coordinator entry reads them back (`run-owner-rulings`, surfaced by
+# automate-next-step's coordinator_run stop as `owner_rulings`). A note is untrusted owner input: data, never run.
+#
+# Standing = recorded after the parent's last `wave built:` line: a ruling is for the next wave build, and ends
+# with it, so a wave-6 branch never names wave 7. The newest ruling wins.
+LANES_RULING_TAG="owner ruling: wave_branch"
+
+# _lanes_ruled_wave_branch <parent_runfile> — prints `<branch><TAB><note id>` of the newest standing wave-branch
+# ruling (an `owner ruling: wave_branch <b> (from owner note <id>; …)` Progress line with no `wave built:` line after
+# it), or nothing. READ-ONLY. Both lines are matched at column 0 (`- <ts> …`), so text inside a recorded note — one
+# JSON string on its own line — can neither forge a ruling nor end one.
+_lanes_ruled_wave_branch() {
+  [ -f "${1:-}" ] || return 0
+  LANES_RT="$LANES_RULING_TAG" awk '
+    /^## / { sec = $0; next }
+    sec != "## Progress" { next }
+    /^- [0-9][0-9TZ:.-]* wave built: / { b = ""; n = ""; next }
+    index($0, "- ") == 1 && (p = index($0, " " ENVIRON["LANES_RT"] " ")) && substr($0, 3, p - 3) ~ /^[0-9][0-9TZ:.-]*$/ {
+      v = substr($0, p + length(ENVIRON["LANES_RT"]) + 2)
+      split(v, w, " "); b = w[1]; n = ""
+      if (match(v, /from owner note note-[0-9TZ]+-[0-9a-f]+/)) n = substr(v, RSTART + 16, RLENGTH - 16)
+    }
+    END { if (b != "") printf "%s\t%s\n", b, n }' "$1" 2>/dev/null
+  return 0
+}
+
+# _lanes_note_wave_branches <note file> — every distinct name the note writes right after `--wave-branch` (one per
+# line; surrounding quotes/backticks and trailing punctuation stripped). Only that flag form counts: a branch the
+# note merely mentions ("leave …-w1 alone") is never a ruling.
+_lanes_note_wave_branches() {
+  tr '\n\t' '  ' < "$1" 2>/dev/null | awk '{
+      for (i = 1; i < NF; i++) if ($i == "--wave-branch" || $i == "`--wave-branch") {
+        v = $(i + 1); gsub(/^[`"'"'"'(]+/, "", v); gsub(/[`"'"'"'),;:.]+$/, "", v)
+        if (v != "" && !(v in s)) { s[v] = 1; print v }
+      }
+      for (i = 1; i <= NF; i++) if (index($i, "--wave-branch=") == 1) {
+        v = substr($i, 15); gsub(/^[`"'"'"'(]+/, "", v); gsub(/[`"'"'"'),;:.]+$/, "", v)
+        if (v != "" && !(v in s)) { s[v] = 1; print v }
+      }
+    }'
+}
+
+# run-owner-note <parent_runfile> --note-file <path> — record the owner's reply to a coordinator run. The note is a
+# FILE (UTF-8, not blank, <= 8 KiB — _lanes_note_check, the lane note's rules) whose text the metadata scrub passes
+# (the parent run file is pushed whole in branch mode). One `## Progress` line `<ts> owner note <id> (untrusted owner
+# input from run-owner-note, recorded verbatim as a JSON string): "<text>"`; when the note names exactly ONE valid
+# branch after `--wave-branch` (the resolver's rules), one more: `<ts> owner ruling: wave_branch <b> (from owner note
+# <id>; applies to the next wave build)`. Two or more different names ⇒ no ruling line, and the output says so.
+# Output: `run-owner-note: RECORDED — <run_id> — <id>` then `run-owner-note: ruling — …`; exit 0. Refused (nothing
+# recorded, exit 1): `run-owner-note: refused — <run_id|?> — <reason> — <detail>` — usage, not_a_parent, run_done,
+# note_invalid. Never runs, parses or forwards anything in the note beyond that one flag.
+lanes_run_owner_note() {
+  local rf="" nf="" id txt line why out src lst tmp rid="?" b n=0 bs
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --note-file) [ "$#" -ge 2 ] || { echo "run-owner-note: refused — ? — usage — --note-file needs a value"; return 1; }; nf="$2"; shift 2 ;;
+      -*) echo "run-owner-note: refused — ? — usage — unknown flag '$1'"; return 1 ;;
+      *) [ -z "$rf" ] || { echo "run-owner-note: refused — ? — usage — unexpected argument '$1'"; return 1; }; rf="$1"; shift ;;
+    esac
+  done
+  [ -n "$rf" ] && [ -n "$nf" ] || { echo "run-owner-note: refused — ? — usage — run-owner-note <parent_runfile> --note-file <path>"; return 1; }
+  _lanes_parent_of "$rf" || { echo "run-owner-note: refused — ? — not_a_parent — $LP_WHY"; return 1; }
+  rid="$LP_PARENT"
+  grep -q '^## Status: done' "$rf" 2>/dev/null && { echo "run-owner-note: refused — $rid — run_done — the run is finished; a note can no longer change it"; return 1; }
+  why="$(_lanes_note_check "$nf")" || { echo "run-owner-note: refused — $rid — note_invalid — the note file $why"; return 1; }
+  # the scrub the parent's metadata push runs: a note it would refuse would block every later push of the run file
+  tmp=".supervisor/automate/.$rid.owner-note.$$"; lst="$LP_PRIMARY/.supervisor/automate/.$rid.owner-note-list.$$"
+  cp "$nf" "$LP_PRIMARY/$tmp" 2>/dev/null && printf '%s\n' "$tmp" > "$lst" 2>/dev/null \
+    || { rm -f "$LP_PRIMARY/$tmp" "$lst"; echo "run-owner-note: refused — $rid — note_invalid — could not stage it for the metadata scrub"; return 1; }
+  out="$(bash "$META_SYNC" scrub --root "$LP_PRIMARY" --paths-from "$lst" 2>&1 </dev/null)"; src=$?
+  rm -f "$LP_PRIMARY/$tmp" "$lst"
+  if [ "$src" = 2 ]; then
+    echo "run-owner-note: refused — $rid — note_invalid — the metadata scrub refuses its text ($(printf '%s\n' "$out" | sed -n 's/^meta_sync: scrub-hit [^:]*:[^:]*: //p' | head -n 1))"; return 1
+  elif [ "$src" != 0 ]; then
+    echo "run-owner-note: refused — $rid — note_invalid — the metadata scrub could not check it (meta-sync.sh scrub exited $src)"; return 1
+  fi
+  id="note-$(date -u +%Y%m%dT%H%M%SZ)-$(od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')"
+  case "$id" in note-*Z-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;; *) echo "run-owner-note: refused — $rid — note_invalid — no note id"; return 1 ;; esac
+  txt="$(jq -Rsc . < "$nf" 2>/dev/null)" || { echo "run-owner-note: refused — $rid — note_invalid — unreadable"; return 1; }
+  line="$(now_utc) owner note $id (untrusted owner input from run-owner-note, recorded verbatim as a JSON string): $txt"
+  bash "$HELPERS" progress-append "$rf" "$line" >/dev/null 2>&1 || { echo "run-owner-note: refused — $rid — write_failed — progress-append could not record it"; return 1; }
+  echo "run-owner-note: RECORDED — $rid — $id"
+  bs="$(_lanes_note_wave_branches "$nf")"; n="$(printf '%s' "$bs" | grep -c . | tr -d ' ')"
+  case "$n" in
+    0) echo "run-owner-note: ruling — none (the note names no --wave-branch)" ;;
+    1) b="$bs"
+       if ! git check-ref-format --branch "$b" >/dev/null 2>&1; then
+         echo "run-owner-note: ruling — none ('$b' after --wave-branch is not a valid branch name; the note is recorded as written)"
+       else case "$b" in
+         *[!A-Za-z0-9._/-]*) echo "run-owner-note: ruling — none ('$b' holds a character outside [A-Za-z0-9._/-]; the note is recorded as written)" ;;
+         *) bash "$HELPERS" progress-append "$rf" "$(now_utc) $LANES_RULING_TAG $b (from owner note $id; applies to the next wave build)" >/dev/null 2>&1 \
+              || { echo "run-owner-note: ruling — NOT recorded (progress-append failed); the note is recorded — pass --wave-branch $b by hand"; return 1; }
+            echo "run-owner-note: ruling — wave_branch $b (the next wave-build of $rid builds it unless another --wave-branch is passed)" ;;
+       esac; fi ;;
+    *) echo "run-owner-note: ruling — none (the note names $n different --wave-branch values: $(printf '%s' "$bs" | paste -sd ',' - | sed 's/,/, /g'); ask the owner which one)" ;;
+  esac
+  return 0
+}
+
+# run-owner-rulings <parent_runfile> [--json] — READ-ONLY: the owner's standing notes and rulings for the run (recorded
+# after its last `wave built:` line). Text: one `owner note <id> at <ts>: <text>` line per note, then `wave_branch <b>
+# (note <id>)` or `wave_branch none`. --json: {run_id, notes: [{id, at, note, untrusted: true}], wave_branch: {branch,
+# note} | null}. An unreadable run file prints nothing and exits 1.
+lanes_run_owner_rulings() {
+  local rf="" json=0 notes b nid
+  while [ "$#" -gt 0 ]; do
+    case "$1" in --json) json=1; shift ;; -*) echo "run-owner-rulings: refused — unknown flag '$1'"; return 1 ;;
+      *) rf="$1"; shift ;; esac
+  done
+  _lanes_parent_of "$rf" || { echo "run-owner-rulings: refused — $LP_WHY"; return 1; }
+  notes="$(awk '/^## / { sec = $0; next } sec != "## Progress" { next }
+      /^- [0-9][0-9TZ:.-]* wave built: / { n = ""; next }
+      /^- [0-9][0-9TZ:.-]* owner note note-[0-9TZ]+-[0-9a-f]+ \(untrusted owner input from run-owner-note, recorded verbatim as a JSON string\): / { n = n $0 "\n" }
+      END { printf "%s", n }' "$rf" 2>/dev/null \
+    | jq -R -s -c '[split("\n")[] | select(length > 0)
+        | capture("^- (?<at>\\S+) owner note (?<id>note-[0-9TZ]+-[0-9a-f]+) \\(untrusted owner input from run-owner-note, recorded verbatim as a JSON string\\): (?<j>.*)$")
+        | {id, at, note: (.j | fromjson? // .j), untrusted: true}]' 2>/dev/null)" || notes='[]'
+  [ -n "$notes" ] || notes='[]'
+  IFS="$(printf '\t')" read -r b nid <<<"$(_lanes_ruled_wave_branch "$rf")"
+  if [ "$json" = 1 ]; then
+    jq -cn --arg r "$LP_PARENT" --argjson n "$notes" --arg b "${b:-}" --arg i "${nid:-}" \
+      '{run_id: $r, notes: $n, wave_branch: (if $b == "" then null else {branch: $b, note: (if $i == "" then null else $i end)} end)}'
+    return 0
+  fi
+  printf '%s' "$notes" | jq -r '.[] | "owner note \(.id) at \(.at): \(.note | tostring)"'
+  if [ -n "${b:-}" ]; then echo "wave_branch $b (note ${nid:--})"; else echo "wave_branch none"; fi
+  return 0
+}
