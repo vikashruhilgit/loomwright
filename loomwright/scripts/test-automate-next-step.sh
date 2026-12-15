@@ -1761,6 +1761,73 @@ leg_coordinator() {
   done
   return 0
 }
+# leg_coordinator_wave_conflict <driver> — the live sequence of run automate-2026-12-09-005520 (2026-12-15): a host ran
+# `wave-build` as its own step; it STOPPED merge_conflict and wrote the conflict pack; the host then woke the run with a
+# plain `/automate --resume <run_id>` in a fresh session that never saw the STOPPED line. Every coordinator entry —
+# --resume --run, the bare start's Continue, --start pick — must route to the ONE next step (integrate the pack, or ask
+# AUT-CONFLICT), name the exact --resolved command, write nothing, and never hand the owner a command. A stale pack
+# (its branch gone, so wave-build would not refuse) and single-lane mode take the plain coordinator_run stop.
+leg_coordinator_wave_conflict() {
+  local drv="$1" ad s0 pk wb ws sha rf0 pk0
+  ws="$(cd "$(dirname "$drv")" && pwd)/automate-wave.sh"
+  new_scratch "$FIX/resume-glob-finalize" || { LEG_MSG="scratch"; return 1; }
+  awk '{ print } /^## Run Config$/ { print "- parallel: 3" }' "$CASE_RF" > "$CASE_RF.t" && mv "$CASE_RF.t" "$CASE_RF"
+  ad="$CASE_ROOT/.supervisor/automate"; wb="wave/$P_RUN-w1"; pk="$CASE_ROOT/.supervisor/wave-conflict/$P_RUN"
+  sha="$( cd "$CASE_ROOT" && eval "export $GIT_ENV" && git commit-tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904 -m base 2>/dev/null)" \
+    && ( cd "$CASE_ROOT" && git update-ref "refs/heads/$wb" "$sha" ) || { LEG_MSG="kept wave branch not made"; return 1; }
+  mkdir -p "$pk/files/loomwright/docs"
+  # the live pack's manifest shape (wave-build _wb_pack_write), as the stopped build left it
+  printf 'lane\tL17\npr\t1195\nsha\t%s\nitem\t.supervisor/requirements/x.md\nmsg\tMerge lane L17 (.supervisor/requirements/x.md) PR #1195\nbranch\t%s\nworktree\t/tmp/automate-wave-x/wt\nhead\t%s\nfile\tloomwright/docs/LANE_GATES.md\n' \
+    "$sha" "$wb" "$sha" > "$pk/manifest"
+  printf '<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> lane\n' > "$pk/files/loomwright/docs/LANE_GATES.md"
+  s0="$(snapshot)"
+  wc_ok() { # <step> — the route, for the step given
+    printf '%s' "$NC_OUT" | jq -e --arg s "$1" --arg ws "$ws" --arg wb "$wb" --arg pk "$pk" '.do == "done" and .status == "stopped"
+        and .stop == "coordinator_run" and .next == "wave_conflict" and .step == $s and .parallel == 3
+        and .wave_conflict.lane == "L17" and .wave_conflict.pr == 1195 and .wave_conflict.branch == $wb and .wave_conflict.pack == $pk
+        and .wave_conflict.files == ["loomwright/docs/LANE_GATES.md"] and .wave_conflict.generated == []
+        and .wave_conflict.integrate == ("bash " + $ws + " wave-build " + .run_file + " --wave-branch " + $wb + " --resolved")
+        and .wave_conflict.question == {header: "AUT-CONFLICT", options: ["Resolve with my note", "Keep parked"]}
+        and (.message | startswith("wave_conflict — wave-build STOPPED merging L17 (PR #1195) in loomwright/docs/LANE_GATES.md"))
+        and (.wave_conflict.integrate as $i | .message | contains($i)) and (.message | contains("header AUT-CONFLICT"))
+        and (.message | contains("Never run a plain wave-build"))
+        and ((.message | test("/automate --resume|run /automate|merge (the|those) (two )?(lane )?PRs")) | not)' >/dev/null 2>&1
+  }
+  p_call "$drv" --resume "$ad" --run "$P_RUN" --non-interactive --session-id "$P_SID"
+  [ "$NC_RC" = 0 ] && wc_ok rebuild || { LEG_MSG="woken --resume --run with an open pack: exit $NC_RC '${NC_OUT:0:300}' ${NC_ERR:0:160}"; return 1; }
+  [ "$s0" = "$(snapshot)" ] && ! grep -q '^lock acquire ' "$CASE_DIR/rec.log" \
+    || { LEG_MSG="the woken --resume --run route wrote .supervisor/ (the pack included) or took the run lock"; return 1; }
+  rf0="$(cksum < "$CASE_RF")"; pk0="$( (cd "$pk" && find . -type f | env LC_ALL=C sort | xargs cksum) )"
+  p_call "$drv" --resume "$ad" --session-id "$P_SID"
+  [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "ask" and .gate == "AUT-RESUME"' >/dev/null 2>&1 \
+    || { LEG_MSG="bare interactive --resume: not the AUT-RESUME ask: '${NC_OUT:0:200}'"; return 1; }
+  ns_call "$drv" --result '{"answers":["Continue"]}'
+  [ "$NC_RC" = 0 ] && wc_ok rebuild || { LEG_MSG="Continue with an open pack: exit $NC_RC '${NC_OUT:0:300}'"; return 1; }
+  ns_call "$drv" --start pick --session-id "$P_SID"
+  [ "$NC_RC" = 0 ] && wc_ok pick || { LEG_MSG="--start pick with an open pack: exit $NC_RC '${NC_OUT:0:300}'"; return 1; }
+  [ "$rf0" = "$(cksum < "$CASE_RF")" ] && [ "$pk0" = "$( (cd "$pk" && find . -type f | env LC_ALL=C sort | xargs cksum) )" ] \
+    && ! grep -q '^lock acquire ' "$CASE_DIR/rec.log" \
+    || { LEG_MSG="the Continue / --start pick route wrote the run file or the pack, or took the run lock"; return 1; }
+  # a generated-only entry is named too
+  printf 'generated\tloomwright/capabilities.json\n' >> "$pk/manifest"
+  p_call "$drv" --resume "$ad" --run "$P_RUN" --non-interactive --session-id "$P_SID"
+  printf '%s' "$NC_OUT" | jq -e '.wave_conflict.generated == ["loomwright/capabilities.json"]
+      and (.message | contains("in loomwright/docs/LANE_GATES.md, loomwright/capabilities.json"))' >/dev/null 2>&1 \
+    || { LEG_MSG="generated entry not named: '${NC_OUT:0:300}'"; return 1; }
+  # stale: the kept branch is gone ⇒ wave-build would build, so the plain stop
+  ( cd "$CASE_ROOT" && git update-ref -d "refs/heads/$wb" ) || { LEG_MSG="branch delete"; return 1; }
+  p_call "$drv" --resume "$ad" --run "$P_RUN" --non-interactive --session-id "$P_SID"
+  [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.stop == "coordinator_run" and (has("next") | not) and (has("wave_conflict") | not)
+      and (.message | startswith("coordinator_run — "))' >/dev/null 2>&1 \
+    || { LEG_MSG="stale pack (branch gone) still routed: '${NC_OUT:0:300}'"; return 1; }
+  # single-lane mode has no wave: never routed
+  ( cd "$CASE_ROOT" && git update-ref "refs/heads/$wb" "$sha" )
+  sed 's/^- parallel: 3$/- parallel: 1/' "$CASE_RF" > "$CASE_RF.t" && mv "$CASE_RF.t" "$CASE_RF"
+  p_call "$drv" --resume "$ad" --run "$P_RUN" --non-interactive --session-id "$P_SID"
+  [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.stop == "coordinator_run" and (has("next") | not) and .parallel == 1' >/dev/null 2>&1 \
+    || { LEG_MSG="single-lane run routed to a wave conflict: '${NC_OUT:0:300}'"; return 1; }
+  return 0
+}
 # leg_watch_note <driver> — per-item-loop.md §6 step 1: a LIVE `<run_id>.merge-watch` watcher of the in-flight
 # OPEN PR is noted with ONE `merge-watch noted:` line at the open-PR park (a second --start pick adds none);
 # once the watcher is dead nothing is noted. The fake watcher is a real process whose argv carries
