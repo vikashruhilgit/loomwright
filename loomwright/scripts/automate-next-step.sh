@@ -2918,7 +2918,7 @@ ns_push_retry_denied() {
 # then finishes it). It never merges the PR, never force-pushes, never asks.
 # ------------------------------------------------------------------------------------------------
 ns_base_repass_due() {
-  local br hl pv h base o r cmp ba
+  local br hl pv h base o r cmp behind
   ns_lane || return 1
   "$JQ" -e 'type == "object" and .per_pr == true' "$ROOT/.supervisor/lane.json" >/dev/null 2>&1 || return 1
   [ "$STATUS" = awaiting_merge ] || return 1
@@ -2934,10 +2934,10 @@ ns_base_repass_due() {
   [[ "$PR" =~ ^https?://[^/]+/([^/]+)/([^/]+)/pull/[0-9]+$ ]] || return 1
   o="${BASH_REMATCH[1]}"; r="${BASH_REMATCH[2]}"
   cmp="$(ns_gh api "repos/$o/$r/compare/$base...$h")"
-  ba="$(printf '%s' "$cmp" | "$JQ" -r '.behind_by // empty' 2>/dev/null)"
-  ns_count_ok "$ba" || return 1
-  [ "$ba" -gt 0 ] || return 1
-  st_set brp_base "$base"; st_set brp_behind "$ba"; st_set brp_from "$h"
+  behind="$(printf '%s' "$cmp" | "$JQ" -r '.behind_by // empty' 2>/dev/null)"
+  ns_count_ok "$behind" || return 1
+  [ "$behind" -gt 0 ] || return 1
+  st_set brp_base "$base"; st_set brp_behind "$behind"; st_set brp_from "$h"
 }
 # step: base-repass — the claim (as the drain takes it), the driver's base merge (once), ## Current back to
 # running, ONE Progress line, then ONE `base re-pass` spawn (the push list, then the drain's next round)
