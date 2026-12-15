@@ -701,6 +701,20 @@ grep -qF 'ask again with `header: "JAN-ACT"`' "$SCRIPT_DIR/../commands/janitor.m
   && [ "$(bash "$LP" catalog | awk -F'\t' '$1 == "JAN-ACT" { print $3 }')" = "(free text)" ] \
   && ok "(gh-g7ft0) control: the JAN-ACT re-ask exists, its gate is free text, and the clean tree passes it" || no "(gh-g7ft0) the free-text control is gone"
 gh_mut g7ft commands/janitor.md 'ask again with `header: "JAN-ACT"`' 'ask again with `BUDGET`' G7 'offers neither every BUDGET label'
+# G7 accepts any spelled-out or digit count in "the same <n> options" (a gate with more than five labels)
+for n in six 12; do
+  t="$(gh_tree "g7n$n")"
+  python3 - "$t/skills/supervisor-readiness/launch-pad/refine-save.md" "$n" <<'PY'
+import sys
+p, n = sys.argv[1:3]
+s = open(p, encoding="utf-8").read()
+a = "the same `LP-RULE-OVR` question with the same three options"
+if s.count(a) != 1: sys.exit(1)
+open(p, "w", encoding="utf-8").write(s.replace(a, "the same `LP-RULE-OVR` question with the same %s options" % n))
+PY
+  out="$(bash "$t/scripts/check-gate-headers.sh" 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] && [ -z "$out" ] && ok "(gh-g7n$n) \"the same $n options\" reads as the same options" || no "(gh-g7n$n) rc=$rc: $out"
+done
 bash "$CGH" --bogus >/dev/null 2>&1; rc=$?
 [ "$rc" -eq 2 ] && ok "(gh3) an unknown argument is a usage error (exit 2)" || no "(gh3) rc=$rc"
 bash "$CGH" --root "$ROOT/gh-none" >/dev/null 2>&1; rc=$?

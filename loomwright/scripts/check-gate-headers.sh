@@ -33,7 +33,7 @@
 #   G7  an imperative re-ask in the prose (`ask again` / `ask ONE follow-up question`, opening its clause, a
 #       `- ` / `* ` bullet or a `1. ` item; `Ask` capitalised too) names,
 #       in that clause, the gate it asks (a catalog code) and, unless the gate is free text, quotes every one of
-#       its catalog labels or says it offers `the same options` (`same <n> options`, `same labels`). Why: the
+#       its catalog labels or says it offers `the same options` (`same <n> options`, <n> a number word up to twelve or digits; `same labels`). Why: the
 #       G3 site of a gate already quotes its labels, so a bare "ask again" in it read clean while the re-ask was
 #       left to the model — Studio card #188 (2026-12-14) re-asked LP-RULE-OVR with `honor-rule` dropped, the
 #       Manager's catalog match refused it, and the card reached the owner.
@@ -130,7 +130,7 @@ for path in prose + emitters:
 # G7 — the clause runs from the last `.`/`;`/`⇒` boundary before the re-ask to the next `;` or sentence end
 # boundaries: line start (also after a `- ` / `* ` bullet or a `1. ` number), `:` `;` `,` `⇒`, a sentence end, `**`
 REASK = re.compile(r'(?:^\s*(?:[-*]\s+|\d+\.\s+)?|[:;,\u21d2]\s*|\.\s+|\*\*\s*)([Aa]sk again|[Aa]sk ONE follow-up question)\b')
-SAME = re.compile(r'\bsame (?:(?:two|three|four|five|\d) )?(?:options|labels)\b')
+SAME = re.compile(r'\bsame (?:(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+) )?(?:options|labels)\b')
 for path in prose:
     rel = os.path.relpath(path, root)
     with open(path, encoding="utf-8") as fh:
