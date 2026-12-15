@@ -83,8 +83,9 @@
 #            last reported — silences only that identical line); the watcher keeps
 #            watching for the merge. Any other cause, or no line ⇒ no check
 #            polling at all (today's behavior).
-#   AUTO-RESUME (single-lane mode only): after a closeout that got past its guards, when this run file is
-#            a single-lane lane's (lane.json `"single_lane": true`), it runs `automate-auto-resume.sh fire
+#   AUTO-RESUME (single-lane and per-PR mode only): after a closeout that got past its guards, when this
+#            run file is a single-lane lane's (lane.json `"single_lane": true`) or a per-PR lane's
+#            (`"per_pr": true`, the profile's `wave: off`), it runs `automate-auto-resume.sh fire
 #            <parent run file> --trigger wave_closed --pr <pr_url>` — that script decides whether the parent
 #            run continues (skills/automate-loop/lanes.md §"Auto-resume"); LOOMWRIGHT_AUTO_RESUME_ARM=0 skips it.
 # It never merges, pushes, approves or reruns anything, never picks/RUNs a
@@ -485,11 +486,13 @@ esc_recheck() {
   return 0
 }
 
-# single_lane_parent — the PARENT run file when this run file is a single-lane lane's (its checkout's
-# .supervisor/lane.json carries "single_lane": true and names the primary and the parent run); else nothing.
+# single_lane_parent — the PARENT run file when this run file is a single-lane or per-PR lane's (its
+# checkout's .supervisor/lane.json carries "single_lane": true or "per_pr": true and names the primary and
+# the parent run); else nothing. A per-PR lane's merge closes its own item, so the parent continues: it
+# closes the lane out, re-passes the other ready lanes on the new base and starts the next item.
 single_lane_parent() {
   local lj="${root:-$rf_dir/../..}/.supervisor/lane.json" p r
-  "$JQ" -e '.single_lane == true' "$lj" >/dev/null 2>&1 || return 0
+  "$JQ" -e '.single_lane == true or .per_pr == true' "$lj" >/dev/null 2>&1 || return 0
   p="$("$JQ" -r '.primary // empty' "$lj" 2>/dev/null)"; r="$("$JQ" -r '.parent_run_id // empty' "$lj" 2>/dev/null)"
   [ -n "$p" ] && [ -n "$r" ] && [ -f "$p/.supervisor/automate/$r.md" ] && printf '%s' "$p/.supervisor/automate/$r.md"
   return 0

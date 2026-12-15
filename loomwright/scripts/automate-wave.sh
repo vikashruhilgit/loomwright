@@ -17,6 +17,8 @@
 # wave PR into the base stays the owner's):
 #   0. single    a parent whose `## Run Config` carries `- parallel: 1` (single-lane mode, no wave) ⇒
 #                `wave-build: refused — single-lane mode (no wave PR)`, exit 1, nothing read or created.
+#                Per-PR mode (`- wave_mode: off`, the automation profile's `wave: off`) is refused the same
+#                way: `wave-build: refused — per-PR mode (wave_mode: off — …)`.
 #   1. resolve   _lanes_wave_resolve (automate-lanes.sh): the wave's lanes in planner order (`## Current`
 #                `- wave: <k> | items: …`, else the lane-table order), each lane PR's head sha and state
 #                (`gh pr view <pr> --json headRefOid,state`), the base (resolve-base-branch.sh;
@@ -452,6 +454,9 @@ wave_build() {
   # 0. single-lane mode (`## Run Config` `- parallel: 1`): there is no wave — each lane parks
   # awaiting_merge on its own PR — so nothing is built and nothing is created.
   if _lanes_single_parent "$rf"; then _wb_refuse "single-lane mode (no wave PR)"; fi
+  # per-PR mode (`## Run Config` `- wave_mode: off`, the profile's `wave: off`): each lane parks on its own
+  # PR and is merged on its own, so there is no wave to build either.
+  if _lanes_wave_off "$rf"; then _wb_refuse "per-PR mode (wave_mode: off — no wave PR; each lane PR merges on its own)"; fi
   # --resolved needs the pack a conflict STOP wrote — checked first, so it names the pack whatever else is missing
   local pk=""
   if [ "$resolved" = 1 ]; then

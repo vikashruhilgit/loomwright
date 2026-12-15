@@ -29,9 +29,14 @@
 #   ignore_checks      JSON array of check names               [[]]   (stored, not yet read)
 #   required_checks    JSON array of check names               [[]]   (stored, not yet read)
 #   auto_gates         true | false                            [true] (stored, not yet read)
+#   wave               on | off                                [on]
 #   A check name is a string with a non-space character and no control character. The three
 #   "not yet read" keys are stored and reported; the drain, the gate and gate-auto.sh still read
 #   .supervisor/config.json for them. `coordinator_model` and `cheap` are per-run choices, not keys.
+#   `wave` is read once per `/automate --parallel N` run (N > 1), by its FIRST lane-create: `on` builds one
+#   wave PR per wave (wave-build) and writes nothing; `off` is recorded on the parent's `## Run Config` as
+#   `- wave_mode: off (source: profile)` and parks each lane on its own PR (skills/automate-loop/lanes.md
+#   "Per-PR mode"). A run already started keeps its mode: no `wave_mode` line means wave mode.
 #
 # SUBCOMMANDS
 #   get <repo_root> [<key> [--value]]
@@ -96,7 +101,7 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ME="automation-profile"
-AP_KEYS="merge after_merge cleanup required_reviews trust_unprotected ignore_checks required_checks auto_gates"
+AP_KEYS="merge after_merge cleanup required_reviews trust_unprotected ignore_checks required_checks auto_gates wave"
 AP_NOTE='(not yet read: the drain, gate and gate-auto read .supervisor/config.json for this key)'
 AP_LOCK=""
 TAB="$(printf '\t')"
@@ -109,13 +114,14 @@ usage_die() {
 
 # The value rules, once, in jq — `get` validates a stored entry and `set` a new value with them.
 AP_JQ_DEFS='
-def ap_keys: ["merge","after_merge","cleanup","required_reviews","trust_unprotected","ignore_checks","required_checks","auto_gates"];
+def ap_keys: ["merge","after_merge","cleanup","required_reviews","trust_unprotected","ignore_checks","required_checks","auto_gates","wave"];
 def ap_is_key($k): ap_keys | any(. == $k);
 def ap_name_ok: type == "string" and test("\\S") and (explode | any(.[]; . < 32 or . == 127) | not);
 def ap_valid($k):
   if $k == "merge" then . == "never" or . == "ask" or . == "auto"
   elif $k == "after_merge" then . == "stop" or . == "continue"
   elif $k == "cleanup" then . == "ask" or . == "auto"
+  elif $k == "wave" then . == "on" or . == "off"
   elif $k == "required_reviews" then type == "number" and . == floor and . >= 0 and . <= 999
   elif $k == "trust_unprotected" or $k == "auto_gates" then type == "boolean"
   elif $k == "ignore_checks" or $k == "required_checks" then type == "array" and all(.[]; ap_name_ok)
@@ -141,6 +147,7 @@ ap_default() {
     trust_unprotected) printf 'false' ;;
     ignore_checks|required_checks) printf '[]' ;;
     auto_gates) printf 'true' ;;
+    wave) printf 'on' ;;
   esac
 }
 
@@ -313,7 +320,7 @@ ap_unlock() { [ -z "$AP_LOCK" ] || rm -f "$AP_LOCK" 2>/dev/null; AP_LOCK=""; }
 ap_value_json() {
   local k="$1" raw="$2" j
   case "$k" in
-    merge|after_merge|cleanup) j="$(jq -cn --arg v "$raw" '$v')" || return 1 ;;
+    merge|after_merge|cleanup|wave) j="$(jq -cn --arg v "$raw" '$v')" || return 1 ;;
     required_reviews) [[ "$raw" =~ ^(0|[1-9][0-9]{0,2})$ ]] || return 1; j="$raw" ;;
     trust_unprotected|auto_gates) case "$raw" in true|false) j="$raw" ;; *) return 1 ;; esac ;;
     ignore_checks|required_checks)
@@ -431,6 +438,7 @@ ap_value_rule() {
     merge) printf 'never|ask|auto' ;;
     after_merge) printf 'stop|continue' ;;
     cleanup) printf 'ask|auto' ;;
+    wave) printf 'on|off' ;;
     required_reviews) printf 'an integer 0..999' ;;
     trust_unprotected|auto_gates) printf 'true|false' ;;
     ignore_checks|required_checks) printf 'a JSON array of check names, e.g. ["ci"]' ;;

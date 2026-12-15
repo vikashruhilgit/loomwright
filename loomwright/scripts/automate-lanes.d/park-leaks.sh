@@ -1,6 +1,7 @@
 # lane-park [--root <dir>] — READ-ONLY: the READY park a run in <root> writes. Exactly one line, exit 0:
 # `awaiting_merge` when <root>/.supervisor/lane.json is absent (not a lane — the sequential park) or
-# carries `"single_lane": true`; `ready_for_release` when lane.json is present without it, or is
+# carries `"single_lane": true` or `"per_pr": true` (per-PR mode, the profile's `wave: off`: each lane
+# parks on its own PR); `ready_for_release` when lane.json is present without either, or is
 # unreadable / not a JSON object (fail toward the park that arms no watcher and waits for the
 # coordinator). <root> defaults to the current checkout's top level (lane-info's default).
 lanes_park() {
@@ -9,7 +10,7 @@ lanes_park() {
   [ -n "$root" ] || root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
   local j="$root/.supervisor/lane.json"
   if [ ! -e "$j" ]; then echo awaiting_merge; return 0; fi
-  if jq -e 'type == "object" and .single_lane == true' "$j" >/dev/null 2>&1; then echo awaiting_merge
+  if jq -e 'type == "object" and (.single_lane == true or .per_pr == true)' "$j" >/dev/null 2>&1; then echo awaiting_merge
   else echo ready_for_release; fi
   return 0
 }

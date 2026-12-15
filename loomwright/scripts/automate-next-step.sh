@@ -877,7 +877,7 @@ ns_fresh() { [ "$INLINE" != 1 ]; }
 ns_tail_lines() {
   ns_section '## Progress' | awk '
     { l = $0; sub(/^- /, "", l); x = l; sub(/^[^ ]+ /, "", x)
-      if (x ~ /^(owned drain started|drain (READY|ESCALATED)|fix-now re-drain (READY|ESCALATED)|push retry re-drain (READY|ESCALATED)|settle re-drain (READY|ESCALATED)|validation re-drain (READY|ESCALATED))/ || l ~ /^(owned drain started|drain (READY|ESCALATED))/) n = 0
+      if (x ~ /^(owned drain started|drain (READY|ESCALATED)|fix-now re-drain (READY|ESCALATED)|push retry re-drain (READY|ESCALATED)|settle re-drain (READY|ESCALATED)|base re-pass re-drain (READY|ESCALATED)|validation re-drain (READY|ESCALATED))/ || l ~ /^(owned drain started|drain (READY|ESCALATED))/) n = 0
       else line[++n] = $0 }
     END { for (i = 1; i <= n; i++) print line[i] }'
 }
@@ -1521,7 +1521,7 @@ ns_last_picked() { # "<ts>\t<item>" of the last `picked` line in ## Progress
 ns_last_drain_marker() {
   ns_section '## Progress' | while IFS= read -r l; do
     l="$(ns_strip_ts "${l#- }")"
-    case "$l" in "ran /autonomous"*|"owned drain started"*|"drain READY"*|"drain ESCALATED"*|"drain superseded_by_merge"*|"fix-now re-drain READY"*|"fix-now re-drain ESCALATED"*|"push retry re-drain READY"*|"push retry re-drain ESCALATED"*|"settle re-drain READY"*|"settle re-drain ESCALATED"*|"validation re-drain READY"*|"validation re-drain ESCALATED"*) printf '%s\n' "$l" ;; esac
+    case "$l" in "ran /autonomous"*|"owned drain started"*|"drain READY"*|"drain ESCALATED"*|"drain superseded_by_merge"*|"fix-now re-drain READY"*|"fix-now re-drain ESCALATED"*|"push retry re-drain READY"*|"push retry re-drain ESCALATED"*|"settle re-drain READY"*|"settle re-drain ESCALATED"*|"base re-pass re-drain READY"*|"base re-pass re-drain ESCALATED"*|"validation re-drain READY"*|"validation re-drain ESCALATED"*) printf '%s\n' "$l" ;; esac
   done | tail -n 1
 }
 ns_last_start_ts() { # the timestamp of the last `owned drain started` line
@@ -1703,6 +1703,7 @@ ns_claim_retry() {
     fix-now) printf '%s' "the fix-now re-drain is not retried: its finding(s) stay undecided until the next PICK follows them up, and --resume re-parks the open PR" ;;
     push-retry) printf '%s' "--resume once it is free: RECONCILE takes the claim again before the push retry" ;;
     settle) printf '%s' "--resume once it is free: RECONCILE takes the claim again before the settle re-drain" ;;
+    base-repass) printf '%s' "--resume once it is free: RECONCILE takes the claim again before the base re-pass" ;;
     *) printf '%s' "--resume once it is free" ;;
   esac
 }
@@ -2608,6 +2609,8 @@ ns_reconcile_open() { # the PR reads OPEN (or unreadable — reconcile-item's sa
   if ns_settle_ready_due; then NEXT=settle-ready; return 0; fi
   # a head-tied escalated park whose head an owner fix moved, no drain yet at the new head: the drain's next round
   if ns_settle_moved_due; then NEXT=settle; return 0; fi
+  # per-PR mode: a READY park whose base moved since (another lane merged) takes the new base and re-drains
+  if ns_base_repass_due; then NEXT=base-repass; return 0; fi
   ns_open_pr_park   # §8: an open PR blocks PICK
 }
 # ------------------------------------------------------------------------------------------------
@@ -2891,6 +2894,112 @@ ns_push_retry_denied() {
   ns_claim_finish ""
   ns_release
   ns_emit_park push-retry "the push retry of $PR was refused ($why) — parked escalated push_failed; fix commit $l is still on the checkout, unpushed. Clear the refusal, then --resume retries the push"
+}
+# ------------------------------------------------------------------------------------------------
+# RECONCILE's base re-pass — per-PR mode's merge queue (the automation profile's `wave: off`; lanes.md
+# "Per-PR mode"). A lane of a `wave_mode: off` run parks each READY item `awaiting_merge` on its own PR, and the
+# lanes merge one by one. Once one merges, every other ready PR was checked against an older base: it takes the
+# new base and passes CI and review again before it may merge. The coordinator's `lane-base-check` names each
+# such lane and resumes it (`lane-launch --resume-run`); this route is that resume. Due ONLY when all hold
+# (anything unreadable ⇒ not due, the terminal open-PR park as before):
+#   - this checkout is a lane whose .supervisor/lane.json carries `"per_pr": true` (never a sequential run, a
+#     single lane or a wave lane: their base moves are the owner's, or the wave PR's);
+#   - ## Current reads `status: awaiting_merge` with owned_drain_result READY and a branch;
+#   - the checkout is ON that branch, and ONE `gh pr view --json state,headRefOid,baseRefName` reads the PR
+#     OPEN with its head = the checkout's HEAD (nothing unpushed, nothing newer) and a base;
+#   - GitHub's compare of <base>...<head> reads `behind_by` > 0 (never mergeStateStatus).
+# The base merge is the DRIVER's own, deterministic: `git fetch origin <base>`, then `git merge --no-ff
+# origin/<base>` on the item's branch. A conflict is never resolved here: `git merge --abort` restores the
+# branch and the item parks `escalated` (cause `other`, a `base re-pass conflict:` line naming the files) for the
+# owner. A clean merge goes on to ONE `base re-pass` spawn: the guarded push list (refold, claim assert, the
+# finalize-gate marker, the plain push) and, once pushed, the drain's next round on the new head; its DRAIN
+# report goes through drain-result and GATE as any re-drain, so the item re-parks awaiting_merge only when CI
+# and review pass again at that head. A refused push re-parks escalated push_failed (RECONCILE's push retry
+# then finishes it). It never merges the PR, never force-pushes, never asks.
+# ------------------------------------------------------------------------------------------------
+ns_base_repass_due() {
+  local br hl pv h base o r cmp ba
+  ns_lane || return 1
+  "$JQ" -e 'type == "object" and .per_pr == true' "$ROOT/.supervisor/lane.json" >/dev/null 2>&1 || return 1
+  [ "$STATUS" = awaiting_merge ] || return 1
+  case "$BRANCH" in ''|null) return 1 ;; esac
+  [ "$(ns_kv "$(ns_section '## Current' | grep -m1 '^- owned_drain_started: ' || true)" owned_drain_result)" = READY ] || return 1
+  br="$(git -C "$ROOT" symbolic-ref -q --short HEAD 2>/dev/null)"; [ "$br" = "$BRANCH" ] || return 1
+  hl="$(git -C "$ROOT" rev-parse -q --verify HEAD 2>/dev/null)"; [[ "$hl" =~ ^[0-9a-f]{40}$ ]] || return 1
+  pv="$(ns_gh pr view "$PR" --json state,headRefOid,baseRefName)"
+  [ "$(printf '%s' "$pv" | "$JQ" -r '.state // empty' 2>/dev/null)" = OPEN ] || return 1
+  h="$(printf '%s' "$pv" | "$JQ" -r '.headRefOid // empty' 2>/dev/null)"; [ "$h" = "$hl" ] || return 1
+  base="$(printf '%s' "$pv" | "$JQ" -r '.baseRefName // empty' 2>/dev/null)"
+  git check-ref-format --branch "$base" >/dev/null 2>&1 || return 1
+  [[ "$PR" =~ ^https?://[^/]+/([^/]+)/([^/]+)/pull/[0-9]+$ ]] || return 1
+  o="${BASH_REMATCH[1]}"; r="${BASH_REMATCH[2]}"
+  cmp="$(ns_gh api "repos/$o/$r/compare/$base...$h")"
+  ba="$(printf '%s' "$cmp" | "$JQ" -r '.behind_by // empty' 2>/dev/null)"
+  ns_count_ok "$ba" || return 1
+  [ "$ba" -gt 0 ] || return 1
+  st_set brp_base "$base"; st_set brp_behind "$ba"; st_set brp_from "$h"
+}
+# step: base-repass — the claim (as the drain takes it), the driver's base merge (once), ## Current back to
+# running, ONE Progress line, then ONE `base re-pass` spawn (the push list, then the drain's next round)
+ns_base_repass() {
+  local base from ba tip l files x inv
+  base="$(st brp_base)"; from="$(st brp_from)"; ba="$(st brp_behind)"
+  [ -n "$base" ] && [ -n "$from" ] || { ns_err "base-repass: no recorded base / PR head — nothing written"; NS_RC=2; return 1; }
+  ns_cheap || return 1
+  ns_claim_gate base-repass take; case "$?" in 0) ;; 3) return 0 ;; *) return 1 ;; esac
+  if [ "$(st once_brp_merge)" != true ]; then
+    git -C "$ROOT" fetch -q origin "$base" </dev/null 2>/dev/null \
+      || { ns_err "base-repass: git fetch origin $base failed — nothing written; --resume retries"; NS_RC=2; return 1; }
+    tip="$(git -C "$ROOT" rev-parse -q --verify "refs/remotes/origin/$base" 2>/dev/null)"
+    [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || { ns_err "base-repass: origin/$base unreadable after the fetch — nothing written"; NS_RC=2; return 1; }
+    if ! git -C "$ROOT" merge --no-ff --no-edit -m "Merge origin/$base into $BRANCH (base re-pass)" "refs/remotes/origin/$base" </dev/null >/dev/null 2>&1; then
+      files="$(git -C "$ROOT" diff --name-only --diff-filter=U 2>/dev/null | head -n 5 | paste -sd ',' - | sed 's/,/, /g')"
+      git -C "$ROOT" merge --abort >/dev/null 2>&1
+      st_set brp_tip "$tip"; st_set brp_files "${files:-unknown files}"
+      NEXT=base-repass-conflict; return 0
+    fi
+    l="$(git -C "$ROOT" rev-parse -q --verify HEAD 2>/dev/null)"
+    st_set brp_local "$l"; st_set brp_tip "$tip"; st_set once_brp_merge true
+  fi
+  l="$(st brp_local)"; tip="$(st brp_tip)"
+  ns_once once_brp_cur ns_call_writer current-set "$RF" --item "$ITEM" --status running --pause-reason null || return 1
+  ns_status running || return 1
+  ns_once once_brp_line ns_progress "$(ns_ts) base re-pass: $PR was ready at $from, $ba commit(s) behind $base — merged origin/$base ($tip) as $l; pushing through the guarded path, then the drain's next round" || return 1
+  ns_refresh
+  ns_drain_reset; st_set drain_kind baserepass; st_set drain_started_at "$(ns_ts)"; st_set drain_head_sha "$l"
+  st_set item "$ITEM"; st_set pr "$PR"
+  inv="/review-pr $PR --until-mergeable --no-auto-postmortem"
+  ns_claim_on && inv="$inv --claim-outer --claim-holder $CLAIM_H"
+  [ "$CHEAP" = 1 ] && inv="$inv --cheap"
+  x="$("$JQ" -cn --arg b "$BRANCH" --arg l "$l" --arg h "$from" --arg base "$base" --arg i "$inv" --arg refold "$HERE/release-refold.sh" \
+      --arg marker "bash $HERE/guard-finalize-publish.sh write-marker --if-live" \
+      --arg assert "$(ns_claim_on && printf 'bash %s assert %s' "$NS_CLAIM_SH" "$PR")" '{what: "base re-pass", branch: $b,
+      local_sha: $l, pr_head_sha: $h, base: $base,
+      push: (["bash " + $refold] + (if $assert == "" then [] else [$assert] end) + [$marker, "git push origin HEAD:" + $b]),
+      drain_invocation: $i,
+      then: ("the driver merged origin/" + $base + " into " + $b + " (" + $l + "); run each push line as its own plain Bash call, in order, in this checkout; never a force push, never a workaround if one is refused. Refused or failed (the write-marker line refusing included) ⇒ stop and --result {\"pushed\": false, \"push_failed\": \"<the refusing line, one line>\"} (the driver parks escalated push_failed). Pushed ⇒ run the drain_invocation inline (the drain'"'"'s next round at the new head), then --result with its DRAIN report: {\"review_heal_result\": <the verbatim terminal REVIEW_HEAL_RESULT text> (or \"review_heal_result_file\"), \"head_sha\": <the pushed head>, \"ready_sha\": <the head it ended READY on>} — or {\"no_terminal_block\": true}. The driver writes the pinned re-drain lines and runs GATE")}')"
+  ns_emit spawn base-repass "$x"
+  # the persisted default for a no-result call only: a --result is routed by the `pending_what = "base re-pass"`
+  # branch of the dispatch below (DRAIN report ⇒ drain-result, a refused push ⇒ push-retry-denied)
+  st_set prt_local "$l"
+  NEXT=push-retry-denied
+}
+# step: base-repass-conflict — the base merge conflicted: the merge was aborted (the branch is as it was, nothing
+# pushed), the item parks escalated `other` with ONE line naming the base, its tip and the conflicted files; the
+# watcher only when none is live, the lock released. The conflict is the owner's: resolve it on the PR branch
+ns_base_repass_conflict() {
+  local base tip files from
+  base="$(st brp_base)"; tip="$(st brp_tip)"; files="$(st brp_files)"; from="$(st brp_from)"
+  ns_status paused || return 1
+  ns_once once_brc_cur ns_call_writer current-set "$RF" --item "$ITEM" --status escalated --pr "$PR" --branch "$BRANCH" --pause-reason escalated || return 1
+  ns_once once_brc_esc ns_call_writer current-escalation "$RF" --cause other --sha "$from" || return 1
+  ns_once once_brc_line ns_progress "$(ns_ts) base re-pass conflict: $PR — merging origin/$base ($tip) into $BRANCH conflicts in $files; merge aborted, nothing pushed; parked escalated (base_conflict) — resolve it on the PR branch" || return 1
+  ns_refresh
+  ns_once once_brc_notify ns_notify escalated "PR $PR ESCALATED — it no longer merges cleanly with $base ($files conflict after another lane merged); resolve the conflict on $BRANCH — do not merge $PR as it is"
+  ns_watch
+  ns_claim_finish ""
+  ns_release
+  ns_emit_park base-repass "merging origin/$base into $BRANCH conflicts in $files — the merge was aborted and nothing was pushed; parked escalated (base_conflict). Resolve the conflict on the PR branch; its merge watcher closes the item out once you merge it"
 }
 # ns_claim_gate_due — 0 when the running item is the run-level claim park gate-eval's assert left behind: pause_reason
 # claimed / claim_unreadable, owned_drain_result READY, a recorded `- ready_sha:` line, auto-merge mode, the claim
@@ -4162,6 +4271,7 @@ ns_drain_start_line() { # <first|fixnow> <pr> — the pinned start line, unless 
   [ "$1" = fixnow ] && tag=" (fix-now re-drain)"
   [ "$1" = pushretry ] && tag=" (push retry)"
   [ "$1" = settle ] && tag=" (settle re-drain)"
+  [ "$1" = baserepass ] && tag=" (base re-pass)"
   [ "$1" = validation ] && tag=" (validation run)"
   ns_progress "$ts owned drain started$tag — /review-pr $2 --until-mergeable --no-auto-postmortem @ $h"
 }
@@ -4222,6 +4332,8 @@ ns_drain_result() {
     line="$(ns_ts) push retry re-drain $dec (${tr:-unknown}, ${rounds:-0} rounds, ${fc:-0} fix cycles)"
   elif [ "$kind" = settle ]; then
     line="$(ns_ts) settle re-drain $dec (${tr:-unknown}, ${rounds:-0} rounds, ${fc:-0} fix cycles)"
+  elif [ "$kind" = baserepass ]; then
+    line="$(ns_ts) base re-pass re-drain $dec (${tr:-unknown}, ${rounds:-0} rounds, ${fc:-0} fix cycles)"
   elif [ "$kind" = validation ]; then
     line="$(ns_ts) validation re-drain $dec (${tr:-unknown}, ${rounds:-0} rounds, ${fc:-0} fix cycles)"
   else
@@ -5522,6 +5634,8 @@ ns_dispatch() {
     reconcile-status) ns_reconcile_status ;;
     push-retry) ns_push_retry ;;
     push-retry-denied) ns_push_retry_denied ;;
+    base-repass) ns_base_repass ;;
+    base-repass-conflict) ns_base_repass_conflict ;;
     settle) ns_settle ;;
     settle-ready) ns_settle_ready ;;
     trail-gate) ns_trail_gate ;;
@@ -5775,6 +5889,16 @@ elif [ "$pending_do" = spawn ] && [ "$pending_what" = "validation run" ]; then
 elif [ "$pending_do" = spawn ] && [ "$pending_what" = "settle re-drain" ]; then
   ns_is_drain_report "$RESULT" || ns_die2 "--result does not answer the settle re-drain spawn: send its DRAIN report — nothing written"
   ns_check_drain_report "$RESULT"; ns_take_drain_report "$RESULT"; st_set drain_kind settle; NEXT=drain-result
+elif [ "$pending_do" = spawn ] && [ "$pending_what" = "base re-pass" ]; then
+  # RECONCILE's base re-pass: refused push ⇒ the escalated push_failed park; pushed ⇒ the drain's DRAIN report
+  if ns_is_drain_report "$RESULT"; then
+    ns_check_drain_report "$RESULT"; ns_take_drain_report "$RESULT"; st_set drain_kind baserepass; NEXT=drain-result
+  else
+    PRT_WHY="$(rj "$RESULT" push_failed)"
+    printf '%s' "$RESULT" | "$JQ" -e '.pushed == false' >/dev/null 2>&1 && [ -n "$PRT_WHY" ] && ns_one_line "$PRT_WHY" && [ "${#PRT_WHY}" -le 500 ] \
+      || ns_die2 "--result does not answer the base re-pass spawn: send {\"pushed\": false, \"push_failed\": \"<one line>\"} or the drain's DRAIN report — nothing written"
+    st_set prt_why "$PRT_WHY"; st_set prt_local "$(st brp_local)"; NEXT=push-retry-denied
+  fi
 elif [ "$pending_do" = spawn ] && [ "$pending_what" = "push retry" ]; then
   # RECONCILE's push retry: refused ⇒ the re-park; pushed ⇒ the drain's next round's DRAIN report
   if ns_is_drain_report "$RESULT"; then

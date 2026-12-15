@@ -372,6 +372,58 @@ EOF
   return 0
 }
 
+# lane-base-check <parent_runfile> — READ-ONLY, per-PR mode's merge queue (the automation profile's
+# `wave: off`; lanes.md "Per-PR mode"). Once a lane PR merges, every other lane parked `awaiting_merge`
+# was made ready against an older base: it must take the new base and pass CI and review again before it
+# may merge. For each lane `lane-status` reads `awaiting_merge` with a PR, ONE `gh pr view <pr> --json
+# headRefOid` and ONE GitHub compare (`gh api repos/<o>/<r>/compare/<base>...<head>`, its `behind_by` —
+# never mergeStateStatus) print
+#   `lane-base-check: re-pass — <lane> <pr> is <k> commit(s) behind <base> — lane-launch <lane_dir>
+#    --owner-command '<cmd>' --resume-run <lane run_id>`   (the coordinator runs it under the owner's command;
+#    the lane's own RECONCILE merges the base, pushes through the guarded path, re-runs its drain, re-parks)
+#   `lane-base-check: current — <lane> <pr> contains <base>`
+#   `lane-base-check: unknown — <lane> <pr>: <why>`        (nothing to run; the next check reads again)
+# then ONE `lane-base-check: <n> to re-pass` line. A run not in per-PR mode prints ONE `lane-base-check:
+# skipped — …` line (its wave PR integrates the lanes). Never fetches, merges, pushes or launches.
+# Exit 0; 1 when the parent run file is refused.
+lanes_base_check() {
+  local rf="${1:-}" doc base tab lane path run state pr head o r cmp ba n=0
+  [ -n "$rf" ] && [ "$#" -le 1 ] || die "usage: lane-base-check <parent_runfile>"
+  _lanes_parent_of "$rf" || { echo "lane-base-check: refused — $LP_WHY"; return 1; }
+  rf="$LP_PRIMARY/.supervisor/automate/$LP_PARENT.md"
+  if ! _lanes_wave_off "$rf"; then
+    echo "lane-base-check: skipped — not per-PR mode (## Run Config has no wave_mode: off): the wave PR integrates the lanes"; return 0
+  fi
+  if ! base="$(_lanes_base_of "$LP_PRIMARY" 2>&1)"; then
+    echo "lane-base-check: unknown — the base branch is unresolved (${base%%$'\n'*})"; echo "lane-base-check: 0 to re-pass"; return 0
+  fi
+  tab="$(printf '\t')"
+  doc="$(bash "$SELF" lane-status "$rf" --json 2>/dev/null </dev/null)"
+  if ! jq -e '(.lanes | type) == "array"' >/dev/null 2>&1 <<<"$doc"; then
+    echo "lane-base-check: unknown — lane-status --json unreadable"; echo "lane-base-check: 0 to re-pass"; return 0
+  fi
+  while IFS="$tab" read -r lane path run state pr; do
+    [ -n "$lane" ] || continue
+    [ "$state" = awaiting_merge ] || continue
+    if [[ ! "$pr" =~ ^https?://[^/]+/([^/]+)/([^/]+)/pull/[0-9]+$ ]]; then
+      echo "lane-base-check: unknown — $lane ${pr:--}: no PR recorded"; continue
+    fi
+    o="${BASH_REMATCH[1]}"; r="${BASH_REMATCH[2]}"
+    head="$(cd "$LP_PRIMARY" && "$LANES_GH" pr view "$pr" --json headRefOid --jq .headRefOid 2>/dev/null </dev/null)"
+    [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "lane-base-check: unknown — $lane $pr: its head is unreadable"; continue; }
+    cmp="$(cd "$LP_PRIMARY" && "$LANES_GH" api "repos/$o/$r/compare/$base...$head" 2>/dev/null </dev/null)"
+    ba="$(jq -r '.behind_by // empty' <<<"$cmp" 2>/dev/null)"
+    case "$ba" in ''|*[!0-9]*) echo "lane-base-check: unknown — $lane $pr: the compare with $base is unreadable"; continue ;; esac
+    if [ "$ba" -gt 0 ]; then
+      n=$((n + 1))
+      echo "lane-base-check: re-pass — $lane $pr is $ba commit(s) behind $base — lane-launch $path --owner-command '<cmd>' --resume-run $run"
+    else
+      echo "lane-base-check: current — $lane $pr contains $base"
+    fi
+  done < <(jq -r '.lanes[] | [.lane, .path, .run_id, .state, (.pr // "")] | @tsv' <<<"$doc" 2>/dev/null)
+  echo "lane-base-check: $n to re-pass"
+}
+
 # _lanes_wave_resolve <parent_runfile> [<wave branch>] — the ONE wave resolver. `wave-plan` (below) and
 # automate-wave.sh's `wave-build` (which sources this file) both read the wave through it, so the
 # printed plan and the executed build can never disagree on the lanes, their order, the head shas, the
