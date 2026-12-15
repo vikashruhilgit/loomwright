@@ -741,6 +741,22 @@ out="$(wb "$RFD" --wave-branch wave/locked-wt)"; rc=$?
 check "W12m a dead build whose worktree is locked ⇒ refused with the AUT-REBUILD ask, exit 1, refs and worktrees untouched" \
   "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c "^wave-build: refused — local branch wave/locked-wt already exists and is not a dead wave-build's (its worktree $KW is locked) — nothing changed; $(amb_line "$RFD" wave/locked-wt-r2)\$" | tr -d ' '):$(refs_state):$([ -d "$KW" ] && echo kept)" "1:1:$R0:kept"
 git -C "$P" worktree unlock "$KW"; drop_local "$KW" wave/locked-wt
+# (h) a same-named local branch with unrelated history (an orphan): no merge-base with origin/main ⇒ refused, untouched
+OTREE="$(git -C "$P" mktree </dev/null)"; OSHA="$(git -C "$P" commit-tree "$OTREE" -m "orphan root" </dev/null)"
+git -C "$P" branch wave/orphan "$OSHA"; R0="$(refs_state)"
+out="$(wb "$RFD" --wave-branch wave/orphan)"; rc=$?
+check "W12n a local wave branch of unrelated history (orphan) ⇒ refused with the AUT-REBUILD ask, exit 1, untouched" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c "^wave-build: refused — local branch wave/orphan already exists and is not a dead wave-build's (it shares no history with origin/main) — nothing changed; $(amb_line "$RFD" wave/orphan-r2)\$" | tr -d ' '):$(refs_state)" "1:1:$R0"
+git -C "$P" branch -D wave/orphan >/dev/null
+# (i) the reclaim itself fails (git branch -D refused: the ref is locked by another git) ⇒ refused reclaim_failed,
+# exit 1, naming the failure; the branch stays and nothing is built
+out="$(STUB_CI_RC=143 wb "$RFD" --wave-branch wave/reclaim-fail)"; KW="$(kept_wt "$out")"
+RLOCK="$P/.git/refs/heads/wave/reclaim-fail.lock"; : > "$RLOCK"; NC0="$(ncreate)"
+ev_on; out="$(wb "$RFD" --wave-branch wave/reclaim-fail)"; rc=$?; ev_off
+check "W12o a reclaim whose git branch -D fails ⇒ refused naming it, exit 1, one fail reclaim_failed event, no PR, nothing on origin, the branch kept" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c '^wave-build: refused — reclaiming the dead build on wave/reclaim-fail failed: git branch -D wave/reclaim-fail failed: ' | tr -d ' '):$(ev_got):$(( $(ncreate) - NC0 )):$(origin_has wave/reclaim-fail):$(git -C "$P" rev-parse -q --verify refs/heads/wave/reclaim-fail >/dev/null && echo kept)" \
+  "1:1:automate-wave/wave-build/fail/reclaim_failed:0:no:kept"
+rm -f "$RLOCK"; git -C "$P" branch -D wave/reclaim-fail >/dev/null 2>&1; rm -rf "$(dirname "$KW")"
 check "W12j no forbidden gh call in W12" "$(cat "$T/gh/FORBIDDEN" 2>/dev/null)" ""
 
 # ---- W9: the base comes from resolve-base-branch.sh (AC2 / AC9) -------------------------------------
