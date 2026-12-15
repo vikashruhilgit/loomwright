@@ -1501,7 +1501,8 @@ main() {
     lane-convert-ready) exec bash "$(dirname "$0")/automate-lanes.sh" "$cmd" "$@" ;;
     lane-info|lane-park|init-check|pick-guard|branch-check) exec bash "$(dirname "$0")/automate-lanes.sh" "$cmd" "$@" ;;
     lane-status|lane-feed|lane-readiness|lane-drain-check|validation-gate|validation-runnable|lane-park-notify|lane-wait|phase-check|phase-launch|phase-wait|phase-answer) exec bash "$(dirname "$0")/automate-lanes.sh" "$cmd" "$@" ;;
-    fleet-closeout|wave-plan|run-owner-note|run-owner-rulings) exec bash "$(dirname "$0")/automate-lanes.sh" "$cmd" "$@" ;;
+    fleet-closeout|wave-plan) exec bash "$(dirname "$0")/automate-lanes.sh" "$cmd" "$@" ;;
+    run-owner-note|run-owner-rulings) exec bash "$(dirname "$0")/automate-lanes.sh" "$cmd" "$@" ;;
     # The wave-branch writer — the sibling automate-wave.sh, the fourth carve-out.
     wave-build) exec bash "$(dirname "$0")/automate-wave.sh" "$cmd" "$@" ;;
     ""|-h|--help)
