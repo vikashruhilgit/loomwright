@@ -177,8 +177,8 @@ fi
 
 # the Retry loop pseudocode gates the spawn on the cap line, never computes it and spawns anyway
 loopblk="$(awk '/^loop:$/{on=1} on{print} on && /spawn_plan_reviewer\(/{exit}' "$LP_DIR/plan-review.md" 2>/dev/null)"
-if printf '%s\n' "$loopblk" | grep -q 'if cap starts with "exhausted":' \
-   && printf '%s\n' "$loopblk" | grep -q 'spawn nothing'; then
+if grep -q 'if cap starts with "exhausted":' <<<"$loopblk" \
+   && grep -q 'spawn nothing' <<<"$loopblk"; then
   ok "P plan-review.md Retry loop skips the spawn when the cap prints exhausted"
 else
   no "P plan-review.md Retry loop does not gate spawn_plan_reviewer on the cap"
