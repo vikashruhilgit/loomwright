@@ -46,7 +46,20 @@
 #       `automation_profile_no_slug — …` or `automation_profile_store_unavailable — …`. It goes first
 #       on stdout, or to stderr in the --value form (so stdout stays the bare value). A missing file
 #       or no entry for the repo is not an advisory: an unset repo just reads its defaults.
+#   get --json [<repo_root>]
+#       The same resolve as `get` (default <repo_root>: the cwd), as ONE JSON object on stdout — the
+#       form a host reads (the cockpit report `automation-profile.get`, docs/cockpit.json):
+#       {"schema_version": 1, "repo": "<owner/repo>"|null, "advisory": "<the one advisory line>"|null,
+#        "keys": {"<key>": {"value": <typed>, "source": "profile"|"default", "not_yet_read": true|false}, …}}
+#       one entry per key in the order above, each value typed (number, boolean, array or string).
+#       Same fail-toward-safe defaults and advisory text; never writes; exit 0 (2 on a usage error).
+#       jq unavailable ⇒ the constant object {"schema_version":1,"error":"jq unavailable"}, exit 0.
 #   set <repo_root> <key>=<value>… --by setup|studio|owner
+#   set --key <key> --value <value> [--key <key> --value <value>]… --by setup|studio|owner
+#       A first argument that begins with `-` makes the repo root the cwd (`.`). A `--key <key>
+#       --value <value>` pair is one <key>=<value> (validated and refused the same way, so a bad
+#       key or value is exit 1, never 2); a --value with no --key before it, a --key not followed by
+#       its --value, or a --key with nothing after it is a usage error. The two forms may be mixed.
 #       Values: the enum words, a decimal integer, true|false, or a JSON array for the two check lists.
 #       Every argument is validated before anything is read or written. A refusal prints ONE stderr
 #       line `automation_profile_refused <key|--by|slug|store> — <why>`, exits 1 and writes nothing
@@ -90,7 +103,7 @@ TAB="$(printf '\t')"
 
 usage_die() {
   printf '%s: usage error: %s\n' "$ME" "$1" >&2
-  printf '%s: usage: automation-profile.sh get <repo_root> [<key> [--value]] | set <repo_root> <key>=<value>... --by setup|studio|owner | warn <repo_root> [--offline]\n' "$ME" >&2
+  printf '%s: usage: automation-profile.sh get <repo_root> [<key> [--value]] | get --json [<repo_root>] | set <repo_root> <key>=<value>... --by setup|studio|owner | set --key <key> --value <value>... --by setup|studio|owner | warn <repo_root> [--offline]\n' "$ME" >&2
   exit 2
 }
 
@@ -227,28 +240,55 @@ ap_resolve() {
   esac
 }
 
-# ap_value <key> — prints `<value>\t<source>` from the resolved entry (defaults unless AP_STATE is ok).
+# ap_value <key> [--json] — prints `<value>\t<source>` from the resolved entry (defaults unless AP_STATE is
+# ok). The value is its text form (a string bare, anything else as JSON); --json: compact typed JSON.
 ap_value() {
-  local k="$1" v
+  local k="$1" f=ap_text v
+  [ "${2:-}" != --json ] || f=tojson
   if [ "$AP_STATE" = ok ]; then
-    v="$(printf '%s' "$AP_ENTRY" | jq -r --arg k "$k" "$AP_JQ_DEFS"'if has($k) then .[$k] | ap_text else empty end' 2>/dev/null)"
+    v="$(printf '%s' "$AP_ENTRY" | jq -r --arg k "$k" "$AP_JQ_DEFS"'if has($k) then .[$k] | '"$f"' else empty end' 2>/dev/null)"
     if [ -n "$v" ]; then printf '%s\tprofile' "$v"; return 0; fi
   fi
-  printf '%s\tdefault' "$(ap_default "$k")"
+  v="$(ap_default "$k")"
+  [ "$f" = ap_text ] || v="$(ap_value_json "$k" "$v")"
+  printf '%s\tdefault' "$v"
 }
+
+# ap_not_yet_read <key> — 0 for the keys that are stored and reported but not yet read (see KEYS).
+ap_not_yet_read() { case "$1" in ignore_checks|required_checks|auto_gates) return 0 ;; esac; return 1; }
 
 ap_line() {
   local k="$1" vs v src
   vs="$(ap_value "$k")"; v="${vs%"$TAB"*}"; src="${vs##*"$TAB"}"
-  case "$k" in
-    ignore_checks|required_checks|auto_gates) printf '%s: %s (source: %s) %s\n' "$k" "$v" "$src" "$AP_NOTE" ;;
-    *) printf '%s: %s (source: %s)\n' "$k" "$v" "$src" ;;
-  esac
+  if ap_not_yet_read "$k"; then printf '%s: %s (source: %s) %s\n' "$k" "$v" "$src" "$AP_NOTE"
+  else printf '%s: %s (source: %s)\n' "$k" "$v" "$src"; fi
+}
+
+# cmd_get_json [<repo_root>] — `get --json`: the resolved profile as ONE JSON object (see SUBCOMMANDS).
+# Every value enters the document through --arg / --argjson, never a shell-built JSON string.
+cmd_get_json() {
+  local root="." keys='{}' k vs nyr repo adv
+  [ $# -le 1 ] || usage_die "get --json takes at most one <repo_root>"
+  [ $# -eq 0 ] || root="$1"
+  if ! jq_works; then printf '{"schema_version":1,"error":"jq unavailable"}\n'; return 0; fi
+  ap_resolve "$root"
+  for k in $AP_KEYS; do
+    vs="$(ap_value "$k" --json)"
+    nyr=false; ! ap_not_yet_read "$k" || nyr=true
+    keys="$(printf '%s' "$keys" | jq -c --arg k "$k" --argjson v "${vs%"$TAB"*}" --arg s "${vs##*"$TAB"}" --argjson n "$nyr" \
+      '. + {($k): {value: $v, source: $s, not_yet_read: $n}}')" \
+      || { printf '{"schema_version":1,"error":"the profile could not be encoded"}\n'; return 0; }
+  done
+  repo=""; ! ap_slug_ok "$AP_SLUG" || repo="$AP_SLUG"
+  adv="$AP_ADVISORY"
+  jq -n --arg repo "$repo" --arg adv "$adv" --argjson keys "$keys" \
+    '{schema_version: 1, repo: (if $repo == "" then null else $repo end), advisory: (if $adv == "" then null else $adv end), keys: $keys}'
 }
 
 cmd_get() {
   local root="" key="" bare=0 k vs
   [ $# -ge 1 ] || usage_die "get needs <repo_root>"
+  [ "$1" != --json ] || { shift; cmd_get_json "$@"; return 0; }
   root="$1"; shift
   if [ $# -ge 1 ]; then key="$1"; shift; ap_is_key "$key" || usage_die "unknown key: $(one_line "$key") (keys: $AP_KEYS)"; fi
   if [ $# -ge 1 ]; then [ "$1" = --value ] || usage_die "unknown argument: $(one_line "$1")"; bare=1; shift; fi
@@ -287,14 +327,24 @@ ap_value_json() {
 cmd_set() {
   local root="" by="" by_given=0 patch='{}' arg k raw j seen=" " dir slug f lock tries cur new changes ts line
   [ $# -ge 1 ] || usage_die "set needs <repo_root>"
-  root="$1"; shift
+  # a first argument that is a flag (`set --key … --value … --by …`, the host form) ⇒ the root is the cwd
+  case "$1" in -*) root="." ;; *) root="$1"; shift ;; esac
   jq_works || refuse store "jq is unavailable or broken, so nothing can be validated or written"
-  local pairs=0
+  local pairs=0 pk="" pk_open=0 width
   while [ $# -gt 0 ]; do
-    arg="$1"
+    arg="$1"; width=1
+    # a --key pair is only ever completed by the very next --value
+    if [ "$pk_open" -eq 1 ] && [ "$arg" != --value ]; then
+      usage_die "--key $(one_line "$pk") must be followed by --value <value>"
+    fi
     case "$arg" in
       --by) [ $# -ge 2 ] || refuse --by "--by needs a value (setup|studio|owner)"; by="$2"; by_given=1; shift 2; continue ;;
       --by=*) by="${arg#--by=}"; by_given=1; shift; continue ;;
+      --key) [ $# -ge 2 ] || usage_die "--key needs a <key> and then --value <value>"; pk="$2"; pk_open=1; shift 2; continue ;;
+      --value)
+        [ "$pk_open" -eq 1 ] || usage_die "--value needs a --key <key> right before it"
+        [ $# -ge 2 ] || usage_die "--value needs a <value>"
+        k="$pk"; raw="$2"; pk_open=0; width=2 ;;
       -*) usage_die "unknown flag: $(one_line "$arg")" ;;
       *=*) k="${arg%%=*}"; raw="${arg#*=}" ;;
       *) refuse "$(one_line "$arg")" "not a <key>=<value> pair" ;;
@@ -308,8 +358,9 @@ cmd_set() {
     j="$(ap_value_json "$k" "$raw")" || refuse "$k" "invalid value $(one_line "$raw") ($(ap_value_rule "$k"))"
     patch="$(printf '%s' "$patch" | jq -c --arg k "$k" --argjson v "$j" '.[$k] = $v')" || refuse "$k" "could not be encoded"
     pairs=$((pairs + 1))
-    shift
+    shift "$width"
   done
+  [ "$pk_open" -eq 0 ] || usage_die "--key $(one_line "$pk") has no --value"
   [ "$pairs" -gt 0 ] || usage_die "set needs at least one <key>=<value>"
   [ "$by_given" -eq 1 ] || refuse --by "missing: name who sets this (setup|studio|owner)"
   case "$by" in setup|studio|owner) ;; *) refuse --by "$(one_line "$by") is not one of setup|studio|owner" ;; esac

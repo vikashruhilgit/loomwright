@@ -33,6 +33,8 @@
 #       deleting one gate's branch cannot hide behind the Critical Rules summary or the flag table.
 #       The RESUME gate names `resume_requires_flag_non_interactive` (skill, command, inventory) and
 #       the withdrawn auto-continue status `resume_continued_non_interactive` appears on no surface;
+#       the AUT-EXISTING gate names `existing_work_non_interactive` (intake.md, the command's
+#       `"<prompt>"` row, its inventory row);
 #       Launch Pad also names `save_requires_flag_non_interactive` (no flag ⇒ no save), so the
 #       flag must be DELIVERED: autonomous-loop PLAN forwards `--non-interactive` to the inlined
 #       Launch Pad only under `--non-interactive-fallback`, separate from the four-flag /supervisor
@@ -288,6 +290,19 @@ done
 gate_has_status "(g) commands/automate.md bare row" "$AUTO_CMD" 'no_source_non_interactive'
 gate_has_status "(g) commands/automate.md bare row" "$AUTO_CMD" 'resume_requires_flag_non_interactive'
 gate_has_status "(g) ARCHITECTURE_CONTRACTS.md RESUME row" "$ARCH" 'resume_requires_flag_non_interactive'
+# AUT-EXISTING (prompt intake found existing work): its can't-ask stop is named on the split file that
+# runs it, the command's "<prompt>" row and the inventory row (read by name, not via the assembled index).
+gate_has_status "(g) skills/automate-loop/intake.md Existing work" "$PLUGIN_ROOT/skills/automate-loop/intake.md" 'existing_work_non_interactive'
+prompt_row_ex="$(grep -E '^\| `"<prompt>"` \|' "$AUTO_CMD" | head -1 || true)"
+case "$prompt_row_ex" in
+  *'existing_work_non_interactive'*) ok "(g) commands/automate.md \"<prompt>\" row names its can't-ask status \`existing_work_non_interactive\`" ;;
+  *) no "(g) commands/automate.md \"<prompt>\" row does not name \`existing_work_non_interactive\`" ;;
+esac
+arch_ex_row="$(grep -F '(`AUT-EXISTING`, human-only)' "$ARCH" | head -1 || true)"
+case "$arch_ex_row" in
+  *'existing_work_non_interactive'*) ok "(g) ARCHITECTURE_CONTRACTS.md AUT-EXISTING row names its can't-ask status \`existing_work_non_interactive\`" ;;
+  *) no "(g) ARCHITECTURE_CONTRACTS.md AUT-EXISTING row does not name \`existing_work_non_interactive\`" ;;
+esac
 # The withdrawn auto-continue branch (a can't-ask path that substituted for --resume) must not come
 # back on any surface. Captured, not piped into grep -q (pipefail-safe).
 auto_continue_hits="$(grep -rlF -- 'resume_continued_non_interactive' "$PLUGIN_ROOT/agents" "$PLUGIN_ROOT/commands" "$PLUGIN_ROOT/skills" "$PLUGIN_ROOT/docs" 2>/dev/null || true)"

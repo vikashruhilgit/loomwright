@@ -376,7 +376,7 @@ bash "$HERE/fixtures/automate-loop-split/assemble.sh" "$HERE/../docs/result-sche
 # an empty operand on every bash; 20-standalone-guard's SG3 pins it.
 cd() { if [ "$#" -ge 1 ] && [ -z "$1" ]; then echo "cd: empty directory operand (a fixture path is unset)" >&2; return 1; fi; builtin cd "$@"; }
 TAH_D="$HERE/test-automate-helpers.d"
-TAH_PARTS="01-config 02-runfile 03-intake 04-resume 05-gate-eval-harness 05-gate-eval 06-gate-eval-tail 06b-overlap-gate 22-required-reviews 07-rules-gate 08-learning-emit 09-brief-repair 10-reconcile-status 11-ceiling 12-meta 13-plan-waves 14-escalation 15-lane-seams 16-queue-gates 17-right-size 18-backlog-fixture 18-backlog 18b-backlog-stamp 19-followup 20-standalone-guard 21-closeout-settle"
+TAH_PARTS="01-config 02-runfile 03-intake 04-resume 05-gate-eval-harness 05-gate-eval 06-gate-eval-tail 06b-overlap-gate 22-required-reviews 07-rules-gate 08-learning-emit 09-brief-repair 10-reconcile-status 11-ceiling 12-meta 13-plan-waves 14-escalation 15-lane-seams 16-queue-gates 17-right-size 18-backlog-fixture 18-backlog 18b-backlog-stamp 19-followup 20-standalone-guard 21-closeout-settle 23-intake-lookup"
 TAH_PREREQ="05-gate-eval:05-gate-eval-harness 06-gate-eval-tail:05-gate-eval-harness 06b-overlap-gate:05-gate-eval-harness 22-required-reviews:05-gate-eval-harness 07-rules-gate:05-gate-eval-harness 18-backlog:18-backlog-fixture 18b-backlog-stamp:18-backlog-fixture"
 tah_prereq() { local e; for e in $TAH_PREREQ; do [ "${e%%:*}" = "$1" ] && echo "${e#*:}"; done; }
 # A part that does not parse would make `.` fail, skip every leg in it and leave the suite green, which
@@ -415,7 +415,7 @@ tah_have="$(grep -E '^tah_run |\. "\$TAH_D/' "${BASH_SOURCE[0]}")"
 # leg: every part in exactly one group, a sibling
 # per group >= 2. One process ran every part in 437 s on a quiet CI runner and timed out at 900 s on a
 # loaded wave build (2026-12-11).
-TAH_GROUPS="1=01-config,02-runfile,03-intake,04-resume,05-gate-eval-harness,05-gate-eval,06-gate-eval-tail,06b-overlap-gate,22-required-reviews,07-rules-gate 2=08-learning-emit,09-brief-repair,10-reconcile-status,11-ceiling,12-meta,13-plan-waves,14-escalation,15-lane-seams,16-queue-gates 3=17-right-size,18-backlog-fixture,18-backlog 4=18b-backlog-stamp,19-followup,20-standalone-guard,21-closeout-settle"
+TAH_GROUPS="1=01-config,02-runfile,03-intake,04-resume,05-gate-eval-harness,05-gate-eval,06-gate-eval-tail,06b-overlap-gate,22-required-reviews,07-rules-gate 2=08-learning-emit,09-brief-repair,10-reconcile-status,11-ceiling,12-meta,13-plan-waves,14-escalation,15-lane-seams,16-queue-gates 3=17-right-size,18-backlog-fixture,18-backlog 4=18b-backlog-stamp,19-followup,20-standalone-guard,21-closeout-settle,23-intake-lookup"
 . "$HERE/part-groups-lib.sh"   # pg_select; pg_tick: each part's wall time in the log
 case "${1:-}" in
   ''|--group|--all) pg_select "$HERE/test-automate-helpers.sh" "$TAH_PARTS" "$TAH_GROUPS" "$@" || exit 1
@@ -488,6 +488,7 @@ tah_run 18b-backlog-stamp && . "$TAH_D/18b-backlog-stamp.sh"
 tah_run 19-followup && . "$TAH_D/19-followup.sh"
 tah_run 20-standalone-guard && . "$TAH_D/20-standalone-guard.sh"
 tah_run 21-closeout-settle && . "$TAH_D/21-closeout-settle.sh"
+tah_run 23-intake-lookup && . "$TAH_D/23-intake-lookup.sh"
 # >>> runner-only
 pg_tick
 if [ -n "$TAH_ONLY" ]; then rm -rf "$SPLIT_D"; fi
@@ -508,6 +509,16 @@ GE_BODY_CKSUM="2633348532 41701"
 ge_got="$(awk '/^gate_eval\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$HERE/automate-helpers.sh" | cksum | tr -s ' \t' ' ')"
 if [ "$ge_got" = "$GE_BODY_CKSUM" ]; then ok "gate_eval() body unchanged (cksum $GE_BODY_CKSUM)"
 else no "gate_eval() body changed: cksum '$ge_got', pinned '$GE_BODY_CKSUM'"; fi
+# The intake family's --help segment, on every run (each group, each part selection, no argument): the $H bundle's
+# --help holds fixtures/automate-helpers-help/intake.golden whole and in order, so a dropped `#:  intake-lookup`
+# line turns any run of this suite red. (test-automate-helpers-dispatch.sh compares the real dispatcher's whole
+# --help with every segment golden.)
+ih_gold="$(cat "$HERE/fixtures/automate-helpers-help/intake.golden" 2>/dev/null)"
+ih_help="$(bash "$H" --help 2>/dev/null)"
+case "$ih_help" in
+  *"$ih_gold"*) if [ -n "$ih_gold" ]; then ok "--help carries intake.golden whole (intake-lookup included)"; else no "intake.golden is empty or unreadable"; fi ;;
+  *) no "--help does not carry intake.golden whole (a dropped or changed \`#:  \` line in automate-helpers.d/intake.sh?)" ;;
+esac
 
 echo
 echo "RESULT: $pass passed, $fail failed"

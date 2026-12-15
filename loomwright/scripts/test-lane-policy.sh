@@ -23,6 +23,10 @@
 #   (mut)  MUTATION CONTROL — decide with the policy check removed honours a human-only code ⇒ (dc7) FAILS
 #   (aw)   AUT-WAIVE (the validation-unrun waiver) is human-only and decide answers human under a policy
 #          naming it; MUTATION CONTROL — the row flipped to `allowed` ⇒ (aw1) FAILS
+#   (ex)   AUT-EXISTING (prompt intake found existing work) is human-only with its five labels, in
+#          LANE_GATES.md, refused by wave-set and answered human by decide under a policy naming it
+#          (the name_only ask, Reuse · Start new · Stop, included);
+#          MUTATION CONTROL — flipped to `allowed` ⇒ (ex1) and (ex3) FAIL
 #   (sc)   LP-SCOPE (the outside-Touches question) is human-only, in LANE_GATES.md, refused by wave-set and
 #          answered human by decide under a policy naming it; MUTATION CONTROL — flipped to `allowed` ⇒ (sc1) FAILS
 #   (ov)   AUT-OVERLAP (the coordinator's lane scope re-gate) is human-only with its four labels and in
@@ -488,6 +492,46 @@ if [ -s "$MUT_AW" ] && ! cmp -s "$LP" "$MUT_AW" && bash -n "$MUT_AW" 2>/dev/null
   fi
 else
   no "(aw2) the AUT-WAIVE mutation did not land cleanly (empty / identical / bash -n failed / hunk missing)"
+fi
+
+# ============================================================================
+echo "== (ex) AUT-EXISTING — prompt intake found existing work: human-only, never policy-answered =="
+# automate-finds-existing-work: intake-lookup found a ticket's in-flight, done, name-only, ambiguous or unreadable
+# work before /product-owner wrote a story. Resume / Reuse / Use a listed match / Start new / Stop is the owner's call.
+EX_CANON='{"AUT-EXISTING":"Stop"}'
+jq -n --argjson a "$EX_CANON" --arg s "$(_t_sha "$EX_CANON")" '{policy_sha: $s, sources: [], answers: $a}' > "$ROOT/pol-ex.json"
+Q_EX="$(q1 AUT-EXISTING '["Resume","Use a listed match","Start new","Stop"]')"
+Q_EXN="$(q1 AUT-EXISTING '["Reuse","Start new","Stop"]')"   # the name_only ask (owner ruling 2026-12-15)
+# ex_check <lane-policy script> — 0 iff AUT-EXISTING's catalog row is human-only with its exact labels AND
+# decide answers `human` for the coded AUT-EXISTING questions (in_flight / ambiguous, and name_only) under a policy naming it.
+ex_check() {
+  [ "$(bash "$1" catalog 2>/dev/null | awk -F'\t' '$1 == "AUT-EXISTING" { print $1 "\t" $2 "\t" $3 }')" \
+      = "AUT-EXISTING${TAB}human-only${TAB}Resume?|Reuse?|Use a listed match?|Start new|Stop" ] \
+    && [ "$(bash "$1" decide "$Q_EX" --policy-json "$ROOT/pol-ex.json" 2>/dev/null)" = "human" ] \
+    && [ "$(bash "$1" decide "$Q_EXN" --policy-json "$ROOT/pol-ex.json" 2>/dev/null)" = "human" ]
+}
+# ex_ws_refused <lane-policy script> <tag> — 0 iff wave-set refuses AUT-EXISTING=Stop (exit 1, no wave file).
+ex_ws_refused() {
+  local rf="$ROOT/ex-$2-run.md" r
+  printf '# Automate Run: ex-%s-run\n\n## Progress\n' "$2" > "$rf"
+  LOOMWRIGHT_LANE_POLICY_HELPERS="$SCRIPT_DIR/automate-helpers.sh" bash "$1" wave-set "$rf" 'AUT-EXISTING=Stop' >/dev/null 2>&1; r=$?
+  [ "$r" -eq 1 ] && [ ! -e "$ROOT/ex-$2-run.wave-policy.json" ]
+}
+ex_check "$LP" && ok "(ex1) AUT-EXISTING is human-only ('Resume?|Reuse?|Use a listed match?|Start new|Stop') and decide answers human under a policy naming it (name_only's Reuse ask too)" \
+  || no "(ex1) AUT-EXISTING is not human-only, or decide auto-answered it: catalog=[$(bash "$LP" catalog | grep '^AUT-EXISTING')] decide=[$(bash "$LP" decide "$Q_EX" --policy-json "$ROOT/pol-ex.json" 2>/dev/null)]"
+grep -qF '| `AUT-EXISTING` | human-only | `Resume?` · `Reuse?` · `Use a listed match?` · `Start new` · `Stop` |' "$MD" \
+  && ok "(ex2) LANE_GATES.md's generated table carries the AUT-EXISTING row" || no "(ex2) AUT-EXISTING row missing from $MD"
+ex_ws_refused "$LP" real && ok "(ex3) wave-set refuses AUT-EXISTING=Stop (human-only), nothing written" || no "(ex3) wave-set accepted AUT-EXISTING=Stop"
+# Mutation control (the brief's pin): flip AUT-EXISTING's policy to `allowed` ⇒ (ex1) and (ex3) must FAIL.
+MUT_EX="$ROOT/lane-policy.mut-ex.sh"
+sed '/_lp_row AUT-EXISTING /s/human-only/allowed/' "$LP" > "$MUT_EX"
+if [ -s "$MUT_EX" ] && ! cmp -s "$LP" "$MUT_EX" && bash -n "$MUT_EX" 2>/dev/null && grep -qF '_lp_row AUT-EXISTING allowed ' "$MUT_EX"; then
+  if ex_check "$MUT_EX"; then no "(ex4) REFUTED: AUT-EXISTING flipped to allowed still passes (ex1) — the pin is vacuous"
+  else ok "(ex4) CONFIRMED: AUT-EXISTING flipped to allowed fails (ex1) — the pin is load-bearing"; fi
+  if ex_ws_refused "$MUT_EX" mut; then no "(ex5) REFUTED: AUT-EXISTING flipped to allowed is still refused by wave-set — (ex3) is vacuous"
+  else ok "(ex5) CONFIRMED: AUT-EXISTING flipped to allowed is accepted by wave-set — (ex3) is load-bearing"; fi
+else
+  no "(ex4) the AUT-EXISTING mutation did not land cleanly"
 fi
 
 # ============================================================================

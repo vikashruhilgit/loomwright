@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "repo": "owner/repo",
+  "advisory": null,
+  "keys": {
+    "merge": {
+      "value": "ask",
+      "source": "default",
+      "not_yet_read": false
+    },
+    "after_merge": {
+      "value": "stop",
+      "source": "default",
+      "not_yet_read": false
+    },
+    "cleanup": {
+      "value": "ask",
+      "source": "default",
+      "not_yet_read": false
+    },
+    "required_reviews": {
+      "value": 0,
+      "source": "default",
+      "not_yet_read": false
+    },
+    "trust_unprotected": {
+      "value": false,
+      "source": "default",
+      "not_yet_read": false
+    },
+    "ignore_checks": {
+      "value": [],
+      "source": "default",
+      "not_yet_read": true
+    },
+    "required_checks": {
+      "value": [],
+      "source": "default",
+      "not_yet_read": true
+    },
+    "auto_gates": {
+      "value": true,
+      "source": "default",
+      "not_yet_read": true
+    }
+  }
+}
