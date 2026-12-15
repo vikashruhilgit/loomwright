@@ -3,7 +3,7 @@
 #:  resolve-folder   <dir>                              # §2 list *.md not done and not proposed|parked
 #:  resolve-backlog  <backlog.md>                       # §2 dependency-ordered items honoring done/✅ markers AND the referenced file's own ## Status: done stamp (is_done); dir-fallback path also skips proposed|parked, per is_not_ready
 #:  queue-confirm    <source> <n> <limit> | --lane-backlog  # §2 "--limit N" gate AUT-QUEUE: `skip — backlog queue <n> ≤ limit <limit>` for a backlog source whose Queue is not longer than --limit (owner decision D1), `skip — lane backlog …` with --lane-backlog, else `ask` (folder/prompt, n > limit, a non-integer, an unknown source: fail toward asking); exit 0 (a missing argument, or any positional beside --lane-backlog, 1)
-#:  intake-lookup    "<prompt>"                         # §2 prompt source, before /product-owner: READ-ONLY lookup of the prompt's leftmost ticket key ([A-Z][A-Z0-9]+-[0-9]+, whole token) in the file names (case-insensitive) and first `# ` headings (case-sensitive) of .supervisor/requirements/*.md (never _BACKLOG-*) and .supervisor/jobs/{pending,in-progress,done,failed}/*.md; one `match: <kind> <state> <path>` line per match, then ONE `intake-lookup: no key|none|reuse <path>|in_flight <path>|done <path>|ambiguous|unreadable — <why>` verdict line (all but `no key` end ` (ticket <KEY>)`); writes nothing; exit 0 (a missing prompt or a 2nd argument, 1)
+#:  intake-lookup    "<prompt>"                         # §2 prompt source, before /product-owner: READ-ONLY lookup of the prompt's leftmost ticket key ([A-Z][A-Z0-9]+-[0-9]+, whole token) in the file names (case-insensitive) and first `# ` headings (case-sensitive) of .supervisor/requirements/*.md (never _BACKLOG-*) and .supervisor/jobs/{pending,in-progress,done,failed}/*.md; one `match: <kind> <state> heading|name <path>` line per match (`name` = the file name only), then ONE `intake-lookup: no key|none|reuse <path>|name_only <path>|in_flight <path>|done <path>|ambiguous|unreadable — <why>` verdict line (done is checked before reuse; a live requirement matched by name only is name_only, never reuse) (all but `no key` end ` (ticket <KEY>)`); writes nothing; exit 0 (a missing prompt or a 2nd argument, 1)
 
 # resolve-folder <dir> — every *.md NOT marked "## Status: done" and not
 # "## Status: proposed|parked" (sorted).
@@ -163,8 +163,13 @@ resolve_backlog_dir() {
 # - A candidate matches when the key is a whole token (not preceded by [A-Za-z0-9], not followed by
 #    [0-9], so ENT-104 never matches ENT-10442) in its file NAME, case-insensitively, or in its first
 #    `# ` heading line, case-sensitively. The body is never read for the key.
-# - Each match prints `match: <kind> <state> <path>`, sorted by path. A job's state is its folder;
-#    a requirement's state is `_il_req_state`'s.
+# - Each match prints `match: <kind> <state> <where> <path>`, sorted by path. A job's state is its
+#    folder; a requirement's state is `_il_req_state`'s. <where> is `heading` when the first heading
+#    holds the key, else `name` (the file name only). The leftmost key can be a technical token
+#    (UTF-8, CVE-2024 from CVE-2024-12345) that a file name holds by chance, so a `name` match is
+#    never reused silently (owner ruling 2026-12-15). The path is the LAST field of each internal
+#    row, so a tab in a file name stays inside the path; a MATCHING name that holds a newline cannot
+#    be printed on one line, so it is `unreadable` (a non-matching one is ignored).
 # - Then ONE verdict line, the first rule that holds:
 #     unreadable — <why>   a directory (or a parent of one) that exists but is not a listable
 #                          directory, or a candidate that is not a readable regular file
@@ -173,8 +178,11 @@ resolve_backlog_dir() {
 #     in_flight <path>     exactly one live job (live requirements beside it are listed only)
 #     ambiguous            two or more live requirements, or one whose state is not
 #                          pending / ready / none (an unrecognised stamp fails toward asking)
-#     reuse <path>         exactly one live requirement, state pending / ready / none
-#     done <path>          the first done requirement or jobs/done brief, in path order
+#     done <path>          the first done requirement or jobs/done brief, in path order —
+#                          checked BEFORE reuse, so a done match beside a live requirement asks
+#     name_only <path>     exactly one live requirement, matched by its file name only
+#     reuse <path>         exactly one live requirement, state pending / ready / none, its
+#                          first heading holding the key
 #     none                 nothing else (jobs/failed briefs and proposed / parked
 #                          requirements are listed as context only)
 #    each followed by ` (ticket <KEY>)`. Exit 0 on every verdict; anything but exactly one
@@ -218,8 +226,9 @@ _il_dir_check() {
 }
 intake_lookup() {
   [ "$#" -eq 1 ] || die 'intake-lookup: usage: intake-lookup "<prompt>"'
-  local key re d p c f base hd kind st why="" rows="" tab nlj=0 lj="" nlr=0 nlo=0 lr="" dn=""
-  tab="$(printf '\t')"
+  local key re d p c f base hd kind st wh why="" rows="" tab nl nlj=0 lj="" nlr=0 nlo=0 lr="" lrw="" dn=""
+  tab="$(printf '\t')"; nl='
+'
   key="$(env LC_ALL=C awk 'match($0, /[A-Z][A-Z0-9]+-[0-9]+/) { print substr($0, RSTART, RLENGTH); exit }' <<<"${1-}")"
   if [ -z "$key" ]; then echo "intake-lookup: no key"; return 0; fi
   re="(^|[^A-Za-z0-9])${key}($|[^0-9])"
@@ -251,26 +260,30 @@ intake_lookup() {
       if [ ! -r "$f" ]; then [ -n "$why" ] || why="$f is not readable"; continue; fi
       hd="$(env LC_ALL=C awk '/^# / { print; exit }' "$f" 2>/dev/null)" \
         || { [ -n "$why" ] || why="$f is not readable"; continue; }
-      if env LC_ALL=C grep -qiE -- "$re" <<<"$base" \
-         || { [ -n "$hd" ] && env LC_ALL=C grep -qE -- "$re" <<<"$hd"; }; then
-        if [ "$d" = .supervisor/requirements ]; then
-          kind=requirement
-          st="$(_il_req_state "$f")" || { [ -n "$why" ] || why="$f is not readable"; continue; }
-        else kind=job; st="${d##*/}"; fi
-        rows="$rows$f$tab$kind$tab$st
+      if [ -n "$hd" ] && env LC_ALL=C grep -qE -- "$re" <<<"$hd"; then wh=heading
+      elif env LC_ALL=C grep -qiE -- "$re" <<<"$base"; then wh=name
+      else continue; fi
+      case "$f" in
+        *"$nl"*) [ -n "$why" ] || why="a matching file name in $d holds a newline"; continue ;;
+      esac
+      if [ "$d" = .supervisor/requirements ]; then
+        kind=requirement
+        st="$(_il_req_state "$f")" || { [ -n "$why" ] || why="$f is not readable"; continue; }
+      else kind=job; st="${d##*/}"; fi
+      # the path LAST: `read` gives its last name the rest of the line, tabs in a file name included
+      rows="$rows$kind$tab$st$tab$wh$tab$f
 "
-      fi
     done
   done
-  if [ -n "$rows" ]; then rows="$(printf '%s' "$rows" | env LC_ALL=C sort)"; fi
-  while IFS="$tab" read -r f kind st; do
+  if [ -n "$rows" ]; then rows="$(printf '%s' "$rows" | env LC_ALL=C sort -t "$tab" -k4)"; fi
+  while IFS="$tab" read -r kind st wh f; do
     [ -n "$f" ] || continue
-    printf 'match: %s %s %s\n' "$kind" "$st" "$f"
+    printf 'match: %s %s %s %s\n' "$kind" "$st" "$wh" "$f"
     case "$kind:$st" in
       job:pending|job:in-progress) nlj=$((nlj + 1)); [ -n "$lj" ] || lj="$f" ;;
       job:done|requirement:done) [ -n "$dn" ] || dn="$f" ;;
       job:failed|requirement:proposed|requirement:parked) ;;
-      requirement:pending|requirement:ready|requirement:none) nlr=$((nlr + 1)); [ -n "$lr" ] || lr="$f" ;;
+      requirement:pending|requirement:ready|requirement:none) nlr=$((nlr + 1)); [ -n "$lr" ] || { lr="$f"; lrw="$wh"; } ;;
       requirement:*) nlr=$((nlr + 1)); nlo=$((nlo + 1)) ;;
     esac
   done <<<"$rows"
@@ -278,8 +291,9 @@ intake_lookup() {
   elif [ "$nlj" -ge 2 ]; then echo "intake-lookup: ambiguous (ticket $key)"
   elif [ "$nlj" -eq 1 ]; then echo "intake-lookup: in_flight $lj (ticket $key)"
   elif [ "$nlr" -ge 2 ] || [ "$nlo" -ge 1 ]; then echo "intake-lookup: ambiguous (ticket $key)"
+  elif [ -n "$dn" ]; then echo "intake-lookup: done $dn (ticket $key)"   # done before reuse (owner ruling 2026-12-15)
+  elif [ "$nlr" -eq 1 ] && [ "$lrw" = name ]; then echo "intake-lookup: name_only $lr (ticket $key)"
   elif [ "$nlr" -eq 1 ]; then echo "intake-lookup: reuse $lr (ticket $key)"
-  elif [ -n "$dn" ]; then echo "intake-lookup: done $dn (ticket $key)"
   else echo "intake-lookup: none (ticket $key)"
   fi
 }
