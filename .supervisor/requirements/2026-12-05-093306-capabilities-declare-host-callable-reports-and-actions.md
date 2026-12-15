@@ -1,6 +1,7 @@
 # The automation profile's reader and writer are declared in the host surfaces registry
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1193
 
 Source: Studio review of item 2026-12-05-093304, 2026-12-05. A host (Studio) may only call a Loomwright write that the installed plugin declares (Studio decision D53). Rewritten the same day: the first draft of this item designed its own `reports` / `actions` arrays, which duplicated `2026-12-03-190510-host-surfaces-registry-reports-actions-signals` (the registry, its shape rules and its fail-closed checks). This item now only adds two entries to that registry.
 
@@ -50,3 +51,9 @@ loomwright/docs/host-surfaces.json
 loomwright/docs/host-surfaces-samples
 loomwright/capabilities.json
 changelog.d/host-surfaces-automation-profile.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-15T13:31:20Z
+- **Brief:** .supervisor/jobs/done/2026-12-14-cockpit-declares-automation-profile.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1193
