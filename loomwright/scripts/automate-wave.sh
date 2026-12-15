@@ -35,8 +35,15 @@
 #   4. refuse    (exit 1, nothing created) — no lane table / no wave lanes; a wave item with no lane, no
 #                PR, an unreadable head sha, or a PR not OPEN; a lane not parked (lane-status's state
 #                must read `awaiting_merge` or `ready_for_release`); the wave branch already on origin
-#                (no open PR from it) or already a local branch (a STOPPED build's — remove it first);
-#                `git fetch origin` failed; origin/<base> or a head sha not fetchable.
+#                (no open PR from it); `git fetch origin` failed; origin/<base> or a head sha not fetchable.
+#   4a. reclaim  the wave branch already a LOCAL branch (no `--resolved`): this run's own dead build — a killed or
+#                STOPPED wave-build's, proven by its commits (only this wave's lane merges, then at most the release
+#                commit), its worktrees (only wave-build's own temporary ones) and no PR of any state from it — is
+#                reclaimed: worktrees and branch removed, one parent `## Progress` line `wave build reclaimed: <branch>
+#                at <sha> — …`, one `wave-build: reclaimed — …` line, and the build goes on. Anything else ⇒ refused
+#                (`branch_ambiguous`, nothing touched), the line asking the owner ONE AUT-REBUILD question
+#                (`Build on a fresh branch` ⇒ re-run with the `--wave-branch <branch>-r<n>` it names · `Keep parked`).
+#                See "a dead build" below.
 #   4b. overlap  _lanes_wave_overlap (automate-lanes.sh, wave.sh): per lane ONE `gh pr diff --name-only`
 #                read + the item's declared set (`plan-waves --touches`); one `wave-build: overlap — <file>
 #                changed by L1 (outside its Touches), L3 (declared)` line per file 2+ lanes of the wave
@@ -96,9 +103,12 @@
 # branch are kept for the owner at the printed path; nothing pushed — except a failed `gh pr create`
 # AFTER the push, whose STOPPED line names the pushed branch and the command to open the PR by hand).
 # A correctness-bearing mutator: refusals fail CLOSED, and no STOPPED before step 9 leaves anything on
-# origin. Honest limits: a re-run after a STOPPED build refuses on the kept local branch until the owner
-# removes it (`git worktree remove <path>` + `git branch -D <wave-branch>`); a re-run after a failed
-# `gh pr create` refuses on the pushed branch (open the PR by hand). The lane PRs read merged on GitHub
+# origin. A re-run after a STOPPED or killed build reclaims its kept local branch and worktree (step 4a) and
+# builds again; a merge_conflict STOP's open conflict pack blocks that until `--resolved`. Honest limits: a re-run
+# after a failed `gh pr create` refuses on the pushed branch (open the PR by hand); reclaiming does not look for a
+# process still running inside the old worktree (the wave-build lock excludes every other wave-build, and a killed
+# build's local CI dies with it — exit 143 in the live case); a coordinator's `--resolved` integration on a reclaimed
+# branch is not kept — the rebuild stops on the same conflict and writes a fresh pack. The lane PRs read merged on GitHub
 # only when the wave PR is merged with a merge commit (their heads are then ancestors of the base).
 #
 # Test seams: LOOMWRIGHT_GH_BIN, LOOMWRIGHT_LANES_HELPERS (the progress-append / reconcile-item
@@ -311,6 +321,107 @@ WBEOF
   return 0
 }
 
+# ---- a dead build (run automate-2026-12-09-005520, wave 6, 2026-12-14) ------------------------------------------
+# A wave-build killed mid-run (its local CI ended exit 143) leaves only its local wave branch and its temporary
+# worktree: no live lock holder, nothing on origin, no PR. A re-run used to refuse `branch_exists` and tell the owner
+# to `git worktree remove` / `git branch -D` by hand. Now, holding the wave-build lock (so no other wave-build of this
+# run is alive), after step 3 (no open or merged PR) and step 4 (not on origin), the branch is RECLAIMED when it is
+# provably this build's own: no PR of any state ever came from it; every worktree on it is wave-build's own temporary
+# one (`<TMPDIR>/automate-wave-<run_id>-w<k>.XXXXXX/wt`, present or already cleaned away) and not locked; and every
+# first-parent commit since origin/<base> is either one of THIS wave's lane merges (`Merge lane <L> (<item>) PR #<n>`
+# whose merged head is the lane PR's head or an ancestor of it) or, at the tip, the release commit — with at least one
+# such lane merge or worktree (an empty, worktree-less branch proves nothing). Reclaiming removes those worktrees (and
+# their temporary folders) and the branch, records the old tip on the parent `## Progress` (`wave build reclaimed:
+# <branch> at <sha> — …`: every commit on it is reproducible from the lane PRs, and the sha stays in the reflog), and
+# the build continues from step 4b on a fresh origin/<base>. Anything else is ambiguous: refused, nothing touched, the
+# line asking the owner ONE AUT-REBUILD question that names the first free `<branch>-r<n>` to build on instead.
+# A branch holding this run's open conflict pack is never reclaimed (conflict_pack_open refuses first).
+WB_DEAD_WHY=""; WB_DEAD_WTS=""; WB_DEAD_LANES=""
+# _wb_dead_check <primary> <wb> <parent> <base> <pr list json> — 0 a dead build of this wave (WB_DEAD_WTS: its
+# worktree paths, WB_DEAD_LANES: `L1 PR #n, …`), 1 with WB_DEAD_WHY set. Reads WV_ROWS; read-only.
+_wb_dead_check() {
+  local primary="$1" wb="$2" parent="$3" base="$4" j="$5" tip fork n wts lk p tab c pars subj p2 rkind rlane rpath ritem rrun rpr rnum rsha rst hit
+  tab="$(printf '\t')"
+  WB_DEAD_WHY=""; WB_DEAD_WTS=""; WB_DEAD_LANES=""
+  tip="$(git -C "$primary" rev-parse -q --verify "refs/heads/$wb^{commit}" 2>/dev/null)" || { WB_DEAD_WHY="its tip is unreadable"; return 1; }
+  n="$(jq -r --arg b "$wb" '[.[] | select(.headRefName == $b) | "#\(.number) (\(.state))"] | join(", ")' <<<"$j" 2>/dev/null)" \
+    || { WB_DEAD_WHY="the PR list is unreadable"; return 1; }
+  [ -z "$n" ] || { WB_DEAD_WHY="PR $n came from it"; return 1; }
+  wts="$(git -C "$primary" worktree list --porcelain 2>/dev/null | awk -v b="refs/heads/$wb" '
+    /^worktree / { p = substr($0, 10); br = ""; lk = 0; next }
+    /^branch / { br = substr($0, 8); next }
+    /^locked/ { lk = 1; next }
+    /^$/ { if (p != "" && br == b) print lk "\t" p; p = ""; next }
+    END { if (p != "" && br == b) print lk "\t" p }')"
+  while IFS="$tab" read -r lk p; do
+    [ -n "$p" ] || continue
+    case "$p" in */automate-wave-"$parent"-w*.*/wt) ;; *) WB_DEAD_WHY="it is checked out at $p, not a wave-build worktree"; return 1 ;; esac
+    [ "$lk" = 0 ] || { WB_DEAD_WHY="its worktree $p is locked"; return 1; }
+    WB_DEAD_WTS="${WB_DEAD_WTS:+$WB_DEAD_WTS
+}$p"
+  done <<WBEOF
+$wts
+WBEOF
+  fork="$(git -C "$primary" merge-base "$tip" "refs/remotes/origin/$base" 2>/dev/null)" || { WB_DEAD_WHY="it shares no history with origin/$base"; return 1; }
+  while IFS="$tab" read -r c pars subj; do
+    [ -n "$c" ] || continue
+    hit=""
+    case "$pars" in
+      *" "*" "*) ;;
+      *" "*)
+        p2="${pars#* }"
+        while IFS="$tab" read -r rkind rlane rpath ritem rrun rpr rnum rsha rst; do
+          [ "$rkind" = ok ] && [ "$subj" = "Merge lane $rlane ($ritem) PR #$rnum" ] || continue
+          { [ "$p2" = "$rsha" ] || git -C "$primary" merge-base --is-ancestor "$p2" "$rsha" 2>/dev/null; } && hit="$rlane PR #$rnum"
+          break
+        done <<WBEOF
+$WV_ROWS
+WBEOF
+        ;;
+      *) [ "$c" = "$tip" ] && case "$subj" in "chore(release): v"*" — fold wave "*) hit=release ;; esac ;;
+    esac
+    if [ -z "$hit" ]; then
+      WB_DEAD_WHY="it carries $(git -C "$primary" rev-parse --short=12 "$c" 2>/dev/null) \"$(printf '%s' "$subj" | cut -c1-80)\", not one of this wave's lane merges"; return 1
+    fi
+    [ "$hit" = release ] || WB_DEAD_LANES="$hit${WB_DEAD_LANES:+, $WB_DEAD_LANES}"
+  done <<WBEOF
+$(git -C "$primary" log --first-parent --format="%H$tab%P$tab%s" "$fork..$tip" 2>/dev/null)
+WBEOF
+  [ -n "$WB_DEAD_LANES" ] || [ -n "$WB_DEAD_WTS" ] || { WB_DEAD_WHY="it holds no lane merge of this wave and no wave-build worktree"; return 1; }
+  return 0
+}
+# _wb_dead_reclaim <primary> <wb> <parent> — remove a checked dead build's worktrees (their temporary folders too) and
+# its branch: 0 done, 1 with WB_DEAD_WHY set (stops at the first failure; what was already removed is named)
+_wb_dead_reclaim() {
+  local primary="$1" wb="$2" parent="$3" p d out
+  WB_DEAD_WHY=""
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    if ! out="$(git -C "$primary" worktree remove --force "$p" 2>&1 </dev/null)"; then
+      if [ -e "$p" ] || ! git -C "$primary" worktree prune >/dev/null 2>&1; then
+        WB_DEAD_WHY="git worktree remove $p failed: $(printf '%s\n' "$out" | sed '/^$/d' | head -1)"; return 1
+      fi
+    fi
+    d="$(dirname "$p")"
+    case "$(basename "$d")" in "automate-wave-$parent-w"*.*) rm -rf "$d" ;; esac
+  done <<WBEOF
+$WB_DEAD_WTS
+WBEOF
+  out="$(git -C "$primary" branch -D "$wb" 2>&1 </dev/null)" || { WB_DEAD_WHY="git branch -D $wb failed: $(printf '%s\n' "$out" | sed '/^$/d' | head -1)"; return 1; }
+  return 0
+}
+# _wb_fresh_branch <primary> <wb> — the first `<wb without -r<n>>-r<n>` (n >= 2) that is neither a local branch nor on
+# origin (one ls-remote; unreadable ⇒ the local check alone, the next build's own step 4 still refuses a remote one)
+_wb_fresh_branch() {
+  local primary="$1" stem="$2" r rem i=2
+  r="$(printf '%s' "$stem" | sed -n 's/^\(.*\)-r\([0-9][0-9]*\)$/\2/p')"
+  [ -z "$r" ] || { stem="${stem%-r"$r"}"; [ "$r" -lt 2 ] || i=$((r + 1)); }
+  rem="$(git -C "$primary" ls-remote --heads origin "refs/heads/$stem-r*" 2>/dev/null </dev/null | awk '{ print $2 }')"
+  while git -C "$primary" rev-parse -q --verify "refs/heads/$stem-r$i" >/dev/null 2>&1 \
+     || printf '%s\n' "$rem" | grep -qxF "refs/heads/$stem-r$i"; do i=$((i + 1)); done
+  printf '%s-r%s' "$stem" "$i"
+}
+
 wave_build() {
   local rf="" wb="" resolved=0
   trap _wb_on_exit EXIT
@@ -402,9 +513,9 @@ WBEOF
       _wb_refuse @conflict_pack_open "$pkb holds a stopped build's conflict pack ($pk) — integrate it and run wave-build $rf --wave-branch $pkb --resolved"
     fi
   fi
-  if [ "$resolved" = 0 ] && git -C "$primary" rev-parse -q --verify "refs/heads/$wb" >/dev/null 2>&1; then
-    _wb_refuse @branch_exists "local branch $wb already exists (a STOPPED build? see git worktree list) — remove it (git worktree remove <path>; git branch -D $wb) or pass --wave-branch"
-  fi
+  # a local branch of that name: judged after the lane checks and the fetch (below), reclaimed only as a dead build
+  local wb_local=0
+  if [ "$resolved" = 0 ] && git -C "$primary" rev-parse -q --verify "refs/heads/$wb" >/dev/null 2>&1; then wb_local=1; fi
   LN_TABLE="$WV_TABLE"; LN_PRIMARY="$primary"; LN_PARENT="$parent"
   while IFS="$tab" read -r kind lane path item run pr num sha st; do
     [ -n "$kind" ] || continue
@@ -434,6 +545,17 @@ EOF
 $WV_ROWS
 EOF
   [ "$bad" = 0 ] || { WB_CODE=fetch_failed; exit 1; }
+  # 4a. a local wave branch: this run's own dead build is reclaimed; anything else is ONE AUT-REBUILD ask (header
+  # "a dead build" above). The lock is held, step 3 read no open or merged PR and step 4 found nothing on origin.
+  if [ "$wb_local" = 1 ]; then
+    if ! _wb_dead_check "$primary" "$wb" "$parent" "$base" "$j"; then
+      _wb_refuse @branch_ambiguous "local branch $wb already exists and is not a dead wave-build's ($WB_DEAD_WHY) — nothing changed; ask the owner ONE AUT-REBUILD question (Build on a fresh branch ⇒ run wave-build $rf --wave-branch $(_wb_fresh_branch "$primary" "$wb") · Keep parked)"
+    fi
+    local dtip; dtip="$(git -C "$primary" rev-parse -q --verify "refs/heads/$wb" 2>/dev/null)"
+    _wb_dead_reclaim "$primary" "$wb" "$parent" || _wb_refuse @reclaim_failed "reclaiming the dead build on $wb failed: $WB_DEAD_WHY"
+    bash "$HELPERS" progress-append "$WV_RF" "$(date -u +%Y-%m-%dT%H:%M:%SZ) wave build reclaimed: $wb at $dtip — a dead build's (lane merges ${WB_DEAD_LANES:-none}); rebuilt from origin/$base" >/dev/null 2>&1 </dev/null
+    _wb "reclaimed — $wb at ${dtip:0:12}: a dead build's (lane merges ${WB_DEAD_LANES:-none}; no live wave-build, not on origin, no PR) — its worktree and branch removed, rebuilding from origin/$base"
+  fi
   # 4b. overlap — the files more than one lane of this wave changed (warn-only: printed here, carried
   # into the wave PR body, the ## Progress record and the result line; never a refusal or a hold)
   _lanes_wave_overlap

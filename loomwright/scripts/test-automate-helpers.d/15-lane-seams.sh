@@ -62,6 +62,20 @@ done
 if [ -z "$ln_bad" ]; then ok "LANE current-wave: every refusal exits 1 with the file byte-unchanged"; else no "LANE current-wave refusals wrong:$ln_bad"; fi
 run_h bash "$H" current-wave "$LN_RF" --wave null
 if [ "$RUN_RC" -eq 0 ] && ! grep -q '^- wave:' "$LN_RF"; then ok "LANE current-wave --wave null removes the line"; else no "LANE current-wave null did not remove"; fi
+# Wave numbers stay unique across the whole run (run automate-2026-12-09-005520, 2026-12-14: a re-plan's plan-waves
+# restarted at wave 1, so wave 6 was built as …-w1 beside wave 1's …-w1-r2). A wave this run already built (its
+# `wave built:` lines, a -r<n> rebuild included) is never recorded again: numbering continues past the highest one.
+LN_RF2="$LN_T/r2.md"
+printf '# Automate Run: par-2 — q\n## Status: running\n## Queue\n- [ ] a.md\n## Current\n- item: null | status: null\n\n## Progress\n- 2026-12-10T12:07:49Z wave built: wave/par-2-w1-r2 — PR https://github.com/acme/widgets/pull/1 (lanes: L1 PR #2; ci pass)\n- 2026-12-11T00:00:00Z wave built: wave/par-2-w2 — PR https://github.com/acme/widgets/pull/3 (lanes: L2 PR #4)\n- wave built: wave/custom-name — PR https://github.com/acme/widgets/pull/5 (lanes: L3 PR #6)\n' > "$LN_RF2"
+run_h bash "$H" current-wave "$LN_RF2" --wave 1 --items "x.md"
+if [ "$RUN_RC" -eq 0 ] && grep -qxF -- "- wave: 3 | items: x.md" "$LN_RF2" \
+   && [ "$RUN_OUT" = "current-wave: written (wave 3: wave 1 is already built in this run — numbering continues after wave 2, the highest built)" ]; then
+  ok "LANE current-wave: a re-plan's wave 1 is recorded as wave 3, one past the highest wave this run built (-r<n> rebuilds count)"
+else no "LANE current-wave reused a built wave number (rc=$RUN_RC): $RUN_OUT | $(grep '^- wave:' "$LN_RF2")"; fi
+run_h bash "$H" current-wave "$LN_RF2" --wave 7 --items "y.md"
+if [ "$RUN_RC" -eq 0 ] && grep -qxF -- "- wave: 7 | items: y.md" "$LN_RF2" && [ "$RUN_OUT" = "current-wave: written" ]; then ok "LANE current-wave: a wave above every built one is recorded as asked"; else no "LANE current-wave changed a free wave number: $RUN_OUT"; fi
+run_h bash "$H" current-wave "$LN_RF2" --wave 7 --items "y.md"
+if [ "$RUN_OUT" = "current-wave: unchanged" ]; then ok "LANE current-wave: the renumbering keeps the identical-line no-op"; else no "LANE current-wave no-op lost: $RUN_OUT"; fi
 # Dispatch: every Subtask-1 lane subcommand reaches automate-lanes.sh (help lines present, never 'unknown subcommand').
 ln_bad=""
 for ln_s in lane-create lane-launch relay-hook lane-answer lane-remove lane-info lane-park lane-drain-check init-check pick-guard branch-check current-wave; do
