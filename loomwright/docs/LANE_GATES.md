@@ -91,7 +91,7 @@ Every decision leaves a record. `gate-auto.sh record <runfile> <code> <label> <r
 | `LP-NEEDHUMAN` | human-only | `Override and save` · `Refine further?` · `Discard` | Plan Review NEEDS_HUMAN, or any MEDIUM-or-higher finding (Refine only while a review attempt is left) |
 | `LP-EXEC-ACC` | human-only | `approve-and-stamp` · `strip-cmd-bullets` · `discard` | Launch Pad executable-acceptance stamp |
 | `LP-RULE-OVR` | human-only | `record-override` · `honor-rule` · `discard` | Launch Pad Plan Review 17c: an AC contradicts an advisory house rule with no owner override (owner words from the answer note; cannot ask ⇒ rule_conflict_non_interactive) |
-| `LP-FAIL` | human-only | `Refine offline` · `Discard` | Plan Review FAIL after the third attempt |
+| `LP-FAIL` | human-only | `Refine offline` · `Discard` | Plan Review FAIL after the third attempt, or the cap used up after a NEEDS_HUMAN or the one owner-resolved confirming review (plan-review-cap.sh) |
 | `LP-MEMORY` | human-only | `(free text)` | Launch Pad project-memory candidate facts |
 | `SUP-INIT` | human-only | `(free text)` | Supervisor INIT config (max workers, task) |
 | `SUP-OVERLAP` | human-only | `proceed-anyway` · `revise-scope` · `abort` | Supervisor Phase 1.5 pre-flight OVERLAP or SUPERSEDED |

@@ -758,6 +758,7 @@
         "scripts/automate-lanes.sh",
         "scripts/gate-auto.sh",
         "scripts/launch-pad-phase.sh",
+        "scripts/plan-review-cap.sh",
         "scripts/read-rules.sh"
       ],
       "scripts_by": {},

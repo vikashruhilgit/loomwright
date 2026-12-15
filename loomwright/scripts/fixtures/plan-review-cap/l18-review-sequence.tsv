@@ -1,0 +1,7 @@
+# Live run automate-2026-12-09-005520, lane L18 (wave 6), Launch Pad phase session,
+# 2026-12-14. One row per Plan Review, read from the PLAN_REVIEW_RESULT blocks in the
+# phase's stream.log (lines 365, 526, 701) and the phase inbox answers.
+# attempt	decision	max_severity	owner_answer	issues (severity:criterion)
+1	PASS	MEDIUM	-	MEDIUM:design(score.sh matcher) MEDIUM:18b MEDIUM:19b LOW:evidence
+2	PASS	MEDIUM	-	MEDIUM:18c LOW:AC-coverage LOW:19b-wording LOW:17-advisory-note
+3	NEEDS_HUMAN	MEDIUM	LP-RULE-OVR=record-override	MEDIUM:17c MEDIUM:term-boundary MEDIUM:19b
