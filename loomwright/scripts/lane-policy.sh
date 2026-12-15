@@ -142,8 +142,8 @@ _lp_catalog_rows() {
     'Supervisor FINALIZE Point 5 children unsettled (async-orchestration SKILL)'
   _lp_row AUT-SOURCE   human-only '(free text)' \
     'bare /automate: what do you want to automate?'
-  _lp_row AUT-EXISTING human-only 'Resume?|Use a listed match?|Start new|Stop' \
-    '/automate prompt intake: intake-lookup found existing work for the ticket (automate-loop SKILL §2 "Existing work"); in_flight offers Resume, ambiguous offers Use a listed match (its number in the answer note), done and unreadable offer Start new and Stop only; cannot ask ⇒ existing_work_non_interactive, nothing written'
+  _lp_row AUT-EXISTING human-only 'Resume?|Reuse?|Use a listed match?|Start new|Stop' \
+    '/automate prompt intake: intake-lookup found existing work for the ticket (automate-loop SKILL §2 "Existing work"); in_flight offers Resume, name_only (a requirement matched by its file name only) offers Reuse, ambiguous offers Use a listed match (its number in the answer note), done and unreadable offer Start new and Stop only; cannot ask ⇒ existing_work_non_interactive, nothing written'
   _lp_row AUT-PENDING  human-only 'Follow-up (keep draft)|Drop' \
     '/automate PICK-time decision on a per-finding dismissed draft — the fallback only: PICK records every undecided draft follow-up automatically, so this asks only about a draft whose automatic follow-up was refused (§6 dismissed-findings decision step)'
   _lp_row AUT-DISMISS  human-only 'Fix none (follow-up all)|Fix all listed on this PR|Fix selected on this PR?' \

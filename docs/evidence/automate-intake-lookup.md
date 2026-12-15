@@ -105,8 +105,8 @@ repo still has its one commit.
 ## What this run does not show
 
 - **Only `none` and `reuse` ran for real.** `--non-interactive-fallback` was passed, and `reuse` goes ahead
-  without asking. The `AUT-EXISTING` ask and its labels, the `in_flight` / `done` / `ambiguous` /
-  `unreadable` routes, and the `automate: existing_work_non_interactive` stop were not tried in a running
+  without asking. The `AUT-EXISTING` ask and its labels, the `in_flight` / `done` / `name_only` /
+  `ambiguous` / `unreadable` routes, and the `automate: existing_work_non_interactive` stop were not tried in a running
   session. Their verdicts are covered by `scripts/test-automate-helpers.d/23-intake-lookup.sh`. The gate's
   catalog row is covered by `scripts/test-lane-policy.sh` (ex), and the stop's wording by
   `scripts/test-non-interactive-gates-seam.sh` (g).
@@ -116,3 +116,9 @@ repo still has its one commit.
   answer the `AUT-RESUME` question or pass `--resume` instead.
 - **The reuse depends on Product Owner keeping the key.** Here it put `PROJ-1` in both the file name and the
   heading. Nothing in the Product Owner prompt requires that.
+- **Recorded before the owner ruling of 2026-12-15, and not re-run since.** The output above is the earlier
+  helper's: its match line has no `<where>` field. The current helper prints `match: <kind> <state> heading|name
+  <path>`, reuses a requirement only when its first heading holds the key (a file-name-only match gives
+  `name_only` and asks `AUT-EXISTING`), and checks `done` before `reuse`. Because the heading here held
+  `PROJ-1`, the same story should still read `reuse`. That is inferred from the fixture legs in
+  `23-intake-lookup.sh`. No session has re-run it.
