@@ -391,23 +391,32 @@ WBEOF
   return 0
 }
 # _wb_dead_reclaim <primary> <wb> <parent> — remove a checked dead build's worktrees (their temporary folders too) and
-# its branch: 0 done, 1 with WB_DEAD_WHY set (stops at the first failure; what was already removed is named)
+# its branch: 0 done, 1 with WB_DEAD_WHY set — it stops at the first failure and names every step that already ran
+# (`removed worktree <p>; git branch -D <wb> failed: … — the branch is kept, and a re-run reclaims the rest`: the branch
+# still holds only this wave's lane merges, so the next wave-build's dead-build check passes again)
 _wb_dead_reclaim() {
-  local primary="$1" wb="$2" parent="$3" p d out
+  local primary="$1" wb="$2" parent="$3" p d out done_s=""
   WB_DEAD_WHY=""
   while IFS= read -r p; do
     [ -n "$p" ] || continue
     if ! out="$(git -C "$primary" worktree remove --force "$p" 2>&1 </dev/null)"; then
       if [ -e "$p" ] || ! git -C "$primary" worktree prune >/dev/null 2>&1; then
-        WB_DEAD_WHY="git worktree remove $p failed: $(printf '%s\n' "$out" | sed '/^$/d' | head -1)"; return 1
+        WB_DEAD_WHY="${done_s:+$done_s; }git worktree remove $p failed: $(printf '%s\n' "$out" | sed '/^$/d' | head -1)"
+        [ -z "$done_s" ] || WB_DEAD_WHY="$WB_DEAD_WHY — the branch is kept, and a re-run reclaims the rest"
+        return 1
       fi
     fi
     d="$(dirname "$p")"
     case "$(basename "$d")" in "automate-wave-$parent-w"*.*) rm -rf "$d" ;; esac
+    done_s="${done_s:+$done_s; }removed worktree $p"
   done <<WBEOF
 $WB_DEAD_WTS
 WBEOF
-  out="$(git -C "$primary" branch -D "$wb" 2>&1 </dev/null)" || { WB_DEAD_WHY="git branch -D $wb failed: $(printf '%s\n' "$out" | sed '/^$/d' | head -1)"; return 1; }
+  if ! out="$(git -C "$primary" branch -D "$wb" 2>&1 </dev/null)"; then
+    WB_DEAD_WHY="${done_s:+$done_s; }git branch -D $wb failed: $(printf '%s\n' "$out" | sed '/^$/d' | head -1)"
+    [ -z "$done_s" ] || WB_DEAD_WHY="$WB_DEAD_WHY — the branch is kept, and a re-run reclaims the rest"
+    return 1
+  fi
   return 0
 }
 # _wb_fresh_branch <primary> <wb> — the first `<wb without -r<n>>-r<n>` (n >= 2) that is neither a local branch nor on

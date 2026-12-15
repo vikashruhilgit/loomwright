@@ -754,9 +754,12 @@ out="$(STUB_CI_RC=143 wb "$RFD" --wave-branch wave/reclaim-fail)"; KW="$(kept_wt
 RLOCK="$P/.git/refs/heads/wave/reclaim-fail.lock"; : > "$RLOCK"; NC0="$(ncreate)"
 ev_on; out="$(wb "$RFD" --wave-branch wave/reclaim-fail)"; rc=$?; ev_off
 check "W12o a reclaim whose git branch -D fails ⇒ refused naming it, exit 1, one fail reclaim_failed event, no PR, nothing on origin, the branch kept" \
-  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c '^wave-build: refused — reclaiming the dead build on wave/reclaim-fail failed: git branch -D wave/reclaim-fail failed: ' | tr -d ' '):$(ev_got):$(( $(ncreate) - NC0 )):$(origin_has wave/reclaim-fail):$(git -C "$P" rev-parse -q --verify refs/heads/wave/reclaim-fail >/dev/null && echo kept)" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c "^wave-build: refused — reclaiming the dead build on wave/reclaim-fail failed: removed worktree $KW; git branch -D wave/reclaim-fail failed: .* — the branch is kept, and a re-run reclaims the rest\$" | tr -d ' '):$(ev_got):$(( $(ncreate) - NC0 )):$(origin_has wave/reclaim-fail):$(git -C "$P" rev-parse -q --verify refs/heads/wave/reclaim-fail >/dev/null && echo kept)" \
   "1:1:automate-wave/wave-build/fail/reclaim_failed:0:no:kept"
-rm -f "$RLOCK"; git -C "$P" branch -D wave/reclaim-fail >/dev/null 2>&1; rm -rf "$(dirname "$KW")"
+rm -f "$RLOCK"
+out="$(wb "$RFD" --wave-branch wave/reclaim-fail)"; rc=$?
+check "W12p … and once the lock is gone, a re-run reclaims the half-reclaimed branch (no worktree left, its lane merges still prove it) and opens the wave PR" \
+  "$rc:$(printf '%s\n' "$out" | grep -c '^wave-build: reclaimed — wave/reclaim-fail at ' | tr -d ' '):$(printf '%s\n' "$out" | tail -n1 | grep -c '^wave-build: opened — https://' | tr -d ' '):$(origin_has wave/reclaim-fail)" "0:1:1:yes"
 check "W12j no forbidden gh call in W12" "$(cat "$T/gh/FORBIDDEN" 2>/dev/null)" ""
 
 # ---- W9: the base comes from resolve-base-branch.sh (AC2 / AC9) -------------------------------------
