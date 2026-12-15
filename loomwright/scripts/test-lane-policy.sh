@@ -34,7 +34,7 @@
 #   (ro)   resolve's --stamp-state read executes no check (a marker-writing must-check leaves no marker)
 #   (op)   optional (`?`) labels — LP-SAVE's last-attempt core ask gets the policy answer, any other subset
 #          is human; MUTATION CONTROL — the core match removed ⇒ (op1) FAILS
-#   (gh)   check-gate-headers.sh — clean on the real tree; one mutation per rule G1–G6 fires; fail CLOSED
+#   (gh)   check-gate-headers.sh — clean on the real tree; one mutation per rule G1–G7 fires; fail CLOSED
 #   (pa)   policy answerability (D1, _lp_policy_answerable) — the base-`allowed` auto codes (AUT-QUEUE,
 #          AUT-RESUME, LP-SAVE) stay answered by wave-set / resolve / decide; LP-SAVE-NOTE is refused by
 #          all three; MUTATION CONTROLS — _LP_POLICY_EXEMPT emptied, the helper narrowed to `allowed`
@@ -679,6 +679,42 @@ gh_mut g5 skills/supervisor-readiness/launch-pad/refine-save.md '`header: "LP-SA
 gh_mut g6 docs/ARCHITECTURE_CONTRACTS.md '(`AUT-CONFLICT`, human-only)' '(human-only)' G6 'AUT-CONFLICT has no Question-gate inventory row'
 # G6 ratchet — a grandfathered code named in the inventory must leave the list
 gh_mut g6b docs/ARCHITECTURE_CONTRACTS.md '(`AUT-CONFLICT`, human-only)' '(`AUT-CONFLICT`, `AUT-QUEUE`, human-only)' G6 'AUT-QUEUE is now named in the inventory: drop it from G6_OLD'
+# G7 — an imperative re-ask that names no gate or labels: Studio card #188's LP-RULE-OVR re-ask came back with
+# `honor-rule` dropped because the prose said only "ask again"; Product Owner's note follow-ups said only
+# "ask ONE follow-up question"
+gh_mut g7 skills/supervisor-readiness/launch-pad/refine-save.md 'ask again — the same `LP-RULE-OVR` question with the same three options' \
+  'ask again' G7 'skills/supervisor-readiness/launch-pad/refine-save.md'
+gh_mut g7po agents/product-owner.md 'No reason in the note ⇒ ask ONE follow-up question for it (`PO-ASSUME`, the same options)' \
+  'No reason in the note ⇒ ask ONE follow-up question for it' G7 'agents/product-owner.md'
+gh_mut g7lab commands/product-owner.md 'No proof in the note ⇒ ask ONE follow-up question for it (`PO-ASSUME`, the same options)' \
+  'No proof in the note ⇒ ask ONE follow-up question for it (`PO-ASSUME`: "Proceed anyway" / "Abort")' G7 'offers neither every PO-ASSUME label'
+# G7 at a list-item start: a bare re-ask as a `- ` bullet, a `1. ` item, or a capitalised sentence start
+gh_mut g7bul skills/supervisor-readiness/launch-pad/refine-save.md 'An empty note records nothing: ask again — the same `LP-RULE-OVR` question with the same three options' \
+  $'An empty note records nothing.\n     - ask again' G7 '"ask again" names no gate code'
+gh_mut g7num skills/supervisor-readiness/launch-pad/refine-save.md 'An empty note records nothing: ask again — the same `LP-RULE-OVR` question with the same three options' \
+  $'An empty note records nothing.\n     1. ask again' G7 '"ask again" names no gate code'
+gh_mut g7cap skills/supervisor-readiness/launch-pad/refine-save.md 'An empty note records nothing: ask again — the same `LP-RULE-OVR` question with the same three options' \
+  'An empty note records nothing. Ask again' G7 '"Ask again" names no gate code'
+# G7 free-text short-circuit: janitor's force-unlock re-ask names JAN-ACT, a free-text gate (no labels), and reads
+# clean with no labels quoted (gh2's clean tree); the same re-ask naming a labelled gate instead must flag
+grep -qF 'ask again with `header: "JAN-ACT"`' "$SCRIPT_DIR/../commands/janitor.md" \
+  && [ "$(bash "$LP" catalog | awk -F'\t' '$1 == "JAN-ACT" { print $3 }')" = "(free text)" ] \
+  && ok "(gh-g7ft0) control: the JAN-ACT re-ask exists, its gate is free text, and the clean tree passes it" || no "(gh-g7ft0) the free-text control is gone"
+gh_mut g7ft commands/janitor.md 'ask again with `header: "JAN-ACT"`' 'ask again with `BUDGET`' G7 'offers neither every BUDGET label'
+# G7 accepts any spelled-out or digit count in "the same <n> options" (a gate with more than five labels)
+for n in six 12; do
+  t="$(gh_tree "g7n$n")"
+  python3 - "$t/skills/supervisor-readiness/launch-pad/refine-save.md" "$n" <<'PY'
+import sys
+p, n = sys.argv[1:3]
+s = open(p, encoding="utf-8").read()
+a = "the same `LP-RULE-OVR` question with the same three options"
+if s.count(a) != 1: sys.exit(1)
+open(p, "w", encoding="utf-8").write(s.replace(a, "the same `LP-RULE-OVR` question with the same %s options" % n))
+PY
+  out="$(bash "$t/scripts/check-gate-headers.sh" 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] && [ -z "$out" ] && ok "(gh-g7n$n) \"the same $n options\" reads as the same options" || no "(gh-g7n$n) rc=$rc: $out"
+done
 bash "$CGH" --bogus >/dev/null 2>&1; rc=$?
 [ "$rc" -eq 2 ] && ok "(gh3) an unknown argument is a usage error (exit 2)" || no "(gh3) rc=$rc"
 bash "$CGH" --root "$ROOT/gh-none" >/dev/null 2>&1; rc=$?
