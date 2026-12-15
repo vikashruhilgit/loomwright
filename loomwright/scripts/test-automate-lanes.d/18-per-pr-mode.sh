@@ -94,6 +94,16 @@ pp_parent "$PPF" 2; F0="$(cksum < "$RFF")"
 out="$(LOOMWRIGHT_LANES_HELPERS="$SC/automate-helpers.sh" bash "$S" lane-create "$RFF" reqs/a.md 1 --parallel 2 2>&1)"; rc=$?
 check "PP9 the real profile reader on a repo with no owner/repo origin ⇒ default on, nothing recorded" "$rc:$(cksum < "$RFF"):$(jq -c 'has("per_pr")' "$LRF/L1/.supervisor/lane.json")" "0:$F0:false"
 
+# PP9b the wave_mode line goes through runfile-write (the parent run file's one writer path): a helpers seam whose
+# runfile-write refuses the content carrying wave_mode (every other write passes) => nothing recorded, the lane a wave lane (no per_pr); a raw mv would have written it
+printf '#!/usr/bin/env bash\nif [ "$1" = runfile-write ]; then c="$(cat)"; case "$c" in *wave_mode:*) echo "runfile-write: refused (test seam)" >&2; exit 1 ;; esac; printf "%%s\\n" "$c" | exec bash "%s/automate-helpers.sh" "$@"; fi\nexec bash "%s/automate-helpers.sh" "$@"\n' "$SC" "$SC" > "$T/pp/helpers-refuse.sh"
+chmod +x "$T/pp/helpers-refuse.sh"
+PPR=automate-2026-12-15-150000; RFR="$P/.supervisor/automate/$PPR.md"
+pp_parent "$PPR" 2
+out="$(PP_WAVE=off LOOMWRIGHT_LANES_PROFILE="$T/pp/profile.sh" LOOMWRIGHT_LANES_HELPERS="$T/pp/helpers-refuse.sh" bash "$S" lane-create "$RFR" reqs/a.md 1 --parallel 2 2>&1)"; rc=$?
+check "PP9b a refused runfile-write ⇒ no wave_mode line, no wave mode Progress line, no per_pr" \
+  "$rc:$(rc_lines "$RFR"):$(grep -c ' wave mode: off' "$RFR" | tr -d ' '):$(jq -c 'has("per_pr")' "$T/work/primary-lanes/$PPR/L1/.supervisor/lane.json")" "0::0:false"
+
 # PP10 lane-base-check: the merge queue. A stub gh answers `pr view <pr> --json headRefOid` and the compare.
 cat > "$T/pp/gh" <<'EOF'
 #!/usr/bin/env bash

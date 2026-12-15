@@ -761,13 +761,17 @@ _lanes_wave_mode_record() {
   v="$(printf '%s' "$line" | sed -nE 's/^wave: (on|off) \(source: profile\)$/\1/p')"
   [ "$v" = off ] || { echo on; return 0; }
   grep -q '^## Run Config[[:space:]]*$' "$rf" 2>/dev/null || { echo on; return 0; }
-  tmp="$(mktemp "$rf.XXXXXX")" || { echo on; return 0; }
+  # the parent run file has ONE writer path: stage the edit, then ONE validated `runfile-write` (as every other
+  # parent write here: _lanes_sg_release, the hand-merged paused write); a refused write records nothing (on)
+  tmp="$(mktemp "${TMPDIR:-/tmp}/lane-wave-mode.XXXXXX" 2>/dev/null)" || { echo on; return 0; }
   LN_LINE="- wave_mode: off (source: profile)" awk '
     BEGIN { line = ENVIRON["LN_LINE"] }
     /^## / { if (c && !done) { print line; done = 1 } c = ($0 ~ /^## Run Config[[:space:]]*$/); print; next }
     c && /^-[[:space:]]*wave_mode[[:space:]]*:/ { if (!done) { print line; done = 1 } next }
     { print }
-    END { if (c && !done) print line }' "$rf" > "$tmp" && mv -f "$tmp" "$rf" || { rm -f "$tmp"; echo on; return 0; }
+    END { if (c && !done) print line }' "$rf" > "$tmp" 2>/dev/null \
+    && bash "$HELPERS" runfile-write "$rf" < "$tmp" >/dev/null 2>&1 || { rm -f "$tmp"; echo on; return 0; }
+  rm -f "$tmp"
   v="$(_lanes_wave_mode "$rf")"; [ -n "$v" ] || v=on
   [ "$v" != off ] || bash "$HELPERS" progress-append "$rf" "$(now_utc) wave mode: off (source: profile) — each lane parks on its own PR and is merged on its own; no wave PR (lanes.md \"Per-PR mode\")" >/dev/null 2>&1 </dev/null
   echo "$v"
