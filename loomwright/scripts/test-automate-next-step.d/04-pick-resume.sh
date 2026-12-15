@@ -28,6 +28,9 @@ LEG_MSG=""
 if leg_coordinator_wave_conflict "$DRIVER"; then ok "P8b: an open wave conflict pack (the live 2026-12-15 sequence: wave-build run as a host step STOPPED, the host woke a fresh coordinator) ⇒ --resume --run, Continue and --start pick route next=wave_conflict naming the files, the exact --resolved command and the ONE AUT-CONFLICT question, never a plain wave-build or an owner command, nothing written; a branch-less manifest, a stale pack (branch gone) and single-lane mode take the plain coordinator_run stop"
 else no "P8b: $LEG_MSG"; fi
 LEG_MSG=""
+if leg_coordinator_owner_rulings "$DRIVER"; then ok "P8c: the owner's reply recorded by run-owner-note (the live 2026-12-15 -w6 ruling) ⇒ --resume --run, Continue and --start pick carry owner_rulings (the note verbatim, untrusted; the ruled branch) and name the exact wave-build --wave-branch command, nothing written; a later wave built: line ends it"
+else no "P8c: $LEG_MSG"; fi
+LEG_MSG=""
 if leg_watch_note "$DRIVER"; then ok "P9: a live merge watcher of the in-flight open PR ⇒ ONE merge-watch noted line at the open-PR park (not repeated); a dead one ⇒ none"
 else no "P9: $LEG_MSG"; fi
 LEG_MSG=""

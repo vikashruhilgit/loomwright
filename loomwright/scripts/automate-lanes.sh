@@ -80,6 +80,10 @@
 #   lane-handmerge-decide <lane_dir> close|keep          the owner's AUT-MERGED answer for a held hand-merged
 #        lane: close ⇒ a verified `git bundle` of the left-out commits under <primary>-lanes/<parent>/salvage/
 #        (nothing pushed) and the next fleet-closeout closes the lane out; keep ⇒ the lane stays open
+#   run-owner-note <parent_runfile> --note-file <path>   record the owner's reply to a coordinator run on its ## Progress
+#        (verbatim, one JSON string; untrusted owner input) and, when it names ONE `--wave-branch <b>`, an `owner ruling:
+#        wave_branch <b>` line the wave resolver reads until the next `wave built:` (wave.sh). RECORDED / refused lines
+#   run-owner-rulings <parent_runfile> [--json]          READ-ONLY: the owner's standing notes and wave-branch ruling
 #   wave-plan <parent_runfile> [--wave-branch <name>]    READ-ONLY: prints the operator's wave-branch
 #        integration commands (one `git merge --no-ff <head sha>` per lane) and the conflict rules;
 #        the preview / manual fallback of automate-wave.sh `wave-build`, which runs those same steps
@@ -529,6 +533,8 @@ lanes_main() {
     fleet-closeout) lanes_fleet_closeout "$@" ;;
     lane-handmerge-decide) lanes_handmerge_decide "$@" ;;
     wave-plan) lanes_wave_plan "$@" ;;
+    run-owner-note) lanes_run_owner_note "$@" ;;
+    run-owner-rulings) lanes_run_owner_rulings "$@" ;;
     phase-check) lanes_phase_check "$@" ;;
     phase-launch) lanes_phase_launch "$@" ;;
     phase-wait) lanes_phase_wait "$@" ;;

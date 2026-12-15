@@ -21,7 +21,9 @@
 #                `- wave: <k> | items: …`, else the lane-table order), each lane PR's head sha and state
 #                (`gh pr view <pr> --json headRefOid,state`), the base (resolve-base-branch.sh;
 #                unresolved ⇒ refused, nothing created)
-#                and the branch (default `wave/<run_id>-w<k>`).
+#                and the branch (--wave-branch, else the owner's standing ruling — an `owner ruling: wave_branch <b>`
+#                Progress line `run-owner-note` wrote since the last `wave built:` — else `wave/<run_id>-w<k>`; a ruling
+#                prints `wave-build: branch — <b> (the owner's ruling, owner note <id>)`).
 #   2. lock      `<primary>/.supervisor/automate/<run_id>.wave-build.lock` — the lane table's lock
 #                (holder = this process's pid + start time; a dead holder is reclaimed, a live one is
 #                waited on for LOOMWRIGHT_WAVE_LOCK_WAIT_S, default 6, then refused). Released on every
@@ -36,6 +38,10 @@
 #                PR, an unreadable head sha, or a PR not OPEN; a lane not parked (lane-status's state
 #                must read `awaiting_merge` or `ready_for_release`); the wave branch already on origin
 #                (no open PR from it); `git fetch origin` failed; origin/<base> or a head sha not fetchable.
+#   4c. published  (branch mode) each wave lane's item requirement must not be ahead of the metadata branch: meta-sync
+#                `status --paths` in the lane listing it as local_ahead / conflict ⇒ refused `requirement_unpublished`,
+#                naming `lane-convert-ready <lane_dir>` (which pushes it); an unknown mode or an unreadable status ⇒
+#                refused `meta_unreadable`. Runs after the lane checks, before any fetch, branch or worktree.
 #   4a. reclaim  the wave branch already a LOCAL branch (no `--resolved`): this run's own dead build — a killed or
 #                STOPPED wave-build's, proven by its commits (only this wave's lane merges, then at most the release
 #                commit), its worktrees (only wave-build's own temporary ones) and no PR of any state from it — is
@@ -460,7 +466,14 @@ wave_build() {
   local parent="$WV_PARENT" primary="$WV_PRIMARY" base="$WV_BASE" k="$WV_K" tab n=0 bad=0
   WB_ROOT="$primary"
   local kind lane path item run pr num sha st ls out rc j url
+  local wb_arg="$wb"
   wb="$WV_WB"; tab="$(printf '\t')"
+  # the owner's standing ruling (run-owner-note): named on its own line, so the relayed output shows which branch the
+  # owner ruled and whether this build follows it (a passed --wave-branch wins: an AUT-REBUILD answer's `-r<n>`)
+  if [ -n "$WV_RULED" ]; then
+    if [ -z "$wb_arg" ] || [ "$wb_arg" = "$WV_RULED" ]; then _wb "branch — $wb (the owner's ruling, owner note ${WV_RULED_NOTE:-?})"
+    else _wb "branch — $wb as passed; the owner's standing ruling names $WV_RULED (owner note ${WV_RULED_NOTE:-?})"; fi
+  fi
   n="$(printf '%s' "$WV_ROWS" | grep -c . | tr -d ' ')"
   [ "$n" != 0 ] || _wb_refuse @no_wave_lanes "no wave lanes in $parent.lanes"
   # 2. lock — one wave-build per run at a time (see the header: never run-lock.sh)
@@ -549,6 +562,38 @@ WBEOF
 $WV_ROWS
 EOF
   [ "$bad" = 0 ] || { WB_CODE=lane_not_ready; exit 1; }
+  # 4c. requirement published — a lane that amended its item's requirement in its own checkout (an owner's ruling
+  # changing the acceptance criteria) after its wave-end conversion pushed its metadata leaves that edit local:
+  # nothing else pushes it until the post-merge close-out, so the wave PR would ship code the published requirement
+  # contradicts (run automate-2026-12-09-005520, L17, 2026-12-15: AC2/AC6/AC11 amended in the lane at 10:29Z, the
+  # metadata branch still at 2026-12-04). Branch mode only; meta-sync's own status reads it (it fetches the metadata
+  # branch into the lane, as lane-remove's check does). Refused, nothing created, the step named: lane-convert-ready
+  # on a parked lane re-runs its metadata pushes, the requirement included (no done claim, so the evidence gate keeps it).
+  local mb ms rq
+  while IFS="$tab" read -r kind lane path item run pr num sha st; do
+    [ "$kind" = ok ] || continue
+    if ! mb="$(_lanes_meta_branch "$path")"; then
+      _wb "refused — $lane: metadata mode unknown (cannot prove its requirement $item is published)"; [ "$bad" = 3 ] || bad=2; continue
+    fi
+    [ -n "$mb" ] || continue
+    if ! ms="$(bash "$META_SYNC" status --branch "$mb" --root "$path" --paths 2>/dev/null </dev/null)"; then
+      _wb "refused — $lane: meta-sync status unreadable (cannot prove its requirement $item is published)"; [ "$bad" = 3 ] || bad=2; continue
+    fi
+    rq="${item#./}"
+    case "$(printf '%s\n' "$ms" | head -n 1)" in
+      unreachable*) _wb "refused — $lane: the metadata branch $mb is unreachable (cannot prove its requirement $rq is published)"; [ "$bad" = 3 ] || bad=2 ;;
+      local_ahead*|conflict*)
+        if grep -qxF -- "$rq" < <(printf '%s\n' "$ms" | sed -n '2,$p' | sed 's/^  //; s/ (deleted locally)$//'); then
+          _wb "refused — $lane: its requirement $rq was changed in the lane and is not on $mb ($(printf '%s\n' "$ms" | head -n 1)) — publish it first: run lane-convert-ready $path (it re-runs the lane's metadata push), then wave-build again"
+          bad=3
+        fi ;;
+    esac
+  done <<EOF
+$WV_ROWS
+EOF
+  # every lane's line is printed; the ONE event code is the most specific: a proven unpublished requirement (3) wins
+  # over a lane whose state could not be read (2), whatever the planner order
+  case "$bad" in 0) ;; 3) WB_CODE=requirement_unpublished; exit 1 ;; *) WB_CODE=meta_unreadable; exit 1 ;; esac
   git -C "$primary" fetch -q origin </dev/null >/dev/null 2>&1 || _wb_refuse @fetch_failed "git fetch origin failed"
   local bsha; bsha="$(git -C "$primary" rev-parse -q --verify "refs/remotes/origin/$base^{commit}" 2>/dev/null)"
   [ -n "$bsha" ] || _wb_refuse @fetch_failed "origin/$base not found after the fetch"

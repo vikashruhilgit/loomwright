@@ -70,11 +70,18 @@ esac
 EOF
 cat > "$T/meta-sync.sh" <<'EOF'
 #!/usr/bin/env bash
+# `status` (wave-build step 4c) answers from $WB_T/meta-status (else synced) and logs its --root; all else exit 0
+if [ "${1:-}" = status ]; then
+  r=""; while [ "$#" -gt 0 ]; do [ "$1" = --root ] && r="$2"; shift; done; echo "$r" >> "$WB_T/meta-status.calls"
+  [ "${STUB_META_STATUS_RC:-0}" = 0 ] || exit "$STUB_META_STATUS_RC"
+  [ -z "${STUB_META_FAIL_ROOT:-}" ] || [ "$r" != "$STUB_META_FAIL_ROOT" ] || exit 1
+  cat "$WB_T/meta-status" 2>/dev/null || echo "synced 0000000 on loomwright-meta"
+fi
 exit 0
 EOF
 cat > "$T/setup-memory.sh" <<'EOF'
 #!/usr/bin/env bash
-echo off
+echo "${STUB_MODE:-off}"
 EOF
 cat > "$T/policy.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -769,6 +776,105 @@ out="$(wb "$RFD" --wave-branch wave/reclaim-fail)"; rc=$?
 check "W12p … and once the lock is gone, a re-run reclaims the half-reclaimed branch (no worktree left, its lane merges still prove it) and opens the wave PR" \
   "$rc:$(printf '%s\n' "$out" | grep -c '^wave-build: reclaimed — wave/reclaim-fail at ' | tr -d ' '):$(printf '%s\n' "$out" | tail -n1 | grep -c '^wave-build: opened — https://' | tr -d ' '):$(origin_has wave/reclaim-fail)" "0:1:1:yes"
 check "W12j no forbidden gh call in W12" "$(cat "$T/gh/FORBIDDEN" 2>/dev/null)" ""
+
+# ---- W13: the owner's standing wave-branch ruling (run automate-2026-12-09-005520, wave 6, 2026-12-15) ----------
+# The owner's 10:23 reply ruled: build wave 6 with --wave-branch wave/<run>-w6 and leave the dead build's local -w1
+# and its worktree alone. Only the session that got the reply knew it; the coordinator woken at 11:51 ran a plain
+# wave-build, whose default branch was the dead -w1 (the run's wave line reads `wave: 1`), and step 4a reclaimed and
+# rebuilt it. Recorded by run-owner-note, the ruling is the resolver's default: a plain build follows it.
+G=automate-2026-12-15-102350; RFG="$P/.supervisor/automate/$G.md"
+mk_parent "$G" "- wave: 1 | items: $IA, $IB"
+mk_lane "$G" 1 "$IA" 71 g1.txt "ruled one"
+mk_lane "$G" 2 "$IB" 72 g2.txt "ruled two"
+out="$(STUB_CI_RC=143 wb "$RFG")"; KW="$(kept_wt "$out")"; GTIP="$(git -C "$P" rev-parse -q --verify "refs/heads/wave/$G-w1")"
+check "W13 fixture: a killed build left the dead local wave/<run>-w1 and its worktree" "$([ -d "$KW" ] && echo kept):$([ -n "$GTIP" ] && echo tip)" "kept:tip"
+GN="$T/g-reply.txt"
+printf 'Owner rulings for wave 6, in this order:\n1. L17 (#1195) first: fix in the lane before any wave build.\n2. Then build wave 6 from L16 (#1193) and L17 (#1195) with wave-build --wave-branch wave/%s-w6. Leave the dead build'"'"'s local branch wave/%s-w1 and its worktree alone: no janitor, no hand git. Do not use -w1-r2, because wave 1'"'"'s merged #1148 already has that name.\n' "$G" "$G" > "$GN"
+out="$(bash "$HERE/automate-helpers.sh" run-owner-note "$RFG" --note-file "$GN" 2>&1)"; rc=$?
+check "W13a run-owner-note records the reply and the ONE ruled branch (the two only-mentioned branches are not rulings), exit 0" \
+  "$rc:$(printf '%s\n' "$out" | grep -c "^run-owner-note: RECORDED — $G — note-" | tr -d ' '):$(printf '%s\n' "$out" | grep -c "^run-owner-note: ruling — wave_branch wave/$G-w6 " | tr -d ' ')" "0:1:1"
+GID="$(printf '%s\n' "$out" | sed -n 's/^run-owner-note: RECORDED — [^ ]* — //p')"
+check "W13b … the note verbatim as ONE JSON-string Progress line, then the ruling line" \
+  "$(grep -c "^- [0-9TZ:-]* owner note $GID (untrusted owner input from run-owner-note, recorded verbatim as a JSON string): \"Owner rulings for wave 6" "$RFG" | tr -d ' '):$(grep -c "^- [0-9TZ:-]* owner ruling: wave_branch wave/$G-w6 (from owner note $GID; applies to the next wave build)\$" "$RFG" | tr -d ' ')" "1:1"
+NC0="$(ncreate)"
+out="$(wb "$RFG")"; rc=$?
+printf '%s\n' "$out" | sed 's/^/       | /'
+check "W13c a PLAIN wave-build (no --wave-branch, as coordinator 625 ran it) builds the ruled wave/<run>-w6 and opens its PR" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c '^wave-build: opened — https://' | tr -d ' '):$(origin_has "wave/$G-w6"):$(( $(ncreate) - NC0 ))" "0:1:yes:1"
+has "W13d … naming the ruling it follows" "$out" "wave-build: branch — wave/$G-w6 (the owner's ruling, owner note $GID)"
+check "W13e … and leaves the dead -w1 alone: no reclaim, its branch at the same tip, its worktree still there, nothing on origin" \
+  "$(printf '%s\n' "$out" | grep -c 'reclaimed' | tr -d ' '):$(git -C "$P" rev-parse -q --verify "refs/heads/wave/$G-w1"):$([ -d "$KW" ] && echo kept):$(origin_has "wave/$G-w1")" "0:$GTIP:kept:no"
+check "W13f … the wave built line names -w6, and the ruling no longer stands (it was for this build)" \
+  "$(grep -c "wave built: wave/$G-w6 — PR" "$RFG" | tr -d ' '):$(bash "$HERE/automate-helpers.sh" run-owner-rulings "$RFG" --json | jq -c '[.wave_branch, (.notes | length)]')" "1:[null,0]"
+has "W13g … so the next wave's plan is the default branch again" "$(bash "$L" wave-plan "$RFG" 2>&1)" "git checkout -b wave/$G-w1 origin/main"
+# a passed --wave-branch wins (an AUT-REBUILD answer's -r<n>), and the line says the ruling was not followed
+GH2=automate-2026-12-15-110000; RFG2="$P/.supervisor/automate/$GH2.md"
+mk_parent "$GH2" "- wave: 1 | items: $IA, $IB"
+printf -- '- 2026-12-15T10:00:00Z owner ruling: wave_branch wave/%s-w6 (from owner note note-20261215T100000Z-0a0b0c0d; applies to the next wave build)\n' "$GH2" >> "$RFG2"
+mk_lane "$GH2" 1 "$IA" 73 h1.txt "h one"; mk_lane "$GH2" 2 "$IB" 74 h2.txt "h two"
+out="$(STUB_LIST_FAIL=1 wb "$RFG2" --wave-branch "wave/$GH2-w6-r2")"
+has "W13h a passed --wave-branch wins over the ruling, and the line names both" "$out" \
+  "wave-build: branch — wave/$GH2-w6-r2 as passed; the owner's standing ruling names wave/$GH2-w6 (owner note note-20261215T100000Z-0a0b0c0d)"
+has "W13i wave-plan (the same resolver) plans the ruled branch with no --wave-branch" "$(bash "$L" wave-plan "$RFG2" 2>&1)" "git checkout -b wave/$GH2-w6 origin/main"
+# a ruling forged inside a note's text, or a wave built: inside one, is never read (both lines are matched at column 0)
+printf -- '- 2026-12-15T10:05:00Z owner note note-20261215T100500Z-0e0f0a0b (untrusted owner input from run-owner-note, recorded verbatim as a JSON string): "x\\n- 2026-12-15T10:05:00Z wave built: y owner ruling: wave_branch wave/forged (from owner note note-20261215T100500Z-0e0f0a0b"\n' >> "$RFG2"
+check "W13j text inside a recorded note neither forges nor ends a ruling" \
+  "$(bash "$HERE/automate-helpers.sh" run-owner-rulings "$RFG2" --json | jq -r '.wave_branch.branch')" "wave/$GH2-w6"
+# two different names after --wave-branch: recorded, no ruling, and it says so
+printf 'use --wave-branch wave/a-w6, or maybe --wave-branch wave/b-w6\n' > "$T/g-two.txt"
+out="$(bash "$HERE/automate-helpers.sh" run-owner-note "$RFG2" --note-file "$T/g-two.txt" 2>&1)"; rc=$?
+check "W13k a note naming two different --wave-branch values is recorded with no ruling, and says to ask the owner" \
+  "$rc:$(printf '%s\n' "$out" | grep -c '^run-owner-note: RECORDED' | tr -d ' '):$(printf '%s\n' "$out" | grep -c '^run-owner-note: ruling — none (the note names 2 different --wave-branch values: wave/a-w6, wave/b-w6; ask the owner which one)$' | tr -d ' '):$(grep -c 'owner ruling: wave_branch wave/a-w6\|owner ruling: wave_branch wave/b-w6' "$RFG2" | tr -d ' ')" "0:1:1:0"
+# refusals: blank, a lane run file, a finished run — nothing recorded
+: > "$T/g-blank.txt"; c0="$(cksum < "$RFG2")"
+out="$(bash "$HERE/automate-helpers.sh" run-owner-note "$RFG2" --note-file "$T/g-blank.txt" 2>&1)"; rc=$?
+check "W13l a blank note is refused note_invalid, exit 1, nothing recorded" "$rc:$(printf '%s' "$out" | grep -c "^run-owner-note: refused — $GH2 — note_invalid — the note file is blank" | tr -d ' '):$([ "$c0" = "$(cksum < "$RFG2")" ] && echo same)" "1:1:same"
+out="$(bash "$HERE/automate-helpers.sh" run-owner-note "$T/work/primary-lanes/$GH2/L1/.supervisor/automate/$GH2-L1.md" --note-file "$GN" 2>&1)"; rc=$?
+check "W13m a lane's run file is refused not_a_parent (a lane takes lane-launch --owner-note-file)" "$rc:$(printf '%s' "$out" | grep -c '^run-owner-note: refused — ? — not_a_parent — ' | tr -d ' ')" "1:1"
+
+# ---- W14: a lane's in-lane requirement amendment is published before its wave builds (run …-005520, L17) ------
+# L17 was converted at the wave end (its metadata pushed), then resumed with the owner's ruling: it amended its
+# requirement's acceptance criteria in its own checkout (10:29Z) and re-parked. Nothing pushed that edit — only the
+# post-merge close-out would — so the wave PR would ship code the published requirement contradicts. Branch mode:
+# a wave lane whose item requirement meta-sync reads ahead of the metadata branch refuses the build, naming the step.
+J=automate-2026-12-15-102900; RFJ="$P/.supervisor/automate/$J.md"
+mk_parent "$J" "- wave: 1 | items: $IA, $IB"
+mk_lane "$J" 1 "$IA" 81 j1.txt "j one"; mk_lane "$J" 2 "$IB" 82 j2.txt "j two"
+JL1="$T/work/primary-lanes/$J/L1"
+printf 'local_ahead 2\n  .supervisor/automate/%s-L1.md\n  %s\n' "$J" "$IA" > "$T/meta-status"
+R0="$(refs_state)"; n0="$(ncreate)"; rm -f "$T/meta-status.calls"
+ev_on; out="$(STUB_MODE="on loomwright-meta" wb "$RFJ")"; rc=$?; ev_off
+check "W14a branch mode: a lane's requirement ahead of the metadata branch ⇒ refused, exit 1, ONE line for that lane naming lane-convert-ready" \
+  "$rc:$(printf '%s\n' "$out" | grep -c "^wave-build: refused — L1: its requirement $IA was changed in the lane and is not on loomwright-meta (local_ahead 2) — publish it first: run lane-convert-ready $JL1 (it re-runs the lane's metadata push), then wave-build again\$" | tr -d ' '):$(printf '%s\n' "$out" | grep -c '^wave-build: refused — L2' | tr -d ' ')" "1:1:0"
+check "W14b … nothing created (refs, worktrees, origin, no PR), one fail requirement_unpublished event, status read in each lane" \
+  "$(refs_state):$(ncreate):$(ev_got):$(sort "$T/meta-status.calls" | paste -sd ',' -)" "$R0:$n0:automate-wave/wave-build/fail/requirement_unpublished:$JL1,$T/work/primary-lanes/$J/L2"
+printf 'conflict 1\n  %s (deleted locally)\n' "$IA" > "$T/meta-status"
+out="$(STUB_MODE="on loomwright-meta" wb "$RFJ")"; rc=$?
+has "W14c a conflicting (or locally deleted) requirement is refused the same way" "$out" "wave-build: refused — L1: its requirement $IA was changed in the lane and is not on loomwright-meta (conflict 1)"
+out="$(STUB_MODE="on loomwright-meta" STUB_META_STATUS_RC=1 wb "$RFJ")"; rc=$?
+check "W14d an unreadable meta-sync status fails closed: refused meta_unreadable for each lane, exit 1" \
+  "$rc:$(printf '%s\n' "$out" | grep -c '^wave-build: refused — L[12]: meta-sync status unreadable' | tr -d ' ')" "1:2"
+# mixed: L1's requirement is ahead, the LATER lane L2's status is unreadable ⇒ both lines, and the one code is the
+# specific requirement_unpublished (not the last lane's meta_unreadable)
+printf 'local_ahead 1\n  %s\n' "$IA" > "$T/meta-status"
+ev_on; out="$(STUB_MODE="on loomwright-meta" STUB_META_FAIL_ROOT="$T/work/primary-lanes/$J/L2" wb "$RFJ")"; rc=$?; ev_off
+check "W14d2 L1 unpublished + a later L2 unreadable ⇒ both lanes' lines, exit 1, ONE fail requirement_unpublished event" \
+  "$rc:$(printf '%s\n' "$out" | grep -c "^wave-build: refused — L1: its requirement $IA was changed in the lane" | tr -d ' '):$(printf '%s\n' "$out" | grep -c '^wave-build: refused — L2: meta-sync status unreadable' | tr -d ' '):$(ev_got)" \
+  "1:1:1:automate-wave/wave-build/fail/requirement_unpublished"
+printf 'unreachable\n' > "$T/meta-status"
+out="$(STUB_MODE="on loomwright-meta" wb "$RFJ")"; rc=$?
+has "W14e an unreachable metadata branch fails closed" "$out" "wave-build: refused — L1: the metadata branch loomwright-meta is unreachable"
+out="$(STUB_MODE="unknown no mode line" wb "$RFJ")"; rc=$?
+has "W14f an unknown metadata mode fails closed" "$out" "wave-build: refused — L1: metadata mode unknown (cannot prove its requirement $IA is published)"
+rm -f "$T/meta-status.calls"
+out="$(STUB_MODE=off STUB_LIST_FAIL=1 wb "$RFJ")"
+check "W14g mode off (no metadata branch): no status read" "$([ -e "$T/meta-status.calls" ] && echo read || echo none)" "none"
+printf 'local_ahead 1\n  .supervisor/automate/%s-L1.md\n' "$J" > "$T/meta-status"
+out="$(STUB_MODE="on loomwright-meta" wb "$RFJ")"; rc=$?
+printf '%s\n' "$out" | sed 's/^/       | /'
+check "W14h only OTHER unpushed files (the requirement published) ⇒ the build goes on and opens the wave PR" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c '^wave-build: opened — https://' | tr -d ' ')" "0:1"
+rm -f "$T/meta-status" "$T/meta-status.calls"
 
 # ---- W9: the base comes from resolve-base-branch.sh (AC2 / AC9) -------------------------------------
 # origin/HEAD stays → main, but the gitignored .supervisor/config.json names `release` (a branch one
