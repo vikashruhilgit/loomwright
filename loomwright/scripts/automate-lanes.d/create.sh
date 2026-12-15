@@ -72,13 +72,17 @@ lanes_create() {
   # Per-PR mode (the automation profile's `wave: off`, N > 1 only): the run's mode is recorded ONCE, by its
   # first lane (an empty lane table), so a profile change never flips a run mid-way; a run with lanes and no
   # `wave_mode` line started before the key existed and stays `on`. Single-lane mode never reads it.
+  # The read and the record run under the lane-table lock (the lock every lane-table writer takes), so two
+  # concurrent first creates cannot both record: the second finds the line and only reads it.
   local perpr=0 wm=""
   if [ "$single" = 0 ] && [ "$par" -gt 1 ]; then
+    _lt_lock "$table" || { echo "lane-create: refused — lane table lock busy (live holder): $table.lock" >&2; return 1; }
     wm="$(_lanes_wave_mode "$runfile")"
     if [ -z "$wm" ]; then
       if [ -s "$table" ] && awk -F'\t' '$1 ~ /^L[0-9][0-9]?$/ { f = 1 } END { exit !f }' "$table" 2>/dev/null; then wm=on
       else wm="$(_lanes_wave_mode_record "$runfile" "$primary")"; fi
     fi
+    _lt_unlock "$table"
     [ "$wm" = off ] && perpr=1
   fi
   if [ -e "$C" ]; then

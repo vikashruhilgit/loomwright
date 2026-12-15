@@ -19,9 +19,11 @@ _lanes_wave_off() { [ "$(_lanes_wave_mode "${1:-}")" = off ]; }
 # automation profile once (`automation-profile.sh get <primary> wave`, user scope only). `off` is recorded as
 # `- wave_mode: off (source: profile)` in `## Run Config`, with ONE `## Progress` line; `on`, the default, and a
 # profile that cannot be read write nothing (no line means wave mode). Prints the mode the run now has, read
-# back from the file: `on` when the run has no `## Run Config` block to hold the line.
+# back from the file: `on` when the run has no `## Run Config` block to hold the line. Idempotent: a run that
+# already holds a `wave_mode` line prints it and writes nothing (lane-create calls this under the table lock).
 _lanes_wave_mode_record() {
   local rf="$1" root="$2" line v tmp ap="${LOOMWRIGHT_LANES_PROFILE:-$HERE/automation-profile.sh}"
+  v="$(_lanes_wave_mode "$rf")"; [ -z "$v" ] || { echo "$v"; return 0; }
   line="$(bash "$ap" get "$root" wave 2>/dev/null </dev/null | grep -m1 '^wave: ')"
   v="$(printf '%s' "$line" | sed -nE 's/^wave: (on|off) \(source: profile\)$/\1/p')"
   [ "$v" = off ] || { echo on; return 0; }

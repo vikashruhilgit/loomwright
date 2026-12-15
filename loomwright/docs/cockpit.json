@@ -179,7 +179,7 @@
           "/keys/required_reviews/value": "number",
           "/keys/trust_unprotected/value": "boolean",
           "/keys/ignore_checks/value": "array",
-        "/keys/wave/value": "string"
+          "/keys/wave/value": "string"
         }
       }
     }

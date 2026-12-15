@@ -143,6 +143,45 @@ check "PP10h a missing parent run file ⇒ refused, exit 1" "$rc:${out%% — *}"
 out="$(bash "$SC/automate-helpers.sh" lane-base-check "$RFB" 2>&1)"
 check "PP10i reached through the automate-helpers.sh dispatch arm" "$out" \
   "lane-base-check: skipped — not per-PR mode (## Run Config has no wave_mode: off): the wave PR integrates the lanes"
+# PP12 the record is idempotent and runs under the lane-table lock (two concurrent first creates cannot both record).
+# PP12a the state a racing second create sees: the first already recorded the line and its Progress line, but its
+# lane row is not in the table yet. The second create reads the line, writes nothing, and never reads the profile.
+PPS=automate-2026-12-15-160000; RFS="$P/.supervisor/automate/$PPS.md"
+pp_parent "$PPS" 2
+sed -i.bak 's/^- parallel: 2$/- parallel: 2\
+- wave_mode: off (source: profile)/' "$RFS" && rm -f "$RFS.bak"
+printf -- '- 2026-12-15T00:00:01Z wave mode: off (source: profile) — each lane parks on its own PR and is merged on its own; no wave PR (lanes.md "Per-PR mode")\n' >> "$RFS"
+: > "$PP_PROFILE_LOG"
+out="$(PP_WAVE=on pp lane-create "$RFS" reqs/b.md 2 --parallel 2)"; rc=$?
+check "PP12a a second create finding the line with an empty lane table ⇒ per_pr, ONE line, ONE Progress line, the profile not read" \
+  "$rc:$(jq -c '.per_pr' "$T/work/primary-lanes/$PPS/L2/.supervisor/lane.json"):$(rc_lines "$RFS"):$(grep -c ' wave mode: off' "$RFS" | tr -d ' '):$(grep -c . "$PP_PROFILE_LOG" | tr -d ' ')" \
+  "0:true:- wave_mode: off (source: profile)|:1:0"
+# PP12b _lanes_wave_mode_record itself re-checks: called on a run that already holds the line it prints it, writes nothing
+pp_record() { # <scripts dir> <runfile> — the record called directly, from a sourced automate-lanes.sh
+  ( PP_WAVE=off LOOMWRIGHT_LANES_PROFILE="$T/pp/profile.sh" LOOMWRIGHT_LANES_HELPERS="$1/automate-helpers.sh"; export PP_WAVE LOOMWRIGHT_LANES_PROFILE LOOMWRIGHT_LANES_HELPERS
+    . "$1/automate-lanes.sh" >/dev/null 2>&1 || exit 9; _lanes_wave_mode_record "$2" "$P" 2>/dev/null )
+}
+S0="$(cksum < "$RFS")"; : > "$PP_PROFILE_LOG"
+out="$(pp_record "$SC" "$RFS")"
+check "PP12b the record on a run already holding the line ⇒ prints off, the file byte-unchanged, the profile not read" \
+  "$out:$([ "$(cksum < "$RFS")" = "$S0" ] && echo same):$(grep -c . "$PP_PROFILE_LOG" | tr -d ' ')" "off:same:0"
+# PP12c mutation control: without the re-check the same call appends a second Progress line (PP12b is load-bearing)
+MUTR="$T/pp/mut-record"; rm -rf "$MUTR"; cp -R "$SC" "$MUTR"
+grep -v '^  v="$(_lanes_wave_mode "$rf")"; \[ -z "$v" \] || { echo "$v"; return 0; }$' "$SC/automate-lanes.d/wave-mode.sh" > "$MUTR/automate-lanes.d/wave-mode.sh"
+if ! cmp -s "$MUTR/automate-lanes.d/wave-mode.sh" "$SC/automate-lanes.d/wave-mode.sh" && bash -n "$MUTR/automate-lanes.d/wave-mode.sh"; then
+  pp_record "$MUTR" "$RFS" >/dev/null
+  check "PP12c MUTATION CONTROL: the record without its re-check ⇒ a second wave mode Progress line" \
+    "$(grep -c ' wave mode: off' "$RFS" | tr -d ' ')" 2
+else bad "PP12c MUTATION CONTROL: the mutant did not change wave-mode.sh (or does not parse)"; fi
+# PP12d the decision waits on the lane-table lock: a live holder (this test shell) ⇒ refused, nothing recorded
+PPL=automate-2026-12-15-170000; RFL="$P/.supervisor/automate/$PPL.md"; TBL="$P/.supervisor/automate/$PPL.lanes"
+pp_parent "$PPL" 2; L0="$(cksum < "$RFL")"; : > "$PP_PROFILE_LOG"
+mkdir -p "$TBL.lock" && printf '%s %s\n' "$$" "$(env LC_ALL=C ps -o lstart= -p "$$" | sed 's/^ *//;s/ *$//')" > "$TBL.lock/holder"
+out="$(PP_WAVE=off LOOMWRIGHT_LANES_LOCK_WAIT_S=1 pp lane-create "$RFL" reqs/a.md 1 --parallel 2)"; rc=$?
+rm -rf "$TBL.lock"
+check "PP12d a held lane-table lock ⇒ lane-create refused (exit 1), the parent byte-unchanged, the profile not read" \
+  "$rc:$([ "$(cksum < "$RFL")" = "$L0" ] && echo same):$(grep -c . "$PP_PROFILE_LOG" | tr -d ' ')" "1:same:0"
+has "PP12e … the refusal names the lock" "$out" "lane table lock busy (live holder)"
 # PP11 mutation control: lane-park without the per_pr clause reads ready_for_release for the same lane (PP3 is load-bearing)
 MUTP="$T/pp/mut"; rm -rf "$MUTP"; cp -R "$SC" "$MUTP"
 sed -i.bak 's/(\.single_lane == true or \.per_pr == true)/.single_lane == true/' "$MUTP/automate-lanes.d/park-leaks.sh"
