@@ -418,7 +418,7 @@ _wb_fresh_branch() {
   [ -z "$r" ] || { stem="${stem%-r"$r"}"; [ "$r" -lt 2 ] || i=$((r + 1)); }
   rem="$(git -C "$primary" ls-remote --heads origin "refs/heads/$stem-r*" 2>/dev/null </dev/null | awk '{ print $2 }')"
   while git -C "$primary" rev-parse -q --verify "refs/heads/$stem-r$i" >/dev/null 2>&1 \
-     || printf '%s\n' "$rem" | grep -qxF "refs/heads/$stem-r$i"; do i=$((i + 1)); done
+     || grep -qxF "refs/heads/$stem-r$i" <<<"$rem"; do i=$((i + 1)); done
   printf '%s-r%s' "$stem" "$i"
 }
 
