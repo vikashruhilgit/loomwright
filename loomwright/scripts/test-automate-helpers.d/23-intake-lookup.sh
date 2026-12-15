@@ -37,6 +37,23 @@ il_is "IL2b the FIRST (leftmost) key is taken: ABC-1 before ENT-10442 ⇒ ticket
 il_reset
 il_put "$IL_REQ/2026-12-04-ENT-10442-footer.md" '# ENT-10442 Footer link\n## Status: pending\n'
 il_is "IL3 whole token: ENT-104 does not match ENT-10442" "intake-lookup: none (ticket ENT-104)" "ENT-104 footer"
+# Not followed by [A-Za-z0-9] either: a trailing letter (either case, the name is case-insensitive)
+# ends no token, while `-`, `_`, `.`, a space, `:` or the end still does.
+il_reset
+il_put "$IL_REQ/2026-12-04-ENT-10442X-footer.md" '# ENT-10442X Footer link\n## Status: pending\n'
+il_put "$IL_REQ/2026-12-04-ent-10442x-footer.md" '# ent-10442x footer link\n## Status: pending\n'
+il_put "$IL_REQ/story-x.md" '# ENT-10442x Footer link\n## Status: pending\n'
+il_is "IL3b whole token: ENT-10442X / ent-10442x (name or heading) does not match ENT-10442" "intake-lookup: none (ticket ENT-10442)" "ENT-10442"
+il_reset
+il_put "$IL_REQ/ENT-10442-foo.md" '# Foo\n## Status: pending\n'
+il_put "$IL_REQ/ENT-10442.md" '# Bar\n## Status: pending\n'
+il_put "$IL_REQ/ent-10442_x.md" '# Baz\n## Status: pending\n'
+il_put "$IL_REQ/story-h.md" '# ENT-10442: title\n## Status: pending\n'
+il_is "IL3c positive control: ENT-10442-foo.md, ENT-10442.md, ent-10442_x.md and '# ENT-10442: title' still match" "match: requirement pending name $IL_REQ/ENT-10442-foo.md
+match: requirement pending name $IL_REQ/ENT-10442.md
+match: requirement pending name $IL_REQ/ent-10442_x.md
+match: requirement pending heading $IL_REQ/story-h.md
+intake-lookup: ambiguous (ticket ENT-10442)" "ENT-10442"
 
 # --- AC2: the file NAME is compared case-insensitively (hub's PO stories are lower-case). A match by
 # the name alone is `name`, and a live requirement found only that way is name_only, never reuse.

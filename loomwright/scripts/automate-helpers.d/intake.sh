@@ -160,8 +160,8 @@ resolve_backlog_dir() {
 #    jobs/done/), but only when its parents (.supervisor, .supervisor/jobs) are searchable
 #    directories: a parent that cannot be searched makes every child look absent, so it is
 #    `unreadable`, never `none` (`_il_dir_check`).
-# - A candidate matches when the key is a whole token (not preceded by [A-Za-z0-9], not followed by
-#    [0-9], so ENT-104 never matches ENT-10442) in its file NAME, case-insensitively, or in its first
+# - A candidate matches when the key is a whole token (not preceded or followed by [A-Za-z0-9], so
+#    neither ENT-104 nor ENT-10442X matches ENT-10442) in its file NAME, case-insensitively, or in its first
 #    `# ` heading line, case-sensitively. The body is never read for the key.
 # - Each match prints `match: <kind> <state> <where> <path>`, sorted by path. A job's state is its
 #    folder; a requirement's state is `_il_req_state`'s. <where> is `heading` when the first heading
@@ -231,7 +231,7 @@ intake_lookup() {
 '
   key="$(env LC_ALL=C awk 'match($0, /[A-Z][A-Z0-9]+-[0-9]+/) { print substr($0, RSTART, RLENGTH); exit }' <<<"${1-}")"
   if [ -z "$key" ]; then echo "intake-lookup: no key"; return 0; fi
-  re="(^|[^A-Za-z0-9])${key}($|[^0-9])"
+  re="(^|[^A-Za-z0-9])${key}($|[^A-Za-z0-9])"
   for d in .supervisor/requirements .supervisor/jobs/pending .supervisor/jobs/in-progress .supervisor/jobs/done .supervisor/jobs/failed; do
     c=ok
     for p in .supervisor .supervisor/jobs "$d"; do
