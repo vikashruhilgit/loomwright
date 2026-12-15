@@ -64,6 +64,10 @@ See [intake.md](intake.md).
 
 See [intake.md](intake.md).
 
+### Existing work — `intake-lookup` (prompt source)
+
+See [intake.md](intake.md).
+
 ### Folder source — `/automate --folder <dir>`
 
 See [intake.md](intake.md).
