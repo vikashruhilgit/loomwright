@@ -51,8 +51,8 @@
 # for no named run) while the run lock's holder is not running (`run-lock.sh liveness` = dead). A host that wakes the run
 # in a fresh session per step end (Studio's kernel) never re-takes the lock, so condition 3 held for none of its
 # sessions. The block is skipped while a wave-build is running (a live `<run_id>.wave-build.lock` holder, or a running
-# background task naming wave-build: the `--resolved` build is already integrating it) and when the pack is stale (the
-# branch its manifest names is no longer a local branch, so wave-build would not refuse).
+# background task naming wave-build: the `--resolved` build is already integrating it) and when the pack is not open (its
+# manifest names no branch, or one that is no longer a local branch, so wave-build would not refuse).
 # The lane states come from `_lanes_quick_state` (automate-lanes.d/status.sh, sourced through
 # automate-lanes.sh): the lane table, lane process liveness (`lanes_proc_alive`), the lane inbox and —
 # for a dead lane whose question was just answered — the last lines of its stream log only; no gh, no ci-slot, no full `lane-status` reconcile —
@@ -171,14 +171,15 @@ host_woken() {
   [ -z "$ids" ] || [ "$ids" = "$RUN" ] || return 1
   return 0
 }
-# pack_pending — 0 when the open pack is still the coordinator's to act on: the branch it records (if any) is still a
-# local branch (wave-build's own conflict_pack_open condition; a stale pack is not open) and no wave-build is running — a
+# pack_pending — 0 when the open pack is still the coordinator's to act on: it records a branch that is still a local
+# branch (wave-build's own conflict_pack_open condition, the same predicate as automate-next-step's
+# ns_wave_conflict_json; a stale or branch-less pack is not open) and no wave-build is running — a
 # live holder of `<run_id>.wave-build.lock` or a running background wave-build is the `--resolved` build already
 # integrating it, so blocking would only ask for a second one
 pack_pending() {
   local b h
   b="$(awk -F'\t' '$1 == "branch" { print substr($0, 8); exit }' "$WCP/manifest" 2>/dev/null)"
-  [ -z "$b" ] || git -C "$ROOT" rev-parse -q --verify "refs/heads/$b" >/dev/null 2>&1 || return 1
+  [ -n "$b" ] && git -C "$ROOT" rev-parse -q --verify "refs/heads/$b" >/dev/null 2>&1 || return 1
   [ "${BG_WB:-0}" = 1 ] && return 1
   h="$(awk 'NR == 1 { print $1 }' "$AD/$RUN.wave-build.lock/holder" 2>/dev/null)"
   case "$h" in ''|*[!0-9]*) ;; *) kill -0 "$h" 2>/dev/null && return 1 ;; esac

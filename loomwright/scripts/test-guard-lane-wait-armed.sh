@@ -129,7 +129,7 @@ has "W1b the reason names the lane, PR, file and the pack" "$R" "wave-build STOP
 has "W1c … and the --resolved step with this checkout's automate-wave.sh" "$R" "run bash $HERE/automate-wave.sh wave-build $RF --wave-branch wave/$PARENT-w5 --resolved as a BACKGROUND command"
 sed -i.bak '/^branch	/d' "$WCP/manifest"; rm -f "$WCP/manifest.bak"
 hook "$(pl "$COORD")"; shape W1e
-has "W1e a pack with no branch line names no --wave-branch" "$(jq -r .reason <<<"$OUT")" "wave-build $RF --resolved as a BACKGROUND command"
+check "W1e a pack with no branch line is not open (wave-build would not refuse; automate-next-step does not route): no conflict-pack block" "$(jq -r '.reason // ""' <<<"$OUT" | grep -c 'conflict pack' | tr -d ' ')" 0
 has "W1d … and the ONE catalog question when it cannot be resolved, never free text" "$R" "ask the owner ONE question with header AUT-CONFLICT (Resolve with my note / Keep parked)"
 hook "$(pl sess-someone-else)"; shape W3
 check "W3 … another session is allowed" "$OUT" "{}"

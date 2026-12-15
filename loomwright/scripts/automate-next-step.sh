@@ -1955,8 +1955,8 @@ ns_resume_cant() { # the can't-ask outcome of the resume entry
 ns_parallel() { ns_section '## Run Config' | sed -n 's/^-[[:space:]]*parallel:[[:space:]]*\([0-9][0-9]*\)\([[:space:]].*\)\{0,1\}$/\1/p' | head -n 1; }
 # ns_wave_conflict_json — the open conflict pack of this coordinator run as one JSON object, or nothing. Open = the
 # pack's `manifest` exists and the branch it records is still a local branch: the condition on which `wave-build`
-# refuses a plain build `conflict_pack_open` (automate-wave.sh), so this route and that refusal agree (a manifest with no
-# branch line, which wave-build never writes, counts as open here and in guard-lane-wait-armed.sh). Run automate-2026-12-09-005520, 2026-12-15: a host ran wave-build as its own step, the STOPPED line
+# refuses a plain build `conflict_pack_open` (automate-wave.sh). The SAME predicate is in guard-lane-wait-armed.sh
+# pack_pending and automate-wave.sh's refusal branch: a manifest with no branch line is not open in any of the three. Run automate-2026-12-09-005520, 2026-12-15: a host ran wave-build as its own step, the STOPPED line
 # went to the host's log, and every later coordinator entered through --resume with nothing naming the pack — the
 # first re-ran a plain wave-build, the next told the owner to merge the lane PRs.
 ns_wave_conflict_json() {
@@ -1965,14 +1965,14 @@ ns_wave_conflict_json() {
   pk="$primary/.supervisor/wave-conflict/$RUN_ID"
   [ -f "$pk/manifest" ] || return 0
   b="$(awk -F'\t' '$1 == "branch" { print substr($0, 8); exit }' "$pk/manifest" 2>/dev/null)"
-  [ -z "$b" ] || git -C "$primary" rev-parse -q --verify "refs/heads/$b" >/dev/null 2>&1 || return 0
+  [ -n "$b" ] && git -C "$primary" rev-parse -q --verify "refs/heads/$b" >/dev/null 2>&1 || return 0
   "$JQ" -R -s -c --arg pk "$pk" --arg rf "$RF" --arg ws "$HERE/automate-wave.sh" '
       [split("\n")[] | select(length > 0) | split("\t") | {k: .[0], v: (.[1:] | join("\t"))}] as $m
       | def one($k): ([$m[] | select(.k == $k) | .v] | first) // "";
         def all($k): [$m[] | select(.k == $k) | .v];
       {pack: $pk, files_dir: ($pk + "/files"), lane: one("lane"), pr: (one("pr") | tonumber? // one("pr")), branch: one("branch"),
        item: one("item"), files: all("file"), generated: all("generated"),
-       integrate: ("bash " + $ws + " wave-build " + $rf + (if one("branch") != "" then " --wave-branch " + one("branch") else "" end) + " --resolved"),
+       integrate: ("bash " + $ws + " wave-build " + $rf + " --wave-branch " + one("branch") + " --resolved"),
        question: {header: "AUT-CONFLICT", options: ["Resolve with my note", "Keep parked"]}}' < "$pk/manifest" 2>/dev/null
 }
 ns_coordinator_stop() { # <step> — 0 (a `done` stopped instruction; this step writes nothing) when this is a coordinator run

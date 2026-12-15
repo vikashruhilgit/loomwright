@@ -516,7 +516,8 @@ $(_wb_pack_get "$pk" file)
 WBEOF
   elif [ -f "$pk/manifest" ]; then
     # an open pack blocks every plain build of this run, whatever --wave-branch asks for: the refusal names the
-    # branch the pack records (the stopped build's), never the one just requested
+    # branch the pack records (the stopped build's), never the one just requested. "Open" = a branch line naming a local
+    # branch — the same predicate as automate-next-step's ns_wave_conflict_json and guard-lane-wait-armed's pack_pending
     local pkb; pkb="$(_wb_pack_get "$pk" branch)"
     if [ -n "$pkb" ] && git -C "$primary" rev-parse -q --verify "refs/heads/$pkb" >/dev/null 2>&1; then
       # the refusal is the step itself, not a pointer to it: a host that ran this build as its own step hands the

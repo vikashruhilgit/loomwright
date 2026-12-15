@@ -1814,6 +1814,12 @@ leg_coordinator_wave_conflict() {
   printf '%s' "$NC_OUT" | jq -e '.wave_conflict.generated == ["loomwright/capabilities.json"]
       and (.message | contains("in loomwright/docs/LANE_GATES.md, loomwright/capabilities.json"))' >/dev/null 2>&1 \
     || { LEG_MSG="generated entry not named: '${NC_OUT:0:300}'"; return 1; }
+  # a manifest with no branch line is not open (wave-build's own predicate: its refusal needs a named local branch)
+  cp "$pk/manifest" "$CASE_DIR/manifest.full"; sed '/^branch	/d' "$CASE_DIR/manifest.full" > "$pk/manifest"
+  p_call "$drv" --resume "$ad" --run "$P_RUN" --non-interactive --session-id "$P_SID"
+  [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.stop == "coordinator_run" and (has("next") | not)' >/dev/null 2>&1 \
+    || { LEG_MSG="a branch-less manifest still routed: '${NC_OUT:0:300}'"; return 1; }
+  cp "$CASE_DIR/manifest.full" "$pk/manifest"
   # stale: the kept branch is gone ⇒ wave-build would build, so the plain stop
   ( cd "$CASE_ROOT" && git update-ref -d "refs/heads/$wb" ) || { LEG_MSG="branch delete"; return 1; }
   p_call "$drv" --resume "$ad" --run "$P_RUN" --non-interactive --session-id "$P_SID"
