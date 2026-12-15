@@ -74,6 +74,7 @@ cat > "$T/meta-sync.sh" <<'EOF'
 if [ "${1:-}" = status ]; then
   r=""; while [ "$#" -gt 0 ]; do [ "$1" = --root ] && r="$2"; shift; done; echo "$r" >> "$WB_T/meta-status.calls"
   [ "${STUB_META_STATUS_RC:-0}" = 0 ] || exit "$STUB_META_STATUS_RC"
+  [ -z "${STUB_META_FAIL_ROOT:-}" ] || [ "$r" != "$STUB_META_FAIL_ROOT" ] || exit 1
   cat "$WB_T/meta-status" 2>/dev/null || echo "synced 0000000 on loomwright-meta"
 fi
 exit 0
@@ -853,6 +854,13 @@ has "W14c a conflicting (or locally deleted) requirement is refused the same way
 out="$(STUB_MODE="on loomwright-meta" STUB_META_STATUS_RC=1 wb "$RFJ")"; rc=$?
 check "W14d an unreadable meta-sync status fails closed: refused meta_unreadable for each lane, exit 1" \
   "$rc:$(printf '%s\n' "$out" | grep -c '^wave-build: refused — L[12]: meta-sync status unreadable' | tr -d ' ')" "1:2"
+# mixed: L1's requirement is ahead, the LATER lane L2's status is unreadable ⇒ both lines, and the one code is the
+# specific requirement_unpublished (not the last lane's meta_unreadable)
+printf 'local_ahead 1\n  %s\n' "$IA" > "$T/meta-status"
+ev_on; out="$(STUB_MODE="on loomwright-meta" STUB_META_FAIL_ROOT="$T/work/primary-lanes/$J/L2" wb "$RFJ")"; rc=$?; ev_off
+check "W14d2 L1 unpublished + a later L2 unreadable ⇒ both lanes' lines, exit 1, ONE fail requirement_unpublished event" \
+  "$rc:$(printf '%s\n' "$out" | grep -c "^wave-build: refused — L1: its requirement $IA was changed in the lane" | tr -d ' '):$(printf '%s\n' "$out" | grep -c '^wave-build: refused — L2: meta-sync status unreadable' | tr -d ' '):$(ev_got)" \
+  "1:1:1:automate-wave/wave-build/fail/requirement_unpublished"
 printf 'unreachable\n' > "$T/meta-status"
 out="$(STUB_MODE="on loomwright-meta" wb "$RFJ")"; rc=$?
 has "W14e an unreachable metadata branch fails closed" "$out" "wave-build: refused — L1: the metadata branch loomwright-meta is unreachable"

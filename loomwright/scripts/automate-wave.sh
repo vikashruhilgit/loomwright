@@ -573,15 +573,15 @@ EOF
   while IFS="$tab" read -r kind lane path item run pr num sha st; do
     [ "$kind" = ok ] || continue
     if ! mb="$(_lanes_meta_branch "$path")"; then
-      _wb "refused — $lane: metadata mode unknown (cannot prove its requirement $item is published)"; bad=2; continue
+      _wb "refused — $lane: metadata mode unknown (cannot prove its requirement $item is published)"; [ "$bad" = 3 ] || bad=2; continue
     fi
     [ -n "$mb" ] || continue
     if ! ms="$(bash "$META_SYNC" status --branch "$mb" --root "$path" --paths 2>/dev/null </dev/null)"; then
-      _wb "refused — $lane: meta-sync status unreadable (cannot prove its requirement $item is published)"; bad=2; continue
+      _wb "refused — $lane: meta-sync status unreadable (cannot prove its requirement $item is published)"; [ "$bad" = 3 ] || bad=2; continue
     fi
     rq="${item#./}"
     case "$(printf '%s\n' "$ms" | head -n 1)" in
-      unreachable*) _wb "refused — $lane: the metadata branch $mb is unreachable (cannot prove its requirement $rq is published)"; bad=2 ;;
+      unreachable*) _wb "refused — $lane: the metadata branch $mb is unreachable (cannot prove its requirement $rq is published)"; [ "$bad" = 3 ] || bad=2 ;;
       local_ahead*|conflict*)
         if printf '%s\n' "$ms" | sed -n '2,$p' | sed 's/^  //; s/ (deleted locally)$//' | grep -qxF -- "$rq"; then
           _wb "refused — $lane: its requirement $rq was changed in the lane and is not on $mb ($(printf '%s\n' "$ms" | head -n 1)) — publish it first: run lane-convert-ready $path (it re-runs the lane's metadata push), then wave-build again"
@@ -591,6 +591,8 @@ EOF
   done <<EOF
 $WV_ROWS
 EOF
+  # every lane's line is printed; the ONE event code is the most specific: a proven unpublished requirement (3) wins
+  # over a lane whose state could not be read (2), whatever the planner order
   case "$bad" in 0) ;; 3) WB_CODE=requirement_unpublished; exit 1 ;; *) WB_CODE=meta_unreadable; exit 1 ;; esac
   git -C "$primary" fetch -q origin </dev/null >/dev/null 2>&1 || _wb_refuse @fetch_failed "git fetch origin failed"
   local bsha; bsha="$(git -C "$primary" rev-parse -q --verify "refs/remotes/origin/$base^{commit}" 2>/dev/null)"
