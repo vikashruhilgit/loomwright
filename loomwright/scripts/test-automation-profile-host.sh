@@ -30,6 +30,9 @@
 #   c_registry          AC4/AC5: the cockpit report and action entries, `--by studio`, manual_only true,
 #                       host_limit_of null, and capabilities.json publishing both minus check / command
 #   c_sample            AC8: on a fixture with an empty store, get --json equals (jq -S) the committed sample
+#   c_bad_default       a copy of the script whose `wave` default fails its own rule: get --json exits 1 with
+#                       {"schema_version":1,"error":"the default for wave is invalid"} and a stderr line naming
+#                       wave — never a key whose value is "" (ap_value used to drop ap_value_json's status)
 # Mutation controls (gated: non-empty + differs + parses, on a scratch copy) — each must turn its case red.
 # Exit 0 = all pass, 1 = any failure, 2 = fixture setup broken.
 
@@ -248,7 +251,23 @@ c_sample() {
 }
 
 echo "== automation-profile.sh host entry points =="
-for c in c_json_shape c_json_advisory c_json_no_write c_json_no_jq c_text_unchanged c_set_pair c_set_pair_refusals c_set_pair_usage c_sample; do
+# c_bad_default <script> — break <script>'s wave default in a scratch copy, then read get --json from it.
+c_bad_default() {
+  local s="$1" d c out err rc=0
+  c="$T/bad-default-$$-$RANDOM"; mkdir -p "$c"
+  for d in $SIBLINGS; do cp "$HERE/$d" "$c/$d"; done
+  awk '{ if (index($0, "wave) printf '\''on'\'' ;;")) sub(/printf '\''on'\''/, "printf '\''maybe'\''"); print }' "$s" > "$c/automation-profile.sh"
+  cmp -s "$c/automation-profile.sh" "$s" && { echo "the wave default was not broken in the copy"; return 1; }
+  bash -n "$c/automation-profile.sh" || { echo "broken copy does not parse"; return 1; }
+  d="$(st bad-default)"
+  out="$(apc "$c/automation-profile.sh" "$d" get --json 2>"$T/bad-default.err")" || rc=$?
+  err="$(cat "$T/bad-default.err")"
+  [ "$rc" = 1 ] || { echo "rc=$rc out=$out"; return 1; }
+  [ "$out" = '{"schema_version":1,"error":"the default for wave is invalid"}' ] || { echo "out: $out"; return 1; }
+  [ "$err" = "automation-profile: internal error: the default for wave fails its own rule (on|off)" ] || { echo "stderr: $err"; return 1; }
+}
+
+for c in c_json_shape c_json_advisory c_json_no_write c_json_no_jq c_text_unchanged c_set_pair c_set_pair_refusals c_set_pair_usage c_sample c_bad_default; do
   if msg="$($c "$SCRIPT" 2>&1)"; then ok "$c"; else no "$c" "$msg"; fi
 done
 if msg="$(c_registry "$COCKPIT" "$CAPS" 2>&1)"; then ok "c_registry"; else no "c_registry" "$msg"; fi
@@ -277,7 +296,8 @@ mutant_cockpit() {
   else ok "MUTATION CONTROL $name: c_registry is red against the mutant"; fi
 }
 mutant default-merge-never '{ if (index($0, "merge|cleanup) printf '\''ask'\'' ;;")) sub(/printf '\''ask'\''/, "printf '\''never'\''"); print }' c_sample
-mutant no-json-dispatch '{ if (index($0, "cmd_get_json \"$@\"; return 0;")) next; print }' c_json_shape
+mutant no-json-dispatch '{ if (index($0, "cmd_get_json \"$@\"; return; }")) next; print }' c_json_shape
+mutant swallow-bad-default '{ if (index($0, "v=\"$(ap_value_json \"$k\" \"$v\")\" || {")) $0 = "    v=\"$(ap_value_json \"$k\" \"$v\")\""; print }' c_bad_default
 mutant no-key-check '{ if (index($0, "ap_is_key \"$k\" || refuse")) next; print }' c_set_pair_refusals
 mutant_cockpit by-owner '(.actions[] | select(.name == "automation-profile.set") | .args) |= map(if . == "studio" then "owner" else . end)'
 mutant_cockpit not-manual-only '(.actions[] | select(.name == "automation-profile.set") | .manual_only) = false'

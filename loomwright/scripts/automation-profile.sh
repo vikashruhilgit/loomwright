@@ -57,7 +57,10 @@
 #       {"schema_version": 1, "repo": "<owner/repo>"|null, "advisory": "<the one advisory line>"|null,
 #        "keys": {"<key>": {"value": <typed>, "source": "profile"|"default", "not_yet_read": true|false}, …}}
 #       one entry per key in the order above, each value typed (number, boolean, array or string).
-#       Same fail-toward-safe defaults and advisory text; never writes; exit 0 (2 on a usage error).
+#       Same fail-toward-safe defaults and advisory text; never writes; exit 0 (2 on a usage error). A
+#       built-in default that fails its own rule (a plugin bug, never a stored value) ⇒ ONE
+#       {"schema_version":1,"error":"the default for <key> is invalid"} on stdout, a line naming the key on
+#       stderr, exit 1.
 #       jq unavailable ⇒ the constant object {"schema_version":1,"error":"jq unavailable"}, exit 0.
 #   set <repo_root> <key>=<value>… --by setup|studio|owner
 #   set --key <key> --value <value> [--key <key> --value <value>]… --by setup|studio|owner
@@ -249,6 +252,8 @@ ap_resolve() {
 
 # ap_value <key> [--json] — prints `<value>\t<source>` from the resolved entry (defaults unless AP_STATE is
 # ok). The value is its text form (a string bare, anything else as JSON); --json: compact typed JSON.
+# A built-in default that fails its own rule (a plugin bug) is never printed as "": --json says so on
+# stderr, naming the key, and returns 1.
 ap_value() {
   local k="$1" f=ap_text v
   [ "${2:-}" != --json ] || f=tojson
@@ -257,7 +262,9 @@ ap_value() {
     if [ -n "$v" ]; then printf '%s\tprofile' "$v"; return 0; fi
   fi
   v="$(ap_default "$k")"
-  [ "$f" = ap_text ] || v="$(ap_value_json "$k" "$v")"
+  if [ "$f" != ap_text ]; then
+    v="$(ap_value_json "$k" "$v")" || { printf '%s: internal error: the default for %s fails its own rule (%s)\n' "$ME" "$k" "$(ap_value_rule "$k")" >&2; return 1; }
+  fi
   printf '%s\tdefault' "$v"
 }
 
@@ -280,7 +287,7 @@ cmd_get_json() {
   if ! jq_works; then printf '{"schema_version":1,"error":"jq unavailable"}\n'; return 0; fi
   ap_resolve "$root"
   for k in $AP_KEYS; do
-    vs="$(ap_value "$k" --json)"
+    vs="$(ap_value "$k" --json)" || { printf '{"schema_version":1,"error":"the default for %s is invalid"}\n' "$k"; return 1; }
     nyr=false; ! ap_not_yet_read "$k" || nyr=true
     keys="$(printf '%s' "$keys" | jq -c --arg k "$k" --argjson v "${vs%"$TAB"*}" --arg s "${vs##*"$TAB"}" --argjson n "$nyr" \
       '. + {($k): {value: $v, source: $s, not_yet_read: $n}}')" \
@@ -295,7 +302,7 @@ cmd_get_json() {
 cmd_get() {
   local root="" key="" bare=0 k vs
   [ $# -ge 1 ] || usage_die "get needs <repo_root>"
-  [ "$1" != --json ] || { shift; cmd_get_json "$@"; return 0; }
+  [ "$1" != --json ] || { shift; cmd_get_json "$@"; return; }
   root="$1"; shift
   if [ $# -ge 1 ]; then key="$1"; shift; ap_is_key "$key" || usage_die "unknown key: $(one_line "$key") (keys: $AP_KEYS)"; fi
   if [ $# -ge 1 ]; then [ "$1" = --value ] || usage_die "unknown argument: $(one_line "$1")"; bare=1; shift; fi
