@@ -57,6 +57,28 @@
       "refuses": "refuses an empty owner command (exit 3, nothing written) and refuses a file that is not a run file; the held work comes back only through Loomwright's own resume paths",
       "report": null,
       "script": "scripts/automate-hold.sh"
+    },
+    {
+      "args": [
+        "set",
+        "--key",
+        "<key>",
+        "--value",
+        "<value>",
+        "--by",
+        "studio"
+      ],
+      "effect": "local-write",
+      "manual_only": true,
+      "name": "automation-profile.set",
+      "needs_input": [
+        "key",
+        "value"
+      ],
+      "never_from_host": false,
+      "refuses": "refuses an unknown key, an invalid value, a key given twice, a checkout with no owner/repo origin, an unavailable or malformed profile store and a held writer lock (exit 1, one automation_profile_refused line, nothing written); every change it makes is logged by studio",
+      "report": null,
+      "script": "scripts/automation-profile.sh"
     }
   ],
   "agents": [
@@ -2177,6 +2199,17 @@
       "scope": "checkout",
       "script": "scripts/setup-status.sh",
       "typical_seconds": 2
+    },
+    {
+      "args": [
+        "get",
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "automation-profile.get",
+      "schema_version": 1,
+      "scope": "checkout",
+      "script": "scripts/automation-profile.sh"
     }
   ],
   "result_schemas": [
