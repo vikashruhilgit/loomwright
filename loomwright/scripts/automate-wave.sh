@@ -583,7 +583,7 @@ EOF
     case "$(printf '%s\n' "$ms" | head -n 1)" in
       unreachable*) _wb "refused — $lane: the metadata branch $mb is unreachable (cannot prove its requirement $rq is published)"; [ "$bad" = 3 ] || bad=2 ;;
       local_ahead*|conflict*)
-        if printf '%s\n' "$ms" | sed -n '2,$p' | sed 's/^  //; s/ (deleted locally)$//' | grep -qxF -- "$rq"; then
+        if grep -qxF -- "$rq" < <(printf '%s\n' "$ms" | sed -n '2,$p' | sed 's/^  //; s/ (deleted locally)$//'); then
           _wb "refused — $lane: its requirement $rq was changed in the lane and is not on $mb ($(printf '%s\n' "$ms" | head -n 1)) — publish it first: run lane-convert-ready $path (it re-runs the lane's metadata push), then wave-build again"
           bad=3
         fi ;;
