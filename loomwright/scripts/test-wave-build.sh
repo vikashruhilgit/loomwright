@@ -137,6 +137,8 @@ park_lane() { # <parent> <n> <item> <pr> <status> <pause_reason>
     "$1" "$2" "$3" "$3" "$5" "$4" "$6" > "$T/work/primary-lanes/$1/L$2/.supervisor/automate/$1-L$2.md"
 }
 wb() { bash "$S" wave-build "$@" 2>&1; }
+# pack_stop <run_id> [branch] — the merge_conflict STOP's tail after `in <files> — ` (the conflict pack and the --resolved step)
+pack_stop() { printf "integrate it: edit each file under %s/files/ to keep both sides (wave-plan's conflict rules), then run wave-build %s --wave-branch %s --resolved; if it cannot be resolved safely, ask the owner ONE AUT-CONFLICT question" "$P/.supervisor/wave-conflict/$1" "$P/.supervisor/automate/$1.md" "${2:-wave/$1-w1}"; }
 pstate() { printf '%s|%s|%s\n' "$(git -C "$P" symbolic-ref HEAD)" "$(git -C "$P" rev-parse HEAD)" "$(git -C "$P" status --porcelain --untracked-files=all)"; git -C "$P" ls-files -s | cksum; }
 refs_state() { git -C "$P" for-each-ref --format='%(refname) %(objectname)' refs/heads; git -C "$P" worktree list --porcelain; git --git-dir="$ORIGIN" for-each-ref; } 2>/dev/null
 origin_has() { git --git-dir="$ORIGIN" rev-parse -q --verify "refs/heads/$1" >/dev/null 2>&1 && echo yes || echo no; }
@@ -267,7 +269,7 @@ kill "$SLEEP_PID" 2>/dev/null; wait "$SLEEP_PID" 2>/dev/null; SLEEP_PID=""
 out="$(LOOMWRIGHT_WAVE_LOCK_WAIT_S=0 wb "$RFA" --wave-branch wave/exists)"
 has "W3k a dead holder's lock is reclaimed (the run reaches the next refusal)" "$out" "wave-build: refused — wave/exists already exists on origin"
 check "W3l … and released again" "$([ -e "$P/.supervisor/automate/$A.wave-build.lock" ] && echo held || echo free)" free
-check "W3m usage with no parent run file ⇒ refused, exit 1" "$(wb; echo "rc=$?")" "wave-build: refused — usage: wave-build <parent_runfile> [--wave-branch <name>]
+check "W3m usage with no parent run file ⇒ refused, exit 1" "$(wb; echo "rc=$?")" "wave-build: refused — usage: wave-build <parent_runfile> [--wave-branch <name>] [--resolved]
 rc=1"
 
 # ---- W4: STOPs — exit 2, nothing pushed, worktree kept -----------------------------------------------
@@ -293,13 +295,20 @@ out="$(wb "$RFB")"; rc=$?
 KW="$(kept_wt "$out")"
 check "W4e a conflict ⇒ STOPPED naming the lane, PR and files, exit 2 (lane-table order, wave 1)" \
   "$rc:$(printf '%s\n' "$out" | tail -n1)" \
-  "2:wave-build: STOPPED — conflict merging L2 (PR #22) in shared.txt — integrate by hand per wave-plan's conflict rules; worktree kept at $KW"
+  "2:wave-build: STOPPED — conflict merging L2 (PR #22) in shared.txt — $(pack_stop "$B"); worktree kept at $KW"
 has "W4e2 … the overlap check named the shared file and both lanes BEFORE anything was created" \
   "$(printf '%s\n' "$out" | sed -n '1,/^wave-build: worktree/p')" "wave-build: overlap — shared.txt changed by L1 (Touches unknown), L2 (Touches unknown)"
 check "W4f … merge aborted (clean, no MERGE_HEAD), L1 merged before it, nothing pushed, no pr create, ci never ran" \
   "$(git -C "$KW" status --porcelain | wc -l | tr -d ' '):$(git -C "$KW" rev-parse -q --verify MERGE_HEAD >/dev/null && echo merging || echo none):$(git -C "$KW" log --merges --format=%s origin/main..HEAD):$(origin_has "wave/$B-w1"):$(ncreate):$(wc -l < "$T/ci.calls" | tr -d ' ')" \
   "0:none:Merge lane L1 ($IA) PR #21:no:1:3"
 drop_local "$KW" "wave/$B-w1"
+rm -rf "$P/.supervisor/wave-conflict/$B"
+out="$(wb "$RFB" --wave-branch wave/custom-conflict)"; rc=$?
+KW="$(kept_wt "$out")"
+check "W4f2 a conflict on a --wave-branch build names that branch in the --resolved step" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1)" \
+  "2:wave-build: STOPPED — conflict merging L2 (PR #22) in shared.txt — $(pack_stop "$B" wave/custom-conflict); worktree kept at $KW"
+drop_local "$KW" wave/custom-conflict; rm -rf "$P/.supervisor/wave-conflict/$B"
 NP="$(grep -c 'wave built:' "$RFA" | tr -d ' ')"
 out="$(STUB_CREATE_FAIL=1 wb "$RFA" --wave-branch wave/create-fail)"; rc=$?
 KW="$(kept_wt "$out")"
@@ -493,10 +502,18 @@ w10_lane "$H" 1 "$IA" 63 c "hand by L1"; w10_lane "$H" 2 "$IB" 64 d "hand by L2"
 out="$(wb "$RFH")"; rc=$?
 KW="$(kept_wt "$out")"
 check "W10g a mixed conflict (generated + hand-written) ⇒ STOPPED merge_conflict naming both files, exit 2" "$rc:$(printf '%s\n' "$out" | tail -n1)" \
-  "2:wave-build: STOPPED — conflict merging L2 (PR #64) in gen.json, hand.txt — integrate by hand per wave-plan's conflict rules; worktree kept at $KW"
+  "2:wave-build: STOPPED — conflict merging L2 (PR #64) in gen.json, hand.txt — $(pack_stop "$H"); worktree kept at $KW"
 check "W10h … no generator ran, no regenerated line, the merge aborted clean, nothing pushed" \
   "$(grep -c . "$T/gen.calls" | tr -d ' '):$(printf '%s\n' "$out" | grep -c '^wave-build: regenerated' | tr -d ' '):$(git -C "$KW" status --porcelain | wc -l | tr -d ' '):$(origin_has "wave/$H-w1")" "0:0:0:no"
-drop_local "$KW" "wave/$H-w1"
+check "W10g2 … the pack carries hand.txt to edit and gen.json as generated (never hand-edited)" \
+  "$(awk -F'\t' '$1 == "file" || $1 == "generated" { print $1 "=" $2 }' "$P/.supervisor/wave-conflict/$H/manifest" | paste -sd '|' -):$([ -e "$P/.supervisor/wave-conflict/$H/files/gen.json" ] && echo copied)" \
+  "generated=gen.json|file=hand.txt:"
+echo "hand by L1 and L2" > "$P/.supervisor/wave-conflict/$H/files/hand.txt"
+: > "$T/gen.calls"
+out="$(wb "$RFH" --resolved)"; rc=$?
+check "W10g3 --resolved on the mixed pack: hand.txt from the pack, gen.json regenerated on the merged tree, PR opened, exit 0" \
+  "$rc:$(printf '%s\n' "$out" | grep -c '^wave-build: resolved — hand.txt, gen.json merging L2 (PR #64), integrated from the conflict pack$' | tr -d ' '):$(grep -c . "$T/gen.calls" | tr -d ' '):$(git --git-dir="$ORIGIN" show "wave/$H-w1:hand.txt"):$(git --git-dir="$ORIGIN" show "wave/$H-w1:gen.json" | paste -sd ',' -):$(origin_has "wave/$H-w1")" \
+  "0:1:1:hand by L1 and L2:base,c,d:yes"
 # W10i — a generator that fails ⇒ STOPPED regen_failed, the merge aborted, nothing pushed
 I=automate-2026-12-12-120000; RFI="$P/.supervisor/automate/$I.md"
 mk_parent "$I" "- wave: 1 | items: $IA, $IB"
@@ -542,7 +559,7 @@ out="$(wb "$RFM10")"; rc=$?
 KW="$(kept_wt "$out")"
 check "W10m the table itself conflicted (beside gen.json) ⇒ STOPPED merge_conflict naming both, no generator run, merge aborted clean" \
   "$rc:$(printf '%s\n' "$out" | tail -n1):$(grep -c . "$T/gen.calls" | tr -d ' '):$(git -C "$KW" status --porcelain | wc -l | tr -d ' ')" \
-  "2:wave-build: STOPPED — conflict merging L2 (PR #76) in .agent/generated-files.tsv, gen.json — integrate by hand per wave-plan's conflict rules; worktree kept at $KW:0:0"
+  "2:wave-build: STOPPED — conflict merging L2 (PR #76) in .agent/generated-files.tsv, gen.json — no conflict pack (the generated-files table itself conflicted): ask the owner ONE AUT-CONFLICT question; worktree kept at $KW:0:0"
 drop_local "$KW" "wave/$M10-w1"
 # W10k — mutation control: with the table row removed the SAME two-lane fixture STOPs (the table is load-bearing)
 J=automate-2026-12-12-130000; RFJ="$P/.supervisor/automate/$J.md"
@@ -556,7 +573,7 @@ out="$(wb "$RFJ")"; rc=$?
 KW="$(kept_wt "$out")"
 check "W10k mutation: gen.json NOT declared ⇒ the same conflict STOPs merge_conflict (the table, not a hard-coded path, decides)" \
   "$rc:$(printf '%s\n' "$out" | tail -n1)" \
-  "2:wave-build: STOPPED — conflict merging L2 (PR #68) in gen.json — integrate by hand per wave-plan's conflict rules; worktree kept at $KW"
+  "2:wave-build: STOPPED — conflict merging L2 (PR #68) in gen.json — $(pack_stop "$J"); worktree kept at $KW"
 check "W10k2 the merge_conflict stop is preceded by ONE landed line (D80, merge-overlap-landed): a lane-vs-lane conflict, nothing landed on main" \
   "$(printf '%s\n' "$out" | tail -n2 | head -n1)" \
   "wave-build: landed — main moved under L2: 0 commit(s) since its merge-base, none shares its files"
@@ -565,6 +582,82 @@ drop_local "$KW" "wave/$J-w1"
 # W10l the repo's own table declares loomwright/capabilities.json with its generator (the live case)
 check "W10l this repo's .agent/generated-files.tsv declares loomwright/capabilities.json ⇒ build-capabilities.sh" \
   "$(bash -c '. "$1"; _lanes_gen_of "$2" loomwright/capabilities.json' _ "$L" "$(cd "$HERE/../.." && pwd)" 2>/dev/null)" "bash loomwright/scripts/build-capabilities.sh"
+
+# ---- W11: a hand-written conflict is integrated by the coordinator, never left as free text -------------
+# Live shape (run automate-2026-12-09-005520, wave 5, 2026-12-14): two lanes each rewrote the same two adjacent
+# bullets of a skill file (lanes.md). wave-build STOPs on it as before, but now writes a CONFLICT PACK inside the
+# primary checkout (.supervisor/wave-conflict/<run_id>/: a manifest + each conflicted file with its markers), so a
+# coordinator confined to its own checkout can integrate both sides there; `wave-build --resolved` then redoes the
+# merge itself, takes the resolved files, commits it and finishes the build (CI, release, push, PR, record).
+git -C "$T/other" pull -q --ff-only origin main 2>/dev/null
+printf -- '- intro\n- no_pr_stop: never resume it.\n- died: the owner decides.\n- owner note: a file argument.\n- parks are per lane.\n' > "$T/other/doc.md"
+git -C "$T/other" checkout -q "$MAIN0" -- scripts   # W5 dropped them: this wave runs the local CI and the release step
+git -C "$T/other" add doc.md scripts; git -C "$T/other" commit -qm "doc fixture"; git -C "$T/other" push -q origin main 2>/dev/null
+git -C "$P" pull -q --ff-only origin main 2>/dev/null
+K=automate-2026-12-14-100000; RFK="$P/.supervisor/automate/$K.md"; PACK="$P/.supervisor/wave-conflict/$K"
+mk_parent "$K" "- wave: 5 | items: $IA, $IB"
+mk_lane "$K" 1 "$IA" 81 doc.md "$(printf -- '- intro\n- no_pr_stop: never resume it, or a died phase past its bound.\n- died: the owner decides; resume its own run.\n- owner note: a file argument.\n- parks are per lane.')"
+mk_lane "$K" 2 "$IB" 82 doc.md "$(printf -- '- intro\n- no_pr_stop: never resume it.\n- died: the owner decides. A hand-merged dead lane reads merged.\n- owner note: a file argument.\n- parks are per lane.')"
+H81="$(cat "$T/gh/head.81")"; H82="$(cat "$T/gh/head.82")"
+out="$(wb "$RFK")"; rc=$?
+KW="$(kept_wt "$out")"
+check "W11 a hand-written conflict ⇒ STOPPED merge_conflict naming the pack and the --resolved step, exit 2 (never 'integrate by hand')" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1)" \
+  "2:wave-build: STOPPED — conflict merging L2 (PR #82) in doc.md — integrate it: edit each file under $PACK/files/ to keep both sides (wave-plan's conflict rules), then run wave-build $RFK --wave-branch wave/$K-w5 --resolved; if it cannot be resolved safely, ask the owner ONE AUT-CONFLICT question; worktree kept at $KW"
+check "W11b … the pack: a manifest naming lane, PR, head, wave branch, worktree and file, and the file with both sides' markers" \
+  "$(awk -F'\t' '$1 ~ /^(lane|pr|sha|branch|worktree|file)$/ { print $1 "=" $2 }' "$PACK/manifest" | paste -sd '|' -):$(grep -c '^<<<<<<< \|^>>>>>>> ' "$PACK/files/doc.md" | tr -d ' ')" \
+  "lane=L2|pr=82|sha=$H82|branch=wave/$K-w5|worktree=$KW|file=doc.md:2"
+check "W11c … the stop is recorded on the parent ## Progress (a host sees it), the merge aborted, nothing pushed" \
+  "$(grep -c "wave build stopped: conflict merging L2 (PR #82) in doc.md — conflict pack .supervisor/wave-conflict/$K$" "$RFK" | tr -d ' '):$(git -C "$KW" status --porcelain | wc -l | tr -d ' '):$(origin_has "wave/$K-w5")" "1:0:no"
+R11="$(refs_state)"; n11="$(ncreate)"
+out="$(wb "$RFK")"; rc=$?
+check "W11d a plain re-run while the pack is open ⇒ refused naming --resolved, exit 1, nothing created" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1):$(refs_state | cksum)" \
+  "1:wave-build: refused — wave/$K-w5 holds a stopped build's conflict pack ($PACK) — integrate it and run wave-build $RFK --wave-branch wave/$K-w5 --resolved:$(printf '%s\n' "$R11" | cksum)"
+out="$(wb "$RFK" --wave-branch wave/other-name)"; rc=$?
+check "W11d2 … a plain re-run asking another --wave-branch is refused too, naming the branch the pack records (not the requested one)" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1):$(refs_state | cksum)" \
+  "1:wave-build: refused — wave/$K-w5 holds a stopped build's conflict pack ($PACK) — integrate it and run wave-build $RFK --wave-branch wave/$K-w5 --resolved:$(printf '%s\n' "$R11" | cksum)"
+out="$(wb "$RFK" --resolved)"; rc=$?
+check "W11e --resolved with conflict markers still in the pack ⇒ refused naming the file, exit 1, nothing changed" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1):$(refs_state | cksum):$(ncreate)" \
+  "1:wave-build: refused — doc.md in the conflict pack still carries conflict markers — finish integrating it, then re-run --resolved:$(printf '%s\n' "$R11" | cksum):$n11"
+RESOLVED="$(printf -- '- intro\n- no_pr_stop: never resume it, or a died phase past its bound.\n- died: the owner decides; resume its own run. A hand-merged dead lane reads merged.\n- owner note: a file argument.\n- parks are per lane.')"
+printf '%s\n' "$RESOLVED" > "$PACK/files/doc.md"
+sed 's/^head\t.*/head\t0000000000000000000000000000000000000000/' "$PACK/manifest" > "$T/m.stale"; cp "$PACK/manifest" "$T/m.keep"; cp "$T/m.stale" "$PACK/manifest"
+out="$(wb "$RFK" --resolved)"; rc=$?
+check "W11f a stale pack (the wave branch moved since the stop) ⇒ refused, exit 1, nothing changed" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c "^wave-build: refused — the conflict pack is stale: wave/$K-w5 is at .* not the 000000000000 the stop recorded" | tr -d ' '):$(refs_state | cksum)" \
+  "1:1:$(printf '%s\n' "$R11" | cksum)"
+cp "$T/m.keep" "$PACK/manifest"
+: > "$T/ci.calls"
+out="$(wb "$RFK" --resolved)"; rc=$?
+printf '%s\n' "$out" | sed 's/^/       | /'
+URL11="$(printf '%s\n' "$out" | sed -n 's/^wave-build: opened — \(https:[^ ]*\).*/\1/p')"
+check "W11g --resolved integrates the coordinator's file, finishes the build and opens the wave PR, exit 0" \
+  "$rc:$([ -n "$URL11" ] && echo opened):$(origin_has "wave/$K-w5")" "0:opened:yes"
+has "W11h … one resolved line naming the file and the lane" "$out" "wave-build: resolved — doc.md merging L2 (PR #82), integrated from the conflict pack"
+check "W11i … the wave branch carries the integrated file, L1 then L2 merged at their exact heads, the release commit last" \
+  "$(git --git-dir="$ORIGIN" show "wave/$K-w5:doc.md" | cksum):$(git --git-dir="$ORIGIN" log --merges --format=%P "main..wave/$K-w5" | awk '{ a[NR] = $2 } END { for (i = NR; i > 0; i--) print a[i] }' | paste -sd ',' -):$(git --git-dir="$ORIGIN" log -1 --format=%s "wave/$K-w5" | cut -c1-17)" \
+  "$(printf '%s\n' "$RESOLVED" | cksum):$H81,$H82:chore(release): v"
+check "W11j … the merge commit changes nothing outside the conflicted file beyond what the lane brought (the lane's own diff)" \
+  "$(git --git-dir="$ORIGIN" diff --name-only "wave/$K-w5~1^2" "wave/$K-w5~1" | paste -sd ',' -)" "doc.md"
+check "W11k … CI ran on the integrated tree" "$(grep -c . "$T/ci.calls" | tr -d ' ')" 1
+BODY11="$(cat "$T/gh/create.$(ncreate)")"
+has "W11l … the wave PR body lists the integrated file and its lane for the owner's review" "$BODY11" \
+  "- Integrated on a merge conflict (by the coordinator, from the conflict pack — review it before merging): doc.md (L2)"
+check "W11m … the Progress record names both lanes and the integration" \
+  "$(grep -c "wave built: wave/$K-w5 — PR $URL11 (lanes: L1 PR #81, L2 PR #82; ci pass; release v1.1.0; overlap 1 file(s) changed by 2+ lanes; integrated doc.md (L2))$" "$RFK" | tr -d ' ')" 1
+check "W11n … the pack and the temporary worktree are gone" "$([ -e "$PACK" ] && echo pack):$([ -d "$KW" ] && echo wt)" ":"
+mkdir -p "$PACK/files"; printf 'lane\tL2\nbranch\twave/%s-w5-r2\n' "$K" > "$PACK/manifest"   # a stale pack left by a rebuilt wave
+out="$(wb "$RFK" --resolved)"; rc=$?
+check "W11q an open wave PR clears a leftover conflict pack of this run (it would hold the Stop guard forever)" "$([ -e "$PACK" ] && echo pack)" ""
+check "W11o --resolved once the PR is open ⇒ the idempotent done line, exit 0" "$rc:$(printf '%s\n' "$out" | tail -n1)" "0:wave-build: done — wave PR $URL11 already open"
+L2=automate-2026-12-14-110000; RFL2="$P/.supervisor/automate/$L2.md"
+mk_parent "$L2" "- wave: 1 | items: $IA, $IB"
+out="$(wb "$RFL2" --resolved)"; rc=$?
+check "W11p --resolved with no conflict pack ⇒ refused, exit 1" "$rc:$(printf '%s\n' "$out" | tail -n1)" \
+  "1:wave-build: refused — --resolved: no conflict pack at $P/.supervisor/wave-conflict/$L2 (nothing stopped on a conflict)"
 
 # ---- W9: the base comes from resolve-base-branch.sh (AC2 / AC9) -------------------------------------
 # origin/HEAD stays → main, but the gitignored .supervisor/config.json names `release` (a branch one

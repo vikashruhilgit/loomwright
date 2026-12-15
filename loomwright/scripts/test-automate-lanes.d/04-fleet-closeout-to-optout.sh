@@ -570,10 +570,10 @@ git push -u origin wave/$PARENT12-w2
 gh pr create --base main --head wave/$PARENT12-w2
 # overlap — NOT-RUN — L2 PR #122 diff unreadable
 # Conflict rules (Part S):
-#   - a marker-only conflict is resolved in the merge commit itself
+#   - a marker-only conflict is resolved in the merge commit itself (wave-build: edit its conflict pack, then --resolved)
 #   - a conflict on a generated file is regenerated, never hand-resolved:
 #     re-run its generator on the merged tree and commit the result
-#   - anything larger stops the integration: hand it to the owner
+#   - anything larger (the two sides contradict) is the owner's ONE AUT-CONFLICT question
 #   - never rewrite or push a lane branch
 #   - a lane broken on the wave branch is fixed on its own PR, and its new head is re-merged"
 check "AG2 GUARD: every ref and the working tree of the primary and the lanes are byte-identical after it" "$(ag_state)" "$AG0"
@@ -803,7 +803,7 @@ mkdir -p "$P/.agent"; printf '# generated files\nloomwright/capabilities.json\tb
 has "AF19d a repo whose .agent/generated-files.tsv declares it gets it as the concrete example" "$(af wave-plan "$RF12P")" \
   "#     re-run its generator on the merged tree and commit the result
 #     (here: loomwright/capabilities.json — bash loomwright/scripts/build-capabilities.sh)
-#   - anything larger stops the integration: hand it to the owner"
+#   - anything larger (the two sides contradict) is the owner's ONE AUT-CONFLICT question"
 rm -f "$P/.agent/generated-files.tsv"; rmdir "$P/.agent" 2>/dev/null || true
 
 # ---- HM: a lane whose PR the owner merged by hand closes out (hand-merged lane close-out) --------------

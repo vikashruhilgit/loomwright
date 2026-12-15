@@ -34,7 +34,7 @@
 #   (ro)   resolve's --stamp-state read executes no check (a marker-writing must-check leaves no marker)
 #   (op)   optional (`?`) labels — LP-SAVE's last-attempt core ask gets the policy answer, any other subset
 #          is human; MUTATION CONTROL — the core match removed ⇒ (op1) FAILS
-#   (gh)   check-gate-headers.sh — clean on the real tree; one mutation per rule G1–G5 fires; fail CLOSED
+#   (gh)   check-gate-headers.sh — clean on the real tree; one mutation per rule G1–G6 fires; fail CLOSED
 #   (pa)   policy answerability (D1, _lp_policy_answerable) — the base-`allowed` auto codes (AUT-QUEUE,
 #          AUT-RESUME, LP-SAVE) stay answered by wave-set / resolve / decide; LP-SAVE-NOTE is refused by
 #          all three; MUTATION CONTROLS — _LP_POLICY_EXEMPT emptied, the helper narrowed to `allowed`
@@ -640,8 +640,9 @@ out="$(bash "$CGH" 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && [ -z "$out" ] && ok "(gh1) the real tree is clean (exit 0, no drift lines)" || no "(gh1) rc=$rc: $(printf '%s\n' "$out" | head -5)"
 # gh_tree — a scratch plugin: the engine prose and the emitters, copied (the check reads nothing else).
 gh_tree() {
-  local t="$ROOT/gh-$1"; rm -rf "$t"; mkdir -p "$t/scripts"
+  local t="$ROOT/gh-$1"; rm -rf "$t"; mkdir -p "$t/scripts" "$t/docs"
   cp -R "$SCRIPT_DIR/../agents" "$SCRIPT_DIR/../commands" "$SCRIPT_DIR/../skills" "$t/"
+  cp "$SCRIPT_DIR/../docs/ARCHITECTURE_CONTRACTS.md" "$t/docs/"
   cp "$LP" "$CGH" "$SCRIPT_DIR"/*-next-step.sh "$t/scripts/"
   printf '%s' "$t"
 }
@@ -674,6 +675,10 @@ gh_mut g4 skills/supervisor-readiness/launch-pad/feasibility.md 'with `header: "
 # G5 — the pre-fix LP-SAVE contract (a noted PASS "gets no code") leaves LP-SAVE-NOTE with no ask site
 gh_mut g5 skills/supervisor-readiness/launch-pad/refine-save.md '`header: "LP-SAVE-NOTE"` (an `auto` gate by owner decision, asked whenever its auto answer escalates) when it carries any issue or note' \
   'no code when it carries any issue or note' G5 'LP-SAVE-NOTE has no'
+# G6 — a catalog code with no Question-gate inventory row (#1191 review: AUT-CONFLICT shipped without one)
+gh_mut g6 docs/ARCHITECTURE_CONTRACTS.md '(`AUT-CONFLICT`, human-only)' '(human-only)' G6 'AUT-CONFLICT has no Question-gate inventory row'
+# G6 ratchet — a grandfathered code named in the inventory must leave the list
+gh_mut g6b docs/ARCHITECTURE_CONTRACTS.md '(`AUT-CONFLICT`, human-only)' '(`AUT-CONFLICT`, `AUT-QUEUE`, human-only)' G6 'AUT-QUEUE is now named in the inventory: drop it from G6_OLD'
 bash "$CGH" --bogus >/dev/null 2>&1; rc=$?
 [ "$rc" -eq 2 ] && ok "(gh3) an unknown argument is a usage error (exit 2)" || no "(gh3) rc=$rc"
 bash "$CGH" --root "$ROOT/gh-none" >/dev/null 2>&1; rc=$?

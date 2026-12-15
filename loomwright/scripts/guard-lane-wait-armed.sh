@@ -40,6 +40,12 @@
 # grep finds a scope_hold run file; a serialized lane (its scope_wait recorded) is decided and never blocks.
 # A hold the driver parked on requirement drift (its last line `scope_hold — requirement drift|unreadable …`, read as
 # text — no fetch) is named again as the AUT-DRIFT question the coordinator owes; the block itself is the same.
+# WAVE CONFLICT (run automate-2026-12-09-005520, wave 5, 2026-12-14) — an independent block, checked after the scope
+# hold and whatever the watcher's state (conditions 1–4 still apply): `wave-build` STOPPED merge_conflict and its
+# conflict pack (`.supervisor/wave-conflict/<run_id>/manifest`) is still open, so the turn end is blocked naming the
+# lane, its PR, the files and the two ways out — integrate it and run `wave-build --resolved`, or ask the owner ONE
+# AUT-CONFLICT question — never a free-text report the owner has to act on (skills/automate-loop/lanes.md step 9).
+# The live coordinator ended its session on such a report and the run sat paused, unseen, for an hour.
 # The lane states come from `_lanes_quick_state` (automate-lanes.d/status.sh, sourced through
 # automate-lanes.sh): the lane table, lane process liveness (`lanes_proc_alive`), the lane inbox and —
 # for a dead lane whose question was just answered — the last lines of its stream log only; no gh, no ci-slot, no full `lane-status` reconcile —
@@ -51,7 +57,8 @@
 # Hooks"): it never blocks through its exit code.
 #
 # Writes nothing. Reads: the payload, `.supervisor/run.lock/meta`, `.supervisor/automate/<run_id>.{md,
-# lanes,lane-wait.pid,lane-wait-seen,<lane>.answer-pending.json}`, each lane's `.supervisor/inbox/`.
+# lanes,lane-wait.pid,lane-wait-seen,<lane>.answer-pending.json}`, each lane's `.supervisor/inbox/`,
+# `.supervisor/wave-conflict/<run_id>/manifest`.
 set -u
 
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || HOOK_DIR=""
@@ -131,6 +138,18 @@ if [ -n "$SH_ANY" ] && [ -n "$HOOK_DIR" ] && [ -r "$LANES_SH" ] && . "$LANES_SH"
     printf '%s\n' "$OUT"
     exit 0
   fi
+fi
+
+WCP="$ROOT/.supervisor/wave-conflict/$RUN"
+if [ -f "$WCP/manifest" ]; then
+  WC="$(awk -F'\t' '$1 == "lane" && !l { l = $2 } $1 == "branch" && !b { b = $2 } $1 == "pr" && !p { p = $2 } $1 == "file" || $1 == "generated" { f = f (f ? ", " : "") $2 }
+    END { printf "%s PR #%s: %s\t%s", l, p, f, b }' "$WCP/manifest" 2>/dev/null)"
+  WCB="${WC##*'	'}"; WC="${WC%'	'*}"
+  REASON="wave-build STOPPED on a merge conflict in $RUN ($WC) and its conflict pack is still open: $WCP. Integrate it: edit each file under $WCP/files/ to keep both lanes' changes, then run bash ${HOOK_DIR:+$HOOK_DIR/}automate-wave.sh wave-build $RF${WCB:+ --wave-branch $WCB} --resolved as a BACKGROUND command. Only when you cannot resolve it safely, ask the owner ONE question with header AUT-CONFLICT (Resolve with my note / Keep parked) (skills/automate-loop/lanes.md step 9). Never end the turn on a free-text report of the conflict; once the owner answered Keep parked, end the turn."
+  OUT="$(jq -n -c --arg r "$REASON" '{decision: "block", reason: $r}' 2>/dev/null)" || allow
+  [ -n "$OUT" ] || allow
+  printf '%s\n' "$OUT"
+  exit 0
 fi
 
 watcher_live && allow
