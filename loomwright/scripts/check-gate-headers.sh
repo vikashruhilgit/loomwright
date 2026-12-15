@@ -62,7 +62,8 @@ import glob, os, re, sys
 root = sys.argv[1]
 rows = {}
 for line in os.environ["CAT"].splitlines():
-    code, policy, labels, _purpose = line.split("\t")
+    # code, policy, labels, purpose, owner-only labels (lane-policy.sh); only the first three are read here
+    code, policy, labels = line.split("\t")[:3]
     # `?` (optional) and `!` (an auto row's auto label) are markers, never part of the label
     labs = [] if labels == "(free text)" else [l[:-1] if l.endswith(("?", "!")) else l for l in labels.split("|")]
     rows[code] = labs
