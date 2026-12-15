@@ -110,8 +110,8 @@ Q_QUEUE='{"questions":[{"header":"AUT-QUEUE","question":"Process the queue?","mu
 echo "== (cat) catalog — the ONE authority, its shape, and the LANE_GATES.md mirror =="
 cat_tsv="$(bash "$LP" catalog)"; rc=$?
 [ "$rc" -eq 0 ] && [ -n "$cat_tsv" ] && ok "(cat1) catalog exits 0 and prints rows" || no "(cat1) rc=$rc"
-bad_shape="$(printf '%s\n' "$cat_tsv" | awk -F'\t' 'NF != 4 || $1 == "" || ($2 != "allowed" && $2 != "auto" && $2 != "human-only") || $3 == "" || $4 == ""')"
-[ -z "$bad_shape" ] && ok "(cat2) every row is code<TAB>allowed|auto|human-only<TAB>labels<TAB>purpose" || no "(cat2) bad rows: $bad_shape"
+bad_shape="$(printf '%s\n' "$cat_tsv" | awk -F'\t' 'NF != 5 || $1 == "" || ($2 != "allowed" && $2 != "auto" && $2 != "human-only") || $3 == "" || $4 == ""')"
+[ -z "$bad_shape" ] && ok "(cat2) every row is code<TAB>allowed|auto|human-only<TAB>labels<TAB>purpose<TAB>owner-only labels" || no "(cat2) bad rows: $bad_shape"
 # (cat2b) the `!` auto-label marker: exactly one per `auto` row, none on any other row.
 bad_bang="$(printf '%s\n' "$cat_tsv" | awk -F'\t' '{ n = 0; m = split($3, l, "|"); for (i = 1; i <= m; i++) if (l[i] ~ /!$/) n++
   if (($2 == "auto" && n != 1) || ($2 != "auto" && n != 0)) print $1 }')"
@@ -133,17 +133,42 @@ want_auto="$(printf '%s\n' 'AUT-QUEUE=Process!|Stop' 'AUT-RESUME=Continue!|Start
 rec="$(printf '%s\n' "$cat_tsv" | cut -f3 | grep -c 'Recommended')"
 [ "$rec" -eq 0 ] && ok "(cat6) no catalog label carries a (Recommended) marker" || no "(cat6) $rec rows carry (Recommended)"
 
+# (cat11) OWNER-ONLY LABELS (fifth field): every row has exactly five fields; each owner-only label is one of
+# its row's own labels (markers off); only a human-only row carries any, so no policy and no gate-auto
+# answer can pick one; and the marked set is EXACTLY its closed set, so a new mark is a deliberate change.
+nf_bad="$(printf '%s\n' "$cat_tsv" | awk -F'\t' 'NF != 5 { print $1 }')"
+own_bad="$(printf '%s\n' "$cat_tsv" | awk -F'\t' '$5 != "" {
+    n = split($3, l, "|"); for (i = 1; i <= n; i++) { x = l[i]; sub(/[?!]$/, "", x); have[x] = 1 }
+    m = split($5, o, "|"); for (i = 1; i <= m; i++) if (!(o[i] in have)) print $1 ": " o[i] " is not one of its labels"
+    if ($2 != "human-only") print $1 ": owner-only labels on a " $2 " row"
+    delete have }')"
+owned="$(printf '%s\n' "$cat_tsv" | awk -F'\t' '$5 != "" { print $1 "=" $5 }' | env LC_ALL=C sort)"
+want_owned="$(printf '%s\n' 'AUT-CONFLICT=Resolve with my note' 'LP-SCOPE=Stop' | env LC_ALL=C sort)"
+[ -z "$nf_bad" ] && [ -z "$own_bad" ] && [ "$owned" = "$want_owned" ] \
+  && ok "(cat11) every row has five fields; owner-only labels are the row's own, only on human-only rows, and EXACTLY their closed set" \
+  || no "(cat11) owner-only labels drifted: fields=[$nf_bad] bad=[$own_bad] marked=[$owned]"
+# Control: a mark on a label the row does not offer, or on an allowed row, is caught by the same check.
+ctl="$(printf 'AUT-SUMMARY\tallowed\tKeep summary|Drop summary\tp\tDrop summary\nAUT-X\thuman-only\tA|B\tp\tC\n' | awk -F'\t' '$5 != "" {
+    n = split($3, l, "|"); for (i = 1; i <= n; i++) { x = l[i]; sub(/[?!]$/, "", x); have[x] = 1 }
+    m = split($5, o, "|"); for (i = 1; i <= m; i++) if (!(o[i] in have)) print $1
+    if ($2 != "human-only") print $1
+    delete have }' | sort -u | paste -sd, -)"
+[ "$ctl" = "AUT-SUMMARY,AUT-X" ] && ok "(cat12) control: an owner-only mark on an allowed row or on a label the row lacks is detected" \
+  || no "(cat12) control broken: got [$ctl] — (cat11) may be vacuous"
+
 # md_tsv <markdown file> — INDEPENDENT parse of the mirrored table back into catalog TSV.
 md_tsv() {
   awk '/<!-- lane-policy catalog: BEGIN/ { f = 1; next } /<!-- lane-policy catalog: END/ { f = 0 } f' "$1" \
     | tail -n +3 | awk '{
         line = $0; sub(/^\| /, "", line); sub(/ \|$/, "", line)
         n = split(line, c, / \| /)
-        if (n != 4) { print "BADROW\t" $0; next }
+        if (n != 5) { print "BADROW\t" $0; next }
         code = c[1]; gsub(/`/, "", code)
         m = split(c[3], l, / · /); labs = ""
         for (i = 1; i <= m; i++) { x = l[i]; sub(/^`/, "", x); sub(/`$/, "", x); labs = labs (i > 1 ? "|" : "") x }
-        printf "%s\t%s\t%s\t%s\n", code, c[2], labs, c[4]
+        k = split(c[5], o, / · /); own = ""
+        if (c[5] != "—") for (i = 1; i <= k; i++) { x = o[i]; sub(/^`/, "", x); sub(/`$/, "", x); own = own (i > 1 ? "|" : "") x }
+        printf "%s\t%s\t%s\t%s\t%s\n", code, c[2], labs, c[4], own
       }'
 }
 if [ -r "$MD" ]; then

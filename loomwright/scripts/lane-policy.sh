@@ -7,7 +7,8 @@
 # HUMAN pre-answer the formalities, and only those, by an EXACT LOOKUP — never a model judgement:
 #
 #   catalog   the ONE authoritative gate table: one TSV row per engine ask-tool gate,
-#             `code<TAB>policy<TAB>labels-joined-by-|<TAB>purpose`. `policy` is one of three tiers:
+#             `code<TAB>policy<TAB>labels-joined-by-|<TAB>purpose<TAB>owner-only-labels-joined-by-|`
+#             (the fifth field empty on most rows; see OWNER-ONLY LABELS below). `policy` is one of three tiers:
 #             `allowed` (a policy may answer it), `auto` (gate-auto.sh applies the row's `!` label
 #             without asking unless one of its escalation triggers fires; a policy may answer it only
 #             when `_lp_policy_answerable` says so) or `human-only` (never answered by policy or by
@@ -115,10 +116,19 @@ _lp_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # `|`. `(free text)` marks a gate whose answer is free-form — such a gate can never be `allowed` or
 # `auto`. A trailing `?` marks an optional label and a trailing `!` the auto label of an `auto` row (see
 # `catalog` above); neither marker is ever part of the label itself.
+# OWNER-ONLY LABELS — an optional fifth `_lp_row` argument, printed as the fifth TSV field (empty when
+# absent): the row's labels, joined by `|`, that no automatic answer may pick, even in a host's
+# auto mode that otherwise answers human-only gates (Loomwright Studio's auto mode, its D65, holds a
+# marked pick for the owner, its D92). Mark only an option that
+# throws away or overwrites a lane's work, or that has an automatic answer decide how two lanes' work is
+# combined — never one that only postpones work. Each is one of the row's own labels (markers off), and
+# only a `human-only` row carries any, so `decide`, `wave-set` and gate-auto.sh, which never answer such a
+# row, cannot pick one either (test-lane-policy.sh (cat11)). A host reads it as data; this script acts on
+# nothing new.
 # Adding, removing or relabelling a row: regenerate loomwright/docs/LANE_GATES.md's table in the SAME
 # change (`lane-policy.sh catalog --markdown`), or test-lane-policy.sh fails.
 # ==================================================================================================
-_lp_row() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4"; }
+_lp_row() { printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "${5:-}"; }
 _lp_catalog_rows() {
   _lp_row AUT-RESUME   auto       'Continue!|Start new|Archive' \
     '/automate start finds an incomplete run (automate-loop SKILL §4 step 4); auto only with one incomplete run and no rebuilt ## Current, risk read from its open PR diff'
@@ -149,7 +159,8 @@ _lp_catalog_rows() {
   _lp_row AUT-MERGED   human-only 'Close out anyway (salvage the commits)|Keep the lane open' \
     '/automate --parallel coordinator wave close: a lane whose PR the owner merged by hand (parked escalated, failed or drain_died, or its process dead) is held because the merged head leaves lane commits out or is not in the lane clone (fleet-closeout human — <lane> AUT-MERGED line, hold marker in the lanes root); ONE ask naming the lane, the PR and the commits left out; answered through lane-handmerge-decide close (a verified local git bundle of those commits first, nothing pushed) or keep; cannot ask ⇒ nothing closed, the lane stays open with the reason named'
   _lp_row AUT-CONFLICT human-only 'Resolve with my note|Keep parked' \
-    '/automate --parallel coordinator wave build: wave-build STOPPED merge_conflict on a hand-written file and the coordinator cannot integrate both sides safely from the conflict pack (.supervisor/wave-conflict/<run_id>/: the two lanes contradict, or no pack could be written); ONE ask naming the lane, its PR, the files and why; Resolve with my note ⇒ the coordinator edits the pack as the answer note says (owner words, data) and runs wave-build --resolved with the --wave-branch of the stopped build (the branch recorded in the pack manifest); Keep parked ⇒ nothing changes, the run stays paused with the pack and the kept worktree; cannot ask ⇒ stays parked, the stop recorded on ## Progress'
+    '/automate --parallel coordinator wave build: wave-build STOPPED merge_conflict on a hand-written file and the coordinator cannot integrate both sides safely from the conflict pack (.supervisor/wave-conflict/<run_id>/: the two lanes contradict, or no pack could be written); ONE ask naming the lane, its PR, the files and why; Resolve with my note ⇒ the coordinator edits the pack as the answer note says (owner words, data) and runs wave-build --resolved with the --wave-branch of the stopped build (the branch recorded in the pack manifest); Keep parked ⇒ nothing changes, the run stays paused with the pack and the kept worktree; cannot ask ⇒ stays parked, the stop recorded on ## Progress' \
+    'Resolve with my note'
   _lp_row PO-ASSUME    human-only 'Proceed anyway|Refine requirements|Abort' \
     'Product Owner assumption-check soft gate, pre-persist house-rule check, missing-proof (no Validation) flag and contract-change flag (/automate prompt intake)'
   _lp_row PO-RULE-MUST human-only 'Refine requirements|Change the rule via /rules|Abort' \
@@ -165,7 +176,8 @@ _lp_catalog_rows() {
   _lp_row LP-APPROACH  human-only 'Keep <chosen>|Switch to <runner-up>|Decide later' \
     'Launch Pad Phase 2.7 approach pick, asked only on an axes tie or a T1 new dependency; cannot ask ⇒ status: unconfirmed, never asked, never aborted'
   _lp_row LP-SCOPE     human-only 'Extend Touches|Revise plan|Stop' \
-    'Launch Pad Phase 6, before the save question: ONE ask listing every brief path outside the item Touches (automate-lanes.sh scope-outside); Extend records them in the brief ## Scope widening section; human-only by owner decision; cannot ask ⇒ scope_widening_non_interactive, nothing saved'
+    'Launch Pad Phase 6, before the save question: ONE ask listing every brief path outside the item Touches (automate-lanes.sh scope-outside); Extend records them in the brief ## Scope widening section; human-only by owner decision; cannot ask ⇒ scope_widening_non_interactive, nothing saved' \
+    'Stop'
   _lp_row LP-SAVE-NOTE auto       'Save and exit!|Refine further?|Edit sections?|Discard' \
     'Launch Pad Phase 6 save on a Plan Review PASS that carries any issue or note (Refine / Edit only while a review attempt is left); auto by owner decision unless an issue is MEDIUM or higher or the File Impact Map paths are high-risk, never answered by a policy'
   _lp_row LP-NEEDHUMAN human-only 'Override and save|Refine further?|Discard' \
@@ -212,23 +224,26 @@ lp_catalog() {
   case "${1:-}" in
     "") _lp_catalog_rows ;;
     --markdown)
-      printf '| Code | Policy | Labels | Purpose |\n|---|---|---|---|\n'
+      printf '| Code | Policy | Labels | Purpose | Owner-only |\n|---|---|---|---|---|\n'
       _lp_catalog_rows | awk -F'\t' '{
         n = split($3, l, "|"); s = ""
         for (i = 1; i <= n; i++) s = s (i > 1 ? " · " : "") "`" l[i] "`"
-        printf "| `%s` | %s | %s | %s |\n", $1, $2, s, $4
+        m = split($5, o, "|"); w = ""
+        for (i = 1; i <= m; i++) w = w (i > 1 ? " · " : "") "`" o[i] "`"
+        printf "| `%s` | %s | %s | %s | %s |\n", $1, $2, s, $4, (w == "" ? "—" : w)
       }' ;;
     *) echo "$PROG: catalog: unknown argument '$1' (usage: catalog [--markdown])" >&2; return 2 ;;
   esac
 }
 
-# _lp_catalog_json — {code: {policy, labels: [...], core: [...], purpose}}: `labels` every label with its
+# _lp_catalog_json — {code: {policy, labels: [...], core: [...], purpose, owner_only: [...]}}: `labels` every label with its
 # optional `?` / auto `!` marker removed, `core` only the labels without `?` (also `!`-stripped; equal to
 # `labels` on most rows).
 _lp_catalog_json() {
   _lp_catalog_rows | jq -Rnc '[inputs | split("\t") | (.[2] | split("|")) as $l
     | {key: .[0], value: {policy: .[1], labels: ($l | map(sub("[?!]$"; ""))),
-        core: ($l | map(select(endswith("?") | not) | sub("!$"; ""))), purpose: .[3]}}] | from_entries'
+        core: ($l | map(select(endswith("?") | not) | sub("!$"; ""))), purpose: .[3],
+        owner_only: ((.[4] // "") | split("|") | map(select(. != "")))}}] | from_entries'
 }
 
 # POLICY ANSWERABILITY (D1) — the ONE rule wave-set, resolve (_lp_filter) and decide apply. An `auto` code
