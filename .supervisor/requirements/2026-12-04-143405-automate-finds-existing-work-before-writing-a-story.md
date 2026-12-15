@@ -1,6 +1,7 @@
 # /automate finds existing work before writing a story
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1195
 
 Source: owner request, 2026-12-04, while running `/automate https://vendsy.atlassian.net/browse/ENT-10442` in `vendsy/hub` (loomwright 18.3.0).
 
@@ -21,13 +22,14 @@ Seen 2026-12-04: hub's ENT-10442 is a one-key copy change. Intake wrote a new st
 
 **Lookup (a script, never a model)**
 - [ ] Given a prompt-source `/automate "<text>"`, when intake starts (after `meta-entry` and `pick-guard`, before `/product-owner`), then a new read-only helper `automate-helpers.sh intake-lookup "<prompt>"` runs first and prints one line per match, then one verdict line.
-- [ ] Given a prompt holding a ticket key (`[A-Z][A-Z0-9]+-[0-9]+`, also inside a URL such as `…/browse/ENT-10442`), when `intake-lookup` runs, then it matches that key, case-sensitively and as a whole token, against the file name and the first `# ` heading of `.supervisor/requirements/*.md` (PO stories and `auto-*`, never `_BACKLOG-*`) and of `.supervisor/jobs/{pending,in-progress,done,failed}/*.md`. `ENT-104` never matches `ENT-10442`.
+- [ ] Given a prompt holding a ticket key (`[A-Z][A-Z0-9]+-[0-9]+`, also inside a URL such as `…/browse/ENT-10442`), when `intake-lookup` runs, then it matches that key, case-sensitively and as a whole token, against the file name and the first `# ` heading of `.supervisor/requirements/*.md` (PO stories and `auto-*`, never `_BACKLOG-*`) and of `.supervisor/jobs/{pending,in-progress,done,failed}/*.md`. `ENT-104` never matches `ENT-10442`. Each match line also says where the key matched: `heading` (the first `# ` heading holds the key) or `name` (the file name only). The leftmost key can be a technical token (`UTF-8`, `CVE-2024` from `CVE-2024-12345`), so a `name`-only match is never trusted on its own (owner ruling 2026-12-15).
 - [ ] Given a prompt with no ticket key, when `intake-lookup` runs, then it prints `intake-lookup: no key` and intake runs `/product-owner` exactly as today. No fuzzy text match.
 - [ ] Each match line names the path, the kind (`requirement` | `job`), and the state, read from the file: a requirement's `## Status:` stamp, a job's folder (`pending` / `in-progress` / `done` / `failed`).
 
 **Routing by what was found**
 - [ ] Given no match, then the verdict is `none` and intake runs `/product-owner` as today. A requirement that does not exist is created with PO (the owner's rule).
-- [ ] Given exactly one requirement that is not done (`pending`, `ready` or no stamp), then the verdict is `reuse <path>` and intake queues that file as the single Queue item, without running `/product-owner`. One `## Progress` line records `intake reused <path> (ticket <KEY>)`.
+- [ ] Precedence (owner ruling 2026-12-15): `done` is checked before `reuse`. Any match that is already done (a requirement stamped `done` / `done_with_escalation`, or a brief in `jobs/done/`) gives the `done` verdict below, even beside an unstamped requirement. A match found by file name only (no `heading` match) is never reused silently: it gives the verdict `name_only <path>`, and the engine asks `AUT-EXISTING` (Reuse / Start new / Stop), naming the file and saying only its name matched.
+- [ ] Given exactly one requirement that is not done (`pending`, `ready` or no stamp), whose first heading holds the key, and no done match, then the verdict is `reuse <path>` and intake queues that file as the single Queue item, without running `/product-owner`. One `## Progress` line records `intake reused <path> (ticket <KEY>)`.
 - [ ] Given a job brief in `jobs/in-progress/` or `jobs/pending/` for the key, then the verdict is `in_flight <path>` and the engine does not start a new run. It asks `AUT-EXISTING` (Resume / Start new / Stop). Resume prints the command that continues that work. Start new runs `/product-owner` as today. Stop writes nothing.
 - [ ] Given the key's requirement stamped `done` / `done_with_escalation`, or a brief in `jobs/done/`, then the verdict is `done <path>` and the engine asks `AUT-EXISTING` (Start new / Stop), saying the ticket looks finished and naming the file.
 - [ ] Given more than one live match (for example two requirements not done), then the verdict is `ambiguous` and every match is listed. The owner picks one, or Start new / Stop. Nothing is reused silently.
@@ -35,7 +37,7 @@ Seen 2026-12-04: hub's ENT-10442 is a one-key copy change. Intake wrote a new st
 
 **Fail closed and non-interactive**
 - [ ] Given an unreadable requirements or jobs directory, when `intake-lookup` runs, then the verdict is `unreadable — <why>` and intake asks before writing a story. It never reads that as `none`.
-- [ ] Given `--non-interactive-fallback`, when the verdict is `in_flight`, `done`, `ambiguous` or `unreadable`, then nothing is asked, no run file is created, and the engine prints `automate: existing_work_non_interactive <verdict> <paths>` and stops. `reuse` and `none` proceed without asking.
+- [ ] Given `--non-interactive-fallback`, when the verdict is `in_flight`, `done`, `name_only`, `ambiguous` or `unreadable`, then nothing is asked, no run file is created, and the engine prints `automate: existing_work_non_interactive <verdict> <paths>` and stops. `reuse` and `none` proceed without asking.
 
 **Catalog and mirrors**
 - [ ] Given the new `AUT-EXISTING` question, when the PR lands, then `docs/LANE_GATES.md` (catalog row), `docs/ARCHITECTURE_CONTRACTS.md` §"Question-gate inventory" (can't-ask row), `scripts/lane-policy.sh catalog`, `skills/automate-loop/intake.md` and `commands/automate.md` name it in the same change. The `automate-helpers.sh --help` golden is updated for `intake-lookup`.
@@ -87,3 +89,9 @@ loomwright/commands/automate.md
 loomwright/docs/LANE_GATES.md
 loomwright/docs/ARCHITECTURE_CONTRACTS.md
 changelog.d/automate-intake-lookup.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-15T13:33:12Z
+- **Brief:** .supervisor/jobs/done/2026-12-14-automate-finds-existing-work.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1195
