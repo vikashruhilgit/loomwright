@@ -758,6 +758,7 @@
         "scripts/automate-lanes.sh",
         "scripts/gate-auto.sh",
         "scripts/launch-pad-phase.sh",
+        "scripts/plan-review-cap.sh",
         "scripts/read-rules.sh"
       ],
       "scripts_by": {},
@@ -2092,7 +2093,7 @@
     "state_dir_env": "LOOMWRIGHT_HOST_STATE_DIR"
   },
   "plugin_name": "loomwright",
-  "plugin_version": "18.20.0",
+  "plugin_version": "18.21.0",
   "reports": [
     {
       "args": [

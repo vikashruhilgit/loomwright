@@ -60,7 +60,7 @@ After the brief passes Plan Review (Phase 5.5), Launch Pad presents "Save and ex
 | **Refine offline** | After FAIL × 3 — exit without saving (`status: blocked`), fix the issues, start a new Launch Pad session |
 | **Discard** | Always (cancels without saving) |
 
-**Note:** "Save and exit" is disabled when Plan Review returns FAIL — FAIL never enables save, and the 3-spawn cap is never reset within a session. After FAIL × 3 the only options (`LP-FAIL`) are "Refine offline" or "Discard".
+**Note:** "Save and exit" is disabled when Plan Review returns FAIL — FAIL never enables save, and the 3-spawn cap is never reset within a session. After FAIL × 3 the only options (`LP-FAIL`) are "Refine offline" or "Discard". One exception, decided by `plan-review-cap.sh next`: when the third review returns NEEDS_HUMAN only for an owner decision (a house-rule conflict, `LP-RULE-OVR`, or an unstamped command, `LP-EXEC-ACC`) with nothing BLOCKING/HIGH open, the owner's answer earns ONE confirming review of the edited brief; four reviews is the hard ceiling.
 
 ## Usage budget
 

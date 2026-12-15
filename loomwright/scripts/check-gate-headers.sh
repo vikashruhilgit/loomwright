@@ -24,7 +24,21 @@
 #       sets only, so a block
 #       quoting AUT-DISMISS's labels is not also asked to name AUT-PENDING (a subset of them);
 #   G5  every catalog code has at least one `header: "<code>"` ask site in the surface, or — for a
-#       supervisor gate — an `sn_ask <step> <code>` emitter call (sn_ask's header IS its gate code).
+#       supervisor gate — an `sn_ask <step> <code>` emitter call (sn_ask's header IS its gate code);
+#   G6  every catalog code is named (`<code>`, in backticks) in `docs/ARCHITECTURE_CONTRACTS.md`
+#       §"Question-gate inventory", which says what the gate does when nobody can answer it. A RATCHET: the
+#       codes the inventory described by name only when G6 landed are grandfathered below; a new code must be
+#       named, and a grandfathered code once named must leave the list (it cannot silently drop out again).
+#       #1191 review: AUT-CONFLICT reached the catalog with no inventory row;
+#   G7  an imperative re-ask in the prose (`ask again` / `ask ONE follow-up question`, opening its clause, a
+#       `- ` / `* ` bullet or a `1. ` item; `Ask` capitalised too) names,
+#       in that clause, the gate it asks (a catalog code) and, unless the gate is free text, quotes every one of
+#       its catalog labels or says it offers `the same options` (`same <n> options`, <n> a number word up to twelve or digits; `same labels`). Why: the
+#       G3 site of a gate already quotes its labels, so a bare "ask again" in it read clean while the re-ask was
+#       left to the model — Studio card #188 (2026-12-14) re-asked LP-RULE-OVR with `honor-rule` dropped, the
+#       Manager's catalog match refused it, and the card reached the owner.
+#       HONEST LIMIT: the clause scan is per physical line, so a re-ask whose gate code is hard-wrapped onto the
+#       next line reads as a false "names no gate code" (keep the code on the re-ask's own line).
 #
 # Usage: check-gate-headers.sh [--root <plugin dir>]   (default: this script's plugin, ../)
 # Exit:  0 clean · 1 drift (one `check-gate-headers: <rule> <where> — <what>` line each) · 2 usage /
@@ -48,7 +62,8 @@ import glob, os, re, sys
 root = sys.argv[1]
 rows = {}
 for line in os.environ["CAT"].splitlines():
-    code, policy, labels, _purpose = line.split("\t")
+    # code, policy, labels, purpose, owner-only labels (lane-policy.sh); only the first three are read here
+    code, policy, labels = line.split("\t")[:3]
     # `?` (optional) and `!` (an auto row's auto label) are markers, never part of the label
     labs = [] if labels == "(free text)" else [l[:-1] if l.endswith(("?", "!")) else l for l in labels.split("|")]
     rows[code] = labs
@@ -113,9 +128,47 @@ for path in prose + emitters:
             codes = by_set[s]
             if not any(re.search(r'(?<![A-Z0-9-])' + re.escape(c) + r'(?![A-Z0-9-])', before) for c in codes):
                 say("G4", where, 'spells out the options of %s without naming its code' % " / ".join(codes))
+# G7 — the clause runs from the last `.`/`;`/`⇒` boundary before the re-ask to the next `;` or sentence end
+# boundaries: line start (also after a `- ` / `* ` bullet or a `1. ` number), `:` `;` `,` `⇒`, a sentence end, `**`
+REASK = re.compile(r'(?:^\s*(?:[-*]\s+|\d+\.\s+)?|[:;,\u21d2]\s*|\.\s+|\*\*\s*)([Aa]sk again|[Aa]sk ONE follow-up question)\b')
+SAME = re.compile(r'\bsame (?:(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+) )?(?:options|labels)\b')
+for path in prose:
+    rel = os.path.relpath(path, root)
+    with open(path, encoding="utf-8") as fh:
+        for n, line in enumerate(fh, 1):
+            for m in REASK.finditer(line):
+                a = max(line.rfind(". ", 0, m.start(1)), line.rfind(";", 0, m.start(1)), line.rfind("\u21d2", 0, m.start(1)))
+                b = [i for i in (line.find(". ", m.end(1)), line.find(";", m.end(1))) if i >= 0]
+                clause = line[a + 1 if a >= 0 else 0:min(b) if b else len(line)]
+                where = "%s:%d" % (rel, n)
+                codes = [c for c in rows if re.search(r'(?<![A-Z0-9-])' + re.escape(c) + r'(?![A-Z0-9-])', clause)]
+                if not codes:
+                    say("G7", where, '"%s" names no gate code — say which gate it re-asks, with its labels' % m.group(1))
+                    continue
+                for c in codes:
+                    if rows[c] and not SAME.search(clause) and not all(quoted(l, clause) for l in rows[c]):
+                        say("G7", where, '"%s" offers neither every %s label nor "the same options"' % (m.group(1), c))
 for code in rows:
     if code not in anchored:
         say("G5", "catalog", '%s has no `header: "%s"` ask site in agents/ commands/ skills/ or a next-step emitter' % (code, code))
+# G6 — grandfathered at landing (described by name only); shrink-only
+G6_OLD = set("""AUT-QUEUE AUT-SUMMARY LP-SAVE SUP-CHILDREN AUT-SOURCE AUT-PENDING AUT-DISMISS AUT-LEFTOVER AUT-BRIEF
+PO-ASSUME LP-CLARIFY LP-NO-GO LP-NEEDHUMAN LP-EXEC-ACC LP-RULE-OVR LP-FAIL LP-MEMORY SUP-INIT SUP-OVERLAP
+SUP-ADJ-GAP SUP-ADJ-LANE SUP-GH-RETRY AN-RUBRIC AN-NO-RUBRIC AN-MERGE-VFY AN-PR-BASE AN-ESCALATED""".split())
+ac = os.path.join(root, "docs", "ARCHITECTURE_CONTRACTS.md")
+inv = None
+if os.path.isfile(ac):
+    m = re.search(r'^## Question-gate inventory\n(.*?)(?=^## |\Z)', open(ac, encoding="utf-8").read(), re.S | re.M)
+    inv = m.group(1) if m else None
+if inv is None:
+    say("G6", "docs/ARCHITECTURE_CONTRACTS.md", 'no "## Question-gate inventory" section to check the catalog against')
+else:
+    for code in rows:
+        named = ("`%s`" % code) in inv
+        if not named and code not in G6_OLD:
+            say("G6", "docs/ARCHITECTURE_CONTRACTS.md", '%s has no Question-gate inventory row naming `%s` (what it does when nobody can answer)' % (code, code))
+        elif named and code in G6_OLD:
+            say("G6", "scripts/check-gate-headers.sh", '%s is now named in the inventory: drop it from G6_OLD' % code)
 for line in bad:
     print(line)
 sys.exit(1 if bad else 0)

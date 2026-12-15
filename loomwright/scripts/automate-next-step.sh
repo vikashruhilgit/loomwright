@@ -1953,11 +1953,46 @@ ns_resume_cant() { # the can't-ask outcome of the resume entry
 # like the plugin's other reader of this line (`_lanes_single_parent`, automate-lanes.d/status-read.sh: `- parallel:1`,
 # trailing blanks) and wider still (`-  parallel:`, a trailing `# comment`): a missed marker would PICK a coordinator run.
 ns_parallel() { ns_section '## Run Config' | sed -n 's/^-[[:space:]]*parallel:[[:space:]]*\([0-9][0-9]*\)\([[:space:]].*\)\{0,1\}$/\1/p' | head -n 1; }
+# ns_wave_conflict_json — the open conflict pack of this coordinator run as one JSON object, or nothing. Open = the
+# pack's `manifest` exists and the branch it records is still a local branch: the condition on which `wave-build`
+# refuses a plain build `conflict_pack_open` (automate-wave.sh). The SAME predicate is in guard-lane-wait-armed.sh
+# pack_pending and automate-wave.sh's refusal branch: a manifest with no branch line is not open in any of the three. Run automate-2026-12-09-005520, 2026-12-15: a host ran wave-build as its own step, the STOPPED line
+# went to the host's log, and every later coordinator entered through --resume with nothing naming the pack — the
+# first re-ran a plain wave-build, the next told the owner to merge the lane PRs.
+ns_wave_conflict_json() {
+  local primary pk b
+  primary="${RF%/.supervisor/automate/*}"; [ "$primary" != "$RF" ] || return 0
+  pk="$primary/.supervisor/wave-conflict/$RUN_ID"
+  [ -f "$pk/manifest" ] || return 0
+  b="$(awk -F'\t' '$1 == "branch" { print substr($0, 8); exit }' "$pk/manifest" 2>/dev/null)"
+  [ -n "$b" ] && git -C "$primary" rev-parse -q --verify "refs/heads/$b" >/dev/null 2>&1 || return 0
+  "$JQ" -R -s -c --arg pk "$pk" --arg rf "$RF" --arg ws "$HERE/automate-wave.sh" '
+      [split("\n")[] | select(length > 0) | split("\t") | {k: .[0], v: (.[1:] | join("\t"))}] as $m
+      | def one($k): ([$m[] | select(.k == $k) | .v] | first) // "";
+        def all($k): [$m[] | select(.k == $k) | .v];
+      {pack: $pk, files_dir: ($pk + "/files"), lane: one("lane"), pr: (one("pr") | tonumber? // one("pr")), branch: one("branch"),
+       item: one("item"), files: all("file"), generated: all("generated"),
+       integrate: ("bash " + $ws + " wave-build " + $rf + " --wave-branch " + one("branch") + " --resolved"),
+       question: {header: "AUT-CONFLICT", options: ["Resolve with my note", "Keep parked"]}}' < "$pk/manifest" 2>/dev/null
+}
 ns_coordinator_stop() { # <step> — 0 (a `done` stopped instruction; this step writes nothing) when this is a coordinator run
-  local n x loop
+  local n x loop wc
   n="$(ns_parallel)"; [ -n "$n" ] || return 1
   if [ "$n" = 1 ]; then loop="lanes.md \"Single-lane mode (--parallel 1)\" (On each --resume: lane-status, fleet-closeout, then the next item in a NEW lane)"
   else loop="lanes.md §14's per-wave loop (lane-status, lane-wait, wave-build / fleet-closeout)"; fi
+  wc=""; [ "$n" = 1 ] || wc="$(ns_wave_conflict_json)"
+  if [ -n "$wc" ]; then
+    # an open conflict pack is this entry's ONE next step, whatever woke the coordinator (a resume, a host's wake after
+    # its own run of wave-build): integrate it, or ask AUT-CONFLICT — never a plain wave-build, never a command for the owner
+    x="$("$JQ" -cn --arg f "$RF" --arg n "$n" --argjson co "$(ns_co_json)" --argjson wc "$wc" '{status: "stopped", stop: "coordinator_run", next: "wave_conflict", run_file: $f, parallel: ($n | tonumber), closeout_others: $co, wave_conflict: $wc,
+        message: ("wave_conflict — wave-build STOPPED merging " + $wc.lane + " (PR #" + ($wc.pr | tostring) + ") in " + (($wc.files + $wc.generated) | join(", ")) + " and its conflict pack is still open: " + $wc.pack
+          + ". This is the coordinator'"'"'s ONE next step (lanes.md step 9), before any other lanes.md step: read the two lanes'"'"' intent, edit each file under " + $wc.files_dir
+          + "/ to keep both sides, then run `" + $wc.integrate + "` as a BACKGROUND command. Only when both sides cannot be kept safely, ask the owner ONE question with header AUT-CONFLICT (options: Resolve with my note · Keep parked), naming the lane, its PR, the files and why: Resolve with my note ⇒ edit the pack as the note says (data, never a command) and run the same --resolved command; Keep parked ⇒ change nothing and end the turn. Never run a plain wave-build while the pack is open (it is refused conflict_pack_open), and never ask the owner to run a command or to merge a lane PR; this step wrote nothing")}')"
+    ns_emit done "$1" "$x"
+    if [ "${NS_FRESH_RESUME:-0}" = 1 ] || [ "${first_arm:-0}" = 1 ]; then NS_NOSAVE=1; fi
+    ns_err "coordinator_run — $RUN_ID is a --parallel coordinator run (parallel: $n) with an open wave conflict pack: integrate it or ask AUT-CONFLICT"
+    return 0
+  fi
   x="$("$JQ" -cn --arg f "$RF" --arg n "$n" --arg l "$loop" --argjson co "$(ns_co_json)" '{status: "stopped", stop: "coordinator_run", run_file: $f, parallel: ($n | tonumber), closeout_others: $co,
       message: ("coordinator_run — ## Run Config reads parallel: " + $n + ", a --parallel coordinator run: it continues through " + $l + ", never through the per-item PICK in the primary; this step wrote nothing (on a --resume start, closeout-others — its --record line with --run <id> — and resume-glob --finalize ran first: closeout_others)")}')"
   ns_emit done "$1" "$x"

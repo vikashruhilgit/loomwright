@@ -80,8 +80,8 @@ has "SQ5b … the question names the shared file and the other lane" "$(jq -r '.
 # "regenerated at wave build" for a file wave-build never regenerated). A hand-written shared file: a conflict stops
 # the wave build, and the question never promises regeneration.
 q5="$(jq -r '.[0].question' <<<"$j")"
-has "SQ5g a hand-written shared file ⇒ the question says a conflict there stops the wave build for the owner" "$q5" \
-  "Continue in parallel means a conflict in src/shared.ts (hand-written) stops the wave build for the owner to integrate by hand."
+has "SQ5g a hand-written shared file ⇒ the question says a conflict there stops the wave build until the coordinator integrates it (or asks AUT-CONFLICT)" "$q5" \
+  "Continue in parallel means a conflict in src/shared.ts (hand-written) stops the wave build until the coordinator integrates it (or asks you AUT-CONFLICT when it cannot)."
 hasnt "SQ5g2 … and never promises regeneration" "$q5" "regenerat"
 # … the same file declared generated in the primary's .agent/generated-files.tsv ⇒ the regeneration is named
 mkdir -p "$SGP/.agent"; printf '# generated\nsrc/shared.ts\tbash tools/gen.sh\n' > "$SGP/.agent/generated-files.tsv"
@@ -135,14 +135,14 @@ check "SQ6 unreadable (no saved brief) ⇒ AUT-OVERLAP without Serialize" \
   "$(sq_inbox | jq -c '[.[0].header, .[0].options]')" '["AUT-OVERLAP",["Continue in parallel","Defer to next wave","Revise"]]'
 q6="$(sq_inbox | jq -r '.[0].question')"
 has "SQ6b … whose question says a conflict in what cannot be compared stops the wave build (never generated-only)" "$q6" \
-  "Continue in parallel means a conflict in what cannot be compared stops the wave build for the owner to integrate by hand."
+  "Continue in parallel means a conflict in what cannot be compared stops the wave build until the coordinator integrates it (or asks you AUT-CONFLICT when it cannot)."
 hasnt "SQ6c … and never promises regeneration" "$q6" "regenerates"
 # SQ6d — an unreadable set whose KNOWN shared files are all declared generated: still never "safe" (what cannot be
 # compared might be anything), but the known generated file is named as regenerated (the note read directly)
 mkdir -p "$T/sq6d/.agent"; printf 'gen.json\tbash tools/gen.sh\n' > "$T/sq6d/.agent/generated-files.tsv"
 q6d="$(bash -c '. "$1"; LN_PRIMARY="$2"; SG_KIND=unreadable; SG_FILES="gen.json"; _lanes_sg_parallel_note' _ "$S" "$T/sq6d" 2>&1)"
 check "SQ6d unreadable + known shared files all generated ⇒ the stop is still said, and the generated file is named as regenerated" "$q6d" \
-  "Continue in parallel means a conflict in what cannot be compared stops the wave build for the owner to integrate by hand — the shared files it does know of (gen.json) are generated and regenerated at wave build."
+  "Continue in parallel means a conflict in what cannot be compared stops the wave build until the coordinator integrates it (or asks you AUT-CONFLICT when it cannot) — the shared files it does know of (gen.json) are generated and regenerated at wave build."
 hasnt "SQ6d2 … never the generated-only 'safe' sentence" "$q6d" "is safe for them"
 rm -rf "$T/sq6d"
 
@@ -316,7 +316,7 @@ j="$(sq_inbox)"
 check "SQD4 drift beside an overlap ⇒ ONE AUT-DRIFT question" "$(jq -c '[length, .[0].header]' <<<"$j")" '[1,"AUT-DRIFT"]'
 has "SQD4b … naming the shared file and the other lane" "$(jq -r '.[0].question' <<<"$j")" "shares src/shared.ts with L1"
 has "SQD4b2 … and saying what Continue anyway's parallel run costs (a hand-written conflict stops the wave build)" "$(jq -r '.[0].question' <<<"$j")" \
-  "Continue anyway means a conflict in src/shared.ts (hand-written) stops the wave build for the owner to integrate by hand."
+  "Continue anyway means a conflict in src/shared.ts (hand-written) stops the wave build until the coordinator integrates it (or asks you AUT-CONFLICT when it cannot)."
 out="$(sq_ans '{"answers":{"0":"Continue anyway"}}' --owner-command "$OWN")"; rc=$?
 check "SQD4c … Continue anyway ⇒ continue --gate AUT-DRIFT --gate AUT-OVERLAP: released, relaunched" \
   "$rc|$(sed -n 's/^- pause_reason: //p' "$sr_rf")|$(grep -c "LAUNCH $SGL/L2 --continue" "$SGR/launch.log")" "0|null|1"

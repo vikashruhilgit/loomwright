@@ -37,7 +37,7 @@
 #   (ro)   resolve's --stamp-state read executes no check (a marker-writing must-check leaves no marker)
 #   (op)   optional (`?`) labels — LP-SAVE's last-attempt core ask gets the policy answer, any other subset
 #          is human; MUTATION CONTROL — the core match removed ⇒ (op1) FAILS
-#   (gh)   check-gate-headers.sh — clean on the real tree; one mutation per rule G1–G5 fires; fail CLOSED
+#   (gh)   check-gate-headers.sh — clean on the real tree; one mutation per rule G1–G7 fires; fail CLOSED
 #   (pa)   policy answerability (D1, _lp_policy_answerable) — the base-`allowed` auto codes (AUT-QUEUE,
 #          AUT-RESUME, LP-SAVE) stay answered by wave-set / resolve / decide; LP-SAVE-NOTE is refused by
 #          all three; MUTATION CONTROLS — _LP_POLICY_EXEMPT emptied, the helper narrowed to `allowed`
@@ -113,8 +113,8 @@ Q_QUEUE='{"questions":[{"header":"AUT-QUEUE","question":"Process the queue?","mu
 echo "== (cat) catalog — the ONE authority, its shape, and the LANE_GATES.md mirror =="
 cat_tsv="$(bash "$LP" catalog)"; rc=$?
 [ "$rc" -eq 0 ] && [ -n "$cat_tsv" ] && ok "(cat1) catalog exits 0 and prints rows" || no "(cat1) rc=$rc"
-bad_shape="$(printf '%s\n' "$cat_tsv" | awk -F'\t' 'NF != 4 || $1 == "" || ($2 != "allowed" && $2 != "auto" && $2 != "human-only") || $3 == "" || $4 == ""')"
-[ -z "$bad_shape" ] && ok "(cat2) every row is code<TAB>allowed|auto|human-only<TAB>labels<TAB>purpose" || no "(cat2) bad rows: $bad_shape"
+bad_shape="$(printf '%s\n' "$cat_tsv" | awk -F'\t' 'NF != 5 || $1 == "" || ($2 != "allowed" && $2 != "auto" && $2 != "human-only") || $3 == "" || $4 == ""')"
+[ -z "$bad_shape" ] && ok "(cat2) every row is code<TAB>allowed|auto|human-only<TAB>labels<TAB>purpose<TAB>owner-only labels" || no "(cat2) bad rows: $bad_shape"
 # (cat2b) the `!` auto-label marker: exactly one per `auto` row, none on any other row.
 bad_bang="$(printf '%s\n' "$cat_tsv" | awk -F'\t' '{ n = 0; m = split($3, l, "|"); for (i = 1; i <= m; i++) if (l[i] ~ /!$/) n++
   if (($2 == "auto" && n != 1) || ($2 != "auto" && n != 0)) print $1 }')"
@@ -136,17 +136,42 @@ want_auto="$(printf '%s\n' 'AUT-QUEUE=Process!|Stop' 'AUT-RESUME=Continue!|Start
 rec="$(printf '%s\n' "$cat_tsv" | cut -f3 | grep -c 'Recommended')"
 [ "$rec" -eq 0 ] && ok "(cat6) no catalog label carries a (Recommended) marker" || no "(cat6) $rec rows carry (Recommended)"
 
+# (cat11) OWNER-ONLY LABELS (fifth field): every row has exactly five fields; each owner-only label is one of
+# its row's own labels (markers off); only a human-only row carries any, so no policy and no gate-auto
+# answer can pick one; and the marked set is EXACTLY its closed set, so a new mark is a deliberate change.
+nf_bad="$(printf '%s\n' "$cat_tsv" | awk -F'\t' 'NF != 5 { print $1 }')"
+own_bad="$(printf '%s\n' "$cat_tsv" | awk -F'\t' '$5 != "" {
+    n = split($3, l, "|"); for (i = 1; i <= n; i++) { x = l[i]; sub(/[?!]$/, "", x); have[x] = 1 }
+    m = split($5, o, "|"); for (i = 1; i <= m; i++) if (!(o[i] in have)) print $1 ": " o[i] " is not one of its labels"
+    if ($2 != "human-only") print $1 ": owner-only labels on a " $2 " row"
+    delete have }')"
+owned="$(printf '%s\n' "$cat_tsv" | awk -F'\t' '$5 != "" { print $1 "=" $5 }' | env LC_ALL=C sort)"
+want_owned="$(printf '%s\n' 'AUT-CONFLICT=Resolve with my note' 'LP-SCOPE=Stop' | env LC_ALL=C sort)"
+[ -z "$nf_bad" ] && [ -z "$own_bad" ] && [ "$owned" = "$want_owned" ] \
+  && ok "(cat11) every row has five fields; owner-only labels are the row's own, only on human-only rows, and EXACTLY their closed set" \
+  || no "(cat11) owner-only labels drifted: fields=[$nf_bad] bad=[$own_bad] marked=[$owned]"
+# Control: a mark on a label the row does not offer, or on an allowed row, is caught by the same check.
+ctl="$(printf 'AUT-SUMMARY\tallowed\tKeep summary|Drop summary\tp\tDrop summary\nAUT-X\thuman-only\tA|B\tp\tC\n' | awk -F'\t' '$5 != "" {
+    n = split($3, l, "|"); for (i = 1; i <= n; i++) { x = l[i]; sub(/[?!]$/, "", x); have[x] = 1 }
+    m = split($5, o, "|"); for (i = 1; i <= m; i++) if (!(o[i] in have)) print $1
+    if ($2 != "human-only") print $1
+    delete have }' | sort -u | paste -sd, -)"
+[ "$ctl" = "AUT-SUMMARY,AUT-X" ] && ok "(cat12) control: an owner-only mark on an allowed row or on a label the row lacks is detected" \
+  || no "(cat12) control broken: got [$ctl] — (cat11) may be vacuous"
+
 # md_tsv <markdown file> — INDEPENDENT parse of the mirrored table back into catalog TSV.
 md_tsv() {
   awk '/<!-- lane-policy catalog: BEGIN/ { f = 1; next } /<!-- lane-policy catalog: END/ { f = 0 } f' "$1" \
     | tail -n +3 | awk '{
         line = $0; sub(/^\| /, "", line); sub(/ \|$/, "", line)
         n = split(line, c, / \| /)
-        if (n != 4) { print "BADROW\t" $0; next }
+        if (n != 5) { print "BADROW\t" $0; next }
         code = c[1]; gsub(/`/, "", code)
         m = split(c[3], l, / · /); labs = ""
         for (i = 1; i <= m; i++) { x = l[i]; sub(/^`/, "", x); sub(/`$/, "", x); labs = labs (i > 1 ? "|" : "") x }
-        printf "%s\t%s\t%s\t%s\n", code, c[2], labs, c[4]
+        k = split(c[5], o, / · /); own = ""
+        if (c[5] != "—") for (i = 1; i <= k; i++) { x = o[i]; sub(/^`/, "", x); sub(/`$/, "", x); own = own (i > 1 ? "|" : "") x }
+        printf "%s\t%s\t%s\t%s\t%s\n", code, c[2], labs, c[4], own
       }'
 }
 if [ -r "$MD" ]; then
@@ -681,8 +706,9 @@ out="$(bash "$CGH" 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && [ -z "$out" ] && ok "(gh1) the real tree is clean (exit 0, no drift lines)" || no "(gh1) rc=$rc: $(printf '%s\n' "$out" | head -5)"
 # gh_tree — a scratch plugin: the engine prose and the emitters, copied (the check reads nothing else).
 gh_tree() {
-  local t="$ROOT/gh-$1"; rm -rf "$t"; mkdir -p "$t/scripts"
+  local t="$ROOT/gh-$1"; rm -rf "$t"; mkdir -p "$t/scripts" "$t/docs"
   cp -R "$SCRIPT_DIR/../agents" "$SCRIPT_DIR/../commands" "$SCRIPT_DIR/../skills" "$t/"
+  cp "$SCRIPT_DIR/../docs/ARCHITECTURE_CONTRACTS.md" "$t/docs/"
   cp "$LP" "$CGH" "$SCRIPT_DIR"/*-next-step.sh "$t/scripts/"
   printf '%s' "$t"
 }
@@ -715,6 +741,46 @@ gh_mut g4 skills/supervisor-readiness/launch-pad/feasibility.md 'with `header: "
 # G5 — the pre-fix LP-SAVE contract (a noted PASS "gets no code") leaves LP-SAVE-NOTE with no ask site
 gh_mut g5 skills/supervisor-readiness/launch-pad/refine-save.md '`header: "LP-SAVE-NOTE"` (an `auto` gate by owner decision, asked whenever its auto answer escalates) when it carries any issue or note' \
   'no code when it carries any issue or note' G5 'LP-SAVE-NOTE has no'
+# G6 — a catalog code with no Question-gate inventory row (#1191 review: AUT-CONFLICT shipped without one)
+gh_mut g6 docs/ARCHITECTURE_CONTRACTS.md '(`AUT-CONFLICT`, human-only)' '(human-only)' G6 'AUT-CONFLICT has no Question-gate inventory row'
+# G6 ratchet — a grandfathered code named in the inventory must leave the list
+gh_mut g6b docs/ARCHITECTURE_CONTRACTS.md '(`AUT-CONFLICT`, human-only)' '(`AUT-CONFLICT`, `AUT-QUEUE`, human-only)' G6 'AUT-QUEUE is now named in the inventory: drop it from G6_OLD'
+# G7 — an imperative re-ask that names no gate or labels: Studio card #188's LP-RULE-OVR re-ask came back with
+# `honor-rule` dropped because the prose said only "ask again"; Product Owner's note follow-ups said only
+# "ask ONE follow-up question"
+gh_mut g7 skills/supervisor-readiness/launch-pad/refine-save.md 'ask again — the same `LP-RULE-OVR` question with the same three options' \
+  'ask again' G7 'skills/supervisor-readiness/launch-pad/refine-save.md'
+gh_mut g7po agents/product-owner.md 'No reason in the note ⇒ ask ONE follow-up question for it (`PO-ASSUME`, the same options)' \
+  'No reason in the note ⇒ ask ONE follow-up question for it' G7 'agents/product-owner.md'
+gh_mut g7lab commands/product-owner.md 'No proof in the note ⇒ ask ONE follow-up question for it (`PO-ASSUME`, the same options)' \
+  'No proof in the note ⇒ ask ONE follow-up question for it (`PO-ASSUME`: "Proceed anyway" / "Abort")' G7 'offers neither every PO-ASSUME label'
+# G7 at a list-item start: a bare re-ask as a `- ` bullet, a `1. ` item, or a capitalised sentence start
+gh_mut g7bul skills/supervisor-readiness/launch-pad/refine-save.md 'An empty note records nothing: ask again — the same `LP-RULE-OVR` question with the same three options' \
+  $'An empty note records nothing.\n     - ask again' G7 '"ask again" names no gate code'
+gh_mut g7num skills/supervisor-readiness/launch-pad/refine-save.md 'An empty note records nothing: ask again — the same `LP-RULE-OVR` question with the same three options' \
+  $'An empty note records nothing.\n     1. ask again' G7 '"ask again" names no gate code'
+gh_mut g7cap skills/supervisor-readiness/launch-pad/refine-save.md 'An empty note records nothing: ask again — the same `LP-RULE-OVR` question with the same three options' \
+  'An empty note records nothing. Ask again' G7 '"Ask again" names no gate code'
+# G7 free-text short-circuit: janitor's force-unlock re-ask names JAN-ACT, a free-text gate (no labels), and reads
+# clean with no labels quoted (gh2's clean tree); the same re-ask naming a labelled gate instead must flag
+grep -qF 'ask again with `header: "JAN-ACT"`' "$SCRIPT_DIR/../commands/janitor.md" \
+  && [ "$(bash "$LP" catalog | awk -F'\t' '$1 == "JAN-ACT" { print $3 }')" = "(free text)" ] \
+  && ok "(gh-g7ft0) control: the JAN-ACT re-ask exists, its gate is free text, and the clean tree passes it" || no "(gh-g7ft0) the free-text control is gone"
+gh_mut g7ft commands/janitor.md 'ask again with `header: "JAN-ACT"`' 'ask again with `BUDGET`' G7 'offers neither every BUDGET label'
+# G7 accepts any spelled-out or digit count in "the same <n> options" (a gate with more than five labels)
+for n in six 12; do
+  t="$(gh_tree "g7n$n")"
+  python3 - "$t/skills/supervisor-readiness/launch-pad/refine-save.md" "$n" <<'PY'
+import sys
+p, n = sys.argv[1:3]
+s = open(p, encoding="utf-8").read()
+a = "the same `LP-RULE-OVR` question with the same three options"
+if s.count(a) != 1: sys.exit(1)
+open(p, "w", encoding="utf-8").write(s.replace(a, "the same `LP-RULE-OVR` question with the same %s options" % n))
+PY
+  out="$(bash "$t/scripts/check-gate-headers.sh" 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] && [ -z "$out" ] && ok "(gh-g7n$n) \"the same $n options\" reads as the same options" || no "(gh-g7n$n) rc=$rc: $out"
+done
 bash "$CGH" --bogus >/dev/null 2>&1; rc=$?
 [ "$rc" -eq 2 ] && ok "(gh3) an unknown argument is a usage error (exit 2)" || no "(gh3) rc=$rc"
 bash "$CGH" --root "$ROOT/gh-none" >/dev/null 2>&1; rc=$?

@@ -1,0 +1,29 @@
+{
+  "kind": "owner_question",
+  "lane": "L18",
+  "lane_run": 2,
+  "parent_run_id": "automate-2026-12-09-005520",
+  "questions": [
+    {
+      "header": "LP-RULE-OVR",
+      "multiSelect": false,
+      "options": [
+        {
+          "description": "",
+          "label": "record-override"
+        },
+        {
+          "description": "",
+          "label": "honor-rule"
+        },
+        {
+          "description": "",
+          "label": "discard"
+        }
+      ],
+      "question": "The plan for the jargon CI check conflicts with one of your advisory house rules. The new check reads the glossary file (loomwright/skills/plain-language/glossary.json). That file's own note lists the programs that read it, and the plan knowingly leaves that list out of date. The rule says a list like that is updated in the same change (rule id: process-when-one-surface-restates-a-list-table-or-enumeration-owned-by-another-…). Your plain-language backlog says items in this wave may read the glossary but must not edit it, which supports leaving it alone. The reviewer's exact words: \"17c: … Contradicting text: 'Known gap (outside Touches, left for a follow-up): the glossary's `_comment` lists its readers … and will not name this gate as a third'.\" Note: all 3 plan reviews for this session are used up. Whichever you pick, the plan cannot be re-reviewed now, so this session will end without saving the plan, and the next planning run starts from the draft with your choice recorded. Which do you want?"
+    }
+  ],
+  "source": "lane-question",
+  "tool_use_id": "toolu_01DSfFnFPJn1WjbBWLHcjXU7"
+}
