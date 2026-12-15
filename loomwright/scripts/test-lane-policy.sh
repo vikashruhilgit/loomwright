@@ -695,6 +695,12 @@ gh_mut g7num skills/supervisor-readiness/launch-pad/refine-save.md 'An empty not
   $'An empty note records nothing.\n     1. ask again' G7 '"ask again" names no gate code'
 gh_mut g7cap skills/supervisor-readiness/launch-pad/refine-save.md 'An empty note records nothing: ask again — the same `LP-RULE-OVR` question with the same three options' \
   'An empty note records nothing. Ask again' G7 '"Ask again" names no gate code'
+# G7 free-text short-circuit: janitor's force-unlock re-ask names JAN-ACT, a free-text gate (no labels), and reads
+# clean with no labels quoted (gh2's clean tree); the same re-ask naming a labelled gate instead must flag
+grep -qF 'ask again with `header: "JAN-ACT"`' "$SCRIPT_DIR/../commands/janitor.md" \
+  && [ "$(bash "$LP" catalog | awk -F'\t' '$1 == "JAN-ACT" { print $3 }')" = "(free text)" ] \
+  && ok "(gh-g7ft0) control: the JAN-ACT re-ask exists, its gate is free text, and the clean tree passes it" || no "(gh-g7ft0) the free-text control is gone"
+gh_mut g7ft commands/janitor.md 'ask again with `header: "JAN-ACT"`' 'ask again with `BUDGET`' G7 'offers neither every BUDGET label'
 bash "$CGH" --bogus >/dev/null 2>&1; rc=$?
 [ "$rc" -eq 2 ] && ok "(gh3) an unknown argument is a usage error (exit 2)" || no "(gh3) rc=$rc"
 bash "$CGH" --root "$ROOT/gh-none" >/dev/null 2>&1; rc=$?

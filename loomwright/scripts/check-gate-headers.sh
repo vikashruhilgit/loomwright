@@ -37,6 +37,8 @@
 #       G3 site of a gate already quotes its labels, so a bare "ask again" in it read clean while the re-ask was
 #       left to the model — Studio card #188 (2026-12-14) re-asked LP-RULE-OVR with `honor-rule` dropped, the
 #       Manager's catalog match refused it, and the card reached the owner.
+#       HONEST LIMIT: the clause scan is per physical line, so a re-ask whose gate code is hard-wrapped onto the
+#       next line reads as a false "names no gate code" (keep the code on the re-ask's own line).
 #
 # Usage: check-gate-headers.sh [--root <plugin dir>]   (default: this script's plugin, ../)
 # Exit:  0 clean · 1 drift (one `check-gate-headers: <rule> <where> — <what>` line each) · 2 usage /
