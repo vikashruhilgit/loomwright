@@ -370,8 +370,9 @@
 # - readiness.sh: _lanes_rd_section … lanes_validation_gate — the shared Validation reader,
 #    lanes_readiness (`lane-readiness`), lanes_validation_gate (`validation-gate`)
 # - wave.sh: _lanes_base_of … lanes_wave_plan — WAVE CLOSE: lanes_fleet_closeout (`fleet-closeout`),
-#    lanes_base_check (`lane-base-check`, per-PR mode's merge queue),
 #    _lanes_wave_resolve (automate-wave.sh sources this file for it), lanes_wave_plan (`wave-plan`)
+# - wave-mode.sh: _lanes_wave_mode … lanes_base_check — per-PR mode (`wave: off`): the recorded mode,
+#    its one-time `## Run Config` record (from lane-create), lanes_base_check (`lane-base-check`, the merge queue)
 # - handmerge.sh: _lanes_hm_field … lanes_handmerge_decide — a lane whose PR the owner merged by hand: the
 #    merged-head check, the AUT-MERGED hold, fleet-closeout's hand-merged step (_lanes_hm_gate),
 #    lane-convert-ready's hand-merged phase, lanes_handmerge_decide (`lane-handmerge-decide`)
@@ -503,6 +504,9 @@ _lanes_source readiness || { return 1 2>/dev/null || exit 1; }
 # >>> automate-lanes.d/wave.sh
 _lanes_source wave || { return 1 2>/dev/null || exit 1; }
 # <<< automate-lanes.d/wave.sh
+# >>> automate-lanes.d/wave-mode.sh
+_lanes_source wave-mode || { return 1 2>/dev/null || exit 1; }
+# <<< automate-lanes.d/wave-mode.sh
 # >>> automate-lanes.d/handmerge.sh
 _lanes_source handmerge || { return 1 2>/dev/null || exit 1; }
 # <<< automate-lanes.d/handmerge.sh
