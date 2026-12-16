@@ -4186,7 +4186,11 @@ ns_run_record() {
           st_del plan_brief; st_del tier_brief; st_del run_report; st_del run_text; st_del run_fresh; st_del nopr_reason
           NEXT=plan; return 0
         fi
-        why="$why; tier_exceeded ($tid), not re-planned: $(st tx_on_base) ($(st tx_sync_line))" ;;
+        # not re-planned: the pinned tier_exceeded no-PR line still lands (every reader keyed on it sees it), the
+        # reason on the next line; nopr_reason stays the reported status, so the no-PR stop decides as for any failure
+        ns_once once_rc_ran ns_progress "$(ns_ts) ran /autonomous — no PR: tier_exceeded ($tid)" || return 1
+        ns_once once_tx_nore ns_progress "$(ns_ts) tier_exceeded not re-planned: $(st tx_on_base) ($(st tx_sync_line)); the Supervisor phase reported ${sr:-unknown} ($why)" || return 1
+        st_set nopr_reason "$sr"; NEXT=rate-limit; return 0 ;;
       esac
     fi
     ns_once once_rc_ran ns_progress "$(ns_ts) ran /autonomous — no PR: ${sr:-unknown} ($why)" || return 1

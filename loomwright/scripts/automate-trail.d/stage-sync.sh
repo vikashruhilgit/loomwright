@@ -187,10 +187,12 @@ EOF
 
 # _sync_primary <rf_rel> <run_id> <base_branch> <head_ref|""> <branch_mode on|off>
 # — switch the primary checkout (cwd) onto <base_branch> and `git pull
-# --ff-only` it. Shared by closeout step 4 and trail-gate (the PICK-time sync).
+# --ff-only` it. Shared by closeout step 4 and trail-gate (the PICK-time sync, and
+# the tier step's re-plan after a trivial branch's tier_exceeded stop).
 # Returns 0 when it pulled; 1 with SYNC_SKIP set to the reason otherwise (an
 # `already synced` answer is a skip too). <head_ref> is the one other branch
-# the primary may be on (closeout: the merged PR's head; trail-gate: none).
+# the primary may be on (closeout: the merged PR's head; trail-gate: its --from
+# feature/ branch, else none).
 # This run's own trail paths (_trail_owned — the SAME set trail-unstage drops:
 # today's candidates ∪ sidecars ∪ every path _stage_tip staged in this index,
 # recorded in `<run_id>.trail-staged`) never count as "uncommitted changes";

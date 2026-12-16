@@ -413,6 +413,32 @@ out="$(cd "$P" && LOOMWRIGHT_GH_BIN="$TOP/no-such-gh" bash "$H" trail-gate "$RF_
 out="$(cd "$P" && bash "$H" trail-gate ".supervisor/automate/nope.md")"; rc=$?
 [ "$out" = "trail-gate: PARK — run file not found" ] && [ "$rc" -eq 0 ] && ok "[G4] missing run file ⇒ '$out', exit 0" || no "[G4] missing run file ⇒ '$out' rc=$rc"
 [ "$(git -C "$P" rev-parse HEAD)" != "$(git -C "$FX/origin.git" rev-parse main)" ] && ok "[G4] no PARK synced the primary" || no "[G4] a PARK synced the primary"
+
+# G5. --from <feature/…> (the tier step's re-plan after a trivial branch's tier_exceeded stop): the one other
+# branch the primary may be on. A value that is not a feature/ branch name PARKs before any read; the option may
+# come before the run file; a primary on some OTHER branch is still refused (reported, never a park).
+closeout_fixture 125
+run_closeout >/dev/null
+tg_merge_trail
+head0="$(git -C "$P" rev-parse HEAD)"
+out="$(cd "$P" && bash "$H" trail-gate "$RF_REL" --from main)"; rc=$?
+[ "$out" = "trail-gate: PARK — --from names no feature/ branch (main)" ] && [ "$rc" -eq 0 ] && ok "[G5] --from main ⇒ '$out', exit 0" || no "[G5] --from main ⇒ '$out' rc=$rc"
+out="$(cd "$P" && bash "$H" trail-gate "$RF_REL" --from feature/a..b)"; rc=$?
+[ "$out" = "trail-gate: PARK — --from is not a branch name (feature/a..b)" ] && [ "$rc" -eq 0 ] && ok "[G5] --from feature/a..b ⇒ '$out', exit 0" || no "[G5] --from feature/a..b ⇒ '$out' rc=$rc"
+[ "$head0" = "$(git -C "$P" rev-parse HEAD)" ] && ok "[G5] a --from PARK moves nothing" || no "[G5] a --from PARK moved the primary"
+(cd "$P" && bash "$H" trail-unstage "$RF_REL" >/dev/null)
+(cd "$P" && git checkout -q -b feature/x && echo x > x.txt && git add x.txt && git commit -qm x) >/dev/null 2>&1
+out="$(cd "$P" && bash "$H" trail-gate --from feature/x "$RF_REL")"; rc=$?
+case "$out" in "trail-gate: clear — no open trail PR; synced — main at "*) [ "$rc" -eq 0 ] && ok "[G5] --from feature/x BEFORE the run file, primary on feature/x ⇒ '$out'" || no "[G5] rc=$rc" ;; *) no "[G5] --from before the run file ⇒ '$out'" ;; esac
+[ "$(git -C "$P" symbolic-ref -q --short HEAD)" = main ] && [ "$(git -C "$P" rev-parse HEAD)" = "$(git -C "$FX/origin.git" rev-parse main)" ] \
+  && git -C "$P" rev-parse -q --verify refs/heads/feature/x >/dev/null && ok "[G5] primary on main == origin/main, feature/x kept" || no "[G5] primary after --from: $(git -C "$P" symbolic-ref -q --short HEAD)"
+(cd "$P" && git checkout -q -b feature/y) >/dev/null 2>&1
+out="$(cd "$P" && bash "$H" trail-gate "$RF_REL" --from feature/x)"; rc=$?
+[ "$out" = "trail-gate: clear — no open trail PR; sync skipped — primary checkout is on feature/y (neither main nor the PR head)" ] && [ "$rc" -eq 0 ] \
+  && [ "$(git -C "$P" symbolic-ref -q --short HEAD)" = feature/y ] && ok "[G5] primary on feature/y with --from feature/x ⇒ '$out', stays on feature/y" || no "[G5] other branch ⇒ '$out' rc=$rc"
+out="$(cd "$P" && bash "$H" trail-gate "$RF_REL" --from)"; rc=$?
+[ "$out" = "trail-gate: clear — no open trail PR; sync skipped — primary checkout is on feature/y, not main" ] && [ "$rc" -eq 0 ] \
+  && ok "[G5] a trailing --from with no value reads as no --from ⇒ '$out'" || no "[G5] valueless --from ⇒ '$out' rc=$rc"
 grep -q '^pr merge' "$GH_STUB_DIR/argv.log" && no "[G] gh pr merge called" || ok "[G] trail-gate never calls gh pr merge"
 for fn in trail_gate _sync_primary; do
   body="$(awk -v f="^$fn\\\\(\\\\) \\\\{" '$0 ~ f {s=1} s{print} s&&/^}/{exit}' "$TB" | grep -vE '^[[:space:]]*#')"

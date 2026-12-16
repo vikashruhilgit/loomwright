@@ -28,7 +28,8 @@ fi
 #   TG10 (AC15)        a risky item's died-phase resume keeps --red-team (the item's last tier record, not the segment's)
 #   TG11 (AC17)        a died-resumed trivial phase reporting tier_exceeded is still re-planned
 #   TG12               the re-plan returns the primary from the trivial feature/ branch to main first (trail-gate
-#                      --from); an uncommitted tracked change refuses it: no re-plan, the no-PR stop names why
+#                      --from); an uncommitted tracked change refuses it: no re-plan, the pinned tier_exceeded no-PR
+#                      line, then ONE `tier_exceeded not re-planned: <why>` line, then the no-PR stop
 #   TG13               a checkpoint re-pick skips the tier step; its --continue spawn keeps a risky item's --red-team
 #   TG-M               the brief's Pin mutations: each one-line edit turns its leg red
 echo "-- TG. the tier step routes each item (automate-routes-each-item-by-tier)"
@@ -79,7 +80,7 @@ leg_tg1() {
     && [ -f "$CASE_ROOT/$TG_B" ] && grep -qx -- '- tier: trivial | tier_reasons: 1 source, 1 test, 2 total; low risk' "$CASE_RF" \
     && [ "$(tg_seg | grep -cE '^- [0-9TZ:-]+ tier: trivial \(1 source, 1 test, 2 total; low risk\)$')" = 1 ] \
     && [ "$(tg_seg | grep -cxE -- "- [0-9TZ:-]+ tier brief written $TG_B")" = 1 ] \
-    && ! grep -q 'phase=launch-pad\|launch-pad saved' "$CASE_RF" && ! printf '%s' "$NC_OUT" | grep -q 'launch-pad' \
+    && ! grep -q 'phase=launch-pad\|launch-pad saved' "$CASE_RF" && ! grep -q 'launch-pad' <<<"$NC_OUT" \
     || { LEG_MSG="trivial ⇒ $(tg_dump)"; return 1; }
 }
 # TG2 — AC13: a standard item's instruction is today's; the only new writes are the tier step's two
@@ -106,14 +107,14 @@ leg_tg3() {
     w="${err#tier_exceeded: }"
     [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" plan launch-pad \
       && [ "$(tg_seg | grep -cxF -- "$(tg_seg | grep -F ' ran /autonomous — no PR: ' | head -n 1)")" = 1 ] \
-      && tg_seg | grep -qE -- "^- [0-9TZ:-]+ ran /autonomous — no PR: tier_exceeded \\($w\\)\$" \
+      && grep -qE -- "^- [0-9TZ:-]+ ran /autonomous — no PR: tier_exceeded \\($w\\)\$" < <(tg_seg) \
       && [ "$(tg_seg | grep -cE -- "^- [0-9TZ:-]+ tier: trivial → standard \\($w\\)\$")" = 1 ] \
       && grep -qxF -- "- tier: standard | tier_reasons: trivial → standard ($w)" "$CASE_RF" \
       && [ "$(tg_seg | awk '/ ran \/autonomous — no PR: / { r = NR } / tier: trivial → standard / { t = NR } END { print (r && t == r + 1) }')" = 1 ] \
       || { LEG_MSG="tier_exceeded ⇒ $(tg_dump)"; return 1; }
   else
     ! f_spawn_ok "$NC_OUT" plan launch-pad && ! grep -q 'tier: trivial → standard' "$CASE_RF" \
-      && tg_seg | grep -qE -- '^- [0-9TZ:-]+ ran /autonomous — no PR: failed \(' \
+      && grep -qE -- '^- [0-9TZ:-]+ ran /autonomous — no PR: failed \(' < <(tg_seg) \
       || { LEG_MSG="another error ⇒ $(tg_dump)"; return 1; }
   fi
 }
@@ -141,7 +142,7 @@ leg_tg6() {
   local drv="$1" ad b=".supervisor/jobs/pending/2026-12-15-tg-risky.md"
   tg_new "- tiering: on" 'migrations/1.sql\nsrc/a.ts' || return 1
   tg_pick "$drv"; ad="$CASE_ROOT/.supervisor/automate"
-  f_spawn_ok "$NC_OUT" plan launch-pad && tg_seg | grep -qE '^- [0-9TZ:-]+ tier: risky \(classify-risk: .*migrations/' \
+  f_spawn_ok "$NC_OUT" plan launch-pad && grep -qE '^- [0-9TZ:-]+ tier: risky \(classify-risk: .*migrations/' < <(tg_seg) \
     || { LEG_MSG="risky ⇒ no Launch Pad: $(tg_dump)"; return 1; }
   mkdir -p "$CASE_ROOT/.supervisor/jobs/pending" && printf '# Brief\n\n## Task\ntg\n' > "$CASE_ROOT/$b"
   printf 'LAUNCH_PAD_RESULT:\n  schema_version: 1\n  status: saved\n  saved_brief_path: %s\n  summary: PASS\n' "$b" > "$ad/$CASE_RUN.launch-pad-result.md"
@@ -160,8 +161,8 @@ leg_tg7() {
   grep -q 'ran /autonomous — no PR: phase_died (' "$CASE_RF" || { LEG_MSG="no died line ⇒ $(tg_dump)"; return 1; }
   tg_pick "$drv"
   [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" run supervisor && [ "$(tg_inv)" = "/loomwright:supervisor job: $TG_B --non-interactive" ] \
-    && tg_seg | grep -qE -- "^- [0-9TZ:-]+ died phase resumed $(printf '%s' "$TG_B" | sed 's/[.]/\\./g') — job: " \
-    && ! printf '%s' "$NC_OUT" | grep -q 'launch-pad' && [ "$(tg_seg | grep -c ' tier')" = 0 ] \
+    && grep -qE -- "^- [0-9TZ:-]+ died phase resumed $(printf '%s' "$TG_B" | sed 's/[.]/\\./g') — job: " < <(tg_seg) \
+    && ! grep -q 'launch-pad' <<<"$NC_OUT" && [ "$(tg_seg | grep -c ' tier')" = 0 ] \
     || { LEG_MSG="died trivial re-pick ⇒ $(tg_dump)"; return 1; }
 }
 # TG8 — the --inline-phases limit: the tier recorded, today's route
@@ -170,7 +171,7 @@ leg_tg8() {
   tg_new "- tiering: on" "$TG_TRIV" || return 1
   printf '0\tpr list --state open *\t[]\n0\tpr list *\t[]\n' >> "$CASE_GH"
   NC_OUT="$(NS_REAL_LOCK=1 in_case "$drv" "$R_SEAMS" bash "$drv" "$CASE_RF" --start pick --non-interactive --session-id coord-1 2>"$CASE_DIR/nc.err")"; NC_RC=$?
-  [ "$NC_RC" = 0 ] && [ "$(printf '%s' "$NC_OUT" | jq -r '.step // empty' 2>/dev/null)" = run ] && tg_inv | grep -q '^/autonomous --single-iteration' \
+  [ "$NC_RC" = 0 ] && [ "$(printf '%s' "$NC_OUT" | jq -r '.step // empty' 2>/dev/null)" = run ] && grep -q '^/autonomous --single-iteration' < <(tg_inv) \
     && [ "$(tg_seg | grep -cE '^- [0-9TZ:-]+ tier: trivial \(.*\); route: standard — --inline-phases$')" = 1 ] && [ ! -e "$CASE_ROOT/$TG_B" ] \
     || { LEG_MSG="inline ⇒ $(tg_dump) $(head -c 200 "$CASE_DIR/nc.err")"; return 1; }
 }
@@ -199,7 +200,7 @@ leg_tg10() {
   f_call "$drv" --session-id coord-1 --result '{"status_reason":"phase_died","no_pr_why":"phase-wait: died — the session ended without writing its result sidecar","session_id":"sup-tg-3"}'
   tg_pick "$drv"
   [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" run supervisor && [ "$(tg_inv)" = "/loomwright:supervisor job: $b --non-interactive --red-team" ] \
-    && tg_seg | grep -qE -- "^- [0-9TZ:-]+ died phase resumed " && [ "$(tg_seg | grep -c ' tier')" = 0 ] \
+    && grep -qE -- "^- [0-9TZ:-]+ died phase resumed " < <(tg_seg) && [ "$(tg_seg | grep -c ' tier')" = 0 ] \
     || { LEG_MSG="died risky re-pick ⇒ $(tg_dump)"; return 1; }
 }
 # TG11 — AC17 across a resume: a died-resumed trivial Supervisor phase reporting tier_exceeded is re-planned (plan),
@@ -209,7 +210,7 @@ leg_tg11() {
   tg_new "- tiering: on" "$TG_TRIV" || return 1
   tg_pick "$drv"; f_spawn_ok "$NC_OUT" run supervisor || { LEG_MSG="no Supervisor spawn ⇒ $(tg_dump)"; return 1; }
   f_call "$drv" --session-id coord-1 --result '{"status_reason":"phase_died","no_pr_why":"phase-wait: died — the session ended without writing its result sidecar","session_id":"sup-tg-4"}'
-  tg_pick "$drv"; tg_seg | grep -qE -- "^- [0-9TZ:-]+ died phase resumed " || { LEG_MSG="no died resume ⇒ $(tg_dump)"; return 1; }
+  tg_pick "$drv"; grep -qE -- "^- [0-9TZ:-]+ died phase resumed " < <(tg_seg) || { LEG_MSG="no died resume ⇒ $(tg_dump)"; return 1; }
   printf '0\tpr list --state open *\t[]\n' >> "$CASE_GH"
   tg_sup_report "$drv" failed "tier_exceeded: $w"
   [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" plan launch-pad \
@@ -219,8 +220,8 @@ leg_tg11() {
 }
 # TG12 — the re-plan starts from the base: the trivial phase left the primary on its unpublished feature/ branch;
 # the re-route runs PICK's sync (trail-gate --from that branch) and Launch Pad is spawned on main. With an
-# uncommitted tracked change the sync refuses (never a reset or a stash): no re-plan, the no-PR stop names it
-# (arg 2 = dirty)
+# uncommitted tracked change the sync refuses (never a reset or a stash): no re-plan — the pinned `ran /autonomous —
+# no PR: tier_exceeded (<why>)` line still lands, the reason on the next line — then the no-PR stop (arg 2 = dirty)
 leg_tg12() {
   local drv="$1" mode="${2:-clean}" fb="feature/$TG_SLUG-trivial" cur
   tg_new "- tiering: on" "$TG_TRIV" || return 1
@@ -241,7 +242,10 @@ leg_tg12() {
       || { LEG_MSG="clean ⇒ on '$cur' $(tg_dump)"; return 1; }
   else
     [ "$NC_RC" = 0 ] && ! f_spawn_ok "$NC_OUT" plan launch-pad && [ "$cur" = "$fb" ] && ! grep -q 'tier: trivial → standard' "$CASE_RF" \
-      && tg_seg | grep -qE -- "^- [0-9TZ:-]+ ran /autonomous — no PR: failed \(.*tier_exceeded \(outside Touches: other\.ts\), not re-planned: the checkout is on $fb, not main \(.*uncommitted changes" \
+      && [ "$(grep -cxE -- "- [0-9TZ:-]+ ran /autonomous — no PR: tier_exceeded \(outside Touches: other\.ts\)" < <(tg_seg))" = 1 ] \
+      && [ "$(grep -c ' ran /autonomous — no PR: ' < <(tg_seg))" = 1 ] \
+      && grep -qE -- "^- [0-9TZ:-]+ tier_exceeded not re-planned: the checkout is on $fb, not main \(.*uncommitted changes.*\); the Supervisor phase reported failed \(Supervisor failed at FINALIZE\)\$" < <(tg_seg) \
+      && [ "$(tg_seg | awk '/ ran \/autonomous — no PR: / { r = NR } / tier_exceeded not re-planned: / { t = NR } END { print (r && t == r + 1) }')" = 1 ] \
       && grep -qx 'dirty' <(tail -n 1 "$CASE_ROOT/src/a.ts") \
       || { LEG_MSG="dirty ⇒ on '$cur' $(tg_dump)"; return 1; }
   fi

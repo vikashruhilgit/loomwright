@@ -210,7 +210,7 @@ tier_brief() {
   { [ -n "$item" ] && [ -n "$out" ]; } || _tier_usage tier-brief "missing <item> or --out <path>"
   root="$(_rsz_root "$root")" && [ -n "$root" ] || _tier_usage tier-brief "--root is not a directory"
   if [ -z "$date" ]; then date="$(date -u +%Y-%m-%d)"; fi
-  printf '%s' "$date" | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' || _tier_usage tier-brief "--date needs YYYY-MM-DD (got '$date')"
+  grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' <<<"$date" || _tier_usage tier-brief "--date needs YYYY-MM-DD (got '$date')"
   case "$bb" in *[!A-Za-z0-9._/-]*) _tier_usage tier-brief "--base-branch is not a branch name: $bb" ;; esac
   [ ! -e "$out" ] && [ ! -L "$out" ] || _tier_fail tier-brief "refused — $out exists (nothing written)"
   case "$item" in /*) ;; *) [ -f "$item" ] || item="$root/$item" ;; esac

@@ -140,6 +140,10 @@ See [resume.md](resume.md).
 
 See [per-item-loop.md](per-item-loop.md).
 
+### Tier routing (`- tiering: on` runs only)
+
+See [per-item-loop.md](per-item-loop.md).
+
 ### Termination (two exits)
 
 See [per-item-loop.md](per-item-loop.md).

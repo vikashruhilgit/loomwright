@@ -23,7 +23,7 @@
 # `automate-trail.sh`, which is a git/`gh pr create` mutator bounded to this
 # run's trail branch, this PR's local branch/worktree, and — in the primary
 # checkout — index-only entries for this run's own trail paths plus closeout's
-# (and trail-gate's PICK-time) `git checkout <base>` + `git pull --ff-only` sync (never a commit, reset or
+# (and trail-gate's PICK-time and tier_exceeded re-plan `--from`) `git checkout <base>` + `git pull --ff-only` sync (never a commit, reset or
 # stash there), plus `sweep`'s removals — only proven-merged (closeout's squash-safe
 # rule) plugin-made linked worktrees (`git worktree remove`, never --force) and
 # local branches, and only on `--apply` (a dry run, the default, writes nothing)
