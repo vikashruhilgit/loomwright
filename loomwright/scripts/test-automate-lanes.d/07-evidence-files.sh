@@ -371,8 +371,8 @@ ev_red "EV13j2 … and turns EV14f red (its FAIL)" "$EVMUT_OTH" "$EVOTHER_WANT" 
 ev_red "EV13k the per-line fence removed (# ev-own-fence) turns EV14m red (another story's fence stands in)" \
   "$(ev_mut ownfence "# ev-own-fence: a labelled line needs its own group's fence" "/# ev-own-fence: a labelled line needs its own group's fence\$/d")" "$EV14M_WANT" \
   "ev_set '' 'docs/evidence/x.md=MODIFIED' \"x.md=\${EVSHARED}\\nVerdict: PASS for one Validation 2\\n\\nIt ran fine.\\n\"; ev"
-ev_red "EV13l the sub-package path removed (# ev-pkg) turns EV15 red (the live case reads unrun again)" \
-  "$(ev_mut pkg '# ev-pkg: a sub-package' '/# ev-pkg: a sub-package/d')" "0|$EV15_WANT" \
+ev_red "EV13l the path rule narrowed back to root-only (# ev-pkg) turns EV15 red (the live case reads unrun again)" \
+  "$(ev_mut pkg '# ev-pkg: a sub-package' '/# ev-pkg: a sub-package/s#(\[^/]+/)?##')" "0|$EV15_WANT" \
   "ev_set '' 'selvedge/docs/evidence/read-only-and-ready.md=MODIFIED' \"selvedge/docs/evidence/read-only-and-ready.md=\$EVPKG\"; out=\"\$(ev)\"; echo \"\$?|\$out\""
 ev_red "EV13m the changed-only filter removed (# ev-filter) turns EV15g red (an unchanged sub-package file read)" \
   "$(ev_mut filter2 '# ev-filter: changed-only' '/# ev-filter: changed-only$/d')" "$EV15G_WANT" \

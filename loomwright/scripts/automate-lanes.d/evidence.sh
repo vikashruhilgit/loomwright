@@ -91,7 +91,6 @@ _lanes_ev_load() {
   sha="$(jq -r '.headRefOid // empty' <<<"$view" 2>/dev/null)"; sha7="${sha:0:7}"
   jq -r '.files[]? | .path // empty' <<<"$view" > "$d/changed" 2>/dev/null
   jq -r '.files[]? | select(.path | type == "string") | [.path, (.changeType // "" | tostring)] | @tsv' <<<"$view" > "$d/ctype" 2>/dev/null
-  evre='^docs/evidence/[^/]+\.md$'
   evre='^([^/]+/)?docs/evidence/[^/]+\.md$'   # ev-pkg: a sub-package's <pkg>/docs/evidence/*.md counts too
   if ! grep -qE "$evre" "$d/changed" 2>/dev/null; then
     _lanes_ev_set "$d" none "the PR adds or changes no docs/evidence/*.md file"; return 0
