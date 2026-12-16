@@ -1,0 +1,6 @@
+#lane	path	item	run_id	pid	pid_start	session_id	state	last_launch_utc	blocked_reason
+L13	<lanes>/L13	.supervisor/requirements/2026-12-03-190511-setup-status-report-and-base-branch-signal.md	automate-2026-12-09-005520-L13	36040	Mon Dec 14 03:20:36 2026	7f51916f-44b7-4f5a-9611-10bd2cf0e907	removed	2026-12-13T21:50:36Z	-
+L14	<lanes>/L14	.supervisor/requirements/2026-11-21-052813-killed-supervisor-phase-resumes-instead-of-replanning.md	automate-2026-12-09-005520-L14	27649	Mon Dec 14 07:26:59 2026	90cca2c6-0c0f-40c9-99e1-12db56ad7fa5	removed	2026-12-14T01:56:59Z	-
+L15	<lanes>/L15	.supervisor/requirements/2026-11-21-052813-lane-with-hand-merged-pr-closes-out.md	automate-2026-12-09-005520-L15	60210	Mon Dec 14 07:45:47 2026	4e428835-2398-45c1-b3f0-17c1a389590e	removed	2026-12-14T02:15:47Z	-
+L16	<lanes>/L16	.supervisor/requirements/2026-12-05-093306-capabilities-declare-host-callable-reports-and-actions.md	automate-2026-12-09-005520-L16	6584	Mon Dec 14 10:47:49 2026	38d0dfaa-ef86-4c16-a48f-c3826ffba637	removed	2026-12-14T05:17:49Z	-
+L17	<lanes>/L17	.supervisor/requirements/2026-12-04-143405-automate-finds-existing-work-before-writing-a-story.md	automate-2026-12-09-005520-L17	92649	Tue Dec 15 15:55:36 2026	a44f7ed9-5d09-4558-a388-a9a16b6aefd2	removed	2026-12-15T10:25:36Z	-

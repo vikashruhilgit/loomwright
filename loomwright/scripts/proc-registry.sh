@@ -195,7 +195,9 @@
 #                      removes its marker), and a stop-unregistered target
 #   reap waits only until the process stops matching, so the grace is a ceiling, not a delay: a
 #   wrapper that tears down in 2 s costs reap 2 s. reap is sequential, so each wrapper whose session
-#   ignores TERM (or whose teardown hangs) costs up to the WRAPPER grace before its KILL.
+#   ignores TERM (or whose teardown hangs) costs up to the WRAPPER grace before its KILL. A process
+#   that still matches is given AT LEAST grace_s (under grace_s + 1: the wait reads a whole-second
+#   clock), never less, before its KILL.
 #
 # REGISTRY LOCATION (resolved per call, in this order):
 #   1. $LOOMWRIGHT_PROC_REGISTRY_DIR when non-empty (the test seam);
@@ -786,9 +788,12 @@ _pr_log() {
 }
 
 # _pr_wait_unmatched <pid> <pid_start> <cmd_hash> <seconds> — poll (0.1 s) while the process still
-# matches, up to <seconds>.
+# matches, for AT LEAST <seconds> (and under <seconds> + 1). The clock is whole seconds (bash 3.2 has no
+# sub-second clock), so the deadline is one second past `now + <seconds>`: with `now + <seconds>` alone a
+# 1 s grace started late in a second lasted as little as ~0.05 s, and a process still handling its TERM
+# was KILLed (test-proc-registry.sh AC6 "no longer matches after TERM", red on PR #1159's suite 3).
 _pr_wait_unmatched() {
-  local end=$(( $(date +%s) + $4 ))
+  local end=$(( $(date +%s) + $4 + 1 ))
   while _pr_matches "$1" "$2" "$3"; do
     [ "$(date +%s)" -lt "$end" ] || return 0
     sleep 0.1

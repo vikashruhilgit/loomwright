@@ -23,7 +23,8 @@
 #        session is stopped through its OWN entry (orphaned once the same pass KILLed the wrapper; owned
 #        entries are processed last), and an unregistered child of a registered wrapper is never
 #        signalled; a process that execs a different command during the grace is NOT KILLed (the
-#        re-check); named ids only; an unknown id is skipped; a malformed id is a usage error; reap.log
+#        re-check), and a still-matching one gets at least its grace even when TERM lands late in a
+#        second (the whole-second clock); named ids only; an unknown id is skipped; a malformed id is a usage error; reap.log
 #        keeps its last 1000 lines.
 #   AC7  a recycled pid (alive, different command line) is finished and survives reap --apply.
 #   AC8  HERMETIC_TEST_ENV=1 redirects to $HERMETIC_SHIM_DIR/procs (nothing under a fake HOME); an empty
@@ -67,7 +68,7 @@
 #   deleted (AC7), the --apply gate deleted (AC5), the ## Status read deleted (AC4), the age compare
 #   flipped (AC4), the hermetic branch deleted (AC8), the HERMETIC_SHIM_DIR check deleted (AC8), the id
 #   from the pid alone (AC1), register's failure path exiting 1 (AC3), the re-check before KILL
-#   deleted (AC6), the reap filter widened to running (AC6), a ppid KILL of the wrapper's children
+#   deleted (AC6), the grace floor dropped (AC6), the reap filter widened to running (AC6), a ppid KILL of the wrapper's children
 #   re-added (AC6), the owned-entries-last ordering deleted (AC6), the --expect launcher-stage check
 #   deleted (AC2), the --expect owner-line check deleted (AC2), the GRACE table's WRAPPER row deleted
 #   (AC9); summary's snapshot lstart lookup replaced by a live ps per entry (AC10), the cmd-hash
@@ -444,6 +445,33 @@ leg_recheck_kill() {
   check "AC6 a process that no longer matches after TERM is NOT KILLed (re-check before KILL)" alive "$p"
   check "AC6 ... and its entry is removed (it is no longer the registered process)" eq "$(njson)" 0
   leg_end
+}
+
+# leg_grace_floor — the TERM → KILL wait gives a still-matching process AT LEAST its grace. The wait reads a
+# whole-second clock, and `now + grace` alone made a 1 s grace started at x.95 end at x+1, ~0.05 s later: on a
+# busy CI runner the AC6 fixture had not exec'd yet and was KILLed (PR #1159, suite 3, 2026-12-11). Reproduced
+# by starting the wait late in a second: _pr_wait_unmatched is lifted from "$S" (so a mutant is what runs),
+# _pr_matches always matches, and `date` is a clock whose FIRST read (the wait's deadline) is 0.95 s into a
+# second, so the next second boundary comes 0.05 s later. Load only lengthens the wait, so the floor check
+# cannot flake; without the floor the wait ends ~0.1 s after it starts.
+leg_grace_floor() {
+  local d="$WORK/gf-$RANDOM" el
+  mkdir -p "$d/bin"
+  awk '/^_pr_wait_unmatched\(\) \{/ { p = 1 } p { print } p && /^}/ { exit }' "$S" > "$d/fn.sh"
+  cat > "$d/bin/date" <<'GFDATE'
+#!/bin/sh
+exec perl -MTime::HiRes=time -e '$f = $ARGV[0]; if (open(my $h, "<", $f)) { $t0 = <$h>; close $h } else { $t0 = time; open(my $w, ">", $f); print $w $t0; close $w }
+  printf "%d\n", 1000 + int(time - $t0 + 0.95)' "$GF_CLOCK"
+GFDATE
+  chmod +x "$d/bin/date"
+  el="$(GF_CLOCK="$d/t0" PATH="$d/bin:$PATH" bash -c '
+    . "$1"; _pr_matches() { return 0; }
+    t0="$(perl -MTime::HiRes=time -e "printf q(%.3f), time")"
+    _pr_wait_unmatched 1 x y 1
+    perl -MTime::HiRes=time -e "printf q(%.3f), time - \$ARGV[0]" "$t0"' _ "$d/fn.sh")"
+  check "AC6 a 1 s grace started 0.05 s before a second boundary still waits at least 1 s (waited ${el:-?} s)" \
+    eval 'awk -v e="${el:-0}" "BEGIN { exit !(e >= 1.0) }"'
+  rm -rf "$d"
 }
 
 # child_of <pid> — the first live direct child of <pid> (empty when none)
@@ -1029,7 +1057,7 @@ leg_stop_unreg_orphan() {
 
 echo "== proc-registry.sh =="
 for leg in leg_keys leg_id leg_expect leg_failsafe leg_status_done leg_overdue_vs_running leg_classes \
-           leg_dryrun leg_apply_classes leg_recheck_kill leg_session_entry leg_no_ppid_signal leg_owned_last leg_apply_more leg_recycled leg_hermetic \
+           leg_dryrun leg_apply_classes leg_recheck_kill leg_grace_floor leg_session_entry leg_no_ppid_signal leg_owned_last leg_apply_more leg_recycled leg_hermetic \
            leg_hermetic_empty leg_default_location leg_header leg_summary_classes leg_summary_recycled leg_summary_zero \
            leg_summary_seam leg_summary_scan leg_summary_hermetic leg_list_scan leg_stop_unreg leg_stop_unreg_recycled \
            leg_stop_unreg_nonlookalike leg_stop_unreg_orphan; do
@@ -1085,6 +1113,8 @@ mk_mutant exit1 sub '"$PR_ME" "$1" >&2; }' '"$PR_ME" "$1" >&2; exit 1; }'
 run_mutant "AC3 register failure path exits 1" leg_failsafe
 mk_mutant recheck del '|| nokill="$PR_WHY"'
 run_mutant "AC6 re-check before KILL deleted" leg_recheck_kill
+mk_mutant gracefloor sub 'local end=$(( $(date +%s) + $4 + 1 ))' 'local end=$(( $(date +%s) + $4 ))'
+run_mutant "AC6 the grace floor dropped (a 1 s grace can end ~0.05 s after TERM)" leg_grace_floor
 mk_mutant ppidkill sub 'elif ! kill -KILL "$1" 2>/dev/null; then' 'elif ! { pkill -KILL -P "$1"; kill -KILL "$1"; } 2>/dev/null; then'
 run_mutant "AC6 a ppid KILL of the wrapper's children re-added" leg_no_ppid_signal
 mk_mutant ownedlast del '| _pr_owned_last)"'
