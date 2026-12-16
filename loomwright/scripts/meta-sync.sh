@@ -375,7 +375,14 @@
 #                        segment is the owner; an all-dot owner is a placeholder and is skipped
 #                        (github.com/.../pull). An owner with no repo (orgs/<owner>, or an all-dot
 #                        repo as in <owner>/.../pull) passes only when some allowlisted slug starts
-#                        with <owner>/. An EMPTY allowlist makes every slug a hit.
+#                        with <owner>/. A fixed set of placeholder PAIRS is not a slug either:
+#                        owner/repo, org/repo, user/repo, example/repo, your-org/your-repo
+#                        (FORGE_PLACEHOLDER_SLUGS in meta-sync.d/scrub.sh) — documentation and
+#                        fixture origins (an AC quoting `https://github.com/owner/repo.git`) that
+#                        name no one's repository. Only the exact pair passes: owner/secret-repo
+#                        or example/payroll still needs the allowlist. A placeholder in angle
+#                        brackets (<owner>/<repo>) is never extracted (`<` is outside the slug
+#                        class). An EMPTY allowlist makes every OTHER slug a hit.
 #   Project extension: TRACKED file `.agent/meta-sync-deny.txt` — one extra POSIX ERE per line
 #   (blank and `#` lines ignored). It is DATA handed to `grep -E -e`, never executed or eval'd; an
 #   invalid pattern is itself a hit (fail closed). Rule name: `deny_pattern:<line>`.
