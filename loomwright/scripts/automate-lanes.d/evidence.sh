@@ -42,7 +42,7 @@
 # step makes none of them. The results are cached in <evdir> (the caller's temp dir), so the calls run
 # once per reader run however many steps are looked up.
 # Every NOT-RUN text ends in the remedy: add `Verdict: PASS for <item-stem> Validation <n>` and the fenced
-# output to the step's docs/evidence/ file — never "paste into the PR body". Texts hold no tab, `|` or newline.
+# output to the step's docs/evidence/ or <pkg>/docs/evidence/ file — never "paste into the PR body". Texts hold no tab, `|` or newline.
 
 _LANES_EV_PASS="declared PASS with fenced output in "   # the PASS text's prefix; validation-gate's `ok` line reads the file after it
 
@@ -125,7 +125,7 @@ _lanes_ev_load() {
 _lanes_ev_step() {
   local d="$1" pr="$2" n="$3" stem="${4:-}" st why fix fscan lab add oth
   [ -s "$d/state" ] || _lanes_ev_load "$d" "$pr"
-  fix=" — add \`Verdict: PASS for ${stem:-<item-stem>} Validation $n\` and the fenced output to the step's docs/evidence/ file in this PR"
+  fix=" — add \`Verdict: PASS for ${stem:-<item-stem>} Validation $n\` and the fenced output to the step's docs/evidence/ or <pkg>/docs/evidence/ file in this PR"
   IFS="$(printf '\t')" read -r st why < "$d/state" 2>/dev/null || st=""
   case "$st" in
     ok) ;;

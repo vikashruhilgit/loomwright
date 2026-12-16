@@ -70,7 +70,7 @@ ev_set() {
 }
 ev() { LOOMWRIGHT_GH_BIN="$T/ev-gh" LOOMWRIGHT_LANES_HELPERS="$HERE/automate-helpers.sh" bash "${EV_S:-$S}" validation-gate "$EVRF" "${1:-reqs/one.md}" "${2-$EVPR}" 2>&1; }
 ev_rows() { ( export LOOMWRIGHT_GH_BIN="$T/ev-gh"; . "${EV_S:-$S}"; d="$(mktemp -d)"; _lanes_validation_rows "$EV/$1" "$EV_BODY" 1 "$EVPR" "$d/ev"; rm -rf "$d" ) 2>/dev/null | cut -f1,4,5; }
-EVFIX=' — add `Verdict: PASS for one Validation 2` and the fenced output to the step'"'"'s docs/evidence/ file in this PR'
+EVFIX=' — add `Verdict: PASS for one Validation 2` and the fenced output to the step'"'"'s docs/evidence/ or <pkg>/docs/evidence/ file in this PR'
 EVOK='# Evidence (Validation 2)\n\nVerdict: PASS for Validation 2\n\n```\n$ run it\npassed: 3 failed: 0\n```\n'
 EVSHA7="${EV_SHA:0:7}"
 check "EV0 fixture: the stub answers the changed-file list" \

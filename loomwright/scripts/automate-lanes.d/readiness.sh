@@ -153,7 +153,7 @@ _lanes_rd_section() {
 #             file the PR ADDED) + fenced output ⇒ PASS, evidence `declared PASS with fenced output in
 #             <path>`; another item's labelled line is ignored; anything else keeps the body's text and
 #             appends the file's (`; <path>: declared FAIL` ⇒ FAIL, or a NOT-RUN reason + the remedy:
-#             add the labelled verdict line and the fenced output to the step's docs/evidence/ file).
+#             add the labelled verdict line and the fenced output to the step's [<pkg>/]docs/evidence/ file).
 #             LIMIT: two items in different folders with the same stem share a label. Without <evdir>
 #             no file is read and no gh call is made (the waiver lookup, the gate's no-PR pre-check)
 #   unique    an entry whose title (case-insensitive) equals or is contained in another entry's title
@@ -502,7 +502,7 @@ lanes_readiness() {
 # makes every step NOT-RUN with no evidence-file lookup (a file can never lift a step whose body might
 # say FAIL), so any running-system step reads `unrun`. Callers treat anything but
 # none / ok / waived as unrun. An unrun step's evidence text ends in the remedy (add the labelled verdict
-# line and the fenced output to the step's docs/evidence/ file) — except `PR body unreadable`, which no
+# line and the fenced output to the step's [<pkg>/]docs/evidence/ file) — except `PR body unreadable`, which no
 # file can fix — never "paste into the PR body".
 # Waiver form (--waive <n> --words <text>) — called by the engine ONLY with an interactive owner's
 # answer, never on a can't-ask path — appends ONE `## Progress` line through progress-append:
