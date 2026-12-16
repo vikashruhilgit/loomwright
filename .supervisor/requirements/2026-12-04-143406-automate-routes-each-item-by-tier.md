@@ -1,6 +1,7 @@
 # /automate routes each item by tier: trivial, standard, risky
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1208
 
 Source: owner request, 2026-12-04, after `/automate` of hub ENT-10442 (a one-key copy change) took more than 75 minutes and was still before its PR.
 
@@ -98,3 +99,9 @@ loomwright/commands/automate.md
 loomwright/docs/result-schemas/automate-run.md
 loomwright/agents/supervisor.md
 changelog.d/automate-tier-routing.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-16T19:04:23Z
+- **Brief:** .supervisor/jobs/done/2026-12-15-automate-routes-each-item-by-tier.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1208
