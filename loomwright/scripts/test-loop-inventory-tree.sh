@@ -19,9 +19,10 @@
 #   (E)  this file is in ci-local's early set: `run-self-tests.sh --select-marked early` selects it.
 #        MUTATION CONTROL (EM): a copy without the marker line is not selected.
 #   (C)  two-branch collision, in a scratch git repo holding a copy of the inventory and the prose it lists:
-#        (C0) the base is green; (C1) a `main` branch adds the next free id to a lanes.md row and bumps the
-#        counts; green alone; (C2) a `lane` branch from the same base adds the SAME id to a per-item-loop.md
-#        row and bumps the counts the same way; green alone; (C3) `git merge` is clean, and the checker on
+#        (C0) the base is green; (C1) a `main` branch adds the next free id as a clone of the table's last non-GAP
+#        row of the first non-GAP row's kind and bumps the counts; green alone; (C2) a `lane` branch from the
+#        same base adds the SAME id as a clone of that first row and bumps the counts; green alone (rows are picked by position, never by
+#        name, so an inventory edit can't break the fixture); (C3) `git merge` is clean, and the checker on
 #        the merged tree is red naming `FAIL <id>: duplicate id (automate-loop and automate-loop)` and the
 #        rows count. MUTATION CONTROL (CM): the merged tree with the lane's row renumbered to the next id
 #        and the counts fixed is green, so (C3)'s red is the collision and nothing else in the merge.
@@ -87,27 +88,33 @@ if [ "$rc" -eq 0 ]; then ok "(C0) base tree green"; else no "(C0) base tree red 
 next_id() {  # the first free AL id above every AL id in the file
   awk '/^\| AL-[0-9]+ \|/ { n = substr($2, 4) + 0; if (n > m) m = n } END { printf "AL-%03d\n", m + 1 }' "$INV"
 }
-# add_row <file-cell suffix> <new id> — clone the first deterministic, non-GAP row whose file cell ends in
-# <suffix> under <new id>, right after it, and bump `- rows:` and `- deterministic:` by one.
+# add_row <first|last> <new id> <kind> — clone the first (or last) non-GAP row of kind <kind> (any file) under
+# <new id>, right after it, and bump `- rows:` and `- <kind>:` by one. Generic on purpose: the fixture names no
+# row, so an edit to the live inventory can't break it. The two branches clone the first and the last row of ONE
+# kind, so their inserts sit far apart and their Counts edits are identical: the merge is clean, as in the live
+# case. A table with fewer than two such rows fails loudly (the edit is refused).
 add_row() {
-  awk -v suf="$1" -v id="$2" '
-    /^\| AL-[0-9]+ \|/ && !done {
-      n = split($0, c, " \\| ")
-      if (c[2] ~ (suf "$") && c[6] == "deterministic" && $0 !~ /\| GAP \|[ ]*$/) {
-        print; r = $0; sub(/^\| AL-[0-9]+ \|/, "| " id " |", r); print r; done = 1; next } }
+  awk -v w="$1" -v id="$2" -v kind="$3" '
+    function hit(l,  c) { if (l !~ /^\| AL-[0-9]+ \|/ || l ~ /\| GAP \|[ ]*$/) return 0; split(l, c, " \\| "); return c[6] == kind }
+    FNR == NR { if (hit($0)) { m++; last = FNR }; next }
+    m >= 2 && !done && hit($0) && (w == "first" || FNR == last) { print; r = $0; sub(/^\| AL-[0-9]+ \|/, "| " id " |", r); print r; done = 1; next }
     /^- rows: [0-9]+$/ { $3 = $3 + 1 }
-    /^- deterministic: [0-9]+$/ { $3 = $3 + 1 }
+    $0 ~ ("^- " kind ": [0-9]+$") { $3 = $3 + 1 }
     { print }
-    END { if (!done) exit 3 }' "$INV" > "$INV.new" && ! cmp -s "$INV" "$INV.new" && mv "$INV.new" "$INV"
+    END { if (!done) exit 3 }' "$INV" "$INV" > "$INV.new" && ! cmp -s "$INV" "$INV.new" && mv "$INV.new" "$INV"
 }
+# first_kind — the kind cell of the table's first non-GAP row.
+first_kind() { awk '/^\| AL-[0-9]+ \|/ && $0 !~ /\| GAP \|[ ]*$/ { split($0, c, " \\| "); print c[6]; exit }' "$INV"; }
+# row_kind <id> <occurrence> — the kind cell of the n-th row carrying <id>.
+row_kind() { awk -v id="$1" -v k="$2" 'index($0, "| " id " |") == 1 && ++n == k + 0 { split($0, c, " \\| "); print c[6]; exit }' "$INV"; }
 
-ID="$(next_id)"
+ID="$(next_id)"; KIND="$(first_kind)"
 g checkout -q -b lane main || { no "(C) fixture: branch lane"; finish; }
-add_row "per-item-loop.md" "$ID" && g commit -qam "lane: $ID (per-item-loop.md)" || { no "(C2) could not add $ID on lane"; finish; }
+add_row first "$ID" "$KIND" && g commit -qam "lane: $ID (clone of the first $KIND row)" || { no "(C2) could not add $ID on lane"; finish; }
 check
 if [ "$rc" -eq 0 ]; then ok "(C2) lane branch alone green with $ID"; else no "(C2) lane branch alone red (rc=$rc)"; sed -n '1,6p' <<<"$out"; fi
 
-g checkout -q main && add_row "lanes.md" "$ID" && g commit -qam "main: $ID (lanes.md)" || { no "(C1) could not add $ID on main"; finish; }
+g checkout -q main && add_row last "$ID" "$KIND" && g commit -qam "main: $ID (clone of the last $KIND row)" || { no "(C1) could not add $ID on main"; finish; }
 check
 if [ "$rc" -eq 0 ]; then ok "(C1) main branch alone green with $ID"; else no "(C1) main branch alone red (rc=$rc)"; sed -n '1,6p' <<<"$out"; fi
 
@@ -122,10 +129,11 @@ else no "(C3) merged tree: want a non-zero exit, the duplicate-id line and the r
 
 # (CM) renumber the lane's copy (the second row carrying $ID) and fix the counts: green again.
 ID2="$(awk '/^\| AL-[0-9]+ \|/ { n = substr($2, 4) + 0; if (n > m) m = n } END { printf "AL-%03d\n", m + 1 }' "$INV")"
-awk -v id="$ID" -v id2="$ID2" '
+K2="$(row_kind "$ID" 2)"
+awk -v id="$ID" -v id2="$ID2" -v kind="$K2" '
   index($0, "| " id " |") == 1 { k++; if (k == 2) sub("^\\| " id " \\|", "| " id2 " |") }
   /^- rows: [0-9]+$/ { $3 = $3 + 1 }
-  /^- deterministic: [0-9]+$/ { $3 = $3 + 1 }
+  kind != "" && $0 ~ ("^- " kind ": [0-9]+$") { $3 = $3 + 1 }
   { print }' "$INV" > "$INV.new"
 if [ -s "$INV.new" ] && ! cmp -s "$INV" "$INV.new"; then
   mv "$INV.new" "$INV"; check
