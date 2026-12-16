@@ -14,7 +14,8 @@
 #   W3 refusals (PR not OPEN, lane not parked, branch on origin, local branch, live lock) — nothing
 #   created · W4 STOPs (ci failure, bump failure, conflict) — nothing pushed, worktree kept · W5 no
 #   ci-local / no bump-version ⇒ skipped lines, PR still opened · W6 static guards + mutation controls ·
-#   W10 a conflict on a file .agent/generated-files.tsv declares is regenerated (mixed / failing ⇒ STOP)
+#   W10 a conflict on a file .agent/generated-files.tsv declares is regenerated (mixed / failing ⇒ STOP) ·
+#   W15 the wave PR title: item slugs and the real wave number, from run automate-2026-12-09-005520's lane rows
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -909,6 +910,34 @@ out="$(PATH="$NOGH:$PATH" wb "$RFE" --wave-branch wave/unresolved)"; rc=$?
 check "W9d an unresolved base ⇒ refused naming base_branch_unresolved, exit 1 (never a main guess)" \
   "$rc:$(printf '%s\n' "$out" | grep -cxF 'wave-build: refused — base_branch_unresolved' | tr -d ' ')" "1:1"
 check "W9e … nothing created (refs, worktrees, origin), no pr create" "$(refs_state):$(ncreate)" "$R0:$n0"
+
+# ---- W15: the wave PR's title — item slugs and the real wave number (run automate-2026-12-09-005520) ----------
+# Live inputs (fixtures/wave-title/): PR #1192 (wave 5, L13–L15) was titled "Wave 5 (…): re/2026, re/2026, re/2026" and
+# PR #1206 (wave 6, L16–L17, recorded `- wave: 1` before current-wave renumbered re-plans) "Wave 1 (…): re/2026, re/2026".
+FX="$HERE/fixtures/wave-title"; R15=automate-2026-12-09-005520
+w15() { (. "$S" >/dev/null 2>&1; "$@"); }
+w15_items() { awk -F'\t' -v l=" $1 " 'index(l, " " $1 " ") { print $3 }' "$FX/$R15.lanes"; }
+w15_title() { # <k as recorded> <lanes> <run file>
+  w15 _wb_title "$(w15 _wb_real_wave "$3" "$1" "$2")" "$R15" "$(w15_items "$2" | w15 _wb_ids)"
+}
+grep -v 'wave/automate-2026-12-09-005520-w5 ' "$FX/$R15.md" > "$T/w15-w5.md"
+check "W15a wave 5 (PR #1192's lanes): each item by its slug, wave 5" "$(w15_title 5 "L13 L14 L15" "$T/w15-w5.md")" \
+  "Wave 5 ($R15): setup-status-report-and-base-branch-signal, killed-supervisor-phase-resumes-instead-of-replanning, lane-with-hand-merged-pr-closes-out"
+check "W15b wave 6 (PR #1206's lanes, recorded '- wave: 1'): each item by its slug, numbered past the five built waves" \
+  "$(w15_title 1 "L16 L17" "$FX/$R15.md")" \
+  "Wave 6 ($R15): capabilities-declare-host-callable-reports-and-actions, automate-finds-existing-work-before-writing-a-story"
+check "W15c a wave whose own lanes are already recorded built (a rebuild after its PR was closed) keeps its number" \
+  "$(w15 _wb_real_wave "$FX/$R15.md" 5 "L15 L13 L14"):$(w15 _wb_real_wave "$FX/$R15.md" 7 "L18 L19"):$(w15 _wb_real_wave "$T/nonexistent.md" 3 "L1")" "5:7:3"
+check "W15d the numeric-prefix ids are unchanged (pa/21, ch/01, tl/07; a plain name ⇒ <initials>/<basename>)" \
+  "$(printf '%s\n' parallel-automate/21-x.md changes/01-y.md twin-loop/07-z.md docs/readme.md | w15 _wb_ids)" "pa/21, ch/01, tl/07, do/readme"
+check "W15e three dated items from one day are three distinct ids; one slug twice is told apart by its stamp" \
+  "$(printf '%s\n' r/2026-12-04-143405-a-b.md r/2026-12-04-143406-c-d.md r/2026-12-04-150000-e.md | w15 _wb_ids)|$(printf '%s\n' r/2026-12-04-143405-same.md r/2026-12-05-same.md | w15 _wb_ids)" \
+  "a-b, c-d, e|same@2026-12-04-143405, same@2026-12-05"
+t15="$(w15 _wb_title 6 "$R15" "$(printf 'x%.0s' $(seq 1 300))")"
+check "W15f a title past GitHub's 256-character limit is cut to 256 bytes ending in …; a short one is untouched" \
+  "$(printf '%s' "$t15" | env LC_ALL=C wc -c | tr -d ' '):$(case "$t15" in *…) echo ell ;; esac):$(w15 _wb_title 2 r a)" "256:ell:Wave 2 (r): a"
+check "W15g wave-build titles and numbers its PR through the helpers (no inline 'Wave \$k (\$parent)')" \
+  "$(grep -c 'title="\$(_wb_title "\$k" "\$parent" "\$ids")"' "$S"):$(grep -c '_wb_real_wave "\$WV_RF"' "$S"):$(grep -c 'title="Wave \$k' "$S")" "1:1:0"
 
 echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]
