@@ -381,7 +381,7 @@ closeout_fixture 122
 run_closeout >/dev/null
 tg_merge_trail
 TGS="$TOP/tgs"; mkdir -p "$TGS"; cp "$HERE"/*.sh "$HERE"/*.py "$TGS/"; cp -R "$HERE/automate-helpers.d" "$TGS/"; cp -R "$HERE/automate-trail.d" "$TGS/"; cp -R "$HERE/setup-memory.d" "$HERE/meta-sync.d" "$TGS/"
-sed 's/^  if _sync_primary "\$rf_rel" "\$run_id" "\$base_branch" "" "\$bm"; then$/  if false; then/' "$TB" > "$TGS/automate-trail.sh"
+sed 's/^  if _sync_primary "\$rf_rel" "\$run_id" "\$base_branch" "\$from" "\$bm"; then$/  if false; then/' "$TB" > "$TGS/automate-trail.sh"
 if cmp -s "$TB" "$TGS/automate-trail.sh"; then no "[G2] mutation control: the patch changed nothing — inconclusive"
 else
   TG_H="$TGS/automate-helpers.sh" tg_gate >/dev/null

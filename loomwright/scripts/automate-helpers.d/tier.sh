@@ -40,7 +40,9 @@
 # base stays in lanes only (an entry the change deletes is a blob at the base, so it is still listed —
 # honest limit: the requirement does not say which entries a change removes). The text is staged in <path>'s
 # directory (created when absent) and put in place with a hard link, so a <path> that appears meanwhile is
-# never overwritten. Prints `tier-brief: wrote <path>`.
+# never overwritten. Prints `tier-brief: wrote <path>`. The Task text tells the worker to commit a changelog.d/
+# fragment unfolded and never run scripts/bump-version.sh: tier-scope exempts changelog.d/ only, so a bump commit
+# (CHANGELOG.md, the manifests) would read `over` and re-plan every trivial item of a fragment-convention repo.
 #
 # tier-scope <item> --base <ref> [--root <checkout>]
 # <item> repo-relative or absolute under the root (scope-diff resolves it). The changed files are the same
@@ -254,7 +256,7 @@ tier_brief() {
     printf -- '- **Written:** %s by `automate-helpers.sh tier-brief` (tier: trivial — no Launch Pad, no Plan Review)\n\n' "$date"
     printf '## Task\n**Goal:** %s\n\n' "$title"
     if [ -n "$story" ]; then printf '%s\n\n' "$story"; fi
-    printf 'One subtask, on the Single-Agent Path: meet the Acceptance Criteria below by changing only the paths in its `lanes:` (the item'"'"'s companion-expanded `## Touches`, plus a `changelog.d/` fragment). Before publish, `automate-helpers.sh tier-scope` stops the run (`tier_exceeded`) when the branch changes any other path or more than %s source files, and /automate re-plans the item as standard.\n\n' "$limit"
+    printf 'One subtask, on the Single-Agent Path: meet the Acceptance Criteria below by changing only the paths in its `lanes:` (the item'"'"'s companion-expanded `## Touches`, plus a `changelog.d/` fragment). Release: when the project keeps `changelog.d/` fragments, write ONE fragment and commit it unfolded; never run `scripts/bump-version.sh` or edit CHANGELOG.md or a version file on this branch (an unfolded fragment is legal; the next bump folds it), because the bump changes paths outside the lanes. Before publish, `automate-helpers.sh tier-scope` stops the run (`tier_exceeded`) when the branch changes any other path or more than %s source files, and /automate re-plans the item as standard.\n\n' "$limit"
     printf '## Acceptance Criteria\n'; cat "$tmp/ac"; printf '\n'
     if [ -s "$tmp/rubric" ]; then cat "$tmp/rubric"; printf '\n'; fi
     printf '## Subtask Structure\n\n| # | Title | Acceptance Criteria Subset | Est. Files (modify/create) | Skills | Status |\n'

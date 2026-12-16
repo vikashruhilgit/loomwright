@@ -1164,8 +1164,12 @@ sn_finalize_marker() {
   # publish only a branch that stayed inside its requirement's Touches and source limit: tier-scope, before the
   # marker. Anything but `ok` parks failed `tier_exceeded: <why>` — no marker, nothing pushed, the job in failed/
   if sn_brief_trivial "$(st job)"; then
-    local req tl why=""
-    req="$(sed -n 's/^[-*[:space:]]*\*\*Source requirement:\*\*[[:space:]]*//p' "$(st job)" 2>/dev/null | head -n 1 | tr -d '`' | sed 's/[[:space:]]*$//')"
+    local req="" tl why="" job; job="$(st job)"
+    # the pointer through brief-pointer.sh, THE one Source-requirement parser (sourced in a subshell: nothing it
+    # defines leaks into this driver); a missing helper reads as no pointer, which parks — never an unchecked publish
+    if [ -r "$HERE/brief-pointer.sh" ]; then
+      req="$( . "$HERE/brief-pointer.sh" && brief_requirement_pointer "$job" 2>/dev/null )" || req=""
+    fi
     if [ -z "$req" ]; then why="the trivial brief names no Source requirement"
     else
       tl="$(bash "$HERE/automate-helpers.sh" tier-scope "$req" --base "origin/$(st base_branch)" --root "$ROOT" </dev/null 2>/dev/null | tail -n 1)"

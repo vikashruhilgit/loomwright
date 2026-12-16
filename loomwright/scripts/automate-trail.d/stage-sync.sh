@@ -77,8 +77,20 @@ EOF
 # first), so the merged trail fast-forwards and the next item branches off a
 # base that carries it — before this gate nothing synced at PICK and a hand
 # pull after trail-unstage refused. A sync refusal is reported, never a park.
+# --from <feature/…> names the ONE other branch the primary may be on (_sync_primary's <head_ref>, as closeout
+# passes the merged PR's head): the tier step's re-plan after a trivial branch's `tier_exceeded` stop, whose
+# Supervisor phase left the primary on its unpublished `feature/` branch. The branch is left as it is (never
+# deleted); every other guard of _sync_primary holds (uncommitted changes refuse, never a reset or a stash).
 trail_gate() {
-  local runfile="${1:-}" K="trail-gate: PARK —" C="trail-gate: clear — no open trail PR;"
+  local runfile="" from="" K="trail-gate: PARK —" C="trail-gate: clear — no open trail PR;"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --from) from="${2:-}"; shift 2 2>/dev/null || shift ;;
+      *) [ -z "$runfile" ] && runfile="$1"; shift ;;
+    esac
+  done
+  case "$from" in ""|feature/*) ;; *) echo "$K --from names no feature/ branch ($from)"; return 0 ;; esac
+  if [ -n "$from" ] && ! git check-ref-format --branch "$from" >/dev/null 2>&1; then echo "$K --from is not a branch name ($from)"; return 0; fi
   if [ -z "$runfile" ] || [ ! -f "$runfile" ]; then echo "$K run file not found"; return 0; fi
   if ! command -v git >/dev/null 2>&1; then echo "$K git unavailable"; return 0; fi
   if ! command -v "$GH" >/dev/null 2>&1; then echo "$K gh unavailable"; return 0; fi
@@ -114,7 +126,7 @@ trail_gate() {
     echo "$C sync skipped — ${base_branch%%$'\n'*}"; return 0
   fi
   case "$(_branch_mode "$root")" in "on "*) bm=on ;; esac
-  if _sync_primary "$rf_rel" "$run_id" "$base_branch" "" "$bm"; then
+  if _sync_primary "$rf_rel" "$run_id" "$base_branch" "$from" "$bm"; then
     echo "$C synced — $base_branch at $(git rev-parse --short HEAD 2>/dev/null)"
   else
     echo "$C sync skipped — $SYNC_SKIP"

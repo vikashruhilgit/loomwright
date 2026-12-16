@@ -170,6 +170,8 @@ tr_is "TB1h lanes = the companion-expanded Touches (a directory as <dir>/**, an 
   'provides:|  - {kind: "file", path: "src/a.ts"}|requires: []|lanes:|  - "src/a.ts"|  - "src/new.ts"|  - "tests/**"|external_requires: []|'
 tr_is "TB1i the driver's rubric test (ns_has_rubric's awk) passes on the brief" \
   "$(awk '/^## Outcomes Rubric/ {f=1; next} f && /^## / {f=0} f && /^[[:space:]]*[-*][[:space:]]/ {found=1} END {exit (found ? 0 : 1)}' "$TB_OUT" && echo yes)" yes
+tr_is "TB1j the Task tells the worker to commit a changelog.d/ fragment unfolded and never run scripts/bump-version.sh (TS8: a bump commit reads over)" \
+  "$(tb_sec "$TB_OUT" '## Task' | grep -cF 'write ONE fragment and commit it unfolded; never run `scripts/bump-version.sh` or edit CHANGELOG.md or a version file on this branch')" 1
 TB_SUM="$(cksum < "$TB_OUT")"
 tr_run "$H" tier-brief "$TRQ/brief.md" --out "$TB_OUT" --base-branch main
 tr_is "TB2 an existing --out ⇒ refused, exit 1, the file byte-unchanged" "rc=$TR_RC out=$TR_OUT $(cksum < "$TB_OUT")" "rc=1 out= $TB_SUM"
@@ -206,6 +208,11 @@ tr_is "TS4 4 changed source files (all in Touches) ⇒ over" "$(ts)" "$E_TS4"
 tr_is "TS5 an empty diff ⇒ over" "$(ts)" 'tier-scope: over — empty diff (base...HEAD changes nothing)'
 tr_run "$H" tier-scope "$TRQ/scope.md" --base no-such-ref
 tr_is "TS6 an unreadable diff ⇒ over — scope-diff unreadable, exit 0" "rc=$TR_RC $TR_OUT" 'rc=0 tier-scope: over — scope-diff unreadable: git diff no-such-ref...HEAD failed'
+# a bump-version.sh-shaped commit (CHANGELOG.md + a manifest beside the fragment) is outside every Touches: the
+# tier-brief's "never run scripts/bump-version.sh" (TB1j) is what keeps a trivial branch off tier_exceeded
+ts_work 'printf "x\n" >> src/a.ts && mkdir -p changelog.d .claude-plugin && printf "c\n" > changelog.d/x.md && printf "## 1.0.1\n" > CHANGELOG.md && printf "{}\n" > .claude-plugin/plugin.json'
+tr_is "TS8 a bump commit (CHANGELOG.md, .claude-plugin/plugin.json) beside the fragment ⇒ over, naming both" "$(ts)" \
+  'tier-scope: over — outside Touches: .claude-plugin/plugin.json, CHANGELOG.md'
 tr_run "$H" tier-scope "$TRQ/scope.md"
 tr_is "TS7 no --base ⇒ usage, exit 1, empty stdout" "rc=$TR_RC out=$TR_OUT" "rc=1 out="
 

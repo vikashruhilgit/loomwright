@@ -24,6 +24,12 @@ fi
 #   TG7  (AC14)        a trivial Supervisor phase that died with no PR re-picks onto `died phase resumed <the -trivial
 #                      brief>` and its `job:` spawn, never a Launch Pad
 #   TG8  (Task)        --inline-phases: the tier recorded with `route: standard — --inline-phases`, /autonomous spawned
+#   TG9  (AC21)        a lane run file (.supervisor/lane.json) with `- tiering: on` runs no tier step
+#   TG10 (AC15)        a risky item's died-phase resume keeps --red-team (the item's last tier record, not the segment's)
+#   TG11 (AC17)        a died-resumed trivial phase reporting tier_exceeded is still re-planned
+#   TG12               the re-plan returns the primary from the trivial feature/ branch to main first (trail-gate
+#                      --from); an uncommitted tracked change refuses it: no re-plan, the no-PR stop names why
+#   TG13               a checkpoint re-pick skips the tier step; its --continue spawn keeps a risky item's --red-team
 #   TG-M               the brief's Pin mutations: each one-line edit turns its leg red
 echo "-- TG. the tier step routes each item (automate-routes-each-item-by-tier)"
 TG_SLUG=39b-run-lock-and-guard-arm
@@ -169,6 +175,96 @@ leg_tg8() {
     || { LEG_MSG="inline ⇒ $(tg_dump) $(head -c 200 "$CASE_DIR/nc.err")"; return 1; }
 }
 
+# TG9 — AC21: a lane run file (.supervisor/lane.json) carrying `- tiering: on` runs no tier step (ns_tiering_on's
+# `! ns_lane` guard): no tier line, no ## Current tier line, no tier brief, the Launch Pad spawn
+leg_tg9() {
+  local drv="$1"
+  tg_new "- tiering: on" "$TG_TRIV" || return 1
+  jq -n '{schema_version: 1, lane: "L1", run_id: "x", parent_run_id: "y", primary: "/nonexistent", parallel: 1}' > "$CASE_ROOT/.supervisor/lane.json"
+  tg_pick "$drv"
+  [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" plan launch-pad && ! grep -qE '^- tier: |^- [0-9TZ:-]+ tier' "$CASE_RF" && [ ! -e "$CASE_ROOT/$TG_B" ] \
+    || { LEG_MSG="lane with tiering on ⇒ $(tg_dump)"; return 1; }
+}
+# TG10 — AC15 across a resume: a risky item's Supervisor phase that died with no PR re-picks onto `died phase
+# resumed` (no tier line in that segment) and its spawn still carries --red-team (the item's last tier record)
+leg_tg10() {
+  local drv="$1" ad b=".supervisor/jobs/pending/2026-12-15-tg-risky.md"
+  tg_new "- tiering: on" 'migrations/1.sql\nsrc/a.ts' || return 1
+  tg_pick "$drv"; ad="$CASE_ROOT/.supervisor/automate"
+  f_spawn_ok "$NC_OUT" plan launch-pad || { LEG_MSG="risky ⇒ no Launch Pad: $(tg_dump)"; return 1; }
+  mkdir -p "$CASE_ROOT/.supervisor/jobs/pending" && printf '# Brief\n\n## Task\ntg\n' > "$CASE_ROOT/$b"
+  printf 'LAUNCH_PAD_RESULT:\n  schema_version: 1\n  status: saved\n  saved_brief_path: %s\n  summary: PASS\n' "$b" > "$ad/$CASE_RUN.launch-pad-result.md"
+  f_call "$drv" --session-id coord-1 --result "$(jq -cn --arg f "$ad/$CASE_RUN.launch-pad-result.md" '{launch_pad_result_file: $f, session_id: "lp-tg-1"}')"
+  [ "$(tg_inv)" = "/loomwright:supervisor job: $b --non-interactive --red-team" ] || { LEG_MSG="first spawn ⇒ $(tg_dump)"; return 1; }
+  f_call "$drv" --session-id coord-1 --result '{"status_reason":"phase_died","no_pr_why":"phase-wait: died — the session ended without writing its result sidecar","session_id":"sup-tg-3"}'
+  tg_pick "$drv"
+  [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" run supervisor && [ "$(tg_inv)" = "/loomwright:supervisor job: $b --non-interactive --red-team" ] \
+    && tg_seg | grep -qE -- "^- [0-9TZ:-]+ died phase resumed " && [ "$(tg_seg | grep -c ' tier')" = 0 ] \
+    || { LEG_MSG="died risky re-pick ⇒ $(tg_dump)"; return 1; }
+}
+# TG11 — AC17 across a resume: a died-resumed trivial Supervisor phase reporting tier_exceeded is re-planned (plan),
+# never the plain no-PR stop
+leg_tg11() {
+  local drv="$1" w="outside Touches: other.ts"
+  tg_new "- tiering: on" "$TG_TRIV" || return 1
+  tg_pick "$drv"; f_spawn_ok "$NC_OUT" run supervisor || { LEG_MSG="no Supervisor spawn ⇒ $(tg_dump)"; return 1; }
+  f_call "$drv" --session-id coord-1 --result '{"status_reason":"phase_died","no_pr_why":"phase-wait: died — the session ended without writing its result sidecar","session_id":"sup-tg-4"}'
+  tg_pick "$drv"; tg_seg | grep -qE -- "^- [0-9TZ:-]+ died phase resumed " || { LEG_MSG="no died resume ⇒ $(tg_dump)"; return 1; }
+  printf '0\tpr list --state open *\t[]\n' >> "$CASE_GH"
+  tg_sup_report "$drv" failed "tier_exceeded: $w"
+  [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" plan launch-pad \
+    && [ "$(tg_seg | grep -cE -- "^- [0-9TZ:-]+ tier: trivial → standard \\($w\\)\$")" = 1 ] \
+    && grep -qxF -- "- tier: standard | tier_reasons: trivial → standard ($w)" "$CASE_RF" \
+    || { LEG_MSG="died-resumed tier_exceeded ⇒ $(tg_dump)"; return 1; }
+}
+# TG12 — the re-plan starts from the base: the trivial phase left the primary on its unpublished feature/ branch;
+# the re-route runs PICK's sync (trail-gate --from that branch) and Launch Pad is spawned on main. With an
+# uncommitted tracked change the sync refuses (never a reset or a stash): no re-plan, the no-PR stop names it
+# (arg 2 = dirty)
+leg_tg12() {
+  local drv="$1" mode="${2:-clean}" fb="feature/$TG_SLUG-trivial" cur
+  tg_new "- tiering: on" "$TG_TRIV" || return 1
+  ( cd "$CASE_ROOT" || exit 1; export HOME="$CASE_HOME"; eval "export $GIT_ENV"
+    git init -q --bare "$CASE_DIR/origin.git" && git remote add origin "$CASE_DIR/origin.git" && git push -q origin HEAD:refs/heads/main \
+      && git fetch -q origin && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main ) >/dev/null 2>&1 || { LEG_MSG="origin"; return 1; }
+  tg_pick "$drv"; f_spawn_ok "$NC_OUT" run supervisor || { LEG_MSG="no Supervisor spawn ⇒ $(tg_dump)"; return 1; }
+  ( cd "$CASE_ROOT" || exit 1; export HOME="$CASE_HOME"; eval "export $GIT_ENV"
+    git checkout -qb "$fb" && printf 'o\n' > other.ts && git add other.ts && git commit -qm trivial ) >/dev/null 2>&1 || { LEG_MSG="feature branch"; return 1; }
+  [ "$mode" = dirty ] && printf 'dirty\n' >> "$CASE_ROOT/src/a.ts"
+  printf '0\tpr list --state open *\t[]\n' >> "$CASE_GH"
+  tg_sup_report "$drv" failed "tier_exceeded: outside Touches: other.ts"
+  cur="$(git -C "$CASE_ROOT" symbolic-ref -q --short HEAD 2>/dev/null)"
+  if [ "$mode" = clean ]; then
+    [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" plan launch-pad && [ "$cur" = main ] \
+      && git -C "$CASE_ROOT" rev-parse -q --verify "refs/heads/$fb" >/dev/null \
+      && [ "$(tg_seg | grep -cE -- '^- trail-gate: clear — no open trail PR; (synced — main at |sync skipped — already synced)')" = 1 ] \
+      || { LEG_MSG="clean ⇒ on '$cur' $(tg_dump)"; return 1; }
+  else
+    [ "$NC_RC" = 0 ] && ! f_spawn_ok "$NC_OUT" plan launch-pad && [ "$cur" = "$fb" ] && ! grep -q 'tier: trivial → standard' "$CASE_RF" \
+      && tg_seg | grep -qE -- "^- [0-9TZ:-]+ ran /autonomous — no PR: failed \(.*tier_exceeded \(outside Touches: other\.ts\), not re-planned: the checkout is on $fb, not main \(.*uncommitted changes" \
+      && grep -qx 'dirty' <(tail -n 1 "$CASE_ROOT/src/a.ts") \
+      || { LEG_MSG="dirty ⇒ on '$cur' $(tg_dump)"; return 1; }
+  fi
+}
+# TG13 — a checkpointed pass bypasses the tier step (ns_picked's checkpoint guard) and its --continue spawn keeps the
+# risky item's --red-team
+leg_tg13() {
+  local drv="$1" ad tid=tgcp b=".supervisor/jobs/pending/2026-12-15-tg-risky.md"
+  tg_new "- tiering: on" 'migrations/1.sql\nsrc/a.ts' || return 1
+  tg_pick "$drv"; ad="$CASE_ROOT/.supervisor/automate"
+  f_spawn_ok "$NC_OUT" plan launch-pad || { LEG_MSG="risky ⇒ no Launch Pad: $(tg_dump)"; return 1; }
+  mkdir -p "$CASE_ROOT/.supervisor/jobs/pending" && printf '# Brief\n\n## Task\ntg\n' > "$CASE_ROOT/$b"
+  printf 'LAUNCH_PAD_RESULT:\n  schema_version: 1\n  status: saved\n  saved_brief_path: %s\n  summary: PASS\n' "$b" > "$ad/$CASE_RUN.launch-pad-result.md"
+  f_call "$drv" --session-id coord-1 --result "$(jq -cn --arg f "$ad/$CASE_RUN.launch-pad-result.md" '{launch_pad_result_file: $f, session_id: "lp-tg-2"}')"
+  f_spawn_ok "$NC_OUT" run supervisor || { LEG_MSG="no Supervisor spawn ⇒ $(tg_dump)"; return 1; }
+  mkdir -p "$CASE_ROOT/.supervisor/jobs/in-progress" && mv "$CASE_ROOT/$b" "$CASE_ROOT/.supervisor/jobs/in-progress/$tid.md"
+  f_call "$drv" --session-id coord-1 --result "$(jq -cn --arg t "$tid" '{status_reason: "checkpoint", no_pr_why: ("Supervisor checkpointed at Phase 3 EXECUTE; resume with /supervisor --continue task: " + $t), session_id: "sup-tg-5"}')"
+  tg_pick "$drv"
+  [ "$NC_RC" = 0 ] && f_spawn_ok "$NC_OUT" run supervisor && [ "$(tg_inv)" = "/loomwright:supervisor --continue task: $tid --non-interactive --red-team" ] \
+    && [ "$(tg_seg | grep -c ' tier')" = 0 ] \
+    || { LEG_MSG="checkpoint re-pick ⇒ $(tg_dump)"; return 1; }
+}
+
 LEG_MSG=""; if leg_tg1 "$DRIVER"; then ok "TG1 (AC12/AC14): trivial ⇒ ## Current tier line, ONE tier line, 'tier brief written <b>', the brief on disk, ONE Supervisor phase spawn on job: <b>, no Launch Pad"
 else no "TG1: $LEG_MSG"; fi
 LEG_MSG=""; if leg_tg2 "$DRIVER"; then ok "TG2 (AC13): a standard item with '- tiering: on' prints the instruction a run with no tiering line prints; the run file differs only by the tier step's two writes"
@@ -187,6 +283,18 @@ LEG_MSG=""; if leg_tg7 "$DRIVER"; then ok "TG7 (AC14): a trivial Supervisor phas
 else no "TG7: $LEG_MSG"; fi
 LEG_MSG=""; if leg_tg8 "$DRIVER"; then ok "TG8: --inline-phases ⇒ the tier recorded with 'route: standard — --inline-phases', /autonomous spawned, no tier brief"
 else no "TG8: $LEG_MSG"; fi
+LEG_MSG=""; if leg_tg9 "$DRIVER"; then ok "TG9 (AC21): a lane run file (.supervisor/lane.json) with '- tiering: on' ⇒ no tier step, nothing tier-shaped written, the Launch Pad spawn"
+else no "TG9: $LEG_MSG"; fi
+LEG_MSG=""; if leg_tg10 "$DRIVER"; then ok "TG10 (AC15): a risky item's died-phase resume (no tier line in its segment) ⇒ the resumed Supervisor spawn still carries --red-team"
+else no "TG10: $LEG_MSG"; fi
+LEG_MSG=""; if leg_tg11 "$DRIVER"; then ok "TG11 (AC17): a died-resumed trivial phase reporting tier_exceeded ⇒ 'tier: trivial → standard (<why>)', the Launch Pad spawn"
+else no "TG11: $LEG_MSG"; fi
+LEG_MSG=""; if leg_tg12 "$DRIVER"; then ok "TG12: tier_exceeded with the primary on the trivial feature/ branch ⇒ trail-gate --from returns it to main (the branch kept), then the Launch Pad spawn"
+else no "TG12: $LEG_MSG"; fi
+LEG_MSG=""; if leg_tg12 "$DRIVER" dirty; then ok "TG12b: the same with an uncommitted tracked change ⇒ the sync refuses (the change kept), no re-plan, the no-PR stop names why"
+else no "TG12b: $LEG_MSG"; fi
+LEG_MSG=""; if leg_tg13 "$DRIVER"; then ok "TG13: a risky item's checkpoint re-pick ⇒ no tier step, the --continue task: spawn still carries --red-team"
+else no "TG13: $LEG_MSG"; fi
 
 tg_mutant() { # <name> <leg> <anchor> <replacement> [<leg arg>] — each pin is load-bearing: its mutant turns its leg red
   local m n="$1" leg="$2" a="$3" r="$4"; shift 4
@@ -201,5 +309,10 @@ if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
   tg_mutant red-team leg_tg6 '[ "$(ns_seg_tier)" = risky ] && inv="$inv --red-team"' ':'
   tg_mutant tier-exceeded leg_tg3 'case "$tid" in tier_exceeded*)' 'case "$tid" in never_tier_exceeded*)'
   tg_mutant off-reads-on leg_tg5 'ns_tiering_on() { ! ns_lane && [ "$(ns_cfg_get tiering)" = on ]; }' 'ns_tiering_on() { ! ns_lane && [ -n "$(ns_cfg_get tiering)" ]; }'
+  tg_mutant lane-guard leg_tg9 'ns_tiering_on() { ! ns_lane && [ "$(ns_cfg_get tiering)" = on ]; }' 'ns_tiering_on() { [ "$(ns_cfg_get tiering)" = on ]; }'
+  tg_mutant seg-tier-per-segment leg_tg10 'cur = (p == i); next }  # by item: t is never reset at a picked line' 'cur = 1; t = ""; next }'
+  tg_mutant seg-tier-per-segment-tx leg_tg11 'cur = (p == i); next }  # by item: t is never reset at a picked line' 'cur = 1; t = ""; next }'
+  tg_mutant checkpoint-bypass leg_tg13 'if ns_tiering_on && [ -z "$(ns_checkpoint_task)" ]; then NEXT=tier; return 0; fi' 'if ns_tiering_on; then NEXT=tier; return 0; fi'
+  tg_mutant no-from leg_tg12 'tl="$(bash "$H" trail-gate "$RF" ${cb:+--from "$cb"} </dev/null' 'tl="$(bash "$H" trail-gate "$RF" </dev/null'
   tg_mutant died-brief-record leg_tg7 'else if (index(x, "tier brief written ") == 1) { b = substr(x, 20); n = 0; sup = 0; pend = 0; later = 1 }' 'else if (0) { }'
 fi

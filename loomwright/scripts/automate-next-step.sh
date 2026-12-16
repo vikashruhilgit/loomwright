@@ -203,7 +203,8 @@
 #               `tier brief written <brief>`, then RUN on it (no Launch Pad); a tier-brief failure or a dropped
 #               rubric ⇒ `tier: trivial → standard (<why>)` and `plan`. --inline-phases: recorded, route standard.
 #               A Supervisor phase on a trivial brief that reports `error: tier_exceeded: …` is re-planned by
-#               run-record (`tier: trivial → standard (<why>)`, then `plan`), once a pass
+#               run-record (`tier: trivial → standard (<why>)`, `trail-gate --from <its feature/ branch>` back to
+#               the base, then `plan`), once a pass; still off the base ⇒ today's no-PR stop, the reason named
 #   brief-resume a lane's re-pick after a released scope hold (ns_released_brief): the brief its Launch Pad
 #               saved is checked against main (ns_brief_check — its Base commit in main's history, every file
 #               it modifies still there, none it creates added since) ⇒ `brief resumed <brief> — …` + the
@@ -3631,13 +3632,19 @@ ns_run_precheck() {
 # .supervisor/config.json turns it off) and this is not a lane. No line (every run started before tiering, every
 # lane run file) or `off` ⇒ no tier step and nothing written: the route as before, byte for byte
 ns_tiering_on() { ! ns_lane && [ "$(ns_cfg_get tiering)" = on ]; }
-# ns_seg_tier — the tier this pass recorded: the last `tier: <t> (` / `tier_override_refused:` (risky) / `tier: trivial
-# → standard` (standard) line after the last `picked` line; empty when none (a checkpoint or died resume segment)
+# ns_seg_tier — this item's last tier record, read across ALL of its `picked` segments (as ns_died_rec and
+# ns_checkpoint_task scan by item): the last `tier: <t> (` / `tier_override_refused:` (risky) / `tier: trivial →
+# standard` (standard) line in a segment of THIS item. A checkpoint or died-phase resume re-pick writes no tier
+# line, so it keeps the tier its fresh pass recorded (a resumed risky phase still gets --red-team, a resumed
+# trivial phase reporting tier_exceeded is still re-planned); a fresh pass's own tier line supersedes an older
+# one; another item's segment is never read. Empty when this item has no tier record (no change to the route)
 ns_seg_tier() {
   ns_tiering_on || return 0
-  ns_section '## Progress' | awk '{ x = $0; sub(/^- /, "", x); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
-      if (index(x, "picked ") == 1) t = ""
-      else if (index(x, "tier: trivial → standard") == 1) t = "standard"
+  ns_section '## Progress' | NS_I="${ITEM#./}" awk 'BEGIN { i = ENVIRON["NS_I"] }
+    { x = $0; sub(/^- /, "", x); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
+      if (index(x, "picked ") == 1) { p = substr(x, 8); sub(/[ ;,].*/, "", p); sub(/^\.\//, "", p); cur = (p == i); next }  # by item: t is never reset at a picked line
+      if (!cur) next
+      if (index(x, "tier: trivial → standard") == 1) t = "standard"
       else if (index(x, "tier_override_refused: ") == 1) t = "risky"
       else if (x ~ /^tier: (trivial|standard|risky) \(/) { t = substr(x, 7); sub(/ .*/, "", t) } } END { print t }'
 }
@@ -4006,7 +4013,7 @@ ns_run() {
   fi
   if [ -n "$brief" ]; then
     # the Supervisor phase: /autonomous EXECUTE's /supervisor call with its forward set (--non-interactive,
-    # --cheap, --max-tokens), plus --red-team when this pass's tier is risky (a /supervisor command flag, resolved at
+    # --cheap, --max-tokens), plus --red-team when this item's recorded tier is risky (ns_seg_tier; a /supervisor command flag, resolved at
     # its Phase 0 — never passed to supervisor-next-step.sh), in its own session; the result block lands in the
     # run's supervisor sidecar
     inv="/loomwright:supervisor job: $brief"
@@ -4155,12 +4162,31 @@ ns_run_record() {
       tid="$(printf '%s\n' "$tt" | ns_block_field SUPERVISOR_RESULT error | head -n 1)"; tid="${tid#\"}"; tid="${tid%\"}"
       case "$tid" in tier_exceeded*)
         tid="${tid#tier_exceeded}"; tid="${tid#:}"; tid="${tid# }"; tid="$(printf '%s' "${tid:-the branch is bigger than its tier}" | tr '\n\r' '  ')"
-        ns_once once_rc_ran ns_progress "$(ns_ts) ran /autonomous — no PR: tier_exceeded ($tid)" || return 1
-        ns_once once_tx_line ns_progress "$(ns_ts) tier: trivial → standard ($tid)" || return 1
-        ns_once once_tx_cur ns_tier_line standard "trivial → standard ($tid)" || return 1
-        ns_clear_once once_run_; ns_clear_once once_rr_; ns_clear_once once_rc_
-        st_del plan_brief; st_del tier_brief; st_del run_report; st_del run_text; st_del run_fresh; st_del nopr_reason
-        NEXT=plan; return 0 ;;
+        # the re-plan starts from the base, as a fresh pick does: the trivial phase left the primary on its unpublished
+        # feature/ branch, and Launch Pad records HEAD as the brief's Base commit. PICK's own sync does it — trail-gate,
+        # with --from that branch (closeout's PR-head arm of _sync_primary: uncommitted changes refuse it, never a reset,
+        # a stash or a branch delete). Decided once a pass (tx_on_base), then read: the checkout still not on the base
+        # branch ⇒ no re-plan, today's no-PR stop with the reason named
+        if [ -z "$(st tx_on_base)" ]; then
+          local cb tb tl
+          cb="$(git -C "$ROOT" symbolic-ref -q --short HEAD 2>/dev/null)"; case "$cb" in feature/*) ;; *) cb="" ;; esac
+          tl="$(bash "$H" trail-gate "$RF" ${cb:+--from "$cb"} </dev/null 2>/dev/null | grep . | tail -n 1)"
+          tb="$(bash "$HERE/resolve-base-branch.sh" --repo "$ROOT" </dev/null 2>/dev/null)" || tb=""
+          cb="$(git -C "$ROOT" symbolic-ref -q --short HEAD 2>/dev/null)"
+          if [ -n "$tb" ] && [ "$cb" = "$tb" ]; then st_set tx_on_base yes
+          else st_set tx_on_base "the checkout is on ${cb:-a detached HEAD}, not ${tb:-the base branch (unresolved)}"; fi
+          st_set tx_sync_line "$(printf '%s' "${tl:-trail-gate answered nothing}" | tr '\n\r' '  ')"
+        fi
+        if [ "$(st tx_on_base)" = yes ]; then
+          ns_once once_rc_ran ns_progress "$(ns_ts) ran /autonomous — no PR: tier_exceeded ($tid)" || return 1
+          ns_once once_tx_line ns_progress "$(ns_ts) tier: trivial → standard ($tid)" || return 1
+          ns_once once_tx_sync ns_progress "$(st tx_sync_line)" || return 1
+          ns_once once_tx_cur ns_tier_line standard "trivial → standard ($tid)" || return 1
+          ns_clear_once once_run_; ns_clear_once once_rr_; ns_clear_once once_rc_
+          st_del plan_brief; st_del tier_brief; st_del run_report; st_del run_text; st_del run_fresh; st_del nopr_reason
+          NEXT=plan; return 0
+        fi
+        why="$why; tier_exceeded ($tid), not re-planned: $(st tx_on_base) ($(st tx_sync_line))" ;;
       esac
     fi
     ns_once once_rc_ran ns_progress "$(ns_ts) ran /autonomous — no PR: ${sr:-unknown} ($why)" || return 1
