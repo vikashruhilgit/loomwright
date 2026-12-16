@@ -22,7 +22,7 @@ import http from 'node:http';
 import net from 'node:net';
 import tls from 'node:tls';
 import { parseOrigin } from '../env-config.mjs';
-import { redactValue } from '../comment-render.mjs';
+import { REDACTED, redactValue } from '../comment-render.mjs';
 import { BLOCKED_HEADER, PROXY_ERROR_HEADER, startProxy } from './proxy.mjs';
 
 // The floor between two poll starts (the app's health URL may be rate-limited).
@@ -172,10 +172,18 @@ export async function pollReady({ config, lookup, ca, now = Date.now, sleep = de
   }
 }
 
-// The redacted body excerpt a not-ready line shows.
+// The redacted body excerpt a not-ready line shows. The whole (BODY_CAP-bounded) body is redacted
+// BEFORE it is cut: cutting first would split a secret straddling the cut so its whole-value
+// pattern no longer matches and its first part prints in clear. A cut that lands inside a
+// `[redacted]` marker keeps the whole marker (the excerpt may run up to REDACTED.length - 1 past
+// READY_BODY_EXCERPT), so a half marker never reads as data.
 function excerptOf(text, redact) {
   const body = String(text === null || text === undefined ? '' : text);
-  return redactValue(body.slice(0, READY_BODY_EXCERPT), redact);
+  const red = redactValue(body, redact);
+  let cut = READY_BODY_EXCERPT;
+  const at = red.indexOf(REDACTED, Math.max(0, cut - REDACTED.length + 1));
+  if (at !== -1 && at < cut && at + REDACTED.length > cut) cut = at + REDACTED.length;
+  return red.slice(0, cut);
 }
 
 // probeHealthPaths({ origin, lookup?, ca? }) → Promise<{ url, status } | null>: one GET each of

@@ -34,7 +34,8 @@ run against an app that is not up says so plainly instead of failing its first `
   `lib/runner/ready.mjs`). A refusal the proxy writes itself never counts as the answer, even when
   `status` is `403`. A URL that never answers the status in
   time makes every criterion BLOCKED `target_not_ready` with nothing launched; stderr names the last
-  status (or `no answer`) and the first 300 characters of the body, redacted as read values are.
+  status (or `no answer`) and the first 300 characters of the body, redacted as read values are
+  (the whole body is redacted before the cut, so a secret straddling the cut never leaks a part).
   The URL must be http(s) on a listed origin, `status` an integer 100–599 and `timeout_s` a number
   ≥ 1, else `config_schema_violation`. The proxy now marks the 502s it writes itself
   (`X-Selvedge-Proxy-Error`), so the poll tells "nothing answered" from an app's own 502.

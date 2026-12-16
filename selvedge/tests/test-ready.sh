@@ -9,7 +9,7 @@
 #     server is reached with its CA passed programmatically, and is "no answer" without it — also
 #     with NODE_TLS_REJECT_UNAUTHORIZED=0 in the environment (verification is set explicitly);
 #   - polls start at least READY_POLL_INTERVAL_MS (5 s) apart (a fake clock, so the suite never
-#     waits), the last status (or no answer) and the redacted first 300 characters of the body are
+#     waits), the last status (or no answer) and the first 300 characters of the body, redacted whole before the cut, are
 #     reported;
 #   - probeHealthPaths tries /health, /healthz, /ready, /health/ready, /api/health in that order, one
 #     GET each, and offers the first 2xx.
@@ -77,7 +77,24 @@ out.constants = { interval: R.READY_POLL_INTERVAL_MS, excerpt: R.READY_BODY_EXCE
   const s = await serve((q, r) => { r.writeHead(503); r.end(body); });
   const clock = fakeClock();
   const res = await R.pollReady({ config: cfg(`http://localhost:${s.port}/up`, { timeout_s: 12 }, { comment: { read_values: false, redact: ['secret-[a-z]+'] } }), now: clock.now, sleep: clock.sleep });
-  out.not_ready = { ...res, sleeps: clock.sleeps, hits: s.hits.length, want: C.redactValue(body.slice(0, 300), ['secret-[a-z]+']), redacted: C.REDACTED };
+  out.not_ready = { ...res, sleeps: clock.sleeps, hits: s.hits.length, want: C.redactValue(body, ['secret-[a-z]+']).slice(0, 300), redacted: C.REDACTED };
+  await s.close();
+}
+{ // a secret straddling the 300-char cut: redacted whole, never cut first (no fragment in clear)
+  const pad = (n, secret) => `${' '.repeat(n)}${secret}${' '.repeat(60)}`;
+  const bodies = {
+    email: pad(295, 'abalice.secret@example.com'),
+    token: pad(280, 'Tk9aQ7mZ3xV8bN2cL5wR1yU6pE4sD0fG7hJ2kM9qWx'),
+    digits: pad(296, '12345678'),
+    custom: pad(293, 'SECRET-abcdefgh'),
+  };
+  const s = await serve((q, r) => { r.writeHead(503); r.end(bodies[q.url.slice(1)] || ''); });
+  out.straddle = { redacted: C.REDACTED };
+  for (const k of Object.keys(bodies)) {
+    const clock = fakeClock();
+    const res = await R.pollReady({ config: cfg(`http://localhost:${s.port}/${k}`, { timeout_s: 1 }, { comment: { read_values: false, redact: ['SECRET-[a-z]{8}'] } }), now: clock.now, sleep: clock.sleep });
+    out.straddle[k] = res.excerpt;
+  }
   await s.close();
 }
 { // a down app (a closed port): no answer
@@ -170,6 +187,10 @@ check "never the status within timeout_s 12: polls at 0, 5 and 10 s (each sleep 
   'const r = R.not_ready; r.ready === false && r.status === 503 && r.attempts === 3 && r.hits === 3 && r.sleeps.length === 2 && r.sleeps.every((ms) => ms >= 5000)' 'R.not_ready'
 check "the excerpt is redacted (an email in the body prints [redacted]; comment.redact applies too) and capped at 300 chars" \
   'const r = R.not_ready; r.excerpt === r.want && r.excerpt.includes(r.redacted) && !r.excerpt.includes("ops@example.com") && !r.excerpt.includes("secret-abcdef") && !r.excerpt.includes("ZZZTAIL")' 'R.not_ready'
+check "a secret straddling char 300 (an email, a 42-char token, a digit run, a comment.redact match) is redacted whole: no fragment in clear" \
+  'const s = R.straddle; ["email", "token", "digits", "custom"].every((k) => s[k].replace(/ /g, "") === s.redacted) && !/abalice|Tk9a|1234|SECRET-/.test(JSON.stringify(s))' 'R.straddle'
+check "a cut inside a [redacted] marker keeps the whole marker (never a half marker that reads as data)" \
+  'const e = R.straddle.email; e.endsWith(R.straddle.redacted) && e.length === 295 + R.straddle.redacted.length' 'R.straddle'
 check "a down app: not ready, status null (no answer), one poll within timeout_s 1" \
   'const r = R.down; r.ready === false && r.status === null && r.attempts === 1 && r.excerpt.length > 0' 'R.down'
 check "through the guard proxy: a listed remote resolving to 127.0.0.1 is refused 403 remote_resolves_private; the app is never polled" \
