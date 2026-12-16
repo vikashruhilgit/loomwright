@@ -21,6 +21,11 @@
 #                                                                   reads clear (a parallel run with no live driver,
 #                                                                   or a sequential run parked `load_hold`).
 #                 `--lane L<n>` limits it to that lane (a lane release; never the coordinator)
+#   load_cleared  lane-wait saw admission pass for ONE lane HELD    `lane-launch <lane> --continue` (the lane has a
+#                 at launch (`held_for_load`); `--lane L<n>` is     recorded session) | `lane-launch <lane>` (it never
+#                 required. lane-launch's own gate decides: a       started one); never the coordinator
+#                 launch HELD again (exit 4) is quiet — no Progress
+#                 line, no notification; lane-wait backs off
 #
 # It NEVER resumes (one `hold — <reason>` line, nothing run) when:
 #   - the run is held (automate-hold.sh): `hold — run held by <by> since <ts>` — for every trigger; a lane held on
@@ -29,17 +34,19 @@
 #     sequential run too, and `paused` with `pause_reason: load_hold`);
 #   - the owner stopped or paused it: `## Run Config` `- auto_resume: off …` (`set <rf> auto_resume off`);
 #   - the token ceiling was hit: `pause_reason: token_ceiling` on the run or on any lane;
-#   - a question to the owner is open: any lane `awaiting_input`, or holding an unanswered question;
+#   - a question to the owner is open: any lane `awaiting_input`, or holding an unanswered question (install, answer
+#     and wave_closed; hold_released's and load_cleared's lane actions start a lane, never a coordinator, and a lane
+#     asks through its own inbox);
 #   - (wave_closed only) the owner chose "pause after each wave": `- pause_after_wave: on`;
 #   - (wave_closed only) another driver is live: `run-lock.sh probe` reads `run_lock_held …`.
 # install, when unsure (the lane's park version is unreadable), resumes nothing and notifies the owner once.
 #
 # Usage:
-#   automate-auto-resume.sh decide <parent_runfile> --trigger wave_closed|install|answer|hold_released [--pr <url>]
+#   automate-auto-resume.sh decide <parent_runfile> --trigger wave_closed|install|answer|hold_released|load_cleared [--pr <url>]
 #        [--installed X.Y.Z] [--lane L<n>]
 #        READ-ONLY. One line per action it would take — `resume coordinator — …`, `resume <lane> <action> — …`,
 #        `notify — …` — or ONE `hold — <reason>` line. Exit 0.
-#   automate-auto-resume.sh fire <parent_runfile> --trigger <t> [--pr <url>] [--installed X.Y.Z] [--delay S]
+#   automate-auto-resume.sh fire <parent_runfile> --trigger <t> [--pr <url>] [--installed X.Y.Z] [--lane L<n>] [--delay S]
 #        decide, under the run's resume CLAIM, then act. Every action writes ONE `## Progress` line
 #        `auto-resume: <trigger> — <detail> — <outcome>`; a held wave_closed writes `auto-resume: held — …`.
 #        Prints `auto-resume: …` lines. Exit 0 (fail SAFE: a resumer never breaks its caller).
@@ -186,6 +193,7 @@ _ar_records() {
   # a held run resumes nothing, whatever the trigger (automate-hold.sh; a `releasing` hold is the way back itself)
   v="$(bash "$HOLD" check "$AR_RF" 2>/dev/null)" && { printf 'hold\trun held by %s\n' "${v#hold: }"; return 0; }
   if [ "$trig" = hold_released ]; then _ar_records_released; return 0; fi
+  if [ "$trig" = load_cleared ]; then _ar_records_load_cleared; return 0; fi
   [ -n "$(_ar_rc_get "$AR_RF" parallel)" ] || { printf 'hold\tnot a --parallel coordinator run\n'; return 0; }
   st="$(_ar_status "$AR_RF")"
   [ "$st" = running ] || { printf 'hold\trun status is %s, not running\n' "${st:-unreadable}"; return 0; }
@@ -262,6 +270,39 @@ _ar_records() {
         done ;;
     *) printf 'hold\tunknown trigger %s\n' "$trig" ;;
   esac
+}
+
+# _ar_held_act <session_id> — how a lane HELD at launch (held_for_load) is started again: `continue` when it has a
+# recorded session, else `launch` (the plain first launch: HELD before it ever started, `--continue` refuses it —
+# "no recorded session"; run automate-2026-12-09-005520's L20, 2026-12-15)
+_ar_held_act() { if [ -n "${1:-}" ]; then printf 'continue'; else printf 'launch'; fi; }
+
+# _ar_records_load_cleared — lane-wait's way back for ONE lane HELD at launch, once admission would let it through
+# (run automate-2026-12-09-005520, 2026-12-15: lane-wait woke a coordinator four times to relaunch L20, and none did —
+# a host-woken coordinator reads only lane-status, which still showed the reason recorded at the HOLD, and it has no
+# owner command of its own). The run's gates first (a --parallel run, running, auto_resume not off, no token ceiling);
+# a lane held on its own stays held. An open question in another lane does not stop it: this starts a lane, never a
+# coordinator, and a lane asks through its own inbox (as hold_released's lane actions). Whether the launch goes through
+# is lane-launch's gate alone (_lanes_admission): a launch HELD again stays held_for_load (_ar_act keeps that quiet).
+_ar_records_load_cleared() {
+  local st v j bad lane lp sid
+  [ -n "$AR_LANE" ] || { printf 'hold\tload_cleared needs --lane L<n>\n'; return 0; }
+  [ -n "$(_ar_rc_get "$AR_RF" parallel)" ] || { printf 'hold\tnot a --parallel coordinator run\n'; return 0; }
+  st="$(_ar_status "$AR_RF")"
+  [ "$st" = running ] || { printf 'hold\trun status is %s, not running\n' "${st:-unreadable}"; return 0; }
+  v="$(_ar_rc_get "$AR_RF" auto_resume)"
+  [ "$v" != off ] || { printf 'hold\tthe owner stopped auto-resume for this run (auto_resume: off)\n'; return 0; }
+  [ "$(_ar_cur_get "$AR_RF" pause_reason)" != token_ceiling ] || { printf 'hold\tthe run token ceiling was hit\n'; return 0; }
+  _ar_lane_held "$AR_LANE" && { printf 'hold\t%s is held by the owner\n' "$AR_LANE"; return 0; }
+  j="$(_ar_lanes_json)"
+  "$JQ" -e 'type == "object" and (.lanes | type) == "array"' >/dev/null 2>&1 <<<"$j" \
+    || { printf 'hold\tlane status unreadable (fail closed)\n'; return 0; }
+  bad="$("$JQ" -r '[.lanes[] | select(.pause_reason == "token_ceiling") | .lane] | join(" ")' <<<"$j" 2>/dev/null)"
+  [ -z "$bad" ] || { printf 'hold\tthe token ceiling was hit (%s)\n' "$bad"; return 0; }
+  IFS="$TAB" read -r lane lp sid < <("$JQ" -r --arg l "$AR_LANE" '.lanes[] | select(.lane == $l and .state == "held_for_load")
+    | [.lane, .path, (.session_id // "")] | @tsv' <<<"$j" 2>/dev/null | head -n 1)
+  [ -n "${lane:-}" ] && [ -n "${lp:-}" ] || { printf 'hold\t%s is not held_for_load\n' "$AR_LANE"; return 0; }
+  printf 'lane\t%s\t%s\t%s\t-\t%s was held_for_load and admission allows it now\n' "$lane" "$lp" "$(_ar_held_act "${sid:-}")" "$lane"
 }
 
 # _ar_records_released — the hold_released way back (automate-hold.sh release, or the rule's calm period). The run
@@ -389,10 +430,17 @@ _ar_act() {
       case "$act" in
         resume-run) out="$(bash "$LANES" lane-launch "$lp" --owner-command "$cmd" --resume-run "$arg" 2>&1 </dev/null)"; rc=$? ;;
         continue) out="$(bash "$LANES" lane-launch "$lp" --owner-command "$cmd" --continue 2>&1 </dev/null)"; rc=$? ;;
+        launch) out="$(bash "$LANES" lane-launch "$lp" --owner-command "$cmd" 2>&1 </dev/null)"; rc=$? ;;
         deliver-pending) out="$(bash "$LANES" lane-answer "$lp" --deliver-pending --owner-command "$cmd" 2>&1 </dev/null)"; rc=$? ;;
         *) out="unknown action $act"; rc=1 ;;
       esac
       out="$(printf '%s\n' "$out" | sed '/^$/d' | tail -n 1 | cut -c1-300)"
+      # load_cleared: a launch HELD again (exit 4) is a non-event — the lane stays held_for_load, as it was, and
+      # lane-wait tries again after its backoff. No Progress line and no notification, or a load that hovers at the bar
+      # would write one of each per attempt.
+      if [ "$trig" = load_cleared ] && [ "$rc" = 4 ]; then
+        echo "auto-resume: $trig — $lane $act (exit $rc) — HELD again, kept held_for_load"; return 0
+      fi
       _ar_progress "$trig — $detail — $act: ${out:-no output} (exit $rc)"
       [ "$rc" = 0 ] || _ar_notify "/automate run $AR_RUN: $lane was not resumed automatically ($trig, exit $rc): ${out:-no output}"
       echo "auto-resume: $trig — $lane $act (exit $rc) — $detail" ;;
@@ -420,8 +468,9 @@ _ar_parse() {   # sets AR_TRIG, AR_PR, AR_INSTALLED, AR_DELAY from the remaining
       *) echo "auto-resume: unknown argument '$1'" >&2; return 1 ;;
     esac
   done
-  case "$AR_TRIG" in wave_closed|install|answer|hold_released) ;; *) echo "auto-resume: --trigger wave_closed|install|answer|hold_released is required" >&2; return 1 ;; esac
-  [ -z "$AR_LANE" ] || [ "$AR_TRIG" = hold_released ] || { echo "auto-resume: --lane is for --trigger hold_released" >&2; return 1; }
+  case "$AR_TRIG" in wave_closed|install|answer|hold_released|load_cleared) ;; *) echo "auto-resume: --trigger wave_closed|install|answer|hold_released|load_cleared is required" >&2; return 1 ;; esac
+  [ -z "$AR_LANE" ] || [ "$AR_TRIG" = hold_released ] || [ "$AR_TRIG" = load_cleared ] || { echo "auto-resume: --lane is for --trigger hold_released or load_cleared" >&2; return 1; }
+  [ -n "$AR_LANE" ] || [ "$AR_TRIG" != load_cleared ] || { echo "auto-resume: --trigger load_cleared needs --lane L<n>" >&2; return 1; }
 }
 
 ar_decide() {
