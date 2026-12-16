@@ -398,10 +398,11 @@ _lanes_wait_deliverable() {
 }
 # _lanes_wait_relaunch <parent_runfile> — reads lane-wait's current "<key>\t<line>" rows on stdin (sets _LANES_WAIT_KEPT
 # to every row that is still an event). A `relaunch <lane>` row is acted on here, not reported (run
-# automate-2026-12-09-005520, 2026-12-15: lane-wait exited `relaunch L20` four times, each exit woke a coordinator for
-# ~$1 and none launched L20 — Studio wakes a coordinator with `/automate --resume <run>` alone, so it never saw the line,
-# and read lane-status, whose held_for_load reason is the one recorded at the HOLD ("load busy"); its `<the /automate
-# --resume command the owner typed>` placeholder had no value in a host-woken session either). The resumer runs in its
+# automate-2026-12-09-005520, 2026-12-15: five coordinator wakes, ~$5, and none launched L20 — one had its call refused
+# by the host for a `$(…)` argument; the rest never saw the line (a host wakes a coordinator with `/automate --resume
+# <run>` alone) and read lane-status, whose held_for_load reason is the one recorded at the HOLD ("load busy"); then the
+# seen ledger kept the `relaunch L20` key and the lane was never offered again for 7.5h). A relaunch never goes
+# through the ledger, so no stale key can suppress it. The resumer runs in its
 # own process group (`set -m`; macOS has no setsid), so the lane it starts never shares this watcher's group — a host
 # that kills the watcher's group kills no lane. Backoff state is this process's own (_LANES_WAIT_BACKOFF lines
 # `<lane> <next epoch> <delay>`): a re-armed watcher may try once at once, never more often than its interval.

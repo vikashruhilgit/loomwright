@@ -311,6 +311,12 @@ rm -f "$SGP/.supervisor/automate/$SGPAR.lane-wait-seen"; : > "$LW_RES_LOG"
 out="$(STUB_RES_OUT="auto-resume: held — claimed by pid 4242 (wave_closed, since 2026-12-15T00:00:00Z)" LOOMWRIGHT_LANES_WAIT_RELAUNCH_BACKOFF_S=60 lw_wait 3)"
 check "LW6 a busy resumer claim is quiet and backs off too (the next try comes later; nothing woken)" \
   "$out|$(grep -c . "$LW_RES_LOG" | tr -d ' ')" "lane-wait: timeout after 3s — nothing new|1"
+# LW8 — a `relaunch <lane>` key already in the seen ledger (the live run's, from the event era: it kept L20 from being
+# offered again for 7.5h) does not stop the relaunch — a relaunch never goes through the ledger
+lr_fx removed - 2026-11-04T10:00:00Z; : > "$LW_RES_LOG"; printf 'relaunch L2\n' > "$SGP/.supervisor/automate/$SGPAR.lane-wait-seen"
+out="$(lw_wait 3)"
+check "LW8 a seen relaunch key from before never suppresses the relaunch (the resumer is still called)" \
+  "$out|$([ "$(grep -c 'load_cleared --lane L2' "$LW_RES_LOG" | tr -d ' ')" -ge 1 ] && echo called)" "lane-wait: timeout after 3s — nothing new|called"
 # LW7 — mutation control: the bundle without the relaunch hand-off, armed, exits on the relaunch line (the L20 wake)
 sed 's/^      _lanes_wait_relaunch "\$rf" <<<"\$cur"; cur="\$_LANES_WAIT_KEPT"$/      :/' "$SB" > "$MUT/lanes-lw.sh"
 if ! cmp -s "$SB" "$MUT/lanes-lw.sh" && bash -n "$MUT/lanes-lw.sh"; then
