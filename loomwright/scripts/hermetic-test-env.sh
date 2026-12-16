@@ -109,6 +109,11 @@ export LOOMWRIGHT_SCRIPT_EVENTS="${LOOMWRIGHT_SCRIPT_EVENTS:-0}"
 # trip ci-local's leak gate. Disarmed in tests; a test that exercises one sets LOOMWRIGHT_AUTO_RESUME_ARM=1 itself.
 export LOOMWRIGHT_AUTO_RESUME_ARM=0
 
+# (c3) lane-launch starts the wave's run-scoped fleet sampler (lane-sampler.sh --run-scoped) detached after each
+# N > 1 spawn; it would outlive a test the same way. Off in tests (an empty value); a test that exercises it names
+# the script itself.
+export LOOMWRIGHT_LANES_SAMPLER="${LOOMWRIGHT_LANES_SAMPLER-}"
+
 # (d) Recording stubs.
 _hermetic_stub_names="osascript notify-send terminal-notifier curl wget"
 

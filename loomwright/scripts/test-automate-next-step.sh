@@ -1817,14 +1817,14 @@ leg_coordinator_wave_conflict() {
   # a manifest with no branch line is not open (wave-build's own predicate: its refusal needs a named local branch)
   cp "$pk/manifest" "$CASE_DIR/manifest.full"; sed '/^branch	/d' "$CASE_DIR/manifest.full" > "$pk/manifest"
   p_call "$drv" --resume "$ad" --run "$P_RUN" --non-interactive --session-id "$P_SID"
-  [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.stop == "coordinator_run" and (has("next") | not)' >/dev/null 2>&1 \
+  [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.stop == "coordinator_run" and .next != "wave_conflict" and (has("wave_conflict") | not)' >/dev/null 2>&1 \
     || { LEG_MSG="a branch-less manifest still routed: '${NC_OUT:0:300}'"; return 1; }
   cp "$CASE_DIR/manifest.full" "$pk/manifest"
   # stale: the kept branch is gone ⇒ wave-build would build, so the plain stop
   ( cd "$CASE_ROOT" && git update-ref -d "refs/heads/$wb" ) || { LEG_MSG="branch delete"; return 1; }
   p_call "$drv" --resume "$ad" --run "$P_RUN" --non-interactive --session-id "$P_SID"
-  [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.stop == "coordinator_run" and (has("next") | not) and (has("wave_conflict") | not)
-      and (.message | startswith("coordinator_run — "))' >/dev/null 2>&1 \
+  [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.stop == "coordinator_run" and .next != "wave_conflict" and (has("wave_conflict") | not)
+      and (.next as $x | .message | startswith($x + " — "))' >/dev/null 2>&1 \
     || { LEG_MSG="stale pack (branch gone) still routed: '${NC_OUT:0:300}'"; return 1; }
   # single-lane mode has no wave: never routed
   ( cd "$CASE_ROOT" && git update-ref "refs/heads/$wb" "$sha" )
@@ -1832,6 +1832,70 @@ leg_coordinator_wave_conflict() {
   p_call "$drv" --resume "$ad" --run "$P_RUN" --non-interactive --session-id "$P_SID"
   [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.stop == "coordinator_run" and (has("next") | not) and .parallel == 1' >/dev/null 2>&1 \
     || { LEG_MSG="single-lane run routed to a wave conflict: '${NC_OUT:0:300}'"; return 1; }
+  return 0
+}
+# leg_coordinator_next <driver> — run automate-2026-12-09-005520 (2026-12-15 15:05Z): wave 6 (#1206) merged and a
+# coordinator woken as a fresh session got a bare coordinator_run stop with no next, so it drove the per-wave loop from
+# memory. For N > 1 with no conflict pack, every entry (--resume --run, Continue, --start pick) names ONE next step
+# from the lane table's state column and ## Queue: a lane not removed/abandoned ⇒ reconcile (lane-status); none and
+# Queue rows left ⇒ plan_wave (plan-waves --max N, then the §14 steps 4-8 runs, lanes numbered one past the table's
+# highest, the call's --owner-command on lane-launch); none and no Queue row ⇒ fleet_closeout. Nothing written.
+leg_coordinator_next() {
+  local drv="$1" ad s0 hs ls lt left own
+  hs="$(cd "$(dirname "$drv")" && pwd)/automate-helpers.sh"; ls="$(cd "$(dirname "$drv")" && pwd)/automate-lanes.sh"
+  new_scratch "$FIX/resume-glob-finalize" || { LEG_MSG="scratch"; return 1; }
+  awk '{ print } /^## Run Config$/ { print "- parallel: 3" }' "$CASE_RF" > "$CASE_RF.t" && mv "$CASE_RF.t" "$CASE_RF"
+  ad="$CASE_ROOT/.supervisor/automate"; lt="$ad/$P_RUN.lanes"; own="/automate --resume $P_RUN it's"
+  eo="--owner-command '/automate --resume $P_RUN it'\\''s'"
+  left="$(awk '/^## /{ s = ($0 == "## Queue") ; next } s && /^- \[ \]/' "$CASE_RF" | wc -l | tr -d ' ')"
+  [ "$left" -gt 0 ] || { LEG_MSG="fixture has no unchecked Queue row"; return 1; }
+  # the live table at the 15:05Z entry: L1-L15 removed, L16 not yet closed out (launched), L17 removed, L18 abandoned
+  lt_rows() { # <L16 state>
+    local i
+    printf '#lane\tpath\titem\trun_id\tpid\tpid_start\tsession_id\tstate\tlast_launch_utc\tblocked_reason\n'
+    for i in $(seq 1 18); do
+      case "$i" in 16) st="$1" ;; 18) st=abandoned ;; *) st=removed ;; esac
+      printf 'L%s\t/x/L%s\tq/%s.md\t%s-L%s\t-\t-\t-\t%s\t-\t-\n' "$i" "$i" "$i" "$P_RUN" "$i" "$st"
+    done
+  }
+  lt_rows launched > "$lt"; s0="$(snapshot)"
+  p_call "$drv" --resume "$ad" --run "$P_RUN" --non-interactive --session-id "$P_SID" --owner-command "$own"
+  [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e --arg ls "$ls" '.stop == "coordinator_run" and .next == "reconcile" and .lanes_in_flight == 1
+      and .command == ("bash " + $ls + " lane-status " + .run_file) and (.message | startswith("reconcile — 1 lane(s)"))
+      and (.message | contains("fleet-closeout")) and (has("then") | not)' >/dev/null 2>&1 \
+    || { LEG_MSG="live 15:05Z table (L16 not closed out): not reconcile: exit $NC_RC '${NC_OUT:0:400}'"; return 1; }
+  lt_rows removed > "$lt"; s0="$(snapshot)"
+  nx_plan() { # <step> — the plan_wave route
+    printf '%s' "$NC_OUT" | jq -e --arg s "$1" --arg hs "$hs" --arg ls "$ls" --arg eo "$eo" --argjson left "$left" --arg rid "$P_RUN" --arg sid "$P_SID" '
+      .stop == "coordinator_run" and .step == $s and .next == "plan_wave" and .queue_left == $left and .first_lane == 19
+      and .command == ("bash " + $hs + " plan-waves " + .run_file + " --max 3")
+      and ([.then[].run | split(" ")[2]] == ["current-wave", "lane-status", "fit", "lane-create", "lane-launch", "lane-wait"])
+      and (.then[3].run | endswith(" <item> <n> --parallel 3")) and (.then[3].note | contains("from 19"))
+      and (.then[2].run | contains(" --run-id " + $rid + " --max 3 --session-log .supervisor/logs/" + $sid + ".jsonl --write -- "))
+      and (.then[4].run | endswith("-lanes/" + $rid + "/L<n> " + $eo))
+      and (.then[4].note | contains("starts the fleet sampler itself"))
+      and ([.then[].run | test("[()]")] | any | not)
+      and (.message | startswith("plan_wave — no lane of this run is in flight"))' >/dev/null 2>&1
+  }
+  p_call "$drv" --resume "$ad" --run "$P_RUN" --non-interactive --session-id "$P_SID" --owner-command "$own"
+  [ "$NC_RC" = 0 ] && nx_plan rebuild || { LEG_MSG="wave-plan state, --resume --run: not plan_wave: exit $NC_RC '${NC_OUT:0:600}'"; return 1; }
+  [ "$s0" = "$(snapshot)" ] && ! grep -q '^lock acquire ' "$CASE_DIR/rec.log" || { LEG_MSG="plan_wave route wrote .supervisor/ or took the run lock"; return 1; }
+  p_call "$drv" --resume "$ad" --session-id "$P_SID" --owner-command "$own"
+  ns_call "$drv" --result '{"answers":["Continue"]}'
+  [ "$NC_RC" = 0 ] && nx_plan rebuild || { LEG_MSG="wave-plan state, Continue: not plan_wave: '${NC_OUT:0:400}'"; return 1; }
+  ns_call "$drv" --start pick --session-id "$P_SID" --owner-command "$own"
+  [ "$NC_RC" = 0 ] && nx_plan pick || { LEG_MSG="wave-plan state, --start pick: not plan_wave: '${NC_OUT:0:400}'"; return 1; }
+  # no lane table yet (a run's first wave) is the same wave-plan state, numbered from L1
+  rm -f "$lt"
+  p_call "$drv" --resume "$ad" --run "$P_RUN" --non-interactive --session-id "$P_SID"
+  printf '%s' "$NC_OUT" | jq -e '.next == "plan_wave" and .first_lane == 1 and (.then[4].run | test("--owner-command") | not)' >/dev/null 2>&1 \
+    || { LEG_MSG="no lane table: not plan_wave from L1 (no --owner-command given ⇒ none named): '${NC_OUT:0:300}'"; return 1; }
+  # every Queue row checked ⇒ fleet_closeout
+  lt_rows removed > "$lt"; sed 's/^- \[ \]/- [x]/' "$CASE_RF" > "$CASE_RF.t" && mv "$CASE_RF.t" "$CASE_RF"
+  p_call "$drv" --resume "$ad" --run "$P_RUN" --non-interactive --session-id "$P_SID"
+  printf '%s' "$NC_OUT" | jq -e --arg ls "$ls" '.stop == "coordinator_run" and .next == "fleet_closeout"
+      and .command == ("bash " + $ls + " fleet-closeout " + .run_file)' >/dev/null 2>&1 \
+    || { LEG_MSG="Queue all checked, no lane in flight: not fleet_closeout: '${NC_OUT:0:300}'"; return 1; }
   return 0
 }
 # leg_coordinator_owner_rulings <driver> — the live sequence of run automate-2026-12-09-005520 (2026-12-15): the owner's

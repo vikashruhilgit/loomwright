@@ -300,10 +300,27 @@ _lanes_spawn() {
   # wrapper is a WRAPPER KIND (proc-registry.sh header): this entry is the wrapper's, the wrapper registers its
   # session itself (LOOMWRIGHT_LANE_RUN_KIND above)
   _lanes_register --pid "$pid" --kind lane --purpose "_lane-run wrapper of lane $LN_LANE of $LN_PARENT $label" --lane "$LN_DIR" --run-id "$LN_RUN" --expect "_lane-run $LN_DIR " --stop-hint "kill -TERM $pid (the _lane-run wrapper TERMs its headless session)"
+  _lanes_sampler_ensure
   s="$(_lanes_await_init "$LN_LOG" "$off" "$pid")"
   [ -n "$s" ] && _lt_set "$LN_TABLE" "$LN_LANE" 7 "$s"
   LN_SPAWN_SID="$s"
   echo "lane-launch: launched $LN_LANE (pid $pid, session ${s:-unknown}) $label"
+}
+
+# _lanes_sampler_ensure — after a spawn, start the wave's fleet sampler with NO coordinator pid
+# (`lane-sampler.sh --run-scoped`, detached, stderr appended to <primary>/.supervisor/automate/<parent>.sampler.log), for
+# an N > 1 lane only (a single lane's lane.json carries single_lane: true). A host may wake the coordinator as a fresh
+# session per step, so no coordinator pid outlives the wave (run automate-2026-12-09-005520, 2026-12-15: wave 7 was
+# given run.lock's pid from 2026-12-10 and sampled nothing). The sampler keeps one per run and stops when no lane is
+# live, so every spawn may ensure it. LOOMWRIGHT_LANES_SAMPLER names the script ('' ⇒ off). Fail-safe: never changes
+# the launch.
+_lanes_sampler_ensure() {
+  local sp="${LOOMWRIGHT_LANES_SAMPLER-$HERE/lane-sampler.sh}"
+  [ -n "$sp" ] && [ -f "$sp" ] || return 0
+  [ "$(jq -r '.single_lane // false' "$LN_DIR/.supervisor/lane.json" 2>/dev/null)" = true ] && return 0
+  ( nohup bash "$sp" --run-scoped --parent-run-id "$LN_PARENT" --root "$LN_PRIMARY" \
+      </dev/null >/dev/null 2>>"$LN_PRIMARY/.supervisor/automate/$LN_PARENT.sampler.log" & ) >/dev/null 2>&1 || :
+  return 0
 }
 
 # _lanes_run_prog <cmd...> — the basename of the program <cmd> finally execs, past a leading

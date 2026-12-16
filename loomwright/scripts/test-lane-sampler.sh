@@ -65,6 +65,7 @@ cat > "$ST/ps" <<'EOF'
 #!/bin/sh
 case "$*" in *lstart=*) cat "$FX/lstart" 2>/dev/null; exit 0 ;; esac
 case "$*" in *stat=*) cat "$FX/stat" 2>/dev/null; exit 0 ;; esac
+case "$*" in *command=*) cat "$FX/command" 2>/dev/null || echo "bash /x/lane-sampler.sh --run-scoped"; exit 0 ;; esac
 [ -f "$FX/ps.fail" ] && exit 1
 cat "$FX/ps"
 EOF
@@ -371,6 +372,55 @@ dead=$PARENT
 bash "$SUT" --parent-run-id "$RID" --parent-pid "$dead" --root "$ROOT" --interval 0 2>/dev/null; rc=$?
 check "(P) a parent already gone ⇒ exit 0 at once" "$rc" 0
 
+# ---- (Q) --run-scoped: no coordinator pid; alive while a lane is live; one per run -----------------
+# Run automate-2026-12-09-005520, 2026-12-15: a coordinator woken as a fresh session per step passed run.lock's pid
+# (a session from 2026-12-10, long dead) and the sampler stopped at its first check — wave 7 had no sampling.
+qrow() { printf '%s\t/fx/lanes/%s\tq/%s.md\t%s-%s\t%s\t%s\t-\t%s\t-\t-\n' "$1" "$1" "$1" "$RID" "$1" "$2" "$3" "$4"; }
+qtable() { { printf '#lane\tpath\titem\trun_id\tpid\tpid_start\tsession_id\tstate\tlast_launch_utc\tblocked_reason\n'; cat; } > "$AD/$RID.lanes"; }
+scoped() { bash "$SUT" --run-scoped --parent-run-id "$RID" --root "$ROOT" --interval 1 "$@"; }
+reset_fx; : > "$FX/ps"
+sleep 60 & LANE=$!
+{ qrow L1 4242 "FIXED-START" removed; qrow L2 "$LANE" "FIXED-START" launched; } | qtable
+bash "$SUT" --parent-run-id "$RID" --parent-pid "$dead" --root "$ROOT" --interval 0 2>/dev/null
+check "(Q) the live case: a dead coordinator pid samples nothing" "$([ -s "$AD/$RID.fleet.log" ] && echo sampled || echo none)" none
+bash "$SUT" --run-scoped --parent-run-id "$RID" --root "$ROOT" --interval 1 2>"$tmp/q.err" & SPID=$!
+i=0; while [ ! -s "$AD/$RID.fleet.log" ] && [ "$i" -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+check "(Q) --run-scoped samples while a lane's recorded process runs (no --parent-pid)" "$([ -s "$AD/$RID.fleet.log" ] && echo yes || echo no)" yes
+check "(Q) ... it holds the run's slot file: <pid>\t<start time>" "$(cat "$AD/$RID.sampler" 2>/dev/null)" "$SPID	FIXED-START"
+out="$(scoped 2>/dev/null)"; rc=$?
+check "(Q) a second start while it runs exits 0" "$rc" 0
+check "(Q) ... and names the running one" "$out" "lane-sampler: already running (pid $SPID)"
+check "(Q) ... the slot still names the first" "$(cut -f1 "$AD/$RID.sampler" 2>/dev/null)" "$SPID"
+kill "$LANE" 2>/dev/null; wait "$LANE" 2>/dev/null
+if wait_gone "$SPID"; then ok "(Q) it exits once no lane is live"; else no "(Q) sampler outlived its last lane"; kill "$SPID" 2>/dev/null; fi
+wait "$SPID" 2>/dev/null; check "(Q) ... exit 0" "$?" 0
+check "(Q) ... reason no_live_lane" "$(grep -c 'reason=no_live_lane' "$tmp/q.err")" 1
+check "(Q) ... and removes its slot file" "$([ -e "$AD/$RID.sampler" ] && echo kept || echo gone)" gone
+reset_fx; : > "$FX/ps"
+sleep 60 & LANE=$!
+{ qrow L1 "$LANE" "OTHER-START" launched; } | qtable
+scoped 2>/dev/null; rc=$?
+check "(Q) a recorded pid with another start time (recycled) is not live: exit 0 at once" "$rc" 0
+check "(Q) ... nothing sampled" "$([ -e "$AD/$RID.fleet.log" ] && echo sampled || echo none)" none
+kill "$LANE" 2>/dev/null; wait "$LANE" 2>/dev/null
+{ qrow L1 4242 FIXED-START removed; qrow L2 - - abandoned; } | qtable
+scoped 2>/dev/null; check "(Q) only removed/abandoned lanes ⇒ exit 0 at once, nothing sampled" "$?:$([ -e "$AD/$RID.fleet.log" ] && echo sampled || echo none)" "0:none"
+{ qrow L1 4242 FIXED-START removed; qrow L2 - - held_for_load; } | qtable
+bash "$SUT" --run-scoped --parent-run-id "$RID" --root "$ROOT" --interval 1 2>/dev/null & SPID=$!
+i=0; while [ ! -s "$AD/$RID.fleet.log" ] && [ "$i" -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+check "(Q) a lane held_for_load is live (it waits for admission)" "$([ -s "$AD/$RID.fleet.log" ] && echo yes || echo no)" yes
+{ qrow L1 4242 FIXED-START removed; qrow L2 - - removed; } | qtable
+if wait_gone "$SPID"; then ok "(Q) the held lane removed ⇒ the sampler exits"; else no "(Q) sampler kept running with no live lane"; kill "$SPID" 2>/dev/null; fi
+wait "$SPID" 2>/dev/null
+# a stale slot (its pid is gone) is taken over
+{ qrow L2 - - held_for_load; } | qtable
+printf '%s\tFIXED-START\n' "$dead" > "$AD/$RID.sampler"; rm -f "$AD/$RID.fleet.log"
+REG="$tmp/procs-q"; mkdir -p "$REG"
+LOOMWRIGHT_PROC_REGISTRY_DIR="$REG" bash "$SUT" --run-scoped --parent-run-id "$RID" --root "$ROOT" --interval 0 --max-samples 1 2>/dev/null; rc=$?
+check "(Q) a stale slot file (pid gone) is taken over: one sample" "$rc:$(wc -l < "$AD/$RID.fleet.log" | tr -d ' ')" "0:1"
+check "(Q) --run-scoped registers kind lane with no owner pid" \
+  "$(jq -r '[.kind, (.owner_pid // "none" | tostring), (.purpose | test("--run-scoped") | tostring)] | join(" ")' "$REG"/*.json 2>/dev/null)" "lane none true"
+
 # ---- (L) fleet.log lines ------------------------------------------------------------------------
 reset_fx; : > "$FX/ps"
 loop --max-samples 3
@@ -395,6 +445,8 @@ bash "$SUT" --parent-run-id "$RID" --root "$ROOT" >/dev/null 2>&1; check "(U) lo
 bash "$SUT" --once --parent-run-id "a/b" >/dev/null 2>&1; check "(U) run id with '/' ⇒ 2" "$?" 2
 bash "$SUT" --parent-run-id "$RID" --parent-pid 1 --interval x >/dev/null 2>&1; check "(U) bad --interval ⇒ 2" "$?" 2
 bash "$SUT" --bogus >/dev/null 2>&1; check "(U) unknown argument ⇒ 2" "$?" 2
+bash "$SUT" --run-scoped --parent-run-id "$RID" --parent-pid 1 >/dev/null 2>&1; check "(U) --run-scoped with --parent-pid ⇒ 2" "$?" 2
+bash "$SUT" --run-scoped --once --parent-run-id "$RID" >/dev/null 2>&1; check "(U) --run-scoped with --once ⇒ 2" "$?" 2
 check "(U) --help prints the header" "$(bash "$SUT" --help | grep -c 'MEMORY GUARD')" 1
 
 echo "test-lane-sampler: $pass passed, $fail failed"
