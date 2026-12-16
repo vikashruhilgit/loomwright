@@ -94,7 +94,10 @@
 #                — the LAST commit. Failure ⇒ STOPPED. Absent ⇒ `release — skipped (…)`.
 #   9. push      `git push -u origin <wave-branch>` — a regular push of the wave branch ONLY (never a
 #                force push, never a lane branch, never the base). Failure ⇒ STOPPED, nothing on origin.
-#  10. pr        `gh pr create --base <base> --head <wave-branch>` (title `Wave <k> (<run_id>): <ids>`).
+#  10. pr        `gh pr create --base <base> --head <wave-branch>` (title `Wave <k> (<run_id>): <ids>`, at most 256
+#                characters). <ids>: each item's short id (_wb_short_id: a dated requirement's slug, else `pa/21`).
+#                <k>: `## Current`'s `- wave:` number unless a `wave built:` line already claims it for other lanes,
+#                then the highest built + 1 (_wb_real_wave); the release commit and the PR body print the same <k>.
 #  11. record    ONE parent `## Progress` line via `automate-helpers.sh progress-append`:
 #                `<ts> wave built: <wave-branch> — PR <url> (lanes: L1 PR #n, …; ci pass|skipped; release v<x>|skipped;
 #                overlap none|<n> file(s) changed by 2+ lanes)`.
@@ -153,13 +156,97 @@ _wb_on_exit() {
 
 # _wb_short_id <item> — `<initials of the parent dir's hyphen words>/<leading number>` (the W2 commit
 # precedent `pa/21, ch/01, tl/07`); no leading number ⇒ the basename; a one-word dir ⇒ its first 2 chars.
+# A DATED name (`YYYY-MM-DD[-HHMM[SS]]-<slug>.md`, how /product-owner names every requirement) ⇒ the slug alone:
+# its leading "number" is the year, so every item of a wave read `re/2026` (run automate-2026-12-09-005520:
+# wave PRs #1148, #1192 and #1206 were all titled `…: re/2026, re/2026[, re/2026]`). Two items with one slug
+# stay apart by their date stamp (`<slug>@<stamp>`), so a title never names the same id twice.
 _wb_short_id() {
-  local b d n ini
+  local b d n ini slug
   b="$(basename "$1" .md)"; d="$(basename "$(dirname "$1")")"
+  slug="$(printf '%s' "$b" | sed -n 's/^[0-9]\{4\}-[0-9][0-9]-[0-9][0-9]\(-[0-9]\{4,6\}\)\{0,1\}-\(.*[^-].*\)$/\2/p')"
+  if [ -n "$slug" ]; then printf '%s' "$slug"; return 0; fi
   n="$(printf '%s' "$b" | sed -n 's/^\([0-9][0-9]*\).*/\1/p')"; [ -n "$n" ] || n="$b"
   case "$d" in .|''|/) printf '%s' "$n"; return 0 ;; esac
   ini="$(printf '%s' "$d" | awk -F- '{ s = ""; if (NF == 1) s = substr($1, 1, 2); else for (i = 1; i <= NF; i++) s = s substr($i, 1, 1); print s }')"
   printf '%s/%s' "$ini" "$n"
+}
+
+# _wb_ids — the wave's short ids, comma-joined in input order. Input: ONE item path per line on stdin, read
+# whole once (`grep .`) — the caller pipes it in (`printf '%s' "$witems" | _wb_ids`); never call it with stdin
+# left attached to a terminal or a parent's input. Stdin, not arguments: an item list is newline-separated
+# already, and bash 3.2's `set -u` rejects "${a[@]}" of an empty array.
+# Ties: an id two items share gets the item's date stamp (`<slug>@<YYYY-MM-DD-HHMMSS>`) when its name has one;
+# an id STILL shared after that (no stamp, as `pa/07` for `07-x.md` + `07-y.md`, or one stamp in two dirs) gets
+# the item's 1-based position in the wave (`pa/07~1`, `pa/07~2`), so the title never names one id twice.
+_wb_ids() {
+  local items ids n=0 i id st out=""
+  items="$(grep . || true)"
+  ids="$(while IFS= read -r i; do [ -n "$i" ] || continue; id="$(_wb_short_id "$i")"; printf '%s\n' "$id"; done <<EOF
+$items
+EOF
+)"
+  # pass 1: a shared id takes its stamp (an empty stamp leaves it as is)
+  ids="$(n=0; while IFS= read -r i; do [ -n "$i" ] || continue; n=$((n + 1)); id="$(printf '%s\n' "$ids" | sed -n "${n}p")"
+    if [ "$(printf '%s\n' "$ids" | grep -cxF -- "$id")" -gt 1 ]; then
+      st="$(basename "$i" .md | sed -n 's/^\([0-9]\{4\}-[0-9][0-9]-[0-9][0-9]\(-[0-9]\{4,6\}\)\{0,1\}\)-.*/\1/p')"
+      [ -z "$st" ] || id="$id@$st"
+    fi
+    printf '%s\n' "$id"; done <<EOF
+$items
+EOF
+)"
+  # pass 2: an id still shared takes its position
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue; n=$((n + 1))
+    [ "$(printf '%s\n' "$ids" | grep -cxF -- "$id")" -le 1 ] || id="$id~$n"
+    out="${out:+$out, }$id"
+  done <<EOF
+$ids
+EOF
+  printf '%s' "$out"
+}
+
+# _wb_real_wave <parent_runfile> <k> <lanes> — (<lanes>: the wave's lane ids, space-separated) the wave's number as the title, PR body and release commit print it.
+# `## Current`'s `- wave: <k>` is normally already unique (current-wave renumbers a re-plan's wave past the highest
+# one built), but a line written before that rule — or by hand — can still name a number this run already built:
+# run automate-2026-12-09-005520's sixth wave was recorded `- wave: 1` and its PR #1206 titled "Wave 1". The rule is
+# current-wave's own: when a `## Progress` `wave built: <branch>` line (`…-w<n>` or a `-w<n>-r<m>` rebuild) already
+# claims <k> for a DIFFERENT set of lanes, the number is the highest built + 1. A built line with exactly this wave's
+# lanes is this wave itself (a rebuild after its PR was closed): the number is THAT line's own (the last such line),
+# whatever <k> says, so a stale <k> that another wave holds never wins over it. Read-only; the branch name is never
+# touched (the resolver chose it, and the done / reclaim checks key on it).
+_wb_real_wave() {
+  local rf="$1" k="$2" mine
+  mine="$(printf '%s\n' $3 | grep . | sort -u | paste -sd ' ' -)"
+  awk -v k="$k" -v mine="$mine" '
+    /^## / { sec = $0; next }
+    sec == "## Progress" && / wave built: / {
+      b = $0; sub(/^.* wave built: /, "", b); sub(/ .*/, "", b)
+      if (!match(b, /-w[0-9]+(-r[0-9]+)?$/)) next
+      n = substr(b, RSTART + 2); sub(/-r[0-9]+$/, "", n); n += 0
+      if (n > hi) hi = n
+      l = $0; ls = ""
+      if (match(l, /\(lanes: [^;)]*/)) { l = substr(l, RSTART + 8, RLENGTH - 8); c = split(l, a, /, */)
+        for (i = 1; i <= c; i++) { sub(/ .*/, "", a[i]); if (a[i] != "") ids[a[i]] = 1 }
+        m = 0; for (x in ids) srt[++m] = x
+        for (i = 2; i <= m; i++) { v = srt[i]; j = i - 1; while (j > 0 && srt[j] > v) { srt[j + 1] = srt[j]; j-- } srt[j + 1] = v }
+        for (i = 1; i <= m; i++) ls = ls (i > 1 ? " " : "") srt[i]
+        delete ids; delete srt }
+      if (ls == mine) { sf = 1; self = n }
+      else if (n == k + 0) taken = 1
+    }
+    END { if (sf == 1) print self; else if (taken == 1) print hi + 1; else print k }' "$rf" 2>/dev/null || printf '%s' "$k"
+}
+
+# _wb_title <k> <run_id> <ids> — `Wave <k> (<run_id>): <ids>`, kept within GitHub's 256-character title limit by
+# a BYTE cut: a title over 256 bytes is cut to its first 253 bytes plus `…` (3 bytes) = 256 bytes, which is never
+# more than 256 characters whatever the locale. The ids and run id are ASCII (slugs, `L<n>`), so the cut never
+# splits a character in practice; a non-ASCII byte at 253 could leave a partial character before the `…` (the PR
+# body's lane table always lists every item in full).
+_wb_title() {
+  local t="Wave $1 ($2): $3"
+  if [ "$(printf '%s' "$t" | env LC_ALL=C wc -c | tr -d ' ')" -gt 256 ]; then t="$(printf '%s' "$t" | env LC_ALL=C cut -c1-253)…"; fi
+  printf '%s' "$t"
 }
 
 # _wb_regen <wt> <lane> <num> <msg> <tmp> — step 6's one recovery from a conflicted lane merge: when EVERY
@@ -631,7 +718,7 @@ $WO_LINES
 EOF
   # 5. worktree — off the fresh origin/<base>, never in the primary's working tree (--resolved: the stopped
   # build's kept worktree, on the branch the pack was checked against above)
-  local tmp wt ids="" lanes_s="" lanes_t=""
+  local tmp wt ids="" lanes_s="" lanes_t="" witems="" wlanes=""
   if [ "$resolved" = 1 ]; then
     wt="$pk_wt"; tmp="$(dirname "$wt")"
     _wb "worktree — $wt on $wb (the stopped build's, at ${pk_head:0:12})"
@@ -681,13 +768,17 @@ EOF
       _wb_stop @merge_failed "merging $lane (PR #$num) failed: $(printf '%s\n' "$out" | sed '/^$/d' | head -1) — worktree kept at $wt"
     fi
     _wb "merge — $lane ($item) PR #$num ${sha:0:12}$mnote"; mnote=""
-    ids="${ids:+$ids, }$(_wb_short_id "$item")"
+    witems="$witems$item
+"; wlanes="$wlanes $lane"
     lanes_s="${lanes_s:+$lanes_s, }$lane PR #$num"
     lanes_t="$lanes_t| $lane | \`$item\` | #$num | \`$sha\` |
 "
   done <<EOF
 $WV_ROWS
 EOF
+  # the title's ids and number (one place: the release commit, the title and the body all print them)
+  ids="$(printf '%s' "$witems" | _wb_ids)"
+  k="$(_wb_real_wave "$WV_RF" "$k" "$wlanes")"
   # 7. local CI, in the worktree
   local ci=skipped civ="" dirty
   if [ -f "$wt/scripts/ci-local.sh" ]; then
@@ -734,7 +825,7 @@ Every lane of this wave was built on the same base without seeing the others, so
 $(printf '%s\n' "$WO_LINES" | sed -n 's/^overlap — \(.*\) changed by \(.*\)$/- `\1` — \2/p')
 "
   fi
-  title="Wave $k ($parent): $ids"
+  title="$(_wb_title "$k" "$parent" "$ids")"
   if [ "$ci" = pass ]; then cil="pass${civ:+ (\`$civ\`)}"; else cil="skipped (no \`scripts/ci-local.sh\`; this PR's CI is the gate)"; fi
   if [ -n "$rsha" ]; then rel="\`${rsha:0:12}\` — v$ver (\`scripts/bump-version.sh\`), the last commit"; else rel="skipped (no \`scripts/bump-version.sh\`; run this project's release step on this branch before merging)"; fi
   body="Wave $k of \`/automate\` run \`$parent\`, built by \`wave-build\` (\`scripts/automate-wave.sh\`): each lane PR's exact head merged \`--no-ff\` in planner order onto \`origin/$base\`.

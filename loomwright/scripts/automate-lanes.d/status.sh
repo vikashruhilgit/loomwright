@@ -282,7 +282,9 @@ _lanes_wait_print() {
 #   lane-wait: deliver <lane> <tool_use_id> — …     (an answer_pending lane whose HELD answer admission would now let
 #                                                    through: _lanes_wait_deliverable; keyed like a state)
 #   lane-wait: relaunch <lane> — …                   (a held_for_load lane — no held answer — whose launch admission would
-#                                                    now let through: _lanes_wait_deliverable; keyed like a state)
+#                                                    now let through, ONLY when lane-wait cannot relaunch it itself: the
+#                                                    owner set auto_resume off, or LOOMWRIGHT_AUTO_RESUME_ARM=0; keyed like
+#                                                    a state. Otherwise lane-wait relaunches it — _lanes_wait_relaunch)
 # A state is an event unless it is LIVE (the lane is working) or QUIET (a state the coordinator itself
 # drives and needs no wake-up for: awaiting_merge, awaiting_go, done, removed, abandoned). This is a
 # deny-list on purpose: `_lanes_parked` reports ANY non-empty run-file `pause_reason` as the lane's state
@@ -291,8 +293,8 @@ _lanes_wait_print() {
 # it. A new or unknown state (incl. a fail-safe `unknown`) now fails TOWARD notifying, once per entry.
 # then one hint line per event kind present: state events ⇒ `lane-wait: act — …` (handle the lane per
 # SKILL §14 "Lane states", then re-arm); deliveries ⇒ `lane-wait: deliver — …` (run each --deliver-pending under the
-# session's owner command, then re-arm); relaunches ⇒ `lane-wait: relaunch — …` (run each named lane-launch under the
-# session's owner command, then re-arm); questions ⇒ `lane-wait: relay — …` (last when present). No live
+# session's owner command, then re-arm); relaunches ⇒ `lane-wait: relaunch — …` (only the owner's own session can relaunch
+# them: run each named lane-launch under the command the owner typed, then re-arm); questions ⇒ `lane-wait: relay — …` (last when present). No live
 # lane left (none created / running / held / answer_pending) and nothing new ⇒ `lane-wait: idle — no
 # lane is running; nothing changes until the owner acts`, exit 0 (never a forever-poll of parked lanes). `--timeout S` (default 0 = none) ⇒
 # `lane-wait: timeout after <S>s — nothing new`, exit 0. Unreadable status ⇒ retried next interval.
@@ -307,7 +309,13 @@ _lanes_wait_print() {
 # and keeps it. The coordinator's Stop hook (guard-lane-wait-armed.sh) reads it: a coordinator turn that
 # ends with a live wave and no live watcher is sent back to arm one. A stale marker (pid gone, or reused
 # by a process that is not a lane-wait) reads as no watcher.
-# Never answers, launches, resumes or writes into a lane. Exits 0 except a usage error (2).
+# A HELD launch is the one thing it starts (_lanes_wait_relaunch): once admission would let a held_for_load lane through,
+# it hands that lane to automate-auto-resume.sh `fire --trigger load_cleared --lane <lane>` — the deterministic resumer,
+# under the owner's standing launch authority for a run the owner started — and lane-launch's own gate decides. A
+# launch that goes through is a running lane (live, no event); one HELD again stays held_for_load and is a NON-event:
+# nothing is printed, lane-wait does not exit (so no coordinator is woken), and that lane is not tried again for
+# LOOMWRIGHT_LANES_WAIT_RELAUNCH_BACKOFF_S seconds (default 120), doubled on each re-hold up to 16x, reset by a launch.
+# Otherwise it never answers, launches, resumes or writes into a lane. Exits 0 except a usage error (2).
 _LANES_WAIT_QUIET='["awaiting_merge","awaiting_go","done","removed","abandoned"]'
 _LANES_WAIT_LIVE='["created","running","held_for_load","answer_pending"]'
 _LANES_WAIT_MARK=""
@@ -388,6 +396,47 @@ _lanes_wait_deliverable() {
     done <<<"$hl"
   )
 }
+# _lanes_wait_relaunch <parent_runfile> — reads lane-wait's current "<key>\t<line>" rows on stdin (sets _LANES_WAIT_KEPT
+# to every row that is still an event). A `relaunch <lane>` row is acted on here, not reported (run
+# automate-2026-12-09-005520, 2026-12-15: five coordinator wakes, ~$5, and none launched L20 — one had its call refused
+# by the host for a `$(…)` argument; the rest never saw the line (a host wakes a coordinator with `/automate --resume
+# <run>` alone) and read lane-status, whose held_for_load reason is the one recorded at the HOLD ("load busy"); then the
+# seen ledger kept the `relaunch L20` key and the lane was never offered again for 7.5h). A relaunch never goes
+# through the ledger, so no stale key can suppress it. The resumer runs in its
+# own process group (`set -m`; macOS has no setsid), so the lane it starts never shares this watcher's group — a host
+# that kills the watcher's group kills no lane. Backoff state is this process's own (_LANES_WAIT_BACKOFF lines
+# `<lane> <next epoch> <delay>`): a re-armed watcher may try once at once, never more often than its interval.
+_LANES_WAIT_KEPT=""; _LANES_WAIT_BACKOFF=""
+_lanes_wait_relaunch() {
+  local rf="$1" row lane out now next delay base tab
+  tab="$(printf '\t')"; _LANES_WAIT_KEPT=""
+  base="${LOOMWRIGHT_LANES_WAIT_RELAUNCH_BACKOFF_S:-120}"; case "$base" in ''|*[!0-9]*|0) base=120 ;; esac
+  while IFS= read -r row; do
+    [ -n "$row" ] || continue
+    case "$row" in
+      "relaunch "*"$tab"*) ;;
+      *) _LANES_WAIT_KEPT="$_LANES_WAIT_KEPT$row"$'\n'; continue ;;
+    esac
+    if [ "${LOOMWRIGHT_AUTO_RESUME_ARM:-1}" = 0 ]; then _LANES_WAIT_KEPT="$_LANES_WAIT_KEPT$row"$'\n'; continue; fi
+    lane="${row%%"$tab"*}"; lane="${lane#relaunch }"
+    case "$lane" in L[0-9]|L[0-9][0-9]) ;; *) continue ;; esac
+    now="$(date +%s)"
+    next="$(awk -v l="$lane" '$1 == l { print $2 }' <<<"$_LANES_WAIT_BACKOFF")"; case "$next" in ''|*[!0-9]*) next=0 ;; esac
+    [ "$now" -ge "$next" ] || continue
+    out="$( set -m 2>/dev/null; bash "${LOOMWRIGHT_LANES_WAIT_RESUMER:-$HERE/automate-auto-resume.sh}" fire "$rf" --trigger load_cleared \
+      --lane "$lane" </dev/null 2>&1 & wait $! )"
+    delay="$(awk -v l="$lane" '$1 == l { print $3 }' <<<"$_LANES_WAIT_BACKOFF")"
+    _LANES_WAIT_BACKOFF="$(awk -v l="$lane" '$1 != l' <<<"$_LANES_WAIT_BACKOFF")"
+    case "$out" in
+      *"load_cleared — $lane "*"(exit 0)"*) ;;                     # launched: a running lane, nothing to report
+      *"auto_resume: off"*) _LANES_WAIT_KEPT="$_LANES_WAIT_KEPT$row"$'\n' ;;   # the owner stopped auto-resume: their session relaunches
+      *)                                                            # HELD again, a busy claim, a refusal: quiet, back off
+        case "$delay" in ''|*[!0-9]*) delay="$base" ;; *) delay=$((delay * 2)); [ "$delay" -le $((base * 16)) ] || delay=$((base * 16)) ;; esac
+        _LANES_WAIT_BACKOFF="$_LANES_WAIT_BACKOFF"$'\n'"$lane $((now + delay)) $delay" ;;
+    esac
+  done
+  return 0
+}
 lanes_wait() {
   local rf="" iv="${LOOMWRIGHT_LANES_WAIT_INTERVAL_S:-15}" to=0 start doc parent ledger cur keep new live
   while [ "$#" -gt 0 ]; do
@@ -439,6 +488,10 @@ lanes_wait() {
       # its launch through, it is a `relaunch` event, keyed and reported again the same way. Admission's machine half
       # is per machine: one read per poll, only when a lane reads answer_pending or held_for_load.
       cur="$cur$(_lanes_wait_deliverable "$doc" "$(dirname "$rf")" "$parent")"
+      # …and a lane HELD at launch is relaunched here, through the resumer, not reported (_lanes_wait_relaunch): only
+      # lane-launch's own gate decides, and a launch HELD again is a non-event, so a load hovering at the bar never
+      # wakes a coordinator. The `relaunch` event remains for a run whose owner stopped auto-resume.
+      _lanes_wait_relaunch "$rf" <<<"$cur"; cur="$_LANES_WAIT_KEPT"
       # Ledger pruned to what is still true: every question key, and state / deliver / relaunch keys still current.
       keep="$( { [ -f "$ledger" ] && cat "$ledger"; } 2>/dev/null | while IFS= read -r k; do
         case "$k" in
@@ -459,7 +512,7 @@ lanes_wait() {
         grep -q '^deliver ' <<<"$new" \
           && echo "lane-wait: deliver — load allows each held answer above now: run its lane-answer <lane_dir> --deliver-pending --owner-command '<the /automate --resume command the owner typed in this session>' (a HELD reply keeps it pending; it is reported again once load allows), then re-arm lane-wait"
         grep -q '^relaunch ' <<<"$new" \
-          && echo "lane-wait: relaunch — admission allows each HELD lane above now: run its lane-launch exactly as named, with --owner-command '<the /automate --resume command the owner typed in this session>' (HELD again keeps it held_for_load; it is reported again once admission allows), then re-arm lane-wait"
+          && echo "lane-wait: relaunch — admission allows each HELD lane above now, and lane-wait does not relaunch it itself (auto-resume is off for this run, or LOOMWRIGHT_AUTO_RESUME_ARM=0): in the owner's own session, run its lane-launch exactly as named with --owner-command set to the /automate command the owner typed there (a host-woken session has none: leave it for the owner); HELD again keeps it held_for_load and it is reported again once admission allows; then re-arm lane-wait"
         grep -q '^question ' <<<"$new" \
           && echo "lane-wait: relay — show each question to the owner verbatim (lane-status $rf --inbox), deliver only the owner's answer with lane-answer, then re-arm lane-wait"
         return 0

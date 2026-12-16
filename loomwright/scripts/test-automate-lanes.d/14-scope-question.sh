@@ -264,6 +264,68 @@ if ! cmp -s "$SB" "$MUT/lanes-lr.sh" && bash -n "$MUT/lanes-lr.sh"; then
 else bad "LR8 relaunch mutant not built"; fi
 rm -f "$MUT/lanes-lr.sh" "$T/lr-hold.sh" "$T/lr-load.sh" "$SGP/.supervisor/automate/$SGPAR.lane-wait-seen"
 
+# LW — lane-wait relaunches a HELD lane itself, through the resumer, instead of waking a coordinator (run
+# automate-2026-12-09-005520, 2026-12-15: four `relaunch L20` exits, five coordinator wakes, ~$5.0, L20 never launched —
+# a host-woken coordinator gets `/automate --resume` alone, reads lane-status's reason from the HOLD, and has no owner
+# command). The suite runs disarmed (LOOMWRIGHT_AUTO_RESUME_ARM=0: LR above is the event path); LW arms it with a stub
+# resumer that records its argv and its process group, and answers STUB_RES_OUT.
+printf '%s\n' '#!/usr/bin/env bash' \
+  'printf '"'"'%s|pid=%s|pgid=%s\n'"'"' "$*" "$$" "$(ps -o pgid= -p $$ | tr -d '"'"' '"'"')" >> "$LW_RES_LOG"' \
+  'echo "${STUB_RES_OUT:-auto-resume: load_cleared — L2 continue (exit 0) — L2 was held_for_load and admission allows it now}"' > "$T/lw-res.sh"
+chmod +x "$T/lw-res.sh"; export LW_RES_LOG="$T/lw-res.log"
+lw_wait() { LOOMWRIGHT_AUTO_RESUME_ARM=1 LOOMWRIGHT_LANES_WAIT_RESUMER="$T/lw-res.sh" STUB_LOAD="${LW_LOAD:-ok}" lr_wait "$1"; }
+lr_fx removed - 2026-11-04T10:00:00Z; : > "$LW_RES_LOG"
+out="$(lw_wait 3)"; rc=$?
+check "LW1 armed, admission allows ⇒ lane-wait relaunches the lane itself and keeps watching (no event, no exit)" \
+  "$rc|$out" "0|lane-wait: timeout after 3s — nothing new"
+check "LW1b … through the resumer's load_cleared trigger for that lane" \
+  "$(head -n 1 "$LW_RES_LOG" | cut -d'|' -f1)" "fire $SGRF --trigger load_cleared --lane L2"
+check "LW1c … and records no relaunch key (nothing was reported)" \
+  "$(cat "$SGP/.supervisor/automate/$SGPAR.lane-wait-seen" 2>/dev/null | grep -c '^relaunch ' | tr -d ' ')" 0
+lw_pg="$(head -n 1 "$LW_RES_LOG" | sed -n 's/.*|pid=\([0-9]*\)|pgid=\([0-9]*\)$/\1 \2/p')"
+check "LW1d … the resumer leads its OWN process group (a host killing the watcher's group kills no lane it started)" \
+  "$(set -- $lw_pg; [ -n "${1:-}" ] && [ "$1" = "${2:-}" ] && [ "$2" != "$(ps -o pgid= -p $$ | tr -d ' ')" ] && echo own)" own
+: > "$LW_RES_LOG"
+out="$(LW_LOAD=overloaded lw_wait 2)"
+check "LW2 admission holds ⇒ nothing is tried and nothing reported" "$out|$(grep -c . "$LW_RES_LOG" | tr -d ' ')" \
+  "lane-wait: timeout after 2s — nothing new|0"
+out="$(STUB_RES_OUT="auto-resume: load_cleared — L2 continue (exit 4) — HELD again, kept held_for_load" LOOMWRIGHT_LANES_WAIT_RELAUNCH_BACKOFF_S=60 lw_wait 4)"
+check "LW3 a relaunch HELD again is a non-event: no line, no exit before the timeout" "$out" "lane-wait: timeout after 4s — nothing new"
+check "LW3b … and it is tried ONCE in the backoff window, not at every poll a load dip allows" "$(grep -c . "$LW_RES_LOG" | tr -d ' ')" 1
+# LW4 — the backoff doubles per re-hold, capped at 16x the base, and a launch clears it (the function itself, sourced)
+lw_bo="$( . "$S"; export LOOMWRIGHT_AUTO_RESUME_ARM=1 LOOMWRIGHT_LANES_WAIT_RESUMER="$T/lw-res.sh" LOOMWRIGHT_LANES_WAIT_RELAUNCH_BACKOFF_S=10
+  export STUB_RES_OUT="auto-resume: load_cleared — L2 continue (exit 4) — HELD again"; row="relaunch L2$(printf '\t')relaunch L2 — x"
+  r=""; for i in 1 2 3; do _lanes_wait_relaunch "$SGRF" <<<"$row"; r="$r$(awk '$1 == "L2" { print $3 }' <<<"$_LANES_WAIT_BACKOFF") "
+    _LANES_WAIT_BACKOFF="$(awk '$1 == "L2" { $2 = 0 } { print }' <<<"$_LANES_WAIT_BACKOFF")"; done
+  _LANES_WAIT_BACKOFF="L2 0 150"; _lanes_wait_relaunch "$SGRF" <<<"$row"; r="$r$(awk '$1 == "L2" { print $3 }' <<<"$_LANES_WAIT_BACKOFF") "
+  _LANES_WAIT_BACKOFF="L2 0 40"; _lanes_wait_relaunch "$SGRF" <<<"$row"; r="$r$(awk '$1 == "L2" { print $3 }' <<<"$_LANES_WAIT_BACKOFF") "
+  export STUB_RES_OUT="auto-resume: load_cleared — L2 continue (exit 0) — launched"; _LANES_WAIT_BACKOFF="L2 0 80"; _lanes_wait_relaunch "$SGRF" <<<"$row"
+  printf '%s|%s|%s' "$r" "$(awk '$1 == "L2"' <<<"$_LANES_WAIT_BACKOFF" | grep -c . | tr -d ' ')" "$(printf '%s' "$_LANES_WAIT_KEPT" | grep -c . | tr -d ' ')" )"
+check "LW4 backoff 10 ⇒ 20 ⇒ 40 per re-hold, capped at 160 (16x), cleared by a launch, never reported" "$lw_bo" "10 20 40 160 80 |0|0"
+: > "$LW_RES_LOG"
+out="$(STUB_RES_OUT="auto-resume: held — the owner stopped auto-resume for this run (auto_resume: off)" lw_wait 5)"
+has "LW5 the owner stopped auto-resume ⇒ the relaunch is reported (their own session relaunches it)" "$out" "lane-wait: relaunch L2 — "
+has "LW5b … with a hint that names the owner's own session, never a placeholder for a host-woken one" "$(printf '%s\n' "$out" | tail -1)" \
+  "lane-wait does not relaunch it itself (auto-resume is off for this run, or LOOMWRIGHT_AUTO_RESUME_ARM=0)"
+rm -f "$SGP/.supervisor/automate/$SGPAR.lane-wait-seen"; : > "$LW_RES_LOG"
+out="$(STUB_RES_OUT="auto-resume: held — claimed by pid 4242 (wave_closed, since 2026-12-15T00:00:00Z)" LOOMWRIGHT_LANES_WAIT_RELAUNCH_BACKOFF_S=60 lw_wait 3)"
+check "LW6 a busy resumer claim is quiet and backs off too (the next try comes later; nothing woken)" \
+  "$out|$(grep -c . "$LW_RES_LOG" | tr -d ' ')" "lane-wait: timeout after 3s — nothing new|1"
+# LW8 — a `relaunch <lane>` key already in the seen ledger (the live run's, from the event era: it kept L20 from being
+# offered again for 7.5h) does not stop the relaunch — a relaunch never goes through the ledger
+lr_fx removed - 2026-11-04T10:00:00Z; : > "$LW_RES_LOG"; printf 'relaunch L2\n' > "$SGP/.supervisor/automate/$SGPAR.lane-wait-seen"
+out="$(lw_wait 3)"
+check "LW8 a seen relaunch key from before never suppresses the relaunch (the resumer is still called)" \
+  "$out|$([ "$(grep -c 'load_cleared --lane L2' "$LW_RES_LOG" | tr -d ' ')" -ge 1 ] && echo called)" "lane-wait: timeout after 3s — nothing new|called"
+# LW7 — mutation control: the bundle without the relaunch hand-off, armed, exits on the relaunch line (the L20 wake)
+sed 's/^      _lanes_wait_relaunch "\$rf" <<<"\$cur"; cur="\$_LANES_WAIT_KEPT"$/      :/' "$SB" > "$MUT/lanes-lw.sh"
+if ! cmp -s "$SB" "$MUT/lanes-lw.sh" && bash -n "$MUT/lanes-lw.sh"; then
+  rm -f "$SGP/.supervisor/automate/$SGPAR.lane-wait-seen"
+  out="$(LR_S="$MUT/lanes-lw.sh" lw_wait 3)"
+  has "LW7 mutation control: without the hand-off an armed lane-wait exits on relaunch L2 (a coordinator wake)" "$out" "lane-wait: relaunch L2 — "
+else bad "LW7 relaunch hand-off mutant not built"; fi
+rm -f "$MUT/lanes-lw.sh" "$T/lw-res.sh" "$LW_RES_LOG" "$SGP/.supervisor/automate/$SGPAR.lane-wait-seen"
+
 # SQ8 — the labels the builder offers (and maps) are lane-policy.sh catalog's for the two gates
 check "SQ8 LP-SCOPE / AUT-OVERLAP labels equal the catalog's" \
   "$(bash "$HERE/lane-policy.sh" catalog 2>/dev/null | awk -F'\t' '$1 == "LP-SCOPE" || $1 == "AUT-OVERLAP" { print $1 "=" $3 }' | sort | tr '\n' ' ')" \

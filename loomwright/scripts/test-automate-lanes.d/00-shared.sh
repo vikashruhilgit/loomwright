@@ -69,6 +69,10 @@ case "$1" in
 "; }; done
           if [ "$n" = 0 ]; then echo "synced abc on test-meta"; else echo "local_ahead $n"; case " $* " in *" --paths "*) printf '%s' "$ps" ;; esac; fi; exit 0 ;;
   pull) exit 0 ;;
+  # the read-only dry run: STUB_SCRUB_HIT=<path> names that path a forge_slug hit, else clean
+  scrub) if [ -n "${STUB_SCRUB_HIT:-}" ] && grep -qxF -- "$STUB_SCRUB_HIT" "$pf"; then
+           echo "meta_sync: scrub-hit $STUB_SCRUB_HIT:-: forge_slug" >&2; exit 2; fi
+         echo "meta_sync: clean ($(awk 'END { print NR }' "$pf") file(s) scanned)"; exit 0 ;;
 esac
 EOF
 cat > "$T/gh-f11" <<'EOF'

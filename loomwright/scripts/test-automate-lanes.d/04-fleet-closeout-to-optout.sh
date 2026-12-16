@@ -157,6 +157,51 @@ printf '# Automate Run: automate-2026-10-10-140000\n\n## Progress\n' > "$P/.supe
 check "AF9 no lane table ⇒ one skipped line, exit 0" "$(af fleet-closeout "$P/.supervisor/automate/automate-2026-10-10-140000.md"; echo "rc=$?")" \
   "fleet-closeout: skipped — no lane table (automate-2026-10-10-140000.lanes): no lane to close out
 rc=0"
+# AF6c a lane blocked by a SCRUB refusal that no longer hits (the 2026-12-15 L16 case: a done brief quoting the
+# owner/repo fixture origin, refused before FORGE_PLACEHOLDER_SLUGS) is retried through the backstop, never left
+# to the owner; a path that still hits keeps today's human line and runs no backstop.
+PARENT14=automate-2026-10-10-160000; RF14="$P/.supervisor/automate/$PARENT14.md"; LR14="$T/work/primary-lanes/$PARENT14"
+printf '# Automate Run: %s\n\n## Status: running\n\n## Queue\n- [ ] reqs/a.md\n\n## Progress\n' "$PARENT14" > "$RF14"
+PR141="https://github.com/o/r/pull/141"
+ae_lane "$RF14" "$LR14" 1 ".supervisor/requirements/t/af14.md" "$PR141" awaiting_merge; L141="$ABL"
+MK14="$L141/.supervisor/automate/$PARENT14-L1.meta-push-failed"; BR14=".supervisor/jobs/done/2026-10-10-$PARENT14-L1.md"
+printf '%s\n' "2026-12-15T00:00:00Z scrub $BR14: forge_slug" "meta_sync: scrub $BR14: forge_slug" \
+  "meta_sync: aborted — scrub hit(s) above in 1 of 3 file(s); nothing was changed" > "$MK14"
+out="$(STUB_SCRUB_HIT="$BR14" AF_MERGED="$PR141" af fleet-closeout "$RF14")"
+has "AF6c a scrub refusal whose path still hits stays the owner's" "$out" "fleet-closeout: human — L1 meta-push-failed: 2026-12-15T00:00:00Z scrub $BR14: forge_slug"
+check "AF6d … no backstop ran, the marker and the lane are kept" \
+  "$(printf '%s\n' "$out" | grep -c 'backstop\|retry' | tr -d ' '):$([ -f "$MK14" ] && echo marker):$([ -d "$L141" ] && echo kept)" "0:marker:kept"
+out="$(AF_MERGED="$PR141" af fleet-closeout "$RF14")"; rc=$?
+printf '%s\n' "$out" | sed 's/^/       | /'
+has "AF6e the same refusal reading clean now: the backstop retried the push" "$out" \
+  "fleet-closeout: retry — L1 meta-push retried (the scrub now reads 1 path(s) clean): lane-convert-ready (exit 0) — lane-convert-ready: finalize — finalize-empty: finalized"
+check "AF6f … the landed push removed the marker, and the lane was checked off and removed (exit 0)" \
+  "$rc:$([ -f "$MK14" ] && echo marker || echo none):$(grep -c '^- \[x\] reqs/a.md$' "$RF14" | tr -d ' '):$([ -d "$L141" ] && echo kept || echo removed)" "0:none:1:removed"
+hasnt "AF6g … and no human line was printed" "$out" "fleet-closeout: human — "
+# AF6h the retried push lands but the lane is still not closed out (here closeout-settle gives no verdict, so
+# finalize is skipped and no leftover marker is written): ONE lane-convert-ready per pass — the retry's — and its
+# outcome is reported like the backstop's (`human — … not finalized`), never a second call in the same pass.
+cat > "$T/af6h-helpers.sh" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = closeout-settle ]; then echo settle >> "$T/af6h.settles"; cat >/dev/null; exit 0; fi
+exec bash "$SC/automate-helpers.sh" "\$@"
+EOF
+chmod +x "$T/af6h-helpers.sh"; : > "$T/af6h.settles"
+PARENT6H=automate-2026-10-10-170000; RF6H="$P/.supervisor/automate/$PARENT6H.md"; LR6H="$T/work/primary-lanes/$PARENT6H"
+printf '# Automate Run: %s\n\n## Queue\n- [ ] reqs/a.md\n\n## Progress\n' "$PARENT6H" > "$RF6H"
+PR6H1="https://github.com/o/r/pull/161"
+ae_lane "$RF6H" "$LR6H" 1 ".supervisor/requirements/t/af6h.md" "$PR6H1" awaiting_merge; L6H1="$ABL"
+MK6H="$L6H1/.supervisor/automate/$PARENT6H-L1.meta-push-failed"; BR6H=".supervisor/jobs/done/2026-10-10-$PARENT6H-L1.md"
+printf '%s\n' "2026-12-15T00:00:00Z scrub $BR6H: forge_slug" "meta_sync: scrub $BR6H: forge_slug" > "$MK6H"
+out="$(AF_MERGED="$PR6H1" REMOTE11="$T/remote-af" LOOMWRIGHT_LANES_META_SYNC="$T/meta-f11.sh" LOOMWRIGHT_LANES_HELPERS="$T/af6h-helpers.sh" \
+  LOOMWRIGHT_LANES_TRAIL="$T/ab-spy.sh" LOOMWRIGHT_GH_BIN="$T/af-gh" bash "$S" fleet-closeout "$RF6H" 2>&1)"; rc=$?
+printf '%s\n' "$out" | sed 's/^/       | /'
+check "AF6h a retry that lands on a lane still not closed out: exit 0, marker gone, ONE lane-convert-ready (one settle) this pass" \
+  "$rc:$([ -f "$MK6H" ] && echo marker || echo none):$(awk 'END { print NR }' "$T/af6h.settles")" "0:none:1"
+has "AF6i … the retry line, then the backstop's not-finalized line for it" "$out" \
+  "fleet-closeout: human — L1 not finalized (exit 0): lane-convert-ready: finalize skipped — closeout-settle gave no verdict; re-run lane-convert-ready to settle the close-out again"
+check "AF6j … no backstop line, the lane kept and not checked off" \
+  "$(printf '%s\n' "$out" | grep -c 'fleet-closeout: backstop — ' | tr -d ' '):$([ -d "$L6H1" ] && echo kept):$(grep -c '^- \[ \] reqs/a.md$' "$RF6H" | tr -d ' ')" "0:kept:1"
 
 # AF10-AF13 the parent finalize's edges, on a parent whose only lane is already removed (the table row
 # reads `removed`), so a call goes straight to the wave end. A helpers wrapper in front of the real copy

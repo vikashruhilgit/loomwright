@@ -4,8 +4,8 @@
 # alone may read N/A — not scored):
 #   validation     each `## Validation` entry of the item: PASS only with pasted output (a fenced block)
 #                  in the PR body's matching section, or — for a step the body leaves NOT-RUN — a declared
-#                  `Verdict: PASS for <item-stem> Validation <n>` line + fenced output in a docs/evidence/*.md
-#                  file the PR adds or changes, unlabelled only in a file the PR ADDED (evidence.sh's item
+#                  `Verdict: PASS for <item-stem> Validation <n>` line + fenced output in a
+#                  [<pkg>/]docs/evidence/*.md file the PR adds or changes, unlabelled only in a file the PR ADDED (evidence.sh's item
 #                  scope); mentioned without output, or absent ⇒ NOT-RUN
 #   carried-notes  the brief's carried MEDIUM/LOW Plan Review notes, accounted for in the PR body
 #   scope-fence    `gh pr diff --name-only` ⊆ the item's Touches set as the planner reserved it (`plan-waves
@@ -147,13 +147,13 @@ _lanes_rd_section() {
 #   evidence  files — only with <evdir> (a scratch dir the caller removes): a body PASS / FAIL is final;
 #             a body NOT-RUN row of a READABLE body (never an unreadable body — it might hold a final
 #             FAIL — and never a duplicate-number row) is looked
-#             up in the docs/evidence/*.md files the PR adds or changes (evidence.sh, _lanes_ev_step,
+#             up in the [<pkg>/]docs/evidence/*.md files the PR adds or changes (evidence.sh, _lanes_ev_step,
 #             given the item stem: <item_file>'s basename, `.md` stripped): this item's declared
 #             `Verdict: PASS for <item-stem> Validation <n>` (or an unlabelled `for Validation <n>` in a
 #             file the PR ADDED) + fenced output ⇒ PASS, evidence `declared PASS with fenced output in
 #             <path>`; another item's labelled line is ignored; anything else keeps the body's text and
 #             appends the file's (`; <path>: declared FAIL` ⇒ FAIL, or a NOT-RUN reason + the remedy:
-#             add the labelled verdict line and the fenced output to the step's docs/evidence/ file).
+#             add the labelled verdict line and the fenced output to the step's [<pkg>/]docs/evidence/ file).
 #             LIMIT: two items in different folders with the same stem share a label. Without <evdir>
 #             no file is read and no gh call is made (the waiver lookup, the gate's no-PR pre-check)
 #   unique    an entry whose title (case-insensitive) equals or is contained in another entry's title
@@ -488,7 +488,7 @@ lanes_readiness() {
 # validation-gate <runfile> <item> <pr_url> [--waive <n> --words <text>] (af36-remainder/01) — the
 # READY-park correctness gate: every "Running system" step of the item's `## Validation` section must
 # have pasted evidence in the PR body, or — for a step the body leaves NOT-RUN — a declared `Verdict: PASS
-# for <item-stem> Validation <n>` line + fenced output in a docs/evidence/*.md file the PR adds or changes;
+# for <item-stem> Validation <n>` line + fenced output in a [<pkg>/]docs/evidence/*.md file the PR adds or changes;
 # an unlabelled `for Validation <n>` line counts only in a file the PR ADDED, another item's labelled line
 # never; two items in different folders with the same stem share a label (the shared reader,
 # _lanes_validation_rows, with evidence.sh's file lookup). Takes the run file and
@@ -508,7 +508,7 @@ lanes_readiness() {
 # makes every step NOT-RUN with no evidence-file lookup (a file can never lift a step whose body might
 # say FAIL), so any running-system step reads `unrun`. Callers treat anything but
 # none / ok / waived as unrun. An unrun step's evidence text ends in the remedy (add the labelled verdict
-# line and the fenced output to the step's docs/evidence/ file) — except `PR body unreadable`, which no
+# line and the fenced output to the step's [<pkg>/]docs/evidence/ file) — except `PR body unreadable`, which no
 # file can fix — never "paste into the PR body".
 # Waiver form (--waive <n> --words <text>) — called by the engine ONLY with an interactive owner's
 # answer, never on a can't-ask path — appends ONE `## Progress` line through progress-append:

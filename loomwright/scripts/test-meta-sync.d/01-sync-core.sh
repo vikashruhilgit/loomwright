@@ -183,7 +183,7 @@ check $? "named in the same run: foreign ledger record (ledger_repo)"
 
 echo "== 12. scrub with an EMPTY allowlist =="
 synced_pair
-put B "$RQ/ok-slug.md" "see https://github.com/owner/repo/pull/1"
+put B "$RQ/ok-slug.md" "see https://github.com/evilcorp/secret-repo/pull/1"
 tip="$(br_tip)"
 OUT="$(env -u LOOMWRIGHT_MEMORY_REPO_ALLOWLIST bash "$SCRIPT" push --root "$W/B" 2>&1)"; RC=$?
 { [ "$RC" -eq 2 ] && grep -qF "meta_sync: scrub $RQ/ok-slug.md: forge_slug" < <(printf '%s' "$OUT") && [ "$(br_tip)" = "$tip" ]; }

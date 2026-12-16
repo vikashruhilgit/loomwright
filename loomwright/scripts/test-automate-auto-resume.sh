@@ -58,7 +58,8 @@ EOF
 cat > "$BIN/lanes" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$STUB_REC/lanes.calls"
-echo "$1: launched (stub)"
+echo "${STUB_LANES_OUT:-$1: launched (stub)}"
+exit "${STUB_LANES_RC:-0}"
 EOF
 cat > "$BIN/launcher" <<'EOF'
 #!/usr/bin/env bash
@@ -333,6 +334,56 @@ LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_AUTO_RESUME_ARM=1 bash "$AR" scan --root "$P" 
 check "s1e under host mode the SessionStart scan does nothing (the host scans)" '[ "$(ncalls lanes)" = 0 ]'
 LOOMWRIGHT_AUTO_RESUME_ARM=1 bash "$AR" scan --root "$P" --installed 18.11.11 --detach; wait_for_cmd 10 test -s "$STUB_REC/lanes.calls"
 check "s1f without host mode the detached scan resumes the lane" '[ "$(ncalls lanes)" = 1 ]'
+
+echo "(lc) load_cleared — lane-wait hands a lane HELD at launch back once admission allows (run"
+echo "     automate-2026-12-09-005520, 2026-12-15: five coordinator wakes for L20, none launched it)"
+fixture lc
+lane lc L1 held_for_load null "" "" '{"session_id":"sess-1"}'
+lane lc L2 held_for_load null
+lane lc L3 running null
+out="$(bash "$AR" decide "$RF" --trigger load_cleared 2>&1)"; rc=$?
+check "lc1 load_cleared without --lane is a usage error (exit 2)" '[ "$rc" = 2 ] && grep -q "needs --lane" <<<"$out"'
+out="$(bash "$AR" decide "$RF" --trigger load_cleared --lane L1)"
+check "lc2 a held lane with a recorded session continues" '[ "$out" = "resume L1 continue — L1 was held_for_load and admission allows it now" ]'
+out="$(bash "$AR" decide "$RF" --trigger load_cleared --lane L2)"
+check "lc3 a lane HELD before it ever started is the plain launch (--continue refuses: no recorded session)" \
+  '[ "$out" = "resume L2 launch — L2 was held_for_load and admission allows it now" ]'
+out="$(bash "$AR" decide "$RF" --trigger load_cleared --lane L3)"
+check "lc4 a lane that is not held_for_load (already relaunched) is left alone" '[ "$out" = "hold — L3 is not held_for_load" ]'
+n0="$(prog | grep -c .)"
+out="$(bash "$AR" fire "$RF" --trigger load_cleared --lane L2)"
+check "lc5 fire runs the plain lane-launch under the run's owner command, never --continue" \
+  '[ "$(calls lanes)" = "lane-launch $ROOT/lc/lanes/L2 --owner-command auto-resume load_cleared of run $RUN (started by the owner)" ]'
+check "lc5b … says it launched (exit 0) and writes ONE Progress line" \
+  'grep -q "auto-resume: load_cleared — L2 launch (exit 0)" <<<"$out" && [ "$(prog | grep -c .)" = $((n0 + 1)) ] && grep -q "auto-resume: load_cleared — L2 was held_for_load" < <(prog | tail -n 1)'
+check "lc5c … and never starts a coordinator, and releases the claim" '[ "$(ncalls launcher)" = 0 ] && [ ! -f "$P/.supervisor/automate/$RUN.auto-resume.claim" ]'
+n0="$(prog | grep -c .)"
+out="$(STUB_LANES_RC=4 STUB_LANES_OUT="lane-launch: HELD — L1 — load busy" bash "$AR" fire "$RF" --trigger load_cleared --lane L1)"
+check "lc6 a launch HELD again (exit 4) is quiet: no Progress line" \
+  'grep -q "auto-resume: load_cleared — L1 continue (exit 4) — HELD again, kept held_for_load" <<<"$out" && [ "$(prog | grep -c .)" = "$n0" ]'
+check "lc6b … and it used --continue for the lane with a session" 'grep -q "lane-launch $ROOT/lc/lanes/L1 --owner-command .* --continue$" < <(calls lanes | tail -n 1)'
+n0="$(prog | grep -c .)"
+out="$(STUB_LANES_RC=3 STUB_LANES_OUT="lane-launch: BLOCKED — L1 — no pinnable permission regime — need the owner" bash "$AR" fire "$RF" --trigger load_cleared --lane L1)"
+check "lc6c a refusal that is not HELD is recorded (one Progress line)" '[ "$(prog | grep -c .)" = $((n0 + 1)) ] && grep -q "BLOCKED" < <(prog | tail -n 1)'
+jq '(.lanes[] | select(.lane == "L3") | .questions) = [{"id":"toolu_q","question":"x?"}] | (.lanes[] | select(.lane == "L3") | .state) = "awaiting_input"' \
+  "$ROOT/lc/status.json" > "$ROOT/lc/s.t" && mv "$ROOT/lc/s.t" "$ROOT/lc/status.json"
+out="$(bash "$AR" decide "$RF" --trigger load_cleared --lane L2)"
+check "lc7 a question open in ANOTHER lane does not stop it (it starts a lane, never a coordinator)" '[ "$out" = "resume L2 launch — L2 was held_for_load and admission allows it now" ]'
+printf 'held | owner | since 2026-12-15T00:00:00Z\n' > "$P/.supervisor/automate/$RUN.L2.hold"
+out="$(bash "$AR" decide "$RF" --trigger load_cleared --lane L2)"
+check "lc8 a lane the owner held stays held" '[ "$out" = "hold — L2 is held by the owner" ]'
+rm -f "$P/.supervisor/automate/$RUN.L2.hold"
+bash "$AR" set "$RF" auto_resume off >/dev/null
+out="$(bash "$AR" decide "$RF" --trigger load_cleared --lane L2)"
+check "lc9 the owner's auto_resume off stops it (lane-wait then reports the relaunch instead)" \
+  '[ "$out" = "hold — the owner stopped auto-resume for this run (auto_resume: off)" ]'
+bash "$AR" set "$RF" auto_resume on >/dev/null
+sed -i.bak 's/^## Status: running/## Status: paused/' "$RF"; rm -f "$RF.bak"
+out="$(bash "$AR" decide "$RF" --trigger load_cleared --lane L2)"
+check "lc10 a run that is not running starts nothing" '[ "$out" = "hold — run status is paused, not running" ]'
+sed -i.bak 's/^## Status: paused/## Status: running/' "$RF"; rm -f "$RF.bak"
+out="$(bash "$AR" decide "$RF" --trigger answer --lane L2 2>&1)"; rc=$?
+check "lc11 --lane stays refused for the run-wide triggers" '[ "$rc" = 2 ]'
 
 echo "(c1) contracts"
 enum="$(sed -n 's/.*cause enum \([a-z_|]*\).*/\1/p' "$SCRIPT_DIR/automate-helpers.d/runfile.sh" | head -n 1)"

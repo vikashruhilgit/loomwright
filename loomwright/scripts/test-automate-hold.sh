@@ -226,8 +226,8 @@ check "f3 an unreadable rule file reads as no rule" '[ "$out" = "hold: no rule" 
 echo "(g) decide on a held run"
 fixture g parallel; lane g L1 answer_pending
 bash "$SUT" hold "$RF" --reason busy "${OWN[@]}" >/dev/null
-for t in install answer wave_closed hold_released; do
-  case "$t" in install) x=(--installed 99.0.0) ;; wave_closed) x=(--pr https://github.com/o/r/pull/1) ;; *) x=() ;; esac
+for t in install answer wave_closed hold_released load_cleared; do
+  case "$t" in install) x=(--installed 99.0.0) ;; wave_closed) x=(--pr https://github.com/o/r/pull/1) ;; load_cleared) x=(--lane L1) ;; *) x=() ;; esac
   out="$(bash "$AR" decide "$RF" --trigger "$t" "${x[@]}")"
   check "g-$t decide prints hold — run held by owner since …" 'grep -qE "^hold — run held by owner since [0-9TZ:-]+$" <<<"$out" && [ "$(grep -c . <<<"$out")" = 1 ]'
 done

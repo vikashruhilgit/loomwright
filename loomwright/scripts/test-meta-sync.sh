@@ -271,6 +271,12 @@
 #      there (its own meta-base), the primary's managed files and .git/meta-base untouched; a
 #      dangling run-root link falls back to the worktree's own toplevel (one stderr line, status
 #      still exit 0); the primary-checkout twin pulls into the primary, as at base
+#  95. forge-slug placeholders: under an allowlist WITHOUT owner/repo, the fixed placeholder pairs
+#      (owner/repo as an AC's fixture origin — the 2026-12-15 L16 brief — org/repo, user/repo,
+#      example/repo, your-org/your-repo in URL, scp-remote and repo-field contexts) scan clean and
+#      a done brief quoting one pushes; evilcorp/secret-repo, owner/secret-repo, evilcorp/repo,
+#      owner/repo-internal and example/payroll still hit; mutation controls: an empty placeholder
+#      set and a skip on the placeholder owner alone each turn it red
 #  SG. standalone guard (issue #994) — SG1 static: no part opens a ( / $( cd "…" group that runs on
 #      after a failed cd (end of line, `;`, or `&&` with a `;` before the group's `)`), with a
 #      planted-shape control; SG2: each part's first command is the exact guard, and each, run on its

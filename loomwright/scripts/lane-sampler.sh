@@ -13,11 +13,22 @@
 #          time no longer matches the one read at startup — a recycled pid is not the parent).
 #          Registers itself once at start (proc-registry.sh register, kind lane, --owner-pid the
 #          coordinator; fail-safe) so the registry's unregistered-process scan does not count it.
+#        lane-sampler.sh --run-scoped --parent-run-id <id> [--root <primary>] [--interval S] …
+#          the same loop with NO coordinator pid: for a coordinator a host wakes as a fresh session per
+#          step (Studio), whose pid is dead by the time a wave runs. It samples while the run's lane
+#          table holds a LIVE lane — state held_for_load, or a recorded pid that still runs with the
+#          recorded pid start time — and stops (reason=no_live_lane) once none does. ONE per run: it
+#          holds <id>.sampler (`<pid>\t<start time>`); a start while a live holder has it prints
+#          `lane-sampler: already running (pid <p>)` and exits 0, so every launch may ensure it.
+#          `automate-lanes.sh lane-launch` starts it after each spawn of an N > 1 lane. Registers
+#          itself with no --owner-pid. --parent-pid and --run-scoped are exclusive.
 #        lane-sampler.sh --once --parent-run-id <id> [--root <primary>]
 #          print one sample line (sampler_line) on stdout; no append, no guard, no notification.
 #        lane-sampler.sh --help   this header
 #
 # FILES            (all under <root>/.supervisor/automate/, <id> = the parent run id)
+#                  <id>.sampler          --run-scoped only: the one sampler's `<pid>\t<start time>`;
+#                                        removed by that sampler on exit.
 #                  <id>.lanes            INPUT, the coordinator's lane table (TSV: lane, path, item,
 #                                        run_id, pid, pid start time, session_id, state,
 #                                        last_launch_utc, blocked_reason). Lanes come from here only;
@@ -78,6 +89,7 @@
 #                  LOOMWRIGHT_LANE_SAMPLER_NOTIFIER_DIR the dir holding the two notifiers;
 #                  LOOMWRIGHT_LANE_KEEPAWAKE_PROC the keep-awake process name (empty ⇒ na).
 #                  LOOMWRIGHT_LANE_SAMPLER_INTERVAL is the default --interval (10).
+#                  LOOMWRIGHT_LANE_SAMPLER_LOCK_TRIES: --run-scoped slot-lock tries, 0.1 s apart (default 50).
 #
 # Honest limits: (1) load average is not per process, so the non-lane LOAD share is a proxy — the
 # share of `ps` %CPU (a decaying average on macOS, a lifetime average on Linux procps). (2) a
@@ -112,6 +124,7 @@ NOTIFIER_DIR="${LOOMWRIGHT_LANE_SAMPLER_NOTIFIER_DIR:-$HERE}"
 if [ "${LOOMWRIGHT_LANE_KEEPAWAKE_PROC+set}" = set ]; then KEEPAWAKE="$LOOMWRIGHT_LANE_KEEPAWAKE_PROC"
 elif [ "$OS" = darwin ]; then KEEPAWAKE=caffeinate; else KEEPAWAKE=""; fi
 MEM_FREE_MB="${LOOMWRIGHT_LANE_MEM_FREE_MB:-512}"; is_uint "$MEM_FREE_MB" || MEM_FREE_MB=512
+LOCK_TRIES="${LOOMWRIGHT_LANE_SAMPLER_LOCK_TRIES:-50}"; is_uint "$LOCK_TRIES" && [ "$LOCK_TRIES" -gt 0 ] || LOCK_TRIES=50
 MEM_SAMPLES="${LOOMWRIGHT_LANE_MEM_SAMPLES:-3}"; is_uint "$MEM_SAMPLES" && [ "$MEM_SAMPLES" -gt 0 ] || MEM_SAMPLES=3
 
 # ---- readers (each prints a value or `unknown`; never fails) -------------------------------------
@@ -258,6 +271,61 @@ parent_alive() {
   [ "$("$PS" -o lstart= -p "$PARENT_PID" 2>/dev/null)" = "$PARENT_START" ]
 }
 
+# lstart_of <pid> — the pid's start time as the lane table records it (runs of spaces squeezed, trimmed).
+lstart_of() { "$PS" -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//'; }
+
+# run_live — --run-scoped: 0 while the lane table holds a live lane: state held_for_load (it waits for
+# admission; the memory guard decides it), or a recorded pid (col 5) that runs with the recorded start
+# time (col 6). Columns: lane, path, item, run_id, pid, pid_start, session_id, state, … (FILES above).
+run_live() {
+  local lane path item rid pid st sid state rest
+  [ -f "$LANES" ] || return 1
+  while IFS="$(printf '\t')" read -r lane path item rid pid st sid state rest || [ -n "${lane:-}" ]; do
+    case "$lane" in ''|'#'*|lane) continue ;; esac
+    case "${state:-}" in removed|abandoned) continue ;; held_for_load) return 0 ;; esac
+    is_uint "${pid:-}" && [ "$pid" -gt 0 ] || continue
+    kill -0 "$pid" 2>/dev/null || continue
+    [ "$(lstart_of "$pid")" = "$st" ] && return 0
+  done < "$LANES"
+  return 1
+}
+
+# alive — the loop's keep-going test: the coordinator pid (--parent-pid) or a live lane (--run-scoped).
+alive() { if [ "$SCOPED" -eq 1 ]; then run_live; else parent_alive; fi; }
+
+# claim_slot — --run-scoped: take <id>.sampler unless a live sampler holds it (same pid start time, a
+# lane-sampler command line). 0 = this process holds it; 1 = another runs (printed). Under an O_EXCL lock file; a
+# lock left over a minute by a killed start is stale and taken over once.
+claim_slot() {
+  local lk="$SLOT.lock" i=0 hp hs
+  mkdir -p "$AD" 2>/dev/null   # mkdir-ok: the automate dir itself, not a lock
+  while ! ( set -C; : > "$lk" ) 2>/dev/null; do
+    i=$((i + 1))
+    if [ "$i" -ge "$LOCK_TRIES" ]; then
+      [ -n "$(find "$lk" -mmin +1 2>/dev/null)" ] && { rm -f "$lk" 2>/dev/null; i=0; continue; }
+      note "slot lock $lk busy — not sampling"; return 1
+    fi
+    sleep 0.1
+  done
+  if [ -f "$SLOT" ]; then
+    IFS="$(printf '\t')" read -r hp hs < "$SLOT" 2>/dev/null
+    if is_uint "${hp:-}" && [ "$hp" != "$$" ] && kill -0 "$hp" 2>/dev/null && [ "$(lstart_of "$hp")" = "${hs:-}" ] &&
+       grep -q 'lane-sampler' < <("$PS" -o command= -p "$hp" 2>/dev/null); then
+      rm -f "$lk" 2>/dev/null; echo "lane-sampler: already running (pid $hp)"; return 1
+    fi
+  fi
+  printf '%s\t%s\n' "$$" "$(lstart_of "$$")" > "$SLOT.tmp.$$" 2>/dev/null && mv -f "$SLOT.tmp.$$" "$SLOT" 2>/dev/null
+  rm -f "$SLOT.tmp.$$" "$lk" 2>/dev/null
+  return 0
+}
+
+# release_slot — on exit, remove <id>.sampler only when it names this process.
+release_slot() {
+  [ "$SCOPED" -eq 1 ] && [ -n "${SLOT:-}" ] && [ -f "$SLOT" ] || return 0
+  [ "$(cut -f1 "$SLOT" 2>/dev/null | head -n 1)" = "$$" ] && rm -f "$SLOT" 2>/dev/null
+  return 0
+}
+
 write_trip() {   # write_trip <sample line> — atomic, same dir.
   local t="$TRIP.tmp.$$"
   mkdir -p "$(dirname "$TRIP")" 2>/dev/null
@@ -284,8 +352,9 @@ sampler_loop() {
   local n=0 line sw fr ls ka tripped=0 pstreak=0 cstreak=0 prev_sw="" load_level=0 prev_ka="" guard nl
   [ -f "$TRIP" ] && { tripped=1; adopt_trip; }
   mkdir -p "$(dirname "$FLEET")" 2>/dev/null
-  note "start $(utc) pid=$$ parent=$PARENT_PID log=$FLEET"
-  while parent_alive; do
+  if [ "$SCOPED" -eq 1 ]; then note "start $(utc) pid=$$ run-scoped log=$FLEET"
+  else note "start $(utc) pid=$$ parent=$PARENT_PID log=$FLEET"; fi
+  while alive; do
     line="$(sampler_line)"
     sw="$(fld swap_used_mb "$line")"; fr="$(fld free_mb "$line")"
     ls="$(fld load_state "$line")"; ka="$(fld keep_awake "$line")"
@@ -333,15 +402,15 @@ sampler_loop() {
     n=$((n + 1))
     if [ "$MAX_SAMPLES" -gt 0 ] && [ "$n" -ge "$MAX_SAMPLES" ]; then note "stop $(utc) reason=max_samples"; return 0; fi
     local s=0
-    while [ "$s" -lt "$INTERVAL" ]; do parent_alive || break; sleep 1; s=$((s + 1)); done
+    while [ "$s" -lt "$INTERVAL" ]; do alive || break; sleep 1; s=$((s + 1)); done
   done
-  note "stop $(utc) reason=parent_gone"
+  if [ "$SCOPED" -eq 1 ]; then note "stop $(utc) reason=no_live_lane"; else note "stop $(utc) reason=parent_gone"; fi
   return 0
 }
 
 # ---- CLI -----------------------------------------------------------------------------------------
 
-RUN_ID=""; PARENT_PID=""; ROOT=""; INTERVAL="${LOOMWRIGHT_LANE_SAMPLER_INTERVAL:-10}"; MAX_SAMPLES=0; FLEET=""; ONCE=0
+RUN_ID=""; PARENT_PID=""; ROOT=""; INTERVAL="${LOOMWRIGHT_LANE_SAMPLER_INTERVAL:-10}"; MAX_SAMPLES=0; FLEET=""; ONCE=0; SCOPED=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -h|--help) awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"; exit 0 ;;
@@ -352,6 +421,7 @@ while [ "$#" -gt 0 ]; do
     --max-samples) [ "$#" -ge 2 ] || usage_die "--max-samples needs a value"; MAX_SAMPLES="$2"; shift 2 ;;
     --fleet-log) [ "$#" -ge 2 ] || usage_die "--fleet-log needs a value"; FLEET="$2"; shift 2 ;;
     --once) ONCE=1; shift ;;
+    --run-scoped) SCOPED=1; shift ;;
     *) usage_die "unknown argument: $1" ;;
   esac
 done
@@ -359,21 +429,34 @@ done
 case "$RUN_ID" in */*|.*) usage_die "--parent-run-id must be a plain run id, got '$RUN_ID'" ;; esac
 is_uint "$INTERVAL" || usage_die "--interval must be a whole number of seconds, got '$INTERVAL'"
 is_uint "$MAX_SAMPLES" || usage_die "--max-samples must be a whole number, got '$MAX_SAMPLES'"
-if [ "$ONCE" -eq 0 ]; then
-  is_uint "$PARENT_PID" && [ "$PARENT_PID" -gt 0 ] || usage_die "--parent-pid is required (the coordinator pid)"
+if [ "$SCOPED" -eq 1 ]; then
+  [ -z "$PARENT_PID" ] || usage_die "--run-scoped takes no --parent-pid (it follows the lane table, not a coordinator)"
+  [ "$ONCE" -eq 0 ] || usage_die "--run-scoped and --once are exclusive"
+elif [ "$ONCE" -eq 0 ]; then
+  is_uint "$PARENT_PID" && [ "$PARENT_PID" -gt 0 ] || usage_die "--parent-pid is required (the coordinator pid), or --run-scoped"
 fi
 [ -n "$ROOT" ] || ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 AD="$ROOT/.supervisor/automate"
 LANES="$AD/$RUN_ID.lanes"
 TRIP="$AD/$RUN_ID.memory-pressure"
 [ -n "$FLEET" ] || FLEET="$AD/$RUN_ID.fleet.log"
+SLOT="$AD/$RUN_ID.sampler"
 
 TMPD="$(mktemp -d "${TMPDIR:-/tmp}/lane-sampler.XXXXXX" 2>/dev/null)" || { note "cannot create a temp dir — not sampling"; exit 0; }
-trap 'rm -rf "$TMPD"' EXIT
+trap 'release_slot; rm -rf "$TMPD"' EXIT
 # A stopped sampler (reaped, or killed with its coordinator) holds no lane: its trip file goes with it.
 trap 'release_trip; exit 0' TERM INT HUP
 
 if [ "$ONCE" -eq 1 ]; then sampler_line; exit 0; fi
+if [ "$SCOPED" -eq 1 ]; then
+  run_live || { note "no live lane in $LANES — not sampling"; exit 0; }
+  claim_slot || exit 0
+  bash "$HERE/proc-registry.sh" register --pid "$$" --kind lane --repo "$ROOT" \
+    --run-id "$RUN_ID" --purpose "lane-sampler.sh --run-scoped of wave $RUN_ID (exits by itself when no lane is live)" \
+    --stop-hint "kill -TERM $$" </dev/null >/dev/null 2>&1 || :
+  sampler_loop
+  exit 0
+fi
 PARENT_START="$("$PS" -o lstart= -p "$PARENT_PID" 2>/dev/null)"
 # Register this long-lived process (proc-registry.sh header) so `summary --scan` never counts the wanted
 # sampler as an unregistered look-alike. Owned by the coordinator: orphaned the moment it dies (the

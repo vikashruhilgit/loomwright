@@ -41,6 +41,9 @@
 #   AE lane-convert-ready finalizes a closed-out lane in branch mode (A1); mode off skips finalize
 #   AF fleet-closeout: stepwise, idempotent wave close (A2) — backstop, check-off, sync, removal, lanes dir,
 #     leaks, main health, lock release; gone / meta-push-failed are the human's; a failed pull stops it;
+#     AF6c-AF6g a meta-push-failed marker from a scrub refusal that now re-scans clean is retried through the
+#     backstop (marker gone, lane closed out and removed); a path still hitting stays the human's; AF6h-AF6j a
+#     retry that lands on a lane still not closed out runs lane-convert-ready ONCE that pass (not-finalized line);
 #     AF3m-AF12 the Queue-empty parent finalize (done + wave line cleared + one trail-pr, skipped on a
 #     re-run, never with an item left, FAILED write still releases the lock, mode off unstages) + mutation
 #   AH lane-wait: the coordinator's lane watcher — events, seen ledger (prune / keep), timeout, idle,
@@ -96,8 +99,8 @@
 #     inherited (names from `pr-claim.sh seams`, the stub's CLAIMENV / STUB_ENV_NAMES lines), a lane's gate park
 #     run in the lane's env + one mutation per launcher
 #   EV the Validation reader's evidence files (automate-lanes.d/evidence.sh): a step a READABLE PR body leaves NOT-RUN
-#     reads PASS only from the item's declared `Verdict: PASS for <item-stem> Validation <n>` line (unlabelled: only in a file the PR ADDED) + fenced output in a docs/evidence/*.md
-#     file the PR adds or changes (read at its head); FAIL words in output never decide a declared step; a body
+#     reads PASS only from the item's declared `Verdict: PASS for <item-stem> Validation <n>` line (unlabelled: only in a file the PR ADDED) + fenced output in a [<pkg>/]docs/evidence/*.md
+#     file the PR adds or changes (read at its head; <pkg> one top-level dir, EV15); FAIL words in output never decide a declared step; a body
 #     PASS / FAIL is final with no extra gh call; lane-readiness reads the same rows; unchanged / undeclared /
 #     not-a-pass / no-output files; every unreadable read fails CLOSED with the reason (an unreadable body is never
 #     looked up: a file cannot lift a step the body might FAIL); the remedy names the
@@ -150,6 +153,8 @@
 #     session reaches its step; a state whose session id is that phase session's is the item's; the PR from `gh pr list
 #     --head <branch>` (the state's branch, else the clone's non-default branch) is a dated Heal start when created at or
 #     after the pick — cached, fail SAFE, never a PR from before the pick — two mutation controls
+#   RS lane-launch starts the fleet sampler (19-run-sampler, run automate-2026-12-09-005520 wave 7): every N > 1 spawn
+#     runs `lane-sampler.sh --run-scoped` with no coordinator pid; a single lane and an empty seam start none
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -163,8 +168,8 @@ S="$HERE/automate-lanes.sh"
 # sources first; 03 and 05 were split so only the sections that read 01-create-to-wait's lanes (03b, 05's AJ)
 # stay in its group, and the rest run in groups 3-6 (03c split off 03 for the same reason).
 # usage: test-automate-lanes.sh [--group <g> | --all]
-TAL_PARTS="01-create-to-wait 02-readiness-to-convert 03-fixes-to-finalize 03b-feed-and-policy 03c-closeout-sidecars 04-fleet-closeout-to-optout 05-timeline-and-gate 05b-validation-gate 06-phase-sessions 07-evidence-files 08-scope-regate 09-status-json 10-mcp-connectors 11-lane-host-state 12-lane-host-state-stable 13-owner-note 14-scope-question 15-closeout-settle 16-typed-answer 17-live-step-pr 18-per-pr-mode"
-TAL_GROUPS="1=01-create-to-wait,02-readiness-to-convert,03b-feed-and-policy,05-timeline-and-gate 2=08-scope-regate,13-owner-note,14-scope-question 3=03-fixes-to-finalize 4=04-fleet-closeout-to-optout,06-phase-sessions 5=05b-validation-gate,07-evidence-files,09-status-json,10-mcp-connectors,11-lane-host-state,12-lane-host-state-stable 6=03c-closeout-sidecars,15-closeout-settle,16-typed-answer,17-live-step-pr,18-per-pr-mode"
+TAL_PARTS="01-create-to-wait 02-readiness-to-convert 03-fixes-to-finalize 03b-feed-and-policy 03c-closeout-sidecars 04-fleet-closeout-to-optout 05-timeline-and-gate 05b-validation-gate 06-phase-sessions 07-evidence-files 08-scope-regate 09-status-json 10-mcp-connectors 11-lane-host-state 12-lane-host-state-stable 13-owner-note 14-scope-question 15-closeout-settle 16-typed-answer 17-live-step-pr 18-per-pr-mode 19-run-sampler"
+TAL_GROUPS="1=01-create-to-wait,02-readiness-to-convert,03b-feed-and-policy,05-timeline-and-gate 2=08-scope-regate,13-owner-note,14-scope-question 3=03-fixes-to-finalize 4=04-fleet-closeout-to-optout,06-phase-sessions 5=05b-validation-gate,07-evidence-files,09-status-json,10-mcp-connectors,11-lane-host-state,12-lane-host-state-stable 6=03c-closeout-sidecars,15-closeout-settle,16-typed-answer,17-live-step-pr,18-per-pr-mode,19-run-sampler"
 . "$HERE/part-groups-lib.sh"
 pg_select "$HERE/test-automate-lanes.sh" "$TAL_PARTS" "$TAL_GROUPS" "$@" || exit 1
 set --
@@ -373,6 +378,7 @@ pg_want 15-closeout-settle && tal_part 15-closeout-settle && . "$HERE/test-autom
 pg_want 16-typed-answer && tal_part 16-typed-answer && . "$HERE/test-automate-lanes.d/16-typed-answer.sh"
 pg_want 17-live-step-pr && tal_part 17-live-step-pr && . "$HERE/test-automate-lanes.d/17-live-step-pr.sh"
 pg_want 18-per-pr-mode && tal_part 18-per-pr-mode && . "$HERE/test-automate-lanes.d/18-per-pr-mode.sh"
+pg_want 19-run-sampler && tal_part 19-run-sampler && . "$HERE/test-automate-lanes.d/19-run-sampler.sh"
 pg_tick
 echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]
