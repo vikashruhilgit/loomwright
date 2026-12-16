@@ -328,6 +328,7 @@ This file lists every branch and rule the `/automate` engine prose states — th
 | AL-289 | skills/automate-loop/per-item-loop.md | q: **Classified hit (`reason: "rate_limit"`):** | main-scope `agent_lifecycle` failed row with `reason: rate_limit` after this item's `picked` line | `current-set --status rate_limit --pause-reason rate_limit`, `paused`, one Progress line, release the lock, no `trail-pr`, STOP exit 0; no DRAIN/GATE, no retry | deterministic | script:automate-next-step.sh rate-limit | script:automate-helpers.sh current-set | test-automate-next-step.sh |
 | AL-290 | skills/automate-loop/per-item-loop.md | q: **Unknown hit with a `429` hint (fallback, `reason: "unknown"`):** | `reason: unknown` and the same session's `STOP_FAILURE` line carries a `429` | write a separate `reason_hint: rate_limit`, never into `reason`/status; park the same as a classified rate limit | deterministic | script:automate-next-step.sh rate-limit | - | test-automate-next-step.sh |
 | AL-291 | skills/automate-loop/per-item-loop.md | q: **Every other classified reason — UNCHANGED.** | any other failure reason, or `unknown` without a 429 hint | take the existing failure path unchanged | rule | script:automate-next-step.sh rate-limit | - | GAP |
+| AL-661 | skills/automate-loop/per-item-loop.md | h: ### Tier routing (`- tiering: on` runs only) | a picked item in a run whose `## Run Config` carries `- tiering: on` (never a lane) | `automate-helpers.sh tier` decides the tier; the driver records it in `## Current` and one `tier:` line; standard ⇒ `plan`; risky ⇒ `plan` with `--red-team` on the Supervisor phase; trivial ⇒ `tier-brief` writes the brief and goes straight to `run` (a failure ⇒ `tier: trivial → standard (<why>)` and `plan`); a `tier_exceeded` Supervisor report ⇒ the pinned no-PR line, back to the base and `plan` once a pass | deterministic | script:automate-next-step.sh tier | script:automate-helpers.sh tier | test-automate-next-step.sh |
 | AL-292 | skills/automate-loop/per-item-loop.md | h: ### Termination (two exits) | the loop ends | Queue resolved ⇒ `done`; limit reached ⇒ `paused`/`limit_reached` | deterministic | script:automate-next-step.sh terminate | script:automate-helpers.sh remaining | test-automate-helpers.sh |
 | AL-293 | skills/automate-loop/per-item-loop.md | q: **Queue fully resolved** (no `- [ ]` left) | no unchecked item left | `## Status: done`, `remaining: 0`, `/loop` stops | deterministic | script:automate-next-step.sh terminate | script:automate-helpers.sh remaining | test-automate-helpers.sh |
 | AL-294 | skills/automate-loop/per-item-loop.md | q: **`limit` items processed** with the queue NOT empty | limit reached with items left | `paused`, `limit_reached`, report remaining, stop | deterministic | script:automate-next-step.sh terminate | script:automate-helpers.sh remaining | test-automate-helpers.sh |
@@ -833,8 +834,8 @@ This file lists every branch and rule the `/automate` engine prose states — th
 150. AL-607 — story/rationale, no test; why the parallel intake lint is information only
 
 ## Counts
-- rows: 658
-- deterministic: 459
+- rows: 659
+- deterministic: 460
 - judgment: 14
 - rule: 140
 - story: 45

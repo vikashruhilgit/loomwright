@@ -335,6 +335,17 @@ _lanes_is_declared() {
   done < "$2"
   return 1
 }
+# _lanes_fence_outside <changed files> <declared set file> — THE scope fence's per-path rule, one copy for
+# lane-readiness's fence below and scope.sh's scope-diff: prints each changed path (one per line, input order)
+# that is not under changelog.d/ and not _lanes_is_declared against <declared set file>.
+_lanes_fence_outside() {
+  local f
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    case "$f" in changelog.d/*) continue ;; esac
+    _lanes_is_declared "$f" "$2" || printf '%s\n' "$f"
+  done < "$1"
+}
 
 lanes_readiness() {
   local target="${1:-}" dir
@@ -402,12 +413,7 @@ lanes_readiness() {
   if [ -z "$pr" ] || ! "$LANES_GH" pr diff "$pr" --name-only > "$tmp/files" 2>/dev/null; then
     fworst=NOT-RUN; if [ -n "$pr" ]; then fline="scope-fence: NOT-RUN — gh pr diff unreadable ($pr)"; else fline="scope-fence: NOT-RUN — gh pr diff unreadable: no PR recorded"; fi
   else
-    while IFS= read -r f; do
-      [ -n "$f" ] || continue
-      case "$f" in changelog.d/*) continue ;; esac
-      _lanes_is_declared "$f" "$tmp/declared" || outside="$outside$f
-"
-    done < "$tmp/files"
+    outside="$(_lanes_fence_outside "$tmp/files" "$tmp/declared")"
     if [ -z "$outside" ]; then fworst=PASS; fline="scope-fence: PASS — $(grep -c . "$tmp/files" | tr -d ' ') file(s) within the declared files + changelog.d/$tnote"
     else fworst=FAIL; fline="scope-fence: FAIL — file(s) outside the declared files + changelog.d/$tnote"; frows="$(printf '%s' "$outside" | sed '/^$/d; s/^/  - /')"; fi
   fi

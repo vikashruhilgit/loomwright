@@ -56,6 +56,8 @@ Read by the Supervisor at Phase 4 FINALIZE entry only. A citation of `skills/asy
    ```
    A no-op (exit 0) unless the project has a fold-capable `scripts/bump-version.sh` and this branch already carries a bump with a `changelog.d/` fragment still pending; then it re-folds every fragment into that ONE bump and commits it (HEAD moves, so it runs before `write-marker`). It then runs `bump-version.sh --check`, so a hand-edited version file or CHANGELOG.md also exits non-zero. Non-zero ⇒ abort FINALIZE before the push, like a failed pre-merge gate: no push, no PR, log its printed reason, `SUPERVISOR_RESULT.status: failed` with `error: "release_refold_refused"`, run lock released on this abort exit.
 
+   **Tier scope (a trivial brief only):** when the brief's `## Configuration` carries `- **Tier:** trivial`, the driver's `finalize-marker` step runs `automate-helpers.sh tier-scope <its Source requirement> --base origin/<BASE_BRANCH>` BEFORE `write-marker`. Anything but `tier-scope: ok (…)` aborts like step 5.5: no marker, no push, no PR, the job brief to `failed/`, `SUPERVISOR_RESULT.status: failed` with `error: "tier_exceeded: <why>"`; `/automate` then re-plans the item as standard.
+
 6. **Push and create PR (against `BASE_BRANCH` — the base Phase 0 resolved):**
    ```bash
    git push -u origin feature/{task_id}-{desc}

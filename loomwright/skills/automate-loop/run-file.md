@@ -15,6 +15,8 @@
 - max_tokens: <N|absent>          # ONLY present when --max-tokens was passed; opt-in, PERSISTED (unlike --notify) so a bare --resume still enforces it
 - parallel: <N|absent>            # present on any --parallel parent run, 1 included (N = 1 = single-lane mode, §14); absent on every sequential run and inside every lane
 - auto_gates: off                 # ONLY present when --no-auto-gates or config.json {"auto_gates": false} turned the `auto` gate tier off; PERSISTED so a bare --resume keeps it; lane-create carries it into lane.json as auto_gates: false
+- tiering: on|off                 # a NEW sequential run only: on, or off when .supervisor/config.json has "tiering" present and not true; absent on every earlier run, a --parallel N>1 coordinator and every lane (no tier step: the route as before); per-item-loop.md "Tier routing"
+- tier: trivial|standard|risky    # ONLY when --tier was passed (sequential runs); PERSISTED like max_tokens; passed to automate-helpers.sh tier as --override (a risky verdict is never lowered)
 - cheap: true                     # ONLY present while --cheap is on (written with --cheap, removed by --no-cheap); PERSISTED so a bare --resume keeps the Sonnet profile; any other value reads as off; never inside a lane (lane.json is its record) nor on a --parallel coordinator's run (re-pass --cheap on its --resume)
 - claim_holder: <holder>          # ONLY present in the PR-claim scope (per-item-loop.md "The PR claim"): the run's ONE claim holder, written once by the first PICK, never regenerated (a lane's line is its own holder)
 - coordinator_holder: present|absent   # ONLY with claim_holder and fresh phases: whether this coordinator session's env carries the holder, refreshed at each PICK; absent ⇒ no fix-now
@@ -28,6 +30,7 @@
 - item: <path> | status: running|awaiting_merge|ready_for_release|escalated|failed|rate_limit|drain_died|done | pr: <url> | branch: <name>
 - pause_reason: awaiting_merge|ready_for_release|awaiting_go|escalated|limit_reached|resume_ambiguous|rate_limit|drain_died|token_ceiling|run_lock_held|meta_unreachable|trail_pr_open|closeout_leftover|scope_hold|claimed|claim_unreadable|budget_deferred|live_lane|phase_relay_unavailable|no_pr_stop|load_hold|null
 - budget_resume_at: <ISO-8601|null> | binding: <binding|null>     # ONLY at a `budget_deferred` park (current-set --resume-at/--binding); any other pause_reason removes it
+- tier: trivial|standard|risky | tier_reasons: <reasons>     # ONLY in a `- tiering: on` run: the tier step's verdict for the item (rewritten to standard by a `tier: trivial → standard` re-route)
 - wave: <k> | items: <i1>, <i2>     # present ONLY on a --parallel N>1 parent run; written only by `current-wave` (§14)
 - owned_drain_started: <ts> | owned_drain_result: READY|ESCALATED|died|superseded_by_merge | suppressed_default_dispatch: true     # each value's meaning: docs/result-schemas/automate-run.md §"`## Current` fields" (`sub_floor_converged` READY is NOT merge-eligible, §10 cond 1)
 - escalation_cause: check_pending|check_red_unrelated|check_red|findings|validation_unrun|push_failed|other | check: <c|null> | run_id: <id|null> | attempt: <n|null> | sha: <sha|null>     # present ONLY at an `escalated` park; written only by `current-escalation`

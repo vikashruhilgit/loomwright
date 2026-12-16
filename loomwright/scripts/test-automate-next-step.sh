@@ -287,8 +287,8 @@ TAB="$(printf '\t')"
 # usage: test-automate-next-step.sh [--group <g> | --all | --part <part>]
 # --part <part> runs ONE part after the shared setup — what a part file run directly does (it re-enters this
 # runner for itself), so `bash test-automate-next-step.d/<part>.sh` (a pin-mutation run) is a real test run.
-TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 05b-fresh-relaunch 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 13b-merge-parked-pins 14-cheap-persist 15-source-requirement 16-pr-claim 17-usage-budget 18-same-session 19-budget-record 20-push-retry 21-held-lane-requirement-drift 21-load-hold 22-closeout-settle 23-automation-profile 24-died-phase-resume 25-base-repass"
-TNS_GROUPS="1=01-golden-idem-gates,06-running-system,07-doc-mirror 2=02-branches,22-closeout-settle 3=03-run-drain 4=04-pick-resume,21-load-hold 5=05-fresh-phases 6=05b-fresh-relaunch 7=08-coordinator-model,10-mutants-pick-fresh 8=09-mutants-tail 9=11-mutants-cm,12-dismissed-batch 10=13-merge-parked,14-cheap-persist,21-held-lane-requirement-drift 11=13b-merge-parked-pins,15-source-requirement 12=16-pr-claim,17-usage-budget 13=18-same-session,19-budget-record,24-died-phase-resume 14=20-push-retry,23-automation-profile,25-base-repass"
+TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 05b-fresh-relaunch 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 13b-merge-parked-pins 14-cheap-persist 15-source-requirement 16-pr-claim 17-usage-budget 18-same-session 19-budget-record 19-tier-route 20-push-retry 21-held-lane-requirement-drift 21-load-hold 22-closeout-settle 23-automation-profile 24-died-phase-resume 25-base-repass"
+TNS_GROUPS="1=01-golden-idem-gates,06-running-system,07-doc-mirror 2=02-branches,22-closeout-settle 3=03-run-drain 4=04-pick-resume,21-load-hold 5=05-fresh-phases 6=05b-fresh-relaunch 7=08-coordinator-model,10-mutants-pick-fresh 8=09-mutants-tail 9=11-mutants-cm,12-dismissed-batch 10=13-merge-parked,14-cheap-persist,21-held-lane-requirement-drift 11=13b-merge-parked-pins,15-source-requirement 12=16-pr-claim,17-usage-budget,19-tier-route 13=18-same-session,19-budget-record,24-died-phase-resume 14=20-push-retry,23-automation-profile,25-base-repass"
 . "$HERE/part-groups-lib.sh"
 if [ "${1:-}" = --part ]; then
   case " $TNS_PARTS " in *" ${2:-} "*) ;; *) echo "  FAIL: --part names no part of TNS_PARTS: '${2:-}'"; exit 1 ;; esac
@@ -3418,6 +3418,7 @@ pg_want 16-pr-claim           && tns_part 16-pr-claim           && . "$TNS_D/16-
 pg_want 17-usage-budget       && tns_part 17-usage-budget       && . "$TNS_D/17-usage-budget.sh"
 pg_want 18-same-session       && tns_part 18-same-session       && . "$TNS_D/18-same-session.sh"
 pg_want 19-budget-record      && tns_part 19-budget-record      && . "$TNS_D/19-budget-record.sh"
+pg_want 19-tier-route         && tns_part 19-tier-route         && . "$TNS_D/19-tier-route.sh"
 pg_want 20-push-retry         && tns_part 20-push-retry         && . "$TNS_D/20-push-retry.sh"
 pg_want 21-held-lane-requirement-drift && tns_part 21-held-lane-requirement-drift && . "$TNS_D/21-held-lane-requirement-drift.sh"
 pg_want 21-load-hold          && tns_part 21-load-hold          && . "$TNS_D/21-load-hold.sh"

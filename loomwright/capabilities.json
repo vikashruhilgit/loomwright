@@ -373,6 +373,7 @@
         "--resume",
         "--same-session",
         "--sweep",
+        "--tier",
         "--trust-unprotected"
       ],
       "host_limit": "never_from_host",

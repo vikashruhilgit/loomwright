@@ -23,7 +23,7 @@
 # `automate-trail.sh`, which is a git/`gh pr create` mutator bounded to this
 # run's trail branch, this PR's local branch/worktree, and — in the primary
 # checkout — index-only entries for this run's own trail paths plus closeout's
-# (and trail-gate's PICK-time) `git checkout <base>` + `git pull --ff-only` sync (never a commit, reset or
+# (and trail-gate's PICK-time and tier_exceeded re-plan `--from`) `git checkout <base>` + `git pull --ff-only` sync (never a commit, reset or
 # stash there), plus `sweep`'s removals — only proven-merged (closeout's squash-safe
 # rule) plugin-made linked worktrees (`git worktree remove`, never --force) and
 # local branches, and only on `--apply` (a dry run, the default, writes nothing)
@@ -70,6 +70,10 @@
 # proposed/ and appends one `## Progress` line per draft whose run file exists (through progress-append),
 # all only under `--confirm` (without it: prints the file, writes nothing); never git, never `gh`.
 # (`followup-nudge` beside it is read-only.)
+# An eighth carve-out, in THIS process: `tier-brief` (automate-helpers.d/tier.sh) writes ONLY the one brief
+# file its --out names (its directory created when absent; staged beside it and hard-linked into place, never
+# over an existing file); never git beyond read-only `rev-parse` / `cat-file`, never `gh`. (`tier` and
+# `tier-scope` beside it are read-only.)
 # UNCOUNTED by the
 # doc-currency gate (it is a plain script, not an agent/command/skill/hook).
 #
@@ -98,7 +102,7 @@
 #:  dismissed-pending <runfile>                         # §6 step 1 PICK: delegated to automate-dismissed.sh — count of this run's undecided drafts, or `unknown` (treated as non-zero); always exits 0
 #:  dismissed-cost <runfile>                            # §6 decision step 2: delegated to automate-dismissed.sh, READ-ONLY advisory — ONE `fix_now_cost: <estimate> (<basis>)` line from this repo's recorded fix-now re-drains, else a labelled baseline; always exits 0
 #:  trail-unstage    <runfile>                          # §6 step 1 PICK (before RUN): delegated to automate-trail.sh — drops the trail-path index entries trail-pr staged so the next item's commit cannot sweep them; one line; always exits 0
-#:  trail-gate       <runfile>                          # §6 step 1 PICK (after RECONCILE, before trail-unstage) / §8: delegated to automate-trail.sh — `PARK — trail PR open <url>` while this run's trail PR is open (or its state is unreadable: fail CLOSED); else `clear — …` after syncing the primary onto the base branch (closeout's sync); one line; always exits 0
+#:  trail-gate       <runfile> [--from <feature/…>]     # §6 step 1 PICK (after RECONCILE, before trail-unstage) / §8: delegated to automate-trail.sh — `PARK — trail PR open <url>` while this run's trail PR is open (or its state is unreadable: fail CLOSED); else `clear — …` after syncing the primary onto the base branch (closeout's sync; --from: the one feature/ branch it may switch off, the tier_exceeded re-plan's); one line; always exits 0
 #:@ hdr-lanes
 #:  lane-create      <parent_runfile> <item> <n> [--parallel N] [--max-tokens T] [--cheap]  # parallel-automate/05 (--parallel N; an explicit --parallel 1 = single-lane: lane.json single_lane, n 1..99 never reused, --max-tokens a whole-run ceiling; --cheap = lane.json cheap, carried by every lane launch/resume): delegated to automate-lanes.sh — clone at <primary>-lanes/<run_id>/L<n>/ (origin before fetch), carried configs, .supervisor/lane.json, one-line backlog, relay hooks
 #:  lane-launch      <lane_dir> --owner-command '<cmd>' [--resume-run <run_id> [--owner-note-file <path>] | --continue] [--no-cheap]  # parallel-automate/05: delegated to automate-lanes.sh — detached headless launch/resume; no owner command ⇒ `BLOCKED` (exit 3); load/memory admission ⇒ `HELD` (exit 4); an owner note it cannot deliver ⇒ `NOTE_UNDELIVERED` (exit 5)
@@ -190,7 +194,7 @@ _ah_bundle() {
 }
 # _AH_HELP_SEGMENTS — the --help usage order: an explicit list, never a glob. A family name is that
 # family's `#:  ` block; an hdr-* name is the dispatcher header group its `#:@ <name>` line opens.
-_AH_HELP_SEGMENTS="config runfile intake resume hdr-gate learning escalation reconcile-status hdr-trail meta plan-waves right-size backlog followup hdr-lanes"
+_AH_HELP_SEGMENTS="config runfile intake resume hdr-gate learning escalation reconcile-status hdr-trail meta plan-waves right-size tier backlog followup hdr-lanes"
 # _ah_usage [<dispatcher>] — print the `#:  ` usage lines of _ah_bundle's output as `  <line>`, one
 # segment at a time in _AH_HELP_SEGMENTS order. A line's segment is the family whose
 # `# >>> automate-helpers.d/<name>.sh` markers enclose it, else the dispatcher's open `#:@` group.
@@ -1436,6 +1440,9 @@ _ah_source plan-waves
 # >>> automate-helpers.d/right-size.sh
 _ah_source right-size
 # <<< automate-helpers.d/right-size.sh
+# >>> automate-helpers.d/tier.sh
+_ah_source tier
+# <<< automate-helpers.d/tier.sh
 # >>> automate-helpers.d/backlog.sh
 _ah_source backlog
 # <<< automate-helpers.d/backlog.sh
@@ -1477,6 +1484,9 @@ main() {
     plan-waves)      plan_waves "$@" ;;
     right-size)      right_size "$@" ;;
     merge-items)     merge_items "$@" ;;
+    tier)            tier_verdict "$@" ;;
+    tier-brief)      tier_brief "$@" ;;
+    tier-scope)      tier_scope "$@" ;;
     item-state)      item_state "$@" ;;
     backlog)         backlog_board "$@" ;;
     backlog-stamp)   backlog_stamp "$@" ;;

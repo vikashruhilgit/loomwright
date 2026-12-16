@@ -59,6 +59,7 @@ per-item-loop.md|§6 — The per-item loop|L1.3	judgment — covered at the step
 per-item-loop.md|§6 — The per-item loop|L1.4	gate-validation-gate-unrun-escalated
 per-item-loop.md|§6 — The per-item loop|L1.5	sync-closeout-no-trail
 per-item-loop.md|§6 — The per-item loop|L1.6	check-off-progress
+per-item-loop.md|Tier routing (`- tiering: on` runs only)	judgment — covered at the step boundary: pick-current-set-then-picked
 per-item-loop.md|Termination (two exits)	termination-limit-reached
 per-item-loop.md|Brief-repair at RECONCILE and SYNC (merge-evidenced lifecycle repair)	brief-repair-merged
 # No golden case for the no_pr_stop park: it needs a Launch Pad report, which a golden step list cannot carry. Its

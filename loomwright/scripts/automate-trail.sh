@@ -166,12 +166,14 @@
 #       (no PR URL). Untouched runs print nothing. In a lane clone ONE line
 #       `closeout-others: skipped — lane clone` (the coordinator closes other runs
 #       out once, in the primary — parallel-automate/05 Scope 3 amendment).
-#   trail-gate <runfile>
+#   trail-gate <runfile> [--from <feature/…>]
 #       One line: `trail-gate: PARK — trail PR open <url>…` |
 #       `trail-gate: PARK — <unreadable reason>` | `trail-gate: clear — no open
 #       trail PR; synced — <base> at <sha>` | `…; sync skipped — <reason>`. Run
 #       at PICK after RECONCILE, before trail-unstage: the single-open-PR
 #       invariant counts this run's own trail PR (SKILL §8); fail-CLOSED read.
+#       --from: the one feature/ branch the sync may switch off (closeout's
+#       PR-head arm) — the tier_exceeded re-plan's return to the base.
 #   sweep [--apply] [--root <checkout>]
 #       One `sweep: would-remove|removed|kept <kind> <path-or-branch> — <reason>`
 #       line per candidate (kinds: worktree, branch, app, lane, other; worktrees

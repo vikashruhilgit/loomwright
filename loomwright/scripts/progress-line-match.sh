@@ -12,8 +12,9 @@
 # PROGRESS_PLAN_END_JQ is a jq `def`, prepended to a reader's program. `plan_end` is true for a Progress
 # line's text (the part after `<ts> `) that starts, case-insensitively, with any spelling run files carry:
 # the driver's `launch-pad saved <brief>`, and the model-written `launch-pad: brief saved <brief>`,
-# `launch pad: brief saved <brief>` and `Launch Pad saved brief …` of earlier runs.
+# `launch pad: brief saved <brief>` and `Launch Pad saved brief …` of earlier runs — and the tier step's
+# `tier brief written <brief>` (a trivial item's brief, written by a script instead of a Launch Pad phase).
 # A reader that cannot source this file uses `def plan_end: false;` — the boundary reads as not recorded,
 # never as a wrong time. test-automate-next-step.sh R12 extracts the `^`-anchored prefix below: every
 # spelling it admits must stay in the driver's NS_RESERVED_PREFIXES.
-PROGRESS_PLAN_END_JQ='def plan_end: test("^launch[- ]?pad:?( brief)? saved"; "i");'
+PROGRESS_PLAN_END_JQ='def plan_end: test("^launch[- ]?pad:?( brief)? saved|^tier brief written"; "i");'

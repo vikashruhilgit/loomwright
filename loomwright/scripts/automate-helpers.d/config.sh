@@ -149,3 +149,16 @@ right_size_small()       { _cfg_nonneg_int "${1:-.}" right_size_small 3; }
 right_size_large_files() { _cfg_nonneg_int "${1:-.}" right_size_large_files 30; }
 right_size_max_parts()   { _cfg_nonneg_int "${1:-.}" right_size_max_parts 7; }
 
+# --------------------------------------------------------------------------- #
+# tier thresholds — reader functions only, no subcommand. THE one place their two defaults live
+# (automate-helpers.d/tier.sh reads them; every other surface names the key and points here).
+# - tier_trivial_source_files  an item can be `trivial` only when its Touches source entries are <= this (3),
+#                              and `tier-scope` stops a branch that changed more source files than this
+# - tier_trivial_total_files   ... and all its Touches entries (source + test) are <= this (10)
+# Read exactly like the right_size_* keys above (_cfg_nonneg_int: absent / null / non-integer / negative /
+# over 9 digits ⇒ the default). A config.json that is not ONE JSON object is not a threshold question:
+# `tier` reports it as `standard (config malformed)` on its own, so a bad file never gives `trivial`.
+# --------------------------------------------------------------------------- #
+tier_trivial_source_files() { _cfg_nonneg_int "${1:-.}" tier_trivial_source_files 3; }
+tier_trivial_total_files()  { _cfg_nonneg_int "${1:-.}" tier_trivial_total_files 10; }
+
