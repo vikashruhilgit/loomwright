@@ -162,6 +162,16 @@ _rsz_set() {
   echo known
 }
 
+# _rsz_split <paths file> <source out> <test out> — THE source/test split (automate-helpers.d/tier.sh reads it
+# for an item's Touches set and for a branch's changed files): a path is a test when one of its directory
+# segments is `__tests__`, `test`, `tests`, `e2e` or `spec`, or its basename matches `*.test.*`, `*.spec.*`
+# or `test-*.sh`; every other non-empty path is source. A trailing `/` is ignored. right-size never calls it.
+_rsz_split() {
+  : > "$2"; : > "$3"
+  env LC_ALL=C awk -v so="$2" -v to="$3" '{ p = $0; sub(/\/+$/, "", p); if (p == "") next; b = p; sub(/.*\//, "", b)
+    if (("/" p "/") ~ /\/(__tests__|test|tests|e2e|spec)\// || b ~ /\.(test|spec)\./ || b ~ /^test-.*\.sh$/) print $0 > to; else print $0 > so }' "$1"
+}
+
 # _rsz_shared <setA> <setB> — how many distinct paths the two sets share (the contained path of each
 # intersecting pair, the planner's literal-prefix rule).
 _rsz_shared() {

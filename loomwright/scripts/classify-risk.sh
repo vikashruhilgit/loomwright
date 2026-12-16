@@ -36,7 +36,8 @@
 #
 # The heuristic (verbatim from the lens; `--kind-table` prints it from the SAME data lists below):
 #   (a) security / financial / migration surfaces — path OR content, case-insensitive:
-#       *auth*, *authz*, *security*, *crypto*, *secret*, *token*, *payment*, migrations/, *migration*
+#       *auth*, *authz*, *security*, *crypto*, *secret*, *token*, *payment*, migrations/, terraform/,
+#       packages/contracts/, *migration*
 #   (b) workflow-automation / orchestration / cross-agent prompt surfaces —
 #       any changed path under .github/workflows/, hooks/, agents/, commands/, command-parts/, skills/
 #       (the directory at the path root or anywhere below it — `command-parts/` is where the split
@@ -127,7 +128,7 @@ SELF="classify-risk.sh"
 # ---------------------------------------------------------------------------
 # The heuristic as DATA — the classifier and --kind-table both read these lists (no second copy).
 # ---------------------------------------------------------------------------
-GENERIC_GLOBS='*auth* *authz* *security* *crypto* *secret* *token* *payment* migrations/ *migration*'
+GENERIC_GLOBS='*auth* *authz* *security* *crypto* *secret* *token* *payment* migrations/ terraform/ packages/contracts/ *migration*'
 GENERIC_DIRS='.github/workflows/ hooks/ agents/ commands/ command-parts/ skills/'
 GENERIC_WORDS='workflow automation orchestration'
 # Trusted-root surfaces — the files that carry the rules a PR is judged by. PLAIN words (no `*`, `?`

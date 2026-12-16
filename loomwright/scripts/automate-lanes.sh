@@ -149,6 +149,9 @@
 #   scope-outside <item> <brief> [--root <dir>]          READ-ONLY: the brief's paths outside the item's Touches
 #        (Launch Pad's LP-SCOPE list): `inside` | `unknown` | `outside <n>` / `unreadable <n>` then one path per
 #        line (exit 0); exit 1 on usage / an unreadable brief (scope.sh header: the whole contract)
+#   scope-diff <item> --base <ref> [--root <dir>]       READ-ONLY: the scope fence's rule on a local branch — every
+#        `git diff --name-only --no-renames <ref>...HEAD` path changelog.d/ or inside the item's Touches ⇒ `scope-diff:
+#        inside (<N> files)`, else `outside — <paths>` / `unreadable — <why>` (exit 0; scope.sh: the whole contract)
 #   lane-scope-check <lane_dir|L<n>>                    READ-ONLY scope re-gate of a lane held `scope_hold` (an N > 1
 #        lane parks it after its Launch Pad save): its declared set vs every other live lane of the wave — `unreadable
 #        — …` / `overlap — <file> shared with <lane> (…)` lines and its requirement read (`drift — <item> changed since
@@ -383,7 +386,8 @@
 # - drift.sh: _lanes_rd_norm … lanes_req_carry — the ONE requirement-version reader: lanes_req_drift
 #    (`lane-req-drift`), lanes_req_version (`lane-req-version`), lanes_req_carry (`lane-req-carry`), _lanes_rd_check (read by scope.sh and the driver)
 # - scope.sh: lanes_scope_outside … _lanes_scope_inbox_rows — lanes_scope_outside (`scope-outside`): a brief's paths
-#    outside its item's Touches; the scope re-gate: lanes_scope_check (`lane-scope-check`), lanes_scope_decide
+#    outside its item's Touches; lanes_scope_diff (`scope-diff`): a local branch's changed files outside them (the
+#    fence's _lanes_fence_outside); the scope re-gate: lanes_scope_check (`lane-scope-check`), lanes_scope_decide
 #    (`lane-scope-decide`), _lanes_scope_held (read by `--inbox` and guard-lane-wait-armed.sh) — all through
 #    readiness.sh's _lanes_declared / _lanes_brief_paths / _lanes_is_declared
 # - overlap.sh: _lanes_ov_dir … _lanes_ov_scope_doc — merge overlap (D80): lanes_merge_overlap (`merge-overlap`),
@@ -557,6 +561,7 @@ lanes_main() {
     phase-wait) lanes_phase_wait "$@" ;;
     phase-answer) lanes_phase_answer "$@" ;;
     scope-outside) lanes_scope_outside "$@" ;;
+    scope-diff) lanes_scope_diff "$@" ;;
     lane-scope-check) lanes_scope_check "$@" ;;
     lane-scope-decide) lanes_scope_decide "$@" ;;
     lane-req-drift) lanes_req_drift "$@" ;;

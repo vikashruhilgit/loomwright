@@ -70,6 +70,10 @@
 # proposed/ and appends one `## Progress` line per draft whose run file exists (through progress-append),
 # all only under `--confirm` (without it: prints the file, writes nothing); never git, never `gh`.
 # (`followup-nudge` beside it is read-only.)
+# An eighth carve-out, in THIS process: `tier-brief` (automate-helpers.d/tier.sh) writes ONLY the one brief
+# file its --out names (its directory created when absent; staged beside it and hard-linked into place, never
+# over an existing file); never git beyond read-only `rev-parse` / `cat-file`, never `gh`. (`tier` and
+# `tier-scope` beside it are read-only.)
 # UNCOUNTED by the
 # doc-currency gate (it is a plain script, not an agent/command/skill/hook).
 #
@@ -190,7 +194,7 @@ _ah_bundle() {
 }
 # _AH_HELP_SEGMENTS — the --help usage order: an explicit list, never a glob. A family name is that
 # family's `#:  ` block; an hdr-* name is the dispatcher header group its `#:@ <name>` line opens.
-_AH_HELP_SEGMENTS="config runfile intake resume hdr-gate learning escalation reconcile-status hdr-trail meta plan-waves right-size backlog followup hdr-lanes"
+_AH_HELP_SEGMENTS="config runfile intake resume hdr-gate learning escalation reconcile-status hdr-trail meta plan-waves right-size tier backlog followup hdr-lanes"
 # _ah_usage [<dispatcher>] — print the `#:  ` usage lines of _ah_bundle's output as `  <line>`, one
 # segment at a time in _AH_HELP_SEGMENTS order. A line's segment is the family whose
 # `# >>> automate-helpers.d/<name>.sh` markers enclose it, else the dispatcher's open `#:@` group.
@@ -1436,6 +1440,9 @@ _ah_source plan-waves
 # >>> automate-helpers.d/right-size.sh
 _ah_source right-size
 # <<< automate-helpers.d/right-size.sh
+# >>> automate-helpers.d/tier.sh
+_ah_source tier
+# <<< automate-helpers.d/tier.sh
 # >>> automate-helpers.d/backlog.sh
 _ah_source backlog
 # <<< automate-helpers.d/backlog.sh
@@ -1477,6 +1484,9 @@ main() {
     plan-waves)      plan_waves "$@" ;;
     right-size)      right_size "$@" ;;
     merge-items)     merge_items "$@" ;;
+    tier)            tier_verdict "$@" ;;
+    tier-brief)      tier_brief "$@" ;;
+    tier-scope)      tier_scope "$@" ;;
     item-state)      item_state "$@" ;;
     backlog)         backlog_board "$@" ;;
     backlog-stamp)   backlog_stamp "$@" ;;

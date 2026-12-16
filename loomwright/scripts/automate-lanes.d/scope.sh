@@ -61,6 +61,36 @@ lanes_scope_outside() {
   rm -rf "$tmp"
 }
 
+# scope-diff <item> --base <ref> [--root <dir>] — READ-ONLY: the scope fence's rule (_lanes_fence_outside) over
+# `git diff --name-only --no-renames <ref>...HEAD`, declared set = _lanes_declared with no brief (Touches unknown
+# declares nothing). ONE line, exit 0: `scope-diff: inside (<N> files)` | `outside — <first five>[, +<n> more]` |
+# `unreadable — <why>`. Exit 1 (stderr) on usage / a root that is not a directory; <item> resolved as scope-outside.
+lanes_scope_diff() {
+  local item="" base="" root="" a tmp n
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --base|--root) [ "$#" -ge 2 ] && [ -n "$2" ] || die "scope-diff: $1 needs a value"; if [ "$1" = --base ]; then base="$2"; else root="$2"; fi; shift 2 ;;
+      -*) die "scope-diff: unknown option $1 (usage: scope-diff <item> --base <ref> [--root <dir>])" ;;
+      *) [ -z "$item" ] || die "scope-diff: unexpected argument $1 (usage: scope-diff <item> --base <ref> [--root <dir>])"; item="$1"; shift ;;
+    esac
+  done
+  { [ -n "$item" ] && [ -n "$base" ]; } || die "scope-diff: usage: scope-diff <item> --base <ref> [--root <dir>]"
+  [ -n "$root" ] || root="$(git rev-parse --show-toplevel 2>/dev/null)" || root=""
+  root="$(cd "${root:-$PWD}" 2>/dev/null && pwd -P)" || die "scope-diff: root is not a directory"
+  case "$item" in /*) a="$(cd "$(dirname "$item")" 2>/dev/null && pwd -P)" && item="$a/$(basename "$item")"; item="${item#"$root"/}" ;; esac
+  case "$item" in /*) echo "scope-diff: unreadable — item outside the root: $item"; return 0 ;; esac
+  [ -f "$root/$item" ] || { echo "scope-diff: unreadable — item missing: $item"; return 0; }
+  tmp="$(mktemp -d 2>/dev/null)" || { echo "scope-diff: unreadable — no temp dir"; return 0; }
+  git -C "$root" diff --name-only --no-renames "$base...HEAD" > "$tmp/files" 2>/dev/null \
+    || { rm -rf "$tmp"; echo "scope-diff: unreadable — git diff $base...HEAD failed"; return 0; }
+  _lanes_declared "$root" "$item" "" "$tmp/declared"
+  _lanes_fence_outside "$tmp/files" "$tmp/declared" > "$tmp/out"
+  n="$(grep -c . "$tmp/out")"
+  if [ "${n:-0}" -eq 0 ]; then echo "scope-diff: inside ($(grep -c . "$tmp/files" | tr -d ' ') files)"
+  else echo "scope-diff: outside — $(awk -v n="$n" 'NR <= 5 { printf "%s%s", (NR > 1 ? ", " : ""), $0 } END { if (n > 5) printf ", +%d more", n - 5 }' "$tmp/out")"; fi
+  rm -rf "$tmp"
+}
+
 # ==================================================================================================================
 # THE SCOPE RE-GATE (lane-scope-regate Part B). Inside a `--parallel N > 1` lane, automate-next-step.sh parks the lane
 # `scope_hold` right after its Launch Pad phase saved a brief (the pinned `launch-pad saved <brief>` line first), before

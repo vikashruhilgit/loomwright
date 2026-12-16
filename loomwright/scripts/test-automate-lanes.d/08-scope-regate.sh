@@ -9,6 +9,7 @@ declare -F tal_pgrep >/dev/null && [ -n "${T:-}" ] && [ -d "$T" ] || { echo "${B
 # brief ⇒ exit 1, empty stdout · SC8 _lanes_declared's LD_TOUCHES stays known | unknown, LD_TOUCHES_READ tells
 # unreadable apart · SC9 the brief's Pin mutations (each one-line mutant built from $SB, gated: anchor once,
 # non-empty, differs, bash -n; run beside symlinks of every other scripts/ entry so the real planner resolves).
+# SF (after SC11): scope-diff — the fence's own per-path rule over a local `<base>...HEAD` diff.
 SCR="$T/sc8"; mkdir -p "$SCR/reqs" "$SCR/src/a" "$SCR/docs"
 git init -q "$SCR"
 printf '# known\n## Touches\nsrc/a/\ndocs/x.md\n## Depends on\nnone\n' > "$SCR/reqs/known.md"
@@ -141,6 +142,44 @@ check "SC11 a path the brief's ## Scope widening already records is not listed a
   "$(bash "$S" scope-outside reqs/known.md "$SCR/brief-acc.md" --root "$SCR" 2>&1)" "$(printf 'outside 1\nsrc/b/two.ts')"
 { cat "$SCR/brief.md"; printf '\n## Scope widening\n- docs/y.md\n- src/b/two.ts\n- decision: pending-coordinator\n'; } > "$SCR/brief-pend.md"
 check "SC11b … nor one a lane recorded pending-coordinator" "$(bash "$S" scope-outside reqs/known.md "$SCR/brief-pend.md" --root "$SCR" 2>&1)" "inside"
+
+# ---- SF: scope-diff (automate-lanes.d/scope.sh) — the scope fence's own rule (_lanes_fence_outside, the loop
+# lane-readiness's fence calls) over a LOCAL `<base>...HEAD` diff, declared set = _lanes_declared with no brief.
+# A scratch repo $SDR: branch `base` holds the items; each leg re-cuts `work` from it with one commit.
+SDR="$T/sd"; mkdir -p "$SDR/reqs" "$SDR/src/a"
+( cd "$SDR" && git init -q . && git config user.email t@example.com && git config user.name t \
+  && printf '# known\n## Touches\nsrc/a/\ndocs/x.md\nx/util.sh\n## Depends on\nnone\n' > reqs/known.md \
+  && printf '# unknown\n## Touches\nunknown\n## Depends on\nnone\n' > reqs/unknown.md \
+  && printf 'a\n' > src/a/one.ts && git add -A && git commit -qm base && git branch base ) >/dev/null 2>&1
+sd_work() { ( cd "$SDR" && git checkout -q -B work base && eval "$1" && git add -A && git commit -qm work ) >/dev/null 2>&1; }
+sd() { ( cd "$SDR" && bash "$1" scope-diff "$2" --base base 2>/dev/null ); }
+sd_work 'printf "b\n" >> src/a/one.ts && mkdir -p docs && printf "d\n" > docs/x.md'
+check "SF1 every changed path inside Touches (a directory entry covers its files) ⇒ inside (2 files)" "$(sd "$S" reqs/known.md)" "scope-diff: inside (2 files)"
+sd_work 'printf "b\n" >> src/a/one.ts && mkdir -p changelog.d && printf "c\n" > changelog.d/x.md'
+check "SF2 a changelog.d/ fragment is exempt (counted, never outside) ⇒ inside (2 files)" "$(sd "$S" reqs/known.md)" "scope-diff: inside (2 files)"
+SF2_M="$(sc_mut sd-nochangelog '_lanes_is_declared "$f" "$2" || printf' '/^    case "\$f" in changelog\.d\/\*) continue ;; esac$/d')"
+if [ -n "$SF2_M" ] && [ "$(sd "$SF2_M" reqs/known.md)" = "scope-diff: outside — changelog.d/x.md" ]; then
+  ok "SF2m the fence's changelog.d/ exemption deleted from _lanes_fence_outside turns SF2 red (outside — changelog.d/x.md)"
+else bad "SF2m mutant not built or not discriminating (got: $( [ -n "$SF2_M" ] && sd "$SF2_M" reqs/known.md))"; fi
+sd_work 'printf "b\n" >> src/a/one.ts && printf "o\n" > other.ts'
+check "SF3 a path outside Touches ⇒ outside — <path>" "$(sd "$S" reqs/known.md)" "scope-diff: outside — other.ts"
+sd_work 'mkdir -p lib/x && printf "u\n" > lib/x/util.sh'
+check "SF4 a path ending in /<entry> (lib/x/util.sh for x/util.sh) is declared — _lanes_is_declared's suffix form ⇒ inside" \
+  "$(sd "$S" reqs/known.md)" "scope-diff: inside (1 files)"
+sd_work 'printf "b\n" >> src/a/one.ts'
+check "SF5 Touches unknown declares nothing ⇒ every change reads outside" "$(sd "$S" reqs/unknown.md)" "scope-diff: outside — src/a/one.ts"
+sd_work 'for i in 1 2 3 4 5 6 7; do printf "o\n" > "o$i.ts"; done'
+check "SF6 more than five outside paths ⇒ the first five, then +<n> more" "$(sd "$S" reqs/known.md)" \
+  "scope-diff: outside — o1.ts, o2.ts, o3.ts, o4.ts, o5.ts, +2 more"
+check "SF7 a missing item ⇒ unreadable, exit 0" "$(sd "$S" reqs/nope.md; echo "rc=$?")" "$(printf 'scope-diff: unreadable — item missing: reqs/nope.md\nrc=0')"
+check "SF8 an unknown base ref ⇒ unreadable (git diff failed), exit 0" \
+  "$( cd "$SDR" || exit 1; bash "$S" scope-diff reqs/known.md --base no-such-ref 2>/dev/null; echo "rc=$?")" \
+  "$(printf 'scope-diff: unreadable — git diff no-such-ref...HEAD failed\nrc=0')"
+check "SF9 an absolute item under the root, from another cwd with --root ⇒ the relative item's verdict" \
+  "$(cd / && bash "$S" scope-diff "$SDR/reqs/known.md" --base base --root "$SDR" 2>/dev/null)" "scope-diff: outside — o1.ts, o2.ts, o3.ts, o4.ts, o5.ts, +2 more"
+out="$(cd "$SDR" && bash "$S" scope-diff reqs/known.md 2>"$T/sd.err")"; rc=$?
+check "SF10 no --base ⇒ exit 1 usage, empty stdout" "$rc|$out|$(cat "$T/sd.err")" \
+  "1||automate-lanes: scope-diff: usage: scope-diff <item> --base <ref> [--root <dir>]"
 
 # ---- SG: the scope re-gate (lane-scope-regate Part B): lane-scope-check / lane-scope-decide, the held-lane readers ------
 # A synthetic wave of two lanes cloned from a scratch origin (lane.json, run files, the lane table written by hand; the
