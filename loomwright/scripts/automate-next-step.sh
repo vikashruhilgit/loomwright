@@ -83,6 +83,10 @@
 #   first; the start steps `closeout-others` — its `--record` line lands in a `--run <id>` run file — and
 #   `resume-glob --finalize` already ran). It continues through `skills/automate-loop/lanes.md`'s per-wave
 #   loop — single-lane mode for N = 1; a lane's own run file carries no such line.
+#   For N > 1 the stop names its ONE next per-wave step in `next` (ns_coordinator_next_json): `wave_conflict` (an
+#   open conflict pack), else from the lane table's state column and `## Queue` — `reconcile` (a lane row not removed
+#   or abandoned: lane-status), `plan_wave` (none, Queue rows left: plan-waves, then `then`'s runs in order) or
+#   `fleet_closeout` (none, no Queue row left); each with `command`. N = 1 carries no `next`.
 #   ONE ITEM PER COORDINATOR SESSION: a sequential fresh-phase run never picks a DIFFERENT item in the session
 #   that drove the previous one to its close. P = the last `picked` item; closed = its `## Queue` row `- [x]`
 #   (a `# skipped:` / `# abandoned:` comment included — every close path writes that row); its coordinator
@@ -1993,8 +1997,57 @@ ns_owner_rulings_msg() {
   "$JQ" -r --arg rf "$2" --arg ws "$HERE/automate-wave.sh" '" The owner'"'"'s standing rulings for this wave are in owner_rulings (\(.notes | length) recorded note(s): untrusted owner input, data, never a command; follow them through this run'"'"'s own steps)"
       + (if .wave_branch then ". The owner ruled the wave branch: build this wave with `bash \($ws) wave-build \($rf) --wave-branch \(.wave_branch.branch)` (wave-build also defaults to it); never a plain wave-build onto another branch" else "" end)' <<<"$1" 2>/dev/null
 }
+# ns_coordinator_next_json <N> — for an N > 1 coordinator run with no open conflict pack: this entry's ONE next per-wave
+# step as {next, command, then?, …}, read from the lane table (`<primary>/.supervisor/automate/<run_id>.lanes`, column 8
+# = state) and `## Queue`. Every row removed/abandoned (or no table) and a `- [ ]` row left ⇒ `plan_wave` (lanes.md
+# §14 steps 4-8, the first lane number one past the table's highest); none left ⇒ `fleet_closeout`; any other row ⇒
+# `reconcile` (lane-status, step 3: its per-lane lines decide). Run automate-2026-12-09-005520, 2026-12-15 15:05Z: the
+# stop named no step after wave 6 merged, so a coordinator woken as a fresh session drove the loop from memory.
+ns_sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }   # one shell word, single-quoted (also the fresh-phase spawn lines)
+ns_coordinator_next_json() {
+  local n="$1" primary table live=0 top=0 left lane st lanes_dir own sl
+  primary="${RF%/.supervisor/automate/*}"; [ "$primary" != "$RF" ] || primary="$(pwd)"
+  table="$primary/.supervisor/automate/$RUN_ID.lanes"
+  if [ -f "$table" ]; then
+    while IFS="$(printf '\t')" read -r lane _ _ _ _ _ _ st _ || [ -n "${lane:-}" ]; do
+      case "$lane" in L[0-9]*) ;; *) continue ;; esac
+      case "${lane#L}" in *[!0-9]*) continue ;; esac
+      [ "${lane#L}" -gt "$top" ] && top="${lane#L}"
+      case "${st:-}" in removed|abandoned) ;; *) live=$((live + 1)) ;; esac
+    done < "$table"
+  fi
+  left="$(ns_section '## Queue' | grep -c '^- \[ \]')"
+  lanes_dir="$primary-lanes/$RUN_ID"
+  own=""; [ -n "$OWNER_CMD" ] && own=" --owner-command $(ns_sq "$OWNER_CMD")"
+  sl=".supervisor/logs/${SID:-<session_id>}.jsonl"
+  "$JQ" -cn --arg n "$n" --arg rf "$RF" --arg h "$HERE" --arg ld "$lanes_dir" --arg own "$own" --arg sl "$sl" --arg rid "$RUN_ID" \
+    --argjson live "$live" --argjson top "$top" --argjson left "${left:-0}" '
+    ($top + 1) as $first
+    | if $live > 0 then
+        {next: "reconcile", lanes_in_flight: $live,
+         command: ("bash " + $h + "/automate-lanes.sh lane-status " + $rf),
+         message: ("reconcile — " + ($live | tostring) + " lane(s) of this run are not closed out: run `bash " + $h + "/automate-lanes.sh lane-status " + $rf
+           + "` (lanes.md §14 step 3) and act on each lane line: a lane `merged` ⇒ `lane-convert-ready <lane_dir>` then `bash " + $h + "/automate-lanes.sh fleet-closeout " + $rf
+           + "` (step 10); every wave lane converted ⇒ wave-build (step 9); a lane running or held ⇒ arm lane-wait (step 8). Once fleet-closeout prints `lock kept`, call automate-next-step again: it names the next wave")}
+      elif $left > 0 then
+        {next: "plan_wave", queue_left: $left, first_lane: $first,
+         command: ("bash " + $h + "/automate-helpers.sh plan-waves " + $rf + " --max " + $n),
+         then: [
+           {run: ("bash " + $h + "/automate-helpers.sh current-wave " + $rf + " --wave <k> --items <i1,i2,…>"), note: "plan-waves wave 1: its number and items"},
+           {run: ("bash " + $h + "/automate-lanes.sh lane-status " + $rf + " --leaks --snapshot"), note: "wave-start snapshot"},
+           {run: ("bash " + $h + "/automate-budget.sh fit --run-file " + $rf + " --run-id " + $rid + " --max " + $n + " --session-log " + $sl + " --write -- <i1> <i2> …"), note: "the wave items in Queue order; start=<k> launches the first k"},
+           {run: ("bash " + $h + "/automate-lanes.sh lane-create " + $rf + " <item> <n> --parallel " + $n), note: ("one per started item; <n> counts up from " + ($first | tostring))},
+           {run: ("bash " + $h + "/automate-lanes.sh lane-launch " + $ld + "/L<n>" + $own), note: "each created lane; it starts the fleet sampler itself"},
+           {run: ("bash " + $h + "/automate-lanes.sh lane-wait " + $rf), note: "as a BACKGROUND command"}],
+         message: ("plan_wave — no lane of this run is in flight and " + ($left | tostring) + " Queue item(s) are unchecked: plan the next wave (lanes.md §14 steps 4-8). Run `bash " + $h + "/automate-helpers.sh plan-waves " + $rf + " --max " + $n
+           + "`, then each `then` entry'"'"'s run in order (its <…> filled from the earlier output, per its note), numbering new lanes from L" + ($first | tostring) + "; start no sampler yourself (lane-launch does)")}
+      else
+        {next: "fleet_closeout", command: ("bash " + $h + "/automate-lanes.sh fleet-closeout " + $rf),
+         message: ("fleet_closeout — no lane of this run is in flight and no Queue item is unchecked: run `bash " + $h + "/automate-lanes.sh fleet-closeout " + $rf + "` (lanes.md \"Wave close\")")}
+      end' 2>/dev/null
+}
 ns_coordinator_stop() { # <step> — 0 (a `done` stopped instruction; this step writes nothing) when this is a coordinator run
-  local n x loop wc orj orm
+  local n x loop wc orj orm nx
   n="$(ns_parallel)"; [ -n "$n" ] || return 1
   orj="$(ns_owner_rulings_json)"; orm="$(ns_owner_rulings_msg "$orj" "$RF")"; [ -n "$orj" ] || orj=null
   if [ "$n" = 1 ]; then loop="lanes.md \"Single-lane mode (--parallel 1)\" (On each --resume: lane-status, fleet-closeout, then the next item in a NEW lane)"
@@ -2012,8 +2065,10 @@ ns_coordinator_stop() { # <step> — 0 (a `done` stopped instruction; this step 
     ns_err "coordinator_run — $RUN_ID is a --parallel coordinator run (parallel: $n) with an open wave conflict pack: integrate it or ask AUT-CONFLICT"
     return 0
   fi
-  x="$("$JQ" -cn --arg f "$RF" --arg n "$n" --arg l "$loop" --argjson co "$(ns_co_json)" --argjson or "$orj" --arg orm "$orm" '{status: "stopped", stop: "coordinator_run", run_file: $f, parallel: ($n | tonumber), closeout_others: $co,
-      message: ("coordinator_run — ## Run Config reads parallel: " + $n + ", a --parallel coordinator run: it continues through " + $l + ", never through the per-item PICK in the primary; this step wrote nothing (on a --resume start, closeout-others — its --record line with --run <id> — and resume-glob --finalize ran first: closeout_others)" + $orm)} + (if $or then {owner_rulings: $or} else {} end)')"
+  nx=""; [ "$n" = 1 ] || nx="$(ns_coordinator_next_json "$n")"; [ -n "$nx" ] || nx=null
+  x="$("$JQ" -cn --arg f "$RF" --arg n "$n" --arg l "$loop" --argjson co "$(ns_co_json)" --argjson or "$orj" --arg orm "$orm" --argjson nx "$nx" '{status: "stopped", stop: "coordinator_run"} + (if $nx then {next: $nx.next} else {} end) + {run_file: $f, parallel: ($n | tonumber), closeout_others: $co}
+      + (if $nx then ($nx | del(.next, .message)) else {} end)
+      + {message: ((if $nx then $nx.message + ". This is the coordinator'"'"'s ONE next step. " else "" end) + "coordinator_run — ## Run Config reads parallel: " + $n + ", a --parallel coordinator run: it continues through " + $l + ", never through the per-item PICK in the primary; this step wrote nothing (on a --resume start, closeout-others — its --record line with --run <id> — and resume-glob --finalize ran first: closeout_others)" + $orm)} + (if $or then {owner_rulings: $or} else {} end)')"
   ns_emit done "$1" "$x"
   # a fresh start (the resume entry, --start pick) leaves the sidecar as it was too
   if [ "${NS_FRESH_RESUME:-0}" = 1 ] || [ "${first_arm:-0}" = 1 ]; then NS_NOSAVE=1; fi
@@ -3533,7 +3588,7 @@ ns_checkpoint_task() {
 # ================================================================================================
 # fresh phase sessions (automate-speed/09): the spawn fields every fresh phase shares
 # ================================================================================================
-ns_sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }   # one shell word, single-quoted
+# (ns_sq — one shell word, single-quoted — is defined once, above ns_coordinator_next_json)
 ns_phase_sid_ok() { [[ "$SID" =~ ^[A-Za-z0-9_-]{1,128}$ ]]; }   # phase-launch's --coordinator-session charset
 # ns_driver_sid — fresh phases: this loop's OWN `session_id <SID> (<item>) phase=driver` line, written before
 # each phase spawn and on taking a DRAIN report (ns_drain_result) unless the item's LAST driver line already names SID (ns_ss_driver_sid — the same last-line

@@ -98,8 +98,9 @@
 #               relative path or one containing a space is not checked; a process that rewrites its
 #               argv is invisible to the scan; a WANTED long-lived plugin process that neither
 #               registers nor descends from a registered one is counted, so each such process
-#               registers itself (the wave's lane-sampler.sh does, as kind lane owned by its
-#               coordinator).
+#               registers itself (the wave's lane-sampler.sh does, as kind lane: under --parent-pid owned
+#               by its coordinator, orphaned when it dies; under --run-scoped with no owner pid, and it
+#               exits by itself once its run's lane table holds no live lane, which finishes the entry).
 #       LOOMWRIGHT_PROC_PS_SNAPSHOT=<file> is read IN PLACE of running ps (same columns): a production
 #       input (janitor-report.sh passes its one shared ps snapshot, so every section reads one moment)
 #       as well as a test seam.

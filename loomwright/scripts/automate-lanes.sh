@@ -229,6 +229,10 @@
 #                                       typed answers (`other`, as given; re-validated at delivery) when it has any
 #   <primary>/.supervisor/automate/<parent_run_id>.memory-pressure   trip file (lane-sampler.sh); read only
 #   <primary>/.supervisor/automate/<parent_run_id>.fleet.log         lane-sampler.sh samples; read only
+#   <primary>/.supervisor/automate/<parent_run_id>.sampler           lane-sampler.sh --run-scoped's slot file
+#                                       (`<pid>\t<start time>`, the run's one sampler; removed by it on exit); its
+#                                       `.sampler.lock` (O_EXCL, taken over past a minute); `.sampler.log` the stderr
+#                                       lane-launch appends (the only one of the three it writes)
 #   <primary>/.supervisor/automate/<parent_run_id>.leaks-snapshot    `lane-status --leaks --snapshot` (wave start)
 #   <primary>/.supervisor/automate/<parent_run_id>.lane-wait-seen    lane-wait's seen ledger (one key per line;
 #                                       atomic tmp+mv rewrite, removed when nothing it holds is still true)
