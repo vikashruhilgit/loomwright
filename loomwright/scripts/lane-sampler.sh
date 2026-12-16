@@ -89,6 +89,7 @@
 #                  LOOMWRIGHT_LANE_SAMPLER_NOTIFIER_DIR the dir holding the two notifiers;
 #                  LOOMWRIGHT_LANE_KEEPAWAKE_PROC the keep-awake process name (empty ⇒ na).
 #                  LOOMWRIGHT_LANE_SAMPLER_INTERVAL is the default --interval (10).
+#                  LOOMWRIGHT_LANE_SAMPLER_LOCK_TRIES: --run-scoped slot-lock tries, 0.1 s apart (default 50).
 #
 # Honest limits: (1) load average is not per process, so the non-lane LOAD share is a proxy — the
 # share of `ps` %CPU (a decaying average on macOS, a lifetime average on Linux procps). (2) a
@@ -123,6 +124,7 @@ NOTIFIER_DIR="${LOOMWRIGHT_LANE_SAMPLER_NOTIFIER_DIR:-$HERE}"
 if [ "${LOOMWRIGHT_LANE_KEEPAWAKE_PROC+set}" = set ]; then KEEPAWAKE="$LOOMWRIGHT_LANE_KEEPAWAKE_PROC"
 elif [ "$OS" = darwin ]; then KEEPAWAKE=caffeinate; else KEEPAWAKE=""; fi
 MEM_FREE_MB="${LOOMWRIGHT_LANE_MEM_FREE_MB:-512}"; is_uint "$MEM_FREE_MB" || MEM_FREE_MB=512
+LOCK_TRIES="${LOOMWRIGHT_LANE_SAMPLER_LOCK_TRIES:-50}"; is_uint "$LOCK_TRIES" && [ "$LOCK_TRIES" -gt 0 ] || LOCK_TRIES=50
 MEM_SAMPLES="${LOOMWRIGHT_LANE_MEM_SAMPLES:-3}"; is_uint "$MEM_SAMPLES" && [ "$MEM_SAMPLES" -gt 0 ] || MEM_SAMPLES=3
 
 # ---- readers (each prints a value or `unknown`; never fails) -------------------------------------
@@ -299,7 +301,7 @@ claim_slot() {
   mkdir -p "$AD" 2>/dev/null   # mkdir-ok: the automate dir itself, not a lock
   while ! ( set -C; : > "$lk" ) 2>/dev/null; do
     i=$((i + 1))
-    if [ "$i" -ge 50 ]; then
+    if [ "$i" -ge "$LOCK_TRIES" ]; then
       [ -n "$(find "$lk" -mmin +1 2>/dev/null)" ] && { rm -f "$lk" 2>/dev/null; i=0; continue; }
       note "slot lock $lk busy — not sampling"; return 1
     fi

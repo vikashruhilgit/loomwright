@@ -421,6 +421,27 @@ check "(Q) a stale slot file (pid gone) is taken over: one sample" "$rc:$(wc -l 
 check "(Q) --run-scoped registers kind lane with no owner pid" \
   "$(jq -r '[.kind, (.owner_pid // "none" | tostring), (.purpose | test("--run-scoped") | tostring)] | join(" ")' "$REG"/*.json 2>/dev/null)" "lane none true"
 
+# the slot lock held by another start: a stale one (over a minute old, a killed start) is taken over; a fresh one
+# makes the second start give up cleanly — exit 0, nothing sampled — while the first keeps running
+reset_fx; : > "$FX/ps"
+{ qrow L2 - - held_for_load; } | qtable
+: > "$AD/$RID.sampler.lock"; touch -t 202001010000 "$AD/$RID.sampler.lock"
+LOOMWRIGHT_LANE_SAMPLER_LOCK_TRIES=3 bash "$SUT" --run-scoped --parent-run-id "$RID" --root "$ROOT" --interval 0 --max-samples 1 2>"$tmp/q.err"; rc=$?
+check "(Q) a stale slot lock (aged) is taken over: one sample" "$rc:$(wc -l < "$AD/$RID.fleet.log" 2>/dev/null | tr -d ' ')" "0:1"
+check "(Q) ... no busy note, and the lock is released" "$(grep -c 'busy' "$tmp/q.err"):$([ -e "$AD/$RID.sampler.lock" ] && echo kept || echo gone)" "0:gone"
+reset_fx; : > "$FX/ps"
+{ qrow L2 - - held_for_load; } | qtable
+bash "$SUT" --run-scoped --parent-run-id "$RID" --root "$ROOT" --interval 1 2>/dev/null & SPID=$!
+i=0; while [ ! -s "$AD/$RID.sampler" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+: > "$AD/$RID.sampler.lock"
+out="$(LOOMWRIGHT_LANE_SAMPLER_LOCK_TRIES=3 bash "$SUT" --run-scoped --parent-run-id "$RID" --root "$ROOT" --interval 0 --max-samples 1 2>"$tmp/q.err")"; rc=$?
+check "(Q) a fresh slot lock held: the second start exits 0, prints nothing on stdout" "$rc:$out" "0:"
+check "(Q) ... it notes the busy lock and does not sample" "$(grep -c 'slot lock .* busy — not sampling' "$tmp/q.err"):$(grep -c 'run-scoped log=' "$tmp/q.err")" "1:0"
+check "(Q) ... the fresh lock is left alone" "$([ -e "$AD/$RID.sampler.lock" ] && echo kept || echo gone)" kept
+check "(Q) ... the first sampler still runs and still holds the slot" \
+  "$(kill -0 "$SPID" 2>/dev/null && echo running):$(cut -f1 "$AD/$RID.sampler" 2>/dev/null)" "running:$SPID"
+kill "$SPID" 2>/dev/null; wait "$SPID" 2>/dev/null; rm -f "$AD/$RID.sampler.lock"
+
 # ---- (L) fleet.log lines ------------------------------------------------------------------------
 reset_fx; : > "$FX/ps"
 loop --max-samples 3
