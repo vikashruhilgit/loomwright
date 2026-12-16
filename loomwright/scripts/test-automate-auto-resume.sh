@@ -355,16 +355,16 @@ out="$(bash "$AR" fire "$RF" --trigger load_cleared --lane L2)"
 check "lc5 fire runs the plain lane-launch under the run's owner command, never --continue" \
   '[ "$(calls lanes)" = "lane-launch $ROOT/lc/lanes/L2 --owner-command auto-resume load_cleared of run $RUN (started by the owner)" ]'
 check "lc5b … says it launched (exit 0) and writes ONE Progress line" \
-  'grep -q "auto-resume: load_cleared — L2 launch (exit 0)" <<<"$out" && [ "$(prog | grep -c .)" = $((n0 + 1)) ] && prog | tail -n 1 | grep -q "auto-resume: load_cleared — L2 was held_for_load"'
+  'grep -q "auto-resume: load_cleared — L2 launch (exit 0)" <<<"$out" && [ "$(prog | grep -c .)" = $((n0 + 1)) ] && grep -q "auto-resume: load_cleared — L2 was held_for_load" < <(prog | tail -n 1)'
 check "lc5c … and never starts a coordinator, and releases the claim" '[ "$(ncalls launcher)" = 0 ] && [ ! -f "$P/.supervisor/automate/$RUN.auto-resume.claim" ]'
 n0="$(prog | grep -c .)"
 out="$(STUB_LANES_RC=4 STUB_LANES_OUT="lane-launch: HELD — L1 — load busy" bash "$AR" fire "$RF" --trigger load_cleared --lane L1)"
 check "lc6 a launch HELD again (exit 4) is quiet: no Progress line" \
   'grep -q "auto-resume: load_cleared — L1 continue (exit 4) — HELD again, kept held_for_load" <<<"$out" && [ "$(prog | grep -c .)" = "$n0" ]'
-check "lc6b … and it used --continue for the lane with a session" 'calls lanes | tail -n 1 | grep -q "lane-launch $ROOT/lc/lanes/L1 --owner-command .* --continue$"'
+check "lc6b … and it used --continue for the lane with a session" 'grep -q "lane-launch $ROOT/lc/lanes/L1 --owner-command .* --continue$" < <(calls lanes | tail -n 1)'
 n0="$(prog | grep -c .)"
 out="$(STUB_LANES_RC=3 STUB_LANES_OUT="lane-launch: BLOCKED — L1 — no pinnable permission regime — need the owner" bash "$AR" fire "$RF" --trigger load_cleared --lane L1)"
-check "lc6c a refusal that is not HELD is recorded (one Progress line)" '[ "$(prog | grep -c .)" = $((n0 + 1)) ] && prog | tail -n 1 | grep -q "BLOCKED"'
+check "lc6c a refusal that is not HELD is recorded (one Progress line)" '[ "$(prog | grep -c .)" = $((n0 + 1)) ] && grep -q "BLOCKED" < <(prog | tail -n 1)'
 jq '(.lanes[] | select(.lane == "L3") | .questions) = [{"id":"toolu_q","question":"x?"}] | (.lanes[] | select(.lane == "L3") | .state) = "awaiting_input"' \
   "$ROOT/lc/status.json" > "$ROOT/lc/s.t" && mv "$ROOT/lc/s.t" "$ROOT/lc/status.json"
 out="$(bash "$AR" decide "$RF" --trigger load_cleared --lane L2)"
