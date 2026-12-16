@@ -36,8 +36,9 @@
 #   Enterprise hosts are not parsed (fail CLOSED).
 # gh call shapes (all through the one seam, $LANES_GH, stdin from /dev/null — the caller reads its rows
 # from a pipe): `pr view <pr> --json headRefOid,files`; `api repos/<o>/<r>/contents/<dir>?ref=<sha>` once per
-# evidence dir (`docs/evidence` or `<pkg>/docs/evidence`) holding a changed path (none when the PR changes no
-# such file; a `<pkg>` name outside [A-Za-z0-9._-] is never listed — fail CLOSED); `api -H 'Accept: application/vnd.github.raw'
+# evidence dir (`docs/evidence` or `<pkg>/docs/evidence`) holding a changed path that is not DELETED (none when
+# the PR changes no such file; a deletion-only dir may be gone at the head, a 404, and holds no candidate; a
+# `<pkg>` name outside [A-Za-z0-9._-] is never listed — fail CLOSED); `api -H 'Accept: application/vnd.github.raw'
 # repos/<o>/<r>/contents/<path>?ref=<sha>` per candidate. Called lazily: a PR whose body evidences every
 # step makes none of them. The results are cached in <evdir> (the caller's temp dir), so the calls run
 # once per reader run however many steps are looked up.
@@ -80,7 +81,7 @@ _lanes_ev_parse() {
 # _lanes_ev_load <evdir> <pr> — fills the cache once: <evdir>/state, <evdir>/decl. Always returns 0; a
 # failure is a `closed` state, never a missing one.
 _lanes_ev_load() {
-  local d="$1" pr="$2" re slug view sha lst f i=0 sha7 evre ed
+  local d="$1" pr="$2" re slug view sha lst f i=0 sha7 evre ed del
   re='^https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/pull/[0-9]+$'
   mkdir -p "$d" 2>/dev/null && : > "$d/decl" 2>/dev/null || return 0
   if [ -z "$pr" ]; then _lanes_ev_set "$d" closed "evidence files unreadable: no PR recorded"; return 0; fi
@@ -95,8 +96,12 @@ _lanes_ev_load() {
   if ! grep -qE "$evre" "$d/changed" 2>/dev/null; then
     _lanes_ev_set "$d" none "the PR adds or changes no docs/evidence/*.md file"; return 0
   fi
-  # One listing per evidence dir the PR touches (the root's, a sub-package's), each read at the head.
+  # One listing per evidence dir the PR touches (the root's, a sub-package's), each read at the head. A dir
+  # whose changed evidence paths are all DELETED is never listed: it may be gone at the head, where the
+  # Contents API answers 404, which would read as unreadable; it holds no candidate either way.
   : > "$d/cand"
+  del=""
+  del=DELETED   # ev-skip-deleted: a deletion-only dir is never listed
   while IFS= read -r ed; do
     case "$ed" in *[!A-Za-z0-9._/-]*) _lanes_ev_set "$d" closed "evidence files unreadable: a package directory name outside A-Z a-z 0-9 . _ - above docs/evidence/"; return 0 ;; esac   # ev-pkg-name: never listed
     lst="$("$LANES_GH" api "repos/$slug/contents/$ed?ref=$sha" 2>/dev/null </dev/null)" || lst=""
@@ -104,7 +109,7 @@ _lanes_ev_load() {
       _lanes_ev_set "$d" closed "evidence files unreadable: the $ed/ listing at $sha7"; return 0
     fi
     jq -r '.[] | select(.type == "file") | .path // empty' <<<"$lst" 2>/dev/null | grep -E "$evre" >> "$d/cand"
-  done < <(grep -E "$evre" "$d/changed" 2>/dev/null | sed 's#/[^/]*$##' | sort -u)
+  done < <(EV_RE="$evre" awk -F'\t' -v del="$del" '$1 ~ ENVIRON["EV_RE"] && !(del != "" && $2 == del) { sub(/\/[^\/]*$/, "", $1); print $1 }' "$d/ctype" 2>/dev/null | sort -u)
   grep -Fx -f "$d/changed" "$d/cand" > "$d/cand.f"; mv -f "$d/cand.f" "$d/cand"   # ev-filter: changed-only
   if [ ! -s "$d/cand" ]; then _lanes_ev_set "$d" none "the PR adds or changes no docs/evidence/*.md file at $sha7"; return 0; fi
   while IFS= read -r f; do

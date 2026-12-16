@@ -50,6 +50,9 @@ case "$2" in "repos/o/r/contents/"*"?ref=$EV_SHA") ;; *) exit 1 ;; esac
 dir="${2#repos/o/r/contents/}"; dir="${dir%%\?*}"
 case "$dir" in docs/evidence|*/docs/evidence) ;; *) exit 1 ;; esac
 [ "${EV_FAIL:-}" = "list:$dir" ] && exit 1
+# a dir absent at the head: what `gh api` does on the Contents API's 404 (probed 2026-12-16) — exit 1, the
+# error object on stdout, never `[]`
+[ -d "$EV_TREE/$dir" ] || { printf '%s\n' '{"message":"Not Found","documentation_url":"https://docs.github.com/rest/repos/contents#get-repository-content","status":"404"}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
 for f in "$EV_TREE/$dir"/*; do
   [ -e "$f" ] || continue; t=file; [ -d "$f" ] && t=dir
   jq -n --arg n "${f##*/}" --arg d "$dir" --arg t "$t" '{name: $n, path: ($d + "/" + $n), type: $t}'
@@ -317,9 +320,16 @@ check "EV15h deeper or off-shape paths (a/b/docs/evidence/, <pkg>/docs/evidence/
 ev_set '' 'docs/evidence/x.md selvedge/docs/evidence/b.md' "x.md=$EVOK" "selvedge/docs/evidence/b.md=$EVOK"
 check "EV15i a sub-package listing unreadable fails CLOSED, naming that dir — the root file's PASS never stands alone" "$(EV_FAIL=list:selvedge/docs/evidence ev)" \
   "validation-gate: unrun — V2 Running system: no evidence in the PR body; evidence files unreadable: the selvedge/docs/evidence/ listing at $EVSHA7$EVFIX"
-ev_set '' 'selvedge/docs/evidence/gone.md'
-check "EV15j a changed sub-package path absent at the head (deleted) is no candidate ⇒ unrun naming the head" "$(ev)" \
-  "validation-gate: unrun — V2 Running system: no evidence in the PR body; the PR adds or changes no docs/evidence/*.md file at $EVSHA7$EVFIX"
+EV15J_WANT="validation-gate: unrun — V2 Running system: no evidence in the PR body; the PR adds or changes no docs/evidence/*.md file at $EVSHA7$EVFIX|0"
+ev_set '' 'selvedge/docs/evidence/gone.md=DELETED'
+check "EV15j the PR deletes a sub-package's only evidence file (its dir gone at the head) ⇒ no candidate, never listed (no 404 read as unreadable)" \
+  "$(ev)|$(grep -c 'gh api' "$EV_CALLS" | tr -d ' ')" "$EV15J_WANT"
+ev_set '' 'selvedge/docs/evidence/x.md=MODIFIED'
+check "EV15j2 … a changed, not deleted, path whose dir is missing at the head still fails CLOSED (the listing's 404)" "$(ev)" \
+  "validation-gate: unrun — V2 Running system: no evidence in the PR body; evidence files unreadable: the selvedge/docs/evidence/ listing at $EVSHA7$EVFIX"
+ev_set '' 'docs/evidence/old.md=DELETED selvedge/docs/evidence/x.md' "selvedge/docs/evidence/x.md=$EVOK"
+check "EV15j3 … a deletion-only dir beside a package's ADDED evidence: only the package is listed, its PASS counts" \
+  "$(ev)|$(grep -c 'api repos/o/r/contents/docs/evidence?ref=' "$EV_CALLS" | tr -d ' ')" "validation-gate: ok — 1 running-system step(s) evidenced (V2 in selvedge/docs/evidence/x.md)|0"
 ev_set '' 'we;ird/docs/evidence/x.md' "x.md=$EVOK"
 check "EV15k a package dir name outside [A-Za-z0-9._-] is never listed ⇒ NOT-RUN with the reason (fail CLOSED), no listing call" \
   "$(ev)|$(grep -c 'gh api' "$EV_CALLS" | tr -d ' ')" \
@@ -381,3 +391,6 @@ ev_red "EV13n the package-name guard removed (# ev-pkg-name) turns EV15k red (an
   "$(ev_mut pkgname '# ev-pkg-name: never listed' '/# ev-pkg-name: never listed$/d')" \
   "validation-gate: unrun — V2 Running system: no evidence in the PR body; evidence files unreadable: a package directory name outside A-Z a-z 0-9 . _ - above docs/evidence/$EVFIX|0" \
   "ev_set '' 'we;ird/docs/evidence/x.md' \"x.md=\$EVOK\"; o=\"\$(ev)\"; echo \"\$o|\$(grep -c 'gh api' \"\$EV_CALLS\" | tr -d ' ')\""
+ev_red "EV13o the deletion-only skip removed (# ev-skip-deleted) turns EV15j red (the gone dir is listed, its 404 reads unreadable)" \
+  "$(ev_mut skipdel '# ev-skip-deleted: a deletion-only dir is never listed' '/# ev-skip-deleted: a deletion-only dir is never listed$/d')" "$EV15J_WANT" \
+  "ev_set '' 'selvedge/docs/evidence/gone.md=DELETED'; o=\"\$(ev)\"; echo \"\$o|\$(grep -c 'gh api' \"\$EV_CALLS\" | tr -d ' ')\""
