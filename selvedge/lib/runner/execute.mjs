@@ -18,7 +18,20 @@
 //   blocked       the guarded context could not be opened (its reason; needs_auth when Playwright
 //                 refused the stored session; else playwright_unavailable); or a request step was
 //                 refused by a guard layer (its reason: host_not_allowed, remote_mutation_refused,
-//                 ...; failed_step is that step)
+//                 ...; failed_step is that step); or, under read_only, any request the page sent was
+//                 refused read_only_mutation_refused (below)
+//
+// Read-only refusals (selvedge.json "read_only": true): a click, a form submit or a page script can
+// send a non-read request no step awaits, so after EVERY step the guard's blocks are checked for a new
+// read_only_mutation_refused record; one found after step i ends the criterion BLOCKED at i (it also
+// replaces a step_failed / stuck_screen at i, since the refusal is why that step failed) and nothing
+// after it runs. Under read_only an action step is followed by a short network-quiet wait
+// (READ_ONLY_QUIET_MS without a request in flight, bounded by STABLE_TIMEOUT_MS), so the request a
+// click or submit sends at once is seen after that step. After the last step the network is first let
+// go quiet (waitStable, bounded by STABLE_TIMEOUT_MS; read_only only) and the blocks are checked once
+// more: a record found only then ends the criterion at its last action step. stderr names the method and the origin. A documented
+// limit: a request the page starts after that quiet wait ended is still refused by the guard but is
+// not seen by the criterion's outcome.
 //
 // Request steps (steps.mjs sendRequest): the criterion keeps its last reply (status, text, content
 // type) for the response_* reads after it; the next request replaces it, and nothing carries to the
@@ -78,10 +91,16 @@ export const STUCK_SCREEN_ACTIONS = 3;
 export const STABLE_TIMEOUT_MS = 5000;
 export const NETWORK_QUIET_MS = 500;
 export const DOM_SETTLE_MS = 500;
+// Under read_only: how long an action step waits with no request in flight before the next step, so
+// the request the action sent at once has reached the guard (header). Shorter than NETWORK_QUIET_MS.
+export const READ_ONLY_QUIET_MS = 100;
 export const SCREENSHOTS_DIR = 'screenshots';
 export const TRACES_DIR = 'traces';
 
 const POLL_MS = 50;
+
+// The guard reason that ends a criterion whatever step was running when it was recorded (header).
+const READ_ONLY_REFUSAL = REASONS.read_only_mutation_refused;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // The requests a page has in flight, from its own request events.
@@ -93,22 +112,25 @@ export function trackRequests(page) {
   return { inFlight: () => pending.size };
 }
 
-// waitStable(page, tracker, { timeoutMs }) → Promise<boolean>: true when the network went idle and
-// the DOM settled within the time (see the header), false when the time ran out first.
-export async function waitStable(page, tracker, { timeoutMs = STABLE_TIMEOUT_MS } = {}) {
-  const deadline = Date.now() + timeoutMs;
+// waitNetworkQuiet(tracker, { quietMs, deadline, pollMs }) → Promise<boolean>: true once no request
+// has been in flight for quietMs, false when the deadline came first.
+async function waitNetworkQuiet(tracker, { quietMs, deadline, pollMs = POLL_MS }) {
   let quietSince = null;
-  let idle = false;
   while (Date.now() < deadline) {
     const none = tracker.inFlight() === 0;
     if (!none) quietSince = null;
     else if (quietSince === null) quietSince = Date.now();
-    if (quietSince !== null && Date.now() - quietSince >= NETWORK_QUIET_MS) {
-      idle = true;
-      break;
-    }
-    await sleep(POLL_MS);
+    if (quietSince !== null && Date.now() - quietSince >= quietMs) return true;
+    await sleep(pollMs);
   }
+  return false;
+}
+
+// waitStable(page, tracker, { timeoutMs }) → Promise<boolean>: true when the network went idle and
+// the DOM settled within the time (see the header), false when the time ran out first.
+export async function waitStable(page, tracker, { timeoutMs = STABLE_TIMEOUT_MS } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  const idle = await waitNetworkQuiet(tracker, { quietMs: NETWORK_QUIET_MS, deadline });
   if (!idle) return false;
   let before = await page.content();
   while (Date.now() + DOM_SETTLE_MS <= deadline) {
@@ -212,12 +234,32 @@ export async function executeCriterion({ id, steps, resolved, chromium, config, 
     let before = null; // the screen before the next action (null: take it then)
     let unchanged = 0; // consecutive actions that changed nothing
 
+    // A new read-only refusal since the last check → the criterion's BLOCKED end at step `at`, else null.
+    let scanned = 0;
+    let readOnlyRecord = null;
+    const readOnlyEnd = (at) => {
+      for (; scanned < guard.blocks.length; scanned += 1) {
+        const b = guard.blocks[scanned];
+        if (b && b.reason === READ_ONLY_REFUSAL) {
+          readOnlyRecord = b;
+          scanned = guard.blocks.length;
+          return end(CRITERION_OUTCOMES.blocked, READ_ONLY_REFUSAL, at);
+        }
+      }
+      return null;
+    };
+
     const failed = (i, t0, e) => {
       write(stepLine({ criterion: id, index: i, step: steps[i], outcome: STEP_OUTCOMES.failed, durationMs: Date.now() - t0, error: firstLine(e) }));
       return end(CRITERION_OUTCOMES.step_failed, REASONS.step_failed, i);
     };
 
     for (let i = 0; i < resolved.length && result === null; i += 1) {
+      if (i > 0) {
+        // the read-only check after step i - 1 (header)
+        result = readOnlyEnd(i - 1);
+        if (result !== null) break;
+      }
       const step = resolved[i];
       const t0 = Date.now();
       if (isActionStep(step)) {
@@ -318,6 +360,10 @@ export async function executeCriterion({ id, steps, resolved, chromium, config, 
         break;
       }
       write(stepLine({ criterion: id, index: i, step: steps[i], outcome: STEP_OUTCOMES.ok, durationMs: Date.now() - t0 }));
+      if (action && config.read_only === true) {
+        // the request this action sent at once reaches the guard before the read-only check (header)
+        await waitNetworkQuiet(tracker, { quietMs: READ_ONLY_QUIET_MS, deadline: Date.now() + STABLE_TIMEOUT_MS, pollMs: 20 });
+      }
       if (!action) {
         // goto / wait_for: a new page or a wait, not an action that could be stuck
         before = null;
@@ -332,7 +378,24 @@ export async function executeCriterion({ id, steps, resolved, chromium, config, 
         result = end(CRITERION_OUTCOMES.stuck_screen, REASONS.stuck_screen, i);
       }
     }
+    if (result !== null && result.outcome !== CRITERION_OUTCOMES.blocked && result.failed_step !== null) {
+      // a step that failed (or a stuck screen) because the guard refused what it sent is read-only BLOCKED
+      result = readOnlyEnd(result.failed_step) || result;
+    }
+    if (result === null && config.read_only === true && resolved.length > 0) {
+      try {
+        await waitStable(page, tracker); // before the post-loop read-only check
+      } catch {
+        // the page could not be read while waiting: check anyway
+      }
+      if (lastAction < 0) lastAction = resolved.length - 1; // no action step: the refusal is the last step's
+      if (result === null) result = readOnlyEnd(lastAction);
+    }
     if (result === null) result = end(CRITERION_OUTCOMES.completed);
+    if (result.reason === READ_ONLY_REFUSAL) {
+      const rec = readOnlyRecord || guard.blocks.find((b) => b && b.reason === READ_ONLY_REFUSAL) || {};
+      process.stderr.write(`selvedge run: ${id}: ${READ_ONLY_REFUSAL}: ${redactValues(`${rec.method || '?'} ${rec.origin || '?'} (step ${result.failed_step}; selvedge.json has "read_only": true, so only GET, HEAD and OPTIONS reach the app)`, secrets)}\n`);
+    }
 
     // the end-state screenshot (a failure to take it leaves screenshot null)
     const rel = path.join(SCREENSHOTS_DIR, fileName(id, 'png'));

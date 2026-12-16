@@ -11,6 +11,7 @@
 //   Chromium browser    that Playwright's chromium.executablePath() exists on disk
 //   selvedge.json       loadConfig (env-config.mjs): present, valid JSON, valid schema
 //   hook approvals      approvalState (env-approvals.mjs); "no hooks" when there are none
+//   read-only           the loaded config's `read_only` (informational: always ok, says on or off)
 //   planner             SELVEDGE_PLANNER set, else `claude` on PATH (PLANNER_ENV / CLAUDE_BIN,
 //                       plan-planner.mjs)
 // The app being up is not checked: the quick start starts it after the doctor.
@@ -109,6 +110,13 @@ function checkApprovals(loaded, env) {
   return { ok: false, name, fix: `run selvedge env approve in a terminal and read each hook first${st.detail ? ` (${st.detail})` : ''}` };
 }
 
+// Informational, always ok: whether selvedge.json's "read_only" lets only GET, HEAD and OPTIONS reach the app.
+function checkReadOnly(loaded) {
+  const name = 'read-only';
+  if (!loaded) return { ok: true, name, detail: 'no valid selvedge.json yet' };
+  return { ok: true, name, detail: loaded.config.read_only === true ? 'on: only GET, HEAD and OPTIONS reach the app' : 'off: the app\'s data may be changed' };
+}
+
 function checkPlanner(env) {
   const name = 'planner';
   // The same test `plan` applies: a blank SELVEDGE_PLANNER is unset, and `claude` is the planner.
@@ -137,7 +145,9 @@ async function main(argv, { env = process.env, cwd = process.cwd() } = {}) {
   const pw = await checkPlaywright({ root, env, cwd });
   results.push(pw.result, checkBrowser(pw.pw));
   const cfg = checkConfig(cwd);
-  results.push(cfg.result, checkApprovals(cfg.loaded, env), checkPlanner(env));
+  results.push(cfg.result, checkApprovals(cfg.loaded, env));
+  results.push(checkReadOnly(cfg.loaded));
+  results.push(checkPlanner(env));
   for (const r of results) process.stdout.write(`${line(r)}\n`);
   return results.every((r) => r.ok) ? 0 : 1;
 }

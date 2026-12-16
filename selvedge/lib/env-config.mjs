@@ -22,10 +22,12 @@ export const REASONS = Object.freeze({
   host_not_allowed: 'host_not_allowed',
   remote_resolves_private: 'remote_resolves_private',
   remote_mutation_refused: 'remote_mutation_refused',
+  read_only_mutation_refused: 'read_only_mutation_refused',
   proxy_loopback_disabled: 'proxy_loopback_disabled',
   proxy_unavailable: 'proxy_unavailable',
   env_hooks_unapproved: 'env_hooks_unapproved',
   env_hooks_remote_origin: 'env_hooks_remote_origin',
+  env_hooks_read_only: 'env_hooks_read_only',
   playwright_unavailable: 'playwright_unavailable',
   placeholder_unset: 'placeholder_unset',
   step_failed: 'step_failed',
@@ -33,6 +35,7 @@ export const REASONS = Object.freeze({
   budget_exceeded: 'budget_exceeded',
   run_interrupted: 'run_interrupted',
   needs_auth: 'needs_auth',
+  target_not_ready: 'target_not_ready',
   // NOT_VERIFIABLE outcomes
   criterion_not_testable: 'criterion_not_testable',
   side_effect_not_observable: 'side_effect_not_observable',
@@ -69,13 +72,18 @@ export const CONFIG_FILE = 'selvedge.json';
 // The validator's accepted key sets. selvedge/schemas/selvedge-config.schema.json declares the same
 // names; selvedge/tests/test-env.sh asserts the two are equal (the schema is not read at run time, so
 // the check is a real second copy, not a tautology).
-export const CONFIG_KEYS = Object.freeze(['schema_version', 'origins', 'allow_remote', 'allow_remote_mutation', 'hooks', 'auth', 'comment']);
+export const CONFIG_KEYS = Object.freeze(['schema_version', 'origins', 'allow_remote', 'allow_remote_mutation', 'read_only', 'hooks', 'auth', 'ready', 'comment']);
 export const HOOK_KEYS = Object.freeze(['seed', 'reset', 'auth_setup']);
 export const AUTH_KEYS = Object.freeze(['env', 'signed_in_check']);
 export const SIGNED_IN_CHECK_KEYS = Object.freeze(['url', 'locator']);
 // `comment` (read by `selvedge comment` from the base branch only): whether a PR comment may show the
 // values a run read, and the extra redaction patterns applied on top of the defaults.
 export const COMMENT_KEYS = Object.freeze(['read_values', 'redact']);
+// `ready` (read by `selvedge run` before anything launches): a URL on a listed origin polled with GET
+// through the guard proxy until it answers `status` (default 200), for at most `timeout_s` (default 60).
+export const READY_KEYS = Object.freeze(['url', 'status', 'timeout_s']);
+export const READY_DEFAULT_STATUS = 200;
+export const READY_DEFAULT_TIMEOUT_S = 60;
 
 // An `auth.env` entry: the name of an environment variable (the same form as a plan's `{{NAME}}`).
 export const ENV_NAME_PATTERN = '^[A-Z_][A-Z0-9_]*$';
@@ -229,7 +237,7 @@ export function validateSchema(cfg) {
     if (!Array.isArray(cfg.origins)) fail('"origins" must be an array of strings');
     for (const o of cfg.origins) if (typeof o !== 'string') fail('"origins" must be an array of strings');
   }
-  for (const key of ['allow_remote', 'allow_remote_mutation']) {
+  for (const key of ['allow_remote', 'allow_remote_mutation', 'read_only']) {
     if (key in cfg && typeof cfg[key] !== 'boolean') fail(`"${key}" must be true or false`);
   }
   if ('hooks' in cfg) {
@@ -260,6 +268,20 @@ export function validateSchema(cfg) {
       }
       if (typeof check.url !== 'string' || check.url === '') fail('"auth.signed_in_check.url" must be a non-empty string');
       if (!isPlainObject(check.locator)) fail('"auth.signed_in_check.locator" must be an object (one plan-step locator form: role, label, text or testid)');
+    }
+  }
+  if ('ready' in cfg) {
+    const ready = cfg.ready;
+    if (!isPlainObject(ready)) fail('"ready" must be an object with "url" (and optionally "status", "timeout_s")');
+    for (const key of Object.keys(ready)) {
+      if (!READY_KEYS.includes(key)) fail(`unknown "ready" key "${key}" (allowed: ${READY_KEYS.join(', ')})`);
+    }
+    if (typeof ready.url !== 'string' || ready.url === '') fail('"ready.url" must be a non-empty string');
+    if ('status' in ready && (!Number.isInteger(ready.status) || ready.status < 100 || ready.status > 599)) {
+      fail('"ready.status" must be an integer from 100 to 599');
+    }
+    if ('timeout_s' in ready && (typeof ready.timeout_s !== 'number' || !Number.isFinite(ready.timeout_s) || ready.timeout_s < 1)) {
+      fail('"ready.timeout_s" must be a number of seconds, at least 1');
     }
   }
   if ('comment' in cfg) {
@@ -300,6 +322,24 @@ function normalizeAuth(cfg, origins) {
   return Object.freeze({
     env: Object.freeze([...(cfg.auth.env || [])]),
     signed_in_check: check === undefined ? null : Object.freeze({ url: check.url, locator: frozenCopy(check.locator) }),
+  });
+}
+
+// The normalized `ready` block (null when absent): an http(s) URL on an origin the config lists, with
+// `status` and `timeout_s` defaulted. Same origin rule as `auth.signed_in_check.url`.
+function normalizeReady(cfg, origins) {
+  if (!('ready' in cfg)) return null;
+  const ready = cfg.ready;
+  if (!isOriginAllowed({ origins }, ready.url)) {
+    throw new EnvError(
+      REASONS.config_schema_violation,
+      `"ready.url" ${JSON.stringify(ready.url)} is not an http(s) URL on an origin selvedge.json lists (${origins.join(', ')})`,
+    );
+  }
+  return Object.freeze({
+    url: ready.url,
+    status: 'status' in ready ? ready.status : READY_DEFAULT_STATUS,
+    timeout_s: 'timeout_s' in ready ? ready.timeout_s : READY_DEFAULT_TIMEOUT_S,
   });
 }
 
@@ -344,8 +384,10 @@ export function validateConfig(cfg) {
     origins: Object.freeze([...origins]),
     allow_remote: allowRemote,
     allow_remote_mutation: cfg.allow_remote_mutation === true,
+    read_only: cfg.read_only === true,
     hooks: Object.freeze({ ...(cfg.hooks || {}) }),
     auth: normalizeAuth(cfg, origins),
+    ready: normalizeReady(cfg, origins),
     comment: normalizeComment(cfg),
   });
 }
