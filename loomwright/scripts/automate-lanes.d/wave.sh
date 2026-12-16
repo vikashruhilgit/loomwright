@@ -147,7 +147,10 @@ _lanes_fc_finalize() {
 #                  `waiting — …`), then the backstop `lane-convert-ready <lane_dir>` retries the push once:
 #                  the marker gone (trail-pr removes it on a landed push) ⇒ `retry — <lane> meta-push retried
 #                  (the scrub now reads <n> path(s) clean): lane-convert-ready (exit <rc>) — <detail>` and the
-#                  checks below go on; the marker still there ⇒ `human — <lane> meta-push-failed: <reason>
+#                  checks below go on — except that call was this pass's backstop, so a lane it left with a
+#                  leftover marker or not `## Status: done` gets the backstop's own line (`human — <lane> closeout
+#                  leftover: …` / `human — <lane> not finalized …` / `waiting — <lane> backstop …`) and waits for
+#                  the next pass, never a second lane-convert-ready; the marker still there ⇒ `human — <lane> meta-push-failed: <reason>
 #                  (retried after a clean re-scan: <detail>)`. A `.closeout-leftover` marker (written by
 #                  closeout-settle --record-marker in lane-convert-ready — checked before and after the
 #                  backstop) ⇒ `human — <lane> closeout leftover: <line 1: kind name — why; to salvage:
@@ -282,6 +285,16 @@ lanes_fleet_closeout() {
         continue
       fi
       _fc "retry — $lane meta-push retried (the scrub now reads $MPF_N path(s) clean): lane-convert-ready (exit $rc) — ${detail:-no output}"
+      # That call WAS this pass's backstop: a lane it left not closed out is reported as the backstop reports one
+      # (below) and waits for the next pass — never a second lane-convert-ready in the same pass.
+      if [ -f "$lo" ]; then _fc_leftover; continue; fi
+      if ! _lanes_rf_done "$lrf"; then
+        case "$detail" in
+          *"finalize skipped"*) _fc "human — $lane not finalized (exit $rc): $detail" ;;
+          *) _fc "waiting — $lane backstop lane-convert-ready (exit $rc) — ${detail:-no output}" ;;
+        esac
+        continue
+      fi
     fi
     if [ -f "$lo" ]; then _fc_leftover; continue; fi
     if _lanes_rf_done "$lrf"; then
