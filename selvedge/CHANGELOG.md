@@ -8,6 +8,43 @@ Loomwright's version only).
 Format: each release is a heading `## <X.Y.Z> — <YYYY-MM-DD>`; the first such heading is the
 current release, and `selvedge/tests/run.sh` checks it equals `plugin.json`'s `version`.
 
+## 0.14.0 — 2026-12-16
+
+Two `selvedge.json` keys: `read_only`, so a check never changes the app's data, and `ready`, so a
+run against an app that is not up says so plainly instead of failing its first `goto`.
+
+- **`"read_only": true`** refuses every method other than GET, HEAD and OPTIONS on every listed
+  origin, localhost included (before, the method rule covered remote origins only). Both guard
+  layers apply it on their own over plain HTTP (the proxy answers 403
+  `X-Selvedge-Blocked: read_only_mutation_refused`, layer `proxy`; the route layer aborts, layer
+  `route`); over https the route layer does, as for `remote_mutation_refused`. A criterion whose
+  click, form submit or `request` step sent such a request ends BLOCKED
+  `read_only_mutation_refused` at that step (after its last step the runner lets the network go
+  quiet, then checks once more, so a write a click starts a moment later still counts), and stderr
+  names the method and origin. A write the page starts after that quiet wait is still refused but
+  does not change the outcome (a documented limit). The `seed` and `reset` hooks are BLOCKED
+  `env_hooks_read_only` (exit 2, even approved), so `selvedge run` makes every criterion BLOCKED
+  `env_hooks_read_only` with nothing launched; `auth_setup` is unaffected.
+- **`"ready": {"url", "status", "timeout_s"}`** (defaults 200 and 60): `selvedge run` polls the
+  URL with GET after the hooks and before the sign-in check and any browser launch, at most once
+  every 5 s, through the guard proxy (https: CONNECT, then TLS over the tunnel with normal
+  certificate verification; new `lib/runner/ready.mjs`). A URL that never answers the status in
+  time makes every criterion BLOCKED `target_not_ready` with nothing launched; stderr names the last
+  status (or `no answer`) and the first 300 characters of the body, redacted as read values are.
+  The URL must be http(s) on a listed origin, `status` an integer 100–599 and `timeout_s` a number
+  ≥ 1, else `config_schema_violation`. The proxy now marks the 502s it writes itself
+  (`X-Selvedge-Proxy-Error`), so the poll tells "nothing answered" from an app's own 502.
+- **`selvedge env init`** writes `"read_only": true` unless the app's data is disposable: a TTY
+  prompt (`[y/N]`, only `y`/`yes` counts) or the new `--data-disposable` flag leaves the key out.
+  It then tries `/health`, `/healthz`, `/ready`, `/health/ready` and `/api/health` on the chosen
+  port and, on a TTY, offers the first that answers 2xx as the `ready` check; without a TTY it
+  prints it as a note.
+- **`selvedge doctor`** prints one `ok read-only (…)` line: on, off, or no valid `selvedge.json`
+  yet.
+- Both keys are read through the one validator, so every `--base` command takes them from
+  `<base>:selvedge.json`, never the working tree. The README's reasons table and the schema
+  document them; each new BLOCKED reason has an unblock hint in the PR comment.
+
 ## 0.13.0 — 2026-12-09
 
 Selvedge reads the HTTP response a click or a form submit caused, not only the reply to a request

@@ -54,7 +54,7 @@ echo "-- the one origin parser, no environment"
 grep -qF "from '../env-config.mjs'" "$PROXY" && ok "proxy.mjs imports the origin parser from env-config.mjs" || ko "proxy.mjs does not import env-config.mjs"
 n="$(grep -c 'process\.env' "$PROXY")"
 [ "$n" = "0" ] && ok "proxy.mjs reads no environment variable (lookup/dial are programmatic options only)" || ko "proxy.mjs reads process.env ($n hits)"
-n="$(grep -cE "['\"\`](host_not_allowed|remote_resolves_private|remote_mutation_refused|proxy_unavailable)['\"\`]" "$PROXY")"
+n="$(grep -cE "['\"\`](host_not_allowed|remote_resolves_private|remote_mutation_refused|read_only_mutation_refused|proxy_unavailable)['\"\`]" "$PROXY")"
 [ "$n" = "0" ] && ok "proxy.mjs names no reason as a string literal (REASONS only)" || ko "proxy.mjs has $n string-literal reasons"
 
 echo "-- plain HTTP, CONNECT and upgrade by origin"
@@ -107,6 +107,22 @@ check "AC19 an Upgrade sent with POST to a listed remote: 403 remote_mutation_re
   'const a = R.ac19_upgrade_post; a.status === 403 && a.blockedHeader === "remote_mutation_refused" && a.lookups === 0 && zero(a.R.log)' 'R.ac19_upgrade_post'
 check "AC19 with allow_remote_mutation: true the POST is forwarded" \
   'R.ac19_mutation_allowed.status === 200 && R.ac19_mutation_allowed.R.some((e) => e.method === "POST")' 'R.ac19_mutation_allowed'
+
+echo "-- read_only: every listed origin, localhost included"
+for method in POST PUT PATCH DELETE PROPFIND; do
+  check "read_only $method to localhost: 403 read_only_mutation_refused at layer proxy before any lookup or dial, A records nothing" \
+    "const a = R.read_only.$method; a.status === 403 && a.blockedHeader === 'read_only_mutation_refused' && a.blocks.length === 1 && a.blocks[0].layer === 'proxy' && a.blocks[0].method === '$method' && a.lookups === 0 && a.dials === 0 && zero(a.A.log)" "R.read_only.$method"
+done
+for method in GET HEAD OPTIONS; do
+  check "read_only $method to localhost is forwarded (a read reaches the app)" \
+    "const a = R.read_only.$method; a.status === 200 && a.blockedHeader === null && a.blocks.length === 0 && !zero(a.A.log)" "R.read_only.$method"
+done
+check "read_only wins over allow_remote_mutation: a POST to a listed remote is 403 read_only_mutation_refused before any lookup" \
+  'const a = R.read_only_remote; a.status === 403 && a.blockedHeader === "read_only_mutation_refused" && a.lookups === 0 && zero(a.R.log)' 'R.read_only_remote'
+check "read_only absent: a local POST is forwarded (today's behaviour)" \
+  'R.read_only_absent.status === 200 && R.read_only_absent.A.some((e) => e.method === "POST")' 'R.read_only_absent'
+check "read_only Upgrade sent with POST to localhost: 403 read_only_mutation_refused before any lookup, A records nothing" \
+  'const a = R.read_only_upgrade_post; a.status === 403 && a.blockedHeader === "read_only_mutation_refused" && a.lookups === 0 && zero(a.A.log)' 'R.read_only_upgrade_post'
 
 echo "-- lifecycle"
 check "close() stops the listener (a new connection is refused)" 'R.close_refuses.outcome === "ECONNREFUSED"' 'R.close_refuses'

@@ -102,11 +102,14 @@ Expected: three progress bars, each ending in a line such as `Chrome for Testing
 selvedge env init --port 4173
 ```
 
-Expected:
+On a terminal it first asks `Is this app's data disposable (safe for checks to change)? [y/N]`;
+press Enter: the sample app's three criteria below only read, so the default `"read_only": true`
+(only GET, HEAD and OPTIONS reach the app) is right. Expected:
 
 ```
 selvedge env: added .selvedge/ to …/selvedge-demo/.gitignore
 selvedge env: wrote …/selvedge-demo/selvedge.json (origin http://localhost:4173, port from --port)
+selvedge env: read_only: on (only GET, HEAD and OPTIONS reach the app; seed and reset never run)
 ```
 
 **6. Check everything with `selvedge doctor`:**
@@ -115,7 +118,7 @@ selvedge env: wrote …/selvedge-demo/selvedge.json (origin http://localhost:417
 selvedge doctor
 ```
 
-Expected: six `ok` lines, exit 0:
+Expected: one `ok` line per check, exit 0:
 
 ```
 ok Node >= 18 (<version>)
@@ -123,6 +126,7 @@ ok Playwright library (<version>, from this repo)
 ok Chromium browser (<path>)
 ok selvedge.json (http://localhost:4173)
 ok hook approvals (no hooks)
+ok read-only (on: only GET, HEAD and OPTIONS reach the app)
 ok planner (claude at <path>)
 ```
 
@@ -288,11 +292,13 @@ shell hooks that set up the app under test:
   "origins": ["http://localhost:3000"],
   "allow_remote": false,
   "allow_remote_mutation": false,
+  "read_only": true,
   "hooks": {
     "seed": "npm run db:seed",
     "reset": "npm run db:reset",
     "auth_setup": "node scripts/make-test-user.js"
-  }
+  },
+  "ready": { "url": "http://localhost:3000/health/ready", "status": 200, "timeout_s": 60 }
 }
 ```
 
@@ -307,6 +313,26 @@ shell hooks that set up the app under test:
 - `allow_remote_mutation` — with it `false` (the default), a remote origin gets only the read
   methods GET, HEAD and OPTIONS; every other method (POST, PUT, PATCH, DELETE, PROPFIND, MKCOL, a
   custom verb) is refused. This is an allow-list: a method not named here is refused.
+- `read_only` — optional, default `false`. With `true`, the app's data is never changed by a check:
+  every method other than GET, HEAD and OPTIONS is refused on **every** listed origin, localhost
+  included, whatever `allow_remote_mutation` says. On a plain-HTTP origin both guard layers refuse
+  it, each on its own; on an https origin the route layer does (a CONNECT tunnel hides the method
+  from the proxy). The criterion whose action (a click, a form submit, a `request` step) sent it
+  ends BLOCKED `read_only_mutation_refused`, and stderr names the method and origin
+  (`<id>: read_only_mutation_refused: POST http://localhost:<port> …`). The `seed` and `reset`
+  hooks never run (`BLOCKED env_hooks_read_only`, even approved); `auth_setup` still may.
+  `selvedge env init` writes `"read_only": true` unless you say the app's data is disposable.
+  **Limit:** after a criterion's last step the runner waits for the network to go quiet (up to
+  5 s) before it checks once more; a write the page starts after that wait is still refused by the
+  guard, but it does not change that criterion's outcome.
+- `ready` — optional; only `url`, `status` (default `200`, an integer 100–599) and `timeout_s`
+  (default `60`, a number ≥ 1). `url` must be an http(s) URL on a listed origin. `selvedge run`
+  polls it with GET, through the guard proxy, at most once every 5 s, after the hooks (a reset may
+  restart the app) and before the sign-in check or any browser launch, and goes on once it answers
+  `status`. If it never does within `timeout_s`, every criterion is BLOCKED `target_not_ready`,
+  nothing launches, and stderr names the last status (or `no answer`) and the first 300 characters
+  of the body, redacted as read values are (the defaults plus `comment.redact`). An https URL is
+  checked with normal certificate verification. With no `ready` key there is no poll.
 - `hooks` — optional; only `seed`, `reset` and `auth_setup`. They run only after you approve them
   (below).
 - `auth` — optional; only `env` and `signed_in_check`. `env` lists the names (never the values) of
@@ -328,7 +354,8 @@ No other key is accepted. The JSON Schema is
 
 ```
 selvedge env check [--base <ref>]     validate selvedge.json; report the hook approval state
-selvedge env init [--port <N>]        write a local-only selvedge.json; never overwrites one
+selvedge env init [--port <N>] [--data-disposable]
+                                      write a local-only selvedge.json; never overwrites one
 selvedge env approve [--base <ref>]   show every hook and its sha256; record your approval (TTY only)
 selvedge env hook <name> [--base <ref>]
                                       run one approved hook (seed, reset, auth_setup) at the repo root
@@ -343,7 +370,14 @@ selvedge env hook <name> [--base <ref>]
   working-tree file is read and the output says `config source: working tree (no --base)`. An
   unreadable `<ref>:selvedge.json` is `base_config_unreadable`, never a fallback to the working tree.
 - **`init`** writes `schema_version: 1`, exactly one origin `http://localhost:<port>`, both
-  `allow_*` keys `false` and no hooks. The port comes from `--port`, else from a `--port N`, `-p N`
+  `allow_*` keys `false`, no hooks and `"read_only": true` — unless the app's data is disposable:
+  on a TTY it asks `Is this app's data disposable (safe for checks to change)? [y/N]` (only `y` or
+  `yes` counts), and `--data-disposable` says so without asking; either one leaves the key out.
+  With no TTY and no flag it writes `"read_only": true`. It then tries `/health`, `/healthz`,
+  `/ready`, `/health/ready` and `/api/health` on that port (one GET each, through the guard proxy)
+  and, on a TTY, offers the first that answers 2xx (`Use <url> as the ready check? [Y/n]`); yes
+  writes `"ready": {"url": …, "status": <its status>, "timeout_s": 60}`. Without a TTY it writes
+  no `ready` and prints the URL it found as a `note:`. The port comes from `--port`, else from a `--port N`, `-p N`
   or `PORT=N` in `package.json`'s `scripts.dev` / `scripts.start`, else from a prompt on a TTY; with
   none of those it exits 2 `port_required`. It never writes a non-local origin. First of all,
   before it looks for `selvedge.json` or a port, it appends the line `.selvedge/` to the repo's
@@ -355,7 +389,8 @@ selvedge env hook <name> [--base <ref>]
   and records it only on an explicit `y`.
 - **`hook <name>`** runs the hook with `bash -c` at the repo root, only when the current `hooks`
   hash equals your recorded approval for this repo, and only when every origin is local. Changing
-  one byte of any hook needs a fresh approval.
+  one byte of any hook needs a fresh approval. Under `"read_only": true`, `seed` and `reset` are
+  BLOCKED `env_hooks_read_only` (exit 2) before the approval is checked.
 
 **Where approvals live.** `$HOME/.claude/selvedge/approvals.json` only (directory `0700`, file
 `0600`, written atomically), keyed by the repo's identity (its `origin` remote URL with any
@@ -697,11 +732,14 @@ on one folder, one goes on and the other is `already_run` without running a hook
 removed when the run ends; a run killed outright leaves it, and the folder reads as `already_run`
 until it is removed. After that, the planner-token budget (`freeze.json`'s planner tokens above
 `SELVEDGE_PLANNER_TOKEN_BUDGET`) or a hook that is not approved makes every criterion BLOCKED
-(`budget_exceeded`, `env_hooks_unapproved`) and nothing launches. Approved `reset` then `seed` hooks
+(`budget_exceeded`, `env_hooks_unapproved`, or `env_hooks_read_only` under `"read_only": true`) and
+nothing launches. Approved `reset` then `seed` hooks
 run before the first browser, each through `selvedge env hook`, and the run's `data_state` is
 `managed`; with neither hook it is `unmanaged` and `plan_time_actions` (what the planner's snapshots
 did to the app) is carried into the verdict. A hook that runs and fails exits 1 and writes no
-evidence (the claim is removed), so the folder can run again. With `auth.signed_in_check` set, the
+evidence (the claim is removed), so the folder can run again. With a `ready` key, its URL is polled
+after the hooks and before anything launches; one that never answers its status within `timeout_s`
+makes every criterion BLOCKED `target_not_ready` (see [`selvedge.json`](#selvedgejson)). With `auth.signed_in_check` set, the
 sign-in is checked once after the hooks and before the first criterion; a failed check makes every
 criterion BLOCKED `needs_auth` (see [`auth` and the sign-in check](#auth-and-the-sign-in-check)).
 
@@ -1017,7 +1055,8 @@ refusal names its layer:
    direct.
 2. **A `context.route('**/*')` layer**, installed before any page exists, refuses unlisted origins
    and, without `allow_remote_mutation`, any remote request whose method is not GET, HEAD or
-   OPTIONS. It also covers https, where the proxy cannot see the method. Service workers are
+   OPTIONS (under `read_only`, any such request to any listed origin, local ones included:
+   `read_only_mutation_refused`; the proxy applies the same rule to plain-HTTP requests). It also covers https, where the proxy cannot see the method. Service workers are
    blocked.
 
    **Redirects.** Chromium follows a redirect without showing the next hop to the route layer, and
@@ -1079,10 +1118,12 @@ and `verdict.json` records each criterion's reason beside its verdict.
 | `host_not_allowed` | BLOCKED | the browser asked for an origin not in `origins` (exact scheme, host and port) |
 | `remote_resolves_private` | BLOCKED | a listed remote host resolved to a private, loopback, link-local, unique-local, multicast, unspecified or reserved address |
 | `remote_mutation_refused` | BLOCKED | a method other than GET, HEAD or OPTIONS to a remote origin (directly or as a redirect hop that keeps the method: 307/308, or 301/302 for any method but POST) without `allow_remote_mutation` |
+| `read_only_mutation_refused` | BLOCKED | `"read_only": true` and a method other than GET, HEAD or OPTIONS to any listed origin, localhost included (refused by both layers over plain HTTP, by the route layer over https); set `"read_only": false` only if the app's data is disposable |
 | `proxy_loopback_disabled` | BLOCKED | `PLAYWRIGHT_DISABLE_FORCED_CHROMIUM_PROXIED_LOOPBACK` is set, so localhost would skip the proxy |
 | `proxy_unavailable` | BLOCKED | the guard's proxy is gone; the request failed instead of going direct |
 | `env_hooks_unapproved` | BLOCKED | the hooks have no approval matching their current sha256 for this repo; run `selvedge env approve` |
 | `env_hooks_remote_origin` | BLOCKED | a hook was asked to run while an origin is remote |
+| `env_hooks_read_only` | BLOCKED | the `seed` or `reset` hook was asked to run under `"read_only": true` (approved or not); `auth_setup` is not affected |
 | `playwright_unavailable` | BLOCKED | no `playwright` module was found: neither `SELVEDGE_PLAYWRIGHT_MODULE` nor the repo's own `node_modules` |
 | `placeholder_unset` | BLOCKED | a step uses `{{NAME}}` and `NAME` is not set in the environment |
 | `step_failed` | BLOCKED | a plan step (or a snapshot prefix step) could not be carried out: its locator matched nothing, or the element was hidden, covered or not ready in time; the failing step's index is recorded |
@@ -1090,6 +1131,7 @@ and `verdict.json` records each criterion's reason beside its verdict.
 | `budget_exceeded` | BLOCKED | the run's wall-clock or planner-token budget was spent before the criterion started |
 | `run_interrupted` | BLOCKED | `evidence.jsonl` has no end line for a planned criterion: the run stopped before the criterion finished |
 | `needs_auth` | BLOCKED | `auth.signed_in_check` did not match (no session, or an expired one) and nobody could sign in; run `selvedge auth setup` (or `--headed`) |
+| `target_not_ready` | BLOCKED | the `ready` URL did not answer its status within `timeout_s`; nothing was launched. Start the app, or fix `ready` in `selvedge.json` |
 | `criterion_not_testable` | NOT_VERIFIABLE | the criterion is vague (no observable value); it is not planned and carries a rewrite |
 | `criterion_plan_invalid` | NOT_VERIFIABLE | the planner's steps for this criterion broke the plan lint; `plan` set them aside under `not_planned` (the problem lines are its `detail`) and froze the other criteria |
 | `side_effect_not_observable` | NOT_VERIFIABLE | the criterion names no effect a check can read, on any page the planner looked at or in any reply a `request` step or a `wait_response` can read (an email sent, a queued job no page or endpoint reports); it is not planned, and its detail names the pages and endpoints looked at |
