@@ -7,12 +7,14 @@ declare -F tal_pgrep >/dev/null && [ -n "${T:-}" ] && [ -d "$T" ] || { echo "${B
 #   pr view <pr> --json body | body,headRefOid   the body in $EV_BODY
 #   pr view <pr> --json headRefOid,files         the changed paths in $EV_CHANGED, head $EV_SHA; each file's
 #                                                changeType is ADDED, or the `=<TYPE>` after its path (`=-`: none)
-#   api repos/o/r/contents/docs/evidence?ref=$EV_SHA   the listing of $EV_TREE/docs/evidence/
+#   api repos/o/r/contents/[<pkg>/]docs/evidence?ref=$EV_SHA   the listing of that dir under $EV_TREE
+#                                                (EV_FAIL=list:<dir> fails only that dir's listing)
 #   api -H 'Accept: application/vnd.github.raw' repos/o/r/contents/<path>?ref=$EV_SHA   the file's text
 # Any other call (another ref included) exits 1. EV_FAIL=view|list|read|body makes that call fail (body: both PR-body reads). Every call is
 # logged to $EV_CALLS. Groups: EV1 AC1 · EV2 AC2 · EV3 AC3 · EV4 AC4 · EV5 AC5 · EV6 AC6 · EV7 AC7 · EV8 AC8 ·
 # EV9 AC9 · EV10 AC10 (EV10i–k: an unreadable body is never looked up) · EV11 AC11 · EV12 no file lookup where none belongs ·
-# EV14 the item scope (labelled lines, unlabelled only in an ADDED file, another item's line ignored) · EV13 the brief's Pin mutations
+# EV14 the item scope (labelled lines, unlabelled only in an ADDED file, another item's line ignored) · EV15 a sub-package's
+# <pkg>/docs/evidence/*.md (run automate-2026-12-09-005520 L20, PR #1215) · EV13 the brief's Pin mutations
 # (each one-line mutant built from $SB, gated: anchor once, non-empty, differs, bash -n).
 EV="$T/ev7"; EVT="$T/ev7-tree"; mkdir -p "$EV/.supervisor/automate" "$EV/reqs" "$EVT/docs/evidence"
 EVRF="$EV/.supervisor/automate/ev.md"; EVPR=https://github.com/o/r/pull/7
@@ -44,24 +46,34 @@ if [ "$2" = -H ]; then
   p="${4#repos/o/r/contents/}"; p="${p%%\?*}"; [ -f "$EV_TREE/$p" ] || exit 1; cat "$EV_TREE/$p"; exit 0
 fi
 [ "${EV_FAIL:-}" = list ] && exit 1
-[ "$2" = "repos/o/r/contents/docs/evidence?ref=$EV_SHA" ] || exit 1
-for f in "$EV_TREE"/docs/evidence/*; do
+case "$2" in "repos/o/r/contents/"*"?ref=$EV_SHA") ;; *) exit 1 ;; esac
+dir="${2#repos/o/r/contents/}"; dir="${dir%%\?*}"
+case "$dir" in docs/evidence|*/docs/evidence) ;; *) exit 1 ;; esac
+[ "${EV_FAIL:-}" = "list:$dir" ] && exit 1
+# a dir absent at the head: what `gh api` does on the Contents API's 404 (probed 2026-12-16) — exit 1, the
+# error object on stdout, never `[]`
+[ -d "$EV_TREE/$dir" ] || { printf '%s\n' '{"message":"Not Found","documentation_url":"https://docs.github.com/rest/repos/contents#get-repository-content","status":"404"}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
+for f in "$EV_TREE/$dir"/*; do
   [ -e "$f" ] || continue; t=file; [ -d "$f" ] && t=dir
-  jq -n --arg n "${f##*/}" --arg t "$t" '{name: $n, path: ("docs/evidence/" + $n), type: $t}'
+  jq -n --arg n "${f##*/}" --arg d "$dir" --arg t "$t" '{name: $n, path: ($d + "/" + $n), type: $t}'
 done | jq -s .
 EOF
 chmod +x "$T/ev-gh"
 # ev_set <body> <changed paths (space-separated)> [<file>=<text> …] — one leg's PR: its body, its changed-file
-# list and the docs/evidence/ tree at its head (printf-escaped texts); the call log emptied.
+# list and the evidence tree at its head (printf-escaped texts); a bare <file> lands in docs/evidence/, a <file>
+# holding a `/` at that repo-relative path (a sub-package's `<pkg>/docs/evidence/<f>.md`); the call log emptied.
 ev_set() {
-  local kv; printf "$1" > "$EV_BODY"; printf '%s\n' $2 > "$EV_CHANGED"; shift 2
-  rm -rf "$EVT/docs/evidence"; mkdir -p "$EVT/docs/evidence"
-  for kv in "$@"; do printf "${kv#*=}" > "$EVT/docs/evidence/${kv%%=*}"; done
+  local kv f; printf "$1" > "$EV_BODY"; printf '%s\n' $2 > "$EV_CHANGED"; shift 2
+  rm -rf "$EVT"; mkdir -p "$EVT/docs/evidence"
+  for kv in "$@"; do
+    f="${kv%%=*}"; case "$f" in */*) ;; *) f="docs/evidence/$f" ;; esac
+    mkdir -p "$EVT/$(dirname "$f")"; printf "${kv#*=}" > "$EVT/$f"
+  done
   : > "$EV_CALLS"
 }
 ev() { LOOMWRIGHT_GH_BIN="$T/ev-gh" LOOMWRIGHT_LANES_HELPERS="$HERE/automate-helpers.sh" bash "${EV_S:-$S}" validation-gate "$EVRF" "${1:-reqs/one.md}" "${2-$EVPR}" 2>&1; }
 ev_rows() { ( export LOOMWRIGHT_GH_BIN="$T/ev-gh"; . "${EV_S:-$S}"; d="$(mktemp -d)"; _lanes_validation_rows "$EV/$1" "$EV_BODY" 1 "$EVPR" "$d/ev"; rm -rf "$d" ) 2>/dev/null | cut -f1,4,5; }
-EVFIX=' — add `Verdict: PASS for one Validation 2` and the fenced output to the step'"'"'s docs/evidence/ file in this PR'
+EVFIX=' — add `Verdict: PASS for one Validation 2` and the fenced output to the step'"'"'s docs/evidence/ or <pkg>/docs/evidence/ file in this PR'
 EVOK='# Evidence (Validation 2)\n\nVerdict: PASS for Validation 2\n\n```\n$ run it\npassed: 3 failed: 0\n```\n'
 EVSHA7="${EV_SHA:0:7}"
 check "EV0 fixture: the stub answers the changed-file list" \
@@ -275,6 +287,54 @@ ev_set '' 'docs/evidence/x.md=MODIFIED' "x.md=# E\n\nVerdict: PASS for reqs/two.
 check "EV14r … two spellings of one label (reqs/two.md, two) still group over one fence ⇒ ok naming each" "$(ev reqs/two.md)" \
   "validation-gate: ok — 2 running-system step(s) evidenced (V2 in docs/evidence/x.md, V3 in docs/evidence/x.md)"
 
+# EV15: a sub-package's evidence — `<pkg>/docs/evidence/*.md` the PR changes is read exactly like the root's (the
+# live case: run automate-2026-12-09-005520 lane L20, PR #1215 put its labelled PASS in
+# selvedge/docs/evidence/read-only-and-ready.md and parked validation_unrun). Verdict-line rules unchanged.
+EVPKG='# Read-only mode and ready check\n\nRun on the live CLI.\n\nVerdict: PASS for one Validation 2\n\n## The run\n\n```\n$ selvedge ready --read-only\nready: ok (read-only)\n```\n'
+EV15_WANT="validation-gate: ok — 1 running-system step(s) evidenced (V2 in selvedge/docs/evidence/read-only-and-ready.md)"
+ev_set '' 'selvedge/docs/evidence/read-only-and-ready.md=MODIFIED selvedge/src/ready.ts' "selvedge/docs/evidence/read-only-and-ready.md=$EVPKG"
+out="$(ev)"; rc=$?
+check "EV15 the live case: a labelled PASS + fenced output in the only changed evidence file, selvedge/docs/evidence/ ⇒ ok naming it, exit 0" "$rc|$out" "0|$EV15_WANT"
+check "EV15b … the sub-package's dir is listed at the head and no root listing is made" \
+  "$(grep -c "api repos/o/r/contents/selvedge/docs/evidence?ref=$EV_SHA\$" "$EV_CALLS" | tr -d ' '):$(grep -c 'api repos/o/r/contents/docs/evidence?ref=' "$EV_CALLS" | tr -d ' ')" "1:0"
+check "EV15c lane-readiness's V2 row agrees: PASS naming the sub-package file" "$(ev_rd)" \
+  "  - V2 Running system: PASS — declared PASS with fenced output in selvedge/docs/evidence/read-only-and-ready.md"
+ev_set '' 'docs/evidence/a.md selvedge/docs/evidence/b.md=MODIFIED' "a.md=$EVOK" "selvedge/docs/evidence/b.md=# B\n\nVerdict: FAIL for one Validation 2\n\n\`\`\`\nboom\n\`\`\`\n"
+check "EV15d root and sub-package files both changed: the worst declared result wins across both, naming its file" "$(ev)" \
+  "validation-gate: unrun — V2 Running system: no evidence in the PR body; selvedge/docs/evidence/b.md: declared FAIL"
+ev_set '' 'selvedge/docs/evidence/x.md=MODIFIED' "selvedge/docs/evidence/x.md=$EVSHARED"
+check "EV15e an unlabelled PASS in a MODIFIED sub-package file does not count (the ADDED-only rule), naming that file" "$(ev)" \
+  "validation-gate: unrun — V2 Running system: no evidence in the PR body; no changed docs/evidence/ file declares Validation 2 (selvedge/docs/evidence/x.md: unlabelled verdict in a file this PR does not add — name the item)$EVFIX"
+ev_set '' 'selvedge/docs/evidence/x.md' "selvedge/docs/evidence/x.md=$EVOK"
+check "EV15f … and counts in an ADDED one, as at the root" "$(ev)" "validation-gate: ok — 1 running-system step(s) evidenced (V2 in selvedge/docs/evidence/x.md)"
+EVPKGF='# Y\n\nVerdict: FAIL for one Validation 2\n\n```\nboom\n```\n'
+EV15G_WANT="validation-gate: ok — 1 running-system step(s) evidenced (V2 in selvedge/docs/evidence/x.md)"
+ev_set '' 'selvedge/docs/evidence/x.md' "selvedge/docs/evidence/x.md=$EVOK" "selvedge/docs/evidence/y.md=$EVPKGF" "other/docs/evidence/z.md=$EVPKGF"
+check "EV15g a FAIL in an unchanged file of the same sub-package dir, or of an untouched package, is never read: only changed paths count" \
+  "$(ev)|$(grep -c 'other/docs/evidence\|selvedge/docs/evidence/y.md' "$EV_CALLS" | tr -d ' ')" "$EV15G_WANT|0"
+ev_set '' 'a/b/docs/evidence/x.md selvedge/docs/evidence/sub/y.md selvedge/evidence/z.md' \
+  "a/b/docs/evidence/x.md=$EVOK" "selvedge/docs/evidence/sub/y.md=$EVOK" "selvedge/evidence/z.md=$EVOK"
+check "EV15h deeper or off-shape paths (a/b/docs/evidence/, <pkg>/docs/evidence/sub/, <pkg>/evidence/) are no candidate, and list nothing" \
+  "$(ev)|$(grep -c 'gh api' "$EV_CALLS" | tr -d ' ')" \
+  "validation-gate: unrun — V2 Running system: no evidence in the PR body; the PR adds or changes no docs/evidence/*.md file$EVFIX|0"
+ev_set '' 'docs/evidence/x.md selvedge/docs/evidence/b.md' "x.md=$EVOK" "selvedge/docs/evidence/b.md=$EVOK"
+check "EV15i a sub-package listing unreadable fails CLOSED, naming that dir — the root file's PASS never stands alone" "$(EV_FAIL=list:selvedge/docs/evidence ev)" \
+  "validation-gate: unrun — V2 Running system: no evidence in the PR body; evidence files unreadable: the selvedge/docs/evidence/ listing at $EVSHA7$EVFIX"
+EV15J_WANT="validation-gate: unrun — V2 Running system: no evidence in the PR body; the PR adds or changes no docs/evidence/*.md file at $EVSHA7$EVFIX|0"
+ev_set '' 'selvedge/docs/evidence/gone.md=DELETED'
+check "EV15j the PR deletes a sub-package's only evidence file (its dir gone at the head) ⇒ no candidate, never listed (no 404 read as unreadable)" \
+  "$(ev)|$(grep -c 'gh api' "$EV_CALLS" | tr -d ' ')" "$EV15J_WANT"
+ev_set '' 'selvedge/docs/evidence/x.md=MODIFIED'
+check "EV15j2 … a changed, not deleted, path whose dir is missing at the head still fails CLOSED (the listing's 404)" "$(ev)" \
+  "validation-gate: unrun — V2 Running system: no evidence in the PR body; evidence files unreadable: the selvedge/docs/evidence/ listing at $EVSHA7$EVFIX"
+ev_set '' 'docs/evidence/old.md=DELETED selvedge/docs/evidence/x.md' "selvedge/docs/evidence/x.md=$EVOK"
+check "EV15j3 … a deletion-only dir beside a package's ADDED evidence: only the package is listed, its PASS counts" \
+  "$(ev)|$(grep -c 'api repos/o/r/contents/docs/evidence?ref=' "$EV_CALLS" | tr -d ' ')" "validation-gate: ok — 1 running-system step(s) evidenced (V2 in selvedge/docs/evidence/x.md)|0"
+ev_set '' 'we;ird/docs/evidence/x.md' "x.md=$EVOK"
+check "EV15k a package dir name outside [A-Za-z0-9._-] is never listed ⇒ NOT-RUN with the reason (fail CLOSED), no listing call" \
+  "$(ev)|$(grep -c 'gh api' "$EV_CALLS" | tr -d ' ')" \
+  "validation-gate: unrun — V2 Running system: no evidence in the PR body; evidence files unreadable: a package directory name outside A-Z a-z 0-9 . _ - above docs/evidence/$EVFIX|0"
+
 # EV13: the brief's Pin mutations — each one-line edit turns its pin red.
 # ev_mut <name> <anchor (fixed string, must occur once in $SB)> <sed program> — the mutant's path, or nothing.
 ev_mut() {
@@ -321,3 +381,16 @@ ev_red "EV13j2 … and turns EV14f red (its FAIL)" "$EVMUT_OTH" "$EVOTHER_WANT" 
 ev_red "EV13k the per-line fence removed (# ev-own-fence) turns EV14m red (another story's fence stands in)" \
   "$(ev_mut ownfence "# ev-own-fence: a labelled line needs its own group's fence" "/# ev-own-fence: a labelled line needs its own group's fence\$/d")" "$EV14M_WANT" \
   "ev_set '' 'docs/evidence/x.md=MODIFIED' \"x.md=\${EVSHARED}\\nVerdict: PASS for one Validation 2\\n\\nIt ran fine.\\n\"; ev"
+ev_red "EV13l the path rule narrowed back to root-only (# ev-pkg) turns EV15 red (the live case reads unrun again)" \
+  "$(ev_mut pkg '# ev-pkg: a sub-package' '/# ev-pkg: a sub-package/s#(\[^/]+/)?##')" "0|$EV15_WANT" \
+  "ev_set '' 'selvedge/docs/evidence/read-only-and-ready.md=MODIFIED' \"selvedge/docs/evidence/read-only-and-ready.md=\$EVPKG\"; out=\"\$(ev)\"; echo \"\$?|\$out\""
+ev_red "EV13m the changed-only filter removed (# ev-filter) turns EV15g red (an unchanged sub-package file read)" \
+  "$(ev_mut filter2 '# ev-filter: changed-only' '/# ev-filter: changed-only$/d')" "$EV15G_WANT" \
+  "ev_set '' 'selvedge/docs/evidence/x.md' \"selvedge/docs/evidence/x.md=\$EVOK\" \"selvedge/docs/evidence/y.md=\$EVPKGF\"; ev"
+ev_red "EV13n the package-name guard removed (# ev-pkg-name) turns EV15k red (an off-charset dir is listed)" \
+  "$(ev_mut pkgname '# ev-pkg-name: never listed' '/# ev-pkg-name: never listed$/d')" \
+  "validation-gate: unrun — V2 Running system: no evidence in the PR body; evidence files unreadable: a package directory name outside A-Z a-z 0-9 . _ - above docs/evidence/$EVFIX|0" \
+  "ev_set '' 'we;ird/docs/evidence/x.md' \"x.md=\$EVOK\"; o=\"\$(ev)\"; echo \"\$o|\$(grep -c 'gh api' \"\$EV_CALLS\" | tr -d ' ')\""
+ev_red "EV13o the deletion-only skip removed (# ev-skip-deleted) turns EV15j red (the gone dir is listed, its 404 reads unreadable)" \
+  "$(ev_mut skipdel '# ev-skip-deleted: a deletion-only dir is never listed' '/# ev-skip-deleted: a deletion-only dir is never listed$/d')" "$EV15J_WANT" \
+  "ev_set '' 'selvedge/docs/evidence/gone.md=DELETED'; o=\"\$(ev)\"; echo \"\$o|\$(grep -c 'gh api' \"\$EV_CALLS\" | tr -d ' ')\""

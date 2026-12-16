@@ -27,7 +27,7 @@ vgb() { printf "$1" > "$T/vg.body"; VG_BODY="$T/vg.body" VG_GH="$T/vg-ghbody" vg
 # `pr view` with the body alone, so the PR's changed-file list reads unreadable (fail CLOSED) and the text names
 # it, then the remedy. Part 07 covers the evidence files themselves.
 vgx() { local why="the PR's changed-file list ($VGPR)"; [ -n "${2:-}" ] && why="$2"
-  printf '; evidence files unreadable: %s — add `Verdict: PASS for %s Validation %s` and the fenced output to the step'"'"'s docs/evidence/ file in this PR' "$why" "${3:-pa16}" "$1"; }
+  printf '; evidence files unreadable: %s — add `Verdict: PASS for %s Validation %s` and the fenced output to the step'"'"'s docs/evidence/ or <pkg>/docs/evidence/ file in this PR' "$why" "${3:-pa16}" "$1"; }
 AL1_WANT="validation-gate: unrun — V2 Running system: no evidence in the PR body$(vgx 2)"
 out="$(vg "$VGRF" reqs/pa16.md "$VGPR")"; rc=$?
 check "AL1 AC1 #402 replay (pa/16 Validation + PR #402 body) ⇒ unrun naming the Running system step, exit 0" "$rc|$out" "0|$AL1_WANT"
