@@ -928,6 +928,9 @@ check "W15b wave 6 (PR #1206's lanes, recorded '- wave: 1'): each item by its sl
   "Wave 6 ($R15): capabilities-declare-host-callable-reports-and-actions, automate-finds-existing-work-before-writing-a-story"
 check "W15c a wave whose own lanes are already recorded built (a rebuild after its PR was closed) keeps its number" \
   "$(w15 _wb_real_wave "$FX/$R15.md" 5 "L15 L13 L14"):$(w15 _wb_real_wave "$FX/$R15.md" 7 "L18 L19"):$(w15 _wb_real_wave "$T/nonexistent.md" 3 "L1")" "5:7:3"
+printf '# Automate Run: r\n## Progress\n- 2026-01-01T00:00:00Z wave built: wave/r-w1 — PR u (lanes: L1 PR #1; ci pass)\n- 2026-01-02T00:00:00Z wave built: wave/r-w3 — PR u (lanes: L5 PR #5, L6 PR #6; ci pass)\n- 2026-01-03T00:00:00Z wave built: wave/r-w4 — PR u (lanes: L7 PR #7; ci pass)\n' > "$T/w15-edge.md"
+check "W15c2 a stale k another wave holds, for lanes already built as wave 3: wave 3 (that line's number, never the stale k)" \
+  "$(w15 _wb_real_wave "$T/w15-edge.md" 1 "L6 L5"):$(w15 _wb_real_wave "$T/w15-edge.md" 3 "L5 L6"):$(w15 _wb_real_wave "$T/w15-edge.md" 1 "L8")" "3:3:5"
 check "W15d the numeric-prefix ids are unchanged (pa/21, ch/01, tl/07; a plain name ⇒ <initials>/<basename>)" \
   "$(printf '%s\n' parallel-automate/21-x.md changes/01-y.md twin-loop/07-z.md docs/readme.md | w15 _wb_ids)" "pa/21, ch/01, tl/07, do/readme"
 check "W15e three dated items from one day are three distinct ids; one slug twice is told apart by its stamp" \

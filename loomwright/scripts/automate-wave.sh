@@ -171,7 +171,10 @@ _wb_short_id() {
   printf '%s/%s' "$ini" "$n"
 }
 
-# _wb_ids — the wave's short ids (one item path per stdin line), comma-joined in that order. A dated slug two items share is
+# _wb_ids — the wave's short ids, comma-joined in input order. Input: ONE item path per line on stdin, read
+# whole once (`grep .`) — the caller pipes it in (`printf '%s' "$witems" | _wb_ids`); never call it with stdin
+# left attached to a terminal or a parent's input. Stdin, not arguments: an item list is newline-separated
+# already, and bash 3.2's `set -u` rejects "${a[@]}" of an empty array. A dated slug two items share is
 # disambiguated by each one's date stamp (`<slug>@<YYYY-MM-DD-HHMMSS>`); anything else is _wb_short_id as is.
 _wb_ids() {
   local i out="" id all="" items
@@ -199,7 +202,8 @@ EOF
 # run automate-2026-12-09-005520's sixth wave was recorded `- wave: 1` and its PR #1206 titled "Wave 1". The rule is
 # current-wave's own: when a `## Progress` `wave built: <branch>` line (`…-w<n>` or a `-w<n>-r<m>` rebuild) already
 # claims <k> for a DIFFERENT set of lanes, the number is the highest built + 1. A built line with exactly this wave's
-# lanes is this wave itself (a rebuild after its PR was closed): <k> stays. Read-only; the branch name is never
+# lanes is this wave itself (a rebuild after its PR was closed): the number is THAT line's own (the last such line),
+# whatever <k> says, so a stale <k> that another wave holds never wins over it. Read-only; the branch name is never
 # touched (the resolver chose it, and the done / reclaim checks key on it).
 _wb_real_wave() {
   local rf="$1" k="$2" mine
@@ -218,15 +222,17 @@ _wb_real_wave() {
         for (i = 2; i <= m; i++) { v = srt[i]; j = i - 1; while (j > 0 && srt[j] > v) { srt[j + 1] = srt[j]; j-- } srt[j + 1] = v }
         for (i = 1; i <= m; i++) ls = ls (i > 1 ? " " : "") srt[i]
         delete ids; delete srt }
-      if (ls == mine) self = 1
+      if (ls == mine) self = n
       else if (n == k + 0) taken = 1
     }
-    END { if (taken && !self) print hi + 1; else print k }' "$rf" 2>/dev/null || printf '%s' "$k"
+    END { if (self) print self; else if (taken) print hi + 1; else print k }' "$rf" 2>/dev/null || printf '%s' "$k"
 }
 
-# _wb_title <k> <run_id> <ids> — `Wave <k> (<run_id>): <ids>`, kept within GitHub's 256-character title limit: a
-# longer one is cut to 253 BYTES plus `…` (3 bytes), so it fits whatever the locale (the PR body's lane table always
-# lists every item in full).
+# _wb_title <k> <run_id> <ids> — `Wave <k> (<run_id>): <ids>`, kept within GitHub's 256-character title limit by
+# a BYTE cut: a title over 256 bytes is cut to its first 253 bytes plus `…` (3 bytes) = 256 bytes, which is never
+# more than 256 characters whatever the locale. The ids and run id are ASCII (slugs, `L<n>`), so the cut never
+# splits a character in practice; a non-ASCII byte at 253 could leave a partial character before the `…` (the PR
+# body's lane table always lists every item in full).
 _wb_title() {
   local t="Wave $1 ($2): $3"
   if [ "$(printf '%s' "$t" | env LC_ALL=C wc -c | tr -d ' ')" -gt 256 ]; then t="$(printf '%s' "$t" | env LC_ALL=C cut -c1-253)…"; fi
