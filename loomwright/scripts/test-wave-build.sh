@@ -931,11 +931,17 @@ check "W15c a wave whose own lanes are already recorded built (a rebuild after i
 printf '# Automate Run: r\n## Progress\n- 2026-01-01T00:00:00Z wave built: wave/r-w1 — PR u (lanes: L1 PR #1; ci pass)\n- 2026-01-02T00:00:00Z wave built: wave/r-w3 — PR u (lanes: L5 PR #5, L6 PR #6; ci pass)\n- 2026-01-03T00:00:00Z wave built: wave/r-w4 — PR u (lanes: L7 PR #7; ci pass)\n' > "$T/w15-edge.md"
 check "W15c2 a stale k another wave holds, for lanes already built as wave 3: wave 3 (that line's number, never the stale k)" \
   "$(w15 _wb_real_wave "$T/w15-edge.md" 1 "L6 L5"):$(w15 _wb_real_wave "$T/w15-edge.md" 3 "L5 L6"):$(w15 _wb_real_wave "$T/w15-edge.md" 1 "L8")" "3:3:5"
+printf '# Automate Run: r\n## Progress\n- 2026-01-01T00:00:00Z wave built: wave/r-w0 — PR u (lanes: L9 PR #9; ci pass)\n' > "$T/w15-w0.md"
+check "W15c3 a wave recorded built as wave 0 keeps 0 (the own-line match is a flag, not the number's truthiness)" \
+  "$(w15 _wb_real_wave "$T/w15-w0.md" 2 "L9")" "0"
 check "W15d the numeric-prefix ids are unchanged (pa/21, ch/01, tl/07; a plain name ⇒ <initials>/<basename>)" \
   "$(printf '%s\n' parallel-automate/21-x.md changes/01-y.md twin-loop/07-z.md docs/readme.md | w15 _wb_ids)" "pa/21, ch/01, tl/07, do/readme"
 check "W15e three dated items from one day are three distinct ids; one slug twice is told apart by its stamp" \
   "$(printf '%s\n' r/2026-12-04-143405-a-b.md r/2026-12-04-143406-c-d.md r/2026-12-04-150000-e.md | w15 _wb_ids)|$(printf '%s\n' r/2026-12-04-143405-same.md r/2026-12-05-same.md | w15 _wb_ids)" \
   "a-b, c-d, e|same@2026-12-04-143405, same@2026-12-05"
+check "W15e2 a shared id with no date stamp (or one stamp in two dirs) is told apart by its position, never a bare @" \
+  "$(printf '%s\n' pa/07-x.md pa/07-y.md b/2026-01-01-000001-s.md c/2026-01-01-000001-s.md r/2026-02-02-t.md | w15 _wb_ids)" \
+  "pa/07~1, pa/07~2, s@2026-01-01-000001~3, s@2026-01-01-000001~4, t"
 t15="$(w15 _wb_title 6 "$R15" "$(printf 'x%.0s' $(seq 1 300))")"
 check "W15f a title past GitHub's 256-character limit is cut to 256 bytes ending in …; a short one is untouched" \
   "$(printf '%s' "$t15" | env LC_ALL=C wc -c | tr -d ' '):$(case "$t15" in *…) echo ell ;; esac):$(w15 _wb_title 2 r a)" "256:ell:Wave 2 (r): a"

@@ -174,24 +174,34 @@ _wb_short_id() {
 # _wb_ids — the wave's short ids, comma-joined in input order. Input: ONE item path per line on stdin, read
 # whole once (`grep .`) — the caller pipes it in (`printf '%s' "$witems" | _wb_ids`); never call it with stdin
 # left attached to a terminal or a parent's input. Stdin, not arguments: an item list is newline-separated
-# already, and bash 3.2's `set -u` rejects "${a[@]}" of an empty array. A dated slug two items share is
-# disambiguated by each one's date stamp (`<slug>@<YYYY-MM-DD-HHMMSS>`); anything else is _wb_short_id as is.
+# already, and bash 3.2's `set -u` rejects "${a[@]}" of an empty array.
+# Ties: an id two items share gets the item's date stamp (`<slug>@<YYYY-MM-DD-HHMMSS>`) when its name has one;
+# an id STILL shared after that (no stamp, as `pa/07` for `07-x.md` + `07-y.md`, or one stamp in two dirs) gets
+# the item's 1-based position in the wave (`pa/07~1`, `pa/07~2`), so the title never names one id twice.
 _wb_ids() {
-  local i out="" id all="" items
+  local items ids n=0 i id st out=""
   items="$(grep . || true)"
-  while IFS= read -r i; do [ -n "$i" ] && all="$all$(_wb_short_id "$i")
-"; done <<EOF
+  ids="$(while IFS= read -r i; do [ -n "$i" ] || continue; id="$(_wb_short_id "$i")"; printf '%s\n' "$id"; done <<EOF
 $items
 EOF
-  while IFS= read -r i; do
-    [ -n "$i" ] || continue
-    id="$(_wb_short_id "$i")"
-    if [ "$(printf '%s' "$all" | grep -cxF -- "$id")" -gt 1 ]; then
-      id="$id@$(basename "$i" .md | sed -n 's/^\([0-9]\{4\}-[0-9][0-9]-[0-9][0-9]\(-[0-9]\{4,6\}\)\{0,1\}\)-.*/\1/p')"
+)"
+  # pass 1: a shared id takes its stamp (an empty stamp leaves it as is)
+  ids="$(n=0; while IFS= read -r i; do [ -n "$i" ] || continue; n=$((n + 1)); id="$(printf '%s\n' "$ids" | sed -n "${n}p")"
+    if [ "$(printf '%s\n' "$ids" | grep -cxF -- "$id")" -gt 1 ]; then
+      st="$(basename "$i" .md | sed -n 's/^\([0-9]\{4\}-[0-9][0-9]-[0-9][0-9]\(-[0-9]\{4,6\}\)\{0,1\}\)-.*/\1/p')"
+      [ -z "$st" ] || id="$id@$st"
     fi
+    printf '%s\n' "$id"; done <<EOF
+$items
+EOF
+)"
+  # pass 2: an id still shared takes its position
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue; n=$((n + 1))
+    [ "$(printf '%s\n' "$ids" | grep -cxF -- "$id")" -le 1 ] || id="$id~$n"
     out="${out:+$out, }$id"
   done <<EOF
-$items
+$ids
 EOF
   printf '%s' "$out"
 }
@@ -222,10 +232,10 @@ _wb_real_wave() {
         for (i = 2; i <= m; i++) { v = srt[i]; j = i - 1; while (j > 0 && srt[j] > v) { srt[j + 1] = srt[j]; j-- } srt[j + 1] = v }
         for (i = 1; i <= m; i++) ls = ls (i > 1 ? " " : "") srt[i]
         delete ids; delete srt }
-      if (ls == mine) self = n
+      if (ls == mine) { sf = 1; self = n }
       else if (n == k + 0) taken = 1
     }
-    END { if (self) print self; else if (taken) print hi + 1; else print k }' "$rf" 2>/dev/null || printf '%s' "$k"
+    END { if (sf == 1) print self; else if (taken == 1) print hi + 1; else print k }' "$rf" 2>/dev/null || printf '%s' "$k"
 }
 
 # _wb_title <k> <run_id> <ids> — `Wave <k> (<run_id>): <ids>`, kept within GitHub's 256-character title limit by
