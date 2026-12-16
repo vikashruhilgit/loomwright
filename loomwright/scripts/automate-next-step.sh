@@ -2003,7 +2003,7 @@ ns_owner_rulings_msg() {
 # §14 steps 4-8, the first lane number one past the table's highest); none left ⇒ `fleet_closeout`; any other row ⇒
 # `reconcile` (lane-status, step 3: its per-lane lines decide). Run automate-2026-12-09-005520, 2026-12-15 15:05Z: the
 # stop named no step after wave 6 merged, so a coordinator woken as a fresh session drove the loop from memory.
-ns_sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+ns_sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }   # one shell word, single-quoted (also the fresh-phase spawn lines)
 ns_coordinator_next_json() {
   local n="$1" primary table live=0 top=0 left lane st lanes_dir own sl
   primary="${RF%/.supervisor/automate/*}"; [ "$primary" != "$RF" ] || primary="$(pwd)"
@@ -3588,7 +3588,7 @@ ns_checkpoint_task() {
 # ================================================================================================
 # fresh phase sessions (automate-speed/09): the spawn fields every fresh phase shares
 # ================================================================================================
-ns_sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }   # one shell word, single-quoted
+# (ns_sq — one shell word, single-quoted — is defined once, above ns_coordinator_next_json)
 ns_phase_sid_ok() { [[ "$SID" =~ ^[A-Za-z0-9_-]{1,128}$ ]]; }   # phase-launch's --coordinator-session charset
 # ns_driver_sid — fresh phases: this loop's OWN `session_id <SID> (<item>) phase=driver` line, written before
 # each phase spawn and on taking a DRAIN report (ns_drain_result) unless the item's LAST driver line already names SID (ns_ss_driver_sid — the same last-line
