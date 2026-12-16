@@ -313,8 +313,8 @@ shell hooks that set up the app under test:
 - `allow_remote_mutation` — with it `false` (the default), a remote origin gets only the read
   methods GET, HEAD and OPTIONS; every other method (POST, PUT, PATCH, DELETE, PROPFIND, MKCOL, a
   custom verb) is refused. This is an allow-list: a method not named here is refused.
-- `read_only` — optional, default `false`. With `true`, the app's data is never changed by a check:
-  every method other than GET, HEAD and OPTIONS is refused on **every** listed origin, localhost
+- `read_only` — optional, default `false`. With `true`, no request other than GET, HEAD or
+  OPTIONS reaches the app: every method other than GET, HEAD and OPTIONS is refused on **every** listed origin, localhost
   included, whatever `allow_remote_mutation` says. On a plain-HTTP origin both guard layers refuse
   it, each on its own; on an https origin the route layer does (a CONNECT tunnel hides the method
   from the proxy). The criterion whose action (a click, a form submit, a `request` step) sent it
@@ -324,15 +324,20 @@ shell hooks that set up the app under test:
   `selvedge env init` writes `"read_only": true` unless you say the app's data is disposable.
   **Limit:** after a criterion's last step the runner waits for the network to go quiet (up to
   5 s) before it checks once more; a write the page starts after that wait is still refused by the
-  guard, but it does not change that criterion's outcome.
+  guard, but it does not change that criterion's outcome. The guard filters by method only, so it
+  does not cover a GET handler with side effects (including a GET carrying a method-override
+  header) or the messages sent over a WebSocket (its GET upgrade is let through, so dev-server live
+  reload keeps working).
 - `ready` — optional; only `url`, `status` (default `200`, an integer 100–599) and `timeout_s`
   (default `60`, a number ≥ 1). `url` must be an http(s) URL on a listed origin. `selvedge run`
   polls it with GET, through the guard proxy, at most once every 5 s, after the hooks (a reset may
   restart the app) and before the sign-in check or any browser launch, and goes on once it answers
   `status`. If it never does within `timeout_s`, every criterion is BLOCKED `target_not_ready`,
   nothing launches, and stderr names the last status (or `no answer`) and the first 300 characters
-  of the body, redacted as read values are (the defaults plus `comment.redact`). An https URL is
-  checked with normal certificate verification. With no `ready` key there is no poll.
+  of the body, redacted as read values are (the defaults plus `comment.redact`). A refusal the
+  guard proxy writes itself (`X-Selvedge-Blocked`) never counts as the answer, even when `status`
+  is `403`. An https URL is checked with certificate verification always on (an inherited
+  `NODE_TLS_REJECT_UNAUTHORIZED=0` does not turn it off). With no `ready` key there is no poll.
 - `hooks` — optional; only `seed`, `reset` and `auth_setup`. They run only after you approve them
   (below).
 - `auth` — optional; only `env` and `signed_in_check`. `env` lists the names (never the values) of

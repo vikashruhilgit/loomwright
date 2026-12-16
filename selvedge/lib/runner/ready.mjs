@@ -6,12 +6,15 @@
 // browser's traffic:
 //   http   an absolute-form request to the proxy (`GET http://host:port/path`)
 //   https  `CONNECT host:port` to the proxy, then TLS over the tunnel (certificate verification is
-//          never turned off; a test passes its own `ca` programmatically) and the GET inside it
+//          never turned off: `rejectUnauthorized: true` is set explicitly, so an inherited
+//          NODE_TLS_REJECT_UNAUTHORIZED=0 cannot disable it; a test passes its own `ca`
+//          programmatically) and the GET inside it
 // Protocol, host and port come from env-config.mjs's parseOrigin (the one origin parser).
 //
 // A poll that nothing answers — the proxy could not reach the app (its own 502, PROXY_ERROR_HEADER),
 // the CONNECT was not established, a TLS error, a time-out — is "no answer", with the error's first
-// line as the body. Polls start at most once every READY_POLL_INTERVAL_MS.
+// line as the body. A refusal the proxy wrote itself (X-Selvedge-Blocked) is never "ready", whatever
+// its status: the app was not reached. Polls start at most once every READY_POLL_INTERVAL_MS.
 //
 // Node >= 18, standard library only. Reads no environment variable: `lookup`, `ca`, `now` and
 // `sleep` are programmatic options only (tests inject them).
@@ -118,7 +121,7 @@ export function getThroughProxy(url, { proxyPort, ca, timeoutMs = READY_REQUEST_
         return;
       }
       const { bare, servername } = tlsOptions(target);
-      const secure = tls.connect({ socket, servername, host: bare, ca });
+      const secure = tls.connect({ socket, servername, host: bare, ca, rejectUnauthorized: true });
       sockets.push(secure);
       secure.on('error', noAnswer);
       const req = http.request({ method: 'GET', path: `${parsed.pathname}${parsed.search}`, headers: { host: hostHeader, connection: 'close' }, createConnection: () => secure });
@@ -153,7 +156,10 @@ export async function pollReady({ config, lookup, ca, now = Date.now, sleep = de
       attempts += 1;
       const r = await getThroughProxy(url, { proxyPort: proxy.port, ca, timeoutMs: Math.min(READY_REQUEST_TIMEOUT_MS, Math.max(1, deadline - t0)) });
       const { status } = r;
-      if (status === want) return { ready: true, status, excerpt: excerptOf(r.body, patterns), attempts };
+      // a guard refusal (r.blocked) is the proxy's own reply, not the app's, so it never counts
+      if (!r.blocked) {
+        if (status === want) return { ready: true, status, excerpt: excerptOf(r.body, patterns), attempts };
+      }
       last = r;
       const next = t0 + READY_POLL_INTERVAL_MS;
       if (next >= deadline) break;

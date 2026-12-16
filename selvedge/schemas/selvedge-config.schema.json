@@ -22,7 +22,7 @@
       "type": "boolean"
     },
     "read_only": {
-      "description": "Never change the app's data: refuse every method other than GET, HEAD and OPTIONS on every listed origin, local ones included (a refused request ends its criterion BLOCKED read_only_mutation_refused), and refuse the seed and reset hooks (BLOCKED env_hooks_read_only). Default false. `selvedge env init` writes true unless told the app's data is disposable.",
+      "description": "Let no request other than GET, HEAD or OPTIONS reach the app: refuse every other method on every listed origin, local ones included (a refused request ends its criterion BLOCKED read_only_mutation_refused), and refuse the seed and reset hooks (BLOCKED env_hooks_read_only). Not covered: a GET handler with side effects and WebSocket messages (the GET upgrade passes). Default false. `selvedge env init` writes true unless told the app's data is disposable.",
       "type": "boolean"
     },
     "hooks": {

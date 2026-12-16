@@ -4,8 +4,10 @@
 #
 #   - every GET goes through the guard proxy: a listed remote that resolves to a private address is
 #     refused by the proxy (403 remote_resolves_private), never polled direct;
+#   - a proxy refusal is never "ready", even when ready.status is that refusal's own 403;
 #   - https goes CONNECT + TLS over the tunnel and verifies the certificate: a local self-signed
-#     server is reached with its CA passed programmatically, and is "no answer" without it;
+#     server is reached with its CA passed programmatically, and is "no answer" without it — also
+#     with NODE_TLS_REJECT_UNAUTHORIZED=0 in the environment (verification is set explicitly);
 #   - polls start at least READY_POLL_INTERVAL_MS (5 s) apart (a fake clock, so the suite never
 #     waits), the last status (or no answer) and the redacted first 300 characters of the body are
 #     reported;
@@ -91,6 +93,10 @@ out.constants = { interval: R.READY_POLL_INTERVAL_MS, excerpt: R.READY_BODY_EXCE
   const clock = fakeClock();
   const res = await R.pollReady({ config: cfg(`http://ready.selvedge.test:${s.port}/health`, { timeout_s: 1 }, { allow_remote: true }), lookup, now: clock.now, sleep: clock.sleep });
   out.private_remote = { ...res, lookups, hits: s.hits.length };
+  // ready.status 403: the proxy's own 403 refusal must not count as the app answering 403
+  const clock403 = fakeClock();
+  const res403 = await R.pollReady({ config: cfg(`http://ready.selvedge.test:${s.port}/health`, { status: 403, timeout_s: 1 }, { allow_remote: true }), lookup, now: clock403.now, sleep: clock403.sleep });
+  out.private_remote_403 = { ...res403, hits: s.hits.length };
   await s.close();
 }
 { // https: CONNECT + TLS through the proxy to a local self-signed server, CA passed programmatically
@@ -118,6 +124,30 @@ JS
 node "$TMP/driver.mjs" >"$TMP/out.json" 2>"$TMP/err.txt" \
   || ko "ready driver ran: $(tail -n 5 "$TMP/err.txt")"
 
+# The no-CA https poll again, with NODE_TLS_REJECT_UNAUTHORIZED=0 inherited by the process: an
+# option left to Node's default would turn verification off here.
+cat >"$TMP/insecure-env.mjs" <<'JS'
+import https from 'node:https';
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+const R = await import(pathToFileURL(`${process.env.SELVEDGE_LIB}/runner/ready.mjs`).href);
+let hits = 0;
+const server = https.createServer({ key: readFileSync(process.env.SELVEDGE_TEST_KEY), cert: readFileSync(process.env.SELVEDGE_TEST_CERT) }, (q, r) => { hits += 1; r.writeHead(200); r.end('secure up'); });
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const url = `https://localhost:${server.address().port}/health`;
+let t = 1e6;
+const res = await R.pollReady({ config: { origins: [new URL(url).origin], allow_remote: false, allow_remote_mutation: false, read_only: false, comment: { read_values: false, redact: [] }, ready: { url, status: 200, timeout_s: 1 } }, now: () => t, sleep: async (ms) => { t += ms; } });
+server.closeAllConnections?.();
+await new Promise((r) => server.close(() => r()));
+process.stdout.write(`${JSON.stringify({ ...res, hits, env: process.env.NODE_TLS_REJECT_UNAUTHORIZED })}\n`);
+JS
+if NODE_TLS_REJECT_UNAUTHORIZED=0 node "$TMP/insecure-env.mjs" >"$TMP/insecure.json" 2>"$TMP/insecure-err.txt"; then
+  node -e 'const fs = require("fs"); const o = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); o.https_no_ca_insecure_env = JSON.parse(fs.readFileSync(process.argv[2], "utf8")); fs.writeFileSync(process.argv[1], JSON.stringify(o));' "$TMP/out.json" "$TMP/insecure.json" \
+    || ko "could not merge the NODE_TLS_REJECT_UNAUTHORIZED=0 result"
+else
+  ko "NODE_TLS_REJECT_UNAUTHORIZED=0 driver ran: $(tail -n 5 "$TMP/insecure-err.txt")"
+fi
+
 # check <label> <js expression over R> [<dump expression>]
 check() {
   local got
@@ -144,10 +174,14 @@ check "a down app: not ready, status null (no answer), one poll within timeout_s
   'const r = R.down; r.ready === false && r.status === null && r.attempts === 1 && r.excerpt.length > 0' 'R.down'
 check "through the guard proxy: a listed remote resolving to 127.0.0.1 is refused 403 remote_resolves_private; the app is never polled" \
   'const r = R.private_remote; r.ready === false && r.status === 403 && r.excerpt.includes("remote_resolves_private") && r.lookups === 1 && r.hits === 0' 'R.private_remote'
+check "a proxy refusal is never ready: ready.status 403 and the proxy's own 403 remote_resolves_private ⇒ not ready, last status 403, the BLOCKED reason in the excerpt" \
+  'const r = R.private_remote_403; r.ready === false && r.status === 403 && /BLOCKED remote_resolves_private/.test(r.excerpt) && r.hits === 0' 'R.private_remote_403'
 check "https poll through CONNECT + TLS reaches a local self-signed server (CA passed programmatically)" \
   'const r = R.https_ca; r.ready === true && r.status === 200 && r.hits.join() === "GET /health"' 'R.https_ca'
 check "https without that CA: certificate verification stays on — no answer, the TLS error in the excerpt, nothing served" \
   'const r = R.https_no_ca; r.ready === false && r.status === null && /certificate/i.test(r.excerpt) && r.hits === 0' 'R.https_no_ca'
+check "https without that CA under an inherited NODE_TLS_REJECT_UNAUTHORIZED=0: verification still on — no answer, nothing served" \
+  'const r = R.https_no_ca_insecure_env; r.env === "0" && r.ready === false && r.status === null && /certificate/i.test(r.excerpt) && r.hits === 0' 'R.https_no_ca_insecure_env'
 
 echo "-- probeHealthPaths"
 check "probeHealthPaths tries /health first and offers the first 2xx" \

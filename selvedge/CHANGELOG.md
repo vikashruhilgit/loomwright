@@ -10,7 +10,8 @@ current release, and `selvedge/tests/run.sh` checks it equals `plugin.json`'s `v
 
 ## 0.14.0 — 2026-12-16
 
-Two `selvedge.json` keys: `read_only`, so a check never changes the app's data, and `ready`, so a
+Two `selvedge.json` keys: `read_only`, so no request other than GET, HEAD or OPTIONS reaches the
+app, and `ready`, so a
 run against an app that is not up says so plainly instead of failing its first `goto`.
 
 - **`"read_only": true`** refuses every method other than GET, HEAD and OPTIONS on every listed
@@ -22,13 +23,16 @@ run against an app that is not up says so plainly instead of failing its first `
   `read_only_mutation_refused` at that step (after its last step the runner lets the network go
   quiet, then checks once more, so a write a click starts a moment later still counts), and stderr
   names the method and origin. A write the page starts after that quiet wait is still refused but
-  does not change the outcome (a documented limit). The `seed` and `reset` hooks are BLOCKED
+  does not change the outcome, and the method guard does not cover a side-effecting GET handler or
+  WebSocket messages (the GET upgrade passes, so live reload works) — documented limits. The `seed` and `reset` hooks are BLOCKED
   `env_hooks_read_only` (exit 2, even approved), so `selvedge run` makes every criterion BLOCKED
   `env_hooks_read_only` with nothing launched; `auth_setup` is unaffected.
 - **`"ready": {"url", "status", "timeout_s"}`** (defaults 200 and 60): `selvedge run` polls the
   URL with GET after the hooks and before the sign-in check and any browser launch, at most once
-  every 5 s, through the guard proxy (https: CONNECT, then TLS over the tunnel with normal
-  certificate verification; new `lib/runner/ready.mjs`). A URL that never answers the status in
+  every 5 s, through the guard proxy (https: CONNECT, then TLS over the tunnel with certificate
+  verification set on explicitly, so `NODE_TLS_REJECT_UNAUTHORIZED=0` cannot turn it off; new
+  `lib/runner/ready.mjs`). A refusal the proxy writes itself never counts as the answer, even when
+  `status` is `403`. A URL that never answers the status in
   time makes every criterion BLOCKED `target_not_ready` with nothing launched; stderr names the last
   status (or `no answer`) and the first 300 characters of the body, redacted as read values are.
   The URL must be http(s) on a listed origin, `status` an integer 100–599 and `timeout_s` a number

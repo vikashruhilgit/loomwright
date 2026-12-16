@@ -110,7 +110,7 @@ function checkApprovals(loaded, env) {
   return { ok: false, name, fix: `run selvedge env approve in a terminal and read each hook first${st.detail ? ` (${st.detail})` : ''}` };
 }
 
-// Informational, always ok: whether selvedge.json's "read_only" keeps the app's data unchanged.
+// Informational, always ok: whether selvedge.json's "read_only" lets only GET, HEAD and OPTIONS reach the app.
 function checkReadOnly(loaded) {
   const name = 'read-only';
   if (!loaded) return { ok: true, name, detail: 'no valid selvedge.json yet' };
