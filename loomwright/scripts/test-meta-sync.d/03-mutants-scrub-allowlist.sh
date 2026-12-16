@@ -766,3 +766,61 @@ else
   no "mutation control (hint): could not build the hint-less mutant — control inconclusive"
 fi
 
+
+echo "== 95. forge-slug placeholders: owner/repo and the other fixed placeholder slugs pass; real and near-miss slugs still hit =="
+# placeholder_scrub_leg — one clone, an allowlist holding ONLY vikashruhilgit/loomwright (never
+# owner/repo, unlike the suite's default). Planted: the 2026-12-15 L16 brief's shape (an AC that
+# quotes a fixture origin https://github.com/owner/repo.git, beside the allowlisted PR URL) and
+# every other FORGE_PLACEHOLDER_SLUGS entry in its own context (URL, scp remote, repo field, upper
+# case) in ONE clean file; each refused file names a real or near-miss slug next to a placeholder.
+# 0 = scrub exits 2 with exactly one forge_slug hit per refused file and none for the clean one.
+# Detail in PH_DETAIL.
+placeholder_scrub_leg() {
+  local exp got f
+  mkworld; clone B
+  put B "$RQ/ph-clean.md" "$(printf '%s\n' \
+    '- [ ] AC8 — Given a fixture checkout with origin `https://github.com/owner/repo.git` and an empty store' \
+    '- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1193' \
+    'see https://github.com/org/repo/pull/2, https://gitlab.com/user/repo and https://GITHUB.COM/Example/Repo' \
+    'remote git@github.com:your-org/your-repo.git' \
+    '"repo": "owner/repo"')"
+  put B "$RQ/ph-real.md" "$(printf '%s\n' 'origin https://github.com/owner/repo.git' 'mirror https://github.com/evilcorp/secret-repo')"
+  put B "$RQ/ph-owner.md" "see https://github.com/owner/secret-repo"
+  put B "$RQ/ph-repo.md" "see https://github.com/evilcorp/repo"
+  put B "$RQ/ph-suffix.md" "see https://github.com/owner/repo-internal"
+  put B "$RQ/ph-field.md" "repo: example/payroll"
+  printf '%s\n' "$RQ/ph-clean.md" "$RQ/ph-real.md" "$RQ/ph-owner.md" "$RQ/ph-repo.md" "$RQ/ph-suffix.md" "$RQ/ph-field.md" > "$W/ph.list"
+  OUT="$(LOOMWRIGHT_MEMORY_REPO_ALLOWLIST=vikashruhilgit/loomwright bash "$SCRIPT" scrub --paths-from "$W/ph.list" --root "$W/B" 2>&1)"; RC=$?
+  exp="$(for f in ph-field ph-owner ph-real ph-repo ph-suffix; do echo "meta_sync: scrub-hit $RQ/$f.md:-: forge_slug"; done | env LC_ALL=C sort)"
+  got="$(printf '%s\n' "$OUT" | grep '^meta_sync: scrub-hit ' | env LC_ALL=C sort)"
+  PH_DETAIL="rc=$RC hits=$(printf '%s' "$got" | tr '\n' '|')"
+  [ "$RC" -eq 2 ] && [ "$got" = "$exp" ]
+}
+placeholder_scrub_leg
+check $? "the fixed placeholder slugs (owner/repo, org/repo, user/repo, example/repo, your-org/your-repo) pass; evilcorp/secret-repo, owner/secret-repo, evilcorp/repo, owner/repo-internal and example/payroll still hit ($PH_DETAIL)"
+# the push itself (what trail-pr runs): the L16 shape alone lands under that allowlist
+mkworld; clone B; ms B init
+put B ".supervisor/jobs/done/2026-12-14-brief.md" "$(printf '%s\n' \
+  '- [ ] AC8 — Given a fixture checkout with origin `https://github.com/owner/repo.git`' \
+  '- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1193')"
+OUT="$(LOOMWRIGHT_MEMORY_REPO_ALLOWLIST=vikashruhilgit/loomwright bash "$SCRIPT" push --root "$W/B" 2>&1)"; RC=$?
+{ [ "$RC" -eq 0 ] && br_has ".supervisor/jobs/done/2026-12-14-brief.md"; }
+check $? "a done brief quoting the owner/repo fixture origin pushes (rc=$RC: $(printf '%s' "$OUT" | tr '\n' '|'))"
+MUT_PH="$TROOT/mutant-placeholder-none"
+if build_mutant "$MUT_PH" "s/^FORGE_PLACEHOLDER_SLUGS=' .* '\$/FORGE_PLACEHOLDER_SLUGS=' '/" "FORGE_PLACEHOLDER_SLUGS=' '"; then
+  SCRIPT="$MUT_PH/meta-sync.sh"
+  if placeholder_scrub_leg; then no "mutation control (placeholder-none) REFUTED: with no placeholder set leg 95 stayed green ($PH_DETAIL)"
+  else ok "mutation control (placeholder-none): with no placeholder set the owner/repo fixture is a forge_slug hit again, so leg 95 turns red ($PH_DETAIL)"; fi
+  SCRIPT="$SUT"
+else
+  no "mutation control (placeholder-none): could not build the empty-set mutant — control inconclusive"
+fi
+MUT_PHO="$TROOT/mutant-placeholder-owner"
+if build_mutant "$MUT_PHO" 's/\*" \$s "\*) continue ;; # placeholder/*" ${s%%\/*}\/"*) continue ;; # placeholder/' '*" ${s%%/*}/"*) continue ;; # placeholder'; then
+  SCRIPT="$MUT_PHO/meta-sync.sh"
+  if placeholder_scrub_leg; then no "mutation control (placeholder-owner) REFUTED: skipping on the placeholder OWNER alone kept leg 95 green ($PH_DETAIL)"
+  else ok "mutation control (placeholder-owner): skipping on the owner alone lets owner/secret-repo and example/payroll through, so leg 95 turns red ($PH_DETAIL)"; fi
+  SCRIPT="$SUT"
+else
+  no "mutation control (placeholder-owner): could not build the owner-only mutant — control inconclusive"
+fi

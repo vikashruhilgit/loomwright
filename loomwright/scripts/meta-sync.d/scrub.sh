@@ -6,6 +6,16 @@ load_allowlist() {
     | tr 'A-Z' 'a-z' | awk 'NF && $0 !~ /^#/' > "$ALLOW_FILE" || : > "$ALLOW_FILE"
 }
 
+# FORGE_PLACEHOLDER_SLUGS — the WHOLE owner/repo pairs (lowercase, matched exactly) that are
+# documentation placeholders, never a real repository: owner/repo, org/repo, user/repo,
+# example/repo, your-org/your-repo. Briefs, requirements and acceptance criteria quote them as
+# fixture origins (`https://github.com/owner/repo.git`, the 2026-12-15 L16 trail push), and they
+# name no one's repository, so they leak nothing. The match is the exact PAIR, never the owner
+# alone: owner/secret-repo, owner/repo-internal and example/payroll still need the allowlist. A
+# placeholder in angle brackets (`github.com/<owner>/<repo>`) never reaches this list — `<` is
+# outside the slug class, so it is never extracted. See the SCRUB header, rule forge_slug.
+FORGE_PLACEHOLDER_SLUGS=' owner/repo org/repo user/repo example/repo your-org/your-repo '
+
 RESERVED_OWNERS=' about apps blog collections contact enterprise events explore features issues login logout marketplace new notifications organizations orgs pricing pulls readme search security settings site sponsors topics trending users '
 
 # scrub_report <path> <rule> <line|-> <with-line:0|1> — ONE hit line: push's `meta_sync: scrub
@@ -105,6 +115,8 @@ EOF
   } | sed -E 's#\.+$##; s#\.git$##' | tr 'A-Z' 'a-z' | env LC_ALL=C sort -u > "$slugs"
   while IFS= read -r s; do
     [ -n "$s" ] || continue
+    case "$FORGE_PLACEHOLDER_SLUGS" in *" $s "*) continue ;; # placeholder pair (header above)
+    esac
     owner="${s%%/*}"; rest="${s#*/}"
     # orgs/<owner>, users/<owner> and sponsors/<owner> name an owner in their NEXT segment; the
     # other reserved first segments are forge pages, never an owner.

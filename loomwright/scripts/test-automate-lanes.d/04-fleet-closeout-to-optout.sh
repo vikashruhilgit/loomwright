@@ -157,6 +157,27 @@ printf '# Automate Run: automate-2026-10-10-140000\n\n## Progress\n' > "$P/.supe
 check "AF9 no lane table ⇒ one skipped line, exit 0" "$(af fleet-closeout "$P/.supervisor/automate/automate-2026-10-10-140000.md"; echo "rc=$?")" \
   "fleet-closeout: skipped — no lane table (automate-2026-10-10-140000.lanes): no lane to close out
 rc=0"
+# AF6c a lane blocked by a SCRUB refusal that no longer hits (the 2026-12-15 L16 case: a done brief quoting the
+# owner/repo fixture origin, refused before FORGE_PLACEHOLDER_SLUGS) is retried through the backstop, never left
+# to the owner; a path that still hits keeps today's human line and runs no backstop.
+PARENT14=automate-2026-10-10-160000; RF14="$P/.supervisor/automate/$PARENT14.md"; LR14="$T/work/primary-lanes/$PARENT14"
+printf '# Automate Run: %s\n\n## Status: running\n\n## Queue\n- [ ] reqs/a.md\n\n## Progress\n' "$PARENT14" > "$RF14"
+PR141="https://github.com/o/r/pull/141"
+ae_lane "$RF14" "$LR14" 1 ".supervisor/requirements/t/af14.md" "$PR141" awaiting_merge; L141="$ABL"
+MK14="$L141/.supervisor/automate/$PARENT14-L1.meta-push-failed"; BR14=".supervisor/jobs/done/2026-10-10-$PARENT14-L1.md"
+printf '%s\n' "2026-12-15T00:00:00Z scrub $BR14: forge_slug" "meta_sync: scrub $BR14: forge_slug" \
+  "meta_sync: aborted — scrub hit(s) above in 1 of 3 file(s); nothing was changed" > "$MK14"
+out="$(STUB_SCRUB_HIT="$BR14" AF_MERGED="$PR141" af fleet-closeout "$RF14")"
+has "AF6c a scrub refusal whose path still hits stays the owner's" "$out" "fleet-closeout: human — L1 meta-push-failed: 2026-12-15T00:00:00Z scrub $BR14: forge_slug"
+check "AF6d … no backstop ran, the marker and the lane are kept" \
+  "$(printf '%s\n' "$out" | grep -c 'backstop\|retry' | tr -d ' '):$([ -f "$MK14" ] && echo marker):$([ -d "$L141" ] && echo kept)" "0:marker:kept"
+out="$(AF_MERGED="$PR141" af fleet-closeout "$RF14")"; rc=$?
+printf '%s\n' "$out" | sed 's/^/       | /'
+has "AF6e the same refusal reading clean now: the backstop retried the push" "$out" \
+  "fleet-closeout: retry — L1 meta-push retried (the scrub now reads 1 path(s) clean): lane-convert-ready (exit 0) — lane-convert-ready: finalize — finalize-empty: finalized"
+check "AF6f … the landed push removed the marker, and the lane was checked off and removed (exit 0)" \
+  "$rc:$([ -f "$MK14" ] && echo marker || echo none):$(grep -c '^- \[x\] reqs/a.md$' "$RF14" | tr -d ' '):$([ -d "$L141" ] && echo kept || echo removed)" "0:none:1:removed"
+hasnt "AF6g … and no human line was printed" "$out" "fleet-closeout: human — "
 
 # AF10-AF13 the parent finalize's edges, on a parent whose only lane is already removed (the table row
 # reads `removed`), so a call goes straight to the wave end. A helpers wrapper in front of the real copy

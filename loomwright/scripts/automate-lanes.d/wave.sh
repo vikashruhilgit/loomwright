@@ -140,7 +140,15 @@ _lanes_fc_finalize() {
 #   1. pull        branch mode: `meta-sync.sh pull --branch <mode branch>`; failure (or mode unknown) ⇒
 #                  `fleet-closeout: pull FAILED — <reason>`, exit 2, nothing else runs. Mode off: skipped.
 #   2. per lane    (lane-status): already `## Status: done` ⇒ closed out. A `.meta-push-failed` marker ⇒
-#                  `human — <lane> meta-push-failed: <reason>`. A `.closeout-leftover` marker (written by
+#                  `human — <lane> meta-push-failed: <reason>`, EXCEPT a scrub refusal that no longer hits
+#                  (_fc_mpf_clean: the marker's reason is `scrub <path>: <rule>` and the read-only `meta-sync.sh
+#                  scrub` over every path its `meta_sync: scrub` lines name now prints `clean`, e.g. after a
+#                  scrub fix such as FORGE_PLACEHOLDER_SLUGS) ⇒ no live lane process or merge watcher (else
+#                  `waiting — …`), then the backstop `lane-convert-ready <lane_dir>` retries the push once:
+#                  the marker gone (trail-pr removes it on a landed push) ⇒ `retry — <lane> meta-push retried
+#                  (the scrub now reads <n> path(s) clean): lane-convert-ready (exit <rc>) — <detail>` and the
+#                  checks below go on; the marker still there ⇒ `human — <lane> meta-push-failed: <reason>
+#                  (retried after a clean re-scan: <detail>)`. A `.closeout-leftover` marker (written by
 #                  closeout-settle --record-marker in lane-convert-ready — checked before and after the
 #                  backstop) ⇒ `human — <lane> closeout leftover: <line 1: kind name — why; to salvage:
 #                  command — row 1's whole command when the 200 chars cut it>[ (+<n> more in the marker)]
@@ -193,7 +201,7 @@ lanes_fleet_closeout() {
   [ -n "$rf" ] && [ "$#" -le 1 ] || die "usage: fleet-closeout <parent_runfile>"
   _lanes_parent_of "$rf" || { echo "fleet-closeout: refused — $LP_WHY"; return 1; }
   local parent="$LP_PARENT" primary="$LP_PRIMARY" table mb out rc tab doc closed="" n
-  local lane path item run state reason lrf mk lo w pid st lpr detail single=0 tk hmf=""
+  local lane path item run state reason lrf mk lo w pid st lpr detail single=0 tk hmf="" MPF_N=0
   tab="$(printf '\t')"
   rf="$primary/.supervisor/automate/$parent.md"; table="$primary/.supervisor/automate/$parent.lanes"
   _lanes_single_parent "$rf" && single=1   # `- parallel: 1` ⇒ the per-lane tokens line (step 5)
@@ -220,6 +228,24 @@ lanes_fleet_closeout() {
     fi
     _fc "human — $lane closeout leftover: $l1$([ "${nr:-0}" -gt 1 ] && printf ' (+%s more in the marker)' "$((nr - 1))") — fix it by hand, then remove the marker $lo"
   }
+  # _fc_mpf_clean — 0 only when this lane's `.meta-push-failed` marker ($mk) records a SCRUB refusal
+  # (line 1 `<ts> scrub <path>: <rule>`) and every path its `meta_sync: scrub <path>: <rule>` lines name
+  # scans clean NOW under `meta-sync.sh scrub --paths-from` (the read-only dry run of the same rule table
+  # push runs). Fail closed: another reason, no named path, a hit, a scan error or no `meta_sync: clean`
+  # line ⇒ 1 (the owner's line, as before). Sets MPF_N to the number of paths re-scanned.
+  _fc_mpf_clean() {
+    local why pl so src
+    MPF_N=0
+    why="$(head -1 "$mk" 2>/dev/null | cut -d' ' -f2-)"
+    case "$why" in "scrub "?*": "?*) ;; *) return 1 ;; esac
+    pl="$(mktemp "${TMPDIR:-/tmp}/fc-mpf.XXXXXX" 2>/dev/null)" || return 1
+    sed -n 's/^meta_sync: scrub \(.*\): [^ ].*$/\1/p' "$mk" 2>/dev/null | awk 'NF && !seen[$0]++' > "$pl"
+    MPF_N="$(awk 'END { print NR }' "$pl")"
+    [ "$MPF_N" -gt 0 ] || { rm -f "$pl"; return 1; }
+    so="$(bash "$META_SYNC" scrub --paths-from "$pl" --root "$path" 2>/dev/null </dev/null)"; src=$?
+    rm -f "$pl"
+    [ "$src" -eq 0 ] && printf '%s\n' "$so" | grep -q '^meta_sync: clean ('
+  }
   # #618: script events — a fixed code per failure line; `pass` (which closes the open threads of this
   # step) only when this call reported nothing worse. Lane-level lines are lane-remove's own events.
   local fc_bad=0
@@ -241,7 +267,22 @@ lanes_fleet_closeout() {
     lrf="$path/.supervisor/automate/$run.md"; mk="$path/.supervisor/automate/$run.meta-push-failed"
     lo="$path/.supervisor/automate/$run.closeout-leftover"
     case "$state" in removed|abandoned) _fc "lane — $lane $state"; continue ;; esac
-    if [ -f "$mk" ]; then _fc "human — $lane meta-push-failed: $(head -1 "$mk" 2>/dev/null | cut -c1-200)"; continue; fi
+    if [ -f "$mk" ]; then
+      if ! _fc_mpf_clean; then _fc "human — $lane meta-push-failed: $(head -1 "$mk" 2>/dev/null | cut -c1-200)"; continue; fi
+      # the scrub that refused this push reads clean now: the sanctioned backstop retries it (never a hand step)
+      pid="$(_lt_get "$table" "$lane" 5)"; st="$(_lt_get "$table" "$lane" 6)"
+      if lanes_proc_alive "$pid" "$st" "$path"; then _fc "waiting — $lane live lane process (pid $pid)"; continue; fi
+      w="$(_lanes_live_watchers "$path" | head -1)"
+      if [ -n "$w" ]; then _fc "waiting — $lane live merge watcher (pid ${w%%"$tab"*})"; continue; fi
+      out="$(bash "$SELF" lane-convert-ready "$path" 2>&1 </dev/null)"; rc=$?
+      detail="$(printf '%s\n' "$out" | grep -E '^lane-convert-ready: (finalize|refused|FAILED)' | head -1)"
+      [ -n "$detail" ] || detail="$(printf '%s\n' "$out" | grep '^lane-convert-ready: ' | tail -1)"
+      if [ -f "$mk" ]; then
+        _fc "human — $lane meta-push-failed: $(head -1 "$mk" 2>/dev/null | cut -c1-200) (retried after a clean re-scan: ${detail:-no output})"
+        continue
+      fi
+      _fc "retry — $lane meta-push retried (the scrub now reads $MPF_N path(s) clean): lane-convert-ready (exit $rc) — ${detail:-no output}"
+    fi
     if [ -f "$lo" ]; then _fc_leftover; continue; fi
     if _lanes_rf_done "$lrf"; then
       _fc "lane — $lane closed out (## Status: done)"; closed="$closed$lane$tab$path$tab$item$tab$run

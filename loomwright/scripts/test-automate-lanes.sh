@@ -41,6 +41,8 @@
 #   AE lane-convert-ready finalizes a closed-out lane in branch mode (A1); mode off skips finalize
 #   AF fleet-closeout: stepwise, idempotent wave close (A2) — backstop, check-off, sync, removal, lanes dir,
 #     leaks, main health, lock release; gone / meta-push-failed are the human's; a failed pull stops it;
+#     AF6c-AF6g a meta-push-failed marker from a scrub refusal that now re-scans clean is retried through the
+#     backstop (marker gone, lane closed out and removed); a path still hitting stays the human's;
 #     AF3m-AF12 the Queue-empty parent finalize (done + wave line cleared + one trail-pr, skipped on a
 #     re-run, never with an item left, FAILED write still releases the lock, mode off unstages) + mutation
 #   AH lane-wait: the coordinator's lane watcher — events, seen ledger (prune / keep), timeout, idle,
