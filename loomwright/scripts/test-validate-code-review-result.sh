@@ -34,6 +34,14 @@
 # identical across the validator, the reviewer prompt, the Phase 4.5 brief line
 # and the schema doc, and catches any surface still sending it to a summary line.
 #
+# Section P covers the REQUIRED `contract_impact` (v3 rule p): absent blocks, and
+# null / empty / `[]` / another scalar block with a different reason; `none` and
+# one well-formed entry per verdict value pass; every malformed entry blocks
+# naming its index; `ok` with zero consumers and `broken` with no issue block; a
+# v2 block never learns the field; a mutant with the zero-hits check disabled must
+# accept `ok` with zero consumers. (Prompt <-> validator <-> schema parity for its
+# keys and enums is test-contract-impact-lens.sh's.)
+#
 # Separate from test-result-validators.sh so the rule-by-rule coverage reads
 # next to the one validator it falsifies. Same contract, same wire shape:
 #   pass -> exactly `{}`;  fail -> exactly `{"decision": "block", "reason": …}`;
@@ -147,6 +155,7 @@ CODE_REVIEW_RESULT:
       line: 632
       description: "a truthy non-string agent_type would raise AttributeError"
       suggestion: "guard the type with isinstance"
+  contract_impact: none
   summary: "Loop fix is correct; one LOW pre-existing gap."
 ```
 EOF
@@ -182,6 +191,7 @@ CODE_REVIEW_RESULT:
       drift_kind: count
       file: README.md
       description: "skill count stale"
+  contract_impact: none
   summary: "Mirror drift must be fixed."
 ```
 EOF
@@ -590,6 +600,135 @@ PY
 )"
 if [ "$parity_cd" = "ok" ]; then ok "cannot_determine {item, reason} restated on all three surfaces; none still says 'summary line'"
 else no "cannot_determine parity: $parity_cd"; fi
+
+echo "== P. contract_impact (v3 rule p — REQUIRED: none, or one entry per changed contract) =="
+# The changed-contract consumers record. Required on every v3 block so an
+# unchecked consumer can never read as "no impact": `none` is an explicit claim,
+# an absent field is a block. One fixture carries all three verdicts and all
+# three search values: [0] broken (with the issue behind it), [1] ok, [2] unverified.
+mk ci.md <<'EOF'
+```yaml
+CODE_REVIEW_RESULT:
+  schema_version: 3
+  review_mode: diff_review
+  audit_focus: []
+  trigger_paths_detected: []
+  scope_expanded: []
+  files_checked:
+    - scripts/emit-status.sh
+    - scripts/read-status.sh
+  decision: FAIL
+  issues:
+    - severity: HIGH
+      category: new
+      file: scripts/read-status.sh
+      description: "still reads .state; emit-status.sh now writes status"
+  contract_impact:
+    - contract: "emit-status.sh JSON field state renamed to status"
+      consumers_found: 1
+      search: grep
+      verdict: broken
+      reason: "read-status.sh reads .state and was not changed"
+    - contract: "parse_args() signature"
+      consumers_found: 3
+      search: lsp
+      verdict: ok
+      reason: "all three callers are updated in the diff"
+    - contract: "STATUS_DIR env var"
+      consumers_found: 0
+      search: repo_map
+      verdict: unverified
+      reason: "no hit by name; the path is built at run time"
+  summary: "One broken consumer."
+```
+EOF
+CI_OK="$F"
+run_v "$CI_OK"; assert_pass "(p) one well-formed entry per verdict: broken with its issue, ok with consumers_found 3, unverified with a reason"
+run_v "$V3_DIFF"; assert_pass "(p) contract_impact: none passes (the diff changes no contract)"
+mk ci-callers.md <<'EOF'
+CODE_REVIEW_RESULT:
+  schema_version: 3
+  review_mode: diff_review
+  audit_focus: []
+  trigger_paths_detected: []
+  scope_expanded: []
+  files_checked: [src/args.py, src/cli.py]
+  decision: PASS
+  issues: []
+  contract_impact:
+    - contract: "parse_args() signature"
+      consumers_found: 2
+      search: grep
+      verdict: ok
+      reason: "both callers are updated in the same diff"
+  summary: "Signature change with every caller updated."
+EOF
+run_v "$F"; assert_pass "(p) ok with consumers_found >= 1 and an EMPTY issues array passes (every caller updated in the diff)"
+sub ci-doc.md ci.md 's.replace("decision: FAIL", "decision: PASS").replace("severity: HIGH", "severity: MEDIUM")'
+run_v "$F"; assert_pass "(p) a broken entry on a PASS block with a MEDIUM issue passes (no rule ties a verdict to decision)"
+sub ci-v2.md v2.md 's.replace("  summary: ", "  contract_impact: whatever\n  summary: ")'
+run_v "$F"; assert_pass "(p) v2 is unchanged: it needs no contract_impact and never checks one"
+
+sub ci-absent.md v3-diff.md 's.replace("  contract_impact: none\n", "")'
+run_v "$F"; assert_block "(p) a v3 block with no contract_impact is blocked" "is missing the contract_impact field"
+case "$LAST_OUT" in
+  *'"ok"'*) no "(p) the absent-field block must never use the ok shape; got $LAST_OUT" ;;
+  '{"decision": "block", "reason": "'*) ok "(p) the absent-field block is the {\"decision\": \"block\", \"reason\": ...} shape, rc $LAST_RC" ;;
+  *) no "(p) unexpected wire shape for the absent-field block: $LAST_OUT" ;;
+esac
+sub ci-null.md v3-diff.md 's.replace("contract_impact: none", "contract_impact: null")'
+run_v "$F"; assert_block "(p) contract_impact: null -> a DIFFERENT reason from absent" "contract_impact must be none or a non-empty array"
+sub ci-empty.md v3-diff.md 's.replace("contract_impact: none", "contract_impact:")'
+run_v "$F"; assert_block "(p) contract_impact with an empty value" "contract_impact must be none or a non-empty array"
+sub ci-arr0.md v3-diff.md 's.replace("contract_impact: none", "contract_impact: []")'
+run_v "$F"; assert_block "(p) contract_impact: [] (an empty array is not a claim)" "contract_impact must be none or a non-empty array"
+sub ci-scalar.md v3-diff.md 's.replace("contract_impact: none", "contract_impact: nothing changed")'
+run_v "$F"; assert_block "(p) another scalar" "contract_impact must be none or a non-empty array"
+
+sub ci-str.md v3-diff.md 's.replace("contract_impact: none", "contract_impact:\n    - parse_args ok")'
+run_v "$F"; assert_block "(p) an array entry that is a plain string, not a mapping" "contract_impact[0] is not a mapping"
+sub ci-noverdict.md ci.md 's.replace("      verdict: ok\n", "")'
+run_v "$F"; assert_block "(p) a missing verdict names the entry index" "contract_impact[1] is missing a non-empty verdict field"
+sub ci-noreason.md ci.md 's.replace("reason: \"no hit by name; the path is built at run time\"", "reason: \"\"")'
+run_v "$F"; assert_block "(p) an empty reason on an unverified entry" "contract_impact[2] is missing a non-empty reason field"
+sub ci-key.md ci.md 's.replace("      verdict: broken\n", "      verdict: broken\n      file: scripts/read-status.sh\n")'
+run_v "$F"; assert_block "(p) an extra entry key names the entry index" "contract_impact[0] contains disallowed key file"
+sub ci-int.md ci.md 's.replace("consumers_found: 3", "consumers_found: several")'
+run_v "$F"; assert_block "(p) a non-integer consumers_found" "contract_impact[1] consumers_found must be an integer >= 0; got 'several'"
+sub ci-neg.md ci.md 's.replace("consumers_found: 3", "consumers_found: -1")'
+run_v "$F"; assert_block "(p) a negative consumers_found" "contract_impact[1] consumers_found must be an integer >= 0; got '-1'"
+sub ci-guess.md ci.md 's.replace("search: lsp", "search: guess")'
+run_v "$F"; assert_block "(p) the unknown search value guess" "contract_impact[1] search must be one of lsp, grep, repo_map; got 'guess'"
+sub ci-safe.md ci.md 's.replace("verdict: ok", "verdict: safe")'
+run_v "$F"; assert_block "(p) the unknown verdict value safe names the entry index" "contract_impact[1] verdict must be one of ok, broken, unverified; got 'safe'"
+sub ci-okzero.md ci.md 's.replace("consumers_found: 3", "consumers_found: 0")'
+run_v "$F"; assert_block "(p) verdict ok with consumers_found 0 (zero hits are never ok)" "contract_impact[1] has verdict ok with consumers_found 0"
+sub ci-noissue.md ci.md 's.replace("decision: FAIL", "decision: PASS").split("  issues:")[0] + "  issues: []\n  contract_impact:" + s.split("  contract_impact:")[1]'
+run_v "$F"; assert_block "(p) a broken entry with an empty issues array (a broken consumer is a finding)" "contract_impact[0] has verdict broken but the issues array is empty"
+for bad in ci-absent.md ci-null.md ci-noverdict.md ci-okzero.md ci-noissue.md; do
+  run_v "$TMPROOT/$bad"
+  case "$(reason)" in
+    *"(v3 rule p)") ok "(p) $bad: the reason ends (v3 rule p)" ;;
+    *) no "(p) $bad: the reason must end (v3 rule p); got $LAST_OUT" ;;
+  esac
+done
+# Mutation control: with the zero-hits check disabled, `ok` with zero consumers
+# must be ACCEPTED — the assertion above is carried by that check alone.
+MUT_P="$TMPROOT/mutp-validate-code-review-result.py"
+python3 - "$V" "$MUT_P" <<'PY'
+import sys
+s = open(sys.argv[1], encoding="utf-8").read()
+needle = '        if verdict == "ok" and found == 0:\n'
+assert s.count(needle) == 1, "mutation anchor not found exactly once"
+open(sys.argv[2], "w", encoding="utf-8").write(s.replace(needle, "        if False:\n"))
+PY
+cp "$SCRIPT_DIR/result_block_parser.py" "$TMPROOT/"
+if [ -s "$MUT_P" ] && ! cmp -s "$V" "$MUT_P"; then
+  run_v "$TMPROOT/ci-okzero.md" "$MUT_P"; assert_pass "(p-mut) CONFIRMED: with the zero-hits check removed, ok with zero consumers is accepted (the check is load-bearing)"
+  run_v "$TMPROOT/ci-okzero.md"; assert_block "(p-mut) positive control: the real validator still rejects it" "has verdict ok with consumers_found 0"
+else
+  no "(p-mut) INVALID mutant: empty or identical to the original"
+fi
 
 echo "== J. hooks.json wiring =="
 wiring="$(python3 - "$HOOKS" <<'EOF'
