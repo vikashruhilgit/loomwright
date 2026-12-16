@@ -194,7 +194,16 @@
 #   picked      `current-set … --status running --pr null --branch null --pause-reason null` BEFORE the
 #               `<ts> picked <item>` line (no unchecked row ⇒ terminate), then RUN (fresh phases: `plan`; a
 #               lane re-picked after the coordinator released its scope hold, its saved brief still pending:
-#               `brief-resume`)
+#               `brief-resume`; a run whose ## Run Config says `- tiering: on`, outside a lane: `tier`)
+#   tier        `automate-helpers.sh tier <item> --root <checkout>` (+ `--override <t>` from ## Run Config's
+#               `- tier: <t>`): `- tier: <t> | tier_reasons: <r>` in ## Current and ONE `tier: <t> (<r>)` line (a
+#               refused override: `tier_override_refused: <r> — tier stays risky`; no well-formed answer:
+#               `standard (tier unreadable)`). standard and risky ⇒ `plan` (risky adds --red-team to the
+#               Supervisor phase); trivial ⇒ `tier-brief` writes .supervisor/jobs/pending/<date>-<slug>-trivial.md,
+#               `tier brief written <brief>`, then RUN on it (no Launch Pad); a tier-brief failure or a dropped
+#               rubric ⇒ `tier: trivial → standard (<why>)` and `plan`. --inline-phases: recorded, route standard.
+#               A Supervisor phase on a trivial brief that reports `error: tier_exceeded: …` is re-planned by
+#               run-record (`tier: trivial → standard (<why>)`, then `plan`), once a pass
 #   brief-resume a lane's re-pick after a released scope hold (ns_released_brief): the brief its Launch Pad
 #               saved is checked against main (ns_brief_check — its Base commit in main's history, every file
 #               it modifies still there, none it creates added since) ⇒ `brief resumed <brief> — …` + the
@@ -1191,7 +1200,10 @@ current_rebuilt
 cross-run closeout
 drain_died
 merge-watch noted
-same-session'
+same-session
+tier:
+tier brief written
+tier_override_refused'
 ns_lc() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 NS_RESERVED_LC=""
 # ns_reserved_prefix <text> — print the reserved prefix <text> starts with (leading blanks ignored, case
@@ -3101,6 +3113,7 @@ ns_item_last_ran() {
       if (index(x, "picked ") == 1) { p = substr(x, 8); sub(/[ ;,].*/, "", p); sub(/^\.\//, "", p); cur = (p == i); next }
       if (!cur) next
       if (index(x, "ran /autonomous") == 1) last = x
+      else if (index(x, "tier brief written ") == 1 || index(x, "tier: trivial → standard") == 1) last = ""
       else if (index(x, "launch-pad saved ") == 1) last = "" }
     END { print last }'
 }
@@ -3271,6 +3284,9 @@ ns_picked() {
   # requirement version, and the owner's accepted Continue anyway for it, into this segment (the drift reader reads the
   # current segment only), so an unchanged requirement still reads `same` at RUN and an accepted pair is not re-asked
   if ns_lane && [ -n "$(ns_checkpoint_task)" ]; then ns_once once_pk_reqver ns_req_version_carry || return 1; fi
+  # a run that recorded `- tiering: on` (never a lane) sorts the item into its tier first; a checkpointed pass
+  # bypasses it as it bypasses plan
+  if ns_tiering_on && [ -z "$(ns_checkpoint_task)" ]; then NEXT=tier; return 0; fi
   # a checkpointed pass resumes its Supervisor run (ns_run's --continue spawn), never a fresh Launch Pad; a lane
   # re-picked after the coordinator released its scope hold resumes the brief that hold was over (brief-resume)
   if ns_fresh && [ -z "$(ns_checkpoint_task)" ]; then
@@ -3448,6 +3464,8 @@ ns_died_rec() {
       if (!cur) next
       if (index(x, "ran /autonomous") == 1) { last = x; rb = b; rs = sup; sup = 0; later = 0 }
       else if (index(x, "launch-pad saved ") == 1) { b = substr(x, 18); n = 0; sup = 0; pend = 0; later = 1 }
+      else if (index(x, "tier brief written ") == 1) { b = substr(x, 20); n = 0; sup = 0; pend = 0; later = 1 }
+      else if (index(x, "tier: trivial → standard") == 1) { n = 0; sup = 0; pend = 0; later = 1 }
       else if (index(x, "scope re-gate released (revise") == 1) { n = 0; sup = 0; pend = 0; later = 1 }
       else if (index(x, "brief resumed ") == 1) { b = substr(x, 15); sub(/ .*/, "", b) }
       else if (index(x, "died phase resumed ") == 1) { b = substr(x, 20); sub(/ .*/, "", b); pend = 1 }
@@ -3515,6 +3533,8 @@ ns_checkpoint_task() {
       if (!cur) next
       if (index(x, "ran /autonomous") == 1) { last = x; rb = b; later = 0 }
       else if (index(x, "launch-pad saved ") == 1) { b = substr(x, 18); later = 1 }
+      else if (index(x, "tier brief written ") == 1) { b = substr(x, 20); later = 1 }
+      else if (index(x, "tier: trivial → standard") == 1) later = 1
       else if (index(x, "scope re-gate released (revise") == 1) later = 1 }
     END {
       if (later || (index(last, "ran /autonomous — no PR: checkpoint (") != 1 &&
@@ -3564,10 +3584,13 @@ ns_phase_then() {
 # ns_segment_brief — the brief this item's pass saved: the last `launch-pad saved <brief>` line after its
 # last `picked` line (the durable record a `--start run` re-entry reads; the sidecar may be gone), or the
 # brief a re-pick after a released scope hold resumed (`brief resumed <brief> — …`, brief-resume), or the pending brief
-# a re-pick after a died Supervisor phase resumed (`died phase resumed <brief> — job: …`, ns_picked)
+# a re-pick after a died Supervisor phase resumed (`died phase resumed <brief> — job: …`, ns_picked), or the trivial
+# brief the tier step wrote (`tier brief written <brief>`); a `tier: trivial → standard` re-route forgets it
 ns_segment_brief() {
   ns_section '## Progress' | awk '{ x = $0; sub(/^- /, "", x); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
+      if (index(x, "tier: trivial → standard") == 1) { b = ""; next }
       if (index(x, "picked ") == 1 || index(x, "scope re-gate released (revise") == 1) b = ""; else if (index(x, "launch-pad saved ") == 1) b = substr(x, 18)
+      else if (index(x, "tier brief written ") == 1) b = substr(x, 20)
       else if (index(x, "brief resumed ") == 1) { b = substr(x, 15); sub(/ .*/, "", b) }
       else if (index(x, "died phase resumed ") == 1) { b = substr(x, 20); sub(/ .*/, "", b) } } END { if (b != "") print b }'
 }
@@ -3599,6 +3622,79 @@ ns_run_precheck() {
   [ -n "$SID" ] || { ns_err "session_id_missing — --start run needs --session-id <this loop's session id> (the rate-limit park reads that session's log) — nothing written"; NS_RC=2; return 1; }
   ns_sid_ok "$SID" || { ns_err "session_id_malformed — --session-id '$SID' is not a session id — nothing written"; NS_RC=2; return 1; }
   return 0
+}
+
+# ================================================================================================
+# step: tier — which phases this item takes (automate-helpers.sh tier: a script's verdict, never a model's)
+# ================================================================================================
+# ns_tiering_on — this run recorded `- tiering: on` (INIT writes it for a new sequential run unless
+# .supervisor/config.json turns it off) and this is not a lane. No line (every run started before tiering, every
+# lane run file) or `off` ⇒ no tier step and nothing written: the route as before, byte for byte
+ns_tiering_on() { ! ns_lane && [ "$(ns_cfg_get tiering)" = on ]; }
+# ns_seg_tier — the tier this pass recorded: the last `tier: <t> (` / `tier_override_refused:` (risky) / `tier: trivial
+# → standard` (standard) line after the last `picked` line; empty when none (a checkpoint or died resume segment)
+ns_seg_tier() {
+  ns_tiering_on || return 0
+  ns_section '## Progress' | awk '{ x = $0; sub(/^- /, "", x); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
+      if (index(x, "picked ") == 1) t = ""
+      else if (index(x, "tier: trivial → standard") == 1) t = "standard"
+      else if (index(x, "tier_override_refused: ") == 1) t = "risky"
+      else if (x ~ /^tier: (trivial|standard|risky) \(/) { t = substr(x, 7); sub(/ .*/, "", t) } } END { print t }'
+}
+# ns_tier_line <t> <reasons> — the ## Current tier line, after `- pause_reason:`
+ns_tier_line() { ns_current_line "- tier: " "- tier: $1 | tier_reasons: $(printf '%s' "$2" | tr '\n|' '  ')" "- pause_reason: "; }
+# ns_tier_reroute <why> — the trivial route is abandoned for this pass: ONE `tier: trivial → standard (<why>)`
+# line, ## Current's tier line rewritten, then a fresh Launch Pad phase (plan)
+ns_tier_reroute() {
+  ns_once once_tr_line ns_progress "$(ns_ts) tier: trivial → standard ($1)" || return 1
+  ns_once once_tr_cur ns_tier_line standard "trivial → standard ($1)" || return 1
+  st_del plan_brief
+  NEXT=plan
+}
+ns_tier() {
+  local ov out t r b d slug e rc re='^[^:]+: (trivial|standard|risky) \((.*)\)$'
+  ov="$(ns_cfg_get tier)"
+  case "$ov" in
+    ''|trivial|standard|risky) ;;
+    *) ns_err "tier_value_unrecognised — ## Run Config's '- tier: $ov' is not trivial|standard|risky; ignored, the helper's verdict stands"; ov="" ;;
+  esac
+  if [ "$(st tier_t)" = "" ]; then
+    out="$(bash "$H" tier "$ITEM" --root "$ROOT" ${ov:+--override "$ov"} 2>/dev/null)"; rc=$?
+    t=""; r=""
+    case "$out" in *$'\n'*|*$'\r'*) out="" ;; esac
+    if [ "$rc" = 0 ] && [[ "$out" =~ $re ]]; then t="${BASH_REMATCH[1]}"; r="${BASH_REMATCH[2]}"; fi
+    [ -n "$t" ] || { t=standard; r="tier unreadable"; }
+    st_set tier_t "$t"; st_set tier_r "$r"
+  fi
+  t="$(st tier_t)"; r="$(st tier_r)"
+  ns_once once_ti_cur ns_tier_line "$t" "$r" || return 1
+  case "$r" in
+    tier_override_refused:*) ns_once once_ti_line ns_progress "$(ns_ts) ${r} — tier stays risky" || return 1 ;;
+    *) if ns_fresh; then ns_once once_ti_line ns_progress "$(ns_ts) tier: $t ($r)" || return 1
+       else ns_once once_ti_line ns_progress "$(ns_ts) tier: $t ($r); route: standard — --inline-phases" || return 1; fi ;;
+  esac
+  # --inline-phases: the tier is recorded, the route is today's (RUN plans inside /autonomous)
+  ns_fresh || { NEXT=run; return 0; }
+  [ "$t" = trivial ] || { NEXT=plan; return 0; }
+  # trivial: the brief a script writes from the requirement, then RUN on it — no Launch Pad, no Plan Review
+  slug="${ITEM##*/}"; slug="${slug%.md}"
+  slug="$(printf '%s' "$slug" | sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}-([0-9]{6}-)?//' | tr -c 'A-Za-z0-9._-' '-')"
+  d="$(date -u +%Y-%m-%d)"; b=".supervisor/jobs/pending/$d-${slug:-item}-trivial.md"
+  [ -z "$(st tier_brief)" ] || b="$(st tier_brief)"
+  if [ "$(st once_tb_write)" != true ]; then
+    e="$(bash "$H" tier-brief "$ITEM" --out "$ROOT/$b" --date "$d" --root "$ROOT" 2>&1 >/dev/null)"; rc=$?
+    [ "$rc" = 0 ] || { ns_tier_reroute "tier-brief failed: $(printf '%s' "${e:-exit $rc}" | head -n 1)"; return; }
+    st_set tier_brief "$b"; st_set once_tb_write true
+  fi
+  # PLAN step 6's rubric check, as for a Launch Pad save: a requirement's rubric must survive into the brief
+  if ns_has_rubric "$ITEM" && ! ns_has_rubric "$ROOT/$b"; then
+    rm -f "$ROOT/$b"
+    ns_tier_reroute "the requirement's ## Outcomes Rubric is missing from the tier brief $b"; return
+  fi
+  st_set plan_brief "$b"
+  ns_once once_tb_line ns_progress "$(ns_ts) tier brief written $b" || return 1
+  local hw; if hw="$(ns_held)"; then ns_hold_park tier "$hw" "the Supervisor phase not started ($b written)"; return 0; fi
+  NEXT=run
 }
 
 # ================================================================================================
@@ -3910,13 +4006,16 @@ ns_run() {
   fi
   if [ -n "$brief" ]; then
     # the Supervisor phase: /autonomous EXECUTE's /supervisor call with its forward set (--non-interactive,
-    # --cheap, --max-tokens), in its own session; the result block lands in the run's supervisor sidecar
+    # --cheap, --max-tokens), plus --red-team when this pass's tier is risky (a /supervisor command flag, resolved at
+    # its Phase 0 — never passed to supervisor-next-step.sh), in its own session; the result block lands in the
+    # run's supervisor sidecar
     inv="/loomwright:supervisor job: $brief"
     [ -n "$cont" ] && inv="/loomwright:supervisor --continue task: $cont"
     ns_interactive || inv="$inv --non-interactive"
     [ "$CHEAP" = 1 ] && inv="$inv --cheap"
     mt="$MAXTOK"; [ -n "$mt" ] || mt="$(ns_section '## Run Config' | sed -n 's/^- max_tokens: \([0-9][0-9]*\)$/\1/p' | head -n 1)"
     [ -n "$mt" ] && inv="$inv --max-tokens $mt"
+    [ "$(ns_seg_tier)" = risky ] && inv="$inv --red-team"
     p="$inv — When Supervisor finishes, write its SUPERVISOR_RESULT block verbatim (the whole block, nothing else) to $AD/$RUN_ID.supervisor-result.md."
     st_set run_fresh true; st_set run_spawn_epoch "$(date +%s)"   # the freshness floor for .supervisor/state.md (run-record)
     x="$("$JQ" -cn --arg i "$inv" --arg p "$p" --arg b "$RUN_ID.config-backup.json" --arg l "$(ns_phase_launch supervisor "$p")" --arg s "$RUN_ID.supervisor-result.md" \
@@ -4048,6 +4147,22 @@ ns_run_record() {
         case "$tid" in ''|.*|*[!A-Za-z0-9._-]*) ;; *) why="$why; resume with /supervisor --continue task: $tid" ;; esac
       fi ;;
     esac
+    # a trivial Supervisor phase stopped by its own tier-scope check (sn_finalize_marker: the branch is bigger than
+    # its tier, nothing published) re-plans the item as standard: the error read from the reported SUPERVISOR_RESULT,
+    # never from the coordinator's wording; once a pass (the re-route line makes the pass's tier standard)
+    tt="$(st run_text)"
+    if [ "$(ns_seg_tier)" = trivial ] && [ -n "$tt" ] && [ "$(printf '%s\n' "$tt" | ns_block_field SUPERVISOR_RESULT status)" = failed ]; then
+      tid="$(printf '%s\n' "$tt" | ns_block_field SUPERVISOR_RESULT error | head -n 1)"; tid="${tid#\"}"; tid="${tid%\"}"
+      case "$tid" in tier_exceeded*)
+        tid="${tid#tier_exceeded}"; tid="${tid#:}"; tid="${tid# }"; tid="$(printf '%s' "${tid:-the branch is bigger than its tier}" | tr '\n\r' '  ')"
+        ns_once once_rc_ran ns_progress "$(ns_ts) ran /autonomous — no PR: tier_exceeded ($tid)" || return 1
+        ns_once once_tx_line ns_progress "$(ns_ts) tier: trivial → standard ($tid)" || return 1
+        ns_once once_tx_cur ns_tier_line standard "trivial → standard ($tid)" || return 1
+        ns_clear_once once_run_; ns_clear_once once_rr_; ns_clear_once once_rc_
+        st_del plan_brief; st_del tier_brief; st_del run_report; st_del run_text; st_del run_fresh; st_del nopr_reason
+        NEXT=plan; return 0 ;;
+      esac
+    fi
     ns_once once_rc_ran ns_progress "$(ns_ts) ran /autonomous — no PR: ${sr:-unknown} ($why)" || return 1
     st_set nopr_reason "$sr"
   fi
@@ -5645,6 +5760,7 @@ ns_dispatch() {
     brief-resume) ns_brief_resume ;;
     plan) ns_plan ;;
     plan-result) ns_plan_result ;;
+    tier) ns_tier ;;
     run) ns_run ;;
     run-result) ns_run_result ;;
     run-record) ns_run_record ;;
