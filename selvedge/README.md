@@ -334,8 +334,13 @@ shell hooks that set up the app under test:
   restart the app) and before the sign-in check or any browser launch, and goes on once it answers
   `status`. If it never does within `timeout_s`, every criterion is BLOCKED `target_not_ready`,
   nothing launches, and stderr names the last status (or `no answer`) and the first 300 characters
-  of the body, redacted as read values are (the defaults plus `comment.redact`) — the whole body
-  is redacted before the cut, so a secret straddling character 300 never shows a fragment. A refusal the
+  of the body, redacted as read values are (the defaults plus `comment.redact`). Redaction always
+  runs on a whole value before any cut: the whole body before the 300-character cut, the whole
+  error message of a poll nothing answered before its first line is taken. A body over 64 KiB (or
+  one whose read failed part-way) is not read whole, so it is not shown at all (`(body over 64 KiB
+  or not read whole, not shown)`), as with every 64 KiB-cut reply; its status still counts. So a
+  value a redaction pattern matches in the whole body is never shown in part; text no pattern
+  matches is shown as is. A refusal the
   guard proxy writes itself (`X-Selvedge-Blocked`) never counts as the answer, even when `status`
   is `403`. An https URL is checked with certificate verification always on (an inherited
   `NODE_TLS_REJECT_UNAUTHORIZED=0` does not turn it off). With no `ready` key there is no poll.

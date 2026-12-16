@@ -35,7 +35,10 @@ run against an app that is not up says so plainly instead of failing its first `
   `status` is `403`. A URL that never answers the status in
   time makes every criterion BLOCKED `target_not_ready` with nothing launched; stderr names the last
   status (or `no answer`) and the first 300 characters of the body, redacted as read values are
-  (the whole body is redacted before the cut, so a secret straddling the cut never leaks a part).
+  (redaction runs on a whole value before any cut: the whole body before the 300-character cut,
+  a no-answer error's whole message before its first line is taken; a body over 64 KiB, or one not
+  read whole, is not shown at all, its status still counted — so a value a redaction pattern
+  matches in the whole body is never shown in part; text no pattern matches is shown as is).
   The URL must be http(s) on a listed origin, `status` an integer 100–599 and `timeout_s` a number
   ≥ 1, else `config_schema_violation`. The proxy now marks the 502s it writes itself
   (`X-Selvedge-Proxy-Error`), so the poll tells "nothing answered" from an app's own 502.

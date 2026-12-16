@@ -10,7 +10,8 @@
 #     with NODE_TLS_REJECT_UNAUTHORIZED=0 in the environment (verification is set explicitly);
 #   - polls start at least READY_POLL_INTERVAL_MS (5 s) apart (a fake clock, so the suite never
 #     waits), the last status (or no answer) and the first 300 characters of the body, redacted whole before the cut, are
-#     reported;
+#     reported; a body over the 64 KiB read cap is never shown (BODY_NOT_SHOWN), and a no-answer
+#     message is redacted whole before its first line is taken;
 #   - probeHealthPaths tries /health, /healthz, /ready, /health/ready, /api/health in that order, one
 #     GET each, and offers the first 2xx.
 # Every arm turns red under its row of the brief's pin-mutation table.
@@ -96,6 +97,31 @@ out.constants = { interval: R.READY_POLL_INTERVAL_MS, excerpt: R.READY_BODY_EXCE
     out.straddle[k] = res.excerpt;
   }
   await s.close();
+}
+{ // a body over the 64 KiB read cap: never shown, so a secret the cap cut can never leak a part;
+  // its status still counts, and a body that never ends settles at the cap (not at the time-out)
+  const token = 'Zx9Qw8Er7Ty6Ui5Op4As3Df2Gh1Jk0LmNbVcXz';
+  const over = `${'A'.repeat(65525)} ${token} tail`;
+  const s = await serve((q, r) => {
+    r.writeHead(503);
+    if (q.url === '/endless') { r.write('B'.repeat(70000)); return; } // never ends
+    r.end(over);
+  });
+  out.over_cap = { token, not_shown: R.BODY_NOT_SHOWN };
+  for (const k of ['over', 'endless']) {
+    const clock = fakeClock();
+    const t0 = Date.now();
+    const res = await R.pollReady({ config: cfg(`http://localhost:${s.port}/${k}`, { timeout_s: 1 }), now: clock.now, sleep: clock.sleep });
+    out.over_cap[k] = { ...res, ms: Date.now() - t0 };
+  }
+  await s.close();
+}
+{ // a no-answer message is redacted whole BEFORE its first line is taken: a secret split across
+  // lines (a comment.redact pattern that spans a newline) never leaves its first-line part in clear
+  const clock = fakeClock();
+  const url = 'ftp://h.test/SECRET-abc\ndefgh';
+  const res = await R.pollReady({ config: { origins: ['http://localhost:1'], allow_remote: false, allow_remote_mutation: false, read_only: false, comment: { read_values: false, redact: ['SECRET-[a-z]+\\n[a-z]+'] }, ready: { url, status: 200, timeout_s: 1 } }, now: clock.now, sleep: clock.sleep });
+  out.first_line = { ...res, redacted: C.REDACTED };
 }
 { // a down app (a closed port): no answer
   const probe = net.createServer(); await new Promise((r) => probe.listen(0, '127.0.0.1', r));
@@ -191,6 +217,12 @@ check "a secret straddling char 300 (an email, a 42-char token, a digit run, a c
   'const s = R.straddle; ["email", "token", "digits", "custom"].every((k) => s[k].replace(/ /g, "") === s.redacted) && !/abalice|Tk9a|1234|SECRET-/.test(JSON.stringify(s))' 'R.straddle'
 check "a cut inside a [redacted] marker keeps the whole marker (never a half marker that reads as data)" \
   'const e = R.straddle.email; e.endsWith(R.straddle.redacted) && e.length === 295 + R.straddle.redacted.length' 'R.straddle'
+check "a 503 body over the 64 KiB cap with a 38-char token straddling the cut: no excerpt at all (BODY_NOT_SHOWN), no 6-char prefix of the token, status 503 still reported" \
+  'const o = R.over_cap; const r = o.over; r.ready === false && r.status === 503 && r.excerpt === o.not_shown && !r.excerpt.includes(o.token.slice(0, 6)) && !/Zx9Q|AAAA/.test(JSON.stringify(o.over))' 'R.over_cap'
+check "a body that never ends settles at the 64 KiB cap with its status (503, not the time-out'\''s no answer), no excerpt" \
+  'const o = R.over_cap; const r = o.endless; r.ready === false && r.status === 503 && r.excerpt === o.not_shown && r.ms < 900' 'R.over_cap'
+check "a no-answer message is redacted whole before its first line is taken: a secret spanning a newline prints [redacted], no part of it in clear" \
+  'const r = R.first_line; r.status === null && r.excerpt.includes(r.redacted) && !/SECRET|abc|defgh/.test(r.excerpt) && !r.excerpt.includes("\n")' 'R.first_line'
 check "a down app: not ready, status null (no answer), one poll within timeout_s 1" \
   'const r = R.down; r.ready === false && r.status === null && r.attempts === 1 && r.excerpt.length > 0' 'R.down'
 check "through the guard proxy: a listed remote resolving to 127.0.0.1 is refused 403 remote_resolves_private; the app is never polled" \
