@@ -24,7 +24,7 @@
 #        same base adds the SAME id as a clone of that first row and bumps the counts; green alone (rows are picked by position, never by
 #        name, so an inventory edit can't break the fixture); (C3) `git merge` is clean, and the checker on
 #        the merged tree is red naming `FAIL <id>: duplicate id (automate-loop and automate-loop)` and the
-#        rows count. MUTATION CONTROL (CM): the merged tree with the lane's row renumbered to the next id
+#        rows count. MUTATION CONTROL (CM): the merged tree with main's row (the second row carrying the id) renumbered to the next id
 #        and the counts fixed is green, so (C3)'s red is the collision and nothing else in the merge.
 # NOT CHECKED: what ci-local does with an early entry (scripts/test-ci-local.sh (E*)); the checker's own
 # rules (test-loop-inventory.sh).
@@ -127,7 +127,7 @@ cnt="$(grep -F "FAIL automate-loop: ## Counts says '- rows: $rows' but the table
 if [ "$rc" -ne 0 ] && [ -n "$dup" ] && [ -n "$cnt" ]; then ok "(C3) merged tree red — $dup; $cnt"
 else no "(C3) merged tree: want a non-zero exit, the duplicate-id line and the rows-count line (rc=$rc)"; sed -n '1,8p' <<<"$out"; fi
 
-# (CM) renumber the lane's copy (the second row carrying $ID) and fix the counts: green again.
+# (CM) renumber main's copy (the second row carrying $ID: main cloned the last row, the lane the first) and fix the counts: green again.
 ID2="$(awk '/^\| AL-[0-9]+ \|/ { n = substr($2, 4) + 0; if (n > m) m = n } END { printf "AL-%03d\n", m + 1 }' "$INV")"
 K2="$(row_kind "$ID" 2)"
 awk -v id="$ID" -v id2="$ID2" -v kind="$K2" '
@@ -137,7 +137,7 @@ awk -v id="$ID" -v id2="$ID2" -v kind="$K2" '
   { print }' "$INV" > "$INV.new"
 if [ -s "$INV.new" ] && ! cmp -s "$INV" "$INV.new"; then
   mv "$INV.new" "$INV"; check
-  if [ "$rc" -eq 0 ]; then ok "(CM) mutation control: the lane's row renumbered to $ID2 + counts fixed ⇒ green"
+  if [ "$rc" -eq 0 ]; then ok "(CM) mutation control: main's row renumbered to $ID2 + counts fixed ⇒ green"
   else no "(CM) the renumbered merge is still red (rc=$rc)"; sed -n '1,6p' <<<"$out"; fi
 else no "(CM) the renumber mutant is empty or unchanged"; fi
 
