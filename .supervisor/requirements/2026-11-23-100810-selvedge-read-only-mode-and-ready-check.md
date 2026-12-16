@@ -1,6 +1,7 @@
 # Selvedge read-only mode and a check that the app is up
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1215
 
 **As a** developer pointing Selvedge at a local app,
 **I want** to say "never change this app's data" and "this URL tells you the app is ready",
@@ -80,3 +81,9 @@ selvedge/tests/test-doctor.sh
 selvedge/CHANGELOG.md
 selvedge/.claude-plugin/plugin.json
 .claude-plugin/marketplace.json
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-16T19:03:23Z
+- **Brief:** .supervisor/jobs/done/2026-12-16-selvedge-read-only-and-ready.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1215
