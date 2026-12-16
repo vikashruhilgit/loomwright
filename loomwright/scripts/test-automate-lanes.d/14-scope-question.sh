@@ -265,7 +265,7 @@ else bad "LR8 relaunch mutant not built"; fi
 rm -f "$MUT/lanes-lr.sh" "$T/lr-hold.sh" "$T/lr-load.sh" "$SGP/.supervisor/automate/$SGPAR.lane-wait-seen"
 
 # LW — lane-wait relaunches a HELD lane itself, through the resumer, instead of waking a coordinator (run
-# automate-2026-12-09-005520, 2026-12-15: four `relaunch L20` exits, four coordinator wakes, ~$3.50, L20 never launched —
+# automate-2026-12-09-005520, 2026-12-15: four `relaunch L20` exits, five coordinator wakes, ~$5.0, L20 never launched —
 # a host-woken coordinator gets `/automate --resume` alone, reads lane-status's reason from the HOLD, and has no owner
 # command). The suite runs disarmed (LOOMWRIGHT_AUTO_RESUME_ARM=0: LR above is the event path); LW arms it with a stub
 # resumer that records its argv and its process group, and answers STUB_RES_OUT.

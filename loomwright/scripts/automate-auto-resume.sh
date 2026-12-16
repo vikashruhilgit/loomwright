@@ -278,9 +278,9 @@ _ar_records() {
 _ar_held_act() { if [ -n "${1:-}" ]; then printf 'continue'; else printf 'launch'; fi; }
 
 # _ar_records_load_cleared — lane-wait's way back for ONE lane HELD at launch, once admission would let it through
-# (run automate-2026-12-09-005520, 2026-12-15: lane-wait woke a coordinator four times to relaunch L20, and none did —
-# a host-woken coordinator reads only lane-status, which still showed the reason recorded at the HOLD, and it has no
-# owner command of its own). The run's gates first (a --parallel run, running, auto_resume not off, no token ceiling);
+# (run automate-2026-12-09-005520, 2026-12-15: five coordinator wakes, ~$5.0, and none relaunched L20 —
+# one was refused by the host for a `$(…)` argument, the rest read only lane-status, which still showed the reason
+# recorded at the HOLD, and the seen ledger then kept the lane from being offered again). The run's gates first (a --parallel run, running, auto_resume not off, no token ceiling);
 # a lane held on its own stays held. An open question in another lane does not stop it: this starts a lane, never a
 # coordinator, and a lane asks through its own inbox (as hold_released's lane actions). Whether the launch goes through
 # is lane-launch's gate alone (_lanes_admission): a launch HELD again stays held_for_load (_ar_act keeps that quiet).

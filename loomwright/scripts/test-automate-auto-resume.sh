@@ -336,7 +336,7 @@ LOOMWRIGHT_AUTO_RESUME_ARM=1 bash "$AR" scan --root "$P" --installed 18.11.11 --
 check "s1f without host mode the detached scan resumes the lane" '[ "$(ncalls lanes)" = 1 ]'
 
 echo "(lc) load_cleared — lane-wait hands a lane HELD at launch back once admission allows (run"
-echo "     automate-2026-12-09-005520, 2026-12-15: four coordinator wakes for L20, none launched it)"
+echo "     automate-2026-12-09-005520, 2026-12-15: five coordinator wakes for L20, none launched it)"
 fixture lc
 lane lc L1 held_for_load null "" "" '{"session_id":"sess-1"}'
 lane lc L2 held_for_load null
