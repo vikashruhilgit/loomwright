@@ -244,7 +244,7 @@ lanes_fleet_closeout() {
     [ "$MPF_N" -gt 0 ] || { rm -f "$pl"; return 1; }
     so="$(bash "$META_SYNC" scrub --paths-from "$pl" --root "$path" 2>/dev/null </dev/null)"; src=$?
     rm -f "$pl"
-    [ "$src" -eq 0 ] && printf '%s\n' "$so" | grep -q '^meta_sync: clean ('
+    [ "$src" -eq 0 ] && grep -q '^meta_sync: clean (' <<<"$so"
   }
   # #618: script events — a fixed code per failure line; `pass` (which closes the open threads of this
   # step) only when this call reported nothing worse. Lane-level lines are lane-remove's own events.
