@@ -24,7 +24,10 @@ rs_launch() {
   rm -f "$RS_LOG"
   RS_OUT="$(LOOMWRIGHT_LANES_SAMPLER="$1" LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-launch "$LR" --owner-command "$OWN" 2>&1)"; RS_RC=$?
   wait_gone "$LR"
-  local i=0; while [ ! -s "$RS_LOG" ] && [ "$i" -lt 30 ] && [ -n "$1" ]; do sleep 0.1; i=$((i + 1)); done
+  # the sampler start is detached: a launch that starts one is waited out on its call line (wait-lib), and a launch
+  # that must start none gets the same bounded window before the absence is read
+  [ -n "$1" ] && wait_for_cmd 3 test -s "$RS_LOG" 2>/dev/null
+  return 0
 }
 PRIMR="$(jq -r '.primary' "$LR/.supervisor/lane.json")"
 rs_launch "$T/rs/sampler.sh"
@@ -35,5 +38,5 @@ check "RS1c … its output names nothing new (the launch line is unchanged)" "$(
 rs_launch ""
 check "RS2 LOOMWRIGHT_LANES_SAMPLER empty ⇒ no sampler started" "$RS_RC:$([ -e "$RS_LOG" ] && echo started || echo none)" "0:none"
 jq -c '. + {single_lane: true}' "$LR/.supervisor/lane.json" > "$T/rs/lane.json" && cp "$T/rs/lane.json" "$LR/.supervisor/lane.json"
-rs_launch "$T/rs/sampler.sh"; sleep 1
+rs_launch "$T/rs/sampler.sh"
 check "RS3 a single lane (single_lane: true) ⇒ no sampler started" "$([ -e "$RS_LOG" ] && echo started || echo none)" none

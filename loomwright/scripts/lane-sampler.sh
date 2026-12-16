@@ -310,7 +310,7 @@ claim_slot() {
   if [ -f "$SLOT" ]; then
     IFS="$(printf '\t')" read -r hp hs < "$SLOT" 2>/dev/null
     if is_uint "${hp:-}" && [ "$hp" != "$$" ] && kill -0 "$hp" 2>/dev/null && [ "$(lstart_of "$hp")" = "${hs:-}" ] &&
-       "$PS" -o command= -p "$hp" 2>/dev/null | grep -q 'lane-sampler'; then
+       grep -q 'lane-sampler' < <("$PS" -o command= -p "$hp" 2>/dev/null); then
       rm -f "$lk" 2>/dev/null; echo "lane-sampler: already running (pid $hp)"; return 1
     fi
   fi
