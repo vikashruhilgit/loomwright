@@ -12,6 +12,9 @@
 //      MKCOL, a custom verb, …) ⇒ BLOCKED remote_mutation_refused, also before any lookup. An
 //      allow-list, not a deny-list: a method nobody listed is refused. (A CONNECT tunnel hides the
 //      method; route-guard.mjs's route layer covers https.)
+//   2a. read-only: with read_only: true, the same method rule applies to EVERY listed origin, local
+//      ones included ⇒ BLOCKED read_only_mutation_refused, before any lookup. Checked right after the
+//      allowlist and before the remote-mutation rule, so a local write is named read-only.
 //   3. resolution: a remote host is looked up ONCE (`lookup(host, { all: true })`); if ANY resolved
 //      address is private, loopback, link-local, unique-local, multicast, unspecified or reserved
 //      (the PRIVATE4/PRIVATE6 tables below, incl. shared CGNAT and benchmarking ranges) — or an
@@ -40,6 +43,9 @@ import { REASONS, isLocalOrigin, isOriginAllowed, parseOrigin } from '../env-con
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 export const BLOCKED_HEADER = 'x-selvedge-blocked';
+// Marks a 502 the proxy wrote itself (the target could not be reached, or its connection failed), so
+// a caller can tell "nothing answered" from a 502 the app sent (ready.mjs's poll reads it).
+export const PROXY_ERROR_HEADER = 'x-selvedge-proxy-error';
 
 const HOP_BY_HOP = new Set([
   'connection',
@@ -188,7 +194,7 @@ function filterHeaders(headers) {
 
 // startProxy({ config, lookup?, dial?, host?, port?, onBlock? }) → Promise<{ port, url, blocks, log,
 // lookups, closed, close() }>.
-//   config  a loaded selvedge config ({ origins, allow_remote, allow_remote_mutation })
+//   config  a loaded selvedge config ({ origins, allow_remote, allow_remote_mutation, read_only })
 //   lookup  dns.promises.lookup-compatible; injected by tests only (default node:dns/promises)
 //   dial    (address, port) → net.Socket; injected by tests only (default net.connect)
 // `blocks` holds every refusal, `log` every request the proxy received, `lookups` the number of
@@ -283,6 +289,10 @@ export async function startProxy({ config, lookup = dnsLookup, dial = defaultDia
       refuseHttp(res, block(REASONS.host_not_allowed, target || { origin: url.origin, hostname: url.hostname, port: url.port }, { method: req.method }));
       return;
     }
+    if (config.read_only === true && !SAFE_METHODS.has(String(req.method).toUpperCase())) {
+      refuseHttp(res, block(REASONS.read_only_mutation_refused, target, { method: req.method }));
+      return;
+    }
     if (!isLocalOrigin(target) && !SAFE_METHODS.has(String(req.method).toUpperCase()) && config.allow_remote_mutation !== true) {
       refuseHttp(res, block(REASONS.remote_mutation_refused, target, { method: req.method }));
       return;
@@ -295,7 +305,7 @@ export async function startProxy({ config, lookup = dnsLookup, dial = defaultDia
       if (err && err.reason) {
         refuseHttp(res, block(err.reason, target, { method: req.method }));
       } else if (!res.headersSent) {
-        res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8', connection: 'close' });
+        res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8', [PROXY_ERROR_HEADER]: 'unreachable', connection: 'close' });
         res.end(`selvedge proxy: cannot reach ${hostOf(target)}: ${err && err.message}\n`);
       }
       return;
@@ -318,7 +328,7 @@ export async function startProxy({ config, lookup = dnsLookup, dial = defaultDia
     });
     upstream.on('error', (err) => {
       if (!res.headersSent) {
-        res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8', connection: 'close' });
+        res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8', [PROXY_ERROR_HEADER]: 'upstream', connection: 'close' });
         res.end(`selvedge proxy: upstream error: ${err && err.message}\n`);
       } else {
         res.destroy();
@@ -391,6 +401,10 @@ export async function startProxy({ config, lookup = dnsLookup, dial = defaultDia
     }
     if (!checkOrigin(target)) {
       refuseRaw(clientSocket, block(REASONS.host_not_allowed, target, { method: req.method }));
+      return;
+    }
+    if (config.read_only === true && !SAFE_METHODS.has(String(req.method).toUpperCase())) {
+      refuseRaw(clientSocket, block(REASONS.read_only_mutation_refused, target, { method: req.method }));
       return;
     }
     if (!isLocalOrigin(target) && !SAFE_METHODS.has(String(req.method).toUpperCase()) && config.allow_remote_mutation !== true) {

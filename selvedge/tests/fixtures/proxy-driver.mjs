@@ -241,6 +241,43 @@ results.ac19_upgrade_post = await arm(['R'], async ({ R }, open) => {
   return { status: r.status, blockedHeader: r.headers['x-selvedge-blocked'] || null, lookups: lookup.calls.length, R: logOf(R), blocks: p.blocks };
 });
 
+// read_only: every non-read method to ANY listed origin, localhost included, is refused
+// read_only_mutation_refused before any lookup or dial; GET, HEAD and OPTIONS are still forwarded.
+results.read_only = {};
+for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'PROPFIND', 'GET', 'HEAD', 'OPTIONS']) {
+  results.read_only[method] = await arm(['A'], async ({ A }, open) => {
+    const lookup = countingLookup(['93.184.216.34']);
+    const dial = recordingDial(A.port);
+    const p = await open({ config: { origins: [A.origin], read_only: true }, lookup, dial });
+    const body = ['GET', 'HEAD', 'OPTIONS'].includes(method) ? '' : 'k=v';
+    const r = await rawExchange(
+      p.port,
+      `${method} ${A.origin}/m HTTP/1.1\r\nHost: localhost:${A.port}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`,
+    );
+    return { status: r.status, blockedHeader: r.headers['x-selvedge-blocked'] || null, lookups: lookup.calls.length, dials: dial.calls.length, A: logOf(A), blocks: p.blocks };
+  });
+}
+// read_only on a listed remote with allow_remote_mutation: true is still refused (read_only wins).
+results.read_only_remote = await arm(['R'], async ({ R }, open) => {
+  const lookup = countingLookup(['93.184.216.34']);
+  const p = await open({ config: { origins: [remoteOf(R)], allow_remote: true, allow_remote_mutation: true, read_only: true }, lookup, dial: recordingDial(R.port) });
+  const r = await rawExchange(p.port, `POST ${remoteOf(R)}/m HTTP/1.1\r\nHost: remote.selvedge.test:${R.port}\r\nContent-Length: 3\r\nConnection: close\r\n\r\nk=v`);
+  return { status: r.status, blockedHeader: r.headers['x-selvedge-blocked'] || null, lookups: lookup.calls.length, R: logOf(R), blocks: p.blocks };
+});
+// read_only key absent (today's config): a local POST is forwarded.
+results.read_only_absent = await arm(['A'], async ({ A }, open) => {
+  const p = await open({ config: { origins: [A.origin] } });
+  const r = await rawExchange(p.port, `POST ${A.origin}/m HTTP/1.1\r\nHost: localhost:${A.port}\r\nContent-Length: 3\r\nConnection: close\r\n\r\nk=v`);
+  return { status: r.status, A: A.events };
+});
+// read_only: an Upgrade sent with POST to localhost is refused by the same rule.
+results.read_only_upgrade_post = await arm(['A'], async ({ A }, open) => {
+  const lookup = countingLookup(['93.184.216.34']);
+  const p = await open({ config: { origins: [A.origin], read_only: true }, lookup });
+  const r = await rawExchange(p.port, `POST ${A.origin}/ws HTTP/1.1\r\nHost: localhost:${A.port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nContent-Length: 0\r\n\r\n`);
+  return { status: r.status, blockedHeader: r.headers['x-selvedge-blocked'] || null, lookups: lookup.calls.length, A: logOf(A), blocks: p.blocks };
+});
+
 // A listed remote without allow_remote (an unvalidated config) is refused, before any lookup.
 results.remote_without_allow_remote = await arm(['R'], async ({ R }, open) => {
   const lookup = countingLookup(['93.184.216.34']);

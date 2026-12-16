@@ -21,6 +21,10 @@
       "description": "Permit methods other than GET, HEAD and OPTIONS (POST, PUT, PATCH, DELETE, PROPFIND, …) to a remote origin.",
       "type": "boolean"
     },
+    "read_only": {
+      "description": "Let no request other than GET, HEAD or OPTIONS reach the app: refuse every other method on every listed origin, local ones included (a refused request ends its criterion BLOCKED read_only_mutation_refused), and refuse the seed and reset hooks (BLOCKED env_hooks_read_only). Not covered: a GET handler with side effects and WebSocket messages (the GET upgrade passes). Default false. `selvedge env init` writes true unless told the app's data is disposable.",
+      "type": "boolean"
+    },
     "hooks": {
       "description": "Shell commands run at the repo root by `selvedge env hook <name>`, only with a user-scoped approval and only while every origin is local.",
       "type": "object",
@@ -50,6 +54,17 @@
           },
           "additionalProperties": false
         }
+      },
+      "additionalProperties": false
+    },
+    "ready": {
+      "description": "A health URL `selvedge run` polls (GET, through the guard proxy, at most once every 5 s) after the hooks and before anything launches; a run whose URL never answers `status` within `timeout_s` ends with every criterion BLOCKED target_not_ready.",
+      "type": "object",
+      "required": ["url"],
+      "properties": {
+        "url": { "description": "An http(s) URL on an origin listed in `origins`.", "type": "string", "minLength": 1 },
+        "status": { "description": "The status that means ready. Default 200.", "type": "integer", "minimum": 100, "maximum": 599, "default": 200 },
+        "timeout_s": { "description": "How long to keep polling, in seconds. Default 60.", "type": "number", "minimum": 1, "default": 60 }
       },
       "additionalProperties": false
     },

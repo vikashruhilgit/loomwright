@@ -81,7 +81,10 @@
 #   finalize-merged the merge report: a conflict STOPs (checkpoint), a refused re-fold aborts
 #                   (release_refold_refused)
 #   finalize-marker guard-finalize-publish.sh write-marker — the publish spawn is printed only after it
-#                   exits 0; an unsettled child there takes the point-5 route, any other refusal checkpoints
+#                   exits 0; an unsettled child there takes the point-5 route, any other refusal checkpoints.
+#                   A brief whose ## Configuration says `- **Tier:** trivial` first runs automate-helpers.sh
+#                   tier-scope <its Source requirement> --base origin/<base>: anything but `ok` ⇒ the
+#                   `failed` park `tier_exceeded: <why>` (job → `failed/`), no marker, nothing published
 #   finalize-stop   after a FINALIZE stop's record: its park
 #   publish         step 6: the push + PR spawn
 #   pr-verify       step 6.5: the PR's baseRefName through gh — equal ⇒ handover; different ⇒
@@ -1148,10 +1151,41 @@ sn_finalize_merged() {
 # finalize-marker — FINALIZE point 5 by mechanism: guard-finalize-publish.sh write-marker (the ONLY
 # writer of the finalize-gate marker; it re-runs the children check with state.md's `## Worker
 # Results` ids and binds the marker to HEAD). The publish instruction is printed only after it exits 0
+# sn_brief_trivial <brief> — its ## Configuration carries `- **Tier:** trivial`
+sn_brief_trivial() {
+  awk '/^## / { c = ($0 ~ /^## Configuration[[:space:]]*$/); next }
+    c && $0 ~ /^[-*][[:space:]]+\*\*Tier:\*\*[[:space:]]*trivial[[:space:]]*$/ { f = 1 } END { exit (f ? 0 : 1) }' "$1" 2>/dev/null
+}
 sn_finalize_marker() {
   local cur out rc reason args=()
   cur="$(git symbolic-ref --short -q HEAD 2>/dev/null)"
   [ "$cur" = "$(st branch)" ] || { sn_fail "the checkout is on '${cur:-a detached HEAD}', not the feature branch $(st branch) — check it out, then call again with no --result"; return 1; }
+  # a trivial brief (its ## Configuration says `- **Tier:** trivial`, written by automate-helpers.sh tier-brief) may
+  # publish only a branch that stayed inside its requirement's Touches and source limit: tier-scope, before the
+  # marker. Anything but `ok` parks failed `tier_exceeded: <why>` — no marker, nothing pushed, the job in failed/
+  if sn_brief_trivial "$(st job)"; then
+    local req="" tl why="" job; job="$(st job)"
+    # the pointer through brief-pointer.sh, THE one Source-requirement parser (sourced in a subshell: nothing it
+    # defines leaks into this driver); a missing helper reads as no pointer, which parks — never an unchecked publish
+    if [ -r "$HERE/brief-pointer.sh" ]; then
+      req="$( . "$HERE/brief-pointer.sh" && brief_requirement_pointer "$job" 2>/dev/null )" || req=""
+    fi
+    if [ -z "$req" ]; then why="the trivial brief names no Source requirement"
+    else
+      tl="$(bash "$HERE/automate-helpers.sh" tier-scope "$req" --base "origin/$(st base_branch)" --root "$ROOT" </dev/null 2>/dev/null | tail -n 1)"
+      case "$tl" in
+        "tier-scope: ok ("*")") ;;
+        "tier-scope: over — "?*) why="${tl#tier-scope: over — }" ;;
+        *) why="tier-scope printed no verdict${tl:+ ($tl)}" ;;
+      esac
+    fi
+    if [ -n "$why" ]; then
+      sn_job_fail || return 1
+      sn_park finalize-marker failed "tier_exceeded: $why" \
+        "the trivial branch is bigger than its tier ($why): no finalize-gate marker, nothing pushed, no PR; the job brief is in failed/. /automate re-plans the item as standard (a fresh Launch Pad phase)."
+      return 0
+    fi
+  fi
   [ "$(st children_check)" = skipped ] && args=(--skip-children-check)
   out="$(CLAUDE_PROJECT_DIR="$ROOT" bash "$HERE/guard-finalize-publish.sh" write-marker ${args[@]+"${args[@]}"} </dev/null 2>/dev/null)"; rc=$?
   if [ "$rc" -eq 0 ]; then

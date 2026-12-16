@@ -27,7 +27,13 @@
 //   budget_exceeded        freeze.json's planner tokens (input + output) exceed
 //                          SELVEDGE_PLANNER_TOKEN_BUDGET (only when both are known)
 //   env_hooks_unapproved   a reset / seed hook in selvedge.json is not approved (`selvedge env
-//                          hook` exits 2; its own reason is taken when it names another)
+//                          hook` exits 2; its own reason is taken when it names another, e.g.
+//                          env_hooks_read_only under "read_only": true)
+//   target_not_ready       selvedge.json's `ready` URL (polled after the hooks, before the sign-in
+//                          check and any browser: runner/ready.mjs, through the guard proxy, at most
+//                          once every 5 s) did not answer its status within timeout_s; stderr names
+//                          the last status (or `no answer`) and the redacted start of the body.
+//                          With no `ready` key there is no poll and no stderr line.
 // The approved hooks run after the claim and before the first browser launch, reset then seed, each
 // through this CLI's own `selvedge env hook <name>` (so the approval and remote-origin checks stay
 // env.mjs's). A hook that runs and fails is an operation failure: exit 1 and no evidence is written
@@ -98,6 +104,7 @@ import { RUN_EVENT, deriveVerdict } from '../verdict.mjs';
 import { SIGN_IN_HINT, signedInGate } from './auth-check.mjs';
 import { CRITERION_OUTCOMES, DATA_STATES, EVIDENCE_FILE, EVIDENCE_KINDS, appendEvidence } from './evidence.mjs';
 import { executeCriterion } from './execute.mjs';
+import { pollReady } from './ready.mjs';
 
 export const ENTRY_ENV = 'SELVEDGE_ENTRY';
 export const ENTRIES = Object.freeze({ session: 'session', ci: 'ci', loomwright: 'loomwright' });
@@ -343,6 +350,18 @@ async function claimedRun({ runDir, env, started, replayOf, trace, interactive, 
     if (hooks.blockedReason) {
       err(`${hooks.blockedReason}: a hook did not run; every criterion is BLOCKED and nothing was launched`);
       blockAll = { outcome: CRITERION_OUTCOMES.blocked, reason: hooks.blockedReason };
+    }
+  }
+  // 2a. the ready check (only with a `ready` key): after the hooks, which may restart the app, and
+  //     before the sign-in check, which launches a browser
+  if (blockAll === null && config.ready && planned.length) {
+    const ready = await pollReady({ config });
+    const last = ready.status === null ? 'no answer' : `status ${ready.status}`;
+    if (ready.ready) {
+      err(`ready: ${config.ready.url} answered ${ready.status}`);
+    } else {
+      err(`${REASONS.target_not_ready}: ${config.ready.url} did not answer ${config.ready.status} within ${config.ready.timeout_s}s (${ready.attempts} poll(s); last: ${last}; body: ${JSON.stringify(ready.excerpt)}); every criterion is BLOCKED and nothing was launched`);
+      blockAll = { outcome: CRITERION_OUTCOMES.blocked, reason: REASONS.target_not_ready };
     }
   }
   // 2b. with `auth` but no sign-in check: a stored session the criteria would load that Playwright

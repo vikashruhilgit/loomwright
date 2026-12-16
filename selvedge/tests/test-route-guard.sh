@@ -25,6 +25,7 @@ PLUGIN_DIR="$(cd "$TESTS_DIR/.." && pwd)"
 LIB="$PLUGIN_DIR/lib"
 GUARD="$LIB/runner/route-guard.mjs"
 DRIVER="$TESTS_DIR/fixtures/guard-driver.mjs"
+RO_DRIVER="$TESTS_DIR/fixtures/read-only-driver.mjs"   # selvedge.json read_only arms
 
 pass=0; fail=0
 ok() { pass=$((pass + 1)); echo "  ok   $1"; }
@@ -60,11 +61,14 @@ else { let d = ""; try { d = process.argv[3] ? JSON.stringify(eval(process.argv[
   if [ "$got" = "true" ]; then ok "$label"; else ko "$label — $got"; fi
 }
 
-# run_driver <mode> <log dir> <out file> — 0 when the driver ran and printed JSON.
+# run_driver <mode> <log dir> <out file> [<driver>] — 0 when the driver (guard-driver.mjs by
+# default) ran and printed JSON.
 run_driver() {
-  node "$DRIVER" "$LIB" "$2" "$1" >"$3" 2>"$3.err"; local rc=$?
+  local driver="${4:-$DRIVER}"
+  mkdir -p "$2"
+  node "$driver" "$LIB" "$2" "$1" >"$3" 2>"$3.err"; local rc=$?
   if [ "$rc" -ne 0 ] || ! node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' "$3" 2>/dev/null; then
-    ko "guard-driver.mjs $1 ran (rc=$rc): $(tail -n 5 "$3.err") $(head -c 400 "$3")"
+    ko "$(basename "$driver") $1 ran (rc=$rc): $(tail -n 5 "$3.err") $(head -c 400 "$3")"
     return 1
   fi
   return 0
@@ -74,7 +78,7 @@ echo "-- static: injected Playwright, the one parser, no string-literal reason"
 n="$(grep -cE "(from|import\() *['\"]playwright" "$GUARD")"
 [ "$n" = "0" ] && ok "route-guard.mjs never imports playwright (the caller passes chromium in)" || ko "route-guard.mjs imports playwright ($n hits)"
 grep -qF "from '../env-config.mjs'" "$GUARD" && ok "route-guard.mjs takes the origin parser from env-config.mjs" || ko "route-guard.mjs does not import env-config.mjs"
-n="$(grep -cE "['\"\`](host_not_allowed|remote_resolves_private|remote_mutation_refused|proxy_loopback_disabled|proxy_unavailable)['\"\`]" "$GUARD")"
+n="$(grep -cE "['\"\`](host_not_allowed|remote_resolves_private|remote_mutation_refused|read_only_mutation_refused|proxy_loopback_disabled|proxy_unavailable)['\"\`]" "$GUARD")"
 [ "$n" = "0" ] && ok "route-guard.mjs names no reason as a string literal (REASONS only)" || ko "route-guard.mjs has $n string-literal reasons"
 
 NB="$TMP/nobrowser.json"
@@ -141,6 +145,21 @@ if run_driver nobrowser "$TMP/logs-nb" "$NB"; then
     'const m = R.request_modes; m.fetch_follow.redirect === "follow" && m.fetch_follow.credentials === "include" && m.fetch_manual.redirect === "manual" && m.fetch_untagged.redirect === "unknown" && m.fetch_bad_tag.redirect === "unknown" && m.xhr_tag_ignored.redirect === "follow" && m.xhr_tag_ignored.credentials === "same-origin" && m.document.redirect === "follow"' 'R.request_modes'
   check "$NB" "redirectHopHeaders: Authorization goes once a hop crossed origin; cookies come from the context only for include, or same-origin while untainted; otherwise an empty Cookie" \
     'const h = R.hop_headers; h.same_origin_clean.authorization === "Bearer t" && !("cookie" in h.same_origin_clean) && !("authorization" in h.same_origin_tainted) && h.same_origin_tainted.cookie === "" && !("authorization" in h.include_crossed) && !("cookie" in h.include_crossed) && h.omit_same.authorization === "Bearer t" && h.omit_same.cookie === "" && h.same_origin_clean.accept === "*/*"' 'R.hop_headers'
+fi
+
+RNB="$TMP/ro-nobrowser.json"
+if run_driver nobrowser "$TMP/logs-ro-nb" "$RNB" "$RO_DRIVER"; then
+  echo "-- read_only: the route layer's decision table (no browser)"
+  check "$RNB" "checkRequest under read_only refuses a local POST, PUT, PATCH, DELETE and PROPFIND read_only_mutation_refused" \
+    'const c = R.check_request; ["local_post","local_put","local_patch","local_delete","local_propfind"].every((k) => c[k] === "read_only_mutation_refused localhost:4001")' 'R.check_request'
+  check "$RNB" "AC2: under read_only, GET, HEAD and OPTIONS to localhost are allowed by checkRequest" \
+    'const c = R.check_request; c.local_get === "allow" && c.local_head === "allow" && c.local_options === "allow"' 'R.check_request'
+  check "$RNB" "read_only wins over allow_remote_mutation on a listed remote; an unlisted origin is still host_not_allowed first" \
+    'const c = R.check_request; c.remote_post === "read_only_mutation_refused shop.example.com:443" && c.unlisted_post === "host_not_allowed localhost:4002"' 'R.check_request'
+  check "$RNB" "read_only key absent (or false): local POST allowed (AC3)" \
+    'const c = R.check_request; c.absent_local_post === "allow" && c.false_local_post === "allow"' 'R.check_request'
+  check "$RNB" "validateConfig normalizes read_only: absent and false are false, true is true, a non-boolean is config_schema_violation" \
+    'const v = R.normalized; v.absent === false && v.on === true && v.off === false && v.not_boolean === "config_schema_violation"' 'R.normalized'
 fi
 
 echo "-- the Playwright install rule is bimodal (stub npm; nothing is downloaded)"
@@ -263,5 +282,29 @@ check "$B" "AC19 service workers are blocked: register() never yields a ready wo
   'const s = R.ac19_sw; s.first.status === 200 && s.sw !== "registered:ready" && s.controlled === false && !s.seen.some((x) => x.url.endsWith("/sw.js")) && !events(s.logs.A).some((e) => e.path === "/sw.js")' 'R.ac19_sw'
 check "$B" "AC19 the first request of the first page is seen by the route layer (layer route), and a listed page loads" \
   'const s = R.ac19_first; s.nav.status === 200 && s.seen.length >= 1 && s.seen[0].url === s.want && s.seen[0].layer === "route" && s.blocks.length === 0' 'R.ac19_first'
+
+echo "-- read_only (read-only-driver.mjs): both layers, every origin, the criterion outcome"
+RB="$TMP/ro-browser.json"
+if run_driver browser "$TMP/logs-ro-b" "$RB" "$RO_DRIVER"; then
+  check "$RB" "the read-only driver finished every scenario without an error" \
+    'Object.values(R).every((s) => s && !s.error) && !R.watchdog' 'Object.fromEntries(Object.entries(R).filter(([, s]) => !s || s.error))'
+  check "$RB" "read_only: a request POST to localhost ends BLOCKED read_only_mutation_refused at the request step, which itself reads as a guard refusal (GUARD_REASONS), not a failed request; the app records no POST" \
+    'const s = R.ro_request; s.end.outcome === "blocked" && s.end.reason === "read_only_mutation_refused" && s.end.failed_step === 1 && !s.app.some((e) => e.method !== "GET") && s.lines.some((l) => JSON.stringify(l).includes("the guard refused it (read_only_mutation_refused, route layer)"))' 'R.ro_request'
+  check "$RB" "click arm: a click-submitted form POST ends the criterion BLOCKED read_only_mutation_refused at that step; nothing after it runs; the app records no POST" \
+    'const s = R.ro_click; s.end.outcome === "blocked" && s.end.reason === "read_only_mutation_refused" && s.end.failed_step === 1 && !s.app.some((e) => e.method === "POST") && !s.app.some((e) => e.path === "/after")' 'R.ro_click'
+  check "$RB" "late click arm: the refusal lands after the last step returned; the criterion is BLOCKED at lastAction, never COMPLETED" \
+    'const s = R.ro_late; s.end.outcome === "blocked" && s.end.reason === "read_only_mutation_refused" && s.end.failed_step === 1 && !s.app.some((e) => e.method === "POST")' 'R.ro_late'
+  check "$RB" "control: the same click-form criterion without read_only completes and the POST reaches the app (AC3)" \
+    'const s = R.rw_click; s.end.outcome === "completed" && s.app.some((e) => e.method === "POST" && e.path === "/save")' 'R.rw_click'
+  check "$RB" "route-off arm: a localhost form POST under read_only yields a layer: 'proxy' record, the app records nothing" \
+    'const s = R.ro_route_off; s.blocks.some((b) => b.layer === "proxy" && b.reason === "read_only_mutation_refused" && b.method === "POST" && b.host === "localhost:" + s.port) && s.blocks.every((b) => b.layer === "proxy") && !s.A.some((e) => e.method === "POST")' 'R.ro_route_off'
+  check "$RB" "AC2: a form POST answered 307 under read_only: refused at layer route on its first hop, the app records zero POST requests" \
+    'const s = R.ro_307; s.blocks.some((b) => b.layer === "route" && b.reason === "read_only_mutation_refused" && b.method === "POST") && !s.A.some((e) => e.method === "POST") && !s.A.some((e) => String(e.path).startsWith("/landing"))' 'R.ro_307'
+  for c in 1 2 3; do
+    grep -qE "^selvedge run: c-00000000000$c: read_only_mutation_refused: POST http://localhost:[0-9]+ " "$RB.err" \
+      && ok "stderr names the method and the origin for criterion $c (<id>: read_only_mutation_refused: POST http://localhost:<port> …)" \
+      || ko "stderr for criterion $c: $(head -c 600 "$RB.err")"
+  done
+fi
 
 finish

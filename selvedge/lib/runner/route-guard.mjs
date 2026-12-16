@@ -10,7 +10,11 @@
 //   route  (this file) — `context.route('**/*')`, installed before any page exists, aborts a request
 //          to an unlisted origin (host_not_allowed) and, without allow_remote_mutation, any request
 //          to a remote origin whose method is not GET, HEAD or OPTIONS (remote_mutation_refused) —
-//          including over https, where the proxy sees host and port only.
+//          including over https, where the proxy sees host and port only. With read_only: true it
+//          also aborts any non-read request to ANY listed origin, local ones included
+//          (read_only_mutation_refused) — over https this layer is the only one that sees the method.
+//          Under read_only no non-read request is ever allowed, so the redirect follow path below
+//          never sends one.
 //
 // Redirects: Chromium follows a redirect without showing the next hop to `context.route`, and over
 // https the proxy sees only CONNECT host:port, so neither layer would see the method of a redirect
@@ -58,7 +62,8 @@ import { BLOCKED_HEADER, startProxy } from './proxy.mjs';
 export const LOOPBACK_ENV = 'PLAYWRIGHT_DISABLE_FORCED_CHROMIUM_PROXIED_LOOPBACK';
 
 // The route layer's own read-only method set: without allow_remote_mutation a remote origin gets
-// these methods and no other (proxy.mjs keeps its own; the layers are independent).
+// these methods and no other, and under read_only every origin does (proxy.mjs keeps its own; the
+// layers are independent).
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 // The most redirect hops the route layer follows for one request (Chromium's own limit is 20).
@@ -206,6 +211,9 @@ export function checkRequest(config, url, method) {
   const local = isLocalOrigin(target);
   if (!isOriginAllowed(config, url) || (!local && config.allow_remote !== true)) {
     return { allow: false, reason: REASONS.host_not_allowed, origin: target.origin, host };
+  }
+  if (config.read_only === true && !SAFE_METHODS.has(String(method).toUpperCase())) {
+    return { allow: false, reason: REASONS.read_only_mutation_refused, origin: target.origin, host };
   }
   if (!local && !SAFE_METHODS.has(String(method).toUpperCase()) && config.allow_remote_mutation !== true) {
     return { allow: false, reason: REASONS.remote_mutation_refused, origin: target.origin, host };

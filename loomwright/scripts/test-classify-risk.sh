@@ -8,7 +8,8 @@
 #
 # Covers (AC3 / AC4 / AC5 / AC8 of brief 2026-09-13-high-risk-park-in-trusted-merge-gate):
 #   A. output contract — one JSON object, always exit 0, fixed key set, source field
-#   B. generic branches: (a) path match, (a) content-only match on an innocuous path, (b) workflow
+#   B. generic branches: (a) path match, (a) content-only match on an innocuous path, (a) a terraform/ and a
+#      packages/contracts/ path (B6b/B6c), (b) workflow
 #      directory (incl. a parts-only docs/command-parts/ edit), (b) word, (c) size by lines (>400), (c) size by files (>15); a clean small diff ⇒
 #      false with reasons []; reasons are prefixed + name the pattern; case-insensitive
 #   C. .agent/risk.json committed on a per-variant base branch (`base-rj-*`) — `paths` glob (`**`
@@ -50,7 +51,8 @@
 #      probe falls through, symlink probe deleted, exact-path filter dropped, gitlink arm deleted),
 #      each gated on non-empty + differs + `bash -n`
 #   M. `--paths <file>` mode: a listed path under agents/ or matching *auth* ⇒ true with a `path:`
-#      reason; only low-risk paths ⇒ false (blank / `./` / duplicate lines normalised, no size class);
+#      reason (a terraform/ and a packages/contracts/ path too, M2b/M2c, each with a mutation control M15/M16);
+#      only low-risk paths ⇒ false (blank / `./` / duplicate lines normalised, no size class);
 #      an unreadable list or a directory ⇒ null `paths_unreadable`, an empty one ⇒ null `paths_empty`;
 #      trusted-root applies; the project `.agent/risk.json` `paths[]` is read at HEAD, never the working
 #      tree; refs given with --paths ⇒ bad_args; mutation controls (true unconditionally, the
@@ -102,6 +104,8 @@ mk_branch word-path   'mkdir -p docs; printf "z\n" > docs/Orchestration.md'
 mk_branch big-lines   'i=0; while [ $i -lt 401 ]; do printf "line %s\n" $i >> README.md; i=$((i+1)); done'
 mk_branch many-files  'mkdir -p docs; i=0; while [ $i -lt 16 ]; do printf "f\n" > "docs/f$i.md"; i=$((i+1)); done'
 mk_branch billing     'printf "charge()\n" > billing/x.ts'
+mk_branch tf-dir      'mkdir -p infra/terraform && printf "x\n" > infra/terraform/main.tf'
+mk_branch contracts   'mkdir -p packages/contracts && printf "x\n" > packages/contracts/api.ts'
 mk_branch stripe      'printf "call Stripe here\n" >> README.md'
 mk_branch stub-header 'printf "++x\n" >> README.md'
 # .agent/risk.json is read from the BASE ref's tip, so each risk.json variant is its own base branch
@@ -236,6 +240,20 @@ else
   no "B6 word-path wrong ($OUT)"
 fi
 
+# (a) infrastructure / shared-contract surfaces (automate tier routing): one data word each in GENERIC_GLOBS.
+run main tf-dir
+if [ "$(j '.high_risk')" = "true" ] && [ "$(jc '.reasons')" = "$(jq -nc '["path: infra/terraform/main.tf matched terraform/"]')" ]; then
+  ok "B6b (a) a path under terraform/ (anywhere below the root) ⇒ true with ONLY 'path: … matched terraform/'"
+else
+  no "B6b tf-dir wrong ($OUT)"
+fi
+run main contracts
+if [ "$(j '.high_risk')" = "true" ] && [ "$(jc '.reasons')" = "$(jq -nc '["path: packages/contracts/api.ts matched packages/contracts/"]')" ]; then
+  ok "B6c (a) a path under packages/contracts/ ⇒ true with ONLY 'path: … matched packages/contracts/'"
+else
+  no "B6c contracts wrong ($OUT)"
+fi
+
 run main big-lines
 if [ "$(j '.high_risk')" = "true" ] && [ "$(j '.changed_lines')" = "401" ] && [ "$(jc '.reasons')" = "$(jq -nc '["size: changed_lines 401 > 400"]')" ]; then
   ok "B7 (c) 401 added lines ⇒ true with 'size: changed_lines 401 > 400' (400 itself is not > 400)"
@@ -346,6 +364,7 @@ fi
 [ "$(cat $SCHEMAS_ALL_DOC | grep -c '^<!-- risk-table:begin -->$')" -eq 1 ] && ok "E2 exactly ONE committed copy of the table" || no "E2 marker count != 1"
 grep -q '`\*token\*`' "$TMP/table" && grep -q 'changed_lines > 400' "$TMP/table" && grep -q 'changed_files > 15' "$TMP/table" \
   && grep -q '`skills/`' "$TMP/table" && grep -q 'NO `exclude` key' "$TMP/table" \
+  && grep -q '`migrations/`, `terraform/`, `packages/contracts/`' "$TMP/table" \
   && grep -q '^| trusted-root .*`CLAUDE.md`.*`selvedge.json`.*| `trusted-root:` |$' "$TMP/table" \
   && grep -q 'read from `<base_ref>` only' "$TMP/table" \
   && ok "E3 the table names every branch's data (a/b/c + trusted-root + project from <base_ref>, no exclude)" || no "E3 table content incomplete"
@@ -798,6 +817,8 @@ printf 'a/./.mcp.json\n' > "$PL/mcp-dot.txt"
 printf 'docs//.mcp.json\n' > "$PL/mcp-dslash.txt"
 printf 'src/__init__.py\n_config.yml\n' > "$PL/underscore-ok.txt"           # underscores inside a bare path stay bare
 printf 'billing/x.ts\n' > "$PL/billing.txt"
+printf 'docs/guide.md\ninfra/terraform/main.tf\n' > "$PL/terraform.txt"
+printf 'packages/contracts/api.ts\n' > "$PL/contracts.txt"
 : > "$PL/empty.txt"
 i=0; : > "$PL/many.txt"; while [ $i -lt 16 ]; do printf 'docs/f%s.md\n' "$i" >> "$PL/many.txt"; i=$((i+1)); done
 prun() { OUT="$(cd "$ELSEWHERE" && bash "${PS:-$S}" --paths "$@" --root "$R" 2>"$TMP/err")"; RC=$?; ERR="$(cat "$TMP/err")"; }
@@ -808,6 +829,12 @@ prun "$PL/agents.txt"
 prun "$PL/auth.txt"
 [ "$(j '.high_risk')" = "true" ] && has_reason "path: src/oauth/login.ts matched *auth*" \
   && ok "M2 a listed path matching *auth* ⇒ true with a path: reason" || no "M2 ($OUT)"
+prun "$PL/terraform.txt"
+[ "$(j '.high_risk')" = "true" ] && [ "$(jc '.reasons')" = "$(jq -nc '["path: infra/terraform/main.tf matched terraform/"]')" ] \
+  && ok "M2b a listed path under terraform/ ⇒ true with its one path: reason" || no "M2b ($OUT)"
+prun "$PL/contracts.txt"
+[ "$(j '.high_risk')" = "true" ] && [ "$(jc '.reasons')" = "$(jq -nc '["path: packages/contracts/api.ts matched packages/contracts/"]')" ] \
+  && ok "M2c a listed path under packages/contracts/ ⇒ true with its one path: reason" || no "M2c ($OUT)"
 prun "$PL/low.txt"
 [ "$RC" -eq 0 ] && [ "$(jc '[.high_risk, .reasons, .changed_files, .changed_lines]')" = '[false,[],3,0]' ] \
   && ok "M3 only low-risk paths ⇒ false, no reasons; blanks, ./ and duplicates dropped (3 distinct paths, 0 lines)" || no "M3 ($OUT)"
@@ -873,6 +900,18 @@ if mutant p-nomalformed awk '/^  if env LC_ALL=C grep -qE "\$PATHS_NOT_BARE_ERE"
   [ "$(j '.high_risk')" = "false" ] && ok "M14 (mutant) the decorated-line guard disarmed ⇒ 'CLAUDE.md (40)' reads false — M7-claude-count is live" || no "M14 mutant not discriminated ($OUT)"
 else
   no "M14 mutant not gated"
+fi
+if mutant p-nocontracts sed 's#^GENERIC_GLOBS=\(.*\) packages/contracts/ #GENERIC_GLOBS=\1 #' && ! grep -q '^GENERIC_GLOBS=.*packages/contracts/' "$MS"; then
+  PS="$MS" prun "$PL/contracts.txt"
+  [ "$(j '.high_risk')" = "false" ] && ok "M15 (mutant) packages/contracts/ dropped from GENERIC_GLOBS ⇒ M2c reads false — M2c is live" || no "M15 mutant not discriminated ($OUT)"
+else
+  no "M15 mutant not gated"
+fi
+if mutant p-noterraform sed 's#^GENERIC_GLOBS=\(.*\) terraform/ #GENERIC_GLOBS=\1 #' && ! grep -q '^GENERIC_GLOBS=.*terraform/' "$MS"; then
+  PS="$MS" prun "$PL/terraform.txt"
+  [ "$(j '.high_risk')" = "false" ] && ok "M16 (mutant) terraform/ dropped from GENERIC_GLOBS ⇒ M2b reads false — M2b is live" || no "M16 mutant not discriminated ($OUT)"
+else
+  no "M16 mutant not gated"
 fi
 
 echo

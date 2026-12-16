@@ -92,7 +92,7 @@ run "$TMP" env no-such; [ "$rc" -eq 2 ] && ok "unknown env command exits 2" || k
 
 echo "-- REASONS (the closed list)"
 out="$(node_eval '
-const want = ["host_not_allowed","remote_resolves_private","remote_mutation_refused","proxy_loopback_disabled","proxy_unavailable","env_hooks_unapproved","env_hooks_remote_origin","playwright_unavailable","placeholder_unset","step_failed","stuck_screen","budget_exceeded","run_interrupted","needs_auth","criterion_not_testable","side_effect_not_observable","exploration_budget","no_value_read","material_assumption","criterion_plan_invalid","origins_empty","origin_invalid","remote_origin_without_allow_remote","config_absent","config_invalid_json","config_schema_violation","base_config_unreadable","approve_requires_tty","read_values_public_repo","comment_requires_yes","verdict_missing","port_required","already_frozen","plan_invalid","criteria_invalid","criteria_not_found","planner_failed","plan_modified","already_run","not_frozen","evidence_missing"];
+const want = ["host_not_allowed","remote_resolves_private","remote_mutation_refused","read_only_mutation_refused","proxy_loopback_disabled","proxy_unavailable","env_hooks_unapproved","env_hooks_remote_origin","env_hooks_read_only","playwright_unavailable","placeholder_unset","step_failed","stuck_screen","budget_exceeded","run_interrupted","needs_auth","target_not_ready","criterion_not_testable","side_effect_not_observable","exploration_budget","no_value_read","material_assumption","criterion_plan_invalid","origins_empty","origin_invalid","remote_origin_without_allow_remote","config_absent","config_invalid_json","config_schema_violation","base_config_unreadable","approve_requires_tty","read_values_public_repo","comment_requires_yes","verdict_missing","port_required","already_frozen","plan_invalid","criteria_invalid","criteria_not_found","planner_failed","plan_modified","already_run","not_frozen","evidence_missing"];
 const keys = Object.keys(E.REASONS).sort();
 const okSet = JSON.stringify(keys) === JSON.stringify([...want].sort());
 const okVals = keys.every((k) => E.REASONS[k] === k);
@@ -201,10 +201,12 @@ const checks = [
   s.properties.auth.additionalProperties === false && eq(Object.keys(s.properties.auth.properties), E.AUTH_KEYS),
   s.properties.auth.properties.signed_in_check.additionalProperties === false && eq(Object.keys(s.properties.auth.properties.signed_in_check.properties), E.SIGNED_IN_CHECK_KEYS),
   s.properties.auth.properties.env.items.pattern === E.ENV_NAME_PATTERN,
+  s.properties.read_only.type === "boolean",
+  s.properties.ready.additionalProperties === false && eq(Object.keys(s.properties.ready.properties), E.READY_KEYS) && eq(s.properties.ready.required, ["url"]),
 ];
 console.log(JSON.stringify(checks));')"
-[ "$out" = '[true,true,true,true,true,true,true,true,true,true,true,true]' ] \
-  && ok "AC10 the schema (draft 2020-12) property names equal the validator's key sets, top level, hooks and auth" || ko "AC10 schema/validator equality: $out"
+[ "$out" = '[true,true,true,true,true,true,true,true,true,true,true,true,true,true]' ] \
+  && ok "AC10 the schema (draft 2020-12) property names equal the validator's key sets, top level, hooks, auth and ready (READY_KEYS)" || ko "AC10 schema/validator equality: $out"
 
 echo "-- env check --base reads the committed config (AC3)"
 B="$TMP/r-base"; mkrepo "$B"
@@ -361,9 +363,9 @@ for bad in 0 65536 abc; do
   { [ "$rc" -eq 2 ] && [ ! -e "$N/selvedge.json" ]; } && ok "AC8 --port $bad is refused (exit 2, nothing written)" || ko "AC8 --port $bad: rc=$rc"
 done
 run "$N" env init --port 4321
-want='{"schema_version":1,"origins":["http://localhost:4321"],"allow_remote":false,"allow_remote_mutation":false}'
+want='{"schema_version":1,"origins":["http://localhost:4321"],"allow_remote":false,"allow_remote_mutation":false,"read_only":true}'
 got="$(node -e 'console.log(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))))' "$N/selvedge.json" 2>&1)"
-{ [ "$rc" -eq 0 ] && [ "$got" = "$want" ]; } && ok "AC8 --port 4321 writes exactly schema_version 1, one local origin, both allow_* false, no hooks" || ko "AC8 init: rc=$rc got='$got'"
+{ [ "$rc" -eq 0 ] && [ "$got" = "$want" ]; } && ok "AC8 --port 4321 writes exactly schema_version 1, one local origin, both allow_* false, no hooks, and (no TTY, no flag) read_only: true" || ko "AC8 init: rc=$rc got='$got'"
 run "$N" env check; [ "$rc" -eq 0 ] && ok "AC8 the written file passes env check" || ko "AC8 check after init: rc=$rc err='$err'"
 cp "$N/selvedge.json" "$TMP/init.orig"
 run "$N" env init --port 9999
@@ -408,6 +410,120 @@ printf '# build\n/.selvedge\n' > "$G4/.gitignore"
 run "$G4" env init --port 4100
 { [ "$rc" -eq 0 ] && [ "$(cat "$G4/.gitignore")" = "$(printf '# build\n/.selvedge')" ]; } \
   && ok "AC26 a .gitignore that already ignores /.selvedge is left unchanged" || ko "AC26 bare form: gitignore='$(cat "$G4/.gitignore")'"
+
+echo "-- read_only and ready (selvedge.json keys)"
+# json_of <file> — the file's JSON, compact.
+json_of() { node -e 'console.log(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))))' "$1" 2>&1; }
+RO="$TMP/r-ro-flag"; mkrepo "$RO"
+run "$RO" env init --port 4322 --data-disposable
+{ [ "$rc" -eq 0 ] && [ "$(json_of "$RO/selvedge.json")" = '{"schema_version":1,"origins":["http://localhost:4322"],"allow_remote":false,"allow_remote_mutation":false}' ]; } \
+  && ok "--data-disposable omits the read_only key (today's file shape)" || ko "--data-disposable: rc=$rc got='$(json_of "$RO/selvedge.json")' err='$err'"
+RO2="$TMP/r-ro-flagval"; mkrepo "$RO2"
+run "$RO2" env init --port 4322 --data-disposable=yes
+{ [ "$rc" -eq 2 ] && [ ! -e "$RO2/selvedge.json" ]; } && ok "--data-disposable takes no value (usage, exit 2, nothing written)" || ko "--data-disposable=yes: rc=$rc"
+for spec in 'y|absent' 'yes|absent' 'n|true' '|true' 'sure|true'; do
+  ans="${spec%|*}"; want_ro="${spec##*|}"
+  D="$TMP/r-ro-tty-${ans:-empty}"; mkrepo "$D"
+  pout="$(cd "$D" && printf '%s\n' "$ans" | python3 -c "$PTY_PY" bash "$CLI" env init --port 4323 2>&1)"; prc=$?
+  got_ro="$(node -e 'const c=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); console.log("read_only" in c ? String(c.read_only) : "absent")' "$D/selvedge.json" 2>&1)"
+  { [ "$prc" -eq 0 ] && grep -qF "Is this app's data disposable (safe for checks to change)? [y/N]" <<<"$pout" && [ "$got_ro" = "$want_ro" ]; } \
+    && ok "TTY prompt answered '${ans}': read_only $want_ro (only y/yes counts as disposable)" || ko "TTY '${ans}': rc=$prc read_only=$got_ro out='$pout'"
+done
+
+# A health server: answers 200 on the paths in $1 (comma-separated), 404 elsewhere; its port in $HS_PORT.
+start_health() {
+  rm -f "$TMP/hs.port"
+  node -e '
+const ok = process.argv[1].split(",");
+const s = require("http").createServer((q, r) => { r.writeHead(ok.includes(q.url) ? 200 : 404); r.end(ok.includes(q.url) ? "up" : "no"); });
+s.listen(0, "127.0.0.1", () => require("fs").writeFileSync(process.argv[2], String(s.address().port)));' "$1" "$TMP/hs.port" &
+  HS_PID=$!
+  for _ in $(seq 1 100); do [ -s "$TMP/hs.port" ] && break; sleep 0.05; done
+  HS_PORT="$(cat "$TMP/hs.port" 2>/dev/null)"
+}
+start_health "/health/ready,/api/health"
+RD="$TMP/r-ready-notty"; mkrepo "$RD"
+run "$RD" env init --port "$HS_PORT" --data-disposable
+{ [ "$rc" -eq 0 ] && grep -qxF "note: http://localhost:$HS_PORT/health/ready answered 200; add it as \"ready\" in selvedge.json to check it before each run" <<<"$out" \
+  && ! grep -qF '"ready"' "$RD/selvedge.json"; } \
+  && ok "init without a TTY writes no ready and prints the found URL (the first 2xx of the health paths, in order) as a note" || ko "init ready no TTY: rc=$rc out='$out' file='$(json_of "$RD/selvedge.json")'"
+RY="$TMP/r-ready-tty-yes"; mkrepo "$RY"
+pout="$(cd "$RY" && { printf 'y\n'; sleep 1.5; printf '\n'; } | python3 -c "$PTY_PY" bash "$CLI" env init --port "$HS_PORT" 2>&1)"; prc=$?
+{ [ "$prc" -eq 0 ] && grep -qF "Use http://localhost:$HS_PORT/health/ready as the ready check? [Y/n]" <<<"$pout" \
+  && [ "$(json_of "$RY/selvedge.json")" = "{\"schema_version\":1,\"origins\":[\"http://localhost:$HS_PORT\"],\"allow_remote\":false,\"allow_remote_mutation\":false,\"ready\":{\"url\":\"http://localhost:$HS_PORT/health/ready\",\"status\":200,\"timeout_s\":60}}" ]; } \
+  && ok "init on a TTY offers the found health URL; Enter (Y) writes ready {url, status, timeout_s: 60}" || ko "init ready TTY yes: rc=$prc out='$pout' file='$(json_of "$RY/selvedge.json")'"
+RN="$TMP/r-ready-tty-no"; mkrepo "$RN"
+pout="$(cd "$RN" && { printf 'n\n'; sleep 1.5; printf 'n\n'; } | python3 -c "$PTY_PY" bash "$CLI" env init --port "$HS_PORT" 2>&1)"; prc=$?
+{ [ "$prc" -eq 0 ] && grep -qF 'as the ready check? [Y/n]' <<<"$pout" && [ "$(json_of "$RN/selvedge.json")" = "{\"schema_version\":1,\"origins\":[\"http://localhost:$HS_PORT\"],\"allow_remote\":false,\"allow_remote_mutation\":false,\"read_only\":true}" ]; } \
+  && ok "init on a TTY: skipping the offer writes no ready" || ko "init ready TTY no: rc=$prc out='$pout' file='$(json_of "$RN/selvedge.json")'"
+kill "$HS_PID" 2>/dev/null; wait "$HS_PID" 2>/dev/null
+start_health "/nothing-here"
+RZ="$TMP/r-ready-none"; mkrepo "$RZ"
+run "$RZ" env init --port "$HS_PORT"
+{ [ "$rc" -eq 0 ] && ! grep -qF 'note:' <<<"$out" && ! grep -qF '"ready"' "$RZ/selvedge.json"; } \
+  && ok "init: no health path answering 2xx writes nothing about ready (no note)" || ko "init ready none: rc=$rc out='$out'"
+kill "$HS_PID" 2>/dev/null; wait "$HS_PID" 2>/dev/null
+
+out="$(node_eval '
+const base = { schema_version: 1, origins: ["http://localhost:3001"] };
+const v = (extra) => { try { return E.validateConfig({ ...base, ...extra }); } catch (e) { return e.reason + ": " + e.message; } };
+const r = {
+  absent: v({}),
+  defaults: v({ ready: { url: "http://localhost:3001/health/ready" } }),
+  custom: v({ ready: { url: "http://localhost:3001/up", status: 204, timeout_s: 2.5 } }),
+  s600: v({ ready: { url: "http://localhost:3001/up", status: 600 } }),
+  s99: v({ ready: { url: "http://localhost:3001/up", status: 99 } }),
+  sfrac: v({ ready: { url: "http://localhost:3001/up", status: 200.5 } }),
+  t0: v({ ready: { url: "http://localhost:3001/up", timeout_s: 0 } }),
+  tstr: v({ ready: { url: "http://localhost:3001/up", timeout_s: "5" } }),
+  off: v({ ready: { url: "http://localhost:3002/up" } }),
+  ftp: v({ ready: { url: "ftp://localhost:3001/up" } }),
+  unknown: v({ ready: { url: "http://localhost:3001/up", every: 5 } }),
+  nourl: v({ ready: { status: 200 } }),
+  notobj: v({ ready: "http://localhost:3001/up" }),
+  ro: v({ read_only: true }).read_only,
+};
+const isV = (x) => typeof x === "string" && x.startsWith("config_schema_violation");
+console.log(JSON.stringify([
+  r.absent.ready === null && r.absent.read_only === false,
+  JSON.stringify(r.defaults.ready) === JSON.stringify({ url: "http://localhost:3001/health/ready", status: 200, timeout_s: 60 }) && Object.isFrozen(r.defaults.ready),
+  JSON.stringify(r.custom.ready) === JSON.stringify({ url: "http://localhost:3001/up", status: 204, timeout_s: 2.5 }),
+  isV(r.s600), isV(r.s99), isV(r.sfrac), isV(r.t0), isV(r.tstr),
+  isV(r.off) && r.off.includes("http://localhost:3002/up"), isV(r.ftp) && r.ftp.includes("ftp://localhost:3001/up"),
+  isV(r.unknown), isV(r.nourl), isV(r.notobj), r.ro === true,
+]));')"
+[ "$out" = '[true,true,true,true,true,true,true,true,true,true,true,true,true,true]' ] \
+  && ok "validateConfig: read_only/ready absent normalize to false/null; ready defaults status 200, timeout_s 60; status 600/99/200.5, timeout_s 0/\"5\", an off-origin or non-http(s) url (named), an unknown key, no url or a non-object are config_schema_violation" \
+  || ko "ready validation: $out"
+
+ROH="$TMP/r-ro-hooks"; mkrepo "$ROH"
+printf '{"schema_version":1,"origins":["http://localhost:3000"],"read_only":true,"hooks":{"seed":"touch m-seed","reset":"touch m-reset","auth_setup":"touch m-auth"}}' > "$ROH/selvedge.json"
+write_approval "$(cd "$ROH" && pwd -P)" "$(sha_of '{"auth_setup":"touch m-auth","reset":"touch m-reset","seed":"touch m-seed"}')"
+for h in seed reset; do
+  run "$ROH" env hook "$h"
+  { [ "$rc" -eq 2 ] && grep -qxF 'BLOCKED env_hooks_read_only' <<<"$out" && [ ! -e "$ROH/m-$h" ]; } \
+    && ok "hook $h under read_only is BLOCKED env_hooks_read_only (exit 2), even approved; the hook does not run" || ko "read_only hook $h: rc=$rc out='$out' err='$err'"
+done
+run "$ROH" env hook auth_setup
+{ [ "$rc" -eq 0 ] && [ -e "$ROH/m-auth" ]; } && ok "auth_setup under read_only is unaffected (approved: it runs)" || ko "read_only auth_setup: rc=$rc out='$out' err='$err'"
+
+# AC12: both keys are read from <base>:selvedge.json, never the working tree.
+RB="$TMP/r-ro-base"; mkrepo "$RB"
+hooks_ro='{"seed":"touch m-seed"}'
+printf '{"schema_version":1,"origins":["http://localhost:3000"],"read_only":true,"ready":{"url":"http://localhost:3000/base-ready"},"hooks":%s}' "$hooks_ro" > "$RB/selvedge.json"
+git -C "$RB" add selvedge.json && git -C "$RB" commit -q -m base
+git -C "$RB" checkout -q -b pr
+printf '{"schema_version":1,"origins":["http://localhost:3000"],"read_only":false,"ready":{"url":"http://localhost:3000/pr-ready"},"hooks":%s}' "$hooks_ro" > "$RB/selvedge.json"
+write_approval "$(cd "$RB" && pwd -P)" "$(sha_of "$hooks_ro")"
+run "$RB" env hook seed --base main
+{ [ "$rc" -eq 2 ] && grep -qxF 'BLOCKED env_hooks_read_only' <<<"$out" && [ ! -e "$RB/m-seed" ]; } \
+  && ok "AC12 base says read_only, working tree does not: env hook seed --base main is BLOCKED env_hooks_read_only" || ko "AC12 --base read_only: rc=$rc out='$out' err='$err'"
+run "$RB" env hook seed
+{ [ "$rc" -eq 0 ] && [ -e "$RB/m-seed" ]; } && ok "AC12 control: without --base the working tree's read_only false lets the approved seed run" || ko "AC12 control: rc=$rc err='$err'"
+export RB
+out="$(node_eval 'const b = E.loadConfig({ cwd: process.env.RB, base: "main" }).config; const w = E.loadConfig({ cwd: process.env.RB }).config; console.log(b.ready.url + " " + b.read_only + " " + w.ready.url + " " + w.read_only);')"
+[ "$out" = "http://localhost:3000/base-ready true http://localhost:3000/pr-ready false" ] \
+  && ok "AC12 loadConfig({ base }) returns the base's ready and read_only, never the working tree's" || ko "AC12 loadConfig base: $out"
 
 echo "-- env check output (AC9)"
 C="$TMP/r-check"; mkrepo "$C"

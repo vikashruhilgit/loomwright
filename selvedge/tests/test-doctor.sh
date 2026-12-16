@@ -85,13 +85,15 @@ line_of() { grep -E "^(ok|FAIL) $1" <<<"$OUT" | head -n 1; }
 # --- all present -------------------------------------------------------------------------------
 doctor
 nok="$(grep -c '^ok ' <<<"$OUT")"
-{ [ "$RC" -eq 0 ] && [ "$nok" -eq 6 ] && ! has "FAIL"; } \
-  && ok "all present: six ok lines, no FAIL, exit 0" || ko "all present: rc=$RC out='$OUT'"
-for c in "Node >= 18" "Playwright library" "Chromium browser" "selvedge.json" "hook approvals" "planner"; do
+{ [ "$RC" -eq 0 ] && [ "$nok" -eq 7 ] && ! has "FAIL"; } \
+  && ok "all present: seven ok lines, no FAIL, exit 0" || ko "all present: rc=$RC out='$OUT'"
+for c in "Node >= 18" "Playwright library" "Chromium browser" "selvedge.json" "hook approvals" "read-only" "planner"; do
   [ -n "$(line_of "$c")" ] || ko "all present: no line for $c: '$OUT'"
 done
 has "ok hook approvals (no hooks)" && ok "no hooks in selvedge.json reads 'no hooks'" || ko "no-hooks line: '$OUT'"
-[ "$(wc -l <<<"$OUT" | tr -d ' ')" = "6" ] && ok "exactly one line per check" || ko "line count: '$OUT'"
+[ "$(grep -c '^ok read-only ' <<<"$OUT")" = "1" ] && has "ok read-only (off: the app's data may be changed)" \
+  && ok "read-only line: one line, 'off: the app's data may be changed' without the key" || ko "read-only off: '$OUT'"
+[ "$(wc -l <<<"$OUT" | tr -d ' ')" = "7" ] && ok "exactly one line per check" || ko "line count: '$OUT'"
 
 # --- Node absent / too old (bash, before any .mjs loads) ----------------------------------------
 doctor PATH="$BIN_BASE"
@@ -148,6 +150,8 @@ l="$(line_of "selvedge.json")"
   && ok "no selvedge.json: FAIL selvedge.json with 'selvedge env init --port', exit 1" || ko "no selvedge.json: rc=$RC out='$OUT'"
 has "ok hook approvals (no hooks: no valid selvedge.json yet)" \
   && ok "no selvedge.json: hook approvals reads 'no hooks: no valid selvedge.json yet'" || ko "approvals without a config: '$OUT'"
+has "ok read-only (no valid selvedge.json yet)" \
+  && ok "no selvedge.json: read-only reads 'no valid selvedge.json yet' (still ok)" || ko "read-only without a config: '$OUT'"
 printf '{\n' > "$REPO/selvedge.json"
 doctor
 l="$(line_of "selvedge.json")"
@@ -156,6 +160,10 @@ l="$(line_of "selvedge.json")"
 printf '%s\n' "$CFG_OK" > "$REPO/selvedge.json"
 
 # --- hook approvals -----------------------------------------------------------------------------
+node -e 'const c = JSON.parse(process.argv[1]); c.read_only = true; require("fs").writeFileSync(process.argv[2], JSON.stringify(c))' "$CFG_OK" "$REPO/selvedge.json"
+doctor
+{ [ "$RC" -eq 0 ] && has "ok read-only (on: only GET, HEAD and OPTIONS reach the app)" && [ "$(grep -c '^ok read-only ' <<<"$OUT")" = "1" ]; } \
+  && ok "read_only: true: one line 'ok read-only (on: only GET, HEAD and OPTIONS reach the app)', exit 0" || ko "read-only on: rc=$RC out='$OUT'"
 printf '%s\n' "$CFG_HOOKS" > "$REPO/selvedge.json"
 doctor
 l="$(line_of "hook approvals")"

@@ -9,8 +9,11 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, lstatSync, openSync, readFileSync, writeSync } from 'node:fs';
 import path from 'node:path';
-import { CONFIG_FILE, EnvError, HOOK_KEYS, REASONS, isLocalOrigin, loadConfig, readOneLine, repoRoot } from './env-config.mjs';
+import {
+  CONFIG_FILE, EnvError, HOOK_KEYS, READY_DEFAULT_TIMEOUT_S, REASONS, UsageError as CliUsageError, isLocalOrigin, loadConfig, parseCliArgs, readOneLine, repoRoot,
+} from './env-config.mjs';
 import { approvalState, hooksSha256, writeApproval } from './env-approvals.mjs';
+import { probeHealthPaths } from './runner/ready.mjs';
 
 const MIN_NODE_MAJOR = 18;
 
@@ -19,12 +22,16 @@ const USAGE = `Usage: selvedge env <command>
 Commands:
   check [--base <ref>]     validate selvedge.json and report the hook approval state; with --base,
                            read the committed <ref>:selvedge.json instead of the working tree
-  init [--port <N>]        write a local-only selvedge.json (http://localhost:<N>); never overwrites;
-                           first adds .selvedge/ to .gitignore (once)
+  init [--port <N>] [--data-disposable]
+                           write a local-only selvedge.json (http://localhost:<N>); never overwrites;
+                           first adds .selvedge/ to .gitignore (once). Writes "read_only": true
+                           unless the app's data is disposable (asked on a TTY, or --data-disposable);
+                           offers a "ready" check when a health path answers on that port
   approve [--base <ref>]   show the hooks and their sha256, and record your approval (needs a TTY)
   hook <name> [--base <ref>]
                            run an approved hook (${HOOK_KEYS.join(', ')}) at the repo root; only
-                           when every origin is local
+                           when every origin is local; seed and reset never run under
+                           "read_only": true
 
 Exit codes: 0 ok, 1 an operation failed, 2 usage error or BLOCKED (a named reason on its own line).`;
 
@@ -170,8 +177,27 @@ function ensureIgnoreLine(dir) {
   }
 }
 
+// The health paths env init offers as a `ready` check: the first that answers 2xx on the chosen
+// origin (runner/ready.mjs probeHealthPaths, through the guard proxy), or null. Never fails init.
+async function findReadyUrl(origin) {
+  try {
+    return await probeHealthPaths({ origin });
+  } catch (e) {
+    err(`warning: the health paths could not be tried: ${e && e.message}`);
+    return null;
+  }
+}
+
 async function cmdInit(args) {
-  const { flags, positional } = parseArgs(args, ['port']);
+  let parsed;
+  try {
+    // --data-disposable is a boolean flag, so this uses the shared parser, not the value-only one
+    parsed = parseCliArgs(args, { values: ['port'], booleans: ['data-disposable'] });
+  } catch (e) {
+    if (e instanceof CliUsageError) throw new UsageError(e.message);
+    throw e;
+  }
+  const { flags, positional } = parsed;
   if (positional.length) throw new UsageError(`unexpected argument: ${positional[0]}`);
   const dir = repoRoot() || process.cwd();
   // First, before the selvedge.json check and the port detection, so a repo whose selvedge.json
@@ -213,12 +239,37 @@ async function cmdInit(args) {
     );
   }
 
+  // read_only unless the user says the app's data is disposable (only y / yes counts; no TTY and no
+  // flag ⇒ read_only). The disposable answer omits the key (today's file shape).
+  let disposable = flags['data-disposable'] === true;
+  if (!disposable && hasTty()) {
+    process.stdout.write("Is this app's data disposable (safe for checks to change)? [y/N] ");
+    const answer = await readOneLine();
+    disposable = answer !== null && /^(y|yes)$/i.test(answer.trim());
+  }
+
+  const origin = `http://localhost:${port}`;
   const config = {
     schema_version: 1,
-    origins: [`http://localhost:${port}`],
+    origins: [origin],
     allow_remote: false,
     allow_remote_mutation: false,
   };
+  if (!disposable) config.read_only = true;
+
+  // the ready check: offered on a TTY, a note without one, nothing when no health path answers
+  const found = await findReadyUrl(origin);
+  if (found !== null) {
+    if (hasTty()) {
+      process.stdout.write(`Use ${found.url} as the ready check? [Y/n] `);
+      const answer = await readOneLine();
+      if (answer !== null && /^(|y|yes)$/i.test(answer.trim())) {
+        config.ready = { url: found.url, status: found.status, timeout_s: READY_DEFAULT_TIMEOUT_S };
+      }
+    } else {
+      out(`note: ${found.url} answered ${found.status}; add it as "ready" in selvedge.json to check it before each run`);
+    }
+  }
   const fd = openSync(file, 'wx', 0o644); // 'wx': never replace a file that appeared meanwhile
   try {
     writeSync(fd, `${JSON.stringify(config, null, 2)}\n`);
@@ -226,6 +277,8 @@ async function cmdInit(args) {
     closeSync(fd);
   }
   out(`selvedge env: wrote ${file} (origin http://localhost:${port}, port from ${from})`);
+  out(`selvedge env: read_only: ${config.read_only === true ? 'on (only GET, HEAD and OPTIONS reach the app; seed and reset never run)' : 'off (the app\'s data is disposable)'}`);
+  if (config.ready) out(`selvedge env: ready: ${config.ready.url} (status ${config.ready.status}, timeout ${config.ready.timeout_s}s)`);
   return 0;
 }
 
@@ -287,6 +340,10 @@ function cmdHook(args) {
   if (!Object.prototype.hasOwnProperty.call(config.hooks, name)) {
     out(`selvedge env: no ${name} hook in selvedge.json; nothing to run`);
     return 0;
+  }
+  // read_only: a seed or reset hook changes the app's data, so it never runs (approved or not)
+  if (config.read_only === true && (name === 'seed' || name === 'reset')) {
+    return blocked(REASONS.env_hooks_read_only, `selvedge.json (${source}) has "read_only": true, so the ${name} hook never runs; auth_setup is unaffected`);
   }
   const state = approvalState({ root, hooks: config.hooks });
   if (state.state !== 'approved') {

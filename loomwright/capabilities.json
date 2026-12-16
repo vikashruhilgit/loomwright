@@ -373,6 +373,7 @@
         "--resume",
         "--same-session",
         "--sweep",
+        "--tier",
         "--trust-unprotected"
       ],
       "host_limit": "never_from_host",
@@ -2115,7 +2116,7 @@
     "state_dir_env": "LOOMWRIGHT_HOST_STATE_DIR"
   },
   "plugin_name": "loomwright",
-  "plugin_version": "18.24.2",
+  "plugin_version": "18.25.0",
   "reports": [
     {
       "args": [

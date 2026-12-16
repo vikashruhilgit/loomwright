@@ -393,6 +393,36 @@ F20c="$(folder ac20c "$RU" "$(stub_spec 12 13)")"
 RUN_CWD="$RU" run ac20-unapproved "$F20c" "$STUB"
 check "AC20 a reset hook not approved: every criterion BLOCKED env_hooks_unapproved, the hook did not run, no browser launched" \
   'rc === 2 && ids.every((id) => vj.criteria[id].reason === "env_hooks_unapproved") && txt(E.STUB_PW_LOG) === "" && JSON.stringify(vj.hooks_run) === "[]"'
+check "AC10 ready absent: no poll, no ready stderr line (the runs above)" '!err.includes("ready") && !err.includes("target_not_ready")'
+
+echo "-- read_only hooks and the ready check (stub browser)"
+RRO="$TMP/repo-ro-hook"; newrepo "$RRO"
+printf '{"schema_version":1,"origins":["%s"],"read_only":true,"hooks":{"reset":"echo reset >> \\"$STUB_PW_LOG\\""}}\n' "$AURL" > "$RRO/selvedge.json"
+(cd "$RRO" && node --input-type=module -e "
+import { pathToFileURL } from 'node:url';
+const A = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/env-approvals.mjs').href);
+const E = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/env-config.mjs').href);
+const { config, root } = E.loadConfig();
+A.writeApproval({ root, identity: A.repoIdentity(root), sha256: A.hooksSha256(config.hooks) });")
+Fro="$(folder ro-hook "$RRO" "$(stub_spec 43 44)")"
+RUN_CWD="$RRO" run ro-hook "$Fro" "$STUB"
+check "AC5 read_only with an approved reset hook: every criterion BLOCKED env_hooks_read_only (relayed from env hook), the hook did not run, nothing launched" \
+  'rc === 2 && ids.every((id) => vj.criteria[id].verdict === "BLOCKED" && vj.criteria[id].reason === "env_hooks_read_only") && txt(E.STUB_PW_LOG) === "" && JSON.stringify(vj.hooks_run) === "[]" && has("evidence.jsonl")'
+# A port nothing listens on (bound, then released).
+DOWN_PORT="$(node -e 'const s = require("net").createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => console.log(p)); });')"
+RDN="$TMP/repo-not-ready"; newrepo "$RDN"
+printf '{"schema_version":1,"origins":["%s","http://localhost:%s"],"ready":{"url":"http://localhost:%s/health/ready","timeout_s":1},"comment":{"redact":["nothing-[0-9]+"]}}\n' "$AURL" "$DOWN_PORT" "$DOWN_PORT" > "$RDN/selvedge.json"
+Fdn="$(folder not-ready "$RDN" "$(stub_spec 45 46)")"
+export DOWN_PORT
+RUN_CWD="$RDN" run not-ready "$Fdn" "$STUB"
+check "down app: every criterion BLOCKED target_not_ready, launches() === 0, evidence and verdict.json written, stderr names the last status (no answer)" \
+  'rc === 2 && ids.every((id) => vj.criteria[id].verdict === "BLOCKED" && vj.criteria[id].reason === "target_not_ready") && launches() === 0 && has("evidence.jsonl") && has("verdict.json") && err.includes("target_not_ready: http://localhost:" + E.DOWN_PORT + "/health/ready did not answer 200 within 1s") && err.includes("last: no answer") && out.includes("BLOCKED target_not_ready")'
+RRD="$TMP/repo-ready"; newrepo "$RRD"
+printf '{"schema_version":1,"origins":["%s"],"ready":{"url":"%s/","status":200,"timeout_s":2}}\n' "$AURL" "$AURL" > "$RRD/selvedge.json"
+Frd="$(folder ready "$RRD" "$(stub_spec 47)")"
+RUN_CWD="$RRD" run ready "$Frd" "$STUB"
+check "a ready app (fixture server answering 200): the run goes on and launches" \
+  'rc === 0 && vc(0).verdict === "PASS" && launches() === 1 && err.includes("ready: " + E.AURL + "/ answered 200") && !err.includes("target_not_ready")'
 
 echo "-- changed_from compares the previous read of the same locator and property"
 cf="$(node --input-type=module -e "

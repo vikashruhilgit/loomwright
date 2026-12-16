@@ -103,7 +103,7 @@ export class GuardRefusal extends Error {
 }
 
 // The reasons a guard layer refuses a request with (route-guard.mjs, proxy.mjs).
-export const GUARD_REASONS = Object.freeze([REASONS.host_not_allowed, REASONS.remote_resolves_private, REASONS.remote_mutation_refused, REASONS.proxy_unavailable]);
+export const GUARD_REASONS = Object.freeze([REASONS.host_not_allowed, REASONS.remote_resolves_private, REASONS.remote_mutation_refused, REASONS.read_only_mutation_refused, REASONS.proxy_unavailable]);
 
 // The fixed page-side function a request step runs (header). Self-contained: page.evaluate sends
 // its source to the page, so it refers to nothing outside itself; everything it needs is an argument.

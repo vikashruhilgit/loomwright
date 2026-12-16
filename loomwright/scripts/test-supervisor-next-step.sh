@@ -931,6 +931,36 @@ if b_exec execute-result-complete; then
     && ok "B15: an expected Worker Results id unsettled at write-marker ⇒ the SUP-CHILDREN ask; proceed anyway re-runs it with --skip-children-check" \
     || no "B15: marker-time unsettled wrong ($(printf '%s' "$o_ask" | head -c 200))"
 fi
+# B15t — a trivial brief (`- **Tier:** trivial`, automate-helpers.sh tier-brief's) runs tier-scope before write-marker:
+# a branch that changed a path outside its requirement's Touches parks failed `tier_exceeded: <why>` (no marker,
+# nothing published, the job in failed/); a branch inside them reaches the publish spawn
+b_tier() { # <driver> <Touches entry> — the finalize-marker-written scratch, its brief made trivial, driven to finalize-marker
+  B_DRV="$1"; b_exec finalize-marker-written || { B_DRV="$DRIVER"; LEG_MSG="scratch not built"; return 1; }
+  local j="$CASE_ROOT/.supervisor/jobs/in-progress/2026-10-17-golden-finalize.md"
+  awk '{ print } /^- \*\*Base commit:\*\*/ { print "- **Source requirement:** .supervisor/requirements/tg.md" } /^- \*\*Mode:\*\*/ { print "- **Tier:** trivial" }' "$j" > "$j.t" && mv "$j.t" "$j"
+  mkdir -p "$CASE_ROOT/.supervisor/requirements"
+  printf '# tg\n\n**As an** owner,\n**I want** tg,\n**so that** it ships.\n\n## Acceptance Criteria\n- [ ] tg\n\n## Depends on\nnone\n\n## Touches\n%s\n' "$2" > "$CASE_ROOT/.supervisor/requirements/tg.md"
+  sn_call "$1" --result '{"subtask":"1","agent_id":"ac394bd015ea3ff94","status":"completed","gates":"passed"}'
+  in_case /dev/null bash -c 'printf "driver\n" > driver.sh && git add -A && git commit -qm "feat: golden"' >/dev/null 2>&1 || { B_DRV="$DRIVER"; LEG_MSG="commit failed"; return 1; }
+  sn_call "$1" --result '{"merged":[],"conflict":null,"refold":"ok"}'
+  B_DRV="$DRIVER"
+}
+leg_tier_exceeded() {
+  b_tier "$1" other.sh || return 1
+  jqo '.do == "park" and .step == "finalize-marker" and .status == "failed" and .error == "tier_exceeded: outside Touches: driver.sh"' \
+    && [ ! -e "$CASE_ROOT/.supervisor/logs/$CASE_SID.finalize-gate" ] && [ -f "$CASE_ROOT/.supervisor/jobs/failed/2026-10-17-golden-finalize.md" ] \
+    && ! grep -q '"what":"finalize-publish"' <<<"$NC_OUT" \
+    || { LEG_MSG="an out-of-Touches trivial branch printed: $(printf '%s' "$NC_OUT" | head -c 240)"; return 1; }
+}
+LEG_MSG=""; if leg_tier_exceeded "$DRIVER"; then ok "B15t (finalize-marker-tier-exceeded): a trivial brief whose branch leaves its Touches ⇒ failed park tier_exceeded: <why>, no marker, nothing published, job → failed/"
+else no "B15t (finalize-marker-tier-exceeded): $LEG_MSG"; fi
+LEG_MSG=""
+if b_tier "$DRIVER" driver.sh && jqo '.what == "finalize-publish"' && [ -f "$CASE_ROOT/.supervisor/logs/$CASE_SID.finalize-gate" ]; then
+  ok "B15t (finalize-marker-tier-ok): a trivial brief whose branch stays inside its Touches ⇒ the marker, then publish"
+else no "B15t (finalize-marker-tier-ok): ${LEG_MSG:-$(printf '%s' "$NC_OUT" | head -c 240)}"; fi
+if m="$(build_mutant tier-scope 'if sn_brief_trivial "$(st job)"; then' 'if false; then')"; then
+  LEG_MSG=""; if leg_tier_exceeded "$m"; then no "M-tier-scope: the mutant with no tier-scope call still parks tier_exceeded"; else ok "M-tier-scope: no tier-scope call before write-marker ⇒ B15t red (${LEG_MSG:0:100})"; fi
+else no "M-tier-scope: mutant not built"; fi
 # B16 — the inline paths: the next sequential worker; a wrong subtask id / a passed partial exit 2; paused ⇒ checkpoint
 if b_exec plan-path-sequential; then
   s0="$(snapshot)"
