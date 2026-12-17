@@ -11,9 +11,10 @@
 //       confirmed (below).
 //   selvedge setup snapshot <url> --session <dir> [--steps <prefix.json>]
 //       The scout's only view of the app: runSnapshot (snapshot.mjs) under a config built in
-//       memory — the existing selvedge.json's origins when that file is valid, else the one origin
-//       of the findings; always "read_only": true and no hooks — so the guard refuses every request
-//       that is not a GET, HEAD or OPTIONS. Each call is one line of <session>/snapshots.jsonl
+//       memory — the existing selvedge.json's origins when that file is valid, plus the origin of
+//       the findings when it is local or confirmed; always "read_only": true and no hooks — so the
+//       guard refuses every request that is not a GET, HEAD or OPTIONS. Each call is one line of
+//       <session>/snapshots.jsonl
 //       and counts against the snapshot budget. A remote origin is refused, nothing launched,
 //       unless it is confirmed.
 //   selvedge setup answer <session> <question-id> <value>
@@ -32,7 +33,7 @@
 //       `.selvedge/` ignore line (ensureIgnoreLine, env.mjs — its own notice keeps the
 //       `selvedge env:` prefix), selvedge.json (a new file created exclusively; an existing one
 //       replaced whole-or-not-at-all with only the shown edits, every other key as it was), and
-//       .selvedge/profile.json rebuilt whole.
+//       .selvedge/profile.json rebuilt whole (only its `declined` list is read back first).
 //
 // "Confirmed" (a remote origin): the existing selvedge.json lists it with "allow_remote": true, or
 // answers.json records `confirm_remote_origin` with that exact origin.
@@ -42,10 +43,16 @@
 // a question. Each is {id, sentence, found, why, options, suggested}: one sentence ending in `?`,
 // the suggested answer first.
 //
+// An answer is remembered, so a later setup with nothing changed proposes no edit and asks only
+// `write`: `origin`, `confirm_remote_origin`, a ready URL and a sign-in text become settings of
+// selvedge.json; `data_disposable` becomes an explicit "read_only" (yes → false, no → true); and
+// the two answers that set nothing (`ready` = none, `sign_in_check` = skip: DECLINES) are kept in
+// profile.json's `declined` list, which the next propose reads back (rememberedDeclines).
+//
 // Split storage: selvedge.json gets only origins, allow_remote, allow_remote_mutation, read_only,
 // ready and auth.signed_in_check. The planner hints go to .selvedge/profile.json (never committed):
 //   {schema_version, generated_at, origin, pages: [{path, shows, evidence}],
-//    api_calls: [{method, path, after}], sign_in: null | {page, marker}}
+//    api_calls: [{method, path, after}], sign_in: null | {page, marker}, declined: [question id]}
 // Hooks the scout proposes are printed as text only and never written; approving a hook stays with
 // `selvedge env approve`.
 //
@@ -55,7 +62,10 @@
 //    api_calls: [{method, path, after}], hooks_proposed: {seed?, reset?, auth_setup?}}
 // Before anything of it is printed or written, every env-file value that is long enough to redact
 // (SECRET_MIN_LENGTH, setup-scan.mjs) and is not an emitted host is replaced in every string of it
-// by REDACTED (comment-render.mjs).
+// by REDACTED (comment-render.mjs) — in every form envFacts returns it in (secretForms: a quoted
+// value without its quotes, each line of a multi-line one, a URL's user name and password, every
+// string inside a JSON array). Honest limit: a value shorter than that, or one in a file the scan
+// could not read (a link, too large, not parsable — named in the env evidence), is not redacted.
 //
 // Honest limit: the scout has a shell. "Only the command records answers" and "key names and hosts
 // only" are rules for what this CLI reads and writes, pinned by tests; they are not a sandbox.
@@ -64,11 +74,12 @@
 // stderr; `setup snapshot` passes snapshot's own codes through).
 //
 // Node >= 18, standard library only.
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, statSync, writeSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, statSync, writeSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { validateSignedInCheck } from './auth-state.mjs';
 import { REDACTED } from './comment-render.mjs';
+import { canonicalJson } from './env-approvals.mjs';
 import {
   CONFIG_FILE, EnvError, HOOK_KEYS, READY_DEFAULT_STATUS, UsageError, isLocalOrigin, isMain, parseCliArgs, parseOrigin, repoRoot, validateConfig,
 } from './env-config.mjs';
@@ -100,6 +111,12 @@ const YES = 'yes';
 const NO = 'no';
 const NONE = 'none';
 const SKIP = 'skip';
+// The answers that set nothing in selvedge.json: the question, its answer word and the setting left
+// unset. profile.json's `declined` list remembers them, so the next setup does not ask again.
+const DECLINES = Object.freeze({
+  [Q.ready]: Object.freeze({ word: NONE, key: 'ready.url' }),
+  [Q.sign_in_check]: Object.freeze({ word: SKIP, key: 'auth.signed_in_check' }),
+});
 
 // The settings setup manages in selvedge.json, in the order an edit list shows them.
 const SETTING_KEYS = Object.freeze(['origins', 'allow_remote', 'allow_remote_mutation', 'read_only', 'ready.url', 'ready.status', 'auth.signed_in_check']);
@@ -121,7 +138,8 @@ Commands:
         outside the repo, and print them; writes nothing in the repo
   snapshot <url> --session <dir> [--steps <prefix.json>]
         the accessibility tree of a page, as \`selvedge snapshot\`, under a read-only config built
-        in memory: only GET, HEAD and OPTIONS reach the app
+        in memory (the existing file's origins plus the scanned one when local or confirmed):
+        only GET, HEAD and OPTIONS reach the app
   answer <session> <question-id> <value>
         record one answer (ids: ${QUESTION_IDS.filter((id) => id !== Q.write).join(', ')}); run by
         whoever asked the user, never by the scout
@@ -150,15 +168,11 @@ function isPlainObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
 
-// A JSON form with sorted keys, so two values compare by content.
-function canonical(v) {
-  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
-  if (isPlainObject(v)) return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`;
-  return v === undefined ? 'undefined' : JSON.stringify(v);
-}
-
+// Two settings compare by content (the one sorted-key JSON form, env-approvals.mjs); a setting
+// that is not set equals only another that is not set.
 function sameValue(a, b) {
-  return canonical(a) === canonical(b);
+  if (a === undefined || b === undefined) return a === b;
+  return canonicalJson(a) === canonicalJson(b);
 }
 
 const orNull = (v) => (v === undefined ? null : v);
@@ -289,11 +303,20 @@ function remoteSettings(origin) {
 }
 
 // scoutConfig(session) → the { config, root, source } `setup snapshot` hands runSnapshot: the
-// existing file's origins when it is valid, else the one origin of the findings.
+// existing file's origins when it is valid, plus the origin of the findings (the one `setup scan`
+// probed) when it is local or confirmed. So the scout can look at every origin the scan looked at,
+// and at no remote origin nobody agreed to.
 export function scoutConfig(session) {
   const { findings, current } = session;
-  const origins = current.origins || (typeof findings.origin.value === 'string' ? [findings.origin.value] : []);
-  if (origins.length === 0) throw new UsageError('no origin was found yet, so there is no page to open: answer the origin question, then scan again');
+  const found = typeof findings.origin.value === 'string' ? findings.origin.value : null;
+  const origins = [...(current.origins || [])];
+  const foundUsable = found !== null && (isLocalOrigin(found) || confirmedRemote(session, found));
+  if (foundUsable && !origins.includes(found)) origins.push(found);
+  if (origins.length === 0) {
+    throw new UsageError(found === null
+      ? 'no origin was found yet, so there is no page to open: answer the origin question, then scan again'
+      : `${found} is remote and not confirmed (the ${Q.confirm_remote_origin} question is open), so there is no page to open`);
+  }
   const config = validateConfig({
     schema_version: 1,
     origins,
@@ -301,6 +324,22 @@ export function scoutConfig(session) {
     read_only: true, // the scout never changes the app
   });
   return { config, root: findings.root, source: 'selvedge setup (a read-only config built in memory)' };
+}
+
+// rememberedDeclines(root) → the question ids (of DECLINES) the last `setup apply` recorded in
+// .selvedge/profile.json's `declined` list; [] when the file is absent, a link, too large or not
+// that shape (the questions are then simply asked again).
+function rememberedDeclines(root) {
+  const file = path.join(root, SELVEDGE_DIR, PROFILE_FILE);
+  try {
+    const st = lstatSync(file);
+    if (!st.isFile() || st.size > MAX_REPORT_BYTES) return [];
+    const profile = JSON.parse(readFileSync(file, 'utf8'));
+    const list = isPlainObject(profile) && Array.isArray(profile.declined) ? profile.declined : [];
+    return Object.keys(DECLINES).filter((id) => list.includes(id));
+  } catch {
+    return [];
+  }
 }
 
 // ---- the scout's report ---------------------------------------------------------------------------
@@ -481,7 +520,10 @@ function setSetting(file, key, value) {
 // It reads the session's files and the repo's env files (for redaction only); it writes nothing.
 function buildProposal(session) {
   const { findings, current } = session;
-  const answers = readAnswers(session.dir);
+  // The answers of this session, over the declines the last apply remembered.
+  const given = readAnswers(session.dir);
+  const remembered = Object.fromEntries(rememberedDeclines(findings.root).filter((id) => given[id] === undefined).map((id) => [id, DECLINES[id].word]));
+  const answers = { ...remembered, ...given };
   const { values: envValues } = envFacts(findings.root);
   const read = readReport(session.dir);
   let { report } = read;
@@ -531,10 +573,11 @@ function buildProposal(session) {
   }
   const hasEvidence = (key) => evidenceFor[key] !== undefined;
   // Set by the existing file, and not contradicted: a ready URL is contradicted only when the app
-  // answers and neither it nor any health path did.
+  // answers and neither it nor any health path did. One the scan could not check (`ready.kept`:
+  // the guard refused it, or its origin was not the one scanned) is not contradicted.
   const stillMatches = (key) => {
     if (!fileValid || current[key] === undefined) return false;
-    if (key === 'ready.url' || key === 'ready.status') return !appAnswers;
+    if (key === 'ready.url' || key === 'ready.status') return !appAnswers || findings.ready.kept === true;
     return true;
   };
   const readyAnswer = answers[Q.ready] !== undefined && answers[Q.ready] !== NONE ? answers[Q.ready] : undefined;
@@ -542,7 +585,7 @@ function buildProposal(session) {
   const answeredValue = (key) => {
     switch (key) {
       case 'origins': return usable === null ? undefined : [usable];
-      case 'read_only': return answers[Q.data_disposable] === YES ? undefined : true;
+      case 'read_only': return answers[Q.data_disposable] !== YES; // written either way, so the answer is remembered
       case 'ready.url': return readyAnswer;
       case 'ready.status': return readyAnswer === undefined ? undefined : READY_DEFAULT_STATUS;
       case 'auth.signed_in_check': return markerText === undefined || usable === null ? undefined : { url: `${usable}/`, locator: { text: markerText } };
@@ -634,6 +677,9 @@ function buildProposal(session) {
       : fileValid ? `${edits.length} edit(s) to ${CONFIG_FILE}` : `a new ${CONFIG_FILE}`;
   questions.push(writeQuestion(`${what}; ${pages.length} page(s) and ${apiCalls.length} API call(s) as planner hints`));
   const open = questions.filter((q) => q.id === Q.confirm_remote_origin || q.id === Q.write || answers[q.id] === undefined);
+  // The declines still in force (the setting is still unset): what apply writes back, so the
+  // answer survives a setup in which its question did not come up.
+  const declined = Object.keys(DECLINES).filter((id) => answers[id] === DECLINES[id].word && proposed[DECLINES[id].key] === undefined);
 
   return {
     schema_version: 1,
@@ -652,9 +698,11 @@ function buildProposal(session) {
       pages,
       api_calls: apiCalls,
       sign_in: sign.page === null ? null : { page: sign.page, marker: sign.marker },
+      declined,
     },
     suggestions: Array.isArray(findings.past_runs.suggestions) ? findings.past_runs.suggestions : [],
-    answers,
+    answers: given,
+    remembered: Object.fromEntries(Object.entries(remembered).filter(([id]) => declined.includes(id))),
     questions: open,
   };
 }
@@ -696,8 +744,10 @@ function summaryLines(proposal) {
   for (const s of proposal.suggestions) lines.push(`  - ${s.text} (runs: ${s.run_ids.join(', ')})`);
   lines.push('', 'Answers given');
   const given = Object.entries(proposal.answers);
-  if (given.length === 0) lines.push('  none');
+  const remembered = Object.entries(proposal.remembered);
+  if (given.length + remembered.length === 0) lines.push('  none');
   for (const [id, value] of given) lines.push(`  ${id}: ${show(value)}`);
+  for (const [id, value] of remembered) lines.push(`  ${id}: ${show(value)} (kept from the last setup; delete ${SELVEDGE_DIR}/${PROFILE_FILE} to be asked again)`);
   lines.push('', 'Open questions');
   proposal.questions.forEach((q, i) => {
     lines.push(`  ${i + 1}. [${q.id}] ${q.sentence}`);
@@ -837,7 +887,8 @@ function cmdApply(args, { cwd }) {
     out(`selvedge setup: ${configFile} is unchanged (every setting still matches)`);
   }
 
-  // The hints file is rebuilt whole from this session: nothing of an older file is kept.
+  // The hints file is rebuilt whole from this session's proposal: nothing of an older file is
+  // kept, except that the proposal read its `declined` list back (rememberedDeclines).
   const profileFile = path.join(root, SELVEDGE_DIR, PROFILE_FILE);
   mkdirSync(path.dirname(profileFile), { recursive: true });
   let oldProfile = {};

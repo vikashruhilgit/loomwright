@@ -35,11 +35,25 @@ what changed.
   the open questions.
 - **Split storage.** `selvedge.json` gets only the safety settings (`origins`, `allow_remote`,
   `allow_remote_mutation`, `read_only`, `ready`, `auth.signed_in_check`); a new file is
-  `"read_only": true` unless you say the data is disposable, and a non-local data-store host in an
-  env file is a stated reason for it. The planner hints (pages and what each shows, API calls
+  `"read_only": true`, or an explicit `"read_only": false` when you say the data is disposable, and
+  a non-local data-store host in an env file is a stated reason for `true`. The planner hints (pages and what each shows, API calls
   seen, the sign-in page) go to `.selvedge/profile.json`, never committed and rebuilt whole by
   every `apply`. Hooks are printed as proposed text only: approving stays with
   `selvedge env approve`.
+- **Answers are remembered.** A later setup with nothing changed proposes no edit and asks only
+  `write`: an answer either becomes a setting of `selvedge.json`, or (`ready` = `none`,
+  `sign_in_check` = `skip`) is kept in `.selvedge/profile.json`'s `declined` list.
+- **Redaction covers every form of an env value.** The scout's report has each env-file value of
+  8 or more characters replaced by `[redacted]` in each form it could be quoted in: a quoted value
+  without its quotes (with or without a trailing comment), each line of a multi-line value, the
+  user name and password of a URL or `user:pass@host` value, and every string inside a
+  `config/*.json` file, arrays included. A bare `user:pass@host` value gives only its host, an
+  opaque value gives none, and a file that could not be read (a symlink included) is counted and
+  named, its values not redacted.
+- **A guard refusal is never the app's answer.** A scan reports an origin or an existing
+  `ready.url` the guard refused as not checked and keeps the setting; an existing `ready.url` on
+  another listed origin is tried on that origin. `setup snapshot` can open the origin the scan
+  worked on (local or confirmed) beside the origins of an existing file.
 - **A remote origin** gets no request until you confirm that exact origin (or `selvedge.json`
   already lists it with `"allow_remote": true`); confirmed, it is explored read-only and proposed
   with `"allow_remote": true`, `"allow_remote_mutation": false`, `"read_only": true`.

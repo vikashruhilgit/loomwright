@@ -9,20 +9,35 @@
 //                 given, else the existing file's first origin, else the answered origin, else
 //                 http://localhost:<port>
 //   appFacts      whether the app answers and its ready URL. Every GET goes through the guard proxy
-//                 (runner/proxy.mjs) under a read_only config that lists only that origin. An origin
-//                 that is remote and not confirmed gets NO request. An existing ready.url is tried
-//                 first (one GET); then a local origin gets probeHealthPaths, and a confirmed remote
-//                 one the same HEALTH_PATHS through a proxy that allows it (probeHealthPaths builds a
-//                 local-only proxy, whose refusal would read as "no health path answers").
+//                 (runner/proxy.mjs) under a read_only config that lists that origin and, when an
+//                 existing ready.url lives on another origin that is local or confirmed, that one
+//                 too. An origin that is remote and not confirmed gets NO request. An existing
+//                 ready.url is tried first (one GET); then a local origin gets probeHealthPaths, and
+//                 a confirmed remote one the same HEALTH_PATHS through a proxy that allows it
+//                 (probeHealthPaths builds a local-only proxy, whose refusal would read as "no
+//                 health path answers"). A reply the guard itself gave (`blocked`) is never an
+//                 answer of the app: the thing asked for is then "not checked" — the app when it
+//                 was the root, an existing ready.url kept as it is (`ready.kept`), a health path.
+//                 So is an existing ready.url on another origin than the scanned one that gave no
+//                 answer: nothing showed that origin's app is running.
 //   envFacts      `.env` and `.env.*` at the repo root and one directory below (never under
 //                 node_modules or .git) and top-level `config/*.json`: KEY NAMES only, plus a host
 //                 for a key whose name ends in one of HOST_SUFFIXES — for a URL value only
 //                 `new URL(value).hostname` (never userinfo, path or query), for a bare value only
-//                 its leading host characters; anything else is left out. A non-local host under a
-//                 key naming a data store (DATA_KEY) is the reason setup proposes "read_only": true.
+//                 what follows its last `@` and is shaped like a host (leadingHost); anything else
+//                 is left out. A non-local host under a key naming a data store (DATA_KEY) is the
+//                 reason setup proposes "read_only": true.
 //                 The values themselves are returned beside the facts, in memory only, so
 //                 `setup propose` can redact them from the scout's report; they are never part of
-//                 the facts. No parse error text is kept either (it can quote the file).
+//                 the facts. Each value is returned in every form it can be quoted in
+//                 (secretForms): whole, each line of a multi-line value, with its backslash
+//                 escapes resolved, and the userinfo of a URL or `user:pass@host` value (the pair,
+//                 the name, the password; as written and percent-decoded). An env value in quotes
+//                 loses them whether or not a comment follows; a JSON file gives every string and
+//                 number in it, inside arrays and at any depth. A file that is a link, too large or
+//                 not readable as its kind is not read: it is counted, named in the evidence, and
+//                 its values are NOT redacted (they are not known). No parse error text is kept
+//                 either (it can quote the file).
 //   pastRunFacts  .selvedge/runs.jsonl (readRunsLog) and, for the run ids it names, each run
 //                 folder's verdict.json and plan.json: a pattern seen in REPEAT_MIN or more runs
 //                 becomes a suggestion listing those run ids. A run folder that is missing or
@@ -59,6 +74,14 @@ const CONFIG_DIR = 'config';
 const MAX_FACT_FILE_BYTES = 256 * 1024;
 // An env value shorter than this is never redacted from a report (it would match everywhere).
 export const SECRET_MIN_LENGTH = 8;
+// The most lines one quoted env value spans (a PEM key is well under it).
+const MAX_VALUE_LINES = 200;
+// The deepest object of a JSON config file whose key names are listed (its values are read at any depth).
+const JSON_KEY_DEPTH = 6;
+// A bare one-word host (`db`, `redis-1`) is at most this long and holds at most this many digits:
+// a longer or more numeric word is as likely a token as a host, and is left out.
+const MAX_BARE_LABEL = 32;
+const MAX_BARE_LABEL_DIGITS = 4;
 // "Repeated": a pattern seen in this many runs or more.
 export const REPEAT_MIN = 2;
 // A not_planned detail that names an HTTP status code.
@@ -142,8 +165,24 @@ function remoteNotChecked(origin) {
 
 const answered2xx = (r) => r.status !== null && r.status >= 200 && r.status < 300 && !r.blocked;
 
-// One GET of the origin's root, then the ready URL. Returns { app, ready }; sends nothing to an
-// origin that is absent, or remote and not confirmed.
+// The origin of an http(s) URL, or null.
+function urlOrigin(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+// An existing ready.url that could not be checked: it stays as it is (setup.mjs reads `kept`).
+function readyKept(why) {
+  return { ready: { url: null, status: null, kept: true, evidence: `not checked: ${why}, so it stays as it is` }, unchecked: [`the existing ready.url (${why})`] };
+}
+
+// One GET of the origin's root, then the ready URL. Returns { app, ready, unchecked? }; sends
+// nothing to an origin that is absent, or remote and not confirmed. A reply the guard gave
+// (`blocked`) is never read as the app's answer.
 async function reach({ origin, existingReady, session, confirmedRemote, proxyOptions }) {
   if (origin === null) {
     return {
@@ -153,13 +192,25 @@ async function reach({ origin, existingReady, session, confirmedRemote, proxyOpt
   }
   if (!isLocalOrigin(origin) && !confirmedRemote(session, origin)) return remoteNotChecked(origin);
   const remote = !isLocalOrigin(origin);
-  const proxy = await startProxy({ config: { origins: [origin], allow_remote: remote, allow_remote_mutation: false, read_only: true }, ...proxyOptions });
+  // An existing ready.url may live on another origin the file lists: the guard lets it through
+  // only when that origin is local or confirmed too, and otherwise refuses it (not checked, below).
+  const readyOrigin = existingReady ? urlOrigin(existingReady.url) : null;
+  const elsewhere = readyOrigin !== null && readyOrigin !== urlOrigin(origin);
+  const readyRemote = elsewhere && !isLocalOrigin(readyOrigin);
+  const readyListed = elsewhere && (!readyRemote || confirmedRemote(session, readyOrigin));
+  const config = {
+    origins: readyListed ? [origin, readyOrigin] : [origin],
+    allow_remote: remote || (readyListed && readyRemote),
+    allow_remote_mutation: false,
+    read_only: true,
+  };
+  const proxy = await startProxy({ config, ...proxyOptions });
   try {
     const get = (url) => getThroughProxy(url, { proxyPort: proxy.port, ca: proxyOptions.ca, timeoutMs: PROBE_TIMEOUT_MS });
     const root = await get(`${origin}/`);
     if (root.blocked) {
       return {
-        app: { answers: false, evidence: `the guard refused ${origin} (${root.blocked}), so the app was not reached` },
+        app: { answers: null, evidence: `the guard refused ${origin} (${root.blocked}), so the app was not reached` },
         ready: { url: null, status: null, evidence: 'not checked: the app was not reached' },
       };
     }
@@ -173,7 +224,11 @@ async function reach({ origin, existingReady, session, confirmedRemote, proxyOpt
     let before = '';
     if (existingReady) {
       const r = await get(existingReady.url);
-      if (r.status === existingReady.status && !r.blocked) {
+      if (r.blocked) return { app, ...readyKept(`the guard refused ${existingReady.url} (${r.blocked})`) };
+      if (elsewhere && r.status === null) {
+        return { app, ...readyKept(`${existingReady.url} is on another origin than the one scanned (${origin}) and gave no answer`) };
+      }
+      if (r.status === existingReady.status) {
         return { app, ready: { url: existingReady.url, status: r.status, evidence: `the existing ready.url answered ${r.status}` } };
       }
       before = `the existing ready.url ${existingReady.url} ${r.status === null ? 'did not answer' : `answered ${r.status}`}; `;
@@ -182,9 +237,14 @@ async function reach({ origin, existingReady, session, confirmedRemote, proxyOpt
       const found = await probeHealthPaths({ origin });
       if (found !== null) return { app, ready: { url: found.url, status: found.status, evidence: `${before}GET ${found.url} answered ${found.status}` } };
     } else {
+      let refused = null;
       for (const p of HEALTH_PATHS) {
         const r = await get(`${origin}${p}`);
         if (answered2xx(r)) return { app, ready: { url: `${origin}${p}`, status: r.status, evidence: `${before}GET ${origin}${p} answered ${r.status}` } };
+        if (r.blocked && refused === null) refused = `the guard refused ${origin}${p} (${r.blocked})`;
+      }
+      if (refused !== null) {
+        return { app, ready: { url: null, status: null, evidence: `${before}not checked: ${refused}` }, unchecked: [`ready URL (${refused})`] };
       }
     }
     return { app, ready: { url: null, status: null, evidence: `${before}none of ${HEALTH_PATHS.join(', ')} answered 2xx` } };
@@ -199,7 +259,8 @@ async function reach({ origin, existingReady, session, confirmedRemote, proxyOpt
 // programmatic only: tests inject it, the CLI never does.
 export async function appFacts({ origin, existingReady = null, session, confirmedRemote, proxyOptions = {} }) {
   const notChecked = [];
-  const { app, ready } = await reach({ origin, existingReady, session, confirmedRemote, proxyOptions });
+  const { app, ready, unchecked = [] } = await reach({ origin, existingReady, session, confirmedRemote, proxyOptions });
+  notChecked.push(...unchecked);
   // Without an answering app nothing of it can be looked at: say so rather than report nothing.
   if (app.answers !== true) {
     notChecked.push('ready URL', 'pages', 'sign-in marker', 'API calls');
@@ -227,44 +288,118 @@ function names(dir) {
   }
 }
 
-// `KEY=value` lines (an optional `export`, quotes dropped, a trailing ` # comment` dropped).
+// The index of the quote that closes a value opened with `quote`, or -1. Inside "…" and `…` a
+// backslash escapes the next character; inside '…' nothing does.
+function closingQuote(text, quote) {
+  if (quote === "'") return text.indexOf(quote);
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === '\\') i += 1;
+    else if (text[i] === quote) return i;
+  }
+  return -1;
+}
+
+// `KEY=value` entries (an optional `export`): { key, value, extra? }. A value in quotes loses them
+// whether or not a ` # comment` follows, and may run over several lines; an unquoted one loses a
+// trailing ` # comment`. `extra` holds text that may be part of the value in another reading (what
+// follows a closing quote and is not a comment): it is only ever redacted, never emitted.
 function envEntries(text) {
   const entries = [];
-  for (const line of text.split(/\r?\n/)) {
-    const m = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(.*)$/);
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const m = lines[i].match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(.*)$/);
     if (!m) continue;
-    let value = m[2].trim();
-    const quoted = value.match(/^(['"])(.*)\1$/);
-    if (quoted) value = quoted[2];
-    else value = value.replace(/\s+#.*$/, '');
-    entries.push({ key: m[1], value });
+    const key = m[1];
+    const rest = m[2].trim();
+    const quote = ['"', "'", '`'].includes(rest[0]) ? rest[0] : null;
+    if (quote === null) {
+      entries.push({ key, value: rest.replace(/\s+#.*$/, '') });
+      continue;
+    }
+    // The closing quote: on this line, or on one of the next MAX_VALUE_LINES.
+    const body = [rest.slice(1)];
+    let end = closingQuote(body[0], quote);
+    let last = i;
+    while (end === -1 && last + 1 < lines.length && last - i < MAX_VALUE_LINES) {
+      last += 1;
+      body.push(lines[last]);
+      end = closingQuote(lines[last], quote);
+    }
+    if (end === -1) {
+      // never closed: the one line without its opening quote (the next lines are read as lines)
+      entries.push({ key, value: rest.slice(1) });
+      continue;
+    }
+    i = last;
+    const closing = body.pop();
+    const tail = closing.slice(end + 1).trim();
+    entries.push({ key, value: [...body, closing.slice(0, end)].join('\n'), extra: tail === '' || tail.startsWith('#') ? [] : [tail] });
   }
   return entries;
 }
 
-// Every string leaf of a JSON object as { key: 'a.b', value } (arrays are not walked).
+// Every string and number inside a JSON value, at any depth (iterative: a file can nest deeply).
+function leaves(value) {
+  const found = [];
+  const stack = [value];
+  while (stack.length) {
+    const v = stack.pop();
+    if (typeof v === 'string') found.push(v);
+    else if (typeof v === 'number' && Number.isFinite(v)) found.push(String(v));
+    else if (Array.isArray(v)) stack.push(...v);
+    else if (isPlainObject(v)) stack.push(...Object.values(v));
+  }
+  return found;
+}
+
+// Every key of a JSON object as { key: 'a.b', value, extra? }: `value` is the string a key holds
+// (else null). Key names are listed down to JSON_KEY_DEPTH objects and never inside an array; what
+// an array, a deeper object or a number holds is in `extra`, which is only ever redacted.
 function jsonEntries(value, prefix = '', depth = 0) {
-  if (!isPlainObject(value) || depth > 6) return [];
+  if (!isPlainObject(value)) return [];
   const entries = [];
   for (const [k, v] of Object.entries(value)) {
     const key = prefix === '' ? k : `${prefix}.${k}`;
     if (typeof v === 'string') entries.push({ key, value: v });
-    else if (isPlainObject(v)) entries.push(...jsonEntries(v, key, depth + 1));
-    else entries.push({ key, value: null });
+    else if (isPlainObject(v) && depth < JSON_KEY_DEPTH) entries.push(...jsonEntries(v, key, depth + 1));
+    else entries.push({ key, value: null, extra: leaves(v) });
   }
   return entries;
 }
 
 const URL_VALUE = /^[a-z][a-z0-9+.-]*:\/\//i;
 
-// The leading host characters of a bare value (a name, an IPv4 or an IPv6 address, up to a port or
-// a path), or null when it does not start like a host.
+// The userinfo of a URL or bare `user:pass@host` value (what precedes the last `@` of its
+// authority), or null.
+function userinfoOf(value) {
+  const authority = value.replace(URL_VALUE, '').split(/[/?#]/)[0];
+  const at = authority.lastIndexOf('@');
+  return at > 0 ? authority.slice(0, at) : null;
+}
+
+// True for a name shaped like a host: dot-separated labels of letters, digits and inner hyphens,
+// in one case (a mixed-case run is a token). A one-label name must also be short and mostly
+// letters. Honest limit: a lower-case token with a dot in it still passes.
+function hostShaped(name) {
+  if (name.length > 253) return false;
+  if (name !== name.toLowerCase() && name !== name.toUpperCase()) return false;
+  const labels = name.split('.');
+  if (!labels.every((l) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(l))) return false;
+  if (labels.length > 1) return true;
+  return name.length <= MAX_BARE_LABEL && (name.match(/[0-9]/g) || []).length <= MAX_BARE_LABEL_DIGITS;
+}
+
+// The host of a bare value: what follows its last `@` (userinfo is never emitted), when that is an
+// IPv6 address or a host-shaped name that ends the value or is followed by `:<port>` or a path.
+// null for anything else.
 function leadingHost(value) {
-  const bracketed = value.match(/^\[[0-9a-f:.]+\]/i);
+  const info = userinfoOf(value);
+  const rest = info === null ? value : value.slice(info.length + 1);
+  const bracketed = rest.match(/^\[[0-9a-f:.]+\]/i);
   if (bracketed) return bracketed[0];
-  if (/^[0-9a-f]*(?::[0-9a-f]*){2,}$/i.test(value)) return value; // a bare IPv6 address
-  const m = value.match(/^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,252}[A-Za-z0-9])?(?=$|[:/])/);
-  return m ? m[0] : null;
+  if (/^(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}$/i.test(rest)) return rest; // a bare IPv6 address
+  const m = rest.match(/^([A-Za-z0-9](?:[A-Za-z0-9.-]{0,252}[A-Za-z0-9])?)(?:$|\/|:[0-9]{1,5}(?:$|\/))/);
+  return m && hostShaped(m[1]) ? m[1] : null;
 }
 
 // The host each host-named key gives: { key, host } (the value itself is never kept).
@@ -286,6 +421,34 @@ function hostsOf(entries) {
   return hosts.filter((h) => h.host !== '');
 }
 
+const percentDecoded = (text) => {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+};
+// "…" escapes resolved: \n, \r, \t, and any other escaped character as itself.
+const unescaped = (text) => text.replace(/\\(.)/g, (_, c) => ({ n: '\n', r: '\r', t: '\t' }[c] || c));
+
+// secretForms(value) → every form of a value a report could quote: the value, its backslash
+// escapes resolved, each line of a multi-line value, and the userinfo of a URL or `user:pass@host`
+// value (the pair, the name, the password; as written and percent-decoded).
+export function secretForms(value) {
+  const forms = new Set([value]);
+  if (value.includes('\\')) forms.add(unescaped(value));
+  for (const form of [...forms]) {
+    if (/[\r\n]/.test(form)) for (const line of form.split(/\r?\n/)) forms.add(line.trim());
+  }
+  const info = userinfoOf(value);
+  if (info !== null) {
+    const colon = info.indexOf(':');
+    const parts = colon === -1 ? [info] : [info, info.slice(0, colon), info.slice(colon + 1)];
+    for (const part of parts) forms.add(part).add(percentDecoded(part));
+  }
+  return [...forms];
+}
+
 // True when `value` is nothing but a scheme, `host` and a port: it then says no more than the host.
 function onlyHost(value, host) {
   const rest = value.replace(URL_VALUE, '');
@@ -297,17 +460,31 @@ function onlyHost(value, host) {
   return false;
 }
 
+// True when `value` is a URL holding nothing but a scheme, a host and a port.
+function originOnly(value) {
+  if (!URL_VALUE.test(value) || value.includes('@')) return false;
+  try {
+    const u = new URL(value);
+    return (u.pathname === '' || u.pathname === '/') && u.search === '' && u.hash === '';
+  } catch {
+    return false;
+  }
+}
+
 // envFacts(root) → { facts, values }. `facts` is what a scan emits: { files: [{ file, keys }],
-// hosts, remote_data_hosts, skipped, evidence }. `values` is every value of SECRET_MIN_LENGTH or
-// more characters that is not an emitted host — for redaction only, never written anywhere.
+// hosts, remote_data_hosts, skipped, evidence }. `values` is every form (secretForms) of every
+// value that has SECRET_MIN_LENGTH or more characters and is not an emitted host — for redaction
+// only, never written anywhere (a form that is only an origin is left out). A link is a candidate too, so that it is counted as skipped
+// (smallFile never follows one) rather than passed over in silence.
 export function envFacts(root) {
   const candidates = [];
+  const fileOrLink = (entry) => entry.isFile() || entry.isSymbolicLink();
   for (const entry of names(root)) {
-    if (entry.isFile() && ENV_FILE.test(entry.name)) candidates.push({ rel: entry.name, kind: 'env' });
+    if (fileOrLink(entry) && ENV_FILE.test(entry.name)) candidates.push({ rel: entry.name, kind: 'env' });
     if (entry.isDirectory() && !SKIP_DIRS.includes(entry.name)) {
       for (const sub of names(path.join(root, entry.name))) {
-        if (sub.isFile() && ENV_FILE.test(sub.name)) candidates.push({ rel: path.join(entry.name, sub.name), kind: 'env' });
-        if (entry.name === CONFIG_DIR && sub.isFile() && sub.name.endsWith('.json')) candidates.push({ rel: path.join(entry.name, sub.name), kind: 'json' });
+        if (fileOrLink(sub) && ENV_FILE.test(sub.name)) candidates.push({ rel: path.join(entry.name, sub.name), kind: 'env' });
+        if (entry.name === CONFIG_DIR && fileOrLink(sub) && sub.name.endsWith('.json')) candidates.push({ rel: path.join(entry.name, sub.name), kind: 'json' });
       }
     }
   }
@@ -317,20 +494,27 @@ export function envFacts(root) {
   const hosts = [];
   const remoteDataHosts = [];
   const values = new Set();
-  let skipped = 0;
+  // A form that is only an origin (scheme, host, port) is no secret, and redacting it would cut
+  // every URL of the app the scout reports (a sign-in marker's included).
+  const keep = (value) => {
+    for (const form of secretForms(value)) if (form.length >= SECRET_MIN_LENGTH && !originOnly(form)) values.add(form);
+  };
+  const skippedFiles = [];
   for (const { rel, kind } of candidates) {
     const text = smallFile(path.join(root, rel));
     let entries = null;
     if (text !== null && kind === 'env') entries = envEntries(text);
     if (text !== null && kind === 'json') {
       try {
-        entries = jsonEntries(JSON.parse(text));
+        const parsed = JSON.parse(text);
+        entries = jsonEntries(parsed);
+        if (!isPlainObject(parsed)) for (const leaf of leaves(parsed)) keep(leaf); // a file that is an array
       } catch {
         entries = null; // the parse error can quote the file: nothing of it is kept
       }
     }
     if (entries === null) {
-      skipped += 1;
+      skippedFiles.push(rel);
       continue;
     }
     files.push({ file: rel, keys: entries.map((e) => e.key) });
@@ -339,15 +523,22 @@ export function envFacts(root) {
     for (const { key, host } of found) {
       if (DATA_KEY.test(key) && !isLocalHost(host)) remoteDataHosts.push({ key, host });
     }
-    for (const { key, value } of entries) {
-      if (typeof value !== 'string' || value.length < SECRET_MIN_LENGTH) continue;
+    for (const { key, value, extra = [] } of entries) {
+      for (const text of extra) keep(text);
+      if (typeof value !== 'string') continue;
       if (found.some((h) => h.key === key && onlyHost(value, h.host))) continue;
-      values.add(value);
+      keep(value);
     }
   }
-  const evidence = files.length
-    ? `read ${files.map((f) => f.file).join(', ')}: key names and hosts only, no value`
-    : 'no .env, .env.* or config/*.json file at the repo root or one directory below';
+  // An emitted host is already in the findings: redacting it would only cut the scout's own lines.
+  for (const { host } of hosts) values.delete(host);
+  const skipped = skippedFiles.length;
+  const skippedNote = skipped
+    ? `; not read (a link, over ${MAX_FACT_FILE_BYTES} bytes, or not readable as an env or JSON file), so its values are not known and not redacted: ${skippedFiles.join(', ')}`
+    : '';
+  let evidence = 'no .env, .env.* or config/*.json file at the repo root or one directory below';
+  if (files.length) evidence = `read ${files.map((f) => f.file).join(', ')}: key names and hosts only, no value${skippedNote}`;
+  else if (skipped) evidence = `no env or config file was read${skippedNote}`;
   return {
     facts: { files, hosts, remote_data_hosts: remoteDataHosts, skipped, evidence },
     values: [...values],

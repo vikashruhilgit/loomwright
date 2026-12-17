@@ -11,7 +11,10 @@
 #   1. no-browser arms (always run) against the fixture app (tests/fixtures/app-server.mjs) and the
 #      zero-connection recorder U (servers.mjs): first run, apply, the checkup, the questions, the
 #      refusals, a remote origin, past runs, and what is never written. `setup snapshot` runs here
-#      with a STUB Playwright whose chromium.launch only records the call (then throws).
+#      with a STUB Playwright whose chromium.launch only records the call (then throws). Also: every
+#      answer is remembered by the next setup, each form an env value can be quoted in is redacted,
+#      an existing ready.url on another origin is never "answered" by the guard, and the scout can
+#      open an origin the scan probed.
 #   2. one arm through the scan's own module with an injected lookup and dial (programmatic only),
 #      so a "remote" origin's requests land on the recorder: none before it is confirmed.
 #   3. a real-Chromium arm (Playwright from tests/lib/playwright-cache.sh): under `setup snapshot` a
@@ -322,7 +325,7 @@ out="$(cd "$REPO" && bash "$CLI" env check 2>&1)"; rc=$?
 { [ "$rc" -eq 0 ] && grep -qF 'env check: ok' <<<"$out"; } && ok "selvedge env check passes on the written file" || ko "env check after apply: rc=$rc out='${out:0:300}'"
 grep -qxF '.selvedge/' "$REPO/.gitignore" 2>/dev/null && ok "after apply, .gitignore ignores .selvedge/" || ko ".gitignore has no .selvedge/ line"
 check "profile.json holds the planner hints (pages, what each shows, API calls, the sign-in page and marker)" \
-  'const p = prof(); Object.keys(p).join() === "schema_version,generated_at,origin,pages,api_calls,sign_in" && p.schema_version === 1 && p.origin === E.AURL && p.pages.length === 3 && p.pages[1].shows === "count" && p.api_calls[0].method === "POST" && p.sign_in.page === "/login" && p.sign_in.marker.locator.testid === "signed-in-as"'
+  'const p = prof(); Object.keys(p).join() === "schema_version,generated_at,origin,pages,api_calls,sign_in,declined" && p.declined.length === 0 && p.schema_version === 1 && p.origin === E.AURL && p.pages.length === 3 && p.pages[1].shows === "count" && p.api_calls[0].method === "POST" && p.sign_in.page === "/login" && p.sign_in.marker.locator.testid === "signed-in-as"'
 check "profile.json is rebuilt whole: a stale key and a stale page of the old file are gone" \
   'const p = prof(); !("stale" in p) && !JSON.stringify(p).includes("/old") && o("apply.out").includes("not kept from the old file: stale")'
 [ "$RUNS_BEFORE" = "$(fp "$REPO/.selvedge/runs"; cksum < "$REPO/.selvedge/runs.jsonl")" ] \
@@ -391,11 +394,14 @@ check "setup answer records the one answer in answers.json" 'rc("answer") === 0 
 sv apply-unshown apply "$S" --yes
 check "apply before the summary was shown for the new answer: exit 2, nothing written" 'rc("apply-unshown") === 2 && o("apply-unshown.err").includes("run `selvedge setup propose") && !has(E.REPO + "/selvedge.json")'
 sv propose propose "$S"
-check "after the answer the only open question is write, and the summary shows the answer given" 'ids() === "write" && /Answers given\n  data_disposable: yes\n/.test(o("propose.out")) && !("read_only" in P().config)'
+check "after the answer the only open question is write, and the summary shows the answer given" 'ids() === "write" && /Answers given\n  data_disposable: yes\n/.test(o("propose.out")) && P().config.read_only === false'
 sv apply apply "$S" --yes
 out="$(cd "$REPO" && bash "$CLI" env check 2>&1)"; rc=$?
-check "the data is disposable: the new selvedge.json has no read_only key" 'rc("apply") === 0 && !("read_only" in cfg()) && cfg().ready.url === E.AURL + "/health"'
+check "the data is disposable: the new selvedge.json says read_only false, so the answer is remembered" 'rc("apply") === 0 && cfg().read_only === false && cfg().ready.url === E.AURL + "/health"'
 { [ "$rc" -eq 0 ] && grep -qF 'env check: ok' <<<"$out"; } && ok "env check passes on that file too" || ko "env check (disposable): rc=$rc out='${out:0:300}'"
+scout disposable-again --
+check "the next setup with nothing changed proposes no edit and asks only write (data_disposable is not asked again)" \
+  'P().mode === "edit" && P().edits.length === 0 && ids() === "write" && o("propose.out").trimEnd().endsWith("setup: needs_owner (1 questions)")'
 
 # ---- repo C: an existing setting the scan does not contradict --------------------------------------
 echo "-- a setting the existing selvedge.json already sets is not asked about"
@@ -448,7 +454,9 @@ newrepo repo-f
 printf '{"schema_version":1,"origins":["%s"],"allow_remote":true,"allow_remote_mutation":true,"read_only":true}\n' "$REMOTE" > "$REPO/selvedge.json"
 scout listed --
 check "it counts as confirmed: no confirm_remote_origin question, the scan went through the guard, nothing is edited" \
-  'const f = F(); ids() === "write" && f.app.answers === false && f.app.evidence.includes("the guard refused") && P().edits.length === 0 && P().config.allow_remote_mutation === true'
+  'const f = F(); ids() === "write" && f.app.answers === null && f.app.evidence.includes("the guard refused") && P().edits.length === 0 && P().config.allow_remote_mutation === true'
+check "a guard refusal is not the app's answer: the summary says the app was not checked, never that it does not answer" \
+  'const t = o("propose.out"); t.includes("app: not checked") && !t.includes("does not answer") && F().not_checked.includes("ready URL")'
 
 echo "-- a remote origin the user refuses is no origin; a report that cannot be read is left out, and said"
 newrepo repo-j
@@ -517,6 +525,147 @@ export REMOTE_OUT="$out"
 check "not confirmed: the recording server sees no connection at all" 'const r = JSON.parse(E.REMOTE_OUT); r.seenBefore === 0 && r.no[0] === null && r.no[1] === 4'
 check "confirmed: only GET requests reach it (the root, then the health paths in order until one answers)" \
   'const r = JSON.parse(E.REMOTE_OUT); r.yes[0] === true && r.yes[1] === true && r.yes[2] === 0 && r.methods === "GET" && r.paths === "/,/health"'
+
+echo "-- the answers that set nothing (ready none, sign-in skip) are remembered too"
+newrepo repo-k "$A"
+scout decline STUB_REPORT="$TMP/fx/report-no-marker.json" --
+check "control: the data, the ready URL and the sign-in text are asked" 'ids() === "data_disposable,ready,sign_in_check,write"'
+sv d1 answer "$S" ready none
+sv d2 answer "$S" sign_in_check skip
+sv d3 answer "$S" data_disposable yes
+sv propose propose "$S"
+sv apply apply "$S" --yes
+check "apply writes no ready and no auth, and profile.json's declined list names the two questions" \
+  'const c = cfg(); rc("apply") === 0 && !("ready" in c) && !("auth" in c) && c.read_only === false && prof().declined.join() === "ready,sign_in_check"'
+scout decline-again STUB_REPORT="$TMP/fx/report-no-marker.json" --
+check "the next setup with nothing changed: no edit, the only open question is write, no answer of this session" \
+  'const p = P(); p.mode === "edit" && p.edits.length === 0 && ids() === "write" && Object.keys(p.answers).length === 0 && JSON.stringify(p.remembered) === JSON.stringify({ ready: "none", sign_in_check: "skip" })'
+check "the summary says which answers were kept from the last setup" \
+  'const t = o("propose.out"); t.includes("  ready: none (kept from the last setup") && t.includes("  sign_in_check: skip (kept from the last setup")'
+sv apply apply "$S" --yes
+check "the rebuilt profile.json still carries the declined list" 'rc("apply") === 0 && prof().declined.join() === "ready,sign_in_check"'
+sv re-answer answer "$S" ready "$AURL/cart"
+sv propose propose "$S"
+check "a new answer replaces a remembered one: the ready URL is an edit, and ready leaves the declined list" \
+  'const p = P(); p.edits.map((e) => e.key).join() === "ready.url,ready.status" && p.profile.declined.join() === "sign_in_check" && !("ready" in p.remembered)'
+
+echo "-- every form an env value can be quoted in is redacted from the report"
+newrepo repo-m "$A"
+Q1="sk-live-QUOTED-abcdef123456"; Q2="sq-single-QUOTED-9988776655"; ML="mlineSECRETrow2BBBB"
+AR1="arrSECRET-in-array-1122"; AR2="arrSECRET-nested-3344"; UPW="urlPASSword-4455"; BPW="barePASSword-7788"; BUSER="redisuser"
+OPAQUE="sk-opaque-SERVER-token-5566"; LINKED="linkedSECRET-outside-6677"
+export Q1 Q2 ML AR1 AR2 UPW BPW BUSER OPAQUE LINKED
+cat > "$REPO/.env" <<EOF
+API_TOKEN="$Q1" # prod key
+SINGLE_TOKEN='$Q2' # a note
+PRIVATE_KEY="-----BEGIN FIXTURE KEY-----
+mlineSECRETrow1AAAA
+$ML
+-----END FIXTURE KEY-----"
+AFTER_KEY=plain
+DATABASE_URL=postgres://dbuser:$UPW@zqb.example.internal:5432/app
+REDIS_ADDR=$BUSER:$BPW@zqc.example.internal:6379
+AUTH_SERVER=$OPAQUE
+EOF
+mkdir -p "$REPO/config" "$REPO/web"
+printf '{"tokens":["%s",{"deep":["%s"]}],"name":"fixture","allowed":["%s"]}\n' "$AR1" "$AR2" "$AURL" > "$REPO/config/keys.json"
+printf 'LINKED_TOKEN=%s\n' "$LINKED" > "$TMP/fx/outside.env"
+ln -s "$TMP/fx/outside.env" "$REPO/web/.env"
+cat > "$TMP/fx/report-forms.json" <<EOF
+{
+  "pages": [
+    {"path": "/a", "shows": "other", "evidence": "double-quoted with a comment: $Q1 end"},
+    {"path": "/b", "shows": "other", "evidence": "single-quoted with a comment: $Q2 end"},
+    {"path": "/c", "shows": "other", "evidence": "one line of a multi-line value: $ML end"},
+    {"path": "/d", "shows": "other", "evidence": "array values: $AR1 and $AR2 end"},
+    {"path": "/e", "shows": "other", "evidence": "the URL password: $UPW end"},
+    {"path": "/f", "shows": "other", "evidence": "bare userinfo: $BUSER and $BPW end"},
+    {"path": "/g", "shows": "other", "evidence": "the host zqb.example.internal is shown"}
+  ],
+  "sign_in": {"page": "/login", "marker": {"url": "$AURL/account", "locator": {"testid": "signed-in-as"}}, "evidence": "/login posts to /account"}
+}
+EOF
+scout forms STUB_REPORT="$TMP/fx/report-forms.json" --
+# gone <label> <value> — the value is in no output of this arm and not in the session's proposal
+gone() {
+  export GONE="$2"
+  check "$1" '!T(E.S + "/proposal.json").includes(E.GONE) && !o("propose.out").includes(E.GONE) && !o("scan.out").includes(E.GONE) && !T(E.S + "/findings.json").includes(E.GONE)'
+}
+check "control: the report was read (seven pages, each evidence still ends with end or shown)" 'P().profile.pages.length === 7 && P().profile.pages[0].evidence === "double-quoted with a comment: [redacted] end"'
+gone "a double-quoted value followed by a comment is redacted" "$Q1"
+gone "a single-quoted value followed by a comment is redacted" "$Q2"
+gone "a line of a multi-line quoted value is redacted" "$ML"
+gone "a string inside an array of config/*.json is redacted" "$AR1"
+gone "a string nested deeper inside that array is redacted" "$AR2"
+gone "the password inside a URL value is redacted on its own" "$UPW"
+gone "the password of a bare user:pass@host value is redacted" "$BPW"
+check "the user name of a bare user:pass@host value is redacted, and is never the host" \
+  '!T(E.S + "/proposal.json").includes(E.BUSER) && !F().env.hosts.some((h) => h.host === E.BUSER)'
+gone "an opaque value under a key ending in SERVER is not emitted as a host" "$OPAQUE"
+check "the hosts are the host parts only: after the last @, and nothing for the opaque value" \
+  'F().env.hosts.map((x) => x.key + "=" + x.host).join() === "DATABASE_URL=zqb.example.internal,REDIS_ADDR=zqc.example.internal" && F().env.remote_data_hosts.map((x) => x.key).join() === "DATABASE_URL,REDIS_ADDR"'
+check "the lines of a multi-line value are not read as keys, and the key after it is" \
+  'F().env.files[0].keys.join() === "API_TOKEN,SINGLE_TOKEN,PRIVATE_KEY,AFTER_KEY,DATABASE_URL,REDIS_ADDR,AUTH_SERVER" && F().env.files[1].keys.join() === "tokens,name,allowed"'
+check "a symlinked env file is not read: it is counted as skipped and the evidence names it and says its values are not redacted" \
+  'const e = F().env; e.skipped === 1 && !e.files.some((f) => f.file === "web/.env") && e.evidence.includes("web/.env") && e.evidence.includes("not redacted") && !JSON.stringify(e).includes("LINKED_TOKEN")'
+check "an emitted host and the scout's own URLs are not cut by the redaction (the app's origin is a string of a config array)" \
+  'const p = P(); p.profile.pages[6].evidence === "the host zqb.example.internal is shown" && p.config.auth.signed_in_check.url === E.AURL + "/account"'
+sv r1 answer "$S" ready none
+sv propose propose "$S"
+sv apply apply "$S" --yes
+export FORMS="$Q1 $Q2 $ML $AR1 $AR2 $UPW $BPW $OPAQUE"
+check "after apply, selvedge.json and profile.json hold none of them" \
+  'rc("apply") === 0 && E.FORMS.split(" ").every((x) => !T(E.REPO + "/selvedge.json").includes(x) && !T(E.REPO + "/.selvedge/profile.json").includes(x)) && T(E.REPO + "/.selvedge/profile.json").includes("[redacted]")'
+out="$(node --input-type=module -e "
+import { pathToFileURL } from 'node:url';
+const S = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/setup-scan.mjs').href);
+console.log(JSON.stringify(S.secretForms('amqp://us%40er:p%2Fw@h/x').sort()));" 2>&1)"
+[ "$out" = '["amqp://us%40er:p%2Fw@h/x","p%2Fw","p/w","us%40er","us%40er:p%2Fw","us@er","us@er:p/w"]' ] \
+  && ok "secretForms gives a URL's userinfo as written and percent-decoded" || ko "secretForms: $out"
+
+echo "-- an existing ready.url on another origin than the scanned one is never answered by the guard"
+newrepo repo-n
+printf '{"schema_version":1,"origins":["%s"],"read_only":true,"ready":{"url":"%s/cart"}}\n' "$AURL" "$AURL" > "$REPO/selvedge.json"
+scout two-origins -- --origin "$UURL"
+check "scan --origin B with a working ready.url on A: the GET reaches A, the URL is kept with its real answer" \
+  'const f = F(); f.origin.value === E.UURL && f.app.answers === true && f.ready.url === E.AURL + "/cart" && f.ready.status === 200 && f.ready.evidence === "the existing ready.url answered 200" && !JSON.stringify(f).includes("403")'
+check "the only edit adds origin B; ready.url is not moved and nothing is asked but write" \
+  'P().edits.map((e) => e.key).join() === "origins" && P().config.ready.url === E.AURL + "/cart" && ids() === "write"'
+newrepo repo-o
+printf '{"schema_version":1,"origins":["%s","%s"],"allow_remote":true,"read_only":true,"ready":{"url":"%s/health"}}\n' "$AURL" "$REMOTE" "$REMOTE" > "$REPO/selvedge.json"
+scout ready-refused --
+check "a ready.url the guard refuses is not checked: no status is reported for it, and it is listed under not_checked" \
+  'const f = F(); f.app.answers === true && f.ready.kept === true && f.ready.url === null && f.ready.status === null && f.ready.evidence.includes("the guard refused") && !f.ready.evidence.includes("answered") && f.not_checked.some((n) => n.startsWith("the existing ready.url (the guard refused"))'
+check "the refused ready.url stays as it is: no edit, no ready question, and the summary lists it under Could not check" \
+  'P().edits.length === 0 && ids() === "write" && P().config.ready.url === E.REMOTE + "/health" && /Could not check\n  - the existing ready\.url \(the guard refused/.test(o("propose.out"))'
+newrepo repo-p
+printf '{"schema_version":1,"origins":["%s","http://localhost:1"],"read_only":true,"ready":{"url":"http://localhost:1/health"}}\n' "$AURL" > "$REPO/selvedge.json"
+scout ready-elsewhere --
+check "a ready.url on another origin that gives no answer is not checked either (that app was not shown to run), and stays" \
+  'const f = F(); f.ready.kept === true && f.ready.evidence.includes("another origin") && P().edits.length === 0 && ids() === "write"'
+
+echo "-- the scout can open a confirmed remote origin the scan was given, beside the file's own"
+newrepo repo-q
+printf '{"schema_version":1,"origins":["%s"],"read_only":true}\n' "$AURL" > "$REPO/selvedge.json"
+: > "$STUB_LOG"
+scout add-remote "$STUBENV" STUB_SNAPSHOT_URL="$REMOTE/" -- --origin "$REMOTE"
+check "not confirmed: setup snapshot refuses it and launches nothing" 'rc("snapshot") === 2 && o("snapshot.err").includes("remote and not confirmed")'
+n0="$(launches)"
+sv answer answer "$S" confirm_remote_origin "$REMOTE"
+(cd "$REPO" && env "$STUBENV" bash "$CLI" setup snapshot "$REMOTE/" --session "$S" >"$O/snapshot.out" 2>"$O/snapshot.err"); echo $? >"$O/snapshot.rc"
+export N0="$n0" N1="$(launches)"
+check "confirmed: setup snapshot reaches the launch for the new origin (never BLOCKED host_not_allowed), and for the file's own origin as before" \
+  'E.N0 === "0" && E.N1 === "1" && !o("snapshot.out").includes("host_not_allowed") && JSON.parse(T(E.S + "/snapshots.jsonl").trim().split("\n").pop()).origin === E.REMOTE'
+out="$(node --input-type=module -e "
+import { pathToFileURL } from 'node:url';
+const S = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/setup.mjs').href);
+const session = { dir: process.env.S, findings: { root: process.env.REPO, origin: { value: process.env.REMOTE } }, current: { origins: [process.env.AURL] } };
+const yes = S.scoutConfig(session).config;
+const no = S.scoutConfig({ ...session, findings: { ...session.findings, origin: { value: 'http://10.255.255.2:8080' } } }).config;
+console.log(JSON.stringify([yes.origins.join(), yes.allow_remote, yes.allow_remote_mutation, yes.read_only, no.origins.join(), no.allow_remote, no.read_only]));" 2>&1)"
+[ "$out" = "[\"$AURL,$REMOTE\",true,false,true,\"$AURL\",false,true]" ] \
+  && ok "the scout's config: the file's origins plus the confirmed one (allow_remote true, never mutated, read_only true); an unconfirmed one is left out" \
+  || ko "scoutConfig with a new remote origin: $out"
 
 echo "-- past runs: a pattern seen once is not a suggestion"
 ONCE="$TMP/once"; mkdir -p "$ONCE/.selvedge/runs/$R1"

@@ -450,12 +450,20 @@ words on stderr, nothing written.
   health paths `env init` tries, one GET each through the guard proxy); the env and config facts;
   suggestions from past runs; and `not_checked`, what it could not check. With the app not running
   the repo-only facts are still there, and `not_checked` lists the ready URL, the pages, the
-  sign-in marker and the API calls.
+  sign-in marker and the API calls. A reply the guard itself gave is never reported as the app's
+  answer: a refused origin is "not checked", and an existing `ready.url` the guard refuses, or one
+  on another origin than the scanned one that gives no answer, is listed under `not_checked` and
+  stays as it is (an existing `ready.url` on another listed origin is tried on that origin when it
+  is local or confirmed).
 - **Env and config files.** `scan` reads `.env` and `.env.*` at the repo root and one directory
   below (never under `node_modules` or `.git`) and top-level `config/*.json`, and emits **key names
   only**, plus a host for a key whose name says it holds one (it ends in `HOST`, `URL` or another
   of `HOST_SUFFIXES` in `lib/setup-scan.mjs`): for a URL value only its hostname, never userinfo,
-  path or query. No password, token or key value reaches any output or file. A host that is not
+  path or query; for a bare value only what follows its last `@`, and only when that is shaped
+  like a host (an address, a dotted name, or a short one-word name in one case; an opaque value is
+  left out). `scan` itself emits no password, token or key value. A file that is a symlink, over
+  256 KiB or not readable as its kind is not read: it is counted in `skipped` and named in the
+  evidence. A host that is not
   local under a key naming a data store (`DB_HOST`, `DATABASE_URL`, `REDIS_URL`, …: `DATA_KEY` in
   the same file) is the stated reason for proposing `"read_only": true`.
 - **Past runs.** `scan` reads `.selvedge/runs.jsonl` and the run folders it names (`verdict.json`,
@@ -466,8 +474,8 @@ words on stderr, nothing written.
   (`wait_response`)"). A suggestion is text: no `setup` command, `apply` included, changes a byte
   under `.selvedge/runs/` or of `runs.jsonl`.
 - **`snapshot`** is [`selvedge snapshot`](#snapshot) under a config built in memory: the existing
-  `selvedge.json`'s origins when that file is valid, else the one origin of the findings, always
-  with `"read_only": true` and no hooks. So every page goes through the browser guard and only
+  `selvedge.json`'s origins when that file is valid, plus the origin the scan worked on when it is
+  local or confirmed, always with `"read_only": true` and no hooks. So every page goes through the browser guard and only
   GET, HEAD and OPTIONS reach the app; a request the guard refused is still listed in `requests`
   with its method and path. Each call is one line of `<session>/snapshots.jsonl` and counts against
   `SELVEDGE_SNAPSHOT_BUDGET`.
@@ -495,7 +503,20 @@ words on stderr, nothing written.
   matches is neither listed nor asked about), Proposed hooks, the planner hints, Suggestions from
   past runs, Answers given, Open questions. Before any of the report is printed or written, every
   env-file value of 8 or more characters (`SECRET_MIN_LENGTH`) that is not an emitted host is replaced in it by
-  `[redacted]`.
+  `[redacted]`, in each form a report could quote it in: a quoted value without its quotes
+  (whether or not a comment follows), each line of a multi-line quoted value, a value with its
+  backslash escapes resolved, the user name and the password of a URL or `user:pass@host` value on
+  their own (as written and percent-decoded), and every string or number in a `config/*.json`
+  file, inside arrays and at any depth. A value that is only an origin (scheme, host, port) is
+  left as it is, so the app's own URLs stay whole. Honest limit: a value shorter than 8 characters, a value
+  the page shows transformed, and the values of a file `scan` could not read (named in the env
+  evidence) are not redacted.
+- **Answers are remembered.** A later `setup` with nothing changed proposes no edit and asks only
+  `write`. An answered origin, ready URL or sign-in text is a setting of `selvedge.json`;
+  `data_disposable` is written as an explicit `"read_only"` (`false` for yes, `true` for no); and
+  the two answers that set nothing, `ready` = `none` and `sign_in_check` = `skip`, are kept in
+  `.selvedge/profile.json`'s `declined` list, which the next `propose` reads back and shows under
+  Answers given as "kept from the last setup". Delete `.selvedge/profile.json` to be asked again.
 - **`apply <session> --yes`** is the only command that writes in the repo. It is refused (exit 2,
   nothing written) without `--yes`, with a setting question still open, when `proposal.json` is
   not the summary of the current findings and answers (run `propose` again after the last
@@ -503,16 +524,17 @@ words on stderr, nothing written.
   is not valid. Then it adds the `.selvedge/` ignore line as `env init` does (that notice keeps its
   `selvedge env:` prefix), writes `selvedge.json` (a new file is created exclusively; an existing
   one is replaced whole-or-not-at-all with only the shown edits, every other key as it was) and
-  rebuilds `.selvedge/profile.json` whole, never merged with an older one.
+  rebuilds `.selvedge/profile.json` whole, never merged with an older one (only the `declined`
+  list of the older one is read back, see "Answers are remembered" above).
 - **What goes where.** `selvedge.json` gets only the safety settings: `origins`, `allow_remote`,
   `allow_remote_mutation`, `read_only`, `ready` and `auth.signed_in_check`; a new file gets
-  `"read_only": true` unless you answered that the data is disposable, and it passes
-  `selvedge env check`. Hooks the scout proposes are printed as text under "Proposed hooks" and
+  `"read_only": true`, or `"read_only": false` when you answered that the data is disposable, and
+  it passes `selvedge env check`. Hooks the scout proposes are printed as text under "Proposed hooks" and
   never written: adding and approving one stays with you and `selvedge env approve`.
   `.selvedge/profile.json` holds the planner hints and is never committed (`.selvedge/` is
   ignored): `{schema_version, generated_at, origin, pages: [{path, shows, evidence}], api_calls:
-  [{method, path, after}], sign_in: null | {page, marker}}`, `shows` one of `list`, `count`,
-  `form`, `detail`, `other`. [`selvedge plan`](#plan-commands) hands it to its planner.
+  [{method, path, after}], sign_in: null | {page, marker}, declined: [question id]}`, `shows` one
+  of `list`, `count`, `form`, `detail`, `other`. [`selvedge plan`](#plan-commands) hands it to its planner.
 
 ## `criteria` commands
 
