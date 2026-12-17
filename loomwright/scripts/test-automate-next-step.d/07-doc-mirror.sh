@@ -11,9 +11,16 @@ docdos="$(grep -E '^\| `[a-z]+` \| ' "$DOC" | sed -n 's/^| `\([a-z]*\)` | .*/\1/
 # the spawn's `what` values (automate-speed/09 added "launch pad phase"): the driver's emitters vs the doc's spawn row
 whats="$(grep -oE 'what: "[^"]+"' "$DRIVER" | sed 's/^what: //' | tr -d '"' | env LC_ALL=C sort -u | tr '\n' '|')"
 docwhats="$(grep -E '^\| `spawn` \| ' "$DOC" | grep -oE '`"[^"`]+"`' | tr -d '`"' | env LC_ALL=C sort -u | tr '\n' '|')"
-[ "$whats" = "/autonomous run|base re-pass|fix-now re-drain|launch pad phase|owned drain|push retry|settle re-drain|validation run|" ] && [ "$docwhats" = "$whats" ] \
-  && ok "D: the spawn's what values (/autonomous run | base re-pass | fix-now re-drain | launch pad phase | owned drain | push retry | settle re-drain | validation run) — emitter and doc agree" \
+[ "$whats" = "/autonomous run|base re-pass|fix-now re-drain|lane catch-up|launch pad phase|owned drain|push retry|settle re-drain|validation run|" ] && [ "$docwhats" = "$whats" ] \
+  && ok "D: the spawn's what values (/autonomous run | base re-pass | fix-now re-drain | lane catch-up | launch pad phase | owned drain | push retry | settle re-drain | validation run) — emitter and doc agree" \
   || no "D: what values: driver '$whats' vs doc '$docwhats'"
+# the spawn row's last column (what each spawn reports back) names every `what` the driver emits, so a new spawn
+# cannot ship with its report shape undocumented there
+reportwhats="$(grep -E '^\| `spawn` \| ' "$DOC" | awk -F' \\| ' '{ print $NF }' | awk -F'`' '{ for (i = 2; i <= NF; i += 2) print $i }' \
+  | while IFS= read -r w; do case "|$whats" in *"|$w|"*) printf '%s\n' "$w" ;; esac; done | env LC_ALL=C sort -u | tr '\n' '|')"
+[ -n "$whats" ] && [ "$reportwhats" = "$whats" ] \
+  && ok "D: the spawn row's report column names every what value" \
+  || no "D: report column: driver '$whats' vs the column's '$reportwhats'"
 # the coordinator_model closed list: the driver's NS_CM_VALUES vs the schema doc's restatement beside the key
 cmv="$(awk "/^NS_CM_VALUES='/{f=1; sub(/^NS_CM_VALUES='/, \"\")} f{ l = \$0; e = sub(/'\$/, \"\", l); print l; if (e) exit }" "$DRIVER" | env LC_ALL=C sort | tr '\n' ' ')"
 doccmv="$(grep -F 'coordinator_model values (closed):' "$DOC" | grep -oE '`(session|claude-[a-z0-9-]+)`' | tr -d '`' | env LC_ALL=C sort -u | tr '\n' ' ')"

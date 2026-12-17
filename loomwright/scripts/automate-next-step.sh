@@ -253,7 +253,11 @@
 #   learning-emit `automate-helpers.sh learning-emit` (always exit 0, never a decision), then GATE
 #   gate        entry: the drain report ⇒ ESCALATED ⇒ dismissed (decide-then-park), else validation
 #   validation  `validation-gate`; none/ok/waived ⇒ the mode's gate; unrun ⇒ AUT-WAIVE ask
-#               (interactive, a V<n> step) or the escalated park (validation_unrun)
+#               (interactive, a V<n> step) or the escalated park (validation_unrun). In a lane, after the
+#               head re-read: the lane catch-up (`lane-catchup`): current ⇒ the READY park; behind ⇒ the base
+#               re-pass route (the driver's merge, push, the drain's next round); conflict / red ⇒ ONE `lane
+#               catch-up` fix-round spawn per pick, then the escalated park (other); unknown ⇒ escalated
+#   catchup-result the fix round's `{"lane_catchup": {"verdict": "FAIL", …}}` ⇒ its line, the escalated park
 #   gate-eval   `--auto-merge`: writes the six-key ctx, calls `automate-helpers.sh gate-eval` — the one
 #               merge executor; this script never merges anything itself
 #   dismissed   `dismissed-drafts` (+ its summary line); after a MERGE also the pending record
@@ -324,6 +328,8 @@
 #   NEXT_STEP_NOTIFY_CMD  <kind> <rf> <message>     default: awaiting_merge / escalated ⇒ a desktop
 #                                                   notification (notify-desktop.sh); ready_for_release
 #                                                   ⇒ `lane-park-notify` + the advisory `lane-readiness`
+#   NEXT_STEP_CATCHUP_CMD <root> [--base <b>]       default: bash automate-lanes.sh lane-catchup (the lane
+#                                                   catch-up verdict line; fetches, never writes the branch)
 #   NEXT_STEP_LOCK_CMD    acquire|release --owner automate:<run_id> [--session-id <sid>]
 #                                                   default: bash run-lock.sh — it does NOT intercept the
 #                                                   --resume entry's read-only `run-lock.sh probe`, which
@@ -896,7 +902,7 @@ ns_fresh() { [ "$INLINE" != 1 ]; }
 ns_tail_lines() {
   ns_section '## Progress' | awk '
     { l = $0; sub(/^- /, "", l); x = l; sub(/^[^ ]+ /, "", x)
-      if (x ~ /^(owned drain started|drain (READY|ESCALATED)|fix-now re-drain (READY|ESCALATED)|push retry re-drain (READY|ESCALATED)|settle re-drain (READY|ESCALATED)|base re-pass re-drain (READY|ESCALATED)|validation re-drain (READY|ESCALATED))/ || l ~ /^(owned drain started|drain (READY|ESCALATED))/) n = 0
+      if (x ~ /^(owned drain started|drain (READY|ESCALATED)|fix-now re-drain (READY|ESCALATED)|push retry re-drain (READY|ESCALATED)|settle re-drain (READY|ESCALATED)|base re-pass re-drain (READY|ESCALATED)|lane catch-up re-drain (READY|ESCALATED)|validation re-drain (READY|ESCALATED))/ || l ~ /^(owned drain started|drain (READY|ESCALATED))/) n = 0
       else line[++n] = $0 }
     END { for (i = 1; i <= n; i++) print line[i] }'
 }
@@ -1543,7 +1549,7 @@ ns_last_picked() { # "<ts>\t<item>" of the last `picked` line in ## Progress
 ns_last_drain_marker() {
   ns_section '## Progress' | while IFS= read -r l; do
     l="$(ns_strip_ts "${l#- }")"
-    case "$l" in "ran /autonomous"*|"owned drain started"*|"drain READY"*|"drain ESCALATED"*|"drain superseded_by_merge"*|"fix-now re-drain READY"*|"fix-now re-drain ESCALATED"*|"push retry re-drain READY"*|"push retry re-drain ESCALATED"*|"settle re-drain READY"*|"settle re-drain ESCALATED"*|"base re-pass re-drain READY"*|"base re-pass re-drain ESCALATED"*|"validation re-drain READY"*|"validation re-drain ESCALATED"*) printf '%s\n' "$l" ;; esac
+    case "$l" in "ran /autonomous"*|"owned drain started"*|"drain READY"*|"drain ESCALATED"*|"drain superseded_by_merge"*|"fix-now re-drain READY"*|"fix-now re-drain ESCALATED"*|"push retry re-drain READY"*|"push retry re-drain ESCALATED"*|"settle re-drain READY"*|"settle re-drain ESCALATED"*|"base re-pass re-drain READY"*|"base re-pass re-drain ESCALATED"*|"lane catch-up re-drain READY"*|"lane catch-up re-drain ESCALATED"*|"validation re-drain READY"*|"validation re-drain ESCALATED"*) printf '%s\n' "$l" ;; esac
   done | tail -n 1
 }
 ns_last_start_ts() { # the timestamp of the last `owned drain started` line
@@ -3020,6 +3026,29 @@ ns_base_repass() {
   [ -n "$base" ] && [ -n "$from" ] || { ns_err "base-repass: no recorded base / PR head — nothing written"; NS_RC=2; return 1; }
   ns_cheap || return 1
   ns_claim_gate base-repass take; case "$?" in 0) ;; 3) return 0 ;; *) return 1 ;; esac
+  # the re-check when the base moved (RECONCILE's due route; the GATE's own `behind` route already read it): the
+  # lane catch-up first, so a merge that conflicts or fails the cheap checks is never pushed — the lane keeps
+  # working instead (the fix-round spawn), as at the READY park. A fix round already run in this pick segment ⇒
+  # the escalated park "(after one lane catch-up fix round)", as the GATE's catch-up does — never the merge below.
+  # `behind` / `current` / `unknown` go on to the driver's merge below (unknown: the GATE's catch-up after the
+  # drain reads again and fails CLOSED there)
+  if [ "$(st brp_kind)" != catchup ] && [ "$(st once_brp_merge)" != true ]; then
+    local cv
+    cv="$(ns_catchup_read "$base")"; cv="${cv#lane-catchup: }"; [ -n "$cv" ] || cv="unknown — lane-catchup printed no verdict"
+    ns_once once_brp_cu ns_progress "$(ns_ts) lane catch-up (base re-pass): $cv" || return 1
+    case "$cv" in
+      "conflict — "*|"red — "*)
+        ns_once once_brp_cur ns_call_writer current-set "$RF" --item "$ITEM" --status running --pause-reason null || return 1
+        ns_status running || return 1
+        ns_refresh
+        if ns_item_seg_has "lane catch-up fix: "; then
+          ns_catchup_escalate "$cv (after one lane catch-up fix round)"
+          st_set escalation_sha "$from"   # the PR head the re-check read (ns_base_repass_due: == the local HEAD)
+          return 0
+        fi
+        ns_spawn_catchup_fix "$base" "$cv"; return ;;
+    esac
+  fi
   if [ "$(st once_brp_merge)" != true ]; then
     git -C "$ROOT" fetch -q origin "$base" </dev/null 2>/dev/null \
       || { ns_err "base-repass: git fetch origin $base failed — nothing written; --resume retries"; NS_RC=2; return 1; }
@@ -3037,7 +3066,12 @@ ns_base_repass() {
   l="$(st brp_local)"; tip="$(st brp_tip)"
   ns_once once_brp_cur ns_call_writer current-set "$RF" --item "$ITEM" --status running --pause-reason null || return 1
   ns_status running || return 1
-  ns_once once_brp_line ns_progress "$(ns_ts) base re-pass: $PR was ready at $from, $ba commit(s) behind $base — merged origin/$base ($tip) as $l; pushing through the guarded path, then the drain's next round" || return 1
+  if [ "$(st brp_kind)" = catchup ]; then
+    ns_once once_brp_line ns_progress "$(ns_ts) base re-pass (lane catch-up): $PR was READY at $from, $ba commit(s) behind $base — merged origin/$base ($tip) as $l before the READY park; pushing through the guarded path, then the drain's next round" || return 1
+  else
+    ns_once once_brp_line ns_progress "$(ns_ts) base re-pass: $PR was ready at $from, $ba commit(s) behind $base — merged origin/$base ($tip) as $l; pushing through the guarded path, then the drain's next round" || return 1
+  fi
+  st_del brp_kind
   ns_refresh
   ns_drain_reset; st_set drain_kind baserepass; st_set drain_started_at "$(ns_ts)"; st_set drain_head_sha "$l"
   st_set item "$ITEM"; st_set pr "$PR"
@@ -4412,7 +4446,7 @@ ns_item_gate_line() {
 ns_drain_reset() { # a new drain: forget the previous drain's report and its once-keys (its hash is kept as
   # prev_drain_report_hash: that report re-sent as the new drain's is a replay, never the new drain's)
   local h; h="$(st drain_report_hash)"
-  ns_clear_once once_dr_; ns_clear_once once_sp_
+  ns_clear_once once_dr_; ns_clear_once once_sp_; ns_clear_once once_cu_   # the next GATE pass records its own catch-up verdict
   st_del drain_report; st_del drain_text; st_del drain_report_hash; st_del drain_head_sha; st_del drain_started_at; st_del drain_fresh
   ns_head_keys_clear   # a refused READY park's reason / ignored names never ride on the new drain's park line
   [ -n "$h" ] && st_set prev_drain_report_hash "$h"
@@ -4478,6 +4512,7 @@ ns_drain_start_line() { # <first|fixnow> <pr> — the pinned start line, unless 
   [ "$1" = settle ] && tag=" (settle re-drain)"
   [ "$1" = baserepass ] && tag=" (base re-pass)"
   [ "$1" = validation ] && tag=" (validation run)"
+  [ "$1" = catchup ] && tag=" (lane catch-up)"
   ns_progress "$ts owned drain started$tag — /review-pr $2 --until-mergeable --no-auto-postmortem @ $h"
 }
 ns_owned_drain_line() { # <READY|ESCALATED|superseded_by_merge> — ## Current's owned_drain_* line (the pass's start kept)
@@ -4541,6 +4576,8 @@ ns_drain_result() {
     line="$(ns_ts) base re-pass re-drain $dec (${tr:-unknown}, ${rounds:-0} rounds, ${fc:-0} fix cycles)"
   elif [ "$kind" = validation ]; then
     line="$(ns_ts) validation re-drain $dec (${tr:-unknown}, ${rounds:-0} rounds, ${fc:-0} fix cycles)"
+  elif [ "$kind" = catchup ]; then
+    line="$(ns_ts) lane catch-up re-drain $dec (${tr:-unknown}, ${rounds:-0} rounds, ${fc:-0} fix cycles)"
   else
     note="$(rj "$r" drain_note)"
     if [ -n "$note" ]; then line="$(ns_ts) drain $dec ($note)"; else line="$(ns_ts) drain $dec (${tr:-unknown}, ${rounds:-0} rounds, ${fc:-0} fix cycles)"; fi
@@ -4775,6 +4812,8 @@ ns_after_validation() {
   ns_head_checks || return 0
   if ns_lane; then
     local lp
+    ns_catchup || return 1
+    [ "$CU_ROUTED" = 1 ] && return 0
     lp="$(bash "$H" lane-park --root "$ROOT" 2>/dev/null | tail -n 1)"
     case "$lp" in awaiting_merge) st_set park_kind awaiting_merge ;; *) st_set park_kind ready_for_release ;; esac
     st_set lane true; st_set order decide-first; NEXT=dismissed
@@ -4789,6 +4828,100 @@ ns_after_validation() {
     if ns_interactive; then st_set order park-first; else st_set order decide-first; fi
     NEXT=dismissed
   fi
+}
+# ------------------------------------------------------------------------------------------------
+# The lane catch-up (rolling-pool plan item 4, lanes.md "Catch up before the READY park"): a lane never parks
+# READY on a branch that no longer merges with its base, or whose merge with the base fails the project's cheap
+# checks. Why (run automate-2026-12-09-005520, wave 7, 2026-12-16): lane L19 parked ready with loop-inventory id
+# AL-660 while main took its own AL-660; each branch was green alone, the merge was textually clean, and only the
+# wave build's 70-minute local CI caught the duplicate id, twice. Right after the head re-read passes, ONE
+# `automate-lanes.sh lane-catchup <root> --base <the PR's base>` (NEXT_STEP_CATCHUP_CMD: the seam) reads, and
+# its verdict line is recorded once as `<ts> lane catch-up: <verdict>`:
+#   current  ⇒ the READY park as before;
+#   behind   ⇒ (the merge is clean and green) the base re-pass route: the driver merges origin/<base> into the
+#              branch itself, then ONE `base re-pass` spawn pushes it through the guarded path and runs the
+#              drain's next round, so CI and review cover the merged head; GATE runs again at that head;
+#   conflict | red ⇒ the lane keeps working: ONE `lane catch-up` spawn per pick — merge the base, resolve the
+#              conflict or fix what the check names (a clashing id renumbered to the next free one), re-run the
+#              check until it reads `current`, push, then the drain's next round. Its DRAIN report goes through
+#              GATE again; a second conflict / red in the same pick, the spawn's FAIL answer, or `unknown`
+#              (fail CLOSED) parks the item escalated (cause other) with the verdict on the park line.
+# Never merges the PR, never force-pushes, never asks.
+# ------------------------------------------------------------------------------------------------
+ns_catchup_read() { # <base or ""> — the verdict line (the seam, else the lanes helper), last line only
+  local b=(); [ -n "$1" ] && b=(--base "$1")
+  if [ -n "${NEXT_STEP_CATCHUP_CMD:-}" ]; then
+    # shellcheck disable=SC2086
+    $NEXT_STEP_CATCHUP_CMD "$ROOT" "${b[@]+"${b[@]}"}" </dev/null 2>/dev/null | tail -n 1
+  else
+    bash "$HERE/automate-lanes.sh" lane-catchup "$ROOT" "${b[@]+"${b[@]}"}" </dev/null 2>/dev/null | tail -n 1
+  fi
+}
+ns_catchup_escalate() { # <verdict without the `lane-catchup: ` prefix> — the escalated park, the verdict on its line
+  st_set park_kind escalated; st_set order decide-first
+  st_set escalation_cause other; st_del escalation_check
+  [ -n "$(st ready_sha)" ] && st_set escalation_sha "$(st ready_sha)"
+  st_set head_refusal "lane_catchup ${1:0:600}"
+  NEXT=dismissed; CU_ROUTED=1
+}
+ns_catchup() {
+  local base out v k br hl
+  CU_ROUTED=0
+  base="$(ns_gh pr view "$PR" --json baseRefName | "$JQ" -r '.baseRefName // empty' 2>/dev/null)"
+  git check-ref-format --branch "$base" >/dev/null 2>&1 || base=""
+  out="$(ns_catchup_read "$base")"
+  case "$out" in "lane-catchup: "*) v="${out#lane-catchup: }" ;; *) v="unknown — lane-catchup printed no verdict (${out:0:200})" ;; esac
+  ns_once once_cu_line ns_progress "$(ns_ts) lane catch-up: $v" || return 1
+  case "$v" in
+    "current — "*) return 0 ;;
+    "behind — "*)
+      [ -n "$base" ] || base="$(printf '%s' "$v" | sed -n 's/^behind — [0-9]* commit(s) behind origin\/\([^ ]*\) (.*/\1/p')"
+      k="$(printf '%s' "$v" | sed -n 's/^behind — \([0-9][0-9]*\) commit.*/\1/p')"
+      br="$(git -C "$ROOT" symbolic-ref -q --short HEAD 2>/dev/null)"; hl="$(git -C "$ROOT" rev-parse -q --verify HEAD 2>/dev/null)"
+      if [ -z "$base" ] || [ "$br" != "$BRANCH" ] || ! [[ "$hl" =~ ^[0-9a-f]{40}$ ]]; then
+        ns_catchup_escalate "unknown — behind its base, but the checkout is not on $BRANCH (or the base is unresolved): the driver cannot merge it here"; return 0
+      fi
+      st_set brp_base "$base"; st_set brp_behind "${k:-1}"; st_set brp_from "$hl"; st_set brp_kind catchup
+      ns_clear_once once_brp_; ns_clear_once once_brc_
+      NEXT=base-repass; CU_ROUTED=1; return 0 ;;
+    "conflict — "*|"red — "*)
+      if ns_item_seg_has "lane catch-up fix: "; then ns_catchup_escalate "$v (after one lane catch-up fix round)"; return 0; fi
+      ns_spawn_catchup_fix "$base" "$v" || return 1
+      CU_ROUTED=1; return 0 ;;
+    *) ns_catchup_escalate "$v"; return 0 ;;
+  esac
+}
+# ns_spawn_catchup_fix <base or ""> <verdict> — the lane keeps working: ONE fix round on the PR branch (the merge,
+# the fix, the re-check, the guarded push), then the drain's next round. Answered by that DRAIN report, or by
+# {"lane_catchup": {"verdict": "FAIL", "note": "<one line>"}}
+ns_spawn_catchup_fix() {
+  local base="$1" v="$2" inv x chk
+  ns_cheap || return 1
+  ns_once once_cu_fix ns_progress "$(ns_ts) lane catch-up fix: $PR does not park ready — ${v:0:400}; the lane merges origin/${base:-<base>}, fixes it, re-checks, pushes, then the drain's next round" || return 1
+  ns_drain_reset; st_set drain_kind catchup; st_set drain_started_at "$(ns_ts)"
+  st_set item "$ITEM"; st_set pr "$PR"
+  inv="/review-pr $PR --until-mergeable --no-auto-postmortem"
+  ns_claim_on && inv="$inv --claim-outer --claim-holder $CLAIM_H"
+  [ "$CHEAP" = 1 ] && inv="$inv --cheap"
+  chk="bash $HERE/automate-lanes.sh lane-catchup $ROOT${base:+ --base $base}"
+  x="$("$JQ" -cn --arg b "$BRANCH" --arg base "$base" --arg v "$v" --arg c "$chk" --arg i "$inv" --arg refold "$HERE/release-refold.sh" \
+      --arg marker "bash $HERE/guard-finalize-publish.sh write-marker --if-live" \
+      --arg assert "$(ns_claim_on && printf 'bash %s assert %s' "$NS_CLAIM_SH" "$PR")" '{what: "lane catch-up", branch: $b, base: $base,
+      verdict_untrusted: $v, check: $c,
+      push: (["bash " + $refold] + (if $assert == "" then [] else [$assert] end) + [$marker, "git push origin HEAD:" + $b]),
+      drain_invocation: $i,
+      then: ("This lane'"'"'s PR does not park ready: its catch-up check read the verdict above (the merge with the latest base conflicts, or a cheap check fails on it: a clashing id is the usual cause, two branches taking the same next id). On " + $b + " in this checkout: git fetch origin " + $base + ", then git merge --no-ff origin/" + $base + " (never a rebase or force push); resolve each conflict keeping both sides'"'"' intent, and fix what the failing check names on this branch (renumber THIS branch'"'"'s clashing id to the next free one, never the base'"'"'s); commit. Run the check line until it prints `lane-catchup: current — …`. Then run each push line as its own plain Bash call, in order, then the drain_invocation inline (the drain'"'"'s next round at the new head), and --result with its DRAIN report: {\"review_heal_result\": <the verbatim terminal REVIEW_HEAL_RESULT text> (or \"review_heal_result_file\"), \"head_sha\": <the pushed head>, \"ready_sha\": <the head it ended READY on>} — or {\"no_terminal_block\": true}. Cannot fix it here (the two sides contradict, the check stays red, or a push line is refused): change nothing more and --result {\"lane_catchup\": {\"verdict\": \"FAIL\", \"note\": \"<one line: why>\"}} (the driver parks escalated)")}')"
+  ns_emit spawn "$arm" "$x"
+  NEXT=drain-result
+}
+# step: catchup-result — the fix round's FAIL answer: ONE Progress line, then the escalated park
+ns_catchup_result() {
+  local note
+  note="$(st cu_note)"
+  [ -n "$note" ] || { ns_err "catchup-result: no pending lane catch-up answer — nothing written"; NS_RC=2; return 1; }
+  ns_once once_cu_fail ns_progress "$(ns_ts) lane catch-up fix FAIL: $note" || return 1
+  st_del cu_note
+  ns_catchup_escalate "fix round FAIL — $note"
 }
 ns_validation_escalate() { # <unrun line> — the escalated park (validation_unrun)
   local vg="$1" chk
@@ -5878,6 +6011,7 @@ ns_dispatch() {
     gate) ns_gate ;;
     validation) ns_validation ;;
     validation-run-result) ns_validation_run_result ;;
+    catchup-result) ns_catchup_result ;;
     gate-eval) ns_gate_eval ;;
     gate-claim) ns_gate_claim ;;
     dismissed) ns_dismissed ;;
@@ -6106,6 +6240,17 @@ elif [ "$pending_do" = spawn ] && [ "$pending_what" = "validation run" ]; then
     [ -n "$VR_V" ] && [ "$VR_S" = "$(st vr_n)" ] && [ -n "$VR_NOTE" ] && ns_one_line "$VR_NOTE" && [ "${#VR_NOTE}" -le 500 ] \
       || ns_die2 "--result does not answer the validation run spawn: send its DRAIN report, or {\"validation_run\": {\"step\": $(st vr_n), \"verdict\": \"FAIL\"|\"not_run\", \"note\": \"<one line>\"}} — nothing written"
     st_set vr_verdict "$VR_V"; st_set vr_note "$VR_NOTE"; NEXT=validation-run-result
+  fi
+elif [ "$pending_do" = spawn ] && [ "$pending_what" = "lane catch-up" ]; then
+  # the lane catch-up fix round: fixed and pushed ⇒ the drain's DRAIN report; cannot fix ⇒ its one-line FAIL
+  if ns_is_drain_report "$RESULT"; then
+    ns_check_drain_report "$RESULT"; ns_take_drain_report "$RESULT"; st_set drain_kind catchup; NEXT=drain-result
+  else
+    CU_V="$(printf '%s' "$RESULT" | "$JQ" -r '.lane_catchup.verdict // empty' 2>/dev/null)"
+    CU_NOTE="$(printf '%s' "$RESULT" | "$JQ" -r '.lane_catchup.note // empty' 2>/dev/null)"
+    [ "$CU_V" = FAIL ] && [ -n "$CU_NOTE" ] && ns_one_line "$CU_NOTE" && [ "${#CU_NOTE}" -le 500 ] \
+      || ns_die2 "--result does not answer the lane catch-up spawn: send its DRAIN report, or {\"lane_catchup\": {\"verdict\": \"FAIL\", \"note\": \"<one line>\"}} — nothing written"
+    st_set cu_note "$CU_NOTE"; NEXT=catchup-result
   fi
 elif [ "$pending_do" = spawn ] && [ "$pending_what" = "settle re-drain" ]; then
   ns_is_drain_report "$RESULT" || ns_die2 "--result does not answer the settle re-drain spawn: send its DRAIN report — nothing written"

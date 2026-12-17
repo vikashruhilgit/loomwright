@@ -117,3 +117,97 @@ lanes_base_check() {
   done < <(jq -r '.lanes[] | [.lane, .path, .run_id, .state, (.pr // "")] | @tsv' <<<"$doc" 2>/dev/null)
   echo "lane-base-check: $n to re-pass"
 }
+
+# lane-catchup <lane_root> [--base <branch>] — READ-ONLY on the lane's branch: the catch-up check a lane's GATE
+# runs before its READY park (skills/automate-loop/lanes.md "Catch up before the READY park"). Why (run
+# automate-2026-12-09-005520, wave 7, 2026-12-16): lane L19 parked ready with loop-inventory id AL-660 while main
+# took its own AL-660; each branch was green alone, the merge was textually clean, and only the wave build's
+# full local CI caught the duplicate id, after about 70 minutes, twice. This check catches that class in the lane:
+#   1. `git fetch origin <base>` (the base: --base, else resolve-base-branch.sh on <lane_root>);
+#   2. a throwaway worktree of the lane's HEAD (detached, under $TMPDIR — the lane's branch, index and working
+#      tree are never touched) and, when HEAD does not contain origin/<base>, `git merge --no-ff origin/<base>` in
+#      it, COMMITTED on that detached HEAD (no branch names it): a gate that reads `git merge-base origin/<base>
+#      HEAD` (check-version-bump.sh, check-doc-currency.sh) must see the merge, not the lane's own head — with an
+#      uncommitted merge both read the lane's old base and fail on a tree CI would pass (found replaying L19's
+#      c3dd1801 against main at 37526711, 2026-12-17);
+#   3. the project's CHEAP checks on that tree: the `early:` entries `scripts/ci-local.sh --list` prints (the
+#      static gates, the loop-inventory check and the other early-marked tests — the project's own list, never
+#      hand-kept here; not the full ci-local.sh), each run as `bash <entry>` from that tree's root, concurrently.
+#      A project with no scripts/ci-local.sh has no cheap checks, and the line says so.
+# Prints ONE line, exit 0:
+#   `lane-catchup: current — HEAD contains origin/<b> (<tip>); <checks>`
+#   `lane-catchup: behind — <k> commit(s) behind origin/<b> (<tip>); the merge is clean; <checks>`
+#   `lane-catchup: conflict — merging origin/<b> (<tip>) conflicts in <files>`
+#   `lane-catchup: red — <tree>: <entry> — <its first FAIL lines>[; …]`   (a cheap check failed on that tree)
+#   `lane-catchup: unknown — <why>`                         (fail CLOSED at the gate: never read as ready; a merge that fails with no unmerged path — a lock, a hook — is `unknown — merging origin/<b> (<tip>) failed with no conflicting file: <git's first line>`, never a conflict)
+# where <checks> is `cheap checks green (<n> early entries)` or `cheap checks: none (no scripts/ci-local.sh)`.
+# Trust: the entries are read from the merged tree and run there — the same trust wave-build gives the
+# scripts/ci-local.sh it runs from the merged wave tree.
+# _lanes_cu_end <line> — lane-catchup's one exit: its throwaway worktree (CU_TMP/wt of CU_ROOT) goes first, then the line
+_lanes_cu_end() {
+  git -C "$CU_ROOT" worktree remove --force "$CU_TMP/wt" >/dev/null 2>&1; rm -rf "$CU_TMP"; git -C "$CU_ROOT" worktree prune >/dev/null 2>&1
+  echo "$1"
+}
+lanes_catchup() {
+  local root="${1:-}" base="" tip head tmp wt state="current" k=0 files list n=0 e i rc red="" d tree
+  [ -n "$root" ] || die "usage: lane-catchup <lane_root> [--base <branch>]"
+  shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --base) base="${2:-}"; [ -n "$base" ] || die "lane-catchup: --base needs a branch"; shift 2 ;;
+      *) die "usage: lane-catchup <lane_root> [--base <branch>]" ;;
+    esac
+  done
+  local C="lane-catchup:"
+  git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "$C unknown — not a git checkout: $root"; return 0; }
+  if [ -z "$base" ]; then base="$(_lanes_base_of "$root" 2>/dev/null | head -n 1)"; fi
+  git check-ref-format --branch "$base" >/dev/null 2>&1 || { echo "$C unknown — the base branch is unresolved (${base:-none})"; return 0; }
+  git -C "$root" fetch -q origin "$base" </dev/null >/dev/null 2>&1 || { echo "$C unknown — git fetch origin $base failed"; return 0; }
+  tip="$(git -C "$root" rev-parse -q --verify "refs/remotes/origin/$base^{commit}" 2>/dev/null)"
+  head="$(git -C "$root" rev-parse -q --verify "HEAD^{commit}" 2>/dev/null)"
+  [[ "$tip" =~ ^[0-9a-f]{40}$ ]] && [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "$C unknown — origin/$base or HEAD unreadable"; return 0; }
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/lane-catchup.XXXXXX" 2>/dev/null)" || { echo "$C unknown — no temp dir"; return 0; }
+  wt="$tmp/wt"; CU_ROOT="$root"; CU_TMP="$tmp"
+  git -C "$root" worktree add -q --detach "$wt" "$head" </dev/null >/dev/null 2>&1 || { _lanes_cu_end "$C unknown — git worktree add failed"; return 0; }
+  tree="HEAD"
+  if ! git -C "$root" merge-base --is-ancestor "$tip" "$head" 2>/dev/null; then
+    state=behind; k="$(git -C "$root" rev-list --count "$head..$tip" 2>/dev/null)"; tree="the merge with origin/$base (${tip:0:12})"
+    if ! git -C "$wt" -c user.name=lane-catchup -c user.email=lane-catchup@localhost -c commit.gpgsign=false \
+        merge -q --no-ff --no-edit -m "lane-catchup: merge origin/$base (throwaway)" "$tip" </dev/null >"$tmp/merge.err" 2>&1; then
+      files="$(git -C "$wt" diff --name-only --diff-filter=U 2>/dev/null | head -n 5 | paste -sd ',' - | sed 's/,/, /g')"
+      if [ -z "$files" ]; then   # no unmerged path: a lock, a hook or an internal error, never reported as a conflict
+        d="$(grep -v '^[[:space:]]*$' "$tmp/merge.err" 2>/dev/null | head -n 1 | tr -s ' \t' ' ')"; [ -n "$d" ] || d="the merge exited non-zero with no message"
+        _lanes_cu_end "$C unknown — merging origin/$base (${tip:0:12}) failed with no conflicting file: ${d:0:200}"; return 0
+      fi
+      _lanes_cu_end "$C conflict — merging origin/$base (${tip:0:12}) conflicts in $files"; return 0
+    fi
+  fi
+  if [ -f "$wt/scripts/ci-local.sh" ]; then
+    list="$(cd "$wt" && env LC_ALL=C bash scripts/ci-local.sh --list </dev/null 2>"$tmp/list.err")" \
+      || { d="$(tail -n 1 "$tmp/list.err" 2>/dev/null | tr -s ' \t' ' ')"; _lanes_cu_end "$C unknown — scripts/ci-local.sh --list failed on $tree${d:+ (${d:0:200})}"; return 0; }
+    mkdir -p "$tmp/out"
+    while IFS= read -r e; do
+      e="${e#early: }"; [ -n "$e" ] || continue
+      n=$((n + 1)); printf '%s\n' "$e" > "$tmp/out/$n.entry"
+      # shellcheck disable=SC2086  # an entry is `<script> [<argument>]`, as ci-local.sh lists it
+      ( cd "$wt" && env LC_ALL=C bash $e </dev/null > "$tmp/out/$n.log" 2>&1; echo "$?" > "$tmp/out/$n.rc" ) &
+    done < <(printf '%s\n' "$list" | grep '^early: ')
+    wait
+    i=0
+    while [ "$i" -lt "$n" ]; do
+      i=$((i + 1)); rc="$(cat "$tmp/out/$i.rc" 2>/dev/null)"
+      [ "$rc" = 0 ] && continue
+      d="$(grep -E 'FAIL' "$tmp/out/$i.log" 2>/dev/null | head -n 3 | tr -s ' \t' ' ' | paste -sd ';' - | sed 's/;/; /g')"
+      [ -n "$d" ] || d="$(tail -n 1 "$tmp/out/$i.log" 2>/dev/null | tr -s ' \t' ' ')"
+      red="${red:+$red; }$(cat "$tmp/out/$i.entry") — ${d:-exit ${rc:-unknown}}"
+    done
+    if [ -n "$red" ]; then _lanes_cu_end "$C red — $tree: ${red:0:600}"; return 0; fi
+    [ "$n" -gt 0 ] || { _lanes_cu_end "$C unknown — scripts/ci-local.sh --list printed no early: entry on $tree"; return 0; }
+    d="cheap checks green ($n early entries)"
+  else
+    d="cheap checks: none (no scripts/ci-local.sh)"
+  fi
+  if [ "$state" = current ]; then _lanes_cu_end "$C current — HEAD contains origin/$base (${tip:0:12}); $d"
+  else _lanes_cu_end "$C behind — $k commit(s) behind origin/$base (${tip:0:12}); the merge is clean; $d"; fi
+  return 0
+}

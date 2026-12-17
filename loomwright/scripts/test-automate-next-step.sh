@@ -287,8 +287,8 @@ TAB="$(printf '\t')"
 # usage: test-automate-next-step.sh [--group <g> | --all | --part <part>]
 # --part <part> runs ONE part after the shared setup — what a part file run directly does (it re-enters this
 # runner for itself), so `bash test-automate-next-step.d/<part>.sh` (a pin-mutation run) is a real test run.
-TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 05b-fresh-relaunch 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 13b-merge-parked-pins 14-cheap-persist 15-source-requirement 16-pr-claim 17-usage-budget 18-same-session 19-budget-record 19-tier-route 20-push-retry 21-held-lane-requirement-drift 21-load-hold 22-closeout-settle 23-automation-profile 24-died-phase-resume 25-base-repass 26-lane-auto-merge"
-TNS_GROUPS="1=01-golden-idem-gates,06-running-system,07-doc-mirror 2=02-branches,22-closeout-settle 3=03-run-drain 4=04-pick-resume,21-load-hold 5=05-fresh-phases 6=05b-fresh-relaunch 7=08-coordinator-model,10-mutants-pick-fresh 8=09-mutants-tail 9=11-mutants-cm,12-dismissed-batch 10=13-merge-parked,14-cheap-persist,21-held-lane-requirement-drift 11=13b-merge-parked-pins,15-source-requirement 12=16-pr-claim,17-usage-budget,19-tier-route 13=18-same-session,19-budget-record,24-died-phase-resume 14=20-push-retry,23-automation-profile,25-base-repass,26-lane-auto-merge"
+TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 05b-fresh-relaunch 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 13b-merge-parked-pins 14-cheap-persist 15-source-requirement 16-pr-claim 17-usage-budget 18-same-session 19-budget-record 19-tier-route 20-push-retry 21-held-lane-requirement-drift 21-load-hold 22-closeout-settle 23-automation-profile 24-died-phase-resume 25-base-repass 26-lane-auto-merge 26-lane-catchup"
+TNS_GROUPS="1=01-golden-idem-gates,06-running-system,07-doc-mirror 2=02-branches,22-closeout-settle 3=03-run-drain 4=04-pick-resume,21-load-hold 5=05-fresh-phases 6=05b-fresh-relaunch 7=08-coordinator-model,10-mutants-pick-fresh 8=09-mutants-tail 9=11-mutants-cm,12-dismissed-batch 10=13-merge-parked,14-cheap-persist,21-held-lane-requirement-drift 11=13b-merge-parked-pins,15-source-requirement 12=16-pr-claim,17-usage-budget,19-tier-route 13=18-same-session,19-budget-record,24-died-phase-resume 14=20-push-retry,23-automation-profile,25-base-repass,26-lane-auto-merge 15=26-lane-catchup"
 . "$HERE/part-groups-lib.sh"
 if [ "${1:-}" = --part ]; then
   case " $TNS_PARTS " in *" ${2:-} "*) ;; *) echo "  FAIL: --part names no part of TNS_PARTS: '${2:-}'"; exit 1 ;; esac
@@ -364,6 +364,11 @@ exit 0
 REQ_SAME_BODY='#!/usr/bin/env bash
 case "$1" in lane-req-version) echo 0123456789ab ;; lane-req-drift) echo "same 0123456789ab" ;; lane-req-carry) ;; *) exit 1 ;; esac
 '
+# the lane catch-up seam's harness default (NEXT_STEP_CATCHUP_CMD): every lane case reads `current`, so a lane's READY
+# park is unchanged; the catch-up legs (26-lane-catchup) set the seam to the real helper or to a fixed verdict
+CATCHUP_CURRENT_BODY='#!/usr/bin/env bash
+echo "lane-catchup: current — HEAD contains origin/main (0123456789ab); cheap checks: none (no scripts/ci-local.sh)"
+'
 stage_tree() { # <tree dir> <stage dir>
   local p b t
   cp -R "$1/." "$2/" || return 1
@@ -396,6 +401,7 @@ new_scratch() {
   printf '%s' "$GH_STUB_BODY" > "$CASE_BIN/gh"; chmod +x "$CASE_BIN/gh"
   printf '%s' "$REC_BODY" > "$CASE_BIN/rec"; chmod +x "$CASE_BIN/rec"
   printf '%s' "$REQ_SAME_BODY" > "$CASE_BIN/req-same"; chmod +x "$CASE_BIN/req-same"
+  printf '%s' "$CATCHUP_CURRENT_BODY" > "$CASE_BIN/catchup-current"; chmod +x "$CASE_BIN/catchup-current"
   : > "$cw/rec.log"
   CASE_RF="$CASE_ROOT/.supervisor/automate/$CASE_RUN.md"
   ( cd "$CASE_ROOT" && export HOME="$CASE_HOME" && eval "export $GIT_ENV" && git init -q . && git symbolic-ref HEAD refs/heads/main ) \
@@ -431,7 +437,7 @@ in_case() {
     unset LOOMWRIGHT_GH_BIN LOOMWRIGHT_HOLDER_PID NEXT_STEP_FROM NEXT_STEP_UNTIL NEXT_STEP_CLOSEOUT_OUT LOOMWRIGHT_PHASE_DIR
     export HOME="$CASE_HOME" PATH="$CASE_BIN:$PATH" GOLDEN_GH_TABLE="$CASE_GH" NS_REC_LOG="$CASE_DIR/rec.log"
     eval "export $GIT_ENV"
-    export NEXT_STEP_WATCH_CMD="$CASE_BIN/rec watch" NEXT_STEP_NOTIFY_CMD="$CASE_BIN/rec notify" NEXT_STEP_LANES_CMD="$CASE_BIN/req-same"
+    export NEXT_STEP_WATCH_CMD="$CASE_BIN/rec watch" NEXT_STEP_NOTIFY_CMD="$CASE_BIN/rec notify" NEXT_STEP_LANES_CMD="$CASE_BIN/req-same" NEXT_STEP_CATCHUP_CMD="$CASE_BIN/catchup-current"
     [ -n "${NS_REAL_LOCK:-}" ] || export NEXT_STEP_LOCK_CMD="$CASE_BIN/rec lock"
     export NEXT_STEP_LOCK_RETRY_SECONDS=0
     export RF="$CASE_RF" ROOT="$CASE_ROOT" AD="$CASE_ROOT/.supervisor/automate" RUN_ID="$CASE_RUN" D="$drv" H="$H"
@@ -3427,6 +3433,7 @@ pg_want 23-automation-profile && tns_part 23-automation-profile && . "$TNS_D/23-
 pg_want 24-died-phase-resume  && tns_part 24-died-phase-resume  && . "$TNS_D/24-died-phase-resume.sh"
 pg_want 25-base-repass        && tns_part 25-base-repass        && . "$TNS_D/25-base-repass.sh"
 pg_want 26-lane-auto-merge     && tns_part 26-lane-auto-merge     && . "$TNS_D/26-lane-auto-merge.sh"
+pg_want 26-lane-catchup       && tns_part 26-lane-catchup       && . "$TNS_D/26-lane-catchup.sh"
 pg_tick
 if [ "$TNS_BEFORE_CM" = 1 ] && [ "$TNS_CM_CHECKED" = 0 ]; then TNS_CM_CHECKED=1; ns_cm_all_check; fi
 [ "$TNS_DONE" = "$PG_SEL" ] || no "parts sourced ($TNS_DONE) differ from the parts selected ($PG_SEL): a TNS_PARTS entry has no source line"

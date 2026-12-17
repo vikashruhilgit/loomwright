@@ -88,6 +88,11 @@
 #        reason per slot that runs no lane (held, the owner's card, same files as <lane>, waiting on <item>, no
 #        Touches, only K items left …) and whether it is fixable; --write records the line on ## Progress (only
 #        when it changed) and in <run_id>.fill.json, which lane-status --json shows as `fill` (fill.sh)
+#   lane-catchup <lane_root> [--base <branch>]           READ-ONLY on the lane's branch: the catch-up check a lane's
+#        GATE runs before its READY park — fetch origin/<base>, merge it into a throwaway worktree of HEAD, run the
+#        project's cheap checks (`scripts/ci-local.sh --list`'s `early:` entries) there; ONE line, exit 0:
+#        `current — …` | `behind — <k> commit(s) … the merge is clean; …` | `conflict — … conflicts in <files>` |
+#        `red — <tree>: <entry> — <FAIL lines>` | `unknown — <why>` (fail CLOSED at the gate)
 #   lane-handmerge-decide <lane_dir> close|keep          the owner's AUT-MERGED answer for a held hand-merged
 #        lane: close ⇒ a verified `git bundle` of the left-out commits under <primary>-lanes/<parent>/salvage/
 #        (nothing pushed) and the next fleet-closeout closes the lane out; keep ⇒ the lane stays open
@@ -387,8 +392,9 @@
 #    lanes_readiness (`lane-readiness`), lanes_validation_gate (`validation-gate`)
 # - wave.sh: _lanes_base_of … lanes_wave_plan — WAVE CLOSE: lanes_fleet_closeout (`fleet-closeout`),
 #    _lanes_wave_resolve (automate-wave.sh sources this file for it), lanes_wave_plan (`wave-plan`)
-# - wave-mode.sh: _lanes_wave_mode … lanes_base_check — per-PR mode (`wave: off`): the recorded mode,
-#    its one-time `## Run Config` record (from lane-create), lanes_base_check (`lane-base-check`, the merge queue)
+# - wave-mode.sh: _lanes_wave_mode … lanes_catchup — per-PR mode (`wave: off`): the recorded mode,
+#    its one-time `## Run Config` record (from lane-create), lanes_base_check (`lane-base-check`, the merge queue),
+#    lanes_catchup (`lane-catchup`, the catch-up check before a lane's READY park)
 # - fill.sh: _lanes_fill_n … lanes_fill — why a fill runs fewer lanes than N: lanes_fill (`lane-fill`) over the
 #    planner's own `plan-waves --fill`, its ## Progress line and <run_id>.fill.json sidecar, the sidecar reader
 #    lane-status --json shows as `fill` (_lanes_fill_json) and the parent finalize's `fill summary:` line
@@ -573,6 +579,7 @@ lanes_main() {
     fleet-closeout) lanes_fleet_closeout "$@" ;;
     lane-base-check) lanes_base_check "$@" ;;
     lane-fill) lanes_fill "$@" ;;
+    lane-catchup) lanes_catchup "$@" ;;
     lane-handmerge-decide) lanes_handmerge_decide "$@" ;;
     wave-plan) lanes_wave_plan "$@" ;;
     run-owner-note) lanes_run_owner_note "$@" ;;
