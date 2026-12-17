@@ -205,7 +205,7 @@ See [../docs/command-parts/agent-help/ops.md](../docs/command-parts/agent-help/o
 /automate ... --auto-merge                        # opt-in, default-OFF, fail-closed merge gate (conditions: skills/automate-loop/SKILL.md §10)
 /automate ... --trust-unprotected                 # with --auto-merge: allow merge onto an unprotected branch (condition 4 ONLY — never overrides condition 6, the high-risk park)
 /automate ... --inline-phases                     # run each item's phases inline here (default: each its own fresh session)
-/automate ... --parallel N                        # opt-in lanes: up to N independent items at once, each in its own local clone; N = 1 = single-lane mode (refused with --auto-merge)
+/automate ... --parallel N                        # opt-in lanes: up to N independent items at once, each in its own local clone; N = 1 = single-lane mode (needs branch mode); --auto-merge refused on a `merge: never` repo or with N > 1 under wave mode
 ```
 
 **Parameters:**

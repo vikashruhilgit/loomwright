@@ -5,4 +5,5 @@ review-heal-result sidecars; its requirement file as it read before the abandon 
 The owner's answer is the real ledger row `…--dismissed-7de02129.md follow-up` (fixed input).
 gap: lane.json is reconstructed (run_id/lane/parent_run_id only — the lane clone is gone). The real run predates
 the `owner decisions (dismissed)` batch line and `pending_decisions` rewrite; both are written as the prose orders.
-Mutation leg M3 targets this case (dismissed-decide's `dismissed: <decision>` Progress prefix).
+Mutation leg M3 targets this case (dismissed-decide's `dismissed: <decision>` Progress prefix). The `lane catch-up: current …` line is the line the engine writes from the lane catch-up
+verdict (rolling-pool item 4, 2026-12-17); the real run predates the catch-up, so its verdict is the test harness's stub reading.

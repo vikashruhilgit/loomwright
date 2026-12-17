@@ -52,12 +52,15 @@
 #        characters but newline and tab removed, refused blank or > 2000 chars; delivered as that question's answer
 #   lane-answer <lane_dir> --deliver-pending --owner-command '<cmd>' [--without-gate-optout]
 #        deliver a kept answer (the poll; lane-wait reports `deliver <lane> <id>` once admission allows it);
-#        takes no answer of its own: --answer, --answers-file or --note-file is refused (stdin is never read)
-#   lane-answer <lane_dir> scope_hold --owner-command '<cmd>' [--via <client>] [--without-gate-optout]
+#        takes no answer of its own: --answer, --answers-file, --note-file or --answered-by is refused (stdin is never read)
+#   lane-answer <lane_dir> scope_hold --owner-command '<cmd>' [--via <client>] [--answered-by <who>] [--without-gate-optout]
 #        [--answer <label> [--note-file <path>] | --answers-file <path>]
 #        the answer as above (--answer, --answers-file, else stdin {"answers":{"0":"<label>"}}); the owner's answer to the scope re-gate question --inbox lists for a
 #        held lane (LP-SCOPE / AUT-OVERLAP): re-checks, accepts only that question's labels, runs the matching
-#        lane-scope-decide with its --gate (scope.sh _lanes_scope_answer); --without-gate-optout reaches its relaunch
+#        lane-scope-decide with its --gate (scope.sh _lanes_scope_answer); --without-gate-optout reaches its relaunch;
+#        --answered-by names who chose when it was not the owner (a host's agent: `manager, auto mode`), so the parent
+#        line reads `<lane> answered <gate>: <label> (by <who>, via <client>)`, never `owner answered`; --answered-by is
+#        refused on any other lane-answer (a tool_use_id answer, --deliver-pending)
 #   lane-remove <lane_dir> [--stop] [--abandon]          guarded removal (salvages first); --abandon on a
 #        `gone` lane stamps ABANDONED and pushes the lane's metadata through trail-pr's evidence gate;
 #        an unpushed-metadata refusal names the paths (`meta-sync.sh status --paths`); on a single-lane
@@ -81,6 +84,15 @@
 #        `re-pass — <lane> <pr> is <k> commit(s) behind <base> — lane-launch … --resume-run <run_id>` line per
 #        lane parked awaiting_merge on an older base (GitHub compare behind_by), `current —` / `unknown —`
 #        otherwise, then `<n> to re-pass`; never launches, fetches, merges or pushes
+#   lane-fill <parent_runfile> [--max N] [--write]       after every fill: `running K of N lanes`, then one plain-words
+#        reason per slot that runs no lane (held, the owner's card, same files as <lane>, waiting on <item>, no
+#        Touches, only K items left …) and whether it is fixable; --write records the line on ## Progress (only
+#        when it changed) and in <run_id>.fill.json, which lane-status --json shows as `fill` (fill.sh)
+#   lane-catchup <lane_root> [--base <branch>]           READ-ONLY on the lane's branch: the catch-up check a lane's
+#        GATE runs before its READY park — fetch origin/<base>, merge it into a throwaway worktree of HEAD, run the
+#        project's cheap checks (`scripts/ci-local.sh --list`'s `early:` entries) there; ONE line, exit 0:
+#        `current — …` | `behind — <k> commit(s) … the merge is clean; …` | `conflict — … conflicts in <files>` |
+#        `red — <tree>: <entry> — <FAIL lines>` | `unknown — <why>` (fail CLOSED at the gate)
 #   lane-handmerge-decide <lane_dir> close|keep          the owner's AUT-MERGED answer for a held hand-merged
 #        lane: close ⇒ a verified `git bundle` of the left-out commits under <primary>-lanes/<parent>/salvage/
 #        (nothing pushed) and the next fleet-closeout closes the lane out; keep ⇒ the lane stays open
@@ -93,8 +105,9 @@
 #        the preview / manual fallback of automate-wave.sh `wave-build`, which runs those same steps
 #   lane-info [--root <dir>]                             print .supervisor/lane.json (exit 1 when absent)
 #   init-check --parallel N [--auto-merge]               INIT refusals: `ok` | `refuse: <reason>` (exit 1):
-#        parallel_out_of_range · auto_merge_with_parallel (any N) · N = 1 only: single_lane_requires_branch_mode
-#        (setup-memory.sh mode, --root = this checkout's top level, must print `on <branch>`)
+#        parallel_out_of_range · N = 1 only: single_lane_requires_branch_mode (setup-memory.sh mode,
+#        --root = this checkout's top level, must print `on <branch>`) · --auto-merge only:
+#        merge_disabled_by_profile (profile merge: never), auto_merge_with_wave (N > 1 and the profile's wave not off)
 #   lane-park [--root <dir>]                             READ-ONLY: the READY park a run writes here, one line,
 #        exit 0: `awaiting_merge` (no lane.json — not a lane — or `"single_lane": true`, or `"per_pr": true`:
 #        per-PR mode) | `ready_for_release`
@@ -109,7 +122,7 @@
 #        default: the header line plus one line per lane (state, item, PR, path); --verbose (and --watch)
 #        adds wave PRs, the policy-answer digest, steps, progress, last 3 actions, questions, CI slot,
 #        readiness, machine and keep-awake lines; both plain views end with one `backlog:` pointer line;
-#        --json also carries the parent run's run_status / active / park_reason / hold
+#        --json also carries the parent run's run_status / active / park_reason / hold / fill
 #        --json --scope adds `scope` to every lanes[] object: a live lane's declared and changed files, network-free
 #        (overlap.sh); null for a lane that is not live
 #   lane-status [<parent_runfile>] --inbox [--json]      every lane's pending HUMAN questions, one list,
@@ -349,7 +362,8 @@
 # LOOMWRIGHT_LANES_NOTIFY_DESKTOP / LOOMWRIGHT_LANES_SEND_WEBHOOK (lane-park-notify's two notifiers),
 # LOOMWRIGHT_LANES_LIVE_PR_TTL_S (default 60: how long lane-status waits before re-asking gh about a running lane's
 # branch that had no PR), LOOMWRIGHT_LANES_POLICY (lane-policy.sh path), LOOMWRIGHT_LANES_RUN_LOCK (run-lock.sh path, fleet-closeout),
-# LOOMWRIGHT_LANES_SCOPE_LAUNCH (the command lane-scope-decide relaunches through instead of `lane-launch`).
+# LOOMWRIGHT_LANES_SCOPE_LAUNCH (the command lane-scope-decide relaunches through instead of `lane-launch`),
+# LOOMWRIGHT_LANES_FILL_STATUS (a file holding the lane-status --json document lane-fill reads instead).
 #
 # Modules (sourced in this order from automate-lanes.d/):
 # - common.sh: now_utc … _lanes_merge_hooks — shared helpers, the D6 lane-table lock (_lt_*), _lane_ctx,
@@ -378,8 +392,12 @@
 #    lanes_readiness (`lane-readiness`), lanes_validation_gate (`validation-gate`)
 # - wave.sh: _lanes_base_of … lanes_wave_plan — WAVE CLOSE: lanes_fleet_closeout (`fleet-closeout`),
 #    _lanes_wave_resolve (automate-wave.sh sources this file for it), lanes_wave_plan (`wave-plan`)
-# - wave-mode.sh: _lanes_wave_mode … lanes_base_check — per-PR mode (`wave: off`): the recorded mode,
-#    its one-time `## Run Config` record (from lane-create), lanes_base_check (`lane-base-check`, the merge queue)
+# - wave-mode.sh: _lanes_wave_mode … lanes_catchup — per-PR mode (`wave: off`): the recorded mode,
+#    its one-time `## Run Config` record (from lane-create), lanes_base_check (`lane-base-check`, the merge queue),
+#    lanes_catchup (`lane-catchup`, the catch-up check before a lane's READY park)
+# - fill.sh: _lanes_fill_n … lanes_fill — why a fill runs fewer lanes than N: lanes_fill (`lane-fill`) over the
+#    planner's own `plan-waves --fill`, its ## Progress line and <run_id>.fill.json sidecar, the sidecar reader
+#    lane-status --json shows as `fill` (_lanes_fill_json) and the parent finalize's `fill summary:` line
 # - handmerge.sh: _lanes_hm_field … lanes_handmerge_decide — a lane whose PR the owner merged by hand: the
 #    merged-head check, the AUT-MERGED hold, fleet-closeout's hand-merged step (_lanes_hm_gate),
 #    lane-convert-ready's hand-merged phase, lanes_handmerge_decide (`lane-handmerge-decide`)
@@ -422,9 +440,10 @@ RUN_LOCK="${LOOMWRIGHT_LANES_RUN_LOCK:-$HERE/run-lock.sh}"     # fleet-closeout'
 # the GraphQL merge / auto-merge mutations); `gh api graphql` itself stays allowed because a lane's
 # own drain reads review threads through it. Honest limit: a deny list is a TRIPWIRE, not a sandbox —
 # any other route to the merge API (e.g. a raw HTTP client carrying a token) is not covered. The
-# merge invariant's real backstop is that a lane only ever parks (`ready_for_release` in an N > 1 lane,
-# `awaiting_merge` in a single lane — `lane-park`) and no lane runs the automate-loop §10 merge gate
-# (`--auto-merge` is refused with any N).
+# merge invariant's real backstop is that a lane only ever parks (`ready_for_release` in a wave lane,
+# `awaiting_merge` in a single or per-PR lane — `lane-park`) and reaches a merge only through the
+# automate-loop §10 trusted gate (`gate-eval`), and only with `auto_merge: true` in its lane.json — a wave
+# lane never gets it (`--auto-merge` with N > 1 under wave mode is refused at INIT).
 LANE_ALLOWED_TOOLS="Bash,Read,Edit,Write,Glob,Grep,Task,Agent,AskUserQuestion"
 LANE_DISALLOWED_FIXED="Bash(gh pr merge:*),Bash(gh pr merge *),Bash(*--admin*),Bash(gh api *pulls/*/merge*),Bash(gh api *mergePullRequest*),Bash(gh api *enablePullRequestAutoMerge*),Bash(git push --force:*),Bash(git push -f:*),Bash(git push --force-with-lease:*),Bash(git push *--force*)"
 # LANE_SYS — the fixed headless-lane text. What it says about background work is what L8 of run
@@ -515,6 +534,9 @@ _lanes_source wave || { return 1 2>/dev/null || exit 1; }
 # >>> automate-lanes.d/wave-mode.sh
 _lanes_source wave-mode || { return 1 2>/dev/null || exit 1; }
 # <<< automate-lanes.d/wave-mode.sh
+# >>> automate-lanes.d/fill.sh
+_lanes_source fill || { return 1 2>/dev/null || exit 1; }
+# <<< automate-lanes.d/fill.sh
 # >>> automate-lanes.d/handmerge.sh
 _lanes_source handmerge || { return 1 2>/dev/null || exit 1; }
 # <<< automate-lanes.d/handmerge.sh
@@ -556,6 +578,8 @@ lanes_main() {
     lane-wait) lanes_wait "$@" ;;
     fleet-closeout) lanes_fleet_closeout "$@" ;;
     lane-base-check) lanes_base_check "$@" ;;
+    lane-fill) lanes_fill "$@" ;;
+    lane-catchup) lanes_catchup "$@" ;;
     lane-handmerge-decide) lanes_handmerge_decide "$@" ;;
     wave-plan) lanes_wave_plan "$@" ;;
     run-owner-note) lanes_run_owner_note "$@" ;;

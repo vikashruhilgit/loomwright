@@ -728,6 +728,9 @@ out="$(env "$OPT_ON" LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-launch "$L63" --
 zq "$L63" toolu_ai1 sess-ai1
 PF63="$P/.supervisor/automate/$PARENT6.L3.answer-pending.json"; AF63="$L63/.supervisor/inbox/answers/toolu_ai1.json"
 n6="$(claude_calls)"
+out="$(printf '%s' '{"answers":{"0":"Red","1":"A,B"}}' | LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L63" toolu_ai1 --owner-command "$OWN" --via test --answered-by manager 2>&1)"; rc=$?
+check "AI7c --answered-by on a lane question (not scope_hold) ⇒ refused exit 1, nothing pending or written" \
+  "$rc:$([ -e "$PF63" ] && echo pending || echo none):$([ -e "$AF63" ] && echo written || echo none):$(( $(claude_calls) - n6 ))" "1:none:none:0"
 out="$(printf '%s' '{"answers":{"0":"Red","1":"A,B"},"note":"keep it small"}' | LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L63" toolu_ai1 --owner-command "$OWN" --via test 2>&1)"; rc=$?
 check "AI8 lane-answer without the opt-out ⇒ BLOCKED exit 3, no spawn, nothing written into the lane" \
   "$rc:$(printf '%s\n' "$out" | head -1):$(( $(claude_calls) - n6 )):$([ -e "$AF63" ] && echo written || echo none)" \
@@ -736,6 +739,9 @@ check "AI8b … the validated answer is KEPT pending (answers, note, via)" \
   "$(jq -c '[.tool_use_id, .answers["0"], .answers["1"], .note, .via]' "$PF63" 2>/dev/null)" '["toolu_ai1","Red","A,B","keep it small","test"]'
 has "AI8c … and the line says how to deliver it" "$out" "deliver it with the opt-out set, or with --without-gate-optout"
 check "AI8d lane-status shows the lane as answer_pending" "$(bash "$S" lane-status "$RF6" --json 2>/dev/null | jq -r '.lanes[] | select(.lane == "L3") | .state')" answer_pending
+out="$(LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L63" --deliver-pending --owner-command "/automate --resume $PARENT6" --answered-by manager 2>&1)"; rc=$?
+check "AI8e --deliver-pending with --answered-by ⇒ refused exit 1, the answer still pending, nothing in the lane" \
+  "$rc:$([ -s "$PF63" ] && echo kept || echo gone):$([ -e "$AF63" ] && echo written || echo none):$(( $(claude_calls) - n6 ))" "1:kept:none:0"
 out="$(LOOMWRIGHT_LANE_RECHECK_S=0 run lane-answer "$L63" --deliver-pending --owner-command "/automate --resume $PARENT6")"; rc=$?
 check "AI9 --deliver-pending without the opt-out ⇒ BLOCKED, the answer still pending, nothing in the lane" \
   "$rc:$([ -s "$PF63" ] && echo kept || echo gone):$([ -e "$AF63" ] && echo written || echo none):$(( $(claude_calls) - n6 ))" "3:kept:none:0"

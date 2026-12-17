@@ -22,6 +22,7 @@
 - 2026-10-08T04:16:42Z owned drain started — /review-pr https://github.com/vikashruhilgit/loomwright/pull/428 --until-mergeable --no-auto-postmortem (re-run after session death; ledger rounds 0/5)
 - 2026-10-08T04:17:48Z drain READY (converged, 0 fix cycles, 1 finding dismissed — marker comment posted) → learning line emitted
 - validation-gate: none — no running-system step in .supervisor/requirements/s3-validation/02-scratch-doc-b.md
+- 2026-10-08T04:18:00Z lane catch-up: current — HEAD contains origin/main (0123456789ab); cheap checks: none (no scripts/ci-local.sh)
 - 2026-10-08T04:18:00Z dismissed-drafts: 1 per-finding + 0 summary (0 listed in summary)
 - 2026-10-08T04:40:15Z owner decisions (dismissed): 0 fix-now, 1 follow-up, 0 drop (est. fix_now_cost ≈ 1h06m, n=default)
 - 2026-10-15T11:52:21Z dismissed: follow-up automate-2026-10-08-033739-L2--02-scratch-doc-b-b2ce94--dismissed-7de02129.md — followed up automatically (no question)

@@ -73,7 +73,8 @@ _lanes_append_once() {
 # null` authored `pause_reason: null` (finalize-empty's staging — a failure at any step leaves the run
 # file byte-unchanged); then `<ts> wave closed — Queue empty, run finalized`; then `trail-pr <rf>
 # --reason done` (through the TRAIL seam, with this script's meta-sync, in the primary) printed and
-# appended like finalize-empty's; then ONE `fleet closeout registry: <proc-registry.sh summary line>` line
+# appended like finalize-empty's; then, when the run recorded a lane fill, ONE `fill summary: …` line
+# (fill.sh _lanes_fill_summary); then ONE `fleet closeout registry: <proc-registry.sh summary line>` line
 # (read-only; none ⇒ `proc-registry: summary — skipped: no output` — af/39g); then ONE `fleet closeout
 # sweep (dry run): <sweep summary>` line, the run file's last (the caller's wave-end DRY sweep, af/39a —
 # recorded here and nowhere else, so exactly one lands at done and it is this final wave's); then, branch
@@ -118,6 +119,13 @@ _lanes_fc_finalize() {
   l="${l:-trail-pr: skipped — no output}"
   echo "fleet-closeout: finalize — $l"
   bash "$HELPERS" progress-append "$rf" "$ts $l" >/dev/null 2>&1
+  # rolling-pool item 3: the run's fill record in one line (fill.sh _lanes_fill_summary); none ⇒ no line
+  l="$(_lanes_fill_summary "$rf")"
+  if [ -n "$l" ]; then
+    echo "fleet-closeout: finalize — $l"
+    bash "$HELPERS" progress-append "$rf" "$l" >/dev/null 2>&1 \
+      || echo "fleet-closeout: WARNING — the fill summary line could not be appended" >&2
+  fi
   # af/39g: ONE `fleet closeout registry: <summary>` line (proc-registry.sh summary — read-only, one ps
   # call) directly before the sweep line, which stays last; no summary line ⇒ the skipped form
   rg="$(bash "$HERE/proc-registry.sh" summary 2>/dev/null </dev/null | grep '^proc-registry: summary — ' | tail -n1)"

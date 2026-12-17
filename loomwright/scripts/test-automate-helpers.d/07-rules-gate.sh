@@ -861,8 +861,10 @@ reset_live
 #     user-global excludes read has no config to read and counts as key-unset.
 reset_live; rules_fixture ok '["r-lint"]' '[]' '[]'; rm -f "$GH_STUB_DIR/merge.log"; printf '%s' "$(pass_ctx)" > "$WD/ctx.json"
 R11O_OUT="$( e_git_env env -u HOME -u XDG_CONFIG_HOME PATH="$BIN:$PATH" GH_STUB_DIR="$GH_STUB_DIR" GIT_CEILING_DIRECTORIES="$WD" bash "$GWD/automate-helpers.sh" gate-eval "$PR" "$WD/ctx.json" --root "$E_ROOT" 2>/dev/null )"
-if [ "$R11O_OUT" = "MERGE" ] && [ "$(merges)" -eq 1 ]; then
-  ok "R11o HOME + XDG_CONFIG_HOME unset, clean at-head checkout ⇒ no rules_gate_dirty_tree park (MERGE)"
+# Cond 7 passing is proven by reaching cond 9: with no HOME the per-base merge lock (cond 9, after
+# cond 7) has no user-scope home, so the gate fails closed there — merge_lock_unavailable, 0 merges.
+if [ "$R11O_OUT" = "PARK: merge_lock_unavailable (no HOME for the merge lock)" ] && [ "$(merges)" -eq 0 ]; then
+  ok "R11o HOME + XDG_CONFIG_HOME unset, clean at-head checkout ⇒ no rules_gate_dirty_tree park (cond 7 passes; cond 9's lock then fails closed)"
 else no "R11o HOME-unset clean checkout parked or failed (out='$R11O_OUT' merges=$(merges))"; fi
 r11_restored "R11o HOME unset"
 # (b) the repo's own config points core.worktree at ANOTHER, clean copy of the tree while --root

@@ -144,8 +144,6 @@ lanes_init_check() {
   case "$n" in ''|*[!0-9]*) echo "refuse: parallel_out_of_range"; return 1 ;; esac
   n=$((10#$n))
   if [ "$n" -lt 1 ] || [ "$n" -gt 10 ]; then echo "refuse: parallel_out_of_range"; return 1; fi
-  # `--auto-merge` is refused with ANY lane (N = 1 included): a lane never runs the §10 merge gate.
-  if [ "$am" = 1 ]; then echo "refuse: auto_merge_with_parallel"; return 1; fi
   # N = 1 (single-lane mode) only: branch mode must be ON — with it off a single lane's close-out would
   # open its own trail PR the parent never sees and fleet-closeout could never finalize the lane. Fail
   # CLOSED: anything but a first line `on <branch>` (off, unknown, empty, a failing reader) refuses.
@@ -156,11 +154,29 @@ lanes_init_check() {
     m="$(bash "$SETUP_MEMORY" --root "${root:-$PWD}" mode 2>/dev/null </dev/null | head -1)"
     case "$m" in "on "?*) ;; *) echo "refuse: single_lane_requires_branch_mode"; return 1 ;; esac
   fi
-  # The per-repo automation profile's `merge: auto` never reaches a lane (a lane's driver never reads the profile's
-  # merge, after_merge or trust_unprotected): said once, on STDERR only, so stdout stays the one ok line
-  local pr; pr="$(git rev-parse --show-toplevel 2>/dev/null)" || pr=""
-  if [ "$(bash "$HERE/automation-profile.sh" get "${pr:-$PWD}" merge --value 2>/dev/null </dev/null | head -n 1)" = auto ]; then
-    echo "profile merge: auto does not apply to lanes — this --parallel run is safe" >&2
+  # THE MERGE SETTING (one per project: the automation profile's `merge`; `--auto-merge` is the run-wide override).
+  # A lane that parks on its OWN PR (single-lane mode, or per-PR mode — the profile's `wave: off`) merges through
+  # the trusted gate (§10, conditions 1–9: condition 9 is base-current, read and merged under the per-base merge
+  # lock) when the setting is on; lane-create records it per lane (`auto_merge: true`). Refusals for --auto-merge:
+  #   the profile's `merge: never` ⇒ `merge_disabled_by_profile` (the same refusal a sequential PICK gives);
+  #   N > 1 under wave mode (the profile's `wave` not `off`) ⇒ `auto_merge_with_wave` — lane PRs go into ONE wave
+  #     PR that no owned drain reviews, so the gate's condition 1 can never hold for it: the owner merges it.
+  # The profile's own `merge: auto` is never refused: under wave mode it does not reach the wave PR (one STDERR
+  # line says so), so stdout stays the one ok line.
+  local pr pm wv
+  pr="$(git rev-parse --show-toplevel 2>/dev/null)" || pr=""
+  pm="$(bash "$HERE/automation-profile.sh" get "${pr:-$PWD}" merge --value 2>/dev/null </dev/null | head -n 1)"
+  wv="$(bash "$HERE/automation-profile.sh" get "${pr:-$PWD}" wave --value 2>/dev/null </dev/null | head -n 1)"
+  if [ "$am" = 1 ]; then
+    if [ "$pm" = never ]; then echo "refuse: merge_disabled_by_profile"; return 1; fi
+    if [ "$n" -gt 1 ] && [ "$wv" != off ]; then echo "refuse: auto_merge_with_wave"; return 1; fi
+  fi
+  if [ "$am" = 1 ] || [ "$pm" = auto ]; then
+    if [ "$n" -gt 1 ] && [ "$wv" != off ]; then
+      echo "profile merge: auto does not reach the wave PR — under wave mode the owner merges it; set wave: off to merge each lane PR through the gate" >&2
+    else
+      echo "merge setting on — each lane PR merges through the trusted gate once checks, review and the base are current" >&2
+    fi
   fi
   echo ok
 }

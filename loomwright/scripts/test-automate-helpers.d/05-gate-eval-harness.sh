@@ -144,6 +144,7 @@ reset_live() {
   printf '%s\n' "$RULES_NONE" > "$GH_STUB_DIR/rules.json"
   rm -f "$GH_STUB_DIR/rules-exit" "$GH_STUB_DIR/rules-called.log"
   rm -f "$GH_STUB_DIR/overlap.json" "$GH_STUB_DIR/policy.json" "$GH_STUB_DIR/overlap-exit" "$GH_STUB_DIR/overlap-called.log"
+  rm -f "$GH_STUB_DIR/compare.json" "$GH_STUB_DIR/compare-fail" "$GH_STUB_DIR/compare-sleep" "$GH_STUB_DIR/compare-moves" "$GH_STUB_DIR/compare.log"
 }
 
 # A fully-passing ctx (the SHRUNK shape — exactly the 6 allowed keys).

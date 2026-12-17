@@ -793,5 +793,81 @@ for w_v in "" --verbose; do
     fi
   done
 done
+# W-FILL (rolling-pool item 3): `--fill [--running <items>]` — ONE fill against the running items; every other
+# item gets `start` or its FIRST reason (`wait <item>\t<kind>\t…`), recorded by the planner's own rules.
+rm -rf "$W_T/f"; mkdir -p "$W_T/f/.agent"
+cat > "$W_T/f/.agent/companions.json" <<'JSON'
+{"schema_version": 1, "companions": [{"when": "s/*", "add": ["COUNTS.md"]}]}
+JSON
+w_fitem() { mkdir -p "$(dirname "$W_T/f/$1")"; { echo "# $1"; if [ "$2" != - ]; then printf '\n## Depends on\n%b\n' "$2"; fi; if [ "$3" != - ]; then printf '\n## Touches\n%b\n' "$3"; fi; } > "$W_T/f/$1"; }
+w_fitem q/01-a.md none 'a/x.sh\nshared.md'
+w_fitem q/02-b.md none 'b/y.sh\nshared.md'
+w_fitem q/03-c.md none 'c/z.sh'
+w_fitem q/04-d.md 1 'd/w.sh'
+w_fitem q/05-e.md none 's/one.md'
+w_fitem q/06-f.md none 's/two.md'
+w_fitem q/07-g.md - 'g/g.sh'
+w_fitem q/08-h.md none unknown
+w_fitem q/09-i.md none 'docs\ni/i.sh'
+w_fitem q/10-j.md none 'docs/j.md'
+w_fitem q/11-k.md 12 'k/k.sh'
+printf '# l\n\n## Status: parked\n\n## Depends on\nnone\n\n## Touches\nl/l.sh\n' > "$W_T/f/q/12-l.md"
+printf 'q/01-a.md\nq/02-b.md\nq/03-c.md\nq/04-d.md\n' > "$W_T/flist"
+# F1 nothing running ⇒ the starts are exactly wave 1 of the same --max (same order, same rules)
+w_run "$W_T/f" "$H" "$W_T/flist" --max 3 --fill
+w_expect "W-FILL F1 nothing running: start = wave 1, the conflict and the dependency named" \
+  'fill 0 3\nstart q/01-a.md\nwait q/02-b.md\tconflict\tq/01-a.md\tshared.md\tdeclared\t1\t1\t-\nstart q/03-c.md\nwait q/04-d.md\tdepends\tq/01-a.md'
+w_run "$W_T/f" "$H" "$W_T/flist" --max 3; w_pw1="$(printf '%s\n' "$W_OUT" | sed -n 's/^wave 1: //p')"
+w_run "$W_T/f" "$H" "$W_T/flist" --max 3 --fill
+if [ -n "$w_pw1" ] && [ "$(printf '%s\n' "$W_OUT" | sed -n 's/^start //p' | paste -sd ' ' -)" = "$w_pw1" ]; then ok "W-FILL F1b the starts equal the plan's wave 1 ($w_pw1)"; else no "W-FILL F1b starts differ from wave 1 '$w_pw1': $W_OUT"; fi
+# F2 a running item holds its slot: the item sharing a file with it waits on it, a disjoint one starts
+w_run "$W_T/f" "$H" "$W_T/flist" --max 2 --fill --running q/02-b.md
+w_expect "W-FILL F2 running q/02-b.md: 01 waits on it (same file), 03 starts, 04 waits on 01" \
+  'fill 1 2\nrun q/02-b.md\nwait q/01-a.md\tconflict\tq/02-b.md\tshared.md\tdeclared\t1\t1\t-\nstart q/03-c.md\nwait q/04-d.md\tdepends\tq/01-a.md'
+printf 'q/03-c.md\nq/01-a.md\nq/02-b.md\n' > "$W_T/flist2"
+w_run "$W_T/f" "$H" "$W_T/flist2" --max 1 --fill --running q/03-c.md
+w_expect "W-FILL F2b --max reached by the running items ⇒ every other item reads full" \
+  'fill 1 1\nrun q/03-c.md\nwait q/01-a.md\tfull\t1\nwait q/02-b.md\tfull\t1'
+# F3 a path a companion rule added is named with its rule
+printf 'q/05-e.md\nq/06-f.md\n' > "$W_T/flist3"
+w_run "$W_T/f" "$H" "$W_T/flist3" --max 3 --fill --running q/05-e.md
+w_expect "W-FILL F3 companion-added path ⇒ provenance names the rule" \
+  'fill 1 3\nrun q/05-e.md\nwait q/06-f.md\tconflict\tq/05-e.md\tCOUNTS.md\tcompanion: s/*\t1\t0\t-'
+# F4 a declared DIRECTORY holding the other's file is named as the over-claim
+printf 'q/09-i.md\nq/10-j.md\n' > "$W_T/flist4"
+w_run "$W_T/f" "$H" "$W_T/flist4" --max 3 --fill --running q/09-i.md
+w_expect "W-FILL F4 a declared directory (docs) over-claims docs/j.md" \
+  'fill 1 3\nrun q/09-i.md\nwait q/10-j.md\tconflict\tq/09-i.md\tdocs/j.md\tdeclared\t1\t1\tdocs'
+# F5 no Depends on ⇒ it waits on every earlier item; unknown Touches ⇒ alone (its own, and a running one's)
+printf 'q/03-c.md\nq/07-g.md\nq/08-h.md\n' > "$W_T/flist5"
+w_run "$W_T/f" "$H" "$W_T/flist5" --max 3 --fill --running q/03-c.md
+w_expect "W-FILL F5 missing Depends on ⇒ depends_missing; unknown Touches beside a running item ⇒ alone" \
+  'fill 1 3\nrun q/03-c.md\nwait q/07-g.md\tdepends_missing\tq/03-c.md\nwait q/08-h.md\talone\tdeclared unknown'
+printf 'q/08-h.md\nq/03-c.md\n' > "$W_T/flist6"
+w_run "$W_T/f" "$H" "$W_T/flist6" --max 3 --fill --running q/08-h.md
+w_expect "W-FILL F5b a running item with unknown Touches runs alone ⇒ alone_other" \
+  'fill 1 3\nrun q/08-h.md\nwait q/03-c.md\talone_other\tq/08-h.md'
+# F5c the wave loop's priority: a full set holding an unknown-Touches item reads alone_other, not full —
+#     the plain planner names the same reason (`wave 1 runs <item> alone`) for the same set
+printf 'q/08-h.md\nq/03-c.md\n' > "$W_T/flist6"
+w_run "$W_T/f" "$H" "$W_T/flist6" --max 1 --fill --running q/08-h.md
+w_expect "W-FILL F5c --max 1 reached by a running unknown-Touches item ⇒ alone_other, never full" \
+  'fill 1 1\nrun q/08-h.md\nwait q/03-c.md\talone_other\tq/08-h.md'
+w_run "$W_T/f" "$H" "$W_T/flist6" --max 1 --explain
+case "$W_OUT" in *"wave 1 runs q/08-h.md alone (Touches unknown)"*) ok "W-FILL F5d … the plain planner gives the same set the alone reason" ;; *) no "W-FILL F5d plain planner reason differs: $W_OUT" ;; esac
+# F6 a dependency outside the plan set that is parked ⇒ the planner's blocked reason
+printf 'q/11-k.md\n' > "$W_T/flist7"
+w_run "$W_T/f" "$H" "$W_T/flist7" --max 3 --fill
+w_expect "W-FILL F6 out-of-set parked dependency ⇒ blocked" 'fill 0 3\nwait q/11-k.md\tblocked\tdepends on parked 12'
+# F7 usage: --running only with --fill; --fill is its own mode; it needs --max
+w_run "$W_T/f" "$H" "$W_T/flist" --max 3 --running q/01-a.md
+w_fails "W-FILL F7 --running without --fill is refused" "--running is read only with --fill"
+w_run "$W_T/f" "$H" "$W_T/flist" --max 3 --fill --explain
+w_fails "W-FILL F7b --fill with --explain is refused" "is a separate mode"
+w_run "$W_T/f" "$H" "$W_T/flist" --fill
+w_fails "W-FILL F7c --fill needs --max" "--max must be a positive integer"
+# F8 a running entry outside the plan set holds a slot and is named
+w_run "$W_T/f" "$H" "$W_T/flist3" --max 2 --fill --running q/99-gone.md
+w_expect "W-FILL F8 a running entry outside the plan set holds a slot" \
+  'fill 1 2\nrun-unplanned q/99-gone.md\nstart q/05-e.md\nwait q/06-f.md\tfull\t2'
 rm -rf "$W_T"
-
