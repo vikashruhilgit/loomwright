@@ -404,6 +404,7 @@ def review_block(desc):
         "      category: new",
         "      file: %s/x.sh" % HOME_ROOT,
         "      description: %s" % desc,
+        "  contract_impact: none",
         "  summary: one high issue",
         "```"])
 
@@ -470,6 +471,7 @@ write_agent("content-review.json", "loomwright:loomwright:code-reviewer", "\n".j
     "      category: new",
     "      file: src/billing/refund.py",
     "      description: refund_all() at src/billing/refund.py line 37 double-credits the ledger",
+    "  contract_impact: none",
     "  summary: two findings in the billing module",
     "```"]))
 write_agent("content-supervisor.json", "loomwright:loomwright:supervisor-runner", "\n".join([

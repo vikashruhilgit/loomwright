@@ -4,7 +4,7 @@
   "proxy_label": "proxy tokens (bytes/4 — offline proxy, not an exact Anthropic count)",
   "raise_rule": "Raise a ceiling in the SAME PR that breaches it: edit budget here and its mirror row in the same edit, and set note to a ONE-line reason (under 200 chars). History goes to CHANGELOG.md (agents: also the ARCHITECTURE_CONTRACTS.md raise log), never into note. A new skill dir or command doc starts at measured + ~10%.",
   "agents": {
-    "code-reviewer": {"budget": 19452, "measured": 18780, "note": "Re-baselined to live measured + ~10% (automate-speed/18). LIVE row; history in the ARCHITECTURE_CONTRACTS.md logs"},
+    "code-reviewer": {"budget": 21983, "measured": 19984, "note": "Raised to measured + ~10% (changed-contract consumers lens: Review Process step 4b and the contract_impact record). LIVE row"},
     "context-keeper": {"budget": 3921, "measured": 3564, "note": "Re-baselined to live measured + ~10% (automate-speed/18). LIVE row; history in the ARCHITECTURE_CONTRACTS.md logs"},
     "execute-manager": {"budget": 25313, "measured": 23012, "note": "Re-baselined to measured + ~10% (routed write seats: the write_seat_failed:undeclared poll-loop branch). LIVE row"},
     "launch-pad": {"budget": 34949, "measured": 31771, "note": "Re-baselined DOWN to measured + ~10% (launch-pad-prompt-split: Phases 2.5-6 moved to on-demand supervisor-readiness/launch-pad/ files). LIVE row"},

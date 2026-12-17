@@ -74,7 +74,7 @@ h={"hooks":{"SubagentStop":[
   mk("execute-manager",["schema_version","subtasks_completed","worktrees","merge_order","summary","completed_so_far","remaining","resume_context","reason","adjudication_required","missing_outputs","adjudication_options","adjudication_kind","colliding_lanes"]),
   mk("supervisor-runner",["schema_version","status","pr_url","heal_loop_ran","heal_iterations","heal_decision","heal_fixable_issues_fixed","heal_remaining_issues","heal_first_decision","heal_new_findings","error","summary","ground_truth","contract_conformance","benchmark_result","risk_classification","heal_dismissed"]),
   mk("plan-reviewer",["schema_version","decision","issues","severity","section","description","summary"]),
-  mk("code-reviewer",["schema_version","decision","summary","severity","category","review_mode","audit_focus","trigger_paths_detected","scope_expanded","files_checked"]),
+  mk("code-reviewer",["schema_version","decision","summary","severity","category","review_mode","audit_focus","trigger_paths_detected","scope_expanded","files_checked","contract_impact"]),
 ]}}
 json.dump(h,open(sys.argv[1],"w"))
 PY
@@ -112,7 +112,7 @@ issues with severity, section, description; summary.
 EOF
   cat >"$d/loomwright/agents/code-reviewer.md" <<'EOF'
 CODE_REVIEW_RESULT: schema_version, decision: PASS, summary, issues with severity and
-category, review_mode, audit_focus, trigger_paths_detected, scope_expanded, files_checked.
+category, review_mode, audit_focus, trigger_paths_detected, scope_expanded, files_checked, contract_impact.
 decision: FAIL and decision: NEEDS_HUMAN are the other outcomes.
 EOF
 }
