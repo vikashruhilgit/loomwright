@@ -55,6 +55,9 @@
 #   (AF1) a changed loomwright/scripts/<x>.sh → --affected runs test-<x>.sh + the cheap gates
 #        (check-* and validate-version, with arguments) and NOT the other tests nor test-check-*
 #   (AF2) an unmapped change and a deleted test are listed under "not covered by --affected:"
+#   (EA1) --early with a changed file runs the early set only (no mapped suite), never stamps, prints
+#        `ci-local --early:` lines and the affected-only marker; (EA2) --early --list: early entries
+#        only, nothing ran; (EA3) a red early entry ⇒ `ci-local --early: FAIL`, exit 1
 #   (AF9) a parted suite: a changed <x>.sh or test-<x>.d/ part maps to test-<x>.sh AND its
 #        test-<x>.<g>.sh pool entries; a changed pool entry maps to itself; MUTATION CONTROL: a copy
 #        without the sibling expansion skips test-<x>.2.sh
@@ -523,7 +526,7 @@ run --help
 if [ "$rc" -eq 0 ] && has "^ci-local.sh — " && has "^usage: ci-local.sh" && has "^Self-test: scripts/test-ci-local.sh" \
    && ! has "^#" && ! has "set -euo"; then ok "(H) --help: the whole header, de-commented, no code"
 else no "(H) rc=$rc out=$out"; fi
-if has "^  --affected  " && has "^  --last  " && has "^usage: ci-local.sh .*--affected.*--last"; then ok "(H) --help documents --affected and --last"
+if has "^  --affected  " && has "^  --early  " && has "^  --last  " && has "^usage: ci-local.sh .*--affected.*--last"; then ok "(H) --help documents --affected and --last"
 else no "(H) --affected/--last missing from --help: $out"; fi
 # The header ends at the first non-comment line, whatever that line is — not at a literal `set -euo`.
 sed 's/^set -euo pipefail$/set -eu -o pipefail/' "$R/scripts/ci-local.sh" > "$R/scripts/ci-local-variant.sh"
@@ -600,7 +603,7 @@ if [ -n "$akey" ] && [ "$rc" -eq 1 ] && [ "$(ls "$state/pass")" = "$akey" ] && [
 else no "(AF3) fail: key=$akey rc=$rc pass=[$(ls "$state/pass")] out=$out"; fi
 rm -f "$state/pass/"*
 # MUTATION CONTROL: a copy that stamps on an --affected PASS must fail the same stamp_free check.
-awk '/^  verdict="ci-local --affected: PASS after/ { print "  date > \"$stamp\""; n++ } { print } END { exit n != 1 }' \
+awk '/^  verdict="ci-local \$amode: PASS after/ { print "  date > \"$stamp\""; n++ } { print } END { exit n != 1 }' \
   "$R/scripts/ci-local.sh" > "$R/scripts/ci-local-mutant.sh"
 mut_rc=$?
 : > "$FIXTURE_LOG"; out="$(cd "$R" && bash scripts/ci-local-mutant.sh --affected 2>&1)"; rc=$?
@@ -664,6 +667,26 @@ if [ "$rc" -eq 0 ] && hasf "scripts/check-a.sh ⇒ scripts/test-check-a.sh" && r
 else no "(AF4) rc=$rc log=[$(tr '\n' ' ' < "$FIXTURE_LOG")] out=$out"; fi
 ( cd "$R" && git checkout -q -- scripts/check-a.sh )
 
+# (EA) --early — the cheap checks alone (wave-build's ci_gate github form): the early set, no changed-file
+# map even with a changed file, never stamps, its own `ci-local --early:` verdict, the affected-only marker.
+echo ': edited' >> "$R/loomwright/scripts/one.sh"
+rm -f "$state/pass/"*
+run --early
+if [ "$rc" -eq 0 ] && has "^ci-local --early: the early set only" && cheap_ran && ! ran one && ! ran two \
+   && ! ran extra && ! ran test-check-a && has "^ci-local --early: PASS after" && ! has "^ci-local --affected:" \
+   && stamp_free && marker_last; then ok "(EA1) --early with a changed file: the cheap gates only, no stamp"
+else no "(EA1) rc=$rc log=[$(tr '\n' ' ' < "$FIXTURE_LOG")] out=$out"; fi
+run --early --list
+if [ "$rc" -eq 0 ] && [ ! -s "$FIXTURE_LOG" ] && ! hasf "loomwright/scripts/one.sh ⇒" \
+   && [ "$(grep -c '^early: ' <<<"$out")" -ge 4 ] && ! has "^test: loomwright/scripts/test-one.sh"; then
+  ok "(EA2) --early --list: the early set only, nothing ran"
+else no "(EA2) rc=$rc out=$out"; fi
+FIXTURE_FAIL_A=1 run --early
+if [ "$rc" -eq 1 ] && has "^ci-local --early: FAIL after" && stamp_free && marker_last; then
+  ok "(EA3) a red cheap check: --early exits 1 with its own FAIL verdict"
+else no "(EA3) rc=$rc out=$out"; fi
+( cd "$R" && git checkout -q -- loomwright/scripts/one.sh )
+
 # (LA3) — a full run, then a newer --affected run on the same tree: --last still prints the full log.
 run --force
 full_log="$(logpath)"
@@ -674,7 +697,7 @@ if [ "$rc" -eq 0 ] && [ "$(last_line)" = "ci-local --last: PASS $full_log" ] && 
 else no "(LA3) rc=$rc full_log=$full_log out=$out"; fi
 
 # (AX)
-for combo in "--affected --force" "--last --affected" "--last --force" "--last --list" "--force --last" \
+for combo in "--early --affected" "--early --force" "--last --early" "--affected --force" "--last --affected" "--last --force" "--last --list" "--force --last" \
              "--wait --force" "--wait --list" "--affected --wait"; do
   run $combo
   if [ "$rc" -eq 2 ] && has "conflicting options" && [ ! -s "$FIXTURE_LOG" ]; then ok "(AX) $combo: exit 2"

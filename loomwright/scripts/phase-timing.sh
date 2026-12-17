@@ -417,9 +417,9 @@ if ci_dir and os.environ.get("PT_HAVE_TREES") == "1":
                 if m:
                     head, hb = m.group(1), m.group(2)
             # verdict: the last ci-local PASS/FAIL line among the final 3 (an
-            # --affected run ends with an advisory line after its verdict)
-            tail = next((l for l in reversed(lines[-3:]) if re.match(r"^ci-local( --affected)?: (PASS|FAIL)\b", l)), "")
-            m = re.match(r"^ci-local( --affected)?: (PASS|FAIL)\b", tail)
+            # --affected or --early run ends with an advisory line after its verdict)
+            tail = next((l for l in reversed(lines[-3:]) if re.match(r"^ci-local( --affected| --early)?: (PASS|FAIL)\b", l)), "")
+            m = re.match(r"^ci-local( --affected| --early)?: (PASS|FAIL)\b", tail)
             verdict = m.group(2) if m else "INCOMPLETE"
             m = re.search(r"after (\d+)s", tail)
             wall = int(m.group(1)) if m else None
