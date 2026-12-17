@@ -16,6 +16,10 @@
 #   E.  EXPLAINED USE — the plain phrase and a two-word parenthetical explain (also across a
 #       splice); a one-word parenthetical does not; a plural is matched; a case-sensitive term in
 #       lower case is ignored; two terms in one literal count twice, one term twice counts once
+#   L.  LEXER — here-strings, arithmetic shifts, quoted / escaped / dash heredoc delimiters, a
+#       heredoc inside $( ) or on a continued line and a `#` inside a word never stop the scan
+#       (the next owner line still counts); an unterminated heredoc, an unbalanced quote, an
+#       unclosed (( )) and an unclosed delimiter quote are fail-closed ERRORs
 #   M.  MACHINE-READ — a comment line, PARK:, a *_RESULT token, a literal beginning with { or [,
 #       both run-file key forms, a line redirected to a file and a space-free value are ignored;
 #       a line sent to stderr still counts; Python strings, comments and docstrings
@@ -135,6 +139,43 @@ equals "P6 a heredoc body is ignored" 0 "$(cnt "$(printf 'cat <<EOF\nthe drain i
 equals "P6 a multi-line single-quoted program is ignored" 0 "$(cnt "$(printf "awk '\n  { print \"the drain is running\" }\n' \"\$f\"")")"
 equals "P7 a shell variable named like a term is not text" 0 "$(cnt 'echo "now $drain and ${drain:-x} here"')"
 equals "P7 a printf inside \$( ) in a double-quoted literal counts" 1 "$(cnt "msg=\"Found \$(printf 'the drain is done') items\"")"
+
+# L — the lexer never stops scanning early: each construct is followed by counted owner lines
+equals "L1 a quoted here-string (<<<\"…\") is not a heredoc" 2 \
+  "$(cnt "$(printf 'grep -q x <<<"quick check here"\necho "the drain is waiting for you"\necho "a drain again"')")"
+equals "L1 a bare here-string (<<<word) is not a heredoc" 1 "$(cnt "$(printf 'read -r a b <<<word\necho "the drain is waiting"')")"
+equals "L2 an arithmetic shift in \$(( )) is not a heredoc" 1 "$(cnt "$(printf 'n=$(( a<<b ))\necho "the drain is waiting"')")"
+equals "L2 an arithmetic shift in a (( )) command is not a heredoc" 1 "$(cnt "$(printf '(( a<<b ))\necho "the drain is waiting"')")"
+equals "L2 an arithmetic shift in \$(( )) inside a literal is not a heredoc" 1 "$(cnt 'echo "x $(( a<<b )) the drain is here"')"
+equals "L3 a <<\\EOF body is skipped, the line after it counts" 1 \
+  "$(cnt "$(printf 'cat <<\\EOF\nthe drain body\nEOF\necho "the drain is waiting"')")"
+equals "L3 a <<-\"EOF\" body (tab-indented close) is skipped, the line after it counts" 1 \
+  "$(cnt "$(printf 'cat <<-"EOF"\n\tthe drain body\n\tEOF\necho "the drain is waiting"')")"
+equals "L3 a quoted delimiter with a dash is read whole" 1 \
+  "$(cnt "$(printf "cat <<'JSON-END'\nthe drain body\nJSON-END\necho \"the drain is waiting\"")")"
+equals "L3 a heredoc inside \$( ) is skipped, the line after it counts" 1 \
+  "$(cnt "$(printf 'x=$(cat <<EOF\nthe drain body\nEOF\n)\necho "the drain is waiting"')")"
+equals "L3 a heredoc on a continued line starts after the continuation" 1 \
+  "$(cnt "$(printf 'cat <<EOF | sed s/a/b/ \\\n  | cat\nthe drain body\nEOF\necho "the drain is waiting"')")"
+equals "L4 a # inside a word is not a comment" 1 "$(cnt 'x=a#b; echo "the drain is waiting"')"
+# L5 — a construct the scanner cannot close is an ERROR (fail closed), never a silent skip
+scan_err() { # scan_err <hook body> -> the gate's output; RC set
+  printf '#!/usr/bin/env bash\n%s\n' "$1" > "$P/$HOOK"
+  OUT="$(bash "$GATE" --root "$P" --glossary "$GL" --baseline "$TMP/err.json" --write-baseline 2>&1)"; RC=$?
+}
+scan_err "$(printf 'cat <<EOF\nthe body never ends\necho "the drain is waiting"')"
+check    "L5 an unterminated heredoc exits 1" 1 "$RC"
+contains "L5 an unterminated heredoc is an ERROR naming the file and delimiter" "$OUT" \
+  "ERROR — could not read the shell/Python structure of $HOOK (line 2: the heredoc delimiter EOF never appears on a line of its own)"
+scan_err "$(printf 'echo "an unclosed quote\necho the drain')"
+check    "L5 an unbalanced double quote exits 1" 1 "$RC"
+contains "L5 an unbalanced quote is an ERROR naming the line" "$OUT" "(line 2: a double-quoted string never closes)"
+scan_err 'n=$(( a + 1 )'
+check    "L5 an unclosed arithmetic exits 1" 1 "$RC"
+contains "L5 an unclosed arithmetic is an ERROR" "$OUT" "an arithmetic (( )) never closes"
+scan_err "cat <<'EOF"
+check    "L5 a heredoc delimiter with an unclosed quote exits 1" 1 "$RC"
+contains "L5 an unclosed delimiter quote is an ERROR" "$OUT" "the quote of a heredoc delimiter does not close on its line"
 
 equals "E1 the plain phrase explains"                           0 "$(cnt 'echo "the drain, the review-and-fix loop, is running"')"
 equals "E2 a two-word parenthetical explains"                   0 "$(cnt 'echo "the drain (the review loop) is running"')"

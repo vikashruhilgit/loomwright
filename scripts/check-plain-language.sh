@@ -33,7 +33,14 @@
 #      and `${…}` leave a `$` / `${}` placeholder, and a `$(…)` is a separate command whose own
 #      literals are examined on their own (the outer literal keeps a `$()` placeholder).
 #   3. MACHINE-READ TEXT (excluded even inside a surface). Comments (a `#` that starts a word, so
-#      every comment line and the shebang) and heredoc bodies are never scanned. A literal
+#      every comment line and the shebang), heredoc bodies and arithmetic (`$(( … ))`, `(( … ))`)
+#      are never scanned. `<<<` is a here-string, never a heredoc; a `<<` inside arithmetic is a
+#      shift. A heredoc delimiter is the next shell word with its quotes and backslashes removed,
+#      and its body is skipped only up to its own closing line, after the logical (continued)
+#      line ends. FAIL CLOSED on a lost file shape: a heredoc whose delimiter never appears, a
+#      delimiter quote that does not close, a `<<` with no word, or a quote / `$(` / backtick /
+#      `((` still open at the end of the file is a scan ERROR — the gate never silently skips
+#      the rest of a file. A literal
 #      matching MACHINE_READ_ERE is excluded: it contains `PARK:`, or a `*_RESULT` token, or it
 #      begins with `{` or `[` (a JSON or log record), or it has the run-file key form `- <key>: `
 #      or `<key>=` with an `_` in the key. In a `.sh` file, every literal on a line whose standard
@@ -55,8 +62,9 @@
 # HONEST LIMITS: a literal spanning lines (a multi-line string, a heredoc body, a Python
 # docstring) is not examined; nor is single-quoted text that is not a `printf` format or an `echo`
 # argument, nor a `printf` argument printed through `%s`. The redirect rule is per line, so a
-# `{ …; } > file` block or a `>` on a continuation line is not seen, and arithmetic `(( a > b ))`
-# reads as a redirect. A `case` pattern's `)` inside `$( … )` ends the substitution early.
+# `{ …; } > file` block or a `>` on a continuation line is not seen; `[[ a > b ]]` reads as a
+# redirect. A `case` pattern's `)` inside `$( … )` ends the substitution early. Quotes inside
+# arithmetic are not tracked (a `)` in a quoted string there ends it early).
 # Inflected forms (`parked`, `healing`) are not matched, exactly as in score.sh. ADDING A GLOSSARY
 # TERM counts its existing unexplained uses at once, and the raise check refuses to absorb that
 # rise into the baseline, so a new term lands together with the plain wording of its existing
@@ -94,7 +102,7 @@
 #     glossary missing, unreadable, not JSON, `.terms` not a non-empty array, or an entry without
 #     a non-empty string `term` and `plain`; hooks.json missing, malformed or naming no script; a
 #     surface file (hook-derived or a `surface:` row) that does not exist or is not `.sh`/`.py`; a
-#     malformed or duplicate relay-table row; zero surface files; the baseline missing,
+#     surface file whose shape the scanner loses (step 3); a malformed or duplicate relay-table row; zero surface files; the baseline missing,
 #     malformed or not {files:{…}}; a non-integer or negative entry; a surface file with no
 #     entry; an entry naming a file that is not a surface (orphan).
 #   There is no third state and no `|| true`: a correctness gate (CLAUDE.md §"Failure-Mode
@@ -182,6 +190,7 @@ TAB="$(printf '\t')"
 TMPD="$(mktemp -d "${TMPDIR:-/tmp}/plain-language.XXXXXX")" || { echo "check-plain-language: ERROR — mktemp failed"; exit 1; }
 trap 'rm -rf "$TMPD"' EXIT
 
+SCAN_ERR="$TMPD/scan.err"   # "<file>\t<reason>" per file the scanner could not read
 errors=0
 violations=0
 err() { echo "check-plain-language: ERROR — $*"; errors=$((errors + 1)); }
@@ -193,6 +202,14 @@ err() { echo "check-plain-language: ERROR — $*"; errors=$((errors + 1)); }
 SCAN_AWK='
 function push(t) { d++; ft[d] = t; nw[d] = 0; inw[d] = 0; rpend[d] = 0; rbuf[d] = ""; rmulti[d] = 0; rlast[d] = -9; pd[d] = 0; sbuf[d] = ""; sline[d] = ln; sinc[d] = 0 }
 function emit(l, t) { nl++; LL[nl] = l; LT[nl] = t }
+# scanerr(msg) — the file shape could not be read; one line per file to ef (the caller fails).
+function scanerr(msg) { if (!serr) print curf "\t" msg > ef; serr = 1 }
+function kind(t) {
+  if (t == "S") return "a single-quoted string"; if (t == "D") return "a double-quoted string"
+  if (t == "A") return "a $" SQ "..." SQ " string"; if (t == "P") return "a $( ) substitution"
+  if (t == "B") return "a backtick substitution"; if (t == "R") return "an arithmetic (( ))"
+  return "a Python string"
+}
 function flush(c) { if (rpend[c]) { if (!rmulti[c]) emit(rline[c], rbuf[c]); rpend[c] = 0; rbuf[c] = ""; rmulti[c] = 0 } }
 function wordpart(c, x) { if (!inw[c]) { inw[c] = 1; w[c, nw[c]] = "" } w[c, nw[c]] = w[c, nw[c]] x }
 function endword(c) { if (inw[c]) { inw[c] = 0; nw[c]++ } }
@@ -264,9 +281,9 @@ BEGIN {
 FNR == 1 { if (cur != "") scan(cur); cur = FILENAME; n = 0 }
 { L[++n] = $0 }
 END { if (cur != "") scan(cur) }
-function scan(fname,   mode, s, len, cont, i, ch, t, c, j, nx, tr, dash, q, h, x, k) {
+function scan(fname,   mode, s, len, cont, i, ch, t, c, j, nx, tr, dash, q, h, x, k, any, ok) {
   mode = (fname ~ /\.py$/) ? "py" : "sh"
-  d = 0; ln = 1; pos = 0; nl = 0; nh = 0; split("", rd)
+  d = 0; ln = 1; pos = 0; nl = 0; nh = 0; split("", rd); curf = fname; serr = 0
   push(mode == "py" ? "Y" : "C")
   for (ln = 1; ln <= n; ln++) {
     s = L[ln]; len = length(s); cont = 0
@@ -282,6 +299,7 @@ function scan(fname,   mode, s, len, cont, i, ch, t, c, j, nx, tr, dash, q, h, x
       if (t == "D") {
         if (ch == BS) { sbuf[d] = sbuf[d] ch substr(s, i + 1, 1); i++; pos++; continue }
         if (ch == DQ) { seg_close(); continue }
+        if (ch == "$" && substr(s, i + 1, 2) == "((") { sbuf[d] = sbuf[d] "$()"; i += 2; pos += 2; push("R"); pd[d] = 2; continue }
         if (ch == "$" && substr(s, i + 1, 1) == "(") { sbuf[d] = sbuf[d] "$()"; i++; pos++; push("P"); pd[d] = 1; continue }
         if (ch == "$" && substr(s, i + 1, 1) == "{") { j = brace_end(s, i + 1); sbuf[d] = sbuf[d] "${}"; pos += j - i; i = j; continue }
         if (ch == "$" && match(substr(s, i + 1), /^([A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])/)) { sbuf[d] = sbuf[d] "$"; pos += RLENGTH; i += RLENGTH; continue }
@@ -296,6 +314,11 @@ function scan(fname,   mode, s, len, cont, i, ch, t, c, j, nx, tr, dash, q, h, x
           if (substr(s, i, 3) == ch ch ch) { i += 2; pos += 2; seg_close(); continue }
         }
         sbuf[d] = sbuf[d] ch
+        continue
+      }
+      if (t == "R") {
+        if (ch == "(") pd[d]++
+        else if (ch == ")") { pd[d]--; if (pd[d] == 0) d-- }
         continue
       }
       if (t == "Y") {
@@ -318,12 +341,14 @@ function scan(fname,   mode, s, len, cont, i, ch, t, c, j, nx, tr, dash, q, h, x
         nx = substr(s, i + 1, 1)
         if (nx == SQ) { seg_open("A", printed(c, nw[c]), pos); i++; pos++; continue }
         if (nx == DQ) { seg_open("D", 1, pos); i++; pos++; continue }
+        if (nx == "(" && substr(s, i + 2, 1) == "(") { wordpart(c, "$"); i += 2; pos += 2; push("R"); pd[d] = 2; continue }
         if (nx == "(") { wordpart(c, "$"); i++; pos++; push("P"); pd[d] = 1; continue }
         if (nx == "{") { j = brace_end(s, i + 1); wordpart(c, substr(s, i, j - i + 1)); pos += j - i; i = j; continue }
         wordpart(c, ch)
         continue
       }
       if (ch == BT) { if (t == "B") { flush(d); d--; continue } wordpart(c, BT); push("B"); continue }
+      if (ch == "(" && substr(s, i + 1, 1) == "(" && !inw[c]) { boundary(c); i++; pos++; push("R"); pd[d] = 2; continue }
       if (ch == "(") { if (t == "P") pd[d]++; boundary(c); continue }
       if (ch == ")") {
         if (t == "P") { pd[d]--; if (pd[d] == 0) { flush(d); d--; continue } }
@@ -338,19 +363,31 @@ function scan(fname,   mode, s, len, cont, i, ch, t, c, j, nx, tr, dash, q, h, x
       }
       if (ch == ">") { j = redirect(s, i, 0); pos += j - i; i = j; endword(c); continue }
       if (ch == "<") {
-        if (substr(s, i + 1, 1) == "<" && substr(s, i + 2, 1) != "<") {
-          j = i + 2; dash = 0; q = ""
+        # `<<<` is a here-string: one operator, never a heredoc start.
+        if (substr(s, i, 3) == "<<<") { i += 2; pos += 2; endword(c); continue }
+        if (substr(s, i + 1, 1) == "<") {
+          # A heredoc: the delimiter is the next shell word with its quotes and backslashes
+          # removed (`EOF`, `-EOF`, `\EOF`, `"EOF"`, `E"O"F`, `__END__`, `JSON-END`).
+          j = i + 2; dash = 0; q = ""; any = 0; ok = 1
           if (substr(s, j, 1) == "-") { dash = 1; j++ }
           while (substr(s, j, 1) == " " || substr(s, j, 1) == "\t") j++
-          if (substr(s, j, 1) == BS || substr(s, j, 1) == SQ || substr(s, j, 1) == DQ) { q = substr(s, j, 1); j++ }
-          if (match(substr(s, j), /^[A-Za-z_][A-Za-z0-9_]*/)) {
-            nh++; hdq[nh] = substr(s, j, RLENGTH); hdash[nh] = dash
-            j += RLENGTH
-            if ((q == SQ || q == DQ) && substr(s, j, 1) == q) j++
-            pos += (j - 1) - i; i = j - 1
-            endword(c)
-            continue
+          while (j <= len) {
+            x = substr(s, j, 1)
+            if (x == SQ || x == DQ) {
+              k = index(substr(s, j + 1), x)
+              if (k == 0) { ok = 0; break }
+              q = q substr(s, j + 1, k - 1); j += k + 1; any = 1; continue
+            }
+            if (x == BS) { q = q substr(s, j + 1, 1); j += 2; any = 1; continue }
+            if (x == " " || x == "\t" || x ~ /[;|&<>()]/) break
+            q = q x; j++; any = 1
           }
+          if (!ok) { scanerr("line " ln ": the quote of a heredoc delimiter does not close on its line"); j = len + 1 }
+          else if (!any) scanerr("line " ln ": a heredoc operator has no delimiter word")
+          else { nh++; hdq[nh] = q; hdash[nh] = dash; hline[nh] = ln }
+          pos += (j - 1) - i; i = j - 1
+          endword(c)
+          continue
         }
         endword(c)
         continue
@@ -361,15 +398,25 @@ function scan(fname,   mode, s, len, cont, i, ch, t, c, j, nx, tr, dash, q, h, x
     pos++
     t = ft[d]
     if (t == "S" || t == "A" || t == "D" || t == "YS") { sbuf[d] = sbuf[d] "\n"; continue }
-    if (t == "Y") continue
-    if (!cont) boundary(d)
+    if (t == "Y" || t == "R") continue
+    if (cont) continue
+    boundary(d)
+    # Pending heredoc bodies follow this logical line, in order. A body is skipped only up to
+    # its closing line; a delimiter that never appears is a scan ERROR (fail closed), never a
+    # silent skip of the rest of the file.
     for (h = 1; h <= nh; h++) {
-      while (ln < n) { ln++; x = L[ln]; if (hdash[h]) sub(/^\t+/, "", x); if (x == hdq[h]) break }
+      k = ln
+      while (k < n) { k++; x = L[k]; if (hdash[h]) sub(/^\t+/, "", x); if (x == hdq[h]) break }
+      if (x != hdq[h] || k == ln) { scanerr("line " hline[h] ": the heredoc delimiter " hdq[h] " never appears on a line of its own"); break }
+      ln = k
     }
     if (nh > 0) pos += 2
     nh = 0
   }
-  for (k = d; k >= 1; k--) if (ft[k] != "S" && ft[k] != "A" && ft[k] != "D" && ft[k] != "YS") flush(k)
+  # A frame still open at the end of the file (an unbalanced quote, `$(`, backtick or `((`)
+  # means the scanner lost the file shape: a scan ERROR (fail closed).
+  if (d > 1) scanerr("line " sline[2] ": " kind(ft[2]) " never closes")
+  for (k = d; k >= 1; k--) if (ft[k] != "S" && ft[k] != "A" && ft[k] != "D" && ft[k] != "YS" && ft[k] != "R") flush(k)
   for (k = 1; k <= nl; k++) {
     if (LL[k] in rd) continue
     t = LT[k]
@@ -400,8 +447,11 @@ uses_of() {
   local out="$1" lit="$TMPD/lit.tsv" txt="$TMPD/lit.txt" hits="$TMPD/hits.txt" raw="$TMPD/uses.raw"
   local f t_term t_plain t_cs ci pat rc hit idx text
   shift
+  : > "$SCAN_ERR"
   for f in "$@"; do [ -r "$f" ] || return 1; done
-  awk -v mre="$MACHINE_READ_ERE" "$SCAN_AWK" "$@" > "$lit" 2>/dev/null || return 1
+  awk -v mre="$MACHINE_READ_ERE" -v ef="$SCAN_ERR" "$SCAN_AWK" "$@" > "$lit" 2>/dev/null || return 1
+  # A file whose shape the scanner lost is never counted as clean (fail CLOSED).
+  [ -s "$SCAN_ERR" ] && return 1
   cut -f3- "$lit" > "$txt"
   : > "$raw"
   while IFS="$TAB" read -r t_term t_plain t_cs; do
@@ -528,6 +578,11 @@ if [ -s "$TERMS" ]; then
         END { for (k = 1; k <= no; k++) { close(uf[order[k]]); print rel[order[k]] "\t" cnt[order[k]] "\t" uf[order[k]] } }
       ' "$TMPD/all-uses.tsv" > "$COUNTS"
       total_now="$(awk -F'\t' '{ t += $2 } END { print t + 0 }' "$COUNTS")"
+    elif [ -s "$SCAN_ERR" ]; then
+      while IFS="$TAB" read -r sf smsg; do
+        [ -n "$sf" ] || continue
+        err "could not read the shell/Python structure of ${sf#"$ROOT"/} ($smsg) — fix the file or the scanner; the gate never skips the rest of a file"
+      done < "$SCAN_ERR"
     else
       err "could not scan the surface files (a file became unreadable, or a grep failed)"
     fi
