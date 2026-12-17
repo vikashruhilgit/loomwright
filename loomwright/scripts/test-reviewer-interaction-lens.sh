@@ -30,7 +30,8 @@
 # diff is prompt behaviour; see the PR body for the one-off live probe. The reason requirement
 # itself is enforced in code by validate-code-review-result.py (v3 rule n, its own suite).
 #
-# Conventions: ok()/no() defined here, "RESULT: N passed, M failed" tail, exit 1 on any failure,
+# Conventions: ok()/no() defined here, mutate/expect_fail from the sourced lens-mutant-lib.sh,
+# "RESULT: N passed, M failed" tail, exit 1 on any failure,
 # paths from $BASH_SOURCE, bash 3.2 / BSD userland safe.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
@@ -179,25 +180,11 @@ run "(b) lens hits are ordinary issues[] findings under step 6's severity rule, 
 run "(c) cannot_determine admission rule in step 5, reason required, lens never admissible" cannot_determine "$AGENT" "$COMMAND" "$SKILL"
 run "(d) lens ids identical and in order across agent, command mirror and skill" parity "$AGENT" "$COMMAND" "$SKILL"
 
-# mutate <out> <src> <python expr on s> — writes a mutated copy; prints "same" when the mutation
-# did not apply (so a mutant can never pass vacuously).
-mutate() {
-  python3 - "$1" "$2" "$3" <<'PY'
-import sys
-out, src, expr = sys.argv[1:4]
-s = open(src, encoding="utf-8").read()
-m = eval(expr)
-open(out, "w", encoding="utf-8").write(m)
-print("same" if (m == s or not m.strip()) else "changed")
-PY
-}
-
-# expect_fail <label> <check> <agent> <command> <skill> <mutation status>
-expect_fail() {
-  if [ "$6" != "changed" ]; then no "$1 — INVALID mutant (did not apply)"; return; fi
-  local out; out="$(check "$2" "$3" "$4" "$5")"
-  if [ "$out" != "ok" ]; then ok "$1 (caught: ${out%%;*})"; else no "$1 — mutant passed the check"; fi
-}
+# The mutant helpers (mutate, expect_fail) are shared with test-contract-impact-lens.sh through the sourced
+# lens-mutant-lib.sh: mutate prints "same" when a mutation did not apply, and expect_fail takes
+# <label> <check args...> <mutation status>.
+. "$HERE/lens-mutant-lib.sh"
+# Here: expect_fail <label> <check> <agent> <command> <skill> <mutation status>
 
 echo "== mutants (each MUST fail its check) =="
 MOVE='(lambda i, j: (s[:i] + s[j:]).replace("### Output Format\n", "### Output Format\n\n" + s[i:j], 1) if 0 <= i < j else s)(s.find("   - **Interaction-behaviour lens (static"), s.find("   **For BACKEND code specifically"))'

@@ -12,6 +12,10 @@
 #              consumer-search bullet is gone, so the search rule has one copy.
 #   (pointers) step 4b binds `unverified` and severity by pointer (steps 5 and 6) without restating
 #              either rule; the scope sentence names the step-4b exception; the checklist carries it.
+#              It also states two precedences: a stacked iteration's DIFF-SCOPE OVERRIDE leaves the
+#              consumer search and reads alone, and the MEDIUM cap covers only text that quotes
+#              the old shape (a prompt that invokes it is a code consumer; an uncapped drift kind
+#              keeps its own severity).
 #   (example)  the prompt's own environment-blocked example block passes the real validator and
 #              holds one `unverified` entry, never `none`.
 #   (parity)   the entry keys, the search values and the verdict values are identical in the
@@ -30,7 +34,8 @@
 # EXPLICIT LIMIT: this proves the fixture is a real rename break and that the expected record is
 # valid. It cannot prove a live reviewer produces that record on a real diff: that is prompt behaviour.
 #
-# Conventions: ok()/no() defined here, "RESULT: N passed, M failed" tail, exit 1 on any failure,
+# Conventions: ok()/no() defined here, mutate/expect_fail from the sourced lens-mutant-lib.sh,
+# "RESULT: N passed, M failed" tail, exit 1 on any failure,
 # paths from $BASH_SOURCE (runs from any CWD and from a scratch copy of the tree), bash 3.2 / BSD
 # userland safe. Needs python3 and jq (the consumer fixture reads JSON with jq).
 
@@ -196,6 +201,14 @@ elif name == "pointers":
     need("`category: new` finding naming the consumer file" in text, "a broken code consumer is not an ordinary new finding")
     need("at MEDIUM or below, never HIGH" in text, "a stale doc or prompt is not capped at MEDIUM")
     need("inside or outside the diff" in text, "consumers_found does not count in-diff consumers")
+    need("That cap covers only text that quotes or describes the shape" in text,
+         "step 4b does not limit the MEDIUM cap to text that only quotes the old shape")
+    need("is a caller: a code consumer, severity per step 6" in text,
+         "a prompt that invokes the old shape is not treated as a code consumer")
+    need("drift finding keeps its own severity" in text and "Severity Rules for Drift" in text,
+         "step 4b does not say an uncapped drift kind keeps its own severity")
+    need("it does not limit this step's consumer search and reads" in text and "DIFF-SCOPE OVERRIDE" in text,
+         "step 4b does not say the stacked DIFF-SCOPE OVERRIDE leaves the consumer search and reads alone")
     need("Scope is only the current task's code, except that step 4b reads" in agent,
          "the scope sentence does not name the step-4b exception")
     a, b = agent.find("### Pre-Review Checklist"), agent.find("### Output Format")
@@ -333,24 +346,11 @@ run_check "(producers) the before and after producers differ only by the renamed
 run_check "(consumer) grep for the old field name finds the unchanged consumer, which really breaks" consumer
 run_check "(expected) the expected block validates, holds one broken entry + its HIGH issue, and is blocked without the issue" expected
 
-# mutate <out> <src> <python expr on s> — prints "changed" or "same".
-mutate() {
-  python3 - "$1" "$2" "$3" <<'PY'
-import sys
-out, src, expr = sys.argv[1:4]
-s = open(src, encoding="utf-8").read()
-m = eval(expr)
-open(out, "w", encoding="utf-8").write(m)
-print("same" if (m == s or not m.strip()) else "changed")
-PY
-}
-
-# expect_fail <label> <check> <agent> <skill> <schema> <validator> <fixdir> <mutation status>
-expect_fail() {
-  if [ "$8" != "changed" ]; then no "$1 — INVALID mutant (did not apply)"; return; fi
-  local out; out="$(check "$2" "$3" "$4" "$5" "$6" "$7")"
-  if [ "$out" != "ok" ]; then ok "$1 (caught: ${out%%;*})"; else no "$1 — mutant passed the check"; fi
-}
+# The mutant helpers (mutate, expect_fail) are shared with test-reviewer-interaction-lens.sh through the sourced
+# lens-mutant-lib.sh: mutate prints "same" when a mutation did not apply, and expect_fail takes
+# <label> <check args...> <mutation status>.
+. "$HERE/lens-mutant-lib.sh"
+# Here: expect_fail <label> <check> <agent> <skill> <schema> <validator> <fixdir> <mutation status>
 
 echo "== mutants (each MUST fail its check) =="
 MOVE='(lambda i, j: (s[:i] + s[j:]).replace("### Output Format\n", "### Output Format\n\n" + s[i:j], 1) if 0 <= i < j else s)(s.find("4b. **Changed-contract consumers lens"), s.find("5. **Execution-Grounded Verification"))'
@@ -398,6 +398,15 @@ expect_fail "(m13) the expected issue names the producer, not the consumer" expe
 
 st="$(mutate "$TMP/v12/validate-code-review-result.py" "$VALIDATOR" 's.replace("    if broken and not issues:\n", "    if False:\n")')"
 expect_fail "(m14) a validator that lets a broken entry through with no issue" expected "$AGENT" "$SKILL" "$SCHEMA" "$TMP/v12/validate-code-review-result.py" "$FIXDIR" "$st"
+
+st="$(mutate "$TMP/m15.md" "$AGENT" 's.replace("it does not limit this step'"'"'s consumer search and reads", "it also limits this step'"'"'s reads to the diff")')"
+expect_fail "(m15) a stacked iteration keeps the consumer reads inside the diff" pointers "$TMP/m15.md" "$SKILL" "$SCHEMA" "$VALIDATOR" "$FIXDIR" "$st"
+
+st="$(mutate "$TMP/m16.md" "$AGENT" 's.replace("drift finding keeps its own severity", "drift finding is capped at MEDIUM here")')"
+expect_fail "(m16) step 4b caps an uncapped drift kind at MEDIUM" pointers "$TMP/m16.md" "$SKILL" "$SCHEMA" "$VALIDATOR" "$FIXDIR" "$st"
+
+st="$(mutate "$TMP/m17.md" "$AGENT" 's.replace("is a caller: a code consumer, severity per step 6", "is still a doc, MEDIUM at most")')"
+expect_fail "(m17) a prompt that invokes the old shape is capped like one that quotes it" pointers "$TMP/m17.md" "$SKILL" "$SCHEMA" "$VALIDATOR" "$FIXDIR" "$st"
 
 echo
 echo "RESULT: $pass passed, $fail failed"
