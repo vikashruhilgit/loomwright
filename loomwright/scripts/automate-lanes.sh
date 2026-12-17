@@ -81,6 +81,11 @@
 #        `re-pass — <lane> <pr> is <k> commit(s) behind <base> — lane-launch … --resume-run <run_id>` line per
 #        lane parked awaiting_merge on an older base (GitHub compare behind_by), `current —` / `unknown —`
 #        otherwise, then `<n> to re-pass`; never launches, fetches, merges or pushes
+#   lane-catchup <lane_root> [--base <branch>]           READ-ONLY on the lane's branch: the catch-up check a lane's
+#        GATE runs before its READY park — fetch origin/<base>, merge it into a throwaway worktree of HEAD, run the
+#        project's cheap checks (`scripts/ci-local.sh --list`'s `early:` entries) there; ONE line, exit 0:
+#        `current — …` | `behind — <k> commit(s) … the merge is clean; …` | `conflict — … conflicts in <files>` |
+#        `red — <tree>: <entry> — <FAIL lines>` | `unknown — <why>` (fail CLOSED at the gate)
 #   lane-handmerge-decide <lane_dir> close|keep          the owner's AUT-MERGED answer for a held hand-merged
 #        lane: close ⇒ a verified `git bundle` of the left-out commits under <primary>-lanes/<parent>/salvage/
 #        (nothing pushed) and the next fleet-closeout closes the lane out; keep ⇒ the lane stays open
@@ -378,8 +383,9 @@
 #    lanes_readiness (`lane-readiness`), lanes_validation_gate (`validation-gate`)
 # - wave.sh: _lanes_base_of … lanes_wave_plan — WAVE CLOSE: lanes_fleet_closeout (`fleet-closeout`),
 #    _lanes_wave_resolve (automate-wave.sh sources this file for it), lanes_wave_plan (`wave-plan`)
-# - wave-mode.sh: _lanes_wave_mode … lanes_base_check — per-PR mode (`wave: off`): the recorded mode,
-#    its one-time `## Run Config` record (from lane-create), lanes_base_check (`lane-base-check`, the merge queue)
+# - wave-mode.sh: _lanes_wave_mode … lanes_catchup — per-PR mode (`wave: off`): the recorded mode,
+#    its one-time `## Run Config` record (from lane-create), lanes_base_check (`lane-base-check`, the merge queue),
+#    lanes_catchup (`lane-catchup`, the catch-up check before a lane's READY park)
 # - handmerge.sh: _lanes_hm_field … lanes_handmerge_decide — a lane whose PR the owner merged by hand: the
 #    merged-head check, the AUT-MERGED hold, fleet-closeout's hand-merged step (_lanes_hm_gate),
 #    lane-convert-ready's hand-merged phase, lanes_handmerge_decide (`lane-handmerge-decide`)
@@ -556,6 +562,7 @@ lanes_main() {
     lane-wait) lanes_wait "$@" ;;
     fleet-closeout) lanes_fleet_closeout "$@" ;;
     lane-base-check) lanes_base_check "$@" ;;
+    lane-catchup) lanes_catchup "$@" ;;
     lane-handmerge-decide) lanes_handmerge_decide "$@" ;;
     wave-plan) lanes_wave_plan "$@" ;;
     run-owner-note) lanes_run_owner_note "$@" ;;
