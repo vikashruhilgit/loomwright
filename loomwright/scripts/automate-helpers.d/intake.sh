@@ -3,7 +3,7 @@
 #:  resolve-folder   <dir>                              # §2 list *.md not done and not proposed|parked
 #:  resolve-backlog  <backlog.md>                       # §2 dependency-ordered items honoring done/✅ markers AND the referenced file's own ## Status: done stamp (is_done); dir-fallback path also skips proposed|parked, per is_not_ready
 #:  queue-confirm    <source> <n|--runfile <runfile>> <limit> | --lane-backlog  # §2 "--limit N" gate AUT-QUEUE: `skip — backlog queue <n> ≤ limit <limit>` for a backlog source whose Queue is not longer than --limit (owner decision D1), `skip — lane backlog …` with --lane-backlog, else `ask` (folder/prompt, n > limit, a non-integer, an unknown source: fail toward asking); --runfile counts <n> from that run file's `- [ ]` Queue rows (an unreadable one reads as no count: ask); exit 0 (a missing argument, or any positional beside --lane-backlog, 1)
-#:  run-started      <runfile>                          # §2/§3 the run's FIRST ## Progress line, every field read from the run file: `<UTC ts> started run <run_id> from <source> (<n> items in the Queue, limit <L>[, parallel <P>])` — <n> = its `- [ ]` rows; refuses a file with no "# Automate Run:" title (exit 1); a run file that already holds its `started run <run_id>` line prints `run-started: skipped — already recorded` and writes nothing
+#:  run-started      <runfile> [--source prompt|folder|backlog]  # §2/§3 the run's FIRST ## Progress line, every field but --source read from the run file (no --source: the source read from the ## Source line's shape): `<UTC ts> started run <run_id> from <source> (<n> items in the Queue, limit <L>[, parallel <P>])` — <n> = its `- [ ]` rows; refuses a file with no "# Automate Run:" title (exit 1); a run file that already holds its `started run <run_id>` line prints `run-started: skipped — already recorded` and writes nothing
 #:  intake-lookup    "<prompt>"                         # §2 prompt source, before /product-owner: READ-ONLY lookup of the prompt's leftmost ticket key ([A-Z][A-Z0-9]+-[0-9]+, whole token) in the file names (case-insensitive) and first `# ` headings (case-sensitive) of .supervisor/requirements/*.md (never _BACKLOG-*) and .supervisor/jobs/{pending,in-progress,done,failed}/*.md; one `match: <kind> <state> heading|name <path>` line per match (`name` = the file name only), then ONE `intake-lookup: no key|none|reuse <path>|name_only <path>|in_flight <path>|done <path>|ambiguous|unreadable — <why>` verdict line (done is checked before reuse; a live requirement matched by name only is name_only, never reuse) (all but `no key` end ` (ticket <KEY>)`); writes nothing; exit 0 (a missing prompt or a 2nd argument, 1)
 
 # resolve-folder <dir> — every *.md NOT marked "## Status: done" and not
@@ -148,9 +148,10 @@ queue_confirm() {
   fi
 }
 
-# run-started <runfile> — the run's FIRST `## Progress` line, written by the engine right after the run file exists
+# run-started <runfile> [--source prompt|folder|backlog] — the run's FIRST `## Progress` line, written by the engine right after the run file exists
 # (intake.md "`--limit N`"): `<ts> started run <run_id> from <source> (<n> items in the Queue, limit <L>[, parallel
-# <P>])`. Every field is read from the run file, never passed in: <run_id> its file name without `.md`, <source> its
+# <P>])`. Every field is read from the run file, never passed in: <run_id> its file name without `.md`, <source> the --source
+# given (the source flag the engine resolved; it wins), else its
 # `## Source` line's shape — `- backlog <one *.md path>`, `- folder <one existing dir of the checkout>`, else `prompt`
 # (a prompt is free text that may itself begin with either word), <n> its `- [ ]` Queue rows
 # (`remaining`, the count resume and PICK read), <L> / <P> its `## Run Config` `limit:` / `- parallel:` values (each left
@@ -159,8 +160,12 @@ queue_confirm() {
 # Appended through progress-append; a non-run file is refused (exit 1, nothing written). Idempotent: a run file that
 # already holds a `started run <run_id>` Progress line prints `run-started: skipped — already recorded` (exit 0).
 run_started() {
-  [ "$#" -eq 1 ] || die "run-started: usage: run-started <runfile>"
-  local f="$1" id src n lim par line t
+  local f="" id src="" n lim par line t a give=""
+  for a in "$@"; do
+    if [ "$give" = 1 ]; then give=2; case "$a" in prompt|folder|backlog) src="$a" ;; *) die "run-started: --source must be prompt, folder or backlog (got '$a')" ;; esac; continue; fi
+    case "$a" in --source) [ -z "$give" ] || die "run-started: --source given twice"; give=1 ;; *) [ -z "$f" ] || die "run-started: usage: run-started <runfile> [--source prompt|folder|backlog]"; f="$a" ;; esac
+  done
+  { [ -n "$f" ] && [ "$give" != 1 ]; } || die "run-started: usage: run-started <runfile> [--source prompt|folder|backlog]"
   [ -f "$f" ] || die "run-started: run file not found: $f"
   is_run_file "$f" || die "run-started: refused — $f has no '# Automate Run:' title line (not a run file); left unchanged"
   id="$(basename "$f" .md)"
@@ -168,14 +173,16 @@ run_started() {
   if _progress_block "$f" | grep -E '^- ([^ ]+ )?started run ' | awk -v id="$id" '$0 ~ (" started run " id "( |$)") { f = 1 } END { exit !f }'; then
     echo "run-started: skipped — already recorded"; return 0
   fi
-  # the source by the line's whole shape, never its first word: a prompt is free text that may begin "folder …"
-  src="$(awk '/^## / { c = ($0 ~ /^## Source[[:space:]]*$/); next } c && /^- / { print; exit }' "$f")"
+  # --source (the engine's own record of the source flag) wins. Without it, the source by the line's whole shape, never
+  # its first word: a prompt is free text that may begin "folder …". Honest limit: a prompt that IS exactly
+  # `folder <existing dir>` or `backlog <x>.md` reads as that source — only --source tells them apart.
+  [ -n "$src" ] || { src="$(awk '/^## / { c = ($0 ~ /^## Source[[:space:]]*$/); next } c && /^- / { print; exit }' "$f")"
   local root; root="$(cd "$(dirname "$f")/../.." 2>/dev/null && pwd)"
   case "$src" in
     "- backlog "*) t="${src#- backlog }"; case "$t" in *" "*|*[!A-Za-z0-9._/-]*|'') src=prompt ;; *.md) src=backlog ;; *) src=prompt ;; esac ;;
     "- folder "*) t="${src#- folder }"; case "$t" in *" "*|'') src=prompt ;; *) if [ -n "$root" ] && [ -d "$root/$t" ]; then src=folder; else src=prompt; fi ;; esac ;;
     *) src=prompt ;;
-  esac
+  esac; }
   n="$(remaining "$f")"
   lim="$(awk '/^## / { c = ($0 ~ /^## Run Config[[:space:]]*$/); next }
     c && /^- / && match($0, /(^-|\|)[[:space:]]*limit:[[:space:]]*[0-9]+/) { v = substr($0, RSTART, RLENGTH); sub(/.*limit:[[:space:]]*/, "", v); print v; exit }' "$f")"

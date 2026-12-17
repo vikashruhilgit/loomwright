@@ -105,11 +105,18 @@ rs_src() { qg_rf "$QG_RP" 2 "$1"; bash "$H" run-started "$QG_RP" >/dev/null 2>&1
 qg_is "RS3b a prompt beginning folder / backlog stays prompt; folder <existing dir> and backlog <one .md> are read as such" \
   "$(rs_src '- folder cleanup: drop unused configs')|$(rs_src '- backlog grooming: close stale items')|$(rs_src '- folder nosuchdir')|$(rs_src '- folder reqs')|$(rs_src '- backlog .supervisor/requirements/_BACKLOG.md')" \
   "prompt|prompt|prompt|folder|backlog"
+# RS3c — the residual the shape cannot settle (second review of #1232): a prompt that IS `folder reqs` reads as folder
+# without --source (the documented limit, pinned so a change to it is seen); --source prompt, the engine's own record,
+# wins; a bad or dangling --source is a usage error that writes nothing
+rs_src2() { qg_rf "$QG_RP" 2 "$1"; bash "$H" run-started "$QG_RP" "${@:2}" >/dev/null 2>&1; echo "rc=$?:$(tail -n 1 "$QG_RP" | awk '{ print $7 }')"; }
+qg_is "RS3c --source wins over the line's shape; without it a bare 'folder <existing dir>' prompt is the documented limit" \
+  "$(rs_src2 '- folder reqs' --source prompt)|$(rs_src2 '- folder reqs')|$(rs_src2 '- backlog notes.md' --source prompt)|$(rs_src2 '- x' --source wave)|$(rs_src2 '- x' --source)" \
+  "rc=0:prompt|rc=0:folder|rc=0:prompt|rc=1:|rc=1:"
 qg_is "RS4 a non-run file is refused (exit 1) and left unchanged; no argument is a usage error" \
   "$(bash "$H" run-started "$QG/plain.md" >/dev/null 2>&1; echo "rc=$?")|$(cat "$QG/plain.md")|$(bash "$H" run-started >/dev/null 2>&1; echo "rc=$?")" "rc=1|x|rc=1"
 # RS5 — the skill tells INIT to write the line with run-started and to count with --runfile (never by hand)
 qg_is "RS5 intake.md names run-started for the first Progress line and queue-confirm --runfile for the count" \
-  "$(grep -c 'run-started <runfile>' "$QG_INTAKE" | tr -d ' ')|$(grep -c 'queue-confirm <source> --runfile <runfile> <limit>' "$QG_INTAKE" | tr -d ' ')" "1|1"
+  "$(grep -c 'run-started <runfile> --source <source>' "$QG_INTAKE" | tr -d ' ')|$(grep -c 'queue-confirm <source> --runfile <runfile> <limit>' "$QG_INTAKE" | tr -d ' ')" "1|1"
 # qg_prose_check <label> <src> <mutant> <scenario_fn> <expected> — a prose mutant is trusted only
 # when it is non-empty, differs from <src> and lost no line; it must then turn <scenario_fn> red.
 qg_prose_check() {
