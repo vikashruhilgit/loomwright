@@ -294,7 +294,7 @@ _lanes_answer_input() {
 }
 
 lanes_answer() {
-  local dir="" id="" owner="" via=cli by=owner deliver=0 alabel="" ahave=0 afile="" nfile=""
+  local dir="" id="" owner="" via=cli by=owner byset=0 deliver=0 alabel="" ahave=0 afile="" nfile=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --owner-command) _lanes_need "$#" lane-answer "$1"; owner="$2"; shift 2 ;;
@@ -302,7 +302,7 @@ lanes_answer() {
       --answers-file) _lanes_need "$#" lane-answer "$1"; [ -n "$2" ] || die "lane-answer: refused — --answers-file needs a path"; afile="$2"; shift 2 ;;
       --note-file) _lanes_need "$#" lane-answer "$1"; [ -n "$2" ] || die "lane-answer: refused — --note-file needs a path"; nfile="$2"; shift 2 ;;
       --via) _lanes_need "$#" lane-answer "$1"; via="${2:-cli}"; shift 2 ;;
-      --answered-by) _lanes_need "$#" lane-answer "$1"; by="$2"; shift 2 ;;
+      --answered-by) _lanes_need "$#" lane-answer "$1"; [ -n "$2" ] || die "lane-answer: refused — --answered-by needs a name"; by="$2"; byset=1; shift 2 ;;
       --deliver-pending) deliver=1; shift ;;
       --without-gate-optout) LN_WITHOUT_OPTOUT=1; shift ;;
       *) if [ -z "$dir" ]; then dir="$1"; elif [ -z "$id" ]; then id="$1"; else die "lane-answer: unexpected argument '$1'"; fi; shift ;;
@@ -317,6 +317,7 @@ lanes_answer() {
   # `scope_hold` is the id `lane-status --inbox` gives a lane held at the scope re-gate: the owner's answer there is a
   # scope decision (scope.sh _lanes_scope_answer), never an answer file written into the lane
   if [ "$id" = scope_hold ]; then _lanes_answer_input "$alabel" "$ahave" "$afile" "$nfile"; _lanes_scope_answer "$owner" "$via" "$by"; return $?; fi
+  [ "$byset" = 0 ] || die "lane-answer: refused — --answered-by applies to a scope_hold answer only"
   case "$id" in ''|*[!A-Za-z0-9_-]*) die "lane-answer: bad tool_use_id '$id'" ;; esac
   local qf="$LN_INBOX/questions/$id.json" af="$LN_INBOX/answers/$id.json" last in out rc pf sup
   if sup="$(_lanes_superseded_msg "$LN_INBOX" "$id")"; then die "lane-answer: refused — $sup"; fi

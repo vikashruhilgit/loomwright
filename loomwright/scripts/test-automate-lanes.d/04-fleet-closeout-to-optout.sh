@@ -728,6 +728,9 @@ out="$(env "$OPT_ON" LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-launch "$L63" --
 zq "$L63" toolu_ai1 sess-ai1
 PF63="$P/.supervisor/automate/$PARENT6.L3.answer-pending.json"; AF63="$L63/.supervisor/inbox/answers/toolu_ai1.json"
 n6="$(claude_calls)"
+out="$(printf '%s' '{"answers":{"0":"Red","1":"A,B"}}' | LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L63" toolu_ai1 --owner-command "$OWN" --via test --answered-by manager 2>&1)"; rc=$?
+check "AI7c --answered-by on a lane question (not scope_hold) ⇒ refused exit 1, nothing pending or written" \
+  "$rc:$([ -e "$PF63" ] && echo pending || echo none):$([ -e "$AF63" ] && echo written || echo none):$(( $(claude_calls) - n6 ))" "1:none:none:0"
 out="$(printf '%s' '{"answers":{"0":"Red","1":"A,B"},"note":"keep it small"}' | LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L63" toolu_ai1 --owner-command "$OWN" --via test 2>&1)"; rc=$?
 check "AI8 lane-answer without the opt-out ⇒ BLOCKED exit 3, no spawn, nothing written into the lane" \
   "$rc:$(printf '%s\n' "$out" | head -1):$(( $(claude_calls) - n6 )):$([ -e "$AF63" ] && echo written || echo none)" \
