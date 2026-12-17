@@ -54,11 +54,12 @@
 #       overall deadline across them, mutant-controlled (zh, automate-followups/36 A2); the
 #       live-watcher line on both arms, never for a stale/recycled pid (ze); nothing
 #       to report ⇒ nothing printed, with a mutation control (zf).
-#   (bp1)-(bp6) the Background processes attention line (af/39g AC3, startup-arm block 6): one
+#   (bp1)-(bp7) the Background processes attention line (af/39g AC3, startup-arm block 6): one
 #       orphaned registry entry ⇒ exactly ONE line on startup and resume (bp1), derived from the
 #       sibling's own `summary --scan` line (bp2); a clean registry ⇒ no line and an empty startup
 #       (bp3); an unavailable registry ⇒ no line, exit 0 (bp4); an unregistered look-alike counts,
-#       a repo with no .supervisor/ stays silent (bp5); two gated mutation controls (bp6).
+#       a repo with no .supervisor/ stays silent (bp5); two gated mutation controls (bp6); 700 dead
+#       entries beside the orphan ⇒ the same one line in under 5 s, and the hook prunes nothing (bp7).
 #   (bn1)-(bn6) the backlog stamp nudge (parallel-automate/25, startup-arm block 7): one
 #       merged_unstamped item ⇒ exactly the one line, marker = today (bn1); nothing to stamp ⇒
 #       no line, byte-identical to the pinned pre-change arm (the nudge commit's parent; a named
@@ -84,7 +85,7 @@
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
-# The process-registry seams are set per leg in (bp1)-(bp6) only; a caller's export must not point every
+# The process-registry seams are set per leg in (bp1)-(bp7) only; a caller's export must not point every
 # other leg's hook run at a real registry or a stale snapshot.
 unset LOOMWRIGHT_PROC_REGISTRY_DIR LOOMWRIGHT_PROC_PS_SNAPSHOT
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -1819,7 +1820,7 @@ else
 fi
 
 # ============================================================================
-echo "== (bp1)-(bp6) Background processes attention line (af/39g AC3): startup-arm block 6 + resume =="
+echo "== (bp1)-(bp7) Background processes attention line (af/39g AC3): startup-arm block 6 + resume =="
 # The hook reaches the registry ONLY through `proc-registry.sh summary --scan`, so every fixture here
 # is a registry dir (LOOMWRIGHT_PROC_REGISTRY_DIR) plus, where a snapshot matters, a one-row ps
 # snapshot (LOOMWRIGHT_PROC_PS_SNAPSHOT) — never the live machine. The orphaned entry is registered
@@ -1884,6 +1885,23 @@ if [ "$(ls "$BPREG"/*.json 2>/dev/null | wc -l | tr -d ' ')" = 1 ] && [ -s "$BPS
   BPPLAIN="$(new_repo)"
   raw="$(bp_hook "$HOOK" "$BPPLAIN" startup)"
   [ "$(lastrc)" = 0 ] && [ -z "$raw" ] && ok "(bp5) a repo with no .supervisor/ stays silent even with an orphaned entry" || no "(bp5) plain repo printed: $raw"
+  # (bp7) the SessionStart cost over a registry that was never pruned: 700 dead entries beside the one
+  # orphaned entry. The hook still prints exactly the (bp1) line, and finishes in under 5 s (the
+  # per-entry classifier took ~22 s over 700 at load 77; proc-registry.sh's BULK PASS reads them in one
+  # pass, and test-proc-registry.sh leg_bulk_700 bounds its jq / ps calls).
+  BPBIG="$BP/big-reg"; mkdir -p "$BPBIG"; cp "$BPREG"/*.json "$BPBIG/"
+  i=0
+  while [ "$i" -lt 700 ]; do
+    printf '{"pid":%s,"pid_start":"Mon Dec  8 12:00:00 2026","cmd_hash":"sha1:0","kind":"drain","purpose":"dead","repo":null,"run_id":null,"runfile":null,"lane":null,"owner_pid":null,"owner_start":null,"max_lifetime_s":14400,"grace_s":120,"registered_at":"2026-12-08T12:00:00Z","session_id":null,"stop_hint":null}\n' "$((5000001 + i))" > "$BPBIG/$((5000001 + i))-dead.json"
+    i=$((i + 1))
+  done
+  t0="$(date +%s)"
+  c="$(ctx_of "$(bp_hook "$HOOK" "$BPR" startup LOOMWRIGHT_PROC_REGISTRY_DIR="$BPBIG")")"
+  el=$(( $(date +%s) - t0 ))
+  [ "$(lastrc)" = 0 ] && [ "$c" = "$BPLINE" ] && [ "$el" -lt 5 ] \
+    && ok "(bp7) 700 dead entries + the orphan: the same one line, in ${el}s (< 5 s)" || no "(bp7) rc=$(lastrc) ${el}s: $c"
+  [ "$(ls "$BPBIG"/*.json | wc -l | tr -d ' ')" = 701 ] \
+    && ok "(bp7) ... and the hook pruned nothing (SessionStart stays read-only; register prunes)" || no "(bp7) the hook changed the registry"
   # (bp6) mutation controls (every mutant gated first). M1: delete `need a look` ⇒ (bp1) red.
   # M2: treat an unavailable summary as one item ⇒ (bp4) red.
   BPM="$(mktmp)"; cp "$SCRIPT_DIR"/*.sh "$BPM/" 2>/dev/null
