@@ -113,7 +113,7 @@
 #        default: the header line plus one line per lane (state, item, PR, path); --verbose (and --watch)
 #        adds wave PRs, the policy-answer digest, steps, progress, last 3 actions, questions, CI slot,
 #        readiness, machine and keep-awake lines; both plain views end with one `backlog:` pointer line;
-#        --json also carries the parent run's run_status / active / park_reason / hold
+#        --json also carries the parent run's run_status / active / park_reason / hold / fill
 #        --json --scope adds `scope` to every lanes[] object: a live lane's declared and changed files, network-free
 #        (overlap.sh); null for a lane that is not live
 #   lane-status [<parent_runfile>] --inbox [--json]      every lane's pending HUMAN questions, one list,

@@ -7,7 +7,7 @@
 # Both plain views (so every `--watch` frame) end with ONE pointer line to the backlog board:
 # `backlog: every requirement item's state — run /backlog`.
 # Mode flags (--json, --inbox, --leaks, --resources, --tokens, --list) ignore --verbose and print no pointer.
-# `--json` adds run_status / active / park_reason / hold (_lanes_run_state_json) after `lanes`; with --inbox or
+# `--json` adds run_status / active / park_reason / hold / fill (_lanes_run_state_json) after `lanes`; with --inbox or
 # --resources it selects that view's JSON form (_lanes_inbox_json, _lanes_resources_json); --tokens ignores it.
 # `--list` needs no lane table (_lanes_list); `--root` / `--all` without `--list`, or `--list` with a
 # <parent_runfile>, is a usage error (exit 2).
@@ -93,7 +93,7 @@ _lanes_rf_status() {
   awk '/^## Status:/ { v = $0; sub(/^## Status:[[:space:]]*/, "", v); sub(/[[:space:]]+$/, "", v); print v; exit }' "${1:-/dev/null}" 2>/dev/null
 }
 
-# _lanes_run_state_json <parent_runfile> — {run_status, active, park_reason, hold}: run_status = its `## Status`
+# _lanes_run_state_json <parent_runfile> — {run_status, active, park_reason, hold, fill}: run_status = its `## Status`
 # value when running | done | paused, else null (not a readable *.md, or any other value — never guessed);
 # active iff running; park_reason = `## Current`'s pause_reason while paused (`-` / null ⇒ null), else null;
 # hold = the run's automate-hold.sh hold object {state, by, since, reason, scope} or null; fill = the last

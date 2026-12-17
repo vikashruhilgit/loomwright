@@ -126,7 +126,7 @@
 #     changed after the decision re-holds (HO6); decide on a PR no longer MERGED refuses (HO7); keep ⇒ waits, then
 #     close ⇒ closed out (HO8/HO10/HO13); _lanes_hm_drop keeps the branch when its tip moves / bundle breaks after
 #     the gate (HO11/HO12); lane-remove passes an unpushed branch only when the bundle holds every commit (HO9c/HO13b)
-#   SJ lane-status JSON for the Orca panel (09-status-json): run_status / active / park_reason / hold on --json, --list
+#   SJ lane-status JSON for the Orca panel (09-status-json): run_status / active / park_reason / hold / fill on --json, --list
 #     [--json] [--root] [--all], --inbox --json, --resources --json — committed goldens under
 #     fixtures/lane-status-json/ + the run_status mutation control
 #   HS per-lane host state dir (11-lane-host-state): under host mode two lanes of one parent get distinct private

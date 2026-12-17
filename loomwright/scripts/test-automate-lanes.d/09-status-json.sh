@@ -1,6 +1,6 @@
 declare -F tal_pgrep >/dev/null && [ -n "${T:-}" ] && [ -d "$T" ] || { echo "${BASH_SOURCE[0]##*/}: run via test-automate-lanes.sh, never standalone (its kills need the suite's \$T)" >&2; exit 2; }
 # ---- SJ: lane-status JSON for the Orca panel (lane-status-json-run-status-list-inbox) ---------------------------
-# run_status / active / park_reason / hold on `--json` (SJ1–SJ3), `--list [--json] [--root <dir>] [--all]` (SJ4–SJ6),
+# run_status / active / park_reason / hold / fill on `--json` (SJ1–SJ3), `--list [--json] [--root <dir>] [--all]` (SJ4–SJ6),
 # `--inbox --json` (SJ7) and `--resources --json` (SJ8), each compared with a committed golden under
 # fixtures/lane-status-json/ after ONE normaliser (sj_norm). SJ9 is the brief's mandatory mutation control: a
 # bundle copy with run_status hard-coded to "running" turns the paused and done goldens red. Every fixture lives
