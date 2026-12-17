@@ -78,9 +78,9 @@ check "D1 existing hooks kept, relay entry added once" \
   '["x",2,"keep-me",1,1]'
 
 # ---- E: init-check (AC12) ---------------------------------------------------------------------------
-check "E1 --parallel 2 --auto-merge refused" "$(run init-check --parallel 2 --auto-merge)" "refuse: auto_merge_with_parallel"
+check "E1 --parallel 2 --auto-merge under wave mode (the default) refused: the wave PR never goes through the gate" "$(run init-check --parallel 2 --auto-merge)" "refuse: auto_merge_with_wave"
 run init-check --parallel 2 --auto-merge >/dev/null; check "E2 refusal exits 1" "$?" 1
-check "E3 --parallel 1 --auto-merge refused (a single lane never runs the merge gate)" "$(run init-check --parallel 1 --auto-merge)" "refuse: auto_merge_with_parallel"
+check "E3 --parallel 1 --auto-merge ok (a single lane parks on its own PR and merges through the trusted gate)" "$(run init-check --parallel 1 --auto-merge | tr '\n' '|')" "merge setting on — each lane PR merges through the trusted gate once checks, review and the base are current|ok|"
 check "E4 --parallel 11 out of range" "$(run init-check --parallel 11)" "refuse: parallel_out_of_range"
 check "E5 --parallel 0 out of range" "$(run init-check --parallel 0)" "refuse: parallel_out_of_range"
 check "E6 --parallel 10 ok" "$(run init-check --parallel 10)" ok
@@ -102,18 +102,28 @@ check "E9 N > 1 makes NO mode read: outputs byte-identical to base, the loud stu
   "$(for a in '--parallel 2' '--parallel 10' '--parallel 2 --auto-merge' '--parallel 11'; do
        # shellcheck disable=SC2086
        LOOMWRIGHT_LANES_SETUP_MEMORY="$T/mode-fail.sh" run init-check $a; done | tr '\n' '|'):$(wc -l < "$E_MODE_LOG" | tr -d ' ')" \
-  "ok|ok|refuse: auto_merge_with_parallel|refuse: parallel_out_of_range|:0"
-# E10 (per-repo automation profile, AC14): a checkout whose profile reads `merge: auto` (planted in the test's own
-# store through LOOMWRIGHT_AUTOMATION_PROFILE_DIR, never the developer's) ⇒ stdout still exactly `ok` (N = 2 and
-# N = 1) plus ONE stderr line; --auto-merge still refused; the same checkout with no profile entry ⇒ no stderr line
+  "ok|ok|refuse: auto_merge_with_wave|refuse: parallel_out_of_range|:0"
+# E10 (per-repo automation profile, AC14; the one merge setting, rolling-pool item 2): a checkout whose profile reads
+# `merge: auto` (planted in the test's own store through LOOMWRIGHT_AUTOMATION_PROFILE_DIR, never the developer's) ⇒
+# stdout still exactly `ok` (N = 2 and N = 1) plus ONE stderr line saying where the setting reaches; under wave mode
+# --auto-merge with N > 1 is refused auto_merge_with_wave; with `wave: off` (per-PR mode) it is ok; `merge: never`
+# refuses --auto-merge for any N; the same checkout with `merge: ask` ⇒ no stderr line
 E_AP="$T/ap-repo"; E_APS="$T/ap-store"; mkdir -p "$E_APS"
 git init -q "$E_AP" && git -C "$E_AP" remote add origin https://github.com/acme/widgets.git
 printf '{"schema_version":1,"repos":{"acme/widgets":{"merge":"auto"}}}\n' > "$E_APS/automation.json"
 e_ap() { ( cd "$E_AP" && LOOMWRIGHT_AUTOMATION_PROFILE_DIR="$E_APS" bash "$S" init-check "$@" 2>"$T/ap.err"; echo "rc=$?" ); }
-E_APL="profile merge: auto does not apply to lanes — this --parallel run is safe"
-check "E10 merge: auto + --parallel 2 ⇒ stdout ok, exit 0, ONE stderr line" "$(e_ap --parallel 2 | tr '\n' '|')$(cat "$T/ap.err")" "ok|rc=0|$E_APL"
-check "E10b … --parallel 1 ⇒ the same" "$(e_ap --parallel 1 | tr '\n' '|')$(cat "$T/ap.err")" "ok|rc=0|$E_APL"
-check "E10c … --auto-merge with --parallel still refused auto_merge_with_parallel" "$(e_ap --parallel 2 --auto-merge | tr '\n' '|')" "refuse: auto_merge_with_parallel|rc=1|"
+E_APW="profile merge: auto does not reach the wave PR — under wave mode the owner merges it; set wave: off to merge each lane PR through the gate"
+E_APL="merge setting on — each lane PR merges through the trusted gate once checks, review and the base are current"
+check "E10 merge: auto + --parallel 2 (wave mode) ⇒ stdout ok, exit 0, ONE stderr line: the wave PR stays the owner's" "$(e_ap --parallel 2 | tr '\n' '|')$(cat "$T/ap.err")" "ok|rc=0|$E_APW"
+check "E10b … --parallel 1 ⇒ ok, the lane PR merges through the gate" "$(e_ap --parallel 1 | tr '\n' '|')$(cat "$T/ap.err")" "ok|rc=0|$E_APL"
+check "E10c … --auto-merge with --parallel 2 under wave mode refused auto_merge_with_wave" "$(e_ap --parallel 2 --auto-merge | tr '\n' '|')" "refuse: auto_merge_with_wave|rc=1|"
+printf '{"schema_version":1,"repos":{"acme/widgets":{"merge":"auto","wave":"off"}}}\n' > "$E_APS/automation.json"
+check "E10e merge: auto + wave: off + --parallel 3 ⇒ ok, each lane PR merges through the gate" "$(e_ap --parallel 3 | tr '\n' '|')$(cat "$T/ap.err")" "ok|rc=0|$E_APL"
+printf '{"schema_version":1,"repos":{"acme/widgets":{"wave":"off"}}}\n' > "$E_APS/automation.json"
+check "E10f merge: ask + wave: off + --parallel 3 --auto-merge ⇒ ok (the run-wide override)" "$(e_ap --parallel 3 --auto-merge | tr '\n' '|')$(cat "$T/ap.err")" "ok|rc=0|$E_APL"
+printf '{"schema_version":1,"repos":{"acme/widgets":{"merge":"never","wave":"off"}}}\n' > "$E_APS/automation.json"
+check "E10g merge: never ⇒ --auto-merge refused merge_disabled_by_profile (N = 3 and N = 1)" \
+  "$(e_ap --parallel 3 --auto-merge | tr '\n' '|')$(e_ap --parallel 1 --auto-merge | tr '\n' '|')" "refuse: merge_disabled_by_profile|rc=1|refuse: merge_disabled_by_profile|rc=1|"
 printf '{"schema_version":1,"repos":{"acme/widgets":{"merge":"ask"}}}\n' > "$E_APS/automation.json"
 check "E10d merge: ask ⇒ ok and no stderr line" "$(e_ap --parallel 2 | tr '\n' '|')$(cat "$T/ap.err")" "ok|rc=0|"
 

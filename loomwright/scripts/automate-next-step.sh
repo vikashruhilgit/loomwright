@@ -824,6 +824,10 @@ ns_fixnow_reentered() {
 # a lane: `.supervisor/lane.json` exists — `lane-park`'s own criterion (it fails toward ready_for_release
 # on an unreadable one), so the driver and the park seam can never disagree on which park to write
 ns_lane() { [ -e "$ROOT/.supervisor/lane.json" ]; }
+# ns_lane_auto_merge — a lane whose lane.json carries `auto_merge: true` (lane-create's record of the run's merge
+# setting, the profile's `merge: auto` or the run's own --auto-merge, never on a `merge: never` repo). Anything
+# else — absent, false, an unreadable lane.json — is no (fail toward the owner's merge)
+ns_lane_auto_merge() { ns_lane && "$JQ" -e '.auto_merge == true' "$ROOT/.supervisor/lane.json" >/dev/null 2>&1; }
 # ns_scope_hold_due — the lane scope re-gate (lane-scope-regate Part B): a lane of a --parallel N > 1 wave
 # (lane.json `parallel`, written by lane-create) holds after every Launch Pad save. `parallel: 1` (single-lane
 # mode) and no lane.json (a sequential run) never hold; an unreadable `parallel` in a lane holds (fail CLOSED,
@@ -4773,6 +4777,10 @@ ns_after_validation() {
     lp="$(bash "$H" lane-park --root "$ROOT" 2>/dev/null | tail -n 1)"
     case "$lp" in awaiting_merge) st_set park_kind awaiting_merge ;; *) st_set park_kind ready_for_release ;; esac
     st_set lane true; st_set order decide-first; NEXT=dismissed
+    # a lane that parks on its OWN PR (single-lane or per-PR mode) whose run merges automatically (lane.json
+    # `auto_merge: true`, recorded by lane-create from the run's one merge setting) goes through the trusted gate
+    # first; a wave lane (ready_for_release) never does — its PR goes into the wave PR
+    if [ "$lp" = awaiting_merge ] && ns_lane_auto_merge; then NEXT=gate-eval; fi
   elif [ "$(ns_mode)" = auto-merge ]; then
     NEXT=gate-eval
   else
@@ -4927,12 +4935,16 @@ ns_gate_eval() {
     MERGE)
       ns_progress "$(ns_ts) gate-eval: MERGE$(st checks_ignored | sed 's/^./; &/')$(st checks_advisory | sed 's/^./; &/')${ovn:+; $ovn}" || return 1
       ns_claim_finish MERGE   # merged: the plain release
+      # a lane never runs the sequential SYNC: its merged PR parks awaiting_merge like any lane PR, and its merge
+      # watcher / the coordinator's fleet-closeout closes the lane out (lane-convert-ready), exactly as after a hand merge
+      if ns_lane; then st_set gate_line MERGE; st_set park_kind awaiting_merge; st_set order merge-lane; NEXT=dismissed; return 0; fi
       st_set gate_line MERGE; st_set order merge; NEXT=dismissed; return 0 ;;
     "PARK: "*) ;;
     *) gl="PARK: gate_eval_unreadable (exit $rc)" ;;
   esac
   st_set gate_line "$gl"; st_set park_kind awaiting_merge
-  if ns_interactive; then st_set order park-first; else st_set order decide-first; fi
+  if ns_lane; then st_set order decide-first   # a lane's park order is always decide-first (ns_after_validation)
+  elif ns_interactive; then st_set order park-first; else st_set order decide-first; fi
   NEXT=dismissed
 }
 
@@ -4955,6 +4967,11 @@ ns_dismissed() {
         ns_pending_write "$(ns_pending_n)" "$(ns_fixnow_reentered)" || return 1
       fi
       NEXT=sync ;;
+    merge-lane)   # a lane's gate MERGE: the drafts stay pending (as after any MERGE), then the lane's park
+      if [ "$(st drafts)" = true ]; then
+        ns_pending_write "$(ns_pending_n)" "$(ns_fixnow_reentered)" || return 1
+      fi
+      NEXT=park ;;
     park-first) NEXT=park ;;
     *) NEXT=decide ;;
   esac
@@ -5464,7 +5481,9 @@ ns_park() {
     case "$kind" in
       escalated) line="$(ns_ts) parked escalated $PR — $(st escalation_cause)" ;;
       ready_for_release) line="$(ns_ts) parked ready_for_release — PR $PR READY; do not merge yet — wave open (no merge watcher armed in a lane)" ;;
-      *) if [ -n "$gl" ]; then
+      *) if [ "$gl" = MERGE ]; then
+           line="$(ns_ts) merged $PR through the merge gate (gate-eval MERGE) — the lane closes out at its merge watcher or the next fleet-closeout"
+         elif [ -n "$gl" ]; then
            line="$(ns_ts) parked awaiting_merge $PR — gate-eval $gl"
            [ -n "$n" ] && [ "$n" != 0 ] && line="$line; $n dismissed decision(s) pending"
          else
@@ -5488,7 +5507,9 @@ ns_park() {
       fi
       ns_watch ;;
     ready_for_release) ns_notify ready_for_release "PR $PR READY — do not merge yet, wave open" ;;
-    *) ns_watch; ns_notify awaiting_merge "PR $PR ready to merge — /automate parked awaiting_merge for $ITEM" ;;
+    *) local nm="PR $PR ready to merge — /automate parked awaiting_merge for $ITEM"
+       [ "$gl" = MERGE ] && nm="PR $PR merged by the merge gate — /automate closes the lane out for $ITEM"
+       ns_watch; ns_notify awaiting_merge "$nm" ;;
   esac
   ns_claim_finish "$gl"   # after the park writes, before the run-lock release: --parked only after a gate-eval PARK
   if [ "$kind" = escalated ]; then ns_budget_record false; else ns_budget_record true; fi   # the pass's record, once

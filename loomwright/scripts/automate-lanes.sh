@@ -93,7 +93,8 @@
 #        the preview / manual fallback of automate-wave.sh `wave-build`, which runs those same steps
 #   lane-info [--root <dir>]                             print .supervisor/lane.json (exit 1 when absent)
 #   init-check --parallel N [--auto-merge]               INIT refusals: `ok` | `refuse: <reason>` (exit 1):
-#        parallel_out_of_range · auto_merge_with_parallel (any N) · N = 1 only: single_lane_requires_branch_mode
+#        parallel_out_of_range · N = 1 only: single_lane_requires_branch_mode · --auto-merge only:
+#        merge_disabled_by_profile (profile merge: never), auto_merge_with_wave (N > 1 and the profile's wave not off)
 #        (setup-memory.sh mode, --root = this checkout's top level, must print `on <branch>`)
 #   lane-park [--root <dir>]                             READ-ONLY: the READY park a run writes here, one line,
 #        exit 0: `awaiting_merge` (no lane.json — not a lane — or `"single_lane": true`, or `"per_pr": true`:

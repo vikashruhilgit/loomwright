@@ -37,6 +37,10 @@
 #   wave PR per wave (wave-build) and writes nothing; `off` is recorded on the parent's `## Run Config` as
 #   `- wave_mode: off (source: profile)` and parks each lane on its own PR (skills/automate-loop/lanes.md
 #   "Per-PR mode"). A run already started keeps its mode: no `wave_mode` line means wave mode.
+#   `merge` is the ONE per-project merge setting ("merge automatically when everything is green"): `auto` sends
+#   a sequential item's READY PR, and a single-lane or per-PR lane's (lane-create records `auto_merge: true` per
+#   lane), through the trusted gate (automate-helpers.sh gate-eval, conditions 1-9); a wave PR stays the owner's.
+#   `--auto-merge` overrides `ask` for one run; `never` beats the flag everywhere.
 #
 # SUBCOMMANDS
 #   get <repo_root> [<key> [--value]]

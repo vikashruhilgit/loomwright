@@ -15,6 +15,28 @@ _lanes_wave_mode() {
 }
 # _lanes_wave_off <parent_runfile> — 0 when the run recorded `- wave_mode: off` (per-PR mode), else 1.
 _lanes_wave_off() { [ "$(_lanes_wave_mode "${1:-}")" = off ]; }
+# _lanes_auto_merge <parent_runfile> <primary> — the run's ONE merge setting, as a lane that parks on its own PR
+# (single-lane or per-PR mode) reads it at lane-create: prints `1` (the lane's READY park goes through the
+# trusted-merge gate, `automate-helpers.sh gate-eval`) or `0` (the owner merges). In order:
+#   the profile's `merge: never` ⇒ 0, whatever the run says (init-check already refused --auto-merge on it);
+#   the parent `## Run Config` `mode:` field reads `auto-merge` from the owner's own flag (`(source: flag)`, or a
+#     legacy field with no marker) ⇒ 1 — `--auto-merge` is the run-wide override, the same flag a sequential run takes;
+#   the profile's `merge: auto` ("merge automatically when everything is green") ⇒ 1;
+#   anything else — `merge: ask`, an unreadable profile, no Run Config — ⇒ 0 (fail toward the owner's merge).
+# Read at EVERY lane-create (as a sequential PICK re-reads the profile per item), so a profile change reaches the
+# next lane, never a lane already running. Never called for a wave lane: its PR goes into the wave PR.
+_lanes_auto_merge() {
+  local rf="$1" root="$2" ap="${LOOMWRIGHT_LANES_PROFILE:-$HERE/automation-profile.sh}" pm m
+  pm="$(bash "$ap" get "$root" merge --value 2>/dev/null </dev/null | head -n 1)"
+  [ "$pm" != never ] || { echo 0; return 0; }
+  m="$(awk '/^## / { c = ($0 ~ /^## Run Config[[:space:]]*$/); next }
+       c && /^-[ \t]/ { n = split($0, fs, "|")
+         for (i = 1; i <= n; i++) { x = fs[i]; if (i == 1) sub(/^-/, "", x); gsub(/^[ \t]+|[ \t]+$/, "", x)
+           if (x ~ /^mode:/) { sub(/^mode:[ \t]*/, "", x); print x; exit } } }' "$rf" 2>/dev/null)"
+  case "$m" in "auto-merge (source: flag)"|auto-merge) echo 1; return 0 ;; esac
+  [ "$pm" = auto ] && { echo 1; return 0; }
+  echo 0
+}
 # _lanes_wave_mode_record <parent_runfile> <primary> — the FIRST lane-create of an N > 1 run reads the repo's
 # automation profile once (`automation-profile.sh get <primary> wave`, user scope only). `off` is recorded as
 # `- wave_mode: off (source: profile)` in `## Run Config`, with ONE `## Progress` line; `on`, the default, and a

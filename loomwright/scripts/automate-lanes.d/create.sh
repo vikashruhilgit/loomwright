@@ -85,6 +85,11 @@ lanes_create() {
     _lt_unlock "$table"
     [ "$wm" = off ] && perpr=1
   fi
+  # The run's merge setting (_lanes_auto_merge, wave-mode.sh) — only for a lane that parks on its OWN PR
+  # (single-lane or per-PR mode): `auto_merge: true` in lane.json routes its READY park through the trusted gate.
+  local am=0
+  if [ "$single" = 1 ] || [ "$perpr" = 1 ]; then am="$(_lanes_auto_merge "$runfile" "$primary")"; fi
+  [ "$am" = 1 ] || am=0
   if [ -e "$C" ]; then
     local sv; sv="$(_lanes_salvage "$C" "$lroot/salvage" "$lane-leftover")"
     echo "lane-create: refused — leftover lane directory $C (salvaged to ${sv:-<salvage failed>}); never reused" >&2
@@ -147,11 +152,12 @@ lanes_create() {
     END { exit !f }' "$runfile" 2>/dev/null && ag=1
   jq -n --arg lane "$lane" --arg run "$run_id" --arg parent "$parent" --arg primary "$primary" \
     --argjson parallel "$par" --argjson mt "$mt" --arg created "$(now_utc)" --argjson policy "$pj" \
-    --argjson single "$single" --argjson cheap "$cheap" --argjson ag "$ag" --argjson perpr "$perpr" \
+    --argjson single "$single" --argjson cheap "$cheap" --argjson ag "$ag" --argjson perpr "$perpr" --argjson am "$am" \
     '{schema_version: 1, lane: $lane, run_id: $run, parent_run_id: $parent, primary: $primary,
       parallel: $parallel, max_tokens: $mt, created: $created, policy: $policy}
       + (if $single == 1 then {single_lane: true} else {} end)
       + (if $perpr == 1 then {per_pr: true} else {} end)
+      + (if $am == 1 then {auto_merge: true} else {} end)
       + (if $cheap == 1 then {cheap: true} else {} end)
       + (if $ag == 1 then {auto_gates: false} else {} end)' > "$C/.supervisor/lane.json" \
     || { _abort "cannot write lane.json"; return 1; }
@@ -173,6 +179,6 @@ lanes_create() {
   printf '%s\t%s\t%s\t%s\t-\t-\t-\tcreated\t-\t-\n' "$lane" "$C" "$(_clean "$item")" "$run_id" >> "$table"
   _lt_unlock "$table"
   _lanes_ov_index_write "$primary" "$parent" </dev/null   # D80 live-wave index (overlap.sh), fail-SAFE
-  echo "lane-create: $lane $C run_id=$run_id item=$item meta=${mb:-off} policy=$ps$([ "$cheap" = 1 ] && printf ' cheap=on')$([ "$perpr" = 1 ] && printf ' wave=off')"
+  echo "lane-create: $lane $C run_id=$run_id item=$item meta=${mb:-off} policy=$ps$([ "$cheap" = 1 ] && printf ' cheap=on')$([ "$perpr" = 1 ] && printf ' wave=off')$([ "$am" = 1 ] && printf ' merge=auto')"
 }
 

@@ -406,7 +406,7 @@ _ge_protection_class() {
 # the gate re-derives every condition it can from LIVE ground truth (`gh`,
 # GraphQL, `classify-risk.sh`, and two artifact-file reads) instead of trusting
 # a model-authored value — a caller can no longer hand the gate a fabricated
-# verdict for any of conditions 2 through 7. Prints "MERGE" and EXECUTES
+# verdict for any of conditions 2 through 9. Prints "MERGE" and EXECUTES
 # `gh pr merge --squash --match-head-commit <live head> <url>` ONLY when EVERY
 # condition holds (the SHA pin makes GitHub refuse a head that moved after the
 # checks read it — that refusal parks as merge_command_failed); otherwise prints
@@ -458,7 +458,7 @@ _ge_protection_class() {
 # PER-REPO AUTOMATION PROFILE — read by the gate ITSELF through the sibling
 # `"$(dirname "$0")/automation-profile.sh" get <root> <key> --value` (never PATH; the profile is user
 # scope only, keyed by <root>'s origin slug — a repo-relative file is never read). Three keys reach the
-# gate; none adds a numbered condition (the gate stays eight conditions): the PRE-CHECK `merge: never` ⇒
+# gate; none adds a numbered condition (the gate has nine numbered conditions): the PRE-CHECK `merge: never` ⇒
 # `PARK: merge_disabled_by_profile`, right after the gate-owned key refusal and before cond 1 (the slot
 # `ctx_carries_gate_owned_key` sits in); cond 3b's `required_reviews: N` (cond 3, below); and cond 4's
 # `trust_unprotected: true`, which ORs into ctx's `trust_unprotected` and never turns it off.
@@ -633,6 +633,12 @@ _ge_protection_class() {
 #           next base merge. New reason: merge_overlap.
 # New reasons added by per-repo-automation-profile (no new numbered condition): merge_disabled_by_profile
 # (the pre-check before cond 1), required_reviews_unmet and reviews_unreadable (cond 3b).
+#   cond 9  (rolling-pool item 2: auto-merge with --parallel) evaluated AFTER cond 8, INSIDE the per-base merge lock
+#           (_ge_locked_merge, below): GitHub compare `<base>...<live head>` `behind_by` must be 0 — the PR head
+#           contains the current base (the reading of merge-guard's base_moved_since_ready and lane-base-check).
+#           > 0 ⇒ `PARK: base_not_current (…)`; unreadable / not a count ⇒ `PARK: base_unreadable`. The merge runs
+#           in the same critical section, so two PRs on one base never both merge on it. New reasons:
+#           base_not_current, base_unreadable, merge_lock_busy, merge_lock_unavailable.
 # _ge_ov_stored_mode <owner/name> — the repo's STORED merge-overlap mode, read without the automate-lanes.sh entry point
 # by the sibling's OWN store reader: it sources automate-lanes.d/overlap.sh (function definitions only) in a subshell and
 # asks `_lanes_ov_policy`, the one reader `merge-overlap-policy get` and merge-overlap use, so the store path and the
@@ -719,6 +725,92 @@ _ge_profile() {
   [ -f "$bin" ] || return 0
   v="$(bash "$bin" get "$1" "$2" --value </dev/null 2>/dev/null)" || return 0
   printf '%s' "$v" | head -n 1
+}
+
+# THE MERGE LOCK (condition 9's critical section; parallel-automate rolling pool, item 2). One lock per
+# <owner>/<repo>/<base> on this machine, shared by every lane, run and checkout that merges into that base:
+#   merge-locks/<owner>__<repo>__<base>.lock in the user-scope loomwright directory (where trusted-actors.json lives)
+# It is a kernel `flock(2)` on an open file, taken by a python3 child on this shell's inherited fd 9 (the lock
+# belongs to the open file description, which this shell keeps open), so the KERNEL drops it the moment every
+# holder of that description is gone: a `kill -9` of the gate leaves no lock behind, and no stale-lock reclaim,
+# TTL or pid fingerprint is needed. The `gh pr merge` child inherits fd 9 on purpose: if the gate is killed while
+# a merge is in flight, the lock lasts until that merge call ends, so no second merge can read the base before
+# the first has moved it. The `.holder` file beside the lock is a note for the busy park's reason only — it is
+# never read to decide who holds the lock. A waiter polls for at most LOOMWRIGHT_MERGE_LOCK_WAIT seconds
+# (default 120; a merge takes seconds), then parks `merge_lock_busy`. No HOME, no python3, or a lock file that
+# cannot be opened parks `merge_lock_unavailable` (fail CLOSED). Honest limit: the lock is per machine; two
+# machines merging into one base are serialised only by condition 9's read, which is not atomic with the merge.
+_ge_lock_file() { # <owner> <repo> <base> — prints the lock path; 1 when there is no HOME
+  [ -n "${HOME:-}" ] || return 1
+  local k; k="$(printf '%s__%s__%s' "$1" "$2" "$3" | tr -c 'A-Za-z0-9._-' '_')"
+  printf '%s/.claude/loomwright/merge-locks/%s.lock' "$HOME" "$k"
+}
+# _ge_lock_take <lockfile> — 0 holding (fd 9 open on it, locked), 1 busy past the wait, 2 unavailable
+_ge_lock_take() {
+  local f="$1" w="${LOOMWRIGHT_MERGE_LOCK_WAIT:-120}" rc=0
+  case "$w" in ''|*[!0-9]*|????*) w=120 ;; esac
+  command -v python3 >/dev/null 2>&1 || return 2
+  mkdir -p "$(dirname "$f")" 2>/dev/null || return 2
+  { : >> "$f"; } 2>/dev/null || return 2
+  exec 9>>"$f" || return 2
+  python3 -I -c '
+import fcntl, sys, time
+end = time.time() + int(sys.argv[1])
+while True:
+    try:
+        fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        sys.exit(0)
+    except BlockingIOError:
+        pass
+    except OSError:
+        sys.exit(2)
+    if time.time() >= end:
+        sys.exit(1)
+    time.sleep(0.2)
+' "$w" 2>/dev/null || rc=$?
+  if [ "$rc" -ne 0 ]; then exec 9>&-; [ "$rc" -eq 1 ] || rc=2; fi
+  return "$rc"
+}
+# _ge_locked_merge <url> <owner> <repo> <base> <live head> — condition 9 and the merge, under the merge lock.
+# Prints exactly one verdict line (MERGE or PARK: …) and always releases the lock before it returns.
+#   Condition 9: the PR head CONTAINS the current base: GitHub compare `<base>...<live head>`'s `behind_by` (the same
+#           reading as merge-guard's `base_moved_since_ready` and `lane-base-check`), read INSIDE the lock, after
+#           every other condition. 0 ⇒ holds; > 0 ⇒ `PARK: base_not_current (…)` — the PR goes back through the
+#           base re-pass (a lane: `lane-base-check` ⇒ re-drain on the new base) and is never merged stale;
+#           unreadable ⇒ `PARK: base_unreadable` (fail CLOSED). Because the read and the merge sit in one
+#           critical section per base, a second PR reading the base after a first one merged sees the moved base.
+_ge_locked_merge() {
+  local url="$1" owner="$2" repo="$3" base="$4" head="$5" lf trc=0 cmp ba who
+  lf="$(_ge_lock_file "$owner" "$repo" "$base")" || { echo "PARK: merge_lock_unavailable (no HOME for the merge lock)"; return 0; }
+  _ge_lock_take "$lf" || trc=$?
+  case "$trc" in
+    0) ;;
+    1) who="$(head -n 1 "$lf.holder" 2>/dev/null | tr -cd 'A-Za-z0-9 :/._#=@+-' | cut -c1-200)" || who=""
+       echo "PARK: merge_lock_busy (another merge into $base is in progress${who:+ — $who})"; return 0 ;;
+    *) echo "PARK: merge_lock_unavailable (could not take $lf)"; return 0 ;;
+  esac
+  printf 'pid=%s pr=%s since=%s\n' "$$" "$url" "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" > "$lf.holder" 2>/dev/null || true
+  cmp="$("$GH" api "repos/$owner/$repo/compare/$base...$head" 2>/dev/null)" || cmp=""
+  ba="$(printf '%s' "$cmp" | "$JQ" -r '.behind_by // empty' 2>/dev/null)" || ba=""
+  case "$ba" in
+    ''|*[!0-9]*|??????????*) rm -f "$lf.holder"; exec 9>&-; echo "PARK: base_unreadable"; return 0 ;;
+  esac
+  if [ "$ba" -gt 0 ]; then
+    rm -f "$lf.holder"; exec 9>&-
+    echo "PARK: base_not_current ($base is $ba commit(s) ahead of the PR head ${head:0:12}; the PR goes back through the base re-pass)"
+    return 0
+  fi
+  # ALL conditions hold — the ONLY sanctioned `gh pr merge --squash` in the plugin (§11).
+  # `--match-head-commit` binds the merge to `live_head`, the exact SHA conditions 2
+  # (ready_sha + statusCheckRollup), 6 (classify-risk.sh), 7 (the rules-gate checkout
+  # pin) and 9 (the base compare) were evaluated against. Without it GitHub merges whatever the head is AT MERGE
+  # TIME, so a push landing between those reads and this call would be merged unchecked.
+  # With it GitHub refuses a moved head, which parks below as merge_command_failed.
+  if "$GH" pr merge --squash --match-head-commit "$head" "$url" >/dev/null 2>&1; then
+    rm -f "$lf.holder"; exec 9>&-; echo "MERGE"; return 0
+  fi
+  rm -f "$lf.holder"; exec 9>&-
+  echo "PARK: merge_command_failed"; return 0
 }
 
 gate_eval() {
@@ -1406,16 +1498,9 @@ GEPARTS
     ?*) printf '%s\n' "$ov_line" ;;
   esac
 
-  # ALL conditions hold — the ONLY sanctioned `gh pr merge --squash` in the plugin (§11).
-  # `--match-head-commit` binds the merge to `live_head`, the exact SHA conditions 2
-  # (ready_sha + statusCheckRollup), 6 (classify-risk.sh) and 7 (the rules-gate checkout
-  # pin) were evaluated against. Without it GitHub merges whatever the head is AT MERGE
-  # TIME, so a push landing between those reads and this call would be merged unchecked.
-  # With it GitHub refuses a moved head, which parks below as merge_command_failed.
-  if "$GH" pr merge --squash --match-head-commit "$live_head" "$url" >/dev/null 2>&1; then
-    echo "MERGE"; return 0
-  fi
-  echo "PARK: merge_command_failed"; return 0
+  # Condition 9 and the merge itself, in ONE critical section per base (the merge lock, above _ge_locked_merge):
+  # the base-current read and the one sanctioned `gh pr merge --squash` (§11) run under it.
+  _ge_locked_merge "$url" "$owner" "$repo" "$live_base" "$live_head"
 }
 
 # >>> automate-helpers.d/learning.sh
