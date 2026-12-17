@@ -499,6 +499,7 @@ This file lists every branch and rule the `/automate` engine prose states — th
 | AL-451 | skills/automate-loop/lanes.md | q: **Wave policy (optional, interactive only):** | interactive coordinator before `lane-create` | may ask (no catalog code) which allowed gates to pre-answer; `wave-set` with exactly the owner's answers; no answer or can't ask ⇒ no wave policy | judgment | prose | script:lane-policy.sh wave-set | test-lane-policy.sh |
 | AL-452 | skills/automate-loop/lanes.md | q: **Wave-start snapshot** — `lane-status <parent_runfile> --leaks --snapshot` | wave start | write the leak baseline; a failed write exits 1 and is reported | deterministic | step-scoped | script:automate-lanes.sh lane-status | test-automate-lanes.sh |
 | AL-453 | skills/automate-loop/lanes.md | q: **Per item** — `lane-create <parent_runfile> <item> <n> --parallel N [--max-tokens T] [--cheap]` | each wave item | `lane-create` then `lane-launch --owner-command`; after launch never write into the lane except the named exceptions | deterministic | step-scoped | script:automate-lanes.sh lane-create | test-automate-lanes.sh |
+| AL-662 | skills/automate-loop/lanes.md | q: **Then record the fill** — `scripts/automate-lanes.sh lane-fill <parent_runfile> --write` | once the wave's last `lane-launch` returned (and at the end of each Refill) | `lane-fill --write` prints `running K of N lanes` and one plain-words reason per slot that runs no lane, each saying whether it is fixable; appends the line to `## Progress` only when it changed and records it as `lane-status --json` `fill`; relay it to the owner when K < N, never edit an item, companion rule or dependency because of it | deterministic | step-scoped | script:automate-lanes.sh lane-fill | test-automate-lanes.sh |
 | AL-454 | skills/automate-loop/lanes.md | q: **The sampler starts itself** — every N > 1 `lane-launch` spawn starts `scripts/lane-sampler.sh --run-scoped --parent-run-id <run_id>` | after each N > 1 lane spawn | lane-launch starts the run-scoped sampler detached; none for a single lane or an empty `LOOMWRIGHT_LANES_SAMPLER`; the coordinator starts nothing | deterministic | step-scoped | script:automate-lanes.sh lane-launch | test-automate-lanes.sh |
 | AL-660 | skills/automate-loop/lanes.md | q: one per run, sampling while a lane is live (held for load, or its recorded process runs) and exiting when none is, so it needs no coordinator pid | while the run-scoped sampler runs | one sampler per run (its slot file); sample while a lane is held for load or its recorded pid runs with its recorded start time; exit when none is; a whole-wave coordinator may pass its own pid instead | deterministic | step-scoped | script:lane-sampler.sh | test-lane-sampler.sh |
 | AL-455 | skills/automate-loop/lanes.md | q: **Poll — a resumable step, not an in-session wait.** | each `--resume` | reconcile every lane and report (`lane-status`, `--verbose` for the full view); never an in-session until-loop | rule | step-scoped | script:automate-lanes.sh lane-status | test-automate-lanes.sh |
@@ -834,8 +835,8 @@ This file lists every branch and rule the `/automate` engine prose states — th
 150. AL-607 — story/rationale, no test; why the parallel intake lint is information only
 
 ## Counts
-- rows: 659
-- deterministic: 460
+- rows: 660
+- deterministic: 461
 - judgment: 14
 - rule: 140
 - story: 45
