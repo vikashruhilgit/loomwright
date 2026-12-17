@@ -22,6 +22,11 @@
 #       written and one `proc-registry: register — command line never matched --expect` line is
 #       printed on stderr.
 #       Relative --repo / --runfile / --lane paths are made absolute against the caller's cwd.
+#       AUTO-PRUNE: after the entry is written, register runs `prune` (below), silently and fail-safe,
+#       at most once per LOOMWRIGHT_PROC_PRUNE_EVERY_MIN minutes (a whole number, default 10; 0 = on
+#       every register), throttled by the mtime of <registry dir>/.prune-stamp. Before this the registry
+#       was pruned only by `reap --apply` (/janitor or by hand), so it grew by one or two files per
+#       launch, and every SessionStart summary paid for each dead entry.
 #
 # WRAPPER KINDS (lane, phase, drain): the launcher's pid is a wrapper, not the session it runs, so one
 # launch writes TWO entries of the same kind (the same cap applies to both; `list` shows two rows, and
@@ -118,6 +123,26 @@
 #       registry is reported and skipped. Entries with an owner_pid are processed last (WRAPPER
 #       KINDS). Exits 0; a usage error (unknown option, malformed id)
 #       exits 2.
+#   prune [--dry-run]
+#       Removes ONLY the entries whose process is provably gone: never sends a signal, never touches an
+#       overdue, orphaned or running entry, nor a `finished` one whose pid still has its lstart (a
+#       changed command line, an unreadable or malformed entry: those wait for `reap`). It reads every
+#       entry (BULK PASS), THEN takes ONE snapshot, so an entry written after the snapshot is never
+#       read; a live snapshot that lacks this very process is broken and prunes nothing (that check is
+#       skipped when LOOMWRIGHT_PROC_PS_SNAPSHOT supplies the snapshot — one taken by another process
+#       never holds this one — so a caller passing that file vouches that it is current; no in-tree
+#       caller passes one to prune, and the live re-check below still guards each deletion). An entry is a
+#       candidate when its pid is not in the snapshot (`pid gone`) or has another lstart there (`lstart
+#       differs (pid recycled)`), and each candidate is re-checked LIVE before its file goes: `pid gone`
+#       only while `kill -0 <pid>` fails, `lstart differs` only while a live `ps -o lstart=` still
+#       differs from the entry's pid_start; one that fails the re-check (the pid answers `kill -0`, or
+#       its live lstart is now equal or unreadable) is kept: the re-check did not confirm it gone, which
+#       is not proof it is alive. Every pruned entry
+#       appends one reap.log line (`… class=finished  pruned (no signal; auto-prune)  <why>`), in ONE
+#       append and ONE trim to the last 1000 lines. Prints one `proc-registry: prune — <n> pruned[; <k>
+#       kept (not confirmed gone on a live re-check)]` line (`would be pruned` and one `would prune …` row per entry
+#       under --dry-run, which writes nothing), or `proc-registry: prune — unavailable[ (<why>)]`.
+#       Exits 0; an unknown argument exits 2.
 #   stop-unregistered --pid <p> --start <lstart> --hash <cmd_hash> [--apply]
 #   stop-unregistered --pid <p> --start <lstart> --hash <cmd_hash> --checkout-orphan <path> [--apply]
 #       --checkout-orphan <path> (janitor's checkout-orphans group): condition (2) below is replaced by a LIVE
@@ -139,6 +164,15 @@
 #       missing --pid / --start / --hash, a pid that is not a positive integer or is 1, a value with
 #       a newline) is a usage error: exit 2.
 #   A missing or unknown subcommand is a usage error: exit 2. `help` / `-h` / `--help` exit 0.
+#
+# BULK PASS (summary, list --scan, prune): every entry file is read in ONE awk + ONE jq call, before the
+# snapshot, and joined against the snapshot in ONE awk. An entry whose pid is not in the snapshot, or is
+# there with another lstart, is `finished` right there, with the very evidence the per-entry classifier
+# gives it (`pid gone` / `lstart differs (pid recycled)`); only the rest (a pid that still has its
+# lstart, or an entry the bulk read could not parse) runs the per-entry classifier. So the cost of a
+# call grows with the LIVE entries, not with the dead ones: 700 dead entries are a fixed handful of
+# forks (SessionStart's `summary --scan` took ~22 s over them at load 77 before; test-proc-registry.sh
+# leg_bulk_700 bounds it). `list` without --scan and `reap` take no snapshot and stay per entry.
 #
 # NEVER SIGNAL BY PID ALONE. Every TERM and every KILL is preceded, in the same pass, by a check that
 # the pid's live `lstart` AND the hash of its live command line still equal the entry's; reap takes
@@ -212,7 +246,7 @@
 #   Known limit: a test that neither sources hermetic-test-env.sh nor sets the override, run
 #   standalone, still registers into the real home registry.
 #
-# EXIT CODES: register 0 always; list 0 always; summary 0 (usage error 2); reap 0 (usage error 2);
+# EXIT CODES: register 0 always; list 0 always; summary 0 (usage error 2); reap 0 (usage error 2); prune 0 (usage error 2);
 # stop-unregistered 0, a refusal too (usage error 2); missing/unknown subcommand 2.
 # bash 3.2 / BSD userland and Linux procps; needs jq and ps.
 
@@ -227,6 +261,7 @@ usage: proc-registry.sh register --pid <p> --kind <phase|lane|drain|postmortem|m
        proc-registry.sh list [--scan]
        proc-registry.sh summary [--scan]
        proc-registry.sh reap [--apply] [<id>...]
+       proc-registry.sh prune [--dry-run]
        proc-registry.sh stop-unregistered --pid <p> --start <lstart> --hash <cmd_hash> [--apply]
        proc-registry.sh stop-unregistered --pid <p> --start <lstart> --hash <cmd_hash> --checkout-orphan <path> [--apply]
 See the header comment of proc-registry.sh for the full contract.
@@ -497,6 +532,7 @@ cmd_register() {
   if [ -n "$expect" ] && [ "$matched" -ne 1 ]; then
     printf '%s: register — command line never matched --expect\n' "$PR_ME" >&2
   fi
+  _pr_auto_prune   # AUTO-PRUNE: throttled, silent, after the entry is written
   return 0
 }
 
@@ -562,6 +598,74 @@ _pr_classify() {
   return 0
 }
 
+# ---- the bulk pass (summary, list --scan, prune; header: BULK PASS) ----------------------------------
+
+# _pr_bulk_read <files> — ONE read of every entry file (awk keeps the file boundaries, then one jq parses
+# each file's text, `fromjson?` so a malformed file only yields a row without fields): sets PR_BULK to
+# one `<file> US <pid> US <pid_start> US <cmd_hash> US <kind>` row per file it could parse. A file it
+# could not read, or one that is empty, has no row; _pr_rows sends it to the per-entry path. Run BEFORE
+# the snapshot: every entry it reads was written before that snapshot, so a live process of one is in it.
+PR_BULK=""
+_pr_bulk_read() {
+  PR_BULK=""
+  [ -n "$1" ] || return 0
+  PR_BULK="$(printf '%s\n' "$1" | tr '\n' '\000' | env LC_ALL=C xargs -0 awk '
+      FNR == 1 { if (f != "") print f "\t" b; f = FILENAME; b = "" }
+      { b = b $0 " " }
+      END { if (f != "") print f "\t" b }' 2>/dev/null \
+    | jq -Rr 'index("\t") as $i | .[:$i] as $f | (.[$i + 1:] | try fromjson catch null) as $e
+        | [$f] + (if ($e | type) == "object" then [$e.pid, $e.pid_start, $e.cmd_hash, $e.kind] else [] end)
+        | map(if . == null then "" else tostring end)
+        | if any(.[]; test("[\n\r\t\u001f]")) then [$f] else . end
+        | join("\u001f")' 2>/dev/null)" || :
+  return 0
+}
+
+# _pr_rows <files> — one `<verdict> US <file> US <pid> US <kind> US <why>` row per entry file, in order.
+# With the snapshot on and a bulk read, an entry whose pid is not in the snapshot is `finished` / `pid
+# gone`, and one whose pid is there with another lstart is `finished` / `lstart differs (pid recycled)`
+# — exactly what _pr_classify says of them, with no fork per entry. Every other entry (its pid still
+# has its lstart, its fields are missing or malformed, or it has no bulk row) is `check`: the caller runs
+# the full _pr_classify on it. Without the snapshot every row is `check`.
+_pr_rows() {
+  [ -n "$1" ] || return 0
+  if [ "$PR_SNAP_ON" != 1 ]; then
+    printf '%s\n' "$1" | awk '{ printf "check\037%s\037\037\037\n", $0 }'
+    return 0
+  fi
+  { printf '%s\n' "$PR_SNAP"; printf '\037SNAP\037\n'; printf '%s\n' "$PR_BULK"; printf '\037BULK\037\n'; printf '%s\n' "$1"; } | awk '
+    BEGIN { s = 1 }
+    $0 == "\037SNAP\037" { s = 2; next }
+    $0 == "\037BULK\037" { s = 3; next }
+    s == 1 { n = split($0, a, "\t"); if (n >= 3 && !(a[1] in ls)) ls[a[1]] = a[3]; next }
+    s == 2 { n = split($0, b, "\037"); if (n == 5) row[b[1]] = $0; next }
+    $0 == "" { next }
+    {
+      f = $0; v = "check"; p = ""; k = ""; w = ""
+      if (f in row) {
+        split(row[f], b, "\037"); p = b[2]; st = b[3]; h = b[4]; k = b[5]
+        if (p ~ /^[1-9][0-9]*$/ && st != "" && h != "") {
+          if (!(p in ls)) { v = "finished"; w = "pid gone" }
+          else if (ls[p] != st) { v = "finished"; w = "lstart differs (pid recycled)" }
+        }
+      }
+      printf "%s\037%s\037%s\037%s\037%s\n", v, f, p, k, w
+    }'
+}
+
+# _pr_classify_row <row> — sets the E_* of one _pr_rows row: a `finished` verdict as is, `check` through
+# the full _pr_classify (the same E_* it would set).
+_pr_classify_row() {
+  local v f p k w
+  IFS=$'\037' read -r v f p k w <<<"$1"
+  if [ "$v" = finished ]; then
+    E_ID="$(f="${f##*/}"; printf '%s' "${f%.json}")"; E_KIND="$k"; E_PID="$p"; E_START=""; E_HASH=""
+    E_GRACE=10; E_AGE="-"; E_CLASS=finished; E_EVID="$w"
+  else
+    _pr_classify "$f"
+  fi
+}
+
 _pr_age_col() { case "$1" in -|'') printf '%s' "-" ;; *) printf '%ss' "$1" ;; esac; }
 
 cmd_list() {
@@ -570,22 +674,25 @@ cmd_list() {
     case "$a" in --scan) scan=1 ;; *) rest="${rest:+$rest }$a" ;; esac
   done
   [ -z "$rest" ] || printf '%s: list takes no arguments (ignored: %s)\n' "$PR_ME" "$rest" >&2
-  local files f n=0 nu=0 avail=0 note="" pid age rule
+  local files="" f n=0 nu=0 avail=0 note="" pid age rule
   printf '# id\tkind\tpid\tage\tclass\tevidence\n'
   if _pr_resolve_dir && command -v jq >/dev/null 2>&1; then avail=1; fi
+  if [ "$avail" = 1 ]; then
+    files="$(_pr_entry_files)"
+    [ "$scan" != 1 ] || _pr_bulk_read "$files"   # BULK PASS: the entries are read BEFORE the snapshot
+  fi
   if [ "$scan" = 1 ]; then
     # the snapshot is taken BEFORE the registry rows, so they and the scan rows are one moment
     _pr_scan_prep || note="$PR_SCAN_NOTE"
   fi
   if [ "$avail" = 1 ]; then
-    files="$(_pr_entry_files)"
     while IFS= read -r f; do
       [ -n "$f" ] || continue
-      _pr_classify "$f"
+      _pr_classify_row "$f"
       _pr_note_live
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$E_ID" "$E_KIND" "$E_PID" "$(_pr_age_col "$E_AGE")" "$E_CLASS" "$E_EVID"
       n=$((n + 1))
-    done <<<"$files"
+    done <<<"$(_pr_rows "$files")"
   fi
   if [ "$scan" = 1 ]; then
     if [ -z "$note" ]; then
@@ -752,13 +859,14 @@ cmd_summary() {
   if _pr_dir_unusable; then _pr_sum_unavail; return 0; fi
   local files f n=0 nr=0 no=0 na=0 nf=0 do_scan="$scan" u=0 line
   files="$(_pr_entry_files)"
+  _pr_bulk_read "$files"   # BULK PASS: the entries are read BEFORE the snapshot
   [ "$scan" != 1 ] || _pr_scan_ok || do_scan=0
   if [ -n "$files" ] || [ "$do_scan" = 1 ]; then
     _pr_snapshot || { _pr_sum_unavail; return 0; }
   fi
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    _pr_classify "$f"
+    _pr_classify_row "$f"
     n=$((n + 1))
     case "$E_CLASS" in
       running) nr=$((nr + 1)) ;;
@@ -767,7 +875,7 @@ cmd_summary() {
       *) nf=$((nf + 1)) ;;
     esac
     _pr_note_live
-  done <<<"$files"
+  done <<<"$(_pr_rows "$files")"
   line="proc-registry: summary — $n entries: $nr running, $no overdue, $na orphaned, $nf finished"
   if [ "$scan" = 1 ]; then
     [ "$do_scan" != 1 ] || u="$(_pr_unreg_rows "$PR_LIVE" | awk 'NF { u++ } END { print u + 0 }')"
@@ -919,6 +1027,88 @@ cmd_reap() {
   return 0
 }
 
+# ---- prune ------------------------------------------------------------------------------------------
+
+# _pr_log_many — append every line on stdin to reap.log (each stamped like _pr_log), then trim it to its
+# last 1000 lines ONCE, however many lines came in.
+_pr_log_many() {
+  local log="$PR_DIR/reap.log" tmp now
+  now="$(_pr_now_iso)"
+  awk -v t="$now" 'NF { printf "%s\t%s\n", t, $0 }' >> "$log" 2>/dev/null || return 0
+  tmp="$(mktemp "$PR_DIR/.reap-log.XXXXXX" 2>/dev/null)" || return 0
+  if tail -n 1000 "$log" > "$tmp" 2>/dev/null; then mv -f "$tmp" "$log" 2>/dev/null || rm -f "$tmp"; else rm -f "$tmp"; fi
+  return 0
+}
+
+cmd_prune() {
+  local dry=0 a files rows row v f p k w id n=0 kept=0 logs="" gone="" st cur
+  while [ "$#" -gt 0 ]; do
+    a="$1"; shift
+    case "$a" in
+      --dry-run) dry=1 ;;
+      -h|--help) pr_usage; return 0 ;;
+      *) printf '%s: prune — unknown argument %s\n' "$PR_ME" "$a" >&2; pr_usage >&2; return 2 ;;
+    esac
+  done
+  if ! _pr_resolve_dir || ! command -v jq >/dev/null 2>&1 || _pr_dir_unusable; then
+    printf 'proc-registry: prune — unavailable\n'; return 0
+  fi
+  files="$(_pr_entry_files)"
+  [ -n "$files" ] || { printf 'proc-registry: prune — 0 pruned\n'; return 0; }
+  # 1. read every entry, THEN take the snapshot (an entry written after it was not read, so cannot be pruned)
+  _pr_bulk_read "$files"
+  _pr_snapshot || { printf 'proc-registry: prune — unavailable (the process snapshot failed)\n'; return 0; }
+  # a live ps snapshot always holds this very process; one that does not is broken, so nothing is pruned
+  if [ -z "${LOOMWRIGHT_PROC_PS_SNAPSHOT:-}" ] && [ -z "$(_pr_snap_get "$$" 3)" ]; then
+    printf 'proc-registry: prune — unavailable (the process snapshot lacks this process)\n'; return 0
+  fi
+  # 2. only the bulk verdicts `pid gone` / `lstart differs`, each re-checked LIVE before its file goes
+  rows="$(_pr_rows "$files")"
+  PR_SNAP_ON=0
+  while IFS= read -r row; do
+    [ -n "$row" ] || continue
+    IFS=$'\037' read -r v f p k w <<<"$row"
+    [ "$v" = finished ] || continue
+    id="${f##*/}"; id="${id%.json}"
+    case "$w" in
+      "pid gone")
+        if kill -0 "$p" 2>/dev/null; then kept=$((kept + 1)); continue; fi ;;   # alive after all: keep
+      "lstart differs (pid recycled)")
+        st="$(jq -r '.pid_start // empty' "$f" 2>/dev/null)"; cur="$(_pr_lstart "$p")"
+        { [ -n "$st" ] && [ -n "$cur" ] && [ "$cur" != "$st" ]; } || { kept=$((kept + 1)); continue; } ;;
+      *) continue ;;
+    esac
+    n=$((n + 1))
+    if [ "$dry" = 1 ]; then
+      printf 'would prune %s (%s, pid %s, finished): no signal — %s\n' "$id" "$k" "$p" "$w"
+      continue
+    fi
+    gone="$gone$f
+"
+    logs="$logs$id${PR_T}$k${PR_T}pid=$p${PR_T}class=finished${PR_T}pruned (no signal; auto-prune)${PR_T}$w
+"
+  done <<<"$rows"
+  # 3. ONE rm for every pruned file, then ONE reap.log append + trim
+  [ -z "$gone" ] || printf '%s' "$gone" | tr '\n' '\000' | xargs -0 rm -f 2>/dev/null
+  [ "$dry" = 1 ] || [ -z "$logs" ] || printf '%s' "$logs" | _pr_log_many
+  printf 'proc-registry: prune — %s %s%s\n' "$n" "$([ "$dry" = 1 ] && echo 'would be pruned' || echo pruned)" "$([ "$kept" -gt 0 ] && printf '; %s kept (not confirmed gone on a live re-check)' "$kept")"
+  return 0
+}
+
+# _pr_auto_prune — register's AUTO-PRUNE: `prune`, at most once per LOOMWRIGHT_PROC_PRUNE_EVERY_MIN
+# minutes (a whole number, default 10; 0 = on every register), throttled by the mtime of
+# <registry dir>/.prune-stamp. Silent and fail-safe: register's own outcome never depends on it.
+_pr_auto_prune() {
+  local every="${LOOMWRIGHT_PROC_PRUNE_EVERY_MIN:-}" stamp="$PR_DIR/.prune-stamp"
+  _pr_is_uint "$every" || every=10
+  if [ "$every" -gt 0 ] && [ -f "$stamp" ] && [ -n "$(find "$stamp" -mmin "-$every" 2>/dev/null)" ]; then
+    return 0
+  fi
+  : > "$stamp" 2>/dev/null || return 0
+  ( cmd_prune ) >/dev/null 2>&1 </dev/null
+  return 0
+}
+
 # ---- stop-unregistered ------------------------------------------------------------------------------
 
 _pr_su_usage() { printf '%s: stop-unregistered — %s\n' "$PR_ME" "$1" >&2; pr_usage >&2; }
@@ -1003,6 +1193,7 @@ case "$sub" in
   list) cmd_list "$@"; exit 0 ;;
   summary) cmd_summary "$@"; exit $? ;;
   reap) cmd_reap "$@"; exit $? ;;
+  prune) cmd_prune "$@"; exit $? ;;
   stop-unregistered) cmd_stop_unreg "$@"; exit $? ;;
   help|-h|--help) pr_usage; exit 0 ;;
   '') printf '%s: missing subcommand\n' "$PR_ME" >&2; pr_usage >&2; exit 2 ;;
