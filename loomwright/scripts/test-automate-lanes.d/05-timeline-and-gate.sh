@@ -63,6 +63,11 @@ ajp '- 2026-10-11T08:00:00Z run created (lane L1 of p)' '- 2026-10-11T08:00:05Z 
   '- 2026-10-11T08:00:09Z closeout: skipped — pr not merged (open)'
 check "AJ4i closeout-others (lane start) and closeout: skipped stay on Pick, never Merge" \
   "$(ajt running | jq -r '"\(.current)|\([.steps[] | select(.lines | length > 0) | .id] | join(","))"')" "pick|pick"
+# AJ4j: run-started's first Progress line (`started run <id> from <source> (…)`, automate-helpers.sh) files under Pick
+# like the older hand-written `run created` / `run started` lines — the real line of run automate-2026-12-17-202218's shape
+ajp '- 2026-12-17T14:52:18Z started run automate-2026-12-17-202218 from backlog (21 items in the Queue, limit 43, parallel 5)'
+check "AJ4j the run-started line (started run … from backlog (…)) files under Pick" \
+  "$(ajt running - "$(jq -n '"2026-12-17T15:00:00Z" | fromdateiso8601')" | jq -r '"\(.current)|\([.steps[] | select(.lines | length > 0) | .id] | join(","))"')" "pick|pick"
 # AJ4d: the no-PR RUN line's wording is not pinned — other Launch Pad phrasings reach Plan too; one that names
 # the Supervisor (it started) or carries a PR URL still reaches Build.
 aj4d() { ajp '- 2026-10-11T08:01:00Z picked a.md' "- 2026-10-11T08:20:00Z ran /autonomous $1" '- 2026-10-11T08:20:05Z parked escalated (no PR)'; ajt escalated | jq -r .current; }
