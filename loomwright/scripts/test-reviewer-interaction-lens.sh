@@ -30,7 +30,8 @@
 # diff is prompt behaviour; see the PR body for the one-off live probe. The reason requirement
 # itself is enforced in code by validate-code-review-result.py (v3 rule n, its own suite).
 #
-# Conventions: ok()/no() defined here, mutate/expect_fail from the sourced lens-mutant-lib.sh,
+# Conventions: ok()/no()/expect_fail() defined here (test-suite-helpers-defined.sh scans every
+# suite), mutate/lens_expect_fail from the sourced lens-mutant-lib.sh,
 # "RESULT: N passed, M failed" tail, exit 1 on any failure,
 # paths from $BASH_SOURCE, bash 3.2 / BSD userland safe.
 
@@ -180,10 +181,11 @@ run "(b) lens hits are ordinary issues[] findings under step 6's severity rule, 
 run "(c) cannot_determine admission rule in step 5, reason required, lens never admissible" cannot_determine "$AGENT" "$COMMAND" "$SKILL"
 run "(d) lens ids identical and in order across agent, command mirror and skill" parity "$AGENT" "$COMMAND" "$SKILL"
 
-# The mutant helpers (mutate, expect_fail) are shared with test-contract-impact-lens.sh through the sourced
-# lens-mutant-lib.sh: mutate prints "same" when a mutation did not apply, and expect_fail takes
-# <label> <check args...> <mutation status>.
-. "$HERE/lens-mutant-lib.sh"
+# The mutant helpers (mutate, lens_expect_fail) are shared with test-contract-impact-lens.sh through the
+# sourced lens-mutant-lib.sh: mutate prints "same" when a mutation did not apply, and expect_fail takes
+# <label> <check args...> <mutation status>. A lib that cannot be sourced stops the suite here.
+. "$HERE/lens-mutant-lib.sh" || { echo "FAIL: cannot source $HERE/lens-mutant-lib.sh" >&2; exit 1; }
+expect_fail() { lens_expect_fail "$@"; }
 # Here: expect_fail <label> <check> <agent> <command> <skill> <mutation status>
 
 echo "== mutants (each MUST fail its check) =="

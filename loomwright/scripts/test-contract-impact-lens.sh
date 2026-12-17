@@ -34,7 +34,8 @@
 # EXPLICIT LIMIT: this proves the fixture is a real rename break and that the expected record is
 # valid. It cannot prove a live reviewer produces that record on a real diff: that is prompt behaviour.
 #
-# Conventions: ok()/no() defined here, mutate/expect_fail from the sourced lens-mutant-lib.sh,
+# Conventions: ok()/no()/expect_fail() defined here (test-suite-helpers-defined.sh scans every
+# suite), mutate/lens_expect_fail from the sourced lens-mutant-lib.sh,
 # "RESULT: N passed, M failed" tail, exit 1 on any failure,
 # paths from $BASH_SOURCE (runs from any CWD and from a scratch copy of the tree), bash 3.2 / BSD
 # userland safe. Needs python3 and jq (the consumer fixture reads JSON with jq).
@@ -346,10 +347,11 @@ run_check "(producers) the before and after producers differ only by the renamed
 run_check "(consumer) grep for the old field name finds the unchanged consumer, which really breaks" consumer
 run_check "(expected) the expected block validates, holds one broken entry + its HIGH issue, and is blocked without the issue" expected
 
-# The mutant helpers (mutate, expect_fail) are shared with test-reviewer-interaction-lens.sh through the sourced
-# lens-mutant-lib.sh: mutate prints "same" when a mutation did not apply, and expect_fail takes
-# <label> <check args...> <mutation status>.
-. "$HERE/lens-mutant-lib.sh"
+# The mutant helpers (mutate, lens_expect_fail) are shared with test-reviewer-interaction-lens.sh through the
+# sourced lens-mutant-lib.sh: mutate prints "same" when a mutation did not apply, and expect_fail takes
+# <label> <check args...> <mutation status>. A lib that cannot be sourced stops the suite here.
+. "$HERE/lens-mutant-lib.sh" || { echo "FAIL: cannot source $HERE/lens-mutant-lib.sh" >&2; exit 1; }
+expect_fail() { lens_expect_fail "$@"; }
 # Here: expect_fail <label> <check> <agent> <skill> <schema> <validator> <fixdir> <mutation status>
 
 echo "== mutants (each MUST fail its check) =="
