@@ -145,6 +145,7 @@ sv() {
 #   T(file)   a file's text ("" when absent)
 #   F() P()   the session's findings.json / proposal.json   ids()     the open question ids of P()
 #   cfg() prof()  $REPO/selvedge.json / $REPO/.selvedge/profile.json
+#   note()        $REPO/.selvedge/setup-answers.json (setup's own note of the declined questions)
 #   E         the environment
 check() {
   local label="$1" expr="$2" got
@@ -162,6 +163,7 @@ const P = () => J(E.S + "/proposal.json");
 const ids = () => P().questions.map((q) => q.id).join();
 const cfg = () => J(E.REPO + "/selvedge.json");
 const prof = () => J(E.REPO + "/.selvedge/profile.json");
+const note = () => J(E.REPO + "/.selvedge/setup-answers.json");
 let v;
 try { v = eval(process.argv[1]); } catch (e) { v = "error: " + e.message; }
 if (v === true) process.stdout.write("true");
@@ -187,7 +189,7 @@ newrepo() {
 STUBENV="SELVEDGE_PLAYWRIGHT_MODULE=$STUB/index.mjs"
 
 echo "-- the CLI lists setup and reaches lib/setup.mjs"
-bash "$CLI" help 2>/dev/null | grep -qE '^ +setup ' && ok "selvedge help lists the setup command" || ko "selvedge help does not list setup"
+grep -qE '^ +setup ' < <(bash "$CLI" help 2>/dev/null) && ok "selvedge help lists the setup command" || ko "selvedge help does not list setup"
 out="$(bash "$CLI" setup help 2>&1)"; rc=$?
 { [ "$rc" -eq 0 ] && grep -qF 'Usage: selvedge setup <command>' <<<"$out" && grep -qF 'needs_owner' <<<"$out"; } \
   && ok "selvedge setup help: exit 0, the setup usage" || ko "selvedge setup help: rc=$rc out='${out:0:200}'"
@@ -325,9 +327,11 @@ out="$(cd "$REPO" && bash "$CLI" env check 2>&1)"; rc=$?
 { [ "$rc" -eq 0 ] && grep -qF 'env check: ok' <<<"$out"; } && ok "selvedge env check passes on the written file" || ko "env check after apply: rc=$rc out='${out:0:300}'"
 grep -qxF '.selvedge/' "$REPO/.gitignore" 2>/dev/null && ok "after apply, .gitignore ignores .selvedge/" || ko ".gitignore has no .selvedge/ line"
 check "profile.json holds the planner hints (pages, what each shows, API calls, the sign-in page and marker)" \
-  'const p = prof(); Object.keys(p).join() === "schema_version,generated_at,origin,pages,api_calls,sign_in,declined" && p.declined.length === 0 && p.schema_version === 1 && p.origin === E.AURL && p.pages.length === 3 && p.pages[1].shows === "count" && p.api_calls[0].method === "POST" && p.sign_in.page === "/login" && p.sign_in.marker.locator.testid === "signed-in-as"'
+  'const p = prof(); Object.keys(p).join() === "schema_version,generated_at,origin,pages,api_calls,sign_in" && p.schema_version === 1 && p.origin === E.AURL && p.pages.length === 3 && p.pages[1].shows === "count" && p.api_calls[0].method === "POST" && p.sign_in.page === "/login" && p.sign_in.marker.locator.testid === "signed-in-as"'
 check "profile.json is rebuilt whole: a stale key and a stale page of the old file are gone" \
   'const p = prof(); !("stale" in p) && !JSON.stringify(p).includes("/old") && o("apply.out").includes("not kept from the old file: stale")'
+check "the declined questions are setup's own note beside the profile (none here), never a key of profile.json" \
+  'JSON.stringify(note()) === JSON.stringify({ schema_version: 1, declined: [] }) && !("declined" in prof()) && !("declined" in P().profile)'
 [ "$RUNS_BEFORE" = "$(fp "$REPO/.selvedge/runs"; cksum < "$REPO/.selvedge/runs.jsonl")" ] \
   && ok "every file under .selvedge/runs/ and runs.jsonl is byte-identical after scan, propose and apply" || ko ".selvedge/runs or runs.jsonl changed"
 
@@ -535,19 +539,52 @@ sv d2 answer "$S" sign_in_check skip
 sv d3 answer "$S" data_disposable yes
 sv propose propose "$S"
 sv apply apply "$S" --yes
-check "apply writes no ready and no auth, and profile.json's declined list names the two questions" \
-  'const c = cfg(); rc("apply") === 0 && !("ready" in c) && !("auth" in c) && c.read_only === false && prof().declined.join() === "ready,sign_in_check"'
+check "apply writes no ready and no auth, and setup-answers.json's declined list names the two questions (profile.json has no such key)" \
+  'const c = cfg(); rc("apply") === 0 && !("ready" in c) && !("auth" in c) && c.read_only === false && note().declined.join() === "ready,sign_in_check" && Object.keys(prof()).join() === "schema_version,generated_at,origin,pages,api_calls,sign_in"'
 scout decline-again STUB_REPORT="$TMP/fx/report-no-marker.json" --
 check "the next setup with nothing changed: no edit, the only open question is write, no answer of this session" \
   'const p = P(); p.mode === "edit" && p.edits.length === 0 && ids() === "write" && Object.keys(p.answers).length === 0 && JSON.stringify(p.remembered) === JSON.stringify({ ready: "none", sign_in_check: "skip" })'
 check "the summary says which answers were kept from the last setup" \
   'const t = o("propose.out"); t.includes("  ready: none (kept from the last setup") && t.includes("  sign_in_check: skip (kept from the last setup")'
 sv apply apply "$S" --yes
-check "the rebuilt profile.json still carries the declined list" 'rc("apply") === 0 && prof().declined.join() === "ready,sign_in_check"'
+check "the rewritten setup-answers.json still carries the declined list" 'rc("apply") === 0 && note().declined.join() === "ready,sign_in_check" && !("declined" in prof())'
 sv re-answer answer "$S" ready "$AURL/cart"
 sv propose propose "$S"
 check "a new answer replaces a remembered one: the ready URL is an edit, and ready leaves the declined list" \
-  'const p = P(); p.edits.map((e) => e.key).join() === "ready.url,ready.status" && p.profile.declined.join() === "sign_in_check" && !("ready" in p.remembered)'
+  'const p = P(); p.edits.map((e) => e.key).join() === "ready.url,ready.status" && p.declined.join() === "sign_in_check" && !("ready" in p.remembered)'
+
+echo "-- setup-answers.json that cannot be used is no answer: the questions are asked again"
+NOTE="$REPO/.selvedge/setup-answers.json"
+printf '{broken' > "$NOTE"
+scout note-broken STUB_REPORT="$TMP/fx/report-no-marker.json" --
+check "a setup-answers.json that is not JSON: propose exits 0 and asks ready and sign_in_check again" 'rc("propose") === 0 && ids() === "ready,sign_in_check,write" && Object.keys(P().remembered).length === 0'
+printf '{"schema_version":1,"declined":["ready","sign_in_check"]}\n' > "$TMP/fx/note-outside.json"
+rm -f "$NOTE" && ln -s "$TMP/fx/note-outside.json" "$NOTE"
+scout note-linked STUB_REPORT="$TMP/fx/report-no-marker.json" --
+check "a setup-answers.json that is a symlink is not followed: both questions are asked again" 'ids() === "ready,sign_in_check,write" && Object.keys(P().remembered).length === 0'
+rm -f "$NOTE"
+scout note-absent STUB_REPORT="$TMP/fx/report-no-marker.json" --
+check "no setup-answers.json: both questions are asked again" 'ids() === "ready,sign_in_check,write"'
+cp "$TMP/fx/note-outside.json" "$NOTE"
+
+echo "-- a remembered decline never answers for a setting the existing selvedge.json sets"
+scout decline-control STUB_REPORT="$TMP/fx/report-no-marker.json" --
+check "control: with the note back and the file unchanged, only write is open" 'ids() === "write" && P().edits.length === 0'
+# ready.url and a sign-in check added by hand; no health path answers, so the scan contradicts ready.url
+node -e 'const fs = require("fs"); const f = process.argv[1]; const c = JSON.parse(fs.readFileSync(f, "utf8")); c.ready = { url: process.argv[2] + "/health", status: 200 }; c.auth = { signed_in_check: { url: process.argv[2] + "/", locator: { text: "Hello" } } }; fs.writeFileSync(f, JSON.stringify(c, null, 2) + "\n");' "$REPO/selvedge.json" "$AURL"
+scout decline-contradicted STUB_REPORT="$TMP/fx/report-no-marker.json" --
+check "a hand-set ready.url the scan contradicts is asked about, although ready was declined before" \
+  'const p = P(); F().ready.url === null && F().ready.evidence.includes("the existing ready.url") && ids() === "ready,write" && !("ready" in p.remembered) && !("ready" in p.answers)'
+check "the hand-set sign-in check stays as it is: no edit for it, and the old skip is not counted either" \
+  'const p = P(); !p.edits.some((e) => e.key === "auth.signed_in_check") && p.config.auth.signed_in_check.locator.text === "Hello" && Object.keys(p.remembered).length === 0 && p.declined.length === 0'
+before="$(fp "$REPO")"
+sv apply apply "$S" --yes
+check "apply --yes is refused while that question is open (exit 2, names ready)" 'rc("apply") === 2 && o("apply.err").includes("ready") && o("apply.err").includes("nothing was written")'
+{ [ "$before" = "$(fp "$REPO")" ] && grep -qF '/health' "$REPO/selvedge.json"; } && ok "the hand-set ready.url is still in selvedge.json: nothing removed it without an answer" || ko "the contradicted ready.url was removed without a question"
+sv re-decline answer "$S" ready none
+sv propose propose "$S"
+check "answered none in this session: removing ready.url is a shown edit, and ready is declined again" \
+  'const p = P(); ids() === "write" && p.edits.map((e) => e.key).join() === "ready.url,ready.status" && p.edits[0].to === null && p.answers.ready === "none" && p.declined.join() === "ready"'
 
 echo "-- every form an env value can be quoted in is redacted from the report"
 newrepo repo-m "$A"
@@ -622,6 +659,61 @@ const S = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/setup-scan.mjs
 console.log(JSON.stringify(S.secretForms('amqp://us%40er:p%2Fw@h/x').sort()));" 2>&1)"
 [ "$out" = '["amqp://us%40er:p%2Fw@h/x","p%2Fw","p/w","us%40er","us%40er:p%2Fw","us@er","us@er:p/w"]' ] \
   && ok "secretForms gives a URL's userinfo as written and percent-decoded" || ko "secretForms: $out"
+
+echo "-- more forms: a query pair, a jdbc: URL, a connection string, an unquoted # and KEY: value"
+newrepo repo-r "$A"
+QP="QueryParamSecret1"; JP="JdbcInlineSecret2"; LP="LibpqDsnSecret333"; HT="HashTruncSecret44"; CF="ColonFormSecret55"
+LL="LocalDsnSecret6666"; CJ="CfgJdbcSecret7777"; CD="CfgDsnSecret88888"
+export QP JP LP HT CF LL CJ CD
+cat > "$REPO/.env" <<EOF
+QUERY_URL=postgres://db2.example.internal/app?user=admin&password=$QP
+JDBC_URL=jdbc:postgresql://jdbcuser1:$JP@db3.example.internal/app
+LIBPQ_DSN=host=db4.example.internal user=app password=$LP
+HASHED=$HT#prod
+COLON_FORM: $CF
+LOCAL_DSN=host=localhost user=app password=$LL
+EOF
+mkdir -p "$REPO/config"
+printf '{"jdbcUrl":"jdbc:mysql://cfguser99:%s@db5.example.internal:3306/app","conn":{"dsn":"host=db6.example.internal password=%s"}}\n' "$CJ" "$CD" > "$REPO/config/db.json"
+cat > "$TMP/fx/report-more-forms.json" <<EOF
+{
+  "pages": [
+    {"path": "/a", "shows": "other", "evidence": "a query pair: $QP end"},
+    {"path": "/b", "shows": "other", "evidence": "a jdbc password: $JP end"},
+    {"path": "/c", "shows": "other", "evidence": "a connection string pair: $LP end"},
+    {"path": "/d", "shows": "other", "evidence": "up to an unquoted hash: $HT end"},
+    {"path": "/e", "shows": "other", "evidence": "a colon line: $CF end"},
+    {"path": "/f", "shows": "other", "evidence": "config values: $CJ and $CD and $LL end"},
+    {"path": "/g", "shows": "other", "evidence": "the hosts db4.example.internal and localhost are shown"}
+  ],
+  "sign_in": {"page": "/login", "marker": {"url": "$AURL/account", "locator": {"testid": "signed-in-as"}}, "evidence": "/login posts to /account"}
+}
+EOF
+scout more-forms STUB_REPORT="$TMP/fx/report-more-forms.json" --
+check "control: the report was read (seven pages; the first evidence is redacted, not dropped)" 'P().profile.pages.length === 7 && P().profile.pages[0].evidence === "a query pair: [redacted] end"'
+gone "the value of a pair in a URL's query is redacted" "$QP"
+gone "the password inside a jdbc: URL is redacted on its own" "$JP"
+gone "the value of a pair in a host=… user=… password=… connection string is redacted" "$LP"
+gone "an unquoted value is redacted up to its first # (where dotenv ends it)" "$HT"
+gone "the value of a KEY: value line is redacted" "$CF"
+gone "a jdbc: password in config/*.json is redacted" "$CJ"
+gone "a connection-string pair in config/*.json is redacted" "$CD"
+gone "a pair beside a local host is redacted too" "$LL"
+check "a KEY: value line is listed as a key, like KEY=value" 'F().env.files[0].keys.join() === "QUERY_URL,JDBC_URL,LIBPQ_DSN,HASHED,COLON_FORM,LOCAL_DSN" && F().env.skipped === 0'
+check "the host of a jdbc: URL and of a connection string's host pair is emitted, in env files and in config/*.json" \
+  'F().env.hosts.map((x) => x.key + "=" + x.host).join() === "QUERY_URL=db2.example.internal,JDBC_URL=db3.example.internal,LIBPQ_DSN=db4.example.internal,LOCAL_DSN=localhost,jdbcUrl=db5.example.internal,conn.dsn=db6.example.internal"'
+check "a non-local host in a jdbc: URL or a connection string is a remote data host whatever the key is called (a local one is not)" \
+  'F().env.remote_data_hosts.map((x) => x.key).join() === "JDBC_URL,LIBPQ_DSN,jdbcUrl,conn.dsn"'
+check "so read_only: true is proposed with that host as its reason, and data_disposable is not asked" \
+  'const e = P().edits.find((x) => x.key === "read_only"); e.to === true && e.reason.includes("JDBC_URL names db3.example.internal") && !ids().includes("data_disposable")'
+check "the hosts and the scout's own URLs are not cut by the new forms (a host pair's value, localhost included, is no secret)" \
+  'const p = P(); p.profile.pages[6].evidence === "the hosts db4.example.internal and localhost are shown" && p.config.auth.signed_in_check.url === E.AURL + "/account" && p.config.origins.join() === E.AURL'
+out="$(node --input-type=module -e "
+import { pathToFileURL } from 'node:url';
+const S = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/setup-scan.mjs').href);
+console.log(JSON.stringify(S.secretForms('jdbc:pg://u1:p%2F1@h/x?a=b%20c&host=h2;k=v#f=g').sort()));" 2>&1)"
+[ "$out" = '["b c","b%20c","g","jdbc:pg://u1:p%2F1@h/x?a=b%20c&host=h2;k=v#f=g","p%2F1","p/1","u1","u1:p%2F1","u1:p/1","v"]' ] \
+  && ok "secretForms: a jdbc: URL's userinfo and each pair's value (as written and percent-decoded), never a host pair's, and nothing else" || ko "secretForms (pairs): $out"
 
 echo "-- an existing ready.url on another origin than the scanned one is never answered by the guard"
 newrepo repo-n

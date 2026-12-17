@@ -457,15 +457,20 @@ words on stderr, nothing written.
   is local or confirmed).
 - **Env and config files.** `scan` reads `.env` and `.env.*` at the repo root and one directory
   below (never under `node_modules` or `.git`) and top-level `config/*.json`, and emits **key names
-  only**, plus a host for a key whose name says it holds one (it ends in `HOST`, `URL` or another
+  only** (an env line is `KEY=value` or `KEY: value`), plus a host for a key whose name says it
+  holds one (it ends in `HOST`, `URL`, `DSN` or another
   of `HOST_SUFFIXES` in `lib/setup-scan.mjs`): for a URL value only its hostname, never userinfo,
-  path or query; for a bare value only what follows its last `@`, and only when that is shaped
+  path or query (a leading `jdbc:` is set aside first); for a bare value only what follows its
+  last `@`, and only when that is shaped
   like a host (an address, a dotted name, or a short one-word name in one case; an opaque value is
-  left out). `scan` itself emits no password, token or key value. A file that is a symlink, over
+  left out); for a `name=value` connection string (`host=db.internal user=app …`) only its `host=`
+  or `server=` pair, when that is shaped like a host. `scan` itself emits no password, token or key value. A file that is a symlink, over
   256 KiB or not readable as its kind is not read: it is counted in `skipped` and named in the
   evidence. A host that is not
   local under a key naming a data store (`DB_HOST`, `DATABASE_URL`, `REDIS_URL`, …: `DATA_KEY` in
-  the same file) is the stated reason for proposing `"read_only": true`.
+  the same file), or in a value that is itself a data-store address whatever its key is called (a
+  `jdbc:` URL, a connection string with a host pair), is the stated reason for proposing
+  `"read_only": true`.
 - **Past runs.** `scan` reads `.selvedge/runs.jsonl` and the run folders it names (`verdict.json`,
   `plan.json`), read-only, and turns a pattern seen in two or more runs into a suggestion that
   lists the run ids: a frozen plan that passed and later had a `step_failed` criterion ("the app
@@ -503,20 +508,31 @@ words on stderr, nothing written.
   matches is neither listed nor asked about), Proposed hooks, the planner hints, Suggestions from
   past runs, Answers given, Open questions. Before any of the report is printed or written, every
   env-file value of 8 or more characters (`SECRET_MIN_LENGTH`) that is not an emitted host is replaced in it by
-  `[redacted]`, in each form a report could quote it in: a quoted value without its quotes
-  (whether or not a comment follows), each line of a multi-line quoted value, a value with its
-  backslash escapes resolved, the user name and the password of a URL or `user:pass@host` value on
-  their own (as written and percent-decoded), and every string or number in a `config/*.json`
-  file, inside arrays and at any depth. A value that is only an origin (scheme, host, port) is
-  left as it is, so the app's own URLs stay whole. Honest limit: a value shorter than 8 characters, a value
+  `[redacted]`, in each of these forms: the whole value; a quoted value without its quotes
+  (whether or not a comment follows); each line of a multi-line quoted value; a value with its
+  backslash escapes resolved; an unquoted value up to its first `#` (where dotenv ends it); the
+  user name and the password of a URL, a `jdbc:` URL or a `user:pass@host` value on
+  their own; what follows the `=` of each `name=value` pair in it, pairs split on `?`, `&`, `;`,
+  `#` and white space (a URL's query, a `host=… password=…` connection string; the last two forms
+  as written and percent-decoded); and every string or number in a `config/*.json`
+  file, inside arrays and at any depth, in the same forms. A value that is only an origin (scheme,
+  host, port), a local host name and the value of a `host=` or `server=` pair are
+  left as they are, so the app's own URLs stay whole. Honest limit: that list is all of it. Any
+  other part of a value (a path segment, a pair value in quotes, half a token), a value or form
+  shorter than 8 characters, a value
   the page shows transformed, and the values of a file `scan` could not read (named in the env
   evidence) are not redacted.
 - **Answers are remembered.** A later `setup` with nothing changed proposes no edit and asks only
   `write`. An answered origin, ready URL or sign-in text is a setting of `selvedge.json`;
   `data_disposable` is written as an explicit `"read_only"` (`false` for yes, `true` for no); and
   the two answers that set nothing, `ready` = `none` and `sign_in_check` = `skip`, are kept in
-  `.selvedge/profile.json`'s `declined` list, which the next `propose` reads back and shows under
-  Answers given as "kept from the last setup". Delete `.selvedge/profile.json` to be asked again.
+  `.selvedge/setup-answers.json` (`{schema_version, declined: [question id]}`), setup's own note:
+  only `apply` writes it, only the next `propose` reads it back (shown under Answers given as
+  "kept from the last setup"), and no planner is handed it. A note that is missing, not a JSON
+  object, too large or not a regular file (a symlink is never followed) counts as no note, and the
+  questions are asked again; delete the file to be asked again. A remembered `none` or `skip`
+  counts only while `selvedge.json` leaves that setting unset: once the file sets a `ready.url` or
+  a sign-in check, the scan judges it, and a `ready.url` that no longer answers is asked about.
 - **`apply <session> --yes`** is the only command that writes in the repo. It is refused (exit 2,
   nothing written) without `--yes`, with a setting question still open, when `proposal.json` is
   not the summary of the current findings and answers (run `propose` again after the last
@@ -524,8 +540,9 @@ words on stderr, nothing written.
   is not valid. Then it adds the `.selvedge/` ignore line as `env init` does (that notice keeps its
   `selvedge env:` prefix), writes `selvedge.json` (a new file is created exclusively; an existing
   one is replaced whole-or-not-at-all with only the shown edits, every other key as it was) and
-  rebuilds `.selvedge/profile.json` whole, never merged with an older one (only the `declined`
-  list of the older one is read back, see "Answers are remembered" above).
+  rebuilds `.selvedge/profile.json` whole, never merged with an older one, and rewrites
+  `.selvedge/setup-answers.json` (see "Answers are remembered" above). Nothing under
+  `.selvedge/runs/` and no byte of `runs.jsonl` is touched.
 - **What goes where.** `selvedge.json` gets only the safety settings: `origins`, `allow_remote`,
   `allow_remote_mutation`, `read_only`, `ready` and `auth.signed_in_check`; a new file gets
   `"read_only": true`, or `"read_only": false` when you answered that the data is disposable, and
@@ -533,7 +550,7 @@ words on stderr, nothing written.
   never written: adding and approving one stays with you and `selvedge env approve`.
   `.selvedge/profile.json` holds the planner hints and is never committed (`.selvedge/` is
   ignored): `{schema_version, generated_at, origin, pages: [{path, shows, evidence}], api_calls:
-  [{method, path, after}], sign_in: null | {page, marker}, declined: [question id]}`, `shows` one
+  [{method, path, after}], sign_in: null | {page, marker}}`, `shows` one
   of `list`, `count`, `form`, `detail`, `other`. [`selvedge plan`](#plan-commands) hands it to its planner.
 
 ## `criteria` commands

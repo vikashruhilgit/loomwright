@@ -33,7 +33,8 @@
 //       `.selvedge/` ignore line (ensureIgnoreLine, env.mjs — its own notice keeps the
 //       `selvedge env:` prefix), selvedge.json (a new file created exclusively; an existing one
 //       replaced whole-or-not-at-all with only the shown edits, every other key as it was), and
-//       .selvedge/profile.json rebuilt whole (only its `declined` list is read back first).
+//       .selvedge/profile.json rebuilt whole (nothing of an older one is kept), and
+//       .selvedge/setup-answers.json, setup's own note of the answers that set nothing.
 //
 // "Confirmed" (a remote origin): the existing selvedge.json lists it with "allow_remote": true, or
 // answers.json records `confirm_remote_origin` with that exact origin.
@@ -47,12 +48,15 @@
 // `write`: `origin`, `confirm_remote_origin`, a ready URL and a sign-in text become settings of
 // selvedge.json; `data_disposable` becomes an explicit "read_only" (yes → false, no → true); and
 // the two answers that set nothing (`ready` = none, `sign_in_check` = skip: DECLINES) are kept in
-// profile.json's `declined` list, which the next propose reads back (rememberedDeclines).
+// .selvedge/setup-answers.json ({schema_version, declined: [question id]}), a file only `apply`
+// writes, only propose reads back (rememberedDeclines) and no planner is ever handed. A remembered
+// decline counts only while the existing selvedge.json leaves that setting unset: once the file
+// sets it, the file is what is checked, and a setting the scan contradicts is asked about.
 //
 // Split storage: selvedge.json gets only origins, allow_remote, allow_remote_mutation, read_only,
 // ready and auth.signed_in_check. The planner hints go to .selvedge/profile.json (never committed):
 //   {schema_version, generated_at, origin, pages: [{path, shows, evidence}],
-//    api_calls: [{method, path, after}], sign_in: null | {page, marker}, declined: [question id]}
+//    api_calls: [{method, path, after}], sign_in: null | {page, marker}}
 // Hooks the scout proposes are printed as text only and never written; approving a hook stays with
 // `selvedge env approve`.
 //
@@ -63,9 +67,11 @@
 // Before anything of it is printed or written, every env-file value that is long enough to redact
 // (SECRET_MIN_LENGTH, setup-scan.mjs) and is not an emitted host is replaced in every string of it
 // by REDACTED (comment-render.mjs) — in every form envFacts returns it in (secretForms: a quoted
-// value without its quotes, each line of a multi-line one, a URL's user name and password, every
-// string inside a JSON array). Honest limit: a value shorter than that, or one in a file the scan
-// could not read (a link, too large, not parsable — named in the env evidence), is not redacted.
+// value without its quotes, each line of a multi-line one, the user name and password of a URL or
+// a `jdbc:` URL, the value of each `name=value` pair of a query or a connection string, an unquoted
+// value up to its first `#`, every string inside a JSON array). Honest limit: that list is all of
+// it. Any other part of a value, a value shorter than that, or one in a file the scan could not
+// read (a link, too large, not parsable — named in the env evidence) is not redacted.
 //
 // Honest limit: the scout has a shell. "Only the command records answers" and "key names and hosts
 // only" are rules for what this CLI reads and writes, pinned by tests; they are not a sandbox.
@@ -92,6 +98,9 @@ const MIN_NODE_MAJOR = 18;
 
 export const SESSION_FILES = Object.freeze({ findings: 'findings.json', report: 'report.json', answers: 'answers.json', proposal: 'proposal.json' });
 export const PROFILE_FILE = 'profile.json';
+// Setup's own note of the answers that set nothing (DECLINES): beside the profile, never part of it.
+export const SETUP_ANSWERS_FILE = 'setup-answers.json';
+export const SETUP_ANSWERS_SCHEMA_VERSION = 1;
 export const PROFILE_SCHEMA_VERSION = 1;
 export const FINDINGS_SCHEMA_VERSION = 1;
 
@@ -112,7 +121,7 @@ const NO = 'no';
 const NONE = 'none';
 const SKIP = 'skip';
 // The answers that set nothing in selvedge.json: the question, its answer word and the setting left
-// unset. profile.json's `declined` list remembers them, so the next setup does not ask again.
+// unset. .selvedge/setup-answers.json remembers them, so the next setup does not ask again.
 const DECLINES = Object.freeze({
   [Q.ready]: Object.freeze({ word: NONE, key: 'ready.url' }),
   [Q.sign_in_check]: Object.freeze({ word: SKIP, key: 'auth.signed_in_check' }),
@@ -148,8 +157,9 @@ Commands:
         (text only), suggestions from past runs, answers given, open questions; ends with
         \`setup: needs_owner (<n> questions)\`
   apply <session> --yes
-        the only writer: selvedge.json, .selvedge/profile.json and the .selvedge/ ignore line;
-        refused without --yes, with a setting question open, or when selvedge.json changed
+        the only writer: selvedge.json, .selvedge/profile.json, .selvedge/setup-answers.json
+        and the .selvedge/ ignore line; refused without --yes, with a setting question open, or
+        when selvedge.json changed
 
 A remote origin gets no request until it is confirmed: \`answer <session> ${Q.confirm_remote_origin}
 <origin>\`, or an existing selvedge.json that lists it with "allow_remote": true.
@@ -326,17 +336,19 @@ export function scoutConfig(session) {
   return { config, root: findings.root, source: 'selvedge setup (a read-only config built in memory)' };
 }
 
-// rememberedDeclines(root) → the question ids (of DECLINES) the last `setup apply` recorded in
-// .selvedge/profile.json's `declined` list; [] when the file is absent, a link, too large or not
-// that shape (the questions are then simply asked again).
-function rememberedDeclines(root) {
-  const file = path.join(root, SELVEDGE_DIR, PROFILE_FILE);
+// rememberedDeclines(root, current) → the question ids (of DECLINES) the last `setup apply`
+// recorded in .selvedge/setup-answers.json, for the settings the existing selvedge.json leaves
+// unset (a setting the file sets is judged by the scan, never by an old answer). [] when the note
+// is absent, not a regular file (lstat: a link is never followed), too large or not that shape:
+// the questions are then simply asked again.
+function rememberedDeclines(root, current) {
+  const file = path.join(root, SELVEDGE_DIR, SETUP_ANSWERS_FILE);
   try {
     const st = lstatSync(file);
     if (!st.isFile() || st.size > MAX_REPORT_BYTES) return [];
-    const profile = JSON.parse(readFileSync(file, 'utf8'));
-    const list = isPlainObject(profile) && Array.isArray(profile.declined) ? profile.declined : [];
-    return Object.keys(DECLINES).filter((id) => list.includes(id));
+    const note = JSON.parse(readFileSync(file, 'utf8'));
+    const list = isPlainObject(note) && Array.isArray(note.declined) ? note.declined : [];
+    return Object.keys(DECLINES).filter((id) => list.includes(id) && current[DECLINES[id].key] === undefined);
   } catch {
     return [];
   }
@@ -522,7 +534,7 @@ function buildProposal(session) {
   const { findings, current } = session;
   // The answers of this session, over the declines the last apply remembered.
   const given = readAnswers(session.dir);
-  const remembered = Object.fromEntries(rememberedDeclines(findings.root).filter((id) => given[id] === undefined).map((id) => [id, DECLINES[id].word]));
+  const remembered = Object.fromEntries(rememberedDeclines(findings.root, current).filter((id) => given[id] === undefined).map((id) => [id, DECLINES[id].word]));
   const answers = { ...remembered, ...given };
   const { values: envValues } = envFacts(findings.root);
   const read = readReport(session.dir);
@@ -698,8 +710,8 @@ function buildProposal(session) {
       pages,
       api_calls: apiCalls,
       sign_in: sign.page === null ? null : { page: sign.page, marker: sign.marker },
-      declined,
     },
+    declined,
     suggestions: Array.isArray(findings.past_runs.suggestions) ? findings.past_runs.suggestions : [],
     answers: given,
     remembered: Object.fromEntries(Object.entries(remembered).filter(([id]) => declined.includes(id))),
@@ -747,7 +759,7 @@ function summaryLines(proposal) {
   const remembered = Object.entries(proposal.remembered);
   if (given.length + remembered.length === 0) lines.push('  none');
   for (const [id, value] of given) lines.push(`  ${id}: ${show(value)}`);
-  for (const [id, value] of remembered) lines.push(`  ${id}: ${show(value)} (kept from the last setup; delete ${SELVEDGE_DIR}/${PROFILE_FILE} to be asked again)`);
+  for (const [id, value] of remembered) lines.push(`  ${id}: ${show(value)} (kept from the last setup; delete ${SELVEDGE_DIR}/${SETUP_ANSWERS_FILE} to be asked again)`);
   lines.push('', 'Open questions');
   proposal.questions.forEach((q, i) => {
     lines.push(`  ${i + 1}. [${q.id}] ${q.sentence}`);
@@ -887,8 +899,7 @@ function cmdApply(args, { cwd }) {
     out(`selvedge setup: ${configFile} is unchanged (every setting still matches)`);
   }
 
-  // The hints file is rebuilt whole from this session's proposal: nothing of an older file is
-  // kept, except that the proposal read its `declined` list back (rememberedDeclines).
+  // The hints file is rebuilt whole from this session's proposal: nothing of an older file is kept.
   const profileFile = path.join(root, SELVEDGE_DIR, PROFILE_FILE);
   mkdirSync(path.dirname(profileFile), { recursive: true });
   let oldProfile = {};
@@ -902,6 +913,10 @@ function cmdApply(args, { cwd }) {
   writeAtomic(profileFile, prettyJson(profile));
   const dropped = Object.keys(oldProfile).filter((k) => !(k in profile));
   out(`selvedge setup: rebuilt ${profileFile}${dropped.length ? ` (not kept from the old file: ${dropped.join(', ')})` : ''}`);
+  // Setup's own note, rewritten whole too: the declines still in force, and nothing else. It sits
+  // beside the profile (never under runs/), and no planner reads it.
+  const answersFile = path.join(root, SELVEDGE_DIR, SETUP_ANSWERS_FILE);
+  writeAtomic(answersFile, prettyJson({ schema_version: SETUP_ANSWERS_SCHEMA_VERSION, declined: proposal.declined }));
   if (Object.keys(proposal.hooks_proposed).length) out('selvedge setup: the proposed hooks were not written; add them yourself, then run `selvedge env approve`');
   return 0;
 }

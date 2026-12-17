@@ -42,14 +42,24 @@ what changed.
   `selvedge env approve`.
 - **Answers are remembered.** A later setup with nothing changed proposes no edit and asks only
   `write`: an answer either becomes a setting of `selvedge.json`, or (`ready` = `none`,
-  `sign_in_check` = `skip`) is kept in `.selvedge/profile.json`'s `declined` list.
+  `sign_in_check` = `skip`) is kept in `.selvedge/setup-answers.json`, setup's own note beside
+  the profile, which no planner is handed (`profile.json` holds planner hints only). A remembered
+  `none` or `skip` counts only while `selvedge.json` leaves that setting unset: a `ready.url` the
+  file sets and the scan contradicts is asked about, never removed on the strength of an old
+  answer.
 - **Redaction covers every form of an env value.** The scout's report has each env-file value of
   8 or more characters replaced by `[redacted]` in each form it could be quoted in: a quoted value
-  without its quotes (with or without a trailing comment), each line of a multi-line value, the
-  user name and password of a URL or `user:pass@host` value, and every string inside a
-  `config/*.json` file, arrays included. A bare `user:pass@host` value gives only its host, an
+  without its quotes (with or without a trailing comment), each line of a multi-line value, an
+  unquoted value up to its first `#`, the user name and password of a URL, a `jdbc:` URL or a
+  `user:pass@host` value, the value of each `name=value` pair of a URL's query or a connection
+  string, and every string inside a `config/*.json` file, arrays included. A `KEY: value` env
+  line is read like `KEY=value`. That list is the whole of it: any other part of a value is not
+  redacted. A bare `user:pass@host` value gives only its host, an
   opaque value gives none, and a file that could not be read (a symlink included) is counted and
   named, its values not redacted.
+- **A data store is seen by its address too.** The host of a `jdbc:` URL and of a connection
+  string's `host=` or `server=` pair is read (keys ending in `DSN` included), and a non-local one
+  is a stated reason for `"read_only": true` whatever the key is called.
 - **A guard refusal is never the app's answer.** A scan reports an origin or an existing
   `ready.url` the guard refused as not checked and keeps the setting; an existing `ready.url` on
   another listed origin is tried on that origin. `setup snapshot` can open the origin the scan

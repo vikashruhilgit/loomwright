@@ -22,19 +22,28 @@
 //                 answer: nothing showed that origin's app is running.
 //   envFacts      `.env` and `.env.*` at the repo root and one directory below (never under
 //                 node_modules or .git) and top-level `config/*.json`: KEY NAMES only, plus a host
-//                 for a key whose name ends in one of HOST_SUFFIXES — for a URL value only
-//                 `new URL(value).hostname` (never userinfo, path or query), for a bare value only
-//                 what follows its last `@` and is shaped like a host (leadingHost); anything else
-//                 is left out. A non-local host under a key naming a data store (DATA_KEY) is the
-//                 reason setup proposes "read_only": true.
+//                 for a key whose name ends in one of HOST_SUFFIXES — for a URL value (a leading
+//                 `jdbc:` set aside) only `new URL(value).hostname` (never userinfo, path or
+//                 query), for a bare value only what follows its last `@` and is shaped like a
+//                 host (leadingHost), for a `name=value` connection string only its `host=` or
+//                 `server=` pair when that is shaped like a host (dsnHost); anything else is left
+//                 out. A non-local host under a key naming a data store (DATA_KEY), or in a value
+//                 that is itself a data-store address (a `jdbc:` URL, a connection string with a
+//                 host pair: dataStoreValue), is the reason setup proposes "read_only": true.
 //                 The values themselves are returned beside the facts, in memory only, so
 //                 `setup propose` can redact them from the scout's report; they are never part of
 //                 the facts. Each value is returned in every form it can be quoted in
 //                 (secretForms): whole, each line of a multi-line value, with its backslash
-//                 escapes resolved, and the userinfo of a URL or `user:pass@host` value (the pair,
-//                 the name, the password; as written and percent-decoded). An env value in quotes
-//                 loses them whether or not a comment follows; a JSON file gives every string and
-//                 number in it, inside arrays and at any depth. A file that is a link, too large or
+//                 escapes resolved, the userinfo of a URL, a `jdbc:` URL or a `user:pass@host`
+//                 value (the pair, the name, the password; as written and percent-decoded), and
+//                 what follows the `=` of each `name=value` pair in it (pairs split on `?`, `&`,
+//                 `;`, `#` and white space: a URL's query, a connection string; never a host
+//                 pair's). An env line is `KEY=value` or `KEY: value`; a value in quotes loses
+//                 them whether or not a comment follows, and an unquoted value also gives what
+//                 precedes its first `#` (where dotenv ends it). A JSON file gives every string
+//                 and number in it, inside arrays and at any depth. Honest limit: these forms are
+//                 the whole list — any other part of a value (a path segment, a pair value in
+//                 quotes, half a token) is not redacted. A file that is a link, too large or
 //                 not readable as its kind is not read: it is counted, named in the evidence, and
 //                 its values are NOT redacted (they are not known). No parse error text is kept
 //                 either (it can quote the file).
@@ -60,7 +69,7 @@ import { RUN_EVENT, VERDICTS, VERDICT_FILE } from './verdict.mjs';
 // The config states a scan reports.
 export const CONFIG_STATES = Object.freeze({ absent: 'absent', valid: 'valid', invalid: 'invalid' });
 // A key whose NAME ends in one of these may have its host emitted (never its value).
-export const HOST_SUFFIXES = Object.freeze(['HOST', 'HOSTNAME', 'URL', 'URI', 'ENDPOINT', 'SERVER', 'ADDR', 'ADDRESS']);
+export const HOST_SUFFIXES = Object.freeze(['HOST', 'HOSTNAME', 'URL', 'URI', 'ENDPOINT', 'SERVER', 'ADDR', 'ADDRESS', 'DSN']);
 const HOST_KEY = new RegExp(`(?:${HOST_SUFFIXES.join('|')})$`, 'i');
 // A key naming a data store: one of these words at the start of the name or after a separator
 // (DB_HOST, PGHOST, database.url). A camelCase word inside a name (appDbHost) is not seen.
@@ -299,21 +308,24 @@ function closingQuote(text, quote) {
   return -1;
 }
 
-// `KEY=value` entries (an optional `export`): { key, value, extra? }. A value in quotes loses them
-// whether or not a ` # comment` follows, and may run over several lines; an unquoted one loses a
-// trailing ` # comment`. `extra` holds text that may be part of the value in another reading (what
-// follows a closing quote and is not a comment): it is only ever redacted, never emitted.
+// `KEY=value` and `KEY: value` entries (an optional `export`): { key, value, extra? }. A value in
+// quotes loses them whether or not a ` # comment` follows, and may run over several lines; an
+// unquoted one loses a trailing ` # comment`. `extra` holds text that may be the value in another
+// reading (what follows a closing quote and is not a comment; what precedes the first `#` of an
+// unquoted value, where dotenv ends it): it is only ever redacted, never emitted.
 function envEntries(text) {
   const entries = [];
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i += 1) {
-    const m = lines[i].match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(.*)$/);
+    const m = lines[i].match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)(?:\s*=\s*|:\s+)(.*)$/);
     if (!m) continue;
     const key = m[1];
     const rest = m[2].trim();
     const quote = ['"', "'", '`'].includes(rest[0]) ? rest[0] : null;
     if (quote === null) {
-      entries.push({ key, value: rest.replace(/\s+#.*$/, '') });
+      const value = rest.replace(/\s+#.*$/, '');
+      const hash = value.indexOf('#');
+      entries.push({ key, value, extra: hash > 0 ? [value.slice(0, hash).trim()] : [] });
       continue;
     }
     // The closing quote: on this line, or on one of the next MAX_VALUE_LINES.
@@ -368,11 +380,18 @@ function jsonEntries(value, prefix = '', depth = 0) {
 }
 
 const URL_VALUE = /^[a-z][a-z0-9+.-]*:\/\//i;
+// `jdbc:postgresql://…` is a URL behind one more prefix: it is set aside before a value is read.
+const JDBC_PREFIX = /^jdbc:/i;
+const withoutJdbc = (value) => value.replace(JDBC_PREFIX, '');
+// What separates the `name=value` pairs of a URL's query or of a connection string.
+const PAIR_SEPARATORS = /[?&;#\s]+/;
+// The pair of a connection string that names its host (`host=db.internal port=5432 …`).
+const HOST_PAIR = /^(?:host|server)=(.+)$/i;
 
-// The userinfo of a URL or bare `user:pass@host` value (what precedes the last `@` of its
-// authority), or null.
+// The userinfo of a URL, a `jdbc:` URL or a bare `user:pass@host` value (what precedes the last
+// `@` of its authority), or null.
 function userinfoOf(value) {
-  const authority = value.replace(URL_VALUE, '').split(/[/?#]/)[0];
+  const authority = withoutJdbc(value).replace(URL_VALUE, '').split(/[/?#]/)[0];
   const at = authority.lastIndexOf('@');
   return at > 0 ? authority.slice(0, at) : null;
 }
@@ -402,11 +421,29 @@ function leadingHost(value) {
   return m && hostShaped(m[1]) ? m[1] : null;
 }
 
+// The host a `name=value` connection string names in its `host=` or `server=` pair (pairs split
+// on `;` and white space), when that is shaped like a host; else null.
+function dsnHost(value) {
+  for (const pair of value.split(/[;\s]+/)) {
+    const m = pair.match(HOST_PAIR);
+    const host = m ? leadingHost(m[1]) : null;
+    if (host !== null) return host;
+  }
+  return null;
+}
+
+// True for a value that is itself the address of a data store, whatever its key is called: a
+// `jdbc:` URL, or a connection string with a host pair.
+function dataStoreValue(value) {
+  return JDBC_PREFIX.test(value) || (!URL_VALUE.test(value) && dsnHost(value) !== null);
+}
+
 // The host each host-named key gives: { key, host } (the value itself is never kept).
 function hostsOf(entries) {
   const hosts = [];
-  for (const { key, value } of entries) {
-    if (typeof value !== 'string' || value === '' || !HOST_KEY.test(key)) continue;
+  for (const { key, value: written } of entries) {
+    if (typeof written !== 'string' || written === '' || !HOST_KEY.test(key)) continue;
+    const value = withoutJdbc(written);
     if (URL_VALUE.test(value)) {
       try {
         hosts.push({ key, host: new URL(value).hostname });
@@ -414,7 +451,7 @@ function hostsOf(entries) {
         // not a URL after all: left out
       }
     } else {
-      const bare = leadingHost(value);
+      const bare = leadingHost(value) ?? dsnHost(value);
       if (bare !== null) hosts.push({ key, host: bare });
     }
   }
@@ -431,9 +468,12 @@ const percentDecoded = (text) => {
 // "…" escapes resolved: \n, \r, \t, and any other escaped character as itself.
 const unescaped = (text) => text.replace(/\\(.)/g, (_, c) => ({ n: '\n', r: '\r', t: '\t' }[c] || c));
 
-// secretForms(value) → every form of a value a report could quote: the value, its backslash
-// escapes resolved, each line of a multi-line value, and the userinfo of a URL or `user:pass@host`
-// value (the pair, the name, the password; as written and percent-decoded).
+// secretForms(value) → the forms of a value that are redacted from a report: the value, its
+// backslash escapes resolved, each line of a multi-line value, the userinfo of a URL, a `jdbc:` URL
+// or a `user:pass@host` value (the pair, the name, the password), and what follows the `=` of each
+// `name=value` pair in it (PAIR_SEPARATORS; a host pair's value is a host, not a secret) — the
+// last two as written and percent-decoded. This is the whole list: no other part of a value is a
+// form.
 export function secretForms(value) {
   const forms = new Set([value]);
   if (value.includes('\\')) forms.add(unescaped(value));
@@ -446,12 +486,18 @@ export function secretForms(value) {
     const parts = colon === -1 ? [info] : [info, info.slice(0, colon), info.slice(colon + 1)];
     for (const part of parts) forms.add(part).add(percentDecoded(part));
   }
+  for (const pair of value.split(PAIR_SEPARATORS)) {
+    const eq = pair.indexOf('=');
+    if (eq < 1 || HOST_PAIR.test(pair)) continue;
+    const held = pair.slice(eq + 1);
+    forms.add(held).add(percentDecoded(held));
+  }
   return [...forms];
 }
 
 // True when `value` is nothing but a scheme, `host` and a port: it then says no more than the host.
 function onlyHost(value, host) {
-  const rest = value.replace(URL_VALUE, '');
+  const rest = withoutJdbc(value).replace(URL_VALUE, '');
   for (const tail of ['', '/']) {
     const before = tail === '' ? rest : rest.endsWith(tail) ? rest.slice(0, -tail.length) : null;
     if (before === host) return true;
@@ -474,7 +520,8 @@ function originOnly(value) {
 // envFacts(root) → { facts, values }. `facts` is what a scan emits: { files: [{ file, keys }],
 // hosts, remote_data_hosts, skipped, evidence }. `values` is every form (secretForms) of every
 // value that has SECRET_MIN_LENGTH or more characters and is not an emitted host — for redaction
-// only, never written anywhere (a form that is only an origin is left out). A link is a candidate too, so that it is counted as skipped
+// only, never written anywhere (a form that is only an origin or a local host name is left out).
+// A link is a candidate too, so that it is counted as skipped
 // (smallFile never follows one) rather than passed over in silence.
 export function envFacts(root) {
   const candidates = [];
@@ -494,10 +541,10 @@ export function envFacts(root) {
   const hosts = [];
   const remoteDataHosts = [];
   const values = new Set();
-  // A form that is only an origin (scheme, host, port) is no secret, and redacting it would cut
-  // every URL of the app the scout reports (a sign-in marker's included).
+  // A form that is only an origin (scheme, host, port) or a local host name is no secret, and
+  // redacting it would cut every URL of the app the scout reports (a sign-in marker's included).
   const keep = (value) => {
-    for (const form of secretForms(value)) if (form.length >= SECRET_MIN_LENGTH && !originOnly(form)) values.add(form);
+    for (const form of secretForms(value)) if (form.length >= SECRET_MIN_LENGTH && !originOnly(form) && !isLocalHost(form)) values.add(form);
   };
   const skippedFiles = [];
   for (const { rel, kind } of candidates) {
@@ -520,8 +567,11 @@ export function envFacts(root) {
     files.push({ file: rel, keys: entries.map((e) => e.key) });
     const found = hostsOf(entries);
     hosts.push(...found);
+    // A data store by the key's name, or by the value's own shape (JDBC_URL, a connection string).
+    const dataValued = new Set(entries.filter((e) => typeof e.value === 'string' && dataStoreValue(e.value)).map((e) => e.key));
     for (const { key, host } of found) {
       if (DATA_KEY.test(key) && !isLocalHost(host)) remoteDataHosts.push({ key, host });
+      else if (dataValued.has(key) && !isLocalHost(host)) remoteDataHosts.push({ key, host });
     }
     for (const { key, value, extra = [] } of entries) {
       for (const text of extra) keep(text);

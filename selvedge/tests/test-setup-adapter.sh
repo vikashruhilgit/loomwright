@@ -133,7 +133,7 @@ grep -qE '^- Never ask the user' <<<"$NEVER" \
   && ok "a Never line forbids asking the user" || ko "no Never line forbids asking the user"
 grep -qF 'Never run selvedge setup answer or selvedge setup apply' <<<"$NEVER" \
   && ok "a Never line names setup answer and setup apply" || ko "no Never line forbids selvedge setup answer and selvedge setup apply"
-grep -F '.selvedge/' <<<"$NEVER" | grep -qE 'never apply a suggestion or a fix yourself' \
+grep -qE 'never apply a suggestion or a fix yourself' < <(grep -F '.selvedge/' <<<"$NEVER") \
   && ok "a Never line forbids editing anything under .selvedge/ and applying a fix itself" || ko "no Never line covers .selvedge/ and applying a fix"
 grep -qE '`curl`' <<<"$NEVER" \
   && ok "a Never line forbids looking at the app any other way than the setup snapshot" || ko "no Never line forbids curl / another browser"
@@ -151,7 +151,7 @@ named="$(grep -oE 'subagent_type: "[^"]*"' "$CMD" | sed 's/^subagent_type: "//; 
   || ko "commands/setup.md names '$named'; the plugin and agent give '$plugin:$(fm name "$AGENT")'"
 
 echo "-- AC4 the command reads the questions itself, asks on the main thread and records each answer"
-grep -F '<session>/proposal.json' "$CMD" | grep -q 'yourself' && grep -qF "never the scout's" "$CMD" \
+grep -q 'yourself' < <(grep -F '<session>/proposal.json' "$CMD") && grep -qF "never the scout's" "$CMD" \
   && ok "the questions come from <session>/proposal.json, read by the command, never from the scout's prose" || ko "the command does not read the questions from proposal.json itself"
 grep -qF 'The scout never asks' "$CMD" && grep -qF 'your question tool' "$CMD" \
   && ok "the command asks each setting question itself; the scout never asks" || ko "the command does not say it asks and the scout never does"
