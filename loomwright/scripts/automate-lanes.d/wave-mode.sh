@@ -117,7 +117,7 @@ lanes_base_check() {
 #   `lane-catchup: behind — <k> commit(s) behind origin/<b> (<tip>); the merge is clean; <checks>`
 #   `lane-catchup: conflict — merging origin/<b> (<tip>) conflicts in <files>`
 #   `lane-catchup: red — <tree>: <entry> — <its first FAIL lines>[; …]`   (a cheap check failed on that tree)
-#   `lane-catchup: unknown — <why>`                         (fail CLOSED at the gate: never read as ready)
+#   `lane-catchup: unknown — <why>`                         (fail CLOSED at the gate: never read as ready; a merge that fails with no unmerged path — a lock, a hook — is `unknown — merging origin/<b> (<tip>) failed with no conflicting file: <git's first line>`, never a conflict)
 # where <checks> is `cheap checks green (<n> early entries)` or `cheap checks: none (no scripts/ci-local.sh)`.
 # Trust: the entries are read from the merged tree and run there — the same trust wave-build gives the
 # scripts/ci-local.sh it runs from the merged wave tree.
@@ -151,9 +151,13 @@ lanes_catchup() {
   if ! git -C "$root" merge-base --is-ancestor "$tip" "$head" 2>/dev/null; then
     state=behind; k="$(git -C "$root" rev-list --count "$head..$tip" 2>/dev/null)"; tree="the merge with origin/$base (${tip:0:12})"
     if ! git -C "$wt" -c user.name=lane-catchup -c user.email=lane-catchup@localhost -c commit.gpgsign=false \
-        merge -q --no-ff --no-edit -m "lane-catchup: merge origin/$base (throwaway)" "$tip" </dev/null >/dev/null 2>&1; then
+        merge -q --no-ff --no-edit -m "lane-catchup: merge origin/$base (throwaway)" "$tip" </dev/null >"$tmp/merge.err" 2>&1; then
       files="$(git -C "$wt" diff --name-only --diff-filter=U 2>/dev/null | head -n 5 | paste -sd ',' - | sed 's/,/, /g')"
-      _lanes_cu_end "$C conflict — merging origin/$base (${tip:0:12}) conflicts in ${files:-unknown files}"; return 0
+      if [ -z "$files" ]; then   # no unmerged path: a lock, a hook or an internal error, never reported as a conflict
+        d="$(grep -v '^[[:space:]]*$' "$tmp/merge.err" 2>/dev/null | head -n 1 | tr -s ' \t' ' ')"; [ -n "$d" ] || d="git merge exited non-zero"
+        _lanes_cu_end "$C unknown — merging origin/$base (${tip:0:12}) failed with no conflicting file: ${d:0:200}"; return 0
+      fi
+      _lanes_cu_end "$C conflict — merging origin/$base (${tip:0:12}) conflicts in $files"; return 0
     fi
   fi
   if [ -f "$wt/scripts/ci-local.sh" ]; then

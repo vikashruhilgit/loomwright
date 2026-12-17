@@ -4856,7 +4856,7 @@ ns_catchup_escalate() { # <verdict without the `lane-catchup: ` prefix> — the 
   NEXT=dismissed; CU_ROUTED=1
 }
 ns_catchup() {
-  local base out v k from br hl
+  local base out v k br hl
   CU_ROUTED=0
   base="$(ns_gh pr view "$PR" --json baseRefName | "$JQ" -r '.baseRefName // empty' 2>/dev/null)"
   git check-ref-format --branch "$base" >/dev/null 2>&1 || base=""
@@ -4869,7 +4869,6 @@ ns_catchup() {
       [ -n "$base" ] || base="$(printf '%s' "$v" | sed -n 's/^behind — [0-9]* commit(s) behind origin\/\([^ ]*\) (.*/\1/p')"
       k="$(printf '%s' "$v" | sed -n 's/^behind — \([0-9][0-9]*\) commit.*/\1/p')"
       br="$(git -C "$ROOT" symbolic-ref -q --short HEAD 2>/dev/null)"; hl="$(git -C "$ROOT" rev-parse -q --verify HEAD 2>/dev/null)"
-      from="$(st ready_sha)"; [ -n "$from" ] || from="$hl"
       if [ -z "$base" ] || [ "$br" != "$BRANCH" ] || ! [[ "$hl" =~ ^[0-9a-f]{40}$ ]]; then
         ns_catchup_escalate "unknown — behind its base, but the checkout is not on $BRANCH (or the base is unresolved): the driver cannot merge it here"; return 0
       fi

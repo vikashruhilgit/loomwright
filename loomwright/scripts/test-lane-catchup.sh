@@ -25,6 +25,9 @@
 #       no worktree is left registered.
 #   (F) fail CLOSED: no origin ⇒ `unknown — git fetch origin main failed`; not a checkout ⇒ `unknown — …`.
 #   (G) no scripts/ci-local.sh ⇒ `…; cheap checks: none (no scripts/ci-local.sh)`.
+#   (H) a merge that fails with no conflicting file (a failing pre-merge-commit hook standing in for a lock or an
+#       internal error) ⇒ `unknown — merging origin/main (…) failed with no conflicting file: <git's message>`,
+#       never `conflict — … unknown files`; the lane checkout untouched.
 # NOT CHECKED: the driver's routing of each verdict (26-lane-catchup); the real early set (ci-local.sh --list).
 # usage: test-lane-catchup.sh. bash 3.2 + BSD userland; git only (local, no network). Exit 0 = pass, 1 = fail.
 
@@ -140,4 +143,19 @@ fixture nochecks || { no "(G) fixture"; finish; }
 ( cd "$W" && git rm -q scripts/ci-local.sh && git commit -qm "L: no ci-local" ) >/dev/null 2>&1
 out="$(catchup "$W" --base main)"
 case "$out" in "lane-catchup: current — HEAD contains origin/main ("*"); cheap checks: none (no scripts/ci-local.sh)") ok "(G) $out" ;; *) no "(G) got: $out" ;; esac
+
+echo "== (H) a merge failure that is not a conflict"
+fixture mergefail || { no "(H) fixture"; finish; }
+( cd "$W" && printf 'notes\nlane edit\n' > notes.md && git commit -qam "L: notes" ) >/dev/null 2>&1
+on_main 'printf "## Three\n| AL-700 | three |\n" >> inventory.md' || no "(H) main commit"
+mkdir -p "$TMP/hooks"; printf '#!/bin/sh\necho "simulated index lock held" >&2\nexit 1\n' > "$TMP/hooks/pre-merge-commit"
+chmod +x "$TMP/hooks/pre-merge-commit"; git -C "$W" config core.hooksPath "$TMP/hooks"
+before="$(snap)"
+out="$(catchup "$W" --base main)"
+case "$out" in
+  "lane-catchup: unknown — merging origin/main ("*") failed with no conflicting file: "*"simulated index lock held"*)
+    ok "(H) not a conflict: $out" ;;
+  *) no "(H) want unknown with git's message, got: $out" ;;
+esac
+[ "$(snap)" = "$before" ] && ok "(E) the lane checkout is untouched after (H)" || no "(E) after (H): $(snap) vs $before"
 finish
