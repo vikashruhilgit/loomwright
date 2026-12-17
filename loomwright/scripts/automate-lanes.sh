@@ -52,14 +52,15 @@
 #        characters but newline and tab removed, refused blank or > 2000 chars; delivered as that question's answer
 #   lane-answer <lane_dir> --deliver-pending --owner-command '<cmd>' [--without-gate-optout]
 #        deliver a kept answer (the poll; lane-wait reports `deliver <lane> <id>` once admission allows it);
-#        takes no answer of its own: --answer, --answers-file or --note-file is refused (stdin is never read)
+#        takes no answer of its own: --answer, --answers-file, --note-file or --answered-by is refused (stdin is never read)
 #   lane-answer <lane_dir> scope_hold --owner-command '<cmd>' [--via <client>] [--answered-by <who>] [--without-gate-optout]
 #        [--answer <label> [--note-file <path>] | --answers-file <path>]
 #        the answer as above (--answer, --answers-file, else stdin {"answers":{"0":"<label>"}}); the owner's answer to the scope re-gate question --inbox lists for a
 #        held lane (LP-SCOPE / AUT-OVERLAP): re-checks, accepts only that question's labels, runs the matching
 #        lane-scope-decide with its --gate (scope.sh _lanes_scope_answer); --without-gate-optout reaches its relaunch;
 #        --answered-by names who chose when it was not the owner (a host's agent: `manager, auto mode`), so the parent
-#        line reads `<lane> answered <gate>: <label> (by <who>, via <client>)`, never `owner answered`
+#        line reads `<lane> answered <gate>: <label> (by <who>, via <client>)`, never `owner answered`; --answered-by is
+#        refused on any other lane-answer (a tool_use_id answer, --deliver-pending)
 #   lane-remove <lane_dir> [--stop] [--abandon]          guarded removal (salvages first); --abandon on a
 #        `gone` lane stamps ABANDONED and pushes the lane's metadata through trail-pr's evidence gate;
 #        an unpushed-metadata refusal names the paths (`meta-sync.sh status --paths`); on a single-lane
