@@ -761,7 +761,7 @@ _lanes_scope_inbox_rows() {
 # _lanes_scope_answer <owner_cmd> <via> [<answered_by>] — the answer to a held lane's scope question (the `scope_hold`
 # inbox row), from the coordinator or a host: re-runs the check, rebuilds the SAME question (_lanes_sg_question), accepts
 # only one of its labels, records `scope re-gate: <lane> owner answered <gate>: <label> (via <client>)` on the parent run
-# file, or `<lane> answered <gate>: <label> (by <who>, via <client>)` when another chose (`--answered-by`) — and and applies the matching `lane-scope-decide` (its own refusals, writes and relaunch unchanged; its exit code is
+# file, or `<lane> answered <gate>: <label> (by <who>, via <client>)` when another chose (`--answered-by`) — and applies the matching `lane-scope-decide` (its own refusals, writes and relaunch unchanged; its exit code is
 # returned). Refused, exit 1, nothing written: no held lane, a serialized lane (it waits — nothing to answer), a clear
 # hold with no widening (no owner decision), an answer that is not one of the labels. No owner command ⇒ `BLOCKED`,
 # exit 3. A note is not carried: the decision has no lane session to hand it to.

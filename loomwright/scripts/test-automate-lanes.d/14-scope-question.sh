@@ -72,6 +72,10 @@ sq_before="$(cksum < "$sq_lrf")$(cksum < "$SGRF")"
 out="$(sq_env bash "$S" lane-answer "$SGL/L2" scope_hold --answer "Extend Touches" --owner-command "$OWN" --via studio-manager --answered-by 'manager; rm' </dev/null 2>&1)"; rc=$?
 check "SQ3m an answerer outside the allowed characters ⇒ refused exit 1, nothing written (never recorded as the owner)" \
   "$rc|$(cksum < "$sq_lrf")$(cksum < "$SGRF")" "1|$sq_before"
+out="$(sq_env bash "$S" lane-answer "$SGL/L2" scope_hold --answer "Extend Touches" --owner-command "$OWN" --via studio-manager --answered-by 'manager\auto' </dev/null 2>&1)"; rc=$?
+check "SQ3m5 a backslash in the answerer ⇒ refused exit 1, nothing written" "$rc|$(cksum < "$sq_lrf")$(cksum < "$SGRF")" "1|$sq_before"
+out="$(sq_env bash "$S" lane-answer "$SGL/L2" scope_hold --answer "Extend Touches" --owner-command "$OWN" --via studio-manager --answered-by "$(printf 'a%.0s' $(seq 1 49))" </dev/null 2>&1)"; rc=$?
+check "SQ3m6 an answerer over 48 characters ⇒ refused exit 1, nothing written" "$rc|$(cksum < "$sq_lrf")$(cksum < "$SGRF")" "1|$sq_before"
 out="$(sq_env bash "$S" lane-answer "$SGL/L2" scope_hold --answer "Extend Touches" --owner-command "$OWN" --via studio-manager --answered-by "manager, auto mode" </dev/null 2>&1)"; rc=$?
 check "SQ3m2 --answered-by manager ⇒ decided as before (exit 0, released)" "$rc|$(grep -c ' scope re-gate released (continue)$' "$sq_lrf" | tr -d ' ')" "0|1"
 has "SQ3m3 the parent run file names the answerer and the client" "$(cat "$SGRF")" "scope re-gate: L2 answered LP-SCOPE: Extend Touches (by manager, auto mode, via studio-manager)"
