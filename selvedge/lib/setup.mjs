@@ -457,7 +457,7 @@ function originQuestion(findings) {
 function dataQuestion(findings) {
   return question(Q.data_disposable, {
     sentence: "Is this app's data disposable, so that checks may change it?",
-    found: `no data-store host in the env and config files (${findings.env.evidence})`,
+    found: `no data-store host recognised in the env and config files (${findings.env.evidence})`,
     why: 'with "read_only": true only GET, HEAD and OPTIONS reach the app and seed and reset never run',
     suggested: NO,
     others: [YES],

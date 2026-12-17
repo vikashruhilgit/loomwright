@@ -22,14 +22,19 @@
 //                 answer: nothing showed that origin's app is running.
 //   envFacts      `.env` and `.env.*` at the repo root and one directory below (never under
 //                 node_modules or .git) and top-level `config/*.json`: KEY NAMES only, plus a host
-//                 for a key whose name ends in one of HOST_SUFFIXES — for a URL value (a leading
-//                 `jdbc:` set aside) only `new URL(value).hostname` (never userinfo, path or
-//                 query), for a bare value only what follows its last `@` and is shaped like a
+//                 for a key whose name ends in one of HOST_SUFFIXES, and for no other key — for a
+//                 URL value (a leading `jdbc:` set aside, and a `;name=value` tail after the host
+//                 cut off: urlHostPart) only `new URL(value).hostname` (never userinfo, path or
+//                 query), and only when that is an address or shaped like a host (emittableHost),
+//                 for a bare value only what follows its last `@` and is shaped like a
 //                 host (leadingHost), for a `name=value` connection string only its `host=` or
 //                 `server=` pair when that is shaped like a host (dsnHost); anything else is left
-//                 out. A non-local host under a key naming a data store (DATA_KEY), or in a value
-//                 that is itself a data-store address (a `jdbc:` URL, a connection string with a
-//                 host pair: dataStoreValue), is the reason setup proposes "read_only": true.
+//                 out, so no emitted host holds a `;`, `=`, `@` or white space. Among those keys,
+//                 a non-local host under a key naming a data store (DATA_KEY), or in a value that
+//                 is itself a data-store address (a `jdbc:` URL, a connection string with a host
+//                 pair: dataStoreValue), is the reason setup proposes "read_only": true. Honest
+//                 limit: a data-store address under any other key name (DB_CONNECTION, DATABASE)
+//                 is not seen as a host.
 //                 The values themselves are returned beside the facts, in memory only, so
 //                 `setup propose` can redact them from the scout's report; they are never part of
 //                 the facts. Each value is returned in every form it can be quoted in
@@ -432,30 +437,51 @@ function dsnHost(value) {
   return null;
 }
 
-// True for a value that is itself the address of a data store, whatever its key is called: a
-// `jdbc:` URL, or a connection string with a host pair.
+// True for a value that is itself the address of a data store by its shape: a `jdbc:` URL, or a
+// connection string with a host pair. It is asked only about a key that gave a host (hostsOf), so
+// a key whose name ends in none of HOST_SUFFIXES is never a data store by this.
 function dataStoreValue(value) {
   return JDBC_PREFIX.test(value) || (!URL_VALUE.test(value) && dsnHost(value) !== null);
 }
 
-// The host each host-named key gives: { key, host } (the value itself is never kept).
+// The part of a URL value its host is read from. `scheme://host;name=value;…` (SQL Server's JDBC
+// form) parses to ONE hostname holding every pair, so a `;` in the authority ends the value there.
+// null when the authority holds both a `;` and an `@`: user info with a `;` in it and a pair tail
+// with an `@` in it cannot be told apart, so no host is read.
+function urlHostPart(value) {
+  const authority = value.replace(URL_VALUE, '').split(/[/?#]/)[0];
+  if (!authority.includes(';')) return value;
+  return authority.includes('@') ? null : value.slice(0, value.indexOf(';'));
+}
+
+// True for a parsed URL hostname that may be emitted: a bracketed IPv6 address, or a name shaped
+// like a host (an IPv4 address is one). A hostname of a non-special scheme can hold anything
+// (`scheme://token=…`), and in mixed case it is kept as written: neither is emitted.
+function emittableHost(hostname) {
+  return /^\[[0-9a-f:.]+\]$/i.test(hostname) || hostShaped(hostname);
+}
+
+// The host each host-named key gives: { key, host } (the value itself is never kept). Every host
+// it returns is an address or shaped like a host: never a value, a pair or user info.
 function hostsOf(entries) {
   const hosts = [];
   for (const { key, value: written } of entries) {
     if (typeof written !== 'string' || written === '' || !HOST_KEY.test(key)) continue;
-    const value = withoutJdbc(written);
-    if (URL_VALUE.test(value)) {
+    const unprefixed = withoutJdbc(written);
+    if (URL_VALUE.test(unprefixed)) {
+      const value = urlHostPart(unprefixed);
       try {
+        if (value === null || !emittableHost(new URL(value).hostname)) continue;
         hosts.push({ key, host: new URL(value).hostname });
       } catch {
         // not a URL after all: left out
       }
     } else {
-      const bare = leadingHost(value) ?? dsnHost(value);
+      const bare = leadingHost(unprefixed) ?? dsnHost(unprefixed);
       if (bare !== null) hosts.push({ key, host: bare });
     }
   }
-  return hosts.filter((h) => h.host !== '');
+  return hosts;
 }
 
 const percentDecoded = (text) => {
@@ -496,6 +522,8 @@ export function secretForms(value) {
 }
 
 // True when `value` is nothing but a scheme, `host` and a port: it then says no more than the host.
+// `host` is one hostsOf emitted, so it holds no `;` or `=`: a value with pairs never matches, and
+// goes into the redaction set.
 function onlyHost(value, host) {
   const rest = withoutJdbc(value).replace(URL_VALUE, '');
   for (const tail of ['', '/']) {

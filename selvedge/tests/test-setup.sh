@@ -702,7 +702,7 @@ gone "a pair beside a local host is redacted too" "$LL"
 check "a KEY: value line is listed as a key, like KEY=value" 'F().env.files[0].keys.join() === "QUERY_URL,JDBC_URL,LIBPQ_DSN,HASHED,COLON_FORM,LOCAL_DSN" && F().env.skipped === 0'
 check "the host of a jdbc: URL and of a connection string's host pair is emitted, in env files and in config/*.json" \
   'F().env.hosts.map((x) => x.key + "=" + x.host).join() === "QUERY_URL=db2.example.internal,JDBC_URL=db3.example.internal,LIBPQ_DSN=db4.example.internal,LOCAL_DSN=localhost,jdbcUrl=db5.example.internal,conn.dsn=db6.example.internal"'
-check "a non-local host in a jdbc: URL or a connection string is a remote data host whatever the key is called (a local one is not)" \
+check "a non-local host in a jdbc: URL or a connection string is a remote data host under a host-suffix key that names no data store (a local one is not)" \
   'F().env.remote_data_hosts.map((x) => x.key).join() === "JDBC_URL,LIBPQ_DSN,jdbcUrl,conn.dsn"'
 check "so read_only: true is proposed with that host as its reason, and data_disposable is not asked" \
   'const e = P().edits.find((x) => x.key === "read_only"); e.to === true && e.reason.includes("JDBC_URL names db3.example.internal") && !ids().includes("data_disposable")'
@@ -714,6 +714,62 @@ const S = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/setup-scan.mjs
 console.log(JSON.stringify(S.secretForms('jdbc:pg://u1:p%2F1@h/x?a=b%20c&host=h2;k=v#f=g').sort()));" 2>&1)"
 [ "$out" = '["b c","b%20c","g","jdbc:pg://u1:p%2F1@h/x?a=b%20c&host=h2;k=v#f=g","p%2F1","p/1","u1","u1:p%2F1","u1:p/1","v"]' ] \
   && ok "secretForms: a jdbc: URL's userinfo and each pair's value (as written and percent-decoded), never a host pair's, and nothing else" || ko "secretForms (pairs): $out"
+
+echo "-- a URL value's host is emitted only when it is an address or shaped like a host"
+newrepo repo-s "$A"
+SQ1="SqlPairSecret1111"; SQ2="SqlNameSecret2222"; SQ3="SqlLocalSecret333"; SQ4="OpaqueUrlSecret44"; SQ5="SqlPortSecret5555"; SQ6="AtSignSecret6666"; SQ7="PlainUrlSecret777"
+export SQ1 SQ2 SQ3 SQ4 SQ5 SQ6 SQ7
+cat > "$REPO/.env" <<EOF
+JDBC_URL=jdbc:sqlserver://zsq.example.internal;databaseName=a;user=sa;password=$SQ1
+SERVERNAME_URL=jdbc:sqlserver://;serverName=zsn.example.internal;password=$SQ2
+LOCALSQL_URL=jdbc:sqlserver://localhost;databaseName=a;user=sa;password=$SQ3
+TOKEN_URL=custom://token=$SQ4
+PORTSQL_URL=jdbc:sqlserver://zsp.example.internal:1433;password=$SQ5
+ATSIGN_URL=sqlserver://zsa.example.internal;user=sa;password=$SQ6@tailpart
+DB_HOST=zqa-rds.example.internal
+DATABASE_URL=postgres://dbuser:$SQ7@zqt.example.internal:5432/app
+V4_URL=redis://10.1.2.3:6379/0
+V6_URL=http://[::1]:8080/x
+EOF
+cat > "$TMP/fx/report-sql.json" <<EOF
+{
+  "pages": [
+    {"path": "/a", "shows": "other", "evidence": "pair tail: $SQ1 end"},
+    {"path": "/b", "shows": "other", "evidence": "serverName form: $SQ2 end"},
+    {"path": "/c", "shows": "other", "evidence": "local: $SQ3 and opaque: $SQ4 and port: $SQ5 and at: $SQ6@tailpart and plain: $SQ7 end"},
+    {"path": "/d", "shows": "other", "evidence": "the host zsq.example.internal is shown"}
+  ],
+  "sign_in": {"page": "/login", "marker": {"url": "$AURL/account", "locator": {"testid": "signed-in-as"}}, "evidence": "/login posts to /account"}
+}
+EOF
+scout sql STUB_REPORT="$TMP/fx/report-sql.json" --
+check "control: the report was read (four pages; the first evidence is redacted, not dropped)" 'P().profile.pages.length === 4 && P().profile.pages[0].evidence === "pair tail: [redacted] end"'
+gone "the password in the ;name=value tail of a jdbc:sqlserver:// URL is in no output" "$SQ1"
+gone "the password of the jdbc:sqlserver://;serverName=… form is in no output" "$SQ2"
+gone "the password beside a local host in that form is in no output" "$SQ3"
+gone "a scheme://token=… value under a key ending in URL is in no output" "$SQ4"
+gone "the password after host:port; is in no output" "$SQ5"
+gone "a password with an @ in a ;name=value tail is in no output" "$SQ6"
+check "the emitted hosts are exactly the hosts: what precedes the first ; and nothing for the serverName, opaque and ;…@ values" \
+  'F().env.hosts.map((x) => x.key + "=" + x.host).join() === "JDBC_URL=zsq.example.internal,LOCALSQL_URL=localhost,PORTSQL_URL=zsp.example.internal,DB_HOST=zqa-rds.example.internal,DATABASE_URL=zqt.example.internal,V4_URL=10.1.2.3,V6_URL=[::1]"'
+check "no emitted host holds a ; = @ or white space" 'F().env.hosts.concat(F().env.remote_data_hosts).every((h) => !/[;=@\s]/.test(h.host))'
+check "localhost followed by pairs is not a remote data host; the non-local data-store hosts are" \
+  'F().env.remote_data_hosts.map((x) => x.key + "=" + x.host).join() === "JDBC_URL=zsq.example.internal,PORTSQL_URL=zsp.example.internal,DB_HOST=zqa-rds.example.internal,DATABASE_URL=zqt.example.internal"'
+check "read_only: true is proposed with the host alone as its reason" \
+  'const e = P().edits.find((x) => x.key === "read_only"); e.to === true && e.reason.includes("JDBC_URL names zsq.example.internal") && !e.reason.includes(";") && !ids().includes("data_disposable")'
+check "the emitted host and the scout's own URLs are not cut by the redaction" \
+  'const p = P(); p.profile.pages[3].evidence === "the host zsq.example.internal is shown" && p.config.auth.signed_in_check.url === E.AURL + "/account" && p.config.origins.join() === E.AURL'
+sv r1 answer "$S" ready none
+sv propose propose "$S"
+sv apply apply "$S" --yes
+export SQLS="$SQ1 $SQ2 $SQ3 $SQ4 $SQ5 $SQ6 $SQ7"
+check "after apply, selvedge.json and profile.json hold none of them, although the report quoted each" \
+  'rc("apply") === 0 && E.SQLS.split(" ").every((x) => !T(E.REPO + "/selvedge.json").includes(x) && !T(E.REPO + "/.selvedge/profile.json").includes(x) && !o("propose.out").includes(x) && !T(E.S + "/proposal.json").includes(x)) && T(E.REPO + "/.selvedge/profile.json").includes("[redacted]")'
+newrepo repo-t "$A"
+printf 'DB_HOST=zqa-rds.example.internal\n' > "$REPO/.env"
+scout plain-host --
+check "a plain DB_HOST alone still gives its host, and read_only: true with that host as the reason" \
+  'const e = P().edits.find((x) => x.key === "read_only"); F().env.hosts.map((x) => x.key + "=" + x.host).join() === "DB_HOST=zqa-rds.example.internal" && e.to === true && e.reason.includes("DB_HOST names zqa-rds.example.internal")'
 
 echo "-- an existing ready.url on another origin than the scanned one is never answered by the guard"
 newrepo repo-n

@@ -57,9 +57,13 @@ what changed.
   redacted. A bare `user:pass@host` value gives only its host, an
   opaque value gives none, and a file that could not be read (a symlink included) is counted and
   named, its values not redacted.
-- **A data store is seen by its address too.** The host of a `jdbc:` URL and of a connection
-  string's `host=` or `server=` pair is read (keys ending in `DSN` included), and a non-local one
-  is a stated reason for `"read_only": true` whatever the key is called.
+- **A data store is seen by its address too.** Under a key whose name ends in `HOST`, `URL`,
+  `DSN` or another of the host suffixes, the host of a `jdbc:` URL and of a connection string's
+  `host=` or `server=` pair is read, and a non-local one is a stated reason for
+  `"read_only": true` even when that name mentions no data store. A value under any other key
+  name (`DB_CONNECTION`, `DATABASE`) is not read for a host. An emitted host is always an address
+  or shaped like a host: a `jdbc:sqlserver://host;name=value;…` URL gives only what precedes its
+  first `;`, and a URL whose host part is anything else gives none.
 - **A guard refusal is never the app's answer.** A scan reports an origin or an existing
   `ready.url` the guard refused as not checked and keeps the setting; an existing `ready.url` on
   another listed origin is tried on that origin. `setup snapshot` can open the origin the scan

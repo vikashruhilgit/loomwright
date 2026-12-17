@@ -459,8 +459,12 @@ words on stderr, nothing written.
   below (never under `node_modules` or `.git`) and top-level `config/*.json`, and emits **key names
   only** (an env line is `KEY=value` or `KEY: value`), plus a host for a key whose name says it
   holds one (it ends in `HOST`, `URL`, `DSN` or another
-  of `HOST_SUFFIXES` in `lib/setup-scan.mjs`): for a URL value only its hostname, never userinfo,
-  path or query (a leading `jdbc:` is set aside first); for a bare value only what follows its
+  of `HOST_SUFFIXES` in `lib/setup-scan.mjs`; a value under any other key name is not read for a
+  host): for a URL value only its hostname, never userinfo,
+  path or query (a leading `jdbc:` is set aside first, a `;name=value` tail after the host is cut
+  off, and a hostname that is not an address or shaped like a host is left out, as is one in
+  mixed case under a scheme other than `http`, `https`, `ws`, `wss` or `ftp`, and one whose host
+  part holds both a `;` and an `@`); for a bare value only what follows its
   last `@`, and only when that is shaped
   like a host (an address, a dotted name, or a short one-word name in one case; an opaque value is
   left out); for a `name=value` connection string (`host=db.internal user=app …`) only its `host=`
@@ -468,9 +472,9 @@ words on stderr, nothing written.
   256 KiB or not readable as its kind is not read: it is counted in `skipped` and named in the
   evidence. A host that is not
   local under a key naming a data store (`DB_HOST`, `DATABASE_URL`, `REDIS_URL`, …: `DATA_KEY` in
-  the same file), or in a value that is itself a data-store address whatever its key is called (a
-  `jdbc:` URL, a connection string with a host pair), is the stated reason for proposing
-  `"read_only": true`.
+  the same file), or, under a key with one of those host suffixes, in a value that is itself a
+  data-store address by its shape (a `jdbc:` URL, a connection string with a host pair), is the
+  stated reason for proposing `"read_only": true`.
 - **Past runs.** `scan` reads `.selvedge/runs.jsonl` and the run folders it names (`verdict.json`,
   `plan.json`), read-only, and turns a pattern seen in two or more runs into a suggestion that
   lists the run ids: a frozen plan that passed and later had a `step_failed` criterion ("the app

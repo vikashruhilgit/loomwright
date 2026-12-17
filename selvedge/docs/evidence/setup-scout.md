@@ -542,7 +542,7 @@ Open questions
      why: every check opens only the origins selvedge.json lists
      options: http://localhost:3000 (suggested)
   2. [data_disposable] Is this app's data disposable, so that checks may change it?
-     found: no data-store host in the env and config files (no .env, .env.* or config/*.json file at the repo root or one directory below)
+     found: no data-store host recognised in the env and config files (no .env, .env.* or config/*.json file at the repo root or one directory below)
      why: with "read_only": true only GET, HEAD and OPTIONS reach the app and seed and reset never run
      options: no (suggested), yes
   3. [write] Write these settings to selvedge.json and the planner hints to .selvedge/profile.json?
