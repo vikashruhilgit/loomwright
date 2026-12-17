@@ -135,3 +135,24 @@ if [ "$w8bok" = 1 ]; then
 else
   no "W8b _ge_lock_take does not resolve its wait through _ge_lock_wait"
 fi
+
+# W9 — no python3 on PATH ⇒ the lock cannot be taken ⇒ PARK: merge_lock_unavailable (fail CLOSED), 0 merges, and
+# no compare read. The gate runs on a PATH of links to every tool the harness PATH offers except python3*, so only
+# _ge_lock_take's `command -v python3` route is exercised (HOME is set, the lock directory is writable).
+mkdir -p "$WD/nopy"
+( IFS=:; for d in $PATH; do [ -d "$d" ] || continue
+    for t in "$d"/*; do n="${t##*/}"; case "$n" in python3*) continue ;; esac
+      [ -x "$t" ] && [ ! -e "$WD/nopy/$n" ] && ln -s "$t" "$WD/nopy/$n" 2>/dev/null; done; done ) || true
+reset_live; rm -f "$GH_STUB_DIR/merge.log"; printf '%s' "$(pass_ctx)" > "$WD/ctx.json"
+if PATH="$BIN:$WD/nopy" command -v python3 >/dev/null 2>&1; then
+  no "W9 precondition: python3 still resolves on the filtered PATH"
+else
+  w9="$( e_git_env env PATH="$BIN:$WD/nopy" GH_STUB_DIR="$GH_STUB_DIR" HOME="$WD/nohome" GIT_CEILING_DIRECTORIES="$WD" bash "$GWD/automate-helpers.sh" gate-eval "$PR" "$WD/ctx.json" --root "$E_ROOT" 2>/dev/null | tail -n 1 )"
+  case "$w9" in "PARK: merge_lock_unavailable (could not take $WD/nohome/"*".lock)") w9ok=1 ;; *) w9ok=0 ;; esac
+  if [ "$w9ok" = 1 ] && [ "$(merges)" -eq 0 ] && [ "$(compares)" -eq 0 ]; then
+    ok "W9 merge lock: no python3 on PATH ⇒ PARK: merge_lock_unavailable; no compare, 0 merges"
+  else
+    no "W9 no-python3 wrong (out='$w9' merges=$(merges) compares=$(compares))"
+  fi
+fi
+reset_live
