@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, lstatSync, openSync, readFileSync, writeSync } from 'node:fs';
 import path from 'node:path';
 import {
-  CONFIG_FILE, EnvError, HOOK_KEYS, READY_DEFAULT_TIMEOUT_S, REASONS, UsageError as CliUsageError, isLocalOrigin, loadConfig, parseCliArgs, readOneLine, repoRoot,
+  CONFIG_FILE, EnvError, HOOK_KEYS, READY_DEFAULT_TIMEOUT_S, REASONS, UsageError as CliUsageError, isLocalOrigin, isMain, loadConfig, parseCliArgs, readOneLine, repoRoot,
 } from './env-config.mjs';
 import { approvalState, hooksSha256, writeApproval } from './env-approvals.mjs';
 import { probeHealthPaths } from './runner/ready.mjs';
@@ -129,14 +129,14 @@ function cmdCheck(args) {
 }
 
 // ---- env init ----------------------------------------------------------------------------------
-function validPort(s) {
+export function validPort(s) {
   if (typeof s !== 'string' || !/^[0-9]{1,5}$/.test(s)) return null;
   const n = Number(s);
   return n >= 1 && n <= 65535 ? n : null;
 }
 
 // A port named in package.json scripts.dev or scripts.start: `--port N`, `--port=N`, `-p N`, `PORT=N`.
-function detectPort(dir) {
+export function detectPort(dir) {
   let pkg;
   try {
     pkg = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
@@ -160,7 +160,7 @@ const IGNORE_FORMS = Object.freeze([IGNORE_LINE, '.selvedge', '/.selvedge/', '/.
 
 // Appends IGNORE_LINE to <dir>/.gitignore (creating it) unless a line already ignores .selvedge.
 // Never changes init's exit code: a .gitignore that cannot be read or written is a warning.
-function ensureIgnoreLine(dir) {
+export function ensureIgnoreLine(dir) {
   const file = path.join(dir, '.gitignore');
   try {
     let text = '';
@@ -396,5 +396,7 @@ async function main(argv) {
   }
 }
 
-// exitCode, not process.exit(): exiting at once can drop stdout still queued for a pipe.
-process.exitCode = await main(process.argv.slice(2));
+// exitCode, not process.exit(): exiting at once can drop stdout still queued for a pipe. Guarded, so
+// `selvedge setup` (setup.mjs, setup-scan.mjs) can import detectPort, validPort and ensureIgnoreLine
+// without running the command.
+if (isMain(import.meta.url)) process.exitCode = await main(process.argv.slice(2));
