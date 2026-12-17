@@ -42,7 +42,9 @@ lf_lane() { # <lane> <item> <state> [questions JSON] [extra JSON fields]
   printf '{"lane":"%s","item":"reqs/%s","state":"%s","reason":"","pr":"https://github.com/o/r/pull/%s","questions":%s,"held_for_load":null,"hold":null%s}' \
     "$1" "$2" "$3" "${1#L}" "${4:-[]}" "${5:+,$5}"
 }
-lf() { local doc="$1"; shift; LOOMWRIGHT_LANES_FILL_STATUS="$doc" bash "$S" lane-fill "$@" 2>&1; }
+# the suite exports a helpers stub (LOOMWRIGHT_LANES_HELPERS): lane-fill needs the real planner
+LF_H="${SC:-$HERE}/automate-helpers.sh"
+lf() { local doc="$1"; shift; LOOMWRIGHT_LANES_HELPERS="$LF_H" LOOMWRIGHT_LANES_FILL_STATUS="$doc" bash "$S" lane-fill "$@" 2>&1; }
 
 # LF1 no lane, two disjoint items, N = 3 ⇒ both can start (no lane yet), and the third slot has no item left
 LF1=automate-2026-12-17-010001; lf_parent "$LF1" 3 running null g.md h.md; lf_doc "$T/lf/d1" running null
@@ -118,9 +120,9 @@ check "LF8c the sidecar: running, max, two same_files slots, fixable then not, f
 check "LF8d the same fill again ⇒ unchanged, still ONE line" \
   "$(lf "$T/lf/d2" "$LFA/$LF2.md" --write | tail -1):$(grep -c ' fill: running ' "$LFA/$LF2.md" | tr -d ' ')" "lane-fill: unchanged:1"
 check "LF8e lane-status --json carries the record as fill, after hold" \
-  "$(bash "$S" lane-status "$LFA/$LF2.md" --json 2>/dev/null | jq -c '[(keys_unsorted | .[-2:]), .fill.line == ($l | .[0])]' --slurpfile l <(jq '.line' "$LFA/$LF2.fill.json"))" \
+  "$(LOOMWRIGHT_LANES_HELPERS="$LF_H" bash "$S" lane-status "$LFA/$LF2.md" --json 2>/dev/null | jq -c '[(keys_unsorted | .[-2:]), .fill.line == ($l | .[0])]' --slurpfile l <(jq '.line' "$LFA/$LF2.fill.json"))" \
   '[["hold","fill"],true]'
-check "LF8f no record ⇒ fill null" "$(bash "$S" lane-status "$LFA/$LF1.md" --json 2>/dev/null | jq -c '.fill')" null
+check "LF8f no record ⇒ fill null" "$(LOOMWRIGHT_LANES_HELPERS="$LF_H" bash "$S" lane-status "$LFA/$LF1.md" --json 2>/dev/null | jq -c '.fill')" null
 lf "$T/lf/d4b" "$LFA/$LF2.md" --write >/dev/null
 # (only L1 runs now: c.md can start, b.md shares L1's companion file, d.md shares c.md's declared one)
 check "LF8g a different fill ⇒ a second line, fills 2, counts summed" \
@@ -139,3 +141,11 @@ check "LF10 no --max and no '- parallel: N' ⇒ refused, exit 1" "$(lf "$T/lf/d1
 rc=1"
 has "LF10b --max given ⇒ it reads that instead" "$(lf "$T/lf/d1" "$LFA/$LF10.md" --max 1)" "lane-fill: running 0 of 1 lanes"
 has "LF10c a run file outside .supervisor/automate/ ⇒ refused" "$(lf "$T/lf/d1" "$LFP/reqs/g.md"; echo "rc=$?")" "rc=1"
+
+# LF11 a planner that answers nothing (exit 0, empty stdout) is unknown — never read as "only K items left" — and
+#      --write records nothing
+printf '#!/usr/bin/env bash\nexit 0\n' > "$T/lf/empty-helpers.sh"
+out="$(LOOMWRIGHT_LANES_HELPERS="$T/lf/empty-helpers.sh" LOOMWRIGHT_LANES_FILL_STATUS="$T/lf/d1" bash "$S" lane-fill "$LFA/$LF1.md" --write 2>&1)"
+check "LF11 an empty planner answer ⇒ unknown, nothing recorded" \
+  "$(printf '%s\n' "$out" | tail -1):$(grep -c ' fill: running ' "$LFA/$LF1.md" | tr -d ' '):$([ -e "$LFA/$LF1.fill.json" ] && echo sidecar || echo none)" \
+  "lane-fill: unknown — plan-waves --fill printed no 'fill <K> <N>' line:0:none"

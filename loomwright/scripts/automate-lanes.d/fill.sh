@@ -27,7 +27,8 @@
 # recorded (a re-run with nothing new writes nothing: `lane-fill: unchanged`), and rewrites the sidecar
 # <primary>/.supervisor/automate/<run_id>.fill.json (docs/result-schemas/lane-status-json.md, `fill`).
 # Called by the coordinator after every fill (lanes.md step 6, per-PR mode's Refill). Exit 0; 1 when the
-# parent run file is refused or N cannot be read; a planner failure prints `lane-fill: unknown — …`, exit 0.
+# parent run file is refused or N cannot be read; a planner failure, or a planner answer with no `fill <K> <N>`
+# first line, prints `lane-fill: unknown — …` and records nothing, exit 0.
 
 # _lanes_fill_n <parent_runfile> — `## Run Config`'s `- parallel: N` (the first such line), or nothing.
 _lanes_fill_n() {
@@ -147,6 +148,10 @@ lanes_fill() {
     planner="$(awk -F'\t' '{ print $2 }' "$LF_LANES" | paste -sd ',' -)"
     if ! pout="$(bash "$HELPERS" plan-waves "$rf" --max "$max" --fill --running "$planner" --root "$LP_PRIMARY" 2>"$LF_TMP/perr" </dev/null)"; then
       echo "lane-fill: unknown — plan-waves --fill failed: $(sed '/^$/d' "$LF_TMP/perr" | head -1)"; rm -rf "$LF_TMP"; return 0
+    fi
+    # an empty or headerless answer is not "no item left": it is unknown (a fail-SAFE reader never reads as clean)
+    if ! printf '%s\n' "$pout" | head -n1 | grep -qE '^fill [0-9]+ [0-9]+$'; then
+      echo "lane-fill: unknown — plan-waves --fill printed no 'fill <K> <N>' line"; rm -rf "$LF_TMP"; return 0
     fi
     bud="$(_lanes_fill_budget "$rf")"
     # the planner's starts that hold no lane FIRST (each would take a slot), then its waits, each in the
