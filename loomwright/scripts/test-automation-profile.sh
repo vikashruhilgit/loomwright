@@ -13,7 +13,7 @@
 #   c_set_home        AC1: set every key with --by setup, HOME store ⇒ .schema_version 1 and the
 #                     entry is exactly the given values (array / number / bool types kept)
 #   c_set_refuses_run_keys  AC1: coordinator_model= / cheap= refused, nothing written
-#   c_get_lines       AC2: full get = 9 lines in the fixed order with sources and the not-yet-read
+#   c_get_lines       AC2: full get = 10 lines in the fixed order with sources and the not-yet-read
 #                     note; get <key> = that line only; get <key> --value = the bare value
 #   c_get_unset       no file / no entry for the repo ⇒ every key default, no advisory, exit 0
 #   c_malformed       AC3: not JSON / empty / schema_version 2 / .repos an array / entry a string ⇒
@@ -42,6 +42,9 @@
 #                     a failed ruleset read / no gh / an unresolved base / a non-github.com origin ⇒
 #                     unknown (the last with no read)
 #   c_warn_profile_checks  AC16: the profile's own required_checks never clears the warning
+#   c_ci_gate         ci-gate: auto + required `ci` ⇒ github naming it; every doubt (no protection, not enabled,
+#                     5xx, 404, ruleset fail, paid plan, no gh, non-github, no origin) ⇒ local naming why, never
+#                     github; local/affected from the profile win with no read; --base; usage; ci_gate=github refused
 #   c_store_not_dir   a store path that is a file ⇒ get defaults + `automation_profile_store_unavailable`,
 #                     set refused; `--by=<who>` is accepted
 #   c_usage           missing / unknown subcommand, unknown key on get ⇒ exit 2
@@ -128,7 +131,7 @@ plant() { mkdir -p "$1"; printf '%s' "$2" > "$1/automation.json"; }
 all_default() {   # all_default <output> — every key line reads its default
   local o="$1" kv
   for kv in "merge: ask" "after_merge: stop" "cleanup: ask" "required_reviews: 0" "trust_unprotected: false" \
-            "ignore_checks: []" "required_checks: []" "auto_gates: true" "wave: on"; do
+            "ignore_checks: []" "required_checks: []" "auto_gates: true" "wave: on" "ci_gate: auto"; do
     grep -qxF -- "$kv (source: default)" <<<"$o" && continue
     grep -q -- "^$(printf '%s' "$kv" | sed 's/[][]/\\&/g') (source: default) (not yet read: " <<<"$o" && continue
     echo "missing default line: $kv"; return 1
@@ -136,8 +139,8 @@ all_default() {   # all_default <output> — every key line reads its default
   [ "$(printf '%s\n' "$o" | grep -c '(source: profile)')" = 0 ] || { echo "a profile source survived"; return 1; }
 }
 
-FULL_SET=(merge=auto after_merge=continue cleanup=auto required_reviews=2 trust_unprotected=true auto_gates=false 'ignore_checks=["deploy-preview"]' 'required_checks=["ci"]' wave=off)
-EXPECT='{"after_merge":"continue","auto_gates":false,"cleanup":"auto","ignore_checks":["deploy-preview"],"merge":"auto","required_checks":["ci"],"required_reviews":2,"trust_unprotected":true,"wave":"off"}'
+FULL_SET=(merge=auto after_merge=continue cleanup=auto required_reviews=2 trust_unprotected=true auto_gates=false 'ignore_checks=["deploy-preview"]' 'required_checks=["ci"]' wave=off ci_gate=affected)
+EXPECT='{"after_merge":"continue","auto_gates":false,"ci_gate":"affected","cleanup":"auto","ignore_checks":["deploy-preview"],"merge":"auto","required_checks":["ci"],"required_reviews":2,"trust_unprotected":true,"wave":"off"}'
 
 c_set_home() {
   local s="$1" h="$T/h-set" out
@@ -176,7 +179,8 @@ trust_unprotected: true (source: profile)
 ignore_checks: [\"deploy-preview\"] (source: profile) (not yet read: the drain, gate and gate-auto read .supervisor/config.json for this key)
 required_checks: [\"ci\"] (source: profile) (not yet read: the drain, gate and gate-auto read .supervisor/config.json for this key)
 auto_gates: false (source: profile) (not yet read: the drain, gate and gate-auto read .supervisor/config.json for this key)
-wave: off (source: profile)"
+wave: off (source: profile)
+ci_gate: affected (source: profile)"
   [ "$out" = "$want" ] || { echo "full get differs: $out"; return 1; }
   [ "$(ap "$s" "$d" get "$R" cleanup)" = "cleanup: auto (source: profile)" ] || { echo "get <key>"; return 1; }
   [ "$(ap "$s" "$d" get "$R" required_reviews --value)" = 2 ] || { echo "--value number"; return 1; }
@@ -190,11 +194,11 @@ c_get_unset() {
   d="$(st unset)"
   out="$(ap "$s" "$d" get "$R" 2>&1)" || { echo "rc (no file)"; return 1; }
   all_default "$out" || return 1
-  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 9 ] || { echo "extra lines (no file): $out"; return 1; }
+  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 10 ] || { echo "extra lines (no file): $out"; return 1; }
   ap "$s" "$d" set "$R2" merge=auto --by owner >/dev/null 2>&1 || { echo "set R2"; return 1; }
   out="$(ap "$s" "$d" get "$R" 2>&1)" || { echo "rc (no entry)"; return 1; }
   all_default "$out" || return 1
-  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 9 ] || { echo "extra lines (no entry): $out"; return 1; }
+  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 10 ] || { echo "extra lines (no entry): $out"; return 1; }
 }
 
 c_malformed() {
@@ -207,7 +211,7 @@ c_malformed() {
     [ "$rc" = 0 ] || { echo "rc=$rc for: $body"; return 1; }
     all_default "$out" || { echo "for: $body"; return 1; }
     [ "$(printf '%s\n' "$out" | grep -c '^automation_profile_malformed — ')" = 1 ] || { echo "advisory count for: $body :: $out"; return 1; }
-    [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 10 ] || { echo "line count for: $body"; return 1; }
+    [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 11 ] || { echo "line count for: $body"; return 1; }
   done
 }
 
@@ -326,7 +330,7 @@ c_concurrent() {
   done
   wait
   [ "$(jq -cS '.repos["owner/repo"]' "$d/automation.json")" = "$EXPECT" ] || { echo "lost update: $(jq -cS . "$d/automation.json")"; return 1; }
-  [ "$(wc -l < "$d/automation.log" | tr -d ' ')" = 9 ] || { echo "log lines: $(wc -l < "$d/automation.log")"; return 1; }
+  [ "$(wc -l < "$d/automation.log" | tr -d ' ')" = 10 ] || { echo "log lines: $(wc -l < "$d/automation.log")"; return 1; }
 }
 
 c_hermetic() {
@@ -352,7 +356,7 @@ c_repo_relative() {
   cp "$rr/.supervisor/config.json" "$rr/.supervisor/automation.json"
   out="$(cd "$rr" && ap "$s" "$d" get "$rr" 2>&1)" || { echo "rc"; return 1; }
   all_default "$out" || { echo "a repo-relative file was read: $out"; return 1; }
-  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 9 ] || { echo "extra lines: $out"; return 1; }
+  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 10 ] || { echo "extra lines: $out"; return 1; }
 }
 
 warn_case() {   # warn_case <script> <store> <gh mode> <expected state> [extra args] — echoes the gh call count
@@ -400,6 +404,49 @@ c_warn() {
   printf '{"base_branch":"main"}\n' > "$R/.supervisor/config.json"
   [ "$r" = 0 ] || return 1
   [ "$WARN_CALLS" = 0 ] || { echo "config required_checks still read protection"; return 1; }
+}
+
+# c_ci_gate — `ci-gate` (rolling-pool item 5, "check once"): which check is a wave head's one source of truth.
+c_ci_gate() {
+  local s="$1" d out m
+  d="$(st cigate)"
+  cig() { rm -f "$T/gh.calls"; printf '%s' "$1" > "$T/gh.mode"; shift; LOOMWRIGHT_GH_BIN="$GHSTUB" ap "$s" "$d" ci-gate "$@" 2>&1; }
+  # auto (the default) + a base that requires `ci` ⇒ github, naming it
+  out="$(cig readable "$R")"
+  [ "$out" = "ci_gate github — ci_gate: auto (source: default); main requires 1 check(s) (ci), so the PR's GitHub CI is the gate; only the cheap local checks run (scripts/ci-local.sh --early)" ] \
+    || { echo "readable: $out"; return 1; }
+  [ -s "$T/gh.calls" ] || { echo "readable made no read"; return 1; }
+  # every doubt reads local, the line naming why — never github
+  for m in unprotected notenabled server notfound rulesfail paid; do
+    out="$(cig "$m" "$R")"
+    case "$out" in "ci_gate local — ci_gate: auto (source: default); "*"; the full local CI is the gate") ;; *) echo "$m: $out"; return 1 ;; esac
+  done
+  has "$(cig unprotected "$R")" "main requires no status checks" || { echo "unprotected wording"; return 1; }
+  has "$(cig server "$R")" "could not be read (gh: Server Error (HTTP 500))" || { echo "server wording: $(cig server "$R")"; return 1; }
+  # --base overrides the resolved base
+  has "$(cig readable "$R" --base release)" "release requires 1 check(s) (ci)" || { echo "--base"; return 1; }
+  # no gh, non-github origin, no slug ⇒ local, and no read
+  out="$(LOOMWRIGHT_GH_BIN="$T/no-such-gh" ap "$s" "$d" ci-gate "$R" 2>&1)"
+  has "$out" "ci_gate local — ci_gate: auto (source: default); no gh" || { echo "no gh: $out"; return 1; }
+  out="$(cig readable "$GL")"
+  has "$out" "ci_gate local — ci_gate: auto (source: default); origin is not a github.com repo" && [ ! -e "$T/gh.calls" ] || { echo "non-github: $out"; return 1; }
+  out="$(cig readable "$NOORIGIN")"
+  has "$out" "ci_gate local — " && [ ! -e "$T/gh.calls" ] || { echo "no origin: $out"; return 1; }
+  # the owner's choice wins, with no network read
+  ap "$s" "$d" set "$R" ci_gate=local --by setup >/dev/null 2>&1 || { echo "set local"; return 1; }
+  out="$(cig readable "$R")"
+  [ "$out" = "ci_gate local — ci_gate: local (source: profile); the full local CI is the gate" ] && [ ! -e "$T/gh.calls" ] || { echo "local: $out"; return 1; }
+  ap "$s" "$d" set "$R" ci_gate=affected --by setup >/dev/null 2>&1 || { echo "set affected"; return 1; }
+  out="$(cig readable "$R")"
+  has "$out" "ci_gate affected — ci_gate: affected (source: profile)" && [ ! -e "$T/gh.calls" ] || { echo "affected: $out"; return 1; }
+  # an invalid value is refused; a malformed store reads auto (fail toward the full gate on doubt)
+  ap "$s" "$d" set "$R" ci_gate=github --by setup >/dev/null 2>&1 && { echo "ci_gate=github accepted"; return 1; }
+  plant "$d" '{"schema_version":1,"repos":{"owner/repo":{"ci_gate":"github"}}}'
+  out="$(cig server "$R")"
+  has "$out" "ci_gate local — ci_gate: auto (source: default), profile advisory (automation_profile_invalid_value ci_gate)" || { echo "invalid stored: $out"; return 1; }
+  # usage
+  ap "$s" "$d" ci-gate >/dev/null 2>&1; [ "$?" = 2 ] || { echo "no root: not exit 2"; return 1; }
+  ap "$s" "$d" ci-gate "$R" --base >/dev/null 2>&1; [ "$?" = 2 ] || { echo "--base no value: not exit 2"; return 1; }
 }
 
 c_warn_profile_checks() {
@@ -473,7 +520,7 @@ c_slug_case() {
     || { echo "two case-variant entries: $out"; return 1; }
 }
 
-CASES="c_set_home c_set_refuses_run_keys c_get_lines c_get_unset c_malformed c_invalid_value c_no_slug c_set_refusals c_atomic_merge c_malformed_refused c_concurrent c_hermetic c_repo_relative c_warn c_warn_profile_checks c_store_not_dir c_usage c_set_invalid_entry c_slug_case"
+CASES="c_set_home c_set_refuses_run_keys c_get_lines c_get_unset c_malformed c_invalid_value c_no_slug c_set_refusals c_atomic_merge c_malformed_refused c_concurrent c_hermetic c_repo_relative c_warn c_warn_profile_checks c_store_not_dir c_usage c_set_invalid_entry c_slug_case c_ci_gate"
 
 echo "== automation-profile.sh =="
 for c in $CASES; do
@@ -509,6 +556,8 @@ mutant profile-checks-count '{ if (index($0, "[ ! -f \"$cfg\" ] || rcj=")) $0 = 
 mutant no-change-filter '{ if (index($0, "select(($e | has($k) | not) or $e[$k] != $p[$k])")) next; print }' c_atomic_merge
 mutant set-skips-entry-check '{ if (index($0, "if [ -n \"$bad\" ]; then")) sub(/if \[ -n "\$bad" \]; then/, "if false; then"); print }' c_set_invalid_entry
 mutant slug-case-kept '{ if (index($0, "| tr '\''[:upper:]'\'' '\''[:lower:]'\''")) $0 = "    | cat"; print }' c_slug_case
+# a failed protection read that reads github would skip the full local run on doubt
+mutant ci-gate-doubt-reads-github '{ if (index($0, "the full local CI is the gate\\n'\'' \"$pre\" \"$base\" \"$(one_line")) sub(/ci_gate local — /, ""); if (index($0, "local pre=\"ci_gate local")) sub(/ci_gate local/, "ci_gate github"); print }' c_ci_gate
 mutant no-writer-lock '{ if (index($0, "until ( set -C; : > \"$lock\" ) 2>/dev/null; do")) sub(/until \( set -C; : > "\$lock" \) 2>\/dev\/null; do/, "until true; do"); print }' c_concurrent
 
 echo

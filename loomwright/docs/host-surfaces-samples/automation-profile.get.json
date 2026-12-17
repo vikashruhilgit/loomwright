@@ -47,6 +47,11 @@
       "value": "on",
       "source": "default",
       "not_yet_read": false
+    },
+    "ci_gate": {
+      "value": "auto",
+      "source": "default",
+      "not_yet_read": false
     }
   }
 }
