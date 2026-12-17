@@ -5507,9 +5507,7 @@ ns_park() {
       fi
       ns_watch ;;
     ready_for_release) ns_notify ready_for_release "PR $PR READY — do not merge yet, wave open" ;;
-    *) local nm="PR $PR ready to merge — /automate parked awaiting_merge for $ITEM"
-       [ "$gl" = MERGE ] && nm="PR $PR merged by the merge gate — /automate closes the lane out for $ITEM"
-       ns_watch; ns_notify awaiting_merge "$nm" ;;
+    *) ns_watch; ns_notify awaiting_merge "PR $PR $(if [ "$gl" = MERGE ]; then echo "merged by the merge gate — /automate closes the lane out"; else echo "ready to merge — /automate parked awaiting_merge"; fi) for $ITEM" ;;
   esac
   ns_claim_finish "$gl"   # after the park writes, before the run-lock release: --parked only after a gate-eval PARK
   if [ "$kind" = escalated ]; then ns_budget_record false; else ns_budget_record true; fi   # the pass's record, once

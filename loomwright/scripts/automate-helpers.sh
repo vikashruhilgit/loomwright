@@ -729,7 +729,7 @@ _ge_profile() {
 
 # THE MERGE LOCK (condition 9's critical section; parallel-automate rolling pool, item 2). One lock per
 # <owner>/<repo>/<base> on this machine, shared by every lane, run and checkout that merges into that base:
-#   merge-locks/<owner>__<repo>__<base>.lock in the user-scope loomwright directory (where trusted-actors.json lives)
+# the file merge-locks/<owner>__<repo>__<base>.lock in the user-scope loomwright directory (where trusted-actors.json lives)
 # It is a kernel `flock(2)` on an open file, taken by a python3 child on this shell's inherited fd 9 (the lock
 # belongs to the open file description, which this shell keeps open), so the KERNEL drops it the moment every
 # holder of that description is gone: a `kill -9` of the gate leaves no lock behind, and no stale-lock reclaim,
