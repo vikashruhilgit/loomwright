@@ -94,6 +94,13 @@
 #                      --affected:". It never reads, writes or removes a pass stamp, and always ends
 #                      with the affected-only marker line. Honest limit: a file-name map only — a
 #                      change that breaks a suite with a different name is caught by the full run.
+#   --early            the CHEAP checks only: exactly the EARLY SET (the static ci.yml gates and the
+#                      `# run-self-tests: early` tests), with no changed-file map — `--affected` with
+#                      an empty changed set. The form a caller uses when another gate (GitHub's
+#                      required checks on the PR) runs the full suite on the same head, so the slow
+#                      pool is not run twice (automate-wave.sh `wave-build`, ci_gate). Same pool, slot,
+#                      log, leak gate and affected-only marker as --affected; never stamps; its lines
+#                      say `ci-local --early:`.
 #   --last             prints the newest saved FULL-run log for the current content key and its
 #                      verdict (`ci-local --last: PASS|FAIL <log>`); `stale-key` (newest full log of
 #                      another tree) when none matches; `INCOMPLETE` for a log with no verdict line
@@ -164,15 +171,17 @@
 #                      counted as a survivor. No `-b`: on macOS it makes the fd-holder probe fail
 #                      with a status error on the marker path.
 #
-# usage: ci-local.sh [--force] [--list] | --affected [--list] | --last | --wait
+# usage: ci-local.sh [--force] [--list] | --affected [--list] | --early [--list] | --last | --wait
 #   --force     ignore the pass cache and run everything
 #   --list      print the planned gate/test list, the early set (`early:` lines) and the content
 #               key, run nothing (with --affected: the changed files, the affected plan, its early
 #               set and the uncovered files)
 #   --affected  run only the suites mapped from the changed files + the early set (never stamps)
+#   --early     run only the early set (the cheap checks; never stamps)
 #   --last      show the newest saved full-run log for this tree and its verdict, run nothing
 #   --wait      --last, after blocking while this tree's newest run is still in flight
-#   --last/--wait take no other flag, and --affected does not take --force (exit 2)
+#   --last/--wait take no other flag, --affected/--early do not take --force, and --affected and
+#   --early exclude each other (exit 2)
 # env:   SELF_TEST_JOBS / SELF_TEST_TIMEOUT   passed through to run-self-tests.sh
 #        CI_LOCAL_LOCK_WAIT   seconds to wait for a CI slot before failing (default 1800)
 #        CI_LOCAL_WAIT_MAX / CI_LOCAL_WAIT_POLL   --wait's deadline (default 540) and poll interval
@@ -197,12 +206,13 @@ shopt -s nullglob
 # See LOCALE in the header.
 export LC_ALL=C
 
-force=0; list=0; affected=0; last=0; wait=0
+force=0; list=0; affected=0; early=0; last=0; wait=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --force) force=1; shift ;;
     --list)  list=1; shift ;;
     --affected) affected=1; shift ;;
+    --early) early=1; shift ;;
     --last)  last=1; shift ;;
     --wait)  last=1; wait=1; shift ;;
     # --help = the header comment block: every line after the shebang up to the first line that is
@@ -214,10 +224,15 @@ done
 # --affected and --last are modes of their own: neither consults the pass cache (so --force means
 # nothing to them) and they exclude each other. Refuse a mix rather than guess which was meant.
 # --wait is --last plus a blocking wait (it sets last=1), so it inherits --last's exclusions.
-if { [ "$last" -eq 1 ] && [ $((force + list + affected)) -gt 0 ]; } || { [ "$affected" -eq 1 ] && [ "$force" -eq 1 ]; }; then
-  echo "ci-local: conflicting options — use [--force] [--list], --affected [--list], --last or --wait alone (try --help)" >&2
+if { [ "$last" -eq 1 ] && [ $((force + list + affected + early)) -gt 0 ]; } \
+   || { [ $((affected + early)) -gt 0 ] && [ "$force" -eq 1 ]; } || [ $((affected + early)) -gt 1 ]; then
+  echo "ci-local: conflicting options — use [--force] [--list], --affected [--list], --early [--list], --last or --wait alone (try --help)" >&2
   exit 2
 fi
+# --early is --affected with an empty changed set: one plan filter, one run path. amode names the
+# flag in every line the run prints, so an early-only result never reads as an --affected one.
+amode=--affected
+if [ "$early" -eq 1 ]; then affected=1; amode=--early; fi
 wait_max="${CI_LOCAL_WAIT_MAX:-540}"; wait_poll="${CI_LOCAL_WAIT_POLL:-5}"
 case "$wait_max" in ''|*[!0-9]*) echo "ci-local: CI_LOCAL_WAIT_MAX must be a non-negative integer, got '$wait_max'" >&2; exit 2 ;; esac
 case "$wait_poll" in ''|.|*[!0-9.]*|*.*.*) echo "ci-local: CI_LOCAL_WAIT_POLL must be a positive number of seconds, got '$wait_poll'" >&2; exit 2 ;; esac
@@ -709,7 +724,7 @@ if [ "$affected" -eq 1 ]; then
     base="HEAD"; base_desc="HEAD (origin/main shares no merge-base with HEAD)"
   fi
   changed=()
-  while IFS= read -r f; do if [ -n "$f" ]; then changed+=("$f"); fi; done < <(
+  [ "$early" -eq 1 ] || while IFS= read -r f; do if [ -n "$f" ]; then changed+=("$f"); fi; done < <(
     { git diff --name-only --no-renames "$base" --; git ls-files -o --exclude-standard; } | env LC_ALL=C sort -u)
   mapped=" "; map_lines=(); uncovered=()
   for f in ${changed[@]+"${changed[@]}"}; do
@@ -749,7 +764,8 @@ if [ "$affected" -eq 1 ]; then
   affected_report() {
     local l
     if [ "${#changed[@]}" -eq 0 ]; then
-      echo "ci-local --affected: the changed set is empty (against $base_desc) — the early set only"
+      if [ "$early" -eq 1 ]; then echo "ci-local --early: the early set only (no changed-file map)"
+      else echo "ci-local --affected: the changed set is empty (against $base_desc) — the early set only"; fi
     else
       echo "ci-local --affected: ${#changed[@]} changed file(s) against $base_desc"
       for l in ${map_lines[@]+"${map_lines[@]}"}; do echo "$l"; done
@@ -802,7 +818,7 @@ open_log
 if [ "$affected" -eq 1 ]; then
   affected_report
   if [ "${#aplan[@]}" -eq 0 ]; then
-    verdict="ci-local --affected: FAIL — the early set and the mapped set are both empty; refusing to report green on an empty plan"
+    verdict="ci-local $amode: FAIL — the early set and the mapped set are both empty; refusing to report green on an empty plan"
     verdict_fd=2
     exit 1
   fi
@@ -835,10 +851,10 @@ fi
 
 # --- --affected run: never reads, writes or removes a pass stamp --------------------------------------
 if [ "$affected" -eq 1 ]; then
-  echo "ci-local --affected: $n_early early-set entries + $n_mapped mapped suites, one pool (key ${key%%-*})"
+  echo "ci-local $amode: $n_early early-set entries + $n_mapped mapped suites, one pool (key ${key%%-*})"
   start=$(date +%s)
   if ! leak_gate_start; then
-    verdict="ci-local --affected: FAIL after 0s — leak gate: ps snapshot failed"; verdict_fd=2
+    verdict="ci-local $amode: FAIL after 0s — leak gate: ps snapshot failed"; verdict_fd=2
     exit 1
   fi
   rc=0
@@ -847,18 +863,18 @@ if [ "$affected" -eq 1 ]; then
   wall=$(( $(date +%s) - start ))
   echo
   if [ "$rc" -ne 0 ]; then
-    verdict="ci-local --affected: FAIL after ${wall}s — see the FAIL banners above"; verdict_fd=2
+    verdict="ci-local $amode: FAIL after ${wall}s — see the FAIL banners above"; verdict_fd=2
     exit 1
   fi
   if [ "$leak_status" = snapfail ]; then
-    verdict="ci-local --affected: FAIL after ${wall}s — leak gate: ps snapshot failed"; verdict_fd=2
+    verdict="ci-local $amode: FAIL after ${wall}s — leak gate: ps snapshot failed"; verdict_fd=2
     exit 1
   fi
   if [ "$leak_k" -gt 0 ]; then
-    verdict="ci-local --affected: FAIL after ${wall}s — leak gate: ${leak_k} process(es) survived the suite"; verdict_fd=2
+    verdict="ci-local $amode: FAIL after ${wall}s — leak gate: ${leak_k} process(es) survived the suite"; verdict_fd=2
     exit 1
   fi
-  verdict="ci-local --affected: PASS after ${wall}s — ${#aplan[@]} of the full run's ${#plan[@]} entries"; verdict_fd=1
+  verdict="ci-local $amode: PASS after ${wall}s — ${#aplan[@]} of the full run's ${#plan[@]} entries"; verdict_fd=1
   exit 0
 fi
 
