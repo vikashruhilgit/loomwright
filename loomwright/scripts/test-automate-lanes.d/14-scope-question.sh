@@ -78,6 +78,8 @@ out="$(sq_env bash "$S" lane-answer "$SGL/L2" scope_hold --answer "Extend Touche
 check "SQ3m6 an answerer over 48 characters ⇒ refused exit 1, nothing written" "$rc|$(cksum < "$sq_lrf")$(cksum < "$SGRF")" "1|$sq_before"
 out="$(sq_env bash "$S" lane-answer "$SGL/L2" scope_hold --answer "Extend Touches" --owner-command "$OWN" --via studio-manager --answered-by "_auto" </dev/null 2>&1)"; rc=$?
 check "SQ3m7 an answerer not starting with a letter or digit ⇒ refused exit 1, nothing written, the message says so" "$rc|$(cksum < "$sq_lrf")$(cksum < "$SGRF")|$(grep -c 'starting with a letter or digit' <<<"$out" | tr -d ' ')" "1|$sq_before|1"
+out="$(sq_env bash "$S" lane-answer "$SGL/L2" scope_hold --answer "Extend Touches" --owner-command "$OWN" --via studio-manager --answered-by "" </dev/null 2>&1)"; rc=$?
+check "SQ3m8 an empty answerer ⇒ refused exit 1, nothing written (never read as the owner)" "$rc|$(cksum < "$sq_lrf")$(cksum < "$SGRF")" "1|$sq_before"
 out="$(sq_env bash "$S" lane-answer "$SGL/L2" scope_hold --answer "Extend Touches" --owner-command "$OWN" --via studio-manager --answered-by "manager, auto mode" </dev/null 2>&1)"; rc=$?
 check "SQ3m2 --answered-by manager ⇒ decided as before (exit 0, released)" "$rc|$(grep -c ' scope re-gate released (continue)$' "$sq_lrf" | tr -d ' ')" "0|1"
 has "SQ3m3 the parent run file names the answerer and the client" "$(cat "$SGRF")" "scope re-gate: L2 answered LP-SCOPE: Extend Touches (by manager, auto mode, via studio-manager)"

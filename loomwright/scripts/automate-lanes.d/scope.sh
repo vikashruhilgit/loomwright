@@ -766,7 +766,7 @@ _lanes_scope_inbox_rows() {
 # hold with no widening (no owner decision), an answer that is not one of the labels. No owner command ⇒ `BLOCKED`,
 # exit 3. A note is not carried: the decision has no lane session to hand it to.
 _lanes_scope_answer() {
-  local owner="$1" via="$2" by="${3:-owner}" who in row d w k qf out lab m dec after gate gates g tab
+  local owner="$1" via="$2" by="${3-owner}" who in row d w k qf out lab m dec after gate gates g tab
   local -a ga=()
   tab="$(printf '\t')"
   case "$via" in ''|*[!A-Za-z0-9_.-]*) via=cli ;; esac
