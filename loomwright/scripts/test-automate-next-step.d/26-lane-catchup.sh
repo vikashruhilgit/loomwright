@@ -161,8 +161,10 @@ else no "LC5: $LEG_MSG"; fi
 LC6_PR=https://github.com/vikashruhilgit/loomwright/pull/556
 LC6_BR=feature/a-per-pr
 LC6_ITEM=.supervisor/requirements/automate-followups/39a-sweep-and-janitor.md
-leg_lc_repass_clash() {
-  local a
+# lc_repass_setup <clash|conflict> — the per-PR lane parked awaiting_merge on LC6_PR (its drain READY), the checkout a
+# git repo with a bare origin whose main moved past the lane's commit A: `clash` the same next id AL-661 (a clean
+# merge, red check), `conflict` the same line of notes.md. Sets LC6_A (the lane head) and seams.lc
+lc_repass_setup() {
   new_scratch "$FIX/resume-glob-finalize" || { LEG_MSG="scratch"; return 1; }
   f_claude 1
   ( cd "${CASE_ROOT:?}" || exit 1; export HOME="$CASE_HOME" && eval "export $GIT_ENV" \
@@ -170,14 +172,22 @@ leg_lc_repass_clash() {
       && git init -q --bare "$CASE_DIR/origin.git" && git remote add origin "$CASE_DIR/origin.git" && mkdir -p scripts \
       && printf '#!/usr/bin/env bash\ncase "${1:-}" in --list) echo "early: scripts/check-ids.sh" ;; *) exit 1 ;; esac\n' > scripts/ci-local.sh \
       && printf '#!/usr/bin/env bash\nd="$(grep -oE "^AL-[0-9]+" inventory.md | sort | uniq -d)"\n[ -z "$d" ] || { for i in $d; do echo "FAIL $i: duplicate id (automate-loop and automate-loop)"; done; exit 1; }\n' > scripts/check-ids.sh \
-      && printf '## a\nAL-659 a\n\n## b\nAL-660 b\n' > inventory.md \
-      && git add .gitignore scripts inventory.md && git commit -qm O && git push -q origin HEAD:main \
-      && git checkout -q -b "$LC6_BR" && sed 's/^AL-659 a$/AL-659 a\
-AL-661 lane/' inventory.md > i.t && mv i.t inventory.md && git commit -qam A \
-      && git checkout -q main && sed 's/^AL-660 b$/AL-660 b\
-AL-661 main/' inventory.md > i.t && mv i.t inventory.md && git commit -qam M && git push -q origin HEAD:main \
-      && git reset -q --hard HEAD~1 && git checkout -q "$LC6_BR" ) >/dev/null 2>&1 || { LEG_MSG="git setup"; return 1; }
-  a="$(git -C "$CASE_ROOT" rev-parse HEAD)"
+      && printf '## a\nAL-659 a\n\n## b\nAL-660 b\n' > inventory.md && printf 'n\nx\n' > notes.md \
+      && git add .gitignore scripts inventory.md notes.md && git commit -qm O && git push -q origin HEAD:main \
+      && git checkout -q -b "$LC6_BR" \
+      && case "$1" in
+           clash) sed 's/^AL-659 a$/AL-659 a\
+AL-661 lane/' inventory.md > i.t && mv i.t inventory.md ;;
+           conflict) printf 'n\nlane\n' > notes.md ;;
+         esac && git commit -qam A \
+      && git checkout -q main \
+      && case "$1" in
+           clash) sed 's/^AL-660 b$/AL-660 b\
+AL-661 main/' inventory.md > i.t && mv i.t inventory.md ;;
+           conflict) printf 'n\nmain\n' > notes.md ;;
+         esac && git commit -qam M && git push -q origin HEAD:main \
+      && git reset -q --hard HEAD~1 && git checkout -q "$LC6_BR" ) >/dev/null 2>&1 || { LEG_MSG="git setup ($1)"; return 1; }
+  a="$(git -C "$CASE_ROOT" rev-parse HEAD)"; LC6_A="$a"
   printf '{"lane":"L1","parallel":2,"per_pr":true}\n' > "$CASE_ROOT/.supervisor/lane.json"
   printf '0\tpr view %s --json state,headRefOid,baseRefName\t{"state":"OPEN","headRefOid":"%s","baseRefName":"main"}\n0\tapi repos/vikashruhilgit/loomwright/compare/main...%s\t{"behind_by":1,"ahead_by":1}\n0\tpr view %s --json state,mergedAt\t{"state":"OPEN","mergedAt":null}\n0\tpr view %s --json state,headRefOid\t{"state":"OPEN","headRefOid":"%s"}\n0\tpr list --state open *\t[]\n0\tpr list *\t[]\n0\tauth status*\t\n' \
     "$LC6_PR" "$a" "$a" "$LC6_PR" "$LC6_PR" "$a" >> "$CASE_GH"
@@ -186,8 +196,16 @@ AL-661 main/' inventory.md > i.t && mv i.t inventory.md && git commit -qam M && 
   awk '{ print } /^- pause_reason: / && !d { print "- owned_drain_started: 2026-12-15T09:00:00Z | owned_drain_result: READY | suppressed_default_dispatch: true"; d = 1 }' \
     "$CASE_RF" > "$CASE_DIR/rf.t" && mv "$CASE_DIR/rf.t" "$CASE_RF"
   printf 'NEXT_STEP_CATCHUP_CMD=bash %s lane-catchup\n' "$HERE/automate-lanes.sh" > "$CASE_DIR/seams.lc"
+}
+lc_repass_call() {
   NC_OUT="$(NS_FRESH=1 in_case "$DRIVER" "$CASE_DIR/seams.lc" bash "$DRIVER" "$CASE_RF" --start pick --session-id "$P_SID" --non-interactive 2>"$CASE_DIR/nc.err")"; NC_RC=$?
   NC_ERR="$(cat "$CASE_DIR/nc.err")"
+}
+leg_lc_repass_clash() {
+  local a
+  lc_repass_setup clash || return 1
+  a="$LC6_A"
+  lc_repass_call
   printf '%s' "$NC_OUT" | jq -e --arg b "$LC6_BR" '.do == "spawn" and .step == "base-repass" and .what == "lane catch-up" and .branch == $b and .base == "main"
     and (.verdict_untrusted | test("FAIL AL-661: duplicate id"))' >/dev/null 2>&1 \
     || { LEG_MSG="want the lane catch-up spawn: exit $NC_RC '${NC_OUT:0:300}' ${NC_ERR:0:200} $(grep -E 'catch-up|base re-pass|parked' "$CASE_RF" | tr '\n' ';')"; return 1; }
@@ -200,3 +218,28 @@ AL-661 main/' inventory.md > i.t && mv i.t inventory.md && git commit -qam M && 
 LEG_MSG=""
 if leg_lc_repass_clash; then ok "LC6: RECONCILE's base re-pass of a per-PR lane whose base took the same next id ⇒ the catch-up reads red before the merge: nothing merged or pushed, ## Current running, the fix-round spawn naming the clash"
 else no "LC6: $LEG_MSG"; fi
+# LC7: the same re-check when a lane catch-up fix round ALREADY ran in this pick segment (its `lane catch-up fix: `
+# Progress line after the item's `picked` line) and the catch-up still reads red or conflict ⇒ parked escalated
+# (other), the verdict on the park line "(after one lane catch-up fix round)", as the GATE's catch-up does (LC5):
+# nothing merged, nothing pushed, no second fix round and no `base re-pass` spawn (fails before the fix: the driver
+# fell through to its own merge — red's merge is clean, so it was pushed with the drain's next round)
+leg_lc_repass_after_round() {
+  local m
+  for m in clash conflict; do
+    lc_repass_setup "$m" || return 1
+    printf -- '- 2026-12-15T09:10:00Z lane catch-up fix: %s does not park ready — red — an earlier verdict; the lane merges origin/main, fixes it, re-checks, pushes, then the drain'"'"'s next round\n' "$LC6_PR" >> "$CASE_RF"
+    lc_repass_call
+    printf '%s' "$NC_OUT" | jq -e '.do == "park"' >/dev/null 2>&1 && grep -q "^- item: $LC6_ITEM | status: escalated " "$CASE_RF" \
+      && grep -q '^- escalation_cause: other ' "$CASE_RF" \
+      && grep -qE " parked escalated $LC6_PR — other — lane_catchup (red|conflict) — .*\(after one lane catch-up fix round\)" "$CASE_RF" \
+      || { LEG_MSG="$m: want the escalated park: exit $NC_RC '${NC_OUT:0:300}' ${NC_ERR:0:200} $(sed -n '/^## Current/,$p' "$CASE_RF" | tail -n 6 | tr '\n' ';')"; return 1; }
+    [ "$(git -C "$CASE_ROOT" rev-parse HEAD)" = "$LC6_A" ] && [ ! -e "$CASE_ROOT/.git/MERGE_HEAD" ] \
+      && [ "$(git -C "$CASE_ROOT" rev-list --merges --count HEAD)" = 0 ] \
+      || { LEG_MSG="$m: the driver merged anyway: $(git -C "$CASE_ROOT" log --oneline -2 | tr '\n' ';')"; return 1; }
+    ! grep -qE ' base re-pass: .* merged origin/main' "$CASE_RF" && [ "$(grep -c ' lane catch-up fix: ' "$CASE_RF")" = 1 ] \
+      || { LEG_MSG="$m: a merge or a second fix round was written: $(grep -E 'catch-up|base re-pass' "$CASE_RF" | tr '\n' ';')"; return 1; }
+  done
+}
+LEG_MSG=""
+if leg_lc_repass_after_round; then ok "LC7: RECONCILE's base re-pass re-check reads red or conflict after a fix round already ran in this pick ⇒ parked escalated (other) '(after one lane catch-up fix round)': nothing merged or pushed, no second round, no base re-pass spawn"
+else no "LC7: $LEG_MSG"; fi

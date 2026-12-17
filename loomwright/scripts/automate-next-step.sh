@@ -3023,20 +3023,25 @@ ns_base_repass() {
   ns_claim_gate base-repass take; case "$?" in 0) ;; 3) return 0 ;; *) return 1 ;; esac
   # the re-check when the base moved (RECONCILE's due route; the GATE's own `behind` route already read it): the
   # lane catch-up first, so a merge that conflicts or fails the cheap checks is never pushed — the lane keeps
-  # working instead (the fix-round spawn), as at the READY park. `behind` / `current` / `unknown` go on to the
-  # driver's merge below (unknown: the GATE's catch-up after the drain reads again and fails CLOSED there)
+  # working instead (the fix-round spawn), as at the READY park. A fix round already run in this pick segment ⇒
+  # the escalated park "(after one lane catch-up fix round)", as the GATE's catch-up does — never the merge below.
+  # `behind` / `current` / `unknown` go on to the driver's merge below (unknown: the GATE's catch-up after the
+  # drain reads again and fails CLOSED there)
   if [ "$(st brp_kind)" != catchup ] && [ "$(st once_brp_merge)" != true ]; then
     local cv
     cv="$(ns_catchup_read "$base")"; cv="${cv#lane-catchup: }"; [ -n "$cv" ] || cv="unknown — lane-catchup printed no verdict"
     ns_once once_brp_cu ns_progress "$(ns_ts) lane catch-up (base re-pass): $cv" || return 1
     case "$cv" in
       "conflict — "*|"red — "*)
-        if ! ns_item_seg_has "lane catch-up fix: "; then
-          ns_once once_brp_cur ns_call_writer current-set "$RF" --item "$ITEM" --status running --pause-reason null || return 1
-          ns_status running || return 1
-          ns_refresh
-          ns_spawn_catchup_fix "$base" "$cv"; return
-        fi ;;
+        ns_once once_brp_cur ns_call_writer current-set "$RF" --item "$ITEM" --status running --pause-reason null || return 1
+        ns_status running || return 1
+        ns_refresh
+        if ns_item_seg_has "lane catch-up fix: "; then
+          ns_catchup_escalate "$cv (after one lane catch-up fix round)"
+          st_set escalation_sha "$from"   # the PR head the re-check read (ns_base_repass_due: == the local HEAD)
+          return 0
+        fi
+        ns_spawn_catchup_fix "$base" "$cv"; return ;;
     esac
   fi
   if [ "$(st once_brp_merge)" != true ]; then
