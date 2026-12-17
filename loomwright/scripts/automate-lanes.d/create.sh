@@ -89,6 +89,7 @@ lanes_create() {
   # (single-lane or per-PR mode): `auto_merge: true` in lane.json routes its READY park through the trusted gate.
   local am=0
   if [ "$single" = 1 ] || [ "$perpr" = 1 ]; then am="$(_lanes_auto_merge "$runfile" "$primary")"; fi
+  # Fail closed, not redundant: an empty or garbage profile read must never give the lane auto_merge.
   [ "$am" = 1 ] || am=0
   if [ -e "$C" ]; then
     local sv; sv="$(_lanes_salvage "$C" "$lroot/salvage" "$lane-leftover")"

@@ -122,7 +122,7 @@ The run lock's liveness is the session's pid, and a wave outlives a session: the
 
 ### Why single-lane mode needs branch mode
 
-Lanes arrived with parallel-automate/05; single-lane mode (`--parallel 1`) with twin-remediation/08b (owner decisions 2026-10-14). With branch mode off, a single lane's close-out would open its own trail PR that the parent never sees, and `fleet-closeout` could never finalize the lane, so `init-check` fails closed on N = 1 unless `setup-memory.sh mode` (read with `--root` = the checkout's top level) prints `on <branch>`. A lane never runs the §10 merge gate, which is why `--auto-merge` is refused with any N.
+Lanes arrived with parallel-automate/05; single-lane mode (`--parallel 1`) with twin-remediation/08b (owner decisions 2026-10-14). With branch mode off, a single lane's close-out would open its own trail PR that the parent never sees, and `fleet-closeout` could never finalize the lane, so `init-check` fails closed on N = 1 unless `setup-memory.sh mode` (read with `--root` = the checkout's top level) prints `on <branch>`. A wave lane never runs the §10 merge gate (its PR goes into the wave PR, which no owned drain reviews), which is why `--auto-merge` is refused with N > 1 under wave mode; a single or per-PR lane parks on its own PR and runs the gate when the run's merge setting is on, so there `--auto-merge` is refused only on a `merge: never` repo.
 
 ### Why the coordinator arms a lane watcher
 
