@@ -188,7 +188,7 @@ See [per-item-loop.md](per-item-loop.md).
 
 See [modes-and-merge-gate.md](modes-and-merge-gate.md).
 
-## §10 — Trusted auto-merge gate (8 conditions, fail CLOSED, SELF-RESOLVING)
+## §10 — Trusted auto-merge gate (9 conditions, fail CLOSED, SELF-RESOLVING)
 
 See [modes-and-merge-gate.md](modes-and-merge-gate.md).
 <!-- split:end modes-and-merge-gate.md -->

@@ -100,8 +100,9 @@
 #        the preview / manual fallback of automate-wave.sh `wave-build`, which runs those same steps
 #   lane-info [--root <dir>]                             print .supervisor/lane.json (exit 1 when absent)
 #   init-check --parallel N [--auto-merge]               INIT refusals: `ok` | `refuse: <reason>` (exit 1):
-#        parallel_out_of_range · auto_merge_with_parallel (any N) · N = 1 only: single_lane_requires_branch_mode
-#        (setup-memory.sh mode, --root = this checkout's top level, must print `on <branch>`)
+#        parallel_out_of_range · N = 1 only: single_lane_requires_branch_mode (setup-memory.sh mode,
+#        --root = this checkout's top level, must print `on <branch>`) · --auto-merge only:
+#        merge_disabled_by_profile (profile merge: never), auto_merge_with_wave (N > 1 and the profile's wave not off)
 #   lane-park [--root <dir>]                             READ-ONLY: the READY park a run writes here, one line,
 #        exit 0: `awaiting_merge` (no lane.json — not a lane — or `"single_lane": true`, or `"per_pr": true`:
 #        per-PR mode) | `ready_for_release`
@@ -433,9 +434,10 @@ RUN_LOCK="${LOOMWRIGHT_LANES_RUN_LOCK:-$HERE/run-lock.sh}"     # fleet-closeout'
 # the GraphQL merge / auto-merge mutations); `gh api graphql` itself stays allowed because a lane's
 # own drain reads review threads through it. Honest limit: a deny list is a TRIPWIRE, not a sandbox —
 # any other route to the merge API (e.g. a raw HTTP client carrying a token) is not covered. The
-# merge invariant's real backstop is that a lane only ever parks (`ready_for_release` in an N > 1 lane,
-# `awaiting_merge` in a single lane — `lane-park`) and no lane runs the automate-loop §10 merge gate
-# (`--auto-merge` is refused with any N).
+# merge invariant's real backstop is that a lane only ever parks (`ready_for_release` in a wave lane,
+# `awaiting_merge` in a single or per-PR lane — `lane-park`) and reaches a merge only through the
+# automate-loop §10 trusted gate (`gate-eval`), and only with `auto_merge: true` in its lane.json — a wave
+# lane never gets it (`--auto-merge` with N > 1 under wave mode is refused at INIT).
 LANE_ALLOWED_TOOLS="Bash,Read,Edit,Write,Glob,Grep,Task,Agent,AskUserQuestion"
 LANE_DISALLOWED_FIXED="Bash(gh pr merge:*),Bash(gh pr merge *),Bash(*--admin*),Bash(gh api *pulls/*/merge*),Bash(gh api *mergePullRequest*),Bash(gh api *enablePullRequestAutoMerge*),Bash(git push --force:*),Bash(git push -f:*),Bash(git push --force-with-lease:*),Bash(git push *--force*)"
 # LANE_SYS — the fixed headless-lane text. What it says about background work is what L8 of run
