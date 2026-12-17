@@ -57,7 +57,7 @@ export function prettyJson(value) {
 }
 
 // Write a file whole or not at all (a temp name in the same folder, then a rename).
-function writeAtomic(file, text) {
+export function writeAtomic(file, text) {
   const tmp = `${file}.tmp-${process.pid}`;
   writeFileSync(tmp, text);
   renameSync(tmp, file);
