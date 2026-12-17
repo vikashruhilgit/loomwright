@@ -659,7 +659,6 @@ _pr_classify_row() {
   else
     _pr_classify "$f"
   fi
-  PR_ROW_FILE="$f"
 }
 
 _pr_age_col() { case "$1" in -|'') printf '%s' "-" ;; *) printf '%ss' "$1" ;; esac; }

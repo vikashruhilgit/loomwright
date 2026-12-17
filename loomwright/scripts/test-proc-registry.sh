@@ -64,13 +64,17 @@
 #   leg_stop_unreg_nonlookalike  an unregistered pid whose lstart + hash match but that fails the scan
 #        predicate (a plain sleep) is not signalled.
 #   leg_bulk_700  the BULK PASS: 700 dead entries + a recycled copy + one live entry — summary --scan gives
-#        the right counts in under 5 s with <= 3 jq calls and ONE ps call; list --scan gives each row the
+#        the right counts in under 10 s wall time with <= 3 jq calls and ONE ps call; list --scan gives each row the
 #        per-entry classifier's class and evidence, also with <= 3 jq calls; a malformed and an empty
 #        file fall back to the per-entry path (finished) and nothing is written.
 #   leg_prune_live  prune removes only the dead and the recycled-lstart entries (51), one reap.log line
 #        each; running, overdue, orphaned, changed-command and malformed entries are kept, nothing is
 #        signalled; --dry-run writes nothing; a live pid a snapshot omits or misreads is kept on the live
 #        re-check; a bad argument exits 2.
+#   leg_prune_unavail  prune's early returns: a non-directory registry ⇒ `unavailable`; an empty registry ⇒
+#        `0 pruned` with no ps call; an unreadable or empty snapshot ⇒ `unavailable (the process snapshot
+#        failed)`; a live snapshot without prune's own process ⇒ `unavailable (… lacks this process)`; each
+#        exits 0 and removes nothing; a sound snapshot then prunes the same dead entry (control).
 #   leg_auto_prune  register prunes after writing its entry, silently; a second register inside
 #        LOOMWRIGHT_PROC_PRUNE_EVERY_MIN prunes nothing; 0 prunes every time; live entries always kept.
 #   MUTATION CONTROLS (each mutant gated per lesson fa32a308: non-empty, byte-differs, parses, and a
@@ -89,7 +93,8 @@
 #   own row print deleted (leg_list_scan), stop-unregistered's pre-TERM identity re-check deleted
 #   (leg_stop_unreg_recycled), its live-entry refusal deleted (leg_stop_unreg), its scan-predicate
 #   refusal deleted (leg_stop_unreg_nonlookalike); the BULK PASS verdict disabled (leg_bulk_700), prune's
-#   kill -0 re-check and its live lstart re-check removed (leg_prune_live), register's AUTO-PRUNE call
+#   kill -0 re-check and its live lstart re-check removed (leg_prune_live), its unusable-registry check, empty
+#   early return, failed-snapshot return and own-process snapshot check removed (leg_prune_unavail), register's AUTO-PRUNE call
 #   and its throttle deleted (leg_auto_prune).
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -1082,7 +1087,11 @@ leg_bulk_700() {
   check "leg_bulk_700 fixture: 702 entry files" eq "$(njson)" 702
   counted bash "$S" summary --scan
   check "leg_bulk_700 summary --scan: 702 entries, 1 running, 701 finished" eq "$CNT_OUT" "$(sline 702 1 0 0 701); 0 unregistered"
-  check "leg_bulk_700 ... in under 5 s (was ~22 s at load 77 per entry)" eval '[ "$CNT_S" -lt 5 ]'
+  # wall time, timed WITHOUT the counting stubs; the exact regression guard is the jq / ps call bound
+  # below, so the ceiling only needs to separate ~2 s (bulk, at load 77) from ~22 s (per entry) under
+  # a loaded CI host on a whole-second clock
+  local t0; t0="$(date +%s)"; bash "$S" summary --scan >/dev/null 2>&1
+  check "leg_bulk_700 ... in under 10 s wall time (~2 s at load 77; the per-entry path took ~22 s)" eval '[ "$(( $(date +%s) - t0 ))" -lt 10 ]'
   check "leg_bulk_700 ... jq calls bound by the live entries, not the 701 dead (<= 3, got $CNT_JQ)" eval '[ "$CNT_JQ" -le 3 ]'
   check "leg_bulk_700 ... ONE ps call" eq "$CNT_PS" 1
   # list --scan with a snapshot file (janitor's shape; the hermetic scan skip would take no snapshot)
@@ -1164,6 +1173,39 @@ leg_auto_prune() {
   leg_end
 }
 
+# leg_prune_unavail — prune's early returns: an unusable registry ⇒ `unavailable`; an empty one ⇒ `0 pruned`
+# with NO ps call; a snapshot that fails (unreadable or empty seam file) ⇒ `unavailable (the process snapshot
+# failed)`; a live snapshot that lacks prune's own process (a PATH-stub ps) ⇒ `unavailable (the process
+# snapshot lacks this process)`. Each exits 0 and removes nothing, even with a dead entry present.
+leg_prune_unavail() {
+  local out rc stub="$WORK/ps-noself"
+  : > "$WORK/prune-reg-file"
+  out="$(LOOMWRIGHT_PROC_REGISTRY_DIR="$WORK/prune-reg-file" bash "$S" prune 2>/dev/null)"; rc=$?
+  check "leg_prune_unavail a registry path that is not a directory ⇒ unavailable, exit 0" eq "$rc|$out" "0|proc-registry: prune — unavailable"
+  new_reg
+  : > "$PS_COUNT"
+  out="$(PATH="$CNTBIN:$PATH" PS_COUNT="$PS_COUNT" bash "$S" prune 2>/dev/null)"; rc=$?
+  check "leg_prune_unavail an empty registry ⇒ 0 pruned, exit 0, no ps call" eq "$rc|$out|$(lines "$PS_COUNT")" "0|proc-registry: prune — 0 pruned|0"
+  dead_entries 1 5400001
+  out="$(LOOMWRIGHT_PROC_PS_SNAPSHOT="$WORK/no-such-snapshot" bash "$S" prune 2>/dev/null)"; rc=$?
+  check "leg_prune_unavail an unreadable snapshot ⇒ unavailable (snapshot failed), nothing removed" \
+    eq "$rc|$out|$(njson)" "0|proc-registry: prune — unavailable (the process snapshot failed)|1"
+  : > "$WORK/empty-snapshot"
+  out="$(LOOMWRIGHT_PROC_PS_SNAPSHOT="$WORK/empty-snapshot" bash "$S" prune 2>/dev/null)"; rc=$?
+  check "leg_prune_unavail an empty snapshot ⇒ unavailable (snapshot failed), nothing removed" \
+    eq "$rc|$out|$(njson)" "0|proc-registry: prune — unavailable (the process snapshot failed)|1"
+  # a live (no seam) snapshot that holds only launchd-like pid 1: it lacks prune's own process
+  mkdir -p "$stub"
+  printf '#!/bin/sh\ncase " $* " in *" -A "*) echo "    1     0 Mon Jan  1 00:00:00 2001 1-00:00:00 /sbin/init"; exit 0 ;; esac\nexec %s "$@"\n' "$(command -v ps)" > "$stub/ps"
+  chmod +x "$stub/ps"
+  out="$(PATH="$stub:$PATH" bash "$S" prune 2>/dev/null)"; rc=$?
+  check "leg_prune_unavail a live snapshot lacking prune's own process ⇒ unavailable, nothing removed" \
+    eq "$rc|$out|$(njson)" "0|proc-registry: prune — unavailable (the process snapshot lacks this process)|1"
+  out="$(bash "$S" prune 2>/dev/null)"
+  check "leg_prune_unavail control: the same dead entry IS pruned by a sound snapshot" eq "$out|$(njson)" "proc-registry: prune — 1 pruned|0"
+  leg_end
+}
+
 # ==== run the legs against the real script =============================================================
 # leg_stop_unreg_orphan — --checkout-orphan: a live process that is NOT a plugin look-alike is stopped only while
 # machine-health --owner-of (the LOOMWRIGHT_PROC_MACHINE_HEALTH stub) still names it that checkout's orphan
@@ -1192,7 +1234,7 @@ for leg in leg_keys leg_id leg_expect leg_failsafe leg_status_done leg_overdue_v
            leg_dryrun leg_apply_classes leg_recheck_kill leg_grace_floor leg_session_entry leg_no_ppid_signal leg_owned_last leg_apply_more leg_recycled leg_hermetic \
            leg_hermetic_empty leg_default_location leg_header leg_summary_classes leg_summary_recycled leg_summary_zero \
            leg_summary_seam leg_summary_scan leg_summary_hermetic leg_list_scan leg_stop_unreg leg_stop_unreg_recycled \
-           leg_stop_unreg_nonlookalike leg_stop_unreg_orphan leg_bulk_700 leg_prune_live leg_auto_prune; do
+           leg_stop_unreg_nonlookalike leg_stop_unreg_orphan leg_bulk_700 leg_prune_live leg_prune_unavail leg_auto_prune; do
   LEG_FAIL=0; S="$SUT_REAL"; "$leg"
 done
 
@@ -1298,6 +1340,14 @@ mk_mutant prunekill sub 'if kill -0 "$p" 2>/dev/null; then' 'if false; then'
 run_mutant "leg_prune_live prune's live kill -0 re-check deleted (a live pid the snapshot missed is pruned)" leg_prune_live
 mk_mutant prunelstart sub '[ -n "$st" ] && [ -n "$cur" ] && [ "$cur" != "$st" ]' 'true'
 run_mutant "leg_prune_live prune's live lstart re-check made always-true (a snapshot that misreads a live lstart prunes it)" leg_prune_live
+mk_mutant pruneunusable sub '|| _pr_dir_unusable; then' '; then'
+run_mutant "leg_prune_unavail prune's unusable-registry check deleted" leg_prune_unavail
+mk_mutant pruneempty del "[ -n \"\$files\" ] || { printf 'proc-registry: prune — 0 pruned"
+run_mutant "leg_prune_unavail prune's empty-registry early return deleted (a ps call for nothing)" leg_prune_unavail
+mk_mutant prunesnapfail sub "_pr_snapshot || { printf 'proc-registry: prune — unavailable (the process snapshot failed)" "_pr_snapshot || :; false && { printf 'x"
+run_mutant "leg_prune_unavail prune's failed-snapshot return deleted" leg_prune_unavail
+mk_mutant pruneself sub '[ -z "$(_pr_snap_get "$$" 3)" ]' 'false'
+run_mutant "leg_prune_unavail prune's own-process snapshot sanity check deleted (a broken snapshot prunes)" leg_prune_unavail
 mk_mutant autoprune del '_pr_auto_prune   # AUTO-PRUNE'
 run_mutant "leg_auto_prune register's AUTO-PRUNE call deleted" leg_auto_prune
 mk_mutant throttle sub '[ "$every" -gt 0 ] && [ -f "$stamp" ]' 'false && [ -f "$stamp" ]'
