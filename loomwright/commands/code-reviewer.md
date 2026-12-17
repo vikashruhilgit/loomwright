@@ -110,6 +110,7 @@ CODE_REVIEW_RESULT:
       line: 45
       description: localStorage value used without validation
       suggestion: Sanitize before use
+  contract_impact: none
   summary: 2 HIGH new issues block PASS; strengths noted.
 ```
 
@@ -164,6 +165,7 @@ CODE_REVIEW_RESULT:
     Counts consistent. No workflow contradictions.
   decision: PASS
   issues: []
+  contract_impact: none
   summary: Repo-consistency audit passed for loomwright/agents/code-reviewer.md change.
 ```
 

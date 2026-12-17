@@ -55,7 +55,16 @@ prompt gave a verbatim reason string, it is reused verbatim.
       (o) OPTIONAL per-issue needs_human (heal-escalation/01) — absent is
       valid; present ⇒ a boolean, and `true` only under decision=NEEDS_HUMAN.
       A NEEDS_HUMAN block with NO marked issue stays valid (an older emitter):
-      Phase 4.5 reads it as "every issue needs a human", today's behaviour.
+      Phase 4.5 reads it as "every issue needs a human", today's behaviour;
+      (p) REQUIRED changed-contract record (the reviewer's step 4b; the field's
+      contract is docs/result-schemas/code-review-result.md) — the bare scalar
+      none, or a non-empty array with one mapping per changed contract carrying
+      exactly the five entry keys, an integer consumer count >= 0 and closed
+      search / verdict sets. Absent blocks; null, empty and any other scalar
+      block with a different reason. CROSS-FIELD: an ok verdict with a zero
+      consumer count blocks (zero hits are never ok), and a broken entry with
+      an empty issues array blocks (a broken consumer is a finding). No verdict
+      is ever read against `decision`. v2 blocks carry no such field.
 
 (B) is enforced as present AND non-empty — an empty summary carries nothing a
 caller can act on, and every sibling validator reads "present" that way.
@@ -157,6 +166,11 @@ BARE_RUNTIME_REASONS = (
     "runtime", "runtime only", "runtime behavior", "runtime behaviour", "needs runtime",
     "requires runtime", "cannot determine", "unknown", "unverified",
 )
+# (p) — the changed-contract consumers record. REQUIRED on v3: the scalar none,
+# or one entry per contract the diff changes.
+CONTRACT_IMPACT_KEYS = ("contract", "consumers_found", "search", "verdict", "reason")
+CONTRACT_IMPACT_SEARCHES = ("lsp", "grep", "repo_map")
+CONTRACT_IMPACT_VERDICTS = ("ok", "broken", "unverified")
 # (j) — the highest severity each capped drift_kind may carry.
 DRIFT_CAPS = {
     "count": "MEDIUM",
@@ -322,6 +336,7 @@ def _check_v3(fields, decision):
     _check_needs_human(issues, decision)
     _check_house_rule_verdicts(fields)
     _check_cannot_determine(fields)
+    _check_contract_impact(fields)
 
 
 def _check_needs_human(issues, decision):
@@ -374,6 +389,60 @@ def _check_cannot_determine(fields):
             emit(False, "cannot_determine[%d] reason %r only restates the label; name what "
                         "would have to run to decide it (v3 rule n)"
                  % (index, as_text(entry.get("reason")).strip()))
+
+
+def _check_contract_impact(fields):
+    """(p) REQUIRED contract_impact. `none` ⇒ the diff changes no contract. Else a
+    non-empty array, one well-formed entry per changed contract. Two cross-field
+    rules: an `ok` verdict needs at least one consumer found, and a `broken`
+    entry needs a listed issue. Never compared with `decision`."""
+    if not present(fields, "contract_impact"):
+        emit(False, "CODE_REVIEW_RESULT is missing the contract_impact field; write none "
+                    "when the diff changes no contract (v3 rule p)")
+    # The parser returns the STRING for a bare none and None for null / empty, so
+    # the raw value is compared first: is_empty_scalar is true for both.
+    raw = fields.get("contract_impact")
+    if raw != "none" and not (isinstance(raw, list) and raw):
+        emit(False, "contract_impact must be none or a non-empty array; got %r (v3 rule p)"
+             % as_text(raw))
+    if raw == "none":
+        return
+    broken = []
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict):
+            emit(False, "contract_impact[%d] is not a mapping; each entry needs %s "
+                        "(v3 rule p)" % (index, "/".join(CONTRACT_IMPACT_KEYS)))
+        for key in item:
+            if key not in CONTRACT_IMPACT_KEYS:
+                emit(False, "contract_impact[%d] contains disallowed key %s; only %s "
+                            "are accepted (v3 rule p)"
+                     % (index, key, "/".join(CONTRACT_IMPACT_KEYS)))
+        for key in CONTRACT_IMPACT_KEYS:
+            if key not in item or is_empty_scalar(item.get(key)):
+                emit(False, "contract_impact[%d] is missing a non-empty %s field "
+                            "(v3 rule p)" % (index, key))
+        found, _bad = as_int(item.get("consumers_found"))
+        if found is None or found < 0:
+            emit(False, "contract_impact[%d] consumers_found must be an integer >= 0; "
+                        "got %r (v3 rule p)" % (index, as_text(item.get("consumers_found"))))
+        search = as_text(item.get("search")).strip()
+        if search not in CONTRACT_IMPACT_SEARCHES:
+            emit(False, "contract_impact[%d] search must be one of %s; got %r (v3 rule p)"
+                 % (index, ", ".join(CONTRACT_IMPACT_SEARCHES), search))
+        verdict = as_text(item.get("verdict")).strip()
+        if verdict not in CONTRACT_IMPACT_VERDICTS:
+            emit(False, "contract_impact[%d] verdict must be one of %s; got %r (v3 rule p)"
+                 % (index, ", ".join(CONTRACT_IMPACT_VERDICTS), verdict))
+        if verdict == "ok" and found == 0:
+            emit(False, "contract_impact[%d] has verdict ok with consumers_found 0; zero "
+                        "hits are not evidence of zero consumers, record it unverified "
+                        "with the reason (v3 rule p)" % index)
+        if verdict == "broken":
+            broken.append(index)
+    issues = _issues(fields, "v3 rule p")
+    if broken and not issues:
+        emit(False, "contract_impact[%d] has verdict broken but the issues array is empty; "
+                    "a broken consumer is a finding, list it (v3 rule p)" % broken[0])
 
 
 def _check_house_rule_verdicts(fields):
