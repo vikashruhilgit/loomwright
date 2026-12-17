@@ -1073,6 +1073,20 @@ ns_notify() { # <kind> <message>
   fi
   return 0
 }
+# ns_park_why <text> — the owner's plain sentence for a park text: line 1 of the sibling park-plain.sh (it
+# looks the text's park code up in skills/plain-language/park-reasons.json). The caller decides the text
+# carries a park code; a missing, failing or silent park-plain.sh prints nothing, so the caller leaves the
+# sentence out and the park itself never depends on it (fail-SAFE)
+ns_park_why() {
+  bash "$HERE/park-plain.sh" "$1" </dev/null 2>/dev/null | head -n 1
+  return 0
+}
+# ns_why_tail <gate line> — ` — <sentence>` for a gate line that is a gate-eval park; nothing otherwise
+ns_why_tail() {
+  local w
+  case "$1" in "PARK: "*) w="$(ns_park_why "$1")"; [ -z "$w" ] || printf ' — %s' "$w" ;; esac
+  return 0
+}
 
 # ------------------------------------------------------------------------------------------------
 # instructions (exactly one per call, compact JSON on stdout)
@@ -1094,10 +1108,12 @@ ns_emit_ask() { # <step> <gate> <cant_ask> <questions json array>
 }
 # The park report (Scope C): `auto_followed_up` — the repo-relative paths of the drafts this tail's decision
 # step recorded `--auto` (script-built names, never finding text; omitted when empty) — and the message names
-# their count and the owner's hand-drop command
+# their count and the owner's hand-drop command. `why` — the owner's plain sentence (park-plain.sh's line 1) when
+# the park carries a park code: the message's own `PARK: ` text, else the item's gate line from a gate-eval park
+# (the GATE park and the decide-step parks after it); omitted when there is none or the lookup printed nothing
 ns_emit_park() { # <step> <message>
   ns_refresh
-  local pr_ esc pd x af m="$2"
+  local pr_ esc pd x af m="$2" wy=""
   pr_="$(ns_section '## Current' | grep -m1 '^- pause_reason: ' | sed 's/^- pause_reason: //')"
   esc="$(ns_section '## Current' | grep -m1 '^- escalation_cause: ' | sed 's/^- escalation_cause: //; s/ |.*//')"
   pd="$(ns_kv "$PENDING_LINE" pending_decisions)"
@@ -1105,10 +1121,13 @@ ns_emit_park() { # <step> <message>
   if [ "$af" != '[]' ]; then
     m="$m; $(printf '%s' "$af" | "$JQ" 'length') dismissed draft(s) followed up automatically (no question) — drop one with: automate-helpers.sh dismissed-decide $(ns_rel "$RF") <draft> drop"
   fi
-  x="$("$JQ" -cn --arg r "$pr_" --arg e "$esc" --arg p "$pd" --arg m "$m" --argjson af "$af" \
+  case "$2" in *"PARK: "*) wy="$(ns_park_why "$2")" ;; esac
+  [ -n "$wy" ] || case "$(st gate_line)" in "PARK: "*) wy="$(ns_park_why "$(st gate_line)")" ;; esac
+  x="$("$JQ" -cn --arg r "$pr_" --arg e "$esc" --arg p "$pd" --arg m "$m" --argjson af "$af" --arg w "$wy" \
     '{status: "paused", pause_reason: $r} + (if $e != "" then {escalation_cause: $e} else {} end)
      + (if $p != "" then {pending_decisions: ($p | tonumber? // $p)} else {} end)
-     + (if ($af | length) > 0 then {auto_followed_up: $af} else {} end) + {message: $m}')"
+     + (if ($af | length) > 0 then {auto_followed_up: $af} else {} end) + {message: $m}
+     + (if $w != "" then {why: $w} else {} end)')"
   ns_emit park "$1" "$x"
 }
 # ns_auto_add <draft path> — one automatically followed-up draft into the park report (once)
@@ -5641,7 +5660,7 @@ ns_park() {
       fi
       ns_watch ;;
     ready_for_release) ns_notify ready_for_release "PR $PR READY — do not merge yet, wave open" ;;
-    *) ns_watch; ns_notify awaiting_merge "PR $PR $(if [ "$gl" = MERGE ]; then echo "merged by the merge gate — /automate closes the lane out"; else echo "ready to merge — /automate parked awaiting_merge"; fi) for $ITEM" ;;
+    *) ns_watch; ns_notify awaiting_merge "PR $PR $(if [ "$gl" = MERGE ]; then echo "merged by the merge gate — /automate closes the lane out"; else echo "ready to merge — /automate parked awaiting_merge"; fi) for $ITEM$(ns_why_tail "$gl")" ;;
   esac
   ns_claim_finish "$gl"   # after the park writes, before the run-lock release: --parked only after a gate-eval PARK
   if [ "$kind" = escalated ]; then ns_budget_record false; else ns_budget_record true; fi   # the pass's record, once

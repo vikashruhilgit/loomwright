@@ -308,3 +308,66 @@ else
   else no "B19 mutation control: the leg passed with the green-route park line dropped"; fi
 fi
 rm -rf "$B19M"
+# B20 — the owner's plain reason (park-plain.sh): a GATE park after a gate-eval `PARK: <code>` appends that code's
+# sentence (skills/plain-language/park-reasons.json) to the `awaiting_merge` notification, after today's words, and
+# its park instruction carries it as `why`; a park with no park code (safe mode: no gate line; a lane's gate-eval
+# MERGE) sends exactly today's text and carries no `why`. Read through the suite's `rec notify` recorder
+# (NEXT_STEP_NOTIFY_CMD ⇒ `notify <kind> <runfile> <message>` in rec.log). Mutation controls: the notify line's
+# `$(ns_why_tail "$gl")` append deleted ⇒ B20a red; the `st gate_line` fallback of ns_emit_park's `why` deleted ⇒
+# B20a red; ns_why_tail's `"PARK: "*)` guard flipped to `*)` ⇒ B20b red.
+B20_PR="https://github.com/vikashruhilgit/loomwright/pull/555"
+B20_READY="call: --non-interactive --result '{\"drain_result\":\"READY\",\"termination_reason\":\"converged\",\"ready_sha\":\"028cbed6b8e3588f93731d6b862f0bc334de1d96\"}'"
+B20_S="$(jq -r '.reasons.unprotected_branch // empty' "$HERE/../skills/plain-language/park-reasons.json" 2>/dev/null)"
+b20_run() { # <case> <driver> <results> — a fresh scratch of <case> driven by <driver>
+  new_scratch "$FIX/$1" || { DRIVE_ERR="scratch not built"; return 1; }
+  printf '%s\n' "$3" > "$CASE_DIR/b20.results"; drive "$FIX/$1" "$2" "$CASE_DIR/b20.results"
+}
+b20_notify() { # the recorded awaiting_merge notification's message (one line, else empty)
+  [ "$(grep -c '^notify awaiting_merge ' "$CASE_DIR/rec.log" 2>/dev/null)" = 1 ] || return 0
+  sed -n "s#^notify awaiting_merge $CASE_RF ##p" "$CASE_DIR/rec.log"
+}
+b20_item() { sed -n 's/^- item: \([^ ]*\) | .*/\1/p' "$CASE_RF" | head -n 1; }
+b20_a() { # <driver> — gate-eval PARK: unprotected_branch ⇒ today's words, then ` — <sentence>`; the park's why
+  b20_run gate-eval-unprotected-branch-park "$1" "$(printf '%s\n' "$B20_READY" "expect: park")"
+  local n; n="$(b20_notify)"
+  [ -z "$DRIVE_ERR" ] && [ -n "$B20_S" ] && grep -qF " parked awaiting_merge $B20_PR — gate-eval PARK: unprotected_branch" "$CASE_RF" \
+    || { LEG_MSG="not the gate-eval park: $DRIVE_ERR"; return 1; }
+  [ "$n" = "PR $B20_PR ready to merge — /automate parked awaiting_merge for $(b20_item) — $B20_S" ] \
+    || { LEG_MSG="notify text: '$n'"; return 1; }
+  printf '%s' "$LAST_OUT" | jq -e --arg w "$B20_S" '.do == "park" and .why == $w and .pause_reason == "awaiting_merge"' >/dev/null 2>&1 \
+    || { LEG_MSG="park instruction: ${LAST_OUT:0:240}"; return 1; }
+}
+b20_b() { # <driver> — safe mode, no gate line ⇒ exactly today's text, no why
+  b20_run park-first-ready-park "$1" "$(printf '%s\n' "$B20_READY" "expect: park")"
+  local n; n="$(b20_notify)"
+  [ -z "$DRIVE_ERR" ] && ! grep -q 'gate-eval' "$CASE_RF" || { LEG_MSG="not a no-gate park: $DRIVE_ERR"; return 1; }
+  [ "$n" = "PR $B20_PR ready to merge — /automate parked awaiting_merge for $(b20_item)" ] || { LEG_MSG="notify text: '$n'"; return 1; }
+  printf '%s' "$LAST_OUT" | jq -e '.do == "park" and (has("why") | not)' >/dev/null 2>&1 || { LEG_MSG="park instruction: ${LAST_OUT:0:240}"; return 1; }
+}
+b20_c() { # <driver> — a lane's gate-eval MERGE ⇒ exactly today's merged text, no why
+  b20_run gate-eval-merge "$1" "$(printf '%s\n' "file: \"\$ROOT/.supervisor/lane.json\" '{\"lane\":\"L1\",\"parallel\":1,\"single_lane\":true,\"auto_merge\":true}'" \
+    "call: --non-interactive --result '{\"drain_result\":\"READY\",\"termination_reason\":\"converged\",\"ready_sha\":\"eb0e123e1584184cca438b53ed5145da79825acc\"}'" "expect: park")"
+  local n; n="$(b20_notify)"
+  [ -z "$DRIVE_ERR" ] && grep -q 'gate-eval: MERGE' "$CASE_RF" || { LEG_MSG="not the lane MERGE park: $DRIVE_ERR"; return 1; }
+  [ "$n" = "PR $B20_PR merged by the merge gate — /automate closes the lane out for $(b20_item)" ] || { LEG_MSG="notify text: '$n'"; return 1; }
+  printf '%s' "$LAST_OUT" | jq -e '.do == "park" and (has("why") | not)' >/dev/null 2>&1 || { LEG_MSG="park instruction: ${LAST_OUT:0:240}"; return 1; }
+}
+LEG_MSG=""
+if b20_a "$DRIVER"; then ok "B20a: gate-eval PARK: unprotected_branch ⇒ the awaiting_merge notification keeps today's words and appends the code's plain sentence; the park carries it as why"
+else no "B20a: $LEG_MSG"; fi
+LEG_MSG=""
+if b20_b "$DRIVER"; then ok "B20b: a safe-mode READY park (no gate line) ⇒ exactly today's notification, no why"
+else no "B20b: $LEG_MSG"; fi
+LEG_MSG=""
+if b20_c "$DRIVER"; then ok "B20c: a lane's gate-eval MERGE ⇒ exactly today's merged notification, no why"
+else no "B20c: $LEG_MSG"; fi
+b20_pin() { # <name> <leg fn> <anchor> <replacement> <what>
+  local m; LEG_MSG=""
+  if m="$(build_mutant "b20$1" "$3" "$4")"; then
+    if "$2" "$m"; then no "B20 mutation control ($5): the leg stayed green"
+    else ok "B20 mutation control ($5): the leg fails on the mutant (${LEG_MSG:0:120})"; fi
+  else no "B20 mutation control ($5): mutant not built"; fi
+}
+b20_pin tail b20_a ' for $ITEM$(ns_why_tail "$gl")" ;;' ' for $ITEM" ;;' 'the notify append deleted'
+b20_pin gate b20_a '  [ -n "$wy" ] || case "$(st gate_line)" in "PARK: "*) wy="$(ns_park_why "$(st gate_line)")" ;; esac' '  :' "why's gate-line fallback deleted"
+b20_pin guard b20_b '  case "$1" in "PARK: "*) w="$(ns_park_why "$1")"' '  case "$1" in *) w="$(ns_park_why "$1")"' "the append guard always true"
