@@ -1143,13 +1143,13 @@ leg_prune_live() {
   env TZ=UTC0 LC_ALL=C ps -A -ww -o pid=,ppid=,lstart=,etime=,command= | awk -v p="$p" '$1 != p' > "$snap"
   out="$(LOOMWRIGHT_PROC_PS_SNAPSHOT="$snap" bash "$S" prune 2>/dev/null)"
   check "leg_prune_live a live pid missing from the snapshot is kept on the live re-check" \
-    eval '[ "$out" = "proc-registry: prune — 0 pruned; 1 kept (alive on a live re-check)" ] && [ -n "$(efile "$p")" ] && alive "$p"'
+    eval '[ "$out" = "proc-registry: prune — 0 pruned; 1 kept (not confirmed gone on a live re-check)" ] && [ -n "$(efile "$p")" ] && alive "$p"'
   # a snapshot that misreads a live pid's lstart: the live lstart re-check keeps it
   env TZ=UTC0 LC_ALL=C ps -A -ww -o pid=,ppid=,lstart=,etime=,command= \
     | awk -v p="$p" '$1 == p { $3 = "Mon"; $4 = "Jan"; $5 = "1"; $6 = "00:00:00"; $7 = "2001" } { print }' > "$snap"
   out="$(LOOMWRIGHT_PROC_PS_SNAPSHOT="$snap" bash "$S" prune 2>/dev/null)"
   check "leg_prune_live a live pid whose lstart the snapshot misreads is kept on the live re-check" \
-    eval '[ "$out" = "proc-registry: prune — 0 pruned; 1 kept (alive on a live re-check)" ] && [ -n "$(efile "$p")" ]'
+    eval '[ "$out" = "proc-registry: prune — 0 pruned; 1 kept (not confirmed gone on a live re-check)" ] && [ -n "$(efile "$p")" ]'
   out="$(bash "$S" prune --bogus 2>/dev/null)"; rc=$?
   check "leg_prune_live an unknown argument is a usage error (exit 2)" eq "$rc|$out" "2|"
   leg_end

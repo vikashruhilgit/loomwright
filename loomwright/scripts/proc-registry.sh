@@ -128,14 +128,19 @@
 #       overdue, orphaned or running entry, nor a `finished` one whose pid still has its lstart (a
 #       changed command line, an unreadable or malformed entry: those wait for `reap`). It reads every
 #       entry (BULK PASS), THEN takes ONE snapshot, so an entry written after the snapshot is never
-#       read; a live snapshot that lacks this very process is broken and prunes nothing. An entry is a
+#       read; a live snapshot that lacks this very process is broken and prunes nothing (that check is
+#       skipped when LOOMWRIGHT_PROC_PS_SNAPSHOT supplies the snapshot — one taken by another process
+#       never holds this one — so a caller passing that file vouches that it is current; no in-tree
+#       caller passes one to prune, and the live re-check below still guards each deletion). An entry is a
 #       candidate when its pid is not in the snapshot (`pid gone`) or has another lstart there (`lstart
 #       differs (pid recycled)`), and each candidate is re-checked LIVE before its file goes: `pid gone`
 #       only while `kill -0 <pid>` fails, `lstart differs` only while a live `ps -o lstart=` still
-#       differs from the entry's pid_start; one that fails the re-check is kept. Every pruned entry
+#       differs from the entry's pid_start; one that fails the re-check (the pid answers `kill -0`, or
+#       its live lstart is now equal or unreadable) is kept: the re-check did not confirm it gone, which
+#       is not proof it is alive. Every pruned entry
 #       appends one reap.log line (`… class=finished  pruned (no signal; auto-prune)  <why>`), in ONE
 #       append and ONE trim to the last 1000 lines. Prints one `proc-registry: prune — <n> pruned[; <k>
-#       kept (alive on a live re-check)]` line (`would be pruned` and one `would prune …` row per entry
+#       kept (not confirmed gone on a live re-check)]` line (`would be pruned` and one `would prune …` row per entry
 #       under --dry-run, which writes nothing), or `proc-registry: prune — unavailable[ (<why>)]`.
 #       Exits 0; an unknown argument exits 2.
 #   stop-unregistered --pid <p> --start <lstart> --hash <cmd_hash> [--apply]
@@ -1086,7 +1091,7 @@ cmd_prune() {
   # 3. ONE rm for every pruned file, then ONE reap.log append + trim
   [ -z "$gone" ] || printf '%s' "$gone" | tr '\n' '\000' | xargs -0 rm -f 2>/dev/null
   [ "$dry" = 1 ] || [ -z "$logs" ] || printf '%s' "$logs" | _pr_log_many
-  printf 'proc-registry: prune — %s %s%s\n' "$n" "$([ "$dry" = 1 ] && echo 'would be pruned' || echo pruned)" "$([ "$kept" -gt 0 ] && printf '; %s kept (alive on a live re-check)' "$kept")"
+  printf 'proc-registry: prune — %s %s%s\n' "$n" "$([ "$dry" = 1 ] && echo 'would be pruned' || echo pruned)" "$([ "$kept" -gt 0 ] && printf '; %s kept (not confirmed gone on a live re-check)' "$kept")"
   return 0
 }
 
