@@ -1,6 +1,7 @@
 # Selvedge setup scout learns the app and asks only what it can't find
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1222
 
 **As a** developer adding Selvedge to any web app, and coming back to it months later,
 **I want** one command that looks through my repo and my running app, works out the settings Selvedge needs, and asks me only what it could not find out, in plain words with a suggested answer,
@@ -89,3 +90,9 @@ selvedge/tests/fixtures/app-server.mjs
 selvedge/CHANGELOG.md
 selvedge/.claude-plugin/plugin.json
 .claude-plugin/marketplace.json
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-17T10:14:37Z
+- **Brief:** .supervisor/jobs/done/2026-12-17-selvedge-setup-scout.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1222
