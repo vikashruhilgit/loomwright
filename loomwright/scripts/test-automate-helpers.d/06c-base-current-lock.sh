@@ -143,7 +143,9 @@ fi
 mkdir -p "$WD/nopy"
 ( IFS=:; for d in $PATH; do [ -d "$d" ] || continue
     for t in "$d"/*; do n="${t##*/}"; case "$n" in python3*) continue ;; esac
-      [ -x "$t" ] && [ ! -e "$WD/nopy/$n" ] && ln -s "$t" "$WD/nopy/$n" 2>/dev/null; done; done ) || true
+      [ -x "$t" ] && [ ! -e "$WD/nopy/$n" ] && ln -s "$t" "$WD/nopy/$n" 2>/dev/null
+    done
+  done ) || true
 reset_live; rm -f "$GH_STUB_DIR/merge.log"; printf '%s' "$(pass_ctx)" > "$WD/ctx.json"
 if PATH="$BIN:$WD/nopy" command -v python3 >/dev/null 2>&1; then
   no "W9 precondition: python3 still resolves on the filtered PATH"
