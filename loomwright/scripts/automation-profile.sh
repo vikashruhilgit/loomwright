@@ -30,6 +30,7 @@
 #   required_checks    JSON array of check names               [[]]   (stored, not yet read)
 #   auto_gates         true | false                            [true] (stored, not yet read)
 #   wave               on | off                                [on]
+#   ci_gate            auto | local | affected                 [auto]
 #   A check name is a string with a non-space character and no control character. The three
 #   "not yet read" keys are stored and reported; the drain, the gate and gate-auto.sh still read
 #   .supervisor/config.json for them. `coordinator_model` and `cheap` are per-run choices, not keys.
@@ -37,6 +38,11 @@
 #   wave PR per wave (wave-build) and writes nothing; `off` is recorded on the parent's `## Run Config` as
 #   `- wave_mode: off (source: profile)` and parks each lane on its own PR (skills/automate-loop/lanes.md
 #   "Per-PR mode"). A run already started keeps its mode: no `wave_mode` line means wave mode.
+#   `ci_gate` is which check is the ONE source of truth for a head a wave-build made (rolling-pool plan item 5,
+#   "check once": a wave's merged tree was tested by the full local `scripts/ci-local.sh` — 35–93 min a try on
+#   run automate-2026-12-09-005520 — and then again by GitHub CI on the wave PR). Read per wave-build through
+#   `ci-gate` below: `auto` ⇒ GitHub's required checks when the base has any, else the full local run;
+#   `local` ⇒ always the full local run; `affected` ⇒ always `scripts/ci-local.sh --affected`.
 #
 # SUBCOMMANDS
 #   get <repo_root> [<key> [--value]]
@@ -96,6 +102,21 @@
 #       The profile's own `required_checks` NEVER counts (stored, not yet read). The protection read
 #       is drain-gh-read.sh `required-checks` (classic ∪ rulesets), with LOOMWRIGHT_GH_BIN as the gh
 #       binary seam; the base is resolve-base-branch.sh's answer. --offline makes no network read.
+#   ci-gate <repo_root> [--base <branch>]
+#       Which check is the ONE source of truth for a head wave-build made (the `ci_gate` key). ONE stdout
+#       line, exit 0 (2 on a usage error):
+#         ci_gate github — <why>     the base requires status checks: GitHub CI on the wave PR is the gate,
+#                                    and only the cheap local checks run (`scripts/ci-local.sh --early`)
+#         ci_gate local — <why>      the full local CI runs (`scripts/ci-local.sh`)
+#         ci_gate affected — <why>   the owner chose `scripts/ci-local.sh --affected`
+#       `local` / `affected` from the profile ⇒ that line, no network read. `auto` (the default, and what a
+#       profile advisory reads as) ⇒ drain-gh-read.sh `required-checks` (classic ∪ rulesets) for <base>
+#       (default: resolve-base-branch.sh): one or more required contexts ⇒ github, the line naming them;
+#       an empty list, no protection, a non-github.com origin, no gh, an unresolved base or ANY failed read ⇒
+#       local, the line naming why. FAIL TOWARD THE FULL GATE: doubt never reads github, and a caller reads
+#       an empty or unparseable answer as local. Honest limit: it reads what the base REQUIRES, not whether
+#       the PR's CI will run every gate the local suite has (on this repo the required `ci` job is the full
+#       suite plus the static gates, .github/workflows/ci.yml).
 #
 # Portability: bash 3.2 / BSD userland. jq is probed functionally (absent or broken ⇒ get/warn read
 # defaults with an advisory, set refuses). Siblings are loaded from this script's own directory.
@@ -104,20 +125,20 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ME="automation-profile"
-AP_KEYS="merge after_merge cleanup required_reviews trust_unprotected ignore_checks required_checks auto_gates wave"
+AP_KEYS="merge after_merge cleanup required_reviews trust_unprotected ignore_checks required_checks auto_gates wave ci_gate"
 AP_NOTE='(not yet read: the drain, gate and gate-auto read .supervisor/config.json for this key)'
 AP_LOCK=""
 TAB="$(printf '\t')"
 
 usage_die() {
   printf '%s: usage error: %s\n' "$ME" "$1" >&2
-  printf '%s: usage: automation-profile.sh get <repo_root> [<key> [--value]] | get --json [<repo_root>] | set <repo_root> <key>=<value>... --by setup|studio|owner | set --key <key> --value <value>... --by setup|studio|owner | warn <repo_root> [--offline]\n' "$ME" >&2
+  printf '%s: usage: automation-profile.sh get <repo_root> [<key> [--value]] | get --json [<repo_root>] | set <repo_root> <key>=<value>... --by setup|studio|owner | set --key <key> --value <value>... --by setup|studio|owner | warn <repo_root> [--offline] | ci-gate <repo_root> [--base <branch>]\n' "$ME" >&2
   exit 2
 }
 
 # The value rules, once, in jq — `get` validates a stored entry and `set` a new value with them.
 AP_JQ_DEFS='
-def ap_keys: ["merge","after_merge","cleanup","required_reviews","trust_unprotected","ignore_checks","required_checks","auto_gates","wave"];
+def ap_keys: ["merge","after_merge","cleanup","required_reviews","trust_unprotected","ignore_checks","required_checks","auto_gates","wave","ci_gate"];
 def ap_is_key($k): ap_keys | any(. == $k);
 def ap_name_ok: type == "string" and test("\\S") and (explode | any(.[]; . < 32 or . == 127) | not);
 def ap_valid($k):
@@ -125,6 +146,7 @@ def ap_valid($k):
   elif $k == "after_merge" then . == "stop" or . == "continue"
   elif $k == "cleanup" then . == "ask" or . == "auto"
   elif $k == "wave" then . == "on" or . == "off"
+  elif $k == "ci_gate" then . == "auto" or . == "local" or . == "affected"
   elif $k == "required_reviews" then type == "number" and . == floor and . >= 0 and . <= 999
   elif $k == "trust_unprotected" or $k == "auto_gates" then type == "boolean"
   elif $k == "ignore_checks" or $k == "required_checks" then type == "array" and all(.[]; ap_name_ok)
@@ -151,6 +173,7 @@ ap_default() {
     ignore_checks|required_checks) printf '[]' ;;
     auto_gates) printf 'true' ;;
     wave) printf 'on' ;;
+    ci_gate) printf 'auto' ;;
   esac
 }
 
@@ -327,7 +350,7 @@ ap_unlock() { [ -z "$AP_LOCK" ] || rm -f "$AP_LOCK" 2>/dev/null; AP_LOCK=""; }
 ap_value_json() {
   local k="$1" raw="$2" j
   case "$k" in
-    merge|after_merge|cleanup|wave) j="$(jq -cn --arg v "$raw" '$v')" || return 1 ;;
+    merge|after_merge|cleanup|wave|ci_gate) j="$(jq -cn --arg v "$raw" '$v')" || return 1 ;;
     required_reviews) [[ "$raw" =~ ^(0|[1-9][0-9]{0,2})$ ]] || return 1; j="$raw" ;;
     trust_unprotected|auto_gates) case "$raw" in true|false) j="$raw" ;; *) return 1 ;; esac ;;
     ignore_checks|required_checks)
@@ -446,6 +469,7 @@ ap_value_rule() {
     after_merge) printf 'stop|continue' ;;
     cleanup) printf 'ask|auto' ;;
     wave) printf 'on|off' ;;
+    ci_gate) printf 'auto|local|affected' ;;
     required_reviews) printf 'an integer 0..999' ;;
     trust_unprotected|auto_gates) printf 'true|false' ;;
     ignore_checks|required_checks) printf 'a JSON array of check names, e.g. ["ci"]' ;;
@@ -536,12 +560,58 @@ cmd_warn() {
   return 0
 }
 
+# cmd_ci_gate <repo_root> [--base <branch>] — see `ci-gate` in the header.
+cmd_ci_gate() {
+  local root="" base="" vs v src gh rd errf err rc=0 list n
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --base) [ "$#" -ge 2 ] && [ -n "$2" ] || usage_die "--base needs a branch name"; base="$2"; shift 2 ;;
+      -*) usage_die "unknown argument: $(one_line "$1")" ;;
+      *) [ -z "$root" ] || usage_die "ci-gate takes one repo root"; root="$1"; shift ;;
+    esac
+  done
+  [ -n "$root" ] || usage_die "ci-gate needs a repo root"
+  ap_resolve "$root"
+  vs="$(ap_value ci_gate)"; v="${vs%"$TAB"*}"; src="${vs##*"$TAB"}"
+  case "$v" in
+    local) printf 'ci_gate local — ci_gate: local (source: %s); the full local CI is the gate\n' "$src"; return 0 ;;
+    affected) printf 'ci_gate affected — ci_gate: affected (source: %s); the tests the change touches run locally (scripts/ci-local.sh --affected)\n' "$src"; return 0 ;;
+  esac
+  local pre="ci_gate local — ci_gate: auto (source: $src)"
+  [ -z "$AP_ADVISORY" ] || pre="$pre, profile advisory ($(one_line "${AP_ADVISORY%% —*}"))"
+  if ! ap_slug_ok "$AP_SLUG" || ! origin_is_github "$root"; then
+    printf '%s; origin is not a github.com repo, so no required check was read; the full local CI is the gate\n' "$pre"; return 0
+  fi
+  gh="${LOOMWRIGHT_GH_BIN:-gh}"
+  command -v "$gh" >/dev/null 2>&1 || { printf '%s; no gh to read the base branch protection with; the full local CI is the gate\n' "$pre"; return 0; }
+  [ -n "$base" ] || base="$(bash "$HERE/resolve-base-branch.sh" --repo "$root" 2>/dev/null </dev/null)" || base=""
+  [ -n "$base" ] || { printf '%s; the base branch did not resolve (/setup base-branch); the full local CI is the gate\n' "$pre"; return 0; }
+  errf="$(mktemp 2>/dev/null)" || { printf '%s; mktemp failed; the full local CI is the gate\n' "$pre"; return 0; }
+  rd="$(GH="$gh" bash "$HERE/drain-gh-read.sh" required-checks "$AP_SLUG" "$base" --jq '(.contexts // []) | map(select(type == "string" and test("\\S"))) | unique | join(", ")' </dev/null 2>"$errf")" || rc=$?
+  err="$(cat "$errf" 2>/dev/null)"; rm -f "$errf"
+  if [ "$rc" -ne 0 ]; then
+    case "$rd $err" in
+      *"Branch not protected"*|*"Required status checks not enabled"*)
+        printf '%s; %s requires no status checks, so GitHub CI does not gate its merges; the full local CI is the gate\n' "$pre" "$base" ;;
+      *) printf '%s; the required checks of %s could not be read (%s); the full local CI is the gate\n' "$pre" "$base" "$(one_line "$(printf '%s\n' "${err:-$rd}" | sed '/^$/d' | head -n 1)")" ;;
+    esac
+    return 0
+  fi
+  list="$(printf '%s' "$rd" | head -n 1)"
+  if [ -z "$list" ]; then
+    printf '%s; %s requires no status checks, so GitHub CI does not gate its merges; the full local CI is the gate\n' "$pre" "$base"; return 0
+  fi
+  n="$(printf '%s' "$list" | awk -F', ' '{ print NF }')"
+  printf 'ci_gate github — ci_gate: auto (source: %s); %s requires %s check(s) (%s), so the PR'"'"'s GitHub CI is the gate; only the cheap local checks run (scripts/ci-local.sh --early)\n' "$src" "$base" "$n" "$(one_line "$list")"
+}
+
 SUBCMD="${1:-}"
 [ $# -gt 0 ] && shift
 case "$SUBCMD" in
   get) cmd_get "$@" ;;
   set) cmd_set "$@" ;;
   warn) cmd_warn "$@" ;;
+  ci-gate) cmd_ci_gate "$@" ;;
   -h|--help) sed -n '2,/^$/{s/^# \{0,1\}//;p;}' "$0"; exit 0 ;;
   '') usage_die "missing subcommand" ;;
   *) usage_die "unknown subcommand: $(one_line "$SUBCMD")" ;;

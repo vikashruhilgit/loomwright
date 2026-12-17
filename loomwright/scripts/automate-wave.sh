@@ -87,8 +87,18 @@
 #                (`wave-build: resolved — <files> merging <L> (PR #n), integrated from the conflict pack`), the pack
 #                removed, and steps 6–13 continue as on a first build; the PR body and the record line name the
 #                integrated files (`integrated <files> (<L>)`). An already-open wave PR still reads `done` first.
-#   7. ci        `bash scripts/ci-local.sh` in the worktree when it has one (log under <tmp>/); non-zero,
-#                or a worktree the run left dirty ⇒ STOPPED. Absent ⇒ `ci — skipped (…)`.
+#   7. ci        ONE source of truth for this head (rolling-pool item 5, "check once"), read from the per-repo
+#                `ci_gate` key by `automation-profile.sh ci-gate` and printed as one `ci gate — <line>`:
+#                github (auto, and the base requires status checks) ⇒ only the cheap checks run here,
+#                `bash scripts/ci-local.sh --early` (the static gates, the loop-inventory and id-registry
+#                checks — the early set), and the wave PR's required checks are the gate for the full suite;
+#                local (the owner's choice, or auto when the base requires no check or its protection is
+#                unreadable — every doubt) ⇒ the full `bash scripts/ci-local.sh`; affected ⇒ `--affected`.
+#                Why: on run automate-2026-12-09-005520 every wave's merged tree ran the full local suite
+#                (35–93 min a try, 16 tries in 7 waves) and then GitHub CI ran it again on the wave PR (16–21
+#                min). A project script that refuses the flag (exit 2) gets the full run instead, said in a
+#                line. Log under <tmp>/; non-zero, or a worktree the run left dirty ⇒ STOPPED. Absent ⇒
+#                `ci — skipped (…)`. The record and the PR body say which gate ran — never a bare skip.
 #   8. release   `bash scripts/bump-version.sh` when the worktree has it (it writes, never commits), then
 #                `git add -A` + ONE commit `chore(release): v<version> — fold wave <k> fragments (<ids>)`
 #                — the LAST commit. Failure ⇒ STOPPED. Absent ⇒ `release — skipped (…)`.
@@ -99,7 +109,8 @@
 #                <k>: `## Current`'s `- wave:` number unless a `wave built:` line already claims it for other lanes,
 #                then the highest built + 1 (_wb_real_wave); the release commit and the PR body print the same <k>.
 #  11. record    ONE parent `## Progress` line via `automate-helpers.sh progress-append`:
-#                `<ts> wave built: <wave-branch> — PR <url> (lanes: L1 PR #n, …; ci pass|skipped; release v<x>|skipped;
+#                `<ts> wave built: <wave-branch> — PR <url> (lanes: L1 PR #n, …; ci pass|cheap pass, required checks
+#                gate|affected pass|skipped; release v<x>|skipped;
 #                overlap none|<n> file(s) changed by 2+ lanes)`.
 #  12. cleanup   the temporary worktree is removed (the branch stays: it is pushed); last line
 #                `wave-build: opened — <url>` (+ ` (overlap: <n> file(s) …)` when step 4b found shared files).
@@ -123,7 +134,8 @@
 # only when the wave PR is merged with a merge commit (their heads are then ancestors of the base).
 #
 # Test seams: LOOMWRIGHT_GH_BIN, LOOMWRIGHT_LANES_HELPERS (the progress-append / reconcile-item
-# dispatcher), LOOMWRIGHT_WAVE_LOCK_WAIT_S. bash 3.2 / BSD-userland safe.
+# dispatcher), LOOMWRIGHT_WAVE_LOCK_WAIT_S, LOOMWRIGHT_WAVE_CI_GATE (step 7's ci-gate reader; the real one is
+# automation-profile.sh, tested on its own in test-automation-profile.sh). bash 3.2 / BSD-userland safe.
 set -uo pipefail
 
 WAVE_SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
@@ -526,6 +538,22 @@ _wb_fresh_branch() {
   printf '%s-r%s' "$stem" "$i"
 }
 
+# _wb_ci_gate <primary> <base> — step 7's one reading of ci_gate (automation-profile.sh `ci-gate`): sets
+# WB_CIG_MODE (github | local | affected) and WB_CIG_LINE (the reader's line minus its `ci_gate ` prefix).
+# The reader is fail-SAFE (exit 0, one line) and this is a correctness gate, so an empty, failed or unknown
+# answer reads `local`: doubt runs the full local CI, never the cheap set alone.
+_wb_ci_gate() {
+  local out
+  out="$(bash "${LOOMWRIGHT_WAVE_CI_GATE:-$(dirname "$WAVE_SELF")/automation-profile.sh}" ci-gate "$1" --base "$2" 2>/dev/null </dev/null | head -n 1)"
+  case "$out" in
+    "ci_gate github — "*) WB_CIG_MODE=github ;;
+    "ci_gate affected — "*) WB_CIG_MODE=affected ;;
+    "ci_gate local — "*) WB_CIG_MODE=local ;;
+    *) WB_CIG_MODE=local; out="ci_gate local — the ci_gate reading was empty or unreadable ($(printf '%s' "$out" | tr '\000-\037' '?' | cut -c1-80)); the full local CI is the gate" ;;
+  esac
+  WB_CIG_LINE="${out#ci_gate }"
+}
+
 wave_build() {
   local rf="" wb="" resolved=0
   trap _wb_on_exit EXIT
@@ -779,13 +807,26 @@ EOF
   # the title's ids and number (one place: the release commit, the title and the body all print them)
   ids="$(printf '%s' "$witems" | _wb_ids)"
   k="$(_wb_real_wave "$WV_RF" "$k" "$wlanes")"
-  # 7. local CI, in the worktree
-  local ci=skipped civ="" dirty
+  # 7. CI — ONE source of truth for this head (ci_gate; header step 7), in the worktree
+  local ci=skipped civ="" cig cigm flag dirty
   if [ -f "$wt/scripts/ci-local.sh" ]; then
-    (cd "$wt" && bash scripts/ci-local.sh) > "$tmp/ci-local.log" 2>&1 </dev/null; rc=$?
-    civ="$(grep '^ci-local: ' "$tmp/ci-local.log" 2>/dev/null | tail -1 | cut -c1-200)"
-    [ "$rc" = 0 ] || _wb_stop @ci_failed "local CI failed (exit $rc${civ:+: $civ}) — log $tmp/ci-local.log; nothing pushed; worktree kept at $wt"
-    ci=pass; _wb "ci — pass${civ:+ ($civ)}"
+    _wb_ci_gate "$primary" "$base"; cigm="$WB_CIG_MODE"; cig="$WB_CIG_LINE"
+    _wb "ci gate — $cig"
+    case "$cigm" in github) flag=--early ;; affected) flag=--affected ;; *) flag="" ;; esac
+    (cd "$wt" && bash scripts/ci-local.sh $flag) > "$tmp/ci-local.log" 2>&1 </dev/null; rc=$?
+    if [ "$rc" = 2 ] && [ -n "$flag" ]; then
+      # the project's ci-local.sh refused the flag (a usage error): never a skipped gate — the full run instead
+      _wb "ci gate — this project's scripts/ci-local.sh refused $flag (exit 2: $(grep . "$tmp/ci-local.log" 2>/dev/null | tail -1 | cut -c1-160)); running the full local CI instead"
+      cigm=local; flag=""
+      (cd "$wt" && bash scripts/ci-local.sh) > "$tmp/ci-local.log" 2>&1 </dev/null; rc=$?
+    fi
+    civ="$(grep '^ci-local' "$tmp/ci-local.log" 2>/dev/null | grep -E '^ci-local( --[a-z]+)?: (PASS|FAIL)' | tail -1 | cut -c1-200)"
+    [ "$rc" = 0 ] || _wb_stop @ci_failed "local CI${flag:+ ($flag)} failed (exit $rc${civ:+: $civ}) — log $tmp/ci-local.log; nothing pushed; worktree kept at $wt"
+    case "$cigm" in
+      github) ci="cheap pass, required checks gate"; _wb "ci — cheap checks pass${civ:+ ($civ)}; the full suite was NOT run locally: the wave PR's required checks are the gate" ;;
+      affected) ci="affected pass"; _wb "ci — affected pass${civ:+ ($civ)}; the full suite runs only in the wave PR's CI" ;;
+      *) ci=pass; _wb "ci — pass${civ:+ ($civ)}" ;;
+    esac
   else
     _wb "ci — skipped (no scripts/ci-local.sh; the wave PR's CI is the gate)"
   fi
@@ -826,7 +867,12 @@ $(printf '%s\n' "$WO_LINES" | sed -n 's/^overlap — \(.*\) changed by \(.*\)$/-
 "
   fi
   title="$(_wb_title "$k" "$parent" "$ids")"
-  if [ "$ci" = pass ]; then cil="pass${civ:+ (\`$civ\`)}"; else cil="skipped (no \`scripts/ci-local.sh\`; this PR's CI is the gate)"; fi
+  case "$ci" in
+    pass) cil="pass${civ:+ (\`$civ\`)}" ;;
+    cheap*) cil="the cheap checks only (\`scripts/ci-local.sh --early\`${civ:+: \`$civ\`}) — the full suite was not run locally, because this PR's required checks are the gate (\`$cig\`). Merge only once they are green" ;;
+    affected*) cil="the tests the change touches only (\`scripts/ci-local.sh --affected\`${civ:+: \`$civ\`}) — the full suite runs only in this PR's CI (\`$cig\`)" ;;
+    *) cil="skipped (no \`scripts/ci-local.sh\`; this PR's CI is the gate)" ;;
+  esac
   if [ -n "$rsha" ]; then rel="\`${rsha:0:12}\` — v$ver (\`scripts/bump-version.sh\`), the last commit"; else rel="skipped (no \`scripts/bump-version.sh\`; run this project's release step on this branch before merging)"; fi
   body="Wave $k of \`/automate\` run \`$parent\`, built by \`wave-build\` (\`scripts/automate-wave.sh\`): each lane PR's exact head merged \`--no-ff\` in planner order onto \`origin/$base\`.
 
