@@ -64,6 +64,19 @@ check "SQ3c … and the inbox no longer lists the lane" "$(sq_inbox)" "[]"
 out="$(sq_ans '{"answers":{"0":"Extend Touches"}}' --owner-command "$OWN")"; rc=$?
 check "SQ3d answering again (no longer held) ⇒ refused exit 1" "$rc|$(printf '%s\n' "$out" | grep -c 'refused' | tr -d ' ')" "1|1"
 
+# SQ3m — a host's agent answering for the owner (Studio's Manager in auto mode, live run automate-2026-12-09-005520
+# L20/L21/L22, 2026-12-16) is recorded as ITS answer, never "owner answered": the Manager later cited those lines back
+# as the owner's own precedent. --via names the client; --answered-by names who chose.
+sq_fx_widen
+sq_before="$(cksum < "$sq_lrf")$(cksum < "$SGRF")"
+out="$(sq_env bash "$S" lane-answer "$SGL/L2" scope_hold --answer "Extend Touches" --owner-command "$OWN" --via studio-manager --answered-by 'manager; rm' </dev/null 2>&1)"; rc=$?
+check "SQ3m an answerer outside the allowed characters ⇒ refused exit 1, nothing written (never recorded as the owner)" \
+  "$rc|$(cksum < "$sq_lrf")$(cksum < "$SGRF")" "1|$sq_before"
+out="$(sq_env bash "$S" lane-answer "$SGL/L2" scope_hold --answer "Extend Touches" --owner-command "$OWN" --via studio-manager --answered-by "manager, auto mode" </dev/null 2>&1)"; rc=$?
+check "SQ3m2 --answered-by manager ⇒ decided as before (exit 0, released)" "$rc|$(grep -c ' scope re-gate released (continue)$' "$sq_lrf" | tr -d ' ')" "0|1"
+has "SQ3m3 the parent run file names the answerer and the client" "$(cat "$SGRF")" "scope re-gate: L2 answered LP-SCOPE: Extend Touches (by manager, auto mode, via studio-manager)"
+check "SQ3m4 … and no line reads it as the owner's" "$(grep -c 'owner answered LP-SCOPE: Extend Touches (via studio-manager)' "$SGRF" | tr -d ' ')" "0"
+
 # SQ4 — Stop ⇒ drop --gate LP-SCOPE: the lane leaves, its Queue row is checked off # skipped:
 sq_fx_widen
 out="$(sq_ans '{"answers":{"0":"Stop"}}' --owner-command "$OWN")"; rc=$?

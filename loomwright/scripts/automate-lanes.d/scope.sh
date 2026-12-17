@@ -755,21 +755,33 @@ _lanes_scope_inbox_rows() {
   done
 }
 
-# lane-answer <lane_dir> scope_hold --owner-command '<cmd>' [--via <client>] [--without-gate-optout] [--answer <label> [--note-file <path>] | --answers-file <path>]
+# lane-answer <lane_dir> scope_hold --owner-command '<cmd>' [--via <client>] [--answered-by <who>] [--without-gate-optout] [--answer <label> [--note-file <path>] | --answers-file <path>]
 #   (no flag: stdin {"answers": {"0": "<label>"}}; the answer is read once by relay.sh _lanes_answer_input; a note is
 #   accepted and reported "note not delivered": a scope decision carries no note)
-# _lanes_scope_answer <owner_cmd> <via> — the owner's answer to a held lane's scope question (the `scope_hold` inbox
-# row), from the coordinator or a host: re-runs the check, rebuilds the SAME question (_lanes_sg_question), accepts only
-# one of its labels, records `scope re-gate: <lane> owner answered <gate>: <label> (via <client>)` on the parent run
-# file and applies the matching `lane-scope-decide` (its own refusals, writes and relaunch unchanged; its exit code is
+# _lanes_scope_answer <owner_cmd> <via> [<answered_by>] — the answer to a held lane's scope question (the `scope_hold`
+# inbox row), from the coordinator or a host: re-runs the check, rebuilds the SAME question (_lanes_sg_question), accepts
+# only one of its labels, records `scope re-gate: <lane> owner answered <gate>: <label> (via <client>)` on the parent run
+# file — or, when the host says someone else chose it (`--answered-by`, e.g. `manager, auto mode` for a host's agent
+# answering for the owner), `scope re-gate: <lane> answered <gate>: <label> (by <who>, via <client>)`, so a later reader
+# (the owner, or that agent citing precedent) never takes an agent's choice for the owner's ruling. `--via` names the
+# client only and never the chooser: a host that sends one client word for both is still told apart by `--answered-by`.
+# An answerer that is not `owner` and not 1–48 of [A-Za-z0-9 _.,-] is refused (exit 1, nothing written): never recorded
+# as the owner's — and and applies the matching `lane-scope-decide` (its own refusals, writes and relaunch unchanged; its exit code is
 # returned). Refused, exit 1, nothing written: no held lane, a serialized lane (it waits — nothing to answer), a clear
 # hold with no widening (no owner decision), an answer that is not one of the labels. No owner command ⇒ `BLOCKED`,
 # exit 3. A note is not carried: the decision has no lane session to hand it to.
 _lanes_scope_answer() {
-  local owner="$1" via="$2" in row d w k qf out lab m dec after gate gates g tab
+  local owner="$1" via="$2" by="${3:-owner}" who in row d w k qf out lab m dec after gate gates g tab
   local -a ga=()
   tab="$(printf '\t')"
   case "$via" in ''|*[!A-Za-z0-9_.-]*) via=cli ;; esac
+  case "$by" in
+    owner) who="owner answered" ;;
+    [A-Za-z0-9]*) case "$by" in *[!A-Za-z0-9\ _.,-]*) die "lane-answer: refused — --answered-by '$by': use owner, or 1-48 of letters, digits, space and _.,-" ;; esac
+      [ "${#by}" -le 48 ] || die "lane-answer: refused — --answered-by is longer than 48 characters"
+      who="answered" ;;
+    *) die "lane-answer: refused — --answered-by '$by': use owner, or 1-48 of letters, digits, space and _.,-" ;;
+  esac
   in="$LN_ANSWER_IN"
   jq -e 'type == "object"' >/dev/null 2>&1 <<<"$in" || die "lane-answer: refused — answers are not a JSON object"
   row="$(_lanes_scope_held "$LN_TABLE" | awk -F'\t' -v l="$LN_LANE" '$1 == l')"
@@ -790,7 +802,8 @@ _lanes_scope_answer() {
   for g in $gates; do ga+=(--gate "$g"); done
   [ -n "$owner" ] || { echo "lane-answer: BLOCKED — $LN_LANE — no owner-invoked command — need the owner"; return 3; }
   [ -z "$(jq -r '.note // empty' <<<"$in" 2>/dev/null)" ] || echo "lane-answer: note not delivered — a scope decision has no lane session to carry it"
-  _lanes_sg_parent "$LN_LANE owner answered $gate: $lab (via $via)" \
+  if [ "$by" = owner ]; then _lanes_sg_parent "$LN_LANE $who $gate: $lab (via $via)"
+  else _lanes_sg_parent "$LN_LANE $who $gate: $lab (by $by, via $via)"; fi \
     || echo "lane-answer: WARNING — the parent ## Progress line could not be appended" >&2
   echo "lane-answer: $LN_LANE $gate — $lab ⇒ lane-scope-decide $dec${after:+ --after $after}" | sed 's/ --after -$//'
   if [ "$after" = - ]; then lanes_scope_decide "$LN_DIR" "$dec" "${ga[@]}" --owner-command "$owner"
