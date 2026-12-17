@@ -156,6 +156,10 @@ CI2="$T/ci2"; mkdir -p "$CI2"
 printf 'ci-local: log x\nci-local: head bbbbsha feature/pa24\nci-local --affected: PASS after 351s — 25 of 157\naffected-only — not a CI result; GitHub CI runs the full suite on the PR\n' > "$CI2/cccctree-base-Darwin-20261009T101047Z-4-affected.log"
 OUT="$(bash "$PT" --run "$RUNF" --logs-dir "$FX/session-logs" --ci-runs "$CI2" --trees "$T/trees" 2>/dev/null)"
 [ "$(q '.ci_runs[0]|"\(.wall_seconds) \(.verdict)"')" = "351 PASS" ] && ok "an --affected log (advisory line after the verdict) reads PASS 351 s, attributed by its HEAD line" || no "affected log: $(q '.ci_runs')"
+CI3="$T/ci3"; mkdir -p "$CI3"
+printf 'ci-local: log x\nci-local: head bbbbsha wave/r-w1\nci-local --early: PASS after 42s — 22 of the full run'"'"'s 271 entries\naffected-only — not a CI result; GitHub CI runs the full suite on the PR\n' > "$CI3/cccctree-base-Darwin-20261009T101047Z-5-affected.log"
+OUT="$(bash "$PT" --run "$RUNF" --logs-dir "$FX/session-logs" --ci-runs "$CI3" --trees "$T/trees" 2>/dev/null)"
+[ "$(q '.ci_runs[0]|"\(.wall_seconds) \(.verdict)"')" = "42 PASS" ] && ok "an --early log (wave-build ci_gate github) reads PASS 42 s, not INCOMPLETE" || no "early log: $(q '.ci_runs')"
 
 echo "== F. fail-SAFE =="
 OUT="$(bash "$PT" --run "$T/does-not-exist.md" 2>/dev/null)"; rc=$?
