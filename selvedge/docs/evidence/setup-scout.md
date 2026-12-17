@@ -35,8 +35,10 @@ fenced output in this file, then add the `Verdict:` line the requirement's Valid
 ## The run recorded here
 
 - Recorded 2026-12-17, macOS, Node v24.11.1, Playwright 1.65.1 (`SELVEDGE_PLAYWRIGHT_MODULE`
-  pointed at the selvedge test cache, `${TMPDIR}selvedge-test-pw`), from the working tree on top of
-  base `569c5701` (the change under review, uncommitted at the time).
+  pointed at the selvedge test cache, `${TMPDIR}selvedge-test-pw`), from a clean checkout of
+  commit `4f4c53da` on the change's branch. This is a second recording: the first was made before
+  that commit reworded one line of the output (the `data_disposable` question's `found:` line in
+  part 3), so the whole script was run again and every transcript below is from that one run.
 - The app: `selvedge sample-app --port 4395` in the background. No health route answers by
   default; the first line of part 1 switches one on at `/health`.
 - The repo: a fresh git repo in a temp folder holding `package.json` (its `scripts.dev` is
@@ -76,16 +78,16 @@ ok
 $ selvedge setup scan
 {
   "schema_version": 1,
-  "session": "/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.TqiEbY",
-  "root": "/private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.TPYgHg/repo-4395",
-  "scanned_at": "2026-12-17T01:51:37.981Z",
+  "session": "/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.NrjLRd",
+  "root": "/private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.hm1uEp/repo-4395",
+  "scanned_at": "2026-12-17T05:37:56.476Z",
   "config": {
     "state": "absent",
     "sha256": null,
     "values": null,
     "raw": null,
     "reason": null,
-    "evidence": "no selvedge.json at /private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.TPYgHg/repo-4395"
+    "evidence": "no selvedge.json at /private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.hm1uEp/repo-4395"
   },
   "port": {
     "value": 4395,
@@ -139,10 +141,10 @@ $ selvedge setup scan
   },
   "not_checked": []
 }
-selvedge setup: session /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.TqiEbY
+selvedge setup: session /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.NrjLRd
 [exit 0]
 
-$ selvedge setup snapshot http://localhost:4395/ --session /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.TqiEbY
+$ selvedge setup snapshot http://localhost:4395/ --session /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.NrjLRd
 {
   "schema_version": 1,
   "url": "http://localhost:4395/",
@@ -154,7 +156,7 @@ $ selvedge setup snapshot http://localhost:4395/ --session /var/folders/jh/sbkxj
 selvedge snapshot: playwright 1.65.1 from SELVEDGE_PLAYWRIGHT_MODULE (/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-test-pw/node_modules/playwright/index.mjs)
 [exit 0]
 
-$ selvedge setup snapshot http://localhost:4395/cart --session /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.TqiEbY --steps /dev/stdin   # prefix: click "Open cart"
+$ selvedge setup snapshot http://localhost:4395/cart --session /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.NrjLRd --steps /dev/stdin   # prefix: click "Open cart"
 {
   "schema_version": 1,
   "url": "http://localhost:4395/cart",
@@ -167,7 +169,7 @@ $ selvedge setup snapshot http://localhost:4395/cart --session /var/folders/jh/s
 selvedge snapshot: playwright 1.65.1 from SELVEDGE_PLAYWRIGHT_MODULE (/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-test-pw/node_modules/playwright/index.mjs)
 [exit 0]
 
-$ selvedge setup snapshot http://localhost:4395/controls --session /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.TqiEbY
+$ selvedge setup snapshot http://localhost:4395/controls --session /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.NrjLRd
 {
   "schema_version": 1,
   "url": "http://localhost:4395/controls",
@@ -179,7 +181,7 @@ $ selvedge setup snapshot http://localhost:4395/controls --session /var/folders/
 selvedge snapshot: playwright 1.65.1 from SELVEDGE_PLAYWRIGHT_MODULE (/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-test-pw/node_modules/playwright/index.mjs)
 [exit 0]
 
-$ selvedge setup snapshot http://localhost:4395/login --session /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.TqiEbY
+$ selvedge setup snapshot http://localhost:4395/login --session /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.NrjLRd
 {
   "schema_version": 1,
   "url": "http://localhost:4395/login",
@@ -191,7 +193,7 @@ $ selvedge setup snapshot http://localhost:4395/login --session /var/folders/jh/
 selvedge snapshot: playwright 1.65.1 from SELVEDGE_PLAYWRIGHT_MODULE (/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-test-pw/node_modules/playwright/index.mjs)
 [exit 0]
 
-$ selvedge setup snapshot http://localhost:4395/sign-in-api --session /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.TqiEbY --steps /dev/stdin   # prefix: click "Submit"
+$ selvedge setup snapshot http://localhost:4395/sign-in-api --session /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.NrjLRd --steps /dev/stdin   # prefix: click "Submit"
 {
   "schema_version": 1,
   "url": "http://localhost:4395/sign-in-api",
@@ -217,7 +219,7 @@ $ curl -s http://127.0.0.1:4395/control/hits?path=/api/login
 [exit 0]
 
 
-$ cat > /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.TqiEbY/report.json <<END
+$ cat > /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.NrjLRd/report.json <<END
 {
   "pages": [
     {"path": "/", "shows": "other", "evidence": "snapshot of /: heading Plain page, no controls"},
@@ -236,12 +238,12 @@ $ cat > /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.TqiEbY/r
 }
 END
 
-$ selvedge setup propose /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.TqiEbY
-selvedge setup: session /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.TqiEbY
-repo: /private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.TPYgHg/repo-4395
+$ selvedge setup propose /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.NrjLRd
+selvedge setup: session /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.NrjLRd
+repo: /private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.hm1uEp/repo-4395
 
 Found
-  selvedge.json: absent — no selvedge.json at /private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.TPYgHg/repo-4395
+  selvedge.json: absent — no selvedge.json at /private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.hm1uEp/repo-4395
   port: 4395 — package.json scripts.dev names port 4395
   origin: http://localhost:4395 — package.json scripts.dev names port 4395
   app: answers — GET http://localhost:4395/ answered 200
@@ -313,7 +315,7 @@ $ git status --short
 ?? package.json
 [exit 0]
 
-$ selvedge setup apply /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.TqiEbY
+$ selvedge setup apply /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.NrjLRd
 selvedge setup: setup apply writes only with --yes, given once the user has seen the summary and agreed; nothing was written
 selvedge setup: `selvedge setup help` lists the commands
 [exit 2]
@@ -323,10 +325,10 @@ $ git status --short
 ?? package.json
 [exit 0]
 
-$ selvedge setup apply /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.TqiEbY --yes
-selvedge env: added .selvedge/ to /private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.TPYgHg/repo-4395/.gitignore
-selvedge setup: wrote /private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.TPYgHg/repo-4395/selvedge.json
-selvedge setup: rebuilt /private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.TPYgHg/repo-4395/.selvedge/profile.json
+$ selvedge setup apply /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.NrjLRd --yes
+selvedge env: added .selvedge/ to /private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.hm1uEp/repo-4395/.gitignore
+selvedge setup: wrote /private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.hm1uEp/repo-4395/selvedge.json
+selvedge setup: rebuilt /private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.hm1uEp/repo-4395/.selvedge/profile.json
 [exit 0]
 
 $ cat selvedge.json
@@ -356,7 +358,7 @@ $ cat selvedge.json
 $ cat .selvedge/profile.json
 {
   "schema_version": 1,
-  "generated_at": "2026-12-17T01:51:40.298Z",
+  "generated_at": "2026-12-17T05:37:58.887Z",
   "origin": "http://localhost:4395",
   "pages": [
     {
@@ -415,10 +417,10 @@ scope: the guard covers the browser only; the verifier's shell is not behind the
 env check: ok
 [exit 0]
 
-$ grep -rlF S3cr3t-evidence-VALUE-77c1 selvedge.json .selvedge /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.TqiEbY | wc -l
+$ grep -rlF S3cr3t-evidence-VALUE-77c1 selvedge.json .selvedge /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.NrjLRd | wc -l
        0
 
-time: scan 0.1 s, 5 snapshots 2.1 s, report + propose 0.1 s, apply 0.1 s, total 2.4 s
+time: scan 0.1 s, 5 snapshots 2.1 s, report + propose 0.1 s, apply 0.2 s, total 2.5 s
 ```
 
 ## Part 2: the checkup after the health route moved
@@ -442,12 +444,12 @@ $ selvedge setup scan   # stdout (findings.json) not shown; its ready and config
     "evidence": "the existing ready.url http://localhost:4395/health answered 404; GET http://localhost:4395/api/health answered 200"
   }
 }
-selvedge setup: session /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.0slLHb
+selvedge setup: session /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.NSf8ZK
 [exit 0]
 
-$ cp /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.TqiEbY/report.json /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.0slLHb/report.json   # the same report: the pages did not change
+$ cp /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.NrjLRd/report.json /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.NSf8ZK/report.json   # the same report: the pages did not change
 
-$ selvedge setup propose /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.0slLHb | sed -n '/^Could not check/,$p'
+$ selvedge setup propose /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.NSf8ZK | sed -n '/^Could not check/,$p'
 Could not check
   nothing
 
@@ -471,12 +473,12 @@ Open questions
 
 setup: needs_owner (1 questions)
 
-$ selvedge setup apply /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.0slLHb --yes
-selvedge setup: updated /private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.TPYgHg/repo-4395/selvedge.json (ready.url)
-selvedge setup: rebuilt /private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.TPYgHg/repo-4395/.selvedge/profile.json
+$ selvedge setup apply /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.NSf8ZK --yes
+selvedge setup: updated /private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.hm1uEp/repo-4395/selvedge.json (ready.url)
+selvedge setup: rebuilt /private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.hm1uEp/repo-4395/.selvedge/profile.json
 [exit 0]
 
-$ diff /private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.TPYgHg/selvedge.before.json selvedge.json
+$ diff /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.hm1uEp/selvedge.before.json selvedge.json
 10c10
 <     "url": "http://localhost:4395/health",
 ---
@@ -507,15 +509,15 @@ $ selvedge setup scan   # stdout not shown; its origin and app fields:
     "evidence": "no origin was found, so no request was sent"
   }
 }
-selvedge setup: session /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.Of3Rd8
+selvedge setup: session /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.vOwUHv
 [exit 0]
 
-$ selvedge setup propose /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.Of3Rd8
-selvedge setup: session /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.Of3Rd8
-repo: /private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.TPYgHg/bare-4395
+$ selvedge setup propose /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.vOwUHv
+selvedge setup: session /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.vOwUHv
+repo: /private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.hm1uEp/bare-4395
 
 Found
-  selvedge.json: absent — no selvedge.json at /private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.TPYgHg/bare-4395
+  selvedge.json: absent — no selvedge.json at /private/var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selv-scout-ev.hm1uEp/bare-4395
   app: not checked — no origin was found, so no request was sent
   env and config files: 0 file(s), key names only — no .env, .env.* or config/*.json file at the repo root or one directory below
 
@@ -553,7 +555,7 @@ Open questions
 setup: needs_owner (3 questions)
 [exit 0]
 
-$ selvedge setup apply /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.Of3Rd8 --yes
+$ selvedge setup apply /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.vOwUHv --yes
 selvedge setup: 2 setting question(s) still open (origin, data_disposable); nothing was written
 selvedge setup: `selvedge setup help` lists the commands
 [exit 2]
@@ -561,23 +563,23 @@ selvedge setup: `selvedge setup help` lists the commands
 $ git status --short
 [exit 0]
 
-$ selvedge setup answer /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.Of3Rd8 favourite_colour blue
+$ selvedge setup answer /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.vOwUHv favourite_colour blue
 selvedge setup: unknown question id "favourite_colour" (one of confirm_remote_origin, origin, data_disposable, ready, sign_in_check, write); nothing was recorded
 selvedge setup: `selvedge setup help` lists the commands
 [exit 2]
 
-$ selvedge setup answer /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.Of3Rd8 origin http://localhost:4395
-selvedge setup: recorded origin in /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.Of3Rd8/answers.json
+$ selvedge setup answer /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.vOwUHv origin http://localhost:4395
+selvedge setup: recorded origin in /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.vOwUHv/answers.json
 [exit 0]
 
-$ selvedge setup scan --session /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.Of3Rd8   # stdout not shown
+$ selvedge setup scan --session /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.vOwUHv   # stdout not shown
 [exit 0]
 
-$ selvedge setup answer /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.Of3Rd8 data_disposable no
-selvedge setup: recorded data_disposable in /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.Of3Rd8/answers.json
+$ selvedge setup answer /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.vOwUHv data_disposable no
+selvedge setup: recorded data_disposable in /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.vOwUHv/answers.json
 [exit 0]
 
-$ selvedge setup propose /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.Of3Rd8 | tail -n 12
+$ selvedge setup propose /var/folders/jh/sbkxjbkj7y959rkxq2m61rbw0000gn/T/selvedge-setup.vOwUHv | tail -n 12
 
 Answers given
   origin: http://localhost:4395
@@ -594,6 +596,6 @@ setup: needs_owner (1 questions)
 
 ## Time taken
 
-Part 1: 2.4 s of CLI time from the scan to the written files (scan 0.1 s, five snapshots 2.1 s,
-report and propose 0.1 s, apply 0.1 s). Part 2: 0.3 s. No model ran, so a real `/selvedge:setup`
+Part 1: 2.5 s of CLI time from the scan to the written files (scan 0.1 s, five snapshots 2.1 s,
+report and propose 0.1 s, apply 0.2 s). Part 2: 0.3 s. No model ran, so a real `/selvedge:setup`
 session adds the scout's own turns and the time the user takes to answer.
