@@ -37,6 +37,12 @@
 //   /api/whoami   text/plain "signed in" when the Authorization header is that bearer, else "anonymous"
 //   /control/cart-label?name=<label>  sets the /cart button's aria-label (above); with no name it is
 //                 reset. Server state, reset on every server start; answers text "ok"
+//   /control/health-path?path=<path>  switches a health route on at <path> (a path starting with
+//                 "/", never one under /control/); with no path it is switched off again. Server
+//                 state, reset on every server start (no health route answers by default); answers
+//                 text "ok"
+//   <the health path>  text/plain "ok\n" (200), only while /control/health-path has set it;
+//                 before that, and at every other health-looking path, the 404 below
 //   /login        GET: a sign-in form ("User" and "Password" fields, a "Sign in" button) posting to
 //                 /login. POST (form-encoded user, pass, both non-empty): starts a session (cookie
 //                 selvedge_session=<random id>, path /, HttpOnly) and redirects 303 to /account; an
@@ -299,6 +305,7 @@ fetch('/api/whoami', { headers: { Authorization: 'Bearer ${BEARER_TOKEN}' } })
 export async function startAppServer({ port: listenPort = 0 } = {}) {
   const events = [];
   let cartLabel = null; // /control/cart-label; null: the button's name is its text
+  let healthPath = null; // /control/health-path; null: no health route answers
   const sessions = new Map(); // session id → { user, pass } (/login, /account)
   const apiSessions = new Set(); // /api/login cookie values
   const hits = new Map(); // counted path → requests (/account)
@@ -363,6 +370,10 @@ export async function startAppServer({ port: listenPort = 0 } = {}) {
       return;
     }
     req.resume();
+    if (healthPath !== null && url.pathname === healthPath) {
+      text('ok\n');
+      return;
+    }
     switch (url.pathname) {
       case '/':
         send(200, PLAIN);
@@ -375,6 +386,12 @@ export async function startAppServer({ port: listenPort = 0 } = {}) {
         res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
         res.end('ok\n');
         return;
+      case '/control/health-path': {
+        const wanted = url.searchParams.get('path') || '';
+        healthPath = wanted.startsWith('/') && !wanted.startsWith('/control/') ? wanted : null;
+        text('ok\n');
+        return;
+      }
       case '/silent-cookie':
         send(200, SILENT, { 'set-cookie': `selvedge_secret=${SILENT_COOKIE_VALUE}; Path=/; HttpOnly` });
         return;
