@@ -847,6 +847,14 @@ printf 'q/08-h.md\nq/03-c.md\n' > "$W_T/flist6"
 w_run "$W_T/f" "$H" "$W_T/flist6" --max 3 --fill --running q/08-h.md
 w_expect "W-FILL F5b a running item with unknown Touches runs alone ⇒ alone_other" \
   'fill 1 3\nrun q/08-h.md\nwait q/03-c.md\talone_other\tq/08-h.md'
+# F5c the wave loop's priority: a full set holding an unknown-Touches item reads alone_other, not full —
+#     the plain planner names the same reason (`wave 1 runs <item> alone`) for the same set
+printf 'q/08-h.md\nq/03-c.md\n' > "$W_T/flist6"
+w_run "$W_T/f" "$H" "$W_T/flist6" --max 1 --fill --running q/08-h.md
+w_expect "W-FILL F5c --max 1 reached by a running unknown-Touches item ⇒ alone_other, never full" \
+  'fill 1 1\nrun q/08-h.md\nwait q/03-c.md\talone_other\tq/08-h.md'
+w_run "$W_T/f" "$H" "$W_T/flist6" --max 1 --explain
+case "$W_OUT" in *"wave 1 runs q/08-h.md alone (Touches unknown)"*) ok "W-FILL F5d … the plain planner gives the same set the alone reason" ;; *) no "W-FILL F5d plain planner reason differs: $W_OUT" ;; esac
 # F6 a dependency outside the plan set that is parked ⇒ the planner's blocked reason
 printf 'q/11-k.md\n' > "$W_T/flist7"
 w_run "$W_T/f" "$H" "$W_T/flist7" --max 3 --fill

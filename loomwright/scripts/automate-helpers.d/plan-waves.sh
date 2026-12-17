@@ -97,8 +97,9 @@
 # holding one starts nothing else; no intersection). Output: `fill <K> <N>` (K = running entries), `run <item>`
 # per running plan-set item (`run-unplanned <entry>` for one outside it: it holds a slot, nothing is checked
 # against it), then `start <item>` | `wait <item>\t<kind>\t<fields>` with <kind> `depends <dep>` (an in-set
-# dependency not merged), `depends_missing <first earlier item>`, `blocked <the blocked line's reason>`, `full
-# <N>`, `alone <touches why>`, `alone_other <the running/started item with unknown Touches>`, `conflict <member>
+# dependency not merged), `depends_missing <first earlier item>`, `blocked <the blocked line's reason>`,
+# `alone_other <the running/started item with unknown Touches>` (read before --max, as the wave loop does), `full
+# <N>`, `alone <touches why>`, `conflict <member>
 # <path> <provenance> <n paths> <n declared> <dir entry|->` (_pw_fill_conflict: a path both declare first, its
 # declared directory when one entry holds the other's path). With nothing running, the starts are exactly wave 1
 # of `--max N`. Its one caller is `automate-lanes.sh lane-fill`, which maps items to lanes and writes the reasons.
@@ -441,8 +442,9 @@ _pw_fill() {
     if [ -n "$j" ]; then
       if [ "$(head -n1 "$_PW_TMP/d.$i")" = missing ]; then printf 'wait %s\tdepends_missing\t%s\n' "${DISP[i]}" "${DISP[j]}" >> "$_PW_TMP/fout"
       else printf 'wait %s\tdepends\t%s\n' "${DISP[i]}" "${DISP[j]}" >> "$_PW_TMP/fout"; fi
-    elif [ "$cnt" -ge "$max" ]; then printf 'wait %s\tfull\t%s\n' "${DISP[i]}" "$max" >> "$_PW_TMP/fout"
+    # the wave loop's priority: a set that holds an unknown-Touches item runs it alone before --max is read
     elif [ -n "$alone_m" ]; then printf 'wait %s\talone_other\t%s\n' "${DISP[i]}" "${DISP[alone_m]}" >> "$_PW_TMP/fout"
+    elif [ "$cnt" -ge "$max" ]; then printf 'wait %s\tfull\t%s\n' "${DISP[i]}" "$max" >> "$_PW_TMP/fout"
     elif [ "${TS[i]}" != known ]; then
       if [ "$cnt" -eq 0 ]; then alone_m=$i; cnt=1; printf 'start %s\n' "${DISP[i]}" >> "$_PW_TMP/fout"
       else printf 'wait %s\talone\t%s\n' "${DISP[i]}" "$(_pw_touches_why "$_PW_TMP/tdiag.$i")" >> "$_PW_TMP/fout"; fi

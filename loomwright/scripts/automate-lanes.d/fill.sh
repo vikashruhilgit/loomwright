@@ -150,9 +150,10 @@ lanes_fill() {
       echo "lane-fill: unknown — plan-waves --fill failed: $(sed '/^$/d' "$LF_TMP/perr" | head -1)"; rm -rf "$LF_TMP"; return 0
     fi
     # an empty or headerless answer is not "no item left": it is unknown (a fail-SAFE reader never reads as clean)
-    if ! printf '%s\n' "$pout" | head -n1 | grep -qE '^fill [0-9]+ [0-9]+$'; then
-      echo "lane-fill: unknown — plan-waves --fill printed no 'fill <K> <N>' line"; rm -rf "$LF_TMP"; return 0
-    fi
+    case "${pout%%$nl*}" in
+      "fill "[0-9]*" "[0-9]*) ;;
+      *) echo "lane-fill: unknown — plan-waves --fill printed no 'fill <K> <N>' line"; rm -rf "$LF_TMP"; return 0 ;;
+    esac
     bud="$(_lanes_fill_budget "$rf")"
     # the planner's starts that hold no lane FIRST (each would take a slot), then its waits, each in the
     # planner's order (a full-wave wait is not a reason)
