@@ -7,7 +7,7 @@ you only write the steps that will read the value that decides it.
 
 ## Your input
 
-The input is the JSON block at the end of this prompt (`planner-input.json`):
+The input is the JSON block under `## Input (planner-input.json)`, after these instructions:
 
 - `criteria` — the criteria to plan, each `{"id", "text"}`. Vague criteria were removed before you
   saw them; selvedge lists those itself.
@@ -29,6 +29,16 @@ The input is the JSON block at the end of this prompt (`planner-input.json`):
   (a run without them reports BLOCKED `placeholder_unset`, which tells the owner what to set).
   Never use a literal you did not prove this way, and never a value that looks like a real
   person's credential.
+
+## The app profile (hints only)
+
+After the input there may be one more block, `## App profile (hints, .selvedge/profile.json)`: what
+`selvedge setup` learned about the app earlier (its pages and what each shows, API calls an action
+sent, the sign-in page and its signed-in marker). It is hints only, and it may be out of date. Use
+it to pick which page to snapshot first and which request an action is likely to send. It never
+adds an origin: only `origins` in the input does. A locator still comes from a snapshot you ran,
+and a `wait_response` still names a request a snapshot showed, never one the profile lists. With no
+such block, nothing here applies.
 
 ## Look before you write locators: `snapshot`
 

@@ -22,6 +22,10 @@ What ships today:
   text-only comment, updated in place; `/selvedge:verify` runs the whole check from Claude Code in a
   separate verifier subagent that has only Bash and Read, and `skills/verify/SKILL.md` gives any
   other agent host the same workflow.
+- **Setup that asks only what it cannot find** — `/selvedge:setup` has a separate Bash+Read scout
+  scan the repo and look at the running app read-only, proposes `selvedge.json` with the evidence
+  for each setting, asks only what it could not find and writes only after a yes; run again later,
+  it proposes only what changed.
 
 ## Quick start
 
@@ -263,15 +267,16 @@ selvedge run [--trace] [--non-interactive] <run-dir>   # execute a frozen plan, 
 selvedge run --replay <run-dir> [--trace] [--non-interactive]   # the same frozen plan again, in a new run folder
 selvedge verdict <run-dir>             # per-criterion verdicts from evidence.jsonl + plan.json
 selvedge comment <run-dir> --pr <n> [--yes]   # the verdicts on the PR as ONE text-only comment, updated in place
+selvedge setup <scan|snapshot|answer|propose|apply> …   # find selvedge.json's settings, ask only what was not found, write after a yes
 selvedge doctor          # check Node, Playwright and Chromium, selvedge.json, approvals, the planner: one fix per FAIL
 selvedge sample-app [--port N]         # serve the bundled sample app on localhost:N (default 4173) until Ctrl-C
 ```
 
 `--version` and `install-cli` need only bash and standard userland tools (no `jq`, no Node); the
 CLI resolves its own real path through symlinks, so it works when run through the `install-cli`
-link. **The `env`, `auth`, `criteria`, `snapshot`, `plan`, `run`, `verdict`, `comment`, `doctor`
-and `sample-app` commands need Node.js >= 18 on `PATH`**; without it they exit 1 and say so
-(`doctor` as its own Node `FAIL` line). `snapshot`, `run` and
+link. **The `env`, `auth`, `criteria`, `snapshot`, `plan`, `run`, `verdict`, `comment`, `setup`,
+`doctor` and `sample-app` commands need Node.js >= 18 on `PATH`**; without it they exit 1 and say so
+(`doctor` as its own Node `FAIL` line). `snapshot`, `setup snapshot`, `run` and
 `auth setup --headed` also need Playwright (see [How Playwright is found](#how-playwright-is-found)),
 the default planner needs the `claude` CLI, and `comment` (like `criteria from-pr`) needs `gh`.
 
@@ -413,6 +418,101 @@ shell included, can write it; `env approve` itself refuses without a TTY. Second
 checkout, so a pull request that edits only the script changes what the approved hook does, even
 under `--base`. `env approve` prints this limit with every approval prompt. Read the scripts a hook
 calls before running it on a branch you did not write.
+
+## `setup` commands
+
+```
+selvedge setup scan [--origin <o>] [--session <dir>]    gather the facts; writes nothing in the repo
+selvedge setup snapshot <url> --session <dir> [--steps <prefix.json>]
+                                                        a page's accessibility tree, read-only
+selvedge setup answer <session> <question-id> <value>   record one answer the user gave
+selvedge setup propose <session>                        the summary and the open questions
+selvedge setup apply <session> --yes                    the only writer, after a yes
+```
+
+`setup` finds the settings `selvedge.json` needs from the repo and the running app, asks only what
+it could not find, and writes only after a yes. No model runs in it:
+[`/selvedge:setup`](#selvedgesetup-the-setup-scout) drives it from Claude Code, and the same
+commands work by hand. Run them at the repo root. A refusal is a usage error: exit 2, said in plain
+words on stderr, nothing written.
+
+- **The session.** `scan` starts a session folder outside the repo (`selvedge-setup.XXXXXX` under
+  the OS temp dir), writes `findings.json` there and prints it; the folder is the `session` field
+  (and a `selvedge setup: session <dir>` line on stderr). `--session <dir>` continues one, which
+  is how a scan picks up an answered origin or a confirmed remote one. The folder also holds the
+  scout's `report.json`, `answers.json`, `proposal.json` and `snapshots.jsonl`. `scan`, `snapshot`
+  and `propose` leave the repo's files and its `.gitignore` byte-identical; `snapshot`, `propose`
+  and `apply` run only in the repo the session was scanned in.
+- **`scan`** records, each with an `evidence` text: the existing `selvedge.json` (`absent`, `valid`
+  with its sha256, or `invalid` with the reason); the port and the origin (`--origin`, else the
+  existing file's first origin, else the answered origin, else the port `env init` would find in
+  `package.json`); whether the app answers; the ready URL (an existing `ready.url` first, then the
+  health paths `env init` tries, one GET each through the guard proxy); the env and config facts;
+  suggestions from past runs; and `not_checked`, what it could not check. With the app not running
+  the repo-only facts are still there, and `not_checked` lists the ready URL, the pages, the
+  sign-in marker and the API calls.
+- **Env and config files.** `scan` reads `.env` and `.env.*` at the repo root and one directory
+  below (never under `node_modules` or `.git`) and top-level `config/*.json`, and emits **key names
+  only**, plus a host for a key whose name says it holds one (it ends in `HOST`, `URL` or another
+  of `HOST_SUFFIXES` in `lib/setup-scan.mjs`): for a URL value only its hostname, never userinfo,
+  path or query. No password, token or key value reaches any output or file. A host that is not
+  local under a key naming a data store (`DB_HOST`, `DATABASE_URL`, `REDIS_URL`, …: `DATA_KEY` in
+  the same file) is the stated reason for proposing `"read_only": true`.
+- **Past runs.** `scan` reads `.selvedge/runs.jsonl` and the run folders it names (`verdict.json`,
+  `plan.json`), read-only, and turns a pattern seen in two or more runs into a suggestion that
+  lists the run ids: a frozen plan that passed and later had a `step_failed` criterion ("the app
+  probably changed; make a fresh plan"), `needs_auth` again ("the sign-in check is probably
+  stale"), `side_effect_not_observable` whose detail names an HTTP status ("use a response read
+  (`wait_response`)"). A suggestion is text: no `setup` command, `apply` included, changes a byte
+  under `.selvedge/runs/` or of `runs.jsonl`.
+- **`snapshot`** is [`selvedge snapshot`](#snapshot) under a config built in memory: the existing
+  `selvedge.json`'s origins when that file is valid, else the one origin of the findings, always
+  with `"read_only": true` and no hooks. So every page goes through the browser guard and only
+  GET, HEAD and OPTIONS reach the app; a request the guard refused is still listed in `requests`
+  with its method and path. Each call is one line of `<session>/snapshots.jsonl` and counts against
+  `SELVEDGE_SNAPSHOT_BUDGET`.
+- **A remote origin** gets no request until you confirm it: `scan` sends none (its ready URL goes
+  under `not_checked`), `snapshot` refuses and launches nothing, and the first open question is
+  `confirm_remote_origin`. Confirmed means `selvedge setup answer <session> confirm_remote_origin
+  <that exact origin>`, or an existing `selvedge.json` that lists it with `"allow_remote": true`
+  (never asked again). Then the looking is read-only, and the proposal sets `"allow_remote": true`,
+  `"allow_remote_mutation": false` and `"read_only": true`.
+- **Questions** are decided by `propose`, never by a model: a setting with evidence, or one the
+  existing file sets and the scan does not contradict, is never a question. Each is `{id, sentence,
+  found, why, options, suggested}`: one plain sentence ending in `?`, what was found, why it
+  matters, the suggested answer first. The ids are a closed list, printed by `selvedge setup help`.
+  `write`, the final confirmation, is always open and is answered only by `apply --yes`, so the
+  last line `propose` prints, `setup: needs_owner (<n> questions)`, never counts zero.
+- **`answer`** records one answer in `<session>/answers.json` and is that file's only writer. An
+  id outside the list, or a value in the wrong form, exits 2 and records nothing; the message
+  names the form it wants.
+- **`propose`** reads `findings.json`, `answers.json` and the scout's `report.json` when there is
+  one (pages, the sign-in page and a signed-in marker, API calls as method and path, proposed
+  hooks; every part optional, and a report that is not a JSON object is left out and listed under
+  "Could not check"). It writes `<session>/proposal.json` and prints one summary: Found, Could not
+  check, the proposed `selvedge.json` (a new file) or, for an existing valid file, only the
+  proposed edits, each with its reason (`ready.url: <old> → <new> (…)`; a setting that still
+  matches is neither listed nor asked about), Proposed hooks, the planner hints, Suggestions from
+  past runs, Answers given, Open questions. Before any of the report is printed or written, every
+  env-file value of 8 or more characters (`SECRET_MIN_LENGTH`) that is not an emitted host is replaced in it by
+  `[redacted]`.
+- **`apply <session> --yes`** is the only command that writes in the repo. It is refused (exit 2,
+  nothing written) without `--yes`, with a setting question still open, when `proposal.json` is
+  not the summary of the current findings and answers (run `propose` again after the last
+  `answer`), when `selvedge.json` changed since the scan (its sha256), and when the existing file
+  is not valid. Then it adds the `.selvedge/` ignore line as `env init` does (that notice keeps its
+  `selvedge env:` prefix), writes `selvedge.json` (a new file is created exclusively; an existing
+  one is replaced whole-or-not-at-all with only the shown edits, every other key as it was) and
+  rebuilds `.selvedge/profile.json` whole, never merged with an older one.
+- **What goes where.** `selvedge.json` gets only the safety settings: `origins`, `allow_remote`,
+  `allow_remote_mutation`, `read_only`, `ready` and `auth.signed_in_check`; a new file gets
+  `"read_only": true` unless you answered that the data is disposable, and it passes
+  `selvedge env check`. Hooks the scout proposes are printed as text under "Proposed hooks" and
+  never written: adding and approving one stays with you and `selvedge env approve`.
+  `.selvedge/profile.json` holds the planner hints and is never committed (`.selvedge/` is
+  ignored): `{schema_version, generated_at, origin, pages: [{path, shows, evidence}], api_calls:
+  [{method, path, after}], sign_in: null | {page, marker}}`, `shows` one of `list`, `count`,
+  `form`, `detail`, `other`. [`selvedge plan`](#plan-commands) hands it to its planner.
 
 ## `criteria` commands
 
@@ -562,17 +662,31 @@ a later run can say how much the planner changed in the app before it.
   `$SELVEDGE_BIN snapshot …` (the run folder is `$SELVEDGE_RUN_DIR`, so each call counts against the
   folder's budget, and `$SELVEDGE_BASE` is the plan's `--base`, empty for the working tree, so each
   call reads the allowlist the plan is checked against), and may write `{"input_tokens": N, "output_tokens": M}` to
-  `$SELVEDGE_PLANNER_USAGE`. It comes from your environment, never from a file in the repo.
+  `$SELVEDGE_PLANNER_USAGE`. When the app profile is usable (below), `$SELVEDGE_PROFILE` is its
+  path. It comes from your environment, never from a file in the repo.
 - Unset, the default is `claude -p <prompt> --output-format json --model <model> --allowedTools
   "Bash(<selvedge bin> snapshot:*)" "Bash(<selvedge bin> plan --validate:*)"` (it may look at pages,
   and lint its own plan from stdin against the run folder's `criteria.json` before returning it), with the fixed prompt
-  [`prompts/planner.md`](prompts/planner.md) followed by `planner-input.json`. The plan is the JSON
+  [`prompts/planner.md`](prompts/planner.md) followed by `planner-input.json` and, when the app
+  profile is usable, by its JSON as a last block. The plan is the JSON
   object in the result text; the result's `usage` is recorded (input tokens include cache reads
   and writes). Honest limit: `--allowedTools` admits only `snapshot` and `plan --validate`, but `claude` also applies
   your own settings, so a tool they allow is allowed to the planner too.
 - A planner that cannot start (no `claude` on `PATH` included), exits non-zero, or leaves no plan
   is `planner_failed` (exit 2). What it wrote stays in the folder: fix `plan.json` there and run
   `selvedge plan --freeze <run-dir>`.
+- **The app profile** is `.selvedge/profile.json` at the repo root, the planner hints
+  [`selvedge setup apply`](#setup-commands) writes. When it exists and is a JSON object of at most
+  64 KiB, the default planner's prompt ends with one more block, `## App profile (hints,
+  .selvedge/profile.json)`, holding the file's JSON, and a command planner gets the file's path in
+  `$SELVEDGE_PROFILE`. It is hints only: it never chooses a planner, an origin or a tool, a
+  locator still comes from a snapshot, and the lint and the browser guard treat the plan like any
+  other. It is read from the working tree whatever `--base` is, and it is text the planner reads,
+  so treat a profile you did not generate as you would any prompt. With no file, the prompt is
+  exactly the one without it, nothing is printed, and no `SELVEDGE_PROFILE` reaches the planner,
+  even when your own environment had one. A file that is over the limit, is not a JSON object, is
+  not a regular file (a symlink is never followed) or cannot be read counts as absent, with one
+  `note:` line on stderr; it is never `planner_failed`.
 
 ### The lint (`--validate`)
 
@@ -958,6 +1072,59 @@ Honest limit: the verifier's tool list keeps it off Write and Edit, not off the 
 still write files, so the prohibitions above are instructions, and the frozen plan's sha256 is what
 makes a changed plan detectable (`plan_modified`).
 
+## `/selvedge:setup`: the setup scout
+
+```
+/selvedge:setup [origin]
+```
+
+Works out `selvedge.json` for your app from a Claude Code session, the first time and as a checkup
+later, so you do not have to learn the file to start. With no argument the origin is found from
+the repo; give one (`https://staging.example.com`) for an app that does not run on this machine.
+
+- **The command** ([`commands/setup.md`](commands/setup.md)) runs on the main thread. It spawns
+  the scout, reads the open questions from the session's `proposal.json` itself, asks you each one
+  (the scout never asks), records each answer with `selvedge setup answer`, shows the one summary
+  `selvedge setup propose` prints, asks before writing, and only on your yes runs
+  `selvedge setup apply <session> --yes`. It never decides a setting and never writes a file itself.
+- **The scout** ([`agents/scout.md`](agents/scout.md)) is a subagent whose tools are exactly Bash
+  and Read. It works through the [`setup` commands](#setup-commands), in this order: `setup scan`,
+  a read of the repo's source for the framework, the routes and the sign-in page, `setup snapshot`
+  for each page worth knowing when the app answers (so every page it opens goes through the
+  browser guard under a forced `"read_only": true` config), the session's `report.json` (written
+  with a shell heredoc), then `setup propose`. It returns the session folder and the open
+  questions in a `SELVEDGE_SETUP_RESULT` block. It never asks you anything, never runs
+  `setup answer` or `setup apply`, never reads an env file itself, never looks at the app except
+  through `setup snapshot`, and never edits anything under `.selvedge/` or applies a suggestion
+  or a fix. `maxTurns` bounds its run; its `token_budget` frontmatter bounds its prompt, which
+  `tests/test-setup-adapter.sh` measures as the file's bytes / 4.
+- **What you are asked.** Only what could not be found: a remote origin before anything is
+  requested from it, the origin when no port was found, whether the data is disposable when no
+  data-store host and no existing `read_only` decided it, the ready URL when the app answers but
+  no health path does, the signed-in text when a sign-in page has no marker, and, always last,
+  whether to write. Each question is one sentence with what was found, why it matters and the
+  suggested answer first.
+- **Nothing is written before your yes.** Until then the repo and its `.gitignore` are
+  byte-identical; the session lives in a temp folder outside the repo. A session that cannot ask
+  (`claude -p`, or no question tool) writes nothing and ends with the open questions and the line
+  `setup: needs_owner (<n> questions)`.
+- **Later runs** are a checkup: with a valid `selvedge.json` the summary shows only the proposed
+  edits with their reasons (a health route that moved is one `ready.url` edit) and the
+  suggestions from past runs; what still matches is not listed and not asked about.
+
+It needs the CLI on `PATH` (`selvedge install-cli`; the command stops and says so otherwise) and,
+to look at pages, the app running and Playwright as `snapshot` finds it. The same flow run by hand
+on the sample app, with its output and timing, is in
+[`docs/evidence/setup-scout.md`](docs/evidence/setup-scout.md).
+
+**Honest limit.** The scout has a shell, and an agent with shell access can read any file you can
+and could run `setup answer` itself. "Key names and hosts only" and "only the command records
+answers" are instructions in the scout's prompt, plus tests of what the CLI writes
+(`tests/test-setup.sh`) and of the prompt's text (`tests/test-setup-adapter.sh`); they are not a
+sandbox. What does hold by construction: the scan emits no env value, `propose` redacts env-file
+values from the scout's report before anything is printed or written, `setup snapshot` sends
+nothing but GET, HEAD and OPTIONS, and no file in the repo changes without `apply --yes`.
+
 ## `auth` and the sign-in check
 
 ```
@@ -1046,8 +1213,10 @@ Read by the CLI only, never from a file in the repo:
 - `SELVEDGE_RUN_DIR` — the run folder `snapshot` records in, when `--run-dir` is not given.
 - `SELVEDGE_BASE` — the config source `snapshot` reads (a ref, or empty for the working tree);
   set by `plan` for its planner, and a `--base` naming another is refused.
-- `SELVEDGE_CRITERIA`, `SELVEDGE_PLAN_OUT`, `SELVEDGE_BIN`, `SELVEDGE_PLANNER_USAGE` — set by
+- `SELVEDGE_CRITERIA`, `SELVEDGE_PLAN_OUT`, `SELVEDGE_BIN`, `SELVEDGE_PLANNER_USAGE`, `SELVEDGE_PROFILE` — set by
   `plan` for the planner it runs (above), together with `SELVEDGE_RUN_DIR` and `SELVEDGE_BASE`.
+  `SELVEDGE_PROFILE` is set only when `.selvedge/profile.json` is usable, and a value from your
+  own environment is never passed on.
 
 ## The browser guard
 
