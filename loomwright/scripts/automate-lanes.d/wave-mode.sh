@@ -157,14 +157,14 @@ lanes_catchup() {
     fi
   fi
   if [ -f "$wt/scripts/ci-local.sh" ]; then
-    list="$(cd "$wt" && LC_ALL=C bash scripts/ci-local.sh --list </dev/null 2>"$tmp/list.err")" \
+    list="$(cd "$wt" && env LC_ALL=C bash scripts/ci-local.sh --list </dev/null 2>"$tmp/list.err")" \
       || { d="$(tail -n 1 "$tmp/list.err" 2>/dev/null | tr -s ' \t' ' ')"; _lanes_cu_end "$C unknown — scripts/ci-local.sh --list failed on $tree${d:+ (${d:0:200})}"; return 0; }
     mkdir -p "$tmp/out"
     while IFS= read -r e; do
       e="${e#early: }"; [ -n "$e" ] || continue
       n=$((n + 1)); printf '%s\n' "$e" > "$tmp/out/$n.entry"
       # shellcheck disable=SC2086  # an entry is `<script> [<argument>]`, as ci-local.sh lists it
-      ( cd "$wt" && LC_ALL=C bash $e </dev/null > "$tmp/out/$n.log" 2>&1; echo "$?" > "$tmp/out/$n.rc" ) &
+      ( cd "$wt" && env LC_ALL=C bash $e </dev/null > "$tmp/out/$n.log" 2>&1; echo "$?" > "$tmp/out/$n.rc" ) &
     done < <(printf '%s\n' "$list" | grep '^early: ')
     wait
     i=0
