@@ -1,0 +1,5 @@
+{"event":"session_start","ts":"2026-12-01T08:59:02Z","session_id":"sess-a"}
+{"event":"token_ledger","session_id":"sess-a","agent_type":"worker","input_tokens":1000,"output_tokens":200,"cache_read_input_tokens":3000,"cache_creation_input_tokens":400}
+{"event":"pr_created","ts":"2026-12-01T09:20:00Z","url":"https://github.com/acme/widgets/pull/7","session_id":"sess-a"}
+{"event":"token_ledger","session_id":"sess-a","agent_type":"code-reviewer","input_tokens":500,"output_tokens":100,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}
+{"event":"session_end","ts":"2026-12-01T09:25:00Z","session_id":"sess-a","pr_url":"https://github.com/acme/widgets/pull/7","rubric_score":"1/5","heal_iterations":9}
