@@ -154,7 +154,7 @@ lanes_catchup() {
         merge -q --no-ff --no-edit -m "lane-catchup: merge origin/$base (throwaway)" "$tip" </dev/null >"$tmp/merge.err" 2>&1; then
       files="$(git -C "$wt" diff --name-only --diff-filter=U 2>/dev/null | head -n 5 | paste -sd ',' - | sed 's/,/, /g')"
       if [ -z "$files" ]; then   # no unmerged path: a lock, a hook or an internal error, never reported as a conflict
-        d="$(grep -v '^[[:space:]]*$' "$tmp/merge.err" 2>/dev/null | head -n 1 | tr -s ' \t' ' ')"; [ -n "$d" ] || d="git merge exited non-zero"
+        d="$(grep -v '^[[:space:]]*$' "$tmp/merge.err" 2>/dev/null | head -n 1 | tr -s ' \t' ' ')"; [ -n "$d" ] || d="the merge exited non-zero with no message"
         _lanes_cu_end "$C unknown — merging origin/$base (${tip:0:12}) failed with no conflicting file: ${d:0:200}"; return 0
       fi
       _lanes_cu_end "$C conflict — merging origin/$base (${tip:0:12}) conflicts in $files"; return 0
