@@ -109,7 +109,13 @@ cat > "$E/stub/rec" <<'EOF'
 printf "%s\n" "$*" >> "$NS_REC_LOG"
 exit 0
 EOF
-chmod +x "$E/stub/gh" "$E/stub/rec"
+# the lane catch-up seam (NEXT_STEP_CATCHUP_CMD), as test-automate-next-step.sh's harness default: every lane case reads
+# `current`, so its READY park and the catch-up line the golden expected.md holds are the driver's (no origin here)
+cat > "$E/stub/catchup-current" <<'EOF'
+#!/usr/bin/env bash
+echo "lane-catchup: current — HEAD contains origin/main (0123456789ab); cheap checks: none (no scripts/ci-local.sh)"
+EOF
+chmod +x "$E/stub/gh" "$E/stub/rec" "$E/stub/catchup-current"
 
 # ---- the results file ⇒ the entry call, the per-call seams, the canned reports ------------------------
 envnow=""; k=0; q=0; entry=""
@@ -195,7 +201,7 @@ hasres=0; for a in "$@"; do case "$a" in --result|--result-file) hasres=1 ;; esa
   export GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=golden GIT_AUTHOR_EMAIL=golden@example.invalid \
     GIT_COMMITTER_NAME=golden GIT_COMMITTER_EMAIL=golden@example.invalid
   export NEXT_STEP_WATCH_CMD="$E/stub/rec watch" NEXT_STEP_NOTIFY_CMD="$E/stub/rec notify" \
-    NEXT_STEP_LOCK_CMD="$E/stub/rec lock" NEXT_STEP_LOCK_RETRY_SECONDS=0
+    NEXT_STEP_LOCK_CMD="$E/stub/rec lock" NEXT_STEP_LOCK_RETRY_SECONDS=0 NEXT_STEP_CATCHUP_CMD="$E/stub/catchup-current"
   while IFS= read -r l; do
     [ -n "$l" ] || continue
     n="${l%%=*}"; v="${l#*=}"
