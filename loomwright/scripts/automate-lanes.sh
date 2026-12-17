@@ -81,6 +81,10 @@
 #        `re-pass — <lane> <pr> is <k> commit(s) behind <base> — lane-launch … --resume-run <run_id>` line per
 #        lane parked awaiting_merge on an older base (GitHub compare behind_by), `current —` / `unknown —`
 #        otherwise, then `<n> to re-pass`; never launches, fetches, merges or pushes
+#   lane-fill <parent_runfile> [--max N] [--write]       after every fill: `running K of N lanes`, then one plain-words
+#        reason per slot that runs no lane (held, the owner's card, same files as <lane>, waiting on <item>, no
+#        Touches, only K items left …) and whether it is fixable; --write records the line on ## Progress (only
+#        when it changed) and in <run_id>.fill.json, which lane-status --json shows as `fill` (fill.sh)
 #   lane-handmerge-decide <lane_dir> close|keep          the owner's AUT-MERGED answer for a held hand-merged
 #        lane: close ⇒ a verified `git bundle` of the left-out commits under <primary>-lanes/<parent>/salvage/
 #        (nothing pushed) and the next fleet-closeout closes the lane out; keep ⇒ the lane stays open
@@ -349,7 +353,8 @@
 # LOOMWRIGHT_LANES_NOTIFY_DESKTOP / LOOMWRIGHT_LANES_SEND_WEBHOOK (lane-park-notify's two notifiers),
 # LOOMWRIGHT_LANES_LIVE_PR_TTL_S (default 60: how long lane-status waits before re-asking gh about a running lane's
 # branch that had no PR), LOOMWRIGHT_LANES_POLICY (lane-policy.sh path), LOOMWRIGHT_LANES_RUN_LOCK (run-lock.sh path, fleet-closeout),
-# LOOMWRIGHT_LANES_SCOPE_LAUNCH (the command lane-scope-decide relaunches through instead of `lane-launch`).
+# LOOMWRIGHT_LANES_SCOPE_LAUNCH (the command lane-scope-decide relaunches through instead of `lane-launch`),
+# LOOMWRIGHT_LANES_FILL_STATUS (a file holding the lane-status --json document lane-fill reads instead).
 #
 # Modules (sourced in this order from automate-lanes.d/):
 # - common.sh: now_utc … _lanes_merge_hooks — shared helpers, the D6 lane-table lock (_lt_*), _lane_ctx,
@@ -380,6 +385,9 @@
 #    _lanes_wave_resolve (automate-wave.sh sources this file for it), lanes_wave_plan (`wave-plan`)
 # - wave-mode.sh: _lanes_wave_mode … lanes_base_check — per-PR mode (`wave: off`): the recorded mode,
 #    its one-time `## Run Config` record (from lane-create), lanes_base_check (`lane-base-check`, the merge queue)
+# - fill.sh: _lanes_fill_n … lanes_fill — why a fill runs fewer lanes than N: lanes_fill (`lane-fill`) over the
+#    planner's own `plan-waves --fill`, its ## Progress line and <run_id>.fill.json sidecar, the sidecar reader
+#    lane-status --json shows as `fill` (_lanes_fill_json) and the parent finalize's `fill summary:` line
 # - handmerge.sh: _lanes_hm_field … lanes_handmerge_decide — a lane whose PR the owner merged by hand: the
 #    merged-head check, the AUT-MERGED hold, fleet-closeout's hand-merged step (_lanes_hm_gate),
 #    lane-convert-ready's hand-merged phase, lanes_handmerge_decide (`lane-handmerge-decide`)
@@ -515,6 +523,9 @@ _lanes_source wave || { return 1 2>/dev/null || exit 1; }
 # >>> automate-lanes.d/wave-mode.sh
 _lanes_source wave-mode || { return 1 2>/dev/null || exit 1; }
 # <<< automate-lanes.d/wave-mode.sh
+# >>> automate-lanes.d/fill.sh
+_lanes_source fill || { return 1 2>/dev/null || exit 1; }
+# <<< automate-lanes.d/fill.sh
 # >>> automate-lanes.d/handmerge.sh
 _lanes_source handmerge || { return 1 2>/dev/null || exit 1; }
 # <<< automate-lanes.d/handmerge.sh
@@ -556,6 +567,7 @@ lanes_main() {
     lane-wait) lanes_wait "$@" ;;
     fleet-closeout) lanes_fleet_closeout "$@" ;;
     lane-base-check) lanes_base_check "$@" ;;
+    lane-fill) lanes_fill "$@" ;;
     lane-handmerge-decide) lanes_handmerge_decide "$@" ;;
     wave-plan) lanes_wave_plan "$@" ;;
     run-owner-note) lanes_run_owner_note "$@" ;;

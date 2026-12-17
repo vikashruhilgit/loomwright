@@ -1,0 +1,141 @@
+declare -F tal_pgrep >/dev/null && [ -n "${T:-}" ] && [ -d "$T" ] || { echo "${BASH_SOURCE[0]##*/}: run via test-automate-lanes.sh, never standalone (its kills need the suite's \$T)" >&2; exit 2; }
+# test-automate-lanes.d/20-lane-fill.sh — sourced by test-automate-lanes.sh (needs only the suite's check / has /
+# hasnt and $S). Every fixture lives under $T/lf; no other part's fixture is read or written.
+#
+# LF — lane-fill (rolling-pool item 3, run automate-2026-12-09-005520: waves of one item with no reason given).
+# Each fill prints `running K of N lanes` and ONE plain-words reason per slot that runs no lane, saying whether it
+# is fixable: a lane held, waiting on the owner's card, awaiting a merge, merged, parked; a free slot's next item
+# sharing files with a lane (the companion rule or the declared directory that causes it), waiting on an item (or
+# on the owner's card in that item's lane), with no Touches, held by the budget; only K items left. The lane
+# states come from a status document through LOOMWRIGHT_LANES_FILL_STATUS (the lane-status --json shape); the
+# planning half is the real `plan-waves --fill`. --write records the line once and lane-status --json shows it.
+echo "-- LF. lane-fill: why a fill runs fewer lanes than N"
+LFP="$T/lf/primary"; LFA="$LFP/.supervisor/automate"; mkdir -p "$LFA" "$LFP/reqs" "$LFP/.agent"
+cat > "$LFP/.agent/companions.json" <<'JSON'
+{"schema_version": 1, "companions": [{"when": "skills/*", "add": ["COUNTS.md"]}]}
+JSON
+lf_item() { { echo "# $1"; printf '\n## Depends on\n%b\n' "$2"; printf '\n## Touches\n%b\n' "$3"; } > "$LFP/reqs/$1"; }
+lf_item a.md none 'skills/a.md'
+lf_item b.md none 'skills/b.md'
+lf_item c.md none 'x/c.sh\nshared.md'
+lf_item d.md none 'd/d.sh\nshared.md'
+lf_item e.md a.md 'e/e.sh'
+lf_item f.md none unknown
+lf_item g.md none 'g/g.sh'
+lf_item h.md none 'h/h.sh'
+# lf_parent <id> <N|-> <## Status> <pause_reason> <Queue item…> — a coordinator run file (`-` = no parallel line)
+lf_parent() {
+  local id="$1" n="$2" st="$3" pa="$4" q=""; shift 4
+  for x in "$@"; do q="$q- [ ] reqs/$x
+"; done
+  { printf '# Automate Run: %s\n\n## Status: %s\n\n## Run Config\n- mode: safe | limit: 9\n' "$id" "$st"
+    [ "$n" = - ] || printf -- '- parallel: %s\n' "$n"
+    printf '\n## Queue\n%s\n## Current\n- item: null | status: null\n- pause_reason: %s\n\n## Progress\n- 2026-12-17T00:00:00Z run created\n' "$q" "$pa"; } > "$LFA/$id.md"
+}
+# lf_doc <file> <run_status> <park_reason|null> <lane JSON objects…> — a lane-status --json document
+lf_doc() {
+  local f="$1" rs="$2" pr="$3"; shift 3
+  printf '{"schema_version":1,"lanes":[%s],"run_status":"%s","active":true,"park_reason":%s,"hold":null}\n' \
+    "$(IFS=,; printf '%s' "$*")" "$rs" "$pr" > "$f"
+}
+lf_lane() { # <lane> <item> <state> [questions JSON] [extra JSON fields]
+  printf '{"lane":"%s","item":"reqs/%s","state":"%s","reason":"","pr":"https://github.com/o/r/pull/%s","questions":%s,"held_for_load":null,"hold":null%s}' \
+    "$1" "$2" "$3" "${1#L}" "${4:-[]}" "${5:+,$5}"
+}
+lf() { local doc="$1"; shift; LOOMWRIGHT_LANES_FILL_STATUS="$doc" bash "$S" lane-fill "$@" 2>&1; }
+
+# LF1 no lane, two disjoint items, N = 3 ⇒ both can start (no lane yet), and the third slot has no item left
+LF1=automate-2026-12-17-010001; lf_parent "$LF1" 3 running null g.md h.md; lf_doc "$T/lf/d1" running null
+check "LF1 nothing running, 2 items, N 3 ⇒ running 0 of 3, two not_started slots, then only 2 items left" \
+  "$(lf "$T/lf/d1" "$LFA/$LF1.md")" "lane-fill: running 0 of 3 lanes
+lane-fill: slot 1 — reqs/g.md can start now and holds no lane yet (fixable: the next fill starts it with lane-create and lane-launch)
+lane-fill: slot 2 — reqs/h.md can start now and holds no lane yet (fixable: the next fill starts it with lane-create and lane-launch)
+lane-fill: slot 3 — only 2 item(s) left in the Queue (clears when: nothing to fix: every unchecked item already runs or waits)"
+
+# LF2 L1 runs a.md: b.md shares the file the companion rule adds (fixable: narrow the rule); d.md shares a DECLARED
+#     file with c.md in L2 (clears when L2 merges)
+LF2=automate-2026-12-17-010002; lf_parent "$LF2" 4 running null a.md c.md b.md d.md
+lf_doc "$T/lf/d2" running null "$(lf_lane L1 a.md running)" "$(lf_lane L2 c.md running)"
+out="$(lf "$T/lf/d2" "$LFA/$LF2.md")"
+has "LF2 running 2 of 4" "$out" "lane-fill: running 2 of 4 lanes"
+has "LF2b companion-added file ⇒ same files as L1, the rule named, fixable" "$out" \
+  "lane-fill: slot 1 — reqs/b.md: same files as L1 (reqs/a.md): COUNTS.md, added by the companion rule skills/* in .agent/companions.json (fixable: narrow that rule in .agent/companions.json"
+has "LF2c a file both declare ⇒ same files as L2, clears when L2 merges" "$out" \
+  "lane-fill: slot 2 — reqs/d.md: same files as L2 (reqs/c.md): shared.md (both items declare it) (clears when: it frees once L2 merges)"
+
+# LF3 every occupied-but-idle lane state: a question (its id is the card), held for load, awaiting merge, merged,
+#     escalated — none counts as running
+LF3=automate-2026-12-17-010003; lf_parent "$LF3" 5 running null a.md c.md g.md h.md e.md
+lf_doc "$T/lf/d3" running null \
+  "$(lf_lane L1 a.md awaiting_input '[{"id":"toolu_q1","items":[{"header":"AUT-OVERLAP"}]}]')" \
+  "$(lf_lane L2 c.md held_for_load '[]' '"held_for_load":"load 12/8 CPUs"')" \
+  "$(lf_lane L3 g.md awaiting_merge)" "$(lf_lane L4 h.md merged)" "$(lf_lane L5 e.md escalated)"
+out="$(lf "$T/lf/d3" "$LFA/$LF3.md")"
+check "LF3 five lanes, none running ⇒ running 0 of 5, one line per lane" "$(printf '%s\n' "$out" | sed -E 's/ \((fixable|clears when): .*//')" "lane-fill: running 0 of 5 lanes
+lane-fill: slot 1 — L1 (reqs/a.md) waits on the owner's card toolu_q1 (AUT-OVERLAP)
+lane-fill: slot 2 — L2 (reqs/c.md) is held: load 12/8 CPUs
+lane-fill: slot 3 — L3 (reqs/g.md) waits on the owner to merge https://github.com/o/r/pull/3
+lane-fill: slot 4 — L4 (reqs/h.md) is merged; its slot frees at the next fleet-closeout
+lane-fill: slot 5 — L5 (reqs/e.md) is escalated"
+has "LF3b the load hold is not fixable (it clears itself)" "$out" "is held: load 12/8 CPUs (clears when: it starts itself once the load drops"
+
+# LF4 a dependency: e.md waits on a.md; a.md's lane L1 waits on the owner ⇒ owner_card naming the card; running ⇒ waiting_on_item
+LF4=automate-2026-12-17-010004; lf_parent "$LF4" 2 running null a.md e.md
+lf_doc "$T/lf/d4a" running null "$(lf_lane L1 a.md awaiting_input '[{"id":"toolu_q9","items":[{"header":"LP-SCOPE"}]}]')"
+has "LF4 the dependency's lane waits on the owner ⇒ the card is named" "$(lf "$T/lf/d4a" "$LFA/$LF4.md")" \
+  "lane-fill: slot 2 — reqs/e.md: waiting on reqs/a.md, whose lane L1 waits on the owner's card toolu_q9 (fixable: answer toolu_q9"
+lf_doc "$T/lf/d4b" running null "$(lf_lane L1 a.md running)"
+has "LF4b the dependency's lane runs ⇒ waiting on it, clears when it merges" "$(lf "$T/lf/d4b" "$LFA/$LF4.md")" \
+  "lane-fill: slot 1 — reqs/e.md: waiting on reqs/a.md (L1) (clears when: it starts once reqs/a.md merges)"
+
+# LF5 an item with no usable Touches beside a running lane ⇒ no_touches, fixable
+LF5=automate-2026-12-17-010005; lf_parent "$LF5" 2 running null g.md f.md
+lf_doc "$T/lf/d5" running null "$(lf_lane L1 g.md running)"
+has "LF5 no Touches ⇒ it runs alone, fixable by adding Touches" "$(lf "$T/lf/d5" "$LFA/$LF5.md")" \
+  "lane-fill: slot 1 — reqs/f.md has no usable ## Touches (declared unknown), so it runs alone (fixable: add a ## Touches section"
+
+# LF6 a startable item with no lane after a budget line that held items back ⇒ hold (the budget), not fixable
+LF6=automate-2026-12-17-010006; lf_parent "$LF6" 2 running null g.md h.md
+printf -- '- 2026-12-17T00:01:00Z budget: session — reqs/h.md and 0 more queued; resumes 09:00\n' >> "$LFA/$LF6.md"
+lf_doc "$T/lf/d6" running null "$(lf_lane L1 g.md running)"
+has "LF6 the budget held it ⇒ hold, naming the budget line" "$(lf "$T/lf/d6" "$LFA/$LF6.md")" \
+  "lane-fill: slot 1 — reqs/h.md can start but the usage budget held it back (budget: session — reqs/h.md and 0 more queued; resumes 09:00) (clears when:"
+
+# LF7 a paused run ⇒ every free slot: nothing starts (one hold reason each)
+LF7=automate-2026-12-17-010007; lf_parent "$LF7" 2 paused budget_deferred g.md h.md
+lf_doc "$T/lf/d7" paused '"budget_deferred"'
+check "LF7 a paused run ⇒ running 0 of 2, both slots hold" "$(lf "$T/lf/d7" "$LFA/$LF7.md" | sed 's/ (clears when: .*//')" "lane-fill: running 0 of 2 lanes
+lane-fill: slot 1 — nothing starts: the run is paused (budget_deferred)
+lane-fill: slot 2 — nothing starts: the run is paused (budget_deferred)"
+
+# LF8 --write: ONE Progress line and the sidecar; the same fill again writes nothing; lane-status --json shows `fill`
+out="$(lf "$T/lf/d2" "$LFA/$LF2.md" --write)"
+has "LF8 --write ⇒ written" "$out" "lane-fill: written"
+check "LF8b ONE ## Progress fill line, the slots joined" "$(grep -c '^- [0-9T:Z-]* fill: running 2 of 4 lanes — slot 1: reqs/b.md: same files as L1' "$LFA/$LF2.md" | tr -d ' ')" 1
+check "LF8c the sidecar: running, max, two same_files slots, fixable then not, fills 1" \
+  "$(jq -c '[.schema_version, .running, .max, [.slots[] | [.kind, .fixable, .lane]], .fills, .counts]' "$LFA/$LF2.fill.json")" \
+  '[1,2,4,[["same_files",true,"L1"],["same_files",false,"L2"]],1,{"same_files":2}]'
+check "LF8d the same fill again ⇒ unchanged, still ONE line" \
+  "$(lf "$T/lf/d2" "$LFA/$LF2.md" --write | tail -1):$(grep -c ' fill: running ' "$LFA/$LF2.md" | tr -d ' ')" "lane-fill: unchanged:1"
+check "LF8e lane-status --json carries the record as fill, after hold" \
+  "$(bash "$S" lane-status "$LFA/$LF2.md" --json 2>/dev/null | jq -c '[(keys_unsorted | .[-2:]), .fill.line == ($l | .[0])]' --slurpfile l <(jq '.line' "$LFA/$LF2.fill.json"))" \
+  '[["hold","fill"],true]'
+check "LF8f no record ⇒ fill null" "$(bash "$S" lane-status "$LFA/$LF1.md" --json 2>/dev/null | jq -c '.fill')" null
+lf "$T/lf/d4b" "$LFA/$LF2.md" --write >/dev/null
+# (only L1 runs now: c.md can start, b.md shares L1's companion file, d.md shares c.md's declared one)
+check "LF8g a different fill ⇒ a second line, fills 2, counts summed" \
+  "$(grep -c ' fill: running ' "$LFA/$LF2.md" | tr -d ' '):$(jq -c '[.fills, .counts]' "$LFA/$LF2.fill.json")" '2:[2,{"same_files":4,"not_started":1}]'
+
+# LF9 the run-end line (the parent finalize appends it): fills, reasons by kind, the last line
+check "LF9 _lanes_fill_summary names the fills, the reasons by kind and the last line" \
+  "$( ( . "$S"; _lanes_fill_summary "$LFA/$LF2.md" ) 2>/dev/null | sed 's/; last: .*//')" \
+  "fill summary: 2 fill(s) recorded; slots not running a lane, by reason: same_files 4, not_started 1"
+check "LF9b no record ⇒ no line" "$( ( . "$S"; _lanes_fill_summary "$LFA/$LF1.md" ) 2>/dev/null)" ""
+
+# LF10 refusals: no --max and no parallel line; not a parent run file
+LF10=automate-2026-12-17-010010; lf_parent "$LF10" - running null g.md
+check "LF10 no --max and no '- parallel: N' ⇒ refused, exit 1" "$(lf "$T/lf/d1" "$LFA/$LF10.md"; echo "rc=$?")" \
+  "lane-fill: refused — no --max and no '- parallel: N' in ## Run Config
+rc=1"
+has "LF10b --max given ⇒ it reads that instead" "$(lf "$T/lf/d1" "$LFA/$LF10.md" --max 1)" "lane-fill: running 0 of 1 lanes"
+has "LF10c a run file outside .supervisor/automate/ ⇒ refused" "$(lf "$T/lf/d1" "$LFP/reqs/g.md"; echo "rc=$?")" "rc=1"

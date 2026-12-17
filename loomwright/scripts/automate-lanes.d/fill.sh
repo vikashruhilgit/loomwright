@@ -1,0 +1,234 @@
+# ==================================================================================================
+# fill.sh — why a lane fill runs fewer lanes than `--parallel N` (rolling-pool plan item 3): lanes_fill
+# (`lane-fill`), its run-file record and sidecar (_lanes_fill_write), the sidecar reader lane-status --json
+# shows as `fill` (_lanes_fill_json) and the run-end line the parent finalize appends (_lanes_fill_summary).
+# The planning half is the planner's own: `plan-waves <parent_runfile> --max N --fill --running <items>`
+# (automate-helpers.d/plan-waves.sh) — one parser, one intersection rule, one companion expansion — so a
+# reason printed here can never disagree with what the planner did.
+# ---- the fill reasons ------------------------------------------------------------------------------
+#
+# lane-fill <parent_runfile> [--max N] [--write] — one line `lane-fill: running K of N lanes`, then ONE
+# `lane-fill: slot <s> — <reason> (<fixable: … | clears when …>)` line per slot that does not run a lane:
+#   * an occupied slot whose lane is not running (in lane order): `hold` (held for load, or under a hold),
+#     `owner_card` (an unanswered question — its id is the card — or a PR parked for the owner's merge),
+#     `closing` (merged; the next fleet-closeout frees it) or `lane_parked` (escalated, died, stalled, …);
+#   * then each free slot (N minus the lanes in the table that are not removed or abandoned), in the planner's
+#     order: an item the planner would start that holds no lane (`hold` when the last `budget:` line held
+#     it back, else `not_started`), then the first reason of each next item: `same_files` (the first path it
+#     shares with a running or starting item, a path both DECLARE named first, with the companion rule that
+#     added it or the declared directory that holds it), `waiting_on_item` (an unmerged dependency, a missing
+#     `## Depends on`), `owner_card` (that dependency's lane waits on the owner), `no_touches` (it, or a
+#     running item, has no usable `## Touches`, so it runs alone), and once no item is left `few_items`
+#     (`only <k> item(s) left in the Queue`). A paused run, or a run under a hold, gives every free slot ONE
+#     `hold` reason instead (nothing starts).
+# `running` counts the lanes in state running, created or answer_pending. N is --max, else `## Run Config`'s
+# `- parallel: N`. Read-only without --write. --write appends ONE `## Progress` line `<ts> fill: running K of
+# N lanes[ — slot 1: …; slot 2: …]` through progress-append when that line differs from the last one
+# recorded (a re-run with nothing new writes nothing: `lane-fill: unchanged`), and rewrites the sidecar
+# <primary>/.supervisor/automate/<run_id>.fill.json (docs/result-schemas/lane-status-json.md, `fill`).
+# Called by the coordinator after every fill (lanes.md step 6, per-PR mode's Refill). Exit 0; 1 when the
+# parent run file is refused or N cannot be read; a planner failure prints `lane-fill: unknown — …`, exit 0.
+
+# _lanes_fill_n <parent_runfile> — `## Run Config`'s `- parallel: N` (the first such line), or nothing.
+_lanes_fill_n() {
+  awk '/^## / { c = ($0 ~ /^## Run Config[[:space:]]*$/); next }
+       c && /^-[[:space:]]*parallel:[[:space:]]*[0-9]+/ { v = $0; sub(/^-[[:space:]]*parallel:[[:space:]]*/, "", v); sub(/[^0-9].*/, "", v); print v; exit }' \
+    "${1:-/dev/null}" 2>/dev/null
+}
+
+# _lanes_fill_budget <parent_runfile> — the last `## Progress` `budget:` line that started fewer items than it
+# was given (`… queued`, `at most one lane`, `starting 1`), the line's text from `budget:` on; else nothing.
+_lanes_fill_budget() {
+  awk '/^## / { p = ($0 ~ /^## Progress[[:space:]]*$/); next }
+       p && /budget: / { l = $0; sub(/^.*budget: /, "budget: ", l); last = l }
+       END { if (last ~ /queued|at most one lane|starting 1/) print last }' "${1:-/dev/null}" 2>/dev/null
+}
+
+# _lanes_fill_sidecar <primary> <parent> — the sidecar path.
+_lanes_fill_sidecar() { printf '%s/.supervisor/automate/%s.fill.json' "$1" "$2"; }
+
+# _lanes_fill_json <parent_runfile> — the sidecar's object for lane-status --json's `fill`, or `null`
+# (no sidecar, unreadable, or not schema_version 1). Fail-SAFE: always prints one JSON value.
+_lanes_fill_json() {
+  local f="${1:-}" sc j
+  case "$f" in *.md) ;; *) printf 'null'; return 0 ;; esac
+  sc="${f%.md}.fill.json"
+  [ -f "$sc" ] || { printf 'null'; return 0; }
+  j="$(jq -c 'if type == "object" and .schema_version == 1 and (.slots | type) == "array" then . else null end' "$sc" 2>/dev/null)"
+  printf '%s' "${j:-null}"
+}
+
+# _lanes_fill_summary <parent_runfile> — the run-end line (the parent finalize appends it): `fill summary: <n>
+# fill(s) recorded; slots not running a lane, by reason: <kind> <count>, …; last: <line>`, or nothing when the
+# run never recorded a fill.
+_lanes_fill_summary() {
+  local j; j="$(_lanes_fill_json "${1:-}")"
+  [ "$j" != null ] || return 0
+  jq -r '"fill summary: \(.fills // 0) fill(s) recorded; slots not running a lane, by reason: "
+    + (if ((.counts // {}) | length) == 0 then "none" else ([(.counts // {}) | to_entries[] | "\(.key) \(.value)"] | join(", ")) end)
+    + "; last: \(.line)"' <<<"$j" 2>/dev/null
+}
+
+# _lanes_fill_slot <kind> <text> <fixable 0|1> <fix> <item> <lane> <card> — one slot row on $LF_ROWS (TSV).
+_lanes_fill_slot() {
+  local t="${2//$LF_TAB/ }" x="${4//$LF_TAB/ }"
+  t="${t//$LF_NL/ }"; x="${x//$LF_NL/ }"
+  LF_N=$((LF_N + 1))
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$LF_N" "$1" "$t" "$3" "$x" "${5:--}" "${6:--}" "${7:--}" >> "$LF_ROWS"
+}
+
+# _lanes_fill_lane_of <item> — the lane (`L<n>`) the status document gives that item, or nothing.
+# ($LF_LANES holds `-` for an empty field: a tab IFS collapses empty fields in `read`.)
+_lanes_fill_lane_of() {
+  LF_K="$1" awk -F'\t' '$2 == ENVIRON["LF_K"] { print $1; exit }' "$LF_LANES" 2>/dev/null
+}
+
+lanes_fill() {
+  local rf="" max="" write=0 doc tab nl n occ=0 run=0 free planner pout line kind a b c d e f g item lane st
+  local q hdr pr why hj rstat park bud left sc prev ts out k fx
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --max) [ "$#" -ge 2 ] || die "usage: lane-fill <parent_runfile> [--max N] [--write]"; max="$2"; shift 2 ;;
+      --write) write=1; shift ;;
+      -*) die "usage: lane-fill <parent_runfile> [--max N] [--write] — unknown option $1" ;;
+      *) [ -z "$rf" ] || die "usage: lane-fill <parent_runfile> [--max N] [--write]"; rf="$1"; shift ;;
+    esac
+  done
+  [ -n "$rf" ] || die "usage: lane-fill <parent_runfile> [--max N] [--write]"
+  _lanes_parent_of "$rf" || { echo "lane-fill: refused — $LP_WHY"; return 1; }
+  rf="$LP_PRIMARY/.supervisor/automate/$LP_PARENT.md"
+  [ -n "$max" ] || max="$(_lanes_fill_n "$rf")"
+  case "$max" in ''|*[!0-9]*|0) echo "lane-fill: refused — no --max and no '- parallel: N' in ## Run Config"; return 1 ;; esac
+  tab="$(printf '\t')"; nl="
+"
+  LF_TAB="$tab"; LF_NL="$nl"; LF_N=0
+  LF_TMP="$(mktemp -d "${TMPDIR:-/tmp}/lane-fill.XXXXXX")" || { echo "lane-fill: unknown — mktemp failed"; return 0; }
+  LF_ROWS="$LF_TMP/rows"; LF_LANES="$LF_TMP/lanes"; : > "$LF_ROWS"
+  # test seam LOOMWRIGHT_LANES_FILL_STATUS: a file holding the lane-status --json document to read instead
+  if [ -n "${LOOMWRIGHT_LANES_FILL_STATUS:-}" ]; then doc="$(cat "$LOOMWRIGHT_LANES_FILL_STATUS" 2>/dev/null)"
+  else doc="$(bash "$SELF" lane-status "$rf" --json 2>/dev/null </dev/null)"; fi
+  jq -e '(.lanes | type) == "array"' >/dev/null 2>&1 <<<"$doc" || doc='{"lanes":[]}'
+  # every lane row not removed or abandoned holds a slot: lane, item, state, reason, pr, first question id + header, hold
+  jq -r 'def v: if . == null or . == "" then "-" else tostring | gsub("[\t\n]"; " ") end;
+    .lanes[] | select(.state != "removed" and .state != "abandoned")
+    | [(.lane | v), (.item | v), (.state | v), (.reason | v), (.pr | v), ((.questions // [])[0].id | v), ((.questions // [])[0].items[0].header | v),
+       ((.held_for_load // (if .hold != null then "hold by \(.hold.by) since \(.hold.since): \(.hold.reason)" else null end)) | v)] | join("\t")' \
+    <<<"$doc" 2>/dev/null > "$LF_LANES"
+  occ="$(awk 'END { print NR }' "$LF_LANES")"
+  # occupied slots whose lane is not running
+  while IFS="$tab" read -r lane item st why pr q hdr hj; do
+    [ -n "$lane" ] || continue
+    [ "$why" != - ] || why=""; [ "$pr" != - ] || pr=""; [ "$q" != - ] || q=""; [ "$hdr" != - ] || hdr=""; [ "$hj" != - ] || hj=""
+    case "$st" in
+      running|created|answer_pending) run=$((run + 1)) ;;
+      held_for_load) _lanes_fill_slot hold "$lane ($item) is held: ${hj:-held for load}" 0 "it starts itself once the load drops or the hold is released" "$item" "$lane" ;;
+      awaiting_input|scope_hold)
+        if [ -n "$q" ]; then _lanes_fill_slot owner_card "$lane ($item) waits on the owner's card $q${hdr:+ ($hdr)}" 1 "answer it — lane-status <parent_runfile> --inbox lists it" "$item" "$lane" "$q"
+        else _lanes_fill_slot owner_card "$lane ($item) waits on the owner (${why:-$st})" 1 "answer it — lane-status <parent_runfile> --inbox lists it" "$item" "$lane"; fi ;;
+      awaiting_merge) _lanes_fill_slot owner_card "$lane ($item) waits on the owner to merge ${pr:-its PR}" 1 "merge ${pr:-the PR} (lane-base-check keeps it current)" "$item" "$lane" ;;
+      ready_for_release) _lanes_fill_slot owner_card "$lane ($item) is ready and waits for the wave PR" 1 "build and merge the wave (wave-build)" "$item" "$lane" ;;
+      merged|done) _lanes_fill_slot closing "$lane ($item) is merged; its slot frees at the next fleet-closeout" 1 "run /automate --resume <run_id>" "$item" "$lane" ;;
+      *) if [ -n "$hj" ]; then _lanes_fill_slot hold "$lane ($item) is held: $hj" 0 "it starts itself once the hold is released" "$item" "$lane"
+         else _lanes_fill_slot lane_parked "$lane ($item) is $st${why:+: $why}" 1 "the coordinator's step for $st (lanes.md \"Lane states\")" "$item" "$lane"; fi ;;
+    esac
+  done < "$LF_LANES"
+  free=$((max - occ)); [ "$free" -ge 0 ] || free=0
+  if [ "$free" -gt 0 ]; then
+    rstat="$(jq -r '.run_status // ""' <<<"$doc" 2>/dev/null)"; park="$(jq -r '.park_reason // ""' <<<"$doc" 2>/dev/null)"
+    hj="$(jq -r 'if .hold != null then "hold by \(.hold.by) since \(.hold.since): \(.hold.reason)" else "" end' <<<"$doc" 2>/dev/null)"
+    if [ -n "$hj" ] || [ "$rstat" = paused ]; then
+      [ -n "$hj" ] || hj="the run is paused (${park:-no pause reason})"
+      k=0; while [ "$k" -lt "$free" ]; do
+        _lanes_fill_slot hold "nothing starts: $hj" 0 "it clears once the run resumes or the hold is released"; k=$((k + 1)); done
+      free=0
+    fi
+  fi
+  if [ "$free" -gt 0 ]; then
+    planner="$(awk -F'\t' '{ print $2 }' "$LF_LANES" | paste -sd ',' -)"
+    if ! pout="$(bash "$HELPERS" plan-waves "$rf" --max "$max" --fill --running "$planner" --root "$LP_PRIMARY" 2>"$LF_TMP/perr" </dev/null)"; then
+      echo "lane-fill: unknown — plan-waves --fill failed: $(sed '/^$/d' "$LF_TMP/perr" | head -1)"; rm -rf "$LF_TMP"; return 0
+    fi
+    bud="$(_lanes_fill_budget "$rf")"
+    # the planner's starts that hold no lane FIRST (each would take a slot), then its waits, each in the
+    # planner's order (a full-wave wait is not a reason)
+    printf '%s\n' "$pout" | awk -F'\t' '/^start / { print "0\t" substr($0, 7) }' > "$LF_TMP/cand"
+    printf '%s\n' "$pout" | awk -F'\t' '/^wait / && $2 != "full" { print "1\t" substr($0, 6) }' >> "$LF_TMP/cand"
+    left="$(grep -c '^- \[ \] ' "$rf" 2>/dev/null)"; left="${left:-0}"
+    while [ "$free" -gt 0 ] && IFS="$tab" read -r a item kind b c d e f g; do
+      if [ "$a" = 0 ]; then
+        [ -z "$(_lanes_fill_lane_of "$item")" ] || continue
+        if [ -n "$bud" ]; then _lanes_fill_slot hold "$item can start but the usage budget held it back ($bud)" 0 "it starts once the budget allows (the next fill re-checks)" "$item"
+        else _lanes_fill_slot not_started "$item can start now and holds no lane yet" 1 "the next fill starts it with lane-create and lane-launch" "$item"; fi
+      else
+        case "$kind" in
+          conflict)
+            lane="$(_lanes_fill_lane_of "$b")"
+            if [ -n "$lane" ]; then line="same files as $lane ($b): $c"; else line="same files as $b, which starts in this fill: $c"; fi
+            [ "${e:-1}" -le 1 ] 2>/dev/null || line="$line and $((e - 1)) more"
+            case "$d" in
+              declared)
+                if [ "${g:--}" != - ]; then line="$line, held by the declared directory $g"; fx="one of the two items declares the whole directory $g in ## Touches — name its own files instead"
+                else fx=""; fi ;;
+              "companion: "*) line="$line, added by the companion rule ${d#companion: } in .agent/companions.json"
+                fx="narrow that rule in .agent/companions.json (for example \"new\": true, so it reserves those files only when an item adds a new file)" ;;
+              *) fx="" ;;
+            esac
+            if [ -n "$fx" ]; then _lanes_fill_slot same_files "$item: $line" 1 "$fx" "$item" "$lane"
+            else _lanes_fill_slot same_files "$item: $line (both items declare it)" 0 "it frees once ${lane:-$b} merges" "$item" "$lane"; fi ;;
+          depends)
+            lane="$(_lanes_fill_lane_of "$b")"
+            q="$(LF_K="$b" awk -F'\t' '$2 == ENVIRON["LF_K"] && $6 != "-" { print $6; exit }' "$LF_LANES")"
+            if [ -n "$q" ]; then _lanes_fill_slot owner_card "$item: waiting on $b, whose lane $lane waits on the owner's card $q" 1 "answer $q — lane-status <parent_runfile> --inbox lists it" "$item" "$lane" "$q"
+            else _lanes_fill_slot waiting_on_item "$item: waiting on $b${lane:+ ($lane)}" 0 "it starts once $b merges" "$item" "$lane"; fi ;;
+          depends_missing) _lanes_fill_slot waiting_on_item "$item: it has no ## Depends on, so it waits on every earlier item (first: $b)" 1 "add ## Depends on to the item: none, or its real dependencies" "$item" ;;
+          blocked)
+            case "$b" in
+              *"never landed"*) _lanes_fill_slot waiting_on_item "$item: $b" 1 "drop or replace that dependency in its ## Depends on" "$item" ;;
+              "depends on parked "*) _lanes_fill_slot owner_card "$item: waiting on ${b#depends on parked }, parked for the owner" 1 "the owner settles the parked item" "$item" ;;
+              *) _lanes_fill_slot waiting_on_item "$item: ${b/waits on /waiting on }" 0 "it starts once that dependency merges" "$item" ;;
+            esac ;;
+          alone) _lanes_fill_slot no_touches "$item has no usable ## Touches ($b), so it runs alone" 1 "add a ## Touches section (plan-waves $item --lint shows what is wrong)" "$item" ;;
+          alone_other)
+            lane="$(_lanes_fill_lane_of "$b")"
+            _lanes_fill_slot no_touches "$b${lane:+ ($lane)} has no usable ## Touches, so it runs alone" 1 "add a ## Touches section to $b (plan-waves --lint)" "$b" "$lane" ;;
+          *) continue ;;
+        esac
+      fi
+      free=$((free - 1))
+    done < "$LF_TMP/cand"
+    while [ "$free" -gt 0 ]; do
+      _lanes_fill_slot few_items "only $left item(s) left in the Queue" 0 "nothing to fix: every unchecked item already runs or waits"; free=$((free - 1))
+    done
+  fi
+  # the record: the plain line, the slot lines, and (--write) the Progress line + the sidecar
+  line="fill: running $run of $max lanes"
+  out="$(awk -F'\t' '{ printf "%sslot %s: %s (%s: %s)", (NR > 1 ? "; " : ""), $1, $3, ($4 == 1 ? "fixable" : "clears when"), $5 }' "$LF_ROWS")"
+  [ -z "$out" ] || line="$line — $out"
+  echo "lane-fill: running $run of $max lanes"
+  awk -F'\t' '{ printf "lane-fill: slot %s — %s (%s: %s)\n", $1, $3, ($4 == 1 ? "fixable" : "clears when"), $5 }' "$LF_ROWS"
+  if [ "$write" = 1 ]; then
+    sc="$(_lanes_fill_sidecar "$LP_PRIMARY" "$LP_PARENT")"
+    prev="$(jq -r '.line // ""' "$sc" 2>/dev/null)"
+    if [ "$prev" = "$line" ]; then echo "lane-fill: unchanged"
+    else
+      ts="$(now_utc)"
+      if ! bash "$HELPERS" progress-append "$rf" "$ts $line" >/dev/null 2>&1 </dev/null; then
+        echo "lane-fill: FAILED — the ## Progress line could not be appended (nothing recorded)"; rm -rf "$LF_TMP"; return 0
+      fi
+      jq -R -s -c --arg p "$LP_PARENT" --arg at "$ts" --arg line "$line" --argjson run "$run" --argjson max "$max" \
+        --argjson old "$(jq -c 'if type == "object" then . else {} end' "$sc" 2>/dev/null || echo '{}')" '
+        [split("\n")[] | select(. != "") | split("\t")
+          | {slot: (.[0] | tonumber), kind: .[1], text: .[2], fixable: (.[3] == "1"), fix: .[4],
+             item: (if .[5] == "-" then null else .[5] end), lane: (if .[6] == "-" then null else .[6] end),
+             card: (if .[7] == "-" then null else .[7] end)}] as $s
+        | {schema_version: 1, parent_run_id: $p, at: $at, running: $run, max: $max, line: $line, slots: $s,
+           fills: (($old.fills // 0) + 1),
+           counts: (reduce $s[] as $x (($old.counts // {}); .[$x.kind] = ((.[$x.kind] // 0) + 1)))}' "$LF_ROWS" \
+        > "$sc.tmp.$$" 2>/dev/null && mv -f "$sc.tmp.$$" "$sc" \
+        || { rm -f "$sc.tmp.$$"; echo "lane-fill: WARNING — the ## Progress line is written but $sc could not be"; rm -rf "$LF_TMP"; return 0; }
+      echo "lane-fill: written"
+    fi
+  fi
+  rm -rf "$LF_TMP"
+  return 0
+}

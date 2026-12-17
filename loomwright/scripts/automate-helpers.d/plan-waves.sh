@@ -3,6 +3,7 @@
 #:  plan-waves       <runfile|dir|item-list> --max N [--explain] [--verbose] [--root <checkout>]  # parallel-automate/04: READ-ONLY wave planner — `## Depends on` / `## Touches` (strict grammar) + <root>/.agent/companions.json expansion ⇒ `wave <k>: …` + `blocked <item>: …` lines (`--explain`, parallel-automate/10: then one `explain <item> (wave <k>):` block per placed item not in wave 1 or small — parallel-automate/18b: every placed item, wave 1 included, whose companion-expanded Touches count is <= right_size_small gets a `small (<N> files): run right-size <item> for merge candidates` line); exit 1 + empty stdout on usage / item not found / unknown dependency / cycle / companions_malformed; the planner is called ONLY by `--parallel N>1` (item 05), never by the sequential loop (right-size reuses the read-only `--touches` read in every mode); `--verbose` (any mode) is a no-op — every mode already prints one line per wave, item or path
 #:  plan-waves       <item|dir|runfile|item-list> --lint [--verbose] [--root <checkout>]  # parallel-automate/10: READ-ONLY lint of both sections with the planner's OWN parser — one `<item>: Touches <verdict>; Depends on <verdict>` line per item + two count lines; exit 1 when any section is missing/unparsable (a sole `unknown` Touches is `ok (declared unknown)`); never needs --max
 #:  plan-waves       <item> --touches [--verbose] [--root <checkout>]  # READ-ONLY: ONE item's Touches set exactly as the planner reserves it (its OWN parser + <root>/.agent/companions.json expansion) ⇒ `known` then one normalized path per line, or the one line `unknown <why>`; exit 1 + empty stdout on usage (incl. an input that does not exist or is not *.md) / companions_malformed; lane-readiness's scope fence reads it
+#:  plan-waves       <runfile|dir|item-list> --max N --fill [--running <i1,i2,…>] [--verbose] [--root <checkout>]  # READ-ONLY, rolling-pool item 3: ONE fill against the running items (they hold their slots) ⇒ `fill <K> <N>`, one `run <item>` (or `run-unplanned <entry>`) per running item, then per other item in input order `start <item>` or `wait <item><TAB><kind><TAB>…` — its FIRST reason (`depends`, `depends_missing`, `blocked`, `full`, `alone`, `alone_other`, `conflict <member> <path> <provenance> <n paths> <n declared> <dir entry|->`); with nothing running the starts are wave 1 of `--max N`; lane-fill (automate-lanes.sh) turns it into the per-slot reasons; exit 1 + empty stdout as `--max`
 
 # --------------------------------------------------------------------------- #
 # plan-waves — read-only wave planner (parallel-automate/04). Its ONLY planning caller is the
@@ -88,6 +89,19 @@
 # exist, or is not a `*.md` file) or companions_malformed. `--max` is not needed (ignored when given). Its reader is lane-readiness's
 # scope fence (automate-lanes.d/readiness.sh), so the fence and the planner cannot read one Touches
 # section two ways.
+# --fill [--running <i1,i2,…>] (rolling-pool item 3) — same inputs, same exit-1 cases as `--max N`. ONE fill, not
+# a plan: the --running items (a comma list, resolved like Queue rows; "" or absent = none) hold their slots,
+# and every other item, in input order, gets `start` or its FIRST reason against the running items plus the
+# items started before it — the wave loop's own rules for one set (an unplaced in-set dependency waits; at
+# --max every later item reads `full`; an unknown-Touches item starts only into an empty set, and a set
+# holding one starts nothing else; no intersection). Output: `fill <K> <N>` (K = running entries), `run <item>`
+# per running plan-set item (`run-unplanned <entry>` for one outside it: it holds a slot, nothing is checked
+# against it), then `start <item>` | `wait <item>\t<kind>\t<fields>` with <kind> `depends <dep>` (an in-set
+# dependency not merged), `depends_missing <first earlier item>`, `blocked <the blocked line's reason>`, `full
+# <N>`, `alone <touches why>`, `alone_other <the running/started item with unknown Touches>`, `conflict <member>
+# <path> <provenance> <n paths> <n declared> <dir entry|->` (_pw_fill_conflict: a path both declare first, its
+# declared directory when one entry holds the other's path). With nothing running, the starts are exactly wave 1
+# of `--max N`. Its one caller is `automate-lanes.sh lane-fill`, which maps items to lanes and writes the reasons.
 # --verbose (automate-speed/24) — accepted in every mode and changes nothing: `--max` / `--lint` /
 # `--touches` already print one line per wave, item or path (`--touches` stays byte-identical for
 # lane-readiness), and `--explain` stays the opt-in detail. The plugin's terse-default rule gives the
@@ -96,7 +110,7 @@
 _PW_TMP=""
 _PW_EXPLAIN=0
 _pw_fail()  { echo "plan-waves: $*" >&2; exit 1; }
-_pw_usage() { echo "plan-waves: ${1:-bad usage}" >&2; echo "usage: automate-helpers.sh plan-waves <runfile|dir|item-list> --max N [--explain] [--root <checkout>]" >&2; echo "       automate-helpers.sh plan-waves <item|dir|runfile|item-list> --lint [--root <checkout>]" >&2; echo "       automate-helpers.sh plan-waves <item> --touches [--root <checkout>]" >&2; exit 1; }
+_pw_usage() { echo "plan-waves: ${1:-bad usage}" >&2; echo "usage: automate-helpers.sh plan-waves <runfile|dir|item-list> --max N [--explain | --fill [--running <i1,i2,…>]] [--root <checkout>]" >&2; echo "       automate-helpers.sh plan-waves <item|dir|runfile|item-list> --lint [--root <checkout>]" >&2; echo "       automate-helpers.sh plan-waves <item> --touches [--root <checkout>]" >&2; exit 1; }
 
 # _pw_abs <path> — "<physical dir>/<basename>"; non-zero when the directory does not exist.
 _pw_abs() {
@@ -357,10 +371,102 @@ _pw_intersect() {
        END { exit hit ? 0 : 1 }' "$1" "$2"
 }
 
+# _pw_fill_conflict <A.why> <B.why> — the ONE conflict a fill reports between two items, as
+# `<path>\t<provenance>\t<n paths>\t<n declared>\t<dir entry | ->`, nothing when they do not intersect (the
+# _pw_conflicts / _pw_intersect rule). A path both sides DECLARE is named first (no companion rule can be
+# narrowed to free it); <dir entry> is the declared entry that holds the other side's path as a directory
+# prefix (`changelog.d` holding `changelog.d/x.md`) — the usual over-claim — else `-`.
+_pw_fill_conflict() {
+  env LC_ALL=C awk -F '\t' 'NR == FNR { A[++na] = $1; PA[na] = $2; next }
+    { for (i = 1; i <= na; i++) { a = A[i]; b = $1
+        if (a == b || index(a, b "/") == 1 || index(b, a "/") == 1) {
+          p = (length(b) > length(a)) ? b : a
+          if (p in seen) continue
+          seen[p] = 1; np++
+          dec = (PA[i] == "declared" && $2 == "declared")
+          v = (PA[i] != "declared") ? PA[i] : $2
+          d = "-"; if (a != b) d = (length(a) < length(b)) ? a : b
+          if (dec) { nd++; if (fd == "") { fd = p; fdir = d } }
+          else if (fc == "") { fc = p; fv = v; fcdir = d } } } }
+    END { if (!np) exit
+      if (fd != "") printf "%s\tdeclared\t%d\t%d\t%s\n", fd, np, nd, fdir
+      else printf "%s\t%s\t%d\t%d\t%s\n", fc, fv, np, nd, (fcdir == "" ? "-" : fcdir) }' "$1" "$2"
+}
+
+# _pw_fill <running comma list> — the --fill step, run inside plan_waves after step 6 (it reads plan_waves'
+# own arrays and files: n, DISP, ABS, TS, DEPJ, BLK, the s.<i> / s.<i>.why sets, max, root). ONE fill, not a
+# wave plan: the running items hold their slots; every other item, in input order, either starts (`start`)
+# or gets the FIRST reason it cannot (`wait`), against the running items plus the ones started before it —
+# the wave loop's own rules (deps, --max, unknown Touches alone, no intersection) read for one set. With
+# nothing running this is exactly wave 1 of the plan (same order, same rules).
+_pw_fill() {
+  local list="$1" e a i j m occ=0 cnt alone_m="" hit cf rl=() tab
+  tab="$(printf '\t')"
+  : > "$_PW_TMP/fout"; : > "$_PW_TMP/fset"; : > "$_PW_TMP/fmem"
+  i=0; while [ "$i" -lt "$n" ]; do RUN[i]=0; i=$((i+1)); done
+  if [ -n "$list" ]; then IFS=',' read -r -a rl <<<"$list"; fi
+  for e in ${rl[@]+"${rl[@]}"}; do
+    e="$(printf '%s' "$e" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+    [ -n "$e" ] || continue
+    case "$e" in /*) a="$e" ;; *) a="$root/$e" ;; esac
+    a="$(_pw_abs "$a" 2>/dev/null)" || a=""
+    hit=""; j=0
+    while [ "$j" -lt "$n" ]; do [ -n "$a" ] && [ "${ABS[j]}" = "$a" ] && { hit=$j; break; }; j=$((j+1)); done
+    if [ -z "$hit" ]; then
+      # a running item outside the plan set (checked off, or not a Queue row): it holds a slot, but has no
+      # Touches the planner read, so nothing is checked against it
+      occ=$((occ+1)); printf 'run-unplanned %s\n' "$e" >> "$_PW_TMP/fout"; continue
+    fi
+    [ "${RUN[hit]}" -eq 0 ] || continue
+    RUN[hit]=1
+  done
+  i=0
+  while [ "$i" -lt "$n" ]; do
+    if [ "${RUN[i]}" -eq 1 ]; then
+      occ=$((occ+1)); printf 'run %s\n' "${DISP[i]}" >> "$_PW_TMP/fout"
+      if [ "${TS[i]}" = known ]; then
+        [ -f "$_PW_TMP/s.$i" ] || _pw_expand "$_PW_TMP/raw.$i" "$root" "$_PW_TMP/s.$i"
+        cat "$_PW_TMP/s.$i" >> "$_PW_TMP/fset"; printf '%s\n' "$i" >> "$_PW_TMP/fmem"
+      elif [ -z "$alone_m" ]; then alone_m=$i
+      fi
+    fi
+    i=$((i+1))
+  done
+  cnt=$occ
+  i=0
+  while [ "$i" -lt "$n" ]; do
+    if [ "${RUN[i]}" -eq 1 ]; then i=$((i+1)); continue; fi
+    if [ -n "${BLK[i]}" ]; then printf 'wait %s\tblocked\t%s\n' "${DISP[i]}" "${BLK[i]}" >> "$_PW_TMP/fout"; i=$((i+1)); continue; fi
+    j=""; for m in ${DEPJ[i]}; do j=$m; break; done
+    if [ -n "$j" ]; then
+      if [ "$(head -n1 "$_PW_TMP/d.$i")" = missing ]; then printf 'wait %s\tdepends_missing\t%s\n' "${DISP[i]}" "${DISP[j]}" >> "$_PW_TMP/fout"
+      else printf 'wait %s\tdepends\t%s\n' "${DISP[i]}" "${DISP[j]}" >> "$_PW_TMP/fout"; fi
+    elif [ "$cnt" -ge "$max" ]; then printf 'wait %s\tfull\t%s\n' "${DISP[i]}" "$max" >> "$_PW_TMP/fout"
+    elif [ -n "$alone_m" ]; then printf 'wait %s\talone_other\t%s\n' "${DISP[i]}" "${DISP[alone_m]}" >> "$_PW_TMP/fout"
+    elif [ "${TS[i]}" != known ]; then
+      if [ "$cnt" -eq 0 ]; then alone_m=$i; cnt=1; printf 'start %s\n' "${DISP[i]}" >> "$_PW_TMP/fout"
+      else printf 'wait %s\talone\t%s\n' "${DISP[i]}" "$(_pw_touches_why "$_PW_TMP/tdiag.$i")" >> "$_PW_TMP/fout"; fi
+    elif [ "$cnt" -gt 0 ] && _pw_intersect "$_PW_TMP/s.$i" "$_PW_TMP/fset"; then
+      cf=""
+      while IFS= read -r m; do
+        cf="$(_pw_fill_conflict "$_PW_TMP/s.$i.why" "$_PW_TMP/s.$m.why")"
+        [ -z "$cf" ] || { printf 'wait %s\tconflict\t%s\t%s\n' "${DISP[i]}" "${DISP[m]}" "$cf" >> "$_PW_TMP/fout"; break; }
+      done < "$_PW_TMP/fmem"
+      [ -n "$cf" ] || printf 'wait %s\tconflict\t-\t-\t-\t0\t0\t-\n' "${DISP[i]}" >> "$_PW_TMP/fout"
+    else
+      cnt=$((cnt+1)); printf 'start %s\n' "${DISP[i]}" >> "$_PW_TMP/fout"
+      cat "$_PW_TMP/s.$i" >> "$_PW_TMP/fset"; printf '%s\n' "$i" >> "$_PW_TMP/fmem"
+    fi
+    i=$((i+1))
+  done
+  printf 'fill %s %s\n' "$occ" "$max"
+  cat "$_PW_TMP/fout"
+}
+
 plan_waves() {
   local input="" max="" root="" mode="plan" line p f a i j k n=0 st id ds placed total cnt alone ready changed left msg
-  local waitj alonei members m w tv dv rc ka kd la ld tab rs sz
-  local DISP=() ABS=() TS=() DEPJ=() BLK=() W=() OK=()
+  local waitj alonei members m w tv dv rc ka kd la ld tab rs sz running="" hasrun=0 e occ fw
+  local DISP=() ABS=() TS=() DEPJ=() BLK=() W=() OK=() RUN=()
   tab="$(printf '\t')"
   _PW_EXPLAIN=0   # reset per call: a prior --explain in the same shell must not leak into a default run
   while [ $# -gt 0 ]; do
@@ -369,9 +475,14 @@ plan_waves() {
       --root)
         case "${2:-}" in ""|-*) _pw_usage "--root requires a checkout path (got '${2:-}')" ;; esac
         root="$2"; shift 2 ;;
-      --explain) case "$mode" in lint) _pw_usage "--explain and --lint are separate modes" ;; touches) _pw_usage "--touches is a separate mode" ;; esac; mode=explain; shift ;;
-      --lint) case "$mode" in explain) _pw_usage "--explain and --lint are separate modes" ;; touches) _pw_usage "--touches is a separate mode" ;; esac; mode=lint; shift ;;
-      --touches) case "$mode" in explain|lint) _pw_usage "--touches is a separate mode" ;; esac; mode=touches; shift ;;
+      --explain) case "$mode" in lint) _pw_usage "--explain and --lint are separate modes" ;; touches) _pw_usage "--touches is a separate mode" ;; fill) _pw_usage "--fill is a separate mode" ;; esac; mode=explain; shift ;;
+      --lint) case "$mode" in explain) _pw_usage "--explain and --lint are separate modes" ;; touches) _pw_usage "--touches is a separate mode" ;; fill) _pw_usage "--fill is a separate mode" ;; esac; mode=lint; shift ;;
+      --touches) case "$mode" in explain|lint|fill) _pw_usage "--touches is a separate mode" ;; esac; mode=touches; shift ;;
+      --fill) case "$mode" in explain|lint|touches) _pw_usage "--fill is a separate mode" ;; esac; mode=fill; shift ;;
+      --running)
+        [ $# -ge 2 ] || _pw_usage "--running requires a value (a comma list of items, or \"\" for none)"
+        case "$2" in *$'\n'*) _pw_usage "--running holds a newline" ;; esac
+        running="$2"; hasrun=1; shift 2 ;;
       --verbose) shift ;;   # automate-speed/24: accepted, a no-op — every mode's stdout is already one line per wave / item / path
       -*) _pw_usage "unknown option $1" ;;
       *) [ -z "$input" ] || _pw_usage "more than one input ($input, $1)"; input="$1"; shift ;;
@@ -379,12 +490,14 @@ plan_waves() {
   done
   [ -n "$input" ] || _pw_usage "missing <runfile|dir|item-list>"
   [ -e "$input" ] || _pw_usage "input not found: $input"
-  if [ "$mode" = plan ] || [ "$mode" = explain ]; then
+  [ "$hasrun" = 0 ] || [ "$mode" = fill ] || _pw_usage "--running is read only with --fill"
+  if [ "$mode" = plan ] || [ "$mode" = explain ] || [ "$mode" = fill ]; then
     case "$max" in ""|*[!0-9]*) _pw_usage "--max must be a positive integer (got '$max')" ;; esac
     [ "${#max}" -le 6 ] && [ "$((10#$max))" -ge 1 ] || _pw_usage "--max must be a positive integer (got '$max')"
     max=$((10#$max))
   fi
-  [ "$mode" != explain ] || _PW_EXPLAIN=1
+  # --fill reads the same provenance --explain records (which rule added a conflicting path)
+  [ "$mode" != explain ] && [ "$mode" != fill ] || _PW_EXPLAIN=1
   if [ -z "$root" ]; then
     root="$(git rev-parse --show-toplevel 2>/dev/null)" || root=""
     [ -n "$root" ] || root="$PWD"
@@ -568,6 +681,12 @@ plan_waves() {
     fi
     i=$((i+1))
   done
+
+  # 6b. --fill: ONE fill against the items already running (see the header's --fill paragraph).
+  if [ "$mode" = fill ]; then
+    _pw_fill "$running"
+    return 0
+  fi
 
   # 7. Waves: greedy, input order, deps in earlier waves, <= max items, no intersection, unknown alone.
   #    Under --explain the scan does not stop at a full / alone wave (nothing more can be placed in

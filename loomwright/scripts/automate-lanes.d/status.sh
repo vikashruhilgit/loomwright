@@ -96,16 +96,17 @@ _lanes_rf_status() {
 # _lanes_run_state_json <parent_runfile> — {run_status, active, park_reason, hold}: run_status = its `## Status`
 # value when running | done | paused, else null (not a readable *.md, or any other value — never guessed);
 # active iff running; park_reason = `## Current`'s pause_reason while paused (`-` / null ⇒ null), else null;
-# hold = the run's automate-hold.sh hold object {state, by, since, reason, scope} or null.
+# hold = the run's automate-hold.sh hold object {state, by, since, reason, scope} or null; fill = the last
+# lane-fill record (<run_id>.fill.json, fill.sh _lanes_fill_json) or null.
 # Always prints one object (fail-SAFE).
 _lanes_run_state_json() {
   local f="${1:-}" st="" rsj=null pa=- hj
   case "$f" in *.md) [ -f "$f" ] && [ -r "$f" ] && st="$(_lanes_rf_status "$f")" ;; esac
   case "$st" in running|done|paused) rsj="\"$st\""; pa="$(_lanes_runfile_fields "$f" | cut -f2)" ;; esac
   hj="$(_lanes_hold_json "$f")"
-  jq -n -c --argjson rsj "$rsj" --arg pa "$pa" --argjson hj "$hj" '{run_status: $rsj, active: ($rsj == "running"),
-    park_reason: (if $rsj == "paused" and $pa != "-" and $pa != "null" and $pa != "" then $pa else null end), hold: $hj.run}' 2>/dev/null \
-    || printf '%s' '{"run_status":null,"active":false,"park_reason":null,"hold":null}'
+  jq -n -c --argjson rsj "$rsj" --arg pa "$pa" --argjson hj "$hj" --argjson fj "$(_lanes_fill_json "$f")" '{run_status: $rsj, active: ($rsj == "running"),
+    park_reason: (if $rsj == "paused" and $pa != "-" and $pa != "null" and $pa != "" then $pa else null end), hold: $hj.run, fill: $fj}' 2>/dev/null \
+    || printf '%s' '{"run_status":null,"active":false,"park_reason":null,"hold":null,"fill":null}'
 }
 # _lanes_hold_json <parent_runfile> — automate-hold.sh hold-json: {run, lanes: {L<n>: hold}} (fail SAFE: empty)
 _lanes_hold_json() {
