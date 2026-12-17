@@ -127,7 +127,7 @@ def review(decision, issue_lines, summary="review"):
         "  trigger_paths_detected: []", "  scope_expanded: []",
         "  files_checked: [src/billing/charge_card.py]",
         "  decision: %s" % decision, "  issues:"] + issue_lines +
-        ["  summary: %s" % summary, "```"])
+        ["  contract_impact: none", "  summary: %s" % summary, "```"])
 NEW_HIGH = ["    - severity: HIGH", "      category: new", "      file: src/billing/charge_card.py",
             "      line: 214",
             "      description: charge_card() skips the idempotency key, see https://github.com/acme-private/hub/pull/88 on feature/acme-secret-branch task acme-task-77"]
