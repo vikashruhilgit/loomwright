@@ -1,6 +1,7 @@
 # Reviewer checks what a changed contract breaks outside the diff
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1221
 
 > From a 2026-11-02 question: does our code review check "what can this change break?" Mostly it doesn't. Every
 > lens in `agents/code-reviewer.md` looks inward at the diff. The Adversarial-Input Lens covers "every code path the
@@ -142,3 +143,9 @@ loomwright/scripts/test-validate-code-review-result.sh
 loomwright/docs/prompt-token-budgets.json
 loomwright/docs/ARCHITECTURE_CONTRACTS.md
 changelog.d
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-17T10:13:35Z
+- **Brief:** .supervisor/jobs/done/2026-12-17-reviewer-changed-contract-consumers.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1221
