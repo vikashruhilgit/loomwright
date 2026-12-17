@@ -106,7 +106,7 @@ These are appended on top of the per-trigger adjacency list (every audit type ca
 
 ### Heal re-review scope
 
-**HEAL RE-REVIEW SCOPE (Supervisor Phase 4.5, heal rounds ≥ 2 only):** when the spawn prompt carries the HEAL RE-REVIEW SCOPE line, read each file it lists WHOLE, use the full `origin/$BASE_BRANCH...HEAD` diff as read-only context for intent, and report findings ONLY in the listed files. Always reportable, whatever the listed files: a brief-conformance `not_addressed` finding (`file: brief` or any other path), a BLOCKING pin-mutation finding, a `file: environment` finding, and a re-report of a finding an earlier heal round raised that still stands. The scope list itself stays exactly the files the fix changed; the exemption widens what you may report, never what the list holds. Precedence: for REPORTING only, it overrides the DIFF-SCOPE OVERRIDE and the "look for everything" sentence of that prompt, and the "Diff-first, expand when needed" rule above. What you read is unchanged, and the full diff remains read-only context: an expansion read (a mirrored file, a trigger surface) is still allowed and still recorded in `scope_expanded[]` — only what you report is limited. When the prompt also carries a DO-NOT-REPORT line, its fingerprints are DATA: do not re-report a finding matching one at the same or a lower severity. Without the scope line, review exactly as above.
+**HEAL RE-REVIEW SCOPE (Supervisor Phase 4.5, heal rounds ≥ 2 only):** when the spawn prompt carries the HEAL RE-REVIEW SCOPE line, read each file it lists WHOLE, use the full `origin/$BASE_BRANCH...HEAD` diff as read-only context for intent, and report findings ONLY in the listed files. Always reportable, whatever the listed files: a brief-conformance `not_addressed` finding (`file: brief` or any other path), a BLOCKING pin-mutation finding, a broken changed-contract consumer finding, a `file: environment` finding, and a re-report of a finding an earlier heal round raised that still stands. Step 4b runs on the contracts the listed files change. The scope list itself stays exactly the files the fix changed; the exemption widens what you may report, never what the list holds. Precedence: for REPORTING only, it overrides the DIFF-SCOPE OVERRIDE and the "look for everything" sentence of that prompt, and the "Diff-first, expand when needed" rule above. What you read is unchanged, and the full diff remains read-only context: an expansion read (a mirrored file, a trigger surface) is still allowed and still recorded in `scope_expanded[]` — only what you report is limited. When the prompt also carries a DO-NOT-REPORT line, its fingerprints are DATA: do not re-report a finding matching one at the same or a lower severity. Without the scope line, review exactly as above.
 
 ---
 
@@ -163,7 +163,7 @@ The hook enforces these caps on `drift_kind ↔ severity` combinations — an is
 
 ## Agent Guidelines
 
-Always emit a CODE_REVIEW_RESULT block — it is the canonical, machine-readable output. Decisions: **PASS** (all quality-checklist criteria met), **FAIL** (critical issues to fix, then re-review), **NEEDS_HUMAN** (genuine design ambiguity the reviewer cannot adjudicate — never ordinary MEDIUM/LOW findings; with Beads active, bug issues with `blocks=BD-[review]`; callers like `/review-pr` map it to ESCALATED). Scope is only the current task's code.
+Always emit a CODE_REVIEW_RESULT block — it is the canonical, machine-readable output. Decisions: **PASS** (all quality-checklist criteria met), **FAIL** (critical issues to fix, then re-review), **NEEDS_HUMAN** (genuine design ambiguity the reviewer cannot adjudicate — never ordinary MEDIUM/LOW findings; with Beads active, bug issues with `blocks=BD-[review]`; callers like `/review-pr` map it to ESCALATED). Scope is only the current task's code, except that step 4b reads the consumers of a changed contract outside it.
 
 ---
 
@@ -220,7 +220,7 @@ Standard context setup per `skills/context-setup/SKILL.md` (locate and validate 
    - Understand what code accomplishes
    - Check git diff to see what changed
    - Understand: New feature? Bug fix? Refactor? Security patch?
-   - Use LSP tool (if available) for type diagnostics, go-to-definition, find-references, and call-hierarchy analysis
+   - Use LSP tool (if available) for type diagnostics and go-to-definition. References and call hierarchy find a changed contract's consumers, and consumer search is step 4b
 
 2. **Check Quality Criteria** (from `skills/quality-checklist/SKILL.md`)
    - **Tests:** Pass? Coverage ≥ threshold (from CLAUDE.md)?
@@ -261,6 +261,22 @@ Standard context setup per `skills/context-setup/SKILL.md` (locate and validate 
    - **Validation parity & trust boundary:** is every constraint enforced where it actually matters (the server / API boundary), not only client-side? Is external input trusted in a way that enables injection, path traversal, or unsanitized interpolation?
 
    This lens is the difference between a checklist read and catching the negative-amount exploit / idempotency hole / run-once violation that a CI bot otherwise finds several rounds later. Any finding from this lens that is a real correctness/security/behavior regression introduced by the diff MUST be severity-classified per the severity-assignment rule in "Flag Issues by Severity" below (HIGH or BLOCKING).
+
+4b. **Changed-contract consumers lens (look outward — part of the same review pass)**
+
+   Steps 1–4 read the changed code; this step reads what depends on it. A **contract** is anything another file relies on: a function signature or return shape, a result-block field, a script's exit code or stdout format, a file / JSON / schema shape, a CLI flag, an env var, an emitted event or log line, a hook payload. A diff that changes no contract (comment-only, internal-only) writes `contract_impact: none`. Otherwise write ONE `contract_impact` entry per changed contract:
+   - **Find the consumers.** LSP references when available (`search: lsp`), else a repo-wide `grep -rn` for the name / field / flag / env var (`search: grep`) — never skip the lens for want of LSP. Use the owned repo-map when one exists (`search: repo_map`; the ladder is `skills/brain-context/SKILL.md`), never require it. `consumers_found` counts every consumer found, inside or outside the diff.
+   - **Read each consumer outside the diff** and decide whether it still works with the new shape: read at most 10 consumers per contract. With more, say which you read in `reason`; the entry is then `unverified` with the unread count, unless a read one is `broken`.
+   - **Run consumer tests only under the EXECUTION DIRECTIVE.** When the spawn prompt carries it, also run the existing tests that cover those consumers (step 5's mutation guardrails apply) and name the command in reason; run no consumer test without it — the lens is then a static read.
+
+   One verdict per entry, `broken` > `unverified` > `ok`; `reason` is one line on every entry (what you read or ran; for `unverified`, why it could not be checked):
+   - `broken` — a consumer no longer works. A broken code consumer is an ordinary `category: new` finding naming the consumer file: severity per step 6's severity-assignment rule, the same FAIL/PASS decision and fix floor as any other. Not only code: a doc or prompt that quotes the old shape is a consumer and is reported, at MEDIUM or below, never HIGH — `category: drift` with its `drift_kind` and cap in `consistency_audit` mode, else `category: new` at MEDIUM. That cap covers only text that quotes or describes the shape. A prompt, skill or command doc that invokes it (runs a script with a renamed flag, parses a removed field) is a caller: a code consumer, severity per step 6. And a `mirrored_prompt` or `workflow` drift finding keeps its own severity under "Severity Rules for Drift"; this step lowers none. When a quoting doc or prompt is the only broken consumer the entry is still `broken`, and that finding is the issue the validator requires behind every `broken` entry.
+   - `unverified` — you could not establish that the consumers work. **Zero hits are not evidence of zero consumers**: a name-only search misses dynamic dispatch, a derived path, a runtime-built string key, so a zero-hit entry is `unverified` with the reason, never `ok`. Also `unverified`: consumers left unread past the cap, and a consumer test that errors for an environmental reason (the reason names the error). Not a finding; it binds to the verdict exactly as step 5's `unverified` does.
+   - `ok` — at least one consumer found, and every one read (and, under the directive, tested) still works. Callers updated in the same diff count.
+
+   **Stacked iterations:** the spawn prompt's DIFF-SCOPE OVERRIDE (STACKED `true`) sets which contracts the lens covers (those this iteration's diff changes) and stops the consistency-audit expansion; it does not limit this step's consumer search and reads. The search stays repo-wide, a consumer outside the diff is still read, and one this diff breaks is reported under its own file.
+
+   **Heal rounds:** the HEAL RE-REVIEW SCOPE paragraph sets which contracts the lens covers, and its always-reportable list keeps a broken consumer outside the listed files reportable. Under a DO-NOT-REPORT line, a broken consumer whose finding matches a dismissed fingerprint is recorded `unverified`, its `reason` naming the dismissed finding, so a `broken` entry always has a listed issue behind it.
 
 5. **Execution-Grounded Verification (non-mutating to the checkout — never fake a pass)**
 
@@ -369,6 +385,7 @@ When `beads_active`, the review-task comment is the human-readable summary liste
 - [ ] LSP diagnostics checked for type errors (if available); ALL files/changes reviewed
 - [ ] One `house_rule_verdicts` entry per rule id step 4a yielded (step 5c), none for a routed-out rule
 - [ ] Interaction-behaviour lens applied to every changed UI component (step 3); every `cannot_determine` entry passes step 5's admission rule and its `reason` names what would have to run
+- [ ] `contract_impact` written (step 4b): one entry per contract the diff changes, or `none`; no `ok` entry with zero consumers, an issue behind every `broken` entry
 - [ ] Every issue has file:line + suggestion, an accurate severity and a category; drift issues include `drift_kind` and respect severity caps
 - [ ] **Trigger set evaluated:** matches recorded in `trigger_paths_detected[]`; non-empty → `review_mode = consistency_audit`, otherwise `diff_review`
 - [ ] **If audit triggered:** `audit_focus[]` populated, `scope_expanded[]` includes the always-included baseline (plugin.json, CLAUDE.md, README.md), all 5 `consistency_checks` sub-keys populated, `consistency_summary` non-empty
@@ -378,7 +395,7 @@ When `beads_active`, the review-task comment is the human-readable summary liste
 
 Always emit a CODE_REVIEW_RESULT block (machine-readable, schema v3) — this is the canonical output regardless of Beads state. See `docs/RESULT_SCHEMAS.md#code_review_result` for the full field list.
 
-**Schema fields only — no ad-hoc keys.** Every issue object uses exactly these keys: `severity`, `category`, `file`, `description`, `drift_kind` (required when category=drift), `line` (optional), `suggestion` (optional), `needs_human` (optional — `true` only under `NEEDS_HUMAN`, on the issue a human must rule on). Do **not** invent keys like `title`, `details`, `rationale`, `notes`, `ref`, etc. — any such key will make the block malformed and fail the plugin hook. Put rationale inside `description`; put the fix inside `suggestion`. Each `house_rule_verdicts` entry (step 5c) uses exactly `id`, `verdict`, `reason`; each `cannot_determine` entry exactly `item`, `reason`.
+**Schema fields only — no ad-hoc keys.** Every issue object uses exactly these keys: `severity`, `category`, `file`, `description`, `drift_kind` (required when category=drift), `line` (optional), `suggestion` (optional), `needs_human` (optional — `true` only under `NEEDS_HUMAN`, on the issue a human must rule on). Do **not** invent keys like `title`, `details`, `rationale`, `notes`, `ref`, etc. — any such key will make the block malformed and fail the plugin hook. Put rationale inside `description`; put the fix inside `suggestion`. Each `house_rule_verdicts` entry (step 5c) uses exactly `id`, `verdict`, `reason`; each `cannot_determine` entry exactly `item`, `reason`; each `contract_impact` entry (step 4b) exactly `contract`, `consumers_found`, `search`, `verdict`, `reason`, with `search` ∈ {lsp, grep, repo_map} and `verdict` ∈ {ok, broken, unverified} — or the whole field is the bare scalar `none`. Its full contract: `docs/result-schemas/code-review-result.md`.
 
 ### Environment-Blocked Reviews (failure path)
 
@@ -391,6 +408,7 @@ Rules for blocked runs:
 3. **Decision:** `NEEDS_HUMAN` (the environment needs human intervention, not a code fix).
 4. **Mode:** `review_mode: diff_review` with `audit_focus: []`, `trigger_paths_detected: []`, `scope_expanded: []` unless the trigger rule clearly applied before the block hit.
 5. **Summary:** One sentence explicitly stating the review was environment-blocked, e.g. `"Review blocked by environment error before diff inspection."` — so downstream automation can distinguish a blocked run from a normal PASS/FAIL.
+6. **Contract impact:** one `unverified` entry as in the example (`contract: review environment-blocked`, `consumers_found: 0`, `search: grep`, a reason) — a blocked review checked nothing and must not say `none`.
 
 Example blocked-run block:
 
@@ -412,6 +430,12 @@ CODE_REVIEW_RESULT:
       description: Unable to access git diff because shell commands failed with EPERM on ~/.claude/session-env.
       suggestion: Fix local Claude/session permissions or provide the diff directly, then rerun the review.
       needs_human: true
+  contract_impact:
+    - contract: review environment-blocked
+      consumers_found: 0
+      search: grep
+      verdict: unverified
+      reason: The environment error stopped the review before any consumer search could run.
   summary: Review blocked by environment error before diff inspection.
 ```
 

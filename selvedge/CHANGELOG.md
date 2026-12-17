@@ -8,6 +8,85 @@ Loomwright's version only).
 Format: each release is a heading `## <X.Y.Z> — <YYYY-MM-DD>`; the first such heading is the
 current release, and `selvedge/tests/run.sh` checks it equals `plugin.json`'s `version`.
 
+## 0.15.0 — 2026-12-17
+
+`/selvedge:setup`: Selvedge works out `selvedge.json` for an app itself, asks only what it could
+not find, and writes nothing before a yes. Run again later, it is a checkup that proposes only
+what changed.
+
+- **`selvedge setup <scan|snapshot|answer|propose|apply>`**, a new model-free command. `scan`
+  gathers the facts into a session folder outside the repo, each with its evidence: the existing
+  `selvedge.json`, the port and origin, whether the app answers, the ready URL (the health paths
+  `env init` tries), env and config **key names and hosts only**, and patterns in past runs.
+  `snapshot` is `selvedge snapshot` under a config built in memory that is always
+  `"read_only": true`, so looking at the app sends nothing but GET, HEAD and OPTIONS. `propose`
+  decides the questions (a setting with evidence, or one the existing file sets and the scan does
+  not contradict, is never asked) and prints one summary that ends with
+  `setup: needs_owner (<n> questions)`. `apply <session> --yes` is the only writer: it is refused
+  without `--yes`, with a setting question open, when the summary shown is not the current one, or
+  when `selvedge.json` changed since the scan.
+- **`/selvedge:setup [origin]`** (`commands/setup.md`) and the **scout** subagent
+  (`agents/scout.md`, tools exactly Bash and Read). The scout runs the scan, reads the repo's
+  source, looks at pages only through `setup snapshot`, writes the session's `report.json` (pages,
+  the sign-in page and a signed-in marker, API calls as method and path, proposed hooks as text)
+  and returns the open questions; it never asks and never runs `setup answer` or `setup apply`.
+  The command asks the questions on the main thread, records each answer, shows the summary, asks
+  before writing and runs `apply`. With no way to ask, nothing is written and the output ends with
+  the open questions.
+- **Split storage.** `selvedge.json` gets only the safety settings (`origins`, `allow_remote`,
+  `allow_remote_mutation`, `read_only`, `ready`, `auth.signed_in_check`); a new file is
+  `"read_only": true`, or an explicit `"read_only": false` when you say the data is disposable, and
+  a non-local data-store host in an env file is a stated reason for `true`. The planner hints (pages and what each shows, API calls
+  seen, the sign-in page) go to `.selvedge/profile.json`, never committed and rebuilt whole by
+  every `apply`. Hooks are printed as proposed text only: approving stays with
+  `selvedge env approve`.
+- **Answers are remembered.** A later setup with nothing changed proposes no edit and asks only
+  `write`: an answer either becomes a setting of `selvedge.json`, or (`ready` = `none`,
+  `sign_in_check` = `skip`) is kept in `.selvedge/setup-answers.json`, setup's own note beside
+  the profile, which no planner is handed (`profile.json` holds planner hints only). A remembered
+  `none` or `skip` counts only while `selvedge.json` leaves that setting unset: a `ready.url` the
+  file sets and the scan contradicts is asked about, never removed on the strength of an old
+  answer.
+- **Redaction covers every form of an env value.** The scout's report has each env-file value of
+  8 or more characters replaced by `[redacted]` in each form it could be quoted in: a quoted value
+  without its quotes (with or without a trailing comment), each line of a multi-line value, an
+  unquoted value up to its first `#`, the user name and password of a URL, a `jdbc:` URL or a
+  `user:pass@host` value, the value of each `name=value` pair of a URL's query or a connection
+  string, and every string inside a `config/*.json` file, arrays included. A `KEY: value` env
+  line is read like `KEY=value`. That list is the whole of it: any other part of a value is not
+  redacted. A bare `user:pass@host` value gives only its host, an
+  opaque value gives none, and a file that could not be read (a symlink included) is counted and
+  named, its values not redacted.
+- **A data store is seen by its address too.** Under a key whose name ends in `HOST`, `URL`,
+  `DSN` or another of the host suffixes, the host of a `jdbc:` URL and of a connection string's
+  `host=` or `server=` pair is read, and a non-local one is a stated reason for
+  `"read_only": true` even when that name mentions no data store. A value under any other key
+  name (`DB_CONNECTION`, `DATABASE`) is not read for a host. An emitted host is always an address
+  or shaped like a host: a `jdbc:sqlserver://host;name=value;…` URL gives only what precedes its
+  first `;`, and a URL whose host part is anything else gives none.
+- **A guard refusal is never the app's answer.** A scan reports an origin or an existing
+  `ready.url` the guard refused as not checked and keeps the setting; an existing `ready.url` on
+  another listed origin is tried on that origin. `setup snapshot` can open the origin the scan
+  worked on (local or confirmed) beside the origins of an existing file.
+- **A remote origin** gets no request until you confirm that exact origin (or `selvedge.json`
+  already lists it with `"allow_remote": true`); confirmed, it is explored read-only and proposed
+  with `"allow_remote": true`, `"allow_remote_mutation": false`, `"read_only": true`.
+- **Later runs.** With a valid `selvedge.json` the proposal lists only the edits, each with its
+  reason (a health route that moved is one `ready.url` edit), and suggestions from repeated
+  patterns in `.selvedge/runs.jsonl` (a fresh plan, a stale sign-in check, a response read), with
+  the run ids. Nothing under `.selvedge/runs/` is ever changed.
+- **The planner reads the profile.** With a usable `.selvedge/profile.json` (a JSON object of at
+  most 64 KiB), `selvedge plan`'s default planner gets it as a last prompt block, `## App profile
+  (hints, .selvedge/profile.json)`, and a command planner gets its path in the new
+  `SELVEDGE_PROFILE`. It is hints only: it adds no origin and no tool. Without one the prompt is
+  the one before this release plus a short section in `prompts/planner.md`, and no
+  `SELVEDGE_PROFILE` reaches the planner, even when the caller's environment had one.
+- The sample app gains a health route that answers only after `/control/health-path?path=<path>`
+  switches it on, so `env init` against it prints what it printed before.
+- Honest limit: the scout has a shell. "Key names and hosts only" and "only the command records
+  answers" are instructions plus tests of what the CLI writes and of the prompt's text, not a
+  sandbox.
+
 ## 0.14.0 — 2026-12-16
 
 Two `selvedge.json` keys: `read_only`, so no request other than GET, HEAD or OPTIONS reaches the
