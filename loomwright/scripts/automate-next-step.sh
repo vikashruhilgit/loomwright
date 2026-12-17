@@ -4898,7 +4898,7 @@ ns_spawn_catchup_fix() {
       push: (["bash " + $refold] + (if $assert == "" then [] else [$assert] end) + [$marker, "git push origin HEAD:" + $b]),
       drain_invocation: $i,
       then: ("This lane'"'"'s PR does not park ready: its catch-up check read the verdict above (the merge with the latest base conflicts, or a cheap check fails on it: a clashing id is the usual cause, two branches taking the same next id). On " + $b + " in this checkout: git fetch origin " + $base + ", then git merge --no-ff origin/" + $base + " (never a rebase or force push); resolve each conflict keeping both sides'"'"' intent, and fix what the failing check names on this branch (renumber THIS branch'"'"'s clashing id to the next free one, never the base'"'"'s); commit. Run the check line until it prints `lane-catchup: current — …`. Then run each push line as its own plain Bash call, in order, then the drain_invocation inline (the drain'"'"'s next round at the new head), and --result with its DRAIN report: {\"review_heal_result\": <the verbatim terminal REVIEW_HEAL_RESULT text> (or \"review_heal_result_file\"), \"head_sha\": <the pushed head>, \"ready_sha\": <the head it ended READY on>} — or {\"no_terminal_block\": true}. Cannot fix it here (the two sides contradict, the check stays red, or a push line is refused): change nothing more and --result {\"lane_catchup\": {\"verdict\": \"FAIL\", \"note\": \"<one line: why>\"}} (the driver parks escalated)")}')"
-  ns_emit spawn catchup "$x"
+  ns_emit spawn "$arm" "$x"
   NEXT=drain-result
 }
 # step: catchup-result — the fix round's FAIL answer: ONE Progress line, then the escalated park

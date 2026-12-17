@@ -61,7 +61,8 @@ AL-661 main/' inventory.md > i.t && mv i.t inventory.md ;;
 lc_call() { NC_OUT="$(in_case "$DRIVER" "$CASE_DIR/seams.lc" bash "$DRIVER" "$CASE_RF" --inline-phases "$@" 2>"$CASE_DIR/nc.err")"; NC_RC=$?; NC_ERR="$(cat "$CASE_DIR/nc.err")"; }
 LC_READY='{"drain_result":"READY","termination_reason":"converged","ready_sha":"028cbed6b8e3588f93731d6b862f0bc334de1d96"}'
 lc_no_ready_park() { ! grep -qE ' parked (awaiting_merge|ready_for_release) ' "$CASE_RF" && ! grep -q '| status: ready_for_release ' "$CASE_RF"; }
-lc_is_fix_spawn() { printf '%s' "$NC_OUT" | jq -e --arg b "$LC_BR" '.do == "spawn" and .step == "catchup" and .what == "lane catch-up"
+lc_is_fix_spawn() { printf '%s' "$NC_OUT" | jq -e --arg b "$LC_BR" '.do == "spawn" and .step != "catchup"
+  and (.step | IN("validation", "validation-run-result", "base-repass")) and .what == "lane catch-up"
   and .branch == $b and .base == "main" and (.check | test("automate-lanes.sh lane-catchup .* --base main$"))
   and (.push[-1] == ("git push origin HEAD:" + $b)) and (.drain_invocation | startswith("/review-pr "))' >/dev/null 2>&1; }
 
@@ -187,7 +188,7 @@ AL-661 main/' inventory.md > i.t && mv i.t inventory.md && git commit -qam M && 
   printf 'NEXT_STEP_CATCHUP_CMD=bash %s lane-catchup\n' "$HERE/automate-lanes.sh" > "$CASE_DIR/seams.lc"
   NC_OUT="$(NS_FRESH=1 in_case "$DRIVER" "$CASE_DIR/seams.lc" bash "$DRIVER" "$CASE_RF" --start pick --session-id "$P_SID" --non-interactive 2>"$CASE_DIR/nc.err")"; NC_RC=$?
   NC_ERR="$(cat "$CASE_DIR/nc.err")"
-  printf '%s' "$NC_OUT" | jq -e --arg b "$LC6_BR" '.do == "spawn" and .what == "lane catch-up" and .branch == $b and .base == "main"
+  printf '%s' "$NC_OUT" | jq -e --arg b "$LC6_BR" '.do == "spawn" and .step == "base-repass" and .what == "lane catch-up" and .branch == $b and .base == "main"
     and (.verdict_untrusted | test("FAIL AL-661: duplicate id"))' >/dev/null 2>&1 \
     || { LEG_MSG="want the lane catch-up spawn: exit $NC_RC '${NC_OUT:0:300}' ${NC_ERR:0:200} $(grep -E 'catch-up|base re-pass|parked' "$CASE_RF" | tr '\n' ';')"; return 1; }
   [ "$(git -C "$CASE_ROOT" rev-parse HEAD)" = "$a" ] && [ ! -e "$CASE_ROOT/.git/MERGE_HEAD" ] \
