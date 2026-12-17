@@ -806,8 +806,9 @@ ns_trust() {
 # THE AUTOMATION PROFILE (per repo, user scope): automation-profile.sh is its ONE reader. ns_profile <key> prints the
 # key's bare value for this checkout (`get <root> <key> --value`; its advisory lines are dropped here — `/setup
 # automate` shows them), which is the key's default whenever the profile is unset or unreadable. No repo-relative file
-# is ever read for it. A lane never reads the profile's merge, after_merge or trust_unprotected (every such caller
-# checks ns_lane first); cleanup applies everywhere.
+# is ever read for it. A lane's driver never reads the profile's merge, after_merge or trust_unprotected here (every
+# such caller checks ns_lane first; lane-create reads merge for a single or per-PR lane, automate-lanes.d/wave-mode.sh);
+# cleanup applies everywhere.
 ns_profile() { bash "$HERE/automation-profile.sh" get "${ROOT:-.}" "$1" --value 2>/dev/null </dev/null | head -n 1; }
 # ns_cleanup — the --cleanup value every plain closeout-settle call and the merge watcher get: auto only when the
 # profile reads `cleanup: auto`, else ask (closeout-settle's own default)
