@@ -115,16 +115,17 @@ else
 fi
 reset_live
 
-# W8 — the wait clamp: LOOMWRIGHT_MERGE_LOCK_WAIT is honoured only as a count in 0..999; 5000 (4+ digits), a
+# W8 — the wait clamp: LOOMWRIGHT_MERGE_LOCK_WAIT is honoured only as a count in 0..999, by value (leading zeros
+# dropped first, so 0999 is 999); 5000 (4+ digits), a
 # non-numeric value and an empty one each fall back to the default 120 rather than being honoured. _ge_lock_wait is
 # lifted out of the gate copy and run alone (no lock, no wait), so the case takes no time.
 awk '/^_ge_lock_wait\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$GWD/automate-helpers.sh" > "$WD/w8-wait.sh"
 w8_wait() { ( . "$WD/w8-wait.sh"; if [ "$#" -gt 0 ]; then LOOMWRIGHT_MERGE_LOCK_WAIT="$1" _ge_lock_wait; else unset LOOMWRIGHT_MERGE_LOCK_WAIT; _ge_lock_wait; fi ) 2>/dev/null; }
-w8="$(w8_wait 5000)|$(w8_wait 1000)|$(w8_wait abc)|$(w8_wait 12x)|$(w8_wait '')|$(w8_wait)|$(w8_wait 999)|$(w8_wait 0)|$(w8_wait 7)"
-if [ "$w8" = "120|120|120|120|120|120|999|0|7" ]; then
-  ok "W8 merge-lock wait: 5000 and 1000 (outside 0..999), a non-numeric value, empty and unset ⇒ the default 120; 999, 0 and 7 are honoured"
+w8="$(w8_wait 5000)|$(w8_wait 1000)|$(w8_wait abc)|$(w8_wait 12x)|$(w8_wait '')|$(w8_wait)|$(w8_wait 999)|$(w8_wait 0)|$(w8_wait 7)|$(w8_wait 0999)|$(w8_wait 0007)|$(w8_wait 00000)|$(w8_wait 01000)"
+if [ "$w8" = "120|120|120|120|120|120|999|0|7|999|7|0|120" ]; then
+  ok "W8 merge-lock wait: 5000 and 1000 (outside 0..999), a non-numeric value, empty and unset ⇒ the default 120; 999, 0 and 7 are honoured, and so are zero-padded 0999, 0007 and 00000 (by value, not length), while 01000 is 1000 ⇒ 120"
 else
-  no "W8 merge-lock wait clamp wrong (5000|1000|abc|12x|empty|unset|999|0|7 ⇒ '$w8')"
+  no "W8 merge-lock wait clamp wrong (5000|1000|abc|12x|empty|unset|999|0|7|0999|0007|00000|01000 ⇒ '$w8')"
 fi
 # W8b — the lock take reads its wait through that clamp, so the gate never polls longer than the resolved value.
 w8b="$(awk '/^_ge_lock_take\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$GWD/automate-helpers.sh")"
