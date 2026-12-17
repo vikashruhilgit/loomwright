@@ -15,7 +15,9 @@
 #   created · W4 STOPs (ci failure, bump failure, conflict) — nothing pushed, worktree kept · W5 no
 #   ci-local / no bump-version ⇒ skipped lines, PR still opened · W6 static guards + mutation controls ·
 #   W10 a conflict on a file .agent/generated-files.tsv declares is regenerated (mixed / failing ⇒ STOP) ·
-#   W15 the wave PR title: item slugs and the real wave number, from run automate-2026-12-09-005520's lane rows
+#   W15 the wave PR title: item slugs and the real wave number, from run automate-2026-12-09-005520's lane rows ·
+#   W16 ci_gate: github ⇒ only --early, affected ⇒ --affected, local / empty / unknown ⇒ the full run, a refused
+#   flag ⇒ the full run said in a line, a red --early STOPs, the real reader on a non-GitHub origin ⇒ full
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -104,8 +106,10 @@ printf '{\n  "name": "fixture",\n  "version": "1.0.0"\n}\n' > "$P/loomwright/.cl
 printf '<!-- bump: minor -->\nfixture fragment\nbody\n' > "$P/changelog.d/x.md"
 cat > "$P/scripts/ci-local.sh" <<'EOF'
 #!/usr/bin/env bash
-echo "$PWD" >> "$WB_T/ci.calls"
-if [ "${STUB_CI_RC:-0}" = 0 ]; then echo "ci-local: PASS (stub)"; exit 0; fi
+echo "$PWD" >> "$WB_T/ci.calls"; echo "${1:-full}" >> "$WB_T/ci.args"
+# STUB_CI_REFUSE_FLAG: refuse any flag as a usage error (a project whose ci-local.sh predates --early)
+if [ -n "${STUB_CI_REFUSE_FLAG:-}" ] && [ -n "${1:-}" ]; then echo "ci-local: unknown argument: $1 (try --help)" >&2; exit 2; fi
+if [ "${STUB_CI_RC:-0}" = 0 ]; then echo "ci-local${1:+ $1}: PASS after 3s (stub)"; exit 0; fi
 echo "ci-local: FAIL (stub)"; exit "$STUB_CI_RC"
 EOF
 cat > "$P/scripts/bump-version.sh" <<'EOF'
@@ -947,6 +951,70 @@ check "W15f a title past GitHub's 256-character limit is cut to 256 bytes ending
   "$(printf '%s' "$t15" | env LC_ALL=C wc -c | tr -d ' '):$(case "$t15" in *…) echo ell ;; esac):$(w15 _wb_title 2 r a)" "256:ell:Wave 2 (r): a"
 check "W15g wave-build titles and numbers its PR through the helpers (no inline 'Wave \$k (\$parent)')" \
   "$(grep -c 'title="\$(_wb_title "\$k" "\$parent" "\$ids")"' "$S"):$(grep -c '_wb_real_wave "\$WV_RF"' "$S"):$(grep -c 'title="Wave \$k' "$S")" "1:1:0"
+
+# ---- W16: ci_gate — ONE source of truth per wave head (rolling-pool item 5, "check once") ---------------
+# Live case (run automate-2026-12-09-005520): every wave's merged tree ran the full local ci-local.sh (35–93 min a
+# try) and then GitHub CI ran the same suite on the wave PR. A ci-gate reader stub (LOOMWRIGHT_WAVE_CI_GATE) answers
+# each mode; the real reader is tested in test-automation-profile.sh. Each build: fresh lanes, its own wave branch.
+# W9 left the base unresolved on purpose; this group names main
+printf '{"base_branch":"main"}\n' > "$P/.supervisor/config.json"
+CGR="$T/ci-gate-stub.sh"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$WB_T/ci-gate.calls"' 'printf '"'"'%s\n'"'"' "${STUB_CI_GATE_LINE-}"' > "$CGR"
+W16S="$S"
+w16() { # <run_id> <wave branch> — two fresh lanes, then one wave-build under the reader stub; sets out rc BODY
+  local id="$1" n0
+  mk_parent "$id"; mk_lane "$id" 1 "$IA" "${W16N}1" "w16-$id-a.txt" a; mk_lane "$id" 2 "$IB" "${W16N}2" "w16-$id-b.txt" b
+  : > "$T/ci.args"; : > "$T/ci-gate.calls"; n0="$(ncreate)"
+  out="$(LOOMWRIGHT_WAVE_CI_GATE="$CGR" bash "$W16S" wave-build "$P/.supervisor/automate/$id.md" --wave-branch "$2" 2>&1)"; rc=$?
+  BODY=""; [ "$(ncreate)" = "$n0" ] || BODY="$(cat "$T/gh/create.$(ncreate)")"
+}
+GHL="ci_gate github — ci_gate: auto (source: default); main requires 1 check(s) (ci), so the PR's GitHub CI is the gate; only the cheap local checks run (scripts/ci-local.sh --early)"
+W16N=161; STUB_CI_GATE_LINE="$GHL" w16 automate-2026-12-17-160001 wave/w16-github
+check "W16a github: exit 0, and ci-local ran ONCE with --early — the cheap checks, not the full suite" "$rc:$(paste -sd ' ' - < "$T/ci.args")" "0:--early"
+check "W16a2 … the reader was asked for this primary and base" "$(cat "$T/ci-gate.calls")" "ci-gate $P --base main"
+has "W16b the gate it chose is one line, naming the required check" "$out" "wave-build: ci gate — github — ci_gate: auto (source: default); main requires 1 check(s) (ci)"
+has "W16c the ci line says the full suite was NOT run locally and what gates it" "$out" "wave-build: ci — cheap checks pass (ci-local --early: PASS after 3s (stub)); the full suite was NOT run locally: the wave PR's required checks are the gate"
+has "W16d the PR body says so too — never a bare 'pass'" "$BODY" "Local CI: the cheap checks only (\`scripts/ci-local.sh --early\`"
+has "W16d2 … and tells the owner to merge only once the required checks are green" "$BODY" "Merge only once they are green"
+check "W16e the Progress record names the gate" "$(grep -c "wave built: wave/w16-github — .*; ci cheap pass, required checks gate; release" "$P/.supervisor/automate/automate-2026-12-17-160001.md" | tr -d ' ')" 1
+W16N=162; STUB_CI_GATE_LINE="ci_gate affected — ci_gate: affected (source: profile); the tests the change touches run locally (scripts/ci-local.sh --affected)" \
+  w16 automate-2026-12-17-160002 wave/w16-affected
+check "W16f affected: ci-local ran once with --affected" "$rc:$(paste -sd ' ' - < "$T/ci.args")" "0:--affected"
+has "W16f2 … the record says affected pass" "$(grep 'wave built: wave/w16-affected' "$P/.supervisor/automate/automate-2026-12-17-160002.md")" "; ci affected pass; release"
+W16N=163; STUB_CI_GATE_LINE="ci_gate local — ci_gate: local (source: profile); the full local CI is the gate" \
+  w16 automate-2026-12-17-160003 wave/w16-local
+check "W16g local: the full run, no flag; the record says ci pass" "$rc:$(paste -sd ' ' - < "$T/ci.args"):$(grep -c 'wave built: wave/w16-local — .*; ci pass; release' "$P/.supervisor/automate/automate-2026-12-17-160003.md" | tr -d ' ')" "0:full:1"
+# fail CLOSED toward the full gate: the reader is fail-safe (exit 0), so an empty or unknown answer must read local
+W16N=164; STUB_CI_GATE_LINE="" w16 automate-2026-12-17-160004 wave/w16-empty
+check "W16h an EMPTY reader answer runs the full suite (never the cheap set alone)" "$rc:$(paste -sd ' ' - < "$T/ci.args")" "0:full"
+has "W16h2 … and says why" "$out" "wave-build: ci gate — local — the ci_gate reading was empty or unreadable"
+W16N=165; STUB_CI_GATE_LINE="ci_gate github-ish — garbage" w16 automate-2026-12-17-160005 wave/w16-garbage
+check "W16i an unknown answer also runs the full suite" "$rc:$(paste -sd ' ' - < "$T/ci.args")" "0:full"
+# a project ci-local.sh that refuses the flag (usage, exit 2) gets the full run — said, never a skipped gate
+W16N=166; STUB_CI_REFUSE_FLAG=1 STUB_CI_GATE_LINE="$GHL" w16 automate-2026-12-17-160006 wave/w16-refused
+check "W16j a refused --early falls back to the full run (two calls: --early, then full), exit 0" "$rc:$(paste -sd ' ' - < "$T/ci.args")" "0:--early full"
+has "W16j2 … the fallback is one line" "$out" "wave-build: ci gate — this project's scripts/ci-local.sh refused --early (exit 2: ci-local: unknown argument: --early (try --help)); running the full local CI instead"
+check "W16j3 … and the record says the full pass, not the cheap one" "$(grep -c 'wave built: wave/w16-refused — .*; ci pass; release' "$P/.supervisor/automate/automate-2026-12-17-160006.md" | tr -d ' ')" 1
+# a red cheap check still STOPs before anything is pushed (the cheap set is a gate, not advice)
+W16N=167; STUB_CI_RC=1 STUB_CI_GATE_LINE="$GHL" w16 automate-2026-12-17-160007 wave/w16-red
+check "W16k a red --early run STOPs (exit 2), nothing pushed, no PR" "$rc:$(origin_has wave/w16-red):$BODY" "2:no:"
+has "W16k2 … the STOP names the flag" "$out" "wave-build: STOPPED — local CI (--early) failed (exit 1"
+# the REAL reader on this fixture (a local-path origin, so no GitHub slug): local, naming why
+mk_parent automate-2026-12-17-160008; mk_lane automate-2026-12-17-160008 1 "$IA" 1681 w16-real-a.txt a
+: > "$T/ci.args"; out="$(wb "$P/.supervisor/automate/automate-2026-12-17-160008.md" --wave-branch wave/w16-real)"; rc=$?
+check "W16l the real reader on a non-GitHub origin: the full run" "$rc:$(paste -sd ' ' - < "$T/ci.args")" "0:full"
+has "W16l2 … saying why" "$out" "wave-build: ci gate — local — ci_gate: auto (source: default"
+has "W16l3 … origin is not a github.com repo" "$out" "origin is not a github.com repo, so no required check was read; the full local CI is the gate"
+# MUTATION CONTROL: a copy (in a scratch copy of this scripts dir) whose fallback reads github on an unknown
+# answer runs only --early on an empty answer — the leg W16h pins
+MUTD="$T/mut-scripts"; cp -R "$HERE" "$MUTD"
+sed 's/\*) WB_CIG_MODE=local; out=/*) WB_CIG_MODE=github; out=/' "$S" > "$MUTD/automate-wave.sh"
+if cmp -s "$S" "$MUTD/automate-wave.sh" || ! bash -n "$MUTD/automate-wave.sh"; then bad "W16m MUTATION CONTROL: the mutant is identical or does not parse — inconclusive"
+else
+  W16S="$MUTD/automate-wave.sh"; W16N=169; STUB_CI_GATE_LINE="" w16 automate-2026-12-17-160009 wave/w16-mut; W16S="$S"
+  check "W16m MUTATION CONTROL: a doubt-reads-github copy runs only --early on an empty answer (W16h catches it)" "$(paste -sd ' ' - < "$T/ci.args")" "--early"
+fi
+rm -rf "$MUTD"
 
 echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]
