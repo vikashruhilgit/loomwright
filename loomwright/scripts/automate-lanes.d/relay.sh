@@ -309,6 +309,7 @@ lanes_answer() {
     esac
   done
   _lane_ctx "$dir" || die "lane-answer: not a lane: ${dir:-<none>}"
+  { [ "$byset" = 0 ] || { [ "$id" = scope_hold ] && [ "$deliver" = 0 ]; }; } || die "lane-answer: refused — --answered-by applies to a scope_hold answer only"
   if [ "$deliver" = 1 ]; then
     [ -z "$id" ] || die "lane-answer: --deliver-pending takes no tool_use_id (it delivers the stored one)"
     { [ "$ahave" = 0 ] && [ -z "$afile$nfile" ]; } || die "lane-answer: --deliver-pending takes no answer (it delivers the stored one)"
@@ -317,7 +318,6 @@ lanes_answer() {
   # `scope_hold` is the id `lane-status --inbox` gives a lane held at the scope re-gate: the owner's answer there is a
   # scope decision (scope.sh _lanes_scope_answer), never an answer file written into the lane
   if [ "$id" = scope_hold ]; then _lanes_answer_input "$alabel" "$ahave" "$afile" "$nfile"; _lanes_scope_answer "$owner" "$via" "$by"; return $?; fi
-  [ "$byset" = 0 ] || die "lane-answer: refused — --answered-by applies to a scope_hold answer only"
   case "$id" in ''|*[!A-Za-z0-9_-]*) die "lane-answer: bad tool_use_id '$id'" ;; esac
   local qf="$LN_INBOX/questions/$id.json" af="$LN_INBOX/answers/$id.json" last in out rc pf sup
   if sup="$(_lanes_superseded_msg "$LN_INBOX" "$id")"; then die "lane-answer: refused — $sup"; fi
