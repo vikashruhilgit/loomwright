@@ -6,10 +6,10 @@
 # (../.claude-plugin/plugin.json, resolved through any chain of symlinks, so it is right when run
 # through the `install-cli` link in ~/.local/bin).
 #
-# The `env`, `auth`, `criteria`, `snapshot`, `plan`, `run`, `verdict`, `comment` and `doctor`
+# The `env`, `auth`, `criteria`, `snapshot`, `plan`, `run`, `verdict`, `comment`, `setup` and `doctor`
 # commands run lib/<command>.mjs (`run`: lib/runner/run.mjs), and `sample-app` runs the bundled
 # sample app (tests/fixtures/app-server.mjs sample); they are the only ones that need Node (>= 18;
-# `snapshot`, `run` and `auth setup --headed` also need Playwright, found at run time; `comment`
+# `snapshot`, `setup snapshot`, `run` and `auth setup --headed` also need Playwright, found at run time; `comment`
 # also needs gh); --version, help and install-cli stay bash-only. `doctor` checks Node itself, in
 # bash, before it runs lib/doctor.mjs (a missing Node cannot run a .mjs); every other check is
 # lib/doctor.mjs's.
@@ -81,6 +81,10 @@ Commands:
   comment <run-dir> --pr <n> [--yes] [--base <ref>] [--allow-public-values]
                        post the run folder's verdicts to PR <n> as ONE text-only comment, updated
                        in place (needs Node >= 18 and gh; \`selvedge comment help\`)
+  setup <scan|snapshot|answer|propose|apply>
+                       find the settings selvedge.json needs from the repo and the running app,
+                       ask only what it could not find, and write only after a yes (needs
+                       Node >= 18; snapshot also Playwright; \`selvedge setup help\`)
   doctor               check Node, Playwright and its Chromium, selvedge.json, hook approvals
                        and the planner: one line each, ok or FAIL with the one fix
   sample-app [--port N]
@@ -168,6 +172,7 @@ case "${1:-}" in
   run) shift; cmd_node run "$@" ;;
   verdict) shift; cmd_node verdict "$@" ;;
   comment) shift; cmd_node comment "$@" ;;
+  setup) shift; cmd_node setup "$@" ;;
   doctor) shift; cmd_doctor "$@" ;;
   sample-app) shift; cmd_sample_app "$@" ;;
   help|-h|--help) usage ;;

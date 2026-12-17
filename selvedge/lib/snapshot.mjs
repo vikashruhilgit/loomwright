@@ -75,6 +75,11 @@
 // Exit codes (00-plan D7): 0 ok, 1 an operation failed, 2 usage error or BLOCKED, 3 NOT_VERIFIABLE.
 // Every reason comes from REASONS in env-config.mjs.
 //
+// A caller in code (never a flag, an environment variable or a file) may hand runSnapshot a loaded
+// config as `loaded: { config, root, source }`; the allowlist is then that config and --base /
+// SELVEDGE_BASE are not read. `selvedge setup snapshot` (setup.mjs) does, with a read_only config
+// built in memory. Without it the allowlist comes from loadConfig, as described above.
+//
 // Node >= 18, standard library only (Playwright is resolved at run time, never imported here).
 import { appendFileSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
@@ -315,9 +320,10 @@ function readPrefix(file, cwd) {
   return { steps };
 }
 
-// runSnapshot(argv, { cwd, env }) → Promise<{ code, stdout, stderr }>. The CLI writes the two
-// streams and exits with `code`; a test can call it more than once in one process.
-export async function runSnapshot(argv, { cwd = process.cwd(), env = process.env } = {}) {
+// runSnapshot(argv, { cwd, env, loaded? }) → Promise<{ code, stdout, stderr }>. The CLI writes the two
+// streams and exits with `code`; a test can call it more than once in one process. `loaded` is the
+// in-code config source described in the header (absent for the CLI).
+export async function runSnapshot(argv, { cwd = process.cwd(), env = process.env, loaded: injected } = {}) {
   const out = [];
   const errs = [];
   const say = (line) => out.push(`${line}\n`);
@@ -368,7 +374,7 @@ export async function runSnapshot(argv, { cwd = process.cwd(), env = process.env
 
   let code;
   try {
-    code = await snapshotIn({ url, flags, base, runDir, budget, cwd, env, record, secrets, say, warn });
+    code = await snapshotIn({ url, flags, base, runDir, budget, cwd, env, record, secrets, say, warn, injected });
   } catch (e) {
     if (e instanceof EnvError) {
       if (e.blocked) say(`BLOCKED ${e.reason}`);
@@ -391,7 +397,7 @@ export async function runSnapshot(argv, { cwd = process.cwd(), env = process.env
   return done(code);
 }
 
-async function snapshotIn({ url, flags, base, runDir, budget, cwd, env, record, secrets, say, warn }) {
+async function snapshotIn({ url, flags, base, runDir, budget, cwd, env, record, secrets, say, warn, injected }) {
   const blocked = (reason, message) => new EnvError(reason, message, { blocked: true });
 
   // The prefix as given (what snapshots.jsonl records), then the allowlist it is checked against.
@@ -403,7 +409,7 @@ async function snapshotIn({ url, flags, base, runDir, budget, cwd, env, record, 
     else steps = read.steps;
   }
   record.prefix_steps = steps;
-  const { config, root, source } = loadConfig({ cwd, base });
+  const { config, root, source } = injected ?? loadConfig({ cwd, base });
   // the auth.env values (auth-state.mjs): a page that shows a credential hands the planner {{NAME}}
   secrets.push(...authEnvValues(config, env));
 
