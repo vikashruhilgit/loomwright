@@ -141,9 +141,9 @@ _lanes_policy_apply() {
 }
 
 # ==================================================================================================
-# lane-answer <lane_dir> <tool_use_id|scope_hold> --owner-command '<cmd>' [--via <client>] [--answered-by <who>]
+# lane-answer <lane_dir> <tool_use_id|scope_hold> --owner-command '<cmd>' [--via <client>] [--answered-by <who>, scope_hold only]
 #             [--answer <label> [--note-file <path>] | --answers-file <path>]   (neither flag: stdin answers JSON)
-# lane-answer <lane_dir> --deliver-pending --owner-command '<cmd>'   (no answer flag: it delivers the stored one)
+# lane-answer <lane_dir> --deliver-pending --owner-command '<cmd>'   (no answer flag, no --answered-by: it delivers the stored one)
 #
 # A HELD answer is never lost (parallel-automate/23 F2): when admission holds the resume (exit 4), the
 # VALIDATED answers, the note and `via` — never an owner command — are kept coordinator-side in
