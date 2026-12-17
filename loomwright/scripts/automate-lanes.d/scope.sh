@@ -646,18 +646,6 @@ _lanes_sg_wait_text() {
 # The labels are lane-policy.sh catalog's for those three gates (pinned by the tests that read them). What
 # "Continue in parallel" costs at wave build is said in the question (_lanes_sg_parallel_note), never in a label.
 #
-# _lanes_sg_perpr — after _lane_ctx: 0 when the lane's parent run recorded `- wave_mode: off` (per-PR mode: each lane
-# parks on its own PR, no wave PR), read from the parent run file as every lane-create reads it (_lanes_wave_off); no
-# parent context, or a run with no such line, is wave mode (1). _lanes_sg_where prints how a question names the other
-# lanes: `in this wave`, or `running beside it` in per-PR mode; _lanes_sg_defer_words what Defer to next wave does.
-_lanes_sg_perpr() { [ -n "${LN_PRIMARY:-}" ] && [ -n "${LN_PARENT:-}" ] && _lanes_wave_off "$LN_PRIMARY/.supervisor/automate/$LN_PARENT.md"; }
-_lanes_sg_where() { if _lanes_sg_perpr; then printf 'running beside it'; else printf 'in this wave'; fi; }
-_lanes_sg_others() { if _lanes_sg_perpr; then printf 'the other running lanes'; else printf 'the rest of its wave'; fi; }
-_lanes_sg_defer_words() {
-  if _lanes_sg_perpr; then printf 'defer it (it leaves the running lanes and is planned again when a lane frees)'
-  else printf 'defer to the next wave'; fi
-}
-#
 # _lanes_sg_parallel_note [<label>] — after _lanes_sg_check: the ONE sentence saying what a parallel run of the shared
 # files means at wave build, led by the option that continues in parallel (default "Continue in parallel"; the
 # AUT-DRIFT question passes "Continue anyway"), so every question that offers a parallel run says what it costs. Only when SG_KIND is overlap and EVERY shared file is a declared generated file
@@ -665,20 +653,9 @@ _lanes_sg_defer_words() {
 # it names the hand-written ones and says a conflict there stops the wave build until the coordinator integrates it
 # from its conflict pack (or asks the owner AUT-CONFLICT when it cannot; wave-build step 6) (an unreadable set is
 # never called generated-only — what cannot be compared might be anything — though its known generated files are
-# still named as regenerated). In PER-PR mode (the parent run's `- wave_mode: off`, _lanes_sg_perpr) there is no wave
-# build: each lane opens its own PR, so the sentence says the second to merge is behind the base and a conflict in the
-# shared files parks that lane escalated for the owner (the lane-base-check re-pass, lanes.md "Per-PR mode") — and a
-# generated file is no exception, since nothing regenerates it on a base re-pass.
+# still named as regenerated). Per-PR mode (`- wave_mode: off`) has no wave build: wave-mode.sh _lanes_sg_perpr_note.
 _lanes_sg_parallel_note() {
-  local f gen="" hand="" lb="${1:-Continue in parallel}"
-  if _lanes_sg_perpr; then
-    if [ -n "$SG_FILES" ] && [ "$SG_KIND" = overlap ]; then
-      printf '%s' "$lb means each lane opens its own PR changing $SG_FILES: once one merges, the other is behind the base, and a conflict there parks that lane escalated for you to resolve on its PR branch (per-PR mode: no wave build integrates them, and no shared file is regenerated)."
-    else
-      printf '%s' "$lb means each lane opens its own PR: once one merges, the other is behind the base, and a conflict in what cannot be compared parks that lane escalated for you to resolve on its PR branch (per-PR mode: no wave build integrates them)."
-    fi
-    return 0
-  fi
+  local f gen="" hand="" lb="${1:-Continue in parallel}"; if _lanes_sg_perpr; then _lanes_sg_perpr_note "$lb"; return 0; fi
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     if _lanes_gen_of "$LN_PRIMARY" "$f" >/dev/null 2>&1; then gen="${gen:+$gen, }$f"; else hand="${hand:+$hand, }$f"; fi

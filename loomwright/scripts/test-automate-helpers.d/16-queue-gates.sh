@@ -98,6 +98,13 @@ rc=0|1"
 qg_is "RS3 a prompt source, one item, no parallel line ⇒ from prompt (1 item in the Queue, limit …)" \
   "$(qg_rf "$QG_RF" 1 '- add a dark mode toggle'; sed -i.bak '/^- parallel:/d' "$QG_RF"; bash "$H" run-started "$QG_RF" >/dev/null 2>&1; tail -n 1 "$QG_RF" | cut -d' ' -f3-)" \
   "started run automate-2026-12-17-202218 from prompt (1 item in the Queue, limit 43)"
+# RS3b — the source by the line's shape, never its first word (review of #1232): a prompt that begins "folder" or
+# "backlog" stays prompt; a real folder source names one existing directory of the checkout
+QG_RP="$QG/repo/.supervisor/automate/automate-2026-12-17-202218.md"; mkdir -p "$QG/repo/.supervisor/automate" "$QG/repo/reqs"
+rs_src() { qg_rf "$QG_RP" 2 "$1"; bash "$H" run-started "$QG_RP" >/dev/null 2>&1; tail -n 1 "$QG_RP" | awk '{ print $7 }'; }
+qg_is "RS3b a prompt beginning folder / backlog stays prompt; folder <existing dir> and backlog <one .md> are read as such" \
+  "$(rs_src '- folder cleanup: drop unused configs')|$(rs_src '- backlog grooming: close stale items')|$(rs_src '- folder nosuchdir')|$(rs_src '- folder reqs')|$(rs_src '- backlog .supervisor/requirements/_BACKLOG.md')" \
+  "prompt|prompt|prompt|folder|backlog"
 qg_is "RS4 a non-run file is refused (exit 1) and left unchanged; no argument is a usage error" \
   "$(bash "$H" run-started "$QG/plain.md" >/dev/null 2>&1; echo "rc=$?")|$(cat "$QG/plain.md")|$(bash "$H" run-started >/dev/null 2>&1; echo "rc=$?")" "rc=1|x|rc=1"
 # RS5 — the skill tells INIT to write the line with run-started and to count with --runfile (never by hand)

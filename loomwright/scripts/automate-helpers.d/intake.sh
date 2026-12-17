@@ -150,8 +150,9 @@ queue_confirm() {
 
 # run-started <runfile> — the run's FIRST `## Progress` line, written by the engine right after the run file exists
 # (intake.md "`--limit N`"): `<ts> started run <run_id> from <source> (<n> items in the Queue, limit <L>[, parallel
-# <P>])`. Every field is read from the run file, never passed in: <run_id> its file name without `.md`, <source> the
-# first word of its `## Source` line when that is `backlog` or `folder` (else `prompt`), <n> its `- [ ]` Queue rows
+# <P>])`. Every field is read from the run file, never passed in: <run_id> its file name without `.md`, <source> its
+# `## Source` line's shape — `- backlog <one *.md path>`, `- folder <one existing dir of the checkout>`, else `prompt`
+# (a prompt is free text that may itself begin with either word), <n> its `- [ ]` Queue rows
 # (`remaining`, the count resume and PICK read), <L> / <P> its `## Run Config` `limit:` / `- parallel:` values (each left
 # out when absent). <ts> is `date -u` — UTC, as every other `Z` stamp (run automate-2026-12-17-202218's hand-written
 # line read `2026-12-17T20:22:18Z` for 14:52:18Z: the local-time run id with a `Z`, and "20 items" for 21 Queue rows).
@@ -159,7 +160,7 @@ queue_confirm() {
 # already holds a `started run <run_id>` Progress line prints `run-started: skipped — already recorded` (exit 0).
 run_started() {
   [ "$#" -eq 1 ] || die "run-started: usage: run-started <runfile>"
-  local f="$1" id src n lim par line
+  local f="$1" id src n lim par line t
   [ -f "$f" ] || die "run-started: run file not found: $f"
   is_run_file "$f" || die "run-started: refused — $f has no '# Automate Run:' title line (not a run file); left unchanged"
   id="$(basename "$f" .md)"
@@ -167,8 +168,14 @@ run_started() {
   if _progress_block "$f" | grep -E '^- ([^ ]+ )?started run ' | awk -v id="$id" '$0 ~ (" started run " id "( |$)") { f = 1 } END { exit !f }'; then
     echo "run-started: skipped — already recorded"; return 0
   fi
-  src="$(awk '/^## / { c = ($0 ~ /^## Source[[:space:]]*$/); next } c && /^- / { print $2; exit }' "$f")"
-  case "$src" in backlog|folder) ;; *) src=prompt ;; esac
+  # the source by the line's whole shape, never its first word: a prompt is free text that may begin "folder …"
+  src="$(awk '/^## / { c = ($0 ~ /^## Source[[:space:]]*$/); next } c && /^- / { print; exit }' "$f")"
+  local root; root="$(cd "$(dirname "$f")/../.." 2>/dev/null && pwd)"
+  case "$src" in
+    "- backlog "*) t="${src#- backlog }"; case "$t" in *" "*|*[!A-Za-z0-9._/-]*|'') src=prompt ;; *.md) src=backlog ;; *) src=prompt ;; esac ;;
+    "- folder "*) t="${src#- folder }"; case "$t" in *" "*|'') src=prompt ;; *) if [ -n "$root" ] && [ -d "$root/$t" ]; then src=folder; else src=prompt; fi ;; esac ;;
+    *) src=prompt ;;
+  esac
   n="$(remaining "$f")"
   lim="$(awk '/^## / { c = ($0 ~ /^## Run Config[[:space:]]*$/); next }
     c && /^- / && match($0, /(^-|\|)[[:space:]]*limit:[[:space:]]*[0-9]+/) { v = substr($0, RSTART, RLENGTH); sub(/.*limit:[[:space:]]*/, "", v); print v; exit }' "$f")"
