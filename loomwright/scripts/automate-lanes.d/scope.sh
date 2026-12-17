@@ -771,7 +771,7 @@ _lanes_scope_answer() {
   tab="$(printf '\t')"
   case "$via" in ''|*[!A-Za-z0-9_.-]*) via=cli ;; esac
   case "${by// /}" in *[!A-Za-z0-9_.,-]*) who="" ;; *) case "$by" in owner) who="owner answered" ;; [A-Za-z0-9]*) who="answered" ;; *) who="" ;; esac ;; esac
-  { [ -n "$who" ] && [ "${#by}" -le 48 ]; } || die "lane-answer: refused — --answered-by '$by': use owner, or 1-48 of letters, digits, space and _.,-"
+  { [ -n "$who" ] && [ "${#by}" -le 48 ]; } || die "lane-answer: refused — --answered-by '$by': use owner, or 1-48 of letters, digits, space and _.,- starting with a letter or digit"
   in="$LN_ANSWER_IN"
   jq -e 'type == "object"' >/dev/null 2>&1 <<<"$in" || die "lane-answer: refused — answers are not a JSON object"
   row="$(_lanes_scope_held "$LN_TABLE" | awk -F'\t' -v l="$LN_LANE" '$1 == l')"
