@@ -114,3 +114,24 @@ else
   no "W7 no-HOME wrong (out='$w7' merges=$(merges) compares=$(compares))"
 fi
 reset_live
+
+# W8 — the wait clamp: LOOMWRIGHT_MERGE_LOCK_WAIT is honoured only as a count in 0..999; 5000 (4+ digits), a
+# non-numeric value and an empty one each fall back to the default 120 rather than being honoured. _ge_lock_wait is
+# lifted out of the gate copy and run alone (no lock, no wait), so the case takes no time.
+awk '/^_ge_lock_wait\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$GWD/automate-helpers.sh" > "$WD/w8-wait.sh"
+w8_wait() { ( . "$WD/w8-wait.sh"; if [ "$#" -gt 0 ]; then LOOMWRIGHT_MERGE_LOCK_WAIT="$1" _ge_lock_wait; else unset LOOMWRIGHT_MERGE_LOCK_WAIT; _ge_lock_wait; fi ) 2>/dev/null; }
+w8="$(w8_wait 5000)|$(w8_wait 1000)|$(w8_wait abc)|$(w8_wait 12x)|$(w8_wait '')|$(w8_wait)|$(w8_wait 999)|$(w8_wait 0)|$(w8_wait 7)"
+if [ "$w8" = "120|120|120|120|120|120|999|0|7" ]; then
+  ok "W8 merge-lock wait: 5000 and 1000 (outside 0..999), a non-numeric value, empty and unset ⇒ the default 120; 999, 0 and 7 are honoured"
+else
+  no "W8 merge-lock wait clamp wrong (5000|1000|abc|12x|empty|unset|999|0|7 ⇒ '$w8')"
+fi
+# W8b — the lock take reads its wait through that clamp, so the gate never polls longer than the resolved value.
+w8b="$(awk '/^_ge_lock_take\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$GWD/automate-helpers.sh")"
+case "$w8b" in *'w="$(_ge_lock_wait)"'*'"$w" 2>/dev/null'*) w8bok=1 ;; *) w8bok=0 ;; esac
+case "$w8b" in *LOOMWRIGHT_MERGE_LOCK_WAIT*) w8bok=0 ;; esac
+if [ "$w8bok" = 1 ]; then
+  ok "W8b merge lock: _ge_lock_take takes its wait only from _ge_lock_wait and hands that value to the poll"
+else
+  no "W8b _ge_lock_take does not resolve its wait through _ge_lock_wait"
+fi

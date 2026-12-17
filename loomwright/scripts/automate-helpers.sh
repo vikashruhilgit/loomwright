@@ -742,13 +742,24 @@ _ge_profile() {
 # machines merging into one base are serialised only by condition 9's read, which is not atomic with the merge.
 _ge_lock_file() { # <owner> <repo> <base> — prints the lock path; 1 when there is no HOME
   [ -n "${HOME:-}" ] || return 1
+  # Every character outside A-Za-z0-9._- becomes `_`, so two bases that differ only there (`feature/x` and
+  # `feature_x`) share one lock file. That collision is possible and tolerated on purpose: it only serialises two
+  # merges that did not need it (a lane waits, or parks merge_lock_busy needlessly). It never lets a PR merge
+  # stale, because condition 9 still reads the PR's own real base inside the lock.
   local k; k="$(printf '%s__%s__%s' "$1" "$2" "$3" | tr -c 'A-Za-z0-9._-' '_')"
   printf '%s/.claude/loomwright/merge-locks/%s.lock' "$HOME" "$k"
 }
+# _ge_lock_wait — prints the merge-lock wait in seconds: LOOMWRIGHT_MERGE_LOCK_WAIT when it is a count in 0..999;
+# unset, empty, non-numeric, or 4+ digits (outside 0..999) ⇒ the default 120, silently.
+_ge_lock_wait() {
+  local w="${LOOMWRIGHT_MERGE_LOCK_WAIT:-120}"
+  case "$w" in ''|*[!0-9]*|????*) w=120 ;; esac   # outside 0..999 ⇒ the default 120
+  printf '%s\n' "$w"
+}
 # _ge_lock_take <lockfile> — 0 holding (fd 9 open on it, locked), 1 busy past the wait, 2 unavailable
 _ge_lock_take() {
-  local f="$1" w="${LOOMWRIGHT_MERGE_LOCK_WAIT:-120}" rc=0
-  case "$w" in ''|*[!0-9]*|????*) w=120 ;; esac
+  local f="$1" w rc=0
+  w="$(_ge_lock_wait)"
   command -v python3 >/dev/null 2>&1 || return 2
   mkdir -p "$(dirname "$f")" 2>/dev/null || return 2
   { : >> "$f"; } 2>/dev/null || return 2
