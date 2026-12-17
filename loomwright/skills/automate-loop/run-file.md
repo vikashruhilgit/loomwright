@@ -37,6 +37,7 @@
 - pending_decisions: <n> | fix_now_reentered: <true|false>     # present ONLY when this item produced dismissed-finding drafts (§6 "Dismissed-findings decision step"); an item-form current-set that changes the item removes it, a same-item write keeps it
 - ready_sha: <sha> | ready_at: <ISO-8601 Z> | termination_reason: <tr>     # present ONLY after a READY drain (a READY report must carry ready_sha); read by --merge-parked (§4 "Merging one parked item")
 ## Progress                 # APPEND-ONLY (never rewritten)
+- <ts> started run <run_id> from <source> (<n> items in the Queue, limit <L>[, parallel <P>])     # the FIRST line, written by `run-started` (intake.md), never by hand: <ts> UTC, <n> the Queue's `- [ ]` rows
 - <ts> picked <item>
 - <ts> session_id <id> (<item>)     # one per session RUN used (fresh phases: `session_id <id> (<item>) phase=launch-pad|supervisor|drain`, plus `launch-pad saved <brief>` and the coordinator's own `phase=driver` line); read-token-ledger.sh --run-id sums them
 - <ts> ran /autonomous → PR <url>

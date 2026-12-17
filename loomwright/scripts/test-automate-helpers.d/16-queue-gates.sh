@@ -58,6 +58,51 @@ qg_is "QG1f queue-confirm missing or extra argument ⇒ usage error exit 1" "$(q
 QG_INTAKE="$HERE/../skills/automate-loop/intake.md"
 qg_lane_prose() { if grep -qF -- "skipped AUT-QUEUE: ${QC_LANE#skip — }" "$1"; then printf match; else printf differ; fi; }
 qg_is "QG1d' the --lane-backlog reason is intake.md's lane Progress line byte for byte" "$(qg_lane_prose "$QG_INTAKE")" match
+
+# ---- QG1g / RS. run automate-2026-12-17-202218 (LW 18.28.0): the coordinator wrote its first Progress line by hand —
+# `- 2026-12-17T20:22:18Z started run … (20 items, limit 43, parallel 5)` — with the local-time (IST) run id stamped
+# `Z` (the real UTC was 14:52:18Z) and a count read off resolve-backlog's output by eye (`queue-confirm backlog 20 43`)
+# for a 21-row Queue. run-started writes that line from the run file alone, in UTC; queue-confirm --runfile counts the
+# same Queue rows. The fixture is that run's own shape: its Run Config, `## Source` and 21 open Queue rows.
+qg_rf() { # <file> <rows> [<source line>] — a run file in the run's shape
+  { printf '# Automate Run: all open items backlog (2026-12-05)\n## Status: running\n## Source\n%s\n' "${3:-- backlog .supervisor/requirements/_BACKLOG-2026-12-05-153000-all-open-items.md}"
+    printf '## Run Config\n- mode: safe (source: default) | limit: 43 | trust_unprotected: false (source: default)\n'
+    printf -- '- auto_review_original: absent | config_backup: x.config-backup.json\n- parallel: 5\n- wave_mode: off (source: profile)\n## Queue\n'
+    i=0; while [ "$i" -lt "$2" ]; do i=$((i + 1)); printf -- '- [ ] .supervisor/requirements/archive-approved/%02d-item.md\n' "$i"; done
+    printf -- '- [x] .supervisor/requirements/done-item.md\n## Current\n- item: null\n- pause_reason: null\n## Progress\n'; } > "$1"
+}
+QG_RF="$QG/automate-2026-12-17-202218.md"
+qg_is "QG1g queue-confirm --runfile counts the run file's own - [ ] Queue rows (21 for this run, not the 20 passed by hand)" \
+  "$(qg_rf "$QG_RF" 21; qc "$H" backlog --runfile "$QG_RF" 43)" "rc=0 skip — backlog queue 21 ≤ limit 43"
+qg_is "QG1g' … a missing or non-run file reads as no count (ask); a --runfile with no file, or in the wrong place, is a usage error" \
+  "$(qc "$H" backlog --runfile "$QG/none.md" 43)|$(printf 'x\n' > "$QG/plain.md"; qc "$H" backlog --runfile "$QG/plain.md" 43)|$(qc "$H" backlog --runfile | cut -c1-4)|$(qc "$H" --runfile "$QG_RF" backlog 43 | cut -c1-4)" \
+  "rc=0 ask|rc=0 ask|rc=1|rc=1"
+# rs_run <helper> — run-started on a fresh copy of the run's shape under the run's own zone (IST), printing the line's
+# shape with its stamp judged against `date -u` read just before and after (so the leg is deterministic)
+rs_run() {
+  local b a got ts
+  qg_rf "$QG_RF" 21
+  b="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; got="$(TZ=Asia/Kolkata bash "$1" run-started "$QG_RF" 2>&1)"; a="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  ts="$(tail -n 1 "$QG_RF" | awk '{ print $2 }')"
+  if [[ "$ts" > "$b" || "$ts" == "$b" ]] && [[ "$ts" < "$a" || "$ts" == "$a" ]]; then ts=utc; else ts="not-utc:$ts"; fi
+  printf '%s|%s' "$ts" "$(tail -n 1 "$QG_RF" | cut -d' ' -f3-)"
+}
+RS_WANT="utc|started run automate-2026-12-17-202218 from backlog (21 items in the Queue, limit 43, parallel 5)"
+qg_is "RS1 run-started under TZ=Asia/Kolkata stamps UTC and counts the Queue's 21 open rows (the run's line read 20:22:18Z and 20 items)" \
+  "$(rs_run "$H")" "$RS_WANT"
+qg_mut_check "run-started stamps local time" 'line="$(date -u +%Y-%m-%dT%H:%M:%SZ) started run' \
+  'line="$(date +%Y-%m-%dT%H:%M:%SZ) started run $id from $src ($n item$([ "$n" = 1 ] || echo s) in the Queue${lim:+, limit $lim}${par:+, parallel $par})"' rs_run "$RS_WANT"
+qg_is "RS2 a second run-started writes nothing (already recorded), exit 0" \
+  "$(bash "$H" run-started "$QG_RF" 2>&1; echo "rc=$?")|$(grep -c 'started run' "$QG_RF" | tr -d ' ')" "run-started: skipped — already recorded
+rc=0|1"
+qg_is "RS3 a prompt source, one item, no parallel line ⇒ from prompt (1 item in the Queue, limit …)" \
+  "$(qg_rf "$QG_RF" 1 '- add a dark mode toggle'; sed -i.bak '/^- parallel:/d' "$QG_RF"; bash "$H" run-started "$QG_RF" >/dev/null 2>&1; tail -n 1 "$QG_RF" | cut -d' ' -f3-)" \
+  "started run automate-2026-12-17-202218 from prompt (1 item in the Queue, limit 43)"
+qg_is "RS4 a non-run file is refused (exit 1) and left unchanged; no argument is a usage error" \
+  "$(bash "$H" run-started "$QG/plain.md" >/dev/null 2>&1; echo "rc=$?")|$(cat "$QG/plain.md")|$(bash "$H" run-started >/dev/null 2>&1; echo "rc=$?")" "rc=1|x|rc=1"
+# RS5 — the skill tells INIT to write the line with run-started and to count with --runfile (never by hand)
+qg_is "RS5 intake.md names run-started for the first Progress line and queue-confirm --runfile for the count" \
+  "$(grep -c 'run-started <runfile>' "$QG_INTAKE" | tr -d ' ')|$(grep -c 'queue-confirm <source> --runfile <runfile> <limit>' "$QG_INTAKE" | tr -d ' ')" "1|1"
 # qg_prose_check <label> <src> <mutant> <scenario_fn> <expected> — a prose mutant is trusted only
 # when it is non-empty, differs from <src> and lost no line; it must then turn <scenario_fn> red.
 qg_prose_check() {
@@ -232,10 +277,10 @@ qg_prose_mut "park-ask-gate moved before the lock release" "$(qg_t "$QG_PK" 'the
 qg_prose_mut "park-ask-gate moved after the ask" "-$(qg_t "$QG_DL" 'ns_decide_next_batch && return 0' 0)"
 
 # ---- QG4. intake prose (AC2): §2 "--limit N" calls queue-confirm, asks AUT-QUEUE only on `ask`,
-# and appends ONE `skipped AUT-QUEUE: <reason>` line on a skip.
+# and appends ONE `skipped AUT-QUEUE: <reason>` line on a skip. The call counts with --runfile (the Queue's own rows).
 qg_intake() {  # <md> — 0 when the --limit N section wires queue-confirm as AC2 says
   grep -qF -- 'skipped AUT-QUEUE: backlog queue <n> ≤ limit <N>' < <(awk '/^### `--limit N`/ { f = 1 } f' "$1" \
-    | grep -F -- 'automate-helpers.sh queue-confirm <source> <n> <limit>' | grep -F -- '`ask` ⇒ ask `AUT-QUEUE`' | grep -F -- 'skipped AUT-QUEUE: <reason>')
+    | grep -F -- 'automate-helpers.sh queue-confirm <source> --runfile <runfile> <limit>' | grep -F -- '`ask` ⇒ ask `AUT-QUEUE`' | grep -F -- 'skipped AUT-QUEUE: <reason>')
 }
 qg_intake "$QG_INTAKE" && ok "QG4 intake.md --limit N: queue-confirm decides, AUT-QUEUE only on ask, one skipped AUT-QUEUE line on skip" || no "QG4 intake.md --limit N does not wire queue-confirm"
 awk '{ gsub(/automate-helpers\.sh queue-confirm/, "automate-helpers.sh resolve-backlog") } { print }' "$QG_INTAKE" > "$QG/intake-mutant.md"

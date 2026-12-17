@@ -2,7 +2,8 @@
 # by the dispatcher's _ah_usage in _AH_HELP_SEGMENTS order; fixture: fixtures/automate-helpers-help/intake.golden.
 #:  resolve-folder   <dir>                              # §2 list *.md not done and not proposed|parked
 #:  resolve-backlog  <backlog.md>                       # §2 dependency-ordered items honoring done/✅ markers AND the referenced file's own ## Status: done stamp (is_done); dir-fallback path also skips proposed|parked, per is_not_ready
-#:  queue-confirm    <source> <n> <limit> | --lane-backlog  # §2 "--limit N" gate AUT-QUEUE: `skip — backlog queue <n> ≤ limit <limit>` for a backlog source whose Queue is not longer than --limit (owner decision D1), `skip — lane backlog …` with --lane-backlog, else `ask` (folder/prompt, n > limit, a non-integer, an unknown source: fail toward asking); exit 0 (a missing argument, or any positional beside --lane-backlog, 1)
+#:  queue-confirm    <source> <n|--runfile <runfile>> <limit> | --lane-backlog  # §2 "--limit N" gate AUT-QUEUE: `skip — backlog queue <n> ≤ limit <limit>` for a backlog source whose Queue is not longer than --limit (owner decision D1), `skip — lane backlog …` with --lane-backlog, else `ask` (folder/prompt, n > limit, a non-integer, an unknown source: fail toward asking); --runfile counts <n> from that run file's `- [ ]` Queue rows (an unreadable one reads as no count: ask); exit 0 (a missing argument, or any positional beside --lane-backlog, 1)
+#:  run-started      <runfile>                          # §2/§3 the run's FIRST ## Progress line, every field read from the run file: `<UTC ts> started run <run_id> from <source> (<n> items in the Queue, limit <L>[, parallel <P>])` — <n> = its `- [ ]` rows; refuses a file with no "# Automate Run:" title (exit 1); a run file that already holds its `started run <run_id>` line prints `run-started: skipped — already recorded` and writes nothing
 #:  intake-lookup    "<prompt>"                         # §2 prompt source, before /product-owner: READ-ONLY lookup of the prompt's leftmost ticket key ([A-Z][A-Z0-9]+-[0-9]+, whole token) in the file names (case-insensitive) and first `# ` headings (case-sensitive) of .supervisor/requirements/*.md (never _BACKLOG-*) and .supervisor/jobs/{pending,in-progress,done,failed}/*.md; one `match: <kind> <state> heading|name <path>` line per match (`name` = the file name only), then ONE `intake-lookup: no key|none|reuse <path>|name_only <path>|in_flight <path>|done <path>|ambiguous|unreadable — <why>` verdict line (done is checked before reuse; a live requirement matched by name only is name_only, never reuse) (all but `no key` end ` (ticket <KEY>)`); writes nothing; exit 0 (a missing prompt or a 2nd argument, 1)
 
 # resolve-folder <dir> — every *.md NOT marked "## Status: done" and not
@@ -108,6 +109,11 @@ resolve_backlog() {
 # The engine writes the reason after `skip — ` as ONE `skipped AUT-QUEUE: <reason>`
 # `## Progress` line. Without --lane-backlog, anything but exactly three positional
 # arguments is a usage error (exit 1), as is any positional beside --lane-backlog; otherwise exit 0.
+# `--runfile <runfile>` in place of <n> counts the run file's own `- [ ]` Queue rows (`remaining`), so the count is the
+# Queue's, never one read off resolve-backlog's output by eye (run automate-2026-12-17-202218: `queue-confirm backlog
+# 20 43` for a 21-row Queue); a missing or non-run file prints nothing for <n>, which reads as no count (ask).
+# _qc_runfile_count <runfile> — the `- [ ]` row count of a run file, or nothing when it is not one.
+_qc_runfile_count() { [ -f "$1" ] && is_run_file "$1" && remaining "$1"; }
 # _qc_count <v> — true for `0` or 1-9 digits with no leading zero (a plain count `[ -le ]`
 # compares safely: no sign, no whitespace, no overflow).
 _qc_count() {
@@ -115,20 +121,24 @@ _qc_count() {
   [ "${#1}" -le 9 ]
 }
 queue_confirm() {
-  local a lane=0 src="" n="" limit="" k=0
+  local a lane=0 src="" n="" limit="" k=0 rf=0
   for a in "$@"; do
+    if [ "$rf" = 1 ]; then rf=2; n="$(_qc_runfile_count "$a" || true)"; continue; fi
     case "$a" in
       --lane-backlog) lane=1 ;;
+      --runfile) [ "$k" -eq 1 ] && [ "$rf" = 0 ] || die "queue-confirm: usage: queue-confirm <source> <n|--runfile <runfile>> <limit> | --lane-backlog"
+         rf=1; k=2 ;;
       *) k=$((k + 1))
          # a 4th+ positional is deliberately not stored: the `[ "$k" -eq 3 ]` check below rejects it (exit 1)
          case "$k" in 1) src="$a" ;; 2) n="$a" ;; 3) limit="$a" ;; esac ;;
     esac
   done
+  [ "$rf" != 1 ] || die "queue-confirm: usage: queue-confirm <source> <n|--runfile <runfile>> <limit> | --lane-backlog"
   if [ "$lane" = 1 ]; then
-    [ "$k" -eq 0 ] || die "queue-confirm: usage: queue-confirm <source> <n> <limit> | --lane-backlog"
+    [ "$k" -eq 0 ] || die "queue-confirm: usage: queue-confirm <source> <n|--runfile <runfile>> <limit> | --lane-backlog"
     echo "skip — lane backlog written by lane-create from the owner's --parallel command"; return 0
   fi
-  [ "$k" -eq 3 ] || die "queue-confirm: usage: queue-confirm <source> <n> <limit> | --lane-backlog"
+  [ "$k" -eq 3 ] || die "queue-confirm: usage: queue-confirm <source> <n|--runfile <runfile>> <limit> | --lane-backlog"
   [ "$src" = backlog ] || { echo "ask"; return 0; }
   { _qc_count "$n" && _qc_count "$limit"; } || { echo "ask"; return 0; }
   if [ "$n" -le "$limit" ]; then
@@ -136,6 +146,37 @@ queue_confirm() {
   else
     echo "ask"
   fi
+}
+
+# run-started <runfile> — the run's FIRST `## Progress` line, written by the engine right after the run file exists
+# (intake.md "`--limit N`"): `<ts> started run <run_id> from <source> (<n> items in the Queue, limit <L>[, parallel
+# <P>])`. Every field is read from the run file, never passed in: <run_id> its file name without `.md`, <source> the
+# first word of its `## Source` line when that is `backlog` or `folder` (else `prompt`), <n> its `- [ ]` Queue rows
+# (`remaining`, the count resume and PICK read), <L> / <P> its `## Run Config` `limit:` / `- parallel:` values (each left
+# out when absent). <ts> is `date -u` — UTC, as every other `Z` stamp (run automate-2026-12-17-202218's hand-written
+# line read `2026-12-17T20:22:18Z` for 14:52:18Z: the local-time run id with a `Z`, and "20 items" for 21 Queue rows).
+# Appended through progress-append; a non-run file is refused (exit 1, nothing written). Idempotent: a run file that
+# already holds a `started run <run_id>` Progress line prints `run-started: skipped — already recorded` (exit 0).
+run_started() {
+  [ "$#" -eq 1 ] || die "run-started: usage: run-started <runfile>"
+  local f="$1" id src n lim par line
+  [ -f "$f" ] || die "run-started: run file not found: $f"
+  is_run_file "$f" || die "run-started: refused — $f has no '# Automate Run:' title line (not a run file); left unchanged"
+  id="$(basename "$f" .md)"
+  # `started run` is a reserved Progress prefix (automate-next-step.sh NS_RESERVED_PREFIXES), so no progress_note forges it
+  if _progress_block "$f" | grep -E '^- ([^ ]+ )?started run ' | awk -v id="$id" '$0 ~ (" started run " id "( |$)") { f = 1 } END { exit !f }'; then
+    echo "run-started: skipped — already recorded"; return 0
+  fi
+  src="$(awk '/^## / { c = ($0 ~ /^## Source[[:space:]]*$/); next } c && /^- / { print $2; exit }' "$f")"
+  case "$src" in backlog|folder) ;; *) src=prompt ;; esac
+  n="$(remaining "$f")"
+  lim="$(awk '/^## / { c = ($0 ~ /^## Run Config[[:space:]]*$/); next }
+    c && /^- / && match($0, /(^-|\|)[[:space:]]*limit:[[:space:]]*[0-9]+/) { v = substr($0, RSTART, RLENGTH); sub(/.*limit:[[:space:]]*/, "", v); print v; exit }' "$f")"
+  par="$(awk '/^## / { c = ($0 ~ /^## Run Config[[:space:]]*$/); next }
+    c && /^-[[:space:]]*parallel:[[:space:]]*[0-9]+/ { v = $0; sub(/^-[[:space:]]*parallel:[[:space:]]*/, "", v); sub(/[^0-9].*/, "", v); print v; exit }' "$f")"
+  line="$(date -u +%Y-%m-%dT%H:%M:%SZ) started run $id from $src ($n item$([ "$n" = 1 ] || echo s) in the Queue${lim:+, limit $lim}${par:+, parallel $par})"
+  progress_append "$f" "$line" || return $?
+  echo "run-started: $line"
 }
 
 # resolve_backlog_dir <dir> — fallback ordering by directory order over *.md,

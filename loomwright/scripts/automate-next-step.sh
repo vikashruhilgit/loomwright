@@ -1198,6 +1198,7 @@ launchpad
 finalize:
 phase 4.5 iter
 run started
+started run
 run created
 run-lock acquired
 meta-entry
