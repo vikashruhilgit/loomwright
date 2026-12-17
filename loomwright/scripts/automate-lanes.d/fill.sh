@@ -22,8 +22,9 @@
 #     (`only <k> item(s) left in the Queue`). A paused run, or a run under a hold, gives every free slot ONE
 #     `hold` reason instead (nothing starts).
 # `running` counts the lanes in state running, created or answer_pending. N is --max, else `## Run Config`'s
-# `- parallel: N`. Read-only without --write. --write appends ONE `## Progress` line `<ts> fill: running K of
-# N lanes[ — slot 1: …; slot 2: …]` through progress-append when that line differs from the last one
+# `- parallel: N`; N must be 1 or more, and a refusal names whichever of the two is wrong.
+# Read-only without --write. --write appends ONE `## Progress` line `<ts> fill: running K of N lanes[ — slot 1:
+# …; slot 2: …]` through progress-append when that line differs from the last one
 # recorded (a re-run with nothing new writes nothing: `lane-fill: unchanged`), and rewrites the sidecar
 # <primary>/.supervisor/automate/<run_id>.fill.json (docs/result-schemas/lane-status-json.md, `fill`).
 # Called by the coordinator after every fill (lanes.md step 6, per-PR mode's Refill). Exit 0; 1 when the
@@ -98,8 +99,16 @@ lanes_fill() {
   [ -n "$rf" ] || die "usage: lane-fill <parent_runfile> [--max N] [--write]"
   _lanes_parent_of "$rf" || { echo "lane-fill: refused — $LP_WHY"; return 1; }
   rf="$LP_PRIMARY/.supervisor/automate/$LP_PARENT.md"
-  [ -n "$max" ] || max="$(_lanes_fill_n "$rf")"
-  case "$max" in ''|*[!0-9]*|0) echo "lane-fill: refused — no --max and no '- parallel: N' in ## Run Config"; return 1 ;; esac
+  # each refusal names the value that is wrong: an explicit --max is the caller's, never the run file's
+  if [ -n "$max" ]; then
+    case "$max" in *[!0-9]*|0*) echo "lane-fill: refused — --max must be a whole number of 1 or more, got '$max'"; return 1 ;; esac
+  else
+    max="$(_lanes_fill_n "$rf")"
+    case "$max" in
+      '') echo "lane-fill: refused — no --max and no '- parallel: N' in ## Run Config"; return 1 ;;
+      0*) echo "lane-fill: refused — ## Run Config says '- parallel: $max', not a lane count of 1 or more"; return 1 ;;
+    esac
+  fi
   tab="$(printf '\t')"; nl="
 "
   LF_TAB="$tab"; LF_NL="$nl"; LF_N=0

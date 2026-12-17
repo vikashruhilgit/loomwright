@@ -140,6 +140,17 @@ check "LF10 no --max and no '- parallel: N' ⇒ refused, exit 1" "$(lf "$T/lf/d1
   "lane-fill: refused — no --max and no '- parallel: N' in ## Run Config
 rc=1"
 has "LF10b --max given ⇒ it reads that instead" "$(lf "$T/lf/d1" "$LFA/$LF10.md" --max 1)" "lane-fill: running 0 of 1 lanes"
+# LF10d-f an explicit but invalid --max names --max, never the Run Config line; a zero parallel line names that line
+for v in 0 abc -1 01; do
+  check "LF10d --max '$v' ⇒ refused naming --max, exit 1" "$(lf "$T/lf/d1" "$LFA/$LF10.md" --max "$v"; echo "rc=$?")" \
+    "lane-fill: refused — --max must be a whole number of 1 or more, got '$v'
+rc=1"
+done
+LF10Z=automate-2026-12-17-010011; lf_parent "$LF10Z" 0 running null g.md
+check "LF10e '- parallel: 0' and no --max ⇒ refused naming the Run Config value, exit 1" "$(lf "$T/lf/d1" "$LFA/$LF10Z.md"; echo "rc=$?")" \
+  "lane-fill: refused — ## Run Config says '- parallel: 0', not a lane count of 1 or more
+rc=1"
+has "LF10f an explicit valid --max wins over '- parallel: 0'" "$(lf "$T/lf/d1" "$LFA/$LF10Z.md" --max 2)" "lane-fill: running 0 of 2 lanes"
 has "LF10c a run file outside .supervisor/automate/ ⇒ refused" "$(lf "$T/lf/d1" "$LFP/reqs/g.md"; echo "rc=$?")" "rc=1"
 
 # LF11 a planner that answers nothing (exit 0, empty stdout) is unknown — never read as "only K items left" — and
