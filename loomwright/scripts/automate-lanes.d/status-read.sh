@@ -366,7 +366,7 @@ _lanes_timeline() {
       elif test("^supervisor:"; "i") then ["build"]
       elif plan_end then ["plan", "build"] elif test("launch[ -]?pad"; "i") then ["plan"]
       elif test("^picked ") then ["pick", "plan"]
-      elif test("^(run started|run created|run-lock acquired|meta-entry|skipped AUT-QUEUE|trail-gate|trail-unstage)") then ["pick"]
+      elif test("^(run started|started run|run created|run-lock acquired|meta-entry|skipped AUT-QUEUE|trail-gate|trail-unstage)") then ["pick"]
       else [] end;
     def sstep: if . == "SELF_HEAL" or . == "LOOP" then "heal" else "build" end;
     [split("\n")[] | select(. != "") | split("\t")] as $rows
