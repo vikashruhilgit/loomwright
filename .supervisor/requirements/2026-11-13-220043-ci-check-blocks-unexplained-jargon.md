@@ -1,6 +1,7 @@
 # CI stops new unexplained jargon in fixed owner-facing messages
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1233
 
 **As the** owner,
 **I want** CI to fail when a change adds an internal term to a fixed message I will read, with no explanation,
@@ -67,3 +68,9 @@ loomwright/docs/plain-language-baseline.json
 .github/workflows/ci.yml
 scripts/ci-local.sh
 changelog.d/ci-check-blocks-unexplained-jargon.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-18T06:30:34Z
+- **Brief:** .supervisor/jobs/done/2026-12-17-ci-check-blocks-unexplained-jargon.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1233
