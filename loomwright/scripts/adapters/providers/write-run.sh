@@ -248,6 +248,8 @@
 set +e   # FAIL-SAFE beyond usage errors — see the exit contract above.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The jq this script parses with: LOOMWRIGHT_JQ_BIN's when set, as lens-run.sh resolves it.
+WRITE_JQ="${LOOMWRIGHT_JQ_BIN:-jq}"
 WRITE_CLI_TIMEOUT_DEFAULT=420
 WRITE_CLI_TIMEOUT_MAX=480
 
@@ -327,8 +329,8 @@ json_str() {
 settings_local_is_label_only() {
   [ -L "$1" ] && return 1
   [ -f "$1" ] || return 1
-  command -v jq >/dev/null 2>&1 || return 1
-  jq -se 'length == 1 and (.[0]
+  command -v "$WRITE_JQ" >/dev/null 2>&1 || return 1
+  "$WRITE_JQ" -se 'length == 1 and (.[0]
       | type == "object"
       and (keys == ["env"])
       and (.env | type == "object")
@@ -356,8 +358,8 @@ repo_settings_check() {
     fi
   fi
   if [ -e "$d/settings.json" ] || [ -L "$d/settings.json" ]; then
-    if ! command -v jq >/dev/null 2>&1 \
-       || ! jq -e 'type == "object" and (has("permissions") | not)' "$d/settings.json" >/dev/null 2>&1; then
+    if ! command -v "$WRITE_JQ" >/dev/null 2>&1 \
+       || ! "$WRITE_JQ" -e 'type == "object" and (has("permissions") | not)' "$d/settings.json" >/dev/null 2>&1; then
       RS_STATUS="write_repo_settings_present"
       RS_NOTES="the worktree root holds .claude/settings.json with a permissions key (or one that could not be read), which could widen the provider's pin"
       return 0
@@ -864,6 +866,7 @@ changed_files_json() {
 GUARD_SCRIPT="$SCRIPT_DIR/../../guard-test-integrity.sh"
 protected_paths() {
   local proj sid p rc
+  # The PATH jq on purpose, not WRITE_JQ: guard-test-integrity.sh runs `jq` from PATH itself.
   if [ ! -r "$GUARD_SCRIPT" ] || ! command -v jq >/dev/null 2>&1; then
     cat >/dev/null; return 1
   fi
@@ -1143,13 +1146,11 @@ fi
 
 # The provider's own usage report, read once from the raw answer whatever the
 # outcome (a timed-out or failed run still spent what it reports).
-# The jq is LOOMWRIGHT_JQ_BIN's when set, as lens-run.sh resolves it.
 USAGE_LIB="$SCRIPT_DIR/usage-lib.sh"
-USAGE_JQ="${LOOMWRIGHT_JQ_BIN:-jq}"
-if [ -n "${PROVIDER_USAGE_SHAPE:-}" ] && [ -r "$USAGE_LIB" ] && command -v "$USAGE_JQ" >/dev/null 2>&1; then
+if [ -n "${PROVIDER_USAGE_SHAPE:-}" ] && [ -r "$USAGE_LIB" ] && command -v "$WRITE_JQ" >/dev/null 2>&1; then
   # shellcheck disable=SC1090
   . "$USAGE_LIB"
-  USAGE_JSON="$(usage_json_of "$PROVIDER_USAGE_SHAPE" "$RAW_OUT" "$USAGE_JQ")"
+  USAGE_JSON="$(usage_json_of "$PROVIDER_USAGE_SHAPE" "$RAW_OUT" "$WRITE_JQ")"
   case "$USAGE_JSON" in "{"*|'"unknown"') ;; *) USAGE_JSON='"unknown"' ;; esac
 fi
 

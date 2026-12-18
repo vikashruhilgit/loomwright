@@ -258,6 +258,14 @@ mkstub p7c 'exit 0'
 printf '%s\n' '{"env":{"A":"b"}}' > "$WT/.claude/settings.json"
 run_write p7c "$P_MAIN" worker
 assert_eq "P7c settings.json without permissions launches (ok)" "ok:yes" "$(jf p7c .write_status):$(ran p7c)"
+# P7d: both settings parses take the jq LOOMWRIGHT_JQ_BIN names (review of #1242), and still accept these files.
+P7D_JQ="$TMP/p7d-jq"
+printf '#!/bin/bash\nprintf x >> "%s.log"\nexec "%s" "$@"\n' "$P7D_JQ" "$(command -v jq)" > "$P7D_JQ"; chmod +x "$P7D_JQ"
+printf '%s\n' '{"env":{"OTEL_RESOURCE_ATTRIBUTES":"loomwright.role=worker"}}' > "$WT/.claude/settings.local.json"
+mkstub p7d 'exit 0'
+run_write p7d "$P_MAIN" worker LOOMWRIGHT_JQ_BIN="$P7D_JQ"
+assert_eq "P7d the label-only and settings.json parses run through LOOMWRIGHT_JQ_BIN; the run launches" "ok:yes:xx" "$(jf p7d .write_status):$(ran p7d):$(cat "$P7D_JQ.log" 2>/dev/null)"
+rm -f "$WT/.claude/settings.local.json"
 rm -rf "$WT/.claude"
 # P8: a worker-seat prompt carrying code refuses; gate output pasted unfenced,
 # and a fix seat's fenced prompt, launch. Each prompt file is outside the tree.
