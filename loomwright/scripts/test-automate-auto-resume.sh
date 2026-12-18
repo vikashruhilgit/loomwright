@@ -428,6 +428,12 @@ cs_hold "cs8 the named check absent from the rollup ⇒ hold" L1 '{"state":"OPEN
 cs_hold "cs9 a PR that is not OPEN ⇒ hold" L1 '{"state":"MERGED","headRefOid":"'"$CS_SHA"'","statusCheckRollup":[]}' "https://github.com/o/r/pull/9 is not OPEN"
 cs_hold "cs10 another cause (check_red) is not this trigger's" L2 "$(cs_view "$CS_SHA" COMPLETED SUCCESS)" "L2 escalation_cause is check_red, not check_pending"
 cs_hold "cs11 an unreadable PR view ⇒ hold (fail closed)" L1 "not json" "https://github.com/o/r/pull/9 is not OPEN"
+# a rerun at the parked head: the first ci attempt failed, a later attempt of the SAME (workflow, name) passed —
+# checks-rollup.sh reads the old attempt as superseded, so this head is green, as the drain and the merge gate read it
+CS_RERUN='{"state":"OPEN","headRefOid":"'"$CS_SHA"'","statusCheckRollup":[{"name":"suite (1)","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"ci","workflowName":"CI","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-18T01:00:00Z","completedAt":"2026-12-18T01:05:00Z"},{"name":"ci","workflowName":"CI","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-18T01:10:00Z","completedAt":"2026-12-18T01:15:00Z"}]}'
+out="$(STUB_GH_STATE="$CS_RERUN" bash "$AR" decide "$RF" --trigger checks_settled --lane L1)"
+check "cs11b a superseded red attempt of a rerun check does not hold (checks-rollup.sh judges the rollup)" \
+  'grep -q "every check there is green now" <<<"$out" && ! grep -q "^hold" <<<"$out"'
 jq '(.lanes[] | select(.lane == "L1") | .questions) = [{"id":"toolu_q"}]' "$ROOT/cs/status.json" > "$ROOT/cs/s.t" && mv "$ROOT/cs/s.t" "$ROOT/cs/status.json"
 cs_hold "cs12 a question open in that lane ⇒ hold" L1 "$(cs_view "$CS_SHA" COMPLETED SUCCESS)" "L1 is not parked escalated with no open question"
 jq '(.lanes[] | select(.lane == "L1") | .questions) = []' "$ROOT/cs/status.json" > "$ROOT/cs/s.t" && mv "$ROOT/cs/s.t" "$ROOT/cs/status.json"

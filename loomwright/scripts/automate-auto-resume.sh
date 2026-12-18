@@ -92,6 +92,8 @@
 
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)"
+# shellcheck source=checks-rollup.sh disable=SC1091
+. "$HERE/checks-rollup.sh"   # checks_rollup_judge: the one green/red/pending judgement of a check rollup
 SELF="$HERE/automate-auto-resume.sh"
 GH="${LOOMWRIGHT_GH_BIN:-gh}"
 JQ="${LOOMWRIGHT_JQ_BIN:-jq}"
@@ -363,12 +365,10 @@ _ar_records_checks_settled() {
   h="$("$JQ" -r '.headRefOid // empty' <<<"$pv" 2>/dev/null)"
   [[ "$h" =~ ^[0-9a-f]{40}$ ]] || { printf 'hold\t%s head unreadable\n' "$pr"; return 0; }
   case "$h" in "$sha"*) ;; *) printf 'hold\t%s head moved (%s → %s): not the parked head\n' "$pr" "$sha" "${h:0:12}"; return 0 ;; esac
-  ok="$("$JQ" -r --arg c "$chk" '
-    def green: if has("state") and (has("status") | not) then ((.state // "") | ascii_upcase) == "SUCCESS"
-      else ((.status // "") | ascii_upcase) == "COMPLETED" and ((.conclusion // "") | ascii_upcase | IN("SUCCESS","NEUTRAL","SKIPPED")) end;
-    if (.statusCheckRollup | type) != "array" or (.statusCheckRollup | length) == 0 then "no"
-    elif ([.statusCheckRollup[] | select((.name // .context // "") == $c)] | length) == 0 then "no"
-    elif all(.statusCheckRollup[]; green) then "yes" else "no" end' <<<"$pv" 2>/dev/null)"
+  # green = checks-rollup.sh's one judgement of the whole rollup (its state table, a superseded rerun attempt left
+  # out), nothing ignored here; the named check must be among the entries it judged
+  ok="$(checks_rollup_judge "$JQ" "$("$JQ" -c '.statusCheckRollup' <<<"$pv" 2>/dev/null)" '[]' 2>/dev/null \
+    | "$JQ" -r --arg c "$chk" 'if .verdict == "green" and ((.judged // []) | index($c)) != null then "yes" else "no" end' 2>/dev/null)"
   [ "$ok" = yes ] || { printf 'hold\t%s: not every check at %s is green yet\n' "$pr" "${sha:0:12}"; return 0; }
   # the record's kind field (`lane`) is an argument: the detail text is the owner-facing part
   printf '%s\t%s\t%s\tresume-run\t%s\t%s parked escalated check_pending (%s) at %s; every check there is green now\n' \
