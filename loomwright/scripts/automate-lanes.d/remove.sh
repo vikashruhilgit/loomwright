@@ -381,7 +381,10 @@ _lanes_abandon_meta() {
 # `pr:` in `## Current` ⇒ closeout is not run. Closed out but not finalized (`done` / `awaiting_go` — a
 # close-out the in-lane merge watcher ran, or a re-run whose finalize was skipped) ⇒ closeout and
 # closeout-settle run again as above (closeout is idempotent); a lane finalize-empty already finalized
-# (`## Status: done`, ## Current `done` / `null`) runs neither and only retries the pushes. Whenever ## Current then reads
+# (`## Status: done`, ## Current `done` / `null`) runs neither and only retries the pushes — unless its
+# `<run_id>.closeout-leftover` marker is set and the cleanup mode (below) is `auto`: then closeout and
+# closeout-settle run again on live state, as above, so a leftover recorded under ask is cleaned once the
+# repo's profile reads `cleanup: auto` (the sequential driver's RECONCILE re-settle, ns_reconcile_marker). Whenever ## Current then reads
 # `done`, `finalize-empty` runs inside the lane before the pushes (A1, parallel-automate/21; mode off
 # with `--no-trail`, so nothing is published — see the comment at its call). Each then runs the pushes, so a re-run is idempotent. Branch mode (`on <Y>`) then
 # pushes (1) the lane's non-claim files by exact list (_lanes_meta_extras: the run file, its
@@ -422,16 +425,27 @@ _lanes_current_item() { # <runfile> — the `## Current` item path, or nothing
 # ancestor such as the coordinator's own `claude` (run-lock.sh's ancestor walk is ungated) — so a
 # crashed call's lock is reclaimable once <cmd> is dead. Like the merge watcher (automate-loop
 # SKILL, "Why … are unset"); resolution order: docs/ARCHITECTURE_CONTRACTS.md §"Run lock".
+# _lanes_profile_cleanup <root> — the cleanup mode a caller that passes no --cleanup gets: the repo
+# automation profile's `cleanup` (automation-profile.sh get <root> cleanup --value, user scope only — the
+# LOOMWRIGHT_LANES_PROFILE seam), the same key the lane driver (ns_cleanup) and the merge watcher read.
+# `auto` only when the profile reads exactly `auto`; `ask`, unset, a malformed or unreadable profile, a
+# failed read ⇒ `ask` (fail toward ask — closeout-settle's own default).
+_lanes_profile_cleanup() {
+  local ap="${LOOMWRIGHT_LANES_PROFILE:-$HERE/automation-profile.sh}" v
+  v="$(bash "$ap" get "$1" cleanup --value 2>/dev/null </dev/null | head -n 1)"
+  if [ "$v" = auto ]; then echo auto; else echo ask; fi
+}
 _lanes_no_host_identity() {
   env -u CLAUDE_PID -u CLAUDECODE \
     bash -c 'LOOMWRIGHT_HOLDER_PID=$$; export LOOMWRIGHT_HOLDER_PID; exec env "$@"' _ "$@"
 }
 lanes_convert_ready() {
-  local dir="${1:-}" cleanup=ask hm=0
+  local dir="${1:-}" cleanup="" hm=0
   [ "$#" -eq 0 ] || shift
   while [ "$#" -gt 0 ]; do
     case "$1" in
-      # --cleanup auto|ask (default ask; any other value is ask) — handed to closeout-settle as is.
+      # --cleanup auto|ask (any other value is ask) — handed to closeout-settle as is. No --cleanup ⇒ the
+      # repo profile's `cleanup` (_lanes_profile_cleanup, read from the lane root; fail toward ask).
       --cleanup) case "${2:-}" in auto|ask) cleanup="$2" ;; *) cleanup=ask ;; esac
                  case "${2:-}" in ''|--*) shift ;; *) shift 2 ;; esac ;;
       --hand-merged) hm=1; shift ;;
@@ -439,6 +453,7 @@ lanes_convert_ready() {
     esac
   done
   _lane_ctx "$dir" || die "lane-convert-ready: not a lane: ${dir:-<none>}"
+  [ -n "$cleanup" ] || cleanup="$(_lanes_profile_cleanup "$LN_DIR")"
   local L="$LN_LANE" rf pid st status pause pr item mb out rc list phase co cv gw cs="" did fdid nofin=""
   rf="$LN_DIR/.supervisor/automate/$LN_RUN.md"
   _cr_refuse() { _lanes_launch_unlock; echo "lane-convert-ready: refused — $L — $1"; return 1; }
@@ -456,7 +471,11 @@ lanes_convert_ready() {
     done/awaiting_go) phase=closeout; echo "lane-convert-ready: $L already closed out (## Current done / awaiting_go) — closeout and closeout-settle run again, then the metadata push is retried" ;;
     # A1: finalize-empty rewrote `## Status: done` + pause_reason null — a re-run after a failed push.
     done/null|done/-)
-      if _lanes_rf_done "$rf"; then
+      if _lanes_rf_done "$rf" && [ "$cleanup" = auto ] && [ -f "$LN_DIR/.supervisor/automate/$LN_RUN.closeout-leftover" ]; then
+        # A leftover recorded under ask (the marker) on a finalized lane, cleanup now auto: settle it again on
+        # live state — closeout is idempotent, and settle removes the marker when it ends complete.
+        phase=closeout; echo "lane-convert-ready: $L already closed out and finalized (## Status: done) with a closeout leftover marker — cleanup auto: closeout and closeout-settle run again, then the metadata push is retried"
+      elif _lanes_rf_done "$rf"; then
         phase=closed; echo "lane-convert-ready: $L already closed out and finalized (## Status: done) — retrying the metadata push only"
       else _cr_refuse "run file reads status ${status:--} / pause_reason ${pause:--}, not ready_for_release"; return 1; fi ;;
     *) if [ "$hm" = 1 ] && _lanes_hm_shape "$status" "$pause"; then

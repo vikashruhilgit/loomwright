@@ -801,6 +801,38 @@ out="$(AF_MERGED="$PR191" af fleet-closeout "$RF19")"; rc=$?
 check "AF15f marker removed by hand ⇒ the next call checks the item off and removes the lane" \
   "$rc:$(printf '%s\n' "$out" | grep -c '^fleet-closeout: remove — L1 removed' | tr -d ' '):$(grep -c '^- \[x\] reqs/a.md$' "$RF19" | tr -d ' '):$([ -d "$L191" ] && echo kept || echo removed)" "0:1:1:removed"
 bash "$HERE/run-lock.sh" release --owner "automate-lanes:$PARENT19" --root "$P" >/dev/null 2>&1
+# AF15g the backstop reads the repo profile's `cleanup` (lanes.md §backstop). Live case: lane L4 of run
+# automate-2026-12-17-202218 recorded a SAFE branch leftover under ask (its tip an ancestor of the merged head),
+# the profile then read `cleanup: auto`, and every fleet-closeout pass still reported the lane as the human's.
+# Under ask (the first pass) the marker is written and reported; under auto (the next pass) the backstop
+# re-settles it — the branch deleted, the marker removed — and the lane is checked off and removed.
+PARENT19G=automate-2026-10-12-105000; RF19G="$P/.supervisor/automate/$PARENT19G.md"; LR19G="$T/work/primary-lanes/$PARENT19G"
+printf '# Automate Run: %s\n\n## Status: running\n\n## Run Config\n- parallel: 2\n\n## Queue\n- [ ] reqs/a.md\n\n## Current\n- item: null | status: null\n- wave: 1 | items: reqs/a.md\n\n## Progress\n' "$PARENT19G" > "$RF19G"
+bash "$HERE/run-lock.sh" acquire --owner "automate-lanes:$PARENT19G" --root "$P" >/dev/null 2>&1
+PR19G="https://github.com/o/r/pull/192"
+ae_lane "$RF19G" "$LR19G" 1 ".supervisor/requirements/t/af19g.md" "$PR19G" awaiting_merge; L19G="$ABL"
+LO19G="$L19G/.supervisor/automate/$PARENT19G-L1.closeout-leftover"
+# the PR's head branch: a local branch whose tip is an ancestor of the merged head (a commit the clone holds)
+git -C "$L19G" branch feature/af19g HEAD
+AF19G_OID="$(git -C "$L19G" commit-tree "HEAD^{tree}" -p HEAD -m merged)"; git -C "$L19G" update-ref refs/af19g/merged "$AF19G_OID"
+cat > "$T/af19g-profile.sh" <<'EOF'
+#!/usr/bin/env bash
+[ "$1 $3 $4" = "get cleanup --value" ] && [ -n "${AF19G_CLEANUP:-}" ] && { echo "$AF19G_CLEANUP"; exit 0; }
+exit 2
+EOF
+chmod +x "$T/af19g-profile.sh"
+af19g() { AF19G_CLEANUP="$1" LOOMWRIGHT_LANES_PROFILE="$T/af19g-profile.sh" AF_MERGED="$PR19G" AF_HEADS="$PR19G=feature/af19g@$AF19G_OID" af fleet-closeout "$RF19G"; }
+out="$(af19g ask)"; rc=$?
+printf '%s\n' "$out" | sed 's/^/       | /'
+check "AF15g profile cleanup: ask ⇒ the safe branch is recorded in the marker and reported as the human's, the lane kept" \
+  "$rc:$(awk -F'\t' 'NR == 2 { print $5 ":" $7 }' "$LO19G" 2>/dev/null):$(printf '%s\n' "$out" | grep -c '^fleet-closeout: human — L1 closeout leftover: branch feature/af19g' | tr -d ' '):$([ -d "$L19G" ] && echo kept)" \
+  "0:branch:safe:1:kept"
+out="$(af19g auto)"; rc=$?
+printf '%s\n' "$out" | sed 's/^/       | /'
+check "AF15h profile cleanup: auto ⇒ the backstop re-settles the marker: branch deleted, marker removed, item checked off, lane removed" \
+  "$rc:$(git -C "$L19G" rev-parse -q --verify refs/heads/feature/af19g >/dev/null 2>&1 && echo kept || echo gone):$([ -e "$LO19G" ] && echo set || echo none):$(grep -c '^- \[x\] reqs/a.md$' "$RF19G" | tr -d ' '):$(printf '%s\n' "$out" | grep -c '^fleet-closeout: remove — L1 removed' | tr -d ' ')" \
+  "0:gone:none:1:1"
+bash "$HERE/run-lock.sh" release --owner "automate-lanes:$PARENT19G" --root "$P" >/dev/null 2>&1
 # AF16 metadata mode off: the merged lane finalizes WITHOUT a trail (finalize-empty --no-trail), so
 # fleet-closeout closes it out, checks the item off and removes it (before, the lane stayed paused and
 # the wave could never close in mode off).

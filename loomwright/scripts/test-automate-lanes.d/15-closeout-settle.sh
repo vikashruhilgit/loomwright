@@ -156,4 +156,57 @@ cl_lane unpushed-branch && {
   check "CL5b control: gh reads again ⇒ settle records the unsafe branch in the marker, then the lane is finalized" \
     "$rc:$(cl_rows "$CL_MK" | cut -f5 | paste -sd, -):$(grep -c '^## Status: done' "$CL_LRF" | tr -d ' ')" "0:branch:1"
 }
+# CL6 the repo profile's `cleanup` (automation-profile.sh, through the LOOMWRIGHT_LANES_PROFILE seam) is the
+# default when no --cleanup is given — the coordinator's backstop (fleet-closeout) and the driver's instruction
+# text pass none. Live case: lane L4 of run automate-2026-12-17-202218, profile `cleanup: auto`, kept a safe
+# branch leftover because lane-convert-ready defaulted to ask. Fail toward ask: anything but `auto` is ask.
+cat > "$CL_T/profile.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "profile $*" >> "$CL_PROF_LOG"
+[ "$1 $3 $4" = "get cleanup --value" ] || exit 2
+case "${CL_PROF:-}" in fail) exit 2 ;; '') ;; *) echo "$CL_PROF" ;; esac
+EOF
+chmod +x "$CL_T/profile.sh"; export CL_PROF_LOG="$CL_T/profile.log"; : > "$CL_PROF_LOG"
+cl_prof() { local p="$1"; shift; CL_PROF="$p" LOOMWRIGHT_LANES_PROFILE="$CL_T/profile.sh" cl_run "$@"; }
+cl_branch() { git -C "$CL_ROOT" rev-parse -q --verify "refs/heads/$CL_HEAD_REF" >/dev/null && echo kept || echo gone; }
+cl_lane stale-branch && {
+  : > "$CL_PROF_LOG"
+  out="$(cl_prof auto "$S")"; rc=$?
+  check "CL6 no --cleanup, the profile reads cleanup: auto ⇒ the safe branch is cleaned, no marker, closeout complete" \
+    "$rc:$(cl_branch):$([ -e "$CL_MK" ] && echo set || echo none):$(printf '%s\n' "$out" | grep -c '; closeout complete$' | tr -d ' ')" "0:gone:none:1"
+  check "CL6a … the profile was read from the lane root" "$(grep -c "^profile get $CL_ROOT cleanup --value$" "$CL_PROF_LOG" | tr -d ' ')" 1
+}
+for cl_p in ask fail bogus ''; do
+  cl_lane stale-branch && {
+    out="$(cl_prof "$cl_p" "$S")"; rc=$?
+    check "CL6b no --cleanup, the profile reads '${cl_p:-<nothing>}' ⇒ ask: the safe branch kept and recorded in the marker" \
+      "$rc:$(cl_branch):$(cl_rows "$CL_MK" | cut -f5,7 | tr '\t' ' ')" "0:kept:branch safe"
+  }
+done
+cl_lane stale-branch && {
+  : > "$CL_PROF_LOG"
+  out="$(cl_prof auto "$S" --cleanup ask)"; rc=$?
+  check "CL6c an explicit --cleanup ask beats the profile's auto, and the profile is not read" \
+    "$rc:$(cl_branch):$(cl_rows "$CL_MK" | cut -f5,7 | tr '\t' ' '):$(wc -l < "$CL_PROF_LOG" | tr -d ' ')" "0:kept:branch safe:0"
+}
+# CL7 the L4 shape: the marker was written under ask and the lane then FINALIZED (## Status: done); the profile
+# now reads auto. The backstop's re-run settles the marker again on live state (closeout + closeout-settle under
+# auto), never a metadata-push-only retry, so the safe branch is cleaned and the marker removed; the lane stays done.
+cl_lane stale-branch && {
+  out="$(cl_prof ask "$S")"
+  check "CL7 setup: under ask the marker is written and the lane finalized" \
+    "$([ -e "$CL_MK" ] && echo set):$(grep -c '^## Status: done' "$CL_LRF" | tr -d ' ')" "set:1"
+  out="$(cl_prof auto "$S")"; rc=$?
+  check "CL7b a finalized lane with a marker, profile auto ⇒ closeout re-settled: branch cleaned, marker removed, ## Status still done" \
+    "$rc:$(cl_branch):$([ -e "$CL_MK" ] && echo set || echo none):$(grep -c '^## Status: done' "$CL_LRF" | tr -d ' '):$(printf '%s\n' "$out" | grep -c '; closeout complete$' | tr -d ' ')" "0:gone:none:1:1"
+  out="$(cl_prof auto "$S")"; rc=$?
+  check "CL7c … a further re-run (no marker) is the metadata-push-only retry again, nothing re-settled" \
+    "$rc:$(printf '%s\n' "$out" | grep -c 'already closed out and finalized (## Status: done) — retrying the metadata push only' | tr -d ' ')" "0:1"
+}
+cl_lane stale-branch && {
+  out="$(cl_prof ask "$S")"
+  out="$(cl_prof ask "$S")"; rc=$?
+  check "CL7d a finalized lane with a marker under ask ⇒ unchanged: the metadata-push-only retry, the marker and branch kept" \
+    "$rc:$(cl_branch):$([ -e "$CL_MK" ] && echo set):$(printf '%s\n' "$out" | grep -c 'retrying the metadata push only' | tr -d ' ')" "0:kept:set:1"
+}
 rm -rf "$CL_T"
