@@ -431,5 +431,17 @@ bl_is "BL19 the metadata pull fails (origin unreachable) ⇒ refused, exit 1, no
 # mutation control: a pull failure that is ignored (the refusal arm deleted) stamps the item — the leg above turns red
 b19_mut() { b19_leg_refuse "$1" unreachable; }
 bl_mut_check "pin BL19: the failed-pull refusal deleted" '    _bl_fail backlog-stamp "refused — the ${mode#on } pull failed' __DELETE__ b19_mut "1|1|unchanged"
+# an /automate lane checkout (lane-info exits 0): the stamp is written locally and NOTHING syncs — no pull, no publish
+# (a lane publishes at wave end, as meta-publish skips it); a meta-sync spy logs any call
+printf '#!/usr/bin/env bash\necho "$1" >> "%s/spy.log"\nexit 0\n' "$B19" > "$B19/spy-meta-sync.sh"
+b19_leg_lane() {  # <helpers> — prints rc, the meta-sync calls, the done-count here, any meta-publish line count
+  local w="$B19/l-$RANDOM" rc=0 out
+  b19_world "$w"; rm -f "$B19/spy.log"
+  printf '{"schema_version":1,"run_id":"automate-2026-11-28-000000"}\n' > "$w/work/.supervisor/lane.json"
+  out="$(cd "$w/work" && LOOMWRIGHT_META_SYNC_BIN="$B19/spy-meta-sync.sh" b19_env bash "$1" backlog-stamp rq/01-item done --pr https://github.com/owner/repo/pull/122 --root "$w/work" --confirm 2>&1)" || rc=$?
+  printf '%s|%s|%s|%s' "$rc" "$(paste -sd ',' - < "$B19/spy.log" 2>/dev/null)" "$(grep -c '^## Status: done' "$w/work/.supervisor/requirements/rq/01-item.md")" "$(printf '%s\n' "$out" | grep -c 'meta-publish')"
+}
+bl_is "BL19 an /automate lane checkout ⇒ stamped locally, no meta-sync pull or publish" "$(b19_leg_lane "$H")" "0||1|0"
+bl_mut_check "pin BL19: the lane skip in _bl_meta_pull deleted" '  if bash "$here/automate-lanes.sh" lane-info --root "$root" >/dev/null 2>&1; then return 0; fi' __DELETE__ b19_leg_lane "0||1|0"
 [ -n "${B19_KEEP:-}" ] || rm -rf "$B19"
 rm -rf "$BL"
