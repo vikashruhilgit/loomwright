@@ -11,6 +11,8 @@
 #   LC4 current ⇒ the ready_for_release park as before, with its catch-up line;
 #   LC5 after the fix round, red again ⇒ parked escalated (other), the verdict on the park line; the round's FAIL
 #       answer ⇒ the same park; unknown ⇒ escalated at once (fail CLOSED).
+#   LC8 (loomwright#1229) a base commit lands between the catch-up and the base re-pass merge ⇒ the merge takes it
+#       unchecked, and the GATE's catch-up after the re-pass drain reads red on that head ⇒ a fix round, never READY.
 # Sourced by the runner; run directly it re-enters the runner for this part alone.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   exec "${BASH:-bash}" "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/test-automate-next-step.sh" --part 26-lane-catchup
@@ -243,3 +245,50 @@ leg_lc_repass_after_round() {
 LEG_MSG=""
 if leg_lc_repass_after_round; then ok "LC7: RECONCILE's base re-pass re-check reads red or conflict after a fix round already ran in this pick ⇒ parked escalated (other) '(after one lane catch-up fix round)': nothing merged or pushed, no second round, no base re-pass spawn"
 else no "LC7: $LEG_MSG"; fi
+# LC8 (loomwright#1229): the catch-up verdict goes stale before the base re-pass merge. The GATE's catch-up reads
+# `behind` against origin/main at M (clean, green); a base commit X lands right after it, taking the same next id
+# AL-661 the lane added; the driver's merge then re-fetches and merges X, which no catch-up checked. What the lane
+# does: the drain's next round reports READY on the merged head, and the GATE's catch-up runs again on that head
+# BEFORE any park — it reads red (the duplicate id) and the lane keeps working (the fix-round spawn). So the stale
+# window costs one fix round, never a READY park on unchecked code. The seam is the REAL lane-catchup, wrapped to
+# push X to origin once, right after its first verdict.
+leg_lc_stale_verdict() {
+  local it=.supervisor/requirements/automate-followups/39a-sweep-and-janitor.md m x rd
+  lc_setup behind || return 1
+  mkdir -p "$CASE_ROOT/${it%/*}" && printf '# 39a sweep\n\n## Acceptance Criteria\n- [ ] the sweep runs\n' > "$CASE_ROOT/$it"
+  ( cd "${CASE_ROOT:?}" || exit 1; export HOME="$CASE_HOME" && eval "export $GIT_ENV" \
+      && sed 's/^AL-659 a$/AL-659 a\
+AL-661 lane/' inventory.md > i.t && mv i.t inventory.md && git commit -qam A2 ) >/dev/null 2>&1 || { LEG_MSG="git setup (A2)"; return 1; }
+  LC_A="$(git -C "$CASE_ROOT" rev-parse HEAD)"
+  m="$(git --git-dir="$CASE_DIR/origin.git" rev-parse main)"
+  cat > "$CASE_DIR/catchup-then-x.sh" <<SH
+#!/usr/bin/env bash
+bash "$HERE/automate-lanes.sh" lane-catchup "\$@"
+[ -e "$CASE_DIR/x.pushed" ] && exit 0
+: > "$CASE_DIR/x.pushed"
+( export HOME="$CASE_HOME"; eval "export $GIT_ENV"; git clone -q -b main "$CASE_DIR/origin.git" "$CASE_DIR/x" && cd "$CASE_DIR/x" \\
+    && sed 's/^AL-660 b\$/AL-660 b\\
+AL-661 main/' inventory.md > i.t && mv i.t inventory.md && git commit -qam X && git push -q origin HEAD:main ) >"$CASE_DIR/x.err" 2>&1
+exit 0
+SH
+  printf 'NEXT_STEP_CATCHUP_CMD=bash %s\n' "$CASE_DIR/catchup-then-x.sh" > "$CASE_DIR/seams.lc"
+  lc_call --non-interactive --result "$LC_READY"
+  x="$(git --git-dir="$CASE_DIR/origin.git" rev-parse main)"
+  printf '%s' "$NC_OUT" | jq -e '.do == "spawn" and .what == "base re-pass"' >/dev/null 2>&1 \
+    || { LEG_MSG="want the base re-pass spawn: exit $NC_RC '${NC_OUT:0:300}' ${NC_ERR:0:200} $(grep -E 'catch-up|base re-pass|parked' "$CASE_RF" | tr '\n' ';')"; return 1; }
+  # the window is real: the catch-up checked M, the driver merged X (an unchecked base commit) into the branch
+  [ "$x" != "$m" ] && [ "$(git -C "$CASE_ROOT" rev-parse HEAD^2)" = "$x" ] \
+    && grep -qE "^- [0-9TZ:-]+ lane catch-up: behind — 1 commit\(s\) behind origin/main \(${m:0:12}\); the merge is clean; cheap checks green" "$CASE_RF" \
+    && grep -qE "^- [0-9TZ:-]+ base re-pass \(lane catch-up\): .* merged origin/main \($x\) as " "$CASE_RF" \
+    || { LEG_MSG="x.err: $(cat "$CASE_DIR/x.err" 2>/dev/null | tr "\n" ";") the stale window did not reproduce (M ${m:0:12}, X ${x:0:12}, HEAD^2 $(git -C "$CASE_ROOT" rev-parse --short=12 HEAD^2)): $(grep -E 'catch-up|base re-pass' "$CASE_RF" | tr '\n' ';')"; return 1; }
+  # the drain's next round reports READY on the merged head: the GATE's catch-up reads it again before any park
+  rd="$(jq -cn --arg pr "$LC_PR" '{review_heal_result: ("REVIEW_HEAL_RESULT:\n  schema_version: 2\n  decision: READY\n  iterations: 1\n  issues_fixed: 0\n  remaining_issues: 0\n  pr_url: \"" + $pr + "\"\n  notified: true\n  rounds: 1\n  max_rounds: 5\n  fix_cycles: 0\n  repeat_check_failure: false\n  unresolved_bot_feedback: false\n  termination_reason: converged\n  rules_gate: none"), head_sha: "028cbed6b8e3588f93731d6b862f0bc334de1d96", ready_sha: "028cbed6b8e3588f93731d6b862f0bc334de1d96"}')"
+  lc_call --non-interactive --result "$rd"
+  lc_is_fix_spawn || { LEG_MSG="want the lane catch-up fix spawn after the re-pass drain: exit $NC_RC '${NC_OUT:0:300}' ${NC_ERR:0:200} $(sed -n '/^## Current/,$p' "$CASE_RF" | tail -n 8 | tr '\n' ';')"; return 1; }
+  printf '%s' "$NC_OUT" | jq -e '.verdict_untrusted | test("FAIL AL-661: duplicate id")' >/dev/null 2>&1 \
+    && grep -qE "^- [0-9TZ:-]+ lane catch-up: red — HEAD: scripts/check-ids.sh — FAIL AL-661: duplicate id" "$CASE_RF" && lc_no_ready_park \
+    || { LEG_MSG="want the red re-check on the merged head, no READY park: ${NC_OUT:0:200} $(grep -E 'catch-up|parked' "$CASE_RF" | tr '\n' ';')"; return 1; }
+}
+LEG_MSG=""
+if leg_lc_stale_verdict; then ok "LC8 (#1229): a base commit lands between the catch-up (behind, at M) and the base re-pass merge (X, the same next id) ⇒ the driver merges the unchecked X, and the GATE's catch-up after the re-pass drain reads red on that head ⇒ the fix-round spawn, never a READY park"
+else no "LC8 (#1229): $LEG_MSG"; fi
