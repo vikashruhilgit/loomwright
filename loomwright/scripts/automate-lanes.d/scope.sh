@@ -653,9 +653,9 @@ _lanes_sg_wait_text() {
 # it names the hand-written ones and says a conflict there stops the wave build until the coordinator integrates it
 # from its conflict pack (or asks the owner AUT-CONFLICT when it cannot; wave-build step 6) (an unreadable set is
 # never called generated-only — what cannot be compared might be anything — though its known generated files are
-# still named as regenerated).
+# still named as regenerated). Per-PR mode (`- wave_mode: off`) has no wave build: wave-mode.sh _lanes_sg_perpr_note.
 _lanes_sg_parallel_note() {
-  local f gen="" hand="" lb="${1:-Continue in parallel}"
+  local f gen="" hand="" lb="${1:-Continue in parallel}"; if _lanes_sg_perpr; then _lanes_sg_perpr_note "$lb"; return 0; fi
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     if _lanes_gen_of "$LN_PRIMARY" "$f" >/dev/null 2>&1; then gen="${gen:+$gen, }$f"; else hand="${hand:+$hand, }$f"; fi
@@ -685,14 +685,14 @@ _lanes_sg_question() {
       [ -z "${SG_REQ_LINE:-}" ] || q="$q — ${SG_REQ_LINE#unreadable — }"; q="$q); continue is refused until it reads."
     fi
     case "$SG_KIND" in
-      overlap) q="$q It also shares $SG_FILES with $SG_LANES in this wave (Continue anyway also continues in parallel). $(_lanes_sg_parallel_note 'Continue anyway')"; cg="$cg AUT-OVERLAP" ;;
-      unreadable) q="$q Its file set cannot be compared with the rest of its wave: $SG_UNREAD (Continue anyway also continues in parallel). $(_lanes_sg_parallel_note 'Continue anyway')"; cg="$cg AUT-OVERLAP" ;;
+      overlap) q="$q It also shares $SG_FILES with $SG_LANES $(_lanes_sg_where) (Continue anyway also continues in parallel). $(_lanes_sg_parallel_note 'Continue anyway')"; cg="$cg AUT-OVERLAP" ;;
+      unreadable) q="$q Its file set cannot be compared with $(_lanes_sg_others): $SG_UNREAD (Continue anyway also continues in parallel). $(_lanes_sg_parallel_note 'Continue anyway')"; cg="$cg AUT-OVERLAP" ;;
     esac
     if [ -n "$SG_WIDEN" ]; then
       q="$q It also plans files outside its Touches: $SG_WIDEN (Continue anyway accepts them)."
       case "$cg" in *AUT-OVERLAP*) ;; *) cg="$cg LP-SCOPE" ;; esac
     fi
-    q="$q Revise the plan on the current requirement, continue anyway, or defer to the next wave?"
+    q="$q Revise the plan on the current requirement, continue anyway, or $(_lanes_sg_defer_words)?"
     SQ_MAP="Revise${tab}revise${tab}-${tab}AUT-DRIFT
 Continue anyway${tab}continue${tab}-${tab}$cg
 Defer${tab}defer${tab}-${tab}AUT-DRIFT"
@@ -708,16 +708,16 @@ Revise plan${tab}revise${tab}-${tab}$hdr
 Stop${tab}drop${tab}-${tab}$hdr"
   else
     hdr=AUT-OVERLAP
-    if [ "$SG_KIND" = overlap ]; then q="$LN_LANE ($item) shares $SG_FILES with $SG_LANES in this wave."
-    else q="$LN_LANE ($item) cannot be compared with the rest of its wave: $SG_UNREAD${SG_FILES:+; it shares $SG_FILES with $SG_LANES}."; fi
+    if [ "$SG_KIND" = overlap ]; then q="$LN_LANE ($item) shares $SG_FILES with $SG_LANES $(_lanes_sg_where)."
+    else q="$LN_LANE ($item) cannot be compared with $(_lanes_sg_others): $SG_UNREAD${SG_FILES:+; it shares $SG_FILES with $SG_LANES}."; fi
     q="$q $(_lanes_sg_parallel_note)"
     [ -z "$SG_WIDEN" ] || q="$q It also plans files outside its Touches: $SG_WIDEN (Continue in parallel or Serialize accepts them)."
     case "$SG_LANES" in
       L[0-9]|L[0-9][0-9])
-        q="$q Serialize after $SG_LANES (wait for its PR, then take its head first), continue in parallel, defer to the next wave, or revise the plan to keep off the shared files?"
+        q="$q Serialize after $SG_LANES (wait for its PR, then take its head first), continue in parallel, $(_lanes_sg_defer_words), or revise the plan to keep off the shared files?"
         SQ_MAP="Serialize${tab}serialize${tab}$SG_LANES${tab}$hdr
 " ;;
-      *) q="$q Continue in parallel, defer to the next wave, or revise the plan?" ;;
+      *) q="$q Continue in parallel, $(_lanes_sg_defer_words), or revise the plan?" ;;
     esac
     SQ_MAP="${SQ_MAP}Continue in parallel${tab}continue${tab}-${tab}$hdr
 Defer to next wave${tab}defer${tab}-${tab}$hdr

@@ -1220,6 +1220,7 @@ launchpad
 finalize:
 phase 4.5 iter
 run started
+started run
 run created
 run-lock acquired
 meta-entry
@@ -3017,6 +3018,11 @@ ns_push_retry_denied() {
 # report goes through drain-result and GATE as any re-drain, so the item re-parks awaiting_merge only when CI
 # and review pass again at that head. A refused push re-parks escalated push_failed (RECONCILE's push retry
 # then finishes it). It never merges the PR, never force-pushes, never asks.
+# The merge takes origin/<base> as it reads at merge time, not the tip the catch-up checked: a base commit landing in
+# between is merged unchecked. That is safe by construction (loomwright#1229, pinned by test LC8 in
+# test-automate-next-step.d/26-lane-catchup.sh): the merged head goes through the drain's next round and then the
+# GATE's catch-up again (ns_after_validation) before any park, so a clash it brings costs one fix round, never a
+# READY park on unchecked code.
 # ------------------------------------------------------------------------------------------------
 ns_base_repass_due() {
   local br hl pv h base o r cmp behind

@@ -30,7 +30,7 @@ A requirement's first `## Status:` line is not updated when its work merges: clo
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `--json` | off | Print the board document: `schema_version`, `github`, `right_size`, `item_count`, `totals`, `state_filter`, `items[]` (`item`, `path`, `folder`, `state`, `evidence`, `run`, `lane`, `pr`, `pr_state`, `right_size`, `via`, `conflict`, `candidates`), `stale_runs[]`. |
+| `--json` | off | Print the board document: `schema_version`, `github`, `right_size`, `item_count`, `totals`, `undecided_drafts` (dismissed drafts not yet kept or dropped), `state_filter`, `items[]` (`item`, `path`, `folder`, `state`, `evidence`, `run`, `lane`, `pr`, `pr_state`, `right_size`, `via`, `conflict`, `candidates`), `stale_runs[]`. |
 | `--state <s>` | all | Filter rows to one state from the closed set. An unknown state is a usage error that lists the valid ones. |
 | `--unknown` | off | List every `unknown` and `brief_shipped` item with its reason and a suggested fix: add `## Status: pending`, stamp done with the PR that shipped it, or mark it abandoned. It only suggests. |
 | `--verify [<item>...]` | off | The owner flow below. With no items it covers every `brief_shipped`, `unknown` and `conflict` item. Named items are added to that set. |
