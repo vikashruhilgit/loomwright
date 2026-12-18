@@ -7,8 +7,9 @@
 # `setup-providers.sh` stays the check-only probe; this is the one writer.
 #
 # WHAT IT WRITES — and the whole list is two files:
-#   <repo>/.supervisor/config.json   key `.routing` ONLY        (apply --seat / --on-unavailable,
-#                                                               revoke --seat, remove)
+#   <repo>/.supervisor/config.json   key `.routing` ONLY        (apply --seat / --seats /
+#                                                               --on-unavailable, revoke --seat /
+#                                                               --seats, remove)
 #   ~/.claude/loomwright/egress.json keys `.repos.<slug>.providers` (apply --grant, revoke --grant,
 #                                    remove) and `.repos.<slug>.write_grants` (apply --grant-write,
 #                                    revoke --grant / --grant-write, remove) ONLY
@@ -97,9 +98,10 @@
 #
 # USAGE
 #   setup-routing.sh status [--json] [--repo <dir>]
-#   setup-routing.sh apply [--seat <id>=<p>[:<m>]]... [--grant <p>]... [--grant-write <write-seat>=<p>]...
+#   setup-routing.sh apply [--seat <id>=<p>[:<m>]]... [--seats <id>=<p>[:<m>],...] [--grant <p>]...
+#                          [--grant-write <write-seat>=<p>]...
 #                          [--on-unavailable <v>] [--repo <dir>]
-#   setup-routing.sh revoke [--seat <id>]... [--grant <p>]... [--grant-write <write-seat>=<p>]... [--repo <dir>]
+#   setup-routing.sh revoke [--seat <id>]... [--seats <id>,...] [--grant <p>]... [--grant-write <write-seat>=<p>]... [--repo <dir>]
 #   setup-routing.sh remove [--repo <dir>]
 #     --repo <dir>   repository whose .supervisor/config.json (and slug) is used (default: the git
 #                    top-level of the current directory, else the current directory)
@@ -122,7 +124,7 @@ TAB=$'\t'
 
 usage_die() {
   printf '%s: usage error: %s\n' "$ME" "$1" >&2
-  printf '%s: usage: setup-routing.sh status [--json] | apply [--seat <id>=<p>[:<m>]]... [--grant <p>]... [--grant-write <write-seat>=<p>]... [--on-unavailable <v>] | revoke [--seat <id>]... [--grant <p>]... [--grant-write <write-seat>=<p>]... | remove [--repo <dir>]\n' "$ME" >&2
+  printf '%s: usage: setup-routing.sh status [--json] | apply [--seat <id>=<p>[:<m>]]... [--seats <id>=<p>[:<m>],...] [--grant <p>]... [--grant-write <write-seat>=<p>]... [--on-unavailable <v>] | revoke [--seat <id>]... [--seats <id>,...] [--grant <p>]... [--grant-write <write-seat>=<p>]... | remove [--repo <dir>]\n' "$ME" >&2
   exit 2
 }
 
@@ -155,6 +157,22 @@ while [ $# -gt 0 ]; do
       # values in validation: a malformed value is a REFUSED headline (exit 0, nothing written), so a
       # host passing one owner-chosen value gets a refusal, not a usage error.
       SEAT_ARGS="${SEAT_ARGS}${2}${NL}"
+      shift 2 ;;
+    --seats)
+      # Several --seat values in one word, comma separated, so a host saving many seats runs ONE apply
+      # (and so one provider check) instead of one per seat. Each item is checked exactly as a --seat
+      # value. An empty item (a leading, trailing or doubled comma) becomes the value `,`, which every
+      # shape check REFUSES (invalid_route for apply, unknown_seat for revoke): never silently skipped.
+      case "$SUBCMD" in apply|revoke) ;; *) usage_die "--seats is only valid for apply and revoke" ;; esac
+      [ $# -ge 2 ] || usage_die "--seats needs a value"
+      case "$2" in *"$NL"*) usage_die "--seats value contains a newline" ;; esac
+      [ -n "$2" ] || usage_die "--seats needs a value"
+      _rest="$2,"
+      while [ -n "$_rest" ]; do
+        _item="${_rest%%,*}"; _rest="${_rest#*,}"
+        [ -n "$_item" ] || _item=","
+        SEAT_ARGS="${SEAT_ARGS}${_item}${NL}"
+      done
       shift 2 ;;
     --json)
       [ "$SUBCMD" = status ] || usage_die "--json is only valid for status"

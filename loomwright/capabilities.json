@@ -100,6 +100,23 @@
     {
       "args": [
         "apply",
+        "--seats",
+        "<routes>"
+      ],
+      "effect": "outward",
+      "manual_only": true,
+      "name": "routing.set-seats",
+      "needs_input": [
+        "routes"
+      ],
+      "never_from_host": false,
+      "refuses": "refuses a list holding an empty item or any route not <seat>=<provider>[:<model>], an unknown seat, a bad provider or model name, a provider the check does not grade usable for that seat and a write seat in a repo that refuses routed edits; one bad item refuses the whole list (one REFUSED line, exit 0, nothing written); routes every listed seat in one write and runs setup-providers.sh check at most once for the whole list when it names a non-Claude provider, which sends one fixed prompt (no repo content) to each installed provider CLI",
+      "report": null,
+      "script": "scripts/setup-routing.sh"
+    },
+    {
+      "args": [
+        "apply",
         "--on-unavailable",
         "<mode>"
       ],
@@ -162,6 +179,23 @@
       ],
       "never_from_host": false,
       "refuses": "refuses an unknown seat and an unparseable or symlinked repo config (one REFUSED or ABORTED line, exit 0, nothing written); a seat with no route is a no-op",
+      "report": null,
+      "script": "scripts/setup-routing.sh"
+    },
+    {
+      "args": [
+        "revoke",
+        "--seats",
+        "<seats>"
+      ],
+      "effect": "local-write",
+      "manual_only": true,
+      "name": "routing.unset-seats",
+      "needs_input": [
+        "seats"
+      ],
+      "never_from_host": false,
+      "refuses": "refuses a list holding an empty item or an unknown seat, and an unparseable or symlinked repo config; one bad item refuses the whole list (one REFUSED or ABORTED line, exit 0, nothing written); a listed seat with no route is skipped; calls no provider",
       "report": null,
       "script": "scripts/setup-routing.sh"
     },
