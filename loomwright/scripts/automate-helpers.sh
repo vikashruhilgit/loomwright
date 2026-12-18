@@ -1558,6 +1558,7 @@ main() {
     config-orig)     config_orig "$@" ;;
     runfile-write)   runfile_write "$@" ;;
     progress-append) progress_append "$@" ;;
+    progress-tidy-home) progress_tidy_home "$@" ;;
     queue-checkoff)  queue_checkoff "$@" ;;
     current-set)     current_set "$@" ;;
     current-rebuild) current_rebuild "$@" ;;

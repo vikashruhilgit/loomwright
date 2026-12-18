@@ -412,6 +412,32 @@ out="$(bm_trail done)"
 case "$out" in "trail-pr: meta-pushed $BMB"*) ok "(bm-d) the next push succeeds ($out)" ;; *) no "(bm-d) retry: '$out'" ;; esac
 [ ! -f "$MK" ] && [ -z "$(bash "$H" meta-push-failed "$P/$RF_REL0")" ] && ok "(bm-d) a successful push removes the marker" || no "(bm-d) marker survived a successful push"
 
+# (bm-d2) the 2026-12-18 L1 case: a ## Progress line an OLDER release wrote — the merge watcher's closeout
+# leftover line naming its marker by the absolute $HOME path — made the REAL meta-sync scrub refuse the lane's
+# own run file (home_path), so its meta-push and fleet close-out stalled. trail-pr now writes that home prefix
+# `~/` (progress-tidy-home) before it pushes: the push lands, nothing on the branch holds /Users/x/, and the
+# scrub is unchanged (another user's /Users/someone/ line still fails — (bm-d) above).
+new_fixture 194; bm_switch; set_pr "$PRURL" OPEN
+BMD2_LINE="- 2026-12-18T08:52:11Z merge-watch: closeout leftover for $PRURL: branch — skipped — local tip 4e17ef2c3dc3 != merged head 629119bf07d8 (feature/x kept) [safe] would run: git branch -D feature/x; marker written — /Users/x/studio-work/lw-lanes/$RUN_ID/L1/.supervisor/automate/$RUN_ID.closeout-leftover"
+printf '%s\n' "$BMD2_LINE" >> "$P/$RF_REL0"
+[ "$(awk '/^## /{ s = ($0 == "## Progress") } s' "$P/$RF_REL0" | grep -cF '/Users/x/studio-work/' | tr -d ' ')" = 1 ] \
+  && ok "(bm-d2) precondition: the /Users/x/ line sits under ## Progress" || no "(bm-d2) precondition: line not under ## Progress"
+out="$(cd "$P" && LOOMWRIGHT_TIDY_HOME=/Users/x/ bash "$H" trail-pr "$RF_REL0" --reason done)"; rc=$?
+[ "$rc" -eq 0 ] && case "$out" in "trail-pr: meta-pushed $BMB"*) true ;; *) false ;; esac \
+  && ok "(bm-d2) the Loomwright-written home-path line no longer blocks the push ('$out')" || no "(bm-d2) trail-pr: '$out' rc=$rc"
+grep -qF -- "marker written — ~/studio-work/lw-lanes/$RUN_ID/L1/" "$P/$RF_REL0" && ! grep -qF '/Users/x/' "$P/$RF_REL0" \
+  && ok "(bm-d2) the local line now reads ~/…, every other byte of it kept" || no "(bm-d2) local line: $(grep -F 'closeout leftover for' "$P/$RF_REL0")"
+! grep -qF '/Users/x/' < <(bm_show "$RF_REL0") && grep -qF 'marker written — ~/studio-work/' < <(bm_show "$RF_REL0") \
+  && ok "(bm-d2) the branch copy carries ~/…, no /Users/x/" || no "(bm-d2) branch copy: $(bm_show "$RF_REL0" | grep -F 'closeout leftover for')"
+[ ! -f "$P/.supervisor/automate/$RUN_ID.meta-push-failed" ] && ok "(bm-d2) no meta-push-failed marker" || no "(bm-d2) marker written"
+# Mutation control: with the tidy reading a DIFFERENT home (so it rewrites nothing) the same line is refused
+# by the unchanged scrub — the assertion above is load-bearing, and the scrub was not loosened.
+new_fixture 199; bm_switch; set_pr "$PRURL" OPEN
+printf '%s\n' "$BMD2_LINE" >> "$P/$RF_REL0"
+out="$(cd "$P" && LOOMWRIGHT_TIDY_HOME=/Users/not-x bash "$H" trail-pr "$RF_REL0" --reason done)"
+case "$out" in "trail-pr: meta-push FAILED — scrub $RF_REL0: home_path"|"trail-pr: meta-push FAILED — scrub $RF_REL0: home_path; "*) true ;; *) false ;; esac \
+  && ok "(bm-d2) mutation control: without the tidy the scrub still refuses it ('$out')" || no "(bm-d2) mutation control: '$out'"
+
 # (bm-e) mode unknown ⇒ loud failure, nothing pushed.
 new_fixture 85; bm_switch
 awk '{print} index($0, "# loomwright-meta-branch: ") == 1 {print "# loomwright-meta-branch: other"}' "$P/.gitignore" > "$P/g" && mv "$P/g" "$P/.gitignore"

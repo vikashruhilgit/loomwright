@@ -169,6 +169,41 @@ fi
 rm -rf "$B8B"
 
 # =============================================================================
+echo "== B8h. ## Progress names the running user's home ~/, never /Users/<name>/ (meta-sync home_path scrub) =="
+# The 2026-12-18 L1 case: a merge-watch line naming its marker by the absolute home path made meta-sync's
+# home_path scrub refuse the lane's own run file. Every run-file write now writes the user's $HOME prefix `~/`
+# inside ## Progress only; another user's home path is left for the (unchanged) scrub to refuse.
+HB="$(mktemp -d "${TMPDIR:-/tmp}/ah-home.XXXXXX")"; FHM="$HB/home/x"; mkdir -p "$FHM" "$HB/r/.supervisor/automate"
+HRF="$HB/r/.supervisor/automate/run-h.md"
+printf '# Automate Run: run-h\n## Status: running\n## Queue\n- [ ] a.md\n## Progress\n- t0 old %s/studio/m.closeout-leftover and /Users/other/z/\n## Notes\n- keep %s/n\n' "$FHM" "$FHM" > "$HRF"
+LOOMWRIGHT_TIDY_HOME="$FHM" bash "$H" progress-append "$HRF" "t1 marker written — $FHM/a/b.closeout-leftover; again $FHM/c" >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 0 ] && grep -qxF -- "- t1 marker written — ~/a/b.closeout-leftover; again ~/c" "$HRF" \
+  && ok "progress-append: the new line's every \$HOME/ prefix is written ~/" || no "progress-append home tidy (rc=$rc):\n$(cat "$HRF")"
+grep -qxF -- "- t0 old ~/studio/m.closeout-leftover and /Users/other/z/" "$HRF" \
+  && ok "progress-append: an older Progress line is repaired on the next write; another user's /Users/other/ kept" || no "older line:\n$(cat "$HRF")"
+grep -qxF -- "- keep $FHM/n" "$HRF" && ok "progress-append: a home path outside ## Progress is left byte-for-byte" || no "outside Progress changed:\n$(cat "$HRF")"
+# progress-tidy-home: explicit form; the physical spelling (a symlinked home) is tidied too; a no-op writes nothing
+ln -s "$FHM" "$HB/link-home"
+printf '# Automate Run: run-h\n## Progress\n- t0 %s/p and %s/q\n- t1 plain\n' "$HB/link-home" "$(cd "$FHM" && pwd -P)" > "$HRF"
+out="$(LOOMWRIGHT_TIDY_HOME="$HB/link-home" bash "$H" progress-tidy-home "$HRF")"
+[ "$out" = "progress-tidy-home: tidied 1 line(s)" ] && grep -qxF -- "- t0 ~/p and ~/q" "$HRF" && grep -qxF -- "- t1 plain" "$HRF" \
+  && ok "progress-tidy-home: literal and physical home spellings both written ~/ ($out)" || no "progress-tidy-home: '$out'\n$(cat "$HRF")"
+cp "$HRF" "$HB/before"; touch -t 202001010000 "$HRF"; m0="$(ls -l "$HRF")"
+out="$(LOOMWRIGHT_TIDY_HOME="$HB/link-home" bash "$H" progress-tidy-home "$HRF")"
+[ "$out" = "progress-tidy-home: unchanged" ] && cmp -s "$HB/before" "$HRF" && [ "$(ls -l "$HRF")" = "$m0" ] \
+  && ok "progress-tidy-home: nothing to change ⇒ the file is not written at all" || no "no-op tidy: '$out'"
+printf 'not a run file %s/x\n' "$FHM" > "$HB/plain.md"
+LOOMWRIGHT_TIDY_HOME="$FHM" bash "$H" progress-tidy-home "$HB/plain.md" >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 1 ] && grep -qF "$FHM/x" "$HB/plain.md" && ok "progress-tidy-home: a non-run file is refused, unchanged" || no "non-run file: rc=$rc"
+for bad in "" "/" "relative/home" "/home" "/Users" "/home/"; do
+  printf '# Automate Run: run-h\n## Progress\n- t0 /x/y /home/other/x/ /Users/other/x/\n' > "$HRF"; cp "$HRF" "$HB/before"
+  out="$(LOOMWRIGHT_TIDY_HOME="$bad" HOME="$bad" bash "$H" progress-tidy-home "$HRF")"
+  [ "$out" = "progress-tidy-home: unchanged" ] && cmp -s "$HB/before" "$HRF" \
+    && ok "progress-tidy-home: HOME='$bad' rewrites nothing" || no "HOME='$bad': '$out'\n$(cat "$HRF")"
+done
+rm -rf "$HB"
+
+# =============================================================================
 echo "== B9. fail-CLOSED run-file writes (SKILL §3 \"Validate before rename\") =="
 # 2026-10-01 incident (loomwright-studio automate-2026-09-30-211858): BSD awk
 # rejected a newline inside an `awk -v cur=…` value, exited non-zero and printed

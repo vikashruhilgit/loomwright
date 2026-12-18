@@ -151,7 +151,9 @@ _lanes_fc_finalize() {
 #                  `human — <lane> meta-push-failed: <reason>`, EXCEPT a scrub refusal that no longer hits
 #                  (_fc_mpf_clean: the marker's reason is `scrub <path>: <rule>` and the read-only `meta-sync.sh
 #                  scrub` over every path its `meta_sync: scrub` lines name now prints `clean`, e.g. after a
-#                  scrub fix such as FORGE_PLACEHOLDER_SLUGS) ⇒ no live lane process or merge watcher (else
+#                  scrub fix such as FORGE_PLACEHOLDER_SLUGS, or — for a `home_path` refusal of the lane's own
+#                  run file on an idle lane — after `progress-tidy-home` rewrote its older ## Progress lines'
+#                  $HOME prefix `~/`) ⇒ no live lane process or merge watcher (else
 #                  `waiting — …`), then the backstop `lane-convert-ready <lane_dir>` retries the push once:
 #                  the marker gone (trail-pr removes it on a landed push) ⇒ `retry — <lane> meta-push retried
 #                  (the scrub now reads <n> path(s) clean): lane-convert-ready (exit <rc>) — <detail>` and the
@@ -283,9 +285,19 @@ lanes_fleet_closeout() {
     # and the merge watcher read, so a safe leftover is cleaned here too under `cleanup: auto`.
     cl="$(_lanes_profile_cleanup "$path")"
     if [ -f "$mk" ]; then
-      if ! _fc_mpf_clean; then _fc "human — $lane meta-push-failed: $(head -1 "$mk" 2>/dev/null | cut -c1-200)"; continue; fi
-      # the scrub that refused this push reads clean now: the sanctioned backstop retries it (never a hand step)
       pid="$(_lt_get "$table" "$lane" 5)"; st="$(_lt_get "$table" "$lane" 6)"
+      if ! _fc_mpf_clean; then
+        # A home_path refusal of the lane's own run file may be a ## Progress line an older release wrote
+        # with the absolute $HOME path. progress-tidy-home rewrites exactly those lines `~/` (the scrub
+        # itself is unchanged); only on an idle lane — no live lane process, no merge watcher — so it never
+        # races a writer. Then the same fail-closed re-scan decides.
+        if grep -qxF "meta_sync: scrub .supervisor/automate/$run.md: home_path" "$mk" 2>/dev/null \
+          && ! lanes_proc_alive "$pid" "$st" "$path" && [ -z "$(_lanes_live_watchers "$path" | head -1)" ]; then
+          bash "$HELPERS" progress-tidy-home "$lrf" >/dev/null 2>&1 </dev/null || true
+        fi
+        if ! _fc_mpf_clean; then _fc "human — $lane meta-push-failed: $(head -1 "$mk" 2>/dev/null | cut -c1-200)"; continue; fi
+      fi
+      # the scrub that refused this push reads clean now: the sanctioned backstop retries it (never a hand step)
       if lanes_proc_alive "$pid" "$st" "$path"; then _fc "waiting — $lane live lane process (pid $pid)"; continue; fi
       w="$(_lanes_live_watchers "$path" | head -1)"
       if [ -n "$w" ]; then _fc "waiting — $lane live merge watcher (pid ${w%%"$tab"*})"; continue; fi
