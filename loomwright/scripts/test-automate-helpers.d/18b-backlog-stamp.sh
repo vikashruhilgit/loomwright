@@ -389,5 +389,24 @@ b19_leg_b() {  # <helpers> — meta still pending: the stamp publishes; prints t
 }
 bl_is "BL19 branch mode, meta pending: the stamp publishes the item to loomwright-meta and the next meta-entry pulls clean" \
   "$(b19_leg_b "$H")" "1|1|meta-entry: pulled loomwright-meta"
+b19_leg_refuse() {  # <helpers> <unknown|unreachable> — prints rc, the refusal line count, unchanged-or-written
+  local w="$B19/r-$RANDOM" rc=0 out f before
+  b19_world "$w"; f="$w/work/.supervisor/requirements/rq/01-item.md"; before="$(cksum < "$f")"
+  case "$2" in
+    unknown) awk '{print} index($0, "# loomwright-meta-branch: ") == 1 {print "# loomwright-meta-branch: other"}' "$w/work/.gitignore" > "$w/g" && mv "$w/g" "$w/work/.gitignore" ;;
+    unreachable) git -C "$w/work" remote set-url origin "$w/no-such-origin.git" ;;
+  esac
+  out="$(cd "$w/work" && b19_env bash "$1" backlog-stamp rq/01-item done --pr https://github.com/owner/repo/pull/121 --root "$w/work" --confirm 2>&1)" || rc=$?
+  case "$2" in
+    unknown) n="$(printf '%s\n' "$out" | grep -c 'refused — branch mode unknown (.*); nothing written')" ;;
+    unreachable) n="$(printf '%s\n' "$out" | grep -c 'refused — the loomwright-meta pull failed (.*); nothing written')" ;;
+  esac
+  printf '%s|%s|%s' "$rc" "$n" "$([ "$(cksum < "$f")" = "$before" ] && echo unchanged || echo written)"
+}
+bl_is "BL19 branch mode unknown (two mode lines) ⇒ refused, exit 1, nothing written" "$(b19_leg_refuse "$H" unknown)" "1|1|unchanged"
+bl_is "BL19 the metadata pull fails (origin unreachable) ⇒ refused, exit 1, nothing written" "$(b19_leg_refuse "$H" unreachable)" "1|1|unchanged"
+# mutation control: a pull failure that is ignored (the refusal arm deleted) stamps the item — the leg above turns red
+b19_mut() { b19_leg_refuse "$1" unreachable; }
+bl_mut_check "pin BL19: the failed-pull refusal deleted" '    _bl_fail backlog-stamp "refused — the ${mode#on } pull failed' __DELETE__ b19_mut "1|1|unchanged"
 [ -n "${B19_KEEP:-}" ] || rm -rf "$B19"
 rm -rf "$BL"
