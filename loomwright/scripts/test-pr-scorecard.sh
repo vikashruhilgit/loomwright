@@ -90,7 +90,9 @@ URL70='https://github.com/acme/widgets/pull/70'
 MARKER='<!-- loomwright:pr-scorecard -->'
 LABEL='Loomwright PR scorecard — internal, advisory, not a merge decision'
 VERIFY='unavailable (no PR-attributable verify source)'
-HOSTILE_PATH='src/auth/a`b-->c](d)![e](f).txt'
+# The characters that break each target format: `"` and `\` (JSON built as text), `|` (a table
+# cell), `&` (an entity) next to the Markdown/HTML link, image, comment and code-span openers.
+HOSTILE_PATH='src/auth/a`b-->c](d)![e](f) q"t b\s|p&amp;.txt'
 # Autolink triggers in changed paths: a bare www. domain, an issue reference and a mention.
 HOSTILE_WWW='www.evil.example/auth-login.txt'
 HOSTILE_REF='src/auth/@octocat #1 x.txt'
@@ -522,13 +524,14 @@ case_ac15_author() {
 }
 
 case_ac16_hostile() {
-  local sc="$1" rest vis
+  local sc="$1" rest vis direct
   newroot hostile; set_head "$HOSTILE" feat/hostile
   # The gate line: a reason with -->, ](, ![, a backtick, a tag, autolink triggers (a bare www.
   # domain, a scheme URL, an issue reference, a GH-N reference, a mention, an email), emphasis
-  # (_em_, __bold__) and a carriage return, then a raw newline whose continuation is not a Progress line.
+  # (_em_, __bold__), a double quote and a backslash (JSON built as text), a table pipe, an entity,
+  # * and ~ emphasis and a carriage return, then a raw newline whose continuation is not a Progress line.
   printf '%s\r%s\n%s\n' \
-    "- 2026-12-01T12:00:00Z parked awaiting_merge $URL — gate-eval PARK: rubric_unsatisfied (x --> y](z) ![i](j) \`k\` <b>b</b> www.evil.example http://evil.example #12 @octocat a@evil.example _em_ __bold__ GH-12 gh-7)" \
+    "- 2026-12-01T12:00:00Z parked awaiting_merge $URL — gate-eval PARK: rubric_unsatisfied (x --> y](z) ![i](j) \`k\` <b>b</b> www.evil.example http://evil.example #12 @octocat a@evil.example _em_ __bold__ GH-12 gh-7 q\"uote back\\slash a|b &lt;i&gt; *st* ~~del~~)" \
     " tail after a carriage return -->" "injected continuation ![x](y) -->" >> "$ROOT/.supervisor/automate/automate-fixture.md"
   run_sc "$sc" build
   [ "$RC" -eq 0 ] || why "rc=$RC err=$ERR" || return 1
@@ -539,7 +542,14 @@ case_ac16_hostile() {
   [ "$(printf '%s' "$HDR" | tr -d '\r')" = "$HDR" ] || why "header holds a carriage return" || return 1
   [ "$(bj '.signals.merge_gate.reason_code')" = rubric_unsatisfied ] || why "reason code: $(bj '.signals.merge_gate.reason_code')" || return 1
   grep -qF -- '--> y](z) ![i](j)' < <(bj '.signals.merge_gate.line') || why "gate line lost its text: $(bj '.signals.merge_gate.line')" || return 1
-  grep -qF -- "$HOSTILE_PATH" < <(bj '.signals.risk_class.reasons[]') || why "reasons lost the path: $(bj '.signals.risk_class.reasons')" || return 1
+  # A `"` and a `\` survive the machine block exactly (JSON built by concatenation breaks on them).
+  grep -qF -- 'gh-7 q"uote back\slash a|b &lt;i&gt; *st* ~~del~~)' < <(bj '.signals.merge_gate.line') \
+    || why "gate line lost its quote/backslash text: $(bj '.signals.merge_gate.line')" || return 1
+  # The classifier names a path holding `"` or `\` in git's quoted form, which carries both
+  # characters; the block keeps the classifier's reasons byte for byte.
+  direct="$(bash "$HERE/classify-risk.sh" origin/main "$HOSTILE" --root "$ROOT" 2>/dev/null | jq -c '.reasons')"
+  grep -qF -- 'q\"t b\\s|p&amp;.txt' < <(jq -r '.[]' <<<"$direct") || why "precondition: the classifier names the quote/backslash path: $direct" || return 1
+  [ "$(bj '.signals.risk_class.reasons | tojson')" = "$direct" ] || why "reasons $(bj '.signals.risk_class.reasons | tojson') vs $direct" || return 1
   grep -qF -- "$HOSTILE_WWW" < <(bj '.signals.risk_class.reasons[]') && grep -qF -- "$HOSTILE_REF" < <(bj '.signals.risk_class.reasons[]') \
     || why "precondition: the classifier names the www. and #N paths: $(bj '.signals.risk_class.reasons')" || return 1
   rest="$(sed -n '2,$p' "$TMP/out")"
@@ -555,6 +565,13 @@ case_ac16_hostile() {
   grep -qF '&#95;em&#95; &#95;&#95;bold&#95;&#95; GH-&#8203;12 gh-&#8203;7' <<<"$vis" \
     || why "_em_ / __bold__ / GH-12 not escaped: $(row 'Merge gate' | head -c 600)" || return 1
   grep -qF 'PARK: rubric_unsatisfied' <<<"$vis" || why "an intraword underscore was escaped: $(row 'Merge gate' | head -c 300)" || return 1
+  # A table pipe, an entity and * / ~ emphasis become entities; every table row keeps three cells.
+  grep -qF 'q"uote back\slash a&#124;b &amp;lt;i&amp;gt; &#42;st&#42; &#126;&#126;del&#126;&#126;)' <<<"$vis" \
+    || why "| / & / * / ~ not escaped in the gate row: $(row 'Merge gate' | head -c 900)" || return 1
+  grep -qF 'q\"t b\\s&#124;p&amp;amp;.txt' <<<"$vis" || why "| / & not escaped in the risk row: $(row 'Risk class' | head -c 600)" || return 1
+  awk -F'|' '/^\|/ && NF != 5 { bad = 1 } END { exit !bad }' <<<"$vis" \
+    && { why "a table row without exactly three cells: $(awk -F'|' '/^\|/ && NF != 5' <<<"$vis" | head -n 1 | head -c 200)"; return 1; }
+  grep -qE '[*~]' <<<"$vis" && { why "a raw * or ~ left: $(grep -oE '.{0,30}[*~].{0,30}' <<<"$vis" | head -n 1)"; return 1; }
   grep -qE '(^|[^A-Za-z0-9_])_|_($|[^A-Za-z0-9_])|[Gg][Hh]-[0-9]' <<<"$vis" \
     && { why "an emphasis underscore or GH-N left whole: $(grep -oE '.{0,30}((^|[^A-Za-z0-9_])_|_($|[^A-Za-z0-9_])|[Gg][Hh]-[0-9]).{0,30}' <<<"$vis" | head -n 1)"; return 1; }
   grep -qF -- '-->' <<<"$rest" && { why "a comment close: $(printf '%s' "$rest" | grep -F -- '-->' | head -n 1 | head -c 200)"; return 1; }
@@ -850,8 +867,20 @@ caught newest "the newest own card chosen" case_ac15_author
 OLD='($B | tojson | gsub("<"; "\\u003c") | gsub(">"; "\\u003e") | gsub("`"; "\\u0060") | gsub("!"; "\\u0021")
       | gsub("\\]\\("; "]\\u0028") | gsub("@"; "\\u0040")),'; NEW='($B | tojson),'
 caught json-raw "the machine block line written without its escapes" case_ac16_hostile
+# The gate line spliced into the block as text (CR stripped, so only a `"` or `\` can break it).
+OLD='if [ -z "$BLOCK" ] || ! printf '"'%s'"' "$BLOCK" | "$JQ" -e '"'.schema_version == 1'"
+NEW='GL="$(printf '"'%s'"' "$BLOCK" | "$JQ" -r '"'.signals.merge_gate.line // empty'"' | tr -d '"'\r'"')"
+[ -z "$GL" ] || { BLOCK="$(printf '"'%s'"' "$BLOCK" | "$JQ" -c '"'.signals.merge_gate.line = \"@@GL@@\"'"')"; BLOCK="${BLOCK%%@@GL@@*}$GL${BLOCK#*@@GL@@}"; }
+'"$OLD"
+caught json-concat "the gate line spliced into the machine block by string concatenation" case_ac3_gate case_ac16_hostile
 OLD='  def md: tostring |'; NEW='  def md: tostring; def md_unused: tostring |'
 caught md-off "recorded values rendered without Markdown/HTML neutralising" case_ac16_hostile
+OLD='| gsub("\\|"; "&#124;")'; NEW=''
+caught pipe-off "a table pipe left whole in rendered values" case_ac16_hostile
+OLD='| gsub("&"; "&amp;")'; NEW=''
+caught amp-off "an & left unescaped in rendered values" case_ac16_hostile
+OLD='| gsub("\\*"; "&#42;") | gsub("~"; "&#126;")'; NEW=''
+caught star-tilde-off "* / ~ emphasis left whole in rendered values" case_ac16_hostile
 OLD='note "gh_write_failed — creating the comment failed$(gh_why)"'; NEW='note "gh_write_failed — creating the comment failed$(gh_why)"; exit 1'
 caught create-exit1 "exit 1 on a failed create" case_ac19_gh_failsafe
 OLD="note \"jq_unavailable — '\$JQ' is missing or not functional; nothing built or posted\""; NEW="$OLD; exit 1"
