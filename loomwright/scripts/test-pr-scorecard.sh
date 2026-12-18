@@ -271,7 +271,7 @@ case_ac3_gate() {
     || why "gate: $(bj '.signals.merge_gate | tojson')" || return 1
   grep -qF "$want_row · head unpinned" < <(row 'Merge gate') || why "row: $(row 'Merge gate')" || return 1
   [ "$(slot 2)" = "gate PARK: rubric_unsatisfied (head unpinned)" ] || why "slot: $(slot 2)" || return 1
-  grep -qi current < <(row 'Merge gate'; slot 2; bj '.signals.merge_gate | tojson') &&{ why "gate marked current"; return 1; }
+  grep -qi current < <(row 'Merge gate'; slot 2; bj '.signals.merge_gate | tojson') && { why "gate marked current"; return 1; }
   return 0
 }
 
@@ -759,6 +759,26 @@ case_unread_branches() {
   return 0
 }
 
+# A recorded 0 is a value: heal_iterations 0 on the joined session_end and a drain ledger exactly as
+# `drain-rounds.sh init` writes it before any bump (rounds 0) both read available 0, never a status.
+# (has_zero / ac9_slots_clean assert the opposite for MISSING signals, so they are not applied here.)
+case_zero_rounds() {
+  local sc="$1"
+  newroot zero-rounds; reset_sup; wlog sess-z0 "$(se_line 2026-12-01T09:00:00Z '"4/5"' 0)"
+  ( cd "$ROOT" && bash "$HERE/drain-rounds.sh" init "$URL" 5 ) >/dev/null 2>&1
+  [ "$(cd "$ROOT" && bash "$HERE/drain-rounds.sh" read "$URL" 2>/dev/null | jq -c '{rounds, max_rounds}')" = '{"rounds":0,"max_rounds":5}' ] \
+    || why "precondition: the init-only ledger is not {rounds:0,max_rounds:5}" || return 1
+  run_sc "$sc" build
+  [ "$RC" -eq 0 ] || why "rc=$RC err=$ERR" || return 1
+  [ "$(bj '.signals.review_rounds.phase45_iterations | [.status, (.value | tojson)] | join("|")')" = "available|0" ] \
+    || why "phase 4.5: $(bj '.signals.review_rounds | tojson')" || return 1
+  [ "$(bj '.signals.review_rounds.drain_rounds | [.status, (.value | tojson)] | join("|")')" = "available|0" ] \
+    || why "drain: $(bj '.signals.review_rounds | tojson')" || return 1
+  [ "$(slot 6)" = "rounds phase 4.5 0, drain 0" ] || why "rounds slot: $(slot 6)" || return 1
+  grep -qF "Phase 4.5 iterations: 0 · drain rounds: 0" < <(row 'Review rounds') || why "rounds row: $(row 'Review rounds')" || return 1
+  [ "$HDR" = "$(render_header)" ] || why "header '$HDR' != rendered '$(render_header)'" || return 1
+}
+
 echo "== PR scorecard cases (real builder) =="
 check "AC1 full fixture: six rows, rubric 4/5, iterations 2, drain 3, tokens summed over both joined sessions" case_ac1_full
 check "AC2 the risk row equals classify-risk.sh run directly on the same refs (high and not-high heads)" case_ac2_risk
@@ -783,6 +803,7 @@ check "AC21 pr_scorecard_post false or a malformed config writes nothing and say
 check "Gate writer shapes: every matcher shape and the three full gate lines are still written by automate-next-step.sh" case_gate_writer_shapes
 check "Unread branches: non-directory root, dangling run-root link, unreadable/directory config, unparseable comment list, no joined session, corrupt drain ledger, unreadable classifier output" case_unread_branches
 check "Edge statuses: a malformed rubric_score, an unrecognised gate outcome and a non-integer heal_iterations read unavailable; a non-PR URL is refused" case_edge_statuses
+check "Zero rounds: heal_iterations 0 and an init-only drain ledger (rounds 0) read available 0, not a status" case_zero_rounds
 
 # =============================================================================================
 # AC22 — mutation copies. Each copy changes ONE thing in the builder; at least one targeted case
@@ -907,6 +928,8 @@ OLD='else {status: "unavailable (unreadable drain ledger)", value: null} end'; N
 caught drain-bad-zero "a corrupt drain ledger rendered as 0" case_unread_branches
 OLD='{status: "unavailable (no joined session)", total: null,'; NEW='{status: "available", total: 0,'
 caught no-session-zero "no joined session rendered as an available 0" case_unread_branches
+OLD='def nonneg_int: type == "number" and . >= 0 and . == floor;'; NEW='def nonneg_int: type == "number" and . > 0 and . == floor;'
+caught zero-rejected "a recorded 0 review round read as unavailable" case_zero_rounds
 
 echo
 echo "RESULT: $pass passed, $fail failed"
