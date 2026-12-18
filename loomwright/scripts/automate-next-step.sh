@@ -2957,7 +2957,8 @@ ns_head_moved_due() {
   f="$ROOT/.supervisor/review-heal/$(ns_pr_hash "$PR").next-step.json"
   if [ -f "$f" ]; then
     dh="$("$JQ" -r '.head_sha // empty' "$f" 2>/dev/null)"
-    [ -n "$dh" ] && case "$h" in "$dh"*) return 1 ;; esac
+    # as ns_settle_moved_due: only a hex sha is compared (an unreadable or malformed one names no head)
+    [[ "$dh" =~ ^[0-9a-f]{7,40}$ ]] && case "$h" in "$dh"*) return 1 ;; esac
   fi
   [[ "$PR" =~ ^https?://[^/]+/([^/]+)/([^/]+)/pull/[0-9]+$ ]] || return 1
   o="${BASH_REMATCH[1]}"; r="${BASH_REMATCH[2]}"
