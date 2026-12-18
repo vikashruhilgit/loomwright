@@ -39,7 +39,9 @@
 //                          SELVEDGE_PLANNER_TOKEN_BUDGET (only when both are known)
 //   env_hooks_unapproved   a reset / seed hook in selvedge.json is not approved (`selvedge env
 //                          hook` exits 2; its own reason is taken when it names another, e.g.
-//                          env_hooks_read_only under "read_only": true)
+//                          env_hooks_read_only under "read_only": true); its stderr, relayed as
+//                          `hook <name>: ...`, names the approve command for the config it
+//                          checked: `selvedge env approve --base <ref>` for a base-frozen plan
 //   target_not_ready       selvedge.json's `ready` URL (polled after the hooks, before the sign-in
 //                          check and any browser: runner/ready.mjs, through the guard proxy, at most
 //                          once every 5 s) did not answer its status within timeout_s; stderr names

@@ -949,7 +949,8 @@ base does not pin them.)
 - Approving hooks for a base-frozen plan: approve the base config's hooks with `selvedge env approve
   --base <ref>`. The approval store holds one hooks hash per repo, so that approval replaces a
   working-tree approval (and the reverse); with only the working-tree hooks approved, a base-frozen
-  run is BLOCKED `env_hooks_unapproved` and no hook runs.
+  run is BLOCKED `env_hooks_unapproved` and no hook runs; its stderr names the command to run,
+  `selvedge env approve --base <ref>` (`env hook` and `env check` with `--base` print the same).
 
 Each criterion runs in its own fresh guarded context: no cookie or storage carries from one to the
 next (with a stored sign-in session, each starts from that same saved session). A `goto` or `request` origin `selvedge.json` no longer allows is BLOCKED `host_not_allowed`, a `request` a guard layer refuses while it runs, or a response a `wait_response` catches that a guard layer answered, is BLOCKED with that layer's reason (`host_not_allowed`, `remote_mutation_refused`, …), an unset
@@ -1386,7 +1387,7 @@ and `verdict.json` records each criterion's reason beside its verdict.
 | `read_only_mutation_refused` | BLOCKED | `"read_only": true` and a method other than GET, HEAD or OPTIONS to any listed origin, localhost included (refused by both layers over plain HTTP, by the route layer over https); set `"read_only": false` only if the app's data is disposable |
 | `proxy_loopback_disabled` | BLOCKED | `PLAYWRIGHT_DISABLE_FORCED_CHROMIUM_PROXIED_LOOPBACK` is set, so localhost would skip the proxy |
 | `proxy_unavailable` | BLOCKED | the guard's proxy is gone; the request failed instead of going direct |
-| `env_hooks_unapproved` | BLOCKED | the hooks have no approval matching their current sha256 for this repo; run `selvedge env approve` |
+| `env_hooks_unapproved` | BLOCKED | the hooks have no approval matching their current sha256 for this repo; run `selvedge env approve` (with `--base <ref>` for a base config: the hint names the one checked) |
 | `env_hooks_remote_origin` | BLOCKED | a hook was asked to run while an origin is remote |
 | `env_hooks_read_only` | BLOCKED | the `seed` or `reset` hook was asked to run under `"read_only": true` (approved or not); `auth_setup` is not affected |
 | `playwright_unavailable` | BLOCKED | no `playwright` module was found: neither `SELVEDGE_PLAYWRIGHT_MODULE` nor the repo's own `node_modules` |

@@ -541,6 +541,8 @@ approve_hooks "$RCB"   # only the working tree's hooks approved now (one hooks h
 RUN_CWD="$RCB" run cfgbase-ac4 "$FCB4" "$STUB"
 check "AC4 a base-frozen plan with only the working-tree hooks approved: every criterion BLOCKED env_hooks_unapproved, no hook ran, nothing launched (the hook is checked as env hook reset --base main)" \
   'rc === 2 && ids.every((id) => vj.criteria[id].verdict === "BLOCKED" && vj.criteria[id].reason === "env_hooks_unapproved") && txt(E.STUB_PW_LOG) === "" && JSON.stringify(vj.hooks_run) === "[]"'
+check "AC4 the relayed approve hint names the config it checked: \`selvedge env approve --base main\`, never the bare command (which would approve the working tree's hooks)" \
+  'err.includes("run `selvedge env approve --base main` in a terminal") && !err.includes("run `selvedge env approve` in a terminal")'
 
 for edit in change delete; do
   Fe="$(FREEZE_BASE=main folder "cfgbase-$edit" "$RCB" "$(stub_spec 62)")"

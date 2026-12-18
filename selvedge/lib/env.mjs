@@ -97,9 +97,15 @@ function hasTty() {
   return Boolean(process.stdin.isTTY && process.stdout.isTTY);
 }
 
-function hookApprovalLine(state) {
+// The approve command for the config a check actually read: `--base <ref>` when it read a base
+// config, so running the hint as printed approves those hooks, never the working tree's.
+function approveCommand(base) {
+  return base === undefined ? 'selvedge env approve' : `selvedge env approve --base ${base}`;
+}
+
+function hookApprovalLine(state, base) {
   if (state.state === 'unapproved') {
-    return `hook approval: unapproved (${state.detail}; run \`selvedge env approve\`)`;
+    return `hook approval: unapproved (${state.detail}; run \`${approveCommand(base)}\`)`;
   }
   return `hook approval: ${state.state}`;
 }
@@ -119,7 +125,7 @@ function cmdCheck(args) {
   out(`hooks: ${names.length ? names.join(', ') : 'none'}`);
   for (const n of names) out(`  ${n}: ${JSON.stringify(config.hooks[n])}`);
   if (names.length) out(`hooks sha256: ${state.sha256}`);
-  out(hookApprovalLine(state));
+  out(hookApprovalLine(state, flags.base));
   if (names.length && config.origins.some((o) => !isLocalOrigin(o))) {
     out('note: hooks never run while any origin is remote');
   }
@@ -347,7 +353,7 @@ function cmdHook(args) {
   }
   const state = approvalState({ root, hooks: config.hooks });
   if (state.state !== 'approved') {
-    return blocked(REASONS.env_hooks_unapproved, `${state.detail}; run \`selvedge env approve\` in a terminal`);
+    return blocked(REASONS.env_hooks_unapproved, `${state.detail}; run \`${approveCommand(flags.base)}\` in a terminal`);
   }
   err(`running hook ${name} at ${root}`);
   const res = spawnSync('bash', ['-c', config.hooks[name]], { cwd: root, stdio: 'inherit' });

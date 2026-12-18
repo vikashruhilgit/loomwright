@@ -276,6 +276,16 @@ write_approval "$(cd "$S" && pwd -P)" "$(sha_of '{"seed":"bash seed.sh"}')"
 run "$S" env hook seed --base main
 { [ "$rc" -eq 0 ] && [ -e "$S/marker-pr" ] && [ ! -e "$S/marker-main" ]; } \
   && ok "documented limit: with --base main an approved 'bash seed.sh' runs the checkout's (pr's) seed.sh" || ko "hook script limit: rc=$rc out='$out' err='$err'"
+# The approve hint names the config the check read: --base <ref> under --base, bare without.
+write_approval "$(cd "$S" && pwd -P)" "$(sha_of '{"seed":"something else"}')"
+rm -f "$S/marker-pr" "$S/marker-main"
+run "$S" env hook seed --base main
+{ [ "$rc" -eq 2 ] && grep -qxF 'BLOCKED env_hooks_unapproved' <<<"$out" && grep -qF 'run `selvedge env approve --base main` in a terminal' <<<"$err" && [ ! -e "$S/marker-pr" ]; } \
+  && ok "env hook seed --base main on unapproved base hooks: BLOCKED, and the hint is \`selvedge env approve --base main\`" || ko "hook --base hint: rc=$rc out='$out' err='$err'"
+run "$S" env check --base main
+grep -qF '; run `selvedge env approve --base main`)' <<<"$out" && ok "env check --base main: the unapproved line's hint carries --base main" || ko "check --base hint: out='$out'"
+run "$S" env hook seed
+{ [ "$rc" -eq 2 ] && grep -qF 'run `selvedge env approve` in a terminal' <<<"$err"; } && ok "without --base the hint is the bare \`selvedge env approve\`" || ko "hook bare hint: rc=$rc err='$err'"
 run "$H" env hook auth_setup
 { [ "$rc" -eq 0 ] && grep -qF 'no auth_setup hook' <<<"$out"; } && ok "a hook name not in selvedge.json is a no-op (exit 0)" || ko "undefined hook: rc=$rc out='$out'"
 run "$H" env hook teardown
