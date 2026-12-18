@@ -20,6 +20,7 @@
 #                       seat's resolution (17 rows, read then write), nothing written
 #   c_revoke_seat       revoke --seat ⇒ only that seat's cell deleted, emptied `.seats` / `.routing`
 #                       deleted, on_unavailable kept, backup equal to the pre-write file, again a no-op
+#   c_usage_sync        the one-line usage a usage error prints names every flag the --help USAGE block names
 #   c_seats             apply/revoke --seats a,b,c ⇒ every listed seat in one write and ONE provider
 #                       check (each smoke once); an empty item or one bad item REFUSES the whole list
 #   c_revoke_grant      revoke --grant ⇒ the provider leaves `providers` AND every write-grant list;
@@ -837,7 +838,21 @@ c_revoke_grant() {
   jq -e --arg s "$s" '.repos[$s] | has("providers") | not' "$EGRESS" >/dev/null || { echo "an emptied providers list was left behind: $(cat "$EGRESS")"; return 1; }
 }
 
-CASES="c_usage c_status_default c_status_routed c_verdict_readonly c_verdict_write c_verdict_refused c_refuse_names c_create c_merge c_idempotent c_array c_on_unavailable c_grant c_remove c_malformed c_symlink c_outside c_inside_link c_ancestor_link c_mode c_no_slug c_write_refused c_write_seat c_write_blocked c_write_noanswer c_grant_write c_remove_write c_status_write c_status_json c_revoke_seat c_revoke_grant c_seats"
+# c_usage_sync <engine> — the usage line a usage error prints (usage_die) and the header's USAGE block (what --help
+# prints) are two texts kept by hand; a flag added to one and not the other tells a caller it doesn't exist.
+c_usage_sync() {
+  local line flags f missing=""
+  line="$(bash "$1" no-such-subcommand 2>&1 >/dev/null | grep 'usage: setup-routing.sh')"
+  [ -n "$line" ] || { echo "a usage error printed no usage line"; return 1; }
+  flags="$(sed -n '/^# USAGE$/,/^#     --repo/p' "$1" | grep -o -E -- '--[a-z][a-z-]*' | sort -u)"
+  [ -n "$flags" ] || { echo "no flags read from the USAGE block"; return 1; }
+  for f in $flags; do
+    case "$line" in *"$f"*) ;; *) missing="$missing $f" ;; esac
+  done
+  [ -z "$missing" ] || { echo "the usage line lacks:$missing"; return 1; }
+}
+
+CASES="c_usage c_usage_sync c_status_default c_status_routed c_verdict_readonly c_verdict_write c_verdict_refused c_refuse_names c_create c_merge c_idempotent c_array c_on_unavailable c_grant c_remove c_malformed c_symlink c_outside c_inside_link c_ancestor_link c_mode c_no_slug c_write_refused c_write_seat c_write_blocked c_write_noanswer c_grant_write c_remove_write c_status_write c_status_json c_revoke_seat c_revoke_grant c_seats"
 
 echo "== setup-routing.sh =="
 for c in $CASES; do
@@ -869,6 +884,7 @@ mutant no-verdict-gate '/^provider_usable\(\) \{/ { print; print "  return 0"; n
 mutant no-idempotent-exit '/if \[ "\$proposed" = "\$current" \]; then/ { skip = 4 } skip > 0 { skip--; next } { print }' c_idempotent
 mutant write-gate-accepts-read-only '/^provider_write_usable\(\) \{/ { inw = 1 } inw && /"usable for write seats"\) repo_write_ok/ { sub(/"usable for write seats"\)/, "\"usable for read-only seats\"|\"usable for write seats\")"); inw = 0 } { print }' c_write_refused
 mutant revoke-grant-leaves-write-grants '{ if (index($0, ".value -= ($g + [$w[]")) sub(/\$g \+ /, ""); print }' c_revoke_grant
+mutant usage-line-drops-seats '{ if (index($0, "usage: setup-routing.sh status")) gsub(/ \[--seats [^]]*\]/, ""); print }' c_usage_sync
 mutant seats-skip-empty-item '{ if (index($0, "[ -n \"$_item\" ] || _item=\",\"")) next; print }' c_seats
 mutant revoke-seat-deletes-routing '{ if (index($0, ".routing.seats = ((.routing.seats // {}) | with_entries(")) $0 = "      del(.routing) | ."; print }' c_revoke_seat
 mutant no-write-blocked-refusal '{ if (index($0, "[ \"$REPO_CHECK\" = \"ok\" ] && return 0")) $0 = "  return 0"; print }' c_write_blocked

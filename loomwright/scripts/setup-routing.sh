@@ -123,7 +123,7 @@ TAB=$'\t'
 
 usage_die() {
   printf '%s: usage error: %s\n' "$ME" "$1" >&2
-  printf '%s: usage: setup-routing.sh status [--json] | apply [--seat <id>=<p>[:<m>]]... [--grant <p>]... [--grant-write <write-seat>=<p>]... [--on-unavailable <v>] | revoke [--seat <id>]... [--grant <p>]... [--grant-write <write-seat>=<p>]... | remove [--repo <dir>]\n' "$ME" >&2
+  printf '%s: usage: setup-routing.sh status [--json] | apply [--seat <id>=<p>[:<m>]]... [--seats <id>=<p>[:<m>],...] [--grant <p>]... [--grant-write <write-seat>=<p>]... [--on-unavailable <v>] | revoke [--seat <id>]... [--seats <id>,...] [--grant <p>]... [--grant-write <write-seat>=<p>]... | remove [--repo <dir>]\n' "$ME" >&2
   exit 2
 }
 
