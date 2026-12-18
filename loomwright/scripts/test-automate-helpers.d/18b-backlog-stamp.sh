@@ -337,4 +337,57 @@ bl_is "BL18 an example status line in a closed fence is ignored: parked / open /
   "$(bl_s18 "$H")" "parked open parked done unknown "
 bl_run "$H" item-state fz/04-done-then-example --root "$T18"
 bl_is "BL18 the done item's evidence is its real stamp, not the fenced example" "$(cut -f3 <<<"$BL_OUT")" "## Status: done"
+# ---- BL19 branch mode: the stamp writes THROUGH the metadata branch. 2026-12-17: a stamp edited the
+# requirement file locally while origin/loomwright-meta already held the lane trail's `## Status: done`,
+# so the next /automate start failed `meta-entry: failed — conflict` on it. Now the stamp pulls first
+# (an item already done on the branch is refused, nothing written) and publishes what it wrote, so the
+# next meta-entry pulls clean either way. Hermetic: a LOCAL bare origin, never GitHub.
+B19="$BL/bm19"; mkdir -p "$B19/home"
+b19_env() { env HOME="$B19/home" GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@test.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@test.invalid "$@"; }
+b19_world() {  # <dir> — origin (main + an initialised loomwright-meta) + clones work and lane
+  local w="$1"
+  mkdir -p "$w"
+  b19_env git init -q --bare "$w/origin.git"
+  git --git-dir="$w/origin.git" symbolic-ref HEAD refs/heads/main
+  b19_env git init -q "$w/seed"
+  (
+    cd "$w/seed" || exit 1
+    git symbolic-ref HEAD refs/heads/main
+    printf '.supervisor/\n' > .gitignore
+    b19_env bash "$HERE/setup-memory.sh" --root "$w/seed" apply --branch-mode loomwright-meta
+    rm -f .gitignore.backup.*
+    echo code > app.txt
+    b19_env git add .gitignore app.txt && b19_env git commit -qm code
+    git remote add origin "$w/origin.git" && b19_env git push -q origin main
+    b19_env bash "$HERE/meta-sync.sh" init --root "$w/seed"
+  ) >/dev/null 2>&1
+  b19_env git clone -q "$w/origin.git" "$w/work" >/dev/null 2>&1
+  b19_env git clone -q "$w/origin.git" "$w/lane" >/dev/null 2>&1
+  mkdir -p "$w/lane/.supervisor/requirements/rq"
+  printf '# Item one\n\n## Status: pending\n' > "$w/lane/.supervisor/requirements/rq/01-item.md"
+  b19_env bash "$HERE/meta-sync.sh" push --root "$w/lane" --branch loomwright-meta >/dev/null 2>&1
+  (cd "$w/work" && b19_env bash "$H" meta-entry --root "$w/work") >/dev/null 2>&1
+}
+b19_meta_file() { git --git-dir="$1/origin.git" show refs/heads/loomwright-meta:.supervisor/requirements/rq/01-item.md 2>/dev/null; }
+b19_leg_a() {  # <helpers> — meta ALREADY holds the done stamp (the lane trail wrote it); prints rc, the next entry, the done-count here
+  local w="$B19/a-$RANDOM" rc=0 e
+  b19_world "$w"
+  printf '\n## Status: done\n- **PR:** https://github.com/owner/repo/pull/119\n' >> "$w/lane/.supervisor/requirements/rq/01-item.md"
+  b19_env bash "$HERE/meta-sync.sh" push --root "$w/lane" --branch loomwright-meta >/dev/null 2>&1
+  (cd "$w/work" && b19_env bash "$1" backlog-stamp rq/01-item done --pr https://github.com/owner/repo/pull/119 --root "$w/work" --confirm) >/dev/null 2>&1 || rc=$?
+  e="$(cd "$w/work" && b19_env bash "$H" meta-entry --root "$w/work" 2>/dev/null)"
+  printf '%s|%s|%s' "$rc" "$e" "$(grep -c '^## Status: done' "$w/work/.supervisor/requirements/rq/01-item.md")"
+}
+bl_is "BL19 branch mode, meta already done: the stamp pulls, refuses (nothing new written) and the next meta-entry pulls clean" \
+  "$(b19_leg_a "$H")" "1|meta-entry: pulled loomwright-meta|1"
+b19_leg_b() {  # <helpers> — meta still pending: the stamp publishes; prints the stamp's meta-publish line, the branch's done-count, the next entry
+  local w="$B19/b-$RANDOM" out e
+  b19_world "$w"
+  out="$(cd "$w/work" && b19_env bash "$1" backlog-stamp rq/01-item done --pr https://github.com/owner/repo/pull/120 --root "$w/work" --confirm 2>/dev/null | grep -c '^backlog-stamp: meta-publish: pushed loomwright-meta ')"
+  e="$(cd "$w/work" && b19_env bash "$H" meta-entry --root "$w/work" 2>/dev/null)"
+  printf '%s|%s|%s' "$out" "$(b19_meta_file "$w" | grep -c '^## Status: done')" "$e"
+}
+bl_is "BL19 branch mode, meta pending: the stamp publishes the item to loomwright-meta and the next meta-entry pulls clean" \
+  "$(b19_leg_b "$H")" "1|1|meta-entry: pulled loomwright-meta"
+[ -n "${B19_KEEP:-}" ] || rm -rf "$B19"
 rm -rf "$BL"
