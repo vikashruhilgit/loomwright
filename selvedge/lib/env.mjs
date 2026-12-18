@@ -28,10 +28,11 @@ Commands:
                            unless the app's data is disposable (asked on a TTY, or --data-disposable);
                            offers a "ready" check when a health path answers on that port
   approve [--base <ref>]   show the hooks and their sha256, and record your approval (needs a TTY)
-  hook <name> [--base <ref>]
+  hook <name> [--base <ref> [--base-name <name>]]
                            run an approved hook (${HOOK_KEYS.join(', ')}) at the repo root; only
                            when every origin is local; seed and reset never run under
-                           "read_only": true
+                           "read_only": true. --base-name (set by \`selvedge run\`, which passes the
+                           commit it resolved as --base) is the ref name its messages show
 
 Exit codes: 0 ok, 1 an operation failed, 2 usage error or BLOCKED (a named reason on its own line).`;
 
@@ -333,12 +334,15 @@ async function cmdApprove(args) {
 
 // ---- env hook ----------------------------------------------------------------------------------
 function cmdHook(args) {
-  const { flags, positional } = parseArgs(args, ['base']);
+  const { flags, positional } = parseArgs(args, ['base', 'base-name']);
   if (positional.length !== 1) throw new UsageError(`env hook takes one hook name (${HOOK_KEYS.join(', ')})`);
   const name = positional[0];
   if (!HOOK_KEYS.includes(name)) throw new UsageError(`unknown hook: ${name} (one of ${HOOK_KEYS.join(', ')})`);
+  if (flags['base-name'] !== undefined && flags.base === undefined) throw new UsageError('--base-name names the ref a --base commit was resolved from; it needs --base');
+  // the ref a person approves and reruns with: the name `selvedge run` resolved --base from, else --base
+  const baseName = flags['base-name'] !== undefined ? flags['base-name'] : flags.base;
   const { config, root, source } = loadConfig({ base: flags.base });
-  err(`config source: ${source}`);
+  err(`config source: ${flags['base-name'] !== undefined ? `${baseName} at ` : ''}${source}`);
   const remote = config.origins.filter((o) => !isLocalOrigin(o));
   if (remote.length) {
     return blocked(REASONS.env_hooks_remote_origin, `hooks never run while an origin is remote (${remote.join(', ')})`);
@@ -353,7 +357,7 @@ function cmdHook(args) {
   }
   const state = approvalState({ root, hooks: config.hooks });
   if (state.state !== 'approved') {
-    return blocked(REASONS.env_hooks_unapproved, `${state.detail}; run \`${approveCommand(flags.base)}\` in a terminal`);
+    return blocked(REASONS.env_hooks_unapproved, `${state.detail}; run \`${approveCommand(baseName)}\` in a terminal`);
   }
   err(`running hook ${name} at ${root}`);
   const res = spawnSync('bash', ['-c', config.hooks[name]], { cwd: root, stdio: 'inherit' });

@@ -304,6 +304,12 @@ cp "$F9/plan.json" "$F9b/plan.json"
 run ac9-nofreeze "$F9b" "$STUB"
 check "AC9 a folder with no plan.sha256: exit 2 not_frozen, no evidence.jsonl, no browser launched" \
   'rc === 2 && err.includes("not_frozen") && !has("evidence.jsonl") && launches() === 0'
+# the header's order: a missing freeze.json is not_frozen even when plan.json was edited too
+mv "$F9/freeze.json" "$TMP/f9-freeze.json"
+run ac9-order "$F9" "$STUB"
+check "AC9 no freeze.json AND an edited plan.json: exit 2 not_frozen, never plan_modified (not_frozen comes first), no evidence.jsonl, no launch" \
+  'rc === 2 && err.includes("not_frozen") && err.includes("freeze.json") && !err.includes("plan_modified") && !has("evidence.jsonl") && launches() === 0'
+mv "$TMP/f9-freeze.json" "$F9/freeze.json"
 F9c="$(folder ac9-both "$R" "$(stub_spec 40)")"
 node -e 'const fs = require("fs"), c = require("crypto"); const d = process.argv[1]; const f = d + "/plan.json"; const b = fs.readFileSync(f); const i = b.indexOf("stub"); b[i] = "S".charCodeAt(0); fs.writeFileSync(f, b); fs.writeFileSync(d + "/plan.sha256", c.createHash("sha256").update(b).digest("hex") + "  plan.json\n");' "$F9c"
 run ac9-both "$F9c" "$STUB"
@@ -398,6 +404,8 @@ F20c="$(folder ac20c "$RU" "$(stub_spec 12 13)")"
 RUN_CWD="$RU" run ac20-unapproved "$F20c" "$STUB"
 check "AC20 a reset hook not approved: every criterion BLOCKED env_hooks_unapproved, the hook did not run, no browser launched" \
   'rc === 2 && ids.every((id) => vj.criteria[id].reason === "env_hooks_unapproved") && txt(E.STUB_PW_LOG) === "" && JSON.stringify(vj.hooks_run) === "[]"'
+check "AC20 a working-tree plan: the relayed approve hint is the bare \`selvedge env approve\` (no --base, no --base-name)" \
+  'err.includes("hook reset: selvedge env: env_hooks_unapproved: ") && err.includes("run `selvedge env approve` in a terminal") && !err.includes("approve --base") && !err.includes("--base-name")'
 check "AC10 ready absent: no poll, no ready stderr line (the runs above)" '!err.includes("ready") && !err.includes("target_not_ready")'
 
 echo "-- read_only hooks and the ready check (stub browser)"
@@ -555,6 +563,39 @@ for edit in change delete; do
   check "AC1 the $edit message renders both sources verbatim: freeze.json's as $WANT_SRC, the freeze line's as \"main\"" \
     'err.includes(`freeze.json records config_base ${E.WANT_SRC}, but the freeze line for run ${path.basename(E.DIR)} in `) && err.includes(` records "main": the freeze record was edited; nothing was run`)'
 done
+
+# a config_base that is neither a string nor null, edited identically into freeze.json AND its freeze
+# line: still refused, and the message names the real problem, never a drift between equal records
+Fo="$(FREEZE_BASE=main folder cfgbase-object "$RCB" "$(stub_spec 69)")"
+node -e '
+const fs = require("fs"), path = require("path");
+const [d, root] = process.argv.slice(1); const id = path.basename(d); const bad = { ref: "main" };
+const f = d + "/freeze.json"; const z = JSON.parse(fs.readFileSync(f, "utf8")); z.config_base = bad; fs.writeFileSync(f, JSON.stringify(z, null, 2) + "\n");
+const log = root + "/.selvedge/runs.jsonl";
+fs.writeFileSync(log, fs.readFileSync(log, "utf8").split("\n").map((l) => { if (!l.trim()) return l; const v = JSON.parse(l); if (v.event === "freeze" && v.run_id === id) { v.config_base = bad; return JSON.stringify(v); } return l; }).join("\n"));' "$Fo" "$RCB"
+RUN_CWD="$RCB" run cfgbase-object "$Fo" "$STUB"
+check "AC1 a non-string config_base ({\"ref\":\"main\"}) edited alike into freeze.json and its freeze line: exit 2 plan_modified naming it as neither a ref string nor null (no self-contradictory drift message); nothing claimed, written or launched" \
+  'rc === 2 && err.includes("plan_modified") && err.includes(`freeze.json records config_base {"ref":"main"}, which is neither a ref string nor null`) && !err.includes(", but the freeze line") && !has("evidence.jsonl") && !has("run.claim") && txt(E.STUB_PW_LOG) === ""'
+
+echo "-- config_base: the recorded ref is resolved to a commit ONCE per run (stub browser)"
+# main's reset hook moves main to branch moved, whose selvedge.json has another (unapproved) seed hook.
+# Read per hook, the seed would come from moved's tip (env_hooks_unapproved); read at the commit the
+# run resolved at its start, it is main's own seed, which runs.
+RMV="$TMP/repo-cfgbase-moves"; newrepo "$RMV"; git -C "$RMV" symbolic-ref HEAD refs/heads/main; export RMV
+cfg "$RMV" "[\"$AURL\"]" '"hooks":{"reset":"git update-ref refs/heads/main refs/heads/moved","seed":"echo old-seed >> \"$STUB_PW_LOG\""}'
+gitc "$RMV" add selvedge.json && gitc "$RMV" commit -q -m base
+MAIN_AT_START="$(git -C "$RMV" rev-parse main)"; export MAIN_AT_START
+gitc "$RMV" checkout -q -b moved
+cfg "$RMV" "[\"$AURL\"]" '"hooks":{"reset":"git update-ref refs/heads/main refs/heads/moved","seed":"echo new-seed >> \"$STUB_PW_LOG\""}'
+gitc "$RMV" commit -qam 'moved: another seed hook' && gitc "$RMV" checkout -q main
+MOVED_AT="$(git -C "$RMV" rev-parse moved)"; export MOVED_AT
+approve_hooks "$RMV" main   # main's hooks only; moved's seed is not approved
+FMV="$(FREEZE_BASE=main folder cfgbase-moves "$RMV" "$(stub_spec 70)")"
+RUN_CWD="$RMV" run cfgbase-moves "$FMV" "$STUB"
+check "2b main moves mid-run (its reset hook moves it): the seed hook still comes from the commit resolved at the start (old-seed ran, never new-seed), exit 0 PASS, main now at moved" \
+  'rc === 0 && vc(0).verdict === "PASS" && txt(E.STUB_PW_LOG) === "old-seed\nlaunch\n" && JSON.stringify(vj.hooks_run) === "[\"reset\",\"seed\"]" && require("child_process").execFileSync("git", ["rev-parse", "main"], { cwd: E.RMV, encoding: "utf8" }).trim() === E.MOVED_AT'
+check "2b stderr names the ref and the one commit it was read at; the hooks were read at that commit under the ref name; the records keep the ref name" \
+  'err.includes(`config source: main (git show main:selvedge.json), recorded at freeze; read at commit ${E.MAIN_AT_START} for this whole run`) && err.includes(`hook seed: selvedge env: config source: main at ${E.MAIN_AT_START} (git show ${E.MAIN_AT_START}:selvedge.json)`) && JSON.parse(f("freeze.json")).config_base === "main"'
 
 echo "-- config_base: a folder frozen before the key existed (stub browser)"
 F6="$(folder legacy "$R" "$(stub_spec 63)")"

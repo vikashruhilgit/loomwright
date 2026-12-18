@@ -279,12 +279,12 @@ const { chromium } = await import(pathToFileURL(process.env.STUB_PW).href);
 const E = process.env;
 const config = { schema_version: 1, origins: [E.AURL], allow_remote: false, allow_remote_mutation: false, hooks: {}, auth: { env: [], signed_in_check: { url: E.AURL + '/account', locator: { testid: 'signed-in-as' } } } };
 const launches = () => readFileSync(E.STUB_PW_LOG, 'utf8').split('\n').filter((l) => l === 'launch').length;
-const scenario = async (name, { interactive, first, onRead }) => {
+const scenario = async (name, { interactive, first, onRead, base }) => {
   writeFileSync(E.STUB_PW_LOG, '');
   writeFileSync(E.COUNTS_FILE, JSON.stringify({ 'testid:signed-in-as': first }));
   const said = [];
   let reads = 0;
-  const r = await A.signedInGate({ chromium, config, interactive, stepTimeoutMs: 200, say: (l) => said.push(l),
+  const r = await A.signedInGate({ chromium, config, interactive, base, stepTimeoutMs: 200, say: (l) => said.push(l),
     readLine: async () => { reads += 1; if (onRead !== undefined) writeFileSync(E.COUNTS_FILE, JSON.stringify({ 'testid:signed-in-as': onRead })); return ''; } });
   return { name, signedIn: r.signedIn, reason: r.reason || null, reads, launches: launches(), said: said.join(' | ') };
 };
@@ -293,6 +293,8 @@ out.push(await scenario('fixed', { interactive: true, first: 0, onRead: 1 }));
 out.push(await scenario('still', { interactive: true, first: 0, onRead: 0 }));
 out.push(await scenario('nonint', { interactive: false, first: 0, onRead: 1 }));
 out.push(await scenario('fine', { interactive: true, first: 1 }));
+out.push(await scenario('based', { interactive: false, first: 0, base: 'main' }));
+out.push(await scenario('basedtty', { interactive: true, first: 0, onRead: 1, base: 'main' }));
 process.stdout.write(JSON.stringify(out));
 " 2>"$TMP/o/gate.err")"
 export GATE="$gate"
@@ -309,6 +311,10 @@ g "AC8 non-interactive: readLine is never called and the check runs once (needs_
   'const s = G.nonint; s.signedIn === false && s.reason === "needs_auth" && s.reads === 0 && s.launches === 1 && s.said.includes("selvedge auth setup --headed")'
 g "AC8 a first check that passes: no prompt, no read, one check" \
   'const s = G.fine; s.signedIn === true && s.reads === 0 && s.launches === 1 && s.said === ""'
+g "the sign-in hint for a run with no recorded base is the bare pair: \`selvedge auth setup --headed\` and \`selvedge auth setup\`, no --base" \
+  'const s = G.nonint; s.said.includes("`selvedge auth setup --headed` (you sign in") && s.said.includes("`selvedge auth setup` (the approved hooks.auth_setup)") && !s.said.includes("--base")'
+g "the sign-in hint for a base-frozen run (base main) names --base main in both commands, non-interactive and on a terminal" \
+  '[G.based, G.basedtty].every((s) => s.said.includes("`selvedge auth setup --headed --base main` (you sign in") && s.said.includes("`selvedge auth setup --base main` (the approved hooks.auth_setup)")) && G.basedtty.signedIn === true && G.based.reason === "needs_auth"'
 
 echo "-- AC9 auth.env values never reach evidence, verdict, runs.jsonl, stdout / stderr or the planner prompt"
 F9="$(folder ac9 "$R5" '{"criteria":[{"text":"The account line shows \"Your password is\"","steps":[{"type":"goto","url":"$O/"},{"type":"read","property":"text","locator":{"testid":"x"}},{"type":"expect","op":"contains","value":"Your password is"}]}]}')"

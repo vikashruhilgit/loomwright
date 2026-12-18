@@ -296,6 +296,13 @@ RUN_ENV="$STUB" sel ac24-both run --replay "$F22"
 check "AC24 plan.json and plan.sha256 edited consistently: still exit 2 plan_modified (runs.jsonl's freeze line disagrees), no new folder, no launch" \
   'rc === 2 && err.includes("plan_modified") && err.includes("freeze line for run " + id(FROZEN)) && NEW === "" && launches() === 0'
 cp "$TMP/f22-plan.json" "$F22/plan.json"; cp "$TMP/f22-plan.sha256" "$F22/plan.sha256"
+# the header's order: not_frozen (criteria.json missing) is decided before plan_modified (an edited plan)
+mv "$F22/criteria.json" "$TMP/f22-criteria.json"
+node -e 'const fs = require("fs"); const f = process.argv[1]; const b = fs.readFileSync(f); const i = b.indexOf("stub"); b[i] = "S".charCodeAt(0); fs.writeFileSync(f, b);' "$F22/plan.json"
+RUN_ENV="$STUB" sel ac24-order run --replay "$F22"
+check "replay of a folder with no criteria.json AND an edited plan.json: exit 2 not_frozen, never plan_modified (not_frozen comes first), no new folder, no launch" \
+  'rc === 2 && err.includes("not_frozen") && err.includes("criteria.json") && !err.includes("plan_modified") && NEW === "" && launches() === 0'
+mv "$TMP/f22-criteria.json" "$F22/criteria.json"; cp "$TMP/f22-plan.json" "$F22/plan.json"
 RUN_ENV="$STUB" sel ac24-replay-of-replay run --replay "$REPLAY1"
 check "AC24 a replay folder has no freeze line of its own: plan_modified, naming the run it copies; no new folder" \
   'rc === 2 && err.includes("plan_modified") && err.includes("replay that folder") && err.includes(id(FROZEN)) && NEW === ""'

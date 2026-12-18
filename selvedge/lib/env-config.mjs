@@ -407,11 +407,37 @@ export function repoRoot(cwd = process.cwd()) {
   }
 }
 
+// The base_config_unreadable error for `ref`, and the usable-ref check readBase and resolveBaseCommit
+// share (a non-string, empty or option-shaped ref, or no work tree, is refused before git runs).
+function baseUnreadable(ref, why) {
+  return new EnvError(REASONS.base_config_unreadable, `cannot read ${ref}:${CONFIG_FILE}${why ? ` (${why})` : ''}`);
+}
+function assertUsableRef(root, ref) {
+  if (typeof ref !== 'string' || ref === '' || ref.startsWith('-')) throw baseUnreadable(ref, 'not a usable ref');
+  if (!root) throw baseUnreadable(ref, 'not inside a git work tree');
+}
+
+// resolveBaseCommit(root, ref) → the full commit sha `ref` names now in the repo at `root` (`git
+// rev-parse --verify <ref>^{commit}`, argv only, no shell). A caller that reads selvedge.json more
+// than once for one operation (`selvedge run`: its own read, then every `env hook --base`) resolves
+// once and reads that sha each time, so a branch that moves mid-operation cannot change what is read.
+// A ref that names no commit throws base_config_unreadable.
+export function resolveBaseCommit(root, ref) {
+  assertUsableRef(root, ref);
+  try {
+    return execFileSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  } catch {
+    throw baseUnreadable(ref, 'it names no commit in this repo');
+  }
+}
+
 function readBase(root, ref) {
-  const unreadable = (why) =>
-    new EnvError(REASONS.base_config_unreadable, `cannot read ${ref}:${CONFIG_FILE}${why ? ` (${why})` : ''}`);
-  if (typeof ref !== 'string' || ref === '' || ref.startsWith('-')) throw unreadable('not a usable ref');
-  if (!root) throw unreadable('not inside a git work tree');
+  const unreadable = (why) => baseUnreadable(ref, why);
+  assertUsableRef(root, ref);
   try {
     // <ref>:<path> resolves the path from the tree root; --no-textconv keeps a .gitattributes driver
     // from rewriting the bytes.

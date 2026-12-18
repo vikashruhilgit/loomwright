@@ -895,11 +895,12 @@ selvedge verdict <run-dir>                        re-derive verdict.json from th
 step is a typed plan step, and the runner writes every evidence line itself. A folder runs once.
 Each of these exits 2 before anything is written or launched, in this order: a usage error
 (including a bad `SELVEDGE_ENTRY`, `SELVEDGE_RUN_BUDGET_MS` or `SELVEDGE_STEP_TIMEOUT_MS`),
-`not_frozen` (no `plan.sha256`), `already_run` (`evidence.jsonl` or `run.claim` exists),
+`not_frozen` (no `plan.sha256` or `freeze.json`; for `--replay`, no `criteria.json` either),
+`already_run` (`evidence.jsonl` or `run.claim` exists),
 `plan_modified` (the sha256 of `plan.json`'s bytes is not the one `plan.sha256` records, or not the
 one the folder's own `event: "freeze"` line in `runs.jsonl` records, so a `plan.json` and
 `plan.sha256` edited together are still refused; so is a `freeze.json` whose `config_base` is not
-the freeze line's), `base_mismatch` (`--base <ref>` given, but not the source the folder records),
+the freeze line's, or is neither a string nor null), `base_mismatch` (`--base <ref>` given, but not the source the folder records),
 then a `selvedge.json` reason (including an `auth.signed_in_check` locator that is CSS or XPath:
 `config_schema_violation`, and `base_config_unreadable` for a recorded ref that cannot be read).
 The run then claims
@@ -930,14 +931,17 @@ base does not pin them.)
 
 - A plan frozen with `--base <ref>` reads `git show <ref>:selvedge.json` in the repo that holds the
   run folder, never the working tree, and stderr says `config source: <ref> (git show
-  <ref>:selvedge.json), recorded at freeze`. Each hook runs as `selvedge env hook <name> --base
-  <ref>`, so the hook command text that runs and the approval it needs are the base config's (a
-  script that command calls is still the checkout's copy). A ref that can no
+  <ref>:selvedge.json), recorded at freeze; read at commit <sha> for this whole run`. Each hook
+  runs as `selvedge env hook <name> --base <sha> --base-name <ref>`, so the hook command text that
+  runs and the approval it needs are the base config's (a script that command calls is still the
+  checkout's copy). A ref that can no
   longer be read (a deleted branch, no `selvedge.json` at it) exits 2 `base_config_unreadable`
   before the folder is claimed: nothing is written and no hook runs.
 - The ref is read as recorded, not resolved to a commit at freeze: a branch that moves between
   `plan` and `run` reads its new tip (still never the pull request's head). Pass a commit sha to
-  `--base` to pin it.
+  `--base` to pin it. Within one run it is resolved to a commit once, at the start, and the run's
+  own read and every hook read that commit, so a branch that moves while the run is under way
+  cannot give a later hook a newer `selvedge.json`. Records and messages keep the ref name.
 - A plan frozen without `--base` (`config_base: null`) reads the working-tree `selvedge.json` as
   before, with no extra stderr line.
 - A folder frozen before `config_base` was recorded (neither record has the key) reads the working
@@ -1258,7 +1262,9 @@ to a login page):
 - **nobody can sign in** — stdin is not a terminal, or `run --non-interactive` — every criterion is
   BLOCKED `needs_auth` at once, no criterion's steps run, and the run still writes its evidence,
   `verdict.json` and its `runs.jsonl` line (exit 2). There is no retry loop.
-- **on a terminal** — stderr says what is needed (`selvedge auth setup --headed`), waits for one
+- **on a terminal** — stderr says what is needed (`selvedge auth setup --headed`; for a plan
+  frozen with `--base <ref>`, `selvedge auth setup --headed --base <ref>`, so the sign-in reads the
+  same `selvedge.json`), waits for one
   line (Enter), checks exactly once more, and either goes on or makes every criterion BLOCKED
   `needs_auth`. There is never a third check.
 

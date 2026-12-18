@@ -286,6 +286,16 @@ run "$S" env check --base main
 grep -qF '; run `selvedge env approve --base main`)' <<<"$out" && ok "env check --base main: the unapproved line's hint carries --base main" || ko "check --base hint: out='$out'"
 run "$S" env hook seed
 { [ "$rc" -eq 2 ] && grep -qF 'run `selvedge env approve` in a terminal' <<<"$err"; } && ok "without --base the hint is the bare \`selvedge env approve\`" || ko "hook bare hint: rc=$rc err='$err'"
+run "$S" env check
+grep -qF '; run `selvedge env approve`)' <<<"$out" && ok "env check without --base: the unapproved line's hint is the bare \`selvedge env approve\`" || ko "check bare hint: out='$out'"
+# `selvedge run` passes the commit it resolved as --base and the ref as --base-name: the config is
+# read at the commit, the hint and the config source line name the ref
+MAIN_SHA="$(git -C "$S" rev-parse main)"
+run "$S" env hook seed --base "$MAIN_SHA" --base-name main
+{ [ "$rc" -eq 2 ] && grep -qF 'run `selvedge env approve --base main` in a terminal' <<<"$err" && grep -qF "config source: main at $MAIN_SHA (git show $MAIN_SHA:selvedge.json)" <<<"$err" && ! grep -qF "approve --base $MAIN_SHA" <<<"$err"; } \
+  && ok "env hook seed --base <sha> --base-name main: read at the sha, and the hint is \`selvedge env approve --base main\` (the ref, never the sha)" || ko "hook --base-name hint: rc=$rc err='$err'"
+run "$S" env hook seed --base-name main
+{ [ "$rc" -eq 2 ] && grep -qF -- '--base-name' <<<"$err" && [ ! -e "$S/marker-pr" ]; } && ok "--base-name without --base is a usage error (exit 2), nothing runs" || ko "base-name alone: rc=$rc err='$err'"
 run "$H" env hook auth_setup
 { [ "$rc" -eq 0 ] && grep -qF 'no auth_setup hook' <<<"$out"; } && ok "a hook name not in selvedge.json is a no-op (exit 0)" || ko "undefined hook: rc=$rc out='$out'"
 run "$H" env hook teardown

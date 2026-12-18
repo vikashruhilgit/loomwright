@@ -93,12 +93,14 @@ For the owner to place under the next selvedge release heading (this change bump
 >   `null` for the working tree. Both records must agree, so a `freeze.json` whose `config_base`
 >   is changed, added or deleted is refused `plan_modified`, like an edited plan.
 > - **`run` reads it.** A plan frozen with `--base <ref>` reads `git show <ref>:selvedge.json`, and
->   each reset / seed hook runs as `selvedge env hook <name> --base <ref>`, so the hook command
->   text and the approval it needs are the base config's (approve them with `selvedge env approve --base
->   <ref>`; the store holds one hooks hash per repo). A recorded ref that can no longer be read is
->   `base_config_unreadable` before anything is claimed. The ref is read as recorded: a branch that
->   moved reads its new tip; pass a commit sha to `--base` to pin it. `run --replay` reads the
->   frozen folder's recorded source.
+>   each reset / seed hook runs as `selvedge env hook <name> --base <sha> --base-name <ref>`, so the
+>   hook command text and the approval it needs are the base config's (approve them with `selvedge
+>   env approve --base <ref>`; the store holds one hooks hash per repo). A recorded ref that can no
+>   longer be read is `base_config_unreadable` before anything is claimed. The ref is read as
+>   recorded: a branch that moved reads its new tip; pass a commit sha to `--base` to pin it. Within
+>   one run the ref is resolved to a commit once, and the run and every hook read that commit.
+>   `run --replay` reads the frozen folder's recorded source. A needs_auth hint names
+>   `selvedge auth setup --headed --base <ref>` for a base-frozen plan.
 > - **Unchanged without `--base`.** A plan frozen without `--base` reads the working tree as
 >   before. A folder frozen before this release records no source: it reads the working tree and
 >   prints one stderr line saying so.
