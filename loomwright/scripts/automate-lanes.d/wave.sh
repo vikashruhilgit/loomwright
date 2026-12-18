@@ -212,7 +212,7 @@ lanes_fleet_closeout() {
   [ -n "$rf" ] && [ "$#" -le 1 ] || die "usage: fleet-closeout <parent_runfile>"
   _lanes_parent_of "$rf" || { echo "fleet-closeout: refused — $LP_WHY"; return 1; }
   local parent="$LP_PARENT" primary="$LP_PRIMARY" table mb out rc tab doc closed="" n
-  local lane path item run state reason lrf mk lo w pid st lpr detail single=0 tk hmf="" MPF_N=0
+  local lane path item run state reason lrf mk lo w pid st lpr detail single=0 tk hmf="" MPF_N=0 cl
   tab="$(printf '\t')"
   rf="$primary/.supervisor/automate/$parent.md"; table="$primary/.supervisor/automate/$parent.lanes"
   _lanes_single_parent "$rf" && single=1   # `- parallel: 1` ⇒ the per-lane tokens line (step 5)
@@ -278,6 +278,10 @@ lanes_fleet_closeout() {
     lrf="$path/.supervisor/automate/$run.md"; mk="$path/.supervisor/automate/$run.meta-push-failed"
     lo="$path/.supervisor/automate/$run.closeout-leftover"
     case "$state" in removed|abandoned) _fc "lane — $lane $state"; continue ;; esac
+    # The repo profile's `cleanup`, read ONCE per lane from the lane root (_lanes_profile_cleanup, fail toward
+    # ask) and passed to every backstop lane-convert-ready below as --cleanup — the same key the lane driver
+    # and the merge watcher read, so a safe leftover is cleaned here too under `cleanup: auto`.
+    cl="$(_lanes_profile_cleanup "$path")"
     if [ -f "$mk" ]; then
       if ! _fc_mpf_clean; then _fc "human — $lane meta-push-failed: $(head -1 "$mk" 2>/dev/null | cut -c1-200)"; continue; fi
       # the scrub that refused this push reads clean now: the sanctioned backstop retries it (never a hand step)
@@ -285,7 +289,7 @@ lanes_fleet_closeout() {
       if lanes_proc_alive "$pid" "$st" "$path"; then _fc "waiting — $lane live lane process (pid $pid)"; continue; fi
       w="$(_lanes_live_watchers "$path" | head -1)"
       if [ -n "$w" ]; then _fc "waiting — $lane live merge watcher (pid ${w%%"$tab"*})"; continue; fi
-      out="$(bash "$SELF" lane-convert-ready "$path" 2>&1 </dev/null)"; rc=$?
+      out="$(bash "$SELF" lane-convert-ready "$path" --cleanup "$cl" 2>&1 </dev/null)"; rc=$?
       detail="$(printf '%s\n' "$out" | grep -E '^lane-convert-ready: (finalize|refused|FAILED)' | head -1)"
       [ -n "$detail" ] || detail="$(printf '%s\n' "$out" | grep '^lane-convert-ready: ' | tail -1)"
       if [ -f "$mk" ]; then
@@ -304,8 +308,13 @@ lanes_fleet_closeout() {
         continue
       fi
     fi
-    if [ -f "$lo" ]; then _fc_leftover; continue; fi
-    if _lanes_rf_done "$lrf"; then
+    # A recorded leftover is the human's — except under the profile's `cleanup: auto` on a lane the backstop
+    # can close out (merged / awaiting_go / done): then the backstop below runs lane-convert-ready --cleanup auto,
+    # which re-settles the marker on live state (cleans the safe rows; settle removes the marker when it ends
+    # complete), and only what is still recorded afterwards is reported as the human's.
+    if [ -f "$lo" ]; then
+      case "$cl/$state" in auto/merged|auto/awaiting_go|auto/done) ;; *) _fc_leftover; continue ;; esac
+    elif _lanes_rf_done "$lrf"; then
       _fc "lane — $lane closed out (## Status: done)"; closed="$closed$lane$tab$path$tab$item$tab$run
 "; continue
     fi
@@ -316,10 +325,10 @@ lanes_fleet_closeout() {
         w="$(_lanes_live_watchers "$path" | head -1)"
         if [ -n "$w" ]; then _fc "waiting — $lane live merge watcher (pid ${w%%"$tab"*})"; continue; fi
         hmf=""; [ "$state" != merged ] || _lanes_hm_gate || continue   # hand-merged (handmerge.sh): hold / wait, else hmf=--hand-merged
-        out="$(bash "$SELF" lane-convert-ready "$path" $hmf 2>&1 </dev/null)"; rc=$?
+        out="$(bash "$SELF" lane-convert-ready "$path" --cleanup "$cl" $hmf 2>&1 </dev/null)"; rc=$?
         case "$(printf '%s\n' "$out" | tail -1)" in
           "lane-convert-ready: converted $lane to awaiting_merge"*)   # a ready_for_release lane: the merged re-run follows
-            out="$(bash "$SELF" lane-convert-ready "$path" 2>&1 </dev/null)"; rc=$? ;;
+            out="$(bash "$SELF" lane-convert-ready "$path" --cleanup "$cl" 2>&1 </dev/null)"; rc=$? ;;
         esac
         detail="$(printf '%s\n' "$out" | grep -E '^lane-convert-ready: (finalize|refused|FAILED)' | head -1)"
         [ -n "$detail" ] || detail="$(printf '%s\n' "$out" | grep '^lane-convert-ready: ' | tail -1)"
