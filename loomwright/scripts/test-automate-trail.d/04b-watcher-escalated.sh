@@ -27,6 +27,11 @@ d="$GH_STUB_DIR"
 case "$*" in *statusCheckRollup*)
   if [ -f "$d/rollup-fail" ]; then echo "$*" >> "$d/argv.log"; echo 'GraphQL: statusCheckRollup timed out' >&2; exit 1; fi ;;
 esac
+case "${1:-} ${2:-}" in "api repos/"*"/compare/"*)   # the head-moved notice's compare: compare.json, else a failed read
+  echo "$*" >> "$d/argv.log"; [ -f "$d/compare.json" ] || exit 1
+  if [ -f "$d/compare-fail-once" ]; then rm -f "$d/compare-fail-once"; echo 'HTTP 502' >&2; exit 1; fi
+  cat "$d/compare.json"; exit 0 ;;
+esac
 case "${1:-} ${2:-} ${4:-} ${5:-} ${6:-}" in "pr view --json headRefOid,statusCheckRollup ")
   echo "$*" >> "$d/argv.log"
   jq -e --arg h "${3:-}" '[.[] | select(.url == $h)] | last' "$d/prs.json" || exit 1
@@ -401,3 +406,47 @@ hits="$(grep -nE 're-checks the PR each tick|resumes once|resume[sd]? on merge' 
 [ -z "$hits" ] && ok "AC14: decision-9 grep has no per-tick/auto-resume claim" || no "decision-9 hits: $hits"
 grep -qF '/loop` re-invokes `/automate` each tick' "$SKILL" && ok "§12's accurate /loop tick sentence kept" || no "§12 /loop sentence changed"
 grep -qF 'closeout' "$HERE/../commands/automate.md" && grep -qF 'trail-pr' "$HERE/../commands/automate.md" && ok "commands/automate.md mirrors the surface" || no "commands/automate.md surface missing"
+
+# (HMW) the head-moved notice (run automate-2026-12-17-202218, lane L2, PR #1233): an escalated check_pending park at
+# the checkout's HEAD L whose PR head moved on the forge to $ESHA (the owner's "Update branch"); GitHub's compare
+# L...$ESHA reads ahead / behind_by 0 ⇒ ONE `head moved:` line + ONE automate_head_moved notify, latched (a restarted
+# watcher stays silent); the watcher never re-drains, pushes or merges. Before the notice nothing was said at all.
+export LOOMWRIGHT_GH_BIN="$WE_GH"   # the WE wrapper again: it answers the compare from compare.json
+closeout_fixture 410; spy_reset; we_open; rm -f "$GH_STUB_DIR/compare.json"
+HMW_L="$(git -C "$P" rev-parse HEAD)"
+we_park check_pending --check ci --sha "$HMW_L"
+printf '{"status":"ahead","behind_by":0}\n' > "$GH_STUB_DIR/compare.json"
+printf 'OPEN\nOPEN\nOPEN\nCLOSED\n' > "$GH_STUB_DIR/state-seq"
+we_watch >/dev/null
+[ "$(we_n "merge-watch: head moved: $PRURL parked escalated check_pending at $HMW_L; its head is now $ESHA (moved on the forge)")" = "1" ] && [ "$(spy_count automate_head_moved "$SPYLOG.webhook")" = "1" ] \
+  && ok "(HMW1) a forge-side head move past an escalated check_pending park ⇒ one head moved line + one automate_head_moved notify" \
+  || no "(HMW1) lines: $(grep 'head moved' "$P/$RF_REL" | tr '\n' '|') webhook: $(tr '\n' '|' < "$SPYLOG.webhook" 2>/dev/null)"
+[ "$(grep -c "^api repos/.*/compare/$HMW_L...$ESHA" "$GH_STUB_DIR/argv.log")" = "1" ] && ! grep -q '^pr merge\|^run rerun' "$GH_STUB_DIR/argv.log" \
+  && ok "(HMW1) the compare read once for the new head; no merge, no rerun" || no "(HMW1) argv: $(tr '\n' '|' < "$GH_STUB_DIR/argv.log")"
+printf 'OPEN\nOPEN\nCLOSED\n' > "$GH_STUB_DIR/state-seq"
+we_watch >/dev/null
+[ "$(grep -c 'head moved:' "$P/$RF_REL")" = "1" ] && [ "$(spy_count automate_head_moved "$SPYLOG.webhook")" = "1" ] \
+  && ok "(HMW2) a restarted watcher does not report the same head again" || no "(HMW2) lines=$(grep -c 'head moved:' "$P/$RF_REL")"
+closeout_fixture 411; spy_reset; we_open; rm -f "$GH_STUB_DIR/argv.log"
+we_park check_pending --check ci --sha "$(git -C "$P" rev-parse HEAD)"
+printf '{"status":"diverged","behind_by":1}\n' > "$GH_STUB_DIR/compare.json"
+printf 'OPEN\nOPEN\nCLOSED\n' > "$GH_STUB_DIR/state-seq"
+we_watch >/dev/null
+[ "$(we_n 'head moved:')" = "0" ] && [ "$(spy_count automate_head_moved "$SPYLOG.webhook")" = "0" ] && ok "(HMW3) a diverged head (a rewrite, a local commit) ⇒ no notice" || no "(HMW3) $(grep 'head moved' "$P/$RF_REL")"
+closeout_fixture 412; spy_reset; we_open; rm -f "$GH_STUB_DIR/argv.log"
+we_park other --sha "$(git -C "$P" rev-parse HEAD)"
+printf '{"status":"ahead","behind_by":0}\n' > "$GH_STUB_DIR/compare.json"
+printf 'OPEN\nOPEN\nCLOSED\n' > "$GH_STUB_DIR/state-seq"
+we_watch >/dev/null
+[ "$(we_n 'head moved:')" = "0" ] && ! grep -q '/compare/' "$GH_STUB_DIR/argv.log" 2>/dev/null && ok "(HMW4) an escalated other park ⇒ no notice, no compare read (the owner's)" || no "(HMW4) $(grep 'head moved' "$P/$RF_REL")"
+# (HMW5) one failed compare read (a 502) latches nothing: the next poll reads it again and reports the move once
+closeout_fixture 413; spy_reset; we_open; rm -f "$GH_STUB_DIR/argv.log"
+we_park check_pending --check ci --sha "$(git -C "$P" rev-parse HEAD)"
+printf '{"status":"ahead","behind_by":0}\n' > "$GH_STUB_DIR/compare.json"; : > "$GH_STUB_DIR/compare-fail-once"
+printf 'OPEN\nOPEN\nOPEN\nOPEN\nCLOSED\n' > "$GH_STUB_DIR/state-seq"
+we_watch >/dev/null
+[ "$(we_n 'head moved:')" = "1" ] && [ "$(grep -c '/compare/' "$GH_STUB_DIR/argv.log")" = "2" ] && [ "$(spy_count automate_head_moved "$SPYLOG.webhook")" = "1" ] \
+  && ok "(HMW5) a failed compare read is retried on the next poll (2 reads), then one head moved line + one notify" \
+  || no "(HMW5) lines=$(we_n 'head moved:') compare reads=$(grep -c '/compare/' "$GH_STUB_DIR/argv.log")"
+rm -f "$GH_STUB_DIR/compare.json" "$GH_STUB_DIR/compare-fail-once"
+export LOOMWRIGHT_GH_BIN="$WE_STUB"
