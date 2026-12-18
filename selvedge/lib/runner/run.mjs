@@ -141,9 +141,9 @@ Execute a frozen run folder's plan.json in the guarded browser (no model is call
 .selvedge/runs.jsonl. A folder runs once (already_run); a plan.json whose sha256 is not plan.sha256's
 is refused (plan_modified).
 
-selvedge.json (origins, hooks, budgets, sign-in check) is read from the source the plan was frozen
-against, recorded as freeze.json's config_base: \`git show <ref>:selvedge.json\` for a plan frozen
-with --base <ref> (a ref that is gone is base_config_unreadable), the working tree for one frozen
+selvedge.json (origins, hooks, read_only, ready check, sign-in check) is read from the source the
+plan was frozen against, recorded as freeze.json's config_base: \`git show <ref>:selvedge.json\` for
+a plan frozen with --base <ref> (a ref that is gone is base_config_unreadable), the working tree for one frozen
 without. A folder frozen before the source was recorded reads the working tree (one stderr line).
 
   --replay <frozen-run-dir>  run the frozen plan again, byte for byte, in a NEW run folder

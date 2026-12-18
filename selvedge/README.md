@@ -922,7 +922,9 @@ criterion BLOCKED `needs_auth` (see [`auth` and the sign-in check](#auth-and-the
 **Which `selvedge.json` a run reads.** The one the plan was frozen against, recorded at freeze as
 `config_base` (in `freeze.json` and the freeze line): the origins allowlist, the hooks, the `ready`
 check and the sign-in check all come from it, so a pull request cannot change its own allowlist,
-hooks or budgets between `plan --base <ref>` and `run`.
+hooks, `read_only`, `ready` check or sign-in check between `plan --base <ref>` and `run`. (The run,
+step and planner-token budgets come from environment variables, not `selvedge.json`, so the recorded
+base does not pin them.)
 
 - A plan frozen with `--base <ref>` reads `git show <ref>:selvedge.json` in the repo that holds the
   run folder, never the working tree, and stderr says `config source: <ref> (git show

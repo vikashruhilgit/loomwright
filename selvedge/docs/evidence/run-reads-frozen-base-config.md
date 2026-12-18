@@ -84,8 +84,8 @@ For the owner to place under the next selvedge release heading (this change bump
 `selvedge/CHANGELOG.md` are unchanged, and no `changelog.d/` fragment is added).
 
 > `selvedge run` and `selvedge run --replay` read `selvedge.json` from the source the plan was
-> frozen against, so a pull request can no longer change its own origins, hooks or budgets between
-> `plan --base <ref>` and `run`.
+> frozen against, so a pull request can no longer change its own origins, hooks, `read_only`,
+> `ready` check or sign-in check between `plan --base <ref>` and `run`.
 >
 > - **The freeze records the source.** `freeze.json` and the `runs.jsonl` freeze line gain
 >   `config_base`: the `--base <ref>` given to `plan` / `plan --freeze`, exactly as passed, or

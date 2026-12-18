@@ -323,7 +323,6 @@ echo "-- config_base: a replay reads the frozen folder's recorded config source 
 XURL="http://localhost:1"
 WT_HOOK='"hooks":{"reset":"echo wt-reset >> \"$STUB_PW_LOG\""}'
 MAIN_HOOK='"hooks":{"reset":"echo main-reset >> \"$STUB_PW_LOG\""}'
-cfg() { printf '{"schema_version":1,"origins":%s%s}\n' "$2" "${3:+,$3}" > "$1/selvedge.json"; }
 RB3="$TMP/repo-cfgbase"; newrepo "$RB3"; git -C "$RB3" symbolic-ref HEAD refs/heads/main
 cfg "$RB3" "[\"$AURL\",\"$XURL\"]" "$WT_HOOK"
 gitc "$RB3" add selvedge.json && gitc "$RB3" commit -q -m base
@@ -345,11 +344,7 @@ check "AC8 run --replay --base main (the recorded ref): the replay runs as witho
   'rc === 2 && NEW !== "" && !err.includes("base_mismatch") && txt(E.STUB_PW_LOG) === "main-reset\nlaunch\n"'
 
 F6="$(folder legacy "$R" "$(stub_spec 31)")"
-node -e '
-const fs = require("fs"), path = require("path");
-const d = process.argv[1], id = path.basename(d), log = path.join(process.env.R, ".selvedge", "runs.jsonl");
-fs.writeFileSync(log, fs.readFileSync(log, "utf8").split("\n").map((l) => { if (!l.trim()) return l; const v = JSON.parse(l); if (v.event === "freeze" && v.run_id === id) { delete v.config_base; return JSON.stringify(v); } return l; }).join("\n"));
-const f = path.join(d, "freeze.json"); const z = JSON.parse(fs.readFileSync(f, "utf8")); delete z.config_base; fs.writeFileSync(f, JSON.stringify(z, null, 2) + "\n");' "$F6"
+strip_config_base "$F6"
 export FROZEN="$F6"
 RUN_ENV="$STUB" sel legacy-replay run --replay "$F6"
 check "AC6 run --replay of a legacy folder (no config_base in freeze.json or its freeze line): it replays on the working tree (exit 0, PASS) and stderr says exactly once that the folder records no config source" \

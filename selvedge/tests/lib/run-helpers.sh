@@ -17,11 +17,18 @@
 #   folder <label> <repo> <spec JSON>
 #                              a frozen run folder for the spec; prints its path ("" on failure);
 #                              with $FREEZE_BASE set it is frozen with `--base $FREEZE_BASE`
+#   cfg <repo> <origins JSON list> [<fragment>]
+#                              writes <repo>/selvedge.json with those origins and the optional extra
+#                              top-level fragment (e.g. a "hooks":{…} member)
 #   gitc <repo> <git args…>    git -C <repo> with a fixed author (the temp HOME has no identity)
 #   approve_hooks <repo> [<ref>]
 #                              records approval of <ref>:selvedge.json's hooks (the working tree's
 #                              without a ref) for <repo>, as `selvedge env approve [--base <ref>]`
 #                              would; the store holds one hooks hash per repo
+#   strip_config_base <run-dir> [line-only]
+#                              removes config_base from the folder's freeze line in its repo's
+#                              .selvedge/runs.jsonl and (unless line-only) from its freeze.json, as
+#                              a folder frozen before config_base was recorded has
 #   STUB_C, stub_spec <n>…     a spec of criteria the stub page passes (every read is
 #                              $STUB_PW_TEXT, "stub" by default); $SPEC_EXTRA is appended to the
 #                              spec object
@@ -88,6 +95,8 @@ folder() {
     && printf '%s' "$dir"
 }
 
+cfg() { printf '{"schema_version":1,"origins":%s%s}\n' "$2" "${3:+,$3}" > "$1/selvedge.json"; }
+
 gitc() { local d="$1"; shift; git -C "$d" -c user.name=t -c user.email=t@example.invalid "$@"; }
 
 approve_hooks() {
@@ -97,6 +106,17 @@ const A = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/env-approvals.
 const E = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/env-config.mjs').href);
 const { config, root } = E.loadConfig({ base: process.env.APPROVE_BASE || undefined });
 A.writeApproval({ root, identity: A.repoIdentity(root), sha256: A.hooksSha256(config.hooks) });")
+}
+
+strip_config_base() {
+  node -e '
+const fs = require("fs"), path = require("path"), cp = require("child_process");
+const [d, mode] = process.argv.slice(1);
+const id = path.basename(d);
+const root = cp.execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: d, encoding: "utf8" }).trim();
+const log = path.join(root, ".selvedge", "runs.jsonl");
+fs.writeFileSync(log, fs.readFileSync(log, "utf8").split("\n").map((l) => { if (!l.trim()) return l; const v = JSON.parse(l); if (v.event === "freeze" && v.run_id === id) { delete v.config_base; return JSON.stringify(v); } return l; }).join("\n"));
+if (mode !== "line-only") { const f = path.join(d, "freeze.json"); const z = JSON.parse(fs.readFileSync(f, "utf8")); delete z.config_base; fs.writeFileSync(f, JSON.stringify(z, null, 2) + "\n"); }' "$1" "${2:-}"
 }
 
 # shellcheck disable=SC2034  # used by the sourcing test

@@ -503,8 +503,6 @@ XURL="http://localhost:1"; export XURL
 WT_HOOK='"hooks":{"reset":"echo wt-reset >> \"$STUB_PW_LOG\""}'
 MAIN_HOOK='"hooks":{"reset":"echo main-reset >> \"$STUB_PW_LOG\""}'
 SPEC_X='{"origins":["$O","'"$XURL"'"],"criteria":['"${STUB_C/TEXT/Criterion 60}"',{"text":"Criterion X reads \"stub\"","steps":[{"type":"goto","url":"'"$XURL"'/"},{"type":"read","property":"text","locator":{"testid":"x"}},{"type":"expect","op":"equals","value":"stub"}]}]}'
-# cfg <repo> <origins JSON list> [<hooks fragment>] — writes <repo>/selvedge.json
-cfg() { printf '{"schema_version":1,"origins":%s%s}\n' "$2" "${3:+,$3}" > "$1/selvedge.json"; }
 # runlines <repo> — the number of event:"run" lines in <repo>'s runs.jsonl
 runlines() { grep -c '"event":"run"' "$1/.selvedge/runs.jsonl" 2>/dev/null || true; }
 
@@ -554,18 +552,6 @@ for edit in change delete; do
 done
 
 echo "-- config_base: a folder frozen before the key existed (stub browser)"
-# strip_config_base <run-dir> [line-only] — removes config_base from the folder's freeze line in
-# runs.jsonl and (unless line-only) from its freeze.json, as a folder frozen before this change has
-strip_config_base() {
-  node -e '
-const fs = require("fs"), path = require("path"), cp = require("child_process");
-const [d, mode] = process.argv.slice(1);
-const id = path.basename(d);
-const root = cp.execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: d, encoding: "utf8" }).trim();
-const log = path.join(root, ".selvedge", "runs.jsonl");
-fs.writeFileSync(log, fs.readFileSync(log, "utf8").split("\n").map((l) => { if (!l.trim()) return l; const v = JSON.parse(l); if (v.event === "freeze" && v.run_id === id) { delete v.config_base; return JSON.stringify(v); } return l; }).join("\n"));
-if (mode !== "line-only") { const f = path.join(d, "freeze.json"); const z = JSON.parse(fs.readFileSync(f, "utf8")); delete z.config_base; fs.writeFileSync(f, JSON.stringify(z, null, 2) + "\n"); }' "$1" "${2:-}"
-}
 F6="$(folder legacy "$R" "$(stub_spec 63)")"
 strip_config_base "$F6"
 run legacy "$F6" "$STUB"
