@@ -25,6 +25,10 @@ fi
 #   AC8   a draft whose Severity line is `unspecified` or missing is listed (MEDIUM+); a LOW one is not
 #   AC9   `Fix selected on this PR` with an empty / non-numeric / out-of-range / malformed note ⇒ exit 2, nothing
 #         written, the ask re-prints; n = 1 ⇒ no `Fix selected` option (answering it is refused the same way)
+#   AC11  card #243 (2026-12-18): inside a lane, `Fix selected on this PR` with NO note ⇒ the picks lane-answer recorded
+#         (the answer file's `selection`, bound to this ask's exact draft list) decide — the fix-now spawn for that
+#         draft; they win over a disagreeing note; a selection recorded for another draft list is never read (no note
+#         ⇒ exit 2, nothing written), and outside a lane no answer file is read at all
 #   AC10  can't ask (--non-interactive, `{"cant_ask": true}`; pre- and post-park) ⇒ MEDIUM+ drafts stay
 #         undecided, the named outcome kept, no fix-now recorded or spawned; below-MEDIUM still followed up `auto`
 #   LOCK  a refused post-park run lock ⇒ nothing written, the drafts undecided (never a guessed decision)
@@ -269,6 +273,46 @@ db_ac9() {
   return 0
 }
 
+# AC11 — a lane's structured selection (lane-answer's answer file) decides Fix selected without the note
+db_ac11_af() { # <file name> <picks JSON> <drafts JSON> — a lane-answer answer file carrying an AUT-DISMISS selection
+  mkdir -p "$CASE_ROOT/.supervisor/inbox/answers"
+  jq -cn --argjson p "$2" --argjson d "$3" '{answers: {"N dismissed review finding(s)": "Fix selected on this PR"}, note: null,
+      source: "human", via: "studio", at: "2026-12-18T10:00:00Z", selection: {picks: $p, drafts: $d}}' > "$CASE_ROOT/.supervisor/inbox/answers/$1"
+}
+db_ac11() {
+  local drv="$1" drafts sel unsel s0 o rc mode
+  for mode in nonote disagree; do
+    db_pre "$DB_MEDIUM2" || { LEG_MSG="scratch"; return 1; }
+    db_call "$drv" "$CASE_DIR/seams.none" --result "$DB_READY"
+    [ "$DB_RC" = 0 ] && [ "$(db_jq -r .gate)" = AUT-DISMISS ] || { db_fail "$mode: want the AUT-DISMISS ask"; return 1; }
+    drafts="$(db_jq -c '.questions[0].drafts')"; sel="$(db_jq -r '.questions[0].drafts[1]')"; unsel="$(db_jq -r '.questions[0].drafts[0]')"
+    [ -s "$CASE_ROOT/.supervisor/lane.json" ] || { LEG_MSG="$mode: the fixture is no lane (no .supervisor/lane.json)"; return 1; }
+    db_ac11_af toolu_old.json '[1]' '["another/draft-a.md","another/draft-b.md"]'   # another ask's list: never read
+    db_ac11_af toolu_x.json '[2]' "$drafts"
+    if [ "$mode" = nonote ]; then db_call "$drv" "$CASE_DIR/seams.none" --result '{"answers":["Fix selected on this PR"]}'
+    else db_call "$drv" "$CASE_DIR/seams.none" --result '{"answers":["Fix selected on this PR"],"note":"1"}'; fi
+    [ "$DB_RC" = 0 ] && db_jq -e --arg n "${sel##*/}" '.do == "spawn" and .what == "fix-now re-drain" and (.findings | length) == 1 and .findings[0].draft == $n' >/dev/null \
+      && [ "$(db_row "$sel" | cut -f2)" = fix-now ] && db_auto "$unsel" \
+      || { db_fail "$mode: want the fix-now spawn for ${sel##*/} (the recorded selection [2])"; return 1; }
+  done
+  # a selection bound to another draft list only ⇒ not read: no note ⇒ refused exit 2, nothing written
+  db_pre "$DB_MEDIUM2" || { LEG_MSG="scratch (stale)"; return 1; }
+  db_call "$drv" "$CASE_DIR/seams.none" --result "$DB_READY"
+  db_ac11_af toolu_old.json '[1]' '["another/draft-a.md","another/draft-b.md"]'
+  s0="$(snapshot)"
+  o="$(in_case "$drv" "$CASE_DIR/seams.none" bash "$drv" "$CASE_RF" --result '{"answers":["Fix selected on this PR"]}' 2>/dev/null)"; rc=$?
+  [ "$rc" = 2 ] && [ -z "$o" ] && [ "$s0" = "$(snapshot)" ] || { LEG_MSG="stale selection, no note ⇒ exit $rc '${o:0:80}' (want 2, nothing written)"; return 1; }
+  # outside a lane (its lane.json removed) the matching answer file is never read: no note ⇒ refused the same way
+  db_pre "$DB_MEDIUM2" || { LEG_MSG="scratch (no lane)"; return 1; }
+  db_call "$drv" "$CASE_DIR/seams.none" --result "$DB_READY"
+  rm -f "$CASE_ROOT/.supervisor/lane.json"
+  db_ac11_af toolu_x.json '[2]' "$(db_jq -c '.questions[0].drafts')"
+  s0="$(snapshot)"
+  o="$(in_case "$drv" "$CASE_DIR/seams.none" bash "$drv" "$CASE_RF" --result '{"answers":["Fix selected on this PR"]}' 2>/dev/null)"; rc=$?
+  [ "$rc" = 2 ] && [ -z "$o" ] && [ "$s0" = "$(snapshot)" ] || { LEG_MSG="no lane.json, no note ⇒ exit $rc '${o:0:80}' (want 2, nothing written)"; return 1; }
+  return 0
+}
+
 # AC10 — can't ask: MEDIUM+ drafts with fix-now available stay undecided, the named outcome kept, never a fix-now;
 # below-MEDIUM still followed up `auto`
 db_nofixnow() { ! grep -q "${TAB}fix-now" "$(db_led)" 2>/dev/null && ! grep -q 'owner decisions (dismissed)' "$CASE_RF"; }
@@ -484,6 +528,7 @@ for db_leg in "PFIXED:db_pfixed:PICK pending (resume): a fix-now-unconfirmed dra
   "AC5:db_ac5:a canary title (quote, backticks, \$(…), fake ## Status) ⇒ nothing executes, the question quotes it as jq data, auto_followed_up holds only script-built paths, no new column-0 heading" \
   "AC8:db_ac8:Severity unspecified / missing ⇒ listed (MEDIUM+), LOW ⇒ not listed" \
   "AC9:db_ac9:Fix selected with an empty / non-numeric / out-of-range / malformed note (or none) ⇒ exit 2, nothing written, the ask re-prints; n = 1 offers no Fix selected (answering it ⇒ exit 2)" \
+  "AC11:db_ac11:card #243 — in a lane, Fix selected with no note ⇒ the answer file's recorded selection decides (fix-now for draft 2), over a disagreeing note; a selection for another draft list, or outside a lane, is never read (exit 2, nothing written)" \
   "AC10:db_ac10:can't ask (--non-interactive / cant_ask, pre- and post-park) ⇒ MEDIUM+ undecided, the named outcome kept, no fix-now; below-MEDIUM still follow-up auto" \
   "LOCK:db_lock:a refused post-park run lock ⇒ nothing written, every draft undecided" \
   "GATE:db_refuse:a post-park refuse — gate line ⇒ nothing asked, nothing written" \
@@ -506,6 +551,8 @@ if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
   }
   db_pin AC4 db_ac4 'st_set fixnow_offer true || st_set fixnow_offer false' 'st_set fixnow_offer true || st_set fixnow_offer true' \
     'fix-now always available'
+  db_pin AC11 db_ac11 'sel="$(ns_lane_selection "$lab" "$batch")"' 'sel=""' \
+    'the lane selection never read (the note alone decides)'
   db_pin AC1 db_ac1 'case "$(ns_lc "$s")" in low|info) return 0 ;; *) return 1 ;; esac' 'case "$(ns_lc "$s")" in *) return 1 ;; esac' \
     'every severity classed MEDIUM+'
   db_pin AC2 db_ac2 'if [ "$kind" = finding ] && { [ "$(st fixnow_offer)" != true ] || ns_below_medium "$path"; }; then continue; fi' 'if false; then continue; fi' \

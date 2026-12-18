@@ -41,7 +41,7 @@
 #   lane-launch <lane_dir> --host-denied '<reason>'      record a host-refused spawn as blocked_launch
 #   relay-hook                                           PreToolUse / PermissionRequest hook (stdin: hook JSON)
 #   lane-answer <lane_dir> <tool_use_id> --owner-command '<cmd>' [--via <client>] [--without-gate-optout]
-#        [--answer <label> [--note-file <path>] | --answers-file <path>]
+#        [--answer <label> [--note-file <path>] [--selection <n,m>] | --answers-file <path>]
 #        the answer: --answer (question "0"; the note read from --note-file), or --answers-file (a file holding the JSON
 #        below), else stdin: {"answers":{"0":"<label>"},"note":"<optional free text>"} — the flags need no pipe or
 #        redirect (a host's command gate may refuse both); --answer with --answers-file, --note-file without
@@ -50,6 +50,8 @@
 #        the lane reads answer_pending)
 #        a typed answer ("Other"): {"other":{"<n>":"<text>"}} for a question `answers` picks nothing for; control
 #        characters but newline and tab removed, refused blank or > 2000 chars; delivered as that question's answer
+#        AUT-DISMISS `Fix selected on this PR`: the picks as --selection "1,3" (beside --answer) or "selection":[1,3]
+#        (else a numbers-only note), checked against the lane driver's pending draft list; none ⇒ refused
 #   lane-answer <lane_dir> --deliver-pending --owner-command '<cmd>' [--without-gate-optout]
 #        deliver a kept answer (the poll; lane-wait reports `deliver <lane> <id>` once admission allows it);
 #        takes no answer of its own: --answer, --answers-file, --note-file or --answered-by is refused (stdin is never read)

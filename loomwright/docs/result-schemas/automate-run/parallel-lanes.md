@@ -20,6 +20,7 @@ One JSON file per answered lane question, beside its question file `inbox/questi
 |---|---|---|
 | `answers` | `{"<question text>": "<label[,label…]>", …}` — keyed by the question's text, valued with its own option labels, or with the owner's typed text for a question answered "Other" (the `lane-answer` input is index-keyed, typed answers under `other`; `_lanes_validate_answers` re-keys both) | labels only |
 | `typed` | present only when the owner typed an answer: the question texts answered in the owner's own words (control characters but newline and tab removed first; then at least one non-whitespace character and at most 2,000 characters); absent on a picked-label answer, so that file is unchanged | never |
+| `selection` | present only on an AUT-DISMISS `Fix selected on this PR` answer: `{picks, drafts}` — `picks` the draft numbers to fix (ascending, unique, each 1..n), `drafts` the asked draft paths in the question's 1..n order, read by `lane-answer` from the lane driver's own pending ask (`<lane>/.supervisor/automate/<run_id>.next-step.json`), never from the question text. The driver reads it there (`automate-next-step.sh` `ns_lane_selection`, bound to that exact draft list) and it wins over the note, so the decision never rests on the lane session copying a note; absent on every other answer, so that file is unchanged | never (AUT-DISMISS is human-only) |
 | `note` | the owner's optional note, or `null` | `null` — a policy carries no note |
 | `source` | `"human"` | `"policy"` |
 | `via` | the client the owner answered through | `"policy"` |

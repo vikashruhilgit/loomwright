@@ -1,3 +1,0 @@
-<!-- bump: minor -->
-Save many routed seats with one provider check
-`setup-routing.sh apply --seats <id>=<p>[:<m>],…` routes several seats in one write and runs `setup-providers.sh check` at most once. One run already checked only once; the saving is in starts: a host that started one `--seat` run per seat started a new process, and so a new check with its smoke prompt to every installed provider, for each seat (about 14,500 tokens a time on Grok). `revoke --seats <id>,…` takes several back at once. An empty item or any bad item refuses the whole list, and nothing is written. New guarded actions `routing.set-seats` and `routing.unset-seats` declare them, so a host such as Loomwright Studio's AI routing tab saves a whole stage with one start.

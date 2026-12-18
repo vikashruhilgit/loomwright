@@ -158,6 +158,10 @@
 #   LF why a fill runs fewer lanes than N (20-lane-fill, rolling-pool item 3): `running K of N lanes` and one reason
 #     per slot that runs no lane — every lane state, every planner reason, a budget hold, a paused run, the --write
 #     record (once), lane-status --json `fill` and the run-end `fill summary:` line
+#   DS an AUT-DISMISS Fix selected answer's picks (21-dismiss-selection, card #243): lane-answer --selection / "selection"
+#     / a numbers-only note, checked against the lane driver's own pending draft list; a Fix selected with no picks, a
+#     pick out of range, a selection on another label, an unreadable draft list — each refused, nothing written; the
+#     answer file records {picks, drafts}, relay-hook annotates them, a HELD one is kept and delivered — one mutation control
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -171,8 +175,8 @@ S="$HERE/automate-lanes.sh"
 # sources first; 03 and 05 were split so only the sections that read 01-create-to-wait's lanes (03b, 05's AJ)
 # stay in its group, and the rest run in groups 3-6 (03c split off 03 for the same reason).
 # usage: test-automate-lanes.sh [--group <g> | --all]
-TAL_PARTS="01-create-to-wait 02-readiness-to-convert 03-fixes-to-finalize 03b-feed-and-policy 03c-closeout-sidecars 04-fleet-closeout-to-optout 05-timeline-and-gate 05b-validation-gate 06-phase-sessions 07-evidence-files 08-scope-regate 09-status-json 10-mcp-connectors 11-lane-host-state 12-lane-host-state-stable 13-owner-note 14-scope-question 15-closeout-settle 16-typed-answer 17-live-step-pr 18-per-pr-mode 19-run-sampler 20-lane-fill"
-TAL_GROUPS="1=01-create-to-wait,02-readiness-to-convert,03b-feed-and-policy,05-timeline-and-gate 2=08-scope-regate,13-owner-note,14-scope-question 3=03-fixes-to-finalize 4=04-fleet-closeout-to-optout,06-phase-sessions 5=05b-validation-gate,07-evidence-files,09-status-json,10-mcp-connectors,11-lane-host-state,12-lane-host-state-stable 6=03c-closeout-sidecars,15-closeout-settle,16-typed-answer,17-live-step-pr,18-per-pr-mode,19-run-sampler,20-lane-fill"
+TAL_PARTS="01-create-to-wait 02-readiness-to-convert 03-fixes-to-finalize 03b-feed-and-policy 03c-closeout-sidecars 04-fleet-closeout-to-optout 05-timeline-and-gate 05b-validation-gate 06-phase-sessions 07-evidence-files 08-scope-regate 09-status-json 10-mcp-connectors 11-lane-host-state 12-lane-host-state-stable 13-owner-note 14-scope-question 15-closeout-settle 16-typed-answer 17-live-step-pr 18-per-pr-mode 19-run-sampler 20-lane-fill 21-dismiss-selection"
+TAL_GROUPS="1=01-create-to-wait,02-readiness-to-convert,03b-feed-and-policy,05-timeline-and-gate 2=08-scope-regate,13-owner-note,14-scope-question 3=03-fixes-to-finalize 4=04-fleet-closeout-to-optout,06-phase-sessions 5=05b-validation-gate,07-evidence-files,09-status-json,10-mcp-connectors,11-lane-host-state,12-lane-host-state-stable 6=03c-closeout-sidecars,15-closeout-settle,16-typed-answer,17-live-step-pr,18-per-pr-mode,19-run-sampler,20-lane-fill,21-dismiss-selection"
 . "$HERE/part-groups-lib.sh"
 pg_select "$HERE/test-automate-lanes.sh" "$TAL_PARTS" "$TAL_GROUPS" "$@" || exit 1
 set --
@@ -383,6 +387,7 @@ pg_want 17-live-step-pr && tal_part 17-live-step-pr && . "$HERE/test-automate-la
 pg_want 18-per-pr-mode && tal_part 18-per-pr-mode && . "$HERE/test-automate-lanes.d/18-per-pr-mode.sh"
 pg_want 19-run-sampler && tal_part 19-run-sampler && . "$HERE/test-automate-lanes.d/19-run-sampler.sh"
 pg_want 20-lane-fill && tal_part 20-lane-fill && . "$HERE/test-automate-lanes.d/20-lane-fill.sh"
+pg_want 21-dismiss-selection && tal_part 21-dismiss-selection && . "$HERE/test-automate-lanes.d/21-dismiss-selection.sh"
 pg_tick
 echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]
