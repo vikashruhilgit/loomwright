@@ -21,8 +21,10 @@
 #       (the next owner line still counts); an unterminated heredoc, an unbalanced quote, an
 #       unclosed (( )) and an unclosed delimiter quote are fail-closed ERRORs
 #   M.  MACHINE-READ — a comment line, PARK:, a *_RESULT token, a literal beginning with { or [,
-#       both run-file key forms, a line redirected to a file and a space-free value are ignored;
-#       a line sent to stderr still counts; Python strings, comments and docstrings
+#       both run-file key forms, a command redirected to a file (with any `$( )` nested in it,
+#       and across a continuation line) and a space-free value are ignored; a message sent to
+#       stderr, or after a DIFFERENT command's redirect on the same line, still counts; Python
+#       strings, comments and docstrings
 #   A1. a new unexplained use exits 1 and names the file, path:line, term and plain phrase (a
 #       double-quoted literal, a printf format, after a splice); A1b the base-copy filter
 #   A2. below baseline prints `lower the baseline`; --write-baseline lowers the entry
@@ -38,6 +40,8 @@
 #   A8. RELAY TABLE — every sibling session-resume.sh names on a non-comment line has a row in the
 #       gate's table (read with --relay-table), and every `surface:` file exists
 #   A9. CI WIRING — ci.yml fetches a dedicated base ref, sets require-base, runs both scripts
+#   A10. SCORE.SH SYNC — the term ERE, the parenthetical ERE, the plain-phrase grep and ere_quote
+#       are byte-identical in the gate and in the eval scorer (score.sh cannot be sourced)
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../loomwright/scripts/hermetic-test-env.sh"
 set -uo pipefail
@@ -158,16 +162,16 @@ equals "L3 a heredoc inside \$( ) is skipped, the line after it counts" 1 \
 equals "L3 a heredoc on a continued line starts after the continuation" 1 \
   "$(cnt "$(printf 'cat <<EOF | sed s/a/b/ \\\n  | cat\nthe drain body\nEOF\necho "the drain is waiting"')")"
 equals "L4 a # inside a word is not a comment" 1 "$(cnt 'x=a#b; echo "the drain is waiting"')"
-equals "L6 a single-quoted { inside \${ } does not open a brace" 2 \
-  "$(cnt "$(printf 'echo "a ${left:-'"'"'{'"'"'} the drain here"\necho "the drain is waiting"')")"
+equals "L6 a single-quoted } inside \${ } does not close it" 1 \
+  "$(cnt "$(printf 'x=${y:-'"'"'}'"'"'}\necho "the drain is waiting"')")"
 equals "L6 a double-quoted } inside \${ } does not close it" 2 \
   "$(cnt "$(printf 'echo "a ${x:-"}"} the drain here"\necho "the drain is waiting"')")"
 equals "L6 an escaped } inside \${ } does not close it" 2 \
   "$(cnt "$(printf 'x="${7:-{\\}}"\necho "a drain here"\necho "the drain is waiting"')")"
 equals "L6 a bare { inside \${ } does not open a level (bash closes at the first })" 2 \
   "$(cnt "$(printf 'echo "a ${x:-{a}b} the drain here"\necho "the drain is waiting"')")"
-equals "L6 a nested \${ } opens a level" 2 \
-  "$(cnt "$(printf 'echo "a ${x:-${y:-q}} the drain here"\necho "the drain is waiting"')")"
+equals "L6 a nested \${ } opens a level (its } does not close the outer one)" 2 \
+  "$(cnt "$(printf 'echo "a ${x:-${y:-q}'"'"'"'"'"'} the drain here"\necho "the drain is waiting"')")"
 # L5 — a construct the scanner cannot close is an ERROR (fail closed), never a silent skip
 scan_err() { # scan_err <hook body> -> the gate's output; RC set
   printf '#!/usr/bin/env bash\n%s\n' "$1" > "$P/$HOOK"
@@ -210,6 +214,16 @@ equals "M6 a line appended to a file is ignored"                0 "$(cnt 'echo "
 equals "M6 a line sent to /dev/null is ignored"                 0 "$(cnt 'echo "the drain is running" >/dev/null')"
 equals "M6 control: a line sent to stderr still counts"         1 "$(cnt 'echo "the drain is running" >&2')"
 equals "M6 control: a 2> redirect does not move the output"     1 "$(cnt 'echo "the drain is running" 2>/dev/null')"
+equals "M6 a redirect on an earlier command (|| { … }) does not hide the message" 1 \
+  "$(cnt 'command -v jq >/dev/null 2>&1 || { echo "jq is needed before the drain can run"; exit 0; }')"
+equals "M6 a redirect on the if condition does not hide the then message" 1 \
+  "$(cnt 'if git diff --quiet >/dev/null; then echo "the drain is done"; fi')"
+equals "M6 a redirect on a continuation line of the printing command is seen" 0 \
+  "$(cnt "$(printf 'echo "the drain is running" \\\n  > "$f"')")"
+equals "M6 a \$( ) inside a redirected command is covered by that redirect" 0 \
+  "$(cnt "echo \"x \$(printf 'the drain is done') y\" > \"\$f\"")"
+equals "M6 control: a redirect inside \$( ) does not hide the outer message" 1 \
+  "$(cnt 'echo "x $(git diff >/dev/null) the drain is here"')"
 equals "M7 a space-free value literal is ignored"               0 "$(cnt "$(printf '[ "$st" = "READY" ] && x="drain"')")"
 equals "M8 a Python string counts"                              1 "$(pycnt 'msg = "the drain is running"')"
 equals "M8 a single-quoted Python string counts"                1 "$(pycnt "msg = 'the drain is running'")"
@@ -455,7 +469,7 @@ while IFS= read -r nm; do
   [ -f "$repo_root/loomwright/scripts/$nm" ] || continue
   [ "$nm" = "session-resume.sh" ] && continue
   nnamed=$((nnamed + 1))
-  row="$(printf '%s\n' "$TABLE" | awk -F'|' -v k="$nm" '$1 == k { print; exit }')"
+  row="$(awk -F'|' -v k="$nm" '$1 == k { print; exit }' <<<"$TABLE")"
   if [ -n "$row" ]; then pass=$((pass+1)); echo "ok   - A8 session-resume.sh names $nm and the relay table classifies it"; else
     fail=$((fail+1)); echo "FAIL - A8 session-resume.sh names $nm on a non-comment line but SESSION_START_CALLS has no row for it (classify it as surface:<file> or out-of-scope:<reason>)"; fi
 done <<EOF
@@ -489,6 +503,29 @@ contains "A9 the step runs the gate" "$step" "bash scripts/check-plain-language.
 lacks    "A9 the step carries no || true" "$step" "|| true"
 gate_code="$(grep -vE '^[[:space:]]*#' "$GATE")"
 lacks    "A9 the gate's code carries no || true" "$gate_code" "|| true"
+
+# ---------------------------------------------------------------------------------------------
+# A10 — the gate's is_explained / term ERE mirror score.sh's term_explained (kept in step here)
+SCORE="$repo_root/loomwright/evals/plain-language-reports/lib/score.sh"
+# sync_line <file> <ERE> -> the first line matching ERE, leading whitespace removed ("" if none)
+sync_line() { grep -m 1 -E -e "$2" "$1" | sed 's/^[[:space:]]*//'; }
+for spec in \
+  'term ERE~^[[:space:]]*pat="\(\^\|' \
+  'parenthetical ERE~grep -q -E .*\[\[:alpha:\]\]\+\[\[:space:\]\]\+' \
+  'plain-phrase grep~grep -q -i -F -e "\$' \
+  'ere_quote~^ere_quote\(\) '; do
+  what="${spec%%~*}"; re="${spec#*~}"
+  g="$(sync_line "$GATE" "$re")"; s="$(sync_line "$SCORE" "$re")"
+  [ -n "$g" ] && [ -n "$s" ]; check "A10 the $what is found in both the gate and score.sh" 0 $?
+  # the parameter names differ ($1/$2 in the gate, $line/$plain in score.sh): compare the pattern
+  case "$what" in
+    'term ERE') # the term variable's name differs: compare around the ere_quote call
+      g="${g%%\$(ere_quote*}<term>${g#*\")}"; s="${s%%\$(ere_quote*}<term>${s#*\")}" ;;
+    'parenthetical ERE') g="${g#*-E }"; g="${g%% <<<*}"; s="${s#*-E }"; s="${s%% <<<*}" ;;
+    'plain-phrase grep') g="${g%%-e *}"; s="${s%%-e *}" ;;
+  esac
+  equals "A10 the $what is identical in the gate and score.sh" "$s" "$g"
+done
 
 echo "---------------------------------------------------------------------------"
 echo "test-check-plain-language: $pass passed, $fail failed"

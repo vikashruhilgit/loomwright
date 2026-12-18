@@ -43,10 +43,12 @@
 #      the rest of a file. A literal
 #      matching MACHINE_READ_ERE is excluded: it contains `PARK:`, or a `*_RESULT` token, or it
 #      begins with `{` or `[` (a JSON or log record), or it has the run-file key form `- <key>: `
-#      or `<key>=` with an `_` in the key. In a `.sh` file, every literal on a line whose standard
-#      output is redirected to a file or discarded (`>` / `>>` / `&>` to anything other than
-#      `&1`, `&2`, `/dev/stdout` or `/dev/stderr`) is excluded; a `2>` redirect does not move the
-#      output. These rules apply to every quote style.
+#      or `<key>=` with an `_` in the key. In a `.sh` file, every literal of a COMMAND whose
+#      standard output is redirected to a file or discarded (`>` / `>>` / `&>` to anything other
+#      than `&1`, `&2`, `/dev/stdout` or `/dev/stderr`) is excluded, and so is every literal of a
+#      `$( )` / backtick command nested in it; a command ends at `;`, `&`, `|`, `(`, `)` and an
+#      unescaped line end, so `cmd >/dev/null || echo "…"` still counts the echo. A `2>` redirect
+#      does not move the output. These rules apply to every quote style.
 #   4. TERM MATCHING. Each `.terms[].term` of the glossary, case-insensitive unless the entry has
 #      `"case_sensitive": true`, as a whole word: `-` and `_` count as word characters and an
 #      optional plural `s` is matched (`(^|[^[:alnum:]_-])<term>s?([^[:alnum:]_-]|$)`).
@@ -55,15 +57,15 @@
 #      more words. This MIRRORS `term_explained` and the term ERE in
 #      loomwright/evals/plain-language-reports/lib/score.sh (and skills/plain-language/SKILL.md
 #      §"Internal terms"), with the literal (one printed message) as the unit in place of the
-#      report's first-occurrence line. is_explained below is the one helper; a change to one copy
-#      is a visible change to the other (score.sh cannot be sourced: it scores as it loads).
+#      report's first-occurrence line. is_explained below is the one helper; score.sh cannot be
+#      sourced (it scores as it loads), so the self-test asserts the two copies' EREs are equal.
 #   One use = one (literal, term) pair: a term twice in one literal counts once.
 #
 # HONEST LIMITS: a literal spanning lines (a multi-line string, a heredoc body, a Python
 # docstring) is not examined; nor is single-quoted text that is not a `printf` format or an `echo`
-# argument, nor a `printf` argument printed through `%s`. The redirect rule is per line, so a
-# `{ …; } > file` block or a `>` on a continuation line is not seen; `[[ a > b ]]` reads as a
-# redirect. A `case` pattern's `)` inside `$( … )` ends the substitution early. Quotes inside
+# argument, nor a `printf` argument printed through `%s`. A redirect on a block (`{ …; } > file`,
+# `while …; done > file`) is not seen; `[[ a > b ]]` reads as a redirect of its own command. A
+# `case` pattern's `)` inside `$( … )` ends the substitution early. Quotes inside
 # arithmetic are not tracked (a `)` in a quoted string there ends it early).
 # Inflected forms (`parked`, `healing`) are not matched, exactly as in score.sh. ADDING A GLOSSARY
 # TERM counts its existing unexplained uses at once, and the raise check refuses to absorb that
@@ -200,8 +202,20 @@ err() { echo "check-plain-language: ERROR — $*"; errors=$((errors + 1)); }
 # B = backticks, D = double quotes, S = single quotes, A = `$'…'`; Y = Python code, YS = a Python
 # string. Program text, so it may not hold a single quote (it is built with sprintf("%c", 39)).
 SCAN_AWK='
-function push(t) { d++; ft[d] = t; nw[d] = 0; inw[d] = 0; rpend[d] = 0; rbuf[d] = ""; rmulti[d] = 0; rlast[d] = -9; pd[d] = 0; sbuf[d] = ""; sline[d] = ln; sinc[d] = 0 }
-function emit(l, t) { nl++; LL[nl] = l; LT[nl] = t }
+function push(t,   k) {
+  d++; ft[d] = t; nw[d] = 0; inw[d] = 0; rpend[d] = 0; rbuf[d] = ""; rmulti[d] = 0; rlast[d] = -9; pd[d] = 0; sbuf[d] = ""; sline[d] = ln; sinc[d] = 0; cm[d] = 0; pcm[d] = 0
+  # A shell code frame gets a command id; its parent is the command of the nearest code frame
+  # below, so a `$( )` inside a redirected command is covered by that redirect too.
+  if (t == "C" || t == "P" || t == "B") {
+    for (k = d - 1; k >= 1; k--) if (ft[k] == "C" || ft[k] == "P" || ft[k] == "B") { pcm[d] = cm[k]; break }
+    newcmd(d)
+  }
+}
+# newcmd(c) — a new simple command starts in code frame c (at its start and at every boundary).
+function newcmd(c) { cm[c] = ++cmdn; par[cmdn] = pcm[c] }
+function emit(l, t, cmd) { nl++; LL[nl] = l; LT[nl] = t; LC[nl] = cmd }
+# redirected(x) — 1 when command x, or a command it is nested in, sends standard output elsewhere.
+function redirected(x) { while (x) { if (x in rdc) return 1; x = par[x] } return 0 }
 # scanerr(msg) — the file shape could not be read; one line per file to ef (the caller fails).
 function scanerr(msg) { if (!serr) print curf "\t" msg > ef; serr = 1 }
 function kind(t) {
@@ -210,10 +224,10 @@ function kind(t) {
   if (t == "B") return "a backtick substitution"; if (t == "R") return "an arithmetic (( ))"
   return "a Python string"
 }
-function flush(c) { if (rpend[c]) { if (!rmulti[c]) emit(rline[c], rbuf[c]); rpend[c] = 0; rbuf[c] = ""; rmulti[c] = 0 } }
+function flush(c) { if (rpend[c]) { if (!rmulti[c]) emit(rline[c], rbuf[c], rcmd[c]); rpend[c] = 0; rbuf[c] = ""; rmulti[c] = 0 } }
 function wordpart(c, x) { if (!inw[c]) { inw[c] = 1; w[c, nw[c]] = "" } w[c, nw[c]] = w[c, nw[c]] x }
 function endword(c) { if (inw[c]) { inw[c] = 0; nw[c]++ } }
-function boundary(c) { endword(c); nw[c] = 0 }
+function boundary(c) { endword(c); nw[c] = 0; newcmd(c) }
 # printed(c, idx) — 1 when word idx of the command in frame c is printed text: the format
 # argument of printf (after -v NAME and --) or any argument of echo.
 function printed(c, idx,   k, j, cmd) {
@@ -234,7 +248,7 @@ function seg_open(t, inc, at,   c, touch) {
   c = d
   touch = (rpend[c] && rlast[c] == at - 1)
   if (!touch) flush(c)
-  if (!rpend[c]) { rpend[c] = 1; rline[c] = ln; rbuf[c] = ""; rmulti[c] = 0 }
+  if (!rpend[c]) { rpend[c] = 1; rline[c] = ln; rbuf[c] = ""; rmulti[c] = 0; rcmd[c] = cm[c] }
   wordpart(c, "Q")
   push(t); sinc[d] = inc; sline[d] = ln
 }
@@ -264,8 +278,8 @@ function brace_end(s, k,   n, depth, x, q) {
   }
   return n
 }
-# redirect(s, i, amp) — i is at `>`; marks the line when standard output goes to a file or is
-# discarded; returns the index of the last character of the operator.
+# redirect(s, i, amp) — i is at `>`; marks the current command (cm[d]) when standard output goes
+# to a file or is discarded; returns the index of the last character of the operator.
 function redirect(s, i, amp,   out, prev, j, tgt, k, rest) {
   out = 1
   if (!amp) { prev = substr(s, i - 1, 1); if (prev ~ /[0-9]/ && prev != "1") out = 0 }
@@ -274,7 +288,7 @@ function redirect(s, i, amp,   out, prev, j, tgt, k, rest) {
   if (substr(s, j + 1, 1) == "&") {
     j++; tgt = ""
     while (substr(s, j + 1, 1) ~ /[0-9-]/) { j++; tgt = tgt substr(s, j, 1) }
-    if (out && tgt != "1" && tgt != "2") rd[ln] = 1
+    if (out && tgt != "1" && tgt != "2") rdc[cm[d]] = 1
     return j
   }
   if (out) {
@@ -282,7 +296,7 @@ function redirect(s, i, amp,   out, prev, j, tgt, k, rest) {
     while (substr(s, k, 1) == " " || substr(s, k, 1) == "\t") k++
     rest = substr(s, k)
     if (substr(rest, 1, 1) == DQ || substr(rest, 1, 1) == SQ) rest = substr(rest, 2)
-    if (index(rest, "/dev/stderr") != 1 && index(rest, "/dev/stdout") != 1) rd[ln] = 1
+    if (index(rest, "/dev/stderr") != 1 && index(rest, "/dev/stdout") != 1) rdc[cm[d]] = 1
   }
   return j
 }
@@ -297,7 +311,7 @@ FNR == 1 { if (cur != "") scan(cur); cur = FILENAME; n = 0 }
 END { if (cur != "") scan(cur) }
 function scan(fname,   mode, s, len, cont, i, ch, t, c, j, nx, tr, dash, q, h, x, k, any, ok) {
   mode = (fname ~ /\.py$/) ? "py" : "sh"
-  d = 0; ln = 1; pos = 0; nl = 0; nh = 0; split("", rd); curf = fname; serr = 0
+  d = 0; ln = 1; pos = 0; nl = 0; nh = 0; split("", rdc); split("", par); curf = fname; serr = 0
   push(mode == "py" ? "Y" : "C")
   for (ln = 1; ln <= n; ln++) {
     s = L[ln]; len = length(s); cont = 0
@@ -432,7 +446,7 @@ function scan(fname,   mode, s, len, cont, i, ch, t, c, j, nx, tr, dash, q, h, x
   if (d > 1) scanerr("line " sline[2] ": " kind(ft[2]) " never closes")
   for (k = d; k >= 1; k--) if (ft[k] != "S" && ft[k] != "A" && ft[k] != "D" && ft[k] != "YS" && ft[k] != "R") flush(k)
   for (k = 1; k <= nl; k++) {
-    if (LL[k] in rd) continue
+    if (redirected(LC[k])) continue
     t = LT[k]
     if (index(t, " ") == 0) continue
     if (t ~ mre) continue
