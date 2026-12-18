@@ -211,3 +211,28 @@ lanes_catchup() {
   else _lanes_cu_end "$C behind — $k commit(s) behind origin/$base (${tip:0:12}); the merge is clean; $d"; fi
   return 0
 }
+# ---- the scope re-gate question's per-PR wording (scope.sh _lanes_sg_question / _lanes_sg_parallel_note) -----------
+# _lanes_sg_perpr — after _lane_ctx: 0 when the lane's parent run recorded `- wave_mode: off` (per-PR mode: each lane
+# parks on its own PR, no wave PR), read from the parent run file as every lane-create reads it (_lanes_wave_off); no
+# parent context, or a run with no such line, is wave mode (1). _lanes_sg_where prints how a question names the other
+# lanes: `in this wave`, or `running beside it` in per-PR mode; _lanes_sg_defer_words what Defer to next wave does.
+_lanes_sg_perpr() { [ -n "${LN_PRIMARY:-}" ] && [ -n "${LN_PARENT:-}" ] && _lanes_wave_off "$LN_PRIMARY/.supervisor/automate/$LN_PARENT.md"; }
+_lanes_sg_where() { if _lanes_sg_perpr; then printf 'running beside it'; else printf 'in this wave'; fi; }
+_lanes_sg_others() { if _lanes_sg_perpr; then printf 'the other running lanes'; else printf 'the rest of its wave'; fi; }
+_lanes_sg_defer_words() {
+  if _lanes_sg_perpr; then printf 'defer it (it leaves the running lanes and is planned again when a lane frees)'
+  else printf 'defer to the next wave'; fi
+}
+#
+# _lanes_sg_perpr_note <label> — scope.sh _lanes_sg_parallel_note's sentence in per-PR mode: there is no wave build, each
+# lane opens its own PR, so the second to merge is behind the base and a conflict in the shared files parks that lane
+# escalated for the owner (lane-base-check's re-pass, lanes.md "Per-PR mode"); a declared generated file is no
+# exception, since nothing regenerates it on a base re-pass.
+_lanes_sg_perpr_note() {
+  local lb="$1"
+  if [ -n "$SG_FILES" ] && [ "$SG_KIND" = overlap ]; then
+    printf '%s' "$lb means each lane opens its own PR changing $SG_FILES: once one merges, the other is behind the base, and a conflict there parks that lane escalated for you to resolve on its PR branch (per-PR mode: no wave build integrates them, and no shared file is regenerated)."
+  else
+    printf '%s' "$lb means each lane opens its own PR: once one merges, the other is behind the base, and a conflict in what cannot be compared parks that lane escalated for you to resolve on its PR branch (per-PR mode: no wave build integrates them)."
+  fi
+}

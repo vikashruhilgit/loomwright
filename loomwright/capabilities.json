@@ -2369,7 +2369,23 @@
       "value": 0
     },
     {
-      "explain": "Follow-up drafts are waiting for a decision.",
+      "explain": "Some review findings still need your call: /backlog --state proposed lists them (the --dismissed- drafts). Keep each for later or drop it with dismissed-decide.",
+      "field": "/undecided_drafts",
+      "id": "backlog-undecided-drafts",
+      "op": "gt",
+      "report": "backlog",
+      "resolve": {
+        "args": [
+          "--state",
+          "proposed"
+        ],
+        "command": "backlog"
+      },
+      "severity": "attention",
+      "value": 0
+    },
+    {
+      "explain": "Review findings are kept for later as follow-up drafts. Nothing waits on you: /backlog --state follow_up lists them; bundle the ones you want into one work item with followup-bundle, or drop the rest.",
       "field": "/totals/follow_up",
       "id": "backlog-follow-up",
       "op": "gt",
@@ -2381,7 +2397,7 @@
         ],
         "command": "backlog"
       },
-      "severity": "attention",
+      "severity": "info",
       "value": 0
     },
     {

@@ -392,9 +392,10 @@
 #    lanes_readiness (`lane-readiness`), lanes_validation_gate (`validation-gate`)
 # - wave.sh: _lanes_base_of … lanes_wave_plan — WAVE CLOSE: lanes_fleet_closeout (`fleet-closeout`),
 #    _lanes_wave_resolve (automate-wave.sh sources this file for it), lanes_wave_plan (`wave-plan`)
-# - wave-mode.sh: _lanes_wave_mode … lanes_catchup — per-PR mode (`wave: off`): the recorded mode,
+# - wave-mode.sh: _lanes_wave_mode … _lanes_sg_perpr_note — per-PR mode (`wave: off`): the recorded mode,
 #    its one-time `## Run Config` record (from lane-create), lanes_base_check (`lane-base-check`, the merge queue),
-#    lanes_catchup (`lane-catchup`, the catch-up check before a lane's READY park)
+#    lanes_catchup (`lane-catchup`, the catch-up check before a lane's READY park), and the scope re-gate
+#    question's per-PR wording (_lanes_sg_perpr … _lanes_sg_perpr_note, read by scope.sh)
 # - fill.sh: _lanes_fill_n … lanes_fill — why a fill runs fewer lanes than N: lanes_fill (`lane-fill`) over the
 #    planner's own `plan-waves --fill`, its ## Progress line and <run_id>.fill.json sidecar, the sidecar reader
 #    lane-status --json shows as `fill` (_lanes_fill_json) and the parent finalize's `fill summary:` line
