@@ -635,6 +635,13 @@ mkstub ur3 "printf 'provider edit\\n' > src.txt" "printf '%s\\n' '$UR_ANSWER'" '
 run_write ur3 "$P_US" worker
 assert_eq "UR3 a failed run still records what it reports spending" "write_failed:14523" "$(jf ur3 .write_status):$(jf ur3 .usage.total_tokens)"
 reset_wt
+# UR4: the usage parse takes the jq that LOOMWRIGHT_JQ_BIN names, as lens-run.sh does (review of #1242).
+UR4_JQ="$TMP/ur4-jq"
+printf '#!/bin/bash\nprintf x >> "%s.log"\nexec "%s" "$@"\n' "$UR4_JQ" "$(command -v jq)" > "$UR4_JQ"; chmod +x "$UR4_JQ"
+mkstub ur4 "printf 'provider edit\\n' > src.txt" "printf '%s\\n' '$UR_ANSWER'"
+run_write ur4 "$P_US" worker LOOMWRIGHT_JQ_BIN="$UR4_JQ"
+assert_eq "UR4 the usage parse runs through LOOMWRIGHT_JQ_BIN and still reads the report" "yes:14523" "$( [ -s "$UR4_JQ.log" ] && echo yes || echo no):$(jf ur4 .usage.total_tokens)"
+reset_wt
 
 echo ""
 echo "RESULT: $pass passed, $fail failed"

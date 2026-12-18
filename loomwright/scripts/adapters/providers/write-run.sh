@@ -1143,11 +1143,13 @@ fi
 
 # The provider's own usage report, read once from the raw answer whatever the
 # outcome (a timed-out or failed run still spent what it reports).
+# The jq is LOOMWRIGHT_JQ_BIN's when set, as lens-run.sh resolves it.
 USAGE_LIB="$SCRIPT_DIR/usage-lib.sh"
-if [ -n "${PROVIDER_USAGE_SHAPE:-}" ] && [ -r "$USAGE_LIB" ] && command -v jq >/dev/null 2>&1; then
+USAGE_JQ="${LOOMWRIGHT_JQ_BIN:-jq}"
+if [ -n "${PROVIDER_USAGE_SHAPE:-}" ] && [ -r "$USAGE_LIB" ] && command -v "$USAGE_JQ" >/dev/null 2>&1; then
   # shellcheck disable=SC1090
   . "$USAGE_LIB"
-  USAGE_JSON="$(usage_json_of "$PROVIDER_USAGE_SHAPE" "$RAW_OUT" "$(command -v jq)")"
+  USAGE_JSON="$(usage_json_of "$PROVIDER_USAGE_SHAPE" "$RAW_OUT" "$USAGE_JQ")"
   case "$USAGE_JSON" in "{"*|'"unknown"') ;; *) USAGE_JSON='"unknown"' ;; esac
 fi
 
