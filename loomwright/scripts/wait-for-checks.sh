@@ -26,7 +26,8 @@
 #   wait-for-checks.sh <pr_url> --sha <sha> --bound <seconds> \
 #       [--interval <s>] [--required-only | --review-check-pattern <glob>] \
 #       [--all-checks [--ignore-checks <json array>]] \
-#       [--names] [--named-required <json array>] [--call-max <s> [--continue | --restart]]
+#       [--names] [--named-required <json array>] [--call-max <s> [--continue | --restart]] \
+#       [--running-bound <s>]
 #
 #   <pr_url>       the PR being waited on (any bare positional argument).
 #   --sha <sha>    the commit the caller is waiting for. A rollup reported
@@ -36,6 +37,27 @@
 #                  and load-bearing for BOTH call-site shapes (§U2.5's scoped
 #                  wait and the confirming pass).
 #   --bound <s>    hard wall-clock ceiling on the wait, in seconds.
+#   --running-bound <s>
+#                  OPT-IN (drain-slow-ci). A second, longer ceiling, counted from
+#                  the same start as --bound, that applies ONLY while CI at the
+#                  sha is still moving: when --bound is reached and ANY check in
+#                  the WHOLE rollup at the sha (scope or not, bar --ignore-checks
+#                  names) is still pending as checks-rollup.sh judges it (any
+#                  status but COMPLETED, or a status context in state PENDING /
+#                  EXPECTED), the wait goes on until the checks settle,
+#                  nothing runs any more, or this ceiling — whichever is first.
+#                  Whole rollup, not the scope: an aggregate required check
+#                  (`ci` that `needs:` the suites) does not EXIST in the rollup
+#                  until the suites finish, so only the suites show the CI is
+#                  still running (run automate-2026-12-17-202218: three lanes
+#                  parked check_pending at the 1800 s bound while `ci` was queued
+#                  or its suites ran; each went green minutes later). A required
+#                  check that never starts, with nothing else running, still ends
+#                  the wait at --bound. A value <= --bound changes nothing. Under
+#                  --call-max the extended total is the persisted deadline minus
+#                  --bound plus this value, so every call must pass the same pair.
+#                  A non-numeric value ⇒ `pending=bad_usage`. WITHOUT the flag the
+#                  output is byte-unchanged.
 #   --interval <s> poll interval, in seconds (default 15, matching
 #                  review-heal/SKILL.md's documented poll_interval).
 #   --required-only
@@ -218,6 +240,7 @@ HAVE_NAMED=0
 ALL_CHECKS=0
 IGNORE_JSON="[]"
 HAVE_IGNORE=0
+RUNNING_BOUND=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -253,6 +276,10 @@ while [ $# -gt 0 ]; do
       CALL_MAX="${1#--call-max=}"; shift ;;
     --continue)
       CONTINUE=1; shift ;;
+    --running-bound)
+      RUNNING_BOUND="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+    --running-bound=*)
+      RUNNING_BOUND="${1#--running-bound=}"; shift ;;
     --restart)
       RESTART=1; shift ;;
     --review-check-pattern)
@@ -300,6 +327,17 @@ fi
 # Zero-padded numbers are decimal: `$((… + BOUND))` read `08` as a bad octal literal, and the error
 # aborted the deadline block, so the run silently fell back to the non-resumable path.
 case "$BOUND" in *[!0-9]*) ;; *) BOUND=$((10#$BOUND)) ;; esac   # BOUNDDEC
+# --running-bound: a decimal integer, else bad usage (never a silent unbounded wait); <= --bound is no extension.
+if [ -n "$RUNNING_BOUND" ]; then
+  case "$RUNNING_BOUND$BOUND" in
+    *[!0-9]*)
+      log "--running-bound and --bound must be non-negative integers"
+      printf 'ELAPSED sha=%s required=pending review_producing=elapsed pending=bad_usage\n' "$SHA"
+      exit 0 ;;
+  esac
+  RUNNING_BOUND=$((10#$RUNNING_BOUND))
+  [ "$RUNNING_BOUND" -gt "$BOUND" ] || RUNNING_BOUND=""
+fi
 
 if ! command -v "$JQ_BIN" >/dev/null 2>&1; then
   log "jq not found — cannot parse gh output"
@@ -357,7 +395,9 @@ if [ -n "$CALL_MAX" ]; then
     if [ "$RESTART" -eq 0 ]; then
       _kept="$("$JQ_BIN" -r '.deadline | select(type == "number" and . == floor) | tostring' "$STATE_FILE" 2>/dev/null || true)"
       case "$_kept" in ''|*[!0-9]*) _kept="" ;; esac
-      [ -n "$_kept" ] && [ "$_kept" -le "$_now" ] && _kept=""
+      # an expired base deadline whose --running-bound extension is still open stays in flight too
+      [ -n "$_kept" ] && [ "$_kept" -le "$_now" ] \
+        && { [ -z "$RUNNING_BOUND" ] || [ $((_kept - BOUND + RUNNING_BOUND)) -le "$_now" ]; } && _kept=""
     fi
     if [ -n "$_kept" ]; then
       DEADLINE="$_kept"
@@ -606,6 +646,7 @@ while :; do
 
   required_settled=0
   required_green=1
+  running_any=0       # --running-bound: some check at the sha is still queued or running
   rp_settled=1        # vacuously settled when not tracked (--required-only)
   pending_names=""
   all_unknown=0       # --all-checks: the whole-rollup judgement could not be computed ⇒ required=unknown (a red required check stays red)
@@ -650,6 +691,13 @@ EOF_STATS
 
     if [ "$_req_materialized" -ge "$_req_total" ] 2>/dev/null && [ "$_req_inflight" -eq 0 ] 2>/dev/null; then
       required_settled=1
+    fi
+    # --running-bound: is CI at this sha still moving? The WHOLE rollup bar the ignored names (see the header),
+    # judged by checks-rollup.sh's one state table (never restated here); unreadable ⇒ nothing counts as running.
+    if [ -n "$RUNNING_BOUND" ]; then
+      running_any="$(checks_rollup_judge "$JQ_BIN" "$rollup" "$IGNORE_JSON" '[]' 2>/dev/null \
+        | "$JQ_BIN" -r 'if ((.pending // []) | length) > 0 then 1 else 0 end' 2>/dev/null)"
+      [ "$running_any" = 1 ] || running_any=0
     fi
     if [ "$no_required_list" -eq 1 ] && [ "$SECONDS" -lt "$NO_LIST_GRACE" ]; then
       required_settled=0
@@ -732,10 +780,29 @@ EOF_ROWS
   fi
 
   _elapsed=0
+  _deadline_eff="$DEADLINE"
   if [ -n "$DEADLINE" ]; then
     [ "$(date +%s)" -ge "$DEADLINE" ] && _elapsed=1
   elif [ "$SECONDS" -ge "$BOUND" ] 2>/dev/null; then
     _elapsed=1
+  fi
+  # --running-bound: past --bound, CI still moving at the sha ⇒ keep waiting up to the longer ceiling
+  if [ -n "$RUNNING_BOUND" ] && [ "$running_any" -eq 1 ]; then
+    if [ -n "$DEADLINE" ]; then
+      # only PAST the plain deadline: before it, the reported total (CONTINUE remaining=) is the plain bound's
+      if [ "$_elapsed" -eq 1 ]; then
+        _deadline_eff=$((DEADLINE - BOUND + RUNNING_BOUND))
+        [ "$(date +%s)" -lt "$_deadline_eff" ] && _elapsed=0
+      fi
+    elif [ "$_elapsed" -eq 1 ] && [ "$SECONDS" -lt "$RUNNING_BOUND" ]; then
+      _elapsed=0
+    fi
+    if [ "$_elapsed" -eq 0 ] && [ "${_ext_logged:-0}" -eq 0 ]; then
+      if { [ -n "$DEADLINE" ] && [ "$(date +%s)" -ge "$DEADLINE" ]; } || { [ -z "$DEADLINE" ] && [ "$SECONDS" -ge "$BOUND" ]; }; then
+        log "--bound ${BOUND}s reached with checks still queued or running at $SHA — waiting up to --running-bound ${RUNNING_BOUND}s"
+        _ext_logged=1
+      fi
+    fi
   fi
   if [ "$_elapsed" -eq 1 ]; then
     _req_field="pending"
@@ -757,7 +824,7 @@ EOF_ROWS
   # (not a result — the caller calls again with --continue on the same sha).
   if [ -n "$DEADLINE" ] && [ "$SECONDS" -ge "$CALL_MAX" ]; then
     [ -n "$pending_names" ] || pending_names="none"
-    printf 'CONTINUE sha=%s remaining=%s pending=%s%s\n' "$SHA" "$((DEADLINE - $(date +%s)))" "$pending_names" "$(names_suffix)"
+    printf 'CONTINUE sha=%s remaining=%s pending=%s%s\n' "$SHA" "$((_deadline_eff - $(date +%s)))" "$pending_names" "$(names_suffix)"
     exit 0
   fi
 

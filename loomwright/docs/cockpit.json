@@ -180,7 +180,8 @@
           "/keys/trust_unprotected/value": "boolean",
           "/keys/ignore_checks/value": "array",
           "/keys/wave/value": "string",
-          "/keys/ci_gate/value": "string"
+          "/keys/ci_gate/value": "string",
+          "/keys/check_wait_max/value": "number"
         }
       }
     },

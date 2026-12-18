@@ -72,7 +72,7 @@ if [ "${RH_SKIP_MUTANTS:-0}" != 1 ] && [ -z "${RH_CASES:-}" ]; then
     if leg_t_retry "$m"; then no "MT: dropping the read retry left T green"; else ok "MT: dropping the read retry turns T red"; fi
   else no "MT: mutant not built"; fi
   # MC — the restart carry dropped: a pushed fix reports as zero after a restart (#830)
-  if m="$(build_mutant C "flag_claim_outer: \$cho} + \$carry')\"" "flag_claim_outer: \$cho}')\"")"; then
+  if m="$(build_mutant C "flag_check_wait_max: \$cwm} + \$carry')\"" "flag_check_wait_max: \$cwm}')\"")"; then
     if leg_t_restart "$m"; then no "MC: dropping the restart carry left T green"; else ok "MC: dropping the restart carry turns T red"; fi
   else no "MC: mutant not built"; fi
   # ME — the dismissal evidence check removed: a dismissal citing nothing checkable is taken

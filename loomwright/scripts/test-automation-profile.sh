@@ -131,7 +131,7 @@ plant() { mkdir -p "$1"; printf '%s' "$2" > "$1/automation.json"; }
 all_default() {   # all_default <output> — every key line reads its default
   local o="$1" kv
   for kv in "merge: ask" "after_merge: stop" "cleanup: ask" "required_reviews: 0" "trust_unprotected: false" \
-            "ignore_checks: []" "required_checks: []" "auto_gates: true" "wave: on" "ci_gate: auto"; do
+            "ignore_checks: []" "required_checks: []" "auto_gates: true" "wave: on" "ci_gate: auto" "check_wait_max: 3600"; do
     grep -qxF -- "$kv (source: default)" <<<"$o" && continue
     grep -q -- "^$(printf '%s' "$kv" | sed 's/[][]/\\&/g') (source: default) (not yet read: " <<<"$o" && continue
     echo "missing default line: $kv"; return 1
@@ -139,8 +139,8 @@ all_default() {   # all_default <output> — every key line reads its default
   [ "$(printf '%s\n' "$o" | grep -c '(source: profile)')" = 0 ] || { echo "a profile source survived"; return 1; }
 }
 
-FULL_SET=(merge=auto after_merge=continue cleanup=auto required_reviews=2 trust_unprotected=true auto_gates=false 'ignore_checks=["deploy-preview"]' 'required_checks=["ci"]' wave=off ci_gate=affected)
-EXPECT='{"after_merge":"continue","auto_gates":false,"ci_gate":"affected","cleanup":"auto","ignore_checks":["deploy-preview"],"merge":"auto","required_checks":["ci"],"required_reviews":2,"trust_unprotected":true,"wave":"off"}'
+FULL_SET=(merge=auto after_merge=continue cleanup=auto required_reviews=2 trust_unprotected=true auto_gates=false 'ignore_checks=["deploy-preview"]' 'required_checks=["ci"]' wave=off ci_gate=affected check_wait_max=5400)
+EXPECT='{"after_merge":"continue","auto_gates":false,"check_wait_max":5400,"ci_gate":"affected","cleanup":"auto","ignore_checks":["deploy-preview"],"merge":"auto","required_checks":["ci"],"required_reviews":2,"trust_unprotected":true,"wave":"off"}'
 
 c_set_home() {
   local s="$1" h="$T/h-set" out
@@ -180,13 +180,15 @@ ignore_checks: [\"deploy-preview\"] (source: profile) (not yet read: the drain, 
 required_checks: [\"ci\"] (source: profile) (not yet read: the drain, gate and gate-auto read .supervisor/config.json for this key)
 auto_gates: false (source: profile) (not yet read: the drain, gate and gate-auto read .supervisor/config.json for this key)
 wave: off (source: profile)
-ci_gate: affected (source: profile)"
+ci_gate: affected (source: profile)
+check_wait_max: 5400 (source: profile)"
   [ "$out" = "$want" ] || { echo "full get differs: $out"; return 1; }
   [ "$(ap "$s" "$d" get "$R" cleanup)" = "cleanup: auto (source: profile)" ] || { echo "get <key>"; return 1; }
   [ "$(ap "$s" "$d" get "$R" required_reviews --value)" = 2 ] || { echo "--value number"; return 1; }
   [ "$(ap "$s" "$d" get "$R" required_checks --value)" = '["ci"]' ] || { echo "--value array"; return 1; }
   [ "$(ap "$s" "$d" get "$R" merge --value 2>&1)" = auto ] || { echo "--value merge"; return 1; }
   [ "$(ap "$s" "$d" get "$R" wave --value 2>&1)" = off ] || { echo "--value wave"; return 1; }
+  [ "$(ap "$s" "$d" get "$R" check_wait_max --value 2>&1)" = 5400 ] || { echo "--value check_wait_max"; return 1; }
 }
 
 c_get_unset() {
@@ -194,11 +196,11 @@ c_get_unset() {
   d="$(st unset)"
   out="$(ap "$s" "$d" get "$R" 2>&1)" || { echo "rc (no file)"; return 1; }
   all_default "$out" || return 1
-  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 10 ] || { echo "extra lines (no file): $out"; return 1; }
+  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 11 ] || { echo "extra lines (no file): $out"; return 1; }
   ap "$s" "$d" set "$R2" merge=auto --by owner >/dev/null 2>&1 || { echo "set R2"; return 1; }
   out="$(ap "$s" "$d" get "$R" 2>&1)" || { echo "rc (no entry)"; return 1; }
   all_default "$out" || return 1
-  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 10 ] || { echo "extra lines (no entry): $out"; return 1; }
+  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 11 ] || { echo "extra lines (no entry): $out"; return 1; }
 }
 
 c_malformed() {
@@ -211,7 +213,7 @@ c_malformed() {
     [ "$rc" = 0 ] || { echo "rc=$rc for: $body"; return 1; }
     all_default "$out" || { echo "for: $body"; return 1; }
     [ "$(printf '%s\n' "$out" | grep -c '^automation_profile_malformed — ')" = 1 ] || { echo "advisory count for: $body :: $out"; return 1; }
-    [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 11 ] || { echo "line count for: $body"; return 1; }
+    [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 12 ] || { echo "line count for: $body"; return 1; }
   done
 }
 
@@ -330,7 +332,7 @@ c_concurrent() {
   done
   wait
   [ "$(jq -cS '.repos["owner/repo"]' "$d/automation.json")" = "$EXPECT" ] || { echo "lost update: $(jq -cS . "$d/automation.json")"; return 1; }
-  [ "$(wc -l < "$d/automation.log" | tr -d ' ')" = 10 ] || { echo "log lines: $(wc -l < "$d/automation.log")"; return 1; }
+  [ "$(wc -l < "$d/automation.log" | tr -d ' ')" = 11 ] || { echo "log lines: $(wc -l < "$d/automation.log")"; return 1; }
 }
 
 c_hermetic() {
@@ -356,7 +358,7 @@ c_repo_relative() {
   cp "$rr/.supervisor/config.json" "$rr/.supervisor/automation.json"
   out="$(cd "$rr" && ap "$s" "$d" get "$rr" 2>&1)" || { echo "rc"; return 1; }
   all_default "$out" || { echo "a repo-relative file was read: $out"; return 1; }
-  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 10 ] || { echo "extra lines: $out"; return 1; }
+  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 11 ] || { echo "extra lines: $out"; return 1; }
 }
 
 warn_case() {   # warn_case <script> <store> <gh mode> <expected state> [extra args] — echoes the gh call count

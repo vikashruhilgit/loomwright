@@ -83,6 +83,12 @@
 #            last reported — silences only that identical line); the watcher keeps
 #            watching for the merge. Any other cause, or no line ⇒ no check
 #            polling at all (today's behavior).
+#            LANE SETTLE (drain-slow-ci): after a `now mergeable` report on a check_pending line, when this run
+#            file is a lane's (its checkout's .supervisor/lane.json names lane, primary and parent_run_id — any
+#            mode), it runs `automate-auto-resume.sh fire <parent run file> --trigger checks_settled --lane <L>`
+#            once (the report's own latch): that script re-reads the facts and resumes the lane, whose RECONCILE
+#            settle re-drains one round at that head and whose GATE writes the park (READY, gate-eval under
+#            auto_merge). The watcher still writes no park itself. LOOMWRIGHT_AUTO_RESUME_ARM=0 skips it.
 #   AUTO-RESUME (single-lane and per-PR mode only): after a closeout that got past its guards, when this
 #            run file is a single-lane lane's (lane.json `"single_lane": true`) or a per-PR lane's
 #            (`"per_pr": true`, the profile's `wave: off`), it runs `automate-auto-resume.sh fire
@@ -487,6 +493,7 @@ esc_recheck() {
     progress "now mergeable: $chk green on $sha (attempt $a)"
     notify_as automate_escalation_recheck "$pr_url now mergeable — $chk green on $sha (attempt $a); /automate item $item (run $run_id) still waits for a human merge"
     echo "merge-watch: now mergeable: $chk green on $sha (attempt $a)"
+    [ "$cause" = check_pending ] && lane_settle_fire
   else
     progress "still failing: $chk ${concl:-unknown} — rerun: gh run rerun ${rid:-<run_id>} --failed (attempt $a)"
     notify_as automate_escalation_recheck "$pr_url still failing — $chk ${concl:-unknown} on $sha (attempt $a); rerun: gh run rerun ${rid:-<run_id>} --failed (/automate item $item, run $run_id)"
@@ -566,6 +573,20 @@ single_lane_parent() {
   "$JQ" -e '.single_lane == true or .per_pr == true' "$lj" >/dev/null 2>&1 || return 0
   p="$("$JQ" -r '.primary // empty' "$lj" 2>/dev/null)"; r="$("$JQ" -r '.parent_run_id // empty' "$lj" 2>/dev/null)"
   [ -n "$p" ] && [ -n "$r" ] && [ -f "$p/.supervisor/automate/$r.md" ] && printf '%s' "$p/.supervisor/automate/$r.md"
+  return 0
+}
+
+# lane_settle_fire — a lane's check_pending park whose checks went green at the parked head: hand it to
+# automate-auto-resume.sh checks_settled (which re-reads every fact and resumes the lane's own RECONCILE settle).
+# Not a lane, an unreadable lane.json, or the auto-resume callers disarmed ⇒ nothing (the `now mergeable` line stands).
+lane_settle_fire() {
+  local lj="${root:-$rf_dir/../..}/.supervisor/lane.json" p r l
+  [ "${LOOMWRIGHT_AUTO_RESUME_ARM:-1}" != 0 ] || return 0
+  p="$("$JQ" -r '.primary // empty' "$lj" 2>/dev/null)"; r="$("$JQ" -r '.parent_run_id // empty' "$lj" 2>/dev/null)"
+  l="$("$JQ" -r '.lane // empty' "$lj" 2>/dev/null)"
+  case "$l" in L[0-9]|L[0-9][0-9]) ;; *) return 0 ;; esac
+  [ -n "$p" ] && [ -n "$r" ] && [ -f "$p/.supervisor/automate/$r.md" ] || return 0
+  bash "$HERE/automate-auto-resume.sh" fire "$p/.supervisor/automate/$r.md" --trigger checks_settled --lane "$l" </dev/null 2>&1
   return 0
 }
 

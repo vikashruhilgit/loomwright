@@ -23,8 +23,8 @@ n_case "$N_E2E_OK"
 printf '%s\n' "CONTINUE sha=$SHA_A remaining=600 pending=e2e" "SETTLED sha=$SHA_A required=green review_producing=settled" > "$C/seq/wait.lines"
 drv "$DRIVER" --start drain; n_rc="$RCV"; drv "$DRIVER"
 drv "$DRIVER" --result-file "$FIX/converged-ready/report-1.json"
-if [ "$n_rc" = 3 ] && grep -q "^wait $PR --sha $SHA_A .*--review-check-pattern \*review\*,claude\* --all-checks --ignore-checks \[\] --call-max 540$" "$C/calls.log" \
-   && grep -q "^wait $PR --sha $SHA_A .*--all-checks --ignore-checks \[\] --call-max 540 --continue$" "$C/calls.log" \
+if [ "$n_rc" = 3 ] && grep -q "^wait $PR --sha $SHA_A .*--review-check-pattern \*review\*,claude\* --all-checks --ignore-checks \[\] --running-bound 3600 --call-max 540$" "$C/calls.log" \
+   && grep -q "^wait $PR --sha $SHA_A .*--all-checks --ignore-checks \[\] --running-bound 3600 --call-max 540 --continue$" "$C/calls.log" \
    && [ "$(printf '%s' "$OUT" | jq -r '.decision')" = READY ] && grep -qx '  checks_waited: \[ci, claude-review, e2e\]' < <(b_block); then
   ok "N: AC1 a running non-required check is waited on (--all-checks, resumed) and listed in checks_waited"
 else no "N: AC1 waited ⇒ rc $n_rc, $(nr_what), waits: $(grep '^wait ' "$C/calls.log" | tr '\n' '|') $(b_block | grep checks_waited)"; fi
@@ -80,7 +80,7 @@ n_case "$N_E2E_RED" '{"ignore_checks": ["e2e"]}'
 drv "$DRIVER" --start drain; drv "$DRIVER" --result-file "$FIX/converged-ready/report-1.json"
 if [ "$(printf '%s' "$OUT" | jq -r '.decision')" = READY ] && grep -qx '  checks_ignored: \[e2e\]' < <(b_block) \
    && grep -qx '  checks_waited: \[ci, claude-review\]' < <(b_block) \
-   && grep -q "^wait $PR --sha $SHA_A .*--all-checks --ignore-checks \[\"e2e\"\] --call-max 540$" "$C/calls.log"; then
+   && grep -q "^wait $PR --sha $SHA_A .*--all-checks --ignore-checks \[\"e2e\"\] --running-bound 3600 --call-max 540$" "$C/calls.log"; then
   ok "N: AC6 ignore_checks [e2e] ⇒ the red e2e is not judged, READY converged, checks_ignored: [e2e]"
 else no "N: AC6 ignored ⇒ $(nr_what) $(b_block | grep 'checks_')"; fi
 n_case "$N_E2E_RED" '{"ignore_checks": ["e2e"]}'
@@ -101,7 +101,7 @@ for n_bad in '"e2e"' '[""]' '[1]' 'null'; do
   drv "$DRIVER" --start drain; n_err="$ERR"; drv "$DRIVER" --result "$N_HUMAN"
   if [ "$(printf '%s' "$OUT" | jq -r '.message')" = findings ] && grep -q '^review-heal-next-step: ignore_checks_malformed — ' <<<"$n_err" \
      && grep -q '^ignore_checks_malformed — .supervisor/config.json ignore_checks must be an array' "$C/comments.log" \
-     && grep -q "^wait .*--all-checks --ignore-checks \[\] --call-max 540$" "$C/calls.log" \
+     && grep -q "^wait .*--all-checks --ignore-checks \[\] --running-bound 3600 --call-max 540$" "$C/calls.log" \
      && [ "$(n_side required_failing | jq -c 'map(.name)')" = '["e2e"]' ] && ! grep -q checks_ignored < <(b_block); then
     ok "N: AC7 ignore_checks $n_bad ⇒ nothing ignored (e2e still failing), the advisory on stderr and in the comment"
   else no "N: AC7 malformed $n_bad ⇒ $(nr_what) err '${n_err:0:120}' failing $(n_side required_failing)"; fi

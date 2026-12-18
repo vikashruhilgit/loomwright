@@ -399,7 +399,7 @@ drv "$DRIVER" --result-file "$FIX/named-required-ready/report-1.json"
 setup_case "$FIX/sub-floor-converged-ready"; nr_cfg '{"required_checks": ["ci"]}'; gh_row "$REQ_ROW" 1 "$PAID_REQ_OUT"
 drv "$DRIVER" --start drain; drv "$DRIVER" --result-file "$FIX/sub-floor-converged-ready/report-1.json"
 drv "$DRIVER" --result-file "$FIX/sub-floor-converged-ready/report-2.json"
-grep -q "^wait $PR --sha $SHA_B .*--all-checks --ignore-checks \[\] --names --call-max 540 --named-required \[\"ci\"\]$" "$C/calls.log" \
+grep -q "^wait $PR --sha $SHA_B .*--all-checks --ignore-checks \[\] --names --running-bound 3600 --call-max 540 --named-required \[\"ci\"\]$" "$C/calls.log" \
   && [ "$(printf '%s' "$OUT" | jq -r '.decision')" = READY ] \
   && ok "B: AC 3 under named the SHA-bound confirming pass confirms only the named set (--named-required)" \
   || no "B: AC 3 confirm args ⇒ $(grep "^wait $PR --sha $SHA_B" "$C/calls.log") $(nr_what)"
