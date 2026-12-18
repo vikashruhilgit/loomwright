@@ -1318,6 +1318,12 @@ while case "$O74C" in CONTINUE*) [ "$i" -lt 30 ] ;; *) false ;; esac; do
   O74C="$(wfc "$D74C" "$SUT" "$PR" --sha "$SHA" --bound 2 --call-max 1 --interval 1 --required-only --continue)"
 done
 case "$O74C" in ELAPSED*) ok "resumable control without the flag ⇒ $O74C" ;; *) no "resumable control: '$O74C'" ;; esac
+echo "== 74b. before --bound, CONTINUE's remaining= is the plain bound's, never the running ceiling's (review of #1246) =="
+D74B="$(fresh_stub_dir)"; write_slow_ci_stub "$D74B" 0
+O74B="$(wfc "$D74B" "$SUT" "$PR" --sha "$SHA" --bound 60 --running-bound 3600 --call-max 1 --interval 1 --required-only)"
+case "$O74B" in "CONTINUE sha=$SHA remaining="[5-6][0-9]" pending="*) ok "pre-bound CONTINUE reports the plain bound ($O74B)" ;;
+  *) no "pre-bound CONTINUE: '$O74B' (want remaining 50-69)" ;; esac
+rm -rf "$D74B"
 rm -rf "$D70" "$D74" "$D74C"
 
 echo "== 24. no state leaked into this test's cwd =="

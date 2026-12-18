@@ -792,8 +792,11 @@ EOF_ROWS
   # --running-bound: past --bound, CI still moving at the sha ⇒ keep waiting up to the longer ceiling
   if [ -n "$RUNNING_BOUND" ] && [ "$running_any" -eq 1 ]; then
     if [ -n "$DEADLINE" ]; then
-      _deadline_eff=$((DEADLINE - BOUND + RUNNING_BOUND))
-      if [ "$_elapsed" -eq 1 ] && [ "$(date +%s)" -lt "$_deadline_eff" ]; then _elapsed=0; fi
+      # only PAST the plain deadline: before it, the reported total (CONTINUE remaining=) is the plain bound's
+      if [ "$_elapsed" -eq 1 ]; then
+        _deadline_eff=$((DEADLINE - BOUND + RUNNING_BOUND))
+        [ "$(date +%s)" -lt "$_deadline_eff" ] && _elapsed=0
+      fi
     elif [ "$_elapsed" -eq 1 ] && [ "$SECONDS" -lt "$RUNNING_BOUND" ]; then
       _elapsed=0
     fi
