@@ -7,8 +7,9 @@
 # `setup-providers.sh` stays the check-only probe; this is the one writer.
 #
 # WHAT IT WRITES — and the whole list is two files:
-#   <repo>/.supervisor/config.json   key `.routing` ONLY        (apply --seat / --on-unavailable,
-#                                                               revoke --seat, remove)
+#   <repo>/.supervisor/config.json   key `.routing` ONLY        (apply --seat / --seats /
+#                                                               --on-unavailable, revoke --seat /
+#                                                               --seats, remove)
 #   ~/.claude/loomwright/egress.json keys `.repos.<slug>.providers` (apply --grant, revoke --grant,
 #                                    remove) and `.repos.<slug>.write_grants` (apply --grant-write,
 #                                    revoke --grant / --grant-write, remove) ONLY
