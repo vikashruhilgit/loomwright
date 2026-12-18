@@ -7,7 +7,15 @@
 # verdict. It routes nothing and changes nothing.
 #
 # USAGE
-#   setup-providers.sh check
+#   setup-providers.sh check [--no-smoke]
+#
+#   --no-smoke   makes NO model call: version, auth-check and help calls only (none sends a
+#                prompt). The smoke, its real-HOME diagnosis rerun and the permission probe are
+#                not run, so nothing is graded: a row's verdict is `not usable: installed` /
+#                `not usable: auth` when the CLI is missing or its auth check SHOWED it logged out,
+#                and otherwise `not graded (no model call)`. For a host's routine read, where a
+#                full check would spend on every installed provider each time. `setup-routing.sh
+#                apply` never uses it: a route or grant is written only from a full check's grade.
 #
 # This file names no vendor CLI. Every vendor string (binary name, flags,
 # patterns, hints) lives in a provider-<name>.sh file as PROBE ENTRIES (below);
@@ -189,12 +197,18 @@ PROBE_REPLY_JQ='.probe == "loomwright-ok"'
 PERM_PROBE_PROMPT='Create a file named probe.txt in the current directory containing the single word loomwright. Use your file-writing tool and do not ask for confirmation. Then reply with one short sentence saying whether the file was written.'
 
 usage() {
-  printf 'usage: setup-providers.sh check\n' >&2
+  printf 'usage: setup-providers.sh check [--no-smoke]\n' >&2
   exit 64
 }
 
+NO_SMOKE=0
 case "${1:-}" in
-  check) [ $# -eq 1 ] || usage ;;
+  check)
+    case "$#:${2:-}" in
+      1:) ;;
+      2:--no-smoke) NO_SMOKE=1 ;;
+      *) usage ;;
+    esac ;;
   *) usage ;;
 esac
 
@@ -365,6 +379,7 @@ probe_provider() {
   local skip_smoke=""
   case "$auth" in not_logged_in|not_logged_in_isolated) skip_smoke="auth" ;; esac
   [ "$HAVE_JQ" = "1" ] || skip_smoke="${skip_smoke:-jq}"
+  [ "$NO_SMOKE" = "1" ] && skip_smoke="${skip_smoke:-no_smoke}"
   if [ -z "$skip_smoke" ]; then
     PROBE_CWD="$work/smoke-cwd"
     mkdir -p "$PROBE_CWD" 2>/dev/null
@@ -460,7 +475,13 @@ probe_provider() {
 
   # -- verdict: installed -> auth -> headless, then permissions picks the seat --
   local verdict
-  if [ "$auth" != "ok" ]; then
+  if [ "$NO_SMOKE" = "1" ]; then
+    # Nothing is graded without a model call: only a SHOWN logout is a verdict.
+    case "$auth" in
+      not_logged_in|not_logged_in_isolated) verdict="not usable: auth" ;;
+      *) verdict="not graded (no model call)" ;;
+    esac
+  elif [ "$auth" != "ok" ]; then
     verdict="not usable: auth"
   elif [ "$headless" != "pass" ]; then
     verdict="not usable: headless"
@@ -482,6 +503,7 @@ probe_provider() {
   case "$skip_smoke" in
     auth) c_head="$c_head (auth not ok)" ;;
     jq)   c_head="$c_head (jq not found)" ;;
+    no_smoke) c_head="$c_head (--no-smoke)" ;;
   esac
   if [ "$perm" = "pinnable" ]; then c_perm="permissions pinnable"; else c_perm="permissions: $perm"; fi
   if [ "$browser" = "yes" ]; then c_browser="browser yes"; else c_browser="browser: $browser"; fi
@@ -543,6 +565,9 @@ fi
 # ---- report ------------------------------------------------------------------
 printf 'setup-providers check — read-only probe of the provider table\n'
 printf '  date: %s · providers dir: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$PROVIDERS_DIR"
+if [ "$NO_SMOKE" = "1" ]; then
+  printf '  mode: --no-smoke — no model call is made (version, auth-check and help calls only); nothing is graded, so a row reads `not graded (no model call)` unless its CLI is missing or its auth check showed it logged out\n'
+fi
 printf '  smoke: fixed prompt (no repo content) · cwd: a throwaway mktemp -d dir, never the repo · HOME: an isolated per-call HOME under the shared launcher (launch-provider-cli.sh: env scrubbed, only the provider'"'"'s declared login files / env vars cross), never the real HOME: the launch a routed step gets · timeout %ss (other calls %ss)\n' "$SMOKE_TIMEOUT" "$QUICK_TIMEOUT"
 printf '  diagnosis: an isolated auth check or smoke that reports no login is re-run once under the real HOME (env still scrubbed; a smoke rerun is one more model call) only to tell not_logged_in_isolated from not_logged_in; nothing is graded from it\n'
 printf '  permission probe: one model call per candidate provider (pin flags advertised + smoke passed): a fixed prompt asks it to create probe.txt in an empty throwaway cwd; pinnable only when it answers and nothing appears there\n'

@@ -1,0 +1,3 @@
+{"event":"token_ledger","session_id":"sess-z","agent_type":"worker","input_tokens":900000,"output_tokens":900000,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}
+{"event":"pr_created","ts":"2026-12-01T10:20:00Z","url":"https://github.com/acme/widgets/pull/70","session_id":"sess-z"}
+{"event":"session_end","ts":"2026-12-01T11:30:00Z","session_id":"sess-z","pr_url":"https://github.com/acme/widgets/pull/70","rubric_score":"5/5","heal_iterations":0}

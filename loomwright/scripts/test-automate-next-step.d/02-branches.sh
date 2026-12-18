@@ -308,3 +308,138 @@ else
   else no "B19 mutation control: the leg passed with the green-route park line dropped"; fi
 fi
 rm -rf "$B19M"
+# B20 — the owner's plain reason (park-plain.sh): a GATE park after a gate-eval `PARK: <code>` appends that code's
+# sentence (skills/plain-language/park-reasons.json) to the `awaiting_merge` notification, after today's words, and
+# its park instruction carries it as `why`; a park with no park code (safe mode: no gate line; a lane's gate-eval
+# MERGE) sends exactly today's text and carries no `why`. Read through the suite's `rec notify` recorder
+# (NEXT_STEP_NOTIFY_CMD ⇒ `notify <kind> <runfile> <message>` in rec.log). B20d: park-plain.sh absent from the
+# scripts/ dir ⇒ the same park (instruction minus `why`, run file, message, stderr) and exactly today's notification.
+# B20e: the REAL notify-desktop.sh (recorder unset, stub notifiers and a stub `uname -s` first on PATH, run once
+# per notifier path — Darwin and Linux — on every host) displays the sentence's opening words, which its 200-char
+# cap would otherwise cut. Mutation controls: the notify line's
+# `${gw:+ — $gw}` append deleted ⇒ B20a red; the `st gate_line` fallback of ns_emit_park's `why` deleted ⇒ B20a red;
+# ns_gate_why's `"PARK: "*)` guard flipped to `*)` ⇒ B20b red; ns_park_why's `2>/dev/null` dropped (a missing
+# park-plain.sh leaks to stderr) ⇒ B20d red; the notify line's separate `"$gw"` argument dropped ⇒ B20e red.
+B20_PR="https://github.com/vikashruhilgit/loomwright/pull/555"
+B20_READY="call: --non-interactive --result '{\"drain_result\":\"READY\",\"termination_reason\":\"converged\",\"ready_sha\":\"028cbed6b8e3588f93731d6b862f0bc334de1d96\"}'"
+B20_S="$(jq -r '.reasons.unprotected_branch // empty' "$HERE/../skills/plain-language/park-reasons.json" 2>/dev/null)"
+b20_run() { # <case> <driver> <results> — a fresh scratch of <case> driven by <driver>
+  new_scratch "$FIX/$1" || { DRIVE_ERR="scratch not built"; return 1; }
+  printf '%s\n' "$3" > "$CASE_DIR/b20.results"; drive "$FIX/$1" "$2" "$CASE_DIR/b20.results"
+}
+b20_notify() { # the recorded awaiting_merge notification's message (one line, else empty)
+  [ "$(grep -c '^notify awaiting_merge ' "$CASE_DIR/rec.log" 2>/dev/null)" = 1 ] || return 0
+  sed -n "s#^notify awaiting_merge $CASE_RF ##p" "$CASE_DIR/rec.log"
+}
+b20_item() { sed -n 's/^- item: \([^ ]*\) | .*/\1/p' "$CASE_RF" | head -n 1; }
+b20_a() { # <driver> — gate-eval PARK: unprotected_branch ⇒ today's words, then ` — <sentence>`; the park's why
+  b20_run gate-eval-unprotected-branch-park "$1" "$(printf '%s\n' "$B20_READY" "expect: park")"
+  local n; n="$(b20_notify)"
+  [ -z "$DRIVE_ERR" ] && [ -n "$B20_S" ] && grep -qF " parked awaiting_merge $B20_PR — gate-eval PARK: unprotected_branch" "$CASE_RF" \
+    || { LEG_MSG="not the gate-eval park: $DRIVE_ERR"; return 1; }
+  [ "$n" = "PR $B20_PR ready to merge — /automate parked awaiting_merge for $(b20_item) — $B20_S" ] \
+    || { LEG_MSG="notify text: '$n'"; return 1; }
+  printf '%s' "$LAST_OUT" | jq -e --arg w "$B20_S" '.do == "park" and .why == $w and .pause_reason == "awaiting_merge"' >/dev/null 2>&1 \
+    || { LEG_MSG="park instruction: ${LAST_OUT:0:240}"; return 1; }
+}
+b20_b() { # <driver> — safe mode, no gate line ⇒ exactly today's text, no why
+  b20_run park-first-ready-park "$1" "$(printf '%s\n' "$B20_READY" "expect: park")"
+  local n; n="$(b20_notify)"
+  [ -z "$DRIVE_ERR" ] && ! grep -q 'gate-eval' "$CASE_RF" || { LEG_MSG="not a no-gate park: $DRIVE_ERR"; return 1; }
+  [ "$n" = "PR $B20_PR ready to merge — /automate parked awaiting_merge for $(b20_item)" ] || { LEG_MSG="notify text: '$n'"; return 1; }
+  printf '%s' "$LAST_OUT" | jq -e '.do == "park" and (has("why") | not)' >/dev/null 2>&1 || { LEG_MSG="park instruction: ${LAST_OUT:0:240}"; return 1; }
+}
+b20_c() { # <driver> — a lane's gate-eval MERGE ⇒ exactly today's merged text, no why
+  b20_run gate-eval-merge "$1" "$(printf '%s\n' "file: \"\$ROOT/.supervisor/lane.json\" '{\"lane\":\"L1\",\"parallel\":1,\"single_lane\":true,\"auto_merge\":true}'" \
+    "call: --non-interactive --result '{\"drain_result\":\"READY\",\"termination_reason\":\"converged\",\"ready_sha\":\"eb0e123e1584184cca438b53ed5145da79825acc\"}'" "expect: park")"
+  local n; n="$(b20_notify)"
+  [ -z "$DRIVE_ERR" ] && grep -q 'gate-eval: MERGE' "$CASE_RF" || { LEG_MSG="not the lane MERGE park: $DRIVE_ERR"; return 1; }
+  [ "$n" = "PR $B20_PR merged by the merge gate — /automate closes the lane out for $(b20_item)" ] || { LEG_MSG="notify text: '$n'"; return 1; }
+  printf '%s' "$LAST_OUT" | jq -e '.do == "park" and (has("why") | not)' >/dev/null 2>&1 || { LEG_MSG="park instruction: ${LAST_OUT:0:240}"; return 1; }
+}
+LEG_MSG=""
+if b20_a "$DRIVER"; then ok "B20a: gate-eval PARK: unprotected_branch ⇒ the awaiting_merge notification keeps today's words and appends the code's plain sentence; the park carries it as why"
+else no "B20a: $LEG_MSG"; fi
+LEG_MSG=""
+if b20_b "$DRIVER"; then ok "B20b: a safe-mode READY park (no gate line) ⇒ exactly today's notification, no why"
+else no "B20b: $LEG_MSG"; fi
+LEG_MSG=""
+if b20_c "$DRIVER"; then ok "B20c: a lane's gate-eval MERGE ⇒ exactly today's merged notification, no why"
+else no "B20c: $LEG_MSG"; fi
+b20_pin() { # <name> <leg fn> <anchor> <replacement> <what>
+  local m; LEG_MSG=""
+  if m="$(build_mutant "b20$1" "$3" "$4")"; then
+    if "$2" "$m"; then no "B20 mutation control ($5): the leg stayed green"
+    else ok "B20 mutation control ($5): the leg fails on the mutant (${LEG_MSG:0:120})"; fi
+  else no "B20 mutation control ($5): mutant not built"; fi
+}
+b20_pin tail b20_a ' for $ITEM${gw:+ — $gw}" "$gw" ;;' ' for $ITEM" "$gw" ;;' 'the notify append deleted'
+b20_pin gate b20_a '  [ -n "$wy" ] || case "$(st gate_line)" in "PARK: "*) wy="$(ns_park_why "$(st gate_line)")" ;; esac' '  :' "why's gate-line fallback deleted"
+b20_pin guard b20_b '  case "$1" in "PARK: "*) ns_park_why "$1" ;; esac' '  case "$1" in *) ns_park_why "$1" ;; esac' "the append guard always true"
+# b20_noplain <driver file> — a scripts/ dir holding a copy of <driver file> and symlinks to every other scripts/
+# entry EXCEPT park-plain.sh; prints the copy's path
+b20_noplain() {
+  local d="$WORK/b20-noplain" e
+  rm -rf "$d"; mkdir -p "$d"
+  local _ln; _ln=(); for e in "$HERE"/*; do case "${e##*/}" in automate-next-step.sh|park-plain.sh) ;; *) _ln+=("$e") ;; esac; done
+  [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$d/"
+  cp "$1" "$d/automate-next-step.sh" && [ ! -e "$d/park-plain.sh" ] && echo "$d/automate-next-step.sh"
+}
+b20_norm() { # <file> <root> — timestamps and the scratch root normalised away
+  sed -e 's/[0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}T[0-9]\{2\}:[0-9]\{2\}:[0-9]\{2\}Z/<TS>/g' -e "s#$2#<ROOT>#g" "$1" 2>/dev/null
+}
+b20_d() { # <driver file> — the gate-eval park with park-plain.sh missing ⇒ the same park, no why, today's notification
+  local bo br be bn d n
+  b20_run gate-eval-unprotected-branch-park "$DRIVER" "$(printf '%s\n' "$B20_READY" "expect: park")"
+  [ -z "$DRIVE_ERR" ] || { LEG_MSG="baseline run: $DRIVE_ERR"; return 1; }
+  bo="$(printf '%s' "$LAST_OUT" | jq -cS 'del(.why)' 2>/dev/null)"; bn="$(b20_notify)"
+  br="$(b20_norm "$CASE_RF" "$CASE_ROOT")"; be="$(cat "$CASE_DIR/call1.err" 2>/dev/null)"
+  d="$(b20_noplain "$1")" || { LEG_MSG="no-park-plain scripts/ dir not built"; return 1; }
+  b20_run gate-eval-unprotected-branch-park "$d" "$(printf '%s\n' "$B20_READY" "expect: park")"
+  n="$(b20_notify)"
+  [ -z "$DRIVE_ERR" ] || { LEG_MSG="park-plain.sh missing broke the park: $DRIVE_ERR"; return 1; }
+  [ -n "$bo" ] && [ "$(printf '%s' "$LAST_OUT" | jq -cS . 2>/dev/null)" = "$bo" ] \
+    || { LEG_MSG="park instruction differs: ${LAST_OUT:0:200} vs ${bo:0:200}"; return 1; }
+  [ "$(b20_norm "$CASE_RF" "$CASE_ROOT")" = "$br" ] || { LEG_MSG="run file differs from the baseline park"; return 1; }
+  [ "$(cat "$CASE_DIR/call1.err" 2>/dev/null)" = "$be" ] || { LEG_MSG="stderr: $(head -c 160 "$CASE_DIR/call1.err")"; return 1; }
+  [ "$n" = "PR $B20_PR ready to merge — /automate parked awaiting_merge for $(b20_item)" ] && [ "$bn" = "$n — $B20_S" ] \
+    || { LEG_MSG="notify text: '$n'"; return 1; }
+}
+b20_e() { # <driver> [os] — the recorder unset: the real notify-desktop.sh's displayed body opens with the sentence.
+  # [os] (default: the host's) is pinned through a stub `uname -s` first on PATH, so both notifier paths run on every
+  # host. Each notifier stub records only its LAST argument (the osascript script / the notify-send body), and a
+  # terminal-notifier stub shadows any real one, so no real banner fires and nothing depends on how the other
+  # arguments are joined.
+  local mk a w b os="${2:-$(uname -s)}" un
+  new_scratch "$FIX/gate-eval-unprotected-branch-park" || { LEG_MSG="scratch not built"; return 1; }
+  mk="$CASE_DIR/b20-banner.log"; un="$(command -v uname)"
+  for a in osascript notify-send terminal-notifier; do
+    printf '#!/bin/sh\nfor a; do l="$a"; done\nprintf "%%s\\n" "${l-}" >> "%s"\n' "$mk" > "$CASE_BIN/$a"; chmod +x "$CASE_BIN/$a"
+  done
+  printf '#!/bin/sh\n[ "$*" = -s ] && { echo %s; exit 0; }\nexec "%s" "$@"\n' "$os" "$un" > "$CASE_BIN/uname"; chmod +x "$CASE_BIN/uname"
+  printf '%s\n' "env: NEXT_STEP_NOTIFY_CMD= LOOMWRIGHT_DESKTOP_NOTIFICATIONS=1 LOOMWRIGHT_NOTIFY_DEBOUNCE=0 LOOMWRIGHT_NOTIFY_CLICK=off LOOMWRIGHT_HOST_MODE= DISPLAY=:0" \
+    "$B20_READY" "expect: park" > "$CASE_DIR/b20.results"
+  drive "$FIX/gate-eval-unprotected-branch-park" "$1" "$CASE_DIR/b20.results"
+  [ -z "$DRIVE_ERR" ] || { LEG_MSG="[$os] drive: $DRIVE_ERR"; return 1; }
+  w="${B20_S:0:40}"
+  [ -n "$w" ] && [ "$(grep -c '' "$mk" 2>/dev/null)" = 1 ] || { LEG_MSG="[$os] banner calls: $(grep -c '' "$mk" 2>/dev/null)"; return 1; }
+  case "$os" in
+    Darwin) b="$(sed -n 's/^display notification "\(.*\)" with title .*/\1/p' "$mk")" ;;
+    *) b="$(head -n 1 "$mk")" ;;
+  esac
+  case "$b" in "$w"*) ;; *) LEG_MSG="[$os] displayed: $(head -c 200 "$mk")"; return 1 ;; esac
+}
+LEG_MSG=""
+if b20_d "$DRIVER"; then ok "B20d: park-plain.sh missing ⇒ the same park instruction (no why), run file, stderr and exactly today's notification"
+else no "B20d: $LEG_MSG"; fi
+LEG_MSG=""
+for B20_OS in Darwin Linux; do
+  LEG_MSG=""
+  if b20_e "$DRIVER" "$B20_OS"; then ok "B20e [$B20_OS]: the real notify-desktop.sh banner opens with the park's plain sentence (its length cap trims the route, not the reason)"
+  else no "B20e [$B20_OS]: $LEG_MSG"; fi
+done
+b20_pin quiet b20_d 'bash "$HERE/park-plain.sh" "$1" </dev/null 2>/dev/null | head -n 1' 'bash "$HERE/park-plain.sh" "$1" </dev/null | head -n 1' 'a missing park-plain.sh leaks to stderr'
+b20_e_darwin() { b20_e "$1" Darwin; }
+b20_e_linux() { b20_e "$1" Linux; }
+b20_pin sepd b20_e_darwin ' for $ITEM${gw:+ — $gw}" "$gw" ;;' ' for $ITEM${gw:+ — $gw}" ;;' "Darwin: the banner's separate why dropped"
+b20_pin sepl b20_e_linux ' for $ITEM${gw:+ — $gw}" "$gw" ;;' ' for $ITEM${gw:+ — $gw}" ;;' "Linux: the banner's separate why dropped"

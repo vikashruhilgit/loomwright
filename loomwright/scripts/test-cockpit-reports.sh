@@ -177,10 +177,10 @@ while IFS= read -r a; do
   # env -u CI: janitor's act is report-only when CI is set (GitHub Actions sets it on every step).
   ( cd "$co" && env -u CI LOOMWRIGHT_HOLD_NOTIFY_CMD=true bash "$PLUGIN/$script" ${args[@]+"${args[@]}"} ) >"$tmp/act.out" 2>&1 </dev/null
   rc=$?
-  # A usage error is exit 2; the refusal of the bogus target is a `refused` line (janitor's act reports a
-  # refused row id and exits 0, automate-hold exits 1).
+  # A usage error is exit 2; the refusal of the bogus target is a `refused` line in any case (janitor's act
+  # reports a refused row id and exits 0, automate-hold exits 1, setup-routing prints `REFUSED (<reason>)`).
   if [ "$rc" -eq 2 ]; then no "A  $name: the script refused its declared args as a usage error: $(head -c 300 "$tmp/act.out")"
-  elif grep -q 'refused' "$tmp/act.out"; then ok "A  $name: declared args accepted; bogus target refused (exit $rc)"
+  elif grep -qi 'refused' "$tmp/act.out"; then ok "A  $name: declared args accepted; bogus target refused (exit $rc)"
   else no "A  $name: no refusal of a bogus target (exit $rc): $(head -c 300 "$tmp/act.out")"; fi
   [ "$before" = "$(snapshot)" ] && ok "A  $name: refusal wrote nothing in the checkout" || no "A  $name: a refusal changed the checkout"
 done < <(jq -c '.actions[]' "$SRC")
