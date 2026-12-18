@@ -38,6 +38,9 @@
 #      body `<question header, else its first 80 chars> — answer in the
 #      coordinator session: /loomwright:automate --resume <parent_run_id>`.
 #      Outside a lane every byte is unchanged.
+#      An `automate_park` Notification whose body would pass the 200-char cap
+#      and ends with its payload's `why` (the park's plain sentence) shows that
+#      sentence first, so the cap trims the route rather than the reason.
 #   7. Append one audit line `<ts> notify group=<TN_GROUP> tool_use_id=<id|->`
 #      (plus ` lane=<L>` inside a lane) to notifications.log (every host), then
 #      fire the OS-native notification
@@ -313,6 +316,9 @@ fi
 
 TITLE=""
 BODY=""
+# clip($n): drop whole characters from the end until the string fits $n UTF-8 BYTES — a cut that never splits a
+# multi-byte character. Shared by the lane banner and the automate_park reorder below.
+JQ_CLIP='def clip($n): if utf8bytelength <= $n or length == 0 then . else .[0:(length - 1)] | clip($n) end;'
 
 case "$HOOK_EVENT" in
   PreToolUse)
@@ -332,8 +338,7 @@ case "$HOOK_EVENT" in
       # clipped so head + suffix fit MAX_BODY (200) in BYTES — the generic
       # truncation below must never cut the resume command off.
       TITLE="Lane $LANE_ID needs your answer"
-      LANE_BODY="$(printf '%s' "$INPUT" | jq -r --arg p "$LANE_PARENT" '
-        def clip($n): if utf8bytelength <= $n or length == 0 then . else .[0:(length - 1)] | clip($n) end;
+      LANE_BODY="$(printf '%s' "$INPUT" | jq -r --arg p "$LANE_PARENT" "$JQ_CLIP"'
         (" — answer in the coordinator session: /loomwright:automate --resume " + $p) as $sfx
         | ((.tool_input.questions[0].header // "") | tostring | gsub("[\\r\\n\\t]+"; " ")) as $h
         | (if $h != "" then $h else ((.tool_input.questions[0].question // "a question") | tostring | gsub("[\\r\\n\\t]+"; " ")) end)
@@ -373,6 +378,26 @@ esac
 # only at these small caps (a possibly-garbled trailing char before the ellipsis).
 MAX_BODY=200
 MAX_TITLE=60
+
+# Park reason first (automate_park only): /automate's park message ends with ` — <why>`, the owner's plain
+# sentence, and carries that sentence again as the payload's `why`. When the whole would pass MAX_BODY the cut
+# below would drop exactly that sentence, so the body is rebuilt as `<why> — <the message's own words>` and the
+# cut then trims the route instead. Any other type, no `why`, a message that does not end with it, or a body
+# within the cap: every byte unchanged. The rebuilt body puts an em-dash (and the route's own) where a raw byte
+# cut can land mid-character, so it is cut here through `clip` on a character boundary, then `...` — for an
+# ASCII-only cut point exactly the bytes the generic `head -c` below would give, and short enough that it no
+# longer fires.
+if [ "$HOOK_EVENT" = "Notification" ] && [ "${NOTIF_TYPE:-}" = "automate_park" ] && [ "${#BODY}" -gt "$MAX_BODY" ]; then
+  PARK_WHY="$(printf '%s' "$INPUT" | jq -r '.why // empty | strings' 2>/dev/null || true)"
+  case "$BODY" in
+    ?*" — $PARK_WHY")
+      if [ -n "$PARK_WHY" ]; then
+        BODY="$PARK_WHY — ${BODY% — "$PARK_WHY"}"
+        PARK_CUT="$(jq -rn --arg b "$BODY" --argjson n "$((MAX_BODY - 3))" "$JQ_CLIP"' $b | .[0:$n] | clip($n)' 2>/dev/null || true)"
+        [ -n "$PARK_CUT" ] && [ "$PARK_CUT" != "$BODY" ] && BODY="$PARK_CUT..."
+      fi ;;
+  esac
+fi
 
 if [ "${#BODY}" -gt "$MAX_BODY" ]; then
   BODY="$(printf '%s' "$BODY" | head -c "$((MAX_BODY - 3))")..."
