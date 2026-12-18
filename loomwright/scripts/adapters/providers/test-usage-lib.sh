@@ -42,6 +42,11 @@ assert_eq "N not JSON" '"unknown"' "$(usage_json_of envelope_v1 "$(answer text '
 assert_eq "N a JSON array" '"unknown"' "$(usage_json_of envelope_v1 "$(answer arr '[1,2]')" "$JQ_BIN")"
 assert_eq "N no usage object" '"unknown"' "$(usage_json_of envelope_v1 "$(answer nouse '{"text":"ok","total_cost_usd":1}')" "$JQ_BIN")"
 assert_eq "N a missing file" '"unknown"' "$(usage_json_of envelope_v1 "$TMP/absent.json" "$JQ_BIN")"
+# Two JSON documents would be two lines; the caller writes this value into a JSON
+# record, so anything but exactly one document is "unknown".
+assert_eq "N two JSON documents" '"unknown"' "$(usage_json_of envelope_v1 "$(answer two '{"usage":{"input_tokens":1}}
+{"usage":{"input_tokens":2}}')" "$JQ_BIN")"
+assert_eq "N a JSON document then text" '"unknown"' "$(usage_json_of envelope_v1 "$(answer trail '{"usage":{"input_tokens":1}} done')" "$JQ_BIN")"
 
 echo "==== M: a malformed field is unknown on its own ===="
 M="$(usage_json_of envelope_v1 "$(answer m '{"usage":{"input_tokens":-1,"output_tokens":"29","total_tokens":7},"total_cost_usd":"0.1","modelUsage":{"a":{},"b":{}}}')" "$JQ_BIN")"

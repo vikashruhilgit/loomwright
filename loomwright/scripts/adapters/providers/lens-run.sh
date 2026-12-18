@@ -516,8 +516,9 @@ USAGE_LIB="$SCRIPT_DIR/usage-lib.sh"
 if [ "$HAVE_JQ" = "1" ] && [ -n "${PROVIDER_USAGE_SHAPE:-}" ] && [ -r "$USAGE_LIB" ]; then
   # shellcheck disable=SC1090
   . "$USAGE_LIB"
+  # usage-lib.sh's contract: ONE line, "unknown" or one JSON object, never
+  # anything else, so it goes into the record as it is (test-usage-lib.sh N).
   USAGE_JSON="$(usage_json_of "$PROVIDER_USAGE_SHAPE" "$RAW_OUT" "$JQ")"
-  case "$USAGE_JSON" in "{"*|'"unknown"') ;; *) USAGE_JSON='"unknown"' ;; esac
 fi
 
 # The provider's own not-logged-in pattern, checked once over the raw output.

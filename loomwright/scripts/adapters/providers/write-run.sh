@@ -1150,8 +1150,9 @@ USAGE_LIB="$SCRIPT_DIR/usage-lib.sh"
 if [ -n "${PROVIDER_USAGE_SHAPE:-}" ] && [ -r "$USAGE_LIB" ] && command -v "$WRITE_JQ" >/dev/null 2>&1; then
   # shellcheck disable=SC1090
   . "$USAGE_LIB"
+  # usage-lib.sh's contract: ONE line, "unknown" or one JSON object, never
+  # anything else, so it goes into the record as it is (test-usage-lib.sh N).
   USAGE_JSON="$(usage_json_of "$PROVIDER_USAGE_SHAPE" "$RAW_OUT" "$WRITE_JQ")"
-  case "$USAGE_JSON" in "{"*|'"unknown"') ;; *) USAGE_JSON='"unknown"' ;; esac
 fi
 
 if [ "$LPC_TIMED_OUT" = "1" ]; then

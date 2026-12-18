@@ -27,6 +27,9 @@
 #   never dollars). `vendor_reported_cost_usd` is the vendor's own figure, carried
 #   as reported and labelled so: Loomwright never meters it, never limits on it,
 #   and the run's own `cost` field stays "unknown".
+#   Anything but exactly one JSON document in the answer is "unknown", so a
+#   caller may write the line into a JSON record as it is (lens-run.sh and
+#   write-run.sh do; they do not re-check it).
 #
 # Exit: always 0.
 
@@ -34,9 +37,13 @@
 usage_json_of() {
   local shape="${1:-}" raw="${2:-}" jq_bin="${3:-}" out=""
   if [ "$shape" = "envelope_v1" ] && [ -n "$jq_bin" ] && [ -s "$raw" ]; then
-    out="$("$jq_bin" -c '
+    # -s reads the whole answer as one array: exactly one JSON document, or
+    # nothing (two documents, or a document then text, would be two lines or
+    # a jq error — either way not the ONE line promised above).
+    out="$("$jq_bin" -cs '
       def n: if type == "number" and . >= 0 then . else "unknown" end;
-      if type == "object" and (.usage | type) == "object" then
+      if length != 1 then empty else .[0] end
+      | if type == "object" and (.usage | type) == "object" then
         {shape: "envelope_v1",
          model: ((.modelUsage // null)
                  | if type == "object" and length == 1
