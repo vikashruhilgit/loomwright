@@ -664,7 +664,7 @@ rm -rf "$CWD"
 
 
 # B8c. progress-append --unpath — no machine path in a pushed run file. The merge watcher wrote
-# `marker written — /Users/<u>/studio-work/loomwright-lanes/<run>/L1/.supervisor/automate/<run>-L1.closeout-leftover`
+# `marker written — /Users/<u>/<lanes root>/<run>/L1/.supervisor/automate/<run>-L1.closeout-leftover`
 # into a lane's ## Progress; meta-sync's scrub refused the run file (home_path), so the lane's metadata push failed
 # and lane-remove refused the lane (run automate-2026-12-17-202218: L1, L2 and L4). A path under the run file's
 # checkout root becomes root-relative (literal and physical spelling), then one under HOME `~/…`; `<root>-lanes/`

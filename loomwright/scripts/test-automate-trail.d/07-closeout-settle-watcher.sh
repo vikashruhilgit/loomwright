@@ -131,7 +131,7 @@ cw_state stale-branch && {
 # The watcher's leftover ## Progress line lands in the run file, which meta-sync pushes and scrubs: an absolute
 # path under the owner's home (`/Users/<u>/…`) is refused (home_path), so the lane's metadata push fails and
 # lane-remove refuses the lane (run automate-2026-12-17-202218: L1, L2 and L4 all carried
-# `marker written — /Users/<u>/studio-work/loomwright-lanes/…/<run>-L1.closeout-leftover`). Every path in that
+# `marker written — /Users/<u>/<lanes root>/…/<run>-L1.closeout-leftover`). Every path in that
 # line is written relative to the repo root, and one outside it (a sibling worktree) under HOME as `~/…`.
 cw_state dirty-worktree && {
   cw_home="$(cd "$CW_T" && pwd -P)"
