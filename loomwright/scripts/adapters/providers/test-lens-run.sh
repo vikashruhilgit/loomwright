@@ -819,6 +819,16 @@ run_lens "$STUB_U_DIR" "$OUT_U2"
 assert_eq "U control: the same answer through an entry with no declaration -> usage 'unknown'" '"unknown"' "$(jq -c '.usage' "$OUT_U2" 2>/dev/null)"
 write_grants "$PROVIDER_NAME" "$KB_PROVIDER_NAME"
 
+echo "==== PT: every PROVIDER_* a provider file declares is in lens-run.sh's provider-table contract ===="
+# The contract block is where a provider author looks for what a provider-<name>.sh may declare; a field declared in a
+# provider file but missing from it drifts silently (review of #1242: PROVIDER_USAGE_SHAPE).
+CONTRACT_TEXT="$(sed -n '/^# PROVIDER-TABLE FILE CONTRACT/,/^# Exit:/p' "$LENS")"
+missing=""
+for name in $(cat "$HERE"/provider-*.sh | grep -o -E '^[[:space:]]*PROVIDER_[A-Z_]+(\[[^]]*\])?\+?=' | grep -o -E 'PROVIDER_[A-Z_]+' | sort -u); do
+  case "$CONTRACT_TEXT" in *"$name"*) ;; *) missing="$missing $name" ;; esac
+done
+assert_eq "PT the contract names every PROVIDER_* the provider files declare" "" "$missing"
+
 echo ""
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] && exit 0 || exit 1

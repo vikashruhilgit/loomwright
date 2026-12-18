@@ -199,6 +199,12 @@
 #                                     when set in the caller. Unset or empty =
 #                                     none. Validation rules for both:
 #                                     launch-provider-cli.sh's header.
+#   PROVIDER_USAGE_SHAPE    string  — OPTIONAL. The shape of the CLI's own usage
+#                                     report in its raw answer, read by
+#                                     usage-lib.sh into the result's `usage`
+#                                     (here and in write-run.sh). Only
+#                                     "envelope_v1" is known; unset, or any
+#                                     other value, leaves usage "unknown".
 #   provider_build_argv()  — reads globals MODEL / PROMPT_CONTENT /
 #                            WORKSPACE_DIR; sets array PROVIDER_ARGV (the argv
 #                            AFTER the binary name). PROMPT_CONTENT MUST be
