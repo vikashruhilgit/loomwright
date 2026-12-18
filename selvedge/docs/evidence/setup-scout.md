@@ -20,6 +20,11 @@ running app; how many questions each case leaves open; that nothing is written b
 and the CLI's own time. What it does not show: a model driving the scout, the command's question
 tool, or a real app's routes and env files.
 
+A later, **partial** check on the real app is recorded at the end of this file, in
+[Partial check: the real app, not running](#partial-check-the-real-app-not-running-2026-12-18). It
+ran `/selvedge:setup` with a model against a fresh checkout of sports-management. The app was not
+started, so it does not close Validation 2 either.
+
 ## What closes Validation 2
 
 In a fresh checkout of the real app, with the app running locally:
@@ -599,3 +604,193 @@ setup: needs_owner (1 questions)
 Part 1: 2.5 s of CLI time from the scan to the written files (scan 0.1 s, five snapshots 2.1 s,
 report and propose 0.1 s, apply 0.2 s). Part 2: 0.3 s. No model ran, so a real `/selvedge:setup`
 session adds the scout's own turns and the time the user takes to answer.
+
+## Partial check: the real app, not running (2026-12-18)
+
+**A partial check. The app was not started, so the scout never looked at a running page, and this
+section carries no verdict line for Validation 2.**
+
+- **When and what:** 2026-12-18, macOS, Claude Code 2.1.333, Node v24.11.1. Selvedge 0.15.0 (this
+  repo's `selvedge/` at `e64a4284`, the same version as the plugin cache) with Loomwright 18.28.0
+  loaded beside it. sports-management at commit `45f7324a` (2026-12-17), freshly cloned into a
+  scratch folder.
+- **How it ran:** `claude -p "/selvedge:setup" --plugin-dir <selvedge 0.15.0>`, in the clone, with
+  the 0.15.0 `bin/` first on `PATH`. The tools allowed were Bash, Read, Agent, Glob and Grep, and
+  Write and Edit were refused. That is a non-interactive session, so the command took its "no way to
+  ask" branch (step 4 of `commands/setup.md`): it asked nothing, recorded nothing, wrote nothing and
+  printed the open questions. A model drove both the main thread and the `selvedge:scout` subagent.
+  The run took 66 s of wall time over 5 main-thread turns, and the scout used 6 tool calls and
+  26,132 tokens.
+- **Not done:** the app was not started, and no `.env` or other secrets file was created or copied.
+  The scout saw only the repo and the two committed example files `.env.example` and
+  `.env.test.example`, and of those only key names and hosts. Nothing was pushed to sports-management.
+- **The owner's part:** only the `origin` question has an answer plainly in the repo, so only it
+  was answered, through the CLI as step 4 records an answer (`selvedge setup answer`, then a scan of
+  the same session and `propose`). The scout was **not** spawned again for that second pass, so its
+  first `report.json` was reused. The run stopped at `data_disposable`, which the repo does not
+  answer.
+
+### Why the installed plugin was not used
+
+The plugin installed on this machine was Selvedge **0.12.1**, and the `selvedge` CLI on `PATH` came
+from it. 0.12.1 has no `setup` subcommand (`selvedge: unknown command: setup`) and no `scout`
+agent. The 0.15.0 release was in the plugin cache but had not been installed. A user on 0.12.1 who
+types `/selvedge:setup` would find no such command. The command's own step 1 checks only
+`command -v selvedge`, so with 0.15.0 installed and an older CLI first on `PATH`, it would go on and
+fail at `selvedge setup scan` instead of telling the user to run `install-cli`.
+
+### What the scout found on its own
+
+From `selvedge setup scan`:
+
+- **Origin:** none. `package.json` runs `next dev` and `next start` with no port, so the scan's
+  evidence reads `no --port, -p or PORT= in package.json scripts.dev or scripts.start, and no valid
+  selvedge.json`. The suggested answer, `http://localhost:3000`, is still right: Next's default,
+  and `playwright.config.ts` falls back to it.
+- **App:** not checked: `no origin was found, so no request was sent`.
+- **Env:** two files, key names and hosts only. `.env.example` has 19 keys and
+  `.env.test.example` has 21. The hosts were all local: `DATABASE_URL` and `NEXTAUTH_URL`
+  (`localhost`), `NEXT_PUBLIC_SUPABASE_URL` and the test file's `DATABASE_URL` (`127.0.0.1`),
+  and `TEST_BASE_URL` (`localhost`). No remote data host.
+
+From reading the source, which the scout wrote into `report.json`:
+
+- **Pages:** `/login` (form), `/explore` (list, a public route in `proxy.ts`), `/profile` (detail)
+  and `/reservations` (list).
+- **Sign-in:** the page is `/login` (`app/login/page.tsx`: labelled Email and Password inputs and a
+  submit button). `proxy.ts` sends a signed-out visitor on a protected route to
+  `/login?redirect=…`. The proposed marker was the text `Welcome back` on `/profile`, from
+  `app/profile/page.tsx` line 397 (`Welcome back, {user.name || user.email}`).
+- **API calls:** none, because no snapshot ran.
+- **Hooks:** none proposed. The scout noted that `npm run db:reset` (`scripts/reset-db.sh`) stops
+  and waits for someone to type `yes`, so a hook running it would hang, and that there is no
+  separate seed script: the Supabase reset loads `supabase/seed.sql`.
+
+The scout wrote the marker's `url` as the bare path `"/profile"`, while its prompt's example uses
+`<origin>/account`. The CLI did not accept the marker on either pass:
+
+- Pass 1, with no origin: `the report's marker cannot be an auth.signed_in_check: selvedge.json lists
+  no origins`.
+- Pass 2, with origin `http://localhost:3000`: `"auth.signed_in_check.url" "/profile" is not on an
+  origin selvedge.json lists (http://localhost:3000)`.
+
+So `sign_in_check` stayed an open question, even though the scout had found a signed-in-only text
+in the source. A scout spawned again with the origin, as step 4 prescribes, might write an absolute
+URL. That second spawn was not run.
+
+### The questions, word for word
+
+**Pass 1: the scout's run, nothing answered.** These are the CLI's `Open questions`, printed by
+`selvedge setup propose <session>` in the clone (the command ran the same `propose`). `<session>`
+stands for the session's temp folder.
+
+```
+Proposed selvedge.json: none yet (no origin: answer the question below, then scan again)
+
+Open questions
+  1. [origin] Which address does your app answer on?
+     found: no --port, -p or PORT= in package.json scripts.dev or scripts.start, and no valid selvedge.json
+     why: every check opens only the origins selvedge.json lists
+     options: http://localhost:3000 (suggested)
+  2. [data_disposable] Is this app's data disposable, so that checks may change it?
+     found: no data-store host recognised in the env and config files (read .env.example, .env.test.example: key names and hosts only, no value)
+     why: with "read_only": true only GET, HEAD and OPTIONS reach the app and seed and reset never run
+     options: no (suggested), yes
+  3. [sign_in_check] Which text is on the page only when you are signed in?
+     found: a sign-in page at /login, but nothing that shows a signed-in session
+     why: `selvedge run` uses it to tell a signed-out session from a failing check; the check is made on the origin's first page
+     options: skip (suggested)
+  4. [write] Write these settings to selvedge.json and the planner hints to .selvedge/profile.json?
+     found: nothing yet: no origin; 4 page(s) and 0 API call(s) as planner hints
+     why: nothing is written in the repo until you say yes
+     options: yes (suggested), no
+
+setup: needs_owner (4 questions)
+```
+
+The `data_disposable` question's `found:` line says that no data-store host was recognised, even
+though the scan lists `DATABASE_URL` and `NEXT_PUBLIC_SUPABASE_URL` with local hosts. This was
+observed only and not investigated: whether a local database host should count as "recognised" is
+not settled here.
+
+**Pass 2: after one answer, `origin` = `http://localhost:3000`.** This is the plainly-in-repo
+answer. The scan of the same session sent `GET http://localhost:3000/`, which `got no answer: the
+app is not running there`. Output from `Proposed` on:
+
+```
+$ selvedge setup answer <session> origin 'http://localhost:3000'
+selvedge setup: recorded origin in <session>/answers.json
+[exit 0]
+
+$ selvedge setup scan --session <session> --origin http://localhost:3000   # stdout not shown
+[exit 0]
+
+$ selvedge setup propose <session>
+Proposed selvedge.json (a new file)
+  {
+    "schema_version": 1,
+    "origins": [
+      "http://localhost:3000"
+    ],
+    "allow_remote": false,
+    "allow_remote_mutation": false,
+    "read_only": true
+  }
+  why origins: --origin
+  why allow_remote: every origin is local
+  why allow_remote_mutation: a remote app is never changed
+  why read_only: your answer, or the safe default while its question is open
+
+Planner hints for .selvedge/profile.json (never committed)
+  4 page(s), 0 API call(s), sign-in page: /login
+
+Answers given
+  origin: http://localhost:3000
+
+Open questions
+  1. [data_disposable] Is this app's data disposable, so that checks may change it?
+     found: no data-store host recognised in the env and config files (read .env.example, .env.test.example: key names and hosts only, no value)
+     why: with "read_only": true only GET, HEAD and OPTIONS reach the app and seed and reset never run
+     options: no (suggested), yes
+  2. [sign_in_check] Which text is on the page only when you are signed in?
+     found: a sign-in page at /login, but nothing that shows a signed-in session
+     why: `selvedge run` uses it to tell a signed-out session from a failing check; the check is made on the origin's first page
+     options: skip (suggested)
+  3. [write] Write these settings to selvedge.json and the planner hints to .selvedge/profile.json?
+     found: a new selvedge.json; 4 page(s) and 0 API call(s) as planner hints
+     why: nothing is written in the repo until you say yes
+     options: yes (suggested), no
+
+setup: needs_owner (3 questions)
+```
+
+The run stopped here. The repo does not say whether the local Supabase stack's data is
+disposable, so `data_disposable` is the owner's to answer.
+
+### The count
+
+- **Questions before a proposal:** one. A proposed `selvedge.json` (above) appeared after the one
+  setting question, `origin`, was answered.
+- **Questions to a written file:** four in all, of which one has been answered. The three setting
+  questions are `origin`, `data_disposable` and `sign_in_check`, and the confirmation is `write`.
+  The proposal shown is not final: `read_only` is the safe default while `data_disposable` is open,
+  and it has no `ready` or `auth` because the app was not running and the marker was refused.
+- **Nothing was written** in the clone by Selvedge: `git status` was clean after both passes. One
+  ignored folder, `.supervisor/logs/`, did appear. It came from Loomwright's own session hooks,
+  which loaded beside Selvedge, and not from the setup command.
+
+### What blocked it
+
+1. **The app was not running.** Production is read-only for this check, and starting the app means
+   its env files and the data stores they name, which is the owner's call. So there was no snapshot,
+   ready URL or API call, and no page was confirmed on a live app.
+2. **The installed Selvedge (0.12.1) has no setup command.** The run needed `--plugin-dir` pointing
+   at 0.15.0.
+3. **`data_disposable` is not answered by the repo**, so the run stopped there, as instructed,
+   rather than guess.
+4. **The scout's sign-in marker was refused**, because it had a bare path `url`, so `sign_in_check`
+   stayed open although the source has a signed-in-only text.
+
+Still needed to close Validation 2: the owner's run in an interactive session, with the app started
+locally against its local Supabase stack. That run records the questions asked and the time, then
+adds the verdict line the requirement names.
