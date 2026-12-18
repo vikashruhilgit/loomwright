@@ -80,13 +80,15 @@ _lanes_wave_mode_record() {
 # then ONE `lane-base-check: <n> to re-pass` line. A run not in per-PR mode prints ONE `lane-base-check:
 # skipped — …` line (its wave PR integrates the lanes). Never fetches, merges, pushes or launches.
 # Exit 0; 1 when the parent run file is refused.
-# _lanes_head_moved <lane_dir> <run_id> <state> <owner> <repo> <pr_head> — READ-ONLY: prints the lane checkout's short
+# _lanes_head_moved <lane_dir> <run_id> <state> <owner> <repo> <pr_head> <pr_url> — READ-ONLY: prints the lane checkout's short
 # HEAD and returns 0 when the PR head moved ON THE FORGE past that checkout (the owner's "Update branch") in the shape
 # the lane's RECONCILE re-drains (automate-next-step.sh ns_head_moved_due): the checkout's HEAD is not the PR head,
 # GitHub's compare <HEAD>...<pr_head> reads `status: ahead` with `behind_by: 0`, and an escalated park's cause is a
-# head-tied check cause (check_pending | check_red_unrelated | check_red). Anything unreadable ⇒ 1 (not named).
+# head-tied check cause (check_pending | check_red_unrelated | check_red), and the PR reads mergeable MERGEABLE (as
+# ns_head_moved_due wants: a conflicting or not-yet-computed PR would make the relaunch a no-op). Anything unreadable
+# ⇒ 1 (not named).
 _lanes_head_moved() {
-  local path="$1" run="$2" state="$3" o="$4" r="$5" head="$6" l cause cmp
+  local path="$1" run="$2" state="$3" o="$4" r="$5" head="$6" pr="$7" l cause cmp
   l="$(git -C "$path" rev-parse -q --verify HEAD 2>/dev/null)"
   [[ "$l" =~ ^[0-9a-f]{40}$ ]] && [ "$l" != "$head" ] || return 1
   if [ "$state" = escalated ]; then
@@ -95,6 +97,7 @@ _lanes_head_moved() {
   fi
   cmp="$(cd "$LP_PRIMARY" && "$LANES_GH" api "repos/$o/$r/compare/$l...$head" 2>/dev/null </dev/null)"
   [ "$(jq -r '.status // empty' <<<"$cmp" 2>/dev/null)" = ahead ] && [ "$(jq -r '.behind_by // empty' <<<"$cmp" 2>/dev/null)" = 0 ] || return 1
+  [ "$(cd "$LP_PRIMARY" && "$LANES_GH" pr view "$pr" --json mergeable --jq .mergeable 2>/dev/null </dev/null)" = MERGEABLE ] || return 1
   printf '%s' "${l:0:8}"
 }
 lanes_base_check() {
@@ -125,7 +128,7 @@ lanes_base_check() {
     if [[ ! "$head" =~ ^[0-9a-f]{40}$ ]]; then
       [ "$state" = awaiting_merge ] && echo "lane-base-check: unknown — $lane $pr: its head is unreadable"; continue
     fi
-    if hm="$(_lanes_head_moved "$path" "$run" "$state" "$o" "$r" "$head")"; then
+    if hm="$(_lanes_head_moved "$path" "$run" "$state" "$o" "$r" "$head" "$pr")"; then
       n=$((n + 1))
       echo "lane-base-check: re-pass — $lane $pr head moved on the forge to $head past the lane's checkout ($hm), no drain there — lane-launch $path --owner-command '<cmd>' --resume-run $run"
       continue

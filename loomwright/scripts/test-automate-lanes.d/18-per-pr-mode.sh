@@ -111,7 +111,7 @@ cat > "$T/pp/gh" <<'EOF'
 #!/usr/bin/env bash
 echo "gh $*" >> "$PP_GH_LOG"
 case "$1 $2" in
-  "pr view") case "$*" in *"--json headRefOid"*) ;; *) echo '{"state":"OPEN","mergedAt":null}'; exit 0 ;; esac  # lane-status's reconcile read
+  "pr view") case "$*" in *"--json headRefOid"*) ;; *"--json mergeable"*) echo "${PP_HM_MERGEABLE:-MERGEABLE}"; exit 0 ;; *) echo '{"state":"OPEN","mergedAt":null}'; exit 0 ;; esac  # lane-status's reconcile read
     case "$3" in *pull/77) echo "$PP_HEAD77" ;; *pull/78) echo "$PP_HEAD78" ;; *) exit 1 ;; esac ;;
   "api repos/o/r/compare/main..."*) h="${2##*...}"
     if [ "$h" = "$PP_HEAD77" ]; then printf '{"behind_by": %s}\n' "${PP_BEHIND77:-0}"; elif [ "$h" = "$PP_HEAD78" ]; then echo '{"behind_by": 0}'; else exit 1; fi ;;
@@ -167,6 +167,12 @@ sed -i.bak 's/^- escalation_cause: check_pending /- escalation_cause: other /' "
 out="$(PP_HM_STATUS=ahead bc "$RFA")"
 check "PP10n an escalated other lane ⇒ never named (the owner's), no unknown line for it" "$(printf '%s\n' "$out" | grep -c ' L2 ' | tr -d ' ')" "0"
 printf '%s\n' "$PPC2_SAVE" > "$PPC2"
+# PP10o the PR must read MERGEABLE, as ns_head_moved_due wants: a conflicting (or not-yet-computed) PR is not named,
+# since its relaunch would only re-park; the base check runs as before
+for m in CONFLICTING UNKNOWN; do
+  out="$(PP_HM_STATUS=ahead PP_HM_MERGEABLE=$m PP_BEHIND77=0 bc "$RFA")"
+  check "PP10o a head moved on the forge but mergeable $m ⇒ not named" "$(printf '%s\n' "$out" | grep -c 'head moved' | tr -d ' '):$(printf '%s\n' "$out" | tail -1)" "0:lane-base-check: 0 to re-pass"
+done
 # PP12 the record is idempotent and runs under the lane-table lock (two concurrent first creates cannot both record).
 # PP12a the state a racing second create sees: the first already recorded the line and its Progress line, but its
 # lane row is not in the table yet. The second create reads the line, writes nothing, and never reads the profile.
