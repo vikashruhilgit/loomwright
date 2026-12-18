@@ -125,6 +125,8 @@ LG_PROVIDER_NAME="$PROVIDER_NAME-lg"
 LG_PROVIDER_FILE="$HERE/provider-$LG_PROVIDER_NAME.sh"
 LU_PROVIDER_NAME="$PROVIDER_NAME-lu"
 LU_PROVIDER_FILE="$HERE/provider-$LU_PROVIDER_NAME.sh"
+US_PROVIDER_NAME="$PROVIDER_NAME-us"
+US_PROVIDER_FILE="$HERE/provider-$US_PROVIDER_NAME.sh"
 KB_DIR="$TMP/k-b"
 KB_RELEASE="$KB_DIR/release"
 KB_LENS_PID=""
@@ -146,7 +148,7 @@ cleanup() {
     wait "$L_LIVE_PID" 2>/dev/null
     L_LIVE_PID=""
   fi
-  rm -rf "$TMP"; rm -f "$PROVIDER_FILE" "$KB_PROVIDER_FILE" "$NG_PROVIDER_FILE" "$LG_PROVIDER_FILE" "$LU_PROVIDER_FILE"
+  rm -rf "$TMP"; rm -f "$PROVIDER_FILE" "$KB_PROVIDER_FILE" "$NG_PROVIDER_FILE" "$LG_PROVIDER_FILE" "$LU_PROVIDER_FILE" "$US_PROVIDER_FILE"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -426,6 +428,7 @@ assert_eq "D lens_status=ok" "ok" "$(jq -r '.lens_status' "$OUT_D" 2>/dev/null)"
 EXPECTED_D='[{"severity":"HIGH","category":"new","file":"src/foo.py","line":42,"description":"unhandled error","suggestion":"add try/catch"}]'
 assert_eq "D issues[] normalized to the exact severity/category/file/line/description/suggestion fields (severity upcased)" "$EXPECTED_D" "$(jq -c '.issues' "$OUT_D" 2>/dev/null)"
 assert_eq "D cost is honestly 'unknown', never '0'" "unknown" "$(jq -r '.cost' "$OUT_D" 2>/dev/null)"
+assert_eq "D usage is 'unknown' (the entry declares no PROVIDER_USAGE_SHAPE)" '"unknown"' "$(jq -c '.usage' "$OUT_D" 2>/dev/null)"
 assert_eq "D provider field" "$PROVIDER_NAME" "$(jq -r '.provider' "$OUT_D" 2>/dev/null)"
 assert_eq "D model is null (no :model suffix given)" "null" "$(jq -c '.model' "$OUT_D" 2>/dev/null)"
 
@@ -792,6 +795,39 @@ case "$P_NOTES" in
   *) no "P notes begin with the named status not_logged_in_isolated (got [$P_NOTES])" ;;
 esac
 write_grants "$PROVIDER_NAME" "$KB_PROVIDER_NAME"
+
+echo ""
+echo "==== U: an entry declaring PROVIDER_USAGE_SHAPE gets the CLI's own usage report; the same answer without it stays unknown ===="
+write_provider "$US_PROVIDER_FILE" "$STUB_CLI_NAME"
+printf 'PROVIDER_USAGE_SHAPE="envelope_v1"\n' >> "$US_PROVIDER_FILE"
+write_grants "$PROVIDER_NAME" "$KB_PROVIDER_NAME" "$US_PROVIDER_NAME"
+STUB_U_DIR="$TMP/stub-u"; mkdir -p "$STUB_U_DIR"
+cat > "$STUB_U_DIR/$STUB_CLI_NAME" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' '{"issues":[],"usage":{"input_tokens":4382,"cache_read_input_tokens":10112,"cache_creation_input_tokens":0,"output_tokens":29,"reasoning_tokens":28,"total_tokens":14523},"total_cost_usd":0.013994,"modelUsage":{"grok-4.7-build":{"inputTokens":4382}}}'
+STUB
+chmod +x "$STUB_U_DIR/$STUB_CLI_NAME"
+OUT_U="$TMP/out-u.json"
+RC_U=0
+run_lens_named "$US_PROVIDER_NAME" "$STUB_U_DIR" "$OUT_U" || RC_U=$?
+assert_eq "U rc=0" "0" "$RC_U"
+assert_eq "U lens_status=ok" "ok" "$(jq -r '.lens_status' "$OUT_U" 2>/dev/null)"
+assert_eq "U usage is the CLI's own report, tokens as measured" '{"shape":"envelope_v1","model":"grok-4.7-build","input_tokens":4382,"output_tokens":29,"cache_read_input_tokens":10112,"cache_creation_input_tokens":0,"reasoning_tokens":28,"total_tokens":14523,"vendor_reported_cost_usd":0.013994}' "$(jq -c '.usage' "$OUT_U" 2>/dev/null)"
+assert_eq "U cost stays 'unknown': Loomwright meters nothing" "unknown" "$(jq -r '.cost' "$OUT_U" 2>/dev/null)"
+OUT_U2="$TMP/out-u2.json"
+run_lens "$STUB_U_DIR" "$OUT_U2"
+assert_eq "U control: the same answer through an entry with no declaration -> usage 'unknown'" '"unknown"' "$(jq -c '.usage' "$OUT_U2" 2>/dev/null)"
+write_grants "$PROVIDER_NAME" "$KB_PROVIDER_NAME"
+
+echo "==== PT: every PROVIDER_* a provider file declares is in lens-run.sh's provider-table contract ===="
+# The contract block is where a provider author looks for what a provider-<name>.sh may declare; a field declared in a
+# provider file but missing from it drifts silently (review of #1242: PROVIDER_USAGE_SHAPE).
+CONTRACT_TEXT="$(sed -n '/^# PROVIDER-TABLE FILE CONTRACT/,/^# Exit:/p' "$LENS")"
+missing=""
+for name in $(cat "$HERE"/provider-*.sh | grep -o -E '^[[:space:]]*PROVIDER_[A-Z_]+(\[[^]]*\])?\+?=' | grep -o -E 'PROVIDER_[A-Z_]+' | sort -u); do
+  case "$CONTRACT_TEXT" in *"$name"*) ;; *) missing="$missing $name" ;; esac
+done
+assert_eq "PT the contract names every PROVIDER_* the provider files declare" "" "$missing"
 
 echo ""
 echo "RESULT: $pass passed, $fail failed"
