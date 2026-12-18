@@ -375,6 +375,26 @@ out="$(wb "$RFA" --wave-branch wave/create-park)"; rc=$?
 check "W4n no retry marker ⇒ the old refusal unchanged" \
   "$rc:$(printf '%s\n' "$out" | grep -c '^wave-build: refused — wave/create-park already exists on origin with no open PR — open one by hand' | tr -d ' ')" "1:1"
 drop_local "$KWP" wave/create-park
+# the two defensive branches: a retry marker that cannot be written ⇒ the old hand-open STOP, saying so, no marker left;
+# a marker that cannot be UPDATED mid-retry ⇒ a WARNING line and the STOP still names the attempt
+mkdir -p "$RTM.body"   # a directory where the body file goes: the first write fails
+out="$(STUB_CREATE_FAIL=1 wb "$RFA" --wave-branch wave/create-nomark)"; rc=$?; KWN="$(kept_wt "$out")"
+rmdir "$RTM.body"
+check "W4o a retry marker that cannot be written ⇒ STOPPED naming the hand-open command and why, no marker left" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c 'IS pushed; open the PR by hand: gh pr create --base main --head wave/create-nomark (the retry marker could not be written); worktree kept at ' | tr -d ' '):$([ -e "$RTM" ] && echo marker || echo none)" \
+  "2:1:none"
+drop_local "$KWN" wave/create-nomark
+out="$(STUB_CREATE_FAIL=1 wb "$RFA" --wave-branch wave/create-noupd)"; KWU="$(kept_wt "$out")"
+mkdir -p "$T/bin-mk"; RMK="$(command -v mktemp)"
+printf '#!/usr/bin/env bash
+case "$*" in *wave-pr-retry*) exit 1 ;; esac
+exec %s "$@"
+' "$RMK" > "$T/bin-mk/mktemp"; chmod +x "$T/bin-mk/mktemp"
+out="$(PATH="$T/bin-mk:$PATH" STUB_CREATE_FAIL=1 wb "$RFA" --wave-branch wave/create-noupd)"; rc=$?
+check "W4p a marker that cannot be updated mid-retry ⇒ one WARNING line, and the STOP still names attempt 2" \
+  "$rc:$(printf '%s\n' "$out" | grep -c "^wave-build: record — WARNING: the retry marker $RTM could not be updated\$" | tr -d ' '):$(printf '%s\n' "$out" | tail -n1 | grep -c 'IS pushed; attempt 2 of 3: the next wave-build retries the PR step' | tr -d ' ')" \
+  "2:1:1"
+rm -rf "$T/bin-mk" "$RTM" "$RTM.body"; drop_local "$KWU" wave/create-noupd
 
 # ---- W5: no scripts/ci-local.sh, no scripts/bump-version.sh — skipped, PR still opened ---------------
 git clone -q "$ORIGIN" "$T/other" 2>/dev/null; git -C "$T/other" rm -q -r scripts; git -C "$T/other" commit -qm "drop scripts"; git -C "$T/other" push -q origin main 2>/dev/null
