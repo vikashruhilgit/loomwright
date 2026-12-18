@@ -454,6 +454,14 @@ b19_leg_retry() {  # <helpers> — prints the FAILED line count, the retry's exi
   printf '%s|%s|%s' "$(printf '%s\n' "$out" | grep -c '^backlog-stamp: meta-publish: FAILED — ')" "$rc" "$(b19_meta_file "$w" | grep -c '^## Status: done')"
 }
 bl_is "BL19 a failed publish ⇒ its printed retry command runs as printed and lands the stamp on loomwright-meta" "$(b19_leg_retry "$H")" "1|0|1"
-bl_mut_check "pin BL19: the path list removed unconditionally" '      case "$a" in "meta-publish: pushed "*|"meta-publish: no_changes "*) rm -f "$tmp" ;; esac' '      rm -f "$tmp"' b19_leg_retry "1|0|1"
+bl_mut_check "pin BL19: the path list removed unconditionally" '      case "$a" in "meta-publish: FAILED — "*"; retry: "*) ;; *) rm -f "$tmp" ;; esac' '      rm -f "$tmp"' b19_leg_retry "1|0|1"
+# a blocked (scrub-hit) publish prints no retry command, so it leaves no path list behind
+b19_leg_blocked() {  # <helpers> — prints the blocked line count and the path lists left
+  local w="$B19/s-$RANDOM" out
+  b19_world "$w"
+  out="$(cd "$w/work" && b19_env bash "$1" backlog-stamp rq/01-item done --pr https://github.com/acme/secret/pull/124 --root "$w/work" --confirm 2>&1)"
+  printf '%s|%s' "$(printf '%s\n' "$out" | grep -c '^backlog-stamp: meta-publish: blocked — scrub hit')" "$(ls "$w/work/.supervisor" | grep -c '^backlog-stamp-publish\.')"
+}
+bl_is "BL19 a blocked publish (scrub hit) ⇒ no path list left behind" "$(b19_leg_blocked "$H")" "1|0"
 [ -n "${B19_KEEP:-}" ] || rm -rf "$B19"
 rm -rf "$BL"
