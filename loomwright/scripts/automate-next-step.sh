@@ -5262,16 +5262,17 @@ ns_decide_selection() {
   esac
   printf '[%s]' "$out"
 }
-# ns_lane_selection <batch> — inside a lane, the picks lane-answer recorded for THIS AUT-DISMISS ask: the newest
+# ns_lane_selection <label> <batch> — for the label `Fix selected on this PR` only, inside a lane, the picks lane-answer recorded for THIS AUT-DISMISS ask: the newest
 # answer file under <lane>/.supervisor/inbox/answers/ whose `selection.drafts` is exactly the batch's draft paths, in
 # order (the list lane-answer read from this sidecar's own pending ask) and whose answers hold `Fix selected on this
 # PR`; its picks printed as a JSON array once each is a whole number 1..n. 1 = none (not a lane, no such file, or a
-# malformed one): the caller falls back to the note. The structured field wins over the note, so a lane session's
+# malformed one, or another label): the caller falls back to the note. The structured field wins over the note, so a lane session's
 # copy of the annotation never decides which drafts are fixed (card #243, 2026-12-18)
 ns_lane_selection() {
+  case "$1" in 'Fix selected on this PR') ;; *) return 1 ;; esac
   ns_lane || return 1
-  local d="$ROOT/.supervisor/inbox/answers" f out=""
-  set -- "$1" "$d"/*.json; local b="$1"; shift
+  local d="$ROOT/.supervisor/inbox/answers" out=""
+  set -- "$2" "$d"/*.json; local b="$1"; shift
   [ -f "$1" ] || return 1
   out="$("$JQ" -s -c --argjson b "$b" '($b | map(.path)) as $p | ($p | length) as $n
       | [.[] | select(type == "object" and (.selection | type) == "object" and .selection.drafts == $p
@@ -5437,7 +5438,7 @@ ns_decide() {
         ns_err "decide: '$lab' is not an option of question 1"; NS_RC=2; return 1
       fi
       # Fix selected: the picks lane-answer recorded (a lane's structured `selection`) win; else the note names them
-      sel=""; [ "$lab" = "Fix selected on this PR" ] && sel="$(ns_lane_selection "$batch")"
+      sel="$(ns_lane_selection "$lab" "$batch")"
       [ -n "$sel" ] || sel="$(ns_decide_selection "$lab" "$(rj "$ans" note)" "$nq")" \
         || { ns_err "decide: 'Fix selected on this PR' needs the selected draft numbers (1..$nq) — in a lane, lane-answer's --selection; else .note naming them, separated by commas or spaces — got '$(rj "$ans" note | head -c 80)'"; NS_RC=2; return 1; }
       st_setj answers "$(printf '%s' "$(st answers)" | "$JQ" -c --argjson b "$batch" --argjson s "$sel" \

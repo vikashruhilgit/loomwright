@@ -551,7 +551,7 @@ if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
   }
   db_pin AC4 db_ac4 'st_set fixnow_offer true || st_set fixnow_offer false' 'st_set fixnow_offer true || st_set fixnow_offer true' \
     'fix-now always available'
-  db_pin AC11 db_ac11 'sel=""; [ "$lab" = "Fix selected on this PR" ] && sel="$(ns_lane_selection "$batch")"' 'sel=""' \
+  db_pin AC11 db_ac11 'sel="$(ns_lane_selection "$lab" "$batch")"' 'sel=""' \
     'the lane selection never read (the note alone decides)'
   db_pin AC1 db_ac1 'case "$(ns_lc "$s")" in low|info) return 0 ;; *) return 1 ;; esac' 'case "$(ns_lc "$s")" in *) return 1 ;; esac' \
     'every severity classed MEDIUM+'
