@@ -176,7 +176,9 @@ export function setAsideInvalid(plan, problems, criteria = []) {
 }
 
 // Lint, then freeze. The lint runs before anything is hashed; an invalid plan throws PlanInvalid.
-function freezeChecked({ root, runDir, plan, criteria, config, env }) {
+// `base` is the --base the config was loaded from (undefined for the working tree), recorded as
+// freeze.json's config_base so `selvedge run` reads the same selvedge.json.
+function freezeChecked({ root, runDir, plan, criteria, config, env, base }) {
   const problems = validatePlan(plan, { criteria, config });
   if (problems.length) throw new PlanInvalid(problems, path.join(runDir, RUN_FILES.plan));
   return freezeRun({
@@ -185,6 +187,7 @@ function freezeChecked({ root, runDir, plan, criteria, config, env }) {
     plan,
     criteriaSha256: criteriaSha256(criteria.criteria),
     plannerTokenBudget: plannerTokenBudget(env),
+    configBase: base === undefined ? null : base,
   });
 }
 
@@ -236,7 +239,7 @@ function cmdFreeze(args, env) {
   const { config, root } = loadConfig({ base: flags.base });
   const read = readPlan(path.join(runDir, RUN_FILES.plan));
   if (read.problems) throw new PlanInvalid(read.problems, path.join(runDir, RUN_FILES.plan));
-  reportFreeze(runDir, freezeChecked({ root, runDir, plan: read.plan, criteria, config, env }));
+  reportFreeze(runDir, freezeChecked({ root, runDir, plan: read.plan, criteria, config, env, base: flags.base }));
   return 0;
 }
 
@@ -287,7 +290,7 @@ function cmdPlan(args, env) {
     const aside = setAsideInvalid(plan, problems, criteria.criteria);
     if (aside) for (const p of problems) process.stderr.write(`${problemLine(p)}\n`);
     // the set-aside lines only once the rest froze: a freeze that still fails says nothing froze
-    const rec = freezeChecked({ root, runDir, plan, criteria, config, env });
+    const rec = freezeChecked({ root, runDir, plan, criteria, config, env, base: flags.base });
     if (aside) for (const a of aside.setAside) err(`${a.id}: set aside under not_planned (${a.reason}); the other criteria froze`);
     reportFreeze(runDir, rec);
     return 0;

@@ -15,7 +15,13 @@
 #                              exit 1, so a run that never calls a model leaves both files absent
 #   newrepo <dir>              a temp git repo whose selvedge.json allows only $AURL
 #   folder <label> <repo> <spec JSON>
-#                              a frozen run folder for the spec; prints its path ("" on failure)
+#                              a frozen run folder for the spec; prints its path ("" on failure);
+#                              with $FREEZE_BASE set it is frozen with `--base $FREEZE_BASE`
+#   gitc <repo> <git args…>    git -C <repo> with a fixed author (the temp HOME has no identity)
+#   approve_hooks <repo> [<ref>]
+#                              records approval of <ref>:selvedge.json's hooks (the working tree's
+#                              without a ref) for <repo>, as `selvedge env approve [--base <ref>]`
+#                              would; the store holds one hooks hash per repo
 #   STUB_C, stub_spec <n>…     a spec of criteria the stub page passes (every read is
 #                              $STUB_PW_TEXT, "stub" by default); $SPEC_EXTRA is appended to the
 #                              spec object
@@ -78,8 +84,19 @@ folder() {
     | (cd "$repo" && bash "$CLI" criteria from-text) > "$TMP/crit-$label.json" 2>"$TMP/o/crit-$label.err"
   dir="$(cd "$repo" && bash "$CLI" plan --init "$TMP/crit-$label.json" 2>"$TMP/o/init-$label.err")"
   [ -d "$dir" ] && node "$TMP/gen.mjs" "$TMP/crit-$label.json" "$TMP/spec-$label.json" "$dir" \
-    && (cd "$repo" && bash "$CLI" plan --freeze "$dir" >/dev/null 2>"$TMP/o/freeze-$label.err") \
+    && (cd "$repo" && bash "$CLI" plan --freeze "$dir" ${FREEZE_BASE:+--base "$FREEZE_BASE"} >/dev/null 2>"$TMP/o/freeze-$label.err") \
     && printf '%s' "$dir"
+}
+
+gitc() { local d="$1"; shift; git -C "$d" -c user.name=t -c user.email=t@example.invalid "$@"; }
+
+approve_hooks() {
+  (cd "$1" && APPROVE_BASE="${2:-}" node --input-type=module -e "
+import { pathToFileURL } from 'node:url';
+const A = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/env-approvals.mjs').href);
+const E = await import(pathToFileURL(process.env.SELVEDGE_LIB + '/env-config.mjs').href);
+const { config, root } = E.loadConfig({ base: process.env.APPROVE_BASE || undefined });
+A.writeApproval({ root, identity: A.repoIdentity(root), sha256: A.hooksSha256(config.hooks) });")
 }
 
 # shellcheck disable=SC2034  # used by the sourcing test

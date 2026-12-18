@@ -51,6 +51,7 @@ export const REASONS = Object.freeze({
   config_invalid_json: 'config_invalid_json',
   config_schema_violation: 'config_schema_violation',
   base_config_unreadable: 'base_config_unreadable',
+  base_mismatch: 'base_mismatch',
   approve_requires_tty: 'approve_requires_tty',
   read_values_public_repo: 'read_values_public_repo',
   comment_requires_yes: 'comment_requires_yes',

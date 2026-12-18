@@ -11,7 +11,8 @@
 #      binary entry holding a secret).
 #   2. no-browser arms (always run): SELVEDGE_PLAYWRIGHT_MODULE is tests/fixtures/stub-playwright.mjs,
 #      whose chromium.launch appends `launch` to $STUB_PW_LOG: AC22 (replay of a PASSed run), AC24
-#      (an edited frozen plan, with and without its plan.sha256), the replay refusals, AC27.
+#      (an edited frozen plan, with and without its plan.sha256), the replay refusals, the
+#      config_base arms (a replay reads the frozen folder's recorded source; --base asserts it), AC27.
 #   3. real-Chromium arms against the fixture app (tests/fixtures/app-server.mjs) with Playwright from
 #      tests/lib/playwright-cache.sh: AC22 on the modal plan, AC23 (the renamed "Open cart" control),
 #      AC25 (a kept trace holds no cookie, bearer or {{NAME}} value). Under CI an install failure is a
@@ -314,6 +315,47 @@ const { config, root } = E.loadConfig();
 A.writeApproval({ root, identity: A.repoIdentity(root), sha256: A.hooksSha256(config.hooks) });")
 RUN_CWD="$RF" RUN_ENV="$STUB" sel failhook run --replay "$FF"
 check "a replay whose approved reset hook fails: exit 1 and no new run folder is left behind" 'rc === 1 && err.includes("hook reset failed") && NEW === "" && launches() === 0'
+
+echo "-- config_base: a replay reads the frozen folder's recorded config source (stub browser)"
+# The moved-main recipe of test-run.sh's AC2: frozen with --base main while main allows A and X (and
+# has the working tree's reset hook); then main drops X and changes the hook, the working tree keeps
+# X and the old hook, and only main's new hooks are approved.
+XURL="http://localhost:1"
+WT_HOOK='"hooks":{"reset":"echo wt-reset >> \"$STUB_PW_LOG\""}'
+MAIN_HOOK='"hooks":{"reset":"echo main-reset >> \"$STUB_PW_LOG\""}'
+cfg() { printf '{"schema_version":1,"origins":%s%s}\n' "$2" "${3:+,$3}" > "$1/selvedge.json"; }
+RB3="$TMP/repo-cfgbase"; newrepo "$RB3"; git -C "$RB3" symbolic-ref HEAD refs/heads/main
+cfg "$RB3" "[\"$AURL\",\"$XURL\"]" "$WT_HOOK"
+gitc "$RB3" add selvedge.json && gitc "$RB3" commit -q -m base
+F3="$(FREEZE_BASE=main folder cfgbase "$RB3" '{"origins":["$O","'"$XURL"'"],"criteria":['"${STUB_C/TEXT/Criterion 30}"',{"text":"Criterion X reads \"stub\"","steps":[{"type":"goto","url":"'"$XURL"'/"},{"type":"read","property":"text","locator":{"testid":"x"}},{"type":"expect","op":"equals","value":"stub"}]}]}')"
+[ -n "$F3" ] && ok "setup: a plan visiting A and X frozen with --base main" || ko "setup: folder cfgbase: $(cat "$TMP/o/freeze-cfgbase.err" 2>/dev/null)"
+cfg "$RB3" "[\"$AURL\"]" "$MAIN_HOOK"
+gitc "$RB3" commit -qam 'main drops X, new reset hook'
+cfg "$RB3" "[\"$AURL\",\"$XURL\"]" "$WT_HOOK"
+approve_hooks "$RB3" main
+export FROZEN="$F3"
+RUN_CWD="$RB3" RUN_ENV="$STUB" sel cfgbase-replay run --replay "$F3"
+check "AC3 run --replay of a plan frozen with --base main uses the recorded config_base: in the new folder X (only the working tree allows it) is BLOCKED host_not_allowed, A PASSes, and main's reset hook ran, never the working tree's" \
+  'const v = j(NEW, "verdict.json"); const ids = Object.keys(j(NEW, "plan.json").steps_by_criterion); rc === 2 && NEW !== "" && v.replay_of === id(FROZEN) && v.criteria[ids[0]].verdict === "PASS" && v.criteria[ids[1]].verdict === "BLOCKED" && v.criteria[ids[1]].reason === "host_not_allowed" && txt(E.STUB_PW_LOG) === "main-reset\nlaunch\n" && j(NEW, "freeze.json").config_base === "main" && err.split("config source: main (git show main:selvedge.json), recorded at freeze").length === 2'
+RUN_CWD="$RB3" RUN_ENV="$STUB" sel cfgbase-replay-mismatch run --replay "$F3" --base pr-head
+check "AC8 run --replay --base pr-head on a folder recording main: exit 2 base_mismatch and no new folder at all (refused before initRun), nothing launched" \
+  'rc === 2 && err.includes("base_mismatch") && NEW === "" && txt(E.STUB_PW_LOG) === ""'
+RUN_CWD="$RB3" RUN_ENV="$STUB" sel cfgbase-replay-match run --replay "$F3" --base main
+check "AC8 run --replay --base main (the recorded ref): the replay runs as without the flag" \
+  'rc === 2 && NEW !== "" && !err.includes("base_mismatch") && txt(E.STUB_PW_LOG) === "main-reset\nlaunch\n"'
+
+F6="$(folder legacy "$R" "$(stub_spec 31)")"
+node -e '
+const fs = require("fs"), path = require("path");
+const d = process.argv[1], id = path.basename(d), log = path.join(process.env.R, ".selvedge", "runs.jsonl");
+fs.writeFileSync(log, fs.readFileSync(log, "utf8").split("\n").map((l) => { if (!l.trim()) return l; const v = JSON.parse(l); if (v.event === "freeze" && v.run_id === id) { delete v.config_base; return JSON.stringify(v); } return l; }).join("\n"));
+const f = path.join(d, "freeze.json"); const z = JSON.parse(fs.readFileSync(f, "utf8")); delete z.config_base; fs.writeFileSync(f, JSON.stringify(z, null, 2) + "\n");' "$F6"
+export FROZEN="$F6"
+RUN_ENV="$STUB" sel legacy-replay run --replay "$F6"
+check "AC6 run --replay of a legacy folder (no config_base in freeze.json or its freeze line): it replays on the working tree (exit 0, PASS) and stderr says exactly once that the folder records no config source" \
+  'rc === 0 && NEW !== "" && Object.values(j(NEW, "verdict.json").criteria).every((c) => c.verdict === "PASS") && err.split("records no config source").length === 2'
+RUN_ENV="$STUB" sel legacy-replay-base run --replay "$F6" --base main
+check "AC8 run --replay --base main of a legacy folder: exit 2 base_mismatch, no new folder" 'rc === 2 && err.includes("base_mismatch") && NEW === ""'
 
 echo "-- AC27 the README documents run and verdict"
 RD="$PLUGIN_DIR/README.md"

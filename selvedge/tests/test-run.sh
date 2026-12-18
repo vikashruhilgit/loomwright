@@ -7,7 +7,9 @@
 # Two parts:
 #   1. no-browser arms (always run): SELVEDGE_PLAYWRIGHT_MODULE is tests/fixtures/stub-playwright.mjs,
 #      whose chromium.launch appends `launch` to $STUB_PW_LOG and returns a fake browser, so "no
-#      browser launched" is read from that marker file: AC9, AC10, AC17, AC18, AC19, AC20.
+#      browser launched" is read from that marker file: AC9, AC10, AC17, AC18, AC19, AC20, and the
+#      config_base arms (a plan frozen with --base runs with that ref's selvedge.json and hooks; a
+#      legacy folder, an unreadable recorded ref and `run --base` as an assertion).
 #   2. real-Chromium arms against the fixture app (tests/fixtures/app-server.mjs) with Playwright from
 #      tests/lib/playwright-cache.sh: AC11–AC17, AC21. Under CI an install failure is a hard FAIL
 #      (playwright_install_failed); outside CI it is a SKIP and part 1 decides.
@@ -67,14 +69,15 @@ rh_setup
 R="$TMP/repo"; newrepo "$R"
 export STUB_PW_LOG="$TMP/launches.log"
 
-# run <label> <run-dir> [<env args>…] — `selvedge run <run-dir>` in $R (or $RUN_CWD) with the
-# recording planner shims and `env <env args>`; sets OUT / ERR (files), RC and DIR; empties the
-# launch log first.
+# run <label> <run-dir> [<env args>…] — `selvedge run $RUN_ARGS <run-dir>` in $R (or $RUN_CWD) with
+# the recording planner shims and `env <env args>`; sets OUT / ERR (files), RC and DIR; empties the
+# launch log first. RUN_ARGS holds extra `run` flags (e.g. `--base main`).
 run() {
   local label="$1" dir="$2"; shift 2
   OUT="$TMP/o/$label.out"; ERR="$TMP/o/$label.err"
   : > "$STUB_PW_LOG"
-  (cd "${RUN_CWD:-$R}" && env "SELVEDGE_PLANNER=sh $TMP/planner-shim.sh" "PATH=$TMP/stubbin:$PATH" "$@" bash "$CLI" run "$dir" >"$OUT" 2>"$ERR"); RC=$?
+  # shellcheck disable=SC2086  # RUN_ARGS is split into its words on purpose
+  (cd "${RUN_CWD:-$R}" && env "SELVEDGE_PLANNER=sh $TMP/planner-shim.sh" "PATH=$TMP/stubbin:$PATH" "$@" bash "$CLI" run ${RUN_ARGS:-} "$dir" >"$OUT" 2>"$ERR"); RC=$?
   DIR="$dir"
   export OUT ERR RC DIR
 }
@@ -315,6 +318,8 @@ check "a stub-browser run of two criteria: exit 0, both PASS, one launch per cri
   'rc === 0 && vc(0).verdict === "PASS" && vc(1).verdict === "PASS" && launches() === 2 && out.includes("verdict PASS")'
 check "AC18 runs.jsonl gains one event:\"run\" line for the run, with every field; entry session by default" \
   'const ls = jl(E.R18 + "/.selvedge/runs.jsonl").filter((l) => l.event === "run"); const l = ls[0]; const keys = ["event", "ts", "run_id", "entry", "counts", "verdict", "planner_tokens", "duration_ms", "plan_sha256", "criteria_sha256", "plan_revision", "replay_of"]; ls.length === 1 && JSON.stringify(Object.keys(l)) === JSON.stringify(keys) && l.run_id === path.basename(E.DIR) && l.entry === "session" && l.verdict === "PASS" && l.counts.PASS === 2 && l.counts.FAIL === 0 && l.plan_revision === 1 && l.replay_of === null && l.plan_sha256 === vj.plan_sha256 && l.criteria_sha256 === JSON.parse(f("plan.json")).criteria_sha256 && Number.isInteger(l.duration_ms)'
+check "AC5 a plan frozen without --base records config_base null in freeze.json and its freeze line, and its run prints no config-source line (the working tree is read as before)" \
+  'const fl = jl(E.R18 + "/.selvedge/runs.jsonl").filter((l) => l.event === "freeze" && l.run_id === path.basename(E.DIR)); const z = JSON.parse(f("freeze.json")); "config_base" in z && z.config_base === null && fl.length === 1 && "config_base" in fl[0] && fl[0].config_base === null && !err.includes("records no config source") && !err.includes("config source")'
 node -e 'const fs = require("fs"), path = require("path"), crypto = require("crypto"); const walk = (d) => fs.readdirSync(d).sort().flatMap((n) => { const p = path.join(d, n); return fs.statSync(p).isDirectory() ? walk(p) : [p]; }); fs.writeFileSync(process.argv[2], JSON.stringify(Object.fromEntries(walk(process.argv[1]).map((p) => [p, crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex")]))));' "$F18" "$TMP/f18-hashes.json"
 export F18_HASHES="$TMP/f18-hashes.json"
 RUN_CWD="$R18" run ac10 "$F18" "$STUB"
@@ -489,6 +494,128 @@ check "SELVEDGE_STEP_TIMEOUT_MS=0: a usage error (exit 2) naming it; nothing wri
 rm "$RF/selvedge.json"
 RUN_CWD="$RF" run noconfig "$FF" "$STUB"
 check "no selvedge.json: exit 2 config_absent; nothing written, no browser launched" 'rc === 2 && err.includes("config_absent") && !has("evidence.jsonl") && launches() === 0'
+
+echo "-- config_base: run reads selvedge.json from the source the plan was frozen against (stub browser)"
+# A second local origin X the plan visits (nothing listens on port 1: host_not_allowed and the hooks
+# are decided before any browser). WT_HOOK is the hook at freeze time, kept by the working tree;
+# MAIN_HOOK is the one a later main commit brings.
+XURL="http://localhost:1"; export XURL
+WT_HOOK='"hooks":{"reset":"echo wt-reset >> \"$STUB_PW_LOG\""}'
+MAIN_HOOK='"hooks":{"reset":"echo main-reset >> \"$STUB_PW_LOG\""}'
+SPEC_X='{"origins":["$O","'"$XURL"'"],"criteria":['"${STUB_C/TEXT/Criterion 60}"',{"text":"Criterion X reads \"stub\"","steps":[{"type":"goto","url":"'"$XURL"'/"},{"type":"read","property":"text","locator":{"testid":"x"}},{"type":"expect","op":"equals","value":"stub"}]}]}'
+# cfg <repo> <origins JSON list> [<hooks fragment>] — writes <repo>/selvedge.json
+cfg() { printf '{"schema_version":1,"origins":%s%s}\n' "$2" "${3:+,$3}" > "$1/selvedge.json"; }
+# runlines <repo> — the number of event:"run" lines in <repo>'s runs.jsonl
+runlines() { grep -c '"event":"run"' "$1/.selvedge/runs.jsonl" 2>/dev/null || true; }
+
+RCB="$TMP/repo-cfgbase"; newrepo "$RCB"; git -C "$RCB" symbolic-ref HEAD refs/heads/main; export RCB
+cfg "$RCB" "[\"$AURL\",\"$XURL\"]" "$WT_HOOK"
+gitc "$RCB" add selvedge.json && gitc "$RCB" commit -q -m base
+FCB="$(FREEZE_BASE=main folder cfgbase "$RCB" "$SPEC_X")"
+[ -n "$FCB" ] && ok "setup: a plan visiting origins A and X frozen with --base main (main allows both)" || ko "setup: folder cfgbase: $(cat "$TMP/o/freeze-cfgbase.err" 2>/dev/null)"
+FCBP="$(cd "$RCB" && env "SELVEDGE_PLANNER=bash $TESTS_DIR/fixtures/stub-planner.sh" STUB_PLANNER_MODE=valid bash "$CLI" plan "$TMP/crit-cfgbase.json" --base main 2>"$TMP/o/plan-cfgbase.err")"
+OUT=/dev/null ERR=/dev/null RC=0 DIR="$FCB"; export OUT ERR RC DIR FCBP
+check "AC1 plan --freeze <dir> --base main: freeze.json and the runs.jsonl freeze line both carry config_base \"main\"" \
+  'const fl = jl(E.RCB + "/.selvedge/runs.jsonl").filter((l) => l.event === "freeze" && l.run_id === path.basename(E.DIR)); JSON.parse(f("freeze.json")).config_base === "main" && fl.length === 1 && fl[0].config_base === "main"'
+check "AC1 the bare plan <criteria.json> --base main (stub planner) records config_base \"main\" the same way" \
+  'const fl = jl(E.RCB + "/.selvedge/runs.jsonl").filter((l) => l.event === "freeze" && l.run_id === path.basename(E.FCBP)); E.FCBP !== "" && JSON.parse(txt(E.FCBP + "/freeze.json")).config_base === "main" && fl.length === 1 && fl[0].config_base === "main"'
+# main moves on: it drops X and changes the reset hook; the working tree keeps X and the old hook
+cfg "$RCB" "[\"$AURL\"]" "$MAIN_HOOK"
+gitc "$RCB" commit -qam 'main drops X, new reset hook'
+cfg "$RCB" "[\"$AURL\",\"$XURL\"]" "$WT_HOOK"
+approve_hooks "$RCB" main
+RUN_CWD="$RCB" run cfgbase "$FCB" "$STUB"
+check "AC2 a plan frozen with --base main runs with main's selvedge.json: the goto to X (only the working tree allows it) is BLOCKED host_not_allowed, the A criterion PASSes, main's reset hook ran (never the working tree's) before the one launch" \
+  'rc === 2 && vc(0).verdict === "PASS" && vc(1).verdict === "BLOCKED" && vc(1).reason === "host_not_allowed" && txt(E.STUB_PW_LOG) === "main-reset\nlaunch\n" && JSON.stringify(vj.hooks_run) === "[\"reset\"]" && err.includes("config source: main (git show main:selvedge.json), recorded at freeze")'
+
+RCN="$TMP/repo-cfgbase-nohook"; newrepo "$RCN"; git -C "$RCN" symbolic-ref HEAD refs/heads/main
+cfg "$RCN" "[\"$AURL\",\"$XURL\"]"
+gitc "$RCN" add selvedge.json && gitc "$RCN" commit -q -m base
+FCN="$(FREEZE_BASE=main folder cfgbase-nohook "$RCN" "$SPEC_X")"
+cfg "$RCN" "[\"$AURL\"]"; gitc "$RCN" commit -qam 'main drops X'
+cfg "$RCN" "[\"$AURL\",\"$XURL\"]"
+RUN_CWD="$RCN" run cfgbase-nohook "$FCN" "$STUB"
+check "AC2 hook-free: main drops X after the freeze while the working tree keeps it: X is BLOCKED host_not_allowed (no browser for it), A PASSes with one launch" \
+  'rc === 2 && vc(0).verdict === "PASS" && vc(1).reason === "host_not_allowed" && launches() === 1 && !ev.some((l) => l.kind === "step" && l.criterion === ids[1])'
+
+FCB4="$(FREEZE_BASE=main folder cfgbase-ac4 "$RCB" "$(stub_spec 61)")"
+approve_hooks "$RCB"   # only the working tree's hooks approved now (one hooks hash per repo)
+RUN_CWD="$RCB" run cfgbase-ac4 "$FCB4" "$STUB"
+check "AC4 a base-frozen plan with only the working-tree hooks approved: every criterion BLOCKED env_hooks_unapproved, no hook ran, nothing launched (the hook is checked as env hook reset --base main)" \
+  'rc === 2 && ids.every((id) => vj.criteria[id].verdict === "BLOCKED" && vj.criteria[id].reason === "env_hooks_unapproved") && txt(E.STUB_PW_LOG) === "" && JSON.stringify(vj.hooks_run) === "[]"'
+
+for edit in change delete; do
+  Fe="$(FREEZE_BASE=main folder "cfgbase-$edit" "$RCB" "$(stub_spec 62)")"
+  node -e 'const fs = require("fs"); const f = process.argv[1] + "/freeze.json"; const z = JSON.parse(fs.readFileSync(f, "utf8")); if (process.argv[2] === "change") z.config_base = "pr-head"; else delete z.config_base; fs.writeFileSync(f, JSON.stringify(z, null, 2) + "\n");' "$Fe" "$edit"
+  before="$(runlines "$RCB")"; export BEFORE="$before"
+  RUN_CWD="$RCB" run "cfgbase-$edit" "$Fe" "$STUB"
+  check "AC1 freeze.json config_base edited ($edit): exit 2 plan_modified naming config_base; no evidence, no verdict.json, no run.claim, no hook, no launch, no run line" \
+    'rc === 2 && err.includes("plan_modified") && err.includes("config_base") && !has("evidence.jsonl") && !has("verdict.json") && !has("run.claim") && txt(E.STUB_PW_LOG) === "" && jl(E.RCB + "/.selvedge/runs.jsonl").filter((l) => l.event === "run").length === Number(E.BEFORE)'
+done
+
+echo "-- config_base: a folder frozen before the key existed (stub browser)"
+# strip_config_base <run-dir> [line-only] — removes config_base from the folder's freeze line in
+# runs.jsonl and (unless line-only) from its freeze.json, as a folder frozen before this change has
+strip_config_base() {
+  node -e '
+const fs = require("fs"), path = require("path"), cp = require("child_process");
+const [d, mode] = process.argv.slice(1);
+const id = path.basename(d);
+const root = cp.execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: d, encoding: "utf8" }).trim();
+const log = path.join(root, ".selvedge", "runs.jsonl");
+fs.writeFileSync(log, fs.readFileSync(log, "utf8").split("\n").map((l) => { if (!l.trim()) return l; const v = JSON.parse(l); if (v.event === "freeze" && v.run_id === id) { delete v.config_base; return JSON.stringify(v); } return l; }).join("\n"));
+if (mode !== "line-only") { const f = path.join(d, "freeze.json"); const z = JSON.parse(fs.readFileSync(f, "utf8")); delete z.config_base; fs.writeFileSync(f, JSON.stringify(z, null, 2) + "\n"); }' "$1" "${2:-}"
+}
+F6="$(folder legacy "$R" "$(stub_spec 63)")"
+strip_config_base "$F6"
+run legacy "$F6" "$STUB"
+check "AC6 a legacy folder (no config_base in freeze.json or its freeze line): it runs on the working tree (exit 0, PASS) and stderr says once that it records no config source" \
+  'rc === 0 && vc(0).verdict === "PASS" && launches() === 1 && err.split("records no config source").length === 2 && !("config_base" in JSON.parse(f("freeze.json")))'
+F6b="$(folder legacy-added "$R" "$(stub_spec 64)")"
+strip_config_base "$F6b" line-only
+run legacy-added "$F6b" "$STUB"
+check "AC1 config_base added to a legacy folder's freeze.json (its freeze line has none): exit 2 plan_modified, nothing written, no launch" \
+  'rc === 2 && err.includes("plan_modified") && !has("evidence.jsonl") && !has("run.claim") && launches() === 0'
+
+echo "-- config_base: a recorded base that can no longer be read (stub browser)"
+RCU="$TMP/repo-cfgbase-gone"; newrepo "$RCU"; git -C "$RCU" symbolic-ref HEAD refs/heads/main; export RCU
+cfg "$RCU" "[\"$AURL\"]" "$WT_HOOK"
+gitc "$RCU" add selvedge.json && gitc "$RCU" commit -q -m base
+for b in gone nocfg badjson; do gitc "$RCU" branch "$b"; done
+approve_hooks "$RCU" main   # the same hooks every branch holds: a readable base would run them
+FG="$(FREEZE_BASE=gone folder cfg-gone "$RCU" "$(stub_spec 65)")"
+FN="$(FREEZE_BASE=nocfg folder cfg-nocfg "$RCU" "$(stub_spec 66)")"
+FJ="$(FREEZE_BASE=badjson folder cfg-badjson "$RCU" "$(stub_spec 67)")"
+{ [ -n "$FG" ] && [ -n "$FN" ] && [ -n "$FJ" ]; } && ok "setup: three plans frozen against branches gone, nocfg and badjson" || ko "setup: cfg-gone/nocfg/badjson: $(cat "$TMP/o/freeze-cfg-"*.err 2>/dev/null)"
+gitc "$RCU" branch -q -D gone
+gitc "$RCU" checkout -q nocfg && gitc "$RCU" rm -q selvedge.json && gitc "$RCU" commit -q -m 'drop selvedge.json' && gitc "$RCU" checkout -q main
+gitc "$RCU" checkout -q badjson && printf '{"schema_version":1,' > "$RCU/selvedge.json" && gitc "$RCU" commit -qam 'break selvedge.json' && gitc "$RCU" checkout -q main
+for c in "gone|$FG|base_config_unreadable" "nocfg|$FN|base_config_unreadable" "badjson|$FJ|config_invalid_json"; do
+  b="${c%%|*}"; rest="${c#*|}"; d="${rest%%|*}"; export WANT="${rest#*|}"
+  RUN_CWD="$RCU" run "cfg-$b" "$d" "$STUB"
+  check "AC7 the recorded base $b can no longer be read: exit 2 $WANT; no evidence.jsonl, no verdict.json, no run.claim, no hook ran, nothing launched, no run line" \
+    'rc === 2 && err.includes(E.WANT) && !has("evidence.jsonl") && !has("verdict.json") && !has("run.claim") && txt(E.STUB_PW_LOG) === "" && jl(E.RCU + "/.selvedge/runs.jsonl").filter((l) => l.event === "run").length === 0'
+done
+
+echo "-- config_base: --base on run is an assertion (stub browser)"
+approve_hooks "$RCB" main
+FCB8="$(FREEZE_BASE=main folder cfgbase-ac8 "$RCB" "$(stub_spec 68)")"
+RUN_ARGS="--base pr-head" RUN_CWD="$RCB" run cfgbase-mismatch "$FCB8" "$STUB"
+check "AC8 run --base pr-head on a folder recording main: exit 2 base_mismatch; nothing claimed or written, no hook, no launch" \
+  'rc === 2 && err.includes("base_mismatch") && !has("evidence.jsonl") && !has("run.claim") && txt(E.STUB_PW_LOG) === ""'
+RUN_ARGS="--base main" RUN_CWD="$RCB" run cfgbase-match "$FCB8" "$STUB"
+check "AC8 run --base main on the same folder (the recorded ref): it runs normally, main's hook then one launch, PASS" \
+  'rc === 0 && vc(0).verdict === "PASS" && txt(E.STUB_PW_LOG) === "main-reset\nlaunch\n" && !err.includes("base_mismatch")'
+F8n="$(folder cfg-null-ac8 "$R" "$(stub_spec 69)")"
+RUN_ARGS="--base main" run cfg-null-mismatch "$F8n" "$STUB"
+check "AC8 run --base main on a folder frozen without --base (config_base null): exit 2 base_mismatch, nothing claimed or written" \
+  'rc === 2 && err.includes("base_mismatch") && !has("evidence.jsonl") && !has("run.claim") && launches() === 0'
+F8l="$(folder cfg-legacy-ac8 "$R" "$(stub_spec 70)")"; strip_config_base "$F8l"
+RUN_ARGS="--base main" run cfg-legacy-mismatch "$F8l" "$STUB"
+check "AC8 run --base main on a legacy folder (no config_base recorded): exit 2 base_mismatch, nothing written" \
+  'rc === 2 && err.includes("base_mismatch") && !has("evidence.jsonl") && !has("run.claim") && launches() === 0'
+DIR="$TMP/none"; run help-base help
+check "AC8 selvedge run help documents --base" 'rc === 0 && out.includes("--base <ref>") && out.includes("base_mismatch")'
 
 echo "-- real Chromium: AC11–AC16, AC21"
 HOME="$REAL_HOME" pw_require_or_skip; pwrc=$?
