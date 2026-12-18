@@ -849,55 +849,87 @@ else
 fi
 
 echo ""
-echo "==== automate_park: the park reason survives the body cap (host-guarded) ===="
+echo "==== automate_park: the park reason survives the body cap (both notifier paths, every host) ===="
 # /automate's park notice is `<route words> — <plain sentence>` with the sentence again as the payload's `why`.
 # P1: over the 200-char cap ⇒ the displayed body opens with the sentence (the cap trims the route instead).
 # P2: no `why` field ⇒ today's bytes (the route first, the sentence cut). P3: within the cap ⇒ unchanged.
 # P4: another notification type carrying a `why` ⇒ unchanged. P5: a `why` the message does not end with ⇒
-# unchanged. Every case exits 0. Mutation control: the automate_park reorder gate disabled ⇒ P1 red.
+# unchanged. P6: a 194-byte `why` puts the joining em-dash across the 197-byte cut ⇒ the displayed body is still
+# valid UTF-8 (`<why> ...`). Every case exits 0. Each case runs on BOTH notifier paths on every host — a stub
+# `uname` picks the SUT's Darwin (osascript) or Linux (notify-send) branch, and each stub records only its LAST
+# argument (the osascript script / the notify-send body), so the assertion never depends on the host or on how
+# the other arguments are joined. Mutation controls: the reorder gate off ⇒ P1 red; the clip cut off ⇒ P6 red.
 P_WHY="The target branch has no protection on GitHub (no required reviews or checks), and Loomwright merges by itself only into a protected branch unless you allow it; merge it yourself."
 P_ROUTE="PR https://github.com/example-owner/example-repo/pull/555 ready to merge — /automate parked awaiting_merge for .supervisor/requirements/auto/0001-a-rather-long-requirement-name.md"
+P_WHY194="$(printf 'w%.0s' $(seq 1 193))."
 park_payload() { # <type> <message> [why]
   jq -cn --arg t "$1" --arg m "$2" --arg w "${3:-}" '{hook_event_name: "Notification", notification_type: $t, message: $m}
     + (if $w != "" then {why: $w} else {} end)'
 }
-case "$HOST_OS" in
-  Darwin) P_SB="$SB_OSA"; P_MK=osascript; P_ENV="DISPLAY=" ;;
-  Linux)  P_SB="$SB_NS";  P_MK=notify-send; P_ENV="DISPLAY=:0" ;;
-  *)      P_SB="" ;;
-esac
-p_shown() { # the body the notifier was handed (osascript: inside `display notification "…"`; notify-send: last arg)
-  if [ "$P_MK" = osascript ]; then sed -n 's/.*display notification "\(.*\)" with title .*/\1/p' "$MARKER/osascript.invoked" | head -n 1
-  else tail -n 1 "$MARKER/notify-send.invoked" 2>/dev/null; fi
+# p_sandbox <name> <uname -s output> <notifier> — base tools + jq, a fixed `uname`, a last-argument recording notifier
+p_sandbox() {
+  local d; d="$(build_sandbox "$1")"; rm -f "$d/uname"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s"\n' "$2" > "$d/uname"
+  printf '#!/usr/bin/env bash\nfor a; do l="$a"; done\nprintf "%%s\\n" "${l-}" >> "${LOOM_TEST_MARKER_DIR:?}/%s.invoked"\n' "$3" > "$d/$3"
+  chmod +x "$d/uname" "$d/$3"; printf '%s' "$d"
+}
+P_SB_DARWIN="$(p_sandbox sb-p-darwin Darwin osascript)"
+P_SB_LINUX="$(p_sandbox sb-p-linux Linux notify-send)"
+p_shown() { # the body the notifier was handed (osascript: inside `display notification "…"`; notify-send: its last arg)
+  if [ "$P_MK" = osascript ]; then sed -n 's/.*display notification "\(.*\)" with title .*/\1/p' "$MARKER/osascript.invoked" 2>/dev/null | head -n 1
+  else head -n 1 "$MARKER/notify-send.invoked" 2>/dev/null; fi
 }
 p_case() { # <label> <payload> <expected body prefix>
   run_sut "$P_SB" "$2" "$P_ENV"
-  assert_eq "$1 exit 0" "0" "$RC"
-  case "$(p_shown)" in "$3"*) pass "$1 displayed body opens with '${3:0:40}…'" ;;
-    *) fail "$1 displayed body: '$(p_shown)'" ;; esac
+  assert_eq "$1 [$P_OS] exit 0" "0" "$RC"
+  case "$(p_shown)" in "$3"*) pass "$1 [$P_OS] displayed body opens with '${3:0:40}…'" ;;
+    *) fail "$1 [$P_OS] displayed body: '$(p_shown)'" ;; esac
 }
-if [ -n "$P_SB" ]; then
+p_utf8() { # <label> — P6's displayed body is valid UTF-8 and is exactly `<194-byte why> ...`
+  local b; b="$(p_shown)"
+  if [ -n "$b" ] && printf '%s' "$b" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then pass "$1 [$P_OS] displayed body is valid UTF-8"
+  else fail "$1 [$P_OS] displayed body is not valid UTF-8: '$b'"; fi
+  assert_eq "$1 [$P_OS] cut on the character boundary before the em-dash" "$P_WHY194 ..." "$b"
+}
+# p_mutant <name> <sed expr> — a SUT copy (siblings symlinked) with <sed expr> applied; prints its path, fails if unchanged
+p_mutant() {
+  local d="$TMP_ROOT/p-mut-$1" e
+  mkdir -p "$d"
+  for e in "$SCRIPT_DIR"/*.sh; do [ "${e##*/}" = notify-desktop.sh ] || ln -s "$e" "$d/" 2>/dev/null; done
+  sed "$2" "$SUT" > "$d/notify-desktop.sh"
+  cmp -s "$SUT" "$d/notify-desktop.sh" && return 1
+  printf '%s' "$d/notify-desktop.sh"
+}
+P_MUT_GATE="$(p_mutant gate 's/\[ "\${NOTIF_TYPE:-}" = "automate_park" \]/[ "${NOTIF_TYPE:-}" = "automate_park_never" ]/' || true)"
+P_MUT_CUT="$(p_mutant cut 's/\[ -n "\$PARK_CUT" \] && \[ "\$PARK_CUT" != "\$BODY" \] && BODY=/false \&\& BODY=/' || true)"
+for P_OS in Darwin Linux; do
+  case "$P_OS" in
+    Darwin) P_SB="$P_SB_DARWIN"; P_MK=osascript; P_ENV="DISPLAY=" ;;
+    Linux)  P_SB="$P_SB_LINUX";  P_MK=notify-send; P_ENV="DISPLAY=:0" ;;
+  esac
   p_case "P1 automate_park over the cap ⇒ the reason first" "$(park_payload automate_park "$P_ROUTE — $P_WHY" "$P_WHY")" "The target branch has no protection on GitHub"
-  case "$(p_shown)" in *"...") pass "P1 the cap still applies (ellipsis)" ;; *) fail "P1 no cap: '$(p_shown)'" ;; esac
+  case "$(p_shown)" in *"...") pass "P1 [$P_OS] the cap still applies (ellipsis)" ;; *) fail "P1 [$P_OS] no cap: '$(p_shown)'" ;; esac
   p_case "P2 automate_park with no why ⇒ today's bytes" "$(park_payload automate_park "$P_ROUTE — $P_WHY")" "PR https://github.com/example-owner"
   p_case "P3 automate_park within the cap ⇒ unchanged" "$(park_payload automate_park "PR 5 ready — short" "short")" "PR 5 ready — short"
+  assert_eq "P3 [$P_OS] the whole body, no ellipsis" "PR 5 ready — short" "$(p_shown)"
   p_case "P4 another type with a why ⇒ unchanged" "$(park_payload idle_prompt "$P_ROUTE — $P_WHY" "$P_WHY")" "PR https://github.com/example-owner"
   p_case "P5 a why the message does not end with ⇒ unchanged" "$(park_payload automate_park "$P_ROUTE — $P_WHY" "something else")" "PR https://github.com/example-owner"
-  # mutation control: a SUT copy whose reorder gate names a type that never occurs
-  P_MUT="$TMP_ROOT/p-mut"; mkdir -p "$P_MUT"
-  for e in "$SCRIPT_DIR"/*.sh; do [ "${e##*/}" = notify-desktop.sh ] || ln -s "$e" "$P_MUT/" 2>/dev/null; done
-  sed 's/\[ "\${NOTIF_TYPE:-}" = "automate_park" \]/[ "${NOTIF_TYPE:-}" = "automate_park_never" ]/' "$SUT" > "$P_MUT/notify-desktop.sh"
-  if cmp -s "$SUT" "$P_MUT/notify-desktop.sh"; then fail "P mutation control: mutant not built"
-  else
-    P_SUT_REAL="$SUT"; SUT="$P_MUT/notify-desktop.sh"
-    run_sut "$P_SB" "$(park_payload automate_park "$P_ROUTE — $P_WHY" "$P_WHY")" "$P_ENV"
-    SUT="$P_SUT_REAL"
-    case "$(p_shown)" in "The target branch"*) fail "P mutation control: P1 stayed green with the reorder gate off" ;;
-      *) pass "P mutation control: the reorder gate off ⇒ P1 red (shown '$(p_shown | head -c 40)…')" ;; esac
-  fi
-else
-  skip "automate_park cap cases P1-P5 (host is $HOST_OS)"
-fi
+  p_case "P6 a 194-byte why ⇒ the reason first" "$(park_payload automate_park "$P_ROUTE — $P_WHY194" "$P_WHY194")" "$P_WHY194"
+  p_utf8 "P6"
+  # mutation controls: a SUT copy whose reorder gate names a type that never occurs ⇒ P1 red; one whose clip
+  # cut never applies (the byte cut below takes over) ⇒ P6 red
+  P_SUT_REAL="$SUT"
+  if [ -n "$P_MUT_GATE" ]; then
+    SUT="$P_MUT_GATE"; run_sut "$P_SB" "$(park_payload automate_park "$P_ROUTE — $P_WHY" "$P_WHY")" "$P_ENV"; SUT="$P_SUT_REAL"
+    case "$(p_shown)" in "The target branch"*) fail "P mutation control [$P_OS]: P1 stayed green with the reorder gate off" ;;
+      *) pass "P mutation control [$P_OS]: the reorder gate off ⇒ P1 red (shown '$(p_shown | head -c 40)…')" ;; esac
+  else fail "P mutation control: reorder-gate mutant not built"; fi
+  if [ -n "$P_MUT_CUT" ]; then
+    SUT="$P_MUT_CUT"; run_sut "$P_SB" "$(park_payload automate_park "$P_ROUTE — $P_WHY194" "$P_WHY194")" "$P_ENV"; SUT="$P_SUT_REAL"
+    if printf '%s' "$(p_shown)" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then fail "P6 mutation control [$P_OS]: the byte cut stayed valid UTF-8"
+    else pass "P6 mutation control [$P_OS]: the clip cut off ⇒ a split em-dash (P6 red)"; fi
+  else fail "P6 mutation control: clip-cut mutant not built"; fi
+done
 
 echo ""
 TOTAL=$((PASS_COUNT + FAIL_COUNT))

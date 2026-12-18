@@ -314,8 +314,9 @@ rm -rf "$B19M"
 # MERGE) sends exactly today's text and carries no `why`. Read through the suite's `rec notify` recorder
 # (NEXT_STEP_NOTIFY_CMD ⇒ `notify <kind> <runfile> <message>` in rec.log). B20d: park-plain.sh absent from the
 # scripts/ dir ⇒ the same park (instruction minus `why`, run file, message, stderr) and exactly today's notification.
-# B20e: the REAL notify-desktop.sh (recorder unset, a stub osascript / notify-send first on PATH) displays the
-# sentence's opening words, which its 200-char cap would otherwise cut. Mutation controls: the notify line's
+# B20e: the REAL notify-desktop.sh (recorder unset, stub notifiers and a stub `uname -s` first on PATH, run once
+# per notifier path — Darwin and Linux — on every host) displays the sentence's opening words, which its 200-char
+# cap would otherwise cut. Mutation controls: the notify line's
 # `${gw:+ — $gw}` append deleted ⇒ B20a red; the `st gate_line` fallback of ns_emit_park's `why` deleted ⇒ B20a red;
 # ns_gate_why's `"PARK: "*)` guard flipped to `*)` ⇒ B20b red; ns_park_why's `2>/dev/null` dropped (a missing
 # park-plain.sh leaks to stderr) ⇒ B20d red; the notify line's separate `"$gw"` argument dropped ⇒ B20e red.
@@ -404,29 +405,41 @@ b20_d() { # <driver file> — the gate-eval park with park-plain.sh missing ⇒ 
   [ "$n" = "PR $B20_PR ready to merge — /automate parked awaiting_merge for $(b20_item)" ] && [ "$bn" = "$n — $B20_S" ] \
     || { LEG_MSG="notify text: '$n'"; return 1; }
 }
-b20_e() { # <driver> — the recorder unset: the real notify-desktop.sh's displayed body opens with the sentence
-  local mk a w
+b20_e() { # <driver> [os] — the recorder unset: the real notify-desktop.sh's displayed body opens with the sentence.
+  # [os] (default: the host's) is pinned through a stub `uname -s` first on PATH, so both notifier paths run on every
+  # host. Each notifier stub records only its LAST argument (the osascript script / the notify-send body), and a
+  # terminal-notifier stub shadows any real one, so no real banner fires and nothing depends on how the other
+  # arguments are joined.
+  local mk a w b os="${2:-$(uname -s)}" un
   new_scratch "$FIX/gate-eval-unprotected-branch-park" || { LEG_MSG="scratch not built"; return 1; }
-  mk="$CASE_DIR/b20-banner.log"
-  for a in osascript notify-send; do
-    printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n' "$mk" > "$CASE_BIN/$a"; chmod +x "$CASE_BIN/$a"
+  mk="$CASE_DIR/b20-banner.log"; un="$(command -v uname)"
+  for a in osascript notify-send terminal-notifier; do
+    printf '#!/bin/sh\nfor a; do l="$a"; done\nprintf "%%s\\n" "${l-}" >> "%s"\n' "$mk" > "$CASE_BIN/$a"; chmod +x "$CASE_BIN/$a"
   done
+  printf '#!/bin/sh\n[ "$*" = -s ] && { echo %s; exit 0; }\nexec "%s" "$@"\n' "$os" "$un" > "$CASE_BIN/uname"; chmod +x "$CASE_BIN/uname"
   printf '%s\n' "env: NEXT_STEP_NOTIFY_CMD= LOOMWRIGHT_DESKTOP_NOTIFICATIONS=1 LOOMWRIGHT_NOTIFY_DEBOUNCE=0 LOOMWRIGHT_NOTIFY_CLICK=off LOOMWRIGHT_HOST_MODE= DISPLAY=:0" \
     "$B20_READY" "expect: park" > "$CASE_DIR/b20.results"
   drive "$FIX/gate-eval-unprotected-branch-park" "$1" "$CASE_DIR/b20.results"
-  [ -z "$DRIVE_ERR" ] || { LEG_MSG="drive: $DRIVE_ERR"; return 1; }
+  [ -z "$DRIVE_ERR" ] || { LEG_MSG="[$os] drive: $DRIVE_ERR"; return 1; }
   w="${B20_S:0:40}"
-  [ -n "$w" ] && [ "$(grep -c '' "$mk" 2>/dev/null)" = 1 ] || { LEG_MSG="banner calls: $(grep -c '' "$mk" 2>/dev/null)"; return 1; }
-  case "$(uname -s)" in
-    Darwin) grep -qF "display notification \"$w" "$mk" ;;
-    *) grep -qF " $w" "$mk" ;;
-  esac || { LEG_MSG="displayed: $(head -c 200 "$mk")"; return 1; }
+  [ -n "$w" ] && [ "$(grep -c '' "$mk" 2>/dev/null)" = 1 ] || { LEG_MSG="[$os] banner calls: $(grep -c '' "$mk" 2>/dev/null)"; return 1; }
+  case "$os" in
+    Darwin) b="$(sed -n 's/^display notification "\(.*\)" with title .*/\1/p' "$mk")" ;;
+    *) b="$(head -n 1 "$mk")" ;;
+  esac
+  case "$b" in "$w"*) ;; *) LEG_MSG="[$os] displayed: $(head -c 200 "$mk")"; return 1 ;; esac
 }
 LEG_MSG=""
 if b20_d "$DRIVER"; then ok "B20d: park-plain.sh missing ⇒ the same park instruction (no why), run file, stderr and exactly today's notification"
 else no "B20d: $LEG_MSG"; fi
 LEG_MSG=""
-if b20_e "$DRIVER"; then ok "B20e: the real notify-desktop.sh banner opens with the park's plain sentence (its length cap trims the route, not the reason)"
-else no "B20e: $LEG_MSG"; fi
+for B20_OS in Darwin Linux; do
+  LEG_MSG=""
+  if b20_e "$DRIVER" "$B20_OS"; then ok "B20e [$B20_OS]: the real notify-desktop.sh banner opens with the park's plain sentence (its length cap trims the route, not the reason)"
+  else no "B20e [$B20_OS]: $LEG_MSG"; fi
+done
 b20_pin quiet b20_d 'bash "$HERE/park-plain.sh" "$1" </dev/null 2>/dev/null | head -n 1' 'bash "$HERE/park-plain.sh" "$1" </dev/null | head -n 1' 'a missing park-plain.sh leaks to stderr'
-b20_pin sep b20_e ' for $ITEM${gw:+ — $gw}" "$gw" ;;' ' for $ITEM${gw:+ — $gw}" ;;' "the banner's separate why dropped"
+b20_e_darwin() { b20_e "$1" Darwin; }
+b20_e_linux() { b20_e "$1" Linux; }
+b20_pin sepd b20_e_darwin ' for $ITEM${gw:+ — $gw}" "$gw" ;;' ' for $ITEM${gw:+ — $gw}" ;;' "Darwin: the banner's separate why dropped"
+b20_pin sepl b20_e_linux ' for $ITEM${gw:+ — $gw}" "$gw" ;;' ' for $ITEM${gw:+ — $gw}" ;;' "Linux: the banner's separate why dropped"

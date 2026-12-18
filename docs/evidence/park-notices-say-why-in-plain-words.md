@@ -97,13 +97,21 @@ The driver printed nothing on stderr.
 The payload `ns_notify` sends for the notification in (ii) (`notification_type: automate_park`, the recorded
 message, and the sentence as `why`), piped into the shipped `notify-desktop.sh` from a scratch directory with
 `osascript` replaced by a stub on `PATH` that records its arguments (`LOOMWRIGHT_NOTIFY_CLICK=off`, debounce off).
-Captured 2026-12-17 after the review fix, on the same tree this file is committed with.
+Re-captured 2026-12-18 after the character-boundary cut fix (byte-identical to the 2026-12-17 capture: this
+sentence's cut point is ASCII), on the same tree this file is committed with.
 
 ```text
 $ printf '%s' "$PAYLOAD" | bash loomwright/scripts/notify-desktop.sh; echo "exit=$?"
 exit=0
 $ cat <scratch>/banner.log
 -e display notification "The automatic merge was handed a ready-made answer to a safety check it must always work out itself, so it refused to merge; this points to a fault in the run's own records, not in your change, so ..." with title "Claude Code" sound name "Glass"
+```
+
+The Linux path (a stub `uname` printing `Linux`, `DISPLAY=:0`, `notify-send` replaced by the same recording stub)
+hands `notify-send` the same body:
+
+```text
+-a Claude Code Claude Code The automatic merge was handed a ready-made answer to a safety check it must always work out itself, so it refused to merge; this points to a fault in the run's own records, not in your change, so ...
 ```
 
 The same payload without its `why` field (what the banner showed before the review fix; it is also what any
@@ -114,8 +122,9 @@ message without a matching `why` still shows) cuts the sentence after three word
 ```
 
 The next-step suite's B20e leg drives the driver itself to this park with the recorder unset and asserts the
-banner opens with the sentence; `test-notify-desktop.sh` P1-P5 pin the rule (only `automate_park`, only over the
-cap, only when the message ends with its `why`).
+banner opens with the sentence; `test-notify-desktop.sh` P1-P6 pin the rule on both notifier paths (only `automate_park`,
+only over the cap, only when the message ends with its `why`; the reordered body is cut on a character boundary,
+so a `why` that puts the joining em-dash across the cut still reaches the banner as valid UTF-8).
 
 ## Honest limits
 
