@@ -1,7 +1,8 @@
 # --help usage (the `#:  ` lines): this family's segment of automate-helpers.sh --help, assembled
 # by the dispatcher's _ah_usage in _AH_HELP_SEGMENTS order; fixture: fixtures/automate-helpers-help/runfile.golden.
 #:  runfile-write    <runfile_path> < CONTENT          # §3 atomic temp+rename write, validated before rename: refuses (exit 1, file unchanged) empty / no title / no "## Status:" / no "## Queue" / dropped Progress prefix
-#:  progress-append  <runfile_path> <line>             # §3 append-only ## Progress (never rewrites prior lines); refuses a file with no "# Automate Run:" title; exit 3 + `current_not_set: <line>` on stderr (line still appended) when a `picked `/`ran /autonomous`/`owned drain started` line meets a null ## Current item, or `picked <X>` meets a different non-done item
+#:  progress-append  <runfile_path> <line> [--unpath]  # §3 append-only ## Progress (never rewrites prior lines); --unpath writes the new line with no absolute path of this machine (root-relative, else ~/… under HOME); refuses a file with no "# Automate Run:" title; exit 3 + `current_not_set: <line>` on stderr (line still appended) when a `picked `/`ran /autonomous`/`owned drain started` line meets a null ## Current item, or `picked <X>` meets a different non-done item
+#:  progress-tidy-home <runfile_path>                 # §3 the ## Progress home-path rule on lines already written: the running user's `$HOME/` (literal or physical) becomes `~/` in ## Progress only (every run-file write does the same); nothing to change ⇒ file not written, `progress-tidy-home: unchanged`; else `progress-tidy-home: tidied <n> line(s)`; refuses a file with no title
 #:  queue-checkoff   <runfile_path> <item> [reason] [mark]  # §3/§5 flip - [ ] -> - [x] (optional "# <skipped|abandoned>: reason"; mark default skipped); refuses a file with no title
 #:  current-set      <runfile_path> [--item <path|null> --status <s|null>] [--pr <url|null>] [--branch <b|null>] [--pause-reason <r>]  # §3 the ONLY writer of ## Current's item/pause_reason lines: item form (both --item/--status; null only both-null) or run-level form (--pause-reason only); enum-validated; a changed --item resets an omitted pr/branch to null; refusal = exit 1, file byte-unchanged; identical values ⇒ `current-set: unchanged`
 #:  current-escalation <runfile_path> --cause <c> [--check <c> --run-id <id> --attempt <n> --sha <sha>]  # automate-followups/31: the ONLY writer of ## Current's `- escalation_cause: <cause> | check: … | run_id: … | attempt: … | sha: …` line (after `- pause_reason:`, else at the end of the block; replaced if present; `--cause null` removes it); cause enum check_pending|check_red_unrelated|check_red|findings|validation_unrun|push_failed|other|null; an omitted field is `null`; refusal (unknown cause, `|`/newline/control character, non-numeric run id/attempt, non-hex sha) = exit 1, file byte-unchanged; identical values ⇒ `current-escalation: unchanged`
@@ -18,6 +19,64 @@
 # next `## ` heading (the heading itself excluded). Empty when there is none.
 _progress_block() {
   awk '/^## Progress/ { p=1; next } p && /^## / { p=0 } p' "$1"
+}
+
+# ## Progress home-path rule. A Progress line names the running user's home directory `~/`, never by its
+# absolute spelling: meta-sync.sh's home_path scrub (a privacy gate, deliberately strict) refuses an
+# absolute home path anywhere in a run file, so ONE Loomwright-written line holding a marker path under
+# $HOME once blocked a lane's meta-push and with it the lane's fleet close-out. Only the literal `$HOME/`
+# prefix and its physical (`pwd -P`) spelling are rewritten — every occurrence, as a plain string (awk
+# index(), never a regex) — and only inside ## Progress. Another user's `/Users/<n>/` stays byte-for-byte,
+# so the scrub still refuses it. An unset, relative or `/` HOME rewrites nothing, and so does a one-segment
+# HOME (`/home`, `/Users`): its prefix would rewrite EVERY user's `/home/<n>/` and defeat the scrub, so a
+# home needs two non-empty segments (`/home/x`), its physical spelling too. LOOMWRIGHT_TIDY_HOME
+# overrides $HOME (tests only). No reader parses a path back out of a Progress line; `~/…` is what an
+# owner pastes into a shell anyway.
+_progress_home_pair() {
+  local h="${LOOMWRIGHT_TIDY_HOME:-${HOME:-}}" p
+  h="${h%/}"
+  _progress_home_two_seg "$h" || return 1
+  p="$(cd "$h" 2>/dev/null && pwd -P)" || p="$h"
+  p="${p%/}"
+  _progress_home_two_seg "$p" || p="$h"
+  printf '%s\n%s\n' "$h" "$p"
+}
+# _progress_home_two_seg <path> — 0 when <path> is absolute with at least two non-empty segments
+# (repeated slashes squeezed first, so `//home` is one segment and a TMPDIR-style `/a//b` is two).
+_progress_home_two_seg() {
+  case "$(printf '%s' "$1" | tr -s /)" in /?*/?*) return 0 ;; *) return 1 ;; esac
+}
+_PROGRESS_HOME_AWK='
+  function tidy(s,    h, i, o, k) {
+    for (k = 1; k <= 2; k++) {
+      h = (k == 1 ? H1 : H2) "/"
+      if (length(h) < 3) continue
+      o = ""
+      while ((i = index(s, h)) > 0) { o = o substr(s, 1, i - 1) "~/"; s = substr(s, i + length(h)) }
+      s = o s
+    }
+    return s
+  }'
+# _progress_home_tidy_stream — stdin → stdout, every line tidied (used on an extracted Progress block).
+_progress_home_tidy_stream() {
+  local pair
+  pair="$(_progress_home_pair)" || { cat; return 0; }
+  AH_H1="${pair%%$'\n'*}" AH_H2="${pair#*$'\n'}" awk "$_PROGRESS_HOME_AWK"'
+    BEGIN { H1 = ENVIRON["AH_H1"]; H2 = ENVIRON["AH_H2"] } { print tidy($0) }'
+}
+# _runfile_tidy_progress_home <file> — rewrites <file> in place: the ## Progress lines tidied, every other
+# byte unchanged. Returns 1 (file unchanged) on a failed rewrite.
+_runfile_tidy_progress_home() {
+  local f="$1" pair t
+  pair="$(_progress_home_pair)" || return 0
+  grep -qF -- "${pair%%$'\n'*}/" "$f" || grep -qF -- "${pair#*$'\n'}/" "$f" || return 0
+  t="$(mktemp "${f}.home.XXXXXX")" || return 1
+  AH_H1="${pair%%$'\n'*}" AH_H2="${pair#*$'\n'}" awk "$_PROGRESS_HOME_AWK"'
+    BEGIN { H1 = ENVIRON["AH_H1"]; H2 = ENVIRON["AH_H2"] }
+    /^## / { p = ($0 ~ /^## Progress[[:space:]]*$/); print; next }
+    p { print tidy($0); next }
+    { print }' "$f" > "$t" || { rm -f "$t"; return 1; }
+  mv -f "$t" "$f" || { rm -f "$t"; return 1; }
 }
 
 # _runfile_refusal <staged> <current> <full|title> — prints WHY <staged> must not
@@ -40,7 +99,9 @@ _runfile_refusal() {
   if [ -f "$cur" ] && is_run_file "$cur"; then
     local old_blk new_blk n
     old_blk="$(mktemp "${staged}.old.XXXXXX")"; new_blk="$(mktemp "${staged}.new.XXXXXX")"
-    _progress_block "$cur" > "$old_blk"
+    # compared in its home-tidied form: _runfile_install writes the staged block's home paths `~/`
+    # (the one sanctioned rewrite of an earlier line — _runfile_tidy_progress_home), and nothing else
+    _progress_block "$cur" | _progress_home_tidy_stream > "$old_blk"
     n=$(( $(wc -l < "$old_blk") ))
     # n=0 (no prior Progress) is trivially a prefix — and BSD `head -n 0` is an
     # error, not an empty read. Otherwise two plain file reads, no
@@ -57,13 +118,16 @@ _runfile_refusal() {
   return 0
 }
 
-# _runfile_install <staged> <out> <full|title> <verb> — normalize ## Source, validate, then rename.
-# On refusal: remove <staged>, leave <out> byte-unchanged, exit 1 via die. Every run-file writer
-# installs here, so a run file created with an absolute ## Source path is repaired on its next write.
+# _runfile_install <staged> <out> <full|title> <verb> — normalize ## Source, write the home directory
+# `~/` in ## Progress, validate, then rename. On refusal: remove <staged>, leave <out> byte-unchanged,
+# exit 1 via die. Every run-file writer installs here, so a run file created with an absolute ## Source
+# path, or holding a Progress line with an absolute home path, is repaired on its next write.
 _runfile_install() {
   local staged="$1" out="$2" mode="$3" verb="$4" why
   _runfile_relativize_source "$staged" "$(dirname "$out")" \
     || { rm -f "$staged"; die "$verb: could not normalize ## Source; $out left unchanged [runfile_write_refused]"; }
+  _runfile_tidy_progress_home "$staged" \
+    || { rm -f "$staged"; die "$verb: could not normalize the ## Progress home paths; $out left unchanged [runfile_write_refused]"; }
   why="$(_runfile_refusal "$staged" "$out" "$mode")"
   if [ -n "$why" ]; then
     rm -f "$staged"
@@ -114,7 +178,54 @@ _runfile_relativize_source() {
   mv -f "$t" "$f" || { rm -f "$t"; return 1; }
 }
 
-# progress-append <runfile_path> <line>
+# progress-tidy-home <runfile_path> — applies the ## Progress home-path rule (above) to the lines ALREADY
+# written, e.g. by a Loomwright release from before the rule. Any run-file write does the same through
+# _runfile_install; this is the explicit form for a caller about to publish the file. Nothing to change
+# ⇒ the file is not written at all (`progress-tidy-home: unchanged`), so a no-op call can never race a
+# concurrent append; otherwise `progress-tidy-home: tidied <n> line(s)`. Refuses a non-run file (exit 1,
+# unchanged). Callers: trail-pr before every meta push, the lanes wave close (automate-lanes.d/wave.sh) before it re-scans an idle lane
+# whose push the home_path scrub refused.
+progress_tidy_home() {
+  local out="$1" tmp n
+  [ -f "$out" ] || die "run file not found: $out"
+  is_run_file "$out" || die "progress-tidy-home: refused — not a run file (no '# Automate Run:' title line): $out left unchanged [runfile_write_refused]"
+  # diff and grep -c exit non-zero on a difference / a zero count: neither is a failure here
+  n="$( { _progress_block "$out" | _progress_home_tidy_stream | diff - <(_progress_block "$out") | grep -c '^<'; } 2>/dev/null || true)"
+  if [ "${n:-0}" -eq 0 ]; then echo "progress-tidy-home: unchanged"; return 0; fi
+  tmp="$(mktemp "${out}.XXXXXX")" || die "progress-tidy-home: mktemp failed; $out left unchanged"
+  cat "$out" > "$tmp" || { rm -f "$tmp"; die "progress-tidy-home: could not stage $out; left unchanged"; }
+  _runfile_install "$tmp" "$out" title progress-tidy-home
+  echo "progress-tidy-home: tidied $n line(s)"
+}
+
+# _runfile_unpath_awk — the awk program behind _runfile_unpath: in every input line, each
+# occurrence of UP_R1/UP_R2 (`<root>/`, literal and physical) is dropped and then each of UP_H1/UP_H2 (`<HOME>/`)
+# becomes `~/`; a plain substring replace (index, never a regex), only with the trailing `/`, so a sibling such as
+# `<root>-lanes/` is never cut.
+_RUNFILE_UNPATH_AWK='
+  function rep(s, a, b,   i, o) { if (a == "" || a == "/") return s; o = ""
+    while ((i = index(s, a)) > 0) { o = o substr(s, 1, i - 1) b; s = substr(s, i + length(a)) } return o s }
+  function un(s) { s = rep(s, ENVIRON["UP_R1"], ""); s = rep(s, ENVIRON["UP_R2"], "")
+    s = rep(s, ENVIRON["UP_H1"], "~/"); return rep(s, ENVIRON["UP_H2"], "~/") }
+  { print un($0) }'
+# _runfile_unpath <runfile> — stdin to stdout with no absolute path of this machine (above): the run
+# file is pushed to the metadata branch, whose scrub refuses a path under the owner's home
+# (meta-sync.d/scrub.sh `home_path`), and one refused line fails the lane's whole push. <root> is the run file's
+# checkout (`<root>/.supervisor/automate/`; none ⇒ only HOME is rewritten).
+_runfile_unpath() {
+  local d r p r1="" r2="" h1="" h2=""
+  d="$(cd "$(dirname "$1")" 2>/dev/null && pwd)" || d=""
+  case "$d" in */.supervisor/automate) r="${d%/.supervisor/automate}" ;; *) r="" ;; esac
+  # each spelling only when it is a real directory below / — a root or HOME that is (or resolves to) / would make
+  # the prefix `/` or `//` and cut every path (or every `//`, as in https://) out of the line
+  case "$r" in ''|/) ;; *) r1="$r/"; p="$(cd "$r" 2>/dev/null && pwd -P)"; case "$p" in ''|/) ;; *) r2="$p/" ;; esac ;; esac
+  case "${HOME:-}" in ''|/) ;; *) h1="$HOME/"; p="$(cd "$HOME" 2>/dev/null && pwd -P)"; case "$p" in ''|/) ;; *) h2="$p/" ;; esac ;; esac
+  UP_R1="$r1" UP_R2="$r2" UP_H1="$h1" UP_H2="$h2" awk "$_RUNFILE_UNPATH_AWK"
+}
+
+# progress-append <runfile_path> <line> [--unpath]
+# With --unpath the new line is first written with no absolute path of this machine (_runfile_unpath) — the
+# merge watcher's lines name markers, worktrees and salvage commands by absolute path.
 # Appends ONE line under "## Progress" WITHOUT rewriting any existing line. We
 # rebuild the file via atomic write but the prior Progress lines are copied
 # verbatim and the new line is inserted at the END of the Progress block — the
@@ -122,6 +233,7 @@ _runfile_relativize_source() {
 progress_append() {
   local out="$1" line="$2"
   [ -f "$out" ] || die "run file not found: $out"
+  if [ "${3:-}" = --unpath ]; then line="$(printf '%s\n' "$line" | _runfile_unpath "$out")"; fi
   # A file without the run-file title is not a run file (an emptied one, a
   # sidecar, a wrong path) — appending would fabricate a titleless `## Progress`
   # stub that `remaining` reads as 0 and `resume-glob` never lists (SKILL §3).

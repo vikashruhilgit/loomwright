@@ -169,6 +169,41 @@ fi
 rm -rf "$B8B"
 
 # =============================================================================
+echo "== B8h. ## Progress names the running user's home ~/, never /Users/<name>/ (meta-sync home_path scrub) =="
+# The 2026-12-18 L1 case: a merge-watch line naming its marker by the absolute home path made meta-sync's
+# home_path scrub refuse the lane's own run file. Every run-file write now writes the user's $HOME prefix `~/`
+# inside ## Progress only; another user's home path is left for the (unchanged) scrub to refuse.
+HB="$(mktemp -d "${TMPDIR:-/tmp}/ah-home.XXXXXX")"; FHM="$HB/home/x"; mkdir -p "$FHM" "$HB/r/.supervisor/automate"
+HRF="$HB/r/.supervisor/automate/run-h.md"
+printf '# Automate Run: run-h\n## Status: running\n## Queue\n- [ ] a.md\n## Progress\n- t0 old %s/studio/m.closeout-leftover and /Users/other/z/\n## Notes\n- keep %s/n\n' "$FHM" "$FHM" > "$HRF"
+LOOMWRIGHT_TIDY_HOME="$FHM" bash "$H" progress-append "$HRF" "t1 marker written — $FHM/a/b.closeout-leftover; again $FHM/c" >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 0 ] && grep -qxF -- "- t1 marker written — ~/a/b.closeout-leftover; again ~/c" "$HRF" \
+  && ok "progress-append: the new line's every \$HOME/ prefix is written ~/" || no "progress-append home tidy (rc=$rc):\n$(cat "$HRF")"
+grep -qxF -- "- t0 old ~/studio/m.closeout-leftover and /Users/other/z/" "$HRF" \
+  && ok "progress-append: an older Progress line is repaired on the next write; another user's /Users/other/ kept" || no "older line:\n$(cat "$HRF")"
+grep -qxF -- "- keep $FHM/n" "$HRF" && ok "progress-append: a home path outside ## Progress is left byte-for-byte" || no "outside Progress changed:\n$(cat "$HRF")"
+# progress-tidy-home: explicit form; the physical spelling (a symlinked home) is tidied too; a no-op writes nothing
+ln -s "$FHM" "$HB/link-home"
+printf '# Automate Run: run-h\n## Progress\n- t0 %s/p and %s/q\n- t1 plain\n' "$HB/link-home" "$(cd "$FHM" && pwd -P)" > "$HRF"
+out="$(LOOMWRIGHT_TIDY_HOME="$HB/link-home" bash "$H" progress-tidy-home "$HRF")"
+[ "$out" = "progress-tidy-home: tidied 1 line(s)" ] && grep -qxF -- "- t0 ~/p and ~/q" "$HRF" && grep -qxF -- "- t1 plain" "$HRF" \
+  && ok "progress-tidy-home: literal and physical home spellings both written ~/ ($out)" || no "progress-tidy-home: '$out'\n$(cat "$HRF")"
+cp "$HRF" "$HB/before"; touch -t 202001010000 "$HRF"; m0="$(ls -l "$HRF")"
+out="$(LOOMWRIGHT_TIDY_HOME="$HB/link-home" bash "$H" progress-tidy-home "$HRF")"
+[ "$out" = "progress-tidy-home: unchanged" ] && cmp -s "$HB/before" "$HRF" && [ "$(ls -l "$HRF")" = "$m0" ] \
+  && ok "progress-tidy-home: nothing to change ⇒ the file is not written at all" || no "no-op tidy: '$out'"
+printf 'not a run file %s/x\n' "$FHM" > "$HB/plain.md"
+LOOMWRIGHT_TIDY_HOME="$FHM" bash "$H" progress-tidy-home "$HB/plain.md" >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 1 ] && grep -qF "$FHM/x" "$HB/plain.md" && ok "progress-tidy-home: a non-run file is refused, unchanged" || no "non-run file: rc=$rc"
+for bad in "" "/" "relative/home" "/home" "/Users" "/home/"; do
+  printf '# Automate Run: run-h\n## Progress\n- t0 /x/y /home/other/x/ /Users/other/x/\n' > "$HRF"; cp "$HRF" "$HB/before"
+  out="$(LOOMWRIGHT_TIDY_HOME="$bad" HOME="$bad" bash "$H" progress-tidy-home "$HRF")"
+  [ "$out" = "progress-tidy-home: unchanged" ] && cmp -s "$HB/before" "$HRF" \
+    && ok "progress-tidy-home: HOME='$bad' rewrites nothing" || no "HOME='$bad': '$out'\n$(cat "$HRF")"
+done
+rm -rf "$HB"
+
+# =============================================================================
 echo "== B9. fail-CLOSED run-file writes (SKILL §3 \"Validate before rename\") =="
 # 2026-10-01 incident (loomwright-studio automate-2026-09-30-211858): BSD awk
 # rejected a newline inside an `awk -v cur=…` value, exited non-zero and printed
@@ -662,3 +697,30 @@ for cv in cr tab soh; do
 done
 rm -rf "$CWD"
 
+
+# B8c. progress-append --unpath — no machine path in a pushed run file. The merge watcher wrote
+# `marker written — /Users/<u>/<lanes root>/<run>/L1/.supervisor/automate/<run>-L1.closeout-leftover`
+# into a lane's ## Progress; meta-sync's scrub refused the run file (home_path), so the lane's metadata push failed
+# and lane-remove refused the lane (run automate-2026-12-17-202218: L1, L2 and L4). A path under the run file's
+# checkout root becomes root-relative (literal and physical spelling), then one under HOME `~/…`; `<root>-lanes/`
+# (a sibling, not under the root) is never cut; without --unpath the line is written verbatim.
+B8C="$(mktemp -d)"; mkdir -p "$B8C/real/.supervisor/automate" "$B8C/h"; ln -s "$B8C/real" "$B8C/repo"
+B8CR="$B8C/repo"; B8CP="$(cd "$B8CR" && pwd -P)"; B8CH="$(cd "$B8C/h" && pwd -P)"; RF5="$B8CR/.supervisor/automate/run-5.md"
+printf '# Automate Run: run-5\n## Status: running\n## Queue\n- [ ] %s/reqs/a.md\n## Progress\n- 2026-12-18T00:00:00Z picked a.md\n' "$B8CR" > "$RF5"
+HOME="$B8CH" bash "$H" progress-append "$RF5" "2026-12-18T00:00:01Z merge-watch: x — kept worktree $B8CH/w/wt-pr; marker written — $B8CP/.supervisor/automate/run-5.closeout-leftover; git -C $B8CR status; see $B8CR-lanes/L1" --unpath >/dev/null 2>&1
+if grep -qxF -- "- 2026-12-18T00:00:01Z merge-watch: x — kept worktree ~/w/wt-pr; marker written — .supervisor/automate/run-5.closeout-leftover; git -C $B8CR status; see $B8CR-lanes/L1" "$RF5"; then
+  ok "progress-append --unpath: root paths repo-relative, HOME paths ~/…, a bare root and a <root>-lanes sibling untouched"
+else no "progress-append --unpath wrong:\n$(sed -n '/^## Progress/,$p' "$RF5")"; fi
+bash "$H" progress-append "$RF5" "2026-12-18T00:00:02Z plain $B8CP/keep.md" >/dev/null 2>&1
+grep -qxF -- "- 2026-12-18T00:00:02Z plain $B8CP/keep.md" "$RF5" && ok "progress-append without --unpath writes the line verbatim" \
+  || no "progress-append without --unpath rewrote the line"
+# a HOME that is (or resolves to) / never cuts the line: no `/` or `//` prefix is ever replaced (https:// kept)
+mkdir -p "$B8C/rootlink"; ln -s / "$B8C/rootlink/to-root"
+for b8h in / "$B8C/rootlink/to-root"; do
+  HOME="$b8h" bash "$H" progress-append "$RF5" "2026-12-18T00:00:03Z merge-watch: see https://github.com/o/r/pull/1 and /etc/x" --unpath >/dev/null 2>&1
+  if [ "$(tail -n 1 "$RF5")" = "- 2026-12-18T00:00:03Z merge-watch: see https://github.com/o/r/pull/1 and /etc/x" ]; then
+    ok "progress-append --unpath with HOME=$b8h: the line is untouched (no / or // prefix replaced)"
+  else no "progress-append --unpath with HOME=$b8h cut the line: $(tail -n 1 "$RF5")"; fi
+  sed -i.bak '$d' "$RF5" && rm -f "$RF5.bak"
+done
+rm -rf "$B8C"

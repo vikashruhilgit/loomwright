@@ -72,6 +72,10 @@ case "$1" in
   # the read-only dry run: STUB_SCRUB_HIT=<path> names that path a forge_slug hit, else clean
   scrub) if [ -n "${STUB_SCRUB_HIT:-}" ] && grep -qxF -- "$STUB_SCRUB_HIT" "$pf"; then
            echo "meta_sync: scrub-hit $STUB_SCRUB_HIT:-: forge_slug" >&2; exit 2; fi
+         # STUB_SCRUB_HOME=<dir>: a listed file holding `<dir>/` is a home_path hit (the real rule, narrowed)
+         if [ -n "${STUB_SCRUB_HOME:-}" ]; then while IFS= read -r p; do
+           [ -n "$p" ] && grep -qF -- "$STUB_SCRUB_HOME/" "$root/$p" 2>/dev/null && { echo "meta_sync: scrub-hit $p:1: home_path" >&2; exit 2; }
+         done < "$pf"; fi
          echo "meta_sync: clean ($(awk 'END { print NR }' "$pf") file(s) scanned)"; exit 0 ;;
 esac
 EOF
