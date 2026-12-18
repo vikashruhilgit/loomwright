@@ -84,8 +84,8 @@ check "DS12 the answer file: the label, no note, selection {picks ascending and 
 wait_gone "$LD"
 out="$(hook_in PreToolUse "$LD" toolu_d1 "$DSQ" | bash "$S" relay-hook)"
 check "DS13 relay-hook ⇒ allow, the label as the answer, the picks annotated as a numbers-only note (no note was given)" \
-  "$(jq -c '.hookSpecificOutput | [.permissionDecision, (.updatedInput.answers | [.[]]), (.updatedInput.annotations | [.[].notes])]' <<<"$out")" \
-  '["allow",["Fix selected on this PR"],["1, 3"]]'
+  "$(xdec "$out"):$(hso '.updatedInput.answers | [.[]]' "$out"):$(hso '.updatedInput.annotations | [.[].notes]' "$out")" \
+  'allow:["Fix selected on this PR"]:["1, 3"]'
 
 # DS14-DS15: Studio D152's form — a numbers-only note, no selection — still accepted, and recorded as the selection
 DS_ID=toolu_d2; dz toolu_d2 sess-123; AFD2="$LD/.supervisor/inbox/answers/toolu_d2.json"
