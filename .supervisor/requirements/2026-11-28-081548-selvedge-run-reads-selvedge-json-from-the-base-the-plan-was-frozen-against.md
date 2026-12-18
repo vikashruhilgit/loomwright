@@ -1,6 +1,7 @@
 # Selvedge `run` reads selvedge.json from the base the plan was frozen against
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1245
 
 > Closes the gap qa-split/09 ships with
 > (`.supervisor/requirements/qa-split/09-loomwright-verify-kind-and-unknown-prefix-root-fix.md`, decision
@@ -138,3 +139,9 @@ selvedge/lib/env-config.mjs
 selvedge/tests/test-run.sh
 selvedge/tests/test-replay.sh
 selvedge/README.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-18T16:13:53Z
+- **Brief:** .supervisor/jobs/done/2026-12-17-selvedge-run-reads-frozen-base-config.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1245
