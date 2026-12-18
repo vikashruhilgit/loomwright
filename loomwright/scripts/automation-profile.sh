@@ -31,6 +31,13 @@
 #   auto_gates         true | false                            [true] (stored, not yet read)
 #   wave               on | off                                [on]
 #   ci_gate            auto | local | affected                 [auto]
+#   check_wait_max     integer seconds 0..86400                [3600]
+#   `check_wait_max` is how long the `/automate` drain keeps waiting for a head's checks WHILE any check there is
+#   still queued or running (review-heal-next-step.sh `--check-wait-max`; wait-for-checks.sh `--running-bound`). The
+#   drain's own bound (`--check-wait-timeout`, 1800 s) still ends a wait where nothing runs (a required check that
+#   never starts). 0, or any value not above that bound, turns the extension off. The 3600 s default is a proposal
+#   the owner can change: run automate-2026-12-17-202218 (loomwright) needed 32-36 min after a push before its
+#   aggregate `ci` check started, longer under load, and three finished lanes parked check_pending at 30 min.
 #   A check name is a string with a non-space character and no control character. The three
 #   "not yet read" keys are stored and reported; the drain, the gate and gate-auto.sh still read
 #   .supervisor/config.json for them. `coordinator_model` and `cheap` are per-run choices, not keys.
@@ -129,7 +136,7 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ME="automation-profile"
-AP_KEYS="merge after_merge cleanup required_reviews trust_unprotected ignore_checks required_checks auto_gates wave ci_gate"
+AP_KEYS="merge after_merge cleanup required_reviews trust_unprotected ignore_checks required_checks auto_gates wave ci_gate check_wait_max"
 AP_NOTE='(not yet read: the drain, gate and gate-auto read .supervisor/config.json for this key)'
 AP_LOCK=""
 TAB="$(printf '\t')"
@@ -142,7 +149,7 @@ usage_die() {
 
 # The value rules, once, in jq — `get` validates a stored entry and `set` a new value with them.
 AP_JQ_DEFS='
-def ap_keys: ["merge","after_merge","cleanup","required_reviews","trust_unprotected","ignore_checks","required_checks","auto_gates","wave","ci_gate"];
+def ap_keys: ["merge","after_merge","cleanup","required_reviews","trust_unprotected","ignore_checks","required_checks","auto_gates","wave","ci_gate","check_wait_max"];
 def ap_is_key($k): ap_keys | any(. == $k);
 def ap_name_ok: type == "string" and test("\\S") and (explode | any(.[]; . < 32 or . == 127) | not);
 def ap_valid($k):
@@ -152,6 +159,7 @@ def ap_valid($k):
   elif $k == "wave" then . == "on" or . == "off"
   elif $k == "ci_gate" then . == "auto" or . == "local" or . == "affected"
   elif $k == "required_reviews" then type == "number" and . == floor and . >= 0 and . <= 999
+  elif $k == "check_wait_max" then type == "number" and . == floor and . >= 0 and . <= 86400
   elif $k == "trust_unprotected" or $k == "auto_gates" then type == "boolean"
   elif $k == "ignore_checks" or $k == "required_checks" then type == "array" and all(.[]; ap_name_ok)
   else false end;
@@ -178,6 +186,7 @@ ap_default() {
     auto_gates) printf 'true' ;;
     wave) printf 'on' ;;
     ci_gate) printf 'auto' ;;
+    check_wait_max) printf '3600' ;;
   esac
 }
 
@@ -356,6 +365,7 @@ ap_value_json() {
   case "$k" in
     merge|after_merge|cleanup|wave|ci_gate) j="$(jq -cn --arg v "$raw" '$v')" || return 1 ;;
     required_reviews) [[ "$raw" =~ ^(0|[1-9][0-9]{0,2})$ ]] || return 1; j="$raw" ;;
+    check_wait_max) [[ "$raw" =~ ^(0|[1-9][0-9]{0,4})$ ]] || return 1; j="$raw" ;;
     trust_unprotected|auto_gates) case "$raw" in true|false) j="$raw" ;; *) return 1 ;; esac ;;
     ignore_checks|required_checks)
       j="$(printf '%s' "$raw" | jq -cs 'if length == 1 then .[0] else error("not one JSON value") end' 2>/dev/null)" || return 1 ;;
@@ -475,6 +485,7 @@ ap_value_rule() {
     wave) printf 'on|off' ;;
     ci_gate) printf 'auto|local|affected' ;;
     required_reviews) printf 'an integer 0..999' ;;
+    check_wait_max) printf 'an integer 0..86400 (seconds)' ;;
     trust_unprotected|auto_gates) printf 'true|false' ;;
     ignore_checks|required_checks) printf 'a JSON array of check names, e.g. ["ci"]' ;;
   esac

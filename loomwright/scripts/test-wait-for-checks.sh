@@ -59,6 +59,11 @@
 #      required=red (the whole scope's verdict), the default line is unchanged; --ignore-checks drops a named
 #      check (never a required one), a malformed value ignores nothing; --all-checks + --required-only exits 2;
 #      the library missing reads required=unknown; --all-checks keys its own resumable deadline.
+#  70-74. (drain-slow-ci, run automate-2026-12-17-202218) --running-bound: past --bound, a check still queued or
+#      running ANYWHERE at the sha (the suites an aggregate `ci` needs, before `ci` exists) keeps the wait going up to
+#      the longer ceiling; nothing running ⇒ ELAPSED at --bound as before; a forever-running check ⇒ ELAPSED at the
+#      ceiling; an ignored running check extends nothing; the resumable path extends its persisted total; the flag
+#      absent is byte-unchanged; a bad value is bad_usage; mutation control (the extension removed).
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -1233,6 +1238,99 @@ if [ "$OUT69" = "SETTLED sha=deadbeef00 required=green review_producing=settled 
   ok "paid-plan + --ignore-checks [Vercel] ⇒ required=green ($OUT69); control without it ⇒ $OUT69C"
 else no "paid-plan ignore: with '$OUT69' without '$OUT69C'"; fi
 rm -rf "$D69"
+
+# ---- 70-74: --running-bound (drain-slow-ci) ----
+# write_slow_ci_stub <dir> <green_from_poll> — required `ci` (protection), absent from the rollup while `suite (1)`
+# runs (polls 1..n-1: the aggregate is not created until its `needs:` finish), then suite + ci green from poll n.
+# n = 0 ⇒ the suite runs forever. RB_IDLE=1 ⇒ the rollup is EMPTY before poll n (nothing running at all).
+# RB_STATUS overrides the running suite's status (default IN_PROGRESS).
+write_slow_ci_stub() {
+  cat > "$1/gh" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  *baseRefName*) printf '{"baseRefName":"main"}\n'; exit 0 ;;
+  *headRefOid*)
+    [ -f "$1/count" ] || echo 0 > "$1/count"
+    n=\$(cat "$1/count"); n=\$((n+1)); echo "\$n" > "$1/count"
+    if [ "$2" -gt 0 ] && [ "\$n" -ge "$2" ]; then
+      printf '{"headRefOid":"$SHA","statusCheckRollup":[{"name":"suite (1)","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}\n'
+    elif [ "\${RB_IDLE:-0}" = 1 ]; then
+      printf '{"headRefOid":"$SHA","statusCheckRollup":[]}\n'
+    else
+      printf '{"headRefOid":"$SHA","statusCheckRollup":[{"name":"suite (1)","status":"\${RB_STATUS:-IN_PROGRESS}","conclusion":""}]}\n'
+    fi
+    exit 0 ;;
+esac
+case "\$*" in *"/rules/branches/"*) echo '[]'; exit 0 ;; esac
+[ "\$1" = "api" ] && printf '{"required_status_checks":{"contexts":["ci"]}}\n'
+exit 0
+EOF
+  chmod +x "$1/gh"
+}
+D70="$(fresh_stub_dir)"; mkdir -p "$D70/m"
+cp "$SUT" "$HERE/protection-paid-plan.sh" "$HERE/required-checks-rulesets.sh" "$HERE/required-checks-named.sh" "$HERE/resolve-base-branch.sh" "$HERE/checks-rollup.sh" "$D70/m/" 2>/dev/null
+# mutation control: the extension never clears an elapsed bound
+sed 's/then _elapsed=0; fi/then :; fi/; s/elif \[ "\$_elapsed" -eq 1 \] && \[ "\$SECONDS" -lt "\$RUNNING_BOUND" \]; then/elif false; then/' "$SUT" > "$D70/m/wait-for-checks.sh"
+echo "== 70. --bound 2 --running-bound 20: the suites run past --bound (ci absent), then ci goes green ⇒ SETTLED green =="
+write_slow_ci_stub "$D70" 5
+OUT70="$(GH="$D70/gh" bash "$SUT" "$PR" --sha "$SHA" --bound 2 --running-bound 20 --interval 1 --required-only 2>/dev/null)"
+rm -f "$D70/count"
+OUT70C="$(GH="$D70/gh" bash "$SUT" "$PR" --sha "$SHA" --bound 2 --interval 1 --required-only 2>/dev/null)"
+rm -f "$D70/count"
+OUT70M="$(GH="$D70/gh" bash "$D70/m/wait-for-checks.sh" "$PR" --sha "$SHA" --bound 2 --running-bound 20 --interval 1 --required-only 2>/dev/null)"
+[ "$OUT70" = "SETTLED sha=deadbeef00 required=green review_producing=settled" ] && ok "running past --bound ⇒ $OUT70" || no "running-bound: '$OUT70'"
+[ "$OUT70C" = "ELAPSED sha=deadbeef00 required=pending review_producing=settled pending=none" ] \
+  && ok "the flag absent: byte-unchanged ELAPSED at --bound ($OUT70C)" || no "control without --running-bound: '$OUT70C'"
+case "$OUT70M" in ELAPSED*) ok "mutation control: the extension removed ⇒ $OUT70M" ;; *) no "mutation control not detected: '$OUT70M'" ;; esac
+echo "== 70b. a not-COMPLETED status outside today's enum still counts as running (checks-rollup.sh judges it) =="
+write_slow_ci_stub "$D70" 4; rm -f "$D70/count"
+OUT70B="$(RB_STATUS=SCHEDULED GH="$D70/gh" bash "$SUT" "$PR" --sha "$SHA" --bound 1 --running-bound 20 --interval 1 --required-only 2>/dev/null)"
+[ "$OUT70B" = "SETTLED sha=deadbeef00 required=green review_producing=settled" ] \
+  && ok "an unlisted in-flight status extends the wait ⇒ $OUT70B" || no "unlisted in-flight status: '$OUT70B'"
+echo "== 71. nothing queued or running at the sha (ci never starts) ⇒ ELAPSED at --bound, the longer ceiling unused =="
+write_slow_ci_stub "$D70" 0; rm -f "$D70/count"
+S71=$SECONDS
+OUT71="$(RB_IDLE=1 GH="$D70/gh" bash "$SUT" "$PR" --sha "$SHA" --bound 2 --running-bound 30 --interval 1 --required-only 2>/dev/null)"
+T71=$((SECONDS - S71))
+case "$OUT71" in "ELAPSED sha=deadbeef00 required=pending "*) ok "idle ⇒ $OUT71" ;; *) no "idle: '$OUT71'" ;; esac
+[ "$T71" -le 6 ] && ok "idle wait ended near --bound (${T71}s)" || no "idle wait took ${T71}s (the running ceiling was used)"
+echo "== 72. a check that runs forever ⇒ ELAPSED at --running-bound, never later =="
+rm -f "$D70/count"; S72=$SECONDS
+OUT72="$(GH="$D70/gh" bash "$SUT" "$PR" --sha "$SHA" --bound 1 --running-bound 4 --interval 1 --required-only 2>/dev/null)"
+T72=$((SECONDS - S72))
+case "$OUT72" in "ELAPSED sha=deadbeef00 "*) ok "forever-running ⇒ $OUT72" ;; *) no "forever-running: '$OUT72'" ;; esac
+[ "$T72" -ge 4 ] && [ "$T72" -le 8 ] && ok "ended at the running ceiling (${T72}s)" || no "forever-running took ${T72}s (want 4-8)"
+echo "== 73. an ignored running check extends nothing (--all-checks --ignore-checks) =="
+rm -f "$D70/count"; S73=$SECONDS
+OUT73="$(GH="$D70/gh" bash "$SUT" "$PR" --sha "$SHA" --bound 2 --running-bound 30 --interval 1 --all-checks --ignore-checks '["suite (1)"]' 2>/dev/null)"
+T73=$((SECONDS - S73))
+case "$OUT73" in ELAPSED*) [ "$T73" -le 6 ] && ok "ignored suite ⇒ $OUT73 in ${T73}s" || no "ignored suite extended the wait (${T73}s)" ;; *) no "ignored suite: '$OUT73'" ;; esac
+OUT73B="$(GH="$D70/gh" bash "$SUT" "$PR" --sha "$SHA" --bound 2 --running-bound x --interval 1 --required-only 2>/dev/null)"
+[ "$OUT73B" = "ELAPSED sha=deadbeef00 required=pending review_producing=elapsed pending=bad_usage" ] \
+  && ok "--running-bound x ⇒ bad_usage" || no "bad running-bound: '$OUT73B'"
+echo "== 74. resumable (--call-max 1): the persisted total extends while the suites run; ci green ⇒ SETTLED =="
+D74="$(fresh_stub_dir)"; write_slow_ci_stub "$D74" 6
+O74=""; i=0
+O74="$(wfc "$D74" "$SUT" "$PR" --sha "$SHA" --bound 2 --running-bound 30 --call-max 1 --interval 1 --required-only)"
+while case "$O74" in CONTINUE*) [ "$i" -lt 30 ] ;; *) false ;; esac; do
+  i=$((i + 1))
+  O74="$(wfc "$D74" "$SUT" "$PR" --sha "$SHA" --bound 2 --running-bound 30 --call-max 1 --interval 1 --required-only --continue)"
+done
+[ "$O74" = "SETTLED sha=deadbeef00 required=green review_producing=settled" ] && ok "resumable extension ⇒ $O74 after $i continue call(s)" || no "resumable extension: '$O74' after $i"
+D74C="$(fresh_stub_dir)"; write_slow_ci_stub "$D74C" 6; i=0
+O74C="$(wfc "$D74C" "$SUT" "$PR" --sha "$SHA" --bound 2 --call-max 1 --interval 1 --required-only)"
+while case "$O74C" in CONTINUE*) [ "$i" -lt 30 ] ;; *) false ;; esac; do
+  i=$((i + 1))
+  O74C="$(wfc "$D74C" "$SUT" "$PR" --sha "$SHA" --bound 2 --call-max 1 --interval 1 --required-only --continue)"
+done
+case "$O74C" in ELAPSED*) ok "resumable control without the flag ⇒ $O74C" ;; *) no "resumable control: '$O74C'" ;; esac
+echo "== 74b. before --bound, CONTINUE's remaining= is the plain bound's, never the running ceiling's (review of #1246) =="
+D74B="$(fresh_stub_dir)"; write_slow_ci_stub "$D74B" 0
+O74B="$(wfc "$D74B" "$SUT" "$PR" --sha "$SHA" --bound 60 --running-bound 3600 --call-max 1 --interval 1 --required-only)"
+case "$O74B" in "CONTINUE sha=$SHA remaining="[5-6][0-9]" pending="*) ok "pre-bound CONTINUE reports the plain bound ($O74B)" ;;
+  *) no "pre-bound CONTINUE: '$O74B' (want remaining 50-69)" ;; esac
+rm -rf "$D74B"
+rm -rf "$D70" "$D74" "$D74C"
 
 echo "== 24. no state leaked into this test's cwd =="
 if [ "$LEAK_BEFORE" -eq 1 ] || [ ! -d .supervisor/check-wait ]; then ok "cwd has no new .supervisor/check-wait"; else no "state LEAKED into $(pwd)/.supervisor/check-wait"; fi

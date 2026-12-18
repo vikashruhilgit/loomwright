@@ -1,7 +1,7 @@
 {
   "_comment": "Unexplained glossary-term uses per owner-facing surface file, counted by scripts/check-plain-language.sh. Counts may only go down; regenerate with --write-baseline only to lower them.",
   "files": {
-    "loomwright/scripts/automate-auto-resume.sh": 11,
+    "loomwright/scripts/automate-auto-resume.sh": 5,
     "loomwright/scripts/automate-helpers.d/followup.sh": 0,
     "loomwright/scripts/close-stranded-run.sh": 0,
     "loomwright/scripts/curation-status.sh": 0,

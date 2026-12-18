@@ -17,6 +17,11 @@
 #   (n1) never: a question to the owner is open        (n2) never: the token ceiling (run and lane)
 #   (n3) never: the owner stopped (auto_resume: off) / the run is not running
 #   (n4) never: another driver holds the run lock (wave_closed)
+#   (cs) trigger checks_settled (drain-slow-ci, run automate-2026-12-17-202218) — ONE lane parked escalated
+#        check_pending whose PR head is still the parked sha with every check green ⇒ `lane-launch <lane>
+#        --resume-run <lane run>` (the lane's RECONCILE settle re-drains and its GATE parks); a moved head, a red or
+#        still-running check, the named check absent, another cause, a question in that lane, an owner hold, the
+#        run not running ⇒ hold; --lane required; the merge watcher fires it at `now mergeable` for a lane only
 #   (o1) opt-out: pause_after_wave on holds wave_closed (with a Progress line) and only wave_closed
 #   (r1) two resumers race: exactly ONE coordinator start; the other reads `held — claimed by`
 #   (r2) a claim whose holder died is reclaimed
@@ -384,6 +389,98 @@ check "lc10 a run that is not running starts nothing" '[ "$out" = "hold — run 
 sed -i.bak 's/^## Status: paused/## Status: running/' "$RF"; rm -f "$RF.bak"
 out="$(bash "$AR" decide "$RF" --trigger answer --lane L2 2>&1)"; rc=$?
 check "lc11 --lane stays refused for the run-wide triggers" '[ "$rc" = 2 ]'
+
+echo "(cs) trigger checks_settled — a lane parked check_pending whose checks went green at the parked head"
+CS_SHA=f9efecf7c5feddaffa394f55e54639c1bade3b7a
+# cs_lane <fixture> <L> <cause> — a lane parked escalated with a full escalation line (check `ci`, CS_SHA)
+cs_lane() {
+  lane "$1" "$2" escalated escalated "" 18.28.0
+  printf -- '- escalation_cause: %s | check: ci | run_id: 50220422246 | attempt: 1 | sha: %s\n' "$3" "$CS_SHA" > "$ROOT/$1/esc.line"
+  awk -v f="$ROOT/$1/esc.line" '{ print } /^- pause_reason: / { while ((getline l < f) > 0) print l }' \
+    "$ROOT/$1/lanes/$2/.supervisor/automate/$RUN-$2.md" > "$ROOT/$1/rf.t" && mv "$ROOT/$1/rf.t" "$ROOT/$1/lanes/$2/.supervisor/automate/$RUN-$2.md"
+}
+cs_view() { # <head> <ci status> <ci conclusion> [<extra rollup entry json>] — the PR view checks_settled reads
+  printf '{"state":"OPEN","headRefOid":"%s","statusCheckRollup":[{"name":"suite (1)","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"ci","status":"%s","conclusion":"%s"}%s]}' \
+    "$1" "$2" "$3" "${4:+,$4}"
+}
+fixture cs
+cs_lane cs L1 check_pending
+cs_lane cs L2 check_red
+out="$(bash "$AR" decide "$RF" --trigger checks_settled 2>&1)"; rc=$?
+check "cs1 checks_settled without --lane is a usage error (exit 2)" '[ "$rc" = 2 ] && grep -q "needs --lane" <<<"$out"'
+out="$(STUB_GH_STATE="$(cs_view "$CS_SHA" COMPLETED SUCCESS)" bash "$AR" fire "$RF" --trigger checks_settled --lane L1)"
+check "cs2 every check green at the parked head ⇒ ONE lane-launch --resume-run of that lane's run" \
+  '[ "$(calls lanes)" = "lane-launch $ROOT/cs/lanes/L1 --owner-command auto-resume checks_settled of run $RUN (started by the owner) --resume-run $RUN-L1" ]'
+check "cs3 one Progress line names the lane, the check and the head" \
+  '[ "$(prog | grep -c "auto-resume: checks_settled — L1 parked escalated check_pending (ci) at f9efecf7c5fe; every check there is green now — resume-run")" = 1 ]'
+check "cs4 no coordinator start" '[ "$(ncalls launcher)" = 0 ]'
+cs_hold() { # <name> <lane> <view json> <expected hold text>
+  local o; o="$(STUB_GH_STATE="$3" bash "$AR" decide "$RF" --trigger checks_settled --lane "$2")"
+  check "$1" "[ \"\$(printf '%s' '$o')\" = 'hold — $4' ]"
+}
+cs_hold "cs5 a head that moved is never resumed here" L1 "$(cs_view 1111111111111111111111111111111111111111 COMPLETED SUCCESS)" \
+  "https://github.com/o/r/pull/9 head moved ($CS_SHA → 111111111111): not the parked head"
+cs_hold "cs6 a check still running ⇒ hold" L1 "$(cs_view "$CS_SHA" IN_PROGRESS "")" "https://github.com/o/r/pull/9: not every check at f9efecf7c5fe is green yet"
+cs_hold "cs7 a red check anywhere in the rollup ⇒ hold" L1 "$(cs_view "$CS_SHA" COMPLETED SUCCESS '{"name":"claude-review","status":"COMPLETED","conclusion":"FAILURE"}')" \
+  "https://github.com/o/r/pull/9: not every check at f9efecf7c5fe is green yet"
+cs_hold "cs8 the named check absent from the rollup ⇒ hold" L1 '{"state":"OPEN","headRefOid":"'"$CS_SHA"'","statusCheckRollup":[{"name":"suite (1)","status":"COMPLETED","conclusion":"SUCCESS"}]}' \
+  "https://github.com/o/r/pull/9: not every check at f9efecf7c5fe is green yet"
+cs_hold "cs9 a PR that is not OPEN ⇒ hold" L1 '{"state":"MERGED","headRefOid":"'"$CS_SHA"'","statusCheckRollup":[]}' "https://github.com/o/r/pull/9 is not OPEN"
+cs_hold "cs10 another cause (check_red) is not this trigger's" L2 "$(cs_view "$CS_SHA" COMPLETED SUCCESS)" "L2 escalation_cause is check_red, not check_pending"
+cs_hold "cs11 an unreadable PR view ⇒ hold (fail closed)" L1 "not json" "https://github.com/o/r/pull/9 is not OPEN"
+# a rerun at the parked head: the first ci attempt failed, a later attempt of the SAME (workflow, name) passed —
+# checks-rollup.sh reads the old attempt as superseded, so this head is green, as the drain and the merge gate read it
+CS_RERUN='{"state":"OPEN","headRefOid":"'"$CS_SHA"'","statusCheckRollup":[{"name":"suite (1)","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"ci","workflowName":"CI","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-18T01:00:00Z","completedAt":"2026-12-18T01:05:00Z"},{"name":"ci","workflowName":"CI","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-18T01:10:00Z","completedAt":"2026-12-18T01:15:00Z"}]}'
+out="$(STUB_GH_STATE="$CS_RERUN" bash "$AR" decide "$RF" --trigger checks_settled --lane L1)"
+check "cs11b a superseded red attempt of a rerun check does not hold (checks-rollup.sh judges the rollup)" \
+  'grep -q "every check there is green now" <<<"$out" && ! grep -q "^hold" <<<"$out"'
+# the shared library missing next to the script ⇒ every rollup reads unreadable ⇒ hold, never a resume
+mkdir -p "$ROOT/cs-nolib"; cp "$AR" "$ROOT/cs-nolib/"
+out="$(LOOMWRIGHT_AUTO_RESUME_LANES="${LOOMWRIGHT_AUTO_RESUME_LANES:-$SCRIPT_DIR/automate-lanes.sh}" STUB_GH_STATE="$(cs_view "$CS_SHA" COMPLETED SUCCESS)" \
+  bash "$ROOT/cs-nolib/automate-auto-resume.sh" decide "$RF" --trigger checks_settled --lane L1 2>&1)"
+check "cs11c checks-rollup.sh missing ⇒ hold (fail closed), no resume" \
+  '[ "$out" = "hold — https://github.com/o/r/pull/9: not every check at f9efecf7c5fe is green yet" ]'
+jq '(.lanes[] | select(.lane == "L1") | .questions) = [{"id":"toolu_q"}]' "$ROOT/cs/status.json" > "$ROOT/cs/s.t" && mv "$ROOT/cs/s.t" "$ROOT/cs/status.json"
+cs_hold "cs12 a question open in that lane ⇒ hold" L1 "$(cs_view "$CS_SHA" COMPLETED SUCCESS)" "L1 is not parked escalated with no open question"
+jq '(.lanes[] | select(.lane == "L1") | .questions) = []' "$ROOT/cs/status.json" > "$ROOT/cs/s.t" && mv "$ROOT/cs/s.t" "$ROOT/cs/status.json"
+printf 'held | owner | since 2026-12-18T00:00:00Z\n' > "$P/.supervisor/automate/$RUN.L1.hold"
+cs_hold "cs13 a lane the owner held stays held" L1 "$(cs_view "$CS_SHA" COMPLETED SUCCESS)" "L1 is held by the owner"
+rm -f "$P/.supervisor/automate/$RUN.L1.hold"
+bash "$AR" set "$RF" auto_resume off >/dev/null
+cs_hold "cs14 the owner's auto_resume off stops it" L1 "$(cs_view "$CS_SHA" COMPLETED SUCCESS)" "the owner stopped auto-resume for this run (auto_resume: off)"
+bash "$AR" set "$RF" auto_resume on >/dev/null
+# the merge watcher: at `now mergeable` on a lane's check_pending line it fires checks_settled for that lane, once
+fixture csw
+CW="$ROOT/csw/lanes/L3"; mkdir -p "$CW/.supervisor/automate" "$ROOT/csw/mw"
+( cd "$CW" && git init -q ) >/dev/null 2>&1
+printf '{"schema_version":1,"lane":"L3","run_id":"%s-L3","parent_run_id":"%s","primary":"%s","parallel":5,"per_pr":true}\n' "$RUN" "$RUN" "$P" > "$CW/.supervisor/lane.json"
+printf '# Automate Run: %s-L3\n## Status: paused\n## Current\n- item: x.md | status: escalated | pr: https://github.com/o/r/pull/60 | branch: b\n- pause_reason: escalated\n- escalation_cause: check_pending | check: ci | run_id: 50220422246 | attempt: 1 | sha: %s\n## Progress\n' "$RUN" "$CS_SHA" > "$CW/.supervisor/automate/$RUN-L3.md"
+cp "$SCRIPT_DIR/automate-merge-watch.sh" "$ROOT/csw/mw/"
+printf '#!/usr/bin/env bash\n[ "$1" = progress-append ] && printf "%%s\\n" "$3" >> "%s/progress.calls"\nexit 0\n' "$STUB_REC" > "$ROOT/csw/mw/automate-helpers.sh"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/auto-resume.calls"\n' "$STUB_REC" > "$ROOT/csw/mw/automate-auto-resume.sh"
+for s in notify-desktop.sh send-webhook.sh proc-registry.sh; do printf '#!/usr/bin/env bash\nexit 0\n' > "$ROOT/csw/mw/$s"; done
+# gh: OPEN at the parked head while the settle re-check reads; the run view reads ci completed green; after
+# CSW_POLLS state reads, MERGED (so the watcher exits)
+cat > "$BIN/gh-csw" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  "run view"*) echo '{"attempt":1,"status":"completed","conclusion":"success","headSha":"$CS_SHA"}'; exit 0 ;;
+  *statusCheckRollup*) echo '{"headRefOid":"$CS_SHA","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"suite (1)","status":"COMPLETED","conclusion":"SUCCESS"}]}'; exit 0 ;;
+esac
+n=\$(cat "$ROOT/csw/n" 2>/dev/null || echo 0); n=\$((n + 1)); echo "\$n" > "$ROOT/csw/n"
+if [ "\$n" -ge 3 ]; then echo '{"state":"CLOSED","headRefOid":"$CS_SHA"}'; else echo '{"state":"OPEN","headRefOid":"$CS_SHA"}'; fi
+EOF
+chmod +x "$BIN/gh-csw"
+out="$(LOOMWRIGHT_GH_BIN="$BIN/gh-csw" LOOMWRIGHT_MERGE_WATCH_INTERVAL=1 LOOMWRIGHT_AUTO_RESUME_ARM=1 bash "$ROOT/csw/mw/automate-merge-watch.sh" "$CW/.supervisor/automate/$RUN-L3.md" x.md https://github.com/o/r/pull/60 2>&1)"
+check "cs15 the merge watcher's now mergeable on a lane's check_pending line fires checks_settled for that lane, once" \
+  '[ "$(calls auto-resume)" = "fire $P/.supervisor/automate/$RUN.md --trigger checks_settled --lane L3" ]'
+rm -f "$STUB_REC/auto-resume.calls" "$ROOT/csw/n" "$CW/.supervisor/automate/$RUN-L3.merge-watch-reported" "$CW/.supervisor/automate/$RUN-L3.merge-watch"
+out="$(LOOMWRIGHT_GH_BIN="$BIN/gh-csw" LOOMWRIGHT_MERGE_WATCH_INTERVAL=1 LOOMWRIGHT_AUTO_RESUME_ARM=0 bash "$ROOT/csw/mw/automate-merge-watch.sh" "$CW/.supervisor/automate/$RUN-L3.md" x.md https://github.com/o/r/pull/60 2>&1)"
+check "cs16 disarmed (LOOMWRIGHT_AUTO_RESUME_ARM=0) it fires nothing" '[ "$(ncalls auto-resume)" = 0 ]'
+rm -f "$ROOT/csw/n" "$CW/.supervisor/automate/$RUN-L3.merge-watch-reported" "$CW/.supervisor/automate/$RUN-L3.merge-watch"
+rm -f "$CW/.supervisor/lane.json"
+out="$(LOOMWRIGHT_GH_BIN="$BIN/gh-csw" LOOMWRIGHT_MERGE_WATCH_INTERVAL=1 LOOMWRIGHT_AUTO_RESUME_ARM=1 bash "$ROOT/csw/mw/automate-merge-watch.sh" "$CW/.supervisor/automate/$RUN-L3.md" x.md https://github.com/o/r/pull/60 2>&1)"
+check "cs17 not a lane (a sequential run) ⇒ the now mergeable line only, nothing fired" '[ "$(ncalls auto-resume)" = 0 ] && grep -q "now mergeable: ci green" <<<"$out"'
 
 echo "(c1) contracts"
 enum="$(sed -n 's/.*cause enum \([a-z_|]*\).*/\1/p' "$SCRIPT_DIR/automate-helpers.d/runfile.sh" | head -n 1)"

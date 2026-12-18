@@ -23,6 +23,7 @@
 #   review-heal-next-step.sh <pr_url> --start drain [--max-rounds N] [--max-probes N]
 #                            [--fix-floor <HIGH|MEDIUM|LOW>] [--severity-floor <BLOCKING|HIGH|MEDIUM|LOW>]
 #                            [--required-checks all-non-neutral | name:<a>[,<b>…]] [--check-wait-timeout N]
+#                            [--check-wait-max N]
 #                            [--review-check-pattern <glob>[,<glob>…]] [--no-auto-postmortem]
 #                            [--postmortem-churn-threshold N] [--cheap] [--claim-holder <id>] [--claim-outer]
 #                            [--root <checkout>]
@@ -230,7 +231,7 @@ rh_flag_names() { "$JQ" -cn --arg l "$1" '$l | split(",")' 2>/dev/null | rh_name
 # ------------------------------------------------------------------------------------------------
 PR=""; START=""; RESULT=""; have_result=0; ROOT="."; run_flags=0; DIFF_ROUND=""; DIFF_OK=""
 F_MAXR=5; F_PROBES=5; F_FIXFLOOR=""; F_SEV=HIGH; F_REQ=""; F_CWT=1800; F_PAT='*review*,claude*'
-F_NOPM=0; F_PMT=""; F_CHEAP=0; F_CLAIM_HOLDER=""; F_CLAIM_OUTER=0
+F_NOPM=0; F_PMT=""; F_CHEAP=0; F_CLAIM_HOLDER=""; F_CLAIM_OUTER=0; F_CWM=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --start)
@@ -273,6 +274,9 @@ while [ "$#" -gt 0 ]; do
     --check-wait-timeout)
       [ "$#" -ge 2 ] && [[ "$2" =~ ^[1-9][0-9]{0,5}$ ]] || rh_die2 "--check-wait-timeout needs seconds"
       F_CWT="$2"; run_flags=1; shift 2 ;;
+    --check-wait-max)
+      [ "$#" -ge 2 ] && [[ "$2" =~ ^(0|[1-9][0-9]{0,4})$ ]] && [ "$2" -le 86400 ] || rh_die2 "--check-wait-max needs seconds 0..86400"
+      F_CWM="$2"; run_flags=1; shift 2 ;;
     --review-check-pattern)
       [ "$#" -ge 2 ] && [ -n "$2" ] || rh_die2 "--review-check-pattern needs a glob"
       F_PAT="$2"; run_flags=1; shift 2 ;;
@@ -419,6 +423,22 @@ rh_comment() { # <body> — best-effort; a failure is reported, never fatal
   return 0
 }
 # shellcheck disable=SC2086
+# rh_check_wait_max — the running-check ceiling for this run (drain-slow-ci): --check-wait-max when given, else
+# the repo's automation profile `check_wait_max` (the owner's per-repo setting; its reader answers the 3600 s
+# default for an unset repo, and for a store it cannot read), else 3600. Read ONCE at --start drain and persisted.
+rh_check_wait_max() {
+  local v
+  if [ -n "$F_CWM" ]; then printf '%s' "$F_CWM"; return 0; fi
+  v="$(bash "$HERE/automation-profile.sh" get "$ROOT" check_wait_max --value </dev/null 2>/dev/null | tail -n 1)"
+  if [[ "$v" =~ ^(0|[1-9][0-9]{0,4})$ ]] && [ "$v" -le 86400 ]; then printf '%s' "$v"; else printf '3600'; fi
+}
+# rh_running_args — `--running-bound <s>` for a wait, when the run's ceiling is above its plain bound (else nothing):
+# past the bound, the wait goes on while any check at the head is still queued or running (wait-for-checks.sh)
+rh_running_args() {
+  local m b; m="$(st flag_check_wait_max)"; b="$(st flag_check_wait_timeout)"
+  [[ "$m" =~ ^[0-9]+$ ]] && [[ "$b" =~ ^[0-9]+$ ]] && [ "$m" -gt "$b" ] && printf -- '--running-bound\n%s\n' "$m"
+  return 0
+}
 rh_wait_call() { if [ -n "${RH_WAIT_CMD:-}" ]; then $RH_WAIT_CMD "$@" </dev/null 2>/dev/null; else bash "$HERE/wait-for-checks.sh" "$@" </dev/null 2>/dev/null; fi; }
 # shellcheck disable=SC2086
 rh_probe_call() { if [ -n "${RH_PROBE_CMD:-}" ]; then $RH_PROBE_CMD "$@" </dev/null 2>/dev/null; else bash "$HERE/ci-run-probe.sh" "$@" </dev/null 2>/dev/null; fi; }
@@ -727,12 +747,13 @@ rh_named_absent() {
 }
 
 rh_wait() {
-  local args line h live absent
+  local args line h live absent a_
   h="$(st head_sha)"
   # the WHOLE rollup is waited on (every check at the head, required or not), bar the owner's ignore_checks
   rh_ignore_read
   args=("$PR" --sha "$h" --bound "$(st flag_check_wait_timeout)" --interval 15 --review-check-pattern "$(st flag_pattern)")
   args+=(--all-checks --ignore-checks "$RH_IGNORE")
+  while IFS= read -r a_; do [ -n "$a_" ] && args+=("$a_"); done < <(rh_running_args)
   args+=(--call-max 540)
   # only a run that chose `named` hands the wait its set; the wait's own readable read still wins over it
   [ "$(st required_mode)" = named ] && args+=(--named-required "$(stj required_names)")
@@ -1266,11 +1287,13 @@ rh_close_round() { [ "$(st round_open)" = true ] || return 0; rh_bump || return 
   if [ "$(st decision)" = ESCALATED ]; then rh_budget_round false; else rh_budget_round true; fi
   st_del round_open; }
 rh_confirm() {
-  local sha args line rules out rj_ seen fixed rc live
+  local sha args line rules out rj_ seen fixed rc live a_
   sha="$(st pushed_sha)"
   # the whole rollup at the pushed sha, bar ignore_checks: the line's required= is that whole scope's verdict
   rh_ignore_read
-  args=("$PR" --sha "$sha" --bound "$(st flag_check_wait_timeout)" --interval 15 --all-checks --ignore-checks "$RH_IGNORE" --names --call-max 540)
+  args=("$PR" --sha "$sha" --bound "$(st flag_check_wait_timeout)" --interval 15 --all-checks --ignore-checks "$RH_IGNORE" --names)
+  while IFS= read -r a_; do [ -n "$a_" ] && args+=("$a_"); done < <(rh_running_args)
+  args+=(--call-max 540)
   [ "$(st required_mode)" = named ] && args+=(--named-required "$(stj required_names)")
   [ "$(st cont_arm)" = confirm ] && args+=(--continue)
   st_del cont_arm
@@ -1608,10 +1631,10 @@ elif [ "$START" = drain ]; then
   fi
   RS="$("$JQ" -cn --argjson carry "$rh_carry" --arg mr "$F_MAXR" --arg mp "$F_PROBES" --arg ff "$F_FIXFLOOR" --arg sf "$F_SEV" --arg rq "$F_REQ" \
     --arg cw "$F_CWT" --arg pt "$F_PAT" --arg np "$F_NOPM" --arg ch "$F_CHEAP" --arg pm "$F_PMT" \
-    --arg chd "$F_CLAIM_HOLDER" --arg cho "$F_CLAIM_OUTER" '{flag_max_rounds: $mr, flag_max_probes: $mp,
+    --arg chd "$F_CLAIM_HOLDER" --arg cho "$F_CLAIM_OUTER" --arg cwm "$(rh_check_wait_max)" '{flag_max_rounds: $mr, flag_max_probes: $mp,
     flag_fix_floor: $ff, flag_severity_floor: $sf, flag_required_checks: $rq, flag_check_wait_timeout: $cw,
     flag_pattern: $pt, flag_no_postmortem: $np, flag_cheap: $ch, flag_pm_threshold: $pm,
-    flag_claim_holder: $chd, flag_claim_outer: $cho} + $carry')"
+    flag_claim_holder: $chd, flag_claim_outer: $cho, flag_check_wait_max: $cwm} + $carry')"
   NEXT=start
 elif [ "$have_result" = 0 ]; then
   if [ -n "$pending" ]; then printf '%s\n' "$pending"; exit 0; fi
