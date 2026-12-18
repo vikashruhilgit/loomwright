@@ -112,6 +112,27 @@ leg_hm_not_due() {
   done
   return 0
 }
+# HM4: the drain's own state file guards a second drain at the same head. Seeded with a decision at the forge head B,
+# the route is not due (a drain already ran there): the open-PR park as before, the checkout untouched. Control: the
+# same file recording the parked head A instead keeps it due, so the guard reads B only, never any state file.
+hm_seed_state() { # <head_sha>
+  local hash d="$CASE_ROOT/.supervisor/review-heal"
+  hash="$(printf '%s' "$HM_PR" | shasum | cut -d' ' -f1)"; mkdir -p "$d"
+  jq -cn --arg h "$1" '{decision: "ESCALATED", head_sha: $h}' > "$d/$hash.next-step.json"
+}
+leg_hm_drain_ran() {
+  local drv="$1"
+  hm_setup escalated ff MERGEABLE || return 1
+  hm_seed_state "$HM_B"
+  hm_call "$drv" --start pick --session-id "$P_SID" --non-interactive
+  hm_is_open_park || { LEG_MSG="a drain state at B ⇒ '${NC_OUT:0:200}' ${NC_ERR:0:120} (want the open-PR park)"; return 1; }
+  [ "$(git -C "$CASE_ROOT" rev-parse HEAD)" = "$HM_A" ] || { LEG_MSG="a drain state at B: the checkout was changed"; return 1; }
+  hm_setup escalated ff MERGEABLE || return 1
+  hm_seed_state "$HM_A"
+  hm_call "$drv" --start pick --session-id "$P_SID" --non-interactive
+  hm_is_spawn || { LEG_MSG="control: a drain state at A ⇒ not the re-drain at B: '${NC_OUT:0:200}' ${NC_ERR:0:120}"; return 1; }
+  return 0
+}
 LEG_MSG=""
 if leg_hm_escalated "$DRIVER"; then ok "HM1: escalated check_pending at A, the forge merged main in as B (PR #1233's shape) ⇒ fast-forward to B, running, one head moved line, the settle re-drain at B; its READY report reaches a park"
 else no "HM1: $LEG_MSG"; fi
@@ -121,3 +142,6 @@ else no "HM2: $LEG_MSG"; fi
 LEG_MSG=""
 if leg_hm_not_due "$DRIVER"; then ok "HM3: head unmoved, diverged, not MERGEABLE, or escalated other ⇒ the open-PR park as before, the checkout untouched"
 else no "HM3: $LEG_MSG"; fi
+LEG_MSG=""
+if leg_hm_drain_ran "$DRIVER"; then ok "HM4: the drain's own state records a decision at the forge head ⇒ not due (the open-PR park, checkout untouched); control: the state at the parked head ⇒ still due"
+else no "HM4: $LEG_MSG"; fi
