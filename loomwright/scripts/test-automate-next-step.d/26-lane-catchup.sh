@@ -11,8 +11,6 @@
 #   LC4 current ⇒ the ready_for_release park as before, with its catch-up line;
 #   LC5 after the fix round, red again ⇒ parked escalated (other), the verdict on the park line; the round's FAIL
 #       answer ⇒ the same park; unknown ⇒ escalated at once (fail CLOSED).
-#   LC8 (loomwright#1229) a base commit lands between the catch-up and the base re-pass merge ⇒ the merge takes it
-#       unchecked, and the GATE's catch-up after the re-pass drain reads red on that head ⇒ a fix round, never READY.
 # Sourced by the runner; run directly it re-enters the runner for this part alone.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   exec "${BASH:-bash}" "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/test-automate-next-step.sh" --part 26-lane-catchup
