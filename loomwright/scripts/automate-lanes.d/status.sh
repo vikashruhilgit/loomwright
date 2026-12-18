@@ -178,7 +178,9 @@ EOF
 # _lanes_inbox_json <table> <parent> — `lane-status --inbox --json`: {schema_version: 1, parent_run_id,
 # questions: [{lane, tool_use_id, question, asked_at, header, options}]}, one entry per question from the text
 # view's rows (_lanes_inbox_rows) in its order; an unreadable question file is ONE entry with question / header
-# null and options []; asked_at null where the text prints `unknown`; options = the label strings. Each
+# null and options []; asked_at null where the text prints `unknown`; options = the label strings; multiSelect =
+# true exactly when the question file's own `multiSelect` is the JSON true (lane-answer then takes comma-joined
+# labels — the same reading as lane-status --json `items[].multiSelect`), appended last so no key moves. Each
 # question fails on its own: one that is not an object (or whose fields are malformed) is ONE entry with
 # question / header null and options [] (non-object options skipped), so other lanes' questions survive; a
 # question or header that is not a string is null (the schema's string | null).
@@ -190,11 +192,11 @@ _lanes_inbox_json() {
     | {schema_version: 1, parent_run_id: $p, questions: [.[] | . as $r
         | ($r.qs | if length == 0 then [{question: null, header: null, options: []}] else . end)[]
         | (try {question: ((.question? // null) | str), header: ((.header? // null) | str),
-                options: [.options[]? | (.label? // empty) | tostring]}
-           catch {question: null, header: null, options: []}) as $q
+                options: [.options[]? | (.label? // empty) | tostring], multiSelect: (.multiSelect? == true)}
+           catch {question: null, header: null, options: [], multiSelect: false}) as $q
         | {lane: $r.lane, tool_use_id: $r.id, question: $q.question,
            asked_at: (if $r.at == "unknown" then null else $r.at end), header: $q.header,
-           options: $q.options}]}' 2>/dev/null \
+           options: $q.options, multiSelect: $q.multiSelect}]}' 2>/dev/null \
     || jq -n -c --arg p "$2" '{schema_version: 1, parent_run_id: $p, questions: null}'
   return 0
 }

@@ -129,6 +129,20 @@ printf '{"asked_at":"2026-11-03T12:00:00Z","questions":[{"question":5,"header":[
 sj_gold "SJ7f --inbox --json: a non-string question / header ⇒ null, its options and the string fields kept" \
   inbox-nonstring "$(sjs "$SJA/$SJ_IB3.md" --inbox --json)"
 
+# SJ7g card #244 (2026-12-18, lane L3 "Which fixes"): a question file asking multiSelect: true reads multiSelect: true
+# in --inbox --json, so a host offers several labels and sends them comma-joined — the reading lane-answer validates
+# (_lanes_validate_answers); every other question (absent, false, a non-boolean "true") reads false
+SJ_IB4=automate-2026-11-03-130000; sj_parent "$SJA" "$SJ_IB4" running null; sj_table "$SJ_IB4" L3
+mkdir -p "$SJL/$SJ_IB4/L3/.supervisor/inbox/questions"
+printf '{"asked_at":"2026-11-03T13:00:00Z","questions":[{"question":"Which fixes?","header":"AUT-FIX","multiSelect":true,"options":[{"label":"Fix A"},{"label":"Fix B"},{"label":"Fix C"}]},{"question":"Ship?","header":"Ship","multiSelect":false,"options":[{"label":"Yes"}]},{"question":"Plain?","options":[{"label":"P"}]},{"question":"Stringy?","multiSelect":"true","options":[{"label":"S"}]}]}\n' \
+  > "$SJL/$SJ_IB4/L3/.supervisor/inbox/questions/toolu_m.json"
+check "SJ7g --inbox --json carries each question's multiSelect (card #244: true for the multiSelect question, false for the rest)" \
+  "$(sjs "$SJA/$SJ_IB4.md" --inbox --json | jq -c '[.questions[] | [.header, .multiSelect]]' 2>&1)" \
+  '[["AUT-FIX",true],["Ship",false],[null,false],[null,false]]'
+check "SJ7h … the same reading as lane-status --json items[].multiSelect" \
+  "$(sjs "$SJA/$SJ_IB4.md" --inbox --json | jq -c '[.questions[].multiSelect]')" \
+  "$(sjs "$SJA/$SJ_IB4.md" --json | jq -c '[.lanes[].questions[].items[].multiSelect]')"
+
 # SJ8 --resources --json: the latest fleet.log line split per lane (L1 carries two keys), the per-key peak, numbers as numbers
 printf '2026-11-03T10:00:00Z load1=2.5 mem=20%% L1_rss=100M L1_cpu=5 L2.cpu=9 cpus=8\n2026-11-03T10:05:00Z load1=1.5 mem=unknown L1_rss=200M L1_cpu=4 L2.cpu=3 cpus=8\n' > "$SJA/$SJ_IB.fleet.log"
 sj_gold "SJ8a --resources --json: latest machine / lanes split, peak, numbers as JSON numbers" resources "$(sjs "$SJA/$SJ_IB.md" --resources --json)"
