@@ -85,7 +85,7 @@
 /backlog --verify [<item>...]  # owner-gated: propose, ask per item (BL-VERIFY / BL-CONFLICT), stamp only approved items
 ```
 
-**Writes:** nothing, except `--verify`'s per-item owner-approved stamps through `automate-helpers.sh backlog-stamp --confirm`. In branch mode those are then published with `meta-sync.sh push --branch <branch> --paths-from <list>`. When it cannot ask (a subagent, or a non-interactive session), `--verify` lists its proposals and stamps nothing (`verify_requires_owner`).
+**Writes:** nothing, except `--verify`'s per-item owner-approved stamps through `automate-helpers.sh backlog-stamp --confirm`. In branch mode each stamp first pulls the metadata branch (an item already done there is refused) and then publishes its one file through `meta-publish`. When it cannot ask (a subagent, or a non-interactive session), `--verify` lists its proposals and stamps nothing (`verify_requires_owner`).
 
 **Learn More:** see `loomwright/commands/backlog.md`; the states and their precedence are defined once in the header of `loomwright/scripts/automate-helpers.d/backlog.sh`.
 
