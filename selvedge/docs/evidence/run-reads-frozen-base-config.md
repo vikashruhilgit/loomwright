@@ -84,16 +84,17 @@ For the owner to place under the next selvedge release heading (this change bump
 `selvedge/CHANGELOG.md` are unchanged, and no `changelog.d/` fragment is added).
 
 > `selvedge run` and `selvedge run --replay` read `selvedge.json` from the source the plan was
-> frozen against, so a pull request can no longer change its own origins, hooks, `read_only`,
-> `ready` check or sign-in check between `plan --base <ref>` and `run`.
+> frozen against, so a pull request can no longer change its own origins, its hooks' command
+> text, `read_only`, `ready` check or sign-in check between `plan --base <ref>` and `run` (the
+> command text only: a hook that runs a repo script still runs the checkout's copy).
 >
 > - **The freeze records the source.** `freeze.json` and the `runs.jsonl` freeze line gain
 >   `config_base`: the `--base <ref>` given to `plan` / `plan --freeze`, exactly as passed, or
 >   `null` for the working tree. Both records must agree, so a `freeze.json` whose `config_base`
 >   is changed, added or deleted is refused `plan_modified`, like an edited plan.
 > - **`run` reads it.** A plan frozen with `--base <ref>` reads `git show <ref>:selvedge.json`, and
->   each reset / seed hook runs as `selvedge env hook <name> --base <ref>`, so the hook and the
->   approval it needs are the base config's (approve them with `selvedge env approve --base
+>   each reset / seed hook runs as `selvedge env hook <name> --base <ref>`, so the hook command
+>   text and the approval it needs are the base config's (approve them with `selvedge env approve --base
 >   <ref>`; the store holds one hooks hash per repo). A recorded ref that can no longer be read is
 >   `base_config_unreadable` before anything is claimed. The ref is read as recorded: a branch that
 >   moved reads its new tip; pass a commit sha to `--base` to pin it. `run --replay` reads the

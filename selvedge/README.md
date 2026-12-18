@@ -920,16 +920,19 @@ sign-in is checked once after the hooks and before the first criterion; a failed
 criterion BLOCKED `needs_auth` (see [`auth` and the sign-in check](#auth-and-the-sign-in-check)).
 
 **Which `selvedge.json` a run reads.** The one the plan was frozen against, recorded at freeze as
-`config_base` (in `freeze.json` and the freeze line): the origins allowlist, the hooks, the `ready`
-check and the sign-in check all come from it, so a pull request cannot change its own allowlist,
-hooks, `read_only`, `ready` check or sign-in check between `plan --base <ref>` and `run`. (The run,
+`config_base` (in `freeze.json` and the freeze line): the origins allowlist, the hooks' command
+text, the `ready` check and the sign-in check all come from it, so a pull request cannot change its
+own allowlist, its hooks' command text, `read_only`, `ready` check or sign-in check between `plan
+--base <ref>` and `run` (a hook's repo script still runs from the checkout: see the limit under "Where
+approvals live" in [`env` commands](#env-commands)). (The run,
 step and planner-token budgets come from environment variables, not `selvedge.json`, so the recorded
 base does not pin them.)
 
 - A plan frozen with `--base <ref>` reads `git show <ref>:selvedge.json` in the repo that holds the
   run folder, never the working tree, and stderr says `config source: <ref> (git show
   <ref>:selvedge.json), recorded at freeze`. Each hook runs as `selvedge env hook <name> --base
-  <ref>`, so the hook that runs and the approval it needs are the base config's. A ref that can no
+  <ref>`, so the hook command text that runs and the approval it needs are the base config's (a
+  script that command calls is still the checkout's copy). A ref that can no
   longer be read (a deleted branch, no `selvedge.json` at it) exits 2 `base_config_unreadable`
   before the folder is claimed: nothing is written and no hook runs.
 - The ref is read as recorded, not resolved to a commit at freeze: a branch that moves between

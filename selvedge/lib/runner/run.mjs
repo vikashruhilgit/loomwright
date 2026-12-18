@@ -47,8 +47,9 @@
 //                          With no `ready` key there is no poll and no stderr line.
 // The approved hooks run after the claim and before the first browser launch, reset then seed, each
 // through this CLI's own `selvedge env hook <name>` (so the approval and remote-origin checks stay
-// env.mjs's), with `--base <ref>` when the folder records one, so the hooks that run and the approval
-// checked are the base config's, never the working tree's. A hook that runs and fails is an operation failure: exit 1 and no evidence is written
+// env.mjs's), with `--base <ref>` when the folder records one, so the hook command text that runs and
+// the approval checked are the base config's, never the working tree's (a repo script that command
+// calls still runs from the checkout: the approval pins the command text only). A hook that runs and fails is an operation failure: exit 1 and no evidence is written
 // (the claim is removed), so the folder can be run again once the hook is fixed. With a hook run,
 // data_state is managed; with none, unmanaged and plan_time_actions is freeze.json's (what the
 // planner's snapshots did to the app).
@@ -141,10 +142,11 @@ Execute a frozen run folder's plan.json in the guarded browser (no model is call
 .selvedge/runs.jsonl. A folder runs once (already_run); a plan.json whose sha256 is not plan.sha256's
 is refused (plan_modified).
 
-selvedge.json (origins, hooks, read_only, ready check, sign-in check) is read from the source the
-plan was frozen against, recorded as freeze.json's config_base: \`git show <ref>:selvedge.json\` for
-a plan frozen with --base <ref> (a ref that is gone is base_config_unreadable), the working tree for one frozen
-without. A folder frozen before the source was recorded reads the working tree (one stderr line).
+selvedge.json (origins, hook command text, read_only, ready check, sign-in check) is read from the
+source the plan was frozen against, recorded as freeze.json's config_base: \`git show
+<ref>:selvedge.json\` for a plan frozen with --base <ref> (a ref that is gone is
+base_config_unreadable), the working tree for one frozen without. A repo script a hook calls still
+runs from the checkout. A folder frozen before the source was recorded reads the working tree (one stderr line).
 
   --replay <frozen-run-dir>  run the frozen plan again, byte for byte, in a NEW run folder
                              (replay_of = the frozen run id); also refused (plan_modified) when the
@@ -323,7 +325,7 @@ function runHooks(config, root, env, base) {
   for (const name of RUN_HOOKS) {
     if (!Object.prototype.hasOwnProperty.call(config.hooks, name)) continue;
     const argv = [SELVEDGE_BIN, 'env', 'hook', name];
-    if (base !== null) argv.push('--base', base); // the base config's hooks and approval
+    if (base !== null) argv.push('--base', base); // the base config's hook command text and approval
     const res = spawnSync('bash', argv, { cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     for (const stream of [res.stdout, res.stderr]) {
       for (const l of String(stream || '').split('\n')) if (l.trim() !== '') err(`hook ${name}: ${l}`);
