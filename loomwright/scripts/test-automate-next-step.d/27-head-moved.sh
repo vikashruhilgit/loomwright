@@ -143,12 +143,12 @@ leg_hm_ff_fails() {
   hm_setup escalated ff MERGEABLE || return 1
   git -C "$CASE_ROOT" remote set-url origin "$CASE_DIR/no-such-origin.git"
   hm_call "$drv" --start pick --session-id "$P_SID" --non-interactive
-  [ "$NC_RC" != 0 ] && printf '%s' "$NC_ERR" | grep -q "git fetch origin $HM_BR failed" && hm_unchanged \
+  [ "$NC_RC" != 0 ] && grep -q "git fetch origin $HM_BR failed" <<<"$NC_ERR" && hm_unchanged \
     || { LEG_MSG="fetch fails ⇒ rc $NC_RC err '${NC_ERR:0:200}' $(sed -n '/^## Current/,/^## Progress/p' "$CASE_RF" | tr '\n' ';')"; return 1; }
   hm_setup escalated ff MERGEABLE || return 1
   printf 'local\n' > "$CASE_ROOT/h"   # untracked; B adds h
   hm_call "$drv" --start pick --session-id "$P_SID" --non-interactive
-  [ "$NC_RC" != 0 ] && printf '%s' "$NC_ERR" | grep -q "cannot fast-forward to $HM_B" && hm_unchanged \
+  [ "$NC_RC" != 0 ] && grep -q "cannot fast-forward to $HM_B" <<<"$NC_ERR" && hm_unchanged \
     || { LEG_MSG="ff refused ⇒ rc $NC_RC err '${NC_ERR:0:200}' $(sed -n '/^## Current/,/^## Progress/p' "$CASE_RF" | tr '\n' ';')"; return 1; }
   return 0
 }
