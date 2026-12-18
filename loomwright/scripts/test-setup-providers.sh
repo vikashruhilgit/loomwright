@@ -43,6 +43,11 @@
 #   X. declared `none` (lone auto-approve flag in --help) -> unpinnable, never
 #      write seats
 #   U. no pin flags declared -> `permissions: unknown`, browser unknown
+#   NS. check --no-smoke: no smoke, no diagnosis rerun, no permission probe (no stub
+#      records a model call); a logged-in or smoke-only CLI reads `not graded (no
+#      model call)`, a shown logout `not usable: auth`, an absent one `not usable:
+#      installed`; no row is usable; the header says so; a mutation control
+#      (the skip removed) turns it red
 #   N. auth not_logged_in (in the shell too) -> login hint, `headless: not
 #      run`, smoke NOT run, `not usable: auth`, never not_logged_in_isolated
 #   K. auth output unrecognised + garbage smoke -> `auth: unknown`,
@@ -772,6 +777,49 @@ else
     *"blocked here:"*) no "MUTATION CONTROL no-blocked-line: B still passes against the mutant" ;;
     *) ok "MUTATION CONTROL no-blocked-line: B is red against the mutant" ;;
   esac
+fi
+
+# ---- NS. --no-smoke: no model call, nothing graded -----------------------------------------
+# Fresh stubs (their own marks) so a mark left by an earlier case cannot pass or fail this one.
+NDIR="$TMP/providers-nosmoke"; mkdir -p "$NDIR"
+make_stub nswriter    'LOGGED-IN-OK'  "$PIN_HELP" pass
+make_stub nsnotlogged 'NOT-LOGGED-IN' "$PIN_HELP" pass
+make_stub nsviasmoke  'unused'        "$PIN_HELP" pass
+write_provider "$NDIR" nswriter    cmd  "--pin-a --pin-b" yes
+write_provider "$NDIR" nsnotlogged cmd  "--pin-a"         unknown
+write_provider "$NDIR" nsviasmoke  none "--pin-a"         unknown
+write_provider "$NDIR" nsabsent    cmd  "--pin-a"         unknown
+add_perm_probe "$NDIR" nswriter
+# n_run <engine> <outfile> — the engine's check --no-smoke over the N providers.
+n_run() {
+  ( cd "$CHECK_CWD" && env HOME="$THOME" TMPDIR="$ETMP" PATH="$BIN:$PATH" LOOMWRIGHT_PROVIDERS_DIR="$NDIR" \
+    LOOMWRIGHT_PROVIDER_SMOKE_TIMEOUT=20 LOOMWRIGHT_PROVIDER_QUICK_TIMEOUT=10 \
+    bash "$1" check --no-smoke ) > "$2" 2>"$2.err" </dev/null
+  echo $?
+}
+assert_eq "NS: check --no-smoke exits 0" "0" "$(n_run "$ENGINE" "$TMP/n.out")"
+for n in nswriter nsnotlogged nsviasmoke; do
+  # The stub marks under its provider NAME (make_stub's CLI=), not its binary name.
+  [ ! -e "$MARK/$n.smoke-ran" ] && [ ! -e "$MARK/$n.perm-ran" ] && ok "NS: $n got no model call (no smoke, no permission probe)" \
+    || no "NS: $n got a model call under --no-smoke"
+done
+has "NS: a logged-in CLI is not graded" "$(row_args "$TMP/n.out" nswriter)" "headless: not run (--no-smoke) · permissions: pin flags advertised (unverified) · browser yes => not graded (no model call)"
+has "NS: a shown logout is still a verdict" "$(row_args "$TMP/n.out" nsnotlogged)" "=> not usable: auth"
+has "NS: a smoke-only CLI is not graded" "$(row_args "$TMP/n.out" nsviasmoke)" "auth: unknown (smoke not run) · headless: not run (--no-smoke)"
+has "NS: a smoke-only CLI's verdict" "$(row_args "$TMP/n.out" nsviasmoke)" "=> not graded (no model call)"
+has "NS: an absent CLI still reads not installed" "$(row_args "$TMP/n.out" nsabsent)" "installed: no => not usable: installed"
+has "NS: the header says no model call is made" "$(cat "$TMP/n.out")" "mode: --no-smoke — no model call is made"
+lacks "NS: no row is usable without a model call" "$(cat "$TMP/n.out")" "=> usable for"
+assert_eq "NS: an unknown check flag is a usage error" "64" "$( (bash "$ENGINE" check --smoke-less) >/dev/null 2>&1; echo $?)"
+# Mutation control: the --no-smoke skip removed must turn N red (the smoke runs).
+MUT_N="$TMP/mut-nosmoke"; mkdir -p "$MUT_N"; ln -s "$HERE/adapters" "$MUT_N/adapters"
+awk '{ if (index($0, "[ \"$NO_SMOKE\" = \"1\" ] && skip_smoke=")) next; print }' "$ENGINE" > "$MUT_N/setup-providers.sh"
+if [ ! -s "$MUT_N/setup-providers.sh" ] || cmp -s "$MUT_N/setup-providers.sh" "$ENGINE" || ! bash -n "$MUT_N/setup-providers.sh" 2>/dev/null; then
+  no "MUTATION CONTROL no-smoke-skip: mutant is empty, identical or does not parse — control inconclusive"
+else
+  n_run "$MUT_N/setup-providers.sh" "$TMP/n-mut.out" >/dev/null
+  if [ -e "$MARK/nswriter.smoke-ran" ]; then ok "MUTATION CONTROL no-smoke-skip: NS is red against the mutant (the smoke ran)"
+  else no "MUTATION CONTROL no-smoke-skip: NS still passes against the mutant: $(row_args "$TMP/n-mut.out" nswriter) $(head -c 200 "$TMP/n-mut.out.err")"; fi
 fi
 
 echo "RESULT: $pass passed, $fail failed"

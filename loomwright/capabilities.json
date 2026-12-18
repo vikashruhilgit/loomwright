@@ -79,6 +79,125 @@
       "refuses": "refuses an unknown key, an invalid value, a key given twice, a checkout with no owner/repo origin, an unavailable or malformed profile store and a held writer lock (exit 1, one automation_profile_refused line, nothing written); every change it makes is logged by studio",
       "report": null,
       "script": "scripts/automation-profile.sh"
+    },
+    {
+      "args": [
+        "apply",
+        "--seat",
+        "<route>"
+      ],
+      "effect": "outward",
+      "manual_only": true,
+      "name": "routing.set-seat",
+      "needs_input": [
+        "route"
+      ],
+      "never_from_host": false,
+      "refuses": "refuses a route not <seat>=<provider>[:<model>], an unknown seat, a bad provider or model name, a provider the check does not grade usable for that seat and a write seat in a repo that refuses routed edits (one REFUSED line, exit 0, nothing written); re-runs setup-providers.sh check when it names a non-Claude provider, which sends one fixed prompt (no repo content) to each installed provider CLI",
+      "report": null,
+      "script": "scripts/setup-routing.sh"
+    },
+    {
+      "args": [
+        "apply",
+        "--on-unavailable",
+        "<mode>"
+      ],
+      "effect": "local-write",
+      "manual_only": true,
+      "name": "routing.set-on-unavailable",
+      "needs_input": [
+        "mode"
+      ],
+      "never_from_host": false,
+      "refuses": "refuses a mode other than fallback_to_default or strict, and an unparseable or symlinked repo config (one REFUSED or ABORTED line, exit 0, nothing written)",
+      "report": null,
+      "script": "scripts/setup-routing.sh"
+    },
+    {
+      "args": [
+        "apply",
+        "--grant",
+        "<provider>"
+      ],
+      "effect": "outward",
+      "manual_only": true,
+      "name": "routing.grant",
+      "needs_input": [
+        "provider"
+      ],
+      "never_from_host": false,
+      "refuses": "refuses claude, a bad provider name, a provider the check does not grade usable and a repo with no slug (one REFUSED line, exit 0, nothing written); the grant lets read seats send this repo's prompts to the provider; re-runs setup-providers.sh check when it names a non-Claude provider, which sends one fixed prompt (no repo content) to each installed provider CLI",
+      "report": null,
+      "script": "scripts/setup-routing.sh"
+    },
+    {
+      "args": [
+        "apply",
+        "--grant-write",
+        "<write_grant>"
+      ],
+      "effect": "outward",
+      "manual_only": true,
+      "name": "routing.grant-write",
+      "needs_input": [
+        "write_grant"
+      ],
+      "never_from_host": false,
+      "refuses": "refuses a value not <write-seat>=<provider>, claude, a provider the check does not grade usable for write seats and a repo that refuses routed edits (one REFUSED line, exit 0, nothing written); the write grant lets that write seat send the files it reads to the provider and apply its edits here; re-runs setup-providers.sh check when it names a non-Claude provider, which sends one fixed prompt (no repo content) to each installed provider CLI",
+      "report": null,
+      "script": "scripts/setup-routing.sh"
+    },
+    {
+      "args": [
+        "revoke",
+        "--seat",
+        "<seat>"
+      ],
+      "effect": "local-write",
+      "manual_only": true,
+      "name": "routing.unset-seat",
+      "needs_input": [
+        "seat"
+      ],
+      "never_from_host": false,
+      "refuses": "refuses an unknown seat and an unparseable or symlinked repo config (one REFUSED or ABORTED line, exit 0, nothing written); a seat with no route is a no-op",
+      "report": null,
+      "script": "scripts/setup-routing.sh"
+    },
+    {
+      "args": [
+        "revoke",
+        "--grant",
+        "<provider>"
+      ],
+      "effect": "local-write",
+      "manual_only": true,
+      "name": "routing.revoke-grant",
+      "needs_input": [
+        "provider"
+      ],
+      "never_from_host": false,
+      "refuses": "refuses claude, a bad provider name and a repo with no slug (one REFUSED line, exit 0, nothing written); takes the provider out of this repo's grant and every write grant, so nothing of this repo is sent to it; calls no provider",
+      "report": null,
+      "script": "scripts/setup-routing.sh"
+    },
+    {
+      "args": [
+        "revoke",
+        "--grant-write",
+        "<write_grant>"
+      ],
+      "effect": "local-write",
+      "manual_only": true,
+      "name": "routing.revoke-write-grant",
+      "needs_input": [
+        "write_grant"
+      ],
+      "never_from_host": false,
+      "refuses": "refuses a value not <write-seat>=<provider>, an unknown write seat and a bad provider name (one REFUSED line, exit 0, nothing written); takes back that one write seat's grant only; calls no provider",
+      "report": null,
+      "script": "scripts/setup-routing.sh"
     }
   ],
   "agents": [
@@ -2211,6 +2330,18 @@
       "schema_version": 1,
       "scope": "checkout",
       "script": "scripts/automation-profile.sh"
+    },
+    {
+      "args": [
+        "status",
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "routing-status",
+      "schema_version": 1,
+      "scope": "checkout",
+      "script": "scripts/setup-routing.sh",
+      "typical_seconds": 3
     }
   ],
   "result_schemas": [
@@ -2293,6 +2424,10 @@
     {
       "name": "PRODUCT_CONTEXT",
       "schema_version": null
+    },
+    {
+      "name": "PR_SCORECARD",
+      "schema_version": 1
     },
     {
       "name": "RED_TEAM_RESULT",

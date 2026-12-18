@@ -1,0 +1,3 @@
+<!-- bump: minor -->
+A routed step records the provider CLI's own usage report
+`lens-run.sh` and `write-run.sh` add `usage` beside `cost`. It holds the token counts, the model and a labelled `vendor_reported_cost_usd` when the provider's table entry declares `PROVIDER_USAGE_SHAPE` and the answer carries it, and `"unknown"` otherwise. One parser, `scripts/adapters/providers/usage-lib.sh`, owns each shape. Grok declares `envelope_v1`, verified by one paid probe on 2026-12-18 (grok-4.7-build: 14,523 tokens for a one-word reply) and pinned as a fixture. `cost` stays `"unknown"`: tokens are the measured spend, and the vendor's dollar figure is never a limit. Other providers stay `"unknown"` until each one is probed. For Loomwright Studio's AI routing tab (Studio D143, D147).
