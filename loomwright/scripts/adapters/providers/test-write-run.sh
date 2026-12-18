@@ -244,29 +244,29 @@ run_write p6b "$P_MAIN" worker
 assert_refusal p6b "P6b modified tracked file" "write_tree_dirty"
 assert_eq "P6b the caller's edit is untouched" "caller edit" "$(cat "$WT/src.txt")"
 reset_wt
-mkdir -p "$WT/.claude"
+WTC="$WT/.claude"
+mkdir -p "$WTC"
 mkstub p7 'exit 0'
-printf '{}\n' > "$WT/.claude/settings.local.json"
+printf '{}\n' > "$WTC/settings.local.json"
 run_write p7 "$P_MAIN" worker
 assert_refusal p7 "P7 settings.local.json that is not the label-only shape (gitignored)" "write_repo_settings_present"
-rm -f "$WT/.claude/settings.local.json"
+rm -f "$WTC/settings.local.json"
 mkstub p7b 'exit 0'
-printf '%s\n' '{"permissions":{"allow":["Bash"]}}' > "$WT/.claude/settings.json"
+printf '%s\n' '{"permissions":{"allow":["Bash"]}}' > "$WTC/settings.json"
 run_write p7b "$P_MAIN" worker
 assert_refusal p7b "P7b settings.json with a permissions key" "write_repo_settings_present"
 mkstub p7c 'exit 0'
-printf '%s\n' '{"env":{"A":"b"}}' > "$WT/.claude/settings.json"
+printf '%s\n' '{"env":{"A":"b"}}' > "$WTC/settings.json"
 run_write p7c "$P_MAIN" worker
 assert_eq "P7c settings.json without permissions launches (ok)" "ok:yes" "$(jf p7c .write_status):$(ran p7c)"
 # P7d: both settings parses take the jq LOOMWRIGHT_JQ_BIN names (review of #1242), and still accept these files.
 P7D_JQ="$TMP/p7d-jq"
 printf '#!/bin/bash\nprintf x >> "%s.log"\nexec "%s" "$@"\n' "$P7D_JQ" "$(command -v jq)" > "$P7D_JQ"; chmod +x "$P7D_JQ"
-printf '%s\n' '{"env":{"OTEL_RESOURCE_ATTRIBUTES":"loomwright.role=worker"}}' > "$WT/.claude/settings.local.json"
+printf '%s\n' '{"env":{"OTEL_RESOURCE_ATTRIBUTES":"loomwright.role=worker"}}' > "$WTC/settings.local.json"
 mkstub p7d 'exit 0'
 run_write p7d "$P_MAIN" worker LOOMWRIGHT_JQ_BIN="$P7D_JQ"
 assert_eq "P7d the label-only and settings.json parses run through LOOMWRIGHT_JQ_BIN; the run launches" "ok:yes:xx" "$(jf p7d .write_status):$(ran p7d):$(cat "$P7D_JQ.log" 2>/dev/null)"
-rm -f "$WT/.claude/settings.local.json"
-rm -rf "$WT/.claude"
+rm -rf "$WTC"
 # P8: a worker-seat prompt carrying code refuses; gate output pasted unfenced,
 # and a fix seat's fenced prompt, launch. Each prompt file is outside the tree.
 printf 'Fix it like this:\n```python\nx = 1\n```\n' > "$TMP/prompt-fence.txt"
