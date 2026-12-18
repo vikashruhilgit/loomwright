@@ -679,4 +679,13 @@ else no "progress-append --unpath wrong:\n$(sed -n '/^## Progress/,$p' "$RF5")";
 bash "$H" progress-append "$RF5" "2026-12-18T00:00:02Z plain $B8CP/keep.md" >/dev/null 2>&1
 grep -qxF -- "- 2026-12-18T00:00:02Z plain $B8CP/keep.md" "$RF5" && ok "progress-append without --unpath writes the line verbatim" \
   || no "progress-append without --unpath rewrote the line"
+# a HOME that is (or resolves to) / never cuts the line: no `/` or `//` prefix is ever replaced (https:// kept)
+mkdir -p "$B8C/rootlink"; ln -s / "$B8C/rootlink/to-root"
+for b8h in / "$B8C/rootlink/to-root"; do
+  HOME="$b8h" bash "$H" progress-append "$RF5" "2026-12-18T00:00:03Z merge-watch: see https://github.com/o/r/pull/1 and /etc/x" --unpath >/dev/null 2>&1
+  if [ "$(tail -n 1 "$RF5")" = "- 2026-12-18T00:00:03Z merge-watch: see https://github.com/o/r/pull/1 and /etc/x" ]; then
+    ok "progress-append --unpath with HOME=$b8h: the line is untouched (no / or // prefix replaced)"
+  else no "progress-append --unpath with HOME=$b8h cut the line: $(tail -n 1 "$RF5")"; fi
+  sed -i.bak '$d' "$RF5" && rm -f "$RF5.bak"
+done
 rm -rf "$B8C"

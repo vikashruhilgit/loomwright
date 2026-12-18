@@ -1,7 +1,7 @@
 # --help usage (the `#:  ` lines): this family's segment of automate-helpers.sh --help, assembled
 # by the dispatcher's _ah_usage in _AH_HELP_SEGMENTS order; fixture: fixtures/automate-helpers-help/runfile.golden.
 #:  runfile-write    <runfile_path> < CONTENT          # §3 atomic temp+rename write, validated before rename: refuses (exit 1, file unchanged) empty / no title / no "## Status:" / no "## Queue" / dropped Progress prefix
-#:  progress-append  <runfile_path> <line>             # §3 append-only ## Progress (never rewrites prior lines); refuses a file with no "# Automate Run:" title; exit 3 + `current_not_set: <line>` on stderr (line still appended) when a `picked `/`ran /autonomous`/`owned drain started` line meets a null ## Current item, or `picked <X>` meets a different non-done item
+#:  progress-append  <runfile_path> <line> [--unpath]  # §3 append-only ## Progress (never rewrites prior lines); --unpath writes the new line with no absolute path of this machine (root-relative, else ~/… under HOME); refuses a file with no "# Automate Run:" title; exit 3 + `current_not_set: <line>` on stderr (line still appended) when a `picked `/`ran /autonomous`/`owned drain started` line meets a null ## Current item, or `picked <X>` meets a different non-done item
 #:  queue-checkoff   <runfile_path> <item> [reason] [mark]  # §3/§5 flip - [ ] -> - [x] (optional "# <skipped|abandoned>: reason"; mark default skipped); refuses a file with no title
 #:  current-set      <runfile_path> [--item <path|null> --status <s|null>] [--pr <url|null>] [--branch <b|null>] [--pause-reason <r>]  # §3 the ONLY writer of ## Current's item/pause_reason lines: item form (both --item/--status; null only both-null) or run-level form (--pause-reason only); enum-validated; a changed --item resets an omitted pr/branch to null; refusal = exit 1, file byte-unchanged; identical values ⇒ `current-set: unchanged`
 #:  current-escalation <runfile_path> --cause <c> [--check <c> --run-id <id> --attempt <n> --sha <sha>]  # automate-followups/31: the ONLY writer of ## Current's `- escalation_cause: <cause> | check: … | run_id: … | attempt: … | sha: …` line (after `- pause_reason:`, else at the end of the block; replaced if present; `--cause null` removes it); cause enum check_pending|check_red_unrelated|check_red|findings|validation_unrun|push_failed|other|null; an omitted field is `null`; refusal (unknown cause, `|`/newline/control character, non-numeric run id/attempt, non-hex sha) = exit 1, file byte-unchanged; identical values ⇒ `current-escalation: unchanged`
@@ -129,11 +129,13 @@ _RUNFILE_UNPATH_AWK='
 # (meta-sync.d/scrub.sh `home_path`), and one refused line fails the lane's whole push. <root> is the run file's
 # checkout (`<root>/.supervisor/automate/`; none ⇒ only HOME is rewritten).
 _runfile_unpath() {
-  local d r1="" r2="" h1="" h2=""
+  local d r p r1="" r2="" h1="" h2=""
   d="$(cd "$(dirname "$1")" 2>/dev/null && pwd)" || d=""
-  case "$d" in */.supervisor/automate) r1="${d%/.supervisor/automate}/"; r2="$(cd "$r1" 2>/dev/null && pwd -P)/" ;; esac
-  [ "$r2" != "/" ] || r2=""
-  case "${HOME:-}" in ''|/) ;; *) h1="$HOME/"; h2="$(cd "$HOME" 2>/dev/null && pwd -P)/"; [ "$h2" != "/" ] || h2="" ;; esac
+  case "$d" in */.supervisor/automate) r="${d%/.supervisor/automate}" ;; *) r="" ;; esac
+  # each spelling only when it is a real directory below / — a root or HOME that is (or resolves to) / would make
+  # the prefix `/` or `//` and cut every path (or every `//`, as in https://) out of the line
+  case "$r" in ''|/) ;; *) r1="$r/"; p="$(cd "$r" 2>/dev/null && pwd -P)"; case "$p" in ''|/) ;; *) r2="$p/" ;; esac ;; esac
+  case "${HOME:-}" in ''|/) ;; *) h1="$HOME/"; p="$(cd "$HOME" 2>/dev/null && pwd -P)"; case "$p" in ''|/) ;; *) h2="$p/" ;; esac ;; esac
   UP_R1="$r1" UP_R2="$r2" UP_H1="$h1" UP_H2="$h2" awk "$_RUNFILE_UNPATH_AWK"
 }
 
