@@ -435,9 +435,13 @@ export function resolveBaseCommit(root, ref) {
   }
 }
 
-function readBase(root, ref) {
-  const unreadable = (why) => baseUnreadable(ref, why);
-  assertUsableRef(root, ref);
+// readBase(root, ref, name) reads `<ref>:selvedge.json`; `name` (default `ref`) is what its
+// base_config_unreadable messages show, so a caller reading a pinned commit sha names the ref the
+// person gave (the git read itself always uses `ref`).
+function readBase(root, ref, name = ref) {
+  const unreadable = (why) => baseUnreadable(name, why);
+  if (typeof ref !== 'string' || ref === '' || ref.startsWith('-')) throw unreadable('not a usable ref');
+  if (!root) throw unreadable('not inside a git work tree');
   try {
     // <ref>:<path> resolves the path from the tree root; --no-textconv keeps a .gitattributes driver
     // from rewriting the bytes.
@@ -449,22 +453,24 @@ function readBase(root, ref) {
     });
   } catch (err) {
     const msg = err && err.stderr ? String(err.stderr).trim().split('\n')[0] : (err && err.message) || '';
-    throw unreadable(msg);
+    // git's own line names the commit it was given ("… but not in '<sha>'"); show the ref name there too
+    throw unreadable(name === ref ? msg : msg.split(ref).join(name));
   }
 }
 
-// loadConfig({ cwd, base }) → { config, raw, root, source }.
+// loadConfig({ cwd, base, baseName }) → { config, raw, root, source }.
 // With `base`, the config is the committed `<base>:selvedge.json` (git show) and the working tree is
 // never read, so a PR branch cannot widen its own allowlist or change its hook command text. (A hook
 // that runs a repo script still runs the working tree's copy: the approval pins the command text
 // only.) Without it, the working-tree file at the repo root (or cwd outside git) is read and
-// `source` says so.
-export function loadConfig({ cwd = process.cwd(), base } = {}) {
+// `source` says so. `baseName` (default `base`) names `base` in a base_config_unreadable message:
+// `selvedge run` reads the commit it resolved its recorded ref to, and the message names the ref.
+export function loadConfig({ cwd = process.cwd(), base, baseName } = {}) {
   const root = repoRoot(cwd);
   let raw;
   let source;
   if (base !== undefined && base !== null) {
-    raw = readBase(root, base);
+    raw = readBase(root, base, baseName ?? base);
     source = `${base} (git show ${base}:${CONFIG_FILE})`;
   } else {
     const file = path.join(root || cwd, CONFIG_FILE);

@@ -349,6 +349,10 @@ check "AC8 run --replay --base pr-head on a folder recording main: exit 2 base_m
 RUN_CWD="$RB3" RUN_ENV="$STUB" sel cfgbase-replay-match run --replay "$F3" --base main
 check "AC8 run --replay --base main (the recorded ref): the replay runs as without the flag" \
   'rc === 2 && NEW !== "" && !err.includes("base_mismatch") && txt(E.STUB_PW_LOG) === "main-reset\nlaunch\n"'
+gitc "$RB3" rm -qf selvedge.json && gitc "$RB3" commit -q -m 'main drops selvedge.json'
+RUN_CWD="$RB3" RUN_ENV="$STUB" sel cfgbase-replay-nocfg run --replay "$F3"
+check "AC7 run --replay of a folder recording main once main holds no selvedge.json: exit 2 base_config_unreadable naming the recorded ref main (the git read uses its pinned commit, the message never shows a 40-hex sha), no new folder" \
+  'rc === 2 && NEW === "" && err.includes("base_config_unreadable") && err.includes("cannot read main:selvedge.json (") && !/base_config_unreadable[^\n]*[0-9a-f]{40}/.test(err) && txt(E.STUB_PW_LOG) === ""'
 
 F6="$(folder legacy "$R" "$(stub_spec 31)")"
 strip_config_base "$F6"

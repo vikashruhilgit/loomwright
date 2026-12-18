@@ -231,6 +231,10 @@ printf '{"schema_version":1,"origins":["http://localhost:3000"]}' > "$B/selvedge
 run "$B" env check --base nocfg
 { [ "$rc" -eq 2 ] && grep -qF 'base_config_unreadable' <<<"$err"; } \
   && ok "AC3 a ref with no selvedge.json exits 2 base_config_unreadable (no working-tree fallback)" || ko "AC3 missing at ref: rc=$rc out='$out' err='$err'"
+NOCFG_SHA="$(git -C "$B" rev-parse nocfg)"
+run "$B" env hook seed --base "$NOCFG_SHA" --base-name nocfg
+{ [ "$rc" -eq 2 ] && grep -qF 'base_config_unreadable' <<<"$err" && grep -qF 'cannot read nocfg:selvedge.json (' <<<"$err" && ! grep -qF "$NOCFG_SHA" <<<"$err"; } \
+  && ok "AC3 env hook --base <sha> --base-name nocfg at a commit with no selvedge.json: base_config_unreadable names the ref nocfg, never the sha" || ko "hook base-name unreadable: rc=$rc err='$err'"
 run "$B" env check --base --output=x
 { [ "$rc" -eq 2 ] && grep -qF 'base_config_unreadable' <<<"$err" && [ ! -e "$B/x:selvedge.json" ]; } \
   && ok "AC3 a ref that looks like an option is refused" || ko "AC3 option-like ref: rc=$rc err='$err'"

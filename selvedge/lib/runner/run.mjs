@@ -402,7 +402,7 @@ export async function runPlan(runDir, { env = process.env, started = Date.now(),
     source = configSourceOf(runDir, freeze, base);
     // selvedge.json from that source, in the repo that holds the run folder; the same root holds
     // runs.jsonl. A recorded ref that cannot be read is base_config_unreadable, nothing claimed.
-    ({ config, root } = loadConfig({ cwd: runDir, base: source.commit }));
+    ({ config, root } = loadConfig({ cwd: runDir, base: source.commit, baseName: source.base }));
     validateSignedInCheck(config); // a CSS / XPath sign-in locator: config_schema_violation, nothing claimed
   }
   const claim = claimRun(runDir);
@@ -590,7 +590,7 @@ export async function replayRun(frozenDir, { env = process.env, started = Date.n
   // the frozen folder's config source and the --base assertion, resolved and loaded once (the
   // replay's runPlan reuses both, so nothing is printed twice)
   const source = configSourceOf(frozenDir, freeze, base);
-  const { config, root } = loadConfig({ cwd: frozenDir, base: source.commit });
+  const { config, root } = loadConfig({ cwd: frozenDir, base: source.commit, baseName: source.base });
   validateSignedInCheck(config); // before the new folder is created
 
   const { runDir } = initRun({ root, criteriaFile });

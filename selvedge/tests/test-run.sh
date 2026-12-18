@@ -630,6 +630,9 @@ for c in "gone|$FG|base_config_unreadable" "nocfg|$FN|base_config_unreadable" "b
   check "AC7 the recorded base $b can no longer be read: exit 2 $WANT; no evidence.jsonl, no verdict.json, no run.claim, no hook ran, nothing launched, no run line" \
     'rc === 2 && err.includes(E.WANT) && !has("evidence.jsonl") && !has("verdict.json") && !has("run.claim") && txt(E.STUB_PW_LOG) === "" && jl(E.RCU + "/.selvedge/runs.jsonl").filter((l) => l.event === "run").length === 0'
 done
+RUN_CWD="$RCU" run cfg-nocfg-msg "$FN" "$STUB"
+check "AC7 the nocfg message names the recorded ref (cannot read nocfg:selvedge.json), never the 40-hex commit the run pinned and read" \
+  'rc === 2 && err.includes("base_config_unreadable") && err.includes("cannot read nocfg:selvedge.json (") && !/base_config_unreadable[^\n]*[0-9a-f]{40}/.test(err)'
 
 echo "-- config_base: --base on run is an assertion (stub browser)"
 approve_hooks "$RCB" main

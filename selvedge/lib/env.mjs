@@ -341,8 +341,10 @@ function cmdHook(args) {
   if (flags['base-name'] !== undefined && flags.base === undefined) throw new UsageError('--base-name names the ref a --base commit was resolved from; it needs --base');
   // the ref a person approves and reruns with: the name `selvedge run` resolved --base from, else --base
   const baseName = flags['base-name'] !== undefined ? flags['base-name'] : flags.base;
-  const { config, root, source } = loadConfig({ base: flags.base });
-  err(`config source: ${flags['base-name'] !== undefined ? `${baseName} at ` : ''}${source}`);
+  const { config, root, source } = loadConfig({ base: flags.base, baseName });
+  // the commit read is shown, but always after the ref name a person recognises
+  const shownSource = `${flags['base-name'] !== undefined ? `${baseName} at ` : ''}${source}`;
+  err(`config source: ${shownSource}`);
   const remote = config.origins.filter((o) => !isLocalOrigin(o));
   if (remote.length) {
     return blocked(REASONS.env_hooks_remote_origin, `hooks never run while an origin is remote (${remote.join(', ')})`);
@@ -353,7 +355,7 @@ function cmdHook(args) {
   }
   // read_only: a seed or reset hook changes the app's data, so it never runs (approved or not)
   if (config.read_only === true && (name === 'seed' || name === 'reset')) {
-    return blocked(REASONS.env_hooks_read_only, `selvedge.json (${source}) has "read_only": true, so the ${name} hook never runs; auth_setup is unaffected`);
+    return blocked(REASONS.env_hooks_read_only, `selvedge.json (${shownSource}) has "read_only": true, so the ${name} hook never runs; auth_setup is unaffected`);
   }
   const state = approvalState({ root, hooks: config.hooks });
   if (state.state !== 'approved') {
