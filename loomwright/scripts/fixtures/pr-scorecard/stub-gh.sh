@@ -9,6 +9,8 @@
 #                   (two arrays) when it holds more than one comment, as gh does for a long list
 #   fail.<op>       when present, that call fails (exit 1, a gh-like stderr line):
 #                   view | user | list | create | edit
+#   comments.raw    when present, the comment-list call prints this file as is and exits 0 (a gh
+#                   that succeeds with a list that does not parse)
 #
 # Refused calls (the scorecard never merges, never edits the PR, never deletes): any `pr merge`,
 # any `pr edit`, any `api` call whose path holds `/pulls`, and any DELETE method. Each is appended
@@ -55,6 +57,7 @@ case "$method $path" in
     ;;
   "GET repos/"*/issues/*/comments)
     fail_if list
+    if [ -f "$S/comments.raw" ]; then cat "$S/comments.raw"; exit 0; fi
     [ -f "$S/comments.json" ] || echo '[]' > "$S/comments.json"
     if [ "$paginate" -eq 1 ] && [ "$(jq 'length' "$S/comments.json")" -gt 1 ]; then
       jq -c '.[0:1]' "$S/comments.json"; jq -c '.[1:]' "$S/comments.json"

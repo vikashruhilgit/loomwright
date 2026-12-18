@@ -339,8 +339,15 @@ CARD="$(printf '%s' "$BLOCK" | "$JQ" -r \
   --arg marker "$MARKER" --arg label "$HEADER_LABEL" --arg slots "$HEADER_SLOT_ORDER" --arg rows "$ROW_ORDER" '
   # Markdown/HTML-inert text: no tag, comment-close, link, image, code span, table cell break,
   # mention, emphasis, strikethrough or line break can be formed from a recorded value.
-  def md: tostring | gsub("[\r\n\t]+"; " ") | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")
-    | gsub("\\["; "&#91;") | gsub("\\]"; "&#93;") | gsub("`"; "&#96;") | gsub("\\|"; "&#124;") | gsub("@"; "&#64;")
+  # An entity alone does not stop an autolink: the renderer decodes it back into text before its
+  # autolink, reference and mention passes run. So a zero-width space (&#8203;) is put inside each
+  # trigger — after `#` before a digit (an issue reference), between `www` and `.` (a bare domain),
+  # between `:` and `//` (a scheme URL) and after `@` (a mention or an email). The `#` break runs
+  # before any entity is written, so it never splits an entity this filter wrote.
+  def md: tostring | gsub("[\r\n\t]+"; " ") | gsub("&"; "&amp;")
+    | gsub("#(?<d>[0-9])"; "#&#8203;\(.d)") | gsub("(?<w>[Ww]{3})\\."; "\(.w)&#8203;.") | gsub("://"; ":&#8203;//")
+    | gsub("<"; "&lt;") | gsub(">"; "&gt;")
+    | gsub("\\["; "&#91;") | gsub("\\]"; "&#93;") | gsub("`"; "&#96;") | gsub("\\|"; "&#124;") | gsub("@"; "&#64;&#8203;")
     | gsub("\\*"; "&#42;") | gsub("~"; "&#126;");
   def part($p): if $p.status == "available" then ($p.value | tostring) else $p.status end;
   . as $B

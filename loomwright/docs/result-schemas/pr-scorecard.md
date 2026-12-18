@@ -32,7 +32,7 @@ bash "<plugin root>/scripts/pr-scorecard.sh" post  <pr_url> [--root <dir>]
 3. A blank line, then a Markdown table `| Signal | Status | Value |`, one row per signal in the order merge gate, risk class, rubric, `/verify`, review rounds, tokens. Rows are never collapsed.
 4. A blank line, then the machine block (placement below).
 
-Every recorded value rendered into the header or a row is made Markdown/HTML-inert: line breaks become a space, and `&`, `<`, `>`, `[`, `]`, backtick, `|`, `@`, `*` and `~` become HTML entities. So a recorded value never forms a tag, a comment close, a link, an image, a code span, a table cell break, a mention, emphasis or a second line. The values are shown, not interpreted.
+Every recorded value rendered into the header or a row is made Markdown/HTML-inert: line breaks become a space, and `&`, `<`, `>`, `[`, `]`, backtick, `|`, `@`, `*` and `~` become HTML entities. An entity alone does not stop an autolink (the renderer decodes it back to text before linking), so a zero-width space (`&#8203;`) is also put inside each autolink trigger: after `#` before a digit (an issue reference), between `www` and `.` (a bare domain), between `:` and `//` (a scheme URL) and after `@` (a mention or an email address). So a recorded value never forms a tag, a comment close, a link, an autolink, an issue reference, an image, a code span, a table cell break, a mention, emphasis or a second line. The values are shown, not interpreted. Other GitHub auto-references a renderer may add on its own (a commit SHA of this repository, for example) are not neutralised.
 
 ### Machine block placement
 

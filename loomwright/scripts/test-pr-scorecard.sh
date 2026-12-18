@@ -52,6 +52,12 @@
 #   AC21 pr_scorecard_post false ⇒ no write, "posting is off"; malformed config ⇒ no write, named
 #   Edge statuses (no AC of their own): malformed rubric_score, an unrecognised gate outcome and a
 #        non-integer heal_iterations read their `unavailable (…)` status; a non-PR URL is bad_pr_url
+#   Gate writer shapes: every shape in the builder's gate-line matcher, and the three full lines,
+#        are still written by automate-next-step.sh (a reworded park line fails here, not silently)
+#   Unread branches: a --root that is not a directory, a dangling run-root link, an unreadable or
+#        directory config, a comment list gh returns but that does not parse, a tied run with no
+#        joined session, a corrupt drain ledger and unreadable classifier output each read their
+#        named refusal or status
 #   AC22 mutation copies — each must make at least one targeted case fail
 # AC18 (the card dropped by the classifier's marker filter) lives in test-classify-bot-review.sh.
 
@@ -85,6 +91,9 @@ MARKER='<!-- loomwright:pr-scorecard -->'
 LABEL='Loomwright PR scorecard — internal, advisory, not a merge decision'
 VERIFY='unavailable (no PR-attributable verify source)'
 HOSTILE_PATH='src/auth/a`b-->c](d)![e](f).txt'
+# Autolink triggers in changed paths: a bare www. domain, an issue reference and a mention.
+HOSTILE_WWW='www.evil.example/auth-login.txt'
+HOSTILE_REF='src/auth/@octocat #1 x.txt'
 EXPECTED_HEAD7='627ccd7'
 GHBIN="$TMP/bin/gh"
 mkdir -p "$TMP/bin"; cp "$FIX/stub-gh.sh" "$GHBIN"; chmod +x "$GHBIN"
@@ -105,8 +114,9 @@ TPL="$TMP/tpl"; mkdir -p "$TPL"
   && git add src && git commit -q -m high \
   && git checkout -q -b feat/docs main && mkdir -p docs && printf 'notes\n' > docs/notes.txt \
   && git add docs && git commit -q -m low \
-  && git checkout -q -b feat/hostile main && mkdir -p src/auth && printf 'x\n' > "$HOSTILE_PATH" \
-  && git add src && git commit -q -m hostile \
+  && git checkout -q -b feat/hostile main && mkdir -p src/auth www.evil.example && printf 'x\n' > "$HOSTILE_PATH" \
+  && printf 'x\n' > "$HOSTILE_WWW" && printf 'x\n' > "$HOSTILE_REF" \
+  && git add src www.evil.example && git commit -q -m hostile \
   && git checkout -q main
 ) >/dev/null 2>&1 || { echo "test-pr-scorecard: could not build the fixture git repo"; echo "RESULT: 0 passed, 1 failed"; exit 1; }
 HIGH="$(git -C "$TPL" rev-parse feat/widgets)"
@@ -249,13 +259,15 @@ case_ac2_risk() {
 }
 
 case_ac3_gate() {
-  local sc="$1" want
+  local sc="$1" want want_row
   newroot gate; run_sc "$sc" build
   want="2026-12-01T10:05:00Z parked awaiting_merge $URL — gate-eval PARK: rubric_unsatisfied"
+  # The row shows the same line with its URL made a non-link (a zero-width space after the scheme).
+  want_row="2026-12-01T10:05:00Z parked awaiting_merge https:&#8203;//${URL#https://} — gate-eval PARK: rubric_unsatisfied"
   [ "$(bj '.signals.merge_gate.line')" = "$want" ] || why "line: $(bj '.signals.merge_gate.line')" || return 1
   [ "$(bj '.signals.merge_gate | [.status, .outcome, .reason_code, .head_mark] | join("|")')" = "available|PARK|rubric_unsatisfied|head unpinned" ] \
     || why "gate: $(bj '.signals.merge_gate | tojson')" || return 1
-  row 'Merge gate' | grep -qF "$want · head unpinned" || why "row: $(row 'Merge gate')" || return 1
+  row 'Merge gate' | grep -qF "$want_row · head unpinned" || why "row: $(row 'Merge gate')" || return 1
   [ "$(slot 2)" = "gate PARK: rubric_unsatisfied (head unpinned)" ] || why "slot: $(slot 2)" || return 1
   { row 'Merge gate'; slot 2; bj '.signals.merge_gate | tojson'; } | grep -qi current && { why "gate marked current"; return 1; }
   return 0
@@ -510,12 +522,13 @@ case_ac15_author() {
 }
 
 case_ac16_hostile() {
-  local sc="$1" rest
+  local sc="$1" rest vis
   newroot hostile; set_head "$HOSTILE" feat/hostile
-  # The gate line: a reason with -->, ](, ![, a backtick, a tag and a carriage return, then a raw
+  # The gate line: a reason with -->, ](, ![, a backtick, a tag, autolink triggers (a bare www.
+  # domain, a scheme URL, an issue reference, a mention, an email) and a carriage return, then a raw
   # newline whose continuation is not a Progress line.
   printf '%s\r%s\n%s\n' \
-    "- 2026-12-01T12:00:00Z parked awaiting_merge $URL — gate-eval PARK: rubric_unsatisfied (x --> y](z) ![i](j) \`k\` <b>b</b>" \
+    "- 2026-12-01T12:00:00Z parked awaiting_merge $URL — gate-eval PARK: rubric_unsatisfied (x --> y](z) ![i](j) \`k\` <b>b</b> www.evil.example http://evil.example #12 @octocat a@evil.example)" \
     " tail after a carriage return -->" "injected continuation ![x](y) -->" >> "$ROOT/.supervisor/automate/automate-fixture.md"
   run_sc "$sc" build
   [ "$RC" -eq 0 ] || why "rc=$RC err=$ERR" || return 1
@@ -527,7 +540,16 @@ case_ac16_hostile() {
   [ "$(bj '.signals.merge_gate.reason_code')" = rubric_unsatisfied ] || why "reason code: $(bj '.signals.merge_gate.reason_code')" || return 1
   bj '.signals.merge_gate.line' | grep -qF -- '--> y](z) ![i](j)' || why "gate line lost its text: $(bj '.signals.merge_gate.line')" || return 1
   bj '.signals.risk_class.reasons[]' | grep -qF -- "$HOSTILE_PATH" || why "reasons lost the path: $(bj '.signals.risk_class.reasons')" || return 1
+  bj '.signals.risk_class.reasons[]' | grep -qF -- "$HOSTILE_WWW" && bj '.signals.risk_class.reasons[]' | grep -qF -- "$HOSTILE_REF" \
+    || why "precondition: the classifier names the www. and #N paths: $(bj '.signals.risk_class.reasons')" || return 1
   rest="$(sed -n '2,$p' "$TMP/out")"
+  # Rendered Markdown outside the machine block (a fenced code block forms no autolink): no bare
+  # www. domain, scheme URL, issue reference, mention or email is left whole.
+  vis="$(printf '%s\n' "$rest" | awk 'p { p = 0; next } $0 == "```json" { p = 1; next } { print }')"
+  printf '%s' "$vis" | grep -qF 'www&#8203;.evil.example' && printf '%s' "$vis" | grep -qF '#&#8203;1 x.txt' \
+    || why "the www. path or the #N path was not broken in the risk row: $(row 'Risk class' | head -c 300)" || return 1
+  printf '%s' "$vis" | grep -qiE 'www\.|://|(^|[^&])#[0-9]|@' \
+    && { why "an autolink trigger left whole: $(printf '%s' "$vis" | grep -oiE '.{0,30}(www\.|://|(^|[^&])#[0-9]|@).{0,30}' | head -n 1)"; return 1; }
   printf '%s' "$rest" | grep -qF -- '-->' && { why "a comment close: $(printf '%s' "$rest" | grep -F -- '-->' | head -n 1 | head -c 200)"; return 1; }
   printf '%s' "$rest" | grep -qF -- '](' && { why "a link: $(printf '%s' "$rest" | grep -F -- '](' | head -n 1 | head -c 200)"; return 1; }
   printf '%s' "$rest" | grep -qF -- '![' && { why "an image"; return 1; }
@@ -627,6 +649,92 @@ case_edge_statuses() {
     || why "bad url: rc=$RC err=$ERR" || return 1
 }
 
+# The gate-line matcher copies line shapes another script writes; each must still be written there.
+case_gate_writer_shapes() {
+  local sc="$1" w="$HERE/automate-next-step.sh" s e shapes p lit n=0
+  [ -f "$w" ] || why "the gate-line writer $w is missing" || return 1
+  s="$(grep -n "^GATE_LINE_MATCHER_JQ='" "$sc" | head -n 1 | cut -d: -f1)"
+  e="$(awk -v s="${s:-0}" 'NR > s && /^];.$/ { print NR; exit }' "$sc")"
+  [ -n "$s" ] && [ -n "$e" ] || why "gate-line matcher literal not found" || return 1
+  shapes="$(awk -v s="$s" -v e="$e" 'NR > s && NR < e' "$sc" | sed -n 's/^ *{p: "\(.*\)", tail: [a-z]*},\{0,1\}$/\1/p')"
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    n=$((n + 1))
+    lit="$(printf '%s' "$p" | sed 's/\\(\$u)/$PR/')"
+    grep -qF -- "$lit" "$w" || why "matcher shape '$p' is not written by automate-next-step.sh (looked for '$lit')" || return 1
+  done <<EOF_SHAPES
+$shapes
+EOF_SHAPES
+  [ "$n" -eq 3 ] || why "matcher shapes parsed: $n, want 3" || return 1
+  for lit in 'parked awaiting_merge $PR — gate-eval $gl' 'merged $PR through the merge gate (gate-eval MERGE)' 'merge-parked $PR — PARK: $reason ($detail)'; do
+    grep -qF -- "$lit" "$w" || why "automate-next-step.sh no longer writes '$lit'" || return 1
+  done
+}
+
+# refused <code> — no card, one stderr line naming <code>, exit 0, nothing written.
+refused() {
+  [ "$RC" -eq 0 ] && [ -z "$OUT" ] && [ "$(nerr)" -eq 1 ] && printf '%s' "$ERR" | grep -qE -- "$1" && [ "$(nwrites)" -eq 0 ] \
+    || why "want $1: rc=$RC out=$(printf '%s' "$OUT" | head -c 80) err=$ERR" || return 1
+}
+case_unread_branches() {
+  local sc="$1" d p r
+  # --root that is not a directory
+  newroot root-file; ROOT="$ROOT/README.txt"; run_sc "$sc" build
+  refused root_unreadable || return 1
+  [ ! -s "$STUB/calls.log" ] || why "root_unreadable called gh" || return 1
+  # a dangling run-root link (no --root: the builder resolves it)
+  newroot link-dangling; printf '%s\n' "$TMP/no-such-run-root" > "$ROOT/.git/loomwright-run-root"
+  ( cd "$ROOT" && bash "$HERE/run-root.sh" resolve >/dev/null 2>&1 ); [ $? -eq 3 ] || why "precondition: the link does not read as dangling" || return 1
+  ( cd "$ROOT" && env PRSC_STUB_DIR="$STUB" LOOMWRIGHT_GH_BIN="$GHBIN" bash "$sc" build "$URL" > "$TMP/out" 2> "$TMP/err" < /dev/null ); RC=$?
+  OUT="$(cat "$TMP/out")"; ERR="$(cat "$TMP/err")"
+  refused run_root_link_dangling || return 1
+  # config.json unreadable (mode 000; skipped when the runner reads it anyway) and a directory
+  newroot cfg-000; echo '{}' > "$ROOT/.supervisor/config.json"; chmod 000 "$ROOT/.supervisor/config.json"
+  if [ ! -r "$ROOT/.supervisor/config.json" ]; then run_sc "$sc" post; refused config_unreadable || return 1; fi
+  chmod 644 "$ROOT/.supervisor/config.json"
+  newroot cfg-dir; mkdir -p "$ROOT/.supervisor/config.json"; run_sc "$sc" post
+  refused 'config_(unreadable|malformed)' || return 1
+  # gh lists the comments (exit 0) but the list does not parse
+  for r in 'not json at all' '{"message":"Not Found"}'; do
+    newroot list-bad; printf '%s\n' "$r" > "$STUB/comments.raw"; run_sc "$sc" post
+    refused gh_comments_unreadable || return 1
+  done
+  # a tied run with no session_id line: no joined session, no review-round source
+  newroot no-session; reset_sup; runfile_tied; run_sc "$sc" build
+  [ "$RC" -eq 0 ] && [ -n "$HDR" ] || why "no-session: no card (err=$ERR)" || return 1
+  [ "$(bj '.joined_sessions | length')" = 0 ] || why "joined: $(bj '.joined_sessions')" || return 1
+  [ "$(bj '.signals.tokens.status')" = "unavailable (no joined session)" ] && [ "$(bj '.signals.tokens.total')" = null ] \
+    || why "tokens: $(bj '.signals.tokens | tojson')" || return 1
+  [ "$(bj '.signals.review_rounds.status')" = "unavailable (no review-round source)" ] || why "rounds: $(bj '.signals.review_rounds | tojson')" || return 1
+  r="$(row Tokens | cut -d'|' -f3-)"
+  printf '%s' "$r" | grep -q 'TOTAL' && { why "token row shows a total: $r"; return 1; }
+  has_zero "$r" && { why "token row reads 0: $r"; return 1; }
+  ac9_slots_clean || return 1
+  # a corrupt drain-rounds ledger
+  newroot drain-bad
+  _had_ng=0; shopt -q nullglob && _had_ng=1; shopt -s nullglob
+  set -- "$ROOT"/.supervisor/drain-rounds/*.json
+  [ "$_had_ng" -eq 1 ] || shopt -u nullglob
+  [ $# -gt 0 ] || why "precondition: the full fixture has no drain ledger" || return 1
+  for p in "$@"; do printf 'garbage{\n' > "$p"; done
+  run_sc "$sc" build
+  [ "$(bj '.signals.review_rounds.drain_rounds | [.status, (.value // "null")] | join("|")')" = "unavailable (unreadable drain ledger)|null" ] \
+    || why "drain: $(bj '.signals.review_rounds | tojson')" || return 1
+  [ "$(slot 6)" = "rounds phase 4.5 2, drain unavailable (unreadable drain ledger)" ] || why "rounds slot: $(slot 6)" || return 1
+  # classifier output that does not parse (a copy of the builder beside a classifier double)
+  d="$TMP/cls-bad-$NROOT"; mkdir -p "$d"
+  for p in "$HERE"/*; do
+    case "$(basename "$p")" in pr-scorecard.sh|classify-risk.sh) ;; *) ln -s "$p" "$d/$(basename "$p")" 2>/dev/null ;; esac
+  done
+  cp "$sc" "$d/pr-scorecard.sh"; printf '#!/usr/bin/env bash\necho "not json"\n' > "$d/classify-risk.sh"
+  newroot cls-bad; run_sc "$d/pr-scorecard.sh" build
+  [ "$(bj '.signals.risk_class | [.status, (.high_risk | tojson)] | join("|")')" = "unavailable (classifier output unreadable)|null" ] \
+    || why "risk: $(bj '.signals.risk_class | tojson') err=$ERR" || return 1
+  [ "$(slot 3)" = "risk unavailable (classifier output unreadable)" ] || why "risk slot: $(slot 3)" || return 1
+  row 'Risk class' | grep -qiE 'not high|\| high' && { why "risk row reads a class: $(row 'Risk class')"; return 1; }
+  return 0
+}
+
 echo "== PR scorecard cases (real builder) =="
 check "AC1 full fixture: six rows, rubric 4/5, iterations 2, drain 3, tokens summed over both joined sessions" case_ac1_full
 check "AC2 the risk row equals classify-risk.sh run directly on the same refs (high and not-high heads)" case_ac2_risk
@@ -648,6 +756,8 @@ check "AC17 no header carries an aggregate, a URL or an image, and each is one l
 check "AC19 gh missing, unauthenticated, or a failing read/create/edit: one stderr line, exit 0" case_ac19_gh_failsafe
 check "AC20 jq missing: one stderr line, no card, no gh call, exit 0" case_ac20_jq_missing
 check "AC21 pr_scorecard_post false or a malformed config writes nothing and says why" case_ac21_offswitch
+check "Gate writer shapes: every matcher shape and the three full gate lines are still written by automate-next-step.sh" case_gate_writer_shapes
+check "Unread branches: non-directory root, dangling run-root link, unreadable/directory config, unparseable comment list, no joined session, corrupt drain ledger, unreadable classifier output" case_unread_branches
 check "Edge statuses: a malformed rubric_score, an unrecognised gate outcome and a non-integer heal_iterations read unavailable; a non-PR URL is refused" case_edge_statuses
 
 # =============================================================================================
@@ -745,6 +855,14 @@ OLD='|| _pv="bad"'; NEW='|| _pv="absent"'
 caught malformed-posts "a malformed config falling through to posting" case_ac21_offswitch
 OLD='verify: {status: $verify},'; NEW='verify: {state: $verify},'
 caught key-renamed "one signal key renamed (status -> state)" case_ac5_block
+OLD='| gsub("#(?<d>[0-9])"; "#&#8203;\(.d)") | gsub("(?<w>[Ww]{3})\\."; "\(.w)&#8203;.") | gsub("://"; ":&#8203;//")'; NEW=''
+caught autolink-off "www., scheme URL and #N left whole in rendered values" case_ac16_hostile
+OLD='{p: "merge-parked \($u) — ", tail: true},'; NEW='{p: "merge_parked \($u) — ", tail: true},'
+caught shape-drift "a matcher shape the writer does not write" case_gate_writer_shapes
+OLD='else {status: "unavailable (unreadable drain ledger)", value: null} end'; NEW='else {status: "available", value: 0} end'
+caught drain-bad-zero "a corrupt drain ledger rendered as 0" case_unread_branches
+OLD='{status: "unavailable (no joined session)", total: null,'; NEW='{status: "available", total: 0,'
+caught no-session-zero "no joined session rendered as an available 0" case_unread_branches
 
 echo
 echo "RESULT: $pass passed, $fail failed"
