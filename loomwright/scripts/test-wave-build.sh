@@ -375,6 +375,14 @@ out="$(wb "$RFA" --wave-branch wave/create-park)"; rc=$?
 check "W4n no retry marker ⇒ the old refusal unchanged" \
   "$rc:$(printf '%s\n' "$out" | grep -c '^wave-build: refused — wave/create-park already exists on origin with no open PR — open one by hand' | tr -d ' ')" "1:1"
 drop_local "$KWP" wave/create-park
+# LOOMWRIGHT_WAVE_PR_ATTEMPTS=1: the first failure is the last try, so its STOP says the next pass parks (never "retries")
+out="$(STUB_CREATE_FAIL=1 LOOMWRIGHT_WAVE_PR_ATTEMPTS=1 wb "$RFA" --wave-branch wave/create-one)"; rc=$?; KW1="$(kept_wt "$out")"
+check "W4q a bound of 1 ⇒ the first failure's STOP says the next wave-build parks it" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c 'IS pushed; attempt 1 of 1, the last: the next wave-build parks it; open the PR by hand: gh pr create --base main --head wave/create-one; worktree kept at ' | tr -d ' ')" "2:1"
+NC1="$(ncreate)"; out="$(LOOMWRIGHT_WAVE_PR_ATTEMPTS=1 wb "$RFA" --wave-branch wave/create-one)"; rc=$?
+check "W4q2 … and the next pass parks it, with no gh pr create" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c '^wave-build: refused — the PR step for wave/create-one failed 1 time(s)' | tr -d ' '):$(ncreate)" "1:1:$NC1"
+rm -f "$RTM" "$RTM.body"; drop_local "$KW1" wave/create-one
 # the two defensive branches: a retry marker that cannot be written ⇒ the old hand-open STOP, saying so, no marker left;
 # a marker that cannot be UPDATED mid-retry ⇒ a WARNING line and the STOP still names the attempt
 mkdir -p "$RTM.body"   # a directory where the body file goes: the first write fails

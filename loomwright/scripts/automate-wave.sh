@@ -995,6 +995,9 @@ Merging this PR with a merge commit also marks each lane PR above merged on GitH
     [ "$WO_N" = 0 ] || wo_r="(overlap: $WO_N file(s) changed by 2+ lanes of this wave — listed in the PR body; review them before merging)"
     if printf '%s' "$body" > "$rf_m.body" \
        && _wb_retry_write "$rf_m" "$wb" "$(git -C "$wt" rev-parse HEAD)" "$base" "$title" "$(_wb_heads)" 1 "$wt" "$rtpl" "$wo_r" "$rlast"; then
+      if [ "$(_wb_retry_max)" -le 1 ]; then   # the only try allowed was this one: say what the next pass does
+        _wb_stop @pr_create_failed "gh pr create failed: $rlast — $wb IS pushed; attempt 1 of 1, the last: the next wave-build parks it; open the PR by hand: gh pr create --base $base --head $wb; worktree kept at $wt"
+      fi
       _wb_stop @pr_create_failed "gh pr create failed: $rlast — $wb IS pushed; attempt 1 of $(_wb_retry_max): the next wave-build retries the PR step (or open the PR by hand: gh pr create --base $base --head $wb); worktree kept at $wt"
     fi
     rm -f "$rf_m.body"
