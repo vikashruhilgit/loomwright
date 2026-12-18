@@ -39,7 +39,7 @@
     "monitoring-observability": {"budget": 2092, "measured": 1901, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "mvp-scoping": {"budget": 1850, "measured": 1681, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "pattern-detector": {"budget": 853, "measured": 775, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
-    "plain-language": {"budget": 835, "measured": 759, "note": "new skill dir at measured + ~10% (the shared plain-language report rule; glossary.json is not counted)"},
+    "plain-language": {"budget": 927, "measured": 843, "note": "raised to measured + ~10% (the skill now names the check-plain-language.sh gate); new skill dir at measured + ~10% (the shared plain-language report rule; glossary.json is not counted)"},
     "pr-postmortem": {"budget": 7836, "measured": 7124, "note": "re-baselined to live measured + ~10% (approach-decisions/01: the approach_challenged flag H3, Step 3-5 fields and the trend-table row); earlier: automate-speed/18"},
     "preflight-sync": {"budget": 5790, "measured": 5263, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "product-discovery": {"budget": 2059, "measured": 1871, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
