@@ -548,9 +548,12 @@ for edit in change delete; do
   Fe="$(FREEZE_BASE=main folder "cfgbase-$edit" "$RCB" "$(stub_spec 62)")"
   node -e 'const fs = require("fs"); const f = process.argv[1] + "/freeze.json"; const z = JSON.parse(fs.readFileSync(f, "utf8")); if (process.argv[2] === "change") z.config_base = "pr-head"; else delete z.config_base; fs.writeFileSync(f, JSON.stringify(z, null, 2) + "\n");' "$Fe" "$edit"
   before="$(runlines "$RCB")"; export BEFORE="$before"
+  if [ "$edit" = change ]; then export WANT_SRC='"pr-head"'; else export WANT_SRC='nothing (no config_base key)'; fi
   RUN_CWD="$RCB" run "cfgbase-$edit" "$Fe" "$STUB"
   check "AC1 freeze.json config_base edited ($edit): exit 2 plan_modified naming config_base; no evidence, no verdict.json, no run.claim, no hook, no launch, no run line" \
     'rc === 2 && err.includes("plan_modified") && err.includes("config_base") && !has("evidence.jsonl") && !has("verdict.json") && !has("run.claim") && txt(E.STUB_PW_LOG) === "" && jl(E.RCB + "/.selvedge/runs.jsonl").filter((l) => l.event === "run").length === Number(E.BEFORE)'
+  check "AC1 the $edit message renders both sources verbatim: freeze.json's as $WANT_SRC, the freeze line's as \"main\"" \
+    'err.includes(`freeze.json records config_base ${E.WANT_SRC}, but the freeze line for run ${path.basename(E.DIR)} in `) && err.includes(` records "main": the freeze record was edited; nothing was run`)'
 done
 
 echo "-- config_base: a folder frozen before the key existed (stub browser)"
@@ -564,6 +567,8 @@ strip_config_base "$F6b" line-only
 run legacy-added "$F6b" "$STUB"
 check "AC1 config_base added to a legacy folder's freeze.json (its freeze line has none): exit 2 plan_modified, nothing written, no launch" \
   'rc === 2 && err.includes("plan_modified") && !has("evidence.jsonl") && !has("run.claim") && launches() === 0'
+check "AC1 that message renders freeze.json's null as \"null (the working tree)\" and the keyless line as \"nothing (no config_base key)\"" \
+  'err.includes("freeze.json records config_base null (the working tree), but the freeze line for run ") && err.includes(" records nothing (no config_base key): the freeze record was edited; nothing was run")'
 
 echo "-- config_base: a recorded base that can no longer be read (stub browser)"
 RCU="$TMP/repo-cfgbase-gone"; newrepo "$RCU"; git -C "$RCU" symbolic-ref HEAD refs/heads/main; export RCU
@@ -591,6 +596,8 @@ FCB8="$(FREEZE_BASE=main folder cfgbase-ac8 "$RCB" "$(stub_spec 68)")"
 RUN_ARGS="--base pr-head" RUN_CWD="$RCB" run cfgbase-mismatch "$FCB8" "$STUB"
 check "AC8 run --base pr-head on a folder recording main: exit 2 base_mismatch; nothing claimed or written, no hook, no launch" \
   'rc === 2 && err.includes("base_mismatch") && !has("evidence.jsonl") && !has("run.claim") && txt(E.STUB_PW_LOG) === ""'
+check "AC8 that message renders the recorded ref JSON-quoted: --base pr-head was given, but … was frozen against config_base \"main\"" \
+  'err.includes("--base pr-head was given, but ") && err.includes(` was frozen against config_base "main": the recorded source is the one read, so the run is refused; nothing was run`)'
 RUN_ARGS="--base main" RUN_CWD="$RCB" run cfgbase-match "$FCB8" "$STUB"
 check "AC8 run --base main on the same folder (the recorded ref): it runs normally, main's hook then one launch, PASS" \
   'rc === 0 && vc(0).verdict === "PASS" && txt(E.STUB_PW_LOG) === "main-reset\nlaunch\n" && !err.includes("base_mismatch")'
@@ -598,10 +605,14 @@ F8n="$(folder cfg-null-ac8 "$R" "$(stub_spec 69)")"
 RUN_ARGS="--base main" run cfg-null-mismatch "$F8n" "$STUB"
 check "AC8 run --base main on a folder frozen without --base (config_base null): exit 2 base_mismatch, nothing claimed or written" \
   'rc === 2 && err.includes("base_mismatch") && !has("evidence.jsonl") && !has("run.claim") && launches() === 0'
+check "AC8 that message renders the null source verbatim: frozen against config_base null (the working tree)" \
+  'err.includes("--base main was given, but ") && err.includes(" was frozen against config_base null (the working tree): the recorded source is the one read")'
 F8l="$(folder cfg-legacy-ac8 "$R" "$(stub_spec 70)")"; strip_config_base "$F8l"
 RUN_ARGS="--base main" run cfg-legacy-mismatch "$F8l" "$STUB"
 check "AC8 run --base main on a legacy folder (no config_base recorded): exit 2 base_mismatch, nothing written" \
   'rc === 2 && err.includes("base_mismatch") && !has("evidence.jsonl") && !has("run.claim") && launches() === 0'
+check "AC8 that message renders the missing key verbatim: frozen against config_base nothing (no config_base key)" \
+  'err.includes("--base main was given, but ") && err.includes(" was frozen against config_base nothing (no config_base key): the recorded source is the one read")'
 DIR="$TMP/none"; run help-base help
 check "AC8 selvedge run help documents --base" 'rc === 0 && out.includes("--base <ref>") && out.includes("base_mismatch")'
 

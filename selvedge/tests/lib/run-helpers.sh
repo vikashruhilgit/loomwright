@@ -27,8 +27,9 @@
 #                              would; the store holds one hooks hash per repo
 #   strip_config_base <run-dir> [line-only]
 #                              removes config_base from the folder's freeze line in its repo's
-#                              .selvedge/runs.jsonl and (unless line-only) from its freeze.json, as
-#                              a folder frozen before config_base was recorded has
+#                              .selvedge/runs.jsonl and (unless line-only) from its freeze.json, so
+#                              the folder looks like one frozen before config_base was recorded
+#                              (which has no such key)
 #   STUB_C, stub_spec <n>…     a spec of criteria the stub page passes (every read is
 #                              $STUB_PW_TEXT, "stub" by default); $SPEC_EXTRA is appended to the
 #                              spec object
