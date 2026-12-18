@@ -876,7 +876,9 @@ p_sandbox() {
 P_SB_DARWIN="$(p_sandbox sb-p-darwin Darwin osascript)"
 P_SB_LINUX="$(p_sandbox sb-p-linux Linux notify-send)"
 p_shown() { # the body the notifier was handed (osascript: inside `display notification "…"`; notify-send: its last arg)
-  if [ "$P_MK" = osascript ]; then sed -n 's/.*display notification "\(.*\)" with title .*/\1/p' "$MARKER/osascript.invoked" 2>/dev/null | head -n 1
+  # LC_ALL=C: the P6 mutant's body holds a split em-dash, and in a UTF-8 locale (CI's C.UTF-8) `.*` cannot match an
+  # invalid byte, so sed would print nothing and an empty body would read as "valid UTF-8"; extract bytes, not chars
+  if [ "$P_MK" = osascript ]; then env LC_ALL=C sed -n 's/.*display notification "\(.*\)" with title .*/\1/p' "$MARKER/osascript.invoked" 2>/dev/null | head -n 1
   else head -n 1 "$MARKER/notify-send.invoked" 2>/dev/null; fi
 }
 p_case() { # <label> <payload> <expected body prefix>
@@ -926,7 +928,9 @@ for P_OS in Darwin Linux; do
   else fail "P mutation control: reorder-gate mutant not built"; fi
   if [ -n "$P_MUT_CUT" ]; then
     SUT="$P_MUT_CUT"; run_sut "$P_SB" "$(park_payload automate_park "$P_ROUTE — $P_WHY194" "$P_WHY194")" "$P_ENV"; SUT="$P_SUT_REAL"
-    if printf '%s' "$(p_shown)" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then fail "P6 mutation control [$P_OS]: the byte cut stayed valid UTF-8"
+    P_MUT_SHOWN="$(p_shown)"
+    if [ -z "$P_MUT_SHOWN" ]; then fail "P6 mutation control [$P_OS]: no displayed body extracted (an empty body proves nothing)"
+    elif printf '%s' "$P_MUT_SHOWN" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then fail "P6 mutation control [$P_OS]: the byte cut stayed valid UTF-8"
     else pass "P6 mutation control [$P_OS]: the clip cut off ⇒ a split em-dash (P6 red)"; fi
   else fail "P6 mutation control: clip-cut mutant not built"; fi
 done

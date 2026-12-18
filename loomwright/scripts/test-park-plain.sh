@@ -160,8 +160,8 @@ CODES="$(harvest "$HERE")"
 NCODES="$(printf '%s\n' "$CODES" | grep -c .)"
 
 # ---- A ----
-if [ "$NCODES" -ge "$HARVEST_FLOOR" ] && printf '%s\n' "$CODES" | grep -qx ctx_carries_gate_owned_key \
-   && printf '%s\n' "$CODES" | grep -qx ready_stale_feedback; then
+if [ "$NCODES" -ge "$HARVEST_FLOOR" ] && grep -qx ctx_carries_gate_owned_key <<<"$CODES" \
+   && grep -qx ready_stale_feedback <<<"$CODES"; then
   ok "A0: the harvest found $NCODES park codes (floor $HARVEST_FLOOR), both arms included"
 else no "A0: the harvest found $NCODES codes (floor $HARVEST_FLOOR) or missed an arm's anchor"; fi
 LEG_MSG=""
