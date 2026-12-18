@@ -224,6 +224,12 @@ equals "M6 a 1> redirect is ignored"                            0 "$(cnt 'echo "
 equals "M6 digits glued to a word before > leave a stdout redirect" 0 "$(cnt 'echo "the drain is running" x2>/dev/null')"
 equals "M6 control: a leading 21> redirect does not move the output" 1 "$(cnt '21>/dev/null echo "the drain is running"')"
 equals "M6 control: a 21> after ; does not move the output" 1 "$(cnt 'true;21>/dev/null echo "the drain is running"')"
+equals "M6 control: a 2> right after a case pattern ) does not move the output" 1 \
+  "$(cnt 'case $x in a)2>/dev/null echo "the drain is running";; esac')"
+equals "M6 control: a 21> right after a case pattern ) does not move the output" 1 \
+  "$(cnt 'case $x in a)21>/dev/null echo "the drain is running";; esac')"
+equals "M6 digits glued to a \$( ) before > leave a stdout redirect" 0 "$(cnt 'echo "the drain is running" $(true)2>/dev/null')"
+equals "M6 digits glued to a quote before > leave a stdout redirect" 0 "$(cnt 'echo "the drain is running"2>/dev/null')"
 equals "M6 a redirect on an earlier command (|| { … }) does not hide the message" 1 \
   "$(cnt 'command -v jq >/dev/null 2>&1 || { echo "jq is needed before the drain can run"; exit 0; }')"
 equals "M6 a redirect on the if condition does not hide the then message" 1 \
