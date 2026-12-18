@@ -1,6 +1,7 @@
 # PR scorecard: a hand-run builder that posts one comment, edits it in place, and opens with a one-line internal header
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1235
 
 **As the** owner (Vikash) reviewing a PR that Loomwright opened,
 **I want** one hand-run command that gathers the signals Loomwright already records for that PR (merge-gate outcome, risk class, rubric score, `/verify` result, review rounds, token count) into one card, and posts it as ONE comment on the PR, opening with a one-line internal and advisory header and edited in place on every later call,
@@ -179,3 +180,9 @@ changelog.d/pr-scorecard-builder.md
 - **Name clashes checked.** No `pr-scorecard`, `PR_SCORECARD` or `loomwright:scorecard` exists on main. "Scorecard" alone means the feature scorecard (#785: `build-feature-scorecard.sh`, `/propose --from-scorecard`), so the marker becomes `loomwright:pr-scorecard` (PO default 1). `GATE_VERDICT` is the QA Strategist's schema, so the gate row is never called a gate verdict. `read-verify.sh` reads the `.agent/verify.json` environment contract, not verify runs; the builder reads the run dir and `summary.md`. The reviewer replay (#783) adds nothing this card reads, and the replay-score row stays out.
 - **Rows dropped:** mandate, credentials and connectors, replay score and plugin pin (archived extensions, not built). **Rows kept:** merge gate, risk class, rubric, `/verify`, review rounds (two numbers), tokens.
 - **Touches made strict:** `changelog.d/` became a named fragment file; the fixtures directory and `capabilities.json` were added.
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-18T07:37:12Z
+- **Brief:** .supervisor/jobs/done/2026-12-17-pr-scorecard-builder.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1235
