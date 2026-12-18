@@ -133,6 +133,19 @@ leg_hm_drain_ran() {
   hm_is_spawn || { LEG_MSG="control: a drain state at A ⇒ not the re-drain at B: '${NC_OUT:0:200}' ${NC_ERR:0:120}"; return 1; }
   return 0
 }
+# HM6: a drain state whose head_sha is not a 7-40 char hex sha names no head, so it never reads as "a drain already
+# ran at B": still due (the re-drain at B). Empty and non-hex values were already safe; a short hex value (B's own
+# first 1 or 6 chars) is what a bare prefix match misreads as "ran at B" — those legs fail without the hex check.
+leg_hm_bad_state_sha() {
+  local drv="$1" bad
+  for bad in "" "not-a-sha" "${HM_B:0:1}" "${HM_B:0:6}"; do
+    hm_setup escalated ff MERGEABLE || return 1
+    hm_seed_state "$bad"
+    hm_call "$drv" --start pick --session-id "$P_SID" --non-interactive
+    hm_is_spawn || { LEG_MSG="drain state head_sha '$bad' ⇒ not the re-drain at B: '${NC_OUT:0:200}' ${NC_ERR:0:120}"; return 1; }
+  done
+  return 0
+}
 # HM5: the route is due, but the step's own fast-forward cannot run — origin unreachable (the fetch fails), or an
 # untracked file in the checkout that B adds (the --ff-only merge refuses). Either ⇒ a non-zero exit naming it and
 # nothing written: still escalated check_pending, no head moved line, the checkout still at A; --resume retries
@@ -164,6 +177,9 @@ else no "HM3: $LEG_MSG"; fi
 LEG_MSG=""
 if leg_hm_drain_ran "$DRIVER"; then ok "HM4: the drain's own state records a decision at the forge head ⇒ not due (the open-PR park, checkout untouched); control: the state at the parked head ⇒ still due"
 else no "HM4: $LEG_MSG"; fi
+LEG_MSG=""
+if leg_hm_bad_state_sha "$DRIVER"; then ok "HM6: a drain state whose head_sha names no head (empty, non-hex, or a 1/6-char prefix of B) ⇒ still due (the re-drain at B)"
+else no "HM6: $LEG_MSG"; fi
 LEG_MSG=""
 if leg_hm_ff_fails "$DRIVER"; then ok "HM5: due, but the fetch fails or the fast-forward is refused ⇒ a non-zero exit naming it, nothing written (still escalated, no head moved line, checkout at A)"
 else no "HM5: $LEG_MSG"; fi
