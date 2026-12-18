@@ -1,6 +1,7 @@
 # When an /automate item stops, the owner is told why in plain words
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1234
 
 **As the** owner whose `/automate` item has stopped and is waiting for me,
 **I want** a plain sentence saying why it stopped and what I can do,
@@ -74,3 +75,9 @@ loomwright/scripts/test-automate-helpers.sh
 loomwright/docs/prompt-token-budgets.json
 loomwright/docs/ARCHITECTURE_CONTRACTS.md
 changelog.d/park-notices-say-why-in-plain-words.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-18T08:51:57Z
+- **Brief:** .supervisor/jobs/done/2026-12-17-park-notices-say-why-in-plain-words.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1234
