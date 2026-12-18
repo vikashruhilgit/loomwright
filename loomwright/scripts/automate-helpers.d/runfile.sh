@@ -27,15 +27,24 @@ _progress_block() {
 # $HOME once blocked a lane's meta-push and with it the lane's fleet close-out. Only the literal `$HOME/`
 # prefix and its physical (`pwd -P`) spelling are rewritten — every occurrence, as a plain string (awk
 # index(), never a regex) — and only inside ## Progress. Another user's `/Users/<n>/` stays byte-for-byte,
-# so the scrub still refuses it. An unset, relative or `/` HOME rewrites nothing. LOOMWRIGHT_TIDY_HOME
+# so the scrub still refuses it. An unset, relative or `/` HOME rewrites nothing, and so does a one-segment
+# HOME (`/home`, `/Users`): its prefix would rewrite EVERY user's `/home/<n>/` and defeat the scrub, so a
+# home needs two non-empty segments (`/home/x`), its physical spelling too. LOOMWRIGHT_TIDY_HOME
 # overrides $HOME (tests only). No reader parses a path back out of a Progress line; `~/…` is what an
 # owner pastes into a shell anyway.
 _progress_home_pair() {
   local h="${LOOMWRIGHT_TIDY_HOME:-${HOME:-}}" p
   h="${h%/}"
-  case "$h" in /?*) ;; *) return 1 ;; esac
+  _progress_home_two_seg "$h" || return 1
   p="$(cd "$h" 2>/dev/null && pwd -P)" || p="$h"
-  printf '%s\n%s\n' "$h" "${p%/}"
+  p="${p%/}"
+  _progress_home_two_seg "$p" || p="$h"
+  printf '%s\n%s\n' "$h" "$p"
+}
+# _progress_home_two_seg <path> — 0 when <path> is absolute with at least two non-empty segments
+# (repeated slashes squeezed first, so `//home` is one segment and a TMPDIR-style `/a//b` is two).
+_progress_home_two_seg() {
+  case "$(printf '%s' "$1" | tr -s /)" in /?*/?*) return 0 ;; *) return 1 ;; esac
 }
 _PROGRESS_HOME_AWK='
   function tidy(s,    h, i, o, k) {

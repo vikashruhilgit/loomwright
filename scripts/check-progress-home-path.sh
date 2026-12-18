@@ -55,9 +55,9 @@ rf="loomwright/scripts/automate-helpers.d/runfile.sh"
 body() { awk -v f="$1" '$0 ~ "^" f "\\(\\) *\\{" { s = 1; next } s && /^}/ { exit } s' "$rf" 2>/dev/null; }
 if [ ! -f "$rf" ]; then hit "wiring — $rf is missing"
 else
-  body _runfile_install | grep -qF '_runfile_tidy_progress_home "$staged"' \
+  grep -qF -- '_runfile_tidy_progress_home "$staged"' < <(body _runfile_install) \
     || hit "wiring — $rf: _runfile_install() no longer calls _runfile_tidy_progress_home \"\$staged\""
-  body progress_append | grep -qF '_runfile_install "$tmp" "$out" title progress-append' \
+  grep -qF -- '_runfile_install "$tmp" "$out" title progress-append' < <(body progress_append) \
     || hit "wiring — $rf: progress_append() no longer installs through _runfile_install"
 fi
 

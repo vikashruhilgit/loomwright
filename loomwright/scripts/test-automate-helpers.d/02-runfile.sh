@@ -195,8 +195,8 @@ out="$(LOOMWRIGHT_TIDY_HOME="$HB/link-home" bash "$H" progress-tidy-home "$HRF")
 printf 'not a run file %s/x\n' "$FHM" > "$HB/plain.md"
 LOOMWRIGHT_TIDY_HOME="$FHM" bash "$H" progress-tidy-home "$HB/plain.md" >/dev/null 2>&1; rc=$?
 [ "$rc" -eq 1 ] && grep -qF "$FHM/x" "$HB/plain.md" && ok "progress-tidy-home: a non-run file is refused, unchanged" || no "non-run file: rc=$rc"
-for bad in "" "/" "relative/home"; do
-  printf '# Automate Run: run-h\n## Progress\n- t0 /x/y\n' > "$HRF"; cp "$HRF" "$HB/before"
+for bad in "" "/" "relative/home" "/home" "/Users" "/home/"; do
+  printf '# Automate Run: run-h\n## Progress\n- t0 /x/y /home/other/x/ /Users/other/x/\n' > "$HRF"; cp "$HRF" "$HB/before"
   out="$(LOOMWRIGHT_TIDY_HOME="$bad" HOME="$bad" bash "$H" progress-tidy-home "$HRF")"
   [ "$out" = "progress-tidy-home: unchanged" ] && cmp -s "$HB/before" "$HRF" \
     && ok "progress-tidy-home: HOME='$bad' rewrites nothing" || no "HOME='$bad': '$out'\n$(cat "$HRF")"

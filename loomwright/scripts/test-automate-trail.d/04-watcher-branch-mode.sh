@@ -418,14 +418,14 @@ case "$out" in "trail-pr: meta-pushed $BMB"*) ok "(bm-d) the next push succeeds 
 # `~/` (progress-tidy-home) before it pushes: the push lands, nothing on the branch holds /Users/x/, and the
 # scrub is unchanged (another user's /Users/someone/ line still fails — (bm-d) above).
 new_fixture 194; bm_switch; set_pr "$PRURL" OPEN
-BMD2_LINE="- 2026-12-18T08:52:11Z merge-watch: closeout leftover for $PRURL: branch — skipped — local tip 4e17ef2c3dc3 != merged head 629119bf07d8 (feature/x kept) [safe] would run: git branch -D feature/x; marker written — /Users/x/studio-work/loomwright-lanes/$RUN_ID/L1/.supervisor/automate/$RUN_ID.closeout-leftover"
+BMD2_LINE="- 2026-12-18T08:52:11Z merge-watch: closeout leftover for $PRURL: branch — skipped — local tip 4e17ef2c3dc3 != merged head 629119bf07d8 (feature/x kept) [safe] would run: git branch -D feature/x; marker written — /Users/x/studio-work/lw-lanes/$RUN_ID/L1/.supervisor/automate/$RUN_ID.closeout-leftover"
 printf '%s\n' "$BMD2_LINE" >> "$P/$RF_REL0"
 [ "$(awk '/^## /{ s = ($0 == "## Progress") } s' "$P/$RF_REL0" | grep -cF '/Users/x/studio-work/' | tr -d ' ')" = 1 ] \
   && ok "(bm-d2) precondition: the /Users/x/ line sits under ## Progress" || no "(bm-d2) precondition: line not under ## Progress"
 out="$(cd "$P" && LOOMWRIGHT_TIDY_HOME=/Users/x/ bash "$H" trail-pr "$RF_REL0" --reason done)"; rc=$?
 [ "$rc" -eq 0 ] && case "$out" in "trail-pr: meta-pushed $BMB"*) true ;; *) false ;; esac \
   && ok "(bm-d2) the Loomwright-written home-path line no longer blocks the push ('$out')" || no "(bm-d2) trail-pr: '$out' rc=$rc"
-grep -qF -- "marker written — ~/studio-work/loomwright-lanes/$RUN_ID/L1/" "$P/$RF_REL0" && ! grep -qF '/Users/x/' "$P/$RF_REL0" \
+grep -qF -- "marker written — ~/studio-work/lw-lanes/$RUN_ID/L1/" "$P/$RF_REL0" && ! grep -qF '/Users/x/' "$P/$RF_REL0" \
   && ok "(bm-d2) the local line now reads ~/…, every other byte of it kept" || no "(bm-d2) local line: $(grep -F 'closeout leftover for' "$P/$RF_REL0")"
 ! grep -qF '/Users/x/' < <(bm_show "$RF_REL0") && grep -qF 'marker written — ~/studio-work/' < <(bm_show "$RF_REL0") \
   && ok "(bm-d2) the branch copy carries ~/…, no /Users/x/" || no "(bm-d2) branch copy: $(bm_show "$RF_REL0" | grep -F 'closeout leftover for')"
