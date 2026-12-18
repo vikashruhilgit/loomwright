@@ -835,12 +835,14 @@ backlog_stamp() {
       *) printf 'backlog-stamp: stamped %s — %s\n' "$rel" "$mode" ;;
     esac
     # branch mode: publish exactly this file, so this checkout never holds a stamp the branch lacks.
-    # meta-publish never undoes the write; a failed publish names its retry command.
+    # meta-publish never undoes the write; a failed publish names its retry command, whose --paths-from list
+    # is this one: it is kept (under .supervisor/, never synced) unless the verdict is pushed or no_changes.
     if [ -n "$_BL_META_BRANCH" ]; then
-      tmp="$(mktemp "${TMPDIR:-/tmp}/backlog-stamp-paths.XXXXXX")" || { echo "backlog-stamp: meta-publish: FAILED — cannot create a temp file; publish $rel with meta-publish"; return 0; }
+      tmp="$(mktemp "$root/.supervisor/backlog-stamp-publish.XXXXXX")" || { echo "backlog-stamp: meta-publish: FAILED — cannot create the path list; publish $rel with meta-publish"; return 0; }
       printf '%s\n' "$rel" > "$tmp"
-      meta_publish --paths-from "$tmp" --root "$root" | sed 's/^/backlog-stamp: /'
-      rm -f "$tmp"
+      a="$(meta_publish --paths-from "$tmp" --root "$root")"
+      printf '%s\n' "$a" | sed 's/^/backlog-stamp: /'
+      case "$a" in "meta-publish: pushed "*|"meta-publish: no_changes "*) rm -f "$tmp" ;; esac
     fi
     return 0
   fi

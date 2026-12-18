@@ -408,10 +408,10 @@ b19_leg_b() {  # <helpers> — meta still pending: the stamp publishes; prints t
   b19_world "$w"
   out="$(cd "$w/work" && b19_env bash "$1" backlog-stamp rq/01-item done --pr https://github.com/owner/repo/pull/120 --root "$w/work" --confirm 2>/dev/null | grep -c '^backlog-stamp: meta-publish: pushed loomwright-meta ')"
   e="$(cd "$w/work" && b19_env bash "$H" meta-entry --root "$w/work" 2>/dev/null)"
-  printf '%s|%s|%s' "$out" "$(b19_meta_file "$w" | grep -c '^## Status: done')" "$e"
+  printf '%s|%s|%s|%s' "$out" "$(b19_meta_file "$w" | grep -c '^## Status: done')" "$e" "$(ls "$w/work/.supervisor" | grep -c '^backlog-stamp-publish\.')"
 }
-bl_is "BL19 branch mode, meta pending: the stamp publishes the item to loomwright-meta and the next meta-entry pulls clean" \
-  "$(b19_leg_b "$H")" "1|1|meta-entry: pulled loomwright-meta"
+bl_is "BL19 branch mode, meta pending: the stamp publishes the item to loomwright-meta, keeps no path list, and the next meta-entry pulls clean" \
+  "$(b19_leg_b "$H")" "1|1|meta-entry: pulled loomwright-meta|0"
 b19_leg_refuse() {  # <helpers> <unknown|unreachable> — prints rc, the refusal line count, unchanged-or-written
   local w="$B19/r-$RANDOM" rc=0 out f before
   b19_world "$w"; f="$w/work/.supervisor/requirements/rq/01-item.md"; before="$(cksum < "$f")"
@@ -443,5 +443,17 @@ b19_leg_lane() {  # <helpers> — prints rc, the meta-sync calls, the done-count
 }
 bl_is "BL19 an /automate lane checkout ⇒ stamped locally, no meta-sync pull or publish" "$(b19_leg_lane "$H")" "0||1|0"
 bl_mut_check "pin BL19: the lane skip in _bl_meta_pull deleted" '  if bash "$here/automate-lanes.sh" lane-info --root "$root" >/dev/null 2>&1; then return 0; fi' __DELETE__ b19_leg_lane "0||1|0"
+# a failed publish: the printed retry command must still run as printed (its --paths-from list kept) and land the stamp
+printf '#!/usr/bin/env bash\n[ "$1" = push ] && { echo "meta_sync: push_failed (stub)" >&2; exit 1; }\nexec bash %s "$@"\n' "$HERE/meta-sync.sh" > "$B19/push-fails.sh"
+b19_leg_retry() {  # <helpers> — prints the FAILED line count, the retry's exit, the branch's done-count after it
+  local w="$B19/p-$RANDOM" out cmd rc=0
+  b19_world "$w"
+  out="$(cd "$w/work" && LOOMWRIGHT_META_SYNC_BIN="$B19/push-fails.sh" b19_env bash "$1" backlog-stamp rq/01-item done --pr https://github.com/owner/repo/pull/123 --root "$w/work" --confirm 2>&1)"
+  cmd="$(printf '%s\n' "$out" | sed -n 's/^backlog-stamp: meta-publish: FAILED — .*; retry: \(bash .*\)$/\1/p' | sed "s#$B19/push-fails.sh#$HERE/meta-sync.sh#")"
+  (cd "$w/work" && b19_env bash -c "$cmd") >/dev/null 2>&1 || rc=$?
+  printf '%s|%s|%s' "$(printf '%s\n' "$out" | grep -c '^backlog-stamp: meta-publish: FAILED — ')" "$rc" "$(b19_meta_file "$w" | grep -c '^## Status: done')"
+}
+bl_is "BL19 a failed publish ⇒ its printed retry command runs as printed and lands the stamp on loomwright-meta" "$(b19_leg_retry "$H")" "1|0|1"
+bl_mut_check "pin BL19: the path list removed unconditionally" '      case "$a" in "meta-publish: pushed "*|"meta-publish: no_changes "*) rm -f "$tmp" ;; esac' '      rm -f "$tmp"' b19_leg_retry "1|0|1"
 [ -n "${B19_KEEP:-}" ] || rm -rf "$B19"
 rm -rf "$BL"
