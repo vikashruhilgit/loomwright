@@ -51,6 +51,7 @@ export const REASONS = Object.freeze({
   config_invalid_json: 'config_invalid_json',
   config_schema_violation: 'config_schema_violation',
   base_config_unreadable: 'base_config_unreadable',
+  base_mismatch: 'base_mismatch',
   approve_requires_tty: 'approve_requires_tty',
   read_values_public_repo: 'read_values_public_repo',
   comment_requires_yes: 'comment_requires_yes',
@@ -406,9 +407,39 @@ export function repoRoot(cwd = process.cwd()) {
   }
 }
 
-function readBase(root, ref) {
-  const unreadable = (why) =>
-    new EnvError(REASONS.base_config_unreadable, `cannot read ${ref}:${CONFIG_FILE}${why ? ` (${why})` : ''}`);
+// The base_config_unreadable error for `ref`, and the usable-ref check readBase and resolveBaseCommit
+// share (a non-string, empty or option-shaped ref, or no work tree, is refused before git runs).
+function baseUnreadable(ref, why) {
+  return new EnvError(REASONS.base_config_unreadable, `cannot read ${ref}:${CONFIG_FILE}${why ? ` (${why})` : ''}`);
+}
+function assertUsableRef(root, ref) {
+  if (typeof ref !== 'string' || ref === '' || ref.startsWith('-')) throw baseUnreadable(ref, 'not a usable ref');
+  if (!root) throw baseUnreadable(ref, 'not inside a git work tree');
+}
+
+// resolveBaseCommit(root, ref) → the full commit sha `ref` names now in the repo at `root` (`git
+// rev-parse --verify <ref>^{commit}`, argv only, no shell). A caller that reads selvedge.json more
+// than once for one operation (`selvedge run`: its own read, then every `env hook --base`) resolves
+// once and reads that sha each time, so a branch that moves mid-operation cannot change what is read.
+// A ref that names no commit throws base_config_unreadable.
+export function resolveBaseCommit(root, ref) {
+  assertUsableRef(root, ref);
+  try {
+    return execFileSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  } catch {
+    throw baseUnreadable(ref, 'it names no commit in this repo');
+  }
+}
+
+// readBase(root, ref, name) reads `<ref>:selvedge.json`; `name` (default `ref`) is what its
+// base_config_unreadable messages show, so a caller reading a pinned commit sha names the ref the
+// person gave (the git read itself always uses `ref`).
+function readBase(root, ref, name = ref) {
+  const unreadable = (why) => baseUnreadable(name, why);
   if (typeof ref !== 'string' || ref === '' || ref.startsWith('-')) throw unreadable('not a usable ref');
   if (!root) throw unreadable('not inside a git work tree');
   try {
@@ -422,22 +453,24 @@ function readBase(root, ref) {
     });
   } catch (err) {
     const msg = err && err.stderr ? String(err.stderr).trim().split('\n')[0] : (err && err.message) || '';
-    throw unreadable(msg);
+    // git's own line names the commit it was given ("… but not in '<sha>'"); show the ref name there too
+    throw unreadable(name === ref ? msg : msg.split(ref).join(name));
   }
 }
 
-// loadConfig({ cwd, base }) → { config, raw, root, source }.
+// loadConfig({ cwd, base, baseName }) → { config, raw, root, source }.
 // With `base`, the config is the committed `<base>:selvedge.json` (git show) and the working tree is
 // never read, so a PR branch cannot widen its own allowlist or change its hook command text. (A hook
 // that runs a repo script still runs the working tree's copy: the approval pins the command text
 // only.) Without it, the working-tree file at the repo root (or cwd outside git) is read and
-// `source` says so.
-export function loadConfig({ cwd = process.cwd(), base } = {}) {
+// `source` says so. `baseName` (default `base`) names `base` in a base_config_unreadable message:
+// `selvedge run` reads the commit it resolved its recorded ref to, and the message names the ref.
+export function loadConfig({ cwd = process.cwd(), base, baseName } = {}) {
   const root = repoRoot(cwd);
   let raw;
   let source;
   if (base !== undefined && base !== null) {
-    raw = readBase(root, base);
+    raw = readBase(root, base, baseName ?? base);
     source = `${base} (git show ${base}:${CONFIG_FILE})`;
   } else {
     const file = path.join(root || cwd, CONFIG_FILE);

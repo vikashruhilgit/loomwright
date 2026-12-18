@@ -92,7 +92,7 @@ run "$TMP" env no-such; [ "$rc" -eq 2 ] && ok "unknown env command exits 2" || k
 
 echo "-- REASONS (the closed list)"
 out="$(node_eval '
-const want = ["host_not_allowed","remote_resolves_private","remote_mutation_refused","read_only_mutation_refused","proxy_loopback_disabled","proxy_unavailable","env_hooks_unapproved","env_hooks_remote_origin","env_hooks_read_only","playwright_unavailable","placeholder_unset","step_failed","stuck_screen","budget_exceeded","run_interrupted","needs_auth","target_not_ready","criterion_not_testable","side_effect_not_observable","exploration_budget","no_value_read","material_assumption","criterion_plan_invalid","origins_empty","origin_invalid","remote_origin_without_allow_remote","config_absent","config_invalid_json","config_schema_violation","base_config_unreadable","approve_requires_tty","read_values_public_repo","comment_requires_yes","verdict_missing","port_required","already_frozen","plan_invalid","criteria_invalid","criteria_not_found","planner_failed","plan_modified","already_run","not_frozen","evidence_missing"];
+const want = ["host_not_allowed","remote_resolves_private","remote_mutation_refused","read_only_mutation_refused","proxy_loopback_disabled","proxy_unavailable","env_hooks_unapproved","env_hooks_remote_origin","env_hooks_read_only","playwright_unavailable","placeholder_unset","step_failed","stuck_screen","budget_exceeded","run_interrupted","needs_auth","target_not_ready","criterion_not_testable","side_effect_not_observable","exploration_budget","no_value_read","material_assumption","criterion_plan_invalid","origins_empty","origin_invalid","remote_origin_without_allow_remote","config_absent","config_invalid_json","config_schema_violation","base_config_unreadable","base_mismatch","approve_requires_tty","read_values_public_repo","comment_requires_yes","verdict_missing","port_required","already_frozen","plan_invalid","criteria_invalid","criteria_not_found","planner_failed","plan_modified","already_run","not_frozen","evidence_missing"];
 const keys = Object.keys(E.REASONS).sort();
 const okSet = JSON.stringify(keys) === JSON.stringify([...want].sort());
 const okVals = keys.every((k) => E.REASONS[k] === k);
@@ -231,6 +231,10 @@ printf '{"schema_version":1,"origins":["http://localhost:3000"]}' > "$B/selvedge
 run "$B" env check --base nocfg
 { [ "$rc" -eq 2 ] && grep -qF 'base_config_unreadable' <<<"$err"; } \
   && ok "AC3 a ref with no selvedge.json exits 2 base_config_unreadable (no working-tree fallback)" || ko "AC3 missing at ref: rc=$rc out='$out' err='$err'"
+NOCFG_SHA="$(git -C "$B" rev-parse nocfg)"
+run "$B" env hook seed --base "$NOCFG_SHA" --base-name nocfg
+{ [ "$rc" -eq 2 ] && grep -qF 'base_config_unreadable' <<<"$err" && grep -qF 'cannot read nocfg:selvedge.json (' <<<"$err" && ! grep -qF "$NOCFG_SHA" <<<"$err"; } \
+  && ok "AC3 env hook --base <sha> --base-name nocfg at a commit with no selvedge.json: base_config_unreadable names the ref nocfg, never the sha" || ko "hook base-name unreadable: rc=$rc err='$err'"
 run "$B" env check --base --output=x
 { [ "$rc" -eq 2 ] && grep -qF 'base_config_unreadable' <<<"$err" && [ ! -e "$B/x:selvedge.json" ]; } \
   && ok "AC3 a ref that looks like an option is refused" || ko "AC3 option-like ref: rc=$rc err='$err'"
@@ -276,6 +280,26 @@ write_approval "$(cd "$S" && pwd -P)" "$(sha_of '{"seed":"bash seed.sh"}')"
 run "$S" env hook seed --base main
 { [ "$rc" -eq 0 ] && [ -e "$S/marker-pr" ] && [ ! -e "$S/marker-main" ]; } \
   && ok "documented limit: with --base main an approved 'bash seed.sh' runs the checkout's (pr's) seed.sh" || ko "hook script limit: rc=$rc out='$out' err='$err'"
+# The approve hint names the config the check read: --base <ref> under --base, bare without.
+write_approval "$(cd "$S" && pwd -P)" "$(sha_of '{"seed":"something else"}')"
+rm -f "$S/marker-pr" "$S/marker-main"
+run "$S" env hook seed --base main
+{ [ "$rc" -eq 2 ] && grep -qxF 'BLOCKED env_hooks_unapproved' <<<"$out" && grep -qF 'run `selvedge env approve --base main` in a terminal' <<<"$err" && [ ! -e "$S/marker-pr" ]; } \
+  && ok "env hook seed --base main on unapproved base hooks: BLOCKED, and the hint is \`selvedge env approve --base main\`" || ko "hook --base hint: rc=$rc out='$out' err='$err'"
+run "$S" env check --base main
+grep -qF '; run `selvedge env approve --base main`)' <<<"$out" && ok "env check --base main: the unapproved line's hint carries --base main" || ko "check --base hint: out='$out'"
+run "$S" env hook seed
+{ [ "$rc" -eq 2 ] && grep -qF 'run `selvedge env approve` in a terminal' <<<"$err"; } && ok "without --base the hint is the bare \`selvedge env approve\`" || ko "hook bare hint: rc=$rc err='$err'"
+run "$S" env check
+grep -qF '; run `selvedge env approve`)' <<<"$out" && ok "env check without --base: the unapproved line's hint is the bare \`selvedge env approve\`" || ko "check bare hint: out='$out'"
+# `selvedge run` passes the commit it resolved as --base and the ref as --base-name: the config is
+# read at the commit, the hint and the config source line name the ref
+MAIN_SHA="$(git -C "$S" rev-parse main)"
+run "$S" env hook seed --base "$MAIN_SHA" --base-name main
+{ [ "$rc" -eq 2 ] && grep -qF 'run `selvedge env approve --base main` in a terminal' <<<"$err" && grep -qF "config source: main at $MAIN_SHA (git show $MAIN_SHA:selvedge.json)" <<<"$err" && ! grep -qF "approve --base $MAIN_SHA" <<<"$err"; } \
+  && ok "env hook seed --base <sha> --base-name main: read at the sha, and the hint is \`selvedge env approve --base main\` (the ref, never the sha)" || ko "hook --base-name hint: rc=$rc err='$err'"
+run "$S" env hook seed --base-name main
+{ [ "$rc" -eq 2 ] && grep -qF -- '--base-name' <<<"$err" && [ ! -e "$S/marker-pr" ]; } && ok "--base-name without --base is a usage error (exit 2), nothing runs" || ko "base-name alone: rc=$rc err='$err'"
 run "$H" env hook auth_setup
 { [ "$rc" -eq 0 ] && grep -qF 'no auth_setup hook' <<<"$out"; } && ok "a hook name not in selvedge.json is a no-op (exit 0)" || ko "undefined hook: rc=$rc out='$out'"
 run "$H" env hook teardown

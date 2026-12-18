@@ -14,7 +14,12 @@
 // `<repo root>/.selvedge/runs.jsonl` is the append-only audit trail across run folders. This module
 // appends one line per freeze:
 //   {"event":"freeze", ts, run_id, criteria_sha256, plan_sha256, plan_revision, plan_time_actions,
-//    planner_tokens}
+//    planner_tokens, config_base}
+// config_base (in freeze.json too) is the selvedge.json source the plan was frozen against: the
+// `--base <ref>` given to `plan` / `plan --freeze`, exactly as passed, or null for the working tree.
+// `selvedge run` reads selvedge.json from that same source (runner/run.mjs). A folder frozen before
+// the key existed has it in neither record (configBaseOf: recorded false); freeze.json and its freeze
+// line must agree on it (sameConfigBase), so an edited freeze.json is refused like an edited plan.
 // A plan's revision is 1 + the number of `event: "freeze"` lines with the same criteria_sha256, so
 // every re-plan of the same criteria is a numbered revision in its own folder (00-plan D6). The
 // count is read, not locked: two freezes of the same criteria at the same moment can take the same
@@ -201,11 +206,29 @@ function stampRevision(plan, revision) {
   return out;
 }
 
-// freezeRun({ root, runDir, plan, criteriaSha256, plannerTokenBudget }) → the freeze record.
+// configBaseOf(record) → the config source a freeze record (freeze.json or its runs.jsonl freeze line)
+// carries: { recorded: false, base: null } when it has no config_base key (frozen before the key
+// existed: the working tree is read), else { recorded: true, base: <the ref string, or null for the
+// working tree> }. The value is not checked here: loadConfig refuses a ref that is not a usable one.
+export function configBaseOf(record) {
+  const has = record !== null && typeof record === 'object' && Object.prototype.hasOwnProperty.call(record, 'config_base');
+  return has ? { recorded: true, base: record.config_base } : { recorded: false, base: null };
+}
+
+// sameConfigBase(a, b) → true when two freeze records name the same config source: both lack
+// config_base, or both hold the same value (presence and value both count).
+export function sameConfigBase(a, b) {
+  const x = configBaseOf(a);
+  const y = configBaseOf(b);
+  return x.recorded === y.recorded && x.base === y.base;
+}
+
+// freezeRun({ root, runDir, plan, criteriaSha256, plannerTokenBudget, configBase }) → the freeze
+// record. configBase is the `--base` ref the plan was linted against, or null for the working tree.
 // `plan` has passed the plan lint. Stamps plan_revision, writes plan.json, hashes the bytes written,
 // writes freeze.json, then plan.sha256 (the frozen marker, created exclusively), then appends the
 // runs.jsonl freeze line. Throws already_frozen when the folder is frozen.
-export function freezeRun({ root, runDir, plan, criteriaSha256, plannerTokenBudget = null, now = new Date() }) {
+export function freezeRun({ root, runDir, plan, criteriaSha256, plannerTokenBudget = null, configBase = null, now = new Date() }) {
   assertNotFrozen(runDir);
   const runId = path.basename(runDir);
   const planTimeActions = sumPlanTimeActions(runDir);
@@ -227,6 +250,7 @@ export function freezeRun({ root, runDir, plan, criteriaSha256, plannerTokenBudg
     plan_time_actions: planTimeActions,
     planner_tokens: plannerTokens,
     planner_token_budget: plannerTokenBudget,
+    config_base: configBase,
   };
   writeAtomic(path.join(runDir, RUN_FILES.freeze), prettyJson(record));
   try {
@@ -245,6 +269,7 @@ export function freezeRun({ root, runDir, plan, criteriaSha256, plannerTokenBudg
     plan_revision: revision,
     plan_time_actions: planTimeActions,
     planner_tokens: plannerTokens,
+    config_base: configBase,
   };
   mkdirSync(path.dirname(runsLogPath(root)), { recursive: true });
   appendFileSync(runsLogPath(root), `${JSON.stringify(line)}\n`);
