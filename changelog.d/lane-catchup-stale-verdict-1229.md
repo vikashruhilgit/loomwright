@@ -1,3 +1,0 @@
-<!-- bump: patch -->
-A test pins that a stale lane catch-up verdict costs a fix round, never a READY park
-Issue #1229 asked whether a base commit landing between a lane's catch-up check and the driver's base re-pass merge could reach a READY park unchecked. Test LC8 in `test-automate-next-step.d/26-lane-catchup.sh` reproduces it with the real `lane-catchup`. The catch-up reads `behind` at one base tip, a commit taking the lane's same next id lands, and the driver's merge takes that unchecked commit. The drain's next round then reports READY on the merged head, and the GATE's catch-up runs again before any park. It reads red on the duplicate id, and the lane gets its fix round. No engine code changes; `ns_base_repass`'s header now records why the window is safe.
