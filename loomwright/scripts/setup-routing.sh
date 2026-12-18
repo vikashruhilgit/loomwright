@@ -7,9 +7,11 @@
 # `setup-providers.sh` stays the check-only probe; this is the one writer.
 #
 # WHAT IT WRITES — and the whole list is two files:
-#   <repo>/.supervisor/config.json   key `.routing` ONLY        (apply --seat / --on-unavailable, remove)
-#   ~/.claude/loomwright/egress.json keys `.repos.<slug>.providers` (apply --grant, remove) and
-#                                    `.repos.<slug>.write_grants` (apply --grant-write, remove) ONLY
+#   <repo>/.supervisor/config.json   key `.routing` ONLY        (apply --seat / --on-unavailable,
+#                                                               revoke --seat, remove)
+#   ~/.claude/loomwright/egress.json keys `.repos.<slug>.providers` (apply --grant, revoke --grant,
+#                                    remove) and `.repos.<slug>.write_grants` (apply --grant-write,
+#                                    revoke --grant / --grant-write, remove) ONLY
 #   Each is a jq merge or a jq `del`, never a rewrite from scratch, so every other key at every
 #   level is preserved. Each rewrite of a pre-existing file makes one timestamped backup sibling
 #   `<file>.backup.<ts>` first. No .gitignore write, no git ref write, no git history.
@@ -36,8 +38,9 @@
 # restated.
 #
 # SUBCOMMANDS
-#   status
-#       Read-only. Prints the config path, the raw `.routing` cell, this repo's slug, its
+#   status [--json]
+#       Read-only. `--json` prints the same reading as ONE JSON object for a host (the cockpit report
+#       `routing-status`; shape in do_status_json's comment below). Without it: Prints the config path, the raw `.routing` cell, this repo's slug, its
 #       user-scope grants (PROVIDER_GRANTS) and write grants (PROVIDER_WRITE_GRANTS), the providers
 #       the repo merely requests (REPO_REQUESTED_PROVIDERS — informational, nothing grants from it),
 #       and one line per read and write seat from `resolve-routing.sh seat <id>` (the resolution
@@ -53,6 +56,12 @@
 #       document it would write equals the one on disk (in jq's normal form) it writes nothing
 #       and makes no backup. This run re-probes (`setup-providers.sh check`) when it names a
 #       non-Claude provider.
+#   revoke [--seat <id>]... [--grant <p>]... [--grant-write <write-seat>=<p>]...
+#       take back ONE thing, never everything: --seat deletes `.routing.seats.<id>` (back to the
+#       default); --grant takes <p> out of this repo's `providers` grant AND every `write_grants`
+#       list (a write seat needs both, so nothing of this repo is sent to <p> afterwards);
+#       --grant-write takes <p> out of `write_grants.<write-seat>` only. Emptied lists and objects are
+#       deleted. Needs no probe (taking consent back calls no provider). At least one is required.
 #   remove
 #       delete `.routing` from the repo config and this repo's `providers` grant and
 #       `write_grants` — nothing else.
@@ -60,12 +69,14 @@
 #
 # HEADLINE LINES (the command layer relays them verbatim; one per target per run, prefixed with
 # the subcommand and the target — `apply routing:`, `apply grant:`, `apply write grant:`,
-# `remove routing:`, `remove grant:`)
+# `remove routing:`, `remove grant:`, `revoke routing:`, `revoke grant:`)
 #   applied (created <file>)   applied  (+ `  backup: <path>`)   removed  (+ `  backup: <path>`)
+#   revoked (+ `  backup: <path>`)
 #   no-op — <why>              REFUSED (<reason>) — <why>        ABORTED (<reason>) — <why>
-#   REFUSED reasons: unknown_seat | invalid_provider_name | invalid_model | provider_not_probed |
-#                    provider_not_usable | provider_not_write_usable | write_blocked_here |
-#                    claude_needs_no_grant | no_repo_slug
+#   REFUSED reasons: unknown_seat | invalid_route | invalid_on_unavailable | invalid_provider_name |
+#                    invalid_model | provider_not_probed | provider_not_usable |
+#                    provider_not_write_usable | write_blocked_here | claude_needs_no_grant |
+#                    no_repo_slug
 #   ABORTED reasons: jq_unavailable | config_unparseable | routing_unexpected_shape |
 #                    egress_unparseable | egress_unexpected_shape | symlink | path_outside_repo |
 #                    containment_unavailable | no_home | seat_list_unavailable | no_backup_name |
@@ -79,12 +90,16 @@
 # FAIL-SAFE CONTRACT (mirrors setup-base-branch.sh): every REFUSED / ABORTED branch writes
 # nothing, makes no backup, and exits 0. A malformed target (unparseable, or not exactly one JSON
 # object) ABORTS and is never "repaired". Only a usage error (missing subcommand, unknown
-# subcommand or flag, a flag on the wrong subcommand, a malformed value) exits 2.
+# subcommand or flag, a flag on the wrong subcommand, a missing or empty value, a value holding a
+# newline) exits 2. A value of the wrong SHAPE (`--seat` or `--grant-write` without `=`, an
+# `--on-unavailable` other than the two words) is REFUSED (invalid_route / invalid_on_unavailable), exit 0: a host passes
+# one owner-chosen value per cockpit action, and a bad one is that value's refusal, not a usage error.
 #
 # USAGE
-#   setup-routing.sh status [--repo <dir>]
+#   setup-routing.sh status [--json] [--repo <dir>]
 #   setup-routing.sh apply [--seat <id>=<p>[:<m>]]... [--grant <p>]... [--grant-write <write-seat>=<p>]...
 #                          [--on-unavailable <v>] [--repo <dir>]
+#   setup-routing.sh revoke [--seat <id>]... [--grant <p>]... [--grant-write <write-seat>=<p>]... [--repo <dir>]
 #   setup-routing.sh remove [--repo <dir>]
 #     --repo <dir>   repository whose .supervisor/config.json (and slug) is used (default: the git
 #                    top-level of the current directory, else the current directory)
@@ -107,7 +122,7 @@ TAB=$'\t'
 
 usage_die() {
   printf '%s: usage error: %s\n' "$ME" "$1" >&2
-  printf '%s: usage: setup-routing.sh status | apply [--seat <id>=<p>[:<m>]]... [--grant <p>]... [--grant-write <write-seat>=<p>]... [--on-unavailable <v>] | remove [--repo <dir>]\n' "$ME" >&2
+  printf '%s: usage: setup-routing.sh status [--json] | apply [--seat <id>=<p>[:<m>]]... [--grant <p>]... [--grant-write <write-seat>=<p>]... [--on-unavailable <v>] | revoke [--seat <id>]... [--grant <p>]... [--grant-write <write-seat>=<p>]... | remove [--repo <dir>]\n' "$ME" >&2
   exit 2
 }
 
@@ -117,11 +132,12 @@ SEAT_ARGS=""
 GRANT_ARGS=""
 WGRANT_ARGS=""
 ON_UNAV=""
+JSON=0
 REPO=""
 REPO_GIVEN=0
 
 case "$SUBCMD" in
-  status|apply|remove) ;;
+  status|apply|revoke|remove) ;;
   -h|--help) sed -n '2,/^$/{s/^# \{0,1\}//;p;}' "$0"; exit 0 ;;
   '') usage_die "missing subcommand" ;;
   *) usage_die "unknown subcommand: $SUBCMD" ;;
@@ -131,36 +147,48 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --repo) [ $# -ge 2 ] || usage_die "--repo needs a value"; REPO="$2"; REPO_GIVEN=1; shift 2 ;;
     --seat)
-      [ "$SUBCMD" = apply ] || usage_die "--seat is only valid for apply"
-      [ $# -ge 2 ] || usage_die "--seat needs <id>=<provider>[:<model>]"
+      case "$SUBCMD" in apply|revoke) ;; *) usage_die "--seat is only valid for apply and revoke" ;; esac
+      [ $# -ge 2 ] || usage_die "--seat needs a value"
       case "$2" in *"$NL"*) usage_die "--seat value contains a newline" ;; esac
-      case "$2" in ?*=?*) ;; *) usage_die "--seat needs <id>=<provider>[:<model>], got: $2" ;; esac
+      [ -n "$2" ] || usage_die "--seat needs a value"
+      # The value's SHAPE (`<id>=<p>[:<m>]` for apply, a bare id for revoke) is checked with the other
+      # values in validation: a malformed value is a REFUSED headline (exit 0, nothing written), so a
+      # host passing one owner-chosen value gets a refusal, not a usage error.
       SEAT_ARGS="${SEAT_ARGS}${2}${NL}"
       shift 2 ;;
+    --json)
+      [ "$SUBCMD" = status ] || usage_die "--json is only valid for status"
+      JSON=1
+      shift ;;
     --grant)
-      [ "$SUBCMD" = apply ] || usage_die "--grant is only valid for apply"
+      case "$SUBCMD" in apply|revoke) ;; *) usage_die "--grant is only valid for apply and revoke" ;; esac
       [ $# -ge 2 ] || usage_die "--grant needs a provider name"
       case "$2" in *"$NL"*) usage_die "--grant value contains a newline" ;; esac
       [ -n "$2" ] || usage_die "--grant needs a provider name"
       GRANT_ARGS="${GRANT_ARGS}${2}${NL}"
       shift 2 ;;
     --grant-write)
-      [ "$SUBCMD" = apply ] || usage_die "--grant-write is only valid for apply"
+      case "$SUBCMD" in apply|revoke) ;; *) usage_die "--grant-write is only valid for apply and revoke" ;; esac
       [ $# -ge 2 ] || usage_die "--grant-write needs <write-seat>=<provider>"
       case "$2" in *"$NL"*) usage_die "--grant-write value contains a newline" ;; esac
-      case "$2" in ?*=?*) ;; *) usage_die "--grant-write needs <write-seat>=<provider>, got: $2" ;; esac
+      [ -n "$2" ] || usage_die "--grant-write needs <write-seat>=<provider>"
       WGRANT_ARGS="${WGRANT_ARGS}${2}${NL}"
       shift 2 ;;
     --on-unavailable)
       [ "$SUBCMD" = apply ] || usage_die "--on-unavailable is only valid for apply"
       [ $# -ge 2 ] || usage_die "--on-unavailable needs fallback_to_default or strict"
-      case "$2" in fallback_to_default|strict) ON_UNAV="$2" ;; *) usage_die "--on-unavailable must be fallback_to_default or strict, got: $2" ;; esac
+      case "$2" in *"$NL"*) usage_die "--on-unavailable value contains a newline" ;; esac
+      [ -n "$2" ] || usage_die "--on-unavailable needs fallback_to_default or strict"
+      ON_UNAV="$2"
       shift 2 ;;
     *) usage_die "unknown argument: $1" ;;
   esac
 done
 if [ "$SUBCMD" = apply ] && [ -z "$SEAT_ARGS" ] && [ -z "$GRANT_ARGS" ] && [ -z "$WGRANT_ARGS" ] && [ -z "$ON_UNAV" ]; then
   usage_die "apply needs at least one of --seat, --grant, --grant-write, --on-unavailable"
+fi
+if [ "$SUBCMD" = revoke ] && [ -z "$SEAT_ARGS" ] && [ -z "$GRANT_ARGS" ] && [ -z "$WGRANT_ARGS" ]; then
+  usage_die "revoke needs at least one of --seat, --grant, --grant-write"
 fi
 
 if [ "$REPO_GIVEN" -eq 1 ]; then
@@ -422,8 +450,16 @@ validate_apply_args() {
       return 1
     fi
   fi
+  case "$ON_UNAV" in
+    ""|fallback_to_default|strict) ;;
+    *) echo "apply: REFUSED (invalid_on_unavailable) — '$ON_UNAV' is not fallback_to_default or strict; nothing was written."; return 1 ;;
+  esac
   while IFS= read -r entry; do
     [ -n "$entry" ] || continue
+    case "$entry" in
+      ?*=?*) ;;
+      *) echo "apply: REFUSED (invalid_route) — '$entry' is not <seat>=<provider>[:<model>]; nothing was written."; return 1 ;;
+    esac
     sid="${entry%%=*}"
     val="${entry#*=}"
     case "$sid" in
@@ -454,6 +490,10 @@ $SEAT_ARGS
 EOF
   while IFS= read -r entry; do
     [ -n "$entry" ] || continue
+    case "$entry" in
+      ?*=?*) ;;
+      *) echo "apply: REFUSED (invalid_route) — '$entry' is not <write-seat>=<provider>; nothing was written."; return 1 ;;
+    esac
     sid="${entry%%=*}"
     prov="${entry#*=}"
     case "$sid" in
@@ -755,9 +795,278 @@ do_remove() {
   fi
 }
 
+# ---- status --json -----------------------------------------------------------------------
+# do_status_json — the same reading as `status`, as ONE JSON object (schema_version 1) for a host:
+#   schema_version 1
+#   repo           this repo's slug, or null outside a git repo
+#   config_path    the repo config's absolute path; routing_state  present | absent | no_config |
+#                  unparseable; routing  the raw `.routing` value when present, else null
+#   egress_path    the user-scope file's absolute path
+#   grants         the providers granted for this repo (user scope), [] when none
+#   write_grants   {<write-seat>: [<provider>…]}, {} when none
+#   requested      the providers the repo's own config requests — informational, nothing grants from it
+#   seats[]        one per read seat then write seat, in the resolver's order:
+#                  {id, kind: read|write, provider, model, source, reason, on_unavailable, configured}
+#                  — provider/model/source/reason/on_unavailable are `resolve-routing.sh seat <id>`'s
+#                  answer (the resolution a run uses; an EMPTY string becomes null), configured is the
+#                  raw `.routing.seats.<id>` cell or null.
+# Read-only. Without a working jq it prints {"schema_version":1,"error":"jq_unavailable"} (still exit 0).
+do_status_json() {
+  local slug grants wgrants requested state routing line id kind seats_tsv
+  if ! jq_works; then
+    printf '{"schema_version":1,"error":"jq_unavailable"}\n'
+    return 0
+  fi
+  slug="$(egress_key REPO_SLUG)"
+  grants="$(egress_key PROVIDER_GRANTS)"
+  wgrants="$(egress_key PROVIDER_WRITE_GRANTS)"
+  requested="$(egress_key REPO_REQUESTED_PROVIDERS)"
+  routing="null"
+  if [ ! -f "$CFG" ]; then
+    state="no_config"
+  elif ! file_is_object "$CFG"; then
+    state="unparseable"
+  elif jq -e 'has("routing")' "$CFG" >/dev/null 2>&1; then
+    state="present"
+    routing="$(jq -c '.routing' "$CFG" 2>/dev/null)"
+    [ -n "$routing" ] || routing="null"
+  else
+    state="absent"
+  fi
+  seats_tsv=""
+  if [ -r "$ROUTING_RESOLVER" ]; then
+    seats_tsv="$( {
+      bash "$ROUTING_RESOLVER" seats 2>/dev/null | awk '{print $1 "\tread"}'
+      bash "$ROUTING_RESOLVER" write-seats 2>/dev/null | awk '{print $1 "\twrite"}'
+    } | while IFS="$TAB" read -r id kind; do
+      [ -n "$id" ] || continue
+      bash "$ROUTING_RESOLVER" seat "$id" --repo "$REPO" 2>/dev/null | awk -F= -v id="$id" -v kind="$kind" '
+        { k = $1; v = substr($0, length(k) + 2); gsub(/\t/, " ", v) }
+        k == "PROVIDER" { p = v } k == "MODEL" { m = v } k == "SOURCE" { s = v }
+        k == "REASON" { r = v } k == "ON_UNAVAILABLE" { o = v }
+        END { printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", id, kind, p, m, s, r, o }'
+    done )"
+  fi
+  printf '%s' "$seats_tsv" | jq -Rn \
+    --arg slug "$slug" --arg cfg "$CFG" --arg egress "$EGRESS" --arg state "$state" \
+    --argjson routing "$routing" --arg grants "$grants" --arg wgrants "$wgrants" --arg requested "$requested" '
+    def list($s): $s | split(",") | map(select(length > 0));
+    def nul: if . == "" then null else . end;
+    ($routing | if type == "object" then (.seats // {}) else {} end) as $cells
+    | {
+        schema_version: 1,
+        repo: ($slug | nul),
+        config_path: $cfg,
+        routing_state: $state,
+        routing: $routing,
+        egress_path: $egress,
+        grants: list($grants),
+        write_grants: (reduce (list($wgrants)[] | split(":")) as $p ({};
+          .[$p[0]] = ((.[$p[0]] // []) + [$p[1:] | join(":")]))),
+        requested: list($requested),
+        seats: [inputs | select(length > 0) | split("\t") | {
+          id: .[0], kind: .[1], provider: (.[2] | nul), model: (.[3] | nul), source: (.[4] | nul),
+          reason: (.[5] | nul), on_unavailable: (.[6] | nul), configured: ($cells[.[0]] // null)
+        }]
+      }' 2>/dev/null || printf '{"schema_version":1,"error":"compose_failed"}\n'
+}
+
+# ---- revoke ------------------------------------------------------------------------------
+# revoke takes back ONE thing at a time, never everything (that is `remove`):
+#   --seat <id>                    delete `.routing.seats.<id>` (the seat falls back to the default,
+#                                  Claude); `.routing.seats` goes when it is left empty, and `.routing`
+#                                  when it is left `{}`.
+#   --grant <provider>             take <provider> out of this repo's `providers` grant AND out of every
+#                                  `write_grants.<seat>` list: a write seat needs the read grant too, so
+#                                  after this nothing of this repo is sent to <provider>.
+#   --grant-write <seat>=<provider> take <provider> out of `write_grants.<seat>` only.
+# An emptied list or object is deleted, not left behind. Revoking needs no probe: taking consent back
+# never calls a provider. Same fail-safe contract as apply/remove: every REFUSED / ABORTED writes
+# nothing; a target with nothing to take back is a no-op; each rewrite is backup-first.
+# Headlines: `revoke routing:`, `revoke grant:` (one for --grant and --grant-write together).
+RV_SEATS=""; RV_GRANTS=""; RV_WGRANTS=""
+validate_revoke_args() {
+  local ids write_ids entry sid prov
+  if [ -n "$SEAT_ARGS" ] || [ -n "$WGRANT_ARGS" ]; then
+    ids=""; write_ids=""
+    if [ -r "$ROUTING_RESOLVER" ]; then
+      ids=" $(bash "$ROUTING_RESOLVER" seats 2>/dev/null | awk '{printf "%s ", $1}')"
+      write_ids=" $(bash "$ROUTING_RESOLVER" write-seats 2>/dev/null | awk '{printf "%s ", $1}')"
+    fi
+    if [ -z "${ids# }" ] || [ -z "${write_ids# }" ]; then
+      echo "revoke: ABORTED (seat_list_unavailable) — \`resolve-routing.sh seats\` or \`write-seats\` printed nothing; nothing was written."
+      return 1
+    fi
+  fi
+  while IFS= read -r sid; do
+    [ -n "$sid" ] || continue
+    case "$sid" in
+      *[!a-z0-9_]*) echo "revoke: REFUSED (unknown_seat) — '$sid' is not a seat id (see \`resolve-routing.sh seats\` and \`write-seats\`); nothing was written."; return 1 ;;
+    esac
+    case "$ids$write_ids" in
+      *" $sid "*) ;;
+      *) echo "revoke: REFUSED (unknown_seat) — '$sid' is not a seat id (see \`resolve-routing.sh seats\` and \`write-seats\`); nothing was written."; return 1 ;;
+    esac
+    RV_SEATS="${RV_SEATS}${sid}${NL}"
+  done <<EOT
+$SEAT_ARGS
+EOT
+  while IFS= read -r prov; do
+    [ -n "$prov" ] || continue
+    case "$prov" in
+      *[!A-Za-z0-9_-]*) echo "revoke: REFUSED (invalid_provider_name) — '$prov' must match [A-Za-z0-9_-]+; nothing was written."; return 1 ;;
+    esac
+    [ "$prov" != claude ] || { echo "revoke: REFUSED (claude_needs_no_grant) — claude never holds a grant; nothing was written."; return 1; }
+    RV_GRANTS="${RV_GRANTS}${prov}${NL}"
+  done <<EOT
+$GRANT_ARGS
+EOT
+  while IFS= read -r entry; do
+    [ -n "$entry" ] || continue
+    case "$entry" in
+      ?*=?*) ;;
+      *) echo "revoke: REFUSED (invalid_route) — '$entry' is not <write-seat>=<provider>; nothing was written."; return 1 ;;
+    esac
+    sid="${entry%%=*}"; prov="${entry#*=}"
+    case "$write_ids" in
+      *" $sid "*) ;;
+      *) echo "revoke: REFUSED (unknown_seat) — '$sid' is not a write seat id (see \`resolve-routing.sh write-seats\`); nothing was written."; return 1 ;;
+    esac
+    case "$prov" in
+      ""|*[!A-Za-z0-9_-]*) echo "revoke: REFUSED (invalid_provider_name) — '$prov' must match [A-Za-z0-9_-]+; nothing was written."; return 1 ;;
+    esac
+    RV_WGRANTS="${RV_WGRANTS}${sid}${TAB}${prov}${NL}"
+  done <<EOT
+$WGRANT_ARGS
+EOT
+  return 0
+}
+
+revoke_routing() {
+  local label="revoke routing" ids_json proposed current
+  if ! jq_works; then
+    echo "$label: ABORTED (jq_unavailable) — jq is unavailable or non-functional; nothing was written."
+    return 0
+  fi
+  refuse_cfg "$label" || return 0
+  if [ ! -f "$CFG" ]; then
+    echo "$label: no-op — $CFG does not exist, so no seat is routed; nothing was written."
+    return 0
+  fi
+  if ! file_is_object "$CFG"; then
+    echo "$label: ABORTED (config_unparseable) — $CFG is not exactly one JSON object. Nothing was written and no backup was made; fix it by hand first."
+    return 0
+  fi
+  if ! jq -e '(.routing // {}) | type == "object" and ((.seats // {}) | type == "object")' "$CFG" >/dev/null 2>&1; then
+    echo "$label: ABORTED (routing_unexpected_shape) — .routing (or .routing.seats) in $CFG is not an object. Nothing was written; fix it by hand first."
+    return 0
+  fi
+  ids_json="$(printf '%s' "$RV_SEATS" | jq -Rn '[inputs | select(length > 0)]' 2>/dev/null)"
+  [ -n "$ids_json" ] || ids_json="[]"
+  # shellcheck disable=SC2016
+  proposed="$(jq --argjson ids "$ids_json" '
+    if has("routing") | not then . else
+      .routing.seats = ((.routing.seats // {}) | with_entries(select(.key as $k | ($ids | index($k)) == null)))
+      | (if (.routing.seats | length) == 0 then del(.routing.seats) else . end)
+      | (if (.routing | length) == 0 then del(.routing) else . end)
+    end' "$CFG" 2>/dev/null)"
+  current="$(jq . "$CFG" 2>/dev/null)"
+  if [ -z "$proposed" ]; then
+    echo "$label: ABORTED (write_failed) — could not compose the document; nothing was written."
+    return 0
+  fi
+  if [ "$proposed" = "$current" ]; then
+    echo "$label: no-op — none of these seats is routed in $CFG; nothing was written."
+    return 0
+  fi
+  BACKUP_WRITTEN=""
+  write_backed_up "$label" "$CFG" "$proposed" || return 0
+  echo "$label: revoked — back to the default: $(printf '%s' "$RV_SEATS" | tr '\n' ' ')"
+  echo "  backup: $BACKUP_WRITTEN"
+  return 1
+}
+
+revoke_grant() {
+  local label="revoke grant" slug g_json w_json proposed current
+  if ! jq_works; then
+    echo "$label: ABORTED (jq_unavailable) — jq is unavailable or non-functional; nothing was written."
+    return 0
+  fi
+  if [ -z "${HOME:-}" ]; then
+    echo "$label: ABORTED (no_home) — HOME is unset, so the user-scope file cannot be located; nothing was written."
+    return 0
+  fi
+  slug="$(repo_slug)"
+  if [ -z "$slug" ]; then
+    echo "$label: REFUSED (no_repo_slug) — $REPO is not inside a git repository, so there is no slug to find a grant by; nothing was written."
+    return 0
+  fi
+  refuse_symlink "$label" "$EGRESS" || return 0
+  if [ ! -f "$EGRESS" ]; then
+    echo "$label: no-op — $EGRESS does not exist, so nothing is granted; nothing was written."
+    return 0
+  fi
+  if ! file_is_object "$EGRESS"; then
+    echo "$label: ABORTED (egress_unparseable) — $EGRESS is not exactly one JSON object. Nothing was written and no backup was made; fix it by hand first."
+    return 0
+  fi
+  if ! jq -e --arg s "$slug" '((.repos // {}) | type == "object") and (((.repos // {})[$s] // {}) | type == "object")
+      and ((((.repos // {})[$s] // {}).providers // []) | type == "array")
+      and ((((.repos // {})[$s] // {}).write_grants // {}) | type == "object" and all(.[]; type == "array"))' "$EGRESS" >/dev/null 2>&1; then
+    echo "$label: ABORTED (egress_unexpected_shape) — .repos, .repos[\"$slug\"], its .providers, its .write_grants or a seat's array in $EGRESS has the wrong type. Nothing was written; fix it by hand first."
+    return 0
+  fi
+  g_json="$(printf '%s' "$RV_GRANTS" | jq -Rn '[inputs | select(length > 0)]' 2>/dev/null)"
+  w_json="$(printf '%s' "$RV_WGRANTS" | jq -Rn '[inputs | select(length > 0) | split("\t") | {seat: .[0], provider: .[1]}]' 2>/dev/null)"
+  [ -n "$g_json" ] || g_json="[]"
+  [ -n "$w_json" ] || w_json="[]"
+  # shellcheck disable=SC2016
+  proposed="$(jq --arg s "$slug" --argjson g "$g_json" --argjson w "$w_json" '
+    if ((.repos // {})[$s] // null) == null then . else
+      .repos[$s] |= (
+        (if has("providers") then .providers -= $g else . end)
+        | (if has("write_grants") then
+             .write_grants |= (with_entries(.key as $k
+               | .value -= ($g + [$w[] | select(.seat == $k) | .provider]))
+               | with_entries(select(.value | length > 0)))
+           else . end)
+        | (if has("providers") and (.providers | length) == 0 then del(.providers) else . end)
+        | (if has("write_grants") and (.write_grants | length) == 0 then del(.write_grants) else . end))
+    end' "$EGRESS" 2>/dev/null)"
+  current="$(jq . "$EGRESS" 2>/dev/null)"
+  if [ -z "$proposed" ]; then
+    echo "$label: ABORTED (write_failed) — could not compose the document; nothing was written."
+    return 0
+  fi
+  if [ "$proposed" = "$current" ]; then
+    echo "$label: no-op — $EGRESS holds none of these grants for $slug; nothing was written."
+    return 0
+  fi
+  BACKUP_WRITTEN=""
+  write_backed_up "$label" "$EGRESS" "$proposed" || return 0
+  echo "$label: revoked for $slug —$( [ -n "$RV_GRANTS" ] && printf ' no longer granted (read and write): %s' "$(printf '%s' "$RV_GRANTS" | tr '\n' ' ')")$( [ -n "$RV_WGRANTS" ] && printf ' write grant taken back: %s' "$(printf '%s' "$RV_WGRANTS" | tr '\t\n' ': ')")"
+  echo "  backup: $BACKUP_WRITTEN"
+  return 1
+}
+
+do_revoke() {
+  local wrote=0
+  validate_revoke_args || return 0
+  if [ -n "$RV_SEATS" ]; then
+    revoke_routing || wrote=1
+  fi
+  if [ -n "$RV_GRANTS" ] || [ -n "$RV_WGRANTS" ]; then
+    revoke_grant || wrote=1
+  fi
+  if [ "$wrote" -eq 1 ]; then
+    echo "verify:"; do_status
+  fi
+}
+
 case "$SUBCMD" in
-  status) do_status ;;
+  status) if [ "$JSON" -eq 1 ]; then do_status_json; else do_status; fi ;;
   apply) do_apply ;;
+  revoke) do_revoke ;;
   remove) do_remove ;;
 esac
 exit 0

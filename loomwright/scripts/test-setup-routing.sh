@@ -13,8 +13,15 @@
 # with a pinned fake `origin` URL, so its slug is fixed whatever the host's remotes are.
 #
 # Cases (each a function over an engine path, so the mutation controls re-run the same check):
-#   c_usage             missing / unknown subcommand, a flag on the wrong subcommand, apply with no
-#                       work, a malformed value ⇒ exit 2, nothing written
+#   c_usage             missing / unknown subcommand, a flag on the wrong subcommand, apply or revoke
+#                       with no work, an empty value ⇒ exit 2; a value of the wrong shape ⇒ REFUSED
+#                       (invalid_route / invalid_on_unavailable), exit 0; nothing written
+#   c_status_json       status --json ⇒ one object: grants, write grants, the raw routing cell and every
+#                       seat's resolution (17 rows, read then write), nothing written
+#   c_revoke_seat       revoke --seat ⇒ only that seat's cell deleted, emptied `.seats` / `.routing`
+#                       deleted, on_unavailable kept, backup equal to the pre-write file, again a no-op
+#   c_revoke_grant      revoke --grant ⇒ the provider leaves `providers` AND every write-grant list;
+#                       --grant-write ⇒ one seat's list only; other repos and keys kept; no-op again
 #   c_status_default    status with no config ⇒ `.routing: absent`, no grants, every seat Claude
 #                       (source default), nothing written (AC16)
 #   c_status_routed     a routed seat shows provider_not_granted until a grant exists, then the
@@ -225,11 +232,18 @@ c_usage() {
   out="$(bash "$e" status --seat "x=y" --repo "$r" 2>&1)"; [ $? -eq 2 ] || { echo "--seat on status: not exit 2"; return 1; }
   out="$(bash "$e" remove --grant x --repo "$r" 2>&1)"; [ $? -eq 2 ] || { echo "--grant on remove: not exit 2"; return 1; }
   out="$(bash "$e" apply --repo "$r" 2>&1)"; [ $? -eq 2 ] || { echo "empty apply: not exit 2"; return 1; }
-  out="$(bash "$e" apply --seat nopair --repo "$r" 2>&1)"; [ $? -eq 2 ] || { echo "--seat without =: not exit 2"; return 1; }
-  out="$(bash "$e" apply --on-unavailable maybe --repo "$r" 2>&1)"; [ $? -eq 2 ] || { echo "bad --on-unavailable: not exit 2"; return 1; }
+  # A value of the wrong shape is that value's REFUSAL (exit 0, nothing written), not a usage error: a
+  # host passes one owner-chosen value per cockpit action.
+  out="$(bash "$e" apply --seat nopair --repo "$r" 2>&1)"; [ $? -eq 0 ] && has "$out" "REFUSED (invalid_route)" || { echo "--seat without =: $out"; return 1; }
+  out="$(bash "$e" apply --on-unavailable maybe --repo "$r" 2>&1)"; [ $? -eq 0 ] && has "$out" "REFUSED (invalid_on_unavailable)" || { echo "bad --on-unavailable: $out"; return 1; }
+  out="$(bash "$e" apply --seat "" --repo "$r" 2>&1)"; [ $? -eq 2 ] || { echo "empty --seat: not exit 2"; return 1; }
+  out="$(bash "$e" revoke --repo "$r" 2>&1)"; [ $? -eq 2 ] || { echo "empty revoke: not exit 2"; return 1; }
+  out="$(bash "$e" revoke --on-unavailable strict --repo "$r" 2>&1)"; [ $? -eq 2 ] || { echo "--on-unavailable on revoke: not exit 2"; return 1; }
+  out="$(bash "$e" apply --json --repo "$r" 2>&1)"; [ $? -eq 2 ] || { echo "--json on apply: not exit 2"; return 1; }
   out="$(bash "$e" apply --grant --repo "$r" 2>&1)"; [ $? -eq 2 ] || { echo "--grant without value: not exit 2"; return 1; }
   out="$(bash "$e" remove --grant-write worker=x --repo "$r" 2>&1)"; [ $? -eq 2 ] || { echo "--grant-write on remove: not exit 2"; return 1; }
-  out="$(bash "$e" apply --grant-write nopair --repo "$r" 2>&1)"; [ $? -eq 2 ] || { echo "--grant-write without =: not exit 2"; return 1; }
+  out="$(bash "$e" apply --grant-write nopair --repo "$r" 2>&1)"; [ $? -eq 0 ] && has "$out" "REFUSED (invalid_route)" || { echo "--grant-write without =: $out"; return 1; }
+  out="$(bash "$e" revoke --grant-write nopair --repo "$r" 2>&1)"; [ $? -eq 0 ] && has "$out" "REFUSED (invalid_route)" || { echo "revoke --grant-write without =: $out"; return 1; }
   out="$(bash "$e" status --repo "$T/does-not-exist" 2>&1)"; [ $? -eq 2 ] || { echo "bad --repo: not exit 2"; return 1; }
   [ ! -e "$(cfg "$r")" ] && [ ! -e "$EGRESS" ] || { echo "a usage error wrote something"; return 1; }
 }
@@ -414,7 +428,7 @@ c_malformed() {
   for body in '{"a": 1' '{} {}' '[1, 2]'; do
     r="$(fresh mf)"; mkdir -p "$r/.supervisor"; c="$(cfg "$r")"; printf '%s\n' "$body" > "$c"; cp "$c" "$T/mf.cfg"
     mkdir -p "$(dirname "$EGRESS")"; printf '%s\n' "$body" > "$EGRESS"; cp "$EGRESS" "$T/mf.egress"
-    for sub in "apply --seat refute=$P_RO" "apply --grant $P_RO" remove; do
+    for sub in "apply --seat refute=$P_RO" "apply --grant $P_RO" remove "revoke --seat refute" "revoke --grant $P_RO" "revoke --grant-write worker=$P_RO"; do
       # shellcheck disable=SC2086
       run "$e" "$r" $sub
       [ "$rc" -eq 0 ] && has "$out" "ABORTED (" || { echo "[$body] $sub: rc=$rc out=$out"; return 1; }
@@ -423,18 +437,24 @@ c_malformed() {
   done
   # well-formed JSON of the wrong shape
   r="$(fresh ms)"; mkdir -p "$r/.supervisor"; c="$(cfg "$r")"; printf '{"routing": [1]}\n' > "$c"; cp "$c" "$T/ms.cfg"
-  run "$e" "$r" apply --seat "refute=$P_RO"
-  has "$out" "ABORTED (routing_unexpected_shape)" && untouched "$c" "$T/ms.cfg" || { echo "routing array: $out"; return 1; }
+  for sub in "apply --seat refute=$P_RO" "revoke --seat refute"; do
+    # shellcheck disable=SC2086
+    run "$e" "$r" $sub
+    has "$out" "ABORTED (routing_unexpected_shape)" && untouched "$c" "$T/ms.cfg" || { echo "routing array, $sub: $out"; return 1; }
+  done
   mkdir -p "$(dirname "$EGRESS")"; printf '{"repos": {"%s": {"providers": "x"}}}\n' "$(slug_of ms)" > "$EGRESS"; cp "$EGRESS" "$T/ms.egress"
-  run "$e" "$r" apply --grant "$P_RO"
-  has "$out" "ABORTED (egress_unexpected_shape)" && untouched "$EGRESS" "$T/ms.egress" || { echo "providers string: $out"; return 1; }
+  for sub in "apply --grant $P_RO" "revoke --grant $P_RO" "revoke --grant-write worker=$P_RO"; do
+    # shellcheck disable=SC2086
+    run "$e" "$r" $sub
+    has "$out" "ABORTED (egress_unexpected_shape)" && untouched "$EGRESS" "$T/ms.egress" || { echo "providers string, $sub: $out"; return 1; }
+  done
 }
 
 c_symlink() {
   local e="$1" r c sub; r="$(fresh sl)"; mkdir -p "$r/.supervisor"; c="$(cfg "$r")"
   printf '{"k": 1}\n' > "$T/sl.target"; cp "$T/sl.target" "$T/sl.snap"; ln -s "$T/sl.target" "$c"
   mkdir -p "$(dirname "$EGRESS")"; ln -s "$T/sl.target" "$EGRESS"
-  for sub in "apply --seat refute=$P_RO" "apply --grant $P_RO" remove; do
+  for sub in "apply --seat refute=$P_RO" "apply --grant $P_RO" remove "revoke --seat refute" "revoke --grant $P_RO" "revoke --grant-write worker=$P_RO"; do
     # shellcheck disable=SC2086
     run "$e" "$r" $sub
     has "$out" "ABORTED (symlink)" || { echo "$sub: $out"; return 1; }
@@ -450,7 +470,7 @@ dsnap() { (cd "$1" && { find . | env LC_ALL=C sort; find . -type f -exec cksum {
 c_outside() {
   local e="$1" r o sub before shape
   for shape in with-config no-config; do
-    for sub in "apply --seat refute=$P_RO" remove; do
+    for sub in "apply --seat refute=$P_RO" remove "revoke --seat refute"; do
       r="$(fresh ou)"; o="$T/outside-ou"; rm -rf "$o"; mkdir -p "$o"
       if [ "$shape" = with-config ]; then printf '{"keep":1,"routing":{"seats":{"refute":"claude"}}}\n' > "$o/config.json"; fi
       ln -s "$o" "$r/.supervisor"
@@ -522,6 +542,11 @@ c_no_slug() {
   has "$out" "apply routing: applied (created" || { echo "routing in a non-git dir: $out"; return 1; }
   run "$e" "$r" remove
   has "$out" "remove grant: REFUSED (no_repo_slug)" && has "$out" "remove routing: removed" || { echo "remove: $out"; return 1; }
+  for sub in "revoke --grant $P_RO" "revoke --grant-write worker=$P_RO"; do
+    # shellcheck disable=SC2086
+    run "$e" "$r" $sub
+    has "$out" "revoke grant: REFUSED (no_repo_slug)" && [ ! -e "$EGRESS" ] || { echo "$sub: $out"; return 1; }
+  done
 }
 
 # c_write_refused — config-time eligibility: a write seat takes only `usable for write seats`.
@@ -704,7 +729,80 @@ c_status_write() {
     || { echo "combined call: $out"; return 1; }
 }
 
-CASES="c_usage c_status_default c_status_routed c_verdict_readonly c_verdict_write c_verdict_refused c_refuse_names c_create c_merge c_idempotent c_array c_on_unavailable c_grant c_remove c_malformed c_symlink c_outside c_inside_link c_ancestor_link c_mode c_no_slug c_write_refused c_write_seat c_write_blocked c_write_noanswer c_grant_write c_remove_write c_status_write"
+c_status_json() {
+  local e="$1" r c s j; r="$(fresh sj)"; s="$(slug_of sj)"; c="$(cfg "$r")"
+  seed_egress "$s"
+  jq --arg s "$s" --arg w "$P_WR" '.repos[$s].providers += [$w] | .repos[$s].write_grants = {worker: [$w]}' "$EGRESS" > "$T/sj.e" && mv "$T/sj.e" "$EGRESS"
+  mkdir -p "$r/.supervisor"; printf '{"routing":{"seats":{"refute":"%s:m-1","worker":["%s","claude"]},"on_unavailable":"strict"}}\n' "$P_RO" "$P_WR" > "$c"
+  cp "$c" "$T/sj.cfg"; cp "$EGRESS" "$T/sj.egress"
+  j="$(bash "$e" status --json --repo "$r" 2>/dev/null)" || { echo "status --json: non-zero exit"; return 1; }
+  printf '%s' "$j" | jq -se 'length == 1' >/dev/null || { echo "not one JSON document: $j"; return 1; }
+  printf '%s' "$j" | jq -e --arg s "$s" --arg w "$P_WR" --arg ro "$P_RO" '
+    .schema_version == 1 and .repo == $s and .routing_state == "present" and .routing.on_unavailable == "strict"
+    and .grants == ["zeta", $w] and .write_grants == {worker: [$w]}
+    and (.seats | length) == 17 and ([.seats[] | select(.kind == "write") | .id] == ["worker", "heal_fix", "drain_fix"])
+    and (.seats[] | select(.id == "refute") | .configured == ($ro + ":m-1") and .source == "config" and .on_unavailable == "strict")
+    and (.seats[] | select(.id == "worker") | .configured == [$w, "claude"])
+    and (.seats[] | select(.id == "plan_reviewer") | .provider == "claude" and .source == "default" and .model == null and .reason == null and .configured == null)' >/dev/null \
+    || { echo "status --json shape: $j"; return 1; }
+  untouched "$c" "$T/sj.cfg" && untouched "$EGRESS" "$T/sj.egress" || { echo "status --json wrote something"; return 1; }
+  # no config, no egress, no git repo: still one object, nulls not errors
+  rm -rf "$T/sj-plain"; mkdir -p "$T/sj-plain"; rm -rf "$HOME/.claude"
+  j="$(bash "$e" status --json --repo "$T/sj-plain" 2>/dev/null)"
+  printf '%s' "$j" | jq -e '.repo == null and .routing_state == "no_config" and .routing == null and .grants == [] and .write_grants == {} and (.seats | length) == 17' >/dev/null \
+    || { echo "status --json with nothing: $j"; return 1; }
+}
+
+c_revoke_seat() {
+  local e="$1" r c; r="$(fresh rs)"; c="$(cfg "$r")"
+  seed_cfg "$r"
+  jq --arg ro "$P_RO" '.routing = {seats: {refute: $ro, red_team: ($ro + ":m")}, on_unavailable: "strict"}' "$c" > "$T/rs.c" && mv "$T/rs.c" "$c"
+  cp "$c" "$T/rs.cfg"
+  run "$e" "$r" revoke --seat refute
+  [ "$rc" -eq 0 ] && has "$out" "revoke routing: revoked" || { echo "revoke --seat: rc=$rc out=$out"; return 1; }
+  [ "$(jq -S . "$c")" = "$(jq -S 'del(.routing.seats.refute)' "$T/rs.cfg")" ] || { echo "more than the one seat changed: $(cat "$c")"; return 1; }
+  [ "$(nbackups "$c")" = "1" ] && cmp -s "$T/rs.cfg" "$(first_backup "$c")" || { echo "backup missing or differs"; return 1; }
+  [ ! -e "$EGRESS" ] || { echo "a seat revoke wrote the egress file"; return 1; }
+  run "$e" "$r" revoke --seat red_team
+  jq -e '.routing == {on_unavailable: "strict"} and .auto_review == false' "$c" >/dev/null || { echo "emptied .seats not deleted, or on_unavailable lost: $(cat "$c")"; return 1; }
+  cp "$c" "$T/rs.cfg2"
+  run "$e" "$r" revoke --seat red_team
+  has "$out" "revoke routing: no-op" && cmp -s "$c" "$T/rs.cfg2" && [ "$(nbackups "$c")" = "2" ] || { echo "second revoke not a no-op: $out"; return 1; }
+  # the last seat AND no other routing key: .routing itself goes
+  jq --arg ro "$P_RO" '.routing = {seats: {refute: $ro}}' "$c" > "$T/rs.c" && mv "$T/rs.c" "$c"
+  run "$e" "$r" revoke --seat refute
+  jq -e 'has("routing") | not' "$c" >/dev/null || { echo "an emptied .routing was left behind: $(cat "$c")"; return 1; }
+  run "$e" "$r" revoke --seat nosuchseat
+  has "$out" "REFUSED (unknown_seat)" || { echo "unknown seat not refused: $out"; return 1; }
+}
+
+c_revoke_grant() {
+  local e="$1" r s; r="$(fresh rg)"; s="$(slug_of rg)"
+  seed_egress "$s"
+  jq --arg s "$s" --arg w "$P_WR" --arg ro "$P_RO" '.repos[$s].providers = ["zeta", $w, $ro]
+    | .repos[$s].write_grants = {worker: [$w], drain_fix: [$w, $ro]} | .repos["other/repo"].providers += [$w]' "$EGRESS" > "$T/rg.e" && mv "$T/rg.e" "$EGRESS"
+  cp "$EGRESS" "$T/rg.egress"
+  run "$e" "$r" revoke --grant-write "drain_fix=$P_RO"
+  [ "$rc" -eq 0 ] && has "$out" "revoke grant: revoked" || { echo "revoke --grant-write: $out"; return 1; }
+  [ "$(jq -S . "$EGRESS")" = "$(jq -S --arg s "$s" --arg w "$P_WR" '.repos[$s].write_grants.drain_fix = [$w]' "$T/rg.egress")" ] || { echo "write-grant revoke changed more: $(cat "$EGRESS")"; return 1; }
+  [ "$(nbackups "$EGRESS")" = "1" ] && cmp -s "$T/rg.egress" "$(first_backup "$EGRESS")" || { echo "backup missing or differs"; return 1; }
+  cp "$EGRESS" "$T/rg.egress2"
+  run "$e" "$r" revoke --grant "$P_WR"
+  [ "$(jq -S . "$EGRESS")" = "$(jq -S --arg s "$s" --arg ro "$P_RO" '.repos[$s].providers = ["zeta", $ro] | del(.repos[$s].write_grants)' "$T/rg.egress2")" ] \
+    || { echo "--grant did not take the provider out of providers and every write list (or touched more): $(cat "$EGRESS")"; return 1; }
+  jq -e --arg w "$P_WR" '.repos["other/repo"].providers == ["keepme", $w] and .extra.k == [1, 2]' "$EGRESS" >/dev/null || { echo "another repo's grant or key changed"; return 1; }
+  [ ! -e "$(cfg "$r")" ] || { echo "a grant revoke wrote the repo config"; return 1; }
+  cp "$EGRESS" "$T/rg.egress3"
+  run "$e" "$r" revoke --grant "$P_WR"
+  has "$out" "revoke grant: no-op" && cmp -s "$EGRESS" "$T/rg.egress3" && [ "$(nbackups "$EGRESS")" = "2" ] || { echo "second revoke not a no-op: $out"; return 1; }
+  run "$e" "$r" revoke --grant claude
+  has "$out" "REFUSED (claude_needs_no_grant)" && cmp -s "$EGRESS" "$T/rg.egress3" || { echo "claude revoke: $out"; return 1; }
+  # the last grant goes: the emptied list is deleted, not left as []
+  run "$e" "$r" revoke --grant zeta --grant "$P_RO"
+  jq -e --arg s "$s" '.repos[$s] | has("providers") | not' "$EGRESS" >/dev/null || { echo "an emptied providers list was left behind: $(cat "$EGRESS")"; return 1; }
+}
+
+CASES="c_usage c_status_default c_status_routed c_verdict_readonly c_verdict_write c_verdict_refused c_refuse_names c_create c_merge c_idempotent c_array c_on_unavailable c_grant c_remove c_malformed c_symlink c_outside c_inside_link c_ancestor_link c_mode c_no_slug c_write_refused c_write_seat c_write_blocked c_write_noanswer c_grant_write c_remove_write c_status_write c_status_json c_revoke_seat c_revoke_grant"
 
 echo "== setup-routing.sh =="
 for c in $CASES; do
@@ -730,9 +828,13 @@ mutant() {
 }
 mutant remove-deletes-everything '{ if (index($0, "proposed=\"$(jq '\''del(.routing)'\''")) sub(/del\(\.routing\)/, "del(.)"); print }' c_remove
 mutant no-containment '{ if (index($0, "cpl_check_write \"$1\" \"$CFG\" \"$REPO\" symlink")) sub(/cpl_check_write/, "true"); print }' c_outside
+mutant revoke-routing-no-guard '/^revoke_routing\(\)/ { f = 1 } f && index($0, "refuse_cfg") { sub(/refuse_cfg/, "true"); f = 0 } { print }' c_outside
+mutant revoke-grant-no-symlink-guard '/^revoke_grant\(\)/ { f = 1 } f && index($0, "refuse_symlink") { sub(/refuse_symlink/, "true"); f = 0 } { print }' c_symlink
 mutant no-verdict-gate '/^provider_usable\(\) \{/ { print; print "  return 0"; next } { print }' c_verdict_refused
 mutant no-idempotent-exit '/if \[ "\$proposed" = "\$current" \]; then/ { skip = 4 } skip > 0 { skip--; next } { print }' c_idempotent
 mutant write-gate-accepts-read-only '/^provider_write_usable\(\) \{/ { inw = 1 } inw && /"usable for write seats"\) repo_write_ok/ { sub(/"usable for write seats"\)/, "\"usable for read-only seats\"|\"usable for write seats\")"); inw = 0 } { print }' c_write_refused
+mutant revoke-grant-leaves-write-grants '{ if (index($0, ".value -= ($g + [$w[]")) sub(/\$g \+ /, ""); print }' c_revoke_grant
+mutant revoke-seat-deletes-routing '{ if (index($0, ".routing.seats = ((.routing.seats // {}) | with_entries(")) $0 = "      del(.routing) | ."; print }' c_revoke_seat
 mutant no-write-blocked-refusal '{ if (index($0, "[ \"$REPO_CHECK\" = \"ok\" ] && return 0")) $0 = "  return 0"; print }' c_write_blocked
 
 echo
