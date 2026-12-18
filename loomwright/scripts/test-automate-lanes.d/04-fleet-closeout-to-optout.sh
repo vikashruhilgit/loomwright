@@ -203,6 +203,45 @@ has "AF6i … the retry line, then the backstop's not-finalized line for it" "$o
 check "AF6j … no backstop line, the lane kept and not checked off" \
   "$(printf '%s\n' "$out" | grep -c 'fleet-closeout: backstop — ' | tr -d ' '):$([ -d "$L6H1" ] && echo kept):$(grep -c '^- \[ \] reqs/a.md$' "$RF6H" | tr -d ' ')" "0:kept:1"
 
+# AF6k the 2026-12-18 L1 case: the lane's push was refused (home_path) for a ## Progress line an older release
+# wrote naming its closeout-leftover marker by the absolute $HOME path. On an idle lane fleet-closeout rewrites
+# that prefix `~/` (progress-tidy-home), the re-scan reads clean and the backstop retries the push; a lane whose
+# file still holds ANOTHER user's home path stays the owner's (the scrub is unchanged).
+FH="$T/fakehome-af6k"; mkdir -p "$FH"
+PARENT6K=automate-2026-10-10-180000; RF6K="$P/.supervisor/automate/$PARENT6K.md"; LR6K="$T/work/primary-lanes/$PARENT6K"
+printf '# Automate Run: %s\n\n## Status: running\n\n## Queue\n- [ ] reqs/a.md\n\n## Progress\n' "$PARENT6K" > "$RF6K"
+PR6K1="https://github.com/o/r/pull/171"
+ae_lane "$RF6K" "$LR6K" 1 ".supervisor/requirements/t/af6k.md" "$PR6K1" awaiting_merge; L6K1="$ABL"
+LRF6K="$L6K1/.supervisor/automate/$PARENT6K-L1.md"; MK6K="$L6K1/.supervisor/automate/$PARENT6K-L1.meta-push-failed"
+printf -- '- 2026-12-18T08:52:11Z merge-watch: closeout leftover for %s: branch — skipped [safe] would run: git branch -D feature/x; marker written — %s/studio-work/L1/.supervisor/automate/%s-L1.closeout-leftover\n' \
+  "$PR6K1" "$FH" "$PARENT6K" >> "$LRF6K"
+printf '%s\n' "2026-12-18T12:37:41Z scrub .supervisor/automate/$PARENT6K-L1.md: home_path" \
+  "meta_sync: scrub .supervisor/automate/$PARENT6K-L1.md: home_path" "meta_sync: aborted — scrub hit(s) above" > "$MK6K"
+check "AF6k precondition: the lane run file's ## Progress holds the absolute home path" \
+  "$(awk '/^## /{ s = ($0 == "## Progress") } s' "$LRF6K" | grep -cF "$FH/studio-work/" | tr -d ' ')" 1
+out="$(STUB_SCRUB_HOME="$FH" LOOMWRIGHT_TIDY_HOME="$FH" AF_MERGED="$PR6K1" af fleet-closeout "$RF6K")"; rc=$?
+printf '%s\n' "$out" | sed 's/^/       | /'
+has "AF6k a home_path refusal of the lane's own Loomwright-written line: tidied, re-scanned clean, the push retried" "$out" \
+  "fleet-closeout: retry — L1 meta-push retried (the scrub now reads 1 path(s) clean): lane-convert-ready (exit 0) — lane-convert-ready: finalize — finalize-empty: finalized"
+check "AF6l … the marker is gone, the lane checked off and removed, no human line" \
+  "$rc:$([ -f "$MK6K" ] && echo marker || echo none):$(grep -c '^- \[x\] reqs/a.md$' "$RF6K" | tr -d ' '):$([ -d "$L6K1" ] && echo kept || echo removed):$(printf '%s\n' "$out" | grep -c 'fleet-closeout: human — ' | tr -d ' ')" "0:none:1:removed:0"
+check "AF6l2 … the pushed lane run file names the marker ~/…, never the absolute home" \
+  "$(grep -cF "marker written — ~/studio-work/L1/" "$T/remote-af/.supervisor/automate/$PARENT6K-L1.md" 2>/dev/null | tr -d ' '):$(grep -cF "$FH/" "$T/remote-af/.supervisor/automate/$PARENT6K-L1.md" 2>/dev/null | tr -d ' ')" "1:0"
+PARENT6M=automate-2026-10-10-190000; RF6M="$P/.supervisor/automate/$PARENT6M.md"; LR6M="$T/work/primary-lanes/$PARENT6M"
+printf '# Automate Run: %s\n\n## Status: running\n\n## Queue\n- [ ] reqs/a.md\n\n## Progress\n' "$PARENT6M" > "$RF6M"
+PR6M1="https://github.com/o/r/pull/181"
+ae_lane "$RF6M" "$LR6M" 1 ".supervisor/requirements/t/af6m.md" "$PR6M1" awaiting_merge; L6M1="$ABL"
+LRF6M="$L6M1/.supervisor/automate/$PARENT6M-L1.md"; MK6M="$L6M1/.supervisor/automate/$PARENT6M-L1.meta-push-failed"
+printf -- '- 2026-12-18T08:52:11Z note — %s/notes.txt\n' "$FH" >> "$LRF6M"
+printf '%s\n' "2026-12-18T12:37:41Z scrub .supervisor/automate/$PARENT6M-L1.md: home_path" \
+  "meta_sync: scrub .supervisor/automate/$PARENT6M-L1.md: home_path" > "$MK6M"
+S6M="$(cksum < "$LRF6M")"
+out="$(STUB_SCRUB_HOME="$FH" LOOMWRIGHT_TIDY_HOME="$T/another-home" AF_MERGED="$PR6M1" af fleet-closeout "$RF6M")"
+has "AF6m a home path that is NOT this user's stays the owner's (no tidy, no backstop)" "$out" \
+  "fleet-closeout: human — L1 meta-push-failed: 2026-12-18T12:37:41Z scrub .supervisor/automate/$PARENT6M-L1.md: home_path"
+check "AF6m2 … the lane run file byte-unchanged, the marker and the lane kept" \
+  "$(cksum < "$LRF6M"):$([ -f "$MK6M" ] && echo marker):$([ -d "$L6M1" ] && echo kept)" "$S6M:marker:kept"
+
 # AF10-AF13 the parent finalize's edges, on a parent whose only lane is already removed (the table row
 # reads `removed`), so a call goes straight to the wave end. A helpers wrapper in front of the real copy
 # can refuse runfile-write (FC_REFUSE); mode off runs through the no-op trail stub (records its calls).

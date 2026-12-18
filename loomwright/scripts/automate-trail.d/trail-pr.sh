@@ -542,6 +542,9 @@ trail_pr() {
   run_id="$(basename "$runfile" .md)"
   TRAIL_ROOT="$root"
   cd "$root" || { echo "$skip_prefix cannot enter checkout"; return 0; }
+  # Before ANY publish: older ## Progress lines' $HOME prefix is written `~/` (progress-tidy-home, fail-safe:
+  # a refused tidy leaves the file as it was); meta-sync's home_path scrub stays exactly as strict.
+  bash "$HERE/automate-helpers.sh" progress-tidy-home "$rf_abs" >/dev/null 2>&1 || true
 
   # ---- branch mode: push to the metadata branch instead of opening a PR -----
   local bm; bm="$(_branch_mode "$root")"

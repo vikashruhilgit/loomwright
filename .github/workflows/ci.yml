@@ -134,6 +134,17 @@ jobs:
           bash scripts/test-check-locale-prefix.sh
           bash scripts/check-locale-prefix.sh
 
+      # No ## Progress writer may put an absolute home path (/Users/<name>/) into a run file: meta-sync's
+      # home_path scrub (strict on purpose) then refuses the whole run file, as it did for a lane on
+      # 2026-12-18. The gate pins the one write gate (_runfile_install writes the user's $HOME `~/` in
+      # ## Progress) and flags a writer call whose line interpolates $HOME/$PWD/$rf_abs or a literal home
+      # path. Root scripts/test-*.sh are not globbed by run-self-tests.sh, hence the explicit self-test
+      # line. No `|| true`: fail-CLOSED gate.
+      - name: Check no ## Progress writer emits an absolute home path
+        run: |
+          bash scripts/test-check-progress-home-path.sh
+          bash scripts/check-progress-home-path.sh
+
       # Agent, command, skill and command-part prose (plus the named runtime docs/ files
       # supervisor-legacy-phases.md and PROVIDER_ROUTING.md) runs in the USER's project, where
       # scripts/<x>.sh does not exist: a repo-relative call to a plugin-only script exits 127. Such a call must go through
