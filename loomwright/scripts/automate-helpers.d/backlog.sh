@@ -2,7 +2,7 @@
 # by the dispatcher's _ah_usage in _AH_HELP_SEGMENTS order; fixture: fixtures/automate-helpers-help/backlog.golden.
 #:  item-state       <item> [--json] [--root <checkout>]  # parallel-automate/18a: READ-ONLY — the ONE status reader: prints `<state>\t<item>\t<evidence>` (state from the closed set done|abandoned|parked|proposed|follow_up|brief_shipped|merged_unstamped|pr_open|in_flight|conflict|open|unknown, first match of the precedence in the backlog.sh header) plus one `stale_run\t<run file>\t<reason>` row per unfinished run whose ## Current the item's own stamp beats; --json prints ONE object; exit 1 on usage / item not found
 #:  backlog          [--json] [--state <s>] [--unknown | --verify-list [<item>...]] [--offline] [--root <checkout>]  # parallel-automate/18a: READ-ONLY board — every requirement item (the _rs_skip_path set) once, grouped by folder, with item-state's state + evidence, run / lane, PR and a right-size column (ONE `right-size --json` call; failure ⇒ `unknown`), totals summing to the item count and `stale_run` runs; ONE cached `gh pr list` read per state (merged, open), gh failing ⇒ every PR field `unverified` + header `github: unverified`; --offline makes no gh call and no right-size call and reads exactly as both failing (`github: unverified`, right-size `unknown`; an item whose only merge evidence is a merged PR is not `merged_unstamped`); --state filters rows (totals stay whole-tree); --unknown lists unknown + brief_shipped items with a suggested fix; --verify-list lists items with no merge evidence (brief_shipped, unknown, conflict, or the named items) with candidate merged PRs; writes nothing; exit 1 on usage
-#:  backlog-stamp    <item> <done|done_with_escalation|abandoned|kept-open> [--pr <url>]... [--owed <text>] [--reason <text>] [--supersedes <run_id>] [--date YYYY-MM-DD] [--root <checkout>] --confirm  # parallel-automate/18a: the owner-approved stamp writer — appends exactly the engine shape (done / done_with_escalation: closeout's sentinel + `## Status:` + Completed + Brief + one PR line per --pr [+ Owed]; abandoned: `## Status: done_with_escalation — ABANDONED (<reason>)`; kept-open: `- **Kept open:** <date> — supersedes <run_id>`) to ONE file under <root>/.supervisor/requirements/; without --confirm prints the block and writes nothing; refuses (exit 1, nothing written) an already-done item, a path outside the requirements tree, and an absolute home path in any argument but the --root locator
+#:  backlog-stamp    <item> <done|done_with_escalation|abandoned|kept-open> [--pr <url>]... [--owed <text>] [--reason <text>] [--supersedes <run_id>] [--date YYYY-MM-DD] [--root <checkout>] --confirm  # parallel-automate/18a: the owner-approved stamp writer — appends exactly the engine shape (done / done_with_escalation: closeout's sentinel + `## Status:` + Completed + Brief + one PR line per --pr [+ Owed]; abandoned: `## Status: done_with_escalation — ABANDONED (<reason>)`; kept-open: `- **Kept open:** <date> — supersedes <run_id>`) to ONE file under <root>/.supervisor/requirements/; without --confirm prints the block and writes nothing; refuses (exit 1, nothing written) an already-done item, a path outside the requirements tree, and an absolute home path in any argument but the --root locator; in branch mode (`setup-memory.sh mode` on, not an /automate lane) --confirm first pulls the metadata branch (a failed pull or an unknown mode refuses, nothing written; an item already done there is refused like a local one) and then publishes the stamped file through meta-publish, printing its verdict as `backlog-stamp: meta-publish: …`
 
 # --------------------------------------------------------------------------- #
 # backlog — every requirement item's real state, derived from evidence (parallel-automate/18a).
@@ -694,6 +694,34 @@ backlog_board() {
 
 # backlog-stamp <item> <mode> … --confirm (usage above). Validation first, then the --confirm guard,
 # then ONE append through a temp copy + mv.
+# _bl_meta_pull <root> — branch mode, before a --confirm stamp reads the item: the item's state on the
+# metadata branch wins over this checkout's copy. 2026-12-17: a stamp edited the file locally while
+# origin/loomwright-meta already held the lane trail's `## Status: done`, so the next /automate start
+# failed `meta-entry: failed — conflict` on it. Sets _BL_META_BRANCH to the branch when it pulled (the
+# caller publishes after the write), empty when mode is off or this is an /automate lane (a lane
+# publishes at wave end, as meta-publish skips it). An unknown mode or a failed pull refuses: nothing
+# written. LOOMWRIGHT_META_SYNC_BIN (the dispatcher's test seam) selects the meta-sync script.
+_BL_META_BRANCH=""
+_bl_meta_pull() {
+  local root="$1" here mode ms out rc=0 reason
+  here="$(cd "$(dirname "$0")" && pwd)"
+  mode="$(bash "$here/setup-memory.sh" --root "$root" mode 2>/dev/null | head -n1 || true)"
+  case "$mode" in
+    off) return 0 ;;
+    "on "?*) ;;
+    "unknown "*) _bl_fail backlog-stamp "refused — branch mode unknown (${mode#unknown }); nothing written" ;;
+    *) _bl_fail backlog-stamp "refused — branch mode unknown (setup-memory.sh mode printed '${mode}'); nothing written" ;;
+  esac
+  if bash "$here/automate-lanes.sh" lane-info --root "$root" >/dev/null 2>&1; then return 0; fi
+  ms="${LOOMWRIGHT_META_SYNC_BIN:-$here/meta-sync.sh}"
+  out="$(bash "$ms" pull --branch "${mode#on }" --root "$root" 2>&1)" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    reason="$(printf '%s\n' "$out" | sed -n 's/^meta_sync: //p' | awk 'NF { printf "%s%s", (n++ ? "; " : ""), $0 }')"
+    _bl_fail backlog-stamp "refused — the ${mode#on } pull failed (${reason:-meta-sync.sh pull exited $rc}); nothing written"
+  fi
+  _BL_META_BRANCH="${mode#on }"
+}
+
 # _bl_calendar_day <YYYY-MM-DD> — true when the (already shape-checked) date names a real day: the
 # month's length, February 29 only in a Gregorian leap year. Pure shell arithmetic, so it reads the
 # same under BSD and GNU `date`.
@@ -760,11 +788,13 @@ backlog_stamp() {
   esac
   root="$(_rsz_root "$root")" || _bl_fail backlog-stamp "--root is not a directory"
   [ -n "$root" ] && [ -d "$root/.supervisor/requirements" ] || _bl_fail backlog-stamp "refused — no .supervisor/requirements/ under the root (nothing written)"
+  # branch mode: pull before the item is read, so the done check below sees the branch's state
+  [ "$confirm" = 1 ] && _bl_meta_pull "$root"
   f="$(_bl_resolve "$given" "$root")" || _bl_fail backlog-stamp "refused — item not found: $given (nothing written)"
   case "$f" in "$root/.supervisor/requirements/"*) ;; *) _bl_fail backlog-stamp "refused — not under .supervisor/requirements/: $given (nothing written)" ;; esac
   [ ! -L "$f" ] || _bl_fail backlog-stamp "refused — the item is a symlink (nothing written)"
   rel="${f#"$root"/}"
-  if is_done "$f"; then _bl_fail backlog-stamp "refused — $rel is already done (nothing written)"; fi
+  if is_done "$f"; then _bl_fail backlog-stamp "refused — $rel is already done${_BL_META_BRANCH:+ on $_BL_META_BRANCH} (nothing written)"; fi
   case "$mode" in
     done|done_with_escalation)
       _rs_load_brief_pointer
@@ -804,6 +834,16 @@ backlog_stamp() {
       abandoned) printf 'backlog-stamp: stamped %s — done_with_escalation %s ABANDONED\n' "$rel" "$em" ;;
       *) printf 'backlog-stamp: stamped %s — %s\n' "$rel" "$mode" ;;
     esac
+    # branch mode: publish exactly this file, so this checkout never holds a stamp the branch lacks.
+    # meta-publish never undoes the write; a failed publish names its retry command, whose --paths-from list
+    # is this one: it is kept (under .supervisor/, never synced) only when such a retry command was printed.
+    if [ -n "$_BL_META_BRANCH" ]; then
+      tmp="$(mktemp "$root/.supervisor/backlog-stamp-publish.XXXXXX")" || { echo "backlog-stamp: meta-publish: FAILED — cannot create the path list; publish $rel with meta-publish"; return 0; }
+      printf '%s\n' "$rel" > "$tmp"
+      a="$(meta_publish --paths-from "$tmp" --root "$root")"
+      printf '%s\n' "$a" | sed 's/^/backlog-stamp: /'
+      case "$a" in "meta-publish: FAILED — "*"; retry: "*) ;; *) rm -f "$tmp" ;; esac
+    fi
     return 0
   fi
   rm -f "$tmp"; _bl_unlock "$lk"

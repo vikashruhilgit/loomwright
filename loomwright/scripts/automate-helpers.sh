@@ -63,7 +63,9 @@
 # A sixth carve-out, in THIS process: `backlog-stamp` (automate-helpers.d/backlog.sh), run only on
 # the owner's per-item approval, writes ONLY one requirement file under <root>/.supervisor/requirements/,
 # only under `--confirm` (without it: prints the block, writes nothing, exit 1) — appended through a
-# temp copy + mv; never git, never `gh`. (`item-state` / `backlog` beside it are read-only.)
+# temp copy + mv; never git on the code branch, never `gh`. In branch mode (not a lane) --confirm pulls
+# the metadata branch through meta-sync.sh first and publishes the one stamped file through meta-publish
+# after, so a stamp never leaves a copy the next meta-entry refuses as a conflict. (`item-state` / `backlog` beside it are read-only.)
 # A seventh carve-out, in THIS process: `followup-bundle` (automate-helpers.d/followup.sh), run only on
 # the owner's explicit invocation, writes ONLY one requirement file under <root>/.supervisor/requirements/
 # (never inside proposed/; a temp copy beside it + mv), removes exactly the named follow-up drafts from
