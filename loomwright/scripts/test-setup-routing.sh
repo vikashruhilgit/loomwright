@@ -130,10 +130,12 @@ set -- $names
 P_RO="$1"; P_WR="$2"; P_NO="$3"
 P_UNPROBED="no-such-provider-zz"
 
+# SMOKE_LOG — the one file every stub appends its smoke to while it exists; a case creates it to count smokes.
+SMOKE_LOG="$T/smokes.log"
 # make_stub <cli> <smoke: pass|garbage> <help-text> — a fake provider CLI on PATH.
 make_stub() {
   {
-    printf '#!/usr/bin/env bash\nSMOKE=%q\nHELP_TEXT=%q\nSMOKE_LOG=%q\n' "$2" "$3" "$T/smokes.log"
+    printf '#!/usr/bin/env bash\nSMOKE=%q\nHELP_TEXT=%q\nSMOKE_LOG=%q\n' "$2" "$3" "$SMOKE_LOG"
     cat <<'STUB'
 case "${1:-}" in
   --version) printf '1.0.0\n'; exit 0 ;;
@@ -785,15 +787,15 @@ c_revoke_seat() {
 c_seats() {
   local e="$1" r c n; r="$(fresh ss)"; c="$(cfg "$r")"
   seed_cfg "$r"
-  STUB_SMOKE_LOG="$T/smokes.log"; : > "$STUB_SMOKE_LOG"
+  : > "$SMOKE_LOG"
   run "$e" "$r" apply --seats "refute=$P_RO,heal_voter=$P_RO,red_team=$P_WR:m1"
-  [ "$rc" -eq 0 ] && has "$out" "apply routing: applied" || { rm -f "$STUB_SMOKE_LOG"; echo "apply --seats: rc=$rc out=$out"; return 1; }
+  [ "$rc" -eq 0 ] && has "$out" "apply routing: applied" || { rm -f "$SMOKE_LOG"; echo "apply --seats: rc=$rc out=$out"; return 1; }
   jq -e --arg ro "$P_RO" --arg w "$P_WR" '.routing.seats == {refute: $ro, heal_voter: $ro, red_team: ($w + ":m1")}' "$c" >/dev/null \
-    && [ "$(nbackups "$c")" = "1" ] || { rm -f "$STUB_SMOKE_LOG"; echo "three seats, one backup: $(cat "$c")"; return 1; }
+    && [ "$(nbackups "$c")" = "1" ] || { rm -f "$SMOKE_LOG"; echo "three seats, one backup: $(cat "$c")"; return 1; }
   # ONE provider check for the whole list: each probed provider's smoke ran exactly once.
-  n="$(grep -c "lwstub-$P_RO\$" "$STUB_SMOKE_LOG")"
-  [ "$n" = "1" ] && [ "$(sort "$STUB_SMOKE_LOG" | uniq -d | wc -l | tr -d ' ')" = "0" ] || { rm -f "$STUB_SMOKE_LOG"; echo "smokes not once each ($n): $(cat "$STUB_SMOKE_LOG")"; return 1; }
-  rm -f "$STUB_SMOKE_LOG"
+  n="$(grep -c "lwstub-$P_RO\$" "$SMOKE_LOG")"
+  [ "$n" = "1" ] && [ "$(sort "$SMOKE_LOG" | uniq -d | wc -l | tr -d ' ')" = "0" ] || { rm -f "$SMOKE_LOG"; echo "smokes not once each ($n): $(cat "$SMOKE_LOG")"; return 1; }
+  rm -f "$SMOKE_LOG"
   # an empty item is REFUSED, never skipped; nothing written
   cp "$c" "$T/ss.cfg"
   for v in "refute=$P_RO,,red_team=$P_RO" ",refute=$P_RO" "refute=$P_RO,"; do
@@ -876,6 +878,7 @@ mutant() {
     ok "MUTATION CONTROL $name: $case_fn is red against the mutant"
   fi
 }
+mutant seats-probe-per-seat '{ if (index($0, "[ \"$VERDICTS_LOADED\" -eq 0 ] || return 0")) next; print }' c_seats
 mutant remove-deletes-everything '{ if (index($0, "proposed=\"$(jq '\''del(.routing)'\''")) sub(/del\(\.routing\)/, "del(.)"); print }' c_remove
 mutant no-containment '{ if (index($0, "cpl_check_write \"$1\" \"$CFG\" \"$REPO\" symlink")) sub(/cpl_check_write/, "true"); print }' c_outside
 mutant revoke-routing-no-guard '/^revoke_routing\(\)/ { f = 1 } f && index($0, "refuse_cfg") { sub(/refuse_cfg/, "true"); f = 0 } { print }' c_outside
