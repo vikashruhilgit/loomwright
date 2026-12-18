@@ -82,6 +82,22 @@ jobs:
           bash scripts/test-check-prompt-history-refs.sh
           bash scripts/check-prompt-history-refs.sh
 
+      # Unexplained glossary terms in the fixed owner-facing messages of the hook scripts and the
+      # start-of-session helpers may only go down. Same shape as the history-refs step above: main
+      # is fetched into a DEDICATED ref (never refs/remotes/origin/main) and
+      # PLAIN_LANGUAGE_REQUIRE_BASE=1 makes an unresolvable base an ERROR; a base with no baseline
+      # file yet is the bootstrap skip, which passes by design (scripts/check-plain-language.sh
+      # header). Root scripts/test-*.sh are not globbed by run-self-tests.sh, hence explicit.
+      # No error suppression: fail-CLOSED correctness gate.
+      - name: Check plain language in fixed owner messages (unexplained-jargon ratchet)
+        env:
+          PLAIN_LANGUAGE_BASE: refs/plain-language/base
+          PLAIN_LANGUAGE_REQUIRE_BASE: "1"
+        run: |
+          git fetch --no-tags --depth=1 origin +refs/heads/main:refs/plain-language/base
+          bash scripts/test-check-plain-language.sh
+          bash scripts/check-plain-language.sh
+
       - name: Check shared agent prefix (byte-identity gate)
         run: |
           bash scripts/test-check-shared-prefix.sh
