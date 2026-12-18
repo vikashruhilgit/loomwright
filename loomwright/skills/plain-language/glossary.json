@@ -1,5 +1,5 @@
 {
-  "_comment": "The one home of the internal-term -> plain-phrase mapping and the owner-report labels. Read by skills/plain-language/SKILL.md (a prompt) and by the readability eval's scorer (jq). Add a term here, never in a prompt.",
+  "_comment": "The one home of the internal-term -> plain-phrase mapping and the owner-report labels. Find its readers with `grep -rl glossary.json loomwright scripts`. Add a term here, never in a prompt. A new term counts against the fixed-message baseline (scripts/check-plain-language.sh) at once, so explain its existing unexplained uses in the same change.",
   "schema_version": 1,
   "labels": {
     "done": "Done:",
