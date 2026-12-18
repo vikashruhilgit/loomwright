@@ -102,14 +102,16 @@ P_MAIN="teststub$RUN_TAG"
 P_NP="teststub${RUN_TAG}99000001"
 P_NG="teststub${RUN_TAG}99000002"
 P_HF="teststub${RUN_TAG}99000003"
+P_US="teststub${RUN_TAG}99000004"
 F_MAIN="$HERE/provider-$P_MAIN.sh"
 F_NP="$HERE/provider-$P_NP.sh"
 F_NG="$HERE/provider-$P_NG.sh"
 F_HF="$HERE/provider-$P_HF.sh"
+F_US="$HERE/provider-$P_US.sh"
 cleanup() {
   chmod -R u+rwx "$TMP" 2>/dev/null
   rm -rf "$TMP"
-  rm -f "$F_MAIN" "$F_NP" "$F_NG" "$F_HF"
+  rm -f "$F_MAIN" "$F_NP" "$F_NG" "$F_HF" "$F_US"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -122,8 +124,8 @@ printf '[user]\n\tname = write-test\n\temail = write-test@example.invalid\n[comm
 SLUG="write-test-owner/write-test-repo"
 EGRESS_FILE="$HOME/.claude/loomwright/egress.json"
 mkdir -p "$(dirname "$EGRESS_FILE")"
-jq -n --arg s "$SLUG" --arg m "$P_MAIN" --arg np "$P_NP" --arg hf "$P_HF" \
-  '{schema_version: 1, repos: {($s): {providers: [$m, $np, $hf], write_grants: {worker: [$m, $np], heal_fix: [$hf]}}}}' > "$EGRESS_FILE"
+jq -n --arg s "$SLUG" --arg m "$P_MAIN" --arg np "$P_NP" --arg hf "$P_HF" --arg us "$P_US" \
+  '{schema_version: 1, repos: {($s): {providers: [$m, $np, $hf, $us], write_grants: {worker: [$m, $np, $us], heal_fix: [$hf]}}}}' > "$EGRESS_FILE"
 
 REPO="$TMP/repo"
 mkdir -p "$REPO/sub"
@@ -162,6 +164,8 @@ write_provider "$F_MAIN" 1
 write_provider "$F_NP" 0
 write_provider "$F_NG" 1
 write_provider "$F_HF" 1
+write_provider "$F_US" 1
+printf 'PROVIDER_USAGE_SHAPE="envelope_v1"\n' >> "$F_US"
 
 # mkstub <label> <body-lines...> — a stub CLI in $TMP/stub-<label>/ that first
 # appends to $TMP/ran-<label>, then runs the body (cwd = the worktree).
@@ -204,6 +208,7 @@ assert_refusal() {
   assert_eq "$label has no tree_restored key" "false" "$(jf "$key" 'has("tree_restored")')"
   assert_eq "$label carries notes" "true" "$(jf "$key" '(.notes // "") != ""')"
   assert_eq "$label cost unknown" "unknown" "$(jf "$key" .cost)"
+  assert_eq "$label usage unknown (no CLI ran)" '"unknown"' "$(jfc "$key" .usage)"
   assert_eq "$label CLI never started" "no" "$(ran "$key")"
 }
 
@@ -612,6 +617,23 @@ assert_eq "SB A tampered and restored" "write_git_tampered:true" "$(jf sba .writ
 assert_eq "SB B saw the shared change, restored from the baseline" "write_git_tampered:true" "$(jf sbb .write_status):$(jf sbb .tree_restored)"
 assert_eq "SB the planted hook is not re-planted" "absent" "$( [ -e "$COMMON/hooks/pre-commit" ] && echo present || echo absent)"
 assert_eq "SB the registry is removed by the last run out" "absent" "$( [ -e "$COMMON/loomwright-write-runs" ] && echo present || echo absent)"
+reset_wt
+
+echo "==== UR: an entry declaring PROVIDER_USAGE_SHAPE records the CLI's own usage report ===="
+UR_ANSWER='{"text":"done","usage":{"input_tokens":4382,"cache_read_input_tokens":10112,"cache_creation_input_tokens":0,"output_tokens":29,"reasoning_tokens":28,"total_tokens":14523},"total_cost_usd":0.013994,"modelUsage":{"grok-4.7-build":{"inputTokens":4382}}}'
+mkstub ur1 "printf 'provider edit\\n' > src.txt" "printf '%s\\n' '$UR_ANSWER'"
+run_write ur1 "$P_US" worker
+assert_eq "UR1 rc 0, ok" "0:ok" "$RC:$(jf ur1 .write_status)"
+assert_eq "UR1 usage is the CLI's own report, tokens as measured" '{"shape":"envelope_v1","model":"grok-4.7-build","input_tokens":4382,"output_tokens":29,"cache_read_input_tokens":10112,"cache_creation_input_tokens":0,"reasoning_tokens":28,"total_tokens":14523,"vendor_reported_cost_usd":0.013994}' "$(jfc ur1 .usage)"
+assert_eq "UR1 cost stays unknown" "unknown" "$(jf ur1 .cost)"
+reset_wt
+mkstub ur2 "printf 'provider edit\\n' > src.txt" "printf '%s\\n' '$UR_ANSWER'"
+run_write ur2 "$P_MAIN" worker
+assert_eq "UR2 control: the same answer through an entry with no declaration -> usage unknown" '"unknown"' "$(jfc ur2 .usage)"
+reset_wt
+mkstub ur3 "printf 'provider edit\\n' > src.txt" "printf '%s\\n' '$UR_ANSWER'" 'exit 3'
+run_write ur3 "$P_US" worker
+assert_eq "UR3 a failed run still records what it reports spending" "write_failed:14523" "$(jf ur3 .write_status):$(jf ur3 .usage.total_tokens)"
 reset_wt
 
 echo ""

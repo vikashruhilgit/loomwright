@@ -1,8 +1,9 @@
 # Evidence — does a provider CLI report token usage? (`provider-usage-probe.sh`)
 
-**Status: prepared, not run.** It needs one real Grok call, and Grok is not logged in on the owner's machine yet.
-The owner has agreed to that one call once Grok is logged in. Until it has run, nothing in `lens-run.sh` or
-`write-run.sh` changes.
+**Status: run once, 2026-12-18T04:13:48Z, with the owner's agreement after `grok login`.** Grok's JSON answer
+carries its own usage report. The shape is now code: `scripts/adapters/providers/usage-lib.sh` (`envelope_v1`),
+declared by `provider-grok.sh`, recorded as `usage` by `lens-run.sh` and `write-run.sh`, pinned by
+`scripts/fixtures/provider-usage/grok-envelope-2026-12-18.json`.
 
 ## Why
 
@@ -47,9 +48,66 @@ Paste the second command's output below, unedited except for the repo path.
 
 ## Result
 
-_Not run yet._
+One call, run by the owner's session from the checkout at `2f34d353`. The output is unedited: the probe prints
+only the shape, numbers under usage keys, and strings as their lengths.
 
-## What changes if usage is there (a proposal, not code)
+```text
+provider-usage-probe — provider grok (cli grok)
+  date: 2026-12-18T04:13:48Z
+  cli on PATH: yes
+  argv (after the binary): --no-auto-update --output-format json -p Reply\ with\ exactly\ the\ word\ ok. 
+  launch: launch-provider-cli.sh isolated, empty throwaway cwd, timeout 120s
+  login files that may cross (names only): .grok/auth.json
+  login env vars that may cross (names only): XAI_API_KEY
+  exit: 0 · timed out: 0 · stdout bytes: 772 · stderr bytes: 0
+  output matches the not-logged-in pattern: no
+  stdout is one JSON object: yes
+  shape (every leaf; numbers only under a usage key; strings as their length):
+    text: <string len 2>
+    stopReason: <string len 8>
+    sessionId: <string len 36>
+    requestId: <string len 36>
+    cwd: <string len 89>
+    usage.input_tokens: 4382
+    usage.cache_read_input_tokens: 10112
+    usage.cache_creation_input_tokens: 0
+    usage.output_tokens: 29
+    usage.reasoning_tokens: 28
+    usage.total_tokens: 14523
+    num_turns: <number>
+    total_cost_usd: 0.013994
+    total_cost_usd_ticks: 139940000
+    modelUsage.grok-4.7-build.inputTokens: 4382
+    modelUsage.grok-4.7-build.outputTokens: 29
+    modelUsage.grok-4.7-build.cacheReadInputTokens: 10112
+    modelUsage.grok-4.7-build.cacheCreationInputTokens: 0
+    modelUsage.grok-4.7-build.modelCalls: 1
+    modelUsage.grok-4.7-build.costUSD: 0.013994
+  empty objects / arrays:
+    (none)
+```
+
+**What it shows:**
+
+- **Grok reports usage.** It gives token counts under `usage`, a per-model breakdown under `modelUsage.<model>`,
+  and its own dollar figure under `total_cost_usd`.
+- **The overhead is large.** A one-word reply used 14,523 tokens, 10,112 of them cache reads. A routed Grok step
+  costs about 14k tokens before it reads anything of the repo.
+
+## What was built (the proposal below, as shipped)
+
+The shipped shape differs from the proposal in four ways:
+
+- **The provider file declares, and one library parses.** `provider-grok.sh` sets
+  `PROVIDER_USAGE_SHAPE="envelope_v1"` instead of carrying its own parser, so every provider with the same envelope
+  shares one tested parse.
+- **Every field the answer carries is kept**, reasoning and total tokens included.
+- **A field that is missing or malformed reads `"unknown"` on its own.** An answer with no usage at all, or an entry
+  with no declaration, reads `"unknown"` (not `null`), the same word `cost` uses.
+- **The vendor's dollar figure is carried as `vendor_reported_cost_usd`**, labelled as the vendor's own. It is never
+  a limit (D24: limits are tokens), and `cost` stays `"unknown"`.
+
+## What changes if usage is there (the proposal, before the run)
 
 Only a confirmed shape becomes code, and it stays honest when the field is missing:
 

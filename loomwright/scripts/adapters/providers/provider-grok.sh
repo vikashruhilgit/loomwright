@@ -79,6 +79,14 @@ PROVIDER_WORKSPACE_FLAG=0
 PROVIDER_HOME_SCRUB=1
 PROVIDER_LOGIN_FILES=(".grok/auth.json")
 PROVIDER_LOGIN_ENV=("XAI_API_KEY")
+# USAGE — the CLI's `--output-format json` answer carries its own usage report
+# (verified 2026-12-18 with one paid probe, grok-4.7-build: `usage.*` token
+# counts, `total_cost_usd`, `modelUsage.<model>`). usage-lib.sh owns the
+# parse; this entry only declares the shape. Measured overhead: 14,523 tokens
+# (10,112 of them cache reads) for a one-word reply, so a routed Grok step
+# costs about 14k tokens before it reads anything.
+# Fixture: scripts/fixtures/provider-usage/grok-envelope-2026-12-18.json.
+PROVIDER_USAGE_SHAPE="envelope_v1"
 
 provider_build_argv() {
   PROVIDER_ARGV=("--no-auto-update" "--output-format" "json")

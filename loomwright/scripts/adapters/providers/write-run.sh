@@ -60,7 +60,11 @@
 #                       # ever started); false on `ok` (nothing restored, the
 #                       # edits stay for the caller) and when a restore could not
 #                       # be completed
-#     "cost": "unknown",                    # provider usage is never metered here
+#     "cost": "unknown",                    # Loomwright meters no routed provider's spend
+#     "usage": "unknown" | {…},             # the provider CLI's OWN usage report
+#                       # (usage-lib.sh, when the entry declares
+#                       # PROVIDER_USAGE_SHAPE); "unknown" on a pre-launch
+#                       # refusal and whenever the answer doesn't carry it
 #     "notes": "<short string>"             # present only when not `ok`
 #   }
 #
@@ -525,6 +529,7 @@ esac
 LAUNCHED=0
 RESULT_WRITTEN=0
 SNAP=""; RAW_OUT=""; RAW_ERR=""; FP_BEFORE=""
+USAGE_JSON='"unknown"'
 
 # write_json <status> <changed_json_array> <tree_restored:true|false|""> [notes]
 write_json() {
@@ -534,7 +539,7 @@ write_json() {
     printf '{"write_status":%s,"provider":%s,"model":%s,"changed_files":%s' \
       "$(json_str "$status")" "$(json_str "$NAME")" "$model_json" "$changed"
     [ -n "$restored" ] && printf ',"tree_restored":%s' "$restored"
-    printf ',"cost":"unknown"'
+    printf ',"cost":"unknown","usage":%s' "$USAGE_JSON"
     [ "$status" != "ok" ] && printf ',"notes":%s' "$(json_str "${notes:-$status}")"
     printf '}\n'
   } 2>/dev/null > "$OUT_FILE"
@@ -1134,6 +1139,16 @@ if ! launch_provider_cli isolated "$WRITE_CLI_TIMEOUT" "$WT" "$RAW_OUT" "$RAW_ER
      "$PROVIDER_CLI_NAME" "${PROVIDER_ARGV[@]}"; then
   finish_post_launch "write_failed" "could not launch the provider CLI: $LPC_ERROR"
   exit 0
+fi
+
+# The provider's own usage report, read once from the raw answer whatever the
+# outcome (a timed-out or failed run still spent what it reports).
+USAGE_LIB="$SCRIPT_DIR/usage-lib.sh"
+if [ -n "${PROVIDER_USAGE_SHAPE:-}" ] && [ -r "$USAGE_LIB" ] && command -v jq >/dev/null 2>&1; then
+  # shellcheck disable=SC1090
+  . "$USAGE_LIB"
+  USAGE_JSON="$(usage_json_of "$PROVIDER_USAGE_SHAPE" "$RAW_OUT" "$(command -v jq)")"
+  case "$USAGE_JSON" in "{"*|'"unknown"') ;; *) USAGE_JSON='"unknown"' ;; esac
 fi
 
 if [ "$LPC_TIMED_OUT" = "1" ]; then

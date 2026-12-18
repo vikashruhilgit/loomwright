@@ -58,9 +58,13 @@
 #                          # only; byte-bounded (LENS_RESULT_TEXT_MAX in
 #                          # lens-roles.sh) — over the bound is lens_unparseable,
 #                          # never a truncated "ok"
-#     "cost": "unknown",   # D11 cost-honesty: provider usage is not in
-#                          # token_ledger and no CLI here reports usage in a
-#                          # confirmed shape — "unknown", NEVER "0".
+#     "cost": "unknown",   # D11 cost-honesty: Loomwright meters no routed
+#                          # provider's spend — "unknown", NEVER "0".
+#     "usage": "unknown" | {…}, # the provider CLI's OWN usage report, parsed by
+#                          # usage-lib.sh when the entry declares
+#                          # PROVIDER_USAGE_SHAPE (tokens, the model, and a
+#                          # labelled vendor_reported_cost_usd); "unknown" when
+#                          # it declares none or the answer doesn't carry it
 #     "notes": "<optional short string>"   # present only on non-"ok" statuses
 #   }
 #
@@ -256,6 +260,10 @@ esac
 HAVE_JQ=0
 command -v "$JQ" >/dev/null 2>&1 && HAVE_JQ=1
 
+# The provider CLI's own usage report (usage-lib.sh): "unknown" until a launched
+# CLI's answer is parsed, and whenever it can't be.
+USAGE_JSON='"unknown"'
+
 json_escape() {
   printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
 }
@@ -276,10 +284,11 @@ emit_result() {
       --arg model "$MODEL" \
       --argjson issues "$issues_json" \
       --arg notes "$notes" \
+      --argjson usage "$USAGE_JSON" \
       --rawfile result_text /dev/stdin \
       '{lens_status: $status, provider: $provider,
         model: (if $model == "" then null else $model end),
-        issues: $issues, result_text: $result_text, cost: "unknown"} +
+        issues: $issues, result_text: $result_text, cost: "unknown", usage: $usage} +
        (if $notes == "" then {} else {notes: $notes} end)' \
       >"$OUT_FILE" 2>/dev/null
   elif [ "$HAVE_JQ" = "1" ]; then
@@ -289,13 +298,14 @@ emit_result() {
       --arg model "$MODEL" \
       --argjson issues "$issues_json" \
       --arg notes "$notes" \
+      --argjson usage "$USAGE_JSON" \
       '{lens_status: $status, provider: $provider,
         model: (if $model == "" then null else $model end),
-        issues: $issues, cost: "unknown"} +
+        issues: $issues, cost: "unknown", usage: $usage} +
        (if $notes == "" then {} else {notes: $notes} end)' \
       >"$OUT_FILE" 2>/dev/null
   else
-    printf '{"lens_status":"%s","provider":"%s","model":%s,"issues":[],"cost":"unknown","notes":"%s"}\n' \
+    printf '{"lens_status":"%s","provider":"%s","model":%s,"issues":[],"cost":"unknown","usage":"unknown","notes":"%s"}\n' \
       "$(json_escape "$status")" "$(json_escape "$NAME")" \
       "$( [ -n "$MODEL" ] && printf '"%s"' "$(json_escape "$MODEL")" || printf 'null' )" \
       "$(json_escape "${notes:-jq unavailable on this machine}")" \
@@ -493,6 +503,16 @@ if ! launch_provider_cli isolated "$LENS_CLI_TIMEOUT" "$WT_PATH" "$RAW_OUT" "$RA
   emit_result "lens_unparseable" "[]" "could not launch the provider CLI: $LPC_ERROR"
 fi
 CLI_TIMED_OUT="$LPC_TIMED_OUT"
+
+# The provider's own usage report, read once from the raw answer whatever the
+# outcome below (a timed-out or unparseable run still spent what it reports).
+USAGE_LIB="$SCRIPT_DIR/usage-lib.sh"
+if [ "$HAVE_JQ" = "1" ] && [ -n "${PROVIDER_USAGE_SHAPE:-}" ] && [ -r "$USAGE_LIB" ]; then
+  # shellcheck disable=SC1090
+  . "$USAGE_LIB"
+  USAGE_JSON="$(usage_json_of "$PROVIDER_USAGE_SHAPE" "$RAW_OUT" "$JQ")"
+  case "$USAGE_JSON" in "{"*|'"unknown"') ;; *) USAGE_JSON='"unknown"' ;; esac
+fi
 
 # The provider's own not-logged-in pattern, checked once over the raw output.
 # Used ONLY to name an otherwise-unparseable result (lens_parse_failure below).
