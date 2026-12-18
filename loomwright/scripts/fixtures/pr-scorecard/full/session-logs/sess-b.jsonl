@@ -1,0 +1,5 @@
+{"event":"session_start","ts":"2026-12-01T09:30:01Z","session_id":"sess-b"}
+{"event":"token_ledger","session_id":"sess-b","agent_type":"worker","input_tokens":70,"output_tokens":30,"cache_read_input_tokens":800,"cache_creation_input_tokens":100}
+not json — a malformed line the readers skip
+{"event":"token_ledger","session_id":"sess-b","proxy":true,"transcript_bytes":12345}
+{"event":"session_end","ts":"2026-12-01T10:00:00Z","session_id":"sess-b","pr_url":"https://github.com/acme/widgets/pull/7","rubric_score":"4/5","heal_iterations":2}

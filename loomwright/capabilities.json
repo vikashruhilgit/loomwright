@@ -2426,6 +2426,10 @@
       "schema_version": null
     },
     {
+      "name": "PR_SCORECARD",
+      "schema_version": 1
+    },
+    {
       "name": "RED_TEAM_RESULT",
       "schema_version": 1
     },
