@@ -186,6 +186,47 @@ check "SQ6m2 … whose options are exactly the catalog's AUT-OVERLAP core (its l
   "$(jq -c '.[0].options' <<<"$j")" "$sq6m_core"
 rm -rf "$SGL/L3"
 
+# SQP — per-PR mode (run automate-2026-12-17-202218, LW 18.28.0: `- wave_mode: off (source: profile)`, so each lane
+# parks on its own PR and there is no wave build). L3 and L1 shared selvedge/README.md, and both AUT-OVERLAP questions
+# said a conflict there "stops the wave build until the coordinator integrates it" and offered to defer "to the next
+# wave". In per-PR mode the real cost is that whichever PR merges second is behind the base, and a conflict there parks
+# that lane escalated (the lane-base-check re-pass). The question is chosen from the run's recorded wave_mode; the labels
+# stay the catalog's (lane-answer validates them and a host answers by them).
+sqp_fx() { sg_wave; sg_lane 1 reqs/x.md '  - "src/a/one.ts"
+  - "selvedge/README.md"' null; sg_lane 2 reqs/y.md '  - "src/b/two.ts"
+  - "selvedge/README.md"'
+  awk '{ print } /^- parallel: 2$/ { print "- wave_mode: off (source: profile)" }' "$SGRF" > "$SGRF.t" && mv "$SGRF.t" "$SGRF"; }
+sqp_fx
+j="$(sq_inbox)"; qp="$(jq -r '.[0].question' <<<"$j")"
+check "SQP1 per-PR mode: the AUT-OVERLAP question says what a parallel run costs on its own PRs (not the wave build)" "$qp" \
+  "L2 (reqs/y.md) shares selvedge/README.md with L1 running beside it. Continue in parallel means each lane opens its own PR changing selvedge/README.md: once one merges, the other is behind the base, and a conflict there parks that lane escalated for you to resolve on its PR branch (per-PR mode: no wave build integrates them, and no shared file is regenerated). Serialize after L1 (wait for its PR, then take its head first), continue in parallel, defer it (it leaves the running lanes and is planned again when a lane frees), or revise the plan to keep off the shared files?"
+hasnt "SQP1b … never names a wave build that does not exist" "$qp" "stops the wave build"
+hasnt "SQP1c … nor a next wave" "$qp" "next wave"
+hasnt "SQP1d … nor this wave" "$qp" "in this wave"
+check "SQP2 … its labels are unchanged (the catalog's, lane-answer validates them)" "$(jq -c '[.[0].header, .[0].options]' <<<"$j")" \
+  '["AUT-OVERLAP",["Serialize","Continue in parallel","Defer to next wave","Revise"]]'
+# SQP3 — a declared generated file is no exception in per-PR mode: nothing regenerates it on a base re-pass
+mkdir -p "$SGP/.agent"; printf 'selvedge/README.md\tbash tools/gen.sh\n' > "$SGP/.agent/generated-files.tsv"
+qp="$(sq_inbox | jq -r '.[0].question')"
+has "SQP3 per-PR mode + every shared file declared generated ⇒ still the per-PR conflict sentence" "$qp" "a conflict there parks that lane escalated for you to resolve on its PR branch"
+hasnt "SQP3b … never the wave-build 'safe' sentence" "$qp" "is safe for them"
+rm -rf "$SGP/.agent"
+# SQP4 — an unreadable set in per-PR mode (L2 with no saved brief): the per-PR sentence for what cannot be compared
+sqp_fx; sg_lane 2 reqs/y.md -
+qp="$(sq_inbox | jq -r '.[0].question')"
+has "SQP4 per-PR mode, an unreadable set ⇒ compared with the other running lanes, and the per-PR cost" "$qp" \
+  "cannot be compared with the other running lanes:"
+has "SQP4b … whose cost is a conflict parking that lane, not a wave-build stop" "$qp" \
+  "Continue in parallel means each lane opens its own PR: once one merges, the other is behind the base, and a conflict in what cannot be compared parks that lane escalated for you to resolve on its PR branch (per-PR mode: no wave build integrates them)."
+# SQP5 — the same lanes in wave mode (no wave_mode line) keep the wave question, byte for byte as SQ5g pins it
+sg_wave; sg_lane 1 reqs/x.md '  - "src/a/one.ts"
+  - "selvedge/README.md"' null; sg_lane 2 reqs/y.md '  - "src/b/two.ts"
+  - "selvedge/README.md"'
+qp="$(sq_inbox | jq -r '.[0].question')"
+has "SQP5 wave mode: the same overlap still says a conflict stops the wave build, in this wave, deferred to the next wave" "$qp" \
+  "shares selvedge/README.md with L1 in this wave. Continue in parallel means a conflict in selvedge/README.md (hand-written) stops the wave build"
+has "SQP5b … and offers the next wave" "$qp" "defer to the next wave, or revise"
+
 # SQ7 — a clear hold with no widening is no owner decision
 sg_wave; sg_lane 1 reqs/x.md "$SG_B1" null; sg_lane 2 reqs/y.md '  - "src/b/two.ts"'
 check "SQ7 clear, no widening ⇒ scope_clear, no options" "$(sq_inbox | jq -c '[.[0].header, .[0].options]')" '["scope_clear",[]]'

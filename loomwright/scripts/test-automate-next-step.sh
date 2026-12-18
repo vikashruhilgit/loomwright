@@ -1241,7 +1241,7 @@ EOF
 
 # leg_reader_prefixes <driver> — every ^-anchored ## Progress prefix a reader keys on (the regex literals at
 # the reader sites: phase-timing.sh's item spans, read-token-ledger.sh's phase windows, the /lanes step
-# classifier `cls`, the `^([^ ]+ )?<prefix>` awk matches of runfile.sh / readiness.sh / park-leaks.sh) is
+# classifier `cls`, the `^([^ ]+ )?<prefix>` awk matches of runfile.sh / intake.sh / readiness.sh / park-leaks.sh) is
 # covered by the driver's NS_RESERVED_PREFIXES (a reserved prefix starts it, case folded) unless it is a
 # named exception below; the extraction is sanity-anchored (a broken extractor fails, never passes empty)
 # and each reserved prefix is named in the schema doc. A new reader prefix cannot drift past the list.
@@ -1278,7 +1278,7 @@ rp_extract() { # the reader regexes (one per line) → their literal prefixes, l
     grep -oE 'p_first\(r"[^"]*"|re\.match\(r"[^"]*", t2?\)|t2?\.startswith\("[^"]*"\)' "$HERE/phase-timing.sh" \
       | sed -E 's/^p_first\(r"//; s/^re\.match\(r"/^/; s/", t2?\)$//; s/^t2?\.startswith\("/^/; s/"\)$//; s/"$//'
     # an awk /regex/ ends at its unescaped `/`, a quoted 'regex' at its quote; comment lines are prose, not readers
-    for f in automate-helpers.d/runfile.sh automate-lanes.d/readiness.sh automate-lanes.d/park-leaks.sh; do
+    for f in automate-helpers.d/runfile.sh automate-helpers.d/intake.sh automate-lanes.d/readiness.sh automate-lanes.d/park-leaks.sh; do
       grep -vE '^[[:space:]]*#' "$HERE/$f" | grep -oE '/\^(- )?\(\[\^ \]\+ \)\?(\\/|[^/])*/' | sed 's|^/||; s|/$||'
       grep -vE '^[[:space:]]*#' "$HERE/$f" | grep -oE "'\^(- )?\(\[\^ \]\+ \)\?[^']*'" | sed "s/^'//; s/'\$//"
     done
