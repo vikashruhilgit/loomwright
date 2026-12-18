@@ -326,13 +326,83 @@ NP="$(grep -c 'wave built:' "$RFA" | tr -d ' ')"
 out="$(STUB_CREATE_FAIL=1 wb "$RFA" --wave-branch wave/create-fail)"; rc=$?
 KW="$(kept_wt "$out")"
 check "W4g gh pr create failing AFTER the push ⇒ STOPPED, exit 2, naming the pushed branch and the command" \
-  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c '^wave-build: STOPPED — gh pr create failed: .* — wave/create-fail IS pushed; open the PR by hand: gh pr create --base main --head wave/create-fail; worktree kept at ' | tr -d ' ')" "2:1"
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c '^wave-build: STOPPED — gh pr create failed: .* — wave/create-fail IS pushed; attempt 1 of 3: the next wave-build retries the PR step (or open the PR by hand: gh pr create --base main --head wave/create-fail); worktree kept at ' | tr -d ' ')" "2:1"
 check "W4h … the branch is on origin, no PR recorded, no Progress line, the worktree kept" \
   "$(origin_has wave/create-fail):$(jq 'length' "$T/gh/prs.json"):$(grep -c 'wave built:' "$RFA" | tr -d ' '):$([ -d "$KW" ] && echo kept)" "yes:1:$NP:kept"
+# GAP L: the next pass re-enters the failed PR step (never `branch_exists` on its own pushed build), bounded, then parks.
+# Pre-fix every re-run here refused `wave/create-fail already exists on origin with no open PR` and the wave sat.
+RTM="$P/.supervisor/automate/$A.wave-pr-retry"
+TIP4="$(git --git-dir="$ORIGIN" rev-parse wave/create-fail)"; NCI4="$(wc -l < "$T/ci.calls" | tr -d ' ')"
+check "W4i0 … the retry marker names the pushed branch at its tip, attempt 1" \
+  "$(awk -F'\t' '$1 == "branch" || $1 == "sha" || $1 == "attempts" { print $2 }' "$RTM" 2>/dev/null | paste -sd ':' -)" "wave/create-fail:$TIP4:1"
+# the retry runs only after step 4c: a requirement amended in a lane since the build is refused as on a first build
+printf 'local_ahead 1\n  %s\n' "$IA" > "$T/meta-status"; NC4C="$(ncreate)"
+out="$(STUB_MODE="on loomwright-meta" wb "$RFA" --wave-branch wave/create-fail)"; rc=$?
+rm -f "$T/meta-status"
+check "W4i1 … a lane requirement ahead of the metadata branch ⇒ refused before the retry (no gh pr create, still attempt 1)" \
+  "$rc:$(printf '%s\n' "$out" | grep -c "^wave-build: refused — L1: its requirement $IA was changed in the lane" | tr -d ' '):$(printf '%s\n' "$out" | grep -c '^wave-build: retry' | tr -d ' '):$(ncreate):$(awk -F'\t' '$1 == "attempts" { print $2 }' "$RTM")" \
+  "1:1:0:$NC4C:1"
+out="$(STUB_CREATE_FAIL=1 wb "$RFA" --wave-branch wave/create-fail)"; rc=$?
+check "W4i a re-run RETRIES the PR step (attempt 2 of 3) and STOPs again — no rebuild, no CI, no second push" \
+  "$rc:$(printf '%s\n' "$out" | grep -c '^wave-build: retry — the PR step for wave/create-fail' | tr -d ' '):$(printf '%s\n' "$out" | tail -n1 | grep -c ' — wave/create-fail IS pushed; attempt 2 of 3: the next wave-build retries the PR step' | tr -d ' '):$(wc -l < "$T/ci.calls" | tr -d ' '):$(git --git-dir="$ORIGIN" rev-parse wave/create-fail)" \
+  "2:1:1:$NCI4:$TIP4"
+NCR="$(ncreate)"
 out="$(wb "$RFA" --wave-branch wave/create-fail)"; rc=$?
-check "W4i … and a re-run refuses on the pushed branch (no second push, no duplicate PR)" \
-  "$rc:$(printf '%s\n' "$out" | grep -c '^wave-build: refused — wave/create-fail already exists on origin with no open PR' | tr -d ' ')" "1:1"
-drop_local "$KW" wave/create-fail
+RTU="https://github.com/o/r/pull/$((900 + NCR + 1))"
+check "W4j … and once gh answers, the retry opens the wave PR (attempt 3 of 3), exit 0" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1)" "0:wave-build: opened — $RTU (the PR step retried, attempt 3 of 3)"
+check "W4j2 … one Progress line for it, the kept worktree removed, the marker gone, the same base/head/title" \
+  "$(grep -c "wave built: wave/create-fail — PR $RTU (lanes: L2 PR #12, L1 PR #11; ci pass" "$RFA" | tr -d ' '):$([ -d "$KW" ] && echo kept || echo gone):$([ -e "$RTM" ] && echo marker || echo none):$(awk 'p == "--base" || p == "--head" || p == "--title" { print p "=" $0 } { p = $0 }' "$T/gh/create.$(ncreate)" | paste -sd '|' -)" \
+  "1:gone:none:--base=main|--head=wave/create-fail|--title=Wave 3 ($A): pa/22, pa/21"
+git -C "$P" branch -D wave/create-fail >/dev/null 2>&1
+# the bound: LOOMWRIGHT_WAVE_PR_ATTEMPTS=2 ⇒ the 2nd failure says the next pass parks; the 3rd pass parks (ONE line, once)
+out="$(STUB_CREATE_FAIL=1 LOOMWRIGHT_WAVE_PR_ATTEMPTS=2 wb "$RFA" --wave-branch wave/create-park)"; KWP="$(kept_wt "$out")"
+out="$(STUB_CREATE_FAIL=1 LOOMWRIGHT_WAVE_PR_ATTEMPTS=2 wb "$RFA" --wave-branch wave/create-park)"; rc=$?
+check "W4k the last allowed try STOPs saying the next pass parks it" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c 'IS pushed; attempt 2 of 2, the last: the next wave-build parks it' | tr -d ' ')" "2:1"
+NCP="$(ncreate)"
+for _ in 1 2; do out="$(STUB_CREATE_FAIL=1 LOOMWRIGHT_WAVE_PR_ATTEMPTS=2 wb "$RFA" --wave-branch wave/create-park)"; rc=$?; done
+check "W4l … then every pass is refused pr_create_exhausted (no gh pr create), with ONE parked Progress line" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c '^wave-build: refused — the PR step for wave/create-park failed 2 time(s) (last: pull request create failed: stub) — parked, not retried again; wave/create-park IS pushed; open the PR by hand: gh pr create --base main --head wave/create-park' | tr -d ' '):$(ncreate):$(grep -c 'wave build parked: the wave PR for wave/create-park could not be opened after 2 attempt(s) (last: pull request create failed: stub)' "$RFA" | tr -d ' ')" \
+  "1:1:$NCP:1"
+# a moved lane head is never retried onto: the pushed wave no longer holds what the lanes are
+printf 'branch\twave/create-park\nsha\t%s\nbase\tmain\ntitle\tt\nheads\tL2=0000 L1=0000\nattempts\t1\n' "$(git --git-dir="$ORIGIN" rev-parse wave/create-park)" > "$RTM"
+out="$(wb "$RFA" --wave-branch wave/create-park)"; rc=$?
+check "W4m a lane head that moved since the build ⇒ the old branch_exists refusal, naming why, no gh pr create" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c '^wave-build: refused — wave/create-park already exists on origin with no open PR, and a lane head moved since it was built' | tr -d ' '):$(ncreate)" "1:1:$NCP"
+rm -f "$RTM" "$RTM.body"
+out="$(wb "$RFA" --wave-branch wave/create-park)"; rc=$?
+check "W4n no retry marker ⇒ the old refusal unchanged" \
+  "$rc:$(printf '%s\n' "$out" | grep -c '^wave-build: refused — wave/create-park already exists on origin with no open PR — open one by hand' | tr -d ' ')" "1:1"
+drop_local "$KWP" wave/create-park
+# LOOMWRIGHT_WAVE_PR_ATTEMPTS=1: the first failure is the last try, so its STOP says the next pass parks (never "retries")
+out="$(STUB_CREATE_FAIL=1 LOOMWRIGHT_WAVE_PR_ATTEMPTS=1 wb "$RFA" --wave-branch wave/create-one)"; rc=$?; KW1="$(kept_wt "$out")"
+check "W4q a bound of 1 ⇒ the first failure's STOP says the next wave-build parks it" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c 'IS pushed; attempt 1 of 1, the last: the next wave-build parks it; open the PR by hand: gh pr create --base main --head wave/create-one; worktree kept at ' | tr -d ' ')" "2:1"
+NC1="$(ncreate)"; out="$(LOOMWRIGHT_WAVE_PR_ATTEMPTS=1 wb "$RFA" --wave-branch wave/create-one)"; rc=$?
+check "W4q2 … and the next pass parks it, with no gh pr create" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c '^wave-build: refused — the PR step for wave/create-one failed 1 time(s)' | tr -d ' '):$(ncreate)" "1:1:$NC1"
+rm -f "$RTM" "$RTM.body"; drop_local "$KW1" wave/create-one
+# the two defensive branches: a retry marker that cannot be written ⇒ the old hand-open STOP, saying so, no marker left;
+# a marker that cannot be UPDATED mid-retry ⇒ a WARNING line and the STOP still names the attempt
+mkdir -p "$RTM.body"   # a directory where the body file goes: the first write fails
+out="$(STUB_CREATE_FAIL=1 wb "$RFA" --wave-branch wave/create-nomark)"; rc=$?; KWN="$(kept_wt "$out")"
+rmdir "$RTM.body"
+check "W4o a retry marker that cannot be written ⇒ STOPPED naming the hand-open command and why, no marker left" \
+  "$rc:$(printf '%s\n' "$out" | tail -n1 | grep -c 'IS pushed; open the PR by hand: gh pr create --base main --head wave/create-nomark (the retry marker could not be written); worktree kept at ' | tr -d ' '):$([ -e "$RTM" ] && echo marker || echo none)" \
+  "2:1:none"
+drop_local "$KWN" wave/create-nomark
+out="$(STUB_CREATE_FAIL=1 wb "$RFA" --wave-branch wave/create-noupd)"; KWU="$(kept_wt "$out")"
+mkdir -p "$T/bin-mk"; RMK="$(command -v mktemp)"
+printf '#!/usr/bin/env bash
+case "$*" in *wave-pr-retry*) exit 1 ;; esac
+exec %s "$@"
+' "$RMK" > "$T/bin-mk/mktemp"; chmod +x "$T/bin-mk/mktemp"
+out="$(PATH="$T/bin-mk:$PATH" STUB_CREATE_FAIL=1 wb "$RFA" --wave-branch wave/create-noupd)"; rc=$?
+check "W4p a marker that cannot be updated mid-retry ⇒ one WARNING line, and the STOP still names attempt 2" \
+  "$rc:$(printf '%s\n' "$out" | grep -c "^wave-build: record — WARNING: the retry marker $RTM could not be updated\$" | tr -d ' '):$(printf '%s\n' "$out" | tail -n1 | grep -c 'IS pushed; attempt 2 of 3: the next wave-build retries the PR step' | tr -d ' ')" \
+  "2:1:1"
+rm -rf "$T/bin-mk" "$RTM" "$RTM.body"; drop_local "$KWU" wave/create-noupd
 
 # ---- W5: no scripts/ci-local.sh, no scripts/bump-version.sh — skipped, PR still opened ---------------
 git clone -q "$ORIGIN" "$T/other" 2>/dev/null; git -C "$T/other" rm -q -r scripts; git -C "$T/other" commit -qm "drop scripts"; git -C "$T/other" push -q origin main 2>/dev/null
@@ -341,8 +411,8 @@ out="$(wb "$RFA" --wave-branch wave/noscripts)"; rc=$?
 has "W5 ci skipped line" "$out" "wave-build: ci — skipped (no scripts/ci-local.sh; the wave PR's CI is the gate)"
 has "W5b release skipped line" "$out" "wave-build: release — skipped (no scripts/bump-version.sh; run this project's release step on the wave branch)"
 check "W5c … the PR is still opened, exit 0; the last commit is the last merge; Progress line says skipped" \
-  "$rc:$(printf '%s\n' "$out" | tail -n1):$(git --git-dir="$ORIGIN" log -1 --format=%s wave/noscripts):$(grep -c 'wave built: wave/noscripts — PR https://github.com/o/r/pull/902 (lanes: L2 PR #12, L1 PR #11; ci skipped; release skipped; overlap none)$' "$RFA" | tr -d ' '):$(wc -l < "$T/ci.calls" | tr -d ' ')" \
-  "0:wave-build: opened — https://github.com/o/r/pull/902:Merge lane L1 ($IA) PR #11:1:$NC0"
+  "$rc:$(printf '%s\n' "$out" | tail -n1):$(git --git-dir="$ORIGIN" log -1 --format=%s wave/noscripts):$(grep -c 'wave built: wave/noscripts — PR https://github.com/o/r/pull/903 (lanes: L2 PR #12, L1 PR #11; ci skipped; release skipped; overlap none)$' "$RFA" | tr -d ' '):$(wc -l < "$T/ci.calls" | tr -d ' ')" \
+  "0:wave-build: opened — https://github.com/o/r/pull/903:Merge lane L1 ($IA) PR #11:1:$NC0"
 check "W5d gh was never asked to merge (no pr merge / api call in the whole suite)" "$(cat "$T/gh/FORBIDDEN" 2>/dev/null)" ""
 
 # ---- W6: static guards + mutation controls ------------------------------------------------------------
