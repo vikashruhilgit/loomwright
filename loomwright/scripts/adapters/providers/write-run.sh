@@ -60,7 +60,11 @@
 #                       # ever started); false on `ok` (nothing restored, the
 #                       # edits stay for the caller) and when a restore could not
 #                       # be completed
-#     "cost": "unknown",                    # provider usage is never metered here
+#     "cost": "unknown",                    # Loomwright meters no routed provider's spend
+#     "usage": "unknown" | {…},             # the provider CLI's OWN usage report
+#                       # (usage-lib.sh, when the entry declares
+#                       # PROVIDER_USAGE_SHAPE); "unknown" on a pre-launch
+#                       # refusal and whenever the answer doesn't carry it
 #     "notes": "<short string>"             # present only when not `ok`
 #   }
 #
@@ -244,6 +248,8 @@
 set +e   # FAIL-SAFE beyond usage errors — see the exit contract above.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The jq this script parses with: LOOMWRIGHT_JQ_BIN's when set, as lens-run.sh resolves it.
+WRITE_JQ="${LOOMWRIGHT_JQ_BIN:-jq}"
 WRITE_CLI_TIMEOUT_DEFAULT=420
 WRITE_CLI_TIMEOUT_MAX=480
 
@@ -323,8 +329,8 @@ json_str() {
 settings_local_is_label_only() {
   [ -L "$1" ] && return 1
   [ -f "$1" ] || return 1
-  command -v jq >/dev/null 2>&1 || return 1
-  jq -se 'length == 1 and (.[0]
+  command -v "$WRITE_JQ" >/dev/null 2>&1 || return 1
+  "$WRITE_JQ" -se 'length == 1 and (.[0]
       | type == "object"
       and (keys == ["env"])
       and (.env | type == "object")
@@ -352,8 +358,8 @@ repo_settings_check() {
     fi
   fi
   if [ -e "$d/settings.json" ] || [ -L "$d/settings.json" ]; then
-    if ! command -v jq >/dev/null 2>&1 \
-       || ! jq -e 'type == "object" and (has("permissions") | not)' "$d/settings.json" >/dev/null 2>&1; then
+    if ! command -v "$WRITE_JQ" >/dev/null 2>&1 \
+       || ! "$WRITE_JQ" -e 'type == "object" and (has("permissions") | not)' "$d/settings.json" >/dev/null 2>&1; then
       RS_STATUS="write_repo_settings_present"
       RS_NOTES="the worktree root holds .claude/settings.json with a permissions key (or one that could not be read), which could widen the provider's pin"
       return 0
@@ -525,6 +531,7 @@ esac
 LAUNCHED=0
 RESULT_WRITTEN=0
 SNAP=""; RAW_OUT=""; RAW_ERR=""; FP_BEFORE=""
+USAGE_JSON='"unknown"'
 
 # write_json <status> <changed_json_array> <tree_restored:true|false|""> [notes]
 write_json() {
@@ -534,7 +541,7 @@ write_json() {
     printf '{"write_status":%s,"provider":%s,"model":%s,"changed_files":%s' \
       "$(json_str "$status")" "$(json_str "$NAME")" "$model_json" "$changed"
     [ -n "$restored" ] && printf ',"tree_restored":%s' "$restored"
-    printf ',"cost":"unknown"'
+    printf ',"cost":"unknown","usage":%s' "$USAGE_JSON"
     [ "$status" != "ok" ] && printf ',"notes":%s' "$(json_str "${notes:-$status}")"
     printf '}\n'
   } 2>/dev/null > "$OUT_FILE"
@@ -859,6 +866,7 @@ changed_files_json() {
 GUARD_SCRIPT="$SCRIPT_DIR/../../guard-test-integrity.sh"
 protected_paths() {
   local proj sid p rc
+  # The PATH jq on purpose, not WRITE_JQ: guard-test-integrity.sh runs `jq` from PATH itself.
   if [ ! -r "$GUARD_SCRIPT" ] || ! command -v jq >/dev/null 2>&1; then
     cat >/dev/null; return 1
   fi
@@ -1134,6 +1142,17 @@ if ! launch_provider_cli isolated "$WRITE_CLI_TIMEOUT" "$WT" "$RAW_OUT" "$RAW_ER
      "$PROVIDER_CLI_NAME" "${PROVIDER_ARGV[@]}"; then
   finish_post_launch "write_failed" "could not launch the provider CLI: $LPC_ERROR"
   exit 0
+fi
+
+# The provider's own usage report, read once from the raw answer whatever the
+# outcome (a timed-out or failed run still spent what it reports).
+USAGE_LIB="$SCRIPT_DIR/usage-lib.sh"
+if [ -n "${PROVIDER_USAGE_SHAPE:-}" ] && [ -r "$USAGE_LIB" ] && command -v "$WRITE_JQ" >/dev/null 2>&1; then
+  # shellcheck disable=SC1090
+  . "$USAGE_LIB"
+  # usage-lib.sh's contract: ONE line, "unknown" or one JSON object, never
+  # anything else, so it goes into the record as it is (test-usage-lib.sh N).
+  USAGE_JSON="$(usage_json_of "$PROVIDER_USAGE_SHAPE" "$RAW_OUT" "$WRITE_JQ")"
 fi
 
 if [ "$LPC_TIMED_OUT" = "1" ]; then
