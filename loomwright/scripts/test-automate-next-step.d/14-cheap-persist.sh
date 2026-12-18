@@ -183,12 +183,16 @@ leg_cp_park() {
     printf '%s\n%s\n' "$1" "$2" > "$CASE_DIR/cp.results"; drive "$c" "$drv" "$CASE_DIR/cp.results"
   }
   cp_off_lines() { grep -cE '^- [0-9TZ:-]+ cheap mode off \(--no-cheap\)$' "$CASE_RF"; }
-  # --no-cheap on a call that parks token_ceiling before any spawn: the line goes, ONE Progress line
+  # --no-cheap on a call that parks token_ceiling before any spawn: the line goes, ONE Progress line. The park's
+  # `why` is the owner sentence for the gate's own PARK code — this fixture has no ledger, so the ceiling check
+  # fails CLOSED with `PARK: ledger_unreadable` — read from park-reasons.json, never restated here
+  local cp_w; cp_w="$(jq -r '.reasons.ledger_unreadable // empty' "$HERE/../skills/plain-language/park-reasons.json" 2>/dev/null)"
   new_scratch "$c" || { LEG_MSG="scratch"; return 1; }
   cp_inject "- cheap: true"
   cp_park_drive "$call --no-cheap" "expect: park"
-  [ -z "$DRIVE_ERR" ] && printf '%s' "$LAST_OUT" | jq -e '.do == "park" and .pause_reason == "token_ceiling"' >/dev/null 2>&1 \
-    || { LEG_MSG="park --no-cheap ⇒ ${DRIVE_ERR:-} '${LAST_OUT:0:200}'"; return 1; }
+  [ -z "$DRIVE_ERR" ] && printf '%s' "$LAST_OUT" | jq -e --arg w "$cp_w" '.do == "park" and .pause_reason == "token_ceiling"
+      and (.message | contains("PARK: ledger_unreadable")) and $w != "" and .why == $w' >/dev/null 2>&1 \
+    || { LEG_MSG="park --no-cheap ⇒ ${DRIVE_ERR:-} '${LAST_OUT:0:200}' (want why: '${cp_w:0:60}…')"; return 1; }
   ! grep -q '^- cheap:' < <(cp_cfg) && [ "$(cp_off_lines)" = 1 ] \
     || { LEG_MSG="park --no-cheap run file: cfg $(cp_cfg | tr '\n' '|') progress $(cp_off_lines)"; return 1; }
   # a second --no-cheap (the line already gone): nothing more written
@@ -300,7 +304,7 @@ LEG_MSG=""
 if leg_cp_lane "$DRIVER"; then ok "CP-L (A5, B5): in a lane a command-line --cheap and a '- cheap: true' Run Config line are ignored when lane.json has no cheap key (Run Config untouched); lane.json \"cheap\": true ⇒ the owned drain carries --cheap"
 else no "CP-L: $LEG_MSG"; fi
 LEG_MSG=""
-if leg_cp_park "$DRIVER"; then ok "CP-P (A1, A4 on a parking call): --start pick --no-cheap that parks token_ceiling removes '- cheap: true' with ONE 'cheap mode off (--no-cheap)' Progress line and a second --no-cheap writes nothing; --cheap on a parking call writes the line; a re-print call writes no run file and keeps --no-cheap in the sidecar, written by the next --start pick"
+if leg_cp_park "$DRIVER"; then ok "CP-P (A1, A4 on a parking call): --start pick --no-cheap that parks token_ceiling removes '- cheap: true' with ONE 'cheap mode off (--no-cheap)' Progress line and a second --no-cheap writes nothing; --cheap on a parking call writes the line; the park's why is the ledger_unreadable owner sentence; a re-print call writes no run file and keeps --no-cheap in the sidecar, written by the next --start pick"
 else no "CP-P: $LEG_MSG"; fi
 LEG_MSG=""
 if leg_cp_lock "$DRIVER"; then ok "CP-K: the request is written under the run lock — at the release of a --cheap / --no-cheap parking PICK and of a Continue answer after --resume --cheap, the run file already carries the change"

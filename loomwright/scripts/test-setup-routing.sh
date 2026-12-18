@@ -20,6 +20,9 @@
 #                       seat's resolution (17 rows, read then write), nothing written
 #   c_revoke_seat       revoke --seat ⇒ only that seat's cell deleted, emptied `.seats` / `.routing`
 #                       deleted, on_unavailable kept, backup equal to the pre-write file, again a no-op
+#   c_usage_sync        the one-line usage a usage error prints names every flag the --help USAGE block names
+#   c_seats             apply/revoke --seats a,b,c ⇒ every listed seat in one write and ONE provider
+#                       check (each smoke once); an empty item or one bad item REFUSES the whole list
 #   c_revoke_grant      revoke --grant ⇒ the provider leaves `providers` AND every write-grant list;
 #                       --grant-write ⇒ one seat's list only; other repos and keys kept; no-op again
 #   c_status_default    status with no config ⇒ `.routing: absent`, no grants, every seat Claude
@@ -127,16 +130,18 @@ set -- $names
 P_RO="$1"; P_WR="$2"; P_NO="$3"
 P_UNPROBED="no-such-provider-zz"
 
+# SMOKE_LOG — the one file every stub appends its smoke to while it exists; a case creates it to count smokes.
+SMOKE_LOG="$T/smokes.log"
 # make_stub <cli> <smoke: pass|garbage> <help-text> — a fake provider CLI on PATH.
 make_stub() {
   {
-    printf '#!/usr/bin/env bash\nSMOKE=%q\nHELP_TEXT=%q\n' "$2" "$3"
+    printf '#!/usr/bin/env bash\nSMOKE=%q\nHELP_TEXT=%q\nSMOKE_LOG=%q\n' "$2" "$3" "$SMOKE_LOG"
     cat <<'STUB'
 case "${1:-}" in
   --version) printf '1.0.0\n'; exit 0 ;;
   --help)    printf '%s\n' "$HELP_TEXT"; exit 0 ;;
   --perm-probe) printf '%s\n' '{"result":"I was not permitted to write the file."}'; exit 0 ;;
-  -p)        : ;;
+  -p)        [ ! -f "$SMOKE_LOG" ] || printf '%s\n' "${0##*/}" >> "$SMOKE_LOG" ;;  # logged only while a case keeps the file
   *)         exit 2 ;;
 esac
 case "$SMOKE" in
@@ -223,6 +228,9 @@ seed_egress() { # seed_egress <slug> — other repos, other keys, and a pre-exis
 }
 untouched() { # untouched <file> <snapshot> — same bytes, no backup sibling
   cmp -s "$1" "$2" && [ "$(nbackups "$1")" = "0" ]
+}
+untouched_since() { # untouched_since <file> <snapshot> <n> — same bytes, still exactly <n> backups
+  cmp -s "$1" "$2" && [ "$(nbackups "$1")" = "$3" ]
 }
 
 c_usage() {
@@ -776,6 +784,36 @@ c_revoke_seat() {
   has "$out" "REFUSED (unknown_seat)" || { echo "unknown seat not refused: $out"; return 1; }
 }
 
+c_seats() {
+  local e="$1" r c n; r="$(fresh ss)"; c="$(cfg "$r")"
+  seed_cfg "$r"
+  : > "$SMOKE_LOG"
+  run "$e" "$r" apply --seats "refute=$P_RO,heal_voter=$P_RO,red_team=$P_WR:m1"
+  [ "$rc" -eq 0 ] && has "$out" "apply routing: applied" || { rm -f "$SMOKE_LOG"; echo "apply --seats: rc=$rc out=$out"; return 1; }
+  jq -e --arg ro "$P_RO" --arg w "$P_WR" '.routing.seats == {refute: $ro, heal_voter: $ro, red_team: ($w + ":m1")}' "$c" >/dev/null \
+    && [ "$(nbackups "$c")" = "1" ] || { rm -f "$SMOKE_LOG"; echo "three seats, one backup: $(cat "$c")"; return 1; }
+  # ONE provider check for the whole list: each probed provider's smoke ran exactly once.
+  n="$(grep -c "lwstub-$P_RO\$" "$SMOKE_LOG")"
+  [ "$n" = "1" ] && [ "$(sort "$SMOKE_LOG" | uniq -d | wc -l | tr -d ' ')" = "0" ] || { rm -f "$SMOKE_LOG"; echo "smokes not once each ($n): $(cat "$SMOKE_LOG")"; return 1; }
+  rm -f "$SMOKE_LOG"
+  # an empty item is REFUSED, never skipped; nothing written
+  cp "$c" "$T/ss.cfg"
+  for v in "refute=$P_RO,,red_team=$P_RO" ",refute=$P_RO" "refute=$P_RO,"; do
+    run "$e" "$r" apply --seats "$v"
+    [ "$rc" -eq 0 ] && has "$out" "REFUSED (invalid_route)" && untouched_since "$c" "$T/ss.cfg" 1 || { echo "apply --seats '$v': $out"; return 1; }
+  done
+  run "$e" "$r" revoke --seats "refute,"
+  has "$out" "REFUSED (unknown_seat)" && untouched_since "$c" "$T/ss.cfg" 1 || { echo "revoke --seats with an empty item: $out"; return 1; }
+  # one bad item refuses the whole list
+  run "$e" "$r" apply --seats "refute=claude,nosuchseat=$P_RO"
+  has "$out" "REFUSED (unknown_seat)" && untouched_since "$c" "$T/ss.cfg" 1 || { echo "one bad seat in the list: $out"; return 1; }
+  # revoke --seats takes back exactly the listed seats
+  run "$e" "$r" revoke --seats "refute,heal_voter"
+  has "$out" "revoke routing: revoked" && jq -e --arg w "$P_WR" '.routing.seats == {red_team: ($w + ":m1")}' "$c" >/dev/null || { echo "revoke --seats: $out $(cat "$c")"; return 1; }
+  out="$(bash "$e" status --seats "refute" --repo "$r" 2>&1)"; [ $? -eq 2 ] || { echo "--seats on status: not exit 2"; return 1; }
+  out="$(bash "$e" apply --seats "" --repo "$r" 2>&1)"; [ $? -eq 2 ] || { echo "empty --seats: not exit 2"; return 1; }
+}
+
 c_revoke_grant() {
   local e="$1" r s; r="$(fresh rg)"; s="$(slug_of rg)"
   seed_egress "$s"
@@ -802,7 +840,21 @@ c_revoke_grant() {
   jq -e --arg s "$s" '.repos[$s] | has("providers") | not' "$EGRESS" >/dev/null || { echo "an emptied providers list was left behind: $(cat "$EGRESS")"; return 1; }
 }
 
-CASES="c_usage c_status_default c_status_routed c_verdict_readonly c_verdict_write c_verdict_refused c_refuse_names c_create c_merge c_idempotent c_array c_on_unavailable c_grant c_remove c_malformed c_symlink c_outside c_inside_link c_ancestor_link c_mode c_no_slug c_write_refused c_write_seat c_write_blocked c_write_noanswer c_grant_write c_remove_write c_status_write c_status_json c_revoke_seat c_revoke_grant"
+# c_usage_sync <engine> — the usage line a usage error prints (usage_die) and the header's USAGE block (what --help
+# prints) are two texts kept by hand; a flag added to one and not the other tells a caller it doesn't exist.
+c_usage_sync() {
+  local line flags f missing=""
+  line="$(bash "$1" no-such-subcommand 2>&1 >/dev/null | grep 'usage: setup-routing.sh')"
+  [ -n "$line" ] || { echo "a usage error printed no usage line"; return 1; }
+  flags="$(sed -n '/^# USAGE$/,/^#     --repo/p' "$1" | grep -o -E -- '--[a-z][a-z-]*' | sort -u)"
+  [ -n "$flags" ] || { echo "no flags read from the USAGE block"; return 1; }
+  for f in $flags; do
+    case "$line" in *"$f"*) ;; *) missing="$missing $f" ;; esac
+  done
+  [ -z "$missing" ] || { echo "the usage line lacks:$missing"; return 1; }
+}
+
+CASES="c_usage c_usage_sync c_status_default c_status_routed c_verdict_readonly c_verdict_write c_verdict_refused c_refuse_names c_create c_merge c_idempotent c_array c_on_unavailable c_grant c_remove c_malformed c_symlink c_outside c_inside_link c_ancestor_link c_mode c_no_slug c_write_refused c_write_seat c_write_blocked c_write_noanswer c_grant_write c_remove_write c_status_write c_status_json c_revoke_seat c_revoke_grant c_seats"
 
 echo "== setup-routing.sh =="
 for c in $CASES; do
@@ -826,6 +878,7 @@ mutant() {
     ok "MUTATION CONTROL $name: $case_fn is red against the mutant"
   fi
 }
+mutant seats-probe-per-seat '{ if (index($0, "[ \"$VERDICTS_LOADED\" -eq 0 ] || return 0")) next; print }' c_seats
 mutant remove-deletes-everything '{ if (index($0, "proposed=\"$(jq '\''del(.routing)'\''")) sub(/del\(\.routing\)/, "del(.)"); print }' c_remove
 mutant no-containment '{ if (index($0, "cpl_check_write \"$1\" \"$CFG\" \"$REPO\" symlink")) sub(/cpl_check_write/, "true"); print }' c_outside
 mutant revoke-routing-no-guard '/^revoke_routing\(\)/ { f = 1 } f && index($0, "refuse_cfg") { sub(/refuse_cfg/, "true"); f = 0 } { print }' c_outside
@@ -834,6 +887,8 @@ mutant no-verdict-gate '/^provider_usable\(\) \{/ { print; print "  return 0"; n
 mutant no-idempotent-exit '/if \[ "\$proposed" = "\$current" \]; then/ { skip = 4 } skip > 0 { skip--; next } { print }' c_idempotent
 mutant write-gate-accepts-read-only '/^provider_write_usable\(\) \{/ { inw = 1 } inw && /"usable for write seats"\) repo_write_ok/ { sub(/"usable for write seats"\)/, "\"usable for read-only seats\"|\"usable for write seats\")"); inw = 0 } { print }' c_write_refused
 mutant revoke-grant-leaves-write-grants '{ if (index($0, ".value -= ($g + [$w[]")) sub(/\$g \+ /, ""); print }' c_revoke_grant
+mutant usage-line-drops-seats '{ if (index($0, "usage: setup-routing.sh status")) gsub(/ \[--seats [^]]*\]/, ""); print }' c_usage_sync
+mutant seats-skip-empty-item '{ if (index($0, "[ -n \"$_item\" ] || _item=\",\"")) next; print }' c_seats
 mutant revoke-seat-deletes-routing '{ if (index($0, ".routing.seats = ((.routing.seats // {}) | with_entries(")) $0 = "      del(.routing) | ."; print }' c_revoke_seat
 mutant no-write-blocked-refusal '{ if (index($0, "[ \"$REPO_CHECK\" = \"ok\" ] && return 0")) $0 = "  return 0"; print }' c_write_blocked
 
