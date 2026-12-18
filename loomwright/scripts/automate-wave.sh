@@ -39,7 +39,8 @@
 #   4. refuse    (exit 1, nothing created) — no lane table / no wave lanes; a wave item with no lane, no
 #                PR, an unreadable head sha, or a PR not OPEN; a lane not parked (lane-status's state
 #                must read `awaiting_merge` or `ready_for_release`); the wave branch already on origin
-#                (no open PR from it); `git fetch origin` failed; origin/<base> or a head sha not fetchable.
+#                (no open PR from it — unless step 10a's retry marker names it); `git fetch origin` failed;
+#                origin/<base> or a head sha not fetchable.
 #   4c. published  (branch mode) each wave lane's item requirement must not be ahead of the metadata branch: meta-sync
 #                `status --paths` in the lane listing it as local_ahead / conflict ⇒ refused `requirement_unpublished`,
 #                naming `lane-convert-ready <lane_dir>` (which pushes it); an unknown mode or an unreadable status ⇒
@@ -108,6 +109,15 @@
 #                characters). <ids>: each item's short id (_wb_short_id: a dated requirement's slug, else `pa/21`).
 #                <k>: `## Current`'s `- wave:` number unless a `wave built:` line already claims it for other lanes,
 #                then the highest built + 1 (_wb_real_wave); the release commit and the PR body print the same <k>.
+#  10a. retry   (GAP L) a failed `gh pr create` writes `<primary>/.supervisor/automate/<run_id>.wave-pr-retry` (+ `.body`);
+#                the next wave-build on that branch, once every lane check passes, re-enters step 10 alone (no merge,
+#                CI or push) while origin's tip is the sha it pushed and every lane head is the one it merged — one
+#                `wave-build: retry — … attempt <n> of <max>` line, then `opened — <url> (the PR step retried, …)`, or
+#                STOPPED again. LOOMWRIGHT_WAVE_PR_ATTEMPTS (default 3, the first try included) bounds it: the pass
+#                after the last failed try parks it — ONE parent `## Progress` line `wave build parked: the wave PR for
+#                <branch> could not be opened after <n> attempt(s) (last: …)` (written once) and `refused — …
+#                parked, not retried again`, exit 1 (`pr_create_exhausted`). A moved tip or lane head ⇒ the old
+#                `branch_exists` refusal, naming why. The PR opened by hand reads `done` at step 3 (marker removed).
 #  11. record    ONE parent `## Progress` line via `automate-helpers.sh progress-append`:
 #                `<ts> wave built: <wave-branch> — PR <url> (lanes: L1 PR #n, …; ci pass|cheap pass, required checks
 #                gate|affected pass|skipped; release v<x>|skipped;
@@ -123,11 +133,13 @@
 #
 # Exit: 0 opened, or done (already open) · 1 refused (nothing created) · 2 STOPPED (a local worktree and
 # branch are kept for the owner at the printed path; nothing pushed — except a failed `gh pr create`
-# AFTER the push, whose STOPPED line names the pushed branch and the command to open the PR by hand).
+# AFTER the push, whose STOPPED line names the pushed branch, the attempt (step 10a retries it on the next pass)
+# and the command to open the PR by hand).
 # A correctness-bearing mutator: refusals fail CLOSED, and no STOPPED before step 9 leaves anything on
 # origin. A re-run after a STOPPED or killed build reclaims its kept local branch and worktree (step 4a) and
-# builds again; a merge_conflict STOP's open conflict pack blocks that until `--resolved`. Honest limits: a re-run
-# after a failed `gh pr create` refuses on the pushed branch (open the PR by hand); reclaiming does not look for a
+# builds again; a merge_conflict STOP's open conflict pack blocks that until `--resolved`. Honest limits: the PR step's
+# retry (step 10a) covers only a failed `gh pr create`; a wave PR whose GitHub CI goes red after it opened is not
+# re-entered here (the wave watcher waits on its merge); reclaiming does not look for a
 # process still running inside the old worktree (the wave-build lock excludes every other wave-build, and a killed
 # build's local CI dies with it — exit 143 in the live case); a coordinator's `--resolved` integration on a reclaimed
 # branch is not kept — the rebuild stops on the same conflict and writes a fresh pack. The lane PRs read merged on GitHub
@@ -365,6 +377,79 @@ WBEOF
 }
 # _wb_pack_get <pack> <key> — the first value of <key> (`file` / `generated`: every value, one per line)
 _wb_pack_get() { awk -F'\t' -v k="$2" '$1 == k { print substr($0, length(k) + 2); if (k != "file" && k != "generated") exit }' "$1/manifest" 2>/dev/null; }
+
+# ---- the PR step's retry (GAP L) ---------------------------------------------------------------------------
+# A `gh pr create` that fails AFTER the push left the wave branch on origin with no PR, and every later wave-build
+# refused it `branch_exists` ("open one by hand"), so the wave sat until a person stepped in. Now the failure writes
+# a retry marker beside the run file — `<primary>/.supervisor/automate/<run_id>.wave-pr-retry` (TSV `key<TAB>value`;
+# local state, never synced) plus `<…>.wave-pr-retry.body` (the PR body) — and the next wave-build on that branch
+# re-enters step 10 alone: no merge, no CI, no push. It re-enters only while origin's tip is still the sha the build
+# pushed and every lane head is still the one it merged (else the old refusal, naming why); each try counts, and once
+# LOOMWRIGHT_WAVE_PR_ATTEMPTS tries (default 3, the first included) have failed the next pass parks it: ONE parent
+# `## Progress` line `wave build parked: …` (written once) and a `refused — … pr_create_exhausted` line.
+_wb_retry_file() { printf '%s/.supervisor/automate/%s.wave-pr-retry' "$1" "$2"; }
+_wb_retry_get() { awk -F'\t' -v k="$2" '$1 == k { print substr($0, length(k) + 2); exit }' "$1" 2>/dev/null; }
+_wb_retry_max() { local m="${LOOMWRIGHT_WAVE_PR_ATTEMPTS:-3}"; case "$m" in ''|*[!0-9]*|0) m=3 ;; esac; printf '%s' "$m"; }
+# _wb_heads — the wave's lane heads as `L<n>=<sha>` words (WV_ROWS `ok` rows, planner order)
+_wb_heads() { printf '%s\n' "$WV_ROWS" | awk -F'\t' '$1 == "ok" { printf "%s%s=%s", (n++ ? " " : ""), $2, $8 }'; }
+# _wb_retry_write <file> <branch> <sha> <base> <title> <heads> <attempts> <worktree> <record template> <overlap> <last>
+_wb_retry_write() {
+  local f="$1" t
+  t="$(mktemp "$f.XXXXXX" 2>/dev/null)" || return 1
+  { printf 'branch\t%s\nsha\t%s\nbase\t%s\ntitle\t%s\nheads\t%s\nattempts\t%s\nworktree\t%s\nrecord\t%s\noverlap\t%s\nlast\t%s\n' \
+      "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" "${10}" "$(printf '%s' "${11}" | tr '\t\n' '  ')"; } > "$t" && mv -f "$t" "$f"
+}
+# _wb_pr_retry <primary> <parent> <wb> — re-enter the PR step for the marker's pushed build; never returns on a
+# refusal / STOP (exits), returns 0 after `opened`. Caller: step 4, once every lane check passed.
+_wb_pr_retry() {
+  local primary="$1" parent="$2" wb="$3" f sha base title heads n max wt tpl wo last cur out url line now
+  f="$(_wb_retry_file "$primary" "$parent")"
+  sha="$(_wb_retry_get "$f" sha)"; base="$(_wb_retry_get "$f" base)"; title="$(_wb_retry_get "$f" title)"
+  heads="$(_wb_retry_get "$f" heads)"; n="$(_wb_retry_get "$f" attempts)"; wt="$(_wb_retry_get "$f" worktree)"
+  tpl="$(_wb_retry_get "$f" record)"; wo="$(_wb_retry_get "$f" overlap)"; last="$(_wb_retry_get "$f" last)"
+  case "$n" in ''|*[!0-9]*) n=1 ;; esac
+  max="$(_wb_retry_max)"
+  cur="$(git -C "$primary" ls-remote --heads origin "refs/heads/$wb" 2>/dev/null </dev/null | awk 'NR == 1 { print $1 }')"
+  [ -n "$cur" ] && [ "$cur" = "$sha" ] \
+    || _wb_refuse @branch_exists "$wb already exists on origin with no open PR, and its tip (${cur:0:12}) is not the ${sha:0:12} the stopped build pushed, so the PR step is not retried — open one by hand, or delete the branch, or pass --wave-branch"
+  [ "$(_wb_heads)" = "$heads" ] \
+    || _wb_refuse @branch_exists "$wb already exists on origin with no open PR, and a lane head moved since it was built ($heads ⇒ $(_wb_heads)), so the PR step is not retried — build on a fresh branch: pass --wave-branch"
+  if [ "$n" -ge "$max" ]; then
+    if [ -z "$(_wb_retry_get "$f" parked)" ]; then
+      now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      line="$now wave build parked: the wave PR for $wb could not be opened after $n attempt(s) (last: ${last:-unknown}) — the branch is pushed at ${sha:0:12}; open it by hand: gh pr create --base $base --head $wb"
+      bash "$HELPERS" progress-append "$WV_RF" "$line" >/dev/null 2>&1 || _wb "record — WARNING: the ## Progress line could not be appended to $parent.md: $line"
+      printf 'parked\t%s\n' "$now" >> "$f"
+    fi
+    _wb_refuse @pr_create_exhausted "the PR step for $wb failed $n time(s) (last: ${last:-unknown}) — parked, not retried again; $wb IS pushed; open the PR by hand: gh pr create --base $base --head $wb, then re-run wave-build (it reads done)"
+  fi
+  n=$((n + 1))
+  _wb "retry — the PR step for $wb (pushed at ${sha:0:12}), attempt $n of $max"
+  if ! out="$(cd "$primary" && "$LANES_GH" pr create --base "$base" --head "$wb" --title "$title" --body-file "$f.body" 2>&1 </dev/null)"; then
+    last="$(printf '%s\n' "$out" | sed '/^$/d' | tail -1 | cut -c1-200)"
+    _wb_retry_write "$f" "$wb" "$sha" "$base" "$title" "$heads" "$n" "$wt" "$tpl" "$wo" "$last" \
+      || _wb "record — WARNING: the retry marker $f could not be updated"
+    if [ "$n" -ge "$max" ]; then
+      _wb_stop @pr_create_failed "gh pr create failed: $last — $wb IS pushed; attempt $n of $max, the last: the next wave-build parks it; open the PR by hand: gh pr create --base $base --head $wb"
+    fi
+    _wb_stop @pr_create_failed "gh pr create failed: $last — $wb IS pushed; attempt $n of $max: the next wave-build retries the PR step (or open the PR by hand: gh pr create --base $base --head $wb)"
+  fi
+  url="$(printf '%s\n' "$out" | grep -E '^https?://' | tail -1)"
+  [ -n "$url" ] || url="$(cd "$primary" && "$LANES_GH" pr list --head "$wb" --state open --json url --jq '.[0].url' 2>/dev/null </dev/null)"
+  [ -n "$url" ] || url="(url unreadable — see gh pr list --head $wb)"
+  line="$(date -u +%Y-%m-%dT%H:%M:%SZ) ${tpl//@WAVE_PR_URL@/$url}"
+  if bash "$HELPERS" progress-append "$WV_RF" "$line" >/dev/null 2>&1; then _wb "record — $parent ## Progress: $line"
+  else _wb "record — WARNING: the ## Progress line could not be appended to $parent.md: $line"; fi
+  if [ -n "$wt" ] && [ -d "$wt" ]; then
+    if git -C "$primary" worktree remove --force "$wt" >/dev/null 2>&1; then rm -rf "$(dirname "$wt")"; _wb "cleanup — worktree removed ($wb kept, pushed)"
+    else _wb "cleanup — WARNING: git worktree remove refused; remove $wt by hand"; fi
+  fi
+  rm -f "$f" "$f.body"
+  WB_OUTCOME=pass; WB_CODE=ok
+  _wb_watch "$url"
+  _wb "opened — $url (the PR step retried, attempt $n of $max)${wo:+ $wo}"
+  return 0
+}
 # _wb_integrate <pack> <wt> — redo the pack's lane merge (--no-commit) and take the coordinator's files: 0 the merge
 # is committed (one `resolved — …` line, the pack removed); 1 with WB_PACK_WHY set and the merge aborted (the wave
 # branch, its worktree and the pack exactly as before — the caller refuses)
@@ -611,14 +696,24 @@ wave_build() {
   if [ -n "$url" ]; then
     # an open wave PR ends any conflict this run stopped on (integrated, or rebuilt from a fresh branch)
     pk="$(_wb_pack_dir "$primary" "$parent")"; [ ! -d "$pk" ] || { rm -rf "$pk"; _wb "cleanup — conflict pack $pk removed (the wave PR is open)"; }
+    # …and any PR-step retry for it (opened by hand after a failed gh pr create)
+    pk="$(_wb_retry_file "$primary" "$parent")"; [ "$(_wb_retry_get "$pk" branch)" != "$wb" ] || rm -f "$pk" "$pk.body"; pk=""
     WB_OUTCOME=pass; WB_CODE=ok; _wb_watch "$url"; _wb "done — wave PR $url already open"; return 0
   fi
   url="$(jq -r --arg b "$wb" '[.[] | select(.headRefName == $b and .state == "MERGED") | .url] | first // empty' <<<"$j" 2>/dev/null)"
   [ -z "$url" ] || _wb_refuse @already_merged "wave PR $url from $wb is already merged — run fleet-closeout"
   # 4. refusals — nothing is created before every one of them passed
+  local pr_retry=0
   git -C "$primary" ls-remote --exit-code --heads origin "refs/heads/$wb" >/dev/null 2>&1; rc=$?
   case "$rc" in
-    0) _wb_refuse @branch_exists "$wb already exists on origin with no open PR — open one by hand, or delete the branch, or pass --wave-branch" ;;
+    0) # a pushed build whose PR step failed (its retry marker names this branch, and no PR of any state is from it)
+       # re-enters the PR step once the lane checks below pass; anything else is the old refusal
+       if [ "$resolved" = 0 ] && [ "$(_wb_retry_get "$(_wb_retry_file "$primary" "$parent")" branch)" = "$wb" ] \
+          && [ "$(jq 'length' <<<"$j" 2>/dev/null)" = 0 ]; then
+         pr_retry=1
+       else
+         _wb_refuse @branch_exists "$wb already exists on origin with no open PR — open one by hand, or delete the branch, or pass --wave-branch"
+       fi ;;
     2) ;;
     *) _wb_refuse @origin_unreadable "cannot read origin (git ls-remote exit $rc) — fail closed" ;;
   esac
@@ -682,6 +777,8 @@ WBEOF
 $WV_ROWS
 EOF
   [ "$bad" = 0 ] || { WB_CODE=lane_not_ready; exit 1; }
+  # the PR step's retry (GAP L): the branch is already built and pushed, so only step 10 runs again
+  if [ "$pr_retry" = 1 ]; then _wb_pr_retry "$primary" "$parent" "$wb"; return 0; fi
   # 4c. requirement published — a lane that amended its item's requirement in its own checkout (an owner's ruling
   # changing the acceptance criteria) after its wave-end conversion pushed its metadata leaves that edit local:
   # nothing else pushes it until the post-merge close-out, so the wave PR would ship code the published requirement
@@ -887,22 +984,33 @@ $wo_body
 Merging this PR with a merge commit also marks each lane PR above merged on GitHub (their heads are ancestors of this branch; a squash merge would not). Then \`/automate --resume $parent\` runs \`fleet-closeout\`, which closes out and removes every lane. Nothing in the engine merges this PR — that stays the owner's.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+  local line rel_s=skipped; [ -z "$ver" ] || rel_s="v$ver"
+  local wo_s="none"; [ "$WO_N" = 0 ] || wo_s="$WO_N file(s) changed by 2+ lanes"
+  local rtpl="wave built: $wb — PR @WAVE_PR_URL@ (lanes: $lanes_s; ci $ci; release $rel_s; overlap $wo_s${WB_INTEG_ALL:+; integrated $WB_INTEG_ALL})"
   if ! out="$(cd "$wt" && "$LANES_GH" pr create --base "$base" --head "$wb" --title "$title" --body "$body" 2>&1 </dev/null)"; then
-    _wb_stop @pr_create_failed "gh pr create failed: $(printf '%s\n' "$out" | sed '/^$/d' | tail -1 | cut -c1-200) — $wb IS pushed; open the PR by hand: gh pr create --base $base --head $wb; worktree kept at $wt"
+    # the PR step's retry (GAP L): the marker lets the next wave-build re-enter this step alone
+    local rf_m rlast wo_r=""
+    rf_m="$(_wb_retry_file "$primary" "$parent")"; rlast="$(printf '%s\n' "$out" | sed '/^$/d' | tail -1 | cut -c1-200)"
+    [ "$WO_N" = 0 ] || wo_r="(overlap: $WO_N file(s) changed by 2+ lanes of this wave — listed in the PR body; review them before merging)"
+    if printf '%s' "$body" > "$rf_m.body" \
+       && _wb_retry_write "$rf_m" "$wb" "$(git -C "$wt" rev-parse HEAD)" "$base" "$title" "$(_wb_heads)" 1 "$wt" "$rtpl" "$wo_r" "$rlast"; then
+      _wb_stop @pr_create_failed "gh pr create failed: $rlast — $wb IS pushed; attempt 1 of $(_wb_retry_max): the next wave-build retries the PR step (or open the PR by hand: gh pr create --base $base --head $wb); worktree kept at $wt"
+    fi
+    rm -f "$rf_m.body"
+    _wb_stop @pr_create_failed "gh pr create failed: $rlast — $wb IS pushed; open the PR by hand: gh pr create --base $base --head $wb (the retry marker could not be written); worktree kept at $wt"
   fi
   url="$(printf '%s\n' "$out" | grep -E '^https?://' | tail -1)"
   [ -n "$url" ] || url="$(cd "$wt" && "$LANES_GH" pr list --head "$wb" --state open --json url --jq '.[0].url' 2>/dev/null </dev/null)"
   [ -n "$url" ] || url="(url unreadable — see gh pr list --head $wb)"
   # 11. record
-  local line rel_s=skipped; [ -z "$ver" ] || rel_s="v$ver"
-  local wo_s="none"; [ "$WO_N" = 0 ] || wo_s="$WO_N file(s) changed by 2+ lanes"
-  line="$(date -u +%Y-%m-%dT%H:%M:%SZ) wave built: $wb — PR $url (lanes: $lanes_s; ci $ci; release $rel_s; overlap $wo_s${WB_INTEG_ALL:+; integrated $WB_INTEG_ALL})"
+  line="$(date -u +%Y-%m-%dT%H:%M:%SZ) ${rtpl//@WAVE_PR_URL@/$url}"
   if bash "$HELPERS" progress-append "$WV_RF" "$line" >/dev/null 2>&1; then _wb "record — $parent ## Progress: $line"
   else _wb "record — WARNING: the ## Progress line could not be appended to $parent.md: $line"; fi
   # 12. cleanup — the branch stays (it is pushed); the temporary worktree goes
   if git -C "$primary" worktree remove --force "$wt" >/dev/null 2>&1; then rm -rf "$tmp"; _wb "cleanup — worktree removed ($wb kept, pushed)"
   else _wb "cleanup — WARNING: git worktree remove refused; remove $wt by hand"; fi
   [ ! -d "$pk" ] || { rm -rf "$pk"; _wb "cleanup — conflict pack $pk removed (the wave PR is open)"; }
+  rm -f "$(_wb_retry_file "$primary" "$parent")" "$(_wb_retry_file "$primary" "$parent").body"   # a stale PR-step retry
   WB_OUTCOME=pass; WB_CODE=ok
   _wb_watch "$url"
   if [ "$WO_N" = 0 ]; then _wb "opened — $url"
