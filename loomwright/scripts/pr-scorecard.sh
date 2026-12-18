@@ -342,10 +342,15 @@ CARD="$(printf '%s' "$BLOCK" | "$JQ" -r \
   # An entity alone does not stop an autolink: the renderer decodes it back into text before its
   # autolink, reference and mention passes run. So a zero-width space (&#8203;) is put inside each
   # trigger — after `#` before a digit (an issue reference), between `www` and `.` (a bare domain),
-  # between `:` and `//` (a scheme URL) and after `@` (a mention or an email). The `#` break runs
-  # before any entity is written, so it never splits an entity this filter wrote.
+  # between `:` and `//` (a scheme URL), after `GH-` before a digit (an issue reference) and after
+  # `@` (a mention or an email). The `#` break runs before any entity is written, so it never
+  # splits an entity this filter wrote. An underscore run with an alphanumeric on both sides
+  # (not_run) can neither open nor close emphasis and is kept; any other run (_x_, __x__, x_.)
+  # becomes &#95; entities.
   def md: tostring | gsub("[\r\n\t]+"; " ") | gsub("&"; "&amp;")
-    | gsub("#(?<d>[0-9])"; "#&#8203;\(.d)") | gsub("(?<w>[Ww]{3})\\."; "\(.w)&#8203;.") | gsub("://"; ":&#8203;//")
+    | gsub("#(?<d>[0-9])"; "#&#8203;\(.d)") | gsub("(?<g>[Gg][Hh])-(?<d>[0-9])"; "\(.g)-&#8203;\(.d)")
+    | gsub("(?<w>[Ww]{3})\\."; "\(.w)&#8203;.") | gsub("://"; ":&#8203;//")
+    | gsub("(?<![A-Za-z0-9_])(?<u>_+)"; .u | gsub("_"; "&#95;")) | gsub("(?<u>_+)(?![A-Za-z0-9_])"; .u | gsub("_"; "&#95;"))
     | gsub("<"; "&lt;") | gsub(">"; "&gt;")
     | gsub("\\["; "&#91;") | gsub("\\]"; "&#93;") | gsub("`"; "&#96;") | gsub("\\|"; "&#124;") | gsub("@"; "&#64;&#8203;")
     | gsub("\\*"; "&#42;") | gsub("~"; "&#126;");

@@ -182,7 +182,7 @@ nwrites() { ncalls '-X (POST|PATCH|PUT|DELETE)|--method'; }
 nerr() { grep -c '' "$TMP/err" 2>/dev/null || true; }
 comments() { jq -r "$1" "$STUB/comments.json" 2>/dev/null; }
 # A slot or cell value that reads as zero: a bare 0 token.
-has_zero() { printf '%s' "$1" | grep -Eq '(^|[^0-9A-Za-z./])0($|[^0-9A-Za-z./])'; }
+has_zero() { grep -Eq '(^|[^0-9A-Za-z./])0($|[^0-9A-Za-z./])' <<<"$1"; }
 
 DOC_ORDER="$(sed -n '/pr-scorecard-header-order:begin/,/pr-scorecard-header-order:end/p' "$DOC" \
   | sed -n 's/^[0-9][0-9]*\. `\([a-z_0-9]*\)`.*/\1/p' | tr '\n' ' ' | sed 's/ *$//')"
@@ -241,9 +241,9 @@ case_ac1_full() {
   sum=$((a + b))
   [ "$(bj '.signals.tokens.status')" = available ] && [ "$(bj '.signals.tokens.total')" = "$sum" ] \
     || why "tokens $(bj '.signals.tokens.total') != $a + $b" || return 1
-  row Tokens | grep -qF "TOTAL $sum " || why "token row: $(row Tokens)" || return 1
-  row Rubric | grep -qF "| 4/5 (session" || why "rubric row: $(row Rubric)" || return 1
-  row 'Review rounds' | grep -qF "Phase 4.5 iterations: 2 · drain rounds: 3" || why "rounds row: $(row 'Review rounds')" || return 1
+  grep -qF "TOTAL $sum " < <(row Tokens) || why "token row: $(row Tokens)" || return 1
+  grep -qF "| 4/5 (session" < <(row Rubric) || why "rubric row: $(row Rubric)" || return 1
+  grep -qF "Phase 4.5 iterations: 2 · drain rounds: 3" < <(row 'Review rounds') || why "rounds row: $(row 'Review rounds')" || return 1
 }
 
 case_ac2_risk() {
@@ -267,9 +267,9 @@ case_ac3_gate() {
   [ "$(bj '.signals.merge_gate.line')" = "$want" ] || why "line: $(bj '.signals.merge_gate.line')" || return 1
   [ "$(bj '.signals.merge_gate | [.status, .outcome, .reason_code, .head_mark] | join("|")')" = "available|PARK|rubric_unsatisfied|head unpinned" ] \
     || why "gate: $(bj '.signals.merge_gate | tojson')" || return 1
-  row 'Merge gate' | grep -qF "$want_row · head unpinned" || why "row: $(row 'Merge gate')" || return 1
+  grep -qF "$want_row · head unpinned" < <(row 'Merge gate') || why "row: $(row 'Merge gate')" || return 1
   [ "$(slot 2)" = "gate PARK: rubric_unsatisfied (head unpinned)" ] || why "slot: $(slot 2)" || return 1
-  { row 'Merge gate'; slot 2; bj '.signals.merge_gate | tojson'; } | grep -qi current && { why "gate marked current"; return 1; }
+  grep -qi current < <(row 'Merge gate'; slot 2; bj '.signals.merge_gate | tojson') &&{ why "gate marked current"; return 1; }
   return 0
 }
 
@@ -285,8 +285,8 @@ case_ac4_verify() {
   [ "$(bj '.signals.verify | tojson')" = "{\"status\":\"$VERIFY\"}" ] || why "block: $(bj '.signals.verify | tojson')" || return 1
   [ "$(slot 5)" = "/verify $VERIFY" ] || why "slot: $(slot 5)" || return 1
   r="$(row /verify)"
-  printf '%s' "$r" | grep -qiE 'passed|current|not_run' && { why "row: $r"; return 1; }
-  printf '%s' "$r" | grep -qiw 'pass' && { why "row reads pass: $r"; return 1; }
+  grep -qiE 'passed|current|not_run' <<<"$r" && { why "row: $r"; return 1; }
+  grep -qiw 'pass' <<<"$r" && { why "row reads pass: $r"; return 1; }
   has_zero "$r" && { why "row reads 0: $r"; return 1; }
   grep -qF '.supervisor/verify' "$sc" && { why "builder names .supervisor/verify"; return 1; }
   grep -qF '.selvedge' "$sc" && { why "builder names .selvedge"; return 1; }
@@ -356,8 +356,8 @@ case_ac8_upsert() {
   [ "$(ncalls '-X POST')" -eq 1 ] && [ "$(ncalls "-X PATCH repos/acme/widgets/issues/comments/$id")" -eq 1 ] \
     || why "second post calls: $(cat "$STUB/calls.log" | tr '\n' ';')" || return 1
   [ "$(comments 'length')" = 1 ] && [ "$(comments '.[0].id')" = "$id" ] || why "comments after second post: $(comments 'map(.id)')" || return 1
-  comments '.[0].body' | sed -n 2p | grep -qF 'drain 4' || why "edited header: $(comments '.[0].body' | sed -n 2p)" || return 1
-  comments '.[0].body' | grep -qF 'drain rounds: 4' || why "edited row lacks the new value" || return 1
+  grep -qF 'drain 4' < <(comments '.[0].body' | sed -n 2p) || why "edited header: $(comments '.[0].body' | sed -n 2p)" || return 1
+  grep -qF 'drain rounds: 4' < <(comments '.[0].body') || why "edited row lacks the new value" || return 1
   [ "$(comments '.[0].body' | sed -n 2p)" != "$hdr1" ] || why "header unchanged after the signal changed" || return 1
 }
 
@@ -368,7 +368,7 @@ ac9_slots_clean() {
   for i in 2 3 4 5 6; do
     v="$(slot "$i")"
     case "$v" in "gate "?*|"risk "?*|"rubric "?*|"/verify "?*|"rounds "?*) ;; *) why "slot $i blank or unlabelled: '$v'"; return 1 ;; esac
-    printf '%s' "$v" | grep -qiE 'MERGE|(^|[^a-z])pass' && { why "slot $i: $v"; return 1; }
+    grep -qiE 'MERGE|(^|[^a-z])pass' <<<"$v" && { why "slot $i: $v"; return 1; }
     has_zero "$v" && { why "slot $i reads 0: $v"; return 1; }
   done
   return 0
@@ -382,8 +382,8 @@ case_ac9_missing() {
   [ "$(slot 4)" = "rubric no rubric" ] || why "rubric slot: $(slot 4)" || return 1
   [ "$(slot 5)" = "/verify $VERIFY" ] || why "verify slot: $(slot 5)" || return 1
   [ "$(slot 6)" = "rounds phase 4.5 1, drain not_run" ] || why "rounds slot: $(slot 6)" || return 1
-  row 'Merge gate' | grep -qF '| not_evaluated |' || why "gate row: $(row 'Merge gate')" || return 1
-  row 'Review rounds' | grep -qF 'drain rounds: not_run' || why "rounds row: $(row 'Review rounds')" || return 1
+  grep -qF '| not_evaluated |' < <(row 'Merge gate') || why "gate row: $(row 'Merge gate')" || return 1
+  grep -qF 'drain rounds: not_run' < <(row 'Review rounds') || why "rounds row: $(row 'Review rounds')" || return 1
   ac9_slots_clean || return 1
   newroot prcreated; reset_sup
   wlog sess-p "{\"event\":\"pr_created\",\"ts\":\"2026-12-01T09:00:00Z\",\"url\":\"$URL\",\"session_id\":\"sess-p\"}"
@@ -391,7 +391,7 @@ case_ac9_missing() {
   [ "$(bj '.signals.rubric.status')" = "unavailable (no session_end)" ] || why "rubric: $(bj '.signals.rubric | tojson')" || return 1
   [ "$(slot 4)" = "rubric unavailable (no session_end)" ] || why "rubric slot: $(slot 4)" || return 1
   [ "$(bj '.signals.review_rounds.phase45_iterations.status')" = "unavailable (no session_end)" ] || why "phase 4.5 status" || return 1
-  slot 6 | grep -qF 'phase 4.5 unavailable (no session_end)' || why "rounds slot: $(slot 6)" || return 1
+  grep -qF 'phase 4.5 unavailable (no session_end)' < <(slot 6) || why "rounds slot: $(slot 6)" || return 1
   ac9_slots_clean || return 1
 }
 
@@ -439,13 +439,13 @@ case_ac12_risk_map() {
   direct="$(bash "$HERE/classify-risk.sh" origin/main "$ABSENT" --root "$ROOT" 2>/dev/null | jq -c '.reasons')"
   [ "$(bj '.signals.risk_class.status')" = unclassifiable ] && [ "$(bj '.signals.risk_class.high_risk')" = null ] \
     || why "risk: $(bj '.signals.risk_class | tojson')" || return 1
-  [ "$(bj '.signals.risk_class.reasons | tojson')" = "$direct" ] && printf '%s' "$direct" | grep -q 'unclassifiable: ' \
+  [ "$(bj '.signals.risk_class.reasons | tojson')" = "$direct" ] && grep -q 'unclassifiable: ' <<<"$direct" \
     || why "reasons $(bj '.signals.risk_class.reasons | tojson') vs $direct" || return 1
-  row 'Risk class' | grep -qF '| unclassifiable |' && row 'Risk class' | grep -qF 'unclassifiable: ' || why "row: $(row 'Risk class')" || return 1
+  grep -qF '| unclassifiable |' < <(row 'Risk class') && grep -qF 'unclassifiable: ' < <(row 'Risk class') || why "row: $(row 'Risk class')" || return 1
   [ "$(slot 3)" = "risk unclassifiable" ] || why "slot: $(slot 3)" || return 1
   newroot notheigh; set_head "$LOW"; run_sc "$sc" build
   [ "$(slot 3)" = "risk not high" ] || why "slot for false: $(slot 3)" || return 1
-  printf '%s' "$HDR" | grep -qiwE 'low|safe' && { why "header says low/safe: $HDR"; return 1; }
+  grep -qiwE 'low|safe' <<<"$HDR" && { why "header says low/safe: $HDR"; return 1; }
   return 0
 }
 
@@ -453,12 +453,12 @@ case_ac13_tokens() {
   local sc="$1" r
   # (a) every joined session's ledger unreadable
   newroot tok-unreadable; reset_sup; runfile_tied "- 2026-12-01T09:00:01Z session_id sess-q (reqs/07-widgets.md)"
-  bash "$HERE/read-token-ledger.sh" --session sess-q --root "$ROOT" | grep -q 'LEDGER_UNREADABLE=1' || why "precondition: sess-q unreadable" || return 1
+  grep -q 'LEDGER_UNREADABLE=1' < <(bash "$HERE/read-token-ledger.sh" --session sess-q --root "$ROOT") || why "precondition: sess-q unreadable" || return 1
   run_sc "$sc" build
   case "$(bj '.signals.tokens.status')" in unavailable*) ;; *) why "unreadable: $(bj '.signals.tokens | tojson')"; return 1 ;; esac
   [ "$(bj '.signals.tokens.total')" = null ] || why "unreadable total: $(bj '.signals.tokens.total')" || return 1
   r="$(row Tokens | cut -d'|' -f3-)"
-  printf '%s' "$r" | grep -q 'TOTAL' && { why "row shows a total: $r"; return 1; }
+  grep -q 'TOTAL' <<<"$r" && { why "row shows a total: $r"; return 1; }
   has_zero "$r" && { why "row reads 0: $r"; return 1; }
   # (b) readable, EVENTS=0;  (c) only proxy lines
   for t in events0 proxy; do
@@ -469,7 +469,7 @@ case_ac13_tokens() {
     [ "$(bj '.signals.tokens.status')" = "not recorded" ] && [ "$(bj '.signals.tokens.total')" = null ] \
       || why "$t: $(bj '.signals.tokens | tojson')" || return 1
     r="$(row Tokens | cut -d'|' -f3-)"
-    printf '%s' "$r" | grep -qiE '0 tokens|TOTAL' && { why "$t row: $r"; return 1; }
+    grep -qiE '0 tokens|TOTAL' <<<"$r" && { why "$t row: $r"; return 1; }
     has_zero "$r" && { why "$t row reads 0: $r"; return 1; }
   done
   return 0
@@ -479,12 +479,12 @@ case_ac14_refusals() {
   local sc="$1" cmd
   for cmd in build post; do
     newroot "notlw-$cmd"; run_sc "$sc" "$cmd" 'https://github.com/acme/widgets/pull/99'
-    [ "$RC" -eq 0 ] && [ -z "$OUT" ] && [ "$(nerr)" -eq 1 ] && printf '%s' "$ERR" | grep -q 'not_loomwright_pr' \
+    [ "$RC" -eq 0 ] && [ -z "$OUT" ] && [ "$(nerr)" -eq 1 ] && grep -q 'not_loomwright_pr' <<<"$ERR" \
       || why "$cmd not-loomwright: rc=$RC out=$(printf '%s' "$OUT" | head -c 80) err=$ERR" || return 1
     [ ! -s "$STUB/calls.log" ] || why "$cmd not-loomwright called gh: $(cat "$STUB/calls.log")" || return 1
     newroot "host-$cmd"
     LOOMWRIGHT_HOST_MODE=1 run_sc "$sc" "$cmd"
-    [ "$RC" -eq 0 ] && [ -z "$OUT" ] && [ "$(nerr)" -eq 1 ] && printf '%s' "$ERR" | grep -q 'host_mode_unsupported' \
+    [ "$RC" -eq 0 ] && [ -z "$OUT" ] && [ "$(nerr)" -eq 1 ] && grep -q 'host_mode_unsupported' <<<"$ERR" \
       || why "$cmd host mode: rc=$RC out=$(printf '%s' "$OUT" | head -c 80) err=$ERR" || return 1
     [ ! -s "$STUB/calls.log" ] || why "$cmd host mode called gh" || return 1
   done
@@ -512,7 +512,7 @@ case_ac15_author() {
     && [ "$(ncalls '-X PATCH repos/acme/widgets/issues/comments/200( |$)')" -eq 1 ] \
     || why "(b) calls: $(tr '\n' ';' < "$STUB/calls.log")" || return 1
   [ "$(ncalls 'DELETE')" -eq 0 ] || why "(b) a delete call" || return 1
-  printf '%s' "$ERR" | grep -q 'duplicate_card' && printf '%s' "$ERR" | grep -qw '201' || why "(b) stderr: $ERR" || return 1
+  grep -q 'duplicate_card' <<<"$ERR" && grep -qw '201' <<<"$ERR" || why "(b) stderr: $ERR" || return 1
   [ "$(comments 'length')" = 4 ] || why "(b) comment count $(comments 'length')" || return 1
   [ "$(comments '.[] | select(.id == 201) | .body' | sed -n 2p)" = "newer own card" ] || why "(b) newer card edited" || return 1
   [ "$(comments '.[] | select(.id == 100) | .body' | sed -n 2p)" = "forged" ] || why "(b) other author's card edited" || return 1
@@ -525,10 +525,10 @@ case_ac16_hostile() {
   local sc="$1" rest vis
   newroot hostile; set_head "$HOSTILE" feat/hostile
   # The gate line: a reason with -->, ](, ![, a backtick, a tag, autolink triggers (a bare www.
-  # domain, a scheme URL, an issue reference, a mention, an email) and a carriage return, then a raw
-  # newline whose continuation is not a Progress line.
+  # domain, a scheme URL, an issue reference, a GH-N reference, a mention, an email), emphasis
+  # (_em_, __bold__) and a carriage return, then a raw newline whose continuation is not a Progress line.
   printf '%s\r%s\n%s\n' \
-    "- 2026-12-01T12:00:00Z parked awaiting_merge $URL — gate-eval PARK: rubric_unsatisfied (x --> y](z) ![i](j) \`k\` <b>b</b> www.evil.example http://evil.example #12 @octocat a@evil.example)" \
+    "- 2026-12-01T12:00:00Z parked awaiting_merge $URL — gate-eval PARK: rubric_unsatisfied (x --> y](z) ![i](j) \`k\` <b>b</b> www.evil.example http://evil.example #12 @octocat a@evil.example _em_ __bold__ GH-12 gh-7)" \
     " tail after a carriage return -->" "injected continuation ![x](y) -->" >> "$ROOT/.supervisor/automate/automate-fixture.md"
   run_sc "$sc" build
   [ "$RC" -eq 0 ] || why "rc=$RC err=$ERR" || return 1
@@ -538,23 +538,30 @@ case_ac16_hostile() {
   [ -z "$(sed -n 3p "$TMP/out")" ] || why "the header spilled onto line 3: $(sed -n 3p "$TMP/out")" || return 1
   [ "$(printf '%s' "$HDR" | tr -d '\r')" = "$HDR" ] || why "header holds a carriage return" || return 1
   [ "$(bj '.signals.merge_gate.reason_code')" = rubric_unsatisfied ] || why "reason code: $(bj '.signals.merge_gate.reason_code')" || return 1
-  bj '.signals.merge_gate.line' | grep -qF -- '--> y](z) ![i](j)' || why "gate line lost its text: $(bj '.signals.merge_gate.line')" || return 1
-  bj '.signals.risk_class.reasons[]' | grep -qF -- "$HOSTILE_PATH" || why "reasons lost the path: $(bj '.signals.risk_class.reasons')" || return 1
-  bj '.signals.risk_class.reasons[]' | grep -qF -- "$HOSTILE_WWW" && bj '.signals.risk_class.reasons[]' | grep -qF -- "$HOSTILE_REF" \
+  grep -qF -- '--> y](z) ![i](j)' < <(bj '.signals.merge_gate.line') || why "gate line lost its text: $(bj '.signals.merge_gate.line')" || return 1
+  grep -qF -- "$HOSTILE_PATH" < <(bj '.signals.risk_class.reasons[]') || why "reasons lost the path: $(bj '.signals.risk_class.reasons')" || return 1
+  grep -qF -- "$HOSTILE_WWW" < <(bj '.signals.risk_class.reasons[]') && grep -qF -- "$HOSTILE_REF" < <(bj '.signals.risk_class.reasons[]') \
     || why "precondition: the classifier names the www. and #N paths: $(bj '.signals.risk_class.reasons')" || return 1
   rest="$(sed -n '2,$p' "$TMP/out")"
   # Rendered Markdown outside the machine block (a fenced code block forms no autolink): no bare
   # www. domain, scheme URL, issue reference, mention or email is left whole.
   vis="$(printf '%s\n' "$rest" | awk 'p { p = 0; next } $0 == "```json" { p = 1; next } { print }')"
-  printf '%s' "$vis" | grep -qF 'www&#8203;.evil.example' && printf '%s' "$vis" | grep -qF '#&#8203;1 x.txt' \
+  grep -qF 'www&#8203;.evil.example' <<<"$vis" && grep -qF '#&#8203;1 x.txt' <<<"$vis" \
     || why "the www. path or the #N path was not broken in the risk row: $(row 'Risk class' | head -c 300)" || return 1
-  printf '%s' "$vis" | grep -qiE 'www\.|://|(^|[^&])#[0-9]|@' \
+  grep -qiE 'www\.|://|(^|[^&])#[0-9]|@' <<<"$vis" \
     && { why "an autolink trigger left whole: $(printf '%s' "$vis" | grep -oiE '.{0,30}(www\.|://|(^|[^&])#[0-9]|@).{0,30}' | head -n 1)"; return 1; }
-  printf '%s' "$rest" | grep -qF -- '-->' && { why "a comment close: $(printf '%s' "$rest" | grep -F -- '-->' | head -n 1 | head -c 200)"; return 1; }
-  printf '%s' "$rest" | grep -qF -- '](' && { why "a link: $(printf '%s' "$rest" | grep -F -- '](' | head -n 1 | head -c 200)"; return 1; }
-  printf '%s' "$rest" | grep -qF -- '![' && { why "an image"; return 1; }
-  printf '%s\n' "$rest" | grep -vxE '```(json)?' | grep -qF '`' && { why "a code span"; return 1; }
-  printf '%s\n' "$rest" | grep -vxE '<details><summary>PR_SCORECARD machine block \(schema_version 1\)</summary>|</details>' | grep -qF '<' \
+  # Emphasis and GH-N: the hostile _em_ / __bold__ / GH-12 are entity-escaped or broken, while an
+  # underscore between two alphanumerics (rubric_unsatisfied) is left as it is.
+  grep -qF '&#95;em&#95; &#95;&#95;bold&#95;&#95; GH-&#8203;12 gh-&#8203;7' <<<"$vis" \
+    || why "_em_ / __bold__ / GH-12 not escaped: $(row 'Merge gate' | head -c 600)" || return 1
+  grep -qF 'PARK: rubric_unsatisfied' <<<"$vis" || why "an intraword underscore was escaped: $(row 'Merge gate' | head -c 300)" || return 1
+  grep -qE '(^|[^A-Za-z0-9_])_|_($|[^A-Za-z0-9_])|[Gg][Hh]-[0-9]' <<<"$vis" \
+    && { why "an emphasis underscore or GH-N left whole: $(grep -oE '.{0,30}((^|[^A-Za-z0-9_])_|_($|[^A-Za-z0-9_])|[Gg][Hh]-[0-9]).{0,30}' <<<"$vis" | head -n 1)"; return 1; }
+  grep -qF -- '-->' <<<"$rest" && { why "a comment close: $(printf '%s' "$rest" | grep -F -- '-->' | head -n 1 | head -c 200)"; return 1; }
+  grep -qF -- '](' <<<"$rest" && { why "a link: $(printf '%s' "$rest" | grep -F -- '](' | head -n 1 | head -c 200)"; return 1; }
+  grep -qF -- '![' <<<"$rest" && { why "an image"; return 1; }
+  grep -qF '`' < <(printf '%s\n' "$rest" | grep -vxE '```(json)?') && { why "a code span"; return 1; }
+  grep -qF '<' < <(printf '%s\n' "$rest" | grep -vxE '<details><summary>PR_SCORECARD machine block \(schema_version 1\)</summary>|</details>') \
     && { why "a raw tag: $(printf '%s\n' "$rest" | grep -F '<' | grep -v details | head -n 1 | head -c 200)"; return 1; }
   return 0
 }
@@ -569,7 +576,7 @@ case_ac17_no_aggregate() {
     esac
     run_sc "$sc" build
     [ -n "$HDR" ] || why "$t: no header" || return 1
-    printf '%s' "$HDR" | grep -qiE '%|/100|grade|score: *[0-9]|!\[|http://|https://|certified|passed all' \
+    grep -qiE '%|/100|grade|score: *[0-9]|!\[|http://|https://|certified|passed all' <<<"$HDR" \
       && { why "$t: aggregate-shaped header: $HDR"; return 1; }
     [ -z "$(sed -n 3p "$TMP/out")" ] || why "$t: header is not one line" || return 1
   done
@@ -580,17 +587,17 @@ case_ac19_gh_failsafe() {
   local sc="$1" mode
   newroot gh-missing
   GH_OVERRIDE="$TMP/no-such-gh" run_sc "$sc" post
-  [ "$RC" -eq 0 ] && [ -z "$OUT" ] && [ "$(nerr)" -eq 1 ] && printf '%s' "$ERR" | grep -q 'gh_unavailable' || why "gh missing: rc=$RC err=$ERR" || return 1
+  [ "$RC" -eq 0 ] && [ -z "$OUT" ] && [ "$(nerr)" -eq 1 ] && grep -q 'gh_unavailable' <<<"$ERR" || why "gh missing: rc=$RC err=$ERR" || return 1
   for mode in create edit user list view; do
     newroot "gh-$mode"; : > "$STUB/fail.$mode"
     [ "$mode" = edit ] && jq -n -c --arg m "$MARKER" '[{id: 300, user: {login: "lw-bot"}, body: ($m + "\nold"), created_at: "2026-12-02T00:00:00Z"}]' > "$STUB/comments.json"
     run_sc "$sc" post
     [ "$RC" -eq 0 ] && [ -z "$OUT" ] && [ "$(nerr)" -eq 1 ] || why "$mode failure: rc=$RC out=$(printf '%s' "$OUT" | head -c 80) err=$ERR" || return 1
     case "$mode" in
-      view) printf '%s' "$ERR" | grep -q 'gh_pr_view_failed' ;;
-      user) printf '%s' "$ERR" | grep -q 'gh_identity_unreadable' ;;
-      list) printf '%s' "$ERR" | grep -q 'gh_comments_unreadable' ;;
-      create|edit) printf '%s' "$ERR" | grep -q 'gh_write_failed' ;;
+      view) grep -q 'gh_pr_view_failed' <<<"$ERR" ;;
+      user) grep -q 'gh_identity_unreadable' <<<"$ERR" ;;
+      list) grep -q 'gh_comments_unreadable' <<<"$ERR" ;;
+      create|edit) grep -q 'gh_write_failed' <<<"$ERR" ;;
     esac || why "$mode failure not named: $ERR" || return 1
     case "$mode" in view|user|list) [ "$(nwrites)" -eq 0 ] || why "$mode failure still wrote" || return 1 ;; esac
   done
@@ -616,12 +623,12 @@ case_ac21_offswitch() {
   local sc="$1" cfg
   newroot off; echo '{"pr_scorecard_post": false}' > "$ROOT/.supervisor/config.json"
   run_sc "$sc" post
-  [ "$RC" -eq 0 ] && [ "$(nwrites)" -eq 0 ] && printf '%s' "$ERR" | grep -q 'posting is off' || why "off: rc=$RC err=$ERR" || return 1
+  [ "$RC" -eq 0 ] && [ "$(nwrites)" -eq 0 ] && grep -q 'posting is off' <<<"$ERR" || why "off: rc=$RC err=$ERR" || return 1
   for cfg in '{"pr_scorecard_post": fal' '{"pr_scorecard_post": "no"}' '["pr_scorecard_post"]'; do
     newroot malformed; printf '%s\n' "$cfg" > "$ROOT/.supervisor/config.json"
     run_sc "$sc" post
-    [ "$RC" -eq 0 ] && [ "$(nwrites)" -eq 0 ] && printf '%s' "$ERR" | grep -q 'config_malformed' \
-      && printf '%s' "$ERR" | grep -qF '.supervisor/config.json' || why "malformed '$cfg': rc=$RC err=$ERR" || return 1
+    [ "$RC" -eq 0 ] && [ "$(nwrites)" -eq 0 ] && grep -q 'config_malformed' <<<"$ERR" \
+      && grep -qF '.supervisor/config.json' <<<"$ERR" || why "malformed '$cfg': rc=$RC err=$ERR" || return 1
   done
   for cfg in '{"pr_scorecard_post": true, "other": 1}' '{}'; do
     newroot on; printf '%s\n' "$cfg" > "$ROOT/.supervisor/config.json"
@@ -645,7 +652,7 @@ case_edge_statuses() {
     || why "slots: $(slot 2) / $(slot 4)" || return 1
   ac9_slots_clean || return 1
   newroot badurl; run_sc "$sc" build 'https://github.com/acme/widgets/issues/7'
-  [ "$RC" -eq 0 ] && [ -z "$OUT" ] && [ "$(nerr)" -eq 1 ] && printf '%s' "$ERR" | grep -q 'bad_pr_url' && [ ! -s "$STUB/calls.log" ] \
+  [ "$RC" -eq 0 ] && [ -z "$OUT" ] && [ "$(nerr)" -eq 1 ] && grep -q 'bad_pr_url' <<<"$ERR" && [ ! -s "$STUB/calls.log" ] \
     || why "bad url: rc=$RC err=$ERR" || return 1
 }
 
@@ -673,7 +680,7 @@ EOF_SHAPES
 
 # refused <code> — no card, one stderr line naming <code>, exit 0, nothing written.
 refused() {
-  [ "$RC" -eq 0 ] && [ -z "$OUT" ] && [ "$(nerr)" -eq 1 ] && printf '%s' "$ERR" | grep -qE -- "$1" && [ "$(nwrites)" -eq 0 ] \
+  [ "$RC" -eq 0 ] && [ -z "$OUT" ] && [ "$(nerr)" -eq 1 ] && grep -qE -- "$1" <<<"$ERR" && [ "$(nwrites)" -eq 0 ] \
     || why "want $1: rc=$RC out=$(printf '%s' "$OUT" | head -c 80) err=$ERR" || return 1
 }
 case_unread_branches() {
@@ -707,7 +714,7 @@ case_unread_branches() {
     || why "tokens: $(bj '.signals.tokens | tojson')" || return 1
   [ "$(bj '.signals.review_rounds.status')" = "unavailable (no review-round source)" ] || why "rounds: $(bj '.signals.review_rounds | tojson')" || return 1
   r="$(row Tokens | cut -d'|' -f3-)"
-  printf '%s' "$r" | grep -q 'TOTAL' && { why "token row shows a total: $r"; return 1; }
+  grep -q 'TOTAL' <<<"$r" && { why "token row shows a total: $r"; return 1; }
   has_zero "$r" && { why "token row reads 0: $r"; return 1; }
   ac9_slots_clean || return 1
   # a corrupt drain-rounds ledger
@@ -731,7 +738,7 @@ case_unread_branches() {
   [ "$(bj '.signals.risk_class | [.status, (.high_risk | tojson)] | join("|")')" = "unavailable (classifier output unreadable)|null" ] \
     || why "risk: $(bj '.signals.risk_class | tojson') err=$ERR" || return 1
   [ "$(slot 3)" = "risk unavailable (classifier output unreadable)" ] || why "risk slot: $(slot 3)" || return 1
-  row 'Risk class' | grep -qiE 'not high|\| high' && { why "risk row reads a class: $(row 'Risk class')"; return 1; }
+  grep -qiE 'not high|\| high' < <(row 'Risk class') && { why "risk row reads a class: $(row 'Risk class')"; return 1; }
   return 0
 }
 
@@ -855,8 +862,16 @@ OLD='|| _pv="bad"'; NEW='|| _pv="absent"'
 caught malformed-posts "a malformed config falling through to posting" case_ac21_offswitch
 OLD='verify: {status: $verify},'; NEW='verify: {state: $verify},'
 caught key-renamed "one signal key renamed (status -> state)" case_ac5_block
-OLD='| gsub("#(?<d>[0-9])"; "#&#8203;\(.d)") | gsub("(?<w>[Ww]{3})\\."; "\(.w)&#8203;.") | gsub("://"; ":&#8203;//")'; NEW=''
-caught autolink-off "www., scheme URL and #N left whole in rendered values" case_ac16_hostile
+OLD='| gsub("(?<w>[Ww]{3})\\."; "\(.w)&#8203;.") | gsub("://"; ":&#8203;//")'; NEW=''
+caught autolink-off "www. and scheme URL left whole in rendered values" case_ac16_hostile
+OLD='| gsub("#(?<d>[0-9])"; "#&#8203;\(.d)") '; NEW=''
+caught issue-ref-off "#N left whole in rendered values" case_ac16_hostile
+OLD='| gsub("(?<g>[Gg][Hh])-(?<d>[0-9])"; "\(.g)-&#8203;\(.d)")'; NEW=''
+caught gh-ref-off "GH-N left whole in rendered values" case_ac16_hostile
+OLD='| gsub("(?<![A-Za-z0-9_])(?<u>_+)"; .u | gsub("_"; "&#95;")) | gsub("(?<u>_+)(?![A-Za-z0-9_])"; .u | gsub("_"; "&#95;"))'; NEW=''
+caught underscore-off "an emphasis underscore (_em_, __bold__) left whole" case_ac16_hostile
+OLD='| gsub("(?<![A-Za-z0-9_])(?<u>_+)"; .u | gsub("_"; "&#95;")) | gsub("(?<u>_+)(?![A-Za-z0-9_])"; .u | gsub("_"; "&#95;"))'; NEW='| gsub("_"; "&#95;")'
+caught underscore-all "an intraword underscore (rubric_unsatisfied) escaped too" case_ac16_hostile case_ac6_golden
 OLD='{p: "merge-parked \($u) — ", tail: true},'; NEW='{p: "merge_parked \($u) — ", tail: true},'
 caught shape-drift "a matcher shape the writer does not write" case_gate_writer_shapes
 OLD='else {status: "unavailable (unreadable drain ledger)", value: null} end'; NEW='else {status: "available", value: 0} end'
