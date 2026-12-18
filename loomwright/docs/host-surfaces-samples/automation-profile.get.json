@@ -52,6 +52,11 @@
       "value": "auto",
       "source": "default",
       "not_yet_read": false
+    },
+    "check_wait_max": {
+      "value": 3600,
+      "source": "default",
+      "not_yet_read": false
     }
   }
 }

@@ -21,6 +21,11 @@
 #                                                                   reads clear (a parallel run with no live driver,
 #                                                                   or a sequential run parked `load_hold`).
 #                 `--lane L<n>` limits it to that lane (a lane release; never the coordinator)
+#   checks_settled the merge watcher saw every check green at the  `lane-launch <lane> --resume-run <lane run>`:
+#                 head ONE lane parked `escalated` check_pending    the lane's RECONCILE settle (ns_settle_due)
+#                 at (`--lane L<n>` required; drain-slow-ci)        re-enters the drain for one round at that head
+#                                                                   and GATE parks it READY (gate-eval under
+#                                                                   auto_merge) — nothing here declares READY
 #   load_cleared  lane-wait saw admission pass for ONE lane HELD    `lane-launch <lane> --continue` (the lane has a
 #                 at launch (`held_for_load`); `--lane L<n>` is     recorded session) | `lane-launch <lane>` (it never
 #                 required. lane-launch's own gate decides: a       started one); never the coordinator
@@ -42,7 +47,7 @@
 # install, when unsure (the lane's park version is unreadable), resumes nothing and notifies the owner once.
 #
 # Usage:
-#   automate-auto-resume.sh decide <parent_runfile> --trigger wave_closed|install|answer|hold_released|load_cleared [--pr <url>]
+#   automate-auto-resume.sh decide <parent_runfile> --trigger wave_closed|install|answer|hold_released|load_cleared|checks_settled [--pr <url>]
 #        [--installed X.Y.Z] [--lane L<n>]
 #        READ-ONLY. One line per action it would take — `resume coordinator — …`, `resume <lane> <action> — …`,
 #        `notify — …` — or ONE `hold — <reason>` line. Exit 0.
@@ -194,6 +199,7 @@ _ar_records() {
   v="$(bash "$HOLD" check "$AR_RF" 2>/dev/null)" && { printf 'hold\trun held by %s\n' "${v#hold: }"; return 0; }
   if [ "$trig" = hold_released ]; then _ar_records_released; return 0; fi
   if [ "$trig" = load_cleared ]; then _ar_records_load_cleared; return 0; fi
+  if [ "$trig" = checks_settled ]; then _ar_records_checks_settled; return 0; fi
   [ -n "$(_ar_rc_get "$AR_RF" parallel)" ] || { printf 'hold\tnot a --parallel coordinator run\n'; return 0; }
   st="$(_ar_status "$AR_RF")"
   [ "$st" = running ] || { printf 'hold\trun status is %s, not running\n' "${st:-unreadable}"; return 0; }
@@ -303,6 +309,68 @@ _ar_records_load_cleared() {
     | [.lane, .path, (.session_id // "")] | @tsv' <<<"$j" 2>/dev/null | head -n 1)
   [ -n "${lane:-}" ] && [ -n "${lp:-}" ] || { printf 'hold\t%s is not held_for_load\n' "$AR_LANE"; return 0; }
   printf 'lane\t%s\t%s\t%s\t-\t%s was held_for_load and admission allows it now\n' "$lane" "$lp" "$(_ar_held_act "${sid:-}")" "$lane"
+}
+
+# _ar_esc_field <rf> <key> — a field of the `- escalation_cause:` line in the run file's ## Current, split on ` | `
+# (a check name may hold spaces, so never _ar_cur_get's first-word value); nothing when absent
+_ar_esc_field() {
+  awk -v k="$2" '/^## / { c = ($0 ~ /^## Current/); next }
+    c && /^- escalation_cause: / { n = split($0, a, / \| /)
+      for (i = 1; i <= n; i++) { f = a[i]; sub(/^- /, "", f); if (index(f, k ": ") == 1) { print substr(f, length(k) + 3); exit } } }' "$1" 2>/dev/null
+}
+# _ar_records_checks_settled — the drain-slow-ci way back (run automate-2026-12-17-202218: L1/L2/L4 parked
+# `escalated check_pending` because the drain's check wait ran out before the repo's aggregate `ci` started; each
+# went green minutes later and the watcher logged `now mergeable`, but the lane stayed escalated). ONE lane, by
+# --lane. The run's gates first (a --parallel run, running, auto_resume not off, no token ceiling); a lane held on
+# its own, or with a question open, stays. Then the facts, re-read here and never taken from the caller: the lane
+# is parked escalated with `escalation_cause: check_pending`, a named check and a hex sha; ONE `gh pr view` reads
+# the PR OPEN with that sha as its head (a head that moved never resumes here) and a non-empty rollup whose every
+# entry is completed and non-red, the named check present. Anything unreadable ⇒ hold. The action is the lane's own
+# resume: its RECONCILE settle re-checks the same facts, runs the drain's next round at that head (a review posted
+# there is read; a finding is the drain's to handle) and its GATE writes the park — READY only through the drain.
+_ar_records_checks_settled() {
+  local st v j bad lane lp rid lrf cause chk sha pr pv h ok
+  [ -n "$AR_LANE" ] || { printf 'hold\tchecks_settled needs --lane L<n>\n'; return 0; }
+  [ -n "$(_ar_rc_get "$AR_RF" parallel)" ] || { printf 'hold\tnot a --parallel coordinator run\n'; return 0; }
+  st="$(_ar_status "$AR_RF")"
+  [ "$st" = running ] || { printf 'hold\trun status is %s, not running\n' "${st:-unreadable}"; return 0; }
+  v="$(_ar_rc_get "$AR_RF" auto_resume)"
+  [ "$v" != off ] || { printf 'hold\tthe owner stopped auto-resume for this run (auto_resume: off)\n'; return 0; }
+  [ "$(_ar_cur_get "$AR_RF" pause_reason)" != token_ceiling ] || { printf 'hold\tthe run token ceiling was hit\n'; return 0; }
+  _ar_lane_held "$AR_LANE" && { printf 'hold\t%s is held by the owner\n' "$AR_LANE"; return 0; }
+  j="$(_ar_lanes_json)"
+  "$JQ" -e 'type == "object" and (.lanes | type) == "array"' >/dev/null 2>&1 <<<"$j" \
+    || { printf 'hold\tlane status unreadable (fail closed)\n'; return 0; }
+  bad="$("$JQ" -r '[.lanes[] | select(.pause_reason == "token_ceiling") | .lane] | join(" ")' <<<"$j" 2>/dev/null)"
+  [ -z "$bad" ] || { printf 'hold\tthe token ceiling was hit (%s)\n' "$bad"; return 0; }
+  IFS="$TAB" read -r lane lp rid < <("$JQ" -r --arg l "$AR_LANE" '.lanes[] | select(.lane == $l)
+    | select(.state == "escalated" or (.state != "running" and .run_status == "escalated"))
+    | select(.state != "awaiting_input" and ((.questions // []) | length) == 0)
+    | [.lane, .path, (.run_id // "")] | @tsv' <<<"$j" 2>/dev/null | head -n 1)
+  [ -n "${lane:-}" ] && [ -n "${lp:-}" ] && [ -n "${rid:-}" ] \
+    || { printf 'hold\t%s is not parked escalated with no open question\n' "$AR_LANE"; return 0; }
+  lrf="$lp/.supervisor/automate/$rid.md"
+  cause="$(_ar_esc_field "$lrf" escalation_cause)"; cause="${cause%% *}"
+  [ "$cause" = check_pending ] || { printf 'hold\t%s escalation_cause is %s, not check_pending\n' "$lane" "${cause:-unreadable}"; return 0; }
+  chk="$(_ar_esc_field "$lrf" check)"; sha="$(_ar_esc_field "$lrf" sha)"
+  case "$chk" in ''|null) printf 'hold\t%s check_pending names no check\n' "$lane"; return 0 ;; esac
+  [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]] || { printf 'hold\t%s check_pending records no sha\n' "$lane"; return 0; }
+  pr="$(_ar_cur_get "$lrf" pr)"
+  case "$pr" in http://*/pull/*|https://*/pull/*) ;; *) printf 'hold\t%s has no PR on its ## Current\n' "$lane"; return 0 ;; esac
+  pv="$("$GH" pr view "$pr" --json state,headRefOid,statusCheckRollup 2>/dev/null </dev/null)"
+  [ "$("$JQ" -r '.state // empty' <<<"$pv" 2>/dev/null)" = OPEN ] || { printf 'hold\t%s is not OPEN\n' "$pr"; return 0; }
+  h="$("$JQ" -r '.headRefOid // empty' <<<"$pv" 2>/dev/null)"
+  [[ "$h" =~ ^[0-9a-f]{40}$ ]] || { printf 'hold\t%s head unreadable\n' "$pr"; return 0; }
+  case "$h" in "$sha"*) ;; *) printf 'hold\t%s head moved (%s → %s): not the parked head\n' "$pr" "$sha" "${h:0:12}"; return 0 ;; esac
+  ok="$("$JQ" -r --arg c "$chk" '
+    def green: if has("state") and (has("status") | not) then ((.state // "") | ascii_upcase) == "SUCCESS"
+      else ((.status // "") | ascii_upcase) == "COMPLETED" and ((.conclusion // "") | ascii_upcase | IN("SUCCESS","NEUTRAL","SKIPPED")) end;
+    if (.statusCheckRollup | type) != "array" or (.statusCheckRollup | length) == 0 then "no"
+    elif ([.statusCheckRollup[] | select((.name // .context // "") == $c)] | length) == 0 then "no"
+    elif all(.statusCheckRollup[]; green) then "yes" else "no" end' <<<"$pv" 2>/dev/null)"
+  [ "$ok" = yes ] || { printf 'hold\t%s: not every check at %s is green yet\n' "$pr" "${sha:0:12}"; return 0; }
+  printf 'lane\t%s\t%s\tresume-run\t%s\t%s parked escalated check_pending (%s) at %s; every check there is green now\n' \
+    "$lane" "$lp" "$rid" "$lane" "$chk" "${sha:0:12}"
 }
 
 # _ar_records_released — the hold_released way back (automate-hold.sh release, or the rule's calm period). The run
@@ -468,9 +536,9 @@ _ar_parse() {   # sets AR_TRIG, AR_PR, AR_INSTALLED, AR_DELAY from the remaining
       *) echo "auto-resume: unknown argument '$1'" >&2; return 1 ;;
     esac
   done
-  case "$AR_TRIG" in wave_closed|install|answer|hold_released|load_cleared) ;; *) echo "auto-resume: --trigger wave_closed|install|answer|hold_released|load_cleared is required" >&2; return 1 ;; esac
-  [ -z "$AR_LANE" ] || [ "$AR_TRIG" = hold_released ] || [ "$AR_TRIG" = load_cleared ] || { echo "auto-resume: --lane is for --trigger hold_released or load_cleared" >&2; return 1; }
-  [ -n "$AR_LANE" ] || [ "$AR_TRIG" != load_cleared ] || { echo "auto-resume: --trigger load_cleared needs --lane L<n>" >&2; return 1; }
+  case "$AR_TRIG" in wave_closed|install|answer|hold_released|load_cleared|checks_settled) ;; *) echo "auto-resume: --trigger wave_closed|install|answer|hold_released|load_cleared|checks_settled is required" >&2; return 1 ;; esac
+  [ -z "$AR_LANE" ] || [ "$AR_TRIG" = hold_released ] || [ "$AR_TRIG" = load_cleared ] || [ "$AR_TRIG" = checks_settled ] || { echo "auto-resume: --lane is for --trigger hold_released, load_cleared or checks_settled" >&2; return 1; }
+  [ -n "$AR_LANE" ] || { [ "$AR_TRIG" != load_cleared ] && [ "$AR_TRIG" != checks_settled ]; } || { echo "auto-resume: --trigger $AR_TRIG needs --lane L<n>" >&2; return 1; }
 }
 
 ar_decide() {

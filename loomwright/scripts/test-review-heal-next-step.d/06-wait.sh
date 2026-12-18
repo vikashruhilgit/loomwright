@@ -101,3 +101,47 @@ drv "$DRIVER"
   && grep -q "^wait $PR --sha $W_B .*--all-checks --ignore-checks \[\] --names.* --continue$" "$C/calls.log" \
   && ok "W: a confirm read still showing the pre-push head keeps waiting (--continue) on the pushed sha" \
   || no "W: lagging head in confirm ⇒ rcs $w_rcs/$RCV, $(printf '%s' "$OUT" | jq -c '{do, decision, termination_reason}' 2>/dev/null)"
+# --------------------------------------------------------------------------------------
+# K — the running-check ceiling (drain-slow-ci, run automate-2026-12-17-202218: three finished lanes parked
+# check_pending at the 1800 s bound while `ci` was queued or its suites ran). Each wait the drain makes carries
+# --running-bound <check_wait_max> when that is above --check-wait-timeout: the profile key, else 3600.
+# --------------------------------------------------------------------------------------
+echo "K: running-check ceiling"
+setup_case "$FIX/converged-ready"
+drv "$DRIVER" --start drain
+grep -q "^wait $PR --sha .* --running-bound 3600 --call-max 540$" "$C/calls.log" \
+  && ok "K: an unset repo ⇒ the scoped wait carries --running-bound 3600 (the proposed default)" \
+  || no "K: default ⇒ $(grep '^wait ' "$C/calls.log" | head -n 1)"
+setup_case "$FIX/converged-ready"
+drv "$DRIVER" --start drain --check-wait-max 0
+grep -q '^wait ' "$C/calls.log" && ! grep -q -- '--running-bound' "$C/calls.log" \
+  && ok "K: --check-wait-max 0 ⇒ no --running-bound (the extension is off)" || no "K: off ⇒ $(grep '^wait ' "$C/calls.log" | head -n 1)"
+setup_case "$FIX/converged-ready"
+drv "$DRIVER" --start drain --check-wait-timeout 1800 --check-wait-max 1200
+! grep -q -- '--running-bound' "$C/calls.log" && ok "K: a ceiling not above the bound ⇒ no --running-bound" || no "K: 1200 ⇒ $(grep '^wait ' "$C/calls.log" | head -n 1)"
+drv "$DRIVER" --start drain --check-wait-max 90000
+[ "$RCV" = 2 ] && ok "K: --check-wait-max 90000 refused (exit 2)" || no "K: 90000 ⇒ rc $RCV"
+# the owner's per-repo setting: the automation profile's check_wait_max for the PR's repo
+setup_case "$FIX/converged-ready"
+K_PROF="$WORK/k-profile"; mkdir -p "$K_PROF"
+git -C "$C_ROOT" init -q 2>/dev/null
+git -C "$C_ROOT" remote add origin "$(printf '%s' "$PR" | sed 's#/pull/[0-9]*$#.git#')" 2>/dev/null
+LOOMWRIGHT_AUTOMATION_PROFILE_DIR="$K_PROF" bash "$HERE/automation-profile.sh" set "$C_ROOT" check_wait_max=5400 --by owner >/dev/null 2>&1
+LOOMWRIGHT_AUTOMATION_PROFILE_DIR="$K_PROF" drv "$DRIVER" --start drain
+grep -q "^wait $PR --sha .* --running-bound 5400 --call-max 540$" "$C/calls.log" \
+  && ok "K: the profile's check_wait_max 5400 ⇒ --running-bound 5400" || no "K: profile ⇒ $(grep '^wait ' "$C/calls.log" | head -n 1)"
+k_profiled_case() { # a fresh case whose repo (the PR's) has check_wait_max 5400 in the profile at $K_PROF
+  setup_case "$FIX/converged-ready"
+  git -C "$C_ROOT" init -q 2>/dev/null
+  git -C "$C_ROOT" remote add origin "$(printf '%s' "$PR" | sed 's#/pull/[0-9]*$#.git#')" 2>/dev/null
+}
+k_profiled_case   # (a run already pending re-prints its instruction: the flag needs a new run)
+LOOMWRIGHT_AUTOMATION_PROFILE_DIR="$K_PROF" drv "$DRIVER" --start drain --check-wait-max 2400
+grep -q -- "--running-bound 2400 --call-max 540$" "$C/calls.log" \
+  && ok "K: --check-wait-max beats the profile" || no "K: flag over profile ⇒ $(grep '^wait ' "$C/calls.log" | tail -n 1)"
+# the confirming pass (the SHA-bound wait after a fix push) carries it too
+setup_case "$FIX/sub-floor-converged-ready"
+drv "$DRIVER" --start drain; drv "$DRIVER" --result-file "$FIX/sub-floor-converged-ready/report-1.json"
+drv "$DRIVER" --result-file "$FIX/sub-floor-converged-ready/report-2.json"
+grep -q -- "--all-checks --ignore-checks \[\] --names --running-bound 3600 --call-max 540$" "$C/calls.log" \
+  && ok "K: the confirming pass waits with --running-bound 3600 too" || no "K: confirm ⇒ $(grep -- '--names' "$C/calls.log" | head -n 1)"
