@@ -246,8 +246,8 @@ _ar_records() {
           continue
         fi
         _ar_ver_lt "$pv" "$fix" || continue           # parked by an install that already had the fix
-        printf 'lane\t%s\t%s\tresume-run\t%s\t%s parked escalated (%s) under %s; %s handles it (fixed in %s)\n' \
-          "$lane" "$lp" "$rid" "$lane" "$cause" "$pv" "$v" "$fix"
+        printf '%s\t%s\t%s\tresume-run\t%s\t%s parked escalated (%s) under %s; %s handles it (fixed in %s)\n' \
+          "$AR_KIND_LANE" "$lane" "$lp" "$rid" "$lane" "$cause" "$pv" "$v" "$fix"
       done ;;
     answer)
       now="$(now_s)"
@@ -257,7 +257,7 @@ _ar_records() {
           pf="$AR_DIR/$AR_RUN.$lane.answer-pending.json"
           held="$(_ar_epoch "$("$JQ" -r '.held_at // empty' "$pf" 2>/dev/null)")"
           [ -n "$held" ] && [ $((now - held)) -ge "$ANSWER_WAIT" ] || continue
-          printf 'lane\t%s\t%s\tdeliver-pending\t-\t%s answer held %ss without a relaunch\n' "$lane" "$lp" "$lane" $((now - held))
+          printf '%s\t%s\t%s\tdeliver-pending\t-\t%s answer held %ss without a relaunch\n' "$AR_KIND_LANE" "$lane" "$lp" "$lane" $((now - held))
         done
       "$JQ" -r '.lanes[] | select(.state == "stalled" and ((.reason // "") | test("--continue")))
         | [.lane, .path, (.last_launch_utc // "")] | @tsv' <<<"$j" 2>/dev/null \
@@ -273,7 +273,7 @@ _ar_records() {
             { [ -z "$at" ] || [ "$v" -gt "$at" ]; } && at="$v"
           done
           [ -n "$at" ] && [ "$at" -gt "$last" ] && [ $((now - at)) -ge "$ANSWER_WAIT" ] || continue
-          printf 'lane\t%s\t%s\tcontinue\t-\t%s answered %ss ago and has not run since\n' "$lane" "$lp" "$lane" $((now - at))
+          printf '%s\t%s\t%s\tcontinue\t-\t%s answered %ss ago and has not run since\n' "$AR_KIND_LANE" "$lane" "$lp" "$lane" $((now - at))
         done ;;
     *) printf 'hold\tunknown trigger %s\n' "$trig" ;;
   esac
@@ -309,7 +309,7 @@ _ar_records_load_cleared() {
   IFS="$TAB" read -r lane lp sid < <("$JQ" -r --arg l "$AR_LANE" '.lanes[] | select(.lane == $l and .state == "held_for_load")
     | [.lane, .path, (.session_id // "")] | @tsv' <<<"$j" 2>/dev/null | head -n 1)
   [ -n "${lane:-}" ] && [ -n "${lp:-}" ] || { printf 'hold\t%s is not held_for_load\n' "$AR_LANE"; return 0; }
-  printf 'lane\t%s\t%s\t%s\t-\t%s was held_for_load and admission allows it now\n' "$lane" "$lp" "$(_ar_held_act "${sid:-}")" "$lane"
+  printf '%s\t%s\t%s\t%s\t-\t%s was held_for_load and admission allows it now\n' "$AR_KIND_LANE" "$lane" "$lp" "$(_ar_held_act "${sid:-}")" "$lane"
 }
 
 # _ar_esc_field <rf> <key> — a field of the `- escalation_cause:` line in the run file's ## Current, split on ` | `
@@ -405,9 +405,9 @@ _ar_records_released() {
       | [.lane, .path, .state, (.run_id // "")] | @tsv' <<<"$j" 2>/dev/null \
     | while IFS="$TAB" read -r lane lp st rid; do
       [ -n "$AR_LANE" ] || ! _ar_lane_held "$lane" || continue
-      if [ "$st" = answer_pending ]; then printf 'lane\t%s\t%s\tdeliver-pending\t-\t%s answer kept while held\n' "$lane" "$lp" "$lane"
-      elif [ "$st" = held_for_load ]; then printf 'lane\t%s\t%s\tcontinue\t-\t%s was held_for_load\n' "$lane" "$lp" "$lane"
-      else printf 'lane\t%s\t%s\tresume-run\t%s\t%s parked load_hold\n' "$lane" "$lp" "$rid" "$lane"; fi
+      if [ "$st" = answer_pending ]; then printf '%s\t%s\t%s\tdeliver-pending\t-\t%s answer kept while held\n' "$AR_KIND_LANE" "$lane" "$lp" "$lane"
+      elif [ "$st" = held_for_load ]; then printf '%s\t%s\t%s\tcontinue\t-\t%s was held_for_load\n' "$AR_KIND_LANE" "$lane" "$lp" "$lane"
+      else printf '%s\t%s\t%s\tresume-run\t%s\t%s parked load_hold\n' "$AR_KIND_LANE" "$lane" "$lp" "$rid" "$lane"; fi
     done
   [ -z "$AR_LANE" ] || return 0
   probe="$(bash "$RUN_LOCK" probe --root "$AR_PRIMARY" 2>/dev/null </dev/null | head -n 1)"

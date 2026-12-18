@@ -1243,6 +1243,7 @@ rm -rf "$D69"
 # write_slow_ci_stub <dir> <green_from_poll> — required `ci` (protection), absent from the rollup while `suite (1)`
 # runs (polls 1..n-1: the aggregate is not created until its `needs:` finish), then suite + ci green from poll n.
 # n = 0 ⇒ the suite runs forever. RB_IDLE=1 ⇒ the rollup is EMPTY before poll n (nothing running at all).
+# RB_STATUS overrides the running suite's status (default IN_PROGRESS).
 write_slow_ci_stub() {
   cat > "$1/gh" <<EOF
 #!/usr/bin/env bash
@@ -1256,7 +1257,7 @@ case "\$*" in
     elif [ "\${RB_IDLE:-0}" = 1 ]; then
       printf '{"headRefOid":"$SHA","statusCheckRollup":[]}\n'
     else
-      printf '{"headRefOid":"$SHA","statusCheckRollup":[{"name":"suite (1)","status":"IN_PROGRESS","conclusion":""}]}\n'
+      printf '{"headRefOid":"$SHA","statusCheckRollup":[{"name":"suite (1)","status":"\${RB_STATUS:-IN_PROGRESS}","conclusion":""}]}\n'
     fi
     exit 0 ;;
 esac
@@ -1281,6 +1282,11 @@ OUT70M="$(GH="$D70/gh" bash "$D70/m/wait-for-checks.sh" "$PR" --sha "$SHA" --bou
 [ "$OUT70C" = "ELAPSED sha=deadbeef00 required=pending review_producing=settled pending=none" ] \
   && ok "the flag absent: byte-unchanged ELAPSED at --bound ($OUT70C)" || no "control without --running-bound: '$OUT70C'"
 case "$OUT70M" in ELAPSED*) ok "mutation control: the extension removed ⇒ $OUT70M" ;; *) no "mutation control not detected: '$OUT70M'" ;; esac
+echo "== 70b. a not-COMPLETED status outside today's enum still counts as running (checks-rollup.sh judges it) =="
+write_slow_ci_stub "$D70" 4; rm -f "$D70/count"
+OUT70B="$(RB_STATUS=SCHEDULED GH="$D70/gh" bash "$SUT" "$PR" --sha "$SHA" --bound 1 --running-bound 20 --interval 1 --required-only 2>/dev/null)"
+[ "$OUT70B" = "SETTLED sha=deadbeef00 required=green review_producing=settled" ] \
+  && ok "an unlisted in-flight status extends the wait ⇒ $OUT70B" || no "unlisted in-flight status: '$OUT70B'"
 echo "== 71. nothing queued or running at the sha (ci never starts) ⇒ ELAPSED at --bound, the longer ceiling unused =="
 write_slow_ci_stub "$D70" 0; rm -f "$D70/count"
 S71=$SECONDS

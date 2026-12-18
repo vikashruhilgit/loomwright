@@ -42,9 +42,9 @@
 #                  the same start as --bound, that applies ONLY while CI at the
 #                  sha is still moving: when --bound is reached and ANY check in
 #                  the WHOLE rollup at the sha (scope or not, bar --ignore-checks
-#                  names) is queued or running (status QUEUED / IN_PROGRESS /
-#                  WAITING / PENDING / REQUESTED, or a status context in state
-#                  PENDING / EXPECTED), the wait goes on until the checks settle,
+#                  names) is still pending as checks-rollup.sh judges it (any
+#                  status but COMPLETED, or a status context in state PENDING /
+#                  EXPECTED), the wait goes on until the checks settle,
 #                  nothing runs any more, or this ceiling — whichever is first.
 #                  Whole rollup, not the scope: an aggregate required check
 #                  (`ci` that `needs:` the suites) does not EXIST in the rollup
@@ -692,14 +692,11 @@ EOF_STATS
     if [ "$_req_materialized" -ge "$_req_total" ] 2>/dev/null && [ "$_req_inflight" -eq 0 ] 2>/dev/null; then
       required_settled=1
     fi
-    # --running-bound: is CI at this sha still moving? The WHOLE rollup bar the ignored names (see the header).
+    # --running-bound: is CI at this sha still moving? The WHOLE rollup bar the ignored names (see the header),
+    # judged by checks-rollup.sh's one state table (never restated here); unreadable ⇒ nothing counts as running.
     if [ -n "$RUNNING_BOUND" ]; then
-      running_any="$(printf '%s' "$rollup" | "$JQ_BIN" -r --argjson ig "$IGNORE_JSON" '
-        [ .[] | select((.name // .context // "") as $n | $ig | index($n) | not)
-          | select(
-              (((.status // "") | ascii_upcase) | IN("QUEUED","IN_PROGRESS","WAITING","PENDING","REQUESTED"))
-              or ((has("status") | not) and (((.state // "") | ascii_upcase) | IN("PENDING","EXPECTED")))) ]
-        | if length > 0 then 1 else 0 end' 2>/dev/null || echo 0)"
+      running_any="$(checks_rollup_judge "$JQ_BIN" "$rollup" "$IGNORE_JSON" '[]' 2>/dev/null \
+        | "$JQ_BIN" -r 'if ((.pending // []) | length) > 0 then 1 else 0 end' 2>/dev/null)"
       [ "$running_any" = 1 ] || running_any=0
     fi
     if [ "$no_required_list" -eq 1 ] && [ "$SECONDS" -lt "$NO_LIST_GRACE" ]; then
