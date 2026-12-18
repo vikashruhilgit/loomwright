@@ -346,9 +346,11 @@ CARD="$(printf '%s' "$BLOCK" | "$JQ" -r \
   # `@` (a mention or an email). The `#` break runs before any entity is written, so it never
   # splits an entity this filter wrote. An underscore run with an alphanumeric on both sides
   # (not_run) can neither open nor close emphasis and is kept; any other run (_x_, __x__, x_.)
-  # becomes &#95; entities.
+  # becomes &#95; entities. A backslash becomes &#92; (written after the `#` break, which the entity
+  # would otherwise trip), so it can never escape the next character and undo another step
+  # (GH\-12, \_x\_).
   def md: tostring | gsub("[\r\n\t]+"; " ") | gsub("&"; "&amp;")
-    | gsub("#(?<d>[0-9])"; "#&#8203;\(.d)") | gsub("(?<g>[Gg][Hh])-(?<d>[0-9])"; "\(.g)-&#8203;\(.d)")
+    | gsub("#(?<d>[0-9])"; "#&#8203;\(.d)") | gsub("(?<g>[Gg][Hh])-(?<d>[0-9])"; "\(.g)-&#8203;\(.d)") | gsub("\\\\"; "&#92;")
     | gsub("(?<w>[Ww]{3})\\."; "\(.w)&#8203;.") | gsub("://"; ":&#8203;//")
     | gsub("(?<![A-Za-z0-9_])(?<u>_+)"; .u | gsub("_"; "&#95;")) | gsub("(?<u>_+)(?![A-Za-z0-9_])"; .u | gsub("_"; "&#95;"))
     | gsub("<"; "&lt;") | gsub(">"; "&gt;")

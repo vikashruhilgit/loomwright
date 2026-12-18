@@ -9,4 +9,5 @@ JSON block built only with `jq`. A missing signal shows its named status, never 
 oldest comment the current `gh` identity wrote with that marker, or creates one; it never edits another
 author's comment, deletes nothing, never edits or merges the PR, and is fail-SAFE (one stderr line, exit 0).
 `.supervisor/config.json` `pr_scorecard_post: false` turns posting off. Nothing calls `post` automatically.
+Recorded values render Markdown/HTML-inert; a backslash becomes `&#92;`, so it cannot escape a character and undo another step.
 Contract: `docs/result-schemas/pr-scorecard.md`.

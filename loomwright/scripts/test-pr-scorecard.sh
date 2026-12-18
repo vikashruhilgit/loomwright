@@ -528,10 +528,11 @@ case_ac16_hostile() {
   newroot hostile; set_head "$HOSTILE" feat/hostile
   # The gate line: a reason with -->, ](, ![, a backtick, a tag, autolink triggers (a bare www.
   # domain, a scheme URL, an issue reference, a GH-N reference, a mention, an email), emphasis
-  # (_em_, __bold__), a double quote and a backslash (JSON built as text), a table pipe, an entity,
-  # * and ~ emphasis and a carriage return, then a raw newline whose continuation is not a Progress line.
+  # (_em_, __bold__), backslash escapes (GH\-12, \_x\_), a double quote and a backslash (JSON
+  # built as text), a table pipe, an entity, * and ~ emphasis and a carriage return, then a raw
+  # newline whose continuation is not a Progress line.
   printf '%s\r%s\n%s\n' \
-    "- 2026-12-01T12:00:00Z parked awaiting_merge $URL — gate-eval PARK: rubric_unsatisfied (x --> y](z) ![i](j) \`k\` <b>b</b> www.evil.example http://evil.example #12 @octocat a@evil.example _em_ __bold__ GH-12 gh-7 q\"uote back\\slash a|b &lt;i&gt; *st* ~~del~~)" \
+    "- 2026-12-01T12:00:00Z parked awaiting_merge $URL — gate-eval PARK: rubric_unsatisfied (x --> y](z) ![i](j) \`k\` <b>b</b> www.evil.example http://evil.example #12 @octocat a@evil.example GH\\-12 \\_x\\_ _em_ __bold__ GH-12 gh-7 q\"uote back\\slash a|b &lt;i&gt; *st* ~~del~~)" \
     " tail after a carriage return -->" "injected continuation ![x](y) -->" >> "$ROOT/.supervisor/automate/automate-fixture.md"
   run_sc "$sc" build
   [ "$RC" -eq 0 ] || why "rc=$RC err=$ERR" || return 1
@@ -564,11 +565,16 @@ case_ac16_hostile() {
   # underscore between two alphanumerics (rubric_unsatisfied) is left as it is.
   grep -qF '&#95;em&#95; &#95;&#95;bold&#95;&#95; GH-&#8203;12 gh-&#8203;7' <<<"$vis" \
     || why "_em_ / __bold__ / GH-12 not escaped: $(row 'Merge gate' | head -c 600)" || return 1
+  # A backslash becomes &#92;, so it cannot escape the next character and undo the GH-N or
+  # underscore step (GH\-12 would render as GH-12, \_x\_ as _x_).
+  grep -qF 'GH&#92;-12 &#92;&#95;x&#92;&#95; &#95;em' <<<"$vis" \
+    || why "GH\\-12 / \\_x\\_ not escaped: $(row 'Merge gate' | head -c 600)" || return 1
+  grep -qF "\\" <<<"$vis" && { why "a raw backslash left: $(grep -oE '.{0,30}[\\].{0,30}' <<<"$vis" | head -n 1)"; return 1; }
   grep -qF 'PARK: rubric_unsatisfied' <<<"$vis" || why "an intraword underscore was escaped: $(row 'Merge gate' | head -c 300)" || return 1
   # A table pipe, an entity and * / ~ emphasis become entities; every table row keeps three cells.
-  grep -qF 'q"uote back\slash a&#124;b &amp;lt;i&amp;gt; &#42;st&#42; &#126;&#126;del&#126;&#126;)' <<<"$vis" \
+  grep -qF 'q"uote back&#92;slash a&#124;b &amp;lt;i&amp;gt; &#42;st&#42; &#126;&#126;del&#126;&#126;)' <<<"$vis" \
     || why "| / & / * / ~ not escaped in the gate row: $(row 'Merge gate' | head -c 900)" || return 1
-  grep -qF 'q\"t b\\s&#124;p&amp;amp;.txt' <<<"$vis" || why "| / & not escaped in the risk row: $(row 'Risk class' | head -c 600)" || return 1
+  grep -qF 'q&#92;"t b&#92;&#92;s&#124;p&amp;amp;.txt' <<<"$vis" || why "| / & / \\ not escaped in the risk row: $(row 'Risk class' | head -c 600)" || return 1
   awk -F'|' '/^\|/ && NF != 5 { bad = 1 } END { exit !bad }' <<<"$vis" \
     && { why "a table row without exactly three cells: $(awk -F'|' '/^\|/ && NF != 5' <<<"$vis" | head -n 1 | head -c 200)"; return 1; }
   grep -qE '[*~]' <<<"$vis" && { why "a raw * or ~ left: $(grep -oE '.{0,30}[*~].{0,30}' <<<"$vis" | head -n 1)"; return 1; }
@@ -918,6 +924,8 @@ OLD='| gsub("#(?<d>[0-9])"; "#&#8203;\(.d)") '; NEW=''
 caught issue-ref-off "#N left whole in rendered values" case_ac16_hostile
 OLD='| gsub("(?<g>[Gg][Hh])-(?<d>[0-9])"; "\(.g)-&#8203;\(.d)")'; NEW=''
 caught gh-ref-off "GH-N left whole in rendered values" case_ac16_hostile
+OLD='| gsub("\\\\"; "&#92;")'; NEW=''
+caught backslash-off "a backslash left raw in rendered values" case_ac16_hostile
 OLD='| gsub("(?<![A-Za-z0-9_])(?<u>_+)"; .u | gsub("_"; "&#95;")) | gsub("(?<u>_+)(?![A-Za-z0-9_])"; .u | gsub("_"; "&#95;"))'; NEW=''
 caught underscore-off "an emphasis underscore (_em_, __bold__) left whole" case_ac16_hostile
 OLD='| gsub("(?<![A-Za-z0-9_])(?<u>_+)"; .u | gsub("_"; "&#95;")) | gsub("(?<u>_+)(?![A-Za-z0-9_])"; .u | gsub("_"; "&#95;"))'; NEW='| gsub("_"; "&#95;")'
