@@ -275,7 +275,7 @@ for r in review heal_voter refute; do
   assert_eq "I [$r] issues normalized (severity upcased)" "$EXPECTED_I" "$(jq -c '.issues' "$OUT_I" 2>/dev/null)"
   assert_eq "I [$r] no result_text key" "false" "$(jq 'has("result_text")' "$OUT_I" 2>/dev/null)"
 done
-assert_eq "I review output keeps exactly its original key set" '["cost","issues","lens_status","model","provider"]' "$(jq -c 'keys' "$TMP/out-i-review.json" 2>/dev/null)"
+assert_eq "I review output keeps exactly its key set (usage: the provider CLI's own report, \"unknown\" here)" '["cost","issues","lens_status","model","provider","usage"]' "$(jq -c 'keys' "$TMP/out-i-review.json" 2>/dev/null)"
 assert_eq "I review cost is 'unknown'" "unknown" "$(jq -r '.cost' "$TMP/out-i-review.json" 2>/dev/null)"
 PROMPT_I1="$(cat "$TMP/prompt-i1" 2>/dev/null)"
 assert_true "I review prompt carries the unchanged issues[] JSON contract" "$(has "$LEGACY_REVIEW_CONTRACT" "$PROMPT_I1")"

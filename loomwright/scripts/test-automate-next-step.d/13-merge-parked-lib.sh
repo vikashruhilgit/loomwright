@@ -73,8 +73,9 @@ mp_fail() { LEG_MSG="$1 — exit $MP_RC, printed '${MP_OUT:0:240}' ${MP_ERR:0:24
 mp_j() { printf '%s' "$MP_OUT" | jq -e "$@" >/dev/null 2>&1; }
 mp_n() { grep -c -- "$1" "$CASE_DIR/rec.log" | tr -d ' '; }   # spy / gh / rec lines
 mp_safe() { grep -qx -- '- mode: safe | limit: 5 | trust_unprotected: false' "$CASE_RF" && ! grep -q '"do":"spawn"' <<<"$MP_OUT"; }
+# … and the park carries `why`: the reason's own sentence from the plain-language list (park-plain.sh's line 1)
 mp_park() { # <reason> — the guard / gate park: exit 0, awaiting_merge kept, ONE PARK line, gate-eval never called
-  mp_j --arg r "$1" '.do == "park" and .step == "merge-park" and .pause_reason == "awaiting_merge" and (.message | startswith("PARK: " + $r))' \
+  mp_j --arg r "$1" --arg w "$(jq -r --arg c "$1" '.reasons[$c] // empty' "$HERE/../skills/plain-language/park-reasons.json" 2>/dev/null)" '.do == "park" and .step == "merge-park" and .pause_reason == "awaiting_merge" and (.message | startswith("PARK: " + $r)) and $w != "" and .why == $w' \
     && grep -q "^- item: $MP_ITEM | status: awaiting_merge " "$CASE_RF" && [ "$(grep -c " merge-parked $MP_PR — PARK: $1 " "$CASE_RF")" = 1 ] \
     && [ "$(mp_n '^helper gate-eval')" = 0 ] && mp_safe
 }

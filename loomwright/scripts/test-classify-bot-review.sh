@@ -64,6 +64,12 @@
 #                  (fixtures/terse-output/classify-bot-review/). 30: each fail-safe
 #                  path prints one `kept 0 of 0 (reason <token>)` line, exit 0.
 #                  31: never-closing stdin names reason stdin_timeout.
+#  32. PR scorecard card (pr-scorecard-builder AC18) -> a bot-authored comment whose
+#                  body is the card (`<!-- loomwright:pr-scorecard -->`, then the golden
+#                  header fixtures/pr-scorecard/full/expected.header, then review-ish rows)
+#                  is dropped by the DEFAULT marker filter (`skip_marker_filtered 1`), and
+#                  the same body classifies IN under --skip-marker '' (mutation control
+#                  proving the drop is the marker's). Asserts the machine contract (--verbose).
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -569,6 +575,34 @@ if [ "$B_TIMEDOUT" -eq 0 ] && [ "$B_RC" -eq 0 ] \
   ok "stdin timeout on the default path prints the stdin_timeout reason line, exit 0"
 else
   no "(31) wrong (B_TIMEDOUT=$B_TIMEDOUT B_RC=$B_RC): $(head -c 120 "$TMP/c31.out")"
+fi
+
+echo "== 32. PR scorecard card: dropped by the default marker filter; --skip-marker '' classifies it IN =="
+# The card as pr-scorecard.sh posts it: the marker line, the header line (the suite's committed
+# golden), the rows. A bot author plus review words ("Review rounds", "review", "findings") would
+# classify it IN on every earlier case's logic, so the drop below can only be the marker's.
+HDR32="$(cat "$HERE/fixtures/pr-scorecard/full/expected.header" 2>/dev/null)"
+BODY32="$(printf '%s\n%s\n\n%s\n%s\n%s\n\n%s' '<!-- loomwright:pr-scorecard -->' "$HDR32" \
+  '| Signal | Status | Value |' '|---|---|---|' '| Review rounds | available | Phase 4.5 iterations: 2 · drain rounds: 3 |' \
+  'This review found two findings: MEDIUM restated-list drift.')"
+IN32="$(jq -n -c --arg b "$BODY32" '[{id: 3201, user: {login: "claude[bot]"}, body: $b}]')"
+OUT32="$(printf '%s' "$IN32" | bash "$CLASSIFY" --verbose 2>"$TMP/stderr32.log")"; RC32=$?
+ERR32="$(cat "$TMP/stderr32.log")"
+OUT32C="$(printf '%s' "$IN32" | bash "$CLASSIFY" --verbose --skip-marker '' 2>"$TMP/stderr32c.log")"; RC32C=$?
+ERR32C="$(cat "$TMP/stderr32c.log")"
+if [ -n "$HDR32" ] && [ "$RC32" -eq 0 ] \
+   && printf '%s' "$OUT32" | jq -e '(type=="array") and (length==0)' >/dev/null 2>&1 \
+   && grep -q 'skip_marker_filtered 1' < <(printf '%s' "$ERR32"); then
+  ok "the PR scorecard card (header present) is dropped by the default marker filter, never counted as a finding"
+else
+  no "(32) default filter wrong (hdr='${HDR32:0:40}' rc=$RC32 out=$OUT32 err='$ERR32')"
+fi
+if [ "$RC32C" -eq 0 ] \
+   && printf '%s' "$OUT32C" | jq -e '(type=="array") and (length==1) and (.[0].id==3201)' >/dev/null 2>&1 \
+   && [ -z "$ERR32C" ]; then
+  ok "mutation control: --skip-marker '' classifies the same card IN — the drop in case 32 is the marker's"
+else
+  no "(32) mutation control wrong (rc=$RC32C out=$OUT32C err='$ERR32C')"
 fi
 
 echo
