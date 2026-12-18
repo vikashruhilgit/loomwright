@@ -114,7 +114,32 @@ _runfile_relativize_source() {
   mv -f "$t" "$f" || { rm -f "$t"; return 1; }
 }
 
-# progress-append <runfile_path> <line>
+# _runfile_unpath_awk — the awk program behind _runfile_unpath: in every input line, each
+# occurrence of UP_R1/UP_R2 (`<root>/`, literal and physical) is dropped and then each of UP_H1/UP_H2 (`<HOME>/`)
+# becomes `~/`; a plain substring replace (index, never a regex), only with the trailing `/`, so a sibling such as
+# `<root>-lanes/` is never cut.
+_RUNFILE_UNPATH_AWK='
+  function rep(s, a, b,   i, o) { if (a == "" || a == "/") return s; o = ""
+    while ((i = index(s, a)) > 0) { o = o substr(s, 1, i - 1) b; s = substr(s, i + length(a)) } return o s }
+  function un(s) { s = rep(s, ENVIRON["UP_R1"], ""); s = rep(s, ENVIRON["UP_R2"], "")
+    s = rep(s, ENVIRON["UP_H1"], "~/"); return rep(s, ENVIRON["UP_H2"], "~/") }
+  { print un($0) }'
+# _runfile_unpath <runfile> — stdin to stdout with no absolute path of this machine (above): the run
+# file is pushed to the metadata branch, whose scrub refuses a path under the owner's home
+# (meta-sync.d/scrub.sh `home_path`), and one refused line fails the lane's whole push. <root> is the run file's
+# checkout (`<root>/.supervisor/automate/`; none ⇒ only HOME is rewritten).
+_runfile_unpath() {
+  local d r1="" r2="" h1="" h2=""
+  d="$(cd "$(dirname "$1")" 2>/dev/null && pwd)" || d=""
+  case "$d" in */.supervisor/automate) r1="${d%/.supervisor/automate}/"; r2="$(cd "$r1" 2>/dev/null && pwd -P)/" ;; esac
+  [ "$r2" != "/" ] || r2=""
+  case "${HOME:-}" in ''|/) ;; *) h1="$HOME/"; h2="$(cd "$HOME" 2>/dev/null && pwd -P)/"; [ "$h2" != "/" ] || h2="" ;; esac
+  UP_R1="$r1" UP_R2="$r2" UP_H1="$h1" UP_H2="$h2" awk "$_RUNFILE_UNPATH_AWK"
+}
+
+# progress-append <runfile_path> <line> [--unpath]
+# With --unpath the new line is first written with no absolute path of this machine (_runfile_unpath) — the
+# merge watcher's lines name markers, worktrees and salvage commands by absolute path.
 # Appends ONE line under "## Progress" WITHOUT rewriting any existing line. We
 # rebuild the file via atomic write but the prior Progress lines are copied
 # verbatim and the new line is inserted at the END of the Progress block — the
@@ -122,6 +147,7 @@ _runfile_relativize_source() {
 progress_append() {
   local out="$1" line="$2"
   [ -f "$out" ] || die "run file not found: $out"
+  if [ "${3:-}" = --unpath ]; then line="$(printf '%s\n' "$line" | _runfile_unpath "$out")"; fi
   # A file without the run-file title is not a run file (an emptied one, a
   # sidecar, a wrong path) — appending would fabricate a titleless `## Progress`
   # stub that `remaining` reads as 0 and `resume-glob` never lists (SKILL §3).

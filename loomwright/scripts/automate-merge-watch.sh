@@ -47,7 +47,9 @@
 #                handler, same holder pin): safe leftovers are cleaned under auto;
 #                every leftover left over is named in ONE ## Progress line
 #                (`closeout leftover for <pr>: <step> — <detail> [<class>] to salvage:
-#                <command>; …` + settle's marker line) and in the notify — never
+#                <command>; …` + settle's marker line; every ## Progress line is written
+#                through `progress-append --unpath`, so it names paths repo-relative or `~/…`, never an
+#                absolute path the metadata scrub refuses) and in the notify — never
 #                dropped — and settle writes the `<run_id>.closeout-leftover` marker
 #                once ## Current reads done (otherwise the next RECONCILE closes the
 #                item out again); then ONE success notify (notify-desktop.sh +
@@ -312,7 +314,13 @@ BACKOFF_CAP=900
 now() { date +%s; }
 iso() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
-progress() { bash "$HERE/automate-helpers.sh" progress-append "$rf_abs" "$(iso) merge-watch: $1" >/dev/null 2>&1; return 0; }
+# Every ## Progress line goes through `progress-append --unpath`: the run file is pushed to the metadata branch,
+# whose scrub refuses a path under the owner's home (meta-sync.d/scrub.sh `home_path`), and one such line made the
+# lane's metadata push fail and lane-remove refuse the lane (run automate-2026-12-17-202218: L1, L2 and L4 recorded
+# `marker written — /Users/<u>/…/<run>-L1.closeout-leftover`). Paths under the repo root are written
+# root-relative, then ones under HOME as `~/…`. The local marker (not *.md, never pushed) and the notify keep
+# settle's absolute paths.
+progress() { bash "$HERE/automate-helpers.sh" progress-append "$rf_abs" "$(iso) merge-watch: $1" --unpath >/dev/null 2>&1; return 0; }
 # notify_as <gate_type> <msg> — desktop + webhook, both fail-safe.
 notify_as() {
   local gt="$1" msg="$2" payload
