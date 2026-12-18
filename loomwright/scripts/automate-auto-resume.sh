@@ -92,8 +92,11 @@
 
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)"
+# The whole-rollup judgement (checks_settled), shared with the drain, wait-for-checks.sh and the merge gate. A missing
+# library judges every rollup unreadable, so checks_settled holds: fail CLOSED.
 # shellcheck source=checks-rollup.sh disable=SC1091
-. "$HERE/checks-rollup.sh"   # checks_rollup_judge: the one green/red/pending judgement of a check rollup
+. "$HERE/checks-rollup.sh" 2>/dev/null \
+  || checks_rollup_judge() { printf '{"verdict":"unreadable","red":[],"pending":[],"ignored":[],"judged":[]}\n'; return 3; }
 SELF="$HERE/automate-auto-resume.sh"
 GH="${LOOMWRIGHT_GH_BIN:-gh}"
 JQ="${LOOMWRIGHT_JQ_BIN:-jq}"

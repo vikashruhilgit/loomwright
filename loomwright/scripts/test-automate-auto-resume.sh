@@ -434,6 +434,12 @@ CS_RERUN='{"state":"OPEN","headRefOid":"'"$CS_SHA"'","statusCheckRollup":[{"name
 out="$(STUB_GH_STATE="$CS_RERUN" bash "$AR" decide "$RF" --trigger checks_settled --lane L1)"
 check "cs11b a superseded red attempt of a rerun check does not hold (checks-rollup.sh judges the rollup)" \
   'grep -q "every check there is green now" <<<"$out" && ! grep -q "^hold" <<<"$out"'
+# the shared library missing next to the script ⇒ every rollup reads unreadable ⇒ hold, never a resume
+mkdir -p "$ROOT/cs-nolib"; cp "$AR" "$ROOT/cs-nolib/"
+out="$(LOOMWRIGHT_AUTO_RESUME_LANES="${LOOMWRIGHT_AUTO_RESUME_LANES:-$SCRIPT_DIR/automate-lanes.sh}" STUB_GH_STATE="$(cs_view "$CS_SHA" COMPLETED SUCCESS)" \
+  bash "$ROOT/cs-nolib/automate-auto-resume.sh" decide "$RF" --trigger checks_settled --lane L1 2>&1)"
+check "cs11c checks-rollup.sh missing ⇒ hold (fail closed), no resume" \
+  '[ "$out" = "hold — https://github.com/o/r/pull/9: not every check at f9efecf7c5fe is green yet" ]'
 jq '(.lanes[] | select(.lane == "L1") | .questions) = [{"id":"toolu_q"}]' "$ROOT/cs/status.json" > "$ROOT/cs/s.t" && mv "$ROOT/cs/s.t" "$ROOT/cs/status.json"
 cs_hold "cs12 a question open in that lane ⇒ hold" L1 "$(cs_view "$CS_SHA" COMPLETED SUCCESS)" "L1 is not parked escalated with no open question"
 jq '(.lanes[] | select(.lane == "L1") | .questions) = []' "$ROOT/cs/status.json" > "$ROOT/cs/s.t" && mv "$ROOT/cs/s.t" "$ROOT/cs/status.json"
