@@ -110,7 +110,7 @@
 #                <k>: `## Current`'s `- wave:` number unless a `wave built:` line already claims it for other lanes,
 #                then the highest built + 1 (_wb_real_wave); the release commit and the PR body print the same <k>.
 #  10a. retry   (GAP L) a failed `gh pr create` writes `<primary>/.supervisor/automate/<run_id>.wave-pr-retry` (+ `.body`);
-#                the next wave-build on that branch, once every lane check passes, re-enters step 10 alone (no merge,
+#                the next wave-build on that branch, once every lane check and step 4c pass, re-enters step 10 alone (no merge,
 #                CI or push) while origin's tip is the sha it pushed and every lane head is the one it merged — one
 #                `wave-build: retry — … attempt <n> of <max>` line, then `opened — <url> (the PR step retried, …)`, or
 #                STOPPED again. LOOMWRIGHT_WAVE_PR_ATTEMPTS (default 3, the first try included) bounds it: the pass
@@ -400,7 +400,7 @@ _wb_retry_write() {
       "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" "${10}" "$(printf '%s' "${11}" | tr '\t\n' '  ')"; } > "$t" && mv -f "$t" "$f"
 }
 # _wb_pr_retry <primary> <parent> <wb> — re-enter the PR step for the marker's pushed build; never returns on a
-# refusal / STOP (exits), returns 0 after `opened`. Caller: step 4, once every lane check passed.
+# refusal / STOP (exits), returns 0 after `opened`. Caller: step 4, once every lane check and step 4c passed.
 _wb_pr_retry() {
   local primary="$1" parent="$2" wb="$3" f sha base title heads n max wt tpl wo last cur out url line now
   f="$(_wb_retry_file "$primary" "$parent")"
@@ -777,8 +777,6 @@ WBEOF
 $WV_ROWS
 EOF
   [ "$bad" = 0 ] || { WB_CODE=lane_not_ready; exit 1; }
-  # the PR step's retry (GAP L): the branch is already built and pushed, so only step 10 runs again
-  if [ "$pr_retry" = 1 ]; then _wb_pr_retry "$primary" "$parent" "$wb"; return 0; fi
   # 4c. requirement published — a lane that amended its item's requirement in its own checkout (an owner's ruling
   # changing the acceptance criteria) after its wave-end conversion pushed its metadata leaves that edit local:
   # nothing else pushes it until the post-merge close-out, so the wave PR would ship code the published requirement
@@ -811,6 +809,9 @@ EOF
   # every lane's line is printed; the ONE event code is the most specific: a proven unpublished requirement (3) wins
   # over a lane whose state could not be read (2), whatever the planner order
   case "$bad" in 0) ;; 3) WB_CODE=requirement_unpublished; exit 1 ;; *) WB_CODE=meta_unreadable; exit 1 ;; esac
+  # the PR step's retry (GAP L): the branch is already built and pushed, so only step 10 runs again — after the lane
+  # checks AND 4c, so a requirement amended since the build is refused here exactly as on a first build
+  if [ "$pr_retry" = 1 ]; then _wb_pr_retry "$primary" "$parent" "$wb"; return 0; fi
   git -C "$primary" fetch -q origin </dev/null >/dev/null 2>&1 || _wb_refuse @fetch_failed "git fetch origin failed"
   local bsha; bsha="$(git -C "$primary" rev-parse -q --verify "refs/remotes/origin/$base^{commit}" 2>/dev/null)"
   [ -n "$bsha" ] || _wb_refuse @fetch_failed "origin/$base not found after the fetch"

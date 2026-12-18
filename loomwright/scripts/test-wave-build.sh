@@ -335,6 +335,13 @@ RTM="$P/.supervisor/automate/$A.wave-pr-retry"
 TIP4="$(git --git-dir="$ORIGIN" rev-parse wave/create-fail)"; NCI4="$(wc -l < "$T/ci.calls" | tr -d ' ')"
 check "W4i0 … the retry marker names the pushed branch at its tip, attempt 1" \
   "$(awk -F'\t' '$1 == "branch" || $1 == "sha" || $1 == "attempts" { print $2 }' "$RTM" 2>/dev/null | paste -sd ':' -)" "wave/create-fail:$TIP4:1"
+# the retry runs only after step 4c: a requirement amended in a lane since the build is refused as on a first build
+printf 'local_ahead 1\n  %s\n' "$IA" > "$T/meta-status"; NC4C="$(ncreate)"
+out="$(STUB_MODE="on loomwright-meta" wb "$RFA" --wave-branch wave/create-fail)"; rc=$?
+rm -f "$T/meta-status"
+check "W4i1 … a lane requirement ahead of the metadata branch ⇒ refused before the retry (no gh pr create, still attempt 1)" \
+  "$rc:$(printf '%s\n' "$out" | grep -c "^wave-build: refused — L1: its requirement $IA was changed in the lane" | tr -d ' '):$(printf '%s\n' "$out" | grep -c '^wave-build: retry' | tr -d ' '):$(ncreate):$(awk -F'\t' '$1 == "attempts" { print $2 }' "$RTM")" \
+  "1:1:0:$NC4C:1"
 out="$(STUB_CREATE_FAIL=1 wb "$RFA" --wave-branch wave/create-fail)"; rc=$?
 check "W4i a re-run RETRIES the PR step (attempt 2 of 3) and STOPs again — no rebuild, no CI, no second push" \
   "$rc:$(printf '%s\n' "$out" | grep -c '^wave-build: retry — the PR step for wave/create-fail' | tr -d ' '):$(printf '%s\n' "$out" | tail -n1 | grep -c ' — wave/create-fail IS pushed; attempt 2 of 3: the next wave-build retries the PR step' | tr -d ' '):$(wc -l < "$T/ci.calls" | tr -d ' '):$(git --git-dir="$ORIGIN" rev-parse wave/create-fail)" \
