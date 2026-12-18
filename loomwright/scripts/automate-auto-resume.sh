@@ -191,6 +191,7 @@ _ar_fix_for() { awk -F'\t' -v c="$1" '/^#/ || NF < 2 { next } $1 == c { print $2
 # _ar_records <trigger> — prints one TSV record per action (kind, lane, path, action, arg, detail) or one
 # `hold<TAB><reason>` record. Reads only.
 AR_PR=""; AR_INSTALLED=""; AR_LANE=""
+AR_KIND_LANE=lane   # the record kind _ar_act runs as a lane action
 # _ar_lane_held <lane> — 0 when that lane is held on its own (its <run>.<lane>.hold record reads `held`)
 _ar_lane_held() { case "$(sed -n 1p "$AR_DIR/$AR_RUN.$1.hold" 2>/dev/null)" in "held | "*) return 0 ;; esac; return 1; }
 _ar_records() {
@@ -369,8 +370,9 @@ _ar_records_checks_settled() {
     elif ([.statusCheckRollup[] | select((.name // .context // "") == $c)] | length) == 0 then "no"
     elif all(.statusCheckRollup[]; green) then "yes" else "no" end' <<<"$pv" 2>/dev/null)"
   [ "$ok" = yes ] || { printf 'hold\t%s: not every check at %s is green yet\n' "$pr" "${sha:0:12}"; return 0; }
-  printf 'lane\t%s\t%s\tresume-run\t%s\t%s parked escalated check_pending (%s) at %s; every check there is green now\n' \
-    "$lane" "$lp" "$rid" "$lane" "$chk" "${sha:0:12}"
+  # the record's kind field (`lane`) is an argument: the detail text is the owner-facing part
+  printf '%s\t%s\t%s\tresume-run\t%s\t%s parked escalated check_pending (%s) at %s; every check there is green now\n' \
+    "$AR_KIND_LANE" "$lane" "$lp" "$rid" "$lane" "$chk" "${sha:0:12}"
 }
 
 # _ar_records_released — the hold_released way back (automate-hold.sh release, or the rule's calm period). The run
