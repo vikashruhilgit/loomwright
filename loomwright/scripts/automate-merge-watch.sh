@@ -88,8 +88,15 @@
 #            (`"per_pr": true`, the profile's `wave: off`), it runs `automate-auto-resume.sh fire
 #            <parent run file> --trigger wave_closed --pr <pr_url>` — that script decides whether the parent
 #            run continues (skills/automate-loop/lanes.md §"Auto-resume"); LOOMWRIGHT_AUTO_RESUME_ARM=0 skips it.
+#   HEAD-MOVED NOTICE (run automate-2026-12-17-202218, lane L2, PR #1233): while OPEN and ## Current parks
+#            THIS item + PR `awaiting_merge` (its `- ready_sha:`) or `escalated` on a head-tied check cause (its
+#            escalation sha), a PR head that moved on the forge past that sha — the checkout still at it, GitHub's
+#            compare reading `ahead` / behind_by 0 — gets ONE `head moved:` ## Progress line + ONE notify of gate
+#            type `automate_head_moved` naming the re-drain (`/automate --resume`; a lane's lane-launch
+#            --resume-run, or the coordinator's lane-base-check), latched per head (sidecar
+#            `<run_id>.merge-watch-head-reported`). The re-drain itself is RECONCILE's (ns_head_moved_due).
 # It never merges, pushes, approves or reruns anything, never picks/RUNs a
-# Queue item, never invokes `/autonomous`.
+# Queue item, never invokes `/autonomous`, never reads a review.
 #
 # SINGLE INSTANCE PER RUN: marker `<runfile dir>/<run_id>.merge-watch` (TSV
 # pid/pr_url/started; gitignored under `.supervisor/automate/*` because it is
@@ -275,6 +282,8 @@ MARKER="$rf_dir/$run_id.merge-watch"
 # the settle re-check's restart latch (not `*.md` ⇒ gitignored, never in a trail);
 # kept across exits on purpose: a stale one silences only a byte-identical line.
 REPORTED="$rf_dir/$run_id.merge-watch-reported"
+# the head-moved notice's restart latch (not `*.md` ⇒ gitignored): item, PR and the head last reported
+HM_REPORTED="$rf_dir/$run_id.merge-watch-head-reported"
 # one poll's gh stderr (gitignored, not `*.md`); removed on exit. Read back into the
 # failure line, so a broken gh names itself instead of a bare "failed".
 GH_ERR="$rf_dir/$run_id.merge-watch.gh-stderr"
@@ -486,6 +495,68 @@ esc_recheck() {
   return 0
 }
 
+# ---- head-moved notice (run automate-2026-12-17-202218, lane L2, PR #1233) ---------
+# park_fields — `<status>|<cause>|<parked sha>` when ## Current names THIS item + PR parked awaiting_merge (the
+# parked sha its `- ready_sha:` line) or escalated (its `- escalation_cause:` line's cause and sha); else nothing.
+park_fields() {
+  awk -v it="$item" -v pr="$pr_url" '
+    function fld(l, k,   n, a, i) {
+      n = split(l, a, / \| /)
+      for (i = 1; i <= n; i++) { sub(/^- /, "", a[i]); if (index(a[i], k ": ") == 1) return substr(a[i], length(k) + 3) }
+      return ""
+    }
+    /^## Current/ && !s { s = 1; c = 1; next }
+    /^## / { c = 0 }
+    c && /^- item: / { mine = (fld($0, "item") == it && fld($0, "pr") == pr); st = fld($0, "status") }
+    c && /^- escalation_cause: / { e = $0 }
+    c && /^- ready_sha: / { rs = fld($0, "ready_sha") }
+    END {
+      if (!mine) exit
+      if (st == "escalated" && e != "") printf "escalated|%s|%s\n", fld(e, "escalation_cause"), fld(e, "sha")
+      else if (st == "awaiting_merge" && rs != "") printf "awaiting_merge|-|%s\n", rs
+    }' "$rf_abs" 2>/dev/null
+}
+# head_moved_check <pr head> — while the item is parked (awaiting_merge on a READY drain, or escalated on a head-tied
+# check cause: check_pending | check_red_unrelated | check_red), a PR head that moved ON THE FORGE past the parked sha —
+# this checkout still AT the parked sha, GitHub's compare <checkout>...<head> reading `ahead` / behind_by 0, the shape
+# the lane's RECONCILE re-drains (automate-next-step.sh ns_head_moved_due) — gets ONE ## Progress line + ONE
+# `automate_head_moved` notify naming how the item gets back to a fix pass: the new head's review has not been read
+# by any drain, and the watcher never reads reviews, pushes or re-drains itself. Latched per new head (in memory and
+# across a restart in the gitignored `<run_id>.merge-watch-head-reported`); the compare is read once per new head.
+# Any other park, an unreadable field, a checkout off the parked sha, or another compare ⇒ nothing; a failed or
+# unreadable compare latches nothing, so the next poll reads it again.
+hm_checked=""
+head_moved_check() {
+  local h="${1:-}" pf st cause ps l o r cmp cst
+  [[ "$h" =~ ^[0-9a-f]{40}$ ]] || return 0
+  [ "$h" != "$hm_checked" ] || return 0
+  pf="$(park_fields)"; [ -n "$pf" ] || return 0
+  IFS='|' read -r st cause ps <<<"$pf"
+  [ "$st" = awaiting_merge ] || case "$cause" in check_pending|check_red_unrelated|check_red) ;; *) return 0 ;; esac
+  [[ "$ps" =~ ^[0-9a-f]{7,40}$ ]] || return 0
+  case "$h" in "$ps"*) return 0 ;; esac                  # the head is still the parked sha
+  l="$(git -C "${root:-.}" rev-parse -q --verify HEAD 2>/dev/null)"
+  [[ "$l" =~ ^[0-9a-f]{40}$ ]] || return 0
+  case "$l" in "$ps"*) ;; *) return 0 ;; esac            # the checkout moved itself: not a forge-side move
+  [ "$(cat "$HM_REPORTED" 2>/dev/null)" = "$(printf '%s\t%s\t%s' "$item" "$pr_url" "$h")" ] && { hm_checked="$h"; return 0; }
+  [[ "$pr_url" =~ ^https?://[^/]+/([^/]+)/([^/]+)/pull/[0-9]+ ]] || return 0
+  o="${BASH_REMATCH[1]}"; r="${BASH_REMATCH[2]}"
+  # a failed or unreadable compare is no answer: nothing latched, the next poll reads it again (as esc_recheck);
+  # only a readable status latches this head — `ahead`/0 reports below, anything else stays silent for it
+  cmp="$("$GH" api "repos/$o/$r/compare/$l...$h" 2>/dev/null)" || return 0
+  cst="$(printf '%s' "$cmp" | "$JQ" -r '.status // empty' 2>/dev/null)"
+  [ -n "$cst" ] || return 0
+  hm_checked="$h"
+  [ "$cst" = ahead ] || return 0
+  [ "$(printf '%s' "$cmp" | "$JQ" -r '.behind_by // empty' 2>/dev/null)" = 0 ] || return 0
+  printf '%s\t%s\t%s\n' "$item" "$pr_url" "$h" > "$HM_REPORTED" 2>/dev/null
+  [ "$st" = escalated ] && st="escalated $cause"
+  progress "head moved: $pr_url parked $st at $ps; its head is now $h (moved on the forge) — no drain has read that head's review. Re-drain: /automate --resume of this run (a lane: lane-launch <lane> --resume-run $run_id, or the coordinator's --resume, whose lane-base-check names it); merging still needs a clean review of $h"
+  notify_as automate_head_moved "$pr_url head moved on the forge to $h while parked ($st at $ps) — its review is unread by any drain; re-drain it with /automate --resume (item $item, run $run_id)"
+  echo "merge-watch: head moved: $ps -> $h (parked $st)"
+  return 0
+}
+
 # single_lane_parent — the PARENT run file when this run file is a single-lane or per-PR lane's (its
 # checkout's .supervisor/lane.json carries "single_lane": true or "per_pr": true and names the primary and
 # the parent run); else nothing. A per-PR lane's merge closes its own item, so the parent continues: it
@@ -618,6 +689,7 @@ while :; do
     *) esc_now="$(esc_fields)"
        [ "$esc_now" = "$esc_seen" ] || { esc_seen="$esc_now"; recheck_done=0; }
        [ "$recheck_done" -eq 1 ] || esc_recheck "$esc_now"
+       head_moved_check "$(printf '%s' "$view" | "$JQ" -r '.headRefOid // empty' 2>/dev/null)"
        nap "$interval" ;;
   esac
 done

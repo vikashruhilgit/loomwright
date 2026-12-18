@@ -392,7 +392,7 @@ lanes_launch() {
     [ "$denied_set" = 1 ] || why="$(_lanes_note_check "$note_file")" || { _lanes_note_undelivered "$LN_LANE" note_invalid "the note file $why"; return 5; }
     LN_NOTE_FILE="$note_file"
   fi
-  [ "$note_set" = 1 ] || _lane_ctx "$dir" || die "lane-launch: not a lane (no valid .supervisor/lane.json): ${dir:-<none>}"
+  [ "$note_set" = 1 ] || _lane_ctx "$dir" || die "lane-launch: refused — not a lane (no valid .supervisor/lane.json): ${dir:-<none>}"
   if [ "$denied_set" = 1 ]; then
     echo "lane-launch: BLOCKED — $LN_LANE — $denied — need the owner"
     _lt_set "$LN_TABLE" "$LN_LANE" 8 blocked_launch 10 "$denied"

@@ -277,6 +277,29 @@
       "refuses": "refuses an empty owner command (exit 3, nothing written) and refuses a file that is not a run file; the held work comes back only through Loomwright's own resume paths"
     },
     {
+      "name": "automate-lane-redrain",
+      "command": "automate",
+      "report": null,
+      "script": "scripts/automate-lanes.sh",
+      "args": [
+        "lane-launch",
+        "<lane_dir>",
+        "--owner-command",
+        "<owner_command>",
+        "--resume-run",
+        "<run_id>"
+      ],
+      "effect": "outward",
+      "manual_only": true,
+      "never_from_host": false,
+      "needs_input": [
+        "lane_dir",
+        "owner_command",
+        "run_id"
+      ],
+      "refuses": "refuses a dir that is not a lane, an empty owner command, or a lane already running (nothing launched); once launched the lane's own RECONCILE decides: a parked PR whose head moved on the forge with no drain there re-drains at that head (the newest review is read, findings fixed), anything else re-parks as it was; never merges"
+    },
+    {
       "name": "automation-profile.set",
       "command": "setup",
       "report": null,
