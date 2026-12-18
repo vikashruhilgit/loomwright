@@ -19,7 +19,7 @@
     "gate_eval_unreadable": "The automatic merge check gave no clear answer (it may have crashed), so nothing was merged; review the pull request and merge it yourself, or resume the run to try again.",
     "head_sha_moved": "New commits landed on the pull request after it was marked ready to merge, so the review does not cover them and nothing was merged; review the new commits, then merge it yourself or run the review again.",
     "high_risk_diff": "The change touches sensitive areas (named in the details), and Loomwright never merges such a change by itself; review it yourself and merge it by hand if it is right.",
-    "ledger_unreadable": "The run has a token spending limit, but the record of tokens used so far could not be read, so no new item was started; run read-token-ledger.sh to see why the record cannot be read, fix that, then resume the run.",
+    "ledger_unreadable": "The run has a token spending limit, but the record of tokens used so far could not be read, so no new item was started; check that this run's session logs can be read, then resume the run.",
     "merge_command_failed": "Every check passed, but GitHub refused the merge itself (for example because a new commit arrived at the last moment), so nothing was merged; look at the pull request on GitHub, then merge it yourself or try again.",
     "merge_disabled_by_profile": "This repo is set never to merge by itself, so the pull request was left for you; merge it yourself when you are happy with it, or change the repo's merge setting with /loomwright:setup automate.",
     "merge_lock_busy": "Another merge into the same branch was running on this machine and did not finish in time, so this one waited and then stopped; try the merge again once the other merge is done.",
