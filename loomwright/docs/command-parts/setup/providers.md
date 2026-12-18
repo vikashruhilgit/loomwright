@@ -26,7 +26,7 @@ Can't ask (non-interactive, or inside a subagent): report and stop with `Setup: 
 
 **Subflow: `/setup providers remove`.** Run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/setup-routing.sh" remove` and relay `remove routing:` and `remove grant:`. It deletes the `routing` key and THIS repo's `providers` grant and `write_grants` only; a second run reports `no-op`. Removing narrows what is sent, so it asks nothing.
 
-**Subflow: take back one item.** `setup-routing.sh revoke --seat <id>` (that seat back to Claude; `--seats <id>,…` for several), `--grant <provider>` (the provider leaves this repo's grant AND every write grant) or `--grant-write <seat>=<provider>` (one write grant); relay `revoke routing:` / `revoke grant:`. It narrows what is sent and calls no provider, so it asks nothing.
+**Subflow: take something back.** `setup-routing.sh revoke --seat <id>` (that seat back to Claude; `--seats <id>,…` for several), `--grant <provider>` (the provider leaves this repo's grant AND every write grant) or `--grant-write <seat>=<provider>` (one write grant); relay `revoke routing:` / `revoke grant:`. It narrows what is sent and calls no provider, so it asks nothing.
 
 **Idempotency note.** A second identical `apply` reports `no-op`, leaves each file byte-identical and makes no backup. The grant and each seat's write grant are additive (a new provider is appended, existing entries keep their order); a seat write writes neither, and neither grant writes a seat or the other grant.
 
