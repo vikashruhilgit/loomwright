@@ -28,7 +28,9 @@ case "$*" in *statusCheckRollup*)
   if [ -f "$d/rollup-fail" ]; then echo "$*" >> "$d/argv.log"; echo 'GraphQL: statusCheckRollup timed out' >&2; exit 1; fi ;;
 esac
 case "${1:-} ${2:-}" in "api repos/"*"/compare/"*)   # the head-moved notice's compare: compare.json, else a failed read
-  echo "$*" >> "$d/argv.log"; [ -f "$d/compare.json" ] || exit 1; cat "$d/compare.json"; exit 0 ;;
+  echo "$*" >> "$d/argv.log"; [ -f "$d/compare.json" ] || exit 1
+  if [ -f "$d/compare-fail-once" ]; then rm -f "$d/compare-fail-once"; echo 'HTTP 502' >&2; exit 1; fi
+  cat "$d/compare.json"; exit 0 ;;
 esac
 case "${1:-} ${2:-} ${4:-} ${5:-} ${6:-}" in "pr view --json headRefOid,statusCheckRollup ")
   echo "$*" >> "$d/argv.log"
@@ -437,5 +439,14 @@ printf '{"status":"ahead","behind_by":0}\n' > "$GH_STUB_DIR/compare.json"
 printf 'OPEN\nOPEN\nCLOSED\n' > "$GH_STUB_DIR/state-seq"
 we_watch >/dev/null
 [ "$(we_n 'head moved:')" = "0" ] && ! grep -q '/compare/' "$GH_STUB_DIR/argv.log" 2>/dev/null && ok "(HMW4) an escalated other park ⇒ no notice, no compare read (the owner's)" || no "(HMW4) $(grep 'head moved' "$P/$RF_REL")"
-rm -f "$GH_STUB_DIR/compare.json"
+# (HMW5) one failed compare read (a 502) latches nothing: the next poll reads it again and reports the move once
+closeout_fixture 413; spy_reset; we_open; rm -f "$GH_STUB_DIR/argv.log"
+we_park check_pending --check ci --sha "$(git -C "$P" rev-parse HEAD)"
+printf '{"status":"ahead","behind_by":0}\n' > "$GH_STUB_DIR/compare.json"; : > "$GH_STUB_DIR/compare-fail-once"
+printf 'OPEN\nOPEN\nOPEN\nOPEN\nCLOSED\n' > "$GH_STUB_DIR/state-seq"
+we_watch >/dev/null
+[ "$(we_n 'head moved:')" = "1" ] && [ "$(grep -c '/compare/' "$GH_STUB_DIR/argv.log")" = "2" ] && [ "$(spy_count automate_head_moved "$SPYLOG.webhook")" = "1" ] \
+  && ok "(HMW5) a failed compare read is retried on the next poll (2 reads), then one head moved line + one notify" \
+  || no "(HMW5) lines=$(we_n 'head moved:') compare reads=$(grep -c '/compare/' "$GH_STUB_DIR/argv.log")"
+rm -f "$GH_STUB_DIR/compare.json" "$GH_STUB_DIR/compare-fail-once"
 export LOOMWRIGHT_GH_BIN="$WE_STUB"

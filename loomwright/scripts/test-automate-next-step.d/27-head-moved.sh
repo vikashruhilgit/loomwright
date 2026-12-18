@@ -133,6 +133,25 @@ leg_hm_drain_ran() {
   hm_is_spawn || { LEG_MSG="control: a drain state at A ⇒ not the re-drain at B: '${NC_OUT:0:200}' ${NC_ERR:0:120}"; return 1; }
   return 0
 }
+# HM5: the route is due, but the step's own fast-forward cannot run — origin unreachable (the fetch fails), or an
+# untracked file in the checkout that B adds (the --ff-only merge refuses). Either ⇒ a non-zero exit naming it and
+# nothing written: still escalated check_pending, no head moved line, the checkout still at A; --resume retries
+hm_unchanged() { grep -q "^- item: $HM_ITEM | status: escalated " "$CASE_RF" && grep -q '^- escalation_cause: check_pending ' "$CASE_RF" \
+  && ! grep -q 'head moved:' "$CASE_RF" && [ "$(git -C "$CASE_ROOT" rev-parse HEAD)" = "$HM_A" ]; }
+leg_hm_ff_fails() {
+  local drv="$1"
+  hm_setup escalated ff MERGEABLE || return 1
+  git -C "$CASE_ROOT" remote set-url origin "$CASE_DIR/no-such-origin.git"
+  hm_call "$drv" --start pick --session-id "$P_SID" --non-interactive
+  [ "$NC_RC" != 0 ] && printf '%s' "$NC_ERR" | grep -q "git fetch origin $HM_BR failed" && hm_unchanged \
+    || { LEG_MSG="fetch fails ⇒ rc $NC_RC err '${NC_ERR:0:200}' $(sed -n '/^## Current/,/^## Progress/p' "$CASE_RF" | tr '\n' ';')"; return 1; }
+  hm_setup escalated ff MERGEABLE || return 1
+  printf 'local\n' > "$CASE_ROOT/h"   # untracked; B adds h
+  hm_call "$drv" --start pick --session-id "$P_SID" --non-interactive
+  [ "$NC_RC" != 0 ] && printf '%s' "$NC_ERR" | grep -q "cannot fast-forward to $HM_B" && hm_unchanged \
+    || { LEG_MSG="ff refused ⇒ rc $NC_RC err '${NC_ERR:0:200}' $(sed -n '/^## Current/,/^## Progress/p' "$CASE_RF" | tr '\n' ';')"; return 1; }
+  return 0
+}
 LEG_MSG=""
 if leg_hm_escalated "$DRIVER"; then ok "HM1: escalated check_pending at A, the forge merged main in as B (PR #1233's shape) ⇒ fast-forward to B, running, one head moved line, the settle re-drain at B; its READY report reaches a park"
 else no "HM1: $LEG_MSG"; fi
@@ -145,3 +164,6 @@ else no "HM3: $LEG_MSG"; fi
 LEG_MSG=""
 if leg_hm_drain_ran "$DRIVER"; then ok "HM4: the drain's own state records a decision at the forge head ⇒ not due (the open-PR park, checkout untouched); control: the state at the parked head ⇒ still due"
 else no "HM4: $LEG_MSG"; fi
+LEG_MSG=""
+if leg_hm_ff_fails "$DRIVER"; then ok "HM5: due, but the fetch fails or the fast-forward is refused ⇒ a non-zero exit naming it, nothing written (still escalated, no head moved line, checkout at A)"
+else no "HM5: $LEG_MSG"; fi

@@ -523,10 +523,11 @@ park_fields() {
 # `automate_head_moved` notify naming how the item gets back to a fix pass: the new head's review has not been read
 # by any drain, and the watcher never reads reviews, pushes or re-drains itself. Latched per new head (in memory and
 # across a restart in the gitignored `<run_id>.merge-watch-head-reported`); the compare is read once per new head.
-# Any other park, an unreadable field, a checkout off the parked sha, or another compare ⇒ nothing.
+# Any other park, an unreadable field, a checkout off the parked sha, or another compare ⇒ nothing; a failed or
+# unreadable compare latches nothing, so the next poll reads it again.
 hm_checked=""
 head_moved_check() {
-  local h="${1:-}" pf st cause ps l o r cmp
+  local h="${1:-}" pf st cause ps l o r cmp cst
   [[ "$h" =~ ^[0-9a-f]{40}$ ]] || return 0
   [ "$h" != "$hm_checked" ] || return 0
   pf="$(park_fields)"; [ -n "$pf" ] || return 0
@@ -537,12 +538,16 @@ head_moved_check() {
   l="$(git -C "${root:-.}" rev-parse -q --verify HEAD 2>/dev/null)"
   [[ "$l" =~ ^[0-9a-f]{40}$ ]] || return 0
   case "$l" in "$ps"*) ;; *) return 0 ;; esac            # the checkout moved itself: not a forge-side move
-  hm_checked="$h"
-  [ "$(cat "$HM_REPORTED" 2>/dev/null)" = "$(printf '%s\t%s\t%s' "$item" "$pr_url" "$h")" ] && return 0
+  [ "$(cat "$HM_REPORTED" 2>/dev/null)" = "$(printf '%s\t%s\t%s' "$item" "$pr_url" "$h")" ] && { hm_checked="$h"; return 0; }
   [[ "$pr_url" =~ ^https?://[^/]+/([^/]+)/([^/]+)/pull/[0-9]+ ]] || return 0
   o="${BASH_REMATCH[1]}"; r="${BASH_REMATCH[2]}"
+  # a failed or unreadable compare is no answer: nothing latched, the next poll reads it again (as esc_recheck);
+  # only a readable status latches this head — `ahead`/0 reports below, anything else stays silent for it
   cmp="$("$GH" api "repos/$o/$r/compare/$l...$h" 2>/dev/null)" || return 0
-  [ "$(printf '%s' "$cmp" | "$JQ" -r '.status // empty' 2>/dev/null)" = ahead ] || return 0
+  cst="$(printf '%s' "$cmp" | "$JQ" -r '.status // empty' 2>/dev/null)"
+  [ -n "$cst" ] || return 0
+  hm_checked="$h"
+  [ "$cst" = ahead ] || return 0
   [ "$(printf '%s' "$cmp" | "$JQ" -r '.behind_by // empty' 2>/dev/null)" = 0 ] || return 0
   printf '%s\t%s\t%s\n' "$item" "$pr_url" "$h" > "$HM_REPORTED" 2>/dev/null
   [ "$st" = escalated ] && st="escalated $cause"
