@@ -7,8 +7,8 @@ declared by `provider-grok.sh`, recorded as `usage` by `lens-run.sh` and `write-
 
 ## Why
 
-`lens-run.sh` and `write-run.sh` record a routed step's `cost` as `"unknown"`. `lens-run.sh`'s header says no
-provider CLI reports usage. But Grok is already called with `--output-format json` (`provider-grok.sh`'s
+Before this probe, `lens-run.sh` and `write-run.sh` recorded a routed step's `cost` as `"unknown"`, and
+`lens-run.sh`'s header said no provider CLI reports usage. But Grok is already called with `--output-format json` (`provider-grok.sh`'s
 `provider_build_argv`), and its `--help` also lists `stream-json`. If that JSON answer carries token counts, a
 routed step's tokens can be recorded instead of `"unknown"`. A shape seen once in a real answer may become code; a
 shape guessed from help text may not.
