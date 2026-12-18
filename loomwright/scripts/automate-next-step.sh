@@ -2930,7 +2930,8 @@ ns_settle_moved_due() {
 # a merge commit, never a push: B is already the PR head), ## Current running, ONE `head moved:` line, then the settle
 # re-drain spawn at B — the drain's next round, which reads B's review and fixes what it raises; its DRAIN report goes
 # through drain-result and GATE as any re-drain. One drain per forge-side move: the drain at B leaves the checkout at
-# B, so the same move is never due twice. It never merges, never asks.
+# B, so the same move is never due twice. It never merges, never asks. Not lane-only, by design: the owner can
+# "Update branch" on any parked PR, so a plain run's --resume re-drains the same way as a lane's (test HM7).
 # ------------------------------------------------------------------------------------------------
 ns_head_moved_due() {
   local l cause chk br hl pv h f dh o r cmp

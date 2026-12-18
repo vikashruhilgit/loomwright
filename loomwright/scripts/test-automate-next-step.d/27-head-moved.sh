@@ -35,7 +35,8 @@ hm_setup() {
       && git checkout -q "$HM_BR" && git merge -q --no-ff --no-edit -m "Merge branch 'main' into $HM_BR" main \
       && git push -q origin "HEAD:$HM_BR" ) >/dev/null 2>&1 || { LEG_MSG="git setup"; return 1; }
   HM_A="$(git -C "$CASE_ROOT" rev-parse HEAD)"; HM_B="$(git -C "$CASE_DIR/forge" rev-parse HEAD)"
-  printf '{"lane":"L2","parallel":2,"per_pr":true}\n' > "$CASE_ROOT/.supervisor/lane.json"
+  # HM_NOLANE=1: a plain (non-lane) run's checkout — no lane.json; the route is the same (HM7)
+  [ "${HM_NOLANE:-}" = 1 ] || printf '{"lane":"L2","parallel":2,"per_pr":true}\n' > "$CASE_ROOT/.supervisor/lane.json"
   if [ "$move" = none ]; then st="$HM_A"; else st="$HM_B"; fi
   if [ "$move" = diverged ]; then cmpst=diverged; else cmpst=ahead; fi
   printf '0\tpr view %s --json state,headRefOid,mergeable\t{"state":"OPEN","headRefOid":"%s","mergeable":"%s"}\n0\tapi repos/vikashruhilgit/loomwright/compare/%s...%s\t{"status":"%s","behind_by":%s,"ahead_by":1}\n0\tpr view %s --json state,mergedAt\t{"state":"OPEN","mergedAt":null}\n0\tpr view %s --json state,headRefOid\t{"state":"OPEN","headRefOid":"%s"}\n0\tpr list --state open *\t[]\n0\tpr list *\t[]\n0\tauth status*\t\n' \
@@ -180,6 +181,18 @@ else no "HM4: $LEG_MSG"; fi
 LEG_MSG=""
 if leg_hm_bad_state_sha "$DRIVER"; then ok "HM6: a drain state whose head_sha names no head (empty, non-hex, or a 1/6-char prefix of B) ⇒ still due (the re-drain at B)"
 else no "HM6: $LEG_MSG"; fi
+# HM7: the route is not lane-only — a plain /automate run parked the same way (no .supervisor/lane.json) has the
+# same gap when the owner updates the PR's branch on GitHub, and its --resume re-drains it exactly as HM1.
+leg_hm_plain_run() {
+  local rc=0
+  HM_NOLANE=1 leg_hm_escalated "$1" || rc=1
+  [ "$rc" = 0 ] && [ -f "$CASE_ROOT/.supervisor/lane.json" ] && { LEG_MSG="HM7 setup wrote a lane.json"; rc=1; }
+  [ "$rc" = 0 ] || LEG_MSG="plain run: $LEG_MSG"
+  return "$rc"
+}
+LEG_MSG=""
+if leg_hm_plain_run "$DRIVER"; then ok "HM7: a plain (non-lane) run parked escalated check_pending, head moved on the forge ⇒ the same fast-forward and settle re-drain at B as HM1"
+else no "HM7: $LEG_MSG"; fi
 LEG_MSG=""
 if leg_hm_ff_fails "$DRIVER"; then ok "HM5: due, but the fetch fails or the fast-forward is refused ⇒ a non-zero exit naming it, nothing written (still escalated, no head moved line, checkout at A)"
 else no "HM5: $LEG_MSG"; fi
