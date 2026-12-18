@@ -493,6 +493,18 @@ esc_recheck() {
   return 0
 }
 
+# single_lane_parent — the PARENT run file when this run file is a single-lane or per-PR lane's (its
+# checkout's .supervisor/lane.json carries "single_lane": true or "per_pr": true and names the primary and
+# the parent run); else nothing. A per-PR lane's merge closes its own item, so the parent continues: it
+# closes the lane out, re-passes the other ready lanes on the new base and starts the next item.
+single_lane_parent() {
+  local lj="${root:-$rf_dir/../..}/.supervisor/lane.json" p r
+  "$JQ" -e '.single_lane == true or .per_pr == true' "$lj" >/dev/null 2>&1 || return 0
+  p="$("$JQ" -r '.primary // empty' "$lj" 2>/dev/null)"; r="$("$JQ" -r '.parent_run_id // empty' "$lj" 2>/dev/null)"
+  [ -n "$p" ] && [ -n "$r" ] && [ -f "$p/.supervisor/automate/$r.md" ] && printf '%s' "$p/.supervisor/automate/$r.md"
+  return 0
+}
+
 # lane_settle_fire — a lane's check_pending park whose checks went green at the parked head: hand it to
 # automate-auto-resume.sh checks_settled (which re-reads every fact and resumes the lane's own RECONCILE settle).
 # Not a lane, an unreadable lane.json, or the auto-resume callers disarmed ⇒ nothing (the `now mergeable` line stands).
@@ -504,18 +516,6 @@ lane_settle_fire() {
   case "$l" in L[0-9]|L[0-9][0-9]) ;; *) return 0 ;; esac
   [ -n "$p" ] && [ -n "$r" ] && [ -f "$p/.supervisor/automate/$r.md" ] || return 0
   bash "$HERE/automate-auto-resume.sh" fire "$p/.supervisor/automate/$r.md" --trigger checks_settled --lane "$l" </dev/null 2>&1
-  return 0
-}
-
-# single_lane_parent — the PARENT run file when this run file is a single-lane or per-PR lane's (its
-# checkout's .supervisor/lane.json carries "single_lane": true or "per_pr": true and names the primary and
-# the parent run); else nothing. A per-PR lane's merge closes its own item, so the parent continues: it
-# closes the lane out, re-passes the other ready lanes on the new base and starts the next item.
-single_lane_parent() {
-  local lj="${root:-$rf_dir/../..}/.supervisor/lane.json" p r
-  "$JQ" -e '.single_lane == true or .per_pr == true' "$lj" >/dev/null 2>&1 || return 0
-  p="$("$JQ" -r '.primary // empty' "$lj" 2>/dev/null)"; r="$("$JQ" -r '.parent_run_id // empty' "$lj" 2>/dev/null)"
-  [ -n "$p" ] && [ -n "$r" ] && [ -f "$p/.supervisor/automate/$r.md" ] && printf '%s' "$p/.supervisor/automate/$r.md"
   return 0
 }
 
