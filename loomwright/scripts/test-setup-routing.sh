@@ -428,7 +428,7 @@ c_malformed() {
   for body in '{"a": 1' '{} {}' '[1, 2]'; do
     r="$(fresh mf)"; mkdir -p "$r/.supervisor"; c="$(cfg "$r")"; printf '%s\n' "$body" > "$c"; cp "$c" "$T/mf.cfg"
     mkdir -p "$(dirname "$EGRESS")"; printf '%s\n' "$body" > "$EGRESS"; cp "$EGRESS" "$T/mf.egress"
-    for sub in "apply --seat refute=$P_RO" "apply --grant $P_RO" remove; do
+    for sub in "apply --seat refute=$P_RO" "apply --grant $P_RO" remove "revoke --seat refute" "revoke --grant $P_RO" "revoke --grant-write worker=$P_RO"; do
       # shellcheck disable=SC2086
       run "$e" "$r" $sub
       [ "$rc" -eq 0 ] && has "$out" "ABORTED (" || { echo "[$body] $sub: rc=$rc out=$out"; return 1; }
@@ -437,18 +437,24 @@ c_malformed() {
   done
   # well-formed JSON of the wrong shape
   r="$(fresh ms)"; mkdir -p "$r/.supervisor"; c="$(cfg "$r")"; printf '{"routing": [1]}\n' > "$c"; cp "$c" "$T/ms.cfg"
-  run "$e" "$r" apply --seat "refute=$P_RO"
-  has "$out" "ABORTED (routing_unexpected_shape)" && untouched "$c" "$T/ms.cfg" || { echo "routing array: $out"; return 1; }
+  for sub in "apply --seat refute=$P_RO" "revoke --seat refute"; do
+    # shellcheck disable=SC2086
+    run "$e" "$r" $sub
+    has "$out" "ABORTED (routing_unexpected_shape)" && untouched "$c" "$T/ms.cfg" || { echo "routing array, $sub: $out"; return 1; }
+  done
   mkdir -p "$(dirname "$EGRESS")"; printf '{"repos": {"%s": {"providers": "x"}}}\n' "$(slug_of ms)" > "$EGRESS"; cp "$EGRESS" "$T/ms.egress"
-  run "$e" "$r" apply --grant "$P_RO"
-  has "$out" "ABORTED (egress_unexpected_shape)" && untouched "$EGRESS" "$T/ms.egress" || { echo "providers string: $out"; return 1; }
+  for sub in "apply --grant $P_RO" "revoke --grant $P_RO" "revoke --grant-write worker=$P_RO"; do
+    # shellcheck disable=SC2086
+    run "$e" "$r" $sub
+    has "$out" "ABORTED (egress_unexpected_shape)" && untouched "$EGRESS" "$T/ms.egress" || { echo "providers string, $sub: $out"; return 1; }
+  done
 }
 
 c_symlink() {
   local e="$1" r c sub; r="$(fresh sl)"; mkdir -p "$r/.supervisor"; c="$(cfg "$r")"
   printf '{"k": 1}\n' > "$T/sl.target"; cp "$T/sl.target" "$T/sl.snap"; ln -s "$T/sl.target" "$c"
   mkdir -p "$(dirname "$EGRESS")"; ln -s "$T/sl.target" "$EGRESS"
-  for sub in "apply --seat refute=$P_RO" "apply --grant $P_RO" remove; do
+  for sub in "apply --seat refute=$P_RO" "apply --grant $P_RO" remove "revoke --seat refute" "revoke --grant $P_RO" "revoke --grant-write worker=$P_RO"; do
     # shellcheck disable=SC2086
     run "$e" "$r" $sub
     has "$out" "ABORTED (symlink)" || { echo "$sub: $out"; return 1; }
@@ -464,7 +470,7 @@ dsnap() { (cd "$1" && { find . | env LC_ALL=C sort; find . -type f -exec cksum {
 c_outside() {
   local e="$1" r o sub before shape
   for shape in with-config no-config; do
-    for sub in "apply --seat refute=$P_RO" remove; do
+    for sub in "apply --seat refute=$P_RO" remove "revoke --seat refute"; do
       r="$(fresh ou)"; o="$T/outside-ou"; rm -rf "$o"; mkdir -p "$o"
       if [ "$shape" = with-config ]; then printf '{"keep":1,"routing":{"seats":{"refute":"claude"}}}\n' > "$o/config.json"; fi
       ln -s "$o" "$r/.supervisor"
@@ -536,6 +542,11 @@ c_no_slug() {
   has "$out" "apply routing: applied (created" || { echo "routing in a non-git dir: $out"; return 1; }
   run "$e" "$r" remove
   has "$out" "remove grant: REFUSED (no_repo_slug)" && has "$out" "remove routing: removed" || { echo "remove: $out"; return 1; }
+  for sub in "revoke --grant $P_RO" "revoke --grant-write worker=$P_RO"; do
+    # shellcheck disable=SC2086
+    run "$e" "$r" $sub
+    has "$out" "revoke grant: REFUSED (no_repo_slug)" && [ ! -e "$EGRESS" ] || { echo "$sub: $out"; return 1; }
+  done
 }
 
 # c_write_refused — config-time eligibility: a write seat takes only `usable for write seats`.
@@ -817,6 +828,8 @@ mutant() {
 }
 mutant remove-deletes-everything '{ if (index($0, "proposed=\"$(jq '\''del(.routing)'\''")) sub(/del\(\.routing\)/, "del(.)"); print }' c_remove
 mutant no-containment '{ if (index($0, "cpl_check_write \"$1\" \"$CFG\" \"$REPO\" symlink")) sub(/cpl_check_write/, "true"); print }' c_outside
+mutant revoke-routing-no-guard '/^revoke_routing\(\)/ { f = 1 } f && index($0, "refuse_cfg") { sub(/refuse_cfg/, "true"); f = 0 } { print }' c_outside
+mutant revoke-grant-no-symlink-guard '/^revoke_grant\(\)/ { f = 1 } f && index($0, "refuse_symlink") { sub(/refuse_symlink/, "true"); f = 0 } { print }' c_symlink
 mutant no-verdict-gate '/^provider_usable\(\) \{/ { print; print "  return 0"; next } { print }' c_verdict_refused
 mutant no-idempotent-exit '/if \[ "\$proposed" = "\$current" \]; then/ { skip = 4 } skip > 0 { skip--; next } { print }' c_idempotent
 mutant write-gate-accepts-read-only '/^provider_write_usable\(\) \{/ { inw = 1 } inw && /"usable for write seats"\) repo_write_ok/ { sub(/"usable for write seats"\)/, "\"usable for read-only seats\"|\"usable for write seats\")"); inw = 0 } { print }' c_write_refused

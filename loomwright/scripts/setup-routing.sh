@@ -91,8 +91,8 @@
 # nothing, makes no backup, and exits 0. A malformed target (unparseable, or not exactly one JSON
 # object) ABORTS and is never "repaired". Only a usage error (missing subcommand, unknown
 # subcommand or flag, a flag on the wrong subcommand, a missing or empty value, a value holding a
-# newline) exits 2. A value of the wrong SHAPE (`--seat` without `=`, an `--on-unavailable` other
-# than the two words) is REFUSED (invalid_route / invalid_on_unavailable), exit 0: a host passes
+# newline) exits 2. A value of the wrong SHAPE (`--seat` or `--grant-write` without `=`, an
+# `--on-unavailable` other than the two words) is REFUSED (invalid_route / invalid_on_unavailable), exit 0: a host passes
 # one owner-chosen value per cockpit action, and a bad one is that value's refusal, not a usage error.
 #
 # USAGE
