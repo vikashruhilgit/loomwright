@@ -60,6 +60,28 @@
     },
     {
       "args": [
+        "lane-launch",
+        "<lane_dir>",
+        "--owner-command",
+        "<owner_command>",
+        "--resume-run",
+        "<run_id>"
+      ],
+      "effect": "outward",
+      "manual_only": true,
+      "name": "automate-lane-redrain",
+      "needs_input": [
+        "lane_dir",
+        "owner_command",
+        "run_id"
+      ],
+      "never_from_host": false,
+      "refuses": "refuses a dir that is not a lane, an empty owner command, or a lane already running (nothing launched); once launched the lane's own RECONCILE decides: a parked PR whose head moved on the forge with no drain there re-drains at that head (the newest review is read, findings fixed), anything else re-parks as it was; never merges",
+      "report": null,
+      "script": "scripts/automate-lanes.sh"
+    },
+    {
+      "args": [
         "set",
         "--key",
         "<key>",

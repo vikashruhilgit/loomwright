@@ -115,6 +115,8 @@ case "$1 $2" in
     case "$3" in *pull/77) echo "$PP_HEAD77" ;; *pull/78) echo "$PP_HEAD78" ;; *) exit 1 ;; esac ;;
   "api repos/o/r/compare/main..."*) h="${2##*...}"
     if [ "$h" = "$PP_HEAD77" ]; then printf '{"behind_by": %s}\n' "${PP_BEHIND77:-0}"; elif [ "$h" = "$PP_HEAD78" ]; then echo '{"behind_by": 0}'; else exit 1; fi ;;
+  "api repos/o/r/compare/"*) [ -n "${PP_HM_STATUS:-}" ] || exit 1   # the head-moved read: <lane HEAD>...<PR head>
+    printf '{"status": "%s", "behind_by": %s}\n' "$PP_HM_STATUS" "${PP_HM_BEHIND:-0}" ;;
   *) exit 1 ;;
 esac
 EOF
@@ -145,6 +147,26 @@ check "PP10h a missing parent run file ⇒ refused, exit 1" "$rc:${out%% — *}"
 out="$(bash "$SC/automate-helpers.sh" lane-base-check "$RFB" 2>&1)"
 check "PP10i reached through the automate-helpers.sh dispatch arm" "$out" \
   "lane-base-check: skipped — not per-PR mode (## Run Config has no wave_mode: off): the wave PR integrates the lanes"
+# PP10j-n the head-moved re-pass (run automate-2026-12-17-202218, lane L2, PR #1233): a lane PR whose head moved ON THE
+# FORGE past the lane's checkout (the owner's "Update branch") was never named — it is not behind its base, so the lane
+# sat parked with the new head's review unread. The compare <lane HEAD>...<PR head> reading `ahead` / behind_by 0 names
+# it, awaiting_merge or escalated on a head-tied check cause; `diverged`, or an escalated `other`, is not named.
+L1H="$(git -C "$LRA/L1" rev-parse --short=8 HEAD)"; L2H="$(git -C "$LRA/L2" rev-parse --short=8 HEAD)"
+out="$(PP_HM_STATUS=ahead bc "$RFA")"
+has "PP10j a lane whose PR head moved on the forge past its checkout ⇒ ONE head-moved re-pass line naming its resume" "$out" \
+  "lane-base-check: re-pass — L1 $PPPR head moved on the forge to $PP_HEAD77 past the lane's checkout ($L1H), no drain there — lane-launch $LRA/L1 --owner-command '<cmd>' --resume-run $PPA-L1"
+check "PP10k … counted, the base compare not needed" "$(printf '%s\n' "$out" | tail -1)" "lane-base-check: 2 to re-pass"
+out="$(PP_HM_STATUS=diverged PP_BEHIND77=0 bc "$RFA")"
+check "PP10l a diverged head (a rewrite, a local commit) ⇒ not named; the base check as before" "$(printf '%s\n' "$out" | grep -c 'head moved' | tr -d ' '):$(printf '%s\n' "$out" | tail -1)" "0:lane-base-check: 0 to re-pass"
+PPC2_SAVE="$(cat "$PPC2")"
+printf '# Automate Run: %s\n\n## Status: paused\n\n## Queue\n- [ ] reqs/b.md\n\n## Current\n- item: reqs/b.md | status: escalated | pr: https://github.com/o/r/pull/78 | branch: feature/b\n- pause_reason: escalated\n- escalation_cause: check_pending | check: ci | run_id: null | attempt: null | sha: %s\n\n## Progress\n- t0 picked reqs/b.md\n' "$PPA-L2" "$L2H" > "$PPC2"
+out="$(PP_HM_STATUS=ahead bc "$RFA")"
+has "PP10m an escalated check_pending lane whose head moved on the forge ⇒ named (PR #1233's shape)" "$out" \
+  "lane-base-check: re-pass — L2 https://github.com/o/r/pull/78 head moved on the forge to $PP_HEAD78 past the lane's checkout ($L2H), no drain there — lane-launch $LRA/L2 --owner-command '<cmd>' --resume-run $PPA-L2"
+sed -i.bak 's/^- escalation_cause: check_pending /- escalation_cause: other /' "$PPC2" && rm -f "$PPC2.bak"
+out="$(PP_HM_STATUS=ahead bc "$RFA")"
+check "PP10n an escalated other lane ⇒ never named (the owner's), no unknown line for it" "$(printf '%s\n' "$out" | grep -c ' L2 ' | tr -d ' ')" "0"
+printf '%s\n' "$PPC2_SAVE" > "$PPC2"
 # PP12 the record is idempotent and runs under the lane-table lock (two concurrent first creates cannot both record).
 # PP12a the state a racing second create sees: the first already recorded the line and its Progress line, but its
 # lane row is not in the table yet. The second create reads the line, writes nothing, and never reads the profile.

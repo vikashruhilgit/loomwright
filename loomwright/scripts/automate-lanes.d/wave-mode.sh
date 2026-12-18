@@ -80,8 +80,25 @@ _lanes_wave_mode_record() {
 # then ONE `lane-base-check: <n> to re-pass` line. A run not in per-PR mode prints ONE `lane-base-check:
 # skipped — …` line (its wave PR integrates the lanes). Never fetches, merges, pushes or launches.
 # Exit 0; 1 when the parent run file is refused.
+# _lanes_head_moved <lane_dir> <run_id> <state> <owner> <repo> <pr_head> — READ-ONLY: prints the lane checkout's short
+# HEAD and returns 0 when the PR head moved ON THE FORGE past that checkout (the owner's "Update branch") in the shape
+# the lane's RECONCILE re-drains (automate-next-step.sh ns_head_moved_due): the checkout's HEAD is not the PR head,
+# GitHub's compare <HEAD>...<pr_head> reads `status: ahead` with `behind_by: 0`, and an escalated park's cause is a
+# head-tied check cause (check_pending | check_red_unrelated | check_red). Anything unreadable ⇒ 1 (not named).
+_lanes_head_moved() {
+  local path="$1" run="$2" state="$3" o="$4" r="$5" head="$6" l cause cmp
+  l="$(git -C "$path" rev-parse -q --verify HEAD 2>/dev/null)"
+  [[ "$l" =~ ^[0-9a-f]{40}$ ]] && [ "$l" != "$head" ] || return 1
+  if [ "$state" = escalated ]; then
+    cause="$(awk '/^## Current/ { c = 1; next } /^## / { c = 0 } c && /^- escalation_cause: / { sub(/^- escalation_cause: /, ""); sub(/ \|.*/, ""); print; exit }' "$path/.supervisor/automate/$run.md" 2>/dev/null)"
+    case "$cause" in check_pending|check_red_unrelated|check_red) ;; *) return 1 ;; esac
+  fi
+  cmp="$(cd "$LP_PRIMARY" && "$LANES_GH" api "repos/$o/$r/compare/$l...$head" 2>/dev/null </dev/null)"
+  [ "$(jq -r '.status // empty' <<<"$cmp" 2>/dev/null)" = ahead ] && [ "$(jq -r '.behind_by // empty' <<<"$cmp" 2>/dev/null)" = 0 ] || return 1
+  printf '%s' "${l:0:8}"
+}
 lanes_base_check() {
-  local rf="${1:-}" doc base tab lane path run state pr head o r cmp ba n=0
+  local rf="${1:-}" doc base tab lane path run state pr head o r cmp ba hm n=0
   [ -n "$rf" ] && [ "$#" -le 1 ] || die "usage: lane-base-check <parent_runfile>"
   _lanes_parent_of "$rf" || { echo "lane-base-check: refused — $LP_WHY"; return 1; }
   rf="$LP_PRIMARY/.supervisor/automate/$LP_PARENT.md"
@@ -98,13 +115,22 @@ lanes_base_check() {
   fi
   while IFS="$tab" read -r lane path run state pr; do
     [ -n "$lane" ] || continue
-    [ "$state" = awaiting_merge ] || continue
+    case "$state" in awaiting_merge|escalated) ;; *) continue ;; esac
+    # an escalated lane is named only when its head moved (below); every unknown line stays the READY park's
     if [[ ! "$pr" =~ ^https?://[^/]+/([^/]+)/([^/]+)/pull/[0-9]+$ ]]; then
-      echo "lane-base-check: unknown — $lane ${pr:--}: no PR recorded"; continue
+      [ "$state" = awaiting_merge ] && echo "lane-base-check: unknown — $lane ${pr:--}: no PR recorded"; continue
     fi
     o="${BASH_REMATCH[1]}"; r="${BASH_REMATCH[2]}"
     head="$(cd "$LP_PRIMARY" && "$LANES_GH" pr view "$pr" --json headRefOid --jq .headRefOid 2>/dev/null </dev/null)"
-    [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "lane-base-check: unknown — $lane $pr: its head is unreadable"; continue; }
+    if [[ ! "$head" =~ ^[0-9a-f]{40}$ ]]; then
+      [ "$state" = awaiting_merge ] && echo "lane-base-check: unknown — $lane $pr: its head is unreadable"; continue
+    fi
+    if hm="$(_lanes_head_moved "$path" "$run" "$state" "$o" "$r" "$head")"; then
+      n=$((n + 1))
+      echo "lane-base-check: re-pass — $lane $pr head moved on the forge to $head past the lane's checkout ($hm), no drain there — lane-launch $path --owner-command '<cmd>' --resume-run $run"
+      continue
+    fi
+    [ "$state" = awaiting_merge ] || continue
     cmp="$(cd "$LP_PRIMARY" && "$LANES_GH" api "repos/$o/$r/compare/$base...$head" 2>/dev/null </dev/null)"
     ba="$(jq -r '.behind_by // empty' <<<"$cmp" 2>/dev/null)"
     case "$ba" in ''|*[!0-9]*) echo "lane-base-check: unknown — $lane $pr: the compare with $base is unreadable"; continue ;; esac

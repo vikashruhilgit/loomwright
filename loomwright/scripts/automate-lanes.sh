@@ -82,7 +82,9 @@
 #        or held for the owner (`human — <lane> AUT-MERGED: …`) when the merged head leaves lane commits out
 #   lane-base-check <parent_runfile>                     READ-ONLY, per-PR mode (`wave_mode: off`) only: one
 #        `re-pass — <lane> <pr> is <k> commit(s) behind <base> — lane-launch … --resume-run <run_id>` line per
-#        lane parked awaiting_merge on an older base (GitHub compare behind_by), `current —` / `unknown —`
+#        lane parked awaiting_merge on an older base (GitHub compare behind_by), or a `re-pass — <lane> <pr> head moved on
+#        the forge …` line per lane parked awaiting_merge / escalated (head-tied check cause) whose PR head moved on
+#        GitHub past its checkout (compare <HEAD>...<head> `ahead`, behind_by 0), `current —` / `unknown —`
 #        otherwise, then `<n> to re-pass`; never launches, fetches, merges or pushes
 #   lane-fill <parent_runfile> [--max N] [--write]       after every fill: `running K of N lanes`, then one plain-words
 #        reason per slot that runs no lane (held, the owner's card, same files as <lane>, waiting on <item>, no

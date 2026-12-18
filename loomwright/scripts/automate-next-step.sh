@@ -2691,6 +2691,9 @@ ns_reconcile_open() { # the PR reads OPEN (or unreadable — reconcile-item's sa
   if ns_settle_moved_due; then NEXT=settle; return 0; fi
   # per-PR mode: a READY park whose base moved since (another lane merged) takes the new base and re-drains
   if ns_base_repass_due; then NEXT=base-repass; return 0; fi
+  # a parked PR whose head moved on the forge past this checkout (the owner's "Update branch"), no drain there yet:
+  # fast-forward and re-enter the drain at the new head, so its newest review is read and any finding fixed
+  if ns_head_moved_due; then NEXT=settle; return 0; fi
   ns_open_pr_park   # §8: an open PR blocks PICK
 }
 # ------------------------------------------------------------------------------------------------
@@ -2909,6 +2912,61 @@ ns_settle_moved_due() {
   st_set settle_check "${chk:-null}"; st_set settle_head "$h"; st_set settle_from "$sha"; st_set settle_cause "$cause"
   st_set settle_moved "$h"   # ns_settle names the move only when this equals its settle_head
 }
+# ------------------------------------------------------------------------------------------------
+# RECONCILE's head-moved re-drain (run automate-2026-12-17-202218, lane L2, PR #1233). A parked PR whose head moved
+# ON THE FORGE past this checkout — the owner's "Update branch" merge of the base, made on GitHub because strict branch
+# protection wants the head current before a merge — has had no drain at its new head: the newest review there was
+# never read, and its findings had no way back into the lane (the merge watcher only watches for MERGED / CLOSED;
+# ns_settle_moved_due wants the move on the checkout; ns_base_repass_due wants the PR behind its base). Due ONLY when
+# all hold (anything unreadable ⇒ not due, the terminal open-PR park as before):
+#   - ## Current reads `status: awaiting_merge` with owned_drain_result READY, or `status: escalated` with a
+#     head-tied check cause (check_pending | check_red_unrelated | check_red); any other escalation is the owner's;
+#   - the checkout is ON the item's branch at A (40-hex), and the drain's own state file, when present, records no
+#     decision at the PR's head (a drain already ran there ⇒ not due);
+#   - ONE `gh pr view --json state,headRefOid,mergeable` reads the PR OPEN, its head B ≠ A, mergeable MERGEABLE;
+#   - GitHub's compare A...B reads `status: ahead` with `behind_by: 0` (B descends from A: nothing of this checkout's
+#     is lost by a fast-forward — a rewrite or a local commit reads `diverged`, not due).
+# It then routes to the `settle` step: under the claim, `git fetch origin <branch>` + `git merge --ff-only` to B (never
+# a merge commit, never a push: B is already the PR head), ## Current running, ONE `head moved:` line, then the settle
+# re-drain spawn at B — the drain's next round, which reads B's review and fixes what it raises; its DRAIN report goes
+# through drain-result and GATE as any re-drain. One drain per forge-side move: the drain at B leaves the checkout at
+# B, so the same move is never due twice. It never merges, never asks.
+# ------------------------------------------------------------------------------------------------
+ns_head_moved_due() {
+  local l cause chk br hl pv h f dh o r cmp
+  case "$BRANCH" in ''|null) return 1 ;; esac
+  case "$STATUS" in
+    awaiting_merge)
+      [ "$(ns_kv "$(ns_section '## Current' | grep -m1 '^- owned_drain_started: ' || true)" owned_drain_result)" = READY ] || return 1
+      cause=awaiting_merge; chk=null ;;
+    escalated)
+      l="$(ns_section '## Current' | grep -m1 '^- escalation_cause: ' || true)"; [ -n "$l" ] || return 1
+      cause="$(printf '%s' "$l" | sed 's/^- escalation_cause: //; s/ |.*//')"
+      case "$cause" in check_pending|check_red_unrelated|check_red) ;; *) return 1 ;; esac
+      chk="$(ns_kv "$l" check)"; case "$chk" in ''|null) chk=null ;; esac
+      cause="escalated $cause" ;;
+    *) return 1 ;;
+  esac
+  br="$(git -C "$ROOT" symbolic-ref -q --short HEAD 2>/dev/null)"; [ "$br" = "$BRANCH" ] || return 1
+  hl="$(git -C "$ROOT" rev-parse -q --verify HEAD 2>/dev/null)"; [[ "$hl" =~ ^[0-9a-f]{40}$ ]] || return 1
+  pv="$(ns_gh pr view "$PR" --json state,headRefOid,mergeable)"
+  [ "$(printf '%s' "$pv" | "$JQ" -r '.state // empty' 2>/dev/null)" = OPEN ] || return 1
+  h="$(printf '%s' "$pv" | "$JQ" -r '.headRefOid // empty' 2>/dev/null)"; [[ "$h" =~ ^[0-9a-f]{40}$ ]] || return 1
+  [ "$h" != "$hl" ] || return 1
+  [ "$(printf '%s' "$pv" | "$JQ" -r '.mergeable // empty' 2>/dev/null)" = MERGEABLE ] || return 1
+  f="$ROOT/.supervisor/review-heal/$(ns_pr_hash "$PR").next-step.json"
+  if [ -f "$f" ]; then
+    dh="$("$JQ" -r '.head_sha // empty' "$f" 2>/dev/null)"
+    [ -n "$dh" ] && case "$h" in "$dh"*) return 1 ;; esac
+  fi
+  [[ "$PR" =~ ^https?://[^/]+/([^/]+)/([^/]+)/pull/[0-9]+$ ]] || return 1
+  o="${BASH_REMATCH[1]}"; r="${BASH_REMATCH[2]}"
+  cmp="$(ns_gh api "repos/$o/$r/compare/$hl...$h")"
+  [ "$(printf '%s' "$cmp" | "$JQ" -r '.status // empty' 2>/dev/null)" = ahead ] || return 1
+  [ "$(printf '%s' "$cmp" | "$JQ" -r '.behind_by // empty' 2>/dev/null)" = 0 ] || return 1
+  st_set settle_check "$chk"; st_set settle_head "$h"; st_set settle_from "$hl"; st_set settle_cause "$cause"
+  st_set settle_hm "$h"   # ns_settle fast-forwards and names the move only when this equals its settle_head
+}
 # step: settle-ready — the claim, ## Current back to running, ONE Progress line, then the drain's recorded READY
 # (re-read and re-checked against the held head) is taken as the settle drain's report ⇒ drain-result ⇒ GATE
 ns_settle_ready() {
@@ -2938,15 +2996,25 @@ ns_settle() {
   [ -n "$chk" ] && [ -n "$h" ] || { ns_err "settle: no recorded check / head — nothing written"; NS_RC=2; return 1; }
   ns_cheap || return 1
   ns_claim_gate settle take; case "$?" in 0) ;; 3) return 0 ;; *) return 1 ;; esac
+  # the head-moved route (ns_head_moved_due): the checkout to the PR head first — fast-forward only, before any
+  # write, so a fetch or fast-forward that fails leaves the park as it was
+  if [ "$(st settle_hm)" = "$h" ] && [ "$(git -C "$ROOT" rev-parse -q --verify HEAD 2>/dev/null)" != "$h" ]; then
+    git -C "$ROOT" fetch -q origin "$BRANCH" </dev/null 2>/dev/null \
+      || { ns_err "settle: git fetch origin $BRANCH failed — nothing written; --resume retries"; NS_RC=2; return 1; }
+    git -C "$ROOT" merge -q --ff-only "$h" </dev/null >/dev/null 2>&1 \
+      || { ns_err "settle: the checkout cannot fast-forward to $h — nothing written; the owner decides"; NS_RC=2; return 1; }
+  fi
   ns_once once_st_esc ns_call_writer current-escalation "$RF" --cause null || return 1
   ns_once once_st_cur ns_call_writer current-set "$RF" --item "$ITEM" --status running --pause-reason null || return 1
   ns_status running || return 1
-  if [ "$(st settle_moved)" = "$h" ] && [ -n "$(st settle_from)" ]; then
+  if [ "$(st settle_hm)" = "$h" ] && [ -n "$(st settle_from)" ]; then
+    ns_once once_st_line ns_progress "$(ns_ts) head moved: $PR parked $(st settle_cause) at $(st settle_from); its head moved on the forge to $h (no drain has run there) — fast-forwarded the checkout; re-entering the drain at $h" || return 1
+  elif [ "$(st settle_moved)" = "$h" ] && [ -n "$(st settle_from)" ]; then
     ns_once once_st_line ns_progress "$(ns_ts) settle: $PR escalated $(st settle_cause) ($chk) at $(st settle_from); the head moved to $h (owner fix), MERGEABLE and every check completed and green — re-entering the drain at $h" || return 1
   else
     ns_once once_st_line ns_progress "$(ns_ts) settle: $PR escalated check_pending ($chk) — every check at $h is completed and green; re-entering the drain for its next round" || return 1
   fi
-  st_del settle_moved; st_del settle_from   # spent: a later settle never reads this one's move (a retry above keeps them)
+  st_del settle_moved; st_del settle_hm; st_del settle_from   # spent: a later settle never reads this one's move (a retry above keeps them)
   ns_refresh
   ns_drain_reset; st_set drain_kind settle; st_set drain_started_at "$(ns_ts)"; st_set drain_head_sha "$h"
   st_set item "$ITEM"; st_set pr "$PR"
