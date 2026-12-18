@@ -35,10 +35,10 @@ The plugin's own words are listed in `glossary.json` `.terms`. When a report or 
 - look the term up in `glossary.json` and write its `plain` phrase instead, or
 - keep the term and explain it in a few words, in parentheses, on the same line.
 
-After that first appearance the term may be used as is. A term marked `case_sensitive` matches only in that exact case. A question follows the same rule: its text and each option say in everyday words what happens; an internal term, if any, goes in parentheses.
+After that first appearance the term may be used as is. A term marked `case_sensitive` matches only in that exact case. A question follows the same rule: its text and each option say in everyday words what happens; an internal term, if any, goes in parentheses. The same rule binds the fixed text hook scripts print, checked in CI by `scripts/check-plain-language.sh`.
 
 ## What is never rewritten
 
-- **Machine-read text stays byte-identical.** Result blocks (`*_RESULT`), run files, `PARK: <code>` lines, log lines, telemetry, start-of-session messages, park notices, question headers and any other text a script or hook parses are printed exactly as their own contract defines them. Never translate, reword or reorder them; they go under `Details` or where their contract puts them.
+- **Machine-read text stays byte-identical.** Result blocks (`*_RESULT`), run files, `PARK: <code>` lines, log lines, telemetry, start-of-session messages, park notices, question headers and any other text a script or hook parses are printed exactly as their own contract defines them. Never translate, reword or reorder them; they go under `Details` or where their contract puts them. Start-of-session messages are the one owner-facing case: relay them verbatim, but their source wording is written plain, and `scripts/check-plain-language.sh` stops new unexplained terms in hook-script and start-of-session text.
 - **An exact-wording rule wins.** Where another prompt says to show text verbatim (for example the `/setup` memory disclosure: "Show it verbatim — do not paraphrase"), show it verbatim. This rule never paraphrases that text; a plain sentence may go before or after it.
 - **Output printed "as is" stays as is.** When a command says to print a script's output as is, print it unchanged under `Details` and write the summary above it.

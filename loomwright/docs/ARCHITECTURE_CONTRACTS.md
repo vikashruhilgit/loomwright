@@ -738,7 +738,7 @@ Mirror of `.skills` in `prompt-token-budgets.json` (gate-checked the same way as
 | `monitoring-observability` | 2092 | 1901 |
 | `mvp-scoping` | 1850 | 1681 |
 | `pattern-detector` | 853 | 775 |
-| `plain-language` | 835 | 759 |
+| `plain-language` | 927 | 843 |
 | `pr-postmortem` | 7836 | 7124 |
 | `preflight-sync` | 5790 | 5263 |
 | `product-discovery` | 2059 | 1871 |

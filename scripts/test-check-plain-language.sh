@@ -12,7 +12,8 @@
 # Cases (by category — assertion counts are intentionally not restated in docs):
 #   P.  OWNER TEXT — a term counted in a double-quoted literal, a single-quoted printf format (the
 #       follow-up nudge's shape), an echo argument and after an apostrophe splice; ignored in
-#       jq / awk program text, in a heredoc body, in a multi-line literal and as a shell variable
+#       jq / awk program text, in a heredoc body, in a multi-line literal and as a shell variable;
+#       a literal whose words are separated only by tab bytes counts
 #   E.  EXPLAINED USE — the plain phrase and a two-word parenthetical explain (also across a
 #       splice); a one-word parenthetical does not; a plural is matched; a case-sensitive term in
 #       lower case is ignored; two terms in one literal count twice, one term twice counts once
@@ -32,8 +33,10 @@
 #       require-base), the bootstrap skip (exit 0 under require-base), a malformed base baseline
 #   A4. FAIL-CLOSED ERRORS — missing / malformed glossary (not JSON, empty terms, an entry without
 #       plain), missing / malformed hooks.json, a hook script that does not exist, a missing
-#       relay-table surface file, missing / malformed baseline, a missing and an orphan entry,
-#       --write-baseline refusing to write on an error, an unknown flag
+#       relay-table surface file, missing / malformed baseline, an entry above the integer cap, a
+#       missing and an orphan entry, --write-baseline refusing to write on an error, a repeated
+#       and a malformed relay-table row (through a test-side copy of the gate), an unreadable
+#       surface file (skipped as root), the scan catch-all (a failing grep), an unknown flag
 #   A5. a glossary term added while a surface already uses it unexplained turns the gate red
 #   A6. a new hook script named in hooks.json is a surface at once
 #   A7. LIVE REPO — the live repo passes against the committed baseline
@@ -143,6 +146,7 @@ equals "P6 a heredoc body is ignored" 0 "$(cnt "$(printf 'cat <<EOF\nthe drain i
 equals "P6 a multi-line single-quoted program is ignored" 0 "$(cnt "$(printf "awk '\n  { print \"the drain is running\" }\n' \"\$f\"")")"
 equals "P7 a shell variable named like a term is not text" 0 "$(cnt 'echo "now $drain and ${drain:-x} here"')"
 equals "P7 a printf inside \$( ) in a double-quoted literal counts" 1 "$(cnt "msg=\"Found \$(printf 'the drain is done') items\"")"
+equals "P8 a literal whose words are separated only by a tab byte counts" 1 "$(cnt "$(printf 'echo "the\tdrain\tis\trunning"')")"
 
 # L — the lexer never stops scanning early: each construct is followed by counted owner lines
 equals "L1 a quoted here-string (<<<\"…\") is not a heredoc" 2 \
@@ -401,7 +405,7 @@ printf '{"files": {' > "$J/$BL_REL"; run_gate "$J"
 check    "A4 a malformed baseline exits 1" 1 "$RC"
 contains "A4 a malformed baseline is an ERROR" "$OUT" "check-plain-language: ERROR — baseline is malformed JSON"
 restore_j
-for v in 1.5 '"3"' -1 null; do
+for v in 1.5 '"3"' -1 null 1000000000; do
   restore_j; set_entry "$J" "$HOOK" "$v"
   run_gate "$J"; check "A4 entry value $v exits 1" 1 "$RC"
   contains "A4 entry value $v is an ERROR naming the entry" "$OUT" "ERROR — non-integer or negative baseline entry: $HOOK"
@@ -419,6 +423,47 @@ rm -f "$J/$HOOK"
 OUTW="$(bash "$GATE" --root "$J" --glossary "$GL" --baseline "$TMP/never.json" --write-baseline 2>&1)"; RCW=$?
 check    "A4 --write-baseline refuses to write on an error" 1 "$RCW"
 [ ! -f "$TMP/never.json" ]; check "A4 --write-baseline left no file behind" 0 $?
+restore_j
+
+# The relay table lives in the gate's own code, so a bad row is driven through a test-side copy of
+# the gate with one row added to SESSION_START_CALLS (the gate itself is never edited).
+mut_gate() { # mut_gate <row> -> runs a copy of the gate with <row> as the table's first row
+  local mg="$TMP/gate-mut/scripts/check-plain-language.sh"
+  mkdir -p "$(dirname "$mg")"
+  awk -v add="$1" -v sq="'" '!done && index($0, "SESSION_START_CALLS=" sq) == 1 { print "SESSION_START_CALLS=" sq add; sub("^SESSION_START_CALLS=" sq, ""); done = 1 } { print }' \
+    "$GATE" > "$mg"
+  OUT="$(env -u PLAIN_LANGUAGE_BASE -u PLAIN_LANGUAGE_REQUIRE_BASE bash "$mg" --root "$J" --glossary "$GL" 2>&1)"; RC=$?
+}
+mut_gate 'run-root.sh|out-of-scope:a second row for the same helper'
+check    "A4 a repeated relay-table row exits 1" 1 "$RC"
+contains "A4 a repeated relay-table row is an ERROR naming it" "$OUT" "check-plain-language: ERROR — relay table row repeated: run-root.sh"
+mut_gate 'fx-odd.sh|neither-class'
+check    "A4 a malformed relay-table row exits 1" 1 "$RC"
+contains "A4 a malformed relay-table row is an ERROR quoting it" "$OUT" \
+  "check-plain-language: ERROR — relay table row is not <name>|surface:<file> or <name>|out-of-scope:<reason>: fx-odd.sh|neither-class"
+mut_gate 'fx-ok.sh|out-of-scope:a well-formed extra row'
+check    "A4 control: a well-formed extra relay-table row exits 0" 0 "$RC"
+
+# an existing surface file that cannot be read (a root user reads it anyway, so the case is skipped)
+if [ "$(id -u)" = 0 ]; then
+  echo "note - A4 the unreadable-surface case is skipped: running as root, chmod 000 does not stop a read"
+else
+  chmod 000 "$J/$HOOK"; run_gate "$J"; chmod 644 "$J/$HOOK"
+  check    "A4 an unreadable surface file exits 1" 1 "$RC"
+  contains "A4 an unreadable surface file is an ERROR naming it" "$OUT" "check-plain-language: ERROR — could not read surface file: $HOOK"
+fi
+restore_j
+
+# the catch-all: the scan fails with no shape error recorded. A test-side `grep` on PATH fails only
+# the per-term count (`grep -n -E …`, exit 2) and hands every other call to the real grep.
+REAL_GREP="$(command -v grep)"
+mkdir -p "$TMP/failgrep"
+printf '#!/usr/bin/env bash\n[ "${1:-}" = "-n" ] && exit 2\nexec "%s" "$@"\n' "$REAL_GREP" > "$TMP/failgrep/grep"
+chmod +x "$TMP/failgrep/grep"
+run_gate "$J" PATH="$TMP/failgrep:$PATH"
+check    "A4 a failing per-term grep exits 1" 1 "$RC"
+contains "A4 a failing per-term grep is the catch-all scan ERROR" "$OUT" \
+  "check-plain-language: ERROR — could not scan the surface files (a file became unreadable, or a grep failed)"
 restore_j
 OUT="$(bash "$GATE" --root "$J" --bogus 2>&1)"; RC=$?
 check    "A4 an unknown flag exits 1" 1 "$RC"

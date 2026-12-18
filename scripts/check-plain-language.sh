@@ -448,9 +448,10 @@ function scan(fname,   mode, s, len, cont, i, ch, t, c, j, nx, tr, dash, q, h, x
   for (k = 1; k <= nl; k++) {
     if (redirected(LC[k])) continue
     t = LT[k]
+    # A tab separates words like a space does, so it is a space before the prose test.
+    gsub(/\t/, " ", t)
     if (index(t, " ") == 0) continue
     if (t ~ mre) continue
-    gsub(/\t/, " ", t)
     print fname "\t" LL[k] "\t" t
   }
 }
