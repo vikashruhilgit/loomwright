@@ -38,6 +38,9 @@
 #      body `<question header, else its first 80 chars> — answer in the
 #      coordinator session: /loomwright:automate --resume <parent_run_id>`.
 #      Outside a lane every byte is unchanged.
+#      An `automate_park` Notification whose body would pass the 200-char cap
+#      and ends with its payload's `why` (the park's plain sentence) shows that
+#      sentence first, so the cap trims the route rather than the reason.
 #   7. Append one audit line `<ts> notify group=<TN_GROUP> tool_use_id=<id|->`
 #      (plus ` lane=<L>` inside a lane) to notifications.log (every host), then
 #      fire the OS-native notification
@@ -373,6 +376,19 @@ esac
 # only at these small caps (a possibly-garbled trailing char before the ellipsis).
 MAX_BODY=200
 MAX_TITLE=60
+
+# Park reason first (automate_park only): /automate's park message ends with ` — <why>`, the owner's plain
+# sentence, and carries that sentence again as the payload's `why`. When the whole would pass MAX_BODY the cut
+# below would drop exactly that sentence, so the body is rebuilt as `<why> — <the message's own words>` and the
+# cut then trims the route instead. Any other type, no `why`, a message that does not end with it, or a body
+# within the cap: every byte unchanged.
+if [ "$HOOK_EVENT" = "Notification" ] && [ "${NOTIF_TYPE:-}" = "automate_park" ] && [ "${#BODY}" -gt "$MAX_BODY" ]; then
+  PARK_WHY="$(printf '%s' "$INPUT" | jq -r '.why // empty | strings' 2>/dev/null || true)"
+  case "$BODY" in
+    ?*" — $PARK_WHY")
+      [ -n "$PARK_WHY" ] && BODY="$PARK_WHY — ${BODY% — "$PARK_WHY"}" ;;
+  esac
+fi
 
 if [ "${#BODY}" -gt "$MAX_BODY" ]; then
   BODY="$(printf '%s' "$BODY" | head -c "$((MAX_BODY - 3))")..."

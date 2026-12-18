@@ -1059,7 +1059,10 @@ ns_watch_launch() {
   fi
   return 0
 }
-ns_notify() { # <kind> <message>
+# ns_notify <kind> <message> [why] — <why>, the park's plain sentence when <message> ends with it, rides the
+# desktop payload as its own `why` field so notify-desktop.sh can show it before the message's words when the
+# whole would pass its length cap (the cap would otherwise cut the sentence off); the message itself is unchanged
+ns_notify() { # <kind> <message> [why]
   if [ -n "${NEXT_STEP_NOTIFY_CMD:-}" ]; then
     # shellcheck disable=SC2086
     $NEXT_STEP_NOTIFY_CMD "$1" "$RF" "$2" </dev/null >/dev/null 2>&1
@@ -1068,7 +1071,8 @@ ns_notify() { # <kind> <message>
     bash "$H" lane-readiness "$ROOT" </dev/null >/dev/null 2>&1
   else
     local p
-    p="$("$JQ" -cn --arg m "$2" '{hook_event_name: "Notification", notification_type: "automate_park", message: $m}')"
+    p="$("$JQ" -cn --arg m "$2" --arg w "${3:-}" '{hook_event_name: "Notification", notification_type: "automate_park", message: $m}
+      + (if $w != "" then {why: $w} else {} end)')"
     printf '%s' "$p" | bash "$HERE/notify-desktop.sh" >/dev/null 2>&1
   fi
   return 0
@@ -1081,10 +1085,9 @@ ns_park_why() {
   bash "$HERE/park-plain.sh" "$1" </dev/null 2>/dev/null | head -n 1
   return 0
 }
-# ns_why_tail <gate line> — ` — <sentence>` for a gate line that is a gate-eval park; nothing otherwise
-ns_why_tail() {
-  local w
-  case "$1" in "PARK: "*) w="$(ns_park_why "$1")"; [ -z "$w" ] || printf ' — %s' "$w" ;; esac
+# ns_gate_why <gate line> — the plain sentence for a gate line that is a gate-eval park; nothing otherwise
+ns_gate_why() {
+  case "$1" in "PARK: "*) ns_park_why "$1" ;; esac
   return 0
 }
 
@@ -5651,6 +5654,9 @@ ns_park() {
   hx="$(st checks_ignored)"; [ -n "$hx" ] && line="$line; $hx"
   hx="$(st checks_advisory)"; [ -n "$hx" ] && line="$line; $hx"
   ns_progress "$line" || return 1
+  # gw — the gate-eval park's plain sentence (empty for no gate line, MERGE, or a silent lookup): appended to the
+  # awaiting_merge notification's words, and handed to ns_notify on its own so the desktop banner can show it first
+  local gw; gw="$(ns_gate_why "$gl")"
   case "$kind" in
     escalated)
       if [ "$(st escalation_cause)" = push_failed ]; then
@@ -5660,7 +5666,7 @@ ns_park() {
       fi
       ns_watch ;;
     ready_for_release) ns_notify ready_for_release "PR $PR READY — do not merge yet, wave open" ;;
-    *) ns_watch; ns_notify awaiting_merge "PR $PR $(if [ "$gl" = MERGE ]; then echo "merged by the merge gate — /automate closes the lane out"; else echo "ready to merge — /automate parked awaiting_merge"; fi) for $ITEM$(ns_why_tail "$gl")" ;;
+    *) ns_watch; ns_notify awaiting_merge "PR $PR $(if [ "$gl" = MERGE ]; then echo "merged by the merge gate — /automate closes the lane out"; else echo "ready to merge — /automate parked awaiting_merge"; fi) for $ITEM${gw:+ — $gw}" "$gw" ;;
   esac
   ns_claim_finish "$gl"   # after the park writes, before the run-lock release: --parked only after a gate-eval PARK
   if [ "$kind" = escalated ]; then ns_budget_record false; else ns_budget_record true; fi   # the pass's record, once

@@ -11,8 +11,10 @@ Environment: macOS, jq 1.7.1, no network (the scratch run stubs `gh`).
 Verdict: PASS for 2026-11-13-220042-park-notices-say-why-in-plain-words Validation 3
 
 The raw `PARK:` line is unchanged and still printed in full, under the new plain sentence. The park instruction
-gains a `why` holding that same sentence; its `message` and every other key are what they were. The desktop
-notification keeps its existing words and adds the sentence at the end.
+gains a `why` holding that same sentence; its `message` and every other key are what they were. The
+`awaiting_merge` notification text keeps its existing words and adds the sentence at the end; the payload sent to
+`notify-desktop.sh` also carries the sentence as `why`, and when the whole text would pass that script's
+200-character cap the desktop banner shows the sentence first, so the cap trims the route instead of the reason.
 
 ## (i) A real merge-gate park, rendered by park-plain.sh
 
@@ -90,6 +92,31 @@ notify awaiting_merge <runfile> PR https://github.com/vikashruhilgit/loomwright/
 
 The driver printed nothing on stderr.
 
+## (iii) The desktop banner, rendered by the real notify-desktop.sh
+
+The payload `ns_notify` sends for the notification in (ii) (`notification_type: automate_park`, the recorded
+message, and the sentence as `why`), piped into the shipped `notify-desktop.sh` from a scratch directory with
+`osascript` replaced by a stub on `PATH` that records its arguments (`LOOMWRIGHT_NOTIFY_CLICK=off`, debounce off).
+Captured 2026-12-17 after the review fix, on the same tree this file is committed with.
+
+```text
+$ printf '%s' "$PAYLOAD" | bash loomwright/scripts/notify-desktop.sh; echo "exit=$?"
+exit=0
+$ cat <scratch>/banner.log
+-e display notification "The automatic merge was handed a ready-made answer to a safety check it must always work out itself, so it refused to merge; this points to a fault in the run's own records, not in your change, so ..." with title "Claude Code" sound name "Glass"
+```
+
+The same payload without its `why` field (what the banner showed before the review fix; it is also what any
+message without a matching `why` still shows) cuts the sentence after three words:
+
+```text
+-e display notification "PR https://github.com/vikashruhilgit/loomwright/pull/555 ready to merge — /automate parked awaiting_merge for .supervisor/requirements/automate-followups/39a-sweep-and-janitor.md — The automati..." with title "Claude Code" sound name "Glass"
+```
+
+The next-step suite's B20e leg drives the driver itself to this park with the recorder unset and asserts the
+banner opens with the sentence; `test-notify-desktop.sh` P1-P5 pin the rule (only `automate_park`, only over the
+cap, only when the message ends with its `why`).
+
 ## Honest limits
 
 - (ii) stubs `gate-eval` and `gh`; it does not merge or read a real pull request. (i) is the real `gate-eval`, and
@@ -98,3 +125,5 @@ The driver printed nothing on stderr.
 - The `/automate` driver's summary (showing `why` first, the `message` under Details) is model behaviour that
   `commands/automate.md` instructs; no live `/automate` session was run for this capture.
 - The lane pane (`/lanes`) still shows only the park code; it is a sibling plugin and outside this change.
+- A sentence longer than the banner cap fills the whole banner, so the pull request link and item path are
+  then not on the banner; they stay in the run's progress record and the `/automate` summary.
