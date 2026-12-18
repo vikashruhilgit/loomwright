@@ -279,10 +279,17 @@ function brace_end(s, k,   n, depth, x, q) {
   return n
 }
 # redirect(s, i, amp) — i is at `>`; marks the current command (cm[d]) when standard output goes
-# to a file or is discarded; returns the index of the last character of the operator.
-function redirect(s, i, amp,   out, prev, j, tgt, k, rest) {
+# to a file or is discarded; returns the index of the last character of the operator. The whole
+# digit run before `>` is the fd number (`21>` is fd 21, not 1), and only when it is a word of its
+# own, as bash reads it: digits glued to a preceding word (`foo2>f`) leave a plain stdout redirect.
+function redirect(s, i, amp,   out, fd, j, tgt, k, rest) {
   out = 1
-  if (!amp) { prev = substr(s, i - 1, 1); if (prev ~ /[0-9]/ && prev != "1") out = 0 }
+  if (!amp) {
+    k = i - 1
+    while (k >= 1 && substr(s, k, 1) ~ /[0-9]/) k--
+    fd = substr(s, k + 1, i - 1 - k)
+    if (fd != "" && fd + 0 != 1 && (k < 1 || substr(s, k, 1) ~ /[ \t;|&(]/)) out = 0
+  }
   j = i
   if (substr(s, j + 1, 1) == ">" || substr(s, j + 1, 1) == "|") j++
   if (substr(s, j + 1, 1) == "&") {

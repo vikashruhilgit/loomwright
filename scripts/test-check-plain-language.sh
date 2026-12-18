@@ -24,8 +24,8 @@
 #   M.  MACHINE-READ — a comment line, PARK:, a *_RESULT token, a literal beginning with { or [,
 #       both run-file key forms, a command redirected to a file (with any `$( )` nested in it,
 #       and across a continuation line) and a space-free value are ignored; a message sent to
-#       stderr, or after a DIFFERENT command's redirect on the same line, still counts; Python
-#       strings, comments and docstrings
+#       stderr or to another fd (`2>`, `21>`, `101>`), or after a DIFFERENT command's redirect
+#       on the same line, still counts; Python strings, comments and docstrings
 #   A1. a new unexplained use exits 1 and names the file, path:line, term and plain phrase (a
 #       double-quoted literal, a printf format, after a splice); A1b the base-copy filter
 #   A2. below baseline prints `lower the baseline`; --write-baseline lowers the entry
@@ -218,6 +218,12 @@ equals "M6 a line appended to a file is ignored"                0 "$(cnt 'echo "
 equals "M6 a line sent to /dev/null is ignored"                 0 "$(cnt 'echo "the drain is running" >/dev/null')"
 equals "M6 control: a line sent to stderr still counts"         1 "$(cnt 'echo "the drain is running" >&2')"
 equals "M6 control: a 2> redirect does not move the output"     1 "$(cnt 'echo "the drain is running" 2>/dev/null')"
+equals "M6 control: a 21> redirect (fd 21, not 1) does not move the output" 1 "$(cnt 'echo "the drain is running" 21>/dev/null')"
+equals "M6 control: a 101> redirect (fd 101) does not move the output" 1 "$(cnt 'echo "the drain is running" 101>/dev/null')"
+equals "M6 a 1> redirect is ignored"                            0 "$(cnt 'echo "the drain is running" 1>/dev/null')"
+equals "M6 digits glued to a word before > leave a stdout redirect" 0 "$(cnt 'echo "the drain is running" x2>/dev/null')"
+equals "M6 control: a leading 21> redirect does not move the output" 1 "$(cnt '21>/dev/null echo "the drain is running"')"
+equals "M6 control: a 21> after ; does not move the output" 1 "$(cnt 'true;21>/dev/null echo "the drain is running"')"
 equals "M6 a redirect on an earlier command (|| { … }) does not hide the message" 1 \
   "$(cnt 'command -v jq >/dev/null 2>&1 || { echo "jq is needed before the drain can run"; exit 0; }')"
 equals "M6 a redirect on the if condition does not hide the then message" 1 \
