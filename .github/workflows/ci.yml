@@ -88,7 +88,7 @@ jobs:
       # PLAIN_LANGUAGE_REQUIRE_BASE=1 makes an unresolvable base an ERROR; a base with no baseline
       # file yet is the bootstrap skip, which passes by design (scripts/check-plain-language.sh
       # header). Root scripts/test-*.sh are not globbed by run-self-tests.sh, hence explicit.
-      # No `|| true`: fail-CLOSED correctness gate.
+      # No error suppression: fail-CLOSED correctness gate.
       - name: Check plain language in fixed owner messages (unexplained-jargon ratchet)
         env:
           PLAIN_LANGUAGE_BASE: refs/plain-language/base

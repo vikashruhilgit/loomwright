@@ -158,6 +158,16 @@ equals "L3 a heredoc inside \$( ) is skipped, the line after it counts" 1 \
 equals "L3 a heredoc on a continued line starts after the continuation" 1 \
   "$(cnt "$(printf 'cat <<EOF | sed s/a/b/ \\\n  | cat\nthe drain body\nEOF\necho "the drain is waiting"')")"
 equals "L4 a # inside a word is not a comment" 1 "$(cnt 'x=a#b; echo "the drain is waiting"')"
+equals "L6 a single-quoted { inside \${ } does not open a brace" 2 \
+  "$(cnt "$(printf 'echo "a ${left:-'"'"'{'"'"'} the drain here"\necho "the drain is waiting"')")"
+equals "L6 a double-quoted } inside \${ } does not close it" 2 \
+  "$(cnt "$(printf 'echo "a ${x:-"}"} the drain here"\necho "the drain is waiting"')")"
+equals "L6 an escaped } inside \${ } does not close it" 2 \
+  "$(cnt "$(printf 'x="${7:-{\\}}"\necho "a drain here"\necho "the drain is waiting"')")"
+equals "L6 a bare { inside \${ } does not open a level (bash closes at the first })" 2 \
+  "$(cnt "$(printf 'echo "a ${x:-{a}b} the drain here"\necho "the drain is waiting"')")"
+equals "L6 a nested \${ } opens a level" 2 \
+  "$(cnt "$(printf 'echo "a ${x:-${y:-q}} the drain here"\necho "the drain is waiting"')")"
 # L5 — a construct the scanner cannot close is an ERROR (fail closed), never a silent skip
 scan_err() { # scan_err <hook body> -> the gate's output; RC set
   printf '#!/usr/bin/env bash\n%s\n' "$1" > "$P/$HOOK"
@@ -467,7 +477,9 @@ EOF
 # ---------------------------------------------------------------------------------------------
 # A9 — ci.yml wiring (ci-local.sh derives its gates from these lines)
 CI="$repo_root/.github/workflows/ci.yml"
-step="$(awk '/- name: Check plain language/ { on = 1; print; next } on && /^      - name:/ { exit } on { print }' "$CI")"
+# The step ends at the next step or at the next step-level comment, so a comment written above the
+# following step is never read as part of this one.
+step="$(awk '/- name: Check plain language/ { on = 1; print; next } on && /^      (- name:|#)/ { exit } on { print }' "$CI")"
 contains "A9 ci.yml has the plain-language step" "$step" "- name: Check plain language"
 contains "A9 the step fetches main into a dedicated ref" "$step" "git fetch --no-tags --depth=1 origin +refs/heads/main:refs/plain-language/base"
 contains "A9 the step points the base at that ref" "$step" "PLAIN_LANGUAGE_BASE: refs/plain-language/base"

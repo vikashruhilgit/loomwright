@@ -245,9 +245,23 @@ function seg_close(   c) {
   rlast[c] = pos
   d--
 }
-function brace_end(s, k,   n, depth, x) {
-  n = length(s); depth = 0
-  for (; k <= n; k++) { x = substr(s, k, 1); if (x == "{") depth++; else if (x == "}") { depth--; if (depth == 0) return k } }
+# brace_end(s, k) — k is at the `{` of a `${`; returns the index of its closing `}`. Matches bash:
+# only a nested `${` opens a level (`${x:-{a}b}` closes at the first `}`), and quoted segments
+# (`${x:-'{'}`, `${x:-"}"}`) and backslash escapes (`${x:-{\}}`) are skipped.
+function brace_end(s, k,   n, depth, x, q) {
+  n = length(s); depth = 1
+  for (k++; k <= n; k++) {
+    x = substr(s, k, 1)
+    if (x == BS) { k++; continue }
+    if (x == SQ) { q = index(substr(s, k + 1), SQ); if (q == 0) return n; k += q; continue }
+    if (x == DQ) {
+      for (k++; k <= n; k++) { x = substr(s, k, 1); if (x == BS) k++; else if (x == DQ) break }
+      if (k > n) return n
+      continue
+    }
+    if (x == "$" && substr(s, k + 1, 1) == "{") { depth++; k++ }
+    else if (x == "}") { depth--; if (depth == 0) return k }
+  }
   return n
 }
 # redirect(s, i, amp) — i is at `>`; marks the line when standard output goes to a file or is
