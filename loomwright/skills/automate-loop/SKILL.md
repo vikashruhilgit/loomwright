@@ -342,7 +342,7 @@ See [lanes.md](lanes.md).
 - Exactly **one** source resolved per run; the FULL resolved Queue is materialized in `## Queue` and confirmed before processing unless `queue-confirm` skips gate `AUT-QUEUE` (§2).
 - `--limit N` caps **PROCESSED** items (default 5), never Queue size; the run file always stores the full list.
 - Exactly ONE `.supervisor/automate/<run_id>.md` per run — NO `manifest.json` / `runs.jsonl` / `progress.jsonl` / dashboard created.
-- Run-file writes are atomic (temp + rename); `## Progress` is append-only; rewrites confined to `## Queue` + `## Current`.
+- Run-file writes are atomic (temp + rename); `## Progress` is append-only (its one rewrite: the user's `$HOME/` prefix becomes `~/`, helpers.md `progress-tidy-home`); rewrites confined to `## Queue` + `## Current`.
 - RESUME globs run files (`# Automate Run:` title, `is_run_file` — §6 result sidecars excluded) not stamped done and reconciles each in-flight item vs `gh`/`git`/`## Status: done` BEFORE trusting a checkbox (§4).
 - Single drain: `.auto_review:false` set before `/autonomous`, restored finally-style; ONE inline `/review-pr --until-mergeable` per pass (at most one owner-requested fix-now re-drain per item, strictly sequential (never concurrent)); `## Current` records `owned_drain_started`/`owned_drain_result`/`suppressed_default_dispatch:true` (§7).
 - Dismissed findings: at every park with an open PR, `dismissed-drafts` runs and each drafted finding gets an owner decision where §6 "Dismissed-findings decision step" says; `--non-interactive-fallback` asks nothing and records `pending_decisions`.

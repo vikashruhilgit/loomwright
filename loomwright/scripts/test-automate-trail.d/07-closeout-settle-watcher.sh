@@ -86,7 +86,10 @@ EOF
       case "$cmd1" in $c_cmd) cmd_ok=1 ;; esac
       pl="$(cw_progress_left)"; named=1
       for s in $(printf '%s\n' "$c_rows" | tr ',' ' '); do case "$pl" in *"$s — "*) ;; *) named=0 ;; esac; done
-      case "$pl" in *"; marker written — $CW_MK") ;; *) named=0 ;; esac
+      # the Progress line names the marker from the checkout root, never by its absolute path (meta-sync's
+      # home_path scrub refuses an absolute home path in a run file — the 2026-12-18 L1 case)
+      case "$pl" in *"; marker written — .supervisor/automate/$CL_RUN_ID.closeout-leftover") ;; *) named=0 ;; esac
+      case "$pl" in *"$CL_ROOT"*) named=0 ;; esac
       if [ "$done_ok" = 1 ] && [ "$steps" = "$c_rows" ] && [ "$cls_ok" = 1 ] && [ "$cmd_ok" = 1 ] && [ "$named" = 1 ] \
          && [ "$(cw_sum "$c_rows")" = "$before" ] && ! grep -q 'closeout: cleaned' "$CL_RF" \
          && grep -q "closeout ran for $CL_ITEM (run $CL_RUN_ID); close-out leftover: " "$SPYLOG.webhook" 2>/dev/null; then

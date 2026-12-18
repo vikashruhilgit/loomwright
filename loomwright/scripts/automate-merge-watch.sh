@@ -312,6 +312,28 @@ BACKOFF_CAP=900
 now() { date +%s; }
 iso() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
+# rel_paths <text> — <text> with every path under the checkout root written from it (`.supervisor/automate/…`):
+# each `<root>/` (literal or physical spelling) that starts a path — at the start or after a character that
+# cannot be part of one — is dropped. A ## Progress line names checkout paths that way (closeout-settle's
+# rows and marker line carry absolute ones); progress-append then writes any $HOME prefix left `~/`.
+rel_paths() {
+  local r2; r2="$(cd "${root:-/nonexistent}" 2>/dev/null && pwd -P)"
+  [ -n "${root:-}" ] || { printf '%s' "$1"; return 0; }
+  MW_T="$1" MW_R1="$root/" MW_R2="${r2:+$r2/}" awk 'BEGIN {
+    s = ENVIRON["MW_T"]
+    for (k = 1; k <= 2; k++) {
+      r = ENVIRON[k == 1 ? "MW_R1" : "MW_R2"]; if (length(r) < 3) continue
+      o = ""
+      while ((i = index(s, r)) > 0) {
+        pre = (i > 1) ? substr(s, i - 1, 1) : ""
+        if (pre == "" || pre !~ /[A-Za-z0-9._\/~-]/) o = o substr(s, 1, i - 1)
+        else o = o substr(s, 1, i - 1 + length(r))
+        s = substr(s, i + length(r))
+      }
+      s = o s
+    }
+    printf "%s", s }' </dev/null
+}
 progress() { bash "$HERE/automate-helpers.sh" progress-append "$rf_abs" "$(iso) merge-watch: $1" >/dev/null 2>&1; return 0; }
 # notify_as <gate_type> <msg> — desktop + webhook, both fail-safe.
 notify_as() {
@@ -689,7 +711,8 @@ while :; do
       mline="$(printf '%s\n' "$settled" | sed -n 's/^closeout-settle: //p' | grep '^marker ' | tail -n 1)"
       lnote=""
       if [ -n "$left" ]; then
-        progress "closeout leftover for $pr_url: $left${mline:+; $mline}"
+        # settle's rows and marker line name checkout paths absolutely; the Progress line names them from the root
+        progress "$(rel_paths "closeout leftover for $pr_url: $left${mline:+; $mline}")"
         lnote="; close-out leftover: $left${mline:+ ($mline)}"
       fi
       [ -z "$cleaned" ] || lnote="; cleaned $cleaned$lnote"
