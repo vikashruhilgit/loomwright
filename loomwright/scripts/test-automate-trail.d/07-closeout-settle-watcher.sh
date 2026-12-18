@@ -86,10 +86,10 @@ EOF
       case "$cmd1" in $c_cmd) cmd_ok=1 ;; esac
       pl="$(cw_progress_left)"; named=1
       for s in $(printf '%s\n' "$c_rows" | tr ',' ' '); do case "$pl" in *"$s — "*) ;; *) named=0 ;; esac; done
-      # the Progress line names the marker from the checkout root, never by its absolute path (meta-sync's
-      # home_path scrub refuses an absolute home path in a run file — the 2026-12-18 L1 case)
+      # the marker is named by its repo-relative path: the run file is pushed to the metadata branch, whose scrub
+      # refuses an absolute home path (home_path) — runs automate-2026-12-17-202218 L1, L2, L4 stuck on it
       case "$pl" in *"; marker written — .supervisor/automate/$CL_RUN_ID.closeout-leftover") ;; *) named=0 ;; esac
-      case "$pl" in *"$CL_ROOT"*) named=0 ;; esac
+      case "$pl" in *"$CL_ROOT"*|*"$(cd "$CL_ROOT" && pwd -P)"*) named=0 ;; esac
       if [ "$done_ok" = 1 ] && [ "$steps" = "$c_rows" ] && [ "$cls_ok" = 1 ] && [ "$cmd_ok" = 1 ] && [ "$named" = 1 ] \
          && [ "$(cw_sum "$c_rows")" = "$before" ] && ! grep -q 'closeout: cleaned' "$CL_RF" \
          && grep -q "closeout ran for $CL_ITEM (run $CL_RUN_ID); close-out leftover: " "$SPYLOG.webhook" 2>/dev/null; then
@@ -125,6 +125,27 @@ cw_state stale-branch && {
         || no "CW3 a marker was written while ## Current was not done" ;;
     *) no "CW3 Progress line: '$pl' :: $(printf '%s' "$wout" | tr '\n\t' '|~')" ;;
   esac
+}
+
+# --- CW5 no machine path in the pushed run file -------------------------------------------------------------
+# The watcher's leftover ## Progress line lands in the run file, which meta-sync pushes and scrubs: an absolute
+# path under the owner's home (`/Users/<u>/…`) is refused (home_path), so the lane's metadata push fails and
+# lane-remove refuses the lane (run automate-2026-12-17-202218: L1, L2 and L4 all carried
+# `marker written — /Users/<u>/<lanes root>/…/<run>-L1.closeout-leftover`). Every path in that
+# line is written relative to the repo root, and one outside it (a sibling worktree) under HOME as `~/…`.
+cw_state dirty-worktree && {
+  cw_home="$(cd "$CW_T" && pwd -P)"
+  wout="$(HOME="$cw_home" cw_watch "$WATCH")"
+  pl="$(cw_progress_left)"
+  case "$pl" in
+    *"$cw_home"*|*"$CW_T"*|*"$(cd "$CL_ROOT" && pwd -P)"*) no "CW5 the leftover Progress line still carries a machine path: '$pl'" ;;
+    *"marker written — .supervisor/automate/$CL_RUN_ID.closeout-leftover"*"~/"*|*"~/"*"marker written — .supervisor/automate/$CL_RUN_ID.closeout-leftover"*)
+      ok "CW5 the leftover Progress line names the marker repo-relative and the sibling worktree as ~/…, no absolute path" ;;
+    *) no "CW5 Progress line: '$pl' :: $(printf '%s' "$wout" | tr '\n\t' '|~')" ;;
+  esac
+  # the marker itself is local (not *.md, never pushed): it keeps settle's absolute salvage command
+  case "$(cw_rows "$CW_MK" | head -n1 | cut -f8)" in /*|*" /"*) ok "CW5b … the local marker keeps the absolute salvage command" ;;
+    *) no "CW5b marker row: $(cw_rows "$CW_MK" | head -n1 | tr '\t' '~')" ;; esac
 }
 
 # --- CW4 mutation control (Pin mutations: delete --record-marker in automate-merge-watch.sh) ----------------

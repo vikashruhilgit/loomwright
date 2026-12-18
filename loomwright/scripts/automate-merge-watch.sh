@@ -47,7 +47,9 @@
 #                handler, same holder pin): safe leftovers are cleaned under auto;
 #                every leftover left over is named in ONE ## Progress line
 #                (`closeout leftover for <pr>: <step> — <detail> [<class>] to salvage:
-#                <command>; …` + settle's marker line) and in the notify — never
+#                <command>; …` + settle's marker line; every ## Progress line is written
+#                through `progress-append --unpath`, so it names paths repo-relative or `~/…`, never an
+#                absolute path the metadata scrub refuses) and in the notify — never
 #                dropped — and settle writes the `<run_id>.closeout-leftover` marker
 #                once ## Current reads done (otherwise the next RECONCILE closes the
 #                item out again); then ONE success notify (notify-desktop.sh +
@@ -312,29 +314,13 @@ BACKOFF_CAP=900
 now() { date +%s; }
 iso() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
-# rel_paths <text> — <text> with every path under the checkout root written from it (`.supervisor/automate/…`):
-# each `<root>/` (literal or physical spelling) that starts a path — at the start or after a character that
-# cannot be part of one — is dropped. A ## Progress line names checkout paths that way (closeout-settle's
-# rows and marker line carry absolute ones); progress-append then writes any $HOME prefix left `~/`.
-rel_paths() {
-  local r2; r2="$(cd "${root:-/nonexistent}" 2>/dev/null && pwd -P)"
-  [ -n "${root:-}" ] || { printf '%s' "$1"; return 0; }
-  MW_T="$1" MW_R1="$root/" MW_R2="${r2:+$r2/}" awk 'BEGIN {
-    s = ENVIRON["MW_T"]
-    for (k = 1; k <= 2; k++) {
-      r = ENVIRON[k == 1 ? "MW_R1" : "MW_R2"]; if (length(r) < 3) continue
-      o = ""
-      while ((i = index(s, r)) > 0) {
-        pre = (i > 1) ? substr(s, i - 1, 1) : ""
-        if (pre == "" || pre !~ /[A-Za-z0-9._\/~-]/) o = o substr(s, 1, i - 1)
-        else o = o substr(s, 1, i - 1 + length(r))
-        s = substr(s, i + length(r))
-      }
-      s = o s
-    }
-    printf "%s", s }' </dev/null
-}
-progress() { bash "$HERE/automate-helpers.sh" progress-append "$rf_abs" "$(iso) merge-watch: $1" >/dev/null 2>&1; return 0; }
+# Every ## Progress line goes through `progress-append --unpath`: the run file is pushed to the metadata branch,
+# whose scrub refuses a path under the owner's home (meta-sync.d/scrub.sh `home_path`), and one such line made the
+# lane's metadata push fail and lane-remove refuse the lane (run automate-2026-12-17-202218: L1, L2 and L4 recorded
+# `marker written — /Users/<u>/…/<run>-L1.closeout-leftover`). Paths under the repo root are written
+# root-relative, then ones under HOME as `~/…`. The local marker (not *.md, never pushed) and the notify keep
+# settle's absolute paths.
+progress() { bash "$HERE/automate-helpers.sh" progress-append "$rf_abs" "$(iso) merge-watch: $1" --unpath >/dev/null 2>&1; return 0; }
 # notify_as <gate_type> <msg> — desktop + webhook, both fail-safe.
 notify_as() {
   local gt="$1" msg="$2" payload
@@ -711,8 +697,7 @@ while :; do
       mline="$(printf '%s\n' "$settled" | sed -n 's/^closeout-settle: //p' | grep '^marker ' | tail -n 1)"
       lnote=""
       if [ -n "$left" ]; then
-        # settle's rows and marker line name checkout paths absolutely; the Progress line names them from the root
-        progress "$(rel_paths "closeout leftover for $pr_url: $left${mline:+; $mline}")"
+        progress "closeout leftover for $pr_url: $left${mline:+; $mline}"
         lnote="; close-out leftover: $left${mline:+ ($mline)}"
       fi
       [ -z "$cleaned" ] || lnote="; cleaned $cleaned$lnote"

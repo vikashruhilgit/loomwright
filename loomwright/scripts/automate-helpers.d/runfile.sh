@@ -1,7 +1,7 @@
 # --help usage (the `#:  ` lines): this family's segment of automate-helpers.sh --help, assembled
 # by the dispatcher's _ah_usage in _AH_HELP_SEGMENTS order; fixture: fixtures/automate-helpers-help/runfile.golden.
 #:  runfile-write    <runfile_path> < CONTENT          # §3 atomic temp+rename write, validated before rename: refuses (exit 1, file unchanged) empty / no title / no "## Status:" / no "## Queue" / dropped Progress prefix
-#:  progress-append  <runfile_path> <line>             # §3 append-only ## Progress (never rewrites prior lines); refuses a file with no "# Automate Run:" title; exit 3 + `current_not_set: <line>` on stderr (line still appended) when a `picked `/`ran /autonomous`/`owned drain started` line meets a null ## Current item, or `picked <X>` meets a different non-done item
+#:  progress-append  <runfile_path> <line> [--unpath]  # §3 append-only ## Progress (never rewrites prior lines); --unpath writes the new line with no absolute path of this machine (root-relative, else ~/… under HOME); refuses a file with no "# Automate Run:" title; exit 3 + `current_not_set: <line>` on stderr (line still appended) when a `picked `/`ran /autonomous`/`owned drain started` line meets a null ## Current item, or `picked <X>` meets a different non-done item
 #:  progress-tidy-home <runfile_path>                 # §3 the ## Progress home-path rule on lines already written: the running user's `$HOME/` (literal or physical) becomes `~/` in ## Progress only (every run-file write does the same); nothing to change ⇒ file not written, `progress-tidy-home: unchanged`; else `progress-tidy-home: tidied <n> line(s)`; refuses a file with no title
 #:  queue-checkoff   <runfile_path> <item> [reason] [mark]  # §3/§5 flip - [ ] -> - [x] (optional "# <skipped|abandoned>: reason"; mark default skipped); refuses a file with no title
 #:  current-set      <runfile_path> [--item <path|null> --status <s|null>] [--pr <url|null>] [--branch <b|null>] [--pause-reason <r>]  # §3 the ONLY writer of ## Current's item/pause_reason lines: item form (both --item/--status; null only both-null) or run-level form (--pause-reason only); enum-validated; a changed --item resets an omitted pr/branch to null; refusal = exit 1, file byte-unchanged; identical values ⇒ `current-set: unchanged`
@@ -198,7 +198,34 @@ progress_tidy_home() {
   echo "progress-tidy-home: tidied $n line(s)"
 }
 
-# progress-append <runfile_path> <line>
+# _runfile_unpath_awk — the awk program behind _runfile_unpath: in every input line, each
+# occurrence of UP_R1/UP_R2 (`<root>/`, literal and physical) is dropped and then each of UP_H1/UP_H2 (`<HOME>/`)
+# becomes `~/`; a plain substring replace (index, never a regex), only with the trailing `/`, so a sibling such as
+# `<root>-lanes/` is never cut.
+_RUNFILE_UNPATH_AWK='
+  function rep(s, a, b,   i, o) { if (a == "" || a == "/") return s; o = ""
+    while ((i = index(s, a)) > 0) { o = o substr(s, 1, i - 1) b; s = substr(s, i + length(a)) } return o s }
+  function un(s) { s = rep(s, ENVIRON["UP_R1"], ""); s = rep(s, ENVIRON["UP_R2"], "")
+    s = rep(s, ENVIRON["UP_H1"], "~/"); return rep(s, ENVIRON["UP_H2"], "~/") }
+  { print un($0) }'
+# _runfile_unpath <runfile> — stdin to stdout with no absolute path of this machine (above): the run
+# file is pushed to the metadata branch, whose scrub refuses a path under the owner's home
+# (meta-sync.d/scrub.sh `home_path`), and one refused line fails the lane's whole push. <root> is the run file's
+# checkout (`<root>/.supervisor/automate/`; none ⇒ only HOME is rewritten).
+_runfile_unpath() {
+  local d r p r1="" r2="" h1="" h2=""
+  d="$(cd "$(dirname "$1")" 2>/dev/null && pwd)" || d=""
+  case "$d" in */.supervisor/automate) r="${d%/.supervisor/automate}" ;; *) r="" ;; esac
+  # each spelling only when it is a real directory below / — a root or HOME that is (or resolves to) / would make
+  # the prefix `/` or `//` and cut every path (or every `//`, as in https://) out of the line
+  case "$r" in ''|/) ;; *) r1="$r/"; p="$(cd "$r" 2>/dev/null && pwd -P)"; case "$p" in ''|/) ;; *) r2="$p/" ;; esac ;; esac
+  case "${HOME:-}" in ''|/) ;; *) h1="$HOME/"; p="$(cd "$HOME" 2>/dev/null && pwd -P)"; case "$p" in ''|/) ;; *) h2="$p/" ;; esac ;; esac
+  UP_R1="$r1" UP_R2="$r2" UP_H1="$h1" UP_H2="$h2" awk "$_RUNFILE_UNPATH_AWK"
+}
+
+# progress-append <runfile_path> <line> [--unpath]
+# With --unpath the new line is first written with no absolute path of this machine (_runfile_unpath) — the
+# merge watcher's lines name markers, worktrees and salvage commands by absolute path.
 # Appends ONE line under "## Progress" WITHOUT rewriting any existing line. We
 # rebuild the file via atomic write but the prior Progress lines are copied
 # verbatim and the new line is inserted at the END of the Progress block — the
@@ -206,6 +233,7 @@ progress_tidy_home() {
 progress_append() {
   local out="$1" line="$2"
   [ -f "$out" ] || die "run file not found: $out"
+  if [ "${3:-}" = --unpath ]; then line="$(printf '%s\n' "$line" | _runfile_unpath "$out")"; fi
   # A file without the run-file title is not a run file (an emptied one, a
   # sidecar, a wrong path) — appending would fabricate a titleless `## Progress`
   # stub that `remaining` reads as 0 and `resume-glob` never lists (SKILL §3).

@@ -697,3 +697,30 @@ for cv in cr tab soh; do
 done
 rm -rf "$CWD"
 
+
+# B8c. progress-append --unpath — no machine path in a pushed run file. The merge watcher wrote
+# `marker written — /Users/<u>/<lanes root>/<run>/L1/.supervisor/automate/<run>-L1.closeout-leftover`
+# into a lane's ## Progress; meta-sync's scrub refused the run file (home_path), so the lane's metadata push failed
+# and lane-remove refused the lane (run automate-2026-12-17-202218: L1, L2 and L4). A path under the run file's
+# checkout root becomes root-relative (literal and physical spelling), then one under HOME `~/…`; `<root>-lanes/`
+# (a sibling, not under the root) is never cut; without --unpath the line is written verbatim.
+B8C="$(mktemp -d)"; mkdir -p "$B8C/real/.supervisor/automate" "$B8C/h"; ln -s "$B8C/real" "$B8C/repo"
+B8CR="$B8C/repo"; B8CP="$(cd "$B8CR" && pwd -P)"; B8CH="$(cd "$B8C/h" && pwd -P)"; RF5="$B8CR/.supervisor/automate/run-5.md"
+printf '# Automate Run: run-5\n## Status: running\n## Queue\n- [ ] %s/reqs/a.md\n## Progress\n- 2026-12-18T00:00:00Z picked a.md\n' "$B8CR" > "$RF5"
+HOME="$B8CH" bash "$H" progress-append "$RF5" "2026-12-18T00:00:01Z merge-watch: x — kept worktree $B8CH/w/wt-pr; marker written — $B8CP/.supervisor/automate/run-5.closeout-leftover; git -C $B8CR status; see $B8CR-lanes/L1" --unpath >/dev/null 2>&1
+if grep -qxF -- "- 2026-12-18T00:00:01Z merge-watch: x — kept worktree ~/w/wt-pr; marker written — .supervisor/automate/run-5.closeout-leftover; git -C $B8CR status; see $B8CR-lanes/L1" "$RF5"; then
+  ok "progress-append --unpath: root paths repo-relative, HOME paths ~/…, a bare root and a <root>-lanes sibling untouched"
+else no "progress-append --unpath wrong:\n$(sed -n '/^## Progress/,$p' "$RF5")"; fi
+bash "$H" progress-append "$RF5" "2026-12-18T00:00:02Z plain $B8CP/keep.md" >/dev/null 2>&1
+grep -qxF -- "- 2026-12-18T00:00:02Z plain $B8CP/keep.md" "$RF5" && ok "progress-append without --unpath writes the line verbatim" \
+  || no "progress-append without --unpath rewrote the line"
+# a HOME that is (or resolves to) / never cuts the line: no `/` or `//` prefix is ever replaced (https:// kept)
+mkdir -p "$B8C/rootlink"; ln -s / "$B8C/rootlink/to-root"
+for b8h in / "$B8C/rootlink/to-root"; do
+  HOME="$b8h" bash "$H" progress-append "$RF5" "2026-12-18T00:00:03Z merge-watch: see https://github.com/o/r/pull/1 and /etc/x" --unpath >/dev/null 2>&1
+  if [ "$(tail -n 1 "$RF5")" = "- 2026-12-18T00:00:03Z merge-watch: see https://github.com/o/r/pull/1 and /etc/x" ]; then
+    ok "progress-append --unpath with HOME=$b8h: the line is untouched (no / or // prefix replaced)"
+  else no "progress-append --unpath with HOME=$b8h cut the line: $(tail -n 1 "$RF5")"; fi
+  sed -i.bak '$d' "$RF5" && rm -f "$RF5.bak"
+done
+rm -rf "$B8C"
