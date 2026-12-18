@@ -269,6 +269,29 @@ LOOMWRIGHT_FOLLOWUP_NOW="$BL_FUN" bl_run "$H" backlog --json --offline --state f
 bl_is "BL13 --state follow_up lists only the follow-up draft, totals whole-tree" \
   "$(jq -r '"\([.items[].item] | join(",")) \(.totals | add) \(.state_filter)"' <<<"$BL_OUT")" "$BL_FU 27 follow_up"
 bl_is "BL13 the board never printed an absolute path for a follow-up row" "$(grep -c "$BL" <<<"$BL_OUT")" "0"
+# ---- BL13u undecided_drafts counts only the drafts that still wait on a keep-or-drop decision: T13 holds
+# one follow-up draft (decided: kept for later), one undecided draft, a nested --dismissed- file, two
+# hand-written proposals and a done-stamped draft. Only the undecided one counts; --state never narrows it.
+bl_is "BL13u undecided_drafts is 1 (the undecided draft only), whole-tree under --state follow_up" \
+  "$(jq -r '.undecided_drafts' <<<"$BL_OUT")" "1"
+bl_s13u2() { LOOMWRIGHT_FOLLOWUP_NOW="$BL_FUN" bl_run "$1" backlog --json --offline --root "$T13"; jq -r '"\(.undecided_drafts) \(.totals.follow_up) \(.totals.proposed)"' <<<"$BL_OUT"; }
+bl_is "BL13u the board: 1 undecided draft beside 1 follow-up draft and 4 proposed items" "$(bl_s13u2 "$H")" "1 1 4"
+bl_mut_check "pin: undecided_drafts counts every proposed item (the dismissed-draft filter dropped)" \
+  '       undecided_drafts: ([$all[] | select(.state == "proposed" and (.item | test("^proposed/[^/]*--dismissed-[^/]*$")))] | length),' \
+  '       undecided_drafts: ([$all[] | select(.state == "proposed")] | length),' bl_s13u2 "1 1 4"
+bl_mut_check "pin: undecided_drafts counts a nested --dismissed- file" \
+  '       undecided_drafts: ([$all[] | select(.state == "proposed" and (.item | test("^proposed/[^/]*--dismissed-[^/]*$")))] | length),' \
+  '       undecided_drafts: ([$all[] | select(.state == "proposed" and (.item | test("^proposed/.*--dismissed-")))] | length),' bl_s13u2 "1 1 4"
+bl_mut_check "pin: undecided_drafts counts follow-up drafts too" \
+  '       undecided_drafts: ([$all[] | select(.state == "proposed" and (.item | test("^proposed/[^/]*--dismissed-[^/]*$")))] | length),' \
+  '       undecided_drafts: ([$all[] | select((.state == "proposed" or .state == "follow_up") and (.item | test("^proposed/[^/]*--dismissed-[^/]*$")))] | length),' bl_s13u2 "1 1 4"
+# The cockpit's two draft signals: a follow-up draft is kept for later (info, never "waiting for a
+# decision"); only undecided_drafts is attention-worthy.
+BL_CK="$(cd "$HERE/.." && pwd)/docs/cockpit.json"
+bl_is "BL13u backlog-follow-up is info and does not say the drafts wait for a decision" \
+  "$(jq -r '.signals[] | select(.id == "backlog-follow-up") | "\(.severity) \(.field) \(.explain | test("waiting for a decision"))"' "$BL_CK")" "info /totals/follow_up false"
+bl_is "BL13u backlog-undecided-drafts reads /undecided_drafts > 0, attention, resolved by /backlog --state proposed" \
+  "$(jq -r '.signals[] | select(.id == "backlog-undecided-drafts") | "\(.severity) \(.field) \(.op) \(.value) \(.resolve.command) \(.resolve.args | join(" "))"' "$BL_CK")" "attention /undecided_drafts gt 0 backlog --state proposed"
 # ---- BL14 a merged-PR read of exactly _BL_PR_LIMIT entries may be truncated ⇒ github: unverified
 mkdir -p "$BL/fix14" && cp -R "$BL_FIX/." "$BL/fix14/"
 jq -n '[range(0; 1000) | {number: (. + 5000), url: ("https://github.com/acme/widgets/pull/" + ((. + 5000) | tostring)), title: "old", headRefName: ("old-" + tostring)}]' > "$BL/fix14/gh/merged.json"

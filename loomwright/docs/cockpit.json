@@ -301,9 +301,9 @@
       "explain": "Some items have no readable state."
     },
     {
-      "id": "backlog-follow-up",
+      "id": "backlog-undecided-drafts",
       "report": "backlog",
-      "field": "/totals/follow_up",
+      "field": "/undecided_drafts",
       "op": "gt",
       "value": 0,
       "severity": "attention",
@@ -311,10 +311,26 @@
         "command": "backlog",
         "args": [
           "--state",
+          "proposed"
+        ]
+      },
+      "explain": "Some review findings still need your call: /backlog --state proposed lists them (the --dismissed- drafts). Keep each for later or drop it with dismissed-decide."
+    },
+    {
+      "id": "backlog-follow-up",
+      "report": "backlog",
+      "field": "/totals/follow_up",
+      "op": "gt",
+      "value": 0,
+      "severity": "info",
+      "resolve": {
+        "command": "backlog",
+        "args": [
+          "--state",
           "follow_up"
         ]
       },
-      "explain": "Follow-up drafts are waiting for a decision."
+      "explain": "Review findings are kept for later as follow-up drafts. Nothing waits on you: /backlog --state follow_up lists them; bundle the ones you want into one work item with followup-bundle, or drop the rest."
     },
     {
       "id": "setup-base-branch",

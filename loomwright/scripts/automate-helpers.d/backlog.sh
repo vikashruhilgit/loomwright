@@ -38,6 +38,11 @@
 #     status line is `## Status: proposed`. Then a `proposed` first status line, or a file under
 #     `proposed/` ⇒ `proposed` (an undecided draft, a hand-written proposal). An unfinished run whose
 #     ## Current names such an item is listed `stale_run`.
+#     `undecided_drafts` (the board document, beside `totals`) counts the `proposed` items that are
+#     dismissed drafts directly under `proposed/` (`proposed/*--dismissed-*`). A `follow-up` draft
+#     reads `follow_up` and a `drop` deletes the draft, so such a draft has no keep-or-drop decision
+#     yet: it is the only kind of draft that waits on the owner. A hand-written proposal, a nested
+#     file and a stamped draft are not counted. Whole-tree, like `totals`, under any --state.
 #  2. Merge evidence with no done stamp ⇒ `merged_unstamped`: a run file's plain `- [x] <path>` row
 #     (no `  # ` suffix), a `fleet closeout: <lane> <path> done` line, or a merged PR from the
 #     cached list that names a DISTINCTIVE key of the item as a whole token. Keys are read from the
@@ -558,6 +563,7 @@ _bl_doc() {
     | ($states | split(" ")) as $S
     | {schema_version: 1, github: $gh, right_size: ($rsz | n), item_count: ($all | length),
        totals: (reduce $S[] as $s ({}; .[$s] = ([$all[] | select(.state == $s)] | length))),
+       undecided_drafts: ([$all[] | select(.state == "proposed" and (.item | test("^proposed/[^/]*--dismissed-[^/]*$")))] | length),
        state_filter: ($filter | n),
        items: (if $filter == "" then $all else [$all[] | select(.state == $filter)] end),
        stale_runs: ($stale | split("\n") | map(select(length > 0) | split("\t") | {run_file: .[0], item: .[1], reason: .[2]}) | unique)}'
