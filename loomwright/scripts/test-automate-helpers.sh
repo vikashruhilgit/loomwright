@@ -300,7 +300,12 @@ make_stub_bin() {
 #                                                     WITHOUT the flag goes through regardless
 #   api graphql -f query=...                       -> cat graphql.json (or exit 1 if graphql-fail marker)
 #   api --method GET repos/.../rules/branches/<b>?… -> cat rulesets.json (default `[]`), logged to rulesets.log;
-#                                                      a rulesets-fail marker exits 1 with an HTTP 500
+#                                                      a rulesets-fail marker exits 1 with an HTTP 500; a
+#                                                      rulesets-error file holds verbatim error text (its
+#                                                      `gh: ` lines to stderr, the rest to stdout), exit 1
+#   api --method GET repos/<o>/<r>/rulesets/<id>     -> cat ruleset-detail-<id>.json (default: enforcement
+#                                                      active, bypass_actors []), logged to ruleset-detail.log;
+#                                                      a ruleset-detail-<id>-fail marker exits 1 (HTTP 404)
 #   api repos/<o>/<r>/compare/<base>...<head>       -> cat compare.json (default behind_by 0), logged to compare.log;
 #                                                      compare-fail exits 1, compare-sleep holds it N seconds,
 #                                                      compare-moves reads behind_by 1 once merge.log has a merge
@@ -351,7 +356,19 @@ fi
 if [ "${1:-}" = "api" ] && [ "${2:-}" = "--method" ] && case "${4:-}" in */rules/branches/*) true ;; *) false ;; esac; then
   echo "${4:-}" >> "$GH_STUB_DIR/rulesets.log"
   if [ -f "$GH_STUB_DIR/rulesets-fail" ]; then echo "gh: Internal Server Error (HTTP 500)" >&2; exit 1; fi
+  if [ -f "$GH_STUB_DIR/rulesets-error" ]; then
+    grep -v '^gh: ' "$GH_STUB_DIR/rulesets-error" | tr -d '\n'; grep '^gh: ' "$GH_STUB_DIR/rulesets-error" >&2; exit 1
+  fi
   if [ -f "$GH_STUB_DIR/rulesets.json" ]; then cat "$GH_STUB_DIR/rulesets.json"; else echo '[]'; fi
+  exit 0
+fi
+if [ "${1:-}" = "api" ] && [ "${2:-}" = "--method" ] && case "${4:-}" in repos/*/rulesets/*) true ;; *) false ;; esac; then
+  # condition 4's per-ruleset detail read (gate-ruleset-bypass.sh): one GET per distinct ruleset_id
+  rs_id="${4##*/}"
+  echo "${4:-}" >> "$GH_STUB_DIR/ruleset-detail.log"
+  if [ -f "$GH_STUB_DIR/ruleset-detail-$rs_id-fail" ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
+  if [ -f "$GH_STUB_DIR/ruleset-detail-$rs_id.json" ]; then cat "$GH_STUB_DIR/ruleset-detail-$rs_id.json"
+  else printf '{"id":%s,"enforcement":"active","bypass_actors":[]}\n' "$rs_id"; fi
   exit 0
 fi
 if [ "${1:-}" = "api" ] && case "${2:-}" in repos/*/compare/*) true ;; *) false ;; esac; then
@@ -399,8 +416,8 @@ bash "$HERE/fixtures/automate-loop-split/assemble.sh" "$HERE/../docs/result-sche
 # an empty operand on every bash; 20-standalone-guard's SG3 pins it.
 cd() { if [ "$#" -ge 1 ] && [ -z "$1" ]; then echo "cd: empty directory operand (a fixture path is unset)" >&2; return 1; fi; builtin cd "$@"; }
 TAH_D="$HERE/test-automate-helpers.d"
-TAH_PARTS="01-config 02-runfile 03-intake 04-resume 05-gate-eval-harness 05-gate-eval 06-gate-eval-tail 06b-overlap-gate 06c-base-current-lock 22-required-reviews 07-rules-gate 08-learning-emit 09-brief-repair 10-reconcile-status 11-ceiling 12-meta 13-plan-waves 14-escalation 15-lane-seams 16-queue-gates 17-right-size 22-tier 18-backlog-fixture 18-backlog 18b-backlog-stamp 19-followup 20-standalone-guard 21-closeout-settle 23-intake-lookup"
-TAH_PREREQ="05-gate-eval:05-gate-eval-harness 06-gate-eval-tail:05-gate-eval-harness 06b-overlap-gate:05-gate-eval-harness 06c-base-current-lock:05-gate-eval-harness 22-required-reviews:05-gate-eval-harness 07-rules-gate:05-gate-eval-harness 18-backlog:18-backlog-fixture 18b-backlog-stamp:18-backlog-fixture"
+TAH_PARTS="01-config 02-runfile 03-intake 04-resume 05-gate-eval-harness 05-gate-eval 05d-gate-eval-bypass 06-gate-eval-tail 06b-overlap-gate 06c-base-current-lock 22-required-reviews 07-rules-gate 08-learning-emit 09-brief-repair 10-reconcile-status 11-ceiling 12-meta 13-plan-waves 14-escalation 15-lane-seams 16-queue-gates 17-right-size 22-tier 18-backlog-fixture 18-backlog 18b-backlog-stamp 19-followup 20-standalone-guard 21-closeout-settle 23-intake-lookup"
+TAH_PREREQ="05-gate-eval:05-gate-eval-harness 05d-gate-eval-bypass:05-gate-eval-harness 06-gate-eval-tail:05-gate-eval-harness 06b-overlap-gate:05-gate-eval-harness 06c-base-current-lock:05-gate-eval-harness 22-required-reviews:05-gate-eval-harness 07-rules-gate:05-gate-eval-harness 18-backlog:18-backlog-fixture 18b-backlog-stamp:18-backlog-fixture"
 tah_prereq() { local e; for e in $TAH_PREREQ; do [ "${e%%:*}" = "$1" ] && echo "${e#*:}"; done; }
 # A part that does not parse would make `.` fail, skip every leg in it and leave the suite green, which
 # the one-file base could not do. So a part must also pass `-n` before anything is sourced, under the
@@ -438,7 +455,7 @@ tah_have="$(grep -E '^tah_run |\. "\$TAH_D/' "${BASH_SOURCE[0]}")"
 # leg: every part in exactly one group, a sibling
 # per group >= 2. One process ran every part in 437 s on a quiet CI runner and timed out at 900 s on a
 # loaded wave build (2026-12-11).
-TAH_GROUPS="1=01-config,02-runfile,03-intake,04-resume,05-gate-eval-harness,05-gate-eval,06-gate-eval-tail,06b-overlap-gate,06c-base-current-lock,22-required-reviews,07-rules-gate 2=08-learning-emit,09-brief-repair,10-reconcile-status,11-ceiling,12-meta,13-plan-waves,14-escalation,15-lane-seams,16-queue-gates 3=17-right-size,22-tier,18-backlog-fixture,18-backlog 4=18b-backlog-stamp,19-followup,20-standalone-guard,21-closeout-settle,23-intake-lookup"
+TAH_GROUPS="1=01-config,02-runfile,03-intake,04-resume,05-gate-eval-harness,05-gate-eval,05d-gate-eval-bypass,06-gate-eval-tail,06b-overlap-gate,06c-base-current-lock,22-required-reviews,07-rules-gate 2=08-learning-emit,09-brief-repair,10-reconcile-status,11-ceiling,12-meta,13-plan-waves,14-escalation,15-lane-seams,16-queue-gates 3=17-right-size,22-tier,18-backlog-fixture,18-backlog 4=18b-backlog-stamp,19-followup,20-standalone-guard,21-closeout-settle,23-intake-lookup"
 . "$HERE/part-groups-lib.sh"   # pg_select; pg_tick: each part's wall time in the log
 case "${1:-}" in
   ''|--group|--all) pg_select "$HERE/test-automate-helpers.sh" "$TAH_PARTS" "$TAH_GROUPS" "$@" || exit 1
@@ -491,6 +508,7 @@ fi
 # >>> runner-only
 fi
 # <<< runner-only
+tah_run 05d-gate-eval-bypass && . "$TAH_D/05d-gate-eval-bypass.sh"
 tah_run 06-gate-eval-tail && . "$TAH_D/06-gate-eval-tail.sh"
 tah_run 06b-overlap-gate && . "$TAH_D/06b-overlap-gate.sh"
 tah_run 06c-base-current-lock && . "$TAH_D/06c-base-current-lock.sh"
@@ -533,7 +551,11 @@ if [ -n "$TAH_ONLY" ]; then rm -rf "$SPLIT_D"; fi
 # Re-pinned for auto-merge-with-parallel (rolling-pool item 2): condition 9 — the base-current compare — and the one
 # `gh pr merge --squash` moved into _ge_locked_merge, run under the per-base merge lock; gate_eval now ends by calling
 # it — a gate change.
-GE_BODY_CKSUM="3899448333 41279"
+# Re-pinned for gate-condition-4-rulesets: condition 4 reads each ruleset's detail through the sibling
+# gate-ruleset-bypass.sh (counts only `enforcement: active` rules), parks rulesets_unreadable /
+# ruleset_bypass_unreadable / protection_bypassable and flags human bypass actors on stderr; `bypass_actors` and
+# `ruleset_enforceable` join the refused ctx keys — a gate change.
+GE_BODY_CKSUM="1813085900 42500"
 ge_got="$(awk '/^gate_eval\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$HERE/automate-helpers.sh" | cksum | tr -s ' \t' ' ')"
 if [ "$ge_got" = "$GE_BODY_CKSUM" ]; then ok "gate_eval() body unchanged (cksum $GE_BODY_CKSUM)"
 else no "gate_eval() body changed: cksum '$ge_got', pinned '$GE_BODY_CKSUM'"; fi

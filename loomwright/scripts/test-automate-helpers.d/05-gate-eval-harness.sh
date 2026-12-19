@@ -51,7 +51,7 @@ fi
 GWD="$WD/gharness"; mkdir -p "$GWD"
 cp "$H" "$GWD/automate-helpers.sh"
 cp "$HERE/resolve-base-branch.sh" "$GWD/resolve-base-branch.sh"   # cond 2's base: the REAL one resolver
-cp "$HERE/required-checks-rulesets.sh" "$HERE/protection-paid-plan.sh" "$GWD/"   # cond 4: the REAL ruleset reader
+cp "$HERE/required-checks-rulesets.sh" "$HERE/gate-ruleset-bypass.sh" "$HERE/protection-paid-plan.sh" "$GWD/"   # cond 4: the REAL ruleset reader + detail/bypass judge
 cp "$HERE/checks-rollup.sh" "$GWD/"   # cond 5: the REAL whole-rollup judgement + ignore_checks reader
 cat > "$GWD/classify-risk.sh" <<'RISK'
 #!/usr/bin/env bash
@@ -139,6 +139,7 @@ reset_live() {
   printf '{"required_pull_request_reviews":{"required_approving_review_count":1},"required_status_checks":{"contexts":["ci"]}}\n' > "$GH_STUB_DIR/protection.json"
   rm -f "$GH_STUB_DIR/protection-404" "$GH_STUB_DIR/protection-fail" "$GH_STUB_DIR/protection-error"
   rm -f "$GH_STUB_DIR/rulesets.json" "$GH_STUB_DIR/rulesets-fail" "$GH_STUB_DIR/rulesets.log"
+  rm -f "$GH_STUB_DIR/rulesets-error" "$GH_STUB_DIR/ruleset-detail.log" "$GH_STUB_DIR"/ruleset-detail-*
   printf '{"high_risk": false, "reasons": [], "changed_files": 0, "changed_lines": 0, "source": "classify-risk.sh"}\n' > "$GH_STUB_DIR/risk.json"
   rm -f "$GH_STUB_DIR/merge-fail" "$GH_STUB_DIR/merge-time-head" "$GH_STUB_DIR/risk-called.log"
   printf '%s\n' "$RULES_NONE" > "$GH_STUB_DIR/rules.json"
@@ -200,6 +201,14 @@ gate() {  # gate <ctx-json-string> -> sets RUN_OUT/RUN_RC, isolates a fresh merg
   RUN_OUT="$( e_git_env env PATH="$BIN:$PATH" GH_STUB_DIR="$GH_STUB_DIR" HOME="$WD/nohome" GIT_CEILING_DIRECTORIES="$WD" bash "$GWD/automate-helpers.sh" gate-eval "$PR" "$WD/ctx.json" --root "${E_GATE_ROOT:-$E_ROOT}" 2>/dev/null )"; RUN_RC=$?
 }
 merges() { [ -f "$GH_STUB_DIR/merge.log" ] && grep -c MERGE_CALLED "$GH_STUB_DIR/merge.log" || echo 0; }
+# gate_in <gate dir> <ctx-json-string> — gate() against the gate copy in <gate dir> (a mutant or a control),
+# keeping its stderr: RUN_FLAGS = its `FLAG: ` lines (condition 4's bypass flags), in order.
+gate_in() {
+  rm -f "$GH_STUB_DIR/merge.log" "$WD/gate-stderr.txt"
+  printf '%s' "$2" > "$WD/ctx.json"
+  RUN_OUT="$( e_git_env env PATH="$BIN:$PATH" GH_STUB_DIR="$GH_STUB_DIR" HOME="$WD/nohome" GIT_CEILING_DIRECTORIES="$WD" bash "$1/automate-helpers.sh" gate-eval "$PR" "$WD/ctx.json" --root "${E_GATE_ROOT:-$E_ROOT}" 2>"$WD/gate-stderr.txt" )"; RUN_RC=$?
+  RUN_FLAGS="$(grep '^FLAG: ' "$WD/gate-stderr.txt" 2>/dev/null)" || RUN_FLAGS=""
+}
 
 reset_live
 
