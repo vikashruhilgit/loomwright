@@ -28,12 +28,12 @@
 #   run:  not_a_run_file | run_not_live (## Status is not running, or the run is under a hold) | not_parallel (a
 #         sequential or --parallel 1 run) | wave_run (no `- wave_mode: off` line: wave runs are refused, owner
 #         2026-12-19) | owner_command_missing | run_busy (the run lock stayed held past --lock-wait) | no_items
-#   item: item_missing (not a regular *.md under the checkout) | plan_doc (`_BACKLOG-*`, or a `## Checklist` section)
-#         | abandoned (an ABANDONED stamp) | already_done (a done stamp, or a checked-off row of another run file here)
+#   item, checked in this order: item_missing (not a regular *.md under the checkout) | duplicate (named twice in
+#         this call) | plan_doc (`_BACKLOG-*`, or a `## Checklist` section) | abandoned (an ABANDONED stamp) | already_done (a done stamp, or a checked-off row of another run file here)
 #         | not_ready (`## Status: proposed|parked`, or under a proposed/ folder) | in_this_run (already a row here)
 #         | in_other_run (an unchecked row of another unfinished run file in this checkout) | no_touches (no usable
 #         `## Touches`: it would run alone and hold every slot) | no_depends_on (no parseable `## Depends on`: it would
-#         wait on every earlier item) | duplicate (named twice in this call)
+#         wait on every earlier item)
 #   plan: plan_breaks — a DRY fill of a copy of the run file with the new rows fails (an unknown dependency or a cycle
 #         fails `plan-waves` for the whole run, and `plan-waves --lint` does not catch it).
 # An item that passes is added even when the dry fill reads it `wait`; its line says what it waits on.
