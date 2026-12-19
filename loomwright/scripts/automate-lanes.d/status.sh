@@ -284,6 +284,9 @@ _lanes_wait_print() {
 #   lane-wait: state <lane> <state> — pr <url|->   (state ∉ _LANES_WAIT_LIVE and ∉ _LANES_WAIT_QUIET)
 #   lane-wait: deliver <lane> <tool_use_id> — …     (an answer_pending lane whose HELD answer admission would now let
 #                                                    through: _lanes_wait_deliverable; keyed like a state)
+#   lane-wait: queue <k> added — <run_id> …         (the owner added <k> item(s) to the run's Queue with
+#                                                    `automate-queue.sh add`: one event per `queue-add:` Progress line,
+#                                                    keyed by its ordinal and reported once for good, like a question)
 #   lane-wait: relaunch <lane> — …                   (a held_for_load lane — no held answer — whose launch admission would
 #                                                    now let through, ONLY when lane-wait cannot relaunch it itself: the
 #                                                    owner set auto_resume off, or LOOMWRIGHT_AUTO_RESUME_ARM=0; keyed like
@@ -371,6 +374,19 @@ _lanes_quick_state() {
 # lane's); each held_for_load lane's own hold is checked for it, so a lane the owner held is never reported, and one
 # held lane never silences another. Read-only: it delivers and launches nothing and writes nothing (that is the
 # coordinator's, under its owner command).
+# _lanes_wait_queue_adds <parent_runfile> <parent_run_id> — one `\nqueue <n>\tqueue <k> added — …` event per
+# `queue-add: added` line in the parent's ## Progress (n = its ordinal among those lines; Progress is append-only, so
+# the ordinal is stable). The coordinator's answer is a fill (lanes.md "Refill"); nothing here starts a lane.
+_lanes_wait_queue_adds() {
+  local f="$1"; case "$f" in *.lanes) f="${f%.lanes}.md" ;; esac
+  awk -v run="$2" '
+    /^## / { p = ($0 ~ /^## Progress[[:space:]]*$/); next }
+    p && / queue-add: added [0-9]+ item/ {
+      n++; l = $0; sub(/^.* queue-add: added /, "", l); k = l; sub(/ .*$/, "", k)
+      printf "\nqueue %d\tqueue %s added — %s — run lane-fill and the Refill now (lanes.md \"Refill\")", n, k, run
+    }' "$f" 2>/dev/null
+}
+
 _lanes_wait_deliverable() {
   local ap hl tab
   tab="$(printf '\t')"
@@ -491,6 +507,8 @@ lanes_wait() {
       # its launch through, it is a `relaunch` event, keyed and reported again the same way. Admission's machine half
       # is per machine: one read per poll, only when a lane reads answer_pending or held_for_load.
       cur="$cur$(_lanes_wait_deliverable "$doc" "$(dirname "$rf")" "$parent")"
+      # An owner's `automate-queue.sh add` (queue-add: Progress line) wakes a live coordinator to fill now.
+      cur="$cur$(_lanes_wait_queue_adds "$rf" "$parent")"
       # …and a lane HELD at launch is relaunched here, through the resumer, not reported (_lanes_wait_relaunch): only
       # lane-launch's own gate decides, and a launch HELD again is a non-event, so a load hovering at the bar never
       # wakes a coordinator. The `relaunch` event remains for a run whose owner stopped auto-resume.
@@ -498,7 +516,7 @@ lanes_wait() {
       # Ledger pruned to what is still true: every question key, and state / deliver / relaunch keys still current.
       keep="$( { [ -f "$ledger" ] && cat "$ledger"; } 2>/dev/null | while IFS= read -r k; do
         case "$k" in
-          question\ *) printf '%s\n' "$k" ;;
+          question\ *|queue\ *) printf '%s\n' "$k" ;;
           state\ *|deliver\ *|relaunch\ *) grep -qxF -- "$k" <<<"$(cut -f1 <<<"$cur")" && printf '%s\n' "$k" ;;
         esac
       done)"
@@ -516,6 +534,8 @@ lanes_wait() {
           && echo "lane-wait: deliver — load allows each held answer above now: run its lane-answer <lane_dir> --deliver-pending --owner-command '<the /automate --resume command the owner typed in this session>' (a HELD reply keeps it pending; it is reported again once load allows), then re-arm lane-wait"
         grep -q '^relaunch ' <<<"$new" \
           && echo "lane-wait: relaunch — admission allows each HELD lane above now, and lane-wait does not relaunch it itself (auto-resume is off for this run, or LOOMWRIGHT_AUTO_RESUME_ARM=0): in the owner's own session, run its lane-launch exactly as named with --owner-command set to the /automate command the owner typed there (a host-woken session has none: leave it for the owner); HELD again keeps it held_for_load and it is reported again once admission allows; then re-arm lane-wait"
+        grep -q '^queue ' <<<"$new" \
+          && echo "lane-wait: fill — the owner added items to the Queue: run fleet-closeout, then the Refill (plan-waves <parent_runfile> --max N, lane-create for each planned item that holds no lane, lane-fill <parent_runfile> --write), then re-arm lane-wait"
         grep -q '^question ' <<<"$new" \
           && echo "lane-wait: relay — show each question to the owner verbatim (lane-status $rf --inbox), deliver only the owner's answer with lane-answer, then re-arm lane-wait"
         return 0

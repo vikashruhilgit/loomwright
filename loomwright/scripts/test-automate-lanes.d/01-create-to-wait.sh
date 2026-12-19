@@ -770,6 +770,18 @@ has "AH11a a state-only batch ends with the act hint" "$(printf '%s\n' "$out" | 
 hasnt "AH11b … and carries no question relay hint" "$out" "lane-wait: relay"
 out="$(run lane-wait "$RF3" --interval 1 --timeout 5)"; rc=$?
 check "AH8b nothing live, nothing new ⇒ idle at once, exit 0" "$rc:$out" "0:lane-wait: idle — no lane is running; nothing changes until the owner acts"
+# AH17 the owner's `automate-queue.sh add` (one `queue-add: added` Progress line) is an event that wakes the coordinator
+# to fill, even with no live lane; it is reported once for good, and a second add is a second event.
+printf -- '- 2026-12-19T09:00:00Z queue-add: added 2 item(s) by owner — reqs/x.md, reqs/y.md; Queue now 3 rows (3 to do); limit 9, processed 0\n' >> "$RF3"
+out="$(run lane-wait "$RF3" --interval 1 --timeout 5)"; rc=$?
+has "AH17a an owner's add is a queue event" "$out" "lane-wait: queue 2 added — $PARENT3 — run lane-fill and the Refill now"
+has "AH17b … with the fill hint" "$(printf '%s\n' "$out" | tail -1)" "lane-wait: fill — the owner added items to the Queue"
+out="$(run lane-wait "$RF3" --interval 1 --timeout 5)"; rc=$?
+check "AH17c reported once: the next call is idle again" "$rc:$out" "0:lane-wait: idle — no lane is running; nothing changes until the owner acts"
+printf -- '- 2026-12-19T09:05:00Z queue-add: added 1 item(s) by owner — reqs/z.md; Queue now 4 rows (4 to do); limit 9, processed 0\n' >> "$RF3"
+out="$(run lane-wait "$RF3" --interval 1 --timeout 5)"
+has "AH17d a second add is a second event" "$out" "lane-wait: queue 1 added — $PARENT3"
+hasnt "AH17e … and the first is not reported again" "$out" "queue 2 added"
 # AH9 read-only toward lanes: a full lane-wait pass writes nothing but its own ledger.
 # The reference is a fixed copy of the ledger's time: lane-wait rewrites or removes the ledger itself, so comparing
 # against the ledger drops a lane file already younger than it, and the count falls with no write at all.

@@ -301,6 +301,32 @@
       "refuses": "refuses a dir that is not a lane, an empty owner command, or a lane already running (nothing launched); once launched the lane's own RECONCILE decides: a parked PR whose head moved on the forge with no drain there re-drains at that head (the newest review is read, findings fixed), anything else re-parks as it was; never merges"
     },
     {
+      "name": "automate-queue-add",
+      "command": "automate",
+      "report": null,
+      "script": "scripts/automate-queue.sh",
+      "args": [
+        "add",
+        "<runfile>",
+        "--item",
+        "<items>",
+        "--by",
+        "owner",
+        "--owner-command",
+        "<owner_command>",
+        "--json"
+      ],
+      "effect": "local-write",
+      "manual_only": true,
+      "never_from_host": false,
+      "needs_input": [
+        "runfile",
+        "items",
+        "owner_command"
+      ],
+      "refuses": "refuses an empty owner command (exit 3) and, all or nothing with the run file byte-unchanged (exit 3), a run that is not a live per-PR --parallel run or whose lock stays busy, and any item that is missing, a plan doc, abandoned, done, not ready, already in this or another unfinished run, without ## Touches or ## Depends on, or that breaks the run's plan; a host passes one --item per item; it never starts a lane: the run's own coordinator plans the new rows at its next fill"
+    },
+    {
       "name": "automation-profile.set",
       "command": "setup",
       "report": null,

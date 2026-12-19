@@ -82,6 +82,31 @@
     },
     {
       "args": [
+        "add",
+        "<runfile>",
+        "--item",
+        "<items>",
+        "--by",
+        "owner",
+        "--owner-command",
+        "<owner_command>",
+        "--json"
+      ],
+      "effect": "local-write",
+      "manual_only": true,
+      "name": "automate-queue-add",
+      "needs_input": [
+        "runfile",
+        "items",
+        "owner_command"
+      ],
+      "never_from_host": false,
+      "refuses": "refuses an empty owner command (exit 3) and, all or nothing with the run file byte-unchanged (exit 3), a run that is not a live per-PR --parallel run or whose lock stays busy, and any item that is missing, a plan doc, abandoned, done, not ready, already in this or another unfinished run, without ## Touches or ## Depends on, or that breaks the run's plan; a host passes one --item per item; it never starts a lane: the run's own coordinator plans the new rows at its next fill",
+      "report": null,
+      "script": "scripts/automate-queue.sh"
+    },
+    {
+      "args": [
         "set",
         "--key",
         "<key>",
@@ -2403,6 +2428,10 @@
   "result_schemas": [
     {
       "name": "AUTOMATE_HOLD_JSON",
+      "schema_version": 1
+    },
+    {
+      "name": "AUTOMATE_QUEUE_ADD_JSON",
       "schema_version": 1
     },
     {
