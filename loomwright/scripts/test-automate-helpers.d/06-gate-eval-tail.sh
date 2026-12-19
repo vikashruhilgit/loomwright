@@ -186,7 +186,7 @@ sed 's/^\(  if \[ -r "\$risk_bin" \]; then\)$/  if false \&\& [ -r "$risk_bin" ]
 if [ -s "$MUT/automate-helpers.sh" ] && ! cmp -s "$GWD/automate-helpers.sh" "$MUT/automate-helpers.sh" && bash -n "$MUT/automate-helpers.sh" 2>/dev/null \
    && grep -q 'if false && \[ -r "\$risk_bin" \]; then' "$MUT/automate-helpers.sh"; then
   cp "$GWD/classify-risk.sh" "$MUT/classify-risk.sh"
-  cp "$GWD/rules-gate-verdict.sh" "$GWD/resolve-base-branch.sh" "$GWD/required-checks-rulesets.sh" "$GWD/protection-paid-plan.sh" "$GWD/automate-lanes.sh" "$GWD/checks-rollup.sh" "$MUT/"
+  cp "$GWD/rules-gate-verdict.sh" "$GWD/resolve-base-branch.sh" "$GWD/required-checks-rulesets.sh" "$GWD/gate-ruleset-bypass.sh" "$GWD/protection-paid-plan.sh" "$GWD/automate-lanes.sh" "$GWD/checks-rollup.sh" "$MUT/"
   # Instrument the stub classify-risk.sh to prove (positively) whether it was called.
   printf '#!/usr/bin/env bash\necho called >> "%s/classify-risk-called.log"\necho '"'"'{"high_risk": false, "reasons": [], "source": "classify-risk.sh"}'"'"'\n' "$WD" > "$MUT/classify-risk.sh"
   chmod +x "$MUT/classify-risk.sh"
@@ -206,7 +206,7 @@ if [ -s "$MUT/automate-helpers.sh" ] && ! cmp -s "$GWD/automate-helpers.sh" "$MU
   CTRL="$(mktemp -d)"
   cp "$GWD/automate-helpers.sh" "$CTRL/automate-helpers.sh"
   cp "$MUT/classify-risk.sh" "$CTRL/classify-risk.sh"
-  cp "$GWD/rules-gate-verdict.sh" "$GWD/resolve-base-branch.sh" "$GWD/required-checks-rulesets.sh" "$GWD/protection-paid-plan.sh" "$GWD/automate-lanes.sh" "$GWD/checks-rollup.sh" "$CTRL/"
+  cp "$GWD/rules-gate-verdict.sh" "$GWD/resolve-base-branch.sh" "$GWD/required-checks-rulesets.sh" "$GWD/gate-ruleset-bypass.sh" "$GWD/protection-paid-plan.sh" "$GWD/automate-lanes.sh" "$GWD/checks-rollup.sh" "$CTRL/"
   rm -f "$WD/classify-risk-called.log" "$GH_STUB_DIR/merge.log"
   printf '%s' "$(pass_ctx)" > "$WD/ctx.json"
   CTRL_OUT="$( env PATH="$BIN:$PATH" GH_STUB_DIR="$GH_STUB_DIR" HOME="$WD/nohome" bash "$CTRL/automate-helpers.sh" gate-eval "$PR" "$WD/ctx.json" --root "${E_GATE_ROOT:-$E_ROOT}" 2>/dev/null )"
@@ -221,3 +221,67 @@ else
 fi
 rm -rf "$MUT"
 
+
+# --- BLOCKING mutation controls for condition 4's ruleset detail read (gate-condition-4-rulesets AC17), the
+# pattern above: each mutant is a gated copy of the gate dir (non-empty, differs from the original, passes
+# bash -n, carries its injected marker) with ONE edit, run on the fixture that discriminates it; a positive
+# control runs the SAME fixture on the un-mutated copy. (a) the ruleset read dropped ⇒ the ruleset-only
+# MERGE fixture parks unprotected_branch; (b) a missing bypass_actors read as [] ⇒ MERGE instead of
+# ruleset_bypass_unreadable; (c) trust_unprotected overriding protection_bypassable ⇒ MERGE; (d) an evaluate
+# ruleset counted ⇒ MERGE instead of unprotected_branch; (e) every rules-read 403 read as "no rulesets" (the
+# paid-plan classifier skipped) ⇒ MERGE instead of rulesets_unreadable. ---
+M4_PR='[{"type":"pull_request","ruleset_id":201,"parameters":{"required_approving_review_count":1}}]'
+m4_fixture() {  # m4_fixture a|b|c|d|e — the discriminating fixture; prints the ctx to run it with
+  reset_live; touch "$GH_STUB_DIR/protection-404"; printf '%s\n' "$M4_PR" > "$GH_STUB_DIR/rulesets.json"
+  case "$1" in
+    b) printf '{"id":201,"enforcement":"active"}\n' > "$GH_STUB_DIR/ruleset-detail-201.json" ;;
+    c) printf '{"id":201,"enforcement":"active","bypass_actors":[{"actor_id":1143301,"actor_type":"Integration","bypass_mode":"always"}]}\n' > "$GH_STUB_DIR/ruleset-detail-201.json" ;;
+    d) printf '{"id":201,"enforcement":"evaluate","bypass_actors":[]}\n' > "$GH_STUB_DIR/ruleset-detail-201.json" ;;
+    e) rm -f "$GH_STUB_DIR/rulesets.json"; printf 'gh: Resource not accessible by integration (HTTP 403)\n' > "$GH_STUB_DIR/rulesets-error" ;;
+  esac
+  case "$1" in c|e) pass_ctx | jq -c '.trust_unprotected=true' ;; *) pass_ctx ;; esac
+}
+m4_dir() {  # m4_dir <file> <sed-expr> <marker> — a gated mutant copy of the gate dir, or nothing
+  local d; d="$(mktemp -d)"; cp -R "$GWD/." "$d/"
+  sed "$2" "$GWD/$1" > "$d/$1"
+  if [ -s "$d/$1" ] && ! cmp -s "$GWD/$1" "$d/$1" && bash -n "$d/$1" 2>/dev/null && grep -qF -- "$3" "$d/$1"; then
+    printf '%s' "$d"
+  else
+    rm -rf "$d"
+  fi
+}
+M4_CTRL="$(mktemp -d)"; cp -R "$GWD/." "$M4_CTRL/"
+M4_BAD=""
+m4_case() {  # m4_case <id> <file> <sed-expr> <marker> <control verdict> <mutant verdict>
+  local d co mo wm
+  d="$(m4_dir "$2" "$3" "$4")"
+  if [ -z "$d" ]; then M4_BAD="$M4_BAD [($1) mutation control not gated (mutant empty, identical to original, bash -n failed, or its marker missing)]"; return 0; fi
+  gate_in "$M4_CTRL" "$(m4_fixture "$1")"; co="$RUN_OUT|$(merges)"
+  gate_in "$d" "$(m4_fixture "$1")"; mo="$RUN_OUT"
+  case "$5" in MERGE) wm=1 ;; *) wm=0 ;; esac
+  [ "$co" = "$5|$wm" ] || M4_BAD="$M4_BAD [($1) positive control gave '$co', want '$5']"
+  [ "$mo" = "$6" ] || M4_BAD="$M4_BAD [($1) mutant gave '$mo', want '$6' — the fixture does not discriminate it]"
+  rm -rf "$d"
+}
+m4_case a automate-helpers.sh \
+  's/^  rulesets_required_read "\$GH" "\$JQ" "\$owner" "\$repo" "\$live_base"$/  RSR_STATE=none; RSR_RULES="[]"  # mutant a/' \
+  'RSR_STATE=none; RSR_RULES="[]"  # mutant a' 'MERGE' 'PARK: unprotected_branch'
+m4_case b gate-ruleset-bypass.sh \
+  's/then \.bypass_actors else null end) }/then .bypass_actors else [] end) }/' \
+  'then .bypass_actors else [] end) }' 'PARK: ruleset_bypass_unreadable' 'MERGE'
+m4_case c automate-helpers.sh \
+  's/^  if \[ -n "\$RSB_PARK" \]; then$/  if [ -n "$RSB_PARK" ] \&\& [ "$trust" != "true" ]; then/' \
+  'if [ -n "$RSB_PARK" ] && [ "$trust" != "true" ]; then' 'PARK: protection_bypassable (copilot:always)' 'MERGE'
+m4_case d gate-ruleset-bypass.sh \
+  's#// {}).enforcement == "active") \] as \$counted#// {}).enforcement != null) ] as $counted#' \
+  '// {}).enforcement != null) ] as $counted' 'PARK: unprotected_branch' 'MERGE'
+m4_case e required-checks-rulesets.sh \
+  's#|| protection_paid_plan_refusal "\$out \$err"; then#|| [ "$(gh_http_status "$err")" = 403 ]; then#' \
+  '|| [ "$(gh_http_status "$err")" = 403 ]; then' 'PARK: rulesets_unreadable' 'MERGE'
+rm -rf "$M4_CTRL"
+reset_live
+if [ -z "$M4_BAD" ]; then
+  ok "gate cond-4 mutation controls (a)–(e): each one-line mutant flips its fixture away from the positive control's verdict — the ruleset read, the missing-list refusal, the no-override bypass park, the active-only count and the rules-read 403 classifier are load-bearing"
+else
+  no "gate cond-4 mutation controls wrong:$M4_BAD"
+fi
