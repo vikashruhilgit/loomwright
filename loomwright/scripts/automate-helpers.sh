@@ -454,7 +454,8 @@ _ge_protection_class() {
 # `ctx_carries_gate_owned_key` BEFORE evaluating anything else: `high_risk`,
 # `risk_reasons`, `head_sha`, `base`, `review_decision`,
 # `unresolved_human_thread`, `protection_enforceable`, `checks_green`,
-# `rubric_satisfied`, `rules_gate`, `rules_ok`, `rules_check`, `merge_overlap`, `required_reviews`. A caller
+# `rubric_satisfied`, `rules_gate`, `rules_ok`, `rules_check`, `merge_overlap`, `required_reviews`,
+# `bypass_actors`, `ruleset_enforceable`. A caller
 # attempting to hand the gate a pre-computed verdict for a gate-owned condition is refused, never silently accepted.
 #
 # PER-REPO AUTOMATION PROFILE — read by the gate ITSELF through the sibling
@@ -501,9 +502,26 @@ _ge_protection_class() {
 #           `reviews` or a review with no string `authorAssociation` ⇒ `PARK: reviews_unreadable` (fail CLOSED). It only adds: cond 3's
 #           reviewDecision and cond 4's protection still apply; a ctx `required_reviews` is refused.
 #   cond 4  `gh api repos/<owner>/<repo>/branches/<live base>/protection` UNIONED with the base's
-#           active rulesets (`rules/branches/<base>`, required-checks-rulesets.sh): a ruleset that
-#           requires a check or >=1 approving review is enforceable, its checks join cond 5's list,
-#           and an unreadable ruleset read parks `protection_unreadable`. Classic: a 404 ⇒ unprotected (false);
+#           rulesets (`rules/branches/<base>`, required-checks-rulesets.sh, which hands the gate the
+#           raw rule array as RSR_RULES), then ONE `gh api --method GET repos/<o>/<r>/rulesets/<id>`
+#           per distinct `ruleset_id` (gate-ruleset-bypass.sh; REST docs
+#           https://docs.github.com/rest/repos/rules#get-rules-for-a-branch and
+#           https://docs.github.com/rest/repos/rules#get-a-repository-ruleset, shapes read live
+#           2026-12-19). A rule counts only when its ruleset's detail reads `enforcement: active`; a
+#           counted rule requiring a check or >=1 approving review is enforceable and only counted
+#           rules' checks join cond 5's list. Parks, in this order: `protection_unreadable` (the
+#           classic read, below), `rulesets_unreadable` (the rules read failed — any 403 but the
+#           paid-plan one, a 5xx, a body that is not a rule array — or a rule has no numeric
+#           `ruleset_id`, or a library will not load), `ruleset_bypass_unreadable` (a ruleset the
+#           gate would rely on has a detail read that failed, no `enforcement`, or no
+#           `bypass_actors` — returned only to callers with write access; a missing list is never
+#           `[]`), `unprotected_branch`, then `protection_bypassable (<first 3 actors, "; ">)`: a
+#           non-human actor (Integration — Copilot included — DeployKey, a classic app allowance, an
+#           unknown actor_type) can bypass relied-on protection in a mode other than pull_request.
+#           Human actors (and any actor in pull_request mode, classic `enforce_admins` off, classic
+#           user / team allowances) are only flagged: one `FLAG: bypass_actor <name>` line each on
+#           STDERR, whatever the verdict. `--trust-unprotected` overrides `unprotected_branch` only.
+#           Rules 404 / paid-plan 403 ⇒ no rulesets. Classic: a 404 ⇒ unprotected (false);
 #           the 404 is matched by gh's `(HTTP 404)` status token, never a bare `404` substring.
 #           GitHub's paid-plan refusal (a 403 whose own `gh: ` line carries the paid-plan refusal
 #           message — a private repo on GitHub Free cannot have branch protection) likewise reads
@@ -600,6 +618,8 @@ _ge_protection_class() {
 # (base_branch_unresolved / base_branch_mismatch, below). New reasons added by
 # self-resolution: ctx_carries_gate_owned_key, review_heal_result_unreadable,
 # drain_result_mismatch, protection_unreadable, supervisor_result_unreadable.
+# New reasons added by gate-condition-4-rulesets (cond 4, after protection_unreadable):
+# rulesets_unreadable, ruleset_bypass_unreadable, protection_bypassable.
 # New reason added by ci-trust-probe-01: ci_untrusted_not_merge_eligible (an
 # explicit, unconditional defense-in-depth PARK for termination_reason ==
 # "ci_untrusted" — see cond 1b below; a well-formed ctx already PARKs via
@@ -851,7 +871,7 @@ gate_eval() {
   local _ge_k
   for _ge_k in high_risk risk_reasons head_sha base review_decision \
                unresolved_human_thread protection_enforceable checks_green rubric_satisfied \
-               rules_gate rules_ok rules_check merge_overlap required_reviews; do
+               rules_gate rules_ok rules_check merge_overlap required_reviews bypass_actors ruleset_enforceable; do
     if "$JQ" -e --arg k "$_ge_k" 'has($k)' "$ctx" >/dev/null 2>&1; then
       echo "PARK: ctx_carries_gate_owned_key"; return 0
     fi
@@ -1079,10 +1099,15 @@ GEPARTS
   # nothing is enforced (false); ANY OTHER error is unreadable ⇒ PARK (never
   # silently treated as either protected or unprotected).
   # The base read is the PR's live baseRefName (cond 2 has already required it to be the resolved base).
-  # Rulesets are read too (required-checks-rulesets.sh, issue #874): an active ruleset that
-  # requires a check or an approving review is enforceable protection, and its required checks
-  # join cond 5's list. An unreadable ruleset read parks protection_unreadable.
-  local prot_raw prot_rc=0 protection_enforceable="false" required_contexts_json="[]"
+  # Rulesets are read too (required-checks-rulesets.sh, issue #874), then each ruleset's own detail
+  # (gate-ruleset-bypass.sh): a rule counts only when its ruleset reads `enforcement: active`, and
+  # only counted rules make the branch enforceable or join cond 5's list. Park order inside cond 4:
+  # protection_unreadable (classic read) → rulesets_unreadable (rules read, a rule without a
+  # ruleset_id, or a library that will not load) → ruleset_bypass_unreadable (a relied-on
+  # ruleset's detail) → unprotected_branch → protection_bypassable (a non-human actor can bypass
+  # relied-on protection outside a pull request). --trust-unprotected covers unprotected_branch only.
+  # Human bypass actors are flagged on stderr (`FLAG: bypass_actor <name>`), whatever the verdict.
+  local prot_raw prot_rc=0 protection_enforceable="false" required_contexts_json="[]" classic_json=""
   prot_raw="$("$GH" api "repos/$owner/$repo/branches/$live_base/protection" 2>&1)" || prot_rc=$?
   if [ "$prot_rc" -ne 0 ]; then
     case "$(_ge_protection_class "$prot_raw")" in
@@ -1100,27 +1125,43 @@ GEPARTS
         ( (.required_status_checks.contexts // []) + ((.required_status_checks.checks // []) | map(.context)) ) | unique
       ' 2>/dev/null)"
       [ -n "$required_contexts_json" ] || required_contexts_json="[]"
+      classic_json="$prot_raw"
     else
       echo "PARK: protection_unreadable"; return 0
     fi
   fi
   if ! command -v rulesets_required_read >/dev/null 2>&1; then
     . "$(dirname "$0")/required-checks-rulesets.sh" 2>/dev/null \
-      || { echo "PARK: protection_unreadable"; return 0; }
+      || { echo "PARK: rulesets_unreadable"; return 0; }
   fi
   rulesets_required_read "$GH" "$JQ" "$owner" "$repo" "$live_base"
-  case "$RSR_STATE" in
-    unreadable) echo "PARK: protection_unreadable"; return 0 ;;
-    list)       protection_enforceable="true"
-                required_contexts_json="$(printf '%s' "$required_contexts_json" | "$JQ" -c --argjson r "$RSR_CONTEXTS" '(. + $r) | unique' 2>/dev/null)"
-                [ -n "$required_contexts_json" ] || { echo "PARK: protection_unreadable"; return 0; } ;;
+  if [ "$RSR_STATE" = "unreadable" ]; then
+    echo "PARK: rulesets_unreadable"; return 0
+  fi
+  if ! command -v rsb_judge >/dev/null 2>&1; then
+    . "$(dirname "$0")/gate-ruleset-bypass.sh" 2>/dev/null \
+      || { echo "PARK: rulesets_unreadable"; return 0; }
+  fi
+  rsb_judge "$GH" "$JQ" "$owner" "$repo" "${RSR_RULES:-[]}" "$classic_json" "$protection_enforceable"
+  rsb_emit_flags
+  case "$RSB_STATE" in
+    ok)                : ;;
+    bypass_unreadable) echo "PARK: ruleset_bypass_unreadable"; return 0 ;;
+    *)                 echo "PARK: rulesets_unreadable"; return 0 ;;
   esac
-  if [ "${RSR_REVIEWS:-0}" -ge 1 ] 2>/dev/null; then protection_enforceable="true"; fi
+  if [ "$RSB_ENFORCEABLE" = "true" ]; then protection_enforceable="true"; fi
+  required_contexts_json="$(printf '%s' "$required_contexts_json" | "$JQ" -c --argjson r "$RSB_CONTEXTS" '(. + $r) | unique' 2>/dev/null)" \
+    || required_contexts_json=""
+  [ -n "$required_contexts_json" ] || { echo "PARK: rulesets_unreadable"; return 0; }
   local trust; trust="$(J '.trust_unprotected')"
   # The profile's trust_unprotected only ORs in (read only when it could matter).
   if [ "$protection_enforceable" != "true" ] && [ "$trust" != "true" ] && [ "$(_ge_profile "$root" trust_unprotected)" = "true" ]; then trust="true"; fi
   if [ "$protection_enforceable" != "true" ] && [ "$trust" != "true" ]; then
     echo "PARK: unprotected_branch"; return 0
+  fi
+  # No override: --trust-unprotected (ctx or profile) never reaches past this line.
+  if [ -n "$RSB_PARK" ]; then
+    echo "PARK: protection_bypassable ($RSB_PARK)"; return 0
   fi
 
   # Condition 5 — required checks green (discovery recipe: review-heal/SKILL.md §U2,
