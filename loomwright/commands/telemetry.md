@@ -192,7 +192,7 @@ $ /telemetry status
 
 Done: Checked telemetry: it is off, and nothing is sent.
 Not done: nothing
-Your decision: none — run `/telemetry enable` to turn it on
+Your decision: none — telemetry stays off unless you turn it on
 
 ## Details
 
