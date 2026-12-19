@@ -617,15 +617,20 @@ net_back_check() {
   l="$(awk '/^## Current/ && !s { s = 1; c = 1; next } /^## / { c = 0 } c && /^- escalation_cause: / { print; exit }' "$rf_abs" 2>/dev/null)"
   key="$(printf '%s\t%s\t%s' "$item" "$pr_url" "$l")"
   [ "$(cat "$NET_REPORTED" 2>/dev/null)" = "$key" ] && return 0
-  printf '%s\n' "$key" > "$NET_REPORTED" 2>/dev/null
   lj="${root:-$rf_dir/../..}/.supervisor/lane.json"
   p="$("$JQ" -r '.primary // empty' "$lj" 2>/dev/null)"; r="$("$JQ" -r '.parent_run_id // empty' "$lj" 2>/dev/null)"
   ln="$("$JQ" -r '.lane // empty' "$lj" 2>/dev/null)"
   case "$ln" in L[0-9]|L[0-9][0-9]) ;; *) ln="" ;; esac
   if [ -n "$ln" ] && [ -n "$p" ] && [ -n "$r" ] && [ -f "$p/.supervisor/automate/$r.md" ] && [ "${LOOMWRIGHT_AUTO_RESUME_ARM:-1}" != 0 ]; then
     echo "merge-watch: network back: $pr_url reads again — handing $ln to auto-resume network_back"
-    bash "$HERE/automate-auto-resume.sh" fire "$p/.supervisor/automate/$r.md" --trigger network_back --lane "$ln" </dev/null 2>&1
+    local fo; fo="$(bash "$HERE/automate-auto-resume.sh" fire "$p/.supervisor/automate/$r.md" --trigger network_back --lane "$ln" </dev/null 2>&1)"
+    printf '%s\n' "$fo"
+    # The latch goes on only once the trigger reached an outcome. Its own PR read failing (GitHub gone again since
+    # this poll) is no outcome: leave the latch off so the next poll that reads the PR hands the lane over again.
+    case "$fo" in *"does not read OPEN"*) return 0 ;; esac
+    printf '%s\n' "$key" > "$NET_REPORTED" 2>/dev/null
   else
+    printf '%s\n' "$key" > "$NET_REPORTED" 2>/dev/null
     progress "network back: $pr_url reads again after its drain stopped on the network — re-drain it with /automate --resume (a lane: lane-launch <lane> --resume-run $run_id)"
     notify_as automate_network_back "$pr_url reads again — its drain stopped because GitHub was unreachable; re-drain it with /automate --resume (item $item, run $run_id)"
     echo "merge-watch: network back: $pr_url (reported)"

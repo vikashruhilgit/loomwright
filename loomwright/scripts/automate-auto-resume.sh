@@ -109,6 +109,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)"
   || checks_rollup_judge() { printf '{"verdict":"unreadable","red":[],"pending":[],"ignored":[],"judged":[]}\n'; return 3; }
 SELF="$HERE/automate-auto-resume.sh"
 GH="${LOOMWRIGHT_GH_BIN:-gh}"
+# The one network-error pattern (automate-followups/41); a missing library retries nothing (one read, as before).
+. "$HERE/net-transient.sh" 2>/dev/null || net_transient() { return 1; }
 JQ="${LOOMWRIGHT_JQ_BIN:-jq}"
 LANES="${LOOMWRIGHT_AUTO_RESUME_LANES:-$HERE/automate-lanes.sh}"
 HELPERS="$HERE/automate-helpers.sh"
@@ -436,7 +438,7 @@ _ar_records_network_back() {
   chk="$(_ar_esc_field "$lrf" check)"; case "$chk" in ''|null) chk="a GitHub read" ;; esac
   pr="$(_ar_cur_get "$lrf" pr)"
   case "$pr" in http://*/pull/*|https://*/pull/*) ;; *) printf 'hold\t%s has no PR on its ## Current\n' "$lane"; return 0 ;; esac
-  pv="$("$GH" pr view "$pr" --json state,headRefOid 2>/dev/null </dev/null)"
+  pv="$(_ar_pr_view_net "$pr")"
   [ "$("$JQ" -r '.state // empty' <<<"$pv" 2>/dev/null)" = OPEN ] || { printf 'hold\t%s does not read OPEN (GitHub may still be unreachable)\n' "$pr"; return 0; }
   used="$(_ar_network_retries "$lrf" "$pr")"
   if [ "$used" -ge "$NET_RETRY_MAX" ]; then
@@ -446,6 +448,21 @@ _ar_records_network_back() {
   fi
   printf '%s\t%s\t%s\tresume-run\t%s\t%s parked escalated network (%s); %s reads again — automatic network retry %s of %s\n' \
     "$AR_KIND_LANE" "$lane" "$lp" "$rid" "$lane" "$chk" "$pr" "$((used + 1))" "$NET_RETRY_MAX"
+}
+# _ar_pr_view_net <pr> — `gh pr view <pr> --json state,headRefOid`, retried after each of AR_NET_RETRY_DELAYS seconds
+# (default `5 15 30`) while its error reads as a transient network failure (net-transient.sh), like every other GitHub
+# read on the network path: GitHub flapping again seconds after the watcher's poll must not cost the lane its resume.
+_ar_pr_view_net() {
+  local out err d ef
+  ef="$(mktemp "${TMPDIR:-/tmp}/ar-prview.XXXXXX" 2>/dev/null)" || ef=/dev/null
+  out="$("$GH" pr view "$1" --json state,headRefOid 2>"$ef" </dev/null)"
+  for d in ${AR_NET_RETRY_DELAYS-5 15 30}; do
+    [ -n "$out" ] && break
+    err="$(cat "$ef" 2>/dev/null)"; net_transient "$err" || break
+    sleep "$d"; out="$("$GH" pr view "$1" --json state,headRefOid 2>"$ef" </dev/null)"
+  done
+  [ "$ef" = /dev/null ] || rm -f "$ef"
+  printf '%s' "$out"
 }
 # _ar_network_retries <lane runfile> <pr> — the `network retry <k>: <pr>` Progress lines (RECONCILE's, one per re-drain)
 _ar_network_retries() {

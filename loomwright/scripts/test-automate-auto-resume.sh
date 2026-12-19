@@ -549,6 +549,28 @@ cp "$SCRIPT_DIR/checks-rollup.sh" "$ROOT/nb-mut/" 2>/dev/null
 out="$(LOOMWRIGHT_AUTO_RESUME_LANES="${LOOMWRIGHT_AUTO_RESUME_LANES:-$SCRIPT_DIR/automate-lanes.sh}" STUB_GH_STATE="$NB_OPEN" bash "$ROOT/nb-mut/automate-auto-resume.sh" decide "$RF" --trigger network_back --lane L1 2>&1)"
 check "nb12 mutation: with no retry count the trigger resumes past the bound (the nb9 check would fail)" \
   '! cmp -s "$AR" "$ROOT/nb-mut/automate-auto-resume.sh" && grep -q "^resume L1 resume-run" <<<"$out"'
+# the trigger's own PR read retries a transient network error (review of #1258: GitHub flapping again seconds after
+# the watcher's poll must not cost the lane its resume) — and never retries a refusal
+cat > "$BIN/gh-nbr" <<NBR
+#!/usr/bin/env bash
+[ "\$*" = "pr view https://github.com/o/r/pull/9 --json state,headRefOid" ] || exec "$BIN/gh" "\$@"
+n=\$(cat "$ROOT/nb/r" 2>/dev/null || echo 0); n=\$((n + 1)); echo "\$n" > "$ROOT/nb/r"
+case "\${NBR_MODE:-net}" in
+  net) if [ "\$n" -le 2 ]; then echo 'error connecting to api.github.com' >&2; exit 1; fi ;;
+  refuse) echo 'HTTP 404: Not Found' >&2; exit 1 ;;
+esac
+echo '$NB_OPEN'
+NBR
+chmod +x "$BIN/gh-nbr"; rm -f "$ROOT/nb/r"
+out="$(LOOMWRIGHT_GH_BIN="$BIN/gh-nbr" AR_NET_RETRY_DELAYS="0 0 0" LOOMWRIGHT_NETWORK_RETRY_MAX=5 bash "$AR" decide "$RF" --trigger network_back --lane L1)"
+check "nb16 the trigger's PR read fails twice on the network, then answers ⇒ it still resumes (3 reads)" \
+  'grep -q "^resume L1 resume-run" <<<"$out" && [ "$(cat "$ROOT/nb/r")" = 3 ]'
+rm -f "$ROOT/nb/r"
+out="$(LOOMWRIGHT_GH_BIN="$BIN/gh-nbr" NBR_MODE=refuse AR_NET_RETRY_DELAYS="0 0 0" LOOMWRIGHT_NETWORK_RETRY_MAX=5 bash "$AR" decide "$RF" --trigger network_back --lane L1)"
+check "nb17 a refusal (HTTP 404) is read once and holds" 'grep -q "does not read OPEN" <<<"$out" && [ "$(cat "$ROOT/nb/r")" = 1 ]'
+rm -f "$ROOT/nb/r"
+out="$(LOOMWRIGHT_GH_BIN="$BIN/gh-nbr" AR_NET_RETRY_DELAYS="" LOOMWRIGHT_NETWORK_RETRY_MAX=5 bash "$AR" decide "$RF" --trigger network_back --lane L1)"
+check "nb18 AR_NET_RETRY_DELAYS empty ⇒ one read, hold (the hermetic default)" 'grep -q "does not read OPEN" <<<"$out" && [ "$(cat "$ROOT/nb/r")" = 1 ]'
 # the merge watcher: a poll that READS the PR on a lane's network line fires network_back for that lane, once
 fixture nbw
 NW="$ROOT/nbw/lanes/L6"; mkdir -p "$NW/.supervisor/automate" "$ROOT/nbw/mw"
@@ -577,6 +599,21 @@ rm -f "$ROOT/nbw/n" "$NW/.supervisor/automate/$RUN-L6.merge-watch" "$NW/.supervi
 out="$(LOOMWRIGHT_GH_BIN="$BIN/gh-nbw" LOOMWRIGHT_MERGE_WATCH_INTERVAL=1 LOOMWRIGHT_AUTO_RESUME_ARM=0 bash "$ROOT/nbw/mw/automate-merge-watch.sh" "$NW/.supervisor/automate/$RUN-L6.md" x.md https://github.com/o/r/pull/1253 2>&1)"
 check "nb15 disarmed (LOOMWRIGHT_AUTO_RESUME_ARM=0) it fires nothing and writes ONE network back line naming the re-drain" \
   '[ "$(ncalls auto-resume)" = 0 ] && [ "$(grep -c "merge-watch: network back: https://github.com/o/r/pull/1253 reads again" "$STUB_REC/progress.calls")" = 1 ]'
+
+# the watcher's latch goes on only once the trigger reached an outcome: a fire that held on its own PR read is retried
+# on the next poll that reads the PR (review of #1258)
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/auto-resume.calls"\nc=$(grep -c . "%s/auto-resume.calls")\n[ "$c" = 1 ] && echo "auto-resume: held — https://github.com/o/r/pull/1253 does not read OPEN (GitHub may still be unreachable)"\nexit 0\n' "$STUB_REC" "$STUB_REC" > "$ROOT/nbw/mw/automate-auto-resume.sh"
+rm -f "$STUB_REC/auto-resume.calls" "$ROOT/nbw/n" "$NW/.supervisor/automate/$RUN-L6.merge-watch" "$NW/.supervisor/automate/$RUN-L6.merge-watch-net-reported"
+out="$(LOOMWRIGHT_GH_BIN="$BIN/gh-nbw" LOOMWRIGHT_MERGE_WATCH_INTERVAL=1 LOOMWRIGHT_AUTO_RESUME_ARM=1 bash "$ROOT/nbw/mw/automate-merge-watch.sh" "$NW/.supervisor/automate/$RUN-L6.md" x.md https://github.com/o/r/pull/1253 2>&1)"
+check "nb19 the first fire held on its own PR read ⇒ no latch, the next OPEN poll fires again (2 fires), then latched" \
+  '[ "$(ncalls auto-resume)" = 2 ] && [ -s "$NW/.supervisor/automate/$RUN-L6.merge-watch-net-reported" ]'
+# mutation control: the latch written before the fire (the reviewed ordering) ⇒ one fire only, nb19 would fail
+sed 's/^  \[ "\$(cat "\$NET_REPORTED" 2>\/dev\/null)" = "\$key" \] \&\& return 0$/&\n  printf "%s\\n" "$key" > "$NET_REPORTED"/' "$SCRIPT_DIR/automate-merge-watch.sh" > "$ROOT/nbw/mw/automate-merge-watch.sh"
+rm -f "$STUB_REC/auto-resume.calls" "$ROOT/nbw/n" "$NW/.supervisor/automate/$RUN-L6.merge-watch" "$NW/.supervisor/automate/$RUN-L6.merge-watch-net-reported"
+out="$(LOOMWRIGHT_GH_BIN="$BIN/gh-nbw" LOOMWRIGHT_MERGE_WATCH_INTERVAL=1 LOOMWRIGHT_AUTO_RESUME_ARM=1 bash "$ROOT/nbw/mw/automate-merge-watch.sh" "$NW/.supervisor/automate/$RUN-L6.md" x.md https://github.com/o/r/pull/1253 2>&1)"
+check "nb20 mutation: the latch written before the fire ⇒ the held fire is never retried (nb19 would fail)" \
+  '! cmp -s "$SCRIPT_DIR/automate-merge-watch.sh" "$ROOT/nbw/mw/automate-merge-watch.sh" && [ "$(ncalls auto-resume)" = 1 ]'
+cp "$SCRIPT_DIR/automate-merge-watch.sh" "$ROOT/nbw/mw/"
 
 echo "(c1) contracts"
 enum="$(sed -n 's/.*cause enum \([a-z_|]*\).*/\1/p' "$SCRIPT_DIR/automate-helpers.d/runfile.sh" | head -n 1)"

@@ -21,7 +21,7 @@
 #   (b) exports LOOMWRIGHT_DESKTOP_NOTIFICATIONS=0 — notify-desktop.sh's own "Opt-out gate";
 #   (c) defaults LOOMWRIGHT_SCRIPT_EVENTS=0 — script events off unless a test turns them on (#618);
 #   (c2) exports LOOMWRIGHT_AUTO_RESUME_ARM=0 — auto-resume's automatic callers start no detached process;
-#   (c2b) defaults LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS and RH_NET_RETRY_DELAYS to empty — no network backoff;
+#   (c2b) defaults LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS, RH_NET_RETRY_DELAYS and AR_NET_RETRY_DELAYS to empty — no network backoff;
 #   (d) prepends a per-process shim dir to PATH whose osascript / notify-send / terminal-notifier /
 #       curl / wget stubs append "<name> <argv>" to $HERMETIC_EGRESS_LOG and exit 0. `gh` is
 #       deliberately NOT stubbed: tests stub gh themselves, and a global stub could mask a test's
@@ -116,6 +116,7 @@ export LOOMWRIGHT_AUTO_RESUME_ARM=0
 # suite, so both are off in tests (an empty value: no extra try). A test of the backoff sets its own delays.
 export LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS="${LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS-}"
 export RH_NET_RETRY_DELAYS="${RH_NET_RETRY_DELAYS-}"
+export AR_NET_RETRY_DELAYS="${AR_NET_RETRY_DELAYS-}"
 
 # (c3) lane-launch starts the wave's run-scoped fleet sampler (lane-sampler.sh --run-scoped) detached after each
 # N > 1 spawn; it would outlive a test the same way. Off in tests (an empty value); a test that exercises it names
