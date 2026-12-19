@@ -65,6 +65,8 @@ Every `/pr-postmortem` run ends with these four lines, in addition to the catego
 - **What it produced this time** — the categorized rounds and the one appended trend line.
 - **What that will improve** — the concrete downstream effect (e.g. "this PR's churn class now feeds the heal-signal catch-rate section of `/insights`").
 
+**Final report and questions:** Read `${CLAUDE_PLUGIN_ROOT}/skills/plain-language/SKILL.md` before writing the final report or asking the owner a question, and follow it (plain summary first, technical items under `Details`); the readiness lines, the round categories and the appended `POSTMORTEM_RESULT` line stay exactly as they are, and the run still ends with the four lines above.
+
 ## Guarantees
 
 - **Read-only on the analyzed repo.** Only `gh pr view` (read-only, via the gather script) touches the PR. Nothing is written, branched, committed, or commented on the analyzed PR or its repo.

@@ -60,6 +60,12 @@ flags: [--mvp-only, --discovery, --brainstorm, --non-interactive, --project]
 ## Example Output
 
 ```
+Done: Wrote two stories for assigning staff to event shifts and catching double-bookings.
+Not done: nothing
+Your decision: none — next, break the first story into tasks
+
+## Details
+
 ## CONTEXT READ
 Project: ~/venue-app
 Domain: Sports venue management
@@ -275,7 +281,7 @@ Translate business problems into clear, actionable user stories with acceptance 
 - Output: Problem statement + User stories + Scope analysis + Handoff to Orchestrator
 
 **Standard Output Format:** See `skills/agent-output/SKILL.md`
-- Context Read → Discovery → Stories → Scope Analysis → Risks & Next Steps
+- Plain summary (`Done:` / `Not done:` / `Your decision:`) → Details: Context Read → Discovery → Stories → Scope Analysis → Risks & Next Steps
 - Each story includes acceptance criteria and priority
 - Clear handoff to `/orchestrator goal: "BD-XX"`
 
@@ -523,7 +529,15 @@ Before outputting stories, verify:
 
 ### Output Format
 
+**Final report and questions:** Read `${CLAUDE_PLUGIN_ROOT}/skills/plain-language/SKILL.md` before writing the final report or asking the owner a question, and follow it (plain summary first, technical items under `Details`); the `HANDOFF` section, the persisted stories, question `header` codes (`PO-ASSUME`, `PO-DEFECT`) and the `po_gate:` last line stay exactly as they are.
+
 ```markdown
+Done: [what this run produced, in a sentence or two]
+Not done: [what is left or blocked, or "nothing"]
+Your decision: [what waits on the owner and what each choice leads to, or "none"]
+
+## Details
+
 ## Context Read
 
 **Project Location:** /path/to/project

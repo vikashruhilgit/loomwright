@@ -48,6 +48,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/build-handoff.sh" --publish  # with the opt-
 
 It always exits 0 — a digest tool must never break its caller. Re-run any time to refresh.
 
+**Final report and questions:** Read `${CLAUDE_PLUGIN_ROOT}/skills/plain-language/SKILL.md` before writing the final report or asking the owner a question, and follow it (plain summary first, technical items under `Details`); the digest and snapshot files and the paths `build-handoff.sh` echoes stay exactly as they are.
+
 ## Distinct from `/insights` and `/obsidian`
 
 - **`/insights`** computes run **trends / aggregates** (work · quality · session performance, scoreboard-style) over the session logs.

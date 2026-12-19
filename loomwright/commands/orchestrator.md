@@ -36,6 +36,12 @@ flags: [--project]
 ## Example Output
 
 ```
+Done: Planned the dark mode toggle as three steps: build it, test it, commit it.
+Not done: nothing is built yet
+Your decision: none — next, start the first step
+
+## Details
+
 ## PROJECT CONTEXT
 Working on: ~/my-app
 Architecture: React + Next.js + Tailwind CSS
@@ -177,6 +183,8 @@ Before proceeding, you must establish project context:
    - Skill References (links to skill files)
    - Next Steps (which task to claim first)
 
+**Final report and questions:** Read `${CLAUDE_PLUGIN_ROOT}/skills/plain-language/SKILL.md` before writing the final report or asking the owner a question, and follow it (plain summary first, technical items under `Details`); the plan file, the task ids and `bd` commands, and the publish helper's first line (quoted verbatim) stay exactly as they are.
+
 ### Rules
 
 - Do not invent features not in the goal
@@ -209,6 +217,12 @@ Before outputting plan, verify:
 **Agent Output:**
 
 ```markdown
+Done: Planned the dark mode toggle as three steps: build it, test it, commit it.
+Not done: nothing is built yet
+Your decision: none — next, start the first step
+
+## Details
+
 ## PROJECT CONTEXT
 Working on: `~/my-app`
 Tech Stack: React 18 + Next.js 14 + Tailwind CSS

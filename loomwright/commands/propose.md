@@ -52,6 +52,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/propose-domain.sh"                          
 # --from-scorecard: scripts/propose-scorecard.sh, under the same plugin root
 ```
 
+**Final report and questions:** Read `${CLAUDE_PLUGIN_ROOT}/skills/plain-language/SKILL.md` before writing the final report or asking the owner a question, and follow it (plain summary first, technical items under `Details`); the drafts, their `evidence-set:` / `domain-gap:` token lines and each script's printed output and named stderr reasons stay exactly as they are.
+
 ## Parameters
 
 | Flag | Default | Description |
