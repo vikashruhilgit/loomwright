@@ -230,6 +230,12 @@
 #               `## Run Config` when it differs), the `auto_review suppressed` line, the `/autonomous`
 #               spawn (fresh phases: the Supervisor phase spawn on the saved brief; no brief recorded
 #               for this pass ⇒ `plan` first, nothing written)
+#   optout      RUN entry, before the suppress (ns_optout_gate): the item's brief File Impact Map and Touches,
+#               judged by the test-integrity guard's own predicate; a guarded file in a launch whose environment
+#               lacks LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1 asks AUT-OPTOUT once a pass (owner-only; `Relaunch with
+#               the opt-out` only in a lane, carried out by lane-answer's one-launch relaunch) ⇒ `gate opt-out: …`
+#               lines; Abort the item ⇒ the no-PR line `user_aborted_at_gate_optout` + no_pr_stop; can't ask ⇒
+#               Go on without it
 #   run-result  the RUN report: `config-restore` + the `auto_review restored` line — BEFORE any drain
 #               spawn (the suppress window wraps RUN only)
 #   run-record  the `session_id` line, `current-set … --pr --branch` BEFORE the `ran /autonomous → PR`
@@ -4011,6 +4017,104 @@ ns_plan_result() {
   NEXT=rate-limit
 }
 
+# ------------------------------------------------------------------------------------------------
+# step: optout — the test-integrity guard's opt-out, asked ONCE before the build (AUT-OPTOUT, owner-only)
+# ------------------------------------------------------------------------------------------------
+# The guard (guard-test-integrity.sh + guard-backstop.sh) denies an armed session every edit of the files it protects
+# unless the session's LAUNCH environment carries LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1 (docs/HOOKS.md "Opt-out —
+# process env only"). An item that must edit one used to find out halfway through its Supervisor phase, and a lane
+# then asked in free text, which nothing could carry out and a host's auto mode could answer. RUN asks instead, before
+# anything is built: the brief's File Impact Map (Modify and Create) plus the item's Touches, judged by the guard's
+# own predicate (bs_is_protected_rel; a top-level conftest.py and .supervisor/guard/ too). The answer:
+#   Relaunch with the opt-out — offered only in a lane (the `?` label): automate-lanes.sh lane-answer delivers it by
+#     resuming the lane ONCE with the opt-out set in that child process only (relay.sh _lanes_optout_once); never
+#     stored, so a later resume runs without it and RUN asks again. Answered here without it in this environment ⇒
+#     the same question again (nothing else could set it)
+#   Go on without it — the Supervisor phase runs; a denied guarded edit stops the item (its no-PR line names why)
+#   Abort the item — the pinned no-PR line `user_aborted_at_gate_optout`, parked no_pr_stop (a gate stop: no
+#     requirement fingerprint, so a later re-pick plans again)
+# Can't ask (--non-interactive, or the ask tool unavailable) ⇒ Go on without it: the safe default, never the opt-out.
+NS_OPTOUT_ENV=LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS
+ns_optout_env_set() { [ "$(printenv "$NS_OPTOUT_ENV" 2>/dev/null)" = 1 ]; }
+# ns_optout_guarded <brief|''> — the files of this item the guard protects, one repo-relative path a line (sorted)
+ns_optout_guarded() {
+  local b="$1"
+  {
+    if [ -n "$b" ] && [ -f "$ROOT/${b#./}" ]; then ns_brief_files "$ROOT/${b#./}" | cut -f2; fi
+    bash "$H" plan-waves "$ITEM" --touches --root "$ROOT" 2>/dev/null </dev/null | awk 'NF == 1 && /[\/.]/'
+  } | env LC_ALL=C sort -u | bash -c '. "$1/guard-backstop.sh" >/dev/null 2>&1 || { echo "guard predicate unavailable" >&2; exit 2; }
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue; p="${p#./}"
+      case "$p" in conftest.py|.supervisor/guard/*) printf "%s\n" "$p"; continue ;; esac
+      bs_is_protected_rel "" "$p" && printf "%s\n" "$p"
+    done; exit 0' _ "$HERE"
+}
+# ns_optout_declined — 0 when this item's current `picked` segment already records the owner's (or the no-ask
+# default's) Go on without it: RUN does not ask again in that pass
+ns_optout_declined() {
+  ns_section '## Progress' | NS_I="${ITEM#./}" awk '
+    BEGIN { i = ENVIRON["NS_I"] }
+    { x = $0; sub(/^- /, "", x); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
+      if (index(x, "picked ") == 1) { p = substr(x, 8); sub(/[ ;,].*/, "", p); sub(/^\.\//, "", p); cur = (p == i); d = 0; next }
+      if (cur && index(x, "gate opt-out: not set — going on without it") == 1) d = 1 }
+    END { exit (d ? 0 : 1) }'
+}
+ns_optout_without() { # <why> — the Go on without it line; RUN goes on
+  ns_once once_oo_without ns_progress "$(ns_ts) gate opt-out: not set — going on without it ($1); a denied edit of a guarded file stops the item — guarded: $(ns_br_list "$(st optout_guarded)")"
+}
+# ns_optout_question [<why the question is asked again>] — the AUT-OPTOUT ask (its labels: lane-policy.sh catalog)
+ns_optout_question() {
+  local opts
+  if ns_lane; then opts='["Relaunch with the opt-out", "Go on without it", "Abort the item"]'; else opts='["Go on without it", "Abort the item"]'; fi
+  "$JQ" -cn --arg g "$(ns_br_list "$(st optout_guarded)")" --arg w "${1:-}" --argjson o "$opts" --argjson lane "$(ns_lane && echo true || echo false)" '[{header: "AUT-OPTOUT",
+    question: ($w + "This item has to edit files the test-integrity guard protects (" + $g + "), and this launch does not carry the guard'"'"'s opt-out, so the guard will deny those edits once the Supervisor phase starts. Nothing has been built yet. "
+      + (if $lane then "Relaunch with the opt-out resumes this lane once with the guard'"'"'s opt-out set for that launch only (never stored; a later resume runs without it). " else "To run with the opt-out, choose Abort the item, then resume the run from a shell that sets the guard'"'"'s opt-out for that one launch (docs/HOOKS.md, Opt-out). " end)
+      + "Go on without it builds the item and stops it at the first denied edit; Abort the item stops it now with no PR. Only the owner can answer this."),
+    options: $o}]'
+}
+# ns_optout_gate <brief|''> — 0 RUN goes on · 3 the AUT-OPTOUT ask is emitted (NEXT=optout) · 1 an error
+ns_optout_gate() {
+  local g
+  g="$(ns_optout_guarded "$1")" || ns_err "gate opt-out check: the guard's predicate could not be read — not asked; the guard itself still denies"
+  [ -n "$g" ] || return 0
+  st_set optout_guarded "$g"
+  if ns_optout_env_set; then
+    ns_once once_oo_env ns_progress "$(ns_ts) gate opt-out: set in this launch's environment — guarded: $(ns_br_list "$g")" || return 1
+    return 0
+  fi
+  ns_optout_declined && return 0
+  if ! ns_interactive; then ns_optout_without "no one to ask: --non-interactive" || return 1; return 0; fi
+  ns_emit_ask optout AUT-OPTOUT "gate opt-out: not set — going on without it" "$(ns_optout_question)"
+  NEXT=optout
+  return 3
+}
+ns_optout() {
+  local ans="$ANSWER" lab
+  ANSWER=""
+  [ -n "$ans" ] || { NEXT=run; return 0; }   # re-entered with no answer: RUN checks again
+  if [ "$(rj "$ans" cant_ask)" = true ]; then ns_optout_without "no one to ask: the ask tool is unavailable" || return 1; NEXT=run; return 0; fi
+  lab="$(printf '%s' "$ans" | "$JQ" -r '(.answers // [.answer])[0] // empty' 2>/dev/null)"
+  printf '%s' "$PENDING_TEXT" | "$JQ" -e --arg l "$lab" '.questions[0].options | index($l) != null' >/dev/null 2>&1 \
+    || { ns_err "optout: '$lab' is not an option of the AUT-OPTOUT question — nothing written"; NS_RC=2; return 1; }
+  case "$lab" in
+    "Relaunch with the opt-out")
+      if ! ns_optout_env_set; then
+        # only lane-answer's relaunch can set it; an answer that reached this launch another way changes nothing
+        ns_err "optout: Relaunch with the opt-out reached a launch without the guard's opt-out — asked again; only automate-lanes.sh lane-answer's relaunch carries it"
+        ns_emit_ask optout AUT-OPTOUT "gate opt-out: not set — going on without it" \
+          "$(ns_optout_question "Your answer Relaunch with the opt-out reached this lane without the opt-out, so nothing changed. ")"
+        NEXT=optout; return 0
+      fi
+      ns_once once_oo_env ns_progress "$(ns_ts) gate opt-out: set for this launch only (owner answered AUT-OPTOUT: Relaunch with the opt-out) — guarded: $(ns_br_list "$(st optout_guarded)")" || return 1
+      NEXT=run ;;
+    "Go on without it") ns_optout_without "owner answered AUT-OPTOUT: Go on without it" || return 1; NEXT=run ;;
+    "Abort the item")
+      ns_once once_oo_abort ns_progress "$(ns_ts) ran /autonomous — no PR: user_aborted_at_gate_optout (the owner chose Abort the item at AUT-OPTOUT; guarded: $(ns_br_list "$(st optout_guarded)"))" || return 1
+      ns_run_park optout no_pr_stop "$(ns_ts) parked no_pr_stop — user_aborted_at_gate_optout" 1 \
+        "$ITEM stopped with no PR (user_aborted_at_gate_optout: the owner chose Abort the item at AUT-OPTOUT) — parked no_pr_stop; nothing was built. $(ns_no_pr_stop_next)" ;;
+  esac
+}
+
 # ================================================================================================
 # step: run — suppress `.auto_review` (§7), then the `/autonomous` spawn (§6 step 2)
 # ================================================================================================
@@ -4165,6 +4269,14 @@ ns_run() {
       "same "*|"accepted "*) ;;
       *) ns_req_hold "$x"; return ;;
     esac
+  fi
+  # THE GATE OPT-OUT (AUT-OPTOUT) — before this pass writes anything for RUN (the driver line, the suppress) and
+  # before the Supervisor phase can edit a file: an item whose brief or Touches names a file the test-integrity guard
+  # protects, in a launch whose environment lacks the opt-out, asks the owner once (ns_optout_gate)
+  if [ "$(st suppressed)" != true ]; then
+    ns_optout_gate "$brief"; rc=$?
+    [ "$rc" = 3 ] && return 0
+    [ "$rc" = 0 ] || return 1
   fi
   if ns_fresh; then ns_driver_sid || return 1; fi
   ns_cfg_paths
@@ -4431,7 +4543,7 @@ ns_429_hint() { # <payload session id> <row ts> — the closest-preceding STOP_F
 ns_no_pr_class() {
   case "${1:-}" in
     launch_pad_blocked|user_discarded_at_phase_6|user_aborted_at_launch_pad|user_aborted_at_no_go|user_aborted_at_plan_review_fail) printf owner ;;
-    launch_pad_cant_ask_non_interactive|non_interactive_without_fallback|preflight_overlap_detected|rubric_dropped_from_brief|phase_died_resume_limit) printf gate ;;
+    launch_pad_cant_ask_non_interactive|non_interactive_without_fallback|preflight_overlap_detected|rubric_dropped_from_brief|phase_died_resume_limit|user_aborted_at_gate_optout) printf gate ;;
   esac
 }
 ns_item_cksum() { # the requirement's content fingerprint, one word; an unreadable file reads `missing`
@@ -6123,6 +6235,7 @@ ns_dispatch() {
     plan-result) ns_plan_result ;;
     tier) ns_tier ;;
     run) ns_run ;;
+    optout) ns_optout ;;
     run-result) ns_run_result ;;
     run-record) ns_run_record ;;
     rate-limit) ns_rate_limit ;;

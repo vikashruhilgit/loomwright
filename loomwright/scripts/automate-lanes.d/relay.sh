@@ -306,6 +306,7 @@ _lanes_answer_write_resume() {
   [ "$sel" != null ] && echo "lane-answer: Fix selected on this PR — drafts $(jq -r '.picks | map(tostring) | join(", ")' <<<"$sel") recorded for the lane's AUT-DISMISS decision"
   _lanes_spawn "" "$sid" "(resume after answer $id via $via)"; rc=$?
   _lanes_launch_unlock
+  [ "$rc" = 0 ] && _lanes_optout_record_once "$via"
   _lanes_arm_answer_check
   return "$rc"
 }
@@ -339,6 +340,41 @@ _lanes_answer_input() {
   fi
 }
 
+# AUT-OPTOUT (lane-policy.sh catalog; asked by automate-next-step.sh's optout step) is OWNER-ONLY: lane-answer refuses
+# `--answered-by` anyone but `owner` and a typed answer on it, and carries out its `Relaunch with the opt-out` itself —
+# the delivering resume IS the relaunch, with LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1 in that child's environment only
+# (launch.sh LN_OPTOUT_ONCE): never stored, never a `.gate-optout` fact, so a later resume runs without it.
+LN_OPTOUT_GATE="AUT-OPTOUT"; LN_OPTOUT_RELAUNCH="Relaunch with the opt-out"
+_lanes_optout_q() { jq -e --arg g "$LN_OPTOUT_GATE" 'any(.questions[]?; (.header? // "") == $g)' "$1" >/dev/null 2>&1; }
+# _lanes_optout_once <question_file> <answer_json> — 0 when the answer picks Relaunch with the opt-out on the AUT-OPTOUT question
+_lanes_optout_once() {
+  jq -e --argjson in "$2" --arg g "$LN_OPTOUT_GATE" --arg l "$LN_OPTOUT_RELAUNCH" '[.questions | to_entries[]
+      | select((.value.header? // "") == $g) | .key | tostring] as $ks
+    | any($ks[]; (($in.answers // {})[.] // "" | tostring | sub(" *\\(Recommended\\)$"; "")) == $l)' "$1" >/dev/null 2>&1
+}
+# _lanes_optout_check <question_file> <answer_json> <by> <byset> — the owner-only refusals; sets LN_OPTOUT_ONCE
+_lanes_optout_check() {
+  LN_OPTOUT_ONCE=0
+  if ! _lanes_optout_q "$1"; then
+    [ "$4" = 0 ] || die "lane-answer: refused — --answered-by applies to a scope_hold or $LN_OPTOUT_GATE answer only"
+    return 0
+  fi
+  [ "$3" = owner ] || die "lane-answer: refused — $LN_OPTOUT_GATE is owner-only: no one but the owner answers it (--answered-by '$3'); nothing written"
+  jq -e '.other == null' >/dev/null 2>&1 <<<"$2" || die "lane-answer: refused — $LN_OPTOUT_GATE takes one of its own labels, never a typed answer; nothing written"
+  if _lanes_optout_once "$1" "$2"; then
+    [ "$LN_WITHOUT_OPTOUT" != 1 ] || die "lane-answer: refused — $LN_OPTOUT_RELAUNCH and --without-gate-optout contradict each other; pass one"
+    LN_OPTOUT_ONCE=1
+  fi
+}
+# _lanes_optout_record_once <via> — after a spawn that carried the one-launch grant: ONE coordinator run file line
+_lanes_optout_record_once() {
+  [ "$LN_OPTOUT_ONCE" = 1 ] || return 0
+  echo "lane-answer: $LN_LANE relaunched once with the test-integrity guard's opt-out set in that process only (owner answered $LN_OPTOUT_GATE: $LN_OPTOUT_RELAUNCH); not stored — a later resume runs without it"
+  bash "$HELPERS" progress-append "$LN_PRIMARY/.supervisor/automate/$LN_PARENT.md" \
+    "$(now_utc) gate opt-out: $LN_LANE relaunched once with the opt-out (owner answered $LN_OPTOUT_GATE via $1); not stored — a later resume runs without it" >/dev/null 2>&1 </dev/null \
+    || echo "lane-answer: the gate opt-out line was not written to the coordinator run file (progress-append failed)"
+}
+
 lanes_answer() {
   local dir="" id="" owner="" via=cli by=owner byset=0 deliver=0 alabel="" ahave=0 afile="" nfile="" selflag="" selhave=0
   while [ "$#" -gt 0 ]; do
@@ -356,7 +392,7 @@ lanes_answer() {
     esac
   done
   _lane_ctx "$dir" || die "lane-answer: not a lane: ${dir:-<none>}"
-  { [ "$byset" = 0 ] || { [ "$id" = scope_hold ] && [ "$deliver" = 0 ]; }; } || die "lane-answer: refused — --answered-by applies to a scope_hold answer only"
+  { [ "$byset" = 0 ] || [ "$deliver" = 0 ]; } || die "lane-answer: refused — --answered-by applies to a scope_hold or $LN_OPTOUT_GATE answer only"
   if [ "$deliver" = 1 ]; then
     [ -z "$id" ] || die "lane-answer: --deliver-pending takes no tool_use_id (it delivers the stored one)"
     { [ "$ahave" = 0 ] && [ "$selhave" = 0 ] && [ -z "$afile$nfile" ]; } || die "lane-answer: --deliver-pending takes no answer (it delivers the stored one)"
@@ -388,6 +424,7 @@ lanes_answer() {
   out="$(_lanes_validate_answers "$qf" "$in" typed)" || die "lane-answer: refused — $(sed -E 's/^jq: error \(at [^)]*\): //' <<<"$out")"
   local sel; sel="$(_lanes_dismiss_selection "$qf" "$in")" || die "lane-answer: refused — $sel"
   local typed; typed="$(_lanes_typed_questions "$qf" "$in")"
+  _lanes_optout_check "$qf" "$in" "$by" "$byset"
   local sid; sid="$(jq -r '.session_id // empty' <<<"$last")"; [ -n "$sid" ] || sid="$(_lanes_session_id)"
   [ -n "$sid" ] || die "lane-answer: refused — no session id to resume"
   local note; note="$(jq -r '.note // ""' <<<"$in")"
@@ -439,6 +476,8 @@ _lanes_deliver_pending() {
   out="$(_lanes_validate_answers "$qf" "$in" typed)" || _discard "$(sed -E 's/^jq: error \(at [^)]*\): //' <<<"$out")"
   local sel; sel="$(_lanes_dismiss_selection "$qf" "$in")" || _discard "$sel"
   note="$(jq -r '.note // ""' <<<"$in")"; via="$(jq -r '.via // "cli"' "$pf")"; case "$via" in ''|*[!A-Za-z0-9_.-]*) via=cli ;; esac
+  # the pending answer's own pick decides the one-launch grant again (a held AUT-OPTOUT relaunch is delivered with it)
+  _lanes_optout_check "$qf" "$in" owner 0
   sid="$(jq -r '.session_id // empty' <<<"$last")"; [ -n "$sid" ] || sid="$(_lanes_session_id)"
   [ -n "$sid" ] || die "lane-answer: refused — no session id to resume"
   _lanes_launch_lock || die "lane-answer: refused — $LN_LANE — launch lock busy (another launch of this lane is in flight)"
