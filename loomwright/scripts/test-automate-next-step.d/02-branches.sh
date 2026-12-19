@@ -443,3 +443,98 @@ b20_e_darwin() { b20_e "$1" Darwin; }
 b20_e_linux() { b20_e "$1" Linux; }
 b20_pin sepd b20_e_darwin ' for $ITEM${gw:+ — $gw}" "$gw" ;;' ' for $ITEM${gw:+ — $gw}" ;;' "Darwin: the banner's separate why dropped"
 b20_pin sepl b20_e_linux ' for $ITEM${gw:+ — $gw}" "$gw" ;;' ' for $ITEM${gw:+ — $gw}" ;;' "Linux: the banner's separate why dropped"
+# B21 — condition 4's `FLAG: bypass_actor <name>` lines on the gate's stderr reach ## Progress as ONE
+# `<ts> gate-eval: flags — …` line: right after the MERGE line (which stays byte-identical to the unflagged case),
+# or right after a PARK's own park line (ns_park; ns_merge_park under --merge-parked); none when the gate flagged
+# nothing; past 3 names the first 3 joined by `; `, then ` (+<n> more)`. The gate is the real automate-helpers.sh:
+# the case's own `gh` rows (one ruleset rule + its detail) are put FIRST in the stub table, so they answer before
+# the fixture's `rules/branches/* → []` row. Mutation controls: each write and the line's label deleted ⇒ red.
+B21_RULE='[{"type":"pull_request","ruleset_id":7,"parameters":{"required_approving_review_count":1}}]'
+b21_actor() { printf '{"actor_type":"RepositoryRole","actor_id":%s,"bypass_mode":"always"}' "$1"; }
+b21_rows() { # <bypass_actors JSON> — the ruleset rows that make the gate print one FLAG line per human actor
+  printf '%s\n' "0${TAB}api --method GET repos/*/rules/branches/*${TAB}$B21_RULE" \
+    "0${TAB}api --method GET repos/*/rulesets/7${TAB}{\"id\":7,\"enforcement\":\"active\",\"bypass_actors\":$1}"
+}
+b21_run() { # <driver> <case> <rows ("" = none)> <results text> — a fresh scratch, <rows> first in its gh table
+  new_scratch "$FIX/$2" || { DRIVE_ERR="scratch not built"; return 1; }
+  if [ -n "$3" ]; then { printf '%s\n' "$3"; cat "$CASE_GH"; } > "$CASE_GH.t" && mv "$CASE_GH.t" "$CASE_GH"; fi
+  printf '%s\n' "$4" > "$CASE_DIR/b21.results"; drive "$FIX/$2" "$1" "$CASE_DIR/b21.results"
+}
+b21_progress() { awk '/^## /{ p = ($0 == "## Progress") ; next } p && /^- /' "$CASE_RF"; }   # the ## Progress lines
+b21_after() { # <fixed string> — the ## Progress line right after the first one holding it, timestamp stripped
+  b21_progress | awk -v s="$1" 'f { sub(/^- [^ ]+ /, ""); print; exit } index($0, s) { f = 1 }'
+}
+b21_strip() { b21_progress | grep -F -- "$1" | head -n 1 | sed 's/^- [^ ]* //'; }
+B21_MERGE_RES="$(grep -v '^#' "$FIX/gate-eval-merge/next-step.results")"
+B21_PARK_RES="call: --non-interactive --result '{\"drain_result\":\"READY\",\"termination_reason\":\"converged\",\"ready_sha\":\"028cbed6b8e3588f93731d6b862f0bc334de1d96\"}'
+expect: park"
+B21_ML=""   # the unflagged case's MERGE line, timestamp stripped (b21_a's baseline)
+b21_a() { # <driver> — one human actor ⇒ the MERGE line unchanged, then the flags line
+  b21_run "$1" gate-eval-merge "" "$B21_MERGE_RES"
+  [ -z "$DRIVE_ERR" ] && B21_ML="$(b21_strip 'gate-eval: MERGE')" && [ -n "$B21_ML" ] || { LEG_MSG="unflagged baseline: $DRIVE_ERR"; return 1; }
+  b21_run "$1" gate-eval-merge "$(b21_rows "[$(b21_actor 5)]")" "$B21_MERGE_RES"
+  [ -z "$DRIVE_ERR" ] || { LEG_MSG="flagged run: $DRIVE_ERR"; return 1; }
+  [ "$(b21_strip 'gate-eval: MERGE')" = "$B21_ML" ] || { LEG_MSG="MERGE line '$(b21_strip 'gate-eval: MERGE')' differs from the unflagged '$B21_ML'"; return 1; }
+  [ "$(b21_after 'gate-eval: MERGE')" = "gate-eval: flags — RepositoryRole:5:always" ] \
+    || { LEG_MSG="line after MERGE: '$(b21_after 'gate-eval: MERGE')'"; return 1; }
+  [ "$(b21_progress | grep -c 'gate-eval: flags')" = 1 ] || { LEG_MSG="flags lines: $(b21_progress | grep -c 'gate-eval: flags')"; return 1; }
+  [ ! -e "$CASE_ROOT/.supervisor/automate/$CASE_RUN.gate-eval.err" ] || { LEG_MSG="the gate's stderr file was left behind"; return 1; }
+}
+b21_b() { # <driver> — no FLAG line on the gate's stderr ⇒ no flags line (the unflagged MERGE, and the unflagged PARK)
+  b21_run "$1" gate-eval-merge "" "$B21_MERGE_RES"
+  [ -z "$DRIVE_ERR" ] && grep -q 'gate-eval: MERGE' < <(b21_progress) && ! grep -q 'gate-eval: flags' "$CASE_RF" \
+    || { LEG_MSG="unflagged MERGE: $DRIVE_ERR $(grep 'gate-eval' "$CASE_RF" | head -n 3 | tr '\n' ' ')"; return 1; }
+  b21_run "$1" gate-eval-unprotected-branch-park "" "$B21_PARK_RES"
+  [ -z "$DRIVE_ERR" ] && grep -qF ' — gate-eval PARK: unprotected_branch' "$CASE_RF" && ! grep -q 'gate-eval: flags' "$CASE_RF" \
+    || { LEG_MSG="unflagged PARK: $DRIVE_ERR"; return 1; }
+}
+b21_c() { # <driver> — five human actors ⇒ the first 3 joined by `; `, then ` (+2 more)`
+  b21_run "$1" gate-eval-merge "$(b21_rows "[$(b21_actor 1),$(b21_actor 2),$(b21_actor 3),$(b21_actor 4),$(b21_actor 6)]")" "$B21_MERGE_RES"
+  [ -z "$DRIVE_ERR" ] || { LEG_MSG="drive: $DRIVE_ERR"; return 1; }
+  [ "$(b21_after 'gate-eval: MERGE')" = "gate-eval: flags — RepositoryRole:1:always; RepositoryRole:2:always; RepositoryRole:3:always (+2 more)" ] \
+    || { LEG_MSG="line after MERGE: '$(b21_after 'gate-eval: MERGE')'"; return 1; }
+}
+b21_d() { # <driver> — a gate PARK (unprotected_branch) whose stderr flags a ruleset it cannot read and does not
+  # rely on ⇒ the flags line directly after the park's own line (decide-first: the dismissed step runs between)
+  b21_run "$1" gate-eval-unprotected-branch-park "$(printf '%s\n' "0${TAB}api --method GET repos/*/rules/branches/*${TAB}[{\"type\":\"deletion\",\"ruleset_id\":9}]" \
+    "1${TAB}api --method GET repos/*/rulesets/9${TAB}gh: Not Found (HTTP 404)")" "$B21_PARK_RES"
+  [ -z "$DRIVE_ERR" ] || { LEG_MSG="drive: $DRIVE_ERR"; return 1; }
+  [ "$(b21_after ' — gate-eval PARK: unprotected_branch')" = "gate-eval: flags — unreadable:9" ] \
+    || { LEG_MSG="line after the park line: '$(b21_after ' — gate-eval PARK: unprotected_branch')'"; return 1; }
+  [ "$(b21_progress | grep -c 'gate-eval: flags')" = 1 ] || { LEG_MSG="flags lines: $(b21_progress | grep -c 'gate-eval: flags')"; return 1; }
+}
+# --merge-parked: 13-merge-parked-lib's spy, its gate-eval also printing MP_GATE_ERR on stderr
+. "$TNS_D/13-merge-parked-lib.sh"
+b21_mp_spy() { # <driver> — mp_spy plus the stderr line
+  local drv h; drv="$(mp_spy "$1")" || return 1; h="$(dirname "$drv")/automate-helpers.sh"
+  awk '/^    printf .%s\\n. "\$\{MP_GATE_OUT:-MERGE\}"; exit 0 ;;$/ && !d { print "    [ -z \"${MP_GATE_ERR:-}\" ] || printf '"'"'%s\\n'"'"' \"$MP_GATE_ERR\" >&2"; d = 1 } { print }' \
+    "$h" > "$h.t" && mv "$h.t" "$h" && grep -q 'MP_GATE_ERR' "$h" && printf '%s' "$drv"
+}
+b21_e() { # <driver> — --merge-parked: the gate's PARK ⇒ the flags line right after the merge-park line
+  local drv; drv="$(b21_mp_spy "$1")" && mp_new || { LEG_MSG="spy / scratch"; return 1; }
+  mp_seam "MP_GATE_OUT=PARK: checks_not_green" "MP_GATE_ERR=FLAG: bypass_actor User:octo:pull_request"
+  mp_call "$drv"
+  [ "$MP_RC" = 0 ] && grep -q " merge-parked $MP_PR — PARK: checks_not_green " "$CASE_RF" || { mp_fail "the merge-park"; return 1; }
+  [ "$(b21_after " merge-parked $MP_PR — PARK: checks_not_green ")" = "gate-eval: flags — User:octo:pull_request" ] \
+    || { LEG_MSG="line after the merge-park line: '$(b21_after " merge-parked $MP_PR — PARK: checks_not_green ")'"; return 1; }
+}
+for B21_L in "a:one human bypass actor ⇒ the MERGE line byte-identical to the unflagged case, then '<ts> gate-eval: flags — RepositoryRole:5:always'" \
+  "b:no FLAG line on the gate's stderr ⇒ no flags line (MERGE and PARK)" \
+  "c:five flags ⇒ the first 3 joined by '; ', then ' (+2 more)'" \
+  "d:a gate PARK ⇒ the flags line directly after the park's own ## Progress line" \
+  "e:--merge-parked's gate PARK ⇒ the flags line directly after the merge-park line"; do
+  LEG_MSG=""
+  if "b21_${B21_L%%:*}" "$DRIVER"; then ok "B21${B21_L%%:*}: ${B21_L#*:}"; else no "B21${B21_L%%:*}: $LEG_MSG"; fi
+done
+b21_pin() { # <name> <leg fn> <anchor> <replacement> <what>
+  local m; LEG_MSG=""
+  if m="$(build_mutant "b21$1" "$3" "$4")"; then
+    if "$2" "$m"; then no "B21 mutation control ($5): the leg stayed green"
+    else ok "B21 mutation control ($5): the leg fails on the mutant (${LEG_MSG:0:120})"; fi
+  else no "B21 mutation control ($5): mutant not built"; fi
+}
+b21_pin label b21_a 'printf "gate-eval: flags — %s%s"' 'printf "%s%s"' "the line's 'gate-eval: flags — ' label deleted"
+b21_pin merge b21_a '      ns_gate_flags_write "$gfl"' '      :' 'the MERGE path write deleted'
+b21_pin park b21_d '  ns_gate_flags_write "$(st gate_flags)"' '  :' "ns_park's write deleted"
+b21_pin mpark b21_e 'ns_once once_mp_flags ns_gate_flags_write "$(st gate_flags)"' ':' "ns_merge_park's write deleted"
+b21_pin cap b21_c '(n <= 3)' '(n <= 9)' 'the 3-name cap lifted'
