@@ -88,3 +88,9 @@ loomwright/scripts/validate-worker-result.py
 loomwright/skills/async-orchestration/SKILL.md
 scripts/check-contract-parity.sh
 changelog.d/routed-write-seats-run-or-say-blocked.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-19T05:38:27Z
+- **Brief:** unknown
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1115
