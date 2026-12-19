@@ -557,7 +557,10 @@ if [ -n "$TAH_ONLY" ]; then rm -rf "$SPLIT_D"; fi
 # `ruleset_enforceable` join the refused ctx keys — a gate change. Its review fix re-pins for condition 4's in-body
 # park-order comment only: a counted rule's malformed check list parks rulesets_unreadable and a malformed classic
 # bypass allowance parks ruleset_bypass_unreadable (judged in gate-ruleset-bypass.sh; no gate code line changed).
-GE_BODY_CKSUM="1309199481 42584"
+# Its second review fix moves the malformed classic bypass allowance into the classic branch of condition 4: it now
+# parks protection_unreadable before the rules read (the classic read's park), and the park-order comment follows —
+# a gate change.
+GE_BODY_CKSUM="2368588355 43329"
 ge_got="$(awk '/^gate_eval\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$HERE/automate-helpers.sh" | cksum | tr -s ' \t' ' ')"
 if [ "$ge_got" = "$GE_BODY_CKSUM" ]; then ok "gate_eval() body unchanged (cksum $GE_BODY_CKSUM)"
 else no "gate_eval() body changed: cksum '$ge_got', pinned '$GE_BODY_CKSUM'"; fi

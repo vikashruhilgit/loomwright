@@ -135,19 +135,22 @@ else
   no "E4 AC8 wrong (admins='$B4_A' app='$B4_B' users-teams='$B4_C')"
 fi
 # A malformed classic allowance (a list that is not an array of objects, or an allowance that is not an object) is
-# never read as empty: it parks ruleset_bypass_unreadable, with or without --trust-unprotected. A null list is absent.
-B4_BAD=""
+# never read as empty: it is the classic read's fault and parks protection_unreadable, with or without
+# --trust-unprotected, before the rules read. A null list is absent.
+B4_BAD=""; rm -f "$GH_STUB_DIR/rulesets.log"
 for B4_AL in '{"apps":{"slug":"renovate"}}' '{"apps":"renovate"}' '{"apps":["renovate"]}' '{"users":{"login":"x"}}' \
              '{"teams":[1]}' '"x"' '[]'; do
   printf '{"required_pull_request_reviews":{"required_approving_review_count":1,"bypass_pull_request_allowances":%s},"required_status_checks":{"contexts":["ci"]},"enforce_admins":{"enabled":true}}\n' "$B4_AL" > "$GH_STUB_DIR/protection.json"
   b4 "$(pass_ctx | jq '.trust_unprotected=true')"
-  [ "$RUN_OUT" = "PARK: ruleset_bypass_unreadable" ] && [ "$(merges)" -eq 0 ] || B4_BAD="$B4_BAD [$B4_AL ⇒ '$RUN_OUT' merges=$(merges)]"
+  [ "$RUN_OUT" = "PARK: protection_unreadable" ] && [ "$(merges)" -eq 0 ] && [ ! -f "$GH_STUB_DIR/rulesets.log" ] \
+    || B4_BAD="$B4_BAD [$B4_AL ⇒ '$RUN_OUT' merges=$(merges) rules read: $([ -f "$GH_STUB_DIR/rulesets.log" ] && echo yes || echo no)]"
+  rm -f "$GH_STUB_DIR/rulesets.log"
 done
 printf '{"required_pull_request_reviews":{"required_approving_review_count":1,"bypass_pull_request_allowances":{"users":null,"teams":[],"apps":null}},"required_status_checks":{"contexts":["ci"]},"enforce_admins":{"enabled":true}}\n' > "$GH_STUB_DIR/protection.json"
 b4 "$(pass_ctx)"
 [ "$RUN_OUT" = "MERGE" ] && [ "$(merges)" -eq 1 ] && [ -z "$RUN_FLAGS" ] || B4_BAD="$B4_BAD [null lists ⇒ '$RUN_OUT' flags='$RUN_FLAGS']"
 if [ -z "$B4_BAD" ]; then
-  ok "E4 AC8: a malformed classic bypass allowance (an apps object / string / non-object entry, an allowance that is not an object) ⇒ PARK: ruleset_bypass_unreadable, no merge; null lists read as absent ⇒ MERGE"
+  ok "E4 AC8: a malformed classic bypass allowance (an apps object / string / non-object entry, an allowance that is not an object) ⇒ PARK: protection_unreadable before the rules read, no merge; null lists read as absent ⇒ MERGE"
 else
   no "E4 AC8 malformed allowance wrong:$B4_BAD"
 fi
@@ -165,8 +168,18 @@ b4_detail 202 '{"id":202,"enforcement":"evaluate","bypass_actors":[]}'
 b4 "$(pass_ctx)"
 [ "$RUN_OUT" = "MERGE" ] && [ "$(merges)" -eq 1 ] || B4_BAD="$B4_BAD [evaluate malformed ⇒ '$RUN_OUT']"
 rm -f "$GH_STUB_DIR/ruleset-detail-202.json"
+# Its ruleset's enforcement unread (a failed or enforcement-less detail read): the malformed list is still judged,
+# so it parks rulesets_unreadable rather than dropping to a flag beside enforceable classic protection.
+for B4_D in FAIL '{"id":9,"bypass_actors":[]}'; do
+  rm -f "$GH_STUB_DIR/ruleset-detail-9.json" "$GH_STUB_DIR/ruleset-detail-9-fail"
+  if [ "$B4_D" = FAIL ]; then touch "$GH_STUB_DIR/ruleset-detail-9-fail"; else b4_detail 9 "$B4_D"; fi
+  printf '%s\n' '[{"type":"required_status_checks","ruleset_id":9,"parameters":{"required_status_checks":[{"integration_id":1}]}}]' > "$GH_STUB_DIR/rulesets.json"
+  b4 "$(pass_ctx | jq '.trust_unprotected=true')"
+  [ "$RUN_OUT" = "PARK: rulesets_unreadable" ] && [ "$(merges)" -eq 0 ] || B4_BAD="$B4_BAD [unread $B4_D + malformed ⇒ '$RUN_OUT']"
+done
+rm -f "$GH_STUB_DIR/ruleset-detail-9.json" "$GH_STUB_DIR/ruleset-detail-9-fail"
 if [ -z "$B4_BAD" ]; then
-  ok "E4 AC13: a counted required_status_checks rule with a malformed check list ⇒ PARK: rulesets_unreadable (even with --trust-unprotected); an evaluate ruleset's list is not judged"
+  ok "E4 AC13: a required_status_checks rule with a malformed check list on an active or unread-enforcement ruleset ⇒ PARK: rulesets_unreadable (even with --trust-unprotected); an evaluate ruleset's list is not judged"
 else
   no "E4 AC13 malformed check list wrong:$B4_BAD"
 fi
@@ -282,6 +295,14 @@ fi
 B4_BAD=""
 reset_live; touch "$GH_STUB_DIR/protection-fail" "$GH_STUB_DIR/rulesets-fail"
 b4 "$(pass_ctx)"; [ "$RUN_OUT" = "PARK: protection_unreadable" ] || B4_BAD="$B4_BAD [protection_unreadable vs rulesets_unreadable ⇒ '$RUN_OUT']"
+# A malformed classic allowance is protection_unreadable too: it beats a failed rules read and a relied-on
+# ruleset's failed detail read.
+B4_MAL='{"required_pull_request_reviews":{"required_approving_review_count":1,"bypass_pull_request_allowances":{"apps":"x"}},"required_status_checks":{"contexts":["ci"]},"enforce_admins":{"enabled":true}}'
+reset_live; printf '%s\n' "$B4_MAL" > "$GH_STUB_DIR/protection.json"; touch "$GH_STUB_DIR/rulesets-fail"
+b4 "$(pass_ctx)"; [ "$RUN_OUT" = "PARK: protection_unreadable" ] || B4_BAD="$B4_BAD [malformed allowance vs rulesets_unreadable ⇒ '$RUN_OUT']"
+reset_live; printf '%s\n' "$B4_MAL" > "$GH_STUB_DIR/protection.json"; printf '%s\n' "$B4_PR" > "$GH_STUB_DIR/rulesets.json"
+touch "$GH_STUB_DIR/ruleset-detail-201-fail"
+b4 "$(pass_ctx)"; [ "$RUN_OUT" = "PARK: protection_unreadable" ] || B4_BAD="$B4_BAD [malformed allowance vs ruleset_bypass_unreadable ⇒ '$RUN_OUT']"
 reset_live; b4_ruleset_only '[{"type":"pull_request","ruleset_id":201,"parameters":{"required_approving_review_count":1}},{"type":"deletion"}]'
 touch "$GH_STUB_DIR/ruleset-detail-201-fail"
 b4 "$(pass_ctx)"

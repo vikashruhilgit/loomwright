@@ -510,14 +510,16 @@ _ge_protection_class() {
 #           2026-12-19). A rule counts only when its ruleset's detail reads `enforcement: active`; a
 #           counted rule requiring a check or >=1 approving review is enforceable and only counted
 #           rules' checks join cond 5's list. Parks, in this order: `protection_unreadable` (the
-#           classic read, below), `rulesets_unreadable` (the rules read failed — any 403 but the
+#           classic read, below, or enforceable classic protection whose
+#           bypass_pull_request_allowances is not an object of absent / null / array-of-object
+#           users, teams, apps), `rulesets_unreadable` (the rules read failed — any 403 but the
 #           paid-plan one, a 5xx, a body that is not a rule array — or a rule has no numeric
-#           `ruleset_id`, a counted required_status_checks rule's list is not objects each with a
-#           non-empty string `context`, or a library will not load), `ruleset_bypass_unreadable` (a
-#           ruleset the gate would rely on has a detail read that failed, no `enforcement`, or no
-#           `bypass_actors` — returned only to callers with write access; a missing list is never
-#           `[]` — or enforceable classic protection's bypass_pull_request_allowances is not an
-#           object of absent / null / array-of-object users, teams, apps), `unprotected_branch`, then `protection_bypassable (<first 3 actors, "; ">)`: a
+#           `ruleset_id`, a required_status_checks rule whose ruleset is not known to be evaluate /
+#           disabled has a list that is not objects each with a non-empty string `context`, or a
+#           library will not load), `ruleset_bypass_unreadable` (a ruleset the gate would rely on
+#           has a detail read that failed, no `enforcement`, or no `bypass_actors` — returned only
+#           to callers with write access; a missing list is never `[]`), `unprotected_branch`, then
+#           `protection_bypassable (<first 3 actors, "; ">)`: a
 #           non-human actor (Integration — Copilot included — DeployKey, a classic app allowance, an
 #           unknown actor_type) can bypass relied-on protection in a mode other than pull_request.
 #           Human actors (and any actor in pull_request mode, classic `enforce_admins` off, classic
@@ -1104,11 +1106,11 @@ GEPARTS
   # Rulesets are read too (required-checks-rulesets.sh, issue #874), then each ruleset's own detail
   # (gate-ruleset-bypass.sh): a rule counts only when its ruleset reads `enforcement: active`, and
   # only counted rules make the branch enforceable or join cond 5's list. Park order inside cond 4:
-  # protection_unreadable (classic read) → rulesets_unreadable (rules read, a rule without a
-  # ruleset_id, a counted rule's malformed check list, or a library that will not load) →
-  # ruleset_bypass_unreadable (a relied-on ruleset's detail, or a malformed classic bypass
-  # allowance) → unprotected_branch → protection_bypassable (a non-human actor can bypass
-  # relied-on protection outside a pull request). --trust-unprotected covers unprotected_branch only.
+  # protection_unreadable (classic read, or a malformed classic bypass allowance) →
+  # rulesets_unreadable (rules read, a rule without a ruleset_id, a malformed check list on a rule
+  # not known to be evaluate / disabled, or a library that will not load) →
+  # ruleset_bypass_unreadable (a relied-on ruleset's detail) → unprotected_branch →
+  # protection_bypassable (a non-human actor can bypass relied-on protection outside a pull request). --trust-unprotected covers unprotected_branch only.
   # Human bypass actors are flagged on stderr (`FLAG: bypass_actor <name>`), whatever the verdict.
   local prot_raw prot_rc=0 protection_enforceable="false" required_contexts_json="[]" classic_json=""
   prot_raw="$("$GH" api "repos/$owner/$repo/branches/$live_base/protection" 2>&1)" || prot_rc=$?
@@ -1129,6 +1131,15 @@ GEPARTS
       ' 2>/dev/null)"
       [ -n "$required_contexts_json" ] || required_contexts_json="[]"
       classic_json="$prot_raw"
+      # Enforceable classic protection's bypass_pull_request_allowances names who may skip a review: a value that is
+      # not an object of absent / null / array-of-object users, teams, apps is unreadable, never read as empty.
+      if [ "$protection_enforceable" = "true" ] && ! printf '%s' "$prot_raw" | "$JQ" -e '
+          (.required_pull_request_reviews | if type == "object" then .bypass_pull_request_allowances else null end) as $a
+          | $a == null or (($a | type) == "object"
+                           and all($a.users, $a.teams, $a.apps; . == null or (type == "array" and all(.[]; type == "object"))))
+        ' >/dev/null 2>&1; then
+        echo "PARK: protection_unreadable"; return 0
+      fi
     else
       echo "PARK: protection_unreadable"; return 0
     fi
