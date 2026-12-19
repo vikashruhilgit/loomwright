@@ -239,3 +239,37 @@ if [ "$(grep -c 'run_status: \$rsj,' "$SB" | tr -d ' ')" = 1 ] && ! cmp -s "$SB"
     ok "SJ9 mutation (run_status hard-coded to running) turns the paused and done goldens red"
   else bad "SJ9 mutation control did not trip" "paused=[$sj9p] done=[$sj9d]"; fi
 else bad "SJ9 mutant not built (anchor not exactly once, unchanged, or bash -n failed)"; fi
+
+# SJ10 (automate-followups/41, run automate-2026-12-17-202218 lane L6): each lane's `escalation` and `network_retry`,
+# read from its run file by _lanes_escalation_json (the helper _lanes_lane_json embeds). A network park reads
+# waiting / exhausted against LOOMWRIGHT_NETWORK_RETRY_MAX; a lane running its re-drain reads retrying; any other
+# cause carries its escalation and no network_retry; no line ⇒ both null.
+sj10() { bash -c '. "$1/automate-lanes.d/handmerge.sh" 2>/dev/null; _lanes_escalation_json "$2" "$3"' _ "$HERE" "$@"; }
+SJ10="$SJR/sj10.md"
+sj10_rf() { # <escalation line or ""> <retry lines>
+  { printf '# Automate Run: r-L6\n## Status: paused\n## Current\n- item: a.md | status: escalated | pr: https://github.com/o/r/pull/1253 | branch: b\n- pause_reason: escalated\n'
+    [ -n "$1" ] && printf '%s\n' "$1"
+    printf '## Progress\n'; i=0; while [ "$i" -lt "$2" ]; do i=$((i + 1))
+      printf -- '- 2026-12-19T1%s:00:00Z network retry %s: https://github.com/o/r/pull/1253 parked escalated network (pr-claim.sh renew-if-due) — GitHub answers again\n' "$i" "$i"; done; } > "$SJ10"
+}
+SJ10_NET='- escalation_cause: network | check: pr-claim.sh renew-if-due | run_id: null | attempt: null | sha: null | error: claim_lost — unreadable reason=error connecting to api.github.com'
+sj10_rf "$SJ10_NET" 0
+check "SJ10a a network park, no retry yet ⇒ escalation {network, step, error}, network_retry waiting 0 of 3" "$(sj10 "$SJ10" escalated)" \
+  '{"escalation":{"cause":"network","check":"pr-claim.sh renew-if-due","sha":null,"error":"claim_lost — unreadable reason=error connecting to api.github.com"},"network_retry":{"used":0,"max":3,"state":"waiting"}}'
+sj10_rf "$SJ10_NET" 3
+check "SJ10b three retries used ⇒ exhausted" "$(sj10 "$SJ10" escalated | jq -c .network_retry)" '{"used":3,"max":3,"state":"exhausted"}'
+check "SJ10c LOOMWRIGHT_NETWORK_RETRY_MAX=5 ⇒ waiting 3 of 5" "$(LOOMWRIGHT_NETWORK_RETRY_MAX=5 sj10 "$SJ10" escalated | jq -c .network_retry)" '{"used":3,"max":5,"state":"waiting"}'
+sj10_rf "" 1
+check "SJ10d running with a network retry as the last Progress line ⇒ retrying, no escalation" "$(sj10 "$SJ10" running)" '{"escalation":null,"network_retry":{"used":1,"max":3,"state":"retrying"}}'
+sj10_rf '- escalation_cause: check_pending | check: ci | run_id: 1 | attempt: 1 | sha: abc1234' 0
+check "SJ10e another cause ⇒ its escalation, error null, no network_retry" "$(sj10 "$SJ10" escalated)" \
+  '{"escalation":{"cause":"check_pending","check":"ci","sha":"abc1234","error":null},"network_retry":null}'
+sj10_rf "" 0
+check "SJ10f no escalation line ⇒ both null" "$(sj10 "$SJ10" escalated)" '{"escalation":null,"network_retry":null}'
+check "SJ10g _lanes_lane_json carries both fields" "$(grep -c 'escalation: \$escj.escalation, network_retry: \$escj.network_retry' "$HERE/automate-lanes.d/status-read.sh" | tr -d ' ')" 1
+# SJ10h–j: the plain view names the network state in words on the lane's own line; a lane without one is unchanged
+sj10_doc() { jq -nc --argjson nr "$1" '{parent_run_id:"r", generated_at:"t", run_started_at:null, lanes:[{lane:"L6", state:"escalated", outcome:null, scope_wait:null, reason:"", item:"a.md", pr:"https://github.com/o/r/pull/1253", ended_at:null, path:"/p", network_retry:$nr}]}'; }
+sj10_line() { bash -c '. "$1/automate-lanes.d/status-read.sh" 2>/dev/null; _lanes_render_terse "$2" | sed -n 2p' _ "$HERE" "$(sj10_doc "$1")"; }
+check "SJ10h waiting ⇒ the lane line says it re-drains when GitHub answers" "$(sj10_line '{"used":1,"max":3,"state":"waiting"}' | grep -o 'network: .*retries used)')" 'network: stopped, GitHub unreachable — re-drains when it answers (1 of 3 retries used)'
+check "SJ10i exhausted ⇒ re-drain it by hand" "$(sj10_line '{"used":3,"max":3,"state":"exhausted"}' | grep -c 're-drain it by hand' | tr -d ' ')" 1
+check "SJ10j no network_retry ⇒ no network words (the line every golden pins)" "$(sj10_line null | grep -c 'network:' | tr -d ' ')" 0

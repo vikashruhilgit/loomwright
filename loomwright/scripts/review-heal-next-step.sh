@@ -206,6 +206,10 @@ command -v "$JQ" >/dev/null 2>&1 || { rh_err "jq not on PATH"; exit 1; }
 . "$HERE/wait-for-checks-line.sh" 2>/dev/null || { rh_err "wait-for-checks-line.sh not readable beside the driver"; exit 1; }
 # A missing library reads the paid-plan refusal as any other 403: required_checks_unavailable, fail CLOSED.
 . "$HERE/protection-paid-plan.sh" 2>/dev/null || protection_paid_plan_refusal() { return 1; }
+# the ONE transient-network answer (automate-followups/41): rh_read_retry's longer backoff and the `network` cause.
+# A missing library judges nothing transient: today's two retries and cause `other` (fail CLOSED to the owner).
+# shellcheck source=net-transient.sh disable=SC1091
+. "$HERE/net-transient.sh" 2>/dev/null || { net_transient() { return 1; }; net_drain_transient() { return 1; }; }
 
 # The named required set's validation and the "did the required read leave no list" predicate: one library,
 # shared with wait-for-checks.sh and setup-base-branch.sh. A missing library refuses every named set (rh_named_ok
@@ -403,6 +407,15 @@ rh_read_retry() {
   out="$("$@" 2>"$RH_READ_ERR")"; rc=$?
   for d in ${RH_READ_RETRY_DELAYS-2 5}; do
     [ "$rc" = 0 ] && break
+    sleep "$d"
+    out="$("$@" 2>"$RH_READ_ERR")"; rc=$?
+  done
+  # a TRANSIENT last error (net-transient.sh: GitHub unreachable, an HTTP 5xx — never a 4xx or a refusal) gets the
+  # longer network backoff (RH_NET_RETRY_DELAYS, default 15 30 60 s; empty = none) before the read gives up
+  for d in ${RH_NET_RETRY_DELAYS-15 30 60}; do
+    [ "$rc" = 0 ] && break
+    net_transient "$(cat "$RH_READ_ERR" 2>/dev/null)" || break
+    rh_err "a PR read failed with a transient error — retrying in ${d}s$(rh_read_why)"
     sleep "$d"
     out="$("$@" 2>"$RH_READ_ERR")"; rc=$?
   done
@@ -1362,10 +1375,37 @@ rh_escalate() {
       esac ;;
     findings) st_set escalation_cause findings ;;
     push) st_set escalation_cause push_failed ;;
-    *) st_set escalation_cause other ;;
+    *) if rh_net_step >/dev/null; then
+         # automate-followups/41: GitHub was unreachable, not wrong — the park says so, names the failing step
+         # (escalation_check) and the error line (escalation_error), and the lane's way back is RECONCILE's
+         # network re-drain once GitHub answers again
+         st_set escalation_cause network; st_set escalation_check "$(rh_net_step)"
+         st_set escalation_error "$(rh_net_error)"
+       else st_set escalation_cause other; fi ;;
   esac
   NEXT=notify
 }
+# rh_net_step — the failing step's name (stdout, exit 0) when this escalation is a GitHub read that failed with a
+# transient error (net-transient.sh on esc_detail): the claim calls, the PR read, the required-check read, a gated
+# channel read. Any other reason, or a detail that is not transient ⇒ exit 1 (the cause stays `other`).
+rh_net_step() {
+  local d s
+  d="$(st esc_detail)"
+  case "$(st esc_reason)" in
+    claim_lost|claim_unreadable|pr_unreadable|required_checks_unavailable|channel_unknown) ;;
+    *) return 1 ;;
+  esac
+  net_drain_transient "$d" || return 1
+  case "$(st esc_reason)" in
+    claim_*) s="$(printf '%s' "$d" | sed -n 's/.*pr-claim\.sh \([a-z-]*\).*/\1/p' | head -n 1)"
+             printf 'pr-claim.sh %s' "${s:-assert}" ;;
+    pr_unreadable) printf 'gh pr view' ;;
+    required_checks_unavailable) printf 'required-check read' ;;
+    *) printf 'PR channel read' ;;
+  esac
+}
+# rh_net_error — esc_detail as ONE park-safe line: no newline, no `|` (the park line's separator), ≤ 200 chars
+rh_net_error() { st esc_detail | head -n 1 | tr -d '\r' | tr '|' '/' | cut -c1-200; }
 
 rh_notify() {
   local d msg surf ign
@@ -1467,7 +1507,8 @@ rh_result() {
        "  escalation_check: " + (if (.escalation_check // "null") == "null" then "null" else (.escalation_check | tojson) end),
        "  escalation_run_id: " + (if (.escalation_run_id // "null") == "null" then "null" else (.escalation_run_id | tojson) end),
        "  escalation_attempt: " + (if ((.escalation_attempt // "") | test("^[0-9]+$")) then .escalation_attempt else "null" end),
-       "  escalation_sha: " + (if (.escalation_sha // "null") == "null" then "null" else (.escalation_sha | tojson) end)
+       "  escalation_sha: " + (if (.escalation_sha // "null") == "null" then "null" else (.escalation_sha | tojson) end),
+       (if .escalation_cause == "network" then "  escalation_error: " + ((.escalation_error // "") | tojson) else empty end)
      else empty end),
     (if (.checks_untrusted // []) | length > 0 then "  checks_untrusted:", (.checks_untrusted[] | "    - {check: " + (.check | tojson)
         + ", reason: " + (.reason | bare) + ", run_id: " + (if .run_id == null then "null" else (.run_id | tojson) end) + "}") else empty end),

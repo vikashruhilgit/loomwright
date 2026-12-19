@@ -292,6 +292,8 @@ MARKER="$rf_dir/$run_id.merge-watch"
 REPORTED="$rf_dir/$run_id.merge-watch-reported"
 # the head-moved notice's restart latch (not `*.md` ⇒ gitignored): item, PR and the head last reported
 HM_REPORTED="$rf_dir/$run_id.merge-watch-head-reported"
+# the network-back latch (automate-followups/41; not `*.md` ⇒ gitignored): item, PR and the park line last handed on
+NET_REPORTED="$rf_dir/$run_id.merge-watch-net-reported"
 # one poll's gh stderr (gitignored, not `*.md`); removed on exit. Read back into the
 # failure line, so a broken gh names itself instead of a bare "failed".
 GH_ERR="$rf_dir/$run_id.merge-watch.gh-stderr"
@@ -598,6 +600,39 @@ lane_settle_fire() {
   return 0
 }
 
+# ---- network back (automate-followups/41; run automate-2026-12-17-202218, lane L6, PR #1253) -----------------------
+# net_back_check — while OPEN and ## Current parks THIS item + PR `escalated` with `escalation_cause: network` (the drain
+# stopped because GitHub was unreachable), a poll that READ the PR is the evidence GitHub answers again. ONCE per park
+# line (in memory and across a restart in the gitignored `<run_id>.merge-watch-net-reported`; a re-park's fresh line
+# re-arms it): a lane's run file ⇒ `automate-auto-resume.sh fire <parent run file> --trigger network_back --lane <L>`
+# (it re-reads every fact, counts the automatic retries against LOOMWRIGHT_NETWORK_RETRY_MAX and resumes the lane,
+# whose RECONCILE re-drains under the claim — ns_network_redrain_due); anything else ⇒ ONE ## Progress line + ONE
+# notify of gate type `automate_network_back` naming `/automate --resume`. The watcher itself never re-drains, pushes
+# or takes the claim. LOOMWRIGHT_AUTO_RESUME_ARM=0 makes a lane take the plain-run report instead of the fire.
+net_back_check() {
+  local pf st cause l key lj p r ln
+  pf="$(park_fields)"; [ -n "$pf" ] || return 0
+  IFS='|' read -r st cause _ <<<"$pf"
+  [ "$st" = escalated ] && [ "$cause" = network ] || return 0
+  l="$(awk '/^## Current/ && !s { s = 1; c = 1; next } /^## / { c = 0 } c && /^- escalation_cause: / { print; exit }' "$rf_abs" 2>/dev/null)"
+  key="$(printf '%s\t%s\t%s' "$item" "$pr_url" "$l")"
+  [ "$(cat "$NET_REPORTED" 2>/dev/null)" = "$key" ] && return 0
+  printf '%s\n' "$key" > "$NET_REPORTED" 2>/dev/null
+  lj="${root:-$rf_dir/../..}/.supervisor/lane.json"
+  p="$("$JQ" -r '.primary // empty' "$lj" 2>/dev/null)"; r="$("$JQ" -r '.parent_run_id // empty' "$lj" 2>/dev/null)"
+  ln="$("$JQ" -r '.lane // empty' "$lj" 2>/dev/null)"
+  case "$ln" in L[0-9]|L[0-9][0-9]) ;; *) ln="" ;; esac
+  if [ -n "$ln" ] && [ -n "$p" ] && [ -n "$r" ] && [ -f "$p/.supervisor/automate/$r.md" ] && [ "${LOOMWRIGHT_AUTO_RESUME_ARM:-1}" != 0 ]; then
+    echo "merge-watch: network back: $pr_url reads again — handing $ln to auto-resume network_back"
+    bash "$HERE/automate-auto-resume.sh" fire "$p/.supervisor/automate/$r.md" --trigger network_back --lane "$ln" </dev/null 2>&1
+  else
+    progress "network back: $pr_url reads again after its drain stopped on the network — re-drain it with /automate --resume (a lane: lane-launch <lane> --resume-run $run_id)"
+    notify_as automate_network_back "$pr_url reads again — its drain stopped because GitHub was unreachable; re-drain it with /automate --resume (item $item, run $run_id)"
+    echo "merge-watch: network back: $pr_url (reported)"
+  fi
+  return 0
+}
+
 echo "merge-watch: started pid=$$ pr=$pr_url interval=${interval}s cap=${max}s"
 start="$(now)"
 wait_s="$interval"
@@ -719,6 +754,7 @@ while :; do
        [ "$esc_now" = "$esc_seen" ] || { esc_seen="$esc_now"; recheck_done=0; }
        [ "$recheck_done" -eq 1 ] || esc_recheck "$esc_now"
        head_moved_check "$(printf '%s' "$view" | "$JQ" -r '.headRefOid // empty' 2>/dev/null)"
+       net_back_check
        nap "$interval" ;;
   esac
 done

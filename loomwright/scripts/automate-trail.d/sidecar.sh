@@ -41,6 +41,8 @@ RH_V2_ALLOWED = set(RH_V2_REQUIRED + [
     # automate-followups/31: the escalation cause (present only on ESCALATED).
     "escalation_cause", "escalation_check", "escalation_run_id",
     "escalation_attempt", "escalation_sha",
+    # automate-followups/41: the error line of a `network` escalation (present only with that cause).
+    "escalation_error",
     # #617: the count of clean reviews (§U3.5 case 5 — no finding, never dismissed).
     "findings_clean",
     # the PR claim outcome (CLAIM.md v1, review-heal-result.md `claim`).

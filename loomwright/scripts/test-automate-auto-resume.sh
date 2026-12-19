@@ -506,6 +506,78 @@ rm -f "$CW/.supervisor/lane.json"
 out="$(LOOMWRIGHT_GH_BIN="$BIN/gh-csw" LOOMWRIGHT_MERGE_WATCH_INTERVAL=1 LOOMWRIGHT_AUTO_RESUME_ARM=1 bash "$ROOT/csw/mw/automate-merge-watch.sh" "$CW/.supervisor/automate/$RUN-L3.md" x.md https://github.com/o/r/pull/60 2>&1)"
 check "cs17 not a lane (a sequential run) ⇒ the now mergeable line only, nothing fired" '[ "$(ncalls auto-resume)" = 0 ] && grep -q "now mergeable: ci green" <<<"$out"'
 
+echo "(nb) trigger network_back — a lane parked escalated network whose PR reads again (automate-followups/41, L6)"
+fixture nb
+lane nb L1 escalated escalated network 18.31.0
+lane nb L2 escalated escalated check_pending 18.31.0
+NB_RF1="$ROOT/nb/lanes/L1/.supervisor/automate/$RUN-L1.md"
+sed -i.bak 's/^- escalation_cause: network | check: null /- escalation_cause: network | check: pr-claim.sh renew-if-due /' "$NB_RF1"; rm -f "$NB_RF1.bak"
+NB_OPEN='{"state":"OPEN","headRefOid":"4270a90bb457db80d29ea0121d0e8efb2b336166"}'
+nb_retry_line() { # <k> — one RECONCILE network retry line in L1's run file
+  printf -- '- 2026-12-19T1%s:00:00Z network retry %s: https://github.com/o/r/pull/9 parked escalated network (pr-claim.sh renew-if-due) — GitHub answers again; the claim is retaken, re-entering the drain at 4270a90b\n' "$1" "$1" >> "$NB_RF1"
+}
+out="$(bash "$AR" decide "$RF" --trigger network_back 2>&1)"; rc=$?
+check "nb1 network_back without --lane is a usage error (exit 2)" '[ "$rc" = 2 ] && grep -q "needs --lane" <<<"$out"'
+out="$(STUB_GH_STATE="$NB_OPEN" bash "$AR" fire "$RF" --trigger network_back --lane L1)"
+check "nb2 L6 — parked escalated network, the PR reads OPEN again ⇒ ONE lane-launch --resume-run of that lane's run" \
+  '[ "$(calls lanes)" = "lane-launch $ROOT/nb/lanes/L1 --owner-command auto-resume network_back of run $RUN (started by the owner) --resume-run $RUN-L1" ]'
+check "nb3 one Progress line names the lane, the failing step and the retry count" \
+  '[ "$(prog | grep -c "auto-resume: network_back — L1 parked escalated network (pr-claim.sh renew-if-due); https://github.com/o/r/pull/9 reads again — automatic network retry 1 of 3 — resume-run")" = 1 ]'
+check "nb4 no coordinator start" '[ "$(ncalls launcher)" = 0 ]'
+nb_hold() { # <name> <lane> <view json> <expected hold text>
+  local o; o="$(STUB_GH_STATE="$3" bash "$AR" decide "$RF" --trigger network_back --lane "$2")"
+  check "$1" "[ \"\$(printf '%s' '$o')\" = 'hold — $4' ]"
+}
+nb_hold "nb5 GitHub still unreachable (no readable PR view) ⇒ hold" L1 "not json" "https://github.com/o/r/pull/9 does not read OPEN (GitHub may still be unreachable)"
+nb_hold "nb6 a PR that is not OPEN ⇒ hold" L1 '{"state":"MERGED","headRefOid":"x"}' "https://github.com/o/r/pull/9 does not read OPEN (GitHub may still be unreachable)"
+nb_hold "nb7 another cause (check_pending) is not this trigger's" L2 "$NB_OPEN" "L2 escalation_cause is check_pending, not network"
+nb_retry_line 1; nb_retry_line 2
+out="$(STUB_GH_STATE="$NB_OPEN" bash "$AR" decide "$RF" --trigger network_back --lane L1)"
+check "nb8 two automatic retries already ⇒ still resumes, numbered 3 of 3" 'grep -q "automatic network retry 3 of 3" <<<"$out" && ! grep -q "^notify" <<<"$out"'
+nb_retry_line 3
+rm -f "$STUB_REC/lanes.calls"
+out="$(STUB_GH_STATE="$NB_OPEN" bash "$AR" fire "$RF" --trigger network_back --lane L1)"
+check "nb9 the bound — 3 of 3 retries used ⇒ no lane-launch, ONE notify naming the manual re-drain" \
+  '[ "$(ncalls lanes)" = 0 ] && grep -q "notify — L1 network retries used up (3 of 3) for https://github.com/o/r/pull/9" <<<"$out" && [ "$(prog | grep -c "held — network_back: L1 network retries used up (3 of 3)")" = 1 ] && grep -q "lane-launch L1 --resume-run $RUN-L1" <<<"$out"'
+out="$(STUB_GH_STATE="$NB_OPEN" bash "$AR" fire "$RF" --trigger network_back --lane L1)"
+check "nb10 the used-up notice is said once per park (a second fire adds no line)" '[ "$(prog | grep -c "network retries used up")" = 1 ] && [ "$(ncalls lanes)" = 0 ]'
+out="$(STUB_GH_STATE="$NB_OPEN" LOOMWRIGHT_NETWORK_RETRY_MAX=5 bash "$AR" decide "$RF" --trigger network_back --lane L1)"
+check "nb11 LOOMWRIGHT_NETWORK_RETRY_MAX raises the bound (3 used of 5 ⇒ resumes, retry 4 of 5)" 'grep -q "automatic network retry 4 of 5" <<<"$out"'
+# mutation control: a trigger that ignores the retry count resumes forever — the bound test must fail against it
+mkdir -p "$ROOT/nb-mut"; sed 's/if \[ "\$used" -ge "\$NET_RETRY_MAX" \]; then/if false; then/' "$AR" > "$ROOT/nb-mut/automate-auto-resume.sh"
+cp "$SCRIPT_DIR/checks-rollup.sh" "$ROOT/nb-mut/" 2>/dev/null
+out="$(LOOMWRIGHT_AUTO_RESUME_LANES="${LOOMWRIGHT_AUTO_RESUME_LANES:-$SCRIPT_DIR/automate-lanes.sh}" STUB_GH_STATE="$NB_OPEN" bash "$ROOT/nb-mut/automate-auto-resume.sh" decide "$RF" --trigger network_back --lane L1 2>&1)"
+check "nb12 mutation: with no retry count the trigger resumes past the bound (the nb9 check would fail)" \
+  '! cmp -s "$AR" "$ROOT/nb-mut/automate-auto-resume.sh" && grep -q "^resume L1 resume-run" <<<"$out"'
+# the merge watcher: a poll that READS the PR on a lane's network line fires network_back for that lane, once
+fixture nbw
+NW="$ROOT/nbw/lanes/L6"; mkdir -p "$NW/.supervisor/automate" "$ROOT/nbw/mw"
+( cd "$NW" && git init -q ) >/dev/null 2>&1
+printf '{"schema_version":1,"lane":"L6","run_id":"%s-L6","parent_run_id":"%s","primary":"%s","parallel":7,"per_pr":true}\n' "$RUN" "$RUN" "$P" > "$NW/.supervisor/lane.json"
+printf '# Automate Run: %s-L6\n## Status: paused\n## Current\n- item: x.md | status: escalated | pr: https://github.com/o/r/pull/1253 | branch: b\n- pause_reason: escalated\n- escalation_cause: network | check: pr-claim.sh renew-if-due | run_id: null | attempt: null | sha: null | error: claim_lost — unreadable reason=error connecting to api.github.com\n## Progress\n' "$RUN" > "$NW/.supervisor/automate/$RUN-L6.md"
+cp "$SCRIPT_DIR/automate-merge-watch.sh" "$ROOT/nbw/mw/"
+printf '#!/usr/bin/env bash\n[ "$1" = progress-append ] && printf "%%s\\n" "$3" >> "%s/progress.calls"\nexit 0\n' "$STUB_REC" > "$ROOT/nbw/mw/automate-helpers.sh"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/auto-resume.calls"\n' "$STUB_REC" > "$ROOT/nbw/mw/automate-auto-resume.sh"
+for s in notify-desktop.sh send-webhook.sh proc-registry.sh; do printf '#!/usr/bin/env bash\nexit 0\n' > "$ROOT/nbw/mw/$s"; done
+# gh: the first poll fails (GitHub unreachable), then two OPEN reads, then CLOSED (so the watcher exits)
+cat > "$BIN/gh-nbw" <<NBW
+#!/usr/bin/env bash
+n=\$(cat "$ROOT/nbw/n" 2>/dev/null || echo 0); n=\$((n + 1)); echo "\$n" > "$ROOT/nbw/n"
+if [ "\$n" = 1 ]; then echo 'error connecting to api.github.com' >&2; exit 1; fi
+if [ "\$n" -ge 4 ]; then echo '{"state":"CLOSED","headRefOid":"4270a90bb457db80d29ea0121d0e8efb2b336166"}'; else echo '{"state":"OPEN","headRefOid":"4270a90bb457db80d29ea0121d0e8efb2b336166"}'; fi
+NBW
+chmod +x "$BIN/gh-nbw"
+out="$(LOOMWRIGHT_GH_BIN="$BIN/gh-nbw" LOOMWRIGHT_MERGE_WATCH_INTERVAL=1 LOOMWRIGHT_AUTO_RESUME_ARM=1 bash "$ROOT/nbw/mw/automate-merge-watch.sh" "$NW/.supervisor/automate/$RUN-L6.md" x.md https://github.com/o/r/pull/1253 2>&1)"
+check "nb13 the merge watcher: a failed poll fires nothing; the first poll that reads the PR fires network_back for L6, once" \
+  '[ "$(calls auto-resume)" = "fire $P/.supervisor/automate/$RUN.md --trigger network_back --lane L6" ]'
+rm -f "$STUB_REC/auto-resume.calls" "$ROOT/nbw/n" "$NW/.supervisor/automate/$RUN-L6.merge-watch"
+out="$(LOOMWRIGHT_GH_BIN="$BIN/gh-nbw" LOOMWRIGHT_MERGE_WATCH_INTERVAL=1 LOOMWRIGHT_AUTO_RESUME_ARM=1 bash "$ROOT/nbw/mw/automate-merge-watch.sh" "$NW/.supervisor/automate/$RUN-L6.md" x.md https://github.com/o/r/pull/1253 2>&1)"
+check "nb14 a watcher restart on the same park line fires nothing again (the -net-reported latch)" '[ "$(ncalls auto-resume)" = 0 ]'
+rm -f "$ROOT/nbw/n" "$NW/.supervisor/automate/$RUN-L6.merge-watch" "$NW/.supervisor/automate/$RUN-L6.merge-watch-net-reported" "$STUB_REC/progress.calls"
+out="$(LOOMWRIGHT_GH_BIN="$BIN/gh-nbw" LOOMWRIGHT_MERGE_WATCH_INTERVAL=1 LOOMWRIGHT_AUTO_RESUME_ARM=0 bash "$ROOT/nbw/mw/automate-merge-watch.sh" "$NW/.supervisor/automate/$RUN-L6.md" x.md https://github.com/o/r/pull/1253 2>&1)"
+check "nb15 disarmed (LOOMWRIGHT_AUTO_RESUME_ARM=0) it fires nothing and writes ONE network back line naming the re-drain" \
+  '[ "$(ncalls auto-resume)" = 0 ] && [ "$(grep -c "merge-watch: network back: https://github.com/o/r/pull/1253 reads again" "$STUB_REC/progress.calls")" = 1 ]'
+
 echo "(c1) contracts"
 enum="$(sed -n 's/.*cause enum \([a-z_|]*\).*/\1/p' "$SCRIPT_DIR/automate-helpers.d/runfile.sh" | head -n 1)"
 cur="$(jq -r .version "$SCRIPT_DIR/../.claude-plugin/plugin.json")"

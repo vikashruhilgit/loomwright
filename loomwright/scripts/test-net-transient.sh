@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# test-net-transient.sh — net-transient.sh's one answer (automate-followups/41): which error lines are a temporary
+# network / GitHub-side failure (retried, parked as `network`) and which are refusals or answers (never retried).
+# Also pins that no other script keeps its own copy of the pattern.
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=net-transient.sh disable=SC1091
+. "$HERE/net-transient.sh"
+pass=0; fail=0
+ok() { echo "  ok: $1"; pass=$((pass+1)); }
+no() { echo "  FAIL: $1"; fail=$((fail+1)); }
+
+echo "== transient =="
+while IFS= read -r l; do
+  [ -n "$l" ] || continue
+  if net_transient "$l"; then ok "transient: $l"; else no "should be transient: $l"; fi
+done <<'EOF'
+error connecting to api.github.com
+unreadable reason=error connecting to api.github.com; nothing more is pushed
+claim_lost — pr-claim.sh renew-if-due exit 12: unreadable reason=error connecting to api.github.com; nothing more is pushed
+check your internet connection or https://githubstatus.com
+Post "https://api.github.com/graphql": dial tcp: lookup api.github.com: no such host
+Get "https://api.github.com/repos/o/r": read tcp 10.0.0.2:5555->140.82.112.6:443: read: connection reset by peer
+dial tcp 140.82.112.6:443: connect: connection refused
+net/http: TLS handshake timeout
+dial tcp 140.82.112.6:443: i/o timeout
+Could not resolve host: github.com
+gh: HTTP 502: Bad Gateway
+gh: HTTP 503: Service Unavailable (https://api.github.com/graphql)
+HTTP 504
+502 Bad Gateway
+unexpected EOF
+context deadline exceeded (Client.Timeout exceeded while awaiting headers)
+connect: network is unreachable
+pr_unreadable — gh pr view could not read the PR head (last error: error connecting to api.github.com)
+EOF
+
+echo "== not transient =="
+while IFS= read -r l; do
+  if net_transient "$l"; then no "should NOT be transient: '$l'"; else ok "not transient: '$l'"; fi
+done <<'EOF'
+
+gh: HTTP 404: Not Found
+gh: HTTP 401: Bad credentials
+HTTP 403: Resource not accessible by integration
+HTTP 422: Validation Failed
+held holder=loomwright@rival/run-9 kind=loomwright lease_until=2026-12-19T10:00:00Z
+expired holder=loomwright@test-host/run-1
+not_held holder=loomwright@test-host/run-1
+unparseable comments JSON: jq: error (at <stdin>:1): Cannot index string with "id"
+the created claim comment has no numeric id
+fix_floor_invalid — fix-floor.sh refused the value
+jq is not installed
+retake refused: held holder=loomwright@rival/run-9
+port 5020 is open
+EOF
+
+echo "== one copy of the pattern =="
+hits="$(grep -lE '^[^#]*error connecting to' "$HERE"/*.sh "$HERE"/adapters/*/*.sh "$HERE"/automate-helpers.d/*.sh "$HERE"/automate-lanes.d/*.sh 2>/dev/null \
+  | grep -v -E '/test-[^/]*$|/net-transient\.sh$' || true)"
+if [ -z "$hits" ]; then ok "no script outside net-transient.sh names the pattern"; else no "a copy of the pattern: $hits"; fi
+# every claim adapter (adapters/<name>/pr-claim.sh — named by glob, never by adapter) and both drivers source the lib
+set -- "$HERE"/adapters/*/pr-claim.sh
+[ -f "$1" ] || no "no claim adapter found under adapters/*/pr-claim.sh"
+for f in "$@" "$HERE/review-heal-next-step.sh" "$HERE/automate-next-step.sh"; do
+  [ -f "$f" ] || continue; r="${f#"$HERE"/}"
+  if grep -q 'net-transient.sh' "$f"; then ok "$r sources net-transient.sh"; else no "$r does not source net-transient.sh"; fi
+done
+
+echo "== net_drain_transient: another holder is never network =="
+. "$HERE/net-transient.sh"
+for l in "claim_lost — pr-claim.sh renew-if-due exit 10: held holder=b@x kind=other reason=error connecting to x; nothing more is pushed" \
+         "push_failed: held holder=b@x reason=connection reset"; do
+  if net_drain_transient "$l"; then no "net_drain_transient took a held-by-another line: $l"; else ok "held-by-another is not network: ${l:0:60}"; fi
+done
+l="claim_lost — pr-claim.sh renew-if-due exit 12: unreadable reason=error connecting to api.github.com; nothing more is pushed"
+if net_drain_transient "$l"; then ok "the L6 exit-12 detail is network"; else no "the L6 exit-12 detail read as not network"; fi
+for f in review-heal-next-step.sh automate-next-step.sh; do
+  if grep -q 'net_drain_transient "\$d"' "$HERE/$f"; then ok "$f classifies a drain detail with net_drain_transient"; else no "$f does not use net_drain_transient"; fi
+done
+
+echo
+echo "test-net-transient: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]

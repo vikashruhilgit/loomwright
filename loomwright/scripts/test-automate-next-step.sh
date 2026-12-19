@@ -287,8 +287,8 @@ TAB="$(printf '\t')"
 # usage: test-automate-next-step.sh [--group <g> | --all | --part <part>]
 # --part <part> runs ONE part after the shared setup — what a part file run directly does (it re-enters this
 # runner for itself), so `bash test-automate-next-step.d/<part>.sh` (a pin-mutation run) is a real test run.
-TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 05b-fresh-relaunch 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 13b-merge-parked-pins 14-cheap-persist 15-source-requirement 16-pr-claim 17-usage-budget 18-same-session 19-budget-record 19-tier-route 20-push-retry 21-held-lane-requirement-drift 21-load-hold 22-closeout-settle 23-automation-profile 24-died-phase-resume 25-base-repass 26-lane-auto-merge 26-lane-catchup 27-head-moved 28-gate-optout"
-TNS_GROUPS="1=01-golden-idem-gates,06-running-system,07-doc-mirror 2=02-branches,22-closeout-settle 3=03-run-drain 4=04-pick-resume,21-load-hold 5=05-fresh-phases 6=05b-fresh-relaunch 7=08-coordinator-model,10-mutants-pick-fresh 8=09-mutants-tail 9=11-mutants-cm,12-dismissed-batch 10=13-merge-parked,14-cheap-persist,21-held-lane-requirement-drift 11=13b-merge-parked-pins,15-source-requirement 12=16-pr-claim,17-usage-budget,19-tier-route 13=18-same-session,19-budget-record,24-died-phase-resume 14=20-push-retry,23-automation-profile,25-base-repass,26-lane-auto-merge 15=26-lane-catchup,27-head-moved,28-gate-optout"
+TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 05b-fresh-relaunch 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 13b-merge-parked-pins 14-cheap-persist 15-source-requirement 16-pr-claim 17-usage-budget 18-same-session 19-budget-record 19-tier-route 20-push-retry 21-held-lane-requirement-drift 21-load-hold 22-closeout-settle 23-automation-profile 24-died-phase-resume 25-base-repass 26-lane-auto-merge 26-lane-catchup 27-head-moved 28-gate-optout 29-network-redrain"
+TNS_GROUPS="1=01-golden-idem-gates,06-running-system,07-doc-mirror 2=02-branches,22-closeout-settle 3=03-run-drain 4=04-pick-resume,21-load-hold 5=05-fresh-phases 6=05b-fresh-relaunch 7=08-coordinator-model,10-mutants-pick-fresh 8=09-mutants-tail 9=11-mutants-cm,12-dismissed-batch 10=13-merge-parked,14-cheap-persist,21-held-lane-requirement-drift 11=13b-merge-parked-pins,15-source-requirement 12=16-pr-claim,17-usage-budget,19-tier-route 13=18-same-session,19-budget-record,24-died-phase-resume 14=20-push-retry,23-automation-profile,25-base-repass,26-lane-auto-merge 15=26-lane-catchup,27-head-moved,28-gate-optout,29-network-redrain"
 . "$HERE/part-groups-lib.sh"
 if [ "${1:-}" = --part ]; then
   case " $TNS_PARTS " in *" ${2:-} "*) ;; *) echo "  FAIL: --part names no part of TNS_PARTS: '${2:-}'"; exit 1 ;; esac
@@ -3436,6 +3436,7 @@ pg_want 26-lane-auto-merge     && tns_part 26-lane-auto-merge     && . "$TNS_D/2
 pg_want 26-lane-catchup       && tns_part 26-lane-catchup       && . "$TNS_D/26-lane-catchup.sh"
 pg_want 27-head-moved         && tns_part 27-head-moved         && . "$TNS_D/27-head-moved.sh"
 pg_want 28-gate-optout        && tns_part 28-gate-optout        && . "$TNS_D/28-gate-optout.sh"
+pg_want 29-network-redrain    && tns_part 29-network-redrain    && . "$TNS_D/29-network-redrain.sh"
 pg_tick
 if [ "$TNS_BEFORE_CM" = 1 ] && [ "$TNS_CM_CHECKED" = 0 ]; then TNS_CM_CHECKED=1; ns_cm_all_check; fi
 [ "$TNS_DONE" = "$PG_SEL" ] || no "parts sourced ($TNS_DONE) differ from the parts selected ($PG_SEL): a TNS_PARTS entry has no source line"

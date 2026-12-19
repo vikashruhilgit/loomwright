@@ -567,19 +567,20 @@ _lanes_lane_json() {
   local lv rbr prsrc; IFS="$(printf '\t')" read -r lv pr prsrc rbr <<<"$(_lanes_live_merge "$state" "$path" "$root" "$lane" "$run" "$rf" "$tsup" "$(_lanes_dash "$pr")" "$(_lanes_runfile_branch "$rf")")"
   tl="$(_lanes_timeline "$rf" "$tsup" "$now" "$tst" "$llu" "$sid" "$lv")"
   jq -e 'type == "object" or . == null' >/dev/null 2>&1 <<<"$tl" || tl=null
+  local escj; escj="$(_lanes_escalation_json "$rf" "$state")"; jq -e 'type == "object"' >/dev/null 2>&1 <<<"$escj" || escj='{"escalation":null,"network_retry":null}'   # handmerge.sh
   jq -n -c --arg lane "$lane" --arg path "$path" --arg item "$(_lanes_dash "$item")" --arg run "$run" --argjson pdg "$pdg" --argjson tl "$tl" \
     --arg state "$state" --arg reason "$reason" --arg pid "$(_lanes_dash "$pid")" --arg sid "$(_lanes_dash "$sid")" \
     --arg llu "$(_lanes_dash "$llu")" --arg status "$(_lanes_dash "$status")" --arg pause "$(_lanes_dash "$pause")" \
     --arg pr "$(_lanes_dash "$pr")" --arg prs "$prs" --arg lp "$(_lanes_dash "$lp")" --arg lm "$lm" --arg la "$la" \
     --argjson qs "$qs" --argjson ci "$cij" --arg held "$held" --arg rdf "$rdf" --arg rds "$rds" --arg rdsum "$rdsum" \
-    --arg br "$(_lanes_dash "$rbr")" --arg prsrc "$(_lanes_dash "$prsrc")" --arg lph "$(jq -r '.phase // empty' <<<"$lv" 2>/dev/null)" --arg oc "$oc" --arg ended "$ended" --arg hm "$(_lanes_hm_kind "$state" "$reason" "$root" "$lane")" \
+    --argjson escj "$escj" --arg br "$(_lanes_dash "$rbr")" --arg prsrc "$(_lanes_dash "$prsrc")" --arg lph "$(jq -r '.phase // empty' <<<"$lv" 2>/dev/null)" --arg oc "$oc" --arg ended "$ended" --arg hm "$(_lanes_hm_kind "$state" "$reason" "$root" "$lane")" \
     'def n: if . == "" then null else . end;
      {lane: $lane, path: $path, item: $item, run_id: $run, state: $state, reason: $reason, pid: ($pid | n),
       session_id: ($sid | n), last_launch_utc: ($llu | n), run_status: ($status | n), pause_reason: ($pause | n),
       pr: ($pr | n), pr_state: ($prs | n), branch: ($br | n), last_progress: $lp, last_actions: ($la | split("\n") | map(select(. != ""))),
       last_message: $lm, questions: $qs, ci_slot: $ci, held_for_load: ($held | n),
       readiness: (if $rds == "" then null else {score: $rds, summary: $rdsum, file: $rdf} end), policy: $pdg,
-      started_at: ($tl.started_at // ($llu | n)), ended_at: ($ended | n), outcome: ($oc | n), timeline: $tl, pr_source: ($prsrc | n), live_phase: ($lph | n), hand_merged: ($hm | n)}'
+      started_at: ($tl.started_at // ($llu | n)), ended_at: ($ended | n), outcome: ($oc | n), timeline: $tl, pr_source: ($prsrc | n), live_phase: ($lph | n), hand_merged: ($hm | n), escalation: $escj.escalation, network_retry: $escj.network_retry}'
 }
 
 # _lanes_status_doc <table> <parent> <primary> — the full lane-status JSON document.
@@ -660,7 +661,7 @@ _lanes_status_doc() {
 # the full plain view (_lanes_render, `lane-status --verbose` / `--watch`) and the terse default
 # (_lanes_render_terse), so the two views cannot word those lines two ways.
 _LANES_RENDER_HEAD='def hdr: "lane-status: \(.parent_run_id) — \(.lanes | length) lane(s) — \(.generated_at)\(if .run_started_at != null then " — started \(.run_started_at)" else "" end)";
-  def lane1: "\(.lane)  \(.state)\(if .outcome != null and .outcome != .state then " — " + .outcome else "" end)\(if .scope_wait != null then " (waits for " + .scope_wait.after + " after Serialize, no owner question: " + (if .scope_wait.ready then "re-run the serialize now" else "re-run the serialize once " + .scope_wait.after + " reads ready_for_release or closes out" end) + ")" elif .reason != "" then " (" + .reason + ")" else "" end)  item=\(.item)  pr=\(.pr // "-")\(if .ended_at != null then "  ended=" + .ended_at else "" end)  path=\(.path)";'
+  def lane1: "\(.lane)  \(.state)\(if .outcome != null and .outcome != .state then " — " + .outcome else "" end)\(if .scope_wait != null then " (waits for " + .scope_wait.after + " after Serialize, no owner question: " + (if .scope_wait.ready then "re-run the serialize now" else "re-run the serialize once " + .scope_wait.after + " reads ready_for_release or closes out" end) + ")" elif .reason != "" then " (" + .reason + ")" else "" end)\(if .network_retry != null then "  network: " + (if .network_retry.state == "retrying" then "GitHub answers again — re-draining (retry \(.network_retry.used) of \(.network_retry.max))" elif .network_retry.state == "waiting" then "stopped, GitHub unreachable — re-drains when it answers (\(.network_retry.used) of \(.network_retry.max) retries used)" else "stopped, GitHub unreachable — automatic retries used up (\(.network_retry.used) of \(.network_retry.max)); re-drain it by hand" end) else "" end)  item=\(.item)  pr=\(.pr // "-")\(if .ended_at != null then "  ended=" + .ended_at else "" end)  path=\(.path)";'
 _lanes_render() { # <status JSON> — the plain view
   jq -r "$_LANES_RENDER_HEAD"' hdr,
     ((.waves // [])[] | "wave\(if .wave != null then " " + (.wave | tostring) else "" end) PR: \(.pr)  branch=\(.branch)\(if .built_at != null then "  built " + .built_at else "" end)\(if .state != null then "  " + .state else "" end)\(if (.lanes // []) != [] then "  lanes " + (.lanes | join(",")) else "" end)"),

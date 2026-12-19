@@ -347,3 +347,34 @@ sed 's/ or prints nothing where it owes a line ends the run / ends the run /' "$
 if cmp -s "$REPO/loomwright/skills/review-heal/SKILL.md" "$d/skills/review-heal/SKILL.md"; then no "K mutation: the fail-CLOSED mutant is unchanged"
 elif grep -q 'lacks the claim fail-CLOSED sentence' <<<"$(claim_lint "$d")"; then ok "K mutation: weakening the default loop's claim fail-CLOSED sentence turns the lint red"
 else no "K mutation: weakening the claim fail-CLOSED sentence left the lint green"; fi
+# NETWORK (automate-followups/41; run automate-2026-12-17-202218 lane L6, PR #1253). The adapter retries a transient
+# GitHub error itself (the claim adapter test-pr-claim.sh, legs N1–N6); a renew still unreadable after that is the L6 case: the
+# drain ends ESCALATED claim_lost as before, but its cause is `network`, the failing step and the error line named.
+L6_LINE='unreadable reason=error connecting to api.github.com'
+setup_case "$FIX/converged-ready"; printf 'renew-if-due\t12\t%s\n' "$L6_LINE" > "$C/claim.tsv"
+drv "$DRIVER" --start drain; drv "$DRIVER" --result-file "$FIX/converged-ready/report-1.json"
+if [ "$(k_field termination_reason)" = claim_lost ] && grep -qx '  escalation_cause: network' <<<"$(k_block)" \
+   && grep -qx '  escalation_check: "pr-claim.sh renew-if-due"' <<<"$(k_block)" \
+   && grep -qF "  escalation_error: \"claim_lost — pr-claim.sh renew-if-due exit 12: $L6_LINE; nothing more is pushed\"" <<<"$(k_block)" \
+   && [ "$(claim_n release)" = 1 ] && ! grep -q 'review-heal drain ESCALATED' "$C/comments.log"; then
+  ok "N: L6 — renew-if-due unreadable (error connecting to api.github.com) ⇒ claim_lost, escalation_cause network, step + error named, released once, no PR comment"
+else no "N: L6 renew-if-due unreadable ⇒ $(jq -c '{termination_reason}' <<<"$OUT" 2>/dev/null) block: $(k_block | grep -E 'escalation_(cause|check|error)')"; fi
+# a refusal that is NOT a network error keeps cause `other` (the mutation control for 'every exit 12 is network')
+setup_case "$FIX/converged-ready"; printf 'renew-if-due\t12\tunreadable reason=gh: HTTP 403: Resource not accessible\n' > "$C/claim.tsv"
+drv "$DRIVER" --start drain; drv "$DRIVER" --result-file "$FIX/converged-ready/report-1.json"
+grep -qx '  escalation_cause: other' <<<"$(k_block)" && ! grep -q 'escalation_error' <<<"$(k_block)" \
+  && ok "N: renew-if-due unreadable with HTTP 403 ⇒ cause other, no escalation_error line (byte-shape of today)" \
+  || no "N: HTTP 403 unreadable ⇒ $(k_block | grep -E 'escalation_')"
+# exit 10 (another holder) on a renew stays an immediate stop with cause other, whatever the line says
+setup_case "$FIX/converged-ready"; printf 'renew-if-due\t10\theld holder=other-bot@studio/pr-dev kind=other reason=error connecting to x\n' > "$C/claim.tsv"
+drv "$DRIVER" --start drain; drv "$DRIVER" --result-file "$FIX/converged-ready/report-1.json"
+[ "$(k_field termination_reason)" = claim_lost ] && grep -qx '  escalation_cause: other' <<<"$(k_block)" \
+  && ok "N: renew-if-due held by another (exit 10) ⇒ claim_lost, cause other, never network" \
+  || no "N: exit 10 ⇒ $(k_block | grep -E 'termination|escalation_cause')"
+# the fix worker's pre-push assert refused on the network ⇒ network too (its line is the worker's push_failed)
+setup_case "$FIX/converged-ready"; : > "$C/claim.tsv"
+DRV_CLAIM_HOLDER=loomwright@test/k drv "$DRIVER" --start drain; DRV_CLAIM_HOLDER=loomwright@test/k drv "$DRIVER" --result "$GOOD"
+DRV_CLAIM_HOLDER=loomwright@test/k drv "$DRIVER" --result "{\"pushed\": false, \"push_failed\": \"claim_lost — $L6_LINE\"}"
+grep -qx '  escalation_cause: network' <<<"$(k_block)" && grep -qx '  escalation_check: "pr-claim.sh assert"' <<<"$(k_block)" \
+  && ok "N: the worker's assert unreadable on the network ⇒ cause network, step pr-claim.sh assert" \
+  || no "N: worker assert network ⇒ $(k_block | grep -E 'escalation_')"
