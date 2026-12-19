@@ -23,6 +23,8 @@
 #        still-running check, the named check absent, another cause, a question in that lane, an owner hold, the
 #        run not running ⇒ hold; --lane required; the merge watcher fires it at `now mergeable` for a lane only
 #   (o1) opt-out: pause_after_wave on holds wave_closed (with a Progress line) and only wave_closed
+#   (q1) trigger queue_added — the owner's add starts ONE coordinator `--resume`, with one Progress line; a live
+#        driver holds it (its lane-wait reports the add) with a `held — queue_added:` line; the never-conditions apply
 #   (r1) two resumers race: exactly ONE coordinator start; the other reads `held — claimed by`
 #   (r2) a claim whose holder died is reclaimed
 #   (s1) set writes the Run Config lines; scan fires only running coordinator runs, never in a lane clone, and
@@ -274,6 +276,28 @@ echo "(n4) never: another driver holds the run lock"
 fixture n4
 out="$(STUB_RUNLOCK='run_lock_held owner=automate-lanes:x pid=1 age=5' STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/57)"
 check "n4a a live driver holds the coordinator resume" '[ "$(ncalls launcher)" = 0 ] && grep -q "held — another driver is live (run_lock_held" < <(printf "%s" "$out")'
+
+echo "(q1) trigger queue_added"
+fixture q1
+out="$(bash "$AR" fire "$RF" --trigger queue_added)"
+check "q1a one coordinator start with the resume prompt" '[ "$(ncalls launcher)" = 1 ] && grep -qF "|$RUN|/loomwright:automate --resume $RUN|queue_added" < <(calls launcher)'
+check "q1b one Progress line names the trigger" '[ "$(prog | grep -c "auto-resume: queue_added — the owner added items to the Queue — resumed the coordinator")" = 1 ]'
+kill_claim
+fixture q1b
+out="$(STUB_RUNLOCK='run_lock_held owner=automate-lanes:x pid=1 age=5' bash "$AR" fire "$RF" --trigger queue_added)"
+check "q1c a live driver holds it, and the run file says why" '[ "$(ncalls launcher)" = 0 ] && grep -q "held — another driver is live (run_lock_held" < <(printf "%s" "$out") && [ "$(prog | grep -c "auto-resume: held — queue_added: another driver is live")" = 1 ]'
+fixture q1c
+bash "$AR" set "$RF" pause_after_wave on >/dev/null
+out="$(bash "$AR" decide "$RF" --trigger queue_added)"
+check "q1d pause_after_wave does not hold queue_added (no wave closed)" 'grep -q "^resume coordinator — the owner added items" < <(printf "%s" "$out")'
+fixture q1d
+bash "$AR" set "$RF" auto_resume off >/dev/null
+out="$(bash "$AR" decide "$RF" --trigger queue_added)"
+check "q1e auto_resume off holds queue_added" 'grep -q "^hold — the owner stopped auto-resume" < <(printf "%s" "$out")'
+fixture q1e
+lane q1e L1 awaiting_input awaiting_input "" "" '{"questions":[{"id":"q-1"}]}'
+out="$(bash "$AR" decide "$RF" --trigger queue_added)"
+check "q1f an open owner question holds queue_added" 'grep -q "^hold — a question to the owner is open" < <(printf "%s" "$out")'
 
 echo "(o1) opt-out: pause after each wave"
 fixture o1

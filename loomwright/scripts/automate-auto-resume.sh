@@ -26,6 +26,9 @@
 #                 at (`--lane L<n>` required; drain-slow-ci)        re-enters the drain for one round at that head
 #                                                                   and GATE parks it READY (gate-eval under
 #                                                                   auto_merge) — nothing here declares READY
+#   queue_added   the owner added items to the run's Queue          a coordinator session:
+#                 (automate-queue.sh add, after its write)          `/loomwright:automate --resume <run_id>`, whose
+#                                                                   fill plans the new rows (lanes.md "Refill")
 #   load_cleared  lane-wait saw admission pass for ONE lane HELD    `lane-launch <lane> --continue` (the lane has a
 #                 at launch (`held_for_load`); `--lane L<n>` is     recorded session) | `lane-launch <lane>` (it never
 #                 required. lane-launch's own gate decides: a       started one); never the coordinator
@@ -43,11 +46,12 @@
 #     and wave_closed; hold_released's and load_cleared's lane actions start a lane, never a coordinator, and a lane
 #     asks through its own inbox);
 #   - (wave_closed only) the owner chose "pause after each wave": `- pause_after_wave: on`;
-#   - (wave_closed only) another driver is live: `run-lock.sh probe` reads `run_lock_held …`.
+#   - (wave_closed and queue_added) another driver is live: `run-lock.sh probe` reads `run_lock_held …` (for
+#     queue_added the live driver's lane-wait reports the add and that driver fills — lane-wait's `queue` event).
 # install, when unsure (the lane's park version is unreadable), resumes nothing and notifies the owner once.
 #
 # Usage:
-#   automate-auto-resume.sh decide <parent_runfile> --trigger wave_closed|install|answer|hold_released|load_cleared|checks_settled [--pr <url>]
+#   automate-auto-resume.sh decide <parent_runfile> --trigger wave_closed|queue_added|install|answer|hold_released|load_cleared|checks_settled [--pr <url>]
 #        [--installed X.Y.Z] [--lane L<n>]
 #        READ-ONLY. One line per action it would take — `resume coordinator — …`, `resume <lane> <action> — …`,
 #        `notify — …` — or ONE `hold — <reason>` line. Exit 0.
@@ -233,6 +237,13 @@ _ar_records() {
         *) printf 'hold\tanother driver is live (%s)\n' "${probe:-run-lock probe unreadable}"; return 0 ;;
       esac
       printf 'coordinator\t-\t-\tresume\t-\t%s merged\n' "$AR_PR" ;;
+    queue_added)
+      probe="$(bash "$RUN_LOCK" probe --root "$AR_PRIMARY" 2>/dev/null </dev/null | head -n 1)"
+      case "$probe" in
+        run_lock_clear) ;;
+        *) printf 'hold\tanother driver is live (%s); its lane-wait reports the added items\n' "${probe:-run-lock probe unreadable}"; return 0 ;;
+      esac
+      printf 'coordinator\t-\t-\tresume\t-\tthe owner added items to the Queue\n' ;;
     install)
       v="$(_ar_installed)"
       _ar_is_ver "$v" || { printf 'hold\tinstalled version unreadable\n'; return 0; }
@@ -541,7 +552,7 @@ _ar_parse() {   # sets AR_TRIG, AR_PR, AR_INSTALLED, AR_DELAY from the remaining
       *) echo "auto-resume: unknown argument '$1'" >&2; return 1 ;;
     esac
   done
-  case "$AR_TRIG" in wave_closed|install|answer|hold_released|load_cleared|checks_settled) ;; *) echo "auto-resume: --trigger wave_closed|install|answer|hold_released|load_cleared|checks_settled is required" >&2; return 1 ;; esac
+  case "$AR_TRIG" in wave_closed|queue_added|install|answer|hold_released|load_cleared|checks_settled) ;; *) echo "auto-resume: --trigger wave_closed|queue_added|install|answer|hold_released|load_cleared|checks_settled is required" >&2; return 1 ;; esac
   [ -z "$AR_LANE" ] || [ "$AR_TRIG" = hold_released ] || [ "$AR_TRIG" = load_cleared ] || [ "$AR_TRIG" = checks_settled ] || { echo "auto-resume: --lane is for --trigger hold_released, load_cleared or checks_settled" >&2; return 1; }
   [ -n "$AR_LANE" ] || { [ "$AR_TRIG" != load_cleared ] && [ "$AR_TRIG" != checks_settled ]; } || { echo "auto-resume: --trigger $AR_TRIG needs --lane L<n>" >&2; return 1; }
 }
@@ -581,6 +592,7 @@ ar_fire() {
         echo "auto-resume: held — ${rec#hold$TAB}"
         # a wave close is a one-shot event: say on the run file why the next wave did not start
         [ "$AR_TRIG" = wave_closed ] && _ar_progress "held — wave_closed (${AR_PR:-no PR}): ${rec#hold$TAB}"
+        [ "$AR_TRIG" = queue_added ] && _ar_progress "held — queue_added: ${rec#hold$TAB}"
         return 0 ;;
     esac
     case "$rec" in "note$TAB"*) echo "auto-resume: ${rec##*$TAB}"; _ar_progress "$AR_TRIG — ${rec##*$TAB}"; continue ;; esac

@@ -40,7 +40,7 @@
 #        seeds that dir's state.md (build-state.sh --seed) before the session starts
 #   lane-launch <lane_dir> --host-denied '<reason>'      record a host-refused spawn as blocked_launch
 #   relay-hook                                           PreToolUse / PermissionRequest hook (stdin: hook JSON)
-#   lane-answer <lane_dir> <tool_use_id> --owner-command '<cmd>' [--via <client>] [--without-gate-optout]
+#   lane-answer <lane_dir> <tool_use_id> --owner-command '<cmd>' [--via <client>] [--answered-by owner] [--without-gate-optout]
 #        [--answer <label> [--note-file <path>] [--selection <n,m>] | --answers-file <path>]
 #        the answer: --answer (question "0"; the note read from --note-file), or --answers-file (a file holding the JSON
 #        below), else stdin: {"answers":{"0":"<label>"},"note":"<optional free text>"} — the flags need no pipe or
@@ -52,6 +52,10 @@
 #        characters but newline and tab removed, refused blank or > 2000 chars; delivered as that question's answer
 #        AUT-DISMISS `Fix selected on this PR`: the picks as --selection "1,3" (beside --answer) or "selection":[1,3]
 #        (else a numbers-only note), checked against the lane driver's pending draft list; none ⇒ refused
+#        AUT-OPTOUT (owner-only; --answered-by owner is the only --answered-by it takes, a typed answer is refused):
+#        `Relaunch with the opt-out` resumes the lane once with LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1 in that child's env
+#        only (no .gate-optout fact, nothing stored: the next launch runs without it, unblocked) and appends one
+#        `gate opt-out: <lane> relaunched once …` line to the coordinator run file; refused with --without-gate-optout
 #   lane-answer <lane_dir> --deliver-pending --owner-command '<cmd>' [--without-gate-optout]
 #        deliver a kept answer (the poll; lane-wait reports `deliver <lane> <id>` once admission allows it);
 #        takes no answer of its own: --answer, --answers-file, --note-file or --answered-by is refused (stdin is never read)

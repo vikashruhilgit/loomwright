@@ -123,6 +123,10 @@ See [result-schemas/lane-status-json.md](result-schemas/lane-status-json.md).
 
 See [result-schemas/automate-hold-json.md](result-schemas/automate-hold-json.md).
 
+## AUTOMATE_QUEUE_ADD_JSON
+
+See [result-schemas/automate-queue-add-json.md](result-schemas/automate-queue-add-json.md).
+
 ## MACHINE_HEALTH_JSON
 
 See [result-schemas/machine-health-json.md](result-schemas/machine-health-json.md).
