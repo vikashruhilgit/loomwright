@@ -69,6 +69,11 @@ _lanes_optout_record() {
   return 0
 }
 LN_WITHOUT_OPTOUT=0; LN_STRIP_OPTOUT=0; LN_GATE_OPTOUT_BLOCKED=0
+# LN_OPTOUT_ONCE=1 — THIS spawn carries the opt-out in its own environment (LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1 after
+# every -u), set ONLY by lane-answer delivering the owner's AUT-OPTOUT `Relaunch with the opt-out` (relay.sh
+# _lanes_optout_once). Never a flag, never written anywhere: no `.gate-optout` fact (a resume records none), so the
+# next launch of the lane runs without it and is not BLOCKED for lacking it.
+LN_OPTOUT_ONCE=0
 
 # _lanes_gate <owner_cmd> [<resume 0|1>] — authority, liveness, the gate opt-out carry (resumes only),
 # regime, admission. Prints the first line; returns the exit code. LN_GATE_OPTOUT_BLOCKED=1 marks the
@@ -83,7 +88,7 @@ _lanes_gate() {
   if lanes_proc_alive "$(_lt_get "$LN_TABLE" "$LN_LANE" 5)" "$(_lt_get "$LN_TABLE" "$LN_LANE" 6)" "$LN_DIR"; then
     echo "lane-launch: refused — $LN_LANE — already running (pid $(_lt_get "$LN_TABLE" "$LN_LANE" 5))"; return 1
   fi
-  if [ "$resume" = 1 ] && [ -e "$(_lanes_optout_file)" ] && ! _lanes_optout_set && [ "$LN_WITHOUT_OPTOUT" != 1 ]; then
+  if [ "$resume" = 1 ] && [ -e "$(_lanes_optout_file)" ] && ! _lanes_optout_set && [ "$LN_WITHOUT_OPTOUT" != 1 ] && [ "$LN_OPTOUT_ONCE" != 1 ]; then
     echo "lane-launch: BLOCKED — $LN_LANE — launched with the test-integrity guard's opt-out; this resume's environment lacks it — re-run the same command with it set, or add --without-gate-optout to resume without it — need the owner"
     LN_GATE_OPTOUT_BLOCKED=1
     _lt_set "$LN_TABLE" "$LN_LANE" 8 blocked_launch 10 "launched with the test-integrity guard's opt-out; this resume's environment lacks it"; return 3
@@ -267,6 +272,8 @@ _lanes_spawn() {
   # … nor the coordinator's claim holder: the lane carries its OWN (_lanes_claim_holder), in scope only
   envu+=(-u LOOMWRIGHT_CLAIM_HOLDER)
   [ "$LN_STRIP_OPTOUT" = 1 ] && envu+=(-u LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS)   # --without-gate-optout
+  # the owner's one-launch AUT-OPTOUT grant: in this child's environment only (an assignment, after every -u)
+  [ "$LN_OPTOUT_ONCE" = 1 ] && [ "$LN_STRIP_OPTOUT" != 1 ] && envu+=("LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1")
   # the holder as a NAME=VALUE word AFTER every -u (env reads options first, then assignments)
   [ -n "$ch" ] && envu+=("LOOMWRIGHT_CLAIM_HOLDER=$ch")
   [ -n "$hs" ] && envu+=("LOOMWRIGHT_HOST_STATE_DIR=$hs")

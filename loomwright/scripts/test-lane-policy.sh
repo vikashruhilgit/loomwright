@@ -147,7 +147,8 @@ own_bad="$(printf '%s\n' "$cat_tsv" | awk -F'\t' '$5 != "" {
     if ($2 != "human-only") print $1 ": owner-only labels on a " $2 " row"
     delete have }')"
 owned="$(printf '%s\n' "$cat_tsv" | awk -F'\t' '$5 != "" { print $1 "=" $5 }' | env LC_ALL=C sort)"
-want_owned="$(printf '%s\n' 'AUT-CONFLICT=Resolve with my note' 'LP-SCOPE=Stop' | env LC_ALL=C sort)"
+want_owned="$(printf '%s\n' 'AUT-CONFLICT=Resolve with my note' 'LP-SCOPE=Stop' \
+  'AUT-OPTOUT=Relaunch with the opt-out|Go on without it|Abort the item' | env LC_ALL=C sort)"
 [ -z "$nf_bad" ] && [ -z "$own_bad" ] && [ "$owned" = "$want_owned" ] \
   && ok "(cat11) every row has five fields; owner-only labels are the row's own, only on human-only rows, and EXACTLY their closed set" \
   || no "(cat11) owner-only labels drifted: fields=[$nf_bad] bad=[$own_bad] marked=[$owned]"
@@ -159,6 +160,37 @@ ctl="$(printf 'AUT-SUMMARY\tallowed\tKeep summary|Drop summary\tp\tDrop summary\
     delete have }' | sort -u | paste -sd, -)"
 [ "$ctl" = "AUT-SUMMARY,AUT-X" ] && ok "(cat12) control: an owner-only mark on an allowed row or on a label the row lacks is detected" \
   || no "(cat12) control broken: got [$ctl] — (cat11) may be vacuous"
+
+# (cat13) FIXED OPTION IDS (`catalog --json` option_ids): every id names one of its row's own labels, an
+# id-carrying row gives EVERY label an id, ids are [a-z0-9_]+ and unique per row, and AUT-OPTOUT's three ids are
+# exactly the ones a host reads (lane-status-json.md "Owner-only gates") — a renamed id breaks every host silently.
+cj="$(bash "$LP" catalog --json 2>/dev/null)"
+ids_bad="$(jq -r 'to_entries[] | .key as $c | .value as $r | ($r.option_ids // {}) as $o
+    | if ($o | length) == 0 then empty
+      else (($o | keys[] | select(. as $k | $r.labels | index($k) | not) | "\($c): \(.) is not one of its labels"),
+            ($r.labels[] | select(. as $k | $o | has($k) | not) | "\($c): \(.) has no id"),
+            ($o | to_entries[] | select(.value | test("^[a-z0-9_]+$") | not) | "\($c): bad id \(.value)"),
+            (if ([$o[]] | unique | length) != ($o | length) then "\($c): duplicate id" else empty end)) end' <<<"$cj" 2>&1)"
+optids="$(jq -c '."AUT-OPTOUT".option_ids' <<<"$cj" 2>/dev/null)"
+[ -n "$cj" ] && [ -z "$ids_bad" ] \
+  && [ "$optids" = '{"Relaunch with the opt-out":"relaunch_with_optout","Go on without it":"go_on_without","Abort the item":"abort_item"}' ] \
+  && [ "$(jq -c '[to_entries[] | select((.value.option_ids | length) > 0) | .key]' <<<"$cj")" = '["AUT-OPTOUT"]' ] \
+  && ok "(cat13) catalog --json: option ids are the row's own labels, complete, unique; AUT-OPTOUT's three ids pinned" \
+  || no "(cat13) option ids drifted: bad=[$ids_bad] AUT-OPTOUT=[$optids]"
+
+# (oo1-oo3) AUT-OPTOUT is owner-only end to end on the policy side: a policy file naming it is dropped at
+# resolve and refused at wave-set, and decide answers `human` for its exact ask even with a policy that names it.
+op_q='{"questions":[{"header":"AUT-OPTOUT","question":"q","options":[{"label":"Relaunch with the opt-out"},{"label":"Go on without it"},{"label":"Abort the item"}]}]}'
+op_pol="$(jq -cn '{policy_sha: null, sources: [], answers: {"AUT-OPTOUT": "Go on without it"}}')"
+op_pf="$ROOT/oo-policy.json"; printf '%s' "$op_pol" > "$op_pf"
+op_d="$(bash "$LP" decide "$op_q" --policy-json "$op_pf" 2>/dev/null)"
+[ "$op_d" = human ] && ok "(oo1) decide answers human for AUT-OPTOUT even with a policy answer for it" || no "(oo1) decide answered [$op_d]"
+mkdir -p "$ROOT/oo"; op_rf="$ROOT/oo/automate-op.md"; printf '# Automate Run: automate-op\n## Progress\n' > "$op_rf"
+if bash "$LP" wave-set "$op_rf" "AUT-OPTOUT=Go on without it" >/dev/null 2>&1; then no "(oo2) wave-set accepted AUT-OPTOUT"
+else [ ! -e "${op_rf%.md}.wave-policy.json" ] && ok "(oo2) wave-set refuses AUT-OPTOUT, nothing written" || no "(oo2) wave-set wrote a policy file"; fi
+[ "$(printf '%s\n' "$cat_tsv" | awk -F'\t' '$1 == "AUT-OPTOUT" { print $2 }')" = human-only ] \
+  && ok "(oo3) AUT-OPTOUT is human-only, so gate-auto.sh and every policy path refuse it" || no "(oo3) AUT-OPTOUT tier is not human-only"
+rm -f "$op_pf"
 
 # md_tsv <markdown file> — INDEPENDENT parse of the mirrored table back into catalog TSV.
 md_tsv() {

@@ -176,7 +176,7 @@ EOF
 }
 
 # _lanes_inbox_json <table> <parent> — `lane-status --inbox --json`: {schema_version: 1, parent_run_id,
-# questions: [{lane, tool_use_id, question, asked_at, header, options}]}, one entry per question from the text
+# questions: [{lane, tool_use_id, question, asked_at, header, options, multiSelect, owner_only, option_ids}]}, one entry per question from the text
 # view's rows (_lanes_inbox_rows) in its order; an unreadable question file is ONE entry with question / header
 # null and options []; asked_at null where the text prints `unknown`; options = the label strings; multiSelect =
 # true exactly when the question file's own `multiSelect` is the JSON true (lane-answer then takes comma-joined
@@ -184,19 +184,29 @@ EOF
 # question fails on its own: one that is not an object (or whose fields are malformed) is ONE entry with
 # question / header null and options [] (non-object options skipped), so other lanes' questions survive; a
 # question or header that is not a string is null (the schema's string | null).
+# Then, appended last, the two keys a host acts on without reading label text, from the gate catalog
+# (`lane-policy.sh catalog --json`, keyed by the entry's header; `(Recommended)` stripped before the lookup):
+# owner_only = the entry's options no automatic answer may pick (`[]` for most gates; every option of AUT-OPTOUT),
+# option_ids = one fixed id or null per option, in `options` order (`[]` with no options). An unreadable catalog
+# reads as no marks (`[]` / nulls) — the catalog itself is the authority, and lane-answer still refuses on its own.
 # Fail-SAFE: rows that do not parse at all ⇒ `questions: null` (unknown), exit 0.
 _lanes_inbox_json() {
-  local rows; rows="$(_lanes_inbox_rows "$1")"
-  printf '%s' "$rows" | jq -s -c --arg p "$2" 'def str: if type == "string" then . else null end;
+  local rows cat; rows="$(_lanes_inbox_rows "$1")"
+  cat="$(bash "$HERE/lane-policy.sh" catalog --json 2>/dev/null)"; jq -e 'type == "object"' >/dev/null 2>&1 <<<"$cat" || cat='{}'
+  printf '%s' "$rows" | jq -s -c --arg p "$2" --argjson cat "$cat" 'def str: if type == "string" then . else null end;
+    def bare: sub(" *\\(Recommended\\)$"; "");
     sort_by(.at, .lane, .id)
     | {schema_version: 1, parent_run_id: $p, questions: [.[] | . as $r
         | ($r.qs | if length == 0 then [{question: null, header: null, options: []}] else . end)[]
         | (try {question: ((.question? // null) | str), header: ((.header? // null) | str),
                 options: [.options[]? | (.label? // empty) | tostring], multiSelect: (.multiSelect? == true)}
            catch {question: null, header: null, options: [], multiSelect: false}) as $q
+        | ((if $q.header == null then null else $cat[$q.header] end) // {}) as $row
         | {lane: $r.lane, tool_use_id: $r.id, question: $q.question,
            asked_at: (if $r.at == "unknown" then null else $r.at end), header: $q.header,
-           options: $q.options, multiSelect: $q.multiSelect}]}' 2>/dev/null \
+           options: $q.options, multiSelect: $q.multiSelect,
+           owner_only: [$q.options[] | select(bare as $o | ($row.owner_only // []) | index($o))],
+           option_ids: [$q.options[] | (($row.option_ids // {})[bare] // null)]}]}' 2>/dev/null \
     || jq -n -c --arg p "$2" '{schema_version: 1, parent_run_id: $p, questions: null}'
   return 0
 }
