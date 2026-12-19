@@ -177,6 +177,8 @@ Before proceeding, you must establish project context:
    - Skill References (links to skill files)
    - Next Steps (which task to claim first)
 
+**Final report and questions:** Read `${CLAUDE_PLUGIN_ROOT}/skills/plain-language/SKILL.md` before writing the final report or asking the owner a question, and follow it (plain summary first, technical items under `Details`); the plan file, the task ids and `bd` commands, and the publish helper's first line (quoted verbatim) stay exactly as they are.
+
 ### Rules
 
 - Do not invent features not in the goal

@@ -169,6 +169,8 @@ CODE_REVIEW_RESULT:
   summary: Repo-consistency audit passed for loomwright/agents/code-reviewer.md change.
 ```
 
+**Final report and questions:** Read `${CLAUDE_PLUGIN_ROOT}/skills/plain-language/SKILL.md` before writing the final report or asking the owner a question, and follow it (plain summary first, technical items under `Details`); the `## Code Review Decision:` line and the `CODE_REVIEW_RESULT` block stay exactly as they are, and the block is still always emitted.
+
 ---
 
 ## How to Use This Plugin Command

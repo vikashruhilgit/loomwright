@@ -6,8 +6,9 @@
 # reasons, NOT_SCORED rows left out of the average) only run in CI through this file. It runs that
 # selftest in place and passes its exit code through. The scorer itself is advisory and never a merge
 # gate; this test only proves the scorer still scores the way its README says. It also pins the
-# pointer to skills/plain-language/SKILL.md in each owner-facing command doc and in agent-output, so a
-# file that silently loses its pointer fails here and names itself.
+# pointer to skills/plain-language/SKILL.md in every command doc (a glob over commands/*.md, so a
+# command added later is covered with no list edit; exempt list below) and in agent-output, so a file
+# that silently loses its pointer, or never got one, fails here and names itself.
 # Exit 0 = all pass, 1 = any failure. UNCOUNTED by the doc-currency gate.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
@@ -22,8 +23,12 @@ command -v jq >/dev/null 2>&1 || { echo "FAIL: jq required (the scorer reads glo
 echo "== test-plain-language-eval.sh"
 PLUGIN="$(cd "$HERE/.." && pwd)"
 ptr_fail=0
-for f in commands/automate.md commands/autonomous.md commands/backlog.md commands/janitor.md \
-         commands/review-pr.md commands/supervisor.md skills/agent-output/SKILL.md; do
+for path in "$PLUGIN"/commands/*.md "$PLUGIN/skills/agent-output/SKILL.md"; do
+  f="${path#"$PLUGIN"/}"
+  case "$(basename "$f" .md)" in
+    # agent-help prints a static command listing: no outcome, nothing left undone, no owner decision.
+    agent-help) echo "  skip: $f is exempt (no report to the owner)"; continue ;;
+  esac
   if grep -qF '/skills/plain-language/SKILL.md' "$PLUGIN/$f" 2>/dev/null; then
     echo "  ok: $f points at skills/plain-language/SKILL.md"
   else

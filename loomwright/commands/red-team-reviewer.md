@@ -198,6 +198,8 @@ Every audit must include:
 - Prioritized fixes ranked by real-world impact
 - Option to save findings to file
 
+**Final report and questions:** Read `${CLAUDE_PLUGIN_ROOT}/skills/plain-language/SKILL.md` before writing the final report or asking the owner a question, and follow it (plain summary first, technical items under `Details`); the `RED_TEAM_RESULT` role marker and the report's sections stay exactly as they are.
+
 ## Context7 MCP Usage
 
 **Mandatory** for robust audits:
