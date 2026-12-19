@@ -104,7 +104,7 @@ leg_oo3() {
 leg_oo4() {
   leg_oo1 "$1" || return 1
   oo_answer "$1" "Proceed anyway"
-  [ "$NC_RC" = 2 ] && printf '%s' "$NC_ERR" | grep -q "is not an option of the AUT-OPTOUT question" && ! grep -q 'gate opt-out:' "$CASE_RF" \
+  [ "$NC_RC" = 2 ] && grep -q "is not an option of the AUT-OPTOUT question" <<<"$NC_ERR" && ! grep -q 'gate opt-out:' "$CASE_RF" \
     || { LEG_MSG="an unoffered label: $(oo_dump)"; return 1; }
   oo_answer "$1" "Go on without it"
   oo_sup_ok && grep -q ' gate opt-out: not set — going on without it (owner answered AUT-OPTOUT: Go on without it); a denied edit of a guarded file stops the item — guarded: loomwright/hooks/hooks.json$' "$CASE_RF" \
