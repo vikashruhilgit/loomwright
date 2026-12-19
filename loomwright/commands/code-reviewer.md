@@ -57,6 +57,12 @@ flags: [--project]
 ### `diff_review` (default) — ordinary code change
 
 ```
+Done: Reviewed the dark mode change; it is not ready yet.
+Not done: two serious problems to fix first, in the theme hook and in reading the saved setting
+Your decision: none — fix the two problems, then review again
+
+## Details
+
 ## PROJECT CONTEXT
 Working on: ~/my-app
 Patterns Found: Context API for state, Jest for testing, Tailwind dark: mode
@@ -117,6 +123,12 @@ CODE_REVIEW_RESULT:
 ### `consistency_audit` — touched a mirrored agent prompt
 
 ```
+Done: Checked that the reviewer prompt change still matches every file that copies it; all agree.
+Not done: nothing
+Your decision: none
+
+## Details
+
 ## Code Review Decision: PASS
 Review mode: consistency_audit (focus: mirrored_prompt, plan_prompt)
 Triggers: loomwright/agents/code-reviewer.md
@@ -168,6 +180,8 @@ CODE_REVIEW_RESULT:
   contract_impact: none
   summary: Repo-consistency audit passed for loomwright/agents/code-reviewer.md change.
 ```
+
+**Final report and questions:** Read `${CLAUDE_PLUGIN_ROOT}/skills/plain-language/SKILL.md` before writing the final report or asking the owner a question, and follow it (plain summary first, technical items under `Details`); the `## Code Review Decision:` line and the `CODE_REVIEW_RESULT` block stay exactly as they are, and the block is still always emitted.
 
 ---
 

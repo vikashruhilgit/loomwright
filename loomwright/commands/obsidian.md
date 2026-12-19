@@ -56,6 +56,8 @@ It produces a per-project subfolder `<vault>/<slug>/` containing:
 
 **Sparse-tolerant:** any source can be absent (no Twin dir, no logs, no lessons, no project memory) and the script still emits a **valid vault** with the missing section omitted or near-empty, and **always exits 0**.
 
+**Final report and questions:** Read `${CLAUDE_PLUGIN_ROOT}/skills/plain-language/SKILL.md` before writing the final report or asking the owner a question, and follow it (plain summary first, technical items under `Details`); the vault notes and what `build-vault.sh` prints (the vault path, or the opt-in steps) stay exactly as they are.
+
 ## View in Obsidian (optional)
 
 The output is plain markdown — readable in any editor or on GitHub. To get the *linked* experience, open the configured vault in **Obsidian** and install the **Dataview** plugin: the index's live board renders as a sortable table of runs, and the **graph view** visualizes the `[[dependency]]` wikilinks between Twin contracts as your blast-radius map. Obsidian is purely the optional viewer — the value is the generated, linked markdown.

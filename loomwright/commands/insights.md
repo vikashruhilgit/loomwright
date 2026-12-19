@@ -59,6 +59,8 @@ Every `/insights` run — declined or completed — ends with these four lines:
 - **What it produced this time** — the dashboard path plus the per-run note count actually written.
 - **What that will improve** — the concrete downstream effect (e.g. "the heal-PASS rate is now visible release-over-release").
 
+**Final report and questions:** Read `${CLAUDE_PLUGIN_ROOT}/skills/plain-language/SKILL.md` before writing the final report or asking the owner a question, and follow it (plain summary first, technical items under `Details`); the `decline(/insights)` message stays verbatim, the dashboard files and the readiness lines stay exactly as they are, and the run still ends with the four lines above.
+
 ## What it does
 
 Runs the deterministic aggregator and reports where it wrote:

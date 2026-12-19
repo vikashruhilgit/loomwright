@@ -53,6 +53,8 @@ You are handling the `/telemetry` slash command. The user passed arguments after
 2. Resolve this repo's slug via Bash once, for every subcommand: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/resolve-egress-config.sh"` and read its `REPO_SLUG=` line. This is the exact key used in `~/.claude/loomwright/egress.json`'s `.repos` map — use it, never recompute the slug logic yourself.
 3. Print a 1-line summary at the END of the subcommand output, prefixed `Telemetry:` so the user can scan results.
 
+**Final report and questions:** Read `${CLAUDE_PLUGIN_ROOT}/skills/plain-language/SKILL.md` before writing the final report or asking the owner a question, and follow it (plain summary first, technical items under `Details`); the blocks printed in an exact shape, the closing `Telemetry:` line and question `header` codes stay exactly as they are, and the abort message and the dry-run issue body stay verbatim (a plain sentence may go above them).
+
 ## If subcommand == `status`
 
 1. **Run the resolver** (Bash): `bash "${CLAUDE_PLUGIN_ROOT}/scripts/resolve-egress-config.sh"`. Parse its `KEY=VALUE` output — this is the single source of truth for the resolved consent + target repo (`TELEMETRY=`, `TELEMETRY_REPO=`, `REPO_SLUG=`, `REPO_REQUESTED_TELEMETRY_REPO=`, `INCLUDE_RESULT_BLOCK=`).
@@ -188,6 +190,12 @@ Print the Usage block at the top of this file and exit. 1-line summary: `Telemet
 ```
 $ /telemetry status
 
+Done: Checked telemetry: it is off, and nothing is sent.
+Not done: nothing
+Your decision: none — telemetry stays off unless you turn it on
+
+## Details
+
 ## /telemetry status
 
 - Repo slug: vikashruhilgit/loomwright
@@ -212,6 +220,12 @@ user-scope consent is set for this repo yet.
 [AskUserQuestion: "Import it into your user-scope config now?"]
 > Yes, import
 
+Done: Copied this repo's telemetry request into your own settings; it is now on.
+Not done: nothing
+Your decision: none
+
+## Details
+
 ## /telemetry status
 
 - Repo slug: vikashruhilgit/loomwright
@@ -233,6 +247,12 @@ $ /telemetry enable
 [AskUserQuestion: "Which GitHub repo should receive telemetry issues?"]
 > vikashruhilgit/loomwright
 
+Done: Turned telemetry on; future runs post their reports to the repo you chose.
+Not done: nothing
+Your decision: none
+
+## Details
+
 ## /telemetry enable
 
 Telemetry consent: always_allow
@@ -248,6 +268,12 @@ Telemetry: enabled, target=vikashruhilgit/loomwright (user-scope config). Future
 ```
 $ /telemetry disable
 
+Done: Turned telemetry off; nothing more is sent.
+Not done: nothing
+Your decision: none
+
+## Details
+
 ## /telemetry disable
 
 Telemetry consent: no
@@ -260,6 +286,12 @@ Telemetry: disabled. The hook will skip silently for the rest of this and future
 ### Example: test (dry-run with fixture)
 ```
 $ /telemetry test
+
+Done: Showed what telemetry would post, without posting it.
+Not done: nothing
+Your decision: none
+
+## Details
 
 ## Issue body (dry-run)
 
