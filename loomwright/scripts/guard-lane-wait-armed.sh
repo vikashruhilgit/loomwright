@@ -61,7 +61,8 @@
 # start; nothing woke the run for over an hour. The coordinator here is either the run lock's own session
 # (condition 3) or a main-thread session whose transcript opens with the `/automate` command naming the run
 # (`--resume <run_id>`; Studio's kernel wakes each turn in a fresh session and holds no run lock, and this
-# checkout had none at all), in a primary checkout (no `.supervisor/lane.json`). It blocks when the run is not done,
+# checkout had none at all; when another session holds a lock, only once `run-lock.sh liveness` reads it dead, as
+# HOST-WOKEN requires), in a primary checkout (no `.supervisor/lane.json`). It blocks when the run is not done,
 # the lane table holds fewer live rows than N, an unchecked Queue item holds no lane, and `lane-fill <rf> --starts`
 # (read-only, the same reading fleet-closeout's `refill —` line uses) names at least one item that can start now.
 # The cheap checks come first, so `lane-fill` runs only at a coordinator's turn end with a slot free; a paused or
@@ -125,6 +126,12 @@ refill_due() {
     case "$lowner" in automate-lanes:*) [ -n "$lsid" ] && [ "$lsid" = "$SID" ] && run="${lowner#automate-lanes:}" ;; esac
   fi
   if [ -z "$run" ]; then
+    # another session's lock: a transcript match names the coordinator only when that holder is dead (host_woken's
+    # rule) — a second `/automate --resume` the live holder refused would race the live coordinator's own refill
+    if [ -f "$lmeta" ]; then
+      [ -n "$HOOK_DIR" ] && [ -r "$HOOK_DIR/run-lock.sh" ] || return 0
+      [ "$(bash "$HOOK_DIR/run-lock.sh" liveness --root "$root" 2>/dev/null </dev/null)" = dead ] || return 0
+    fi
     [ -n "${TPATH:-}" ] && [ -f "$TPATH" ] || return 0
     cmd="$(head -n 200 "$TPATH" 2>/dev/null | grep -m1 -oE '<command-name>/(loomwright:)?automate</command-name>[^<]*<command-args>[^<]*</command-args>')"
     [ -n "$cmd" ] || return 0

@@ -260,3 +260,19 @@ lanes_fill() {
   rm -rf "$LF_TMP"
   return 0
 }
+
+# _lanes_refill_line <rf> <single> <self> — fleet-closeout's refill line, or nothing. Per-PR and single-lane mode
+# only (a wave run's lanes integrate through one wave PR, so a wave's free slots wait for its close): when a read-only
+# fill finds items that can start now and hold no lane (`lane-fill --starts`), it names them and the refill this same
+# --resume owes (lanes.md "Per-PR mode" Refill). Run automate-2026-12-17-202218, 2026-12-19: after L5's PR #1252
+# merged, seven woken coordinators closed L5 out, read `waiting — lane(s) not removed yet: L6, L7 (re-run
+# fleet-closeout …)` as the last word and ended with 2 of 5 lanes running while archive-approved/02 could start;
+# nothing in fleet-closeout said a refill was due.
+_lanes_refill_line() {
+  local rf="$1" single="$2" self="$3" st k
+  [ "$single" = 1 ] || _lanes_wave_off "$rf" || return 0
+  st="$(bash "$self" lane-fill "$rf" --starts 2>/dev/null </dev/null | sed -n 's/^lane-fill: start //p')"
+  [ -n "$st" ] || return 0
+  k="$(printf '%s\n' "$st" | awk 'END { print NR }')"
+  printf '%s\n' "refill — $k item(s) can start now and hold no lane: $(printf '%s\n' "$st" | paste -sd ',' - | sed 's/,/, /g') — this --resume starts them before it ends (lanes.md \"Per-PR mode\" Refill): plan-waves $rf --max $(_lanes_fill_n "$rf"), the budget fit, then lane-create and lane-launch --owner-command '<cmd>' for each planned item that holds no lane, then lane-fill $rf --write"
+}

@@ -394,20 +394,9 @@ EOF
 $closed
 EOF
   # 6. wave end — only once every lane of the table is removed / abandoned
-  # _fc_refill — per-PR and single-lane mode only (a wave run's lanes integrate through one wave PR, so a wave's
-  # free slots wait for its close): when a read-only fill finds items that can start now and hold no lane
-  # (`lane-fill --starts`), the LAST line names them and the refill this same --resume owes (lanes.md "Per-PR mode"
-  # Refill). Run automate-2026-12-17-202218, 2026-12-19: after L5's PR #1252 merged, seven woken coordinators
-  # closed L5 out, read `waiting — lane(s) not removed yet: L6, L7 (re-run fleet-closeout …)` as the last word and
-  # ended with 2 of 5 lanes running while archive-approved/02 could start; nothing here said a refill was due.
-  _fc_refill() {
-    [ "$single" = 1 ] || _lanes_wave_off "$rf" || return 0
-    local st k
-    st="$(bash "$SELF" lane-fill "$rf" --starts 2>/dev/null </dev/null | sed -n 's/^lane-fill: start //p')"
-    [ -n "$st" ] || return 0
-    k="$(printf '%s\n' "$st" | awk 'END { print NR }')"
-    _fc "refill — $k item(s) can start now and hold no lane: $(printf '%s\n' "$st" | paste -sd ',' - | sed 's/,/, /g') — this --resume starts them before it ends (lanes.md \"Per-PR mode\" Refill): plan-waves $rf --max $(_lanes_fill_n "$rf"), the budget fit, then lane-create and lane-launch --owner-command '<cmd>' for each planned item that holds no lane, then lane-fill $rf --write"
-  }
+  # _fc_refill — the LAST line names items that can start now and hold no lane, and the refill this --resume owes
+  # (per-PR and single-lane mode only; fill.sh `_lanes_refill_line`).
+  _fc_refill() { local l; l="$(_lanes_refill_line "$rf" "$single" "$SELF")"; [ -z "$l" ] || _fc "$l"; }
   local left; left="$(awk -F'\t' '$1 ~ /^L[0-9][0-9]?$/ && $8 != "removed" && $8 != "abandoned" { printf "%s%s", (n++ ? ", " : ""), $1 }' "$table")"
   if [ -n "$left" ]; then _fc "waiting — lane(s) not removed yet: $left (re-run fleet-closeout on the next --resume)"; _fc_refill; return 0; fi
   local ld="$primary-lanes/$parent" lk base sha cj concl line

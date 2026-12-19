@@ -141,6 +141,13 @@ check "A9 every slot busy (five live lanes)" "$(pl f854cd90 "$P" "$TR" | GDOC="$
 check "A10 a run under a hold" "$(pl f854cd90 "$P" "$TR" | GDOC="$T/held.json" guard)" "{}"
 reset; mkdir -p "$P/.supervisor/run.lock"; printf 'owner\tautomate-lanes:%s\nsession_id\tsess-lock\n' "$RUN" > "$P/.supervisor/run.lock/meta"
 check "A11 another session while the lock's holder is a different session and it typed no /automate" "$(pl s-else "$P" "$T/empty.jsonl" | guard)" "{}"
+# a second `/automate --resume <this run>` while another session's lock holder is ALIVE: the live coordinator owns the
+# refill, so this session is never told to lane-create (it would race it); a DEAD holder leaves the woken one in charge
+reset; mkdir -p "$P/.supervisor/run.lock"; printf 'owner\tautomate-lanes:%s\nsession_id\tsess-lock\npid\t%s\n' "$RUN" "$$" > "$P/.supervisor/run.lock/meta"
+check "A14 a transcript naming this run while another session's lock holder is alive ⇒ allowed" "$(pl s-second "$P" "$TR" | guard)" "{}"
+sleep 0 & DEADP=$!; wait "$DEADP" 2>/dev/null
+printf 'owner\tautomate-lanes:%s\nsession_id\tsess-lock\npid\t%s\n' "$RUN" "$DEADP" > "$P/.supervisor/run.lock/meta"
+check "G5 the same transcript once that holder is dead ⇒ blocked (a host-woken coordinator after a dead one)" "$(pl s-second "$P" "$TR" | guard | jq -r .decision 2>/dev/null)" block
 reset; awk '/^- \[ \] / { sub(/^- \[ \] /, "- [x] ") } { print }' "$RF" > "$RF.t" && mv "$RF.t" "$RF"
 check "A12 no unchecked Queue item" "$(pl f854cd90 "$P" "$TR" | guard)" "{}"
 check "A13 malformed payload ⇒ {}" "$(printf 'not json' | guard)" "{}"

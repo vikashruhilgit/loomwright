@@ -9,9 +9,9 @@
 ## Touches
 loomwright/scripts/usage-budget.sh
 loomwright/scripts/adapters/usage-budget.sh
-loomwright/scripts/adapters/orca/usage-budget.sh
-loomwright/scripts/adapters/orca/test-usage-budget.sh
-loomwright/scripts/adapters/orca/orca-lib.sh
+loomwright/scripts/adapters/vendor-x/usage-budget.sh
+loomwright/scripts/adapters/vendor-x/test-usage-budget.sh
+loomwright/scripts/adapters/vendor-x/vendor-lib.sh
 loomwright/scripts/automate-budget.sh
 loomwright/scripts/test-automate-next-step.d/17-usage-budget.sh
 loomwright/docs/ARCHITECTURE_CONTRACTS.md
