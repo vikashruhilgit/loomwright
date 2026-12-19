@@ -554,8 +554,11 @@ check "SL10b … the tokens line printed BEFORE the lane-remove line" \
   "$(printf '%s\n' "$out" | awk '$0 == "fleet-closeout: tokens — L1 TOTAL=4242" { t = NR } $0 ~ /^fleet-closeout: remove — L1 removed/ { r = NR } END { print (t && r && t < r) }')" 1
 check "SL10c … and ONE parent ## Progress line carrying the lane's real TOTAL (read while its directory existed)" \
   "$(grep -cxF -- '- fleet closeout: L1 tokens TOTAL=4242' "$RFF" | tr -d ' ')" 1
-check "SL10d … the next item stays queued under the kept lock" "$(printf '%s\n' "$out" | tail -n1)" \
+check "SL10d … the next item stays queued under the kept lock" "$(printf '%s\n' "$out" | tail -n2 | head -n1)" \
   "fleet-closeout: lock kept — 1 Queue item(s) remain unchecked (the next wave runs under it)"
+# single-lane mode frees its one slot at every close-out: the last line is the refill the same --resume owes
+check "SL10d2 … and the LAST line names the refill of reqs/b.md (lanes.md \"Per-PR mode\" Refill)" \
+  "$(printf '%s\n' "$out" | tail -n1 | sed 's/ — this --resume.*//')" "fleet-closeout: refill — 1 item(s) can start now and hold no lane: reqs/b.md"
 check "SL10e fleet-closeout on the N>1 parent (AF above) wrote NO tokens line" "$(grep -c 'tokens TOTAL=' "$RF10" | tr -d ' ')" 0
 # SL11 the merge watcher outlives the process that launched it (AC 8, owner decision 2). The launch line
 # is READ from automate-merge-watch.sh's header (its documented source), never typed here; the leg runs it

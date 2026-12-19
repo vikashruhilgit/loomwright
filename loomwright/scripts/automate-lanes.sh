@@ -92,10 +92,11 @@
 #        the forge …` line per lane parked awaiting_merge / escalated (head-tied check cause) whose PR head moved on
 #        GitHub past its checkout (compare <HEAD>...<head> `ahead`, behind_by 0), `current —` / `unknown —`
 #        otherwise, then `<n> to re-pass`; never launches, fetches, merges or pushes
-#   lane-fill <parent_runfile> [--max N] [--write]       after every fill: `running K of N lanes`, then one plain-words
+#   lane-fill <parent_runfile> [--max N] [--write|--starts] after every fill: `running K of N lanes`, then one plain-words
 #        reason per slot that runs no lane (held, the owner's card, same files as <lane>, waiting on <item>, no
 #        Touches, only K items left …) and whether it is fixable; --write records the line on ## Progress (only
-#        when it changed) and in <run_id>.fill.json, which lane-status --json shows as `fill` (fill.sh)
+#        when it changed) and in <run_id>.fill.json, which lane-status --json shows as `fill` (fill.sh); --starts
+#        (read-only) prints only `lane-fill: start <item>` per item that can start now and holds no lane
 #   lane-catchup <lane_root> [--base <branch>]           READ-ONLY on the lane's branch: the catch-up check a lane's
 #        GATE runs before its READY park — fetch origin/<base>, merge it into a throwaway worktree of HEAD, run the
 #        project's cheap checks (`scripts/ci-local.sh --list`'s `early:` entries) there; ONE line, exit 0:

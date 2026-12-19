@@ -23,6 +23,10 @@
 #     `hold` reason instead (nothing starts).
 # `running` counts the lanes in state running, created or answer_pending. N is --max, else `## Run Config`'s
 # `- parallel: N`; N must be 1 or more, and a refusal names whichever of the two is wrong.
+# --starts (read-only, never with --write) prints only `lane-fill: start <item>` for each `not_started` slot — an
+# item the planner would start now that holds no lane and no budget line holds back — in the planner's order, and
+# nothing when there is none (a planner failure still prints its `unknown —` line). fleet-closeout's `refill —`
+# line and guard-lane-wait-armed.sh's REFILL DUE block read it (run automate-2026-12-17-202218, 2026-12-19).
 # Read-only without --write. --write appends ONE `## Progress` line `<ts> fill: running K of N lanes[ — slot 1:
 # …; slot 2: …]` through progress-append when that line differs from the last one
 # recorded (a re-run with nothing new writes nothing: `lane-fill: unchanged`), and rewrites the sidecar
@@ -86,17 +90,19 @@ _lanes_fill_lane_of() {
 }
 
 lanes_fill() {
-  local rf="" max="" write=0 doc tab nl n occ=0 run=0 free planner pout line kind a b c d e f g item lane st
+  local rf="" max="" write=0 starts=0 doc tab nl n occ=0 run=0 free planner pout line kind a b c d e f g item lane st
   local q hdr pr why hj rstat park bud left sc prev ts out k fx
   while [ "$#" -gt 0 ]; do
     case "$1" in
-      --max) [ "$#" -ge 2 ] || die "usage: lane-fill <parent_runfile> [--max N] [--write]"; max="$2"; shift 2 ;;
+      --max) [ "$#" -ge 2 ] || die "usage: lane-fill <parent_runfile> [--max N] [--write | --starts]"; max="$2"; shift 2 ;;
       --write) write=1; shift ;;
-      -*) die "usage: lane-fill <parent_runfile> [--max N] [--write] — unknown option $1" ;;
-      *) [ -z "$rf" ] || die "usage: lane-fill <parent_runfile> [--max N] [--write]"; rf="$1"; shift ;;
+      --starts) starts=1; shift ;;
+      -*) die "usage: lane-fill <parent_runfile> [--max N] [--write | --starts] — unknown option $1" ;;
+      *) [ -z "$rf" ] || die "usage: lane-fill <parent_runfile> [--max N] [--write | --starts]"; rf="$1"; shift ;;
     esac
   done
-  [ -n "$rf" ] || die "usage: lane-fill <parent_runfile> [--max N] [--write]"
+  [ -n "$rf" ] || die "usage: lane-fill <parent_runfile> [--max N] [--write | --starts]"
+  [ "$write" = 0 ] || [ "$starts" = 0 ] || die "usage: lane-fill <parent_runfile> [--max N] [--write | --starts] — --starts is read-only, never with --write"
   _lanes_parent_of "$rf" || { echo "lane-fill: refused — $LP_WHY"; return 1; }
   rf="$LP_PRIMARY/.supervisor/automate/$LP_PARENT.md"
   # each refusal names the value that is wrong: an explicit --max is the caller's, never the run file's
@@ -214,6 +220,13 @@ lanes_fill() {
     while [ "$free" -gt 0 ]; do
       _lanes_fill_slot few_items "only $left item(s) left in the Queue" 0 "nothing to fix: every unchecked item already runs or waits"; free=$((free - 1))
     done
+  fi
+  # --starts: only the items this fill would start that hold no lane yet (the `not_started` slots), one
+  # `lane-fill: start <item>` line each, in the planner's order — the machine-readable "a refill is due" reading
+  # fleet-closeout's refill line and the coordinator's Stop guard share (one reading, never re-derived)
+  if [ "$starts" = 1 ]; then
+    awk -F'\t' '$2 == "not_started" && $6 != "-" { print "lane-fill: start " $6 }' "$LF_ROWS"
+    rm -rf "$LF_TMP"; return 0
   fi
   # the record: the plain line, the slot lines, and (--write) the Progress line + the sidecar
   line="fill: running $run of $max lanes"
