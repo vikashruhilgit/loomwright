@@ -4038,7 +4038,9 @@ NS_OPTOUT_ENV=LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS
 ns_optout_env_set() { [ "$(printenv "$NS_OPTOUT_ENV" 2>/dev/null)" = 1 ]; }
 # ns_optout_guarded <brief|''> — the files of this item the guard protects, one repo-relative path a line (sorted)
 ns_optout_guarded() {
-  local b="$1"
+  local b="$1" top
+  # the toplevel the guard itself judges against (git's, so an absolute LOOMWRIGHT_GUARD_EXTRA_GLOBS entry matches here too)
+  top="$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null)" || top="$ROOT"; [ -n "$top" ] || top="$ROOT"
   {
     if [ -n "$b" ] && [ -f "$ROOT/${b#./}" ]; then ns_brief_files "$ROOT/${b#./}" | cut -f2; fi
     bash "$H" plan-waves "$ITEM" --touches --root "$ROOT" 2>/dev/null </dev/null | awk 'NF == 1 && /[\/.]/'
@@ -4046,8 +4048,8 @@ ns_optout_guarded() {
     while IFS= read -r p; do
       [ -n "$p" ] || continue; p="${p#./}"
       case "$p" in conftest.py|.supervisor/guard/*) printf "%s\n" "$p"; continue ;; esac
-      bs_is_protected_rel "" "$p" && printf "%s\n" "$p"
-    done; exit 0' _ "$HERE"
+      bs_is_protected_rel "$2" "$p" && printf "%s\n" "$p"
+    done; exit 0' _ "$HERE" "$top"
 }
 # ns_optout_declined — 0 when this item's current `picked` segment already records the owner's (or the no-ask
 # default's) Go on without it: RUN does not ask again in that pass

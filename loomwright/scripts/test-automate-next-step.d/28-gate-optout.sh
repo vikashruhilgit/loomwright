@@ -24,6 +24,8 @@ fi
 #   OO7  the brief's File Impact Map names .husky/pre-commit (the Touches do not) ⇒ asked, the file named
 #   OO8  a sequential run (no lane.json) ⇒ only Go on without it · Abort the item (relaunch is a lane's: lane-answer)
 #   OO9  --non-interactive ⇒ no ask: the `going on without it (no one to ask: --non-interactive)` line, RUN runs
+#   OO10 a LOOMWRIGHT_GUARD_EXTRA_GLOBS entry anchored to the repo's absolute toplevel ⇒ asked: the predicate is
+#        judged against the toplevel git reports, as the guard judges it (review round 2: it was given "")
 #   OO-M mutants: the gate call deleted (OO1), the env check inverted (OO3), the declined-pass read deleted (OO4b)
 echo "-- OO. AUT-OPTOUT: the test-integrity guard's opt-out asked once, before the build"
 OO_PAR=automate-2026-12-19-000000
@@ -140,6 +142,14 @@ leg_oo7() {
   oo_save "$1" || return 1
   oo_asked "$OO_LABELS" .husky/pre-commit || { LEG_MSG="a guarded brief file: $(oo_dump)"; return 1; }
 }
+leg_oo10() {
+  local top
+  oo_case 1 config/oo-secret.txt || return 1
+  top="$(git -C "$CASE_ROOT" rev-parse --show-toplevel 2>/dev/null)" || { LEG_MSG="toplevel"; return 1; }
+  printf 'LOOMWRIGHT_GUARD_EXTRA_GLOBS=%s/config/*\n' "$top" > "$OO_SEAMS"
+  oo_save "$1" || return 1
+  oo_asked "$OO_LABELS" config/oo-secret.txt || { LEG_MSG="an absolute extra glob: $(oo_dump)"; return 1; }
+}
 leg_oo8() {
   oo_case 0 loomwright/hooks/hooks.json || return 1
   oo_save "$1" || return 1
@@ -162,7 +172,8 @@ for oo_l in oo1:"OO1: a lane item whose Touches names a guarded file, no opt-out
             oo6:"OO6: no guarded file ⇒ no ask and no gate opt-out line" \
             oo7:"OO7: a guarded file named only by the brief's File Impact Map ⇒ asked, the file named" \
             oo8:"OO8: a sequential run ⇒ only Go on without it · Abort the item, the question says how to resume with the opt-out" \
-            oo9:"OO9: --non-interactive ⇒ no ask, Go on without it recorded, RUN runs"; do
+            oo9:"OO9: --non-interactive ⇒ no ask, Go on without it recorded, RUN runs" \
+            oo10:"OO10: an extra glob anchored to the absolute toplevel ⇒ asked, the file named"; do
   LEG_MSG=""
   if "leg_${oo_l%%:*}" "$DRIVER"; then ok "${oo_l#*:}"; else no "${oo_l#*:} — $LEG_MSG"; fi
 done
