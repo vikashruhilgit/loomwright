@@ -53,6 +53,20 @@
 # sessions. The block is skipped while a wave-build is running (a live `<run_id>.wave-build.lock` holder, or a running
 # background task naming wave-build: the `--resolved` build is already integrating it) and when the pack is not open (its
 # manifest names no branch, or one that is no longer a local branch, so wave-build would not refuse).
+# REFILL DUE (run automate-2026-12-17-202218, 2026-12-19) — an independent block, checked FIRST, before the run-lock
+# checks, and whatever the watcher's state (conditions 1–2 still apply). A per-PR (`- wave_mode: off`) or single-lane
+# (`- parallel: 1`) run frees a slot each time a lane closes out, and lanes.md "Per-PR mode" Refill says the same
+# --resume refills it. That step was prose only: after L5's PR #1252 merged (06:49Z), seven woken coordinators in a
+# row closed L5 out, relaunched L7, re-armed lane-wait and ended, with 2 of 5 lanes running while an item could
+# start; nothing woke the run for over an hour. The coordinator here is either the run lock's own session
+# (condition 3) or a main-thread session whose transcript opens with the `/automate` command naming the run
+# (`--resume <run_id>`; Studio's kernel wakes each turn in a fresh session and holds no run lock, and this
+# checkout had none at all; when another session holds a lock, only once `run-lock.sh liveness` reads it dead, as
+# HOST-WOKEN requires), in a primary checkout (no `.supervisor/lane.json`). It blocks when the run is not done,
+# the lane table holds fewer live rows than N, an unchecked Queue item holds no lane, and `lane-fill <rf> --starts`
+# (read-only, the same reading fleet-closeout's `refill —` line uses) names at least one item that can start now.
+# The cheap checks come first, so `lane-fill` runs only at a coordinator's turn end with a slot free; a paused or
+# held run, or a free slot whose next item waits, prints no `start` line and is allowed.
 # The lane states come from `_lanes_quick_state` (automate-lanes.d/status.sh, sourced through
 # automate-lanes.sh): the lane table, lane process liveness (`lanes_proc_alive`), the lane inbox and —
 # for a dead lane whose question was just answered — the last lines of its stream log only; no gh, no ci-slot, no full `lane-status` reconcile —
@@ -65,7 +79,8 @@
 #
 # Writes nothing. Reads: the payload, `.supervisor/run.lock/meta`, `.supervisor/automate/<run_id>.{md,
 # lanes,lane-wait.pid,lane-wait-seen,<lane>.answer-pending.json}`, each lane's `.supervisor/inbox/`,
-# `.supervisor/wave-conflict/<run_id>/manifest`.
+# `.supervisor/wave-conflict/<run_id>/manifest`, the first 200 lines of the session's transcript, and (REFILL DUE,
+# only with a slot free and an unplaced item) the read-only `lane-fill <rf> --starts`.
 set -u
 
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || HOOK_DIR=""
@@ -93,6 +108,74 @@ IFS="$(printf '\037')" read -r ACTIVE HAS_AGENT SID CWD TPATH BG_WAIT BG_WB <<<"
 [ "${HAS_AGENT:-1}" = 0 ] || allow
 [ -n "${SID:-}" ] || allow
 [ -n "${CWD:-}" ] || CWD="${CLAUDE_PROJECT_DIR:-$PWD}"
+
+# automate_args — the `<command-args>` text of the session's `/automate` slash command, from the first 200 lines of
+# its transcript (`$TPATH`), as the SDK records it; exit 1 when the transcript is unreadable or opens with no
+# `/automate`. HOST-WOKEN and REFILL DUE share it; each applies its own run-id rule to what it prints.
+automate_args() {
+  local c
+  [ -n "${TPATH:-}" ] && [ -f "$TPATH" ] || return 1
+  c="$(head -n 200 "$TPATH" 2>/dev/null | grep -m1 -oE '<command-name>/(loomwright:)?automate</command-name>[^<]*<command-args>[^<]*</command-args>')"
+  [ -n "$c" ] || return 1
+  c="${c#*<command-args>}"; printf '%s\n' "${c%</command-args>}"
+}
+# refill_due — the REFILL DUE block above: prints the block and exits when it holds, else returns (every read
+# failure returns, so the checks below still run).
+refill_due() {
+  local root="" run="" rf ad table n live free cmd ids st k lmeta lowner lsid
+  # a checkout root with no run directory returns after two stats (no git fork, the fast path below)
+  if [ -d "$CWD/.supervisor/automate" ]; then root="$CWD"
+  elif [ -e "$CWD/.git" ]; then return 0
+  else root="$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null)" || return 0; fi
+  [ -n "$root" ] && [ -d "$root/.supervisor/automate" ] || return 0
+  [ ! -e "$root/.supervisor/lane.json" ] || return 0          # a lane is never the coordinator
+  lmeta="$root/.supervisor/run.lock/meta"
+  if [ -f "$lmeta" ]; then
+    lowner="$(awk -F'\t' '$1 == "owner" { v = $2 } END { print v }' "$lmeta" 2>/dev/null)"
+    lsid="$(awk -F'\t' '$1 == "session_id" { v = $2 } END { print v }' "$lmeta" 2>/dev/null)"
+    case "$lowner" in automate-lanes:*) [ -n "$lsid" ] && [ "$lsid" = "$SID" ] && run="${lowner#automate-lanes:}" ;; esac
+  fi
+  if [ -z "$run" ]; then
+    # another session's lock: a transcript match names the coordinator only when that holder is dead (host_woken's
+    # rule) — a second `/automate --resume` the live holder refused would race the live coordinator's own refill
+    if [ -f "$lmeta" ]; then
+      [ -n "$HOOK_DIR" ] && [ -r "$HOOK_DIR/run-lock.sh" ] || return 0
+      [ "$(bash "$HOOK_DIR/run-lock.sh" liveness --root "$root" 2>/dev/null </dev/null)" = dead ] || return 0
+    fi
+    cmd="$(automate_args)" || return 0
+    ids="$(printf '%s\n' "$cmd" | grep -oE 'automate-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}([^0-9A-Za-z-]|$)' | grep -oE 'automate-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}' | sort -u)"
+    [ -n "$ids" ] && [ "$(printf '%s\n' "$ids" | awk 'END { print NR }')" = 1 ] || return 0
+    run="$ids"
+  fi
+  case "$run" in ''|.*|*/*|*[!A-Za-z0-9._-]*) return 0 ;; esac
+  ad="$root/.supervisor/automate"; rf="$ad/$run.md"; table="$ad/$run.lanes"
+  [ -f "$rf" ] && [ -f "$table" ] || return 0
+  grep -qE '^## Status:[[:space:]]*running([^A-Za-z0-9_]|$)' "$rf" 2>/dev/null || return 0
+  n="$(awk '/^## / { c = ($0 ~ /^## Run Config[[:space:]]*$/); next }
+       c && /^-[[:space:]]*parallel:[[:space:]]*[0-9]+/ { v = $0; sub(/^-[[:space:]]*parallel:[[:space:]]*/, "", v); sub(/[^0-9].*/, "", v); print v; exit }' "$rf" 2>/dev/null)"
+  case "$n" in ''|*[!0-9]*|0*) return 0 ;; esac
+  if [ "$n" != 1 ]; then
+    awk '/^## / { c = ($0 ~ /^## Run Config[[:space:]]*$/); next } c && /^-[[:space:]]*wave_mode:[[:space:]]*off([^A-Za-z0-9_]|$)/ { f = 1 } END { exit !f }' "$rf" 2>/dev/null || return 0
+  fi
+  live="$(awk -F'\t' '$1 ~ /^L[0-9][0-9]?$/ && $8 != "removed" && $8 != "abandoned" { k++ } END { print k + 0 }' "$table" 2>/dev/null)"
+  free=$((n - ${live:-0})); [ "$free" -gt 0 ] || return 0
+  # an unchecked Queue item that no live lane row holds (a removed or abandoned row, a deferred lane's included, holds
+  # none: lane-fill's own lane-of skips them); a Queue line is read as plan-waves reads it (a trailing # comment and
+  # blanks dropped)
+  awk -F'\t' 'FNR == NR { if ($1 ~ /^L[0-9][0-9]?$/ && $8 != "removed" && $8 != "abandoned") held[$3] = 1; next }
+       /^## / { q = ($0 ~ /^## Queue[[:space:]]*$/); next }
+       q && /^- \[ \] / { i = substr($0, 7); sub(/[ \t]+#.*$/, "", i); sub(/[ \t]+$/, "", i); if (!(i in held)) { f = 1; exit } } END { exit !f }' "$table" "$rf" 2>/dev/null || return 0
+  [ -n "$HOOK_DIR" ] && [ -r "$LANES_SH" ] || return 0
+  st="$(bash "$LANES_SH" lane-fill "$rf" --starts 2>/dev/null </dev/null | sed -n 's/^lane-fill: start //p')"
+  [ -n "$st" ] || return 0
+  k="$(printf '%s\n' "$st" | awk 'END { print NR }')"
+  REASON="$k item(s) of $run can start now in a free lane and hold no lane: $(printf '%s\n' "$st" | paste -sd ',' - | sed 's/,/, /g') (running $live of $n lanes). Refill before you end the turn (skills/automate-loop/lanes.md \"Per-PR mode\" Refill): run bash ${HOOK_DIR}/automate-helpers.sh plan-waves $rf --max $n, the usage-budget fit, then lane-create and lane-launch --owner-command '<the owner's command>' for each planned item that holds no lane, then bash $LANES_SH lane-fill $rf --write, and re-arm lane-wait. If a lane-create or lane-launch refuses, report its line instead; then end the turn."
+  OUT="$(jq -n -c --arg r "$REASON" '{decision: "block", reason: $r}' 2>/dev/null)" || return 0
+  [ -n "$OUT" ] || return 0
+  printf '%s\n' "$OUT"
+  exit 0
+}
+refill_due
 
 # The coordinator's checkout: the cwd itself, else the cwd's git toplevel. Fast path: a cwd that IS a
 # checkout root (it holds `.git`) with no run lock is allowed after two stats — no git fork.
@@ -164,10 +247,8 @@ host_woken() {
   [ -n "$HOOK_DIR" ] && [ -r "$HOOK_DIR/run-lock.sh" ] || return 1
   lv="$(bash "$HOOK_DIR/run-lock.sh" liveness --root "$ROOT" 2>/dev/null </dev/null)" || return 1
   [ "$lv" = dead ] || return 1
-  [ -n "${TPATH:-}" ] && [ -f "$TPATH" ] || return 1
-  cmd="$(head -n 200 "$TPATH" 2>/dev/null | grep -m1 -oE '<command-name>/(loomwright:)?automate</command-name>[^<]*<command-args>[^<]*</command-args>')"
-  [ -n "$cmd" ] || return 1
-  ids="$(printf '%s\n' "${cmd#*<command-args>}" | grep -oE 'automate-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}')"
+  cmd="$(automate_args)" || return 1
+  ids="$(printf '%s\n' "$cmd" | grep -oE 'automate-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}')"
   [ -z "$ids" ] || [ "$ids" = "$RUN" ] || return 1
   return 0
 }
