@@ -5250,8 +5250,24 @@ ns_validation() {
 # step: gate-eval — `--auto-merge`'s trusted gate (§10), the six-key ctx
 # ================================================================================================
 ns_rel() { case "$1" in "$ROOT"/*) printf '%s' "${1#"$ROOT"/}" ;; *) printf '%s' "$1" ;; esac; }
+# ns_gate_flags <gate stderr file> — condition 4's `FLAG: bypass_actor <name>` lines as ONE Progress text, the
+# flags line: the first 3 names joined by "; ", then " (+<n> more)" past 3; empty when the gate flagged nothing
+ns_gate_flags() {
+  [ -s "$1" ] || return 0
+  awk '{ sub(/\r$/, "") } sub(/^FLAG: bypass_actor /, "") && $0 != "" { n++; if (n <= 3) s = s (n > 1 ? "; " : "") $0 }
+    END { if (n) printf "gate-eval: flags — %s%s", s, (n > 3 ? " (+" (n - 3) " more)" : "") }' "$1"
+}
+# ns_gate_flags_write <text> — the flags line right after the line it belongs to (the MERGE line, or a park's own
+# line). The verdict line is already written, so a refused write is named on stderr and never fails the step: a
+# retry would re-run the step that wrote it (after a MERGE, the gate itself)
+ns_gate_flags_write() {
+  local rc0="$NS_RC"
+  [ -n "$1" ] || return 0
+  ns_progress "$(ns_ts) $1" && return 0
+  NS_RC="$rc0"; ns_err "gate-eval: its flags line was not written (the verdict stands): $1"; return 0
+}
 ns_gate_eval() {
-  local dr tr rs tu rp sp gl rc errf
+  local dr tr rs tu rp sp gl rc errf gfl
   # the claim first: any non-zero assert parks (claimed / claim_unreadable) and gate-eval is not called
   ns_claim_gate gate-eval assert; case "$?" in 0) ;; 3) return 0 ;; *) return 1 ;; esac
   dr="$(st drain_result)"; tr="$(st termination_reason)"; rs="$(st ready_sha)"; tu="$(ns_trust)"
@@ -5269,10 +5285,14 @@ ns_gate_eval() {
   # its `ignored: <name>` / malformed-advisory lines come BEFORE the verdict: folded into the park line, never parsed
   # condition 8's one `merge-overlap: …` notice (Studio D80) rides on the MERGE line: never silent, never parsed
   local ovn; ovn="$(printf '%s\n' "$gl" | grep '^merge-overlap: ' | head -n 1)"
+  # condition 4's `FLAG:` lines on its stderr: read before the file goes, never parsed beyond the names
+  gfl="$(ns_gate_flags "$errf")"
   rm -f "$errf"; ns_ignored_fold <<<"$gl"; gl="$(printf '%s\n' "$gl" | tail -n 1)"
   case "$gl" in
     MERGE)
+      st_del gate_flags
       ns_progress "$(ns_ts) gate-eval: MERGE$(st checks_ignored | sed 's/^./; &/')$(st checks_advisory | sed 's/^./; &/')${ovn:+; $ovn}" || return 1
+      ns_gate_flags_write "$gfl"
       ns_claim_finish MERGE   # merged: the plain release
       # a lane never runs the sequential SYNC: its merged PR parks awaiting_merge like any lane PR, and its merge
       # watcher / the coordinator's fleet-closeout closes the lane out (lane-convert-ready), exactly as after a hand merge
@@ -5281,6 +5301,8 @@ ns_gate_eval() {
     "PARK: "*) ;;
     *) gl="PARK: gate_eval_unreadable (exit $rc)" ;;
   esac
+  # a PARK's flags line follows the park's own line (ns_park / ns_merge_park), carried with gate_line
+  if [ -n "$gfl" ]; then st_set gate_flags "$gfl"; else st_del gate_flags; fi
   st_set gate_line "$gl"; st_set park_kind awaiting_merge
   if ns_lane; then st_set order decide-first   # a lane's park order is always decide-first (ns_after_validation)
   elif ns_interactive; then st_set order park-first; else st_set order decide-first; fi
@@ -5681,7 +5703,7 @@ ns_decide_complete() { # <pre|post> — all answers are in
 }
 ns_spawn_fixnow() {
   ns_cheap || return 1
-  st_set fix_now_reentered true; st_del gate_line; st_del ask_gate_line; st_del progress_note; st_del drafts
+  st_set fix_now_reentered true; st_del gate_line; st_del gate_flags; st_del ask_gate_line; st_del progress_note; st_del drafts
   # the re-drain is a new drain: its DRAIN report goes through drain-result (the pinned fix-now lines)
   ns_drain_reset; st_set drain_kind fixnow; st_set drain_started_at "$(ns_ts)"
   local x inv="/review-pr $PR --until-mergeable --no-auto-postmortem"
@@ -5859,6 +5881,7 @@ ns_park() {
   hx="$(st checks_ignored)"; [ -n "$hx" ] && line="$line; $hx"
   hx="$(st checks_advisory)"; [ -n "$hx" ] && line="$line; $hx"
   ns_progress "$line" || return 1
+  ns_gate_flags_write "$(st gate_flags)"
   # gw — the gate-eval park's plain sentence (empty for no gate line, MERGE, or a silent lookup): appended to the
   # awaiting_merge notification's words, and handed to ns_notify on its own so the desktop banner can show it first
   local gw; gw="$(ns_gate_why "$gl")"
@@ -6190,6 +6213,7 @@ ns_merge_park() {
   local reason detail
   reason="$(st mp_reason)"; detail="$(st mp_detail)"
   ns_once once_mp_park ns_progress "$(ns_ts) merge-parked $PR — PARK: $reason ($detail)" || return 1
+  ns_once once_mp_flags ns_gate_flags_write "$(st gate_flags)"
   ns_status paused || return 1
   ns_watch_live "$PR" >/dev/null || ns_watch   # exactly one live watcher
   # the claim this entry took for its gate: --parked after the gate's PARK (a guard park took none)

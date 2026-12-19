@@ -286,10 +286,10 @@ reset_live
 # GitHub stores: a ruleset-only base answers the classic endpoint 404, so the gate also reads
 # rules/branches/<base>. A ruleset requiring a check or an approving review is enforceable, its
 # checks join cond 5's list (unioned with classic), and an unreadable ruleset read parks. ---
-RS_CI='[{"type":"deletion"},{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":true,"required_status_checks":[{"context":"ci","integration_id":15368}]}}]'
-RS_E2E='[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"e2e"}]}}]'
-RS_REVIEW='[{"type":"pull_request","parameters":{"required_approving_review_count":1,"dismiss_stale_reviews_on_push":false}}]'
-RS_TOOTHLESS='[{"type":"deletion"},{"type":"non_fast_forward"}]'
+RS_CI='[{"type":"deletion","ruleset_id":101},{"type":"required_status_checks","ruleset_id":101,"parameters":{"strict_required_status_checks_policy":true,"required_status_checks":[{"context":"ci","integration_id":15368}]}}]'
+RS_E2E='[{"type":"required_status_checks","ruleset_id":102,"parameters":{"required_status_checks":[{"context":"e2e"}]}}]'
+RS_REVIEW='[{"type":"pull_request","ruleset_id":103,"parameters":{"required_approving_review_count":1,"dismiss_stale_reviews_on_push":false}}]'
+RS_TOOTHLESS='[{"type":"deletion","ruleset_id":104},{"type":"non_fast_forward","ruleset_id":104}]'
 touch "$GH_STUB_DIR/protection-404"; printf '%s\n' "$RS_CI" > "$GH_STUB_DIR/rulesets.json"
 gate "$(pass_ctx)"
 if [ "$RUN_OUT" = "MERGE" ] && [ "$(merges)" -eq 1 ] && grep -q '/rules/branches/main?per_page=100' "$GH_STUB_DIR/rulesets.log" 2>/dev/null; then
@@ -332,8 +332,8 @@ fi
 reset_live
 touch "$GH_STUB_DIR/rulesets-fail"
 gate "$(pass_ctx | jq '.trust_unprotected=true')"
-if [ "$RUN_OUT" = "PARK: protection_unreadable" ] && [ "$(merges)" -eq 0 ]; then
-  ok "gate fail-closed: an unreadable ruleset read ⇒ PARK: protection_unreadable, even with --trust-unprotected"
+if [ "$RUN_OUT" = "PARK: rulesets_unreadable" ] && [ "$(merges)" -eq 0 ]; then
+  ok "gate fail-closed: an unreadable ruleset read ⇒ PARK: rulesets_unreadable, even with --trust-unprotected"
 else
   no "gate ruleset-unreadable wrong (out='$RUN_OUT' merges=$(merges))"
 fi
@@ -513,7 +513,7 @@ else
 fi
 git -C "$E_ROOT" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main >/dev/null 2>&1
 reset_live
-NORBB="$(mktemp -d)"; cp "$GWD/automate-helpers.sh" "$GWD/classify-risk.sh" "$GWD/rules-gate-verdict.sh" "$GWD/required-checks-rulesets.sh" "$GWD/protection-paid-plan.sh" "$GWD/automate-lanes.sh" "$GWD/checks-rollup.sh" "$NORBB/"
+NORBB="$(mktemp -d)"; cp "$GWD/automate-helpers.sh" "$GWD/classify-risk.sh" "$GWD/rules-gate-verdict.sh" "$GWD/required-checks-rulesets.sh" "$GWD/gate-ruleset-bypass.sh" "$GWD/protection-paid-plan.sh" "$GWD/automate-lanes.sh" "$GWD/checks-rollup.sh" "$NORBB/"
 printf '%s' "$(pass_ctx)" > "$WD/ctx.json"; rm -f "$GH_STUB_DIR/merge.log"
 RUN_OUT="$( env PATH="$BIN:$PATH" GH_STUB_DIR="$GH_STUB_DIR" HOME="$WD/nohome" GIT_CEILING_DIRECTORIES="$WD" bash "$NORBB/automate-helpers.sh" gate-eval "$PR" "$WD/ctx.json" --root "$E_ROOT" 2>/dev/null )"
 if [ "$RUN_OUT" = "PARK: base_branch_unresolved" ] && [ "$(merges)" -eq 0 ]; then
