@@ -49,7 +49,8 @@
 #   AH lane-wait: the coordinator's lane watcher — events, seen ledger (prune / keep), timeout, idle,
 #     usage, read-only toward lanes; AH15 its liveness marker (written, handed over to a second watcher,
 #     removed only by its owner, absent on the idle paths); AH16 _lanes_quick_state (the Stop hook's
-#     classifier) agrees with lane-status on every live / attention state of the fleet
+#     classifier) agrees with lane-status on every live / attention state of the fleet; AH17 an owner's
+#     `automate-queue.sh add` (a `queue-add:` Progress line) is a `queue` event, reported once, idle or not
 #   AI gate opt-out carry (lane-guardrails part 3): the FACT recorded coordinator-side at first launch,
 #     every resume path refused without it (exit 3, no spawn, nothing in the lane), lane-answer keeps the
 #     validated answer pending, --without-gate-optout resumes without it and clears the fact, never added
