@@ -36,6 +36,12 @@ flags: [--project]
 ## Example Output
 
 ```
+Done: Planned the dark mode toggle as three steps: build it, test it, commit it.
+Not done: nothing is built yet
+Your decision: none — next, start the first step
+
+## Details
+
 ## PROJECT CONTEXT
 Working on: ~/my-app
 Architecture: React + Next.js + Tailwind CSS
@@ -211,6 +217,12 @@ Before outputting plan, verify:
 **Agent Output:**
 
 ```markdown
+Done: Planned the dark mode toggle as three steps: build it, test it, commit it.
+Not done: nothing is built yet
+Your decision: none — next, start the first step
+
+## Details
+
 ## PROJECT CONTEXT
 Working on: `~/my-app`
 Tech Stack: React 18 + Next.js 14 + Tailwind CSS

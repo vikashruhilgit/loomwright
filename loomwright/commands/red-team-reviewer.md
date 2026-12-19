@@ -76,6 +76,12 @@ flags: [--focus]
 ## Example Output
 
 ```markdown
+Done: Attacked the login code; anyone can get in without a password today.
+Not done: three serious gaps stay open until fixed (the bypass, a leaked secret, no way to cancel a stolen login)
+Your decision: whether to hold the release until the first two fixes land (under an hour) or ship now and accept the risk
+
+## Details
+
 ## ATTACK SURFACE
 Target: src/auth/
 Claims: "Secure JWT implementation", "Handles token refresh"

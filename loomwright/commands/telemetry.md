@@ -190,6 +190,12 @@ Print the Usage block at the top of this file and exit. 1-line summary: `Telemet
 ```
 $ /telemetry status
 
+Done: Checked telemetry: it is off, and nothing is sent.
+Not done: nothing
+Your decision: none — run `/telemetry enable` to turn it on
+
+## Details
+
 ## /telemetry status
 
 - Repo slug: vikashruhilgit/loomwright
@@ -214,6 +220,12 @@ user-scope consent is set for this repo yet.
 [AskUserQuestion: "Import it into your user-scope config now?"]
 > Yes, import
 
+Done: Copied this repo's telemetry request into your own settings; it is now on.
+Not done: nothing
+Your decision: none
+
+## Details
+
 ## /telemetry status
 
 - Repo slug: vikashruhilgit/loomwright
@@ -235,6 +247,12 @@ $ /telemetry enable
 [AskUserQuestion: "Which GitHub repo should receive telemetry issues?"]
 > vikashruhilgit/loomwright
 
+Done: Turned telemetry on; future runs post their reports to the repo you chose.
+Not done: nothing
+Your decision: none
+
+## Details
+
 ## /telemetry enable
 
 Telemetry consent: always_allow
@@ -250,6 +268,12 @@ Telemetry: enabled, target=vikashruhilgit/loomwright (user-scope config). Future
 ```
 $ /telemetry disable
 
+Done: Turned telemetry off; nothing more is sent.
+Not done: nothing
+Your decision: none
+
+## Details
+
 ## /telemetry disable
 
 Telemetry consent: no
@@ -262,6 +286,12 @@ Telemetry: disabled. The hook will skip silently for the rest of this and future
 ### Example: test (dry-run with fixture)
 ```
 $ /telemetry test
+
+Done: Showed what telemetry would post, without posting it.
+Not done: nothing
+Your decision: none
+
+## Details
 
 ## Issue body (dry-run)
 

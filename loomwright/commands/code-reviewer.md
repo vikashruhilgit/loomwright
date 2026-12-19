@@ -57,6 +57,12 @@ flags: [--project]
 ### `diff_review` (default) — ordinary code change
 
 ```
+Done: Reviewed the dark mode change; it is not ready yet.
+Not done: two serious problems to fix first, in the theme hook and in reading the saved setting
+Your decision: none — fix the two problems, then review again
+
+## Details
+
 ## PROJECT CONTEXT
 Working on: ~/my-app
 Patterns Found: Context API for state, Jest for testing, Tailwind dark: mode
@@ -117,6 +123,12 @@ CODE_REVIEW_RESULT:
 ### `consistency_audit` — touched a mirrored agent prompt
 
 ```
+Done: Checked that the reviewer prompt change still matches every file that copies it; all agree.
+Not done: nothing
+Your decision: none
+
+## Details
+
 ## Code Review Decision: PASS
 Review mode: consistency_audit (focus: mirrored_prompt, plan_prompt)
 Triggers: loomwright/agents/code-reviewer.md
