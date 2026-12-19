@@ -847,7 +847,6 @@ wait_gone "$L72"
 check "AO5 Go on without it ⇒ the resume runs without the opt-out, no gate opt-out line" \
   "$rc:$(lenv):$(grep -c 'gate opt-out: L2' "$HELPERS_LOG" | tr -d ' ')" "0:unset:0"
 
-
 # ---- AF15-AF19: dismissed follow-ups (close-out leftover marker, mode-off finalize, lock read-back,
 # wave-branch character class, the regenerate rule) -----------------------------------------------------
 # AF15 a merged lane whose re-run closeout left a step undone (its requirement unwritable ⇒ the done stamp
