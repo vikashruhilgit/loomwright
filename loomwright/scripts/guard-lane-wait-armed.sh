@@ -109,6 +109,16 @@ IFS="$(printf '\037')" read -r ACTIVE HAS_AGENT SID CWD TPATH BG_WAIT BG_WB <<<"
 [ -n "${SID:-}" ] || allow
 [ -n "${CWD:-}" ] || CWD="${CLAUDE_PROJECT_DIR:-$PWD}"
 
+# automate_args — the `<command-args>` text of the session's `/automate` slash command, from the first 200 lines of
+# its transcript (`$TPATH`), as the SDK records it; exit 1 when the transcript is unreadable or opens with no
+# `/automate`. HOST-WOKEN and REFILL DUE share it; each applies its own run-id rule to what it prints.
+automate_args() {
+  local c
+  [ -n "${TPATH:-}" ] && [ -f "$TPATH" ] || return 1
+  c="$(head -n 200 "$TPATH" 2>/dev/null | grep -m1 -oE '<command-name>/(loomwright:)?automate</command-name>[^<]*<command-args>[^<]*</command-args>')"
+  [ -n "$c" ] || return 1
+  c="${c#*<command-args>}"; printf '%s\n' "${c%</command-args>}"
+}
 # refill_due — the REFILL DUE block above: prints the block and exits when it holds, else returns (every read
 # failure returns, so the checks below still run).
 refill_due() {
@@ -132,10 +142,8 @@ refill_due() {
       [ -n "$HOOK_DIR" ] && [ -r "$HOOK_DIR/run-lock.sh" ] || return 0
       [ "$(bash "$HOOK_DIR/run-lock.sh" liveness --root "$root" 2>/dev/null </dev/null)" = dead ] || return 0
     fi
-    [ -n "${TPATH:-}" ] && [ -f "$TPATH" ] || return 0
-    cmd="$(head -n 200 "$TPATH" 2>/dev/null | grep -m1 -oE '<command-name>/(loomwright:)?automate</command-name>[^<]*<command-args>[^<]*</command-args>')"
-    [ -n "$cmd" ] || return 0
-    ids="$(printf '%s\n' "${cmd#*<command-args>}" | grep -oE 'automate-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}([^0-9A-Za-z-]|$)' | grep -oE 'automate-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}' | sort -u)"
+    cmd="$(automate_args)" || return 0
+    ids="$(printf '%s\n' "$cmd" | grep -oE 'automate-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}([^0-9A-Za-z-]|$)' | grep -oE 'automate-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}' | sort -u)"
     [ -n "$ids" ] && [ "$(printf '%s\n' "$ids" | awk 'END { print NR }')" = 1 ] || return 0
     run="$ids"
   fi
@@ -151,8 +159,9 @@ refill_due() {
   fi
   live="$(awk -F'\t' '$1 ~ /^L[0-9][0-9]?$/ && $8 != "removed" && $8 != "abandoned" { k++ } END { print k + 0 }' "$table" 2>/dev/null)"
   free=$((n - ${live:-0})); [ "$free" -gt 0 ] || return 0
-  # an unchecked Queue item that no lane row holds
-  awk -F'\t' 'FNR == NR { if ($1 ~ /^L[0-9][0-9]?$/) held[$3] = 1; next }
+  # an unchecked Queue item that no live lane row holds (a removed or abandoned row, a deferred lane's included, holds
+  # none: lane-fill's own lane-of skips them)
+  awk -F'\t' 'FNR == NR { if ($1 ~ /^L[0-9][0-9]?$/ && $8 != "removed" && $8 != "abandoned") held[$3] = 1; next }
        /^## / { q = ($0 ~ /^## Queue[[:space:]]*$/); next }
        q && /^- \[ \] / { i = substr($0, 7); if (!(i in held)) { f = 1; exit } } END { exit !f }' "$table" "$rf" 2>/dev/null || return 0
   [ -n "$HOOK_DIR" ] && [ -r "$LANES_SH" ] || return 0
@@ -237,10 +246,8 @@ host_woken() {
   [ -n "$HOOK_DIR" ] && [ -r "$HOOK_DIR/run-lock.sh" ] || return 1
   lv="$(bash "$HOOK_DIR/run-lock.sh" liveness --root "$ROOT" 2>/dev/null </dev/null)" || return 1
   [ "$lv" = dead ] || return 1
-  [ -n "${TPATH:-}" ] && [ -f "$TPATH" ] || return 1
-  cmd="$(head -n 200 "$TPATH" 2>/dev/null | grep -m1 -oE '<command-name>/(loomwright:)?automate</command-name>[^<]*<command-args>[^<]*</command-args>')"
-  [ -n "$cmd" ] || return 1
-  ids="$(printf '%s\n' "${cmd#*<command-args>}" | grep -oE 'automate-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}')"
+  cmd="$(automate_args)" || return 1
+  ids="$(printf '%s\n' "$cmd" | grep -oE 'automate-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}')"
   [ -z "$ids" ] || [ "$ids" = "$RUN" ] || return 1
   return 0
 }

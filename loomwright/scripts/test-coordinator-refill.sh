@@ -120,6 +120,14 @@ printf 'L8\t%s\t%s\t%s-L8\t-\t-\t-\trunning\t-\t-\n' "$P-lanes/$RUN/L8" "$ITEM2"
 jq -c --arg i "$ITEM2" '.lanes += [{lane: "L8", item: $i, state: "running", reason: "", pr: null, questions: [], held_for_load: null, hold: null}]' "$DOC" > "$T/refilled.json"
 check "G4 after the refill (L8 runs archive-approved/02) the turn end is allowed" "$(pl f854cd90 "$P" "$TR" | GDOC="$T/refilled.json" guard)" "{}"
 
+# a deferred lane (scope.sh `_lanes_sg_defer`): its row turns `abandoned` and its Queue item stays unchecked. That row
+# holds no slot and no item (lane-fill's own lane-of skips removed / abandoned rows), so the item can start again.
+reset
+printf 'L8\t%s\t%s\t%s-L8\t-\t-\t-\tabandoned\t-\t-\n' "$P-lanes/$RUN/L8" "$ITEM2" "$RUN" >> "$TABLE"
+awk -v keep="$ITEM2" -F'\t' 'FNR == NR { if ($1 ~ /^L[0-9][0-9]?$/ && $8 != "removed" && $8 != "abandoned") live[$3] = 1; next }
+     /^- \[ \] / { i = substr($0, 7); if (i != keep && !(i in live)) sub(/^- \[ \] /, "- [x] ") } { print }' "$TABLE" "$RF" > "$RF.t" && mv "$RF.t" "$RF"
+check "G6 the only open item without a live lane has an abandoned (deferred) row ⇒ still blocked" "$(pl f854cd90 "$P" "$TR" | guard | jq -r .decision 2>/dev/null)" block
+
 # ---- A. allow cases --------------------------------------------------------------------------------------------
 echo "-- A. allow"
 reset
