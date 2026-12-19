@@ -87,3 +87,9 @@ loomwright/scripts/guard-backstop.sh
 loomwright/scripts/test-hook-session-dir.sh
 loomwright/docs/HOOKS.md
 changelog.d/hooks-write-to-the-session-checkout.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-19T05:38:38Z
+- **Brief:** unknown
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1118
