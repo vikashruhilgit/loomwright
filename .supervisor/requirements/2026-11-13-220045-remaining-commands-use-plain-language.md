@@ -1,6 +1,7 @@
 # The remaining commands report to the owner in plain words
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1252
 
 **As the** owner using the less frequent Loomwright commands (`/handoff`, `/setup`, `/launch-pad`, `/product-owner`, `/pr-postmortem`, `/rules`, `/dreaming`, …),
 **I want** their reports and questions to follow the same plain-language rule as the main commands,
@@ -73,3 +74,9 @@ loomwright/commands/capability-check.md
 loomwright/docs/prompt-token-budgets.json
 loomwright/docs/ARCHITECTURE_CONTRACTS.md
 changelog.d/remaining-commands-use-plain-language.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-19T06:49:54Z
+- **Brief:** .supervisor/jobs/done/2026-12-19-remaining-commands-use-plain-language.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1252
