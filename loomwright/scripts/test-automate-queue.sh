@@ -8,6 +8,8 @@
 #   (a) happy path: rows appended at the end of ## Queue in order, ONE queue-add: Progress line with the counts,
 #       the dry fill's start / wait reason per item, --json shape, the lock taken as automate-queue-add (never
 #       --force-unlock) and released, auto-resume fired with --trigger queue_added AFTER the release
+#   (a') the dry fill's other wait reasons for an added item: depends (on another added item), full N (more free
+#       items than free slots), alone_other (a running lane declared Touches unknown)
 #   (b) the limit: items past --limit are added, and the line and JSON say how many and that they will not start
 #   (c) run refusals: not_a_run_file, run_not_live (paused, and held), not_parallel, wave_run, owner command missing
 #       (BLOCKED), run_busy (the lock stays held past --lock-wait) — each exit 3 with the run file byte-unchanged
@@ -109,6 +111,17 @@ check "a8 auto-resume fired once with queue_added, after the release" '[ "$(grep
 fixture a9
 j="$(add --item "$R/03-c.md" "${own[@]}" --json)"; rc=$?
 check "a9 --item and --json: schema 1, the added item and its fill, limit, woke" '[ "$rc" = 0 ] && jq -e --arg i "$R/03-c.md" ".schema_version == 1 and .run_id == \"automate-2026-12-19-100000\" and .added == [{item: \$i, fill: \"start\", reason: \"can start at the next fill\"}] and .refused == [] and .limit == {value: 9, processed: 1, unchecked_after: 2, past_limit: 0} and (.woke | test(\"queue_added\"))" <<<"$j" >/dev/null'
+
+echo "(a') each wait reason the dry fill can give an added item"
+fixture a10
+out="$(add --item "$R/03-c.md" --item "$R/05-e.md" "${own[@]}")"; rc=$?
+check "a10 an added item that depends on another added item waits: depends" '[ "$rc" = 0 ] && grep -qF "queue-add: $R/03-c.md — start: can start at the next fill" <<<"$out" && grep -qF "queue-add: $R/05-e.md — wait: depends $R/03-c.md" <<<"$out"'
+fixture a11 running 2; req 06-f none src/f.txt
+out="$(add --item "$R/03-c.md" --item "$R/06-f.md" "${own[@]}")"; rc=$?
+check "a11 more free items than free slots: the extra one waits full N" '[ "$rc" = 0 ] && grep -qF "queue-add: $R/03-c.md — start: can start at the next fill" <<<"$out" && grep -qF "queue-add: $R/06-f.md — wait: full 2" <<<"$out"'
+fixture a12; req 02-b none unknown
+out="$(add --item "$R/03-c.md" "${own[@]}")"; rc=$?
+check "a12 a running lane whose Touches is unknown: the added item waits alone_other" '[ "$rc" = 0 ] && grep -qF "queue-add: $R/03-c.md — wait: alone_other $R/02-b.md" <<<"$out"'
 
 echo "(b) the limit"
 fixture b

@@ -15,7 +15,7 @@ The machine-readable output of `scripts/automate-queue.sh add <parent_runfile> -
 | `added` | array | One `{item, fill, reason}` per added item, in the order given. `[]` on a refusal |
 | `added[].item` | string | The row as written in `## Queue` (a path relative to the checkout) |
 | `added[].fill` | string | `start` when the dry fill would start it now, else `wait`. It is advice. The coordinator's next fill decides |
-| `added[].reason` | string | `can start at the next fill`, or the planner's own `wait` reason: `conflict <item> <path> <provenance> …`, `depends <item>`, `full <N>`, `blocked <why>` |
+| `added[].reason` | string | `can start at the next fill`, or the planner's own first `wait` reason (`plan-waves --fill`), as its kind followed by its fields. For an added item that is one of `depends <item>`, `blocked <why>`, `full <N>`, `alone_other <item>` (a running or earlier item declared `## Touches` unknown, so it runs alone) or `conflict <item> <path> <provenance> …`. The add's own checks rule out `depends_missing` and `alone`. A client shows a kind it does not know as it is |
 | `refused` | array | One `{item, code, words}` per refusal. `[]` on success |
 | `refused[].item` | string | The item as given, or `run` for a refusal of the whole call |
 | `refused[].code` | string | One of `not_a_run_file`, `run_not_live`, `not_parallel`, `wave_run`, `owner_command_missing`, `run_busy`, `no_items`, `item_missing`, `plan_doc`, `abandoned`, `already_done`, `not_ready`, `in_this_run`, `in_other_run`, `no_touches`, `no_depends_on`, `duplicate` or `plan_breaks`. A client shows an unknown code's `words` as they are |
