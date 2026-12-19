@@ -134,6 +134,42 @@ if [ "$B4_A" = "MERGE|1|FLAG: bypass_actor RepositoryAdmin:admins:always" ] && [
 else
   no "E4 AC8 wrong (admins='$B4_A' app='$B4_B' users-teams='$B4_C')"
 fi
+# A malformed classic allowance (a list that is not an array of objects, or an allowance that is not an object) is
+# never read as empty: it parks ruleset_bypass_unreadable, with or without --trust-unprotected. A null list is absent.
+B4_BAD=""
+for B4_AL in '{"apps":{"slug":"renovate"}}' '{"apps":"renovate"}' '{"apps":["renovate"]}' '{"users":{"login":"x"}}' \
+             '{"teams":[1]}' '"x"' '[]'; do
+  printf '{"required_pull_request_reviews":{"required_approving_review_count":1,"bypass_pull_request_allowances":%s},"required_status_checks":{"contexts":["ci"]},"enforce_admins":{"enabled":true}}\n' "$B4_AL" > "$GH_STUB_DIR/protection.json"
+  b4 "$(pass_ctx | jq '.trust_unprotected=true')"
+  [ "$RUN_OUT" = "PARK: ruleset_bypass_unreadable" ] && [ "$(merges)" -eq 0 ] || B4_BAD="$B4_BAD [$B4_AL ⇒ '$RUN_OUT' merges=$(merges)]"
+done
+printf '{"required_pull_request_reviews":{"required_approving_review_count":1,"bypass_pull_request_allowances":{"users":null,"teams":[],"apps":null}},"required_status_checks":{"contexts":["ci"]},"enforce_admins":{"enabled":true}}\n' > "$GH_STUB_DIR/protection.json"
+b4 "$(pass_ctx)"
+[ "$RUN_OUT" = "MERGE" ] && [ "$(merges)" -eq 1 ] && [ -z "$RUN_FLAGS" ] || B4_BAD="$B4_BAD [null lists ⇒ '$RUN_OUT' flags='$RUN_FLAGS']"
+if [ -z "$B4_BAD" ]; then
+  ok "E4 AC8: a malformed classic bypass allowance (an apps object / string / non-object entry, an allowance that is not an object) ⇒ PARK: ruleset_bypass_unreadable, no merge; null lists read as absent ⇒ MERGE"
+else
+  no "E4 AC8 malformed allowance wrong:$B4_BAD"
+fi
+# A counted required_status_checks rule whose list is malformed (an entry with no string context, a non-array list)
+# is never read as fewer checks: PARK: rulesets_unreadable. A rule of a ruleset that is not active is not judged.
+reset_live
+B4_BAD=""
+for B4_L in '[{"context":"ci"},{"integration_id":1}]' '[{"context":"ci"},"e2e"]' '[{"context":""}]' '{"context":"ci"}' 'null'; do
+  printf '[{"type":"required_status_checks","ruleset_id":202,"parameters":{"required_status_checks":%s}}]\n' "$B4_L" > "$GH_STUB_DIR/rulesets.json"
+  b4 "$(pass_ctx | jq '.trust_unprotected=true')"
+  [ "$RUN_OUT" = "PARK: rulesets_unreadable" ] && [ "$(merges)" -eq 0 ] || B4_BAD="$B4_BAD [$B4_L ⇒ '$RUN_OUT' merges=$(merges)]"
+done
+printf '%s\n' '[{"type":"required_status_checks","ruleset_id":202,"parameters":{"required_status_checks":[{"integration_id":1}]}}]' > "$GH_STUB_DIR/rulesets.json"
+b4_detail 202 '{"id":202,"enforcement":"evaluate","bypass_actors":[]}'
+b4 "$(pass_ctx)"
+[ "$RUN_OUT" = "MERGE" ] && [ "$(merges)" -eq 1 ] || B4_BAD="$B4_BAD [evaluate malformed ⇒ '$RUN_OUT']"
+rm -f "$GH_STUB_DIR/ruleset-detail-202.json"
+if [ -z "$B4_BAD" ]; then
+  ok "E4 AC13: a counted required_status_checks rule with a malformed check list ⇒ PARK: rulesets_unreadable (even with --trust-unprotected); an evaluate ruleset's list is not judged"
+else
+  no "E4 AC13 malformed check list wrong:$B4_BAD"
+fi
 
 # AC9 — a ruleset in evaluate or disabled mode is not counted (classic 404 ⇒ unprotected_branch), and its bypass
 # list is not judged: the Copilot app on an evaluate ruleset next to enforceable classic protection still merges.

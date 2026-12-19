@@ -512,10 +512,12 @@ _ge_protection_class() {
 #           rules' checks join cond 5's list. Parks, in this order: `protection_unreadable` (the
 #           classic read, below), `rulesets_unreadable` (the rules read failed — any 403 but the
 #           paid-plan one, a 5xx, a body that is not a rule array — or a rule has no numeric
-#           `ruleset_id`, or a library will not load), `ruleset_bypass_unreadable` (a ruleset the
-#           gate would rely on has a detail read that failed, no `enforcement`, or no
+#           `ruleset_id`, a counted required_status_checks rule's list is not objects each with a
+#           non-empty string `context`, or a library will not load), `ruleset_bypass_unreadable` (a
+#           ruleset the gate would rely on has a detail read that failed, no `enforcement`, or no
 #           `bypass_actors` — returned only to callers with write access; a missing list is never
-#           `[]`), `unprotected_branch`, then `protection_bypassable (<first 3 actors, "; ">)`: a
+#           `[]` — or enforceable classic protection's bypass_pull_request_allowances is not an
+#           object of absent / null / array-of-object users, teams, apps), `unprotected_branch`, then `protection_bypassable (<first 3 actors, "; ">)`: a
 #           non-human actor (Integration — Copilot included — DeployKey, a classic app allowance, an
 #           unknown actor_type) can bypass relied-on protection in a mode other than pull_request.
 #           Human actors (and any actor in pull_request mode, classic `enforce_admins` off, classic
@@ -1103,8 +1105,9 @@ GEPARTS
   # (gate-ruleset-bypass.sh): a rule counts only when its ruleset reads `enforcement: active`, and
   # only counted rules make the branch enforceable or join cond 5's list. Park order inside cond 4:
   # protection_unreadable (classic read) → rulesets_unreadable (rules read, a rule without a
-  # ruleset_id, or a library that will not load) → ruleset_bypass_unreadable (a relied-on
-  # ruleset's detail) → unprotected_branch → protection_bypassable (a non-human actor can bypass
+  # ruleset_id, a counted rule's malformed check list, or a library that will not load) →
+  # ruleset_bypass_unreadable (a relied-on ruleset's detail, or a malformed classic bypass
+  # allowance) → unprotected_branch → protection_bypassable (a non-human actor can bypass
   # relied-on protection outside a pull request). --trust-unprotected covers unprotected_branch only.
   # Human bypass actors are flagged on stderr (`FLAG: bypass_actor <name>`), whatever the verdict.
   local prot_raw prot_rc=0 protection_enforceable="false" required_contexts_json="[]" classic_json=""

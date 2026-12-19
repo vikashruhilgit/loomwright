@@ -554,8 +554,10 @@ if [ -n "$TAH_ONLY" ]; then rm -rf "$SPLIT_D"; fi
 # Re-pinned for gate-condition-4-rulesets: condition 4 reads each ruleset's detail through the sibling
 # gate-ruleset-bypass.sh (counts only `enforcement: active` rules), parks rulesets_unreadable /
 # ruleset_bypass_unreadable / protection_bypassable and flags human bypass actors on stderr; `bypass_actors` and
-# `ruleset_enforceable` join the refused ctx keys — a gate change.
-GE_BODY_CKSUM="1813085900 42500"
+# `ruleset_enforceable` join the refused ctx keys — a gate change. Its review fix re-pins for condition 4's in-body
+# park-order comment only: a counted rule's malformed check list parks rulesets_unreadable and a malformed classic
+# bypass allowance parks ruleset_bypass_unreadable (judged in gate-ruleset-bypass.sh; no gate code line changed).
+GE_BODY_CKSUM="1309199481 42584"
 ge_got="$(awk '/^gate_eval\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$HERE/automate-helpers.sh" | cksum | tr -s ' \t' ' ')"
 if [ "$ge_got" = "$GE_BODY_CKSUM" ]; then ok "gate_eval() body unchanged (cksum $GE_BODY_CKSUM)"
 else no "gate_eval() body changed: cksum '$ge_got', pinned '$GE_BODY_CKSUM'"; fi

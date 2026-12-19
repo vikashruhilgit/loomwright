@@ -32,10 +32,17 @@ RSB_COPILOT_APP_IDS="1143301"
 #   Always returns 0. Sets:
 #     RSB_STATE        ok                — judged; read the fields below
 #                      rules_invalid     — a rule without a positive integer ruleset_id, a rule array
-#                                          that is not an array of objects, or a judgement that failed
+#                                          that is not an array of objects, a counted
+#                                          required_status_checks rule whose list is not an array of
+#                                          objects each with a non-empty string `context`, or a
+#                                          judgement that failed
 #                      bypass_unreadable — a ruleset the gate would rely on has a detail read that failed,
 #                                          is not a JSON object, has no `enforcement`, or (when its
-#                                          enforcement is active) has no `bypass_actors` array
+#                                          enforcement is active) has no `bypass_actors` array; or
+#                                          classic protection is enforceable and its present
+#                                          bypass_pull_request_allowances is not an object whose
+#                                          users / teams / apps are each absent, null or an array
+#                                          of objects (a malformed list is never read as empty)
 #     RSB_ENFORCEABLE  true when a COUNTED rule enforces: its ruleset's detail reads `enforcement:
 #                      active` and it is a pull_request rule with required_approving_review_count >= 1
 #                      or a required_status_checks rule naming >= 1 context
@@ -60,7 +67,7 @@ RSB_COPILOT_APP_IDS="1143301"
 #   unrecognised) goes into RSB_PARK.
 rsb_judge() {
   local gh="$1" jqb="$2" owner="$3" repo="$4" rules="${5:-[]}" classic="${6:-}" classic_enf="${7:-false}"
-  local ids id out rc details='{}' d judged rules_ok
+  local ids id out rc details='{}' d judged rules_ok shape_bad
   RSB_STATE=rules_invalid; RSB_ENFORCEABLE=false; RSB_CONTEXTS='[]'; RSB_PARK=''; RSB_FLAGS=''; RSB_UNREADABLE=''
   [ -n "$classic" ] && printf '%s' "$classic" | "$jqb" -e 'type == "object"' >/dev/null 2>&1 || classic='{}'
   [ "$classic_enf" = "true" ] || classic_enf=false
@@ -95,6 +102,12 @@ rsb_judge() {
   judged="$(printf '%s' "$rules" | "$jqb" -c --argjson det "$details" --argjson classic "$classic" \
       --arg cenf "$classic_enf" --arg copilot " $RSB_COPILOT_APP_IDS " '
     def ctxs: [ (.parameters.required_status_checks // [])[] | objects | .context | strings | select(length > 0) ];
+    # A counted required_status_checks rule must name its checks as an array of objects, each with a non-empty
+    # string `context`: ctxs above would drop a malformed entry, and a dropped check is one condition 5 never waits on.
+    def ctxs_ok: (.parameters | if type == "object" then .required_status_checks else null end) as $l
+                 | ($l | type) == "array" and all($l[]; type == "object" and (.context | type) == "string"
+                                                        and (.context | length) > 0);
+    def list_ok: . == null or (type == "array" and all(.[]; type == "object"));
     def qual: (.type == "pull_request"
                 and (((.parameters.required_approving_review_count // 0) | type) == "number")
                 and ((.parameters.required_approving_review_count // 0) >= 1))
@@ -121,12 +134,13 @@ rsb_judge() {
               | select(($det[$id] == null) or ($det[$id].enforcement == null) or ($det[$id].bypass == null))
               | "unreadable:" + $id ] as $unflag
     | [ $rules[] | select(($det[(.ruleset_id | tostring)] // {}).enforcement == "active") ] as $counted
+    | ($classic.required_pull_request_reviews | if type == "object" then .bypass_pull_request_allowances else null end) as $araw
+    | (if ($araw | type) == "object" then $araw else {} end) as $a
     | ( [ $relied[] as $id | $det[$id].bypass[] | actor ]
         + ( if $cenf == "true" then
               ( if ($classic.enforce_admins | type) == "object" and $classic.enforce_admins.enabled == false
                 then [ { name: "RepositoryAdmin:admins:always", park: false } ] else [] end )
-              + [ ($classic.required_pull_request_reviews.bypass_pull_request_allowances // {}) as $a
-                  | ( (($a.users // []) | arrays)[] | objects | { name: ("User:" + ((.login // "none") | clean) + ":pull_request"), park: false } ),
+              + [ ( (($a.users // []) | arrays)[] | objects | { name: ("User:" + ((.login // "none") | clean) + ":pull_request"), park: false } ),
                     ( (($a.teams // []) | arrays)[] | objects | { name: ("Team:" + ((.slug // "none") | clean) + ":pull_request"), park: false } ),
                     ( (($a.apps  // []) | arrays)[] | objects | { name: ("App:" + ((.slug // "none") | clean) + ":always"), park: true } ) ]
             else [] end ) ) as $actors
@@ -134,7 +148,11 @@ rsb_judge() {
         contexts: ([ $counted[] | select(.type == "required_status_checks") | ctxs[] ] | unique),
         park: ([ $actors[] | select(.park) | .name ] | uniq),
         flags: ([ ($actors[] | select(.park | not) | .name), $unflag[] ] | uniq),
-        unreadable: $unread }' 2>/dev/null)" || judged=""
+        unreadable: $unread,
+        rules_bad: any($counted[]; .type == "required_status_checks" and (ctxs_ok | not)),
+        classic_bad: ($cenf == "true" and $araw != null
+                      and (($araw | type) != "object"
+                           or any($araw.users, $araw.teams, $araw.apps; list_ok | not))) }' 2>/dev/null)" || judged=""
   # The caller runs under `set -e`: every read below fails into rules_invalid, never a crash.
   if [ -z "$judged" ]; then RSB_STATE=rules_invalid; return 0; fi
   RSB_ENFORCEABLE="$(printf '%s' "$judged" | "$jqb" -r '.enforceable' 2>/dev/null)" \
@@ -142,11 +160,12 @@ rsb_judge() {
     && RSB_PARK="$(printf '%s' "$judged" | "$jqb" -r '.park[:3] | join("; ")' 2>/dev/null)" \
     && RSB_FLAGS="$(printf '%s' "$judged" | "$jqb" -r '.flags[]' 2>/dev/null)" \
     && RSB_UNREADABLE="$(printf '%s' "$judged" | "$jqb" -r '.unreadable | join(" ")' 2>/dev/null)" \
+    && shape_bad="$(printf '%s' "$judged" | "$jqb" -r '"\(.rules_bad) \(.classic_bad)"' 2>/dev/null)" \
     || { RSB_STATE=rules_invalid; RSB_ENFORCEABLE=false; RSB_CONTEXTS='[]'; RSB_PARK=''; RSB_FLAGS=''; RSB_UNREADABLE=''; return 0; }
   [ "$RSB_ENFORCEABLE" = "true" ] || RSB_ENFORCEABLE=false
   [ -n "$RSB_CONTEXTS" ] || RSB_CONTEXTS='[]'
-  if [ "$rules_ok" != "ok" ]; then RSB_STATE=rules_invalid
-  elif [ -n "$RSB_UNREADABLE" ]; then RSB_STATE=bypass_unreadable
+  if [ "$rules_ok" != "ok" ] || [ "${shape_bad%% *}" != "false" ]; then RSB_STATE=rules_invalid
+  elif [ -n "$RSB_UNREADABLE" ] || [ "${shape_bad#* }" != "false" ]; then RSB_STATE=bypass_unreadable
   else RSB_STATE=ok; fi
   return 0
 }
