@@ -482,7 +482,7 @@ b21_a() { # <driver> — one human actor ⇒ the MERGE line unchanged, then the 
 }
 b21_b() { # <driver> — no FLAG line on the gate's stderr ⇒ no flags line (the unflagged MERGE, and the unflagged PARK)
   b21_run "$1" gate-eval-merge "" "$B21_MERGE_RES"
-  [ -z "$DRIVE_ERR" ] && b21_progress | grep -q 'gate-eval: MERGE' && ! grep -q 'gate-eval: flags' "$CASE_RF" \
+  [ -z "$DRIVE_ERR" ] && grep -q 'gate-eval: MERGE' < <(b21_progress) && ! grep -q 'gate-eval: flags' "$CASE_RF" \
     || { LEG_MSG="unflagged MERGE: $DRIVE_ERR $(grep 'gate-eval' "$CASE_RF" | head -n 3 | tr '\n' ' ')"; return 1; }
   b21_run "$1" gate-eval-unprotected-branch-park "" "$B21_PARK_RES"
   [ -z "$DRIVE_ERR" ] && grep -qF ' — gate-eval PARK: unprotected_branch' "$CASE_RF" && ! grep -q 'gate-eval: flags' "$CASE_RF" \
