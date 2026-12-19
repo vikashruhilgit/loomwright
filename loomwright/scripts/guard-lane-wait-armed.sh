@@ -160,10 +160,11 @@ refill_due() {
   live="$(awk -F'\t' '$1 ~ /^L[0-9][0-9]?$/ && $8 != "removed" && $8 != "abandoned" { k++ } END { print k + 0 }' "$table" 2>/dev/null)"
   free=$((n - ${live:-0})); [ "$free" -gt 0 ] || return 0
   # an unchecked Queue item that no live lane row holds (a removed or abandoned row, a deferred lane's included, holds
-  # none: lane-fill's own lane-of skips them)
+  # none: lane-fill's own lane-of skips them); a Queue line is read as plan-waves reads it (a trailing # comment and
+  # blanks dropped)
   awk -F'\t' 'FNR == NR { if ($1 ~ /^L[0-9][0-9]?$/ && $8 != "removed" && $8 != "abandoned") held[$3] = 1; next }
        /^## / { q = ($0 ~ /^## Queue[[:space:]]*$/); next }
-       q && /^- \[ \] / { i = substr($0, 7); if (!(i in held)) { f = 1; exit } } END { exit !f }' "$table" "$rf" 2>/dev/null || return 0
+       q && /^- \[ \] / { i = substr($0, 7); sub(/[ \t]+#.*$/, "", i); sub(/[ \t]+$/, "", i); if (!(i in held)) { f = 1; exit } } END { exit !f }' "$table" "$rf" 2>/dev/null || return 0
   [ -n "$HOOK_DIR" ] && [ -r "$LANES_SH" ] || return 0
   st="$(bash "$LANES_SH" lane-fill "$rf" --starts 2>/dev/null </dev/null | sed -n 's/^lane-fill: start //p')"
   [ -n "$st" ] || return 0

@@ -128,6 +128,12 @@ awk -v keep="$ITEM2" -F'\t' 'FNR == NR { if ($1 ~ /^L[0-9][0-9]?$/ && $8 != "rem
      /^- \[ \] / { i = substr($0, 7); if (i != keep && !(i in live)) sub(/^- \[ \] /, "- [x] ") } { print }' "$TABLE" "$RF" > "$RF.t" && mv "$RF.t" "$RF"
 check "G6 the only open item without a live lane has an abandoned (deferred) row ⇒ still blocked" "$(pl f854cd90 "$P" "$TR" | guard | jq -r .decision 2>/dev/null)" block
 
+# a Queue line with a trailing comment is read as plan-waves reads it: L7's item, commented, is still held by L7
+reset
+L7I="$(awk -F'\t' '$1 == "L7" { print $3 }' "$TABLE")"
+awk -v l7="$L7I" '/^- \[ \] / { i = substr($0, 7); if (i != l7) sub(/^- \[ \] /, "- [x] "); else $0 = $0 "  # in L7" } { print }' "$RF" > "$RF.t" && mv "$RF.t" "$RF"
+check "A15 the only open item is L7's, its Queue line commented ⇒ held, allowed" "$(pl f854cd90 "$P" "$TR" | guard)" "{}"
+
 # ---- A. allow cases --------------------------------------------------------------------------------------------
 echo "-- A. allow"
 reset
