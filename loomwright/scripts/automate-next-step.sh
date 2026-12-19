@@ -4051,14 +4051,7 @@ ns_optout_guarded() {
 }
 # ns_optout_declined — 0 when this item's current `picked` segment already records the owner's (or the no-ask
 # default's) Go on without it: RUN does not ask again in that pass
-ns_optout_declined() {
-  ns_section '## Progress' | NS_I="${ITEM#./}" awk '
-    BEGIN { i = ENVIRON["NS_I"] }
-    { x = $0; sub(/^- /, "", x); if (x ~ /^[0-9][0-9][0-9][0-9]-/) sub(/^[^ ]+ /, "", x)
-      if (index(x, "picked ") == 1) { p = substr(x, 8); sub(/[ ;,].*/, "", p); sub(/^\.\//, "", p); cur = (p == i); d = 0; next }
-      if (cur && index(x, "gate opt-out: not set — going on without it") == 1) d = 1 }
-    END { exit (d ? 0 : 1) }'
-}
+ns_optout_declined() { ns_item_seg_has 'gate opt-out: not set — going on without it'; }
 ns_optout_without() { # <why> — the Go on without it line; RUN goes on
   ns_once once_oo_without ns_progress "$(ns_ts) gate opt-out: not set — going on without it ($1); a denied edit of a guarded file stops the item — guarded: $(ns_br_list "$(st optout_guarded)")"
 }
