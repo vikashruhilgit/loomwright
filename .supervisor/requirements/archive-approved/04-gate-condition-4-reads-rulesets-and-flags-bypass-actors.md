@@ -1,6 +1,7 @@
 # Gate condition 4 reads GitHub rulesets and flags bypass actors
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1253
 
 Source: `loomwright-archive/requirements/gate/2026-10-30-063943-gate-condition-4-reads-github-rulesets-and-flags-bypass-actors.md` (plan doc `_BACKLOG-2026-10-30-063943-gate-verdict-required-check.md`, item 1). Refreshed against main `8ec200e` / v17.35.1.
 
@@ -146,3 +147,9 @@ changelog.d/gate-condition-4-rulesets.md
 - **API facts corrected** (REST docs read 2026-11-09): `rules/branches` never returns `evaluate` rulesets, so the "flag the evaluate ruleset" AC is dropped; `bypass_actors` needs write access, not admin; new `actor_type: User` and `bypass_mode: exempt` are handled.
 - **Touches completed:** the `gh` stub lives in `test-automate-helpers.sh`, the next-step goldens have their own `gh.stub` tables, and the gate-owned-key list is restated in `helpers.md` and the `--trust-unprotected` scope in two command docs.
 - `--merge-parked` (v17.33) reuses `ns_gate_eval`, so it gets the new reads and the flags line with no extra change.
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-19T15:53:42Z
+- **Brief:** .supervisor/jobs/done/2026-12-19-gate-condition-4-rulesets-bypass-actors.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1253
