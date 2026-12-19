@@ -25,6 +25,9 @@
 #     RSR_CONTEXTS  JSON array (unique) of the required contexts; "[]" unless list
 #     RSR_REVIEWS   the highest required_approving_review_count over active pull_request rules (0)
 #     RSR_ERR       gh's error output when unreadable
+#     RSR_RULES     the slurped rule array itself (JSON), "[]" unless the read succeeded — for a reader
+#                   that judges rules one by one (gate-eval condition 4's gate-ruleset-bypass.sh reads
+#                   each rule's ruleset_id); the other outputs never depend on it
 #   A rules read that succeeds with no required_status_checks rule is "no required list", never
 #   "every check required" (issue #874 acceptance 4).
 #
@@ -44,6 +47,7 @@ gh_http_status() {
 rulesets_required_read() {
   local gh="$1" jqb="$2" owner="$3" repo="$4" branch="$5" out err_f err rc=0 parsed
   RSR_STATE=unreadable; RSR_CONTEXTS='[]'; RSR_REVIEWS=0; RSR_ERR=''
+  RSR_RULES='[]'
   err_f="$(mktemp 2>/dev/null)" || { RSR_ERR="mktemp failed"; return 0; }
   out="$("$gh" api --method GET "repos/$owner/$repo/rules/branches/$branch?per_page=100" --paginate 2>"$err_f" </dev/null)" || rc=$?
   err="$(cat "$err_f" 2>/dev/null)"; rm -f "$err_f"
@@ -65,7 +69,8 @@ rulesets_required_read() {
                        | map(select(type == "string" and length > 0)) | unique),
             reviews:  ([ $rules[] | select(.type == "pull_request")
                          | (.parameters.required_approving_review_count // 0)
-                         | select(type == "number") ] | max // 0) }
+                         | select(type == "number") ] | max // 0),
+            rules:    $rules }
         else error("rule is not an object") end
     else error("not a rule array") end' 2>/dev/null)" || parsed=""
   if [ -z "$parsed" ]; then
@@ -74,6 +79,8 @@ rulesets_required_read() {
   fi
   RSR_CONTEXTS="$(printf '%s' "$parsed" | "$jqb" -c '.contexts')"
   RSR_REVIEWS="$(printf '%s' "$parsed" | "$jqb" -r '.reviews')"
+  RSR_RULES="$(printf '%s' "$parsed" | "$jqb" -c '.rules')"
+  [ -n "$RSR_RULES" ] || RSR_RULES='[]'
   if [ "$RSR_CONTEXTS" = "[]" ]; then RSR_STATE=none; else RSR_STATE=list; fi
   return 0
 }
