@@ -766,23 +766,23 @@ Mirror of `.commands` in `prompt-token-budgets.json` (gate-checked the same way)
 | `autonomous` | 4361 | 3964 |
 | `backlog` | 2704 | 2458 |
 | `capability-check` | 6680 | 6072 |
-| `code-reviewer` | 2837 | 2579 |
+| `code-reviewer` | 3253 | 2957 |
 | `dreaming` | 39945 | 36313 |
 | `handoff` | 1721 | 1564 |
 | `insights` | 5675 | 5159 |
 | `janitor` | 1854 | 1685 |
 | `launch-pad` | 7847 | 7134 |
 | `obsidian` | 1518 | 1380 |
-| `orchestrator` | 3859 | 3751 |
+| `orchestrator` | 4342 | 3947 |
 | `pr-postmortem` | 2215 | 2013 |
 | `product-owner` | 12779 | 11912 |
 | `propose` | 6018 | 5471 |
-| `red-team-reviewer` | 2046 | 1860 |
+| `red-team-reviewer` | 2402 | 2183 |
 | `review-pr` | 3498 | 3180 |
 | `rules` | 9081 | 8255 |
 | `setup` | 32008 | 29098 |
 | `supervisor` | 11348 | 10666 |
-| `telemetry` | 5328 | 4843 |
+| `telemetry` | 5667 | 5152 |
 
 ---
 

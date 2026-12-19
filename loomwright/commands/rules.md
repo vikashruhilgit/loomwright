@@ -36,6 +36,8 @@ Conventions a team agrees on tend to live in heads, in CLAUDE.md prose, or get r
 
 The protocol for each is defined in `skills/rules/SKILL.md` (§ numbers below); this restates the load-bearing contracts so the command is self-explanatory.
 
+**Final report and questions:** Read `${CLAUDE_PLUGIN_ROOT}/skills/plain-language/SKILL.md` before writing the final report or asking the owner a question, and follow it (plain summary first, technical items under `Details`); the reader's advisory output stays verbatim, and rule fields and the output of `add-rule.sh`, `rules-check.sh` and `audit-rules.sh` stay exactly as they are.
+
 ### `list` (§4, §5 — read-only)
 
 Invoke the fail-safe reader and show its advisory output verbatim:

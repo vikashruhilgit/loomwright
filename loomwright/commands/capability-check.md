@@ -184,6 +184,8 @@ Field contract:
 | `rationale` | yes | string (one line) | Why it differentiates — the moat in a sentence. |
 | `pillars` | no | string[] | Optional sub-theme tags (e.g. the System-Twin pillars); omit when not useful. |
 
+**Final report and questions:** Read `${CLAUDE_PLUGIN_ROOT}/skills/plain-language/SKILL.md` before writing the final report or asking the owner a question, and follow it (plain summary first, technical items under `Details`); the `CAPABILITY_REPORT` and `DIRECTION_REPORT` blocks stay exactly as they are, and a suppressed run still prints its one `No new …` line verbatim and nothing else.
+
 ## Guardrails (non-negotiable)
 - **Never self-applies — both modes.** The plugin may *propose* adoptions (default) or product directions (`--strategy`); a human applies them. This command only reads + reports. The strategy mode never edits a plugin file, and when it writes the baseline it records direction STATUS into `product_directions` only — never plugin code. A direction becomes work ONLY via a human-chosen `/launch-pad` → `/supervisor`.
 - **Bounded — both modes.** Hard `--max-fetches` cap; no unbounded crawling. The `--strategy` mode's optional frontier-AI-trend signal draws from this same shared budget — there is no separate or uncapped fetch path.
