@@ -26,6 +26,8 @@
 #             `!` is not part of the label either, and `catalog --markdown` keeps both markers raw.
 #             check-gate-headers.sh fails an engine ask (prose or a
 #             next-step emitter) that names a gate without its code, or its code without its labels.
+#             `catalog --json` prints the same table as ONE object for a host, each code's owner-only labels
+#             and its FIXED OPTION IDS (below) included.
 #   wave-set  the per-wave owner answer set: writes <dir of parent_runfile>/<run_id>.wave-policy.json
 #             `{"schema_version":1,"run_id":…,"answers":{code:label},"set_at":…}` and one parent
 #             `## Progress` line `wave policy: <code>=<label>, …`. Refuses (exit 1, NOTHING written) a
@@ -85,7 +87,7 @@
 # `answerable($h; $row) | not` line in lp_decide is the one test-lane-policy.sh's mutation control removes).
 #
 # Usage:
-#   lane-policy.sh catalog [--markdown]
+#   lane-policy.sh catalog [--markdown|--json]
 #   lane-policy.sh wave-set <parent_runfile> <code>=<label> [<code>=<label> …]
 #   lane-policy.sh resolve <parent_runfile> [--root <primary>]
 #   lane-policy.sh decide <question_json> [--policy-json <file>]
@@ -120,8 +122,10 @@ _lp_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # absent): the row's labels, joined by `|`, that no automatic answer may pick, even in a host's
 # auto mode that otherwise answers human-only gates (Loomwright Studio's auto mode, its D65, holds a
 # marked pick for the owner, its D92). Mark only an option that
-# throws away or overwrites a lane's work, or that has an automatic answer decide how two lanes' work is
-# combined — never one that only postpones work. Each is one of the row's own labels (markers off), and
+# throws away or overwrites a lane's work, that has an automatic answer decide how two lanes' work is
+# combined, or that decides whether a safety guard is weakened — never one that only postpones work.
+# A gate whose every option is such a choice marks them all (AUT-OPTOUT: the owner alone decides whether
+# a launch runs with the test-integrity guard's opt-out), which makes the whole question owner-only. Each is one of the row's own labels (markers off), and
 # only a `human-only` row carries any, so `decide`, `wave-set` and gate-auto.sh, which never answer such a
 # row, cannot pick one either (test-lane-policy.sh (cat11)). A host reads it as data; this script acts on
 # nothing new.
@@ -163,6 +167,9 @@ _lp_catalog_rows() {
   _lp_row AUT-CONFLICT human-only 'Resolve with my note|Keep parked' \
     '/automate --parallel coordinator wave build: wave-build STOPPED merge_conflict on a hand-written file and the coordinator cannot integrate both sides safely from the conflict pack (.supervisor/wave-conflict/<run_id>/: the two lanes contradict, or no pack could be written); ONE ask naming the lane, its PR, the files and why; Resolve with my note ⇒ the coordinator edits the pack as the answer note says (owner words, data) and runs wave-build --resolved with the --wave-branch of the stopped build (the branch recorded in the pack manifest); Keep parked ⇒ nothing changes, the run stays paused with the pack and the kept worktree; cannot ask ⇒ stays parked, the stop recorded on ## Progress' \
     'Resolve with my note'
+  _lp_row AUT-OPTOUT   human-only 'Relaunch with the opt-out?|Go on without it|Abort the item' \
+    '/automate RUN entry, before the Supervisor phase spawns: the item'"'"'s saved brief (File Impact Map) or Touches names a file the test-integrity guard protects (guard-backstop.sh bs_is_protected_rel) and this launch'"'"'s environment lacks the guard'"'"'s opt-out (docs/HOOKS.md); ONE ask naming those files, asked once a pass, before anything is built; Relaunch with the opt-out (offered only in a lane) ⇒ lane-answer resumes the lane once with the opt-out set in that child process only, never stored, so a later resume runs without it; Go on without it ⇒ the Supervisor phase runs and a denied guarded edit stops the item; Abort the item ⇒ no PR, parked no_pr_stop user_aborted_at_gate_optout; owner-only: lane-answer refuses --answered-by anyone else; cannot ask ⇒ Go on without it' \
+    'Relaunch with the opt-out|Go on without it|Abort the item'
   _lp_row AUT-REBUILD human-only 'Build on a fresh branch|Keep parked' \
     '/automate --parallel coordinator wave build: wave-build refused branch_ambiguous, because the wave branch is already a local branch that is not provably its own dead build (a commit that is not one of this wave'"'"'s lane merges, a checkout outside its temporary worktrees, a locked worktree, or a PR that came from it); ONE ask naming the branch and why; Build on a fresh branch ⇒ the coordinator re-runs wave-build with the --wave-branch <branch>-r<n> the refusal names (the old branch is left as it is); Keep parked ⇒ nothing changes and the run stays paused; cannot ask ⇒ nothing built, the refusal stands'
   _lp_row PO-ASSUME    human-only 'Proceed anyway|Refine requirements|Abort' \
@@ -222,11 +229,26 @@ _lp_catalog_rows() {
     '/janitor: which actionable report rows to act on (multi-select, nothing pre-selected), and the second confirmation before a force-unlock; cannot ask ⇒ report only, nothing acted on'
 }
 
-# catalog [--markdown] — the TSV table, or the markdown table LANE_GATES.md embeds between its
-# `lane-policy catalog: BEGIN/END` markers (labels in backticks, joined by ` · `).
+# FIXED OPTION IDS — a gate whose answer a host must act on without reading label text gives each label a
+# fixed id here, `<code><TAB><label><TAB><id>` (label without markers; id [a-z0-9_]+, never reused for another
+# meaning). `catalog --json` carries them as `option_ids: {label: id}` (`{}` on a row with none) and
+# `lane-status --inbox --json` as `option_ids` beside `options`. test-lane-policy.sh (cat13) pins that every
+# entry names a catalog code and one of its labels, and that an id-carrying row gives every label an id.
+_lp_option_id_rows() {
+  printf '%s\t%s\t%s\n' AUT-OPTOUT 'Relaunch with the opt-out' relaunch_with_optout \
+    AUT-OPTOUT 'Go on without it' go_on_without AUT-OPTOUT 'Abort the item' abort_item
+}
+
+# catalog [--markdown|--json] — the TSV table; the markdown table LANE_GATES.md embeds between its
+# `lane-policy catalog: BEGIN/END` markers (labels in backticks, joined by ` · `); or, for a host, ONE JSON
+# object {code: {policy, labels, core, purpose, owner_only, option_ids}} (`labels`/`core` as _lp_catalog_json).
 lp_catalog() {
   case "${1:-}" in
     "") _lp_catalog_rows ;;
+    --json)
+      command -v jq >/dev/null 2>&1 || { echo "$PROG: catalog --json: jq unavailable" >&2; return 2; }
+      jq -cn --argjson cat "$(_lp_catalog_json)" --argjson ids "$(_lp_option_id_rows | jq -Rnc '[inputs | split("\t")]')" '
+        $cat | with_entries(.key as $c | .value += {option_ids: ([$ids[] | select(.[0] == $c) | {key: .[1], value: .[2]}] | from_entries)})' ;;
     --markdown)
       printf '| Code | Policy | Labels | Purpose | Owner-only |\n|---|---|---|---|---|\n'
       _lp_catalog_rows | awk -F'\t' '{
@@ -236,7 +258,7 @@ lp_catalog() {
         for (i = 1; i <= m; i++) w = w (i > 1 ? " · " : "") "`" o[i] "`"
         printf "| `%s` | %s | %s | %s | %s |\n", $1, $2, s, $4, (w == "" ? "—" : w)
       }' ;;
-    *) echo "$PROG: catalog: unknown argument '$1' (usage: catalog [--markdown])" >&2; return 2 ;;
+    *) echo "$PROG: catalog: unknown argument '$1' (usage: catalog [--markdown|--json])" >&2; return 2 ;;
   esac
 }
 
