@@ -115,10 +115,11 @@ rsb_judge() {
     | [ $cand[] | select(($det[.] == null) or ($det[.].enforcement == null)
                          or ($det[.].enforcement == "active" and $det[.].bypass == null)) ] as $unread
     | [ $cand[] | select($det[.] != null and $det[.].enforcement == "active" and $det[.].bypass != null) ] as $relied
-    | [ $all[] | select(($cand | index([.])) == null or ($det[.] != null and $det[.].enforcement != null
-                                                          and $det[.].enforcement != "active"))
-              | select(($det[.] == null) or ($det[.].enforcement == null) or ($det[.].bypass == null))
-              | "unreadable:" + . ] as $unflag
+    | [ $all[] | . as $id
+              | select(($cand | index([$id])) == null or ($det[$id] != null and $det[$id].enforcement != null
+                                                           and $det[$id].enforcement != "active"))
+              | select(($det[$id] == null) or ($det[$id].enforcement == null) or ($det[$id].bypass == null))
+              | "unreadable:" + $id ] as $unflag
     | [ $rules[] | select(($det[(.ruleset_id | tostring)] // {}).enforcement == "active") ] as $counted
     | ( [ $relied[] as $id | $det[$id].bypass[] | actor ]
         + ( if $cenf == "true" then

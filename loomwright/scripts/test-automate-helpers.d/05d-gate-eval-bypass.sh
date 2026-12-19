@@ -162,11 +162,12 @@ for B4_D in '{"id":201,"enforcement":"active"}' 'FAIL' 'not json {' '{"id":201,"
   rm -f "$GH_STUB_DIR/ruleset-detail-201.json" "$GH_STUB_DIR/ruleset-detail-201-fail"
   if [ "$B4_D" = FAIL ]; then touch "$GH_STUB_DIR/ruleset-detail-201-fail"; else b4_detail 201 "$B4_D"; fi
   b4 "$(pass_ctx | jq '.trust_unprotected=true')"
-  [ "$RUN_OUT" = "PARK: ruleset_bypass_unreadable" ] && [ "$(merges)" -eq 0 ] || B4_BAD="$B4_BAD [$B4_D ⇒ '$RUN_OUT']"
+  [ "$RUN_OUT" = "PARK: ruleset_bypass_unreadable" ] && [ "$(merges)" -eq 0 ] && [ -z "$RUN_FLAGS" ] \
+    || B4_BAD="$B4_BAD [$B4_D ⇒ '$RUN_OUT' flags='$RUN_FLAGS']"
 done
 rm -f "$GH_STUB_DIR/ruleset-detail-201.json" "$GH_STUB_DIR/ruleset-detail-201-fail"
 if [ -z "$B4_BAD" ]; then
-  ok "E4 AC10: relied-on ruleset detail with no bypass_actors / failed read / non-JSON / no enforcement / a non-array list ⇒ PARK: ruleset_bypass_unreadable (even with --trust-unprotected)"
+  ok "E4 AC10: relied-on ruleset detail with no bypass_actors / failed read / non-JSON / no enforcement / a non-array list ⇒ PARK: ruleset_bypass_unreadable (even with --trust-unprotected), no unreadable:<id> flag"
 else
   no "E4 AC10 relied-on wrong:$B4_BAD"
 fi
