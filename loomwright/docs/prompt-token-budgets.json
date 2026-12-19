@@ -78,6 +78,6 @@
     "rules": {"budget": 9081, "measured": 8255, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "setup": {"budget": 32008, "measured": 29098, "note": "raised to live measured + ~10% (per-repo-automation-profile: the /setup automate part); earlier: raise (provider-routing-readonly-seats/07): providers module part + dashboard/usage rows; measured + ~10%"},
     "supervisor": {"budget": 11348, "measured": 10666, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
-    "telemetry": {"budget": 5328, "measured": 4843, "note": "re-baselined to live measured + ~10% (automate-speed/18)"}
+    "telemetry": {"budget": 5667, "measured": 5152, "note": "raised to live measured + ~10% (plain-language rule: the Done/Not done/Your decision/Details example blocks); earlier: re-baselined to live measured + ~10% (automate-speed/18)"}
   }
 }

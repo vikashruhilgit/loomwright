@@ -782,7 +782,7 @@ Mirror of `.commands` in `prompt-token-budgets.json` (gate-checked the same way)
 | `rules` | 9081 | 8255 |
 | `setup` | 32008 | 29098 |
 | `supervisor` | 11348 | 10666 |
-| `telemetry` | 5328 | 4843 |
+| `telemetry` | 5667 | 5152 |
 
 ---
 
