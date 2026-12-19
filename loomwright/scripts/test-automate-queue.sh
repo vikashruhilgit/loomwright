@@ -100,8 +100,8 @@ fixture a
 out="$(add "$R/03-c.md" "$R/04-d.md" "${own[@]}")"; rc=$?
 check "a1 exit 0" '[ "$rc" = 0 ]'
 check "a2 rows appended at the end of the Queue, in order" '[ "$(rows | tail -n 2 | tr "\n" "|")" = "- [ ] $R/03-c.md|- [ ] $R/04-d.md|" ]'
-check "a3 the blank line before the next section is kept" 'awk "/^- \\[ \\] .*04-d.md/{getline; print; exit}" "$RF" | grep -qx ""'
-check "a4 ONE queue-add Progress line with the counts" '[ "$(prog | grep -c "queue-add:")" = 1 ] && prog | grep -qxF -- "- 2026-12-19T09:00:00Z queue-add: added 2 item(s) by owner — $R/03-c.md, $R/04-d.md; Queue now 4 rows (3 to do); limit 9, processed 1"'
+check "a3 the blank line before the next section is kept" '[ -z "$(awk "/^- \\[ \\] .*04-d.md/{getline; print; exit}" "$RF")" ]'
+check "a4 ONE queue-add Progress line with the counts" '[ "$(prog | grep -c "queue-add:")" = 1 ] && grep -qxF -- "- 2026-12-19T09:00:00Z queue-add: added 2 item(s) by owner — $R/03-c.md, $R/04-d.md; Queue now 4 rows (3 to do); limit 9, processed 1" <<<"$(prog)"'
 check "a5 an independent item can start" 'grep -qF "queue-add: $R/03-c.md — start: can start at the next fill" <<<"$out"'
 check "a6 an item sharing files with a running lane is added, with its wait reason" 'grep -qF "queue-add: $R/04-d.md — wait: conflict $R/02-b.md src/a.txt declared" <<<"$out"'
 check "a7 the lock is taken as automate-queue-add, never forced, and released" 'grep -q "^acquire --owner automate-queue-add --root " "$STUB_REC/runlock.calls" && grep -q "^release --owner automate-queue-add" "$STUB_REC/runlock.calls" && ! grep -q -- "--force-unlock" "$STUB_REC/runlock.calls"'
@@ -115,7 +115,7 @@ fixture b
 sed -i.bak 's/limit: 9/limit: 2/' "$RF" && rm -f "$RF.bak"
 out="$(add "$R/03-c.md" "$R/04-d.md" "${own[@]}")"; rc=$?
 check "b1 items past the limit are still added" '[ "$rc" = 0 ] && [ "$(rows | grep -c "^- \\[ \\]")" = 3 ]'
-check "b2 the line says how many are past the limit" 'prog | grep -qF "limit 2, processed 1; 2 item(s) are past limit 2 and will not start in this run unless the limit is raised" && grep -qF "2 item(s) are past limit 2" <<<"$out"'
+check "b2 the line says how many are past the limit" 'grep -qF "limit 2, processed 1; 2 item(s) are past limit 2 and will not start in this run unless the limit is raised" <<<"$(prog)" && grep -qF "2 item(s) are past limit 2" <<<"$out"'
 
 echo "(c) run refusals (exit 3, run file byte-unchanged)"
 refused() { # <label> <code> <out> <rc> <sum before>
@@ -184,12 +184,12 @@ fixture e
 req 20-bad 77 src/b1.txt
 s0="$(sum)"; o="$(add "$R/03-c.md" "$R/20-bad.md" "${own[@]}")"; r=$?
 check "e1 an unknown dependency fails the dry fill: plan_breaks, nothing added" '[ "$r" = 3 ] && grep -q "refused plan_breaks — run: .*unknown dependency 77" <<<"$o" && [ "$(sum)" = "$s0" ]'
-check "e1b … and plan-waves --lint alone reads that item ok (why the dry fill exists)" 'bash "$SCRIPT_DIR/automate-helpers.sh" plan-waves "$P/$R/20-bad.md" --lint --root "$P" 2>/dev/null | grep -qF "Depends on ok"'
+check "e1b … and plan-waves --lint alone reads that item ok (why the dry fill exists)" 'grep -qF "Depends on ok" < <(bash "$SCRIPT_DIR/automate-helpers.sh" plan-waves "$P/$R/20-bad.md" --lint --root "$P" 2>/dev/null)'
 req 21-cy 22 src/b2.txt; req 22-cy 21 src/b3.txt
 o="$(add "$R/21-cy.md" "$R/22-cy.md" "${own[@]}")"; r=$?
 check "e2 a dependency cycle fails the dry fill: plan_breaks" '[ "$r" = 3 ] && grep -q "refused plan_breaks — run: .*cycle" <<<"$o" && [ "$(sum)" = "$s0" ]'
 o="$(add "$R/03-c.md" "$R/13x-missing.md" "${own[@]}")"; r=$?
-check "e3 one refused item ⇒ the good one beside it is not added" '[ "$r" = 3 ] && [ "$(sum)" = "$s0" ] && ! rows | grep -qF "03-c.md"'
+check "e3 one refused item ⇒ the good one beside it is not added" '[ "$r" = 3 ] && [ "$(sum)" = "$s0" ] && ! grep -qF "03-c.md" < <(rows)'
 
 echo "(f) the re-check under the lock"
 fixture f

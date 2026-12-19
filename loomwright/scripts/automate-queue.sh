@@ -125,7 +125,7 @@ _q_check() {
     abs="$(_q_abs "$it" "$root")" || { _q_refuse item_missing "$it" "no such file under the checkout"; continue; }
     case "$abs" in "$root"/*.md) ;; *) _q_refuse item_missing "$it" "not a requirement .md file under the checkout"; continue ;; esac
     rel="${abs#"$root"/}"
-    if printf '%s\n' "$seen" | grep -qxF -- "$rel"; then _q_refuse duplicate "$rel" "named twice in this call"; continue; fi
+    if grep -qxF -- "$rel" <<<"$seen"; then _q_refuse duplicate "$rel" "named twice in this call"; continue; fi
     seen="$seen$rel
 "
     case "$(basename "$rel")" in _BACKLOG-*) _q_refuse plan_doc "$rel" "a plan doc is never a Queue item: add its items"; continue ;; esac
@@ -174,10 +174,10 @@ _q_check() {
   fi
   while IFS= read -r rel; do
     [ -n "$rel" ] || continue
-    printf '%s\n' "$pout" | awk -F'\t' -v p="$rel" -v OFS='\t' '
+    awk -F'\t' -v p="$rel" -v OFS='\t' '
       $0 == "start " p { print p, "start", "can start at the next fill"; f = 1; exit }
       index($1, "wait " p) == 1 && $1 == "wait " p { r = $2; for (i = 3; i <= NF; i++) if ($i != "-") r = r " " $i; print p, "wait", r; f = 1; exit }
-      END { if (!f) print p, "wait", "not planned in this fill" }'
+      END { if (!f) print p, "wait", "not planned in this fill" }' <<<"$pout"
   done <<<"$Q_ADD" > "$Q_TMP/fill"
   Q_FILL="$(cat "$Q_TMP/fill")"
 }

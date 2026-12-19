@@ -270,6 +270,10 @@ See [lanes.md](lanes.md).
 
 See [lanes.md](lanes.md).
 
+### Adding items to a live run
+
+See [lanes.md](lanes.md).
+
 ### Auto-resume
 
 See [lanes.md](lanes.md).
