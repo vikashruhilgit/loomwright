@@ -38,21 +38,21 @@ What was checked without a live session (all from the repository root, on this b
 
 ## Question text left unchanged
 
-The 15 covered command docs spell out no owner-question text that uses a `glossary.json` term without explaining
+The covered command docs spell out no owner-question text that uses a `glossary.json` term without explaining
 it, so none was reworded there. Question `header` codes were not touched anywhere.
 
-Four question texts in a part file of `/setup` do use such terms. They are left unchanged because the part file,
+The question texts below, in a part file of `/setup`, do use such terms. They are left unchanged because the part file,
 `loomwright/docs/command-parts/setup/automate.md`, is outside this change's planned files; no test pins them. Each
 is asked by `/setup automate`, whose pointer line now tells the model to follow the plain-language rule when it
 asks, so the terms should be explained at run time, but the written text still needs its own rewording:
 
 | Question (the `/setup automate` key) | Unexplained term(s) |
 |---|---|
-| `merge`: "A READY item on `<slug>` merges with no click from you …" | `READY` |
+| `merge`: "A READY item on `<slug>` merges with no click from you … `never` parks every READY item …" | `READY`, `park` |
 | `wave`: "On `<slug>`, a `--parallel` run's lanes each park on their own PR … the other ready lane PRs …" | `park`, `lane` |
 | `check_wait_max`: "How long, in seconds, the drain keeps waiting for a PR's checks … finished PRs park as escalated …" | `drain`, `park` |
 
-Two `/telemetry` questions were read and kept as they are, because they contain no glossary term: the import
+The `/telemetry` question texts its doc spells out were read and kept as they are, because they contain no glossary term: the import
 question ("Found a repo-relative telemetry-consent.json requesting `<value>`, but no user-scope consent is set for
 this repo yet. Import it into your user-scope config now?") and the target-repo question ("Which GitHub repo
 should receive telemetry issues? (owner/repo format)").
