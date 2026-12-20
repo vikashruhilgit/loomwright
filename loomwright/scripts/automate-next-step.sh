@@ -427,6 +427,11 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 H="$HERE/automate-helpers.sh"
 JQ="${JQ:-jq}"
+# the ONE transient-network answer (automate-followups/41): an older `other` park's drain detail. A missing library
+# judges nothing transient, so such a park stays the owner's (fail CLOSED).
+# shellcheck source=net-transient.sh disable=SC1091
+. "$HERE/net-transient.sh" 2>/dev/null || { net_transient() { return 1; }; net_drain_transient() { return 1; }
+  net_retry_count() { echo 0; }; net_retry_text() { printf 'network retry %s: %s' "$1" "$2"; }; }
 
 ns_usage() {
   sed -n 's/^#   automate-next-step.sh /automate-next-step.sh /p; s/^#                         \[/                      [/p' "${BASH_SOURCE[0]}" | head -n 6
@@ -1158,7 +1163,7 @@ ns_field_ok() {
     drain_result) case "$2" in READY|ESCALATED) return 0 ;; *) return 1 ;; esac ;;
     ready_sha|escalation_sha) [[ "$2" =~ ^[0-9a-fA-F]{7,40}$ ]] ;;
     escalation_cause)
-      case "$2" in check_pending|check_red_unrelated|check_red|findings|validation_unrun|push_failed|other) return 0 ;; *) return 1 ;; esac ;;
+      case "$2" in check_pending|check_red_unrelated|check_red|findings|validation_unrun|push_failed|network|other) return 0 ;; *) return 1 ;; esac ;;
     escalation_attempt|items_processed) ns_count_ok "$2" ;;
     escalation_run_id) [[ "$2" =~ ^[0-9]{1,20}$ ]] ;;   # an id, never compared — bounded, not narrowed
     progress_note) case "$2" in *$'\n'*|*$'\r'*) return 1 ;; *) return 0 ;; esac ;;
@@ -2717,6 +2722,8 @@ ns_reconcile_open() { # the PR reads OPEN (or unreadable — reconcile-item's sa
   if ns_settle_ready_due; then NEXT=settle-ready; return 0; fi
   # a head-tied escalated park whose head an owner fix moved, no drain yet at the new head: the drain's next round
   if ns_settle_moved_due; then NEXT=settle; return 0; fi
+  # a network park (GitHub was unreachable mid-drain) whose PR reads again at the same head: the drain's next round
+  if ns_network_redrain_due; then NEXT=settle; return 0; fi
   # per-PR mode: a READY park whose base moved since (another lane merged) takes the new base and re-drains
   if ns_base_repass_due; then NEXT=base-repass; return 0; fi
   # a parked PR whose head moved on the forge past this checkout (the owner's "Update branch"), no drain there yet:
@@ -2997,6 +3004,58 @@ ns_head_moved_due() {
   st_set settle_check "$chk"; st_set settle_head "$h"; st_set settle_from "$hl"; st_set settle_cause "$cause"
   st_set settle_hm "$h"   # ns_settle fast-forwards and names the move only when this equals its settle_head
 }
+# ------------------------------------------------------------------------------------------------
+# RECONCILE's network re-drain (automate-followups/41; run automate-2026-12-17-202218, lane L6, PR #1253). A drain
+# that ESCALATED because GitHub was unreachable — a claim renew, a PR read or a required-check read still failing
+# with a transient error (net-transient.sh) after its retries — stopped on the network, not on the PR. Due ONLY when
+# all hold (anything unreadable ⇒ not due, the terminal open-PR park as before):
+#   - ## Current reads `status: escalated` with `escalation_cause: network`, or `other` (a park from before that cause
+#     existed — L6's) when the drain's OWN state file for this PR (driver-written, never model prose) records
+#     decision ESCALATED, an esc_reason the drain marks network-capable (claim_lost, claim_unreadable, pr_unreadable,
+#     required_checks_unavailable, channel_unknown) and a transient esc_detail;
+#   - the checkout is ON the item's branch (40-hex HEAD);
+#   - ONE `gh pr view --json state,headRefOid` answers now (GitHub is back), the PR OPEN, its head = the checkout's
+#     HEAD (a head that moved meanwhile is the owner's — or ns_head_moved_due's on a check cause — never re-drained
+#     here).
+# It then routes to the `settle` step: under the claim (`ns_claim_gate settle take` RETAKES it — held by another
+# ⇒ the claimed park, so two drains never run), ## Current running, ONE `network retry <k>:` Progress line, then
+# the settle re-drain spawn at that head: the escalated drain's next round, its round ledger per PR, so the bound
+# carries on. No bound here: the automatic caller (automate-auto-resume.sh network_back, at most
+# LOOMWRIGHT_NETWORK_RETRY_MAX) counts the `network retry` lines; the owner's own resume always re-drains.
+# ------------------------------------------------------------------------------------------------
+NS_NET_REASONS='["claim_lost","claim_unreadable","pr_unreadable","required_checks_unavailable","channel_unknown"]'
+ns_net_detail() { # the drain state's esc_detail when it is a network-capable reason with a transient detail; else 1
+  local f d
+  f="$ROOT/.supervisor/review-heal/$(ns_pr_hash "$PR").next-step.json"
+  [ -f "$f" ] || return 1
+  d="$("$JQ" -r --argjson r "$NS_NET_REASONS" 'if .decision == "ESCALATED" and ((.esc_reason // "") as $e | $r | index($e)) != null
+    then (.esc_detail // empty) else empty end' "$f" 2>/dev/null | head -n 1)"
+  [ -n "$d" ] && net_drain_transient "$d" || return 1
+  printf '%s' "$d"
+}
+ns_network_retries() { net_retry_count "$RF" "$PR"; }   # the `network retry <k>:` lines naming this PR (net-transient.sh)
+ns_network_redrain_due() {
+  local l cause step d br hl pv h
+  [ "$STATUS" = escalated ] || return 1
+  case "$BRANCH" in ''|null) return 1 ;; esac
+  l="$(ns_section '## Current' | grep -m1 '^- escalation_cause: ' || true)"; [ -n "$l" ] || return 1
+  cause="$(printf '%s' "$l" | sed 's/^- escalation_cause: //; s/ |.*//')"
+  case "$cause" in
+    network) step="$(ns_kv "$l" check)"; case "$step" in ''|null) step="GitHub read" ;; esac ;;
+    other) d="$(ns_net_detail)" || return 1
+           step="$(printf '%s' "$d" | sed -n 's/.*pr-claim\.sh \([a-z-]*\).*/pr-claim.sh \1/p' | head -n 1)"
+           [ -n "$step" ] || step="GitHub read" ;;
+    *) return 1 ;;
+  esac
+  br="$(git -C "$ROOT" symbolic-ref -q --short HEAD 2>/dev/null)"; [ "$br" = "$BRANCH" ] || return 1
+  hl="$(git -C "$ROOT" rev-parse -q --verify HEAD 2>/dev/null)"; [[ "$hl" =~ ^[0-9a-f]{40}$ ]] || return 1
+  pv="$(ns_gh pr view "$PR" --json state,headRefOid)"
+  [ "$(printf '%s' "$pv" | "$JQ" -r '.state // empty' 2>/dev/null)" = OPEN ] || return 1
+  h="$(printf '%s' "$pv" | "$JQ" -r '.headRefOid // empty' 2>/dev/null)"
+  [ "$h" = "$hl" ] || return 1
+  st_set settle_check "$step"; st_set settle_head "$h"; st_set settle_cause "$cause"
+  st_set settle_net "$h"   # ns_settle writes the `network retry` line only when this equals its settle_head
+}
 # step: settle-ready — the claim, ## Current back to running, ONE Progress line, then the drain's recorded READY
 # (re-read and re-checked against the held head) is taken as the settle drain's report ⇒ drain-result ⇒ GATE
 ns_settle_ready() {
@@ -3039,12 +3098,14 @@ ns_settle() {
   ns_status running || return 1
   if [ "$(st settle_hm)" = "$h" ] && [ -n "$(st settle_from)" ]; then
     ns_once once_st_line ns_progress "$(ns_ts) head moved: $PR parked $(st settle_cause) at $(st settle_from); its head moved on the forge to $h (no drain has run there) — fast-forwarded the checkout; re-entering the drain at $h" || return 1
+  elif [ "$(st settle_net)" = "$h" ]; then
+    ns_once once_st_line ns_progress "$(ns_ts) $(net_retry_text "$(( $(ns_network_retries) + 1 ))" "$PR") parked escalated $(st settle_cause) ($chk) — GitHub answers again; the claim is retaken, re-entering the drain at $h" || return 1
   elif [ "$(st settle_moved)" = "$h" ] && [ -n "$(st settle_from)" ]; then
     ns_once once_st_line ns_progress "$(ns_ts) settle: $PR escalated $(st settle_cause) ($chk) at $(st settle_from); the head moved to $h (owner fix), MERGEABLE and every check completed and green — re-entering the drain at $h" || return 1
   else
     ns_once once_st_line ns_progress "$(ns_ts) settle: $PR escalated check_pending ($chk) — every check at $h is completed and green; re-entering the drain for its next round" || return 1
   fi
-  st_del settle_moved; st_del settle_hm; st_del settle_from   # spent: a later settle never reads this one's move (a retry above keeps them)
+  st_del settle_moved; st_del settle_hm; st_del settle_from; st_del settle_net   # spent: a later settle never reads this one's move (a retry above keeps them)
   ns_refresh
   ns_drain_reset; st_set drain_kind settle; st_set drain_started_at "$(ns_ts)"; st_set drain_head_sha "$h"
   st_set item "$ITEM"; st_set pr "$PR"
@@ -5850,6 +5911,13 @@ ns_park() {
     v="$(st escalation_run_id)"; [ -n "$v" ] && a+=(--run-id "$v")
     v="$(st escalation_attempt)"; [ -n "$v" ] && a+=(--attempt "$v")
     v="$(st escalation_sha)"; [ -n "$v" ] && a+=(--sha "$v")
+    # a network park names the error line (automate-followups/41), read from the drain's OWN state file — never from
+    # model prose — as one park-safe line (no `|`, no control character, at most 200 chars)
+    if [ "$(st escalation_cause)" = network ]; then
+      v="$("$JQ" -r '.esc_detail // empty' "$ROOT/.supervisor/review-heal/$(ns_pr_hash "$PR").next-step.json" 2>/dev/null \
+        | head -n 1 | tr -d '\r' | tr '|' '/' | tr -d '[:cntrl:]' | cut -c1-200)"
+      [ -n "$v" ] && a+=(--error "$v")
+    fi
     if ! bash "$H" current-escalation "$RF" "${a[@]}" >/dev/null 2>&1; then
       # a --check value it refuses: the cause alone records the park (the `--check` rule of the
       # `validation_unrun` park, the `validation` step above)

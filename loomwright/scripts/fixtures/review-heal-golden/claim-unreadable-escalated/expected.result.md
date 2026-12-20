@@ -23,9 +23,10 @@ REVIEW_HEAL_RESULT:
   claim: unreadable
   severity_floor: HIGH
   rejected_instruction_like: 0
-  escalation_cause: other
-  escalation_check: null
+  escalation_cause: network
+  escalation_check: "pr-claim.sh take"
   escalation_run_id: null
   escalation_attempt: null
   escalation_sha: null
+  escalation_error: "claim_unreadable — pr-claim.sh take exit 12: unreadable reason=gh: HTTP 502 (fail CLOSED: never an unclaimed drain)"
 ```

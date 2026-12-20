@@ -5,7 +5,7 @@
 #:  progress-tidy-home <runfile_path>                 # §3 the ## Progress home-path rule on lines already written: the running user's `$HOME/` (literal or physical) becomes `~/` in ## Progress only (every run-file write does the same); nothing to change ⇒ file not written, `progress-tidy-home: unchanged`; else `progress-tidy-home: tidied <n> line(s)`; refuses a file with no title
 #:  queue-checkoff   <runfile_path> <item> [reason] [mark]  # §3/§5 flip - [ ] -> - [x] (optional "# <skipped|abandoned>: reason"; mark default skipped); refuses a file with no title
 #:  current-set      <runfile_path> [--item <path|null> --status <s|null>] [--pr <url|null>] [--branch <b|null>] [--pause-reason <r>]  # §3 the ONLY writer of ## Current's item/pause_reason lines: item form (both --item/--status; null only both-null) or run-level form (--pause-reason only); enum-validated; a changed --item resets an omitted pr/branch to null; refusal = exit 1, file byte-unchanged; identical values ⇒ `current-set: unchanged`
-#:  current-escalation <runfile_path> --cause <c> [--check <c> --run-id <id> --attempt <n> --sha <sha>]  # automate-followups/31: the ONLY writer of ## Current's `- escalation_cause: <cause> | check: … | run_id: … | attempt: … | sha: …` line (after `- pause_reason:`, else at the end of the block; replaced if present; `--cause null` removes it); cause enum check_pending|check_red_unrelated|check_red|findings|validation_unrun|push_failed|other|null; an omitted field is `null`; refusal (unknown cause, `|`/newline/control character, non-numeric run id/attempt, non-hex sha) = exit 1, file byte-unchanged; identical values ⇒ `current-escalation: unchanged`
+#:  current-escalation <runfile_path> --cause <c> [--check <c> --run-id <id> --attempt <n> --sha <sha>] [--error <line>]  # automate-followups/31: the ONLY writer of ## Current's `- escalation_cause: <cause> | check: … | run_id: … | attempt: … | sha: …` line (after `- pause_reason:`, else at the end of the block; replaced if present; `--cause null` removes it); cause enum check_pending|check_red_unrelated|check_red|findings|validation_unrun|push_failed|network|other|null (network, automate-followups/41: GitHub unreachable — check names the failing step, `--error` (network only) appends ` | error: <line>`); an omitted field is `null`; refusal (unknown cause, `|`/newline/control character, non-numeric run id/attempt, non-hex sha) = exit 1, file byte-unchanged; identical values ⇒ `current-escalation: unchanged`
 #:  current-wave     <runfile_path> --wave <k|null> [--items <i1,i2,…>]  # parallel-automate/05 (--parallel N>1 parent only): the ONLY writer of ## Current's `- wave: <k> | items: <i1>, <i2>` line (replaced if present, else appended at the block end; `--wave null` removes it); refusal (non-positive-integer wave, `|`/newline, --items with null) = exit 1, file byte-unchanged; identical values ⇒ `current-wave: unchanged`
 #:  current-rebuild  <runfile_path>                     # §4 RECONCILE repair: ## Current item null/absent — or `done` and not the LAST picked item — + a `picked` Progress line ⇒ item from the LAST picked line (must be a Queue row), pr ONLY from a later `ran /autonomous` line, branch via one gh pr view; always status running + pause_reason null; one `current_rebuilt: … state <s>` line (printed + appended); set and not done (or done = the last picked item) ⇒ `skipped — ## Current set`
 #:  remaining        <runfile_path>                     # §3 count of "- [ ]" lines only
@@ -542,9 +542,12 @@ current_set() {
   echo "current-set: written"
 }
 
-# current-escalation <runfile> --cause <c> [--check <c>] [--run-id <id>] [--attempt <n>] [--sha <sha>]
+# current-escalation <runfile> --cause <c> [--check <c>] [--run-id <id>] [--attempt <n>] [--sha <sha>] [--error <line>]
 # automate-followups/31: the ONLY writer of `## Current`'s optional line
-#   - escalation_cause: <cause> | check: <c|null> | run_id: <id|null> | attempt: <n|null> | sha: <sha|null>
+#   - escalation_cause: <cause> | check: <c|null> | run_id: <id|null> | attempt: <n|null> | sha: <sha|null>[ | error: <line>]
+# `network` (automate-followups/41): the drain escalated because GitHub was unreachable — `check` names the failing
+# step (`pr-claim.sh renew-if-due`, `gh pr view`, …) and `--error` adds the error line as a LAST ` | error:` field.
+# `--error` is accepted with `--cause network` only, so every other cause's line is byte-identical to before.
 # recorded at an `escalated` park (the cause comes from `escalation-cause` for a
 # check-driven escalation, `validation_unrun` for validation-gate's unrun verdict at a
 # READY park — `--check "V<n> <title>"` — else `findings`/`other`). Placement: replaces an existing
@@ -560,16 +563,16 @@ current_set() {
 # Idempotent: the identical line already present ⇒ `current-escalation: unchanged`.
 # The only OTHER thing that removes the line is an item-form current-set leaving
 # `escalated` or changing the item (the line is per-item state, never carried over).
-ESCALATION_CAUSE_ENUM=" check_pending check_red_unrelated check_red findings validation_unrun push_failed other null "
+ESCALATION_CAUSE_ENUM=" check_pending check_red_unrelated check_red findings validation_unrun push_failed network other null "
 current_escalation() {
   local out="${1:-}"
   [ "$#" -gt 0 ] && shift
   local CE="current-escalation: refused —"
-  [ -n "$out" ] || die "$CE usage: current-escalation <runfile> --cause <c> [--check <c>] [--run-id <id>] [--attempt <n>] [--sha <sha>]"
-  local cause="" chk=null rid=null att=null sha=null hc=0 hf=0
+  [ -n "$out" ] || die "$CE usage: current-escalation <runfile> --cause <c> [--check <c>] [--run-id <id>] [--attempt <n>] [--sha <sha>] [--error <line>]"
+  local cause="" chk=null rid=null att=null sha=null err="" hc=0 hf=0
   while [ "$#" -gt 0 ]; do
     case "$1" in
-      --cause|--check|--run-id|--attempt|--sha)
+      --cause|--check|--run-id|--attempt|--sha|--error)
         [ "$#" -ge 2 ] || die "$CE $1 needs a value; $out left unchanged"
         case "$2" in
           "") die "$CE $1 value is empty; $out left unchanged" ;;
@@ -582,6 +585,7 @@ current_escalation() {
           --run-id) rid="$2"; hf=1 ;;
           --attempt) att="$2"; hf=1 ;;
           --sha) sha="$2"; hf=1 ;;
+          --error) err="$2"; hf=1 ;;
         esac
         shift 2 ;;
       *) die "$CE unknown argument '$1'; $out left unchanged" ;;
@@ -593,6 +597,7 @@ current_escalation() {
   case "$att" in null) ;; *[!0-9]*) die "$CE --attempt '$att' is not numeric; $out left unchanged" ;; esac
   case "$sha" in null) ;; *[!0-9a-fA-F]*) die "$CE --sha '$sha' is not hex; $out left unchanged" ;; esac
   if [ "$cause" = null ] && [ "$hf" = 1 ]; then die "$CE --cause null takes no field flags; $out left unchanged"; fi
+  if [ -n "$err" ] && [ "$cause" != network ]; then die "$CE --error is for --cause network only; $out left unchanged"; fi
   [ -f "$out" ] || die "$CE run file not found: $out"
   is_run_file "$out" || die "$CE not a run file (no '# Automate Run:' title): $out; left unchanged [runfile_write_refused]"
   grep -q '^## Current' "$out" || die "$CE no '## Current' heading in $out; left unchanged"
@@ -600,6 +605,7 @@ current_escalation() {
   local old_line new_line=""
   old_line="$(awk '/^## Current/ && !s { s=1; c=1; next } /^## / { c=0 } c && /^- escalation_cause:/ { print; exit }' "$out")"
   [ "$cause" = null ] || new_line="- escalation_cause: $cause | check: $chk | run_id: $rid | attempt: $att | sha: $sha"
+  [ -z "$err" ] || new_line="$new_line | error: $err"
   if [ "$new_line" = "$old_line" ]; then echo "current-escalation: unchanged"; return 0; fi
 
   local tmp; tmp="$(mktemp "${out}.XXXXXX")"

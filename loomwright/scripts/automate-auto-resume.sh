@@ -26,6 +26,12 @@
 #                 at (`--lane L<n>` required; drain-slow-ci)        re-enters the drain for one round at that head
 #                                                                   and GATE parks it READY (gate-eval under
 #                                                                   auto_merge) — nothing here declares READY
+#   network_back  the merge watcher read the PR again after ONE     `lane-launch <lane> --resume-run <lane run>`:
+#                 lane parked `escalated` network (its drain stopped  the lane's RECONCILE network re-drain
+#                 because GitHub was unreachable; `--lane L<n>`       (ns_network_redrain_due) retakes the claim and
+#                 required; automate-followups/41)                   runs the drain's next round at that head; at
+#                                                                   LOOMWRIGHT_NETWORK_RETRY_MAX (default 3)
+#                                                                   automatic retries it notifies the owner instead
 #   queue_added   the owner added items to the run's Queue          a coordinator session:
 #                 (automate-queue.sh add, after its write)          `/loomwright:automate --resume <run_id>`, whose
 #                                                                   fill plans the new rows (lanes.md "Refill")
@@ -51,7 +57,7 @@
 # install, when unsure (the lane's park version is unreadable), resumes nothing and notifies the owner once.
 #
 # Usage:
-#   automate-auto-resume.sh decide <parent_runfile> --trigger wave_closed|queue_added|install|answer|hold_released|load_cleared|checks_settled [--pr <url>]
+#   automate-auto-resume.sh decide <parent_runfile> --trigger wave_closed|queue_added|install|answer|hold_released|load_cleared|checks_settled|network_back [--pr <url>]
 #        [--installed X.Y.Z] [--lane L<n>]
 #        READ-ONLY. One line per action it would take — `resume coordinator — …`, `resume <lane> <action> — …`,
 #        `notify — …` — or ONE `hold — <reason>` line. Exit 0.
@@ -103,6 +109,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)"
   || checks_rollup_judge() { printf '{"verdict":"unreadable","red":[],"pending":[],"ignored":[],"judged":[]}\n'; return 3; }
 SELF="$HERE/automate-auto-resume.sh"
 GH="${LOOMWRIGHT_GH_BIN:-gh}"
+# The one network-error pattern (automate-followups/41); a missing library retries nothing (one read, as before).
+# A missing library counts no retry line, so the bound can never be passed: fail CLOSED (the trigger holds below).
+. "$HERE/net-transient.sh" 2>/dev/null || { net_transient() { return 1; }; net_retry_count() { echo 999999; }
+  NET_PR_UNREAD='does not read OPEN'; }   # the watcher, without the library too, latches whatever it reads
 JQ="${LOOMWRIGHT_JQ_BIN:-jq}"
 LANES="${LOOMWRIGHT_AUTO_RESUME_LANES:-$HERE/automate-lanes.sh}"
 HELPERS="$HERE/automate-helpers.sh"
@@ -210,6 +220,7 @@ _ar_records() {
   if [ "$trig" = hold_released ]; then _ar_records_released; return 0; fi
   if [ "$trig" = load_cleared ]; then _ar_records_load_cleared; return 0; fi
   if [ "$trig" = checks_settled ]; then _ar_records_checks_settled; return 0; fi
+  if [ "$trig" = network_back ]; then _ar_records_network_back; return 0; fi
   [ -n "$(_ar_rc_get "$AR_RF" parallel)" ] || { printf 'hold\tnot a --parallel coordinator run\n'; return 0; }
   st="$(_ar_status "$AR_RF")"
   [ "$st" = running ] || { printf 'hold\trun status is %s, not running\n' "${st:-unreadable}"; return 0; }
@@ -389,6 +400,75 @@ _ar_records_checks_settled() {
     "$AR_KIND_LANE" "$lane" "$lp" "$rid" "$lane" "$chk" "${sha:0:12}"
 }
 
+# _ar_records_network_back — the network way back (automate-followups/41; run automate-2026-12-17-202218, lane L6,
+# PR #1253: one `error connecting to api.github.com` on a claim renew ended a healthy drain, and nothing retried it for
+# six hours). ONE lane, by --lane; the merge watcher fires it once per `network` park line when a poll reads the PR
+# again. checks_settled's gates first (a --parallel run, running, auto_resume not off, no token ceiling, the lane not
+# held, no question open). Then the facts, re-read here and never taken from the caller: the lane is parked
+# escalated with `escalation_cause: network`, and ONE `gh pr view` answers with the PR OPEN (GitHub is back). The
+# BOUND: the lane run file's `network retry <k>: <pr>` Progress lines (RECONCILE writes one per automatic or owner
+# re-drain) counted against LOOMWRIGHT_NETWORK_RETRY_MAX (default 3). Under it ⇒ the lane's own resume
+# (`lane-launch --resume-run`): its RECONCILE retakes the claim and re-drains one round at that head
+# (ns_network_redrain_due) — a head that moved, or a claim held by another, stops there. At it ⇒ ONE notify record
+# (latched per lane and park): the owner decides, and the owner's own resume still re-drains.
+NET_RETRY_MAX="${LOOMWRIGHT_NETWORK_RETRY_MAX:-3}"
+case "$NET_RETRY_MAX" in ''|*[!0-9]*) NET_RETRY_MAX=3 ;; esac
+_ar_records_network_back() {
+  local st v j bad lane lp rid lrf cause chk pr pv used
+  [ -n "$AR_LANE" ] || { printf 'hold\tnetwork_back needs --lane L<n>\n'; return 0; }
+  [ -n "$(_ar_rc_get "$AR_RF" parallel)" ] || { printf 'hold\tnot a --parallel coordinator run\n'; return 0; }
+  st="$(_ar_status "$AR_RF")"
+  [ "$st" = running ] || { printf 'hold\trun status is %s, not running\n' "${st:-unreadable}"; return 0; }
+  v="$(_ar_rc_get "$AR_RF" auto_resume)"
+  [ "$v" != off ] || { printf 'hold\tthe owner stopped auto-resume for this run (auto_resume: off)\n'; return 0; }
+  [ "$(_ar_cur_get "$AR_RF" pause_reason)" != token_ceiling ] || { printf 'hold\tthe run token ceiling was hit\n'; return 0; }
+  _ar_lane_held "$AR_LANE" && { printf 'hold\t%s is held by the owner\n' "$AR_LANE"; return 0; }
+  j="$(_ar_lanes_json)"
+  "$JQ" -e 'type == "object" and (.lanes | type) == "array"' >/dev/null 2>&1 <<<"$j" \
+    || { printf 'hold\tlane status unreadable (fail closed)\n'; return 0; }
+  bad="$("$JQ" -r '[.lanes[] | select(.pause_reason == "token_ceiling") | .lane] | join(" ")' <<<"$j" 2>/dev/null)"
+  [ -z "$bad" ] || { printf 'hold\tthe token ceiling was hit (%s)\n' "$bad"; return 0; }
+  IFS="$TAB" read -r lane lp rid < <("$JQ" -r --arg l "$AR_LANE" '.lanes[] | select(.lane == $l)
+    | select(.state == "escalated" or (.state != "running" and .run_status == "escalated"))
+    | select(.state != "awaiting_input" and ((.questions // []) | length) == 0)
+    | [.lane, .path, (.run_id // "")] | @tsv' <<<"$j" 2>/dev/null | head -n 1)
+  [ -n "${lane:-}" ] && [ -n "${lp:-}" ] && [ -n "${rid:-}" ] \
+    || { printf 'hold\t%s is not parked escalated with no open question\n' "$AR_LANE"; return 0; }
+  lrf="$lp/.supervisor/automate/$rid.md"
+  cause="$(_ar_esc_field "$lrf" escalation_cause)"; cause="${cause%% *}"
+  [ "$cause" = network ] || { printf 'hold\t%s escalation_cause is %s, not network\n' "$lane" "${cause:-unreadable}"; return 0; }
+  chk="$(_ar_esc_field "$lrf" check)"; case "$chk" in ''|null) chk="a GitHub read" ;; esac
+  pr="$(_ar_cur_get "$lrf" pr)"
+  case "$pr" in http://*/pull/*|https://*/pull/*) ;; *) printf 'hold\t%s has no PR on its ## Current\n' "$lane"; return 0 ;; esac
+  pv="$(_ar_pr_view_net "$pr")"
+  [ "$("$JQ" -r '.state // empty' <<<"$pv" 2>/dev/null)" = OPEN ] || { printf 'hold\t%s %s\n' "$pr" "$NET_PR_UNREAD"; return 0; }
+  used="$(_ar_network_retries "$lrf" "$pr")"
+  if [ "$used" -ge "$NET_RETRY_MAX" ]; then
+    printf 'notify\t%s\t%s\t-\tnetwork_exhausted@%s\t%s network retries used up (%s of %s) for %s, parked escalated network (%s) — re-drain it by hand: lane-launch %s --resume-run %s\n' \
+      "$lane" "$lp" "$(_ar_esc_field "$lrf" error | cksum | cut -d' ' -f1)" "$lane" "$used" "$NET_RETRY_MAX" "$pr" "$chk" "$lane" "$rid"
+    return 0
+  fi
+  printf '%s\t%s\t%s\tresume-run\t%s\t%s parked escalated network (%s); %s reads again — automatic network retry %s of %s\n' \
+    "$AR_KIND_LANE" "$lane" "$lp" "$rid" "$lane" "$chk" "$pr" "$((used + 1))" "$NET_RETRY_MAX"
+}
+# _ar_pr_view_net <pr> — `gh pr view <pr> --json state,headRefOid`, retried after each of AR_NET_RETRY_DELAYS seconds
+# (default `5 15 30`) while its error reads as a transient network failure (net-transient.sh), like every other GitHub
+# read on the network path: GitHub flapping again seconds after the watcher's poll must not cost the lane its resume.
+_ar_pr_view_net() {
+  local out err d ef
+  ef="$(mktemp "${TMPDIR:-/tmp}/ar-prview.XXXXXX" 2>/dev/null)" || ef=/dev/null
+  out="$("$GH" pr view "$1" --json state,headRefOid 2>"$ef" </dev/null)"
+  for d in ${AR_NET_RETRY_DELAYS-5 15 30}; do
+    [ -n "$out" ] && break
+    err="$(cat "$ef" 2>/dev/null)"; net_transient "$err" || break
+    sleep "$d"; out="$("$GH" pr view "$1" --json state,headRefOid 2>"$ef" </dev/null)"
+  done
+  [ "$ef" = /dev/null ] || rm -f "$ef"
+  printf '%s' "$out"
+}
+# _ar_network_retries <lane runfile> <pr> — the `network retry <k>: <pr>` Progress lines (RECONCILE's, one per re-drain)
+_ar_network_retries() { net_retry_count "$1" "$2"; }
+
 # _ar_records_released — the hold_released way back (automate-hold.sh release, or the rule's calm period). The run
 # hold is already `releasing` or gone (a run still `held` was refused above). Lanes held on their own stay held.
 _ar_records_released() {
@@ -552,9 +632,9 @@ _ar_parse() {   # sets AR_TRIG, AR_PR, AR_INSTALLED, AR_DELAY from the remaining
       *) echo "auto-resume: unknown argument '$1'" >&2; return 1 ;;
     esac
   done
-  case "$AR_TRIG" in wave_closed|queue_added|install|answer|hold_released|load_cleared|checks_settled) ;; *) echo "auto-resume: --trigger wave_closed|queue_added|install|answer|hold_released|load_cleared|checks_settled is required" >&2; return 1 ;; esac
-  [ -z "$AR_LANE" ] || [ "$AR_TRIG" = hold_released ] || [ "$AR_TRIG" = load_cleared ] || [ "$AR_TRIG" = checks_settled ] || { echo "auto-resume: --lane is for --trigger hold_released, load_cleared or checks_settled" >&2; return 1; }
-  [ -n "$AR_LANE" ] || { [ "$AR_TRIG" != load_cleared ] && [ "$AR_TRIG" != checks_settled ]; } || { echo "auto-resume: --trigger $AR_TRIG needs --lane L<n>" >&2; return 1; }
+  case "$AR_TRIG" in wave_closed|queue_added|install|answer|hold_released|load_cleared|checks_settled|network_back) ;; *) echo "auto-resume: --trigger wave_closed|queue_added|install|answer|hold_released|load_cleared|checks_settled|network_back is required" >&2; return 1 ;; esac
+  [ -z "$AR_LANE" ] || [ "$AR_TRIG" = hold_released ] || [ "$AR_TRIG" = load_cleared ] || [ "$AR_TRIG" = checks_settled ] || [ "$AR_TRIG" = network_back ] || { echo "auto-resume: --lane is for --trigger hold_released, load_cleared, checks_settled or network_back" >&2; return 1; }
+  [ -n "$AR_LANE" ] || { [ "$AR_TRIG" != load_cleared ] && [ "$AR_TRIG" != checks_settled ] && [ "$AR_TRIG" != network_back ]; } || { echo "auto-resume: --trigger $AR_TRIG needs --lane L<n>" >&2; return 1; }
 }
 
 ar_decide() {

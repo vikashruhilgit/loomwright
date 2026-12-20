@@ -21,6 +21,7 @@
 #   (b) exports LOOMWRIGHT_DESKTOP_NOTIFICATIONS=0 — notify-desktop.sh's own "Opt-out gate";
 #   (c) defaults LOOMWRIGHT_SCRIPT_EVENTS=0 — script events off unless a test turns them on (#618);
 #   (c2) exports LOOMWRIGHT_AUTO_RESUME_ARM=0 — auto-resume's automatic callers start no detached process;
+#   (c2b) defaults LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS, RH_NET_RETRY_DELAYS and AR_NET_RETRY_DELAYS to empty — no network backoff;
 #   (d) prepends a per-process shim dir to PATH whose osascript / notify-send / terminal-notifier /
 #       curl / wget stubs append "<name> <argv>" to $HERMETIC_EGRESS_LOG and exit 0. `gh` is
 #       deliberately NOT stubbed: tests stub gh themselves, and a global stub could mask a test's
@@ -108,6 +109,14 @@ export LOOMWRIGHT_SCRIPT_EVENTS="${LOOMWRIGHT_SCRIPT_EVENTS:-0}"
 # SessionStart scan, the single-lane merge watcher's fire) start detached processes that would outlive a test and
 # trip ci-local's leak gate. Disarmed in tests; a test that exercises one sets LOOMWRIGHT_AUTO_RESUME_ARM=1 itself.
 export LOOMWRIGHT_AUTO_RESUME_ARM=0
+
+# (c2b) The network backoff (automate-followups/41): pr-claim.sh retries a transient GitHub error for about two
+# minutes and the drain's PR reads add a longer backoff after their own retries. Test stubs fail with transient-
+# looking errors (`HTTP 502: Bad Gateway`) and expect the one-try answer, and minutes of sleep would stall the
+# suite, so both are off in tests (an empty value: no extra try). A test of the backoff sets its own delays.
+export LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS="${LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS-}"
+export RH_NET_RETRY_DELAYS="${RH_NET_RETRY_DELAYS-}"
+export AR_NET_RETRY_DELAYS="${AR_NET_RETRY_DELAYS-}"
 
 # (c3) lane-launch starts the wave's run-scoped fleet sampler (lane-sampler.sh --run-scoped) detached after each
 # N > 1 spawn; it would outlive a test the same way. Off in tests (an empty value); a test that exercises it names

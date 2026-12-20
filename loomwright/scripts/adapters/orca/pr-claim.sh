@@ -447,11 +447,37 @@ iso_of() { jq -nr --argjson t "$1" '$t | todate'; }
 
 # ---------------------------------------------------------------- GitHub calls
 GH_ERR=""
+# NETWORK RETRY (automate-followups/41; run automate-2026-12-17-202218 lane L6: one `error connecting to
+# api.github.com` on a renew-if-due read ended a healthy drain for good). A call whose failure is TRANSIENT —
+# net-transient.sh's one answer: a connection error or an HTTP 5xx, never a 4xx or a refusal — is tried again after
+# each delay in LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS (seconds, default `5 15 30 60`, about two minutes; an empty value
+# is no retry). Only a read or an idempotent write is retried: GET, PATCH (the renew edits our one marker in place)
+# and DELETE. A POST (the take's comment create, the label add) is tried ONCE — a POST whose answer was lost may have
+# landed, and a retry could post a second marker. The exit codes do not change: a held / expired / not_held answer
+# is never an error here, and a call still failing after the delays is the same exit 12 as before.
+NET_LIB="${BASH_SOURCE[0]%/*}/../../net-transient.sh"
+case "${BASH_SOURCE[0]}" in */*) ;; *) NET_LIB=../../net-transient.sh ;; esac
+# shellcheck source=../../net-transient.sh disable=SC1091
+# no library ⇒ nothing is transient and every call reads as a POST: one try, as before
+. "$NET_LIB" 2>/dev/null || { net_transient() { return 1; }; net_gh_method() { printf POST; }; }
+NET_DELAYS="${LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS-5 15 30 60}"
+case "$NET_DELAYS" in *[!0-9\ ]*) NET_DELAYS="5 15 30 60" ;; esac
 # gh_api <args…>: runs `gh api <args…>`; stdout in $TMPD/out, first stderr line in GH_ERR.
 gh_api() {
-  local rc
+  local rc d m
+  m="$(net_gh_method "$@")"   # what gh will send: a field or body with no -X is a POST, never retried
   "$GH_BIN" api "$@" </dev/null >"$TMPD/out" 2>"$TMPD/err"
   rc=$?
+  if [ "$rc" != 0 ] && [ "$m" != POST ]; then
+    for d in $NET_DELAYS; do
+      net_transient "$(tr -d '\r' <"$TMPD/err")" || break
+      warn "gh api $m failed with a transient error — retrying in ${d}s: $(tr -d '\r' <"$TMPD/err" | sed -n '/[^[:space:]]/{p;q;}')"
+      sleep "$d"
+      "$GH_BIN" api "$@" </dev/null >"$TMPD/out" 2>"$TMPD/err"
+      rc=$?
+      [ "$rc" = 0 ] && break
+    done
+  fi
   GH_ERR="$(tr -d '\r' <"$TMPD/err" | sed -n '/[^[:space:]]/{p;q;}')"
   [ -n "$GH_ERR" ] || GH_ERR="gh api exited $rc"
   return "$rc"

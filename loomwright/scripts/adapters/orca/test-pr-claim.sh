@@ -1237,6 +1237,43 @@ done
 check $([ "$scanned" = 3 ] && [ -z "$hits" ]; echo $?) "agents/skills/commands and script-printed text carry no holder prefix" "$hits"
 check $(! grep -q 'LOOMWRIGHT_CLAIM_HOLDER=' "$T/transcript"; echo $?) "nothing pr-claim.sh printed in this suite carries a holder prefix" "$(grep -m1 'LOOMWRIGHT_CLAIM_HOLDER=' "$T/transcript")"
 
+echo "== N: a transient GitHub error is retried; a refusal and an answer are not (automate-followups/41, L6) =="
+CONN="error connecting to api.github.com"
+# N1 — run automate-2026-12-17-202218 lane L6: renew-if-due's read failed with GitHub unreachable. Two failed reads,
+# then GitHub answers: the renew goes through, exit 0, three reads made.
+reset_state; add_marker 500 $((NOW - 100)) "$ME" $((NOW + 600))
+pc STUB_FAIL="GET#1 GET#2" STUB_ERR="$CONN" LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS="0 0 0" -- renew-if-due "$URL"
+check $([ "$RC" = 0 ] && [ "${OUT%% *}" = renewed ] && [ "$(ghcount '^GET ')" = 3 ]; echo $?) \
+  "N1 renew-if-due: 2 connection errors then a read ⇒ renewed, exit 0 (3 reads)" "rc=$RC out=$OUT gets=$(ghcount '^GET ')"
+check $(grep -q 'transient error — retrying' <<<"$ERR"; echo $?) "N1 each retry is named on stderr" "$ERR"
+# N2 — the same error persisting past every delay: exit 12 as before, the error line kept
+reset_state; add_marker 500 $((NOW - 100)) "$ME" $((NOW + 600))
+pc STUB_FAIL="GET#1 GET#2 GET#3 GET#4" STUB_ERR="$CONN" LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS="0 0 0" -- renew-if-due "$URL"
+check $([ "$RC" = 12 ] && [ "$OUT" = "unreadable reason=gh: $CONN" ] && [ "$(ghcount '^GET ')" = 4 ]; echo $?) \
+  "N2 a persisting connection error ⇒ exit 12 after 1 + 3 tries, same line" "rc=$RC out=$OUT gets=$(ghcount '^GET ')"
+# N3 — a 4xx reached GitHub and was refused: never retried (the mutation control for 'any non-zero is transient')
+reset_state; add_marker 500 $((NOW - 100)) "$ME" $((NOW + 600))
+pc STUB_FAIL="GET#1" STUB_ERR="HTTP 404: Not Found" LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS="0 0 0" -- renew-if-due "$URL"
+check $([ "$RC" = 12 ] && [ "$(ghcount '^GET ')" = 1 ]; echo $?) "N3 HTTP 404 ⇒ exit 12 at once, one read" "rc=$RC gets=$(ghcount '^GET ')"
+pc STUB_FAIL="GET#1" STUB_ERR="HTTP 401: Bad credentials" LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS="0 0 0" -- assert "$URL"
+check $([ "$RC" = 12 ] && [ "$(ghcount '^GET ')" = 2 ]; echo $?) "N3 HTTP 401 ⇒ exit 12 at once (one more read in the log)" "rc=$RC gets=$(ghcount '^GET ')"
+# N4 — a POST is tried once: the take's comment create whose answer was lost may have landed
+reset_state
+pc STUB_FAIL="POST#1" STUB_ERR="HTTP 502: Bad Gateway" LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS="0 0 0" -- take "$URL"
+check $([ "$RC" = 12 ] && [ "$(ghcount '^POST ')" = 1 ]; echo $?) "N4 take's comment POST is never retried (one POST, exit 12)" "rc=$RC posts=$(ghcount '^POST ')"
+# N5 — held by another stays an immediate answer: exit 10, never a retry of the answer itself
+reset_state; add_marker 600 $((NOW - 100)) "$RIVAL" $((NOW + 1800))
+pc LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS="0 0 0" -- renew-if-due "$URL"
+check $([ "$RC" = 10 ] && [ "$(ghcount '^GET ')" = 1 ]; echo $?) "N5 held by another ⇒ exit 10 with one read" "rc=$RC out=$OUT"
+pc STUB_FAIL="GET#1" STUB_ERR="$CONN" LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS="0" -- assert "$URL"
+check $([ "$RC" = 10 ] && [ "${OUT%% *}" = held ]; echo $?) "N5 a retried read that answers 'held by another' ⇒ exit 10" "rc=$RC out=$OUT"
+# N6 — the fix worker's pre-push assert recovers the same way; an empty delay list is one try
+reset_state; add_marker 500 $((NOW - 100)) "$ME" $((NOW + 3000))
+pc STUB_FAIL="GET#1" STUB_ERR="$CONN" LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS="0" -- assert "$URL"
+check $([ "$RC" = 0 ] && [ "${OUT%% *}" = asserted ]; echo $?) "N6 assert: one connection error then a read ⇒ asserted" "rc=$RC out=$OUT"
+pc STUB_FAIL="GET#1" STUB_ERR="$CONN" LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS="" -- assert "$URL"
+check $([ "$RC" = 12 ]; echo $?) "N6 an empty LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS ⇒ one try, exit 12" "rc=$RC out=$OUT"
+
 echo "== D2: every lease written anywhere in this suite is the strict form =="
 written="$(grep -E '^(taken|renewed) ' "$T/transcript" | sed -n 's/.* lease_until=\([^ ]*\).*/\1/p')"
 nw=0; bad=""

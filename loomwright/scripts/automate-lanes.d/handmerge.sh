@@ -289,3 +289,35 @@ lanes_handmerge_decide() {
   elif [ -n "$f" ]; then echo "lane-handmerge-decide: $L close — salvaged $(printf '%s\n' $c | grep -c .) commit(s) of $HM_REF to $f (verified); the next fleet-closeout closes the lane out"
   else echo "lane-handmerge-decide: $L close — nothing left to salvage; the next fleet-closeout closes the lane out"; fi
 }
+
+# _lanes_escalation_json <runfile> <state> — `{"escalation": …, "network_retry": …}` (automate-followups/41).
+# escalation: the run file's ## Current `- escalation_cause:` line as {cause, check, sha, error} (absent fields null),
+# or null. network_retry: for a `network` park, or a lane running again with a `network retry` line as its last
+# dated Progress line — {used, max, state}: used = the `network retry <k>: <pr>` lines naming the lane's PR, max =
+# LOOMWRIGHT_NETWORK_RETRY_MAX (default 3, automate-auto-resume.sh network_back's bound), state `retrying` (the lane
+# is running that re-drain), `waiting` (parked network, retries left: the merge watcher hands it back once GitHub
+# answers) or `exhausted` (no automatic retry left: the owner decides). null otherwise.
+_lanes_escalation_json() {
+  local rf="$1" st="$2" line pr used max ns
+  [ -f "$rf" ] || { printf '{"escalation":null,"network_retry":null}'; return 0; }
+  line="$(awk '/^## Current/ && !s { s = 1; c = 1; next } /^## / { c = 0 } c && /^- escalation_cause: / { print; exit }' "$rf" 2>/dev/null)"
+  pr="$(awk '/^## Current/ && !s { s = 1; c = 1; next } /^## / { c = 0 } c && /^- item: / { n = split($0, a, / \| /)
+    for (i = 1; i <= n; i++) if (index(a[i], "pr: ") == 1) { print substr(a[i], 5); exit } }' "$rf" 2>/dev/null)"
+  max="${LOOMWRIGHT_NETWORK_RETRY_MAX:-3}"; case "$max" in ''|*[!0-9]*) max=3 ;; esac
+  used=0; ns=""
+  case "$pr" in http://*|https://*)
+    # the line's shape and its readers live in net-transient.sh (one copy); a missing library reads no retry state
+    declare -F net_retry_count >/dev/null 2>&1 || . "${HERE:-.}/net-transient.sh" 2>/dev/null || pr=-
+    [ "$pr" = - ] || used="$(net_retry_count "$rf" "$pr")"
+    [ "$pr" = - ] || case "$line" in
+      "- escalation_cause: network "*|"- escalation_cause: network") if [ "${used:-0}" -ge "$max" ]; then ns=exhausted; else ns=waiting; fi ;;
+      *) [ "$st" = running ] && net_retry_newest "$rf" "$pr" && ns=retrying ;;
+    esac ;;
+  esac
+  jq -n -c --arg l "$line" --arg ns "$ns" --argjson u "${used:-0}" --argjson m "$max" '
+    def f($k): ($l | sub("^- "; "") | split(" | ") | map(select(startswith($k + ": ")) | .[($k | length) + 2:]) | first // null)
+      | if . == "null" or . == "" then null else . end;
+    {escalation: (if $l == "" then null else {cause: f("escalation_cause"), check: f("check"), sha: f("sha"), error: f("error")} end),
+     network_retry: (if $ns == "" then null else {used: $u, max: $m, state: $ns} end)}' 2>/dev/null \
+    || printf '{"escalation":null,"network_retry":null}'
+}
