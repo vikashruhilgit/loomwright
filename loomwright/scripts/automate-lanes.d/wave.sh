@@ -394,8 +394,11 @@ EOF
 $closed
 EOF
   # 6. wave end — only once every lane of the table is removed / abandoned
+  # _fc_refill — the LAST line names items that can start now and hold no lane, and the refill this --resume owes
+  # (per-PR and single-lane mode only; fill.sh `_lanes_refill_line`).
+  _fc_refill() { local l; l="$(_lanes_refill_line "$rf" "$single" "$SELF")"; [ -z "$l" ] || _fc "$l"; }
   local left; left="$(awk -F'\t' '$1 ~ /^L[0-9][0-9]?$/ && $8 != "removed" && $8 != "abandoned" { printf "%s%s", (n++ ? ", " : ""), $1 }' "$table")"
-  if [ -n "$left" ]; then _fc "waiting — lane(s) not removed yet: $left (re-run fleet-closeout on the next --resume)"; return 0; fi
+  if [ -n "$left" ]; then _fc "waiting — lane(s) not removed yet: $left (re-run fleet-closeout on the next --resume)"; _fc_refill; return 0; fi
   local ld="$primary-lanes/$parent" lk base sha cj concl line
   if [ ! -d "$ld" ]; then _fc "lanes-dir — already gone"
   elif rmdir "$ld" 2>/dev/null; then _fc "lanes-dir — removed (empty) $ld"
@@ -434,6 +437,7 @@ EOF
   n="$(grep -c '^- \[ \] ' "$rf" 2>/dev/null)"; n="${n:-0}"
   if [ "$n" != 0 ]; then
     _fc "lock kept — $n Queue item(s) remain unchecked (the next wave runs under it)"
+    _fc_refill
     [ "$fc_bad" = 1 ] || _fc_ev pass ok
     return 0
   fi
