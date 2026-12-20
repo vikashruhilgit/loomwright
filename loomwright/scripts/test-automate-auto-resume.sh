@@ -620,6 +620,29 @@ out="$(LOOMWRIGHT_GH_BIN="$BIN/gh-nbw" LOOMWRIGHT_MERGE_WATCH_INTERVAL=1 LOOMWRI
 check "nb20 mutation: the latch written before the fire ⇒ the held fire is never retried (nb19 would fail)" \
   '! cmp -s "$SCRIPT_DIR/automate-merge-watch.sh" "$ROOT/nbw/mw/automate-merge-watch.sh" && [ "$(ncalls auto-resume)" = 1 ]'
 cp "$SCRIPT_DIR/automate-merge-watch.sh" "$ROOT/nbw/mw/"
+# a re-drain that hit the same network error re-parks with a byte-identical escalation line; the `network retry <k>:`
+# line RECONCILE wrote in between makes it a new park, so the watcher hands it over again (review of #1258 at 23c44229)
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/auto-resume.calls"\nexit 0\n' "$STUB_REC" > "$ROOT/nbw/mw/automate-auto-resume.sh"
+NBW_RF="$NW/.supervisor/automate/$RUN-L6.md"
+nbw_run() { rm -f "$ROOT/nbw/n" "$NW/.supervisor/automate/$RUN-L6.merge-watch"
+  LOOMWRIGHT_GH_BIN="$BIN/gh-nbw" LOOMWRIGHT_MERGE_WATCH_INTERVAL=1 LOOMWRIGHT_AUTO_RESUME_ARM=1 bash "$ROOT/nbw/mw/automate-merge-watch.sh" "$NBW_RF" x.md https://github.com/o/r/pull/1253 >/dev/null 2>&1; }
+rm -f "$STUB_REC/auto-resume.calls" "$NW/.supervisor/automate/$RUN-L6.merge-watch-net-reported"
+nbw_run
+printf -- '- 2026-12-20T07:00:00Z network retry 1: https://github.com/o/r/pull/1253 parked escalated network (pr-claim.sh renew-if-due) — GitHub answers again; the claim is retaken, re-entering the drain at 4270a90b\n' >> "$NBW_RF"
+nbw_run
+check "nb21 the same network line again after one re-drain (a retry line between) ⇒ handed over again (2 fires)" '[ "$(ncalls auto-resume)" = 2 ]'
+nbw_run
+check "nb22 … and a restart on that same park still fires nothing more (still 2)" '[ "$(ncalls auto-resume)" = 2 ]'
+# mutation control: the key without the retry count ⇒ the second park reads as the first, nb21 would fail
+sed 's/^  key="\$(printf .%s\\t%s\\t%s\\t%s. "\$item" "\$pr_url" "\$l" "\$(net_retry_count "\$rf_abs" "\$pr_url")")"$/  key="$(printf "%s\\t%s\\t%s" "$item" "$pr_url" "$l")"/' "$SCRIPT_DIR/automate-merge-watch.sh" > "$ROOT/nbw/mw/automate-merge-watch.sh"
+grep -v '^- 2026-12-20T07:00:00Z network retry 1:' "$NBW_RF" > "$NBW_RF.t" && mv "$NBW_RF.t" "$NBW_RF"
+rm -f "$STUB_REC/auto-resume.calls" "$NW/.supervisor/automate/$RUN-L6.merge-watch-net-reported"
+nbw_run
+printf -- '- 2026-12-20T07:00:00Z network retry 1: https://github.com/o/r/pull/1253 parked escalated network (pr-claim.sh renew-if-due) — GitHub answers again; the claim is retaken, re-entering the drain at 4270a90b\n' >> "$NBW_RF"
+nbw_run
+check "nb23 mutation: the key without the retry count ⇒ the second park is never handed over (nb21 would fail)" \
+  '! cmp -s "$SCRIPT_DIR/automate-merge-watch.sh" "$ROOT/nbw/mw/automate-merge-watch.sh" && [ "$(ncalls auto-resume)" = 1 ]'
+cp "$SCRIPT_DIR/automate-merge-watch.sh" "$ROOT/nbw/mw/"
 
 echo "(c1) contracts"
 enum="$(sed -n 's/.*cause enum \([a-z_|]*\).*/\1/p' "$SCRIPT_DIR/automate-helpers.d/runfile.sh" | head -n 1)"

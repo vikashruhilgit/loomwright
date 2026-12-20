@@ -171,7 +171,7 @@ JQ="${LOOMWRIGHT_JQ_BIN:-jq}"
 HERE="$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)"
 # NET_PR_UNREAD: network_back's "its own PR read failed" hold text (net-transient.sh, its one copy). No library ⇒
 # empty ⇒ net_back_check latches after any fire, as a watcher without this change would.
-. "$HERE/net-transient.sh" 2>/dev/null || NET_PR_UNREAD=""
+. "$HERE/net-transient.sh" 2>/dev/null || { NET_PR_UNREAD=""; net_retry_count() { echo 0; }; }
 
 MARKER=""
 marker_field() { awk -F'\t' -v k="$1" '$1==k{print $2; exit}' "$MARKER" 2>/dev/null; }
@@ -618,7 +618,10 @@ net_back_check() {
   IFS='|' read -r st cause _ <<<"$pf"
   [ "$st" = escalated ] && [ "$cause" = network ] || return 0
   l="$(awk '/^## Current/ && !s { s = 1; c = 1; next } /^## / { c = 0 } c && /^- escalation_cause: / { print; exit }' "$rf_abs" 2>/dev/null)"
-  key="$(printf '%s\t%s\t%s' "$item" "$pr_url" "$l")"
+  # The key carries the PR's `network retry <k>:` count: a re-drain that hits the same error again re-parks with a
+  # byte-identical line, and only the count (RECONCILE writes one line per re-drain) tells that new park from the old
+  # one. The trigger's own bound (LOOMWRIGHT_NETWORK_RETRY_MAX, then one notify) decides what a new park gets.
+  key="$(printf '%s\t%s\t%s\t%s' "$item" "$pr_url" "$l" "$(net_retry_count "$rf_abs" "$pr_url")")"
   [ "$(cat "$NET_REPORTED" 2>/dev/null)" = "$key" ] && return 0
   lj="${root:-$rf_dir/../..}/.supervisor/lane.json"
   p="$("$JQ" -r '.primary // empty' "$lj" 2>/dev/null)"; r="$("$JQ" -r '.parent_run_id // empty' "$lj" 2>/dev/null)"
