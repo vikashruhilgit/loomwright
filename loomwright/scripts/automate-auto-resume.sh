@@ -111,7 +111,8 @@ SELF="$HERE/automate-auto-resume.sh"
 GH="${LOOMWRIGHT_GH_BIN:-gh}"
 # The one network-error pattern (automate-followups/41); a missing library retries nothing (one read, as before).
 # A missing library counts no retry line, so the bound can never be passed: fail CLOSED (the trigger holds below).
-. "$HERE/net-transient.sh" 2>/dev/null || { net_transient() { return 1; }; net_retry_count() { echo 999999; }; }
+. "$HERE/net-transient.sh" 2>/dev/null || { net_transient() { return 1; }; net_retry_count() { echo 999999; }
+  NET_PR_UNREAD='does not read OPEN'; }   # the watcher, without the library too, latches whatever it reads
 JQ="${LOOMWRIGHT_JQ_BIN:-jq}"
 LANES="${LOOMWRIGHT_AUTO_RESUME_LANES:-$HERE/automate-lanes.sh}"
 HELPERS="$HERE/automate-helpers.sh"
@@ -440,7 +441,7 @@ _ar_records_network_back() {
   pr="$(_ar_cur_get "$lrf" pr)"
   case "$pr" in http://*/pull/*|https://*/pull/*) ;; *) printf 'hold\t%s has no PR on its ## Current\n' "$lane"; return 0 ;; esac
   pv="$(_ar_pr_view_net "$pr")"
-  [ "$("$JQ" -r '.state // empty' <<<"$pv" 2>/dev/null)" = OPEN ] || { printf 'hold\t%s does not read OPEN (GitHub may still be unreachable)\n' "$pr"; return 0; }
+  [ "$("$JQ" -r '.state // empty' <<<"$pv" 2>/dev/null)" = OPEN ] || { printf 'hold\t%s %s\n' "$pr" "$NET_PR_UNREAD"; return 0; }
   used="$(_ar_network_retries "$lrf" "$pr")"
   if [ "$used" -ge "$NET_RETRY_MAX" ]; then
     printf 'notify\t%s\t%s\t-\tnetwork_exhausted@%s\t%s network retries used up (%s of %s) for %s, parked escalated network (%s) — re-drain it by hand: lane-launch %s --resume-run %s\n' \

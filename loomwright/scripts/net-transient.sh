@@ -41,3 +41,25 @@ net_retry_newest() {
   t="$(awk '/^## / { sec = $0; next } sec == "## Progress" && /^- [0-9][0-9][0-9][0-9]-/ { t = $0 } END { print t }' "$1" 2>/dev/null)"
   case "$t" in *" network retry "[0-9]*": $2 "*) return 0 ;; *) return 1 ;; esac
 }
+# net_gh_method <gh api args…> — the HTTP method `gh api` will send, so a caller retries only an idempotent call:
+# an explicit `-X`/`--method` wins; without one, `gh api` sends POST whenever a field or a body is given (`-f`,
+# `-F`, `--field`, `--raw-field`, `--input`), else GET. Never guess GET for a call gh would POST.
+net_gh_method() {
+  local a prev="" m="" body=0
+  for a in "$@"; do
+    case "$prev" in -X|--method) m="$a" ;; esac
+    case "$a" in
+      -X?*) m="${a#-X}" ;;
+      --method=*) m="${a#--method=}" ;;
+      -f|-F|--field|--raw-field|--input|-f?*|-F?*|--field=*|--raw-field=*|--input=*) body=1 ;;
+    esac
+    prev="$a"
+  done
+  if [ -n "$m" ]; then printf '%s' "$m" | tr '[:lower:]' '[:upper:]'
+  elif [ "$body" = 1 ]; then printf POST
+  else printf GET; fi
+}
+# The hold text automate-auto-resume.sh's network_back prints when its own PR read did not answer OPEN. The merge
+# watcher matches it to leave its once-per-park latch off (the next poll that reads the PR retries), so the two
+# share this ONE copy (test-net-transient.sh pins it).
+NET_PR_UNREAD='does not read OPEN (GitHub may still be unreachable)'

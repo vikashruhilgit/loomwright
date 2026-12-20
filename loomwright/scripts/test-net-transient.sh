@@ -102,6 +102,25 @@ for f in automate-auto-resume.sh automate-next-step.sh automate-lanes.d/handmerg
   if grep -q 'net_retry_count ' "$HERE/$f"; then ok "$f counts retries with net_retry_count"; else no "$f does not use net_retry_count"; fi
 done
 
+echo "== net_gh_method: what gh api will send =="
+for c in "GET|repos/o/r/issues/1/comments" "GET|--paginate repos/o/r/issues/1/comments" "POST|-X POST repos/o/r/issues/1/comments -f body=x" \
+         "PATCH|-X PATCH repos/o/r/issues/comments/9 -f body=x" "DELETE|-X DELETE repos/o/r/issues/comments/9" \
+         "POST|repos/o/r/issues/1/comments -f body=x" "POST|repos/o/r/issues/1/comments -F body=@f" "POST|repos/o/r/x --input f.json" \
+         "POST|repos/o/r/x --raw-field body=x" "POST|repos/o/r/x --field=body=x" "PATCH|--method PATCH repos/o/r/x -f a=b" \
+         "PATCH|--method=patch repos/o/r/x" "DELETE|-XDELETE repos/o/r/x"; do
+  want="${c%%|*}"; set -f; set -- ${c#*|}; set +f
+  got="$(net_gh_method "$@")"
+  if [ "$got" = "$want" ]; then ok "net_gh_method ${c#*|} ⇒ $want"; else no "net_gh_method ${c#*|} ⇒ $got, expected $want"; fi
+done
+if grep -q 'm="$(net_gh_method "$@")"' "$HERE/adapters/"*/pr-claim.sh; then ok "the claim adapter decides retry with net_gh_method"; else no "the claim adapter guesses the method itself"; fi
+
+echo "== NET_PR_UNREAD: one copy of the hold text the watcher matches =="
+hits="$(grep -nF 'GitHub may still be unreachable' "$HERE"/*.sh "$HERE"/adapters/*/*.sh "$HERE"/automate-helpers.d/*.sh "$HERE"/automate-lanes.d/*.sh 2>/dev/null \
+  | grep -v -E '^[^:]*/test-[^/:]*:|^[^:]*/net-transient\.sh:' || true)"
+if [ -z "$hits" ]; then ok "no script outside net-transient.sh restates the hold text"; else no "a copy of the hold text: $hits"; fi
+if grep -q '"\$NET_PR_UNREAD"' "$HERE/automate-auto-resume.sh" && grep -q '\*"\$NET_PR_UNREAD"\*' "$HERE/automate-merge-watch.sh"; then
+  ok "network_back prints NET_PR_UNREAD and the merge watcher matches NET_PR_UNREAD"; else no "the writer or the matcher does not use NET_PR_UNREAD"; fi
+
 echo
 echo "test-net-transient: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

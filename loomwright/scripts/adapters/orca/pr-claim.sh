@@ -458,13 +458,14 @@ GH_ERR=""
 NET_LIB="${BASH_SOURCE[0]%/*}/../../net-transient.sh"
 case "${BASH_SOURCE[0]}" in */*) ;; *) NET_LIB=../../net-transient.sh ;; esac
 # shellcheck source=../../net-transient.sh disable=SC1091
-. "$NET_LIB" 2>/dev/null || net_transient() { return 1; }   # no library ⇒ nothing is transient: one try, as before
+# no library ⇒ nothing is transient and every call reads as a POST: one try, as before
+. "$NET_LIB" 2>/dev/null || { net_transient() { return 1; }; net_gh_method() { printf POST; }; }
 NET_DELAYS="${LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS-5 15 30 60}"
 case "$NET_DELAYS" in *[!0-9\ ]*) NET_DELAYS="5 15 30 60" ;; esac
 # gh_api <args…>: runs `gh api <args…>`; stdout in $TMPD/out, first stderr line in GH_ERR.
 gh_api() {
-  local rc d m=GET a prev=""
-  for a in "$@"; do [ "$prev" = -X ] && m="$a"; prev="$a"; done
+  local rc d m
+  m="$(net_gh_method "$@")"   # what gh will send: a field or body with no -X is a POST, never retried
   "$GH_BIN" api "$@" </dev/null >"$TMPD/out" 2>"$TMPD/err"
   rc=$?
   if [ "$rc" != 0 ] && [ "$m" != POST ]; then

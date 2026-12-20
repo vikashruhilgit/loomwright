@@ -169,6 +169,9 @@ unset CLAUDE_PID CLAUDECODE
 GH="${LOOMWRIGHT_GH_BIN:-gh}"
 JQ="${LOOMWRIGHT_JQ_BIN:-jq}"
 HERE="$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)"
+# NET_PR_UNREAD: network_back's "its own PR read failed" hold text (net-transient.sh, its one copy). No library ⇒
+# empty ⇒ net_back_check latches after any fire, as a watcher without this change would.
+. "$HERE/net-transient.sh" 2>/dev/null || NET_PR_UNREAD=""
 
 MARKER=""
 marker_field() { awk -F'\t' -v k="$1" '$1==k{print $2; exit}' "$MARKER" 2>/dev/null; }
@@ -627,7 +630,7 @@ net_back_check() {
     printf '%s\n' "$fo"
     # The latch goes on only once the trigger reached an outcome. Its own PR read failing (GitHub gone again since
     # this poll) is no outcome: leave the latch off so the next poll that reads the PR hands the lane over again.
-    case "$fo" in *"does not read OPEN"*) return 0 ;; esac
+    if [ -n "${NET_PR_UNREAD:-}" ]; then case "$fo" in *"$NET_PR_UNREAD"*) return 0 ;; esac; fi
     printf '%s\n' "$key" > "$NET_REPORTED" 2>/dev/null
   else
     printf '%s\n' "$key" > "$NET_REPORTED" 2>/dev/null

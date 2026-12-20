@@ -571,6 +571,9 @@ check "nb17 a refusal (HTTP 404) is read once and holds" 'grep -q "does not read
 rm -f "$ROOT/nb/r"
 out="$(LOOMWRIGHT_GH_BIN="$BIN/gh-nbr" AR_NET_RETRY_DELAYS="" LOOMWRIGHT_NETWORK_RETRY_MAX=5 bash "$AR" decide "$RF" --trigger network_back --lane L1)"
 check "nb18 AR_NET_RETRY_DELAYS empty ⇒ one read, hold (the hermetic default)" 'grep -q "does not read OPEN" <<<"$out" && [ "$(cat "$ROOT/nb/r")" = 1 ]'
+NB_UNREAD="$(bash -c '. "$1/net-transient.sh"; printf %s "$NET_PR_UNREAD"' _ "$SCRIPT_DIR")"
+check "nb18b the real trigger's PR-read hold carries net-transient.sh's NET_PR_UNREAD, the text the merge watcher matches" \
+  '[ -n "$NB_UNREAD" ] && grep -qF -- "$NB_UNREAD" <<<"$out"'
 # the merge watcher: a poll that READS the PR on a lane's network line fires network_back for that lane, once
 fixture nbw
 NW="$ROOT/nbw/lanes/L6"; mkdir -p "$NW/.supervisor/automate" "$ROOT/nbw/mw"
@@ -602,7 +605,10 @@ check "nb15 disarmed (LOOMWRIGHT_AUTO_RESUME_ARM=0) it fires nothing and writes 
 
 # the watcher's latch goes on only once the trigger reached an outcome: a fire that held on its own PR read is retried
 # on the next poll that reads the PR (review of #1258)
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/auto-resume.calls"\nc=$(grep -c . "%s/auto-resume.calls")\n[ "$c" = 1 ] && echo "auto-resume: held — https://github.com/o/r/pull/1253 does not read OPEN (GitHub may still be unreachable)"\nexit 0\n' "$STUB_REC" "$STUB_REC" > "$ROOT/nbw/mw/automate-auto-resume.sh"
+# the stub holds with the library's own text (NET_PR_UNREAD), and the watcher copy gets the library beside it
+NB_UNREAD="$(bash -c '. "$1/net-transient.sh"; printf %s "$NET_PR_UNREAD"' _ "$SCRIPT_DIR")"
+cp "$SCRIPT_DIR/net-transient.sh" "$ROOT/nbw/mw/"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/auto-resume.calls"\nc=$(grep -c . "%s/auto-resume.calls")\n[ "$c" = 1 ] && echo "auto-resume: held — https://github.com/o/r/pull/1253 %s"\nexit 0\n' "$STUB_REC" "$STUB_REC" "$NB_UNREAD" > "$ROOT/nbw/mw/automate-auto-resume.sh"
 rm -f "$STUB_REC/auto-resume.calls" "$ROOT/nbw/n" "$NW/.supervisor/automate/$RUN-L6.merge-watch" "$NW/.supervisor/automate/$RUN-L6.merge-watch-net-reported"
 out="$(LOOMWRIGHT_GH_BIN="$BIN/gh-nbw" LOOMWRIGHT_MERGE_WATCH_INTERVAL=1 LOOMWRIGHT_AUTO_RESUME_ARM=1 bash "$ROOT/nbw/mw/automate-merge-watch.sh" "$NW/.supervisor/automate/$RUN-L6.md" x.md https://github.com/o/r/pull/1253 2>&1)"
 check "nb19 the first fire held on its own PR read ⇒ no latch, the next OPEN poll fires again (2 fires), then latched" \
