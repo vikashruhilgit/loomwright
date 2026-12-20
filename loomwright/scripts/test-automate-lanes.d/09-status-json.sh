@@ -244,7 +244,7 @@ else bad "SJ9 mutant not built (anchor not exactly once, unchanged, or bash -n f
 # read from its run file by _lanes_escalation_json (the helper _lanes_lane_json embeds). A network park reads
 # waiting / exhausted against LOOMWRIGHT_NETWORK_RETRY_MAX; a lane running its re-drain reads retrying; any other
 # cause carries its escalation and no network_retry; no line ⇒ both null.
-sj10() { bash -c '. "$1/automate-lanes.d/handmerge.sh" 2>/dev/null; _lanes_escalation_json "$2" "$3"' _ "$HERE" "$@"; }
+sj10() { bash -c 'HERE="$1"; . "$1/automate-lanes.d/handmerge.sh" 2>/dev/null; _lanes_escalation_json "$2" "$3"' _ "$HERE" "$@"; }
 SJ10="$SJR/sj10.md"
 sj10_rf() { # <escalation line or ""> <retry lines>
   { printf '# Automate Run: r-L6\n## Status: paused\n## Current\n- item: a.md | status: escalated | pr: https://github.com/o/r/pull/1253 | branch: b\n- pause_reason: escalated\n'

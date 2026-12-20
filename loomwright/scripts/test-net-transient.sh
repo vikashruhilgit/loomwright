@@ -80,6 +80,28 @@ for f in review-heal-next-step.sh automate-next-step.sh; do
   if grep -q 'net_drain_transient "\$d"' "$HERE/$f"; then ok "$f classifies a drain detail with net_drain_transient"; else no "$f does not use net_drain_transient"; fi
 done
 
+echo "== the network retry line: one shape, one counter =="
+RT="$(mktemp -d)"; trap 'rm -rf "$RT"' EXIT
+P1=https://github.com/o/r/pull/12; P2=https://github.com/o/r/pull/120
+{ printf '# Automate Run: x\n## Current\n- item: a.md | status: escalated | pr: %s\n## Progress\n' "$P1"
+  printf -- '- 2026-12-19T10:00:00Z %s parked escalated network (pr-claim.sh renew-if-due) — GitHub answers again\n' "$(net_retry_text 1 "$P1")"
+  printf -- '- 2026-12-19T10:05:00Z %s parked escalated network (gh pr view) — GitHub answers again\n' "$(net_retry_text 1 "$P2")"
+  printf -- '- 2026-12-19T10:09:00Z %s parked escalated network (pr-claim.sh renew-if-due) — GitHub answers again\n' "$(net_retry_text 2 "$P1")"
+  printf '## Queue\n- network retry 9: %s parked (outside Progress: never counted)\n' "$P1"; } > "$RT/rf.md"
+[ "$(net_retry_count "$RT/rf.md" "$P1")" = 2 ] && ok "net_retry_count reads back what net_retry_text writes (2 for #12; #120 and other sections not counted)" \
+  || no "net_retry_count read $(net_retry_count "$RT/rf.md" "$P1") for #12, expected 2"
+[ "$(net_retry_count "$RT/rf.md" "$P2")" = 1 ] && ok "net_retry_count counts a longer PR number apart from its prefix" || no "net_retry_count for #120 is not 1"
+if net_retry_newest "$RT/rf.md" "$P1"; then ok "net_retry_newest: the newest Progress line is #12's retry"; else no "net_retry_newest missed #12's newest retry line"; fi
+if net_retry_newest "$RT/rf.md" "$P2"; then no "net_retry_newest took #120 though #12's line is newer"; else ok "net_retry_newest: an older retry line is not the newest"; fi
+hits="$(grep -nE '^[^#]*network retry \[0-9\]' "$HERE"/*.sh "$HERE"/adapters/*/*.sh "$HERE"/automate-helpers.d/*.sh "$HERE"/automate-lanes.d/*.sh 2>/dev/null \
+  | grep -v -E '^[^:]*/test-[^/:]*:|^[^:]*/net-transient\.sh:' || true)"
+if [ -z "$hits" ]; then ok "no script outside net-transient.sh matches the network retry line itself"; else no "a copy of the retry-line reader: $hits"; fi
+if grep -q 'net_retry_text "' "$HERE/automate-next-step.sh" && ! grep -qE '^[^#]*\) network retry \$\(\(' "$HERE/automate-next-step.sh"; then
+  ok "automate-next-step.sh writes the retry line through net_retry_text"; else no "automate-next-step.sh writes its own retry line text"; fi
+for f in automate-auto-resume.sh automate-next-step.sh automate-lanes.d/handmerge.sh; do
+  if grep -q 'net_retry_count ' "$HERE/$f"; then ok "$f counts retries with net_retry_count"; else no "$f does not use net_retry_count"; fi
+done
+
 echo
 echo "test-net-transient: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -298,7 +298,7 @@ lanes_handmerge_decide() {
 # is running that re-drain), `waiting` (parked network, retries left: the merge watcher hands it back once GitHub
 # answers) or `exhausted` (no automatic retry left: the owner decides). null otherwise.
 _lanes_escalation_json() {
-  local rf="$1" st="$2" line pr used max last ns
+  local rf="$1" st="$2" line pr used max ns
   [ -f "$rf" ] || { printf '{"escalation":null,"network_retry":null}'; return 0; }
   line="$(awk '/^## Current/ && !s { s = 1; c = 1; next } /^## / { c = 0 } c && /^- escalation_cause: / { print; exit }' "$rf" 2>/dev/null)"
   pr="$(awk '/^## Current/ && !s { s = 1; c = 1; next } /^## / { c = 0 } c && /^- item: / { n = split($0, a, / \| /)
@@ -306,12 +306,12 @@ _lanes_escalation_json() {
   max="${LOOMWRIGHT_NETWORK_RETRY_MAX:-3}"; case "$max" in ''|*[!0-9]*) max=3 ;; esac
   used=0; ns=""
   case "$pr" in http://*|https://*)
-    used="$(NS_P="$pr " awk 'BEGIN { p = ENVIRON["NS_P"] } /^## / { s = ($0 == "## Progress"); next }
-      s && / network retry [0-9]+: / && index($0, p) { n++ } END { print n + 0 }' "$rf" 2>/dev/null)"
-    last="$(awk '/^## / { sec = $0; next } sec == "## Progress" && /^- [0-9][0-9][0-9][0-9]-/ { t = $0 } END { print t }' "$rf" 2>/dev/null)"
-    case "$line" in
+    # the line's shape and its readers live in net-transient.sh (one copy); a missing library reads no retry state
+    declare -F net_retry_count >/dev/null 2>&1 || . "${HERE:-.}/net-transient.sh" 2>/dev/null || pr=-
+    [ "$pr" = - ] || used="$(net_retry_count "$rf" "$pr")"
+    [ "$pr" = - ] || case "$line" in
       "- escalation_cause: network "*|"- escalation_cause: network") if [ "${used:-0}" -ge "$max" ]; then ns=exhausted; else ns=waiting; fi ;;
-      *) [ "$st" = running ] && case "$last" in *" network retry "[0-9]*": $pr "*) ns=retrying ;; esac ;;
+      *) [ "$st" = running ] && net_retry_newest "$rf" "$pr" && ns=retrying ;;
     esac ;;
   esac
   jq -n -c --arg l "$line" --arg ns "$ns" --argjson u "${used:-0}" --argjson m "$max" '

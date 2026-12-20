@@ -25,3 +25,19 @@ net_drain_transient() {
   case "${1:-}" in *'exit 10'*|*'held holder='*) return 1 ;; esac
   net_transient "${1:-}"
 }
+# The `network retry <k>: <pr> …` Progress line — RECONCILE writes one per network re-drain (automate-next-step.sh
+# ns_settle), and the automatic bound (automate-auto-resume.sh network_back) and lane-status's `network_retry` count
+# them. Its shape lives HERE only, so the writer and every reader move together (test-net-transient.sh pins it).
+# net_retry_text <k> <pr> — the line's text after its timestamp, up to the PR
+net_retry_text() { printf 'network retry %s: %s' "$1" "$2"; }
+# net_retry_count <runfile> <pr> — how many such lines name <pr> in the run file's `## Progress`
+net_retry_count() {
+  NET_P="$2 " awk 'BEGIN { p = ENVIRON["NET_P"] } /^## / { s = ($0 == "## Progress"); next }
+    s && / network retry [0-9]+: / && index($0, p) { n++ } END { print n + 0 }' "$1" 2>/dev/null || echo 0
+}
+# net_retry_newest <runfile> <pr> — 0 when the newest dated `## Progress` line is such a line naming <pr>
+net_retry_newest() {
+  local t
+  t="$(awk '/^## / { sec = $0; next } sec == "## Progress" && /^- [0-9][0-9][0-9][0-9]-/ { t = $0 } END { print t }' "$1" 2>/dev/null)"
+  case "$t" in *" network retry "[0-9]*": $2 "*) return 0 ;; *) return 1 ;; esac
+}

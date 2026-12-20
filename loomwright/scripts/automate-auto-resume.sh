@@ -110,7 +110,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)"
 SELF="$HERE/automate-auto-resume.sh"
 GH="${LOOMWRIGHT_GH_BIN:-gh}"
 # The one network-error pattern (automate-followups/41); a missing library retries nothing (one read, as before).
-. "$HERE/net-transient.sh" 2>/dev/null || net_transient() { return 1; }
+# A missing library counts no retry line, so the bound can never be passed: fail CLOSED (the trigger holds below).
+. "$HERE/net-transient.sh" 2>/dev/null || { net_transient() { return 1; }; net_retry_count() { echo 999999; }; }
 JQ="${LOOMWRIGHT_JQ_BIN:-jq}"
 LANES="${LOOMWRIGHT_AUTO_RESUME_LANES:-$HERE/automate-lanes.sh}"
 HELPERS="$HERE/automate-helpers.sh"
@@ -465,10 +466,7 @@ _ar_pr_view_net() {
   printf '%s' "$out"
 }
 # _ar_network_retries <lane runfile> <pr> — the `network retry <k>: <pr>` Progress lines (RECONCILE's, one per re-drain)
-_ar_network_retries() {
-  NS_P="$2 " awk 'BEGIN { p = ENVIRON["NS_P"] } /^## / { s = ($0 == "## Progress"); next }
-    s && / network retry [0-9]+: / && index($0, p) { n++ } END { print n + 0 }' "$1" 2>/dev/null || echo 0
-}
+_ar_network_retries() { net_retry_count "$1" "$2"; }
 
 # _ar_records_released — the hold_released way back (automate-hold.sh release, or the rule's calm period). The run
 # hold is already `releasing` or gone (a run still `held` was refused above). Lanes held on their own stay held.

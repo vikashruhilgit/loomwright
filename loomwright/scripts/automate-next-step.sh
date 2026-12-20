@@ -430,7 +430,8 @@ JQ="${JQ:-jq}"
 # the ONE transient-network answer (automate-followups/41): an older `other` park's drain detail. A missing library
 # judges nothing transient, so such a park stays the owner's (fail CLOSED).
 # shellcheck source=net-transient.sh disable=SC1091
-. "$HERE/net-transient.sh" 2>/dev/null || { net_transient() { return 1; }; net_drain_transient() { return 1; }; }
+. "$HERE/net-transient.sh" 2>/dev/null || { net_transient() { return 1; }; net_drain_transient() { return 1; }
+  net_retry_count() { echo 0; }; net_retry_text() { printf 'network retry %s: %s' "$1" "$2"; }; }
 
 ns_usage() {
   sed -n 's/^#   automate-next-step.sh /automate-next-step.sh /p; s/^#                         \[/                      [/p' "${BASH_SOURCE[0]}" | head -n 6
@@ -3032,10 +3033,7 @@ ns_net_detail() { # the drain state's esc_detail when it is a network-capable re
   [ -n "$d" ] && net_drain_transient "$d" || return 1
   printf '%s' "$d"
 }
-ns_network_retries() { # the `network retry <k>:` Progress lines naming this PR (the automatic bound's count)
-  ns_section '## Progress' | NS_P="$PR" awk 'BEGIN { p = ENVIRON["NS_P"] " " }
-    / network retry [0-9]+: / && index($0, p) { n++ } END { print n + 0 }'
-}
+ns_network_retries() { net_retry_count "$RF" "$PR"; }   # the `network retry <k>:` lines naming this PR (net-transient.sh)
 ns_network_redrain_due() {
   local l cause step d br hl pv h
   [ "$STATUS" = escalated ] || return 1
@@ -3101,7 +3099,7 @@ ns_settle() {
   if [ "$(st settle_hm)" = "$h" ] && [ -n "$(st settle_from)" ]; then
     ns_once once_st_line ns_progress "$(ns_ts) head moved: $PR parked $(st settle_cause) at $(st settle_from); its head moved on the forge to $h (no drain has run there) — fast-forwarded the checkout; re-entering the drain at $h" || return 1
   elif [ "$(st settle_net)" = "$h" ]; then
-    ns_once once_st_line ns_progress "$(ns_ts) network retry $(( $(ns_network_retries) + 1 )): $PR parked escalated $(st settle_cause) ($chk) — GitHub answers again; the claim is retaken, re-entering the drain at $h" || return 1
+    ns_once once_st_line ns_progress "$(ns_ts) $(net_retry_text "$(( $(ns_network_retries) + 1 ))" "$PR") parked escalated $(st settle_cause) ($chk) — GitHub answers again; the claim is retaken, re-entering the drain at $h" || return 1
   elif [ "$(st settle_moved)" = "$h" ] && [ -n "$(st settle_from)" ]; then
     ns_once once_st_line ns_progress "$(ns_ts) settle: $PR escalated $(st settle_cause) ($chk) at $(st settle_from); the head moved to $h (owner fix), MERGEABLE and every check completed and green — re-entering the drain at $h" || return 1
   else
