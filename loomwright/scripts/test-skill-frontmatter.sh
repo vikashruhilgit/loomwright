@@ -66,6 +66,9 @@ NAME_MAX="$(jq -r '.name_max' "$SPEC")"
 DESC_MAX="$(jq -r '.description_max' "$SPEC")"
 ADV_MAX="$(jq -r '.advisory_max_lines' "$SPEC")"
 REQUIRED_KEYS="$(jq -r '.required_keys[]' "$SPEC")"
+# The keys the required-keys loop checks: `name` always (exactly one `name:` is this suite's own rule,
+# whatever the spec lists), then the spec's required_keys, each once.
+CARD_KEYS="$(printf 'name\n%s\n' "$REQUIRED_KEYS" | awk 'NF && !seen[$0]++')"
 if [ "$PROBE" -eq 1 ]; then echo "skills-spec ok"; exit 0; fi
 
 pass=0; fail=0
@@ -158,27 +161,28 @@ check_root() {
     fi
     fm="$(frontmatter "$f")"
     if [ -z "$fm" ]; then echo "VIOLATION $rel: no leading frontmatter block"; continue; fi
+    # Counted by piping fm_values straight into awk (one line per key, an empty value included), never
+    # through `$(...)`, which strips trailing newlines and so hides a blank duplicate `name:`.
+    n="$(fm_values "$fm" name | awk 'END { print NR }')"
     names="$(fm_values "$fm" name)"
-    n="$(printf '%s' "$names" | grep -c .)"
-    if [ "$n" -ne 1 ]; then echo "VIOLATION $rel: $n 'name:' keys (want exactly 1)"
-    else
+    if [ "$n" -eq 1 ] && [ -n "$names" ]; then   # missing, empty or repeated: the required-keys loop below
       [ "$names" = "$dir" ] || echo "VIOLATION $rel: name '$names' != directory '$dir'"
       [[ "$names" =~ $NAME_PATTERN ]] || echo "VIOLATION $rel: name fails name_pattern: '$names'"
       c="$(chars "$names")"
       [ "$c" -le "$NAME_MAX" ] || echo "VIOLATION $rel: name longer than name_max: $c chars > $NAME_MAX"
     fi
-    # Required keys: present, once, non-empty. `name`'s count is reported by the name check above.
+    # Required keys (and `name`): present, once, non-empty — the one place each key's count is reported.
     while IFS= read -r k; do
       [ -n "$k" ] || continue
       c="$(fm_values "$fm" "$k" | awk 'END { print NR }')"
       if [ "$c" -eq 0 ]; then echo "VIOLATION $rel: missing required key $k"
-      elif [ "$c" -gt 1 ]; then [ "$k" = name ] || echo "VIOLATION $rel: $c '$k:' keys (want exactly 1)"
+      elif [ "$c" -gt 1 ]; then echo "VIOLATION $rel: $c '$k:' keys (want exactly 1)"
       elif [ -z "$(fm_values "$fm" "$k")" ]; then echo "VIOLATION $rel: empty required key $k"
       elif [ "$k" != description ]; then   # description's shape is checked (with its own text) below
         rv="$(scalar_cause "$(fm_values "$fm" "$k" raw)")"
         [ -z "$rv" ] || echo "VIOLATION $rel: $k is not a single-line scalar $rv"
       fi
-    done <<< "$REQUIRED_KEYS"
+    done <<< "$CARD_KEYS"
     v="$(fm_values "$fm" version)"
     case "$v" in
       '' | *"
@@ -267,6 +271,13 @@ fixture() {
 expect() {
   local r; r="$(check_root "$2")"
   grep -qF -- "$3" < <(grep '^VIOLATION' <<< "$r") && ok "(4) $1" || no "(4) $1 — no VIOLATION containing '$3' in: $(grep -v '^COUNT' <<< "$r" | head -n3)"
+}
+# expect_one <label> <root> <needle> → ok when check_root reports EXACTLY ONE VIOLATION line and it
+# contains <needle> (one defect, one report — expect alone cannot see a second, contradicting line).
+expect_one() {
+  local r vl; r="$(check_root "$2")"; vl="$(grep '^VIOLATION' <<< "$r" || true)"
+  [ "$(grep -c . <<< "$vl")" -eq 1 ] && grep -qF -- "$3" <<< "$vl" && ok "(4) $1" \
+    || no "(4) $1 — want exactly one VIOLATION containing '$3', got: $(head -n3 <<< "$vl")"
 }
 # clean <label> <root> → ok when check_root reports no VIOLATION at all.
 clean() {
@@ -431,6 +442,23 @@ $D
 description: second
 $V
 $L")" "2 'description:' keys (want exactly 1)"
+expect_one "a skill with no name: is reported once" "$(fixture "$D
+$V
+$L")" "missing required key name"
+expect_one "an empty name: is reported once" "$(fixture "name:
+$D
+$V
+$L")" "empty required key name"
+expect_one "a valid name: followed by a trailing blank name: is reported once" "$(fixture "$D
+$V
+$L
+name: alpha
+name:")" "2 'name:' keys (want exactly 1)"
+expect_one "a blank name: before the valid one is reported once" "$(fixture "name:
+name: alpha
+$D
+$V
+$L")" "2 'name:' keys (want exactly 1)"
 r="$(fixture "name: Alpha_1
 $D
 $V
