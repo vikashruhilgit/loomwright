@@ -79,6 +79,23 @@ g init -q "$MAIN"; mkdir -p "$MAIN/lib" "$MAIN/src"; : > "$MAIN/src/a.ts"
 g -C "$MAIN" add -A; g -C "$MAIN" commit -qm init
 g -C "$MAIN" worktree add -q "$WT" -b wtb 2>/dev/null
 g -C "$MAIN" worktree add -q "$R/wt-gone" -b gone 2>/dev/null; rm -rf "$R/wt-gone"   # prunable
+# locked, then deleted: git never marks a locked entry `prunable`, so this one reaches the guard's
+# resolve-fail branch (the entry is listed, its path does not resolve)
+g -C "$MAIN" worktree add -q "$R/wt-locked" -b lockedb 2>/dev/null
+g -C "$MAIN" worktree lock "$R/wt-locked"; rm -rf "$R/wt-locked"
+# a submodule checkout: its gitdir is <super>/.git/modules/sub, and `git worktree list` names that
+# gitdir (not <super>/sub) as the main worktree
+SUBSRC="$R/subsrc"; SUPER="$R/super"; SUB="$R/super/sub"
+g init -q "$SUBSRC"; : > "$SUBSRC/f"; g -C "$SUBSRC" add -A; g -C "$SUBSRC" commit -qm init
+g init -q "$SUPER"; g -c protocol.file.allow=always -C "$SUPER" submodule -q add "$SUBSRC" sub 2>/dev/null
+g -C "$SUPER" commit -qm sub
+mkdir -p "$SUB/.supervisor/guard"; echo '{"session_id":"S"}' > "$SUB/.supervisor/guard/S.json"
+# a gitdir not named `.git` whose core.worktree names a dir that is no checkout of it: the mapped
+# main entry fails pc_wt_genuine, so nothing of this repository is writable (fail closed)
+FKWT="$R/fkwt"; FKEL="$R/fk-elsewhere"
+g init -q --separate-git-dir "$R/fk.git" "$FKWT"; mkdir -p "$FKEL"
+g config --file "$R/fk.git/config" core.worktree "$FKEL"
+mkdir -p "$FKWT/.supervisor/guard"; echo '{"session_id":"S"}' > "$FKWT/.supervisor/guard/S.json"
 g init -q "$R/plain"
 mkdir -p "$MAIN/.supervisor/guard" "$WT/.supervisor/guard" "$R/state/guard"
 echo '{"session_id":"S"}' > "$MAIN/.supervisor/guard/S.json"
@@ -248,6 +265,26 @@ legs() {
   # --- AC13 prunable worktree entry
   expect_allow "AC13 prunable entry present: Write <main>/x — allow" "$(pl Write "$MAIN/x")"
   expect_deny "AC13 Write <deleted worktree>/x — deny" path_outside_worktree "$(pl Write "$R/wt-gone/x")"
+  # a listed, NOT prunable entry whose path does not resolve (locked, then deleted)
+  expect_allow "AC13 unresolvable locked entry present: Write <main>/x — allow" "$(pl Write "$MAIN/x")"
+  expect_deny "AC13 unresolvable locked entry: Write <deleted locked worktree>/x — deny" path_outside_worktree \
+    "$(pl Write "$R/wt-locked/x")"
+  expect_deny "AC13 unresolvable locked entry: Write /etc/x — deny" path_outside_worktree "$(pl Write /etc/x)"
+  # --- a submodule checkout as the project dir
+  expect_allow "submodule: Write <super>/sub/x — allow" "$(pl Write "$SUB/x" "$SUB")" CLAUDE_PROJECT_DIR="$SUB"
+  expect_allow "submodule: Write relative x, cwd=<super>/sub — allow" "$(pl Write "x" "$SUB")" CLAUDE_PROJECT_DIR="$SUB"
+  expect_deny "submodule: Write <super>/x (the superproject) — deny" path_outside_worktree \
+    "$(pl Write "$SUPER/x" "$SUB")" CLAUDE_PROJECT_DIR="$SUB"
+  expect_deny "submodule: Write <subsrc>/x — deny" path_outside_worktree "$(pl Write "$SUBSRC/x" "$SUB")" CLAUDE_PROJECT_DIR="$SUB"
+  expect_deny "submodule: Write /etc/x — deny" path_outside_worktree "$(pl Write /etc/x "$SUB")" CLAUDE_PROJECT_DIR="$SUB"
+  expect_deny "submodule: Write <super>/.git/modules/sub/config — deny" path_in_git_metadata \
+    "$(pl Write "$SUPER/.git/modules/sub/config" "$SUB")" CLAUDE_PROJECT_DIR="$SUB"
+  expect_deny "submodule: Write <super>/sub/.git (its pointer file) — deny" path_in_git_metadata \
+    "$(pl Write "$SUB/.git" "$SUB")" CLAUDE_PROJECT_DIR="$SUB"
+  expect_deny "core.worktree naming a non-checkout: Write <it>/x — deny" path_outside_worktree \
+    "$(pl Write "$FKEL/x" "$FKWT")" CLAUDE_PROJECT_DIR="$FKWT"
+  expect_deny "core.worktree naming a non-checkout: Write <the checkout itself>/x — deny (fail closed)" \
+    path_outside_worktree "$(pl Write "$FKWT/x" "$FKWT")" CLAUDE_PROJECT_DIR="$FKWT"
   # --- AC14 host mode
   expect_allow "AC14 host mode: Write <wt>/a — allow" "$(pl Write "$WT/a" "$WT")" \
     LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR="$R/state"
@@ -333,6 +370,22 @@ legs() {
   if [ ! -s "$STUB_LOG" ]; then ok "AC10 no marker at all: the jq and git stubs recorded no call"
   else no "AC10 stubs recorded calls: $(tr '\n' ' ' < "$STUB_LOG")"; fi
 }
+
+echo "== fixtures reach the branches they claim =="
+# the locked entry is listed without `prunable`, so the guard's resolve step (not the prunable skip)
+# is what drops it
+LK_BLOCK="$("$REAL_GIT" -C "$MAIN" worktree list --porcelain | awk -v p="worktree $R/wt-locked" '$0 == p { on = 1 } on && $0 == "" { exit } on')"
+case "$LK_BLOCK" in
+  *prunable*) no "fixture: the locked, deleted worktree is listed prunable" ;;
+  *locked*) ok "fixture: the locked, deleted worktree is listed, locked, not prunable" ;;
+  *) no "fixture: the locked, deleted worktree is not listed ([$LK_BLOCK])" ;;
+esac
+SUB_GD="$(cd -P "$SUPER/.git/modules/sub" && pwd -P)"
+if [ "$("$REAL_GIT" -C "$SUB" worktree list --porcelain | head -n 1)" = "worktree $SUB_GD" ]; then
+  ok "fixture: the submodule's main worktree entry is its gitdir"
+else
+  no "fixture: the submodule's main worktree entry is not its gitdir"
+fi
 
 echo "== behaviour =="
 legs
@@ -435,6 +488,14 @@ mut_check q-no-state-dir-carve-out 's/\("\$PC_STATE_DIR"; }\) .* pc_deny "path_o
 mut_check r-git-meta-writable '/^pc_in_git_meta .* pc_deny "path_in_git_metadata"$/d'
 # W1 anchored on the payload cwd again
 mut_check s-w1-anchor-cwd '/^case "\$PC_PROJ" in \/\*) PC_COMMON=/d'
+# an unresolvable (listed, not prunable) worktree entry adds / as a root
+mut_check t-resolve-fail-adds-root '/^    p="\$(pc_dir_phys "\$_cur")" || p=""$/a\
+    [ -n "$p" ] || PC_W1="$PC_W1\
+/"'
+# a main entry that is the gitdir is not mapped to core.worktree (the submodule false denial)
+mut_check u-no-core-worktree-map 's/^      p="\$(pc_core_worktree)" || p=""$/      p=""/'
+# the mapped core.worktree is kept without the genuine-checkout check
+mut_check v-core-worktree-not-genuine 's/^    \[ -n "\$p" \] && pc_wt_genuine "\$p" "\$_first" && PC_W1=/    [ -n "$p" ] \&\& { [ "$p" != "$_cur" ] || pc_wt_genuine "$p" "$_first"; } \&\& PC_W1=/'
 
 # ---------------------------------------------------------------------------
 # Arming parity — the arming check is a COPY of guard-test-integrity.sh's (the guard's header), so

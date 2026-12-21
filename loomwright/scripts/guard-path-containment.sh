@@ -23,7 +23,8 @@
 #       resolve, or it is not genuine: the main checkout's `.git` must be the physical
 #       `git rev-parse --git-common-dir` (or a file pointing at it), a linked checkout's `.git` a
 #       file pointing at `<common dir>/worktrees/<name>` — the list itself is read from metadata a
-#       write could plant.
+#       write could plant. A main entry that IS the common dir (a submodule checkout, whose gitdir
+#       is `<super>/.git/modules/<sub>`) stands for the common dir's own `core.worktree`.
 #   W2  physical $TMPDIR (when absolute and existing) and physical /tmp.
 #   W3  dirname(transcript_path)/memory/
 #   W4  <C>/plans/, <C> = the grandparent of dirname(transcript_path), only when that dir's parent
@@ -341,16 +342,35 @@ pc_wt_genuine() {
   [ "${gd%/*}" = "$PC_COMMON/worktrees" ]
 }
 
+# pc_core_worktree — the physical dir the common dir's OWN config names as `core.worktree` (read
+# with --file, so no global/system config counts), relative paths taken from the common dir; else
+# rc 1. A submodule's gitdir (<super>/.git/modules/<sub>) carries it.
+pc_core_worktree() {
+  local w
+  w="$(git config --file "$PC_COMMON/config" --get core.worktree 2>/dev/null)" || return 1
+  [ -n "$w" ] || return 1
+  case "$w" in /*) ;; *) w="$PC_COMMON/$w" ;; esac
+  pc_dir_phys "$w"
+}
+
 # One porcelain block per checkout, blocks split by a blank line. A block marked `prunable` or
 # `bare`, a path that does not resolve, or an entry that is not genuine is skipped — never
-# "allow all".
+# "allow all". When the main entry IS the common dir (git names the gitdir itself when it is not
+# called `.git`, as in a submodule checkout), the main checkout is the common dir's core.worktree,
+# and that dir must still pass pc_wt_genuine (its `.git` a file pointing at the common dir); no
+# core.worktree, or one that does not resolve, skips the entry.
 PC_W1=""
 PC_WT_KEY='worktree '
 _cur=""; _skip=0; _first=1
 pc_w1_flush() {
+  local p=""
   if [ -n "$_cur" ] && [ "$_skip" = 0 ]; then
-    _p="$(pc_dir_phys "$_cur")" && [ -n "$_p" ] && pc_wt_genuine "$_p" "$_first" && PC_W1="$PC_W1
-$_p"
+    p="$(pc_dir_phys "$_cur")" || p=""
+    if [ -n "$p" ] && [ "$_first" = 1 ] && [ -n "$PC_COMMON" ] && [ "$p" = "$PC_COMMON" ]; then
+      p="$(pc_core_worktree)" || p=""
+    fi
+    [ -n "$p" ] && pc_wt_genuine "$p" "$_first" && PC_W1="$PC_W1
+$p"
   fi
   [ -n "$_cur" ] && _first=0
   _cur=""; _skip=0
