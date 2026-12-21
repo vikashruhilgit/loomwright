@@ -14,9 +14,11 @@
 #   - line 1 is `---` (the frontmatter LEADS the file — a block after a heading is not frontmatter);
 #   - the frontmatter carries exactly one `name:` key and its value equals <dir>;
 #   - `name` matches name_pattern and is at most name_max characters;
-#   - every required_keys entry is present once and non-empty; `version` matches version_pattern;
+#   - every required_keys entry is present once and non-empty, and is a scalar YAML can load (the
+#     same shape causes as `description`, less the non-string one); `version` matches version_pattern;
 #   - `description` is a single-line scalar (no block scalar, no unclosed quote, no continuation line —
-#     a blank line does not end one — and no plain value holding `: ` or ending in `:`)
+#     a blank line does not end one — no plain value holding `: ` or ending in `:`, opening with a
+#     YAML indicator or loading as a non-string, and no text after a closing quote)
 #     of at most description_max CHARACTERS after unquoting (counted by jq, so not bytes).
 #   - A file over advisory_max_lines gets an ADVISORY line naming the hard size gate that does apply
 #     (scripts/check-token-budget.sh for loomwright/, `none` elsewhere). An advisory never fails.
@@ -86,7 +88,8 @@ frontmatter() {
 # escapes) and only what follows that quote is dropped; a plain value loses a `#` comment that starts
 # it or follows whitespace (`key: # x` is empty, as YAML reads it). With `raw`, each value is printed
 # still quoted and prefixed with its shape: Q = closed quote, U = quote that never closes on its line,
-# P = plain — so a caller classifies the text as written, not the unquoted result.
+# J = closed quote followed by text that is not a comment (printed whole), P = plain — so a caller
+# classifies the text as written, not the unquoted result.
 fm_values() {
   awk -v k="$2" -v raw="${3:-}" 'BEGIN { q = sprintf("%c", 39) }
     index($0, k ":") == 1 {
@@ -99,10 +102,39 @@ fm_values() {
           if (ch == f) { if (f == q && substr(v, i + 1, 1) == q) { i += 2; continue }; e = i; break }
           i++
         }
-        if (e) { s = "Q"; b = substr(v, 2, e - 2); if (f == q) gsub(q q, q, b); v = raw ? substr(v, 1, e) : b }
+        if (e) {
+          s = "Q"; b = substr(v, 2, e - 2); if (f == q) gsub(q q, q, b); t = substr(v, e + 1)
+          if (t !~ /^[ \t]*$/ && t !~ /^[ \t]+#/) { s = "J"; sub(/[ \t]+$/, "", v) } else v = substr(v, 1, e)
+          if (!raw) v = b
+        }
         else { s = "U"; sub(/[ \t]+$/, "", v) }
       } else { sub(/(^|[ \t]+)#.*$/, "", v); sub(/[ \t]+$/, "", v) }
       print (raw ? s : "") v }' <<< "$1"
+}
+
+# scalar_cause <raw-value> [str] → the parenthesised cause when the fm_values `raw` value is not a
+# single-line scalar YAML loads (block scalar, unclosed quote, text after a closing quote, a plain
+# `: ` mapping indicator, a plain value opening with a YAML indicator); with `str`, also a plain value
+# YAML loads as a non-string (bool/null/number). Prints nothing for a conforming value.
+scalar_cause() {
+  local pv="${1#P}" lc
+  case "$1" in
+    P\>* | P\|*) echo "(block scalar '$pv')"; return ;;
+    U*) echo "(unclosed quote)"; return ;;
+    J*) echo "(text after closing quote)"; return ;;
+    P*": "* | P*":	"* | P*":") echo "(plain value contains ': ')"; return ;;
+    P'['* | P']'* | P'{'* | P'}'* | P','* | P'*'* | P'&'* | P'!'* | P'@'* | P'`'* | P'%'* \
+      | P'- '* | P'-	'* | P- | P'? '* | P'?	'* | P\?)
+      echo "(plain value starts with a YAML indicator)"; return ;;
+  esac
+  [ -n "${2:-}" ] && [ "${1#P}" != "$1" ] || return 0
+  lc="$(printf '%s' "$pv" | tr '[:upper:]' '[:lower:]')"
+  case "$lc" in
+    true | false | yes | no | on | off | y | n | null | '~' | .inf | -.inf | +.inf | .nan) echo "(plain value is not a string)"; return ;;
+  esac
+  [[ "$lc" =~ ^[-+]?([0-9][0-9_]*)?(\.[0-9_]*)?(e[-+]?[0-9]+)?$ && "$lc" =~ [0-9] ]] \
+    || [[ "$lc" =~ ^[-+]?0(x[0-9a-f_]+|o?[0-7_]+|b[01_]+)$ ]] && echo "(plain value is not a string)"
+  return 0
 }
 
 # chars <string> → its length in characters (code points), locale-independent: bash ${#v} and awk
@@ -142,6 +174,9 @@ check_root() {
       if [ "$c" -eq 0 ]; then echo "VIOLATION $rel: missing required key $k"
       elif [ "$c" -gt 1 ]; then [ "$k" = name ] || echo "VIOLATION $rel: $c '$k:' keys (want exactly 1)"
       elif [ -z "$(fm_values "$fm" "$k")" ]; then echo "VIOLATION $rel: empty required key $k"
+      elif [ "$k" != description ]; then   # description's shape is checked (with its own text) below
+        rv="$(scalar_cause "$(fm_values "$fm" "$k" raw)")"
+        [ -z "$rv" ] || echo "VIOLATION $rel: $k is not a single-line scalar $rv"
       fi
     done <<< "$REQUIRED_KEYS"
     v="$(fm_values "$fm" version)"
@@ -161,12 +196,10 @@ check_root() {
     # A plain value holding `: ` (or ending in `:`) is a nested mapping indicator, so YAML rejects the
     # whole frontmatter. Blank lines do not end a plain scalar, so they are skipped like comments.
     # Each cause names itself after the shared text, so case (4a) pins each one on its own.
-    rv="$(fm_values "$fm" description raw)"
-    case "$rv" in
-      P\>* | P\|*) echo "VIOLATION $rel: description is not a single-line scalar (block scalar '${rv#P}')"; continue ;;
-      U*) echo "VIOLATION $rel: description is not a single-line scalar (unclosed quote)"; continue ;;
-      P*": "* | P*":	"* | P*":") echo "VIOLATION $rel: description is not a single-line scalar (plain value contains ': ')"; continue ;;
-    esac
+    # Text after a closing quote, or a plain value opening with a YAML indicator, also makes YAML reject
+    # the frontmatter; a plain true/123/null loads as a non-string. Every cause: scalar_cause.
+    rv="$(scalar_cause "$(fm_values "$fm" description raw)" str)"
+    if [ -n "$rv" ]; then echo "VIOLATION $rel: description is not a single-line scalar $rv"; continue; fi
     if awk 'index($0, "description:") == 1 { p = 1; next } p && /^[ \t]*(#.*)?$/ { next }
             p && /^[ \t]+[^ \t]/ { f = 1 } { p = 0 }
             END { exit !f }' <<< "$fm"; then
@@ -305,6 +338,54 @@ expect "a plain description ending in ':' is reported" \
 description: does a thing:
 $V
 $L")" "description is not a single-line scalar (plain value contains ': ')"
+for bad in '*x' '@foo bar' '`foo` bar' '- item' '? x' '%x' '[a, b]' '{a}' ', x' '!x' '&x' '-' ; do
+  expect "a plain description opening with a YAML indicator ('$bad') is reported" \
+    "$(fixture "name: alpha
+description: $bad
+$V
+$L")" "description is not a single-line scalar (plain value starts with a YAML indicator)"
+done
+for bad in "'abc' junk" '"abc" junk' '"abc"#x'; do
+  expect "a quoted description followed by text ($bad) is reported" \
+    "$(fixture "name: alpha
+description: $bad
+$V
+$L")" "description is not a single-line scalar (text after closing quote)"
+done
+for bad in true False null '~' 123 -1.5 0x1F yes; do
+  expect "a plain description YAML loads as a non-string ('$bad') is reported" \
+    "$(fixture "name: alpha
+description: $bad
+$V
+$L")" "description is not a single-line scalar (plain value is not a string)"
+done
+clean "a quoted description followed by a comment passes" \
+  "$(fixture "name: alpha
+description: \"abc\"  # a comment
+$V
+$L")"
+clean "a quoted 'true' description is a string and passes" \
+  "$(fixture "name: alpha
+description: \"true\"
+$V
+$L")"
+clean "a plain description mid-text indicator (a-b, 1.0.0 release, 50% faster) passes" \
+  "$(fixture "name: alpha
+description: a-b 1.0.0 release, 50% faster & *bold* [x]
+$V
+$L")"
+expect "a version with text after its closing quote is reported" "$(fixture "name: alpha
+$D
+version: \"1.0.0\" junk
+$L")" "version is not a single-line scalar (text after closing quote)"
+expect "a lastUpdated opening with a YAML indicator is reported" "$(fixture "name: alpha
+$D
+$V
+lastUpdated: *x")" "lastUpdated is not a single-line scalar (plain value starts with a YAML indicator)"
+expect "a name with text after its closing quote is reported" "$(fixture "name: 'alpha' junk
+$D
+$V
+$L")" "name is not a single-line scalar (text after closing quote)"
 clean "a quoted description containing ': ' passes" \
   "$(fixture "name: alpha
 description: 'does a thing: and more'
