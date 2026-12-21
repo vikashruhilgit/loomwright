@@ -2556,6 +2556,10 @@
       "schema_version": 1
     },
     {
+      "name": "TRUSTED_MERGE_VERDICT",
+      "schema_version": 1
+    },
+    {
       "name": "WORKER_RESULT",
       "schema_version": 2
     },
