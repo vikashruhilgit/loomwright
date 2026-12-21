@@ -546,6 +546,8 @@ assert_rc "Edit ~/.claude/settings.local.json — deny"               "$(edit_rc
 assert_rc "Edit cache-path guard-test-integrity.sh — deny"          "$(edit_rc "$D" "$SID" Edit "/home/x/.claude/plugins/cache/atelier/loomwright/1/scripts/guard-test-integrity.sh")" 2
 assert_rc "Edit hooks.json — deny"                                  "$(edit_rc "$D" "$SID" Edit "loomwright/hooks/hooks.json")" 2
 assert_rc "Edit guard-arm.sh — deny"                                "$(edit_rc "$D" "$SID" Edit "loomwright/scripts/guard-arm.sh")" 2
+assert_rc "Write <main>/loomwright/scripts/guard-path-containment.sh — deny (protected name)" "$(edit_rc "$D" "$SID" Write "$D/loomwright/scripts/guard-path-containment.sh")" 2
+assert_rc "Write <main>/loomwright/scripts/contained-path-lib.sh — deny (protected name)" "$(edit_rc "$D" "$SID" Write "$D/loomwright/scripts/contained-path-lib.sh")" 2
 assert_rc "Edit src/foo.test.ts — allow"                            "$(edit_rc "$D" "$SID" Edit "src/foo.test.ts")" 0
 assert_rc "Edit package.json — allow"                               "$(edit_rc "$D" "$SID" Edit "package.json")" 0
 assert_rc "Edit docs/jest.config.md — allow"                        "$(edit_rc "$D" "$SID" Edit "docs/jest.config.md")" 0
