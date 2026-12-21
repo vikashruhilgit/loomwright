@@ -18,6 +18,9 @@
 #                              line in the dry-run output).
 #     4. Golden diff (optional) — if a golden file exists for a
 #        fixture×state, normalise volatile fields and diff against it.
+#     5. Wrapper redaction  — a scratch send-telemetry.sh beside a stub core
+#                              must redact every GitHub token kind out of
+#                              telemetry.log and still exit 0.
 #
 # REGENERATING GOLDENS
 #   Run:  WRITE_GOLDENS=1 ./test-telemetry.sh
@@ -218,6 +221,11 @@ run_core_dry_run() {
 # supervisor-escalated.json            |  3   |       4       |       0
 # supervisor-escalated-yaml.json       |  3   |       4       |       0         (heal-iter-2: real agent YAML mapping form, not bullet form)
 # secrets-bait-ghp.json                |  2   |       2       |       2         (privacy fail-closed in stage1, before consent)
+# secrets-bait-gho.json                |  2   |       2       |       2         (GitHub OAuth token — same github-token row)
+# secrets-bait-ghu.json                |  2   |       2       |       2         (GitHub user-to-server token — same github-token row)
+# secrets-bait-ghs.json                |  2   |       2       |       2         (GitHub App installation token — same github-token row)
+# secrets-bait-ghr.json                |  2   |       2       |       2         (GitHub refresh token — same github-token row)
+# secrets-bait-github-pat.json         |  2   |       2       |       2         (fine-grained GitHub PAT — the github-pat row)
 # secrets-bait-email.json              |  2   |       2       |       2         (privacy fail-closed in stage1, before consent)
 # secrets-bait-lastmsg-ghp.json        |  2   |       2       |       2         (v14.2.1: secret in `last_assistant_message` still fails closed)
 #
@@ -534,6 +542,43 @@ rc_nover=$?
 assert_eq "plugin_version_absent_rc=0" "0" "$rc_nover"
 assert_match "plugin_version_falls_back_to_unknown (manifest unreadable)" '"plugin_version": "unknown"' "$out_nover"
 assert_eq "plugin_version_absent_would_exit_unchanged" "0" "$(extract_would_exit "$out_nover")"
+
+# ---- Wrapper stderr redaction (send-telemetry.sh's `patterns`) ---------------
+# The wrapper redacts the core's stderr before it reaches telemetry.log. A
+# scratch copy of send-telemetry.sh runs beside a STUB send-telemetry-core.sh
+# (the wrapper resolves the core from its own directory) that echoes one bait
+# token per GitHub token kind to stderr. The log line must carry the redaction
+# markers and none of the token values, and the wrapper must still exit 0.
+# hermetic-test-env.sh (sourced above) unsets LOOMWRIGHT_HOST_MODE, so the copy
+# — which has no host-mode.sh beside it — does not take its host-mode early
+# exit; the log-line assertions below fail if it ever does.
+echo ""
+echo "==== Wrapper stderr redaction (GitHub token family) ===="
+WRAP_DIR="$(mktemp -d 2>/dev/null)" || { echo "FATAL  mktemp failed" >&2; exit 1; }
+WRAP_CWD="$WRAP_DIR/cwd"
+mkdir -p "$WRAP_DIR/scripts" "$WRAP_CWD"
+cp "$SCRIPT_DIR/send-telemetry.sh" "$WRAP_DIR/scripts/send-telemetry.sh"
+WRAP_TOKENS="ghp_WRAPPERBAITCLASSIC0123456789 gho_WRAPPERBAITOAUTH0123456789ab ghu_WRAPPERBAITUSERTOSERVER01234 ghs_WRAPPERBAITINSTALL0123456789 ghr_WRAPPERBAITREFRESH0123456789 github_pat_WRAPPERBAITFINEGRAINED_0123456789"
+cat > "$WRAP_DIR/scripts/send-telemetry-core.sh" <<'STUB'
+#!/bin/sh
+cat >/dev/null
+echo "PRIVACY_BLOCKED stub-core echoed $WRAP_TOKENS" >&2
+exit 2
+STUB
+chmod +x "$WRAP_DIR/scripts/send-telemetry-core.sh"
+wrap_out="$( ( cd "$WRAP_CWD" && printf '%s' '{"session_id":"wrapper-redaction-test"}' \
+  | HOME="$SB_HOME" WRAP_TOKENS="$WRAP_TOKENS" bash "$WRAP_DIR/scripts/send-telemetry.sh" 2>&1 ) )"
+wrap_rc=$?
+assert_eq "wrapper_redaction_rc=0" "0" "$wrap_rc"
+assert_eq "wrapper_redaction_no_output" "" "$wrap_out"
+wrap_log="$(cat "$WRAP_CWD/.supervisor/logs/telemetry.log" 2>/dev/null || true)"
+assert_match "wrapper_redaction_log_line" "CORE_EXIT=2 SESSION=wrapper-redaction-test" "$wrap_log"
+assert_match "wrapper_redaction_marker github-token" "[REDACTED:github-token]" "$wrap_log"
+assert_match "wrapper_redaction_marker github-pat" "[REDACTED:github-pat]" "$wrap_log"
+for tok in $WRAP_TOKENS; do
+  assert_not_match "wrapper_redaction_token_absent ${tok%%WRAPPERBAIT*}" "$tok" "$wrap_log"
+done
+rm -rf "$WRAP_DIR" 2>/dev/null || true
 
 # ---- Summary ----------------------------------------------------------------
 TOTAL=$((PASS_COUNT + FAIL_COUNT))

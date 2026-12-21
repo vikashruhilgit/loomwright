@@ -158,7 +158,8 @@ text = sys.stdin.read()
 # (regex, label) tuples — keep aligned with send-telemetry-core.sh and TELEMETRY.md
 patterns = [
     (re.compile(r"sk-[A-Za-z0-9]{20,}"),                                          "[REDACTED:openai-key]"),
-    (re.compile(r"ghp_[A-Za-z0-9]{20,}"),                                         "[REDACTED:github-token]"),
+    (re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),                                   "[REDACTED:github-token]"),
+    (re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),                                 "[REDACTED:github-pat]"),
     (re.compile(r"(?i)api[_-]?key\s*[:=]\s*\S+"),                                 "[REDACTED:api-key]"),
     (re.compile(r"Bearer\s+\S+"),                                                 "[REDACTED:bearer]"),
     (re.compile(r"(?i)password\s*[:=]\s*\S+"),                                    "[REDACTED:password]"),
