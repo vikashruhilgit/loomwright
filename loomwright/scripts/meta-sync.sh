@@ -361,6 +361,8 @@
 #         token_github   gh[pousr]_ + 36+ chars       token_github_pat  github_pat_ + 22+ chars
 #         token_sk       sk- + 20+ chars              token_slack       xox[abp]- + 10+ chars
 #         token_aws      AKIA + 16 upper/digits
+#       A token match holding a run of 8+ of one character (`sk-AAAA…1234`, `ghp_xxxx…`) is a placeholder,
+#       not a hit (TOKEN_PLACEHOLDER_RUN in meta-sync.d/scrub.sh); any other token match in the file still hits.
 #       Token rules are anchored with a leading non-word boundary and length-bounded; there is NO
 #       generic high-entropy rule, so 40-hex commit SHAs and `sha256:` stamps never hit. Token
 #       prefixes are matched case-SENSITIVELY on purpose: issuers emit them in exactly one case.

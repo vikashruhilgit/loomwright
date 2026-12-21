@@ -267,7 +267,7 @@ scrub_world() {
   twin_add A c1 "SYSTEM_CONTRACT: c1"
   if [ -n "$1" ]; then put A "$1" "$2"; fi
 }
-TOK="ghp_$(printf 'a%.0s' $(seq 1 36))"
+TOK="ghp_Xk9qL2mR7vT4wZ8nB3cF6hJ1pD5sG0yA2eU7"   # random-looking: a run of one character is a placeholder (TOKEN_PLACEHOLDER_RUN)
 scrub_world "" ""
 ms A push
 { [ "$RC" -eq 0 ] && br_has "$TC/c1.md"; }; check $? "clean control: a consented push of a clean twin pair lands (rc=$RC: $OUT)"
