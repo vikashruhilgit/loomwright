@@ -310,7 +310,8 @@ suggestions) to a target repo of your choice for longitudinal analysis.
 **Privacy guarantees:**
 - Wrapper script always exits 0 — telemetry can never block an agent run.
 - Core script exits 0..5; privacy fail-closes (exit 2) via a regex
-  deny-list covering tokens (`sk-…`, `ghp_…`), API keys, bearer
+  deny-list covering tokens (`sk-…`; GitHub `ghp_…`, `gho_…`, `ghu_…`,
+  `ghs_…`, `ghr_…`, `github_pat_…`), API keys, bearer
   tokens, passwords, home-dir paths (`/Users/…`, `/home/…`), email
   addresses, and `.env`-style assignments. Matches abort the post and
   log the matched pattern label only, NEVER the matched content.

@@ -1783,7 +1783,8 @@ the fail-closed check.
 | Pattern (regex)                 | Catches                                          |
 |---------------------------------|--------------------------------------------------|
 | `sk-[A-Za-z0-9]{20,}`           | OpenAI / Anthropic-style API keys                |
-| `ghp_[A-Za-z0-9]{20,}`          | GitHub personal access tokens                    |
+| `gh[pousr]_[A-Za-z0-9]{20,}`    | GitHub tokens: classic PAT `ghp_`, OAuth `gho_`, user-to-server `ghu_`, App installation `ghs_`, refresh `ghr_` |
+| `github_pat_[A-Za-z0-9_]{20,}`  | GitHub fine-grained personal access tokens (`github_pat_`) |
 | `api[_-]?key`                   | Generic key labels (`api_key`, `api-key`, `apikey`) |
 | `Bearer\s+[A-Za-z0-9._\-]+`     | Bearer auth headers                              |
 | `password\s*[:=]\s*\S+`         | Inline passwords (config-style)                  |
@@ -1836,7 +1837,12 @@ the core, so a runaway core script (e.g. uncaught exception printing a
 traceback that includes a secret) cannot bypass it. Error messages can
 themselves echo secrets (e.g. `gh`'s "401 unauthorized: ghp_..."), so
 this is defence in depth on top of the body + raw-payload scans the
-core already runs at lines 5-6 of the pipeline.
+core already runs at lines 5-6 of the pipeline. The wrapper redacts every
+row of the table above except the body-only `.env` row, so the whole GitHub
+token family (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`)
+becomes `[REDACTED:github-token]` / `[REDACTED:github-pat]` in the log. The
+wrapper's list is a second inline copy of the core's; the parity case in
+`test-send-telemetry-core.sh` (Group 7b) fails when the two differ.
 
 ---
 
