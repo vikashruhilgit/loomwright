@@ -46,6 +46,7 @@ This file lists every branch and rule the `/automate` engine prose states — th
 | AL-024 | skills/automate-loop/helpers.md | q: List run files not stamped `## Status: done`. | RESUME glob | list `# Automate Run:` files not done; `--finalize` runs `finalize-empty` first and lists the still-not-done runs | deterministic | script:automate-helpers.sh resume-glob | script:automate-helpers.sh resume-glob | test-automate-helpers.sh |
 | AL-025 | skills/automate-loop/helpers.md | q: Reconcile one item's belief vs `gh` ground truth | RESUME reconcile of an item | answer `merged` / `awaiting_merge` / `gone` | deterministic | script:automate-helpers.sh reconcile-item | script:automate-helpers.sh reconcile-item | test-automate-helpers.sh |
 | AL-026 | skills/automate-loop/helpers.md | q: The fail-CLOSED trusted auto-merge gate (conditions enumerated in §10) | `--auto-merge` at GATE | re-derive conditions from live reads; refuse a ctx carrying a gate-owned key (`PARK: ctx_carries_gate_owned_key`); the only `gh pr merge --squash` | deterministic | script:automate-helpers.sh gate-eval | script:automate-helpers.sh gate-eval | test-automate-helpers.sh |
+| AL-664 | skills/automate-loop/helpers.md | q: Read-only verdict mode of the trusted auto-merge gate. | the owner asks whether the gate would merge a PR head (a Judge winner with no owned drain included) | run gate-eval's own condition functions in gate order and print one `TRUSTED_MERGE_VERDICT` object (every condition's status, `would_merge`, gate-eval's `park_reason`); no `--ctx` ⇒ drain-backed conditions `not_run`, `would_merge` false; never merges, no merge lock, `gh` reads only | deterministic | script:automate-helpers.sh merge-verdict | script:automate-helpers.sh merge-verdict | test-automate-helpers.sh |
 | AL-027 | skills/automate-loop/helpers.md | q: Fail-SAFE (always exit 0) engine-native ground-truth line | end of DRAIN per processed PR | append one POSTMORTEM_RESULT line, idempotent on run/item/pr/source/completeness | deterministic | script:automate-helpers.sh learning-emit | script:automate-helpers.sh learning-emit | test-automate-helpers.sh |
 | AL-028 | skills/automate-loop/helpers.md | q: Fail-SAFE (always exit 0) evidence-positive brief lifecycle repair | RECONCILE or SYNC with a PR | only on `MERGED` hand evidence to `reconcile-jobs.sh --repair`; print one `repaired`/`skipped` line | deterministic | script:automate-helpers.sh brief-repair | script:automate-helpers.sh brief-repair | test-automate-helpers.sh |
 | AL-029 | skills/automate-loop/helpers.md | q: Dry-run-default `reconcile-status <requirements_root> [--apply]` | a not-done requirement has a merged PR with an Implements-line body citation, branch-slug evidence, or an abandoned row | plan (or with `--apply`, write) the done stamp; never downgrade; never stamp proposed/parked; self-citing or `.supervisor/`-only PRs are not evidence | deterministic | script:automate-helpers.sh reconcile-status | script:automate-helpers.sh reconcile-status | test-automate-helpers.sh |
@@ -836,8 +837,8 @@ This file lists every branch and rule the `/automate` engine prose states — th
 150. AL-607 — story/rationale, no test; why the parallel intake lint is information only
 
 ## Counts
-- rows: 661
-- deterministic: 462
+- rows: 662
+- deterministic: 463
 - judgment: 14
 - rule: 140
 - story: 45
