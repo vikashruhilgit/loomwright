@@ -84,7 +84,7 @@ lanes_drain_check() {
 # _lanes_leak_lanes_dir <primary> <parent> — the `## lanes-dir` section: one line per entry of
 # <primary>-lanes/, except that THIS run's own directory is listed by its contents minus the run's
 # kept artifacts, matched by EXACT name (never a glob): `salvage` (lane-create / lane-remove salvage)
-# and, for every lane in this run's table, `L<n>.stream.log`, `L<n>.stdin.json`, `L<n>.died`, `L<n>.live-pr`
+# and, for every lane in this run's table, `L<n>.stream.log`, `L<n>.stdin.json`, `L<n>.died`, `L<n>.live-pr`, `L<n>.continued`
 # (lane-status's live-PR cache, phase.sh _lanes_live_pr), `L<n>.handmerge-hold` and `L<n>.handmerge-decision`
 # (the AUT-MERGED hold and the owner's answer, handmerge.sh — kept as the record of a hand-merged close). A lane
 # directory still present (`<parent>/L<n>`) or any other file there is listed, so it reads as a leak.
@@ -96,7 +96,7 @@ _lanes_leak_lanes_dir() {
   [ -d "$p-lanes" ] || return 0
   if [ -n "$parent" ] && [ -f "$p/.supervisor/automate/$parent.lanes" ]; then
     for l in $(awk -F'\t' '$1 ~ /^L[0-9][0-9]?$/ { print $1 }' "$p/.supervisor/automate/$parent.lanes"); do
-      keep="$keep$nl$l.stream.log$nl$l.stdin.json$nl$l.died$nl$l.live-pr$nl$l.handmerge-hold$nl$l.handmerge-decision"
+      keep="$keep$nl$l.stream.log$nl$l.stdin.json$nl$l.died$nl$l.live-pr$nl$l.handmerge-hold$nl$l.handmerge-decision$nl$l.continued"
     done
   fi
   ls -1 "$p-lanes" 2>/dev/null | while IFS= read -r e; do
