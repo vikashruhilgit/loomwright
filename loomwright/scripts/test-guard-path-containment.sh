@@ -88,6 +88,18 @@ ln -s "$OUTSIDE" "$MAIN/out"
 ln -s "$MAIN/lib" "$MAIN/in"
 ln -s "$R/nonexistent" "$MAIN/dead"
 : > "$MAIN/chain-target"
+# W1 integrity plants (what a write into git's metadata could do, so the guard must not trust the
+# list alone): a planted `worktrees/evil` admin dir whose gitdir names another repository, and a
+# linked checkout whose `.git` file was rewritten to point at that repository.
+mkdir -p "$MAIN/.git/worktrees/evil"
+printf '%s\n' "$R/plain/.git" > "$MAIN/.git/worktrees/evil/gitdir"
+echo "ref: refs/heads/main" > "$MAIN/.git/worktrees/evil/HEAD"
+echo "../.." > "$MAIN/.git/worktrees/evil/commondir"
+g -C "$MAIN" worktree add -q "$R/wt3" -b wt3b 2>/dev/null
+printf 'gitdir: %s\n' "$R/plain/.git" > "$R/wt3/.git"
+# a host-mode state dir that lies under the (relocated) TMPDIR
+mkdir -p "$T/hstate/guard" "$T/hstate/logs"
+echo '{"session_id":"S"}' > "$T/hstate/guard/S.json"
 i=1; while [ "$i" -le 41 ]; do
   if [ "$i" -eq 41 ]; then ln -s "$MAIN/chain-target" "$MAIN/c$i"; else ln -s "$MAIN/c$((i + 1))" "$MAIN/c$i"; fi
   i=$((i + 1))
@@ -241,6 +253,32 @@ legs() {
     LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR="$R/state"
   expect_deny "AC14 host mode: Write <state dir>/x — deny" path_outside_worktree "$(pl Write "$R/state/x" "$WT")" \
     LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR="$R/state"
+  # --- host mode: a state dir under the temp root is a carve-out, not a W2 write
+  expect_deny "host mode, state dir under TMPDIR: Write <state>/guard/OTHER.json — deny" path_outside_worktree \
+    "$(pl Write "$T/hstate/guard/OTHER.json" "$WT")" LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR="$T/hstate"
+  expect_deny "host mode, state dir under TMPDIR: Write <state>/logs/S.finalize-gate — deny" path_outside_worktree \
+    "$(pl Write "$T/hstate/logs/S.finalize-gate" "$WT")" LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR="$T/hstate"
+  expect_allow "host mode, state dir under TMPDIR: Write \$TMPDIR/f (W2 still) — allow" \
+    "$(pl Write "$T/f" "$WT")" LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR="$T/hstate"
+  expect_allow "host off, the same dir under TMPDIR is plain temp — allow" "$(pl Write "$T/hstate/logs/x")"
+  # --- W1 integrity: entries read from planted metadata are not genuine
+  expect_deny "W1 planted worktrees/evil entry naming another repo: Write <plain>/x — deny" path_outside_worktree \
+    "$(pl Write "$R/plain/x")"
+  expect_deny "W1 linked checkout whose .git was rewritten: Write <wt3>/x — deny" path_outside_worktree \
+    "$(pl Write "$R/wt3/x")"
+  expect_deny "W1 rewritten checkout as cwd: Write <plain>/x — deny" path_outside_worktree "$(pl Write "$R/plain/x" "$R/wt3")"
+  expect_deny "git metadata: Write <main>/.git/worktrees/evil2/gitdir — deny" path_in_git_metadata \
+    "$(pl Write "$MAIN/.git/worktrees/evil2/gitdir")"
+  expect_deny "git metadata: Write <main>/.git/config — deny" path_in_git_metadata "$(pl Write "$MAIN/.git/config")"
+  expect_deny "git metadata: Write <wt>/.git (the checkout's pointer file) — deny" path_in_git_metadata \
+    "$(pl Write "$WT/.git" "$WT")"
+  expect_deny "git metadata: Write <wt>/.GIT (case variant) — deny" path_in_git_metadata "$(pl Write "$WT/.GIT" "$WT")"
+  expect_deny "git metadata: Write <main>/.git/worktrees/wt/gitdir from cwd=<wt> — deny" path_in_git_metadata \
+    "$(pl Write "$MAIN/.git/worktrees/wt/gitdir" "$WT")"
+  expect_allow "git metadata: Write <main>/.github/x (not .git) — allow" "$(pl Write "$MAIN/.github/x")"
+  # --- W1 is anchored on the project dir's repository, not the payload cwd
+  expect_deny "W1 anchor: cwd in another repo, Write <plain>/x — deny" path_outside_worktree "$(pl Write "$R/plain/x" "$R/plain")"
+  expect_allow "W1 anchor: cwd in a non-checkout dir, Write <main>/x — allow" "$(pl Write "$MAIN/x" "$OUTSIDE")"
   # --- AC15 armed only through <wt>'s marker (the guard-dir UNION)
   expect_deny "AC15 marker only under <wt>, cwd=<wt>: Write /etc/x — deny" path_outside_worktree "$(pl Write /etc/x "$WT" S2)"
   # --- subagent wording
@@ -389,11 +427,56 @@ mut_check n-relative-joins-project 's|PC_PATH="\${PC_ANCHOR%/}/\$PC_PATH"|PC_PAT
 # the jq check runs before the marker gate
 mut_check o-jq-before-gate '/^PC_MARKERS=0$/i\
 command -v jq >/dev/null 2>\&1 \&\& jq -n . >/dev/null 2>\&1'
-# an unresolvable entry adds / as a root
-mut_check p-prunable-root-slash 's/^\(  _p="\$(pc_dir_phys "\${_line#.*\)|| continue$/\1|| _p=\//'
-# the host state dir is a write root
-mut_check q-state-dir-root 's/^\$PC_TMP_ROOTS$/$PC_TMP_ROOTS\
-${LOOMWRIGHT_HOST_STATE_DIR:-}/'
+# a listed entry is kept without the genuine-checkout check
+mut_check p-no-genuine-check 's/^  \[ -n "\$PC_COMMON" \] || return 1$/  return 0/'
+# the host state dir carve-out is dropped
+mut_check q-no-state-dir-carve-out 's/\("\$PC_STATE_DIR"; }\) .* pc_deny "path_outside_worktree"$/\1 || :/'
+# git metadata is writable
+mut_check r-git-meta-writable '/^pc_in_git_meta .* pc_deny "path_in_git_metadata"$/d'
+# W1 anchored on the payload cwd again
+mut_check s-w1-anchor-cwd '/^case "\$PC_PROJ" in \/\*) PC_COMMON=/d'
+
+# ---------------------------------------------------------------------------
+# Arming parity — the arming check is a COPY of guard-test-integrity.sh's (the guard's header), so
+# both guards run over ONE fixture matrix and must agree on armed (exit 2) vs inert (exit 0). The
+# payload is denied by both when armed: /etc is outside every root, and hooks.json is a protected
+# name. Each case starts from a clean marker layout (the test-integrity guard may record files).
+# ---------------------------------------------------------------------------
+echo "== arming parity with guard-test-integrity.sh =="
+TI_GUARD="$SCRIPT_DIR/guard-test-integrity.sh"
+PM="$R/par-main"; PW="$R/par-wt"; PS="$R/par-state"
+g init -q "$PM"; : > "$PM/f"; g -C "$PM" add -A; g -C "$PM" commit -qm init
+g -C "$PM" worktree add -q "$PW" -b parb 2>/dev/null
+par_reset() { rm -rf "$PM/.supervisor" "$PW/.supervisor" "$PS"; mkdir -p "$PS"; }
+par_mark() { mkdir -p "$1"; echo "{\"session_id\":\"$2\"}" > "$1/$2.json"; }
+# par_case <label> <want: armed|inert> <cwd> [VAR=value ...]
+par_case() {
+  local label="$1" want="$2" cwd="$3" p gs rc v got=""
+  shift 3
+  p="$(pl Write /etc/hooks.json "$cwd")"
+  for gs in "$REAL_GUARD" "$TI_GUARD"; do
+    (cd "$PM" && env CLAUDE_PROJECT_DIR="$PM" HOME="$H" TMPDIR="$T" "$@" "$BASH_BIN" "$gs" <<<"$p" >/dev/null 2>&1)
+    rc=$?
+    case "$rc" in 0) v=inert ;; 2) v=armed ;; *) v="rc$rc" ;; esac
+    got="$got $v"
+  done
+  if [ "$got" = " $want $want" ]; then ok "parity $label: both $want"
+  else no "parity $label: want both $want, got (containment, test-integrity):$got"; fi
+}
+par_reset
+par_case "no marker anywhere" inert "$PM"
+par_reset; par_mark "$PM/.supervisor/guard" OTHER
+par_case "another session's marker only" inert "$PM"
+par_reset; par_mark "$PM/.supervisor/guard" S
+par_case "marker in the project dir" armed "$PM"
+par_reset; par_mark "$PW/.supervisor/guard" S
+par_case "marker only under the linked checkout (cwd there)" armed "$PW"
+par_case "marker only under the linked checkout (cwd in the project dir)" inert "$PM"
+par_reset; par_mark "$PS/guard" S
+par_case "host mode, marker in the state dir" armed "$PW" LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR="$PS"
+par_reset; par_mark "$PM/.supervisor/guard" S; par_mark "$PS/guard" OTHER
+par_case "host mode, the repo's marker is not read" inert "$PM" LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR="$PS"
+par_reset
 
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
