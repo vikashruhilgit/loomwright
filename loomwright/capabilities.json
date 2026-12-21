@@ -1734,7 +1734,7 @@
       "scripts": [
         "scripts/guard-arm.sh"
       ],
-      "source": "hooks.PreToolUse[3].hooks[0]",
+      "source": "hooks.PreToolUse[4].hooks[0]",
       "type": "command",
       "writes": [
         ".supervisor/guard/<session>.json",
@@ -1842,6 +1842,19 @@
         ".supervisor/guard/<session>.optout",
         ".supervisor/guard/<session>.snapshot/<hash>"
       ]
+    },
+    {
+      "blocking": true,
+      "event": "PreToolUse",
+      "host_mode": "redirects",
+      "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+      "script": "scripts/guard-path-containment.sh",
+      "scripts": [
+        "scripts/guard-path-containment.sh"
+      ],
+      "source": "hooks.PreToolUse[3].hooks[0]",
+      "type": "command",
+      "writes": []
     },
     {
       "blocking": false,
@@ -2316,7 +2329,7 @@
     "state_dir_env": "LOOMWRIGHT_HOST_STATE_DIR"
   },
   "plugin_name": "loomwright",
-  "plugin_version": "18.32.0",
+  "plugin_version": "18.32.2",
   "reports": [
     {
       "args": [

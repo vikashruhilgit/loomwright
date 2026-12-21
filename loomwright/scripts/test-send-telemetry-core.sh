@@ -4,8 +4,9 @@
 # Review-remediation item 02 (P0, tests-only). The core's privacy/consent/dedup logic is
 # the one component whose regression could leak user data to a public GitHub issue;
 # test-telemetry.sh covers the wrapper-level fixture matrix, but this harness unit-tests
-# the core directly: the stage-1 Python privacy scan (all 9 PRIVACY_PATTERNS labels),
-# redaction markers, the v11.2.0 privacy-before-consent ordering guarantee, the consent
+# the core directly: the stage-1 Python privacy scan (every PRIVACY_PATTERNS label, plus
+# each GitHub token prefix), its parity with the wrapper's stderr redactor, redaction
+# markers, the v11.2.0 privacy-before-consent ordering guarantee, the consent
 # matrix (incl. malformed-JSON fail-closed + nullable/missing-key discipline), the
 # interest filter, and dedup determinism.
 #
@@ -223,7 +224,8 @@ outdir = sys.argv[1]
 SECRETS = [
     ("openai-key",      "sk-AAAAAAAAAAAAAAAAAAAAAAAA1234"),
     ("github-token",    "ghp_ABCDEFGHIJKLMNOPQRSTUVWX"),
-    ("api-key",         "api_key = super-secret-value-123"),
+    ("github-pat",      "github_pat_ABCDEFGHIJKLMNOPQRSTUV_wxyz"),
+    ("api-key",        "api_key = super-secret-value-123"),
     ("bearer",          "Bearer abc123def456token"),
     ("password",        "password: hunter2-secret-value"),
     ("macos-home-path", "/Users/testuser/secret/project/file.txt"),
@@ -236,6 +238,20 @@ SECRETS = [
 with open(os.path.join(outdir, "secrets.tsv"), "w") as fh:
     for label, secret in SECRETS:
         fh.write("%s\t%s\n" % (label, secret))
+
+# (prefix, label, secret) — the other GitHub token prefixes the widened
+# `github-token` row catches. A separate list: SECRETS stays one row per label
+# (its fixtures are named priv-<label>.json).
+GITHUB_PREFIXES = [
+    ("gho", "github-token", "gho_ABCDEFGHIJKLMNOPQRSTUVWX"),
+    ("ghu", "github-token", "ghu_ABCDEFGHIJKLMNOPQRSTUVWX"),
+    ("ghs", "github-token", "ghs_ABCDEFGHIJKLMNOPQRSTUVWX"),
+    ("ghr", "github-token", "ghr_ABCDEFGHIJKLMNOPQRSTUVWX"),
+]
+
+with open(os.path.join(outdir, "github-prefixes.tsv"), "w") as fh:
+    for prefix, label, secret in GITHUB_PREFIXES:
+        fh.write("%s\t%s\t%s\n" % (prefix, label, secret))
 
 def block(task_id, status, extra_lines):
     """A SUPERVISOR_RESULT that validate-supervisor-result.py ACCEPTS (#508:
@@ -296,11 +312,22 @@ for label, secret in SECRETS:
          "- summary: privacy true-positive fixture",
          secret_line]))
 
+# Group 1 (per GitHub prefix): one fixture per extra prefix.
+for prefix, label, secret in GITHUB_PREFIXES:
+    write("priv-prefix-%s.json" % prefix, block(
+        "priv-prefix-%s" % prefix, "failed",
+        ["- subtasks_failed: []",
+         "- summary: privacy true-positive fixture",
+         "- detail: %s" % secret]))
+
 # Group 2: privacy true-negatives (near-misses that must NOT trip the scan).
+# ghx_ carries a letter outside gh[pousr]_; the *_short ones are under 20 chars.
 write("negatives.json", block(
     "neg-nearmiss", "failed",
     ["- subtasks_failed: []",
-     "- summary: near-misses sk-short and ghp_short plus apikey mentioned in prose and a bare /Users/ segment"]))
+     "- summary: near-misses sk-short and ghp_short and ghs_short and "
+     "ghx_ABCDEFGHIJKLMNOPQRSTUVWX and github_pat_short plus apikey mentioned in prose "
+     "and a bare /Users/ segment"]))
 
 # Group 3: ordering — healthy (interest-filter-skippable) payload WITH a secret,
 # plus its clean twin proving the counterfactual (clean twin -> exit 5).
@@ -531,7 +558,7 @@ echo ""
 # than blocking (agent reports carry absolute paths almost always — blocking on
 # them meant 0 issues were ever sent), so those two must pass the scan and stop
 # at the missing consent (exit 3). Group 11 proves the redaction itself.
-echo "==== Group 1: privacy true-positives (7 secret labels exit 2; 2 home-path labels redact) ===="
+echo "==== Group 1: privacy true-positives (8 secret labels exit 2; 2 home-path labels redact) ===="
 user_scope_none
 consent_none
 LABELS_SEEN=0
@@ -551,7 +578,18 @@ while IFS="$(printf '\t')" read -r label secret; do
       ;;
   esac
 done < "$FIXDIR/secrets.tsv"
-assert_eq "privacy_label_count" "9" "$LABELS_SEEN"
+assert_eq "privacy_label_count" "10" "$LABELS_SEEN"
+
+# Every other GitHub token prefix the `github-token` row catches: each blocks
+# with that label and the token never reaches the core's output.
+while IFS="$(printf '\t')" read -r prefix label secret; do
+  [ -z "$prefix" ] && continue
+  out="$(run_core "$FIXDIR/priv-prefix-$prefix.json")"
+  rc=$?
+  assert_eq "privacy_exit=2 [${prefix}_]" "2" "$rc"
+  assert_match "privacy_label [${prefix}_]" "PRIVACY_BLOCKED pattern=$label" "$out"
+  assert_not_match "privacy_token_not_echoed [${prefix}_]" "$secret" "$out"
+done < "$FIXDIR/github-prefixes.tsv"
 
 # ---- Group 2: privacy true-negatives — near-misses must NOT exit 2 ------------
 echo ""
@@ -884,7 +922,7 @@ fi
 cat > "$SANDBOX/harness.py" <<'PY'
 import io, sys
 
-stage1_path, clean_fixture, secrets_tsv = sys.argv[1], sys.argv[2], sys.argv[3]
+stage1_path, clean_fixture, secrets_tsv, prefixes_tsv = sys.argv[1:5]
 src = open(stage1_path).read()
 clean_stdin = open(clean_fixture).read()
 
@@ -914,7 +952,7 @@ if not pats or not callable(redact) or not callable(scan):
     sys.exit(1)
 
 labels = [label for _, label in pats]
-expected = ["openai-key", "github-token", "api-key", "bearer", "password",
+expected = ["openai-key", "github-token", "github-pat", "api-key", "bearer", "password",
             "macos-home-path", "linux-home-path", "email", "env-assignment"]
 if labels != expected:
     print("HARNESS_FAIL label_drift got=%s" % labels)
@@ -948,14 +986,29 @@ for line in open(secrets_tsv):
     else:
         print("SCAN_FAIL label=%s got=%s" % (label, got))
         ok = False
+for line in open(prefixes_tsv):
+    line = line.rstrip("\n")
+    if not line:
+        continue
+    prefix, label, secret = line.split("\t", 2)
+    got = scan(secret)
+    if got == label:
+        print("SCAN_OK prefix=%s_ label=%s" % (prefix, label))
+    else:
+        print("SCAN_FAIL prefix=%s_ label=%s got=%s" % (prefix, label, got))
+        ok = False
 sys.exit(0 if ok else 1)
 PY
 
-REDACT_OUT="$(python3 "$SANDBOX/harness.py" "$SANDBOX/stage1.py" "$FIXDIR/consent-escalated.json" "$FIXDIR/secrets.tsv" 2>&1)"
+REDACT_OUT="$(python3 "$SANDBOX/harness.py" "$SANDBOX/stage1.py" "$FIXDIR/consent-escalated.json" "$FIXDIR/secrets.tsv" "$FIXDIR/github-prefixes.tsv" 2>&1)"
 REDACT_RC=$?
 printf '%s\n' "$REDACT_OUT"
 assert_eq "redaction_harness_rc=0" "0" "$REDACT_RC"
-assert_match "redaction_pattern_labels_pin" "PATTERN_LABELS_OK count=9" "$REDACT_OUT"
+assert_match "redaction_pattern_labels_pin" "PATTERN_LABELS_OK count=10" "$REDACT_OUT"
+while IFS="$(printf '\t')" read -r prefix label secret; do
+  [ -z "$prefix" ] && continue
+  assert_match "scan_label [${prefix}_]" "SCAN_OK prefix=${prefix}_ label=$label" "$REDACT_OUT"
+done < "$FIXDIR/github-prefixes.tsv"
 while IFS="$(printf '\t')" read -r label secret; do
   [ -z "$label" ] && continue
   assert_match "scan_label [$label]" "SCAN_OK label=$label" "$REDACT_OUT"
@@ -964,6 +1017,70 @@ while IFS="$(printf '\t')" read -r label secret; do
       assert_match "redaction_marker [$label]" "REDACT_OK label=$label" "$REDACT_OUT" ;;
   esac
 done < "$FIXDIR/secrets.tsv"
+
+# ---- Group 7b: core / wrapper regex parity -----------------------------------
+# The wrapper (send-telemetry.sh) redacts the core's stderr with its own inline
+# `patterns` list; the two copies are kept inline on purpose, so this pins them:
+# the wrapper's set of regex sources must equal the core's PRIVACY_PATTERNS set
+# minus the body-only `env-assignment` row. The core side is the Group 7
+# extraction ($SANDBOX/stage1.py); the wrapper side is the exact python the
+# wrapper hands to `python3 -c '...'`, cut out of send-telemetry.sh itself and
+# its `patterns` assignment evaluated on its own (a syntax error there fails).
+echo ""
+echo "==== Group 7b: core / wrapper privacy regex parity ===="
+cat > "$SANDBOX/parity.py" <<'PY'
+import ast, io, re, sys
+
+stage1_path, clean_fixture, wrapper_path = sys.argv[1:4]
+
+ns = {"__name__": "stage1_under_test"}
+real_stdout, real_stdin = sys.stdout, sys.stdin
+sys.stdin = io.StringIO(open(clean_fixture).read())
+sys.stdout = io.StringIO()
+try:
+    exec(compile(open(stage1_path).read(), stage1_path, "exec"), ns)
+except SystemExit:
+    pass
+finally:
+    sys.stdout, sys.stdin = real_stdout, real_stdin
+core = ns.get("PRIVACY_PATTERNS")
+if not core:
+    print("PARITY_FAIL core_patterns_missing")
+    sys.exit(1)
+core_set = set(rx.pattern for rx, label in core if label != "env-assignment")
+
+wrapper_src = open(wrapper_path).read()
+m = re.search(r"\| \"\$PYTHON_BIN\" -c '\n(import re, sys\n.*?)\n' 2>/dev/null \|\| echo 'redaction_failed'",
+              wrapper_src, re.S)
+if not m:
+    print("PARITY_FAIL wrapper_redactor_not_found")
+    sys.exit(1)
+try:
+    tree = ast.parse(m.group(1))
+except SyntaxError as e:
+    print("PARITY_FAIL wrapper_redactor_syntax_error=%s" % e)
+    sys.exit(1)
+assigns = [n for n in tree.body if isinstance(n, ast.Assign)
+           and any(isinstance(t, ast.Name) and t.id == "patterns" for t in n.targets)]
+if len(assigns) != 1:
+    print("PARITY_FAIL wrapper_patterns_assignments=%d" % len(assigns))
+    sys.exit(1)
+wns = {"re": re}
+exec(compile(ast.Module(body=assigns, type_ignores=[]), wrapper_path, "exec"), wns)
+wrapper_set = set(rx.pattern for rx, _ in wns["patterns"])
+
+if wrapper_set == core_set:
+    print("PARITY_OK count=%d" % len(core_set))
+    sys.exit(0)
+print("PARITY_FAIL core_only=%s wrapper_only=%s"
+      % (sorted(core_set - wrapper_set), sorted(wrapper_set - core_set)))
+sys.exit(1)
+PY
+PARITY_OUT="$(python3 "$SANDBOX/parity.py" "$SANDBOX/stage1.py" "$FIXDIR/consent-escalated.json" "$SCRIPT_DIR/send-telemetry.sh" 2>&1)"
+PARITY_RC=$?
+printf '%s\n' "$PARITY_OUT"
+assert_eq "core_wrapper_parity_rc=0" "0" "$PARITY_RC"
+assert_match "core_wrapper_parity" "PARITY_OK" "$PARITY_OUT"
 
 # ---- Group 8: red-team-hardening item 02 — the 2026-09-21 planted-file --------
 # reproduction, a matching user-scope entry, and a mismatched repo-requested

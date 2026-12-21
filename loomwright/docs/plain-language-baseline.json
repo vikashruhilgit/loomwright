@@ -14,6 +14,7 @@
     "loomwright/scripts/guard-finalize-publish.sh": 0,
     "loomwright/scripts/guard-lane-wait-armed.sh": 2,
     "loomwright/scripts/guard-merge-overlap.sh": 6,
+    "loomwright/scripts/guard-path-containment.sh": 0,
     "loomwright/scripts/guard-test-integrity.sh": 0,
     "loomwright/scripts/hook-dispatch-on-pr-create.sh": 0,
     "loomwright/scripts/host-mode.sh": 0,

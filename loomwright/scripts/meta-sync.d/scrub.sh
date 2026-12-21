@@ -56,8 +56,38 @@ email_matches() {
   env LC_ALL=C grep -v -i -E -e "^[0-9]+:${EMAIL_RESERVED_EXEMPT}\$" "$all.1" 2>/dev/null
 }
 
-# first_match_line <i|s|e> <ERE> <file> — the 1-based number of the first line matching <ERE> (i = any
-# letter case; e = the email rule: the first line holding a NON-exempt email_matches match), or `-`
+# TOKEN_PLACEHOLDER_RUN — a token rule match whose body (the characters right after its prefix: `sk-`,
+# `ghp_`, `github_pat_`, `xoxb-`, `AKIA`) STARTS with a run of this many of ONE character is a
+# placeholder, not a hit: test fixtures and briefs quote bait keys such as
+# `sk-AAAAAAAAAAAAAAAAAAAAAAAA1234` or `ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`, and a job record that
+# names one as an edit anchor (run automate-2026-12-17-202218, lane L8, 2026-12-21: `scrub …: token_sk`
+# on `("openai-key", "sk-AAAA…1234")`) leaks nothing. An issued key is random over 36+ symbols, so 8 of
+# one symbol at the start of its body is one in 10^11 or rarer: no real key is waved through. The run
+# must START the body: four of the rules have no right boundary, so `grep -o` also takes any text glued
+# onto a real key, and a run inside that tail must never clear the key in front of it. Every other
+# match on the file still decides — one real-looking key beside a placeholder still hits.
+TOKEN_PLACEHOLDER_RUN=8
+
+# token_matches <ERE> <file> — every match of a token rule's <ERE> in <file>, one `<line>:<match>` per
+# match, MINUS placeholders (TOKEN_PLACEHOLDER_RUN). Exit 0 = at least one real hit, 1 = none, >1 = a
+# scan error (fail closed, like email_matches). The filter reads a file, never a pipe, for the same
+# reason: a failed first grep must not read as "none".
+token_matches() {
+  local all="$WORK/token.all" rc
+  env LC_ALL=C grep -a -n -o -E -e "$1" "$2" > "$all" 2>/dev/null; rc=$?
+  [ "$rc" -eq 0 ] || return "$rc"
+  env LC_ALL=C awk -v n="$TOKEN_PLACEHOLDER_RUN" '{
+      m = $0; sub(/^[0-9]+:/, "", m); sub(/^[^A-Za-z0-9_]/, "", m)   # the line number, the left boundary
+      if (!sub(/^(gh[pousr]_|github_pat_|sk-|xox[abp]-|AKIA)/, "", m)) { print; hit = 1; next }   # no known prefix: a hit
+      b = substr(m, 1, n); ph = (length(b) == n)
+      for (i = 2; ph && i <= n; i++) if (substr(b, i, 1) != substr(b, 1, 1)) ph = 0
+      if (!ph) { print; hit = 1 }
+    } END { exit hit ? 0 : 1 }' "$all"
+}
+
+# first_match_line <i|s|e|t> <ERE> <file> — the 1-based number of the first line matching <ERE> (i = any
+# letter case; e = the email rule: the first line holding a NON-exempt email_matches match; t = a token
+# rule: the first line holding a non-placeholder token_matches match), or `-`
 # when none can be read back. Only ever called AFTER the decision grep matched, so it never decides
 # a hit — it only locates one. -a: a NUL byte would otherwise make grep print "Binary file …
 # matches" instead of a numbered line; only the number leaves the pipe.
@@ -65,6 +95,8 @@ first_match_line() {
   local n
   if [ "$1" = "e" ]; then
     n="$(email_matches "$2" "$3" | head -n 1 | cut -d: -f1)"
+  elif [ "$1" = "t" ]; then
+    n="$(token_matches "$2" "$3" | head -n 1 | cut -d: -f1)"
   elif [ "$1" = "i" ]; then
     n="$(env LC_ALL=C grep -a -i -n -m 1 -E -e "$2" "$3" 2>/dev/null | cut -d: -f1)"
   else
@@ -81,10 +113,12 @@ first_match_line() {
 scan_file() {
   local f="$1" p="$2" wl="${3:-0}" hits=0 L='(^|[^A-Za-z0-9_])' rule re rc icase ln
   # rule<TAB>case(i = any letter case, s = exact, e = email: any letter case minus the exact forge
-  # SSH-remote exemption and the reserved-host exemption, decided by email_matches)<TAB>ERE
+  # SSH-remote exemption and the reserved-host exemption, decided by email_matches; t = exact, minus
+  # placeholders, decided by token_matches)<TAB>ERE
   while IFS="$TAB" read -r rule icase re; do
     case "$icase" in
       e) email_matches "$re" "$f" >/dev/null; rc=$? ;;
+      t) token_matches "$re" "$f" >/dev/null; rc=$? ;;
       i) env LC_ALL=C grep -i -E -q -e "$re" "$f" 2>/dev/null; rc=$? ;;
       *) env LC_ALL=C grep -E -q -e "$re" "$f" 2>/dev/null; rc=$? ;;
     esac
@@ -96,11 +130,11 @@ scan_file() {
   done <<EOF
 email${TAB}e${TAB}[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}
 home_path${TAB}i${TAB}(^|[^A-Za-z0-9_-])/(Users|home)/[A-Za-z0-9._-]+/
-token_github${TAB}s${TAB}${L}gh[pousr]_[A-Za-z0-9]{36,}
-token_github_pat${TAB}s${TAB}${L}github_pat_[A-Za-z0-9_]{22,}
-token_sk${TAB}s${TAB}${L}sk-[A-Za-z0-9_-]{20,}
-token_slack${TAB}s${TAB}${L}xox[abp]-[A-Za-z0-9-]{10,}
-token_aws${TAB}s${TAB}${L}AKIA[0-9A-Z]{16}([^A-Za-z0-9_]|\$)
+token_github${TAB}t${TAB}${L}gh[pousr]_[A-Za-z0-9]{36,}
+token_github_pat${TAB}t${TAB}${L}github_pat_[A-Za-z0-9_]{22,}
+token_sk${TAB}t${TAB}${L}sk-[A-Za-z0-9_-]{20,}
+token_slack${TAB}t${TAB}${L}xox[abp]-[A-Za-z0-9-]{10,}
+token_aws${TAB}t${TAB}${L}AKIA[0-9A-Z]{16}([^A-Za-z0-9_]|\$)
 EOF
   # forge slugs — URL contexts and repo fields only (see header: a bare a/b is not a slug). Both
   # extractions are case-INSENSITIVE (a host or key in any case is the same context) and the output

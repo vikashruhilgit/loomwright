@@ -196,6 +196,34 @@ put B "$RQ/ok-slug.md" "$(printf '%s\n' 'A risk-based plan for the task-ledger a
 ms B push
 { [ "$RC" -eq 0 ] && br_has "$RQ/ok-slug.md"; }; check $? "clean prose with risk-/task-, a 40-hex SHA, a sha256: stamp, an allowlisted URL, a reserved-word URL and a .../pull placeholder push (rc=$RC: $OUT)"
 
+echo "== 13a. scrub placeholder tokens (a body that starts with 8 of one character) are not hits =="
+# run automate-2026-12-17-202218, lane L8 (2026-12-21): its job record quoted the test fixture's bait key as an edit
+# anchor and close-out's push was refused `token_sk`. The line below is that record's line, verbatim.
+synced_pair
+put B "$RQ/ok-tok.md" "$(printf '%s\n' \
+  '  - `test-send-telemetry-core.sh` — the `SECRETS` list, anchor `("openai-key",      "sk-AAAAAAAAAAAAAAAAAAAAAAAA1234"),` — extend.' \
+  'bait ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx and github_pat_0000000000000000000000_x' \
+  'hook xoxb-0000000000-placeholder and id AKIAXXXXXXXXXXXXXXXX end')"
+ms B push
+{ [ "$RC" -eq 0 ] && br_has "$RQ/ok-tok.md"; }; check $? "placeholder sk-/ghp_/github_pat_/xoxb-/AKIA tokens push clean (rc=$RC: $OUT)"
+synced_pair
+put B "$RQ/s-mixed.md" "$(printf '%s\n' 'bait sk-AAAAAAAAAAAAAAAAAAAAAAAA1234' 'real sk-Xk9qL2mR7vT4wZ8nB3cF6hJ1')"
+tip="$(br_tip)"; ms B push
+{ [ "$RC" -eq 2 ] && grep -qxF "meta_sync: scrub $RQ/s-mixed.md: token_sk" < <(printf '%s\n' "$OUT") && [ "$(br_tip)" = "$tip" ]; }
+check $? "a real-looking key beside a placeholder still hits token_sk, nothing pushed (rc=$RC: $OUT)"
+printf '%s\n' "$RQ/s-mixed.md" > "$W/mixed.paths"
+OUT="$(bash "$SCRIPT" scrub --paths-from "$W/mixed.paths" --root "$W/B" 2>&1)"
+grep -qF "meta_sync: scrub-hit $RQ/s-mixed.md:2: token_sk" < <(printf '%s' "$OUT")
+check $? "the scrub subcommand names the real key's line (2), not the placeholder's (got: $OUT)"
+# the PR #1264 review's case: a real key with text glued onto it (no delimiter) whose tail holds a run — grep -o takes
+# key and tail as one match, so a run ANYWHERE in it would clear the key; only a run that starts the body is a placeholder
+synced_pair
+put B "$RQ/s-glued.md" "$(printf '%s\n' 'id sk-Xk9qL2mR7vT4wZ8nB3cF6hJ1_run00000000' 'id ghp_Xk9qL2mR7vT4wZ8nB3cF6hJ1pD5sG0yA2eU7AAAAAAAAAA')"
+tip="$(br_tip)"; ms B push
+{ [ "$RC" -eq 2 ] && grep -qxF "meta_sync: scrub $RQ/s-glued.md: token_sk" < <(printf '%s\n' "$OUT") \
+  && grep -qxF "meta_sync: scrub $RQ/s-glued.md: token_github" < <(printf '%s\n' "$OUT") && [ "$(br_tip)" = "$tip" ]; }
+check $? "a real key with a glued-on tail holding a run still hits token_sk and token_github, nothing pushed (rc=$RC: $OUT)"
+
 echo "== 13b. scrub case / quoting variants =="
 synced_pair
 put B "$RQ/v-host-mixed.md" "upstream https://GitHub.com/evilcorp/secret-repo/pull/3"

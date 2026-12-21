@@ -70,9 +70,35 @@ showed exactly one `LOOMWRIGHT_GUARD_P3_CANARY=canary-value-12345` line, proving
 honour an opt-out (or any other env override) written mid-run into `settings.json`/`settings.local.json`
 by an armed agent, closing exactly the bypass route the requirement's §3 describes.
 
+## P4 — the write tools' `PreToolUse` payloads (2026-12-21)
+
+**Launch mode:** `claude 2.1.353`, `claude -p --permission-mode bypassPermissions --settings '<json>'`
+layering a `PreToolUse` hook (matcher `Write|Edit|MultiEdit|NotebookEdit`, `cat >> <log>`) in a
+throwaway git-init'd scratch dir under the home dir, no plugin hook involved. One prompt asked for a
+`Write`, an `Edit`, a `MultiEdit` if that tool exists, a `Write` of a notebook and a `NotebookEdit`.
+Captured BEFORE `guard-path-containment.sh` had any payload-reading code; home paths are scrubbed to
+`/Users/<name>/`.
+
+**Answer:**
+- `Write` (`p4-write-payload.json`): `tool_input.file_path` (absolute) + `content`.
+- `Edit` (`p4-edit-payload.json`): `tool_input.file_path`, `old_string`, `new_string`, `replace_all`.
+- `NotebookEdit` (`p4-notebookedit-payload.json`): the path is `tool_input.notebook_path`, never
+  `file_path` (plus `cell_id`, `new_source`, `edit_mode`); the tool is deferred, loaded via ToolSearch.
+- `MultiEdit`: **not offered** on this build — no payload, no fixture. Its matcher term stays harmless.
+- Every payload carries top-level `session_id`, `cwd`, `transcript_path`
+  (`~/.claude/projects/<key>/<session>.jsonl`) and no `agent_type` on the main thread (as P2), in the
+  compact `"cwd":"…"` form `run-root.sh`'s `lw_guard_alt_dir` reads.
+
+**Consequence:** the guard reads `notebook_path` for `NotebookEdit` and `file_path` for the other three,
+anchors a relative path and the worktree list on `cwd`, and derives its `memory/` and `plans/` roots from
+`transcript_path`. `test-guard-path-containment.sh` builds its payloads from these files. The armed live
+run that followed is `docs/evidence/write-path-containment-guard.md`.
+
 ## Fixture files
 - `p1-run1-payload.json`, `p1-run2-payload.json` — P1's two runs.
 - `p2-outer-bash.json`, `p2-agent-spawn.json`, `p2-inner-subagent-bash.json` — P2's three logged
   payloads in call order.
 - `p3-payload.json` — P3's logged `Bash` payload (paired `env` dump intentionally not committed —
   environment dumps routinely carry secrets; the canary hit is described above instead).
+- `p4-write-payload.json`, `p4-edit-payload.json`, `p4-notebookedit-payload.json` — P4's write-tool
+  payloads (no `MultiEdit` file: the tool is absent on the probed build).

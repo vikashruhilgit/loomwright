@@ -466,11 +466,41 @@ _lanes_stopped_reason() {
     printf 'its driver stopped this pass (%s), so a continued session only re-reads that stop — resume once with lane-launch --resume-run %s' "$tok" "$2"
   fi
 }
+# _lanes_continue_sig <lane_dir> <run_id> — a fingerprint of the lane driver's pending instruction (cksum of its
+# pending_text), or exit 1 when the sidecar has none.
+_lanes_continue_sig() {
+  local t; t="$(jq -r '.pending_text // empty' "$1/.supervisor/automate/$2.next-step.json" 2>/dev/null)" || return 1
+  [ -n "$t" ] || return 1
+  printf '%s' "$t" | cksum | awk '{ print $1 "-" $2 }'
+}
+# _lanes_continue_unrun <lane_dir> <run_id> — exit 0 when the lane's last `--continue` left its driver's pending
+# instruction exactly as it found it: `<lane_dir>.continued` (written by that --continue) holds the same fingerprint.
+# The fixed continue message is decision-free, so a resumed session that decides on its own not to run the step
+# (run automate-2026-12-17-202218, lane L7: "still on hold" from its own conversation, its re-pick's Launch Pad spawn
+# pending since 2026-12-19) ends with nothing changed, and another --continue does the same. The second line,
+# `resume-run`, is written by a --resume-run launch made while the fingerprint still matched.
+_lanes_continue_unrun() {
+  local f="$1.continued" s
+  [ -s "$f" ] || return 1
+  s="$(_lanes_continue_sig "$1" "$2")" || return 1
+  [ "$(head -n 1 "$f")" = "$s" ]
+}
+# _lanes_continue_unrun_reason <lane_dir> <run_id> — what to do about it: --resume-run, which reaches RECONCILE and
+# re-picks (and with it every step a re-pick runs, the RUN-entry asks included); after a --resume-run that still
+# left the same step unrun, the owner decides.
+_lanes_continue_unrun_reason() {
+  if [ "$(sed -n 2p "$1.continued" 2>/dev/null)" = resume-run ]; then
+    printf 'its driver'"'"'s pending step stayed unrun after a --continue and a --resume-run — the owner decides; a resume is lane-launch --resume-run %s' "$2"
+  else
+    printf 'its last --continue ended with its driver'"'"'s pending step unrun, so another would do the same — resume once with lane-launch --resume-run %s' "$2"
+  fi
+}
 # _lanes_stalled_reason <lane_dir> <run_id> <runfile> <pr or empty> <stream log> <now> — a `stalled` lane's reason,
 # which names the one resume that does anything for it.
 _lanes_stalled_reason() {
   local rs
   if _lanes_driver_stopped "$1" "$2"; then _lanes_stopped_reason "$3" "$2" "$4"; return 0; fi
+  if _lanes_continue_unrun "$1" "$2"; then _lanes_continue_unrun_reason "$1" "$2"; return 0; fi
   if rs="$(_lanes_resume_in_flight "$5" "$1/.supervisor/inbox" "$6" any)"; then
     printf 'process gone after answer %s, no resumed process — resume once with lane-launch --continue' "$rs"
   else

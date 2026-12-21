@@ -155,14 +155,16 @@ import json, sys, re, os, hashlib, subprocess
 
 # ---------------------------------------------------------------------------
 # Privacy regex deny-list — MUST stay aligned with send-telemetry.sh wrapper
-# and docs/TELEMETRY.md. The first 8 tuples are the wrapper's mapping; the 9th
-# (.env-style assignment, multiline) is body-only per Subtask #2a guidance.
+# and docs/TELEMETRY.md. Every row except the last, body-only `env-assignment`
+# row (.env-style assignment, multiline) is the wrapper's mapping (per Subtask
+# #2a guidance); test-send-telemetry-core.sh's parity case pins the two copies.
 # Defined (with the two helpers below) BEFORE any exit point: the test
 # harness exec()s this source and calls them directly.
 # ---------------------------------------------------------------------------
 PRIVACY_PATTERNS = [
     (re.compile(r"sk-[A-Za-z0-9]{20,}"),                                 "openai-key"),
-    (re.compile(r"ghp_[A-Za-z0-9]{20,}"),                                "github-token"),
+    (re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),                          "github-token"),
+    (re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),                        "github-pat"),
     (re.compile(r"(?i)api[_-]?key\s*[:=]\s*\S+"),                        "api-key"),
     (re.compile(r"Bearer\s+\S+"),                                        "bearer"),
     (re.compile(r"(?i)password\s*[:=]\s*\S+"),                           "password"),

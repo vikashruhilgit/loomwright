@@ -282,6 +282,10 @@ w guard-finalize-publish.sh -
 # appends `merge-overlap: owner accepted …` to each overlapping wave's run file through `automate-helpers.sh
 # progress-append`; skipped under host mode.
 w guard-merge-overlap.sh '.supervisor/automate/<run_id>.md'
+# guard-path-containment.sh — the PreToolUse[Write|Edit|MultiEdit|NotebookEdit] containment guard: reads the
+# guard markers, the payload and `git worktree list`, resolves the write path (contained-path-lib.sh) and prints
+# a decision; no write construct.
+w guard-path-containment.sh -
 # guard-lane-wait-armed.sh — a Stop reminder: reads the run lock, the lane table, the lane-wait marker /
 # seen ledger and each lane's inbox (sourcing automate-lanes.sh for its readers only), prints a decision.
 w guard-lane-wait-armed.sh -
