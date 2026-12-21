@@ -542,6 +542,31 @@ NF_PR_WANT="its driver stopped this pass (PR $nf_pr open), so a continued sessio
 check "NF13 a stop with an open PR reads stalled, naming the PR and --resume-run" "$(nf_lane)" "stalled|$NF_PR_WANT"
 n_nf="$(claude_calls)"; out="$(bash "$S" lane-launch "$SGL/L2" --owner-command "$OWN" --continue 2>&1)"; rc=$?
 check "NF13b --continue refuses it too, no session started" "$rc|$(( $(claude_calls) - n_nf ))|$out" "1|0|lane-launch: refused — L2 — $NF_PR_WANT"
+# NF14 — a --continue whose session ran nothing (run automate-2026-12-17-202218, lane L7: its re-pick's Launch Pad spawn
+# pending since 2026-12-19, every wake's continued session answering "still on hold" from its own conversation, so the
+# next stall named --continue again, for ever). The stub session changes nothing, exactly like that session.
+NF_UNRUN="its last --continue ended with its driver's pending step unrun, so another would do the same — resume once with lane-launch --resume-run $NF_RUN"
+nf_base; rm -f "$SGL/L2.continued"; n_nf="$(claude_calls)"
+out="$(LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-launch "$SGL/L2" --owner-command "$OWN" --continue 2>&1)"; rc=$?; wait_gone "$SGL/L2"
+check "NF14 the first --continue launches once and records the pending step it was sent for" \
+  "$rc|$(( $(claude_calls) - n_nf ))|$(wc -l < "$SGL/L2.continued" | tr -d ' ')" "0|1|1"
+check "NF14b the session ran nothing ⇒ stalled, its reason names --resume-run" "$(nf_lane)" "stalled|$NF_UNRUN"
+n_nf="$(claude_calls)"; out="$(LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-launch "$SGL/L2" --owner-command "$OWN" --continue 2>&1)"; rc=$?
+check "NF14c a second --continue is refused, no session started, naming the resume" "$rc|$(( $(claude_calls) - n_nf ))|$out" "1|0|lane-launch: refused — L2 — $NF_UNRUN"
+awk -F'\t' -v OFS='\t' '$1 == "L2" { $8 = "launched"; $10 = "-" } { print }' "$SGT" > "$SGT.t" && mv "$SGT.t" "$SGT"
+out="$(LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-launch "$SGL/L2" --owner-command "$OWN" --resume-run "$NF_RUN" 2>&1)"; rc=$?; wait_gone "$SGL/L2"
+check "NF14d --resume-run launches once, with the lane's own resume command, and marks the record" \
+  "$rc|$(( $(claude_calls) - n_nf ))|$(grep '^STDIN' "$STUB_LOG" | tail -1 | grep -c "/loomwright:automate --resume $NF_RUN")|$(sed -n 2p "$SGL/L2.continued")" "0|1|1|resume-run"
+# the stub resumed session ran nothing either (the step is still the one the --continue was sent for) ⇒ the owner
+check "NF14e the same step still unrun after that resume ⇒ the owner decides" "$(nf_lane)" \
+  "stalled|its driver's pending step stayed unrun after a --continue and a --resume-run — the owner decides; a resume is lane-launch --resume-run $NF_RUN"
+# a session that does run the resume reaches RECONCILE: the real driver re-picks, and its new pending step is the
+# driver moving on, so the record no longer matches and the next stall is the plain --continue one
+out="$(nf_resume nf-3)"
+check "NF14f the resume reaches RECONCILE: the real driver re-picks and prints the Launch Pad spawn" "$(jq -r '.do + "|" + .step + "|" + .phase' <<<"$out" 2>/dev/null)" "spawn|plan|launch-pad"
+check "NF14g … a pending step written since the --continue reads the plain --continue stall" "$(nf_lane)" \
+  "stalled|process gone, run file not parked, no pending question — resume once with lane-launch --continue"
+rm -f "$SGL/L2.continued"
 # SM — the brief's Pin mutations for Part B: each one-line edit turns its pin red (built from $SB like SC9, gated)
 sg_mut() { # <name> <anchor (once in $SB)> <replacement> — the mutant entry's path, or nothing
   local d="$T/sgmut/$1" c
@@ -803,3 +828,16 @@ printf -- '- 2026-11-04T10:08:00Z scope re-gate released (continue — supersede
 sr_red "SRM12 the unrecorded carry dropped turns SRC2c red" "$m" "requirement version unrecorded planned from reqs/y.md — carried Continue anyway: unrecorded..$SGV_y2" \
   "$([ -n "$m" ] && bash "$m" lane-req-carry "$SGL/L2" 2>&1)"
 sg_meta -
+# NF14m — the brief's pin mutation for the unrun --continue: with the stall's record check dropped, NF14b's lane reads
+# the plain --continue stall again (the L7 loop), so the pin is not vacuous.
+nf_base; rm -f "$SGL/L2.continued"
+jq -r '.pending_text' "$SGL/L2/.supervisor/automate/$NF_RUN.next-step.json" | tr -d '\n' | cksum | awk '{ print $1 "-" $2 }' > "$SGL/L2.continued"
+check "NF14m-a a matching record reads the unrun stall (the fixture the mutant runs on)" "$(nf_lane)" "stalled|$NF_UNRUN"
+m="$(sg_mut nf14m 'if _lanes_continue_unrun "$1" "$2"; then _lanes_continue_unrun_reason "$1" "$2"; return 0; fi' ':')"
+if [ -z "$m" ]; then bad "NF14m mutant not built (anchor not once, empty, no difference, or bash -n failed)"
+else
+  got="$(LOOMWRIGHT_GH_BIN="$SGR/bin/gh" bash "$m" lane-status "$SGRF" --json 2>/dev/null | jq -r '.lanes[] | select(.lane == "L2") | .state + "|" + .reason')"
+  if [ "$got" != "stalled|$NF_UNRUN" ]; then ok "NF14m the record check dropped turns NF14b red (mutant: ${got:0:80})"
+  else bad "NF14m — the mutant still passes: the pin is vacuous"; fi
+fi
+rm -f "$SGL/L2.continued"

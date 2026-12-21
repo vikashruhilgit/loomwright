@@ -537,6 +537,10 @@ _lanes_launch_go() {
     [ "$resume_run" = "$LN_RUN" ] || { echo "lane-launch: refused — $LN_LANE resumes only its own run ($LN_RUN), not '$resume_run'"; return 1; }
     [ -f "$LN_DIR/.supervisor/automate/$LN_RUN.md" ] || { echo "lane-launch: refused — no run file $LN_RUN.md in $LN_LANE"; return 1; }
     _lanes_cheap_ready || return 1; ch="$LN_CH"
+    # a resume after a --continue that left the step unrun: marked, so the same outcome again goes to the owner
+    if _lanes_continue_unrun "$LN_DIR" "$LN_RUN" && [ "$(sed -n 2p "$LN_DIR.continued")" != resume-run ]; then
+      printf 'resume-run\n' >> "$LN_DIR.continued"
+    fi
     if [ -n "$LN_NOTE_FILE" ]; then
       _lanes_note_queue; case $? in 0) ;; 5) return 5 ;; *) echo "lane-launch: refused — $LN_LANE — cannot write the owner note into $LN_LANE's inbox"; return 1 ;; esac
     fi
@@ -569,10 +573,16 @@ _lanes_launch_go() {
     if _lanes_driver_stopped "$LN_DIR" "$LN_RUN"; then
       echo "lane-launch: refused — $LN_LANE — $(_lanes_stopped_reason "$LN_DIR/.supervisor/automate/$LN_RUN.md" "$LN_RUN" "$(_lanes_dash "$(_lanes_runfile_fields "$LN_DIR/.supervisor/automate/$LN_RUN.md" | cut -f3)")")"; return 1
     fi
+    # a --continue that already left the driver's pending step unrun: another would do the same (_lanes_continue_unrun)
+    if _lanes_continue_unrun "$LN_DIR" "$LN_RUN"; then
+      echo "lane-launch: refused — $LN_LANE — $(_lanes_continue_unrun_reason "$LN_DIR" "$LN_RUN")"; return 1
+    fi
     local sid; sid="$(_lanes_session_id)"
     [ -n "$sid" ] || { echo "lane-launch: refused — $LN_LANE has no recorded session to continue"; return 1; }
     _lanes_cheap_ready || return 1
-    _lanes_spawn "$LANE_CONTINUE_MSG" "$sid" "(continue)"
+    # record what the driver asked for when this --continue was sent; unchanged at the next stall ⇒ --resume-run
+    _lanes_continue_sig "$LN_DIR" "$LN_RUN" > "$LN_DIR.continued" 2>/dev/null || rm -f "$LN_DIR.continued"
+    _lanes_spawn "$LANE_CONTINUE_MSG" "$sid" "(continue)" || { rm -f "$LN_DIR.continued"; return 1; }
   else
     [ -s "$LN_DIR/.supervisor/lane-backlog.md" ] || { echo "lane-launch: refused — $LN_LANE has no backlog (setup incomplete)"; return 1; }
     jq -e '[.hooks.PreToolUse[]?.hooks[]?.command] | any(test("automate-lanes.sh\" relay-hook"))' \
