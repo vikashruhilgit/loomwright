@@ -1,6 +1,7 @@
 # Telemetry privacy list catches every GitHub token prefix
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1262
 
 Source: `loomwright-archive/requirements/batchB/2026-10-30-073112-per-run-credentials-and-connectors-ledger.md`, Part C (privacy patterns) only. The credentials ledger (Parts A and B) is deferred and is not part of this story.
 
@@ -111,3 +112,9 @@ changelog.d/telemetry-privacy-github-token-prefixes.md
 - **More restating surfaces.** `skills/telemetry/SKILL.md`, `.claude-plugin/README.md` and the stderr-redaction section of `TELEMETRY.md` also name only `ghp_`; the source listed `TELEMETRY.md` only.
 - **Bait fixtures added.** The source extended only `test-send-telemetry-core.sh`. This story also adds one `secrets-bait-*` fixture per new prefix to the `test-telemetry.sh` matrix, and a first test of the wrapper's redactor.
 - **`meta-sync.d/scrub.sh` checked:** it already covers `gh[pousr]_` and `github_pat_`. It is unchanged and named as a non-goal.
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-21T11:11:14Z
+- **Brief:** .supervisor/jobs/done/2026-12-21-telemetry-privacy-github-token-prefixes.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1262
