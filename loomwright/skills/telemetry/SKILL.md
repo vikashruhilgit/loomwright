@@ -98,8 +98,9 @@ To stop sending: `/telemetry disable`. To inspect state:
   subtask / failing-test names, task ids, repo names, PR numbers, branches,
   file paths, line numbers, or the result block (the `include_result_block`
   key is inert).
-- Anything matching the privacy whitelist: API keys (`sk-...`,
-  `ghp_...`), `Bearer` tokens, `api_key` / `password` patterns,
+- Anything matching the privacy whitelist: API keys (`sk-...`),
+  GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`),
+  `Bearer` tokens, `api_key` / `password` patterns,
   `/Users/<name>/` and `/home/<name>/` paths, email addresses, or raw
   `.env`-style assignments. A single match -> core exits `2`
   (`privacy_blocked`), structured log entry names which pattern hit
