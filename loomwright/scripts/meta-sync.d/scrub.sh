@@ -56,12 +56,15 @@ email_matches() {
   env LC_ALL=C grep -v -i -E -e "^[0-9]+:${EMAIL_RESERVED_EXEMPT}\$" "$all.1" 2>/dev/null
 }
 
-# TOKEN_PLACEHOLDER_RUN — a token rule match holding a run of this many (or more) of ONE character
-# is a placeholder, not a hit: test fixtures and briefs quote bait keys such as
+# TOKEN_PLACEHOLDER_RUN — a token rule match whose body (the characters right after its prefix: `sk-`,
+# `ghp_`, `github_pat_`, `xoxb-`, `AKIA`) STARTS with a run of this many of ONE character is a
+# placeholder, not a hit: test fixtures and briefs quote bait keys such as
 # `sk-AAAAAAAAAAAAAAAAAAAAAAAA1234` or `ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`, and a job record that
 # names one as an edit anchor (run automate-2026-12-17-202218, lane L8, 2026-12-21: `scrub …: token_sk`
 # on `("openai-key", "sk-AAAA…1234")`) leaks nothing. An issued key is random over 36+ symbols, so 8 of
-# one symbol in a row is one in 10^11 or rarer per position: no real key is waved through. Every other
+# one symbol at the start of its body is one in 10^11 or rarer: no real key is waved through. The run
+# must START the body: four of the rules have no right boundary, so `grep -o` also takes any text glued
+# onto a real key, and a run inside that tail must never clear the key in front of it. Every other
 # match on the file still decides — one real-looking key beside a placeholder still hits.
 TOKEN_PLACEHOLDER_RUN=8
 
@@ -74,10 +77,10 @@ token_matches() {
   env LC_ALL=C grep -a -n -o -E -e "$1" "$2" > "$all" 2>/dev/null; rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
   env LC_ALL=C awk -v n="$TOKEN_PLACEHOLDER_RUN" '{
-      m = $0; sub(/^[0-9]+:/, "", m); run = 1; ph = 0
-      for (i = 2; i <= length(m); i++) {
-        if (substr(m, i, 1) == substr(m, i - 1, 1)) { if (++run >= n) { ph = 1; break } } else run = 1
-      }
+      m = $0; sub(/^[0-9]+:/, "", m); sub(/^[^A-Za-z0-9_]/, "", m)   # the line number, the left boundary
+      if (!sub(/^(gh[pousr]_|github_pat_|sk-|xox[abp]-|AKIA)/, "", m)) { print; hit = 1; next }   # no known prefix: a hit
+      b = substr(m, 1, n); ph = (length(b) == n)
+      for (i = 2; ph && i <= n; i++) if (substr(b, i, 1) != substr(b, 1, 1)) ph = 0
       if (!ph) { print; hit = 1 }
     } END { exit hit ? 0 : 1 }' "$all"
 }
