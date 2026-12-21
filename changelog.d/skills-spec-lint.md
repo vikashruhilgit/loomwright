@@ -8,4 +8,5 @@ SKILL.md over the line budget, naming the hard size gate that applies. Every lim
 `loomwright/docs/skills-spec.json`, which cites its sources (the Agent Skills specification and the Claude Code skills
 docs, read 2026-11-09); the suite fails closed with `skills-spec unreadable` when that file is missing, malformed or
 incomplete. Fixture mutants prove each rule goes red. The `rules` skill's description, the one over the length limit,
-is shortened (rules skill 1.4.2) with every dropped detail already stated in its body.
+is shortened (rules skill 1.4.2) with every dropped detail already stated in its body, and single-quoted:
+as a plain value its `: ` made the frontmatter invalid YAML, which the suite now reports too.

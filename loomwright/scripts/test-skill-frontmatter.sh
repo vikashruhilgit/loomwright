@@ -15,7 +15,8 @@
 #   - the frontmatter carries exactly one `name:` key and its value equals <dir>;
 #   - `name` matches name_pattern and is at most name_max characters;
 #   - every required_keys entry is present once and non-empty; `version` matches version_pattern;
-#   - `description` is a single-line scalar (no block scalar, no unclosed quote, no continuation line)
+#   - `description` is a single-line scalar (no block scalar, no unclosed quote, no continuation line —
+#     a blank line does not end one — and no plain value holding `: ` or ending in `:`)
 #     of at most description_max CHARACTERS after unquoting (counted by jq, so not bytes).
 #   - A file over advisory_max_lines gets an ADVISORY line naming the hard size gate that does apply
 #     (scripts/check-token-budget.sh for loomwright/, `none` elsewhere). An advisory never fails.
@@ -53,6 +54,7 @@ jq -e '(.name_pattern | type == "string" and length > 0)
    and (.version_pattern | type == "string" and length > 0)
    and ([.name_max, .description_max, .advisory_max_lines]
         | all(type == "number" and . > 0 and . == floor))
+   and ([.name_max, .description_max, .advisory_max_lines] | all(tostring | test("^[0-9]+$")))
    and (.required_keys | type == "array" and length > 0 and all(type == "string" and length > 0))
    and (.sources | type == "array" and length > 0)' "$SPEC" >/dev/null 2>&1 \
   || spec_unreadable "a key is missing or has the wrong type (need name_pattern, version_pattern, name_max, description_max, advisory_max_lines, required_keys, sources)"
@@ -156,13 +158,16 @@ check_root() {
     # continuation line after the `description:` line. Classified from the RAW value (fm_values `raw`),
     # so a quoted description whose text starts with `>` or `"` is not misread; comment-only lines
     # after `description:` are not continuations.
+    # A plain value holding `: ` (or ending in `:`) is a nested mapping indicator, so YAML rejects the
+    # whole frontmatter. Blank lines do not end a plain scalar, so they are skipped like comments.
     # Each cause names itself after the shared text, so case (4a) pins each one on its own.
     rv="$(fm_values "$fm" description raw)"
     case "$rv" in
       P\>* | P\|*) echo "VIOLATION $rel: description is not a single-line scalar (block scalar '${rv#P}')"; continue ;;
       U*) echo "VIOLATION $rel: description is not a single-line scalar (unclosed quote)"; continue ;;
+      P*": "* | P*":	"* | P*":") echo "VIOLATION $rel: description is not a single-line scalar (plain value contains ': ')"; continue ;;
     esac
-    if awk 'index($0, "description:") == 1 { p = 1; next } p && /^[ \t]*#/ { next }
+    if awk 'index($0, "description:") == 1 { p = 1; next } p && /^[ \t]*(#.*)?$/ { next }
             p && /^[ \t]+[^ \t]/ { f = 1 } { p = 0 }
             END { exit !f }' <<< "$fm"; then
       echo "VIOLATION $rel: description is not a single-line scalar (continuation line)"; continue
@@ -283,6 +288,33 @@ description: first line
   continued line
 $V
 $L")" "description is not a single-line scalar (continuation line)"
+expect "a plain description continued after a blank line is reported" \
+  "$(fixture "name: alpha
+description: first line
+
+  continued line
+$V
+$L")" "description is not a single-line scalar (continuation line)"
+expect "a plain description containing ': ' is reported" \
+  "$(fixture "name: alpha
+description: does a thing: and more
+$V
+$L")" "description is not a single-line scalar (plain value contains ': ')"
+expect "a plain description ending in ':' is reported" \
+  "$(fixture "name: alpha
+description: does a thing:
+$V
+$L")" "description is not a single-line scalar (plain value contains ': ')"
+clean "a quoted description containing ': ' passes" \
+  "$(fixture "name: alpha
+description: 'does a thing: and more'
+$V
+$L")"
+clean "a plain description with a ':' not followed by a space passes (a URL, a::b)" \
+  "$(fixture "name: alpha
+description: see https://example.com and a::b
+$V
+$L")"
 clean "a quoted description containing ' #123' passes (a # inside quotes is text)" \
   "$(fixture "name: alpha
 description: \"Fixes issue #123 handling\"
@@ -390,12 +422,35 @@ echo "-- (4d) a missing, malformed or incomplete spec fails CLOSED"
 cp "$SPEC" "$SCRATCH/spec-good.json" || { echo "SETUP FAILURE: copy of $SPEC failed" >&2; exit 2; }
 printf '{ "description_max": ' > "$SCRATCH/spec-malformed.json"
 jq 'del(.description_max)' "$SPEC" > "$SCRATCH/spec-nodesc.json" || { echo "SETUP FAILURE: jq del failed" >&2; exit 2; }
+# Float- and exponent-spelled integers (`N.0`, `5e2`): jq 1.7 prints them back as `N.0` / `5E+2`,
+# which `[ -gt ]` rejects, so the advisory (or a limit check) would silently never run. Spelled by
+# text edit of the committed spec, so no limit literal enters this file.
+adv="$(jq -r '.advisory_max_lines' "$SPEC")"; am="$adv"; ae=0
+while [ "${am%0}" != "$am" ]; do am="${am%0}"; ae=$((ae + 1)); done   # trailing zeros → exponent (N00 → Ne2)
+sed "s/\"advisory_max_lines\": *$adv/\"advisory_max_lines\": $adv.0/" "$SPEC" > "$SCRATCH/spec-float.json" \
+  && sed "s/\"advisory_max_lines\": *$adv/\"advisory_max_lines\": ${am}e$ae/" "$SPEC" > "$SCRATCH/spec-exponent.json" \
+  || { echo "SETUP FAILURE: float/exponent spec edit failed" >&2; exit 2; }
+grep -qF "$adv.0" "$SCRATCH/spec-float.json" && grep -qF "${am}e$ae" "$SCRATCH/spec-exponent.json" \
+  || { echo "SETUP FAILURE: float/exponent spec edit did not apply" >&2; exit 2; }
 po="$(bash "$SELF" --spec-probe "$SCRATCH/spec-good.json" 2>&1)"; prc=$?
 [ "$prc" -eq 0 ] && grep -q '^skills-spec ok$' <<< "$po" && ok "(4) the committed spec loads (probe control)" || no "(4) the committed spec did not load (rc $prc): $po"
 for c in missing malformed nodesc; do
   po="$(bash "$SELF" --spec-probe "$SCRATCH/spec-$c.json" 2>&1)"; prc=$?
   [ "$prc" -ne 0 ] && grep -q 'skills-spec unreadable' <<< "$po" \
     && ok "(4) a $c spec exits non-zero with 'skills-spec unreadable'" || no "(4) a $c spec: rc $prc, output: $po"
+done
+# A jq that normalises the spelling back to digits (jq 1.6) loads it safely; what must never happen
+# is a spec that loads while jq prints a non-integer the suite then compares with `-gt`.
+for c in float exponent; do
+  po="$(bash "$SELF" --spec-probe "$SCRATCH/spec-$c.json" 2>&1)"; prc=$?
+  pv="$(jq -r '.advisory_max_lines' "$SCRATCH/spec-$c.json")"
+  if [ "$prc" -ne 0 ]; then
+    grep -q 'skills-spec unreadable' <<< "$po" && ok "(4) a $c-spelled limit ('$pv') exits non-zero with 'skills-spec unreadable'" \
+      || no "(4) a $c spec: rc $prc without 'skills-spec unreadable': $po"
+  else
+    [[ "$pv" =~ ^[0-9]+$ ]] && ok "(4) a $c-spelled limit loads only because jq prints it as digits ('$pv')" \
+      || no "(4) a $c-spelled limit ('$pv') loaded although jq prints it as a non-integer"
+  fi
 done
 
 echo "-- (4e) no limit is restated in this suite"
