@@ -26,6 +26,8 @@
 #  12. scrub with an EMPTY allowlist -> every forge slug is a hit (fail closed)
 #  13. scrub negative: risk-/task- prose, 40-hex SHA, sha256: stamp, allowlisted URL, a reserved-word
 #      URL and a github.com/.../pull placeholder -> exit 0
+#  13a. scrub placeholder tokens: a body starting with 8 of one character pushes clean; a real key beside
+#      one, or with a glued-on tail holding a run, still hits (the 2026-12-21 L8 job record's line verbatim)
 #  13b. scrub case / quoting variants: a mixed- and upper-case forge host, a single-quoted and a
 #      capitalised repo key, a lowercase /users/ home path -> each named, exit 2; the allowlisted
 #      slug in mixed case / single quotes still passes
