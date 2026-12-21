@@ -79,14 +79,28 @@ frontmatter() {
        END { if (closed) printf "%s", buf }' "$1"
 }
 
-# fm_values <frontmatter> <key> → every value of a top-level `<key>:` line, unquoted, comment-stripped.
+# fm_values <frontmatter> <key> [raw] → every value of a top-level `<key>:` line, unquoted, comment-stripped.
+# A quoted value runs to its matching closing quote (a `#` inside the quotes is text, `\"` and `''` are
+# escapes) and only what follows that quote is dropped; a plain value loses a `#` comment that starts
+# it or follows whitespace (`key: # x` is empty, as YAML reads it). With `raw`, each value is printed
+# still quoted and prefixed with its shape: Q = closed quote, U = quote that never closes on its line,
+# P = plain — so a caller classifies the text as written, not the unquoted result.
 fm_values() {
-  awk -v k="$2" 'BEGIN { q = sprintf("%c", 39) }
+  awk -v k="$2" -v raw="${3:-}" 'BEGIN { q = sprintf("%c", 39) }
     index($0, k ":") == 1 {
-      v = substr($0, length(k) + 2); sub(/^[ \t]+/, "", v); sub(/[ \t]+#.*$/, "", v); sub(/[ \t]+$/, "", v)
-      f = substr(v, 1, 1); l = substr(v, length(v), 1)
-      if (length(v) >= 2 && ((f == "\"" && l == "\"") || (f == q && l == q))) v = substr(v, 2, length(v) - 2)
-      print v }' <<< "$1"
+      v = substr($0, length(k) + 2); sub(/^[ \t]+/, "", v); f = substr(v, 1, 1); s = "P"
+      if (f == "\"" || f == q) {
+        e = 0; i = 2
+        while (i <= length(v)) {
+          ch = substr(v, i, 1)
+          if (f == "\"" && ch == "\\") { i += 2; continue }
+          if (ch == f) { if (f == q && substr(v, i + 1, 1) == q) { i += 2; continue }; e = i; break }
+          i++
+        }
+        if (e) { s = "Q"; b = substr(v, 2, e - 2); if (f == q) gsub(q q, q, b); v = raw ? substr(v, 1, e) : b }
+        else { s = "U"; sub(/[ \t]+$/, "", v) }
+      } else { sub(/(^|[ \t]+)#.*$/, "", v); sub(/[ \t]+$/, "", v) }
+      print (raw ? s : "") v }' <<< "$1"
 }
 
 # chars <string> → its length in characters (code points), locale-independent: bash ${#v} and awk
@@ -97,7 +111,7 @@ chars() { jq -R length <<< "$1"; }
 # prints no VIOLATION when every skill conforms.
 # Also prints `COUNT <n>` last, so a caller can refuse a 0-file run (a vacuous green).
 check_root() {
-  local root="$1" f rel dir fm names n count=0 k c v d nl gate
+  local root="$1" f rel dir fm names n count=0 k c v d rv nl gate
   for f in "$root"/*/skills/*/SKILL.md; do
     [ -f "$f" ] || continue
     count=$((count + 1))
@@ -138,14 +152,18 @@ check_root() {
     [ "$c" -eq 1 ] || continue
     d="$(fm_values "$fm" description)"
     # Not a single-line scalar: a block-scalar indicator (`>`, `|` and every variant — a plain scalar
-    # cannot start with either), a quote fm_values did not strip (it opens but does not close on its
-    # line), or an indented continuation line after the `description:` line.
+    # cannot start with either), a quote that opens but does not close on its line, or an indented
+    # continuation line after the `description:` line. Classified from the RAW value (fm_values `raw`),
+    # so a quoted description whose text starts with `>` or `"` is not misread; comment-only lines
+    # after `description:` are not continuations.
     # Each cause names itself after the shared text, so case (4a) pins each one on its own.
-    case "$d" in
-      \>* | \|*) echo "VIOLATION $rel: description is not a single-line scalar (block scalar '$d')"; continue ;;
-      \"* | \'*) echo "VIOLATION $rel: description is not a single-line scalar (unclosed quote)"; continue ;;
+    rv="$(fm_values "$fm" description raw)"
+    case "$rv" in
+      P\>* | P\|*) echo "VIOLATION $rel: description is not a single-line scalar (block scalar '${rv#P}')"; continue ;;
+      U*) echo "VIOLATION $rel: description is not a single-line scalar (unclosed quote)"; continue ;;
     esac
-    if awk 'index($0, "description:") == 1 { p = 1; next } p && /^[ \t]+[^ \t]/ { f = 1 } { p = 0 }
+    if awk 'index($0, "description:") == 1 { p = 1; next } p && /^[ \t]*#/ { next }
+            p && /^[ \t]+[^ \t]/ { f = 1 } { p = 0 }
             END { exit !f }' <<< "$fm"; then
       echo "VIOLATION $rel: description is not a single-line scalar (continuation line)"; continue
     fi
@@ -210,7 +228,7 @@ fixture() {
 # expect <label> <root> <needle> → ok when check_root reports a VIOLATION line containing <needle>.
 expect() {
   local r; r="$(check_root "$2")"
-  grep '^VIOLATION' <<< "$r" | grep -qF -- "$3" && ok "(4) $1" || no "(4) $1 — no VIOLATION containing '$3' in: $(grep -v '^COUNT' <<< "$r" | head -n3)"
+  grep -qF -- "$3" < <(grep '^VIOLATION' <<< "$r") && ok "(4) $1" || no "(4) $1 — no VIOLATION containing '$3' in: $(grep -v '^COUNT' <<< "$r" | head -n3)"
 }
 # clean <label> <root> → ok when check_root reports no VIOLATION at all.
 clean() {
@@ -265,6 +283,27 @@ description: first line
   continued line
 $V
 $L")" "description is not a single-line scalar (continuation line)"
+clean "a quoted description containing ' #123' passes (a # inside quotes is text)" \
+  "$(fixture "name: alpha
+description: \"Fixes issue #123 handling\"
+$V
+$L")"
+clean "a single-quoted description whose text starts with a double quote passes" \
+  "$(fixture "name: alpha
+description: '\"Hello\" world'
+$V
+$L")"
+clean "a quoted description whose text starts with '>' passes (not a block scalar)" \
+  "$(fixture "name: alpha
+description: \">= 2 inputs are needed\"
+$V
+$L")"
+clean "a plain description followed by an indented comment-only line passes" \
+  "$(fixture "name: alpha
+description: a plain line
+  # a comment
+$V
+$L")"
 
 echo "-- (4b) description presence, name shape, required keys"
 expect "a skill with no description: is reported" "$(fixture "name: alpha
@@ -319,6 +358,14 @@ expect "an empty lastUpdated: \"\" is reported" "$(fixture "name: alpha
 $D
 $V
 lastUpdated: \"\"")" "empty required key lastUpdated"
+expect "a comment-only description: # x is reported as empty" "$(fixture "name: alpha
+description: # x
+$V
+$L")" "empty required key description"
+expect "a comment-only lastUpdated: # x is reported as empty" "$(fixture "name: alpha
+$D
+$V
+lastUpdated: # x")" "empty required key lastUpdated"
 
 echo "-- (4c) the line-size advisory never fails"
 filler="$(awk -v n="$ADV_MAX" 'BEGIN { for (i = 0; i < n; i++) print "x" }')"
