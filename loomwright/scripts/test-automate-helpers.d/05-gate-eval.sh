@@ -582,7 +582,7 @@ reset_live
 # One resolver, two consumers: the gate_eval() body (comments excluded) names the sibling
 # resolve-base-branch.sh exactly once and invokes it exactly once, and condition 6 hands
 # classify-risk.sh `origin/$base_b` — the value condition 2 resolved and checked.
-GE_BODY_CODE="$(awk '/^gate_eval\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$HERE/automate-helpers.sh" | grep -v '^[[:space:]]*#')"
+GE_BODY_CODE="$(tah_gate_code "$HERE/automate-helpers.sh" | grep -v '^[[:space:]]*#')"
 GE_RBB_NAMES="$(printf '%s\n' "$GE_BODY_CODE" | grep -c 'resolve-base-branch\.sh')"
 GE_RBB_CALLS="$(printf '%s\n' "$GE_BODY_CODE" | grep -c 'bash "\$rbb_bin"')"
 GE_RISK_BASE="$(printf '%s\n' "$GE_BODY_CODE" | grep -c 'bash "\$risk_bin" "origin/\$base_b" "\$live_head"')"

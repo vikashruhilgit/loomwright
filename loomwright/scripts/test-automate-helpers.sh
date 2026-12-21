@@ -274,6 +274,10 @@ ah_build_bundle() {
   echo "$d/automate-helpers.sh"
 }
 H="$(ah_build_bundle)" || { echo "FAIL: could not build the automate-helpers.sh bundle"; exit 1; }
+# tah_gate_code <automate-helpers.sh> — the gate's decision code, the region GE_BODY_CKSUM pins and 05-gate-eval
+# reads: from the shared condition-id list (`_GE_CONDITION_IDS=`) through gate_eval()'s closing `}` at column 0
+# (the condition functions, the runner _ge_run and the entry). No such line prints nothing (the pin fails closed).
+tah_gate_code() { awk '/^_GE_CONDITION_IDS=/ { on = 1 } on { print } on && /^gate_eval\(\) \{/ { g = 1 } g && /^}/ { exit }' "$1"; }
 
 pass=0; fail=0
 ok() { echo "  ok: $1"; pass=$((pass+1)); }
@@ -416,8 +420,8 @@ bash "$HERE/fixtures/automate-loop-split/assemble.sh" "$HERE/../docs/result-sche
 # an empty operand on every bash; 20-standalone-guard's SG3 pins it.
 cd() { if [ "$#" -ge 1 ] && [ -z "$1" ]; then echo "cd: empty directory operand (a fixture path is unset)" >&2; return 1; fi; builtin cd "$@"; }
 TAH_D="$HERE/test-automate-helpers.d"
-TAH_PARTS="01-config 02-runfile 03-intake 04-resume 05-gate-eval-harness 05-gate-eval 05d-gate-eval-bypass 06-gate-eval-tail 06b-overlap-gate 06c-base-current-lock 22-required-reviews 07-rules-gate 08-learning-emit 09-brief-repair 10-reconcile-status 11-ceiling 12-meta 13-plan-waves 14-escalation 15-lane-seams 16-queue-gates 17-right-size 22-tier 18-backlog-fixture 18-backlog 18b-backlog-stamp 19-followup 20-standalone-guard 21-closeout-settle 23-intake-lookup"
-TAH_PREREQ="05-gate-eval:05-gate-eval-harness 05d-gate-eval-bypass:05-gate-eval-harness 06-gate-eval-tail:05-gate-eval-harness 06b-overlap-gate:05-gate-eval-harness 06c-base-current-lock:05-gate-eval-harness 22-required-reviews:05-gate-eval-harness 07-rules-gate:05-gate-eval-harness 18-backlog:18-backlog-fixture 18b-backlog-stamp:18-backlog-fixture"
+TAH_PARTS="01-config 02-runfile 03-intake 04-resume 05-gate-eval-harness 05-gate-eval 05d-gate-eval-bypass 06-gate-eval-tail 20-merge-verdict 06b-overlap-gate 06c-base-current-lock 22-required-reviews 07-rules-gate 08-learning-emit 09-brief-repair 10-reconcile-status 11-ceiling 12-meta 13-plan-waves 14-escalation 15-lane-seams 16-queue-gates 17-right-size 22-tier 18-backlog-fixture 18-backlog 18b-backlog-stamp 19-followup 20-standalone-guard 21-closeout-settle 23-intake-lookup"
+TAH_PREREQ="05-gate-eval:05-gate-eval-harness 05d-gate-eval-bypass:05-gate-eval-harness 06-gate-eval-tail:05-gate-eval-harness 06b-overlap-gate:05-gate-eval-harness 06c-base-current-lock:05-gate-eval-harness 22-required-reviews:05-gate-eval-harness 07-rules-gate:05-gate-eval-harness 20-merge-verdict:05-gate-eval-harness 20-merge-verdict:05-gate-eval 20-merge-verdict:05d-gate-eval-bypass 20-merge-verdict:06-gate-eval-tail 18-backlog:18-backlog-fixture 18b-backlog-stamp:18-backlog-fixture"
 tah_prereq() { local e; for e in $TAH_PREREQ; do [ "${e%%:*}" = "$1" ] && echo "${e#*:}"; done; }
 # A part that does not parse would make `.` fail, skip every leg in it and leave the suite green, which
 # the one-file base could not do. So a part must also pass `-n` before anything is sourced, under the
@@ -455,7 +459,7 @@ tah_have="$(grep -E '^tah_run |\. "\$TAH_D/' "${BASH_SOURCE[0]}")"
 # leg: every part in exactly one group, a sibling
 # per group >= 2. One process ran every part in 437 s on a quiet CI runner and timed out at 900 s on a
 # loaded wave build (2026-12-11).
-TAH_GROUPS="1=01-config,02-runfile,03-intake,04-resume,05-gate-eval-harness,05-gate-eval,05d-gate-eval-bypass,06-gate-eval-tail,06b-overlap-gate,06c-base-current-lock,22-required-reviews,07-rules-gate 2=08-learning-emit,09-brief-repair,10-reconcile-status,11-ceiling,12-meta,13-plan-waves,14-escalation,15-lane-seams,16-queue-gates 3=17-right-size,22-tier,18-backlog-fixture,18-backlog 4=18b-backlog-stamp,19-followup,20-standalone-guard,21-closeout-settle,23-intake-lookup"
+TAH_GROUPS="1=01-config,02-runfile,03-intake,04-resume,05-gate-eval-harness,05-gate-eval,05d-gate-eval-bypass,06-gate-eval-tail,20-merge-verdict,06b-overlap-gate,06c-base-current-lock,22-required-reviews,07-rules-gate 2=08-learning-emit,09-brief-repair,10-reconcile-status,11-ceiling,12-meta,13-plan-waves,14-escalation,15-lane-seams,16-queue-gates 3=17-right-size,22-tier,18-backlog-fixture,18-backlog 4=18b-backlog-stamp,19-followup,20-standalone-guard,21-closeout-settle,23-intake-lookup"
 . "$HERE/part-groups-lib.sh"   # pg_select; pg_tick: each part's wall time in the log
 case "${1:-}" in
   ''|--group|--all) pg_select "$HERE/test-automate-helpers.sh" "$TAH_PARTS" "$TAH_GROUPS" "$@" || exit 1
@@ -510,6 +514,7 @@ fi
 # <<< runner-only
 tah_run 05d-gate-eval-bypass && . "$TAH_D/05d-gate-eval-bypass.sh"
 tah_run 06-gate-eval-tail && . "$TAH_D/06-gate-eval-tail.sh"
+tah_run 20-merge-verdict && . "$TAH_D/20-merge-verdict.sh"
 tah_run 06b-overlap-gate && . "$TAH_D/06b-overlap-gate.sh"
 tah_run 06c-base-current-lock && . "$TAH_D/06c-base-current-lock.sh"
 tah_run 22-required-reviews && . "$TAH_D/22-required-reviews.sh"
@@ -538,8 +543,8 @@ if [ -n "$TAH_ONLY" ]; then rm -rf "$SPLIT_D"; fi
 [ "$tah_done" = "$tah_list" ] || { echo "  FAIL: parts sourced ($tah_done ) differ from parts selected ($tah_list ): a TAH_PARTS entry has no source line, or source lines are out of TAH_PARTS order"; exit 1; }
 # <<< runner-only
 # pr-claim 03: gate_eval() — the one merge executor — is byte-for-byte unchanged. The claim reaches it only through
-# the env of the driver's child call (automate-next-step.sh), never through an edit here: its body, from
-# `gate_eval() {` to its closing `}` at column 0, against a pinned cksum. A deliberate gate change re-pins this hash
+# the env of the driver's child call (automate-next-step.sh), never through an edit here: its decision code (tah_gate_code:
+# from `_GE_CONDITION_IDS=` through gate_eval()'s closing `}` at column 0) against a pinned cksum. A deliberate gate change re-pins this hash
 # in the same change (and says why); a claim change never needs to. Last re-pin: auto-merge-configured-base —
 # condition 2 resolves the base ONCE through the sibling resolve-base-branch.sh and requires the live base to equal
 # it (the literal-`main` base check retired); condition 6 reuses that value as its diff base — a gate change.
@@ -560,10 +565,14 @@ if [ -n "$TAH_ONLY" ]; then rm -rf "$SPLIT_D"; fi
 # Its second review fix moves the malformed classic bypass allowance into the classic branch of condition 4: it now
 # parks protection_unreadable before the rules read (the classic read's park), and the park-order comment follows —
 # a gate change.
-GE_BODY_CKSUM="2368588355 43329"
-ge_got="$(awk '/^gate_eval\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$HERE/automate-helpers.sh" | cksum | tr -s ' \t' ' ')"
-if [ "$ge_got" = "$GE_BODY_CKSUM" ]; then ok "gate_eval() body unchanged (cksum $GE_BODY_CKSUM)"
-else no "gate_eval() body changed: cksum '$ge_got', pinned '$GE_BODY_CKSUM'"; fi
+# Re-pinned for gate-verdict-mode, and the pinned region widened with it: the condition code moved out of gate_eval() into
+# the shared condition functions `_gec_<id>` run in order from `_GE_CONDITION_IDS` by `_ge_run`, which gate-eval and the
+# read-only merge-verdict both call, so the pin now covers that whole region (tah_gate_code: the id list through gate_eval()'s
+# closing brace). No decision, stdout line, order or park reason changed (every gate part's expectations pass unedited).
+GE_BODY_CKSUM="3505396880 51306"
+ge_got="$(tah_gate_code "$HERE/automate-helpers.sh" | cksum | tr -s ' \t' ' ')"
+if [ "$ge_got" = "$GE_BODY_CKSUM" ]; then ok "gate decision code unchanged: _GE_CONDITION_IDS through gate_eval() (cksum $GE_BODY_CKSUM)"
+else no "gate decision code (_GE_CONDITION_IDS through gate_eval()) changed: cksum '$ge_got', pinned '$GE_BODY_CKSUM'"; fi
 # The intake family's --help segment, on every run (each group, each part selection, no argument): the $H bundle's
 # --help holds fixtures/automate-helpers-help/intake.golden whole and in order, so a dropped `#:  intake-lookup`
 # line turns any run of this suite red. (test-automate-helpers-dispatch.sh compares the real dispatcher's whole
