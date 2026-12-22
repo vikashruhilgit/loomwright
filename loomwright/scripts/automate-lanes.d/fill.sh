@@ -5,6 +5,8 @@
 # The planning half is the planner's own: `plan-waves <parent_runfile> --max N --fill --running <items>`
 # (automate-helpers.d/plan-waves.sh) — one parser, one intersection rule, one companion expansion — so a
 # reason printed here can never disagree with what the planner did.
+# In a per-PR run (`- wave_mode: off`) that includes the owner's `append_files` (automation-profile.sh): the planner
+# leaves those files out of the intersection, so `same_files` never names one, and the scope re-gate agrees.
 # ---- the fill reasons ------------------------------------------------------------------------------
 #
 # lane-fill <parent_runfile> [--max N] [--write] — one line `lane-fill: running K of N lanes`, then ONE

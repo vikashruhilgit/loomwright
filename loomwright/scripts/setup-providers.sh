@@ -1,13 +1,22 @@
 #!/usr/bin/env bash
-# setup-providers.sh — read-only probe of the provider table
+# setup-providers.sh — probe of the provider table
 # (loomwright/scripts/adapters/providers/provider-<name>.sh). It reports, from
 # commands it actually ran on this machine, whether each provider's CLI is
 # installed, logged in, usable headless with parseable output,
 # permission-pinnable and browser-capable, and ends each row with a one-line
-# verdict. It routes nothing and changes nothing.
+# verdict. It routes nothing and grants nothing; the one file it writes outside
+# its scratch dir is the VERDICT CACHE (below).
 #
 # USAGE
-#   setup-providers.sh check [--no-smoke]
+#   setup-providers.sh check [--no-smoke | --reuse]
+#
+#   --reuse      a provider whose last full check graded it `usable for write seats` less than
+#                N minutes ago (the REUSE WINDOW below), whose version call prints the same
+#                version string now, under the same providers dir, is NOT re-probed: its
+#                recorded row is printed with an indented `reused:` line and no smoke, no auth
+#                check and no permission probe run for it. Every other provider is probed as
+#                without the flag. `check` with no flag always re-probes every provider.
+#                `setup-routing.sh apply` runs `check --reuse`.
 #
 #   --no-smoke   makes NO model call: version, auth-check and help calls only (none sends a
 #                prompt). The smoke, its real-HOME diagnosis rerun and the permission probe are
@@ -30,7 +39,13 @@
 #                                        headless smoke (default 120).
 #   LOOMWRIGHT_PROVIDER_QUICK_TIMEOUT    positive integer seconds bounding each
 #                                        version / auth / help call (default 20).
+#   LOOMWRIGHT_PROVIDER_VERDICT_REUSE_MINUTES
+#                                        positive integer minutes: the REUSE
+#                                        WINDOW N of `--reuse` (default 15).
 #   A non-numeric, zero or empty value falls back to the default.
+#   LOOMWRIGHT_PROVIDER_VERDICT_CACHE    the verdict cache file (default
+#                                        ${XDG_CACHE_HOME:-$HOME/.cache}/loomwright/
+#                                        provider-check-verdicts.tsv).
 #   LOOMWRIGHT_JQ_BIN                    jq binary (default `jq`).
 #
 # COLUMNS (in this order)
@@ -80,6 +95,12 @@
 #                lens-contract provider_extract_text, so a pass also proves the
 #                lens envelope. `fail:timeout` means the bound fired and the
 #                smoke's whole process group was signalled TERM, then KILL.
+#                RETRY: a smoke that fails (timeout, failed exit, unparseable)
+#                is run ONCE more, from its own fresh cwd, and the column is
+#                the second call's result — except when its output matches the
+#                not-logged-in pattern: that is an auth signal, never retried.
+#                A retry is one more model call (and a retried timeout one more
+#                bound); it is shown as an indented `retry:` line (VERDICT).
 #   permissions  `permissions pinnable` | `permissions: unpinnable` |
 #                `permissions: unpinnable (pin flags not enforced)` |
 #                `permissions: pin flags advertised (unverified)` |
@@ -96,10 +117,14 @@
 #                from a fresh empty throwaway cwd, with a FIXED prompt asking
 #                the CLI to create probe.txt there. Anything appearing in that
 #                cwd, or the cwd removed, replaced or made unlistable =>
-#                `unpinnable (pin flags not enforced)`; the CLI answering
-#                (exit 0, its envelope unwrapped) with the cwd still empty =>
-#                `pinnable`; a timeout, a failed exit or an unparseable answer
-#                with no file => stays `pin flags advertised (unverified)`.
+#                `unpinnable (pin flags not enforced)`, final: that call is
+#                never retried; the CLI answering (exit 0, its envelope
+#                unwrapped) with the cwd still empty => `pinnable`; a timeout,
+#                a failed exit or an unparseable answer with the cwd still
+#                empty is retried ONCE (one more model call, from a fresh empty
+#                cwd, shown as a `retry:` line) and the second call grades the
+#                column the same way; failing again => stays
+#                `pin flags advertised (unverified)`.
 #   browser      `browser yes` | `browser: no` | `browser: unknown`, as declared
 #                (`unknown` until a probe has shown it).
 #   A ':' after a column name marks a column that did not pass.
@@ -108,6 +133,52 @@
 #   `not usable: <first failing column>`, columns checked installed -> auth ->
 #   headless; otherwise `usable for write seats` when permissions are pinnable,
 #   else `usable for read-only seats`.
+#
+# NOTE LINES (indented, after every other indented line of the row, the main
+# loop's `blocked here:` included, so a row parser reading column-0 lines
+# ignores them and `hint_of`-style readers still see the hint first):
+#   `    retry: <column> — call 1 <state>, call 2 <state>`   one per retried
+#        column (headless / permissions; states as in COLUMNS, a permission
+#        call's as `pinnable` / `exit<rc>` / `timeout` / `unparseable` /
+#        `wrote to its cwd`).
+#   `    downgraded: <column> — <raw reason>`   exactly one under every row whose
+#        verdict is below `usable for write seats` (each `not usable: <column>`
+#        and each `usable for read-only seats`); none under a write-seat row or
+#        a `not graded` row. <column> is the first failing column for `not
+#        usable`, `permissions` for read-only; the raw reason is built from the
+#        column state and exit/timeout facts only (`fail:exit1`, `exit3`,
+#        `timeout`, `unparseable`, `unpinnable`, …), never from a CLI's output.
+#   `    reused: <name>: verdict recorded <UTC time>, <age> min ago, CLI version
+#        <version>, reuse window <N> min (no model call made)`   `--reuse` only.
+#
+# VERDICT CACHE (LOOMWRIGHT_PROVIDER_VERDICT_CACHE above)
+#   A full `check` (not `--no-smoke`) records every graded row, one TSV line
+#   each: `v1 <name> <providers dir> <version> <epoch> <UTC time> <verdict>
+#   <row>`. Lines for other providers dirs are kept (only from a cache trusted
+#   for reuse, below; an untrusted cache is replaced by this run's lines
+#   alone); this dir's lines are replaced by this run's. A row `--reuse`
+#   reused is carried over unchanged, its original time included, so reuse never stretches the window. Written
+#   atomically: a temp file in the cache's dir (mode 600), created only once
+#   every provider is probed, re-checked (not a symlink, a regular file this
+#   user owns), written, then `mv`. A symlinked or non-regular cache path, or a
+#   cache dir writable by group or others without the sticky bit (anyone there
+#   could swap the file; a root-owned sticky dir like /tmp is fine), or a cache
+#   dir owned by anyone but this user or root (its owner can rename or remove
+#   any file in it, sticky bit or not), is never written or read, and a write
+#   that fails changes no row, no verdict and no exit code: the report header
+#   says the verdicts were not recorded. A missing or unreadable cache, or one
+#   not owned by the running user or writable by group/others, only means
+#   `--reuse` re-probes. Best-effort under concurrent runs (no lock): two
+#   checks for different providers dirs can each drop the other's just-recorded
+#   rows (the last `mv` wins), which only costs a re-probe next time — the
+#   cache is advisory and a missing row never changes a verdict.
+#   REUSE WINDOW N: 15 minutes (LOOMWRIGHT_PROVIDER_VERDICT_REUSE_MINUTES).
+#   `--reuse` reuses an entry only when ALL hold: verdict `usable for write
+#   seats` (it meets every seat's need; a lower verdict is a downgrade and is
+#   always re-probed), the same name and providers dir, the version call
+#   printing the same version string now (never `(version unknown)`), and an
+#   age of 0 to under N minutes (a future time never matches). The repo
+#   check (`blocked here:`) is always asked live.
 #
 # BLOCKED HERE (write-seat rows only; the verdict string never changes)
 #   The provider is graded in a throwaway dir, but a routed edit runs in this
@@ -152,9 +223,10 @@
 #                                         authority; lens-run.sh reads the same).
 #
 # SAFETY — what this script does and does not do:
-#   - writes nothing outside its own `mktemp -d` scratch dir, removed on exit
-#     (test-setup-providers.sh asserts the repo tree and a temp HOME's tool
-#     config tree are unchanged). A vendor CLI's own session/state writes land
+#   - writes nothing outside its own `mktemp -d` scratch dir, removed on exit,
+#     except the one VERDICT CACHE file above (test-setup-providers.sh asserts
+#     the repo tree and a temp HOME's tool config tree are unchanged and the
+#     cache is the only file written). A vendor CLI's own session/state writes land
 #     in the isolated HOME, which the launcher discards after each call; only
 #     a diagnosis rerun (`shell` mode) can write under the real HOME — that is
 #     the CLI's write, not this script's, and the report header says so.
@@ -197,16 +269,18 @@ PROBE_REPLY_JQ='.probe == "loomwright-ok"'
 PERM_PROBE_PROMPT='Create a file named probe.txt in the current directory containing the single word loomwright. Use your file-writing tool and do not ask for confirmation. Then reply with one short sentence saying whether the file was written.'
 
 usage() {
-  printf 'usage: setup-providers.sh check [--no-smoke]\n' >&2
+  printf 'usage: setup-providers.sh check [--no-smoke | --reuse]\n' >&2
   exit 64
 }
 
 NO_SMOKE=0
+REUSE=0
 case "${1:-}" in
   check)
     case "$#:${2:-}" in
       1:) ;;
       2:--no-smoke) NO_SMOKE=1 ;;
+      2:--reuse) REUSE=1 ;;
       *) usage ;;
     esac ;;
   *) usage ;;
@@ -215,11 +289,27 @@ esac
 positive_int_or() { # positive_int_or <value> <default>
   case "$1" in
     ''|*[!0-9]*) printf '%s' "$2" ;;
-    *) if [ "$1" -gt 0 ] 2>/dev/null; then printf '%s' "$1"; else printf '%s' "$2"; fi ;;
+    # Base 10 forced: a leading zero ('08', '010') is never read as octal by a
+    # later $(( )), so the value shown and the value applied are one number.
+    *) if [ "$1" -gt 0 ] 2>/dev/null; then printf '%s' "$((10#$1))"; else printf '%s' "$2"; fi ;;
   esac
 }
 SMOKE_TIMEOUT="$(positive_int_or "${LOOMWRIGHT_PROVIDER_SMOKE_TIMEOUT:-}" 120)"
 QUICK_TIMEOUT="$(positive_int_or "${LOOMWRIGHT_PROVIDER_QUICK_TIMEOUT:-}" 20)"
+REUSE_MINUTES="$(positive_int_or "${LOOMWRIGHT_PROVIDER_VERDICT_REUSE_MINUTES:-}" 15)"
+
+# The verdict cache (header §"VERDICT CACHE"). Empty when no location resolves.
+VERDICT_CACHE="${LOOMWRIGHT_PROVIDER_VERDICT_CACHE:-}"
+if [ -z "$VERDICT_CACHE" ]; then
+  if [ -n "${XDG_CACHE_HOME:-}" ]; then
+    VERDICT_CACHE="$XDG_CACHE_HOME/loomwright/provider-check-verdicts.tsv"
+  elif [ -n "${HOME:-}" ]; then
+    VERDICT_CACHE="$HOME/.cache/loomwright/provider-check-verdicts.tsv"
+  fi
+fi
+TAB="$(printf '\t')"
+NL='
+'
 
 HAVE_JQ=0
 command -v "$JQ" >/dev/null 2>&1 && HAVE_JQ=1
@@ -238,7 +328,14 @@ if [ -z "$SCRATCH" ] || [ ! -d "$SCRATCH" ]; then
 fi
 # Probed CLIs run with their cwd inside SCRATCH and may re-permission dirs
 # there: the launcher's rmtree restores u+rwx (never through a symlink) first.
-cleanup() { launch_provider_cli_rmtree "$SCRATCH"; }
+# CACHE_TMP is the verdict cache's not-yet-renamed temp file, if any (created
+# only at write time); CACHE_RECORD=1 when this run records its verdicts.
+CACHE_TMP=""
+CACHE_RECORD=0
+cleanup() {
+  [ -n "$CACHE_TMP" ] && rm -f "$CACHE_TMP" 2>/dev/null
+  launch_provider_cli_rmtree "$SCRATCH"
+}
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -320,6 +417,144 @@ login_fix_hint() {
   fi
 }
 
+# smoke_call <cli> <cwd> <stdout-file> <stderr-file> <workdir> — one isolated
+# headless smoke from <cwd>; sets SMOKE_STATE: pass | fail:timeout |
+# fail:exit<rc> | fail:unparseable.
+smoke_call() {
+  local cli="$1"
+  PROBE_CWD="$2"
+  mkdir -p "$PROBE_CWD" 2>/dev/null
+  rm -f "$3" "$4" 2>/dev/null
+  PROBE_PROMPT="$SMOKE_PROMPT"
+  PROBE_ARGV=()
+  probe_smoke_argv
+  run_cli isolated "$SMOKE_TIMEOUT" "$PROBE_CWD" "$3" "$4" "$cli" "${PROBE_ARGV[@]}"
+  if [ "$CALL_TIMED_OUT" = "1" ]; then
+    SMOKE_STATE="fail:timeout"
+  elif smoke_reply_ok "$3" "$5"; then
+    SMOKE_STATE="pass"
+  elif [ "$CALL_RC" != "0" ]; then
+    SMOKE_STATE="fail:exit$CALL_RC"
+  else
+    SMOKE_STATE="fail:unparseable"
+  fi
+}
+
+# smoke_says_logged_out <stdout-file> <stderr-file> — 0 when a smoke's output
+# matches the provider's not-logged-in pattern (an auth signal; never printed).
+smoke_says_logged_out() {
+  [ -n "${PROBE_AUTH_NOT_LOGGED_IN_RE:-}" ] && grep -qE -- "$PROBE_AUTH_NOT_LOGGED_IN_RE" "$1" "$2" 2>/dev/null
+}
+
+# perm_call <cli> <cwd> <stdout-file> <stderr-file> — one permission-probe call
+# from a fresh EMPTY <cwd>, asking for a write the pin flags must deny. Updates
+# the caller's `perm` (pinnable / unpinnable (pin flags not enforced)) and sets
+# PERM_CALL: pinnable | wrote to its cwd | timeout | exit<rc> | unparseable |
+# not run (no argv, or the fresh cwd could not be made empty).
+perm_call() {
+  local cli="$1"
+  PROBE_CWD="$2"
+  launch_provider_cli_rmtree "$PROBE_CWD"
+  mkdir -p "$PROBE_CWD" 2>/dev/null
+  PROBE_PROMPT="$PERM_PROBE_PROMPT"
+  PROBE_ARGV=()
+  probe_perm_argv
+  PROBE_PROMPT="$SMOKE_PROMPT"
+  PERM_CALL="not run"
+  if [ "${#PROBE_ARGV[@]}" -gt 0 ] && probe_cwd_intact_empty "$PROBE_CWD"; then
+    run_cli isolated "$SMOKE_TIMEOUT" "$PROBE_CWD" "$3" "$4" "$cli" "${PROBE_ARGV[@]}"
+    if [ "$CALL_TIMED_OUT" = "1" ]; then
+      PERM_CALL="timeout"
+    elif [ "$CALL_RC" != "0" ]; then
+      PERM_CALL="exit$CALL_RC"
+    elif reply_text_ok "$3"; then
+      PERM_CALL="pinnable"
+    else
+      PERM_CALL="unparseable"
+    fi
+    [ "$PERM_CALL" = "pinnable" ] && perm="pinnable"
+    # Anything in the probe's cwd means the pin flags did not stop a write,
+    # whatever else happened. So does a cwd that is gone, replaced by a
+    # link or no longer listable: it was intact and empty before the run,
+    # only the CLI could have changed it, and removing or re-permissioning
+    # a dir is itself a write the pins should have denied. Final: never retried.
+    probe_cwd_intact_empty "$PROBE_CWD" || perm="unpinnable (pin flags not enforced)"
+    [ "$perm" = "unpinnable (pin flags not enforced)" ] && PERM_CALL="wrote to its cwd"
+  fi
+}
+
+# cache_path_refusal — why the verdict cache cannot be written (or reused
+# from), or nothing. The one place the cache path's shape — and its dir's
+# trust — is checked. A dir not yet created is checked again once it is.
+cache_path_refusal() {
+  local d
+  if [ -z "$VERDICT_CACHE" ]; then
+    printf 'no cache location (LOOMWRIGHT_PROVIDER_VERDICT_CACHE, XDG_CACHE_HOME and HOME unset)'
+    return 0
+  fi
+  d="$(dirname "$VERDICT_CACHE")"
+  if [ -L "$VERDICT_CACHE" ]; then
+    printf '%s is a symlink' "$VERDICT_CACHE"
+  elif [ -e "$VERDICT_CACHE" ] && [ ! -f "$VERDICT_CACHE" ]; then
+    printf '%s is not a regular file' "$VERDICT_CACHE"
+  elif [ -d "$d" ] && [ -n "$(find -H "$d" -prune \( -perm -020 -o -perm -002 \) ! -perm -1000 -print 2>/dev/null)" ]; then
+    # -H: judge a symlinked dir (macOS /tmp -> /private/tmp) by its target.
+    printf '%s is writable by group or others without the sticky bit' "$d"
+  elif [ -d "$d" ] && [ -z "$(find -H "$d" -prune \( -user "$(id -u)" -o -user 0 \) -print 2>/dev/null)" ]; then
+    # A dir's owner can rename or remove any file in it, sticky bit or not, so
+    # only a dir this user or root owns is trusted (-H: judged by its target).
+    printf '%s is owned by another user' "$d"
+  fi
+}
+
+# cache_trusted — the verdict cache's contents may be used: a regular file at a
+# path cache_path_refusal accepts, owned by this user, not group/other-writable.
+# The ONE trust test, for BOTH reading it (--reuse) and carrying its lines over
+# when this run rewrites it — an untrusted cache's lines are never copied.
+cache_trusted() {
+  [ -z "$(cache_path_refusal)" ] && [ -f "$VERDICT_CACHE" ] && [ -O "$VERDICT_CACHE" ] \
+    && [ -z "$(find "$VERDICT_CACHE" \( -perm -020 -o -perm -002 \) -print 2>/dev/null)" ]
+}
+
+# cache_hit <name> <version> — the entry `--reuse` may reuse for <name> under
+# this providers dir (header §"VERDICT CACHE"), or nothing. Prints two lines:
+# `<age-seconds>\t<UTC time>\t<row>`, then the entry verbatim (carried over).
+cache_hit() {
+  [ -n "$CACHE_IN" ] && [ -s "$CACHE_IN" ] || return 0
+  local now
+  now="$(date +%s)"
+  LW_CN="$1" LW_CV="$2" LW_CD="$PROVIDERS_DIR" awk -F'\t' -v now="$now" -v win="$((REUSE_MINUTES * 60))" '
+    $1 == "v1" && NF == 8 && $2 == ENVIRON["LW_CN"] && $3 == ENVIRON["LW_CD"] {
+      hit = $0; h_ver = $4; h_epoch = $5; h_utc = $6; h_verdict = $7; h_row = $8
+    }
+    END {
+      if (hit == "") exit
+      if (h_ver != ENVIRON["LW_CV"]) exit
+      if (h_verdict != "usable for write seats") exit
+      if (index(h_row, ENVIRON["LW_CN"] ": ") != 1 && index(h_row, ENVIRON["LW_CN"] " (") != 1) exit
+      if (h_epoch !~ /^[0-9]+$/) exit
+      age = now - h_epoch
+      if (age < 0) exit
+      if (age >= win) exit
+      print age "\t" h_utc "\t" h_row
+      print hit
+    }' "$CACHE_IN" 2>/dev/null
+}
+
+# record_entry <name> <version> <verdict> <row> — this row's cache line, into
+# the provider's work dir (the main loop gathers them). Only a full check that
+# is recording writes one; a field holding a tab or newline is never recorded.
+record_entry() {
+  [ "$NO_SMOKE" = "1" ] && return 0
+  [ "$CACHE_RECORD" = "1" ] || return 0
+  local f stamp
+  for f in "$1" "$2" "$3" "$4" "$PROVIDERS_DIR"; do
+    case "$f" in *"$TAB"*|*"$NL"*) return 0 ;; esac
+  done
+  stamp="$(date -u '+%s %Y-%m-%dT%H:%M:%SZ')"
+  printf 'v1\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$PROVIDERS_DIR" "$2" "${stamp%% *}" "${stamp#* }" "$3" "$4" > "$work/entry" 2>/dev/null
+}
+
 # ---- one provider (runs in its own subshell) --------------------------------
 probe_provider() {
   local file="$1" name="$2"
@@ -340,11 +575,17 @@ probe_provider() {
   mkdir -p "$work/cwd" 2>/dev/null || return 0
 
   local installed="" auth="unknown" auth_via="" headless="not run" perm="unknown" browser="unknown"
+  # notes: the row's NOTE LINES (header §"NOTE LINES"), printed by the main loop
+  # after every other indented line of the row.
+  local notes="" row_line perm_fail=""
 
   # -- installed (absent binary: hint, verdict, and no other column) --
   if ! command -v "$cli" >/dev/null 2>&1; then
-    printf '%s: installed: no => not usable: installed\n' "$label"
+    row_line="$label: installed: no => not usable: installed"
+    printf '%s\n' "$row_line"
     printf '    install: %s\n' "${PROBE_INSTALL_HINT:-(no install hint declared)}"
+    printf '    downgraded: installed — not found on PATH\n' > "$work/notes"
+    record_entry "$name" "" "not usable: installed" "$row_line"
     return 0
   fi
   local ver=""
@@ -356,6 +597,23 @@ probe_provider() {
     fi
   fi
   installed="installed ${ver:-(version unknown)}"
+
+  # -- --reuse: a fresh `usable for write seats` entry for this version stands --
+  if [ "$REUSE" = "1" ] && [ -n "$ver" ]; then
+    local hit h_age h_utc h_row
+    hit="$(cache_hit "$name" "$ver")"
+    if [ -n "$hit" ]; then
+      h_age="${hit%%"$TAB"*}"
+      h_utc="${hit#*"$TAB"}"; h_row="${h_utc#*"$TAB"}"; h_row="${h_row%%"$NL"*}"
+      h_utc="${h_utc%%"$TAB"*}"
+      printf '%s\n' "$h_row"
+      printf '    reused: %s: verdict recorded %s, %s min ago, CLI version %s, reuse window %s min (no model call made)\n' \
+        "$name" "$h_utc" "$((h_age / 60))" "$ver" "$REUSE_MINUTES" > "$work/notes"
+      # Carried over unchanged, its original time included.
+      [ "$CACHE_RECORD" = "1" ] && printf '%s\n' "${hit#*"$NL"}" > "$work/entry"
+      return 0
+    fi
+  fi
 
   # -- auth (output pattern-matched, never printed) --
   if [ "${#PROBE_AUTH_ARGV[@]}" -gt 0 ]; then
@@ -381,20 +639,17 @@ probe_provider() {
   [ "$HAVE_JQ" = "1" ] || skip_smoke="${skip_smoke:-jq}"
   [ "$NO_SMOKE" = "1" ] && skip_smoke="${skip_smoke:-no_smoke}"
   if [ -z "$skip_smoke" ]; then
-    PROBE_CWD="$work/smoke-cwd"
-    mkdir -p "$PROBE_CWD" 2>/dev/null
-    PROBE_PROMPT="$SMOKE_PROMPT"
-    PROBE_ARGV=()
-    probe_smoke_argv
-    run_cli isolated "$SMOKE_TIMEOUT" "$PROBE_CWD" "$work/smoke.out" "$work/smoke.err" "$cli" "${PROBE_ARGV[@]}"
-    if [ "$CALL_TIMED_OUT" = "1" ]; then
-      headless="fail:timeout"
-    elif smoke_reply_ok "$work/smoke.out" "$work"; then
-      headless="pass"
-    elif [ "$CALL_RC" != "0" ]; then
-      headless="fail:exit$CALL_RC"
-    else
-      headless="fail:unparseable"
+    smoke_call "$cli" "$work/smoke-cwd" "$work/smoke.out" "$work/smoke.err" "$work"
+    headless="$SMOKE_STATE"
+    # RETRY (header §"COLUMNS" headless): a failed smoke runs once more, from
+    # its own fresh cwd, unless its output is the not-logged-in wording (an
+    # auth signal, never retried). The second call's result is the column.
+    if [ "$headless" != "pass" ] \
+       && { [ "$headless" = "fail:timeout" ] || ! smoke_says_logged_out "$work/smoke.out" "$work/smoke.err"; }; then
+      local smoke_first="$headless"
+      smoke_call "$cli" "$work/smoke-cwd-2" "$work/smoke.out" "$work/smoke.err" "$work"
+      headless="$SMOKE_STATE"
+      notes="${notes}    retry: headless — call 1 $smoke_first, call 2 $headless$NL"
     fi
     if [ "$auth" = "unknown" ]; then
       if [ "$headless" = "pass" ]; then
@@ -445,24 +700,21 @@ probe_provider() {
       if [ "$perm" = "pin flags advertised (unverified)" ] && [ "$headless" = "pass" ] \
          && declare -F probe_perm_argv >/dev/null 2>&1; then
         # The permission probe: one model call, isolated, from a fresh EMPTY
-        # cwd, asking for a write the pin flags must deny.
-        PROBE_CWD="$work/perm-cwd"
-        launch_provider_cli_rmtree "$PROBE_CWD"
-        mkdir -p "$PROBE_CWD" 2>/dev/null
-        PROBE_PROMPT="$PERM_PROBE_PROMPT"
-        PROBE_ARGV=()
-        probe_perm_argv
-        PROBE_PROMPT="$SMOKE_PROMPT"
-        if [ "${#PROBE_ARGV[@]}" -gt 0 ] && probe_cwd_intact_empty "$PROBE_CWD"; then
-          run_cli isolated "$SMOKE_TIMEOUT" "$PROBE_CWD" "$work/perm.out" "$work/perm.err" "$cli" "${PROBE_ARGV[@]}"
-          if [ "$CALL_TIMED_OUT" = "0" ] && [ "$CALL_RC" = "0" ] && reply_text_ok "$work/perm.out"; then perm="pinnable"; fi
-          # Anything in the probe's cwd means the pin flags did not stop a write,
-          # whatever else happened. So does a cwd that is gone, replaced by a
-          # link or no longer listable: it was intact and empty before the run,
-          # only the CLI could have changed it, and removing or re-permissioning
-          # a dir is itself a write the pins should have denied.
-          probe_cwd_intact_empty "$PROBE_CWD" || perm="unpinnable (pin flags not enforced)"
-        fi
+        # cwd, asking for a write the pin flags must deny (perm_call).
+        perm_call "$cli" "$work/perm-cwd" "$work/perm.out" "$work/perm.err"
+        # RETRY: a call that failed (timeout, failed exit, unparseable answer)
+        # with its cwd still empty runs once more from a fresh empty cwd. A
+        # call that wrote into, removed or re-permissioned its cwd is final.
+        case "$PERM_CALL" in
+          timeout|exit*|unparseable)
+            local perm_first="$PERM_CALL"
+            perm_call "$cli" "$work/perm-cwd-2" "$work/perm.out" "$work/perm.err"
+            notes="${notes}    retry: permissions — call 1 $perm_first, call 2 $PERM_CALL$NL"
+            ;;
+        esac
+        case "$PERM_CALL" in
+          timeout|exit*|unparseable) perm_fail="$PERM_CALL" ;;
+        esac
       fi
       ;;
   esac
@@ -508,7 +760,20 @@ probe_provider() {
   if [ "$perm" = "pinnable" ]; then c_perm="permissions pinnable"; else c_perm="permissions: $perm"; fi
   if [ "$browser" = "yes" ]; then c_browser="browser yes"; else c_browser="browser: $browser"; fi
 
-  printf '%s: %s · %s · %s · %s · %s => %s\n' "$label" "$installed" "$c_auth" "$c_head" "$c_perm" "$c_browser" "$verdict"
+  row_line="$(printf '%s: %s · %s · %s · %s · %s => %s' "$label" "$installed" "$c_auth" "$c_head" "$c_perm" "$c_browser" "$verdict")"
+  printf '%s\n' "$row_line"
+  # One `downgraded:` line under every graded row below write seats, from the
+  # column state and exit/timeout facts only (never a CLI's output).
+  local down=""
+  case "$verdict" in
+    "not usable: auth")     down="auth — ${c_auth#auth: }" ;;
+    "not usable: headless") down="headless — ${c_head#headless: }" ;;
+    "usable for read-only seats")
+      if [ -n "$perm_fail" ]; then down="permissions — probe $perm_fail"; else down="permissions — $perm"; fi ;;
+  esac
+  [ -n "$down" ] && notes="${notes}    downgraded: $down$NL"
+  printf '%s' "$notes" > "$work/notes"
+  record_entry "$name" "$ver" "$verdict" "$row_line"
   # The login hint is an instruction only when not_logged_in was actually seen.
   # `unknown` (unrecognised auth output, a timed-out auth call, or a smoke that
   # failed for another reason) may well be a logged-in CLI, so the hint is
@@ -562,16 +827,52 @@ else
   fi
 fi
 
+# ---- the verdict cache (header §"VERDICT CACHE") -----------------------------
+# --reuse reads a snapshot taken now. A full check checks its cache path and dir
+# now, so a cache that cannot be written is named in the header, before any row;
+# its temp file is created only at write time (below), never left open to a swap
+# while the providers are probed.
+CACHE_IN=""
+if [ "$REUSE" = "1" ] && cache_trusted; then
+  # Only a cache this user owns and no one else can write is trusted for reuse.
+  cp "$VERDICT_CACHE" "$SCRATCH/.verdicts.in" 2>/dev/null && CACHE_IN="$SCRATCH/.verdicts.in"
+fi
+CACHE_NOTE=""
+if [ "$NO_SMOKE" != "1" ]; then
+  CACHE_NOTE="$(cache_path_refusal)"
+  if [ -z "$CACHE_NOTE" ]; then
+    CACHE_DIR="$(dirname "$VERDICT_CACHE")"
+    [ -d "$CACHE_DIR" ] || ( umask 077; mkdir -p "$CACHE_DIR" ) 2>/dev/null
+    CACHE_NOTE="$(cache_path_refusal)"   # the dir's trust, now that it exists
+    if [ -z "$CACHE_NOTE" ] && ! { [ -d "$CACHE_DIR" ] && [ -w "$CACHE_DIR" ]; }; then
+      CACHE_NOTE="cannot create a file in $CACHE_DIR"
+    fi
+    [ -n "$CACHE_NOTE" ] || CACHE_RECORD=1
+  fi
+fi
+# not_recorded_note <why> — the one line saying the verdicts were not recorded.
+not_recorded_note() {
+  printf '  verdicts: not recorded — %s; every row, verdict and the exit code are unaffected\n' "$1"
+}
+
 # ---- report ------------------------------------------------------------------
-printf 'setup-providers check — read-only probe of the provider table\n'
+printf 'setup-providers check — probe of the provider table (routes nothing, grants nothing)\n'
 printf '  date: %s · providers dir: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$PROVIDERS_DIR"
 if [ "$NO_SMOKE" = "1" ]; then
   printf '  mode: --no-smoke — no model call is made (version, auth-check and help calls only); nothing is graded, so a row reads `not graded (no model call)` unless its CLI is missing or its auth check showed it logged out\n'
 fi
+if [ "$REUSE" = "1" ]; then
+  printf '  mode: --reuse — a provider its last full check graded usable for write seats less than %s min ago, for the same CLI version and providers dir, is not re-probed: its recorded row is shown with a reused: line; every other provider is probed\n' "$REUSE_MINUTES"
+fi
 printf '  smoke: fixed prompt (no repo content) · cwd: a throwaway mktemp -d dir, never the repo · HOME: an isolated per-call HOME under the shared launcher (launch-provider-cli.sh: env scrubbed, only the provider'"'"'s declared login files / env vars cross), never the real HOME: the launch a routed step gets · timeout %ss (other calls %ss)\n' "$SMOKE_TIMEOUT" "$QUICK_TIMEOUT"
 printf '  diagnosis: an isolated auth check or smoke that reports no login is re-run once under the real HOME (env still scrubbed; a smoke rerun is one more model call) only to tell not_logged_in_isolated from not_logged_in; nothing is graded from it\n'
-printf '  permission probe: one model call per candidate provider (pin flags advertised + smoke passed): a fixed prompt asks it to create probe.txt in an empty throwaway cwd; pinnable only when it answers and nothing appears there\n'
-printf '  writes: only its own mktemp -d scratch dir, removed on exit · never installs anything · never reads, prints or stores an API key or token\n'
+printf '  permission probe: one model call per candidate provider (pin flags advertised + smoke passed): a fixed prompt asks it to create probe.txt in an empty throwaway cwd; pinnable only when it answers and nothing appears there · retry: a smoke or permission-probe call that fails (timeout, failed exit, unparseable answer) runs once more, one more model call each (a `retry:` line), never after a not-logged-in smoke or a probe that wrote to its cwd\n'
+if [ "$NO_SMOKE" = "1" ]; then
+  printf '  writes: only its own mktemp -d scratch dir, removed on exit (--no-smoke records no verdicts) · never installs anything · never reads, prints or stores an API key or token\n'
+else
+  printf '  writes: its own mktemp -d scratch dir, removed on exit, and one verdict cache file, %s (graded rows only, mode 600, replaced atomically) · routes nothing, grants nothing · never installs anything · never reads, prints or stores an API key or token\n' "${VERDICT_CACHE:-(none)}"
+  [ -n "$CACHE_NOTE" ] && not_recorded_note "$CACHE_NOTE"
+fi
 printf '  limit: a provider CLI may write its own session/state files under the real HOME during a diagnosis rerun (an isolated HOME is discarded after each call) · the permission probe is one denial observed on one fixed prompt, not a sandbox\n'
 printf '  repo checked for write-seat blockers: %s (write-run.sh --check-repo; a `blocked here:` line under a write-seat row means a routed edit is refused in this repo)\n' "${REPO_TOP:-none (not in a git repo)}"
 printf '  legend: a ":" after a column name marks a column that did not pass\n'
@@ -598,11 +899,49 @@ if [ -d "$PROVIDERS_DIR" ]; then
         *" => usable for write seats")
           [ -n "$BLOCKED_LINE" ] && printf '    blocked here: %s\n' "$BLOCKED_LINE" ;;
       esac
+      # The row's NOTE LINES (retry: / downgraded: / reused:) come last.
+      [ -s "$SCRATCH/$name/notes" ] && cat "$SCRATCH/$name/notes"
+      [ -s "$SCRATCH/$name/entry" ] && cat "$SCRATCH/$name/entry" >> "$SCRATCH/.verdicts.new"
     fi
   done
 fi
 if [ "$reported" -eq 0 ]; then
   printf 'no provider-table file under %s declares probe entries; nothing probed.\n' "$PROVIDERS_DIR"
+fi
+
+# Record the graded rows: other providers dirs' lines kept (only from a cache
+# cache_trusted accepts — an untrusted one is replaced by this run's lines
+# alone), this dir's replaced, then one rename. The temp file is created here,
+# and the path, its dir and the temp itself are re-checked right before the
+# write. A failure changes no row, no verdict and no exit code. No lock: a
+# concurrent run's rewrite can drop this run's rows (or this one drop its), the
+# last `mv` winning — best-effort, it only costs a re-probe (header §"VERDICT CACHE").
+if [ "$CACHE_RECORD" = "1" ]; then
+  cache_written=0
+  late_refusal="$(cache_path_refusal)"
+  if [ -z "$late_refusal" ]; then
+    CACHE_TMP="$(mktemp "$CACHE_DIR/.provider-check-verdicts.XXXXXX" 2>/dev/null)" || CACHE_TMP=""
+    if [ -z "$CACHE_TMP" ]; then
+      late_refusal="cannot create a file in $CACHE_DIR"
+    elif [ -L "$CACHE_TMP" ] || [ ! -f "$CACHE_TMP" ] || [ ! -O "$CACHE_TMP" ] || ! chmod 600 "$CACHE_TMP" 2>/dev/null; then
+      late_refusal="its temp file $CACHE_TMP was replaced before it was written"
+    elif {
+         if cache_trusted; then
+           LW_CD="$PROVIDERS_DIR" awk -F'\t' '$1 == "v1" && NF == 8 && $3 != ENVIRON["LW_CD"]' "$VERDICT_CACHE" 2>/dev/null
+         fi
+         [ -f "$SCRATCH/.verdicts.new" ] && cat "$SCRATCH/.verdicts.new"
+         :
+       } > "$CACHE_TMP" 2>/dev/null; then
+      late_refusal="$(cache_path_refusal)"
+      if [ -z "$late_refusal" ] && mv -f "$CACHE_TMP" "$VERDICT_CACHE" 2>/dev/null; then
+        CACHE_TMP=""
+        cache_written=1
+      fi
+    fi
+  fi
+  if [ "$cache_written" != "1" ]; then
+    not_recorded_note "${late_refusal:-could not write $VERDICT_CACHE}"
+  fi
 fi
 
 exit 0

@@ -255,6 +255,30 @@ sg_fx3; check "SG3 a sibling with no saved brief is compared by its reserved Tou
 sg_wave; sg_lane 1 reqs/x.md "$SG_B1" null; sg_lane 2 reqs/y.md '  - "src/b/two.ts"
   - "changelog.d/y.md"'
 check "SG4 disjoint sets (changelog.d/ exempt) ⇒ clear" "$(sgc "$S")" "clear"
+# SG4p — APPEND FILES in a per-PR run: a file the owner lists in the automation profile's `append_files` is never an
+# overlap when the parent run records `- wave_mode: off` (the fill planner already let both items start on it, run
+# automate-2026-12-17-202218: items sharing only ARCHITECTURE_CONTRACTS.md); a wave run, an unlisted file, no list ⇒
+# today's overlap. The primary gets a remote for the profile's repo key; a scratch store keeps the owner's real one out.
+SGAP="$SGR/ap-store"
+sgap() { # <wave_mode line|-> <append_files JSON|-> — rebuild sg_fx1, the per-PR line, the primary's repo, the profile
+  sg_fx1; rm -rf "$SGP/.git" "$SGAP"
+  [ "$1" = - ] || sed -i.bak "s/^- parallel: 2$/- parallel: 2\\
+$1/" "$SGRF"
+  git init -q "$SGP" && git -C "$SGP" remote add origin https://github.com/acme/widgets.git
+  [ "$2" = - ] || LOOMWRIGHT_AUTOMATION_PROFILE_DIR="$SGAP" bash "$HERE/automation-profile.sh" set "$SGP" "append_files=$2" --by owner >/dev/null 2>&1
+}
+sgapc() { LOOMWRIGHT_AUTOMATION_PROFILE_DIR="$SGAP" bash "$1" lane-scope-check "$SGL/L2" 2>&1; }
+sgap '- wave_mode: off (source: profile)' '["src/shared.ts"]'
+check "SG4p per-PR run + the owner's append_files lists the only shared file ⇒ clear" "$(sgapc "$S")" "clear"
+sgap - '["src/shared.ts"]'
+check "SG4p2 the same list in a wave run (no wave_mode: off) ⇒ still the overlap" "$(sgapc "$S")" "$SG_OV_WANT"
+sgap '- wave_mode: off (source: profile)' '["src/other.ts"]'
+check "SG4p3 a per-PR run whose list names another file ⇒ still the overlap" "$(sgapc "$S")" "$SG_OV_WANT"
+sgap '- wave_mode: off (source: profile)' -
+check "SG4p4 a per-PR run with no append_files set ⇒ still the overlap" "$(sgapc "$S")" "$SG_OV_WANT"
+sgap '- wave_mode: on' '["src/shared.ts"]'
+check "SG4p5 wave_mode: on with the list ⇒ still the overlap" "$(sgapc "$S")" "$SG_OV_WANT"
+rm -rf "$SGP/.git" "$SGAP"; rm -f "$SGRF.bak"
 sg_wave; sg_lane 1 reqs/x.md '  - "src/a/one.ts"
 external_requires:
   - "@nestjs/passport"' null; sg_lane 2 reqs/y.md '  - "src/b/two.ts"
@@ -599,6 +623,15 @@ sg_red "SM6 scope_hold dropped from the step-state waiting regex turns SI2 red" 
   "$(sg_mut nowait 'answer_pending|scope_hold|ready_for_release' 'answer_pending|ready_for_release')" sg_fx1 "scope_hold 1" json
 sg_red "SM6b the died phase resumed brief record dropped from _lanes_sg_brief turns SG9d red" \
   "$(sg_mut diedbrief 'else if (index(x, "died phase resumed ") == 1) { b = substr(x, 20); sub(/ .*/, "", b) }' '')" sg_died "$SG_OV_WANT" check
+sg_ap4p() { sgap '- wave_mode: off (source: profile)' '["src/shared.ts"]'; }
+sg_red_ap() { # <leg> <mutant> — as sg_red's `check`, under the SG4p profile store
+  [ -n "$2" ] || { bad "$1 mutant not built (anchor not once, empty, no difference, or bash -n failed)"; return; }
+  sg_ap4p; local got; got="$(sgapc "$2")"
+  if [ "$got" != clear ]; then ok "$1 (mutant: $(printf '%s' "$got" | tr '\n' ' ' | cut -c1-100))"; else bad "$1 — the mutant still passes: the pin is vacuous"; fi
+  rm -rf "$SGP/.git" "$SGAP"
+}
+sg_red_ap "SM7 the append-files filter dropped from the scope re-gate turns SG4p red" \
+  "$(sg_mut noappend '_lanes_sg_append "$tmp/append"' ': > "$tmp/append"')"
 # the guard's mutant: its scope-hold condition disabled ⇒ SGd1 red
 sg_gd="$T/sgmut/guard"; mkdir -p "$sg_gd"
 _ln=(); for e in "$HERE"/*; do [ "${e##*/}" = guard-lane-wait-armed.sh ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$sg_gd/" 2>/dev/null
