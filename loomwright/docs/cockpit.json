@@ -182,7 +182,8 @@
           "/keys/wave/value": "string",
           "/keys/ci_gate/value": "string",
           "/keys/check_wait_max/value": "number",
-      "/keys/risk_paths/value": "array"
+      "/keys/risk_paths/value": "array",
+      "/keys/append_files/value": "array"
         }
       }
     },
