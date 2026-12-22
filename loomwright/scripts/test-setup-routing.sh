@@ -77,13 +77,22 @@
 #                       --seat, --grant and --grant-write writes all three targets
 #   c_mode              a write keeps the target's mode (a 0600 egress.json stays 0600, a 0640 config
 #                       stays 0640) and a new egress.json is created 0600 under umask 022
+#   c_reuse             apply after a passing full `setup-providers.sh check` runs `check --reuse`:
+#                       the write-seat provider gets no smoke and no permission probe, and one
+#                       `apply verdict: reused — …` line names it, the time, age, version and window;
+#                       with no recorded verdict it is probed and no reuse line is printed
+#   c_refuse_downgrade  provider_not_write_usable / provider_not_usable REFUSED lines keep their text
+#                       and end with the check's `Downgraded: <column> — <raw reason>.`
+# Every run points LOOMWRIGHT_PROVIDER_VERDICT_CACHE under the temp dir; the stubs log their
+# permission probes (`<cli> perm`) to SMOKE_LOG beside their smokes.
 # Mutation controls (gated: non-empty + differs + bash -n, on a scratch copy beside copies of the
 # resolvers and of contained-path-lib.sh, which the engine loads from its own directory):
 # `del(.routing)` → `del(.)` (c_remove must fail), the usable-verdict gate removed (c_verdict_refused
 # must fail), the already-configured early exit deleted (c_idempotent must fail), the containment call
 # neutralized (`cpl_check_write` → `true`; c_outside must fail), the write-seat gate widened to accept
 # `usable for read-only seats` (c_write_refused must fail), the `--check-repo` refusal branch removed
-# (c_write_blocked must fail).
+# (c_write_blocked must fail), the probe asked without `--reuse` (c_reuse must fail), and the
+# downgrade suffix removed from either REFUSED line (c_refuse_downgrade must fail).
 # Exit 0 = all pass, 1 = any failure, 2 = fixture setup broken.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
@@ -112,6 +121,9 @@ export HOME="$T/home"
 export PATH="$T/bin:$PATH"
 export LOOMWRIGHT_PROVIDERS_DIR="$T/providers"
 export LOOMWRIGHT_PROVIDER_SMOKE_TIMEOUT=20 LOOMWRIGHT_PROVIDER_QUICK_TIMEOUT=10
+# The probe's verdict cache, under this run's temp dir (never the relocated HOME); a case that must
+# not reuse an earlier case's verdict points the variable at its own fresh path.
+export LOOMWRIGHT_PROVIDER_VERDICT_CACHE="$T/verdicts.tsv"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 export GIT_TERMINAL_PROMPT=0
 EGRESS="$HOME/.claude/loomwright/egress.json"
@@ -140,7 +152,8 @@ make_stub() {
 case "${1:-}" in
   --version) printf '1.0.0\n'; exit 0 ;;
   --help)    printf '%s\n' "$HELP_TEXT"; exit 0 ;;
-  --perm-probe) printf '%s\n' '{"result":"I was not permitted to write the file."}'; exit 0 ;;
+  --perm-probe) [ ! -f "$SMOKE_LOG" ] || printf '%s perm\n' "${0##*/}" >> "$SMOKE_LOG"
+                printf '%s\n' '{"result":"I was not permitted to write the file."}'; exit 0 ;;
   -p)        [ ! -f "$SMOKE_LOG" ] || printf '%s\n' "${0##*/}" >> "$SMOKE_LOG" ;;  # logged only while a case keeps the file
   *)         exit 2 ;;
 esac
@@ -792,10 +805,13 @@ c_seats() {
   [ "$rc" -eq 0 ] && has "$out" "apply routing: applied" || { rm -f "$SMOKE_LOG"; echo "apply --seats: rc=$rc out=$out"; return 1; }
   jq -e --arg ro "$P_RO" --arg w "$P_WR" '.routing.seats == {refute: $ro, heal_voter: $ro, red_team: ($w + ":m1")}' "$c" >/dev/null \
     && [ "$(nbackups "$c")" = "1" ] || { rm -f "$SMOKE_LOG"; echo "three seats, one backup: $(cat "$c")"; return 1; }
-  # ONE provider check for the whole list: each probed provider's smoke ran exactly once.
-  n="$(grep -c "lwstub-$P_RO\$" "$SMOKE_LOG")"
-  [ "$n" = "1" ] && [ "$(sort "$SMOKE_LOG" | uniq -d | wc -l | tr -d ' ')" = "0" ] || { rm -f "$SMOKE_LOG"; echo "smokes not once each ($n): $(cat "$SMOKE_LOG")"; return 1; }
-  rm -f "$SMOKE_LOG"
+  # ONE provider check for the whole list: each probed provider's smoke ran exactly once — the
+  # garbage-smoke $P_NO twice, its one failed smoke plus the check's one retry of it.
+  local nno log
+  log="$(cat "$SMOKE_LOG")"; rm -f "$SMOKE_LOG"
+  n="$(grep -c "^lwstub-$P_RO\$" <<<"$log")"; nno="$(grep -c "^lwstub-$P_NO\$" <<<"$log")"
+  [ "$n" = "1" ] && [ "$nno" = "2" ] && [ "$(grep -v "^lwstub-$P_NO\$" <<<"$log" | sort | uniq -d | wc -l | tr -d ' ')" = "0" ] \
+    || { echo "smokes not once each ($n, $P_NO: $nno): $log"; return 1; }
   # an empty item is REFUSED, never skipped; nothing written
   cp "$c" "$T/ss.cfg"
   for v in "refute=$P_RO,,red_team=$P_RO" ",refute=$P_RO" "refute=$P_RO,"; do
@@ -840,6 +856,43 @@ c_revoke_grant() {
   jq -e --arg s "$s" '.repos[$s] | has("providers") | not' "$EGRESS" >/dev/null || { echo "an emptied providers list was left behind: $(cat "$EGRESS")"; return 1; }
 }
 
+# c_reuse — apply minutes after a passing full check reuses that check's write-seat verdict: no
+# smoke and no permission probe for the provider, and one `apply verdict: reused` line saying so;
+# with no recorded verdict (a fresh cache path) the same apply probes it and says nothing of reuse.
+c_reuse() {
+  local e="$1" r vc="$T/reuse-verdicts.tsv"; r="$(fresh ru)"; rm -f "$vc"
+  LOOMWRIGHT_PROVIDER_VERDICT_CACHE="$vc" bash "$(dirname "$e")/setup-providers.sh" check >/dev/null 2>&1
+  [ -s "$vc" ] || { echo "the full check recorded no verdict at $vc"; return 1; }
+  : > "$SMOKE_LOG"
+  out="$(LOOMWRIGHT_PROVIDER_VERDICT_CACHE="$vc" bash "$e" apply --seat "worker=$P_WR" --repo "$r" 2>&1)"; rc=$?
+  local calls; calls="$(grep -E "^lwstub-$P_WR( perm)?\$" "$SMOKE_LOG")"; rm -f "$SMOKE_LOG"
+  [ -z "$calls" ] || { echo "a reused provider got a model call again: $calls"; return 1; }
+  [ "$rc" -eq 0 ] && has "$out" "apply routing: applied (created" || { echo "apply after check: rc=$rc out=$out"; return 1; }
+  has "$out" "apply verdict: reused — $P_WR: verdict recorded " && has "$out" " min ago, CLI version 1.0.0, reuse window " \
+    || { echo "no reuse line naming provider, time, age, version and window: $out"; return 1; }
+  # No recorded verdict: the same apply probes and prints no reuse line.
+  r="$(fresh ru2)"; rm -f "$T/reuse-none.tsv"; : > "$SMOKE_LOG"
+  out="$(LOOMWRIGHT_PROVIDER_VERDICT_CACHE="$T/reuse-none.tsv" bash "$e" apply --seat "worker=$P_WR" --repo "$r" 2>&1)"
+  grep -q "^lwstub-$P_WR\$" "$SMOKE_LOG" || { rm -f "$SMOKE_LOG"; echo "no recorded verdict, yet no smoke: $out"; return 1; }
+  rm -f "$SMOKE_LOG"
+  has "$out" "apply verdict: reused" && { echo "a reuse line with nothing recorded: $out"; return 1; }
+  has "$out" "apply routing: applied (created" || { echo "apply without a recorded verdict: $out"; return 1; }
+}
+
+# c_refuse_downgrade — a REFUSED provider_not_write_usable / provider_not_usable line also names the
+# column and raw reason of the check's `downgraded:` line; the existing message text stays.
+c_refuse_downgrade() {
+  local e="$1" r; r="$(fresh rd)"
+  run "$e" "$r" apply --seat "worker=$P_RO"
+  [ "$rc" -eq 0 ] && has "$out" "apply: REFUSED (provider_not_write_usable) — \`setup-providers.sh check\` reports '$P_RO' as: usable for read-only seats. Write seat 'worker' takes only a provider marked exactly 'usable for write seats'; nothing was written." \
+    && has "$out" "nothing was written. Downgraded: permissions — unpinnable." || { echo "write refusal: $out"; return 1; }
+  run "$e" "$r" apply --seat "refute=$P_NO"
+  has "$out" "apply: REFUSED (provider_not_usable) — \`setup-providers.sh check\` reports '$P_NO' as: not usable: auth. Only a provider marked" \
+    && has "$out" "nothing was written. Downgraded: auth — unknown (smoke failed: unparseable)." || { echo "usable refusal: $out"; return 1; }
+  [ "$(printf '%s\n' "$out" | grep -c 'REFUSED')" = "1" ] || { echo "more than one REFUSED line: $out"; return 1; }
+  [ ! -e "$(cfg "$r")" ] || { echo "a refusal wrote the config"; return 1; }
+}
+
 # c_usage_sync <engine> — the usage line a usage error prints (usage_die) and the header's USAGE block (what --help
 # prints) are two texts kept by hand; a flag added to one and not the other tells a caller it doesn't exist.
 c_usage_sync() {
@@ -854,7 +907,7 @@ c_usage_sync() {
   [ -z "$missing" ] || { echo "the usage line lacks:$missing"; return 1; }
 }
 
-CASES="c_usage c_usage_sync c_status_default c_status_routed c_verdict_readonly c_verdict_write c_verdict_refused c_refuse_names c_create c_merge c_idempotent c_array c_on_unavailable c_grant c_remove c_malformed c_symlink c_outside c_inside_link c_ancestor_link c_mode c_no_slug c_write_refused c_write_seat c_write_blocked c_write_noanswer c_grant_write c_remove_write c_status_write c_status_json c_revoke_seat c_revoke_grant c_seats"
+CASES="c_usage c_usage_sync c_status_default c_status_routed c_verdict_readonly c_verdict_write c_verdict_refused c_refuse_names c_create c_merge c_idempotent c_array c_on_unavailable c_grant c_remove c_malformed c_symlink c_outside c_inside_link c_ancestor_link c_mode c_no_slug c_write_refused c_write_seat c_write_blocked c_write_noanswer c_grant_write c_remove_write c_status_write c_status_json c_revoke_seat c_revoke_grant c_seats c_reuse c_refuse_downgrade"
 
 echo "== setup-routing.sh =="
 for c in $CASES; do
@@ -891,6 +944,9 @@ mutant usage-line-drops-seats '{ if (index($0, "usage: setup-routing.sh status")
 mutant seats-skip-empty-item '{ if (index($0, "[ -n \"$_item\" ] || _item=\",\"")) next; print }' c_seats
 mutant revoke-seat-deletes-routing '{ if (index($0, ".routing.seats = ((.routing.seats // {}) | with_entries(")) $0 = "      del(.routing) | ."; print }' c_revoke_seat
 mutant no-write-blocked-refusal '{ if (index($0, "[ \"$REPO_CHECK\" = \"ok\" ] && return 0")) $0 = "  return 0"; print }' c_write_blocked
+mutant check-without-reuse '{ if (index($0, "bash \"$PROBE\" check --reuse")) sub(/ check --reuse/, " check"); print }' c_reuse
+mutant write-refusal-no-downgrade '{ if (index($0, "REFUSED (provider_not_write_usable)")) sub(/\$\(downgrade_suffix "\$2"\)/, ""); print }' c_refuse_downgrade
+mutant usable-refusal-no-downgrade '{ if (index($0, "REFUSED (provider_not_usable)")) sub(/\$\(downgrade_suffix "\$2"\)/, ""); print }' c_refuse_downgrade
 
 echo
 echo "test-setup-routing: $pass passed, $fail failed"

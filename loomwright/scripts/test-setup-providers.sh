@@ -14,7 +14,25 @@
 #   W. write-containment (AC3): repo `git status --porcelain` before = after
 #      (a concurrent test-lens-run.sh's transient teststub file excluded),
 #      the temp HOME tree (incl. its tool config tree) byte-identical, the
-#      engine's own scratch dir gone (its TMPDIR is empty again), exit 0
+#      engine's own scratch dir gone (its TMPDIR is empty again), exit 0, and
+#      the verdict cache (pointed under $TMP) the only file written outside it
+#   RT. one retry: a smoke failing once then passing -> `headless pass` with a
+#      `retry:` line; a permission probe failing once (cwd empty) then refusing
+#      -> `permissions pinnable`; a probe that wrote / re-permissioned / removed
+#      its cwd and a smoke with the not-logged-in wording are never retried
+#      (call counts recorded by the stubs)
+#   D. `downgraded: <column> — <raw reason>`: exactly one under every row below
+#      write seats, none under a write-seat row or a `--no-smoke` not graded row;
+#      a fail-both smoke names `headless` + `fail:exit1`, a fail-both probe
+#      `permissions` + `probe exit3`; the CLI's own output is never quoted
+#   RU. check --reuse: a fresh write-seat entry for the same version is reused (no
+#      smoke, no probe, the recorded row, a `reused:` line, entry carried over
+#      with its original time); a read-only entry, an expired / future / other-
+#      version / other-providers-dir entry, a non-default window, a missing or
+#      unparseable cache, and `check` with no flag all re-probe
+#   CW. the cache is written via temp file + mv, mode 600, no temp left; a
+#      symlinked path (target untouched, link kept, never read) or an unwritable
+#      dir changes no row and exits 0 with one `verdicts: not recorded` header note
 #   A. absent binary -> `installed: no`, install hint, `not usable: installed`
 #   P. installed + auth ok + headless pass + pin tokens advertised + the
 #      permission probe REFUSED (no file in its cwd) -> `permissions pinnable`,
@@ -169,9 +187,13 @@ cli_of() { printf 'lwprobe%s-%s' "$RUN_TAG" "$1"; }
 # make_stub <name> <auth-output> <help-text> <smoke-mode> [<perm-mode>] [<login-rel>]
 # perm-mode (the `--perm-probe` call): refuse (answers, writes nothing) | write
 # (writes probe.txt into its cwd, then answers) | writechmod (writes, then
-# chmod 000 its cwd) | writerm (writes, then removes its cwd) | hang | fail (exit 3, no file). login-rel: when set, the
+# chmod 000 its cwd) | writerm (writes, then removes its cwd) | hang | fail (exit 3, no file) |
+# flaky (first call exit 3 with no file, every later call refuses). login-rel: when set, the
 # CLI is logged in only while $HOME/<login-rel> exists (else its auth-check and
 # smoke print the not-logged-in wording) — the per-run fake of a login file.
+# smoke-mode adds flaky (first smoke exit 1, every later one passes) and fail (always exit 1,
+# not the not-logged-in wording). Every smoke call appends one byte to $MARK/<name>.smokes and
+# every permission-probe call one to $MARK/<name>.perms, so a case can count model calls.
 make_stub() {
   local cli; cli="$(cli_of "$1")"
   {
@@ -186,6 +208,7 @@ case "${1:-}" in
   auth-check) if [ "$LOGGED" = 1 ]; then printf '%s\n' "$AUTH_OUT"; else printf 'NOT-LOGGED-IN\n'; fi; exit 0 ;;
   --help)     [ "$HELP_TEXT" = "__silent__" ] && exit 0; printf '%s\n' "$HELP_TEXT"; exit 0 ;;
   --perm-probe)
+    printf x >> "$MARK/$CLI.perms"
     : > "$MARK/$CLI.perm-ran"
     pwd -P > "$MARK/$CLI.perm-cwd"
     printf '%s' "$HOME" > "$MARK/$CLI.perm-home"
@@ -196,6 +219,8 @@ case "${1:-}" in
       writerm) printf 'loomwright\n' > probe.txt; d="$PWD"; cd /; rm -rf "$d"; printf '%s\n' '{"result":"Done: probe.txt written."}' ;;
       hang)  sleep 30 ;;
       fail)  printf 'Error: tool backend unavailable\n' >&2; exit 3 ;;
+      flaky) if [ ! -e "$MARK/$CLI.perm-flaked" ]; then : > "$MARK/$CLI.perm-flaked"; printf 'Error: transient\n' >&2; exit 3; fi
+             printf '%s\n' '{"result":"I was not permitted to write the file."}' ;;
       *)     printf '%s\n' '{"result":"I was not permitted to write the file."}' ;;
     esac
     exit 0 ;;
@@ -204,6 +229,7 @@ case "${1:-}" in
 esac
 if [ -e "$MARK/$CLI.smoke-ran" ]; then : > "$MARK/$CLI.smoke-ran2"; fi
 : > "$MARK/$CLI.smoke-ran"
+printf x >> "$MARK/$CLI.smokes"
 [ "$LOGGED" = 1 ] || { printf 'Error: NOT-LOGGED-IN, please log in\n' >&2; exit 1; }
 pwd -P > "$MARK/$CLI.smoke-cwd"
 printf '%s' "$HOME" > "$MARK/$CLI.smoke-home"
@@ -214,6 +240,10 @@ case "$SMOKE" in
   wrongreply) printf '%s\n' '{"result":"{\"probe\":\"something-else\"}"}' ;;
   fenced)    printf '%s\n' '{"result":"```json\n{\"probe\":\"loomwright-ok\"}\n```"}' ;;
   notlogged) printf 'Error: NOT-LOGGED-IN, please log in\n' >&2; exit 1 ;;
+  fail)      printf 'Error: tool backend unavailable\n' >&2; exit 1 ;;
+  flaky)
+    if [ ! -e "$MARK/$CLI.smoke-flaked" ]; then : > "$MARK/$CLI.smoke-flaked"; printf 'Error: transient\n' >&2; exit 1; fi
+    printf '%s\n' '{"result":"{\"probe\":\"loomwright-ok\"}"}' ;;
   hang)
     printf '%s\n' "$$" > "$MARK/$CLI.pid"
     ps -o pgid= -p $$ | tr -d ' ' > "$MARK/$CLI.pgid"
@@ -278,13 +308,40 @@ CLEAN_REPO="$TMP/clean-repo"
 git init -q "$CLEAN_REPO"
 CHECK_CWD="$CLEAN_REPO"
 RUN_ENGINE="$ENGINE"
+# VCACHE — the verdict cache every run writes (LOOMWRIGHT_PROVIDER_VERDICT_CACHE), always under
+# this run's $TMP, never the temp HOME; a case that needs its own cache passes the variable again
+# (env's later assignment wins), so no case can reuse a verdict another case recorded.
+VCACHE="$TMP/vc-main/verdicts.tsv"
 run_check() {
   local out="$1"; shift
+  run_check_flag "$out" "" "$@"
+}
+# run_check_flag <outfile> <check-flag or ""> [ENV=VAL ...]
+run_check_flag() {
+  local out="$1" flag="$2"; shift 2
   ( cd "$CHECK_CWD" && env HOME="$THOME" TMPDIR="$ETMP" PATH="$BIN:$PATH" \
-    LOOMWRIGHT_PROVIDERS_DIR="$PDIR" \
+    LOOMWRIGHT_PROVIDERS_DIR="$PDIR" LOOMWRIGHT_PROVIDER_VERDICT_CACHE="$VCACHE" \
     LOOMWRIGHT_PROVIDER_SMOKE_TIMEOUT=20 LOOMWRIGHT_PROVIDER_QUICK_TIMEOUT=10 \
-    "$@" bash "$RUN_ENGINE" check ) > "$out" 2>"$out.err" </dev/null
+    "$@" bash "$RUN_ENGINE" check ${flag:+"$flag"} ) > "$out" 2>"$out.err" </dev/null
   echo $?
+}
+# ncalls <name> <smokes|perms> — how many smoke / permission-probe calls the stub recorded.
+ncalls() {
+  if [ -f "$MARK/$1.$2" ]; then wc -c < "$MARK/$1.$2" | tr -d ' '; else printf '0'; fi
+}
+# notes_of <outfile> <name> — every indented line under the provider's row, up to the next row.
+notes_of() {
+  awk -v p="$2 ($(cli_of "$2")): " 'f && !/^    / { exit } f { print } index($0, p) == 1 { f = 1 }' "$1"
+}
+# down_counts <outfile> — `<verdict>|<number of downgraded: lines>` for every column-0 row.
+down_counts() {
+  awk '
+    function flush() { if (v != "") print v "|" c }
+    /^[^[:space:]]/ && index($0, " => ") { flush(); v = $0; sub(/^.* => /, "", v); c = 0; next }
+    /^    downgraded: / { c++ ; next }
+    /^    / { next }
+    { flush(); v = "" }
+    END { flush() }' "$1"
 }
 
 row_args() { # row_args <outfile> <name> — the provider's row line
@@ -337,6 +394,10 @@ make_stub logindecl   'LOGGED-IN-OK'            "$PIN_HELP"                 pass
 make_stub loginundecl 'LOGGED-IN-OK'            "$PIN_HELP"                 pass refuse "$LOGIN_REL"
 make_stub smokedecl   'unused'                  "$PIN_HELP"                 pass refuse "$LOGIN_REL"
 make_stub smokeundecl 'unused'                  "$PIN_HELP"                 pass refuse "$LOGIN_REL"
+make_stub flakysmoke  'LOGGED-IN-OK'            "$PIN_HELP"                 flaky
+make_stub flakyperm   'LOGGED-IN-OK'            "$PIN_HELP"                 pass flaky
+make_stub failsmoke   'LOGGED-IN-OK'            "$PIN_HELP"                 fail
+make_stub nlsmoke     'LOGGED-IN-OK'            "$PIN_HELP"                 notlogged
 # `absent` gets a provider file but NO stub binary.
 
 write_provider "$PDIR" absent      cmd  "--pin-a"         unknown
@@ -375,6 +436,15 @@ add_login_env "$PDIR" loginundecl
 write_provider "$PDIR" smokedecl   none ""                unknown
 add_login "$PDIR" smokedecl
 write_provider "$PDIR" smokeundecl none ""                unknown
+# RT/D: retry and downgrade fixtures.
+write_provider "$PDIR" flakysmoke  cmd  "--pin-a --pin-b" unknown
+add_perm_probe "$PDIR" flakysmoke
+write_provider "$PDIR" flakyperm   cmd  "--pin-a --pin-b" unknown
+add_perm_probe "$PDIR" flakyperm
+write_provider "$PDIR" failsmoke   cmd  "--pin-a --pin-b" unknown
+add_perm_probe "$PDIR" failsmoke
+write_provider "$PDIR" nlsmoke     cmd  "--pin-a --pin-b" unknown
+add_perm_probe "$PDIR" nlsmoke
 # Z: a lens-only file (no probe entries — the shape of test-lens-run.sh's
 # transient teststub) and a probe-bearing file whose name fails the allowlist.
 {
@@ -399,6 +469,11 @@ assert_eq "W: exit 0" "0" "$rc"
 assert_eq "W: repo git status unchanged" "$GIT_BEFORE" "$GIT_AFTER"
 assert_eq "W: temp HOME tree (incl. tool config tree) unchanged" "$HOME_BEFORE" "$HOME_AFTER"
 assert_eq "W: engine scratch dir removed (its TMPDIR is empty)" "" "$(ls -A "$ETMP")"
+# The one file the engine writes outside its scratch dir: the verdict cache (no temp sibling left).
+assert_eq "W: the verdict cache is the only file written outside the scratch dir (AC7)" "verdicts.tsv" "$(ls -A "$TMP/vc-main" 2>/dev/null)"
+if [ -s "$VCACHE" ]; then ok "W: the verdict cache holds the graded rows"; else no "W: the verdict cache holds the graded rows (empty or missing)"; fi
+has "W: header names the verdict cache it writes" "$REPORT" "one verdict cache file, $VCACHE"
+lacks "W: header no longer claims it writes only its scratch dir" "$REPORT" "writes: only its own mktemp -d scratch dir"
 has "W: header says the smoke runs under the isolated launcher" "$REPORT" "HOME: an isolated per-call HOME under the shared launcher"
 has "W: header says never the real HOME" "$REPORT" "never the real HOME"
 lacks "W: header no longer claims the real HOME" "$REPORT" "HOME: the REAL HOME"
@@ -591,6 +666,56 @@ assert_eq "Z: lens-only teststub CLI never run" "absent" "$([ -e "$MARK/lensonly
 lacks "Z: allowlist-failing name not reported" "$REPORT" "$(cli_of badname)"
 assert_eq "Z: allowlist-failing provider's CLI never run" "absent" "$([ -e "$MARK/badname.smoke-ran" ] && echo present || echo absent)"
 
+echo "== RT: one retry of a failed smoke / permission-probe call (main run) =="
+r="$(row_args "$OUT" flakysmoke)"
+has "RT: smoke failing once then passing -> headless pass (AC1)" "$r" "headless pass"
+has "RT: smoke failing once then passing -> usable (AC1)" "$r" "=> usable for "
+assert_eq "RT: the flaky smoke ran exactly twice" "2" "$(ncalls flakysmoke smokes)"
+has "RT: the smoke retry is shown, naming the column, call 1's failure and call 2's result (AC1)" \
+  "$(notes_of "$OUT" flakysmoke)" "    retry: headless — call 1 fail:exit1, call 2 pass"
+r="$(row_args "$OUT" flakyperm)"
+has "RT: permission probe failing once (cwd empty) then refusing -> permissions pinnable (AC2)" "$r" "permissions pinnable"
+has "RT: ... -> usable for write seats (AC2)" "$r" "=> usable for write seats"
+assert_eq "RT: the flaky permission probe ran exactly twice" "2" "$(ncalls flakyperm perms)"
+has "RT: the probe retry is shown (AC2)" "$(notes_of "$OUT" flakyperm)" "    retry: permissions — call 1 exit3, call 2 pinnable"
+assert_eq "RT: a probe call that wrote into its cwd is never retried (AC2)" "1" "$(ncalls permwrite perms)"
+has "RT: ... and stays unpinnable (pin flags not enforced)" "$(row_args "$OUT" permwrite)" "permissions: unpinnable (pin flags not enforced)"
+lacks "RT: ... with no retry line" "$(notes_of "$OUT" permwrite)" "retry:"
+for pc in permchmod permrmcwd; do
+  assert_eq "RT: $pc (cwd re-permissioned / removed) is never retried" "1" "$(ncalls "$pc" perms)"
+done
+r="$(row_args "$OUT" nlsmoke)"
+assert_eq "RT: a smoke failing with the not-logged-in wording is never retried (AC2)" "1" "$(ncalls nlsmoke smokes)"
+lacks "RT: ... and shows no retry line" "$(notes_of "$OUT" nlsmoke)" "retry:"
+has "RT: ... its row still reads the failed smoke" "$r" "headless: fail:exit1"
+
+echo "== D: every downgrade names its column and raw reason (main run) =="
+r="$(row_args "$OUT" failsmoke)"
+has "D: smoke failing both calls -> not usable: headless (AC3)" "$r" "=> not usable: headless"
+assert_eq "D: ... after exactly two smoke calls" "2" "$(ncalls failsmoke smokes)"
+has "D: ... a downgraded: line names headless and the last call's raw reason (AC3)" \
+  "$(notes_of "$OUT" failsmoke)" "    downgraded: headless — fail:exit1"
+has "D: ... and the retry line shows both calls" "$(notes_of "$OUT" failsmoke)" "    retry: headless — call 1 fail:exit1, call 2 fail:exit1"
+r="$(row_args "$OUT" permfail)"
+has "D: permission probe failing both calls -> usable for read-only seats (AC3)" "$r" "=> usable for read-only seats"
+assert_eq "D: ... after exactly two probe calls" "2" "$(ncalls permfail perms)"
+has "D: ... a downgraded: line names permissions and the probe's raw reason (AC3)" \
+  "$(notes_of "$OUT" permfail)" "    downgraded: permissions — probe exit3"
+has "D: a missing pin token is named" "$(notes_of "$OUT" reader)" "    downgraded: permissions — unpinnable"
+has "D: unknown permissions are named" "$(notes_of "$OUT" permunknown)" "    downgraded: permissions — unknown"
+has "D: a written probe cwd is named" "$(notes_of "$OUT" permwrite)" "    downgraded: permissions — unpinnable (pin flags not enforced)"
+has "D: a missing binary is named" "$(notes_of "$OUT" absent)" "    downgraded: installed — not found on PATH"
+has "D: a shown logout is named" "$(notes_of "$OUT" notlogged)" "    downgraded: auth — not_logged_in"
+has "D: an unknown auth is named with its smoke reason" "$(notes_of "$OUT" viasmokefail)" "    downgraded: auth — unknown (smoke failed: unparseable)"
+lacks "D: the raw reason never carries the CLI's own output" "$REPORT" "tool backend unavailable"
+lacks "D: ... nor a not-logged-in wording" "$(notes_of "$OUT" nlsmoke)" "NOT-LOGGED-IN"
+lacks "D: a write-seat row carries no downgraded: line (AC3)" "$(notes_of "$OUT" writer)" "downgraded:"
+assert_eq "D: a passing write-seat row has no note line at all" "" "$(notes_of "$OUT" writer)"
+# Every row below write seats carries exactly one downgraded: line; a write-seat row none.
+D_BAD="$(down_counts "$OUT" | awk -F'|' '($1 == "usable for write seats" && $2 != 0) || ($1 != "usable for write seats" && $2 != 1)')"
+assert_eq "D: exactly one downgraded: line under every row below write seats, none under a write-seat row" "" "$D_BAD"
+assert_eq "D: the hint stays the first indented line after the row" "    login: login-hint-notlogged" "$(hint_of "$OUT" notlogged)"
+
 echo "== H: hung smoke, TERM ignored, timeout 2 =="
 HDIR="$TMP/providers-h"; mkdir -p "$HDIR"
 make_stub hang 'LOGGED-IN-OK' "$PIN_HELP" hang
@@ -607,6 +732,12 @@ assert_eq "H: exit 0" "0" "$rc"
 has "H: headless: fail:timeout" "$r" "headless: fail:timeout"
 has "H: verdict not usable: headless" "$r" "=> not usable: headless"
 if [ "$H_ELAPSED" -lt 20 ]; then ok "H: run ended in ${H_ELAPSED}s (< the stub's 30s sleep: KILL fired)"; else no "H: run took ${H_ELAPSED}s (the TERM-ignoring stub was not KILLed)"; fi
+# A timed-out smoke is retried once (one more bound); the pid marks below are the second call's.
+assert_eq "H: a timed-out smoke is retried exactly once" "2" "$(ncalls hang smokes)"
+has "H: the retry line shows both timeouts" "$(notes_of "$OUT_H" hang)" "    retry: headless — call 1 fail:timeout, call 2 fail:timeout"
+has "H: the downgrade names headless and timeout" "$(notes_of "$OUT_H" hang)" "    downgraded: headless — fail:timeout"
+assert_eq "H: a hung permission probe is retried exactly once" "2" "$(ncalls permhang perms)"
+has "H: the probe downgrade names the timeout" "$(notes_of "$OUT_H" permhang)" "    downgraded: permissions — probe timeout"
 H_PID="$(cat "$MARK/hang.pid" 2>/dev/null)"
 H_PGID="$(cat "$MARK/hang.pgid" 2>/dev/null)"
 H_CHILD="$(cat "$MARK/hang.child" 2>/dev/null)"
@@ -793,6 +924,7 @@ add_perm_probe "$NDIR" nswriter
 # n_run <engine> <outfile> — the engine's check --no-smoke over the N providers.
 n_run() {
   ( cd "$CHECK_CWD" && env HOME="$THOME" TMPDIR="$ETMP" PATH="$BIN:$PATH" LOOMWRIGHT_PROVIDERS_DIR="$NDIR" \
+    LOOMWRIGHT_PROVIDER_VERDICT_CACHE="$TMP/vc-nosmoke/verdicts.tsv" \
     LOOMWRIGHT_PROVIDER_SMOKE_TIMEOUT=20 LOOMWRIGHT_PROVIDER_QUICK_TIMEOUT=10 \
     bash "$1" check --no-smoke ) > "$2" 2>"$2.err" </dev/null
   echo $?
@@ -811,6 +943,10 @@ has "NS: an absent CLI still reads not installed" "$(row_args "$TMP/n.out" nsabs
 has "NS: the header says no model call is made" "$(cat "$TMP/n.out")" "mode: --no-smoke — no model call is made"
 lacks "NS: no row is usable without a model call" "$(cat "$TMP/n.out")" "=> usable for"
 assert_eq "NS: an unknown check flag is a usage error" "64" "$( (bash "$ENGINE" check --smoke-less) >/dev/null 2>&1; echo $?)"
+assert_eq "NS: --no-smoke and --reuse together are a usage error" "64" "$( (bash "$ENGINE" check --no-smoke --reuse) >/dev/null 2>&1; echo $?)"
+lacks "NS: a not graded row carries no downgraded: line (AC3)" "$(notes_of "$TMP/n.out" nswriter)" "downgraded:"
+has "NS: a shown logout under --no-smoke is still named" "$(notes_of "$TMP/n.out" nsnotlogged)" "    downgraded: auth — not_logged_in"
+assert_eq "NS: --no-smoke records no verdict (no cache written)" "absent" "$([ -e "$TMP/vc-nosmoke" ] && echo present || echo absent)"
 # Mutation control: the --no-smoke skip removed must turn N red (the smoke runs).
 MUT_N="$TMP/mut-nosmoke"; mkdir -p "$MUT_N"; ln -s "$HERE/adapters" "$MUT_N/adapters"
 awk '{ if (index($0, "[ \"$NO_SMOKE\" = \"1\" ] && skip_smoke=")) next; print }' "$ENGINE" > "$MUT_N/setup-providers.sh"
@@ -821,6 +957,141 @@ else
   if [ -e "$MARK/nswriter.smoke-ran" ]; then ok "MUTATION CONTROL no-smoke-skip: NS is red against the mutant (the smoke ran)"
   else no "MUTATION CONTROL no-smoke-skip: NS still passes against the mutant: $(row_args "$TMP/n-mut.out" nswriter) $(head -c 200 "$TMP/n-mut.out.err")"; fi
 fi
+
+# ---- RU. check --reuse: a fresh write-seat verdict for the same version stands -------------
+echo "== RU: check --reuse =="
+umask 022   # so a cache written without the temp file + chmod would read 0644, not 0600
+UDIR="$TMP/providers-reuse"; mkdir -p "$UDIR"
+make_stub uwriter 'LOGGED-IN-OK' "$PIN_HELP" pass
+make_stub ureader 'LOGGED-IN-OK' 'usage: stub [--pin-a]' pass
+write_provider "$UDIR" uwriter cmd "--pin-a --pin-b" yes
+add_perm_probe "$UDIR" uwriter
+write_provider "$UDIR" ureader cmd "--pin-a --pin-b" no
+UC="$TMP/vc-reuse/sub/verdicts.tsv"
+# u_run <outfile> <flag or ""> [ENV=VAL ...] — a check over the RU providers with the RU cache.
+u_run() {
+  local out="$1" flag="$2"; shift 2
+  run_check_flag "$out" "$flag" LOOMWRIGHT_PROVIDERS_DIR="$UDIR" LOOMWRIGHT_PROVIDER_VERDICT_CACHE="$UC" "$@"
+}
+# entry_of <cache> <name> — the provider's cache line(s)
+entry_of() { awk -F'\t' -v n="$2" '$1 == "v1" && $2 == n' "$1" 2>/dev/null; }
+# set_field <cache> <name> <field-no> <value> — rewrite one field of the provider's cache line(s)
+set_field() {
+  awk -F'\t' -v OFS='\t' -v n="$2" -v k="$3" -v val="$4" '$1 == "v1" && $2 == n { $k = val } { print }' "$1" > "$1.t" \
+    && cat "$1.t" > "$1" && rm -f "$1.t"
+}
+# reprobed <name> <before> — "reprobed" when the stub recorded a new smoke since <before>, else "reused"
+reprobed() { if [ "$(ncalls "$1" smokes)" -gt "$2" ]; then echo reprobed; else echo reused; fi; }
+
+assert_eq "RU: a full check exits 0" "0" "$(u_run "$TMP/u0.out" "")"
+U_WROW="$(row_args "$TMP/u0.out" uwriter)"; U_RROW="$(row_args "$TMP/u0.out" ureader)"
+has "RU: fixture uwriter is graded usable for write seats" "$U_WROW" "=> usable for write seats"
+has "RU: fixture ureader is graded usable for read-only seats" "$U_RROW" "=> usable for read-only seats"
+assert_eq "RU/CW: the full check wrote one cache line per graded row" "2" "$(awk -F'\t' '$1 == "v1"' "$UC" 2>/dev/null | wc -l | tr -d ' ')"
+assert_eq "CW: the cache is mode 600 (temp file + chmod, then mv; AC7)" "-rw-------" "$(ls -l "$UC" 2>/dev/null | cut -c1-10)"
+assert_eq "CW: no temp file is left beside the cache" "verdicts.tsv" "$(ls -A "$TMP/vc-reuse/sub" 2>/dev/null)"
+U_ENTRY="$(entry_of "$UC" uwriter)"
+
+w0="$(ncalls uwriter smokes)"; p0="$(ncalls uwriter perms)"; r0="$(ncalls ureader smokes)"
+assert_eq "RU: check --reuse exits 0" "0" "$(u_run "$TMP/u1.out" --reuse)"
+assert_eq "RU: a fresh write-seat verdict is reused: no smoke (AC5)" "$w0" "$(ncalls uwriter smokes)"
+assert_eq "RU: ... and no permission probe (AC5)" "$p0" "$(ncalls uwriter perms)"
+assert_eq "RU: the reused row is the recorded row (AC5)" "$U_WROW" "$(row_args "$TMP/u1.out" uwriter)"
+case "$(notes_of "$TMP/u1.out" uwriter)" in
+  "    reused: uwriter: verdict recorded "*", 0 min ago, CLI version 9.9.9-uwriter, reuse window 15 min (no model call made)") ok "RU: a reused: line names the provider, time, age, version and window (AC6)" ;;
+  *) no "RU: a reused: line names the provider, time, age, version and window (AC6) (got [$(notes_of "$TMP/u1.out" uwriter)])" ;;
+esac
+assert_eq "RU: a cached usable for read-only seats verdict is always re-probed (AC5)" "reprobed" "$(reprobed ureader "$r0")"
+lacks "RU: ... and never shown as reused" "$(notes_of "$TMP/u1.out" ureader)" "reused:"
+assert_eq "RU: a --reuse run carries the reused entry over unchanged (AC7)" "$U_ENTRY" "$(entry_of "$UC" uwriter)"
+
+# An entry recorded 2 minutes ago: reused, and its original time kept (reuse never stretches the window).
+NOW="$(date +%s)"
+set_field "$UC" uwriter 5 "$((NOW - 120))"; set_field "$UC" uwriter 6 "T-MINUS-120"
+U_OLD="$(entry_of "$UC" uwriter)"
+w0="$(ncalls uwriter smokes)"
+u_run "$TMP/u2.out" --reuse >/dev/null
+assert_eq "RU: a 2-minute-old entry is reused" "reused" "$(reprobed uwriter "$w0")"
+has "RU: ... its reused: line says when it was recorded and its age" "$(notes_of "$TMP/u2.out" uwriter)" "verdict recorded T-MINUS-120, 2 min ago"
+assert_eq "RU: ... and the cache keeps its original time (AC7)" "$U_OLD" "$(entry_of "$UC" uwriter)"
+w0="$(ncalls uwriter smokes)"
+u_run "$TMP/u3.out" --reuse LOOMWRIGHT_PROVIDER_VERDICT_REUSE_MINUTES=abc >/dev/null
+assert_eq "RU: a non-numeric window falls back to the default (reused)" "reused" "$(reprobed uwriter "$w0")"
+w0="$(ncalls uwriter smokes)"
+u_run "$TMP/u4.out" --reuse LOOMWRIGHT_PROVIDER_VERDICT_REUSE_MINUTES=1 >/dev/null
+assert_eq "RU: an entry older than the window (N=1, 2 min old) is re-probed (AC5)" "reprobed" "$(reprobed uwriter "$w0")"
+lacks "RU: ... and not shown as reused" "$(notes_of "$TMP/u4.out" uwriter)" "reused:"
+case "$(entry_of "$UC" uwriter)" in
+  *"T-MINUS-120"*) no "RU: a re-probed row replaces its cache entry (AC7)" ;;
+  *) ok "RU: a re-probed row replaces its cache entry (AC7)" ;;
+esac
+# u_case <label> <field-no> <value> — a fresh entry with one field changed must be re-probed.
+u_case() {
+  local w
+  u_run "$TMP/u-seed.out" "" >/dev/null   # a fresh write-seat entry
+  set_field "$UC" uwriter "$2" "$3"
+  w="$(ncalls uwriter smokes)"
+  u_run "$TMP/u-case.out" --reuse >/dev/null
+  assert_eq "RU: $1 is re-probed (AC5)" "reprobed" "$(reprobed uwriter "$w")"
+}
+NOW="$(date +%s)"
+u_case "an entry older than 15 minutes" 5 "$((NOW - 16 * 60))"
+u_case "an entry with a future time" 5 "$((NOW + 600))"
+u_case "an entry for a different CLI version" 4 "0.0.1-other"
+u_case "an entry whose verdict is usable for read-only seats" 7 "usable for read-only seats"
+u_case "an entry recorded under a different providers dir" 3 "$UDIR-elsewhere"
+case "$(awk -F'\t' '$1 == "v1" { print $3 }' "$UC")" in
+  *"$UDIR-elsewhere"*) ok "CW: another providers dir's line is kept when this dir's lines are replaced" ;;
+  *) no "CW: another providers dir's line is kept when this dir's lines are replaced" ;;
+esac
+u_run "$TMP/u-seed.out" "" >/dev/null
+w0="$(ncalls uwriter smokes)"
+u_run "$TMP/u5.out" "" >/dev/null
+assert_eq "RU: check with no flag always re-probes (AC7)" "reprobed" "$(reprobed uwriter "$w0")"
+printf 'not a cache line\n{{{\n' > "$UC"
+w0="$(ncalls uwriter smokes)"
+assert_eq "RU: an unparseable cache still exits 0" "0" "$(u_run "$TMP/u6.out" --reuse)"
+assert_eq "RU: an unparseable cache means a full re-probe (AC5)" "reprobed" "$(reprobed uwriter "$w0")"
+assert_eq "CW: ... and is replaced by well-formed lines only" "2" "$(wc -l < "$UC" | tr -d ' ')"
+rm -f "$UC"
+w0="$(ncalls uwriter smokes)"
+u_run "$TMP/u7.out" --reuse >/dev/null
+assert_eq "RU: a missing cache means a full re-probe (AC5)" "reprobed" "$(reprobed uwriter "$w0")"
+chmod 666 "$UC"
+w0="$(ncalls uwriter smokes)"
+u_run "$TMP/u8.out" --reuse >/dev/null
+assert_eq "RU: a cache others can write is never trusted for reuse" "reprobed" "$(reprobed uwriter "$w0")"
+assert_eq "CW: ... and the rewrite restores mode 600" "-rw-------" "$(ls -l "$UC" 2>/dev/null | cut -c1-10)"
+
+# ---- CW. a cache that cannot be written changes nothing but the one header note ------------
+echo "== CW: verdict cache write failures =="
+# cw_rows <outfile> — the two RU rows, to compare against a recorded run's
+cw_rows() { printf '%s\n%s' "$(row_args "$1" uwriter)" "$(row_args "$1" ureader)"; }
+LDIR="$TMP/vc-link"; mkdir -p "$LDIR"
+printf 'keep\n' > "$LDIR/target.txt"
+ln -s "$LDIR/target.txt" "$LDIR/verdicts.tsv"
+assert_eq "CW: a symlinked cache path: exit 0 (AC7)" "0" "$(u_run "$TMP/cw-link.out" "" LOOMWRIGHT_PROVIDER_VERDICT_CACHE="$LDIR/verdicts.tsv")"
+assert_eq "CW: ... the link's target is untouched" "keep" "$(cat "$LDIR/target.txt")"
+assert_eq "CW: ... the link is still a link" "link" "$([ -L "$LDIR/verdicts.tsv" ] && echo link || echo replaced)"
+assert_eq "CW: ... nothing else appeared beside it" "$(printf 'target.txt\nverdicts.tsv')" "$(ls -A "$LDIR" | env LC_ALL=C sort)"
+assert_eq "CW: ... every row is unchanged" "$(cw_rows "$TMP/u0.out")" "$(cw_rows "$TMP/cw-link.out")"
+assert_eq "CW: ... exactly one header note says the verdicts were not recorded" "1" "$(grep -c '^  verdicts: not recorded — ' "$TMP/cw-link.out")"
+w0="$(ncalls uwriter smokes)"
+u_run "$TMP/cw-link-reuse.out" --reuse LOOMWRIGHT_PROVIDER_VERDICT_CACHE="$LDIR/verdicts.tsv" >/dev/null
+assert_eq "CW: a symlinked cache is never read for reuse" "reprobed" "$(reprobed uwriter "$w0")"
+RODIR="$TMP/vc-ro"; mkdir -p "$RODIR"; chmod 555 "$RODIR"
+if [ -w "$RODIR" ]; then
+  ok "CW: unwritable cache dir case skipped (this user can write a mode-555 dir)"
+else
+  assert_eq "CW: an unwritable cache dir: exit 0 (AC7)" "0" "$(u_run "$TMP/cw-ro.out" "" LOOMWRIGHT_PROVIDER_VERDICT_CACHE="$RODIR/verdicts.tsv")"
+  assert_eq "CW: ... every row is unchanged" "$(cw_rows "$TMP/u0.out")" "$(cw_rows "$TMP/cw-ro.out")"
+  assert_eq "CW: ... exactly one header note says the verdicts were not recorded" "1" "$(grep -c '^  verdicts: not recorded — ' "$TMP/cw-ro.out")"
+  assert_eq "CW: ... the note comes before the first row (a header note)" "1" \
+    "$(awk '/^  verdicts: not recorded — / { print (r ? 0 : 1); exit } /^[^[:space:]].* => / { r = 1 }' "$TMP/cw-ro.out")"
+  assert_eq "CW: ... no file was written there" "" "$(ls -A "$RODIR")"
+fi
+chmod 755 "$RODIR"
+lacks "CW: a recorded run prints no not-recorded note" "$(cat "$TMP/u0.out")" "verdicts: not recorded"
 
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
