@@ -94,16 +94,21 @@ GA_DESTRUCTIVE_WORDS="delete|deletes|deleted|deleting|discard|discards|discarded
 
 _ga_usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$GA_DIR/gate-auto.sh"; }
 _ga_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
-_ga_oneline() { printf '%s' "$1" | tr '\n\r\t' '   '; }
+# _ga_oneline <text> — newline, CR and tab to spaces, byte-wise (`env LC_ALL=C`): record's never_auto check
+# reads its output, and under a UTF-8 locale BSD tr drops everything after an invalid byte.
+_ga_oneline() { printf '%s' "$1" | env LC_ALL=C tr '\n\r\t' '   '; }
 
 # _ga_norm <text> [<kept char>] — the one normalization for labels and words: `(Recommended)` stripped,
 # lowercased, then EVERY character that is not an ASCII letter or digit (`-`, `_`, `.`, `,`, `/`, `(`,
 # `?`, `!`, whitespace, any non-ASCII byte …) turned to a space, spaces squeezed, trimmed — so
 # `Merge.`, `(merge)` and `merge_and_continue` all hold the word `merge`. <kept char> (only `|`, for a
-# `|`-joined word list) survives, so the list is normalized by the same rule its labels are.
+# `|`-joined word list) survives, so the list is normalized by the same rule its labels are. EVERY stage
+# runs under `env LC_ALL=C`, so the rule is byte-wise whatever the caller's locale: under a UTF-8 locale
+# BSD tr/sed stop at an invalid byte (`Illegal byte sequence`) and drop the rest, which would leave an
+# empty label that holds no word. A valid multibyte character (`ë`, `—`) is bytes, each one a space.
 _ga_norm() {
-  printf '%s' "$1" | tr '\n\r\t' '   ' | sed -e 's/[[:space:]]*(Recommended)//g' \
-    | tr '[:upper:]' '[:lower:]' | env LC_ALL=C sed -e "s/[^a-z0-9${2-}]/ /g" -e 's/  */ /g' -e 's/^ //' -e 's/ $//'
+  printf '%s' "$1" | env LC_ALL=C tr '\n\r\t' '   ' | env LC_ALL=C sed -e 's/[[:space:]]*(Recommended)//g' \
+    | env LC_ALL=C tr '[:upper:]' '[:lower:]' | env LC_ALL=C sed -e "s/[^a-z0-9${2-}]/ /g" -e 's/  */ /g' -e 's/^ //' -e 's/ $//'
 }
 
 # _ga_has_word <words joined by |> <text> — 0 when the normalized text holds one of the words as a whole
@@ -123,10 +128,10 @@ _ga_has_word() {
 # _ga_never_auto <code> <label>… — prints the part that excludes the gate from the auto tier (`named`,
 # `token` or `label`) and returns 0; else returns 1. Code and labels only — never a reason or an item.
 # The code is uppercased and every non-alphanumeric character in it becomes `-` before both the named and
-# the token check, so `AUT_MERGE` splits into AUT and MERGE.
+# the token check, so `AUT_MERGE` splits into AUT and MERGE — both stages under `env LC_ALL=C`, as in _ga_norm.
 _ga_never_auto() {
   local code rest t l
-  code="$(printf '%s' "${1-}" | tr '[:lower:]' '[:upper:]' | env LC_ALL=C sed 's/[^A-Z0-9]/-/g')"; [ "$#" -gt 0 ] && shift
+  code="$(printf '%s' "${1-}" | env LC_ALL=C tr '[:lower:]' '[:upper:]' | env LC_ALL=C sed 's/[^A-Z0-9]/-/g')"; [ "$#" -gt 0 ] && shift
   case " $GA_NEVER_AUTO_CODES " in *" $code "*) printf 'named'; return 0 ;; esac
   rest="$code-"
   while [ -n "$rest" ]; do

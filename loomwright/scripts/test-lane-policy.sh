@@ -1190,11 +1190,11 @@ gseq "(gx4) AUT-OK whose purpose says 'merge the PR after review' (the purpose i
 GXRF="$GR/.supervisor/automate/gx.md"
 printf '# Automate Run: gx\n\n## Status: running\n\n## Progress\n- 2026-10-10T00:00:00Z started\n\n## Queue\n- [ ] a.md\n' > "$GXRF"
 # gx_refused <label> <gate-auto.sh> <record args after the run file…> — exit 0, run file byte-identical,
-# stderr names never_auto.
+# stderr names never_auto. Both helpers run record under LC_ALL=$GX_LC when GX_LC is set.
 gx_refused() {
   local label="$1" s="$2" err rc; shift 2
   cp "$GXRF" "$ROOT/gx-before.md"
-  err="$(bash "$s" record "$GXRF" "$@" 2>&1 >/dev/null </dev/null)"; rc=$?
+  err="$([ -z "${GX_LC:-}" ] || export LC_ALL="$GX_LC"; bash "$s" record "$GXRF" "$@" 2>&1 >/dev/null </dev/null)"; rc=$?
   [ "$rc" -eq 0 ] && cmp -s "$ROOT/gx-before.md" "$GXRF" && grep -q 'never_auto' <<<"$err" \
     && ok "$label ⇒ refused: exit 0, run file unchanged, stderr names never_auto" || no "$label: rc=$rc err='$err' added=[$(gx_added "$ROOT/gx-before.md" "$GXRF")]"
 }
@@ -1202,7 +1202,7 @@ gx_refused() {
 gx_one() {
   local label="$1" re="$2" s="$3" added; shift 3
   cp "$GXRF" "$ROOT/gx-before.md"
-  bash "$s" record "$GXRF" "$@" >/dev/null 2>&1 </dev/null
+  ( [ -z "${GX_LC:-}" ] || export LC_ALL="$GX_LC"; bash "$s" record "$GXRF" "$@" >/dev/null 2>&1 </dev/null )
   added="$(gx_added "$ROOT/gx-before.md" "$GXRF")"
   [ "$(printf '%s\n' "$added" | grep -c .)" -eq 1 ] && grep -qE "$re" <<<"$added" \
     && ok "$label ⇒ exactly one line" || no "$label: added=[$added]"
@@ -1217,6 +1217,27 @@ gx_refused "(gx5f) record AUT-QUEUE 'Merging now' (inflection)" "$GA" AUT-QUEUE 
 gx_refused "(gx5g) record AUT-MERGED 'Close out anyway' (token MERGED)" "$GA" AUT-MERGED 'Close out anyway' x
 gx_one "(gx5h) record AUT-QUEUE Process still writes" "${re_ts}auto-answered AUT-QUEUE: Process — queue confirmed\$" "$GA" AUT-QUEUE Process "queue confirmed"
 gx_one "(gx5i) record LP-SAVE 'Save and exit' still writes" "${re_ts}auto-answered LP-SAVE: Save and exit — PASS, low risk\$" "$GA" LP-SAVE 'Save and exit' "PASS, low risk"
+
+# (gx5j–m) the caller's locale — every text stage runs under `env LC_ALL=C`, so under a UTF-8 locale an
+# invalid byte is one more non-alphanumeric byte, not a stop (BSD tr/sed drop the rest of their input on
+# one). Skipped when the machine has no UTF-8 locale (a minimal Linux image).
+GX_U8=""; gx_locales="$(locale -a 2>/dev/null)"   # read once: `locale -a | grep -q` is a SIGPIPE under pipefail
+for gx_l in en_US.UTF-8 C.UTF-8 en_US.utf8 C.utf8; do
+  grep -qx "$gx_l" <<<"$gx_locales" && { GX_U8="$gx_l"; break; }
+done
+if [ -n "$GX_U8" ]; then
+  GX_LC="$GX_U8"
+  gx_refused "(gx5j) record AUT-QUEUE \$'\\xffMerge now' under LC_ALL=$GX_U8" "$GA" AUT-QUEUE $'\xffMerge now' x
+  gx_refused "(gx5k) record AUT-QUEUE \$'Go \\xff merge' under LC_ALL=$GX_U8" "$GA" AUT-QUEUE $'Go \xff merge' x
+  gx_one "(gx5l) record AUT-QUEUE 'Mërge' under LC_ALL=$GX_U8 — a valid multibyte letter is a boundary, the label kept whole" \
+    "${re_ts}auto-answered AUT-QUEUE: Mërge — x\$" "$GA" AUT-QUEUE 'Mërge' x
+  GX_LC=""
+  got="$(export LC_ALL="$GX_U8"; ga "$GA" AUT-QUEUE "${QO[@]}" --offered $'\xffMerge now')"
+  [ "$got" = "ask never_auto" ] && ok "(gx5m) decide AUT-QUEUE offered \$'\\xffMerge now' under LC_ALL=$GX_U8 ⇒ 'ask never_auto'" \
+    || no "(gx5m) decide under LC_ALL=$GX_U8: got '$got', want 'ask never_auto'"
+else
+  echo "  skip: (gx5j–m) no UTF-8 locale in \`locale -a\`"
+fi
 
 # Part B — destructive derived from the `!` label, no caller flag.
 gseq "(gx6a) AUT-DEL 'Delete all!' with no --destructive" "ask destructive" "$GSUB" AUT-DEL --offered 'Delete all' --offered Keep
@@ -1294,6 +1315,24 @@ if ga_landed "$gxm"; then
     || no "(gx-m-record) REFUTED: the record refusal removed and nothing was appended — (gx5a) is vacuous (added=[$added])"
 else
   no "(gx-m-record) the mutation did not land"
+fi
+# (gx-m-locale) every `env LC_ALL=C` in the script's code removed ⇒ record, under a UTF-8 locale, appends
+# the $'\xffMerge now' line (gx5j) refuses: BSD tr/sed drop the label at the invalid byte, GNU sed keeps the
+# byte glued to `merge`, so either way no whole word is left.
+if [ -n "$GX_U8" ]; then
+  gxm="$(ga_dir m-locale '/^[^#]/s/env LC_ALL=C //g' real)"
+  if ga_landed "$gxm"; then
+    cp "$GXRF" "$ROOT/gx-before.md"
+    ( export LC_ALL="$GX_U8"; bash "$gxm/gate-auto.sh" record "$GXRF" AUT-QUEUE $'\xffMerge now' x >/dev/null 2>&1 </dev/null )
+    added="$(gx_added "$ROOT/gx-before.md" "$GXRF")"
+    grep -qE "${re_ts}auto-answered AUT-QUEUE: " <<<"$added" \
+      && ok "(gx-m-locale) CONFIRMED: the C-locale wrapping removed ⇒ under LC_ALL=$GX_U8 the \$'\\xffMerge now' record is appended, (gx5j) FAILS" \
+      || no "(gx-m-locale) REFUTED: the C-locale wrapping removed and nothing was appended under LC_ALL=$GX_U8 — (gx5j) is vacuous (added=[$added])"
+  else
+    no "(gx-m-locale) the mutation did not land"
+  fi
+else
+  echo "  skip: (gx-m-locale) no UTF-8 locale in \`locale -a\`"
 fi
 
 echo
