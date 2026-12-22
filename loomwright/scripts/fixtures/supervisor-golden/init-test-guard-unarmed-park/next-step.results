@@ -1,0 +1,11 @@
+# Phase 0 under --non-interactive with an arm that fails: ONE Context-Keeper spawn (the guard_armed: failed record kept)
+env: SUPERVISOR_NEXT_STEP_GUARD_CMD=$CASE_BIN/armfail
+call: --job .supervisor/jobs/pending/2026-12-22-golden-tg-park.md --non-interactive
+expect: spawn
+# its confirmation ⇒ init-stop: the failed park test_guard_unarmed, the brief moved to failed/, nothing acquired
+call: --result '{"confirmed":true}'
+expect: park
+# the run has ended
+call: --result '{"confirmed":true}'
+expect-exit: 2
+expect: none

@@ -58,7 +58,7 @@
   },
   "commands": {
     "agent-help": {"budget": 26402, "measured": 24001, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
-    "automate": {"budget": 6912, "measured": 6284, "note": "raised to live measured + ~10% (per-repo-automation-profile: the profile as the flags' default source); earlier: raised to live measured + ~10% (plain-language rule: the final-report pointer line)"},
+    "automate": {"budget": 7907, "measured": 7188, "note": "raised to live measured + ~10% (unattended runs refuse an unarmed test guard: the --skip-test-guard flag row and forward)"},
     "autonomous": {"budget": 4361, "measured": 3964, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "backlog": {"budget": 2704, "measured": 2458, "note": "re-baselined to live measured + ~10% (dismissed-followups/01: follow_up state + followup-bundle docs)"},
     "capability-check": {"budget": 6680, "measured": 6072, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},

@@ -92,6 +92,17 @@
 #  53. step ②c: a real launch from a dispatcher copy whose parent has no loomwright manifest (none, or
 #      another plugin's) refuses PLUGIN_ROOT_UNRESOLVED with no marker, lock, worktree or claude run;
 #      control: a loomwright manifest launches with `--plugin-dir <that root>`.
+#  54. step ⑤b, test_guard_unarmed: the PR head tracks a FILE named `.supervisor`, so the real guard-arm.sh
+#      cannot create the sibling's guard dir and the pre-arm fails. The detached drain is always unattended:
+#      the stub claude is never invoked, the worktree and lock are torn down, no dispatch marker is written,
+#      stderr and the RUN_LOG carry `refused: test_guard_unarmed (<reason>)`, the notification and the webhook
+#      (recording stand-ins) name it, exit 0; a dispatch after the cause is fixed launches (not blocked).
+#      Mutation control: `>/dev/null 2>&1 || true` restored on the pre-arm (falling through to the launch)
+#      launches the runner and writes the marker.
+#  54b. host mode with an unsafe gate root (LOOMWRIGHT_HOST_MODE=1, TMPDIR's per-user root world-writable): the
+#      real pre-arm fails, but the reading is the Supervisor driver's not_applicable (the guard fails closed on
+#      that dir), so the dispatch launches, writes its marker and logs it. Mutation control: the refusal deciding
+#      on the exit code alone refuses it.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 # MARKER-FREE ENV: a run started inside an /automate session inherits LOOMWRIGHT_RUN_ID / LOOMWRIGHT_UNATTENDED,
@@ -125,6 +136,15 @@ plugin_copy_dir() {
   mkdir -p "$r/.claude-plugin" "$r/scripts"
   printf '{\n  "name": "loomwright"\n}\n' > "$r/.claude-plugin/plugin.json"
   printf '%s' "$r/scripts"
+}
+# plugin_link_siblings <scripts dir> — symlink every other scripts/ entry beside a dispatcher copy (never over a name
+# the leg already put there), so a mutant resolves guard-arm.sh, the salvage and the notifiers as the real one does
+# (step ⑤b refuses a dispatch whose guard pre-arm cannot run, so a lone copy would stop there, not at its mutation)
+plugin_link_siblings() {
+  local e
+  for e in "$HERE"/*; do
+    [ "${e##*/}" = dispatch-pr-review.sh ] || [ -e "$1/${e##*/}" ] || [ -L "$1/${e##*/}" ] || ln -s "$e" "$1/"
+  done
 }
 PLUGIN_ROOT="$(cd "$HERE/.." && pwd)"
 
@@ -1290,6 +1310,7 @@ rm -rf "$(dirname "$FX_REPO")"
 
 echo "== 35. MUTATION CONTROL: deleting the regime-probe guard flips BOTH the DRY_RUN and REAL permissive-refused assertions =="
 MUT="$(plugin_copy_dir)/dispatch-mutant.sh"   # under a plugin root, or step ②c refuses the real-path half before the guard
+plugin_link_siblings "$(dirname "$MUT")"
 # Neutralize the ONE condition that gates REGIME_REFUSED — force it permanently
 # false, so a permissive/unreadable regime is never refused regardless of input.
 sed 's/if \[ "\$PERMISSIVE" -eq 1 \]/if [ "0" -eq 1 ]/' "$DISPATCH" > "$MUT"
@@ -1422,6 +1443,7 @@ rm -rf "$(dirname "$FX_REPO")"
 
 echo "== 42. MUTATION CONTROL (BLOCKING): deleting the trap's REVIEW_HEAL_RESULT grep => the .died-marker assertion for the no-result case now FAILS =="
 MUT42="$(plugin_copy_dir)/dispatch-mutant-death.sh"   # under a plugin root, or step ②c refuses before the trap exists
+plugin_link_siblings "$(dirname "$MUT42")"
 # Neutralize the ONE condition that gates death-detection: force the trap to
 # ALWAYS take the "a result was produced" branch, regardless of what (if
 # anything) the runner ever printed to $_log. If death detection is genuinely
@@ -2093,7 +2115,7 @@ fi
 # mutation controls = the brief's two Pin mutations rows for this file, each applied once to a copy (gated: the
 # literal occurs exactly once, the copy differs, bash -n)
 mk51_mutant() { # <from> <to> — echoes the mutant path, or nothing when it cannot be built
-  local m; m="$(plugin_copy_dir)/dispatch-pr-review.sh"
+  local m; m="$(plugin_copy_dir)/dispatch-pr-review.sh"; plugin_link_siblings "$(dirname "$m")"
   [ "$(grep -cF -- "$1" "$DISPATCH")" = 1 ] || { rm -rf "$(dirname "$m")"; return 0; }
   F51="$1" T51="$2" awk 'n == 0 && (i = index($0, ENVIRON["F51"])) { $0 = substr($0, 1, i - 1) ENVIRON["T51"] substr($0, i + length(ENVIRON["F51"])); n = 1 } { print }' "$DISPATCH" > "$m"
   if [ -s "$m" ] && ! cmp -s "$m" "$DISPATCH" && bash -n "$m" 2>/dev/null; then printf '%s' "$m"; else rm -rf "$(dirname "$m")"; fi
@@ -2307,6 +2329,128 @@ for C53 in none other loomwright; do
   fi
   rm -rf "$(dirname "$FX_REPO")" "$R53"
 done
+
+echo "== 54. step ⑤b: a failed guard pre-arm refuses the dispatch (test_guard_unarmed) — no claude, no marker, no worktree, no lock =="
+# g54_root <dispatcher src> — a plugin root (loomwright manifest, so ②c passes) whose scripts/ holds a copy of
+# <dispatcher src>, recording stand-ins for notify-desktop.sh / send-webhook.sh, and symlinks to every other
+# script — the REAL guard-arm.sh among them (never edited, never stubbed). Prints the root.
+g54_root() {
+  local r e; r="$(mktemp -d "$PROC_REG_TMP/root54.XXXXXX")"; mkdir -p "$r/scripts" "$r/.claude-plugin"
+  printf '{"name": "loomwright"}\n' > "$r/.claude-plugin/plugin.json"
+  _ln=(); for e in "$HERE"/*; do case "${e##*/}" in dispatch-pr-review.sh|notify-desktop.sh|send-webhook.sh) ;; *) _ln+=("$e") ;; esac; done
+  [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$r/scripts/"
+  cp "$1" "$r/scripts/dispatch-pr-review.sh"
+  printf '#!/usr/bin/env bash\ncat >> "%s/notify.rec"\nprintf "\\n" >> "%s/notify.rec"\nexit 0\n' "$r" "$r" > "$r/scripts/notify-desktop.sh"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/webhook.rec"\nexit 0\n' "$r" > "$r/scripts/send-webhook.sh"
+  chmod +x "$r/scripts/dispatch-pr-review.sh" "$r/scripts/notify-desktop.sh" "$r/scripts/send-webhook.sh"   # never the symlinks: chmod follows them
+  printf '%s' "$r"
+}
+# g54_block_guard — point the fixture PR's head at a commit tracking a FILE named `.supervisor` (built with git
+# plumbing, so the primary checkout is untouched): the sibling worktree then has no room for .supervisor/guard/
+g54_block_guard() {
+  local blob tree bad
+  bad="$( cd "$FX_REPO" && blob="$(printf 'not a directory\n' | git hash-object -w --stdin)" \
+    && tree="$( { git ls-tree HEAD; printf '100644 blob %s\t.supervisor\n' "$blob"; } | git mktree )" \
+    && git commit-tree "$tree" -p HEAD -m 'a .supervisor file' )" || return 1
+  sed "s/$FX_HEAD_SHA/$bad/" "$FX_BIN/gh" > "$FX_BIN/gh.tmp" && mv "$FX_BIN/gh.tmp" "$FX_BIN/gh" && chmod +x "$FX_BIN/gh"
+  G54_BAD="$bad"; grep -qF "$bad" "$FX_BIN/gh"
+}
+g54_unblock_guard() { sed "s/$G54_BAD/$FX_HEAD_SHA/" "$FX_BIN/gh" > "$FX_BIN/gh.tmp" && mv "$FX_BIN/gh.tmp" "$FX_BIN/gh" && chmod +x "$FX_BIN/gh"; }
+# g54_run <root> — one real dispatch (host mode off: the guard dir must be the sibling's); sets E54 RC54
+g54_run() {
+  E54="$( cd "$FX_REPO" && env -u LOOMWRIGHT_HOST_MODE PATH="$FX_BIN:$PATH" HOME="$FX_REPO/.fakehome" LOOMWRIGHT_CLAUDE_BIN="$FX_BIN/stub-claude" \
+      bash "$1/scripts/dispatch-pr-review.sh" "$PR" 2>&1 >/dev/null )"; RC54=$?
+}
+R54="$(g54_root "$DISPATCH")"
+fresh_git_repo >/dev/null
+WT="$(expected_wt_path "$FX_REPO")"; H="$(pr_hash)"; LOCK="$FX_REPO/.supervisor/review-dispatch/$H.lock"
+if ! g54_block_guard; then no "54: could not point the PR head at a .supervisor-file commit — leg inconclusive"
+else
+  g54_run "$R54"
+  RAN54=0; grep -qF "cwd=" "$FX_CLAUDE_LOG" 2>/dev/null && RAN54=1
+  M54=0; [ -f "$FX_REPO/.supervisor/review-dispatch/$H" ] && M54=1
+  L54=0; [ -e "$LOCK" ] && L54=1
+  LOG54="$(cat "$FX_REPO"/.supervisor/logs/review-pr-dispatch-*-"$H".log 2>/dev/null)"
+  f54=""
+  [ "$RC54" -eq 0 ] || f54="$f54 rc=$RC54"
+  [ "$RAN54" -eq 0 ] || f54="$f54 claude-ran"
+  [ "$M54" -eq 0 ] || f54="$f54 marker"
+  [ "$L54" -eq 0 ] || f54="$f54 lock"
+  worktree_gone "$FX_REPO" "$WT" || f54="$f54 worktree"
+  grep -qF 'dispatch-pr-review: refused: test_guard_unarmed (guard_arm_failed: ' <<<"$E54" || f54="$f54 no-refused-line"
+  grep -qF 'test_guard_unarmed (guard_arm_failed: ' <<<"$LOG54" || f54="$f54 run-log"
+  grep -qF 'test_guard_unarmed (guard_arm_failed: ' "$R54/notify.rec" 2>/dev/null || f54="$f54 notify"
+  grep -qF -- '--gate-type drain_refused --context test_guard_unarmed (guard_arm_failed: ' "$R54/webhook.rec" 2>/dev/null || f54="$f54 webhook"
+  if [ -z "$f54" ]; then
+    ok "54: a failed pre-arm ⇒ refused: test_guard_unarmed, exit 0, claude never invoked, no marker, worktree + lock torn down, notified"
+  else no "54: failed pre-arm ⇒$f54 (err='$E54')"; fi
+  # the cause fixed (a PR head with room for the guard dir): the next dispatch is not blocked
+  g54_unblock_guard
+  g54_run "$R54"
+  wait_for_file_content "$FX_CLAUDE_LOG" "cwd=$WT" 15 || true
+  wait_for_teardown "$FX_REPO" "$WT" "$LOCK" || true
+  if [ "$RC54" -eq 0 ] && grep -qF "cwd=$WT" "$FX_CLAUDE_LOG" && [ -f "$FX_REPO/.supervisor/review-dispatch/$H" ] \
+     && ! grep -qF 'test_guard_unarmed' <<<"$E54"; then
+    ok "54: after the cause is fixed the next dispatch arms and launches (the refusal left nothing that blocks it)"
+  else no "54: re-dispatch after the fix (rc=$RC54 marker=$([ -f "$FX_REPO/.supervisor/review-dispatch/$H" ] && echo y || echo n) err='$E54')"; fi
+fi
+rm -rf "$(dirname "$FX_REPO")" "$R54"
+# mutation control (c): the pre-arm's exit code discarded again (`>/dev/null 2>&1 || true`), falling through to the launch
+M54_SRC="$PROC_REG_TMP/dispatch-mutant54.sh"
+A54='GUARD_ARM_ERR="$(CLAUDE_PROJECT_DIR="$WT_PATH" bash "$GUARD_ARM_BIN" arm dispatcher --session-id "$GUARD_SESSION_ID" </dev/null 2>&1 >/dev/null)" || GUARD_ARM_RC=$?'
+B54='CLAUDE_PROJECT_DIR="$WT_PATH" bash "$GUARD_ARM_BIN" arm dispatcher --session-id "$GUARD_SESSION_ID" >/dev/null 2>&1 || true'
+if [ "$(grep -cF -- "$A54" "$DISPATCH")" != 1 ]; then no "54 MUTATION CONTROL: the pre-arm line was not found exactly once — control inconclusive"
+else
+  AN="$A54" RE="$B54" awk 'BEGIN { a = ENVIRON["AN"]; r = ENVIRON["RE"] } { i = index($0, a); if (i > 0) { $0 = substr($0, 1, i - 1) r substr($0, i + length(a)) } print }' "$DISPATCH" > "$M54_SRC"
+  if [ ! -s "$M54_SRC" ] || cmp -s "$DISPATCH" "$M54_SRC" || ! bash -n "$M54_SRC"; then no "54 MUTATION CONTROL: mutant empty, unchanged or not bash -n clean"
+  else
+    R54="$(g54_root "$M54_SRC")"; fresh_git_repo >/dev/null
+    WT="$(expected_wt_path "$FX_REPO")"; H="$(pr_hash)"; LOCK="$FX_REPO/.supervisor/review-dispatch/$H.lock"
+    if g54_block_guard; then
+      g54_run "$R54"
+      wait_for_file_content "$FX_CLAUDE_LOG" "cwd=$WT" 15 || true
+      wait_for_teardown "$FX_REPO" "$WT" "$LOCK" || true
+      if grep -qF "cwd=$WT" "$FX_CLAUDE_LOG" && [ -f "$FX_REPO/.supervisor/review-dispatch/$H" ]; then
+        ok "54 MUTATION CONTROL: discarding the pre-arm's exit code launches the runner unarmed and writes the marker — the refusal leg goes red"
+      else no "54 MUTATION CONTROL: the mutant did not launch (an earlier step stopped it?) — control inconclusive (err='$E54')"; fi
+    else no "54 MUTATION CONTROL: could not block the guard dir — control inconclusive"; fi
+    rm -rf "$(dirname "$FX_REPO")" "$R54"
+  fi
+fi
+rm -f "$M54_SRC"
+# 54b — host mode with an unsafe gate root: the real arm fails, but the reading is the Supervisor driver's
+# not_applicable (the guard denies on that dir), so the dispatch launches like the Supervisor's INIT / Phase 3
+NA54_TMP="$PROC_REG_TMP/na54-tmp"; mkdir -p "$NA54_TMP/loomwright-host-$(id -u 2>/dev/null || echo 0)" \
+  && chmod 777 "$NA54_TMP/loomwright-host-$(id -u 2>/dev/null || echo 0)"
+g54na() { # <dispatcher src> — 0 when the host-mode not_applicable dispatch launched; sets F54NA
+  local r; F54NA=""
+  r="$(g54_root "$1")"; fresh_git_repo >/dev/null
+  WT="$(expected_wt_path "$FX_REPO")"; H="$(pr_hash)"; LOCK="$FX_REPO/.supervisor/review-dispatch/$H.lock"
+  E54="$( cd "$FX_REPO" && env LOOMWRIGHT_HOST_MODE=1 TMPDIR="$NA54_TMP" PATH="$FX_BIN:$PATH" HOME="$FX_REPO/.fakehome" \
+      LOOMWRIGHT_CLAUDE_BIN="$FX_BIN/stub-claude" bash "$r/scripts/dispatch-pr-review.sh" "$PR" 2>&1 >/dev/null )"; RC54=$?
+  wait_for_file_content "$FX_CLAUDE_LOG" "cwd=$WT" 15 || true
+  wait_for_teardown "$FX_REPO" "$WT" "$LOCK" || true
+  [ "$RC54" -eq 0 ] || F54NA="$F54NA rc=$RC54"
+  grep -qF "cwd=$WT" "$FX_CLAUDE_LOG" 2>/dev/null || F54NA="$F54NA not-launched"
+  [ -f "$FX_REPO/.supervisor/review-dispatch/$H" ] || F54NA="$F54NA no-marker"
+  ! grep -qF 'refused: test_guard_unarmed' <<<"$E54" || F54NA="$F54NA refused"
+  grep -qF 'not_applicable (the guard denies there) — launching' <<<"$E54" || F54NA="$F54NA no-na-line"
+  rm -rf "$(dirname "$FX_REPO")" "$r"
+  [ -z "$F54NA" ]
+}
+if g54na "$DISPATCH"; then ok "54b: a failed pre-arm in host mode with an unsafe gate root ⇒ not_applicable ⇒ launched, marker written, logged"
+else no "54b: host-mode not_applicable dispatch ⇒$F54NA (err='$E54')"; fi
+# mutation control: the not_applicable reading dropped (the exit code alone decides) ⇒ 54b red
+M54NA_SRC="$PROC_REG_TMP/dispatch-mutant54na.sh"
+A54NA='if [ "$GUARD_ARM_RC" -ne 0 ] && [ "$GUARD_NA" = 0 ]; then'
+if [ "$(grep -cF -- "$A54NA" "$DISPATCH")" != 1 ]; then no "54b MUTATION CONTROL: the refusal condition was not found exactly once — control inconclusive"
+else
+  AN="$A54NA" RE='if [ "$GUARD_ARM_RC" -ne 0 ]; then' awk 'BEGIN { a = ENVIRON["AN"]; r = ENVIRON["RE"] } { i = index($0, a); if (i > 0) { $0 = substr($0, 1, i - 1) r substr($0, i + length(a)) } print }' "$DISPATCH" > "$M54NA_SRC"
+  if [ ! -s "$M54NA_SRC" ] || cmp -s "$DISPATCH" "$M54NA_SRC" || ! bash -n "$M54NA_SRC"; then no "54b MUTATION CONTROL: mutant empty, unchanged or not bash -n clean"
+  elif g54na "$M54NA_SRC"; then no "54b MUTATION CONTROL: the exit code alone deciding left 54b green"
+  else ok "54b MUTATION CONTROL: dropping the not_applicable reading refuses the host-mode dispatch — 54b goes red"; fi
+fi
+rm -rf "$M54NA_SRC" "$NA54_TMP"
 
 echo
 echo "RESULT: $pass passed, $fail failed"

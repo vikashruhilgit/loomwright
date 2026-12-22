@@ -100,6 +100,19 @@
 #       kill switch on.
 #   N   ENUM MIRROR. `budget_deferred` is named on every REVIEW_HEAL_RESULT.decision surface (both schema
 #       versions in the schema doc, RESULT_SCHEMAS.md, the skill's block, the command's, the runner's).
+#   TG  THE TEST-INTEGRITY GUARD at `start` (RH_GUARD_CMD; every other leg's arm succeeds, so no golden moves).
+#       Unattended (LOOMWRIGHT_PHASE_DIR set) + a failed arm (the stub, and the real guard-arm.sh with no session
+#       id) ⇒ `guard-arm.sh arm review-heal` ran, then `done` ESCALATED test_guard_unarmed before any spawn:
+#       escalation_cause other, remaining 0, no round, no postmortem, the message / PR comment led by
+#       `test_guard_unarmed: <reason>`, the notification naming it, the claim released; attended ⇒ the drain goes
+#       on (the validate spawn) with sidecar `guard_armed: failed: …` and one stderr line; `--skip-test-guard`
+#       unattended ⇒ the drain goes on, sidecar `guard_decision: skipped_by_flag` beside the failure reason; a
+#       successful arm (the real guard-arm.sh with a session id) ⇒ the same instruction as the stubbed arm, sidecar
+#       `guard_armed: ok`; `LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1` never satisfies the gate; --skip-test-guard without
+#       --start drain ⇒ exit 2; unattended + a failed arm in host mode with an unsafe gate root ⇒ the Supervisor
+#       driver's not_applicable reading ⇒ the drain goes on. Mutation controls on scratch copies: the arm call
+#       deleted from rh_start, the flag read dropped, the LOOMWRIGHT_PHASE_DIR test dropped, the not_applicable
+#       reading dropped — each turns its case red.
 #   M   MUTATION CONTROLS — each mutant gated non-empty + differs from the driver + `bash -n` (its anchor
 #       occurring exactly once); each must turn its leg red:
 #         MF  the line that emits the `fallback review` spawn deleted   ⇒ G fallback-no-review-lens (AC8)
@@ -148,8 +161,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # run as pool groups (part-groups-lib.sh) so no one process runs past the per-test cap on a busy machine: the
 # whole file took 447 s on a quiet CI runner. 00-defs.sh holds what more than one part reads. G, A, S and E stay
 # in one group: S and E check every instruction G and A emitted. Default: group 1; --group <g>; --all.
-RH_PARTS="01-golden 02-fallback 03-no-merge 04-enums 05-report 06-wait 07-branches 08-nonrequired 09-transient 10-cheap 11-claim 12-budget 13-budget-enum 14-prose-pins 15-mutants"
-RH_GROUPS="1=01-golden,02-fallback,03-no-merge,04-enums,05-report,06-wait 2=07-branches 3=08-nonrequired,09-transient,10-cheap,12-budget,13-budget-enum 4=11-claim,14-prose-pins 5=15-mutants"
+RH_PARTS="01-golden 02-fallback 03-no-merge 04-enums 05-report 06-wait 07-branches 08-nonrequired 09-transient 10-cheap 11-claim 12-budget 13-budget-enum 14-prose-pins 15-mutants 16-test-guard"
+RH_GROUPS="1=01-golden,02-fallback,03-no-merge,04-enums,05-report,06-wait 2=07-branches 3=08-nonrequired,09-transient,10-cheap,12-budget,13-budget-enum 4=11-claim,14-prose-pins 5=15-mutants,16-test-guard"
 . "$HERE/part-groups-lib.sh"   # pg_select; pg_want; pg_tick
 pg_select "$HERE/test-review-heal-next-step.sh" "$RH_PARTS" "$RH_GROUPS" "$@" || exit 1
 echo "== test-review-heal-next-step: $PG_LABEL =="
@@ -295,6 +308,16 @@ drv() {
     # the launcher's review-only signal: never inherited from the suite's own env; a leg sets DRV_PR_IS_FORK
     unset LOOMWRIGHT_PR_IS_FORK
     [ -n "${DRV_PR_IS_FORK:-}" ] && export LOOMWRIGHT_PR_IS_FORK="$DRV_PR_IS_FORK"
+    # the unattended signal (an /automate phase session exports it, and this suite runs inside one): never
+    # inherited — every case is attended unless a leg sets DRV_PHASE_DIR. The guard arm succeeds (`true`) unless a
+    # leg sets DRV_GUARD_CMD (empty = the real guard-arm.sh), so the goldens stay byte-identical
+    unset LOOMWRIGHT_PHASE_DIR
+    [ -n "${DRV_PHASE_DIR:-}" ] && export LOOMWRIGHT_PHASE_DIR="$DRV_PHASE_DIR"
+    export RH_GUARD_CMD="${DRV_GUARD_CMD-true}"
+    # host mode (the guard's not_applicable reading): never inherited either; a leg sets DRV_HOST_MODE (+ DRV_TMPDIR)
+    unset LOOMWRIGHT_HOST_MODE
+    [ -n "${DRV_HOST_MODE:-}" ] && export LOOMWRIGHT_HOST_MODE="$DRV_HOST_MODE"
+    [ -n "${DRV_TMPDIR:-}" ] && export TMPDIR="$DRV_TMPDIR"
     [ -n "${DRV_CLAIM_OWNERS:-}" ] && export LOOMWRIGHT_CLAIM_OWNERS="$DRV_CLAIM_OWNERS"
     # the U legs' run id (the owned drain inside /automate): set for this driver call only, never left behind
     [ -z "${U_RUN_ID:-}" ] || export LOOMWRIGHT_RUN_ID="$U_RUN_ID"
@@ -394,6 +417,7 @@ pg_want 12-budget && rh_part 12-budget && . "$RH_D/12-budget.sh"
 pg_want 13-budget-enum && rh_part 13-budget-enum && . "$RH_D/13-budget-enum.sh"
 pg_want 14-prose-pins && rh_part 14-prose-pins && . "$RH_D/14-prose-pins.sh"
 pg_want 15-mutants && rh_part 15-mutants && . "$RH_D/15-mutants.sh"
+pg_want 16-test-guard && rh_part 16-test-guard && . "$RH_D/16-test-guard.sh"
 pg_tick
 [ "$RH_DONE " = "$PG_SEL" ] || no "parts sourced ($RH_DONE) differ from the parts selected ($PG_SEL): an RH_PARTS entry has no source line"
 echo "PASS: $pass FAIL: $fail ($PG_LABEL)"
