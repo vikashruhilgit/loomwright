@@ -594,6 +594,7 @@
         "--parallel",
         "--resume",
         "--same-session",
+        "--skip-test-guard",
         "--sweep",
         "--tier",
         "--trust-unprotected"
@@ -669,7 +670,8 @@
         "--non-interactive-fallback",
         "--notify",
         "--requirement",
-        "--single-iteration"
+        "--single-iteration",
+        "--skip-test-guard"
       ],
       "host_limit": null,
       "host_limits": {},
@@ -1216,6 +1218,7 @@
         "--required-checks",
         "--review-check-pattern",
         "--severity-floor",
+        "--skip-test-guard",
         "--until-mergeable"
       ],
       "host_limit": null,
@@ -1477,6 +1480,7 @@
         "--skip-children-check",
         "--skip-preflight-sync",
         "--skip-self-heal",
+        "--skip-test-guard",
         "--voter-provider"
       ],
       "host_limit": null,

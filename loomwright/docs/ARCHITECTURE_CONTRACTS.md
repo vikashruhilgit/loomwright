@@ -762,7 +762,7 @@ Mirror of `.commands` in `prompt-token-budgets.json` (gate-checked the same way)
 | Command doc (`loomwright/commands/<stem>.md`) | Budget (proxy tokens) | Measured (proxy tokens) |
 |---|---|---|
 | `agent-help` | 26402 | 24001 |
-| `automate` | 6912 | 6284 |
+| `automate` | 7907 | 7188 |
 | `autonomous` | 4361 | 3964 |
 | `backlog` | 2704 | 2458 |
 | `capability-check` | 6680 | 6072 |
