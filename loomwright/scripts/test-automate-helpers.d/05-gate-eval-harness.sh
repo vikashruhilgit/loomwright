@@ -195,10 +195,31 @@ else
   no "E-env e_git_env wrong (got: $(printf '%s' "$E_ENV_GOT" | tr '\n' ' '))"
 fi
 
+# mv_twin <gate dir> <gate-eval stdout> — the AC2 twin capture of 20-merge-verdict (gate-verdict-mode). Right after a
+# gate-eval run on the UN-mutated gate copy ($GWD, never a mutant dir), and only while the part being sourced (the last
+# word of the runner's $tah_done) is 05-gate-eval, 05d-gate-eval-bypass or 06-gate-eval-tail, it runs merge-verdict on
+# the SAME ctx file, --root and env against a fresh copy of the stub dir, so the logs the verdict's reads append
+# (risk-called.log, rules-called.log, overlap-called.log, compare.log, rulesets.log, ruleset-detail.log) never reach the
+# directory those parts assert on. One JSON line per pair in $MV_TWIN_LOG. RUN_OUT / RUN_RC / RUN_FLAGS are untouched.
+MV_TWIN_LOG="$WD/merge-verdict-twins.jsonl"; : > "$MV_TWIN_LOG"
+mv_twin() {
+  local part="${tah_done:-}" snap="$WD/mv-twin-stub" vout vrc=0
+  part="${part##* }"
+  [ "$1" = "$GWD" ] || return 0
+  case "$part" in 05-gate-eval|05d-gate-eval-bypass|06-gate-eval-tail) ;; *) return 0 ;; esac
+  rm -rf "$snap"; cp -R "$GH_STUB_DIR" "$snap" || return 0
+  vout="$( e_git_env env PATH="$BIN:$PATH" GH_STUB_DIR="$snap" HOME="$WD/nohome" GIT_CEILING_DIRECTORIES="$WD" bash "$1/automate-helpers.sh" merge-verdict "$PR" --ctx "$WD/ctx.json" --root "${E_GATE_ROOT:-$E_ROOT}" 2>/dev/null )" || vrc=$?
+  jq -nc --arg part "$part" --arg gate "$2" --arg verdict "$vout" --argjson rc "$vrc" \
+    '{part: $part, gate: $gate, verdict: $verdict, rc: $rc}' >> "$MV_TWIN_LOG" 2>/dev/null
+  rm -rf "$snap"
+  return 0
+}
+
 gate() {  # gate <ctx-json-string> -> sets RUN_OUT/RUN_RC, isolates a fresh merge.log; --root = ${E_GATE_ROOT:-$E_ROOT}
   rm -f "$GH_STUB_DIR/merge.log"
   printf '%s' "$1" > "$WD/ctx.json"
   RUN_OUT="$( e_git_env env PATH="$BIN:$PATH" GH_STUB_DIR="$GH_STUB_DIR" HOME="$WD/nohome" GIT_CEILING_DIRECTORIES="$WD" bash "$GWD/automate-helpers.sh" gate-eval "$PR" "$WD/ctx.json" --root "${E_GATE_ROOT:-$E_ROOT}" 2>/dev/null )"; RUN_RC=$?
+  mv_twin "$GWD" "$RUN_OUT"
 }
 merges() { [ -f "$GH_STUB_DIR/merge.log" ] && grep -c MERGE_CALLED "$GH_STUB_DIR/merge.log" || echo 0; }
 # gate_in <gate dir> <ctx-json-string> — gate() against the gate copy in <gate dir> (a mutant or a control),
@@ -208,6 +229,7 @@ gate_in() {
   printf '%s' "$2" > "$WD/ctx.json"
   RUN_OUT="$( e_git_env env PATH="$BIN:$PATH" GH_STUB_DIR="$GH_STUB_DIR" HOME="$WD/nohome" GIT_CEILING_DIRECTORIES="$WD" bash "$1/automate-helpers.sh" gate-eval "$PR" "$WD/ctx.json" --root "${E_GATE_ROOT:-$E_ROOT}" 2>"$WD/gate-stderr.txt" )"; RUN_RC=$?
   RUN_FLAGS="$(grep '^FLAG: ' "$WD/gate-stderr.txt" 2>/dev/null)" || RUN_FLAGS=""
+  mv_twin "$1" "$RUN_OUT"
 }
 
 reset_live
