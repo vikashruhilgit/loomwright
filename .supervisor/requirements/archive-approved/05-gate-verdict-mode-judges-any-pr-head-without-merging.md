@@ -1,6 +1,7 @@
 # Gate verdict mode judges any PR head without merging
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1268
 
 Source: `loomwright-archive/requirements/gate/2026-10-30-063943-gate-verdict-mode-judges-any-pr-head-without-merging.md` (plan doc `_BACKLOG-2026-10-30-063943-gate-verdict-required-check.md`, item 2a). Refreshed against main `8ec200e` / v17.35.1.
 
@@ -113,3 +114,9 @@ changelog.d/gate-merge-verdict-mode.md
 - **Gate changes since the source** (v17.33–v17.35): the paid-plan 403 and empty-required-list rollup read (`3a6cb32`) and the empty `reviewDecision` read as `none` (`742046c`) are inside the condition code this item shares, so the verdict inherits them with no extra work; `--merge-parked` (v17.33) still goes through `gate-eval` only.
 - **Scorecard:** `pr-scorecard.sh` has not landed, so no `/verify` reader is shared yet; this item's reader is the one a later scorecard reuses.
 - **Touches made concrete:** the new leg file and the `hdr-gate` help golden (`test-automate-helpers-dispatch.sh` compares `--help` byte for byte) replace the source's directory entry.
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-22T10:02:00Z
+- **Brief:** .supervisor/jobs/done/2026-12-21-gate-merge-verdict-mode.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1268
