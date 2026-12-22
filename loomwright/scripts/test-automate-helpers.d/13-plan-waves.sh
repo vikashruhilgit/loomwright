@@ -969,4 +969,23 @@ printf '# 04\n\n## Depends on\n05\n\n## Touches\nx/only.md\nloomwright/docs/ARCH
 printf -- '- [ ] q/04-after-claim.md\n' > "$W_T/wa-q4"; awk -v f="$W_T/wa-q4" '{ print } /^- \[ \] q\/03-drain-refuses.md$/ { while ((getline l < f) > 0) print l }' "$WA/run.md" > "$WA/run.md.t" && mv -f "$WA/run.md.t" "$WA/run.md"
 wa_run "$H" "$WA/run.md" --max 5 --fill --running q/01-pr-claim.md,q/04-after-claim.md
 case "$W_OUT" in *"start q/02-gate-auto.md"*) ok "W-APPEND A9 a running item the planner blocks is exempted too (gate-auto still starts)" ;; *) no "W-APPEND A9 got: $(printf '%s' "$W_OUT" | tr '\n' '|') err: $W_ERR" ;; esac
+# A10 — --explain's small note counts the FULL set: right-size judges an item's size by every file it declares, so an
+# append file left out of the intersection still counts (_rsz_count reads s.<i>.all). gate-auto declares 5 files, one of
+# them ARCHITECTURE_CONTRACTS.md; right_size_small 5 makes it small, and the note must say 5, never the exempted 4.
+wa_rf "$WA_PERPR"; rm -f "$WA/q/04-after-claim.md" "$WA/q/05-pending.md"; wa_set "$WA_LIST"
+printf '{"right_size_small": 5}\n' > "$WA/.supervisor/config.json"
+wa_full="$(LOOMWRIGHT_AUTOMATION_PROFILE_DIR="$WA_P" bash "$H" plan-waves "$WA/q/02-gate-auto.md" --touches --root "$WA" 2>/dev/null | sed 1d | grep -c .)"
+WA_SMALL="small ($wa_full files): run right-size q/02-gate-auto.md for merge candidates"
+wa_run "$H" "$WA/run.md" --max 5 --explain
+if [ "$wa_full" = 5 ] && grep -qF -- "$WA_SMALL" <<<"$W_OUT" && grep -qF "append_files — this per-PR run" <<<"$W_ERR"; then
+  ok "W-APPEND A10 under the exemption, --explain's small note counts gate-auto's full set (5 files, append file included)"
+else no "W-APPEND A10 full=$wa_full got: $(printf '%s' "$W_OUT" | tr '\n' '|') err: $W_ERR"; fi
+m3="$(wa_mut noall 's/_rsz_count "\$_PW_TMP\/s.\$i\$(\[ -f "\$_PW_TMP\/s.\$i.all" \] \&\& echo .all)"/_rsz_count "$_PW_TMP\/s.$i"/')"
+if [ -n "$m3" ]; then
+  wa_run "$m3" "$WA/run.md" --max 5 --explain
+  if ! grep -qF -- "$WA_SMALL" <<<"$W_OUT" && grep -qF "small ($((wa_full - 1)) files): run right-size q/02-gate-auto.md" <<<"$W_OUT"; then
+    ok "W-APPEND M3 the .all branch dropped turns A10 red (the mutant counts the exempted $((wa_full - 1)))"
+  else no "W-APPEND M3 mutant not discriminated: $(printf '%s' "$W_OUT" | tr '\n' '|')"; fi
+else no "W-APPEND M3 mutant not built (sed changed nothing)"; fi
+rm -f "$WA/.supervisor/config.json"
 rm -rf "$W_T"
