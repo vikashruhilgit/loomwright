@@ -60,10 +60,9 @@ echo "== one copy of the pattern =="
 hits="$(grep -lE '^[^#]*error connecting to' "$HERE"/*.sh "$HERE"/adapters/*/*.sh "$HERE"/automate-helpers.d/*.sh "$HERE"/automate-lanes.d/*.sh 2>/dev/null \
   | grep -v -E '/test-[^/]*$|/net-transient\.sh$' || true)"
 if [ -z "$hits" ]; then ok "no script outside net-transient.sh names the pattern"; else no "a copy of the pattern: $hits"; fi
-# every claim adapter (adapters/<name>/pr-claim.sh — named by glob, never by adapter) and both drivers source the lib
-set -- "$HERE"/adapters/*/pr-claim.sh
-[ -f "$1" ] || no "no claim adapter found under adapters/*/pr-claim.sh"
-for f in "$@" "$HERE/review-heal-next-step.sh" "$HERE/automate-next-step.sh"; do
+# the core PR claim (pr-claim.sh, the one that calls gh) and both drivers source the lib
+[ -f "$HERE/pr-claim.sh" ] || no "no core claim helper at pr-claim.sh"
+for f in "$HERE/pr-claim.sh" "$HERE/review-heal-next-step.sh" "$HERE/automate-next-step.sh"; do
   [ -f "$f" ] || continue; r="${f#"$HERE"/}"
   if grep -q 'net-transient.sh' "$f"; then ok "$r sources net-transient.sh"; else no "$r does not source net-transient.sh"; fi
 done
@@ -112,7 +111,7 @@ for c in "GET|repos/o/r/issues/1/comments" "GET|--paginate repos/o/r/issues/1/co
   got="$(net_gh_method "$@")"
   if [ "$got" = "$want" ]; then ok "net_gh_method ${c#*|} ⇒ $want"; else no "net_gh_method ${c#*|} ⇒ $got, expected $want"; fi
 done
-if grep -q 'm="$(net_gh_method "$@")"' "$HERE/adapters/"*/pr-claim.sh; then ok "the claim adapter decides retry with net_gh_method"; else no "the claim adapter guesses the method itself"; fi
+if grep -q 'm="$(net_gh_method "$@")"' "$HERE/pr-claim.sh"; then ok "the core claim decides retry with net_gh_method"; else no "the core claim guesses the method itself"; fi
 
 echo "== NET_PR_UNREAD: one copy of the hold text the watcher matches =="
 hits="$(grep -nF 'GitHub may still be unreachable' "$HERE"/*.sh "$HERE"/adapters/*/*.sh "$HERE"/automate-helpers.d/*.sh "$HERE"/automate-lanes.d/*.sh 2>/dev/null \

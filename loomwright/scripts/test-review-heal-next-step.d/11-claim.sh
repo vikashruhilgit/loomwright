@@ -50,7 +50,7 @@ setup_case "$FIX/converged-ready"; : > "$C/claim.tsv"
 DRV_CLAIM_HOLDER=loomwright@test/k drv "$DRIVER" --start drain; DRV_CLAIM_HOLDER=loomwright@test/k drv "$DRIVER" --result "$GOOD"
 KPUSH="$(jq -c '.push' <<<"$OUT" 2>/dev/null)"
 if [ "$(jq -r '.what' <<<"$OUT")" = "fix worker" ] \
-   && [ "$KPUSH" = "$(jq -cn --arg r "bash $HERE/release-refold.sh" --arg a "bash $HERE/adapters/pr-claim.sh assert $PR" '[$r, $a, "git push origin HEAD:feature/widget-config"]')" ] \
+   && [ "$KPUSH" = "$(jq -cn --arg r "bash $HERE/release-refold.sh" --arg a "bash $HERE/pr-claim.sh assert $PR" '[$r, $a, "git push origin HEAD:feature/widget-config"]')" ] \
    && grep -qF 'claim_lost — <the assert line>' <<<"$(k_field then)"; then
   ok "K: in scope the fix worker's push list is refold, pr-claim.sh assert, the plain push (and then: names claim_lost)"
 else no "K: in-scope push list $KPUSH"; fi
@@ -190,15 +190,12 @@ setup_case "$FIX/converged-ready"; printf 'renew-if-due\t10\theld holder=other-b
 drv "$DRIVER" --start drain; drv "$DRIVER" --result-file "$FIX/converged-ready/report-1.json"
 [ "$(k_field termination_reason)" = claim_lost ] && ok "K: renew-if-due answering held ⇒ ESCALATED claim_lost" \
   || no "K: renew-if-due held ⇒ $(jq -c '{do, termination_reason}' <<<"$OUT" 2>/dev/null)"
-# the claim-guard marker, read from the adapter's seams (no core file names a vendor string)
-K_GUARD_MARKER="$(bash "$HERE/adapters/pr-claim.sh" seams | sed -n 's/^guard_marker=//p')"
-# claim_holder_not_in_session with the REAL pr-claim.sh, acme in scope: env unset, env mismatch, an invalid holder —
-# ESCALATED before any claim read or write: no gh call at all (no marker POST, no PR comment)
-for kv in "unset||" "mismatch|loomwright@b/y|--claim-holder loomwright@a/x" "invalid||--claim-holder other-bot@x/y"; do
+# claim_holder_not_in_session with the REAL pr-claim.sh, acme in scope (LOOMWRIGHT_CLAIM_OWNERS=acme — the
+# scope is opt-in): an invalid env holder, env mismatch, an invalid flag holder — ESCALATED before any claim read
+# or write: no gh call at all (no marker POST, no PR comment). No holder at all is generated (the legs below).
+for kv in "invalid-env|other-bot@x/y|" "mismatch|loomwright@b/y|--claim-holder loomwright@a/x" "invalid||--claim-holder other-bot@x/y"; do
   kl="${kv%%|*}"; kr="${kv#*|}"; kh="${kr%%|*}"; kf="${kr#*|}"
   setup_case "$FIX/converged-ready"
-  # env unset is refused only while a claim-guard watches the session (otherwise the holder is generated)
-  [ "$kl" = unset ] && mkdir -p "$C_HOME/.claude" && printf '# %s\n' "$K_GUARD_MARKER" > "$C_HOME/.claude/settings.json"
   # shellcheck disable=SC2086
   DRV_CLAIM_OWNERS=acme DRV_CLAIM_HOLDER="$kh" drv "$DRIVER" --start drain $kf
   if [ "$(k_field termination_reason)" = claim_holder_not_in_session ] && [ ! -s "$C/calls.log" ] && [ ! -s "$C/comments.log" ] \
@@ -209,35 +206,31 @@ for kv in "unset||" "mismatch|loomwright@b/y|--claim-holder loomwright@a/x" "inv
 done
 [ "$(jq -r '.flag_claim_holder' "$C_ROOT"/.supervisor/review-heal/*.next-step.json)" = other-bot@x/y ] \
   && ok "K: --claim-holder persists in the sidecar (flag_claim_holder)" || no "K: flag_claim_holder not persisted"
-# env unset under a claim-guard: the refusal names where the guard is installed
-setup_case "$FIX/converged-ready"; mkdir -p "$C_HOME/.claude"; printf '# %s\n' "$K_GUARD_MARKER" > "$C_HOME/.claude/settings.json"
-DRV_CLAIM_OWNERS=acme drv "$DRIVER" --start drain
-grep -qF 'guard=active source=user_settings' <<<"$(k_field message)" \
-  && ok "K: env unset under a claim-guard ⇒ the refusal names where the guard is installed" \
-  || no "K: env unset under a guard ⇒ message $(k_field message)"
-# an interactive session (no --claim-holder, no LOOMWRIGHT_CLAIM_HOLDER) with NO claim-guard watching it: the
-# driver generates a holder for this run instead of refusing — no session-check, take with the generated
-# holder, and the fix worker's pre-push assert names it as a flag (it is in no env), never as a prefix
+# an interactive session (no --claim-holder, no LOOMWRIGHT_CLAIM_HOLDER): the driver generates a holder for this
+# run instead of refusing — no guard call (core has none), no session-check, take with the generated holder, and
+# the fix worker's pre-push assert names it as a flag (it is in no env), never as a prefix
 setup_case "$FIX/converged-ready"
-printf 'holder\t2\tpr-claim: no holder\nholder\t0\tloomwright@test/review-7-a1b2c3\nguard\t0\tguard=absent\n' > "$C/claim.tsv"
+printf 'holder\t2\tpr-claim: no holder\nholder\t0\tloomwright@test/review-7-a1b2c3\n' > "$C/claim.tsv"
 drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
 KSC="$C_ROOT/.supervisor/review-heal/$(cd "$C_ROOT/.supervisor/review-heal" && ls ./*.next-step.json | head -1)"
 if [ "$(jq -r '.what' <<<"$OUT")" = "fix worker" ] && [ "$(claim_n session-check)" = 0 ] && [ "$(claim_n take)" = 1 ] \
-   && grep -qE "	guard --root " "$C/claim.log" && grep -qE "	holder --run-id review-7-[0-9a-f]{6}\$" "$C/claim.log" \
+   && [ "$(claim_n guard)" = 0 ] && grep -qE "	holder --run-id review-7-[0-9a-f]{6}\$" "$C/claim.log" \
    && [ "$(jq -r '.claim_holder_source' "$KSC")" = generated ] && [ "$(jq -r '.claim_holder' "$KSC")" = loomwright@test/review-7-a1b2c3 ] \
    && [ "$(jq -r '.claim' "$KSC")" = held ] \
-   && [ "$(jq -r '.push[1]' <<<"$OUT")" = "bash $HERE/adapters/pr-claim.sh assert $PR --holder loomwright@test/review-7-a1b2c3" ] \
+   && [ "$(jq -r '.push[1]' <<<"$OUT")" = "bash $HERE/pr-claim.sh assert $PR --holder loomwright@test/review-7-a1b2c3" ] \
    && ! grep -qF 'LOOMWRIGHT_CLAIM_HOLDER=' <<<"$OUT"; then
-  ok "K: no holder anywhere, guard=absent ⇒ a generated per-run holder: take, no session-check, the assert names it (--holder)"
-else no "K: no holder, no guard ⇒ $(jq -c '{do, what, termination_reason, push}' <<<"$OUT" 2>/dev/null); claim log: $(cut -f2 "$C/claim.log" | tr '\n' ';')"; fi
-# guard active (or any answer but guard=absent) ⇒ still claim_holder_not_in_session, nothing generated, no take
-for kg in "guard	0	guard=active source=project_settings" "guard	0	" "guard	3	boom"; do
+  ok "K: no holder anywhere ⇒ a generated per-run holder, no guard call: take, no session-check, the assert names it (--holder)"
+else no "K: no holder ⇒ $(jq -c '{do, what, termination_reason, push}' <<<"$OUT" 2>/dev/null); claim log: $(cut -f2 "$C/claim.log" | tr '\n' ';')"; fi
+# the generation itself failing (holder --run-id exit non-zero, or exit 0 with no line) ⇒ claim_unreadable (fail
+# CLOSED), no take, no guard call — never an unclaimed drain
+for kg in "holder	2	pr-claim: invalid run id" "holder	0	"; do
   setup_case "$FIX/converged-ready"
   printf 'holder\t2\tpr-claim: no holder\n%s\n' "$kg" > "$C/claim.tsv"
   drv "$DRIVER" --start drain
-  if [ "$(k_field termination_reason)" = claim_holder_not_in_session ] && [ "$(claim_n take)" = 0 ] && [ "$(claim_n holder)" = 1 ]; then
-    ok "K: no holder, guard answer '$(printf '%s' "$kg" | cut -f2- | tr '\t' ' ')' ⇒ claim_holder_not_in_session, nothing generated, no take"
-  else no "K: no holder, guard '$kg' ⇒ $(jq -c '{termination_reason}' <<<"$OUT" 2>/dev/null) take $(claim_n take) holder $(claim_n holder)"; fi
+  if [ "$(k_field termination_reason)" = claim_unreadable ] && grep -qF 'pr-claim.sh holder --run-id exit' <<<"$(k_field message)" \
+     && [ "$(claim_n take)" = 0 ] && [ "$(claim_n holder)" = 2 ] && [ "$(claim_n guard)" = 0 ]; then
+    ok "K: no holder, generation answer '$(printf '%s' "$kg" | cut -f2- | tr '\t' ' ')' ⇒ claim_unreadable, no take, no guard call"
+  else no "K: no holder, generation '$kg' ⇒ $(jq -c '{termination_reason, message}' <<<"$OUT" 2>/dev/null) take $(claim_n take) holder $(claim_n holder) guard $(claim_n guard)"; fi
 done
 # fail CLOSED on the claim prelude: a scope / holder / session-check / take answer with an exit code the
 # contract does not name, or no line where one is owed, ends the run ESCALATED claim_unreadable — never an
@@ -269,7 +262,7 @@ case "$(bash "$HERE/automate-helpers.sh" sidecar-check "$(ls "$C_ROOT"/.supervis
 # `session-check` answer through the REAL pr-claim.sh (neither makes a GitHub call), the rest through the stub
 K_REALCHK="$WORK/claim-realchk"
 printf '#!/usr/bin/env bash\ncase "$1" in holder|session-check)\n  printf "%%s\\t%%s\\n" "${LOOMWRIGHT_CLAIM_HOLDER:-unset}" "$*" >> "$RH_CLAIM_LOG"\n  exec bash %q "$@" ;;\nesac\nexec "$K_STUB" "$@"\n' \
-  "$HERE/adapters/pr-claim.sh" > "$K_REALCHK"; chmod +x "$K_REALCHK"
+  "$HERE/pr-claim.sh" > "$K_REALCHK"; chmod +x "$K_REALCHK"
 k_new_run() { # <run-2 session holder or empty> [run-2 drain flags…] — run 1 as loomwright@test/A, finished; then run 2
   local h2="$1"; shift
   setup_case "$FIX/converged-ready"; : > "$C/claim.tsv"
@@ -286,10 +279,13 @@ if [ "$K_RUN1" = done ] && [ "$(k_takes)" = "loomwright@test/A loomwright@test/B
   ok "K: a new run (session + --claim-holder B) over a finished run of A takes as B, never as A"
 else no "K: new run as B over A ⇒ run1 $K_RUN1 takes '$(k_takes)' $(jq -c '{do, termination_reason, message}' <<<"$OUT" 2>/dev/null)"; fi
 k_new_run ""
-if [ "$K_RUN1" = done ] && [ "$(k_takes)" = "loomwright@test/A " ] && [ "$(k_field termination_reason)" = claim_holder_not_in_session ] \
-   && [ "$(claim_n release)" = 1 ]; then
-  ok "K: a new run with no session holder over a finished run of A ⇒ claim_holder_not_in_session, no take (never the stale A)"
-else no "K: new run, env unset, over A ⇒ run1 $K_RUN1 takes '$(k_takes)' $(jq -c '{do, termination_reason}' <<<"$OUT" 2>/dev/null)"; fi
+K_GEN="$(jq -r '.claim_holder' "$C_ROOT"/.supervisor/review-heal/*.next-step.json 2>/dev/null)"
+if [ "$K_RUN1" = done ] && grep -qE '^loomwright@[^/ ]+/review-7-[0-9a-f]{6}$' <<<"$K_GEN" \
+   && [ "$(k_takes)" = "loomwright@test/A $K_GEN " ] \
+   && [ "$(jq -r '.claim_holder_source' "$C_ROOT"/.supervisor/review-heal/*.next-step.json)" = generated ] \
+   && [ "$(claim_n guard)" = 0 ] && [ "$(claim_n release)" = 1 ]; then
+  ok "K: a new run with no session holder over a finished run of A ⇒ the real holder --run-id generates its own ($K_GEN) and takes as it, no guard call (never the stale A)"
+else no "K: new run, env unset, over A ⇒ run1 $K_RUN1 takes '$(k_takes)' holder '$K_GEN' $(jq -c '{do, termination_reason}' <<<"$OUT" 2>/dev/null)"; fi
 # the postmortem tail's precondition: a run that opened no drain round (a start refusal) requests no postmortem
 # and makes no dispatcher call, whatever its decision; a run that opened a round keeps the churn gate unchanged.
 # side.log carries one `postmortem <argv>` line per dispatcher call (RH_POSTMORTEM_CMD's recorder).
@@ -316,7 +312,7 @@ for pc in bound-hit-escalated ci-untrusted-escalated; do
   else no "PM: control $pc ⇒ $(k_block | grep '^  postmortem_dispatched:') dispatcher calls $(pm_calls)"; fi
 done
 # prompt lint (B4 / C1): the fix-worker pre-push assert sentence, the default loop's five calls, no command prefix
-CLAIM_ASSERT_SENTENCE='CLAIM: immediately before the push run `bash <plugin root>/scripts/adapters/pr-claim.sh assert <pr_url>`; on a non-zero exit do NOT push — answer `{"pushed": false, "push_failed": "claim_lost — <the assert line>"}`.'
+CLAIM_ASSERT_SENTENCE='CLAIM: immediately before the push run `bash <plugin root>/scripts/pr-claim.sh assert <pr_url>`; on a non-zero exit do NOT push — answer `{"pushed": false, "push_failed": "claim_lost — <the assert line>"}`.'
 CLAIM_FAIL_CLOSED_SENTENCE='A `pr-claim.sh` scope, holder, session-check or take call that is denied, exits with a code not named here, or prints nothing where it owes a line ends the run `ESCALATED` `claim_unreadable` (fail CLOSED) — never an unclaimed loop.'
 claim_lint() { # <plugin root> — prints each violation
   local sk="$1/skills/review-heal/SKILL.md" u4 dl c
@@ -348,7 +344,7 @@ if cmp -s "$REPO/loomwright/skills/review-heal/SKILL.md" "$d/skills/review-heal/
 elif grep -q 'lacks the claim fail-CLOSED sentence' <<<"$(claim_lint "$d")"; then ok "K mutation: weakening the default loop's claim fail-CLOSED sentence turns the lint red"
 else no "K mutation: weakening the claim fail-CLOSED sentence left the lint green"; fi
 # NETWORK (automate-followups/41; run automate-2026-12-17-202218 lane L6, PR #1253). The adapter retries a transient
-# GitHub error itself (the claim adapter test-pr-claim.sh, legs N1–N6); a renew still unreadable after that is the L6 case: the
+# GitHub error itself (the claim helper's suite test-pr-claim.sh, legs N1–N6); a renew still unreadable after that is the L6 case: the
 # drain ends ESCALATED claim_lost as before, but its cause is `network`, the failing step and the error line named.
 L6_LINE='unreadable reason=error connecting to api.github.com'
 setup_case "$FIX/converged-ready"; printf 'renew-if-due\t12\t%s\n' "$L6_LINE" > "$C/claim.tsv"

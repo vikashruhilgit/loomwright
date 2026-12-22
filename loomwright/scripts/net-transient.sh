@@ -9,7 +9,7 @@
 # GitHub server error (HTTP 5xx). Everything else is NOT transient: a 4xx (401/403/404/422 — the request reached
 # GitHub and was refused), an auth or permission error, a parse error, an empty line. A caller that retries on this
 # answer therefore never retries a refusal, and a claim answer (held / expired / not_held) is not an error line at
-# all. Callers: the claim adapter pr-claim.sh (gh_api retry), review-heal-next-step.sh (rh_read_retry, the `network`
+# all. Callers: the core PR claim pr-claim.sh (gh_api retry), review-heal-next-step.sh (rh_read_retry, the `network`
 # escalation cause), automate-next-step.sh (an older `other` park's drain detail). No caller keeps its own copy of
 # the pattern (test-net-transient.sh pins that).
 # bash 3.2 / BSD-userland safe: one grep -E -i, no GNU flags.
