@@ -92,11 +92,13 @@
 #        the forge …` line per lane parked awaiting_merge / escalated (head-tied check cause) whose PR head moved on
 #        GitHub past its checkout (compare <HEAD>...<head> `ahead`, behind_by 0), `current —` / `unknown —`
 #        otherwise, then `<n> to re-pass`; never launches, fetches, merges or pushes
-#   lane-fill <parent_runfile> [--max N] [--write|--starts] after every fill: `running K of N lanes`, then one plain-words
+#   lane-fill <parent_runfile> [--max N] [--write|--starts|--json] after every fill: `running K of N lanes`, then one plain-words
 #        reason per slot that runs no lane (held, the owner's card, same files as <lane>, waiting on <item>, no
 #        Touches, only K items left …) and whether it is fixable; --write records the line on ## Progress (only
 #        when it changed) and in <run_id>.fill.json, which lane-status --json shows as `fill` (fill.sh); --starts
-#        (read-only) prints only `lane-fill: start <item>` per item that can start now and holds no lane
+#        (read-only) prints only `lane-fill: start <item>` per item that can start now and holds no lane; --json
+#        (read-only, the cockpit report `fill-plan`) prints the same reading computed now as ONE object, plus a
+#        reason for every unchecked Queue item (docs/result-schemas/lane-fill-json.md), fail-SAFE `unknown`, exit 0
 #   lane-catchup <lane_root> [--base <branch>]           READ-ONLY on the lane's branch: the catch-up check a lane's
 #        GATE runs before its READY park — fetch origin/<base>, merge it into a throwaway worktree of HEAD, run the
 #        project's cheap checks (`scripts/ci-local.sh --list`'s `early:` entries) there; ONE line, exit 0:
@@ -408,7 +410,8 @@
 #    question's per-PR wording (_lanes_sg_perpr … _lanes_sg_perpr_note, read by scope.sh)
 # - fill.sh: _lanes_fill_n … lanes_fill — why a fill runs fewer lanes than N: lanes_fill (`lane-fill`) over the
 #    planner's own `plan-waves --fill`, its ## Progress line and <run_id>.fill.json sidecar, the sidecar reader
-#    lane-status --json shows as `fill` (_lanes_fill_json) and the parent finalize's `fill summary:` line
+#    lane-status --json shows as `fill` (_lanes_fill_json), the parent finalize's `fill summary:` line, and the
+#    read-only --json fill-plan report (_lanes_fill_reason … _lanes_fill_report)
 # - handmerge.sh: _lanes_hm_field … lanes_handmerge_decide — a lane whose PR the owner merged by hand: the
 #    merged-head check, the AUT-MERGED hold, fleet-closeout's hand-merged step (_lanes_hm_gate),
 #    lane-convert-ready's hand-merged phase, lanes_handmerge_decide (`lane-handmerge-decide`)

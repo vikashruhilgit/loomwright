@@ -3,7 +3,7 @@
 #:  plan-waves       <runfile|dir|item-list> --max N [--explain] [--verbose] [--root <checkout>]  # parallel-automate/04: READ-ONLY wave planner — `## Depends on` / `## Touches` (strict grammar) + <root>/.agent/companions.json expansion ⇒ `wave <k>: …` + `blocked <item>: …` lines (`--explain`, parallel-automate/10: then one `explain <item> (wave <k>):` block per placed item not in wave 1 or small — parallel-automate/18b: every placed item, wave 1 included, whose companion-expanded Touches count is <= right_size_small gets a `small (<N> files): run right-size <item> for merge candidates` line); exit 1 + empty stdout on usage / item not found / unknown dependency / cycle / companions_malformed; the planner is called ONLY by `--parallel N>1` (item 05), never by the sequential loop (right-size reuses the read-only `--touches` read in every mode); `--verbose` (any mode) is a no-op — every mode already prints one line per wave, item or path
 #:  plan-waves       <item|dir|runfile|item-list> --lint [--verbose] [--root <checkout>]  # parallel-automate/10: READ-ONLY lint of both sections with the planner's OWN parser — one `<item>: Touches <verdict>; Depends on <verdict>` line per item + two count lines; exit 1 when any section is missing/unparsable (a sole `unknown` Touches is `ok (declared unknown)`); never needs --max
 #:  plan-waves       <item> --touches [--verbose] [--root <checkout>]  # READ-ONLY: ONE item's Touches set exactly as the planner reserves it (its OWN parser + <root>/.agent/companions.json expansion) ⇒ `known` then one normalized path per line, or the one line `unknown <why>`; exit 1 + empty stdout on usage (incl. an input that does not exist or is not *.md) / companions_malformed; lane-readiness's scope fence reads it
-#:  plan-waves       <runfile|dir|item-list> --max N --fill [--running <i1,i2,…>] [--verbose] [--root <checkout>]  # READ-ONLY, rolling-pool item 3: ONE fill against the running items (they hold their slots) ⇒ `fill <K> <N>`, one `run <item>` (or `run-unplanned <entry>`) per running item, then per other item in input order `start <item>` or `wait <item><TAB><kind><TAB>…` — its FIRST reason (`depends`, `depends_missing`, `blocked`, `full`, `alone`, `alone_other`, `conflict <member> <path> <provenance> <n paths> <n declared> <dir entry|->`); with nothing running the starts are wave 1 of `--max N`; lane-fill (automate-lanes.sh) turns it into the per-slot reasons; exit 1 + empty stdout as `--max`
+#:  plan-waves       <runfile|dir|item-list> --max N --fill [--running <i1,i2,…>] [--each] [--verbose] [--root <checkout>]  # READ-ONLY, rolling-pool item 3: ONE fill against the running items (they hold their slots) ⇒ `fill <K> <N>`, one `run <item>` (or `run-unplanned <entry>`) per running item, then per other item in input order `start <item>` or `wait <item><TAB><kind><TAB>…` — its FIRST reason (`depends`, `depends_missing`, `blocked`, `full`, `alone`, `alone_other`, `conflict <member> <path> <provenance> <n paths> <n declared> <dir entry|->`); with nothing running the starts are wave 1 of `--max N`; lane-fill (automate-lanes.sh) turns it into the per-slot reasons; exit 1 + empty stdout as `--max`
 
 # --------------------------------------------------------------------------- #
 # plan-waves — read-only wave planner (parallel-automate/04). Its ONLY planning caller is the
@@ -103,6 +103,10 @@
 # <path> <provenance> <n paths> <n declared> <dir entry|->` (_pw_fill_conflict: a path both declare first, its
 # declared directory when one entry holds the other's path). With nothing running, the starts are exactly wave 1
 # of `--max N`. Its one caller is `automate-lanes.sh lane-fill`, which maps items to lanes and writes the reasons.
+# --each (only with --fill; lane-fill --json's second reading) — every non-running item is checked ON ITS OWN
+# against the --running items only: no `full` (no --max is read for the reasons), and a `start` adds nothing to
+# the held set, so no item's reason names another item that would only start in the same reading. A `start`
+# here means "nothing but a free slot keeps it", never "it starts now".
 # --verbose (automate-speed/24) — accepted in every mode and changes nothing: `--max` / `--lint` /
 # `--touches` already print one line per wave, item or path (`--touches` stays byte-identical for
 # lane-readiness), and `--explain` stays the opt-in detail. The plugin's terse-default rule gives the
@@ -401,7 +405,7 @@ _pw_fill_conflict() {
 # the wave loop's own rules (deps, --max, unknown Touches alone, no intersection) read for one set. With
 # nothing running this is exactly wave 1 of the plan (same order, same rules).
 _pw_fill() {
-  local list="$1" e a i j m occ=0 cnt alone_m="" hit cf rl=() tab
+  local list="$1" each="${2:-0}" e a i j m occ=0 cnt alone_m="" hit cf rl=() tab
   tab="$(printf '\t')"
   : > "$_PW_TMP/fout"; : > "$_PW_TMP/fset"; : > "$_PW_TMP/fmem"
   i=0; while [ "$i" -lt "$n" ]; do RUN[i]=0; i=$((i+1)); done
@@ -444,9 +448,9 @@ _pw_fill() {
       else printf 'wait %s\tdepends\t%s\n' "${DISP[i]}" "${DISP[j]}" >> "$_PW_TMP/fout"; fi
     # the wave loop's priority: a set that holds an unknown-Touches item runs it alone before --max is read
     elif [ -n "$alone_m" ]; then printf 'wait %s\talone_other\t%s\n' "${DISP[i]}" "${DISP[alone_m]}" >> "$_PW_TMP/fout"
-    elif [ "$cnt" -ge "$max" ]; then printf 'wait %s\tfull\t%s\n' "${DISP[i]}" "$max" >> "$_PW_TMP/fout"
+    elif [ "$each" = 0 ] && [ "$cnt" -ge "$max" ]; then printf 'wait %s\tfull\t%s\n' "${DISP[i]}" "$max" >> "$_PW_TMP/fout"
     elif [ "${TS[i]}" != known ]; then
-      if [ "$cnt" -eq 0 ]; then alone_m=$i; cnt=1; printf 'start %s\n' "${DISP[i]}" >> "$_PW_TMP/fout"
+      if [ "$cnt" -eq 0 ]; then [ "$each" = 1 ] || { alone_m=$i; cnt=1; }; printf 'start %s\n' "${DISP[i]}" >> "$_PW_TMP/fout"
       else printf 'wait %s\talone\t%s\n' "${DISP[i]}" "$(_pw_touches_why "$_PW_TMP/tdiag.$i")" >> "$_PW_TMP/fout"; fi
     elif [ "$cnt" -gt 0 ] && _pw_intersect "$_PW_TMP/s.$i" "$_PW_TMP/fset"; then
       cf=""
@@ -456,8 +460,8 @@ _pw_fill() {
       done < "$_PW_TMP/fmem"
       [ -n "$cf" ] || printf 'wait %s\tconflict\t-\t-\t-\t0\t0\t-\n' "${DISP[i]}" >> "$_PW_TMP/fout"
     else
-      cnt=$((cnt+1)); printf 'start %s\n' "${DISP[i]}" >> "$_PW_TMP/fout"
-      cat "$_PW_TMP/s.$i" >> "$_PW_TMP/fset"; printf '%s\n' "$i" >> "$_PW_TMP/fmem"
+      printf 'start %s\n' "${DISP[i]}" >> "$_PW_TMP/fout"
+      [ "$each" = 1 ] || { cnt=$((cnt+1)); cat "$_PW_TMP/s.$i" >> "$_PW_TMP/fset"; printf '%s\n' "$i" >> "$_PW_TMP/fmem"; }
     fi
     i=$((i+1))
   done
@@ -467,7 +471,7 @@ _pw_fill() {
 
 plan_waves() {
   local input="" max="" root="" mode="plan" line p f a i j k n=0 st id ds placed total cnt alone ready changed left msg
-  local waitj alonei members m w tv dv rc ka kd la ld tab rs sz running="" hasrun=0 e occ fw
+  local waitj alonei members m w tv dv rc ka kd la ld tab rs sz running="" hasrun=0 each=0 e occ fw
   local DISP=() ABS=() TS=() DEPJ=() BLK=() W=() OK=() RUN=()
   tab="$(printf '\t')"
   _PW_EXPLAIN=0   # reset per call: a prior --explain in the same shell must not leak into a default run
@@ -485,6 +489,7 @@ plan_waves() {
         [ $# -ge 2 ] || _pw_usage "--running requires a value (a comma list of items, or \"\" for none)"
         case "$2" in *$'\n'*) _pw_usage "--running holds a newline" ;; esac
         running="$2"; hasrun=1; shift 2 ;;
+      --each) each=1; shift ;;
       --verbose) shift ;;   # automate-speed/24: accepted, a no-op — every mode's stdout is already one line per wave / item / path
       -*) _pw_usage "unknown option $1" ;;
       *) [ -z "$input" ] || _pw_usage "more than one input ($input, $1)"; input="$1"; shift ;;
@@ -493,6 +498,7 @@ plan_waves() {
   [ -n "$input" ] || _pw_usage "missing <runfile|dir|item-list>"
   [ -e "$input" ] || _pw_usage "input not found: $input"
   [ "$hasrun" = 0 ] || [ "$mode" = fill ] || _pw_usage "--running is read only with --fill"
+  [ "$each" = 0 ] || [ "$mode" = fill ] || _pw_usage "--each is read only with --fill"
   if [ "$mode" = plan ] || [ "$mode" = explain ] || [ "$mode" = fill ]; then
     case "$max" in ""|*[!0-9]*) _pw_usage "--max must be a positive integer (got '$max')" ;; esac
     [ "${#max}" -le 6 ] && [ "$((10#$max))" -ge 1 ] || _pw_usage "--max must be a positive integer (got '$max')"
@@ -686,7 +692,7 @@ plan_waves() {
 
   # 6b. --fill: ONE fill against the items already running (see the header's --fill paragraph).
   if [ "$mode" = fill ]; then
-    _pw_fill "$running"
+    _pw_fill "$running" "$each"
     return 0
   fi
 

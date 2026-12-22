@@ -949,6 +949,14 @@ ck_mutant "an off-enum action effect" 'effect must be read, local-write or outwa
 ck_mutant "an action effect above its command's" "effect is above its command's effect" '.actions[0].command = "agent-help"'
 ck_mutant "a placeholder missing from needs_input" 'is not in needs_input' '.actions[1].needs_input = ["runfile", "reason"]'
 ck_mutant "a needs_input field no arg uses" 'is not used in args' '.actions[0].needs_input = ["spare"]'
+# a report that takes input (fill-plan: lane-fill <runfile> --json) holds its placeholders to the action rule
+FP='.reports |= map(if .name == "fill-plan" then'
+ck_mutant "a report placeholder with no needs_input" 'reports[10]: args: token is not a plain word or placeholder: "<runfile>"' "$FP del(.needs_input) else . end)"
+ck_mutant "a report needs_input no arg uses" 'needs_input spare is not used in args' "$FP .needs_input += [\"spare\"] else . end)"
+ck_mutant "a report placeholder missing from needs_input" 'placeholder <run> is not in needs_input' "$FP .args[1] = \"<run>\" | .needs_input = [\"run\", \"runfile\"] else . end)"
+ck_mutant "an empty report needs_input" 'needs_input must be a non-empty array of strings when present' "$FP .needs_input = [] | .args[1] = \"x\" else . end)"
+ck_mutant "a report that takes <ids>" 'a report takes no <ids>' "$FP .args[1] = \"<ids>\" | .needs_input = [\"ids\"] else . end)"
+ck_mutant "a report placeholder after a non-flag" 'a placeholder must sit at args[1] or follow a value-taking flag' "$FP .args = [\"lane-fill\", \"x\", \"<runfile>\"] else . end)"
 ck_mutant "<ids> on an action with no report" '<ids> needs a report' '.actions[0].report = null'
 ck_mutant "a signal naming an undeclared report" 'report is not a declared report' '.signals[0].report = "nope"'
 ck_mutant "a duplicate signal id" 'duplicate id' '.signals[1].id = .signals[0].id'
