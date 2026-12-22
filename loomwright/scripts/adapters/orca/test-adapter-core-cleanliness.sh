@@ -2,13 +2,15 @@
 # test-adapter-core-cleanliness.sh — the core-cleanliness guard for the Orca adapter directory:
 # no non-doc file under loomwright/ outside an adapters/ directory names the orca CLI. The guard
 # (legs L and L2) moved here verbatim from the suite of the former Orca status-mirror adapter when
-# that dead adapter and its suite were removed; this directory keeps pr-claim.sh, so the guard
-# still has a home under adapters/orca/ and the adapters/*/test-*.sh glob still runs it.
+# that dead adapter and its suite were removed; this directory keeps the usage-budget adapter (and
+# the seams stub it reads), so the guard still has a home under adapters/orca/ and the
+# adapters/*/test-*.sh glob still runs it.
 #
 # Covers:
 #   L.  core-cleanliness on this repo: no non-doc file under loomwright/ outside adapters/ names
 #       orca. Files are what CI sees (git ls-files: tracked + untracked-unignored), never
-#       .gitignore'd ones.
+#       .gitignore'd ones. The v1 claim marker kind `orca-bot` (a format constant the core claim
+#       helper, its suite and its fixtures read, never CLI use) is a known token like orca-derived.
 #   L2. the enumeration on a fixture repo: an ignored hit is NOT reported (L2a), the same hit in a
 #       tracked file IS (L2b), and in an untracked-but-not-ignored file IS (L2c).
 #   L3. mutation control: on a fixture repo whose leg-L verdict is PASS, planting a non-doc file
@@ -38,10 +40,13 @@ echo "==== L: core-cleanliness ===="
 # source-requirement path in header comments/prose/budget-table keys — e.g.
 # "orca-derived/03-worker-checkpoints.md", "orca-03". That is a coincidental substring collision
 # with the CLI tool name, not Orca coupling. Documented in ARCHITECTURE_CONTRACTS.md §"Portability".
+# The second known token is the PR claim's v1 marker kind `orca-bot` (docs/PR_CLAIM.md "Marker format"):
+# core's scripts/pr-claim.sh counts markers of that kind, so it, its suite and its fixtures carry the
+# string as a format constant, never as a use of the CLI.
 # The check below asserts the TRUE contract (core names no REAL orca CLI usage): a
 # `loomwright/docs/*` file is always allowed to mention orca (documentation); any OTHER file is
 # allowed ONLY if every "orca" occurrence in it is accounted for by the known
-# orca-derived/orca-03 collision.
+# orca-derived/orca-03 collision or the orca-bot marker kind.
 #
 # ENUMERATION = what CI sees. In a git work tree the candidate files come from `git ls-files`
 # under loomwright/, tracked plus untracked-but-not-ignored, never a recursive grep of the disk:
@@ -68,7 +73,7 @@ core_orca_hits() {
       */loomwright/docs/*) continue ;;  # documentation -- always allowed
     esac
     residue="$(grep -o 'orca' "$f" 2>/dev/null | wc -l | tr -d '[:space:]')"
-    known="$(grep -oE 'orca-derived|orca-03' "$f" 2>/dev/null | wc -l | tr -d '[:space:]')"
+    known="$(grep -oE 'orca-derived|orca-03|orca-bot' "$f" 2>/dev/null | wc -l | tr -d '[:space:]')"
     case "$residue" in ''|*[!0-9]*) residue=0 ;; esac
     case "$known" in ''|*[!0-9]*) known=0 ;; esac
     if [ "$residue" -gt "$known" ]; then printf '%s\n' "$f"; fi
@@ -79,7 +84,7 @@ leg_l_verdict() {
   if [ -z "$(core_orca_hits "$1")" ]; then printf 'PASS'; else printf 'FAIL'; fi
 }
 REAL_HITS="$(core_orca_hits "$REPO_ROOT")"
-assert_eq "L: no non-doc file outside adapters/ names the real orca CLI (known orca-derived/orca-03 citations excluded)" "" "$REAL_HITS"
+assert_eq "L: no non-doc file outside adapters/ names the real orca CLI (known orca-derived/orca-03 citations and the orca-bot marker kind excluded)" "" "$REAL_HITS"
 
 # L2: the enumeration on a fixture repo. Goes red if leg L reverts to a disk walk (L2a) or narrows
 # to tracked-only (L2c).
@@ -103,7 +108,8 @@ fi
 
 echo ""
 echo "==== L3: mutation control -- a planted offender turns the leg-L verdict red ===="
-# A fresh fixture carrying every allowed shape (adapters/ hit, doc hit, orca-derived citation):
+# A fresh fixture carrying every allowed shape (adapters/ hit, doc hit, orca-derived citation, the
+# orca-bot marker kind):
 # its verdict is PASS. Planting one non-doc file outside adapters/ that names the real CLI must
 # flip it to FAIL, so a guard that can no longer report an offender is caught here.
 if command -v git >/dev/null 2>&1; then
@@ -112,6 +118,7 @@ if command -v git >/dev/null 2>&1; then
   printf 'orca status\n' > "$FX3/loomwright/scripts/adapters/orca/claim.sh"
   printf 'see orca docs\n' > "$FX3/loomwright/docs/notes.md"
   printf 'from orca-derived/03 and orca-03\n' > "$FX3/loomwright/scripts/cites.sh"
+  printf 'kind=orca-bot\n' > "$FX3/loomwright/scripts/marker.sh"
   git -C "$FX3" init -q && git -C "$FX3" add -A
   assert_eq "L3 pre: the unplanted fixture's leg-L verdict is PASS" "PASS" "$(leg_l_verdict "$FX3")"
   printf 'orca worktree set\n' > "$FX3/loomwright/scripts/planted.sh"

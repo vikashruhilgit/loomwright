@@ -1130,7 +1130,8 @@ case ",$AT28,$DT28," in *",Write("*) f28="$f28 path-scoped-write-rule" ;; esac
 #   pr-postmortem-gather.sh, bump-version.sh — run INSIDE dispatch-pr-postmortem.sh /
 #                            release-refold.sh, which are admitted
 #   automate-helpers.sh    — admitted per subcommand (checked above)
-EXEMPT28=" dispatch-pr-review.sh worktree-salvage.sh pr-postmortem-gather.sh bump-version.sh automate-helpers.sh "
+#   pr-claim.sh            — admitted per subcommand, exactly seven (checked by test 49)
+EXEMPT28=" dispatch-pr-review.sh worktree-salvage.sh pr-postmortem-gather.sh bump-version.sh automate-helpers.sh pr-claim.sh "
 for s28 in $(grep -ohE 'scripts/[a-z0-9_-]+\.(sh|py)' "$HERE/../skills/review-heal/"*.md "$HERE/../agents/review-pr.md" | sed 's#scripts/##' | sort -u); do
   case "$EXEMPT28" in *" $s28 "*) continue ;; esac
   case "$AT28" in *"Bash(bash $HERE/$s28 *)"*) ;; *) f28="$f28 script-not-admitted:$s28" ;; esac
@@ -1871,7 +1872,7 @@ f49=""
 CLAIM_SUBS49="assert scope holder session-check take renew-if-due release"
 [ "$(grep -c 'pr-claim.sh' <<<"$AT49")" = 7 ] || f49="$f49 claim-entries:$(grep -c 'pr-claim.sh' <<<"$AT49")"
 for c49 in $CLAIM_SUBS49; do
-  grep -qxF "Bash(bash $HERE/adapters/pr-claim.sh $c49 *)" <<<"$AT49" || f49="$f49 no-exact-$c49-entry"
+  grep -qxF "Bash(bash $HERE/pr-claim.sh $c49 *)" <<<"$AT49" || f49="$f49 no-exact-$c49-entry"
 done
 grep -qxF 'Bash(git push origin HEAD:HEAD_REF)' <<<"$AT49" || f49="$f49 push-entry-changed"
 grep -q 'LOOMWRIGHT_CLAIM_HOLDER' <<<"$AT49" && f49="$f49 prefixed-entry"
@@ -1879,7 +1880,7 @@ grep -q 'gh api' <<<"$AT49" && f49="$f49 raw-gh-api"
 # the runner's env table forwards the one variable as --claim-holder (equal to the env by construction)
 grep -qF '| `LOOMWRIGHT_CLAIM_HOLDER` set | `--claim-holder <value>`' "$HERE/../agents/review-pr.md" || f49="$f49 runner-row-missing"
 if [ -z "$f49" ]; then
-  ok "allowlist: exactly seven pr-claim.sh entries, Bash(bash <scripts>/adapters/pr-claim.sh <sub> *) for $CLAIM_SUBS49; the push entry unchanged and unprefixed; the runner forwards LOOMWRIGHT_CLAIM_HOLDER as --claim-holder"
+  ok "allowlist: exactly seven pr-claim.sh entries, Bash(bash <scripts>/pr-claim.sh <sub> *) (the core path) for $CLAIM_SUBS49; the push entry unchanged and unprefixed; the runner forwards LOOMWRIGHT_CLAIM_HOLDER as --claim-holder"
 else
   no "claim allowlist / runner row wrong:$f49"
 fi
@@ -1906,10 +1907,13 @@ U49=https://github.com/acme/widgets/pull/42
 f49m=""
 for c49 in "assert $U49" "scope $U49" "holder --run-id review-42-abcdef" "session-check loomwright@h/x" \
            "take $U49" "renew-if-due $U49" "release $U49"; do
-  allowed49 "bash $HERE/adapters/pr-claim.sh $c49" || f49m="$f49m allowed-form-denied:[$c49]"
+  allowed49 "bash $HERE/pr-claim.sh $c49" || f49m="$f49m allowed-form-denied:[$c49]"
 done
-for d49 in "bash $HERE/adapters/pr-claim.sh renew $U49" "bash $HERE/adapters/pr-claim.sh holder-x" \
-           "bash ./scripts/adapters/pr-claim.sh take $U49" "bash /tmp/x/adapters/pr-claim.sh take $U49" \
+# the old entry point scripts/adapters/pr-claim.sh (a one-line exec of the core helper) is not admitted:
+# the allowlist names the core path only
+for d49 in "bash $HERE/pr-claim.sh renew $U49" "bash $HERE/pr-claim.sh holder-x" \
+           "bash $HERE/adapters/pr-claim.sh take $U49" "bash $HERE/adapters/pr-claim.sh assert $U49" \
+           "bash ./scripts/pr-claim.sh take $U49" "bash /tmp/x/pr-claim.sh take $U49" \
            "bash pr-claim.sh take $U49" "gh api repos/acme/widgets/pulls/42/merge -X PUT" "gh api graphql -f query=x"; do
   allowed49 "$d49" && f49m="$f49m admitted:[$d49]"
 done
@@ -1918,7 +1922,7 @@ allowed49 "bash $HERE/drain-gh-read.sh pr-state $U49" || f49m="$f49m control-scr
 allowed49 "git push origin HEAD:HEAD_REF" || f49m="$f49m control-push-denied"
 allowed49 "git push origin HEAD:HEAD_REF --force" && f49m="$f49m control-push-force-admitted"
 if [ -z "$f49m" ]; then
-  ok "allowlist match rule: the seven pr-claim.sh forms are admitted; renew, holder-x, a same-named pr-claim.sh at another path, and raw gh api are each denied"
+  ok "allowlist match rule: the seven core pr-claim.sh forms are admitted; renew, holder-x, the old adapters/pr-claim.sh path, a same-named pr-claim.sh at another path, and raw gh api are each denied"
 else
   no "allowlist match rule wrong:$f49m"
 fi

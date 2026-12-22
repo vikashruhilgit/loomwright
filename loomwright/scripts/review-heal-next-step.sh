@@ -120,7 +120,7 @@
 #   RH_WEBHOOK_CMD     --event-type gate --gate-type <review_heal_ready|review_heal_escalated> --context <message>
 #                                                     default: bash send-webhook.sh
 #   RH_POSTMORTEM_CMD  <dispatch-pr-postmortem.sh args>   default: bash dispatch-pr-postmortem.sh
-#   RH_CLAIM_CMD       <pr-claim.sh subcommand> [args]     default: bash adapters/pr-claim.sh
+#   RH_CLAIM_CMD       <pr-claim.sh subcommand> [args]     default: bash pr-claim.sh
 #   `gh` (LOOMWRIGHT_GH_BIN overrides it, as in every helper; drain-gh-read.sh receives it as GH) — the
 #   PR reads and the PR comments; tests stub it on PATH.
 #
@@ -138,16 +138,15 @@
 # answered CONTINUE (total budget left), or the PR head moved and the round re-opens on it: nothing
 # printed, call again with no `--result`.
 #
-# CLAIM (CLAIM.md v1 — every read and write is an `adapters/pr-claim.sh` call; the protocol is never
+# CLAIM (docs/PR_CLAIM.md v1 — every read and write is a `pr-claim.sh` call; the protocol is never
 # re-implemented here). `start` asks `pr-claim.sh scope` first: `skipped reason=<r>` ⇒ `claim: skipped_<r>`
 # and every later claim call of the run is skipped (the run is otherwise unchanged). In scope it resolves the
 # holder once (`pr-claim.sh holder`, from --claim-holder, else $LOOMWRIGHT_CLAIM_HOLDER) into the sidecar, runs
 # `session-check <holder>` (an invalid holder, or session-check exit 13 ⇒ ESCALATED `claim_holder_not_in_session`
 # before any claim read or write), then `take`. NO holder at all (no flag, the session env empty — an interactive
-# session Loomwright did not launch) asks `pr-claim.sh guard --root <root>`: `guard=absent` ⇒ a holder generated
-# for this run (`holder --run-id review-<pr#>-<6 hex>`, `claim_holder_source: generated` in the sidecar, no
-# session-check — the holder is in no env by construction — and the fix worker's assert carries `--holder <it>`);
-# any other answer (a guard watching the session, or unreadable) ⇒ `claim_holder_not_in_session` naming it.
+# session Loomwright did not launch) ⇒ a holder generated for this run (`holder --run-id review-<pr#>-<6 hex>`,
+# `claim_holder_source: generated` in the sidecar, no session-check — the holder is in no env by construction —
+# and the fix worker's assert carries `--holder <it>`); a failed generation ⇒ `claim_unreadable`.
 # `take` then: held by another
 # (exit 10) ⇒ ESCALATED `claimed`, `claim: held_by_other`; unreadable (exit 12) ⇒ ESCALATED `claim_unreadable`.
 # Fail CLOSED: a scope / holder / session-check / take call that exits with any code not named here, or
@@ -529,7 +528,7 @@ rh_escalate_to() { # <reason slug> <cause mode: check|findings|push|other> <rema
 # ------------------------------------------------------------------------------------------------
 # the PR claim (CLAIM in the header) — one small helper per claim action; pr-claim.sh is the protocol
 # ------------------------------------------------------------------------------------------------
-RH_CLAIM_SCRIPT="$HERE/adapters/pr-claim.sh"
+RH_CLAIM_SCRIPT="$HERE/pr-claim.sh"
 rh_claim_call() { # <subcommand> [args…] — pr-claim.sh's one stdout line; returns its exit code
   if [ -n "${RH_CLAIM_CMD:-}" ]; then
     # shellcheck disable=SC2086
@@ -562,21 +561,14 @@ rh_claim_start() {
          rh_claim_stop claim_unreadable unreadable 0 "claim_unreadable — pr-claim.sh holder exit 0 printed no holder (fail CLOSED: never an unclaimed drain)"; return 0
        fi ;;
     2) # no holder at all (no flag, nothing in the session env — an interactive session Loomwright did not
-       # launch): only a claim-guard watching this session needs its env to carry the holder; with none, a
-       # holder generated for this run gives the same mutual exclusion. An invalid flag or env value, an
-       # active or unreadable guard, or a failed generation still stops here (fail CLOSED).
+       # launch): a holder generated for this run gives the same mutual exclusion. An invalid flag or env
+       # value, or a failed generation, still stops here (fail CLOSED).
        if [ -z "$(st flag_claim_holder)" ] && [ -z "${LOOMWRIGHT_CLAIM_HOLDER:-}" ]; then
-         line="$(rh_claim_call guard --root "$ROOT")"; rc=$?
-         if [ "$rc:$line" = "0:guard=absent" ]; then
-           h="$(rh_claim_call holder --run-id "review-${PR##*/}-$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')")"; rc=$?
-           if [ "$rc" != 0 ] || [ -z "$h" ]; then
-             rh_claim_stop claim_unreadable unreadable 0 "claim_unreadable — pr-claim.sh holder --run-id exit $rc: ${h:-no output} (fail CLOSED: never an unclaimed drain)"; return 0
-           fi
-           st_set claim_holder_source generated
-         else
-           rh_claim_stop claim_holder_not_in_session holder_not_in_session 0 "claim_holder_not_in_session — no claim holder in the session env, and a claim-guard watches this session (${line:-pr-claim.sh guard exit $rc}); $RH_CLAIM_FIX"
-           return 0
+         h="$(rh_claim_call holder --run-id "review-${PR##*/}-$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')")"; rc=$?
+         if [ "$rc" != 0 ] || [ -z "$h" ]; then
+           rh_claim_stop claim_unreadable unreadable 0 "claim_unreadable — pr-claim.sh holder --run-id exit $rc: ${h:-no output} (fail CLOSED: never an unclaimed drain)"; return 0
          fi
+         st_set claim_holder_source generated
        else
          rh_claim_stop claim_holder_not_in_session holder_not_in_session 0 "claim_holder_not_in_session — no valid claim holder (--claim-holder, else LOOMWRIGHT_CLAIM_HOLDER in the session env); $RH_CLAIM_FIX"
          return 0

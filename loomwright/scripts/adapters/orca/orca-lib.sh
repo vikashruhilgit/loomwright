@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # orca-lib.sh — the helpers the loomwright-orca adapters share, SOURCED (never run): the one copy of
-# the checkout resolver and of the CLI watchdog. pr-claim.sh and usage-budget.sh (this directory) both
-# source it, so the two answer the same checkout the same way and time out the same way.
+# the checkout resolver. usage-budget.sh (this directory) sources it; the CLI watchdog it re-exports is
+# core's scripts/run-watched-lib.sh, sourced from here, so the adapter and the PR claim time out the
+# same way with one run_watched.
 #
 # Sourcing defines functions and initializes the output variables below; it runs nothing, sets no shell
 # option and reads no setting. Every vendor string is the CALLER's: the checkout setting's NAME and the
-# hook marker come in as arguments (pr-claim.sh owns both constants and prints them from `seams`), so
-# this file names none of them.
+# hook marker come in as arguments (the seams stub pr-claim.sh in this directory prints both from
+# `seams`), so this file names none of them.
 #
 #   resolve_checkout <setting name> <guard tag>
 #       Sets CHECKOUT and CHECKOUT_SRC (env|claim_guard|none). Read-only: the checkout is never written,
@@ -14,70 +15,19 @@
 #       (env); else the path before /hooks/claim-guard/ in the one PreToolUse hook command ending in
 #       <guard tag> in the Claude Code user settings file under $HOME ($LOOMWRIGHT_CLAUDE_SETTINGS
 #       overrides the file; claim_guard), exactly one distinct non-empty checkout, needs jq; else none.
-#   run_watched <seconds> <tmpdir> <stdin file> <tag> <cmd…>
-#       Runs <cmd…> as a background child under a watchdog of <seconds> whole seconds (no timeout(1));
-#       stdout and stderr land in <tmpdir>/<tag>.out / .err. Sets RUN_RC (124 on a timeout) and
-#       RUN_TIMED_OUT (0|1); a timed-out child is killed with its whole process tree. RUN_PID holds the
-#       child's pid while it runs (empty otherwise), so a caller's EXIT trap can kill_tree it. Leaves no
-#       child behind.
-#   kill_tree <pid>     TERM then KILL a process and every descendant.
-#   descendants <pid>   every descendant pid, one per line (ps flags identical on BSD and procps).
-#   one_line <text>     whitespace runs collapsed to one space, trimmed, cut to 200 chars (needs jq).
-#   first_line <file>   the file's first non-blank line, CRs dropped.
+#   run_watched, kill_tree, descendants, one_line, first_line
+#       from scripts/run-watched-lib.sh (its header is their contract).
 #
-# Portability: bash 3.2, BSD + GNU. Self-tests: test-pr-claim.sh, test-usage-budget.sh.
+# Portability: bash 3.2, BSD + GNU. Self-test: test-usage-budget.sh.
 
 CHECKOUT=""; CHECKOUT_SRC=none
-RUN_RC=0; RUN_TIMED_OUT=0; RUN_PID=""
 
-# descendants <pid>: every descendant pid, one per line (ps flags identical on BSD and procps).
-descendants() {
-  local c
-  for c in $(ps -A -o pid= -o ppid= 2>/dev/null | awk -v p="$1" '$2 == p { print $1 }'); do
-    echo "$c"; descendants "$c"
-  done
-}
-
-# kill_tree <pid>: TERM then KILL a process's whole tree (the prove-rule-check.sh idiom).
-kill_tree() {
-  local tree k
-  tree="$( { echo "$1"; descendants "$1"; } | grep -E '^[0-9]+$')"
-  for k in $tree; do kill -TERM "$k" 2>/dev/null; done
-  sleep 1
-  for k in $tree; do kill -KILL "$k" 2>/dev/null; done
-  return 0
-}
-
-# one_line <text>: whitespace runs collapsed to one space, trimmed, cut to 200 chars.
-one_line() {
-  printf '%s' "$1" | jq -Rrs 'gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "") | .[0:200] | sub(" $"; "")'
-}
-first_line() { tr -d '\r' <"$1" 2>/dev/null | sed -n '/[^[:space:]]/{p;q;}'; }
-
-# run_watched <seconds> <tmpdir> <stdin file> <tag> <cmd…>: runs <cmd…> under the watchdog; stdout and
-# stderr land in <tmpdir>/<tag>.out / .err. Sets RUN_RC (124 on a timeout) and RUN_TIMED_OUT. Leaves no
-# child behind.
-run_watched() {
-  local wd="$1" dir="$2" in="$3" tag="$4" pid start
-  shift 4
-  RUN_TIMED_OUT=0
-  "$@" <"$in" >"$dir/$tag.out" 2>"$dir/$tag.err" &
-  pid=$!; RUN_PID="$pid"
-  start="$(date +%s)"
-  while kill -0 "$pid" 2>/dev/null; do
-    if [ $(( $(date +%s) - start )) -gt "$wd" ]; then RUN_TIMED_OUT=1; break; fi
-    sleep 0.1
-  done
-  if [ "$RUN_TIMED_OUT" = 1 ]; then
-    kill_tree "$pid"   # the watchdog kill
-    wait "$pid" 2>/dev/null
-    RUN_RC=124
-  else
-    wait "$pid"; RUN_RC=$?
-  fi
-  RUN_PID=""
-  return 0
-}
+# The watchdog helpers (run_watched, kill_tree, descendants, one_line, first_line) are core's one copy,
+# scripts/run-watched-lib.sh, located relative to this file. A lib that cannot load returns 1 before
+# anything else is defined, so a caller fails the way it fails on a missing orca-lib.sh.
+case "${BASH_SOURCE[0]}" in */*) RUN_WATCHED_LIB="${BASH_SOURCE[0]%/*}/../../run-watched-lib.sh" ;; *) RUN_WATCHED_LIB=../../run-watched-lib.sh ;; esac
+# shellcheck source=../../run-watched-lib.sh disable=SC1091
+. "$RUN_WATCHED_LIB" 2>/dev/null || return 1
 
 # resolve_checkout <setting name> <guard tag>: sets CHECKOUT and CHECKOUT_SRC (env|claim_guard|none).
 # Read-only.

@@ -67,7 +67,7 @@
 #   refuses — ⇒ `claim_unreadable`); RECONCILE routes a running item parked claimed / claim_unreadable after a
 #   READY drain to `gate-claim` (take, then gate-eval), never a second drain; in scope the drain invocation gains
 #   `--claim-outer --claim-holder <claim_holder>`; gate-eval `assert`s first and runs with the holder in its env;
-#   a gate-eval `PARK: <reason>` releases `--parked` (the merge-bot handover), every other ending plainly.
+#   a gate-eval `PARK: <reason>` releases `--parked` (the owner's on-park hook, if set), every other ending plainly.
 #   Out of scope nothing is written and no claim call runs.
 #   Entry points: `--resume <automate_dir>` is every `/automate` start that may continue a run (a bare
 #   start: no `--run`; `/automate --resume`: `--run latest`; `/automate --resume <id>`: `--run <id>`):
@@ -1627,20 +1627,20 @@ ns_gh() { "${LOOMWRIGHT_GH_BIN:-gh}" "$@" </dev/null 2>/dev/null; }
 ns_pr_head() { local h; h="$(ns_gh pr view "$1" --json headRefOid | "$JQ" -r '.headRefOid // empty' 2>/dev/null)"; ns_sha_ok "$h" && printf '%s' "$h"; return 0; }
 
 # ================================================================================================
-# the PR claim (CLAIM.md v1; pr-claim 03) — the run's ONE holder, recorded as ## Run Config's `- claim_holder:`
+# the PR claim (docs/PR_CLAIM.md v1; pr-claim 03) — the run's ONE holder, recorded as ## Run Config's `- claim_holder:`
 # line (written once by PICK, in scope only; read by every later step, never regenerated), and one call per
-# guarded step into the vendor-neutral claim entry adapters/pr-claim.sh (the claim logic lives there):
+# guarded step into the core claim helper pr-claim.sh (the claim logic lives there):
 #   take    before the owned drain (and so RECONCILE's drain route), the fix-now re-drain and --merge-parked's
 #           gate; held (10) ⇒ the run-level `claimed` park, unreadable (12, or any other refusal) ⇒
 #           `claim_unreadable` (current-set's run-level form: the item keeps its status), no drain spawned
 #   assert  before gate-eval; any non-zero exit ⇒ the same park (`claim_unreadable` on 12), gate-eval not called
 #   release after a park's writes, before the run-lock release: `--parked --reason <the text after PARK: >`
-#           after a gate-eval PARK (the merge-bot handover, label and send are the helper's), plain otherwise
+#           after a gate-eval PARK (the on-park hook, release and label are the helper's), plain otherwise
 # Every claim call (and gate-eval) runs as a CHILD whose env carries LOOMWRIGHT_CLAIM_HOLDER set to the run's
 # holder; no instruction this script prints carries a holder command prefix. Out of scope (the origin's owner
 # outside the claim scope, a non-GitHub origin, no gh) nothing is written and no claim call runs.
 # ================================================================================================
-NS_CLAIM_SH="$HERE/adapters/pr-claim.sh"
+NS_CLAIM_SH="$HERE/pr-claim.sh"
 # the fix text the INIT stop names — held in a variable, never a literal echo/printf argument (the prompt-lint)
 NS_CLAIM_FIX="start Claude Code with LOOMWRIGHT_CLAIM_HOLDER=loomwright@<host>/<label> in its env, or drop --inline-phases"
 NS_CH_DONE=0; CLAIM_H=""; NS_CL_OUT=""; NS_CL_ERR=""; NS_CL_RC=0
@@ -1818,7 +1818,7 @@ ns_claim_gate() {
 # ns_claim_finish <gate line or ""> — the claim release of a park / merge, once per take: `--parked` exactly after a
 # gate-eval `PARK: <reason>`, plain otherwise. Never fails, never re-parks: its outcome is reported only
 ns_claim_finish() {
-  local rc0="$NS_RC" l pk ho hf rs pre p
+  local rc0="$NS_RC" l pk ho rs pre p
   ns_claim_on || return 0
   case "$PR" in http://*/pull/*|https://*/pull/*) ;; *) return 0 ;; esac
   [ "$(st once_claim_end)" = true ] && return 0
@@ -1827,26 +1827,32 @@ ns_claim_finish() {
     "PARK: "*) ns_claim release "$PR" --parked --reason "${1#PARK: }" ;;
     *) ns_claim release "$PR"; return 0 ;;
   esac
+  # the park line: `released parked=added|failed handover=done|refused|skipped[ reason=<r>[ <release note>]]`
   l="$NS_CL_OUT"
   case "$l" in "released parked="*) ;; *)
     ns_err "pr-claim.sh release --parked answered '${l:-nothing}' (exit $NS_CL_RC) — reported, the park stands"
-    ns_claim_log unknown unknown "${l:-no answer}"; return 0 ;;
+    ns_claim_log unknown "${l:-no answer}"; return 0 ;;
   esac
-  pk="$(printf '%s' "$l" | sed -n 's/.* parked=\([^ ]*\).*/\1/p')"
-  ho="$(printf '%s' "$l" | sed -n 's/.* handover=\([^ ]*\).*/\1/p')"
-  hf="$(printf '%s' "$l" | sed -n 's/.* handoff=\([^ ]*\).*/\1/p')"
+  # anchored at the line's head, so a release note (free gh text) can never supply either field
+  pk="$(printf '%s' "$l" | sed -n 's/^released parked=\([^ ]*\).*/\1/p')"
+  ho="$(printf '%s' "$l" | sed -n 's/^released parked=[^ ]* handover=\([^ ]*\).*/\1/p')"
   rs=""
-  case "$l" in *" reason="*) rs="${l#* reason=}"; rs="${rs% checkout=*}"; rs="${rs% restored=*}" ;; esac
-  pre="claim released"; [ "$ho" = done ] && [ "$hf" = sent ] && pre="claim handed to pr-merge"
-  p="$(ns_ts) $pre (handover: $ho, parked label: $pk, handoff: $hf${rs:+ $rs})"
+  case "$l" in *" reason="*) rs="${l#* reason=}" ;; esac   # the first ` reason=`: the reason, then any release note
+  if [ "$ho" = done ]; then
+    pre="claim handed over by the on-park hook"
+    p="$(ns_ts) $pre (handover: done, parked label: $pk)"
+  else
+    p="$(ns_ts) claim released (handover: $ho, parked label: $pk${rs:+, $rs})"
+  fi
   ns_progress "$p" || ns_err "the claim's park line is not written — reported, the park stands"
-  if [ "$ho" != done ] || [ "$hf" != sent ]; then ns_claim_log "$ho" "$hf" "$rs"; fi
+  [ "$ho" = done ] || ns_claim_log "$ho" "$rs"
   NS_RC="$rc0"; return 0
 }
-ns_claim_log() { # <handover> <handoff> <reason> — one `pr_claim_handoff` line in this session's log (advisory)
+ns_claim_log() { # <handover> <reason> — one `pr_claim_handoff` line in this session's log (advisory; the park sends
+  # no hand-off message, so `handoff` is always "none" and the record keeps its key set)
   ns_sid_ok "$SID" || return 0
   mkdir -p "$ROOT/.supervisor/logs" 2>/dev/null || return 0
-  "$JQ" -cn --arg ho "$1" --arg hf "$2" --arg r "$3" --arg p "$PR" \
+  "$JQ" -cn --arg ho "$1" --arg hf none --arg r "$2" --arg p "$PR" \
     '{event: "pr_claim_handoff", handover: $ho, handoff: $hf, reason: $r, pr: $p}' >> "$ROOT/.supervisor/logs/$SID.jsonl" 2>/dev/null
   return 0
 }
