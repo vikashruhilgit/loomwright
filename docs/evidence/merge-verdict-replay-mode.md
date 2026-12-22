@@ -28,7 +28,8 @@ What the output shows: one valid object with `mode: "replay"`. The two `sha_fixe
 merge commit's first parent, as the clone resolves `85ae3ca0…^1`). Every other condition is `not_replayable` with its
 `_GE_REPLAY_CLASS` reason. Condition 3's `cond3_review_decision` is `not_replayable` (`post_merge_review_state`) and its
 `observed_now` holds today's post-merge read: `pass`, because today's `reviewDecision` reads `""` (no review decision
-required: `none`), captured below. The other read-only observed conditions (threads, required reviews, protection,
+required: `none`), captured below. That is a post-merge read kept out of the score, but it is not a post-merge
+*approval*: no merged PR on this repo has one to show (§5 says why and what covers the approved shape instead). The other read-only observed conditions (threads, required reviews, protection,
 checks, rules) are in `observed_now` too and none of them is scored. `replay_conclusion` is `would_pass`,
 `would_merge` is `false`, `park_reason` is `null`. The argv log holds read calls only, by the definition in
 `loomwright/docs/result-schemas/trusted-merge-verdict.md` §"Read-only contract": the merge-facts `gh pr view`, two more
@@ -279,3 +280,32 @@ bd24a2e9668b2c69396d713fce08854c3b7003a8
 1deae235f8c94dcab36fb3a43af4c9b179f088ed tag	refs/tags/v18.2.0
 c2b91ee55c2d5b56d164b7a19320575b03e70c76 tag	refs/tags/v18.3.0
 ```
+
+## 5. Why no replayed PR here shows a post-merge APPROVED (honest limit of this evidence)
+
+AC18 asks for condition 3's `observed_now` to show the post-merge approval. On this repo no merged PR has one, so a
+live run cannot show it. Read 2026-12-22T14:51Z UTC, GET only, `CI` / `GITHUB_ACTIONS` unset:
+
+```
+$ gh pr list --repo vikashruhilgit/loomwright --state merged --json number,reviewDecision --limit 1000 \
+    | jq -c 'group_by(.reviewDecision) | map({d: .[0].reviewDecision, n: length})'
+[{"d":"","n":842}]
+$ gh pr list --repo vikashruhilgit/loomwright --state merged --json number,latestReviews --limit 200 \
+    | jq -c '[.[] | select([.latestReviews[]? | select(.state == "APPROVED")] | length > 0) | .number]'
+[]
+$ gh api repos/vikashruhilgit/loomwright/branches/main/protection \
+    | jq -c '{n: .required_pull_request_reviews.required_approving_review_count, checks: .required_status_checks.contexts}'
+{"n":0,"checks":["ci"]}
+```
+
+Why: `main` requires zero approving reviews, so GitHub reports `reviewDecision` `""` for every PR (no review decision
+is required), and none of the last 200 merged PRs carries an `APPROVED` review either. Every merged PR here would give
+the same `observed_now` `{status: pass, reason: null}` as #1281 did, by way of `none`, not `APPROVED`.
+
+What covers the approved shape instead: the hermetic suite `loomwright/scripts/test-automate-helpers.d/21-merge-verdict-replay.sh`
+MR4 (AC4). Its variant 0 runs on the shared stub's `{"reviewDecision":"APPROVED"}` (`reset_live` in
+`05-gate-eval-harness.sh`), and its variant 1 swaps in `CHANGES_REQUESTED`. Both show in `cond3_review_decision`'s
+`observed_now` while its status stays `not_replayable`, and the replay conclusion does not move. So the live run above
+proves the read-only contract and the replay base on a real merged PR, and the stubbed run proves an approval read
+after the merge is kept out of the score. If a repo requires approving reviews, a replay there would show the live
+`APPROVED` case directly. That run has not been made.

@@ -904,7 +904,7 @@ cond9_base_current live_state base_read_today
 # live_state id is not called in a replay.
 _GE_REPLAY_OBSERVED="cond3_review_decision cond3_threads cond3b_required_reviews cond4_protection cond5_checks cond7_rules"
 # _ge_replay_class <id> — `<class> <reason>` for <id> from _GE_REPLAY_CLASS; nothing for an id not in it.
-_ge_replay_class() { printf '%s\n' "$_GE_REPLAY_CLASS" | awk -v i="$1" '$1 == i { print $2 " " $3; exit }'; }
+_ge_replay_class() { awk -v i="$1" '$1 == i { print $2 " " $3; exit }' <<<"$_GE_REPLAY_CLASS"; }
 # The state the condition functions share, declared `local` by each entry (gate_eval / merge_verdict) and set by
 # _ge_run and the functions it calls (bash dynamic scope), so nothing outlives one gate or verdict call. Every name
 # _ge_run resets is listed here (MV17 checks it). RSB_FLAGS is set by condition 4's rsb_judge

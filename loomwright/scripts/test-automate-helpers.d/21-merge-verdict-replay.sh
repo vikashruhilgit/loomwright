@@ -112,7 +112,7 @@ RP1_OUT="$MV_OUT"
 # ---- AC2 — the high-risk squash fixture: park_reason is gate-eval's own PARK text for that head and base -------------------
 rp_fx "$RP_HHI" "$RP_SHI" "$RP_B0"; pass_ctx > "$WD/rp-ctx.json"
 RP2_GATE="$( e_git_env env -u CI -u GITHUB_ACTIONS PATH="$BIN:$PATH" GH_STUB_DIR="$GH_STUB_DIR" HOME="$WD/nohome" GIT_CEILING_DIRECTORIES="$WD" bash "$RP_GWD/automate-helpers.sh" gate-eval "$PR" "$WD/rp-ctx.json" --root "$RP_CO" 2>/dev/null )"
-RP2_GPARK="$(sed -n 's/^PARK: //p' <<<"$RP2_GATE" | head -n 1)"
+RP2_GPARK="$(sed -n '/^PARK: /{s///p;q;}' <<<"$RP2_GATE")"
 rp_fx "$RP_HHI" "$RP_SHI" "$RP_SHI"; rp_run "$RP_GWD" --replay
 RP2_REASON="$(mv_rs cond6_risk)"
 if [ "$(mv_st cond6_risk)" = fail ] && [ -n "$RP2_GPARK" ] && [ "$(mvj '.park_reason')" = "$RP2_GPARK" ] && [ "$RP2_REASON" = "$RP2_GPARK" ] \
@@ -195,7 +195,7 @@ RP5=""
 rp_ac5 "$RP_GWD" || RP5="$RP5$MV_WHY"
 [ "$RP_FIXED" = "cond2_base cond6_risk " ] || RP5="$RP5 [table sha_fixed set '$RP_FIXED']"
 grep -qF '_GE_REPLAY_CLASS' "$MV_DOC" || RP5="$RP5 [the doc does not point at _GE_REPLAY_CLASS]"
-awk '$0 == "<!-- condition-ids:start -->" { on = 1; next } $0 == "<!-- condition-ids:end -->" { on = 0 } on' "$MV_DOC" | grep -qE 'sha_fixed|live_state' \
+grep -qE 'sha_fixed|live_state' < <(awk '$0 == "<!-- condition-ids:start -->" { on = 1; next } $0 == "<!-- condition-ids:end -->" { on = 0 } on' "$MV_DOC") \
   && RP5="$RP5 [the condition-ids block carries a class token]"
 grep -qF 'a different axis' "$MV_DOC" || RP5="$RP5 [the doc does not say the Reads column is a different axis]"
 if [ -z "$RP5" ]; then

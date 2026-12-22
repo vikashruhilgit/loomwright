@@ -598,7 +598,10 @@ if [ -n "$TAH_ONLY" ]; then rm -rf "$SPLIT_D"; fi
 # _GE_DRAIN_IDS, a third `replay` branch of _ge_run (between the unchanged gate and verdict branches) and condition 6's
 # optional base argument (no argument: the unchanged `origin/$base_b` line). No gate-eval decision, stdout line, order or
 # park text changed (every gate part and the gate-eval-* next-step goldens pass unedited).
-GE_BODY_CKSUM="2247466336 56567"
+# Re-pinned for merge-verdict-replay-mode review iteration 1: _ge_replay_class reads _GE_REPLAY_CLASS through a here-string
+# instead of a `printf | awk …exit` pipe (an early-exiting reader could SIGPIPE the writer under pipefail). Same output;
+# no gate-eval decision, stdout line, order or park text changed.
+GE_BODY_CKSUM="1787670903 56554"
 ge_got="$(tah_gate_code "$HERE/automate-helpers.sh" | cksum | tr -s ' \t' ' ')"
 if [ "$ge_got" = "$GE_BODY_CKSUM" ]; then ok "gate decision code unchanged: _GE_CONDITION_IDS through gate_eval() (cksum $GE_BODY_CKSUM)"
 else no "gate decision code (_GE_CONDITION_IDS through gate_eval()) changed: cksum '$ge_got', pinned '$GE_BODY_CKSUM'"; fi
