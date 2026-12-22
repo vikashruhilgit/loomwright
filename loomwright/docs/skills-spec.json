@@ -1,0 +1,29 @@
+{
+  "_about": "The one home of the limits every plugin SKILL.md is checked against. Read with jq by loomwright/scripts/test-skill-frontmatter.sh, which fails CLOSED (`skills-spec unreadable`) when this file is missing, is not valid JSON, or lacks a key, and never falls back to numbers of its own. Patterns are POSIX extended regular expressions; version_pattern is matched after the value is unquoted. advisory_max_lines is reported, never failed. Each limit names its source in `sources`: a change to a source is one value here. No other file restates these numbers.",
+  "name_pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+  "name_max": 64,
+  "description_max": 1024,
+  "required_keys": ["name", "description", "version", "lastUpdated"],
+  "version_pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+  "advisory_max_lines": 500,
+  "sources": [
+    {
+      "url": "https://agentskills.io/specification",
+      "read_date": "2026-11-09",
+      "what": "name_pattern, name_max, description_max, advisory_max_lines: name is lowercase letters, digits and hyphens with no leading, trailing or consecutive hyphen, and equals its directory; description length in characters; keep SKILL.md under the line count. The stricter of the two external sources, so these are the values applied."
+    },
+    {
+      "url": "https://code.claude.com/docs/en/skills",
+      "read_date": "2026-11-09",
+      "what": "advisory_max_lines (the same line recommendation). name and description are optional to Claude Code, which truncates description plus when_to_use in its skill listing at a longer cap than description_max, and loads a skill whose frontmatter does not parse with no fields set."
+    },
+    {
+      "repo": "loomwright/skills/SKILL_TEMPLATE.md",
+      "what": "required_keys and version_pattern: the template every skill copies carries name, description, a semver version and lastUpdated; scripts/check-skills-index-sync.sh reads version and lastUpdated into SKILLS_INDEX.md."
+    },
+    {
+      "repo": "loomwright/scripts/test-skill-frontmatter.sh",
+      "what": "single-line description: the repo's frontmatter readers parse one line per key, so a block scalar or a multi-line value is read wrong."
+    }
+  ]
+}
