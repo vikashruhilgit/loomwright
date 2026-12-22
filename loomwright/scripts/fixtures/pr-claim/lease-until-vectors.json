@@ -1,11 +1,11 @@
 {
-  "contract": "loomwright-orca docs/CLAIM.md v1, marker lease_until (strict form, loomwright-orca#14 4fc7093)",
+  "contract": "loomwright/docs/PR_CLAIM.md v1, marker lease_until (the strict form, \"Liveness\")",
   "rule": "a lease_until counts only when it matches accept_re AND round-trips: its epoch, formatted back as YYYY-MM-DDTHH:MM:SSZ, is the same string",
   "accept_re": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
   "now": "2026-01-01T00:00:00Z",
   "now_note": "every vector is later than now, so a reject that a lenient parser accepted would read LIVE and the reject leg would see it",
   "accept": [
-    {"lease_until": "2026-11-28T12:30:00Z", "note": "the CLAIM.md form"},
+    {"lease_until": "2026-11-28T12:30:00Z", "note": "the spec's form"},
     {"lease_until": "2026-11-28T00:00:00Z", "note": "midnight"},
     {"lease_until": "2026-12-31T23:59:59Z", "note": "last second of the year"},
     {"lease_until": "2028-02-29T12:00:00Z", "note": "leap day of a leap year"},

@@ -1113,7 +1113,8 @@
         "adapters/usage-budget.sh",
         "ci-run-probe.sh",
         "dispatch-pr-review.sh",
-        "drain-rounds.sh"
+        "drain-rounds.sh",
+        "pr-claim.sh"
       ]
     },
     "rules": {

@@ -45,7 +45,7 @@ RH_V2_ALLOWED = set(RH_V2_REQUIRED + [
     "escalation_error",
     # #617: the count of clean reviews (§U3.5 case 5 — no finding, never dismissed).
     "findings_clean",
-    # the PR claim outcome (CLAIM.md v1, review-heal-result.md `claim`).
+    # the PR claim outcome (docs/PR_CLAIM.md v1, review-heal-result.md `claim`).
     "claim"])
 # v1 (the default loop): its claim exits carry `claim` and their `termination_reason`.
 RH_V1_ALLOWED = set(RH_V1_REQUIRED + ["claim", "termination_reason"])
