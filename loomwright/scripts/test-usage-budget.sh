@@ -19,7 +19,8 @@
 #       source=none naming the cause, configured=yes, nothing run; automate-budget.sh then still starts the
 #       item (`budget: off (no budget source configured)` / the one-unit unknown line).
 #   W.  the watchdog: a hung command ⇒ unknown, reason timeout, exit 124, its process tree gone; TERM to the
-#       reader mid-call ⇒ exit 143, the command's tree and the temp dir gone; an invalid watchdog value falls
+#       reader mid-call ⇒ exit 143, the command's tree and the temp dir gone; a group TERM mid-call ⇒ a
+#       grandchild the command detached is gone too; an invalid watchdog value falls
 #       back to the default (a 2 s command is not killed); a command that backgrounds a child and exits (1,
 #       or 0 with one JSON object) leaves no child alive once the reader returns.
 #   K.  the kill switch (`off` only): no call, from the reader and from automate-budget.sh.
@@ -250,6 +251,35 @@ gone=1; pids="$(cat "$S/budget.pids" 2>/dev/null)"
 for p in $pids; do wait_for_pid_gone "$p" 5 || gone=0; done
 check $([ "$RC" = 143 ] && [ ! -s "$T/o" ] && [ "$gone" = 1 ] && [ -z "$(ls -A "$T/tmpd")" ]; echo $?) \
   "TERM to the reader mid-call ⇒ exit 143, no line, the command's tree gone and no temp dir left" "rc=$RC out=$(cat "$T/o") pids=$pids gone=$gone tmp=$(ls -A "$T/tmpd")"
+rm -rf "$T/tmpd"/*
+# A group TERM to the reader mid-call: the command leads its own group, so only the reader's EXIT-trap
+# cleanup can end a grandchild the command backgrounded and left (re-parented).
+DSTUB="$CMDDIR/detach stub"
+cat > "$DSTUB" <<'EOF'
+#!/usr/bin/env bash
+S="${STUB_DIR:?}"
+( sleep 40 & echo "$!" > "$S/detached.pid" )
+echo "$$" > "$S/dstub.pid"
+sleep 30
+EOF
+chmod +x "$DSTUB"
+rm -f "$S/detached.pid" "$S/dstub.pid" "$T/gub.pid"
+( set -m
+  env "${SCRUB[@]}" STUB_DIR="$S" HOME="$T/home" TMPDIR="$T/tmpd" "$ENV_CMD=$DSTUB" "$ENV_WD=60" \
+    "$BASH" "$SUT" fit --estimate 0 >"$T/go" 2>"$T/ge" </dev/null &
+  echo "$!" > "$T/gub.pid" )
+gub="$(cat "$T/gub.pid" 2>/dev/null)"
+WAIT_LIB_WHAT="the command's detached grandchild pid file" wait_for_cmd 10 test -s "$S/detached.pid" >/dev/null 2>&1
+dp="$(cat "$S/detached.pid" 2>/dev/null)"; hp="$(cat "$S/dstub.pid" 2>/dev/null)"
+gpg="$(ps -o pgid= -p "$gub" 2>/dev/null | tr -d ' ')"
+[ -n "$gub" ] && [ "$gpg" = "$gub" ] && kill -TERM -- "-$gub" 2>/dev/null
+gone=0; [ -n "$dp" ] && wait_for_pid_gone "$dp" 5 >/dev/null 2>&1 && gone=1
+hgone=0; [ -n "$hp" ] && wait_for_pid_gone "$hp" 5 >/dev/null 2>&1 && hgone=1
+[ -n "$gub" ] && wait_for_pid_gone "$gub" 5 >/dev/null 2>&1
+for p in $dp $hp $gub; do kill -KILL "$p" 2>/dev/null; done
+check $([ "$gpg" = "$gub" ] && [ "$gone" = 1 ] && [ "$hgone" = 1 ] && [ -z "$(ls -A "$T/tmpd")" ]; echo $?) \
+  "a group TERM to the reader (its own group leader) mid-call ⇒ the command and the grandchild it detached are gone, no temp dir left" \
+  "reader=$gub pgid=$gpg cmd=$hp gone=$hgone detached=$dp gone=$gone tmp=$(ls -A "$T/tmpd")"
 rm -rf "$T/tmpd"/*
 ub "$ENV_WD=0" STUB_BUDGET_SLEEP=2 STUB_BUDGET_OUT="$FIT" -- fit --estimate 0.8
 check $([ "$OUT" = "$(want fits 1 null null cmd 0.8 null null 3.1 0 '1 × 0.8% fits in 3.1% left today')" ]; echo $?) \

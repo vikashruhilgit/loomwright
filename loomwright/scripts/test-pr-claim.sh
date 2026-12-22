@@ -5,7 +5,7 @@
 # gate (no GitHub call out of scope or without gh), the `scope` probe, the holder rule, session-check, the
 # lease range, the strict lease_until form (fixtures/pr-claim/lease-until-vectors.json, read and written),
 # parity with fixtures/pr-claim/pr-claim-contract-v1.json, the park and its on-park hook (every closed
-# reason, the label/marker order from one shared stub log, the watchdog), the libraries it loads, a grep
+# reason, the label/marker order from one shared stub log, the watchdog, a group TERM mid-hook), the libraries it loads, a grep
 # leg that no file under loomwright/ reads another tool's park settings, and a prompt-lint against a
 # holder command prefix.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
@@ -824,6 +824,34 @@ for p in $pids; do wait_for_pid_gone "$p" 5 || gone=0; done
 now_s="$(date +%s)"; [ "$now_s" -ge $((t0 + 7)) ] || sleep $((t0 + 7 - now_s))
 check $([ "$gone" = 1 ] && [ ! -e "$S/hook.after" ]; echo $?) \
   "the hook and its sleeping child are gone: the marker file it would write 5 s in never appears (checked 7 s in)" "pids=$pids after=$(cat "$S/hook.after" 2>/dev/null)"
+# A group TERM to pr-claim mid-hook (CI cancel, lane teardown): the hook leads its own group, so only
+# pr-claim's EXIT-trap cleanup can end a grandchild the hook backgrounded and left (re-parented).
+GHOOK="$T/hook-detach"
+cat > "$GHOOK" <<'EOF'
+#!/usr/bin/env bash
+S="${STUB_DIR:?}"
+( sleep 40 & echo "$!" > "$S/detached.pid" )
+echo "$$" > "$S/ghook.pid"
+sleep 30
+EOF
+chmod +x "$GHOOK"
+park_state; rm -f "$S/detached.pid" "$S/ghook.pid" "$T/gpc.pid"
+( set -m
+  env "${UNSET[@]}" PATH="$BIN:$PATH" STUB_DIR="$S" STUB_CREATED_AT="$NOW_ISO" LOOMWRIGHT_CLAIM_OWNERS=vikashruhilgit \
+    LOOMWRIGHT_CLAIM_NOW="$NOW" LOOMWRIGHT_CLAIM_HOLDER="$ME" LOOMWRIGHT_CLAIM_ON_PARK="$GHOOK" LOOMWRIGHT_CLAIM_WATCHDOG_S=60 \
+    "$BASH" "$SUT" release "$URL" --parked >"$T/go" 2>"$T/ge" </dev/null &
+  echo "$!" > "$T/gpc.pid" )
+gpc="$(cat "$T/gpc.pid" 2>/dev/null)"
+WAIT_LIB_WHAT="the hook's detached grandchild pid file" wait_for_cmd 10 test -s "$S/detached.pid" >/dev/null 2>&1
+dp="$(cat "$S/detached.pid" 2>/dev/null)"; hp="$(cat "$S/ghook.pid" 2>/dev/null)"
+gpg="$(ps -o pgid= -p "$gpc" 2>/dev/null | tr -d ' ')"
+[ -n "$gpc" ] && [ "$gpg" = "$gpc" ] && kill -TERM -- "-$gpc" 2>/dev/null
+gone=0; [ -n "$dp" ] && wait_for_pid_gone "$dp" 5 >/dev/null 2>&1 && gone=1
+hgone=0; [ -n "$hp" ] && wait_for_pid_gone "$hp" 5 >/dev/null 2>&1 && hgone=1
+for p in $dp $hp $gpc; do kill -KILL "$p" 2>/dev/null; done
+check $([ "$gpg" = "$gpc" ] && [ "$gone" = 1 ] && [ "$hgone" = 1 ]; echo $?) \
+  "a group TERM to pr-claim (its own group leader) mid-hook ⇒ the hook and the grandchild it detached are both gone" \
+  "pc=$gpc pgid=$gpg hook=$hp gone=$hgone detached=$dp gone=$gone"
 check $(grep -qF 'run_watched "$WATCHDOG_S"' "$SUT" && ! grep -qE '^(run_watched|kill_tree|descendants|one_line|first_line)\(\)' "$SUT"; echo $?) \
   "the hook runs under run_watched, which pr-claim.sh sources (it defines no watchdog of its own)"
 
