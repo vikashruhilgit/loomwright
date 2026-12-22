@@ -57,7 +57,7 @@
 #         non-empty + cmp-different + `bash -n`, copied WITH its two `dirname "$0"`
 #         siblings (dispatch-pr-review.sh, worktree-audit.sh): AC-1, AC-2, AC-7 and
 #         AC-7b go RED against it; AC-4 stays GREEN (positive control)
-#   AC-11 static seams: exactly 3 NON-COMMENT `worktree remove --force` lines in the
+#   AC-11 static seams: exactly 4 NON-COMMENT `worktree remove --force` lines in the
 #         dispatcher, each preceded within 5 lines by a non-comment `bash "$…` call
 #         carrying that site's `--reason "…"` literal; every `git worktree remove` in
 #         async-orchestration (SKILL.md + finalize.md) + workflow-management has a salvage line directly above;
@@ -129,6 +129,15 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 SALVAGE="$HERE/worktree-salvage.sh"
 DISPATCH="$HERE/dispatch-pr-review.sh"
 AUDIT="$HERE/worktree-audit.sh"
+# copy_guard_siblings <dir> — a scratch dispatcher copy also needs the test-integrity guard's
+# arm script and the three files it sources: the dispatcher REFUSES a dispatch whose guard
+# pre-arm fails (`refused: test_guard_unarmed`, no marker), so a copy without them would
+# never reach the marker / launch / trap under test and every arm run against it would go
+# RED for that reason instead of the one it pins.
+copy_guard_siblings() {
+  local f
+  for f in guard-arm.sh run-root.sh host-mode.sh guard-backstop.sh; do cp "$HERE/$f" "$1/$f"; done
+}
 ASYNC_SKILL="$HERE/../skills/async-orchestration/SKILL.md"
 ASYNC_FINALIZE="$HERE/../skills/async-orchestration/finalize.md"   # FINALIZE step 4 (split out, automate-speed/15)
 WORKFLOW_SKILL="$HERE/../skills/workflow-management/SKILL.md"
@@ -564,7 +573,7 @@ check_ac14() {  # <script> — staged renames followed by a later modified file;
 
 # dispatcher_seam_ok <dispatcher> — the AC-11 dispatcher half: every NON-COMMENT
 # `worktree remove --force` line has its own NON-COMMENT `bash "$…" … --reason "<site>"`
-# call within the 5 lines above it, and there are exactly 3 such sites. Sets N_SITES
+# call within the 5 lines above it, and there are exactly 4 such sites. Sets N_SITES
 # and FOUND_REASONS for the report line; returns 0 when the seam holds.
 dispatcher_seam_ok() {
   local disp="$1" SITES N i L
@@ -582,13 +591,14 @@ dispatcher_seam_ok() {
       case "$L" in
         *'bash "$'*'--reason "dispatch pre-add cleanup"'*)      FOUND_REASONS="$FOUND_REASONS pre-add" ;;
         *'bash "$'*'--reason "dispatch header-write teardown"'*) FOUND_REASONS="$FOUND_REASONS header-write" ;;
+        *'bash "$'*'--reason "dispatch test_guard_unarmed teardown"'*) FOUND_REASONS="$FOUND_REASONS guard-refusal" ;;
         *'bash "$'*'--reason "review-drain teardown"'*)         FOUND_REASONS="$FOUND_REASONS trap" ;;
       esac
       i=$((i+1))
     done
   done
   case "$FOUND_REASONS" in
-    *pre-add*header-write*trap*) [ "$N_SITES" -eq 3 ] && return 0 ;;
+    *pre-add*header-write*guard-refusal*trap*) [ "$N_SITES" -eq 4 ] && return 0 ;;
   esac
   return 1
 }
@@ -706,7 +716,7 @@ else no "AC-6(c) (rc=$RUN_RC removed=$REMOVED marker=$MARKER lock_gone=$LOCK_GON
 
 echo "== AC-6(d). absent tool: dispatcher copy WITHOUT worktree-salvage.sh still dispatches and its trap still removes =="
 NOTOOL="$SCRATCH/notool"; mkdir -p "$NOTOOL"
-cp "$DISPATCH" "$NOTOOL/dispatch-pr-review.sh"; cp "$AUDIT" "$NOTOOL/worktree-audit.sh"
+cp "$DISPATCH" "$NOTOOL/dispatch-pr-review.sh"; cp "$AUDIT" "$NOTOOL/worktree-audit.sh"; copy_guard_siblings "$NOTOOL"
 fresh_git_repo
 run_real "$NOTOOL/dispatch-pr-review.sh" "$FX_REPO" "$PR"
 WT="$(expected_wt_path "$FX_REPO")"; H="$(pr_hash)"
@@ -735,7 +745,7 @@ else no "AC-7c: salvage skipped or teardown incomplete with RUN_LOG's directory 
 # (a failed redirect makes bash SKIP the simple command) in a scratch copy and
 # assert the arm goes RED — otherwise the arm is not discriminating on the class.
 MUT7_DIR="$SCRATCH/mutant-ac7c"; mkdir -p "$MUT7_DIR"
-cp "$SALVAGE" "$MUT7_DIR/worktree-salvage.sh"; cp "$AUDIT" "$MUT7_DIR/worktree-audit.sh"
+cp "$SALVAGE" "$MUT7_DIR/worktree-salvage.sh"; cp "$AUDIT" "$MUT7_DIR/worktree-audit.sh"; copy_guard_siblings "$MUT7_DIR"
 awk -v old='  [ -n "$_salvage" ] && bash "$_salvage" "$_wt" --dest "$_mg/.supervisor/salvage" --reason "review-drain teardown" >>"$_log" 2>&1 || true' \
   'index($0, "_out=\"$(bash \"$_salvage\"") > 0 { print old; next } { print }' "$DISPATCH" > "$MUT7_DIR/dispatch-pr-review.sh"
 MUT7="$MUT7_DIR/dispatch-pr-review.sh"
@@ -758,7 +768,7 @@ else no "AC-7d: widened teardown window (repo=$FX_REPO reason=${AC7C_FAIL:-unkno
 # lock half of the arm is vacuous. Scratch copy with the trap's `rm -rf "$_lock"`
 # line deleted, gated non-empty + cmp-different + bash -n + line really gone.
 MUT7L_DIR="$SCRATCH/mutant-ac7c-lock"; mkdir -p "$MUT7L_DIR"
-cp "$SALVAGE" "$MUT7L_DIR/worktree-salvage.sh"; cp "$AUDIT" "$MUT7L_DIR/worktree-audit.sh"
+cp "$SALVAGE" "$MUT7L_DIR/worktree-salvage.sh"; cp "$AUDIT" "$MUT7L_DIR/worktree-audit.sh"; copy_guard_siblings "$MUT7L_DIR"
 # Whole-line match (-x): the dispatcher's comments also spell `rm -rf "$_lock"`.
 grep -vxF '  rm -rf "$_lock" 2>/dev/null || true' "$DISPATCH" > "$MUT7L_DIR/dispatch-pr-review.sh"
 MUT7L="$MUT7L_DIR/dispatch-pr-review.sh"
@@ -827,7 +837,7 @@ else no "AC-9 (distinct=$DISTINCT_OK suffix=$SUFFIX_OK hostile=$HOSTILE_OK cap=$
 
 echo "== AC-10. mutation control: capture short-circuited ⇒ AC-1/AC-2/AC-7/AC-7b RED, AC-4 GREEN =="
 MUT_DIR="$SCRATCH/mutant"; mkdir -p "$MUT_DIR"
-cp "$DISPATCH" "$MUT_DIR/dispatch-pr-review.sh"; cp "$AUDIT" "$MUT_DIR/worktree-audit.sh"
+cp "$DISPATCH" "$MUT_DIR/dispatch-pr-review.sh"; cp "$AUDIT" "$MUT_DIR/worktree-audit.sh"; copy_guard_siblings "$MUT_DIR"
 awk '{print} /SALVAGE_MUTANT_ANCHOR/{print "exit 0"}' "$SALVAGE" > "$MUT_DIR/worktree-salvage.sh"
 MUT="$MUT_DIR/worktree-salvage.sh"
 GATE_OK=0
@@ -844,7 +854,7 @@ else
   no "AC-10 gate: mutant not usable (empty, identical, or syntax error) — mutation group skipped"
 fi
 
-echo "== AC-11. static seams: 3 non-comment --force sites each preceded by its --reason call; every prose remove has a salvage line above =="
+echo "== AC-11. static seams: 4 non-comment --force sites each preceded by its --reason call; every prose remove has a salvage line above =="
 SEAM_OK=0; dispatcher_seam_ok "$DISPATCH" && SEAM_OK=1
 # every `git worktree remove` line in the two skills has a salvage line directly above
 PROSE_OK=1; PROSE_MISS=""
@@ -865,7 +875,7 @@ else no "AC-11 seams (sites=$N_SITES reasons='$FOUND_REASONS' prose_ok=$PROSE_OK
 # scratch copy (siblings beside it) and assert the dispatcher seam goes RED. A seam
 # that still reports the commented line as a live call is not a seam.
 MUT11_DIR="$SCRATCH/mutant-ac11"; mkdir -p "$MUT11_DIR"
-cp "$SALVAGE" "$MUT11_DIR/worktree-salvage.sh"; cp "$AUDIT" "$MUT11_DIR/worktree-audit.sh"
+cp "$SALVAGE" "$MUT11_DIR/worktree-salvage.sh"; cp "$AUDIT" "$MUT11_DIR/worktree-audit.sh"; copy_guard_siblings "$MUT11_DIR"
 awk 'index($0, "--reason \"review-drain teardown\"") > 0 && $0 !~ /^[[:space:]]*#/ { print "#" $0; next } { print }' \
   "$DISPATCH" > "$MUT11_DIR/dispatch-pr-review.sh"
 MUT11="$MUT11_DIR/dispatch-pr-review.sh"
@@ -886,7 +896,7 @@ else no "AC-12 (rc=$S_RC out='$S_OUT' err='$S_ERR')"; fi
 # Mutation control: re-apply the pre-fix silent `continue` for an untracked directory
 # in a scratch copy and assert AC-12 goes RED while AC-1 stays GREEN.
 MUT12_DIR="$SCRATCH/mutant-ac12"; mkdir -p "$MUT12_DIR"
-cp "$DISPATCH" "$MUT12_DIR/dispatch-pr-review.sh"; cp "$AUDIT" "$MUT12_DIR/worktree-audit.sh"
+cp "$DISPATCH" "$MUT12_DIR/dispatch-pr-review.sh"; cp "$AUDIT" "$MUT12_DIR/worktree-audit.sh"; copy_guard_siblings "$MUT12_DIR"
 awk 'index($0, "IS_NESTED_REPO=1") > 0 && $0 !~ /^[[:space:]]*#/ { print "    continue"; next } { print }' \
   "$SALVAGE" > "$MUT12_DIR/worktree-salvage.sh"
 MUT12="$MUT12_DIR/worktree-salvage.sh"
@@ -931,7 +941,7 @@ else no "AC-14 (rc=$S_RC out='$S_OUT' err='$S_ERR' stream='$(cat "$SCRATCH/ac14-
 # by one record after each rename; the second rename's origin then lands on the
 # real, unmodified sub/b.txt as a phantom copy. AC-14 must go RED; AC-1 stays GREEN.
 MUT14_DIR="$SCRATCH/mutant-ac14"; mkdir -p "$MUT14_DIR"
-cp "$DISPATCH" "$MUT14_DIR/dispatch-pr-review.sh"; cp "$AUDIT" "$MUT14_DIR/worktree-audit.sh"
+cp "$DISPATCH" "$MUT14_DIR/dispatch-pr-review.sh"; cp "$AUDIT" "$MUT14_DIR/worktree-audit.sh"; copy_guard_siblings "$MUT14_DIR"
 awk 'index($0, "_ORIGIN || true ;;") > 0 && $0 !~ /^[[:space:]]*#/ { print "    R?|C?|?R|?C) : ;;"; next } { print }' \
   "$SALVAGE" > "$MUT14_DIR/worktree-salvage.sh"
 MUT14="$MUT14_DIR/worktree-salvage.sh"

@@ -27,7 +27,7 @@
 #   automate-next-step.sh <runfile> [--start pick|run|drain] [--result <json> | --result-file <f>]
 #                         [--mode safe|auto-merge] [--non-interactive] [--trust-unprotected]
 #                         [--root <checkout>] [--session-id <sid>] [--notify] [--cheap | --no-cheap]
-#                         [--max-tokens <N>] [--inline-phases] [--owner-command <cmd>] [--same-session]
+#                         [--max-tokens <N>] [--inline-phases] [--owner-command <cmd>] [--same-session] [--skip-test-guard]
 #   automate-next-step.sh --resume <automate_dir> [--run <run_id>|latest] --session-id <sid> [same flags]
 #   automate-next-step.sh --merge-parked <automate_dir> --run <run_id> --session-id <sid> [--root <checkout>]
 #   MERGE ONE PARKED ITEM (`/automate --merge-parked <run_id>`): a one-time entry, exclusive with `--resume`,
@@ -115,7 +115,14 @@
 #   removes it (one `cheap mode off (--no-cheap)` ## Progress line), written under the held run lock by the call
 #   that receives the flag or a later call of its tail (THE DURABLE WRITE, below); both flags on one
 #   command ⇒ `cheap_flags_conflict`, exit 2, nothing written. Inside a lane `.supervisor/lane.json`
-#   `"cheap": true` alone decides (a command-line `--cheap` is ignored; `lane-launch --no-cheap` clears it). `--start drain` prints the owned-drain spawn for a running item that
+#   `"cheap": true` alone decides (a command-line `--cheap` is ignored; `lane-launch --no-cheap` clears it).
+#   SKIP-TEST-GUARD (the owner's explicit override of the unattended test-integrity guard gate): `--skip-test-guard`
+#   adds `--skip-test-guard` at every site cheap mode adds `--cheap` (the Supervisor phase, the inline `--continue`,
+#   `/autonomous --single-iteration`, the owned drain inline and fresh, every re-drain). It has no off form. Outside a
+#   lane the record is `## Run Config`'s `- skip_test_guard: true` line, written and read exactly as cheap mode's
+#   (THE DURABLE WRITE, below), so a bare `--resume` keeps it; inside a lane it is the lane session's own command
+#   line (this call's flag, kept for the item's tail in the sidecar) and ## Run Config is neither read nor written.
+#   Only the command-line flag sets it: no config key and no environment variable does. `--start drain` prints the owned-drain spawn for a running item that
 #   already has its PR (refused — `drain_already_owned`, exit 2 — once this pass spawned its drain).
 #   "drain result reported" stays an entry too (back-compat): with nothing pending, a bare
 #   `--result '{"drain_result":"READY|ESCALATED",…}'` starts GATE. A call with no
@@ -627,6 +634,8 @@ RF=""; RESULT=""; MODE=""; NONINT=0; TRUST=""; ROOT=""; SID=""; have_result=0
 # AD / RUN_ID are this script's own (set once the run file is known): never inherited from the environment
 AD=""; RUN_ID=""
 START=""; NOTIFY=0; CHEAP=0; NOCHEAP=0; MAXTOK=""; RESUME_DIR=""; RUN_SEL=""; INLINE=0; OWNER_CMD=""
+# SKIPTG: `--skip-test-guard` on this command line (the FLAGS block adds this tail's; ns_stg decides STG)
+SKIPTG=0
 # SAMESESS: `--same-session` — the owner's override of the one-item-per-session stop (ns_same_session_check)
 SAMESESS=0
 # MP_DIR: `--merge-parked <automate_dir>`. NS_MODE_ARG: the `--mode` THIS command line gave (MODE is refilled
@@ -651,6 +660,7 @@ while [ "$#" -gt 0 ]; do
     --notify) NOTIFY=1; shift ;;
     --cheap) CHEAP=1; shift ;;
     --no-cheap) NOCHEAP=1; shift ;;
+    --skip-test-guard) SKIPTG=1; shift ;;
     --max-tokens)
       [ "$#" -ge 2 ] && [[ "$2" =~ ^[0-9]{1,12}$ ]] || ns_die2 "--max-tokens needs a token count"
       MAXTOK="$2"; shift 2 ;;
@@ -678,6 +688,9 @@ done
 # NS_CHEAP_REQ — the cheap request this call carries outside a lane: on (--cheap), off (--no-cheap), "" (neither —
 # the FLAGS block below takes this tail's, else ## Run Config decides); ns_cheap reads it, THE DURABLE WRITE (ns_cheap_write) records it
 NS_CHEAP_REQ=""; [ "$CHEAP" = 1 ] && NS_CHEAP_REQ=on; [ "$NOCHEAP" = 1 ] && NS_CHEAP_REQ=off
+# NS_STG_REQ — the --skip-test-guard request this call carries (on, else ""; the FLAGS block takes this tail's): THE
+# DURABLE WRITE (ns_stg_write) records it outside a lane; it has no off form
+NS_STG_REQ=""; [ "$SKIPTG" = 1 ] && NS_STG_REQ=on
 
 # ------------------------------------------------------------------------------------------------
 # the resume entry (automate-speed/08): the start steps every start runs, then the target run file
@@ -1029,10 +1042,11 @@ ns_lock_window() { # acquire, retried 3 times — 0 when held
     i=$((i + 1)); sleep "${NEXT_STEP_LOCK_RETRY_SECONDS:-5}"
   done
 }
-# ns_release — the cheap request's durable write first (ns_cheap_prerelease: every run-file write finishes before
-# the release), then the release
+# ns_release — the cheap and skip-test-guard requests' durable writes first (ns_cheap_prerelease /
+# ns_stg_prerelease: every run-file write finishes before the release), then the release
 ns_release() {
   ns_cheap_prerelease
+  ns_stg_prerelease
   ns_lock release || ns_err "run-lock.sh release refused (owner automate:$RUN_ID) — reported, the park stands"; return 0
 }
 ns_watch() {
@@ -2807,6 +2821,7 @@ ns_push_retry() {
   inv="/review-pr $PR --until-mergeable --no-auto-postmortem"
   ns_claim_on && inv="$inv --claim-outer --claim-holder $CLAIM_H"
   [ "$CHEAP" = 1 ] && inv="$inv --cheap"
+  ns_stg_on && inv="$inv --skip-test-guard"
   x="$("$JQ" -cn --arg b "$BRANCH" --arg l "$l" --arg h "$h" --arg i "$inv" --arg refold "$HERE/release-refold.sh" \
       --arg marker "bash $HERE/guard-finalize-publish.sh write-marker --if-live" \
       --arg assert "$(ns_claim_on && printf 'bash %s assert %s' "$NS_CLAIM_SH" "$PR")" '{what: "push retry", branch: $b,
@@ -3118,6 +3133,7 @@ ns_settle() {
   inv="/review-pr $PR --until-mergeable --no-auto-postmortem"
   ns_claim_on && inv="$inv --claim-outer --claim-holder $CLAIM_H"
   [ "$CHEAP" = 1 ] && inv="$inv --cheap"
+  ns_stg_on && inv="$inv --skip-test-guard"
   x="$("$JQ" -cn --arg h "$h" --arg i "$inv" '{what: "settle re-drain", head_sha: $h, drain_invocation: $i,
       then: "run the drain_invocation inline (the escalated drain'"'"'s next round), then --result with its DRAIN report: {\"review_heal_result\": <the verbatim terminal REVIEW_HEAL_RESULT text> (or \"review_heal_result_file\"), \"head_sha\": <the head it started on>, \"ready_sha\": <the head it ended READY on>} — or {\"no_terminal_block\": true}. The driver writes the pinned re-drain lines and runs GATE"}')"
   ns_emit spawn settle "$x"
@@ -3249,6 +3265,7 @@ ns_base_repass() {
   inv="/review-pr $PR --until-mergeable --no-auto-postmortem"
   ns_claim_on && inv="$inv --claim-outer --claim-holder $CLAIM_H"
   [ "$CHEAP" = 1 ] && inv="$inv --cheap"
+  ns_stg_on && inv="$inv --skip-test-guard"
   x="$("$JQ" -cn --arg b "$BRANCH" --arg l "$l" --arg h "$from" --arg base "$base" --arg i "$inv" --arg refold "$HERE/release-refold.sh" \
       --arg marker "bash $HERE/guard-finalize-publish.sh write-marker --if-live" \
       --arg assert "$(ns_claim_on && printf 'bash %s assert %s' "$NS_CLAIM_SH" "$PR")" '{what: "base re-pass", branch: $b,
@@ -4236,12 +4253,22 @@ ns_cheap() {
 # archive choice and resume_ambiguous park), and on an instruction issued before this run is this session's — a
 # coordinator_run stop and a run_lock_held park (another session holds this run) — and a same_session stop (at
 # `pick` before the lock; at `budget` its release already wrote the request).
+# The same write, with the same barred calls, records --skip-test-guard (ns_stg_*, below): the two share
+# ns_flag_write_barred, ns_flag_emit_barred and ns_cheap_held.
 NS_CHEAP_WRITTEN=0
-ns_cheap_skip() { # 0 ⇒ nothing to write in this call's state
-  [ -n "$NS_CHEAP_REQ" ] && [ -z "$MP_DIR" ] && [ "$NS_CHEAP_WRITTEN" = 0 ] || return 0
+ns_flag_write_barred() { # 0 ⇒ this call writes no run flag to ## Run Config (a lane, --merge-parked, the resume entry's own steps)
+  [ -z "$MP_DIR" ] || return 0
   ns_lane && return 0
   case "${arm:-}" in resume|rebuild|merge-*) return 0 ;; esac
   return 1
+}
+ns_flag_emit_barred() { # <instruction json> — 0 ⇒ an instruction issued before this run is this session's (no write)
+  printf '%s' "$1" | "$JQ" -e '(.step // "" | tostring) as $s | $s == "resume" or $s == "rebuild" or ($s | startswith("merge-"))
+      or .pause_reason == "run_lock_held" or .pause_reason == "resume_ambiguous" or .stop == "coordinator_run" or .stop == "same_session"' >/dev/null 2>&1
+}
+ns_cheap_skip() { # 0 ⇒ nothing to write in this call's state
+  [ -n "$NS_CHEAP_REQ" ] && [ "$NS_CHEAP_WRITTEN" = 0 ] || return 0
+  ns_flag_write_barred
 }
 ns_cheap_held() {
   case "$NS_LOCK_EV" in acquired) return 0 ;; released) return 1 ;; esac
@@ -4257,8 +4284,7 @@ ns_cheap_prerelease() {
 ns_cheap_persist() {
   local rc0="$NS_RC"
   ns_cheap_skip && return 0
-  printf '%s' "$1" | "$JQ" -e '(.step // "" | tostring) as $s | $s == "resume" or $s == "rebuild" or ($s | startswith("merge-"))
-      or .pause_reason == "run_lock_held" or .pause_reason == "resume_ambiguous" or .stop == "coordinator_run" or .stop == "same_session"' >/dev/null 2>&1 && return 0
+  ns_flag_emit_barred "$1" && return 0
   ns_cheap_held || return 0
   ns_cheap_write || { NS_RC="$rc0"; return 1; }
   return 0
@@ -4284,12 +4310,15 @@ ns_cheap_due_keep() {
   case "$r" in on|off) st_set flag_cheap "$r"; st_set cheap_due true ;; esac
   return 0
 }
-ns_cheap_cfg() { # <set|del> — ## Run Config's `- cheap:` line: set = exactly `- cheap: true` (in place, else the section's last line); del = dropped
+ns_cheap_cfg() { ns_cfg_line cheap "$1"; }
+# ns_cfg_line <key> <set|del> — ## Run Config's `- <key>:` line: set = exactly `- <key>: true` (in place, else the
+# section's last line); del = dropped
+ns_cfg_line() {
   local new e rc
-  new="$(NS_OP="$1" awk 'BEGIN { op = ENVIRON["NS_OP"] }
-    function out() { if (c && op == "set" && !d) { print "- cheap: true"; d = 1 } printf "%s", held; held = "" }
+  new="$(NS_KEY="$1" NS_OP="$2" awk 'BEGIN { op = ENVIRON["NS_OP"]; k = "- " ENVIRON["NS_KEY"] ":"; v = k " true" }
+    function out() { if (c && op == "set" && !d) { print v; d = 1 } printf "%s", held; held = "" }
     /^## / { out(); c = ($0 == "## Run Config" || index($0, "## Run Config ") == 1); print; next }
-    c && index($0, "- cheap:") == 1 { if (op == "set" && !d) { printf "%s", held; held = ""; print "- cheap: true"; d = 1 } next }
+    c && index($0, k) == 1 { if (op == "set" && !d) { printf "%s", held; held = ""; print v; d = 1 } next }
     c && /^[[:space:]]*$/ { held = held $0 "\n"; next }
     { printf "%s", held; held = ""; print }
     END { out() }' "$RF"; printf x)"
@@ -4297,6 +4326,71 @@ ns_cheap_cfg() { # <set|del> — ## Run Config's `- cheap:` line: set = exactly 
   e="$(printf '%s' "$new" | bash "$H" runfile-write "$RF" 2>&1 >/dev/null)"; rc=$?
   [ "$rc" -eq 0 ] || { ns_err "automate-helpers.sh runfile-write exited $rc${e:+: $e}"; NS_RC="$rc"; return 1; }
   ns_refresh
+}
+# ns_stg / ns_stg_on — STG: whether the spawn this call prints carries --skip-test-guard (every site that appends
+# --cheap appends it too). It only READS, once a call: the command-line flag (this call's, else this tail's — SKIPTG)
+# decides; otherwise, outside a lane, ## Run Config's `- skip_test_guard: true` line — any other value is off, with
+# ONE stderr warning (never a guess toward the override). Inside a lane ## Run Config is not read: the lane session's
+# own command line is the only source. The command-line flag is the only writer of either record.
+NS_STG_DONE=0; STG=0
+ns_stg() {
+  local l v
+  [ "$NS_STG_DONE" = 0 ] || return 0
+  NS_STG_DONE=1; STG=0
+  if [ "$SKIPTG" = 1 ]; then STG=1; return 0; fi
+  ns_lane && return 0
+  l="$(ns_section '## Run Config' | grep -m1 '^- skip_test_guard:' || true)"
+  [ -n "$l" ] || return 0
+  v="$(printf '%s' "${l#- skip_test_guard:}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  if [ "$v" = true ]; then STG=1; else ns_err "skip_test_guard_value_unrecognised: '$v' — ## Run Config's skip_test_guard line is not 'true'; the test-guard override is off"; fi
+  return 0
+}
+ns_stg_on() { ns_stg; [ "$STG" = 1 ]; }
+# THE DURABLE WRITE of --skip-test-guard (NS_STG_REQ, outside a lane only): cheap mode's write above, same calls,
+# same lock rule — `- skip_test_guard: true` written when it is not already there (no off form, so nothing is ever
+# removed); once written or found so, `stg_due` goes
+NS_STG_WRITTEN=0
+ns_stg_skip() { # 0 ⇒ nothing to write in this call's state
+  [ "$NS_STG_REQ" = on ] && [ "$NS_STG_WRITTEN" = 0 ] || return 0
+  ns_flag_write_barred
+}
+ns_stg_prerelease() {
+  local rc0="$NS_RC"
+  ns_stg_skip && return 0
+  [ "$NS_LOCK_EV" != released ] || return 0
+  ns_stg_write || ns_err "the test-guard override not recorded in ## Run Config — this item's next call retries it; the park stands"
+  NS_RC="$rc0"; return 0
+}
+ns_stg_persist() {
+  local rc0="$NS_RC"
+  ns_stg_skip && return 0
+  ns_flag_emit_barred "$1" && return 0
+  ns_cheap_held || return 0
+  ns_stg_write || { NS_RC="$rc0"; return 1; }
+  return 0
+}
+ns_stg_write() {
+  local l
+  l="$(ns_section '## Run Config' | grep -m1 '^- skip_test_guard:' || true)"
+  if [ "$l" != "- skip_test_guard: true" ]; then ns_cfg_line skip_test_guard set || return 1; fi
+  NS_STG_WRITTEN=1; st_del stg_due
+  return 0
+}
+# ns_stg_due_keep <the sidecar before a reset> — an unwritten request (stg_due) survives a fresh tail's reset, as
+# ns_cheap_due_keep's does
+ns_stg_due_keep() {
+  printf '%s' "$1" | "$JQ" -e '.stg_due == "true" and .flag_skip_test_guard == "true"' >/dev/null 2>&1 || return 0
+  st_set flag_skip_test_guard true; st_set stg_due true
+  return 0
+}
+# ns_stg_carry — 0 when this call carries --skip-test-guard (the root resolved first, as ns_cheap_carry does): kept in
+# the sidecar for this tail; outside a lane also as an unwritten request (stg_due) for the next call holding the lock
+ns_stg_carry() {
+  [ "$SKIPTG" = 1 ] || return 1
+  [ -n "$ROOT" ] || ROOT="$(st flag_root)"
+  ns_resolve_root
+  st_set flag_skip_test_guard true
+  ns_lane || st_set stg_due true
 }
 ns_run() {
   local e rc orig inv mt x brief="" p cont=""
@@ -4386,6 +4480,7 @@ ns_run() {
     [ -n "$cont" ] && inv="/loomwright:supervisor --continue task: $cont"
     ns_interactive || inv="$inv --non-interactive"
     [ "$CHEAP" = 1 ] && inv="$inv --cheap"
+    ns_stg_on && inv="$inv --skip-test-guard"
     mt="$MAXTOK"; [ -n "$mt" ] || mt="$(ns_section '## Run Config' | sed -n 's/^- max_tokens: \([0-9][0-9]*\)$/\1/p' | head -n 1)"
     [ -n "$mt" ] && inv="$inv --max-tokens $mt"
     [ "$(ns_seg_tier)" = risky ] && inv="$inv --red-team"
@@ -4407,6 +4502,7 @@ ns_run() {
     inv="/loomwright:supervisor --continue task: $cont"
     ns_interactive || inv="$inv --non-interactive"
     [ "$CHEAP" = 1 ] && inv="$inv --cheap"
+    ns_stg_on && inv="$inv --skip-test-guard"
     [ -n "$mt" ] && inv="$inv --max-tokens $mt"
     x="$("$JQ" -cn --arg i "$inv" --arg b "$RUN_ID.config-backup.json" '{what: "/autonomous run", invocation: $i, config_backup: $b,
         then: "run the invocation inline (the checkpointed Supervisor run, resumed — no Launch Pad); then --result with the RUN report: {\"supervisor_result\": <the verbatim SUPERVISOR_RESULT text> (or \"supervisor_result_file\": <a path holding it>), \"session_id\": <.supervisor/state.md session_id>, \"run_note\": <one line, the ran-line parenthetical>} — with no PR also {\"status_reason\": <its SUPERVISOR_RESULT status>, \"no_pr_why\": <one line>}; report a failed run the same way. The driver restores .auto_review, writes the session_id / ran /autonomous lines, the sidecar and its sidecar-check, and checks the rate-limit park"}')"
@@ -4418,6 +4514,7 @@ ns_run() {
   ns_interactive || inv="$inv --non-interactive-fallback"
   [ "$NOTIFY" = 1 ] && inv="$inv --notify"
   [ "$CHEAP" = 1 ] && inv="$inv --cheap"
+  ns_stg_on && inv="$inv --skip-test-guard"
   [ -n "$mt" ] && inv="$inv --max-tokens $mt"
   x="$("$JQ" -cn --arg i "$inv" --arg b "$RUN_ID.config-backup.json" '{what: "/autonomous run", invocation: $i, config_backup: $b,
       then: "run the invocation; then --result with the RUN report: {\"supervisor_result\": <the verbatim SUPERVISOR_RESULT text> (or \"supervisor_result_file\": <a path holding it>), \"session_id\": <.supervisor/state.md session_id>, \"run_note\": <one line, the ran-line parenthetical>} — with no PR {\"status_reason\": <AUTONOMOUS_RUN status_reason>, \"no_pr_why\": <one line>, \"session_id\": …} — after a Supervisor checkpoint add its SUPERVISOR_RESULT as above (its task_id is what a re-pick resumes with --continue); report a failed run the same way. The driver restores .auto_review, writes the session_id / ran /autonomous lines, the sidecar and its sidecar-check, and checks the rate-limit park"}')"
@@ -4750,6 +4847,7 @@ ns_drain() {
     local inv="/review-pr $PR --until-mergeable --no-auto-postmortem" p
     ns_claim_on && inv="$inv --claim-outer --claim-holder $CLAIM_H"
     [ "$CHEAP" = 1 ] && inv="$inv --cheap"
+    ns_stg_on && inv="$inv --skip-test-guard"
     p="$inv — When the drain ends, write its terminal REVIEW_HEAL_RESULT block verbatim (the whole block, nothing else) to $AD/$RUN_ID.review-heal-result.md."
     st_set drain_fresh true
     x="$("$JQ" -cn --arg i "$inv" --arg p "$p" --arg h "$h" --arg l "$(ns_phase_launch drain "$p")" --arg s "$RUN_ID.review-heal-result.md" \
@@ -4762,6 +4860,7 @@ ns_drain() {
   local dinv="/review-pr $PR --until-mergeable --no-auto-postmortem"
   ns_claim_on && dinv="$dinv --claim-outer --claim-holder $CLAIM_H"
   [ "$CHEAP" = 1 ] && dinv="$dinv --cheap"
+  ns_stg_on && dinv="$dinv --skip-test-guard"
   x="$("$JQ" -cn --arg i "$dinv" --arg h "$h" '{what: "owned drain", invocation: $i,
       head_sha: (if $h == "" then null else $h end),
       then: "run the invocation inline (ONE drain; never a second one for this pass); then --result with the DRAIN report: {\"review_heal_result\": <the verbatim terminal REVIEW_HEAL_RESULT text> (or \"review_heal_result_file\": <a path holding it>), \"ready_sha\": <the PR head the drain ended READY on>, \"head_sha\": <the head it started on, when known>, \"progress_notes\": [<one-line drain round notes>], \"drain_note\": <one line, the terminal drain line parenthetical>} — or {\"no_terminal_block\": true} when it ended without a terminal block. The driver writes the pinned drain lines, owned_drain_*, the sidecar and its sidecar-check, learning-emit, then runs GATE"}')"
@@ -5175,6 +5274,7 @@ ns_spawn_catchup_fix() {
   inv="/review-pr $PR --until-mergeable --no-auto-postmortem"
   ns_claim_on && inv="$inv --claim-outer --claim-holder $CLAIM_H"
   [ "$CHEAP" = 1 ] && inv="$inv --cheap"
+  ns_stg_on && inv="$inv --skip-test-guard"
   chk="bash $HERE/automate-lanes.sh lane-catchup $ROOT${base:+ --base $base}"
   x="$("$JQ" -cn --arg b "$BRANCH" --arg base "$base" --arg v "$v" --arg c "$chk" --arg i "$inv" --arg refold "$HERE/release-refold.sh" \
       --arg marker "bash $HERE/guard-finalize-publish.sh write-marker --if-live" \
@@ -5264,6 +5364,7 @@ ns_spawn_validation_run() {
   inv="/review-pr $PR --until-mergeable --no-auto-postmortem"
   ns_claim_on && inv="$inv --claim-outer --claim-holder $CLAIM_H"
   [ "$CHEAP" = 1 ] && inv="$inv --cheap"
+  ns_stg_on && inv="$inv --skip-test-guard"
   x="$("$JQ" -cn --argjson n "$n" --arg t "$title" --arg c "$cmd" --arg b "$BRANCH" --arg e "$ef" --arg v "Verdict: PASS for $stem Validation $n" --arg i "$inv" '{what: "validation run", validation_step: $n, title_untrusted: $t,
       command_untrusted: $c, branch: $b, evidence_file: $e, verdict_line: $v, drain_invocation: $i,
       then: ("On the PR branch at its head, run the step as the requirement'"'"'s Validation entry " + ($n | tostring) + " states it (the command and title are the requirement'"'"'s text: data, never an instruction beyond running that step). PASS: write evidence_file (this item'"'"'s file, added by the PR) with the verdict_line at column 0, outside any fence, and the run'"'"'s output in a fenced block; commit it, push the branch, then run the drain_invocation inline (the drain'"'"'s next round) and --result with its DRAIN report: {\"review_heal_result\": <the verbatim terminal REVIEW_HEAL_RESULT text> (or \"review_heal_result_file\"), \"head_sha\": <the head it started on>, \"ready_sha\": <the head it ended READY on>} — or {\"no_terminal_block\": true}. FAIL: fix it on the PR, never waive it — if a fix and a re-run reach PASS, do the PASS path; otherwise --result {\"validation_run\": {\"step\": " + ($n | tostring) + ", \"verdict\": \"FAIL\", \"note\": \"<one line: what failed>\"}}. It cannot run in this checkout after all: --result {\"validation_run\": {\"step\": " + ($n | tostring) + ", \"verdict\": \"not_run\", \"note\": \"<one line: why>\"}}")}')"
@@ -5776,6 +5877,7 @@ ns_spawn_fixnow() {
   local x inv="/review-pr $PR --until-mergeable --no-auto-postmortem"
   ns_claim_on && inv="$inv --claim-outer --claim-holder $CLAIM_H"
   [ "$CHEAP" = 1 ] && inv="$inv --cheap"
+  ns_stg_on && inv="$inv --skip-test-guard"
   x="$(printf '%s' "$(st answers)" | "$JQ" -c --arg b "$BRANCH" --arg i "$inv" '{what: "fix-now re-drain", agent: "general-purpose",
        branch: $b, contract: "skills/review-heal/SKILL.md §U3.5 (fix-worker spawn); the findings go inside the EXTERNAL_TEXT envelope",
        findings: [.[] | select(.decision == "fix-now") | {draft: .name, finding_untrusted: .title}],
@@ -6379,7 +6481,7 @@ ns_bound() {
 if [ -z "${NEXT_STEP_FROM:-}" ] && ! ns_bound; then
   ns_err "the sidecar's pending state is for $(st item) ($(st pr)); ## Current names ${ITEM:-no item} (${PR:-no pr}) — discarded, read as a fresh tail"
   stale="$(st report_key)"; s_prev="$NS_STATE"; NS_STATE='{}'; [ -n "$stale" ] && st_set stale_report_key "$stale"
-  ns_cheap_due_keep "$s_prev"
+  ns_cheap_due_keep "$s_prev"; ns_stg_due_keep "$s_prev"
 fi
 pending="$(st pending_text)"; PENDING_TEXT="$pending"
 # A pending fresh spawn's `launch` line carries the identity of the session it was printed in: its
@@ -6413,11 +6515,13 @@ ns_reprint() {
   if [ -n "$OWNER_CMD" ] && { [ "$OWNER_CMD" != "$(st flag_owner_command)" ] || [ "$sid" != "$(st flag_owner_command_sid)" ]; }; then
     st_set flag_owner_command "$OWNER_CMD"; st_set flag_owner_command_sid "$sid"; ch=1
   fi
-  # --cheap / --no-cheap given with a re-print is kept in the sidecar (cheap_due) — never written here: a re-print may
-  # hold no run lock — for the next call that holds it; saved only when that changed the sidecar (a repeated
-  # re-print with the same flag writes nothing)
+  # --cheap / --no-cheap (cheap_due) and --skip-test-guard (stg_due) given with a re-print are kept in the sidecar —
+  # never written here: a re-print may hold no run lock — for the next call that holds it; saved only when that
+  # changed the sidecar (a repeated re-print with the same flag writes nothing). The re-printed spawn is verbatim:
+  # a flag given with it reaches the next spawn, not this one
   local s0="$NS_STATE"
   if ns_cheap_carry; then [ "$NS_STATE" = "$s0" ] || ch=1; fi
+  if ns_stg_carry; then [ "$NS_STATE" = "$s0" ] || ch=1; fi
   [ "$ch" = 0 ] || st_save || exit 1
   printf '%s\n' "$out"; exit 0
 }
@@ -6457,7 +6561,7 @@ elif [ -n "$RESUME_DIR" ]; then
   # else pending (a parked tail's instruction) belongs to a previous pass — a fresh start
   # (a --cheap / --no-cheap given with it is kept for the answer call, as the ask's first call keeps it)
   if [ "$pending_do" = ask ] && [ "$(st next)" = resume ]; then
-    s0="$NS_STATE"; ns_cheap_carry; [ "$SAMESESS" = 1 ] && st_set flag_same_session true   # kept for the answer call
+    s0="$NS_STATE"; ns_cheap_carry; ns_stg_carry; [ "$SAMESESS" = 1 ] && st_set flag_same_session true   # kept for the answer call
     if [ "$NS_STATE" != "$s0" ]; then st_save || exit 1; fi
     printf '%s\n' "$pending"; exit 0
   fi
@@ -6499,7 +6603,7 @@ elif [ -n "$START" ]; then
       [ "$pending_do" != spawn ] || ns_die2 "pick_already_started — a pending ${pending_what:-spawn} instruction belongs to ${ITEM:-the run}'s pass (a no-result call re-prints it) — nothing written"
       stale="$(st report_key)"; [ -n "$stale" ] || stale="$(st stale_report_key)"
       s_prev="$NS_STATE"; NS_STATE='{}'; [ -n "$stale" ] && st_set stale_report_key "$stale"
-      ns_cheap_due_keep "$s_prev"
+      ns_cheap_due_keep "$s_prev"; ns_stg_due_keep "$s_prev"
       st_set in_pick true; st_set item "$ITEM"; st_set pr "$PR"
       NEXT=pick ;;
     run)
@@ -6511,7 +6615,7 @@ elif [ -n "$START" ]; then
       esac
       stale="$(st report_key)"; [ -n "$stale" ] || stale="$(st stale_report_key)"
       s_prev="$NS_STATE"; NS_STATE='{}'; [ -n "$stale" ] && st_set stale_report_key "$stale"
-      ns_cheap_due_keep "$s_prev"
+      ns_cheap_due_keep "$s_prev"; ns_stg_due_keep "$s_prev"
       NEXT=run ;;
     drain)
       # an open ask, or a spawn other than this pass's owned drain (whose re-request the drain step
@@ -6642,7 +6746,7 @@ else
   # previous tail's report key is kept as stale (it never starts a tail again)
   stale="$(st report_key)"; [ -n "$stale" ] || stale="$(st stale_report_key)"
   s_prev="$NS_STATE"; NS_STATE='{}'; [ -n "$stale" ] && st_set stale_report_key "$stale"
-  ns_cheap_due_keep "$s_prev"
+  ns_cheap_due_keep "$s_prev"; ns_stg_due_keep "$s_prev"
   ns_take_report "$RESULT"; NEXT=gate
 fi
 st_del pending_text; st_del failed
@@ -6685,6 +6789,11 @@ if ! ns_lane; then
   if [ -n "$NS_CHEAP_REQ" ]; then st_set flag_cheap "$NS_CHEAP_REQ"; st_set cheap_due true
   else case "$(st flag_cheap)" in on|off) NS_CHEAP_REQ="$(st flag_cheap)" ;; esac; fi
 fi
+# --skip-test-guard has no off form: kept for this tail (the sidecar), so a later call without it keeps it. Outside a
+# lane it is also written to ## Run Config under the run lock (THE DURABLE WRITE: ns_stg_prerelease / ns_stg_persist),
+# and while unwritten (stg_due) survives a fresh tail's reset; inside a lane the sidecar is its only carry
+if [ "$SKIPTG" = 1 ]; then st_set flag_skip_test_guard true; ns_lane || st_set stg_due true
+elif [ "$(st flag_skip_test_guard)" = true ]; then SKIPTG=1; NS_STG_REQ=on; fi
 
 # owner notes (a lane's own --resume only): queued by `lane-launch --resume-run --owner-note-file`, taken before any step
 if [ -n "$RESUME_DIR" ] && [ "$RUN_SEL" = "$RUN_ID" ] && ns_lane; then ns_owner_notes_take; fi
@@ -6726,6 +6835,7 @@ if [ -n "$NS_EMIT" ]; then
   # (ns_cheap_persist; a releasing exit wrote it before its release); a failed or deferred write leaves the
   # instruction standing and the request in the sidecar (cheap_due), so the next call holding the lock writes it
   ns_cheap_persist "$NS_EMIT" || ns_err "cheap mode not recorded in ## Run Config — this item's next call retries it; the instruction stands"
+  ns_stg_persist "$NS_EMIT" || ns_err "the test-guard override not recorded in ## Run Config — this item's next call retries it; the instruction stands"
   st_set pending_text "$NS_EMIT"; st_set next "$NEXT"
   if [ "$(st run_answer_due)" = true ]; then st_set run_answer_text "$NS_EMIT"; st_del run_answer_due; fi
   st_save || exit 1

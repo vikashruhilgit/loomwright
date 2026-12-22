@@ -26,7 +26,7 @@
 #                            [--check-wait-max N]
 #                            [--review-check-pattern <glob>[,<glob>…]] [--no-auto-postmortem]
 #                            [--postmortem-churn-threshold N] [--cheap] [--claim-holder <id>] [--claim-outer]
-#                            [--root <checkout>]
+#                            [--skip-test-guard] [--root <checkout>]
 #   review-heal-next-step.sh <pr_url> [--result <json> | --result-file <f>] [--root <checkout>]
 #   review-heal-next-step.sh <pr_url> --start fallback [--root <checkout>]
 #   review-heal-next-step.sh <pr_url> --diff-round start | --diff-round end --ok <true|false> [--root <checkout>]
@@ -43,8 +43,9 @@
 #
 # STEPS — each is ONE `case` arm of rh_dispatch (the strings inventory homes cite as
 #   `script:review-heal-next-step.sh <step>`):
-#   start       the PR claim (CLAIM below: scope, holder, session-check, take), fix floor resolved once
-#               (`fix-floor.sh resolve`; refused ⇒ `fix_floor_invalid`, ESCALATED before any fix), the PR's
+#   start       the PR claim (CLAIM below: scope, holder, session-check, take), the test-integrity guard's arm
+#               (GUARD below; unattended and unarmed ⇒ `test_guard_unarmed`, ESCALATED before any round), fix floor
+#               resolved once (`fix-floor.sh resolve`; refused ⇒ `fix_floor_invalid`, ESCALATED before any fix), the PR's
 #               base / head ref / fork flag (`gh pr view`), `drain-rounds.sh init`. The fork flag is
 #               `isCrossRepository` OR the launcher's review-only signal `LOOMWRIGHT_PR_IS_FORK=1`
 #               (dispatch-pr-review.sh sets it for a fork, and for a permissive permission regime); either
@@ -121,6 +122,7 @@
 #                                                     default: bash send-webhook.sh
 #   RH_POSTMORTEM_CMD  <dispatch-pr-postmortem.sh args>   default: bash dispatch-pr-postmortem.sh
 #   RH_CLAIM_CMD       <pr-claim.sh subcommand> [args]     default: bash pr-claim.sh
+#   RH_GUARD_CMD       arm review-heal                     default: bash guard-arm.sh
 #   `gh` (LOOMWRIGHT_GH_BIN overrides it, as in every helper; drain-gh-read.sh receives it as GH) — the
 #   PR reads and the PR comments; tests stub it on PATH.
 #
@@ -161,6 +163,18 @@
 # path when this run took the claim — never under --claim-outer (the caller holds it and releases it). The
 # holder lives in the session env: every child this script runs gets LOOMWRIGHT_CLAIM_HOLDER=<holder> in its
 # env, and nothing it prints carries a LOOMWRIGHT_CLAIM_HOLDER= command prefix.
+#
+# GUARD (the test-integrity guard, docs/HOOKS.md §"Guard contract"). `start` runs `guard-arm.sh arm review-heal`
+# once per run, after the claim and before any round (idempotent: a marker this session already holds — the
+# dispatcher's pre-arm, the Supervisor's arm in the same session — is a no-op exit 0). Exit 0 ⇒ sidecar
+# `guard_armed: ok`. A non-zero exit records `guard_armed: failed: <its stderr line>` and then: `--skip-test-guard`
+# (a `--start drain` run flag, sidecar `flag_skip_test_guard`) ⇒ `guard_decision: skipped_by_flag` and the run goes
+# on; else host mode with an unresolvable gate dir (rh_guard_not_applicable — the Supervisor driver's
+# `not_applicable`: the guard denies there) ⇒ one stderr line and the run goes on; else an UNATTENDED run
+# (LOOMWRIGHT_PHASE_DIR non-empty: an /automate or lane phase session) ⇒ ESCALATED
+# `test_guard_unarmed` (cause other, remaining 0, no round opened, so no postmortem), its detail leading
+# `test_guard_unarmed: <reason>` on the PR comment and the `done` message; else (attended) one stderr line and the
+# run goes on unguarded. The flag is the ONLY way past the unattended refusal: no config key or env var turns it off.
 #
 # BUDGET (usage budget B). Each drain round is one `drain-round` unit: when a round ends — `rh_close_round`,
 # or `result` finding the run ended with a round still open (its bump failed) — the driver makes ONE
@@ -234,7 +248,7 @@ rh_flag_names() { "$JQ" -cn --arg l "$1" '$l | split(",")' 2>/dev/null | rh_name
 # ------------------------------------------------------------------------------------------------
 PR=""; START=""; RESULT=""; have_result=0; ROOT="."; run_flags=0; DIFF_ROUND=""; DIFF_OK=""
 F_MAXR=5; F_PROBES=5; F_FIXFLOOR=""; F_SEV=HIGH; F_REQ=""; F_CWT=1800; F_PAT='*review*,claude*'
-F_NOPM=0; F_PMT=""; F_CHEAP=0; F_CLAIM_HOLDER=""; F_CLAIM_OUTER=0; F_CWM=""
+F_NOPM=0; F_PMT=""; F_CHEAP=0; F_CLAIM_HOLDER=""; F_CLAIM_OUTER=0; F_CWM=""; F_SKIPTG=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --start)
@@ -289,6 +303,7 @@ while [ "$#" -gt 0 ]; do
       [ "$#" -ge 2 ] && [ -n "$2" ] || rh_die2 "--claim-holder needs a holder id"
       F_CLAIM_HOLDER="$2"; run_flags=1; shift 2 ;;
     --claim-outer) F_CLAIM_OUTER=1; run_flags=1; shift ;;
+    --skip-test-guard) F_SKIPTG=1; run_flags=1; shift ;;
     --postmortem-churn-threshold)
       [ "$#" -ge 2 ] && [[ "$2" =~ ^(0|[1-9][0-9]{0,3})$ ]] || rh_die2 "--postmortem-churn-threshold needs an integer"
       F_PMT="$2"; run_flags=1; shift 2 ;;
@@ -458,6 +473,10 @@ rh_probe_call() { if [ -n "${RH_PROBE_CMD:-}" ]; then $RH_PROBE_CMD "$@" </dev/n
 rh_rules_call() { if [ -n "${RH_RULES_CMD:-}" ]; then $RH_RULES_CMD --root "$ROOT" </dev/null 2>/dev/null; else bash "$HERE/rules-gate-verdict.sh" --root "$ROOT" </dev/null 2>/dev/null; fi; }
 # shellcheck disable=SC2086
 rh_escalation_call() { if [ -n "${RH_ESCALATION_CMD:-}" ]; then $RH_ESCALATION_CMD escalation-cause "$@" </dev/null 2>/dev/null; else bash "$HERE/automate-helpers.sh" escalation-cause "$@" </dev/null 2>/dev/null; fi; }
+# rh_guard_call — `guard-arm.sh arm review-heal` (GUARD in the header); prints the arm's stderr (its one
+# `guard_arm_failed: …` line) and returns its exit code
+# shellcheck disable=SC2086
+rh_guard_call() { if [ -n "${RH_GUARD_CMD:-}" ]; then $RH_GUARD_CMD arm review-heal </dev/null 2>&1 >/dev/null; else bash "$HERE/guard-arm.sh" arm review-heal </dev/null 2>&1 >/dev/null; fi; }
 rh_notify_call() { # <decision> <message> — fire-and-forget: the desktop banner, then the webhook
   local gt=review_heal_escalated
   [ "$1" = READY ] && gt=review_heal_ready
@@ -617,9 +636,45 @@ rh_claim_release() { rh_claim_call release "$PR" >/dev/null; return 0; }   # fai
 # ------------------------------------------------------------------------------------------------
 # steps
 # ------------------------------------------------------------------------------------------------
+# rh_guard_not_applicable — the Supervisor driver's `not_applicable` reading (supervisor-next-step.sh
+# sn_test_guard, the rule every arm point decides on): host mode on and either host-mode.sh unloadable or the
+# gate dir unresolvable (lw_gate_state_dir_existing rc 1) for the dir guard-arm.sh arms. The guard fails CLOSED
+# on that same dir, so a failed arm there is not an unguarded session. A subshell: nothing it sources leaks
+rh_guard_not_applicable() {
+  [ "${LOOMWRIGHT_HOST_MODE:-}" = 1 ] || return 1
+  ( . "$HERE/host-mode.sh" 2>/dev/null || exit 0
+    rc=0; lw_gate_state_dir_existing "${CLAUDE_PROJECT_DIR:-$PWD}" >/dev/null 2>&1 || rc=$?
+    [ "$rc" = 1 ] )
+}
+# rh_guard_start — the test-integrity guard's arm, decided once per run (GUARD in the header)
+rh_guard_start() {
+  local why rc
+  [ -z "$(st guard_armed)" ] || return 0
+  why="$(rh_guard_call)"; rc=$?
+  if [ "$rc" -eq 0 ]; then st_set guard_armed ok; return 0; fi
+  why="$(printf '%s\n' "$why" | head -n 1 | tr -d '\r' | cut -c1-200)"; why="${why:-guard-arm.sh exit $rc}"
+  st_set guard_armed "failed: $why"
+  if [ "$(st flag_skip_test_guard)" = 1 ]; then
+    st_set guard_decision skipped_by_flag
+    rh_err "guard_armed: skipped_by_flag (failed: $why) — --skip-test-guard: this drain runs with the test-integrity guard unarmed"
+    return 0
+  fi
+  if rh_guard_not_applicable; then
+    rh_err "guard_armed: failed: $why — host mode with an unresolvable gate dir: the guard denies there (not_applicable), so the drain goes on"
+    return 0
+  fi
+  if [ -n "${LOOMWRIGHT_PHASE_DIR:-}" ]; then
+    rh_escalate_to test_guard_unarmed other 0 "test_guard_unarmed: $why — an unattended drain (LOOMWRIGHT_PHASE_DIR is set) never runs with the test-integrity guard unarmed; no round ran, nothing was fixed or pushed. Fix the cause and re-run, or re-run with --skip-test-guard to drain unguarded"
+    return 0
+  fi
+  rh_err "guard_armed: failed: $why — an attended drain goes on with the test-integrity guard unarmed"
+}
+
 rh_start() {
   local fl errf rc meta
   rh_claim_start
+  [ "$NEXT" = escalate ] && return 0
+  rh_guard_start
   [ "$NEXT" = escalate ] && return 0
   errf="$(mktemp "${TMPDIR:-/tmp}/rh-ff.XXXXXX")" || { RC=1; return 1; }
   fl="$(bash "$HERE/fix-floor.sh" resolve --flag "$(st flag_fix_floor)" --root "$ROOT" 2>"$errf")"; rc=$?
@@ -1448,7 +1503,7 @@ rh_result() {
   [ "$("$JQ" -r '.auto_postmortem' "$cfg" 2>/dev/null)" = false ] && nopm=1
   # postmortem_dispatched — the churn gate's dispatch REQUEST (informational, never a gate input). A run that
   # opened no drain round (a start refusal: claimed, claim_unreadable, claim_holder_not_in_session,
-  # fix_floor_invalid, pr_unreadable, a zero bound) read no review and changed nothing, so there is nothing to
+  # test_guard_unarmed, fix_floor_invalid, pr_unreadable, a zero bound) read no review and changed nothing, so there is nothing to
   # analyze: it never requests the tail, whatever its decision or the fix cycles carried from a prior run
   if [ "$nopm" != 1 ] && [ "$(st round_opened)" = true ] \
      && { [ "$(rh_n fix_cycles)" -gt "$pmt" ] || [ "$d" = ESCALATED ] \
@@ -1532,9 +1587,10 @@ rh_finish() {
   local r
   # release on EVERY terminal path this run took the claim on — once; never the caller's (--claim-outer)
   if [ "$(st claim_taken)" = true ] && [ "$(st flag_claim_outer)" != 1 ]; then rh_once claim_release rh_claim_release; fi
-  # a claim exit's message is its detail (`claimed by <holder> …`, or the fix for a missing holder)
+  # a claim exit's message is its detail (`claimed by <holder> …`, or the fix for a missing holder); so is the
+  # unarmed guard's (`test_guard_unarmed: <reason> — …`, the slug still leading it)
   r="$(st esc_reason)"
-  case "$r" in claimed|claim_unreadable|claim_lost|claim_holder_not_in_session) r="$(st esc_detail)" ;; esac
+  case "$r" in claimed|claim_unreadable|claim_lost|claim_holder_not_in_session|test_guard_unarmed) r="$(st esc_detail)" ;; esac
   rh_emit done finish "$("$JQ" -cn --arg d "$(st decision)" --arg t "$(st termination_reason)" --arg f "$RESULT_PATH" \
       --arg b "$(st result_text)" --arg r "$r" '{decision: $d,
       termination_reason: (if $t == "" then null else $t end), result_file: $f, review_heal_result: $b}
@@ -1664,10 +1720,10 @@ elif [ "$START" = drain ]; then
   fi
   RS="$("$JQ" -cn --argjson carry "$rh_carry" --arg mr "$F_MAXR" --arg mp "$F_PROBES" --arg ff "$F_FIXFLOOR" --arg sf "$F_SEV" --arg rq "$F_REQ" \
     --arg cw "$F_CWT" --arg pt "$F_PAT" --arg np "$F_NOPM" --arg ch "$F_CHEAP" --arg pm "$F_PMT" \
-    --arg chd "$F_CLAIM_HOLDER" --arg cho "$F_CLAIM_OUTER" --arg cwm "$(rh_check_wait_max)" '{flag_max_rounds: $mr, flag_max_probes: $mp,
+    --arg chd "$F_CLAIM_HOLDER" --arg cho "$F_CLAIM_OUTER" --arg cwm "$(rh_check_wait_max)" --arg stg "$F_SKIPTG" '{flag_max_rounds: $mr, flag_max_probes: $mp,
     flag_fix_floor: $ff, flag_severity_floor: $sf, flag_required_checks: $rq, flag_check_wait_timeout: $cw,
     flag_pattern: $pt, flag_no_postmortem: $np, flag_cheap: $ch, flag_pm_threshold: $pm,
-    flag_claim_holder: $chd, flag_claim_outer: $cho, flag_check_wait_max: $cwm} + $carry')"
+    flag_claim_holder: $chd, flag_claim_outer: $cho, flag_skip_test_guard: $stg, flag_check_wait_max: $cwm} + $carry')"
   NEXT=start
 elif [ "$have_result" = 0 ]; then
   if [ -n "$pending" ]; then printf '%s\n' "$pending"; exit 0; fi
