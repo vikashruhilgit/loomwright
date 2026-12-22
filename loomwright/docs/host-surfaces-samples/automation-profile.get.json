@@ -57,6 +57,11 @@
       "value": 3600,
       "source": "default",
       "not_yet_read": false
+    },
+    "risk_paths": {
+      "value": [],
+      "source": "default",
+      "not_yet_read": false
     }
   }
 }
