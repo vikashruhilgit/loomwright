@@ -166,7 +166,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ME="automation-profile"
 AP_KEYS="merge after_merge cleanup required_reviews trust_unprotected ignore_checks required_checks auto_gates wave ci_gate check_wait_max risk_paths append_files parallel"
-# AP_OWNER_ONLY — keys `set` refuses inside a run or lane process (see risk_paths, append_files and parallel above)
+# AP_OWNER_ONLY — keys `set` refuses inside a run or lane process (see risk_paths and parallel above)
 AP_OWNER_ONLY="risk_paths append_files parallel"
 AP_NOTE='(not yet read: the drain, gate and gate-auto read .supervisor/config.json for this key)'
 AP_LOCK=""

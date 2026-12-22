@@ -627,7 +627,7 @@ c_no_risk_writer() {
   [ -z "$hits" ] || { echo "a plugin file names a risk_paths set: $hits"; return 1; }
 }
 
-CASES="c_set_home c_set_refuses_run_keys c_get_lines c_get_unset c_malformed c_invalid_value c_no_slug c_set_refusals c_atomic_merge c_malformed_refused c_concurrent c_hermetic c_repo_relative c_warn c_warn_profile_checks c_store_not_dir c_usage c_set_invalid_entry c_slug_case c_ci_gate c_risk_paths_owner_only c_append_files_owner_only c_no_append_writer c_parallel_owner_only c_no_parallel_writer c_no_risk_writer"
+CASES="c_set_home c_set_refuses_run_keys c_get_lines c_get_unset c_malformed c_invalid_value c_no_slug c_set_refusals c_atomic_merge c_malformed_refused c_concurrent c_hermetic c_repo_relative c_warn c_warn_profile_checks c_store_not_dir c_usage c_set_invalid_entry c_slug_case c_ci_gate c_risk_paths_owner_only c_append_files_owner_only c_no_append_writer c_no_risk_writer c_parallel_owner_only c_no_parallel_writer"
 
 echo "== automation-profile.sh =="
 for c in $CASES; do
