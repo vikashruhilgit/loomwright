@@ -353,7 +353,7 @@ This file lists every branch (condition → action) and every standing rule stat
 | LP-322 | skills/autonomous-loop/SKILL.md | q: **Residual window (accepted):** | a crashed run leaves its brief in in-progress/ and no ended_at, and a later PR's branch collides | Source 2 may dispatch against it; accepted (narrow, fail-safe, never merges) | story | rationale:docs/rationale/launch-pad-autonomous.md#acquire-signals-residual-window | - | GAP |
 | LP-323 | skills/autonomous-loop/SKILL.md | q: **Rubric-presence test (canonical — used by PLAN step 2, step 6, and step 7).** | checking a rubric | real only with a line-anchored header and ≥1 bullet (has_rubric); never a substring grep | deterministic | prose | - | GAP |
 | LP-324 | skills/autonomous-loop/SKILL.md | q: Reference the loaded `commands/launch-pad.md` workflow. Invoke it inline on the main thread | every iteration | invoke Launch Pad inline with the current requirement; on loop-back set and persist requirement_path to the iter file | deterministic | prose | - | GAP |
-| LP-325 | skills/autonomous-loop/SKILL.md | q: **Launch Pad forward (separate from the `/supervisor` forward set):** | --non-interactive-fallback at INIT / interactive run | pass --source-requirement <requirement_path> to Launch Pad every iteration and append --non-interactive under the fallback / pass the requirement path and --source-requirement only; /supervisor set stays four flags | deterministic | prose | - | test-non-interactive-gates-seam.sh |
+| LP-325 | skills/autonomous-loop/SKILL.md | q: **Launch Pad forward (separate from the `/supervisor` forward set):** | --non-interactive-fallback at INIT / interactive run | pass --source-requirement <requirement_path> to Launch Pad every iteration and append --non-interactive under the fallback / pass the requirement path and --source-requirement only; the /supervisor set (the EXECUTE step 1 table) is untouched | deterministic | prose | - | test-non-interactive-gates-seam.sh |
 | LP-326 | skills/autonomous-loop/SKILL.md | q: **Inline-instruction to Launch Pad (no source change):** | the requirement has an Outcomes Rubric | instruct Launch Pad to copy it verbatim into the brief at Phase 5 | deterministic | prose | - | GAP |
 | LP-327 | skills/autonomous-loop/multi-iteration.md | q: **Conditional auto-authoring directive (multi-iteration only, no rubric at intake):** | multi mode AND no real rubric AND no --non-interactive-fallback | also instruct Launch Pad to auto-author a 3-7 bullet rubric | deterministic | prose | - | test-non-interactive-gates-seam.sh |
 | LP-328 | skills/autonomous-loop/SKILL.md | q: **When the conditional directive does NOT apply:** | single mode, or the requirement already has a real rubric | preserve-verbatim directive only | deterministic | prose | - | GAP |
@@ -390,7 +390,7 @@ This file lists every branch (condition → action) and every standing rule stat
 | LP-359 | skills/autonomous-loop/SKILL.md | q: **`--non-interactive-fallback` mode:** also pass `--non-interactive` to Supervisor | --non-interactive-fallback at INIT | forward --non-interactive to /supervisor | deterministic | prose | - | GAP |
 | LP-360 | skills/autonomous-loop/SKILL.md | q: **`--cheap` cost-profile forward:** | --cheap at INIT | append --cheap to every iteration's /supervisor exactly once; not gated on the fallback flag | deterministic | prose | - | GAP |
 | LP-361 | skills/autonomous-loop/SKILL.md | q: **`--max-tokens N` token-ceiling forward:** | --max-tokens N at INIT | append --max-tokens N to every iteration's /supervisor; not gated on the fallback flag | deterministic | prose | - | GAP |
-| LP-362 | skills/autonomous-loop/SKILL.md | q: **Auto-forwarded flags (the complete `/supervisor` forward set):** | building the /supervisor invocation | forward exactly four flags, each under its own condition | rule | global | - | test-non-interactive-gates-seam.sh |
+| LP-362 | skills/autonomous-loop/SKILL.md | q: **Auto-forwarded flags (the complete `/supervisor` forward set):** | building the /supervisor invocation | forward exactly the table's flags, each under its own condition (the table is the complete set) | rule | global | - | test-non-interactive-gates-seam.sh |
 | LP-363 | skills/autonomous-loop/SKILL.md | q: `--skip-preflight-sync` in particular is NOT passed through | any other flag | never forward it to /supervisor (the two other forwards go to Launch Pad) | rule | global | - | GAP |
 | LP-364 | skills/autonomous-loop/SKILL.md | q: **The Supervisor Phase 4.5 enumeration MUST NOT stop at Rubric Grader.** | inline Supervisor run completes Phase 4.5 | run step 5.5's default-on detached until-mergeable dispatch (opt-outs honoured); it never gates the run | rule | step-scoped | script:dispatch-pr-review.sh | test-dispatch-pr-review.sh |
 | LP-365 | skills/autonomous-loop/SKILL.md | q: **Parity consequence — single-iteration mode reaches the post-PR drain** | single-iteration run produced a PR | the drain still dispatches via step 5.5 (and the PR-create hook); the per-PR marker keeps it to one dispatch | rule | step-scoped | script:hook-dispatch-on-pr-create.sh | test-hook-dispatch-on-pr-create.sh |
@@ -508,7 +508,7 @@ This file lists every branch (condition → action) and every standing rule stat
 | LP-477 | commands/autonomous.md | q: **Forward the Sonnet cost profile.** | --cheap passed | appended to every /supervisor job; not gated on the fallback flag | deterministic | prose | - | GAP |
 | LP-478 | commands/autonomous.md | q: **Opt-in token-spend ceiling.** | --max-tokens N: before each iteration the ledger total breaches N or is unreadable | aborted, token_ceiling_reached; persisted in state.json and forwarded to /supervisor | deterministic | prose | script:read-token-ledger.sh | test-read-token-ledger.sh |
 | LP-479 | commands/autonomous.md | q: a `run_lock_reentrant owner=<outer> …` line (exit 0) is NOT an abort | INIT lock acquire answers reentrant / degraded | proceed (own release a no-op) / note once and proceed | deterministic | prose | script:run-lock.sh acquire | test-run-lock.sh |
-| LP-480 | commands/autonomous.md | q: **`--cheap` interaction note (and the complete `/supervisor` forward set):** | building the /supervisor call | exactly four flags under their conditions; no other flag; the two other forwards go to Launch Pad | rule | global | - | test-non-interactive-gates-seam.sh |
+| LP-480 | commands/autonomous.md | q: **`--cheap` interaction note (and the complete `/supervisor` forward set):** | building the /supervisor call | the SKILL.md table's flags under their conditions (the complete set); no other flag; the two other forwards go to Launch Pad | rule | global | - | test-non-interactive-gates-seam.sh |
 | LP-481 | commands/autonomous.md | q: **`--skip-preflight-sync` interaction note:** | every iteration | never forwarded; Phase 1.5 runs each iteration; OVERLAP / SUPERSEDED fails closed under the fallback flag | rule | global | - | GAP |
 | LP-482 | commands/autonomous.md | h: ### Not shipped in v14.0.0 | deferred flags | gate-timeout, status/continue/abort/background/auto-merge are not shipped | story | rationale:docs/rationale/launch-pad-autonomous.md#not-shipped | - | GAP |
 | LP-483 | commands/autonomous.md | q: so unattended runs MUST pass `--non-interactive-fallback` | unattended run | MUST pass --non-interactive-fallback (no gate timeout exists) | rule | global | - | GAP |
@@ -564,6 +564,9 @@ This file lists every branch (condition → action) and every standing rule stat
 | LP-533 | commands/autonomous.md | q: A `--single-iteration` run never reads `multi-iteration.md`. | the run is --single-iteration | Step 0 does not read multi-iteration.md (mirror of the skill's Step 0) | rule | global | - | GAP |
 | LP-536 | skills/supervisor-readiness/launch-pad/plan-review.md | q: **Seat routing (`plan_reviewer`).** | a Plan Reviewer spawn is about to run | resolve the seat and follow `docs/PROVIDER_ROUTING.md` §"Routed seat protocol": claude runs the spawn unchanged, another provider runs the routed review and validates it with `validate-plan-review-result.py --raw`, a non-ok `lens_status` or failed validation falls back to the Task spawn and logs one `seat_routing` line, a `strict` empty provider takes the generic NEEDS_HUMAN branch, never a PASS | rule | prose | - | GAP |
 | LP-537 | skills/autonomous-loop/multi-iteration.md | q: **Seat routing (`evaluate_reviewer`).** | the EVALUATE review-heal Task is about to be spawned | resolve the seat and follow `docs/PROVIDER_ROUTING.md` §"Routed seat protocol": claude spawns the Task unchanged, another provider is passed into the Task prompt so its review step runs routed with the Claude fallback, a `strict` empty provider skips the Task and takes the `ESCALATED` branch | rule | prose | - | GAP |
+| LP-546 | skills/autonomous-loop/SKILL.md | q: **`--skip-test-guard` test-guard override flag:** | --skip-test-guard passed | carry in memory (not state.json); append --skip-test-guard to every inlined /supervisor job; never a config key or env var | deterministic | prose | - | GAP |
+| LP-547 | skills/autonomous-loop/SKILL.md | q: **`--skip-test-guard` test-guard override forward:** | --skip-test-guard at INIT | append --skip-test-guard to every iteration's /supervisor (template + forward-set table row); not gated on the fallback flag | deterministic | prose | - | test-non-interactive-gates-seam.sh |
+| LP-548 | commands/autonomous.md | q: **Forward the test-guard override.** | --skip-test-guard passed | appended to every /supervisor job; not gated on the fallback flag; without it an unattended unarmed guard ends supervisor_failed_other | deterministic | prose | - | GAP |
 
 ## Gap list (ordered by risk)
 
@@ -1005,12 +1008,14 @@ This file lists every branch (condition → action) and every standing rule stat
 436. LP-538 — untested standing rule in skills/supervisor-readiness/launch-pad/decompose.md (silent deletion undetected): a provides entry a later step of its subtask deletes
 437. LP-540 — untested deterministic branch in agents/launch-pad.md: Phase 2.7 trigger detection and the no-trigger line
 438. LP-541 — untested deterministic branch in commands/launch-pad.md: the Phase 2.7 trigger / no-trigger mirror
+439. LP-546 — untested deterministic branch in skills/autonomous-loop/SKILL.md: --skip-test-guard passed
+440. LP-548 — untested deterministic branch in commands/autonomous.md: --skip-test-guard passed
 
 ## Counts
 
-- rows: 545
-- deterministic: 344
+- rows: 548
+- deterministic: 347
 - judgment: 48
 - rule: 128
 - story: 25
-- GAP: 438
+- GAP: 440
