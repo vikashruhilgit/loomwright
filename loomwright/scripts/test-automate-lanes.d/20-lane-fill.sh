@@ -275,3 +275,24 @@ wait reqs/verdict.md	full
 wait reqs/routing.md	full"
 check "LJ8c --each outside --fill is a usage error" \
   "$(bash "$LF_H" plan-waves "$LJ8L" --max 1 --each --root "$LJP" >/dev/null 2>&1; echo "rc=$?")" "rc=1"
+# LJ9 the per-row fallbacks are rows, never a whole-report failure: a lane whose item the planner names in another
+#     form (no lane row matches), a `full` item the --each reading gives no answer, a planner kind this reader does
+#     not know — each an `unknown` row with its own text; the rest of the report stays `ok`
+LJ9=automate-2026-12-21-090009; lj_parent "$LJ9" running null cfg-a.md routing.md docs.md
+lf_doc "$T/lj/d9" running null '{"lane":"L1","item":"./reqs/cfg-a.md","state":"running","reason":"","pr":null,"questions":[],"held_for_load":null,"hold":null}'
+check "LJ9 an item held under another path form ⇒ an unknown row naming it, report ok" \
+  "$(lj "$T/lj/d9" "$LJA/$LJ9.md" --json | jq -c '[.status, [.items[] | select(.item == "reqs/cfg-a.md") | .kind, (.text | test("no lane row names it"))]]')" \
+  '["ok",["unknown",true]]'
+cat > "$T/lj/stub-helpers.sh" <<'STUB'
+#!/usr/bin/env bash
+# a planner stub: the first reading reads routing `full` and docs an unknown kind; the --each reading answers nothing for routing
+case " $* " in
+  *" --each "*) printf 'fill 0 5\n' ;;
+  *) printf 'fill 0 5\nstart reqs/cfg-a.md\nwait reqs/routing.md\tfull\t5\nwait reqs/docs.md\tweird\tx\n' ;;
+esac
+STUB
+lf_doc "$T/lj/d9b" running null
+check "LJ9b a full item the --each reading omits, and a planner kind this reader does not know ⇒ unknown rows, report ok" \
+  "$(LOOMWRIGHT_LANES_HELPERS="$T/lj/stub-helpers.sh" LOOMWRIGHT_LANES_FILL_STATUS="$T/lj/d9b" bash "$S" lane-fill "$LJA/$LJ9.md" --json 2>&1 \
+     | jq -c '[.status, [.items[] | [.kind, (.text | sub("^reqs/[a-z-]+\\.md: "; ""))]]]')" \
+  '["ok",[["not_started","reqs/cfg-a.md can start now and holds no lane yet"],["unknown","the second planner reading gave it no row"],["unknown","the planner gave a reason this reader does not know (weird)"]]]'
