@@ -79,8 +79,11 @@
 #       LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1, which is no override) whose arm fails keeps the INIT record and
 #       parks init-stop failed test_guard_unarmed (brief → failed/, nothing acquired); attended, it records
 #       and proceeds exactly as before; --skip-test-guard records guard_armed: skipped_by_flag and proceeds;
-#       before the execute / execute-resume spawn an unattended run re-arms and reads the marker — missing ⇒
-#       the record and the checkpoint park, present or host-mode not_applicable ⇒ the spawn; and no
+#       an unattended failed arm in host mode with an unsafe gate root reads not_applicable and goes on to
+#       acquire (INIT decides on the marker read, as Phase 3 does); before the execute / execute-resume
+#       spawn an unattended run re-arms and reads the marker — missing ⇒ the record and the FAILED park
+#       (brief → failed/: --continue takes the legacy path, so no resumable park), present or host-mode
+#       not_applicable ⇒ the spawn; and no
 #       config.json / env read of the skip exists in scripts, skills, agents or commands (AC12).
 #   D   DOC MIRROR. docs/result-schemas/supervisor-result.md §"supervisor next-step instruction" names
 #       exactly the driver's `case` arms and its `what` values, and its `do` values are a subset of the
@@ -105,6 +108,8 @@
 #         MTu every failed arm parks (attended condition dropped)  ⇒ TG (attended)
 #         MTf the park ignores flags.skip_test_guard               ⇒ TG (--skip-test-guard)
 #         MTk a .supervisor/config.json read of the skip            ⇒ TG (AC12)
+#         MTn INIT parks on the arm's exit code alone (no marker read) ⇒ TG (INIT host-mode not_applicable)
+#         MTc the Phase 3 stop back to a resumable checkpoint        ⇒ TG (execute marker check)
 #
 # ENV: SN_CASES="<a> <b>" runs only those golden cases (G only); SN_SKIP_MUTANTS=1 skips M.
 #   SN_WRITE_EXPECTED=1 (authoring only, honoured only together with SN_CASES): each selected case's
@@ -1141,8 +1146,23 @@ tg_skip() { # <driver>
 }
 if tg_skip "$DRIVER"; then ok "TG: --skip-test-guard, unattended, the arm failing ⇒ guard_armed: skipped_by_flag (reason kept), the run proceeds to its worker"
 else no "TG: --skip-test-guard did not proceed: $(printf '%s' "$NC_OUT" | head -c 240)"; fi
+# INIT decides on the marker read the Phase 3 check uses: unattended, the arm failing, host mode with an
+# unsafe gate root (sn_test_guard: not_applicable — the guard denies there) ⇒ the record kept, then acquire
+tg_na_tmp() { local uid; uid="$(id -u 2>/dev/null || echo 0)"; mkdir -p "$WORK/tg-na-tmp/loomwright-host-$uid" && chmod 777 "$WORK/tg-na-tmp/loomwright-host-$uid"; }
+tg_init_na() { # <driver>
+  tg_na_tmp || return 1
+  tg_drive "$1" "LOOMWRIGHT_HOST_MODE=1${SN_NL_T}TMPDIR=$WORK/tg-na-tmp" --non-interactive || return 1
+  printf '%s' "$TG_INIT" | jq -e '.what == "context-keeper" and any(.ops[]; test("decision: \"guard_armed: failed: guard_arm_failed: no session id\""))' >/dev/null 2>&1 \
+    && jqo '.do == "spawn" and .what == "preflight-sync"' \
+    && [ -f "$CASE_ROOT/.supervisor/jobs/in-progress/2026-12-22-golden-tg-park.md" ]
+}
+SN_NL_T='
+'
+if tg_init_na "$DRIVER"; then ok "TG: unattended, the arm failing, host mode with an unsafe gate root ⇒ not_applicable ⇒ the INIT record kept, no park, ACQUIRE → the preflight spawn"
+else no "TG: INIT host-mode not_applicable parked or broke: $(printf '%s' "$NC_OUT" | head -c 240)"; fi
 # AC4 — unattended, armed at INIT (the stub exits 0) but no marker before Phase 3 ⇒ the re-arm + marker
-# read says unarmed (marker_missing): its record, then the execute-stop checkpoint park, no worker spawn
+# read says unarmed (marker_missing): its record, then the execute-stop FAILED park (brief → failed/ — a
+# checkpoint would be resumed by --continue, whose legacy path proceeds unguarded), no worker spawn
 tg_exec_parked() { # <driver> — sets TG_REC (the Phase 3 record instruction)
   TG_REC=""
   new_scratch "$FIX/init-test-guard-unarmed-park" || return 1
@@ -1154,11 +1174,13 @@ tg_exec_parked() { # <driver> — sets TG_REC (the Phase 3 record instruction)
       and (.ops[0] | test("phase: EXECUTE, decision: \"test_guard_unarmed: marker_missing\""))' >/dev/null 2>&1 || return 1
   sn_call "$1" --result '{"confirmed":true}'
   # rec.log: the INIT arm and the Phase 3 re-arm
-  jqo '.do == "park" and .step == "execute-stop" and .status == "checkpoint" and .error == "test_guard_unarmed" and (.message | test("--skip-test-guard"))' \
-    && [ -f "$CASE_ROOT/.supervisor/jobs/in-progress/2026-12-22-golden-tg-park.md" ] \
+  jqo '.do == "park" and .step == "execute-stop" and .status == "failed" and .error == "test_guard_unarmed" and (.message | test("--skip-test-guard"))
+      and (.message | test("--continue does not resume")) and .job == ".supervisor/jobs/failed/2026-12-22-golden-tg-park.md"' \
+    && [ -f "$CASE_ROOT/.supervisor/jobs/failed/2026-12-22-golden-tg-park.md" ] \
+    && [ ! -e "$CASE_ROOT/.supervisor/jobs/in-progress/2026-12-22-golden-tg-park.md" ] \
     && [ "$(grep -c '^guard$' "$CASE_DIR/rec.log")" = 2 ]
 }
-if tg_exec_parked "$DRIVER"; then ok "TG: unattended, armed at INIT, the marker gone by Phase 3 ⇒ the arm re-runs, the read says unarmed (marker_missing) ⇒ its record, the checkpoint park test_guard_unarmed, no worker"
+if tg_exec_parked "$DRIVER"; then ok "TG: unattended, armed at INIT, the marker gone by Phase 3 ⇒ the arm re-runs, the read says unarmed (marker_missing) ⇒ its record, the failed park test_guard_unarmed (brief → failed/), no worker"
 else no "TG: Phase 3 marker check did not park: rec $(printf '%s' "$TG_REC" | head -c 200); then $(printf '%s' "$NC_OUT" | head -c 200)"; fi
 if new_scratch "$FIX/init-test-guard-unarmed-park"; then
   sn_call "$DRIVER" --job "$TG_JOB" --non-interactive --skip-preflight-sync; case_marker
@@ -1175,7 +1197,7 @@ if new_scratch "$FIX/init-test-guard-unarmed-park"; then
     || no "TG: host-mode not_applicable did not proceed: $(printf '%s' "$NC_OUT" | head -c 200)"
 else no "TG: host-mode scratch not built"; fi
 # execute-resume — an /automate phase session (unattended, yet it can ask) answers an adjudication A; the
-# marker is gone before the fresh Execute Manager ⇒ the same record + checkpoint park at execute-resume
+# marker is gone before the fresh Execute Manager ⇒ the same record + failed park at execute-resume
 if new_scratch "$FIX/execute-adjudication-ask"; then
   printf '%s\n' 'LOOMWRIGHT_PHASE_DIR=/tmp/lw-phase' > "$CASE_DIR/tgp.env"; SN_CALL_SEAMS="$CASE_DIR/tgp.env"
   sn_call "$DRIVER" --job ".supervisor/jobs/pending/$(ls "$FIX/execute-adjudication-ask/input/jobs/pending")" --skip-preflight-sync
@@ -1189,8 +1211,9 @@ if new_scratch "$FIX/execute-adjudication-ask"; then
   sn_call "$DRIVER" --result '{"confirmed":true}'; SN_CALL_SEAMS=/dev/null
   printf '%s' "$o_em" | jq -e '.what == "execute-manager"' >/dev/null 2>&1 \
     && printf '%s' "$o_rec" | jq -e '.step == "execute-resume" and .what == "context-keeper" and (.ops[0] | test("test_guard_unarmed: marker_missing"))' >/dev/null 2>&1 \
-    && jqo '.do == "park" and .step == "execute-stop" and .status == "checkpoint" and .error == "test_guard_unarmed"' \
-    && ok "TG: execute-resume in a phase session, the marker gone ⇒ the test_guard_unarmed record, the checkpoint park, no Execute Manager" \
+    && jqo '.do == "park" and .step == "execute-stop" and .status == "failed" and .error == "test_guard_unarmed" and (.job | startswith(".supervisor/jobs/failed/"))' \
+    && [ -z "$(ls "$CASE_ROOT/.supervisor/jobs/in-progress" 2>/dev/null)" ] \
+    && ok "TG: execute-resume in a phase session, the marker gone ⇒ the test_guard_unarmed record, the failed park (brief → failed/), no Execute Manager" \
     || no "TG: execute-resume marker check wrong (rec $(printf '%s' "$o_rec" | head -c 160); then $(printf '%s' "$NC_OUT" | head -c 160))"
 else no "TG: execute-resume scratch not built"; fi
 # AC12 — no config key and no env var turns the gate off: every skip_test_guard / SKIP_TEST_GUARD hit in
@@ -1648,6 +1671,14 @@ if [ "${SN_SKIP_MUTANTS:-}" != 1 ]; then
   if m="$(build_mutant TGf '[ "$gc" -ne 0 ] && [ "$(fl skip_test_guard)" != true ] && sn_unattended' '[ "$gc" -ne 0 ] && sn_unattended')"; then
     if tg_skip "$m"; then no "MTf: TG --skip-test-guard stayed green with the flag ignored"; else ok "MTf: --skip-test-guard ignored by the park ⇒ TG AC8 red"; fi
   else no "MTf: mutant not built"; fi
+  # MTn — INIT parks on the arm's exit code alone (the marker read dropped) ⇒ TG INIT host-mode not_applicable red
+  if m="$(build_mutant TGn '    case "$(sn_test_guard)" in' '    case unarmed in')"; then
+    if tg_init_na "$m"; then no "MTn: TG INIT not_applicable stayed green with INIT deciding on the exit code"; else ok "MTn: INIT deciding on the arm's exit code alone ⇒ TG INIT host-mode not_applicable red"; fi
+  else no "MTn: mutant not built"; fi
+  # MTc — the Phase 3 stop back to a resumable checkpoint status ⇒ TG Phase 3 red
+  if m="$(build_mutant TGc '    failed test_guard_unarmed \' '    checkpoint test_guard_unarmed \')"; then
+    if tg_exec_parked "$m"; then no "MTc: TG Phase 3 stayed green with a checkpoint park"; else ok "MTc: a checkpoint park before the Phase 3 spawn ⇒ TG Phase 3 red"; fi
+  else no "MTc: mutant not built"; fi
   # MTk — a .supervisor/config.json read of the skip ⇒ TG AC12 red
   if m="$(build_mutant TGk - "-append:SN_SKIP_CFG=\"\$(jq -r '.skip_test_guard // empty' .supervisor/config.json 2>/dev/null)\"")"; then
     LEG_MSG=""; if leg_no_skip_knob "$m"; then no "MTk: TG AC12 stayed green with a config read of the skip"; else ok "MTk: a config.json read of the skip ⇒ TG AC12 red ($LEG_MSG)"; fi

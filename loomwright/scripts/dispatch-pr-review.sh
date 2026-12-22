@@ -60,7 +60,8 @@
 #   scripts is a loomwright plugin root, the one `--plugin-dir` pins (else exit 0, NO
 #   marker, `PLUGIN_ROOT_UNRESOLVED`) -> (3) atomic lock -> (4) sibling worktree ->
 #   (5) RUN_LOG header -> (5b) guard pre-arm (a failed arm ⇒ `refused: test_guard_unarmed`,
-#   worktree + lock torn down, NO marker, exit 0) -> (6) marker -> (7) launch wrapper.
+#   worktree + lock torn down, NO marker, exit 0 — except host mode's not_applicable reading,
+#   which launches) -> (6) marker -> (7) launch wrapper.
 #   A given PR is dispatched AT MOST ONCE (re-dispatch on a --continue re-run is
 #   blocked by guard (1)). /review-pr NEVER creates a PR, so no review->review
 #   recursion.
@@ -949,7 +950,19 @@ fi
 ( cd "$WT_PATH" 2>/dev/null && env -u CLAUDE_ENV_FILE bash "$OTEL_BIN" ) </dev/null >/dev/null 2>&1 || true
 GUARD_ARM_RC=0
 GUARD_ARM_ERR="$(CLAUDE_PROJECT_DIR="$WT_PATH" bash "$GUARD_ARM_BIN" arm dispatcher --session-id "$GUARD_SESSION_ID" </dev/null 2>&1 >/dev/null)" || GUARD_ARM_RC=$?
-if [ "$GUARD_ARM_RC" -ne 0 ]; then
+# The not_applicable reading (supervisor-next-step.sh sn_test_guard — the rule every arm point decides on):
+# host mode on and host-mode.sh unloadable or the sibling's gate dir unresolvable (lw_gate_state_dir_existing
+# rc 1). The arm fails there, but the guard fails CLOSED on that same dir, so the drain is not unguarded and
+# launches (logged). A subshell: nothing it sources leaks into this script.
+GUARD_NA=0
+if [ "$GUARD_ARM_RC" -ne 0 ] && [ "${LOOMWRIGHT_HOST_MODE:-}" = 1 ] \
+   && ( . "$(dirname "$GUARD_ARM_BIN")/host-mode.sh" 2>/dev/null || exit 0
+        _na_rc=0; lw_gate_state_dir_existing "$WT_PATH" >/dev/null 2>&1 || _na_rc=$?
+        [ "$_na_rc" = 1 ] ); then
+  GUARD_NA=1
+  log "guard pre-arm failed ($(printf '%s\n' "$GUARD_ARM_ERR" | head -n 1 | tr -d '\r' | cut -c1-200)) in host mode with an unresolvable gate dir: not_applicable (the guard denies there) — launching"
+fi
+if [ "$GUARD_ARM_RC" -ne 0 ] && [ "$GUARD_NA" = 0 ]; then
   GUARD_ARM_WHY="$(printf '%s\n' "$GUARD_ARM_ERR" | head -n 1 | tr -d '\r' | cut -c1-200)"
   GUARD_ARM_WHY="${GUARD_ARM_WHY:-guard-arm.sh exit $GUARD_ARM_RC}"
   log "refused: test_guard_unarmed ($GUARD_ARM_WHY) — a detached drain never runs with the test-integrity guard unarmed; tearing down worktree+lock, skipping (no marker)"

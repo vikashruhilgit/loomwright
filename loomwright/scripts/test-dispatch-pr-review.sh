@@ -99,6 +99,10 @@
 #      (recording stand-ins) name it, exit 0; a dispatch after the cause is fixed launches (not blocked).
 #      Mutation control: `>/dev/null 2>&1 || true` restored on the pre-arm (falling through to the launch)
 #      launches the runner and writes the marker.
+#  54b. host mode with an unsafe gate root (LOOMWRIGHT_HOST_MODE=1, TMPDIR's per-user root world-writable): the
+#      real pre-arm fails, but the reading is the Supervisor driver's not_applicable (the guard fails closed on
+#      that dir), so the dispatch launches, writes its marker and logs it. Mutation control: the refusal deciding
+#      on the exit code alone refuses it.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 # MARKER-FREE ENV: a run started inside an /automate session inherits LOOMWRIGHT_RUN_ID / LOOMWRIGHT_UNATTENDED,
@@ -2413,6 +2417,39 @@ else
   fi
 fi
 rm -f "$M54_SRC"
+# 54b — host mode with an unsafe gate root: the real arm fails, but the reading is the Supervisor driver's
+# not_applicable (the guard denies on that dir), so the dispatch launches like the Supervisor's INIT / Phase 3
+NA54_TMP="$PROC_REG_TMP/na54-tmp"; mkdir -p "$NA54_TMP/loomwright-host-$(id -u 2>/dev/null || echo 0)" \
+  && chmod 777 "$NA54_TMP/loomwright-host-$(id -u 2>/dev/null || echo 0)"
+g54na() { # <dispatcher src> — 0 when the host-mode not_applicable dispatch launched; sets F54NA
+  local r; F54NA=""
+  r="$(g54_root "$1")"; fresh_git_repo >/dev/null
+  WT="$(expected_wt_path "$FX_REPO")"; H="$(pr_hash)"; LOCK="$FX_REPO/.supervisor/review-dispatch/$H.lock"
+  E54="$( cd "$FX_REPO" && env LOOMWRIGHT_HOST_MODE=1 TMPDIR="$NA54_TMP" PATH="$FX_BIN:$PATH" HOME="$FX_REPO/.fakehome" \
+      LOOMWRIGHT_CLAUDE_BIN="$FX_BIN/stub-claude" bash "$r/scripts/dispatch-pr-review.sh" "$PR" 2>&1 >/dev/null )"; RC54=$?
+  wait_for_file_content "$FX_CLAUDE_LOG" "cwd=$WT" 15 || true
+  wait_for_teardown "$FX_REPO" "$WT" "$LOCK" || true
+  [ "$RC54" -eq 0 ] || F54NA="$F54NA rc=$RC54"
+  grep -qF "cwd=$WT" "$FX_CLAUDE_LOG" 2>/dev/null || F54NA="$F54NA not-launched"
+  [ -f "$FX_REPO/.supervisor/review-dispatch/$H" ] || F54NA="$F54NA no-marker"
+  ! grep -qF 'refused: test_guard_unarmed' <<<"$E54" || F54NA="$F54NA refused"
+  grep -qF 'not_applicable (the guard denies there) — launching' <<<"$E54" || F54NA="$F54NA no-na-line"
+  rm -rf "$(dirname "$FX_REPO")" "$r"
+  [ -z "$F54NA" ]
+}
+if g54na "$DISPATCH"; then ok "54b: a failed pre-arm in host mode with an unsafe gate root ⇒ not_applicable ⇒ launched, marker written, logged"
+else no "54b: host-mode not_applicable dispatch ⇒$F54NA (err='$E54')"; fi
+# mutation control: the not_applicable reading dropped (the exit code alone decides) ⇒ 54b red
+M54NA_SRC="$PROC_REG_TMP/dispatch-mutant54na.sh"
+A54NA='if [ "$GUARD_ARM_RC" -ne 0 ] && [ "$GUARD_NA" = 0 ]; then'
+if [ "$(grep -cF -- "$A54NA" "$DISPATCH")" != 1 ]; then no "54b MUTATION CONTROL: the refusal condition was not found exactly once — control inconclusive"
+else
+  AN="$A54NA" RE='if [ "$GUARD_ARM_RC" -ne 0 ]; then' awk 'BEGIN { a = ENVIRON["AN"]; r = ENVIRON["RE"] } { i = index($0, a); if (i > 0) { $0 = substr($0, 1, i - 1) r substr($0, i + length(a)) } print }' "$DISPATCH" > "$M54NA_SRC"
+  if [ ! -s "$M54NA_SRC" ] || cmp -s "$DISPATCH" "$M54NA_SRC" || ! bash -n "$M54NA_SRC"; then no "54b MUTATION CONTROL: mutant empty, unchanged or not bash -n clean"
+  elif g54na "$M54NA_SRC"; then no "54b MUTATION CONTROL: the exit code alone deciding left 54b green"
+  else ok "54b MUTATION CONTROL: dropping the not_applicable reading refuses the host-mode dispatch — 54b goes red"; fi
+fi
+rm -rf "$M54NA_SRC" "$NA54_TMP"
 
 echo
 echo "RESULT: $pass passed, $fail failed"

@@ -169,7 +169,9 @@
 # dispatcher's pre-arm, the Supervisor's arm in the same session — is a no-op exit 0). Exit 0 ⇒ sidecar
 # `guard_armed: ok`. A non-zero exit records `guard_armed: failed: <its stderr line>` and then: `--skip-test-guard`
 # (a `--start drain` run flag, sidecar `flag_skip_test_guard`) ⇒ `guard_decision: skipped_by_flag` and the run goes
-# on; else an UNATTENDED run (LOOMWRIGHT_PHASE_DIR non-empty: an /automate or lane phase session) ⇒ ESCALATED
+# on; else host mode with an unresolvable gate dir (rh_guard_not_applicable — the Supervisor driver's
+# `not_applicable`: the guard denies there) ⇒ one stderr line and the run goes on; else an UNATTENDED run
+# (LOOMWRIGHT_PHASE_DIR non-empty: an /automate or lane phase session) ⇒ ESCALATED
 # `test_guard_unarmed` (cause other, remaining 0, no round opened, so no postmortem), its detail leading
 # `test_guard_unarmed: <reason>` on the PR comment and the `done` message; else (attended) one stderr line and the
 # run goes on unguarded. The flag is the ONLY way past the unattended refusal: no config key or env var turns it off.
@@ -634,6 +636,16 @@ rh_claim_release() { rh_claim_call release "$PR" >/dev/null; return 0; }   # fai
 # ------------------------------------------------------------------------------------------------
 # steps
 # ------------------------------------------------------------------------------------------------
+# rh_guard_not_applicable — the Supervisor driver's `not_applicable` reading (supervisor-next-step.sh
+# sn_test_guard, the rule every arm point decides on): host mode on and either host-mode.sh unloadable or the
+# gate dir unresolvable (lw_gate_state_dir_existing rc 1) for the dir guard-arm.sh arms. The guard fails CLOSED
+# on that same dir, so a failed arm there is not an unguarded session. A subshell: nothing it sources leaks
+rh_guard_not_applicable() {
+  [ "${LOOMWRIGHT_HOST_MODE:-}" = 1 ] || return 1
+  ( . "$HERE/host-mode.sh" 2>/dev/null || exit 0
+    rc=0; lw_gate_state_dir_existing "${CLAUDE_PROJECT_DIR:-$PWD}" >/dev/null 2>&1 || rc=$?
+    [ "$rc" = 1 ] )
+}
 # rh_guard_start — the test-integrity guard's arm, decided once per run (GUARD in the header)
 rh_guard_start() {
   local why rc
@@ -645,6 +657,10 @@ rh_guard_start() {
   if [ "$(st flag_skip_test_guard)" = 1 ]; then
     st_set guard_decision skipped_by_flag
     rh_err "guard_armed: skipped_by_flag (failed: $why) — --skip-test-guard: this drain runs with the test-integrity guard unarmed"
+    return 0
+  fi
+  if rh_guard_not_applicable; then
+    rh_err "guard_armed: failed: $why — host mode with an unresolvable gate dir: the guard denies there (not_applicable), so the drain goes on"
     return 0
   fi
   if [ -n "${LOOMWRIGHT_PHASE_DIR:-}" ]; then

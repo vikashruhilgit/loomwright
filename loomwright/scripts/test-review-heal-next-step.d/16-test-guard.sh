@@ -76,6 +76,17 @@ LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1 DRV_PHASE_DIR="$TG_PHASE" tg_case "$DRIVER"
 tg_refused 'arm review-heal' && ok "TG: LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1 never satisfies the gate (still test_guard_unarmed)" \
   || no "TG: LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1 ⇒$TG_WHY"
 
+# host mode with an unsafe gate root: the arm fails, but the reading is the Supervisor driver's not_applicable
+# (the guard denies on that dir) ⇒ an unattended drain goes on, as the Supervisor's INIT and Phase 3 do
+TG_NA_TMP="$WORK/tg-na-tmp"; mkdir -p "$TG_NA_TMP/loomwright-host-$(id -u 2>/dev/null || echo 0)" && chmod 777 "$TG_NA_TMP/loomwright-host-$(id -u 2>/dev/null || echo 0)"
+tg_na() { # <driver> — 0 when the unattended host-mode not_applicable case went on to the validate spawn
+  DRV_HOST_MODE=1 DRV_TMPDIR="$TG_NA_TMP" DRV_PHASE_DIR="$TG_PHASE" tg_case "$1" fail
+  [ "$RCV" = 0 ] && [ "$(jq -r '.what' <<<"$OUT" 2>/dev/null)" = "validate findings" ] && [ "$(tg_sidecar guard_armed)" = "failed: $TG_LINE" ] \
+    && grep -qF "(not_applicable), so the drain goes on" <<<"$ERR"
+}
+tg_na "$DRIVER" && ok "TG: unattended + a failed arm in host mode with an unsafe gate root ⇒ not_applicable ⇒ the validate spawn (no refusal), one stderr line" \
+  || no "TG: host-mode not_applicable ⇒ rc $RCV $(jq -c '{do,what,decision,message}' <<<"$OUT" 2>/dev/null) err '${ERR:0:200}'"
+
 # AC6: attended + a failed arm ⇒ the drain goes on, the failure recorded (sidecar + one stderr line)
 tg_case "$DRIVER" fail
 tg_proceeds "$TG_BASE" && [ "$(tg_sidecar guard_armed)" = "failed: $TG_LINE" ] && [ -z "$(tg_sidecar guard_decision)" ] \
@@ -112,6 +123,10 @@ if [ "${RH_SKIP_MUTANTS:-0}" != 1 ] && [ -z "${RH_CASES:-}" ]; then
       if [ "$RCV" = 0 ] && [ "$(jq -r '.what' <<<"$OUT" 2>/dev/null)" = "validate findings" ]; then no "MTG2: ignoring --skip-test-guard left the override green"
       else ok "MTG2: ignoring the persisted --skip-test-guard turns the override case red"; fi
     else no "MTG2: mutant not built"; fi
+    if m="$(build_mutant TG4 '  if rh_guard_not_applicable; then' '  if false; then')"; then
+      if tg_na "$m"; then no "MTG4: dropping the not_applicable reading left the host-mode case green"
+      else ok "MTG4: deciding on the arm's exit code alone turns the host-mode not_applicable case red"; fi
+    else no "MTG4: mutant not built"; fi
     if m="$(build_mutant TG3 'if [ -n "${LOOMWRIGHT_PHASE_DIR:-}" ]; then' 'if true; then')"; then
       tg_case "$m" fail
       if [ "$RCV" = 0 ] && [ "$(jq -r '.what' <<<"$OUT" 2>/dev/null)" = "validate findings" ]; then no "MTG3: dropping the LOOMWRIGHT_PHASE_DIR test left the attended case green"

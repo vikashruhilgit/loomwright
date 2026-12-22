@@ -39,8 +39,10 @@
 #                   `non_interactive` / `max_tokens` `set_flag`s when given, and `guard_armed: …`
 #                   (`guard_armed: skipped_by_flag` when the arm failed under --skip-test-guard). An
 #                   UNATTENDED run (sn_unattended: --non-interactive / --subagent, or LOOMWRIGHT_PHASE_DIR
-#                   non-empty at --job) whose arm failed, without --skip-test-guard, answers that spawn
-#                   with init-stop instead of acquire
+#                   non-empty at --job) whose arm failed, without --skip-test-guard, and whose marker
+#                   read (sn_test_guard — the one reading the Phase 3 check decides on) says
+#                   `unarmed (<reason>)` answers that spawn with init-stop instead of acquire
+#                   (`armed` and host mode's `not_applicable` go on to acquire)
 #   init-stop       after that record: the `failed` park `test_guard_unarmed` (job → `failed/`), nothing
 #                   acquired
 #   acquire         Phase 1: the idempotent branch guard (fetch `origin/<base>` and create the feature
@@ -67,8 +69,10 @@
 #   execute         Phase 3 entry: the execute-manager spawn (parallel) or the worker spawn for the next
 #                   subtask (single-agent / sequential). First, for an unattended run without
 #                   --skip-test-guard, the marker check (sn_guard_check): the arm re-runs, then
-#                   sn_test_guard is read; `unarmed (<reason>)` ⇒ its record, then the `checkpoint` park
-#                   `test_guard_unarmed` (execute-stop) and no spawn
+#                   sn_test_guard is read; `unarmed (<reason>)` ⇒ its record, then the `failed` park
+#                   `test_guard_unarmed` (execute-stop, job → `failed/`) and no spawn — failed, not a
+#                   checkpoint: `--continue` takes the legacy path, which records and proceeds
+#                   (docs/supervisor-legacy-phases.md step 7), so a resumable park would be walked past
 #   execute-result  Phase 3 routing of the spawn's answer. Parallel: the EXECUTE_RESULT / EXECUTE_CHECKPOINT
 #                   block (parsed by result_block_parser.py) — complete ⇒ FINALIZE; partial ⇒ FINALIZE the
 #                   completed subset, the failures carried to the hand-over; all failed ⇒ checkpoint;
@@ -477,10 +481,16 @@ sn_init() {
   set -- "$@" "$(sn_op_decision INIT "$gd" "$gr")"
   ops="$(sn_ops "$@")"
   if [ "$gc" -ne 0 ] && [ "$(fl skip_test_guard)" != true ] && sn_unattended; then
-    # unattended and unguarded: fail CLOSED after the record — nothing acquired, no worker
-    sn_ck_stop init init-stop "$ops" failed test_guard_unarmed \
-      "The test-integrity guard did not arm (${SN_GD#guard_armed: failed: }) and this run is unattended ($(sn_unattended_src)), so it stops before any branch, worktree or worker. Fix the cause and re-run, or pass --skip-test-guard to proceed unguarded (recorded as guard_armed: skipped_by_flag). Nothing was acquired; the job brief is in failed/." 1
-    return 0
+    # unattended and unguarded: fail CLOSED after the record — nothing acquired, no worker. Decided on the
+    # marker read the Phase 3 check uses (sn_guard_check), never on the arm's exit code alone: host mode with
+    # an unresolvable gate dir fails the arm yet reads not_applicable (the guard denies there), and goes on
+    case "$(sn_test_guard)" in
+      armed|not_applicable) ;;
+      *)
+        sn_ck_stop init init-stop "$ops" failed test_guard_unarmed \
+          "The test-integrity guard did not arm (${SN_GD#guard_armed: failed: }) and this run is unattended ($(sn_unattended_src)), so it stops before any branch, worktree or worker. Fix the cause and re-run, or pass --skip-test-guard to proceed unguarded (recorded as guard_armed: skipped_by_flag). Nothing was acquired; the job brief is in failed/." 1
+        return 0 ;;
+    esac
   fi
   sn_ck init acquire "$ops"
 }
@@ -512,7 +522,9 @@ sn_unattended_src() {
 # sn_guard_check <step> <spawn> — Phase 3's pre-spawn marker check (execute, execute-resume): for an
 # unattended run without --skip-test-guard, re-run the arm, then read the marker the way the hand-over
 # does (sn_test_guard). `armed` / `not_applicable` (host mode) ⇒ 0, nothing printed. `unarmed (<R>)` ⇒
-# its record, then the checkpoint park test_guard_unarmed (execute-stop) — 1, and the caller spawns nothing
+# its record, then the FAILED park test_guard_unarmed (execute-stop; sn_stop moves the job to failed/) — 1,
+# and the caller spawns nothing. Not a checkpoint: `--continue` never takes this driver (the legacy path
+# records a failed arm and proceeds), so a resumable park's own resume would walk straight past the stop
 sn_guard_check() {
   local tg r
   sn_unattended || return 0
@@ -523,8 +535,8 @@ sn_guard_check() {
   r="${tg#unarmed (}"; r="${r%)}"
   sn_ck_stop "$1" execute-stop "$(sn_ops "$(sn_op_decision EXECUTE "test_guard_unarmed: $r" \
       "unattended ($(sn_unattended_src)): before the $2 spawn the arm re-ran (exit $SN_GC) and the marker read says $tg; no $2 spawned")")" \
-    checkpoint test_guard_unarmed \
-    "The test-integrity guard is not armed for this session ($tg) and this run is unattended ($(sn_unattended_src)), so Phase 3 stops before the $2 spawn. Fix the cause, then resume with /supervisor --continue task: $(st task_id), or pass --skip-test-guard to proceed unguarded. The job brief stays in in-progress/." 0
+    failed test_guard_unarmed \
+    "The test-integrity guard is not armed for this session ($tg) and this run is unattended ($(sn_unattended_src)), so Phase 3 stops before the $2 spawn. Fix the cause and re-run the job (/supervisor job: <the brief in failed/>), or re-run it with --skip-test-guard to proceed unguarded; --continue does not resume this stop. The job brief is in failed/; the branch and any worktrees are left in place." 1
   return 1
 }
 

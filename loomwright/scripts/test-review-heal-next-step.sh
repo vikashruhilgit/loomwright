@@ -109,8 +109,10 @@
 #       unattended ⇒ the drain goes on, sidecar `guard_decision: skipped_by_flag` beside the failure reason; a
 #       successful arm (the real guard-arm.sh with a session id) ⇒ the same instruction as the stubbed arm, sidecar
 #       `guard_armed: ok`; `LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1` never satisfies the gate; --skip-test-guard without
-#       --start drain ⇒ exit 2. Mutation controls on scratch copies: the arm call deleted from rh_start, the flag
-#       read dropped, the LOOMWRIGHT_PHASE_DIR test dropped — each turns its case red.
+#       --start drain ⇒ exit 2; unattended + a failed arm in host mode with an unsafe gate root ⇒ the Supervisor
+#       driver's not_applicable reading ⇒ the drain goes on. Mutation controls on scratch copies: the arm call
+#       deleted from rh_start, the flag read dropped, the LOOMWRIGHT_PHASE_DIR test dropped, the not_applicable
+#       reading dropped — each turns its case red.
 #   M   MUTATION CONTROLS — each mutant gated non-empty + differs from the driver + `bash -n` (its anchor
 #       occurring exactly once); each must turn its leg red:
 #         MF  the line that emits the `fallback review` spawn deleted   ⇒ G fallback-no-review-lens (AC8)
@@ -311,6 +313,10 @@ drv() {
     unset LOOMWRIGHT_PHASE_DIR
     [ -n "${DRV_PHASE_DIR:-}" ] && export LOOMWRIGHT_PHASE_DIR="$DRV_PHASE_DIR"
     export RH_GUARD_CMD="${DRV_GUARD_CMD-true}"
+    # host mode (the guard's not_applicable reading): never inherited either; a leg sets DRV_HOST_MODE (+ DRV_TMPDIR)
+    unset LOOMWRIGHT_HOST_MODE
+    [ -n "${DRV_HOST_MODE:-}" ] && export LOOMWRIGHT_HOST_MODE="$DRV_HOST_MODE"
+    [ -n "${DRV_TMPDIR:-}" ] && export TMPDIR="$DRV_TMPDIR"
     [ -n "${DRV_CLAIM_OWNERS:-}" ] && export LOOMWRIGHT_CLAIM_OWNERS="$DRV_CLAIM_OWNERS"
     # the U legs' run id (the owned drain inside /automate): set for this driver call only, never left behind
     [ -z "${U_RUN_ID:-}" ] || export LOOMWRIGHT_RUN_ID="$U_RUN_ID"
