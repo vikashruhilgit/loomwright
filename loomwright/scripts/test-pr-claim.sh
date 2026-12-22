@@ -911,41 +911,34 @@ RC=$?; OUT="$(cat "$T/o")"
 check $([ "$RC" = 12 ] && [ "$OUT" = "unreadable reason=cannot load $LONE/run-watched-lib.sh" ]; echo $?) \
   "pr-claim.sh without its lib: take fails CLOSED (unreadable, exit 12)" "rc=$RC out=$OUT"
 
-echo "== D3: no file under loomwright/ reads another tool's park settings (allow-list: the budget adapter, docs/SPIKES) =="
-# The needles and the vendor directory name are built here, so this file never contains them.
-VD="or""ca"
+echo "== D3: no file under loomwright/ reads another tool's park settings (excluded: docs/SPIKES) =="
+# The needles are built here, so this file never contains them.
 NP="LOOMWRIGHT_""OR""CA_"
 D3_ARGS=(-e "${NP}CHECKOUT" -e "${NP}MERGE_BOT" -e "${NP}DEV_BOT" -e "${NP}PARK_HANDOFF" -e "OR""CA_CLI_COMMAND"
          -e "loomwright-claim""-guard" -e "claim-step"".js" -e "orchestration"" send")
-# The allow-list, each with its reason: the usage budget adapter reads the checkout setting and the
-# guard entry until 2026-12-04-082908-the-usage-budget-answers-from-an-owner-set-command.md removes it;
-# docs/SPIKES/ is docs history.
-D3_ALLOW="loomwright/scripts/adapters/$VD/pr-claim.sh
-loomwright/scripts/adapters/$VD/$VD-lib.sh
-loomwright/scripts/adapters/$VD/usage-budget.sh
-loomwright/scripts/adapters/$VD/test-usage-budget.sh"
+# The one exclusion: docs/SPIKES/ is docs history.
 # d3_scan <repo root>: prints `scanned=<n>` then every file under loomwright/ (what CI sees: tracked plus
-# untracked-unignored) naming a needle, outside the allow-list. Outside a git work tree it greps the disk.
+# untracked-unignored) naming a needle, outside docs/SPIKES/. Outside a git work tree it greps the disk.
 d3_scan() {
   local root="$1" n
   if git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     n="$(git -C "$root" ls-files -z -co --exclude-standard -- loomwright | tr -cd '\0' | wc -c | tr -d ' ')"
     echo "scanned=$n"
     (cd "$root" && git ls-files -z -co --exclude-standard -- loomwright | xargs -0 grep -lF "${D3_ARGS[@]}" -- 2>/dev/null) \
-      | grep -vxF "$D3_ALLOW" | grep -v '^loomwright/docs/SPIKES/' || true
+      | grep -v '^loomwright/docs/SPIKES/' || true
   else
     n="$(find "$root/loomwright" -type f | wc -l | tr -d ' ')"
     echo "scanned=$n"
-    (cd "$root" && grep -rlF "${D3_ARGS[@]}" loomwright 2>/dev/null) | grep -vxF "$D3_ALLOW" | grep -v '^loomwright/docs/SPIKES/' || true
+    (cd "$root" && grep -rlF "${D3_ARGS[@]}" loomwright 2>/dev/null) | grep -v '^loomwright/docs/SPIKES/' || true
   fi
 }
 RS="$(d3_scan "$REPO_ROOT")"
 n="$(printf '%s\n' "$RS" | sed -n 's/^scanned=//p')"; hits="$(printf '%s\n' "$RS" | grep -v '^scanned=' || true)"
-check $([ "${n:-0}" -gt 100 ] && [ -z "$hits" ]; echo $?) "D3: no file under loomwright/ outside the allow-list reads a park setting of another tool or runs its CLI ($n files scanned)" "$hits"
-FX="$T/d3fx"; mkdir -p "$FX/loomwright/scripts/adapters/$VD" "$FX/loomwright/docs/SPIKES"
+check $([ "${n:-0}" -gt 100 ] && [ -z "$hits" ]; echo $?) "D3: no file under loomwright/ outside docs/SPIKES reads a park setting of another tool or runs its CLI ($n files scanned)" "$hits"
+FX="$T/d3fx"; mkdir -p "$FX/loomwright/scripts" "$FX/loomwright/docs/SPIKES"
 git init -q "$FX" 2>/dev/null
 echo "clean" > "$FX/loomwright/scripts/clean.sh"
-printf 'n=%s\n' "${NP}CHECKOUT" > "$FX/loomwright/scripts/adapters/$VD/usage-budget.sh"
+printf 'n=%s\n' "${NP}CHECKOUT" > "$FX/loomwright/docs/SPIKES/budget.md"
 printf 'history: %s\n' "claim-step"".js" > "$FX/loomwright/docs/SPIKES/old.md"
 git -C "$FX" add -A >/dev/null 2>&1
 clean="$(d3_scan "$FX" | grep -v '^scanned=' || true)"
@@ -953,7 +946,7 @@ printf '# reads %s\n' "${NP}CHECKOUT" > "$FX/loomwright/scripts/pr-claim.sh"
 printf 'run %s\n' "orchestration"" send" > "$FX/loomwright/docs/other.md"
 planted="$(d3_scan "$FX" | grep -v '^scanned=' | env LC_ALL=C sort | tr '\n' ' ')"
 check $([ -z "$clean" ] && [ "$planted" = "loomwright/docs/other.md loomwright/scripts/pr-claim.sh " ]; echo $?) \
-  "D3 control: clean with only allow-listed hits; a planted hit in a core script and in a non-SPIKES doc turns it red" "clean=$clean planted=$planted"
+  "D3 control: clean with hits only under docs/SPIKES; a planted hit in a core script and in a non-SPIKES doc turns it red" "clean=$clean planted=$planted"
 
 echo "== PROBE: probe-url — the scope probe URL of a checkout's origin (the one origin rule) =="
 PU="$T/pu"; git init -q "$PU" 2>/dev/null

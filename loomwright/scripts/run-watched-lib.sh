@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # run-watched-lib.sh — the one copy of the child-process watchdog, SOURCED (never run). The PR claim
-# (pr-claim.sh, the on-park hook) sources it from this directory; an adapter reaches it through its own
-# sourced lib under adapters/, which sources this file, so there is one run_watched in the plugin.
+# (pr-claim.sh, the on-park hook) and the usage-budget reader (usage-budget.sh) source it from this
+# directory, so there is one run_watched in the plugin.
 #
 # Sourcing defines functions and initializes the output variables below; it runs nothing, sets no shell
 # option and reads no setting.
