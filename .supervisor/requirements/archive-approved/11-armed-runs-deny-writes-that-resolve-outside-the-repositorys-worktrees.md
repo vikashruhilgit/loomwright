@@ -1,6 +1,7 @@
 # Armed runs deny Write, Edit, MultiEdit and NotebookEdit paths that resolve outside the repository's worktrees
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1266
 
 Source: batch H item H1 (`loomwright-archive/requirements/batchH/2026-11-05-041317-armed-runs-deny-any-tool-or-mcp-file-path-that-resolves-outside-the-repositorys-worktrees.md` and its `_BACKLOG-2026-11-05-041317-batch-h-h1-path-containment-guard.md`). Narrowed by the owner to the write tools; refreshed against main `8ec200e` (plugin 17.35.1).
 
@@ -169,3 +170,9 @@ changelog.d/write-path-containment-guard.md
 - **Absent path field now denies** (the source allowed "no candidate paths"), so a payload-shape change cannot silently disable the guard.
 - **Base moved** from `993f8f31` (17.31.0) to `8ec200e` (17.35.1). `hooks.json`, `guard-test-integrity.sh`, `contained-path-lib.sh` and `test-guard-onfailure.sh` are unchanged. `guard-arm.sh` and `host-mode.sh` changed only in lock-wording comments, and `docs/HOOKS.md` in four rows outside the guard rows. Batch F still has not landed.
 - **Touches the source missed:** `loomwright/capabilities.json` (a new hook leaf changes it; `build-capabilities.sh --check` is a CI step), the `docs/HOOKS.md` §"Host mode" row (`test-build-capabilities.sh` fails on a hook script without one), `docs/vendor-coupling-manifest.json` (new scripts carry hook-protocol tokens), `docs/CORE_CONTRACT.md` §2.2 (the guard index), and the payload-capture fixtures. `test-guard-onfailure.sh`'s hand list is only partly replaced: the abort-copy loop is derived, the existing two-guard membership check stays, and the new guard's wiring is pinned in its own suite, so adding `|| true` to the new leaf still fails a test.
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-22T01:54:35Z
+- **Brief:** .supervisor/jobs/done/2026-12-21-write-path-containment-guard.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1266
