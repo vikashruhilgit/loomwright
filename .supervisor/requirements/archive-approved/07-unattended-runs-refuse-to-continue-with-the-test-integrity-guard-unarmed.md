@@ -1,6 +1,7 @@
 # Unattended runs refuse to continue with the test-integrity guard unarmed
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1286
 
 Source: archive Batch F, item F2 story F2b (`batchF/2026-11-03-041412-unattended-runs-refuse-to-continue-with-the-test-integrity-guard-unarmed.md`). F2a (the arm-point audit and its `guard-arm-points.json`) was rejected and F2c (old CLI / hooks not loaded) moved to item 08, so this story stands alone and depends on neither.
 
@@ -131,3 +132,9 @@ changelog.d/unattended-runs-refuse-unarmed-test-guard.md
 - **Env opt-out no longer satisfies the gate:** the source let `LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1` pass as `armed optout`. An agent can set it on its own Bash call, so it is not an override.
 - **review-heal refusal shape:** it mirrors `fix_floor_invalid` and adds no `termination_reason` enum value. The dispatcher refusal writes no marker, where the source used a `.died`-style marker.
 - **Scope trimmed:** the Phase 4.5 per-fix-spawn check and the prose `--continue`/`--legacy` paths are now non-goals. The `/autonomous` forwarding of `--skip-test-guard` was added so `/automate --inline-phases` can reach the override.
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-22T18:22:32Z
+- **Brief:** .supervisor/jobs/done/2026-12-22-unattended-runs-refuse-unarmed-test-guard.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1286
