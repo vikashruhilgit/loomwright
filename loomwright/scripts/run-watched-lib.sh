@@ -13,8 +13,10 @@
 #       own process group (job control on for the launch only), and on EVERY path, after the child ends,
 #       kill_group ends whatever is left in that group, so a grandchild the child backgrounded and left
 #       behind (re-parented, out of descendants' reach) dies too; one that left the group (setsid) is out
-#       of reach. RUN_PID holds the child's pid while it runs (empty otherwise), so a caller's EXIT trap
-#       can kill_tree and kill_group it.
+#       of reach. Trade-off: a child in its own group no longer gets a signal sent to the caller's group,
+#       so a SIGKILL to the caller (or its group) cannot run this cleanup and the child outlives it,
+#       re-parented with no watchdog (a fix needs setsid, which macOS lacks). RUN_PID holds the child's pid
+#       while it runs (empty otherwise), so a caller's EXIT trap can kill_tree and kill_group it.
 #   kill_tree <pid>     TERM then KILL a process and every descendant.
 #   kill_group <pgid>   TERM then KILL every process left in process group <pgid> (no-op when empty).
 #   descendants <pid>   every descendant pid, one per line (ps flags identical on BSD and procps).
@@ -62,7 +64,7 @@ first_line() { tr -d '\r' <"$1" 2>/dev/null | sed -n '/[^[:space:]]/{p;q;}'; }
 
 # run_watched <seconds> <tmpdir> <stdin file> <tag> <cmd…>: runs <cmd…> under the watchdog; stdout and
 # stderr land in <tmpdir>/<tag>.out / .err. Sets RUN_RC (124 on a timeout) and RUN_TIMED_OUT. Leaves no
-# child behind that stayed in the child's process group.
+# child behind that stayed in the child's process group, unless the caller is SIGKILLed (header above).
 run_watched() {
   local wd="$1" dir="$2" in="$3" tag="$4" pid start jc=0
   shift 4

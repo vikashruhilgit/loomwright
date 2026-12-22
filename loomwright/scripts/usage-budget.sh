@@ -40,7 +40,8 @@
 # exit 0 is a signal: TERM / INT / HUP end it with 143 / 130 / 129 and no line, after killing the command's
 # process tree and removing the temp dir. On every path the command runs as the leader of its own process
 # group, and whatever is left in that group is killed before the answer is read, so nothing it backgrounded
-# outlives the reader.
+# outlives the reader; a SIGKILL to the reader (or its group) cannot run that cleanup, and the command, in
+# its own group, then outlives it (run-watched-lib.sh's header).
 #
 # ENV (this header is the authority for the settings this reader reads):
 #   LOOMWRIGHT_BUDGET_CMD          the path of the owner's budget command: an executable regular file, run
