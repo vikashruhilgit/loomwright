@@ -284,6 +284,8 @@ _lanes_refill_line() {
 # ONE stdout line, exit 0 (2 on a usage error):
 #   parallel-resolve: <N> (source: flag)      --flag given: the explicit flag wins, for that run only, and the profile
 #                                             is not read (init-check still validates N)
+#   parallel-resolve: none — --parallel 0 asks for a sequential run (source: flag)
+#                                             --flag 0: the run's own "sequential for this run"; the profile is not read
 #   parallel-resolve: <N> (source: profile)   no --flag, the profile's `parallel` is 2..10 AND its `wave` is `off` (a
 #                                             per-PR run): the driver runs exactly as if `--parallel <N>` was passed
 #   parallel-resolve: none — <why>            anything else, so the run is sequential, as before: the key is 0 (its
@@ -302,6 +304,9 @@ lanes_parallel_resolve() {
   done
   if [ "$hasflag" = 1 ]; then
     case "$flag" in ''|*[!0-9]*) echo "usage: parallel-resolve [--flag <N>] [--root <dir>] — --flag takes the --parallel value" >&2; return 2 ;; esac
+    if [ "$((10#$flag))" = 0 ]; then
+      echo "parallel-resolve: none — --parallel 0 asks for a sequential run (source: flag)"; return 0
+    fi
     echo "parallel-resolve: $flag (source: flag)"; return 0
   fi
   [ -n "$root" ] || root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"

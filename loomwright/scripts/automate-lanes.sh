@@ -103,7 +103,8 @@
 #        Refuses (exit 3, nothing written) in_run, not_a_run_file, invalid_count, run_finished, not_lanes_run,
 #        single_lane_run, wave_run, run_busy; no owner command ⇒ BLOCKED (fill.sh)
 #   parallel-resolve [--flag <N>] [--root <dir>]   READ-ONLY: the lane count a NEW `/automate` run takes —
-#        `parallel-resolve: <N> (source: flag)` for the run's own --parallel, else `<N> (source: profile)` when the
+#        `parallel-resolve: <N> (source: flag)` for the run's own --parallel (`none — --parallel 0 asks for a
+#        sequential run (source: flag)` for 0, the profile unread), else `<N> (source: profile)` when the
 #        automation profile's `parallel` is 2..10 and its `wave` is off, else `none — <why>` (a lane reads none) (fill.sh)
 #   lane-catchup <lane_root> [--base <branch>]           READ-ONLY on the lane's branch: the catch-up check a lane's
 #        GATE runs before its READY park — fetch origin/<base>, merge it into a throwaway worktree of HEAD, run the
@@ -121,8 +122,9 @@
 #        integration commands (one `git merge --no-ff <head sha>` per lane) and the conflict rules;
 #        the preview / manual fallback of automate-wave.sh `wave-build`, which runs those same steps
 #   lane-info [--root <dir>]                             print .supervisor/lane.json (exit 1 when absent)
-#   init-check --parallel N [--auto-merge]               INIT refusals: `ok` | `refuse: <reason>` (exit 1):
-#        parallel_out_of_range · N = 1 only: single_lane_requires_branch_mode (setup-memory.sh mode,
+#   init-check --parallel N [--auto-merge]               INIT refusals: `ok` | `sequential` (N = 0: a sequential run,
+#        no lanes INIT, the profile's parallel default ignored; exit 0) | `refuse: <reason>` (exit 1):
+#        parallel_out_of_range (N > 10) · N = 1 only: single_lane_requires_branch_mode (setup-memory.sh mode,
 #        --root = this checkout's top level, must print `on <branch>`) · --auto-merge only:
 #        merge_disabled_by_profile (profile merge: never), auto_merge_with_wave (N > 1 and the profile's wave not off)
 #   lane-park [--root <dir>]                             READ-ONLY: the READY park a run writes here, one line,

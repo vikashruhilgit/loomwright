@@ -6,7 +6,9 @@
 # Covers:
 #   (r) parallel-resolve — the profile default is used (parallel 4, wave off ⇒ `4 (source: profile)`); an explicit
 #       --flag wins and the profile is not read; unset (0) ⇒ none; wave on ⇒ none; inside a lane (lane.json, or
-#       LOOMWRIGHT_LANE_RUN_KIND) ⇒ none whatever the profile says; a bad --flag is a usage error
+#       LOOMWRIGHT_LANE_RUN_KIND) ⇒ none whatever the profile says; a bad --flag is a usage error; --flag 0 (and 00)
+#       ⇒ `none — --parallel 0 asks for a sequential run (source: flag)`, the per-run sequential override;
+#       init-check --parallel 0 over a profile default of 4 ⇒ `sequential`, exit 0 (no lanes INIT)
 #   (u) lane-parallel raise 3 → 5: only the `- parallel:` line changes, ONE Progress line (golden), the run lock is
 #       taken and released, then auto-resume fires `parallel_raised` AFTER the release; its line is relayed
 #       and `lane-status --json` reports the new count as `parallel`
@@ -119,6 +121,10 @@ case_resolve() {   # <lanes script> — every parallel-resolve case; prints the 
   [ "$out" = "parallel-resolve: 2 (source: flag)" ] || { echo "flag: $out"; return 1; }
   out="$(bash "$L" parallel-resolve --flag 1 --root "$d")"
   [ "$out" = "parallel-resolve: 1 (source: flag)" ] || { echo "flag 1: $out"; return 1; }
+  out="$(bash "$L" parallel-resolve --flag 0 --root "$d")"
+  [ "$out" = "parallel-resolve: none — --parallel 0 asks for a sequential run (source: flag)" ] || { echo "flag 0: $out"; return 1; }
+  out="$(bash "$L" parallel-resolve --flag 00 --root "$d")"
+  [ "$out" = "parallel-resolve: none — --parallel 0 asks for a sequential run (source: flag)" ] || { echo "flag 00: $out"; return 1; }
   out="$(LOOMWRIGHT_LANE_RUN_KIND=lane bash "$L" parallel-resolve --root "$d")"
   case "$out" in "parallel-resolve: none — this checkout is a lane"*) ;; *) echo "lane env: $out"; return 1 ;; esac
   mkdir -p "$d/.supervisor"; printf '{"schema_version":1,"run_id":"x"}\n' > "$d/.supervisor/lane.json"
@@ -133,8 +139,17 @@ case_resolve() {   # <lanes script> — every parallel-resolve case; prints the 
   return 0
 }
 
+case_init_zero() {   # <lanes script> — init-check --parallel 0 on a repo whose profile defaults to 4: `sequential`, exit 0
+  local L="$1" d="$T/iz" out rc=0
+  rm -rf "$d" "$PROFILE_DIR"; mkdir -p "$d"; ( cd "$d" && git init -q ); profile "$d" parallel=4 wave=off
+  out="$(cd "$d" && bash "$L" init-check --parallel 0 2>/dev/null)" || rc=$?
+  [ "$rc:$out" = "0:sequential" ] || { echo "init-check 0: rc=$rc $out"; return 1; }
+  return 0
+}
+
 echo "(r) parallel-resolve"
-msg="$(case_resolve "$LANES")"; check "r1 default used, flag wins, unset / wave on / lane read none${msg:+ — $msg}" '[ -z "$msg" ]'
+msg="$(case_resolve "$LANES")"; check "r1 default used, flag wins, --flag 0 reads none (source: flag), unset / wave on / lane read none${msg:+ — $msg}" '[ -z "$msg" ]'
+msg="$(case_init_zero "$LANES")"; check "r2 init-check --parallel 0 prints sequential (exit 0) over a profile default${msg:+ — $msg}" '[ -z "$msg" ]'
 
 echo "(u) raise"
 fixture u
@@ -243,6 +258,7 @@ m_lower()    { fixture ml; lp "$RF" --lanes 2 "${own[@]}" >/dev/null && [ "$(nca
 m_wait()     { fixture mwt; lp "$RF" --lanes 5 "${own[@]}" >/dev/null; lp "$RF" --lanes 2 "${own[@]}" >/dev/null
                [ "$( . "$LANES"; _lanes_wait_queue_adds "$RF" "$RUN" | grep -c '^queue parallel ')" = 1 ]; }
 m_resolve()  { [ -z "$(case_resolve "$LANES")" ]; }
+m_init_zero() { [ -z "$(case_init_zero "$LANES")" ]; }
 F=automate-lanes.d/fill.sh
 mutant no-owner-check "$F" 'if [ -z "$(printf '"'"'%s'"'"' "$cmd" | tr -d '"'"'[:space:]'"'"')" ]; then' 'if false; then' m_blocked
 mutant no-in-run-check "$F" '    if [ -n "${!v:-}" ]; then
@@ -265,6 +281,8 @@ mutant resolve-ignores-wave "$F" '  if [ "$wv" != off ]; then
     echo "parallel-resolve: none' '  if false; then
     echo "parallel-resolve: none' m_resolve
 mutant resolve-flag-loses "$F" '  if [ "$hasflag" = 1 ]; then' '  if false; then' m_resolve
+mutant resolve-zero-is-a-count "$F" '    if [ "$((10#$flag))" = 0 ]; then' '    if false; then' m_resolve
+mutant init-zero-refused automate-lanes.d/notify-guards.sh '  if [ "$n" = 0 ]; then echo sequential; return 0; fi' '' m_init_zero
 
 echo
 echo "RESULT: $pass passed, $fail failed"

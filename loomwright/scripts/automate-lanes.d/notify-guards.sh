@@ -131,7 +131,7 @@ lanes_info() {
   return 1
 }
 
-# init-check --parallel N [--auto-merge]
+# init-check --parallel N [--auto-merge] — N = 0 prints `sequential` (exit 0): no lanes for this run
 lanes_init_check() {
   local n="" am=0
   while [ "$#" -gt 0 ]; do
@@ -143,6 +143,10 @@ lanes_init_check() {
   done
   case "$n" in ''|*[!0-9]*) echo "refuse: parallel_out_of_range"; return 1 ;; esac
   n=$((10#$n))
+  # N = 0: the run's own "sequential for this run" — it overrides the profile's `parallel` default for this run
+  # only. No lanes INIT follows, so nothing below applies: the sequential path makes its own checks (PICK refuses
+  # --auto-merge on a `merge: never` repo). The caller reads `sequential` and starts no lane code path.
+  if [ "$n" = 0 ]; then echo sequential; return 0; fi
   if [ "$n" -lt 1 ] || [ "$n" -gt 10 ]; then echo "refuse: parallel_out_of_range"; return 1; fi
   # N = 1 (single-lane mode) only: branch mode must be ON — with it off a single lane's close-out would
   # open its own trail PR the parent never sees and fleet-closeout could never finalize the lane. Fail
