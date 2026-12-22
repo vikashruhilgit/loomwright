@@ -66,7 +66,9 @@
 #      `hooks/` (protected files, O5); keywords count only on a listed path (O6); gate-config, trusted-root,
 #      protected test configs and `.agent/risk.json` park whatever the list says (O7-O9, O11); a malformed
 #      profile reads built-in (O10); size is not judged (O12); pattern matching (O13); mutation controls
-#      OM1-OM4 (protected line, gate-config line, keyword scoping, the no-policy fallback)
+#      OM1-OM4 (protected line, gate-config line, keyword scoping, the no-policy fallback); the two fail-CLOSED
+#      reads under a policy: a protected-file predicate that cannot be loaded (O14) and a scoped content diff
+#      that git refuses (O15) each read null + unclassifiable, never a silent false, with mutants OM5/OM6
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -1083,6 +1085,56 @@ if omutant empty-is-owner sed 's/jq -e .type == "array" and length > 0 and/jq -e
   orun b-1267 h-1267 --owner-policy
   [ "$(j '.high_risk')" = false ] && ok "OM4 (mutant) an empty list read as a policy ⇒ O2b reads false — the no-policy fallback is live" || no "OM4 mutant not discriminated ($OUT)"
 else no "OM4 mutant not gated"; fi
+# O14 — the protected-file predicate cannot be loaded under a policy (guard-backstop.sh missing, or sourced but
+# without bs_is_protected_rel) ⇒ null + unclassifiable: protected_predicate_missing, never a verdict that skipped
+# the protected check. Without --owner-policy the built-in check never reads it.
+oset '["agents/"]'
+onobs() {  # onobs <name> [stub body] — $TMP/ob-<name>/: the real script beside every sibling but guard-backstop.sh
+  local d="$TMP/ob-$1" f
+  rm -rf "$d"; mkdir -p "$d"
+  for f in "$HERE"/*.sh; do [ "$(basename "$f")" = guard-backstop.sh ] || ln -sf "$f" "$d/$(basename "$f")"; done
+  rm -f "$d/classify-risk.sh"; cp "$S" "$d/classify-risk.sh"
+  [ $# -lt 2 ] || printf '%s\n' "$2" > "$d/guard-backstop.sh"
+  OS="$d/classify-risk.sh"
+}
+onobs missing
+orun b-1267 h-1267 --owner-policy
+[ "$RC" -eq 0 ] && [ "$(j '.high_risk')" = null ] && has_reason "unclassifiable: protected_predicate_missing" \
+  && grep -q 'protected_predicate_missing' <<<"$ERR" \
+  && ok "O14a guard-backstop.sh missing under a policy ⇒ null + unclassifiable: protected_predicate_missing (stderr too), exit 0" \
+  || no "O14a rc=$RC ($OUT) err=$ERR"
+onobs nofn 'BS_X=1   # sourced, but defines no bs_is_protected_rel'
+orun b-1267 h-1267 --owner-policy
+[ "$(j '.high_risk')" = null ] && has_reason "unclassifiable: protected_predicate_missing" \
+  && ok "O14b guard-backstop.sh without bs_is_protected_rel ⇒ null + unclassifiable: protected_predicate_missing" || no "O14b ($OUT)"
+onobs missing
+orun b-1267 h-1267
+[ "$(j '.high_risk')" = true ] && ! has_reason "unclassifiable: protected_predicate_missing" \
+  && ok "O14c the same tree without --owner-policy ⇒ the built-in verdict (the predicate is read only under a policy)" || no "O14c ($OUT)"
+if omutant no-predicate-gate sed 's/^    emit_unclassifiable "protected_predicate_missing" .*$/    :/' && ! grep -q 'emit_unclassifiable "protected_predicate_missing"' "$OS"; then
+  rm -f "$TMP/om-no-predicate-gate/guard-backstop.sh"
+  orun b-1267 h-1267 --owner-policy
+  [ "$(j '.high_risk')" != null ] && ok "OM5 (mutant) the predicate check deleted ⇒ O14a reads $(j '.high_risk') — O14a is live" || no "OM5 mutant not discriminated ($OUT)"
+else no "OM5 mutant not gated"; fi
+# O15 — git refuses the scoped content diff of the policy-listed paths ⇒ null + unclassifiable: git_failed, never
+# a verdict that skipped the keyword read. A git shim on PATH fails only a `:(literal)` pathspec diff (the scoped
+# read alone uses one), so every other git read still works.
+OSHIM="$TMP/oshim"; mkdir -p "$OSHIM"; OGIT="$(command -v git)"
+printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in ":(literal)"*) echo "fatal: shim refuses $a" >&2; exit 128 ;; esac; done\nexec "%s" "$@"\n' "$OGIT" > "$OSHIM/git"
+chmod +x "$OSHIM/git"
+oshim() { local p="$PATH"; PATH="$OSHIM:$PATH"; orun "$@"; PATH="$p"; }
+OS=""
+oset '["agents/"]'
+oshim main o-tok-agent --owner-policy
+[ "$RC" -eq 0 ] && [ "$(j '.high_risk')" = null ] && has_reason "unclassifiable: git_failed" && grep -q 'shim refuses' <<<"$ERR" \
+  && ok "O15a the scoped content diff fails ⇒ null + unclassifiable: git_failed (git's message on stderr), exit 0" || no "O15a rc=$RC ($OUT) err=$ERR"
+oshim main o-tok-doc --owner-policy
+[ "$(j '.high_risk')" = false ] && ok "O15b the same shim, no policy-listed path changed ⇒ false (only the scoped read uses the pathspec)" || no "O15b ($OUT)"
+if omutant no-scoped-gate sed 's/^      emit_unclassifiable "git_failed" "\$(head -c 200 "\$tmp\/err" | tr .\\n. . .)"$/      :/' \
+   && [ "$(grep -c 'emit_unclassifiable "git_failed"' "$OS")" -lt "$(grep -c 'emit_unclassifiable "git_failed"' "$S")" ]; then
+  oshim main o-tok-agent --owner-policy
+  [ "$(j '.high_risk')" = true ] && ok "OM6 (mutant) the scoped-diff check deleted ⇒ O15a reads true — O15a is live" || no "OM6 mutant not discriminated ($OUT)"
+else no "OM6 mutant not gated"; fi
 OS=""
 
 echo
