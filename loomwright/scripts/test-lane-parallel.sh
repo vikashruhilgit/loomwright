@@ -233,11 +233,11 @@ open(f, "w").write(s.replace(o, os.environ["MUT_NEW"]))' || { fail=$((fail + 1))
 # each case: a fresh fixture, one call, the outcome the guard decides
 m_blocked()  { fixture mb; ! lp "$RF" --lanes 5 >/dev/null 2>&1 && [ "$(rc_line)" = "- parallel: 3" ]; }
 m_in_run()   { fixture mi; ! ( cd "$P" && LOOMWRIGHT_RUN_ID=x bash "$LANES" lane-parallel "$RF" --lanes 5 "${own[@]}" ) >/dev/null 2>&1 && [ "$(rc_line)" = "- parallel: 3" ]; }
-m_runfile()  { fixture mr; printf 'x\n' > "$P/.supervisor/automate/automate-2026-12-22-000000.md"; lp "$P/.supervisor/automate/automate-2026-12-22-000000.md" --lanes 5 "${own[@]}" | grep -q "^lane-parallel: refused not_a_run_file"; }
+m_runfile()  { fixture mr; printf 'x\n' > "$P/.supervisor/automate/automate-2026-12-22-000000.md"; grep -q "^lane-parallel: refused not_a_run_file" < <(lp "$P/.supervisor/automate/automate-2026-12-22-000000.md" --lanes 5 "${own[@]}"); }
 m_count()    { fixture mc; ! lp "$RF" --lanes 1 "${own[@]}" >/dev/null 2>&1 && [ "$(rc_line)" = "- parallel: 3" ]; }
 m_finished() { fixture mf done; ! lp "$RF" --lanes 5 "${own[@]}" >/dev/null 2>&1 && [ "$(rc_line)" = "- parallel: 3" ]; }
-m_nolanes()  { fixture mn running "- note: sequential"; lp "$RF" --lanes 5 "${own[@]}" | grep -q "^lane-parallel: refused not_lanes_run"; }
-m_single()   { fixture ms running "- parallel: 1" "- note: single"; lp "$RF" --lanes 5 "${own[@]}" | grep -q "^lane-parallel: refused single_lane_run"; }
+m_nolanes()  { fixture mn running "- note: sequential"; grep -q "^lane-parallel: refused not_lanes_run" < <(lp "$RF" --lanes 5 "${own[@]}"); }
+m_single()   { fixture ms running "- parallel: 1" "- note: single"; grep -q "^lane-parallel: refused single_lane_run" < <(lp "$RF" --lanes 5 "${own[@]}"); }
 m_wave()     { fixture mw running "- parallel: 3" "- note: wave"; ! lp "$RF" --lanes 5 "${own[@]}" >/dev/null 2>&1 && [ "$(rc_line)" = "- parallel: 3" ]; }
 m_lower()    { fixture ml; lp "$RF" --lanes 2 "${own[@]}" >/dev/null && [ "$(ncalls ar)" = 0 ]; }
 m_wait()     { fixture mwt; lp "$RF" --lanes 5 "${own[@]}" >/dev/null; lp "$RF" --lanes 2 "${own[@]}" >/dev/null
@@ -255,7 +255,7 @@ mutant no-finished-check "$F" '    running|paused) ;;
     x) _lanes_pp_refuse run_finished' m_finished
 mutant no-lanes-run-check "$F" "    '') _lanes_pp_refuse not_lanes_run" "    x) _lanes_pp_refuse not_lanes_run" m_nolanes
 mutant no-single-lane-check "$F" '    1) _lanes_pp_refuse single_lane_run' '    x) _lanes_pp_refuse single_lane_run' m_single
-mutant no-wave-check "$F" "grep -qE '^-[[:space:]]*wave_mode:[[:space:]]*off' <<<\"\$rc_sec\"" 'true' m_wave
+mutant no-wave-check "$F" '  _lanes_wave_off "$rf" \' '  true \' m_wave
 mutant lower-fires-resume "$F" '  if [ "$n" -gt "$LPP_OLD" ]; then
     woke=' '  if true; then
     woke=' m_lower

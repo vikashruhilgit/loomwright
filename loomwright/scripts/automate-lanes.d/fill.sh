@@ -362,9 +362,9 @@ _lanes_pp_section() { awk -v h="## $2" '/^## / { s = ($0 == h); next } s' "$1" 2
 _lanes_pp_status() { awk '/^## Status:/ { v = $0; sub(/^## Status:[[:space:]]*/, "", v); sub(/[[:space:]].*$/, "", v); print v; exit }' "$1" 2>/dev/null; }
 _lanes_pp_digest() { { _lanes_pp_status "$1"; _lanes_pp_section "$1" "Run Config"; } | cksum; }
 
-# _lanes_pp_check <runfile> <N> — 0 when the change may be written (sets LPP_OLD), else prints the refusal, returns 3
+# _lanes_pp_check <runfile> — 0 when the change may be written (sets LPP_OLD), else prints the refusal, returns 3
 _lanes_pp_check() {
-  local rf="$1" n="$2" st
+  local rf="$1" st
   LPP_OLD=""
   st="$(_lanes_pp_status "$rf")"
   case "$st" in
@@ -377,9 +377,7 @@ _lanes_pp_check() {
     *[!0-9]*|0*) _lanes_pp_refuse not_lanes_run "## Run Config says '- parallel: $LPP_OLD', not a lane count"; return 3 ;;
     1) _lanes_pp_refuse single_lane_run "this is a single-lane run (- parallel: 1): it runs one lane per item by design"; return 3 ;;
   esac
-  # read the section first: under pipefail a `| grep -q` that exits on its match can SIGPIPE the reader
-  local rc_sec; rc_sec="$(_lanes_pp_section "$rf" "Run Config")"
-  grep -qE '^-[[:space:]]*wave_mode:[[:space:]]*off' <<<"$rc_sec" \
+  _lanes_wave_off "$rf" \
     || { _lanes_pp_refuse wave_run "a wave run's lane count shapes its waves: only a per-PR run (wave_mode: off) can change it live"; return 3; }
   return 0
 }
@@ -419,7 +417,7 @@ lanes_parallel_set() {
     || { _lanes_pp_refuse not_a_run_file "${LP_WHY:-not an /automate run file: $rf}"; return 3; }
   root="$LP_PRIMARY"; run="$LP_PARENT"; rf="$root/.supervisor/automate/$run.md"
   case "$n" in [2-9]|10) ;; *) _lanes_pp_refuse invalid_count "the lane count must be a whole number 2..10 (--parallel's bound; 1 is single-lane mode), got '$n'"; return 3 ;; esac
-  _lanes_pp_check "$rf" "$n" || return 3
+  _lanes_pp_check "$rf" || return 3
   if [ "$LPP_OLD" = "$n" ]; then echo "lane-parallel: unchanged — $run already runs $n lanes at once"; return 0; fi
   d0="$(_lanes_pp_digest "$rf")"
   t0="$(date +%s)"
@@ -433,7 +431,7 @@ lanes_parallel_set() {
   done
   # under the lock: the checks once more when the run moved meanwhile; every return below releases it
   if [ "$(_lanes_pp_digest "$rf")" != "$d0" ]; then
-    if ! _lanes_pp_check "$rf" "$n"; then bash "$RUN_LOCK" release --owner automate-lane-parallel --root "$root" >/dev/null 2>&1; return 3; fi
+    if ! _lanes_pp_check "$rf"; then bash "$RUN_LOCK" release --owner automate-lane-parallel --root "$root" >/dev/null 2>&1; return 3; fi
     if [ "$LPP_OLD" = "$n" ]; then
       bash "$RUN_LOCK" release --owner automate-lane-parallel --root "$root" >/dev/null 2>&1
       echo "lane-parallel: unchanged — $run already runs $n lanes at once"; return 0
