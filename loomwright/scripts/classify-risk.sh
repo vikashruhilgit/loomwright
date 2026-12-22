@@ -6,9 +6,34 @@
 # content it reads (no eval / source — project patterns are matched with `case` and `grep -F` only).
 #
 # Usage:
-#   classify-risk.sh <base_ref> <head_ref> [--root <dir>]   # default --root .
-#   classify-risk.sh --paths <file> [--root <dir>]          # classify a path LIST (no diff), see below
-#   classify-risk.sh --kind-table                           # print the heuristic as a markdown table
+#   classify-risk.sh <base_ref> <head_ref> [--root <dir>] [--owner-policy]   # default --root .
+#   classify-risk.sh --paths <file> [--root <dir>] [--owner-policy]          # classify a path LIST (no diff), see below
+#   classify-risk.sh --kind-table                                            # print the heuristic as a markdown table
+#
+# --owner-policy (gate-eval condition 6 passes it; owner decision R5 as amended 2026-12-22) — the script reads the
+# OWNER'S per-repo risk policy itself: the automation profile's `risk_paths` for --root's repo, through the sibling
+# `automation-profile.sh get <root> risk_paths --value` (user scope, keyed by the origin slug; never a repo file,
+# never the PR, never a caller argument — so a caller still cannot hand the gate a verdict or a policy). The
+# object then carries one more key, `"policy": "owner"|"builtin"`. Without the flag the output is byte-for-byte
+# what it always was.
+#   * `[]` (the default), an unreadable / malformed / unavailable profile, an origin that is not owner/repo, or a
+#     value that is not a non-empty array of strings ⇒ `"policy": "builtin"`: the built-in heuristic below,
+#     unchanged (failing toward the stricter classifier). One `owner_policy_unset — …` stderr line says why.
+#   * a non-empty list ⇒ `"policy": "owner"`. The list REPLACES classes (a), (b) and (c): a changed path is
+#     high-risk when it matches a pattern (`owner-policy: <path> matched <pattern>`), and the (a)/(b) keywords
+#     count only on the changed lines of those files (`content: N changed line(s) on a high-risk path matched
+#     <pattern>`, refs mode only), never anywhere else in the diff. Size is not judged. A pattern is matched
+#     lowercased against the lowercased path, at the path root or after any `/`: `hooks/` (a `/`-terminated
+#     entry) matches a path under any `hooks/` directory; any other entry is a `case` glob on the rest of the
+#     path (`*` and `?` match across `/`), so `scripts/guard-*` matches `loomwright/scripts/guard-arm.sh`.
+#   * Whatever the list says, these still park (the owner cannot drop them, the list only names more):
+#     trusted-root (below), the project `.agent/risk.json` extension (below), PROTECTED files — the
+#     test-integrity guard's own predicate, `guard-backstop.sh`'s `bs_is_protected_rel` (sourced, never
+#     copied: test and lint configs, the guard scripts, `hooks.json`, git-hook dirs, settings files, plus
+#     LOOMWRIGHT_GUARD_EXTRA_GLOBS) — reason `protected: <path>`; and GATE-CONFIG (GATE_CONFIG_ROOTONLY /
+#     GATE_CONFIG_ANYDEPTH below: the CI workflows the required checks run from, `.supervisor/config.json`,
+#     and the merge gate's own scripts) — reason `gate-config: <lowercased path>`. Both match either side of
+#     a rename. A sourcing failure of guard-backstop.sh ⇒ `unclassifiable: protected_predicate_missing` (null).
 #
 # --paths mode (gate-auto.sh's risk read for a Launch Pad brief, which has a File Impact Map but no
 # diff): <file> holds one repo-relative path per line. The path branches of (a) and (b), trusted-root and the project `.agent/risk.json` `paths[]`
@@ -137,6 +162,11 @@ TRUSTED_ROOT_ANYDEPTH='CLAUDE.md AGENTS.md REVIEW.md CLAUDE.local.md'
 TRUSTED_ROOT_ROOTONLY='.claude/ .mcp.json .agent/rules/ .agent/risk.json selvedge.json'
 SIZE_LINES=400
 SIZE_FILES=15
+# Gate-config surfaces (--owner-policy only; they park whatever the owner's list says): the CI workflows the
+# gate's required checks run from and the config the drain and gate read (repo root only), and the trusted merge
+# gate's own scripts (exact basename at any depth). PLAIN words, like the trusted-root lists.
+GATE_CONFIG_ROOTONLY='.github/workflows/ .supervisor/config.json'
+GATE_CONFIG_ANYDEPTH='classify-risk.sh automate-helpers.sh rules-gate-verdict.sh automation-profile.sh'
 REASON_CAP=20
 
 # ---------------------------------------------------------------------------
@@ -159,7 +189,10 @@ print_kind_table() {
     "| (c) size | \`changed_lines > $SIZE_LINES\` | added+removed lines of \`git diff <base>...<head>\` (\`+++\`/\`---\` headers excluded) | \`size:\` |" \
     "| (c) size | \`changed_files > $SIZE_FILES\` | line count of \`git diff <base>...<head> --name-only\` | \`size:\` |" \
     "| trusted-root (instruction / config) | any depth: $(list_as_code "$TRUSTED_ROOT_ANYDEPTH"); repo root only: $(list_as_code "$TRUSTED_ROOT_ROOTONLY") | changed path on either side of a rename (\`--no-renames\`), case-insensitive: exact path (a \`/\`-terminated entry also without its \`/\`), under a \`/\`-terminated directory, an ancestor of a root-only entry, or exact basename for the any-depth names — never a substring | \`trusted-root:\` |" \
-    '| project (add-only) | `.agent/risk.json` at `<base_ref>` `paths[]` (`case` globs — `*`/`**` match across `/`) and `content[]` (literal words, case-insensitive) | changed path / changed line; read from `<base_ref>` only, never the working tree; NO `exclude` key (R5) | `project:` |'
+    '| project (add-only) | `.agent/risk.json` at `<base_ref>` `paths[]` (`case` globs — `*`/`**` match across `/`) and `content[]` (literal words, case-insensitive) | changed path / changed line; read from `<base_ref>` only, never the working tree; NO `exclude` key (R5) | `project:` |' \
+    '| owner policy (`--owner-policy`, a non-empty `risk_paths`) | the automation profile'"'"'s `risk_paths` (user scope; R5 as amended 2026-12-22) — REPLACES (a), (b) and (c) | changed path, lowercased, at the root or after any `/` (`dir/` entry: under that directory; else a `case` glob); the (a)/(b) keywords only on those files'"'"' changed lines | `owner-policy:` / `content:` |' \
+    "| protected (owner policy only) | the test-integrity guard's \`bs_is_protected_rel\` (guard-backstop.sh, sourced) | changed path on either side of a rename | \`protected:\` |" \
+    "| gate-config (owner policy only) | repo root only: $(list_as_code "$GATE_CONFIG_ROOTONLY"); any depth: $(list_as_code "$GATE_CONFIG_ANYDEPTH") | changed path on either side of a rename, case-insensitive, matched like trusted-root | \`gate-config:\` |"
 }
 
 # ---------------------------------------------------------------------------
@@ -172,6 +205,7 @@ npos=0
 bad_args=""
 paths_mode=""   # non-empty ⇒ --paths mode (D6): classify a path LIST, not a diff
 paths_file=""
+owner_flag=""   # non-empty ⇒ --owner-policy: read the owner's risk_paths (see the header)
 while [ $# -gt 0 ]; do
   case "$1" in
     --kind-table) print_kind_table; exit 0 ;;
@@ -183,8 +217,9 @@ while [ $# -gt 0 ]; do
       if [ $# -lt 2 ]; then bad_args="--paths needs a file argument"; break; fi
       paths_mode=1; paths_file="$2"; shift 2 ;;
     --paths=*) paths_mode=1; paths_file="${1#--paths=}"; shift ;;
+    --owner-policy) owner_flag=1; shift ;;
     -h|--help)
-      printf 'usage: %s <base_ref> <head_ref> [--root <dir>] | --paths <file> [--root <dir>] | --kind-table\n' "$SELF" >&2
+      printf 'usage: %s <base_ref> <head_ref> [--root <dir>] [--owner-policy] | --paths <file> [--root <dir>] [--owner-policy] | --kind-table\n' "$SELF" >&2
       exit 0 ;;
     --*) bad_args="unknown option $1"; break ;;
     *)
@@ -307,6 +342,30 @@ content_hits() {
 # strip_stars — `*auth*` -> `auth` (the literal the substring match uses)
 strip_stars() { local s="$1"; s="${s#"${s%%[!*]*}"}"; s="${s%"${s##*[!*]}"}"; printf '%s' "$s"; }
 
+# ---------------------------------------------------------------------------
+# --owner-policy: the owner's risk_paths (automation profile, user scope). Empty / unreadable ⇒ the built-in
+# classes below, unchanged. Patterns are read with jq and matched with `case` only — never eval.
+# ---------------------------------------------------------------------------
+owner_mode=""
+policy=""
+if [ -n "$owner_flag" ]; then
+  policy="builtin"
+  HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)"
+  ap_out=""
+  if [ -n "$HERE" ] && [ -r "$HERE/automation-profile.sh" ]; then
+    ap_out="$(bash "$HERE/automation-profile.sh" get "$root" risk_paths --value 2>"$tmp/aperr" </dev/null)" || ap_out=""
+  fi
+  if [ -s "$tmp/aperr" ]; then
+    printf '%s: owner_policy_unset — the profile read gave an advisory (%s); built-in heuristic\n' "$SELF" "$(head -n 1 "$tmp/aperr" | head -c 200)" >&2
+  elif printf '%s' "$ap_out" | jq -e 'type == "array" and length > 0 and all(.[]; type == "string" and length > 0)' >/dev/null 2>&1; then
+    printf '%s' "$ap_out" | jq -r '.[]' > "$tmp/policy"
+    owner_mode=1; policy="owner"
+  else
+    printf '%s: owner_policy_unset — no risk_paths for this repo; built-in heuristic\n' "$SELF" >&2
+  fi
+fi
+
+if [ -z "$owner_mode" ]; then
 # (a) + (b)-words: path OR content, case-insensitive substring.
 for pat in $GENERIC_GLOBS $GENERIC_WORDS; do
   lit="$(strip_stars "$pat" | tr '[:upper:]' '[:lower:]')"
@@ -331,6 +390,45 @@ done
 # (c) size — refs mode only (a path list has no diff to measure).
 [ -z "$paths_mode" ] && [ "$changed_lines" -gt "$SIZE_LINES" ] && reason "size: changed_lines $changed_lines > $SIZE_LINES"
 [ -z "$paths_mode" ] && [ "$changed_files" -gt "$SIZE_FILES" ] && reason "size: changed_files $changed_files > $SIZE_FILES"
+else
+  # owner policy: a changed path matching a pattern, at the path root or after any `/`.
+  : > "$tmp/opaths"
+  while IFS= read -r g; do
+    [ -z "$g" ] && continue
+    lg="$(printf '%s' "$g" | tr '[:upper:]' '[:lower:]')"
+    n=0
+    while IFS= read -r p; do
+      n=$((n + 1))
+      [ -z "$p" ] && continue
+      hit=""
+      # shellcheck disable=SC2254 # unquoted on purpose: the owner's entry is a `case` glob
+      case "$lg" in
+        */) case "$p" in $lg*|*/$lg*) hit=1 ;; esac ;;
+        *) case "$p" in $lg|*/$lg) hit=1 ;; esac ;;
+      esac
+      if [ -n "$hit" ]; then
+        reason "owner-policy: $p matched $g"
+        sed -n "${n}p" "$tmp/paths" >> "$tmp/opaths"   # the original-case path, for the content read
+      fi
+    done < "$tmp/lpaths"
+  done < "$tmp/policy"
+  # keywords count only on the changed lines of a high-risk path (refs mode: a path list has no lines).
+  if [ -z "$paths_mode" ] && [ -s "$tmp/opaths" ]; then
+    awk '!seen[$0]++ { print ":(literal)" $0 }' "$tmp/opaths" > "$tmp/ospecs"
+    ospecs=()
+    while IFS= read -r p; do ospecs+=("$p"); done < "$tmp/ospecs"
+    if ! git -C "$root" diff "$base...$head" -- "${ospecs[@]}" > "$tmp/odiff" 2>"$tmp/err"; then
+      emit_unclassifiable "git_failed" "$(head -c 200 "$tmp/err" | tr '\n' ' ')"
+    fi
+    grep -E '^[+-]' "$tmp/odiff" | grep -vE '^(\+\+\+|---)' > "$tmp/olines" || true
+    for pat in $GENERIC_GLOBS $GENERIC_WORDS; do
+      lit="$(strip_stars "$pat" | tr '[:upper:]' '[:lower:]')"
+      [ -z "$lit" ] && continue
+      on="$(grep -icF -- "$lit" "$tmp/olines" || true)"; on="${on:-0}"
+      [ "$on" -gt 0 ] && reason "content: $on changed line(s) on a high-risk path matched $pat"
+    done
+  fi
+fi
 
 # ---------------------------------------------------------------------------
 # trusted-root — instruction / config surfaces. Its own path list: `--no-renames` reports BOTH
@@ -373,6 +471,45 @@ while IFS= read -r -d '' p; do
   [ -z "$p" ] && continue
   trusted_root_hit "$p" && reason "trusted-root: $p"
 done < "$tmp/ltrpaths"
+
+# ---------------------------------------------------------------------------
+# --owner-policy only: protected files and gate-config park whatever the owner's list says. Protected is the
+# test-integrity guard's OWN predicate (guard-backstop.sh, sourced — its sourced form only defines tables and
+# functions), judged on the original-case path of either rename side. Its extra-globs helper toggles `set +f`,
+# so noglob is re-asserted after every call (load-bearing, see the `set -f` note at the top).
+# ---------------------------------------------------------------------------
+gate_config_hit() {
+  local n m
+  for n in $GC_ANY_L; do
+    case "$1" in "$n"|*/"$n") return 0 ;; esac
+  done
+  for n in $GC_ROOT_L; do
+    m="${n%/}"
+    case "$1" in "$m") return 0 ;; esac
+    case "$m" in "$1"/*) return 0 ;; esac
+    case "$n" in */) case "$1" in "$n"*) return 0 ;; esac ;; esac
+  done
+  return 1
+}
+if [ -n "$owner_mode" ]; then
+  # shellcheck source=guard-backstop.sh
+  if ! . "$HERE/guard-backstop.sh" 2>/dev/null || ! declare -F bs_is_protected_rel >/dev/null 2>&1; then
+    set -f
+    emit_unclassifiable "protected_predicate_missing" "$HERE/guard-backstop.sh could not be sourced"
+  fi
+  set -f
+  GC_ANY_L="$(printf '%s' "$GATE_CONFIG_ANYDEPTH" | tr '[:upper:]' '[:lower:]')"
+  GC_ROOT_L="$(printf '%s' "$GATE_CONFIG_ROOTONLY" | tr '[:upper:]' '[:lower:]')"
+  while IFS= read -r -d '' p; do
+    [ -z "$p" ] && continue
+    if bs_is_protected_rel "$root" "$p"; then set -f; reason "protected: $p"; fi
+    set -f
+  done < "$tmp/trpaths"
+  while IFS= read -r -d '' p; do
+    [ -z "$p" ] && continue
+    gate_config_hit "$p" && reason "gate-config: $p"
+  done < "$tmp/ltrpaths"
+fi
 
 # ---------------------------------------------------------------------------
 # Project extension — .agent/risk.json at <base_ref> (add-only; strict shape; never trusted as code).
@@ -461,6 +598,7 @@ fi
 if [ "$total" -gt 0 ]; then hr=true; else hr=false; fi
 
 jq -n -c --argjson hr "$hr" --arg raw "$(cat "$tmp/capped")" \
-  --argjson cf "$changed_files" --argjson cl "$changed_lines" --arg s "$SELF" \
-  '{high_risk: $hr, reasons: ($raw | split("\n") | map(select(length > 0))), changed_files: $cf, changed_lines: $cl, source: $s}'
+  --argjson cf "$changed_files" --argjson cl "$changed_lines" --arg s "$SELF" --arg pol "$policy" \
+  '{high_risk: $hr, reasons: ($raw | split("\n") | map(select(length > 0))), changed_files: $cf, changed_lines: $cl, source: $s}
+   + (if $pol == "" then {} else {policy: $pol} end)'
 exit 0

@@ -1,0 +1,26 @@
+# PR #1266 (L7, run automate-2026-12-17-202218) — replay fixture for test-classify-risk.sh section O (generated from git diff e34d7213d99e...origin/pr126).
+# F<TAB>path<TAB>added<TAB>removed — one per changed path; K<TAB>path<TAB>+|-<TAB>line — each changed line holding a
+# risk keyword (verbatim). The builder writes the K lines plus neutral filler up to the counts.
+F	.claude-plugin/marketplace.json	1	1
+F	changelog.d/write-path-containment-guard.md	3	0
+F	docs/evidence/write-path-containment-guard.md	131	0
+F	loomwright/.claude-plugin/plugin.json	1	1
+F	loomwright/capabilities.json	14	1
+F	loomwright/docs/CORE_CONTRACT.md	3	1
+F	loomwright/docs/HOOKS.md	4	0
+F	loomwright/docs/plain-language-baseline.json	1	0
+F	loomwright/docs/vendor-coupling-manifest.json	12	2
+F	loomwright/hooks/hooks.json	10	0
+F	loomwright/scripts/build-capabilities.sh	4	0
+F	loomwright/scripts/guard-backstop.sh	1	1
+F	loomwright/scripts/guard-path-containment.sh	453	0
+F	loomwright/scripts/progress-event-fixtures/guard-probe-2026-09-23/README.md	26	0
+F	loomwright/scripts/progress-event-fixtures/guard-probe-2026-09-23/p4-edit-payload.json	23	0
+F	loomwright/scripts/progress-event-fixtures/guard-probe-2026-09-23/p4-notebookedit-payload.json	23	0
+F	loomwright/scripts/progress-event-fixtures/guard-probe-2026-09-23/p4-write-payload.json	21	0
+F	loomwright/scripts/test-build-capabilities.sh	2	2
+F	loomwright/scripts/test-guard-onfailure.sh	68	16
+F	loomwright/scripts/test-guard-path-containment.sh	544	0
+F	loomwright/scripts/test-guard-test-integrity.sh	2	0
+K	loomwright/docs/vendor-coupling-manifest.json	-	    "loomwright/scripts/progress-event-fixtures/guard-probe-2026-09-23/README.md": "re-baseline (agnostic-phase1/01): newly counted token classes: orchestration, runtime_identity; measured, no reference added",
+K	loomwright/docs/vendor-coupling-manifest.json	+	    "loomwright/scripts/progress-event-fixtures/guard-probe-2026-09-23/README.md": "re-baseline (agnostic-phase1/01): newly counted token classes: orchestration, runtime_identity; measured, no reference added; raised 12->14 by write-path-containment-guard: the P4 section records the headless CLI launch mode and the transcript path under the host config dir that the write-tool payloads were captured with (install_root +2); measured",

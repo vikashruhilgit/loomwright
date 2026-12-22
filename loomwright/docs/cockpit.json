@@ -181,7 +181,8 @@
           "/keys/ignore_checks/value": "array",
           "/keys/wave/value": "string",
           "/keys/ci_gate/value": "string",
-          "/keys/check_wait_max/value": "number"
+          "/keys/check_wait_max/value": "number",
+          "/keys/risk_paths/value": "array"
         }
       }
     },
@@ -347,7 +348,7 @@
         "key",
         "value"
       ],
-      "refuses": "refuses an unknown key, an invalid value, a key given twice, a checkout with no owner/repo origin, an unavailable or malformed profile store and a held writer lock (exit 1, one automation_profile_refused line, nothing written); every change it makes is logged by studio"
+      "refuses": "refuses an unknown key, an invalid value, a key given twice, a checkout with no owner/repo origin, an unavailable or malformed profile store, a held writer lock and an owner-only key (risk_paths) set from inside a run or lane (exit 1, one automation_profile_refused line, nothing written); every change it makes is logged by studio"
     },
     {
       "name": "routing.set-seat",

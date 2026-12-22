@@ -551,10 +551,13 @@ _ge_protection_class() {
 #           resolver, in cond 2 (above): cond 6 reuses that one value, already checked equal to
 #           the live `baseRefName`, and never calls the resolver again, so the two cannot disagree;
 #           then invokes `"$(dirname "$0")/classify-risk.sh" origin/<base> <live head_sha>
-#           --root <root>` and reads `.high_risk`/`.reasons` from its own output — no ctx input of
-#           any kind feeds this condition any more. NO override of any kind (owner decision R5):
-#           not `--trust-unprotected` (cond 4 only), not a config key, not the automation profile,
-#           not an exclude list.
+#           --root <root> --owner-policy` and reads `.high_risk`/`.reasons` from its own output — no
+#           ctx input of any kind feeds this condition any more. NO per-PR override of any kind (owner
+#           decision R5): not `--trust-unprotected` (cond 4 only), not a ctx key, not an exclude list.
+#           The ONE per-repo input is the owner's risk POLICY (R5 as amended 2026-12-22): the
+#           automation profile's `risk_paths`, which classify-risk.sh reads itself (user scope, owner
+#           set through /setup automate or Studio) — it names which paths are high-risk on this repo
+#           and can never drop trusted-root, protected-file, gate-config or `.agent/risk.json` surfaces.
 #   cond 7  evaluated AFTER cond 6. PIN FIRST (automate-followups/16), before the helper runs:
 #           `git -C <root> rev-parse HEAD` must equal the live head SHA cond 2 confirmed, else
 #           `rules_gate_head_mismatch` (a non-checkout root / unreadable or empty HEAD parks the
@@ -1243,9 +1246,13 @@ GEPARTS
     echo "PARK: rubric_unsatisfied"; return 0
   fi
 
-  # Condition 6 — NOT a high-risk diff (owner decision R5: NO override, of ANY kind).
+  # Condition 6 — NOT a high-risk diff (owner decision R5: NO per-PR override, of ANY kind).
   # The gate ITSELF invokes classify-risk.sh on the live head SHA it just confirmed
-  # in cond 2 — no ctx input feeds this condition any more. Read in EXACTLY the
+  # in cond 2 — no ctx input feeds this condition any more. `--owner-policy` (R5 as
+  # amended 2026-12-22) makes classify-risk.sh read the OWNER's per-repo `risk_paths`
+  # from the user-scope automation profile itself — which paths count as high-risk
+  # on this repo; unset ⇒ the built-in heuristic. Trusted-root, protected-file,
+  # gate-config and `.agent/risk.json` surfaces park whatever the policy says. Read in EXACTLY the
   # cond-3 `unresolved_human_thread` shape: an explicit has() + `type == "boolean"`
   # check, PARK unless the value is the JSON boolean `false`.
   # The diff's BASE is condition 2's resolved base (`base_b`, already checked equal
@@ -1255,7 +1262,7 @@ GEPARTS
   local risk_bin; risk_bin="$(dirname "$0")/classify-risk.sh"
   local risk_json=""
   if [ -r "$risk_bin" ]; then
-    risk_json="$(bash "$risk_bin" "origin/$base_b" "$live_head" --root "$root" 2>/dev/null)"
+    risk_json="$(bash "$risk_bin" "origin/$base_b" "$live_head" --root "$root" --owner-policy 2>/dev/null)"
   fi
   local hr rr
   if [ -n "$risk_json" ] && printf '%s' "$risk_json" | "$JQ" -e . >/dev/null 2>&1; then
