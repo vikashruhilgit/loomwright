@@ -106,7 +106,7 @@ pytest.ini tox.ini \
 .prettierignore biome.json biome.jsonc \
 ruff.toml .ruff.toml .flake8 mypy.ini .pylintrc \
 .pre-commit-config.yaml lefthook.yml \
-guard-test-integrity.sh guard-arm.sh guard-backstop.sh hooks.json host-mode.sh"
+guard-test-integrity.sh guard-arm.sh guard-backstop.sh hooks.json host-mode.sh guard-path-containment.sh contained-path-lib.sh"
 # Fixed protected paths: the guard's own state dir, the git-hook dirs (Husky v9+ points
 # core.hooksPath at `.husky`, so `.husky/pre-commit` IS the live hook), the settings files whose
 # `env` block would carry a later launch's opt-out, and names protected only at the git toplevel.

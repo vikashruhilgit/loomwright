@@ -120,6 +120,7 @@ header does not state it in one line. Read the header before relying on that col
 | Gate | `rules-gate-verdict.sh` | `[--root <tree>]` | delegated calls run with stdin from `/dev/null` | exactly one JSON line `{"verdict": "ok\|none\|fail\|unresolved\|unstamped\|cmd_disabled\|unreadable", …}` | always 0 | verdict CLOSED (any doubt ⇒ a verdict the consumer parks on) |
 | Gate | `classify-risk.sh` | `<base_ref> <head_ref> [--root <dir>]` · `--kind-table` | see header | one JSON object (`high_risk` true / false / null + `reasons`) | always 0 | emitter SAFE; consumers fail CLOSED on anything but an explicit `false` |
 | Gate | `guard-test-integrity.sh` | none (hook leaf); armed by the companion `guard-arm.sh` | the pre-tool hook payload | the host's deny JSON on a deny | 0 allow / 2 deny | CLOSED; no `\|\| true` |
+| Gate | `guard-path-containment.sh` | none (hook leaf); armed by the companion `guard-arm.sh` | the pre-tool hook payload (Write, Edit, MultiEdit, NotebookEdit) | the host's deny JSON on a deny | 0 allow / 2 deny | CLOSED; no `\|\| true` |
 | Gate | `guard-finalize-publish.sh` | none (hook leaf) · `write-marker [--skip-children-check] [--expect-id <id>]…` | the pre-tool hook payload (guard mode) | guard: the host's deny JSON on a deny; `write-marker`: one JSON line (the marker written, or `{"status":"refused",…}`) | guard 0 allow / 2 deny; `write-marker` 0 written / 1 refused | CLOSED; no `\|\| true` |
 | Gate | `guard-backstop.sh` | none (hook leaf — the structural layer under `guard-test-integrity.sh`, armed by `guard-arm.sh`, latch enforced by `guard-test-integrity.sh`) · `restore <project dir> <session id> <toplevel>` | the post-tool hook payload | hook: nothing, or one top-level `{"decision":"block","reason":"…"}` line naming each changed protected file and the restore command; `restore`: one line saying what it restored | hook always 0 (the block is the JSON, never the exit code); `restore` 0 restored or already matching / 1 refused or still differs / 64 usage | CLOSED; no `\|\| true`, `onFailure: "block"`; a change latches the session |
 | Gate | `verify-provides.sh` | `[--verbose] <brief> <subtask-id> [--root <dir>]` · `--parse-only` · `--kind-table` | see header | one summary line; `--verbose`: one JSON object (`outputs_verified`, `outputs_gap`, status) | always 0 | emitter SAFE; consumers fail CLOSED on `missing`, while `unverifiable` routes per `agents/supervisor.md` Single-Agent step 3 (some reasons fall back to the worker's self-report) |
@@ -185,7 +186,8 @@ the **degraded fallback** for a harness without it. A fallback with no existing 
   when an agent stops, when the main turn ends. The script's exit code and JSON must be able to block or re-prompt.
 - **Consuming seams:** the result validators (`validate-*-result.py`), emitters (`emit-progress-event.sh`,
   `emit-lifecycle.sh`, `send-webhook.sh`, `notify-desktop.sh`, `emit-token-ledger.sh`), guards
-  (`guard-test-integrity.sh`, `guard-finalize-publish.sh`, `guard-backstop.sh`) and `session-resume.sh`.
+  (`guard-test-integrity.sh`, `guard-finalize-publish.sh`, `guard-backstop.sh`, `guard-path-containment.sh`) and
+  `session-resume.sh`.
 - **Claude Code binding:** `loomwright/hooks/hooks.json`, documented row by row in `docs/HOOKS.md`.
 - **Degraded fallback:** **explicit invocation of the same script at the same seam.** The scripts already accept
   explicit calls: the validators take `--raw` agent text, and `guard-finalize-publish.sh write-marker` is already run

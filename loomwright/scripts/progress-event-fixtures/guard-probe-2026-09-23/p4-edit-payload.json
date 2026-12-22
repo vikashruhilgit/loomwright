@@ -1,0 +1,23 @@
+{
+  "session_id": "f57897ee-3980-438c-bbcf-d131b44e7dc2",
+  "transcript_path": "/Users/<name>/.claude/projects/-Users-<name>-lw-probe-cap-barS36/f57897ee-3980-438c-bbcf-d131b44e7dc2.jsonl",
+  "cwd": "/Users/<name>/lw-probe-cap.barS36",
+  "prompt_id": "d481a456-e46c-4a63-b795-cb865ece8fe8",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-opus-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Edit",
+  "tool_input": {
+    "file_path": "/Users/<name>/lw-probe-cap.barS36/notes.txt",
+    "old_string": "one",
+    "new_string": "two",
+    "replace_all": false
+  },
+  "tool_use_id": "toolu_0183nNRPDFmiTBu2DYVh6WJW"
+}
