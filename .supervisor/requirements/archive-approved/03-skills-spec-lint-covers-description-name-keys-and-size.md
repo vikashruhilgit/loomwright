@@ -1,6 +1,7 @@
 # Skills-spec lint covers description, name shape, required keys and size
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1267
 
 Source: `loomwright-archive/requirements/batchD/2026-10-30-085420-skills-spec-lint-checks-description-name-shape-required-keys-and-size-for-every-skill.md` (Batch D item K1).
 
@@ -129,3 +130,9 @@ changelog.d/skills-spec-lint.md
 - **Touches trimmed.** `loomwright/docs/vendor-coupling-manifest.json` was dropped: its ratchet never requires equality, and a shorter description cannot raise a count. `ARCHITECTURE_CONTRACTS.md` was added as the mirror of `prompt-token-budgets.json`, and the changelog entry is named as one fragment file.
 - **Mutation cases restated** as fixture mutants, matching the suite's existing section (3) pattern, instead of edits to the checker's own code.
 - **Two cases added:** a `--` name, and a multi-byte description at the limit. `when_to_use` and a `lastUpdated` format check are named as non-goals.
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-22T02:00:59Z
+- **Brief:** .supervisor/jobs/done/2026-12-21-skills-spec-lint.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1267
