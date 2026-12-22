@@ -297,6 +297,10 @@ _lanes_wait_print() {
 #   lane-wait: queue <k> added — <run_id> …         (the owner added <k> item(s) to the run's Queue with
 #                                                    `automate-queue.sh add`: one event per `queue-add:` Progress line,
 #                                                    keyed by its ordinal and reported once for good, like a question)
+#   lane-wait: parallel raised <old> → <new> — <run_id> …  (the owner raised the run's lane count with `lane-parallel`:
+#                                                    one event per raising `lane-parallel:` Progress line, keyed
+#                                                    `queue parallel <ordinal>`, reported once for good; a lower is
+#                                                    no event — the next fill already starts fewer)
 #   lane-wait: relaunch <lane> — …                   (a held_for_load lane — no held answer — whose launch admission would
 #                                                    now let through, ONLY when lane-wait cannot relaunch it itself: the
 #                                                    owner set auto_resume off, or LOOMWRIGHT_AUTO_RESUME_ARM=0; keyed like
@@ -386,7 +390,9 @@ _lanes_quick_state() {
 # coordinator's, under its owner command).
 # _lanes_wait_queue_adds <parent_runfile> <parent_run_id> — one `\nqueue <n>\tqueue <k> added — …` event per
 # `queue-add: added` line in the parent's ## Progress (n = its ordinal among those lines; Progress is append-only, so
-# the ordinal is stable). The coordinator's answer is a fill (lanes.md "Refill"); nothing here starts a lane.
+# the ordinal is stable), then one `\nqueue parallel <n>\tparallel raised <old> → <new> — …` event per `lane-parallel:`
+# Progress line that RAISED the lane count (n = its ordinal among the lane-parallel lines). The coordinator's answer
+# to either is a fill (lanes.md "Refill"); nothing here starts a lane.
 _lanes_wait_queue_adds() {
   local f="$1"; case "$f" in *.lanes) f="${f%.lanes}.md" ;; esac
   awk -v run="$2" '
@@ -394,6 +400,10 @@ _lanes_wait_queue_adds() {
     p && / queue-add: added [0-9]+ item/ {
       n++; l = $0; sub(/^.* queue-add: added /, "", l); k = l; sub(/ .*$/, "", k)
       printf "\nqueue %d\tqueue %s added — %s — run lane-fill and the Refill now (lanes.md \"Refill\")", n, k, run
+    }
+    p && / lane-parallel: [0-9]+ → [0-9]+ by / {
+      m++; l = $0; sub(/^.* lane-parallel: /, "", l); a = l; sub(/ .*$/, "", a); b = l; sub(/^[0-9]+ → /, "", b); sub(/ .*$/, "", b)
+      if (b + 0 > a + 0) printf "\nqueue parallel %d\tparallel raised %s → %s — %s — run lane-fill and the Refill now (lanes.md \"Refill\")", m, a, b, run
     }' "$f" 2>/dev/null
 }
 
@@ -517,7 +527,8 @@ lanes_wait() {
       # its launch through, it is a `relaunch` event, keyed and reported again the same way. Admission's machine half
       # is per machine: one read per poll, only when a lane reads answer_pending or held_for_load.
       cur="$cur$(_lanes_wait_deliverable "$doc" "$(dirname "$rf")" "$parent")"
-      # An owner's `automate-queue.sh add` (queue-add: Progress line) wakes a live coordinator to fill now.
+      # An owner's `automate-queue.sh add` (queue-add: Progress line), or an owner's raise of the lane count
+      # (`lane-parallel`), wakes a live coordinator to fill now.
       cur="$cur$(_lanes_wait_queue_adds "$rf" "$parent")"
       # …and a lane HELD at launch is relaunched here, through the resumer, not reported (_lanes_wait_relaunch): only
       # lane-launch's own gate decides, and a launch HELD again is a non-event, so a load hovering at the bar never
@@ -545,7 +556,7 @@ lanes_wait() {
         grep -q '^relaunch ' <<<"$new" \
           && echo "lane-wait: relaunch — admission allows each HELD lane above now, and lane-wait does not relaunch it itself (auto-resume is off for this run, or LOOMWRIGHT_AUTO_RESUME_ARM=0): in the owner's own session, run its lane-launch exactly as named with --owner-command set to the /automate command the owner typed there (a host-woken session has none: leave it for the owner); HELD again keeps it held_for_load and it is reported again once admission allows; then re-arm lane-wait"
         grep -q '^queue ' <<<"$new" \
-          && echo "lane-wait: fill — the owner added items to the Queue: run fleet-closeout, then the Refill (plan-waves <parent_runfile> --max N, lane-create for each planned item that holds no lane, lane-fill <parent_runfile> --write), then re-arm lane-wait"
+          && echo "lane-wait: fill — the owner added items to the Queue or raised the lane count: run fleet-closeout, then the Refill (plan-waves <parent_runfile> --max N, lane-create for each planned item that holds no lane, lane-fill <parent_runfile> --write), then re-arm lane-wait"
         grep -q '^question ' <<<"$new" \
           && echo "lane-wait: relay — show each question to the owner verbatim (lane-status $rf --inbox), deliver only the owner's answer with lane-answer, then re-arm lane-wait"
         return 0

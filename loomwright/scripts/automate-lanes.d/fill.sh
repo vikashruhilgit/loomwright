@@ -276,3 +276,184 @@ _lanes_refill_line() {
   k="$(printf '%s\n' "$st" | awk 'END { print NR }')"
   printf '%s\n' "refill — $k item(s) can start now and hold no lane: $(printf '%s\n' "$st" | paste -sd ',' - | sed 's/,/, /g') — this --resume starts them before it ends (lanes.md \"Per-PR mode\" Refill): plan-waves $rf --max $(_lanes_fill_n "$rf"), the budget fit, then lane-create and lane-launch --owner-command '<cmd>' for each planned item that holds no lane, then lane-fill $rf --write"
 }
+
+# ---- the lane count: the owner's default and a live change -----------------------------------------
+#
+# parallel-resolve [--flag <N>] [--root <dir>] — READ-ONLY. The lane count a NEW `/automate` run takes: the run's own
+# `--parallel N` (passed as --flag) first, else the owner's per-project default (automation-profile.sh key `parallel`).
+# ONE stdout line, exit 0 (2 on a usage error):
+#   parallel-resolve: <N> (source: flag)      --flag given: the explicit flag wins, for that run only, and the profile
+#                                             is not read (init-check still validates N)
+#   parallel-resolve: <N> (source: profile)   no --flag, the profile's `parallel` is 2..10 AND its `wave` is `off` (a
+#                                             per-PR run): the driver runs exactly as if `--parallel <N>` was passed
+#   parallel-resolve: none — <why>            anything else, so the run is sequential, as before: the key is 0 (its
+#                                             default) or unreadable, `wave` is not `off`, or this checkout is a lane
+#                                             (`.supervisor/lane.json`, or LOOMWRIGHT_LANE_RUN_KIND set: a lane runs one
+#                                             item and must never start lanes of its own)
+# Fail toward today's behaviour: any doubt reads `none`.
+lanes_parallel_resolve() {
+  local root="" flag="" hasflag=0 n wv
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --flag) [ "$#" -ge 2 ] || { echo "usage: parallel-resolve [--flag <N>] [--root <dir>]" >&2; return 2; }; flag="$2"; hasflag=1; shift 2 ;;
+      --root) [ "$#" -ge 2 ] || { echo "usage: parallel-resolve [--flag <N>] [--root <dir>]" >&2; return 2; }; root="$2"; shift 2 ;;
+      *) echo "usage: parallel-resolve [--flag <N>] [--root <dir>]" >&2; return 2 ;;
+    esac
+  done
+  if [ "$hasflag" = 1 ]; then
+    case "$flag" in ''|*[!0-9]*) echo "usage: parallel-resolve [--flag <N>] [--root <dir>] — --flag takes the --parallel value" >&2; return 2 ;; esac
+    echo "parallel-resolve: $flag (source: flag)"; return 0
+  fi
+  [ -n "$root" ] || root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+  if [ -n "${LOOMWRIGHT_LANE_RUN_KIND:-}" ] || [ -e "$root/.supervisor/lane.json" ]; then
+    echo "parallel-resolve: none — this checkout is a lane: a lane runs one item and never reads the default"; return 0
+  fi
+  n="$(bash "$HERE/automation-profile.sh" get "$root" parallel --value 2>/dev/null </dev/null | head -n 1)"
+  case "$n" in
+    [2-9]|10) ;;
+    *) echo "parallel-resolve: none — the profile sets no lanes-at-once default (parallel: ${n:-unreadable}), so a run without --parallel is sequential"; return 0 ;;
+  esac
+  wv="$(bash "$HERE/automation-profile.sh" get "$root" wave --value 2>/dev/null </dev/null | head -n 1)"
+  if [ "$wv" != off ]; then
+    echo "parallel-resolve: none — the profile's parallel: $n applies only to per-PR runs (wave: off), and wave is ${wv:-unreadable}; pass --parallel $n for a wave run"
+    return 0
+  fi
+  echo "parallel-resolve: $n (source: profile)"
+}
+
+# lane-parallel <parent_runfile> --lanes <N> --owner-command '<cmd>' [--via <client>] [--lock-wait S] — the OWNER changes a
+# LIVE per-PR run's lane count without stopping it (the one declared way to change `## Run Config`'s `- parallel: N`
+# once a run started; a hand edit is never the owner's path). On success it rewrites ONLY that line's number, appends
+# ONE `## Progress` line through progress-append:
+#   `<ts> lane-parallel: <old> → <new> by owner[ via <client>] — raised: up to <k> more lane(s) can start at the next fill`
+#   `<ts> lane-parallel: <old> → <new> by owner[ via <client>] — lowered: running lanes keep running; no new lane starts
+#    while <new> or more lanes hold a slot`
+# prints `lane-parallel: changed <run_id> from <old> to <new> — <the same effect words>`, and on a RAISE fires
+# `automate-auto-resume.sh fire <parent_runfile> --trigger parallel_raised` (the queue_added resume: a coordinator
+# `--resume` when no driver is live, else that driver's lane-wait reports the raise as a `queue parallel <n>` event and
+# it runs the Refill), printing its last line as `lane-parallel: <line>`. A LOWER stops nothing: every fill reads N
+# again (_lanes_fill_n), a slot count at or above N starts nothing (plan-waves `full`), so new starts wait until fewer
+# than N lanes hold a slot. The same N ⇒ `lane-parallel: unchanged — <run_id> already runs <N> lanes at once`, exit 0,
+# nothing written.
+# Refusals — ONE line `lane-parallel: refused <code> — <words>`, exit 3, the run file byte-unchanged, nothing fired:
+#   owner_command_missing  no --owner-command, or a blank one (printed `lane-parallel: BLOCKED — no owner command — need
+#                          the owner`): the owner's own words, never a peer message, a hook or lane output
+#   in_run                 this process runs inside an /automate run, lane or phase (LOOMWRIGHT_RUN_ID,
+#                          LOOMWRIGHT_LANE_RUN_KIND or LOOMWRIGHT_UNATTENDED set): only the owner changes it
+#   not_a_run_file         not a parent run file under <primary>/.supervisor/automate/
+#   invalid_count          N is not a whole number 2..10 (`--parallel`'s bound; 1 is single-lane mode, a different mode)
+#   run_finished           `## Status` is not running or paused (done, done_with_escalation, …)
+#   not_lanes_run          no `- parallel: N` line in `## Run Config` (a sequential run)
+#   single_lane_run        `- parallel: 1` (single-lane mode runs one lane per item by design)
+#   wave_run               no `- wave_mode: off` line (a wave run's N shapes its waves: refused, like queue-add)
+#   run_busy               the run lock stayed held past --lock-wait (default 60; LOOMWRIGHT_LANES_PARALLEL_LOCK_WAIT_S),
+#                          or the run file write was refused
+# Locking: as automate-queue.sh add — every check first, then `run-lock.sh acquire --owner automate-lane-parallel` (no
+# --session-id, never --force-unlock) retried every 2 s, the checks once more if `## Status` or `## Run Config` changed
+# meanwhile, the write and the Progress line, then the release at once (an EXIT-style cleanup on every path).
+# Exit: 0 changed or unchanged; 2 usage; 3 refused or BLOCKED. Never called from a lane, a hook or a run's own code.
+# Seams (tests): LOOMWRIGHT_LANES_RUN_LOCK, LOOMWRIGHT_LANES_PARALLEL_RESUMER, LOOMWRIGHT_LANES_PARALLEL_NOW.
+_lanes_pp_usage() {
+  echo "usage: lane-parallel <parent_runfile> --lanes <N> --owner-command '<cmd>' [--via <client>] [--lock-wait S]" >&2
+  return 2
+}
+_lanes_pp_refuse() { echo "lane-parallel: refused $1 — $2"; return 3; }
+_lanes_pp_section() { awk -v h="## $2" '/^## / { s = ($0 == h); next } s' "$1" 2>/dev/null; }
+_lanes_pp_status() { awk '/^## Status:/ { v = $0; sub(/^## Status:[[:space:]]*/, "", v); sub(/[[:space:]].*$/, "", v); print v; exit }' "$1" 2>/dev/null; }
+_lanes_pp_digest() { { _lanes_pp_status "$1"; _lanes_pp_section "$1" "Run Config"; } | cksum; }
+
+# _lanes_pp_check <runfile> <N> — 0 when the change may be written (sets LPP_OLD), else prints the refusal, returns 3
+_lanes_pp_check() {
+  local rf="$1" n="$2" st
+  LPP_OLD=""
+  st="$(_lanes_pp_status "$rf")"
+  case "$st" in
+    running|paused) ;;
+    *) _lanes_pp_refuse run_finished "the run's status is ${st:-unreadable}, not running or paused — a finished run takes no new lane count"; return 3 ;;
+  esac
+  LPP_OLD="$(_lanes_fill_n "$rf")"
+  case "$LPP_OLD" in
+    '') _lanes_pp_refuse not_lanes_run "## Run Config has no '- parallel: N' line, so this is a sequential run, not a lanes run"; return 3 ;;
+    *[!0-9]*|0*) _lanes_pp_refuse not_lanes_run "## Run Config says '- parallel: $LPP_OLD', not a lane count"; return 3 ;;
+    1) _lanes_pp_refuse single_lane_run "this is a single-lane run (- parallel: 1): it runs one lane per item by design"; return 3 ;;
+  esac
+  # read the section first: under pipefail a `| grep -q` that exits on its match can SIGPIPE the reader
+  local rc_sec; rc_sec="$(_lanes_pp_section "$rf" "Run Config")"
+  grep -qE '^-[[:space:]]*wave_mode:[[:space:]]*off' <<<"$rc_sec" \
+    || { _lanes_pp_refuse wave_run "a wave run's lane count shapes its waves: only a per-PR run (wave_mode: off) can change it live"; return 3; }
+  return 0
+}
+
+# _lanes_pp_rewrite <runfile> <N> — the run file with the first `- parallel: <old>` line of ## Run Config set to N (stdout)
+_lanes_pp_rewrite() {
+  LPP_N="$2" awk '
+    /^## / { c = ($0 ~ /^## Run Config[[:space:]]*$/); print; next }
+    c && !d && /^-[[:space:]]*parallel:[[:space:]]*[0-9]+/ {
+      match($0, /^-[[:space:]]*parallel:[[:space:]]*[0-9]+/)
+      print "- parallel: " ENVIRON["LPP_N"] substr($0, RLENGTH + 1); d = 1; next }
+    { print }' "$1"
+}
+
+lanes_parallel_set() {
+  local rf="" n="" cmd="" via="" wait="${LOOMWRIGHT_LANES_PARALLEL_LOCK_WAIT_S:-60}" v root run d0 t0 out rc effect line ts woke w
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --lanes) [ "$#" -ge 2 ] || { _lanes_pp_usage; return 2; }; n="$2"; shift 2 ;;
+      --owner-command) [ "$#" -ge 2 ] || { _lanes_pp_usage; return 2; }; cmd="$2"; shift 2 ;;
+      --via) [ "$#" -ge 2 ] || { _lanes_pp_usage; return 2; }; via="$2"; shift 2 ;;
+      --lock-wait) [ "$#" -ge 2 ] || { _lanes_pp_usage; return 2; }; wait="$2"; shift 2 ;;
+      -*) _lanes_pp_usage; return 2 ;;
+      *) [ -z "$rf" ] || { _lanes_pp_usage; return 2; }; rf="$1"; shift ;;
+    esac
+  done
+  [ -n "$rf" ] && [ -n "$n" ] || { _lanes_pp_usage; return 2; }
+  case "$wait" in ''|*[!0-9]*) _lanes_pp_usage; return 2 ;; esac
+  case "$via" in *[!A-Za-z0-9._-]*) _lanes_pp_usage; return 2 ;; esac
+  if [ -z "$(printf '%s' "$cmd" | tr -d '[:space:]')" ]; then echo "lane-parallel: BLOCKED — no owner command — need the owner"; return 3; fi
+  for v in LOOMWRIGHT_RUN_ID LOOMWRIGHT_LANE_RUN_KIND LOOMWRIGHT_UNATTENDED; do
+    if [ -n "${!v:-}" ]; then
+      _lanes_pp_refuse in_run "this process runs inside an /automate run or lane ($v is set); only the owner changes a run's lane count"; return 3
+    fi
+  done
+  { [ -f "$rf" ] && bash "$HELPERS" is-run-file "$rf" >/dev/null 2>&1 && _lanes_parent_of "$rf"; } \
+    || { _lanes_pp_refuse not_a_run_file "${LP_WHY:-not an /automate run file: $rf}"; return 3; }
+  root="$LP_PRIMARY"; run="$LP_PARENT"; rf="$root/.supervisor/automate/$run.md"
+  case "$n" in [2-9]|10) ;; *) _lanes_pp_refuse invalid_count "the lane count must be a whole number 2..10 (--parallel's bound; 1 is single-lane mode), got '$n'"; return 3 ;; esac
+  _lanes_pp_check "$rf" "$n" || return 3
+  if [ "$LPP_OLD" = "$n" ]; then echo "lane-parallel: unchanged — $run already runs $n lanes at once"; return 0; fi
+  d0="$(_lanes_pp_digest "$rf")"
+  t0="$(date +%s)"
+  while :; do
+    out="$(LOOMWRIGHT_HOLDER_PID=$$ bash "$RUN_LOCK" acquire --owner automate-lane-parallel --root "$root" 2>/dev/null </dev/null)"; rc=$?
+    [ "$rc" = 0 ] && break
+    if [ "$(( $(date +%s) - t0 ))" -ge "$wait" ]; then
+      _lanes_pp_refuse run_busy "the run is busy (${out:-run lock held}) — nothing changed; try again in a moment"; return 3
+    fi
+    sleep 2
+  done
+  # under the lock: the checks once more when the run moved meanwhile; every return below releases it
+  if [ "$(_lanes_pp_digest "$rf")" != "$d0" ]; then
+    if ! _lanes_pp_check "$rf" "$n"; then bash "$RUN_LOCK" release --owner automate-lane-parallel --root "$root" >/dev/null 2>&1; return 3; fi
+    if [ "$LPP_OLD" = "$n" ]; then
+      bash "$RUN_LOCK" release --owner automate-lane-parallel --root "$root" >/dev/null 2>&1
+      echo "lane-parallel: unchanged — $run already runs $n lanes at once"; return 0
+    fi
+  fi
+  if ! w="$(_lanes_pp_rewrite "$rf" "$n" | bash "$HELPERS" runfile-write "$rf" 2>&1)"; then
+    bash "$RUN_LOCK" release --owner automate-lane-parallel --root "$root" >/dev/null 2>&1
+    _lanes_pp_refuse run_busy "the run file write was refused: $(printf '%s' "$w" | head -n 1) — nothing changed"; return 3
+  fi
+  if [ "$n" -gt "$LPP_OLD" ]; then effect="raised: up to $((n - LPP_OLD)) more lane(s) can start at the next fill"
+  else effect="lowered: running lanes keep running; no new lane starts while $n or more lanes hold a slot"; fi
+  ts="${LOOMWRIGHT_LANES_PARALLEL_NOW:-$(now_utc)}"
+  line="$ts lane-parallel: $LPP_OLD → $n by owner${via:+ via $via} — $effect"
+  bash "$HELPERS" progress-append "$rf" "$line" >/dev/null 2>&1 \
+    || echo "lane-parallel: WARNING — the ## Progress line could not be appended to $rf" >&2
+  bash "$RUN_LOCK" release --owner automate-lane-parallel --root "$root" >/dev/null 2>&1
+  echo "lane-parallel: changed $run from $LPP_OLD to $n — $effect"
+  if [ "$n" -gt "$LPP_OLD" ]; then
+    woke="$(bash "${LOOMWRIGHT_LANES_PARALLEL_RESUMER:-$HERE/automate-auto-resume.sh}" fire "$rf" --trigger parallel_raised 2>/dev/null </dev/null | tail -n 1)"
+    [ -z "$woke" ] || echo "lane-parallel: $woke"
+  fi
+  return 0
+}

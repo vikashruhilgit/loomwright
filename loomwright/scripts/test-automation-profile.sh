@@ -58,6 +58,11 @@
 #                     (LOOMWRIGHT_RUN_ID / LOOMWRIGHT_LANE_RUN_KIND / LOOMWRIGHT_UNATTENDED) is refused and writes
 #                     nothing, while merge= in the same env still sets; a bad pattern (leading /, a .. segment, //,
 #                     a space, an empty string, 101 entries, not an array) is refused; [] round-trips
+#   c_parallel_owner_only  parallel (the owner's "lanes at once"): 0 and 2..10 set and round-trip as a number, 0 is
+#                     the default; 1, 11, -1, 02, 2.5, abc are refused; a set inside a run or lane is refused and writes
+#                     nothing, while merge= in the same env still sets
+#   c_no_parallel_writer  no plugin file outside this script's own writer, the tests and the owner docs names a
+#                     parallel set (`parallel=`, `--key parallel`): no run, lane, Manager or hook code sets it
 #   c_no_risk_writer  no plugin file outside this script's own writer and the tests names a risk_paths set
 #                     (`risk_paths=`, `--key risk_paths`): no run, lane, Manager or hook code sets the owner's policy
 # Mutation controls (gated: non-empty + differs + bash -n, on a scratch copy beside copies of the
@@ -137,7 +142,7 @@ plant() { mkdir -p "$1"; printf '%s' "$2" > "$1/automation.json"; }
 all_default() {   # all_default <output> — every key line reads its default
   local o="$1" kv
   for kv in "merge: ask" "after_merge: stop" "cleanup: ask" "required_reviews: 0" "trust_unprotected: false" \
-            "ignore_checks: []" "required_checks: []" "auto_gates: true" "wave: on" "ci_gate: auto" "check_wait_max: 3600" "risk_paths: []"; do
+            "ignore_checks: []" "required_checks: []" "auto_gates: true" "wave: on" "ci_gate: auto" "check_wait_max: 3600" "risk_paths: []" "parallel: 0"; do
     grep -qxF -- "$kv (source: default)" <<<"$o" && continue
     grep -q -- "^$(printf '%s' "$kv" | sed 's/[][]/\\&/g') (source: default) (not yet read: " <<<"$o" && continue
     echo "missing default line: $kv"; return 1
@@ -145,8 +150,8 @@ all_default() {   # all_default <output> — every key line reads its default
   [ "$(printf '%s\n' "$o" | grep -c '(source: profile)')" = 0 ] || { echo "a profile source survived"; return 1; }
 }
 
-FULL_SET=(merge=auto after_merge=continue cleanup=auto required_reviews=2 trust_unprotected=true auto_gates=false 'ignore_checks=["deploy-preview"]' 'required_checks=["ci"]' wave=off ci_gate=affected check_wait_max=5400 'risk_paths=["hooks/","scripts/guard-*"]')
-EXPECT='{"after_merge":"continue","auto_gates":false,"check_wait_max":5400,"ci_gate":"affected","cleanup":"auto","ignore_checks":["deploy-preview"],"merge":"auto","required_checks":["ci"],"required_reviews":2,"risk_paths":["hooks/","scripts/guard-*"],"trust_unprotected":true,"wave":"off"}'
+FULL_SET=(merge=auto after_merge=continue cleanup=auto required_reviews=2 trust_unprotected=true auto_gates=false 'ignore_checks=["deploy-preview"]' 'required_checks=["ci"]' wave=off ci_gate=affected check_wait_max=5400 'risk_paths=["hooks/","scripts/guard-*"]' parallel=4)
+EXPECT='{"after_merge":"continue","auto_gates":false,"check_wait_max":5400,"ci_gate":"affected","cleanup":"auto","ignore_checks":["deploy-preview"],"merge":"auto","parallel":4,"required_checks":["ci"],"required_reviews":2,"risk_paths":["hooks/","scripts/guard-*"],"trust_unprotected":true,"wave":"off"}'
 
 c_set_home() {
   local s="$1" h="$T/h-set" out
@@ -188,7 +193,8 @@ auto_gates: false (source: profile) (not yet read: the drain, gate and gate-auto
 wave: off (source: profile)
 ci_gate: affected (source: profile)
 check_wait_max: 5400 (source: profile)
-risk_paths: [\"hooks/\",\"scripts/guard-*\"] (source: profile)"
+risk_paths: [\"hooks/\",\"scripts/guard-*\"] (source: profile)
+parallel: 4 (source: profile)"
   [ "$out" = "$want" ] || { echo "full get differs: $out"; return 1; }
   [ "$(ap "$s" "$d" get "$R" cleanup)" = "cleanup: auto (source: profile)" ] || { echo "get <key>"; return 1; }
   [ "$(ap "$s" "$d" get "$R" required_reviews --value)" = 2 ] || { echo "--value number"; return 1; }
@@ -203,11 +209,11 @@ c_get_unset() {
   d="$(st unset)"
   out="$(ap "$s" "$d" get "$R" 2>&1)" || { echo "rc (no file)"; return 1; }
   all_default "$out" || return 1
-  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 12 ] || { echo "extra lines (no file): $out"; return 1; }
+  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 13 ] || { echo "extra lines (no file): $out"; return 1; }
   ap "$s" "$d" set "$R2" merge=auto --by owner >/dev/null 2>&1 || { echo "set R2"; return 1; }
   out="$(ap "$s" "$d" get "$R" 2>&1)" || { echo "rc (no entry)"; return 1; }
   all_default "$out" || return 1
-  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 12 ] || { echo "extra lines (no entry): $out"; return 1; }
+  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 13 ] || { echo "extra lines (no entry): $out"; return 1; }
 }
 
 c_malformed() {
@@ -220,7 +226,7 @@ c_malformed() {
     [ "$rc" = 0 ] || { echo "rc=$rc for: $body"; return 1; }
     all_default "$out" || { echo "for: $body"; return 1; }
     [ "$(printf '%s\n' "$out" | grep -c '^automation_profile_malformed — ')" = 1 ] || { echo "advisory count for: $body :: $out"; return 1; }
-    [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 13 ] || { echo "line count for: $body"; return 1; }
+    [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 14 ] || { echo "line count for: $body"; return 1; }
   done
 }
 
@@ -339,7 +345,7 @@ c_concurrent() {
   done
   wait
   [ "$(jq -cS '.repos["owner/repo"]' "$d/automation.json")" = "$EXPECT" ] || { echo "lost update: $(jq -cS . "$d/automation.json")"; return 1; }
-  [ "$(wc -l < "$d/automation.log" | tr -d ' ')" = 12 ] || { echo "log lines: $(wc -l < "$d/automation.log")"; return 1; }
+  [ "$(wc -l < "$d/automation.log" | tr -d ' ')" = 13 ] || { echo "log lines: $(wc -l < "$d/automation.log")"; return 1; }
 }
 
 c_hermetic() {
@@ -365,7 +371,7 @@ c_repo_relative() {
   cp "$rr/.supervisor/config.json" "$rr/.supervisor/automation.json"
   out="$(cd "$rr" && ap "$s" "$d" get "$rr" 2>&1)" || { echo "rc"; return 1; }
   all_default "$out" || { echo "a repo-relative file was read: $out"; return 1; }
-  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 12 ] || { echo "extra lines: $out"; return 1; }
+  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 13 ] || { echo "extra lines: $out"; return 1; }
 }
 
 warn_case() {   # warn_case <script> <store> <gh mode> <expected state> [extra args] — echoes the gh call count
@@ -549,6 +555,40 @@ c_risk_paths_owner_only() {
     || { echo "[] did not round-trip"; return 1; }
 }
 
+c_parallel_owner_only() {
+  local s="$1" d v rc err bad
+  d="$(st parown)"
+  [ "$(ap "$s" "$d" get "$R" parallel)" = "parallel: 0 (source: default)" ] || { echo "default is not 0"; return 1; }
+  for v in LOOMWRIGHT_RUN_ID LOOMWRIGHT_LANE_RUN_KIND LOOMWRIGHT_UNATTENDED; do
+    rc=0; err="$(env "$v=x" LOOMWRIGHT_AUTOMATION_PROFILE_DIR="$d" bash "$s" set "$R" parallel=4 --by owner 2>&1 >/dev/null)" || rc=$?
+    [ "$rc" = 1 ] || { echo "$v: rc=$rc"; return 1; }
+    has "$err" "automation_profile_refused parallel — owner-only: this process runs inside an /automate run or lane ($v is set)" || { echo "$v: $err"; return 1; }
+  done
+  [ ! -e "$d/automation.json" ] && [ ! -e "$d/automation.log" ] || { echo "an in-run set wrote something"; return 1; }
+  rc=0; err="$(env LOOMWRIGHT_RUN_ID=x LOOMWRIGHT_AUTOMATION_PROFILE_DIR="$d" bash "$s" set --key parallel --value 4 --by studio 2>&1 >/dev/null)" || rc=$?
+  [ "$rc" = 1 ] && [ ! -e "$d/automation.json" ] || { echo "the --key form set parallel in a run env: rc=$rc"; return 1; }
+  env LOOMWRIGHT_RUN_ID=x LOOMWRIGHT_AUTOMATION_PROFILE_DIR="$d" bash "$s" set "$R" merge=ask --by setup >/dev/null 2>&1 || { echo "merge= refused in a run env (only owner-only keys are)"; return 1; }
+  for bad in 1 11 -1 02 2.5 abc '""' 100; do
+    rc=0; err="$(ap "$s" "$d" set "$R" "parallel=$bad" --by owner 2>&1 >/dev/null)" || rc=$?
+    [ "$rc" = 1 ] && has "$err" "automation_profile_refused parallel — invalid value" || { echo "bad $bad: rc=$rc $err"; return 1; }
+  done
+  for v in 2 10 0 5; do
+    ap "$s" "$d" set "$R" "parallel=$v" --by studio >/dev/null 2>&1 || { echo "valid $v refused"; return 1; }
+    [ "$(ap "$s" "$d" get "$R" parallel --value)" = "$v" ] || { echo "round-trip $v"; return 1; }
+  done
+  [ "$(ap "$s" "$d" get --json "$R" | jq -c '.keys.parallel')" = '{"value":5,"source":"profile","not_yet_read":false}' ] || { echo "json shape"; return 1; }
+  # a stored value outside the rule reads its default with the advisory (fail toward safe: sequential)
+  plant "$d" '{"schema_version":1,"repos":{"owner/repo":{"parallel":1}}}'
+  [ "$(ap "$s" "$d" get "$R" parallel --value 2>/dev/null)" = 0 ] || { echo "a stored 1 did not read the default"; return 1; }
+}
+
+c_no_parallel_writer() {
+  local hits
+  hits="$(grep -rlE '[^_a-z-]parallel=[0-9]|--key parallel' "$HERE/.." 2>/dev/null \
+    | sed "s#^$HERE/\.\./##" | grep -vE '^scripts/(automation-profile\.sh|test-automation-profile(-host)?\.sh|test-lane-parallel\.sh)$' || true)"
+  [ -z "$hits" ] || { echo "a plugin file names a parallel set: $hits"; return 1; }
+}
+
 c_no_risk_writer() {
   local hits
   hits="$(grep -rlE 'risk_paths=|--key risk_paths|key[\"]?[[:space:]]*[:=][[:space:]]*[\"]risk_paths' "$HERE/.." 2>/dev/null \
@@ -556,7 +596,7 @@ c_no_risk_writer() {
   [ -z "$hits" ] || { echo "a plugin file names a risk_paths set: $hits"; return 1; }
 }
 
-CASES="c_set_home c_set_refuses_run_keys c_get_lines c_get_unset c_malformed c_invalid_value c_no_slug c_set_refusals c_atomic_merge c_malformed_refused c_concurrent c_hermetic c_repo_relative c_warn c_warn_profile_checks c_store_not_dir c_usage c_set_invalid_entry c_slug_case c_ci_gate c_risk_paths_owner_only c_no_risk_writer"
+CASES="c_set_home c_set_refuses_run_keys c_get_lines c_get_unset c_malformed c_invalid_value c_no_slug c_set_refusals c_atomic_merge c_malformed_refused c_concurrent c_hermetic c_repo_relative c_warn c_warn_profile_checks c_store_not_dir c_usage c_set_invalid_entry c_slug_case c_ci_gate c_risk_paths_owner_only c_no_risk_writer c_parallel_owner_only c_no_parallel_writer"
 
 echo "== automation-profile.sh =="
 for c in $CASES; do
@@ -594,7 +634,9 @@ mutant set-skips-entry-check '{ if (index($0, "if [ -n \"$bad\" ]; then")) sub(/
 mutant slug-case-kept '{ if (index($0, "| tr '\''[:upper:]'\'' '\''[:lower:]'\''")) $0 = "    | cat"; print }' c_slug_case
 # a failed protection read that reads github would skip the full local run on doubt
 mutant ci-gate-doubt-reads-github '{ if (index($0, "the full local CI is the gate\\n'\'' \"$pre\" \"$base\" \"$(one_line")) sub(/ci_gate local — /, ""); if (index($0, "local pre=\"ci_gate local")) sub(/ci_gate local/, "ci_gate github"); print }' c_ci_gate
-mutant risk-not-owner-only '{ if (index($0, "AP_OWNER_ONLY=\"risk_paths\"")) $0 = "AP_OWNER_ONLY=\"\""; print }' c_risk_paths_owner_only
+mutant risk-not-owner-only '{ if (index($0, "AP_OWNER_ONLY=\"risk_paths parallel\"")) $0 = "AP_OWNER_ONLY=\"parallel\""; print }' c_risk_paths_owner_only
+mutant parallel-not-owner-only '{ if (index($0, "AP_OWNER_ONLY=\"risk_paths parallel\"")) $0 = "AP_OWNER_ONLY=\"risk_paths\""; print }' c_parallel_owner_only
+mutant parallel-takes-1 '{ if (index($0, "elif $k == \"parallel\" then")) $0 = "  elif $k == \"parallel\" then type == \"number\""; if (index($0, "parallel) [[ \"$raw\" =~")) $0 = "    parallel) j=\"$raw\" ;;"; print }' c_parallel_owner_only
 mutant no-pattern-rule '{ if (index($0, "elif $k == \"risk_paths\" then")) $0 = "  elif $k == \"risk_paths\" then type == \"array\""; print }' c_risk_paths_owner_only
 mutant no-writer-lock '{ if (index($0, "until ( set -C; : > \"$lock\" ) 2>/dev/null; do")) sub(/until \( set -C; : > "\$lock" \) 2>\/dev\/null; do/, "until true; do"); print }' c_concurrent
 
