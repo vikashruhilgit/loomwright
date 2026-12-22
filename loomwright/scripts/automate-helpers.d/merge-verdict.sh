@@ -59,6 +59,12 @@ MVLIST
   return 0
 }
 
+# Caller scope: _mv_emit and _mv_verify_row run inside merge_verdict, after `_ge_run verdict`, and read its state
+# through bash dynamic scope, never as arguments — merge_verdict's locals url and root, and from _GE_STATE_VARS
+# live_head, live_base and RSB_FLAGS (condition 4's bypass flags). MV17 checks each name below is declared by
+# merge_verdict and read here.
+# mv-caller-scope: url root live_head live_base RSB_FLAGS
+#
 # _mv_emit <--verify-run dir or ""> — print the ONE TRUSTED_MERGE_VERDICT object (schema_version 1).
 # would_merge: every condition pass or not_applicable. park_reason: the first fail / unreadable reason in gate
 # order (the text gate-eval prints after `PARK: `), else the first not_run reason, else null.

@@ -873,8 +873,11 @@ _GE_CONDITION_IDS="ctx_refusal profile_merge cond1_drain cond1b_termination cond
 # The ids that read the owned drain's ctx (docs/result-schemas/trusted-merge-verdict.md: not_run with no --ctx).
 _GE_DRAIN_IDS="cond1_drain cond1b_termination cond1c_ci_untrusted cond1_drain_crosscheck cond2_ready_sha cond5_rubric"
 # The state the condition functions share, declared `local` by each entry (gate_eval / merge_verdict) and set by
-# _ge_run and the functions it calls (bash dynamic scope), so nothing outlives one gate or verdict call.
-_GE_STATE_VARS="ctx_ok drain_result tr pv_read pv_ok live_head live_base rollup_json rd owner repo number base_b protection_enforceable required_contexts_json req_ok"
+# _ge_run and the functions it calls (bash dynamic scope), so nothing outlives one gate or verdict call. Every name
+# _ge_run resets is listed here (MV17 checks it). RSB_FLAGS is set by condition 4's rsb_judge
+# (gate-ruleset-bypass.sh) and read after the run by _mv_emit, so it is caller state too; the other RSB_* names are
+# rsb_judge's own outputs, reset by every rsb_judge call and read only inside condition 4.
+_GE_STATE_VARS="ctx_ok drain_result tr pv_read pv_ok live_head live_base rollup_json rd owner repo number base_b protection_enforceable required_contexts_json req_ok RSB_FLAGS"
 
 # _ge_park <reason> [<status>] — the condition parks with <reason>; status fail (default) or unreadable.
 _ge_park() { _GE_REASON="$1"; _GE_ST="${2:-fail}"; }
@@ -930,12 +933,14 @@ _ge_pr_reads() {
 }
 
 # Pre-check — the ctx is JSON, and carries no gate-owned key (no --ctx under merge-verdict: nothing to refuse).
+# ctx_ok=1 (the ctx may be read) is set only once BOTH hold: a refused ctx is never read by a later condition, so
+# under merge-verdict its drain-backed conditions are unreadable with this condition's own reason, and condition 4
+# reads its trust_unprotected as false (gate-eval parks here first and reads no other condition either way).
 _gec_ctx_refusal() {
   if [ "$has_ctx" != 1 ]; then _ge_na "no --ctx given: no ctx key to refuse"; return 0; fi
   if ! "$JQ" -e . "$ctx" >/dev/null 2>&1; then
     _ge_park ctx_unreadable unreadable; return 0
   fi
-  ctx_ok=1
 
   # GATE-OWNED KEY REFUSAL — checked FIRST, before any other read. A ctx that
   # still tries to hand the gate a pre-computed verdict for a now-gate-owned
@@ -948,6 +953,7 @@ _gec_ctx_refusal() {
       _ge_park ctx_carries_gate_owned_key; return 0
     fi
   done
+  ctx_ok=1
 }
 
 # PROFILE PRE-CHECK (not a numbered condition) — the repo's automation profile says this repo never
@@ -1018,7 +1024,7 @@ _gec_cond2_ready_sha() {
   if [ "$ready_sha" = "__MISSING__" ]; then
     _ge_park ready_sha_missing; return 0
   fi
-  if [ "$ready_sha" = "__MISSING__" ] || [ -z "$live_head" ] || [ "$ready_sha" != "$live_head" ]; then
+  if [ -z "$live_head" ] || [ "$ready_sha" != "$live_head" ]; then
     _ge_park head_sha_moved "$(_ge_live_st "$live_head")"; return 0
   fi
 }
@@ -1688,9 +1694,10 @@ _gec_cond9_base_current() {
 # not_applicable and stops; _GE_ALLPASS=1 when every condition before cond9_base_current holds (gate_eval
 # then evaluates condition 9 under the merge lock).
 # Verdict mode prints nothing and records every condition through _mv_row_add (automate-helpers.d/merge-verdict.sh).
-# A drain-backed id is not_run with no --ctx and unreadable with an unreadable one; its function is not called.
+# A drain-backed id is not_run with no --ctx, and unreadable with a ctx that ctx_refusal did not pass (an unreadable
+# one, or one carrying a gate-owned key), carrying ctx_refusal's own reason; its function is not called.
 _ge_run() {
-  local _ge_mode="$1" _ge_id parts
+  local _ge_mode="$1" _ge_id parts _ge_ctx_why=ctx_unreadable
   _GE_ALLPASS=0
   ctx_ok=0; drain_result=""; tr=""; pv_read=0; pv_ok=0; live_head=""; live_base=""; rollup_json="[]"; rd="unreadable"
   base_b=""; protection_enforceable="false"; required_contexts_json="[]"; req_ok=0; RSB_FLAGS=""
@@ -1711,13 +1718,14 @@ GEPARTS
       continue
     fi
     if _ge_drain_id "$_ge_id" && [ "$ctx_ok" != 1 ]; then
-      if [ "$has_ctx" = 1 ]; then _GE_ST=unreadable; _GE_REASON=ctx_unreadable
+      if [ "$has_ctx" = 1 ]; then _GE_ST=unreadable; _GE_REASON="$_ge_ctx_why"
       else _GE_ST=not_run; _GE_REASON="$_MV_NOT_RUN_REASON"; fi
     elif [ "$_ge_id" = cond9_base_current ]; then
       _gec_cond9_base_current "$owner" "$repo" "$live_base" "$live_head"
     else
       "_gec_$_ge_id"
     fi
+    if [ "$_ge_id" = ctx_refusal ] && [ -n "$_GE_REASON" ] && [ "$_GE_ST" != not_applicable ]; then _ge_ctx_why="$_GE_REASON"; fi
     _mv_row_add "$_ge_id" "$_GE_ST" "$_GE_REASON"
   done
   [ "$_ge_mode" != gate ] || _GE_ALLPASS=1

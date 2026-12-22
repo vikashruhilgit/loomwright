@@ -471,3 +471,168 @@ else
   no "MV16 uncaptured-condition pairs wrong:$MV16"
 fi
 reset_live
+
+# ---- MV17 — the shared state is declared, never a bare global (static) ------------------------------------------------
+# (1) every name _ge_run resets is in _GE_STATE_VARS, so gate_eval and merge_verdict each declare it `local`;
+# (2) every name the assembler's `# mv-caller-scope:` line says it reads from merge_verdict's scope is a merge_verdict
+# local or in _GE_STATE_VARS, and is read (`$name` / `${name`) in the assembler. Mutants (h) RSB_FLAGS dropped from
+# _GE_STATE_VARS and (i) a caller-scope name merge_verdict does not declare each turn it red.
+mv17_check() {  # mv17_check <automate-helpers.sh> <merge-verdict.sh> — each finding, one per line; nothing when clean
+  local ah="$1" fam="$2" sv resets locals scope n
+  sv=" $(sed -n 's/^_GE_STATE_VARS="\(.*\)"$/\1/p' "$ah") "
+  resets="$(awk '/^_ge_run\(\) \{$/ { on = 1; next } on && /^  parts=/ { exit } on && !/^  local /' "$ah" \
+    | grep -oE '(^|[; ])[A-Za-z_][A-Za-z0-9_]*=' | tr -d ' ;=' | grep -v '^_GE_' | sort -u)"
+  [ -n "$resets" ] || echo "no reset assignment read from _ge_run"
+  for n in $resets; do case "$sv" in *" $n "*) ;; *) echo "_ge_run resets $n, not in _GE_STATE_VARS" ;; esac; done
+  locals=" $(awk '/^merge_verdict\(\) \{$/ { on = 1; next } on && /^}$/ { exit } on && /^  local / { sub(/^  local /, ""); print }' "$ah" \
+    | tr ' ' '\n' | sed 's/=.*//' | grep -E '^[A-Za-z_][A-Za-z0-9_]*$' | tr '\n' ' ')$sv"
+  scope="$(sed -n 's/^# mv-caller-scope: //p' "$fam")"
+  [ -n "$scope" ] || echo "no # mv-caller-scope: line in the assembler"
+  for n in $scope; do
+    case "$locals" in *" $n "*) ;; *) echo "caller-scope $n is not declared by merge_verdict" ;; esac
+    grep -v '^[[:space:]]*#' "$fam" | grep -qE "\\\$\{?$n([^A-Za-z0-9_]|$)" || echo "caller-scope $n is never read in the assembler"
+  done
+}
+MV17=""
+MV17_REAL="$(mv17_check "$HERE/automate-helpers.sh" "$HERE/automate-helpers.d/merge-verdict.sh")"
+[ -z "$MV17_REAL" ] || MV17="$MV17 [the real code: $(tr '\n' ';' <<<"$MV17_REAL")]"
+grep -q 'RSB_FLAGS=""' <(awk '/^_ge_run\(\) \{$/ { on = 1; next } on && /^  parts=/ { exit } on' "$HERE/automate-helpers.sh") \
+  || MV17="$MV17 [positive control: _ge_run no longer resets RSB_FLAGS — (h) tests nothing]"
+MV17_D="$(mktemp -d)"
+sed 's/^\(_GE_STATE_VARS=".*\) RSB_FLAGS"$/\1"/' "$HERE/automate-helpers.sh" > "$MV17_D/h.sh"
+sed 's/^# mv-caller-scope: \(.*\)$/# mv-caller-scope: \1 mv17_undeclared/' "$HERE/automate-helpers.d/merge-verdict.sh" > "$MV17_D/i.sh"
+printf '%s\n' 'x="$mv17_undeclared"' >> "$MV17_D/i.sh"
+if cmp -s "$HERE/automate-helpers.sh" "$MV17_D/h.sh" || cmp -s "$HERE/automate-helpers.d/merge-verdict.sh" "$MV17_D/i.sh"; then
+  MV17="$MV17 [a mutant did not apply]"
+else
+  grep -q 'RSB_FLAGS, not in _GE_STATE_VARS' <<<"$(mv17_check "$MV17_D/h.sh" "$HERE/automate-helpers.d/merge-verdict.sh")" \
+    || MV17="$MV17 [(h) RSB_FLAGS dropped from _GE_STATE_VARS stayed green]"
+  grep -q 'mv17_undeclared is not declared' <<<"$(mv17_check "$HERE/automate-helpers.sh" "$MV17_D/i.sh")" \
+    || MV17="$MV17 [(i) an undeclared caller-scope name stayed green]"
+fi
+rm -rf "$MV17_D"
+if [ -z "$MV17" ]; then
+  ok "MV17 every name _ge_run resets (RSB_FLAGS included) is in _GE_STATE_VARS; every name the assembler reads from merge_verdict's scope is declared there and read; mutants (h) and (i) turn it red"
+else
+  no "MV17 shared state wrong:$MV17"
+fi
+
+# ---- MV18 — a refused ctx is never read: drain-backed conditions unreadable with the refusal's reason ------------------
+# A ctx carrying a gate-owned key AND trust_unprotected true, on an unprotected branch: every drain-backed condition is
+# unreadable (ctx_carries_gate_owned_key) and condition 4 reads trust as false (unprotected_branch). The control (same
+# ctx, no owned key) shows trust is honoured when the ctx passes. Mutant (j), ctx_ok set before the refusal, turns it red.
+mv18_check() {  # mv18_check <gate dir> — 0 when right; MV_WHY otherwise
+  local id
+  MV_WHY=""
+  reset_live
+  printf '{"required_pull_request_reviews":{"required_approving_review_count":0},"required_status_checks":{"contexts":[]}}\n' > "$GH_STUB_DIR/protection.json"
+  pass_ctx | jq -c '.trust_unprotected = true | .merge_overlap = false' > "$WD/mv18-owned.json"
+  mv_run "$1" --ctx "$WD/mv18-owned.json" --root "$E_ROOT"
+  [ "$(mv_st ctx_refusal)|$(mvj '.park_reason')" = "fail|ctx_carries_gate_owned_key" ] || MV_WHY="$MV_WHY refusal=$(mv_st ctx_refusal)/$(mvj '.park_reason')"
+  for id in $MV_CODE_DRAIN; do
+    [ "$(mv_st "$id")|$(mv_rs "$id")" = "unreadable|ctx_carries_gate_owned_key" ] || MV_WHY="$MV_WHY $id=$(mv_st "$id")/$(mv_rs "$id")"
+  done
+  [ "$(mv_st cond4_protection)|$(mv_rs cond4_protection)" = "fail|unprotected_branch" ] || MV_WHY="$MV_WHY cond4=$(mv_st cond4_protection)/$(mv_rs cond4_protection)"
+  pass_ctx | jq -c '.trust_unprotected = true' > "$WD/mv18-ok.json"
+  mv_run "$1" --ctx "$WD/mv18-ok.json" --root "$E_ROOT"
+  [ "$(mv_st cond4_protection)|$(mv_st cond1_drain)" = "pass|pass" ] || MV_WHY="$MV_WHY control: cond4=$(mv_st cond4_protection) cond1=$(mv_st cond1_drain)"
+  rm -f "$WD/mv18-owned.json" "$WD/mv18-ok.json"; reset_live
+  [ -z "$MV_WHY" ]
+}
+MV18=""
+mv18_check "$GWD" || MV18="$MV18 [the real code:$MV_WHY]"
+MJ="$(mv_mut 's/^      _ge_park ctx_carries_gate_owned_key; return 0$/      ctx_ok=1; _ge_park ctx_carries_gate_owned_key; return 0 # MV18-MUT-J/' 'MV18-MUT-J')"
+if [ -z "$MJ" ]; then MV18="$MV18 [mutant (j) was not gated]"
+else mv18_check "$MJ" && MV18="$MV18 [(j) a refused ctx still read stayed green]"; fi
+rm -rf "$MJ"
+grep -qF 'carrying a gate-owned key makes every drain-backed condition' "$MV_DOC" || MV18="$MV18 [the doc does not say what a refused ctx does]"
+if [ -z "$MV18" ]; then
+  ok "MV18 a ctx carrying a gate-owned key is never read: every drain-backed condition unreadable ctx_carries_gate_owned_key, its trust_unprotected ignored (unprotected_branch); the passing ctx's trust is honoured; the doc says so; mutant (j) turns it red"
+else
+  no "MV18 refused ctx wrong:$MV18"
+fi
+
+# ---- MV19 — condition 2's ready_sha: missing / empty ⇒ ready_sha_missing, a different head ⇒ head_sha_moved ----------
+mv19_check() {  # mv19_check <gate dir> — 0 when right; MV_WHY otherwise
+  local spec want got
+  MV_WHY=""
+  for spec in 'del(.ready_sha)|ready_sha_missing' '.ready_sha = null|ready_sha_missing' '.ready_sha = ""|ready_sha_missing' \
+              '.ready_sha = "0000000000000000000000000000000000000000"|head_sha_moved'; do
+    want="fail|${spec##*|}"
+    reset_live; pass_ctx | jq -c "${spec%|*}" > "$WD/mv19-ctx.json"
+    mv_run "$1" --ctx "$WD/mv19-ctx.json" --root "$E_ROOT"
+    got="$(mv_st cond2_ready_sha)|$(mv_rs cond2_ready_sha)"
+    [ "$got" = "$want" ] || MV_WHY="$MV_WHY [${spec%|*}: $got]"
+  done
+  rm -f "$WD/mv19-ctx.json"; reset_live
+  [ -z "$MV_WHY" ]
+}
+MV19=""
+mv19_check "$GWD" || MV19="$MV19 [the real code:$MV_WHY]"
+MK="$(mv_mut 's/^    _ge_park ready_sha_missing; return 0$/    : # MV19-MUT-K/' 'MV19-MUT-K')"
+if [ -z "$MK" ]; then MV19="$MV19 [mutant (k) was not gated]"
+else mv19_check "$MK" && MV19="$MV19 [(k) the ready_sha_missing branch removed stayed green]"; fi
+rm -rf "$MK"
+if [ -z "$MV19" ]; then
+  ok "MV19 cond2_ready_sha: an absent, null or empty ready_sha is fail ready_sha_missing, a different one fail head_sha_moved; mutant (k), the ready_sha_missing branch removed, turns it red"
+else
+  no "MV19 ready_sha split wrong:$MV19"
+fi
+
+# ---- MV20 — the fail / unreadable split of conditions 5, 6 and 7, both sides of each ---------------------------------
+# One fixture per side; each mutant removes one condition's unreadable branch (that side then reads fail) and must turn
+# the check red.
+mv20_fx() {  # mv20_fx <gate dir> <label> <condition id> <want status|reason> <setup> [<--root dir>]
+  reset_live; "$5"
+  mv_run "$1" --ctx "$WD/mv-ctx.json" --root "${6:-$E_ROOT}"
+  [ "$(mv_st "$3")|$(mv_rs "$3")" = "$4" ] || MV_WHY="$MV_WHY [$2: $(mv_st "$3")|$(mv_rs "$3")]"
+  "$5" undo
+}
+MV20_EMPTY="$WD/mv20-empty"; rm -rf "$MV20_EMPTY"; git init -q "$MV20_EMPTY"
+MV20_ELSE="$WD/mv20-elsewhere"; mkdir -p "$MV20_ELSE"
+fx20_none() { :; }
+fx20_dirt() { if [ "${1:-}" = undo ]; then rm -f "$E_ROOT/mv20-dirt.txt"; else printf 'x\n' > "$E_ROOT/mv20-dirt.txt"; fi; }
+fx20_worktree() { if [ "${1:-}" = undo ]; then git -C "$E_ROOT" config --unset core.worktree; else git -C "$E_ROOT" config core.worktree "$MV20_ELSE"; fi; }
+fx20_red() { [ "${1:-}" = undo ] || printf '{"headRefOid":"%s","baseRefName":"main","statusCheckRollup":[{"name":"ci","conclusion":"FAILURE"}]}\n' "$E_PR_HEAD" > "$GH_STUB_DIR/pr-view.json"; }
+fx20_protfail() { [ "${1:-}" = undo ] || touch "$GH_STUB_DIR/protection-fail"; }
+fx20_hrtrue() { [ "${1:-}" = undo ] || printf '%s\n' '{"high_risk": true, "reasons": ["r1"]}' > "$GH_STUB_DIR/risk.json"; }
+fx20_hrbad() { [ "${1:-}" = undo ] || printf '%s\n' '{"high_risk": "yes", "reasons": ["r1"]}' > "$GH_STUB_DIR/risk.json"; }
+mv20_check() {  # mv20_check <gate dir> — 0 when every side is right; MV_WHY otherwise
+  MV_WHY=""
+  E_PR_HEAD="$E_TIP"; pass_ctx > "$WD/mv-ctx.json"
+  mv20_fx "$1" head-fail cond7_rules "fail|rules_gate_head_mismatch" fx20_none
+  E_PR_HEAD="$E_HEAD"; pass_ctx > "$WD/mv-ctx.json"
+  mv20_fx "$1" head-unreadable cond7_rules "unreadable|rules_gate_head_mismatch" fx20_none "$MV20_EMPTY"
+  mv20_fx "$1" dirty-fail cond7_rules "fail|rules_gate_dirty_tree" fx20_dirt
+  mv20_fx "$1" dirty-unreadable cond7_rules "unreadable|rules_gate_dirty_tree" fx20_worktree
+  mv20_fx "$1" checks-fail cond5_checks "fail|checks_not_green — ci" fx20_red
+  mv20_fx "$1" checks-unreadable cond5_checks "unreadable|checks_not_green" fx20_protfail
+  mv20_fx "$1" risk-fail cond6_risk "fail|high_risk_diff (r1)" fx20_hrtrue
+  mv20_fx "$1" risk-unreadable cond6_risk "unreadable|high_risk_diff (r1)" fx20_hrbad
+  reset_live
+  [ -z "$MV_WHY" ]
+}
+MV20=""
+mv20_check "$GWD" || MV20="$MV20 [the real code:$MV_WHY]"
+ML="$(mv_mut 's/^    if \[ "\$root_head_rc" -ne 0 \] || \[ -z "\$root_head" \] || \[ -z "\$live_head" \]; then _ge_park rules_gate_head_mismatch unreadable; else .*$/    if false; then :; else _ge_park rules_gate_head_mismatch; fi; return 0 # MV20-MUT-L/' 'MV20-MUT-L')"
+MM="$(mv_mut 's/^    _ge_park rules_gate_dirty_tree "\$(\[ "\$root_dirt_rc" -ne 0 \] \&\& echo unreadable || echo fail)"; return 0$/    _ge_park rules_gate_dirty_tree; return 0 # MV20-MUT-M/' 'MV20-MUT-M')"
+MN="$(mv_mut 's/^  if \[ "\$pv_ok" != 1 \] || \[ "\$req_ok" != 1 \]; then _ge_park checks_not_green unreadable; return 0; fi$/  if [ "$pv_ok" != 1 ] || [ "$req_ok" != 1 ]; then _ge_park checks_not_green; return 0; fi # MV20-MUT-N/' 'MV20-MUT-N')"
+MO="$(mv_mut 's/^    _ge_park "high_risk_diff (\$rr)" "\$(\[ "\$hr" = true \] \&\& echo fail || echo unreadable)"; return 0$/    _ge_park "high_risk_diff ($rr)"; return 0 # MV20-MUT-O/' 'MV20-MUT-O')"
+if [ -z "$ML" ] || [ -z "$MM" ] || [ -z "$MN" ] || [ -z "$MO" ]; then
+  MV20="$MV20 [a mutant was not gated: l='$ML' m='$MM' n='$MN' o='$MO']"
+else
+  mv20_check "$ML" && MV20="$MV20 [(l) the head-mismatch unreadable branch removed stayed green]"
+  mv20_check "$MM" && MV20="$MV20 [(m) the dirty-tree unreadable branch removed stayed green]"
+  mv20_check "$MN" && MV20="$MV20 [(n) the checks unreadable branch removed stayed green]"
+  mv20_check "$MO" && MV20="$MV20 [(o) the risk unreadable branch removed stayed green]"
+fi
+rm -rf "$ML" "$MM" "$MN" "$MO" "$MV20_EMPTY" "$MV20_ELSE"
+pass_ctx > "$WD/mv-ctx.json"
+[ -z "$(git -C "$E_ROOT" status --porcelain -uall)" ] && [ -z "$(git -C "$E_ROOT" config --get core.worktree 2>/dev/null)" ] \
+  || MV20="$MV20 [harness not restored]"
+if [ -z "$MV20" ]; then
+  ok "MV20 fail vs unreadable, both sides: rules_gate_head_mismatch (a --root off the head / with no HEAD), rules_gate_dirty_tree (untracked file / core.worktree elsewhere), checks_not_green (a red check / the required list unread), high_risk_diff (high_risk true / not a boolean); mutants (l)-(o), each removing one unreadable branch, turn it red"
+else
+  no "MV20 status splits wrong:$MV20"
+fi
+reset_live

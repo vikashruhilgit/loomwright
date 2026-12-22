@@ -576,7 +576,12 @@ if [ -n "$TAH_ONLY" ]; then rm -rf "$SPLIT_D"; fi
 # Its review fix re-pins for condition 6's merge-verdict-only guard: with no agreed base it now reports its own reason,
 # `high_risk_diff (not classified: the base check did not hold)`, instead of the classifier-failure text. gate-eval never
 # reaches that guard (condition 2 parks first), so no gate decision, stdout line, order or park text changed.
-GE_BODY_CKSUM="3768651491 51515"
+# Re-pinned for merge-verdict-review-nits: RSB_FLAGS joins _GE_STATE_VARS (declared local, never a bare global);
+# _gec_ctx_refusal sets ctx_ok only once the gate-owned-key refusal passed, and _ge_run gives a refused ctx's
+# drain-backed conditions that refusal's reason under merge-verdict (gate-eval parks at the refusal first, so it reads
+# no later condition either way); condition 2's dead second `__MISSING__` test is gone (the branch above it returns
+# on that case). No gate-eval decision, stdout line, order or park text changed.
+GE_BODY_CKSUM="794706479 52406"
 ge_got="$(tah_gate_code "$HERE/automate-helpers.sh" | cksum | tr -s ' \t' ' ')"
 if [ "$ge_got" = "$GE_BODY_CKSUM" ]; then ok "gate decision code unchanged: _GE_CONDITION_IDS through gate_eval() (cksum $GE_BODY_CKSUM)"
 else no "gate decision code (_GE_CONDITION_IDS through gate_eval()) changed: cksum '$ge_got', pinned '$GE_BODY_CKSUM'"; fi
