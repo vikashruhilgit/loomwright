@@ -183,7 +183,8 @@
           "/keys/ci_gate/value": "string",
           "/keys/check_wait_max/value": "number",
           "/keys/risk_paths/value": "array",
-          "/keys/append_files/value": "array"
+          "/keys/append_files/value": "array",
+          "/keys/parallel/value": "number"
         }
       }
     },
@@ -357,6 +358,29 @@
       "refuses": "refuses an empty owner command (exit 3) and, all or nothing with the run file byte-unchanged (exit 3), a run that is not a live per-PR --parallel run or whose lock stays busy, and any item that is missing, a plan doc, abandoned, done, not ready, already in this or another unfinished run, without ## Touches or ## Depends on, or that breaks the run's plan; a host passes one --item per item; it never starts a lane: the run's own coordinator plans the new rows at its next fill"
     },
     {
+      "name": "automate-lane-parallel",
+      "command": "automate",
+      "report": null,
+      "script": "scripts/automate-lanes.sh",
+      "args": [
+        "lane-parallel",
+        "<runfile>",
+        "--lanes",
+        "<lanes>",
+        "--owner-command",
+        "<owner_command>"
+      ],
+      "effect": "local-write",
+      "manual_only": true,
+      "never_from_host": false,
+      "needs_input": [
+        "runfile",
+        "lanes",
+        "owner_command"
+      ],
+      "refuses": "refuses an empty owner command (BLOCKED, exit 3) and, with the run file byte-unchanged (exit 3, one lane-parallel: refused <code> line), a call from inside a run, lane or phase (in_run), a file that is not a parent run file (not_a_run_file), a count outside 2..10 (invalid_count), a run that is not running or paused (run_finished), a sequential run (not_lanes_run), a single-lane run (single_lane_run), a wave run (wave_run) and a run lock that stays busy (run_busy); a raise lets the next fill start lanes in the new free slots and resumes the coordinator the way queue-add does; a lower stops no running lane, new starts wait until fewer lanes than the count hold a slot"
+    },
+    {
       "name": "automation-profile.set",
       "command": "setup",
       "report": null,
@@ -377,7 +401,7 @@
         "key",
         "value"
       ],
-      "refuses": "refuses an unknown key, an invalid value, a key given twice, a checkout with no owner/repo origin, an unavailable or malformed profile store, a held writer lock and an owner-only key (risk_paths, append_files) set from inside a run or lane (exit 1, one automation_profile_refused line, nothing written); every change it makes is logged by studio"
+      "refuses": "refuses an unknown key, an invalid value, a key given twice, a checkout with no owner/repo origin, an unavailable or malformed profile store, a held writer lock and an owner-only key (risk_paths, append_files, parallel) set from inside a run or lane (exit 1, one automation_profile_refused line, nothing written); every change it makes is logged by studio"
     },
     {
       "name": "routing.set-seat",

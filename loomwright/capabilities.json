@@ -107,6 +107,28 @@
     },
     {
       "args": [
+        "lane-parallel",
+        "<runfile>",
+        "--lanes",
+        "<lanes>",
+        "--owner-command",
+        "<owner_command>"
+      ],
+      "effect": "local-write",
+      "manual_only": true,
+      "name": "automate-lane-parallel",
+      "needs_input": [
+        "runfile",
+        "lanes",
+        "owner_command"
+      ],
+      "never_from_host": false,
+      "refuses": "refuses an empty owner command (BLOCKED, exit 3) and, with the run file byte-unchanged (exit 3, one lane-parallel: refused <code> line), a call from inside a run, lane or phase (in_run), a file that is not a parent run file (not_a_run_file), a count outside 2..10 (invalid_count), a run that is not running or paused (run_finished), a sequential run (not_lanes_run), a single-lane run (single_lane_run), a wave run (wave_run) and a run lock that stays busy (run_busy); a raise lets the next fill start lanes in the new free slots and resumes the coordinator the way queue-add does; a lower stops no running lane, new starts wait until fewer lanes than the count hold a slot",
+      "report": null,
+      "script": "scripts/automate-lanes.sh"
+    },
+    {
+      "args": [
         "set",
         "--key",
         "<key>",
@@ -123,7 +145,7 @@
         "value"
       ],
       "never_from_host": false,
-      "refuses": "refuses an unknown key, an invalid value, a key given twice, a checkout with no owner/repo origin, an unavailable or malformed profile store, a held writer lock and an owner-only key (risk_paths, append_files) set from inside a run or lane (exit 1, one automation_profile_refused line, nothing written); every change it makes is logged by studio",
+      "refuses": "refuses an unknown key, an invalid value, a key given twice, a checkout with no owner/repo origin, an unavailable or malformed profile store, a held writer lock and an owner-only key (risk_paths, append_files, parallel) set from inside a run or lane (exit 1, one automation_profile_refused line, nothing written); every change it makes is logged by studio",
       "report": null,
       "script": "scripts/automation-profile.sh"
     },

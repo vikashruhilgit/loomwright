@@ -25,6 +25,8 @@
 #   (o1) opt-out: pause_after_wave on holds wave_closed (with a Progress line) and only wave_closed
 #   (q1) trigger queue_added — the owner's add starts ONE coordinator `--resume`, with one Progress line; a live
 #        driver holds it (its lane-wait reports the add) with a `held — queue_added:` line; the never-conditions apply
+#   (q2) trigger parallel_raised (automate-lanes.sh lane-parallel) — the same coordinator `--resume` as queue_added,
+#        its own Progress words; a live driver holds it with a `held — parallel_raised:` line; a held run holds it
 #   (r1) two resumers race: exactly ONE coordinator start; the other reads `held — claimed by`
 #   (r2) a claim whose holder died is reclaimed
 #   (s1) set writes the Run Config lines; scan fires only running coordinator runs, never in a lane clone, and
@@ -298,6 +300,21 @@ fixture q1e
 lane q1e L1 awaiting_input awaiting_input "" "" '{"questions":[{"id":"q-1"}]}'
 out="$(bash "$AR" decide "$RF" --trigger queue_added)"
 check "q1f an open owner question holds queue_added" 'grep -q "^hold — a question to the owner is open" < <(printf "%s" "$out")'
+
+echo "(q2) trigger parallel_raised"
+kill_claim
+fixture q2
+out="$(bash "$AR" fire "$RF" --trigger parallel_raised)"
+check "q2a one coordinator start with the resume prompt" '[ "$(ncalls launcher)" = 1 ] && grep -qF "|$RUN|/loomwright:automate --resume $RUN|parallel_raised" < <(calls launcher)'
+check "q2b one Progress line names the trigger and the raise" '[ "$(prog | grep -c "auto-resume: parallel_raised — the owner raised how many items run at once — resumed the coordinator")" = 1 ]'
+kill_claim
+fixture q2b
+out="$(STUB_RUNLOCK='run_lock_held owner=automate-lanes:x pid=1 age=5' bash "$AR" fire "$RF" --trigger parallel_raised)"
+check "q2c a live driver holds it (its lane-wait reports the raise), and the run file says why" '[ "$(ncalls launcher)" = 0 ] && grep -q "held — another driver is live (run_lock_held.*reports the raised count of items run at once" < <(printf "%s" "$out") && [ "$(prog | grep -c "auto-resume: held — parallel_raised: another driver is live")" = 1 ]'
+fixture q2c
+bash "$AR" set "$RF" auto_resume off >/dev/null
+out="$(bash "$AR" decide "$RF" --trigger parallel_raised)"
+check "q2d auto_resume off holds parallel_raised" 'grep -q "^hold — the owner stopped auto-resume" < <(printf "%s" "$out")'
 
 echo "(o1) opt-out: pause after each wave"
 fixture o1

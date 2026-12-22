@@ -58,10 +58,11 @@ With a lane table, the document is `_lanes_status_doc`'s object with four run-le
 | `fill.slots[].kind` | string | `hold` (held for load, under a hold, the usage budget, a paused run) · `owner_card` (an unanswered question, a PR waiting for the owner's merge or wave, a dependency parked for the owner or whose lane waits on the owner) · `closing` (merged; the next `fleet-closeout` frees it) · `lane_parked` (escalated, died, stalled, …) · `not_started` (the planner would start the item; no lane yet) · `same_files` (the next item shares a file with a running or starting item; the text names the companion rule or the declared directory behind it) · `waiting_on_item` (an unmerged dependency, a missing `## Depends on`, a dependency that never landed) · `no_touches` (it, or a running item, has no usable `## Touches`, so it runs alone) · `few_items` (no item left to start). A client must show an unknown kind by its `text` |
 | `fill.fills` | integer | How many distinct fills the run recorded |
 | `fill.counts` | object | Per `kind`, how many slots over all those fills; the run-end `fill summary:` line reads it |
+| `parallel` | integer \| null | The run's lane count now: `## Run Config`'s `- parallel: N`, read as the next fill reads it (`_lanes_fill_n`), so an owner's `lane-parallel` change shows at once. `null` when the run file is missing or unreadable or has no such line. Additive, schema version unchanged |
 
 **Which run file the run-level keys read.** With a lane table: `<primary>/.supervisor/automate/<parent_run_id>.md`. Without one: the `<parent_runfile>` argument, when it was given, ends in `.md` and is readable; otherwise none, giving `run_status: null, active: false, park_reason: null, hold: null, fill: null`.
 
-**The no-lane-table document** is `{schema_version: 1, parent_run_id: null, machine, lanes: [], run_status, active, park_reason, hold, fill}` — no other key.
+**The no-lane-table document** is `{schema_version: 1, parent_run_id: null, machine, lanes: [], run_status, active, park_reason, hold, fill, parallel}` — no other key.
 
 **`run_status` is not `lanes[].run_status`.** The top-level key is the coordinator run's `## Status`. The per-lane key of the same name is the lane run file's `## Current` item `status` (below).
 

@@ -82,7 +82,10 @@ check "E1 --parallel 2 --auto-merge under wave mode (the default) refused: the w
 run init-check --parallel 2 --auto-merge >/dev/null; check "E2 refusal exits 1" "$?" 1
 check "E3 --parallel 1 --auto-merge ok (a single lane parks on its own PR and merges through the trusted gate)" "$(run init-check --parallel 1 --auto-merge | tr '\n' '|')" "merge setting on — each lane PR merges through the trusted gate once checks, review and the base are current|ok|"
 check "E4 --parallel 11 out of range" "$(run init-check --parallel 11)" "refuse: parallel_out_of_range"
-check "E5 --parallel 0 out of range" "$(run init-check --parallel 0)" "refuse: parallel_out_of_range"
+out="$(run init-check --parallel 0 2>"$T/e5.err")"; rc=$?
+check "E5 --parallel 0 ⇒ sequential, exit 0, nothing on stderr (no lanes INIT for this run)" "$rc:$out:$(cat "$T/e5.err")" "0:sequential:"
+check "E5b … with --auto-merge, and as 00 ⇒ still sequential (the sequential PICK makes its own merge checks)" \
+  "$(run init-check --parallel 0 --auto-merge 2>/dev/null):$(run init-check --parallel 00 2>/dev/null)" "sequential:sequential"
 check "E6 --parallel 10 ok" "$(run init-check --parallel 10)" ok
 # E7-E9 single-lane mode (twin-remediation/08b): N = 1 needs branch mode ON (setup-memory.sh mode through the
 # SETUP_MEMORY seam); anything but `on <branch>` refuses (fail CLOSED); N > 1 never reads the mode.
@@ -126,6 +129,8 @@ check "E10g merge: never ⇒ --auto-merge refused merge_disabled_by_profile (N =
   "$(e_ap --parallel 3 --auto-merge | tr '\n' '|')$(e_ap --parallel 1 --auto-merge | tr '\n' '|')" "refuse: merge_disabled_by_profile|rc=1|refuse: merge_disabled_by_profile|rc=1|"
 printf '{"schema_version":1,"repos":{"acme/widgets":{"merge":"ask"}}}\n' > "$E_APS/automation.json"
 check "E10d merge: ask ⇒ ok and no stderr line" "$(e_ap --parallel 2 | tr '\n' '|')$(cat "$T/ap.err")" "ok|rc=0|"
+printf '{"schema_version":1,"repos":{"acme/widgets":{"merge":"never","parallel":4,"wave":"off"}}}\n' > "$E_APS/automation.json"
+check "E10h --parallel 0 on a repo whose profile sets parallel: 4 ⇒ sequential, no stderr line, no profile refusal" "$(e_ap --parallel 0 --auto-merge | tr '\n' '|')$(cat "$T/ap.err")" "sequential|rc=0|"
 
 # ---- F: launch authority, regime, host denial (AC Scope 17) -----------------------------------------
 SUM_L1_BEFORE="$(lane_sum "$L1")"
