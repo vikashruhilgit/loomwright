@@ -9,10 +9,14 @@
 #   run_watched <seconds> <tmpdir> <stdin file> <tag> <cmd…>
 #       Runs <cmd…> as a background child under a watchdog of <seconds> whole seconds (no timeout(1));
 #       stdout and stderr land in <tmpdir>/<tag>.out / .err. Sets RUN_RC (124 on a timeout) and
-#       RUN_TIMED_OUT (0|1); a timed-out child is killed with its whole process tree. RUN_PID holds the
-#       child's pid while it runs (empty otherwise), so a caller's EXIT trap can kill_tree it. Leaves no
-#       child behind.
+#       RUN_TIMED_OUT (0|1); a timed-out child is killed with its whole process tree. The child leads its
+#       own process group (job control on for the launch only), and on EVERY path, after the child ends,
+#       kill_group ends whatever is left in that group, so a grandchild the child backgrounded and left
+#       behind (re-parented, out of descendants' reach) dies too; one that left the group (setsid) is out
+#       of reach. RUN_PID holds the child's pid while it runs (empty otherwise), so a caller's EXIT trap
+#       can kill_tree and kill_group it.
 #   kill_tree <pid>     TERM then KILL a process and every descendant.
+#   kill_group <pgid>   TERM then KILL every process left in process group <pgid> (no-op when empty).
 #   descendants <pid>   every descendant pid, one per line (ps flags identical on BSD and procps).
 #   one_line <text>     whitespace runs collapsed to one space, trimmed, cut to 200 chars (needs jq).
 #   first_line <file>   the file's first non-blank line, CRs dropped.
@@ -39,6 +43,17 @@ kill_tree() {
   return 0
 }
 
+# kill_group <pgid>: TERM, then KILL, every process still in process group <pgid>. Only ever called with a
+# run_watched child's pid, which leads its own group, so it never reaches the caller's group.
+kill_group() {
+  case "${1:-}" in ''|*[!0-9]*) return 0 ;; esac
+  kill -0 -- "-$1" 2>/dev/null || return 0
+  kill -TERM -- "-$1" 2>/dev/null
+  sleep 1
+  kill -KILL -- "-$1" 2>/dev/null
+  return 0
+}
+
 # one_line <text>: whitespace runs collapsed to one space, trimmed, cut to 200 chars.
 one_line() {
   printf '%s' "$1" | jq -Rrs 'gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "") | .[0:200] | sub(" $"; "")'
@@ -47,13 +62,18 @@ first_line() { tr -d '\r' <"$1" 2>/dev/null | sed -n '/[^[:space:]]/{p;q;}'; }
 
 # run_watched <seconds> <tmpdir> <stdin file> <tag> <cmd…>: runs <cmd…> under the watchdog; stdout and
 # stderr land in <tmpdir>/<tag>.out / .err. Sets RUN_RC (124 on a timeout) and RUN_TIMED_OUT. Leaves no
-# child behind.
+# child behind that stayed in the child's process group.
 run_watched() {
-  local wd="$1" dir="$2" in="$3" tag="$4" pid start
+  local wd="$1" dir="$2" in="$3" tag="$4" pid start jc=0
   shift 4
   RUN_TIMED_OUT=0
+  # job control for the launch only: the child gets its own process group (pgid = its pid); the caller's
+  # -m state is restored at once, so nothing after it runs under job control
+  case "$-" in *m*) jc=1 ;; esac
+  set -m
   "$@" <"$in" >"$dir/$tag.out" 2>"$dir/$tag.err" &
   pid=$!; RUN_PID="$pid"
+  [ "$jc" = 1 ] || set +m
   start="$(date +%s)"
   while kill -0 "$pid" 2>/dev/null; do
     if [ $(( $(date +%s) - start )) -gt "$wd" ]; then RUN_TIMED_OUT=1; break; fi
@@ -66,6 +86,7 @@ run_watched() {
   else
     wait "$pid"; RUN_RC=$?
   fi
+  kill_group "$pid"   # whatever the child left running in its group, on every path
   RUN_PID=""
   return 0
 }

@@ -20,7 +20,8 @@
 #       item (`budget: off (no budget source configured)` / the one-unit unknown line).
 #   W.  the watchdog: a hung command ⇒ unknown, reason timeout, exit 124, its process tree gone; TERM to the
 #       reader mid-call ⇒ exit 143, the command's tree and the temp dir gone; an invalid watchdog value falls
-#       back to the default (a 2 s command is not killed).
+#       back to the default (a 2 s command is not killed); a command that backgrounds a child and exits (1,
+#       or 0 with one JSON object) leaves no child alive once the reader returns.
 #   K.  the kill switch (`off` only): no call, from the reader and from automate-budget.sh.
 #   E.  every call: exit 0, exactly one stdout line, no temp dir left; no command word, a reader without
 #       run-watched-lib.sh beside it, no temp dir and no jq still answer one line.
@@ -67,7 +68,8 @@ check $([ "$(grep -c '^SHIM="\$HERE/usage-budget.sh"$' "$HERE/automate-budget.sh
 
 # ---------------------------------------------------------------- the stub command
 # STUB_BUDGET_OUT on stdout, STUB_BUDGET_ERR on stderr, exit STUB_BUDGET_RC (default 0), STUB_BUDGET_SLEEP
-# seconds first (its pid and its sleep child's pid in budget.pids). It logs its argv one per line to
+# seconds first (its pid and its sleep child's pid in budget.pids), and with STUB_BUDGET_ORPHAN set it
+# backgrounds a 60 s sleep it never waits for (its pid in orphan.pid). It logs its argv one per line to
 # argv.log (`--` between calls) and its stdin to budget.stdin, so a leg can show argv verbatim, stdin closed.
 CMDDIR="$T/cmd dir"; mkdir -p "$CMDDIR"
 STUB="$CMDDIR/budget stub"
@@ -77,6 +79,7 @@ S="${STUB_DIR:?}"
 printf '%s\n' "$@" >> "$S/argv.log"; echo -- >> "$S/argv.log"
 cat > "$S/budget.stdin"
 if [ -n "${STUB_BUDGET_SLEEP:-}" ]; then sleep "$STUB_BUDGET_SLEEP" & echo "$$ $!" > "$S/budget.pids"; wait; fi
+if [ -n "${STUB_BUDGET_ORPHAN:-}" ]; then sleep 60 & echo "$!" > "$S/orphan.pid"; fi
 [ -z "${STUB_BUDGET_ERR:-}" ] || printf '%s\n' "$STUB_BUDGET_ERR" >&2
 [ -z "${STUB_BUDGET_OUT:-}" ] || printf '%s\n' "$STUB_BUDGET_OUT"
 exit "${STUB_BUDGET_RC:-0}"
@@ -86,7 +89,7 @@ NOX="$T/nox"; cp "$STUB" "$NOX"; chmod -x "$NOX"
 
 # Every setting this suite drives is scrubbed per call, so an inherited value cannot turn a leg green.
 SCRUB=(-u "$ENV_CMD" -u "$ENV_WD" -u "$ENV_SW"
-       -u STUB_BUDGET_OUT -u STUB_BUDGET_ERR -u STUB_BUDGET_RC -u STUB_BUDGET_SLEEP)
+       -u STUB_BUDGET_OUT -u STUB_BUDGET_ERR -u STUB_BUDGET_RC -u STUB_BUDGET_SLEEP -u STUB_BUDGET_ORPHAN)
 
 # ub [VAR=val …] -- <args…>: the reader with the stub command; a leg's own assignments come later and win.
 # Sets OUT ERR RC; E-checks every call.
@@ -251,6 +254,19 @@ rm -rf "$T/tmpd"/*
 ub "$ENV_WD=0" STUB_BUDGET_SLEEP=2 STUB_BUDGET_OUT="$FIT" -- fit --estimate 0.8
 check $([ "$OUT" = "$(want fits 1 null null cmd 0.8 null null 3.1 0 '1 × 0.8% fits in 3.1% left today')" ]; echo $?) \
   "an invalid watchdog value (0) falls back to the default: a 2 s command is not killed" "out=$OUT"
+# orphan_gone: the stub's backgrounded child is dead (2 s to be reaped); a survivor is killed here
+orphan_gone() {
+  local p; p="$(cat "$S/orphan.pid" 2>/dev/null)"; rm -f "$S/orphan.pid"
+  [ -n "$p" ] || return 1
+  wait_for_pid_gone "$p" 2 >/dev/null 2>&1 && return 0
+  kill -KILL "$p" 2>/dev/null; return 1
+}
+ub STUB_BUDGET_ORPHAN=1 STUB_BUDGET_RC=1 STUB_BUDGET_ERR="boom" -- fit --estimate 0.8
+check $([ "$OUT" = "$(want unknown null null null cmd null null null null 1 'crash: exit 1: boom')" ] && orphan_gone; echo $?) \
+  "a command that backgrounds a child and exits 1 ⇒ unknown crash, and the child is gone once the reader returns" "out=$OUT"
+ub STUB_BUDGET_ORPHAN=1 STUB_BUDGET_OUT="$FIT" -- fit --estimate 0.8
+check $([[ "$OUT" == "verdict=fits "* ]] && orphan_gone; echo $?) \
+  "a command that backgrounds a child and exits 0 with one JSON object ⇒ fits, and the child is gone once the reader returns" "out=$OUT"
 
 echo "== K: the kill switch =="
 ub "$ENV_SW=off" STUB_BUDGET_OUT="$FIT" -- fit --estimate 0.8

@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # test-run-watched-lib.sh — run-watched-lib.sh, the one copy of the child-process watchdog (run_watched,
-# kill_tree, descendants, one_line, first_line). Offline; every child is a small bash script in a temp dir.
+# kill_tree, kill_group, descendants, one_line, first_line). Offline; every child is a small bash script in a temp dir.
 #
 # Covers:
-#   S.  sourcing defines the five functions and the three output variables, and runs nothing.
+#   S.  sourcing defines the six functions and the three output variables, and runs nothing.
 #   R.  run_watched: stdout / stderr land in <tmpdir>/<tag>.out / .err, the stdin file is the child's
-#       stdin, RUN_RC is the child's exit code, RUN_TIMED_OUT 0, RUN_PID empty afterwards.
+#       stdin, RUN_RC is the child's exit code, RUN_TIMED_OUT 0, RUN_PID empty afterwards; a child that
+#       backgrounds a grandchild and exits leaves nothing alive, and the caller's -m option is unchanged.
 #   W.  the watchdog: a child past <seconds> ⇒ RUN_TIMED_OUT 1, RUN_RC 124, back well before the child
 #       would end; the child and its sleeping grandchild are gone, proven by a marker file the grandchild
 #       would write after the kill (it never appears).
@@ -26,11 +27,11 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 . "$HERE/wait-lib.sh"
 
 echo "== S: sourcing defines, runs nothing =="
-OUT="$(env -i PATH="$PATH" "$BASH" -c 'o="$-"; . "$1"; for f in run_watched kill_tree descendants one_line first_line; do type "$f" >/dev/null 2>&1 || echo "missing:$f"; done
+OUT="$(env -i PATH="$PATH" "$BASH" -c 'o="$-"; . "$1"; for f in run_watched kill_tree kill_group descendants one_line first_line; do type "$f" >/dev/null 2>&1 || echo "missing:$f"; done
   [ "$-" = "$o" ] || echo "options changed: $o -> $-"
   printf "rc=%s to=%s pid=[%s]\n" "$RUN_RC" "$RUN_TIMED_OUT" "$RUN_PID"' _ "$LIB" 2>&1)"
 check $([ "$OUT" = "rc=0 to=0 pid=[]" ]; echo $?) \
-  "sourcing defines all five functions and RUN_RC=0 RUN_TIMED_OUT=0 RUN_PID=, sets no shell option" "$OUT"
+  "sourcing defines all six functions and RUN_RC=0 RUN_TIMED_OUT=0 RUN_PID=, sets no shell option" "$OUT"
 check $([ -z "$(env -i PATH="$PATH" "$BASH" -c '. "$1"' _ "$LIB" 2>&1)" ]; echo $?) "sourcing prints nothing"
 
 . "$LIB"
@@ -53,6 +54,14 @@ run_watched 10 "$T" /dev/null two bash -c 'cat; echo done'
 check $([ "$RUN_RC" = 0 ] && [ "$(cat "$T/two.out")" = done ]; echo $?) "stdin /dev/null ⇒ the child reads nothing, exit 0" "rc=$RUN_RC out=$(cat "$T/two.out")"
 rc=0; run_watched 10 "$T" /dev/null three bash -c 'exit 7' || rc=$?
 check $([ "$rc" = 0 ] && [ "$RUN_RC" = 7 ]; echo $?) "run_watched itself returns 0 whatever the child's exit (RUN_RC carries it)" "rc=$rc RUN_RC=$RUN_RC"
+o_before="$-"
+run_watched 10 "$T" /dev/null orphan bash -c 'sleep 60 & echo $! > "$1/orphan.pid"; exit 1' _ "$T"
+op="$(cat "$T/orphan.pid" 2>/dev/null)"
+gone=0; [ -n "$op" ] && wait_for_pid_gone "$op" 2 >/dev/null 2>&1 && gone=1
+[ "$gone" = 1 ] || { [ -z "$op" ] || kill -KILL "$op" 2>/dev/null; }
+check $([ "$gone" = 1 ] && [ "$RUN_RC" = 1 ] && [ "$-" = "$o_before" ]; echo $?) \
+  "a child that backgrounds a grandchild and exits 1 ⇒ the grandchild is gone when run_watched returns, the caller's options unchanged" \
+  "rc=$RUN_RC orphan=$op gone=$gone opts=$o_before->$-"
 
 echo "== W: the watchdog kills the whole tree =="
 cat > "$T/hang.sh" <<'EOF'

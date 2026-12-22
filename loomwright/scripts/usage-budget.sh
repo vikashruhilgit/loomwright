@@ -38,7 +38,9 @@
 #                  runnable; `off (LOOMWRIGHT_BUDGET=off)`.
 # A caller that reads EMPTY output treats it as unknown (its own empty_output reason). The one exception to
 # exit 0 is a signal: TERM / INT / HUP end it with 143 / 130 / 129 and no line, after killing the command's
-# process tree and removing the temp dir.
+# process tree and removing the temp dir. On every path the command runs as the leader of its own process
+# group, and whatever is left in that group is killed before the answer is read, so nothing it backgrounded
+# outlives the reader.
 #
 # ENV (this header is the authority for the settings this reader reads):
 #   LOOMWRIGHT_BUDGET_CMD          the path of the owner's budget command: an executable regular file, run
@@ -79,7 +81,7 @@ RW_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-watched-lib.sh"
 
 TMPD=""
 cleanup() {
-  if [ -n "${RUN_PID:-}" ]; then kill_tree "$RUN_PID"; fi
+  if [ -n "${RUN_PID:-}" ]; then kill_tree "$RUN_PID"; kill_group "$RUN_PID"; fi
   if [ -n "$TMPD" ]; then rm -rf "$TMPD"; fi
 }
 trap cleanup EXIT
