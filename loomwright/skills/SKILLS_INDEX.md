@@ -30,7 +30,7 @@ Comprehensive index of all skills available in the Loomwright plugin.
 | PR Postmortem | `pr-postmortem/` | `/pr-postmortem` (slash command, reference) | ~1,400 | 1.3.0 | 2026-06-13 |
 | Setup | `setup/` | `/setup` (slash command, read at Step 0) | ~1,900 | 1.4.1 | 2026-10-02 |
 | Brain Context | `brain-context/` | Launch Pad / Orchestrator (on-demand Read — deliberately NOT preloaded) | ~1,600–1,700 | 1.2.0 | 2026-08-17 |
-| Rules | `rules/` | `/rules` (slash command, reference) | ~1,900 | 1.4.1 | 2026-09-06 |
+| Rules | `rules/` | `/rules` (slash command, reference) | ~1,900 | 1.4.2 | 2026-12-22 |
 
 [^al-tokens]: The `autonomous-loop` skill is intentionally larger than the other reference-category skills (~500–600 tokens). It encodes the full `/autonomous` orchestration protocol (loop phases, EVALUATE branching, signal-extraction algorithms, refined-requirement templates, `AUTONOMOUS_RUN` summary format, failure-modes table) — comprehensive by design because it is the single source of truth for the loop's behavior, read at runtime by the main thread via Step 0. The multi-iteration-only protocol (EVALUATE, stacked branches, the rubric gates, rubric auto-authoring and freeze) lives in `multi-iteration.md`, which Step 0 reads only when the run is not `--single-iteration`, so a single-iteration run (every `/automate` item) pays only for `SKILL.md`.
 

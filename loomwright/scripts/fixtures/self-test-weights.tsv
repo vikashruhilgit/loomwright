@@ -234,7 +234,7 @@
 20	loomwright/scripts/test-setup-providers.sh
 101	loomwright/scripts/test-setup-routing.sh
 1	loomwright/scripts/test-setup-statusline.sh
-2	loomwright/scripts/test-skill-frontmatter.sh
+7	loomwright/scripts/test-skill-frontmatter.sh
 1	loomwright/scripts/test-skills-index-companion.sh
 9	loomwright/scripts/test-split-part-guards.sh
 1	loomwright/scripts/test-stamp-requirement-status.sh
