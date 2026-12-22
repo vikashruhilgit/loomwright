@@ -377,9 +377,13 @@ if [ "${1:-}" = "api" ] && [ "${2:-}" = "--method" ] && case "${4:-}" in repos/*
 fi
 if [ "${1:-}" = "api" ] && case "${2:-}" in repos/*/compare/*) true ;; *) false ;; esac; then
   # condition 9's base compare: compare.json (default behind_by 0 — the head contains the base), logged to
-  # compare.log; a compare-fail marker exits 1; a compare-sleep file holds the call that many seconds
+  # compare.log; a compare-fail marker exits 1; a compare-sleep file holds the call that many seconds.
+  # Order matters: compare-sleep is read BEFORE the compare.log line is written. A concurrent case (06c W5/W6)
+  # treats that line as "this call is asleep under the lock" and deletes compare-sleep at once; read after the
+  # log write, a delete landing in between would skip the sleep and let the holder release before the waiter.
+  cs="$(cat "$GH_STUB_DIR/compare-sleep" 2>/dev/null)" || cs=""
   echo "${2:-}" >> "$GH_STUB_DIR/compare.log"
-  if [ -f "$GH_STUB_DIR/compare-sleep" ]; then sleep "$(cat "$GH_STUB_DIR/compare-sleep")"; fi
+  if [ -n "$cs" ]; then sleep "$cs"; fi
   if [ -f "$GH_STUB_DIR/compare-fail" ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
   # compare-moves: the base moves once a merge went through (merge.log holds a MERGE_CALLED line), as GitHub's does
   if [ -f "$GH_STUB_DIR/compare-moves" ] && grep -q '^MERGE_CALLED' "$GH_STUB_DIR/merge.log" 2>/dev/null; then
