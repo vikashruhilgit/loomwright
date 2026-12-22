@@ -1,5 +1,7 @@
 call: --job .supervisor/jobs/pending/2026-10-17-golden-exec.md --skip-preflight-sync --non-interactive
 expect: spawn
+# the marker the real INIT arm writes (the recorder stub does not): the unattended Phase 3 marker check reads armed
+file: .supervisor/guard/$SID.json '{"session_id":"golden-execute-adjudication-non-interactive","by":"test"}'
 call: --result '{"confirmed":true}'
 expect: spawn
 call: --result '{"confirmed":true}'

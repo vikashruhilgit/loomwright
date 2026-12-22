@@ -1,0 +1,8 @@
+$ call: --job .supervisor/jobs/pending/2026-12-22-golden-tg-park.md --non-interactive
+{"do":"spawn","step":"init","session_id":"golden-tg-park","job":".supervisor/jobs/in-progress/2026-12-22-golden-tg-park.md","branch":null,"what":"context-keeper","agent":"loomwright:context-keeper","state_file":".supervisor/state.md","ops":["Context-Keeper(operation: initialize, config: {\"max_workers\":2,\"mode\":\"parallel\",\"cost_profile\":\"default\"}, session: {\"session_id\":\"golden-tg-park\",\"task_id\":\"2026-12-22-golden-tg-park\"})","Context-Keeper(operation: clear_flag, key: \"base_mismatch_detected\")","Context-Keeper(operation: clear_flag, key: \"non_interactive\")","Context-Keeper(operation: set_flag, key: \"non_interactive\", value: {\"set_at\":\"<TS>\",\"source\":\"supervisor_flag\"})","Context-Keeper(operation: record_decision, phase: INIT, decision: \"guard_armed: failed: guard_arm_failed: no session id\", rationale: \"guard-arm.sh arm supervisor exited 3\")"],"then":"--result {\"confirmed\": true} once Context-Keeper applied every op, in order"}
+= 0
+$ call: --result '{"confirmed":true}'
+{"do":"park","step":"init-stop","session_id":"golden-tg-park","job":".supervisor/jobs/failed/2026-12-22-golden-tg-park.md","branch":null,"status":"failed","error":"test_guard_unarmed","preflight_sync":null,"message":"The test-integrity guard did not arm (guard_arm_failed: no session id) and this run is unattended (--non-interactive), so it stops before any branch, worktree or worker. Fix the cause and re-run, or pass --skip-test-guard to proceed unguarded (recorded as guard_armed: skipped_by_flag). Nothing was acquired; the job brief is in failed/."}
+= 0
+$ call: --result '{"confirmed":true}'
+= 2
