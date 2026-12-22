@@ -44,7 +44,7 @@ With a lane table, the document is `_lanes_status_doc`'s object with four run-le
 | `hold` | object \| null | The run's hold under load (`automate-hold.sh`): `{state, by, since, reason, scope}`, the hold object of `automate-hold-json.md`; `null` when the run is not held, the run file is missing, or the hold cannot be read (fail-SAFE) |
 | `fill` | object \| null | The run's last lane fill, as `automate-lanes.sh lane-fill --write` recorded it in `<primary>/.supervisor/automate/<parent_run_id>.fill.json`: why the fill runs fewer lanes than `--parallel N`. `null` when the run never recorded one, or the record cannot be read (fail-SAFE). Keys below |
 
-**`fill`** (`scripts/automate-lanes.d/fill.sh`; a client shows `line`, or one row per `slots[]`):
+**`fill`** (`scripts/automate-lanes.d/fill.sh`; a client shows `line`, or one row per `slots[]`). It is the RECORD of the last `--write`, and goes stale when a lane starts or stops without a fill being recorded; the same reading computed now, with a reason for every queued item, is `lane-fill <parent_runfile> --json` (`lane-fill-json.md`, the cockpit report `fill-plan`):
 
 | Key | Type | Meaning |
 |---|---|---|

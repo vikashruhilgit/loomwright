@@ -1,0 +1,216 @@
+{
+  "schema_version": 1,
+  "status": "ok",
+  "reason": null,
+  "parent_run_id": "automate-2026-12-21-090001",
+  "at": "<TS>",
+  "running": 1,
+  "max": 5,
+  "occupied": 2,
+  "free": 3,
+  "queued": 15,
+  "line": "fill: running 1 of 5 lanes — slot 1: L12 (reqs/provider.md) is held: load overloaded (clears when: it starts itself once the load drops or the hold is released); slot 2: reqs/cfg-a.md can start now and holds no lane yet (fixable: the next fill starts it with lane-create and lane-launch); slot 3: reqs/routing.md can start now and holds no lane yet (fixable: the next fill starts it with lane-create and lane-launch); slot 4: reqs/docs.md can start now and holds no lane yet (fixable: the next fill starts it with lane-create and lane-launch)",
+  "slots": [
+    {
+      "slot": 1,
+      "kind": "hold",
+      "text": "L12 (reqs/provider.md) is held: load overloaded",
+      "fixable": false,
+      "fix": "it starts itself once the load drops or the hold is released",
+      "item": "reqs/provider.md",
+      "lane": "L12",
+      "card": null
+    },
+    {
+      "slot": 2,
+      "kind": "not_started",
+      "text": "reqs/cfg-a.md can start now and holds no lane yet",
+      "fixable": true,
+      "fix": "the next fill starts it with lane-create and lane-launch",
+      "item": "reqs/cfg-a.md",
+      "lane": null,
+      "card": null
+    },
+    {
+      "slot": 3,
+      "kind": "not_started",
+      "text": "reqs/routing.md can start now and holds no lane yet",
+      "fixable": true,
+      "fix": "the next fill starts it with lane-create and lane-launch",
+      "item": "reqs/routing.md",
+      "lane": null,
+      "card": null
+    },
+    {
+      "slot": 4,
+      "kind": "not_started",
+      "text": "reqs/docs.md can start now and holds no lane yet",
+      "fixable": true,
+      "fix": "the next fill starts it with lane-create and lane-launch",
+      "item": "reqs/docs.md",
+      "lane": null,
+      "card": null
+    }
+  ],
+  "items": [
+    {
+      "item": "reqs/claim.md",
+      "lane": "L11",
+      "kind": "running",
+      "text": "L11 (reqs/claim.md) is running",
+      "fixable": false,
+      "fix": "nothing to fix: it holds its slot",
+      "companion_lane": null,
+      "card": null
+    },
+    {
+      "item": "reqs/budget.md",
+      "lane": null,
+      "kind": "waiting_on_item",
+      "text": "reqs/budget.md: waiting on reqs/claim.md (L11)",
+      "fixable": false,
+      "fix": "it starts once reqs/claim.md merges",
+      "companion_lane": "L11",
+      "card": null
+    },
+    {
+      "item": "reqs/drain.md",
+      "lane": null,
+      "kind": "same_files",
+      "text": "reqs/drain.md: same files as L11 (reqs/claim.md): docs/ARCHITECTURE_CONTRACTS.md (both items declare it)",
+      "fixable": false,
+      "fix": "it frees once L11 merges",
+      "companion_lane": "L11",
+      "card": null
+    },
+    {
+      "item": "reqs/verdict.md",
+      "lane": null,
+      "kind": "same_files",
+      "text": "reqs/verdict.md: same files as L11 (reqs/claim.md): docs/ARCHITECTURE_CONTRACTS.md (both items declare it)",
+      "fixable": false,
+      "fix": "it frees once L11 merges",
+      "companion_lane": "L11",
+      "card": null
+    },
+    {
+      "item": "reqs/gate-auto.md",
+      "lane": null,
+      "kind": "waiting_on_item",
+      "text": "reqs/gate-auto.md: waiting on reqs/verdict.md",
+      "fixable": false,
+      "fix": "it starts once reqs/verdict.md merges",
+      "companion_lane": null,
+      "card": null
+    },
+    {
+      "item": "reqs/guard.md",
+      "lane": null,
+      "kind": "same_files",
+      "text": "reqs/guard.md: same files as L11 (reqs/claim.md): docs/ARCHITECTURE_CONTRACTS.md (both items declare it)",
+      "fixable": false,
+      "fix": "it frees once L11 merges",
+      "companion_lane": "L11",
+      "card": null
+    },
+    {
+      "item": "reqs/cfg-a.md",
+      "lane": null,
+      "kind": "not_started",
+      "text": "reqs/cfg-a.md can start now and holds no lane yet",
+      "fixable": true,
+      "fix": "the next fill starts it with lane-create and lane-launch",
+      "companion_lane": null,
+      "card": null
+    },
+    {
+      "item": "reqs/cfg-b.md",
+      "lane": null,
+      "kind": "waiting_on_item",
+      "text": "reqs/cfg-b.md: waiting on reqs/cfg-a.md",
+      "fixable": false,
+      "fix": "it starts once reqs/cfg-a.md merges",
+      "companion_lane": null,
+      "card": null
+    },
+    {
+      "item": "reqs/cfg-c.md",
+      "lane": null,
+      "kind": "waiting_on_item",
+      "text": "reqs/cfg-c.md: waiting on reqs/cfg-a.md",
+      "fixable": false,
+      "fix": "it starts once reqs/cfg-a.md merges",
+      "companion_lane": null,
+      "card": null
+    },
+    {
+      "item": "reqs/headless.md",
+      "lane": null,
+      "kind": "no_touches",
+      "text": "reqs/headless.md has no usable ## Touches (declared unknown), so it runs alone",
+      "fixable": true,
+      "fix": "add a ## Touches section (plan-waves reqs/headless.md --lint shows what is wrong)",
+      "companion_lane": null,
+      "card": null
+    },
+    {
+      "item": "reqs/replay.md",
+      "lane": null,
+      "kind": "waiting_on_item",
+      "text": "reqs/replay.md: waiting on reqs/verdict.md",
+      "fixable": false,
+      "fix": "it starts once reqs/verdict.md merges",
+      "companion_lane": null,
+      "card": null
+    },
+    {
+      "item": "reqs/routing.md",
+      "lane": null,
+      "kind": "not_started",
+      "text": "reqs/routing.md can start now and holds no lane yet",
+      "fixable": true,
+      "fix": "the next fill starts it with lane-create and lane-launch",
+      "companion_lane": null,
+      "card": null
+    },
+    {
+      "item": "reqs/docs.md",
+      "lane": null,
+      "kind": "not_started",
+      "text": "reqs/docs.md can start now and holds no lane yet",
+      "fixable": true,
+      "fix": "the next fill starts it with lane-create and lane-launch",
+      "companion_lane": null,
+      "card": null
+    },
+    {
+      "item": "reqs/ui.md",
+      "lane": null,
+      "kind": "no_free_slot",
+      "text": "reqs/ui.md: nothing but a free slot keeps it (all 5 slots are taken, counting the items this fill starts)",
+      "fixable": false,
+      "fix": "it starts at the next fill that has a free slot",
+      "companion_lane": null,
+      "card": null
+    },
+    {
+      "item": "reqs/provider.md",
+      "lane": "L12",
+      "kind": "hold",
+      "text": "L12 (reqs/provider.md) is held: load overloaded",
+      "fixable": false,
+      "fix": "it starts itself once the load drops or the hold is released",
+      "companion_lane": null,
+      "card": null
+    }
+  ],
+  "counts": {
+    "running": 1,
+    "waiting_on_item": 5,
+    "same_files": 3,
+    "not_started": 3,
+    "no_touches": 1,
+    "no_free_slot": 1,
+    "hold": 1
+  }
+}

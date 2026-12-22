@@ -17,6 +17,9 @@
 #   (S)  every signal's field resolves (RFC 6901: array indices resolve) in its report's output, numeric for
 #        gt/gte/lt/lte, an array, object or string for empty/non_empty, and a scalar for eq/ne
 #   (H)  a report declared host_mode_safe: true leaves `git status --porcelain --ignored` unchanged
+#   (I)  a report that declares needs_input is run with each placeholder filled: `<runfile>` with a seeded parent run
+#        file in the scratch checkout (created before the first such report runs, so H still compares that report's
+#        own before and after); any other placeholder has no test value and fails
 #   (A)  each action's args, its placeholders filled with a path that is not a run file and dummy values, are
 #        accepted by the script's own parser (no usage error, exit 2) and write nothing in the checkout
 # Hermetic except for what the reports read themselves (the process table, the disks); no network is needed —
@@ -62,6 +65,16 @@ snapshot() {
   ( cd "$co" && find . -path ./.git -prune -o -type f -print | env LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done )
 }
 
+# seed_run — a parent run file (two lanes' worth of `- parallel:`, the one requirement queued) for a report that
+# takes <runfile>; committed, so the checkout is clean again before the report runs.
+seedrun="$co/.supervisor/automate/automate-2026-01-01-000000.md"
+seed_run() {
+  mkdir -p "$co/.supervisor/automate"
+  printf '# Automate Run: automate-2026-01-01-000000\n\n## Status: running\n\n## Run Config\n- mode: safe | limit: 1\n- parallel: 2\n\n## Queue\n- [ ] .supervisor/requirements/q/01-one.md\n\n## Current\n- item: null | status: null\n\n## Progress\n- 2026-01-01T00:00:00Z run created\n' > "$seedrun"
+  git -C "$co" add -A >/dev/null 2>&1
+  git -C "$co" -c user.email=t@example.invalid -c user.name=t commit -q -m seed-run >/dev/null 2>&1
+}
+
 # jtype VALUE-JSON — prints the JSON type name of one value
 jtype() { jq -r 'type' <<<"$1"; }
 
@@ -88,7 +101,16 @@ while [ "$i" -lt "$nrep" ]; do
   r="$(jq -c ".reports[$i]" "$SRC")"; i=$((i + 1))
   name="$(jq -r '.name' <<<"$r")"; script="$(jq -r '.script' <<<"$r")"
   fmt="$(jq -r '.check.format' <<<"$r")"; sv="$(jq -c '.schema_version' <<<"$r")"; safe="$(jq -r '.host_mode_safe' <<<"$r")"
-  args=(); while IFS= read -r a; do args+=("$a"); done < <(jq -r '.args[]' <<<"$r")
+  args=(); unfilled=""
+  while IFS= read -r a; do
+    case "$a" in
+      "<runfile>") [ -f "$seedrun" ] || seed_run; args+=("$seedrun") ;;
+      "<"*">") unfilled="$unfilled $a"; args+=("$a") ;;
+      *) args+=("$a") ;;
+    esac
+  done < <(jq -r '.args[]' <<<"$r")
+  [ -z "$unfilled" ] || { no "I  $name: no test value for placeholder(s)$unfilled"; continue; }
+  case " ${args[*]-} " in *" $seedrun "*) ok "I  $name: <runfile> filled with a seeded parent run file" ;; esac
   before="$(snapshot)"
   out="$tmp/$name.out"
   ( cd "$co" && LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR="$state" bash "$PLUGIN/$script" ${args[@]+"${args[@]}"} ) >"$out" 2>"$tmp/$name.err" </dev/null
