@@ -34,7 +34,7 @@ effect_by: {rules: local-write, statusline: local-write, base-branch: local-writ
 - **module** (optional): one of `observability`, `telemetry`, `notifications`, `webhook`, `beads`, `mysql-mcp`, `memory`, `rules`, `statusline`, `base-branch`, `providers`, `automate` — the `skills/setup/SKILL.md` Pattern 2 registry is the authority (`test-setup-module-registry.sh` checks this list against it).
   - If omitted: run the full status dashboard, then offer configuration via `AskUserQuestion` (multi-select).
   - If `--help`, `-h` or `help`, or unrecognised: see Help and unknown module below — never the dashboard.
-- **subcommand** (optional, second positional arg): one from the module's registry Subcommands cell (the help prints them; every `status` is a read-only report). If omitted, the module's check step decides — e.g. observability: unconfigured → offer `init`; configured → offer `status` / `remove` / reconfigure. Why a module requires or lacks `remove`, or never replaces a foreign status line unasked: its registry row and part.
+- **subcommand** (optional, second positional arg): one from the module's registry Subcommands cell (the help prints them; every `status` changes no setting). If omitted, the module's check step decides — e.g. observability: unconfigured → offer `init`; configured → offer `status` / `remove` / reconfigure. Why a module requires or lacks `remove`, or never replaces a foreign status line unasked: its registry row and part.
 
 ## What This Does
 
@@ -54,7 +54,7 @@ Settled design facts (do not re-litigate at runtime):
 
 # Agent Prompt
 
-You are handling the `/setup` slash command inline on the main thread. Parse the FIRST positional argument as the module and the SECOND as the subcommand — one from that module's Subcommands cell in the skill's Pattern 2 registry. For `memory status`, `rules status`, `base-branch status`, `providers status` and `automate status`, run the Check + Report steps ONLY and STOP — they are read-only, so never fall through to that module's Offer/Apply flow.
+You are handling the `/setup` slash command inline on the main thread. Parse the FIRST positional argument as the module and the SECOND as the subcommand — one from that module's Subcommands cell in the skill's Pattern 2 registry. For `memory status`, `rules status`, `base-branch status`, `providers status` and `automate status`, run the Check + Report steps ONLY and STOP — they change no setting (`providers` only caches its verdicts): never fall through to that module's Offer/Apply flow.
 
 ## Step 0 — Load the protocol authority (every invocation)
 
