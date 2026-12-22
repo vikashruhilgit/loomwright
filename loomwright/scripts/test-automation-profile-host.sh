@@ -45,7 +45,7 @@ COCKPIT="$PLUGIN/docs/cockpit.json"
 CAPS="$PLUGIN/capabilities.json"
 SAMPLE="$PLUGIN/docs/host-surfaces-samples/automation-profile.get.json"
 SIBLINGS="resolve-egress-config.sh resolve-base-branch.sh drain-gh-read.sh required-checks-rulesets.sh required-checks-named.sh protection-paid-plan.sh"
-KEY_ORDER='["merge","after_merge","cleanup","required_reviews","trust_unprotected","ignore_checks","required_checks","auto_gates","wave","ci_gate","check_wait_max"]'
+KEY_ORDER='["merge","after_merge","cleanup","required_reviews","trust_unprotected","ignore_checks","required_checks","auto_gates","wave","ci_gate","check_wait_max","risk_paths"]'
 
 pass=0; fail=0
 ok() { pass=$((pass+1)); printf '  ok   %s\n' "$1"; }
@@ -78,7 +78,7 @@ sum() { if [ -e "$1" ]; then cksum < "$1"; else echo absent; fi; }
 plant() { mkdir -p "$1"; printf '%s' "$2" > "$1/automation.json"; }
 tree_sum() { ( cd "$1" && find . -path ./.git -prune -o -type f -print | env LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done ); }
 
-FULL_SET=(merge=auto after_merge=continue cleanup=auto required_reviews=2 trust_unprotected=true auto_gates=false wave=off 'ignore_checks=["q\"b\\s é"]' 'required_checks=["ci"]' ci_gate=local check_wait_max=5400)
+FULL_SET=(merge=auto after_merge=continue cleanup=auto required_reviews=2 trust_unprotected=true auto_gates=false wave=off 'ignore_checks=["q\"b\\s é"]' 'required_checks=["ci"]' ci_gate=local check_wait_max=5400 'risk_paths=["hooks/"]')
 
 c_json_shape() {
   local s="$1" d out other
@@ -91,8 +91,8 @@ c_json_shape() {
     and .schema_version == 1 and .repo == "owner/repo" and .advisory == null
     and (.keys | keys_unsorted) == $order
     and all(.keys[]; (keys_unsorted == ["value","source","not_yet_read"]) and .source == "profile")
-    and ([.keys[] | .value | type] == ["string","string","string","number","boolean","array","array","boolean","string","string","number"])
-    and ([.keys[] | .not_yet_read] == [false,false,false,false,false,true,true,true,false,false,false])
+    and ([.keys[] | .value | type] == ["string","string","string","number","boolean","array","array","boolean","string","string","number","array"])
+    and ([.keys[] | .not_yet_read] == [false,false,false,false,false,true,true,true,false,false,false,false])
     and .keys.merge.value == "auto" and .keys.required_reviews.value == 2 and .keys.trust_unprotected.value == true
     and .keys.required_checks.value == ["ci"] and .keys.auto_gates.value == false and .keys.wave.value == "off" and .keys.ci_gate.value == "local" and .keys.check_wait_max.value == 5400' >/dev/null \
     || { echo "shape: $out"; return 1; }
@@ -154,7 +154,8 @@ required_checks: [] (source: default) (not yet read: the drain, gate and gate-au
 auto_gates: true (source: default) (not yet read: the drain, gate and gate-auto read .supervisor/config.json for this key)
 wave: on (source: default)
 ci_gate: auto (source: default)
-check_wait_max: 3600 (source: default)"
+check_wait_max: 3600 (source: default)
+risk_paths: [] (source: default)"
   [ "$out" = "$want" ] || { echo "text get: $out"; return 1; }
   [ "$(ap "$s" "$d" get "$R" merge)" = "merge: auto (source: profile)" ] || { echo "get <key>"; return 1; }
   [ "$(ap "$s" "$d" get "$R" merge --value)" = auto ] || { echo "get <key> --value"; return 1; }
@@ -191,7 +192,7 @@ merge|yes
 required_reviews|-1
 EOF
   e1="$(apc "$s" "$d" set --key bogus --value 1 --by studio 2>&1 >/dev/null)"
-  [ "$e1" = "automation_profile_refused bogus — not a profile key (keys: merge after_merge cleanup required_reviews trust_unprotected ignore_checks required_checks auto_gates wave ci_gate check_wait_max)" ] \
+  [ "$e1" = "automation_profile_refused bogus — not a profile key (keys: merge after_merge cleanup required_reviews trust_unprotected ignore_checks required_checks auto_gates wave ci_gate check_wait_max risk_paths)" ] \
     || { echo "unknown key line: $e1"; return 1; }
   rc1=0; e1="$(apc "$s" "$d" set --key merge --value auto --key merge --value ask --by studio 2>&1 >/dev/null)" || rc1=$?
   rc2=0; e2="$(ap "$s" "$d" set "$R" merge=auto merge=ask --by studio 2>&1 >/dev/null)" || rc2=$?

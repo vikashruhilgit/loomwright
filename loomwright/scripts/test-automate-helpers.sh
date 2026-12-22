@@ -560,7 +560,10 @@ if [ -n "$TAH_ONLY" ]; then rm -rf "$SPLIT_D"; fi
 # Its second review fix moves the malformed classic bypass allowance into the classic branch of condition 4: it now
 # parks protection_unreadable before the rules read (the classic read's park), and the park-order comment follows —
 # a gate change.
-GE_BODY_CKSUM="2368588355 43329"
+# Re-pinned for owner-risk-policy (owner decision R5 amended 2026-12-22): condition 6 passes `--owner-policy`, so
+# classify-risk.sh reads the owner's per-repo `risk_paths` from the user-scope automation profile itself — a gate
+# change.
+GE_BODY_CKSUM="1175150796 43707"
 ge_got="$(awk '/^gate_eval\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$HERE/automate-helpers.sh" | cksum | tr -s ' \t' ' ')"
 if [ "$ge_got" = "$GE_BODY_CKSUM" ]; then ok "gate_eval() body unchanged (cksum $GE_BODY_CKSUM)"
 else no "gate_eval() body changed: cksum '$ge_got', pinned '$GE_BODY_CKSUM'"; fi
