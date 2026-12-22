@@ -71,7 +71,8 @@ mv_ac1() {  # mv_ac1 <gate dir> — 0 when the all-pass verdict is right; MV_WHY
   [ -z "$(mv_mutating)" ] || MV_WHY="$MV_WHY mutating=$(mv_mutating | tr '\n' ' ')"
   [ -z "$MV_WHY" ]
 }
-reset_live; gate "$(pass_ctx)"; MV1_GATE="$RUN_OUT"
+# MV_WHY is set before any `&&` chain that may skip the function setting it: a failure branch reads it under `set -u`.
+reset_live; gate "$(pass_ctx)"; MV1_GATE="$RUN_OUT"; MV_WHY=""
 if [ "$MV1_GATE" = MERGE ] && mv_ac1 "$GWD"; then
   ok "MV1 (AC1) all-pass fixture: gate-eval MERGEs; merge-verdict prints one object, would_merge true, park_reason null, every condition pass (rubric not_applicable), 0 merges, only read gh calls (logged)"
 else
@@ -133,6 +134,7 @@ mv_ac4() {  # mv_ac4 <gate dir> — no --ctx: drain-backed ids not_run naming th
   for id in risk-called rules-called compare rulesets; do [ -f "$GH_STUB_DIR/$id.log" ] || MV_WHY="$MV_WHY no-$id-read"; done
   [ -z "$MV_WHY" ]
 }
+MV_WHY=""
 if [ "$MV_CODE_DRAIN" = "cond1_drain cond1b_termination cond1c_ci_untrusted cond1_drain_crosscheck cond2_ready_sha cond5_rubric" ] \
    && [ "$MV_DOC_DRAIN" = "$MV_CODE_DRAIN" ] && mv_ac4 "$GWD"; then
   ok "MV4 (AC4) no --ctx: conditions 1, 1b, 1c, the drain cross-check, cond 2's ready_sha check and the rubric are not_run naming the owned drain; every live condition was read and passes; would_merge false"
@@ -254,22 +256,37 @@ else
 fi
 reset_live
 
-# ---- AC12 — jq missing: one stderr line, empty stdout, non-zero --------------------------------------------------------
-MV12_OUT="$( env PATH="$BIN:$PATH" GH_STUB_DIR="$GH_STUB_DIR" HOME="$WD/nohome" LOOMWRIGHT_JQ_BIN="$WD/no-such-jq" bash "$GWD/automate-helpers.sh" merge-verdict "$PR" --root "$E_ROOT" 2>"$WD/mv12-err.txt" )"; MV12_RC=$?
-if [ -z "$MV12_OUT" ] && [ "$MV12_RC" -ne 0 ] && [ "$(grep -c . "$WD/mv12-err.txt")" -eq 1 ] && grep -q 'jq' "$WD/mv12-err.txt" \
-   && grep -q 'jq.* missing' "$MV_DOC"; then
-  ok "MV12 (AC12) jq missing: exactly one stderr line naming jq, empty stdout, exit $MV12_RC (the doc says so)"
-else
-  no "MV12 (AC12) wrong (rc=$MV12_RC stdout='$MV12_OUT' stderr='$(cat "$WD/mv12-err.txt")')"
-fi
-
-# ---- AC13 — gated mutants of the bundle ------------------------------------------------------------------------------
+# ---- AC12 — jq missing: the guard's own one stderr line, empty stdout, exit 1 ----------------------------------------------
+# The fixture binary's path names no `jq`, and the guard's exact line is asserted, so bash's own "No such file" (127)
+# for the missing binary cannot satisfy it; mutant (g) deletes the guard and must turn the check red.
+mv_ac12() {  # mv_ac12 <gate dir> — 0 when merge-verdict with no jq prints exactly the guard's line; MV12_* set
+  MV12_BIN="$WD/absent-bin/nothing-here"
+  MV12_OUT="$( env PATH="$BIN:$PATH" GH_STUB_DIR="$GH_STUB_DIR" HOME="$WD/nohome" LOOMWRIGHT_JQ_BIN="$MV12_BIN" bash "$1/automate-helpers.sh" merge-verdict "$PR" --root "$E_ROOT" 2>"$WD/mv12-err.txt" )"; MV12_RC=$?
+  MV12_ERR="$(cat "$WD/mv12-err.txt")"
+  [ -z "$MV12_OUT" ] && [ "$MV12_RC" -eq 1 ] \
+    && [ "$MV12_ERR" = "automate-helpers: merge-verdict: jq not found ($MV12_BIN): no verdict" ]
+}
 mv_mut() {  # mv_mut <sed-expr> <marker> — a gated mutant copy of $GWD (non-empty, differs, bash -n, marker), or nothing
   local d; d="$(mktemp -d)"; cp -R "$GWD/." "$d/"
   sed "$1" "$GWD/automate-helpers.sh" > "$d/automate-helpers.sh"
   if [ -s "$d/automate-helpers.sh" ] && ! cmp -s "$GWD/automate-helpers.sh" "$d/automate-helpers.sh" \
      && bash -n "$d/automate-helpers.sh" 2>/dev/null && grep -qF -- "$2" "$d/automate-helpers.sh"; then printf '%s' "$d"; else rm -rf "$d"; fi
 }
+MV12=""
+mv_ac12 "$GWD" || MV12="$MV12 [rc=$MV12_RC stdout='$MV12_OUT' stderr='$MV12_ERR']"
+case "$MV12_BIN" in *jq*) MV12="$MV12 [the fixture path names jq: $MV12_BIN]" ;; esac
+grep -q 'jq.* missing' "$MV_DOC" || MV12="$MV12 [the doc does not name the jq-missing exit]"
+MG="$(mv_mut 's/^  command -v "\$JQ" >\/dev\/null 2>&1 || { echo "automate-helpers: merge-verdict: jq not found.*$/  : # MV12-MUT-G/' 'MV12-MUT-G')"
+if [ -z "$MG" ]; then MV12="$MV12 [mutant (g) was not gated]"
+else mv_ac12 "$MG" && MV12="$MV12 [(g) the jq guard deleted stayed green]"; fi
+rm -rf "$MG"
+if [ -z "$MV12" ]; then
+  ok "MV12 (AC12) jq missing: exactly the guard's one stderr line, empty stdout, exit 1 (the doc says so); mutant (g), the guard deleted, turns it red"
+else
+  no "MV12 (AC12) wrong:$MV12"
+fi
+
+# ---- AC13 — gated mutants of the bundle ------------------------------------------------------------------------------
 mv_pair() {  # mv_pair <gate dir> — 0 when gate-eval's PARK text equals merge-verdict's park_reason on a high-risk fixture
   reset_live; printf '%s\n' '{"high_risk": true, "reasons": ["r1"]}' > "$GH_STUB_DIR/risk.json"
   gate_in "$1" "$(pass_ctx)"; MV_PG="$RUN_OUT"
@@ -278,7 +295,7 @@ mv_pair() {  # mv_pair <gate dir> — 0 when gate-eval's PARK text equals merge-
   [ "$MV_PG" = "PARK: high_risk_diff (r1)" ] && [ "PARK: $(mvj '.park_reason')" = "$MV_PG" ]
 }
 MV13=""
-MA="$(mv_mut 's/^  _mv_emit "\$vrun"$/  _mv_emit "$vrun"; _ge_locked_merge "$url" "$owner" "$repo" "$live_base" "$live_head" # MV13-MUT-A/' 'MV13-MUT-A')"
+MA="$(mv_mut 's/^  _mv_emit "\$_mv_vrun"$/  _mv_emit "$_mv_vrun"; _ge_locked_merge "$url" "$owner" "$repo" "$live_base" "$live_head" # MV13-MUT-A/' 'MV13-MUT-A')"
 MB="$(mv_mut 's/(\$conditions | map(select(\.status != "pass" and \.status != "not_applicable")))/($conditions | map(select(.status != "pass" and .status != "not_applicable" and .status != "not_run" and "MV13-MUT-B" != ""))/' 'MV13-MUT-B')"
 MC="$(mv_mut 's/^    \[ -z "\$rr" \] && rr="no risk_reasons recorded"$/&; [ "${_ge_mode:-}" != verdict ] || rr="$rr [verdict]" # MV13-MUT-C/' 'MV13-MUT-C')"
 if [ -z "$MA" ] || [ -z "$MB" ] || [ -z "$MC" ]; then
@@ -321,38 +338,85 @@ else
   no "MV14 non-object ctx wrong:$MV14"
 fi
 
-# ---- MV15 — no condition code can tell the two modes apart (static) ---------------------------------------------------
-# A mode-dependent condition function is exactly what the AC2 twin pairs cannot see for a condition no captured part
-# reaches, so this check is structural: in the bundle and its family files, the runner's mode variable `_ge_mode` is read
-# only inside _ge_run itself, and nothing else in the gate's decision region (the id list through gate_eval()) reads the
-# verdict side's state (`_mv_*` / `_MV_*`) or the call stack (`FUNCNAME`). Mutant (c) of MV13 must turn it red.
+# ---- MV15 — no gate code can tell the two modes apart (static) ---------------------------------------------------------
+# A mode-dependent condition is exactly what the AC2 twin pairs cannot see for a condition no captured part reaches, so
+# this check is structural, over every file a condition function can reach in-process: automate-helpers.sh, every family
+# file but the merge-verdict assembler, and gate-ruleset-bypass.sh (cond 4 sources it). (1) The runner's mode variable
+# `_ge_mode` is read only inside _ge_run. (2) Outside _ge_run and merge_verdict nothing reads the verdict side's state
+# (`_mv_*` / `_MV_*`) or the call stack (`FUNCNAME`) — the condition functions AND every helper they call (`_ge_*`).
+# (3) merge_verdict's locals, which a condition function sees by dynamic scope, are each either declared by gate_eval
+# too (same name in both modes) or `_mv_`-prefixed, so (2) covers them. (4) Every function the assembler defines is
+# `_mv_`-prefixed, so a condition calling into it is caught by (2). Mutants (c) through (f) each turn it red.
 mv_static() {  # mv_static <file>… — every offending non-comment line, `<file>: <line>`; nothing when clean
   awk '
-    FNR == 1 { inrun = 0; region = 0; g = 0 }
-    /^_GE_CONDITION_IDS=/ { region = 1 }
+    FNR == 1 { inrun = 0; inmv = 0; asm = 0 }
+    $0 == "# >>> automate-helpers.d/merge-verdict.sh" { asm = 1 }
+    $0 == "# <<< automate-helpers.d/merge-verdict.sh" { asm = 0 }
+    asm { next }
     /^_ge_run\(\) \{/ { inrun = 1 }
+    /^merge_verdict\(\) \{/ { inmv = 1 }
     { code = $0; sub(/^[[:space:]]*#.*/, "", code) }
     !inrun && code ~ /_ge_mode/ { print FILENAME ": " $0 }
-    region && !inrun && code ~ /(_mv_|_MV_|FUNCNAME)/ { print FILENAME ": " $0 }
-    inrun && /^}/ { inrun = 0 }
-    region && /^gate_eval\(\) \{/ { g = 1 }
-    region && g && /^}/ { region = 0; g = 0 }' "$@"
+    !inrun && !inmv && code ~ /(_mv_|_MV_|FUNCNAME)/ { print FILENAME ": " $0 }
+    (inrun || inmv) && /^}/ { inrun = 0; inmv = 0 }' "$@"
+}
+mv_locals() {  # mv_locals <automate-helpers.sh> — each merge_verdict local neither _mv_-prefixed nor a gate_eval local
+  awk '
+    function names(line, fn,   n, i, t, a) {
+      sub(/^[[:space:]]*local[[:space:]]+/, "", line); n = split(line, a, /[[:space:]]+/)
+      for (i = 1; i <= n; i++) { t = a[i]; sub(/=.*/, "", t); if (t ~ /^[A-Za-z_][A-Za-z0-9_]*$/) seen[fn, t] = 1; if (t ~ /^[A-Za-z_][A-Za-z0-9_]*$/ && fn == "mv") mv[t] = 1 }
+    }
+    /^gate_eval\(\) \{/ { f = "ge" } /^merge_verdict\(\) \{/ { f = "mv" }
+    f != "" && /^[[:space:]]*local[[:space:]]/ { names($0, f) }
+    f != "" && /^}/ { f = "" }
+    END { for (t in mv) if (t !~ /^_mv_/ && !(("ge", t) in seen)) print "merge_verdict local: " t }' "$1"
+}
+mv_fam_fns() {  # mv_fam_fns <file> — each function the assembler defines that is not _mv_-prefixed (a bundle: its inlined part)
+  awk -v whole="$2" '$0 == "# >>> automate-helpers.d/merge-verdict.sh" { on = 1 } $0 == "# <<< automate-helpers.d/merge-verdict.sh" { on = 0 }
+    (on || whole) && /^[A-Za-z_][A-Za-z0-9_]*\(\) *\{/ { t = $0; sub(/\(.*/, "", t); if (t !~ /^_mv_/) print "assembler function: " t }' "$1"
+}
+# mv15_files <dir> — the scanned files: the dispatcher (source tree) or the bundle (a gate dir, $GWD: the families are
+# inlined, the assembler's part skipped by its markers), every family file but the assembler, and the bypass reader.
+mv15_files() {
+  local f; printf '%s\n' "$1/automate-helpers.sh"
+  for f in "$1"/automate-helpers.d/*.sh; do [ -f "$f" ] && [ "${f##*/}" != merge-verdict.sh ] && printf '%s\n' "$f"; done
+  printf '%s\n' "$1/gate-ruleset-bypass.sh"
+}
+mv15_all() {  # mv15_all <dir> — every finding of (1)-(4) over <dir>'s files; nothing when clean
+  local files=() f
+  while IFS= read -r f; do files+=("$f"); done < <(mv15_files "$1")
+  mv_static "${files[@]}"; mv_locals "$1/automate-helpers.sh"
+  if [ -f "$1/automate-helpers.d/merge-verdict.sh" ]; then mv_fam_fns "$1/automate-helpers.d/merge-verdict.sh" 1
+  else mv_fam_fns "$1/automate-helpers.sh" ""; fi
 }
 MV15=""
-MV15_REAL="$(mv_static "$HERE/automate-helpers.sh" "$HERE"/automate-helpers.d/*.sh)"
+for MV15_F in $(mv15_files "$HERE"); do [ -f "$MV15_F" ] || MV15="$MV15 [scanned file missing: $MV15_F]"; done
+MV15_REAL="$(mv15_all "$HERE")"
 [ -z "$MV15_REAL" ] || MV15="$MV15 [the real code: $(printf '%s' "$MV15_REAL" | head -n 3 | tr '\n' ';')]"
-grep -q '^_ge_run() {' "$HERE/automate-helpers.sh" && grep -q '_ge_mode' <(awk '/^_ge_run\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$HERE/automate-helpers.sh") \
+grep -q '_ge_mode' <(awk '/^_ge_run\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$HERE/automate-helpers.sh") \
   || MV15="$MV15 [positive control: _ge_run or its _ge_mode not found — the check reads nothing]"
+[ "$(mv_locals "$HERE/automate-helpers.sh" | grep -c .)$(awk '/^merge_verdict\(\) \{/ { on = 1 } on && /local .*_mv_vrun/ { print "y"; exit }' "$HERE/automate-helpers.sh")" = 0y ] \
+  || MV15="$MV15 [positive control: merge_verdict's _mv_vrun local not read — the locals check reads nothing]"
+# the mutants are scratch copies of the gate dir ($GWD: the bundle and gate-ruleset-bypass.sh), which must scan clean first
+MV15_GWD="$(mv15_all "$GWD")"
+[ -z "$MV15_GWD" ] || MV15="$MV15 [the un-mutated bundle: $(printf '%s' "$MV15_GWD" | head -n 3 | tr '\n' ';')]"
+[ -n "$(mv_fam_fns "$GWD/automate-helpers.sh" "" ; awk '$0 == "# >>> automate-helpers.d/merge-verdict.sh" { on = 1 } on && /^_mv_emit\(\)/ { print "y"; exit }' "$GWD/automate-helpers.sh")" ] \
+  || MV15="$MV15 [positive control: the bundle's inlined assembler part not found — (4) reads nothing there]"
 MC="$(mv_mut 's/^    \[ -z "\$rr" \] && rr="no risk_reasons recorded"$/&; [ "${_ge_mode:-}" != verdict ] || rr="$rr [verdict]" # MV13-MUT-C/' 'MV13-MUT-C')"
 MD="$(mv_mut 's/^        _ge_park "rules_cmd_disabled"; return 0 ;;$/        _ge_park "rules_cmd_disabled${_MV_ROWS:+ [verdict]}"; return 0 ;; # MV15-MUT-D/' 'MV15-MUT-D')"
-if [ -z "$MC" ] || [ -z "$MD" ]; then MV15="$MV15 [a mutant was not gated: c='$MC' d='$MD']"
+ME="$(mv_mut 's/^  local url="\${1:-}" ctx="" root="\." _mv_vrun=""$/& vmode=v # MV15-MUT-E/;s/^        _ge_park "rules_cmd_disabled"; return 0 ;;$/        _ge_park "rules_cmd_disabled${vmode+ [verdict]}"; return 0 ;;/' 'MV15-MUT-E')"
+MF="$(mv_mut 's/^_ge_merge_overlap() {$/& [ -z "${_MV_ROWS:-}" ] || return 0; # MV15-MUT-F/' 'MV15-MUT-F')"
+if [ -z "$MC" ] || [ -z "$MD" ] || [ -z "$ME" ] || [ -z "$MF" ]; then MV15="$MV15 [a mutant was not gated: c='$MC' d='$MD' e='$ME' f='$MF']"
 else
-  [ -n "$(mv_static "$MC/automate-helpers.sh")" ] || MV15="$MV15 [(c) a _ge_mode read in condition 6 stayed green]"
-  [ -n "$(mv_static "$MD/automate-helpers.sh")" ] || MV15="$MV15 [(d) a verdict-state read in condition 7 stayed green]"
+  grep -q 'vmode+' "$ME/automate-helpers.sh" || MV15="$MV15 [(e) the condition-7 half of the mutant did not apply]"
+  [ -n "$(mv15_all "$MC")" ] || MV15="$MV15 [(c) a _ge_mode read in condition 6 stayed green]"
+  [ -n "$(mv15_all "$MD")" ] || MV15="$MV15 [(d) a verdict-state read in condition 7 stayed green]"
+  [ -n "$(mv15_all "$ME")" ] || MV15="$MV15 [(e) an unprefixed merge_verdict local read by condition 7 stayed green]"
+  [ -n "$(mv15_all "$MF")" ] || MV15="$MV15 [(f) a verdict-state read in the gate helper _ge_merge_overlap stayed green]"
 fi
-rm -rf "$MC" "$MD"
+rm -rf "$MC" "$MD" "$ME" "$MF"
 if [ -z "$MV15" ]; then
-  ok "MV15 no condition function reads the mode: _ge_mode only inside _ge_run, no _mv_/_MV_/FUNCNAME read in the gate region; mutants (c) condition 6 on _ge_mode and (d) condition 7 on verdict state each turn it red"
+  ok "MV15 no gate code reads the mode: _ge_mode only inside _ge_run; no _mv_/_MV_/FUNCNAME read outside _ge_run and merge_verdict across the dispatcher, its families and gate-ruleset-bypass.sh; every verdict-only local and assembler function _mv_-prefixed; mutants (c) cond 6 on _ge_mode, (d) cond 7 on _MV_ROWS, (e) cond 7 on an unprefixed merge_verdict local, (f) _ge_merge_overlap on _MV_ROWS each turn it red"
 else
   no "MV15 mode isolation wrong:$MV15"
 fi

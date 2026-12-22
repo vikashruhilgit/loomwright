@@ -1751,17 +1751,18 @@ gate_eval() {
 # calls _ge_locked_merge or takes the merge lock, writes nothing (condition 7's git reads take no optional lock).
 # With no --ctx the drain-backed conditions are not_run, so would_merge is false. jq is checked first: missing ⇒
 # one stderr line, empty stdout, exit 1 (empty output is never a verdict). Usage errors (a missing ctx, or one
-# that parses but is not one JSON object) exit 1; else exit 0.
+# that parses but is not one JSON object) exit 1; else exit 0. A condition function sees this function's locals
+# (dynamic scope), so every local here that gate_eval does not also declare is `_mv_`-prefixed (MV15 checks it).
 merge_verdict() {
   command -v "$JQ" >/dev/null 2>&1 || { echo "automate-helpers: merge-verdict: jq not found ($JQ): no verdict" >&2; exit 1; }
-  local url="${1:-}" ctx="" root="." vrun=""
+  local url="${1:-}" ctx="" root="." _mv_vrun=""
   case "$url" in ''|-*) die "usage: merge-verdict <pr_url> [--ctx <ctx.json>] [--verify-run <dir>] [--root <checkout>]" ;; esac
   shift
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --ctx|--verify-run|--root)
         [ "$#" -ge 2 ] && [ -n "$2" ] || die "merge-verdict: $1 needs a value"
-        case "$1" in --ctx) ctx="$2" ;; --verify-run) vrun="$2" ;; --root) root="$2" ;; esac
+        case "$1" in --ctx) ctx="$2" ;; --verify-run) _mv_vrun="$2" ;; --root) root="$2" ;; esac
         shift 2 ;;
       *) die "merge-verdict: unknown argument: $1" ;;
     esac
@@ -1778,7 +1779,7 @@ merge_verdict() {
   fi
   _mv_rows_init
   _ge_run verdict
-  _mv_emit "$vrun"
+  _mv_emit "$_mv_vrun"
 }
 # >>> automate-helpers.d/merge-verdict.sh
 _ah_source merge-verdict

@@ -34,10 +34,10 @@ _mv_run_head() {
 # newest whose run_start head_sha is the judged live head is `current`; else the newest candidate is `stale`; no
 # candidate is `not_run`. It never changes would_merge.
 _mv_verify_row() {
-  local vrun="$1" list="" d hs first=""
+  local _mv_vrun="$1" list="" d hs first=""
   _MV_VSTATUS=not_run; _MV_VDIR=""; _MV_VROW=""
-  if [ -n "$vrun" ]; then
-    [ -d "$vrun" ] && list="$vrun"
+  if [ -n "$_mv_vrun" ]; then
+    [ -d "$_mv_vrun" ] && list="$_mv_vrun"
   else
     list="$(ls -1td -- "$root/.supervisor/verify"/*/ 2>/dev/null || true)"
   fi
