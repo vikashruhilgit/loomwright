@@ -338,7 +338,7 @@ case "$sv_set" in
   *) no "(g) autonomous-loop EXECUTE step 1 /supervisor forward-set line missing or changed" ;;
 esac
 al_exec="$(awk '/^## EXECUTE/{p=1; next} p && /^## /{exit} p' "$AL_SKILL")"
-sv_rows="$(printf '%s\n' "$al_exec" | awk '/\*\*Auto-forwarded flags \(the complete `\/supervisor` forward set\):\*\*/{t=1; next} t && /^[[:space:]]*\|/{print; r=1; next} t && r{exit}' \
+sv_rows="$(awk '/\*\*Auto-forwarded flags \(the complete `\/supervisor` forward set\):\*\*/{t=1; next} t && /^[[:space:]]*\|/{print; r=1; next} t && r{exit}' <<<"$al_exec" \
   | sed -n 's/^[[:space:]]*| `\([^`]*\)` |.*/\1/p' | grep -v '^Flag$' | tr '\n' '|')"
 case "$sv_rows" in
   *'--cheap|'*'--max-tokens N|'*'--skip-test-guard|'*) ok "(g) the /supervisor forward-set table carries the --cheap, --max-tokens N and --skip-test-guard rows" ;;
