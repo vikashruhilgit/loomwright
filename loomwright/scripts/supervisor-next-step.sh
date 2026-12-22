@@ -15,8 +15,8 @@
 # USAGE
 #   supervisor-next-step.sh --session-id <sid> --job <brief> [--non-interactive] [--subagent] [--cheap]
 #                           [--max-tokens N] [--base-branch B] [--branch <feature branch>]
-#                           [--skip-preflight-sync] [--skip-children-check] [--sequential]
-#                           [--max-workers N] [--root <checkout>]
+#                           [--skip-preflight-sync] [--skip-children-check] [--skip-test-guard]
+#                           [--sequential] [--max-workers N] [--root <checkout>]
 #   supervisor-next-step.sh --session-id <sid> [--result <json> | --result-file <f>] [--root <checkout>]
 #   The first form is the Phase 0 entry, called once per job after Phase 0 step 0's run-lock acquire
 #   (which stays the model's — this driver never acquires or releases the run lock). Its flags persist
@@ -37,6 +37,12 @@
 #                   Context-Keeper spawn carrying `initialize`, the two
 #                   crash-recovery `clear_flag`s (`base_mismatch_detected`, `non_interactive`), the
 #                   `non_interactive` / `max_tokens` `set_flag`s when given, and `guard_armed: …`
+#                   (`guard_armed: skipped_by_flag` when the arm failed under --skip-test-guard). An
+#                   UNATTENDED run (sn_unattended: --non-interactive / --subagent, or LOOMWRIGHT_PHASE_DIR
+#                   non-empty at --job) whose arm failed, without --skip-test-guard, answers that spawn
+#                   with init-stop instead of acquire
+#   init-stop       after that record: the `failed` park `test_guard_unarmed` (job → `failed/`), nothing
+#                   acquired
 #   acquire         Phase 1: the idempotent branch guard (fetch `origin/<base>` and create the feature
 #                   branch at the start tip — the local base when `origin/<base>` is an ancestor of it,
 #                   else `origin/<base>` — without checking the base out, so it runs in a linked worktree
@@ -59,7 +65,10 @@
 #                   sequential`) and more ⇒ sequential; else parallel —
 #                   `skills/supervisor-readiness/SKILL.md` §"Decomposition Threshold"
 #   execute         Phase 3 entry: the execute-manager spawn (parallel) or the worker spawn for the next
-#                   subtask (single-agent / sequential)
+#                   subtask (single-agent / sequential). First, for an unattended run without
+#                   --skip-test-guard, the marker check (sn_guard_check): the arm re-runs, then
+#                   sn_test_guard is read; `unarmed (<reason>)` ⇒ its record, then the `checkpoint` park
+#                   `test_guard_unarmed` (execute-stop) and no spawn
 #   execute-result  Phase 3 routing of the spawn's answer. Parallel: the EXECUTE_RESULT / EXECUTE_CHECKPOINT
 #                   block (parsed by result_block_parser.py) — complete ⇒ FINALIZE; partial ⇒ FINALIZE the
 #                   completed subset, the failures carried to the hand-over; all failed ⇒ checkpoint;
@@ -69,7 +78,8 @@
 #                   the next subtask or FINALIZE, paused ⇒ checkpoint
 #   execute-answer  the adjudication answer: C ⇒ the job fails (inter_subtask_gap | lane_collision); A / B /
 #                   D ⇒ recorded, then execute-resume
-#   execute-resume  the fresh Execute Manager spawn that applies the chosen option
+#   execute-resume  the fresh Execute Manager spawn that applies the chosen option (after the same
+#                   marker check as execute)
 #   execute-stop    after a Phase 3 stop's record: its park
 #   finalize        Phase 4 pre-merge safety gate points 1–4 (a failed point ⇒ the reason logged, the job to
 #                   failed/; a missing worktree / branch ⇒ checkpoint)
@@ -110,7 +120,11 @@
 # context (branch, preflight report, subtasks, path).
 #
 # SIDE EFFECTS that cannot run hermetically go through overridable command lines (word-split):
-#   SUPERVISOR_NEXT_STEP_GUARD_CMD   default `bash guard-arm.sh arm supervisor` (Phase 0 step 7)
+#   SUPERVISOR_NEXT_STEP_GUARD_CMD   default `bash guard-arm.sh arm supervisor` (Phase 0 step 7, and the
+#                                    Phase 3 marker check's re-arm). A seam that exits 0 without writing
+#                                    the marker still parks at that check: the marker read decides
+# No config key and no env var turns the unattended guard gate off — only the --skip-test-guard flag,
+# persisted in the sidecar's `flags` for its own run. LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS is never read.
 #   `gh` — LOOMWRIGHT_GH_BIN overrides it, as in every helper (step 6.5's `pr view --json baseRefName`)
 #   SUPERVISOR_NEXT_STEP_RETRY_SECONDS  step 6.5's wait before its one retry (default 5; 0 in tests)
 # Point 5 and the marker run the real check-children-settled.sh and guard-finalize-publish.sh
@@ -167,7 +181,7 @@ command -v "$JQ" >/dev/null 2>&1 || { sn_err "jq not on PATH"; exit 1; }
 # ------------------------------------------------------------------------------------------------
 JOB_ARG=""; SID=""; ROOT=""; RESULT=""; have_result=0; flag_given=0
 F_NONINT=0; F_SUBAGENT=0; F_CHEAP=0; F_MAXTOK=""; F_BASE=""; F_BRANCH=""; F_SKIP_PF=0; F_SKIP_CH=0
-F_SEQ=0; F_MAXW=""
+F_SEQ=0; F_MAXW=""; F_SKIP_TG=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --session-id) [ "$#" -ge 2 ] && [ -n "$2" ] || sn_die2 "session_id_missing — --session-id needs a value"; SID="$2"; shift 2 ;;
@@ -187,6 +201,7 @@ while [ "$#" -gt 0 ]; do
     --branch) [ "$#" -ge 2 ] && [ -n "$2" ] || sn_die2 "--branch needs a value"; F_BRANCH="$2"; flag_given=1; shift 2 ;;
     --skip-preflight-sync) F_SKIP_PF=1; flag_given=1; shift ;;
     --skip-children-check) F_SKIP_CH=1; flag_given=1; shift ;;
+    --skip-test-guard) F_SKIP_TG=1; flag_given=1; shift ;;
     --sequential) F_SEQ=1; flag_given=1; shift ;;
     --max-workers)
       [ "$#" -ge 2 ] && [[ "$2" =~ ^[1-9][0-9]?$ ]] || sn_die2 "--max-workers needs a count 1-99"
@@ -372,7 +387,7 @@ sn_job_fail() {
 
 # init — Phase 0 (skills/supervisor-config/SKILL.md steps 4–7 and the 5a preamble's flag records)
 sn_init() {
-  local jp b t title ops gc ge gd ni_src mode maxw cost bm bw base gi gp gx
+  local jp b t title ops gc gd gr ni_src mode maxw cost bm bw base gi gp gx
   jp="$JOB_ARG"
   case "$jp" in
     /*) t="$(cd "$(dirname "$jp")" 2>/dev/null && pwd -P)"; [ -z "$t" ] || jp="$t/${jp##*/}" ;;
@@ -430,16 +445,12 @@ sn_init() {
   title="$(sed -n 's/^# Supervisor Job: *//p' "$jp" | head -n 1)"
   [ -n "$title" ] || title="$(sed -n 's/^# *//p' "$jp" | head -n 1)"
   st_set title "${title:-${b%.md}}"
-  # step 7: arm the test-integrity guard — a failed arm is recorded, never fatal
-  if [ -n "${SUPERVISOR_NEXT_STEP_GUARD_CMD:-}" ]; then
-    # shellcheck disable=SC2086
-    ge="$($SUPERVISOR_NEXT_STEP_GUARD_CMD </dev/null 2>&1 >/dev/null)"; gc=$?
-  else
-    ge="$(bash "$HERE/guard-arm.sh" arm supervisor </dev/null 2>&1 >/dev/null)"; gc=$?
+  # step 7: arm the test-integrity guard — a failed arm is recorded; it stops only an unattended run
+  # without --skip-test-guard (below, after the record)
+  sn_guard_arm; gc="$SN_GC"; gd="$SN_GD"; gr="guard-arm.sh arm supervisor exited $gc"
+  if [ "$gc" -ne 0 ] && [ "$(fl skip_test_guard)" = true ]; then
+    gr="--skip-test-guard: $gr (${gd#guard_armed: })"; gd="guard_armed: skipped_by_flag"
   fi
-  ge="$(printf '%s' "$ge" | head -n 1)"
-  if [ "$gc" -eq 0 ]; then gd="guard_armed: ok"; else gd="guard_armed: failed: ${ge:-exit $gc}"; fi
-  [ "$gc" -eq 0 ] || st_set guard_armed "$gd"   # persisted only on failure: sn_test_guard's fallback reason
   # step 5 + the 5a preamble: initialize, the clear-on-start crash-recovery flags, the re-armed flags
   # the run's config: a flag wins, else the brief's `## Configuration` (Launch Pad pre-answers the INIT
   # questions: `- **Mode:** sequential`, `- **Workers:** N`, `- **Base Branch:** B`), else the default;
@@ -463,9 +474,58 @@ sn_init() {
   if [ -n "$(fl max_tokens)" ]; then
     set -- "$@" "$(sn_op_set max_tokens "$("$JQ" -cn --argjson n "$(fl max_tokens)" --arg t "$(sn_ts)" '{limit: $n, set_at: $t}')")"
   fi
-  set -- "$@" "$(sn_op_decision INIT "$gd" "guard-arm.sh arm supervisor exited $gc")"
+  set -- "$@" "$(sn_op_decision INIT "$gd" "$gr")"
   ops="$(sn_ops "$@")"
+  if [ "$gc" -ne 0 ] && [ "$(fl skip_test_guard)" != true ] && sn_unattended; then
+    # unattended and unguarded: fail CLOSED after the record — nothing acquired, no worker
+    sn_ck_stop init init-stop "$ops" failed test_guard_unarmed \
+      "The test-integrity guard did not arm (${SN_GD#guard_armed: failed: }) and this run is unattended ($(sn_unattended_src)), so it stops before any branch, worktree or worker. Fix the cause and re-run, or pass --skip-test-guard to proceed unguarded (recorded as guard_armed: skipped_by_flag). Nothing was acquired; the job brief is in failed/." 1
+    return 0
+  fi
   sn_ck init acquire "$ops"
+}
+
+# sn_guard_arm — Phase 0 step 7's arm (idempotent; the Phase 3 marker check re-runs it): SN_GC its exit
+# code, SN_GD its record (`guard_armed: ok` | `guard_armed: failed: <its first stderr line, else exit N>`)
+sn_guard_arm() {
+  local ge gc gd
+  if [ -n "${SUPERVISOR_NEXT_STEP_GUARD_CMD:-}" ]; then
+    # shellcheck disable=SC2086
+    ge="$($SUPERVISOR_NEXT_STEP_GUARD_CMD </dev/null 2>&1 >/dev/null)"; gc=$?
+  else
+    ge="$(bash "$HERE/guard-arm.sh" arm supervisor </dev/null 2>&1 >/dev/null)"; gc=$?
+  fi
+  ge="$(printf '%s' "$ge" | head -n 1)"
+  if [ "$gc" -eq 0 ]; then gd="guard_armed: ok"; else gd="guard_armed: failed: ${ge:-exit $gc}"; fi
+  [ "$gc" -eq 0 ] || st_set guard_armed "$gd"   # persisted only on failure: sn_test_guard's fallback reason
+  SN_GC="$gc"; SN_GD="$gd"
+}
+# sn_unattended — nobody is there to read an unguarded run's warning: the run's non_interactive flag
+# (--non-interactive, or --subagent, which implies it) or an /automate / lane phase session
+# (LOOMWRIGHT_PHASE_DIR non-empty at --job, recorded then as flags.phase_session — never re-read later)
+sn_unattended() { [ "$(fl non_interactive)" = true ] || [ "$(fl phase_session)" = true ]; }
+sn_unattended_src() {
+  if [ "$(fl subagent)" = true ]; then printf -- '--subagent'
+  elif [ "$(fl non_interactive)" = true ]; then printf -- '--non-interactive'
+  else printf 'an /automate phase session (LOOMWRIGHT_PHASE_DIR)'; fi
+}
+# sn_guard_check <step> <spawn> — Phase 3's pre-spawn marker check (execute, execute-resume): for an
+# unattended run without --skip-test-guard, re-run the arm, then read the marker the way the hand-over
+# does (sn_test_guard). `armed` / `not_applicable` (host mode) ⇒ 0, nothing printed. `unarmed (<R>)` ⇒
+# its record, then the checkpoint park test_guard_unarmed (execute-stop) — 1, and the caller spawns nothing
+sn_guard_check() {
+  local tg r
+  sn_unattended || return 0
+  [ "$(fl skip_test_guard)" != true ] || return 0
+  sn_guard_arm
+  tg="$(sn_test_guard)"
+  case "$tg" in armed|not_applicable) return 0 ;; esac
+  r="${tg#unarmed (}"; r="${r%)}"
+  sn_ck_stop "$1" execute-stop "$(sn_ops "$(sn_op_decision EXECUTE "test_guard_unarmed: $r" \
+      "unattended ($(sn_unattended_src)): before the $2 spawn the arm re-ran (exit $SN_GC) and the marker read says $tg; no $2 spawned")")" \
+    checkpoint test_guard_unarmed \
+    "The test-integrity guard is not armed for this session ($tg) and this run is unattended ($(sn_unattended_src)), so Phase 3 stops before the $2 spawn. Fix the cause, then resume with /supervisor --continue task: $(st task_id), or pass --skip-test-guard to proceed unguarded. The job brief stays in in-progress/." 0
+  return 1
 }
 
 # acquire — Phase 1 step 4 (agents/supervisor.md): the idempotent branch guard, then the /autonomous
@@ -671,8 +731,10 @@ sn_select_path() {
 
 # execute — Phase 3 entry: the spawn the selected path runs (its result is routed by the Phase 3 steps)
 sn_execute() {
-  local p i id ch
+  local p i id ch w=worker
   p="$(st path)"; ch="$(fl cheap)"
+  [ "$p" != parallel ] || w=execute-manager
+  sn_guard_check execute "$w" || return 0
   case "$p" in
     parallel)
       sn_spawn execute execute-manager execute-result "$("$JQ" -cn --arg b "$(st job)" --argjson s "$(st subtasks)" \
@@ -881,6 +943,7 @@ sn_execute_answer() {
 # execute-resume — the fresh Execute Manager that applies the chosen option (A / B / D)
 sn_execute_resume() {
   local a="$(st adj_choice)"
+  sn_guard_check execute-resume execute-manager || return 0
   sn_spawn execute-resume execute-manager execute-result "$("$JQ" -cn --arg b "$(st job)" --argjson w "$(st max_workers)" \
     --arg base "$(st base_branch)" --arg k "$(st adj_kind)" --arg c "$a" --arg ev "$(st adj_evidence)" \
     --argjson ck "$(st exec_checkpoint)" --arg ch "$(fl cheap)" '{agent: "loomwright:execute-manager", path: "parallel", resume: true,
@@ -1344,6 +1407,7 @@ sn_handover() {
 sn_dispatch() {
   case "$1" in
     init) sn_init ;;
+    init-stop) sn_stop init-stop ;;
     acquire) sn_acquire ;;
     preflight) sn_preflight ;;
     preflight-route) sn_preflight_route ;;
@@ -1385,8 +1449,11 @@ elif [ -n "$JOB_ARG" ]; then
     sn_err "the sidecar's pending $pending_do belongs to $(sn_job_base) — discarded, $JOB_ARG starts a fresh run" ;; esac
   SN_STATE="$("$JQ" -cn --argjson ni "$F_NONINT" --argjson sa "$F_SUBAGENT" --argjson ch "$F_CHEAP" --arg mt "$F_MAXTOK" \
     --arg bb "$F_BASE" --arg br "$F_BRANCH" --argjson pf "$F_SKIP_PF" --argjson cc "$F_SKIP_CH" --argjson sq "$F_SEQ" \
-    --arg mw "$F_MAXW" --arg root "$ROOT" '{flags: ({non_interactive: ($ni == 1), subagent: ($sa == 1), cheap: ($ch == 1),
+    --arg mw "$F_MAXW" --arg root "$ROOT" --argjson sg "$F_SKIP_TG" --arg ph "${LOOMWRIGHT_PHASE_DIR:-}" \
+    '{flags: ({non_interactive: ($ni == 1), subagent: ($sa == 1), cheap: ($ch == 1),
       skip_preflight_sync: ($pf == 1), skip_children_check: ($cc == 1), sequential: ($sq == 1), root: $root}
+      + (if $sg == 1 then {skip_test_guard: true} else {} end)
+      + (if $ph != "" then {phase_session: true} else {} end)
       + (if $mt != "" then {max_tokens: ($mt | tonumber)} else {} end)
       + (if $bb != "" then {base_branch: $bb} else {} end)
       + (if $br != "" then {branch: $br} else {} end)

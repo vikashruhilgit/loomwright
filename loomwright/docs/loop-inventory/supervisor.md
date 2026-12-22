@@ -285,7 +285,7 @@ This file lists every branch and rule the Supervisor loop states in prose — th
 | SV-266 | commands/supervisor.md | q: `--multi-voter-heal` | `--multi-voter-heal` | voter can delay finalization, never flip heal_decision; refuted findings logged not fixed | rule | global | - | GAP |
 | SV-267 | commands/supervisor.md | q: `--no-multi-voter-heal` | `--no-multi-voter-heal` | suppress multi-voter; wins over --multi-voter-heal | deterministic | prose | - | GAP |
 | SV-268 | commands/supervisor.md | q: `--voter-provider <name>[:<model>]` | `--voter-provider` set with --multi-voter-heal | shell out to lens-run.sh instead of red-team-reviewer Task; flag wins over --route and config | deterministic | prose | - | GAP |
-| SV-269 | commands/supervisor.md | q: Both experimental flags (`--sdk-runner`, `--multi-voter-heal`) are | `--sdk-runner` / `--multi-voter-heal` | supervisor-only; never forwarded by /autonomous or /automate (forward set is four flags) | rule | global | - | GAP |
+| SV-269 | commands/supervisor.md | q: Both experimental flags (`--sdk-runner`, `--multi-voter-heal`) are | `--sdk-runner` / `--multi-voter-heal` | supervisor-only; never forwarded by /autonomous or /automate (their forward set is the Auto-forwarded flags table of skills/autonomous-loop/SKILL.md) | rule | global | - | GAP |
 | SV-270 | commands/supervisor.md | q: Branch creation is **idempotent** | ACQUIRE finds a same-named branch | reuse only when tip == base tip; else acquire_branch_collision | deterministic | script:supervisor-next-step.sh acquire | - | test-supervisor-next-step.sh |
 | SV-271 | commands/supervisor.md | q: CLEAR proceeds silently. | Phase 1.5 classification | CLEAR silent; OVERLAP/SUPERSEDED ask or fail closed; gh/fetch failure ⇒ unverified, continue | deterministic | script:supervisor-next-step.sh preflight-route | - | test-supervisor-next-step.sh |
 | SV-272 | commands/supervisor.md | q: Supervisor spawns a fix task that addresses them | Phase 4.5 review finds new issues at/above the fix floor | spawn fix task, push; retry up to --heal-iterations; PASS ⇒ completed; NEEDS_HUMAN/max ⇒ completed_with_escalation + PR comment | deterministic | prose | - | GAP |
@@ -811,6 +811,9 @@ This file lists every branch and rule the Supervisor loop states in prose — th
 | SV-792 | agents/supervisor.md | q: **Worker handover (`agents/worker.md` Step 4.5):** read | Single-Agent worker returns WORKER_RESULT with handover (handover on; a routed worker seat turns it off) | count = the subtask's worker_handover lines in the Decisions Log (survives --continue); before steps 2–3: within worker_handover_max and note a real file under .supervisor/worker-summaries/ ⇒ record worker_handover, spawn a fresh worker in the project root with the next Handover: line + Handover note:, no failure/retry/checkpoint; past the max ⇒ worker_handover_over_max, bad note ⇒ worker_handover_note_missing, both a plain partial; only the final result goes to --result; a retry or re-spawn of the fresh worker keeps Handover note: | deterministic | prose | - | GAP |
 | SV-793 | agents/supervisor.md | q: **Worker handover:** the Single-Agent step 1 handover bullet | Sequential subtask worker returns WORKER_RESULT with handover | the Single-Agent handover branch per subtask with its own count, before the record step and gates; the subtask's --result reports only its final worker | deterministic | prose | - | GAP |
 | SV-794 | skills/async-orchestration/SKILL.md | q: **Handover lines (`worker_handover_calls` set):** | .supervisor/config.json worker_handover_calls a positive integer (else off) | spawner reads it and worker_handover_max (default 2) once; every worker spawn carries Handover: (limit, handover k of max, or no handover left); the fresh worker after a handover adds Handover note: <path>; a retry or re-spawn of that worker keeps Handover note: verbatim; a routed Write seat: spawn ⇒ off; k counts the Decisions Log worker_handover lines; off ⇒ neither line; the Execute Manager deletes worktree notes in one batched pass at its Step 5 | deterministic | prose | - | GAP |
+| SV-795 | commands/supervisor.md | q: `--skip-test-guard` | `--skip-test-guard`, an unattended run whose guard arm failed | record guard_armed: skipped_by_flag (the reason in its rationale) and proceed unguarded; the only override — no config key or env var, LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS does not satisfy it | deterministic | script:supervisor-next-step.sh init | - | test-supervisor-next-step.sh |
+| SV-796 | agents/supervisor.md | q: **Unattended guard gate:** a run is unattended when | unattended (--non-interactive / --subagent, or LOOMWRIGHT_PHASE_DIR non-empty), the guard unarmed, no --skip-test-guard | INIT: after the record, status failed, error test_guard_unarmed, job → failed/, nothing acquired; before each Phase 3 spawn: re-arm + marker read, unarmed ⇒ the record, status checkpoint, error test_guard_unarmed; attended ⇒ record and proceed | deterministic | script:supervisor-next-step.sh init-stop | script:supervisor-next-step.sh execute | test-supervisor-next-step.sh |
+| SV-797 | agents/supervisor.md | q: Unattended guard gate (`--non-interactive` / `--subagent` / an `/automate` phase session | unattended guard gate fires | SUPERVISOR_RESULT error test_guard_unarmed: status failed at INIT (job → failed/), checkpoint before a Phase 3 spawn (job stays in-progress/) | deterministic | script:supervisor-next-step.sh init-stop | - | test-supervisor-next-step.sh |
 
 ## Gap list (ordered by risk)
 1. SV-010 — branch-first principle only in prose
@@ -1338,8 +1341,8 @@ This file lists every branch and rule the Supervisor loop states in prose — th
 523. SV-794 — handover spawn lines only in prose
 
 ## Counts
-- rows: 794
-- deterministic: 424
+- rows: 797
+- deterministic: 427
 - judgment: 30
 - rule: 309
 - story: 31
