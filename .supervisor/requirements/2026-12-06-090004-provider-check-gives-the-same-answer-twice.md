@@ -1,6 +1,7 @@
 # The provider readiness check gives the same answer twice, or says why not
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1271
 
 Source: Claude-vs-Grok A/B setup, 2026-12-05. Tracker: `_BACKLOG-2026-12-06-090000-routing-and-ab-findings.md`.
 
@@ -48,3 +49,9 @@ loomwright/scripts/setup-routing.sh
 loomwright/scripts/test-setup-providers.sh
 loomwright/scripts/test-setup-routing.sh
 changelog.d/provider-check-stable.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-22T07:48:17Z
+- **Brief:** .supervisor/jobs/done/2026-12-22-provider-check-same-answer-twice.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1271
