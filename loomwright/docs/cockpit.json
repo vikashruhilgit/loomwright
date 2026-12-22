@@ -216,6 +216,34 @@
           "/seats/0/on_unavailable": "string|null"
         }
       }
+    },
+    {
+      "name": "fill-plan",
+      "script": "scripts/automate-lanes.sh",
+      "args": [
+        "lane-fill",
+        "<runfile>",
+        "--json"
+      ],
+      "needs_input": [
+        "runfile"
+      ],
+      "schema_version": 1,
+      "host_mode_safe": true,
+      "scope": "checkout",
+      "typical_seconds": 2,
+      "check": {
+        "format": "json",
+        "fields": {
+          "/status": "string",
+          "/reason": "string|null",
+          "/running": "number|null",
+          "/max": "number|null",
+          "/slots": "array",
+          "/items": "array",
+          "/counts": "object"
+        }
+      }
     }
   ],
   "actions": [

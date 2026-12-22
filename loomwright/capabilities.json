@@ -2458,6 +2458,22 @@
       "scope": "checkout",
       "script": "scripts/setup-routing.sh",
       "typical_seconds": 3
+    },
+    {
+      "args": [
+        "lane-fill",
+        "<runfile>",
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "fill-plan",
+      "needs_input": [
+        "runfile"
+      ],
+      "schema_version": 1,
+      "scope": "checkout",
+      "script": "scripts/automate-lanes.sh",
+      "typical_seconds": 2
     }
   ],
   "result_schemas": [
@@ -2511,6 +2527,10 @@
     },
     {
       "name": "GROUND_TRUTH_JSON",
+      "schema_version": 1
+    },
+    {
+      "name": "LANE_FILL_JSON",
       "schema_version": 1
     },
     {
