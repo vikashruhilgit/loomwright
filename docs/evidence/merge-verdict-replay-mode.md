@@ -26,10 +26,13 @@ rc=0
 What the output shows: one valid object with `mode: "replay"`. The two `sha_fixed` conditions were run and scored:
 `cond2_base` pass, and `cond6_risk` pass, judged against `replay_base` `5a833cb62b3a581cbf0e5831379f53e379c65c32` (the
 merge commit's first parent, as the clone resolves `85ae3ca0…^1`). Every other condition is `not_replayable` with its
-`_GE_REPLAY_CLASS` reason. Condition 3's `cond3_review_decision` is `not_replayable` (`post_merge_review_state`) and its
-`observed_now` holds today's post-merge read: `pass`, because today's `reviewDecision` reads `""` (no review decision
-required: `none`), captured below. That is a post-merge read kept out of the score, but it is not a post-merge
-*approval*: no merged PR on this repo has one to show (§5 says why and what covers the approved shape instead). The other read-only observed conditions (threads, required reviews, protection,
+`_GE_REPLAY_CLASS` reason. Condition 3 as it really reads on this repo: `cond3_review_decision` is `not_replayable`
+(`post_merge_review_state`) and stays unscored, and its `observed_now` is today's post-merge read, `pass`, from a
+`reviewDecision` of `""` (captured in §1). `""` means no review decision is required (`none`). It is not an approval.
+No post-merge approval can show here: loomwright's `main` requires 0 approving reviews, and every merged PR in a
+`--limit 1000` list (all 842 of them) reads `reviewDecision` `""`, none `APPROVED` (§5). This is the owner-ruled reading
+of AC18 ("show what is there"): AC18's "showing the post-merge approval" is met by showing condition 3's real
+`observed_now`, the empty review decision, and its `not_replayable` status. The other read-only observed conditions (threads, required reviews, protection,
 checks, rules) are in `observed_now` too and none of them is scored. `replay_conclusion` is `would_pass`,
 `would_merge` is `false`, `park_reason` is `null`. The argv log holds read calls only, by the definition in
 `loomwright/docs/result-schemas/trusted-merge-verdict.md` §"Read-only contract": the merge-facts `gh pr view`, two more
@@ -283,8 +286,10 @@ c2b91ee55c2d5b56d164b7a19320575b03e70c76 tag	refs/tags/v18.3.0
 
 ## 5. Why no replayed PR here shows a post-merge APPROVED (honest limit of this evidence)
 
-AC18 asks for condition 3's `observed_now` to show the post-merge approval. On this repo no merged PR has one, so a
-live run cannot show it. Read 2026-12-22T14:51Z UTC, GET only, `CI` / `GITHUB_ACTIONS` unset:
+AC18 as worded asks for condition 3's `observed_now` to show the post-merge approval. On this repo no merged PR has
+one, so a live run cannot show it. The owner ruled "show what is there": this file shows condition 3 as it reads,
+`observed_now` from `reviewDecision` `""` with the condition `not_replayable` and unscored, plus the reason below.
+Read 2026-12-22T14:51Z UTC, GET only, `CI` / `GITHUB_ACTIONS` unset:
 
 ```
 $ gh pr list --repo vikashruhilgit/loomwright --state merged --json number,reviewDecision --limit 1000 \
