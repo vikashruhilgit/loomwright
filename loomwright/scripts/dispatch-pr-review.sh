@@ -59,7 +59,8 @@
 #   `PERMISSION_REGIME_UNPINNABLE`) -> (2c) verify the folder above the allowlisted
 #   scripts is a loomwright plugin root, the one `--plugin-dir` pins (else exit 0, NO
 #   marker, `PLUGIN_ROOT_UNRESOLVED`) -> (3) atomic lock -> (4) sibling worktree ->
-#   (5) RUN_LOG header -> (6) marker -> (7) launch wrapper.
+#   (5) RUN_LOG header -> (5b) guard pre-arm (a failed arm ⇒ `refused: test_guard_unarmed`,
+#   worktree + lock torn down, NO marker, exit 0) -> (6) marker -> (7) launch wrapper.
 #   A given PR is dispatched AT MOST ONCE (re-dispatch on a --continue re-run is
 #   blocked by guard (1)). /review-pr NEVER creates a PR, so no review->review
 #   recursion.
@@ -566,7 +567,9 @@ WEBHOOK_BIN="$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)/send-webhook.sh"
 # PreToolUse[Agent|Task] hook backstop can never fire for it — this script is
 # the ONE caller allowed to pass an explicit --session-id to guard-arm.sh
 # (`arm dispatcher --session-id <uuid>`), because it is a plugin script that
-# owns the launch, not a prompt step. See guard-arm.sh's own header.
+# owns the launch, not a prompt step. See guard-arm.sh's own header. A failed
+# pre-arm REFUSES the dispatch (step ⑤b below): a detached drain is always
+# unattended, so it never runs with the guard unarmed (no skip flag exists here).
 GUARD_ARM_BIN="$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)/guard-arm.sh"
 # The plugin's own SessionStart leaf that writes a protected file (the per-project settings
 # overlay, telemetry-gated) — run in the sibling BEFORE the pre-arm, see "SessionStart-before-arm".
@@ -921,6 +924,53 @@ if ! {
   exit 0
 fi
 
+# ---- ⑤b pre-arm the test-integrity guard (BEFORE the marker) ----------------
+# Guard pre-arm (six-phase-loop-gaps/02): write the guard marker in the SIBLING
+# worktree BEFORE the launch — `guard-arm.sh` resolves `.supervisor/guard/`
+# under `${CLAUDE_PROJECT_DIR:-$PWD}`, so CLAUDE_PROJECT_DIR is pinned to
+# $WT_PATH here (the dispatcher's own process env, not the eventual `claude
+# -p` process's). The runner's own arm call (review-heal-next-step.sh `start`,
+# or the default loop's entry) then finds its own file already present and
+# no-ops. A detached drain is ALWAYS unattended, so a failed pre-arm REFUSES the
+# dispatch: `refused: test_guard_unarmed (<reason>)` on the dispatcher log and
+# the RUN_LOG, the worktree + lock torn down exactly as the header-write failure
+# above does, NO durable marker (it runs before ⑥, so a dispatch after the cause
+# is fixed is not blocked), the best-effort notification, and exit 0 (the
+# ALWAYS-exit-0 invariant holds: the exit code is acted on, never propagated).
+#
+# SessionStart-before-arm: the runner's own SessionStart runs AFTER this pre-arm,
+# and with telemetry on `set-otel-resource-attrs.sh` creates the worktree's
+# (usually absent) per-project settings overlay — a protected path, so the
+# structural backstop would latch the drain on its first tool call. Running that
+# leaf here first, in the worktree (it resolves the repo from its cwd), puts the
+# file into the arm-time manifest; the runner's own run then finds the value
+# current and writes nothing. CLAUDE_ENV_FILE is dropped so the dispatching
+# session's env file is never appended to. Fail-safe (the script always exits 0).
+( cd "$WT_PATH" 2>/dev/null && env -u CLAUDE_ENV_FILE bash "$OTEL_BIN" ) </dev/null >/dev/null 2>&1 || true
+GUARD_ARM_RC=0
+GUARD_ARM_ERR="$(CLAUDE_PROJECT_DIR="$WT_PATH" bash "$GUARD_ARM_BIN" arm dispatcher --session-id "$GUARD_SESSION_ID" </dev/null 2>&1 >/dev/null)" || GUARD_ARM_RC=$?
+if [ "$GUARD_ARM_RC" -ne 0 ]; then
+  GUARD_ARM_WHY="$(printf '%s\n' "$GUARD_ARM_ERR" | head -n 1 | tr -d '\r' | cut -c1-200)"
+  GUARD_ARM_WHY="${GUARD_ARM_WHY:-guard-arm.sh exit $GUARD_ARM_RC}"
+  log "refused: test_guard_unarmed ($GUARD_ARM_WHY) — a detached drain never runs with the test-integrity guard unarmed; tearing down worktree+lock, skipping (no marker)"
+  printf 'REFUSED\ttest_guard_unarmed (%s)\n' "$GUARD_ARM_WHY" >> "$RUN_LOG_ABS" 2>/dev/null || true
+  if [ -d "$WT_PATH" ]; then
+    SALVAGE_OUT="$(bash "$SALVAGE_BIN" "$WT_PATH" --dest "${REPO_TOPLEVEL:-$PWD}/.supervisor/salvage" --reason "dispatch test_guard_unarmed teardown" 2>&1 || true)"
+    [ -n "$SALVAGE_OUT" ] && log "salvage (dispatch test_guard_unarmed teardown): $SALVAGE_OUT"
+  fi
+  git worktree remove --force "$WT_PATH" >/dev/null 2>&1 || true
+  rm -rf "$LOCK_DIR" 2>/dev/null || true
+  # best-effort notification (both legs fail-safe and always exit 0; the payload is built with jq --arg)
+  if [ -f "$NOTIFY_BIN" ]; then
+    jq -cn --arg m "review drain refused: test_guard_unarmed ($GUARD_ARM_WHY) — $PR_URL" \
+        '{hook_event_name: "Notification", notification_type: "drain_refused", message: $m}' 2>/dev/null \
+      | bash "$NOTIFY_BIN" >/dev/null 2>&1 || true   # stdin is the pipe: never `</dev/null` here
+  fi
+  [ -f "$WEBHOOK_BIN" ] && { bash "$WEBHOOK_BIN" --event-type gate --gate-type drain_refused \
+      --context "test_guard_unarmed ($GUARD_ARM_WHY) — $PR_URL" >/dev/null 2>&1 </dev/null || true; }
+  exit 0
+fi
+
 # ---- ⑥ write the durable marker (AC4a-ii — ONLY after worktree+header) ------
 # Lock = "someone is dispatching"; marker = "a dispatch genuinely started". The
 # marker is written ONLY now (worktree + header both succeeded) but still BEFORE
@@ -1147,25 +1197,6 @@ wait "$_cp"; _exit_code=$?
 while kill -0 "$_cp" 2>/dev/null; do wait "$_cp"; _exit_code=$?; done
 exit "$_exit_code"
 '
-# Guard pre-arm (six-phase-loop-gaps/02): write the marker in the SIBLING
-# worktree BEFORE the launch — `guard-arm.sh` resolves `.supervisor/guard/`
-# under `${CLAUDE_PROJECT_DIR:-$PWD}`, so CLAUDE_PROJECT_DIR is pinned to
-# $WT_PATH here (the dispatcher's own process env, not the eventual `claude
-# -p` process's). The runner's own review-heal-entry `arm` call then finds
-# its own file already present and no-ops. Best-effort: a failed pre-arm
-# still launches (the runner logs `guard_armed: failed` itself at loop
-# entry) — this dispatcher never blocks a review drain on the guard.
-#
-# SessionStart-before-arm: the runner's own SessionStart runs AFTER this pre-arm,
-# and with telemetry on `set-otel-resource-attrs.sh` creates the worktree's
-# (usually absent) per-project settings overlay — a protected path, so the
-# structural backstop would latch the drain on its first tool call. Running that
-# leaf here first, in the worktree (it resolves the repo from its cwd), puts the
-# file into the arm-time manifest; the runner's own run then finds the value
-# current and writes nothing. CLAUDE_ENV_FILE is dropped so the dispatching
-# session's env file is never appended to. Fail-safe (the script always exits 0).
-( cd "$WT_PATH" 2>/dev/null && env -u CLAUDE_ENV_FILE bash "$OTEL_BIN" ) </dev/null >/dev/null 2>&1 || true
-CLAUDE_PROJECT_DIR="$WT_PATH" bash "$GUARD_ARM_BIN" arm dispatcher --session-id "$GUARD_SESSION_ID" >/dev/null 2>&1 || true
 ( nohup bash -c "$WRAPPER" _ "$MAIN_GITDIR" "$WT_PATH" "$LOCK_DIR_ABS" "$CLAUDE_BIN" "$RUNNER" "$PR_URL" "$RUN_LOG_ABS" "$SALVAGE_BIN" "$PERMISSION_MODE" "$ALLOWED_TOOLS_REAL" "$DISALLOWED_TOOLS" "$MARKER_ABS" "$NOTIFY_BIN" "$WEBHOOK_BIN" "$GUARD_SESSION_ID" "$PROC_REGISTRY_BIN" "$DRAIN_PLUGIN_ROOT" >/dev/null 2>&1 & ) >/dev/null 2>&1 || true
 
 log "dispatched review-pr-runner for $PR_URL (worktree: $WT_PATH, log: $RUN_LOG)"
