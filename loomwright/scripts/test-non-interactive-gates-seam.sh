@@ -37,8 +37,9 @@
 #       `"<prompt>"` row, its inventory row);
 #       Launch Pad also names `save_requires_flag_non_interactive` (no flag ⇒ no save), so the
 #       flag must be DELIVERED: autonomous-loop PLAN forwards `--non-interactive` to the inlined
-#       Launch Pad only under `--non-interactive-fallback`, separate from the four-flag /supervisor
-#       set, and commands/autonomous.md (forward-set note, flag row, flow diagram) says so.
+#       Launch Pad only under `--non-interactive-fallback`, separate from the /supervisor forward set
+#       (whose EXECUTE step 1 table is the complete set — pinned by its row, never by a count), and
+#       commands/autonomous.md (forward-set note, flag row, flow diagram) says so.
 #   (h) re-check: subtask 1's PO / automate strings still resolve.
 #   (r) no unapproved rubric: autonomous-loop PLAN step 2 requests rubric auto-authoring only when
 #       `--non-interactive-fallback` was NOT passed (the run then ends at `no_rubric_in_non_interactive`
@@ -325,19 +326,37 @@ case "$lp_fwd" in
   *) no "(g) autonomous-loop PLAN Launch Pad forward misses the condition / the flag / the interactive-unchanged clause" ;;
 esac
 case "$lp_fwd" in
-  *'still exactly four flags'*) ok "(g) the Launch Pad forward is stated as separate from the four-flag /supervisor set" ;;
-  *) no "(g) the Launch Pad forward does not keep the /supervisor set at exactly four flags" ;;
+  *'does not touch the `/supervisor` forward set in EXECUTE step 1 (the table there is the complete set)'*)
+    ok "(g) the Launch Pad forward is stated as separate from the /supervisor forward set (its EXECUTE step 1 table)" ;;
+  *) no "(g) the Launch Pad forward no longer says it leaves the /supervisor forward set (the EXECUTE step 1 table) untouched" ;;
 esac
+# the /supervisor forward set is the EXECUTE step 1 table: pinned by its lead-in and its rows, never by a count (a
+# count here would be a second copy of the table's length)
 sv_set="$(grep -F -- '**Auto-forwarded flags (the complete `/supervisor` forward set):**' "$AL_SKILL" | head -1 || true)"
 case "$sv_set" in
-  *'exactly four flags to the inlined `/supervisor`'*) ok "(g) autonomous-loop EXECUTE step 1 still forwards exactly four flags to /supervisor" ;;
+  *'the table below is the complete set'*'and no other flag'*) ok "(g) autonomous-loop EXECUTE step 1 names its table as the complete /supervisor forward set" ;;
   *) no "(g) autonomous-loop EXECUTE step 1 /supervisor forward-set line missing or changed" ;;
+esac
+al_exec="$(awk '/^## EXECUTE/{p=1; next} p && /^## /{exit} p' "$AL_SKILL")"
+sv_rows="$(printf '%s\n' "$al_exec" | awk '/\*\*Auto-forwarded flags \(the complete `\/supervisor` forward set\):\*\*/{t=1; next} t && /^[[:space:]]*\|/{print; r=1; next} t && r{exit}' \
+  | sed -n 's/^[[:space:]]*| `\([^`]*\)` |.*/\1/p' | grep -v '^Flag$' | tr '\n' '|')"
+case "$sv_rows" in
+  *'--cheap|'*'--max-tokens N|'*'--skip-test-guard|'*) ok "(g) the /supervisor forward-set table carries the --cheap, --max-tokens N and --skip-test-guard rows" ;;
+  *) no "(g) the /supervisor forward-set table lost a row (--cheap / --max-tokens N / --skip-test-guard): '$sv_rows'" ;;
+esac
+case "$(printf '%s\n' "$al_exec" | grep -F -- '/supervisor job: <current_brief_path>' | head -1)" in
+  *'[--skip-test-guard]'*) ok "(g) the EXECUTE step 1 /supervisor invocation template carries [--skip-test-guard]" ;;
+  *) no "(g) the EXECUTE step 1 /supervisor invocation template does not carry [--skip-test-guard]" ;;
 esac
 cheap_note="$(grep -F -- '`--cheap` interaction note' "$AUT_CMD" | head -1 || true)"
 case "$cheap_note" in
   *'**No other flag is forwarded to `/supervisor`.**'*'two forwards to Launch Pad'*'only when `--non-interactive-fallback` was passed at INIT'*)
     ok "(g) commands/autonomous.md forward-set note names the separate Launch Pad forward" ;;
   *) no "(g) commands/autonomous.md forward-set note does not name the separate Launch Pad forward" ;;
+esac
+case "$cheap_note" in
+  *'is the complete set'*'`--skip-test-guard` (unconditional-when-present'*) ok "(g) commands/autonomous.md forward-set note points to the table as the complete set and names --skip-test-guard" ;;
+  *) no "(g) commands/autonomous.md forward-set note does not point to the SKILL.md table or omits --skip-test-guard" ;;
 esac
 diagram_fwd="$(grep -F -- '▶ + --non-interactive under --non-interactive-fallback' "$AUT_CMD" | head -1 || true)"
 if [ -n "$diagram_fwd" ]; then
