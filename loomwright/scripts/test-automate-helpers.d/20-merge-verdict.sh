@@ -490,7 +490,7 @@ mv17_check() {  # mv17_check <automate-helpers.sh> <merge-verdict.sh> — each f
   [ -n "$scope" ] || echo "no # mv-caller-scope: line in the assembler"
   for n in $scope; do
     case "$locals" in *" $n "*) ;; *) echo "caller-scope $n is not declared by merge_verdict" ;; esac
-    grep -v '^[[:space:]]*#' "$fam" | grep -qE "\\\$\{?$n([^A-Za-z0-9_]|$)" || echo "caller-scope $n is never read in the assembler"
+    grep -qE "\\\$\{?$n([^A-Za-z0-9_]|$)" < <(grep -v '^[[:space:]]*#' "$fam") || echo "caller-scope $n is never read in the assembler"
   done
 }
 MV17=""
