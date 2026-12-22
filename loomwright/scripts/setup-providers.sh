@@ -168,7 +168,10 @@
 #   that fails changes no row, no verdict and no exit code: the report header
 #   says the verdicts were not recorded. A missing or unreadable cache, or one
 #   not owned by the running user or writable by group/others, only means
-#   `--reuse` re-probes.
+#   `--reuse` re-probes. Best-effort under concurrent runs (no lock): two
+#   checks for different providers dirs can each drop the other's just-recorded
+#   rows (the last `mv` wins), which only costs a re-probe next time — the
+#   cache is advisory and a missing row never changes a verdict.
 #   REUSE WINDOW N: 15 minutes (LOOMWRIGHT_PROVIDER_VERDICT_REUSE_MINUTES).
 #   `--reuse` reuses an entry only when ALL hold: verdict `usable for write
 #   seats` (it meets every seat's need; a lower verdict is a downgrade and is
@@ -910,7 +913,9 @@ fi
 # cache_trusted accepts — an untrusted one is replaced by this run's lines
 # alone), this dir's replaced, then one rename. The temp file is created here,
 # and the path, its dir and the temp itself are re-checked right before the
-# write. A failure changes no row, no verdict and no exit code.
+# write. A failure changes no row, no verdict and no exit code. No lock: a
+# concurrent run's rewrite can drop this run's rows (or this one drop its), the
+# last `mv` winning — best-effort, it only costs a re-probe (header §"VERDICT CACHE").
 if [ "$CACHE_RECORD" = "1" ]; then
   cache_written=0
   late_refusal="$(cache_path_refusal)"

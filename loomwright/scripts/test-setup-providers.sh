@@ -1135,6 +1135,18 @@ else
   assert_eq "CW: ... no file was written there" "" "$(ls -A "$RODIR")"
 fi
 chmod 755 "$RODIR"
+# No cache location at all: the override, XDG_CACHE_HOME and HOME all unset (env -u, a nested
+# env so its options are parsed — BSD and GNU env both stop option parsing at an assignment).
+assert_eq "CW: no cache location: exit 0" "0" "$(u_run "$TMP/cw-noloc.out" "" env -u LOOMWRIGHT_PROVIDER_VERDICT_CACHE -u XDG_CACHE_HOME -u HOME)"
+assert_eq "CW: ... every row is unchanged" "$(cw_rows "$TMP/u0.out")" "$(cw_rows "$TMP/cw-noloc.out")"
+assert_eq "CW: ... exactly one header note names no cache location" "1" "$(grep -c '^  verdicts: not recorded — no cache location (LOOMWRIGHT_PROVIDER_VERDICT_CACHE, XDG_CACHE_HOME and HOME unset)' "$TMP/cw-noloc.out")"
+# A cache path that exists as a directory: never written into, never replaced.
+DDIR="$TMP/vc-dir"; mkdir -p "$DDIR/verdicts.tsv"
+assert_eq "CW: a cache path that is a directory: exit 0" "0" "$(u_run "$TMP/cw-dir.out" "" LOOMWRIGHT_PROVIDER_VERDICT_CACHE="$DDIR/verdicts.tsv")"
+assert_eq "CW: ... every row is unchanged" "$(cw_rows "$TMP/u0.out")" "$(cw_rows "$TMP/cw-dir.out")"
+assert_eq "CW: ... exactly one header note says it is not a regular file" "1" "$(grep -c "^  verdicts: not recorded — $DDIR/verdicts.tsv is not a regular file" "$TMP/cw-dir.out")"
+assert_eq "CW: ... it is still an empty directory and nothing appeared beside it" "dir||verdicts.tsv" \
+  "$([ -d "$DDIR/verdicts.tsv" ] && [ ! -L "$DDIR/verdicts.tsv" ] && echo dir || echo replaced)|$(ls -A "$DDIR/verdicts.tsv" 2>/dev/null)|$(ls -A "$DDIR")"
 lacks "CW: a recorded run prints no not-recorded note" "$(cat "$TMP/u0.out")" "verdicts: not recorded"
 # A cache dir group/other-writable without the sticky bit: anyone there could swap the temp file
 # or the cache, so it is never written or read (an existing cache in it untouched, not reused).
