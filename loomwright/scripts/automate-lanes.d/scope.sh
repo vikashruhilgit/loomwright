@@ -106,7 +106,7 @@ lanes_scope_diff() {
 # (the matcher wave-build's _lanes_wave_overlap uses). Prints, in this order:
 #   unreadable — <what>                    one per set that cannot be read (no saved brief, an unreadable brief,
 #                                          `plan-waves --touches` failed, no lane-table row) — fail CLOSED: never clear
-#   overlap — <file> shared with <L> (saved brief|reserved Touches)[, …]   one per shared file, sorted
+#   overlap — <file> shared with <L> (saved brief|reserved Touches)[, …]   one per shared file, sorted (never an append file: _lanes_sg_append)
 #   drift — <item> changed since the brief was saved (<old>..<new>)   the requirement read (drift.sh's ONE reader,
 #                                          lane-req-drift; when the lane saved a brief this pass, or the driver's RUN
 #                                          check parked it on drift — a checkpoint re-pick, whose set is then read
@@ -257,7 +257,7 @@ _lanes_sg_check() {
   elif [ ! -f "$SG_BRIEF" ] || [ ! -r "$SG_BRIEF" ]; then un="$LN_LANE brief ${SG_BRIEF#"$LN_DIR"/}"
   elif ! _lanes_sg_set "$LN_DIR" "$item" "$SG_BRIEF" "$tmp/me"; then un="$LN_LANE Touches (plan-waves --touches failed)"
   fi
-  : > "$tmp/sh"; : > "$tmp/un"
+  : > "$tmp/sh"; : > "$tmp/un"; _lanes_sg_append "$tmp/append"
   [ -z "$un" ] || printf '%s\n' "$un" >> "$tmp/un"
   if [ -z "$un" ]; then
     rows="$(_lanes_sg_wave_rows "$LN_LANE")"
@@ -268,11 +268,11 @@ _lanes_sg_check() {
       if [ -n "$sb" ]; then src="saved brief"; else src="reserved Touches"; fi
       if [ ! -d "$sp" ] || ! _lanes_sg_set "$sp" "$si" "$sb" "$tmp/o"; then printf '%s Touches (plan-waves --touches failed)\n' "$sl" >> "$tmp/un"; continue; fi
       while IFS= read -r f; do
-        [ -n "$f" ] || continue
+        [ -n "$f" ] && ! grep -qxF -- "$f" "$tmp/append" || continue
         if _lanes_is_declared "$f" "$tmp/o"; then printf '%s\t%s (%s)\n' "$f" "$sl" "$src" >> "$tmp/sh"; fi
       done < "$tmp/me"
       while IFS= read -r f; do
-        [ -n "$f" ] || continue
+        [ -n "$f" ] && ! grep -qxF -- "$f" "$tmp/append" || continue
         if _lanes_is_declared "$f" "$tmp/me"; then printf '%s\t%s (%s)\n' "$f" "$sl" "$src" >> "$tmp/sh"; fi
       done < "$tmp/o"
     done <<<"$rows"

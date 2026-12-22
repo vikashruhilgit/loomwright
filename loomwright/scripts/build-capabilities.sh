@@ -923,7 +923,9 @@ ck_err="$(jq -r --argjson hlr "$HOST_LIMIT_RULE" --slurpfile commands "$tmpd/com
   def placeholder: type == "string" and test("\\A<[a-z][a-z0-9_]*>\\z");
   # Every runnable token with where it sits and whether a placeholder may stand there (action args only).
   def tok_sites:
-    ( (.reports | to_entries[] | select((.value | type) == "object" and (.value.args | strs)) | {w: "reports[\(.key)]: args", t: .value.args[], ph: false}),
+    ( (.reports | to_entries[] | select((.value | type) == "object" and (.value.args | strs))
+       | ({w: "reports[\(.key)]: needs_input", t: ((.value.needs_input // []) | if strs then .[] else empty end), ph: false},
+          {w: "reports[\(.key)]: args", t: .value.args[], ph: ((.value.needs_input // []) | strs and length > 0)})),
       (.actions | to_entries[] | select((.value | type) == "object" and (.value.args | strs) and (.value.needs_input | strs))
        | ({w: "actions[\(.key)]: needs_input", t: .value.needs_input[], ph: false}, {w: "actions[\(.key)]: args", t: .value.args[], ph: true})),
       (.signals | to_entries[] | select((.value | type) == "object" and (.value.resolve | type) == "object" and (.value.resolve.args | strs))
@@ -949,7 +951,7 @@ ck_err="$(jq -r --argjson hlr "$HOST_LIMIT_RULE" --slurpfile commands "$tmpd/com
       # reports
       + [ .reports | to_entries[] | .key as $i | .value as $r | "reports[\($i)]" as $w
           | if ($r | type) != "object" then "\($w): not an object" else
-            ( ($r | keys_ok($w; ["name", "script", "args", "schema_version", "host_mode_safe", "scope", "check"]; ["typical_seconds"]))
+            ( ($r | keys_ok($w; ["name", "script", "args", "schema_version", "host_mode_safe", "scope", "check"]; ["typical_seconds", "needs_input"]))
             + (if ($r.name | type) == "string" and ($r.name | length) > 0 then [] else ["\($w): name must be a non-empty string"] end)
             + ($r | script_ok($w))
             + (if ($r.args | strs) then [] else ["\($w): args must be an array of strings"] end)
@@ -965,6 +967,19 @@ ck_err="$(jq -r --argjson hlr "$HOST_LIMIT_RULE" --slurpfile commands "$tmpd/com
                         (if (.value | type) == "string" and (.value | split("|") | length > 0 and all(isin(["number", "string", "boolean", "array", "object", "null"])))
                          then empty else "\($w): check.fields type must be number|string|boolean|array|object|null (a|b = either): \(.key)" end) ] end) ) end)
             + (if ($r.check | type) == "object" then [ $r.check | keys[] | select(isin(["format", "fields"]) | not) | "\($w): check: unknown key \(.)" ] else [] end)
+            # needs_input (optional): the values a host fills in before it runs the report, the same placeholder rule as for an
+            # action (each <name> in needs_input and used; never <ids>, a report picks no rows), at args[1] or after a --flag.
+            + (if ($r | has("needs_input") | not) then []
+               elif ($r.needs_input | strs | not) or ($r.needs_input | length) == 0 then ["\($w): needs_input must be a non-empty array of strings when present"]
+               elif ($r.args | strs | not) then []
+               else
+                 ( [$r.args[] | select(test("^<[^<>]+>$")) | .[1:-1]] as $ph
+                 | [ $ph[] | select(. as $p | $r.needs_input | index($p) | not) | "\($w): placeholder <\(.)> is not in needs_input" ]
+                 + [ $r.needs_input[] | select(. as $n | $ph | index($n) | not) | "\($w): needs_input \(.) is not used in args" ]
+                 + (if ($ph | index("ids")) then ["\($w): a report takes no <ids> (it picks no rows)"] else [] end)
+                 + (if ($r.args | length) == 0 or ($r.args[0] | startswith("<")) then ["\($w): args[0] must be a literal word when the report takes input"] else [] end)
+                 + [ range(1; $r.args | length) as $k | select(($r.args[$k] | placeholder) and $k != 1 and ($r.args[$k - 1] | startswith("--") | not)) | "\($w): a placeholder must sit at args[1] or follow a value-taking flag: \($r.args[$k])" ] )
+               end)
             # A report only reads: its whole invocation carries no host limit, and it never passes --confirm.
             + (if ($r.script | type) == "string" and ($r.args | strs) then (([$r.script] + $r.args | host_limit_of($hlr)) as $l | if $l != null then ["\($w): report invocation carries a host limit (\($l))"] else [] end) else [] end)
             + (if ($r.args | strs) and any($r.args[]; . == "--confirm" or startswith("--confirm=")) then ["\($w): report passes --confirm"] else [] end)

@@ -246,6 +246,17 @@ lanes_catchup() {
 # parent context, or a run with no such line, is wave mode (1). _lanes_sg_where prints how a question names the other
 # lanes: `in this wave`, or `running beside it` in per-PR mode; _lanes_sg_defer_words what Defer to next wave does.
 _lanes_sg_perpr() { [ -n "${LN_PRIMARY:-}" ] && [ -n "${LN_PARENT:-}" ] && _lanes_wave_off "$LN_PRIMARY/.supervisor/automate/$LN_PARENT.md"; }
+# _lanes_sg_append <out> — after _lane_ctx: the owner's `append_files` (automation-profile.sh, user scope, read for the
+# primary's repo), one path per line, when the parent run is per-PR (_lanes_sg_perpr); empty otherwise and on any
+# failed read (fail-SAFE: no list = every shared file is an overlap). The scope re-gate (scope.sh _lanes_sg_check) never
+# records a listed file as shared: items append to it, and a real conflict surfaces when the second PR catches up with
+# the base. The fill planner reads the same key under the same condition (plan-waves _pw_load_append).
+_lanes_sg_append() {
+  : > "$1"
+  _lanes_sg_perpr || return 0
+  bash "$HERE/automation-profile.sh" get "$LN_PRIMARY" append_files --value 2>/dev/null </dev/null \
+    | jq -r 'if type == "array" then .[] | select(type == "string" and length > 0) else empty end' > "$1" 2>/dev/null || : > "$1"
+}
 _lanes_sg_where() { if _lanes_sg_perpr; then printf 'running beside it'; else printf 'in this wave'; fi; }
 _lanes_sg_others() { if _lanes_sg_perpr; then printf 'the other running lanes'; else printf 'the rest of its wave'; fi; }
 _lanes_sg_defer_words() {
