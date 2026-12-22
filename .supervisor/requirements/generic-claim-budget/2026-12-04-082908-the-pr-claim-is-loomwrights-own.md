@@ -1,6 +1,7 @@
 # The PR claim is Loomwright's own: core code, owner-set scope and trusted bots, and an on-park hook
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1275
 
 **As the** owner running Loomwright on its own, under Loomwright Studio, or beside other agents,
 **I want** the PR claim to be a Loomwright feature with settings I control, not a copy of one tool's protocol,
@@ -85,3 +86,9 @@ loomwright/skills/automate-loop/per-item-loop.md
 loomwright/docs/ARCHITECTURE_CONTRACTS.md
 loomwright/docs/result-schemas/automate-run.md
 loomwright/docs/vendor-coupling-manifest.json
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-22T11:24:59Z
+- **Brief:** .supervisor/jobs/done/2026-12-22-pr-claim-generic-core.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1275
