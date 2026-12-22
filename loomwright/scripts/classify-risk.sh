@@ -494,7 +494,6 @@ gate_config_hit() {
 if [ -n "$owner_mode" ]; then
   # shellcheck source=guard-backstop.sh
   if ! . "$HERE/guard-backstop.sh" 2>/dev/null || ! declare -F bs_is_protected_rel >/dev/null 2>&1; then
-    set -f
     emit_unclassifiable "protected_predicate_missing" "$HERE/guard-backstop.sh could not be sourced"
   fi
   set -f
