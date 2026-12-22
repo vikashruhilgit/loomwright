@@ -1352,6 +1352,30 @@ for c in "$L_AND" "$L_SUB"; do
     || no "AC2: [$c] under m-unsure: changed=$MUTOK rc=$RC"
 done
 
+echo "== a value-taking option with its value missing never crashes the guard =="
+# skip_opts once stepped past a value-taking option it found at a segment's end (`git push; env -u`,
+# a here-doc body line ending in `exec -a`) and returned an index past $words; the wrapper walk read it
+# under `set -u`, the guard died with exit 1, and `onFailure: block` turned that into a deny for EVERY
+# session, inside a run or not. Every such option in skip_opts's own table, so a new one is covered.
+DANGLING_OPTS="$(awk '/^skip_opts\(\) \{$/,/^}$/' "$GUARD" | grep -oE '[a-z]+:-[-A-Za-z]+' | sort -u)"
+[ "$(grep -c . <<<"$DANGLING_OPTS")" -ge 40 ] \
+  && ok "dangling-option fixture: skip_opts's table yields its value-taking options ($(grep -c . <<<"$DANGLING_OPTS"))" \
+  || no "dangling-option fixture: the skip_opts table moved (got [$DANGLING_OPTS])"
+DG_BAD=""
+for ko in $DANGLING_OPTS; do
+  c="git push; ${ko%%:*} ${ko#*:}"
+  run_guard "$RS" "$c"; [ "$RC" = 2 ] || DG_BAD="$DG_BAD [$c in a run: rc=$RC]"
+  run_guard "$R0" "$c"; [ "$RC" = 0 ] || DG_BAD="$DG_BAD [$c outside a run: rc=$RC]"
+done
+[ -z "$DG_BAD" ] && ok "every dangling value-taking option: denied for the push in a run, allowed outside one, never a crash" \
+  || no "dangling value-taking options:$DG_BAD"
+# mutation control: without the end clamp the same command crashes again (exit 1, the unbound read)
+mutant m-dangling '/^  \[ "\$i" -gt "\${#words\[@\]}" \] && i="\${#words\[@\]}"$/d'
+run_guard "$R0" "git push; exec -a" "" "$MUTF"
+[ "$MUTOK" = 1 ] && bash -n "$MUTF" 2>/dev/null && [ "$RC" = 1 ] \
+  && ok "mutation (skip_opts end clamp dropped -> [git push; exec -a] crashes the guard again)" \
+  || no "mutation (skip_opts end clamp): inconclusive (changed=$MUTOK rc=$RC want 1)"
+
 echo "== wiring =="
 leaf="$(jq -r '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | .command | select(test("guard-finalize-publish.sh"))' "$HOOKS" 2>/dev/null)"
 if [ -n "$leaf" ] && ! grep -q '|| true' <<<"$leaf"; then

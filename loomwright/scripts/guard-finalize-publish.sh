@@ -1069,7 +1069,9 @@ tokenize() {
 }
 
 # skip_opts <key> <start idx> — echoes the index of the first non-option word in $words, consuming
-# the following value for the value-taking options named per program. `--` ends options.
+# the following value for the value-taking options named per program. `--` ends options. Never past
+# the end: a value-taking option with no value (`env -u`, `exec -a` ending a segment) echoes the word
+# count, so a caller's `words[k]` / `j < k` walk under `set -u` never reads a word that is not there.
 skip_opts() {
   local key="$1" i="$2"
   while [ "$i" -lt "${#words[@]}" ]; do
@@ -1090,6 +1092,7 @@ skip_opts() {
       *) break ;;
     esac
   done
+  [ "$i" -gt "${#words[@]}" ] && i="${#words[@]}"
   printf '%s' "$i"
 }
 
