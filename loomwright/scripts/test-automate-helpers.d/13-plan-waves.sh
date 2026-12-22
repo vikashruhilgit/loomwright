@@ -918,6 +918,19 @@ w_expect "W-APPEND A7 a list naming other files: the shared file still waits" "$
 mkdir -p "$WA_P"; printf '{not json' > "$WA_P/automation.json"
 wa_run "$H" "$WA/run.md" --max 5 --fill --running q/01-pr-claim.md
 w_expect "W-APPEND A8 a malformed profile store: unchanged (fail-safe toward the wait)" "$WA_HELD"
+# W-APPEND P — parity with the lanes reader: plan-waves exempts exactly when automate-lanes.d/wave-mode.sh
+# _lanes_wave_off (the scope re-gate's and lane-create's reader) reads per-PR, over edge-case Run Config lines.
+wa_lanes_off() { bash -c '. "$1/automate-lanes.d/wave-mode.sh"; _lanes_wave_off "$2"' _ "$HERE" "$WA/run.md" && echo off || echo on; }
+wa_pw_off() { wa_run "$H" "$WA/run.md" --max 5 --fill --running q/01-pr-claim.md; case "$W_ERR" in *"append_files — this per-PR run"*) echo off ;; *) echo on ;; esac; }
+wa_set "$WA_LIST"; wa_par=""
+for wl in '- wave_mode: off' '- wave_mode: off (source: profile)' '- wave_mode:off' '-   wave_mode:   off' '- wave_mode: off,x' \
+          '- wave_mode: off)' '- wave_mode: offline' '- wave_mode: OFF' '- wave_mode: on' '- wave_mode:' $'- wave_mode: on\n- wave_mode: off' \
+          $'- wave_mode: off\n- wave_mode: on' '-'; do
+  wa_rf "$wl"; a="$(wa_lanes_off)"; b="$(wa_pw_off)"
+  [ "$a" = "$b" ] || wa_par="$wa_par [$(printf '%s' "$wl" | tr '\n' '|'): lanes=$a plan-waves=$b]"
+done
+[ -z "$wa_par" ] && ok "W-APPEND P plan-waves' per-PR test agrees with _lanes_wave_off on 13 Run Config shapes" || no "W-APPEND P reader drift:$wa_par"
+wa_rf "$WA_PERPR"
 # mutation controls — each one-line edit to plan-waves.sh must turn its pin red
 wa_mut() { # <name> <sed expr> — prints the mutant automate-helpers.sh path, or nothing
   local d="$W_T/wamut/$1" e
@@ -935,8 +948,15 @@ wa_red() { # <label> <mutant> <want under the real code> <run args...>
 }
 wa_rf -; wa_set "$WA_LIST"
 wa_red "W-APPEND M1 the wave_mode: off test dropped turns A6 red" \
-  "$(wa_mut nowave 's/c \&\& \/\^-\[\[:space:\]\]\*wave_mode:\[\[:space:\]\]\*off(\[\[:space:\]\]|\$)\/ { f = 1 }/1 { f = 1 }/')" \
+  "$(wa_mut nowave 's/f = (v == "off"); exit } END { exit !f }/f = (v == "off"); exit } END { exit 0 }/')" \
   "$WA_HELD" "$WA/run.md" --max 5 --fill --running q/01-pr-claim.md
+wa_rf "$WA_PERPR"
+# M4: the last wave_mode line wins instead of the first (the old any-line regex) ⇒ P reads drift
+m4="$(wa_mut lastline 's/f = (v == "off"); exit } END/f = (v == "off") } END/')"
+if [ -n "$m4" ]; then
+  wa_rf $'- wave_mode: off\n- wave_mode: on'; a="$(wa_lanes_off)"; H_SAVE="$H"; H="$m4"; b="$(wa_pw_off)"; H="$H_SAVE"
+  [ "$a" != "$b" ] && ok "W-APPEND M4 the first-line rule dropped turns P red (lanes=$a, mutant=$b)" || no "W-APPEND M4 mutant not discriminated (both $a)"
+else no "W-APPEND M4 mutant not built (sed changed nothing)"; fi
 wa_rf "$WA_PERPR"
 wa_red "W-APPEND M2 the exemption not applied to placed items turns A2 red" \
   "$(wa_mut noexempt 's/_pw_expand "\$_PW_TMP\/raw.\$i" "\$root" "\$_PW_TMP\/s.\$i"; _pw_exempt "\$_PW_TMP\/s.\$i"; }$/_pw_expand "$_PW_TMP\/raw.$i" "$root" "$_PW_TMP\/s.$i"; }/')" \

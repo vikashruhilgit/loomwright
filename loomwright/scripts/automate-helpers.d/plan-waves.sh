@@ -125,8 +125,11 @@ _pw_load_append() {
   local ap out
   : > "$_PW_TMP/append"
   is_run_file "$1" 2>/dev/null || return 0
+  # the per-PR test is automate-lanes.d/wave-mode.sh _lanes_wave_mode's rule, byte for byte in effect: the FIRST
+  # `wave_mode:` line of `## Run Config`, its first word compared whole to `off` (13-plan-waves W-APPEND P pins parity)
   awk '/^## / { c = ($0 ~ /^## Run Config[[:space:]]*$/); next }
-       c && /^-[[:space:]]*wave_mode:[[:space:]]*off([[:space:]]|$)/ { f = 1 } END { exit !f }' "$1" 2>/dev/null || return 0
+       c && /^-[[:space:]]*wave_mode:/ { v = $0; sub(/^-[[:space:]]*wave_mode:[[:space:]]*/, "", v); sub(/[[:space:]].*/, "", v)
+         f = (v == "off"); exit } END { exit !f }' "$1" 2>/dev/null || return 0
   ap="$(dirname "$0")/automation-profile.sh"
   [ -r "$ap" ] || return 0
   out="$(bash "$ap" get "$2" append_files --value 2>/dev/null </dev/null)" || return 0
