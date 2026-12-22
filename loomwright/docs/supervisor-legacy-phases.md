@@ -90,6 +90,8 @@ Item 0 (the run-lock acquire) and items 2.6–2.10 (the Phase 4.5 flags) stay in
 
 7. **Arm the test-integrity guard (six-phase-loop-gaps/02):** run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/guard-arm.sh" arm supervisor`. This is one of the plugin's two prompt-step arm points (the other is `review-heal/SKILL.md`'s loop entry) — the `PreToolUse[Agent|Task]` hook backstop covers most spawns even if this step is skipped (a prompt step skipped is the plugin's own documented failure mode, see `skills/self-heal-advisory/SKILL.md` "Hook backstop"), but arming here as early as INIT closes the window before the first spawn. Record `record_decision("guard_armed: ok")` on exit 0, or `record_decision("guard_armed: failed: <stderr>")` on any non-zero exit — on `failed` the run proceeds visibly unguarded; the completion tail's `**Test guard:**` line states it (`skills/self-heal-advisory/completion-tail.md` step 2 — a run with no driver handover reads `unknown (no_driver_handover)`). Never block INIT on this — a failed arm is logged, not fatal.
 
+   *The driver path differs:* its `init` step stops an unattended run (`--non-interactive` / `--subagent`, or `LOOMWRIGHT_PHASE_DIR` non-empty) whose arm failed with `test_guard_unarmed` unless `--skip-test-guard` was passed (`docs/result-schemas/supervisor-result.md` §"supervisor next-step instruction"); this legacy path keeps record-and-proceed.
+
 ## Phase 1 ACQUIRE
 
 ### `commands/supervisor.md` §"What This Does" — the Phase 1 paragraph
