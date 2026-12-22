@@ -153,7 +153,8 @@
 #   LV a running lane's live step and PR (17-live-step-pr, run automate-2026-12-09-005520 L7): the verified live phase
 #     session reaches its step; a state whose session id is that phase session's is the item's; the PR from `gh pr list
 #     --head <branch>` (the state's branch, else the clone's non-default branch) is a dated Heal start when created at or
-#     after the pick — cached, fail SAFE, never a PR from before the pick — two mutation controls
+#     after the pick — cached, fail SAFE, never a PR from before the pick — two mutation controls; every stand-in the
+#     part kills is one process and none, nor a child, outlives the part (LV11) — one mutation control
 #   RS lane-launch starts the fleet sampler (19-run-sampler, run automate-2026-12-09-005520 wave 7): every N > 1 spawn
 #     runs `lane-sampler.sh --run-scoped` with no coordinator pid; a single lane and an empty seam start none
 #   LF why a fill runs fewer lanes than N (20-lane-fill, rolling-pool item 3): `running K of N lanes` and one reason
