@@ -115,7 +115,7 @@
 _PW_TMP=""
 _PW_EXPLAIN=0
 _pw_fail()  { echo "plan-waves: $*" >&2; exit 1; }
-_pw_usage() { echo "plan-waves: ${1:-bad usage}" >&2; echo "usage: automate-helpers.sh plan-waves <runfile|dir|item-list> --max N [--explain | --fill [--running <i1,i2,…>]] [--root <checkout>]" >&2; echo "       automate-helpers.sh plan-waves <item|dir|runfile|item-list> --lint [--root <checkout>]" >&2; echo "       automate-helpers.sh plan-waves <item> --touches [--root <checkout>]" >&2; exit 1; }
+_pw_usage() { echo "plan-waves: ${1:-bad usage}" >&2; echo "usage: automate-helpers.sh plan-waves <runfile|dir|item-list> --max N [--explain | --fill [--running <i1,i2,…>] [--each]] [--root <checkout>]" >&2; echo "       automate-helpers.sh plan-waves <item|dir|runfile|item-list> --lint [--root <checkout>]" >&2; echo "       automate-helpers.sh plan-waves <item> --touches [--root <checkout>]" >&2; exit 1; }
 
 # _pw_abs <path> — "<physical dir>/<basename>"; non-zero when the directory does not exist.
 _pw_abs() {

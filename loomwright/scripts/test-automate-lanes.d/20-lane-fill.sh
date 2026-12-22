@@ -275,6 +275,8 @@ wait reqs/verdict.md	full
 wait reqs/routing.md	full"
 check "LJ8c --each outside --fill is a usage error" \
   "$(bash "$LF_H" plan-waves "$LJ8L" --max 1 --each --root "$LJP" >/dev/null 2>&1; echo "rc=$?")" "rc=1"
+has "LJ8d … and the usage block it prints lists --each under --fill (the runtime usage never drifts from the help banner)" \
+  "$(bash "$LF_H" plan-waves "$LJ8L" --max 1 --each --root "$LJP" 2>&1 >/dev/null)" "--fill [--running <i1,i2,…>] [--each]]"
 # LJ9 the per-row fallbacks are rows, never a whole-report failure: a lane whose item the planner names in another
 #     form (no lane row matches), a `full` item the --each reading gives no answer, a planner kind this reader does
 #     not know — each an `unknown` row with its own text; the rest of the report stays `ok`

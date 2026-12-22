@@ -171,7 +171,7 @@ _lanes_fill_row() {
 # with LFI_WHY when the second (--each) planner reading fails.
 _lanes_fill_items() {
   local pout="$1" rf="$2" max="$3" list="$4" held="$5" bud="$6" run="$7" occ="$8" tab="$LF_TAB" full held2 p2 w x item kind b c d e f g own r
-  LFI_WHY=""; : > "$LF_TMP/items.u"; : > "$LF_TMP/plan2"; : > "$LF_TMP/lrows.x"
+  LFI_WHY=""; : > "$LF_TMP/items.u"; : > "$LF_TMP/plan2"
   [ -f "$LF_TMP/lrows" ] || : > "$LF_TMP/lrows"
   printf '%s\n' "$pout" | awk '/^run / { print "run\t" substr($0, 5) } /^start / { print "start\t" substr($0, 7) } /^wait / { print "wait\t" substr($0, 6) }' > "$LF_TMP/plan1"
   full="$(awk -F'\t' '$1 == "wait" && $3 == "full"' "$LF_TMP/plan1")"
