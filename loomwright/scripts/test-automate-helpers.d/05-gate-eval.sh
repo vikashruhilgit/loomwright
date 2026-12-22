@@ -498,8 +498,8 @@ reset_live
 # resolver, or a resolved base that is not the PR's live baseRefName each PARK in condition 2
 # (before condition 3, so before classify-risk.sh runs), with no merge. ---
 gate "$(pass_ctx)"
-if [ "$RUN_OUT" = "MERGE" ] && [ "$(head -n 1 "$GH_STUB_DIR/risk-called.log" 2>/dev/null)" = "origin/main $E_PR_HEAD --root $E_ROOT" ]; then
-  ok "gate cond 6: classify-risk.sh gets the RESOLVED remote-tracking base (origin/main from origin/HEAD), not a bare local 'main'"
+if [ "$RUN_OUT" = "MERGE" ] && [ "$(head -n 1 "$GH_STUB_DIR/risk-called.log" 2>/dev/null)" = "origin/main $E_PR_HEAD --root $E_ROOT --owner-policy" ]; then
+  ok "gate cond 6: classify-risk.sh gets the RESOLVED remote-tracking base (origin/main from origin/HEAD), not a bare local 'main', and --owner-policy (the owner's risk_paths, R5 amended 2026-12-22)"
 else
   no "gate cond 6 base argv wrong (out='$RUN_OUT' argv='$(cat "$GH_STUB_DIR/risk-called.log" 2>/dev/null)')"
 fi
@@ -548,7 +548,7 @@ git -C "$E_ROOT" update-ref refs/remotes/origin/development refs/remotes/origin/
 printf '{"headRefOid":"%s","baseRefName":"development","statusCheckRollup":[{"name":"ci","conclusion":"SUCCESS"}]}\n' "$E_PR_HEAD" > "$GH_STUB_DIR/pr-view.json"
 gate "$(pass_ctx)"
 if [ "$RUN_OUT" = "MERGE" ] && [ "$(merges)" -eq 1 ] \
-   && [ "$(head -n 1 "$GH_STUB_DIR/risk-called.log" 2>/dev/null)" = "origin/development $E_PR_HEAD --root $E_ROOT" ]; then
+   && [ "$(head -n 1 "$GH_STUB_DIR/risk-called.log" 2>/dev/null)" = "origin/development $E_PR_HEAD --root $E_ROOT --owner-policy" ]; then
   ok "gate cond 2: resolved 'development' + PR into 'development' ⇒ MERGE once, classify-risk.sh gets origin/development (no literal-main check)"
 else
   no "gate development-base merge wrong (out='$RUN_OUT' merges=$(merges) argv='$(cat "$GH_STUB_DIR/risk-called.log" 2>/dev/null)')"

@@ -58,6 +58,17 @@
 #      tree; refs given with --paths ⇒ bad_args; mutation controls (true unconditionally, the
 #      unreadable-list line deleted, the class (b) directory match deleted). The refs-mode legs A–L are
 #      the byte-identical half: A1 pins the exact key set, B–L the reasons
+#   O. `--owner-policy` (owner decision R5 as amended 2026-12-22): the owner's `risk_paths` read from the
+#      user-scope automation profile. Live case (run automate-2026-12-17-202218) replayed from
+#      fixtures/risk-policy-live-case/: the replay reproduces the live built-in verdicts exactly (O1); with no
+#      policy the verdict is the built-in one and a flag-less call has no `policy` key (O2); under a policy
+#      without `skills/`, #1267 reads false (O3) and #1266 still parks (O4), even under a policy that drops
+#      `hooks/` (protected files, O5); keywords count only on a listed path (O6); gate-config, trusted-root,
+#      protected test configs and `.agent/risk.json` park whatever the list says (O7-O9, O11); a malformed
+#      profile reads built-in (O10); size is not judged (O12); pattern matching (O13); mutation controls
+#      OM1-OM4 (protected line, gate-config line, keyword scoping, the no-policy fallback); the two fail-CLOSED
+#      reads under a policy: a protected-file predicate that cannot be loaded (O14) and a scoped content diff
+#      that git refuses (O15) each read null + unclassifiable, never a silent false, with mutants OM5/OM6
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -913,6 +924,218 @@ if mutant p-noterraform sed 's#^GENERIC_GLOBS=\(.*\) terraform/ #GENERIC_GLOBS=\
 else
   no "M16 mutant not gated"
 fi
+
+# =============================================================================
+echo "== O. --owner-policy — the owner's risk_paths (R5 amended 2026-12-22), live case replayed =="
+FIXD="$HERE/fixtures/risk-policy-live-case"
+OPROF="$TMP/oprof"; mkdir -p "$OPROF"
+OR="$TMP/orepo"; mkdir -p "$OR"
+( cd "$OR" && git init -q . && git config user.email t@example.com && git config user.name t \
+  && git checkout -qb main && git remote add origin https://github.com/acme/widgets.git \
+  && printf 'hello\n' > README.md && git add -A && git commit -qm base ) >/dev/null 2>&1
+# replay <fixture> <name> — branch b-<name> (pre-images: each path's removed lines) and h-<name> off it
+# (post-images: the added lines). Keyword lines are the fixture's verbatim K lines; the rest is neutral filler.
+replay() {
+  local fx="$1" name="$2" side
+  for side in b h; do
+    ( cd "$OR" && if [ "$side" = b ]; then git checkout -q main && git checkout -qb "b-$name"; else git checkout -q "b-$name" && git checkout -qb "h-$name"; fi
+      awk -F'\t' '$1 == "F" { print $2 "\t" $3 "\t" $4 }' "$fx" | while IFS="$(printf '\t')" read -r p add rem; do
+        if [ "$side" = b ]; then want="$rem"; sg="-"; tag="base"; else want="$add"; sg="+"; tag="head"; fi
+        rm -f "$p"
+        if [ "$want" -gt 0 ]; then
+          mkdir -p "$(dirname "$p")"
+          FP="$p" SG="$sg" awk -F'\t' '$1 == "K" && $2 == ENVIRON["FP"] && $3 == ENVIRON["SG"] { sub(/^K\t[^\t]*\t[^\t]*\t/, ""); print }' "$fx" > "$p"
+          k="$(grep -c '' "$p")"
+          awk -v n="$((want - k))" -v t="$tag" 'BEGIN { for (i = 1; i <= n; i++) print t " filler " i }' >> "$p"
+        fi
+      done
+      git add -A && git commit -qm "$side-$name" && git checkout -q main ) >/dev/null 2>&1
+  done
+}
+replay "$FIXD/pr1267.tsv" 1267
+replay "$FIXD/pr1266.tsv" 1266
+orun() {  # orun <base> <head> [extra args...] — from ELSEWHERE against $OR with the test profile store
+  OUT="$(cd "$ELSEWHERE" && LOOMWRIGHT_AUTOMATION_PROFILE_DIR="$OPROF" bash "${OS:-$S}" "$1" "$2" --root "$OR" "${@:3}" 2>"$TMP/oerr")"; RC=$?; ERR="$(cat "$TMP/oerr")"
+}
+oset() {  # oset <risk_paths JSON> — the owner's set, through the ONE writer
+  ( cd "$OR" && LOOMWRIGHT_AUTOMATION_PROFILE_DIR="$OPROF" bash "$HERE/automation-profile.sh" set . "risk_paths=$1" --by owner ) >/dev/null 2>&1
+}
+# The live policy the owner asked for: keep hooks/, the CI workflows, agents/commands and the guard
+# scripts; drop skills/.
+LW_POLICY='[".github/workflows/","hooks/","agents/","commands/","command-parts/","scripts/guard-*"]'
+
+# O1 — fidelity: the replay reproduces the LIVE built-in verdicts (classify-risk.sh on the real PR diffs,
+# 2026-12-22) — the same reasons in the same order and the same sizes.
+orun b-1267 h-1267
+if [ "$(jc '.reasons')" = '["content: 2 changed line(s) matched *auth*","content: 5 changed line(s) matched *token*","path: loomwright/skills/skills_index.md matched skills/","path: loomwright/skills/skill_template.md matched skills/","path: loomwright/skills/rules/skill.md matched skills/","size: changed_lines 560 > 400"]' ] \
+   && [ "$(j '.high_risk')" = true ] && [ "$(j '.changed_lines')" = 560 ] && [ "$(j '.changed_files')" = 7 ]; then
+  ok "O1a #1267 replay = the live built-in verdict (skills/ paths, auth/token keywords, 560 lines)"
+else no "O1a #1267 replay differs from the live verdict ($OUT)"; fi
+orun b-1266 h-1266
+if [ "$(jc '.reasons')" = '["content: 2 changed line(s) matched *token*","content: 2 changed line(s) matched orchestration","path: loomwright/hooks/hooks.json matched hooks/","size: changed_lines 1372 > 400","size: changed_files 21 > 15"]' ] \
+   && [ "$(j '.high_risk')" = true ]; then
+  ok "O1b #1266 replay = the live built-in verdict (hooks/hooks.json, token/orchestration, size)"
+else no "O1b #1266 replay differs from the live verdict ($OUT)"; fi
+
+# O2 — no policy: the flag-less object has no `policy` key (byte-for-byte today's shape), and --owner-policy
+# with nothing set reads the built-in verdict unchanged, naming `policy: builtin` and saying why on stderr.
+orun b-1267 h-1267; NOFLAG="$OUT"
+orun b-1267 h-1267 --owner-policy
+if [ "$(printf '%s' "$NOFLAG" | jq -c 'keys')" = '["changed_files","changed_lines","high_risk","reasons","source"]' ] \
+   && [ "$(j '.policy')" = builtin ] && [ "$(jc 'del(.policy)')" = "$(printf '%s' "$NOFLAG" | jq -c .)" ] \
+   && grep -q 'owner_policy_unset — no risk_paths for this repo' <<<"$ERR"; then
+  ok "O2 no policy ⇒ the built-in verdict unchanged (policy: builtin + owner_policy_unset on stderr); no flag ⇒ no policy key"
+else no "O2 no-policy fallback wrong (noflag=$NOFLAG out=$OUT err=$ERR)"; fi
+oset '[]'
+orun b-1267 h-1267 --owner-policy
+[ "$(j '.policy')" = builtin ] && [ "$(j '.high_risk')" = true ] && ok "O2b risk_paths [] (the default, set explicitly) ⇒ built-in, #1267 still true" || no "O2b empty policy wrong ($OUT)"
+
+# O3/O4 — the live case under the owner's policy.
+oset "$LW_POLICY"
+orun b-1267 h-1267 --owner-policy
+if [ "$(j '.high_risk')" = false ] && [ "$(jc '.reasons')" = '[]' ] && [ "$(j '.policy')" = owner ]; then
+  ok "O3 #1267 under a policy without skills/ ⇒ high_risk false (the gate's cond 6 passes)"
+else no "O3 #1267 under the owner policy ($OUT)"; fi
+orun b-1266 h-1266 --owner-policy
+if [ "$(j '.high_risk')" = true ] && has_reason "owner-policy: loomwright/hooks/hooks.json matched hooks/" \
+   && has_reason "protected: loomwright/hooks/hooks.json" && has_reason "protected: loomwright/scripts/guard-path-containment.sh"; then
+  ok "O4 #1266 under the same policy ⇒ still high_risk (hooks/ listed; hooks.json + guard scripts protected)"
+else no "O4 #1266 under the owner policy ($OUT)"; fi
+# O5 — a policy that leaves hooks/ and the guard scripts OUT still parks #1266: protected beats the list.
+oset '["agents/"]'
+orun b-1266 h-1266 --owner-policy
+if [ "$(j '.high_risk')" = true ] && has_reason "protected: loomwright/hooks/hooks.json" && has_reason "protected: loomwright/scripts/guard-backstop.sh" \
+   && ! printf '%s' "$OUT" | jq -e '.reasons | any(startswith("owner-policy:"))' >/dev/null; then
+  ok "O5 policy [\"agents/\"] ⇒ #1266 still parks on protected: hooks.json and the guard scripts"
+else no "O5 protected-beats-policy wrong ($OUT)"; fi
+
+# O6..O13 — small synthetic heads off main in the same repo.
+omk() { ( cd "$OR" && git checkout -q main && git checkout -qb "$1" && eval "$2" && git add -A && git commit -qm "$1" && git checkout -q main ) >/dev/null 2>&1; }
+omk o-tok-doc   'mkdir -p docs && printf "the token is rotated\n" > docs/notes.md'
+omk o-tok-agent 'mkdir -p plug/agents && printf "the token is rotated\n" > plug/agents/x.md'
+omk o-wf        'mkdir -p .github/workflows && printf "on: push\n" > .github/workflows/ci.yml'
+omk o-cfg       'mkdir -p .supervisor && printf "{}\n" > .supervisor/config.json'
+omk o-gate      'mkdir -p plug/scripts && printf "x\n" > plug/scripts/classify-risk.sh'
+omk o-claude    'printf "rules\n" > CLAUDE.md'
+omk o-jest      'printf "module.exports = {};\n" > jest.config.js'
+omk o-big       'i=0; while [ $i -lt 450 ]; do printf "line %s\n" $i >> README.md; i=$((i+1)); done'
+omk o-myhooks   'mkdir -p myhooks && printf "x\n" > myhooks/a.sh && mkdir -p a/b/scripts && printf "x\n" > a/b/scripts/guard-new.sh'
+omk o-rj-base   'mkdir -p .agent && printf "{\"schema_version\":1,\"paths\":[\"billing/**\"]}\n" > .agent/risk.json'
+( cd "$OR" && git checkout -q o-rj-base && git checkout -qb o-rj-head && mkdir -p billing && printf "x\n" > billing/a.ts && git add -A && git commit -qm h && git checkout -q main ) >/dev/null 2>&1
+oset '["agents/"]'
+orun main o-tok-doc --owner-policy
+[ "$(j '.high_risk')" = false ] && ok "O6a a token keyword on an unlisted path ⇒ false under a policy" || no "O6a keyword off-policy ($OUT)"
+orun main o-tok-agent --owner-policy
+if [ "$(j '.high_risk')" = true ] && has_reason "owner-policy: plug/agents/x.md matched agents/" && has_reason "content: 1 changed line(s) on a high-risk path matched *token*"; then
+  ok "O6b the same keyword on a listed path ⇒ true, the content reason scoped to the high-risk path"
+else no "O6b keyword on-policy ($OUT)"; fi
+orun main o-wf --owner-policy
+[ "$(j '.high_risk')" = true ] && has_reason "gate-config: .github/workflows/ci.yml" && ok "O7a a CI workflow edit parks whatever the list says (gate-config)" || no "O7a workflow ($OUT)"
+orun main o-cfg --owner-policy
+[ "$(j '.high_risk')" = true ] && has_reason "gate-config: .supervisor/config.json" && ok "O7b .supervisor/config.json parks (gate-config)" || no "O7b config ($OUT)"
+orun main o-gate --owner-policy
+[ "$(j '.high_risk')" = true ] && has_reason "gate-config: plug/scripts/classify-risk.sh" && ok "O7c the gate's own classify-risk.sh at any depth parks (gate-config)" || no "O7c gate script ($OUT)"
+orun main o-claude --owner-policy
+[ "$(j '.high_risk')" = true ] && has_reason "trusted-root: claude.md" && ok "O8 trusted-root (CLAUDE.md) parks under a policy" || no "O8 trusted-root ($OUT)"
+orun main o-jest --owner-policy
+[ "$(j '.high_risk')" = true ] && has_reason "protected: jest.config.js" && ok "O9 a protected test config parks under a policy" || no "O9 protected jest ($OUT)"
+printf '{not json\n' > "$OPROF/automation.json"
+orun main o-tok-doc --owner-policy
+if [ "$(j '.policy')" = builtin ] && [ "$(j '.high_risk')" = true ] && grep -q 'owner_policy_unset — the profile read gave an advisory (automation_profile_malformed' <<<"$ERR"; then
+  ok "O10 a malformed profile ⇒ built-in (stricter), owner_policy_unset names the advisory"
+else no "O10 malformed profile ($OUT err=$ERR)"; fi
+rm -f "$OPROF/automation.json"; oset '["agents/"]'
+orun o-rj-base o-rj-head --owner-policy
+[ "$(j '.high_risk')" = true ] && has_reason "project: billing/a.ts matched billing/**" && ok "O11 the base's .agent/risk.json still adds surfaces under a policy" || no "O11 project ext ($OUT)"
+orun main o-big --owner-policy
+[ "$(j '.high_risk')" = false ] && [ "$(j '.changed_lines')" = 450 ] && ok "O12 size is not judged under a policy (450 lines ⇒ false)" || no "O12 size ($OUT)"
+oset '["hooks/","scripts/guard-*"]'
+orun main o-myhooks --owner-policy
+if has_reason "owner-policy: a/b/scripts/guard-new.sh matched scripts/guard-*" && ! printf '%s' "$OUT" | jq -e '.reasons | any(contains("myhooks"))' >/dev/null; then
+  ok "O13 matching: scripts/guard-* matches below any directory; hooks/ never matches myhooks/"
+else no "O13 pattern matching ($OUT)"; fi
+
+# Mutation controls — each gated on non-empty + differs + bash -n; the mutant runs with its real siblings.
+omutant() {  # omutant <name> <program...> — $TMP/om-<name>/ holds the mutant beside symlinks to every sibling
+  local name="$1" f; shift
+  mkdir -p "$TMP/om-$name"
+  for f in "$HERE"/*.sh; do ln -sf "$f" "$TMP/om-$name/$(basename "$f")"; done
+  rm -f "$TMP/om-$name/classify-risk.sh"
+  "$@" "$S" > "$TMP/om-$name/classify-risk.sh"
+  OS="$TMP/om-$name/classify-risk.sh"
+  [ -s "$OS" ] && ! cmp -s "$S" "$OS" && bash -n "$OS" 2>/dev/null
+}
+oset '["agents/"]'
+if omutant no-protected sed 's/^    if bs_is_protected_rel "\$root" "\$p"; then set -f; reason "protected: \$p"; fi$/    :/'; then
+  orun b-1266 h-1266 --owner-policy
+  [ "$(j '.high_risk')" = false ] && ok "OM1 (mutant) protected reason deleted ⇒ O5 reads false — O5 is live" || no "OM1 mutant not discriminated ($OUT)"
+else no "OM1 mutant not gated"; fi
+if omutant no-gatecfg grep -v '^    gate_config_hit "\$p" && reason "gate-config: \$p"$'; then
+  orun main o-wf --owner-policy
+  [ "$(j '.high_risk')" = false ] && ok "OM2 (mutant) gate-config reason deleted ⇒ O7a reads false — O7a is live" || no "OM2 mutant not discriminated ($OUT)"
+else no "OM2 mutant not gated"; fi
+if omutant kw-anywhere sed -e 's/grep -icF -- "\$lit" "\$tmp\/olines"/grep -icF -- "$lit" "$tmp\/lines"/' \
+     -e 's/^  if \[ -z "\$paths_mode" \] && \[ -s "\$tmp\/opaths" \]; then$/  if [ -z "$paths_mode" ] \&\& [ -s "$tmp\/lines" ]; then : > "$tmp\/ospecs"; printf "%s\\n" "$(head -n 1 "$tmp\/paths")" >> "$tmp\/opaths"/' \
+   && grep -q 'tmp/lines" ]; then' "$OS"; then
+  orun main o-tok-doc --owner-policy
+  [ "$(j '.high_risk')" = true ] && ok "OM3 (mutant) keywords read over the whole diff ⇒ O6a reads true — O6a is live" || no "OM3 mutant not discriminated ($OUT)"
+else no "OM3 mutant not gated"; fi
+oset '[]'
+if omutant empty-is-owner sed 's/jq -e .type == "array" and length > 0 and/jq -e '"'"'type == "array" and length >= 0 and/'; then
+  orun b-1267 h-1267 --owner-policy
+  [ "$(j '.high_risk')" = false ] && ok "OM4 (mutant) an empty list read as a policy ⇒ O2b reads false — the no-policy fallback is live" || no "OM4 mutant not discriminated ($OUT)"
+else no "OM4 mutant not gated"; fi
+# O14 — the protected-file predicate cannot be loaded under a policy (guard-backstop.sh missing, or sourced but
+# without bs_is_protected_rel) ⇒ null + unclassifiable: protected_predicate_missing, never a verdict that skipped
+# the protected check. Without --owner-policy the built-in check never reads it.
+oset '["agents/"]'
+onobs() {  # onobs <name> [stub body] — $TMP/ob-<name>/: the real script beside every sibling but guard-backstop.sh
+  local d="$TMP/ob-$1" f
+  rm -rf "$d"; mkdir -p "$d"
+  for f in "$HERE"/*.sh; do [ "$(basename "$f")" = guard-backstop.sh ] || ln -sf "$f" "$d/$(basename "$f")"; done
+  rm -f "$d/classify-risk.sh"; cp "$S" "$d/classify-risk.sh"
+  [ $# -lt 2 ] || printf '%s\n' "$2" > "$d/guard-backstop.sh"
+  OS="$d/classify-risk.sh"
+}
+onobs missing
+orun b-1267 h-1267 --owner-policy
+[ "$RC" -eq 0 ] && [ "$(j '.high_risk')" = null ] && has_reason "unclassifiable: protected_predicate_missing" \
+  && grep -q 'protected_predicate_missing' <<<"$ERR" \
+  && ok "O14a guard-backstop.sh missing under a policy ⇒ null + unclassifiable: protected_predicate_missing (stderr too), exit 0" \
+  || no "O14a rc=$RC ($OUT) err=$ERR"
+onobs nofn 'BS_X=1   # sourced, but defines no bs_is_protected_rel'
+orun b-1267 h-1267 --owner-policy
+[ "$(j '.high_risk')" = null ] && has_reason "unclassifiable: protected_predicate_missing" \
+  && ok "O14b guard-backstop.sh without bs_is_protected_rel ⇒ null + unclassifiable: protected_predicate_missing" || no "O14b ($OUT)"
+onobs missing
+orun b-1267 h-1267
+[ "$(j '.high_risk')" = true ] && ! has_reason "unclassifiable: protected_predicate_missing" \
+  && ok "O14c the same tree without --owner-policy ⇒ the built-in verdict (the predicate is read only under a policy)" || no "O14c ($OUT)"
+if omutant no-predicate-gate sed 's/^    emit_unclassifiable "protected_predicate_missing" .*$/    :/' && ! grep -q 'emit_unclassifiable "protected_predicate_missing"' "$OS"; then
+  rm -f "$TMP/om-no-predicate-gate/guard-backstop.sh"
+  orun b-1267 h-1267 --owner-policy
+  [ "$(j '.high_risk')" != null ] && ok "OM5 (mutant) the predicate check deleted ⇒ O14a reads $(j '.high_risk') — O14a is live" || no "OM5 mutant not discriminated ($OUT)"
+else no "OM5 mutant not gated"; fi
+# O15 — git refuses the scoped content diff of the policy-listed paths ⇒ null + unclassifiable: git_failed, never
+# a verdict that skipped the keyword read. A git shim on PATH fails only a `:(literal)` pathspec diff (the scoped
+# read alone uses one), so every other git read still works.
+OSHIM="$TMP/oshim"; mkdir -p "$OSHIM"; OGIT="$(command -v git)"
+printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in ":(literal)"*) echo "fatal: shim refuses $a" >&2; exit 128 ;; esac; done\nexec "%s" "$@"\n' "$OGIT" > "$OSHIM/git"
+chmod +x "$OSHIM/git"
+oshim() { local p="$PATH"; PATH="$OSHIM:$PATH"; orun "$@"; PATH="$p"; }
+OS=""
+oset '["agents/"]'
+oshim main o-tok-agent --owner-policy
+[ "$RC" -eq 0 ] && [ "$(j '.high_risk')" = null ] && has_reason "unclassifiable: git_failed" && grep -q 'shim refuses' <<<"$ERR" \
+  && ok "O15a the scoped content diff fails ⇒ null + unclassifiable: git_failed (git's message on stderr), exit 0" || no "O15a rc=$RC ($OUT) err=$ERR"
+oshim main o-tok-doc --owner-policy
+[ "$(j '.high_risk')" = false ] && ok "O15b the same shim, no policy-listed path changed ⇒ false (only the scoped read uses the pathspec)" || no "O15b ($OUT)"
+if omutant no-scoped-gate sed 's/^      emit_unclassifiable "git_failed" "\$(head -c 200 "\$tmp\/err" | tr .\\n. . .)"$/      :/' \
+   && [ "$(grep -c 'emit_unclassifiable "git_failed"' "$OS")" -lt "$(grep -c 'emit_unclassifiable "git_failed"' "$S")" ]; then
+  oshim main o-tok-agent --owner-policy
+  [ "$(j '.high_risk')" = true ] && ok "OM6 (mutant) the scoped-diff check deleted ⇒ O15a reads true — O15a is live" || no "OM6 mutant not discriminated ($OUT)"
+else no "OM6 mutant not gated"; fi
+OS=""
 
 echo
 echo "RESULT: $pass passed, $fail failed"
