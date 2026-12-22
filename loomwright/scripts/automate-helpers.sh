@@ -1864,6 +1864,11 @@ merge_verdict() {
   fi
   _mv_rows_init
   if [ "$_mv_replay" = 1 ]; then
+    # every git read of the replay — the first-parent rev-parse, condition 2's base resolution, condition 6's
+    # classify-risk.sh diff, condition 7's checkout pin — runs with lazy fetching off: a partial clone missing an
+    # object fails that read closed (unreadable ⇒ unscorable), never fetches it from the promisor remote. Exported
+    # only here, so gate-eval and the non-replay verdict are unchanged; the process ends with this subcommand.
+    export GIT_NO_LAZY_FETCH=1
     _mv_replay_facts
     if [ -z "$_MV_RPRE" ]; then
       _ge_run replay "$_MV_RBASE"

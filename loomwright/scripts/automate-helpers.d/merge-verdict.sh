@@ -33,7 +33,8 @@ _mv_row_replay() {
 
 # _mv_replay_facts — the replay's merge facts, read before any condition: ONE `gh pr view <url> --json
 # state,mergedAt,mergeCommit,headRefOid,baseRefName`, then the replay base `<mergeCommit.oid>^1` resolved in --root by
-# `git rev-parse` under GIT_NO_LAZY_FETCH=1 (a partial clone never fetches the missing object; nothing is fetched).
+# `git rev-parse` under GIT_NO_LAZY_FETCH=1 (a partial clone never fetches the missing object; nothing is fetched —
+# merge_verdict exports it for the whole replay, so every later git read the conditions make is under it too).
 # Sets _MV_RPRE (pr_state_unreadable: the read failed or its shape is not trusted; pr_not_merged: state not MERGED or
 # no merge commit; "" otherwise), _MV_RMERGED_AT, _MV_RMERGE_SHA and _MV_RBASE ("" when the first parent is not in
 # --root's object store: condition 6 is then unreadable replay_base_unavailable).

@@ -58,14 +58,14 @@ rp_snap() {
   GIT_OPTIONAL_LOCKS=0 git -C "$1" rev-parse HEAD 2>/dev/null; GIT_OPTIONAL_LOCKS=0 git -C "$1" for-each-ref 2>/dev/null
   GIT_OPTIONAL_LOCKS=0 git -C "$1" status --porcelain -uall 2>/dev/null; return 0
 }
-rp_snap_all() { rp_snap "$PWD"; echo "--"; rp_snap "$E_ROOT"; echo "--"; rp_snap "$RP_CO"; echo "--"; GIT_OPTIONAL_LOCKS=0 git -C "$RP_CO" count-objects -v 2>/dev/null; }
-# rp_run <gate dir> [merge-verdict args…] — merge-verdict "$PR" <args> --root "$RP_CO" from <dir>'s gate copy, CI and
+rp_snap_all() { rp_snap "$PWD"; echo "--"; rp_snap "$E_ROOT"; echo "--"; rp_snap "${RP_ROOT:-$RP_CO}"; echo "--"; GIT_OPTIONAL_LOCKS=0 git -C "${RP_ROOT:-$RP_CO}" count-objects -v 2>/dev/null; }
+# rp_run <gate dir> [merge-verdict args…] — merge-verdict "$PR" <args> --root "${RP_ROOT:-$RP_CO}" from <dir>'s gate copy, CI and
 # GITHUB_ACTIONS unset, through the argv wrapper. MV_OUT / MV_RC / MV_ERR; RP_TOUCHED non-empty when any checkout moved.
 rp_run() {
   local d="$1" b; shift
   rm -f "$GH_STUB_DIR/merge.log" "$GH_STUB_DIR/gh-argv.log"
   b="$(rp_snap_all)"
-  MV_OUT="$( e_git_env env -u CI -u GITHUB_ACTIONS PATH="$MV_BIN:$BIN:$PATH" MV_REAL_GH="$BIN/gh" GH_STUB_DIR="$GH_STUB_DIR" HOME="$WD/nohome" GIT_CEILING_DIRECTORIES="$WD" bash "$d/automate-helpers.sh" merge-verdict "$PR" "$@" --root "$RP_CO" 2>"$WD/mv-stderr.txt" )"; MV_RC=$?
+  MV_OUT="$( e_git_env env -u CI -u GITHUB_ACTIONS PATH="$MV_BIN:$BIN:$PATH" MV_REAL_GH="$BIN/gh" GH_STUB_DIR="$GH_STUB_DIR" HOME="$WD/nohome" GIT_CEILING_DIRECTORIES="$WD" bash "$d/automate-helpers.sh" merge-verdict "$PR" "$@" --root "${RP_ROOT:-$RP_CO}" 2>"$WD/mv-stderr.txt" )"; MV_RC=$?
   MV_ERR="$(cat "$WD/mv-stderr.txt" 2>/dev/null)"
   RP_TOUCHED=""; [ "$b" = "$(rp_snap_all)" ] || RP_TOUCHED=1
   RP_ALL_UNTOUCHED="${RP_ALL_UNTOUCHED}${RP_TOUCHED}"
@@ -158,7 +158,11 @@ rp_ac4() {  # rp_ac4 <gate dir> — each variant's live read in observed_now (as
     [ -n "$base" ] || base="$got"
     [ "$got" = "$base" ] || MV_WHY="$MV_WHY [variant $n: $got != $base]"
     cp "$WD/mv-stderr.txt" "$WD/rp4-err.txt" 2>/dev/null; RP4_REPLAY="$MV_OUT"
-    [ "$n" = 0 ] && continue
+    if [ "$n" = 0 ]; then  # the stub's baseline reviewDecision APPROVED (reset_live): today's approval read, kept unscored
+      [ "$(rp_obs cond3_review_decision)" = "pass|null" ] && [ "$(mv_st cond3_review_decision)" = not_replayable ] \
+        || MV_WHY="$MV_WHY [variant 0: cond3_review_decision observed '$(rp_obs cond3_review_decision)' status '$(mv_st cond3_review_decision)', want 'pass|null' not_replayable]"
+      continue
+    fi
     vid="$(printf '%s' "$RP_LIVE_IDS" | cut -d' ' -f"$n")"
     rp_run "$1"   # the non-replay verdict on the same reads: the function's own status and reason
     want="$(mvj --arg i "$vid" '.conditions[] | select(.id == $i) | "\(.status)|\(.reason)"')"
@@ -170,7 +174,7 @@ rp_ac4() {  # rp_ac4 <gate dir> — each variant's live read in observed_now (as
   [ -z "$MV_WHY" ]
 }
 if rp_ac4 "$RP_GWD"; then
-  ok "MR4 (AC4) CHANGES_REQUESTED, an unresolved human thread, protection 404, a red required check and a failing rules verdict each show in that condition's observed_now (the function's status and reason); replay_conclusion, would_merge and park_reason identical across every variant"
+  ok "MR4 (AC4) the baseline APPROVED review decision (observed_now pass, status not_replayable), CHANGES_REQUESTED, an unresolved human thread, protection 404, a red required check and a failing rules verdict each show in that condition's observed_now (the function's status and reason); replay_conclusion, would_merge and park_reason identical across every variant"
 else
   no "MR4 (AC4) wrong:$MV_WHY"
 fi
@@ -262,6 +266,51 @@ if rp_ac8 "$RP_GWD"; then
   ok "MR8 (AC8) a merge commit absent from --root: cond6_risk unreadable replay_base_unavailable, unscorable; --root's refs, object count, HEAD and status unchanged (no fetch)"
 else
   no "MR8 (AC8) wrong:$MV_WHY"
+fi
+
+# ---- AC8b — a partial (blobless) clone as --root: a missing blob fails condition 6 closed, nothing is lazily fetched ------
+# The src is a scratch bare repo under $WD holding the low-risk squash fixture (sent from $RP_CO by URL, so $RP_CO's refs
+# never move), served over file:// with uploadpack.allowFilter. The clone has the head's blobs (its checkout) but not the
+# base's old sub/a blob, so condition 6's three-dot diff needs a lazy fetch. Under the replay's GIT_NO_LAZY_FETCH=1 that
+# read fails: cond6_risk is not pass, the replay is not would_pass, and --root's object count is unchanged. Mutant (f),
+# the export dropped, must fetch (the object count moves) — the proof this case reaches a lazy fetch at all.
+rp_ac8b() {  # rp_ac8b <gate dir> — 0 when no object was fetched and condition 6 failed closed; MV_WHY otherwise
+  MV_WHY=""
+  rp_fx "$RP_HLO" "$RP_SLO" "$RP_SLO"
+  RP_ROOT="$RP_PC"; rp_run "$1" --replay; RP_ROOT=""
+  [ -z "$RP_TOUCHED" ] || MV_WHY="$MV_WHY [the partial clone's objects, refs, HEAD or status moved (a lazy fetch)]"
+  # condition 2 holds (the clone names its base), so condition 6 is the one the missing blob stops
+  [ "$(mv_st cond2_base)" = pass ] || MV_WHY="$MV_WHY [cond2_base=$(mv_st cond2_base) $(mv_rs cond2_base)]"
+  [ "$(mv_st cond6_risk)|$(mvj '.replay_conclusion')" = "unreadable|unscorable" ] \
+    || MV_WHY="$MV_WHY [cond6_risk=$(mv_st cond6_risk) '$(mv_rs cond6_risk)' conclusion=$(mvj '.replay_conclusion')]"
+  [ -z "$MV_WHY" ]
+}
+RP8B=""; RP_SRC="$WD/rp-src.git"; RP_PC="$WD/rp-partial"; rm -rf "$RP_SRC" "$RP_PC"
+{ git init -q --bare "$RP_SRC" && git -C "$RP_SRC" config uploadpack.allowFilter true \
+  && git -C "$RP_CO" push -q "$RP_SRC" "$RP_SLO:refs/heads/main" "$RP_HLO:refs/heads/pr" \
+  && git -C "$RP_SRC" symbolic-ref HEAD refs/heads/main \
+  && git clone -q --filter=blob:none "file://$RP_SRC" "$RP_PC" && git -C "$RP_PC" checkout -q --detach "$RP_HLO" \
+  && git -C "$RP_PC" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main; } >/dev/null 2>&1 \
+  || RP8B="$RP8B [the partial clone was not built]"
+if [ -z "$RP8B" ]; then
+  [ "$(git -C "$RP_PC" config remote.origin.promisor)" = true ] || RP8B="$RP8B [the clone is not a partial clone]"
+  RP8B_BLOB="$(git -C "$RP_CO" rev-parse "$RP_B0:sub/a" 2>/dev/null)"
+  GIT_NO_LAZY_FETCH=1 git -C "$RP_PC" cat-file -e "$RP8B_BLOB" 2>/dev/null && RP8B="$RP8B [the base's sub/a blob is present: nothing to fetch]"
+  rp_ac8b "$RP_GWD" || RP8B="$RP8B$MV_WHY"
+  RPF="$(rp_mut '/^    export GIT_NO_LAZY_FETCH=1$/d' '_mv_replay_facts')"
+  if [ -z "$RPF" ] || grep -q '^    export GIT_NO_LAZY_FETCH=1$' "$RPF/automate-helpers.sh"; then RP8B="$RP8B [mutant (f) was not gated]"
+  else  # the mutant's fetch is the expected red here, and the partial clone is removed below: keep it out of MR9's tally
+    RP8B_ALL="$RP_ALL_UNTOUCHED"
+    rp_ac8b "$RPF" && RP8B="$RP8B [(f) the export dropped stayed green: the case never reached a lazy fetch]"
+    RP_ALL_UNTOUCHED="$RP8B_ALL"
+  fi
+  rm -rf "$RPF"
+fi
+rm -rf "$RP_SRC" "$RP_PC"
+if [ -z "$RP8B" ]; then
+  ok "MR8b (AC8) a blobless partial clone as --root: condition 6's diff needs a missing blob, so with cond2_base pass cond6_risk is unreadable (fails closed) and the replay unscorable; the clone's object count, refs, HEAD and status unchanged (no lazy fetch); mutant (f), the GIT_NO_LAZY_FETCH export dropped, fetches and turns it red"
+else
+  no "MR8b (AC8) partial clone wrong:$RP8B"
 fi
 
 # ---- AC10 / AC13 — refusals before any read ------------------------------------------------------------------------------
