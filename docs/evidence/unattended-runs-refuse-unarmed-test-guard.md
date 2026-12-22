@@ -30,7 +30,11 @@ are covered by `test-review-heal-next-step.sh` and `test-dispatch-pr-review.sh`,
 with neither `--non-interactive` nor `LOOMWRIGHT_PHASE_DIR`, counts as attended and keeps record-and-proceed;
 closing that needs a lane signal from `launch.sh`, out of scope here. (5) **Lane propagation limit:**
 `/automate --skip-test-guard` is not carried into a `--parallel` lane by `lane-create`; a lane takes the flag only
-from its own session's command line.
+from its own session's command line. (6) **`--continue` resume limit:** `/automate` resumes any other Phase 3
+checkpoint (the provides gate leg 2 hit, a paused worker, all subtasks failed) with `/loomwright:supervisor
+--continue task: <id> --non-interactive`, and `--continue` takes the legacy path
+(`docs/supervisor-legacy-phases.md`, INIT step 7), which records a failed arm and proceeds; a resumed session whose
+arm fails therefore runs workers unguarded. Closing that means changing the legacy path, out of scope here.
 
 ## Exact commands
 
