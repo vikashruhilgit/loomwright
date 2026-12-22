@@ -1062,6 +1062,42 @@ w0="$(ncalls uwriter smokes)"
 u_run "$TMP/u8.out" --reuse >/dev/null
 assert_eq "RU: a cache others can write is never trusted for reuse" "reprobed" "$(reprobed uwriter "$w0")"
 assert_eq "CW: ... and the rewrite restores mode 600" "-rw-------" "$(ls -l "$UC" 2>/dev/null | cut -c1-10)"
+# A full check under ANOTHER providers dir carries this dir's lines over only from a trusted
+# cache: an untrusted one (group-writable, so a forged write-seat line could sit in it) is
+# replaced by that run's lines alone, so the forged line can never be laundered into a
+# mode-600 file that a later --reuse under this dir trusts.
+ODIR="$TMP/providers-other"; mkdir -p "$ODIR"
+u_run "$TMP/u-trust-seed.out" "" >/dev/null   # a fresh write-seat line for $UDIR, mode 600
+u_run "$TMP/u-trust-other.out" "" LOOMWRIGHT_PROVIDERS_DIR="$ODIR" >/dev/null
+w0="$(ncalls uwriter smokes)"
+u_run "$TMP/u-trust-ctl.out" --reuse >/dev/null
+assert_eq "CW: control: a trusted cache keeps another dir's line through a full check, and it is reused" "reused" "$(reprobed uwriter "$w0")"
+u_run "$TMP/u-forge-seed.out" "" >/dev/null
+chmod 620 "$UC"                               # the "forged" line now sits in an untrusted cache
+u_run "$TMP/u-forge-other.out" "" LOOMWRIGHT_PROVIDERS_DIR="$ODIR" >/dev/null
+assert_eq "CW: a full check under another dir does not copy an untrusted cache's lines" "" "$(entry_of "$UC" uwriter)"
+assert_eq "CW: ... it writes a mode-600 cache" "-rw-------" "$(ls -l "$UC" 2>/dev/null | cut -c1-10)"
+assert_eq "CW: ... and leaves no temp file beside it" "verdicts.tsv" "$(ls -A "$TMP/vc-reuse/sub" 2>/dev/null)"
+w0="$(ncalls uwriter smokes)"
+u_run "$TMP/u-forge-reuse.out" --reuse >/dev/null
+assert_eq "CW: ... so --reuse under the forged entry's dir re-probes" "reprobed" "$(reprobed uwriter "$w0")"
+# A window with a leading zero is base 10 everywhere: shown and applied as one number.
+u_run "$TMP/u-oct-seed.out" "" >/dev/null
+w0="$(ncalls uwriter smokes)"
+u_run "$TMP/u-oct10.out" --reuse LOOMWRIGHT_PROVIDER_VERDICT_REUSE_MINUTES=010 >/dev/null
+assert_eq "RU: window 010 reuses a fresh entry" "reused" "$(reprobed uwriter "$w0")"
+has "RU: ... its reused: line reads window 10 min" "$(notes_of "$TMP/u-oct10.out" uwriter)" "reuse window 10 min (no model call made)"
+has "RU: ... and the header reads less than 10 min" "$(cat "$TMP/u-oct10.out")" "less than 10 min ago"
+w0="$(ncalls uwriter smokes)"
+u_run "$TMP/u-oct08.out" --reuse LOOMWRIGHT_PROVIDER_VERDICT_REUSE_MINUTES=08 >/dev/null
+assert_eq "RU: window 08 reuses a fresh entry (not an octal error)" "reused" "$(reprobed uwriter "$w0")"
+has "RU: ... its reused: line reads window 8 min" "$(notes_of "$TMP/u-oct08.out" uwriter)" "reuse window 8 min (no model call made)"
+lacks "RU: ... and no arithmetic error reaches stderr" "$(cat "$TMP/u-oct08.out.err")" "value too great"
+# 2 minutes old under window 01 (= 1 min): out of the window, re-probed.
+set_field "$UC" uwriter 5 "$(( $(date +%s) - 120 ))"
+w0="$(ncalls uwriter smokes)"
+u_run "$TMP/u-oct01.out" --reuse LOOMWRIGHT_PROVIDER_VERDICT_REUSE_MINUTES=01 >/dev/null
+assert_eq "RU: a 2-minute-old entry under window 01 is re-probed" "reprobed" "$(reprobed uwriter "$w0")"
 
 # ---- CW. a cache that cannot be written changes nothing but the one header note ------------
 echo "== CW: verdict cache write failures =="

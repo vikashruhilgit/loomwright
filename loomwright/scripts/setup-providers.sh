@@ -154,9 +154,10 @@
 # VERDICT CACHE (LOOMWRIGHT_PROVIDER_VERDICT_CACHE above)
 #   A full `check` (not `--no-smoke`) records every graded row, one TSV line
 #   each: `v1 <name> <providers dir> <version> <epoch> <UTC time> <verdict>
-#   <row>`. Lines for other providers dirs are kept; this dir's lines are
-#   replaced by this run's. A row `--reuse` reused is carried over unchanged,
-#   its original time included, so reuse never stretches the window. Written
+#   <row>`. Lines for other providers dirs are kept (only from a cache trusted
+#   for reuse, below; an untrusted cache is replaced by this run's lines
+#   alone); this dir's lines are replaced by this run's. A row `--reuse`
+#   reused is carried over unchanged, its original time included, so reuse never stretches the window. Written
 #   atomically: a temp file in the cache's dir (mode 600), then `mv`. A
 #   symlinked or non-regular cache path is never written or read, and a write
 #   that fails changes no row, no verdict and no exit code: the report header
@@ -280,7 +281,9 @@ esac
 positive_int_or() { # positive_int_or <value> <default>
   case "$1" in
     ''|*[!0-9]*) printf '%s' "$2" ;;
-    *) if [ "$1" -gt 0 ] 2>/dev/null; then printf '%s' "$1"; else printf '%s' "$2"; fi ;;
+    # Base 10 forced: a leading zero ('08', '010') is never read as octal by a
+    # later $(( )), so the value shown and the value applied are one number.
+    *) if [ "$1" -gt 0 ] 2>/dev/null; then printf '%s' "$((10#$1))"; else printf '%s' "$2"; fi ;;
   esac
 }
 SMOKE_TIMEOUT="$(positive_int_or "${LOOMWRIGHT_PROVIDER_SMOKE_TIMEOUT:-}" 120)"
@@ -480,6 +483,15 @@ cache_path_refusal() {
   elif [ -e "$VERDICT_CACHE" ] && [ ! -f "$VERDICT_CACHE" ]; then
     printf '%s is not a regular file' "$VERDICT_CACHE"
   fi
+}
+
+# cache_trusted — the verdict cache's contents may be used: a regular file at a
+# path cache_path_refusal accepts, owned by this user, not group/other-writable.
+# The ONE trust test, for BOTH reading it (--reuse) and carrying its lines over
+# when this run rewrites it — an untrusted cache's lines are never copied.
+cache_trusted() {
+  [ -z "$(cache_path_refusal)" ] && [ -f "$VERDICT_CACHE" ] && [ -O "$VERDICT_CACHE" ] \
+    && [ -z "$(find "$VERDICT_CACHE" \( -perm -020 -o -perm -002 \) -print 2>/dev/null)" ]
 }
 
 # cache_hit <name> <version> — the entry `--reuse` may reuse for <name> under
@@ -797,8 +809,7 @@ fi
 # --reuse reads a snapshot taken now; a full check opens its temp file now, so a
 # cache that cannot be written is named in the header, before any row.
 CACHE_IN=""
-if [ "$REUSE" = "1" ] && [ -z "$(cache_path_refusal)" ] && [ -f "$VERDICT_CACHE" ] && [ -O "$VERDICT_CACHE" ] \
-   && [ -z "$(find "$VERDICT_CACHE" \( -perm -020 -o -perm -002 \) -print 2>/dev/null)" ]; then
+if [ "$REUSE" = "1" ] && cache_trusted; then
   # Only a cache this user owns and no one else can write is trusted for reuse.
   cp "$VERDICT_CACHE" "$SCRATCH/.verdicts.in" 2>/dev/null && CACHE_IN="$SCRATCH/.verdicts.in"
 fi
@@ -875,13 +886,15 @@ if [ "$reported" -eq 0 ]; then
   printf 'no provider-table file under %s declares probe entries; nothing probed.\n' "$PROVIDERS_DIR"
 fi
 
-# Record the graded rows: other providers dirs' lines kept, this dir's replaced,
-# then one rename. A failure changes no row, no verdict and no exit code.
+# Record the graded rows: other providers dirs' lines kept (only from a cache
+# cache_trusted accepts — an untrusted one is replaced by this run's lines
+# alone), this dir's replaced, then one rename. A failure changes no row, no
+# verdict and no exit code.
 if [ -n "$CACHE_TMP" ]; then
   cache_written=0
   late_refusal=""
   if {
-       if [ -z "$(cache_path_refusal)" ] && [ -f "$VERDICT_CACHE" ]; then
+       if cache_trusted; then
          LW_CD="$PROVIDERS_DIR" awk -F'\t' '$1 == "v1" && NF == 8 && $3 != ENVIRON["LW_CD"]' "$VERDICT_CACHE" 2>/dev/null
        fi
        [ -f "$SCRATCH/.verdicts.new" ] && cat "$SCRATCH/.verdicts.new"
