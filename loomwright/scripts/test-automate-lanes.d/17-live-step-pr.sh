@@ -36,11 +36,24 @@ chmod +x "$T/lv/bin/gh"; export LV_GH_LOG="$T/lv/gh.log"; : > "$LV_GH_LOG"
 LVPR=https://github.com/o/r/pull/1173
 export LV_GH_JSON='[{"url":"https://github.com/o/r/pull/1173","createdAt":"2026-12-12T12:52:39Z"},{"url":"https://github.com/o/r/pull/900","createdAt":"2026-11-01T00:00:00Z"}]'
 # lv_spawn <arg>… — a stand-in process whose command line carries `automate-lanes.sh _lane-run <arg>… x` (the
-# ps match both liveness helpers make); prints `<pid>\t<lstart>`. Every path is under $T, so the suite's cleanup reaps it.
+# ps match both liveness helpers make); prints `<pid>\t<lstart>`. It is ONE process: the subshell execs a sleep
+# renamed with `exec -a` (bash 3.2), so the pid lv_kill signals is the sleep itself. A `bash -c 'sleep …; :'`
+# stand-in forks its sleep, a kill reaches only the bash, and the sleep outlives the suite under PID 1 (LV11).
+# It runs inside `$(…)`, so it can set no suite variable: lv_kill, and the cleanup's `_lane-run $T` match, reap it.
 . "$HERE/wait-lib.sh"
-lv_cmd_up() { case "$(ps -ww -o command= -p "$1" 2>/dev/null)" in *"_lane-run "*) return 0 ;; esac; return 1; }   # its bash -c is running
-lv_spawn() { local p; bash -c 'sleep 120; :' automate-lanes.sh _lane-run "$@" x </dev/null >/dev/null 2>&1 & p=$!
-  BG_PIDS="$BG_PIDS $p"; wait_for_cmd 5 lv_cmd_up "$p"; printf '%s\t%s' "$p" "$(ps -o lstart= -p "$p" | tr -s ' ' | sed 's/^ //; s/ $//')"; }
+lv_cmd_up() { case "$(ps -ww -o command= -p "$1" 2>/dev/null)" in *"_lane-run "*) return 0 ;; esac; return 1; }   # the renamed sleep is running
+lv_spawn() { local p; ( exec -a "automate-lanes.sh _lane-run $* x" sleep 120 ) </dev/null >/dev/null 2>&1 & p=$!
+  wait_for_cmd 5 lv_cmd_up "$p"; printf '%s\t%s' "$p" "$(lv_st "$p")"; }
+# lv_kill <pid>… — SIGTERM each stand-in, first recording it and every child it has (`<pid>\t<lstart>` lines) in
+# $LVKILLED, so LV11 can check that nothing the part spawned outlives it. The start time keeps a reused pid
+# from reading as a survivor, and from being signalled by lv_reap_left.
+LVKILLED="$T/lv/killed"; : > "$LVKILLED"
+lv_st() { ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//'; }
+lv_kill() { local p c; for p in "$@"; do for c in "$p" $(pgrep -P "$p" 2>/dev/null); do printf '%s\t%s\n' "$c" "$(lv_st "$c")" >> "$LVKILLED"; done
+  kill -TERM "$p" 2>/dev/null; done; }
+lv_left() { local p s; while IFS='	' read -r p s; do [ -n "$s" ] && [ "$(lv_st "$p")" = "$s" ] && printf '%s\n' "$p"; done < "$1"; }   # recorded pids still alive
+lv_reaped() { [ -z "$(lv_left "$1")" ]; }
+lv_reap_left() { local p; for p in $(lv_left "$1"); do kill -TERM "$p" 2>/dev/null; done; }   # a red LV11 leaks nothing
 LVDRV="$(lv_spawn "$LVD")"; LVDPID="${LVDRV%%	*}"; LVDST="${LVDRV#*	}"
 LVPHP="$(lv_spawn "$LVD" "$LVPH/stream.log")"; printf '%s\n' "$LVPHP" > "$LVPH/pid"; printf '%s\n' "$LVPSID" > "$LVPH/session"
 LVNOW="$(jq -n '"2026-12-12T13:30:00Z" | fromdateiso8601')"
@@ -97,9 +110,9 @@ mv "$LVRF.lv" "$LVRF"; rm -f "$LVRF.bak"
 mkdir -p "$LVD/.supervisor/automate/$LVRUN.phase/drain"; LVDR="$LVD/.supervisor/automate/$LVRUN.phase/drain"
 LVDRP="$(lv_spawn "$LVD" "$LVDR/stream.log")"; printf '%s\n' "$LVDRP" > "$LVDR/pid"
 check "LV7 a live drain phase session reaches Drain" "$(lv | jq -r '"\(.live_phase)|\(.timeline.current)"')" "drain|drain"
-kill -TERM "${LVDRP%%	*}" 2>/dev/null
+lv_kill "${LVDRP%%	*}"
 # LV8: no live phase session ⇒ the old reading, no gh call
-kill -TERM "${LVPHP%%	*}" 2>/dev/null; wait_for_pid_gone "${LVPHP%%	*}" 5; rm -f "$LVR/L7.live-pr"; : > "$LV_GH_LOG"
+lv_kill "${LVPHP%%	*}"; wait_for_pid_gone "${LVPHP%%	*}" 5; rm -f "$LVR/L7.live-pr"; : > "$LV_GH_LOG"
 check "LV8 no live phase session (its wrapper gone) ⇒ today's reading: no live phase, no PR, no gh call" \
   "$(lv | jq -r '"\(.state)|\(.live_phase)|\(.pr)|\(.timeline.label)"'):$(wc -l < "$LV_GH_LOG" | tr -d ' ')" "running|null|null|Build · INIT:0"
 LVPHP="$(lv_spawn "$LVD" "$LVPH/stream.log")"; printf '%s\n' "$LVPHP" > "$LVPH/pid"
@@ -119,4 +132,17 @@ if ! cmp -s "$SB" "$MUT/lanes-lv1.sh" && bash -n "$MUT/lanes-lv1.sh"; then
     "$(lv "$MUT/lanes-lv1.sh" | jq -r "$LVGOT")" "running|null|null|null|null|build|Build · INIT|null"
 else bad "LV10 mutation did not apply (the live-reading call moved)"; fi
 rm -f "$MUT/lanes-lv1.sh"
-for p in "${LVDPID}" "${LVPHP%%	*}"; do kill -TERM "$p" 2>/dev/null; done
+lv_kill "${LVDPID}" "${LVPHP%%	*}"
+# LV11: nothing the part spawned outlives it — every stand-in it killed, and every child one had, is gone
+check "LV11 every stand-in the part killed, and every child one had, is gone (no sleep left under PID 1)" \
+  "$(wait_for_cmd 5 lv_reaped "$LVKILLED" 2>/dev/null && echo gone || echo "alive: $(for p in $(lv_left "$LVKILLED"); do ps -o pid=,command= -p "$p"; done | tr -s ' \n' ' ')")" gone
+lv_reap_left "$LVKILLED"
+# LV11m mutation control: the two-process stand-in (`bash -c 'sleep …; :'`) turns LV11 red — killing its bash
+# leaves the forked sleep alive. Spawned the way lv_spawn is (inside `$(…)`, so no zombie of this shell).
+LVMP="$(bash -c 'sleep 30; :' automate-lanes.sh _lane-run "$T/lv/mut" x </dev/null >/dev/null 2>&1 & echo $!)"
+lv_has_child() { [ -n "$(pgrep -P "$1" 2>/dev/null)" ]; }
+wait_for_cmd 5 lv_has_child "$LVMP"
+check "LV11m mutation (a stand-in that forks its sleep) turns LV11 red: its sleep outlives the kill" \
+  "$(LVKILLED="$T/lv/killed-mut"; : > "$LVKILLED"; lv_kill "$LVMP"; wait_for_pid_gone "$LVMP" 5 2>/dev/null
+     wait_for_cmd 2 lv_reaped "$LVKILLED" 2>/dev/null && echo gone || echo red)" red
+lv_reap_left "$T/lv/killed-mut"
