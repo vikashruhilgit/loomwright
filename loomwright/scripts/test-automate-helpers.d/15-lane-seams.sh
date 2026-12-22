@@ -177,7 +177,7 @@ lg_start_seam() {  # <skill_path> — 0 when §4's start order runs init-check f
   case "$line" in *'`init-check` (only when `--parallel` was passed, or `parallel-resolve` read a profile default) → `meta-entry`'*'`pick-guard` (a NEW run only, before §2'"'"'s intake)'*'automate-helpers.sh pick-guard .supervisor/automate'*) return 0 ;; *) return 1 ;; esac
 }
 lg_pick_seam "$SKILL_FILE" && ok "LANEGUARD prose seam: SKILL §6 step 1 PICK runs pick-guard after the run-lock acquire, parks live_lane, releases the lock, no trail-pr" || no "LANEGUARD §6 step 1 PICK does not wire pick-guard"
-lg_start_seam "$SKILL_FILE" && ok "LANEGUARD prose seam: SKILL §4 start order runs init-check first (with --parallel) and pick-guard before a new run's intake" || no "LANEGUARD §4 start order does not wire init-check/pick-guard"
+lg_start_seam "$SKILL_FILE" && ok "LANEGUARD prose seam: SKILL §4 start order runs init-check first (with --parallel or a profile default) and pick-guard before a new run's intake" || no "LANEGUARD §4 start order does not wire init-check/pick-guard"
 awk 'index($0,"**PICK-time run-lock acquire") {gsub(/pick-guard/,"guard_removed")} {print}' "$SKILL_FILE" > "$LG_T/no-pick.md"
 awk 'index($0,"**Start order (automate-followups/32):**") {gsub(/pick-guard/,"guard_removed")} {print}' "$SKILL_FILE" > "$LG_T/no-start.md"
 if ! cmp -s "$SKILL_FILE" "$LG_T/no-pick.md" && ! lg_pick_seam "$LG_T/no-pick.md" && lg_start_seam "$LG_T/no-pick.md"; then ok "LANEGUARD (mutant) pick-guard gone from §6 PICK only ⇒ PICK pin red, start pin green"; else no "LANEGUARD PICK mutant not discriminated"; fi
