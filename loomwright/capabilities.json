@@ -123,7 +123,7 @@
         "value"
       ],
       "never_from_host": false,
-      "refuses": "refuses an unknown key, an invalid value, a key given twice, a checkout with no owner/repo origin, an unavailable or malformed profile store, a held writer lock and an owner-only key (risk_paths) set from inside a run or lane (exit 1, one automation_profile_refused line, nothing written); every change it makes is logged by studio",
+      "refuses": "refuses an unknown key, an invalid value, a key given twice, a checkout with no owner/repo origin, an unavailable or malformed profile store, a held writer lock and an owner-only key (risk_paths, append_files) set from inside a run or lane (exit 1, one automation_profile_refused line, nothing written); every change it makes is logged by studio",
       "report": null,
       "script": "scripts/automation-profile.sh"
     },

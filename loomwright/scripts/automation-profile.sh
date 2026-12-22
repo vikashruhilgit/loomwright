@@ -33,6 +33,7 @@
 #   ci_gate            auto | local | affected                 [auto]
 #   check_wait_max     integer seconds 0..86400                [3600]
 #   risk_paths         JSON array of path patterns             [[]]   (the owner's risk policy — see below)
+#   append_files       JSON array of repo-relative file paths  [[]]   (files many items append to — see below)
 #   `check_wait_max` is how long the `/automate` drain keeps waiting for a head's checks WHILE any check there is
 #   still queued or running (review-heal-next-step.sh `--check-wait-max`; wait-for-checks.sh `--running-bound`). The
 #   drain's own bound (`--check-wait-timeout`, 1800 s) still ends a wait where nothing runs (a required check that
@@ -49,6 +50,15 @@
 #   settings; `set` refuses it inside a run or lane process (LOOMWRIGHT_RUN_ID / LOOMWRIGHT_LANE_RUN_KIND /
 #   LOOMWRIGHT_UNATTENDED non-empty), and no run, lane, Manager or hook code calls `set` for it
 #   (test-automation-profile.sh pins both).
+#   `append_files` names the files on this repo that many items APPEND to — a docs/contract index, a generated
+#   manifest such as `capabilities.json` — so a per-PR `/automate --parallel N` run (`- wave_mode: off`) may start
+#   two items that both declare one of them. The fill planner (automate-helpers.sh plan-waves, when its run file
+#   records `wave_mode: off`) and the lane scope re-gate (automate-lanes.sh lane-scope-check) leave a listed file
+#   out of the overlap they compute; every other shared file still waits (`same_files`) or asks (AUT-OVERLAP). A
+#   real conflict in a listed file surfaces when the second PR merges: the lane catch-up and lane-base-check re-pass
+#   merge the new base into it, and a conflict there escalates to the owner; nothing force-resolves. Wave runs
+#   never read it. An entry is an exact file path, 1-200 bytes of [A-Za-z0-9._/@+-], no leading or trailing `/`,
+#   no `//`, no `.` or `..` segment; at most 100. OWNER-ONLY, like risk_paths.
 #   A check name is a string with a non-space character and no control character. The three
 #   "not yet read" keys are stored and reported; the drain, the gate and gate-auto.sh still read
 #   .supervisor/config.json for them. `coordinator_model` and `cheap` are per-run choices, not keys.
@@ -147,9 +157,9 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ME="automation-profile"
-AP_KEYS="merge after_merge cleanup required_reviews trust_unprotected ignore_checks required_checks auto_gates wave ci_gate check_wait_max risk_paths"
+AP_KEYS="merge after_merge cleanup required_reviews trust_unprotected ignore_checks required_checks auto_gates wave ci_gate check_wait_max risk_paths append_files"
 # AP_OWNER_ONLY — keys `set` refuses inside a run or lane process (see risk_paths above)
-AP_OWNER_ONLY="risk_paths"
+AP_OWNER_ONLY="risk_paths append_files"
 AP_NOTE='(not yet read: the drain, gate and gate-auto read .supervisor/config.json for this key)'
 AP_LOCK=""
 TAB="$(printf '\t')"
@@ -162,10 +172,11 @@ usage_die() {
 
 # The value rules, once, in jq — `get` validates a stored entry and `set` a new value with them.
 AP_JQ_DEFS='
-def ap_keys: ["merge","after_merge","cleanup","required_reviews","trust_unprotected","ignore_checks","required_checks","auto_gates","wave","ci_gate","check_wait_max","risk_paths"];
+def ap_keys: ["merge","after_merge","cleanup","required_reviews","trust_unprotected","ignore_checks","required_checks","auto_gates","wave","ci_gate","check_wait_max","risk_paths","append_files"];
 def ap_is_key($k): ap_keys | any(. == $k);
 def ap_name_ok: type == "string" and test("\\S") and (explode | any(.[]; . < 32 or . == 127) | not);
 def ap_pattern_ok: type == "string" and test("^[A-Za-z0-9._/@+*?-]{1,200}$") and (test("^/|//|(^|/)\\.\\.?(/|$)") | not);
+def ap_file_ok: type == "string" and test("^[A-Za-z0-9._/@+-]{1,200}$") and (test("^/|/$|//|(^|/)\\.\\.?(/|$)") | not);
 def ap_valid($k):
   if $k == "merge" then . == "never" or . == "ask" or . == "auto"
   elif $k == "after_merge" then . == "stop" or . == "continue"
@@ -177,6 +188,7 @@ def ap_valid($k):
   elif $k == "trust_unprotected" or $k == "auto_gates" then type == "boolean"
   elif $k == "ignore_checks" or $k == "required_checks" then type == "array" and all(.[]; ap_name_ok)
   elif $k == "risk_paths" then type == "array" and length <= 100 and all(.[]; ap_pattern_ok)
+  elif $k == "append_files" then type == "array" and length <= 100 and all(.[]; ap_file_ok)
   else false end;
 def ap_text: if type == "string" then . else tojson end;
 # ap_bad — on an entry object: one `<key>\t<why>` string per invalid value or unknown key (empty when valid).
@@ -197,7 +209,7 @@ ap_default() {
     after_merge) printf 'stop' ;;
     required_reviews) printf '0' ;;
     trust_unprotected) printf 'false' ;;
-    ignore_checks|required_checks|risk_paths) printf '[]' ;;
+    ignore_checks|required_checks|risk_paths|append_files) printf '[]' ;;
     auto_gates) printf 'true' ;;
     wave) printf 'on' ;;
     ci_gate) printf 'auto' ;;
@@ -392,7 +404,7 @@ ap_value_json() {
     required_reviews) [[ "$raw" =~ ^(0|[1-9][0-9]{0,2})$ ]] || return 1; j="$raw" ;;
     check_wait_max) [[ "$raw" =~ ^(0|[1-9][0-9]{0,4})$ ]] || return 1; j="$raw" ;;
     trust_unprotected|auto_gates) case "$raw" in true|false) j="$raw" ;; *) return 1 ;; esac ;;
-    ignore_checks|required_checks|risk_paths)
+    ignore_checks|required_checks|risk_paths|append_files)
       j="$(printf '%s' "$raw" | jq -cs 'if length == 1 then .[0] else error("not one JSON value") end' 2>/dev/null)" || return 1 ;;
     *) return 1 ;;
   esac
@@ -516,6 +528,7 @@ ap_value_rule() {
     check_wait_max) printf 'an integer 0..86400 (seconds)' ;;
     trust_unprotected|auto_gates) printf 'true|false' ;;
     ignore_checks|required_checks) printf 'a JSON array of check names, e.g. ["ci"]' ;;
+    append_files) printf 'a JSON array of at most 100 repo-relative file paths, e.g. ["docs/ARCHITECTURE_CONTRACTS.md","capabilities.json"] (1-200 bytes of [A-Za-z0-9._/@+-] each; no leading or trailing /, no //, no . or .. segment)' ;;
     risk_paths) printf 'a JSON array of at most 100 path patterns, e.g. ["hooks/","scripts/guard-*"] (1-200 bytes of [A-Za-z0-9._/@+*?-] each; no leading /, no //, no . or .. segment)' ;;
   esac
 }

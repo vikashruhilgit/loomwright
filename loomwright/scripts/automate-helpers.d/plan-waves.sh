@@ -45,7 +45,15 @@
 # `when` text before its first glob character) starts with `D/` or `D/` starts with it. Absent ⇒
 # one stderr note, no expansion; malformed (or jq missing) ⇒ exit 1 `companions_malformed`.
 # Intersection is literal prefix on normalized entries (trailing `/` stripped): a == b, or one
-# starts with the other plus `/`. Waves fill greedily in input order, at most N items, no two
+# starts with the other plus `/`. APPEND FILES (per-PR runs only): when the input is a run file whose
+# `## Run Config` records `- wave_mode: off`, the files the owner lists in the automation profile's
+# `append_files` (automation-profile.sh, user scope, read for --root's repo) are left out of every item's
+# set BEFORE the intersection — files many items append to (a contract index, capabilities.json), so two
+# items that share only such files may run at once; a real conflict there surfaces when the second PR
+# merges (the lane catch-up / lane-base-check re-pass), never here. Every other shared file still
+# conflicts. A directory list, an item list, a wave run, an unset or unreadable profile ⇒ no exemption.
+# The exemption changes only the intersection: --touches, --lint and right-size's counts read the full set.
+# One stderr note names the listed files the run exempts. Waves fill greedily in input order, at most N items, no two
 # intersecting, an unknown-Touches item alone in its wave.
 # Output (stdout, only after the WHOLE plan is computed): `wave <k>: <item> …` lines then one
 # `blocked <item>: <why>` per unplaced item; exit 0. Exit 1 with NOTHING on stdout on usage
@@ -110,6 +118,35 @@
 
 _PW_TMP=""
 _PW_EXPLAIN=0
+
+# _pw_load_append <input> <root> — writes $_PW_TMP/append: the owner's append_files, one path per line, when
+# <input> is a run file recording `- wave_mode: off`; empty otherwise (fail-SAFE: no list = today's rule).
+_pw_load_append() {
+  local ap out
+  : > "$_PW_TMP/append"
+  is_run_file "$1" 2>/dev/null || return 0
+  awk '/^## / { c = ($0 ~ /^## Run Config[[:space:]]*$/); next }
+       c && /^-[[:space:]]*wave_mode:[[:space:]]*off([[:space:]]|$)/ { f = 1 } END { exit !f }' "$1" 2>/dev/null || return 0
+  ap="$(dirname "$0")/automation-profile.sh"
+  [ -r "$ap" ] || return 0
+  out="$(bash "$ap" get "$2" append_files --value 2>/dev/null </dev/null)" || return 0
+  printf '%s' "$out" | "$JQ" -r 'if type == "array" then .[] | select(type == "string" and length > 0) else empty end' \
+    > "$_PW_TMP/append" 2>/dev/null || : > "$_PW_TMP/append"
+  if [ -s "$_PW_TMP/append" ]; then
+    echo "plan-waves: append_files — this per-PR run lets items share $(paste -sd ',' "$_PW_TMP/append" | sed 's/,/, /g') (the owner's automation profile)" >&2
+  fi
+}
+
+# _pw_exempt <set> — drop the append files (exact entries) from a set and its .why before the intersection; the
+# full set is kept as <set>.all for the counts that judge an item's size.
+_pw_exempt() {
+  [ -s "$_PW_TMP/append" ] || return 0
+  cp "$1" "$1.all"
+  env LC_ALL=C awk 'NR == FNR { X[$0] = 1; next } !($0 in X)' "$_PW_TMP/append" "$1.all" > "$1"
+  if [ -f "$1.why" ]; then
+    env LC_ALL=C awk -F '\t' 'NR == FNR { X[$0] = 1; next } !($1 in X)' "$_PW_TMP/append" "$1.why" > "$1.why.x" && mv -f "$1.why.x" "$1.why"
+  fi
+}
 _pw_fail()  { echo "plan-waves: $*" >&2; exit 1; }
 _pw_usage() { echo "plan-waves: ${1:-bad usage}" >&2; echo "usage: automate-helpers.sh plan-waves <runfile|dir|item-list> --max N [--explain | --fill [--running <i1,i2,…>]] [--root <checkout>]" >&2; echo "       automate-helpers.sh plan-waves <item|dir|runfile|item-list> --lint [--root <checkout>]" >&2; echo "       automate-helpers.sh plan-waves <item> --touches [--root <checkout>]" >&2; exit 1; }
 
@@ -426,7 +463,7 @@ _pw_fill() {
     if [ "${RUN[i]}" -eq 1 ]; then
       occ=$((occ+1)); printf 'run %s\n' "${DISP[i]}" >> "$_PW_TMP/fout"
       if [ "${TS[i]}" = known ]; then
-        [ -f "$_PW_TMP/s.$i" ] || _pw_expand "$_PW_TMP/raw.$i" "$root" "$_PW_TMP/s.$i"
+        [ -f "$_PW_TMP/s.$i" ] || { _pw_expand "$_PW_TMP/raw.$i" "$root" "$_PW_TMP/s.$i"; _pw_exempt "$_PW_TMP/s.$i"; }
         cat "$_PW_TMP/s.$i" >> "$_PW_TMP/fset"; printf '%s\n' "$i" >> "$_PW_TMP/fmem"
       elif [ -z "$alone_m" ]; then alone_m=$i
       fi
@@ -673,13 +710,15 @@ plan_waves() {
     done < "$_PW_TMP/e.$i"
   done < "$_PW_TMP/order"
 
-  # 6. Companion-expanded Touches sets for every placeable known-Touches item.
+  # 6. Companion-expanded Touches sets for every placeable known-Touches item (a per-PR run's append files left
+  #    out of the intersection: _pw_load_append / _pw_exempt).
   _pw_load_companions "$root"
+  _pw_load_append "$input" "$root"
   total=0; i=0
   while [ "$i" -lt "$n" ]; do
     if [ -z "${BLK[i]}" ]; then
       total=$((total+1))
-      [ "${TS[i]}" = known ] && _pw_expand "$_PW_TMP/raw.$i" "$root" "$_PW_TMP/s.$i"
+      [ "${TS[i]}" = known ] && { _pw_expand "$_PW_TMP/raw.$i" "$root" "$_PW_TMP/s.$i"; _pw_exempt "$_PW_TMP/s.$i"; }
     fi
     i=$((i+1))
   done
@@ -771,7 +810,7 @@ plan_waves() {
         if [ -z "${BLK[i]}" ] && [ "${W[i]}" -eq "$w" ]; then
           : > "$_PW_TMP/note.$i"
           if [ "${TS[i]}" = known ]; then
-            sz="$(_rsz_count "$_PW_TMP/s.$i" "$root")"
+            sz="$(_rsz_count "$_PW_TMP/s.$i$([ -f "$_PW_TMP/s.$i.all" ] && echo .all)" "$root")"
             if [ "$sz" -le "$rs" ]; then printf 'small (%s files): run right-size %s for merge candidates\n' "$sz" "${DISP[i]}" > "$_PW_TMP/note.$i"; fi   # PW_SMALL_NOTE
           fi
           if [ "$w" -gt 1 ] || [ -s "$_PW_TMP/note.$i" ]; then
