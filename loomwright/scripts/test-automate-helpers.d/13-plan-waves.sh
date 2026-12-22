@@ -870,4 +870,122 @@ w_fails "W-FILL F7c --fill needs --max" "--max must be a positive integer"
 w_run "$W_T/f" "$H" "$W_T/flist3" --max 2 --fill --running q/99-gone.md
 w_expect "W-FILL F8 a running entry outside the plan set holds a slot" \
   'fill 1 2\nrun-unplanned q/99-gone.md\nstart q/05-e.md\nwait q/06-f.md\tfull\t2'
+# W-APPEND — a per-PR run (`- wave_mode: off`) leaves the owner's `append_files` out of the intersection. Replay of run
+# automate-2026-12-17-202218: the fill sidecar held items that shared only loomwright/docs/ARCHITECTURE_CONTRACTS.md with
+# a running lane (`same_files`). The three items are the live Queue's Depends-on / Touches sections, verbatim
+# (fixtures/append-files-live-case/): 01 the pr-claim item, 02 gate-auto (shares only ARCHITECTURE_CONTRACTS.md with 01),
+# 03 drain-refuses (shares unlisted files with 01, so it must still wait). The root gets a remote for the profile's repo
+# key; a scratch store (LOOMWRIGHT_AUTOMATION_PROFILE_DIR) keeps the owner's real profile out.
+WA="$W_T/ap"; WA_P="$W_T/ap-store"; WA_FX="$HERE/fixtures/append-files-live-case/q"
+mkdir -p "$WA/q" "$WA/.supervisor/automate"; cp "$WA_FX"/*.md "$WA/q/"
+git init -q "$WA"; git -C "$WA" remote add origin https://github.com/acme/widgets.git
+wa_rf() { # <run config line|-> — the run file over the three items
+  { printf '# Automate Run: automate-wa\n\n## Status: running\n\n## Run Config\n- parallel: 5\n'
+    [ "$1" = - ] || printf '%s\n' "$1"
+    printf '\n## Queue\n- [ ] q/01-pr-claim.md\n- [ ] q/02-gate-auto.md\n- [ ] q/03-drain-refuses.md\n\n## Progress\n'; } > "$WA/run.md"
+}
+wa_run() { local h="$1"; shift; W_RC=0; W_OUT="$(LOOMWRIGHT_AUTOMATION_PROFILE_DIR="$WA_P" bash "$h" plan-waves "$@" --root "$WA" 2>"$W_T/err")" || W_RC=$?; W_ERR="$(cat "$W_T/err")"; }
+wa_set() { rm -rf "$WA_P"; [ "$1" = - ] || LOOMWRIGHT_AUTOMATION_PROFILE_DIR="$WA_P" bash "$HERE/automation-profile.sh" set "$WA" "append_files=$1" --by owner >/dev/null 2>&1; }
+WA_LIST='["loomwright/docs/ARCHITECTURE_CONTRACTS.md","loomwright/capabilities.json"]'
+WA_PERPR='- wave_mode: off (source: profile)'
+WA_HELD='fill 1 5\nrun q/01-pr-claim.md\nwait q/02-gate-auto.md\tconflict\tq/01-pr-claim.md\tloomwright/docs/ARCHITECTURE_CONTRACTS.md\tdeclared\t1\t1\t-\nwait q/03-drain-refuses.md\tconflict\tq/01-pr-claim.md\tloomwright/docs/ARCHITECTURE_CONTRACTS.md\tdeclared\t6\t6\t-'
+WA_FREED='fill 1 5\nrun q/01-pr-claim.md\nstart q/02-gate-auto.md\nwait q/03-drain-refuses.md\tconflict\tq/01-pr-claim.md\tloomwright/docs/vendor-coupling-manifest.json\tdeclared\t5\t5\t-'
+wa_rf "$WA_PERPR"; wa_set -
+wa_run "$H" "$WA/run.md" --max 5 --fill --running q/01-pr-claim.md
+w_expect "W-APPEND A1 live case, no append_files: both items wait on ARCHITECTURE_CONTRACTS.md (today's same_files)" "$WA_HELD"
+wa_set "$WA_LIST"
+wa_run "$H" "$WA/run.md" --max 5 --fill --running q/01-pr-claim.md
+w_expect "W-APPEND A2 live case under the owner's list: gate-auto starts beside pr-claim; drain-refuses still waits on an unlisted file" "$WA_FREED"
+case "$W_ERR" in *"append_files — this per-PR run lets items share loomwright/docs/ARCHITECTURE_CONTRACTS.md, loomwright/capabilities.json"*) ok "W-APPEND A2b … one stderr note names the exempted files" ;; *) no "W-APPEND A2b no exemption note: $W_ERR" ;; esac
+wa_run "$H" "$WA/run.md" --max 5
+w_expect "W-APPEND A3 the plain planner agrees (pr-claim and gate-auto share wave 1)" 'wave 1: q/01-pr-claim.md q/02-gate-auto.md\nwave 2: q/03-drain-refuses.md'
+wa_run "$H" "$WA/run.md" --max 5 --fill
+w_expect "W-APPEND A4 nothing running: the fill starts exactly wave 1 of --max" 'fill 0 5\nstart q/01-pr-claim.md\nstart q/02-gate-auto.md\nwait q/03-drain-refuses.md\tconflict\tq/01-pr-claim.md\tloomwright/docs/vendor-coupling-manifest.json\tdeclared\t5\t5\t-'
+wa_run "$H" "$WA/q/02-gate-auto.md" --touches
+case "$W_OUT" in *loomwright/docs/ARCHITECTURE_CONTRACTS.md*) ok "W-APPEND A5 --touches (the scope fence) still reads the full set" ;; *) no "W-APPEND A5 --touches lost the append file: $W_OUT" ;; esac
+wa_rf -
+wa_run "$H" "$WA/run.md" --max 5 --fill --running q/01-pr-claim.md
+w_expect "W-APPEND A6 the same list in a wave run (no wave_mode: off): unchanged" "$WA_HELD"
+wa_rf '- wave_mode: on'
+wa_run "$H" "$WA/run.md" --max 5 --fill --running q/01-pr-claim.md
+w_expect "W-APPEND A6b wave_mode: on: unchanged" "$WA_HELD"
+printf 'q/01-pr-claim.md\nq/02-gate-auto.md\nq/03-drain-refuses.md\n' > "$WA/list"
+wa_run "$H" "$WA/list" --max 5 --fill --running q/01-pr-claim.md
+w_expect "W-APPEND A6c an item list (no run file, no wave_mode): unchanged" "$WA_HELD"
+wa_rf "$WA_PERPR"; wa_set '["loomwright/docs/LANE_GATES.md"]'
+wa_run "$H" "$WA/run.md" --max 5 --fill --running q/01-pr-claim.md
+w_expect "W-APPEND A7 a list naming other files: the shared file still waits" "$WA_HELD"
+mkdir -p "$WA_P"; printf '{not json' > "$WA_P/automation.json"
+wa_run "$H" "$WA/run.md" --max 5 --fill --running q/01-pr-claim.md
+w_expect "W-APPEND A8 a malformed profile store: unchanged (fail-safe toward the wait)" "$WA_HELD"
+# W-APPEND P — parity with the lanes reader: plan-waves exempts exactly when automate-lanes.d/wave-mode.sh
+# _lanes_wave_off (the scope re-gate's and lane-create's reader) reads per-PR, over edge-case Run Config lines.
+wa_lanes_off() { bash -c '. "$1/automate-lanes.d/wave-mode.sh"; _lanes_wave_off "$2"' _ "$HERE" "$WA/run.md" && echo off || echo on; }
+wa_pw_off() { wa_run "$H" "$WA/run.md" --max 5 --fill --running q/01-pr-claim.md; case "$W_ERR" in *"append_files — this per-PR run"*) echo off ;; *) echo on ;; esac; }
+wa_set "$WA_LIST"; wa_par=""
+for wl in '- wave_mode: off' '- wave_mode: off (source: profile)' '- wave_mode:off' '-   wave_mode:   off' '- wave_mode: off,x' \
+          '- wave_mode: off)' '- wave_mode: offline' '- wave_mode: OFF' '- wave_mode: on' '- wave_mode:' $'- wave_mode: on\n- wave_mode: off' \
+          $'- wave_mode: off\n- wave_mode: on' '-'; do
+  wa_rf "$wl"; a="$(wa_lanes_off)"; b="$(wa_pw_off)"
+  [ "$a" = "$b" ] || wa_par="$wa_par [$(printf '%s' "$wl" | tr '\n' '|'): lanes=$a plan-waves=$b]"
+done
+[ -z "$wa_par" ] && ok "W-APPEND P plan-waves' per-PR test agrees with _lanes_wave_off on 13 Run Config shapes" || no "W-APPEND P reader drift:$wa_par"
+wa_rf "$WA_PERPR"
+# mutation controls — each one-line edit to plan-waves.sh must turn its pin red
+wa_mut() { # <name> <sed expr> — prints the mutant automate-helpers.sh path, or nothing
+  local d="$W_T/wamut/$1" e
+  mkdir -p "$d/automate-helpers.d"
+  for e in "$HERE"/*; do [ "${e##*/}" = automate-helpers.d ] || ln -s "$e" "$d/" 2>/dev/null; done
+  for e in "$HERE"/automate-helpers.d/*; do ln -s "$e" "$d/automate-helpers.d/" 2>/dev/null; done
+  rm -f "$d/automate-helpers.d/plan-waves.sh"; sed "$2" "$HERE/automate-helpers.d/plan-waves.sh" > "$d/automate-helpers.d/plan-waves.sh"
+  cmp -s "$HERE/automate-helpers.d/plan-waves.sh" "$d/automate-helpers.d/plan-waves.sh" || printf '%s' "$d/automate-helpers.sh"
+}
+wa_red() { # <label> <mutant> <want under the real code> <run args...>
+  local l="$1" m="$2" want; want="$(printf '%b' "$3")"; shift 3
+  [ -n "$m" ] || { no "$l mutant not built (sed changed nothing)"; return; }
+  wa_run "$m" "$@"
+  if [ "$W_OUT" != "$want" ]; then ok "$l"; else no "$l — the mutant still passes: the pin is vacuous"; fi
+}
+wa_rf -; wa_set "$WA_LIST"
+wa_red "W-APPEND M1 the wave_mode: off test dropped turns A6 red" \
+  "$(wa_mut nowave 's/f = (v == "off"); exit } END { exit !f }/f = (v == "off"); exit } END { exit 0 }/')" \
+  "$WA_HELD" "$WA/run.md" --max 5 --fill --running q/01-pr-claim.md
+wa_rf "$WA_PERPR"
+# M4: the last wave_mode line wins instead of the first (the old any-line regex) ⇒ P reads drift
+m4="$(wa_mut lastline 's/f = (v == "off"); exit } END/f = (v == "off") } END/')"
+if [ -n "$m4" ]; then
+  wa_rf $'- wave_mode: off\n- wave_mode: on'; a="$(wa_lanes_off)"; H_SAVE="$H"; H="$m4"; b="$(wa_pw_off)"; H="$H_SAVE"
+  [ "$a" != "$b" ] && ok "W-APPEND M4 the first-line rule dropped turns P red (lanes=$a, mutant=$b)" || no "W-APPEND M4 mutant not discriminated (both $a)"
+else no "W-APPEND M4 mutant not built (sed changed nothing)"; fi
+wa_rf "$WA_PERPR"
+wa_red "W-APPEND M2 the exemption not applied to placed items turns A2 red" \
+  "$(wa_mut noexempt 's/_pw_expand "\$_PW_TMP\/raw.\$i" "\$root" "\$_PW_TMP\/s.\$i"; _pw_exempt "\$_PW_TMP\/s.\$i"; }$/_pw_expand "$_PW_TMP\/raw.$i" "$root" "$_PW_TMP\/s.$i"; }/')" \
+  "$WA_FREED" "$WA/run.md" --max 5 --fill --running q/01-pr-claim.md
+# A9 a RUNNING item the planner blocks (04 depends on 05, pending outside the plan set) is expanded only on _pw_fill's lazy
+# path, which exempts it too. No mutant pins that line: the intersection is symmetric and the item being placed is always
+# exempted itself, so one exempted side already keeps the file out (the lazy-path exemption is consistency, not safety).
+printf '# 05\n\n## Depends on\nnone\n\n## Touches\nx/five.md\n' > "$WA/q/05-pending.md"
+printf '# 04\n\n## Depends on\n05\n\n## Touches\nx/only.md\nloomwright/docs/ARCHITECTURE_CONTRACTS.md\n' > "$WA/q/04-after-claim.md"
+printf -- '- [ ] q/04-after-claim.md\n' > "$W_T/wa-q4"; awk -v f="$W_T/wa-q4" '{ print } /^- \[ \] q\/03-drain-refuses.md$/ { while ((getline l < f) > 0) print l }' "$WA/run.md" > "$WA/run.md.t" && mv -f "$WA/run.md.t" "$WA/run.md"
+wa_run "$H" "$WA/run.md" --max 5 --fill --running q/01-pr-claim.md,q/04-after-claim.md
+case "$W_OUT" in *"start q/02-gate-auto.md"*) ok "W-APPEND A9 a running item the planner blocks is exempted too (gate-auto still starts)" ;; *) no "W-APPEND A9 got: $(printf '%s' "$W_OUT" | tr '\n' '|') err: $W_ERR" ;; esac
+# A10 — --explain's small note counts the FULL set: right-size judges an item's size by every file it declares, so an
+# append file left out of the intersection still counts (_rsz_count reads s.<i>.all). gate-auto declares 5 files, one of
+# them ARCHITECTURE_CONTRACTS.md; right_size_small 5 makes it small, and the note must say 5, never the exempted 4.
+wa_rf "$WA_PERPR"; rm -f "$WA/q/04-after-claim.md" "$WA/q/05-pending.md"; wa_set "$WA_LIST"
+printf '{"right_size_small": 5}\n' > "$WA/.supervisor/config.json"
+wa_full="$(LOOMWRIGHT_AUTOMATION_PROFILE_DIR="$WA_P" bash "$H" plan-waves "$WA/q/02-gate-auto.md" --touches --root "$WA" 2>/dev/null | sed 1d | grep -c .)"
+WA_SMALL="small ($wa_full files): run right-size q/02-gate-auto.md for merge candidates"
+wa_run "$H" "$WA/run.md" --max 5 --explain
+if [ "$wa_full" = 5 ] && grep -qF -- "$WA_SMALL" <<<"$W_OUT" && grep -qF "append_files — this per-PR run" <<<"$W_ERR"; then
+  ok "W-APPEND A10 under the exemption, --explain's small note counts gate-auto's full set (5 files, append file included)"
+else no "W-APPEND A10 full=$wa_full got: $(printf '%s' "$W_OUT" | tr '\n' '|') err: $W_ERR"; fi
+m3="$(wa_mut noall 's/_rsz_count "\$_PW_TMP\/s.\$i\$(\[ -f "\$_PW_TMP\/s.\$i.all" \] \&\& echo .all)"/_rsz_count "$_PW_TMP\/s.$i"/')"
+if [ -n "$m3" ]; then
+  wa_run "$m3" "$WA/run.md" --max 5 --explain
+  if ! grep -qF -- "$WA_SMALL" <<<"$W_OUT" && grep -qF "small ($((wa_full - 1)) files): run right-size q/02-gate-auto.md" <<<"$W_OUT"; then
+    ok "W-APPEND M3 the .all branch dropped turns A10 red (the mutant counts the exempted $((wa_full - 1)))"
+  else no "W-APPEND M3 mutant not discriminated: $(printf '%s' "$W_OUT" | tr '\n' '|')"; fi
+else no "W-APPEND M3 mutant not built (sed changed nothing)"; fi
+rm -f "$WA/.supervisor/config.json"
 rm -rf "$W_T"

@@ -63,6 +63,11 @@
       "source": "default",
       "not_yet_read": false
     },
+    "append_files": {
+      "value": [],
+      "source": "default",
+      "not_yet_read": false
+    },
     "parallel": {
       "value": 0,
       "source": "default",

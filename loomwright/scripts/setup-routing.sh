@@ -55,8 +55,12 @@
 #       At least one of the four is required (else a usage error). Every refusal happens before
 #       any write, so a refused apply writes nothing. Idempotent by byte-comparison: when the
 #       document it would write equals the one on disk (in jq's normal form) it writes nothing
-#       and makes no backup. This run re-probes (`setup-providers.sh check`) when it names a
-#       non-Claude provider.
+#       and makes no backup. This run asks `setup-providers.sh check --reuse` (once) when it
+#       names a non-Claude provider: that re-probes every provider unless a fresh passing verdict
+#       is reused under the reuse window (`setup-providers.sh` header §"VERDICT CACHE"), and each
+#       reused verdict it names is shown as one `apply verdict: reused — …` line. A REFUSED
+#       provider_not_usable / provider_not_write_usable line ends with the check's
+#       `Downgraded: <column> — <raw reason>.` when the check printed one.
 #   revoke [--seat <id>]... [--grant <p>]... [--grant-write <write-seat>=<p>]...
 #       take back ONE thing, never everything: --seat deletes `.routing.seats.<id>` (back to the
 #       default); --grant takes <p> out of this repo's `providers` grant AND every `write_grants`
@@ -70,7 +74,8 @@
 #
 # HEADLINE LINES (the command layer relays them verbatim; one per target per run, prefixed with
 # the subcommand and the target — `apply routing:`, `apply grant:`, `apply write grant:`,
-# `remove routing:`, `remove grant:`, `revoke routing:`, `revoke grant:`)
+# `remove routing:`, `remove grant:`, `revoke routing:`, `revoke grant:` — plus one
+# `apply verdict: reused — <the check's reused: text>` per reused provider the run names)
 #   applied (created <file>)   applied  (+ `  backup: <path>`)   removed  (+ `  backup: <path>`)
 #   revoked (+ `  backup: <path>`)
 #   no-op — <why>              REFUSED (<reason>) — <why>        ABORTED (<reason>) — <why>
@@ -369,21 +374,53 @@ do_status() {
 
 # ---- provider verdicts (apply only) ------------------------------------------------------
 VERDICTS=""
+VERDICT_NOTES=""
 VERDICTS_LOADED=0
+REUSE_SHOWN=" "
 load_verdicts() {
   [ "$VERDICTS_LOADED" -eq 0 ] || return 0
   VERDICTS_LOADED=1
   # Rows start at column 0 and end `=> <verdict>`; the label is `<name>` or `<name> (<cli>)`.
-  VERDICTS="$(bash "$PROBE" check 2>/dev/null </dev/null | awk '
+  # A row's indented `downgraded:` / `reused:` note lines follow it (setup-providers.sh header
+  # §"NOTE LINES"); every other indented line is ignored. Kinds: V verdict, D downgrade, R reuse.
+  VERDICTS="$(bash "$PROBE" check --reuse 2>/dev/null </dev/null | awk '
     /^[^[:space:]]/ && index($0, " => ") {
       v = $0; sub(/^.* => /, "", v)
       n = $0; sub(/:.*/, "", n); sub(/ .*/, "", n)
-      print n "\t" v
-    }')"
+      print "V\t" n "\t" v
+      cur = n
+      next
+    }
+    /^[^[:space:]]/ || /^$/ { cur = ""; next }
+    cur != "" && index($0, "    downgraded: ") == 1 { print "D\t" cur "\t" substr($0, 17) }
+    cur != "" && index($0, "    reused: ") == 1 { print "R\t" cur "\t" substr($0, 13) }')"
+  VERDICT_NOTES="$(awk -F'\t' '$1 != "V"' <<<"$VERDICTS")"
+  VERDICTS="$(awk -F'\t' '$1 == "V" { print $2 "\t" $3 }' <<<"$VERDICTS")"
 }
 
 verdict_of() {
   awk -F'\t' -v n="$1" '$1 == n { print $2; exit }' <<<"$VERDICTS"
+}
+
+# note_of <kind D|R> <name> — the check's downgraded: / reused: text for <name>, or nothing.
+note_of() {
+  awk -F'\t' -v k="$1" -v n="$2" '$1 == k && $2 == n { print $3; exit }' <<<"$VERDICT_NOTES"
+}
+
+# downgrade_suffix <name> — ` Downgraded: <column> — <raw reason>.` from the check, or nothing.
+downgrade_suffix() {
+  local d
+  d="$(note_of D "$1")"
+  [ -z "$d" ] || printf ' Downgraded: %s.' "$d"
+}
+
+# show_reuse <name> — once per run, the headline saying the check reused <name>'s verdict.
+show_reuse() {
+  local r
+  case "$REUSE_SHOWN" in *" $1 "*) return 0 ;; esac
+  REUSE_SHOWN="$REUSE_SHOWN$1 "
+  r="$(note_of R "$1")"
+  [ -z "$r" ] || echo "apply verdict: reused — $r"
 }
 
 # provider_usable <label> <name> — 0 when the check marks <name> usable for read-only or write seats.
@@ -391,13 +428,14 @@ provider_usable() {
   local v
   load_verdicts
   v="$(verdict_of "$2")"
+  show_reuse "$2"
   case "$v" in
     "usable for read-only seats"|"usable for write seats") return 0 ;;
     "")
       echo "$1: REFUSED (provider_not_probed) — '$2' has no row in \`setup-providers.sh check\`; nothing was written."
       return 1 ;;
     *)
-      echo "$1: REFUSED (provider_not_usable) — \`setup-providers.sh check\` reports '$2' as: $v. Only a provider marked 'usable for read-only seats' or 'usable for write seats' can be routed to; nothing was written."
+      echo "$1: REFUSED (provider_not_usable) — \`setup-providers.sh check\` reports '$2' as: $v. Only a provider marked 'usable for read-only seats' or 'usable for write seats' can be routed to; nothing was written.$(downgrade_suffix "$2")"
       return 1 ;;
   esac
 }
@@ -408,13 +446,14 @@ provider_write_usable() {
   local v
   load_verdicts
   v="$(verdict_of "$2")"
+  show_reuse "$2"
   case "$v" in
     "usable for write seats") repo_write_ok "$1" "$3" ;;
     "")
       echo "$1: REFUSED (provider_not_probed) — '$2' has no row in \`setup-providers.sh check\`; nothing was written."
       return 1 ;;
     *)
-      echo "$1: REFUSED (provider_not_write_usable) — \`setup-providers.sh check\` reports '$2' as: $v. Write seat '$3' takes only a provider marked exactly 'usable for write seats'; nothing was written."
+      echo "$1: REFUSED (provider_not_write_usable) — \`setup-providers.sh check\` reports '$2' as: $v. Write seat '$3' takes only a provider marked exactly 'usable for write seats'; nothing was written.$(downgrade_suffix "$2")"
       return 1 ;;
   esac
 }

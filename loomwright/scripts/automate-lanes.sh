@@ -92,11 +92,13 @@
 #        the forge …` line per lane parked awaiting_merge / escalated (head-tied check cause) whose PR head moved on
 #        GitHub past its checkout (compare <HEAD>...<head> `ahead`, behind_by 0), `current —` / `unknown —`
 #        otherwise, then `<n> to re-pass`; never launches, fetches, merges or pushes
-#   lane-fill <parent_runfile> [--max N] [--write|--starts] after every fill: `running K of N lanes`, then one plain-words
+#   lane-fill <parent_runfile> [--max N] [--write|--starts|--json] after every fill: `running K of N lanes`, then one plain-words
 #        reason per slot that runs no lane (held, the owner's card, same files as <lane>, waiting on <item>, no
 #        Touches, only K items left …) and whether it is fixable; --write records the line on ## Progress (only
 #        when it changed) and in <run_id>.fill.json, which lane-status --json shows as `fill` (fill.sh); --starts
-#        (read-only) prints only `lane-fill: start <item>` per item that can start now and holds no lane
+#        (read-only) prints only `lane-fill: start <item>` per item that can start now and holds no lane; --json
+#        (read-only, the cockpit report `fill-plan`) prints the same reading computed now as ONE object, plus a
+#        reason for every unchecked Queue item (docs/result-schemas/lane-fill-json.md), fail-SAFE `unknown`, exit 0
 #   lane-parallel <parent_runfile> --lanes <N> --owner-command '<cmd>' [--via <client>] [--lock-wait S]   the OWNER changes a
 #        live per-PR run's lane count (2..10): rewrites `## Run Config`'s `- parallel:` line, one `lane-parallel:
 #        <old> → <new> by owner` Progress line, a raise fires auto-resume `parallel_raised`; a lower stops no lane.
@@ -416,7 +418,8 @@
 #    question's per-PR wording (_lanes_sg_perpr … _lanes_sg_perpr_note, read by scope.sh)
 # - fill.sh: _lanes_fill_n … lanes_parallel_set — why a fill runs fewer lanes than N: lanes_fill (`lane-fill`) over the
 #    planner's own `plan-waves --fill`, its ## Progress line and <run_id>.fill.json sidecar, the sidecar reader
-#    lane-status --json shows as `fill` (_lanes_fill_json) and the parent finalize's `fill summary:` line; the lane
+#    lane-status --json shows as `fill` (_lanes_fill_json), the parent finalize's `fill summary:` line, and the
+#    read-only --json fill-plan report (_lanes_fill_reason … _lanes_fill_report); the lane
 #    count itself: lanes_parallel_resolve (`parallel-resolve`, the flag or the owner's profile default) and lanes_parallel_set
 #    (`lane-parallel`, the owner's live change)
 # - handmerge.sh: _lanes_hm_field … lanes_handmerge_decide — a lane whose PR the owner merged by hand: the
