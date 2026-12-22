@@ -158,8 +158,12 @@
 #   for reuse, below; an untrusted cache is replaced by this run's lines
 #   alone); this dir's lines are replaced by this run's. A row `--reuse`
 #   reused is carried over unchanged, its original time included, so reuse never stretches the window. Written
-#   atomically: a temp file in the cache's dir (mode 600), then `mv`. A
-#   symlinked or non-regular cache path is never written or read, and a write
+#   atomically: a temp file in the cache's dir (mode 600), created only once
+#   every provider is probed, re-checked (not a symlink, a regular file this
+#   user owns), written, then `mv`. A symlinked or non-regular cache path, or a
+#   cache dir writable by group or others without the sticky bit (anyone there
+#   could swap the file; a sticky dir like /tmp is fine), is never written or
+#   read, and a write
 #   that fails changes no row, no verdict and no exit code: the report header
 #   says the verdicts were not recorded. A missing or unreadable cache, or one
 #   not owned by the running user or writable by group/others, only means
@@ -320,8 +324,10 @@ if [ -z "$SCRATCH" ] || [ ! -d "$SCRATCH" ]; then
 fi
 # Probed CLIs run with their cwd inside SCRATCH and may re-permission dirs
 # there: the launcher's rmtree restores u+rwx (never through a symlink) first.
-# CACHE_TMP is the verdict cache's not-yet-renamed temp file, if any.
+# CACHE_TMP is the verdict cache's not-yet-renamed temp file, if any (created
+# only at write time); CACHE_RECORD=1 when this run records its verdicts.
 CACHE_TMP=""
+CACHE_RECORD=0
 cleanup() {
   [ -n "$CACHE_TMP" ] && rm -f "$CACHE_TMP" 2>/dev/null
   launch_provider_cli_rmtree "$SCRATCH"
@@ -474,14 +480,22 @@ perm_call() {
 }
 
 # cache_path_refusal — why the verdict cache cannot be written (or reused
-# from), or nothing. The one place the cache path's shape is checked.
+# from), or nothing. The one place the cache path's shape — and its dir's
+# trust — is checked. A dir not yet created is checked again once it is.
 cache_path_refusal() {
+  local d
   if [ -z "$VERDICT_CACHE" ]; then
     printf 'no cache location (LOOMWRIGHT_PROVIDER_VERDICT_CACHE, XDG_CACHE_HOME and HOME unset)'
-  elif [ -L "$VERDICT_CACHE" ]; then
+    return 0
+  fi
+  d="$(dirname "$VERDICT_CACHE")"
+  if [ -L "$VERDICT_CACHE" ]; then
     printf '%s is a symlink' "$VERDICT_CACHE"
   elif [ -e "$VERDICT_CACHE" ] && [ ! -f "$VERDICT_CACHE" ]; then
     printf '%s is not a regular file' "$VERDICT_CACHE"
+  elif [ -d "$d" ] && [ -n "$(find -H "$d" -prune \( -perm -020 -o -perm -002 \) ! -perm -1000 -print 2>/dev/null)" ]; then
+    # -H: judge a symlinked dir (macOS /tmp -> /private/tmp) by its target.
+    printf '%s is writable by group or others without the sticky bit' "$d"
   fi
 }
 
@@ -524,7 +538,7 @@ cache_hit() {
 # is recording writes one; a field holding a tab or newline is never recorded.
 record_entry() {
   [ "$NO_SMOKE" = "1" ] && return 0
-  [ -n "$CACHE_TMP" ] || return 0
+  [ "$CACHE_RECORD" = "1" ] || return 0
   local f stamp
   for f in "$1" "$2" "$3" "$4" "$PROVIDERS_DIR"; do
     case "$f" in *"$TAB"*|*"$NL"*) return 0 ;; esac
@@ -588,7 +602,7 @@ probe_provider() {
       printf '    reused: %s: verdict recorded %s, %s min ago, CLI version %s, reuse window %s min (no model call made)\n' \
         "$name" "$h_utc" "$((h_age / 60))" "$ver" "$REUSE_MINUTES" > "$work/notes"
       # Carried over unchanged, its original time included.
-      [ -n "$CACHE_TMP" ] && printf '%s\n' "${hit#*"$NL"}" > "$work/entry"
+      [ "$CACHE_RECORD" = "1" ] && printf '%s\n' "${hit#*"$NL"}" > "$work/entry"
       return 0
     fi
   fi
@@ -806,8 +820,10 @@ else
 fi
 
 # ---- the verdict cache (header §"VERDICT CACHE") -----------------------------
-# --reuse reads a snapshot taken now; a full check opens its temp file now, so a
-# cache that cannot be written is named in the header, before any row.
+# --reuse reads a snapshot taken now. A full check checks its cache path and dir
+# now, so a cache that cannot be written is named in the header, before any row;
+# its temp file is created only at write time (below), never left open to a swap
+# while the providers are probed.
 CACHE_IN=""
 if [ "$REUSE" = "1" ] && cache_trusted; then
   # Only a cache this user owns and no one else can write is trusted for reuse.
@@ -819,12 +835,11 @@ if [ "$NO_SMOKE" != "1" ]; then
   if [ -z "$CACHE_NOTE" ]; then
     CACHE_DIR="$(dirname "$VERDICT_CACHE")"
     [ -d "$CACHE_DIR" ] || ( umask 077; mkdir -p "$CACHE_DIR" ) 2>/dev/null
-    CACHE_TMP="$(mktemp "$CACHE_DIR/.provider-check-verdicts.XXXXXX" 2>/dev/null)" || CACHE_TMP=""
-    if [ -z "$CACHE_TMP" ] || ! chmod 600 "$CACHE_TMP" 2>/dev/null; then
-      [ -n "$CACHE_TMP" ] && rm -f "$CACHE_TMP" 2>/dev/null
-      CACHE_TMP=""
+    CACHE_NOTE="$(cache_path_refusal)"   # the dir's trust, now that it exists
+    if [ -z "$CACHE_NOTE" ] && ! { [ -d "$CACHE_DIR" ] && [ -w "$CACHE_DIR" ]; }; then
       CACHE_NOTE="cannot create a file in $CACHE_DIR"
     fi
+    [ -n "$CACHE_NOTE" ] || CACHE_RECORD=1
   fi
 fi
 # not_recorded_note <why> — the one line saying the verdicts were not recorded.
@@ -888,22 +903,30 @@ fi
 
 # Record the graded rows: other providers dirs' lines kept (only from a cache
 # cache_trusted accepts — an untrusted one is replaced by this run's lines
-# alone), this dir's replaced, then one rename. A failure changes no row, no
-# verdict and no exit code.
-if [ -n "$CACHE_TMP" ]; then
+# alone), this dir's replaced, then one rename. The temp file is created here,
+# and the path, its dir and the temp itself are re-checked right before the
+# write. A failure changes no row, no verdict and no exit code.
+if [ "$CACHE_RECORD" = "1" ]; then
   cache_written=0
-  late_refusal=""
-  if {
-       if cache_trusted; then
-         LW_CD="$PROVIDERS_DIR" awk -F'\t' '$1 == "v1" && NF == 8 && $3 != ENVIRON["LW_CD"]' "$VERDICT_CACHE" 2>/dev/null
-       fi
-       [ -f "$SCRATCH/.verdicts.new" ] && cat "$SCRATCH/.verdicts.new"
-       :
-     } > "$CACHE_TMP" 2>/dev/null; then
-    late_refusal="$(cache_path_refusal)"
-    if [ -z "$late_refusal" ] && mv -f "$CACHE_TMP" "$VERDICT_CACHE" 2>/dev/null; then
-      CACHE_TMP=""
-      cache_written=1
+  late_refusal="$(cache_path_refusal)"
+  if [ -z "$late_refusal" ]; then
+    CACHE_TMP="$(mktemp "$CACHE_DIR/.provider-check-verdicts.XXXXXX" 2>/dev/null)" || CACHE_TMP=""
+    if [ -z "$CACHE_TMP" ]; then
+      late_refusal="cannot create a file in $CACHE_DIR"
+    elif [ -L "$CACHE_TMP" ] || [ ! -f "$CACHE_TMP" ] || [ ! -O "$CACHE_TMP" ] || ! chmod 600 "$CACHE_TMP" 2>/dev/null; then
+      late_refusal="its temp file $CACHE_TMP was replaced before it was written"
+    elif {
+         if cache_trusted; then
+           LW_CD="$PROVIDERS_DIR" awk -F'\t' '$1 == "v1" && NF == 8 && $3 != ENVIRON["LW_CD"]' "$VERDICT_CACHE" 2>/dev/null
+         fi
+         [ -f "$SCRATCH/.verdicts.new" ] && cat "$SCRATCH/.verdicts.new"
+         :
+       } > "$CACHE_TMP" 2>/dev/null; then
+      late_refusal="$(cache_path_refusal)"
+      if [ -z "$late_refusal" ] && mv -f "$CACHE_TMP" "$VERDICT_CACHE" 2>/dev/null; then
+        CACHE_TMP=""
+        cache_written=1
+      fi
     fi
   fi
   if [ "$cache_written" != "1" ]; then

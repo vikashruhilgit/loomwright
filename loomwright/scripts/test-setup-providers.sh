@@ -191,8 +191,9 @@ cli_of() { printf 'lwprobe%s-%s' "$RUN_TAG" "$1"; }
 # flaky (first call exit 3 with no file, every later call refuses). login-rel: when set, the
 # CLI is logged in only while $HOME/<login-rel> exists (else its auth-check and
 # smoke print the not-logged-in wording) — the per-run fake of a login file.
-# smoke-mode adds flaky (first smoke exit 1, every later one passes) and fail (always exit 1,
-# not the not-logged-in wording). Every smoke call appends one byte to $MARK/<name>.smokes and
+# smoke-mode adds flaky (first smoke exit 1, every later one passes), fail (always exit 1,
+# not the not-logged-in wording) and peek (lists the dir named in $MARK/peek-dir into
+# $MARK/<name>.peek mid-probe, then passes). Every smoke call appends one byte to $MARK/<name>.smokes and
 # every permission-probe call one to $MARK/<name>.perms, so a case can count model calls.
 make_stub() {
   local cli; cli="$(cli_of "$1")"
@@ -244,6 +245,8 @@ case "$SMOKE" in
   flaky)
     if [ ! -e "$MARK/$CLI.smoke-flaked" ]; then : > "$MARK/$CLI.smoke-flaked"; printf 'Error: transient\n' >&2; exit 1; fi
     printf '%s\n' '{"result":"{\"probe\":\"loomwright-ok\"}"}' ;;
+  peek)      ls -A "$(cat "$MARK/peek-dir")" > "$MARK/$CLI.peek" 2>/dev/null
+             printf '%s\n' '{"result":"{\"probe\":\"loomwright-ok\"}"}' ;;
   hang)
     printf '%s\n' "$$" > "$MARK/$CLI.pid"
     ps -o pgid= -p $$ | tr -d ' ' > "$MARK/$CLI.pgid"
@@ -731,7 +734,10 @@ r="$(row_args "$OUT_H" hang)"
 assert_eq "H: exit 0" "0" "$rc"
 has "H: headless: fail:timeout" "$r" "headless: fail:timeout"
 has "H: verdict not usable: headless" "$r" "=> not usable: headless"
-if [ "$H_ELAPSED" -lt 20 ]; then ok "H: run ended in ${H_ELAPSED}s (< the stub's 30s sleep: KILL fired)"; else no "H: run took ${H_ELAPSED}s (the TERM-ignoring stub was not KILLed)"; fi
+# Bound: under the stub's 30s sleep, not a sum of timeouts. The retry makes 4 hung calls (2 smokes,
+# 2 probes), ~17s alone and 21-23s under CI's parallel suites; one un-killed call alone exceeds 30s,
+# so < 29 still proves the KILL fired without flaking under load.
+if [ "$H_ELAPSED" -lt 29 ]; then ok "H: run ended in ${H_ELAPSED}s (< the stub's 30s sleep: KILL fired)"; else no "H: run took ${H_ELAPSED}s (the TERM-ignoring stub was not KILLed)"; fi
 # A timed-out smoke is retried once (one more bound); the pid marks below are the second call's.
 assert_eq "H: a timed-out smoke is retried exactly once" "2" "$(ncalls hang smokes)"
 has "H: the retry line shows both timeouts" "$(notes_of "$OUT_H" hang)" "    retry: headless — call 1 fail:timeout, call 2 fail:timeout"
@@ -1128,6 +1134,37 @@ else
 fi
 chmod 755 "$RODIR"
 lacks "CW: a recorded run prints no not-recorded note" "$(cat "$TMP/u0.out")" "verdicts: not recorded"
+# A cache dir group/other-writable without the sticky bit: anyone there could swap the temp file
+# or the cache, so it is never written or read (an existing cache in it untouched, not reused).
+GWDIR="$TMP/vc-gw"; mkdir -p "$GWDIR"
+u_run "$TMP/cw-gw-seed.out" "" LOOMWRIGHT_PROVIDER_VERDICT_CACHE="$GWDIR/verdicts.tsv" >/dev/null
+GW_BEFORE="$(cat "$GWDIR/verdicts.tsv" 2>/dev/null)"
+[ -n "$GW_BEFORE" ] && ok "CW: fixture: a trusted dir's cache was recorded" || no "CW: fixture: a trusted dir's cache was recorded"
+chmod 777 "$GWDIR"
+w0="$(ncalls uwriter smokes)"
+assert_eq "CW: a group/other-writable non-sticky cache dir: exit 0" "0" "$(u_run "$TMP/cw-gw.out" --reuse LOOMWRIGHT_PROVIDER_VERDICT_CACHE="$GWDIR/verdicts.tsv")"
+assert_eq "CW: ... its cache is never read for reuse" "reprobed" "$(reprobed uwriter "$w0")"
+assert_eq "CW: ... every row is unchanged" "$(cw_rows "$TMP/u0.out")" "$(cw_rows "$TMP/cw-gw.out")"
+assert_eq "CW: ... exactly one header note names the dir" "1" "$(grep -c "^  verdicts: not recorded — $GWDIR is writable by group or others without the sticky bit" "$TMP/cw-gw.out")"
+assert_eq "CW: ... the cache is untouched and nothing else appeared" "$GW_BEFORE|verdicts.tsv" "$(cat "$GWDIR/verdicts.tsv")|$(ls -A "$GWDIR")"
+rm -f "$GWDIR/verdicts.tsv"
+u_run "$TMP/cw-gw2.out" "" LOOMWRIGHT_PROVIDER_VERDICT_CACHE="$GWDIR/verdicts.tsv" >/dev/null
+assert_eq "CW: ... a would-be cache path there is never created" "" "$(ls -A "$GWDIR")"
+# A sticky shared dir (the /tmp shape) is accepted: others cannot rename or remove our files there.
+chmod 1777 "$GWDIR"
+u_run "$TMP/cw-sticky.out" "" LOOMWRIGHT_PROVIDER_VERDICT_CACHE="$GWDIR/verdicts.tsv" >/dev/null
+lacks "CW: a sticky group/other-writable dir is accepted" "$(cat "$TMP/cw-sticky.out")" "verdicts: not recorded"
+assert_eq "CW: ... and the cache is written there, mode 600, no temp left" "-rw-------|verdicts.tsv" "$(ls -l "$GWDIR/verdicts.tsv" 2>/dev/null | cut -c1-10)|$(ls -A "$GWDIR")"
+chmod 755 "$GWDIR"
+# The temp file is created only at write time: mid-probe, nothing sits beside the cache.
+PKDIR="$TMP/providers-peek"; mkdir -p "$PKDIR" "$TMP/vc-peek"
+make_stub upeek 'LOGGED-IN-OK' "$PIN_HELP" peek
+write_provider "$PKDIR" upeek cmd "--pin-a --pin-b" unknown
+printf '%s' "$TMP/vc-peek" > "$MARK/peek-dir"
+u_run "$TMP/cw-peek.out" "" LOOMWRIGHT_PROVIDERS_DIR="$PKDIR" LOOMWRIGHT_PROVIDER_VERDICT_CACHE="$TMP/vc-peek/verdicts.tsv" >/dev/null
+assert_eq "CW: fixture: the peeking stub's smoke ran" "1" "$(ncalls upeek smokes)"
+assert_eq "CW: no temp file exists beside the cache while a provider is mid-probe" "" "$( [ -f "$MARK/upeek.peek" ] && cat "$MARK/upeek.peek" || echo "(no peek recorded)")"
+assert_eq "CW: ... and the cache is written once probing ends" "verdicts.tsv" "$(ls -A "$TMP/vc-peek")"
 
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
