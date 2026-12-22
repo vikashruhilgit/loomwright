@@ -99,6 +99,15 @@
 #        (read-only) prints only `lane-fill: start <item>` per item that can start now and holds no lane; --json
 #        (read-only, the cockpit report `fill-plan`) prints the same reading computed now as ONE object, plus a
 #        reason for every unchecked Queue item (docs/result-schemas/lane-fill-json.md), fail-SAFE `unknown`, exit 0
+#   lane-parallel <parent_runfile> --lanes <N> --owner-command '<cmd>' [--via <client>] [--lock-wait S]   the OWNER changes a
+#        live per-PR run's lane count (2..10): rewrites `## Run Config`'s `- parallel:` line, one `lane-parallel:
+#        <old> → <new> by owner` Progress line, a raise fires auto-resume `parallel_raised`; a lower stops no lane.
+#        Refuses (exit 3, nothing written) in_run, not_a_run_file, invalid_count, run_finished, not_lanes_run,
+#        single_lane_run, wave_run, run_busy; no owner command ⇒ BLOCKED (fill.sh)
+#   parallel-resolve [--flag <N>] [--root <dir>]   READ-ONLY: the lane count a NEW `/automate` run takes —
+#        `parallel-resolve: <N> (source: flag)` for the run's own --parallel (`none — --parallel 0 asks for a
+#        sequential run (source: flag)` for 0, the profile unread), else `<N> (source: profile)` when the
+#        automation profile's `parallel` is 2..10 and its `wave` is off, else `none — <why>` (a lane reads none) (fill.sh)
 #   lane-catchup <lane_root> [--base <branch>]           READ-ONLY on the lane's branch: the catch-up check a lane's
 #        GATE runs before its READY park — fetch origin/<base>, merge it into a throwaway worktree of HEAD, run the
 #        project's cheap checks (`scripts/ci-local.sh --list`'s `early:` entries) there; ONE line, exit 0:
@@ -115,8 +124,9 @@
 #        integration commands (one `git merge --no-ff <head sha>` per lane) and the conflict rules;
 #        the preview / manual fallback of automate-wave.sh `wave-build`, which runs those same steps
 #   lane-info [--root <dir>]                             print .supervisor/lane.json (exit 1 when absent)
-#   init-check --parallel N [--auto-merge]               INIT refusals: `ok` | `refuse: <reason>` (exit 1):
-#        parallel_out_of_range · N = 1 only: single_lane_requires_branch_mode (setup-memory.sh mode,
+#   init-check --parallel N [--auto-merge]               INIT refusals: `ok` | `sequential` (N = 0: a sequential run,
+#        no lanes INIT, the profile's parallel default ignored; exit 0) | `refuse: <reason>` (exit 1):
+#        parallel_out_of_range (N > 10) · N = 1 only: single_lane_requires_branch_mode (setup-memory.sh mode,
 #        --root = this checkout's top level, must print `on <branch>`) · --auto-merge only:
 #        merge_disabled_by_profile (profile merge: never), auto_merge_with_wave (N > 1 and the profile's wave not off)
 #   lane-park [--root <dir>]                             READ-ONLY: the READY park a run writes here, one line,
@@ -408,10 +418,12 @@
 #    its one-time `## Run Config` record (from lane-create), lanes_base_check (`lane-base-check`, the merge queue),
 #    lanes_catchup (`lane-catchup`, the catch-up check before a lane's READY park), and the scope re-gate
 #    question's per-PR wording (_lanes_sg_perpr … _lanes_sg_perpr_note, read by scope.sh)
-# - fill.sh: _lanes_fill_n … lanes_fill — why a fill runs fewer lanes than N: lanes_fill (`lane-fill`) over the
+# - fill.sh: _lanes_fill_n … lanes_parallel_set — why a fill runs fewer lanes than N: lanes_fill (`lane-fill`) over the
 #    planner's own `plan-waves --fill`, its ## Progress line and <run_id>.fill.json sidecar, the sidecar reader
 #    lane-status --json shows as `fill` (_lanes_fill_json), the parent finalize's `fill summary:` line, and the
-#    read-only --json fill-plan report (_lanes_fill_reason … _lanes_fill_report)
+#    read-only --json fill-plan report (_lanes_fill_reason … _lanes_fill_report); the lane
+#    count itself: lanes_parallel_resolve (`parallel-resolve`, the flag or the owner's profile default) and lanes_parallel_set
+#    (`lane-parallel`, the owner's live change)
 # - handmerge.sh: _lanes_hm_field … lanes_handmerge_decide — a lane whose PR the owner merged by hand: the
 #    merged-head check, the AUT-MERGED hold, fleet-closeout's hand-merged step (_lanes_hm_gate),
 #    lane-convert-ready's hand-merged phase, lanes_handmerge_decide (`lane-handmerge-decide`)
@@ -593,6 +605,8 @@ lanes_main() {
     fleet-closeout) lanes_fleet_closeout "$@" ;;
     lane-base-check) lanes_base_check "$@" ;;
     lane-fill) lanes_fill "$@" ;;
+    lane-parallel) lanes_parallel_set "$@" ;;
+    parallel-resolve) lanes_parallel_resolve "$@" ;;
     lane-catchup) lanes_catchup "$@" ;;
     lane-handmerge-decide) lanes_handmerge_decide "$@" ;;
     wave-plan) lanes_wave_plan "$@" ;;

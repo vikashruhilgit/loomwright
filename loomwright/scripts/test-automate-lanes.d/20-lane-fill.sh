@@ -120,8 +120,8 @@ check "LF8c the sidecar: running, max, two same_files slots, fixable then not, f
 check "LF8d the same fill again ⇒ unchanged, still ONE line" \
   "$(lf "$T/lf/d2" "$LFA/$LF2.md" --write | tail -1):$(grep -c ' fill: running ' "$LFA/$LF2.md" | tr -d ' ')" "lane-fill: unchanged:1"
 check "LF8e lane-status --json carries the record as fill, after hold" \
-  "$(LOOMWRIGHT_LANES_HELPERS="$LF_H" bash "$S" lane-status "$LFA/$LF2.md" --json 2>/dev/null | jq -c '[(keys_unsorted | .[-2:]), .fill.line == ($l | .[0])]' --slurpfile l <(jq '.line' "$LFA/$LF2.fill.json"))" \
-  '[["hold","fill"],true]'
+  "$(LOOMWRIGHT_LANES_HELPERS="$LF_H" bash "$S" lane-status "$LFA/$LF2.md" --json 2>/dev/null | jq -c '[(keys_unsorted | .[-3:]), .fill.line == ($l | .[0])]' --slurpfile l <(jq '.line' "$LFA/$LF2.fill.json"))" \
+  '[["hold","fill","parallel"],true]'
 check "LF8f no record ⇒ fill null" "$(LOOMWRIGHT_LANES_HELPERS="$LF_H" bash "$S" lane-status "$LFA/$LF1.md" --json 2>/dev/null | jq -c '.fill')" null
 lf "$T/lf/d4b" "$LFA/$LF2.md" --write >/dev/null
 # (only L1 runs now: c.md can start, b.md shares L1's companion file, d.md shares c.md's declared one)
