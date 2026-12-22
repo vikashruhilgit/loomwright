@@ -880,6 +880,9 @@ _GE_DRAIN_IDS="cond1_drain cond1b_termination cond1c_ci_untrusted cond1_drain_cr
 # sha_fixed condition is fixed by a merged PR's final head and its merge commit's first parent, so a replay runs it and
 # scores it; a live_state one reads today's drain, profile, GitHub, checkout or wave state, so a replay reports it
 # not_replayable with the reason here and never scores it. An id missing here is not_replayable replay_class_missing.
+# cond2_base is scored sha_fixed but compares the merged PR's base against resolve-base-branch.sh's answer today, so a
+# base branch renamed or reconfigured after the merge can make a replay report base_branch_mismatch /
+# base_branch_unresolved for a PR that matched at merge time.
 _GE_REPLAY_CLASS="
 ctx_refusal live_state no_ctx_in_replay
 profile_merge live_state profile_read_today
@@ -1377,7 +1380,7 @@ _gec_cond6_risk() {
     if [ -n "${1:-}" ]; then
       risk_json="$(bash "$risk_bin" "$1" "$live_head" --root "$root" --owner-policy 2>/dev/null)"
     else
-    risk_json="$(bash "$risk_bin" "origin/$base_b" "$live_head" --root "$root" --owner-policy 2>/dev/null)"
+      risk_json="$(bash "$risk_bin" "origin/$base_b" "$live_head" --root "$root" --owner-policy 2>/dev/null)"
     fi
   fi
   local hr rr
