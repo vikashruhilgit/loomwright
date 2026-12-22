@@ -32,12 +32,23 @@
 #   wave               on | off                                [on]
 #   ci_gate            auto | local | affected                 [auto]
 #   check_wait_max     integer seconds 0..86400                [3600]
+#   risk_paths         JSON array of path patterns             [[]]   (the owner's risk policy — see below)
 #   `check_wait_max` is how long the `/automate` drain keeps waiting for a head's checks WHILE any check there is
 #   still queued or running (review-heal-next-step.sh `--check-wait-max`; wait-for-checks.sh `--running-bound`). The
 #   drain's own bound (`--check-wait-timeout`, 1800 s) still ends a wait where nothing runs (a required check that
 #   never starts). 0, or any value not above that bound, turns the extension off. The 3600 s default is a proposal
 #   the owner can change: run automate-2026-12-17-202218 (loomwright) needed 32-36 min after a push before its
 #   aggregate `ci` check started, longer under load, and three finished lanes parked check_pending at 30 min.
+#   `risk_paths` is the owner's per-repo RISK POLICY (owner decision R5, amended 2026-12-22): which changed paths
+#   make a PR high-risk for the trusted merge gate (automate-helpers.sh gate-eval condition 6, which runs
+#   `classify-risk.sh --owner-policy`; classify-risk.sh's header is the authority for how a pattern matches). `[]`
+#   (the default) is NO policy: the built-in heuristic, byte-for-byte today's. A non-empty list replaces the
+#   built-in path / keyword / size classes; trusted-root, protected-file, gate-config and `.agent/risk.json`
+#   surfaces park whatever the list says. A pattern is 1-200 bytes of [A-Za-z0-9._/@+*?-], no leading `/`, no
+#   `//`, no `.` or `..` segment; at most 100 patterns. OWNER-ONLY: set through `/setup automate` or Studio's Run
+#   settings; `set` refuses it inside a run or lane process (LOOMWRIGHT_RUN_ID / LOOMWRIGHT_LANE_RUN_KIND /
+#   LOOMWRIGHT_UNATTENDED non-empty), and no run, lane, Manager or hook code calls `set` for it
+#   (test-automation-profile.sh pins both).
 #   A check name is a string with a non-space character and no control character. The three
 #   "not yet read" keys are stored and reported; the drain, the gate and gate-auto.sh still read
 #   .supervisor/config.json for them. `coordinator_model` and `cheap` are per-run choices, not keys.
@@ -136,7 +147,9 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ME="automation-profile"
-AP_KEYS="merge after_merge cleanup required_reviews trust_unprotected ignore_checks required_checks auto_gates wave ci_gate check_wait_max"
+AP_KEYS="merge after_merge cleanup required_reviews trust_unprotected ignore_checks required_checks auto_gates wave ci_gate check_wait_max risk_paths"
+# AP_OWNER_ONLY — keys `set` refuses inside a run or lane process (see risk_paths above)
+AP_OWNER_ONLY="risk_paths"
 AP_NOTE='(not yet read: the drain, gate and gate-auto read .supervisor/config.json for this key)'
 AP_LOCK=""
 TAB="$(printf '\t')"
@@ -149,9 +162,10 @@ usage_die() {
 
 # The value rules, once, in jq — `get` validates a stored entry and `set` a new value with them.
 AP_JQ_DEFS='
-def ap_keys: ["merge","after_merge","cleanup","required_reviews","trust_unprotected","ignore_checks","required_checks","auto_gates","wave","ci_gate","check_wait_max"];
+def ap_keys: ["merge","after_merge","cleanup","required_reviews","trust_unprotected","ignore_checks","required_checks","auto_gates","wave","ci_gate","check_wait_max","risk_paths"];
 def ap_is_key($k): ap_keys | any(. == $k);
 def ap_name_ok: type == "string" and test("\\S") and (explode | any(.[]; . < 32 or . == 127) | not);
+def ap_pattern_ok: type == "string" and test("^[A-Za-z0-9._/@+*?-]{1,200}$") and (test("^/|//|(^|/)\\.\\.?(/|$)") | not);
 def ap_valid($k):
   if $k == "merge" then . == "never" or . == "ask" or . == "auto"
   elif $k == "after_merge" then . == "stop" or . == "continue"
@@ -162,6 +176,7 @@ def ap_valid($k):
   elif $k == "check_wait_max" then type == "number" and . == floor and . >= 0 and . <= 86400
   elif $k == "trust_unprotected" or $k == "auto_gates" then type == "boolean"
   elif $k == "ignore_checks" or $k == "required_checks" then type == "array" and all(.[]; ap_name_ok)
+  elif $k == "risk_paths" then type == "array" and length <= 100 and all(.[]; ap_pattern_ok)
   else false end;
 def ap_text: if type == "string" then . else tojson end;
 # ap_bad — on an entry object: one `<key>\t<why>` string per invalid value or unknown key (empty when valid).
@@ -182,7 +197,7 @@ ap_default() {
     after_merge) printf 'stop' ;;
     required_reviews) printf '0' ;;
     trust_unprotected) printf 'false' ;;
-    ignore_checks|required_checks) printf '[]' ;;
+    ignore_checks|required_checks|risk_paths) printf '[]' ;;
     auto_gates) printf 'true' ;;
     wave) printf 'on' ;;
     ci_gate) printf 'auto' ;;
@@ -355,6 +370,16 @@ cmd_get() {
   return 0
 }
 
+# ap_in_run — 0 when this process runs inside an /automate run or lane (the env a lane, phase or auto-resumed
+# coordinator is launched with); sets AP_RUN_WHY to the variable that says so.
+ap_in_run() {
+  local v
+  for v in LOOMWRIGHT_RUN_ID LOOMWRIGHT_LANE_RUN_KIND LOOMWRIGHT_UNATTENDED; do
+    if [ -n "${!v:-}" ]; then AP_RUN_WHY="$v is set"; return 0; fi
+  done
+  return 1
+}
+
 refuse() { printf 'automation_profile_refused %s — %s\n' "$1" "$2" >&2; exit 1; }
 
 ap_unlock() { [ -z "$AP_LOCK" ] || rm -f "$AP_LOCK" 2>/dev/null; AP_LOCK=""; }
@@ -367,7 +392,7 @@ ap_value_json() {
     required_reviews) [[ "$raw" =~ ^(0|[1-9][0-9]{0,2})$ ]] || return 1; j="$raw" ;;
     check_wait_max) [[ "$raw" =~ ^(0|[1-9][0-9]{0,4})$ ]] || return 1; j="$raw" ;;
     trust_unprotected|auto_gates) case "$raw" in true|false) j="$raw" ;; *) return 1 ;; esac ;;
-    ignore_checks|required_checks)
+    ignore_checks|required_checks|risk_paths)
       j="$(printf '%s' "$raw" | jq -cs 'if length == 1 then .[0] else error("not one JSON value") end' 2>/dev/null)" || return 1 ;;
     *) return 1 ;;
   esac
@@ -404,6 +429,9 @@ cmd_set() {
       coordinator_model|cheap) refuse "$k" "not a profile key: it is a per-run choice, never stored (keys: $AP_KEYS)" ;;
     esac
     ap_is_key "$k" || refuse "$(one_line "$k")" "not a profile key (keys: $AP_KEYS)"
+    case " $AP_OWNER_ONLY " in
+      *" $k "*) ap_in_run && refuse "$k" "owner-only: this process runs inside an /automate run or lane ($AP_RUN_WHY); the owner sets $k through /setup automate or Studio's Run settings" ;;
+    esac
     case "$seen" in *" $k "*) refuse "$k" "given twice in one set" ;; esac
     seen="$seen$k "
     j="$(ap_value_json "$k" "$raw")" || refuse "$k" "invalid value $(one_line "$raw") ($(ap_value_rule "$k"))"
@@ -488,6 +516,7 @@ ap_value_rule() {
     check_wait_max) printf 'an integer 0..86400 (seconds)' ;;
     trust_unprotected|auto_gates) printf 'true|false' ;;
     ignore_checks|required_checks) printf 'a JSON array of check names, e.g. ["ci"]' ;;
+    risk_paths) printf 'a JSON array of at most 100 path patterns, e.g. ["hooks/","scripts/guard-*"] (1-200 bytes of [A-Za-z0-9._/@+*?-] each; no leading /, no //, no . or .. segment)' ;;
   esac
 }
 

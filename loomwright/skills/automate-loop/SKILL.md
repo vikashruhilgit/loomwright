@@ -320,7 +320,7 @@ See [lanes.md](lanes.md).
 - **Retrying RUN into a rate-limit wall, or misreporting it as a dead worker.** A rate-limit failure parks the item (`rate_limit`) and stops; never re-invoke `/autonomous` for it in the same tick (§6 "Rate-limit park").
 - **Promoting a `429` text hint into the classified `reason`.** The hint goes only in a separate `reason_hint: rate_limit` field (§6 "Rate-limit park").
 - **Merging on bare `READY`.** `--auto-merge` must pass EVERY condition of the trusted gate (§10) — fail CLOSED otherwise.
-- **Reusing the Supervisor's `risk_classification` at the gate, or inventing an override for condition 6.** The gate re-runs `classify-risk.sh` on the SHA it judges; nothing lowers a classification (§10 cond 6).
+- **Reusing the Supervisor's `risk_classification` at the gate, or inventing an override for condition 6.** The gate re-runs `classify-risk.sh --owner-policy` on the SHA it judges; nothing a run, lane or PR supplies lowers a classification — the only per-repo input is the owner's `risk_paths` in the user-scope automation profile (§10 cond 6, R5 as amended — `docs/rationale/automate-loop.md` §"R5 amendment: the owner's risk policy").
 - **Inventing a `gh pr view --json reviewThreads` flag.** Unresolved threads + author type are GraphQL-only (§10 cond. 3).
 - **Gating rubric on the autonomous EVALUATE loop.** Read `SUPERVISOR_RESULT.rubric_score` (§10 cond. 5).
 - **Stacking a second PR on `escalated`.** Resolve it or mark the item `skipped`/`abandoned`, then `--resume` (§5/§9).
