@@ -183,7 +183,8 @@
           "/keys/ci_gate/value": "string",
           "/keys/check_wait_max/value": "number",
           "/keys/risk_paths/value": "array",
-          "/keys/append_files/value": "array"
+          "/keys/append_files/value": "array",
+          "/keys/parallel/value": "number"
         }
       }
     },
@@ -213,6 +214,34 @@
           "/seats/0/provider": "string|null",
           "/seats/0/source": "string|null",
           "/seats/0/on_unavailable": "string|null"
+        }
+      }
+    },
+    {
+      "name": "fill-plan",
+      "script": "scripts/automate-lanes.sh",
+      "args": [
+        "lane-fill",
+        "<runfile>",
+        "--json"
+      ],
+      "needs_input": [
+        "runfile"
+      ],
+      "schema_version": 1,
+      "host_mode_safe": true,
+      "scope": "checkout",
+      "typical_seconds": 2,
+      "check": {
+        "format": "json",
+        "fields": {
+          "/status": "string",
+          "/reason": "string|null",
+          "/running": "number|null",
+          "/max": "number|null",
+          "/slots": "array",
+          "/items": "array",
+          "/counts": "object"
         }
       }
     }
@@ -329,6 +358,29 @@
       "refuses": "refuses an empty owner command (exit 3) and, all or nothing with the run file byte-unchanged (exit 3), a run that is not a live per-PR --parallel run or whose lock stays busy, and any item that is missing, a plan doc, abandoned, done, not ready, already in this or another unfinished run, without ## Touches or ## Depends on, or that breaks the run's plan; a host passes one --item per item; it never starts a lane: the run's own coordinator plans the new rows at its next fill"
     },
     {
+      "name": "automate-lane-parallel",
+      "command": "automate",
+      "report": null,
+      "script": "scripts/automate-lanes.sh",
+      "args": [
+        "lane-parallel",
+        "<runfile>",
+        "--lanes",
+        "<lanes>",
+        "--owner-command",
+        "<owner_command>"
+      ],
+      "effect": "local-write",
+      "manual_only": true,
+      "never_from_host": false,
+      "needs_input": [
+        "runfile",
+        "lanes",
+        "owner_command"
+      ],
+      "refuses": "refuses an empty owner command (BLOCKED, exit 3) and, with the run file byte-unchanged (exit 3, one lane-parallel: refused <code> line), a call from inside a run, lane or phase (in_run), a file that is not a parent run file (not_a_run_file), a count outside 2..10 (invalid_count), a run that is not running or paused (run_finished), a sequential run (not_lanes_run), a single-lane run (single_lane_run), a wave run (wave_run) and a run lock that stays busy (run_busy); a raise lets the next fill start lanes in the new free slots and resumes the coordinator the way queue-add does; a lower stops no running lane, new starts wait until fewer lanes than the count hold a slot"
+    },
+    {
       "name": "automation-profile.set",
       "command": "setup",
       "report": null,
@@ -349,7 +401,7 @@
         "key",
         "value"
       ],
-      "refuses": "refuses an unknown key, an invalid value, a key given twice, a checkout with no owner/repo origin, an unavailable or malformed profile store, a held writer lock and an owner-only key (risk_paths, append_files) set from inside a run or lane (exit 1, one automation_profile_refused line, nothing written); every change it makes is logged by studio"
+      "refuses": "refuses an unknown key, an invalid value, a key given twice, a checkout with no owner/repo origin, an unavailable or malformed profile store, a held writer lock and an owner-only key (risk_paths, append_files, parallel) set from inside a run or lane (exit 1, one automation_profile_refused line, nothing written); every change it makes is logged by studio"
     },
     {
       "name": "routing.set-seat",
@@ -367,7 +419,7 @@
       "needs_input": [
         "route"
       ],
-      "refuses": "refuses a route not <seat>=<provider>[:<model>], an unknown seat, a bad provider or model name, a provider the check does not grade usable for that seat and a write seat in a repo that refuses routed edits (one REFUSED line, exit 0, nothing written); re-runs setup-providers.sh check when it names a non-Claude provider, which sends one fixed prompt (no repo content) to each installed provider CLI"
+      "refuses": "refuses a route not <seat>=<provider>[:<model>], an unknown seat, a bad provider or model name, a provider the check does not grade usable for that seat and a write seat in a repo that refuses routed edits (one REFUSED line, exit 0, nothing written); runs setup-providers.sh check --reuse when it names a non-Claude provider, which sends one fixed prompt (no repo content) to each installed provider CLI except one whose passing verdict it reuses under the reuse window (setup-providers.sh header), and says so"
     },
     {
       "name": "routing.set-seats",
@@ -385,7 +437,7 @@
       "needs_input": [
         "routes"
       ],
-      "refuses": "refuses a list holding an empty item or any route not <seat>=<provider>[:<model>], an unknown seat, a bad provider or model name, a provider the check does not grade usable for that seat and a write seat in a repo that refuses routed edits; one bad item refuses the whole list (one REFUSED line, exit 0, nothing written); routes every listed seat in one write and runs setup-providers.sh check at most once for the whole list when it names a non-Claude provider, which sends one fixed prompt (no repo content) to each installed provider CLI"
+      "refuses": "refuses a list holding an empty item or any route not <seat>=<provider>[:<model>], an unknown seat, a bad provider or model name, a provider the check does not grade usable for that seat and a write seat in a repo that refuses routed edits; one bad item refuses the whole list (one REFUSED line, exit 0, nothing written); routes every listed seat in one write and runs setup-providers.sh check --reuse at most once for the whole list when it names a non-Claude provider, which sends one fixed prompt (no repo content) to each installed provider CLI except one whose passing verdict it reuses under the reuse window (setup-providers.sh header), and says so"
     },
     {
       "name": "routing.set-on-unavailable",
@@ -421,7 +473,7 @@
       "needs_input": [
         "provider"
       ],
-      "refuses": "refuses claude, a bad provider name, a provider the check does not grade usable and a repo with no slug (one REFUSED line, exit 0, nothing written); the grant lets read seats send this repo's prompts to the provider; re-runs setup-providers.sh check when it names a non-Claude provider, which sends one fixed prompt (no repo content) to each installed provider CLI"
+      "refuses": "refuses claude, a bad provider name, a provider the check does not grade usable and a repo with no slug (one REFUSED line, exit 0, nothing written); the grant lets read seats send this repo's prompts to the provider; runs setup-providers.sh check --reuse when it names a non-Claude provider, which sends one fixed prompt (no repo content) to each installed provider CLI except one whose passing verdict it reuses under the reuse window (setup-providers.sh header), and says so"
     },
     {
       "name": "routing.grant-write",
@@ -439,7 +491,7 @@
       "needs_input": [
         "write_grant"
       ],
-      "refuses": "refuses a value not <write-seat>=<provider>, claude, a provider the check does not grade usable for write seats and a repo that refuses routed edits (one REFUSED line, exit 0, nothing written); the write grant lets that write seat send the files it reads to the provider and apply its edits here; re-runs setup-providers.sh check when it names a non-Claude provider, which sends one fixed prompt (no repo content) to each installed provider CLI"
+      "refuses": "refuses a value not <write-seat>=<provider>, claude, a provider the check does not grade usable for write seats and a repo that refuses routed edits (one REFUSED line, exit 0, nothing written); the write grant lets that write seat send the files it reads to the provider and apply its edits here; runs setup-providers.sh check --reuse when it names a non-Claude provider, which sends one fixed prompt (no repo content) to each installed provider CLI except one whose passing verdict it reuses under the reuse window (setup-providers.sh header), and says so"
     },
     {
       "name": "routing.unset-seat",

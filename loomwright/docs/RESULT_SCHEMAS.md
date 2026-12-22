@@ -135,6 +135,10 @@ See [result-schemas/machine-health-json.md](result-schemas/machine-health-json.m
 
 See [result-schemas/merge-overlap-json.md](result-schemas/merge-overlap-json.md).
 
+## LANE_FILL_JSON
+
+See [result-schemas/lane-fill-json.md](result-schemas/lane-fill-json.md).
+
 ## STATUS_LINE_JSON
 
 See [result-schemas/status-line-json.md](result-schemas/status-line-json.md).
@@ -146,6 +150,10 @@ See [result-schemas/setup-status-json.md](result-schemas/setup-status-json.md).
 ## PR_SCORECARD
 
 See [result-schemas/pr-scorecard.md](result-schemas/pr-scorecard.md).
+
+## TRUSTED_MERGE_VERDICT
+
+See [result-schemas/trusted-merge-verdict.md](result-schemas/trusted-merge-verdict.md).
 
 ## Cited sub-section anchors
 

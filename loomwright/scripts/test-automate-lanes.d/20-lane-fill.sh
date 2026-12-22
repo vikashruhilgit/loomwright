@@ -120,8 +120,8 @@ check "LF8c the sidecar: running, max, two same_files slots, fixable then not, f
 check "LF8d the same fill again ⇒ unchanged, still ONE line" \
   "$(lf "$T/lf/d2" "$LFA/$LF2.md" --write | tail -1):$(grep -c ' fill: running ' "$LFA/$LF2.md" | tr -d ' ')" "lane-fill: unchanged:1"
 check "LF8e lane-status --json carries the record as fill, after hold" \
-  "$(LOOMWRIGHT_LANES_HELPERS="$LF_H" bash "$S" lane-status "$LFA/$LF2.md" --json 2>/dev/null | jq -c '[(keys_unsorted | .[-2:]), .fill.line == ($l | .[0])]' --slurpfile l <(jq '.line' "$LFA/$LF2.fill.json"))" \
-  '[["hold","fill"],true]'
+  "$(LOOMWRIGHT_LANES_HELPERS="$LF_H" bash "$S" lane-status "$LFA/$LF2.md" --json 2>/dev/null | jq -c '[(keys_unsorted | .[-3:]), .fill.line == ($l | .[0])]' --slurpfile l <(jq '.line' "$LFA/$LF2.fill.json"))" \
+  '[["hold","fill","parallel"],true]'
 check "LF8f no record ⇒ fill null" "$(LOOMWRIGHT_LANES_HELPERS="$LF_H" bash "$S" lane-status "$LFA/$LF1.md" --json 2>/dev/null | jq -c '.fill')" null
 lf "$T/lf/d4b" "$LFA/$LF2.md" --write >/dev/null
 # (only L1 runs now: c.md can start, b.md shares L1's companion file, d.md shares c.md's declared one)
@@ -160,3 +160,141 @@ out="$(LOOMWRIGHT_LANES_HELPERS="$T/lf/empty-helpers.sh" LOOMWRIGHT_LANES_FILL_S
 check "LF11 an empty planner answer ⇒ unknown, nothing recorded" \
   "$(printf '%s\n' "$out" | tail -1):$(grep -c ' fill: running ' "$LFA/$LF1.md" | tr -d ' '):$([ -e "$LFA/$LF1.fill.json" ] && echo sidecar || echo none)" \
   "lane-fill: unknown — plan-waves --fill printed no 'fill <K> <N>' line:0:none"
+
+# ---- LJ: lane-fill --json, the read-only fill-plan report (cockpit report `fill-plan`) ----------------------------
+# One object computed now, never read from <run_id>.fill.json: running/max, the free-slot rows exactly as --write
+# would record them, and ONE row per unchecked Queue item with its current reason (docs/result-schemas/
+# lane-fill-json.md). The realistic fixture is shaped on run automate-2026-12-17-202218 (2026-12-21: 1 of 5 lanes
+# running per its fill record while 12 of 17 queued items had no reason): L11 runs an item that declares
+# docs/ARCHITECTURE_CONTRACTS.md, L12 is held for load, several items declare that same file, several wait on an item
+# that has not merged. Compared with fixtures/lane-fill-json/live-shape.golden after lj_norm (the `at` stamp);
+# WRITE_GOLDENS=1 rewrites it (a local seam CI never sets). Fixtures live under $T/lj.
+echo "-- LJ. lane-fill --json: the fill-plan report"
+LJP="$T/lj/primary"; LJA="$LJP/.supervisor/automate"; LJG="$HERE/fixtures/lane-fill-json"; mkdir -p "$LJA" "$LJP/reqs"
+lj_item() { { echo "# $1"; printf '\n## Depends on\n%b\n' "$2"; printf '\n## Touches\n%b\n' "$3"; } > "$LJP/reqs/$1"; }
+lj_item claim.md none 'docs/ARCHITECTURE_CONTRACTS.md\nscripts/claim.sh'
+lj_item budget.md claim.md 'scripts/budget.sh'
+lj_item drain.md none 'docs/ARCHITECTURE_CONTRACTS.md\nscripts/drain.sh'
+lj_item verdict.md none 'docs/ARCHITECTURE_CONTRACTS.md\nscripts/verdict.sh'
+lj_item gate-auto.md verdict.md 'scripts/gate-auto.sh'
+lj_item guard.md none 'docs/ARCHITECTURE_CONTRACTS.md\nscripts/guard.sh'
+lj_item cfg-a.md none 'scripts/cfg-a.sh'
+lj_item cfg-b.md cfg-a.md 'scripts/cfg-b.sh'
+lj_item cfg-c.md cfg-a.md 'scripts/cfg-c.sh'
+lj_item headless.md none unknown
+lj_item replay.md verdict.md 'scripts/replay.sh'
+lj_item routing.md none 'scripts/routing.sh'
+lj_item provider.md none 'scripts/provider.sh'
+lj_item docs.md none 'scripts/docs.sh'
+lj_item ui.md none 'scripts/ui.sh'
+LJ1=automate-2026-12-21-090001
+lj_parent() { # <id> <## Status> <pause_reason> <item…> — a coordinator run file, `- parallel: 5`, one row checked off
+  local id="$1" st="$2" pa="$3" q="- [x] reqs/done.md
+"; shift 3
+  for x in "$@"; do q="$q- [ ] reqs/$x
+"; done
+  printf '# Automate Run: %s\n\n## Status: %s\n\n## Run Config\n- mode: safe | limit: 20\n- parallel: 5\n\n## Queue\n%s\n## Current\n- item: null | status: null\n- pause_reason: %s\n\n## Progress\n- 2026-12-21T09:00:00Z run created\n' \
+    "$id" "$st" "$q" "$pa" > "$LJA/$id.md"
+}
+LJ_Q="claim.md budget.md drain.md verdict.md gate-auto.md guard.md cfg-a.md cfg-b.md cfg-c.md headless.md replay.md routing.md docs.md ui.md provider.md"
+# shellcheck disable=SC2086
+lj_parent "$LJ1" running null $LJ_Q
+lf_doc "$T/lj/d1" running null "$(lf_lane L11 claim.md running)" \
+  "$(lf_lane L12 provider.md held_for_load '[]' '"held_for_load":"load overloaded"')"
+lj_norm() { sed -e 's/"at":"[^"]*"/"at":"<TS>"/'; }
+lj() { local doc="$1"; shift; LOOMWRIGHT_LANES_HELPERS="$LF_H" LOOMWRIGHT_LANES_FILL_STATUS="$doc" bash "$S" lane-fill "$@" 2>&1; }
+LJ_OUT="$(lj "$T/lj/d1" "$LJA/$LJ1.md" --json)"; LJ_RC=$?
+check "LJ1 --json exits 0 with ONE JSON object, status ok, schema_version 1" \
+  "$LJ_RC:$(jq -s -c '[length, .[0].schema_version, .[0].status, .[0].running, .[0].max, .[0].occupied, .[0].free]' <<<"$LJ_OUT" 2>&1)" '0:[1,1,"ok",1,5,2,3]'
+LJ_G="$(printf '%s\n' "$LJ_OUT" | lj_norm)"
+if [ "${WRITE_GOLDENS:-0}" = 1 ]; then mkdir -p "$LJG"; printf '%s\n' "$LJ_G" | jq . > "$LJG/live-shape.golden"; fi
+check "LJ1b the realistic fixture equals fixtures/lane-fill-json/live-shape.golden" \
+  "$(printf '%s\n' "$LJ_G" | jq .)" "$(cat "$LJG/live-shape.golden" 2>/dev/null)"
+check "LJ2 every unchecked Queue item has ONE row, in Queue order (the checked-off row has none)" \
+  "$(jq -r '[.queued, (.items | map(.item | sub("^reqs/"; "")) | join(" "))] | join(":")' <<<"$LJ_OUT")" "15:$LJ_Q"
+check "LJ2b the counts a client words its summary from (running · same files as L11 · waiting on an unmerged item · …)" \
+  "$(jq -c '.counts' <<<"$LJ_OUT")" '{"running":1,"waiting_on_item":5,"same_files":3,"not_started":3,"no_touches":1,"no_free_slot":1,"hold":1}'
+check "LJ2c each item that declares L11's file names its own lane (null) and the running lane it waits on (companion_lane)" \
+  "$(jq -c '[.items[] | select(.kind == "same_files") | [.item, .lane, .companion_lane]]' <<<"$LJ_OUT")" \
+  '[["reqs/drain.md",null,"L11"],["reqs/verdict.md",null,"L11"],["reqs/guard.md",null,"L11"]]'
+check "LJ2d past the last free slot a conflict-free item reads no_free_slot, never not_started" \
+  "$(jq -c '[.items[] | select(.item == "reqs/ui.md") | .kind], [.slots[] | .kind]' <<<"$LJ_OUT" | paste -sd ' ' -)" \
+  '["no_free_slot"] ["hold","not_started","not_started","not_started"]'
+# LJ3 slots[] are the rows --write records: the same fill written on a copy of the run file gives the same slots
+LJ3=automate-2026-12-21-090003; sed "s/$LJ1/$LJ3/" "$LJA/$LJ1.md" > "$LJA/$LJ3.md"
+lj "$T/lj/d1" "$LJA/$LJ3.md" --write >/dev/null
+check "LJ3 slots[] equal the sidecar's slots for the same fill (and line too)" \
+  "$(jq -c '[.slots, .line]' <<<"$LJ_OUT")" "$(jq -c '[.slots, .line]' "$LJA/$LJ3.fill.json" 2>&1)"
+# LJ4 strictly read-only: no file under the primary changes (run file, sidecar, Progress, lane state), through the
+#     real lane-status too; the control shows the same snapshot sees a --write
+lj_snap() { ( cd "$LJP" && find . -type f | env LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done ); }
+cp "$LJA/$LJ3.fill.json" "$LJA/$LJ1.fill.json"   # a stale record next to the run: --json must neither read nor touch it
+b="$(lj_snap)"
+lj "$T/lj/d1" "$LJA/$LJ1.md" --json >/dev/null
+LOOMWRIGHT_LANES_HELPERS="$LF_H" bash "$S" lane-fill "$LJA/$LJ1.md" --json >/dev/null 2>&1
+check "LJ4 --json (status seam and real lane-status) changes no file under the primary" "$(lj_snap)" "$b"
+lj "$T/lj/d4x" "$LJA/$LJ1.md" --write >/dev/null 2>&1
+if [ "$(lj_snap)" != "$b" ]; then check "LJ4b control: the same snapshot sees a --write" seen seen; else check "LJ4b control: the same snapshot sees a --write" unseen seen; fi
+jq '.running = 4 | .slots = []' "$LJA/$LJ3.fill.json" > "$LJA/$LJ1.fill.json"
+check "LJ4c the report is computed now, not read from <run_id>.fill.json (a doctored record changes nothing)" \
+  "$(lj "$T/lj/d1" "$LJA/$LJ1.md" --json | jq -c '[.running, (.slots | length)]')" "$(jq -c '[.running, (.slots | length)]' <<<"$LJ_OUT")"
+# LJ5 fail-SAFE: every refusal and unreadable source is status unknown with a reason, exit 0
+lj_unk() { local o rc; o="$(lj "$@")"; rc=$?; printf '%s:%s' "$rc" "$(jq -c '[.status, .running, .max, (.items | length), (.reason | split(" — ")[0] | split(":")[0])]' <<<"$o" 2>&1)"; }
+check "LJ5 not a run file ⇒ unknown, exit 0" "$(lj_unk "$T/lj/d1" "$LJP/reqs/claim.md" --json)" '0:["unknown",null,null,0,"refused"]'
+check "LJ5b the literal placeholder a host forgot to fill ⇒ unknown, exit 0" "$(lj_unk "$T/lj/d1" '<runfile>' --json)" '0:["unknown",null,null,0,"refused"]'
+LJ5=automate-2026-12-21-090005; sed '/^- parallel:/d' "$LJA/$LJ1.md" > "$LJA/$LJ5.md"
+check "LJ5c no '- parallel: N' and no --max ⇒ unknown, exit 0" "$(lj_unk "$T/lj/d1" "$LJA/$LJ5.md" --json)" '0:["unknown",null,null,0,"refused"]'
+check "LJ5d an invalid --max ⇒ unknown, exit 0" "$(lj_unk "$T/lj/d1" "$LJA/$LJ1.md" --max 0 --json)" '0:["unknown",null,null,0,"refused"]'
+printf 'not json\n' > "$T/lj/dbad"
+check "LJ5e an unreadable lane-status document ⇒ unknown (never \"0 running\"), max kept" \
+  "$(lj_unk "$T/lj/dbad" "$LJA/$LJ1.md" --json)" '0:["unknown",null,5,0,"lane-status --json was unreadable"]'
+o="$(LOOMWRIGHT_LANES_HELPERS="$T/lf/empty-helpers.sh" LOOMWRIGHT_LANES_FILL_STATUS="$T/lj/d1" bash "$S" lane-fill "$LJA/$LJ1.md" --json 2>&1)"
+check "LJ5f a planner that answers nothing ⇒ unknown, running and max kept" \
+  "$(jq -c '[.status, .running, .max, .reason]' <<<"$o")" "[\"unknown\",1,5,\"plan-waves --fill printed no 'fill <K> <N>' line\"]"
+# LJ6 a paused run: what would start reads hold, an item with its own reason keeps it
+LJ6=automate-2026-12-21-090006; lj_parent "$LJ6" paused budget_deferred cfg-a.md cfg-b.md routing.md
+lf_doc "$T/lj/d6" paused '"budget_deferred"'
+check "LJ6 paused ⇒ startable items hold, a dependency keeps waiting_on_item" \
+  "$(lj "$T/lj/d6" "$LJA/$LJ6.md" --json | jq -c '[.items[] | [.kind, (.text | split(":")[0])]]')" \
+  '[["hold","nothing starts"],["waiting_on_item","reqs/cfg-b.md"],["hold","nothing starts"]]'
+# LJ7 --json is a report on its own
+check "LJ7 --json with --write is a usage error, nothing written" \
+  "$(lj "$T/lj/d1" "$LJA/$LJ6.md" --json --write >/dev/null 2>&1; echo "rc=$?"):$([ -e "$LJA/$LJ6.fill.json" ] && echo sidecar || echo none)" "rc=1:none"
+# LJ8 the planner's --each reading: past --max every item is checked alone against the held set (no `full`, a start
+#     adds nothing to it), so a later item is never said to share files with one that only starts in that reading
+LJ8L="$T/lj/each.list"; printf '%s\n' "$LJP/reqs/drain.md" "$LJP/reqs/verdict.md" "$LJP/reqs/routing.md" > "$LJ8L"
+check "LJ8 plan-waves --fill --each: past --max 1, drain and routing start alone, verdict shares nothing with drain" \
+  "$(bash "$LF_H" plan-waves "$LJ8L" --max 1 --fill --each --root "$LJP" 2>/dev/null | sed "s|$LJP/||g")" "fill 0 1
+start reqs/drain.md
+start reqs/verdict.md
+start reqs/routing.md"
+check "LJ8b without --each the same list reads full past --max 1" \
+  "$(bash "$LF_H" plan-waves "$LJ8L" --max 1 --fill --root "$LJP" 2>/dev/null | sed "s|$LJP/||g" | cut -f1,2)" "fill 0 1
+start reqs/drain.md
+wait reqs/verdict.md	full
+wait reqs/routing.md	full"
+check "LJ8c --each outside --fill is a usage error" \
+  "$(bash "$LF_H" plan-waves "$LJ8L" --max 1 --each --root "$LJP" >/dev/null 2>&1; echo "rc=$?")" "rc=1"
+has "LJ8d … and the usage block it prints lists --each under --fill (the runtime usage never drifts from the help banner)" \
+  "$(bash "$LF_H" plan-waves "$LJ8L" --max 1 --each --root "$LJP" 2>&1 >/dev/null)" "--fill [--running <i1,i2,…>] [--each]]"
+# LJ9 the per-row fallbacks are rows, never a whole-report failure: a lane whose item the planner names in another
+#     form (no lane row matches), a `full` item the --each reading gives no answer, a planner kind this reader does
+#     not know — each an `unknown` row with its own text; the rest of the report stays `ok`
+LJ9=automate-2026-12-21-090009; lj_parent "$LJ9" running null cfg-a.md routing.md docs.md
+lf_doc "$T/lj/d9" running null '{"lane":"L1","item":"./reqs/cfg-a.md","state":"running","reason":"","pr":null,"questions":[],"held_for_load":null,"hold":null}'
+check "LJ9 an item held under another path form ⇒ an unknown row naming it, report ok" \
+  "$(lj "$T/lj/d9" "$LJA/$LJ9.md" --json | jq -c '[.status, [.items[] | select(.item == "reqs/cfg-a.md") | .kind, (.text | test("no lane row names it"))]]')" \
+  '["ok",["unknown",true]]'
+cat > "$T/lj/stub-helpers.sh" <<'STUB'
+#!/usr/bin/env bash
+# a planner stub: the first reading reads routing `full` and docs an unknown kind; the --each reading answers nothing for routing
+case " $* " in
+  *" --each "*) printf 'fill 0 5\n' ;;
+  *) printf 'fill 0 5\nstart reqs/cfg-a.md\nwait reqs/routing.md\tfull\t5\nwait reqs/docs.md\tweird\tx\n' ;;
+esac
+STUB
+lf_doc "$T/lj/d9b" running null
+check "LJ9b a full item the --each reading omits, and a planner kind this reader does not know ⇒ unknown rows, report ok" \
+  "$(LOOMWRIGHT_LANES_HELPERS="$T/lj/stub-helpers.sh" LOOMWRIGHT_LANES_FILL_STATUS="$T/lj/d9b" bash "$S" lane-fill "$LJA/$LJ9.md" --json 2>&1 \
+     | jq -c '[.status, [.items[] | [.kind, (.text | sub("^reqs/[a-z-]+\\.md: "; ""))]]]')" \
+  '["ok",[["not_started","reqs/cfg-a.md can start now and holds no lane yet"],["unknown","the second planner reading gave it no row"],["unknown","the planner gave a reason this reader does not know (weird)"]]]'

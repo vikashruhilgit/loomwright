@@ -110,8 +110,9 @@ else no "positive control: an unlisted subcommand was not reported unknown"; fi
 # Every family the dispatcher sources, in source order.
 FAMS="$(sed -n 's/^_ah_source \([a-z][a-z-]*\)$/\1/p' "$D")"
 NFAM="$(grep -c . <<<"$FAMS")"
-# status-stamp is a library family: it has no subcommand, so no case-table function and no usage block.
-CMD_FAMS="$(grep -vx status-stamp <<<"$FAMS")"
+# status-stamp and merge-verdict are library families: neither has a subcommand of its own, so no case-table function
+# and no usage block (merge-verdict's subcommand and usage line are the dispatcher's, in its hdr-gate group).
+CMD_FAMS="$(grep -vx -e status-stamp -e merge-verdict <<<"$FAMS")"
 if [ "$NFAM" -ge 8 ]; then ok "$NFAM family files sourced by name: $(tr '\n' ' ' <<<"$FAMS")"; else no "only $NFAM _ah_source lines found"; fi
 
 # mk_copy — a fresh scripts-dir copy holding the dispatcher + its family dir; prints its path

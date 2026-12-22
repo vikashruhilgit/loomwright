@@ -88,6 +88,7 @@
 # implementation and the same line to fixtures/automate-helpers-help/<segment>.golden.
 #:@ hdr-gate
 #:  gate-eval        <pr_url> <ctx.json>                # §10 MERGE|PARK fail-closed trusted-merge gate (conditions enumerated in skills/automate-loop/SKILL.md §10; cond 6 = classify-risk.sh high_risk, cond 7 = rules-gate-verdict.sh, NO override)
+#:  merge-verdict    <pr_url> [--ctx <ctx.json>] [--verify-run <dir>] [--root <checkout>]  # §10 READ-ONLY verdict: runs gate-eval's own condition functions on any PR head and prints ONE TRUSTED_MERGE_VERDICT JSON object (every condition's status, would_merge, park_reason, flags, an advisory /verify row; docs/result-schemas/trusted-merge-verdict.md); never merges, takes no merge lock, writes nothing; no --ctx ⇒ the drain-backed conditions are not_run ⇒ would_merge false; jq missing ⇒ one stderr line, no stdout, exit 1; else exit 0
 #:@ hdr-trail
 #:  sidecar-check    <path>                             # §6 trail: delegated to automate-trail.sh — `ok <path>` / `fail <path>: <reason>` (RESULT_SCHEMAS key-table shape check of a result sidecar); always exits 0
 #:  trail-pr         <runfile> [--reason <reason>]      # §6 "Trail PR after merge and at run end": delegated to automate-trail.sh — called only by closeout, at ## Status: done, and on a skip/abandon check-off (never at a park — except §14's lane wave end, --reason wave-end, and lane-remove --abandon, --reason abandoned, run inside the lane through the same evidence gate); commits this run's explicit trail paths as ONE PR off the resolved base (fresh origin/<base>, resolve-base-branch.sh), a done-stamped requirement/done brief only when its PR reads merged; one line (opened|pushed|skipped); `--settle` (each done exit's LAST step, branch mode only) pushes the run file alone once more so the lines written after the trail push reach the metadata branch — its one line (settled|settle skipped|settle FAILED) is printed, never appended; always exits 0
@@ -114,7 +115,7 @@
 #:  lane-convert-ready <lane_dir>                       # parallel-automate/05: delegated to automate-lanes.sh — wave end: a stopped lane's ready_for_release ⇒ awaiting_merge (current-set) + metadata push (its non-claim files by exact list, the rest through trail-pr --reason wave-end's evidence gate); a re-run once the PR merged runs closeout --no-trail inside the lane first (the done stamp), then finalize-empty on the lane's run file (`## Status: done`; mode off with --no-trail); refusal exit 1, failed push exit 2
 #:  lane-info        [--root <dir>]                     # parallel-automate/05: delegated to automate-lanes.sh — prints .supervisor/lane.json; exit 1 when absent (not a lane)
 #:  lane-park        [--root <dir>]                     # twin-remediation/08b: delegated to automate-lanes.sh — READ-ONLY park seam: prints `awaiting_merge` (no lane.json, or `"single_lane": true`, or `"per_pr": true` — per-PR mode) or `ready_for_release` (any other lane.json, an unreadable one included); always exit 0
-#:  init-check       --parallel N [--auto-merge]        # parallel-automate/05: delegated to automate-lanes.sh — INIT refusals: `ok` | `refuse: <reason>` (exit 1); --auto-merge refused only on a `merge: never` repo (`merge_disabled_by_profile`) or with N > 1 under wave mode (`auto_merge_with_wave`); N = 1 also refuses `single_lane_requires_branch_mode` unless setup-memory.sh mode reads `on <branch>`
+#:  init-check       --parallel N [--auto-merge]        # parallel-automate/05: delegated to automate-lanes.sh — INIT refusals: `ok` | `sequential` (N = 0: no lanes for this run, exit 0) | `refuse: <reason>` (exit 1); --auto-merge refused only on a `merge: never` repo (`merge_disabled_by_profile`) or with N > 1 under wave mode (`auto_merge_with_wave`); N = 1 also refuses `single_lane_requires_branch_mode` unless setup-memory.sh mode reads `on <branch>`
 #:  pick-guard       <automate_dir>                     # parallel-automate/05: delegated to automate-lanes.sh — PICK guard: `ok` | `refuse: live_lane <run_id> <lane>` (exit 1)
 #:  branch-check     <lane_dir> <branch>                # parallel-automate/05: delegated to automate-lanes.sh — remote branch-name check; prints the name to use (suffix -L<n>) or refuses
 #:  lane-status      [<parent_runfile>] [--json] [--watch] [--verbose] [--leaks [--snapshot]] [--resources [--json] | --tokens | --inbox [--json]]  |  lane-status --list [--json] [--root <dir>] [--all]  # parallel-automate/05: delegated to automate-lanes.sh (its header is the flag authority) — default: a header line + one line per lane (state, item, PR, path); --verbose / --watch: the full view (wave PRs, steps, questions, CI slot, readiness, policy-answer digest, machine, keep-awake); both plain views end with one `backlog:` pointer line; --json adds machine state and the run's run_status / active / park_reason / hold / fill; --inbox (parallel-automate/21) lists every lane's pending human questions, oldest first; --list lists coordinator runs (running / paused unless --all); fail-SAFE observer (exit 0)
@@ -414,6 +415,11 @@ _ge_protection_class() {
 # checks read it — that refusal parks as merge_command_failed); otherwise prints
 # "PARK: <reason>" and returns 0 (a PARK is a normal, expected outcome — fail
 # CLOSED, never crash).
+#
+# ONE IMPLEMENTATION, TWO MODES: each condition below is a shared condition function `_gec_<id>`, run in gate
+# order from the ONE condition-id list `_GE_CONDITION_IDS` by the ONE runner `_ge_run` (the block above
+# gate_eval() says what each sets). gate-eval stops at the first failing one and prints its PARK line;
+# the read-only `merge-verdict` runs them all and prints a TRUSTED_MERGE_VERDICT object, never the merge.
 #
 # ctx.json shape — SHRUNK to exactly what only the drain/caller can know (every
 # other former key is now GATE-OWNED and REFUSED if present — see below):
@@ -823,7 +829,7 @@ while True:
 #           unreadable ⇒ `PARK: base_unreadable` (fail CLOSED). Because the read and the merge sit in one
 #           critical section per base, a second PR reading the base after a first one merged sees the moved base.
 _ge_locked_merge() {
-  local url="$1" owner="$2" repo="$3" base="$4" head="$5" lf trc=0 cmp ba who
+  local url="$1" owner="$2" repo="$3" base="$4" head="$5" lf trc=0 who
   lf="$(_ge_lock_file "$owner" "$repo" "$base")" || { echo "PARK: merge_lock_unavailable (no HOME for the merge lock)"; return 0; }
   _ge_lock_take "$lf" || trc=$?
   case "$trc" in
@@ -833,14 +839,12 @@ _ge_locked_merge() {
     *) echo "PARK: merge_lock_unavailable (could not take $lf)"; return 0 ;;
   esac
   printf 'pid=%s pr=%s since=%s\n' "$$" "$url" "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" > "$lf.holder" 2>/dev/null || true
-  cmp="$("$GH" api "repos/$owner/$repo/compare/$base...$head" 2>/dev/null)" || cmp=""
-  ba="$(printf '%s' "$cmp" | "$JQ" -r '.behind_by // empty' 2>/dev/null)" || ba=""
-  case "$ba" in
-    ''|*[!0-9]*|??????????*) rm -f "$lf.holder"; exec 9>&-; echo "PARK: base_unreadable"; return 0 ;;
-  esac
-  if [ "$ba" -gt 0 ]; then
+  # Condition 9 is the shared condition function merge-verdict also runs (unlocked there), read here INSIDE the lock.
+  _GE_ST=pass; _GE_REASON=""; _GE_NOTES=""
+  _gec_cond9_base_current "$owner" "$repo" "$base" "$head"
+  if [ "$_GE_ST" != pass ]; then
     rm -f "$lf.holder"; exec 9>&-
-    echo "PARK: base_not_current ($base is $ba commit(s) ahead of the PR head ${head:0:12}; the PR goes back through the base re-pass)"
+    echo "PARK: $_GE_REASON"
     return 0
   fi
   # ALL conditions hold — the ONLY sanctioned `gh pr merge --squash` in the plugin (§11).
@@ -856,103 +860,57 @@ _ge_locked_merge() {
   echo "PARK: merge_command_failed"; return 0
 }
 
-gate_eval() {
-  local url="$1" ctx="$2"
-  shift 2 2>/dev/null || true
-  local root="."
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      --root) root="${2:-.}"; shift 2 2>/dev/null || shift ;;
-      *)      shift ;;
-    esac
-  done
+# ---- The shared condition code: ONE condition-id list, one function per id, ONE runner (_ge_run) ----
+# gate-eval and merge-verdict both run every condition through _ge_run, so the code that decides a merge is
+# the code that answers a verdict. _GE_CONDITION_IDS is the gate order (the header above, per id); each id's
+# function is `_gec_<id>`. A condition function never prints a verdict: it sets _GE_ST (pass | fail |
+# unreadable | not_applicable), _GE_REASON (the exact text gate-eval prints after `PARK: `) and _GE_NOTES
+# (the notice lines gate-eval prints before its verdict: `ignored: …`, `merge-overlap: …`). The runner in
+# gate mode prints the notes, then parks on the first status that is not pass / not_applicable; in verdict
+# mode it records every id (not_run for a drain-backed id with no --ctx) and never reaches the merge.
+# The pre-checks (ctx_refusal, profile_merge) are ids too, and a numbered condition with a drain-backed part
+# and a live part is split (cond2_ready_sha / cond2_base, cond5_checks / cond5_rubric), so a verdict with no
+# ctx still reports the live part. cond9_base_current runs inside the merge lock under gate-eval
+# (_ge_locked_merge) and unlocked, a point-in-time read, under merge-verdict.
+_GE_CONDITION_IDS="ctx_refusal profile_merge cond1_drain cond1b_termination cond1c_ci_untrusted cond1_drain_crosscheck cond2_ready_sha cond2_base cond3_review_decision cond3_threads cond3b_required_reviews cond4_protection cond5_checks cond5_rubric cond6_risk cond7_rules cond8_merge_overlap cond9_base_current"
+# The ids that read the owned drain's ctx (docs/result-schemas/trusted-merge-verdict.md: not_run with no --ctx).
+_GE_DRAIN_IDS="cond1_drain cond1b_termination cond1c_ci_untrusted cond1_drain_crosscheck cond2_ready_sha cond5_rubric"
+# The state the condition functions share, declared `local` by each entry (gate_eval / merge_verdict) and set by
+# _ge_run and the functions it calls (bash dynamic scope), so nothing outlives one gate or verdict call. Every name
+# _ge_run resets is listed here (MV17 checks it). RSB_FLAGS is set by condition 4's rsb_judge
+# (gate-ruleset-bypass.sh) and read after the run by _mv_emit, so it is caller state too; the other RSB_* names are
+# rsb_judge's own outputs, reset by every rsb_judge call and read only inside condition 4.
+_GE_STATE_VARS="ctx_ok drain_result tr pv_read pv_ok live_head live_base rollup_json rd owner repo number base_b protection_enforceable required_contexts_json req_ok RSB_FLAGS"
 
-  [ -f "$ctx" ] || die "ctx not found: $ctx"
-  if ! "$JQ" -e . "$ctx" >/dev/null 2>&1; then
-    echo "PARK: ctx_unreadable"; return 0
-  fi
+# _ge_park <reason> [<status>] — the condition parks with <reason>; status fail (default) or unreadable.
+_ge_park() { _GE_REASON="$1"; _GE_ST="${2:-fail}"; }
+# _ge_na <why> — the condition does not apply (an absent rubric line, no ctx to refuse); never a park.
+_ge_na() { _GE_REASON="$1"; _GE_ST="not_applicable"; }
+# _ge_note <line> — one notice line gate-eval prints before its verdict.
+_ge_note() { _GE_NOTES="${_GE_NOTES}$1${NL_CHAR}"; }
+# _ge_live_st <value> — `fail` when the first `gh pr view` read was usable and gave <value>, else `unreadable`.
+_ge_live_st() { if [ "$pv_ok" = 1 ] && [ -n "$1" ]; then echo fail; else echo unreadable; fi; }
+# _ge_J <filter> — a ctx field, `__MISSING__` for null/false (the ctx was read by _gec_ctx_refusal first).
+_ge_J() { "$JQ" -r "$1 // \"__MISSING__\"" "$ctx"; }
+_ge_drain_id() { case " $_GE_DRAIN_IDS " in *" $1 "*) return 0 ;; esac; return 1; }
 
-  # GATE-OWNED KEY REFUSAL — checked FIRST, before any other read. A ctx that
-  # still tries to hand the gate a pre-computed verdict for a now-gate-owned
-  # condition is refused outright, regardless of the value it carries.
-  local _ge_k
-  for _ge_k in high_risk risk_reasons head_sha base review_decision \
-               unresolved_human_thread protection_enforceable checks_green rubric_satisfied \
-               rules_gate rules_ok rules_check merge_overlap required_reviews bypass_actors ruleset_enforceable; do
-    if "$JQ" -e --arg k "$_ge_k" 'has($k)' "$ctx" >/dev/null 2>&1; then
-      echo "PARK: ctx_carries_gate_owned_key"; return 0
-    fi
-  done
-
-  # PROFILE PRE-CHECK (not a numbered condition) — the repo's automation profile says this repo never
-  # merges by itself: park before any condition is read. Defence in depth: the driver already refuses
-  # `--merge-parked` and an auto-merge PICK on such a repo.
-  if [ "$(_ge_profile "$root" merge)" = "never" ]; then
-    echo "PARK: merge_disabled_by_profile"; return 0
-  fi
-
-  # NB: a bash function definition is always global — there is no `local` function
-  # scoping — so J() lives until gate_eval returns and the next call redefines it;
-  # no `local J` (which would only declare an unused local var of that name).
-  J() { "$JQ" -r "$1 // \"__MISSING__\"" "$ctx"; }
-
-  # Condition 1 — owned drain == READY.
-  local drain_result; drain_result="$(J '.drain_result')"
-  if [ "$drain_result" != "READY" ]; then
-    echo "PARK: drain_not_ready"; return 0
-  fi
-
-  # Condition 1b — a `sub_floor_converged` READY is NOT auto-merge-eligible (AC9,
-  # drain-bounding-earned-checks). Read WITHOUT the falsy-coercing `//` — an
-  # explicit has()/!=null check so a legitimate string value is never coerced away.
-  local tr
-  tr="$("$JQ" -r 'if has("termination_reason") and (.termination_reason != null) then .termination_reason else "__MISSING__" end' "$ctx")"
-  if [ "$tr" = "__MISSING__" ] || [ "$tr" = "sub_floor_converged" ]; then
-    echo "PARK: sub_floor_not_merge_eligible"; return 0
-  fi
-
-  # Condition 1c (ci-trust-probe-01) — `ci_untrusted` is NEVER merge-eligible,
-  # under ANY drain_result value. A well-formed ctx already PARKs above via
-  # cond 1 (`drain_not_ready`) — a real drain never pairs `ci_untrusted` with
-  # `READY` (an untrusted_infra required check still blocks READY,
-  # review-heal/SKILL.md §"READY redefinition"). This explicit, unconditional
-  # check is defense-in-depth against a hypothetically-corrupted ctx that
-  # claims `drain_result: "READY"` anyway — exactly the same shape of guard
-  # as cond 1b's `sub_floor_converged` check immediately above.
-  if [ "$tr" = "ci_untrusted" ]; then
-    echo "PARK: ci_untrusted_not_merge_eligible"; return 0
-  fi
-
-  # Condition 1 cross-check — the drain's OWN self-report (drain_result /
-  # termination_reason above) must match the REVIEW_HEAL_RESULT artifact it
-  # actually wrote, never be trusted as a bare assertion.
-  local rhrp; rhrp="$(J '.review_heal_result_path')"
-  if [ "$rhrp" = "__MISSING__" ] || [ ! -f "$rhrp" ]; then
-    echo "PARK: review_heal_result_unreadable"; return 0
-  fi
-  local art_decision art_tr
-  art_decision="$(_ge_result_field "$rhrp" "decision")"
-  art_tr="$(_ge_result_field "$rhrp" "termination_reason")"
-  if [ -z "$art_decision" ] || [ "$art_decision" != "$drain_result" ] \
-     || [ -z "$art_tr" ] || [ "$art_tr" != "$tr" ]; then
-    echo "PARK: drain_result_mismatch"; return 0
-  fi
-
-  # ---- `gh pr view` read #1 feeds conditions 2 (headRefOid/baseRefName) and
-  # 5 (statusCheckRollup) — a combined multi-field read (mirrors review-heal/
-  # SKILL.md §U1(a)'s own combined read). A total read failure fails EVERY
-  # dependent field closed (empty/unreadable defaults below), never partially
-  # trusted. `cmd || rc=$?` (not `x="$(cmd)"; rc=$?`) — under `set -e` a plain
-  # (non-`local`) assignment whose RHS command substitution fails ABORTS THE
-  # SCRIPT before the next statement ever runs (the exit-status-lost-across-
-  # subshells trap, but in the OPPOSITE direction: here the failure is very
-  # much seen, just fatally). Folding the failure into an `||` list keeps it a
-  # normal, inspectable value.
+# _ge_pr_reads — the two `gh pr view` reads, once per call (the first condition that needs them reads them).
+# `gh pr view` read #1 feeds conditions 2 (headRefOid/baseRefName) and
+# 5 (statusCheckRollup) — a combined multi-field read (mirrors review-heal/
+# SKILL.md §U1(a)'s own combined read). A total read failure fails EVERY
+# dependent field closed (empty/unreadable defaults below), never partially
+# trusted. `cmd || rc=$?` (not `x="$(cmd)"; rc=$?`) — under `set -e` a plain
+# (non-`local`) assignment whose RHS command substitution fails ABORTS THE
+# SCRIPT before the next statement ever runs (the exit-status-lost-across-
+# subshells trap, but in the OPPOSITE direction: here the failure is very
+# much seen, just fatally). Folding the failure into an `||` list keeps it a
+# normal, inspectable value.
+_ge_pr_reads() {
+  [ "$pv_read" = 1 ] && return 0
+  pv_read=1
   local pv pv_rc=0
   pv="$("$GH" pr view "$url" --json headRefOid,baseRefName,statusCheckRollup 2>/dev/null)" || pv_rc=$?
-  local pv_ok=0
   printf '%s' "$pv" | "$JQ" -e . >/dev/null 2>&1 && [ "$pv_rc" -eq 0 ] && pv_ok=1
-  local live_head="" live_base="" rollup_json="[]"
   if [ "$pv_ok" -eq 1 ]; then
     live_head="$(printf '%s' "$pv" | "$JQ" -r '.headRefOid // empty')"
     live_base="$(printf '%s' "$pv" | "$JQ" -r '.baseRefName // empty')"
@@ -964,7 +922,8 @@ gate_eval() {
   # failure PARKs on its own named reason (`review_decision_unreadable`)
   # rather than being masked by cond 2's `head_sha_moved`, which would fire
   # first on a combined-call failure and make this reason unreachable.
-  local pv2 pv2_rc=0 rd="unreadable"
+  local pv2 pv2_rc=0
+  rd="unreadable"
   pv2="$("$GH" pr view "$url" --json reviewDecision 2>/dev/null)" || pv2_rc=$?
   if [ "$pv2_rc" -eq 0 ] && printf '%s' "$pv2" | "$JQ" -e . >/dev/null 2>&1; then
     # A reviews-not-required branch has NO decision: GraphQL returns `null`,
@@ -974,26 +933,116 @@ gate_eval() {
     # CLOSED) — `has()` guards it, never a `//` default.
     rd="$(printf '%s' "$pv2" | "$JQ" -r 'if has("reviewDecision") | not then "unreadable" elif .reviewDecision == null or .reviewDecision == "" then "none" else .reviewDecision end')"
   fi
+}
 
-  # Condition 2 — live head SHA matches the drain's `ready_sha` claim, AND the live base is the resolved base.
-  # An absent / null / "" `ready_sha` is its own reason, `ready_sha_missing` — never `head_sha_moved`
-  # (no head moved; the claim was never made). Read with an explicit has()/!= null/!= "" check, NOT
-  # `J`: its `// "__MISSING__"` default coerces only null/false and keeps "" as "".
+# Pre-check — the ctx is JSON, and carries no gate-owned key (no --ctx under merge-verdict: nothing to refuse).
+# ctx_ok=1 (the ctx may be read) is set only once BOTH hold: a refused ctx is never read by a later condition, so
+# under merge-verdict its drain-backed conditions are unreadable with this condition's own reason, and condition 4
+# reads its trust_unprotected as false (gate-eval parks here first and reads no other condition either way).
+_gec_ctx_refusal() {
+  if [ "$has_ctx" != 1 ]; then _ge_na "no --ctx given: no ctx key to refuse"; return 0; fi
+  if ! "$JQ" -e . "$ctx" >/dev/null 2>&1; then
+    _ge_park ctx_unreadable unreadable; return 0
+  fi
+
+  # GATE-OWNED KEY REFUSAL — checked FIRST, before any other read. A ctx that
+  # still tries to hand the gate a pre-computed verdict for a now-gate-owned
+  # condition is refused outright, regardless of the value it carries.
+  local _ge_k
+  for _ge_k in high_risk risk_reasons head_sha base review_decision \
+               unresolved_human_thread protection_enforceable checks_green rubric_satisfied \
+               rules_gate rules_ok rules_check merge_overlap required_reviews bypass_actors ruleset_enforceable; do
+    if "$JQ" -e --arg k "$_ge_k" 'has($k)' "$ctx" >/dev/null 2>&1; then
+      _ge_park ctx_carries_gate_owned_key; return 0
+    fi
+  done
+  ctx_ok=1
+}
+
+# PROFILE PRE-CHECK (not a numbered condition) — the repo's automation profile says this repo never
+# merges by itself: park before any condition is read. Defence in depth: the driver already refuses
+# `--merge-parked` and an auto-merge PICK on such a repo.
+_gec_profile_merge() {
+  if [ "$(_ge_profile "$root" merge)" = "never" ]; then
+    _ge_park merge_disabled_by_profile; return 0
+  fi
+}
+
+# Condition 1 — owned drain == READY.
+_gec_cond1_drain() {
+  drain_result="$(_ge_J '.drain_result')"
+  if [ "$drain_result" != "READY" ]; then
+    _ge_park drain_not_ready; return 0
+  fi
+}
+
+# Condition 1b — a `sub_floor_converged` READY is NOT auto-merge-eligible (AC9,
+# drain-bounding-earned-checks). Read WITHOUT the falsy-coercing `//` — an
+# explicit has()/!=null check so a legitimate string value is never coerced away.
+_gec_cond1b_termination() {
+  tr="$("$JQ" -r 'if has("termination_reason") and (.termination_reason != null) then .termination_reason else "__MISSING__" end' "$ctx")"
+  if [ "$tr" = "__MISSING__" ] || [ "$tr" = "sub_floor_converged" ]; then
+    _ge_park sub_floor_not_merge_eligible; return 0
+  fi
+}
+
+# Condition 1c (ci-trust-probe-01) — `ci_untrusted` is NEVER merge-eligible,
+# under ANY drain_result value. A well-formed ctx already PARKs above via
+# cond 1 (`drain_not_ready`) — a real drain never pairs `ci_untrusted` with
+# `READY` (an untrusted_infra required check still blocks READY,
+# review-heal/SKILL.md §"READY redefinition"). This explicit, unconditional
+# check is defense-in-depth against a hypothetically-corrupted ctx that
+# claims `drain_result: "READY"` anyway — exactly the same shape of guard
+# as cond 1b's `sub_floor_converged` check immediately above.
+_gec_cond1c_ci_untrusted() {
+  if [ "$tr" = "ci_untrusted" ]; then
+    _ge_park ci_untrusted_not_merge_eligible; return 0
+  fi
+}
+
+# Condition 1 cross-check — the drain's OWN self-report (drain_result /
+# termination_reason above) must match the REVIEW_HEAL_RESULT artifact it
+# actually wrote, never be trusted as a bare assertion.
+_gec_cond1_drain_crosscheck() {
+  local rhrp; rhrp="$(_ge_J '.review_heal_result_path')"
+  if [ "$rhrp" = "__MISSING__" ] || [ ! -f "$rhrp" ]; then
+    _ge_park review_heal_result_unreadable unreadable; return 0
+  fi
+  local art_decision art_tr
+  art_decision="$(_ge_result_field "$rhrp" "decision")"
+  art_tr="$(_ge_result_field "$rhrp" "termination_reason")"
+  if [ -z "$art_decision" ] || [ "$art_decision" != "$drain_result" ] \
+     || [ -z "$art_tr" ] || [ "$art_tr" != "$tr" ]; then
+    _ge_park drain_result_mismatch; return 0
+  fi
+}
+
+# Condition 2 — live head SHA matches the drain's `ready_sha` claim, AND the live base is the resolved base.
+# An absent / null / "" `ready_sha` is its own reason, `ready_sha_missing` — never `head_sha_moved`
+# (no head moved; the claim was never made). Read with an explicit has()/!= null/!= "" check, NOT
+# `_ge_J`: its `// "__MISSING__"` default coerces only null/false and keeps "" as "".
+_gec_cond2_ready_sha() {
+  _ge_pr_reads
   local ready_sha; ready_sha="$("$JQ" -r 'if has("ready_sha") and (.ready_sha != null) and (.ready_sha != "") then .ready_sha else "__MISSING__" end' "$ctx")"
   if [ "$ready_sha" = "__MISSING__" ]; then
-    echo "PARK: ready_sha_missing"; return 0
+    _ge_park ready_sha_missing; return 0
   fi
-  if [ "$ready_sha" = "__MISSING__" ] || [ -z "$live_head" ] || [ "$ready_sha" != "$live_head" ]; then
-    echo "PARK: head_sha_moved"; return 0
+  if [ -z "$live_head" ] || [ "$ready_sha" != "$live_head" ]; then
+    _ge_park head_sha_moved "$(_ge_live_st "$live_head")"; return 0
   fi
-  # The BASE is self-resolved here, ONCE, after the head checks (a moved head still parks
-  # head_sha_moved): the sibling resolve-base-branch.sh (the ONE resolver, never a hardcoded
-  # `main`) run in <checkout>. Condition 6 reuses this value as its diff base, so the two
-  # conditions can never disagree. Fail CLOSED: a missing resolver, an unresolved or
-  # invalid base ⇒ `base_branch_unresolved`; a resolved base that is not the PR's own live
-  # baseRefName ⇒ `base_branch_mismatch`. Neither has an override, and both park before
-  # condition 3 is read.
-  local rbb_bin base_b="" rbb_rc=0
+}
+
+# The BASE is self-resolved here, ONCE, after the head checks (a moved head still parks
+# head_sha_moved): the sibling resolve-base-branch.sh (the ONE resolver, never a hardcoded
+# `main`) run in <checkout>. Condition 6 reuses this value as its diff base, so the two
+# conditions can never disagree. Fail CLOSED: a missing resolver, an unresolved or
+# invalid base ⇒ `base_branch_unresolved`; a resolved base that is not the PR's own live
+# baseRefName ⇒ `base_branch_mismatch`. Neither has an override, and both park before
+# condition 3 is read.
+_gec_cond2_base() {
+  _ge_pr_reads
+  local rbb_bin rbb_rc=0
+  base_b=""
   rbb_bin="$(dirname "$0")/resolve-base-branch.sh"
   if [ -r "$rbb_bin" ]; then
     base_b="$(bash "$rbb_bin" --repo "$root" </dev/null 2>/dev/null)" || rbb_rc=$?
@@ -1001,28 +1050,28 @@ gate_eval() {
     rbb_rc=127
   fi
   if [ "$rbb_rc" -ne 0 ] || [ -z "$base_b" ]; then
-    echo "PARK: base_branch_unresolved"; return 0
+    base_b=""; _ge_park base_branch_unresolved unreadable; return 0
   fi
   if [ "$base_b" != "$live_base" ]; then
-    echo "PARK: base_branch_mismatch"; return 0
+    _ge_park base_branch_mismatch "$(_ge_live_st "$live_base")"; return 0
   fi
+}
 
-  # Condition 3 — reviewDecision not blocking AND no unresolved human/untrusted thread.
+# Condition 3 — reviewDecision not blocking AND no unresolved human/untrusted thread.
+_gec_cond3_review_decision() {
+  _ge_pr_reads
   case "$rd" in
-    CHANGES_REQUESTED|REVIEW_REQUIRED)   echo "PARK: review_decision_blocking"; return 0 ;;
+    CHANGES_REQUESTED|REVIEW_REQUIRED)   _ge_park review_decision_blocking; return 0 ;;
     APPROVED|none)                       : ;;   # acceptable -- defer protection judgment to cond 4
-    *)                                    echo "PARK: review_decision_unreadable"; return 0 ;;
+    *)                                    _ge_park review_decision_unreadable unreadable; return 0 ;;
   esac
+}
 
-  # Review-threads GraphQL query — adapted from review-heal/SKILL.md §U1(b) (same
-  # query minus the unused `body` field this gate never reads). `hasNextPage`
-  # (truncated >100 threads) or any read error ⇒ fail CLOSED (treated as an
-  # unresolved blocking thread).
-  local parts owner repo number
-  parts="$(_ge_pr_parts "$url")"
-  IFS=$'\t' read -r owner repo number <<GEPARTS
-$parts
-GEPARTS
+# Review-threads GraphQL query — adapted from review-heal/SKILL.md §U1(b) (same
+# query minus the unused `body` field this gate never reads). `hasNextPage`
+# (truncated >100 threads) or any read error ⇒ fail CLOSED (treated as an
+# unresolved blocking thread). <owner> <repo> <number> come from the PR url (_ge_run).
+_gec_cond3_threads() {
   local gql gql_rc=0
   gql="$("$GH" api graphql -f query='
   query($owner:String!,$repo:String!,$number:Int!){
@@ -1066,15 +1115,19 @@ GEPARTS
     fi
   fi
   if [ "$uht" != "false" ]; then
-    echo "PARK: unresolved_human_thread"; return 0
+    # fail only on a full read that found a blocking thread; a failed, truncated or unjudged read is unreadable
+    if [ "${blocking:-}" = "true" ]; then _ge_park unresolved_human_thread; else _ge_park unresolved_human_thread unreadable; fi
+    return 0
   fi
+}
 
-  # Condition 3b — the profile's required_reviews (header, cond 3b). N absent, 0 or not an integer
-  # ⇒ no read. Otherwise a FRESH author + reviews read: per distinct non-author account with write-level
-  # standing on the repo (authorAssociation OWNER / MEMBER / COLLABORATOR — on a public repo anyone can
-  # submit an APPROVED review, so an outside account never counts), its latest APPROVED /
-  # CHANGES_REQUESTED / DISMISSED review counts when it is APPROVED on the live head. A review with no
-  # string authorAssociation makes the whole read unreadable (fail CLOSED).
+# Condition 3b — the profile's required_reviews (header, cond 3b). N absent, 0 or not an integer
+# ⇒ no read. Otherwise a FRESH author + reviews read: per distinct non-author account with write-level
+# standing on the repo (authorAssociation OWNER / MEMBER / COLLABORATOR — on a public repo anyone can
+# submit an APPROVED review, so an outside account never counts), its latest APPROVED /
+# CHANGES_REQUESTED / DISMISSED review counts when it is APPROVED on the live head. A review with no
+# string authorAssociation makes the whole read unreadable (fail CLOSED).
+_gec_cond3b_required_reviews() {
   local need; need="$(_ge_profile "$root" required_reviews)"
   case "$need" in ''|*[!0-9]*|????*) need=0 ;; esac   # outside 0..999 ⇒ the default
   if [ "$need" -ge 1 ]; then
@@ -1094,33 +1147,39 @@ GEPARTS
         | map(select(.state == "APPROVED" and (.commit.oid // "") == $head)) | length
       else "unreadable" end' 2>/dev/null)" || have=""
     if [ "$rv_rc" -ne 0 ] || [ -z "$live_head" ]; then have=""; fi
-    case "$have" in ''|*[!0-9]*) echo "PARK: reviews_unreadable"; return 0 ;; esac
+    case "$have" in ''|*[!0-9]*) _ge_park reviews_unreadable unreadable; return 0 ;; esac
     if [ "$have" -lt "$need" ]; then
-      echo "PARK: required_reviews_unmet $have/$need"; return 0
+      _ge_park "required_reviews_unmet $have/$need"; return 0
     fi
   fi
+}
 
-  # Condition 4 — enforceable branch protection OR --trust-unprotected (or the profile's
-  # trust_unprotected: true, ORed in below). A 404
-  # (matched by gh's `(HTTP 404)` status token) or GitHub's paid-plan 403 means
-  # nothing is enforced (false); ANY OTHER error is unreadable ⇒ PARK (never
-  # silently treated as either protected or unprotected).
-  # The base read is the PR's live baseRefName (cond 2 has already required it to be the resolved base).
-  # Rulesets are read too (required-checks-rulesets.sh, issue #874), then each ruleset's own detail
-  # (gate-ruleset-bypass.sh): a rule counts only when its ruleset reads `enforcement: active`, and
-  # only counted rules make the branch enforceable or join cond 5's list. Park order inside cond 4:
-  # protection_unreadable (classic read, or a malformed classic bypass allowance) →
-  # rulesets_unreadable (rules read, a rule without a ruleset_id, a malformed check list on a rule
-  # not known to be evaluate / disabled, or a library that will not load) →
-  # ruleset_bypass_unreadable (a relied-on ruleset's detail) → unprotected_branch →
-  # protection_bypassable (a non-human actor can bypass relied-on protection outside a pull request). --trust-unprotected covers unprotected_branch only.
-  # Human bypass actors are flagged on stderr (`FLAG: bypass_actor <name>`), whatever the verdict.
-  local prot_raw prot_rc=0 protection_enforceable="false" required_contexts_json="[]" classic_json=""
+# Condition 4 — enforceable branch protection OR --trust-unprotected (or the profile's
+# trust_unprotected: true, ORed in below). A 404
+# (matched by gh's `(HTTP 404)` status token) or GitHub's paid-plan 403 means
+# nothing is enforced (false); ANY OTHER error is unreadable ⇒ PARK (never
+# silently treated as either protected or unprotected).
+# The base read is the PR's live baseRefName (cond 2 has already required it to be the resolved base).
+# Rulesets are read too (required-checks-rulesets.sh, issue #874), then each ruleset's own detail
+# (gate-ruleset-bypass.sh): a rule counts only when its ruleset reads `enforcement: active`, and
+# only counted rules make the branch enforceable or join cond 5's list. Park order inside cond 4:
+# protection_unreadable (classic read, or a malformed classic bypass allowance) →
+# rulesets_unreadable (rules read, a rule without a ruleset_id, a malformed check list on a rule
+# not known to be evaluate / disabled, or a library that will not load) →
+# ruleset_bypass_unreadable (a relied-on ruleset's detail) → unprotected_branch →
+# protection_bypassable (a non-human actor can bypass relied-on protection outside a pull request). --trust-unprotected covers unprotected_branch only.
+# Human bypass actors are flagged on stderr (`FLAG: bypass_actor <name>`), whatever the verdict.
+# req_ok=1 marks condition 5's required list as read (condition 5 consumes it).
+_gec_cond4_protection() {
+  # no live base (the first `gh pr view` failed): nothing to read the protection of (gate-eval never gets here)
+  if [ -z "$live_base" ]; then _ge_park protection_unreadable unreadable; return 0; fi
+  local prot_raw prot_rc=0 classic_json=""
+  protection_enforceable="false"; required_contexts_json="[]"
   prot_raw="$("$GH" api "repos/$owner/$repo/branches/$live_base/protection" 2>&1)" || prot_rc=$?
   if [ "$prot_rc" -ne 0 ]; then
     case "$(_ge_protection_class "$prot_raw")" in
       not_enforceable) protection_enforceable="false" ;;
-      *)               echo "PARK: protection_unreadable"; return 0 ;;
+      *)               _ge_park protection_unreadable unreadable; return 0 ;;
     esac
   else
     if printf '%s' "$prot_raw" | "$JQ" -e . >/dev/null 2>&1; then
@@ -1141,64 +1200,71 @@ GEPARTS
           | $a == null or (($a | type) == "object"
                            and all($a.users, $a.teams, $a.apps; . == null or (type == "array" and all(.[]; type == "object"))))
         ' >/dev/null 2>&1; then
-        echo "PARK: protection_unreadable"; return 0
+        _ge_park protection_unreadable unreadable; return 0
       fi
     else
-      echo "PARK: protection_unreadable"; return 0
+      _ge_park protection_unreadable unreadable; return 0
     fi
   fi
   if ! command -v rulesets_required_read >/dev/null 2>&1; then
     . "$(dirname "$0")/required-checks-rulesets.sh" 2>/dev/null \
-      || { echo "PARK: rulesets_unreadable"; return 0; }
+      || { _ge_park rulesets_unreadable unreadable; return 0; }
   fi
   rulesets_required_read "$GH" "$JQ" "$owner" "$repo" "$live_base"
   if [ "$RSR_STATE" = "unreadable" ]; then
-    echo "PARK: rulesets_unreadable"; return 0
+    _ge_park rulesets_unreadable unreadable; return 0
   fi
   if ! command -v rsb_judge >/dev/null 2>&1; then
     . "$(dirname "$0")/gate-ruleset-bypass.sh" 2>/dev/null \
-      || { echo "PARK: rulesets_unreadable"; return 0; }
+      || { _ge_park rulesets_unreadable unreadable; return 0; }
   fi
   rsb_judge "$GH" "$JQ" "$owner" "$repo" "${RSR_RULES:-[]}" "$classic_json" "$protection_enforceable"
   rsb_emit_flags
   case "$RSB_STATE" in
     ok)                : ;;
-    bypass_unreadable) echo "PARK: ruleset_bypass_unreadable"; return 0 ;;
-    *)                 echo "PARK: rulesets_unreadable"; return 0 ;;
+    bypass_unreadable) _ge_park ruleset_bypass_unreadable unreadable; return 0 ;;
+    *)                 _ge_park rulesets_unreadable unreadable; return 0 ;;
   esac
   if [ "$RSB_ENFORCEABLE" = "true" ]; then protection_enforceable="true"; fi
   required_contexts_json="$(printf '%s' "$required_contexts_json" | "$JQ" -c --argjson r "$RSB_CONTEXTS" '(. + $r) | unique' 2>/dev/null)" \
     || required_contexts_json=""
-  [ -n "$required_contexts_json" ] || { echo "PARK: rulesets_unreadable"; return 0; }
-  local trust; trust="$(J '.trust_unprotected')"
-  # The profile's trust_unprotected only ORs in (read only when it could matter).
+  [ -n "$required_contexts_json" ] || { _ge_park rulesets_unreadable unreadable; return 0; }
+  req_ok=1
+  # The ctx's trust_unprotected (no --ctx under merge-verdict: false); the profile's only ORs in (read only
+  # when it could matter).
+  local trust="false"
+  if [ "$ctx_ok" = 1 ]; then trust="$(_ge_J '.trust_unprotected')"; fi
   if [ "$protection_enforceable" != "true" ] && [ "$trust" != "true" ] && [ "$(_ge_profile "$root" trust_unprotected)" = "true" ]; then trust="true"; fi
   if [ "$protection_enforceable" != "true" ] && [ "$trust" != "true" ]; then
-    echo "PARK: unprotected_branch"; return 0
+    _ge_park unprotected_branch; return 0
   fi
   # No override: --trust-unprotected (ctx or profile) never reaches past this line.
   if [ -n "$RSB_PARK" ]; then
-    echo "PARK: protection_bypassable ($RSB_PARK)"; return 0
+    _ge_park "protection_bypassable ($RSB_PARK)"; return 0
   fi
+}
 
-  # Condition 5 — required checks green (discovery recipe: review-heal/SKILL.md §U2,
-  # here sourced from the SAME branch-protection payload cond 4 already fetched),
-  # THEN every check in the rollup green, AND rubric satisfied (na = not a blocker,
-  # now a FILE read — never caller-asserted).
-  # A NAMED required context keeps the stricter bar: success or neutral only (a
-  # StatusContext: state success), so a skipped required check — or one absent from
-  # the rollup — parks checks_not_green (fail closed); loosening it is a
-  # gate-behaviour change.
-  # The whole-rollup test runs after it, never instead of it: the SAME rollup cond 2
-  # read (no second `gh pr view`) is judged by checks-rollup.sh's checks_rollup_judge
-  # — a failing, pending or in-progress check parks whether or not protection lists
-  # it; success / neutral / skipped (a StatusContext: state success), or an empty
-  # rollup, holds. A check the owner names in .supervisor/config.json
-  # `ignore_checks` is skipped and printed as an `ignored: <name>` line before the
-  # verdict — never a required context. A malformed `ignore_checks` ignores nothing
-  # and prints its advisory line. Each park names its checks:
-  # `PARK: checks_not_green — <name>[, <name>…]`; a missing library or an
-  # unreadable judgement parks bare `PARK: checks_not_green`.
+# Condition 5 — required checks green (discovery recipe: review-heal/SKILL.md §U2,
+# here sourced from the SAME branch-protection payload cond 4 already fetched),
+# THEN every check in the rollup green, AND rubric satisfied (na = not a blocker,
+# now a FILE read — never caller-asserted).
+# A NAMED required context keeps the stricter bar: success or neutral only (a
+# StatusContext: state success), so a skipped required check — or one absent from
+# the rollup — parks checks_not_green (fail closed); loosening it is a
+# gate-behaviour change.
+# The whole-rollup test runs after it, never instead of it: the SAME rollup cond 2
+# read (no second `gh pr view`) is judged by checks-rollup.sh's checks_rollup_judge
+# — a failing, pending or in-progress check parks whether or not protection lists
+# it; success / neutral / skipped (a StatusContext: state success), or an empty
+# rollup, holds. A check the owner names in .supervisor/config.json
+# `ignore_checks` is skipped and printed as an `ignored: <name>` line before the
+# verdict — never a required context. A malformed `ignore_checks` ignores nothing
+# and prints its advisory line. Each park names its checks:
+# `PARK: checks_not_green — <name>[, <name>…]`; a missing library or an
+# unreadable judgement parks bare `PARK: checks_not_green`.
+_gec_cond5_checks() {
+  # the rollup (first `gh pr view`) or condition 4's required list unread: nothing to judge (gate-eval never gets here)
+  if [ "$pv_ok" != 1 ] || [ "$req_ok" != 1 ]; then _ge_park checks_not_green unreadable; return 0; fi
   local req_bad
   req_bad="$(printf '%s' "$rollup_json" | "$JQ" -r --argjson req "$required_contexts_json" '
     . as $rollup
@@ -1211,26 +1277,31 @@ GEPARTS
     | if length == 0 then "__GREEN__" else join(", ") end
   ' 2>/dev/null)" || req_bad=""
   if [ "$req_bad" != "__GREEN__" ]; then
-    echo "PARK: checks_not_green${req_bad:+ — $req_bad}"; return 0
+    _ge_park "checks_not_green${req_bad:+ — $req_bad}" "$([ -n "$req_bad" ] && echo fail || echo unreadable)"; return 0
   fi
   if ! command -v checks_rollup_judge >/dev/null 2>&1; then
     . "$(dirname "$0")/checks-rollup.sh" 2>/dev/null \
-      || { echo "PARK: checks_not_green"; return 0; }
+      || { _ge_park checks_not_green unreadable; return 0; }
   fi
-  local ignore_json judged_json judged_rc=0 not_green
+  local ignore_json judged_json judged_rc=0 not_green ignored_lines
   # a non-zero reader ignores NOTHING whatever it printed (fail toward judging, in this caller too)
   ignore_json="$(checks_rollup_ignore_list "$JQ" "$root" 2>/dev/null)" \
-    || { ignore_json='[]'; printf '%s\n' "$CHECKS_ROLLUP_IGNORE_MALFORMED"; }
+    || { ignore_json='[]'; _ge_note "$CHECKS_ROLLUP_IGNORE_MALFORMED"; }
   judged_json="$(checks_rollup_judge "$JQ" "$rollup_json" "${ignore_json:-[]}" "$required_contexts_json")" || judged_rc=$?
-  printf '%s' "$judged_json" | "$JQ" -r '(.ignored // [])[] | "ignored: " + .' 2>/dev/null || true
+  # the `ignored: <name>` lines, kept byte for byte (the trailing `x` keeps the substitution's last newline)
+  ignored_lines="$(printf '%s' "$judged_json" | "$JQ" -r '(.ignored // [])[] | "ignored: " + .' 2>/dev/null; printf x)"
+  _GE_NOTES="${_GE_NOTES}${ignored_lines%x}"
   if [ "$judged_rc" -ne 0 ]; then
     not_green="$(printf '%s' "$judged_json" | "$JQ" -r '[(.red // [])[].name] + (.pending // []) | join(", ")' 2>/dev/null)" || not_green=""
-    echo "PARK: checks_not_green${not_green:+ — $not_green}"; return 0
+    _ge_park "checks_not_green${not_green:+ — $not_green}" "$([ -n "$not_green" ] && echo fail || echo unreadable)"; return 0
   fi
+}
 
-  local srp; srp="$(J '.supervisor_result_path')"
+# Condition 5's rubric — a FILE read of the drain's SUPERVISOR_RESULT (header, cond 5): no rubric line ⇒ na.
+_gec_cond5_rubric() {
+  local srp; srp="$(_ge_J '.supervisor_result_path')"
   if [ "$srp" = "__MISSING__" ] || [ ! -f "$srp" ]; then
-    echo "PARK: supervisor_result_unreadable"; return 0
+    _ge_park supervisor_result_unreadable unreadable; return 0
   fi
   local rubric_line rub
   rubric_line="$(grep -m1 -E 'rubric_score:[[:space:]]*[0-9]+/[0-9]+' "$srp" 2>/dev/null || true)"
@@ -1243,22 +1314,31 @@ GEPARTS
     if [ -n "$rub_n" ] && [ "$rub_n" = "$rub_m" ]; then rub="true"; else rub="false"; fi
   fi
   if [ "$rub" != "true" ] && [ "$rub" != "na" ]; then
-    echo "PARK: rubric_unsatisfied"; return 0
+    _ge_park rubric_unsatisfied; return 0
   fi
+  if [ "$rub" = "na" ]; then _ge_na "no rubric_score line in the SUPERVISOR_RESULT"; fi
+}
 
-  # Condition 6 — NOT a high-risk diff (owner decision R5: NO per-PR override, of ANY kind).
-  # The gate ITSELF invokes classify-risk.sh on the live head SHA it just confirmed
-  # in cond 2 — no ctx input feeds this condition any more. `--owner-policy` (R5 as
-  # amended 2026-12-22) makes classify-risk.sh read the OWNER's per-repo `risk_paths`
-  # from the user-scope automation profile itself — which paths count as high-risk
-  # on this repo; unset ⇒ the built-in heuristic. Trusted-root, protected-file,
-  # gate-config and `.agent/risk.json` surfaces park whatever the policy says. Read in EXACTLY the
-  # cond-3 `unresolved_human_thread` shape: an explicit has() + `type == "boolean"`
-  # check, PARK unless the value is the JSON boolean `false`.
-  # The diff's BASE is condition 2's resolved base (`base_b`, already checked equal
-  # to the PR's live baseRefName, so the range is the PR's diff) — never a second
-  # resolver call — compared against the remote-tracking ref `origin/<base>` (a
-  # local branch of that name may be stale or absent).
+# Condition 6 — NOT a high-risk diff (owner decision R5: NO per-PR override, of ANY kind).
+# The gate ITSELF invokes classify-risk.sh on the live head SHA it just confirmed
+# in cond 2 — no ctx input feeds this condition any more. `--owner-policy` (R5 as
+# amended 2026-12-22) makes classify-risk.sh read the OWNER's per-repo `risk_paths`
+# from the user-scope automation profile itself — which paths count as high-risk
+# on this repo; unset ⇒ the built-in heuristic. Trusted-root, protected-file,
+# gate-config and `.agent/risk.json` surfaces park whatever the policy says. Read in EXACTLY the
+# cond-3 `unresolved_human_thread` shape: an explicit has() + `type == "boolean"`
+# check, PARK unless the value is the JSON boolean `false`.
+# The diff's BASE is condition 2's resolved base (`base_b`, already checked equal
+# to the PR's live baseRefName, so the range is the PR's diff) — never a second
+# resolver call — compared against the remote-tracking ref `origin/<base>` (a
+# local branch of that name may be stale or absent).
+_gec_cond6_risk() {
+  # no live head (the first `gh pr view` failed), or no agreed base (condition 2's base check did not hold): no
+  # diff to classify, so the classifier is not run (gate-eval never gets here: condition 2 parks first)
+  if [ -z "$live_head" ]; then _ge_park "high_risk_diff (no risk_reasons recorded)" unreadable; return 0; fi
+  if [ -z "$base_b" ] || [ "$base_b" != "$live_base" ]; then
+    _ge_park "high_risk_diff (not classified: the base check did not hold)" unreadable; return 0
+  fi
   local risk_bin; risk_bin="$(dirname "$0")/classify-risk.sh"
   local risk_json=""
   if [ -r "$risk_bin" ]; then
@@ -1273,9 +1353,11 @@ GEPARTS
   fi
   if [ "$hr" != "false" ]; then
     [ -z "$rr" ] && rr="no risk_reasons recorded"
-    echo "PARK: high_risk_diff ($rr)"; return 0
+    _ge_park "high_risk_diff ($rr)" "$([ "$hr" = true ] && echo fail || echo unreadable)"; return 0
   fi
+}
 
+_gec_cond7_rules() {
   # Condition 7 — no stamped, gate-COUNTABLE `must`-rule check is failing
   # (rule-enforcement-at-review-and-merge, owner decisions D1–D4). Evaluated AFTER
   # cond 6 so every earlier PARK reason keeps its precedence. Same posture as
@@ -1433,7 +1515,7 @@ GEPARTS
   local root_head="" root_head_rc=0
   root_head="$(_ge_git -C "$root" rev-parse --verify -q HEAD 2>/dev/null)" || root_head_rc=$?
   if [ "$root_head_rc" -ne 0 ] || [ -z "$root_head" ] || [ "$root_head" != "$live_head" ]; then
-    echo "PARK: rules_gate_head_mismatch"; return 0
+    if [ "$root_head_rc" -ne 0 ] || [ -z "$root_head" ] || [ -z "$live_head" ]; then _ge_park rules_gate_head_mismatch unreadable; else _ge_park rules_gate_head_mismatch; fi; return 0
   fi
   local root_top="" root_top_rc=0 root_dirt="" root_dirt_rc=0
   local root_flags="" root_flags_rc=0 root_unt="" root_unt_rc=0 root_ign="" root_ign_rc=0 root_subs_rc=0
@@ -1491,19 +1573,19 @@ GEPARTS
     root_dirt_rc=1
   fi
   if [ "$root_dirt_rc" -ne 0 ] || [ -n "$root_dirt" ]; then
-    echo "PARK: rules_gate_dirty_tree"; return 0
+    _ge_park rules_gate_dirty_tree "$([ "$root_dirt_rc" -ne 0 ] && echo unreadable || echo fail)"; return 0
   fi
   if [ "$root_flags_rc" -ne 0 ] || grep -q '^[a-zS] ' <<<"$root_flags"; then
-    echo "PARK: rules_gate_dirty_tree"; return 0
+    _ge_park rules_gate_dirty_tree "$([ "$root_flags_rc" -ne 0 ] && echo unreadable || echo fail)"; return 0
   fi
   if [ "$root_unt_rc" -ne 0 ] || [ -n "$root_unt" ]; then
-    echo "PARK: rules_gate_dirty_tree"; return 0
+    _ge_park rules_gate_dirty_tree "$([ "$root_unt_rc" -ne 0 ] && echo unreadable || echo fail)"; return 0
   fi
   if [ "$root_ign_rc" -ne 0 ] || grep -qE '(^|/)\.gitignore"?$' <<<"$root_ign"; then
-    echo "PARK: rules_gate_dirty_tree"; return 0
+    _ge_park rules_gate_dirty_tree "$([ "$root_ign_rc" -ne 0 ] && echo unreadable || echo fail)"; return 0
   fi
   if [ "$root_subs_rc" -ne 0 ]; then
-    echo "PARK: rules_gate_dirty_tree"; return 0
+    _ge_park rules_gate_dirty_tree; return 0
   fi
 
   local rules_bin; rules_bin="$(dirname "$0")/rules-gate-verdict.sh"
@@ -1536,10 +1618,10 @@ GEPARTS
     case "$rv" in
       fail)
         rids="$(_ge_rules_ids failing)" || rids=""; [ -n "$rids" ] || rids="no failing ids recorded"
-        echo "PARK: rules_check_failed ($rids)"; return 0 ;;
+        _ge_park "rules_check_failed ($rids)"; return 0 ;;
       unresolved)
         rids="$(_ge_rules_ids unresolved)" || rids=""; [ -n "$rids" ] || rids="no unresolved ids recorded"
-        echo "PARK: rules_check_unresolved ($rids)"; return 0 ;;
+        _ge_park "rules_check_unresolved ($rids)"; return 0 ;;
       unstamped)
         # D3 middle form: the helper answers `unstamped` ONLY when countable != [] or
         # the countable set drifted from the stamp's recorded one (an unstamped store
@@ -1554,32 +1636,169 @@ GEPARTS
         local ur; ur="$(printf '%s' "$rules_json" | "$JQ" -r 'if (.unstamped_reason|type) == "string" then .unstamped_reason else "" end' 2>/dev/null)" || ur=""
         case "$ur" in
           countable_set_drift)
-            echo "PARK: rules_unstamped (countable rule set changed since the last /rules check --confirm on this machine)"; return 0 ;;
+            _ge_park "rules_unstamped (countable rule set changed since the last /rules check --confirm on this machine)"; return 0 ;;
           legacy_stamp)
-            echo "PARK: rules_unstamped (the stamp predates the recorded countable rule set; re-run /rules check --confirm on this machine)"; return 0 ;;
+            _ge_park "rules_unstamped (the stamp predates the recorded countable rule set; re-run /rules check --confirm on this machine)"; return 0 ;;
         esac
-        echo "PARK: rules_unstamped (${rn} countable must-check(s) never confirmed on this machine)"; return 0 ;;
+        _ge_park "rules_unstamped (${rn} countable must-check(s) never confirmed on this machine)"; return 0 ;;
       cmd_disabled)
-        echo "PARK: rules_cmd_disabled"; return 0 ;;
+        _ge_park "rules_cmd_disabled"; return 0 ;;
       *)
         # unreadable, helper absent, non-JSON output, missing/non-string verdict,
         # or any verdict string this gate does not recognise.
-        echo "PARK: rules_gate_unreadable"; return 0 ;;
+        _ge_park rules_gate_unreadable unreadable; return 0 ;;
     esac
   fi
+}
 
-  # Condition 8 (Studio D80) — merge overlap with a live parallel wave; see the header.
-  local ov_line
-  ov_line="$(_ge_merge_overlap "$url" "$root")"
+# _ge_ov_case <line> — condition 8's one decision on _ge_merge_overlap's line: prints the line, then returns 0 when it
+# is the PARK line (the condition fails) and 1 when it is a notice line or nothing (the condition holds).
+_ge_ov_case() {
+  local ov_line="$1"
   case "$ov_line" in
     "PARK: "*) printf '%s\n' "$ov_line"; return 0 ;;
     ?*) printf '%s\n' "$ov_line" ;;
   esac
+  return 1
+}
+# Condition 8 (Studio D80) — merge overlap with a live parallel wave; see the header.
+_gec_cond8_merge_overlap() {
+  local ov_line ov_out ov_rc=0
+  ov_line="$(_ge_merge_overlap "$url" "$root")"
+  ov_out="$(_ge_ov_case "$ov_line")" || ov_rc=$?
+  if [ "$ov_rc" -eq 0 ]; then
+    case "$ov_out" in
+      "PARK: merge_overlap (could not check: "*) _ge_park "${ov_out#PARK: }" unreadable ;;
+      *) _ge_park "${ov_out#PARK: }" ;;
+    esac
+    return 0
+  fi
+  [ -z "$ov_out" ] || _ge_note "$ov_out"
+}
+
+# Condition 9 — the PR head contains the current base (header, cond 9; _ge_locked_merge's comment):
+# <owner> <repo> <base> <live head>. gate-eval reads it INSIDE the merge lock, right before the merge;
+# merge-verdict reads it unlocked (a point-in-time read).
+_gec_cond9_base_current() {
+  local owner="$1" repo="$2" base="$3" head="$4" cmp ba
+  # no live base or head (the first `gh pr view` failed): nothing to compare (gate-eval never gets here)
+  if [ -z "$base" ] || [ -z "$head" ]; then _ge_park base_unreadable unreadable; return 0; fi
+  cmp="$("$GH" api "repos/$owner/$repo/compare/$base...$head" 2>/dev/null)" || cmp=""
+  ba="$(printf '%s' "$cmp" | "$JQ" -r '.behind_by // empty' 2>/dev/null)" || ba=""
+  case "$ba" in
+    ''|*[!0-9]*|??????????*) _ge_park base_unreadable unreadable; return 0 ;;
+  esac
+  if [ "$ba" -gt 0 ]; then
+    _ge_park "base_not_current ($base is $ba commit(s) ahead of the PR head ${head:0:12}; the PR goes back through the base re-pass)"
+    return 0
+  fi
+}
+
+# _ge_run gate|verdict — every condition of _GE_CONDITION_IDS, in order, against the caller's url / ctx / root /
+# has_ctx and _GE_STATE_VARS (both declared `local` by the caller). Always returns 0 and is called as a plain
+# statement, never in an `if` / `||` (that would switch `set -e` off in every condition function).
+# Gate mode prints each condition's notes, then `PARK: <reason>` on the first status that is not pass /
+# not_applicable and stops; _GE_ALLPASS=1 when every condition before cond9_base_current holds (gate_eval
+# then evaluates condition 9 under the merge lock).
+# Verdict mode prints nothing and records every condition through _mv_row_add (automate-helpers.d/merge-verdict.sh).
+# A drain-backed id is not_run with no --ctx, and unreadable with a ctx that ctx_refusal did not pass (an unreadable
+# one, or one carrying a gate-owned key), carrying ctx_refusal's own reason; its function is not called.
+_ge_run() {
+  local _ge_mode="$1" _ge_id parts _ge_ctx_why=ctx_unreadable
+  _GE_ALLPASS=0
+  ctx_ok=0; drain_result=""; tr=""; pv_read=0; pv_ok=0; live_head=""; live_base=""; rollup_json="[]"; rd="unreadable"
+  base_b=""; protection_enforceable="false"; required_contexts_json="[]"; req_ok=0; RSB_FLAGS=""
+  parts="$(_ge_pr_parts "$url")"
+  IFS=$'\t' read -r owner repo number <<GEPARTS
+$parts
+GEPARTS
+  for _ge_id in $_GE_CONDITION_IDS; do
+    _GE_ST=pass; _GE_REASON=""; _GE_NOTES=""
+    if [ "$_ge_mode" = gate ]; then
+      [ "$_ge_id" != cond9_base_current ] || continue   # inside the merge lock: _ge_locked_merge
+      "_gec_$_ge_id"
+      printf '%s' "$_GE_NOTES"
+      case "$_GE_ST" in
+        pass|not_applicable) ;;
+        *) printf 'PARK: %s\n' "$_GE_REASON"; return 0 ;;
+      esac
+      continue
+    fi
+    if _ge_drain_id "$_ge_id" && [ "$ctx_ok" != 1 ]; then
+      if [ "$has_ctx" = 1 ]; then _GE_ST=unreadable; _GE_REASON="$_ge_ctx_why"
+      else _GE_ST=not_run; _GE_REASON="$_MV_NOT_RUN_REASON"; fi
+    elif [ "$_ge_id" = cond9_base_current ]; then
+      _gec_cond9_base_current "$owner" "$repo" "$live_base" "$live_head"
+    else
+      "_gec_$_ge_id"
+    fi
+    if [ "$_ge_id" = ctx_refusal ] && [ -n "$_GE_REASON" ] && [ "$_GE_ST" != not_applicable ]; then _ge_ctx_why="$_GE_REASON"; fi
+    _mv_row_add "$_ge_id" "$_GE_ST" "$_GE_REASON"
+  done
+  [ "$_ge_mode" != gate ] || _GE_ALLPASS=1
+  return 0
+}
+
+gate_eval() {
+  local url="$1" ctx="$2"
+  shift 2 2>/dev/null || true
+  local root="."
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --root) root="${2:-.}"; shift 2 2>/dev/null || shift ;;
+      *)      shift ;;
+    esac
+  done
+
+  [ -f "$ctx" ] || die "ctx not found: $ctx"
+  local has_ctx=1 $_GE_STATE_VARS
+  _ge_run gate
+  [ "$_GE_ALLPASS" = 1 ] || return 0
 
   # Condition 9 and the merge itself, in ONE critical section per base (the merge lock, above _ge_locked_merge):
   # the base-current read and the one sanctioned `gh pr merge --squash` (§11) run under it.
   _ge_locked_merge "$url" "$owner" "$repo" "$live_base" "$live_head"
 }
+
+# merge-verdict <pr_url> [--ctx <ctx.json>] [--verify-run <dir>] [--root <checkout>] — the gate's verdict on any PR
+# head, READ-ONLY: _ge_run verdict (the SAME condition functions gate-eval runs, in the same order) and ONE
+# TRUSTED_MERGE_VERDICT object on stdout (docs/result-schemas/trusted-merge-verdict.md). Never merges, never
+# calls _ge_locked_merge or takes the merge lock, writes nothing (condition 7's git reads take no optional lock).
+# With no --ctx the drain-backed conditions are not_run, so would_merge is false. jq is checked first: missing ⇒
+# one stderr line, empty stdout, exit 1 (empty output is never a verdict). Usage errors (a missing ctx, or one
+# that parses but is not one JSON object) exit 1; else exit 0. A condition function sees this function's locals
+# (dynamic scope), so every local here that gate_eval does not also declare is `_mv_`-prefixed (MV15 checks it).
+merge_verdict() {
+  command -v "$JQ" >/dev/null 2>&1 || { echo "automate-helpers: merge-verdict: jq not found ($JQ): no verdict" >&2; exit 1; }
+  local url="${1:-}" ctx="" root="." _mv_vrun=""
+  case "$url" in ''|-*) die "usage: merge-verdict <pr_url> [--ctx <ctx.json>] [--verify-run <dir>] [--root <checkout>]" ;; esac
+  shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --ctx|--verify-run|--root)
+        [ "$#" -ge 2 ] && [ -n "$2" ] || die "merge-verdict: $1 needs a value"
+        case "$1" in --ctx) ctx="$2" ;; --verify-run) _mv_vrun="$2" ;; --root) root="$2" ;; esac
+        shift 2 ;;
+      *) die "merge-verdict: unknown argument: $1" ;;
+    esac
+  done
+  local has_ctx=0 $_GE_STATE_VARS
+  if [ -n "$ctx" ]; then
+    [ -f "$ctx" ] || die "ctx not found: $ctx"
+    # a ctx that parses as JSON but is not ONE object (`[]`, `42`, `null`, two values) is a usage error, never a
+    # verdict: the condition functions read it as an object. Text that does not parse stays ctx_unreadable.
+    if "$JQ" -se 'length > 0 and (length != 1 or (.[0] | type) != "object")' "$ctx" >/dev/null 2>&1; then
+      die "merge-verdict: ctx is not a JSON object: $ctx"
+    fi
+    has_ctx=1
+  fi
+  _mv_rows_init
+  _ge_run verdict
+  _mv_emit "$_mv_vrun"
+}
+# >>> automate-helpers.d/merge-verdict.sh
+_ah_source merge-verdict
+# <<< automate-helpers.d/merge-verdict.sh
 
 # >>> automate-helpers.d/learning.sh
 _ah_source learning
@@ -1640,6 +1859,7 @@ main() {
     reconcile-item)  reconcile_item "$@" ;;
     park-ask-gate)   park_ask_gate "$@" ;;
     gate-eval)       gate_eval "$@" ;;
+    merge-verdict)   merge_verdict "$@" ;;
     learning-emit)   learning_emit "$@" ;;
     brief-repair)    brief_repair "$@" ;;
     reconcile-status) reconcile_status "$@" ;;

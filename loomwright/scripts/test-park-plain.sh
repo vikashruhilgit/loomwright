@@ -5,11 +5,15 @@
 #   A  completeness — the park codes are harvested from the SCRIPTS, never from the list: every
 #      `PARK: <code>` literal in a non-test *.sh / *.py under loomwright/scripts/ (recursive; test-*, fixtures/
 #      and test-*.d/ excluded — comments count, they name real codes) plus every `ns_mp_due <code>` call (the
-#      --merge-parked guard prints `PARK: $reason` from it). A harvested code with no `.reasons` entry fails,
-#      named; a `.reasons` entry no script prints fails too (a stale sentence). The harvest must find at least
-#      HARVEST_FLOOR codes and both arms' anchors (ctx_carries_gate_owned_key, ready_stale_feedback), so an
-#      empty or broken harvest cannot pass. Honest limit: a code built at run time outside those two shapes
-#      (`PARK: $var` fed from elsewhere) is not harvested; the generic sentence still shows for it.
+#      --merge-parked guard prints `PARK: $reason` from it) plus every `_ge_park <code>` call (the trusted-merge
+#      gate's shared condition functions in automate-helpers.sh set their park text through `_ge_park`, and its
+#      runner `_ge_run` prints `PARK: $_GE_REASON` from it — the same gate code backs gate-eval and the read-only
+#      merge-verdict, so the codes live at the call, not in a `PARK:` literal). A harvested code with no
+#      `.reasons` entry fails, named; a `.reasons` entry no script prints fails too (a stale sentence). The
+#      harvest must find at least HARVEST_FLOOR codes and each arm's anchor (ctx_carries_gate_owned_key for
+#      `_ge_park`, ready_stale_feedback for `ns_mp_due`), so an empty or broken harvest cannot pass. Honest
+#      limit: a code built at run time outside those three shapes (`PARK: $var` fed from elsewhere) is not
+#      harvested; the generic sentence still shows for it.
 #   B  each harvested code renders its own sentence (line 1) and the input after it.
 #   C  detail after the code (and a code mid-message, and stdin input) stays underneath, verbatim.
 #   D  an unknown code / malformed input ⇒ the generic sentence, then the raw input — with the list readable,
@@ -23,7 +27,8 @@
 #      without "high_risk_diff" / without "ready_stale_feedback" ⇒ A; one sentence emptied ⇒ F; park-plain.sh with
 #      `.reasons[$c]` flipped to `.generic` ⇒ B; the raw-input `printf` line deleted ⇒ C; the generic literal
 #      flipped to `XX` ⇒ D (list missing); the unreadable-list fallback line `[ -n "$s" ] || s="$GENERIC"`
-#      deleted ⇒ E; a scratch scripts/ dir gaining a new `PARK:` literal and a new `ns_mp_due` code ⇒ A names both.
+#      deleted ⇒ E; a scratch scripts/ dir gaining a new `PARK:` literal, a new `ns_mp_due` code and a new
+#      `_ge_park` code ⇒ A names all three.
 #
 # Hermetic (no network, scratch files under one mktemp -d). Exit 0 = all pass, 1 = any failure.
 # UNCOUNTED by the doc-currency gate.
@@ -58,6 +63,9 @@ harvest() {
       | xargs -0 grep -ohE 'PARK: [a-z_][a-z0-9_]*' 2>/dev/null | sed 's/^PARK: //'
     find "$1" -type f -name '*.sh' ! -name 'test-*' ! -path '*/fixtures/*' ! -path '*/test-*.d/*' -print0 \
       | xargs -0 grep -ohE 'ns_mp_due [a-z_][a-z0-9_]*' 2>/dev/null | sed 's/^ns_mp_due //'
+    # the gate's condition functions: `_ge_park <code> …` / `_ge_park "<code> (…)"` (see LEGS A for why)
+    find "$1" -type f -name '*.sh' ! -name 'test-*' ! -path '*/fixtures/*' ! -path '*/test-*.d/*' -print0 \
+      | xargs -0 grep -ohE '_ge_park "?[a-z_][a-z0-9_]*' 2>/dev/null | sed 's/^_ge_park "*//'
   } | sort -u
 }
 
@@ -162,7 +170,7 @@ NCODES="$(printf '%s\n' "$CODES" | grep -c .)"
 # ---- A ----
 if [ "$NCODES" -ge "$HARVEST_FLOOR" ] && grep -qx ctx_carries_gate_owned_key <<<"$CODES" \
    && grep -qx ready_stale_feedback <<<"$CODES"; then
-  ok "A0: the harvest found $NCODES park codes (floor $HARVEST_FLOOR), both arms included"
+  ok "A0: the harvest found $NCODES park codes (floor $HARVEST_FLOOR), every arm included"
 else no "A0: the harvest found $NCODES codes (floor $HARVEST_FLOOR) or missed an arm's anchor"; fi
 LEG_MSG=""
 if leg_complete "$CODES" "$LIST"; then ok "A: every harvested park code has a sentence in park-reasons.json, and every sentence a code"
@@ -232,11 +240,14 @@ mkdir -p "$WORK/scripts/sub"
 printf '#!/usr/bin/env bash\necho "PARK: zz_brand_new_literal"\n' > "$WORK/scripts/sub/x.sh"
 printf '#!/usr/bin/env bash\nns_mp_due zz_brand_new_guard "d" "m"\n' > "$WORK/scripts/automate-next-step.sh"
 printf '#!/usr/bin/env bash\necho "PARK: zz_test_only"\n' > "$WORK/scripts/test-y.sh"
+printf '#!/usr/bin/env bash\n_gec_x() { _ge_park "zz_brand_new_gate (detail)" unreadable; }\n' > "$WORK/scripts/sub/g.sh"
 NEW="$(harvest "$WORK/scripts")"
 LEG_MSG=""
-if [ "$NEW" = $'zz_brand_new_guard\nzz_brand_new_literal' ] && ! leg_complete "$CODES"$'\n'"$NEW" "$LIST" \
-   && case "$LEG_MSG" in *zz_brand_new_literal*zz_brand_new_guard*|*zz_brand_new_guard*zz_brand_new_literal*) true ;; *) false ;; esac; then
-  ok "M a new PARK: literal and a new ns_mp_due code (a test file's code ignored) ⇒ A fails naming both"
+if [ "$NEW" = $'zz_brand_new_gate\nzz_brand_new_guard\nzz_brand_new_literal' ] && ! leg_complete "$CODES"$'\n'"$NEW" "$LIST" \
+   && case "$LEG_MSG" in *zz_brand_new_literal*) true ;; *) false ;; esac \
+   && case "$LEG_MSG" in *zz_brand_new_guard*) true ;; *) false ;; esac \
+   && case "$LEG_MSG" in *zz_brand_new_gate*) true ;; *) false ;; esac; then
+  ok "M a new PARK: literal, a new ns_mp_due code and a new _ge_park code (a test file's code ignored) ⇒ A fails naming all three"
 else no "M new codes: harvest '$(echo $NEW)', leg message '$LEG_MSG'"; fi
 
 echo "PASS: $PASS FAIL: $FAIL"
