@@ -1,0 +1,27 @@
+{
+  "base_branch": "main",
+  "cost_profile": "default",
+  "flags": {
+    "cheap": false,
+    "non_interactive": true,
+    "root": "<ROOT>",
+    "sequential": false,
+    "skip_children_check": false,
+    "skip_preflight_sync": false,
+    "subagent": false
+  },
+  "guard_armed": "guard_armed: failed: guard_arm_failed: no session id",
+  "job": ".supervisor/jobs/failed/2026-12-22-golden-tg-park.md",
+  "last_arm": "init-stop",
+  "max_workers": 2,
+  "mode": "parallel",
+  "pending_text": "{\"do\":\"park\",\"step\":\"init-stop\",\"session_id\":\"golden-tg-park\",\"job\":\".supervisor/jobs/failed/2026-12-22-golden-tg-park.md\",\"branch\":null,\"status\":\"failed\",\"error\":\"test_guard_unarmed\",\"preflight_sync\":null,\"message\":\"The test-integrity guard did not arm (guard_arm_failed: no session id) and this run is unattended (--non-interactive), so it stops before any branch, worktree or worker. Fix the cause and re-run, or pass --skip-test-guard to proceed unguarded (recorded as guard_armed: skipped_by_flag). Nothing was acquired; the job brief is in failed/.\"}",
+  "stop": {
+    "error": "test_guard_unarmed",
+    "fail_job": true,
+    "message": "The test-integrity guard did not arm (guard_arm_failed: no session id) and this run is unattended (--non-interactive), so it stops before any branch, worktree or worker. Fix the cause and re-run, or pass --skip-test-guard to proceed unguarded (recorded as guard_armed: skipped_by_flag). Nothing was acquired; the job brief is in failed/.",
+    "status": "failed"
+  },
+  "task_id": "2026-12-22-golden-tg-park",
+  "title": "Golden unattended guard park"
+}
