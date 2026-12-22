@@ -146,7 +146,7 @@ In a replay object `would_merge` is always `false` (a replay never merges), and 
 | `not_replayable` | A `live_state` condition (or an id with no class): the merged head does not fix its answer. `reason` is the table's reason, and today's read, when one was made, is in `observed_now` |
 <!-- replay-statuses:end -->
 
-**Replay conclusions** (`replay_conclusion`), in the order they are decided:
+**Replay conclusions** (`replay_conclusion`). The emitter checks them in this order: `unscorable` when the merge facts stopped the replay (`pr_state_unreadable` / `pr_not_merged`), then `would_block`, then the remaining `unscorable` cases, and `would_pass` last, by elimination:
 
 <!-- replay-conclusions:start -->
 | Conclusion | Meaning |
