@@ -32,7 +32,9 @@
 #      unparseable cache, and `check` with no flag all re-probe
 #   CW. the cache is written via temp file + mv, mode 600, no temp left; a
 #      symlinked path (target untouched, link kept, never read) or an unwritable
-#      dir changes no row and exits 0 with one `verdicts: not recorded` header note
+#      dir, a group/other-writable non-sticky dir, or a dir another non-root user
+#      owns changes no row and exits 0 with one `verdicts: not recorded` header
+#      note; a user-owned or root-owned (/tmp) sticky dir is accepted
 #   A. absent binary -> `installed: no`, install hint, `not usable: installed`
 #   P. installed + auth ok + headless pass + pin tokens advertised + the
 #      permission probe REFUSED (no file in its cwd) -> `permissions pinnable`,
@@ -1156,6 +1158,28 @@ u_run "$TMP/cw-sticky.out" "" LOOMWRIGHT_PROVIDER_VERDICT_CACHE="$GWDIR/verdicts
 lacks "CW: a sticky group/other-writable dir is accepted" "$(cat "$TMP/cw-sticky.out")" "verdicts: not recorded"
 assert_eq "CW: ... and the cache is written there, mode 600, no temp left" "-rw-------|verdicts.tsv" "$(ls -l "$GWDIR/verdicts.tsv" 2>/dev/null | cut -c1-10)|$(ls -A "$GWDIR")"
 chmod 755 "$GWDIR"
+# The cache dir's OWNER can rename or remove any file in it, sticky bit or not: only a dir this
+# user or root owns is trusted. Root-owned sticky (the real /tmp, a symlink to /private/tmp on
+# macOS, judged by its target) is accepted; the user-owned 1777 dir above already was.
+RT_CACHE="/tmp/lw-provider-verdicts-test.$RUN_TAG.tsv"
+if [ -n "$(find -H /tmp -prune -user 0 -perm -1000 -print 2>/dev/null)" ] && [ ! -e "$RT_CACHE" ]; then
+  u_run "$TMP/cw-rootsticky.out" "" LOOMWRIGHT_PROVIDER_VERDICT_CACHE="$RT_CACHE" >/dev/null
+  lacks "CW: a root-owned sticky dir (/tmp) is accepted" "$(cat "$TMP/cw-rootsticky.out")" "verdicts: not recorded"
+  assert_eq "CW: ... and the cache is written there, mode 600" "-rw-------" "$(ls -l "$RT_CACHE" 2>/dev/null | cut -c1-10)"
+  rm -f "$RT_CACHE"
+else
+  ok "CW: root-owned sticky dir case skipped (/tmp is not root-owned sticky here)"
+fi
+# A dir another non-root user owns: needs a second uid, so borrow an existing system dir
+# read-only (nothing can be written there by this user anyway); skipped when there is none.
+OTHER_DIR="$(find /var /private/var -maxdepth 2 -type d ! -user 0 ! -user "$(id -u)" -print 2>/dev/null | while IFS= read -r d; do [ -L "$d" ] || { printf '%s' "$d"; break; }; done)"
+if [ -n "$OTHER_DIR" ] && [ ! -e "$OTHER_DIR/verdicts.tsv" ]; then
+  assert_eq "CW: a cache dir owned by another user: exit 0" "0" "$(u_run "$TMP/cw-other.out" "" LOOMWRIGHT_PROVIDER_VERDICT_CACHE="$OTHER_DIR/verdicts.tsv")"
+  assert_eq "CW: ... every row is unchanged" "$(cw_rows "$TMP/u0.out")" "$(cw_rows "$TMP/cw-other.out")"
+  assert_eq "CW: ... exactly one header note names the owner refusal" "1" "$(grep -c "^  verdicts: not recorded — $OTHER_DIR is owned by another user" "$TMP/cw-other.out")"
+else
+  ok "CW: other-owner cache dir case skipped (no dir owned by another non-root user under /var)"
+fi
 # The temp file is created only at write time: mid-probe, nothing sits beside the cache.
 PKDIR="$TMP/providers-peek"; mkdir -p "$PKDIR" "$TMP/vc-peek"
 make_stub upeek 'LOGGED-IN-OK' "$PIN_HELP" peek

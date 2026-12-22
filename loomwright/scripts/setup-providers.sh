@@ -162,8 +162,9 @@
 #   every provider is probed, re-checked (not a symlink, a regular file this
 #   user owns), written, then `mv`. A symlinked or non-regular cache path, or a
 #   cache dir writable by group or others without the sticky bit (anyone there
-#   could swap the file; a sticky dir like /tmp is fine), is never written or
-#   read, and a write
+#   could swap the file; a root-owned sticky dir like /tmp is fine), or a cache
+#   dir owned by anyone but this user or root (its owner can rename or remove
+#   any file in it, sticky bit or not), is never written or read, and a write
 #   that fails changes no row, no verdict and no exit code: the report header
 #   says the verdicts were not recorded. A missing or unreadable cache, or one
 #   not owned by the running user or writable by group/others, only means
@@ -496,6 +497,10 @@ cache_path_refusal() {
   elif [ -d "$d" ] && [ -n "$(find -H "$d" -prune \( -perm -020 -o -perm -002 \) ! -perm -1000 -print 2>/dev/null)" ]; then
     # -H: judge a symlinked dir (macOS /tmp -> /private/tmp) by its target.
     printf '%s is writable by group or others without the sticky bit' "$d"
+  elif [ -d "$d" ] && [ -z "$(find -H "$d" -prune \( -user "$(id -u)" -o -user 0 \) -print 2>/dev/null)" ]; then
+    # A dir's owner can rename or remove any file in it, sticky bit or not, so
+    # only a dir this user or root owns is trusted (-H: judged by its target).
+    printf '%s is owned by another user' "$d"
   fi
 }
 
