@@ -1221,7 +1221,7 @@ gx_one "(gx5i) record LP-SAVE 'Save and exit' still writes" "${re_ts}auto-answer
 # (gx5j–m) the caller's locale — every text stage runs under `env LC_ALL=C`, so under a UTF-8 locale an
 # invalid byte is one more non-alphanumeric byte, not a stop (BSD tr/sed drop the rest of their input on
 # one). Skipped when the machine has no UTF-8 locale (a minimal Linux image).
-GX_U8=""; gx_locales="$(locale -a 2>/dev/null)"   # read once: `locale -a | grep -q` is a SIGPIPE under pipefail
+GX_U8=""; gx_locales="$(locale -a 2>/dev/null)"   # read once: an early-exiting grep on a locale pipe would SIGPIPE under pipefail
 for gx_l in en_US.UTF-8 C.UTF-8 en_US.utf8 C.utf8; do
   grep -qx "$gx_l" <<<"$gx_locales" && { GX_U8="$gx_l"; break; }
 done
