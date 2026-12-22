@@ -983,7 +983,7 @@ orun b-1267 h-1267; NOFLAG="$OUT"
 orun b-1267 h-1267 --owner-policy
 if [ "$(printf '%s' "$NOFLAG" | jq -c 'keys')" = '["changed_files","changed_lines","high_risk","reasons","source"]' ] \
    && [ "$(j '.policy')" = builtin ] && [ "$(jc 'del(.policy)')" = "$(printf '%s' "$NOFLAG" | jq -c .)" ] \
-   && printf '%s' "$ERR" | grep -q 'owner_policy_unset — no risk_paths for this repo'; then
+   && grep -q 'owner_policy_unset — no risk_paths for this repo' <<<"$ERR"; then
   ok "O2 no policy ⇒ the built-in verdict unchanged (policy: builtin + owner_policy_unset on stderr); no flag ⇒ no policy key"
 else no "O2 no-policy fallback wrong (noflag=$NOFLAG out=$OUT err=$ERR)"; fi
 oset '[]'
@@ -1041,7 +1041,7 @@ orun main o-jest --owner-policy
 [ "$(j '.high_risk')" = true ] && has_reason "protected: jest.config.js" && ok "O9 a protected test config parks under a policy" || no "O9 protected jest ($OUT)"
 printf '{not json\n' > "$OPROF/automation.json"
 orun main o-tok-doc --owner-policy
-if [ "$(j '.policy')" = builtin ] && [ "$(j '.high_risk')" = true ] && printf '%s' "$ERR" | grep -q 'owner_policy_unset — the profile read gave an advisory (automation_profile_malformed'; then
+if [ "$(j '.policy')" = builtin ] && [ "$(j '.high_risk')" = true ] && grep -q 'owner_policy_unset — the profile read gave an advisory (automation_profile_malformed' <<<"$ERR"; then
   ok "O10 a malformed profile ⇒ built-in (stricter), owner_policy_unset names the advisory"
 else no "O10 malformed profile ($OUT err=$ERR)"; fi
 rm -f "$OPROF/automation.json"; oset '["agents/"]'
