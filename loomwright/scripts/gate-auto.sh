@@ -21,9 +21,10 @@
 #                           non-`true` value turns it off, fail toward asking)
 #               never_auto  a merge / push / publish / PR / comment / review / Phase 4.5 gate, by a rule
 #                           this script holds and never reads from the catalog (`_ga_never_auto`): the code
-#                           is in GA_NEVER_AUTO_CODES (`named`), a `-`-separated part of it is in
-#                           GA_NEVER_AUTO_TOKENS (`token`), or a row or `--offered` label holds a
-#                           GA_NEVER_AUTO_WORDS word, whole word, any case (`label`); checked before
+#                           is in GA_NEVER_AUTO_CODES (`named`), a part of it (split on any character that
+#                           is not a letter or digit) is in GA_NEVER_AUTO_TOKENS (`token`), or a row or
+#                           `--offered` label holds a GA_NEVER_AUTO_WORDS word, whole word, any case, any
+#                           non-alphanumeric character a word boundary (`label`); checked before
 #                           not_auto, so a mistaken or substituted `auto` row is still asked
 #               not_auto    the code's catalog policy is not `auto` (`allowed` and `human-only` codes
 #                           are never answered here)
@@ -82,30 +83,35 @@ GA_CLASSIFY="$GA_DIR/classify-risk.sh"
 GA_HELPERS="$GA_DIR/automate-helpers.sh"
 # The codes whose decide needs an explicit --max-severity (D4: a noted PASS without one is asked).
 GA_SEVERITY_REQUIRED="LP-SAVE-NOTE"
-# never_auto — held here, never read from the catalog. Named codes; code parts (the code split on `-`);
-# label words (`|`-separated, matched as whole words after _ga_norm). Destructive `!`-label words.
+# never_auto — held here, never read from the catalog. Named codes; code parts (the code split on any
+# non-alphanumeric character); label words (`|`-separated, matched as whole words after _ga_norm). Each
+# list spells out its inflections (merges, merging, PRs …) — there is no stem matching. Destructive
+# `!`-label words, inflected the same way.
 GA_NEVER_AUTO_CODES="SUP-CHILDREN SUP-GH-RETRY AN-RUBRIC AN-NO-RUBRIC AN-MERGE-VFY AN-PR-BASE AN-ESCALATED AUT-DISMISS AUT-WAIVE"
-GA_NEVER_AUTO_TOKENS="MERGE MRG PUSH PUB PUBLISH PR GH REVIEW RVW COMMENT CMT RUBRIC HEAL P45 FINAL FINALIZE"
-GA_NEVER_AUTO_WORDS="merge|merged|publish|push|pushed|pr|pull request|comment|review|re-review|heal|rubric"
-GA_DESTRUCTIVE_WORDS="delete|discard|drop|remove|abandon|archive|clean up|cleanup|wipe|purge|reset|overwrite|force|kill|prune"
+GA_NEVER_AUTO_TOKENS="MERGE MERGES MERGED MERGING MRG PUSH PUSHES PUSHED PUSHING PUB PUBLISH PUBLISHES PUBLISHED PUBLISHING PR PRS GH REVIEW REVIEWS REVIEWED REVIEWING RVW COMMENT COMMENTS COMMENTED COMMENTING CMT RUBRIC RUBRICS HEAL HEALS HEALED HEALING P45 FINAL FINALIZE FINALIZED FINALIZING"
+GA_NEVER_AUTO_WORDS="merge|merges|merged|merging|publish|publishes|published|publishing|push|pushes|pushed|pushing|pr|prs|pull request|pull requests|comment|comments|commented|commenting|review|reviews|reviewed|reviewing|re-review|re-reviews|re-reviewed|re-reviewing|heal|heals|healed|healing|rubric|rubrics"
+GA_DESTRUCTIVE_WORDS="delete|deletes|deleted|deleting|discard|discards|discarded|discarding|drop|drops|dropped|dropping|remove|removes|removed|removing|abandon|abandons|abandoned|abandoning|archive|archives|archived|archiving|clean up|cleans up|cleaned up|cleaning up|cleanup|wipe|wipes|wiped|wiping|purge|purges|purged|purging|reset|resets|resetting|overwrite|overwrites|overwrote|overwritten|overwriting|force|forces|forced|forcing|kill|kills|killed|killing|prune|prunes|pruned|pruning"
 
 _ga_usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$GA_DIR/gate-auto.sh"; }
 _ga_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 _ga_oneline() { printf '%s' "$1" | tr '\n\r\t' '   '; }
 
-# _ga_norm <text> — the one normalization for labels and words: `(Recommended)` and a trailing `?`/`!`
-# stripped, lowercased, `-` turned to a space, whitespace squeezed to single spaces, trimmed.
+# _ga_norm <text> [<kept char>] — the one normalization for labels and words: `(Recommended)` stripped,
+# lowercased, then EVERY character that is not an ASCII letter or digit (`-`, `_`, `.`, `,`, `/`, `(`,
+# `?`, `!`, whitespace, any non-ASCII byte …) turned to a space, spaces squeezed, trimmed — so
+# `Merge.`, `(merge)` and `merge_and_continue` all hold the word `merge`. <kept char> (only `|`, for a
+# `|`-joined word list) survives, so the list is normalized by the same rule its labels are.
 _ga_norm() {
-  printf '%s' "$1" | tr '\n\r\t' '   ' | sed -e 's/[[:space:]]*(Recommended)//g' -e 's/[[:space:]]*$//' -e 's/[?!]$//' \
-    | tr '[:upper:]' '[:lower:]' | sed -e 's/-/ /g' -e 's/  */ /g' -e 's/^ //' -e 's/ $//'
+  printf '%s' "$1" | tr '\n\r\t' '   ' | sed -e 's/[[:space:]]*(Recommended)//g' \
+    | tr '[:upper:]' '[:lower:]' | env LC_ALL=C sed -e "s/[^a-z0-9${2-}]/ /g" -e 's/  */ /g' -e 's/^ //' -e 's/ $//'
 }
 
 # _ga_has_word <words joined by |> <text> — 0 when the normalized text holds one of the words as a whole
-# word (both sides normalized by _ga_norm — the list once, then each word trimmed — then
+# word (both sides normalized by _ga_norm — the list once with its `|` kept, then each word trimmed — then
 # `case " $norm " in *" $word "*`).
 _ga_has_word() {
   local rest w norm
-  rest="$(_ga_norm "$1")|"; norm="$(_ga_norm "$2")"
+  rest="$(_ga_norm "$1" '|')|"; norm="$(_ga_norm "$2")"
   while [ -n "$rest" ]; do
     w="${rest%%|*}"; rest="${rest#*|}"
     w="${w# }"; w="${w% }"; [ -n "$w" ] || continue
@@ -116,9 +122,11 @@ _ga_has_word() {
 
 # _ga_never_auto <code> <label>… — prints the part that excludes the gate from the auto tier (`named`,
 # `token` or `label`) and returns 0; else returns 1. Code and labels only — never a reason or an item.
+# The code is uppercased and every non-alphanumeric character in it becomes `-` before both the named and
+# the token check, so `AUT_MERGE` splits into AUT and MERGE.
 _ga_never_auto() {
   local code rest t l
-  code="$(printf '%s' "${1-}" | tr '[:lower:]' '[:upper:]')"; [ "$#" -gt 0 ] && shift
+  code="$(printf '%s' "${1-}" | tr '[:lower:]' '[:upper:]' | env LC_ALL=C sed 's/[^A-Z0-9]/-/g')"; [ "$#" -gt 0 ] && shift
   case " $GA_NEVER_AUTO_CODES " in *" $code "*) printf 'named'; return 0 ;; esac
   rest="$code-"
   while [ -n "$rest" ]; do

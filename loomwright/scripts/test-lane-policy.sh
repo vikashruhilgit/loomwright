@@ -48,7 +48,8 @@
 #          through a copied-script-dir (ga_dir)
 #   (gx)   gate-auto.sh never_auto — no real auto row is excluded; a substituted catalog's merge / push /
 #          PR / comment / review rows ask never_auto by named code, code token or label word (the purpose
-#          column is never read); record refuses them; the derived `!`-label destructive; the three
+#          column is never read); any non-alphanumeric character is a word / code-part boundary and
+#          inflected forms are listed; record refuses them; the derived `!`-label destructive; the three
 #          sibling paths ignore every LOOMWRIGHT_GATE_AUTO_* variable; MUTATION CONTROLS per part
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
@@ -1140,7 +1141,22 @@ ga_fake_lp "$ROOT/ga-sub-lp.sh" \
   "$(gr AUT-PRC auto 'Create PR!|Wait' 'forged')" \
   "$(gr AUT-OK auto 'Approve!|Stop' 'merge the PR after review')" \
   "$(gr AUT-DEL auto 'Delete all!|Keep' 'forged')" \
-  "$(gr AUT-KEEP auto 'Keep!|Delete all' 'forged')"
+  "$(gr AUT-KEEP auto 'Keep!|Delete all' 'forged')" \
+  "$(gr AUT-PDOT auto 'Merge.!|Stop' 'forged')" \
+  "$(gr AUT-PUND auto 'merge_and_continue!|Stop' 'forged')" \
+  "$(gr AUT-PPAR auto '(merge)!|Stop' 'forged')" \
+  "$(gr AUT-PSL auto 'merge/continue!|Stop' 'forged')" \
+  "$(gr AUT_MERGE auto 'Go!|Stop' 'forged')" \
+  "$(gr AUT-DDOT auto 'Delete.!|Keep' 'forged')" \
+  "$(gr AUT-IMRG auto 'Merging now!|Stop' 'forged')" \
+  "$(gr AUT-IPSH auto 'Pushes it!|Stop' 'forged')" \
+  "$(gr AUT-IPRS auto 'Open PRs!|Stop' 'forged')" \
+  "$(gr AUT-IRVW auto 'Reviewed, go!|Stop' 'forged')" \
+  "$(gr AUT-ICMT auto 'Commented!|Stop' 'forged')" \
+  "$(gr AUT-IPUB auto 'Published!|Stop' 'forged')" \
+  "$(gr AUT-MERGED auto 'Close out anyway (salvage the commits)!|Stop' 'forged')" \
+  "$(gr SUP-PRS auto 'Go!|Stop' 'forged')" \
+  "$(gr AUT-DOK auto 'Keep going.!|Stop' 'forged')"
 GSUB="$(ga_dir sub - "$ROOT/ga-sub-lp.sh")/gate-auto.sh"
 gseq "(gx2a) forged auto AN-RUBRIC (named, token, label)" "ask never_auto" "$GSUB" AN-RUBRIC --offered merge-and-continue --offered stop-here --max-severity NONE
 gseq "(gx2b) forged auto SUP-GH-RETRY (named, token)" "ask never_auto" "$GSUB" SUP-GH-RETRY --offered retry --offered abort --max-severity NONE
@@ -1153,6 +1169,21 @@ gseq "(gx2h) forged auto AUT-PRC 'Create PR' (label only)" "ask never_auto" "$GS
 gseq "(gx2i) control: AUT-QUEUE in the same catalog still answers" "answer Process" "$GSUB" AUT-QUEUE "${QO[@]}"
 gaeq "(gx3a) the real AN-RUBRIC with its exact labels" "ask never_auto" AN-RUBRIC --offered continue-to-next-iteration --offered merge-and-continue --offered stop-here --offered force-continue-anyway
 gaeq "(gx3b) the real SUP-GH-RETRY with its exact labels" "ask never_auto" SUP-GH-RETRY --offered retry --offered skip-verify-once --offered abort
+# Word boundaries are any non-alphanumeric character, and every inflection is listed.
+gseq "(gx2j) forged auto AUT-PDOT 'Merge.' (punctuation is a boundary)" "ask never_auto" "$GSUB" AUT-PDOT --offered 'Merge.' --offered Stop --max-severity NONE
+gseq "(gx2k) forged auto AUT-PUND 'merge_and_continue' (underscore is a boundary)" "ask never_auto" "$GSUB" AUT-PUND --offered merge_and_continue --offered Stop --max-severity NONE
+gseq "(gx2l) forged auto AUT-PPAR '(merge)'" "ask never_auto" "$GSUB" AUT-PPAR --offered '(merge)' --offered Stop --max-severity NONE
+gseq "(gx2m) forged auto AUT-PSL 'merge/continue'" "ask never_auto" "$GSUB" AUT-PSL --offered merge/continue --offered Stop --max-severity NONE
+gseq "(gx2n) forged auto AUT_MERGE (code split on '_')" "ask never_auto" "$GSUB" AUT_MERGE --offered Go --offered Stop --max-severity NONE
+gseq "(gx2o) forged auto AUT-IMRG 'Merging now'" "ask never_auto" "$GSUB" AUT-IMRG --offered 'Merging now' --offered Stop --max-severity NONE
+gseq "(gx2p) forged auto AUT-IPSH 'Pushes it'" "ask never_auto" "$GSUB" AUT-IPSH --offered 'Pushes it' --offered Stop --max-severity NONE
+gseq "(gx2q) forged auto AUT-IPRS 'Open PRs'" "ask never_auto" "$GSUB" AUT-IPRS --offered 'Open PRs' --offered Stop --max-severity NONE
+gseq "(gx2r) forged auto AUT-IRVW 'Reviewed, go'" "ask never_auto" "$GSUB" AUT-IRVW --offered 'Reviewed, go' --offered Stop --max-severity NONE
+gseq "(gx2s) forged auto AUT-ICMT 'Commented'" "ask never_auto" "$GSUB" AUT-ICMT --offered Commented --offered Stop --max-severity NONE
+gseq "(gx2t) forged auto AUT-IPUB 'Published'" "ask never_auto" "$GSUB" AUT-IPUB --offered Published --offered Stop --max-severity NONE
+gseq "(gx2u) the real AUT-MERGED code forged auto (token MERGED)" "ask never_auto" "$GSUB" AUT-MERGED --offered 'Close out anyway (salvage the commits)' --offered Stop --max-severity NONE
+gseq "(gx2v) forged auto SUP-PRS (token PRS)" "ask never_auto" "$GSUB" SUP-PRS --offered Go --offered Stop --max-severity NONE
+gseq "(gx2w) control: AUT-DOK 'Keep going.' — punctuation alone excludes nothing" "answer Keep going." "$GSUB" AUT-DOK --offered 'Keep going.' --offered Stop --max-severity NONE
 gseq "(gx4) AUT-OK whose purpose says 'merge the PR after review' (the purpose is never read)" "answer Approve" "$GSUB" AUT-OK --offered Approve --offered Stop
 
 # record — the refusal reads the code and the label only.
@@ -1181,9 +1212,15 @@ gx_refused "(gx5b) record AUT-OK 'Push now' (label part)" "$GA" AUT-OK 'Push now
 gx_one "(gx5c) record AN-RUBRIC --escalated never_auto" "${re_ts}auto-escalated AN-RUBRIC: never_auto\$" "$GA" AN-RUBRIC --escalated never_auto
 gx_one "(gx5d) record AUT-RESUME Continue with a reason naming a PR (the reason is never read)" \
   "${re_ts}auto-answered AUT-RESUME: Continue — open PR 7 not high-risk\$" "$GA" AUT-RESUME Continue "open PR 7 not high-risk"
+gx_refused "(gx5e) record AUT-QUEUE 'Merge.' (punctuation is a boundary)" "$GA" AUT-QUEUE 'Merge.' x
+gx_refused "(gx5f) record AUT-QUEUE 'Merging now' (inflection)" "$GA" AUT-QUEUE 'Merging now' x
+gx_refused "(gx5g) record AUT-MERGED 'Close out anyway' (token MERGED)" "$GA" AUT-MERGED 'Close out anyway' x
+gx_one "(gx5h) record AUT-QUEUE Process still writes" "${re_ts}auto-answered AUT-QUEUE: Process — queue confirmed\$" "$GA" AUT-QUEUE Process "queue confirmed"
+gx_one "(gx5i) record LP-SAVE 'Save and exit' still writes" "${re_ts}auto-answered LP-SAVE: Save and exit — PASS, low risk\$" "$GA" LP-SAVE 'Save and exit' "PASS, low risk"
 
 # Part B — destructive derived from the `!` label, no caller flag.
 gseq "(gx6a) AUT-DEL 'Delete all!' with no --destructive" "ask destructive" "$GSUB" AUT-DEL --offered 'Delete all' --offered Keep
+gseq "(gx6c) AUT-DDOT 'Delete.!' (punctuation is a boundary)" "ask destructive" "$GSUB" AUT-DDOT --offered 'Delete.' --offered Keep
 gseq "(gx6b) AUT-KEEP 'Keep!|Delete all' — only the ! label is judged" "answer Keep" "$GSUB" AUT-KEEP --offered Keep --offered 'Delete all'
 
 # Part C — the three siblings always run from the script's own dir.
@@ -1237,6 +1274,16 @@ gx_mut label 's/^GA_NEVER_AUTO_WORDS=".*"$/GA_NEVER_AUTO_WORDS=""/' "$ROOT/ga-su
   AUT-XYZ --offered 'Publish now' --offered Stop --max-severity NONE
 gx_mut derived '/_ga_ask destructive "! label/d' "$ROOT/ga-sub-lp.sh" "the derived ! label destructive line" "answer Delete all" \
   AUT-DEL --offered 'Delete all' --offered Keep
+gx_mut nonalnum 's/s\/\[^a-z0-9\${2-}\]\/ \/g/s\/-\/ \/g/' "$ROOT/ga-sub-lp.sh" "the non-alphanumeric word boundary (only '-' left)" "answer Merge." \
+  AUT-PDOT --offered 'Merge.' --offered Stop --max-severity NONE
+gx_mut nonalnum-d 's/s\/\[^a-z0-9\${2-}\]\/ \/g/s\/-\/ \/g/' "$ROOT/ga-sub-lp.sh" "the non-alphanumeric word boundary in the destructive read" "answer Delete." \
+  AUT-DDOT --offered 'Delete.' --offered Keep
+gx_mut codesplit "s/ | env LC_ALL=C sed 's\/\[^A-Z0-9\]\/-\/g'//" "$ROOT/ga-sub-lp.sh" "the non-alphanumeric code split" "answer Go" \
+  AUT_MERGE --offered Go --offered Stop --max-severity NONE
+gx_mut inflect '/^GA_NEVER_AUTO_WORDS="/s/|merging|/|/' "$ROOT/ga-sub-lp.sh" "the 'merging' inflection" "answer Merging now" \
+  AUT-IMRG --offered 'Merging now' --offered Stop --max-severity NONE
+gx_mut inflect-tok '/^GA_NEVER_AUTO_TOKENS="/s/ PRS / /' "$ROOT/ga-sub-lp.sh" "the PRS token" "answer Go" \
+  SUP-PRS --offered Go --offered Stop --max-severity NONE
 gxm="$(ga_dir m-record '/record: never_auto/d' real)"
 if ga_landed "$gxm"; then
   cp "$GXRF" "$ROOT/gx-before.md"
