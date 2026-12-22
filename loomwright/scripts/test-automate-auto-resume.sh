@@ -306,11 +306,11 @@ kill_claim
 fixture q2
 out="$(bash "$AR" fire "$RF" --trigger parallel_raised)"
 check "q2a one coordinator start with the resume prompt" '[ "$(ncalls launcher)" = 1 ] && grep -qF "|$RUN|/loomwright:automate --resume $RUN|parallel_raised" < <(calls launcher)'
-check "q2b one Progress line names the trigger and the raise" '[ "$(prog | grep -c "auto-resume: parallel_raised — the owner raised the lane count — resumed the coordinator")" = 1 ]'
+check "q2b one Progress line names the trigger and the raise" '[ "$(prog | grep -c "auto-resume: parallel_raised — the owner raised how many items run at once — resumed the coordinator")" = 1 ]'
 kill_claim
 fixture q2b
 out="$(STUB_RUNLOCK='run_lock_held owner=automate-lanes:x pid=1 age=5' bash "$AR" fire "$RF" --trigger parallel_raised)"
-check "q2c a live driver holds it (its lane-wait reports the raise), and the run file says why" '[ "$(ncalls launcher)" = 0 ] && grep -q "held — another driver is live (run_lock_held.*reports the raised lane count" < <(printf "%s" "$out") && [ "$(prog | grep -c "auto-resume: held — parallel_raised: another driver is live")" = 1 ]'
+check "q2c a live driver holds it (its lane-wait reports the raise), and the run file says why" '[ "$(ncalls launcher)" = 0 ] && grep -q "held — another driver is live (run_lock_held.*reports the raised count of items run at once" < <(printf "%s" "$out") && [ "$(prog | grep -c "auto-resume: held — parallel_raised: another driver is live")" = 1 ]'
 fixture q2c
 bash "$AR" set "$RF" auto_resume off >/dev/null
 out="$(bash "$AR" decide "$RF" --trigger parallel_raised)"

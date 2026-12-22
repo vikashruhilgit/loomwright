@@ -274,6 +274,10 @@ See [lanes.md](lanes.md).
 
 See [lanes.md](lanes.md).
 
+### Changing the lane count of a live run
+
+See [lanes.md](lanes.md).
+
 ### Auto-resume
 
 See [lanes.md](lanes.md).

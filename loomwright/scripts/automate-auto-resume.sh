@@ -253,14 +253,14 @@ _ar_records() {
       esac
       printf 'coordinator\t-\t-\tresume\t-\t%s merged\n' "$AR_PR" ;;
     queue_added|parallel_raised)
-      if [ "$trig" = queue_added ]; then v="the added items"; else v="the raised lane count"; fi
+      if [ "$trig" = queue_added ]; then v="the added items"; else v="the raised count of items run at once"; fi
       probe="$(bash "$RUN_LOCK" probe --root "$AR_PRIMARY" 2>/dev/null </dev/null | head -n 1)"
       case "$probe" in
         run_lock_clear) ;;
         *) printf 'hold\tanother driver is live (%s); its lane-wait reports %s\n' "${probe:-run-lock probe unreadable}" "$v"; return 0 ;;
       esac
       if [ "$trig" = queue_added ]; then printf 'coordinator\t-\t-\tresume\t-\tthe owner added items to the Queue\n'
-      else printf 'coordinator\t-\t-\tresume\t-\tthe owner raised the lane count\n'; fi ;;
+      else printf 'coordinator\t-\t-\tresume\t-\tthe owner raised how many items run at once\n'; fi ;;
     install)
       v="$(_ar_installed)"
       _ar_is_ver "$v" || { printf 'hold\tinstalled version unreadable\n'; return 0; }

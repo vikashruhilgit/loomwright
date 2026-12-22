@@ -9,6 +9,7 @@
 #       LOOMWRIGHT_LANE_RUN_KIND) ⇒ none whatever the profile says; a bad --flag is a usage error
 #   (u) lane-parallel raise 3 → 5: only the `- parallel:` line changes, ONE Progress line (golden), the run lock is
 #       taken and released, then auto-resume fires `parallel_raised` AFTER the release; its line is relayed
+#       and `lane-status --json` reports the new count as `parallel`
 #   (d) lower 5 → 2: the golden line, nothing fired; same count ⇒ `unchanged`, nothing written
 #   (f) the fill reads the new count: a lower to the running count starts nothing (`lane-fill --starts` empty,
 #       `running 2 of 2`), a raise starts the waiting item — no running lane is touched either way
@@ -20,6 +21,19 @@
 # Mutation controls: each guard removed on a scratch copy of scripts/ turns its case red.
 # Exit 0 = all pass, 1 = any failure.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
+# MARKER-FREE ENV: a run started inside an /automate session or a lane inherits LOOMWRIGHT_RUN_ID /
+# LOOMWRIGHT_UNATTENDED / LOOMWRIGHT_LANE_RUN_KIND, and the in_run refusal would then fire on every leg. No file
+# blanks a marker (AN37), so this file re-runs itself once under env -i with a whitelist, as
+# test-automate-next-step.sh does.
+if [ -n "${LOOMWRIGHT_RUN_ID+x}${LOOMWRIGHT_UNATTENDED+x}${LOOMWRIGHT_LANE_RUN_KIND+x}" ]; then
+  _mf_env=()
+  for _mf_v in HOME PATH TMPDIR USER LOGNAME SHELL LANG LC_ALL LC_CTYPE TZ TERM CI \
+      HERMETIC_SHIM_DIR HERMETIC_EGRESS_LOG HERMETIC_TEST_ENV LOOMWRIGHT_DESKTOP_NOTIFICATIONS LOOMWRIGHT_SCRIPT_EVENTS \
+      LOOMWRIGHT_CI_LOCAL_RUN SELF_TEST_TIMEOUT SELF_TEST_OUT SELF_TEST_JOBS; do
+    [ -z "${!_mf_v+x}" ] || _mf_env+=("$_mf_v=${!_mf_v}")
+  done
+  exec env -i "${_mf_env[@]}" "${BASH:-bash}" "${BASH_SOURCE[0]}" "$@"
+fi
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/.." && pwd)"
@@ -46,7 +60,6 @@ EOF
 chmod +x "$BIN"/*
 export LOOMWRIGHT_LANES_RUN_LOCK="$BIN/runlock" LOOMWRIGHT_LANES_PARALLEL_RESUMER="$BIN/ar" \
   LOOMWRIGHT_LANES_PARALLEL_NOW="2026-12-22T10:00:00Z" LOOMWRIGHT_LANES_PARALLEL_LOCK_WAIT_S=0
-unset LOOMWRIGHT_RUN_ID LOOMWRIGHT_LANE_RUN_KIND LOOMWRIGHT_UNATTENDED
 
 R=.supervisor/requirements/x
 RUN="automate-2026-12-22-090000"
@@ -135,6 +148,7 @@ check "u4 whole-file golden: only the parallel line and the one Progress line ch
 check "u5 the lock is taken and released, once each" '[ "$(ncalls runlock acquire)" = 1 ] && [ "$(ncalls runlock release)" = 1 ] && grep -q "^acquire --owner automate-lane-parallel" < <(calls runlock)'
 check "u6 auto-resume fires parallel_raised once, after the release" '[ "$(ncalls ar fire)" = 1 ] && grep -q "^fire .*/$RUN.md --trigger parallel_raised$" < <(calls ar) && grep -q "^after-release 1" < <(calls ar)'
 check "u7 its line is relayed" '[ "$(printf "%s\n" "$out" | tail -1)" = "lane-parallel: auto-resume: parallel_raised — resumed the coordinator (stub)" ]'
+check "u8 lane-status --json reports the new count as parallel" '[ "$(cd "$P" && bash "$LANES" lane-status "$RF" --json 2>/dev/null | jq -c .parallel)" = 5 ]'
 
 echo "(d) lower and unchanged"
 fixture d "" "- parallel: 5"
