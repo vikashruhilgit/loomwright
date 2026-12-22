@@ -125,7 +125,7 @@ mv_ac4() {  # mv_ac4 <gate dir> — no --ctx: drain-backed ids not_run naming th
   for id in $MV_CODE_IDS; do
     st="$(mv_st "$id")"
     case " $MV_CODE_DRAIN " in
-      *" $id "*) { [ "$st" = not_run ] && mv_rs "$id" | grep -q 'owned drain'; } || MV_WHY="$MV_WHY $id=$st" ;;
+      *" $id "*) case "$st|$(mv_rs "$id")" in "not_run|"*'owned drain'*) ;; *) MV_WHY="$MV_WHY $id=$st" ;; esac ;;
       *) case "$id:$st" in ctx_refusal:not_applicable|*:pass) ;; *) MV_WHY="$MV_WHY $id=$st" ;; esac ;;
     esac
   done
@@ -207,10 +207,12 @@ fi
 reset_live
 printf '{"headRefOid":"%s","baseRefName":"develop","statusCheckRollup":[{"name":"ci","conclusion":"SUCCESS"}]}\n' "$E_PR_HEAD" > "$GH_STUB_DIR/pr-view.json"
 mv_run "$GWD" --ctx "$WD/mv-ctx.json" --root "$E_ROOT"
-if [ "$(mv_st cond2_base)|$(mv_rs cond2_base)|$(mvj '.would_merge')" = "fail|base_branch_mismatch|false" ]; then
-  ok "MV8 (AC8) a PR into develop on a checkout resolving main: cond2_base fail base_branch_mismatch, would_merge false"
+if [ "$(mv_st cond2_base)|$(mv_rs cond2_base)|$(mvj '.would_merge')" = "fail|base_branch_mismatch|false" ] \
+   && [ "$(mv_st cond6_risk)|$(mv_rs cond6_risk)" = "unreadable|high_risk_diff (not classified: the base check did not hold)" ] \
+   && [ ! -s "$GH_STUB_DIR/risk-called.log" ]; then
+  ok "MV8 (AC8) a PR into develop on a checkout resolving main: cond2_base fail base_branch_mismatch, would_merge false; cond6_risk names the unheld base check (not a classifier failure) and classify-risk is never called"
 else
-  no "MV8 (AC8) wrong (cond2_base=$(mv_st cond2_base) '$(mv_rs cond2_base)' would_merge=$(mvj '.would_merge'))"
+  no "MV8 (AC8) wrong (cond2_base=$(mv_st cond2_base) '$(mv_rs cond2_base)' cond6=$(mv_st cond6_risk) '$(mv_rs cond6_risk)' would_merge=$(mvj '.would_merge'))"
 fi
 
 # ---- AC9 — a --root not at the live head: condition 7's pin, no helper call, the checkout untouched ------------------------
@@ -292,5 +294,116 @@ if [ -z "$MV13" ]; then
   ok "MV13 (AC13) gated mutants — (a) merge-verdict reaching _ge_locked_merge, (b) not_run read as passing, (c) one condition function differing under merge-verdict — each turn their check red; the un-mutated pair agrees"
 else
   no "MV13 (AC13) mutants wrong:$MV13"
+fi
+reset_live
+
+# ---- MV14 — a --ctx that parses as JSON but is not one object: a usage error (one stderr line, empty stdout, exit 1) --
+MV14=""
+for MV14_C in '[]' '42' 'null'; do
+  printf '%s\n' "$MV14_C" > "$WD/mv-ctx-nonobj.json"
+  reset_live; mv_run "$GWD" --ctx "$WD/mv-ctx-nonobj.json" --root "$E_ROOT"
+  if [ "$MV_RC" -ne 1 ] || [ -n "$MV_OUT" ] || [ "$(grep -c . <<<"$MV_ERR")" -ne 1 ]; then
+    MV14="$MV14 ['$MV14_C': rc=$MV_RC stdout='${MV_OUT:0:60}' stderr='${MV_ERR:0:120}']"
+  else
+    case "$MV_ERR" in *"not a JSON object"*) ;; *) MV14="$MV14 ['$MV14_C': stderr '$MV_ERR']" ;; esac
+  fi
+done
+# control: text that does not parse is still a verdict, every drain-backed condition unreadable (ctx_unreadable)
+printf 'not json\n' > "$WD/mv-ctx-nonobj.json"
+reset_live; mv_run "$GWD" --ctx "$WD/mv-ctx-nonobj.json" --root "$E_ROOT"
+mv_one && [ "$MV_RC" -eq 0 ] && [ "$(mv_st ctx_refusal)|$(mv_rs cond1_drain)" = "unreadable|ctx_unreadable" ] \
+  || MV14="$MV14 [non-JSON control: rc=$MV_RC ctx_refusal=$(mv_st ctx_refusal) cond1='$(mv_rs cond1_drain)']"
+grep -qF 'is not one JSON object' "$MV_DOC" || MV14="$MV14 [the doc does not name the non-object ctx usage error]"
+rm -f "$WD/mv-ctx-nonobj.json"
+if [ -z "$MV14" ]; then
+  ok "MV14 a --ctx of [] / 42 / null: one stderr line naming the shape, empty stdout, exit 1 (the doc says so); a non-JSON ctx is still a verdict (ctx_unreadable)"
+else
+  no "MV14 non-object ctx wrong:$MV14"
+fi
+
+# ---- MV15 — no condition code can tell the two modes apart (static) ---------------------------------------------------
+# A mode-dependent condition function is exactly what the AC2 twin pairs cannot see for a condition no captured part
+# reaches, so this check is structural: in the bundle and its family files, the runner's mode variable `_ge_mode` is read
+# only inside _ge_run itself, and nothing else in the gate's decision region (the id list through gate_eval()) reads the
+# verdict side's state (`_mv_*` / `_MV_*`) or the call stack (`FUNCNAME`). Mutant (c) of MV13 must turn it red.
+mv_static() {  # mv_static <file>… — every offending non-comment line, `<file>: <line>`; nothing when clean
+  awk '
+    FNR == 1 { inrun = 0; region = 0; g = 0 }
+    /^_GE_CONDITION_IDS=/ { region = 1 }
+    /^_ge_run\(\) \{/ { inrun = 1 }
+    { code = $0; sub(/^[[:space:]]*#.*/, "", code) }
+    !inrun && code ~ /_ge_mode/ { print FILENAME ": " $0 }
+    region && !inrun && code ~ /(_mv_|_MV_|FUNCNAME)/ { print FILENAME ": " $0 }
+    inrun && /^}/ { inrun = 0 }
+    region && /^gate_eval\(\) \{/ { g = 1 }
+    region && g && /^}/ { region = 0; g = 0 }' "$@"
+}
+MV15=""
+MV15_REAL="$(mv_static "$HERE/automate-helpers.sh" "$HERE"/automate-helpers.d/*.sh)"
+[ -z "$MV15_REAL" ] || MV15="$MV15 [the real code: $(printf '%s' "$MV15_REAL" | head -n 3 | tr '\n' ';')]"
+grep -q '^_ge_run() {' "$HERE/automate-helpers.sh" && grep -q '_ge_mode' <(awk '/^_ge_run\(\) \{/ { on = 1 } on { print } on && /^}/ { exit }' "$HERE/automate-helpers.sh") \
+  || MV15="$MV15 [positive control: _ge_run or its _ge_mode not found — the check reads nothing]"
+MC="$(mv_mut 's/^    \[ -z "\$rr" \] && rr="no risk_reasons recorded"$/&; [ "${_ge_mode:-}" != verdict ] || rr="$rr [verdict]" # MV13-MUT-C/' 'MV13-MUT-C')"
+MD="$(mv_mut 's/^        _ge_park "rules_cmd_disabled"; return 0 ;;$/        _ge_park "rules_cmd_disabled${_MV_ROWS:+ [verdict]}"; return 0 ;; # MV15-MUT-D/' 'MV15-MUT-D')"
+if [ -z "$MC" ] || [ -z "$MD" ]; then MV15="$MV15 [a mutant was not gated: c='$MC' d='$MD']"
+else
+  [ -n "$(mv_static "$MC/automate-helpers.sh")" ] || MV15="$MV15 [(c) a _ge_mode read in condition 6 stayed green]"
+  [ -n "$(mv_static "$MD/automate-helpers.sh")" ] || MV15="$MV15 [(d) a verdict-state read in condition 7 stayed green]"
+fi
+rm -rf "$MC" "$MD"
+if [ -z "$MV15" ]; then
+  ok "MV15 no condition function reads the mode: _ge_mode only inside _ge_run, no _mv_/_MV_/FUNCNAME read in the gate region; mutants (c) condition 6 on _ge_mode and (d) condition 7 on verdict state each turn it red"
+else
+  no "MV15 mode isolation wrong:$MV15"
+fi
+
+# ---- MV16 — direct gate-eval / merge-verdict pairs for the conditions the AC2 capture never reaches -------------------
+# AC2's capture covers the 05 / 05d / 06 parts only; the pre-check profile_merge and conditions 3b, 7, 8 and 9 are driven
+# by later parts. One fixture each: gate-eval's PARK line must equal `PARK: <park_reason>` byte for byte, would_merge is
+# false, and the named condition carries that same reason.
+mv_pair_fx() {  # mv_pair_fx <condition id> <gate PARK glob> <setup function>
+  local g gp
+  reset_live; "$3"; gate "$(pass_ctx)"; g="$RUN_OUT"
+  gp="$(sed -n '/^PARK: /{p;q;}' <<<"$g")"
+  reset_live; "$3"; mv_run "$GWD" --ctx "$WD/mv-ctx.json" --root "$E_ROOT"
+  # shellcheck disable=SC2254
+  case "$gp" in $2) ;; *) MV16="$MV16 [$1: gate '$g' is not '$2']"; return 0 ;; esac
+  [ "PARK: $(mvj '.park_reason')" = "$gp" ] && [ "PARK: $(mv_rs "$1")" = "$gp" ] && [ "$(mvj '.would_merge')" = false ] \
+    || MV16="$MV16 [$1: gate '$gp' | verdict park '$(mvj '.park_reason')' $1='$(mv_st "$1")/$(mv_rs "$1")' would_merge=$(mvj '.would_merge')]"
+}
+MV16=""
+MV16_STORE="$WD/mv16-store"; mkdir -p "$MV16_STORE"
+mv16_profile() { jq -n --argjson e "$1" '{schema_version: 1, repos: {"acme/widgets": $e}}' > "$MV16_STORE/automation.json"; }
+fx_profile_never() { mv16_profile '{"merge":"never"}'; }
+fx_required_reviews() { mv16_profile '{"required_reviews":2}'; }
+fx_rules_cmd_disabled() {
+  jq -nc '{verdict:"cmd_disabled", selected:["r-lint"], countable:["r-lint"], advisory:[], passed:[], failing:[], unresolved:[], checks_passed:null}' > "$GH_STUB_DIR/rules.json"
+}
+fx_overlap_refuse() {
+  jq -nc '{schema_version:1, pr:7, repo:"o/r", base:"main", state:"unreadable", check_failed:true, why:"the budget ran out",
+    policy:{mode:"refuse", source:"config", note:null, simple:{max_files:2,max_hunks:3,max_hunk_lines:20}},
+    conflict_grade:null, waves:[], lanes:[], unreadable:[{run:"automate-x", lane:"L2", why:"no Touches"}], stale:[]}' > "$GH_STUB_DIR/overlap.json"
+}
+fx_base_behind() { printf '{"status":"diverged","ahead_by":2,"behind_by":3}\n' > "$GH_STUB_DIR/compare.json"; }
+# the profile reader beside the gate copy, the checkout's origin as CONFIG only (22-required-reviews' setup), removed below
+cp "$HERE/automation-profile.sh" "$HERE/resolve-egress-config.sh" "$GWD/"
+git -C "$E_ROOT" config remote.origin.url https://github.com/acme/widgets.git
+export LOOMWRIGHT_AUTOMATION_PROFILE_DIR="$MV16_STORE"
+mv_pair_fx profile_merge 'PARK: merge_disabled_by_profile' fx_profile_never
+mv_pair_fx cond3b_required_reviews 'PARK: re[qv]*' fx_required_reviews
+rm -f "$MV16_STORE/automation.json"
+unset LOOMWRIGHT_AUTOMATION_PROFILE_DIR
+rm -f "$GWD/automation-profile.sh" "$GWD/resolve-egress-config.sh"; rm -rf "$MV16_STORE"
+git -C "$E_ROOT" config --unset remote.origin.url
+mv_pair_fx cond7_rules 'PARK: rules_cmd_disabled' fx_rules_cmd_disabled
+mv_pair_fx cond8_merge_overlap 'PARK: merge_overlap (could not check: *' fx_overlap_refuse
+mv_pair_fx cond9_base_current 'PARK: base_not_current (main is 3 commit(s) ahead of the PR head *' fx_base_behind
+reset_live; gate "$(pass_ctx)"
+[ "$RUN_OUT" = MERGE ] && [ -z "$(git -C "$E_ROOT" config --get remote.origin.url 2>/dev/null)" ] && [ ! -e "$GWD/automation-profile.sh" ] \
+  || MV16="$MV16 [harness not restored: gate '$RUN_OUT']"
+if [ -z "$MV16" ]; then
+  ok "MV16 gate-eval and merge-verdict agree byte for byte on profile_merge, cond3b_required_reviews, cond7_rules (rules_cmd_disabled), cond8_merge_overlap and cond9_base_current; the harness is restored"
+else
+  no "MV16 uncaptured-condition pairs wrong:$MV16"
 fi
 reset_live

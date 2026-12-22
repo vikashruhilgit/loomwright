@@ -12,7 +12,7 @@ The machine-readable output of `scripts/automate-helpers.sh merge-verdict <pr_ur
 
 **Condition 9 is a point-in-time read here.** Under `gate-eval`, condition 9 (the PR head contains the current base) is read inside the merge lock, right before the merge. `merge-verdict` reads the same compare without the lock, so another merge into the base can land after its read. The executor outcomes `merge_command_failed`, `merge_lock_busy` and `merge_lock_unavailable` are not conditions and are never a `park_reason` here.
 
-**Exit and failure.** Exit 0 whenever a verdict is printed, every `unreadable` read included. `jq` missing (or `LOOMWRIGHT_JQ_BIN` naming a binary that is not there) is checked before any read: one stderr line naming jq, empty stdout, exit 1. Empty output is never a verdict. A usage error, or a `--ctx` path that does not exist, exits 1 with one stderr line (as `gate-eval` does for a missing ctx). `stderr` may also carry the `FLAG: bypass_actor <name>` lines `gate-eval` prints; the same names are in `flags`.
+**Exit and failure.** Exit 0 whenever a verdict is printed, every `unreadable` read included. `jq` missing (or `LOOMWRIGHT_JQ_BIN` naming a binary that is not there) is checked before any read: one stderr line naming jq, empty stdout, exit 1. Empty output is never a verdict. A usage error, a `--ctx` path that does not exist (as `gate-eval` does for a missing ctx), or a `--ctx` file that parses as JSON but is not one JSON object (`[]`, `42`, `null`, two values) exits 1 with one stderr line and empty stdout. A `--ctx` file that does not parse at all is not an error: it is read as an unreadable ctx (below). `stderr` may also carry the `FLAG: bypass_actor <name>` lines `gate-eval` prints; the same names are in `flags`.
 
 ### The object
 
@@ -48,7 +48,7 @@ The machine-readable output of `scripts/automate-helpers.sh merge-verdict <pr_ur
 |---|---|
 | `pass` | The condition holds |
 | `fail` | The condition's reads succeeded and it does not hold |
-| `unreadable` | A read the condition needs, its own or one it consumes (the first `gh pr view`'s live head, base and rollup; condition 4's required-check list; a readable ctx), failed or gave a shape the gate does not trust. `reason` stays the gate's own park text, which is not always an `*_unreadable` name: condition 2's head check reads `head_sha_moved` |
+| `unreadable` | A read the condition needs, its own or one it consumes (the first `gh pr view`'s live head, base and rollup; condition 4's required-check list; a readable ctx), failed or gave a shape the gate does not trust; or an upstream input it consumes did not hold, so it could not be judged (condition 6 classifies no diff when condition 2's base check did not hold: `high_risk_diff (not classified: the base check did not hold)`). `reason` stays the gate's own park text, which is not always an `*_unreadable` name: condition 2's head check reads `head_sha_moved` |
 | `not_run` | A drain-backed condition with no `--ctx`: there is no owned drain to read |
 | `not_applicable` | Nothing to judge: no `rubric_score` line in the SUPERVISOR_RESULT (condition 5's rubric), or no `--ctx` to refuse a key in |
 <!-- condition-statuses:end -->

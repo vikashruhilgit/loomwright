@@ -1320,9 +1320,11 @@ _gec_cond5_rubric() {
 # resolver call — compared against the remote-tracking ref `origin/<base>` (a
 # local branch of that name may be stale or absent).
 _gec_cond6_risk() {
-  # no live head, or no agreed base (condition 2 did not hold): no diff to classify (gate-eval never gets here)
-  if [ -z "$live_head" ] || [ -z "$base_b" ] || [ "$base_b" != "$live_base" ]; then
-    _ge_park "high_risk_diff (no risk_reasons recorded)" unreadable; return 0
+  # no live head (the first `gh pr view` failed), or no agreed base (condition 2's base check did not hold): no
+  # diff to classify, so the classifier is not run (gate-eval never gets here: condition 2 parks first)
+  if [ -z "$live_head" ]; then _ge_park "high_risk_diff (no risk_reasons recorded)" unreadable; return 0; fi
+  if [ -z "$base_b" ] || [ "$base_b" != "$live_base" ]; then
+    _ge_park "high_risk_diff (not classified: the base check did not hold)" unreadable; return 0
   fi
   local risk_bin; risk_bin="$(dirname "$0")/classify-risk.sh"
   local risk_json=""
@@ -1748,7 +1750,8 @@ gate_eval() {
 # TRUSTED_MERGE_VERDICT object on stdout (docs/result-schemas/trusted-merge-verdict.md). Never merges, never
 # calls _ge_locked_merge or takes the merge lock, writes nothing (condition 7's git reads take no optional lock).
 # With no --ctx the drain-backed conditions are not_run, so would_merge is false. jq is checked first: missing ⇒
-# one stderr line, empty stdout, exit 1 (empty output is never a verdict). Usage errors exit 1; else exit 0.
+# one stderr line, empty stdout, exit 1 (empty output is never a verdict). Usage errors (a missing ctx, or one
+# that parses but is not one JSON object) exit 1; else exit 0.
 merge_verdict() {
   command -v "$JQ" >/dev/null 2>&1 || { echo "automate-helpers: merge-verdict: jq not found ($JQ): no verdict" >&2; exit 1; }
   local url="${1:-}" ctx="" root="." vrun=""
@@ -1766,6 +1769,11 @@ merge_verdict() {
   local has_ctx=0 $_GE_STATE_VARS
   if [ -n "$ctx" ]; then
     [ -f "$ctx" ] || die "ctx not found: $ctx"
+    # a ctx that parses as JSON but is not ONE object (`[]`, `42`, `null`, two values) is a usage error, never a
+    # verdict: the condition functions read it as an object. Text that does not parse stays ctx_unreadable.
+    if "$JQ" -se 'length > 0 and (length != 1 or (.[0] | type) != "object")' "$ctx" >/dev/null 2>&1; then
+      die "merge-verdict: ctx is not a JSON object: $ctx"
+    fi
     has_ctx=1
   fi
   _mv_rows_init

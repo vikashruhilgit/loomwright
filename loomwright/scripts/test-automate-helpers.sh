@@ -569,7 +569,10 @@ if [ -n "$TAH_ONLY" ]; then rm -rf "$SPLIT_D"; fi
 # the shared condition functions `_gec_<id>` run in order from `_GE_CONDITION_IDS` by `_ge_run`, which gate-eval and the
 # read-only merge-verdict both call, so the pin now covers that whole region (tah_gate_code: the id list through gate_eval()'s
 # closing brace). No decision, stdout line, order or park reason changed (every gate part's expectations pass unedited).
-GE_BODY_CKSUM="3505396880 51306"
+# Its review fix re-pins for condition 6's merge-verdict-only guard: with no agreed base it now reports its own reason,
+# `high_risk_diff (not classified: the base check did not hold)`, instead of the classifier-failure text. gate-eval never
+# reaches that guard (condition 2 parks first), so no gate decision, stdout line, order or park text changed.
+GE_BODY_CKSUM="3768651491 51515"
 ge_got="$(tah_gate_code "$HERE/automate-helpers.sh" | cksum | tr -s ' \t' ' ')"
 if [ "$ge_got" = "$GE_BODY_CKSUM" ]; then ok "gate decision code unchanged: _GE_CONDITION_IDS through gate_eval() (cksum $GE_BODY_CKSUM)"
 else no "gate decision code (_GE_CONDITION_IDS through gate_eval()) changed: cksum '$ge_got', pinned '$GE_BODY_CKSUM'"; fi
