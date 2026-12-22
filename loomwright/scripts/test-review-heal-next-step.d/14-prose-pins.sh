@@ -27,6 +27,8 @@ RH-025	skills/review-heal/SKILL.md	The review scope is the PR diff:
 RH-035	skills/review-heal/SKILL.md	**Not `--severity-floor`.**
 RH-036	skills/review-heal/SKILL.md	## Step 2 — The bounded review→fix→re-review loop
 RH-036	skills/review-heal/SKILL.md	Mirrors Supervisor Phase 4.5 semantics exactly. **Default bound is 3 ite
+RH-037	skills/review-heal/SKILL.md	- **Unattended** (`LOOMWRIGHT_PHASE_DIR` is non-empty: an `/automate` or lane phase session) ⇒ stop before any review or fix
+RH-037	skills/review-heal/SKILL.md	`--skip-test-guard` is the only override: no config key or env var turns the unattended stop off
 RH-038	skills/review-heal/SKILL.md	fixable = [i for i in review.issues if i.category == "new" and at_floor(i)]
 RH-039	skills/review-heal/SKILL.md	if loop_decision == NEEDS_HUMAN:
 RH-042	skills/review-heal/SKILL.md	# Self-review gate (v14.43.0): the fix worker MUST print a `self_review:` line
