@@ -106,10 +106,7 @@ lanes_scope_diff() {
 # (the matcher wave-build's _lanes_wave_overlap uses). Prints, in this order:
 #   unreadable — <what>                    one per set that cannot be read (no saved brief, an unreadable brief,
 #                                          `plan-waves --touches` failed, no lane-table row) — fail CLOSED: never clear
-#   overlap — <file> shared with <L> (saved brief|reserved Touches)[, …]   one per shared file, sorted — in a per-PR
-#                                          run (`- wave_mode: off`) a file the owner lists in the automation
-#                                          profile's `append_files` is never one (_lanes_sg_append): items append
-#                                          to it, and a real conflict surfaces when the second PR merges
+#   overlap — <file> shared with <L> (saved brief|reserved Touches)[, …]   one per shared file, sorted (never an append file: _lanes_sg_append)
 #   drift — <item> changed since the brief was saved (<old>..<new>)   the requirement read (drift.sh's ONE reader,
 #                                          lane-req-drift; when the lane saved a brief this pass, or the driver's RUN
 #                                          check parked it on drift — a checkpoint re-pick, whose set is then read
@@ -248,16 +245,6 @@ _lanes_sg_req_held() {
 # the file-set kind: SG_REQ (same | accepted | drift | unreadable, empty with no brief and no RUN drift park, and with
 # `_lanes_sg_check noreq` — the file-set check alone, network-free, for a hold whose kind is read from its text) with its
 # printed SG_REQ_LINE (drift / unreadable only) — drift.sh's RD_* hold the pair and the item.
-# _lanes_sg_append <out> — after _lane_ctx: the owner's `append_files` (automation-profile.sh, user scope, read for the
-# primary's repo), one path per line, when the parent run is per-PR (_lanes_sg_perpr); empty otherwise and on any
-# failed read (fail-SAFE: no list = every shared file is an overlap, today's rule). The fill planner reads the same key
-# under the same condition (plan-waves _pw_load_append), so a lane the fill started is never held for that file.
-_lanes_sg_append() {
-  : > "$1"
-  _lanes_sg_perpr || return 0
-  bash "$HERE/automation-profile.sh" get "$LN_PRIMARY" append_files --value 2>/dev/null </dev/null \
-    | jq -r 'if type == "array" then .[] | select(type == "string" and length > 0) else empty end' > "$1" 2>/dev/null || : > "$1"
-}
 _lanes_sg_check() {
   local tmp tab item sl sp si sr sb src f un="" ov rows rf="$LN_DIR/.supervisor/automate/$LN_RUN.md"
   tab="$(printf '\t')"; SG_KIND=""; SG_OUT=""; SG_FILES=""; SG_LANES=""; SG_UNREAD=""; SG_WIDEN=""; SG_REQ=""; SG_REQ_LINE=""
@@ -270,7 +257,7 @@ _lanes_sg_check() {
   elif [ ! -f "$SG_BRIEF" ] || [ ! -r "$SG_BRIEF" ]; then un="$LN_LANE brief ${SG_BRIEF#"$LN_DIR"/}"
   elif ! _lanes_sg_set "$LN_DIR" "$item" "$SG_BRIEF" "$tmp/me"; then un="$LN_LANE Touches (plan-waves --touches failed)"
   fi
-  : > "$tmp/sh"; : > "$tmp/un"
+  : > "$tmp/sh"; : > "$tmp/un"; _lanes_sg_append "$tmp/append"
   [ -z "$un" ] || printf '%s\n' "$un" >> "$tmp/un"
   if [ -z "$un" ]; then
     rows="$(_lanes_sg_wave_rows "$LN_LANE")"
@@ -281,19 +268,14 @@ _lanes_sg_check() {
       if [ -n "$sb" ]; then src="saved brief"; else src="reserved Touches"; fi
       if [ ! -d "$sp" ] || ! _lanes_sg_set "$sp" "$si" "$sb" "$tmp/o"; then printf '%s Touches (plan-waves --touches failed)\n' "$sl" >> "$tmp/un"; continue; fi
       while IFS= read -r f; do
-        [ -n "$f" ] || continue
+        [ -n "$f" ] && ! grep -qxF -- "$f" "$tmp/append" || continue
         if _lanes_is_declared "$f" "$tmp/o"; then printf '%s\t%s (%s)\n' "$f" "$sl" "$src" >> "$tmp/sh"; fi
       done < "$tmp/me"
       while IFS= read -r f; do
-        [ -n "$f" ] || continue
+        [ -n "$f" ] && ! grep -qxF -- "$f" "$tmp/append" || continue
         if _lanes_is_declared "$f" "$tmp/me"; then printf '%s\t%s (%s)\n' "$f" "$sl" "$src" >> "$tmp/sh"; fi
       done < "$tmp/o"
     done <<<"$rows"
-  fi
-  # a per-PR run's append files never count as shared (see _lanes_sg_append)
-  _lanes_sg_append "$tmp/append"
-  if [ -s "$tmp/append" ]; then
-    env LC_ALL=C awk -F'\t' 'NR == FNR { X[$0] = 1; next } !($1 in X)' "$tmp/append" "$tmp/sh" > "$tmp/sh.x" && mv -f "$tmp/sh.x" "$tmp/sh"
   fi
   ov="$(env LC_ALL=C sort -u "$tmp/sh" | awk -F'\t' '{ if (!($1 in L)) { P[++n] = $1; L[$1] = $2 } else L[$1] = L[$1] ", " $2 }
     END { for (i = 1; i <= n; i++) print "overlap — " P[i] " shared with " L[P[i]] }')"
