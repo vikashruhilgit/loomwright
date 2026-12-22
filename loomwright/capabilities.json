@@ -123,7 +123,7 @@
         "value"
       ],
       "never_from_host": false,
-      "refuses": "refuses an unknown key, an invalid value, a key given twice, a checkout with no owner/repo origin, an unavailable or malformed profile store, a held writer lock and an owner-only key (risk_paths) set from inside a run or lane (exit 1, one automation_profile_refused line, nothing written); every change it makes is logged by studio",
+      "refuses": "refuses an unknown key, an invalid value, a key given twice, a checkout with no owner/repo origin, an unavailable or malformed profile store, a held writer lock and an owner-only key (risk_paths, append_files) set from inside a run or lane (exit 1, one automation_profile_refused line, nothing written); every change it makes is logged by studio",
       "report": null,
       "script": "scripts/automation-profile.sh"
     },
@@ -140,7 +140,7 @@
         "route"
       ],
       "never_from_host": false,
-      "refuses": "refuses a route not <seat>=<provider>[:<model>], an unknown seat, a bad provider or model name, a provider the check does not grade usable for that seat and a write seat in a repo that refuses routed edits (one REFUSED line, exit 0, nothing written); re-runs setup-providers.sh check when it names a non-Claude provider, which sends one fixed prompt (no repo content) to each installed provider CLI",
+      "refuses": "refuses a route not <seat>=<provider>[:<model>], an unknown seat, a bad provider or model name, a provider the check does not grade usable for that seat and a write seat in a repo that refuses routed edits (one REFUSED line, exit 0, nothing written); runs setup-providers.sh check --reuse when it names a non-Claude provider, which sends one fixed prompt (no repo content) to each installed provider CLI except one whose passing verdict it reuses under the reuse window (setup-providers.sh header), and says so",
       "report": null,
       "script": "scripts/setup-routing.sh"
     },
@@ -157,7 +157,7 @@
         "routes"
       ],
       "never_from_host": false,
-      "refuses": "refuses a list holding an empty item or any route not <seat>=<provider>[:<model>], an unknown seat, a bad provider or model name, a provider the check does not grade usable for that seat and a write seat in a repo that refuses routed edits; one bad item refuses the whole list (one REFUSED line, exit 0, nothing written); routes every listed seat in one write and runs setup-providers.sh check at most once for the whole list when it names a non-Claude provider, which sends one fixed prompt (no repo content) to each installed provider CLI",
+      "refuses": "refuses a list holding an empty item or any route not <seat>=<provider>[:<model>], an unknown seat, a bad provider or model name, a provider the check does not grade usable for that seat and a write seat in a repo that refuses routed edits; one bad item refuses the whole list (one REFUSED line, exit 0, nothing written); routes every listed seat in one write and runs setup-providers.sh check --reuse at most once for the whole list when it names a non-Claude provider, which sends one fixed prompt (no repo content) to each installed provider CLI except one whose passing verdict it reuses under the reuse window (setup-providers.sh header), and says so",
       "report": null,
       "script": "scripts/setup-routing.sh"
     },
@@ -191,7 +191,7 @@
         "provider"
       ],
       "never_from_host": false,
-      "refuses": "refuses claude, a bad provider name, a provider the check does not grade usable and a repo with no slug (one REFUSED line, exit 0, nothing written); the grant lets read seats send this repo's prompts to the provider; re-runs setup-providers.sh check when it names a non-Claude provider, which sends one fixed prompt (no repo content) to each installed provider CLI",
+      "refuses": "refuses claude, a bad provider name, a provider the check does not grade usable and a repo with no slug (one REFUSED line, exit 0, nothing written); the grant lets read seats send this repo's prompts to the provider; runs setup-providers.sh check --reuse when it names a non-Claude provider, which sends one fixed prompt (no repo content) to each installed provider CLI except one whose passing verdict it reuses under the reuse window (setup-providers.sh header), and says so",
       "report": null,
       "script": "scripts/setup-routing.sh"
     },
@@ -208,7 +208,7 @@
         "write_grant"
       ],
       "never_from_host": false,
-      "refuses": "refuses a value not <write-seat>=<provider>, claude, a provider the check does not grade usable for write seats and a repo that refuses routed edits (one REFUSED line, exit 0, nothing written); the write grant lets that write seat send the files it reads to the provider and apply its edits here; re-runs setup-providers.sh check when it names a non-Claude provider, which sends one fixed prompt (no repo content) to each installed provider CLI",
+      "refuses": "refuses a value not <write-seat>=<provider>, claude, a provider the check does not grade usable for write seats and a repo that refuses routed edits (one REFUSED line, exit 0, nothing written); the write grant lets that write seat send the files it reads to the provider and apply its edits here; runs setup-providers.sh check --reuse when it names a non-Claude provider, which sends one fixed prompt (no repo content) to each installed provider CLI except one whose passing verdict it reuses under the reuse window (setup-providers.sh header), and says so",
       "report": null,
       "script": "scripts/setup-routing.sh"
     },
