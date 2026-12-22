@@ -224,10 +224,10 @@ ab_fit() { (cd "$AR" && env "${SCRUB[@]}" STUB_DIR="$S" HOME="$T/home" TMPDIR="$
   "$BASH" "$HERE/automate-budget.sh" fit --run-file "$RF" --run-id ub-run --root "$AR" -- item-a 2>/dev/null); }
 : > "$S/argv.log"
 AB="$(ab_fit)"
-check $(printf '%s\n' "$AB" | grep -qx 'start=1' && printf '%s\n' "$AB" | grep -q '^progress=.* budget: off (no budget source configured)$' && nolog; echo $?) \
+check $(grep -qx 'start=1' <<<"$AB" && grep -q '^progress=.* budget: off (no budget source configured)$' <<<"$AB" && nolog; echo $?) \
   "automate-budget.sh fit with no command ⇒ start=1, budget: off (no budget source configured), nothing run" "$(printf '%s' "$AB" | tr '\n' '|')"
 AB="$(ab_fit "$ENV_CMD=$NOX")"
-check $(printf '%s\n' "$AB" | grep -qx 'start=1' && printf '%s\n' "$AB" | grep -q "^progress=.* budget: unknown (.*no budget command: $ENV_CMD is not executable; source=none) — fail-open, starting 1$" && nolog; echo $?) \
+check $(grep -qx 'start=1' <<<"$AB" && grep -q "^progress=.* budget: unknown (.*no budget command: $ENV_CMD is not executable; source=none) — fail-open, starting 1$" <<<"$AB" && nolog; echo $?) \
   "automate-budget.sh fit with a non-executable command ⇒ start=1, the one-unit unknown line, nothing run" "$(printf '%s' "$AB" | tr '\n' '|')"
 
 echo "== W: the watchdog =="
@@ -306,7 +306,7 @@ ub "$ENV_SW=on" STUB_BUDGET_OUT="$FIT" -- fit --estimate 0.8
 check $([[ "$OUT" == "verdict=fits "* ]] && [ -s "$S/argv.log" ]; echo $?) "any other switch value asks the command" "out=$OUT"
 : > "$S/argv.log"
 AB="$(ab_fit "$ENV_CMD=$STUB" "$ENV_SW=off")"
-check $(printf '%s\n' "$AB" | grep -qx 'start=1' && printf '%s\n' "$AB" | grep -q "^progress=.* budget: off ($ENV_SW=off)$" && nolog; echo $?) \
+check $(grep -qx 'start=1' <<<"$AB" && grep -q "^progress=.* budget: off ($ENV_SW=off)$" <<<"$AB" && nolog; echo $?) \
   "automate-budget.sh fit with the switch off ⇒ start=1, its off line, the command never runs" "$(printf '%s' "$AB" | tr '\n' '|')"
 
 echo "== E: one line, exit 0, on every path =="
