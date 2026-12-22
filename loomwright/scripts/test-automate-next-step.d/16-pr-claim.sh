@@ -8,12 +8,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 fi
 #
 # THE CASES: golden fixtures given a github.com origin and opted IN to the claim scope (the runner's shared setup
-# keeps every other part out of it). The REAL claim entry (adapters/pr-claim.sh) runs against a claim gh stub —
-# a comment store plus a call log, handing every other gh call to the fixture's table stub. Every vendor string a
-# stub needs (the four setting names, the claim-step path, the guard marker) comes from `pr-claim.sh seams`, so this
-# file names none of them: the CLI stub is `park-cli`, named only through the env_cli setting. The claim-step stub
-# (run by a `node` stub) and the CLI stub log argv, stdin and their holder env to one shared log. `gate-eval` is a
-# SPY (argv + its env's holder to rec.log, prints P16_GATE): the real gate has its own suites and stays unchanged.
+# keeps every other part out of it). The REAL core claim helper (scripts/pr-claim.sh) runs against a claim gh stub —
+# a comment store plus a call log, handing every other gh call to the fixture's table stub. Every case names the
+# on-park hook stub `park-hook` in LOOMWRIGHT_CLAIM_ON_PARK (a leg that wants no hook unsets it); the hook logs its
+# env words, argv count, stdin and the holder env to one shared log beside the gh calls, so one log gives the order
+# of hook, marker delete and parked label. `gate-eval` is a SPY (argv + its env's holder to rec.log, prints
+# P16_GATE): the real gate has its own suites and stays unchanged.
 # LEGS (each names its acceptance criterion; PIN turns red under the brief's Pin mutations rows):
 #   H1–H5  holder: written once in scope (generated, or the session's); invalid ⇒ the stop, nothing written, no
 #          lock; --inline-phases unset ⇒ the stop before any claim read; fresh phases ⇒ coordinator_holder
@@ -24,14 +24,14 @@ fi
 #   F1–F3  fix-now: take before the re-drain spawn, its drain_invocation flagged; held ⇒ claimed; fresh phases with
 #          coordinator_holder absent ⇒ `fix-now unavailable: holder not in this session`
 #   R1     the G1 park resumed: RECONCILE takes the claim again and re-enters gate-eval (no stop, no second drain)
-#   G1–G9  gate: assert first (failed ⇒ claimed, gate-eval not called); gate-eval with the holder in its env; PARK ⇒
-#          one handover, label, one send (body), Progress; dev bot none; refused; no checkout; no CLI; CLI fails
-#   G10    the receiver not accepting (exit 11) ⇒ no handover; release, label, one status send to the stand-in; the
-#          driver reads the new result line unchanged (Progress 'handoff: sent not_accepting'). The claim-step stub
-#          answers `receiver` (accepting, exit 0, unless STUB_RCV_RC) into rcv.log only — never a `>>> claim-step`
-#          block or a cs.log line, and it ignores STUB_CS_OUT / STUB_CS_RC — so G2, G4 and G7 keep their pins
-#   E1–E3  MERGE, safe awaiting_merge, escalated ⇒ plain release, the claim-step and CLI logs empty
-#   M1     --merge-parked: take before its gate; PARK ⇒ the same single handover + send
+#   G1     gate: assert first (failed ⇒ claimed, gate-eval not called); gate-eval with the holder in its env
+#   G2–G10 the park line read back (E3): the hook `{"ok": true}` ⇒ label, no marker deleted, Progress 'claim handed
+#          over by the on-park hook (handover: done, parked label: added)', no session-log line; every other
+#          answer ⇒ release, then label, Progress 'claim released (handover: <h>, parked label: <p>, <reason>)' and
+#          one pr_claim_handoff line (its key set unchanged, handoff "none"): no hook; hook failed; not executable;
+#          head unreadable; not ok; no answer; timeout; a failed delete's release note kept beside the reason
+#   E1–E3  MERGE, safe awaiting_merge, escalated ⇒ plain release, no hook run
+#   M1     --merge-parked: take before its gate; PARK ⇒ the same single hook run
 #   M2/M2c --merge-parked, no claim_holder line, in scope: a refused session holder ⇒ claim_unreadable, no gate-eval
 #          (fail CLOSED); control: a valid one ⇒ the in-memory holder takes, gate-eval runs
 #   P1     no push to the base from the done termination's trail and SYNC's closeout (wave-build's push: W1z of
@@ -42,19 +42,12 @@ fi
 #   L1     prompt-lint: no instruction printed by this part carries a holder command prefix
 echo "-- PC. pr-claim 03: the run's claim across the drain and the gate"
 
-P16_SUT="$HERE/adapters/pr-claim.sh"
+P16_SUT="$HERE/pr-claim.sh"
 P16_NOW=1795867200   # 2026-11-28T12:00:00Z
 P16_NOW_ISO="$(jq -nr --argjson t "$P16_NOW" '$t | todate')"
 P16_ME="loomwright@pc16-host/run-1"
 P16_RIVAL="other-bot@pc16/run-9"
 P16_INSTR="$WORK/p16-instructions.log"; : > "$P16_INSTR"
-# the setting names, read from the adapter (never written here)
-P16_SEAMS="$(bash "$P16_SUT" seams)"
-p16_seam() { printf '%s\n' "$P16_SEAMS" | sed -n "s/^$1=//p"; }
-P16_CLI_VAR="$(p16_seam env_cli)"; P16_CK_VAR="$(p16_seam env_checkout)"
-P16_DEV_VAR="$(p16_seam env_dev_bot)"; P16_MB_VAR="$(p16_seam env_merge_bot)"
-P16_CS_REL="$(p16_seam claim_step_rel)"
-P16_CLI_ABSENT_WHY="$(printf '%s' "$P16_CLI_VAR" | sed 's/_CLI_COMMAND$//' | tr '[:upper:]' '[:lower:]')_unavailable"
 
 # the claim gh stub: the comment store (claims), the park's head read; anything else ⇒ the case's table stub
 P16_GH_BODY='#!/usr/bin/env bash
@@ -84,29 +77,22 @@ case "$method $path" in
     jq -c --argjson id "$id" ".[] | select(.id == \$id)" "$C" ;;
   "PATCH "*) id="${path##*/}"; upd --argjson id "$id" --arg b "${field#body=}" "map(if .id == \$id then .body = \$b else . end)"
     jq -c --argjson id "$id" ".[] | select(.id == \$id)" "$C" ;;
-  "DELETE "*"/comments/"*) id="${path##*/}"; upd --argjson id "$id" "map(select(.id != \$id))" ;;
+  "DELETE "*"/comments/"*) id="${path##*/}"; upd --argjson id "$id" "map(select(.id != \$id))"; printf "delete\n" >> "$S/shared.log" ;;
   "POST "*"/labels") printf "%s\n" "${field#*=}" >> "$S/labels"; echo "[]" ;;
   "DELETE "*"/labels/"*) echo "[]" ;;
 esac
 exit 0
 '
-P16_CS_BODY='S="${STUB_DIR:?}"
-if [ "${1:-}" = receiver ]; then
-  printf "%s\n" "$*" >> "$S/rcv.log"; rc="${STUB_RCV_RC:-0}"
-  [ "$rc" != 0 ] || printf "{\"v\": 1, \"receiver\": \"%s\", \"accepting\": true, \"reason\": \"switched on\", \"since\": \"2026-12-01T10:00:00.000Z\"}\n" "${3:-}"
-  exit "$rc"
-fi
-{ echo ">>> claim-step"; for a in "$@"; do printf "argv: %s\n" "$a"; done; printf "holder: %s\n" "${LOOMWRIGHT_CLAIM_HOLDER-unset}"; echo "<<< claim-step"; } >> "$S/shared.log"
-printf "%s\n" "$*" >> "$S/cs.log"
-if [ -n "${STUB_CS_OUT+x}" ]; then printf "%s\n" "$STUB_CS_OUT"; exit "${STUB_CS_RC:-0}"; fi
-printf "{\"ok\": true}\n"
-'
-P16_CLI_BODY='#!/usr/bin/env bash
-S="${STUB_DIR:?}"
-{ echo ">>> cli"; for a in "$@"; do printf "argv: %s\n" "$a"; done; printf "holder: %s\n" "${LOOMWRIGHT_CLAIM_HOLDER-unset}"; echo "<<< cli"; } >> "$S/shared.log"
-printf "%s\n" "$*" >> "$S/cli.log"; cat > "$S/cli.body"
-[ -z "${STUB_CLI_ERR:-}" ] || printf "%s\n" "$STUB_CLI_ERR" >&2
-exit "${STUB_CLI_RC:-0}"
+# the on-park hook stub: logs its env words, argv count, stdin and the holder env; answers STUB_HOOK_OUT (default
+# {"ok": true}; `none` = no output) after STUB_HOOK_SLEEP seconds, exit STUB_HOOK_RC
+P16_HOOK_BODY='#!/usr/bin/env bash
+S="${STUB_DIR:?}"; in="$(cat)"
+{ echo ">>> hook"; printf "env: repo=%s pr=%s holder=%s head=%s reason=%s\n" "${repo-unset}" "${pr-unset}" "${holder-unset}" "${head-unset}" "${reason-unset}"
+  printf "argc: %s\nstdin: %s\nholder-env: %s\n" "$#" "$in" "${LOOMWRIGHT_CLAIM_HOLDER-unset}"; echo "<<< hook"; } >> "$S/shared.log"
+printf "hook %s\n" "${reason-unset}" >> "$S/hook.log"
+[ -z "${STUB_HOOK_SLEEP:-}" ] || sleep "$STUB_HOOK_SLEEP"
+case "${STUB_HOOK_OUT:-}" in none) ;; "") printf "{\"ok\": true}\n" ;; *) printf "%s\n" "$STUB_HOOK_OUT" ;; esac
+exit "${STUB_HOOK_RC:-0}"
 '
 
 # p16_spy — a scripts/ dir: the real driver + a helper spy whose gate-eval logs and prints $P16_GATE
@@ -128,18 +114,16 @@ P16_D="$(p16_spy)"
 p16_case() {
   new_scratch "$FIX/$1" || return 1
   git -C "$CASE_ROOT" remote add origin https://github.com/vikashruhilgit/loomwright.git >/dev/null 2>&1
-  P16_S="$CASE_DIR/claim"; mkdir -p "$P16_S" "$CASE_DIR/ck/${P16_CS_REL%/*}"
+  P16_S="$CASE_DIR/claim"; mkdir -p "$P16_S"
   echo '[]' > "$P16_S/comments.json"; : > "$P16_S/labels"; : > "$P16_S/gh.log"; : > "$P16_S/shared.log"
-  : > "$P16_S/cs.log"; : > "$P16_S/cli.log"; : > "$P16_S/node.log"; : > "$P16_S/rcv.log"; echo 2000 > "$P16_S/nextid"
-  printf '%s' "$P16_GH_BODY" > "$CASE_BIN/claim-gh"; printf '%s' "$P16_CLI_BODY" > "$CASE_BIN/park-cli"
-  printf '#!/usr/bin/env bash\nprintf "node %%s\\n" "$*" >> "${STUB_DIR:?}/node.log"\nexec bash "$@"\n' > "$CASE_BIN/node"
-  printf '%s' "$P16_CS_BODY" > "$CASE_DIR/ck/$P16_CS_REL"
-  chmod +x "$CASE_BIN/claim-gh" "$CASE_BIN/park-cli" "$CASE_BIN/node"
+  : > "$P16_S/hook.log"; echo 2000 > "$P16_S/nextid"
+  printf '%s' "$P16_GH_BODY" > "$CASE_BIN/claim-gh"; printf '%s' "$P16_HOOK_BODY" > "$CASE_BIN/park-hook"
+  chmod +x "$CASE_BIN/claim-gh" "$CASE_BIN/park-hook"
   R_SEAMS="$CASE_DIR/p16.seams"
   printf '%s\n' "LOOMWRIGHT_CLAIM_OWNERS=vikashruhilgit" "LOOMWRIGHT_GH_BIN=$CASE_BIN/claim-gh" "P16_TABLE_GH=$CASE_BIN/gh" \
     "STUB_DIR=$P16_S" "STUB_CREATED_AT=$P16_NOW_ISO" "LOOMWRIGHT_CLAIM_NOW=$P16_NOW" "LOOMWRIGHT_CLAIM_HOLDER=" \
-    "LOOMWRIGHT_CLAIM_WATCHDOG_S=5" "LOOMWRIGHT_CLAUDE_SETTINGS=$CASE_DIR/no-settings.json" \
-    "$P16_CLI_VAR=$CASE_BIN/park-cli" "$P16_CK_VAR=$CASE_DIR/ck" "$P16_DEV_VAR=" "$P16_MB_VAR=" > "$R_SEAMS"
+    "LOOMWRIGHT_CLAIM_WATCHDOG_S=5" "LOOMWRIGHT_CLAIM_TRUSTED_BOTS=" \
+    "LOOMWRIGHT_CLAIM_ON_PARK=$CASE_BIN/park-hook" > "$R_SEAMS"
   if [ "${2:-1}" = 1 ]; then p16_holder_line "$P16_ME"; fi
   return 0
 }
@@ -156,11 +140,12 @@ p16_marker() { # <holder> <lease epoch> — a live claim comment in the store
 p16_call() { ns_call "$@"; printf '%s\n' "$NC_OUT" >> "$P16_INSTR"; }
 p16_prog() { sed -n '/^## Progress/,$p' "$CASE_RF"; }
 p16_cur() { sed -n '/^## Current/,/^## /p' "$CASE_RF"; }
-p16_quiet() { [ ! -s "$P16_S/cs.log" ] && [ ! -s "$P16_S/cli.log" ] && [ ! -s "$P16_S/node.log" ]; }   # no handover, no send
+p16_quiet() { [ ! -s "$P16_S/hook.log" ]; }   # no hook run (every case names one, so a stray --parked would run it)
 p16_takes() { grep -c '^POST repos/vikashruhilgit/loomwright/issues/[0-9]*/comments ' "$P16_S/gh.log" || true; }
-p16_order() { awk '/^>>> / { print $2 } /^gh POST .*\/labels$/ { print "label" }' "$P16_S/shared.log" | tr '\n' ' '; }
-p16_cs_argv() { awk '/^>>> claim-step/ { on = 1; next } /^<<< / { on = 0 } on && /^argv: / { printf "%s ", substr($0, 7) } on && /^holder: / { h = substr($0, 9) } END { printf "holder=%s", h }' "$P16_S/shared.log"; }
-p16_cli_argv() { awk '/^>>> cli/ { on = 1; next } /^<<< / { on = 0 } on && /^argv: / { printf "%s ", substr($0, 7) }' "$P16_S/shared.log"; }
+# the order of the park's effects: `hook` (the hook ran), `delete` (a marker deleted), `label` (a label added)
+p16_order() { awk '/^>>> / { print $2 } /^delete$/ { print "delete" } /^gh POST .*\/labels$/ { print "label" }' "$P16_S/shared.log" | tr '\n' ' '; }
+p16_hook() { awk '/^>>> hook/ { on = 1; next } /^<<< / { on = 0 } on { printf "%s|", $0 }' "$P16_S/shared.log"; }   # the hook's log, one line
+p16_log() { tail -n 1 "$CASE_ROOT/.supervisor/logs/auto-2026-11-29-120000.jsonl" 2>/dev/null | jq -c '[.event, .handover, .handoff, .reason, .pr]' 2>/dev/null; }
 
 GE_PR=https://github.com/vikashruhilgit/loomwright/pull/555
 GE_READY='{"drain_result":"READY","termination_reason":"converged","ready_sha":"eb0e123e1584184cca438b53ed5145da79825acc"}'
@@ -268,7 +253,7 @@ if p16_case drain-owned-drain-started; then
      && grep -q '^lock release' "$CASE_DIR/rec.log" && ! grep -q 'owned drain started' <(p16_prog | tail -n 2) && p16_quiet; then
     ok "D3 (AC held, PIN claimed enum) held by another ⇒ run-level park claimed ('claimed by <holder> (lease until <ts>)'), item still running, lock released, no drain, no handover"
   else no "D3 held park: out=$NC_OUT err=$NC_ERR"; fi
-  # the claimed park ended: the plain release ran (no --parked: the claim-step and CLI logs stay empty) — then a
+  # the claimed park ended: the plain release ran (no --parked: the hook log stays empty) — then a
   # later take, once the rival is gone, clears the run-level reason
   jq '[]' "$P16_S/comments.json" > "$P16_S/c.t" && mv "$P16_S/c.t" "$P16_S/comments.json"
   bash "$H" current-set "$CASE_RF" --status running >/dev/null 2>&1; sed -i.b 's/^## Status: paused/## Status: running/' "$CASE_RF"
@@ -333,64 +318,67 @@ if p16_case gate-eval-merge; then
   p16_call "$P16_D" --result "$GE_READY"
   if grep -q "^helper gate-eval gate-eval $GE_PR .* holder=$P16_ME\$" "$CASE_DIR/rec.log" && [ "$(jq length "$P16_S/comments.json")" = 0 ] \
      && grep -q '^DELETE repos/vikashruhilgit/loomwright/issues/comments/50 ' "$P16_S/gh.log" && p16_quiet && ! grep -q 'claim handed\|claim released' "$CASE_RF"; then
-    ok "E1 (AC MERGE) gate-eval runs with LOOMWRIGHT_CLAIM_HOLDER set to the run's holder in its env; MERGE ⇒ plain release, no handover, no send"
-  else no "E1 MERGE: rec=$(cat "$CASE_DIR/rec.log") gh=$(cat "$P16_S/gh.log") cs=$(cat "$P16_S/cs.log")"; fi
+    ok "E1 (AC MERGE) gate-eval runs with LOOMWRIGHT_CLAIM_HOLDER set to the run's holder in its env; MERGE ⇒ plain release, no hook run"
+  else no "E1 MERGE: rec=$(cat "$CASE_DIR/rec.log") gh=$(cat "$P16_S/gh.log") hook=$(cat "$P16_S/hook.log")"; fi
 else no "E1 case not built"; fi
 
-if g_park "$P16_DEV_VAR=lw-dev"; then
+P16_HEAD=0123456789abcdef0123456789abcdef01234567
+P16_REASON="checks not green (ci pending; claude-review queued)"
+if g_park; then
   G2_CUR="$(p16_cur)"; G2_RC="$NC_RC"
-  body="$(cat "$P16_S/cli.body" 2>/dev/null)"
-  if [ "$(wc -l < "$P16_S/cs.log" | tr -d ' ')" = 1 ] && [ "$(wc -l < "$P16_S/cli.log" | tr -d ' ')" = 1 ] \
-     && [ "$(p16_cs_argv)" = "handover --repo vikashruhilgit/loomwright --pr 555 --to pr-merge --lease-minutes 60 holder=$P16_ME" ] \
-     && case "$(p16_cli_argv)" in *"--to bot:pr-merge --type status --subject loomwright-handoff vikashruhilgit/loomwright#555 --body-file - ") true ;; *) false ;; esac \
-     && [ "$(p16_order)" = "claim-step label cli " ] \
-     && grep -qx 'dev-bot: lw-dev' <<<"$body" && grep -qx "holder: $P16_ME" <<<"$body" && grep -qx 'round: 1' <<<"$body" \
-     && grep -qxF 'reason: checks not green (ci pending; claude-review queued)' <<<"$body" \
-     && grep -qF 'claim handed to pr-merge (handover: done, parked label: added, handoff: sent)' "$CASE_RF" \
+  if [ "$(wc -l < "$P16_S/hook.log" | tr -d ' ')" = 1 ] && [ "$(p16_order)" = "hook label " ] && [ "$(jq length "$P16_S/comments.json")" = 1 ] \
+     && [ "$(p16_hook)" = "env: repo=vikashruhilgit/loomwright pr=555 holder=$P16_ME head=$P16_HEAD reason=$P16_REASON|argc: 0|stdin: |holder-env: $P16_ME|" ] \
+     && grep -qF 'claim handed over by the on-park hook (handover: done, parked label: added)' "$CASE_RF" \
      && grep -q '^- item: .* | status: awaiting_merge | ' "$CASE_RF" && grep -q 'parked awaiting_merge .* — gate-eval PARK: checks not green' "$CASE_RF" \
      && [ ! -s "$CASE_ROOT/.supervisor/logs/auto-2026-11-29-120000.jsonl" ]; then
-    ok "G2 (AC Gate, PIN --parked) gate-eval PARK ⇒ one handover --to pr-merge, the label, ONE send (status, loomwright-handoff subject, body: dev-bot, holder, round 1, reason verbatim); Progress 'claim handed to pr-merge'"
-  else no "G2 park handover: order=$(p16_order) cs=$(p16_cs_argv) cli=$(p16_cli_argv) body=$body prog=$(p16_prog | tail -n 3)"; fi
+    ok "G2 (AC E3, PIN hook takeover) gate-eval PARK, the hook answers {\"ok\": true} ⇒ one hook run as the run's holder (env words: repo, pr, holder, head, reason verbatim; no argv, no stdin), the label, no marker deleted; Progress 'claim handed over by the on-park hook (handover: done, parked label: added)', no session-log line"
+  else no "G2 hook takeover: order=$(p16_order) hook=$(p16_hook) comments=$(jq length "$P16_S/comments.json") prog=$(p16_prog | tail -n 3)"; fi
 else no "G2 case not built"; fi
-if g_park; then
-  if grep -qx 'dev-bot: none' "$P16_S/cli.body"; then ok "G3 (AC Gate) the dev-bot setting unset ⇒ body dev-bot: none"
-  else no "G3 dev-bot: $(cat "$P16_S/cli.body")"; fi
-fi
-if g_park "STUB_CS_OUT={\"ok\": false, \"reason\": \"lost-race\"}" "STUB_CS_RC=1"; then
-  l="$(tail -n 1 "$CASE_ROOT/.supervisor/logs/auto-2026-11-29-120000.jsonl" 2>/dev/null)"
-  if [ ! -s "$P16_S/cli.log" ] && grep -qF 'claim released (handover: refused, parked label: added, handoff: skipped lost-race)' "$CASE_RF" \
-     && [ "$(printf '%s' "$l" | jq -c '[.event, .handover, .handoff, .reason, .pr]')" = "[\"pr_claim_handoff\",\"refused\",\"skipped\",\"lost-race\",\"$GE_PR\"]" ]; then
-    ok "G4 (AC refused) the handover refused (lost-race) ⇒ release, label, NO send; Progress 'claim released (… refused … skipped lost-race)'; one pr_claim_handoff session-log line"
-  else no "G4 refused: cli=$(cat "$P16_S/cli.log") prog=$(p16_prog | tail -n 2) log=$l"; fi
-fi
-if g_park "$P16_CK_VAR="; then
-  if [ ! -s "$P16_S/node.log" ] && grep -qF 'claim released (handover: skipped, parked label: added, handoff: skipped claim_step_unavailable)' "$CASE_RF"; then
-    ok "G5 (AC no checkout) no checkout resolved ⇒ no node call; Progress 'handover: skipped, … handoff: skipped claim_step_unavailable'"
-  else no "G5 no checkout: node=$(cat "$P16_S/node.log") prog=$(p16_prog | tail -n 2)"; fi
-fi
-if g_park "$P16_CLI_VAR=$CASE_BIN/absent-cli"; then
-  if [ ! -s "$P16_S/cs.log" ] && grep -qF "claim released (handover: skipped, parked label: added, handoff: skipped $P16_CLI_ABSENT_WHY)" "$CASE_RF" \
-     && [ "$(p16_cur)" = "${G2_CUR:-x}" ] && [ "$NC_RC" = "${G2_RC:-x}" ] \
-     && grep -q '"event":"pr_claim_handoff"' "$CASE_ROOT/.supervisor/logs/auto-2026-11-29-120000.jsonl" \
-     && grep -q '^DELETE repos/.*/issues/comments/50 ' "$P16_S/gh.log" && grep -q 'loomwright:parked' "$P16_S/labels"; then
-    ok "G6 (AC CLI absent) no CLI ⇒ no handover, release then label; the park block and exit code identical to G2's; one pr_claim_handoff line"
-  else no "G6 cli absent: prog=$(p16_prog | tail -n 2) cur-same=$([ "$(p16_cur)" = "${G2_CUR:-x}" ] && echo y)"; fi
-fi
-if g_park "STUB_CLI_RC=1" "STUB_CLI_ERR=send refused: bot offline"; then
-  if [ "$(p16_order)" = "claim-step label cli claim-step " ] && grep -qF 'claim released (handover: done, parked label: added, handoff: failed send refused: bot offline)' "$CASE_RF" \
-     && grep -q '^DELETE repos/' "$P16_S/gh.log"; then
-    ok "G7 (AC send fails) the CLI exits 1 ⇒ handover, label, send, hand-back, release; Progress 'handoff: failed <first stderr line>'"
-  else no "G7 send fails: order=$(p16_order) prog=$(p16_prog | tail -n 2)"; fi
-fi
-if g_park "$P16_DEV_VAR=lw-dev" "STUB_RCV_RC=11"; then
-  l="$(tail -n 1 "$CASE_ROOT/.supervisor/logs/auto-2026-11-29-120000.jsonl" 2>/dev/null)"
-  if [ ! -s "$P16_S/cs.log" ] && [ "$(cat "$P16_S/rcv.log")" = "receiver --to pr-merge" ] && [ "$(wc -l < "$P16_S/cli.log" | tr -d ' ')" = 1 ] \
-     && case "$(p16_cli_argv)" in *"--to bot:lw-dev --type status --subject loomwright-handoff vikashruhilgit/loomwright#555 --body-file - ") true ;; *) false ;; esac \
-     && [ "$(p16_order)" = "label cli " ] && grep -q '^DELETE repos/vikashruhilgit/loomwright/issues/comments/50 ' "$P16_S/gh.log" \
-     && grep -qF 'claim released (handover: skipped, parked label: added, handoff: sent not_accepting)' "$CASE_RF" \
-     && [ "$(printf '%s' "$l" | jq -c '[.event, .handover, .handoff, .reason]')" = '["pr_claim_handoff","skipped","sent","not_accepting"]' ]; then
-    ok "G10 (AC receiver, PIN not_accepting) the receiver not accepting (exit 11) ⇒ no handover; release, label, ONE status send to the stand-in (the dev bot); Progress 'claim released (handover: skipped, parked label: added, handoff: sent not_accepting)'"
-  else no "G10 receiver not accepting: rcv=$(cat "$P16_S/rcv.log") cs=$(cat "$P16_S/cs.log") order=$(p16_order) cli=$(p16_cli_argv) prog=$(p16_prog | tail -n 2) log=$l"; fi
+# g_refused <leg> <handover> <reason> <want order> <label> — a non-done park: the Progress line, then release before
+# the label, and one pr_claim_handoff line with the key set unchanged and handoff "none"
+g_refused() {
+  local w="claim released (handover: $2, parked label: added, $3)" lg
+  lg="$(p16_log)"
+  if grep -qF "$w" "$CASE_RF" && [ "$(p16_order)" = "$4" ] && [ "$(jq length "$P16_S/comments.json")" = 0 ] \
+     && [ "$lg" = "[\"pr_claim_handoff\",\"$2\",\"none\",\"$3\",\"$GE_PR\"]" ] \
+     && grep -q '^- item: .* | status: awaiting_merge | ' "$CASE_RF" && [ "$(p16_cur)" = "${G2_CUR:-x}" ] && [ "$NC_RC" = "${G2_RC:-x}" ]; then
+    ok "$1 (AC E3${6:-}) $5 ⇒ release, then label (order '$4'); Progress '$w'; one pr_claim_handoff line (handoff \"none\"); the park block and exit code identical to G2's"
+  else no "$1 $5: order=$(p16_order) comments=$(jq length "$P16_S/comments.json") log=$lg prog=$(p16_prog | tail -n 2) cur-same=$([ "$(p16_cur)" = "${G2_CUR:-x}" ] && echo y)"; fi
+}
+if g_park "LOOMWRIGHT_CLAIM_ON_PARK="; then
+  g_refused G3 skipped no_hook "delete label " "no hook set" ", PIN handoff none"
+  if [ -s "$P16_S/hook.log" ] || grep -q '^PRVIEW ' "$P16_S/gh.log"; then no "G3b no hook: the hook ran or the head was read: $(cat "$P16_S/hook.log") $(grep PRVIEW "$P16_S/gh.log")"
+  else ok "G3b … with no hook set nothing runs and the head is not read"; fi
+else no "G3 case not built"; fi
+if g_park 'STUB_HOOK_OUT={"ok":false}' "STUB_HOOK_RC=1"; then
+  g_refused G4 refused hook_failed "hook delete label " "the hook exits 1 with {\"ok\":false}"
+else no "G4 case not built"; fi
+if p16_case gate-eval-merge && printf '#!/bin/sh\n' > "$CASE_DIR/not-exec"; then
+  p16_marker "$P16_ME" $((P16_NOW + 1800))
+  p16_seam_set "P16_GATE=PARK: $P16_REASON" "LOOMWRIGHT_CLAIM_ON_PARK=$CASE_DIR/not-exec"
+  p16_call "$P16_D" --non-interactive --session-id auto-2026-11-29-120000 --result "$GE_READY"
+  g_refused G5 skipped hook_not_executable "delete label " "the hook setting names a file that is not executable"
+else no "G5 case not built"; fi
+if g_park "STUB_HEAD=not-a-sha"; then
+  g_refused G6 skipped head_unreadable "delete label " "the head read is not 40 hex"
+  [ ! -s "$P16_S/hook.log" ] && ok "G6b … the hook never ran" || no "G6b the hook ran on an unreadable head: $(cat "$P16_S/hook.log")"
+else no "G6 case not built"; fi
+if g_park 'STUB_HOOK_OUT={"ok":"true"}'; then
+  g_refused G7 refused hook_not_ok "hook delete label " "the hook answers {\"ok\":\"true\"} (a string, not the boolean)"
+else no "G7 case not built"; fi
+if g_park "STUB_HOOK_OUT=none"; then
+  g_refused G8 refused hook_no_answer "hook delete label " "the hook exits 0 with no output"
+else no "G8 case not built"; fi
+if g_park "LOOMWRIGHT_CLAIM_WATCHDOG_S=1" "STUB_HOOK_SLEEP=6"; then
+  g_refused G9 refused timeout "hook delete label " "the hook outlives the watchdog"
+else no "G9 case not built"; fi
+# G10: a marker delete that fails (twice: its one retry, with no delay, too) ⇒ the release note stays beside the reason
+if g_park "LOOMWRIGHT_CLAIM_ON_PARK=" "LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS=0" "STUB_FAIL=DELETE#1 DELETE#2"; then
+  lg="$(p16_log)"
+  if grep -qF 'claim released (handover: skipped, parked label: added, no_hook delete_failed=1)' "$CASE_RF" \
+     && [ "$lg" = "[\"pr_claim_handoff\",\"skipped\",\"none\",\"no_hook delete_failed=1\",\"$GE_PR\"]" ]; then
+    ok "G10 (AC E3) a failed marker delete ⇒ Progress 'claim released (handover: skipped, parked label: added, no_hook delete_failed=1)': the release note kept beside the reason, in the log line too"
+  else no "G10 release note: log=$lg prog=$(p16_prog | tail -n 2)"; fi
 else no "G10 case not built"; fi
 
 # ---- E: every other ending releases plainly ------------------------------------------------------------------
@@ -398,14 +386,14 @@ if p16_case park-first-ready-park; then
   p16_marker "$P16_ME" $((P16_NOW + 1800))
   p16_call "$P16_D" --non-interactive --result '{"drain_result":"READY","termination_reason":"converged","ready_sha":"028cbed6b8e3588f93731d6b862f0bc334de1d96"}'
   if grep -q '^- item: .* | status: awaiting_merge | ' "$CASE_RF" && [ "$(jq length "$P16_S/comments.json")" = 0 ] && p16_quiet; then
-    ok "E2 (AC safe mode) a safe-mode awaiting_merge park ⇒ plain release, the claim-step and CLI logs empty"
+    ok "E2 (AC safe mode) a safe-mode awaiting_merge park ⇒ plain release, no hook run"
   else no "E2 safe park: $(p16_cur) comments=$(jq length "$P16_S/comments.json") $NC_ERR"; fi
 fi
 if p16_case escalated-park; then
   p16_marker "$P16_ME" $((P16_NOW + 1800))
   p16_call "$P16_D" --non-interactive --result '{"drain_result":"ESCALATED","termination_reason":"bound_hit","escalation_cause":"check_red_unrelated","escalation_check":"ci","escalation_sha":"247e203","progress_note":"owned drain ESCALATED (pause_reason: escalated) — required check ci cannot execute"}'
   if grep -q '^- item: .* | status: escalated | ' "$CASE_RF" && [ "$(jq length "$P16_S/comments.json")" = 0 ] && p16_quiet; then
-    ok "E3 (AC escalated) an escalated park ⇒ plain release, the claim-step and CLI logs empty"
+    ok "E3 (AC escalated) an escalated park ⇒ plain release, no hook run"
   else no "E3 escalated: $(p16_cur) $NC_ERR"; fi
 fi
 
@@ -522,7 +510,7 @@ if [ "$P2_OK" = 1 ] && case "$P2_PUB" in "meta-publish: pushed loomwright-meta "
   ok "P2 (AC no push to base) the metadata push (meta-sync.sh init, meta-publish, then meta-sync.sh push --paths-from) from checkouts on main under a push-logging git: $P2_N push(es), all to loomwright-meta, none to main, no bare push; main unmoved (matcher control $P1_CTL)"
 else no "P2 metadata push: ok=$P2_OK pub=$P2_PUB rc=${P2_RC:-unset} n=$P2_N branches=$P2_BR bad=$P2_BAD on=$P2_ON init=${P2_INIT:-} raw=${P2_RAW:-} log=$(cat "$P2_LOG")"; fi
 
-# ---- M: --merge-parked takes before its gate, and its gate PARK hands over once ------------------------------
+# ---- M: --merge-parked takes before its gate, and its gate PARK runs the hook once ---------------------------
 # m_case <holder line 1|0> — reconcile-closeout-merged parked awaiting_merge after a READY drain (its head recorded),
 # its PR OPEN: the --merge-parked fixture; m_run runs the entry. The fixture's setup adds a local bare origin (so
 # p16_case's github.com one is not added): with no holder line the scope probe must read a github.com origin, so the
@@ -550,11 +538,11 @@ m_run() {
 if m_case 1; then
   p16_seam_set "P16_GATE=PARK: review decision blocking"
   m_run
-  # the take's own claimed label comes first, then the park's handover, parked label, send
-  if [ "$(p16_takes)" = 1 ] && [ "$(p16_order)" = "label claim-step label cli " ] && grep -q 'helper gate-eval' "$CASE_DIR/rec.log" \
-     && grep -qxF 'reason: review decision blocking' "$P16_S/cli.body" && grep -q '^- item: .* | status: awaiting_merge | ' "$CASE_RF" \
-     && grep -qF 'claim handed to pr-merge (handover: done, parked label: added, handoff: sent)' "$CASE_RF"; then
-    ok "M1 (AC merge-parked) --merge-parked takes the claim before its gate; the gate's PARK ⇒ the same single handover + send"
+  # the take's own claimed label comes first, then the park's hook and parked label
+  if [ "$(p16_takes)" = 1 ] && [ "$(p16_order)" = "label hook label " ] && grep -q 'helper gate-eval' "$CASE_DIR/rec.log" \
+     && grep -qxF 'hook review decision blocking' "$P16_S/hook.log" && grep -q '^- item: .* | status: awaiting_merge | ' "$CASE_RF" \
+     && grep -qF 'claim handed over by the on-park hook (handover: done, parked label: added)' "$CASE_RF"; then
+    ok "M1 (AC merge-parked) --merge-parked takes the claim before its gate; the gate's PARK ⇒ the same single hook run, Progress 'claim handed over by the on-park hook'"
   else no "M1 merge-parked: rc=$NC_RC takes=$(p16_takes) order=$(p16_order) out=$NC_OUT err=$(head -c 400 "$CASE_DIR/nc.err")"; fi
 else no "M1 case not built"; fi
 # M2: --merge-parked on a run with NO claim_holder line, in scope (github.com origin), the session's holder one the

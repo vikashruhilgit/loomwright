@@ -96,9 +96,9 @@
 #     (+ mutation: phase branch deleted ⇒ `{}` and no file); phase-wait question (5) → phase-answer
 #     refusals + BLOCKED → resume of the SAME session → done (0); running (3) / died (6); a lane spawn
 #     strips both phase variables + one mutation each; AN24-AN31 (pr-claim 03) the claim holder in every session
-#     env (a phase the run file's claim_holder, a lane its OWN, out of scope none), the claim adapter's settings
-#     inherited (names from `pr-claim.sh seams`, the stub's CLAIMENV / STUB_ENV_NAMES lines), a lane's gate park
-#     run in the lane's env + one mutation per launcher
+#     env (a phase the run file's claim_holder, a lane its OWN, out of scope none), the claim's core settings
+#     inherited (the stub's CLAIMENV / STUB_ENV_NAMES lines), a lane's gate park run in the lane's env (the
+#     inherited on-park hook as the lane's holder; no hook ⇒ release, then label) + one mutation per launcher
 #   EV the Validation reader's evidence files (automate-lanes.d/evidence.sh): a step a READABLE PR body leaves NOT-RUN
 #     reads PASS only from the item's declared `Verdict: PASS for <item-stem> Validation <n>` line (unlabelled: only in a file the PR ADDED) + fenced output in a [<pkg>/]docs/evidence/*.md
 #     file the PR adds or changes (read at its head; <pkg> one top-level dir, EV15); FAIL words in output never decide a declared step; a body
@@ -247,8 +247,8 @@ fi
   printf 'RESUMEPATH %s\n' "${LOOMWRIGHT_LANE_RESUME_PATH-unset}"
   printf 'PHASEENV dir=%s lock=%s\n' "${LOOMWRIGHT_PHASE_DIR-unset}" "${LOOMWRIGHT_RUN_LOCK_SESSION_ID-unset}"
   printf 'CLAIMENV %s\n' "${LOOMWRIGHT_CLAIM_HOLDER-unset}"
-  # STUB_ENV_NAMES (part 06, pr-claim 03): a file of variable names — the claim adapter's settings, which the
-  # part reads from `pr-claim.sh seams`, so no setting is named here — one `SETENV <name>=<value|unset>` line each
+  # STUB_ENV_NAMES (part 06, pr-claim 03): a file of variable names — the claim's settings, which the part
+  # names, so none is named here — one `SETENV <name>=<value|unset>` line each
   if [ -n "${STUB_ENV_NAMES:-}" ]; then
     while IFS= read -r n; do
       case "$n" in ''|[!A-Za-z_]*|*[!A-Za-z0-9_]*) continue ;; esac
@@ -266,7 +266,7 @@ if [ -n "${STUB_HOOK_INPUT:-}" ]; then
   printf 'HOOKOUT %s\n' "$( [ -n "$hc" ] && printf '%s' "$STUB_HOOK_INPUT" | bash -c "$hc" 2>&1)" >> "$STUB_LOG"
 fi
 # STUB_PARK_PR (part 06, pr-claim 03): stand in for the session's own driver parking at its gate — run the claim
-# adapter's park (STUB_PARK_SH release <pr> --parked) in THIS process's env, so its holder and settings are exactly
+# helper's park (STUB_PARK_SH release <pr> --parked) in THIS process's env, so its holder and settings are exactly
 # the ones the launch gave the session, and log its result line
 if [ -n "${STUB_PARK_PR:-}" ]; then
   printf 'PARKOUT %s\n' "$(bash "${STUB_PARK_SH:?}" release "$STUB_PARK_PR" --parked --reason "${STUB_PARK_REASON:-}" </dev/null 2>/dev/null | tail -n 1)" >> "$STUB_LOG"

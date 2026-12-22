@@ -220,9 +220,10 @@ _lanes_register() {
 }
 # ---- the PR claim holder (pr-claim 03) -------------------------------------------------------------
 # Every session the engine starts carries the run's claim holder in its env (never a command prefix): a phase
-# session the run file's own holder (phase.sh), a lane its OWN holder — never the coordinator's. The claim
-# adapter's other settings travel by plain inheritance: no launcher unsets or names them.
-LN_CLAIM_SH="$HERE/adapters/pr-claim.sh"
+# session the run file's own holder (phase.sh), a lane its OWN holder — never the coordinator's. The claim's
+# other settings (docs/PR_CLAIM.md: the owners, the trusted bots, the on-park hook, …) travel by plain
+# inheritance: no launcher unsets or names them.
+LN_CLAIM_SH="$HERE/pr-claim.sh"
 # _lanes_rc_claim_holder <runfile> — the `- claim_holder: <holder>` line of its `## Run Config` (the one line
 # automate-next-step.sh's PICK writes, in scope only); prints nothing when there is none.
 _lanes_rc_claim_holder() {
