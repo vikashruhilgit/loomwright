@@ -174,7 +174,7 @@ lg_pick_seam() {  # <skill_path> — 0 when the PICK-time run-lock paragraph wir
 lg_start_seam() {  # <skill_path> — 0 when §4's start order runs init-check first and pick-guard for a new run
   local line; line="$(grep -F -- '**Start order (automate-followups/32):**' "$1" | head -1)"
   [ -n "$line" ] || return 1
-  case "$line" in *'`init-check` (only when `--parallel` was passed) → `meta-entry`'*'`pick-guard` (a NEW run only, before §2'"'"'s intake)'*'automate-helpers.sh pick-guard .supervisor/automate'*) return 0 ;; *) return 1 ;; esac
+  case "$line" in *'`init-check` (only when `--parallel` was passed, or `parallel-resolve` read a profile default) → `meta-entry`'*'`pick-guard` (a NEW run only, before §2'"'"'s intake)'*'automate-helpers.sh pick-guard .supervisor/automate'*) return 0 ;; *) return 1 ;; esac
 }
 lg_pick_seam "$SKILL_FILE" && ok "LANEGUARD prose seam: SKILL §6 step 1 PICK runs pick-guard after the run-lock acquire, parks live_lane, releases the lock, no trail-pr" || no "LANEGUARD §6 step 1 PICK does not wire pick-guard"
 lg_start_seam "$SKILL_FILE" && ok "LANEGUARD prose seam: SKILL §4 start order runs init-check first (with --parallel) and pick-guard before a new run's intake" || no "LANEGUARD §4 start order does not wire init-check/pick-guard"

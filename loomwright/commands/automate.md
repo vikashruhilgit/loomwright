@@ -103,7 +103,7 @@ Read each plugin file with the Read tool, one file per call — never `cat` seve
 
 Run `automate-helpers.sh lane-info` once at start: exit 0 means this checkout is a lane, so it reads the two lanes files above before its first PICK; exit 1 means not a lane.
 
-Run `automate-helpers.sh meta-entry` once at start, before `closeout-others` and `resume-glob --finalize` (after `init-check` when `--parallel` was passed): it prints `meta-entry: off` when branch mode is off; any other line (`pulled <branch>` or `failed — <reason>`) loads the branch-mode split file before the next start step, and a `failed` line is handled there (abort, or park `meta_unreachable`) — never fall through to an empty `resume-glob`.
+Run `automate-helpers.sh meta-entry` once at start, before `closeout-others` and `resume-glob --finalize` (after `init-check`, when step 1 runs it): it prints `meta-entry: off` when branch mode is off; any other line (`pulled <branch>` or `failed — <reason>`) loads the branch-mode split file before the next start step, and a `failed` line is handled there (abort, or park `meta_unreachable`) — never fall through to an empty `resume-glob`.
 <!-- index-only:end -->
 
 ### Short overview (detail deferred to the skill)
