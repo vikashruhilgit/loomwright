@@ -78,6 +78,7 @@ lanes_status() {
   if [ "$json" = 1 ]; then
     rst="$(_lanes_run_state_json "$primary/.supervisor/automate/$parent.md")"
     out="$(jq -c --argjson rst "$rst" '. + $rst' <<<"$doc" 2>/dev/null)"
+    out="$(_lanes_end_doc "${out:-$doc}" "$primary" "$parent")"   # ended.sh: each ended lane's `end`
     [ "$scope" = 0 ] || out="$(_lanes_ov_scope_doc "${out:-$doc}" "$table" "$primary")"
     printf '%s\n' "${out:-$doc}"
   elif [ "$verbose" = 1 ]; then _lanes_render "$doc"; else _lanes_render_terse "$doc"; fi
