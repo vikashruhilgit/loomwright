@@ -60,6 +60,14 @@ run "$T/d3d" "$G" --categories "$CATS" --self-heal-misses 0 --approach-challenge
 nowrite "--flow-stages not an object ⇒ trend append failed" "$T/d3d" "pr-postmortem: trend append failed (best-effort)"
 run "$T/d3e" "$G" --categories "$CATS" --self-heal-misses 1.5 --approach-challenges 0 --flow-stages "$FLOW" --summary s
 nowrite "a count that is not a whole number ⇒ trend append failed" "$T/d3e" "pr-postmortem: trend append failed (best-effort)"
+# A leading zero is not a JSON number: jq --argjson would refuse it after validation passed.
+run "$T/d3e2" "$G" --categories "$CATS" --self-heal-misses 007 --approach-challenges 0 --flow-stages "$FLOW" --summary s
+nowrite "--self-heal-misses with a leading zero ⇒ trend append failed" "$T/d3e2" "pr-postmortem: trend append failed (best-effort)"
+run "$T/d3e3" "$G" --categories "$CATS" --self-heal-misses 0 --approach-challenges 007 --flow-stages "$FLOW" --summary s
+nowrite "--approach-challenges with a leading zero ⇒ trend append failed" "$T/d3e3" "pr-postmortem: trend append failed (best-effort)"
+run "$T/d3e4" "$G" --categories "$CATS" --self-heal-misses 0 --approach-challenges 10 --flow-stages "$FLOW" --summary s
+check $([ "$RC" = 0 ] && jq -e '.self_heal_misses == 0 and .approach_challenges == 10' "$T/d3e4/$F" >/dev/null 2>&1; echo $?) \
+  "a bare 0 and a multi-digit count are still accepted" "rc=$RC out=$OUT"
 run "$T/d3f" "$G" "${A[@]}" --bogus 1
 nowrite "an unknown argument ⇒ trend append failed" "$T/d3f" "pr-postmortem: trend append failed (best-effort)"
 run "$T/d3g" "$G" --categories "$CATS" --self-heal-misses 0 --approach-challenges 0 --flow-stages "$FLOW"

@@ -39,8 +39,10 @@ while [ "$#" -gt 0 ]; do
     *) fail "unknown argument: $1" ;;
   esac
 done
-case "$SHM" in ''|*[!0-9]*) fail "--self-heal-misses must be a whole number" ;; esac
-case "$APC" in ''|*[!0-9]*) fail "--approach-challenges must be a whole number" ;; esac
+# A whole number is 0 or has no leading zero (holder_pid_ok in pr-claim.sh / run-lock.sh): 007 is not a JSON
+# number, so jq builds differ — some refuse it at --argjson, others read it as 7.
+case "$SHM" in ''|*[!0-9]*|0?*) fail "--self-heal-misses must be a whole number" ;; esac
+case "$APC" in ''|*[!0-9]*|0?*) fail "--approach-challenges must be a whole number" ;; esac
 [ "$SUMMARY_SET" = 1 ] || fail "--summary is required"
 jq -e 'type == "array"' >/dev/null 2>&1 <<<"$CATEGORIES" || fail "--categories is not a JSON array"
 jq -e 'type == "object"' >/dev/null 2>&1 <<<"$FLOW" || fail "--flow-stages is not a JSON object"
