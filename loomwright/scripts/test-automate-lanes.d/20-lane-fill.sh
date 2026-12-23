@@ -400,3 +400,17 @@ line="$(grep ' fill: running ' "$LFA/$LW2.md" | tail -1)"
 has "LW2 a no-Touches item past the free slots is named once in the tail" "$line" \
   " — 1 more wait: f — has no usable ## Touches (declared unknown), so it runs alone"
 hasnt "LW2b … never named twice (the item path, shortened like every Queue path, after the short name)" "$line" "f — f has"
+# LW3 a reason about ANOTHER item (alone_other: a running item has no usable Touches, so it runs alone) keeps that
+#     item's name and the waiting item's own short name leads: N = 2, L1 runs f.md (Touches `unknown`), so its one free
+#     slot names f.md's reason and both g.md and h.md wait in the tail.
+LW3=automate-2026-12-23-031502; lf_parent "$LW3" 2 running null f.md g.md h.md
+lf_doc "$T/lf/lw3" running null "$(lf_lane L1 f.md running)"
+lf "$T/lf/lw3" "$LFA/$LW3.md" --write >/dev/null
+has "LW3 an alone_other reason past the free slots: the waiting item leads, the Touches-less lane's item is named" \
+  "$(grep ' fill: running ' "$LFA/$LW3.md" | tail -1)" " — 2 more wait: g — f (L1) has no usable ## Touches, so it runs alone; h — f (L1) has no usable ## Touches, so it runs alone"
+# LW4 the cap the docs state is the code's: both result-schema docs say `at most <LF_TAIL_CAP>`
+lw_lw="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+lw_cap="$(sed -n 's/^LF_TAIL_CAP=\([0-9][0-9]*\)$/\1/p' "$lw_lw/scripts/automate-lanes.d/fill.sh")"
+lw_docs="$lw_lw/docs/result-schemas"
+check "LW4 lane-fill-json.md and lane-status-json.md state the tail cap LF_TAIL_CAP sets" \
+  "$([ -n "$lw_cap" ] && grep -c "at most $lw_cap named" "$lw_docs/lane-fill-json.md" "$lw_docs/lane-status-json.md" | sed 's/.*://' | paste -sd ' ' -)" "1 1"

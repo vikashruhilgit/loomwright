@@ -294,13 +294,13 @@ _lanes_fill_items() {
 # _lanes_fill_tail — the recorded line's tail: ` — <K> more wait: <short> — <reason>; …[; and <m> more (lane-fill
 # --json lists every item)]`, or nothing. Its rows are the --json items[] rows ($LF_TMP/items, _lanes_fill_items), never
 # re-derived: every queued item that holds no lane and no slot row of this fill, in Queue order, at most
-# LANES_FILL_TAIL_CAP (5) named, the rest counted. <short> is the item's file name without `.md`; the reason is the
+# LF_TAIL_CAP named, the rest counted. <short> is the item's file name without `.md`; the reason is the
 # row's text without its leading `<item>: ` (or, for the reasons that name the item with no colon — no_touches
 # `<item> has no usable ## Touches …` and the budget hold `<item> can start but …` — its leading `<item> `), each
 # Queue item path in it shortened the same way. Run
 # automate-2026-12-17-202218, fill 2026-12-23T02:12:02Z: two free slots named 08a and 08b, and the line stopped
 # there, so the routing item (sharing dispatch-pr-review.sh with L22) and 08c (waiting on 08b) went unnamed.
-LANES_FILL_TAIL_CAP=5
+LF_TAIL_CAP=5
 _lanes_fill_tail() {
   local tab="$LF_TAB" nl="$LF_NL" item own kind text n=0 k=0 out="" p s t slots
   [ -s "$LF_TMP/items" ] || return 0
@@ -309,7 +309,7 @@ _lanes_fill_tail() {
   while IFS="$tab" read -r item own kind text _; do
     [ -n "$item" ] && [ "$own" = - ] || continue
     case "$slots" in *"$nl$item$nl"*) continue ;; esac
-    n=$((n + 1)); [ "$n" -le "$LANES_FILL_TAIL_CAP" ] || continue
+    n=$((n + 1)); [ "$n" -le "$LF_TAIL_CAP" ] || continue
     case "$text" in "$item: "*) t="${text#"$item: "}" ;; "$item "*) t="${text#"$item "}" ;; *) t="$text" ;; esac
     while IFS= read -r p; do
       [ -n "$p" ] || continue
