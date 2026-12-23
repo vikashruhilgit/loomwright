@@ -2,7 +2,7 @@
 # by the dispatcher's _ah_usage in _AH_HELP_SEGMENTS order; fixture: fixtures/automate-helpers-help/intake.golden.
 #:  resolve-folder   <dir>                              # §2 list *.md not done and not proposed|parked
 #:  resolve-backlog  <backlog.md>                       # §2 dependency-ordered items honoring done/✅ markers AND the referenced file's own ## Status: done stamp (is_done); dir-fallback path also skips proposed|parked, per is_not_ready
-#:  queue-confirm    <source> <n|--runfile <runfile>> <limit> | --lane-backlog  # §2 "--limit N" gate AUT-QUEUE: `skip — backlog queue <n> ≤ limit <limit>` for a backlog source whose Queue is not longer than --limit (owner decision D1), `skip — lane backlog …` with --lane-backlog, else `ask` (folder/prompt, n > limit, a non-integer, an unknown source: fail toward asking); --runfile counts <n> from that run file's `- [ ]` Queue rows (an unreadable one reads as no count: ask); exit 0 (a missing argument, or any positional beside --lane-backlog, 1)
+#:  queue-confirm    [--cant-ask flag|no_ask_tool] <source> <n|--runfile <runfile>> <limit> | --lane-backlog  # §2 "--limit N" gate AUT-QUEUE: `skip — backlog queue <n> ≤ limit <limit>` for a backlog source whose Queue is not longer than --limit (owner decision D1), `skip — lane backlog …` with --lane-backlog (it wins over --cant-ask), `skip — cannot ask (<reason>), limit <limit> caps the run` with --cant-ask <reason> (a run that cannot ask: any source, any count; the flag anywhere among the arguments), else `ask` (folder/prompt, n > limit, a non-integer, an unknown source: fail toward asking); --runfile counts <n> from that run file's `- [ ]` Queue rows (an unreadable one reads as no count: ask); exit 0 (a missing argument, a missing or unknown --cant-ask value, or any positional beside --lane-backlog, 1)
 #:  run-started      <runfile> [--source prompt|folder|backlog]  # §2/§3 the run's FIRST ## Progress line, every field but --source read from the run file (no --source: the source read from the ## Source line's shape): `<UTC ts> started run <run_id> from <source> (<n> items in the Queue, limit <L>[, parallel <P>])` — <n> = its `- [ ]` rows; refuses a file with no "# Automate Run:" title (exit 1); a run file that already holds its `started run <run_id>` line prints `run-started: skipped — already recorded` and writes nothing
 #:  intake-lookup    "<prompt>"                         # §2 prompt source, before /product-owner: READ-ONLY lookup of the prompt's leftmost ticket key ([A-Z][A-Z0-9]+-[0-9]+, whole token) in the file names (case-insensitive) and first `# ` headings (case-sensitive) of .supervisor/requirements/*.md (never _BACKLOG-*) and .supervisor/jobs/{pending,in-progress,done,failed}/*.md; one `match: <kind> <state> heading|name <path>` line per match (`name` = the file name only), then ONE `intake-lookup: no key|none|reuse <path>|name_only <path>|in_flight <path>|done <path>|ambiguous|unreadable — <why>` verdict line (done is checked before reuse; a live requirement matched by name only is name_only, never reuse) (all but `no key` end ` (ticket <KEY>)`); writes nothing; exit 0 (a missing prompt or a 2nd argument, 1)
 
@@ -89,7 +89,7 @@ resolve_backlog() {
   done < "$doc"
 }
 
-# queue-confirm <source> <n> <limit> | --lane-backlog — SKILL §2 "`--limit N`" is the
+# queue-confirm [--cant-ask <reason>] <source> <n> <limit> | --lane-backlog — SKILL §2 "`--limit N`" is the
 # spec (owner decision D1, automate-speed/01): whether the engine asks gate `AUT-QUEUE`
 # once the Queue is resolved. Pure logic, READ-ONLY, one line on stdout:
 # - skip — backlog queue <n> ≤ limit <limit>   source `backlog` and n ≤ limit: the owner
@@ -100,8 +100,20 @@ resolve_backlog() {
 #                                               argument it is a usage error, exit 1):
 #                                               the parallel-automate/21 B8 lane skip; its
 #                                               text is the lane's `skipped AUT-QUEUE:`
-#                                               Progress reason, byte for byte
-# - ask                                         everything else — `folder` or `prompt` at any
+#                                               Progress reason, byte for byte; it wins
+#                                               over --cant-ask
+# - skip — cannot ask (<reason>), limit <limit> caps the run
+#                                               --cant-ask <reason> (`flag` for
+#                                               --non-interactive-fallback, `no_ask_tool`
+#                                               when the coordinator has no ask tool; the
+#                                               flag and its value may sit anywhere among
+#                                               the arguments): a run that cannot ask skips
+#                                               at every source and count (a non-integer
+#                                               or an unreadable --runfile included), and
+#                                               --limit caps it; <reason> and <limit> are
+#                                               printed as given. A missing, repeated or
+#                                               unknown --cant-ask value is a usage error
+# - ask                                        everything else — `folder` or `prompt` at any
 #                                               count, n > limit, a non-integer n or limit
 #                                               (only `0` or 1-9 digits without a leading
 #                                               zero count, so no overflow and no sign), an
@@ -121,24 +133,33 @@ _qc_count() {
   [ "${#1}" -le 9 ]
 }
 queue_confirm() {
-  local a lane=0 src="" n="" limit="" k=0 rf=0
+  local a lane=0 src="" n="" limit="" k=0 rf=0 cv=0 ca=""
   for a in "$@"; do
+    if [ "$cv" = 1 ]; then cv=2; ca="$a"; continue; fi
     if [ "$rf" = 1 ]; then rf=2; n="$(_qc_runfile_count "$a" || true)"; continue; fi
     case "$a" in
       --lane-backlog) lane=1 ;;
-      --runfile) [ "$k" -eq 1 ] && [ "$rf" = 0 ] || die "queue-confirm: usage: queue-confirm <source> <n|--runfile <runfile>> <limit> | --lane-backlog"
+      --cant-ask) [ "$cv" = 0 ] || die "queue-confirm: usage: queue-confirm [--cant-ask flag|no_ask_tool] <source> <n|--runfile <runfile>> <limit> | --lane-backlog"; cv=1 ;;
+      --runfile) [ "$k" -eq 1 ] && [ "$rf" = 0 ] || die "queue-confirm: usage: queue-confirm [--cant-ask flag|no_ask_tool] <source> <n|--runfile <runfile>> <limit> | --lane-backlog"
          rf=1; k=2 ;;
       *) k=$((k + 1))
          # a 4th+ positional is deliberately not stored: the `[ "$k" -eq 3 ]` check below rejects it (exit 1)
          case "$k" in 1) src="$a" ;; 2) n="$a" ;; 3) limit="$a" ;; esac ;;
     esac
   done
-  [ "$rf" != 1 ] || die "queue-confirm: usage: queue-confirm <source> <n|--runfile <runfile>> <limit> | --lane-backlog"
+  [ "$rf" != 1 ] || die "queue-confirm: usage: queue-confirm [--cant-ask flag|no_ask_tool] <source> <n|--runfile <runfile>> <limit> | --lane-backlog"
+  # cv: 0 = no --cant-ask, 1 = --cant-ask with no value after it, 2 = --cant-ask <ca>
+  case "$cv:$ca" in
+    0:|2:flag|2:no_ask_tool) ;;
+    *) die "queue-confirm: --cant-ask takes flag or no_ask_tool; usage: queue-confirm [--cant-ask flag|no_ask_tool] <source> <n|--runfile <runfile>> <limit> | --lane-backlog" ;;
+  esac
   if [ "$lane" = 1 ]; then
-    [ "$k" -eq 0 ] || die "queue-confirm: usage: queue-confirm <source> <n|--runfile <runfile>> <limit> | --lane-backlog"
+    [ "$k" -eq 0 ] || die "queue-confirm: usage: queue-confirm [--cant-ask flag|no_ask_tool] <source> <n|--runfile <runfile>> <limit> | --lane-backlog"
     echo "skip — lane backlog written by lane-create from the owner's --parallel command"; return 0
   fi
-  [ "$k" -eq 3 ] || die "queue-confirm: usage: queue-confirm <source> <n|--runfile <runfile>> <limit> | --lane-backlog"
+  [ "$k" -eq 3 ] || die "queue-confirm: usage: queue-confirm [--cant-ask flag|no_ask_tool] <source> <n|--runfile <runfile>> <limit> | --lane-backlog"
+  # a run that cannot ask never asks: every source and count skips, --limit caps the run
+  if [ "$cv" = 2 ]; then echo "skip — cannot ask ($ca), limit $limit caps the run"; return 0; fi
   [ "$src" = backlog ] || { echo "ask"; return 0; }
   { _qc_count "$n" && _qc_count "$limit"; } || { echo "ask"; return 0; }
   if [ "$n" -le "$limit" ]; then
