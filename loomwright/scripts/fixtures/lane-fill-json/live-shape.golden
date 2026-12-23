@@ -9,7 +9,7 @@
   "occupied": 2,
   "free": 3,
   "queued": 15,
-  "line": "fill: running 1 of 5 lanes — slot 1: L12 (reqs/provider.md) is held: load overloaded (clears when: it starts itself once the load drops or the hold is released); slot 2: reqs/cfg-a.md can start now and holds no lane yet (fixable: the next fill starts it with lane-create and lane-launch); slot 3: reqs/routing.md can start now and holds no lane yet (fixable: the next fill starts it with lane-create and lane-launch); slot 4: reqs/docs.md can start now and holds no lane yet (fixable: the next fill starts it with lane-create and lane-launch)",
+  "line": "fill: running 1 of 5 lanes — slot 1: L12 (reqs/provider.md) is held: load overloaded (clears when: it starts itself once the load drops or the hold is released); slot 2: reqs/cfg-a.md can start now and holds no lane yet (fixable: the next fill starts it with lane-create and lane-launch); slot 3: reqs/routing.md can start now and holds no lane yet (fixable: the next fill starts it with lane-create and lane-launch); slot 4: reqs/docs.md can start now and holds no lane yet (fixable: the next fill starts it with lane-create and lane-launch) — 10 more wait: budget — waiting on claim (L11); drain — same files as L11 (claim): docs/ARCHITECTURE_CONTRACTS.md (both items declare it); verdict — same files as L11 (claim): docs/ARCHITECTURE_CONTRACTS.md (both items declare it); gate-auto — waiting on verdict; guard — same files as L11 (claim): docs/ARCHITECTURE_CONTRACTS.md (both items declare it); and 5 more (lane-fill --json lists every item)",
   "slots": [
     {
       "slot": 1,

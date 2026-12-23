@@ -350,3 +350,43 @@ check "LD5c --json: companion_lane is the first lane, the text and fix name both
 lf_doc "$T/lf/ld5d" running null "$(lf_lane L4 l.md awaiting_merge)"
 has "LD5d L3 gone, L4 still parked ⇒ still deferred, naming L4 alone in the single-lane words" "$(lf "$T/lf/ld5d" "$LFA/$LD5.md")" \
   "reqs/k.md: deferred to the next wave by L5's scope re-gate at 2026-12-22T18:51:19Z for sharing k/extra.sh with L4 (awaiting_merge), which still holds its slot (clears when: it starts once L4 merges and fleet-closeout removes it, or its lane is abandoned)"
+
+# LW — every waiting item is named on the recorded fill line, not only one per free slot (run automate-2026-12-17-202218,
+#     fill 2026-12-23T02:12:02Z). L22/L23/L24 were held for load; the two free slots named 08a (same files as L22) and
+#     08b (waits on 08a), and the line stopped there, so the routing item looked runnable but slot-less. It shared
+#     dispatch-pr-review.sh with L22, and 08c waited on 08b. The recorded line (Progress, sidecar, --json .line) now ends
+#     `N more wait: <short item> — <reason>; …` from the --json items[] rows, capped with the rest counted; the
+#     plain slot lines Studio's refill watcher parses are unchanged.
+lw_item() { { echo "# $1"; printf '\n## Depends on\n%b\n' "$2"; printf '\n## Touches\n%b\n' "$3"; } > "$LFP/reqs/lw-$1"; }
+lw_item 01-drain.md none 'scripts/dispatch-pr-review.sh\nscripts/test-dispatch-pr-review.sh\nskills/review-heal/SKILL.md\ndocs/HOOKS.md\ndocs/ARCHITECTURE_CONTRACTS.md'
+lw_item 09-headless.md none 'scripts/headless.sh'
+lw_item 13-replay.md none 'scripts/replay-eval.sh'
+lw_item 08a-config-core.md none 'scripts/config-integrity.sh\ndocs/HOOKS.md'
+lw_item 08b-config-plugins.md lw-08a-config-core.md 'scripts/config-integrity.sh'
+lw_item 08c-config-instructions.md lw-08b-config-plugins.md 'scripts/config-integrity.sh'
+lw_item routing.md none 'scripts/dispatch-pr-review.sh\nscripts/resolve-routing.sh'
+lw_item ci-tests.md lw-routing.md 'scripts/dispatch-pr-review.sh'
+lw_item routed-edit.md none 'docs/ARCHITECTURE_CONTRACTS.md\nscripts/write-run.sh'
+lw_item routing-e2e.md lw-routed-edit.md 'scripts/routing-e2e.sh'
+lw_item spare-1.md lw-08c-config-instructions.md 'x/s1.sh'
+LW1=automate-2026-12-23-021202
+lf_parent "$LW1" 5 running null lw-01-drain.md lw-08a-config-core.md lw-08b-config-plugins.md lw-08c-config-instructions.md \
+  lw-09-headless.md lw-13-replay.md lw-routing.md lw-ci-tests.md lw-routed-edit.md lw-routing-e2e.md lw-spare-1.md
+lw_held='"held_for_load":"load overloaded"'
+lf_doc "$T/lf/lw1" running null "$(lf_lane L22 lw-01-drain.md held_for_load '[]' "$lw_held")" \
+  "$(lf_lane L23 lw-09-headless.md held_for_load '[]' "$lw_held")" "$(lf_lane L24 lw-13-replay.md held_for_load '[]' "$lw_held")"
+out="$(lf "$T/lf/lw1" "$LFA/$LW1.md" --write)"
+line="$(grep ' fill: running ' "$LFA/$LW1.md" | tail -1)"
+has "LW1 the two free slots still name 08a (same files as L22) and 08b (waits on 08a)" "$line" \
+  "slot 4: reqs/lw-08a-config-core.md: same files as L22 (reqs/lw-01-drain.md): docs/HOOKS.md (both items declare it) (clears when: it frees once L22 merges); slot 5: reqs/lw-08b-config-plugins.md: waiting on reqs/lw-08a-config-core.md"
+has "LW1b the routing item past the free slots is named, sharing dispatch-pr-review.sh with L22" "$line" \
+  "lw-routing — same files as L22 (lw-01-drain): scripts/dispatch-pr-review.sh (both items declare it)"
+has "LW1c … and 08c, waiting on 08b" "$line" "lw-08c-config-instructions — waiting on lw-08b-config-plugins"
+has "LW1d six items wait past the free slots: five named, the sixth counted" "$line" \
+  " — 6 more wait: lw-08c-config-instructions — waiting on lw-08b-config-plugins; lw-routing — "
+has "LW1e … the rest counted, pointing at the full list" "$line" "; and 1 more (lane-fill --json lists every item)"
+hasnt "LW1f a held lane's own item is never in the tail" "$(printf '%s\n' "$line" | sed 's/.* more wait: //')" "lw-01-drain —"
+check "LW1g the plain slot lines are unchanged: no tail on stdout (Studio's refill watcher parses them)" \
+  "$(printf '%s\n' "$out" | grep -c 'more wait' | tr -d ' ')" "0"
+check "LW1h --json .line is the line --write recorded, byte for byte" \
+  "$(lf "$T/lf/lw1" "$LFA/$LW1.md" --json | jq -r .line)" "${line#- * }"
