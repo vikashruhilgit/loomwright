@@ -27,6 +27,9 @@
 #   (R7) a closed PR abandoned by --abandon reads stopped / pr_closed, item dropped.
 #   (R8) fail-SAFE: an unreadable parent run file still gives each ended lane an `end`; a document that is not JSON
 #        comes back unchanged.
+#   (R9) fate precedence: an abandoned (L40) or dropped (L42) lane whose item another lane landed reads item done_by
+#        that lane and its PR, outcome still stopped; a companion read `merged` but hand_merged `held` (L45) has not
+#        landed (L44 requeued, not superseded), and the same companion with hand_merged null (L47) has (L46 superseded).
 #   MUTATION CONTROL (RM): the record reader disabled ⇒ R6 reads `progress`, so R6 sees the record.
 #   MUTATION CONTROL (RM2): the merge reset back to `|| recs="{}"` ⇒ R6e reads L19 progress, so R6e sees the reset.
 # NOT CHECKED: the lane-status plumbing (09-status-json); the writers (08-scope-regate SE*, this file's W*).
@@ -58,6 +61,10 @@ ESC="$Q/2026-12-06-090002-review-loop-can-read-ci-and-run-tests.md"
 SUP="$Q/2026-12-06-090004-provider-check-gives-the-same-answer-twice.md"
 SH6="docs/evidence/review-loop-honours-routing.md, loomwright/scripts/dispatch-pr-review.sh, loomwright/scripts/resolve-routing.sh, loomwright/scripts/test-dispatch-pr-review.sh, loomwright/scripts/test-resolve-routing.sh, loomwright/skills/review-heal/SKILL.md"
 SV="<primary>-lanes/$R/salvage"
+FA="$Q/2026-12-23-000001-fate-abandoned-but-landed.md"
+FD="$Q/2026-12-23-000002-fate-dropped-but-landed.md"
+FH="$Q/2026-12-23-000003-fate-companion-merged-held.md"
+FM="$Q/2026-12-23-000004-fate-companion-merged.md"
 cat > "$RF" <<EOF
 # Automate Run: all open items backlog (2026-12-05)
 ## Status: running
@@ -69,6 +76,10 @@ cat > "$RF" <<EOF
 - [ ] $ROUTING
 - [ ] $ESC
 - [x] $SUP
+- [ ] $FA
+- [x] $FD  # skipped: stopped by the scope re-gate (LP-SCOPE)
+- [ ] $FH
+- [ ] $FM
 ## Current
 - wave: null
 ## Progress
@@ -88,12 +99,15 @@ cat > "$RF" <<EOF
 - lane abandoned: L25 ($R-L25) — deferred to the next wave by the scope re-gate (LP-SCOPE); salvage kept at $SV/L25-deferred-20261223T030000Z-1
 - 2026-12-23T03:00:01Z scope re-gate: L25 drop — $CFG checked off, stopped by the scope re-gate (LP-SCOPE)
 - lane abandoned: L29 ($R-L29) — state gone; salvage kept at $SV/L29-removed-20261223T040000Z-2
+- lane abandoned: L40 ($R-L40) — state gone; salvage kept at $SV/L40-removed-20261223T050000Z-3
+- lane abandoned: L42 ($R-L42) — deferred to the next wave by the scope re-gate (LP-SCOPE); salvage kept at $SV/L42-deferred-20261223T050100Z-4
+- 2026-12-23T05:01:01Z scope re-gate: L42 drop — $FD checked off, stopped by the scope re-gate (LP-SCOPE)
 EOF
 # the status document lane-status builds, reduced to the keys the reader uses
-lane() { # <lane> <item> <state> <outcome|null> <pr|null> [<run_status> <pause_reason>]
-  jq -n -c --arg l "$1" --arg i "$2" --arg s "$3" --arg o "$4" --arg p "$5" --arg rs "${6:-}" --arg pz "${7:-}" --arg path "$LR/$1" \
+lane() { # <lane> <item> <state> <outcome|null> <pr|null> [<run_status> <pause_reason> [<hand_merged>]]
+  jq -n -c --arg l "$1" --arg i "$2" --arg s "$3" --arg o "$4" --arg p "$5" --arg rs "${6:-}" --arg pz "${7:-}" --arg hm "${8:-}" --arg path "$LR/$1" \
     'def n: if . == "" or . == "null" then null else . end;
-     {lane: $l, path: $path, item: $i, state: $s, outcome: ($o | n), pr: ($p | n), run_status: ($rs | n), pause_reason: ($pz | n), hand_merged: null}'
+     {lane: $l, path: $path, item: $i, state: $s, outcome: ($o | n), pr: ($p | n), run_status: ($rs | n), pause_reason: ($pz | n), hand_merged: ($hm | n)}'
 }
 PRU=https://github.com/vikashruhilgit/loomwright/pull
 DOC="$( { lane L15 "$BUDGET" removed done "$PRU/1284" done null
@@ -105,7 +119,15 @@ DOC="$( { lane L15 "$BUDGET" removed done "$PRU/1284" done null
   lane L26 "$ESC" removed removed null escalated escalated
   lane L27 "$SUP" removed removed null running null
   lane L28 "$SUP" removed done "$PRU/1300" done null
-  lane L29 "$ESC" abandoned abandoned "$PRU/1301" escalated gone; } | jq -s -c '{schema_version: 1, lanes: .}')"
+  lane L29 "$ESC" abandoned abandoned "$PRU/1301" escalated gone
+  lane L40 "$FA" abandoned abandoned "$PRU/1310" escalated gone
+  lane L41 "$FA" removed done "$PRU/1311" done null
+  lane L42 "$FD" abandoned abandoned null
+  lane L43 "$FD" removed done "$PRU/1313" done null
+  lane L44 "$FH" removed removed null running null
+  lane L45 "$FH" merged null "$PRU/1315" done null held
+  lane L46 "$FM" removed removed null running null
+  lane L47 "$FM" merged null "$PRU/1317" done null; } | jq -s -c '{schema_version: 1, lanes: .}')"
 
 endof() { ( . "$LANES"; _lanes_end_doc "$1" "$P" "$R" ) | jq -c --arg l "$2" '.lanes[] | select(.lane == $l) | .end'; }
 OUT="$( ( . "$LANES"; _lanes_end_doc "$DOC" "$P" "$R" ) )"
@@ -199,6 +221,17 @@ rm -f "$LR/L19.ended.json" "$LR/L20.ended.json"
 
 echo "== R7 a closed PR, abandoned"
 check "R7 L29: stopped, pr_closed, item dropped" "$(e L29 | jq -c '[.outcome, .reason_code, .item_fate.state]')" '["stopped","pr_closed","dropped"]'
+
+echo "== R9 fate precedence: another lane landing the item wins over dropped; a held merge has not landed"
+check "R9a L40 (--abandon, PR closed) whose item L41 landed: outcome stays stopped, item done_by L41 with its PR" \
+  "$(e L40 | jq -c '[.outcome, .reason_code, .item_fate]')" "[\"stopped\",\"pr_closed\",{\"state\":\"done_by\",\"lane\":\"L41\",\"pr\":\"$PRU/1311\"}]"
+check "R9a' L42 (drop, Queue row # skipped:) whose item L43 landed: outcome stays stopped, item done_by L43 with its PR" \
+  "$(e L42 | jq -c '[.outcome, .item_fate]')" "[\"stopped\",{\"state\":\"done_by\",\"lane\":\"L43\",\"pr\":\"$PRU/1313\"}]"
+check "R9b L44 whose only companion L45 reads merged but hand_merged held: requeued, outcome stopped (not superseded)" \
+  "$(e L44 | jq -c '[.outcome, .item_fate.state]')" '["stopped","requeued"]'
+check "R9b' control: L46 whose only companion L47 reads merged, hand_merged null: done_by L47, superseded" \
+  "$(e L46 | jq -c '[.outcome, .item_fate]')" "[\"superseded\",{\"state\":\"done_by\",\"lane\":\"L47\",\"pr\":\"$PRU/1317\"}]"
+check "R9c the merged companions carry no end (they landed or are live, not gone)" "$(e L45)$(e L47)" "nullnull"
 
 echo "== R8 fail-SAFE"
 check "R8a no parent run file ⇒ L18 still has an end, from its (null) park: stopped, requeued" \

@@ -131,8 +131,9 @@ def failing: test("^(escalated|failed|died|drain_died|lost_to_reset|stalled|miss
       | ($facts.queue[$l.item] // null) as $q
       | [$L[] | select(.lane != $l.lane and .item == $l.item and $l.item != "")] as $others
       | ([$others[] | select(landed)] | last) as $lander
-      | (if $b.via == "drop" or $b.via == "abandon" or (($q.tag // "") | test("^(skipped|abandoned)$")) then {state: "dropped", lane: null, pr: null}
-         elif $lander != null then {state: "done_by", lane: $lander.lane, pr: $lander.pr}
+      # another lane landing the item wins: the work landed even when this lane was dropped or abandoned
+      | (if $lander != null then {state: "done_by", lane: $lander.lane, pr: $lander.pr}
+         elif $b.via == "drop" or $b.via == "abandon" or (($q.tag // "") | test("^(skipped|abandoned)$")) then {state: "dropped", lane: null, pr: null}
          elif ($q.checked // false) then {state: "done_by", lane: null, pr: null}
          else {state: "requeued", lane: ([$others[] | select((.lane | num) > ($l.lane | num))] | last | .lane? // null), pr: null} end) as $fate
       # a plain removal (no owner decision) of a lane whose item another lane landed was superseded by it
