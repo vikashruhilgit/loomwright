@@ -1,6 +1,7 @@
 # Replay eval scores merge verdicts against a sharper post-merge label
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1291
 
 Source: `loomwright-archive/requirements/batchA/2026-10-30-070224-replay-eval-scores-gate-verdicts-against-what-happened-after-merge.md` (plan doc `_BACKLOG-2026-10-30-070224-batch-a-replay-evals-and-narrow-worker-tokens.md`, item R2). Refreshed against main `8ec200e` / v17.35.1.
 
@@ -145,3 +146,9 @@ changelog.d/replay-eval-sharp-outcome-label.md
 - **Added:** `pending` resolving across runs without a re-replay, `unknown` reasons, the CI refusal, the GET-only and meta-sync checks (meta-sync syncs `.supervisor/eval/results.jsonl` and `brain-baseline.jsonl` by exact path, so the new files must stay outside that list), and the no-public-claims check.
 - **Shipped since 10-30 (reused as patterns, not touched):** v17.25.0's `build-feature-scorecard.sh` (registry as data, `unknown` never 0) and the `phase45-reviewer` replay suite (replays the reviewer, not the gate). `resolve-base-branch.sh` is used for the base. The `mkdir`-lock gate (v17.32.0) applies to any lock this item adds.
 - **Touches made concrete:** no fixture directory (fixtures are built in the tests' temp dirs). `test-insights.sh` / `build-insights.sh` are gone with the `/insights` section. `ARCHITECTURE_CONTRACTS.md`, `prompt-token-budgets.json` and `retention-sweep.sh` are not edited (no prompt file changes, and the eval retention row already covers the new files).
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-23T11:31:43Z
+- **Brief:** .supervisor/jobs/done/2026-12-23-replay-eval-sharp-outcome-label.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1291
