@@ -582,7 +582,7 @@ c_append_files_owner_only() {
 c_no_append_writer() {
   local hits
   hits="$(grep -rlE 'append_files=|--key append_files|key[\"]?[[:space:]]*[:=][[:space:]]*[\"]append_files' "$HERE/.." 2>/dev/null \
-    | sed "s#^$HERE/\.\./##" | grep -vE '^scripts/(automation-profile\.sh|test-automation-profile(-host)?\.sh|test-automate-helpers\.d/13-plan-waves\.sh|test-automate-lanes\.d/08-scope-regate\.sh)$' || true)"
+    | sed "s#^$HERE/\.\./##" | grep -vE '^scripts/(automation-profile\.sh|test-automation-profile(-host)?\.sh|test-automate-helpers\.d/13-plan-waves\.sh|test-automate-lanes\.d/08-scope-regate\.sh|test-supervisor-next-step\.sh)$' || true)"
   [ -z "$hits" ] || { echo "a plugin file names an append_files set: $hits"; return 1; }
 }
 

@@ -54,8 +54,9 @@
 #   `append_files` names the files on this repo that many items APPEND to — a docs/contract index, a generated
 #   manifest such as `capabilities.json` — so a per-PR `/automate --parallel N` run (`- wave_mode: off`) may start
 #   two items that both declare one of them. The fill planner (automate-helpers.sh plan-waves, when its run file
-#   records `wave_mode: off`) and the lane scope re-gate (automate-lanes.sh lane-scope-check) leave a listed file
-#   out of the overlap they compute; every other shared file still waits (`same_files`) or asks (AUT-OVERLAP). A
+#   records `wave_mode: off`), the lane scope re-gate (automate-lanes.sh lane-scope-check) and the lane's Supervisor
+#   PRE-FLIGHT SYNC (supervisor-next-step.sh preflight-route, through automate-lanes.sh lane-append-files) leave a
+#   listed file out of the overlap they compute; every other shared file still waits (`same_files`) or asks (AUT-OVERLAP). A
 #   real conflict in a listed file surfaces when the second PR merges: the lane catch-up and lane-base-check re-pass
 #   merge the new base into it, and a conflict there escalates to the owner; nothing force-resolves. Wave runs
 #   never read it. An entry is an exact file path, 1-200 bytes of [A-Za-z0-9._/@+-], no leading or trailing `/`,
