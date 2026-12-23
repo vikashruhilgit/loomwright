@@ -870,7 +870,7 @@ park_state; rm -f "$S/handover.pid"
 pc LOOMWRIGHT_CLAIM_ON_PARK="$HHOOK" -- release "$URL" --parked
 hp="$(cat "$S/handover.pid" 2>/dev/null)"
 a1=0; [ -n "$hp" ] && kill -0 "$hp" 2>/dev/null && a1=1
-sleep 2
+sleep 2   # fixed-sleep-ok: quiet period — proves the handover worker is NOT killed (a group TERM/KILL takes 1 s)
 a2=0; [ -n "$hp" ] && kill -0 "$hp" 2>/dev/null && a2=1
 [ -z "$hp" ] || kill -KILL "$hp" 2>/dev/null
 check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=done" ] && [ "$a1" = 1 ] && [ "$a2" = 1 ]; echo $?) \
