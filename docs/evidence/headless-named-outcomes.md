@@ -120,6 +120,6 @@ $ find .supervisor -type f
 its `<n>` copied from that line. No `.supervisor/automate/*.md` was written and no `.supervisor/requirements/`
 file exists. **Honest limits:** (1) the coordinator created the empty `.supervisor/automate/` directory itself
 (`mkdir -p` before `pick-guard`, the existing start step), so "no run file" means no file in it, not no
-directory; (2) the model printed the flags and the draft story ABOVE the stop line, not below it as
-`intake.md` §"Prompt source" orders them — the line is present and is the run's last line, but the order the
-prose names is the model's to follow, not something this run proves; (3) one run, one prompt, one model.
+directory; (2) the run printed Product Owner's flags and draft story and then the stop line last, which is
+the order `intake.md` §"Prompt source" names — but that order is the model's to follow, so this run shows it
+was followed once, not that it always will be; (3) one run, one prompt, one model.
