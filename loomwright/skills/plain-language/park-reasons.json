@@ -30,6 +30,7 @@
     "protection_unreadable": "The protection settings of the target branch could not be read from GitHub, so Loomwright could not confirm the branch is guarded and did not merge; check your GitHub access, then try again or merge it yourself.",
     "ready_sha_missing": "The commit the review-and-fix loop marked ready to merge was never recorded, so Loomwright cannot prove what was reviewed and did not merge; merge it yourself after a look, or run the review again.",
     "ready_stale_feedback": "Someone commented on or reviewed the pull request after it was marked ready to merge, so it was not merged; read the new feedback, then merge it yourself or run the review again.",
+    "replay_base_unavailable": "The commit this pull request was merged onto is not in your local copy of the repo, so the check for sensitive changes could not be rerun on it and the merged change could not be judged; fetch the target branch's history, then ask again.",
     "required_reviews_unmet": "The pull request does not yet have as many approvals as this repo asks for (the count is in the details), so it was not merged; get the missing approvals, then merge.",
     "review_decision_blocking": "A reviewer asked for changes, or GitHub still requires a review, so the pull request was not merged; deal with the review on GitHub, then merge.",
     "review_decision_unreadable": "The review status of the pull request could not be read from GitHub, so nothing was merged to be safe; check the pull request on GitHub, then try again or merge it yourself.",
