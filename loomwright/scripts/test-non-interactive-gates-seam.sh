@@ -574,7 +574,7 @@ aut_queue_row_ok() {
 if aut_queue_row_ok "$ARCH"; then ok "(q) A6 the Question-gate inventory has an AUT-QUEUE row (MI; MN; HP; never SA) whose last cell names skipped AUT-QUEUE: cannot ask"; else no "(q) A6 the Question-gate inventory has no AUT-QUEUE row naming skipped AUT-QUEUE: cannot ask"; fi
 # probe_fixture_ok <json> — C1: the print-mode probe parses and has a non-empty runs[], each with a host version
 probe_fixture_ok() {
-  python3 -I -c '
+  python3 -I - "$1" >/dev/null 2>&1 <<'PY'
 import json, re, sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))
 r = d["runs"]
@@ -582,7 +582,7 @@ assert isinstance(r, list) and r
 for x in r:
     assert re.match(r"^[0-9]+\.[0-9]+\.[0-9]+$", str(x["host"])) and isinstance(x["ask_tool_present"], bool)
 assert d["_what"] and d["_how_to_reproduce"]
-' "$1" >/dev/null 2>&1
+PY
 }
 if [ -f "$PROBE" ] && probe_fixture_ok "$PROBE"; then ok "(q) C1 print-mode-ask-probe.json parses with a non-empty runs[], each carrying a host version"; else no "(q) C1 print-mode-ask-probe.json is missing, unparsable, or has no run with a host version"; fi
 case "$inv" in
