@@ -47,6 +47,19 @@
 #       mirror) and the inventory say so. Each predicate was checked red on the pre-fix files. The
 #       multi-iteration-only PLAN text (auto-authoring, freeze) lives in
 #       skills/autonomous-loop/multi-iteration.md's `## PLAN — multi-iteration additions` (automate-speed/13).
+#   (p) /automate prompt intake: any `po_gate: needs_owner` line prints
+#       `automate: po_needs_owner_non_interactive (<n> flags)`, writes no run file and is never recorded
+#       `## Status: done` (intake.md §"Prompt source", both command rows, invariants.md, the inventory's
+#       PO row); PO gets `--non-interactive` on the flag OR an absent ask tool; a file that appeared
+#       anyway is never enqueued; the interactive 0-files bullet is byte-unchanged; §12's `/loop` driver
+#       does not re-tick the stop.
+#   (q) `AUT-QUEUE`'s can't-ask branch: §"`--limit N`" and the §2 intro name both triggers, the
+#       `queue-confirm --cant-ask` call and its ONE `skipped AUT-QUEUE: cannot ask (<reason>), …` line
+#       (byte-equal to the helper's own output); helpers.md and the command row say so; the inventory
+#       has an `AUT-QUEUE` row; the print-mode probe fixture parses and the inventory cites it, its HP
+#       "no ask tool" claim following the fixture's recorded runs.
+#   (m3) MUTATION CONTROLS for (p)/(q): each predicate goes red on its COPY mutant (gated non-empty +
+#       differs).
 #   (m) MUTATION CONTROL: delete the can't-ask branch line from a COPY of agents/product-owner.md;
 #       gate the mutant on non-empty + differs-from-original; the (a) predicate MUST fail on it.
 #       Without this, (a) could be green while asserting nothing.
@@ -439,11 +452,189 @@ case "$inv_rubric" in
   *) no "(r) the Question-gate inventory has no rubric auto-authoring row naming no_rubric_in_non_interactive" ;;
 esac
 
+# ---- (p) /automate prompt intake: a PO needs_owner stop is a named stop, never a `done` run ------
+# Silent predicates over captured text (no `| grep -q` under pipefail), reused on the (m3) mutants.
+INTAKE="$PLUGIN_ROOT/skills/automate-loop/intake.md"
+INV_MD="$PLUGIN_ROOT/skills/automate-loop/invariants.md"
+HELPERS_MD="$PLUGIN_ROOT/skills/automate-loop/helpers.md"
+PROBE="$HERE/fixtures/print-mode-ask-probe.json"
+for f in "$INTAKE" "$INV_MD" "$HELPERS_MD"; do
+  [ -f "$f" ] || no "MISSING surface: $f"
+done
+PO_STOP='automate: po_needs_owner_non_interactive (<n> flags)'
+# po_owner_lines <file> — the `### Prompt source` lines that name needs_owner (the PO stop bullet)
+po_owner_lines() { section_body "$1" '### Prompt source' | grep -F -- 'needs_owner' || true; }
+# po_stop_ok <file> — A1/E1: the bullet prints the named stop line, writes no run file, names "any
+# `needs_owner` line", and no needs_owner line still records the stop as `## Status: done`.
+po_stop_ok() {
+  pl="$(po_owner_lines "$1")"
+  [ -n "$pl" ] || return 1
+  case "$pl" in *"$PO_STOP"*) ;; *) return 1 ;; esac
+  case "$pl" in *'creates no run file and enqueues nothing'*) ;; *) return 1 ;; esac
+  case "$pl" in *'`<n>` copied from PO'*'never recomputed'*) ;; *) return 1 ;; esac
+  case "$pl" in *'any `needs_owner` line'*) ;; *) return 1 ;; esac
+  case "$pl" in *'## Status: done'*|*'same terminal shape'*) return 1 ;; esac
+  return 0
+}
+# po_flag_ok <file> — A3: PO gets --non-interactive on BOTH can't-ask triggers; only an interactive run passes no flag
+po_flag_ok() {
+  pl="$(po_owner_lines "$1")"
+  case "$pl" in *'`--non-interactive-fallback`, or the ask tool is absent'*'/product-owner "<prompt>" --non-interactive'*'only an interactive run passes no flag'*) return 0 ;; esac
+  return 1
+}
+# po_anyway_ok <file> — A2: a file that appeared anyway is named in the report, never enqueued; PO never re-run flagless
+po_anyway_ok() {
+  pl="$(po_owner_lines "$1")"
+  case "$pl" in *'never enqueue a file that appeared anyway (name it in the printed report)'*'never re-run PO without the flag'*) return 0 ;; esac
+  return 1
+}
+ZERO_FILES='- **0 generated files ⇒ report + stop** (never wedge) — the run file records `## Status: done`, `remaining: 0` with a `## Progress` note that the prompt produced no items.'
+# zero_files_ok <file> — E2: the interactive 0-files bullet is byte-unchanged (a whole line)
+zero_files_ok() { grep -qxF -- "$ZERO_FILES" "$1"; }
+if po_stop_ok "$INTAKE"; then ok "(p) A1/E1 §2 Prompt source: any needs_owner line prints \`$PO_STOP\`, no run file, never \`## Status: done\`"; else no "(p) A1/E1 §2 Prompt source does not name the PO stop line / no run file / any needs_owner line, or still records it as done"; fi
+if po_flag_ok "$INTAKE"; then ok "(p) A3 §2 Prompt source passes --non-interactive to PO on the flag OR an absent ask tool"; else no "(p) A3 §2 Prompt source does not name both can't-ask triggers for PO's --non-interactive"; fi
+if po_anyway_ok "$INTAKE"; then ok "(p) A2 a file that appeared anyway is named in the report and never enqueued; PO is never re-run without the flag"; else no "(p) A2 §2 Prompt source lost the appeared-anyway rule"; fi
+if zero_files_ok "$INTAKE"; then ok "(p) E2 the interactive 0-generated-files bullet is byte-unchanged"; else no "(p) E2 the 0-generated-files bullet changed"; fi
+# A1 on the other surfaces: both command rows, the invariants' effects list, the inventory's PO row
+prompt_row_p="$(grep -E '^\| `"<prompt>"` \|' "$AUTO_CMD" | head -1 || true)"
+nif_row_p="$(grep -E '^\| `--non-interactive-fallback` \|' "$AUTO_CMD" | head -1 || true)"
+inv_po_row="$(printf '%s\n' "$inv" | grep -F -- '| Product Owner pre-persist soft gate |' | head -1 || true)"
+inv_md_line="$(grep -F -- '`--non-interactive-fallback` also governs the engine' "$INV_MD" | head -1 || true)"
+for pair in "commands/automate.md \"<prompt>\" row|$prompt_row_p" "commands/automate.md --non-interactive-fallback row|$nif_row_p" \
+            "invariants.md --non-interactive-fallback effects|$inv_md_line" "ARCHITECTURE_CONTRACTS.md Product Owner row|$inv_po_row"; do
+  lbl="${pair%%|*}"; txt="${pair#*|}"
+  case "$txt" in
+    *'po_needs_owner_non_interactive'*) ok "(p) A1 $lbl names \`po_needs_owner_non_interactive\`" ;;
+    *) no "(p) A1 $lbl does not name \`po_needs_owner_non_interactive\`" ;;
+  esac
+  case "$txt" in
+    *'like 0 generated files'*|*'same terminal shape'*|*'## Status: done'*) no "(p) A1 $lbl still describes the PO stop as a done run" ;;
+    *) ok "(p) A1 $lbl no longer describes the PO stop as a done run" ;;
+  esac
+done
+old_shape="$(grep -rlF -- 'the same terminal shape as 0 generated files' "$PLUGIN_ROOT/agents" "$PLUGIN_ROOT/commands" "$PLUGIN_ROOT/skills" "$PLUGIN_ROOT/docs" 2>/dev/null || true)"
+if [ -z "$old_shape" ]; then ok "(p) A1 no surface says the PO stop has \"the same terminal shape as 0 generated files\""; else no "(p) A1 the old done-shaped PO stop wording is still on: $old_shape"; fi
+# A4: the /loop driver must not re-tick a po_needs_owner_non_interactive stop
+loop_drv="$(heading_section "$AUTO_SKILL" '### `/loop` driver')"
+case "$loop_drv" in
+  *'resume_requires_flag_non_interactive'*'resume_ambiguous'*'po_needs_owner_non_interactive'*'stops it the same way'*) ok "(p) A4 §12 /loop driver stops on po_needs_owner_non_interactive with the resume stops" ;;
+  *) no "(p) A4 §12 /loop driver does not list po_needs_owner_non_interactive as a no-re-tick stop" ;;
+esac
+
+# ---- (q) /automate AUT-QUEUE: a can't-ask branch on the flag OR an absent ask tool ----------------
+QC_SKIP='skip — cannot ask (<reason>), limit <limit> caps the run'
+QC_PROG='skipped AUT-QUEUE: cannot ask (<reason>), limit <limit> caps the run'
+# limit_cant_ask_ok <file> — A6: §"--limit N" names both triggers, the --cant-ask call, the helper line and
+# the ONE Progress line, and that gate-auto.sh is not consulted; the old "no queue-confirm call" is gone
+limit_cant_ask_ok() {
+  lim="$(section_body "$1" '### `--limit N`')"
+  cl="$(printf '%s\n' "$lim" | grep -F -- 'queue-confirm --cant-ask <reason>' | head -1 || true)"
+  case "$cl" in *'`--non-interactive-fallback`, or the ask tool is absent'*) ;; *) return 1 ;; esac
+  case "$cl" in *'`gate-auto.sh` is not consulted'*) ;; *) return 1 ;; esac
+  case "$cl" in *"$QC_SKIP"*"ONE \`## Progress\` line \`$QC_PROG\`"*'capped by `--limit`'*) ;; *) return 1 ;; esac
+  case "$lim" in *'no `queue-confirm` call'*|*'no new `## Progress` line'*) return 1 ;; esac
+  return 0
+}
+if limit_cant_ask_ok "$INTAKE"; then ok "(q) A6 §2 --limit N: a run that cannot ask (flag or no ask tool) calls queue-confirm --cant-ask and appends ONE skipped AUT-QUEUE: cannot ask line"; else no "(q) A6 §2 --limit N does not wire the can't-ask queue-confirm call on both triggers (or still says no queue-confirm call)"; fi
+intro2="$(awk '/^## §2/{p=1; next} p && /^### /{exit} p' "$INTAKE")"
+case "$intro2" in
+  *'`--non-interactive-fallback`, or the ask tool is absent'*'`queue-confirm --cant-ask`'*'one `## Progress` line records it'*) ok "(q) A6 the §2 intro names both triggers and the --cant-ask skip line" ;;
+  *) no "(q) A6 the §2 intro does not name both can't-ask triggers and the recorded skip" ;;
+esac
+# the prose's Progress line is the helper's own text after `skip — `, byte for byte (Subtask 1's contract)
+HELPER="$HERE/automate-helpers.sh"
+qc_out="$(bash "$HELPER" queue-confirm --cant-ask no_ask_tool prompt 7 5 2>/dev/null || true)"
+want_out="$(printf '%s' "$QC_SKIP" | sed 's/<reason>/no_ask_tool/; s/<limit>/5/')"
+want_prog="$(printf '%s' "$QC_PROG" | sed 's/<reason>/no_ask_tool/; s/<limit>/5/')"
+if [ "$qc_out" = "$want_out" ] && [ "skipped AUT-QUEUE: ${qc_out#skip — }" = "$want_prog" ]; then
+  ok "(q) A6 the helper's --cant-ask line and intake.md's Progress line agree byte for byte"
+else
+  no "(q) A6 queue-confirm --cant-ask printed '$qc_out', which does not match intake.md's '$QC_SKIP' / '$QC_PROG'"
+fi
+qc_row="$(grep -E '^\| `queue-confirm` \|' "$HELPERS_MD" | head -1 || true)"
+case "$qc_row" in
+  *'[--cant-ask flag\|no_ask_tool]'*'it wins over `--cant-ask`'*"$QC_SKIP"*) ok "(q) A6 helpers.md queue-confirm row names --cant-ask, its line, and the lane skip winning" ;;
+  *) no "(q) A6 helpers.md queue-confirm row does not name --cant-ask / its skip line / the lane skip winning" ;;
+esac
+case "$nif_row_p" in
+  *'queue-confirm --cant-ask flag'*'skipped AUT-QUEUE: cannot ask (flag)'*'--cant-ask no_ask_tool'*) ok "(q) A6 commands/automate.md --non-interactive-fallback row names the --cant-ask skip and the no-ask-tool trigger" ;;
+  *) no "(q) A6 commands/automate.md --non-interactive-fallback row does not name the --cant-ask skip on both triggers" ;;
+esac
+# aut_queue_row_ok <file> — the inventory's AUT-QUEUE row: contexts MI; MN; HP; never SA, and a last cell
+# naming the skipped AUT-QUEUE: cannot ask line
+aut_queue_row_ok() {
+  inv_q="$(awk '/^## Question-gate inventory/{p=1; next} p && /^## /{exit} p' "$1")"
+  row="$(printf '%s\n' "$inv_q" | grep -F -- '(`AUT-QUEUE`) |' | head -1 || true)"
+  [ -n "$row" ] || return 1
+  last="$(printf '%s\n' "$row" | awk -F'|' '{ print $(NF-1) }')"
+  case "$last" in *'skipped AUT-QUEUE: cannot ask'*) ;; *) return 1 ;; esac
+  case "$row" in *'| MI; MN'*'HP'*'never SA'*) return 0 ;; esac
+  return 1
+}
+if aut_queue_row_ok "$ARCH"; then ok "(q) A6 the Question-gate inventory has an AUT-QUEUE row (MI; MN; HP; never SA) whose last cell names skipped AUT-QUEUE: cannot ask"; else no "(q) A6 the Question-gate inventory has no AUT-QUEUE row naming skipped AUT-QUEUE: cannot ask"; fi
+# probe_fixture_ok <json> — C1: the print-mode probe parses and has a non-empty runs[], each with a host version
+probe_fixture_ok() {
+  python3 -I -c '
+import json, re, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+r = d["runs"]
+assert isinstance(r, list) and r
+for x in r:
+    assert re.match(r"^[0-9]+\.[0-9]+\.[0-9]+$", str(x["host"])) and isinstance(x["ask_tool_present"], bool)
+assert d["_what"] and d["_how_to_reproduce"]
+' "$1" >/dev/null 2>&1
+}
+if [ -f "$PROBE" ] && probe_fixture_ok "$PROBE"; then ok "(q) C1 print-mode-ask-probe.json parses with a non-empty runs[], each carrying a host version"; else no "(q) C1 print-mode-ask-probe.json is missing, unparsable, or has no run with a host version"; fi
+case "$inv" in
+  *'scripts/fixtures/print-mode-ask-probe.json'*) ok "(q) C1 the inventory's context paragraph cites the print-mode probe fixture" ;;
+  *) no "(q) C1 the inventory does not cite scripts/fixtures/print-mode-ask-probe.json" ;;
+esac
+# the inventory's HP claim follows the fixture: "has no ask tool" only while every recorded run saw none
+probe_any_present="$(python3 -I -c 'import json,sys; print(any(r["ask_tool_present"] for r in json.load(open(sys.argv[1]))["runs"]))' "$PROBE" 2>/dev/null || echo unreadable)"
+case "$probe_any_present:$inv" in
+  False:*'has no ask tool in its tool set'*) ok "(q) C1 the inventory's HP claim (no ask tool) matches every probe run" ;;
+  True:*'has no ask tool in its tool set'*) no "(q) C1 a probe run saw the ask tool PRESENT but the inventory still says HP has none" ;;
+  True:*) ok "(q) C1 a probe run saw the ask tool present and the inventory makes no absence claim" ;;
+  *) no "(q) C1 the probe fixture's ask_tool_present could not be read, or the inventory's HP claim is missing ($probe_any_present)" ;;
+esac
+
+# ---- (m3) MUTATION CONTROLS for (p) / (q): each predicate must go RED on its mutant ---------------
+M3_DIR="$(mktemp -d)"
+trap 'rm -rf "$M3_DIR" "$AUTO_D" "${MUT_DIR:-}" 2>/dev/null' EXIT
+# m3_check <label> <original> <mutant> <predicate> — the mutant is trusted only when non-empty and different
+m3_check() {
+  if [ -s "$3" ] && ! cmp -s "$2" "$3"; then
+    if "$4" "$3"; then no "(m3) $1: the predicate PASSED against the mutant — it is vacuous"; else ok "(m3) $1: the predicate fails against the mutant (load-bearing)"; fi
+  else
+    no "(m3) $1: mutant invalid (empty, or identical to the original)"
+  fi
+}
+m3_sub() {  # <file> <out> <line-needle> <from> <to> — replace <from> by <to> on the lines holding <line-needle>
+  N="$3" F="$4" T="$5" awk 'BEGIN { n = ENVIRON["N"]; f = ENVIRON["F"]; t = ENVIRON["T"] }
+    index($0, n) && (i = index($0, f)) { $0 = substr($0, 1, i - 1) t substr($0, i + length(f)) } { print }' "$1" > "$2"
+}
+m3_sub "$INTAKE" "$M3_DIR/m1a.md" 'needs_owner' "$PO_STOP" '## Status: done'
+m3_check "M1a PO stop restored to ## Status: done" "$INTAKE" "$M3_DIR/m1a.md" po_stop_ok
+m3_sub "$INTAKE" "$M3_DIR/m1b.md" 'queue-confirm --cant-ask <reason>' ", or the ask tool is absent from the coordinator's tool set" ''
+m3_check "M1b ask-tool-absent trigger dropped from --limit N" "$INTAKE" "$M3_DIR/m1b.md" limit_cant_ask_ok
+m3_sub "$INTAKE" "$M3_DIR/a3.md" 'needs_owner' ", or the ask tool is absent from the coordinator's tool set" ''
+m3_check "A3 ask-tool-absent trigger dropped from the PO bullet" "$INTAKE" "$M3_DIR/a3.md" po_flag_ok
+m3_sub "$INTAKE" "$M3_DIR/a2.md" 'needs_owner' 'never enqueue a file that appeared anyway' 'enqueue any file'
+m3_check "A2 appeared-anyway rule deleted" "$INTAKE" "$M3_DIR/a2.md" po_anyway_ok
+m3_sub "$INTAKE" "$M3_DIR/e2.md" '0 generated files' '(never wedge)' '(never stall)'
+m3_check "E2 0-files bullet reworded" "$INTAKE" "$M3_DIR/e2.md" zero_files_ok
+m3_sub "$ARCH" "$M3_DIR/arch.md" '(`AUT-QUEUE`) |' 'skipped AUT-QUEUE: cannot ask' 'skipped'
+m3_check "inventory AUT-QUEUE row last cell loses skipped AUT-QUEUE: cannot ask" "$ARCH" "$M3_DIR/arch.md" aut_queue_row_ok
+if [ -f "$PROBE" ]; then
+  m3_sub "$PROBE" "$M3_DIR/probe.json" '"runs": [' '"runs": [' '"runs_": ['
+  m3_check "probe fixture runs[] renamed" "$PROBE" "$M3_DIR/probe.json" probe_fixture_ok
+fi
+
 # ---- (further gates append their sections here, above the mutation control) ---------------------
 
 # ---- (m) MUTATION CONTROL: (a) must go RED when the PO can't-ask branch is deleted ---------------
 MUT_DIR="$(mktemp -d)"
-trap 'rm -rf "$MUT_DIR" "$AUTO_D" 2>/dev/null' EXIT
+trap 'rm -rf "$MUT_DIR" "$AUTO_D" "$M3_DIR" 2>/dev/null' EXIT
 MUT="$MUT_DIR/product-owner.md"
 grep -vF "**Can't-ask branch" "$PO_AGENT" > "$MUT"
 if [ -s "$MUT" ] && ! cmp -s "$PO_AGENT" "$MUT"; then
