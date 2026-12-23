@@ -364,6 +364,10 @@ chk_ac21_local() {
   bad="$(grep -vE '^gh pr list ' "$STUB/gh.log")"; [ -z "$bad" ] || return 1
   grep -E 'pr (comment|review|merge|edit|close|create)|api .*-X ?(POST|PATCH|PUT|DELETE)|--method ?(POST|PATCH|PUT|DELETE)' \
     "$STUB/gh.log" >/dev/null && return 1
+  # --since narrows the same one read with a merged:>= search, still a `pr list`
+  : >"$STUB/gh.log"; run --now "$NOW1" --no-record --since 2023-11-01
+  is .status ok && is .since 2023-11-01 && [ "$(lines_of "$STUB/gh.log")" -eq 1 ] \
+    && grep -E '^gh pr list .*--search merged:>=2023-11-01$' "$STUB/gh.log" >/dev/null || return 1
   ( TAB="$(printf '\t')"; . "$SCRIPT_DIR/meta-sync.d/managed.sh"
     ! is_managed .supervisor/eval/replay-prs.jsonl && ! is_managed .supervisor/eval/replay-results.jsonl \
       && is_managed .supervisor/eval/results.jsonl ) || return 1
