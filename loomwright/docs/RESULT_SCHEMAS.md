@@ -155,6 +155,10 @@ See [result-schemas/pr-scorecard.md](result-schemas/pr-scorecard.md).
 
 See [result-schemas/trusted-merge-verdict.md](result-schemas/trusted-merge-verdict.md).
 
+## REPLAY_EVAL_RESULT
+
+See [result-schemas/replay-eval-result.md](result-schemas/replay-eval-result.md).
+
 ## Cited sub-section anchors
 
 Sub-sections that committed prose cites by name as a section of this file but that are not top-level headings above. Each lives inside the split file named here — open it and search for the anchor text. `scripts/test-result-schemas-split.sh` (check F) derives the cited set from the tracked tree and fails when a cited sub-section is missing from this table or the named file does not hold it.

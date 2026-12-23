@@ -2356,7 +2356,7 @@
     "state_dir_env": "LOOMWRIGHT_HOST_STATE_DIR"
   },
   "plugin_name": "loomwright",
-  "plugin_version": "18.34.0",
+  "plugin_version": "19.0.0",
   "reports": [
     {
       "args": [
@@ -2576,6 +2576,10 @@
     },
     {
       "name": "RED_TEAM_RESULT",
+      "schema_version": 1
+    },
+    {
+      "name": "REPLAY_EVAL_RESULT",
       "schema_version": 1
     },
     {

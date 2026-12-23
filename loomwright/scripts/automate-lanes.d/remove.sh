@@ -222,6 +222,10 @@ lanes_remove() {
   if _lanes_single_parent "$prf"; then _lanes_tokens_record "$prf" "$L" "$LN_DIR" "$LN_RUN" >/dev/null; fi
   rm -rf "$LN_DIR" || { echo "lane-remove: could not remove $LN_DIR" >&2; return 1; }
   _lt_set "$LN_TABLE" "$L" 8 "$([ "$abandon" = 1 ] && echo abandoned || echo removed)"
+  # why it ended (ended.sh): --abandon on a closed PR, else what the lane read when it was removed; none once it landed
+  if [ "$abandon" = 1 ]; then _lanes_end_record abandon stopped "$([ "$rstate" = gone ] && echo pr_closed || echo "${rstate:-unknown}")" "" "" "$sv"
+  else e="$(_lanes_end_remove_kind "$rstate" "$([ -n "$live_pid" ] && echo 1 || echo 0)")"
+    [ -z "$e" ] || _lanes_end_record remove "${e%%"$(printf '\t')"*}" "${e#*"$(printf '\t')"}" "" "" "$sv"; fi
   if [ "$abandon" = 1 ]; then
     # A run-file line never carries an absolute path (the branch-mode trail push scrubs home paths and
     # would fail the parent's push — F10): the salvage is named in the `<primary>-lanes/…` form.

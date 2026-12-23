@@ -78,6 +78,7 @@ lanes_status() {
   if [ "$json" = 1 ]; then
     rst="$(_lanes_run_state_json "$primary/.supervisor/automate/$parent.md")"
     out="$(jq -c --argjson rst "$rst" '. + $rst' <<<"$doc" 2>/dev/null)"
+    out="$(_lanes_end_doc "${out:-$doc}" "$primary" "$parent")"   # ended.sh: each ended lane's `end`
     [ "$scope" = 0 ] || out="$(_lanes_ov_scope_doc "${out:-$doc}" "$table" "$primary")"
     printf '%s\n' "${out:-$doc}"
   elif [ "$verbose" = 1 ]; then _lanes_render "$doc"; else _lanes_render_terse "$doc"; fi
@@ -559,7 +560,7 @@ lanes_wait() {
         grep -q '^relaunch ' <<<"$new" \
           && echo "lane-wait: relaunch — admission allows each HELD lane above now, and lane-wait does not relaunch it itself (auto-resume is off for this run, or LOOMWRIGHT_AUTO_RESUME_ARM=0): in the owner's own session, run its lane-launch exactly as named with --owner-command set to the /automate command the owner typed there (a host-woken session has none: leave it for the owner); HELD again keeps it held_for_load and it is reported again once admission allows; then re-arm lane-wait"
         grep -q '^queue ' <<<"$new" \
-          && echo "lane-wait: fill — the owner added items to the Queue or raised the lane count: run fleet-closeout, then the Refill (plan-waves <parent_runfile> --max N, lane-create for each planned item that holds no lane, lane-fill <parent_runfile> --write), then re-arm lane-wait"
+          && echo "lane-wait: fill — the owner added items to the Queue or raised the lane count: run fleet-closeout, then the Refill (plan-waves <parent_runfile> --max N, lane-create for each item lane-fill <parent_runfile> --starts names, lane-fill <parent_runfile> --write), then re-arm lane-wait"
         grep -q '^question ' <<<"$new" \
           && echo "lane-wait: relay — show each question to the owner verbatim (lane-status $rf --inbox), deliver only the owner's answer with lane-answer, then re-arm lane-wait"
         return 0

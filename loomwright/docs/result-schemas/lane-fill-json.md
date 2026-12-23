@@ -26,7 +26,7 @@ The machine-readable output of `scripts/automate-lanes.sh lane-fill <parent_runf
 | `occupied` | integer \| null | Lanes that hold a slot: every lane not `removed` or `abandoned`, running or not |
 | `free` | integer \| null | `max - occupied`, never below 0 |
 | `queued` | integer \| null | Unchecked `## Queue` items, the length of `items` |
-| `line` | string \| null | The line `--write` would record, without its timestamp: `fill: running K of N lanes[ — slot 1: <text> (fixable: <fix>); …]` |
+| `line` | string \| null | The line `--write` would record, without its timestamp: `fill: running K of N lanes[ — slot 1: <text> (fixable: <fix>); …][ — <W> more wait: <short item> — <reason>; …[; and <m> more (lane-fill --json lists every item)]]`. The tail is built from this report's own `items[]` rows (every queued item with no lane and no slot row, Queue order, at most 5 named, the rest counted), only when the fill had a free slot to plan (a paused run, or one under a hold, has none even when `free` is above 0) |
 | `slots` | array | One row per slot that runs no lane, exactly as `--write` records it in `fill.slots` (`lane-status-json.md`): `{slot, kind, text, fixable, fix, item, lane, card}`. First each lane that holds a slot but is not running, in lane order, then each free slot |
 | `items` | array | One row per unchecked `## Queue` item, in Queue order (below) |
 | `counts` | object | Per `kind`, how many `items` rows carry it (`{"running": 3, "same_files": 7, "waiting_on_item": 6, …}`) |
@@ -41,13 +41,13 @@ The machine-readable output of `scripts/automate-lanes.sh lane-fill <parent_runf
 | `text` | string | The reason in plain words, the same words a slot row uses for the same reason |
 | `fixable` | boolean | `true` when a change or an owner action frees it now; `false` when it clears by itself |
 | `fix` | string | What frees it |
-| `companion_lane` | string \| null | The OTHER lane the reason names: the running lane it shares files with (`same_files`), its dependency's lane (`waiting_on_item`, `owner_card`), the lane whose item has no Touches (`no_touches`) |
+| `companion_lane` | string \| null | The OTHER lane the reason names: the running lane it shares files with (`same_files`), its dependency's lane (`waiting_on_item`, `owner_card`), the lane a deferred item shared files with (`deferred`), the lane whose item has no Touches (`no_touches`) |
 | `card` | string \| null | The unanswered question's id, when the reason is an owner card |
 
 **`items[].kind`:** the `fill.slots[].kind` values, read per item, plus three:
 
 - An item that holds a lane: `running` (the lane is `running`, `created` or `answer_pending`), else the lane's own slot reason — `hold`, `owner_card`, `closing`, `lane_parked`.
-- An item with no lane, from the planner's fill against the lanes that hold slots: `not_started` (this fill would start it), `hold` (the usage budget held it back, or the run is paused or under a hold: nothing starts), `same_files`, `waiting_on_item`, `owner_card`, `no_touches`.
+- An item with no lane, from the planner's fill against the lanes that hold slots: `not_started` (this fill would start it), `hold` (the usage budget held it back, or the run is paused or under a hold: nothing starts), `same_files`, `waiting_on_item`, `owner_card`, `deferred` (a scope re-gate's `Defer to next wave` while the lane it shared files with still holds its slot; `companion_lane` is that lane, the first when several do, and `text`/`fix` name them all), `no_touches`.
 - An item the planner reached only after every slot was taken (its `full` reading): a second reading, `plan-waves --fill --each`, checks it on its own against the running items plus the items this fill starts, so its reason never names an item that would only start in that same reading. It reads `same_files` / `no_touches` from that reading, or **`no_free_slot`**: nothing but a free slot keeps it.
 - **`unknown`**: a row the reader could not word (a lane-holding item with no lane row, a planner reason this reader does not know). Never a whole-report failure; show its `text`.
 

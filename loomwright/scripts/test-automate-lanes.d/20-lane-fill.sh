@@ -276,7 +276,7 @@ wait reqs/routing.md	full"
 check "LJ8c --each outside --fill is a usage error" \
   "$(bash "$LF_H" plan-waves "$LJ8L" --max 1 --each --root "$LJP" >/dev/null 2>&1; echo "rc=$?")" "rc=1"
 has "LJ8d … and the usage block it prints lists --each under --fill (the runtime usage never drifts from the help banner)" \
-  "$(bash "$LF_H" plan-waves "$LJ8L" --max 1 --each --root "$LJP" 2>&1 >/dev/null)" "--fill [--running <i1,i2,…>] [--each]]"
+  "$(bash "$LF_H" plan-waves "$LJ8L" --max 1 --each --root "$LJP" 2>&1 >/dev/null)" "--fill [--running <i1,i2,…>] [--deferred <i1,i2,…>] [--each]]"
 # LJ9 the per-row fallbacks are rows, never a whole-report failure: a lane whose item the planner names in another
 #     form (no lane row matches), a `full` item the --each reading gives no answer, a planner kind this reader does
 #     not know — each an `unknown` row with its own text; the rest of the report stays `ok`
@@ -298,3 +298,119 @@ check "LJ9b a full item the --each reading omits, and a planner kind this reader
   "$(LOOMWRIGHT_LANES_HELPERS="$T/lj/stub-helpers.sh" LOOMWRIGHT_LANES_FILL_STATUS="$T/lj/d9b" bash "$S" lane-fill "$LJA/$LJ9.md" --json 2>&1 \
      | jq -c '[.status, [.items[] | [.kind, (.text | sub("^reqs/[a-z-]+\\.md: "; ""))]]]')" \
   '["ok",[["not_started","reqs/cfg-a.md can start now and holds no lane yet"],["unknown","the second planner reading gave it no row"],["unknown","the planner gave a reason this reader does not know (weird)"]]]'
+
+# LD — a scope re-gate's "Defer to next wave" holds until the overlap clears (run automate-2026-12-17-202218,
+#     2026-12-22): L19 deferred review-loop-honours-the-repos-routing for sharing a file with L15 (PR #1284 open), and
+#     the fill three minutes later relaunched it as L20 into the same overlap — the planner compares DECLARED Touches,
+#     and the shared file was only in the widened plans. g.md and h.md declare disjoint files; h.md's lane L2 shared
+#     g/extra.sh with L1 and was deferred. While L1 holds its slot (running, or parked on its PR) h.md is `deferred`,
+#     never `can start now`, and --starts names nothing; once L1 is gone, h.md can start.
+LD1=automate-2026-12-22-185117; lf_parent "$LD1" 5 running null g.md h.md
+printf -- '- 2026-12-22T18:51:17Z scope re-gate: L2 defer to next wave — reqs/h.md left unchecked for the next plan-waves (shared g/extra.sh with L1, L2)\n' >> "$LFA/$LD1.md"
+lf_doc "$T/lf/ld1" running null "$(lf_lane L1 g.md running)"
+out="$(lf "$T/lf/ld1" "$LFA/$LD1.md")"
+has "LD1 the deferred item, while L1 runs ⇒ a deferred slot naming the defer and L1, not fixable" "$out" \
+  "lane-fill: slot 1 — reqs/h.md: deferred to the next wave by L2's scope re-gate at 2026-12-22T18:51:17Z for sharing g/extra.sh with L1 (running), which still holds its slot (clears when: it starts once L1 merges and fleet-closeout removes it, or its lane is abandoned)"
+hasnt "LD1b … never 'can start now'" "$out" "reqs/h.md can start now"
+check "LD1c --starts names nothing (fleet-closeout's refill line and the Stop guard read it)" "$(lf "$T/lf/ld1" "$LFA/$LD1.md" --starts)" ""
+check "LD1d --json: its items[] row is deferred, naming L1" \
+  "$(lf "$T/lf/ld1" "$LFA/$LD1.md" --json | jq -c '[.status, [.items[] | select(.item == "reqs/h.md") | .kind, .companion_lane]]')" '["ok",["deferred","L1"]]'
+lf_doc "$T/lf/ld2" running null "$(lf_lane L1 g.md awaiting_merge)"
+has "LD2 L1 parked on its PR still holds the overlap ⇒ still deferred" "$(lf "$T/lf/ld2" "$LFA/$LD1.md")" \
+  "reqs/h.md: deferred to the next wave by L2's scope re-gate at 2026-12-22T18:51:17Z for sharing g/extra.sh with L1 (awaiting_merge)"
+lf_doc "$T/lf/ld3" running null
+check "LD3 L1 gone (removed; g.md is back in the Queue here) ⇒ h.md can start" "$(lf "$T/lf/ld3" "$LFA/$LD1.md" --starts)" "lane-fill: start reqs/g.md
+lane-fill: start reqs/h.md"
+# LD4 the planner itself: --deferred makes the item wait `deferred`, and it holds nothing, so an item that shares a
+#     DECLARED file with it still starts (it never reads as "same files as h.md, which starts in this fill")
+lf_item i.md none 'h/h.sh'
+LD4=automate-2026-12-22-185118; lf_parent "$LD4" 5 running null h.md i.md
+check "LD4 plan-waves --fill --deferred ⇒ the deferred item waits, the item that shares its declared file starts" \
+  "$(bash "$LF_H" plan-waves "$LFA/$LD4.md" --max 5 --fill --deferred reqs/h.md --root "$LFP" 2>/dev/null | sed "s|$LFP/||g")" "fill 0 5
+wait reqs/h.md	deferred
+start reqs/i.md"
+check "LD4b --deferred outside --fill is a usage error" \
+  "$(bash "$LF_H" plan-waves "$LFA/$LD4.md" --max 5 --deferred reqs/h.md --root "$LFP" >/dev/null 2>&1; echo "rc=$?")" "rc=1"
+# LD5 a defer that shared files with TWO other live lanes (L3 runs j.md, L4 is parked on l.md's PR; L5 is k.md's own
+#     lane) ⇒ the slot text and its fix name both, `hold their slots`; --json companion_lane stays the first (the
+#     field is singular). With L3 gone k.md is still deferred on L4 alone, in the single-lane words.
+lf_item j.md none 'j/j.sh'
+lf_item k.md none 'k/k.sh'
+lf_item l.md none 'l/l.sh'
+LD5=automate-2026-12-22-185119; lf_parent "$LD5" 5 running null j.md k.md l.md
+printf -- '- 2026-12-22T18:51:19Z scope re-gate: L5 defer to next wave — reqs/k.md left unchecked for the next plan-waves (shared k/extra.sh with L3, L4, L5)\n' >> "$LFA/$LD5.md"
+lf_doc "$T/lf/ld5" running null "$(lf_lane L3 j.md running)" "$(lf_lane L4 l.md awaiting_merge)"
+out="$(lf "$T/lf/ld5" "$LFA/$LD5.md")"
+has "LD5 two overlapping live lanes ⇒ the slot names both and says they hold their slots, the fix names both" "$out" \
+  "reqs/k.md: deferred to the next wave by L5's scope re-gate at 2026-12-22T18:51:19Z for sharing k/extra.sh with L3 (running), L4 (awaiting_merge), which still hold their slots (clears when: it starts once each of L3, L4 merges and fleet-closeout removes it, or is abandoned)"
+hasnt "LD5b … never 'can start now'" "$out" "reqs/k.md can start now"
+check "LD5c --json: companion_lane is the first lane, the text and fix name both" \
+  "$(lf "$T/lf/ld5" "$LFA/$LD5.md" --json | jq -c '[.items[] | select(.item == "reqs/k.md") | .kind, .companion_lane, (.text | test("L3 \\(running\\), L4 \\(awaiting_merge\\), which still hold their slots$")), .fix]')" \
+  '["deferred","L3",true,"it starts once each of L3, L4 merges and fleet-closeout removes it, or is abandoned"]'
+lf_doc "$T/lf/ld5d" running null "$(lf_lane L4 l.md awaiting_merge)"
+has "LD5d L3 gone, L4 still parked ⇒ still deferred, naming L4 alone in the single-lane words" "$(lf "$T/lf/ld5d" "$LFA/$LD5.md")" \
+  "reqs/k.md: deferred to the next wave by L5's scope re-gate at 2026-12-22T18:51:19Z for sharing k/extra.sh with L4 (awaiting_merge), which still holds its slot (clears when: it starts once L4 merges and fleet-closeout removes it, or its lane is abandoned)"
+
+# LW — every waiting item is named on the recorded fill line, not only one per free slot (run automate-2026-12-17-202218,
+#     fill 2026-12-23T02:12:02Z). L22/L23/L24 were held for load; the two free slots named 08a (same files as L22) and
+#     08b (waits on 08a), and the line stopped there, so the routing item looked runnable but slot-less. It shared
+#     dispatch-pr-review.sh with L22, and 08c waited on 08b. The recorded line (Progress, sidecar, --json .line) now ends
+#     `N more wait: <short item> — <reason>; …` from the --json items[] rows, capped with the rest counted; the
+#     plain slot lines Studio's refill watcher parses are unchanged.
+lw_item() { { echo "# $1"; printf '\n## Depends on\n%b\n' "$2"; printf '\n## Touches\n%b\n' "$3"; } > "$LFP/reqs/lw-$1"; }
+lw_item 01-drain.md none 'scripts/dispatch-pr-review.sh\nscripts/test-dispatch-pr-review.sh\nskills/review-heal/SKILL.md\ndocs/HOOKS.md\ndocs/ARCHITECTURE_CONTRACTS.md'
+lw_item 09-headless.md none 'scripts/headless.sh'
+lw_item 13-replay.md none 'scripts/replay-eval.sh'
+lw_item 08a-config-core.md none 'scripts/config-integrity.sh\ndocs/HOOKS.md'
+lw_item 08b-config-plugins.md lw-08a-config-core.md 'scripts/config-integrity.sh'
+lw_item 08c-config-instructions.md lw-08b-config-plugins.md 'scripts/config-integrity.sh'
+lw_item routing.md none 'scripts/dispatch-pr-review.sh\nscripts/resolve-routing.sh'
+lw_item ci-tests.md lw-routing.md 'scripts/dispatch-pr-review.sh'
+lw_item routed-edit.md none 'docs/ARCHITECTURE_CONTRACTS.md\nscripts/write-run.sh'
+lw_item routing-e2e.md lw-routed-edit.md 'scripts/routing-e2e.sh'
+lw_item spare-1.md lw-08c-config-instructions.md 'x/s1.sh'
+LW1=automate-2026-12-23-021202
+lf_parent "$LW1" 5 running null lw-01-drain.md lw-08a-config-core.md lw-08b-config-plugins.md lw-08c-config-instructions.md \
+  lw-09-headless.md lw-13-replay.md lw-routing.md lw-ci-tests.md lw-routed-edit.md lw-routing-e2e.md lw-spare-1.md
+lw_held='"held_for_load":"load overloaded"'
+lf_doc "$T/lf/lw1" running null "$(lf_lane L22 lw-01-drain.md held_for_load '[]' "$lw_held")" \
+  "$(lf_lane L23 lw-09-headless.md held_for_load '[]' "$lw_held")" "$(lf_lane L24 lw-13-replay.md held_for_load '[]' "$lw_held")"
+out="$(lf "$T/lf/lw1" "$LFA/$LW1.md" --write)"
+line="$(grep ' fill: running ' "$LFA/$LW1.md" | tail -1)"
+has "LW1 the two free slots still name 08a (same files as L22) and 08b (waits on 08a)" "$line" \
+  "slot 4: reqs/lw-08a-config-core.md: same files as L22 (reqs/lw-01-drain.md): docs/HOOKS.md (both items declare it) (clears when: it frees once L22 merges); slot 5: reqs/lw-08b-config-plugins.md: waiting on reqs/lw-08a-config-core.md"
+has "LW1b the routing item past the free slots is named, sharing dispatch-pr-review.sh with L22" "$line" \
+  "lw-routing — same files as L22 (lw-01-drain): scripts/dispatch-pr-review.sh (both items declare it)"
+has "LW1c … and 08c, waiting on 08b" "$line" "lw-08c-config-instructions — waiting on lw-08b-config-plugins"
+has "LW1d six items wait past the free slots: five named, the sixth counted" "$line" \
+  " — 6 more wait: lw-08c-config-instructions — waiting on lw-08b-config-plugins; lw-routing — "
+has "LW1e … the rest counted, pointing at the full list" "$line" "; and 1 more (lane-fill --json lists every item)"
+hasnt "LW1f a held lane's own item is never in the tail" "$(printf '%s\n' "$line" | sed 's/.* more wait: //')" "lw-01-drain —"
+check "LW1g the plain slot lines are unchanged: no tail on stdout (Studio's refill watcher parses them)" \
+  "$(printf '%s\n' "$out" | grep -c 'more wait' | tr -d ' ')" "0"
+check "LW1h --json .line is the line --write recorded, byte for byte" \
+  "$(lf "$T/lf/lw1" "$LFA/$LW1.md" --json | jq -r .line)" "${line#- * }"
+
+# LW2 a reason that names its item with no colon (no_touches: `<item> has no usable ## Touches …`) is named once in
+#     the tail: the tail strips a leading `<item> ` as well as `<item>: `. N = 1, g.md takes the slot, so f.md (Touches
+#     `unknown`) reads `full` first and gets its own `alone` reason from the second reading.
+LW2=automate-2026-12-23-031501; lf_parent "$LW2" 1 running null g.md f.md; lf_doc "$T/lf/lw2" running null
+lf "$T/lf/lw2" "$LFA/$LW2.md" --write >/dev/null
+line="$(grep ' fill: running ' "$LFA/$LW2.md" | tail -1)"
+has "LW2 a no-Touches item past the free slots is named once in the tail" "$line" \
+  " — 1 more wait: f — has no usable ## Touches (declared unknown), so it runs alone"
+hasnt "LW2b … never named twice (the item path, shortened like every Queue path, after the short name)" "$line" "f — f has"
+# LW3 a reason about ANOTHER item (alone_other: a running item has no usable Touches, so it runs alone) keeps that
+#     item's name and the waiting item's own short name leads: N = 2, L1 runs f.md (Touches `unknown`), so its one free
+#     slot names f.md's reason and both g.md and h.md wait in the tail.
+LW3=automate-2026-12-23-031502; lf_parent "$LW3" 2 running null f.md g.md h.md
+lf_doc "$T/lf/lw3" running null "$(lf_lane L1 f.md running)"
+lf "$T/lf/lw3" "$LFA/$LW3.md" --write >/dev/null
+has "LW3 an alone_other reason past the free slots: the waiting item leads, the Touches-less lane's item is named" \
+  "$(grep ' fill: running ' "$LFA/$LW3.md" | tail -1)" " — 2 more wait: g — f (L1) has no usable ## Touches, so it runs alone; h — f (L1) has no usable ## Touches, so it runs alone"
+# LW4 the cap the docs state is the code's: both result-schema docs say `at most <LF_TAIL_CAP>`
+lw_lw="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+lw_cap="$(sed -n 's/^LF_TAIL_CAP=\([0-9][0-9]*\)$/\1/p' "$lw_lw/scripts/automate-lanes.d/fill.sh")"
+lw_docs="$lw_lw/docs/result-schemas"
+check "LW4 lane-fill-json.md and lane-status-json.md state the tail cap LF_TAIL_CAP sets" \
+  "$([ -n "$lw_cap" ] && grep -c "at most $lw_cap named" "$lw_docs/lane-fill-json.md" "$lw_docs/lane-status-json.md" | sed 's/.*://' | paste -sd ' ' -)" "1 1"

@@ -54,7 +54,8 @@ no() { echo "  FAIL: $1"; fail=$((fail+1)); }
 ALLOWLIST='resolve-base-branch.sh * the ONE resolver — its origin/HEAD read and set-head -a step are the implementation this guard protects
 send-telemetry-core.sh origin-head telemetry target ref, not a base: it compares the current branch with the remote default to key a feedback thread, is a fail-SAFE emitter (always exit 0, never fails closed) and must not run set-head or read a project config
 eval-corpus/review-churn-canary/check.sh main-assign not a resolution: `-c init.defaultBranch=main` names the first branch of the throwaway fixture repo this corpus check creates
-automate-lanes.d/create.sh set-head not a resolution: the base was resolved in the primary; a fresh --local clone inherits origin/HEAD pointing at the primary current branch, so it is re-pointed at the real origin HEAD'
+automate-lanes.d/create.sh set-head not a resolution: the base was resolved in the primary; a fresh --local clone inherits origin/HEAD pointing at the primary current branch, so it is re-pointed at the real origin HEAD
+replay-eval.sh origin-head not a resolution: a write, not a read — the base was already resolved by resolve-base-branch.sh; the throwaway replay clone has origin/HEAD pointed at that base so the resolver inside the replayed gate reads it offline, the same re-point create.sh does with set-head'
 
 # CMD_POS — the ONE definition of "the next word is in shell command position" (POSIX ERE, BSD-grep
 # safe): a command boundary — logical-line start (`N:`), `;` `&` `|` `(` or `$(` — then any run of

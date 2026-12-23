@@ -13,7 +13,7 @@ PARENT6=automate-2026-10-10-090000; RF6="$P/.supervisor/automate/$PARENT6.md"; L
 printf '# Automate Run: %s\n\n## Progress\n' "$PARENT6" > "$RF6"
 ac_lane() { # <n> <pr> — an AB-shaped lane (own parent) at ready_for_release whose run also wrote a task plan
   local rq=".supervisor/requirements/t/ac$1.md"
-  run lane-create "$RF6" reqs/a.md "$1" >/dev/null; ABL="$LR6/L$1"; ABRF="$ABL/.supervisor/automate/$PARENT6-L$1.md"
+  run lane-create "$RF6" "$(tal_item "$1")" "$1" >/dev/null; ABL="$LR6/L$1"; ABRF="$ABL/.supervisor/automate/$PARENT6-L$1.md"
   LOOMWRIGHT_LANE_RECHECK_S=0 run lane-launch "$ABL" --owner-command "$OWN" >/dev/null; wait_gone "$ABL"
   mkdir -p "$ABL/.supervisor/requirements/t" "$ABL/.supervisor/jobs/done"
   printf '# ac\n\n## Status: pending\n' > "$ABL/$rq"

@@ -58,8 +58,8 @@ branch-check:lanes_branch_check lane-status:lanes_status lane-feed:lanes_feed la
 validation-gate:lanes_validation_gate validation-runnable:lanes_validation_runnable lane-park-notify:lanes_park_notify lane-wait:lanes_wait
 fleet-closeout:lanes_fleet_closeout lane-base-check:lanes_base_check lane-fill:lanes_fill lane-parallel:lanes_parallel_set parallel-resolve:lanes_parallel_resolve lane-catchup:lanes_catchup lane-handmerge-decide:lanes_handmerge_decide wave-plan:lanes_wave_plan run-owner-note:lanes_run_owner_note run-owner-rulings:lanes_run_owner_rulings phase-check:lanes_phase_check
 phase-launch:lanes_phase_launch phase-wait:lanes_phase_wait phase-answer:lanes_phase_answer
-scope-outside:lanes_scope_outside scope-diff:lanes_scope_diff lane-scope-check:lanes_scope_check lane-scope-decide:lanes_scope_decide lane-req-drift:lanes_req_drift lane-req-version:lanes_req_version lane-req-carry:lanes_req_carry merge-overlap:lanes_merge_overlap merge-overlap-policy:lanes_merge_overlap_policy merge-overlap-index:lanes_merge_overlap_index merge-overlap-landed:lanes_merge_overlap_landed _lane-run:lanes_run_wrapper _merge-hooks:_lanes_merge_hooks"
-MODS_WANT="common create launch relay remove notify-guards status-read park-leaks status evidence readiness wave wave-mode fill handmerge phase drift scope overlap"
+scope-outside:lanes_scope_outside scope-diff:lanes_scope_diff lane-scope-check:lanes_scope_check lane-append-files:lanes_append_files lane-scope-decide:lanes_scope_decide lane-req-drift:lanes_req_drift lane-req-version:lanes_req_version lane-req-carry:lanes_req_carry merge-overlap:lanes_merge_overlap merge-overlap-policy:lanes_merge_overlap_policy merge-overlap-index:lanes_merge_overlap_index merge-overlap-landed:lanes_merge_overlap_landed _lane-run:lanes_run_wrapper _merge-hooks:_lanes_merge_hooks"
+MODS_WANT="common create launch relay remove notify-guards status-read park-leaks status evidence readiness wave wave-mode fill handmerge phase drift scope overlap ended"
 USAGE_HEAD='# Usage (standalone: `bash automate-lanes.sh <subcmd> ...`):'
 MISSING_MSG='automate-lanes: missing module file: automate-lanes.d/'
 

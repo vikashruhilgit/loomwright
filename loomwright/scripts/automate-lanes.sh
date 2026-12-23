@@ -144,6 +144,8 @@
 #        adds wave PRs, the policy-answer digest, steps, progress, last 3 actions, questions, CI slot,
 #        readiness, machine and keep-awake lines; both plain views end with one `backlog:` pointer line;
 #        --json also carries the parent run's run_status / active / park_reason / hold / fill
+#        --json gives every lanes[] object `end`: why a removed / abandoned lane that did not land ended, and its item's
+#        fate (ended.sh); null for every other lane
 #        --json --scope adds `scope` to every lanes[] object: a live lane's declared and changed files, network-free
 #        (overlap.sh); null for a lane that is not live
 #   lane-status [<parent_runfile>] --inbox [--json]      every lane's pending HUMAN questions, one list,
@@ -191,6 +193,9 @@
 #        — …` / `overlap — <file> shared with <lane> (…)` lines and its requirement read (`drift — <item> changed since
 #        the brief was saved (<old>..<new>)` / `unreadable — requirement …`), else `clear`; then `widening — <path>`
 #        lines (exit 0)
+#   lane-append-files <lane_dir>                        READ-ONLY: the owner's `append_files` this lane may share (a lane
+#        of a `wave_mode: off` run only), one path per line; nothing when not a lane, a wave run, no list or an
+#        unreadable profile (exit 0 — empty means no exemption); Supervisor's PRE-FLIGHT SYNC route reads it
 #   lane-scope-decide <lane_dir|L<n>> <continue|serialize|defer|drop|revise> [--after L<m>]
 #        [--gate AUT-OVERLAP|LP-SCOPE|AUT-DRIFT]... [--owner-command '<cmd>']   the owner's re-gate answer: release +
 #        `lane-launch --continue`, serialize after L<m> (fetches its exact PR head and prints the merge; refuses a wait
@@ -254,6 +259,8 @@
 #                                       run_id, pid, pid_start (`ps -o lstart=`), session_id (stream-json
 #                                       `system/init`), state, last_launch_utc, blocked_reason. `-` = empty.
 #   <primary>-lanes/<parent_run_id>/L<n>.stream.log         the lane's stream-json output (outside the lane)
+#   <primary>-lanes/<parent_run_id>/L<n>.ended.json         why the lane ended (ended.sh): written by lane-scope-decide
+#        defer / drop and lane-remove, read by lane-status --json's `end`
 #   <primary>-lanes/<parent_run_id>/L<n>.died               written by the nohup wrapper when the process
 #                                       exits with no terminal `result` line since its launch
 #   <primary>-lanes/<parent_run_id>/L<n>.handmerge-hold     fleet-closeout's AUT-MERGED hold / the owner's
@@ -417,7 +424,8 @@
 # - wave-mode.sh: _lanes_wave_mode … _lanes_sg_perpr_note — per-PR mode (`wave: off`): the recorded mode,
 #    its one-time `## Run Config` record (from lane-create), lanes_base_check (`lane-base-check`, the merge queue),
 #    lanes_catchup (`lane-catchup`, the catch-up check before a lane's READY park), and the scope re-gate
-#    question's per-PR wording (_lanes_sg_perpr … _lanes_sg_perpr_note, read by scope.sh)
+#    question's per-PR wording (_lanes_sg_perpr … _lanes_sg_perpr_note, read by scope.sh), and lanes_append_files
+#    (`lane-append-files`, the owner's append_files a per-PR lane may share, read by supervisor-next-step.sh)
 # - fill.sh: _lanes_fill_n … lanes_parallel_set — why a fill runs fewer lanes than N: lanes_fill (`lane-fill`) over the
 #    planner's own `plan-waves --fill`, its ## Progress line and <run_id>.fill.json sidecar, the sidecar reader
 #    lane-status --json shows as `fill` (_lanes_fill_json), the parent finalize's `fill summary:` line, and the
@@ -441,6 +449,8 @@
 # - overlap.sh: _lanes_ov_dir … _lanes_ov_scope_doc — merge overlap (D80): lanes_merge_overlap (`merge-overlap`),
 #    lanes_merge_overlap_policy (`merge-overlap-policy`), lanes_merge_overlap_index (`merge-overlap-index`), lanes_merge_overlap_landed (`merge-overlap-landed`), the live-wave index (_lanes_ov_index_write from lane-create,
 #    _lanes_ov_index_clear from fleet-closeout) and `lane-status --json --scope` (_lanes_ov_scope_doc)
+# - ended.sh: _lanes_end_record … _LANES_END_JQ — why an ended lane ended: the `<lanes root>/<lane>.ended.json` record
+#    (written by lane-scope-decide defer / drop and lane-remove) and lane-status --json's `end` (_lanes_end_doc)
 # Every module is sourced by name at the position its code held when this was one file (the loader
 # below); the header, the config block, die, _lanes_usage, lanes_main and the direct-run guard stay
 # here. A "see the header in automate-lanes.sh" pointer to a function lands on its module above.
@@ -578,6 +588,9 @@ _lanes_source scope || { return 1 2>/dev/null || exit 1; }
 # >>> automate-lanes.d/overlap.sh
 _lanes_source overlap || { return 1 2>/dev/null || exit 1; }
 # <<< automate-lanes.d/overlap.sh
+# >>> automate-lanes.d/ended.sh
+_lanes_source ended || { return 1 2>/dev/null || exit 1; }
+# <<< automate-lanes.d/ended.sh
 _lanes_usage() { awk '/^# Usage \(standalone/ { on = 1 } on && /^#$/ { exit } on' "$SELF"; }
 
 lanes_main() {
@@ -619,6 +632,7 @@ lanes_main() {
     scope-outside) lanes_scope_outside "$@" ;;
     scope-diff) lanes_scope_diff "$@" ;;
     lane-scope-check) lanes_scope_check "$@" ;;
+    lane-append-files) lanes_append_files "$@" ;;
     lane-scope-decide) lanes_scope_decide "$@" ;;
     lane-req-drift) lanes_req_drift "$@" ;;
     lane-req-version) lanes_req_version "$@" ;;

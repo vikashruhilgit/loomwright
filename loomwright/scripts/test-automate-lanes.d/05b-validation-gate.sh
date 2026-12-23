@@ -280,7 +280,7 @@ fi
 # The rule: relay-hook recording a NEW id supersedes every older unanswered question of the lane.
 PAM=automate-2026-10-16-040000; RFAM="$P/.supervisor/automate/$PAM.md"; LAM="$T/work/primary-lanes/$PAM"
 printf '# Automate Run: %s\n\n## Progress\n' "$PAM" > "$RFAM"
-for n in 1 2; do run lane-create "$RFAM" reqs/a.md "$n" --parallel 2 >/dev/null; done
+for n in 1 2; do run lane-create "$RFAM" "$(tal_item "$n")" "$n" --parallel 2 >/dev/null; done
 QS1='[{"question":"Save the brief?","header":"Save","multiSelect":false,"options":[{"label":"Save and exit","description":"s"},{"label":"Revise","description":"r"}]}]'
 am_defer() { jq -n -c --arg id "$1" --argjson q "$QS1" '{type: "result", subtype: "success", stop_reason: "tool_deferred", session_id: "sess-123", deferred_tool_use: {id: $id, name: "AskUserQuestion", input: {questions: $q}}}'; }
 am_seq() { # <lane dir> <relay-hook script> — the L8 sequence up to the lane parking deferred on toolu_s2

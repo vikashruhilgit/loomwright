@@ -736,6 +736,73 @@ if new_scratch "$FIX/preflight-overlap-ask"; then
     ok "B4: revise-scope ⇒ preflight_revise_scope record ⇒ the checkpoint park; job stays in-progress, branch kept"
   else no "B4: revise route wrong ($(printf '%s' "$NC_OUT" | head -c 200))"; fi
 else no "B4: scratch not built"; fi
+# B4a — APPEND FILES (run automate-2026-12-17-202218 lane L16, LW 18.34.0): a lane of a per-PR run (`- wave_mode: off`)
+# whose OVERLAP report shares only files the owner lists in the automation profile's `append_files` is CLEAR — the
+# fill planner had already let it start beside #1282 / #1280 on capabilities.json and ARCHITECTURE_CONTRACTS.md, and
+# Phase 1.5 failed it closed under --non-interactive with no PR. Any other shared file, a wave run, no list, an
+# unreadable profile, a checkout that is no lane, or a report with no `overlaps` ⇒ today's fail-closed park.
+L16_AP='["loomwright/capabilities.json","loomwright/docs/ARCHITECTURE_CONTRACTS.md","loomwright/docs/prompt-token-budgets.json","loomwright/docs/loop-inventory/automate-loop.md"]'
+L16_OV='[{"ref":"#1282","paths":["loomwright/capabilities.json"]},{"ref":"#1280","paths":["loomwright/docs/ARCHITECTURE_CONTRACTS.md"]}]'
+L16_CIT='PR #1282 (release/v19.0.0) touches loomwright/capabilities.json; PR #1280 touches loomwright/docs/ARCHITECTURE_CONTRACTS.md'
+# b4a_case <wave_mode line|-> <append_files JSON|-> <overlaps JSON|-> [lane|nolane|badstore] — the L16 lane drive to the
+# preflight-route answer under --non-interactive; NC_OUT is that answer's instruction
+b4a_case() {
+  local wm="$1" apj="$2" ovj="$3" how="${4:-lane}" prim rep
+  new_scratch "$FIX/preflight-overlap-non-interactive" || return 1
+  prim="$CASE_DIR/primary"
+  mkdir -p "$prim/.supervisor/automate"
+  git init -q "$prim" && git -C "$prim" remote add origin https://github.com/acme/widgets.git
+  { printf '# Automate Run: automate-2026-12-17-202218\n\n## Run Config\n- parallel: 4\n'
+    [ "$wm" = - ] || printf '%s\n' "$wm"
+    printf '\n## Status: running\n'; } > "$prim/.supervisor/automate/automate-2026-12-17-202218.md"
+  [ "$how" = nolane ] || jq -cn --arg p "$prim" '{lane: "L16", run_id: "automate-2026-12-17-202218-L16",
+    parent_run_id: "automate-2026-12-17-202218", primary: $p}' > "$CASE_ROOT/.supervisor/lane.json"
+  if [ "$how" = badstore ]; then : > "$CASE_DIR/ap"   # a FILE where the store dir should be: the profile cannot be read
+  else mkdir -p "$CASE_DIR/ap"; fi
+  [ "$apj" = - ] || [ "$how" = badstore ] \
+    || LOOMWRIGHT_AUTOMATION_PROFILE_DIR="$CASE_DIR/ap" bash "$HERE/automation-profile.sh" set "$prim" "append_files=$apj" --by owner >/dev/null 2>&1 \
+    || return 1
+  printf 'LOOMWRIGHT_AUTOMATION_PROFILE_DIR=%s\n' "$CASE_DIR/ap" > "$CASE_DIR/b4a.env"
+  SN_CALL_SEAMS="$CASE_DIR/b4a.env"
+  sn_call "$DRIVER" --job .supervisor/jobs/pending/2026-10-17-golden-overlap-ni.md --non-interactive
+  sn_call "$DRIVER" --result '{"confirmed":true}'
+  if [ "$ovj" = - ]; then rep="$(jq -cn --arg c "$L16_CIT" '{classification: "OVERLAP", citations: $c}')"
+  else rep="$(jq -cn --arg c "$L16_CIT" --argjson o "$ovj" '{classification: "OVERLAP", citations: $c, overlaps: $o}')"; fi
+  sn_call "$DRIVER" --result "$rep"
+  SN_CALL_SEAMS=/dev/null
+}
+b4a_parked() { [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "park" and .status == "failed" and .error == "preflight_overlap_detected"' >/dev/null 2>&1; }
+if b4a_case '- wave_mode: off (source: profile)' "$L16_AP" "$L16_OV"; then
+  if [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "spawn" and .what == "context-keeper"
+       and (.ops | length) == 1 and (.ops[0] | test("decision: \"preflight_clear\""))
+       and (.ops[0] | test("no overlap outside the owner.s append_files — #1282: loomwright/capabilities.json; #1280: loomwright/docs/ARCHITECTURE_CONTRACTS.md"))' >/dev/null 2>&1 \
+     && [ -f "$CASE_ROOT/.supervisor/jobs/in-progress/2026-10-17-golden-overlap-ni.md" ]; then
+    sn_call "$DRIVER" --result '{"confirmed":true}'
+    if printf '%s' "$NC_OUT" | jq -e '.do != "park"' >/dev/null 2>&1; then
+      ok "B4a: L16 — a per-PR lane whose overlap is only the owner's append_files ⇒ preflight_clear, the job stays in-progress and goes on to PLAN"
+    else no "B4a: after the append-only clear the run parked: $(printf '%s' "$NC_OUT" | head -c 300)"; fi
+  else no "B4a: L16 append-only overlap still parks (rc $NC_RC): $(printf '%s' "$NC_OUT" | head -c 300)"; fi
+else no "B4a: scratch not built"; fi
+if b4a_case '- wave_mode: off (source: profile)' "$L16_AP" '[{"ref":"#1282","paths":["loomwright/capabilities.json"]},{"ref":"#1280","paths":["loomwright/docs/ARCHITECTURE_CONTRACTS.md","loomwright/scripts/gate-auto.sh"]}]' && b4a_parked; then
+  ok "B4a2: one shared file outside append_files (gate-auto.sh) ⇒ still the fail-closed preflight_overlap_detected park"
+else no "B4a2: a non-append shared file did not park (rc $NC_RC): $(printf '%s' "$NC_OUT" | head -c 300)"; fi
+if b4a_case - "$L16_AP" "$L16_OV" && b4a_parked; then ok "B4a3: the same list in a wave run (no wave_mode: off) ⇒ still the park"
+else no "B4a3: a wave-run lane was exempted (rc $NC_RC): $(printf '%s' "$NC_OUT" | head -c 300)"; fi
+if b4a_case '- wave_mode: off (source: profile)' - "$L16_OV" && b4a_parked; then ok "B4a4: a per-PR lane with no append_files set ⇒ still the park"
+else no "B4a4: no list, yet exempted (rc $NC_RC)"; fi
+if b4a_case '- wave_mode: off (source: profile)' "$L16_AP" "$L16_OV" badstore && b4a_parked; then
+  ok "B4a5: the automation profile cannot be read ⇒ fails closed: still the park"
+else no "B4a5: an unreadable profile exempted the overlap (rc $NC_RC)"; fi
+if b4a_case '- wave_mode: off (source: profile)' "$L16_AP" "$L16_OV" nolane && b4a_parked; then
+  ok "B4a6: a checkout that is no lane (no .supervisor/lane.json) ⇒ still the park"
+else no "B4a6: a non-lane checkout was exempted (rc $NC_RC)"; fi
+if b4a_case '- wave_mode: off (source: profile)' "$L16_AP" - && b4a_parked; then
+  ok "B4a7: a report with no overlaps list (citations text only) ⇒ still the park"
+else no "B4a7: citations text alone exempted the overlap (rc $NC_RC)"; fi
+if b4a_case '- wave_mode: off (source: profile)' "$L16_AP" '[{"ref":"#1282","paths":[]}]' && [ "$NC_RC" = 2 ] \
+   && [ -f "$CASE_ROOT/.supervisor/jobs/in-progress/2026-10-17-golden-overlap-ni.md" ]; then
+  ok "B4a8: an overlaps entry with no paths ⇒ refused (exit 2), nothing written"
+else no "B4a8: malformed overlaps not refused (rc $NC_RC)"; fi
 # B5 — usage refusals: no session id, a malformed one, --job with --result, a flag without --job
 if new_scratch "$FIX/init-flags-max-tokens"; then
   r1="$(in_case /dev/null bash "$DRIVER" --job x.md >/dev/null 2>&1; echo $?)"

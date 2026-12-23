@@ -152,7 +152,7 @@ for code in rows:
     if code not in anchored:
         say("G5", "catalog", '%s has no `header: "%s"` ask site in agents/ commands/ skills/ or a next-step emitter' % (code, code))
 # G6 — grandfathered at landing (described by name only); shrink-only
-G6_OLD = set("""AUT-QUEUE AUT-SUMMARY LP-SAVE SUP-CHILDREN AUT-SOURCE AUT-PENDING AUT-DISMISS AUT-LEFTOVER AUT-BRIEF
+G6_OLD = set("""AUT-SUMMARY LP-SAVE SUP-CHILDREN AUT-SOURCE AUT-PENDING AUT-DISMISS AUT-LEFTOVER AUT-BRIEF
 PO-ASSUME LP-CLARIFY LP-NO-GO LP-NEEDHUMAN LP-EXEC-ACC LP-RULE-OVR LP-FAIL LP-MEMORY SUP-INIT SUP-OVERLAP
 SUP-ADJ-GAP SUP-ADJ-LANE SUP-GH-RETRY AN-RUBRIC AN-NO-RUBRIC AN-MERGE-VFY AN-PR-BASE AN-ESCALATED""".split())
 ac = os.path.join(root, "docs", "ARCHITECTURE_CONTRACTS.md")

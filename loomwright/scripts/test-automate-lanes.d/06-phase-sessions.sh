@@ -5,7 +5,7 @@ declare -F tal_pgrep >/dev/null && [ -n "${T:-}" ] && [ -d "$T" ] || { echo "${B
 # lane's own run file; the phase dir sits beside it.
 PARENT9=automate-2026-10-19-090000; RF9="$P/.supervisor/automate/$PARENT9.md"
 printf '# Automate Run: %s\n\n## Progress\n' "$PARENT9" > "$RF9"
-for n in 1 2; do run lane-create "$RF9" reqs/a.md "$n" --parallel 2 >/dev/null; done
+for n in 1 2; do run lane-create "$RF9" "$(tal_item "$n")" "$n" --parallel 2 >/dev/null; done
 L91="$T/work/primary-lanes/$PARENT9/L1"; L92="$T/work/primary-lanes/$PARENT9/L2"
 check "AN0 fixture: two lanes of a fresh parent run" "$([ -s "$L91/.supervisor/lane.json" ] && [ -s "$L92/.supervisor/lane.json" ] && echo ok)" ok
 # AN0b/AN0c (dismissed-05 F331): a suite started from inside a live phase session inherits both phase variables,

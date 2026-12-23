@@ -2,7 +2,7 @@ declare -F tal_pgrep >/dev/null && [ -n "${T:-}" ] && [ -d "$T" ] || { echo "${B
 # ---- Z: Validation 4/5 fixes (parallel-automate/23) ---------------------------------------------------
 # Each leg fails against the pre-fix lane code at 91adff5 (identical to #426's head 8226dfe) and passes here.
 # Z-F5 lane-readiness writes its report when the Validation names no repro (empty erows / vrows)
-run lane-create "$RF" reqs/a.md 12 --parallel 2 >/dev/null; LZ5="$LR/L12"; RDZ="$LZ5/.supervisor/automate/$PARENT-L12.merge-readiness.md"
+run lane-create "$RF" "$(tal_item 12)" 12 --parallel 2 >/dev/null; LZ5="$LR/L12"; RDZ="$LZ5/.supervisor/automate/$PARENT-L12.merge-readiness.md"
 out="$(LOOMWRIGHT_GH_BIN="$T/absent-gh" run lane-readiness "$LZ5")"; rc=$?
 check "Z-F5a no named repro (empty erows) ⇒ the report IS written" "$rc:$([ -f "$RDZ" ] && echo written || echo missing)" "0:written"
 has "Z-F5b … with the headline-repro n/a line (not scored)" "$(cat "$RDZ" 2>/dev/null)" "headline-repro: N/A — the Validation names no repro (not scored)"
@@ -20,7 +20,7 @@ check "Z-F5f … leaving no temp file" "$(ls "$LZ5/.supervisor/automate/" | grep
 PARENT4=automate-2026-10-08-090000; RF4="$P/.supervisor/automate/$PARENT4.md"; LR4="$T/work/primary-lanes/$PARENT4"
 printf '# Automate Run: %s\n\n## Progress\n' "$PARENT4" > "$RF4"
 ( . "$S"; lanes_leaks "$P" "$PARENT4" 1 ) >/dev/null
-run lane-create "$RF4" reqs/a.md 1 --parallel 2 >/dev/null; run lane-create "$RF4" reqs/b.md 2 --parallel 2 >/dev/null
+run lane-create "$RF4" "$(tal_item 1)" 1 --parallel 2 >/dev/null; run lane-create "$RF4" "$(tal_item 2)" 2 --parallel 2 >/dev/null
 LOOMWRIGHT_LANE_RECHECK_S=0 run lane-launch "$LR4/L1" --owner-command "$OWN" >/dev/null; wait_gone "$LR4/L1"
 LOOMWRIGHT_LANE_RECHECK_S=0 run lane-launch "$LR4/L2" --owner-command "$OWN" >/dev/null; wait_gone "$LR4/L2"
 out="$(run lane-remove "$LR4/L1")$(run lane-remove "$LR4/L2")"
@@ -45,7 +45,7 @@ out="$(run lane-status "$RF3" --leaks --snapshot)"; rc=$?
 check "Z-F1b snapshot with no lane table is written (exit 0)" "$rc:$([ -s "$SF3" ] && echo written || echo missing)" "0:written"
 has "Z-F1c … and says so (never a silent 'no lanes')" "$out" "leaks: snapshot written — $SF3"
 hasnt "Z-F1d … no 'no lanes' line" "$out" "no lanes"
-run lane-create "$RF3" reqs/a.md 1 >/dev/null
+run lane-create "$RF3" "$(tal_item 1)" 1 >/dev/null
 check "Z-F1e the snapshot is the baseline the end-of-wave check reads" "$(run lane-status "$RF3" --leaks | head -1 | cut -c1-6)" "leaks:"
 rm -f "$SF3"; chmod 555 "$P/.supervisor/automate"
 out="$(run lane-status "$RF3" --leaks --snapshot)"; rc=$?
@@ -70,7 +70,7 @@ cat > "$T/helpers-gone.sh" <<'EOF'
 case "$1" in reconcile-item) echo gone ;; *) exec bash "$REAL_HELPERS" "$@" ;; esac
 EOF
 chmod +x "$T/helpers-gone.sh"; export REAL_HELPERS="$HERE/automate-helpers.sh"
-run lane-create "$RF5" reqs/a.md 1 >/dev/null; L51="$LR5/L1"
+run lane-create "$RF5" "$(tal_item 1)" 1 >/dev/null; L51="$LR5/L1"
 LOOMWRIGHT_LANE_RECHECK_S=0 run lane-launch "$L51" --owner-command "$OWN" >/dev/null; wait_gone "$L51"
 printf '# Automate Run: %s-L1\n\n## Current\n- item: reqs/a.md | status: awaiting_merge | pr: https://github.com/o/r/pull/51 | branch: f\n- pause_reason: awaiting_merge\n\n## Progress\n' "$PARENT5" > "$L51/.supervisor/automate/$PARENT5-L1.md"
 check "Z-F10a fixture: lane-status reads the lane gone" \
@@ -85,7 +85,7 @@ check "Z-F10f no token in the parent run file starts with /" "$(grep -cE '(^|[[:
 
 # Z-F4 a lane that died after its PICK resumes in its LAST session (its run.lock is session-id
 # re-entrant), never a fresh one that waits out the dead session's lock; fresh only as the fallback
-run lane-create "$RF5" reqs/b.md 2 >/dev/null; L52="$LR5/L2"
+run lane-create "$RF5" "$(tal_item 2)" 2 >/dev/null; L52="$LR5/L2"
 STUB_MODE=die LOOMWRIGHT_LANE_RECHECK_S=0 run lane-launch "$L52" --owner-command "$OWN" >/dev/null; wait_gone "$L52"
 printf '# Automate Run: %s-L2\n\n## Progress\n- picked reqs/b.md\n' "$PARENT5" > "$L52/.supervisor/automate/$PARENT5-L2.md"
 check "Z-F4a fixture: the lane reads died with a recorded session" \
@@ -112,10 +112,10 @@ has "Z-F4k a normal launch carries an empty resume path" "$(grep '^RESUMEPATH' "
 # command it sends — launch, --resume-run in the last session, and the fresh-session fallback
 PARENTC=automate-2026-10-08-110000; RFC="$P/.supervisor/automate/$PARENTC.md"; LRC="$T/work/primary-lanes/$PARENTC"
 printf '# Automate Run: %s\n\n## Progress\n' "$PARENTC" > "$RFC"
-out="$(run lane-create "$RFC" reqs/a.md 1 --parallel 2 --cheap)"; LC1="$LRC/L1"
+out="$(run lane-create "$RFC" "$(tal_item 1)" 1 --parallel 2 --cheap)"; LC1="$LRC/L1"
 check "Z-CHa lane-create --cheap records cheap in lane.json" "$(jq -c '.cheap' "$LC1/.supervisor/lane.json")" true
 has "Z-CHb … and says so" "$out" "cheap=on"
-run lane-create "$RFC" reqs/b.md 2 --parallel 2 >/dev/null; LC2="$LRC/L2"
+run lane-create "$RFC" "$(tal_item 2)" 2 --parallel 2 >/dev/null; LC2="$LRC/L2"
 check "Z-CHc without --cheap lane.json has no cheap key" "$(jq -c 'has("cheap")' "$LC2/.supervisor/lane.json")" false
 STUB_MODE=die LOOMWRIGHT_LANE_RECHECK_S=0 run lane-launch "$LC1" --owner-command "$OWN" >/dev/null; wait_gone "$LC1"
 check "Z-CHd the launch command carries --cheap" "$(grep '^STDIN' "$STUB_LOG" | tail -1)" "STDIN {\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"/loomwright:automate --backlog .supervisor/lane-backlog.md --cheap\"}}"
@@ -160,7 +160,7 @@ check "Z-CHt … and leaves cheap in lane.json" "$(jq -c '.cheap' "$LC1/.supervi
 # Z-F2 a HELD answer is kept coordinator-side (validated answers + note + via, never an owner command),
 # shown as answer_pending, and delivered ONLY by the delivery form under a current-session owner command
 t5set() { awk -F'\t' -v OFS='\t' -v l="$1" -v c="$2" -v v="$3" '$1 == l { $c = v } { print }' "$P/.supervisor/automate/$PARENT5.lanes" > "$T/t5" && mv "$T/t5" "$P/.supervisor/automate/$PARENT5.lanes"; }
-run lane-create "$RF5" reqs/a.md 3 >/dev/null; L53="$LR5/L3"; zq "$L53" toolu_z2 sess-z2
+run lane-create "$RF5" "$(tal_item 3)" 3 >/dev/null; L53="$LR5/L3"; zq "$L53" toolu_z2 sess-z2
 t5set L3 8 launched; t5set L3 9 "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 PF53="$P/.supervisor/automate/$PARENT5.L3.answer-pending.json"; AF53="$L53/.supervisor/inbox/answers/toolu_z2.json"
 z2() { printf '%s' "$1" | bash "$S" lane-answer "$L53" toolu_z2 "${@:2}" 2>&1; }
@@ -189,7 +189,7 @@ check "Z-F2m … the pending file is gone" "$([ -e "$PF53" ] && echo kept || ech
 has "Z-F2n … and resumes the deferred session" "$(grep '^ARGS' "$STUB_LOG" | tail -1)" "[--resume] [sess-z2]"
 wait_gone "$L53"
 # a planted pending file (any process that can write the primary's .supervisor/automate/) is re-checked
-run lane-create "$RF5" reqs/b.md 4 >/dev/null; L54="$LR5/L4"; zq "$L54" toolu_z3 sess-z3
+run lane-create "$RF5" "$(tal_item 4)" 4 >/dev/null; L54="$LR5/L4"; zq "$L54" toolu_z3 sess-z3
 PF54="$P/.supervisor/automate/$PARENT5.L4.answer-pending.json"; n2="$(claude_calls)"
 printf '{"lane":"L4","tool_use_id":"toolu_z3","answers":{"0":"Purple","1":"A"},"note":null,"via":"x"}\n' > "$PF54"
 out="$(LOOMWRIGHT_LANE_RECHECK_S=0 run lane-answer "$L54" --deliver-pending --owner-command "$OWN")"; rc=$?
@@ -224,7 +224,7 @@ has "Z-F2w … the reason still names the last launch's hold" "$(jq -r '.lanes[]
 # SC (the real scripts copy, branch mode on), REMOTE11, meta-f11.sh and gh-f11 are set in 00-shared.sh.
 f11() { LOOMWRIGHT_LANES_META_SYNC="$T/meta-f11.sh" LOOMWRIGHT_LANES_HELPERS="$SC/automate-helpers.sh" LOOMWRIGHT_LANES_TRAIL="$SC/automate-helpers.sh" \
   LOOMWRIGHT_GH_BIN="$T/gh-f11" bash "$S" "$@" 2>&1; }
-run lane-create "$RF5" reqs/a.md 5 >/dev/null; L55="$LR5/L5"; R11=".supervisor/requirements/t/x.md"; PR11="https://github.com/o/r/pull/55"
+run lane-create "$RF5" "$(tal_item 5)" 5 >/dev/null; L55="$LR5/L5"; R11=".supervisor/requirements/t/x.md"; PR11="https://github.com/o/r/pull/55"
 LOOMWRIGHT_LANE_RECHECK_S=0 run lane-launch "$L55" --owner-command "$OWN" >/dev/null; wait_gone "$L55"
 mkdir -p "$L55/.supervisor/requirements/t" "$L55/.supervisor/jobs/done"
 printf '# x\n\n## Status: pending\n\n## Status: done\n<!-- loomwright:requirement-closeout -->\n- **PR:** %s\n' "$PR11" > "$L55/$R11"
@@ -243,6 +243,8 @@ out="$(STUB_PR_STATE=OPEN f11 lane-remove "$L55")"
 has "Z-F11e an open PR's lane still refuses removal (its done stamp is unpushed by design)" "$out" "metadata not pushed"
 out="$(STUB_PR_STATE=CLOSED f11 lane-remove "$L55" --abandon)"; rc=$?
 check "Z-F11f PR closed unmerged ⇒ lane-remove --abandon removes the lane with no hand step" "$rc:$([ -d "$L55" ] && echo kept || echo removed)" "0:removed"
+check "Z-F11f2 the end record (ended.sh): a closed PR abandoned reads stopped / pr_closed" \
+  "$(jq -c '[.via, .outcome, .reason_code]' "$LR5/L5.ended.json" 2>&1)" '["abandon","stopped","pr_closed"]'
 EMD="$(printf '\342\200\224')"
 check "Z-F11g the metadata branch holds the reconcile-status ABANDONED stamp shape" \
   "$(grep -c "^## Status: done_with_escalation $EMD ABANDONED (- \[x\] $R11  # abandoned: " "$REMOTE11/$R11" 2>/dev/null | tr -d ' ')" 1
@@ -268,7 +270,7 @@ ab() { REMOTE11="$T/remote-ab" LOOMWRIGHT_LANES_META_SYNC="$T/meta-f11.sh" LOOMW
 # ab_lane <n> <item> <pr> — a launched-then-exited lane holding <item> pending (its af/37-shaped prose
 # quotes the sentinel inline) and a jobs/done/ brief pointing at it.
 ab_lane() {
-  run lane-create "$RF5" reqs/a.md "$1" >/dev/null; ABL="$LR5/L$1"; ABRF="$ABL/.supervisor/automate/$PARENT5-L$1.md"
+  run lane-create "$RF5" "$(tal_item "$1")" "$1" >/dev/null; ABL="$LR5/L$1"; ABRF="$ABL/.supervisor/automate/$PARENT5-L$1.md"
   LOOMWRIGHT_LANE_RECHECK_S=0 run lane-launch "$ABL" --owner-command "$OWN" >/dev/null; wait_gone "$ABL"
   mkdir -p "$ABL/$(dirname "$2")" "$ABL/.supervisor/jobs/done"
   printf '# ab\n\n## Status: pending\n\n## Problem\nThe old guard matched `<!-- loomwright:requirement-closeout -->` quoted in prose.\n' > "$ABL/$2"
@@ -386,7 +388,7 @@ PARENT9E=automate-2026-11-11-120000; RF9E="$P/.supervisor/automate/$PARENT9E.md"
 printf '# Automate Run: %s\n\n## Progress\n' "$PARENT9E" > "$RF9E"
 # e9_lane <n> <item> <pr> — ab_lane's shape under this section's own parent (lane numbers are 1..10 per parent)
 e9_lane() {
-  run lane-create "$RF9E" reqs/a.md "$1" >/dev/null; ABL="$LR9E/L$1"; ABRF="$ABL/.supervisor/automate/$PARENT9E-L$1.md"
+  run lane-create "$RF9E" "$(tal_item "$1")" "$1" >/dev/null; ABL="$LR9E/L$1"; ABRF="$ABL/.supervisor/automate/$PARENT9E-L$1.md"
   LOOMWRIGHT_LANE_RECHECK_S=0 run lane-launch "$ABL" --owner-command "$OWN" >/dev/null; wait_gone "$ABL"
   mkdir -p "$ABL/$(dirname "$2")" "$ABL/.supervisor/jobs/done"
   printf '# e890\n\n## Status: pending\n' > "$ABL/$2"
