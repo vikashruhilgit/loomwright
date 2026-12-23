@@ -1,6 +1,7 @@
 # The review-and-heal drain refuses to heal a PR that changes instruction or config files
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1295
 
 Source: `loomwright-archive/requirements/2026-10-27-062803-review-heal-drain-does-not-heal-a-pr-that-changes-instruction-files.md` (item 2 of the rules-trusted-root plan doc). Refreshed against main 8ec200e / v17.35.1.
 
@@ -141,3 +142,9 @@ changelog.d/drain-refuses-trusted-root-change.md
 - Corrected: the drain driver has no `read-rules.sh` seam. The house-rule text reads are the code reviewer's step 4a and Phase 4.5's on-entry, and `read-rules.sh` has no `--ref` yet.
 - Corrected: the `drain` phase spawn is in `automate-lanes.d/phase.sh` (`_lanes_phase_spawn`), not `launch.sh`. Adding the flags there leaves lanes and the other phases unchanged.
 - `DRY_RUN_DISPATCH` exits before head resolution, so the refusal is tested on the real path with stubs.
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-23T15:57:05Z
+- **Brief:** .supervisor/jobs/done/2026-12-23-drain-refuses-trusted-root-change.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1295
