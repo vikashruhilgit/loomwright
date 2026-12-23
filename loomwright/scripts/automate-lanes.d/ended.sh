@@ -93,7 +93,7 @@ _lanes_end_doc() {
 
 # _LANES_END_JQ — _lanes_end_doc's program (no single quote in it, so it stays one heredoc)
 read -r -d '' _LANES_END_JQ <<'JQ' || true
-def landed: (.state == "merged" and .hand_merged != "held" and .hand_merged != "kept") or .state == "done" or .outcome == "done";
+def landed: (.state == "merged" and .hand_merged != "held" and .hand_merged != "kept") or .state == "awaiting_go" or .state == "done" or .outcome == "done";
 def gone: .state == "removed" or .state == "abandoned";
 def num: (.[1:] | tonumber? // 0);
 def csv: split(", ") | map(select(. != ""));

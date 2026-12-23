@@ -30,6 +30,8 @@
 #   (R9) fate precedence: an abandoned (L40) or dropped (L42) lane whose item another lane landed reads item done_by
 #        that lane and its PR, outcome still stopped; a companion read `merged` but hand_merged `held` (L45) has not
 #        landed (L44 requeued, not superseded), and the same companion with hand_merged null (L47) has (L46 superseded).
+#        R9d: a companion reading awaiting_go (merged and closed out, Queue row not yet swept) has landed too: a
+#        deferred (L48) or dropped (L50) lane on its item reads done_by L49 / L51, as _lanes_end_remove_kind does.
 #   MUTATION CONTROL (RM): the record reader disabled ⇒ R6 reads `progress`, so R6 sees the record.
 #   MUTATION CONTROL (RM2): the merge reset back to `|| recs="{}"` ⇒ R6e reads L19 progress, so R6e sees the reset.
 # NOT CHECKED: the lane-status plumbing (09-status-json); the writers (08-scope-regate SE*, this file's W*).
@@ -65,6 +67,8 @@ FA="$Q/2026-12-23-000001-fate-abandoned-but-landed.md"
 FD="$Q/2026-12-23-000002-fate-dropped-but-landed.md"
 FH="$Q/2026-12-23-000003-fate-companion-merged-held.md"
 FM="$Q/2026-12-23-000004-fate-companion-merged.md"
+FG="$Q/2026-12-23-000005-fate-companion-awaiting-go.md"
+FGD="$Q/2026-12-23-000006-fate-dropped-companion-awaiting-go.md"
 cat > "$RF" <<EOF
 # Automate Run: all open items backlog (2026-12-05)
 ## Status: running
@@ -80,6 +84,8 @@ cat > "$RF" <<EOF
 - [x] $FD  # skipped: stopped by the scope re-gate (LP-SCOPE)
 - [ ] $FH
 - [ ] $FM
+- [ ] $FG
+- [x] $FGD  # skipped: stopped by the scope re-gate (LP-SCOPE)
 ## Current
 - wave: null
 ## Progress
@@ -102,6 +108,10 @@ cat > "$RF" <<EOF
 - lane abandoned: L40 ($R-L40) — state gone; salvage kept at $SV/L40-removed-20261223T050000Z-3
 - lane abandoned: L42 ($R-L42) — deferred to the next wave by the scope re-gate (LP-SCOPE); salvage kept at $SV/L42-deferred-20261223T050100Z-4
 - 2026-12-23T05:01:01Z scope re-gate: L42 drop — $FD checked off, stopped by the scope re-gate (LP-SCOPE)
+- lane abandoned: L48 ($R-L48) — deferred to the next wave by the owner after its no-PR stop; salvage kept at $SV/L48-deferred-20261223T060000Z-5
+- 2026-12-23T06:00:01Z scope re-gate: L48 defer to next wave — $FG left unchecked for the next plan-waves
+- lane abandoned: L50 ($R-L50) — deferred to the next wave by the scope re-gate (LP-SCOPE); salvage kept at $SV/L50-deferred-20261223T060100Z-6
+- 2026-12-23T06:01:01Z scope re-gate: L50 drop — $FGD checked off, stopped by the scope re-gate (LP-SCOPE)
 EOF
 # the status document lane-status builds, reduced to the keys the reader uses
 lane() { # <lane> <item> <state> <outcome|null> <pr|null> [<run_status> <pause_reason> [<hand_merged>]]
@@ -127,7 +137,11 @@ DOC="$( { lane L15 "$BUDGET" removed done "$PRU/1284" done null
   lane L44 "$FH" removed removed null running null
   lane L45 "$FH" merged null "$PRU/1315" done null held
   lane L46 "$FM" removed removed null running null
-  lane L47 "$FM" merged null "$PRU/1317" done null; } | jq -s -c '{schema_version: 1, lanes: .}')"
+  lane L47 "$FM" merged null "$PRU/1317" done null
+  lane L48 "$FG" abandoned abandoned null
+  lane L49 "$FG" awaiting_go null "$PRU/1319" running awaiting_go
+  lane L50 "$FGD" abandoned abandoned null
+  lane L51 "$FGD" awaiting_go null "$PRU/1321" running awaiting_go; } | jq -s -c '{schema_version: 1, lanes: .}')"
 
 endof() { ( . "$LANES"; _lanes_end_doc "$1" "$P" "$R" ) | jq -c --arg l "$2" '.lanes[] | select(.lane == $l) | .end'; }
 OUT="$( ( . "$LANES"; _lanes_end_doc "$DOC" "$P" "$R" ) )"
@@ -236,6 +250,12 @@ check "R9b L44 whose only companion L45 reads merged but hand_merged held: reque
 check "R9b' control: L46 whose only companion L47 reads merged, hand_merged null: done_by L47, superseded" \
   "$(e L46 | jq -c '[.outcome, .item_fate]')" "[\"superseded\",{\"state\":\"done_by\",\"lane\":\"L47\",\"pr\":\"$PRU/1317\"}]"
 check "R9c the merged companions carry no end (they landed or are live, not gone)" "$(e L45)$(e L47)" "nullnull"
+check "R9d L48 (deferred, Queue row open) whose companion L49 reads awaiting_go (merged, closed out, sweep not run): done_by L49" \
+  "$(e L48 | jq -c '[.outcome, .item_fate]')" "[\"deferred\",{\"state\":\"done_by\",\"lane\":\"L49\",\"pr\":\"$PRU/1319\"}]"
+check "R9d' L50 (drop) whose companion L51 reads awaiting_go: stopped, done_by L51, the reason names L51" \
+  "$(e L50 | jq -c '[.outcome, .item_fate, .reason]')" \
+  "[\"stopped\",{\"state\":\"done_by\",\"lane\":\"L51\",\"pr\":\"$PRU/1321\"},\"Stopped by the owner, but L51 finished the same item\"]"
+check "R9d'' the awaiting_go companions carry no end (live, not gone)" "$(e L49)$(e L51)" "nullnull"
 
 echo "== R8 fail-SAFE"
 check "R8a no parent run file ⇒ L18 still has an end, from its (null) park: stopped, requeued" \
