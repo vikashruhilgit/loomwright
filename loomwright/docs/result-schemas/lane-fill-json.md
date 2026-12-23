@@ -41,13 +41,13 @@ The machine-readable output of `scripts/automate-lanes.sh lane-fill <parent_runf
 | `text` | string | The reason in plain words, the same words a slot row uses for the same reason |
 | `fixable` | boolean | `true` when a change or an owner action frees it now; `false` when it clears by itself |
 | `fix` | string | What frees it |
-| `companion_lane` | string \| null | The OTHER lane the reason names: the running lane it shares files with (`same_files`), its dependency's lane (`waiting_on_item`, `owner_card`), the lane whose item has no Touches (`no_touches`) |
+| `companion_lane` | string \| null | The OTHER lane the reason names: the running lane it shares files with (`same_files`), its dependency's lane (`waiting_on_item`, `owner_card`), the lane a deferred item shared files with (`deferred`), the lane whose item has no Touches (`no_touches`) |
 | `card` | string \| null | The unanswered question's id, when the reason is an owner card |
 
 **`items[].kind`:** the `fill.slots[].kind` values, read per item, plus three:
 
 - An item that holds a lane: `running` (the lane is `running`, `created` or `answer_pending`), else the lane's own slot reason — `hold`, `owner_card`, `closing`, `lane_parked`.
-- An item with no lane, from the planner's fill against the lanes that hold slots: `not_started` (this fill would start it), `hold` (the usage budget held it back, or the run is paused or under a hold: nothing starts), `same_files`, `waiting_on_item`, `owner_card`, `no_touches`.
+- An item with no lane, from the planner's fill against the lanes that hold slots: `not_started` (this fill would start it), `hold` (the usage budget held it back, or the run is paused or under a hold: nothing starts), `same_files`, `waiting_on_item`, `owner_card`, `deferred` (a scope re-gate's `Defer to next wave` while the lane it shared files with still holds its slot; `companion_lane` is that lane, the first when several do, and `text`/`fix` name them all), `no_touches`.
 - An item the planner reached only after every slot was taken (its `full` reading): a second reading, `plan-waves --fill --each`, checks it on its own against the running items plus the items this fill starts, so its reason never names an item that would only start in that same reading. It reads `same_files` / `no_touches` from that reading, or **`no_free_slot`**: nothing but a free slot keeps it.
 - **`unknown`**: a row the reader could not word (a lane-holding item with no lane row, a planner reason this reader does not know). Never a whole-report failure; show its `text`.
 

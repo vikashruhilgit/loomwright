@@ -118,7 +118,7 @@ ae() { REMOTE11="$T/remote-ae" LOOMWRIGHT_LANES_META_SYNC="$T/meta-f11.sh" LOOMW
   LOOMWRIGHT_LANES_TRAIL="$T/ab-spy.sh" LOOMWRIGHT_GH_BIN="$T/ab-gh" bash "$S" "$@" 2>&1; }
 ae_lane() { # <parent_rf> <lanes_root> <n> <req> <pr> <status> [<item>] — a launched-then-exited lane at <status>
   local id="$(basename "$1" .md)-L$3"
-  run lane-create "$1" "${7:-reqs/a.md}" "$3" >/dev/null; ABL="$2/L$3"; ABRF="$ABL/.supervisor/automate/$id.md"
+  run lane-create "$1" "${7:-$(tal_item "$3")}" "$3" >/dev/null; ABL="$2/L$3"; ABRF="$ABL/.supervisor/automate/$id.md"
   LOOMWRIGHT_LANE_RECHECK_S=0 run lane-launch "$ABL" --owner-command "$OWN" >/dev/null; wait_gone "$ABL"
   mkdir -p "$ABL/$(dirname "$4")" "$ABL/.supervisor/jobs/done"
   printf '# req\n\n## Status: pending\n' > "$ABL/$4"
