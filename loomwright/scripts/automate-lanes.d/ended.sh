@@ -77,12 +77,12 @@ _lanes_end_facts() {
 # _lanes_end_doc <status JSON> <primary> <parent> — the document with `end` added to every lanes[] object
 # (lane-status-json.md). Prints the input unchanged when it cannot add it (fail-SAFE).
 _lanes_end_doc() {
-  local doc="$1" primary="$2" parent="$3" recs="{}" facts lane path st f out
+  local doc="$1" primary="$2" parent="$3" recs="{}" nr facts lane path st f out
   while IFS="$(printf '\t')" read -r lane path st; do
     case "$st" in removed|abandoned) ;; *) continue ;; esac
     f="$(dirname "$path")/$lane.ended.json"
     [ -s "$f" ] && jq -e 'type == "object" and .schema_version == 1' "$f" >/dev/null 2>&1 || continue
-    recs="$(jq -c --arg l "$lane" --slurpfile r "$f" '. + {($l): $r[0]}' <<<"$recs" 2>/dev/null)" || recs="{}"
+    nr="$(jq -c --arg l "$lane" --slurpfile r "$f" '. + {($l): $r[0]}' <<<"$recs" 2>/dev/null)" && [ -n "$nr" ] && recs="$nr"  # a bad one skips only its lane
   done <<<"$(jq -r '.lanes[]? | [.lane, .path, .state] | @tsv' <<<"$doc" 2>/dev/null)"
   facts="$(_lanes_end_facts "$primary/.supervisor/automate/$parent.md")"
   out="$(jq -c --argjson recs "$recs" --argjson facts "$facts" --arg primary "$primary" "$_LANES_END_JQ" <<<"$doc" 2>/dev/null)" \
@@ -98,6 +98,8 @@ def gone: .state == "removed" or .state == "abandoned";
 def num: (.[1:] | tonumber? // 0);
 def csv: split(", ") | map(select(. != ""));
 def andjoin: if length <= 1 then (.[0] // "") else (.[0:-1] | join(", ")) + " and " + .[-1] end;
+# gate: one answer naming several gates ("LP-SCOPE, AUT-OVERLAP") reads as the most specific one
+def gate: if . == null then null else (csv) as $g | ([("AUT-OVERLAP", "AUT-DRIFT", "LP-SCOPE", "no_pr_stop") as $c | select($g | index($c)) | $c] + $g | .[0]) end;
 def failing: test("^(escalated|failed|died|drain_died|lost_to_reset|stalled|missing|no_pr_stop)$");
 . as $doc | ($doc.lanes // []) as $L
 | ($L | map({key: .lane, value: .}) | from_entries) as $by
@@ -112,11 +114,11 @@ def failing: test("^(escalated|failed|died|drain_died|lost_to_reset|stalled|miss
       | (if $df == null then null else (($df | capture("\\(shared (?<p>.*) with (?<l>L[0-9]+(, L[0-9]+)*)\\)$")?) // null) end) as $sh
       | (($l.pause_reason // "-") as $p | if $p != "-" and $p != "null" and $p != "" then $p else ($l.run_status // "") end) as $park
       # the base reading: the record, else the parent's own lines, else the salvaged run file's park
-      | (if $rec != null then {via: $rec.via, outcome: $rec.outcome, code: $rec.reason_code, source: "record",
+      | (if $rec != null then {via: $rec.via, outcome: $rec.outcome, code: ($rec.reason_code | gate), source: "record",
             bl: ($rec.blocker.lanes // []), bp: ($rec.blocker.paths // []), sv: $rec.salvage, at: $rec.at}
          elif $ab != null and ($ab | startswith("deferred to the next wave by ")) then
            {via: (if $dr != null then "drop" else "defer" end), outcome: (if $dr != null then "stopped" else "deferred" end),
-            code: (if ($ab | test("after its no-PR stop")) then "no_pr_stop" else (($ab | capture("by the scope re-gate \\((?<g>[^)]+)\\)").g)? // null) end),
+            code: (if ($ab | test("after its no-PR stop")) then "no_pr_stop" else ((($ab | capture("by the scope re-gate \\((?<g>[^)]+)\\)").g)? // null) | gate) end),
             source: "progress", bl: (if $sh == null then [] else ($sh.l | csv) end), bp: (if $sh == null then [] else ($sh.p | csv) end)}
          elif $ab != null and ($ab | startswith("state ")) then
            (($ab | capture("^state (?<s>[^;]+);").s)? // "unknown") as $s

@@ -21,6 +21,8 @@
 #   (R5) no record and no line: a removed lane whose salvaged run file parked escalated reads failed; one removed
 #        while another lane landed its item reads superseded.
 #   (R6) a record wins over the lines (`source: "record"`), and a corrupt record falls back to them (fail-SAFE).
+#        R6c: a record whose reason_code names several gates ("LP-SCOPE, AUT-OVERLAP") reads the most specific one.
+#        R6d: records for two lanes (L19, L20) both read `source: "record"` in one call (the merge keeps each one).
 #   (R7) a closed PR abandoned by --abandon reads stopped / pr_closed, item dropped.
 #   (R8) fail-SAFE: an unreadable parent run file still gives each ended lane an `end`; a document that is not JSON
 #        comes back unchanged.
@@ -162,7 +164,13 @@ if ! cmp -s "$HERE/automate-lanes.d/ended.sh" "$T/automate-lanes.d/ended.sh"; th
   check "RM the record reader disabled ⇒ R6a reads progress (the check sees the record)" \
     "$( ( . "$T/al.sh"; _lanes_end_doc "$DOC" "$P" "$R" ) | jq -r '.lanes[] | select(.lane == "L20") | .end.source')" progress
 else bad "RM the mutant did not apply"; fi
-rm -f "$LR/L20.ended.json"
+jq -n -c '{schema_version: 1, lane: "L19", item: "x", at: "2026-12-23T00:07:44Z", via: "defer", outcome: "deferred",
+  reason_code: "LP-SCOPE, AUT-OVERLAP", blocker: {lanes: ["L15"], paths: ["a.sh"]}, salvage: null}' > "$LR/L19.ended.json"
+check "R6c L19's record names two gates (LP-SCOPE, AUT-OVERLAP) ⇒ reason_code AUT-OVERLAP and the shared-files reason" \
+  "$(endof "$DOC" L19 | jq -c '[.reason_code, (.reason | startswith("Deferred to a later wave: it changes the same files as"))]')" '["AUT-OVERLAP",true]'
+check "R6d records for L19 and L20 both read source record in one call" \
+  "$( ( . "$LANES"; _lanes_end_doc "$DOC" "$P" "$R" ) | jq -r '[.lanes[] | select(.lane == "L19" or .lane == "L20") | .end.source] | join("|")')" "record|record"
+rm -f "$LR/L19.ended.json" "$LR/L20.ended.json"
 
 echo "== R7 a closed PR, abandoned"
 check "R7 L29: stopped, pr_closed, item dropped" "$(e L29 | jq -c '[.outcome, .reason_code, .item_fate.state]')" '["stopped","pr_closed","dropped"]'
