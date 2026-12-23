@@ -1,6 +1,7 @@
 # Headless /automate runs end with a named outcome at every question
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1292
 
 Source: batch F story F1a (`2026-11-03-041412-automate-review-pr-and-verify-run-headless-with-a-named-outcome-at-every-question.md`, archive). Re-scoped against main `8ec200e` (plugin v17.35.1). Story F1b (the machine-readable run result envelope) is deferred and is not part of this story.
 
@@ -114,3 +115,9 @@ changelog.d/headless-named-outcomes.md
 - **2026-12-06 — Part B dropped:** `loomwright/commands/verify.md` and `loomwright/skills/verify-walkthrough/` were removed by the qa-split (a66a322); `/verify` is now `selvedge`'s own command, which releases separately and has no queue mode. The `/verify` bullets above are kept as the record of what the source found.
 - **Dropped:** `/review-pr` (no question gate on main), F1b (deferred), the Studio interface note.
 - **Probe host:** the box's CLI is now 2.1.319 (the source said 2.1.317).
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-23T07:22:34Z
+- **Brief:** .supervisor/jobs/done/2026-12-23-headless-named-outcomes.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1292
