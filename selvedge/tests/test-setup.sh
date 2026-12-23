@@ -775,8 +775,11 @@ echo "-- an existing ready.url on another origin than the scanned one is never a
 newrepo repo-n
 printf '{"schema_version":1,"origins":["%s"],"read_only":true,"ready":{"url":"%s/cart"}}\n' "$AURL" "$AURL" > "$REPO/selvedge.json"
 scout two-origins -- --origin "$UURL"
+# No guard refusal (403) is read as an answer: pinned on the exact fields one would land in (the root
+# GET's evidence, the ready status and evidence, not_checked), never by searching the whole findings
+# for "403" -- that text also occurs in the random ports, the config's sha256, scanned_at's ms and the temp paths.
 check "scan --origin B with a working ready.url on A: the GET reaches A, the URL is kept with its real answer" \
-  'const f = F(); f.origin.value === E.UURL && f.app.answers === true && f.ready.url === E.AURL + "/cart" && f.ready.status === 200 && f.ready.evidence === "the existing ready.url answered 200" && !JSON.stringify(f).includes("403")'
+  'const f = F(); f.origin.value === E.UURL && f.app.answers === true && f.app.evidence === "GET " + E.UURL + "/ answered 200" && f.ready.url === E.AURL + "/cart" && f.ready.status === 200 && f.ready.evidence === "the existing ready.url answered 200" && f.not_checked.length === 0'
 check "the only edit adds origin B; ready.url is not moved and nothing is asked but write" \
   'P().edits.map((e) => e.key).join() === "origins" && P().config.ready.url === E.AURL + "/cart" && ids() === "write"'
 newrepo repo-o

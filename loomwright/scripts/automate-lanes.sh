@@ -191,6 +191,9 @@
 #        — …` / `overlap — <file> shared with <lane> (…)` lines and its requirement read (`drift — <item> changed since
 #        the brief was saved (<old>..<new>)` / `unreadable — requirement …`), else `clear`; then `widening — <path>`
 #        lines (exit 0)
+#   lane-append-files <lane_dir>                        READ-ONLY: the owner's `append_files` this lane may share (a lane
+#        of a `wave_mode: off` run only), one path per line; nothing when not a lane, a wave run, no list or an
+#        unreadable profile (exit 0 — empty means no exemption); Supervisor's PRE-FLIGHT SYNC route reads it
 #   lane-scope-decide <lane_dir|L<n>> <continue|serialize|defer|drop|revise> [--after L<m>]
 #        [--gate AUT-OVERLAP|LP-SCOPE|AUT-DRIFT]... [--owner-command '<cmd>']   the owner's re-gate answer: release +
 #        `lane-launch --continue`, serialize after L<m> (fetches its exact PR head and prints the merge; refuses a wait
@@ -417,7 +420,8 @@
 # - wave-mode.sh: _lanes_wave_mode … _lanes_sg_perpr_note — per-PR mode (`wave: off`): the recorded mode,
 #    its one-time `## Run Config` record (from lane-create), lanes_base_check (`lane-base-check`, the merge queue),
 #    lanes_catchup (`lane-catchup`, the catch-up check before a lane's READY park), and the scope re-gate
-#    question's per-PR wording (_lanes_sg_perpr … _lanes_sg_perpr_note, read by scope.sh)
+#    question's per-PR wording (_lanes_sg_perpr … _lanes_sg_perpr_note, read by scope.sh), and lanes_append_files
+#    (`lane-append-files`, the owner's append_files a per-PR lane may share, read by supervisor-next-step.sh)
 # - fill.sh: _lanes_fill_n … lanes_parallel_set — why a fill runs fewer lanes than N: lanes_fill (`lane-fill`) over the
 #    planner's own `plan-waves --fill`, its ## Progress line and <run_id>.fill.json sidecar, the sidecar reader
 #    lane-status --json shows as `fill` (_lanes_fill_json), the parent finalize's `fill summary:` line, and the
@@ -619,6 +623,7 @@ lanes_main() {
     scope-outside) lanes_scope_outside "$@" ;;
     scope-diff) lanes_scope_diff "$@" ;;
     lane-scope-check) lanes_scope_check "$@" ;;
+    lane-append-files) lanes_append_files "$@" ;;
     lane-scope-decide) lanes_scope_decide "$@" ;;
     lane-req-drift) lanes_req_drift "$@" ;;
     lane-req-version) lanes_req_version "$@" ;;
