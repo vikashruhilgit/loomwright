@@ -39,6 +39,11 @@
 #   16. (usage budget A5) spawn markers: the real session's env carries LOOMWRIGHT_UNATTENDED with the kind
 #       worker and the dispatching session's LOOMWRIGHT_RUN_ID by inheritance; from a clean (env -i)
 #       dispatching env the run id stays unset (never invented); a flipped kind word reaches the session.
+#   17. isolation: the DRY_RUN line and the real launch's argv both carry `--plugin-dir <this plugin root>`,
+#       `--setting-sources user` and `--strict-mcp-config`, never `--mcp-config`; a real launch from a folder
+#       that is not a loomwright plugin root (none, or another plugin's) refuses PLUGIN_ROOT_UNRESOLVED (exit 0,
+#       no marker, claude never runs); mutation controls: the flags or the --plugin-dir pair deleted from the
+#       real launch line ⇒ the argv assertion goes red.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -51,6 +56,9 @@ PROC_REG_TMP="$(mktemp -d)"
 export LOOMWRIGHT_PROC_REGISTRY_DIR="$PROC_REG_TMP/procs"
 PM_STUB_PIDS=""
 trap 'for _p in $PM_STUB_PIDS; do kill -TERM "$_p" 2>/dev/null; done; rm -rf "$PROC_REG_TMP"' EXIT
+# The dispatcher's real launch pins --plugin-dir to the folder above its scripts/ and refuses PLUGIN_ROOT_UNRESOLVED
+# when that folder is not a loomwright plugin root, so the mutants built under PROC_REG_TMP/<dir>/ need one.
+mkdir -p "$PROC_REG_TMP/.claude-plugin"; printf '{\n  "name": "loomwright"\n}\n' > "$PROC_REG_TMP/.claude-plugin/plugin.json"
 
 pass=0; fail=0
 ok() { echo "  ok: $1"; pass=$((pass+1)); }
@@ -415,6 +423,84 @@ else
     no "MUTATION (kind word) did not discriminate ('$S16M')"
   fi
 fi
+
+echo "== 17. isolation: --plugin-dir <plugin root> + --setting-sources user --strict-mcp-config, never --mcp-config =="
+ROOT17="$(cd "$HERE/.." && pwd)"
+# (a) the DRY_RUN line
+WD="$(fresh_repo)"
+run_dispatch "$WD" "$PR" --fix-cycles 9 --decision ESCALATED
+LINE17="$(printf '%s' "$RUN_OUT" | grep 'DRY_RUN_DISPATCH' || true)"
+if [ "$RUN_RC" -eq 0 ] && grep -qF -- " --plugin-dir $ROOT17 " <<<"$LINE17" \
+   && grep -qF -- " --setting-sources user " <<<"$LINE17" && grep -qF -- " --strict-mcp-config " <<<"$LINE17" \
+   && ! grep -qF -- "--mcp-config" <<<"$LINE17"; then
+  ok "DRY_RUN line carries --plugin-dir $ROOT17 + --setting-sources user --strict-mcp-config, no --mcp-config"
+else
+  no "DRY_RUN line lacks the isolation flags or the plugin dir (line='$LINE17')"
+fi
+rm -rf "$WD"
+# (b) the real launch's argv, recorded by a stub claude (one argument per line)
+cat > "$PM_BIN/argv-claude" <<'CLEOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$PM_ARGV_FILE.tmp" && mv "$PM_ARGV_FILE.tmp" "$PM_ARGV_FILE"
+CLEOF
+chmod +x "$PM_BIN/argv-claude"
+# argv17 <dispatcher> — one real launch from a fresh repo; prints the stub's argv joined with '|', or '' when
+# the stub never ran; A17_RC A17_WD A17_ERR are set by the caller-visible globals
+argv17() {
+  A17_WD="$(fresh_repo)"
+  A17_ERR="$( cd "$A17_WD" && PM_ARGV_FILE="$A17_WD/argv" LOOMWRIGHT_CLAUDE_BIN="$PM_BIN/argv-claude" \
+      LOOMWRIGHT_PROC_REGISTRY_DIR="$PROC_REG_TMP/procs17" bash "$1" "$PR" --fix-cycles 9 --decision ESCALATED 2>&1 >/dev/null )"
+  A17_RC=$?
+  if [ "${2:-}" != no-wait ]; then WAIT_LIB_WHAT="the stub claude's argv" wait_for_cmd 10 test -s "$A17_WD/argv"; fi
+  A17_ARGV="$(paste -sd '|' "$A17_WD/argv" 2>/dev/null || true)"
+}
+WANT17="-p|--plugin-dir|$ROOT17|--setting-sources|user|--strict-mcp-config|/loomwright:pr-postmortem $PR"
+argv17 "$DISPATCH"
+if [ "$A17_RC" -eq 0 ] && [ "$A17_ARGV" = "$WANT17" ] && [ "$(marker_count "$A17_WD")" -eq 1 ]; then
+  ok "real launch argv: $A17_ARGV"
+else
+  no "real launch argv wrong (rc=$A17_RC argv='$A17_ARGV' want='$WANT17' markers=$(marker_count "$A17_WD"))"
+fi
+rm -rf "$A17_WD"
+# (c) not a loomwright plugin root: none, or another plugin's manifest ⇒ PLUGIN_ROOT_UNRESOLVED, nothing launched
+for C17 in none other; do
+  R17="$(mktemp -d "$PROC_REG_TMP/root17.XXXXXX")"; mkdir -p "$R17/scripts"
+  [ "$C17" = other ] && { mkdir -p "$R17/.claude-plugin"; printf '{"name": "stackpack"}\n' > "$R17/.claude-plugin/plugin.json"; }
+  for e in "$HERE"/*; do [ "${e##*/}" = dispatch-pr-postmortem.sh ] || ln -s "$e" "$R17/scripts/"; done
+  cp "$DISPATCH" "$R17/scripts/dispatch-pr-postmortem.sh"
+  argv17 "$R17/scripts/dispatch-pr-postmortem.sh" no-wait
+  sleep 1   # a launch, were there one, is detached: give it the time to write its argv
+  if [ "$A17_RC" -eq 0 ] && grep -qF PLUGIN_ROOT_UNRESOLVED <<<"$A17_ERR" && [ ! -e "$A17_WD/argv" ] && [ "$(marker_count "$A17_WD")" -eq 0 ]; then
+    ok "root $C17: PLUGIN_ROOT_UNRESOLVED, exit 0, no marker, claude never ran"
+  else
+    no "root $C17: wrong (rc=$A17_RC err='$A17_ERR' argv='$A17_ARGV' markers=$(marker_count "$A17_WD"))"
+  fi
+  rm -rf "$A17_WD"
+done
+# (d) mutation controls on the ONE real launch line (gated: the pattern occurs once on it, the copy differs, bash -n)
+MUTD17="$PROC_REG_TMP/mut17"; mkdir -p "$MUTD17"
+_ln=(); for e in "$HERE"/*; do [ "${e##*/}" = dispatch-pr-postmortem.sh ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$MUTD17/"
+for M17 in flags plugin-dir; do
+  case "$M17" in
+    flags)      PAT17=' $ISOLATION_FLAGS "/loomwright:pr-postmortem'; REP17=' "/loomwright:pr-postmortem' ;;
+    plugin-dir) PAT17=' -p --plugin-dir "$PM_PLUGIN_ROOT" $ISOLATION_FLAGS'; REP17=' -p $ISOLATION_FLAGS' ;;
+  esac
+  N17="$(grep -F 'nohup env LOOMWRIGHT_UNATTENDED=worker' "$DISPATCH" | grep -cF -- "$PAT17")"
+  PAT17="$PAT17" REP17="$REP17" awk '/nohup env LOOMWRIGHT_UNATTENDED=worker/ { i = index($0, ENVIRON["PAT17"]); if (i) $0 = substr($0, 1, i - 1) ENVIRON["REP17"] substr($0, i + length(ENVIRON["PAT17"])) } { print }' \
+    "$DISPATCH" > "$MUTD17/dispatch-pr-postmortem.sh"
+  if [ "$N17" != 1 ] || cmp -s "$DISPATCH" "$MUTD17/dispatch-pr-postmortem.sh" || ! bash -n "$MUTD17/dispatch-pr-postmortem.sh" 2>/dev/null; then
+    no "mutant ($M17 deleted) not built (pattern hits on the launch line=$N17)"
+  else
+    argv17 "$MUTD17/dispatch-pr-postmortem.sh"
+    case "$M17" in flags) GONE17="|--setting-sources|" ;; plugin-dir) GONE17="|--plugin-dir|" ;; esac
+    if [ -n "$A17_ARGV" ] && ! grep -qF -- "$GONE17" <<<"|$A17_ARGV|"; then
+      ok "MUTATION: $M17 deleted from the real launch ⇒ the argv assertion goes red ($A17_ARGV)"
+    else
+      no "MUTATION ($M17 deleted) did not discriminate (argv='$A17_ARGV')"
+    fi
+    rm -rf "$A17_WD"
+  fi
+done
 
 echo
 echo "RESULT: $pass passed, $fail failed"

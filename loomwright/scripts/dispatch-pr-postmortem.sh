@@ -66,6 +66,15 @@
 #   docs/ARCHITECTURE_CONTRACTS.md "Subagent nesting").
 #   See skills/review-heal/dispatch.md §"Churn gate".
 #
+#   ISOLATION (the same as the review runner's). The launch carries `--plugin-dir <plugin root>` and
+#   `--setting-sources user --strict-mcp-config`, never `--mcp-config`. The drain calls this dispatcher from
+#   its sibling worktree, a checkout of the PR head, so without the flags the session would load that
+#   checkout's project settings (hooks, permissions) and MCP config. The plugin root is the folder above this
+#   script's own scripts/, the copy the drain itself runs from; the real launch refuses
+#   (`PLUGIN_ROOT_UNRESOLVED`, exit 0, no marker) when that folder has no loomwright
+#   .claude-plugin/plugin.json, rather than letting the session load an installed copy. The DRY_RUN line
+#   prints the same flags. Permissions therefore come from the user's own settings only.
+#
 # USAGE
 #   dispatch-pr-postmortem.sh <pr-url> [gating flags...]
 #   dispatch-pr-postmortem.sh --pr-url <pr-url> [gating flags...]
@@ -103,6 +112,12 @@ LOG_DIR=".supervisor/logs"
 CLAUDE_BIN="${LOOMWRIGHT_CLAUDE_BIN:-claude}"
 DRY_RUN="${LOOMWRIGHT_POSTMORTEM_DISPATCH_DRY_RUN:-}"
 DEFAULT_THRESHOLD=2
+# ISOLATION_FLAGS (header ISOLATION): word-split on purpose at the launch and DRY_RUN lines; no value holds a
+# space or a glob. The same two flags dispatch-pr-review.sh gives the review runner.
+ISOLATION_FLAGS="--setting-sources user --strict-mcp-config"
+# PM_PLUGIN_ROOT (header ISOLATION): the plugin copy the session loads, pinned with --plugin-dir — the folder
+# above this script's own scripts/, resolved as dispatch-pr-review.sh resolves DRAIN_PLUGIN_ROOT.
+PM_PLUGIN_ROOT="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)"
 
 # ---- Parse args -------------------------------------------------------------
 # First bare (non-flag) argument is treated as the PR URL. --pr-url <url> also
@@ -265,7 +280,7 @@ fi
 # is still exercised) WITHOUT requiring the binary — keeps the self-test
 # (test-dispatch-pr-postmortem.sh) claude-independent on CI runners with no `claude`.
 if [ -n "$DRY_RUN" ]; then
-  printf 'DRY_RUN_DISPATCH: %s -p "/loomwright:pr-postmortem %s"\n' "$CLAUDE_BIN" "$PR_URL"
+  printf 'DRY_RUN_DISPATCH: %s -p --plugin-dir %s %s "/loomwright:pr-postmortem %s"\n' "$CLAUDE_BIN" "$PM_PLUGIN_ROOT" "$ISOLATION_FLAGS" "$PR_URL"
   printf '%s\n' "$PR_URL" > "$MARKER" 2>/dev/null || true
   exit 0
 fi
@@ -273,6 +288,15 @@ fi
 # ---- Require the claude binary ----------------------------------------------
 if ! command -v "$CLAUDE_BIN" >/dev/null 2>&1; then
   log "'$CLAUDE_BIN' not on PATH — cannot launch /pr-postmortem, skipping"
+  exit 0
+fi
+
+# ---- Require a loomwright plugin root for --plugin-dir (header ISOLATION) ---
+# Real path only, like dispatch-pr-review.sh step ②c: DRY_RUN stays independent of the folder layout. Without a
+# root the session would load whatever copy is installed, so refuse (no marker: a later dispatch may still run).
+if [ -z "$PM_PLUGIN_ROOT" ] || [ ! -r "$PM_PLUGIN_ROOT/.claude-plugin/plugin.json" ] \
+   || ! grep -Eq '"name"[[:space:]]*:[[:space:]]*"loomwright"' "$PM_PLUGIN_ROOT/.claude-plugin/plugin.json" 2>/dev/null; then
+  log "PLUGIN_ROOT_UNRESOLVED — '${PM_PLUGIN_ROOT:-<none>}' has no loomwright .claude-plugin/plugin.json, so --plugin-dir cannot pin the /pr-postmortem session to this copy; skipping (no marker)"
   exit 0
 fi
 
@@ -305,8 +329,9 @@ printf '%s\t%s\n' "$TIMESTAMP" "$PR_URL" > "$MARKER" 2>/dev/null || true
 # is inline-only (no runner agent), so namespacing the slash command is the equivalent fix.
 #
 # /pr-postmortem is read-only (gh reads + a single append to results.jsonl); the detached run
-# relies on the project's existing permission settings (best-effort). This differs from
-# dispatch-pr-review.sh, which pins its own regime (see its header's PERMISSIONS section).
+# relies on the user's own permission settings (best-effort): `--setting-sources user` keeps the
+# checkout's project settings out (header ISOLATION). This differs from dispatch-pr-review.sh,
+# which pins its own regime (see its header's PERMISSIONS section).
 #
 # Process registry (af/39e): the launched process registers from INSIDE the detached subshell (`$!`), itself
 # backgrounded and fully redirected, so neither its exec wait nor proc-registry.sh's bounded --expect wait ever
@@ -321,7 +346,8 @@ pm_register() {
   local p="$1"
   bash "$PM_REGISTRY" register --pid "$p" --kind postmortem --purpose "/pr-postmortem for $PR_URL" --repo "$PWD" --expect "/loomwright:pr-postmortem $PR_URL" --stop-hint "kill -TERM $p (the detached /pr-postmortem session for $PR_URL)"
 }
-( nohup env LOOMWRIGHT_UNATTENDED=worker "$CLAUDE_BIN" -p "/loomwright:pr-postmortem $PR_URL" >>"$RUN_LOG" 2>&1 </dev/null & pm_register "$!" </dev/null >/dev/null 2>&1 & ) >/dev/null 2>&1 || true
+# shellcheck disable=SC2086  # ISOLATION_FLAGS is word-split on purpose (header ISOLATION)
+( nohup env LOOMWRIGHT_UNATTENDED=worker "$CLAUDE_BIN" -p --plugin-dir "$PM_PLUGIN_ROOT" $ISOLATION_FLAGS "/loomwright:pr-postmortem $PR_URL" >>"$RUN_LOG" 2>&1 </dev/null & pm_register "$!" </dev/null >/dev/null 2>&1 & ) >/dev/null 2>&1 || true
 
 log "dispatched /pr-postmortem for $PR_URL ($TRIGGER_REASON; log: $RUN_LOG)"
 exit 0
