@@ -71,7 +71,9 @@
 #      hook_not_executable; then ONE head read (`gh pr view <n> -R <o/r> --json headRefOid`), lowercased,
 #      must be 40 hex, else skipped head_unreadable (with no jq the head cannot be read: head_unreadable).
 #   3. run the hook ONCE under the watchdog (run-watched-lib.sh's run_watched; LOOMWRIGHT_CLAIM_WATCHDOG_S,
-#      whole seconds 1–999, default 20; a timed-out hook is killed with its whole process tree) as
+#      whole seconds 1–999, default 20; a timed-out hook is killed with its whole process tree and
+#      process group; a hook that exits on its own keeps what it left running, so a `nohup worker &`
+#      handover survives; no --reap-leftovers) as
 #        env repo=<o/r> pr=<n> holder=<holder> head=<sha> reason=<one line, ≤200 chars> <hook>
 #      with stdin /dev/null and no argv (reason: --reason collapsed to one line, else `unspecified`).
 #      Only exit 0 with exactly ONE JSON object on stdout whose top-level `ok` is the boolean true is a
@@ -121,7 +123,8 @@ USAGE='usage: pr-claim.sh {take|renew|renew-if-due|assert|release} <pr_url> [--h
 TMPD=""
 # RUN_PID (run-watched-lib.sh): the park's watched hook, killed with its tree AND its process group if
 # this script exits early — the hook leads its own group, so a group signal to this script never reaches
-# it, and a grandchild it backgrounded and left (re-parented) is out of kill_tree's reach.
+# it, and a grandchild it backgrounded and left (re-parented) is out of kill_tree's reach. RUN_PID is
+# empty once the hook has exited on its own, so a handover it left running is never signalled here.
 cleanup() {
   if [ -n "${RUN_PID:-}" ]; then kill_tree "$RUN_PID"; kill_group "$RUN_PID"; fi
   if [ -n "$TMPD" ]; then rm -rf "$TMPD"; fi
@@ -699,7 +702,8 @@ cmd_release_parked() {
   [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || park_fallback skipped head_unreadable
   why="$(one_line "$REASON")"
   [ -n "$why" ] || why=unspecified
-  # 3. the hook, once, watched; its answer is judged by the exit code AND one {"ok": true} object.
+  # 3. the hook, once, watched; its answer is judged by the exit code AND one {"ok": true} object. No
+  # --reap-leftovers: a hook that exits on its own may hand over by leaving a worker running.
   run_watched "$WATCHDOG_S" "$TMPD" /dev/null hook \
     env repo="$SLUG" pr="$PRNUM" holder="$HOLDER" head="$HEAD_SHA" reason="$why" "$p"
   # a timeout is the watchdog's whole contract: RUN_TIMED_OUT=1 AND RUN_RC=124. A killed hook whose
