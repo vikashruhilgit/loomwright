@@ -363,14 +363,14 @@ PARN=automate-2026-10-14-130000; RFN="$P/.supervisor/automate/$PARN.md"; LRN="$T
 sl_parent "$PARS" 1; sl_parent "$PARN" 2
 SL_KEYS='["schema_version","lane","run_id","parent_run_id","primary","parallel","max_tokens","created","policy"]'
 # SL1 (FIRST LEG — the requirement's mutation control): an explicit --parallel 1 writes single_lane: true
-out="$(sl lane-create "$RFS" reqs/a.md 1 --parallel 1)"; rc=$?
+out="$(sl lane-create "$RFS" "$(tal_item 1)" 1 --parallel 1)"; rc=$?
 check "SL1 lane-create --parallel 1 ⇒ exit 0 and lane.json carries single_lane: true" "$rc:$(jq -c '.single_lane' "$LRS/L1/.supervisor/lane.json")" "0:true"
 check "SL1b … appended LAST — every other key in today's order" "$(jq -c 'keys_unsorted' "$LRS/L1/.supervisor/lane.json")" \
   "${SL_KEYS%]},\"single_lane\"]"
 check "SL1c lane-park --root <single lane> ⇒ awaiting_merge (exit 0)" "$(sl lane-park --root "$LRS/L1"; echo "rc=$?")" "awaiting_merge
 rc=0"
 # SL2 no --parallel (par defaults to n, here 1) and --parallel 2 ⇒ NO key; lane-park ⇒ ready_for_release
-sl lane-create "$RFN" reqs/a.md 1 >/dev/null; sl lane-create "$RFN" reqs/b.md 2 --parallel 2 >/dev/null
+sl lane-create "$RFN" "$(tal_item 1)" 1 >/dev/null; sl lane-create "$RFN" "$(tal_item 2)" 2 --parallel 2 >/dev/null
 check "SL2 lane-create without --parallel (n = 1 ⇒ parallel 1) ⇒ no single_lane key, today's keys and order" \
   "$(jq -c 'keys_unsorted' "$LRN/L1/.supervisor/lane.json"):$(jq -c '.parallel' "$LRN/L1/.supervisor/lane.json")" "$SL_KEYS:1"
 check "SL2b lane-create --parallel 2 ⇒ no single_lane key" "$(jq -c 'has("single_lane")' "$LRN/L2/.supervisor/lane.json")" false
@@ -387,15 +387,15 @@ check "SL3c … a JSON array, single_lane false, an empty file ⇒ ready_for_rel
 check "SL3d lane-park defaults to the current checkout's top level" "$(cd "$LRS/L1" && bash "$S" lane-park)" awaiting_merge
 # SL4 fresh lane numbers: a number already in the table is refused, nothing created
 SL_TB0="$(cksum < "$TBS")"
-out="$(bash "$S" lane-create "$RFS" reqs/b.md 1 --parallel 1 2>&1 >/dev/null)"; rc=$?
+out="$(bash "$S" lane-create "$RFS" "$(tal_item 1)" 1 --parallel 1 2>&1 >/dev/null)"; rc=$?
 check "SL4 L1 reused under --parallel 1 ⇒ refused on stderr, exit 1" "$rc:$out" \
   "1:lane-create: refused — lane L1 already used in this run (each lane takes a fresh number)"
 check "SL4b … nothing created (table byte-unchanged, no salvage, L1 untouched)" \
   "$(cksum < "$TBS"):$([ -e "$LRS/salvage" ] && echo salvage || echo none):$(cat "$LRS/L1/.supervisor/lane-backlog.md")" "$SL_TB0:none:- [ ] reqs/a.md"
 # SL5 lane numbers 1..99 for every caller: the number is the lane's identity across the whole run, not N
-out="$(sl lane-create "$RFS" reqs/b.md 11 --parallel 1)"; rc=$?
+out="$(sl lane-create "$RFS" "$(tal_item 11)" 11 --parallel 1)"; rc=$?
 check "SL5 lane number 11 accepted under --parallel 1" "$rc:$([ -d "$LRS/L11" ] && echo created):$(jq -r .run_id "$LRS/L11/.supervisor/lane.json")" "0:created:$PARS-L11"
-out="$(sl lane-create "$RFN" reqs/b.md 11)"; rc=$?
+out="$(sl lane-create "$RFN" "$(tal_item 11)" 11)"; rc=$?
 check "SL5b … refused WITHOUT --parallel (N defaults to n, and N is 1..10)" "$rc:$([ -e "$LRN/L11" ] && echo created || echo none)" "1:none"
 has "SL5c … naming why" "$out" "lane-create: lane number 11 needs an explicit --parallel N (the default N is the lane number)"
 out="$(sl lane-create "$RFS" reqs/b.md 100 --parallel 1)"; check "SL5d 100 refused even under --parallel 1" "$?" 1
@@ -408,35 +408,35 @@ check "SL5e lane number 11 accepted under --parallel 4 (run id, N and no single_
   "$rc:$([ -d "$LRW/L11" ] && echo created):$(jq -r '"\(.run_id):\(.parallel):\(has("single_lane"))"' "$LRW/L11/.supervisor/lane.json" 2>/dev/null)" \
   "0:created:$PARW-L11:4:false"
 SL_TBW0="$(cksum < "$TBW")"
-out="$(bash "$S" lane-create "$RFW" reqs/b.md 11 --parallel 4 2>&1 >/dev/null)"; rc=$?
+out="$(bash "$S" lane-create "$RFW" "$(tal_item 11)" 11 --parallel 4 2>&1 >/dev/null)"; rc=$?
 check "SL5f L11 re-created under --parallel 4 ⇒ refused on stderr, exit 1" "$rc:$out" \
   "1:lane-create: refused — lane L11 already used in this run (each lane takes a fresh number)"
 check "SL5g … nothing created (table byte-unchanged, no salvage, L11 keeps its item)" \
   "$(cksum < "$TBW"):$([ -e "$LRW/salvage" ] && echo salvage || echo none):$(cat "$LRW/L11/.supervisor/lane-backlog.md")" "$SL_TBW0:none:- [ ] reqs/a.md"
 printf 'L3\t%s\treqs/z.md\t%s-L3\t-\t-\t-\tremoved\t-\t-\n' "$LRW/L3" "$PARW" >> "$TBW"   # a removed lane, directory gone
 printf 'L4\t%s\treqs/z.md\t%s-L4\t-\t-\t-\tabandoned\t-\t-\n' "$LRW/L4" "$PARW" >> "$TBW"
-out="$(bash "$S" lane-create "$RFW" reqs/b.md 3 --parallel 4 2>&1 >/dev/null)"; rc=$?
-out2="$(bash "$S" lane-create "$RFW" reqs/b.md 4 --parallel 4 2>&1 >/dev/null)"; rc2=$?
+out="$(bash "$S" lane-create "$RFW" "$(tal_item 3)" 3 --parallel 4 2>&1 >/dev/null)"; rc=$?
+out2="$(bash "$S" lane-create "$RFW" "$(tal_item 4)" 4 --parallel 4 2>&1 >/dev/null)"; rc2=$?
 check "SL5h a removed AND an abandoned number are refused under --parallel 4, nothing created" \
   "$rc:$rc2:$([ -e "$LRW/L3" ] || [ -e "$LRW/L4" ] && echo created || echo none):$(printf '%s\n%s' "$out" "$out2" | grep -c 'already used in this run')" "1:1:none:2"
 out="$(sl lane-create "$RFW" reqs/b.md 100 --parallel 4)"; rc=$?
 check "SL5i 100 refused under --parallel 4, naming the 1..99 bound" "$rc:$(printf '%s\n' "$out" | tail -n1)" "1:automate-lanes: lane-create: lane number must be 1..99 (got '100')"
-out="$(sl lane-create "$RFW" reqs/b.md 12 --parallel 11)"; rc=$?
+out="$(sl lane-create "$RFW" "$(tal_item 12)" 12 --parallel 11)"; rc=$?
 check "SL5j --parallel itself stays 1..10" "$rc:$([ -e "$LRW/L12" ] && echo created || echo none):$(printf '%s\n' "$out" | grep -c -- '--parallel must be 1..10')" "1:none:1"
 # SL6 whole-run token ceiling: SPENT = live lanes' ledger TOTAL + removed lanes' parent tokens lines
 echo 300 > "$LRS/L1/.supervisor/sl-tokens"; echo 200 > "$LRS/L11/.supervisor/sl-tokens"
 printf 'L5\t%s\treqs/z.md\t%s-L5\t-\t-\t-\tremoved\t-\t-\n' "$LRS/L5" "$PARS" >> "$TBS"   # a removed lane, directory gone
-out="$(sl lane-create "$RFS" reqs/b.md 12 --parallel 1 --max-tokens 1000)"; rc=$?
+out="$(sl lane-create "$RFS" "$(tal_item 12)" 12 --parallel 1 --max-tokens 1000)"; rc=$?
 check "SL6 a gone lane with no tokens line ⇒ refused token_ceiling ledger_unreadable, nothing created" \
   "$rc:$(printf '%s\n' "$out" | tail -n1):$([ -e "$LRS/L12" ] && echo created || echo none)" "1:lane-create: refused — token_ceiling ledger_unreadable:none"
 bash "$SC/automate-helpers.sh" progress-append "$RFS" "fleet closeout: L5 tokens TOTAL=100" >/dev/null 2>&1
-out="$(sl lane-create "$RFS" reqs/b.md 12 --parallel 1 --max-tokens 600)"; rc=$?
+out="$(sl lane-create "$RFS" "$(tal_item 12)" 12 --parallel 1 --max-tokens 600)"; rc=$?
 check "SL6b SPENT (300 + 200 + gone 100) ≥ T ⇒ refused token_ceiling total=600 max=600, nothing created" \
   "$rc:$(printf '%s\n' "$out" | tail -n1):$([ -e "$LRS/L12" ] && echo created || echo none)" "1:lane-create: refused — token_ceiling total=600 max=600:none"
-out="$(sl lane-create "$RFS" reqs/b.md 12 --parallel 1 --max-tokens 1000)"; rc=$?
+out="$(sl lane-create "$RFS" "$(tal_item 12)" 12 --parallel 1 --max-tokens 1000)"; rc=$?
 check "SL6c SPENT < T ⇒ lane.json max_tokens = T − SPENT (1000 − 600), not T / parallel" "$rc:$(jq -c .max_tokens "$LRS/L12/.supervisor/lane.json")" "0:400"
 echo 50 > "$LRS/L12/.supervisor/sl-tokens"; rm -f "$LRS/L11/.supervisor/sl-tokens"
-out="$(sl lane-create "$RFS" reqs/b.md 13 --parallel 1 --max-tokens 5000)"; rc=$?
+out="$(sl lane-create "$RFS" "$(tal_item 13)" 13 --parallel 1 --max-tokens 5000)"; rc=$?
 check "SL6d a live lane whose reader says LEDGER_UNREADABLE ⇒ refused token_ceiling ledger_unreadable" \
   "$rc:$(printf '%s\n' "$out" | tail -n1)" "1:lane-create: refused — token_ceiling ledger_unreadable"
 echo 200 > "$LRS/L11/.supervisor/sl-tokens"
@@ -447,7 +447,7 @@ check "SL7 plain lane-remove on a single-lane parent: removed, ONE tokens line w
 out="$(sl lane-remove "$LRS/L11" --abandon)"; rc=$?
 check "SL7b lane-remove --abandon: removed, tokens line written before the abandon line" \
   "$rc:$([ -d "$LRS/L11" ] && echo kept || echo removed):$(awk '/^- fleet closeout: L11 tokens TOTAL=200$/ { t = NR } /^- lane abandoned: L11 / { a = NR } END { print (t && a && t < a) }' "$RFS")" "0:removed:1"
-out="$(sl lane-create "$RFS" reqs/b.md 13 --parallel 1 --max-tokens 1000)"; rc=$?
+out="$(sl lane-create "$RFS" "$(tal_item 13)" 13 --parallel 1 --max-tokens 1000)"; rc=$?
 check "SL7c … so the next lane-create still reads SPENT (300 + 100 + 50 + 200 = 650 ⇒ max_tokens 350)" "$rc:$(jq -c .max_tokens "$LRS/L13/.supervisor/lane.json" 2>/dev/null)" "0:350"
 bash "$SC/automate-helpers.sh" progress-append "$RFS" "fleet closeout: L13 tokens TOTAL=7" >/dev/null 2>&1
 out="$(sl lane-remove "$LRS/L13")"
@@ -458,7 +458,7 @@ check "SL7e lane-remove on an N>1 parent's lane writes NO tokens line" "$rc:$(gr
 # both readers: the whole-run SPENT sum and lane-remove's "already has its line" skip
 printf 'L7\t%s\treqs/y.md\t%s-L7\t-\t-\t-\tremoved\t-\t-\n' "$LRS/L7" "$PARS" >> "$TBS"   # a gone lane, timestamped line
 bash "$SC/automate-helpers.sh" progress-append "$RFS" "t9 fleet closeout: L7 tokens TOTAL=1000" >/dev/null 2>&1
-out="$(sl lane-create "$RFS" reqs/b.md 14 --parallel 1 --max-tokens 2000)"; rc=$?
+out="$(sl lane-create "$RFS" "$(tal_item 14)" 14 --parallel 1 --max-tokens 2000)"; rc=$?
 check "SL7f a timestamped tokens line counts toward SPENT (300+100+50+200+7+1000 = 1657 ⇒ max_tokens 343)" \
   "$rc:$(jq -c .max_tokens "$LRS/L14/.supervisor/lane.json" 2>/dev/null)" "0:343"
 bash "$SC/automate-helpers.sh" progress-append "$RFS" "t9 fleet closeout: L14 tokens TOTAL=3" >/dev/null 2>&1
@@ -536,7 +536,7 @@ PARF=automate-2026-10-14-140000; RFF="$P/.supervisor/automate/$PARF.md"; LRF="$T
 PRF1="https://github.com/o/r/pull/141"
 sl_lane() { # <parent_rf> <lanes_root> <n> <req> <pr> <status> — ae_lane, created as a SINGLE lane
   local id="$(basename "$1" .md)-L$3"
-  run lane-create "$1" reqs/a.md "$3" --parallel 1 >/dev/null; ABL="$2/L$3"; ABRF="$ABL/.supervisor/automate/$id.md"
+  run lane-create "$1" "$(tal_item "$3")" "$3" --parallel 1 >/dev/null; ABL="$2/L$3"; ABRF="$ABL/.supervisor/automate/$id.md"
   LOOMWRIGHT_LANE_RECHECK_S=0 run lane-launch "$ABL" --owner-command '/automate --parallel 1' >/dev/null; wait_gone "$ABL"
   mkdir -p "$ABL/$(dirname "$4")" "$ABL/.supervisor/jobs/done"
   printf '# req\n\n## Status: pending\n' > "$ABL/$4"
@@ -635,7 +635,7 @@ PARENT12=automate-2026-10-10-150000; RF12P="$P/.supervisor/automate/$PARENT12.md
 printf '# Automate Run: %s\n\n## Queue\n- [ ] reqs/a.md\n- [ ] reqs/b.md\n\n## Current\n- item: null | status: null\n- wave: 2 | items: reqs/b.md, reqs/a.md\n\n## Progress\n' "$PARENT12" > "$RF12P"
 PR121="https://github.com/o/r/pull/121"; PR122="https://github.com/o/r/pull/122"
 ae_lane "$RF12P" "$LR12" 1 ".supervisor/requirements/t/ag1.md" "$PR121" ready_for_release; L121="$ABL"
-run lane-create "$RF12P" reqs/b.md 2 >/dev/null; L122="$LR12/L2"
+run lane-create "$RF12P" "$(tal_item 2)" 2 >/dev/null; L122="$LR12/L2"
 printf '# Automate Run: %s-L2\n\n## Status: paused\n\n## Queue\n- [ ] reqs/b.md\n\n## Current\n- item: reqs/b.md | status: ready_for_release | pr: %s | branch: feature/b\n- pause_reason: ready_for_release\n\n## Progress\n' \
   "$PARENT12" "$PR122" > "$L122/.supervisor/automate/$PARENT12-L2.md"
 ag_state() { # every ref + the working tree (status + content checksums) of the primary and both lanes
@@ -719,7 +719,7 @@ check "AG7b mutation (a fleet-closeout call in automate-trail.d/sweep.sh) is cau
 # with it set or passes --without-gate-optout. The opt-out is never ADDED to a resume's environment.
 PARENT6=automate-2026-10-11-150000; RF6="$P/.supervisor/automate/$PARENT6.md"; LR6="$T/work/primary-lanes/$PARENT6"
 printf '# Automate Run: %s\n\n## Progress\n' "$PARENT6" > "$RF6"
-for n in 1 2 3; do run lane-create "$RF6" reqs/a.md "$n" --parallel 3 >/dev/null; done
+for n in 1 2 3; do run lane-create "$RF6" "$(tal_item "$n")" "$n" --parallel 3 >/dev/null; done
 L61="$LR6/L1"; L62="$LR6/L2"; L63="$LR6/L3"; TABLE6="$P/.supervisor/automate/$PARENT6.lanes"
 OF61="$P/.supervisor/automate/$PARENT6.L1.gate-optout"; OF63="$P/.supervisor/automate/$PARENT6.L3.gate-optout"
 OPT_ON="LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1"
@@ -803,7 +803,7 @@ check "AI10 the opt-out's name never reaches a lane file (lane.json, inbox, sett
 # next resume runs without it and is not BLOCKED for lacking it. No one but the owner answers it.
 PARENT7=automate-2026-12-19-120000; RF7="$P/.supervisor/automate/$PARENT7.md"; LR7="$T/work/primary-lanes/$PARENT7"
 printf '# Automate Run: %s\n\n## Progress\n' "$PARENT7" > "$RF7"
-for n in 1 2; do run lane-create "$RF7" reqs/a.md "$n" --parallel 2 >/dev/null; done
+for n in 1 2; do run lane-create "$RF7" "$(tal_item "$n")" "$n" --parallel 2 >/dev/null; done
 L71="$LR7/L1"; L72="$LR7/L2"
 OQ='[{"question":"This item has to edit files the test-integrity guard protects (loomwright/hooks/hooks.json)…","header":"AUT-OPTOUT","multiSelect":false,"options":[{"label":"Relaunch with the opt-out","description":"x"},{"label":"Go on without it","description":"y"},{"label":"Abort the item","description":"z"}]}]'
 oq() { # <lane_dir> <tool_use_id> <session> — the lane parked on its driver's AUT-OPTOUT ask (deferred)
@@ -1009,7 +1009,10 @@ ae_lane "$RFHM" "$LRHM" 4 ".supervisor/requirements/t/hm4.md" "$HMP/204" escalat
 hm_dead "$ABRF" ".supervisor/requirements/t/hm4.md" "$HMP/204" feature/hm4; printf 'died_at\t2026-12-01T00:00:00Z\n' > "$LRHM/L4.died"
 ae_lane "$RFHM" "$LRHM" 5 ".supervisor/requirements/t/hm5.md" "$HMP/205" escalated; LHM5="$ABL"
 hm_dead "$ABRF" ".supervisor/requirements/t/hm5.md" null feature/hm5
-ae_lane "$RFHM" "$LRHM" 6 ".supervisor/requirements/t/hm6.md" "$HMP/206" escalated reqs/b.md; LHM6="$ABL"
+ae_lane "$RFHM" "$LRHM" 6 ".supervisor/requirements/t/hm6.md" "$HMP/206" escalated reqs/f.md; LHM6="$ABL"
+# L1-L5 hold ONE item, L6 the other — a lane table written before lane-create refused a second live lane on one item
+# (the live run's L18/L19 rows): created on distinct items, then their table rows rewritten (tal_share_item)
+tal_share_item "$P/.supervisor/automate/$PARHM.lanes" reqs/a.md L1 L2 L3 L4 L5; tal_share_item "$P/.supervisor/automate/$PARHM.lanes" reqs/b.md L6
 # L6's head branch: two commits past the merged head (its clone's HEAD), never pushed
 HM6OID="$(git -C "$LHM6" rev-parse HEAD)"; HM6T="$(git -C "$LHM6" rev-parse 'HEAD^{tree}')"
 HM6C1="$(git -C "$LHM6" commit-tree "$HM6T" -p "$HM6OID" -m hm6-1)"; HM6C2="$(git -C "$LHM6" commit-tree "$HM6T" -p "$HM6C1" -m hm6-2)"
@@ -1096,6 +1099,7 @@ check "HM5c (AC9) the gh calls were reads only" \
 PARHN=automate-2026-12-14-110000; RFHN="$P/.supervisor/automate/$PARHN.md"; LRHN="$T/work/primary-lanes/$PARHN"
 printf '# Automate Run: %s\n\n## Queue\n- [ ] reqs/a.md\n\n## Progress\n' "$PARHN" > "$RFHN"
 for n in 1 2 3 4 5; do ae_lane "$RFHN" "$LRHN" "$n" ".supervisor/requirements/t/hn$n.md" "$HMP/30$n" escalated; done
+tal_share_item "$P/.supervisor/automate/$PARHN.lanes" reqs/a.md L1 L2 L3 L4 L5   # a pre-fix table: five lanes, one item
 echo "push_failed — rejected 5 times" > "$LRHN/L3/.supervisor/automate/$PARHN-L3.meta-push-failed"
 printf 'gate pr — not merged; to salvage: gh pr view x\nleftover\t-\t-\t-\tgate\tpr\tunsafe\tgh pr view x\n' > "$LRHN/L4/.supervisor/automate/$PARHN-L4.closeout-leftover"
 HN5OID="$(git -C "$LRHN/L5" rev-parse HEAD)"; HN5C="$(git -C "$LRHN/L5" commit-tree "$(git -C "$LRHN/L5" rev-parse 'HEAD^{tree}')" -p "$HN5OID" -m hn5)"
@@ -1149,6 +1153,7 @@ chmod +x "$T/ho-spy.sh"
 PARHO=automate-2026-12-14-120000; RFHO="$P/.supervisor/automate/$PARHO.md"; LRHO="$T/work/primary-lanes/$PARHO"
 printf '# Automate Run: %s\n\n## Queue\n- [ ] reqs/a.md\n\n## Progress\n' "$PARHO" > "$RFHO"
 for n in 1 2 3 4 5; do ae_lane "$RFHO" "$LRHO" "$n" ".supervisor/requirements/t/ho$n.md" "$HMP/40$n" escalated; done
+tal_share_item "$P/.supervisor/automate/$PARHO.lanes" reqs/a.md L1 L2 L3 L4 L5   # a pre-fix table: five lanes, one item
 ho_commit() { git -C "$1" commit-tree "$(git -C "$1" rev-parse "$2^{tree}")" -p "$2" -m "$3"; }   # <lane_dir> <parent> <msg>, never pushed
 ho_rf() { printf '%s/L%s/.supervisor/automate/%s-L%s.md' "$LRHO" "$1" "$PARHO" "$1"; }
 ho_co() { grep -c "^closeout $(ho_rf "$1") " "$T_ABSPY" | tr -d ' '; }   # closeout calls for L<n>

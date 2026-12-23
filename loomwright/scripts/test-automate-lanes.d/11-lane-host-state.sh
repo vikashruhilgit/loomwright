@@ -11,7 +11,7 @@ cp "$HERE/host-mode.sh" "$MUT/host-mode.sh"   # the mutants run from $MUT; _lane
 : "${LOOMWRIGHT_LANES_RESOLVE_BASE:=$HERE/resolve-base-branch.sh}"; export LOOMWRIGHT_LANES_RESOLVE_BASE   # part 01 sets it; kept if already set
 PARENTH=automate-2026-12-09-005520; RFH="$P/.supervisor/automate/$PARENTH.md"
 printf '# Automate Run: %s\n\n## Progress\n' "$PARENTH" > "$RFH"
-for n in 1 2; do run lane-create "$RFH" reqs/a.md "$n" --parallel 2 >/dev/null; done
+for n in 1 2; do run lane-create "$RFH" "$(tal_item "$n")" "$n" --parallel 2 >/dev/null; done
 LH1="$T/work/primary-lanes/$PARENTH/L1"; LH2="$T/work/primary-lanes/$PARENTH/L2"
 HSD="$T/host-state/session-341"; mkdir -p "$HSD"
 HSOWN='/automate --parallel 2'; HSN="$T/hs.names"; printf 'LOOMWRIGHT_HOST_STATE_DIR\nLOOMWRIGHT_HOST_MODE\n' > "$HSN"
@@ -108,7 +108,7 @@ check "HS7c2 an already-named dir inside the lane clone: refused, no session, no
 # a fresh lane whose dir is pre-planted: a symlink elsewhere, then a group-writable dir
 PARENTJ=automate-2026-12-09-010000; RFJ="$P/.supervisor/automate/$PARENTJ.md"
 printf '# Automate Run: %s\n\n## Progress\n' "$PARENTJ" > "$RFJ"
-run lane-create "$RFJ" reqs/a.md 1 --parallel 2 >/dev/null; LJ1="$T/work/primary-lanes/$PARENTJ/L1"; DJ="$HSD/lane-$PARENTJ-L1"
+run lane-create "$RFJ" "$(tal_item 1)" 1 --parallel 2 >/dev/null; LJ1="$T/work/primary-lanes/$PARENTJ/L1"; DJ="$HSD/lane-$PARENTJ-L1"
 mkdir -p "$T/elsewhere"; ln -s "$T/elsewhere" "$DJ"
 hs_lane "$LJ1"
 check "HS7d a pre-planted symlink: refused, no session, nothing written through it" \

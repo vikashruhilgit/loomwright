@@ -16,7 +16,7 @@ STUB
 RS_LOG="$T/rs/sampler.calls"; export RS_LOG
 PARENTR=automate-2026-12-15-150500; RFR="$P/.supervisor/automate/$PARENTR.md"
 printf '# Automate Run: %s\n\n## Run Config\n- parallel: 3\n\n## Progress\n' "$PARENTR" > "$RFR"
-run lane-create "$RFR" reqs/a.md 1 --parallel 3 >/dev/null
+run lane-create "$RFR" "$(tal_item 1)" 1 --parallel 3 >/dev/null
 LR="$T/work/primary-lanes/$PARENTR/L1"
 check "RS0 fixture: an N > 1 lane" "$([ -s "$LR/.supervisor/lane.json" ] && jq -r '.single_lane // false' "$LR/.supervisor/lane.json")" false
 # rs_launch <sampler seam value> — one lane-launch, waited out; output in RS_OUT, rc in RS_RC

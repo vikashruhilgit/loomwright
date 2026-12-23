@@ -10,7 +10,7 @@ declare -F tal_pgrep >/dev/null && [ -n "${T:-}" ] && [ -d "$T" ] || { echo "${B
 : "${MUT:=$T/mut}"; mkdir -p "$MUT"   # $MUT: part 01's mutant dir
 PARENTM=automate-2026-12-03-100000; RFM="$P/.supervisor/automate/$PARENTM.md"
 printf '# Automate Run: %s\n\n## Progress\n' "$PARENTM" > "$RFM"
-run lane-create "$RFM" reqs/a.md 1 --parallel 2 >/dev/null
+run lane-create "$RFM" "$(tal_item 1)" 1 --parallel 2 >/dev/null
 LM="$T/work/primary-lanes/$PARENTM/L1"; LMLOG="$T/work/primary-lanes/$PARENTM/L1.stream.log"
 RFML="$LM/.supervisor/automate/$PARENTM-L1.md"; mkdir -p "$(dirname "$RFML")"
 printf '# Automate Run: %s-L1 — reqs/a.md\n\n## Progress\n' "$PARENTM" > "$RFML"

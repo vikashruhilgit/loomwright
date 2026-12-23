@@ -330,7 +330,7 @@ bounded 5 init-check --parallel; rc=$?
 check "W2d init-check trailing --parallel keeps its refuse contract (exit 1, promptly)" "$rc:$(cat "$T/bounded.out")" "1:refuse: parallel_out_of_range"
 
 # W3 lane-remove: an unreadable unpushed-commit count refuses (fail CLOSED), never reads as 0
-run lane-create "$RF" reqs/a.md 7 >/dev/null; L7="$LR/L7"
+run lane-create "$RF" "$(tal_item 7)" 7 >/dev/null; L7="$LR/L7"
 REAL_GIT="$(command -v git)"; mkdir -p "$T/gitshim"
 cat > "$T/gitshim/git" <<EOF
 #!/usr/bin/env bash
@@ -379,7 +379,7 @@ check "W4i a holder-less lock (creator died before recording) is reclaimed after
 rm -rf "$TABLE.lock" "$TABLE.lock.reclaim"
 
 # W5 two overlapping launches of one lane spawn exactly once (launch lock spans check → pid write)
-run lane-create "$RF" reqs/b.md 8 >/dev/null; L8="$LR/L8"
+run lane-create "$RF" "$(tal_item 8)" 8 >/dev/null; L8="$LR/L8"
 n5="$(claude_calls)"
 STUB_MODE=sleep LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-launch "$L8" --owner-command "$OWN" > "$T/w5a.out" 2>&1 & A5=$!
 STUB_MODE=sleep LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-launch "$L8" --owner-command "$OWN" > "$T/w5b.out" 2>&1 & B5=$!
@@ -391,7 +391,7 @@ check "W5d no launch lock left behind" "$(ls -d "$TABLE".L8.launch.lock 2>/dev/n
 for p in $(tal_pgrep "$L8" "_lane-run "); do kill -TERM "$p" 2>/dev/null; done; wait_gone "$L8"
 
 # W6 multiSelect labels that contain commas
-run lane-create "$RF" reqs/b.md 9 >/dev/null; L9="$LR/L9"
+run lane-create "$RF" "$(tal_item 9)" 9 >/dev/null; L9="$LR/L9"
 Q7='[{"question":"Which shades?","header":"Shades","multiSelect":true,"options":[{"label":"Red, dark","description":"r"},{"label":"Blue","description":"b"},{"label":"Green","description":"g"}]},{"question":"Which parts?","header":"Parts","multiSelect":true,"options":[{"label":"A","description":"a"},{"label":"B","description":"b"},{"label":"A, B","description":"ab"},{"label":"C","description":"c"}]}]'
 jq -n -c --argjson q "$Q7" '{id: "toolu_w6", asked_at: "2026-10-07T00:00:00Z", questions: $q}' > "$L9/.supervisor/inbox/questions/toolu_w6.json"
 jq -n -c --argjson q "$Q7" '{type: "result", subtype: "success", stop_reason: "tool_deferred", session_id: "sess-w6", deferred_tool_use: {id: "toolu_w6", name: "AskUserQuestion", input: {questions: $q}}}' >> "$LR/L9.stream.log"
@@ -410,7 +410,7 @@ wait_gone "$L9"
 
 # W7 lane-remove --stop runs every non-liveness refusal BEFORE stopping anything: a live lane with a
 # dirty tree is refused for the dirty tree and its process is left running (never stopped-but-refused)
-run lane-create "$RF" reqs/a.md 10 >/dev/null; L10="$LR/L10"
+run lane-create "$RF" "$(tal_item 10)" 10 >/dev/null; L10="$LR/L10"
 STUB_MODE=sleep LOOMWRIGHT_LANE_RECHECK_S=0 run lane-launch "$L10" --owner-command "$OWN" >/dev/null
 L10P="$(tcol L10 5)"; L10S="$(tcol L10 6)"
 echo dirty >> "$L10/reqs/a.md"
@@ -433,7 +433,7 @@ out="$(run lane-remove "$L10" --stop)"; check "W7h once clean, the stopped lane 
 # ---- X: relay hook from a linked worktree of the lane (owner fix-now FN1) -----------------------------
 # A worker's worktree sits OUTSIDE the lane dir (../{repo}-{task_id}-{slug}) and holds no lane.json; the
 # hook resolves the lane through the git common dir, so the question still lands in the LANE's inbox.
-run lane-create "$RF" reqs/a.md 11 --parallel 2 >/dev/null; L1="$LR/L11"
+run lane-create "$RF" "$(tal_item 11)" 11 --parallel 2 >/dev/null; L1="$LR/L11"
 xhook() { hook_in PreToolUse "$1" "$2" | bash "${3:-$S}" relay-hook; }   # <cwd> <tool_use_id> [<script>]
 WT="$LR/L1-42-slug"
 git -C "$L1" worktree add -q -b feature/42-slug "$WT" 2>/dev/null
@@ -501,7 +501,7 @@ conv_rf() { # <lane_dir> <status> <pause_reason> — a lane run file parked as g
 }
 conv() { LOOMWRIGHT_LANES_META_SYNC="$T/meta-conv.sh" LOOMWRIGHT_LANES_HELPERS="$HERE/automate-helpers.sh" bash "$S" lane-convert-ready "$@" 2>&1; }
 rmv() { LOOMWRIGHT_LANES_META_SYNC="$T/meta-conv.sh" bash "$S" lane-remove "$@" 2>&1; }
-run lane-create "$RF" reqs/b.md 14 --parallel 2 >/dev/null; L14="$LR/L14"; RF12="$L14/.supervisor/automate/$PARENT-L14.md"
+run lane-create "$RF" "$(tal_item 14)" 14 --parallel 2 >/dev/null; L14="$LR/L14"; RF12="$L14/.supervisor/automate/$PARENT-L14.md"
 conv_rf "$L14" escalated escalated; SUM12="$(cksum < "$RF12")"; : > "$META_LOG"
 out="$(conv "$L14")"; rc=$?
 check "Y1 a run file not reading ready_for_release is refused (exit 1)" "$rc" 1
@@ -531,7 +531,7 @@ check "Y4c no launch lock left behind" "$(ls -d "$TABLE".L14.launch.lock 2>/dev/
 out="$(rmv "$L14")"; rc=$?
 check "Y5 afterwards lane-remove's metadata check passes and the lane is removed" "$rc:$([ -d "$L14" ] && echo kept || echo removed)" "0:removed"
 # a failed push: loud, exit 2, the lane never looks converted-and-pushed (lane-remove refuses), re-run heals
-run lane-create "$RF" reqs/b.md 15 --parallel 2 >/dev/null; L15="$LR/L15"; RF13="$L15/.supervisor/automate/$PARENT-L15.md"
+run lane-create "$RF" "$(tal_item 15)" 15 --parallel 2 >/dev/null; L15="$LR/L15"; RF13="$L15/.supervisor/automate/$PARENT-L15.md"
 conv_rf "$L15" ready_for_release ready_for_release
 out="$(STUB_PUSH_FAIL=1 conv "$L15")"; rc=$?
 check "Y6 a failed push exits 2" "$rc" 2
@@ -546,7 +546,7 @@ check "Y8 the re-run pushes (exit 0)" "$rc:$(printf '%s' "$out" | grep -c 'metad
 out="$(rmv "$L15")"; rc=$?
 check "Y8b … and lane-remove then passes" "$rc:$([ -d "$L15" ] && echo kept || echo removed)" "0:removed"
 # metadata mode: unknown refuses before any write; off converts with nothing to push
-run lane-create "$RF" reqs/b.md 20 --parallel 2 >/dev/null; L20="$LR/L20"; RF14="$L20/.supervisor/automate/$PARENT-L20.md"
+run lane-create "$RF" "$(tal_item 20)" 20 --parallel 2 >/dev/null; L20="$LR/L20"; RF14="$L20/.supervisor/automate/$PARENT-L20.md"
 conv_rf "$L20" ready_for_release ready_for_release; SUM14="$(cksum < "$RF14")"; : > "$META_LOG"
 out="$(STUB_MODE_LINE='unknown no mode line' conv "$L20")"; rc=$?
 check "Y9 metadata mode unknown ⇒ refused before any write" "$rc:$(cksum < "$RF14"):$(printf '%s' "$out" | grep -c 'metadata mode unknown' | tr -d ' ')" "1:$SUM14:1"

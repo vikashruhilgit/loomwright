@@ -169,7 +169,7 @@ refill_due() {
   st="$(bash "$LANES_SH" lane-fill "$rf" --starts 2>/dev/null </dev/null | sed -n 's/^lane-fill: start //p')"
   [ -n "$st" ] || return 0
   k="$(printf '%s\n' "$st" | awk 'END { print NR }')"
-  REASON="$k item(s) of $run can start now in a free lane and hold no lane: $(printf '%s\n' "$st" | paste -sd ',' - | sed 's/,/, /g') (running $live of $n lanes). Refill before you end the turn (skills/automate-loop/lanes.md \"Per-PR mode\" Refill): run bash ${HOOK_DIR}/automate-helpers.sh plan-waves $rf --max $n, the usage-budget fit, then lane-create and lane-launch --owner-command '<the owner's command>' for each planned item that holds no lane, then bash $LANES_SH lane-fill $rf --write, and re-arm lane-wait. If a lane-create or lane-launch refuses, report its line instead; then end the turn."
+  REASON="$k item(s) of $run can start now in a free lane and hold no lane: $(printf '%s\n' "$st" | paste -sd ',' - | sed 's/,/, /g') (running $live of $n lanes). Refill before you end the turn (skills/automate-loop/lanes.md \"Per-PR mode\" Refill): run bash ${HOOK_DIR}/automate-helpers.sh plan-waves $rf --max $n, the usage-budget fit, then lane-create and lane-launch --owner-command '<the owner's command>' for each item named here (lane-create refuses one that has a live lane or is deferred), then bash $LANES_SH lane-fill $rf --write, and re-arm lane-wait. If a lane-create or lane-launch refuses, report its line instead; then end the turn."
   OUT="$(jq -n -c --arg r "$REASON" '{decision: "block", reason: $r}' 2>/dev/null)" || return 0
   [ -n "$OUT" ] || return 0
   printf '%s\n' "$OUT"
