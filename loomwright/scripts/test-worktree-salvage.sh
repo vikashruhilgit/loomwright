@@ -136,7 +136,7 @@ AUDIT="$HERE/worktree-audit.sh"
 # RED for that reason instead of the one it pins.
 copy_guard_siblings() {
   local f
-  for f in guard-arm.sh run-root.sh host-mode.sh guard-backstop.sh; do cp "$HERE/$f" "$1/$f"; done
+  for f in guard-arm.sh run-root.sh host-mode.sh guard-backstop.sh classify-risk.sh; do cp "$HERE/$f" "$1/$f"; done
 }
 ASYNC_SKILL="$HERE/../skills/async-orchestration/SKILL.md"
 ASYNC_FINALIZE="$HERE/../skills/async-orchestration/finalize.md"   # FINALIZE step 4 (split out, automate-speed/15)
@@ -240,18 +240,22 @@ fresh_git_repo() {
     printf '.supervisor/\n' > .gitignore
     printf 'base\n' > base.txt
     git add -A; git commit -qm base
+    git symbolic-ref --short HEAD > "$d/base-ref"
     git checkout -q -b feature/x
     printf 'head\n' > head.txt
     git add -A; git commit -qm head
+    # its own origin: the dispatcher's trusted-root step fetches `origin <base>` (a clean head reads clean)
+    git remote add origin "$FX_REPO"
   ) >/dev/null 2>&1
   FX_HEAD_SHA="$( cd "$FX_REPO" && git rev-parse HEAD )"
+  FX_BASE_REF="$(cat "$d/base-ref")"
   mkdir -p "$FX_REPO/.supervisor"
   printf 'fixed by the drain\n' > "$FX_EXP_HEAD"
   printf 'scratch note\n' > "$FX_EXP_NOTE"
   cat > "$FX_BIN/gh" <<GHEOF
 #!/usr/bin/env bash
 if [ "\$1" = "pr" ] && [ "\$2" = "view" ]; then
-  printf '{"headRefOid":"%s","headRefName":"feature/x","isCrossRepository":false,"headRepositoryOwner":{"login":"o"}}\n' "$FX_HEAD_SHA"
+  printf '{"headRefOid":"%s","headRefName":"feature/x","isCrossRepository":false,"baseRefName":"%s","headRepositoryOwner":{"login":"o"}}\n' "$FX_HEAD_SHA" "$FX_BASE_REF"
   exit 0
 fi
 exit 0
