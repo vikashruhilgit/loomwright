@@ -578,15 +578,22 @@ pass_rate="$(printf '%s' "$agg" | jq -r '(.total - .stranded) as $d | if $d>0 th
   #                            available (could be a silent drop OR an unrecorded opt-out — not enough
   #                            to accuse). A genuine silent drop (#74) surfaces here → the signal to
   #                            investigate.
+  #   * refused (<regime>)   — the PR HAS a marker, but it is a REFUSAL marker (`regime=` is
+  #                            `trusted_root_refused` / `trusted_root_unreadable`, written by
+  #                            dispatch-pr-review.sh step 3b): no runner ever ran. A refusal marker is
+  #                            NEVER counted as a dispatched drain. Refused PRs are listed whether or
+  #                            not a done-brief carries them, so a refusal is never silently dropped
+  #                            from this durable report (the desktop/webhook notice is best-effort).
   #
-  # Join is by EXACT PR URL — marker bodies are `<ts>\t<url>` lines; we match the full URL with
+  # Join is by EXACT PR URL — marker bodies are `ts=<ts>\turl=<url>\tregime=<regime>` lines
+  # (older markers: `<ts>\t<url>`, no regime ⇒ a started dispatch); we match the full URL with
   # word boundaries so `/pull/7` is never confused with `/pull/72`.
   done_dir=".supervisor/jobs/done"
   dispatch_dir=".supervisor/review-dispatch"
   # Build the heal-signal corpus: (pr_url <TAB> brief_path) for each done-brief whose `## Outcome`
   # block carries a `**PR:**` URL. The `## Outcome` block is the heal-signal (it records
   # heal_decision / heal_iterations). Only briefs WITH such a block + URL are heal-signal PRs.
-  md_corpus="$(mktemp)"; md_markers="$(mktemp)"
+  md_corpus="$(mktemp)"; md_markers="$(mktemp)"; md_refused="$(mktemp)"
   # NOTE: do NOT glob into a bash array here — under `set -u` an empty nullglob array would be an
   # unbound-variable error (and without nullglob a no-match leaves a literal pattern). `find` is
   # both empty-safe and avoids polluting global shell options for the rest of the script.
@@ -603,25 +610,41 @@ pass_rate="$(printf '%s' "$agg" | jq -r '(.total - .stranded) as $d | if $d>0 th
     ' "$b" 2>/dev/null)"
     [ -n "$pr_url" ] && printf '%s\t%s\n' "$pr_url" "$b" >> "$md_corpus"
   done < <(find "$done_dir" -maxdepth 1 -type f -name '*.md' 2>/dev/null)
-  # Marker bodies → one PR URL per marker (exact url tokens).
+  # Marker bodies → one PR URL per marker (exact url tokens), split by the marker's `regime=`
+  # field: a refusal regime goes to md_refused (`<url>\t<regime>`), anything else (pinned,
+  # permissive_refused, or an older regime-less marker) to md_markers (a started dispatch).
   while IFS= read -r m; do
     [ -f "$m" ] || continue
-    grep -ohE 'https?://[^ ()[:space:]]+/pull/[0-9]+' "$m" 2>/dev/null >> "$md_markers"
+    m_regime="$(grep -oE '(^|[[:space:]])regime=[A-Za-z_]+' "$m" 2>/dev/null | head -n 1 | sed 's/.*regime=//')"
+    case "$m_regime" in
+      trusted_root_refused|trusted_root_unreadable)
+        grep -ohE 'https?://[^ ()[:space:]]+/pull/[0-9]+' "$m" 2>/dev/null \
+          | while IFS= read -r m_url; do printf '%s\t%s\n' "$m_url" "$m_regime"; done >> "$md_refused" ;;
+      *)
+        grep -ohE 'https?://[^ ()[:space:]]+/pull/[0-9]+' "$m" 2>/dev/null >> "$md_markers" ;;
+    esac
   done < <(find "$dispatch_dir" -maxdepth 1 -type f 2>/dev/null)
   sort -u "$md_markers" -o "$md_markers" 2>/dev/null || true
+  sort -u "$md_refused" -o "$md_refused" 2>/dev/null || true
   corpus_count="$(grep -c . "$md_corpus" 2>/dev/null)"; corpus_count="${corpus_count:-0}"
   marker_count="$(grep -c . "$md_markers" 2>/dev/null)"; marker_count="${marker_count:-0}"
+  refused_count="$(grep -c . "$md_refused" 2>/dev/null)"; refused_count="${refused_count:-0}"
   # SUPPRESS entirely when there is no heal-signal/marker corpus (no fabricated zeros).
-  if [ "$corpus_count" -gt 0 ] || [ "$marker_count" -gt 0 ]; then
+  if [ "$corpus_count" -gt 0 ] || [ "$marker_count" -gt 0 ] || [ "$refused_count" -gt 0 ]; then
     # For each heal-signal PR, decide present/missing by EXACT url match against the marker set,
     # and (for the missing ones) classify the reason.
-    md_rows="$(mktemp)"; md_missing=0
+    md_rows="$(mktemp)"; md_missing=0; md_refused_rows=0
     while IFS="$(printf '\t')" read -r pr brief; do
       [ -n "$pr" ] || continue
       # Exact whole-URL match against the sorted marker set — `/pull/7` ≠ `/pull/72` because
       # grep -x anchors the WHOLE line and -F treats the URL literally.
       if grep -qxF -- "$pr" "$md_markers" 2>/dev/null; then
         continue  # has a dispatch marker → nothing to reconcile
+      fi
+      # A refusal marker is NOT a dispatched drain: report it as refused (rendered below with
+      # the other refused markers, so a corpus PR is never listed twice).
+      if awk -F '\t' -v u="$pr" '$1==u {f=1} END {exit (f?0:1)}' "$md_refused" 2>/dev/null; then
+        continue
       fi
       md_missing=$((md_missing+1))
       # Classify: opted_out ONLY on durable run-time opt-out evidence for THIS pr.
@@ -654,13 +677,23 @@ pass_rate="$(printf '%s' "$agg" | jq -r '(.total - .stranded) as $d | if $d>0 th
       fi
       printf '| %s | %s | %s |\n' "$pr" "$reason" "$(basename "$brief")" >> "$md_rows"
     done < "$md_corpus"
+    # Refused PRs — every refusal marker whose PR has no started-dispatch marker, joined to its
+    # done-brief when one carries it (else `—`).
+    while IFS="$(printf '\t')" read -r pr r_regime; do
+      [ -n "$pr" ] || continue
+      grep -qxF -- "$pr" "$md_markers" 2>/dev/null && continue
+      r_brief="$(awk -F '\t' -v u="$pr" '$1==u {print $2; exit}' "$md_corpus" 2>/dev/null)"
+      if [ -n "$r_brief" ]; then r_brief="$(basename "$r_brief")"; else r_brief="—"; fi
+      md_refused_rows=$((md_refused_rows+1))
+      printf '| %s | refused (%s) | %s |\n' "$pr" "$r_regime" "$r_brief" >> "$md_rows"
+    done < "$md_refused"
     echo "## Missing-drain reconciliation"
-    echo "_Advisory only — READ-ONLY, never gates a PR or changes a heal decision. Heal-signal PRs (a \`## Outcome\` block in \`$done_dir/*.md\`) joined against review-drain dispatch markers under \`$dispatch_dir/\`. A markerless PR may be a silently-missed drain (the #74 incident) OR a deliberate opt-out — the reason is classified, never accused. \`opted_out\` requires durable run-time evidence; \`unknown_or_opted_out\` (the default) is the signal to investigate. \`config.json\` is intentionally NOT consulted (mutable; reflects now, not dispatch-time). Computed with grep/awk, never guessed._"
+    echo "_Advisory only — READ-ONLY, never gates a PR or changes a heal decision. Heal-signal PRs (a \`## Outcome\` block in \`$done_dir/*.md\`) joined against review-drain dispatch markers under \`$dispatch_dir/\`. A markerless PR may be a silently-missed drain (the #74 incident) OR a deliberate opt-out — the reason is classified, never accused. \`opted_out\` requires durable run-time evidence; \`unknown_or_opted_out\` (the default) is the signal to investigate. \`refused (<regime>)\` is a refusal marker (trusted-root change) — no runner ran, a human must review the PR. \`config.json\` is intentionally NOT consulted (mutable; reflects now, not dispatch-time). Computed with grep/awk, never guessed._"
     echo
-    echo "- **Heal-signal PRs:** $corpus_count  ·  **Dispatch markers:** $marker_count  ·  **Missing a drain marker:** $md_missing"
+    echo "- **Heal-signal PRs:** $corpus_count  ·  **Dispatch markers:** $marker_count  ·  **Missing a drain marker:** $md_missing  ·  **Refused (no runner ran):** $md_refused_rows"
     echo
-    if [ "$md_missing" -gt 0 ]; then
-      echo "| PR (heal-signal, no drain marker) | Reason | Source brief |"
+    if [ "$md_missing" -gt 0 ] || [ "$md_refused_rows" -gt 0 ]; then
+      echo "| PR (no drain ran) | Reason | Source brief |"
       echo "|---|---|---|"
       sort "$md_rows" 2>/dev/null
     else
@@ -669,7 +702,7 @@ pass_rate="$(printf '%s' "$agg" | jq -r '(.total - .stranded) as $d | if $d>0 th
     echo
     rm -f "$md_rows" 2>/dev/null
   fi
-  rm -f "$md_corpus" "$md_markers" 2>/dev/null
+  rm -f "$md_corpus" "$md_markers" "$md_refused" 2>/dev/null
 
   # --- Brain Context Baseline (DORMANT in v1 — DO NOT wire into the fitness trend) ---
   # Phase 0 of the brain-integration arc emits a SEPARATE history file,

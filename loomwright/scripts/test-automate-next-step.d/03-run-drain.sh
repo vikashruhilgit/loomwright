@@ -114,3 +114,35 @@ leg_ready_sha_required() {
 LEG_MSG=""
 if leg_ready_sha_required "$DRIVER"; then ok "R13 (#1006): a READY DRAIN report without ready_sha (first drain, fix-now re-drain) and a READY legacy drain report without it ⇒ exit 2 naming ready_sha, nothing written; malformed keeps its own message; ESCALATED / no_terminal_block without it ⇒ accepted"
 else no "R13 (#1006): $LEG_MSG"; fi
+# leg_trusted_root_escalated <driver> — drain refuses a trusted-root change (AC16): the owned drain's ESCALATED
+# report with termination_reason trusted_root_changed parks the item through the existing escalated path (no new
+# /automate code: the report's termination_reason only has to match the driver's acceptance regex) — the park
+# instruction (pause_reason escalated), the run file's `drain ESCALATED (trusted_root_changed, …)` line, owned_drain_result
+# ESCALATED and the `parked escalated` line
+leg_trusted_root_escalated() {
+  local drv="$1" r
+  new_scratch "$FIX/drain-owned-drain-started" || { LEG_MSG="scratch"; return 1; }
+  ns_call "$drv" --start drain; [ "$NC_RC" = 0 ] || { LEG_MSG="--start drain ⇒ exit $NC_RC"; return 1; }
+  r="$(printf '%s' "$R_DRAIN" | jq -c 'del(.ready_sha) | .review_heal_result |= (sub("decision: READY"; "decision: ESCALATED") | sub("termination_reason: converged"; "termination_reason: trusted_root_changed"))')"
+  case "$r" in *"decision: ESCALATED"*"termination_reason: trusted_root_changed"*) ;; *) LEG_MSG="the report was not rewritten — the leg's baseline is broken"; return 1 ;; esac
+  ns_call "$drv" --non-interactive --result "$r"
+  [ "$NC_RC" = 0 ] && printf '%s' "$NC_OUT" | jq -e '.do == "park" and .pause_reason == "escalated"' >/dev/null 2>&1 \
+    || { LEG_MSG="the trusted_root_changed report ⇒ exit $NC_RC '${NC_OUT:0:120}' ${NC_ERR:0:160}"; return 1; }
+  grep -qE -- '^- [0-9TZ:-]+ drain ESCALATED \(trusted_root_changed, ' "$CASE_RF" \
+    && grep -qF -- 'owned_drain_result: ESCALATED' "$CASE_RF" \
+    && grep -qE -- '^- [0-9TZ:-]+ parked escalated ' "$CASE_RF" \
+    || { LEG_MSG="the run file does not show the reason / the escalated park: $(grep -E 'ESCALATED|parked' "$CASE_RF" | tr '\n' ' ' | head -c 300)"; return 1; }
+  return 0
+}
+LEG_MSG=""
+if leg_trusted_root_escalated "$DRIVER"; then ok "R14 (drain refuses a trusted-root change): an owned drain ESCALATED / trusted_root_changed parks through the escalated path; the run file shows the reason"
+else no "R14: $LEG_MSG"; fi
+# mutation control (Pin mutations): a scratch-copy driver whose termination_reason acceptance regex rejects `_root_`
+# refuses the report, so R14 goes red (this brief never edits automate-next-step.sh)
+if [ "${NS_SKIP_MUTANTS:-}" != 1 ]; then
+  if M14="$(build_mutant tr-root '[[ "$v" =~ ^[A-Za-z0-9_-]{1,64}$ ]]' '[[ "$v" =~ ^[A-Za-z0-9_-]{1,64}$ && "$v" != *_root_* ]]')"; then
+    LEG_MSG=""
+    if leg_trusted_root_escalated "$M14"; then no "R14 MUTATION CONTROL: the regex rejecting _root_ left R14 green"
+    else ok "R14 MUTATION CONTROL: a termination_reason regex rejecting _root_ ⇒ R14 red ($LEG_MSG)"; fi
+  else no "R14 MUTATION CONTROL: mutant not built"; fi
+fi

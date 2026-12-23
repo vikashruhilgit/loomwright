@@ -232,6 +232,8 @@ RH-386	commands/review-pr.md	**Read rule.** A drain round reads `skills/review-h
 RH-386	commands/review-pr.md	reads `skills/review-heal/fallback-review.md` only when the driver prints a `spawn` with `what: "fallback review"`
 RH-386	commands/review-pr.md	reads `skills/review-heal/escalation.md` only when the run ends `ESCALATED`
 RH-386	commands/review-pr.md	`skills/review-heal/dispatch.md` is the dispatching side's — a drain round never reads it.
+RH-395	skills/review-heal/SKILL.md	**Trusted-root refusal (`--until-mergeable`).** Only a clean answer (one line whose `trusted_root` is `[]`) goes on to the checkout.
+RH-396	agents/review-pr.md	**Trusted-root refusal → `trusted_root_changed` / `trusted_root_unreadable`.** At every round, before any spawn
 PROSE_PINS_EOF
 )"
 # pins_missing <plugin root> — prints one `<id> <file>: <literal>` line per pin whose text is absent

@@ -1,0 +1,7 @@
+review-heal drain ESCALATED (trusted_root_changed)
+
+trusted_root_changed — this PR changes 1 trusted-root file(s): instructions, settings, hooks, permissions or MCP servers a review session would load from the PR head. A human must review this PR; the drain never heals it, and no review, fix worker or push ran on head a1b2c3d4e5f60718293a4b5c6d7e8f9012345678:
+- `claude.md`
+
+CI review lens: static-only (execution: none)
+----

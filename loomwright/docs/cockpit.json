@@ -1098,6 +1098,9 @@
           "script": "automate-budget.sh"
         },
         {
+          "script": "classify-risk.sh"
+        },
+        {
           "script": "notify-desktop.sh",
           "via": "skills/review-heal/SKILL.md"
         },

@@ -113,6 +113,21 @@
 #       driver's not_applicable reading ⇒ the drain goes on. Mutation controls on scratch copies: the arm call
 #       deleted from rh_start, the flag read dropped, the LOOMWRIGHT_PHASE_DIR test dropped, the not_applicable
 #       reading dropped — each turns its case red.
+#   TR  THE TRUSTED-ROOT REFUSAL at `round` (RH_TRUSTED_ROOT_CMD; the _common/ stub answers clean, so no golden moves;
+#       the golden trusted-root-changed-escalated pins the refusal byte for byte). Through the driver's DEFAULT read (git
+#       fetch from a local fixture origin + the real classify-risk.sh --trusted-root): one case per entry of the
+#       classifier's own TRUSTED_ROOT_ANYDEPTH / TRUSTED_ROOT_ROOTONLY (read from the script) ⇒ ESCALATED
+#       trusted_root_changed before any spawn, cause other, ONE comment naming the lowercased path, the notification;
+#       a deleted .agent/rules file and a renamed CLAUDE.md likewise; a fork PR (GitHub's flag, and the launcher's
+#       LOOMWRIGHT_PR_IS_FORK=1) ⇒ trusted_root_changed, never fork_no_push; a base the fetch cannot read and a head the
+#       fetched refs do not hold ⇒ trusted_root_unreadable naming the cause; a clean diff ⇒ the validate spawn. Through
+#       stubbed answers: the seam argv, unclassifiable / empty / unparseable / non-string / two-line answers ⇒
+#       trusted_root_unreadable (never clean), the comment's path list capped at 10 with a count; a head that moves to a
+#       CLAUDE.md change ⇒ the next round refuses. A doc-order pin: the `classify-risk.sh" --trusted-root` line precedes
+#       the first `git checkout "$HEAD_REF"` in commands/review-pr.md, agents/review-pr.md and the skill. Mutation
+#       controls: the call deleted, the path list dropped from the comment, empty output read as clean, the check on the
+#       first round only, the check skipped on a fork, a classifier applying only the any-depth half, a classifier
+#       without --no-renames, the doc line moved below the checkout — each turns its case red.
 #   M   MUTATION CONTROLS — each mutant gated non-empty + differs from the driver + `bash -n` (its anchor
 #       occurring exactly once); each must turn its leg red:
 #         MF  the line that emits the `fallback review` spawn deleted   ⇒ G fallback-no-review-lens (AC8)
@@ -161,8 +176,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # run as pool groups (part-groups-lib.sh) so no one process runs past the per-test cap on a busy machine: the
 # whole file took 447 s on a quiet CI runner. 00-defs.sh holds what more than one part reads. G, A, S and E stay
 # in one group: S and E check every instruction G and A emitted. Default: group 1; --group <g>; --all.
-RH_PARTS="01-golden 02-fallback 03-no-merge 04-enums 05-report 06-wait 07-branches 08-nonrequired 09-transient 10-cheap 11-claim 12-budget 13-budget-enum 14-prose-pins 15-mutants 16-test-guard"
-RH_GROUPS="1=01-golden,02-fallback,03-no-merge,04-enums,05-report,06-wait 2=07-branches 3=08-nonrequired,09-transient,10-cheap,12-budget,13-budget-enum 4=11-claim,14-prose-pins 5=15-mutants,16-test-guard"
+RH_PARTS="01-golden 02-fallback 03-no-merge 04-enums 05-report 06-wait 07-branches 08-nonrequired 09-transient 10-cheap 11-claim 12-budget 13-budget-enum 14-prose-pins 15-mutants 16-test-guard 17-trusted-root"
+RH_GROUPS="1=01-golden,02-fallback,03-no-merge,04-enums,05-report,06-wait 2=07-branches 3=08-nonrequired,09-transient,10-cheap,12-budget,13-budget-enum 4=11-claim,14-prose-pins 5=15-mutants,16-test-guard,17-trusted-root"
 . "$HERE/part-groups-lib.sh"   # pg_select; pg_want; pg_tick
 pg_select "$HERE/test-review-heal-next-step.sh" "$RH_PARTS" "$RH_GROUPS" "$@" || exit 1
 echo "== test-review-heal-next-step: $PG_LABEL =="
@@ -176,7 +191,7 @@ fallback review
 fix worker"
 REQUIRED_BRANCHES="converged bound_hit sub_floor_converged ci_untrusted fix_round no_review_lens_posted
 no_review_lens_posted_ambiguous no_review_lens_posted_red_check channel_unknown fix_floor_invalid fallback_review_ran
-clean_verdict named_required claimed claim_unreadable claim_lost claim_holder_not_in_session"
+clean_verdict named_required claimed claim_unreadable claim_lost claim_holder_not_in_session trusted_root_changed"
 
 pass=0; fail=0
 ok() { echo "  ok: $1"; pass=$((pass + 1)); }
@@ -278,7 +293,7 @@ setup_case() {
   chmod +x "$C_BIN/gh" "$C_BIN/seq" "$C_BIN/rec" "$C_BIN/claim"
   : > "$C/side.log"; : > "$C/comments.log"; : > "$C/calls.log"; : > "$C/claim.log"; mkdir -p "$C/claimstate"
   if [ -f "$cd_/claim.tsv" ]; then cp "$cd_/claim.tsv" "$C/claim.tsv"; else rm -f "$C/claim.tsv"; fi
-  for nm in wait probe rules escalation; do
+  for nm in wait probe rules escalation trusted-root; do
     if [ -f "$cd_/$nm.lines" ]; then cp "$cd_/$nm.lines" "$C/seq/"
     elif [ -f "$FIX/_common/$nm.lines" ]; then cp "$FIX/_common/$nm.lines" "$C/seq/"; fi
   done
@@ -298,6 +313,10 @@ drv() {
     export RH_WAIT_CMD="${DRV_WAIT_CMD-$C_BIN/seq wait}" RH_PROBE_CMD="$C_BIN/seq probe" RH_RULES_CMD="$C_BIN/seq rules"
     export RH_ESCALATION_CMD="$C_BIN/seq escalation" RH_NOTIFY_CMD="$C_BIN/rec notify" RH_POSTMORTEM_CMD="$C_BIN/rec postmortem"
     export RH_WEBHOOK_CMD="$C_BIN/rec webhook" RH_READ_RETRY_DELAYS="0 0"
+    # the trusted-root read: the sequential stub fed from trusted-root.lines (_common/ answers clean, so no golden
+    # moves), logging to its own file so calls.log stays as it was; a leg sets DRV_TRUSTED_ROOT_CMD (empty = the
+    # driver's default fetch + the real classify-risk.sh)
+    export RH_TRUSTED_ROOT_CMD="${DRV_TRUSTED_ROOT_CMD-env RH_CALLS=$C/trusted-root.log $C_BIN/seq trusted-root}"
     # the PR claim: out of scope (acme is not a claim owner) unless a leg sets DRV_CLAIM_*; a case with a
     # claim.tsv (or a leg's DRV_CLAIM_CMD) answers through the stand-in above
     unset LOOMWRIGHT_CLAIM_OWNERS LOOMWRIGHT_CLAIM_HOLDER RH_CLAIM_CMD
@@ -418,6 +437,7 @@ pg_want 13-budget-enum && rh_part 13-budget-enum && . "$RH_D/13-budget-enum.sh"
 pg_want 14-prose-pins && rh_part 14-prose-pins && . "$RH_D/14-prose-pins.sh"
 pg_want 15-mutants && rh_part 15-mutants && . "$RH_D/15-mutants.sh"
 pg_want 16-test-guard && rh_part 16-test-guard && . "$RH_D/16-test-guard.sh"
+pg_want 17-trusted-root && rh_part 17-trusted-root && . "$RH_D/17-trusted-root.sh"
 pg_tick
 [ "$RH_DONE " = "$PG_SEL" ] || no "parts sourced ($RH_DONE) differ from the parts selected ($PG_SEL): an RH_PARTS entry has no source line"
 echo "PASS: $pass FAIL: $fail ($PG_LABEL)"
