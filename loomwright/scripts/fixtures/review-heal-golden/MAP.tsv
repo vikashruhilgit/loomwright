@@ -27,3 +27,4 @@ claimed-escalated	claimed	another holder's live claim ⇒ ESCALATED claimed at s
 claim-unreadable-escalated	claim_unreadable	take unreadable (exit 12) ⇒ ESCALATED claim_unreadable, never READY, nothing released
 claim-holder-not-in-session	claim_holder_not_in_session	session-check mismatch ⇒ ESCALATED before any claim read or write, the message names the fix
 claim-lost-escalated	claim_lost	the full renew before the fix worker spawn answers held ⇒ ESCALATED claim_lost, no spawn, released once
+trusted-root-changed-escalated	trusted_root_changed	the diff changes root CLAUDE.md (the classifier lists claude.md) ⇒ ESCALATED trusted_root_changed at the first round: no spawn, no push, one comment naming claude.md
