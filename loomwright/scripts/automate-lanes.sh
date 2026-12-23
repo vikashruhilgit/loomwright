@@ -144,6 +144,8 @@
 #        adds wave PRs, the policy-answer digest, steps, progress, last 3 actions, questions, CI slot,
 #        readiness, machine and keep-awake lines; both plain views end with one `backlog:` pointer line;
 #        --json also carries the parent run's run_status / active / park_reason / hold / fill
+#        --json gives every lanes[] object `end`: why a removed / abandoned lane that did not land ended, and its item's
+#        fate (ended.sh); null for every other lane
 #        --json --scope adds `scope` to every lanes[] object: a live lane's declared and changed files, network-free
 #        (overlap.sh); null for a lane that is not live
 #   lane-status [<parent_runfile>] --inbox [--json]      every lane's pending HUMAN questions, one list,
@@ -257,6 +259,8 @@
 #                                       run_id, pid, pid_start (`ps -o lstart=`), session_id (stream-json
 #                                       `system/init`), state, last_launch_utc, blocked_reason. `-` = empty.
 #   <primary>-lanes/<parent_run_id>/L<n>.stream.log         the lane's stream-json output (outside the lane)
+#   <primary>-lanes/<parent_run_id>/L<n>.ended.json         why the lane ended (ended.sh): written by lane-scope-decide
+#        defer / drop and lane-remove, read by lane-status --json's `end`
 #   <primary>-lanes/<parent_run_id>/L<n>.died               written by the nohup wrapper when the process
 #                                       exits with no terminal `result` line since its launch
 #   <primary>-lanes/<parent_run_id>/L<n>.handmerge-hold     fleet-closeout's AUT-MERGED hold / the owner's
@@ -445,6 +449,8 @@
 # - overlap.sh: _lanes_ov_dir … _lanes_ov_scope_doc — merge overlap (D80): lanes_merge_overlap (`merge-overlap`),
 #    lanes_merge_overlap_policy (`merge-overlap-policy`), lanes_merge_overlap_index (`merge-overlap-index`), lanes_merge_overlap_landed (`merge-overlap-landed`), the live-wave index (_lanes_ov_index_write from lane-create,
 #    _lanes_ov_index_clear from fleet-closeout) and `lane-status --json --scope` (_lanes_ov_scope_doc)
+# - ended.sh: _lanes_end_record … _LANES_END_JQ — why an ended lane ended: the `<lanes root>/<lane>.ended.json` record
+#    (written by lane-scope-decide defer / drop and lane-remove) and lane-status --json's `end` (_lanes_end_doc)
 # Every module is sourced by name at the position its code held when this was one file (the loader
 # below); the header, the config block, die, _lanes_usage, lanes_main and the direct-run guard stay
 # here. A "see the header in automate-lanes.sh" pointer to a function lands on its module above.
@@ -582,6 +588,9 @@ _lanes_source scope || { return 1 2>/dev/null || exit 1; }
 # >>> automate-lanes.d/overlap.sh
 _lanes_source overlap || { return 1 2>/dev/null || exit 1; }
 # <<< automate-lanes.d/overlap.sh
+# >>> automate-lanes.d/ended.sh
+_lanes_source ended || { return 1 2>/dev/null || exit 1; }
+# <<< automate-lanes.d/ended.sh
 _lanes_usage() { awk '/^# Usage \(standalone/ { on = 1 } on && /^#$/ { exit } on' "$SELF"; }
 
 lanes_main() {

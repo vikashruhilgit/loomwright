@@ -532,7 +532,7 @@ _lanes_sg_defer() {
   _lt_set "$LN_TABLE" "$LN_LANE" 8 abandoned || echo "lane-scope-decide: WARNING — the lane table state could not be set" >&2
   bash "$HELPERS" progress-append "$prf" "lane abandoned: $LN_LANE ($LN_RUN) — deferred to the next wave by $by; salvage kept at <primary>-lanes/$LN_PARENT/salvage/${sv##*/}" >/dev/null 2>&1 </dev/null \
     || echo "lane-scope-decide: WARNING — the parent abandon line could not be appended" >&2
-  _lanes_event lane-remove pass removed
+  _lanes_end_record "$how" "$([ "$how" = drop ] && echo stopped || echo deferred)" "$gate" "${SG_LANES:-}" "${SG_FILES:-}" "$sv"; _lanes_event lane-remove pass removed   # ended.sh
   if [ "$how" = drop ]; then
     _lanes_sg_parent "$LN_LANE drop — $item checked off, stopped by $by" \
       || echo "lane-scope-decide: WARNING — the parent ## Progress line could not be appended" >&2

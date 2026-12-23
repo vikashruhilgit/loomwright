@@ -372,6 +372,10 @@ if [ "$rc" = 0 ] && [ ! -d "$SGL/L2" ] && [ "$(awk -F'\t' '$1 == "L2" { s = $8 }
    && grep -q 'scope re-gate: L2 defer to next wave — reqs/y.md left unchecked' "$SGRF" && ls -d "$SGL"/salvage/L2-deferred-* >/dev/null 2>&1; then
   ok "SD7 defer ⇒ salvaged, removed, table state abandoned (no lane claims it), the wave line drops it, its Queue row stays - [ ]"
 else bad "SD7 defer" "rc=$rc dir=$([ -d "$SGL/L2" ] && echo kept) state=$(awk -F'\t' '$1 == "L2" { s = $8 } END { print s }' "$SGT") salv=$(ls "$SGL/salvage" 2>&1 | tr '\n' ' ') $(grep -E 'wave:|reqs/y' "$SGRF" | tr '\n' '|')"; fi
+# SE: the end record (ended.sh) lane-status --json's `end` reads — written at the moment the lane ends
+check "SE1 defer writes <lanes root>/L2.ended.json: via defer, deferred, the gate, the item, the salvage it kept" \
+  "$(jq -c '[.schema_version, .via, .outcome, .reason_code, .item, (.blocker.lanes | type), (.salvage | test("/salvage/L2-deferred-"))]' "$SGL/L2.ended.json" 2>&1)" \
+  '[1,"defer","deferred","AUT-OVERLAP","reqs/y.md","array",true]'
 sg_fx1; out="$(sgd "$S" defer)"; rc=$?; check "SD7b defer without --gate (no owner answer) ⇒ refused exit 1, the lane kept" "$rc|$([ -d "$SGL/L2" ] && echo kept)" "1|kept"
 
 # drop: the owner's LP-SCOPE Stop — removed like defer, but the Queue row is checked off so no later wave re-plans it
@@ -381,6 +385,8 @@ if [ "$rc" = 0 ] && [ ! -d "$SGL/L2" ] && [ "$(awk -F'\t' '$1 == "L2" { s = $8 }
    && grep -q 'scope re-gate: L2 drop — reqs/y.md checked off' "$SGRF"; then
   ok "SD8 drop ⇒ salvaged, removed, the wave line drops it, its Queue row is checked off # skipped"
 else bad "SD8 drop" "rc=$rc out=[$out] dir=$([ -d "$SGL/L2" ] && echo kept) $(grep -E 'wave:|reqs/y' "$SGRF" | tr '\n' '|')"; fi
+check "SE2 drop writes the end record: via drop, stopped, LP-SCOPE" \
+  "$(jq -c '[.via, .outcome, .reason_code]' "$SGL/L2.ended.json" 2>&1)" '["drop","stopped","LP-SCOPE"]'
 sg_fx1; out="$(sgd "$S" drop --gate AUT-OVERLAP)"; rc=$?; check "SD8b drop answers only LP-SCOPE ⇒ refused exit 1, the lane kept" "$rc|$([ -d "$SGL/L2" ] && echo kept)" "1|kept"
 # defer's own guards: an unanswered question and a live merge watcher refuse, as lane-remove does
 sg_fx1; mkdir -p "$SGL/L2/.supervisor/inbox/questions"; printf '{"id":"q1","questions":[]}\n' > "$SGL/L2/.supervisor/inbox/questions/q1.json"
@@ -480,6 +486,8 @@ if [ "$rc" = 0 ] && [ ! -d "$SGL/L2" ] && [ "$(awk -F'\t' '$1 == "L2" { s = $8 }
    && grep -q 'lane abandoned: L2 .* deferred to the next wave by the owner after its no-PR stop' "$SGRF"; then
   ok "NP7 defer with no --gate ⇒ salvaged, removed, abandoned in the table, the wave line drops it, its Queue row stays - [ ]"
 else bad "NP7 defer" "rc=$rc out=[$out] dir=$([ -d "$SGL/L2" ] && echo kept) $(grep -E 'wave:|reqs/y' "$SGRF" | tr '\n' '|')"; fi
+check "SE3 a no-PR-stop defer writes the end record: via defer, deferred, no_pr_stop, no blocker" \
+  "$(jq -c '[.via, .outcome, .reason_code, .blocker]' "$SGL/L2.ended.json" 2>&1)" '["defer","deferred","no_pr_stop",{"lanes":[],"paths":[]}]'
 np_fx >/dev/null; out="$(sgd "$S" drop)"; rc=$?
 if [ "$rc" = 0 ] && [ ! -d "$SGL/L2" ] && grep -q '^- \[x\] reqs/y.md  *# skipped: stopped by the owner after its no-PR stop' "$SGRF"; then
   ok "NP8 drop with no --gate ⇒ removed, its Queue row checked off # skipped"

@@ -416,6 +416,8 @@ out="$(run lane-remove "$L1" --stop)"; rc=$?
 check "M9 --stop TERMs then removes" "$rc" 0; has "M9b reports the stop" "$out" "stopped claude -p (pid $LP)"
 check "M10 process gone after --stop" "$(kill -0 "$LP" 2>/dev/null && echo alive || echo dead)" dead
 check "M11 lane dir removed, state removed" "$([ -e "$L1" ] && echo present || echo absent):$(tcol L1 8)" "absent:removed"
+check "M11b the end record (ended.sh): --stop of a live process reads stopped / owner_stop" \
+  "$(jq -c '[.via, .outcome, .reason_code]' "$LR/L1.ended.json" 2>&1)" '["remove","stopped","owner_stop"]'
 check "M12 pick-guard ok after the lane stopped (lock-independent)" "$(run pick-guard "$AD")" ok
 mkdir -p "$L2/.supervisor/inbox/questions"; echo '{}' > "$L2/.supervisor/inbox/questions/toolu_q2.json"
 check "M13 pick-guard refuses a lane holding an unanswered question" "$(run pick-guard "$AD")" "refuse: live_lane $PARENT-L2 L2"
@@ -479,6 +481,7 @@ hasnt "N9 watcher marker with another pr_url (recycled) is not a refusal" "$out"
 check "N10 gone without --abandon refused" "$rc:$(printf '%s' "$out" | grep -c 'gone' | tr -d ' ')" "1:1"
 out="$(run lane-remove "$L4" --abandon)"; rc=$?
 check "N11 --abandon removes" "$rc:$([ -e "$L4" ] && echo present || echo absent):$(tcol L4 8)" "0:absent:abandoned"
+check "N11b the end record (ended.sh): --abandon reads via abandon, stopped" "$(jq -c '[.via, .outcome]' "$LR/L4.ended.json" 2>&1)" '["abandon","stopped"]'
 has "N12 --abandon logs one Progress line" "$(cat "$HELPERS_LOG")" "progress-append $RF lane abandoned: L4"
 check "N13 salvage kept the lane's .supervisor" "$(ls -d "$LR"/salvage/L4-removed-*/supervisor 2>/dev/null | wc -l | tr -d ' ')" 1
 check "N14 the merge watcher process was left alone" "$(kill -0 "$WPID" 2>/dev/null && echo alive || echo dead)" alive

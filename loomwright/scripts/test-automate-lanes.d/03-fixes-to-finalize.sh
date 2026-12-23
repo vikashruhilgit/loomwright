@@ -243,6 +243,8 @@ out="$(STUB_PR_STATE=OPEN f11 lane-remove "$L55")"
 has "Z-F11e an open PR's lane still refuses removal (its done stamp is unpushed by design)" "$out" "metadata not pushed"
 out="$(STUB_PR_STATE=CLOSED f11 lane-remove "$L55" --abandon)"; rc=$?
 check "Z-F11f PR closed unmerged ⇒ lane-remove --abandon removes the lane with no hand step" "$rc:$([ -d "$L55" ] && echo kept || echo removed)" "0:removed"
+check "Z-F11f2 the end record (ended.sh): a closed PR abandoned reads stopped / pr_closed" \
+  "$(jq -c '[.via, .outcome, .reason_code]' "$LR5/L5.ended.json" 2>&1)" '["abandon","stopped","pr_closed"]'
 EMD="$(printf '\342\200\224')"
 check "Z-F11g the metadata branch holds the reconcile-status ABANDONED stamp shape" \
   "$(grep -c "^## Status: done_with_escalation $EMD ABANDONED (- \[x\] $R11  # abandoned: " "$REMOTE11/$R11" 2>/dev/null | tr -d ' ')" 1
