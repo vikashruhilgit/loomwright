@@ -502,6 +502,37 @@ grep -qE "\| $URL/76 \| unknown_or_opted_out \|" < <(printf '%s' "$psec") && ok 
 grep -qE "\| $URL/77 \| opted_out \|" < <(printf '%s' "$psec") && ok "durable 'auto_review == false' still => opted_out (tightening didn't over-correct)" || no "durable opt-out form no longer detected"
 rm -rf "$P"
 
+echo "== 14b. Missing-drain: a refusal marker is NOT a dispatched drain =="
+# dispatch-pr-review.sh writes `ts=..\turl=..\tregime=trusted_root_refused|trusted_root_unreadable`
+# when it refuses a trusted-root PR — no runner ever ran. Such a PR must be listed as refused,
+# never reconciled as dispatched and never silently dropped. A `regime=pinned` marker still
+# reconciles. pull/92 is refused with NO done-brief — it must still be listed.
+R="$(mktemp -d)"; ( cd "$R" && git init -q && git config user.email t@t && git config user.name t && echo x>f && git add f && git commit -qm i )
+mkdir -p "$R/.supervisor/logs" "$R/.supervisor/jobs/done" "$R/.supervisor/review-dispatch"
+printf '%s\n' '{"ts":"2026-06-19T10:00:00Z","event":"session_end","status":"completed","heal_decision":"PASS"}' > "$R/.supervisor/logs/sess-r.jsonl"
+URL="https://github.com/o/r/pull"
+for n in 90 91; do
+  printf '# Job %s\n## Outcome\n- **Status:** completed\n- **PR:** %s/%s (base: main)\n- **heal_decision:** PASS\n' "$n" "$URL" "$n" > "$R/.supervisor/jobs/done/job-$n.md"
+done
+printf 'ts=20261222T100000Z\turl=%s/90\tregime=trusted_root_refused\n'    "$URL" > "$R/.supervisor/review-dispatch/r90"
+printf 'ts=20261222T100001Z\turl=%s/91\tregime=pinned\n'                  "$URL" > "$R/.supervisor/review-dispatch/p91"
+printf 'ts=20261222T100002Z\turl=%s/92\tregime=trusted_root_unreadable\n' "$URL" > "$R/.supervisor/review-dispatch/u92"
+( cd "$R" && bash "$BUILD" >/dev/null 2>&1 ); rc=$?
+[ "$rc" -eq 0 ] && ok "build-insights exits 0 with refusal markers" || no "build-insights exit $rc with refusal markers"
+rsec="$(sed -n '/^## Missing-drain reconciliation/,/^## /p' "$R/.supervisor/insights/dashboard.md" 2>/dev/null)"
+grep -qE "\| $URL/90 \| refused \(trusted_root_refused\) \| job-90\.md \|" < <(printf '%s' "$rsec") && ok "refusal marker => PR listed as refused (not counted as dispatched)" || no "refused PR not listed as refused"
+grep -qE "\| $URL/92 \| refused \(trusted_root_unreadable\) \| — \|" < <(printf '%s' "$rsec") && ok "refusal marker with no done-brief still listed (never silently dropped)" || no "refused PR without a done-brief dropped"
+grep -qE "\| $URL/91 \|" < <(printf '%s' "$rsec") && no "regime=pinned marker not counted as dispatched" || ok "regime=pinned marker still counts as dispatched"
+grep -qF "Refused (no runner ran):** 2" < <(printf '%s' "$rsec") && ok "refused count = 2" || no "refused count wrong"
+grep -qF "Dispatch markers:** 1" < <(printf '%s' "$rsec") && ok "dispatched-marker count excludes refusal markers" || no "dispatched-marker count includes refusal markers"
+# Mutation control: rewrite pull/90's marker to regime=pinned — it must now reconcile (proves the
+# regime field, not the marker's mere presence or name, drives the classification).
+printf 'ts=20261222T100000Z\turl=%s/90\tregime=pinned\n' "$URL" > "$R/.supervisor/review-dispatch/r90"
+( cd "$R" && bash "$BUILD" >/dev/null 2>&1 )
+rsec2="$(sed -n '/^## Missing-drain reconciliation/,/^## /p' "$R/.supervisor/insights/dashboard.md" 2>/dev/null)"
+grep -qE "\| $URL/90 \|" < <(printf '%s' "$rsec2") && no "mutation control: pinned pull/90 still listed" || ok "mutation control: same marker with regime=pinned reconciles pull/90"
+rm -rf "$R"
+
 echo "== 15. Corpus health — renders with correct counts (both corpora present) =="
 # Churn ledger fixture: 2 data lines (one with a hard-coded stale 2020 ts) + 2 curation records
 # BOTH targeting the same data entry (curated must count DISTINCT target_key values → 1).

@@ -265,6 +265,10 @@ _lanes_phase_spawn() {
     '[{matcher: "AskUserQuestion", hooks: [{type: "command", command: $h}]}] as $r | {hooks: {PreToolUse: $r, PermissionRequest: $r}}')" || return 1
   _lanes_claude_flags "$PH_CO" "$PH_LOG" || { echo "$PH_SUB: refused — $PH_PHASE — $LN_FLAGS_WHY"; return 1; }
   local -a flags=("${LN_FLAGS[@]}" --settings "$settings")
+  # the drain session reviews and heals a PR: it loads the user's settings only, never the checkout's project
+  # settings files (--settings above still carries the relay hook, --plugin-dir still loads the plugin);
+  # the strict MCP flag already rides LN_FLAGS (one literal, pinned by part 10). launch-pad / supervisor and lanes: unchanged
+  [ "$PH_PHASE" = drain ] && flags+=(--setting-sources user)
   [ -n "$sid" ] && flags+=(--resume "$sid")
   local -a envu=(-u CLAUDECODE -u CLAUDE_PID -u LOOMWRIGHT_HOLDER_PID)   # a coordinator's holder pin never reaches a phase session
   # the run's PR claim holder (pr-claim 03): the run file's `claim_holder:` as one more NAME=VALUE env word, after

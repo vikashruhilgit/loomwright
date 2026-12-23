@@ -1,0 +1,2 @@
+notify ESCALATED https://github.com/acme/widgets/pull/7 ESCALATED — https://github.com/acme/widgets/pull/7 (trusted_root_changed)
+webhook --event-type gate --gate-type review_heal_escalated --context ESCALATED — https://github.com/acme/widgets/pull/7 (trusted_root_changed)

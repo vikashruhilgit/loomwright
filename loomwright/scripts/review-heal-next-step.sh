@@ -50,8 +50,10 @@
 #               `isCrossRepository` OR the launcher's review-only signal `LOOMWRIGHT_PR_IS_FORK=1`
 #               (dispatch-pr-review.sh sets it for a fork, and for a permissive permission regime); either
 #               ⇒ the decide step never hands out a fix worker (`fork_no_push`)
-#   round       the PR head (`gh pr view --json headRefOid`), `drain-rounds.sh check` (BOUND_HIT ⇒
-#               `bound_hit`; unreadable ⇒ ESCALATED, termination_reason unset)
+#   round       the PR head (`gh pr view --json headRefOid`), the trusted-root refusal on that head (TRUSTED ROOT
+#               below: a changed trusted-root file ⇒ `trusted_root_changed`, no clean answer ⇒ `trusted_root_unreadable`,
+#               ESCALATED before any spawn), `drain-rounds.sh check` (BOUND_HIT ⇒ `bound_hit`; unreadable ⇒ ESCALATED,
+#               termination_reason unset)
 #   required    required-check discovery (`drain-gh-read.sh required-checks`; unavailable ⇒ ESCALATED
 #               unless --required-checks all-non-neutral; GitHub's paid-plan refusal gates on every
 #               non-neutral check, protection-paid-plan.sh). Precedence: a readable list (`protected`) >
@@ -125,6 +127,8 @@
 #   RH_POSTMORTEM_CMD  <dispatch-pr-postmortem.sh args>   default: bash dispatch-pr-postmortem.sh
 #   RH_CLAIM_CMD       <pr-claim.sh subcommand> [args]     default: bash pr-claim.sh
 #   RH_GUARD_CMD       arm review-heal                     default: bash guard-arm.sh
+#   RH_TRUSTED_ROOT_CMD  <base> <head sha> --root <checkout>   default: `git fetch origin` of the base branch and
+#                      `refs/pull/<n>/head` into <checkout>, then bash classify-risk.sh --trusted-root origin/<base> <head sha>
 #   `gh` (LOOMWRIGHT_GH_BIN overrides it, as in every helper; drain-gh-read.sh receives it as GH) — the
 #   PR reads and the PR comments; tests stub it on PATH.
 #
@@ -177,6 +181,19 @@
 # `test_guard_unarmed` (cause other, remaining 0, no round opened, so no postmortem), its detail leading
 # `test_guard_unarmed: <reason>` on the PR comment and the `done` message; else (attended) one stderr line and the
 # run goes on unguarded. The flag is the ONLY way past the unattended refusal: no config key or env var turns it off.
+#
+# TRUSTED ROOT (the drain never heals a PR that changes the files a review session loads). Every `round` asks, for the
+# head it just read, which trusted-root files the PR's diff against its base changes: `classify-risk.sh --trusted-root`
+# through RH_TRUSTED_ROOT_CMD (that list and its matcher live in classify-risk.sh alone; nothing here restates them).
+# Only a positive clean answer — one line whose `trusted_root` is an empty array — lets the round go on. A non-empty
+# list ⇒ ESCALATED `trusted_root_changed` (cause other, remaining 0), its one PR comment naming the paths (at most 10,
+# then a count) and saying a human must review the PR; empty stdout, an unparseable line, `trusted_root: null`, a
+# base name that is empty or fails `git check-ref-format --branch` (`bad_base_ref`, before any fetch) or a
+# fetch failure ⇒ ESCALATED `trusted_root_unreadable` with the cause on the comment (fail CLOSED: never read as
+# clean). It runs before `required`, so before any spawn, on every head the drain is about to act on (a moved-head
+# re-open and a later round included), and before `decide`, so it wins over `fork_no_push`. No flag, config key or
+# env var turns it off. Honest limit: the default fetch reads `origin`, so a checkout whose `origin` is not the PR's
+# base repo (no `refs/pull/<n>/head` there) ends `trusted_root_unreadable`.
 #
 # BUDGET (usage budget B). Each drain round is one `drain-round` unit: when a round ends — `rh_close_round`,
 # or `result` finding the run ended with a round still open (its bump failed) — the driver makes ONE
@@ -479,6 +496,30 @@ rh_escalation_call() { if [ -n "${RH_ESCALATION_CMD:-}" ]; then $RH_ESCALATION_C
 # `guard_arm_failed: …` line) and returns its exit code
 # shellcheck disable=SC2086
 rh_guard_call() { if [ -n "${RH_GUARD_CMD:-}" ]; then $RH_GUARD_CMD arm review-heal </dev/null 2>&1 >/dev/null; else bash "$HERE/guard-arm.sh" arm review-heal </dev/null 2>&1 >/dev/null; fi; }
+# rh_trusted_root_call <base> <head sha> — the trusted-root answer for the PR's diff (TRUSTED ROOT in the header): the
+# classifier's one line on stdout. The default fetches the base branch and the PR head into ROOT first (explicit
+# refspecs, so no ref name can be read as an option); an empty base or one `git check-ref-format --branch` refuses
+# (the dispatcher's step 3b check) prints a null `bad_base_ref` answer before any fetch, and a failed fetch a null
+# answer naming it — never a list
+rh_trusted_root_call() {
+  if [ -n "${RH_TRUSTED_ROOT_CMD:-}" ]; then
+    # shellcheck disable=SC2086
+    $RH_TRUSTED_ROOT_CMD "$1" "$2" --root "$ROOT" </dev/null 2>/dev/null; return 0
+  fi
+  local e
+  if [ -z "$1" ] || ! git -C "$ROOT" check-ref-format --branch "$1" </dev/null >/dev/null 2>&1; then
+    "$JQ" -cn --arg r "bad_base_ref: $(printf '%s' "$1" | head -n 1 | tr -d '\r' | cut -c1-80)" \
+      '{trusted_root: null, reasons: [$r], source: "review-heal-next-step.sh"}'
+    return 0
+  fi
+  if ! e="$(GIT_TERMINAL_PROMPT=0 git -C "$ROOT" fetch --quiet --no-tags origin \
+        "+refs/heads/$1:refs/remotes/origin/$1" "refs/pull/$NUM/head" </dev/null 2>&1 >/dev/null)"; then
+    "$JQ" -cn --arg r "fetch_failed: $(printf '%s' "$e" | head -n 1 | tr -d '\r' | cut -c1-160)" \
+      '{trusted_root: null, reasons: [$r], source: "review-heal-next-step.sh"}'
+    return 0
+  fi
+  bash "$HERE/classify-risk.sh" --trusted-root "origin/$1" "$2" --root "$ROOT" </dev/null 2>/dev/null
+}
 rh_notify_call() { # <decision> <message> — fire-and-forget: the desktop banner, then the webhook
   local gt=review_heal_escalated
   [ "$1" = READY ] && gt=review_heal_ready
@@ -701,12 +742,44 @@ rh_start() {
   NEXT=round
 }
 
+# rh_trusted_root <head sha> — 0 when the trusted-root read answered a clean list for this head; otherwise the run
+# ends ESCALATED trusted_root_changed / trusted_root_unreadable (TRUSTED ROOT in the header) and 1
+RH_TR_SHOW=10   # the refusal comment names at most this many paths, then a count
+rh_trusted_root() {
+  local out list n why tail
+  out="$(rh_trusted_root_call "$(st base)" "$1")"
+  # clean is a positive answer: exactly one JSON line whose trusted_root is an array of strings
+  list="$(printf '%s' "$out" | "$JQ" -cs 'if length == 1 and (.[0] | type == "object") and (.[0].trusted_root | type == "array")
+      and all(.[0].trusted_root[]; type == "string") then .[0].trusted_root else empty end' 2>/dev/null)"
+  if [ -n "$list" ]; then
+    n="$(printf '%s' "$list" | "$JQ" 'length')"
+    [ "$n" = 0 ] && return 0
+    tail="$("$JQ" -rn --argjson l "$list" --argjson k "$RH_TR_SHOW" '
+      ($l[:$k][] | "- `" + (gsub("[\n\r]"; "\\n") | gsub("`"; "'"'"'")) + "`"),
+      (if ($l | length) > $k then "- … and \(($l | length) - $k) more" else empty end)')"
+    st_set termination_reason trusted_root_changed
+    rh_escalate_to trusted_root_changed other 0 "trusted_root_changed — this PR changes $n trusted-root file(s): instructions, settings, hooks, permissions or MCP servers a review session would load from the PR head. A human must review this PR; the drain never heals it, and no review, fix worker or push ran on head $1:
+$tail" "$1"
+    return 1
+  fi
+  why="$(printf '%s' "$out" | "$JQ" -rs 'if length == 1 and (.[0].reasons | type == "array") and (.[0].reasons | length) > 0
+      then (.[0].reasons[0] | tostring) else empty end' 2>/dev/null | head -n 1 | tr -d '\r' | cut -c1-200)"
+  if [ -z "$why" ]; then
+    if [ -z "$out" ]; then why="the trusted-root read printed nothing"
+    else why="the trusted-root read printed no readable answer: $(printf '%s' "$out" | head -n 1 | tr -d '\r' | cut -c1-120)"; fi
+  fi
+  st_set termination_reason trusted_root_unreadable
+  rh_escalate_to trusted_root_unreadable other 0 "trusted_root_unreadable — $why. The drain cannot tell whether this PR changes an instruction or config file against origin/$(st base), so it does not go on (fail CLOSED); no review, fix worker or push ran on head $1. A human must review this PR, or re-run the drain once the read works" "$1"
+  return 1
+}
+
 rh_round() {
   local h gate rc
   st_del cont_arm   # a re-open after a moved head resumes here; the wait it leads to starts fresh
   h="$(rh_gh pr view "$PR" --json headRefOid | "$JQ" -r '.headRefOid // empty' 2>/dev/null)"
   rh_sha_ok "$h" || { rh_escalate_to pr_unreadable other 0 "pr_unreadable — gh pr view could not read the PR head$(rh_read_why)"; return 0; }
   st_set head_sha "$h"
+  rh_trusted_root "$h" || return 0
   gate="$(bash "$HERE/drain-rounds.sh" check "$PR" 2>/dev/null)"; rc=$?
   case "$rc:$gate" in
     0:OK) [ "$(st round_open)" = true ] || st_set round_started "$(rh_ts)"   # a re-open on a moved head keeps its start
@@ -1540,7 +1613,8 @@ rh_result() {
   [ "$("$JQ" -r '.auto_postmortem' "$cfg" 2>/dev/null)" = false ] && nopm=1
   # postmortem_dispatched — the churn gate's dispatch REQUEST (informational, never a gate input). A run that
   # opened no drain round (a start refusal: claimed, claim_unreadable, claim_holder_not_in_session,
-  # test_guard_unarmed, fix_floor_invalid, pr_unreadable, a zero bound) read no review and changed nothing, so there is nothing to
+  # test_guard_unarmed, fix_floor_invalid, pr_unreadable, a zero bound, a trusted-root refusal at the first round) read
+  # no review and changed nothing, so there is nothing to
   # analyze: it never requests the tail, whatever its decision or the fix cycles carried from a prior run
   if [ "$nopm" != 1 ] && [ "$(st round_opened)" = true ] \
      && { [ "$(rh_n fix_cycles)" -gt "$pmt" ] || [ "$d" = ESCALATED ] \
@@ -1625,10 +1699,11 @@ rh_finish() {
   local r
   # release on EVERY terminal path this run took the claim on — once; never the caller's (--claim-outer)
   if [ "$(st claim_taken)" = true ] && [ "$(st flag_claim_outer)" != 1 ]; then rh_once claim_release rh_claim_release; fi
-  # a claim exit's message is its detail (`claimed by <holder> …`, or the fix for a missing holder); so is the
-  # unarmed guard's (`test_guard_unarmed: <reason> — …`, the slug still leading it)
+  # a claim exit's message is its detail (`claimed by <holder> …`, or the fix for a missing holder); so are the
+  # unarmed guard's (`test_guard_unarmed: <reason> — …`) and the trusted-root refusal's (the paths, or the cause),
+  # the slug still leading each
   r="$(st esc_reason)"
-  case "$r" in claimed|claim_unreadable|claim_lost|claim_holder_not_in_session|test_guard_unarmed) r="$(st esc_detail)" ;; esac
+  case "$r" in claimed|claim_unreadable|claim_lost|claim_holder_not_in_session|test_guard_unarmed|trusted_root_changed|trusted_root_unreadable) r="$(st esc_detail)" ;; esac
   rh_emit done finish "$("$JQ" -cn --arg d "$(st decision)" --arg t "$(st termination_reason)" --arg f "$RESULT_PATH" \
       --arg b "$(st result_text)" --arg r "$r" '{decision: $d,
       termination_reason: (if $t == "" then null else $t end), result_file: $f, review_heal_result: $b}
