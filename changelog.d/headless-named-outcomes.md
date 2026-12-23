@@ -1,8 +1,9 @@
 <!-- bump: minor -->
 Headless /automate runs end with a named outcome at every question
 A Product Owner `po_gate: needs_owner (<n> flags)` stop in `/automate "<prompt>"` intake now leaves no run file:
-the run prints `automate: po_needs_owner_non_interactive (<n> flags)` (`<n>` copied from Product Owner's line),
-then the flags and draft stories, and stops, where it used to record a `## Status: done`, `remaining: 0` run file
+after Product Owner's own flags and draft stories (not re-printed), the run prints
+`automate: po_needs_owner_non_interactive (<n> flags)` (`<n>` copied from Product Owner's line) as its last line
+and stops, where it used to record a `## Status: done`, `remaining: 0` run file
 that read like a finished run. A headless caller that relied on that `done` run file now reads the printed line
 instead, and a `/loop /loomwright:automate "<prompt>"` driver stops on it rather than re-ticking. Intake passes
 `--non-interactive` to `/product-owner` whenever the coordinator cannot ask, on `--non-interactive-fallback` or when
