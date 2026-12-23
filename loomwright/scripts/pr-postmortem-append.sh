@@ -39,8 +39,9 @@ while [ "$#" -gt 0 ]; do
     *) fail "unknown argument: $1" ;;
   esac
 done
-# A whole number is 0 or has no leading zero (holder_pid_ok in pr-claim.sh / run-lock.sh): 007 is not a JSON
-# number, so jq builds differ — some refuse it at --argjson, others read it as 7.
+# A count is 0, or digits with no leading zero: 007 is not a JSON number, so jq builds differ at --argjson
+# (some refuse it, others read it as 7). Same leading-zero idea as holder_pid_ok in pr-claim.sh / run-lock.sh,
+# but holder_pid_ok also refuses 0 and 1, which are valid counts here.
 case "$SHM" in ''|*[!0-9]*|0?*) fail "--self-heal-misses must be a whole number" ;; esac
 case "$APC" in ''|*[!0-9]*|0?*) fail "--approach-challenges must be a whole number" ;; esac
 [ "$SUMMARY_SET" = 1 ] || fail "--summary is required"
