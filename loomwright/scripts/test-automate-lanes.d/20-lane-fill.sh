@@ -276,7 +276,7 @@ wait reqs/routing.md	full"
 check "LJ8c --each outside --fill is a usage error" \
   "$(bash "$LF_H" plan-waves "$LJ8L" --max 1 --each --root "$LJP" >/dev/null 2>&1; echo "rc=$?")" "rc=1"
 has "LJ8d … and the usage block it prints lists --each under --fill (the runtime usage never drifts from the help banner)" \
-  "$(bash "$LF_H" plan-waves "$LJ8L" --max 1 --each --root "$LJP" 2>&1 >/dev/null)" "--fill [--running <i1,i2,…>] [--each]]"
+  "$(bash "$LF_H" plan-waves "$LJ8L" --max 1 --each --root "$LJP" 2>&1 >/dev/null)" "--fill [--running <i1,i2,…>] [--deferred <i1,i2,…>] [--each]]"
 # LJ9 the per-row fallbacks are rows, never a whole-report failure: a lane whose item the planner names in another
 #     form (no lane row matches), a `full` item the --each reading gives no answer, a planner kind this reader does
 #     not know — each an `unknown` row with its own text; the rest of the report stays `ok`
@@ -298,3 +298,55 @@ check "LJ9b a full item the --each reading omits, and a planner kind this reader
   "$(LOOMWRIGHT_LANES_HELPERS="$T/lj/stub-helpers.sh" LOOMWRIGHT_LANES_FILL_STATUS="$T/lj/d9b" bash "$S" lane-fill "$LJA/$LJ9.md" --json 2>&1 \
      | jq -c '[.status, [.items[] | [.kind, (.text | sub("^reqs/[a-z-]+\\.md: "; ""))]]]')" \
   '["ok",[["not_started","reqs/cfg-a.md can start now and holds no lane yet"],["unknown","the second planner reading gave it no row"],["unknown","the planner gave a reason this reader does not know (weird)"]]]'
+
+# LD — a scope re-gate's "Defer to next wave" holds until the overlap clears (run automate-2026-12-17-202218,
+#     2026-12-22): L19 deferred review-loop-honours-the-repos-routing for sharing a file with L15 (PR #1284 open), and
+#     the fill three minutes later relaunched it as L20 into the same overlap — the planner compares DECLARED Touches,
+#     and the shared file was only in the widened plans. g.md and h.md declare disjoint files; h.md's lane L2 shared
+#     g/extra.sh with L1 and was deferred. While L1 holds its slot (running, or parked on its PR) h.md is `deferred`,
+#     never `can start now`, and --starts names nothing; once L1 is gone, h.md can start.
+LD1=automate-2026-12-22-185117; lf_parent "$LD1" 5 running null g.md h.md
+printf -- '- 2026-12-22T18:51:17Z scope re-gate: L2 defer to next wave — reqs/h.md left unchecked for the next plan-waves (shared g/extra.sh with L1, L2)\n' >> "$LFA/$LD1.md"
+lf_doc "$T/lf/ld1" running null "$(lf_lane L1 g.md running)"
+out="$(lf "$T/lf/ld1" "$LFA/$LD1.md")"
+has "LD1 the deferred item, while L1 runs ⇒ a deferred slot naming the defer and L1, not fixable" "$out" \
+  "lane-fill: slot 1 — reqs/h.md: deferred to the next wave by L2's scope re-gate at 2026-12-22T18:51:17Z for sharing g/extra.sh with L1 (running), which still holds its slot (clears when: it starts once L1 merges and fleet-closeout removes it, or its lane is abandoned)"
+hasnt "LD1b … never 'can start now'" "$out" "reqs/h.md can start now"
+check "LD1c --starts names nothing (fleet-closeout's refill line and the Stop guard read it)" "$(lf "$T/lf/ld1" "$LFA/$LD1.md" --starts)" ""
+check "LD1d --json: its items[] row is deferred, naming L1" \
+  "$(lf "$T/lf/ld1" "$LFA/$LD1.md" --json | jq -c '[.status, [.items[] | select(.item == "reqs/h.md") | .kind, .companion_lane]]')" '["ok",["deferred","L1"]]'
+lf_doc "$T/lf/ld2" running null "$(lf_lane L1 g.md awaiting_merge)"
+has "LD2 L1 parked on its PR still holds the overlap ⇒ still deferred" "$(lf "$T/lf/ld2" "$LFA/$LD1.md")" \
+  "reqs/h.md: deferred to the next wave by L2's scope re-gate at 2026-12-22T18:51:17Z for sharing g/extra.sh with L1 (awaiting_merge)"
+lf_doc "$T/lf/ld3" running null
+check "LD3 L1 gone (removed; g.md is back in the Queue here) ⇒ h.md can start" "$(lf "$T/lf/ld3" "$LFA/$LD1.md" --starts)" "lane-fill: start reqs/g.md
+lane-fill: start reqs/h.md"
+# LD4 the planner itself: --deferred makes the item wait `deferred`, and it holds nothing, so an item that shares a
+#     DECLARED file with it still starts (it never reads as "same files as h.md, which starts in this fill")
+lf_item i.md none 'h/h.sh'
+LD4=automate-2026-12-22-185118; lf_parent "$LD4" 5 running null h.md i.md
+check "LD4 plan-waves --fill --deferred ⇒ the deferred item waits, the item that shares its declared file starts" \
+  "$(bash "$LF_H" plan-waves "$LFA/$LD4.md" --max 5 --fill --deferred reqs/h.md --root "$LFP" 2>/dev/null | sed "s|$LFP/||g")" "fill 0 5
+wait reqs/h.md	deferred
+start reqs/i.md"
+check "LD4b --deferred outside --fill is a usage error" \
+  "$(bash "$LF_H" plan-waves "$LFA/$LD4.md" --max 5 --deferred reqs/h.md --root "$LFP" >/dev/null 2>&1; echo "rc=$?")" "rc=1"
+# LD5 a defer that shared files with TWO other live lanes (L3 runs j.md, L4 is parked on l.md's PR; L5 is k.md's own
+#     lane) ⇒ the slot text and its fix name both, `hold their slots`; --json companion_lane stays the first (the
+#     field is singular). With L3 gone k.md is still deferred on L4 alone, in the single-lane words.
+lf_item j.md none 'j/j.sh'
+lf_item k.md none 'k/k.sh'
+lf_item l.md none 'l/l.sh'
+LD5=automate-2026-12-22-185119; lf_parent "$LD5" 5 running null j.md k.md l.md
+printf -- '- 2026-12-22T18:51:19Z scope re-gate: L5 defer to next wave — reqs/k.md left unchecked for the next plan-waves (shared k/extra.sh with L3, L4, L5)\n' >> "$LFA/$LD5.md"
+lf_doc "$T/lf/ld5" running null "$(lf_lane L3 j.md running)" "$(lf_lane L4 l.md awaiting_merge)"
+out="$(lf "$T/lf/ld5" "$LFA/$LD5.md")"
+has "LD5 two overlapping live lanes ⇒ the slot names both and says they hold their slots, the fix names both" "$out" \
+  "reqs/k.md: deferred to the next wave by L5's scope re-gate at 2026-12-22T18:51:19Z for sharing k/extra.sh with L3 (running), L4 (awaiting_merge), which still hold their slots (clears when: it starts once each of L3, L4 merges and fleet-closeout removes it, or is abandoned)"
+hasnt "LD5b … never 'can start now'" "$out" "reqs/k.md can start now"
+check "LD5c --json: companion_lane is the first lane, the text and fix name both" \
+  "$(lf "$T/lf/ld5" "$LFA/$LD5.md" --json | jq -c '[.items[] | select(.item == "reqs/k.md") | .kind, .companion_lane, (.text | test("L3 \\(running\\), L4 \\(awaiting_merge\\), which still hold their slots$")), .fix]')" \
+  '["deferred","L3",true,"it starts once each of L3, L4 merges and fleet-closeout removes it, or is abandoned"]'
+lf_doc "$T/lf/ld5d" running null "$(lf_lane L4 l.md awaiting_merge)"
+has "LD5d L3 gone, L4 still parked ⇒ still deferred, naming L4 alone in the single-lane words" "$(lf "$T/lf/ld5d" "$LFA/$LD5.md")" \
+  "reqs/k.md: deferred to the next wave by L5's scope re-gate at 2026-12-22T18:51:19Z for sharing k/extra.sh with L4 (awaiting_merge), which still holds its slot (clears when: it starts once L4 merges and fleet-closeout removes it, or its lane is abandoned)"

@@ -78,7 +78,8 @@ PARENT=automate-2026-10-11-090000
 AD="$P/.supervisor/automate"; mkdir -p "$AD"
 RF="$AD/$PARENT.md"; TABLE="$AD/$PARENT.lanes"; MARK="$AD/$PARENT.lane-wait.pid"; SEEN="$AD/$PARENT.lane-wait-seen"
 printf '# Automate Run: %s\n\n## Status: running\n\n## Progress\n' "$PARENT" > "$RF"
-for n in 1 2; do bash "$S" lane-create "$RF" reqs/a.md "$n" --parallel 2 >/dev/null 2>&1; done
+# one item per live lane (lane-create refuses a second live lane on one item): L1 runs reqs/a.md, L2 reqs/b.md
+bash "$S" lane-create "$RF" reqs/a.md 1 --parallel 2 >/dev/null 2>&1; bash "$S" lane-create "$RF" reqs/b.md 2 --parallel 2 >/dev/null 2>&1
 L1="$T/work/primary-lanes/$PARENT/L1"; L2="$T/work/primary-lanes/$PARENT/L2"
 check "fixture: two created lanes" "$(awk -F'\t' '!/^#/ { print $1 ":" $8 }' "$TABLE" | tr '\n' ' ')" "L1:created L2:created "
 COORD=sess-coordinator-1

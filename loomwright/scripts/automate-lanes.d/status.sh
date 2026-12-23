@@ -559,7 +559,7 @@ lanes_wait() {
         grep -q '^relaunch ' <<<"$new" \
           && echo "lane-wait: relaunch — admission allows each HELD lane above now, and lane-wait does not relaunch it itself (auto-resume is off for this run, or LOOMWRIGHT_AUTO_RESUME_ARM=0): in the owner's own session, run its lane-launch exactly as named with --owner-command set to the /automate command the owner typed there (a host-woken session has none: leave it for the owner); HELD again keeps it held_for_load and it is reported again once admission allows; then re-arm lane-wait"
         grep -q '^queue ' <<<"$new" \
-          && echo "lane-wait: fill — the owner added items to the Queue or raised the lane count: run fleet-closeout, then the Refill (plan-waves <parent_runfile> --max N, lane-create for each planned item that holds no lane, lane-fill <parent_runfile> --write), then re-arm lane-wait"
+          && echo "lane-wait: fill — the owner added items to the Queue or raised the lane count: run fleet-closeout, then the Refill (plan-waves <parent_runfile> --max N, lane-create for each item lane-fill <parent_runfile> --starts names, lane-fill <parent_runfile> --write), then re-arm lane-wait"
         grep -q '^question ' <<<"$new" \
           && echo "lane-wait: relay — show each question to the owner verbatim (lane-status $rf --inbox), deliver only the owner's answer with lane-answer, then re-arm lane-wait"
         return 0
