@@ -107,6 +107,17 @@ tr_refused trusted_root_changed '- `claude.md`' && ok "TR: AC7 the launcher's re
 tr_case "$TR_CLEAN" '{"baseRefName":"no-such-base","headRefName":"feature/widget-config","isCrossRepository":false}'
 tr_refused trusted_root_unreadable 'fetch_failed: ' && ok "TR: AC8 a base the fetch cannot read ⇒ trusted_root_unreadable, the comment names fetch_failed" \
   || no "TR: AC8 fetch failure ⇒$TR_WHY"
+# a base name git refuses as a branch (the dispatcher's step 3b check) ⇒ trusted_root_unreadable naming bad_base_ref,
+# before any fetch (no FETCH_HEAD in the checkout)
+tr_badbase() { # <base name> [<driver>]
+  TR_DRV="${2:-}" tr_case "$TR_CLEAN" "$(jq -cn --arg b "$1" '{baseRefName: $b, headRefName: "feature/widget-config", isCrossRepository: false}')"
+}
+for b in -x a..b; do
+  tr_badbase "$b"
+  tr_refused trusted_root_unreadable "bad_base_ref: $b" && [ ! -e "$C_ROOT/.git/FETCH_HEAD" ] \
+    && ok "TR: AC8 a base name git refuses ('$b') ⇒ trusted_root_unreadable naming bad_base_ref, no fetch" \
+    || no "TR: AC8 bad base '$b' ⇒$TR_WHY$([ -e "$C_ROOT/.git/FETCH_HEAD" ] && printf ' fetched')"
+done
 setup_case "$FIX/converged-ready"
 { tg init -q "$C_ROOT" && tg -C "$C_ROOT" remote add origin "$TR_O" && trg push -qf origin "$TR_CLEAN:refs/pull/7/head"; } >/dev/null 2>&1
 DRV_TRUSTED_ROOT_CMD="" drv "$DRIVER" --start drain   # the gh head (SHA_A) is a commit nothing holds
@@ -221,6 +232,11 @@ if [ "${RH_SKIP_MUTANTS:-0}" != 1 ] && [ -z "${RH_CASES:-}" ]; then
       if tr_refused trusted_root_changed '- `claude.md`'; then no "MTR7: dropping --no-renames left the rename case green"
       else ok "MTR7: dropping --no-renames from the trusted-root diff read turns the AC5 rename case red"; fi
     else no "MTR7: classifier mutant not built"; fi
+    if m="$(build_mutant TR9 '  if [ -z "$1" ] || ! git -C "$ROOT" check-ref-format --branch "$1" </dev/null >/dev/null 2>&1; then' '  if false; then')"; then
+      tr_badbase a..b "$m"
+      if tr_refused trusted_root_unreadable 'bad_base_ref: a..b' && [ ! -e "$C_ROOT/.git/FETCH_HEAD" ]; then no "MTR9: dropping the base-name check left the bad-base case green"
+      else ok "MTR9: dropping the base-name check from rh_trusted_root_call turns the bad-base case red"; fi
+    else no "MTR9: mutant not built"; fi
     d="$WORK/tr-docs"; rm -rf "$d"; mkdir -p "$d/commands" "$d/agents" "$d/skills/review-heal"
     cp "$REPO/loomwright/commands/review-pr.md" "$d/commands/"; cp "$REPO/loomwright/agents/review-pr.md" "$d/agents/"
     cp "$REPO/loomwright/skills/review-heal/SKILL.md" "$d/skills/review-heal/"

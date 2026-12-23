@@ -185,7 +185,8 @@
 # through RH_TRUSTED_ROOT_CMD (that list and its matcher live in classify-risk.sh alone; nothing here restates them).
 # Only a positive clean answer — one line whose `trusted_root` is an empty array — lets the round go on. A non-empty
 # list ⇒ ESCALATED `trusted_root_changed` (cause other, remaining 0), its one PR comment naming the paths (at most 10,
-# then a count) and saying a human must review the PR; empty stdout, an unparseable line, `trusted_root: null` or a
+# then a count) and saying a human must review the PR; empty stdout, an unparseable line, `trusted_root: null`, a
+# base name that is empty or fails `git check-ref-format --branch` (`bad_base_ref`, before any fetch) or a
 # fetch failure ⇒ ESCALATED `trusted_root_unreadable` with the cause on the comment (fail CLOSED: never read as
 # clean). It runs before `required`, so before any spawn, on every head the drain is about to act on (a moved-head
 # re-open and a later round included), and before `decide`, so it wins over `fork_no_push`. No flag, config key or
@@ -495,13 +496,20 @@ rh_escalation_call() { if [ -n "${RH_ESCALATION_CMD:-}" ]; then $RH_ESCALATION_C
 rh_guard_call() { if [ -n "${RH_GUARD_CMD:-}" ]; then $RH_GUARD_CMD arm review-heal </dev/null 2>&1 >/dev/null; else bash "$HERE/guard-arm.sh" arm review-heal </dev/null 2>&1 >/dev/null; fi; }
 # rh_trusted_root_call <base> <head sha> — the trusted-root answer for the PR's diff (TRUSTED ROOT in the header): the
 # classifier's one line on stdout. The default fetches the base branch and the PR head into ROOT first (explicit
-# refspecs, so no ref name can be read as an option); a failed fetch prints a null answer naming it, never a list
+# refspecs, so no ref name can be read as an option); an empty base or one `git check-ref-format --branch` refuses
+# (the dispatcher's step 3b check) prints a null `bad_base_ref` answer before any fetch, and a failed fetch a null
+# answer naming it — never a list
 rh_trusted_root_call() {
   if [ -n "${RH_TRUSTED_ROOT_CMD:-}" ]; then
     # shellcheck disable=SC2086
     $RH_TRUSTED_ROOT_CMD "$1" "$2" --root "$ROOT" </dev/null 2>/dev/null; return 0
   fi
   local e
+  if [ -z "$1" ] || ! git -C "$ROOT" check-ref-format --branch "$1" </dev/null >/dev/null 2>&1; then
+    "$JQ" -cn --arg r "bad_base_ref: $(printf '%s' "$1" | head -n 1 | tr -d '\r' | cut -c1-80)" \
+      '{trusted_root: null, reasons: [$r], source: "review-heal-next-step.sh"}'
+    return 0
+  fi
   if ! e="$(GIT_TERMINAL_PROMPT=0 git -C "$ROOT" fetch --quiet --no-tags origin \
         "+refs/heads/$1:refs/remotes/origin/$1" "refs/pull/$NUM/head" </dev/null 2>&1 >/dev/null)"; then
     "$JQ" -cn --arg r "fetch_failed: $(printf '%s' "$e" | head -n 1 | tr -d '\r' | cut -c1-160)" \
