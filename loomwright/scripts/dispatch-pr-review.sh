@@ -51,20 +51,52 @@
 #       + no-marker + past-TTL) closes the crash-between-lock-and-marker wedge.
 #     - a durable per-PR MARKER (<pr_hash>) = "a dispatch genuinely started",
 #       written ONLY AFTER the worktree + RUN_LOG header succeed (never before), so
-#       the marker NEVER lies: marker present <=> a dispatch genuinely started.
+#       the marker NEVER lies: marker present <=> a dispatch genuinely started, OR
+#       step (3b) refused the PR — a REFUSAL MARKER, whose `regime=` field is
+#       `trusted_root_refused` or `trusted_root_unreadable` (never `pinned` /
+#       `permissive_refused`, the two regimes of a started dispatch). A refusal
+#       marker has no `.died` beside it (no runner ever ran, so no reader reports a
+#       dead drain) and, like any marker, blocks a re-dispatch of the PR until a
+#       human deletes it.
 #   PINNED fail-safe order (do NOT reorder): (1) existing-marker-wins exit 0 ->
 #   (1b) the usage-budget start check (BUDGET below; a deferral exits 0, NO marker) ->
 #   (2) verify claude launchable (else exit 0, NO marker) -> (2b) verify a headless
 #   allowlist-honouring permission regime is pinnable (else exit 0, NO marker,
 #   `PERMISSION_REGIME_UNPINNABLE`) -> (2c) verify the folder above the allowlisted
 #   scripts is a loomwright plugin root, the one `--plugin-dir` pins (else exit 0, NO
-#   marker, `PLUGIN_ROOT_UNRESOLVED`) -> (3) atomic lock -> (4) sibling worktree ->
+#   marker, `PLUGIN_ROOT_UNRESOLVED`) -> (3) atomic lock -> (3b) the trusted-root
+#   refusal (TRUSTED ROOT below: a PR whose diff changes a trusted-root file ⇒
+#   `refused: trusted_root_refused`, an unreadable answer ⇒ `trusted_root_unreadable`;
+#   either writes its refusal marker, releases the lock, notifies, and exits 0 with NO
+#   worktree, NO claude and NO `.died`) -> (4) sibling worktree ->
 #   (5) RUN_LOG header -> (5b) guard pre-arm (a failed arm ⇒ `refused: test_guard_unarmed`,
 #   worktree + lock torn down, NO marker, exit 0 — except host mode's not_applicable reading,
 #   which launches) -> (6) marker -> (7) launch wrapper.
 #   A given PR is dispatched AT MOST ONCE (re-dispatch on a --continue re-run is
 #   blocked by guard (1)). /review-pr NEVER creates a PR, so no review->review
 #   recursion.
+#
+#   TRUSTED ROOT (step 3b — the drain never runs under instructions the PR supplies).
+#   After `gh pr view` resolves the head SHA and the base branch (`baseRefName`) and the
+#   head is fetched, the dispatcher fetches `origin <base>` and asks
+#   `classify-risk.sh --trusted-root origin/<base> <head-sha>` (the ONE trusted-root
+#   list and matcher; this file holds no copy). The answer must be a positive "clean":
+#   `{"trusted_root": []}`. A non-empty list ⇒ `trusted_root_refused` (the paths, capped,
+#   on the log line and in the notification); an unresolved base, a failed base fetch,
+#   a missing classifier, empty or unparseable output, or `trusted_root: null`
+#   (`unclassifiable: <reason>`) ⇒ `trusted_root_unreadable` (fail CLOSED). Both happen
+#   BEFORE the sibling worktree exists, so no file of the head is ever checked out: one
+#   stderr `refused:` line (no RUN_LOG exists yet), the refusal marker, the lock
+#   released, the best-effort desktop + webhook notification (`drain_refused`), NO PR
+#   comment, exit 0. A head SHA not present locally keeps the worktree-add skip (no
+#   marker): the refusal judges only a head it can read.
+#
+#   ISOLATION FLAGS (one shared constant, ISOLATION_FLAGS). Both `claude` invocation
+#   sites also carry `--setting-sources user --strict-mcp-config` and never
+#   `--mcp-config`: the runner loads the user's settings only (never the worktree's
+#   project settings files, which come from the PR head) and no MCP server from the
+#   worktree's MCP config. `--plugin-dir` still loads this plugin, which the project
+#   settings would otherwise have enabled.
 #
 #   ISOLATED SIBLING WORKTREE (AC1/AC2/AC2b). The detached drain runs in its OWN
 #   git worktree — a plugin-owned SIBLING of the primary checkout, OUTSIDE the
@@ -284,6 +316,8 @@ fi
 # heredoc further down — read the identical construction. Never two
 # independently-typed strings (see header PERMISSIONS section).
 PERMISSION_MODE="dontAsk"
+# ISOLATION_FLAGS (header ISOLATION FLAGS): word-split on purpose at both sites; no value holds a space or a glob.
+ISOLATION_FLAGS="--setting-sources user --strict-mcp-config"
 DISALLOWED_TOOLS="WebFetch,WebSearch,Edit(./.git),Edit(./.git/**),Edit(./.claude/**),Edit(./.mcp.json)"
 
 # drain_allowed_commands_extra — doubly-declared test/lint runners (decision R2).
@@ -677,8 +711,8 @@ if [ -n "$DRY_RUN" ]; then
     ENV_PREFIX="${ENV_PREFIX}LOOMWRIGHT_PR_IS_FORK=1 "
   fi
   DRY_ALLOWED_TOOLS="$(build_allowed_tools "")"
-  printf 'DRY_RUN_DISPATCH: %snohup %s -p --plugin-dir %s --permission-mode %s --allowedTools %s --disallowedTools %s --agent %s --session-id %s %s\n' \
-    "$ENV_PREFIX" "$CLAUDE_BIN" "$DRAIN_PLUGIN_ROOT" "$PERMISSION_MODE" "$DRY_ALLOWED_TOOLS" "$DISALLOWED_TOOLS" "$RUNNER" "$GUARD_SESSION_ID" "$PR_URL"
+  printf 'DRY_RUN_DISPATCH: %snohup %s -p --plugin-dir %s %s --permission-mode %s --allowedTools %s --disallowedTools %s --agent %s --session-id %s %s\n' \
+    "$ENV_PREFIX" "$CLAUDE_BIN" "$DRAIN_PLUGIN_ROOT" "$ISOLATION_FLAGS" "$PERMISSION_MODE" "$DRY_ALLOWED_TOOLS" "$DISALLOWED_TOOLS" "$RUNNER" "$GUARD_SESSION_ID" "$PR_URL"
   printf 'DRY_RUN_GUARD_ARM: %s\n' "$GUARD_SESSION_ID"
   printf 'ts=%s\turl=%s\tregime=%s\n' "$TIMESTAMP" "$PR_URL" "$REGIME_LABEL" > "$MARKER" 2>/dev/null || true
   exit 0
@@ -808,7 +842,7 @@ fi
 # so the SHA is present locally.
 mkdir -p "$LOG_DIR" 2>/dev/null || true
 
-PR_META="$(gh pr view "$PR_URL" --json headRefOid,headRefName,isCrossRepository 2>/dev/null || true)"
+PR_META="$(gh pr view "$PR_URL" --json headRefOid,headRefName,isCrossRepository,baseRefName 2>/dev/null || true)"
 if [ -z "$PR_META" ]; then
   log "gh pr view failed for $PR_URL — cannot resolve head SHA, skipping (no marker)"
   rm -rf "$LOCK_DIR" 2>/dev/null || true
@@ -817,10 +851,12 @@ fi
 HEAD_SHA=""
 HEAD_REF=""
 IS_FORK=""
+BASE_REF=""
 if command -v jq >/dev/null 2>&1; then
   HEAD_SHA="$(printf '%s' "$PR_META" | jq -r '.headRefOid // empty' 2>/dev/null || true)"
   HEAD_REF="$(printf '%s' "$PR_META" | jq -r '.headRefName // empty' 2>/dev/null || true)"
   IS_FORK="$(printf '%s' "$PR_META" | jq -r '.isCrossRepository // false' 2>/dev/null || true)"
+  BASE_REF="$(printf '%s' "$PR_META" | jq -r '.baseRefName // empty' 2>/dev/null || true)"
 fi
 if [ -z "$HEAD_SHA" ]; then
   log "could not resolve head SHA from gh pr view — skipping (no marker)"
@@ -842,6 +878,55 @@ if [ -n "$PR_NUMBER" ]; then
   git fetch origin "refs/pull/$PR_NUMBER/head" >/dev/null 2>&1 || true
 fi
 git fetch origin "$HEAD_SHA" >/dev/null 2>&1 || git fetch origin >/dev/null 2>&1 || true
+
+# ---- ③b the trusted-root refusal (header TRUSTED ROOT — BEFORE the worktree) --
+# The head must be readable here; one that is not keeps the worktree-add skip below
+# (no marker). The decision fails CLOSED: only `{"trusted_root": []}` lets the dispatch
+# go on; every other answer refuses. The process fails SAFE: log, refusal marker, lock
+# released, notification, exit 0 — no worktree, no claude, no `.died`, no PR comment.
+# RUN_LOG_ABS is not resolved yet (step ⑤), so the stderr `log` line is the only log.
+if git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
+  TR_WHY=""; TR_HITS=""; TR_OUT=""
+  TR_BIN="$DRAIN_SCRIPT_DIR/classify-risk.sh"
+  if [ -z "$BASE_REF" ] || ! git check-ref-format --branch "$BASE_REF" >/dev/null 2>&1; then
+    TR_WHY="base branch unresolved (gh pr view baseRefName '${BASE_REF}')"
+  elif ! git fetch origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" >/dev/null 2>&1; then
+    TR_WHY="git fetch origin ${BASE_REF} failed"
+  elif [ ! -f "$TR_BIN" ]; then
+    TR_WHY="classify-risk.sh missing beside the dispatcher"
+  else
+    TR_OUT="$(bash "$TR_BIN" --trusted-root "origin/${BASE_REF}" "$HEAD_SHA" --root "${REPO_TOPLEVEL:-$PWD}" 2>/dev/null </dev/null)" || TR_OUT=""
+    TR_N="$(printf '%s' "$TR_OUT" | jq -r 'if (.trusted_root | type) == "array" then (.trusted_root | length) else "null" end' 2>/dev/null)" || TR_N=""
+    case "$TR_N" in
+      0) ;;   # the one clean answer: a positive, empty list
+      ''|*[!0-9]*)
+        TR_WHY="$(printf '%s' "$TR_OUT" | jq -r '.reasons[0] // empty' 2>/dev/null | head -n 1 | tr -d '\r' | cut -c1-200)"
+        TR_WHY="classify-risk.sh --trusted-root answered ${TR_WHY:-no parseable line}" ;;
+      *)
+        TR_HITS="$(printf '%s' "$TR_OUT" | jq -j '.trusted_root | (.[0:5] | join(", ")) + (if length > 5 then " (+\(length - 5) more)" else "" end)' 2>/dev/null | tr '\r\n' '  ' | cut -c1-300)"
+        TR_HITS="${TR_HITS:-$TR_N trusted-root path(s)}" ;;
+    esac
+  fi
+  if [ -n "$TR_HITS" ] || [ -n "$TR_WHY" ]; then
+    if [ -n "$TR_HITS" ]; then
+      TR_LABEL="trusted_root_refused"; TR_DETAIL="trusted_root_changed: $TR_HITS"
+    else
+      TR_LABEL="trusted_root_unreadable"; TR_DETAIL="$TR_WHY"
+    fi
+    log "refused: $TR_LABEL ($TR_DETAIL) — the drain never runs on a PR whose diff changes, or may change, its own instructions, settings or MCP config; a human must review it. No worktree, no runner (marker regime=$TR_LABEL)"
+    printf 'ts=%s\turl=%s\tregime=%s\n' "$TIMESTAMP" "$PR_URL" "$TR_LABEL" > "$MARKER" 2>/dev/null || true
+    rm -rf "$LOCK_DIR" 2>/dev/null || true
+    # best-effort notification (both legs fail-safe and always exit 0; the payload is built with jq --arg)
+    if [ -f "$NOTIFY_BIN" ]; then
+      jq -cn --arg m "review drain refused: $TR_LABEL ($TR_DETAIL) — a human must review $PR_URL" \
+          '{hook_event_name: "Notification", notification_type: "drain_refused", message: $m}' 2>/dev/null \
+        | bash "$NOTIFY_BIN" >/dev/null 2>&1 || true   # stdin is the pipe: never `</dev/null` here
+    fi
+    [ -f "$WEBHOOK_BIN" ] && { bash "$WEBHOOK_BIN" --event-type gate --gate-type drain_refused \
+        --context "$TR_LABEL ($TR_DETAIL) — $PR_URL" >/dev/null 2>&1 </dev/null || true; }
+    exit 0   # (3b) refused: nothing launched
+  fi
+fi
 
 # Defensive pre-add cleanup: a hard crash on a prior dispatch (SIGKILL/power-loss in
 # the narrow window between this `git worktree add` and the marker write) can leave a
@@ -1117,9 +1202,11 @@ ALLOWED_TOOLS_REAL="$(build_allowed_tools "${HEAD_REF:-HEAD_REF}")"
 # proc-registry.sh's, never a number here. proc-registry.sh's header is the contract.
 # The trailing positional ${17} (`_pdir`) is DRAIN_PLUGIN_ROOT, the runner's
 # `--plugin-dir` (the copy whose scripts ALLOWED_TOOLS_REAL admits; step ②c checked it).
+# ${18} (`_iso`) is ISOLATION_FLAGS, the SAME constant the DRY_RUN_DISPATCH line prints, expanded
+# unquoted (`$_iso`) so its words reach claude as separate arguments.
 PROC_REGISTRY_BIN="$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)/proc-registry.sh"
 WRAPPER='
-_mg="$1"; _wt="$2"; _lock="$3"; _bin="$4"; _runner="$5"; _pr="$6"; _log="$7"; _salvage="$8"; _pmode="$9"; _atools="${10}"; _dtools="${11}"; _marker="${12}"; _notify="${13}"; _webhook="${14}"; _sid="${15}"; _reg="${16}"; _pdir="${17}"
+_mg="$1"; _wt="$2"; _lock="$3"; _bin="$4"; _runner="$5"; _pr="$6"; _log="$7"; _salvage="$8"; _pmode="$9"; _atools="${10}"; _dtools="${11}"; _marker="${12}"; _notify="${13}"; _webhook="${14}"; _sid="${15}"; _reg="${16}"; _pdir="${17}"; _iso="${18}"
 trap_cleanup() {
   _rc="$_exit_code"
   cd "$_mg" 2>/dev/null || cd / 2>/dev/null || true
@@ -1200,7 +1287,7 @@ _dreg() {
 _dreg --pid "$$" --purpose "review-drain wrapper for $_pr" --stop-hint "kill -TERM $$ (the review-drain wrapper of $_pr; worktree $_wt, lock $_lock)"
 cd "$_wt" || exit 0
 [ -z "$_term" ] || { _exit_code=143; exit 143; }
-env LOOMWRIGHT_UNATTENDED=worker "$_bin" -p --plugin-dir "$_pdir" --permission-mode "$_pmode" --allowedTools "$_atools" --disallowedTools "$_dtools" --agent "$_runner" --session-id "$_sid" "$_pr" >>"$_log" 2>&1 </dev/null &
+env LOOMWRIGHT_UNATTENDED=worker "$_bin" -p --plugin-dir "$_pdir" $_iso --permission-mode "$_pmode" --allowedTools "$_atools" --disallowedTools "$_dtools" --agent "$_runner" --session-id "$_sid" "$_pr" >>"$_log" 2>&1 </dev/null &
 _cp=$!
 # ... and the runner session as its OWN entry (owner = this wrapper, so a reap reaches it only through
 # that entry); backgrounded, so its bounded --expect wait never delays the wait below.
@@ -1210,7 +1297,7 @@ wait "$_cp"; _exit_code=$?
 while kill -0 "$_cp" 2>/dev/null; do wait "$_cp"; _exit_code=$?; done
 exit "$_exit_code"
 '
-( nohup bash -c "$WRAPPER" _ "$MAIN_GITDIR" "$WT_PATH" "$LOCK_DIR_ABS" "$CLAUDE_BIN" "$RUNNER" "$PR_URL" "$RUN_LOG_ABS" "$SALVAGE_BIN" "$PERMISSION_MODE" "$ALLOWED_TOOLS_REAL" "$DISALLOWED_TOOLS" "$MARKER_ABS" "$NOTIFY_BIN" "$WEBHOOK_BIN" "$GUARD_SESSION_ID" "$PROC_REGISTRY_BIN" "$DRAIN_PLUGIN_ROOT" >/dev/null 2>&1 & ) >/dev/null 2>&1 || true
+( nohup bash -c "$WRAPPER" _ "$MAIN_GITDIR" "$WT_PATH" "$LOCK_DIR_ABS" "$CLAUDE_BIN" "$RUNNER" "$PR_URL" "$RUN_LOG_ABS" "$SALVAGE_BIN" "$PERMISSION_MODE" "$ALLOWED_TOOLS_REAL" "$DISALLOWED_TOOLS" "$MARKER_ABS" "$NOTIFY_BIN" "$WEBHOOK_BIN" "$GUARD_SESSION_ID" "$PROC_REGISTRY_BIN" "$DRAIN_PLUGIN_ROOT" "$ISOLATION_FLAGS" >/dev/null 2>&1 & ) >/dev/null 2>&1 || true
 
 log "dispatched review-pr-runner for $PR_URL (worktree: $WT_PATH, log: $RUN_LOG)"
 exit 0

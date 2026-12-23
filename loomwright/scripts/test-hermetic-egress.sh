@@ -116,14 +116,15 @@ fresh_dispatch_fixture() {
   mkdir -p "$FX_REPO" "$FX_BIN" "$FX_HOME"
   ( cd "$FX_REPO" && git init -q && git config user.email t@t.t && git config user.name t \
       && git config commit.gpgsign false && printf '.supervisor/\n' > .gitignore && printf 'b\n' > b.txt \
-      && git add -A && git commit -qm base && git checkout -q -b feature/x && printf 'h\n' > h.txt \
-      && git add -A && git commit -qm head ) >/dev/null 2>&1
+      && git add -A && git commit -qm base && git symbolic-ref --short HEAD > "$d/base-ref" \
+      && git checkout -q -b feature/x && printf 'h\n' > h.txt \
+      && git add -A && git commit -qm head && git remote add origin "$FX_REPO" ) >/dev/null 2>&1
   mkdir -p "$FX_REPO/.supervisor"
   local sha; sha="$(cd "$FX_REPO" && git rev-parse HEAD)"
   cat > "$FX_BIN/gh" <<GHEOF
 #!/usr/bin/env bash
 if [ "\$1" = "pr" ] && [ "\$2" = "view" ]; then
-  printf '{"headRefOid":"%s","headRefName":"feature/x","isCrossRepository":false,"headRepositoryOwner":{"login":"o"}}\n' "$sha"
+  printf '{"headRefOid":"%s","headRefName":"feature/x","isCrossRepository":false,"baseRefName":"%s","headRepositoryOwner":{"login":"o"}}\n' "$sha" "$(cat "$d/base-ref")"
 fi
 exit 0
 GHEOF
