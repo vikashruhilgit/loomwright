@@ -1167,7 +1167,10 @@ case ",$AT28,$DT28," in *",Write("*) f28="$f28 path-scoped-write-rule" ;; esac
 #                            release-refold.sh, which are admitted
 #   automate-helpers.sh    — admitted per subcommand (checked above)
 #   pr-claim.sh            — admitted per subcommand, exactly seven (checked by test 49)
-EXEMPT28=" dispatch-pr-review.sh worktree-salvage.sh pr-postmortem-gather.sh bump-version.sh automate-helpers.sh pr-claim.sh "
+#   classify-risk.sh       — the inline Step 1 trusted-root check; a detached runner skips
+#                            Step 1's checkout (this dispatcher already ran the check), and
+#                            the driver's own per-round call is a script-internal exec
+EXEMPT28=" dispatch-pr-review.sh worktree-salvage.sh pr-postmortem-gather.sh bump-version.sh automate-helpers.sh pr-claim.sh classify-risk.sh "
 for s28 in $(grep -ohE 'scripts/[a-z0-9_-]+\.(sh|py)' "$HERE/../skills/review-heal/"*.md "$HERE/../agents/review-pr.md" | sed 's#scripts/##' | sort -u); do
   case "$EXEMPT28" in *" $s28 "*) continue ;; esac
   case "$AT28" in *"Bash(bash $HERE/$s28 *)"*) ;; *) f28="$f28 script-not-admitted:$s28" ;; esac
