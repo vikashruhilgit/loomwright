@@ -88,7 +88,7 @@
 # implementation and the same line to fixtures/automate-helpers-help/<segment>.golden.
 #:@ hdr-gate
 #:  gate-eval        <pr_url> <ctx.json>                # §10 MERGE|PARK fail-closed trusted-merge gate (conditions enumerated in skills/automate-loop/SKILL.md §10; cond 6 = classify-risk.sh high_risk, cond 7 = rules-gate-verdict.sh, NO override)
-#:  merge-verdict    <pr_url> [--ctx <ctx.json>] [--verify-run <dir>] [--root <checkout>]  # §10 READ-ONLY verdict: runs gate-eval's own condition functions on any PR head and prints ONE TRUSTED_MERGE_VERDICT JSON object (every condition's status, would_merge, park_reason, flags, an advisory /verify row; docs/result-schemas/trusted-merge-verdict.md); never merges, takes no merge lock, writes nothing; no --ctx ⇒ the drain-backed conditions are not_run ⇒ would_merge false; jq missing ⇒ one stderr line, no stdout, exit 1; else exit 0
+#:  merge-verdict    <pr_url> [--ctx <ctx.json>] [--verify-run <dir>] [--root <checkout>] [--replay]  # §10 READ-ONLY verdict: runs gate-eval's own condition functions on any PR head and prints ONE TRUSTED_MERGE_VERDICT JSON object (every condition's status, would_merge, park_reason, flags, an advisory /verify row; docs/result-schemas/trusted-merge-verdict.md); never merges, takes no merge lock, writes nothing; no --ctx ⇒ the drain-backed conditions are not_run ⇒ would_merge false; --replay (a merged PR; no --ctx / --verify-run, refused under CI) scores only the sha_fixed conditions against the merge commit's first parent, the rest not_replayable; jq missing ⇒ one stderr line, no stdout, exit 1; else exit 0
 #:@ hdr-trail
 #:  sidecar-check    <path>                             # §6 trail: delegated to automate-trail.sh — `ok <path>` / `fail <path>: <reason>` (RESULT_SCHEMAS key-table shape check of a result sidecar); always exits 0
 #:  trail-pr         <runfile> [--reason <reason>]      # §6 "Trail PR after merge and at run end": delegated to automate-trail.sh — called only by closeout, at ## Status: done, and on a skip/abandon check-off (never at a park — except §14's lane wave end, --reason wave-end, and lane-remove --abandon, --reason abandoned, run inside the lane through the same evidence gate); commits this run's explicit trail paths as ONE PR off the resolved base (fresh origin/<base>, resolve-base-branch.sh), a done-stamped requirement/done brief only when its PR reads merged; one line (opened|pushed|skipped); `--settle` (each done exit's LAST step, branch mode only) pushes the run file alone once more so the lines written after the trail push reach the metadata branch — its one line (settled|settle skipped|settle FAILED) is printed, never appended; always exits 0
@@ -875,6 +875,39 @@ _ge_locked_merge() {
 _GE_CONDITION_IDS="ctx_refusal profile_merge cond1_drain cond1b_termination cond1c_ci_untrusted cond1_drain_crosscheck cond2_ready_sha cond2_base cond3_review_decision cond3_threads cond3b_required_reviews cond4_protection cond5_checks cond5_rubric cond6_risk cond7_rules cond8_merge_overlap cond9_base_current"
 # The ids that read the owned drain's ctx (docs/result-schemas/trusted-merge-verdict.md: not_run with no --ctx).
 _GE_DRAIN_IDS="cond1_drain cond1b_termination cond1c_ci_untrusted cond1_drain_crosscheck cond2_ready_sha cond5_rubric"
+# The replay class of every id — the ONE table (`merge-verdict --replay`; docs/result-schemas/trusted-merge-verdict.md
+# points here and never restates it). One line per id: `<id> <sha_fixed|live_state> <not_replayable reason or ->`. A
+# sha_fixed condition is fixed by a merged PR's final head and its merge commit's first parent, so a replay runs it and
+# scores it; a live_state one reads today's drain, profile, GitHub, checkout or wave state, so a replay reports it
+# not_replayable with the reason here and never scores it. An id missing here is not_replayable replay_class_missing.
+# cond2_base is scored sha_fixed but compares the merged PR's base against resolve-base-branch.sh's answer today, so a
+# base branch renamed or reconfigured after the merge can make a replay report base_branch_mismatch /
+# base_branch_unresolved for a PR that matched at merge time.
+_GE_REPLAY_CLASS="
+ctx_refusal live_state no_ctx_in_replay
+profile_merge live_state profile_read_today
+cond1_drain live_state owned_drain_state
+cond1b_termination live_state owned_drain_state
+cond1c_ci_untrusted live_state owned_drain_state
+cond1_drain_crosscheck live_state owned_drain_state
+cond2_ready_sha live_state owned_drain_state
+cond2_base sha_fixed -
+cond3_review_decision live_state post_merge_review_state
+cond3_threads live_state post_merge_review_state
+cond3b_required_reviews live_state post_merge_review_state
+cond4_protection live_state protection_read_today
+cond5_checks live_state required_checks_read_today
+cond5_rubric live_state owned_drain_state
+cond6_risk sha_fixed -
+cond7_rules live_state machine_local_rules_stamp
+cond8_merge_overlap live_state live_wave_state
+cond9_base_current live_state base_read_today
+"
+# The live_state ids a replay still runs, read-only, to show today's read apart (`observed_now`); every other
+# live_state id is not called in a replay.
+_GE_REPLAY_OBSERVED="cond3_review_decision cond3_threads cond3b_required_reviews cond4_protection cond5_checks cond7_rules"
+# _ge_replay_class <id> — `<class> <reason>` for <id> from _GE_REPLAY_CLASS; nothing for an id not in it.
+_ge_replay_class() { awk -v i="$1" '$1 == i { print $2 " " $3; exit }' <<<"$_GE_REPLAY_CLASS"; }
 # The state the condition functions share, declared `local` by each entry (gate_eval / merge_verdict) and set by
 # _ge_run and the functions it calls (bash dynamic scope), so nothing outlives one gate or verdict call. Every name
 # _ge_run resets is listed here (MV17 checks it). RSB_FLAGS is set by condition 4's rsb_judge
@@ -1331,7 +1364,9 @@ _gec_cond5_rubric() {
 # The diff's BASE is condition 2's resolved base (`base_b`, already checked equal
 # to the PR's live baseRefName, so the range is the PR's diff) — never a second
 # resolver call — compared against the remote-tracking ref `origin/<base>` (a
-# local branch of that name may be stale or absent).
+# local branch of that name may be stale or absent). `_gec_cond6_risk [<base_ref>]`: with no argument (gate-eval,
+# merge-verdict) the diff base is `origin/<base>`; `_ge_run replay` passes the merge commit's first parent instead
+# (a merged PR's `origin/<base>` already holds its head). The no-argument line below is the gate's own, unchanged.
 _gec_cond6_risk() {
   # no live head (the first `gh pr view` failed), or no agreed base (condition 2's base check did not hold): no
   # diff to classify, so the classifier is not run (gate-eval never gets here: condition 2 parks first)
@@ -1342,7 +1377,11 @@ _gec_cond6_risk() {
   local risk_bin; risk_bin="$(dirname "$0")/classify-risk.sh"
   local risk_json=""
   if [ -r "$risk_bin" ]; then
-    risk_json="$(bash "$risk_bin" "origin/$base_b" "$live_head" --root "$root" --owner-policy 2>/dev/null)"
+    if [ -n "${1:-}" ]; then
+      risk_json="$(bash "$risk_bin" "$1" "$live_head" --root "$root" --owner-policy 2>/dev/null)"
+    else
+      risk_json="$(bash "$risk_bin" "origin/$base_b" "$live_head" --root "$root" --owner-policy 2>/dev/null)"
+    fi
   fi
   local hr rr
   if [ -n "$risk_json" ] && printf '%s' "$risk_json" | "$JQ" -e . >/dev/null 2>&1; then
@@ -1703,8 +1742,14 @@ _gec_cond9_base_current() {
 # Verdict mode prints nothing and records every condition through _mv_row_add (automate-helpers.d/merge-verdict.sh).
 # A drain-backed id is not_run with no --ctx, and unreadable with a ctx that ctx_refusal did not pass (an unreadable
 # one, or one carrying a gate-owned key), carrying ctx_refusal's own reason; its function is not called.
+# Replay mode (`_ge_run replay <replay base or "">`, merge-verdict --replay) prints nothing and records every id through
+# _mv_row_add plus _mv_row_replay, by its _GE_REPLAY_CLASS class: a sha_fixed id runs its own function (condition 6 on
+# the replay base; no replay base ⇒ unreadable replay_base_unavailable, the function not called); a live_state id is
+# not_replayable with the table's reason, and one in _GE_REPLAY_OBSERVED also runs its own function, read-only, its
+# status and reason kept apart as observed_now. It never reaches the merge.
 _ge_run() {
   local _ge_mode="$1" _ge_id parts _ge_ctx_why=ctx_unreadable
+  local _ge_rbase="${2:-}" _ge_rcls _ge_obs
   _GE_ALLPASS=0
   ctx_ok=0; drain_result=""; tr=""; pv_read=0; pv_ok=0; live_head=""; live_base=""; rollup_json="[]"; rd="unreadable"
   base_b=""; protection_enforceable="false"; required_contexts_json="[]"; req_ok=0; RSB_FLAGS=""
@@ -1721,6 +1766,25 @@ GEPARTS
       case "$_GE_ST" in
         pass|not_applicable) ;;
         *) printf 'PARK: %s\n' "$_GE_REASON"; return 0 ;;
+      esac
+      continue
+    fi
+    if [ "$_ge_mode" = replay ]; then
+      _ge_rcls="$(_ge_replay_class "$_ge_id")"; _ge_obs=""
+      case "${_ge_rcls%% *}" in
+        sha_fixed)
+          if [ "$_ge_id" != cond6_risk ]; then "_gec_$_ge_id"
+          elif [ -n "$_ge_rbase" ]; then _gec_cond6_risk "$_ge_rbase"
+          else _ge_park replay_base_unavailable unreadable; fi
+          _mv_row_add "$_ge_id" "$_GE_ST" "$_GE_REASON"
+          _mv_row_replay sha_fixed "" "" ;;
+        live_state)
+          case " $_GE_REPLAY_OBSERVED " in *" $_ge_id "*) "_gec_$_ge_id"; _ge_obs="$_GE_ST" ;; esac
+          _mv_row_add "$_ge_id" not_replayable "${_ge_rcls#* }"
+          _mv_row_replay live_state "$_ge_obs" "$_GE_REASON" ;;
+        *)
+          _mv_row_add "$_ge_id" not_replayable replay_class_missing
+          _mv_row_replay "" "" "" ;;
       esac
       continue
     fi
@@ -1760,7 +1824,7 @@ gate_eval() {
   _ge_locked_merge "$url" "$owner" "$repo" "$live_base" "$live_head"
 }
 
-# merge-verdict <pr_url> [--ctx <ctx.json>] [--verify-run <dir>] [--root <checkout>] — the gate's verdict on any PR
+# merge-verdict <pr_url> [--ctx <ctx.json>] [--verify-run <dir>] [--root <checkout>] [--replay] — the gate's verdict on any PR
 # head, READ-ONLY: _ge_run verdict (the SAME condition functions gate-eval runs, in the same order) and ONE
 # TRUSTED_MERGE_VERDICT object on stdout (docs/result-schemas/trusted-merge-verdict.md). Never merges, never
 # calls _ge_locked_merge or takes the merge lock, writes nothing (condition 7's git reads take no optional lock).
@@ -1768,10 +1832,14 @@ gate_eval() {
 # one stderr line, empty stdout, exit 1 (empty output is never a verdict). Usage errors (a missing ctx, or one
 # that parses but is not one JSON object) exit 1; else exit 0. A condition function sees this function's locals
 # (dynamic scope), so every local here that gate_eval does not also declare is `_mv_`-prefixed (MV15 checks it).
+# --replay judges a MERGED PR's final head: one merge-facts read (_mv_replay_facts), then _ge_run replay against the
+# merge commit's first parent, and one object scored on the sha_fixed conditions only (_mv_emit_replay). It is refused,
+# before any read, with --ctx or --verify-run, and under CI or GITHUB_ACTIONS (a local read, never a CI step).
 merge_verdict() {
   command -v "$JQ" >/dev/null 2>&1 || { echo "automate-helpers: merge-verdict: jq not found ($JQ): no verdict" >&2; exit 1; }
   local url="${1:-}" ctx="" root="." _mv_vrun=""
-  case "$url" in ''|-*) die "usage: merge-verdict <pr_url> [--ctx <ctx.json>] [--verify-run <dir>] [--root <checkout>]" ;; esac
+  local _mv_replay=0
+  case "$url" in ''|-*) die "usage: merge-verdict <pr_url> [--ctx <ctx.json>] [--verify-run <dir>] [--root <checkout>] [--replay]" ;; esac
   shift
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -1779,9 +1847,14 @@ merge_verdict() {
         [ "$#" -ge 2 ] && [ -n "$2" ] || die "merge-verdict: $1 needs a value"
         case "$1" in --ctx) ctx="$2" ;; --verify-run) _mv_vrun="$2" ;; --root) root="$2" ;; esac
         shift 2 ;;
+      --replay) _mv_replay=1; shift ;;
       *) die "merge-verdict: unknown argument: $1" ;;
     esac
   done
+  if [ "$_mv_replay" = 1 ]; then
+    [ -z "$ctx" ] && [ -z "$_mv_vrun" ] || die "merge-verdict: --replay takes no --ctx or --verify-run (a replay reads no owned drain and no /verify run)"
+    [ -z "${CI:-}" ] && [ -z "${GITHUB_ACTIONS:-}" ] || die "merge-verdict: --replay is a local read: refused under CI / GITHUB_ACTIONS"
+  fi
   local has_ctx=0 $_GE_STATE_VARS
   if [ -n "$ctx" ]; then
     [ -f "$ctx" ] || die "ctx not found: $ctx"
@@ -1793,6 +1866,19 @@ merge_verdict() {
     has_ctx=1
   fi
   _mv_rows_init
+  if [ "$_mv_replay" = 1 ]; then
+    # every git read of the replay — the first-parent rev-parse, condition 2's base resolution, condition 6's
+    # classify-risk.sh diff, condition 7's checkout pin — runs with lazy fetching off: a partial clone missing an
+    # object fails that read closed (unreadable ⇒ unscorable), never fetches it from the promisor remote. Exported
+    # only here, so gate-eval and the non-replay verdict are unchanged; the process ends with this subcommand.
+    export GIT_NO_LAZY_FETCH=1
+    _mv_replay_facts
+    if [ -z "$_MV_RPRE" ]; then
+      _ge_run replay "$_MV_RBASE"
+    fi
+    _mv_emit_replay
+    return 0
+  fi
   _ge_run verdict
   _mv_emit "$_mv_vrun"
 }

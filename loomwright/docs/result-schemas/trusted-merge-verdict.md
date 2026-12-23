@@ -1,6 +1,6 @@
 ## TRUSTED_MERGE_VERDICT
 
-The machine-readable output of `scripts/automate-helpers.sh merge-verdict <pr_url> [--ctx <ctx.json>] [--verify-run <dir>] [--root <checkout>]`: the trusted-merge gate's answer to "would you merge this PR head, and if not, why?", for any PR head, including one with no `/automate` drain behind it (a VS Code Judge winner). It runs the gate's OWN condition functions, the ones `gate-eval` runs, in the same order (`automate-helpers.sh`: the `_GE_CONDITION_IDS` list and the shared runner `_ge_run`), and reports every condition at once instead of stopping at the first failure.
+The machine-readable output of `scripts/automate-helpers.sh merge-verdict <pr_url> [--ctx <ctx.json>] [--verify-run <dir>] [--root <checkout>] [--replay]`: the trusted-merge gate's answer to "would you merge this PR head, and if not, why?", for any PR head, including one with no `/automate` drain behind it (a VS Code Judge winner). It runs the gate's OWN condition functions, the ones `gate-eval` runs, in the same order (`automate-helpers.sh`: the `_GE_CONDITION_IDS` list and the shared runner `_ge_run`), and reports every condition at once instead of stopping at the first failure.
 
 > **Not a hook-validated result block.** This is a script's stdout. No hook validates it.
 
@@ -8,7 +8,7 @@ The machine-readable output of `scripts/automate-helpers.sh merge-verdict <pr_ur
 
 ### Read-only contract
 
-`merge-verdict` never merges and never asks GitHub to change anything. It does not call the merge executor (`_ge_locked_merge`), does not take the per-base merge lock and writes no lock or `.holder` file. Its `gh` calls are reads only: `gh pr view`, `gh api` REST paths read with GET (no `--method` / `-X` other than `GET`, no `-f` / `-F` fields on a REST path), and the review-thread read `gh api graphql -f query=…`. GitHub serves that GraphQL read as an HTTP POST, but it carries a `query` and no `mutation`; no other POST is made. No `gh pr` subcommand that writes (`merge`, `edit`, `review`, `comment`, `close`, `ready`) is called. It runs no checkout, reset or other git write: condition 7's checkout pin reads `git rev-parse` / `git status` / `git ls-files` with no optional locks, exactly as `gate-eval` does, and the `--root` checkout's `HEAD` and `git status --porcelain -uall` are the same before and after. It writes nothing outside its own temp files.
+`merge-verdict` never merges and never asks GitHub to change anything. It does not call the merge executor (`_ge_locked_merge`), does not take the per-base merge lock and writes no lock or `.holder` file. Its `gh` calls are reads only: `gh pr view` (under `--replay` also the merge-facts read `gh pr view <pr_url> --json state,mergedAt,mergeCommit,headRefOid,baseRefName`, made once, before any condition), `gh api` REST paths read with GET (no `--method` / `-X` other than `GET`, no `-f` / `-F` fields on a REST path), and the review-thread read `gh api graphql -f query=…`. GitHub serves that GraphQL read as an HTTP POST, but it carries a `query` and no `mutation`; no other POST is made. No `gh pr` subcommand that writes (`merge`, `edit`, `review`, `comment`, `close`, `ready`) is called. It runs no checkout, reset, fetch or other git write (under `--replay` every git read runs under an exported `GIT_NO_LAZY_FETCH=1` — the replay base's one `git rev-parse`, condition 6's `classify-risk.sh` diff and condition 7's reads alike — so a partial clone never fetches a missing object: that read fails and its condition is `unreadable`): condition 7's checkout pin reads `git rev-parse` / `git status` / `git ls-files` with no optional locks, exactly as `gate-eval` does, and the `--root` checkout's `HEAD` and `git status --porcelain -uall` are the same before and after. It writes nothing outside its own temp files.
 
 **Condition 9 is a point-in-time read here.** Under `gate-eval`, condition 9 (the PR head contains the current base) is read inside the merge lock, right before the merge. `merge-verdict` reads the same compare without the lock, so another merge into the base can land after its read. The executor outcomes `merge_command_failed`, `merge_lock_busy` and `merge_lock_unavailable` are not conditions and are never a `park_reason` here.
 
@@ -103,6 +103,70 @@ The machine-readable output of `scripts/automate-helpers.sh merge-verdict <pr_ur
 The run folders read are `--verify-run <dir>` alone when it is given, else every `<root>/.supervisor/verify/<run>/`, newest first by modification time. The head is the `head_sha` of the first line of `<run>/evidence.jsonl` whose `event` is `run_start`. The row is advisory: it never changes `would_merge`, and `merge-verdict` never starts a `/verify` run.
 
 **No current producer writes this folder.** `/verify` moved to the selvedge plugin, which writes `.selvedge/runs/<id>/` (`evidence.jsonl` and `verdict.json`, no `summary.md`) and records no head SHA in its `run_start`. So on a real repo `verify.status` reads `not_run` until a producer writes head-keyed runs in this format. This row is this verdict's own advisory read; `PR_SCORECARD` (`pr-scorecard.md`) still reports `/verify` as unavailable, and the two are separate reads.
+
+### Replay mode — `--replay` on a merged PR
+
+`merge-verdict <merged_pr_url> --replay [--root <checkout>]` asks the gate about a PR that already merged, to measure how often the gate is right. It runs the same condition functions through the same runner (`_ge_run replay`), with `--root` a checkout holding the PR's final head and its merge commit. It reads the merge facts first: a failed read or a shape it does not trust stops it with `replay_reason: "pr_state_unreadable"`, and a PR that is not `MERGED` (open, or closed without merging) or has no merge commit with `"pr_not_merged"`. Either way no condition is evaluated and `conditions` is `[]`.
+
+Each condition has one replay class, kept in ONE place: the `_GE_REPLAY_CLASS` table in `scripts/automate-helpers.sh` (one line per id: the id, its class and its `not_replayable` reason). This doc does not restate it. A `sha_fixed` condition is fixed by the PR's final head and the merge commit's first parent, so the replay runs it and scores it. `cond2_base` is scored `sha_fixed` but compares the merged PR's base against `resolve-base-branch.sh`'s answer today, so a base branch renamed or reconfigured after the merge can make a replay report `base_branch_mismatch` / `base_branch_unresolved` for a PR that matched at merge time. A `live_state` condition reads today's drain, profile, GitHub, checkout or wave state, so the replay reports it `not_replayable` with the table's reason and never scores it. A few `live_state` conditions (the review decision and threads, required reviews, protection, required checks, the rules gate) are still run, read-only, and today's answer is shown apart in `observed_now`; the others are not called. The class is a different axis from the `Reads` column of the condition list above (`live` / `drain-backed`): a `live` condition can be `sha_fixed` (condition 6 reads the checkout's diff) or `live_state` (condition 4 reads today's protection).
+
+Condition 6 is judged against `replay_base`, the merge commit's first parent (`<mergeCommit.oid>^1`), never against `origin/<base>`: on a merge-commit merge, `origin/<base>` already contains the head and its three-dot diff is empty. When the first parent is not in `--root`'s object store, condition 6 is `unreadable` with reason `replay_base_unavailable` and is not classified; nothing is fetched.
+
+`--replay` is a local read. It is refused, before any read (one stderr line, empty stdout, exit 1, no `gh` call), with `--ctx` or `--verify-run` (in either order), and when `CI` or `GITHUB_ACTIONS` is set. No workflow runs it.
+
+**A replay object** carries every key above plus these:
+
+<!-- fields:replay-top:start -->
+| Key | Type | Meaning and null rule |
+|---|---|---|
+| `mode` | string | Always `"replay"`. A non-replay object has no `mode` key |
+| `merged_at` | string \| null | The merge facts' `mergedAt`; `null` when the replay stopped before reading it |
+| `merge_commit_sha` | string \| null | The merge commit (`mergeCommit.oid`); `null` when the PR is not merged or the read failed |
+| `replay_base` | string \| null | The merge commit's first parent, a full SHA, as `--root` resolves it; `null` when it is not in `--root`'s object store (condition 6 is then `replay_base_unavailable`) |
+| `replay_conclusion` | string | One of the replay conclusions below. It reads only the `sha_fixed` conditions' own `status`, never `observed_now` |
+| `replay_reason` | string \| null | Why the replay is `unscorable` (the replay reasons below); `null` for `would_pass` and `would_block` |
+<!-- fields:replay-top:end -->
+
+In a replay object `would_merge` is always `false` (a replay never merges), and `park_reason` is the `reason` of the first `sha_fixed` condition in gate order whose status is `fail` (the text `gate-eval` prints after `PARK: ` for that head and base), else `null`.
+
+**Each replay `conditions[]` entry** carries the keys above plus:
+
+<!-- fields:replay-condition:start -->
+| Key | Type | Meaning and null rule |
+|---|---|---|
+| `replay_class` | string \| null | The id's class in `_GE_REPLAY_CLASS`; `null` for an id the table does not list (then `status` is `not_replayable` with reason `replay_class_missing`) |
+| `observed_now` | object \| null | Today's read of a `live_state` condition the replay ran: `{status, reason}`, exactly as the condition function returned them (`reason` `null` on `pass`). `null` for a `sha_fixed` condition and for a `live_state` one the replay did not run |
+<!-- fields:replay-condition:end -->
+
+**Replay status** (a `conditions[].status` only a replay object carries; a `sha_fixed` condition keeps the statuses above):
+
+<!-- replay-statuses:start -->
+| Status | Meaning |
+|---|---|
+| `not_replayable` | A `live_state` condition (or an id with no class): the merged head does not fix its answer. `reason` is the table's reason, and today's read, when one was made, is in `observed_now` |
+<!-- replay-statuses:end -->
+
+**Replay conclusions** (`replay_conclusion`). The emitter checks them in this order: `unscorable` when the merge facts stopped the replay (`pr_state_unreadable` / `pr_not_merged`), then `would_block`, then the remaining `unscorable` cases, and `would_pass` last, by elimination:
+
+<!-- replay-conclusions:start -->
+| Conclusion | Meaning |
+|---|---|
+| `would_pass` | Every `sha_fixed` condition is `pass` (or `not_applicable`). It means "today's sha-fixed conditions pass", nothing about the `live_state` ones |
+| `would_block` | A `sha_fixed` condition is `fail`; `park_reason` names the first |
+| `unscorable` | The merged head could not be judged; `replay_reason` says why |
+<!-- replay-conclusions:end -->
+
+**Replay reasons** (`replay_reason`, only on `unscorable`):
+
+<!-- replay-reasons:start -->
+| Reason | Meaning |
+|---|---|
+| `pr_state_unreadable` | The merge-facts read failed or gave a shape the replay does not trust; no condition ran |
+| `pr_not_merged` | The PR is open, or closed without merging, or has no merge commit; no condition ran |
+| `replay_class_missing` | A condition id has no class in `_GE_REPLAY_CLASS` |
+| `no_sha_fixed_condition` | No `sha_fixed` condition ran |
+| `sha_fixed_not_judged` | A `sha_fixed` condition is `unreadable` or `not_run` (for example condition 6's `replay_base_unavailable`) |
+<!-- replay-reasons:end -->
 
 ### Example
 
