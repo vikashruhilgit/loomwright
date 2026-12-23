@@ -159,7 +159,9 @@ esac
 TMPD="$(mktemp -d "${TMPDIR:-/tmp}/usage-budget.XXXXXX" 2>/dev/null)" || TMPD=""
 [ -n "$TMPD" ] || emit unknown "no temp dir"
 
-run_watched "$WATCHDOG_S" "$TMPD" /dev/null cli "$CMD" "$@"
+# --reap-leftovers: a budget query must leave nothing running behind it (ARCHITECTURE_CONTRACTS.md, the
+# command protocol), so whatever the command left in its group is ended even when it exits on its own
+run_watched --reap-leftovers "$WATCHDOG_S" "$TMPD" /dev/null cli "$CMD" "$@"
 # a killed command's partial output is never read
 [ "$RUN_TIMED_OUT" != 1 ] || { rm -f "$TMPD/cli.out"; emit unknown timeout 124; }
 
