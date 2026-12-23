@@ -47,11 +47,11 @@ _lanes_end_record() {
 }
 
 # _lanes_end_remove_kind <rstate> <stopped a live process 0|1> — `<outcome>\t<reason_code>` for a plain lane-remove,
-# or nothing for a lane that landed (no record).
+# or nothing for a lane that landed (no record) — landed wins over --stop, since rstate is re-read after the stop.
 _lanes_end_remove_kind() {
+  case "$1" in merged|awaiting_go|done) return 0 ;; esac
   [ "$2" = 1 ] && { printf 'stopped\towner_stop'; return 0; }
   case "$1" in
-    merged|awaiting_go|done) return 0 ;;
     escalated|failed|died|drain_died|lost_to_reset|stalled|missing|no_pr_stop) printf 'failed\t%s' "$1" ;;
     '') printf 'stopped\tremoved' ;;
     *) printf 'stopped\t%s' "$1" ;;

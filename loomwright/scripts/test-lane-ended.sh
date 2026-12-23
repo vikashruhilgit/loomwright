@@ -214,6 +214,7 @@ check "W1 --stop of a live process ⇒ stopped|owner_stop" "$(kind running 1)" "
 check "W2 a lane read escalated ⇒ failed|escalated" "$(kind escalated 0)" "failed|escalated"
 check "W3 a landed lane (merged / awaiting_go / done) ⇒ no record" "$(kind merged 0)$(kind awaiting_go 0)$(kind done 0)" ""
 check "W4 a lane read awaiting_merge ⇒ stopped|awaiting_merge" "$(kind awaiting_merge 0)" "stopped|awaiting_merge"
+check "W5 a landed lane after --stop of a live process ⇒ no record (landed wins)" "$(kind merged 1)$(kind awaiting_go 1)$(kind done 1)" ""
 
 echo
 echo "test-lane-ended: $pass passed, $fail failed"
