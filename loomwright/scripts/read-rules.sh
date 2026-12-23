@@ -137,6 +137,7 @@
 #   - jq unavailable                            → log_skip diagnostic, emit nothing, exit 0
 #   - malformed JSON                            → fail-safe skip, exit 0
 #   - zero valid rules survive                  → EMPTY (no banner), exit 0
+#   - --ref unreadable                          → reason on stderr, emit nothing, exit 0
 #
 # --with-ids (OPT-IN, plan-time-rule-routing): when this EXACT token appears anywhere in argv, each
 #   rendered rule gains two extra lines — `  - id: <id>` and `  - enforcement: <advisory|must>` —
@@ -148,7 +149,16 @@
 #   is untouched. The Code Reviewer and the Phase 4.5 seam DO pass the flag (#431): the reviewer answers each
 #   rule BY ID in CODE_REVIEW_RESULT.house_rule_verdicts (agents/code-reviewer.md step 5c).
 #
-# Usage:  read-rules.sh [--with-ids] [touched-path ...]   (args are the ROUTING scope — see "PATH
+# --ref <git-ref> (OPT-IN): read .agent/rules/*.json AS OF that ref, through git objects ONLY
+#   (`git ls-tree` + `git cat-file blob`, regular blobs at depth 1 only — no symlink, no subdir), so a
+#   review of a PR is guided by the BASE's rules, never by rule files the PR itself edits. The blobs
+#   are copied into a private temp dir and fed to the SAME per-file loop below, so validation, dedup,
+#   supersession and routing are unchanged. An absent .agent/rules/ at the ref means no rules. A ref
+#   that cannot be read (missing value, `--ref=<x>`, a value starting with `-`, a repeated `--ref`, not
+#   a commit, a failed git read) emits NOTHING, prints the reason on stderr and exits 0 — it NEVER
+#   falls back to the working tree. Both tokens are removed from the routing scope.
+#
+# Usage:  read-rules.sh [--with-ids] [--ref <git-ref>] [touched-path ...]   (args are the ROUTING scope — see "PATH
 #                                             ROUTING" above; NO args = repo-wide. Prints applicable
 #                                             rules to stdout.)
 # Exit:   always 0; diagnostics go to stderr + .supervisor/logs/memory.log.
@@ -159,14 +169,28 @@ set -uo pipefail   # `set -e` intentionally omitted — a read must NEVER fail i
 # other positional (in order) as a touched path. A rotate — not an array — because an EMPTY array
 # expansion is an unbound-variable error under `set -u` on bash 3.2, while `"$@"` is safe when empty.
 WITH_IDS=0
+REF_MODE=0; REF=""; REF_ARG_ERR=""
 _rr_n=$#
 _rr_i=0
 while [ "$_rr_i" -lt "$_rr_n" ]; do
   _rr_a="$1"; shift
   if [ "$_rr_a" = "--with-ids" ]; then
     WITH_IDS=1
+  elif [ "$_rr_a" = "--ref" ]; then
+    # --ref consumes the NEXT argument as its value (see the header). Every malformed shape is
+    # recorded, never guessed at: it later makes the read emit nothing.
+    [ "$REF_MODE" -eq 0 ] || REF_ARG_ERR="--ref given more than once"
+    REF_MODE=1
+    if [ $((_rr_i + 1)) -lt "$_rr_n" ]; then
+      REF="$1"; shift; _rr_i=$((_rr_i + 1))
+    else
+      REF_ARG_ERR="--ref needs a value"
+    fi
   else
-    set -- "$@" "$_rr_a"
+    case "$_rr_a" in
+      --ref=*) REF_MODE=1; REF_ARG_ERR="use '--ref <git-ref>', not '--ref=<git-ref>'" ;;
+      *) set -- "$@" "$_rr_a" ;;
+    esac
   fi
   _rr_i=$((_rr_i + 1))
 done
@@ -191,6 +215,59 @@ log_note() {
   # putting it on stderr would spam an interactive caller's terminal for normal, correct behaviour.
   # The ambiguous / fail-OPEN paths still use log_skip (stderr + log) — those a caller should see.
   printf '[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" "$1" >> "$LOG" 2>/dev/null || true
+}
+
+# One EXIT cleanup for every temp file (each is "" until created) and the --ref temp dir.
+REF_TMP=""; REF_WHY=""
+files_list=""; combined=""; valid_lines=""; skip_lines=""; render=""
+rr_cleanup() {
+  rm -f "$files_list" "$combined" "$valid_lines" "$skip_lines" "$render" 2>/dev/null
+  [ -z "$REF_TMP" ] || rm -rf "$REF_TMP" 2>/dev/null
+}
+trap rr_cleanup EXIT
+
+# rr_ref_files — the --ref source (see the header). Prints one temp-file path per rule file, in
+# LC_ALL=C order of the rule file's name, each file holding that blob's bytes; sets REF_LABEL[n] (1-based)
+# to "<ref>:<path>" for diagnostics. Returns 1 with REF_WHY set when the ref cannot be read. Untrusted
+# tree entry names never become a file name: the copies are numbered. git never reads fd 0 here.
+rr_ref_files() {
+  [ -z "$REF_ARG_ERR" ] || { REF_WHY="$REF_ARG_ERR"; return 1; }
+  case "$REF" in
+    "") REF_WHY="empty ref"; return 1 ;;
+    -*) REF_WHY="a ref may not start with '-'"; return 1 ;;
+  esac
+  local commit ent mode rest typ oid path name n=0 f
+  commit="$(git rev-parse --verify --quiet "${REF}^{commit}" 2>/dev/null </dev/null)" || commit=""
+  [ -n "$commit" ] || { REF_WHY="not a readable commit"; return 1; }
+  REF_TMP="$(mktemp -d 2>/dev/null)" || REF_TMP=""
+  [ -n "$REF_TMP" ] || { REF_WHY="cannot create a temp dir"; return 1; }
+  git ls-tree -z --full-tree "$commit" -- "$RULES_DIR/" > "$REF_TMP/tree" 2>/dev/null </dev/null \
+    || { REF_WHY="git ls-tree failed"; return 1; }
+  : > "$REF_TMP/names"
+  # Entry shape: "<mode> SP <type> SP <oid> TAB <path>", NUL-terminated (-z: never quoted).
+  while IFS= read -r -d '' ent; do
+    mode="${ent%% *}"; rest="${ent#* }"; typ="${rest%% *}"; rest="${rest#* }"
+    oid="${rest%%$'\t'*}"; path="${rest#*$'\t'}"
+    [ "$typ" = "blob" ] || continue
+    case "$mode" in 100644|100755) ;; *) continue ;; esac   # regular blobs only (no symlink)
+    case "$oid" in ""|*[!0-9a-f]*) continue ;; esac
+    name="${path#"$RULES_DIR"/}"
+    case "$name" in
+      */*) continue ;;
+      *$'\n'*|*$'\t'*) log_skip "read-rules: --ref ${REF}: skipping a rule file whose name holds a tab or newline"; continue ;;
+      *.json) printf '%s\t%s\n' "$name" "$oid" >> "$REF_TMP/names" ;;
+    esac
+  done < "$REF_TMP/tree"
+  env LC_ALL=C sort "$REF_TMP/names" > "$REF_TMP/names.sorted" 2>/dev/null \
+    || { REF_WHY="sort failed"; return 1; }
+  while IFS=$'\t' read -r name oid; do
+    n=$((n + 1)); f="$REF_TMP/$(printf '%05d' "$n").json"
+    git cat-file blob "$oid" > "$f" 2>/dev/null </dev/null \
+      || { REF_WHY="cannot read $RULES_DIR/$name"; return 1; }
+    REF_LABEL[$n]="${REF}:$RULES_DIR/$name"
+    printf '%s\n' "$f"
+  done < "$REF_TMP/names.sorted"
+  return 0
 }
 
 # US (unit separator, 0x1F) is the intra-cell delimiter for the ROUTE cell that jq emits: a rule's
@@ -280,10 +357,18 @@ fi
 
 # 3. Collect rule files in LC_ALL=C repo-relative-path-sorted order (deterministic merge order).
 #    No matching files (or absent dir) → emit nothing, exit 0.
-files_list="$(mktemp)"; trap 'rm -f "$files_list" 2>/dev/null' EXIT
-# Use find (not a glob) so an empty/absent dir is a clean no-match, and sort under LC_ALL=C.
-env LC_ALL=C find "$RULES_DIR" -maxdepth 1 -type f -name '*.json' 2>/dev/null \
-  | env LC_ALL=C sort > "$files_list" 2>/dev/null || true
+files_list="$(mktemp)"
+if [ "$REF_MODE" -eq 1 ]; then
+  # --ref: the ref's blobs only. An unreadable ref is NOT "no rules from the working tree instead".
+  if ! rr_ref_files > "$files_list"; then
+    log_skip "read-rules: --ref ${REF}: ${REF_WHY} — emitting nothing (never the working tree)"
+    exit 0   # --ref unreadable: emit nothing, never the working tree
+  fi
+else
+  # Use find (not a glob) so an empty/absent dir is a clean no-match, and sort under LC_ALL=C.
+  env LC_ALL=C find "$RULES_DIR" -maxdepth 1 -type f -name '*.json' 2>/dev/null \
+    | env LC_ALL=C sort > "$files_list" 2>/dev/null || true
+fi
 [ -s "$files_list" ] || exit 0   # no *.json rule files → nothing to emit
 
 # 4. Merge + validate in TWO jq passes. Pass 1: a per-file loop reads each *.json file in sorted order
@@ -299,7 +384,7 @@ env LC_ALL=C find "$RULES_DIR" -maxdepth 1 -type f -name '*.json' 2>/dev/null \
 #    To keep injection safety AND ordering, we read each file in turn (as a positional jq argument) into
 #    one combined array, tagging each element with its (file_index, elem_index) so the "first-seen id"
 #    is deterministic.
-combined="$(mktemp)"; trap 'rm -f "$files_list" "$combined" 2>/dev/null' EXIT
+combined="$(mktemp)"
 : > "$combined"
 fidx=0
 while IFS= read -r rf; do
@@ -320,7 +405,7 @@ while IFS= read -r rf; do
   if [ -z "$rows" ]; then
     # Distinguish "valid but empty array" (no diagnostic needed) from "malformed / non-array".
     if ! jq -e 'type == "array"' "$rf" >/dev/null 2>&1; then
-      log_skip "read-rules: skipping malformed or non-array rule file: $rf"
+      log_skip "read-rules: skipping malformed or non-array rule file: ${REF_LABEL[$((fidx + 1))]:-$rf}"
     fi
   else
     printf '%s\n' "$rows" >> "$combined"
@@ -336,7 +421,6 @@ done < "$files_list"
 #    All untrusted fields stay inside jq; emitted cells were sanitized through the jq data model
 #    (newlines/tabs in a value can't break the framing because we gsub them out of rendered cells).
 valid_lines="$(mktemp)"; skip_lines="$(mktemp)"
-trap 'rm -f "$files_list" "$combined" "$valid_lines" "$skip_lines" 2>/dev/null' EXIT
 
 jq -rs '
   # route_spec($at) — normalize a rule s `applies_to` into the ROUTE CELL the shell s rule_applies()
@@ -493,7 +577,6 @@ jq -rs '
 : > "$skip_lines"
 rule_count=0
 render="$(mktemp)"; : > "$render"
-trap 'rm -f "$files_list" "$combined" "$valid_lines" "$skip_lines" "$render" 2>/dev/null' EXIT
 while IFS= read -r line; do
   case "$line" in
     SKIP$'\t'*) printf '%s\n' "${line#SKIP$'\t'}" >> "$skip_lines" ;;

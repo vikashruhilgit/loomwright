@@ -1232,6 +1232,7 @@
       ],
       "scripts": [
         "scripts/automate-budget.sh",
+        "scripts/classify-risk.sh",
         "scripts/notify-desktop.sh",
         "scripts/review-heal-next-step.sh",
         "scripts/send-webhook.sh"

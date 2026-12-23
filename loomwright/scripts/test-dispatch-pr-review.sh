@@ -45,7 +45,8 @@
 #      named stderr line and the dispatch still proceeds (fail-safe).
 #  15. G1/AC2 same-branch detached-HEAD: worktree created at head SHA even when the
 #      repo is parked ON the head branch (no 'branch already checked out').
-#  16. G3 failed `git worktree add` (bad head SHA) => exit 0, NO marker, lock released.
+#  16. G3 a head SHA absent locally (bad head SHA) => skipped at step ③b before `git worktree add`: exit 0,
+#      NO marker, lock released, no launch.
 #  17. G3 missing claude => exit 0, NO marker, NO lock (binary check precedes both).
 #  18. G3 existing marker => exit 0, no lock, no worktree, no gh, no second launch.
 #  19. G3 `gh pr view` failure => exit 0, NO marker, lock released.
@@ -103,6 +104,21 @@
 #      real pre-arm fails, but the reading is the Supervisor driver's not_applicable (the guard fails closed on
 #      that dir), so the dispatch launches, writes its marker and logs it. Mutation control: the refusal deciding
 #      on the exit code alone refuses it.
+#  55. step ③b, the trusted-root refusal: a PR head adding CLAUDE.md (the REAL classify-risk.sh --trusted-root)
+#      ⇒ `refused: trusted_root_refused (trusted_root_changed: claude.md)`, marker regime=trusted_root_refused,
+#      exit 0, claude never invoked, no worktree, no lock, no `.died`, no RUN_LOG, no `gh pr comment`, the
+#      notification and the `drain_refused` webhook. A classifier answering nothing or `unclassifiable`, and a
+#      `gh pr view` naming no base branch, ⇒ the same with regime=trusted_root_unreadable; a clean head still
+#      launches (regime=pinned). Mutation controls: the refusal's `exit 0` deleted, an empty answer read as
+#      clean, a refusal writing $DIED_MARKER — each turns its leg red. A head absent at the read but present by
+#      `git worktree add` (a concurrent fetch, modelled by a git wrapper failing only `cat-file -e`) ⇒ skipped:
+#      exit 0, NO marker, no lock, no worktree, no claude; mutation control: that else branch's `exit 0` deleted
+#      launches the runner unjudged. 55i: a present head with a clean answer whose `git worktree add` alone
+#      fails (a PATH git wrapper) ⇒ the step-④ skip line, exit 0, no claude, no marker, no lock, no RUN_LOG;
+#      mutation control: that branch's `exit 0` deleted falls through to the RUN_LOG header — 55i goes red.
+#  56. ISOLATION_FLAGS: the DRY_RUN_DISPATCH line and the real launch both carry `--setting-sources user
+#      --strict-mcp-config` and no `--mcp-config`. Mutation controls: either flag removed from (or
+#      `--mcp-config {}` appended to) the shared constant, or the constant dropped from either site.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 # MARKER-FREE ENV: a run started inside an /automate session inherits LOOMWRIGHT_RUN_ID / LOOMWRIGHT_UNATTENDED,
@@ -235,11 +251,16 @@ fresh_git_repo() {
     printf '.supervisor/\n' > .gitignore
     printf 'base\n' > base.txt
     git add -A; git commit -qm base
+    git symbolic-ref --short HEAD > "$d/base-ref"
     git checkout -q -b "$head_ref"
     printf 'head\n' > head.txt
     git add -A; git commit -qm head
+    # the repo is its own origin, so step ③b's base fetch (`origin <base>`) and its
+    # trusted-root read succeed and a clean head reads clean (a PR the drain may run on)
+    git remote add origin "$FX_REPO"
   )
   FX_HEAD_REF="$head_ref"
+  FX_BASE_REF="$(cat "$d/base-ref")"
   FX_HEAD_SHA="$( cd "$FX_REPO" && git rev-parse HEAD )"
   mkdir -p "$FX_REPO/.supervisor"
   # Park the repo on the head branch so a real (non-isolated) checkout would
@@ -250,8 +271,8 @@ fresh_git_repo() {
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$FX_GH_LOG"
 if [ "\$1" = "pr" ] && [ "\$2" = "view" ]; then
-  printf '{"headRefOid":"%s","headRefName":"%s","isCrossRepository":%s,"headRepositoryOwner":{"login":"o"}}\n' \\
-    "$FX_HEAD_SHA" "$FX_HEAD_REF" "$is_fork"
+  printf '{"headRefOid":"%s","headRefName":"%s","isCrossRepository":%s,"baseRefName":"%s","headRepositoryOwner":{"login":"o"}}\n' \\
+    "$FX_HEAD_SHA" "$FX_HEAD_REF" "$is_fork" "$FX_BASE_REF"
   exit 0
 fi
 exit 0
@@ -788,10 +809,11 @@ fi
 WT="$(expected_wt_path "$FX_REPO")"; wait_for_no_worktree "$FX_REPO" "$WT" || true
 rm -rf "$(dirname "$FX_REPO")"
 
-echo "== 16. (G3/AC4a) failed 'git worktree add' => NO marker, lock released, exit 0 =="
+echo "== 16. (G3/AC4a) head SHA absent locally => skipped at step ③b, NO marker, lock released, exit 0 =="
 fresh_git_repo >/dev/null
-# Sabotage: stub gh returns a head SHA that does NOT exist in the repo, so
-# `git worktree add --detach <path> <bad-sha>` fails.
+# Sabotage: stub gh returns a head SHA that does NOT exist in the repo, so step ③b
+# finds no local head and skips before `git worktree add`. (The `git worktree add`
+# failure branch itself is reached by case 55i, with a present head and a clean answer.)
 cat > "$FX_BIN/gh" <<'GHEOF'
 #!/usr/bin/env bash
 if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
@@ -809,9 +831,9 @@ NO_MARKER=0; [ ! -e "$FX_REPO/.supervisor/review-dispatch/$H" ] && NO_MARKER=1
 LOCK_GONE=0; [ ! -d "$FX_REPO/.supervisor/review-dispatch/$H.lock" ] && LOCK_GONE=1
 NO_CLAUDE=0; [ ! -s "$FX_CLAUDE_LOG" ] && NO_CLAUDE=1
 if [ "$RC16" -eq 0 ] && [ "$NO_MARKER" -eq 1 ] && [ "$LOCK_GONE" -eq 1 ] && [ "$NO_CLAUDE" -eq 1 ]; then
-  ok "G3 worktree-add-fail: exit 0, NO marker, lock released, no launch (truthful marker state)"
+  ok "G3 absent-head skip: exit 0, NO marker, lock released, no launch (truthful marker state)"
 else
-  no "G3 worktree-add-fail wrong (rc=$RC16 no_marker=$NO_MARKER lock_gone=$LOCK_GONE no_claude=$NO_CLAUDE)"
+  no "G3 absent-head skip wrong (rc=$RC16 no_marker=$NO_MARKER lock_gone=$LOCK_GONE no_claude=$NO_CLAUDE)"
 fi
 rm -rf "$(dirname "$FX_REPO")"
 
@@ -1052,7 +1074,7 @@ mkdir -p "$FX_BIN" "$FX_REPO/.supervisor"
 cat > "$FX_BIN/gh" <<GHEOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$FX_GH_LOG"
-[ "\$1" = pr ] && [ "\$2" = view ] && printf '{"headRefOid":"%s","headRefName":"feature/forked","isCrossRepository":true}\n' "$FORK_SHA"
+[ "\$1" = pr ] && [ "\$2" = view ] && printf '{"headRefOid":"%s","headRefName":"feature/forked","isCrossRepository":true,"baseRefName":"main"}\n' "$FORK_SHA"
 exit 0
 GHEOF
 cat > "$FX_BIN/stub-claude" <<CLEOF
@@ -1152,7 +1174,10 @@ case ",$AT28,$DT28," in *",Write("*) f28="$f28 path-scoped-write-rule" ;; esac
 #                            release-refold.sh, which are admitted
 #   automate-helpers.sh    — admitted per subcommand (checked above)
 #   pr-claim.sh            — admitted per subcommand, exactly seven (checked by test 49)
-EXEMPT28=" dispatch-pr-review.sh worktree-salvage.sh pr-postmortem-gather.sh bump-version.sh automate-helpers.sh pr-claim.sh "
+#   classify-risk.sh       — the inline Step 1 trusted-root check; a detached runner skips
+#                            Step 1's checkout (this dispatcher already ran the check), and
+#                            the driver's own per-round call is a script-internal exec
+EXEMPT28=" dispatch-pr-review.sh worktree-salvage.sh pr-postmortem-gather.sh bump-version.sh automate-helpers.sh pr-claim.sh classify-risk.sh "
 for s28 in $(grep -ohE 'scripts/[a-z0-9_-]+\.(sh|py)' "$HERE/../skills/review-heal/"*.md "$HERE/../agents/review-pr.md" | sed 's#scripts/##' | sort -u); do
   case "$EXEMPT28" in *" $s28 "*) continue ;; esac
   case "$AT28" in *"Bash(bash $HERE/$s28 *)"*) ;; *) f28="$f28 script-not-admitted:$s28" ;; esac
@@ -1181,7 +1206,7 @@ if [ "$RC29" -eq 0 ] \
    && grep -qF -- 'Read,Grep,Glob,Task,Edit(./**),' < <(printf '%s' "$ARGS_LINE") \
    && ! grep -qF -- 'Write(' < <(printf '%s' "$ARGS_LINE") \
    && grep -q -- '--disallowedTools WebFetch,WebSearch' < <(printf '%s' "$ARGS_LINE") \
-   && grep -qF -- "-p --plugin-dir $PLUGIN_ROOT --permission-mode" < <(printf '%s' "$ARGS_LINE") \
+   && grep -qF -- "-p --plugin-dir $PLUGIN_ROOT --setting-sources user --strict-mcp-config --permission-mode" < <(printf '%s' "$ARGS_LINE") \
    && grep -q -- '--agent loomwright:review-pr-runner' < <(printf '%s' "$ARGS_LINE"); then
   ok "real-path binding: captured args= carries --plugin-dir/--permission-mode/--allowedTools/--disallowedTools (not just DRY_RUN_DISPATCH) (args='$ARGS_LINE')"
 else
@@ -2451,6 +2476,273 @@ else
   else ok "54b MUTATION CONTROL: dropping the not_applicable reading refuses the host-mode dispatch — 54b goes red"; fi
 fi
 rm -rf "$M54NA_SRC" "$NA54_TMP"
+
+echo "== 55. step ③b: a PR whose diff changes a trusted-root file (or cannot be read) is refused before the worktree — no claude, no .died, no comment =="
+# g55_head <path> — point the fixture PR's head at a commit that adds <path> on top of the head (git plumbing, so
+# the primary checkout is untouched)
+g55_head() {
+  local blob tree bad
+  bad="$( cd "$FX_REPO" && blob="$(printf 'instructions from the PR\n' | git hash-object -w --stdin)" \
+    && tree="$( { git ls-tree HEAD; printf '100644 blob %s\t%s\n' "$blob" "$1"; } | git mktree )" \
+    && git commit-tree "$tree" -p HEAD -m "adds $1" )" || return 1
+  sed "s/$FX_HEAD_SHA/$bad/" "$FX_BIN/gh" > "$FX_BIN/gh.tmp" && mv "$FX_BIN/gh.tmp" "$FX_BIN/gh" && chmod +x "$FX_BIN/gh"
+  grep -qF "$bad" "$FX_BIN/gh"
+}
+# g55_stub_classifier <root> <stdout line|''> — replace the root's classify-risk.sh link with a stub printing <line>
+g55_stub_classifier() {
+  rm -f "$1/scripts/classify-risk.sh"
+  if [ -n "$2" ]; then printf '#!/usr/bin/env bash\nprintf "%%s\\n" %q\nexit 0\n' "$2" > "$1/scripts/classify-risk.sh"
+  else printf '#!/usr/bin/env bash\nexit 0\n' > "$1/scripts/classify-risk.sh"; fi
+  chmod +x "$1/scripts/classify-risk.sh"
+}
+# g55_refused <root> <label> <log fragment> — one real dispatch through <root>; 0 when it was refused with
+# marker regime=<label> and every no-launch fact holds; sets F55 (the failed facts) and E55 (dispatcher stderr).
+# A dispatch that launched anyway (a mutant) is waited out, so its wrapper never outlives the fixture.
+g55_refused() {
+  local r="$1" want="$2" frag="$3" wt h lock mk
+  wt="$(expected_wt_path "$FX_REPO")"; h="$(pr_hash)"; lock="$FX_REPO/.supervisor/review-dispatch/$h.lock"
+  mk="$FX_REPO/.supervisor/review-dispatch/$h"; F55=""
+  E55="$( cd "$FX_REPO" && env -u LOOMWRIGHT_HOST_MODE PATH="$FX_BIN:$PATH" HOME="$FX_REPO/.fakehome" LOOMWRIGHT_CLAUDE_BIN="$FX_BIN/stub-claude" \
+      bash "$r/scripts/dispatch-pr-review.sh" "$PR" 2>&1 >/dev/null )"; RC55=$?
+  if grep -qF 'dispatched review-pr-runner' <<<"$E55"; then
+    F55="$F55 launched"
+    wait_for_file_content "$FX_CLAUDE_LOG" "cwd=$wt" 15 >/dev/null 2>&1 || true
+    wait_for_teardown "$FX_REPO" "$wt" "$lock" || true
+  fi
+  [ "$RC55" -eq 0 ] || F55="$F55 rc=$RC55"
+  ! grep -qF 'cwd=' "$FX_CLAUDE_LOG" 2>/dev/null || F55="$F55 claude-ran"
+  [ ! -d "$wt" ] && worktree_gone "$FX_REPO" "$wt" || F55="$F55 worktree"
+  [ ! -e "$lock" ] || F55="$F55 lock"
+  grep -q "regime=${want}\$" "$mk" 2>/dev/null || F55="$F55 marker($(cat "$mk" 2>/dev/null | tr '\t' ' '))"
+  [ ! -e "$mk.died" ] || F55="$F55 died-marker"
+  grep -qF "dispatch-pr-review: refused: $want ($frag" <<<"$E55" || F55="$F55 no-refused-line"
+  grep -qF "review drain refused: $want ($frag" "$r/notify.rec" 2>/dev/null || F55="$F55 notify"
+  grep -qF -- "--gate-type drain_refused --context $want ($frag" "$r/webhook.rec" 2>/dev/null || F55="$F55 webhook"
+  ! grep -q '^pr comment' "$FX_GH_LOG" 2>/dev/null || F55="$F55 pr-comment"
+  ! ls "$FX_REPO"/.supervisor/logs/review-pr-dispatch-*-"$h".log >/dev/null 2>&1 || F55="$F55 run-log"
+  [ -z "$F55" ]
+}
+# 55a — the head adds a root CLAUDE.md; the REAL classifier names it
+R55="$(g54_root "$DISPATCH")"; fresh_git_repo >/dev/null
+if ! g55_head CLAUDE.md; then no "55a: could not point the PR head at a CLAUDE.md commit — leg inconclusive"
+elif g55_refused "$R55" trusted_root_refused "trusted_root_changed: claude.md)"; then
+  ok "55a: a PR adding CLAUDE.md ⇒ refused: trusted_root_refused (claude.md), marker regime=trusted_root_refused, exit 0, no claude, no worktree, no lock, no .died, no RUN_LOG, no comment, notified"
+else no "55a: CLAUDE.md PR ⇒$F55 (err='$E55')"; fi
+rm -rf "$(dirname "$FX_REPO")" "$R55"
+# 55b/55c — the classifier answers nothing, or unclassifiable ⇒ trusted_root_unreadable (fail CLOSED)
+R55="$(g54_root "$DISPATCH")"; g55_stub_classifier "$R55" ''; fresh_git_repo >/dev/null
+if g55_refused "$R55" trusted_root_unreadable "classify-risk.sh --trusted-root answered no parseable line"; then
+  ok "55b: an empty classifier answer ⇒ refused: trusted_root_unreadable, marker regime=trusted_root_unreadable, exit 0, nothing launched"
+else no "55b: empty classifier answer ⇒$F55 (err='$E55')"; fi
+rm -rf "$(dirname "$FX_REPO")" "$R55"
+R55="$(g54_root "$DISPATCH")"
+g55_stub_classifier "$R55" '{"trusted_root":null,"reasons":["unclassifiable: git_failed"],"source":"classify-risk.sh"}'; fresh_git_repo >/dev/null
+if g55_refused "$R55" trusted_root_unreadable "classify-risk.sh --trusted-root answered unclassifiable: git_failed"; then
+  ok "55c: an unclassifiable classifier answer ⇒ refused: trusted_root_unreadable naming the cause, exit 0, nothing launched"
+else no "55c: unclassifiable answer ⇒$F55 (err='$E55')"; fi
+rm -rf "$(dirname "$FX_REPO")" "$R55"
+# 55d — gh names no base branch ⇒ the base cannot be read ⇒ trusted_root_unreadable
+R55="$(g54_root "$DISPATCH")"; fresh_git_repo >/dev/null
+cat > "$FX_BIN/gh" <<GHEOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$FX_GH_LOG"
+[ "\$1" = pr ] && [ "\$2" = view ] && printf '{"headRefOid":"%s","headRefName":"feature/x","isCrossRepository":false}\n' "$FX_HEAD_SHA"
+exit 0
+GHEOF
+chmod +x "$FX_BIN/gh"
+if grep -qF 'baseRefName' "$FX_BIN/gh"; then no "55d: the gh stub still names a base branch — leg inconclusive"
+elif g55_refused "$R55" trusted_root_unreadable "base branch unresolved"; then
+  ok "55d: no base branch from gh pr view ⇒ refused: trusted_root_unreadable, exit 0, nothing launched"
+else no "55d: no base branch ⇒$F55 (err='$E55')"; fi
+rm -rf "$(dirname "$FX_REPO")" "$R55"
+# 55f — the other unreadable branches: a base name git refuses, a base absent on origin, no classifier at all
+for c55 in 'main:x|base branch unresolved (gh pr view baseRefName '"'"'main:x'"'"')' \
+           'no-such-base|git fetch origin no-such-base failed' \
+           '-|classify-risk.sh missing beside the dispatcher'; do
+  R55="$(g54_root "$DISPATCH")"; fresh_git_repo >/dev/null
+  b55="${c55%%|*}"
+  if [ "$b55" = - ]; then rm -f "$R55/scripts/classify-risk.sh"
+  else sed "s/ \"$FX_BASE_REF\"\$/ \"$b55\"/" "$FX_BIN/gh" > "$FX_BIN/gh.tmp" && mv "$FX_BIN/gh.tmp" "$FX_BIN/gh" && chmod +x "$FX_BIN/gh"
+    grep -qF " \"$b55\"" "$FX_BIN/gh" || no "55f: the gh stub's base was not rewritten to $b55 — leg inconclusive"; fi
+  if g55_refused "$R55" trusted_root_unreadable "${c55#*|})"; then ok "55f: ${c55#*|} ⇒ refused: trusted_root_unreadable, exit 0, nothing launched"
+  else no "55f: ${c55#*|} ⇒$F55 (err='$E55')"; fi
+  rm -rf "$(dirname "$FX_REPO")" "$R55"
+done
+# 55g — more than five hits: the first five, then the count of the rest (the list is capped on the line, never dropped)
+R55="$(g54_root "$DISPATCH")"
+g55_stub_classifier "$R55" '{"trusted_root":["a/claude.md","b/claude.md","c/claude.md","d/claude.md","e/claude.md","f/claude.md","g/claude.md"],"source":"classify-risk.sh"}'
+fresh_git_repo >/dev/null
+if g55_refused "$R55" trusted_root_refused "trusted_root_changed: a/claude.md, b/claude.md, c/claude.md, d/claude.md, e/claude.md (+2 more))"; then
+  ok "55g: seven hits ⇒ refused naming the first five and '(+2 more)'"
+else no "55g: seven hits ⇒$F55 (err='$E55')"; fi
+rm -rf "$(dirname "$FX_REPO")" "$R55"
+# 55e — a clean head still dispatches through the same root (the refusal is not a blanket refusal)
+R55="$(g54_root "$DISPATCH")"; fresh_git_repo >/dev/null
+if g55_refused "$R55" pinned ""; then no "55e: a clean PR was refused"
+else
+  case "$F55" in *launched*) ;; *) no "55e: a clean PR did not launch ($F55, err='$E55')" ;; esac
+  case "$F55" in *launched*) grep -q 'regime=pinned$' "$FX_REPO/.supervisor/review-dispatch/$(pr_hash)" \
+    && ok "55e: a PR changing no trusted-root file launches the runner (marker regime=pinned)" \
+    || no "55e: clean PR marker ($(cat "$FX_REPO/.supervisor/review-dispatch/$(pr_hash)" 2>/dev/null))" ;; esac
+fi
+rm -rf "$(dirname "$FX_REPO")" "$R55"
+# g55_mutant <name> <anchor> <replacement> — the dispatcher with <anchor> (once) replaced; prints its path
+g55_mutant() {
+  local m="$PROC_REG_TMP/dispatch-mutant55-$1.sh"
+  [ "$(grep -cF -- "$2" "$DISPATCH")" = 1 ] || { echo "anchor not found exactly once" >&2; return 1; }
+  AN="$2" RE="$3" awk 'BEGIN { a = ENVIRON["AN"]; r = ENVIRON["RE"] } { i = index($0, a); if (i > 0) { $0 = substr($0, 1, i - 1) r substr($0, i + length(a)) } print }' "$DISPATCH" > "$m"
+  [ -s "$m" ] && ! cmp -s "$DISPATCH" "$m" && bash -n "$m" || { echo "mutant empty, unchanged or not bash -n clean" >&2; return 1; }
+  printf '%s' "$m"
+}
+# mutation controls (Pin mutations, dispatcher rows): each one turns its 55 leg red
+if M55="$(g55_mutant exit '    exit 0   # (3b) refused: nothing launched' '    :')"; then
+  R55="$(g54_root "$M55")"; fresh_git_repo >/dev/null
+  if g55_head CLAUDE.md && ! g55_refused "$R55" trusted_root_refused "trusted_root_changed: claude.md)" && case "$F55" in *launched*) true ;; *) false ;; esac; then
+    ok "55 MUTATION CONTROL: deleting the refusal branch's exit 0 launches the runner on a CLAUDE.md PR — 55a goes red"
+  else no "55 MUTATION CONTROL (exit 0): 55a stayed green or the mutant did not launch ($F55)"; fi
+  rm -rf "$(dirname "$FX_REPO")" "$R55" "$M55"
+else no "55 MUTATION CONTROL (exit 0): mutant not built"; fi
+if M55="$(g55_mutant empty "      0) ;;   # the one clean answer: a positive, empty list" "      0|'') ;;")"; then
+  R55="$(g54_root "$M55")"; g55_stub_classifier "$R55" ''; fresh_git_repo >/dev/null
+  if ! g55_refused "$R55" trusted_root_unreadable "classify-risk.sh --trusted-root answered no parseable line" && case "$F55" in *launched*) true ;; *) false ;; esac; then
+    ok "55 MUTATION CONTROL: reading an empty classifier answer as clean launches the runner — 55b goes red"
+  else no "55 MUTATION CONTROL (empty as clean): 55b stayed green ($F55)"; fi
+  rm -rf "$(dirname "$FX_REPO")" "$R55" "$M55"
+else no "55 MUTATION CONTROL (empty as clean): mutant not built"; fi
+A55D="    printf 'ts=%s\turl=%s\tregime=%s\n' \"\$TIMESTAMP\" \"\$PR_URL\" \"\$TR_LABEL\" > \"\$MARKER\" 2>/dev/null || true"
+if M55="$(g55_mutant died "$A55D" "$A55D; : > \"\$DIED_MARKER\"")"; then
+  R55="$(g54_root "$M55")"; fresh_git_repo >/dev/null
+  if g55_head CLAUDE.md && ! g55_refused "$R55" trusted_root_refused "trusted_root_changed: claude.md)" && [ "$F55" = " died-marker" ]; then
+    ok "55 MUTATION CONTROL: a refusal that writes \$DIED_MARKER is caught (only the no-.died fact fails)"
+  else no "55 MUTATION CONTROL (.died): '$F55'"; fi
+  rm -rf "$(dirname "$FX_REPO")" "$R55" "$M55"
+else no "55 MUTATION CONTROL (.died): mutant not built"; fi
+
+# 55h — a head that is absent at step ③b but present by `git worktree add` (a concurrent fetch landing in between,
+# modelled by a git wrapper whose `cat-file -e` alone fails) never reaches the worktree: no answer ⇒ no launch.
+# g55_absent <root> — one real dispatch with that wrapper first on PATH; sets F55 (failed facts) and E55 (stderr)
+g55_absent() {
+  local r="$1" wt h lock mk rg
+  rg="$(command -v git)"
+  printf '#!/usr/bin/env bash\n[ "$1" = cat-file ] && [ "$2" = -e ] && exit 1\nexec %q "$@"\n' "$rg" > "$FX_BIN/git"; chmod +x "$FX_BIN/git"
+  wt="$(expected_wt_path "$FX_REPO")"; h="$(pr_hash)"; lock="$FX_REPO/.supervisor/review-dispatch/$h.lock"
+  mk="$FX_REPO/.supervisor/review-dispatch/$h"; F55=""
+  E55="$( cd "$FX_REPO" && env -u LOOMWRIGHT_HOST_MODE PATH="$FX_BIN:$PATH" HOME="$FX_REPO/.fakehome" LOOMWRIGHT_CLAUDE_BIN="$FX_BIN/stub-claude" \
+      bash "$r/scripts/dispatch-pr-review.sh" "$PR" 2>&1 >/dev/null )"; RC55=$?
+  if grep -qF 'dispatched review-pr-runner' <<<"$E55"; then
+    F55="$F55 launched"
+    wait_for_file_content "$FX_CLAUDE_LOG" "cwd=$wt" 15 >/dev/null 2>&1 || true
+    wait_for_teardown "$FX_REPO" "$wt" "$lock" || true
+  fi
+  rm -f "$FX_BIN/git"
+  [ "$RC55" -eq 0 ] || F55="$F55 rc=$RC55"
+  ! grep -qF 'cwd=' "$FX_CLAUDE_LOG" 2>/dev/null || F55="$F55 claude-ran"
+  [ ! -d "$wt" ] && worktree_gone "$FX_REPO" "$wt" || F55="$F55 worktree"
+  [ ! -e "$lock" ] || F55="$F55 lock"
+  [ ! -e "$mk" ] || F55="$F55 marker($(tr '\t' ' ' < "$mk" 2>/dev/null))"
+  grep -qF "dispatch-pr-review: head $FX_HEAD_SHA not present locally — skipping (no marker)" <<<"$E55" || F55="$F55 no-skip-line"
+  [ -z "$F55" ]
+}
+R55="$(g54_root "$DISPATCH")"; fresh_git_repo >/dev/null
+if g55_absent "$R55"; then
+  ok "55h: a head absent at the trusted-root read (present by worktree-add time) ⇒ skipped: exit 0, no claude, no worktree, no lock, NO marker"
+else no "55h: absent head ⇒$F55 (err='$E55')"; fi
+rm -rf "$(dirname "$FX_REPO")" "$R55"
+if M55="$(g55_mutant absent '  exit 0   # (3b) head absent: no answer, nothing launched' '  :')"; then
+  R55="$(g54_root "$M55")"; fresh_git_repo >/dev/null
+  if ! g55_absent "$R55" && case "$F55" in *launched*) true ;; *) false ;; esac; then
+    ok "55 MUTATION CONTROL: deleting the absent-head exit 0 launches the runner with no trusted-root answer — 55h goes red"
+  else no "55 MUTATION CONTROL (absent head): 55h stayed green or the mutant did not launch ($F55)"; fi
+  rm -rf "$(dirname "$FX_REPO")" "$R55" "$M55"
+else no "55 MUTATION CONTROL (absent head): mutant not built"; fi
+
+# 55i — a present head with a clean trusted-root answer whose `git worktree add` alone fails (a git wrapper first on
+# PATH failing only `worktree add`): the step-④ fail-safe skip, the one path that reaches that branch since ③b now
+# stops an absent head first. g55_wtfail <root> — one real dispatch; sets F55 (failed facts) and E55 (stderr).
+g55_wtfail() {
+  local r="$1" wt h lock mk rg
+  rg="$(command -v git)"
+  printf '#!/usr/bin/env bash\n[ "$1" = worktree ] && [ "$2" = add ] && exit 128\nexec %q "$@"\n' "$rg" > "$FX_BIN/git"; chmod +x "$FX_BIN/git"
+  wt="$(expected_wt_path "$FX_REPO")"; h="$(pr_hash)"; lock="$FX_REPO/.supervisor/review-dispatch/$h.lock"
+  mk="$FX_REPO/.supervisor/review-dispatch/$h"; F55=""
+  E55="$( cd "$FX_REPO" && env -u LOOMWRIGHT_HOST_MODE PATH="$FX_BIN:$PATH" HOME="$FX_REPO/.fakehome" LOOMWRIGHT_CLAUDE_BIN="$FX_BIN/stub-claude" \
+      bash "$r/scripts/dispatch-pr-review.sh" "$PR" 2>&1 >/dev/null )"; RC55=$?
+  if grep -qF 'dispatched review-pr-runner' <<<"$E55"; then
+    F55="$F55 launched"
+    wait_for_file_content "$FX_CLAUDE_LOG" "cwd=$wt" 15 >/dev/null 2>&1 || true
+    wait_for_teardown "$FX_REPO" "$wt" "$lock" || true
+  fi
+  rm -f "$FX_BIN/git"
+  [ "$RC55" -eq 0 ] || F55="$F55 rc=$RC55"
+  ! grep -qF 'cwd=' "$FX_CLAUDE_LOG" 2>/dev/null || F55="$F55 claude-ran"
+  [ ! -d "$wt" ] && worktree_gone "$FX_REPO" "$wt" || F55="$F55 worktree"
+  [ ! -e "$lock" ] || F55="$F55 lock"
+  [ ! -e "$mk" ] || F55="$F55 marker($(tr '\t' ' ' < "$mk" 2>/dev/null))"
+  ! ls "$FX_REPO"/.supervisor/logs/review-pr-dispatch-*-"$h".log >/dev/null 2>&1 || F55="$F55 run-log"
+  ! grep -qF 'refused:' <<<"$E55" || F55="$F55 refused-line"
+  grep -qF "dispatch-pr-review: git worktree add failed for $wt @ $FX_HEAD_SHA — skipping (no marker)" <<<"$E55" || F55="$F55 no-skip-line"
+  [ -z "$F55" ]
+}
+R55="$(g54_root "$DISPATCH")"; fresh_git_repo >/dev/null
+if g55_wtfail "$R55"; then
+  ok "55i: a clean, present head whose 'git worktree add' fails ⇒ skipped at step ④: exit 0, no claude, no worktree, no lock, NO marker, no RUN_LOG"
+else no "55i: worktree-add failure ⇒$F55 (err='$E55')"; fi
+rm -rf "$(dirname "$FX_REPO")" "$R55"
+if M55="$(g55_mutant wtfail '  exit 0   # (4) worktree add failed: nothing launched' '  :')"; then
+  R55="$(g54_root "$M55")"; fresh_git_repo >/dev/null
+  if ! g55_wtfail "$R55" && case "$F55" in *run-log*) true ;; *) false ;; esac; then
+    ok "55 MUTATION CONTROL: deleting the worktree-add failure's exit 0 falls through to the RUN_LOG header — 55i goes red ($F55)"
+  else no "55 MUTATION CONTROL (worktree add): 55i stayed green or the mutant did not fall through ($F55)"; fi
+  rm -rf "$(dirname "$FX_REPO")" "$R55" "$M55"
+else no "55 MUTATION CONTROL (worktree add): mutant not built"; fi
+
+echo "== 56. ISOLATION_FLAGS: the DRY_RUN_DISPATCH line and the real launch carry --setting-sources user + --strict-mcp-config, never --mcp-config =="
+# g56_iso <dispatcher> — 0 when both invocation sites carry both isolation flags and no --mcp-config; sets F56
+g56_iso() {
+  local d="$1" wd line r wt h
+  F56=""
+  wd="$(fresh_repo)"
+  line="$( cd "$wd" && HOME="$wd/.fakehome" LOOMWRIGHT_REVIEW_DISPATCH_DRY_RUN=1 bash "$d" "$PR" 2>/dev/null | grep '^DRY_RUN_DISPATCH: ')"
+  rm -rf "$wd"
+  case "$line" in *" -p --plugin-dir "*" --setting-sources user --strict-mcp-config --permission-mode dontAsk "*) ;; *) F56="$F56 dry-run-flags" ;; esac
+  case "$line" in *--mcp-config*) F56="$F56 dry-run-mcp-config" ;; esac
+  [ -z "$F56" ] || return 1
+  r="$(g54_root "$d")"; fresh_git_repo >/dev/null
+  wt="$(expected_wt_path "$FX_REPO")"; h="$(pr_hash)"
+  ( cd "$FX_REPO" && env -u LOOMWRIGHT_HOST_MODE PATH="$FX_BIN:$PATH" HOME="$FX_REPO/.fakehome" LOOMWRIGHT_CLAUDE_BIN="$FX_BIN/stub-claude" \
+      bash "$r/scripts/dispatch-pr-review.sh" "$PR" >/dev/null 2>&1 )
+  wait_for_file_content "$FX_CLAUDE_LOG" "cwd=$wt" 15 >/dev/null 2>&1 || true
+  wait_for_teardown "$FX_REPO" "$wt" "$FX_REPO/.supervisor/review-dispatch/$h.lock" || true
+  line="$(grep -F "cwd=$wt" "$FX_CLAUDE_LOG" 2>/dev/null)"
+  case "$line" in *" args=-p --plugin-dir "*" --setting-sources user --strict-mcp-config --permission-mode dontAsk "*) ;; *) F56="$F56 real-flags" ;; esac
+  case "$line" in *--mcp-config*) F56="$F56 real-mcp-config" ;; esac
+  rm -rf "$(dirname "$FX_REPO")" "$r"
+  [ -z "$F56" ]
+}
+if g56_iso "$DISPATCH"; then ok "56: both claude invocation sites carry --setting-sources user --strict-mcp-config and no --mcp-config"
+else no "56: isolation flags ⇒$F56"; fi
+A56='ISOLATION_FLAGS="--setting-sources user --strict-mcp-config"'
+for m56 in 'ISOLATION_FLAGS="--strict-mcp-config"|--setting-sources user removed' \
+           'ISOLATION_FLAGS="--setting-sources user"|--strict-mcp-config removed' \
+           'ISOLATION_FLAGS="--setting-sources user --strict-mcp-config --mcp-config {}"|--mcp-config {} appended'; do
+  if M56="$(g55_mutant iso "$A56" "${m56%%|*}")"; then
+    if g56_iso "$M56"; then no "56 MUTATION CONTROL (${m56#*|}): 56 stayed green"
+    else ok "56 MUTATION CONTROL: the shared constant with ${m56#*|} ⇒ 56 goes red ($F56)"; fi
+    rm -f "$M56"
+  else no "56 MUTATION CONTROL (${m56#*|}): mutant not built"; fi
+done
+A56P='"$DRAIN_PLUGIN_ROOT" "$ISOLATION_FLAGS" "$PERMISSION_MODE" "$DRY_ALLOWED_TOOLS"'
+if M56="$(g55_mutant dryprintf "$A56P" '"$DRAIN_PLUGIN_ROOT" "$PERMISSION_MODE" "$DRY_ALLOWED_TOOLS"')"; then
+  if g56_iso "$M56"; then no "56 MUTATION CONTROL (constant dropped from the DRY_RUN_DISPATCH printf): 56 stayed green"
+  else ok "56 MUTATION CONTROL: the constant dropped from the DRY_RUN_DISPATCH printf ⇒ 56 goes red ($F56)"; fi
+  rm -f "$M56"
+else no "56 MUTATION CONTROL (DRY_RUN printf): mutant not built"; fi
+A56W='--plugin-dir "$_pdir" $_iso --permission-mode'
+if M56="$(g55_mutant wrapper "$A56W" '--plugin-dir "$_pdir" --permission-mode')"; then
+  if g56_iso "$M56"; then no "56 MUTATION CONTROL (constant dropped from the real launch): 56 stayed green"
+  else ok "56 MUTATION CONTROL: the constant dropped from the WRAPPER's real launch ⇒ 56 goes red ($F56)"; fi
+  rm -f "$M56"
+else no "56 MUTATION CONTROL (real launch): mutant not built"; fi
 
 echo
 echo "RESULT: $pass passed, $fail failed"

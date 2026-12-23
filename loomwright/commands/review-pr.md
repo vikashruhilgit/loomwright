@@ -47,7 +47,9 @@ A detached drain (`review-pr-runner` launched by `scripts/dispatch-pr-review.sh`
 
 ## What This Does
 
-1. **PR-URL → branch resolution.** `HEAD_REF=$(gh pr view <pr-url> --json headRefName --jq '.headRefName')`; `git fetch origin "$HEAD_REF"`; `git checkout "$HEAD_REF"`.
+1. **PR-URL → branch resolution.** `HEAD_REF=$(gh pr view <pr-url> --json headRefName --jq '.headRefName')`. Under `--until-mergeable`, check the PR's trusted-root files first, on fetched refs and before any checkout (`<base>`, `<n>`, `<head-sha>`: `gh pr view <pr-url> --json baseRefName,number,headRefOid`): `git fetch origin "+refs/heads/<base>:refs/remotes/origin/<base>" "refs/pull/<n>/head"`, then `bash "${CLAUDE_PLUGIN_ROOT}/scripts/classify-risk.sh" --trusted-root "origin/<base>" <head-sha>`.
+   Only a clean answer (one line whose `trusted_root` is `[]`) goes on to the checkout. Any other answer (a path list, `null`, empty or unreadable output) skips the checkout and still starts the driver (step 1 of the `--until-mergeable` section below): it refuses at its first `round`, ending `ESCALATED` `trusted_root_changed` / `trusted_root_unreadable` with its one PR comment, so no review session runs on instructions the PR supplies.
+   Then `git fetch origin "$HEAD_REF"`; `git checkout "$HEAD_REF"`.
 2. **Bounded review→fix→re-review loop** (default 3 iterations):
    - `Task(loomwright:code-reviewer)` reviews the PR-branch diff (`CODE_REVIEW_RESULT` v3, `review_mode: diff_review`).
    - **PASS** → done. The diff is clean. **Does NOT merge** — the PR is left open for a human.

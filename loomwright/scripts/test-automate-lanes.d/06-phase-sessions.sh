@@ -535,6 +535,42 @@ if ! cmp -s "$HERE/automate-lanes.d/phase.sh" "$NU_FX/loomwright/scripts/automat
 else bad "AN37m no-unset mutant not built"; fi
 rm -rf "$NU_FX"
 
+# AN38 (drain refuses a trusted-root change, AC15): the drain phase session loads the user's settings only —
+# its argv carries --setting-sources user and --strict-mcp-config, and still --plugin-dir and the relay --settings;
+# the launch-pad and supervisor phases carry no --setting-sources (their flags, and every lane's, are unchanged).
+# One mutation control each: the drain-only line deleted, and its drain gate dropped.
+iso_args() { # <script> <phase> — the ARGS line of one fresh <phase> launch through <script>
+  bash "$1" phase-launch "$RFC" "$2" --owner-command "$PHOWN" --coordinator-session sess-coord -- "/loomwright:x $2" >/dev/null 2>&1
+  wait_gone "$P"
+  grep '^ARGS' "$STUB_LOG" | tail -1
+}
+iso_drain_ok() { # <ARGS line> — 0 when the drain's isolation flags are all there
+  case "$1" in *"[--setting-sources] [user]"*) ;; *) return 1 ;; esac
+  case "$1" in *"[--strict-mcp-config]"*) ;; *) return 1 ;; esac
+  case "$1" in *"[--plugin-dir] ["*) ;; *) return 1 ;; esac
+  case "$1" in *"[--settings] [{\"hooks\":"*"relay-hook"*) ;; *) return 1 ;; esac
+}
+n38="$(claude_calls)"
+iso_dr="$(iso_args "$S" drain)"; iso_lp="$(iso_args "$S" launch-pad)"; iso_sv="$(iso_args "$S" supervisor)"
+check "AN38 three phase launches started three sessions" "$(claude_calls)" "$((n38 + 3))"
+if iso_drain_ok "$iso_dr"; then ok "AN38b the drain phase argv carries --setting-sources user, --strict-mcp-config, --plugin-dir and the relay --settings"
+else bad "AN38b drain phase isolation flags" "args [$(printf '%s' "$iso_dr" | head -c 600)]"; fi
+hasnt "AN38c the launch-pad phase carries no --setting-sources" "$iso_lp" "[--setting-sources]"
+hasnt "AN38d the supervisor phase carries no --setting-sources" "$iso_sv" "[--setting-sources]"
+has "AN38e … and the supervisor phase still carries --strict-mcp-config (LN_FLAGS, unchanged)" "$iso_sv" "[--strict-mcp-config]"
+ISO_LINE='[ "$PH_PHASE" = drain ] && flags+=(--setting-sources user)'
+if mk_mutant "$ISO_LINE"; then
+  if iso_drain_ok "$(iso_args "$MUT/automate-lanes.sh" drain)"; then bad "AN38m mutation (the drain-only --setting-sources line deleted) left the drain argv isolated"
+  else ok "AN38m mutation (the drain-only --setting-sources line deleted) ⇒ the drain argv lacks --setting-sources user"; fi
+else bad "AN38m drain-only line mutant not built"; fi
+if [ "$(grep -cF "$ISO_LINE" "$SB")" = 1 ]; then
+  AN="$ISO_LINE" RE='flags+=(--setting-sources user)' awk 'BEGIN { a = ENVIRON["AN"]; r = ENVIRON["RE"] } { i = index($0, a); if (i > 0) { $0 = substr($0, 1, i - 1) r substr($0, i + length(a)) } print }' "$SB" > "$MUT/automate-lanes.sh"
+fi
+if [ -s "$MUT/automate-lanes.sh" ] && ! cmp -s "$SB" "$MUT/automate-lanes.sh" && grep -qxF '  flags+=(--setting-sources user)' "$MUT/automate-lanes.sh" && bash -n "$MUT/automate-lanes.sh"; then
+  has "AN38n mutation (the drain gate dropped) ⇒ the launch-pad phase now carries --setting-sources (AN38c goes red)" \
+    "$(iso_args "$MUT/automate-lanes.sh" launch-pad)" "[--setting-sources] [user]"
+else bad "AN38n drain-gate mutant not built"; fi
+
 # AN-z: nothing this part started outlives it (AA-F12z closed part 05, before these launches)
 for p in $(tal_pgrep "$T" "_lane-run "); do kill -TERM "$p" 2>/dev/null; done
 i=0; while tal_pgrep "$T" "_lane-run " >/dev/null && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done

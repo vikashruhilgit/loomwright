@@ -9,6 +9,19 @@
 #   classify-risk.sh <base_ref> <head_ref> [--root <dir>] [--owner-policy]   # default --root .
 #   classify-risk.sh --paths <file> [--root <dir>] [--owner-policy]          # classify a path LIST (no diff), see below
 #   classify-risk.sh --kind-table                                            # print the heuristic as a markdown table
+#   classify-risk.sh --trusted-root <base_ref> <head_ref> [--root <dir>]     # ONLY the trusted-root paths, see below
+#
+# --trusted-root mode (the review-and-heal drain's refusal read): the trusted-root branch below alone, over the
+# same `--no-renames -z` diff and the same `trusted_root_hit` matcher — no generic class, no owner policy, no
+# project extension, no reason cap. ONE jq-built line, always exit 0:
+#   {"trusted_root": ["<lowercased path>", ...], "source": "classify-risk.sh"}   every hit, deduplicated, in diff order
+#   {"trusted_root": [], "source": "classify-risk.sh"}                           the diff changes no trusted-root file
+#   {"trusted_root": null, "reasons": ["unclassifiable: <reason>"], "source": "classify-risk.sh"}
+# The failure line carries the same closed reason set as the refs mode can reach before its project read
+# (bad_args, jq_missing, not_a_git_repo, bad_ref, git_failed), with the reason on stderr; `--paths` or
+# `--owner-policy` beside it is bad_args. "Clean" is a positive answer: a consumer reads empty stdout, an
+# unparseable line or `null` as unreadable, never as an empty list. A path holding a newline is listed whole;
+# one whose text after a newline itself begins `trusted-root: ` is listed as two entries (still a non-empty list).
 #
 # --owner-policy (gate-eval condition 6 passes it; owner decision R5 as amended 2026-12-22) — the script reads the
 # OWNER'S per-repo risk policy itself: the automation profile's `risk_paths` for --root's repo, through the sibling
@@ -119,8 +132,9 @@
 # anything but an explicit `false` (`PARK: high_risk_diff`) with no override of any kind, and the
 # Phase 4.5 lens treats `null` as "spawn the advisory pass" (the safe direction for an advisory lens is to run it).
 # The jq-less `jq_missing` object (and a `bad_args` seen before jq is known) is the ONE
-# shell-templated object in this file — fixed literals only, no caller text; every other object is
-# built with `jq --arg` / `--argjson`.
+# shell-templated object in this file (emit_templated, in the --trusted-root mode's shape when that
+# flag is given) — fixed literals only, no caller text; every other object is built with `jq --arg` /
+# `--argjson`.
 #
 # HONEST LIMITS: the match is pattern-based, not semantic — a comment or a variable containing
 # `token` trips (a); a path under `skills/` trips (b) however small the change. An ADDED line whose
@@ -206,6 +220,10 @@ bad_args=""
 paths_mode=""   # non-empty ⇒ --paths mode (D6): classify a path LIST, not a diff
 paths_file=""
 owner_flag=""   # non-empty ⇒ --owner-policy: read the owner's risk_paths (see the header)
+# non-empty ⇒ --trusted-root mode. Read from the whole argv before the parse, so a bad_args seen before the
+# flag still answers in this mode's shape.
+tr_mode=""
+for a in "$@"; do [ "$a" = "--trusted-root" ] && tr_mode=1; done
 while [ $# -gt 0 ]; do
   case "$1" in
     --kind-table) print_kind_table; exit 0 ;;
@@ -218,8 +236,9 @@ while [ $# -gt 0 ]; do
       paths_mode=1; paths_file="$2"; shift 2 ;;
     --paths=*) paths_mode=1; paths_file="${1#--paths=}"; shift ;;
     --owner-policy) owner_flag=1; shift ;;
+    --trusted-root) tr_mode=1; shift ;;
     -h|--help)
-      printf 'usage: %s <base_ref> <head_ref> [--root <dir>] [--owner-policy] | --paths <file> [--root <dir>] [--owner-policy] | --kind-table\n' "$SELF" >&2
+      printf 'usage: %s <base_ref> <head_ref> [--root <dir>] [--owner-policy] | --paths <file> [--root <dir>] [--owner-policy] | --trusted-root <base_ref> <head_ref> [--root <dir>] | --kind-table\n' "$SELF" >&2
       exit 0 ;;
     --*) bad_args="unknown option $1"; break ;;
     *)
@@ -236,6 +255,8 @@ if [ -n "$paths_mode" ]; then
 else
   [ -z "$bad_args" ] && [ "$npos" -lt 2 ] && bad_args="need <base_ref> and <head_ref>"
 fi
+[ -z "$bad_args" ] && [ -n "$tr_mode" ] && [ -n "$paths_mode" ] && bad_args="--trusted-root takes refs, not --paths"
+[ -z "$bad_args" ] && [ -n "$tr_mode" ] && [ -n "$owner_flag" ] && bad_args="--trusted-root takes no --owner-policy"
 [ -z "$bad_args" ] && [ -z "$root" ] && bad_args="--root must not be empty"
 [ -z "$bad_args" ] && [ -z "$paths_mode" ] && { [ -z "$base" ] || [ -z "$head" ]; } && bad_args="refs must not be empty"
 root="${root%/}"
@@ -246,6 +267,10 @@ root="${root%/}"
 # ---------------------------------------------------------------------------
 emit_templated() {
   # $1 = reason token (a fixed literal from this file, never caller text)
+  if [ -n "$tr_mode" ]; then
+    printf '{"trusted_root":null,"reasons":["unclassifiable: %s"],"source":"%s"}\n' "$1" "$SELF"
+    exit 0
+  fi
   printf '{"high_risk":null,"reasons":["unclassifiable: %s"],"changed_files":0,"changed_lines":0,"source":"%s"}\n' "$1" "$SELF"
   exit 0
 }
@@ -253,6 +278,10 @@ emit_templated() {
 if [ -n "$bad_args" ]; then
   printf '%s: unclassifiable — bad_args (%s)\n' "$SELF" "$bad_args" >&2
   if command -v jq >/dev/null 2>&1; then
+    if [ -n "$tr_mode" ]; then
+      jq -n -c --arg s "$SELF" '{trusted_root: null, reasons: ["unclassifiable: bad_args"], source: $s}'
+      exit 0
+    fi
     jq -n -c --arg s "$SELF" \
       '{high_risk: null, reasons: ["unclassifiable: bad_args"], changed_files: 0, changed_lines: 0, source: $s}'
     exit 0
@@ -268,6 +297,10 @@ fi
 emit_unclassifiable() {
   # $1 = reason token, $2 = detail (stderr only — never reaches the JSON)
   printf '%s: unclassifiable — %s (%s)\n' "$SELF" "$1" "$2" >&2
+  if [ -n "$tr_mode" ]; then
+    jq -n -c --arg r "unclassifiable: $1" --arg s "$SELF" '{trusted_root: null, reasons: [$r], source: $s}'
+    exit 0
+  fi
   jq -n -c --arg r "unclassifiable: $1" --arg s "$SELF" \
     '{high_risk: null, reasons: [$r], changed_files: 0, changed_lines: 0, source: $s}'
   exit 0
@@ -290,6 +323,11 @@ done
 
 tmp="$(mktemp -d 2>/dev/null)" || emit_unclassifiable "git_failed" "mktemp failed"
 trap 'rm -rf "$tmp"' EXIT
+# Reasons accumulate one per line in $tmp/reasons; dedupe + cap at the end.
+reason() { printf '%s\n' "$1" >> "$tmp/reasons"; }
+: > "$tmp/reasons"
+# --trusted-root skips every class but trusted-root: the region down to the trusted-root block is refs/--paths only.
+if [ -z "$tr_mode" ]; then
 # The refs-mode lines inside the two `if [ -z "$paths_mode" ]` blocks keep their top-level indentation:
 # test-classify-risk.sh's mutation controls anchor on it.
 if [ -z "$paths_mode" ]; then
@@ -328,11 +366,8 @@ changed_lines="$(grep -c . "$tmp/lines" || true)"; changed_lines="${changed_line
 tr '[:upper:]' '[:lower:]' < "$tmp/paths" > "$tmp/lpaths"
 
 # ---------------------------------------------------------------------------
-# Matching helpers. Reasons accumulate one per line in $tmp/reasons; dedupe + cap at the end.
+# Matching helpers.
 # ---------------------------------------------------------------------------
-reason() { printf '%s\n' "$1" >> "$tmp/reasons"; }
-: > "$tmp/reasons"
-
 # content_hits <literal> -> number of changed lines containing it, case-insensitive (0 on empty)
 content_hits() {
   [ -z "$1" ] && { echo 0; return; }
@@ -429,6 +464,7 @@ else
     done
   fi
 fi
+fi   # end of the refs/--paths-only region (--trusted-root resumes below)
 
 # ---------------------------------------------------------------------------
 # trusted-root — instruction / config surfaces. Its own path list: `--no-renames` reports BOTH
@@ -471,6 +507,18 @@ while IFS= read -r -d '' p; do
   [ -z "$p" ] && continue
   trusted_root_hit "$p" && reason "trusted-root: $p"
 done < "$tmp/ltrpaths"
+
+# --trusted-root: the hits alone (the only reasons this mode records) — uncapped, deduplicated, in diff order.
+# A line without the prefix continues the previous path (a path holding a newline), so no part of one is dropped.
+if [ -n "$tr_mode" ]; then
+  jq -R -s -c --arg s "$SELF" '
+    reduce (rtrimstr("\n") | split("\n")[]) as $l ([];
+      if ($l | startswith("trusted-root: ")) then . + [$l | ltrimstr("trusted-root: ")]
+      elif length > 0 then .[length - 1] += "\n" + $l else . end)
+    | reduce .[] as $p ([]; if any(.[]; . == $p) then . else . + [$p] end)
+    | {trusted_root: ., source: $s}' "$tmp/reasons"
+  exit 0
+fi
 
 # ---------------------------------------------------------------------------
 # --owner-policy only: protected files and gate-config park whatever the owner's list says. Protected is the
