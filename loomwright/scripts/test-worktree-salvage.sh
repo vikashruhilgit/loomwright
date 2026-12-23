@@ -133,10 +133,12 @@ AUDIT="$HERE/worktree-audit.sh"
 # arm script and the three files it sources: the dispatcher REFUSES a dispatch whose guard
 # pre-arm fails (`refused: test_guard_unarmed`, no marker), so a copy without them would
 # never reach the marker / launch / trap under test and every arm run against it would go
-# RED for that reason instead of the one it pins.
+# RED for that reason instead of the one it pins. It also needs session-isolation-lib.sh: the
+# dispatcher takes ISOLATION_FLAGS from it and, without it, launches nothing
+# (`ISOLATION_UNRESOLVED`, no marker) — the same wrong-reason RED.
 copy_guard_siblings() {
   local f
-  for f in guard-arm.sh run-root.sh host-mode.sh guard-backstop.sh classify-risk.sh; do cp "$HERE/$f" "$1/$f"; done
+  for f in guard-arm.sh run-root.sh host-mode.sh guard-backstop.sh classify-risk.sh session-isolation-lib.sh; do cp "$HERE/$f" "$1/$f"; done
 }
 ASYNC_SKILL="$HERE/../skills/async-orchestration/SKILL.md"
 ASYNC_FINALIZE="$HERE/../skills/async-orchestration/finalize.md"   # FINALIZE step 4 (split out, automate-speed/15)

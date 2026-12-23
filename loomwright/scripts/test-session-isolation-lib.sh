@@ -43,7 +43,8 @@ scan() {
         || echo "unsourced: $n does not source session-isolation-lib.sh"
       grep -qE '(^|[^A-Z_])ISOLATION_FLAGS="\$\{?LW_ISOLATION_FLAGS' <<<"$c" \
         || echo "diverged: $n does not take ISOLATION_FLAGS from LW_ISOLATION_FLAGS"
-      if grep -E '(^|[^A-Z_])ISOLATION_FLAGS="' <<<"$c" | grep -vE 'ISOLATION_FLAGS="(\$\{?LW_ISOLATION_FLAGS[^"]*)?"' | grep -q .; then
+      own="$(grep -E '(^|[^A-Z_])ISOLATION_FLAGS="' <<<"$c" | grep -vE 'ISOLATION_FLAGS="(\$\{?LW_ISOLATION_FLAGS[^"]*)?"' || true)"
+      if [ -n "$own" ]; then
         echo "diverged: $n assigns ISOLATION_FLAGS a value of its own"
       fi
     fi
