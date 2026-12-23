@@ -22,6 +22,7 @@ REVIEW_HEAL_RESULT:
   findings_dismissed: 0
   checks_waited: [ci, claude-review]
   termination_reason: sub_floor_converged
+  reviewed_sha: b2c3d4e5f60718293a4b5c6d7e8f901234567890
   claim: skipped_out_of_scope
   severity_floor: HIGH
   sub_floor_fixed: [{"finding":"load_config ignores the exit status of jq","source":"issue_comments","severity":"MEDIUM"}]

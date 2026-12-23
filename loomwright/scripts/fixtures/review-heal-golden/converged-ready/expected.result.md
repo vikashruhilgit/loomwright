@@ -22,6 +22,7 @@ REVIEW_HEAL_RESULT:
   findings_dismissed: 1
   checks_waited: [ci, claude-review]
   termination_reason: converged
+  reviewed_sha: a1b2c3d4e5f60718293a4b5c6d7e8f9012345678
   claim: skipped_out_of_scope
   severity_floor: HIGH
   rejected_instruction_like: 0

@@ -102,6 +102,57 @@ drv "$DRIVER"
   && ok "W: a confirm read still showing the pre-push head keeps waiting (--continue) on the pushed sha" \
   || no "W: lagging head in confirm ⇒ rcs $w_rcs/$RCV, $(printf '%s' "$OUT" | jq -c '{do, decision, termination_reason}' 2>/dev/null)"
 # --------------------------------------------------------------------------------------
+# H — READY names the live head (#1294, 2026-12-23: twice a push from outside the drain — the session's own base
+# catch-up — landed while the validate spawn was pending, after the wait had SETTLED on the round's head; the
+# drain still ended READY for that old head, so a head no review ever covered read as "ready"). READY is decided
+# only when the live head, read at the decision, is the head the round reviewed: a moved head costs another round
+# (counted against --max-rounds), and at the bound the run ends ESCALATED bound_hit, never READY.
+# --------------------------------------------------------------------------------------
+echo "H: READY names the live head"
+# the push lands while round 1's validate spawn is pending: round's read is A, every later read is B
+setup_case "$FIX/converged-ready"
+w_heads head-a.json head-b.json
+printf '%s\n' "SETTLED sha=$W_A required=green review_producing=settled" "SETTLED sha=$W_B required=green review_producing=settled" > "$C/seq/wait.lines"
+drv "$DRIVER" --start drain
+drv "$DRIVER" --result-file "$FIX/converged-ready/report-1.json"; h_first="$(printf '%s' "$OUT" | jq -r '.decision // .what' 2>/dev/null)"
+h_n=0
+while [ "$h_n" -lt 4 ] && { [ "$RCV" = 3 ] || [ "$(printf '%s' "$OUT" | jq -r '.what' 2>/dev/null)" = "validate findings" ]; }; do
+  h_n=$((h_n + 1))
+  if [ "$RCV" = 3 ]; then drv "$DRIVER"
+  else drv "$DRIVER" --result "$(printf '%s' "$OUT" | jq -c '{findings: [.findings[] | {id, verdict: "dismissed", finding: "load_config ignores the exit status of jq", reason: "already-addressed: src/widget.sh checks it", evidence: "src/widget.sh:42 checks jq exit status"}]}')"; fi
+done
+if [ "$h_first" != READY ] && [ "$(printf '%s' "$OUT" | jq -r '.decision')" = READY ] \
+   && grep -qx "  reviewed_sha: $W_B" < <(w_block) && grep -qx '  rounds: 2' < <(w_block) \
+   && grep -q "^wait $PR --sha $W_B " "$C/calls.log"; then
+  ok "H: a head moved after the round's wait settled ⇒ no READY for the old head; round 2 reviews the live head and READY names it (reviewed_sha)"
+else no "H: moved head at decide ⇒ first answer '$h_first', final $(printf '%s' "$OUT" | jq -c '{do, decision, message}' 2>/dev/null), block reviewed_sha '$(w_block | sed -n 's/^  reviewed_sha: //p')', waits on B: $(grep -c "^wait $PR --sha $W_B " "$C/calls.log")"; fi
+# the same move with --max-rounds 1: the extra round is over the bound ⇒ ESCALATED bound_hit, never READY
+setup_case "$FIX/converged-ready"
+w_heads head-a.json head-b.json
+printf '%s\n' "SETTLED sha=$W_A required=green review_producing=settled" > "$C/seq/wait.lines"
+drv "$DRIVER" --start drain --max-rounds 1
+drv "$DRIVER" --result-file "$FIX/converged-ready/report-1.json"
+if [ "$(printf '%s' "$OUT" | jq -r '.decision')" = ESCALATED ] && [ "$(printf '%s' "$OUT" | jq -r '.termination_reason')" = bound_hit ] \
+   && ! grep -q 'reviewed_sha' < <(w_block) && grep -q "head moved $W_A → $W_B" "$C/comments.log"; then
+  ok "H: the move at --max-rounds 1 ⇒ ESCALATED bound_hit naming the moved head, never READY"
+else no "H: moved head at the bound ⇒ $(printf '%s' "$OUT" | jq -c '{do, decision, termination_reason, message}' 2>/dev/null)"; fi
+# an unreadable live head at the decision fails closed: never READY on a head it cannot see
+setup_case "$FIX/converged-ready"
+awk -F'\t' -v OFS='\t' '$3 == "pr view * --json headRefOid" { print 0, 1, $3, $4; print 1, "*", $3, ""; next } { print }' "$C/gh.table" > "$C/gh.t" && mv "$C/gh.t" "$C/gh.table"
+drv "$DRIVER" --start drain
+drv "$DRIVER" --result-file "$FIX/converged-ready/report-1.json"
+[ "$(printf '%s' "$OUT" | jq -r '.decision')" = ESCALATED ] && [ "$(printf '%s' "$OUT" | jq -r '.message')" = pr_unreadable ] \
+  && ok "H: an unreadable live head at the READY decision ⇒ ESCALATED pr_unreadable, never READY" \
+  || no "H: unreadable head at decide ⇒ $(printf '%s' "$OUT" | jq -c '{do, decision, message}' 2>/dev/null)"
+# the sub-floor confirm settles on the pushed sha, then a push from outside the drain moves the head before READY
+setup_case "$FIX/sub-floor-converged-ready"
+awk -F'\t' -v OFS='\t' -v c="$gh_c" '$3 == "pr view * --json headRefOid" && $2 == "*" { $4 = c } { print }' "$C/gh.table" > "$C/gh.t" && mv "$C/gh.t" "$C/gh.table"
+drv "$DRIVER" --start drain; drv "$DRIVER" --result-file "$FIX/sub-floor-converged-ready/report-1.json"
+drv "$DRIVER" --result-file "$FIX/sub-floor-converged-ready/report-2.json"
+[ "$(printf '%s' "$OUT" | jq -r '.decision')" != READY ] && [ "$(printf '%s' "$OUT" | jq -r '.message')" = pushed_sha_superseded ] \
+  && ok "H: a head moved past the pushed sha after the confirm settled ⇒ ESCALATED pushed_sha_superseded, never READY" \
+  || no "H: moved head after confirm ⇒ $(printf '%s' "$OUT" | jq -c '{do, decision, termination_reason, message}' 2>/dev/null)"
+# --------------------------------------------------------------------------------------
 # K — the running-check ceiling (drain-slow-ci, run automate-2026-12-17-202218: three finished lanes parked
 # check_pending at the 1800 s bound while `ci` was queued or its suites ran). Each wait the drain makes carries
 # --running-bound <check_wait_max> when that is above --check-wait-timeout: the profile key, else 3600.
