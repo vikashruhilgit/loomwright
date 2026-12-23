@@ -1,0 +1,17 @@
+{
+  "_comment": "Data for loomwright/scripts/outcome-label.sh (read at runtime; override with LOOMWRIGHT_OUTCOME_LABEL_IGNORE). A fix-style commit that only rewrites lines in these hot shared files never marks a PR follow_up_fix by line overlap. basenames match a path's last component (so they also match old and sibling-plugin paths); path_prefixes match the start of a repo-relative path; fix_subject_ere is the fix-style subject pattern, kept equal to build-loop-evidence.sh's frozen matcher so the two labels differ only in the line and #N rules. Every key must stay a non-empty array / string, or every PR is labelled unknown/ignore_list_unreadable.",
+  "basenames": [
+    "CHANGELOG.md",
+    "CLAUDE.md",
+    "plugin.json",
+    "marketplace.json",
+    "capabilities.json",
+    "prompt-token-budgets.json",
+    "prompt-history-refs-baseline.json"
+  ],
+  "path_prefixes": [
+    "changelog.d/",
+    ".claude-plugin/README.md"
+  ],
+  "fix_subject_ere": "^([Rr]evert|fix|Fix|hotfix)"
+}
