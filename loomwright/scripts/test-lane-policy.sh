@@ -786,7 +786,7 @@ gh_mut g5 skills/supervisor-readiness/launch-pad/refine-save.md '`header: "LP-SA
 # G6 — a catalog code with no Question-gate inventory row (#1191 review: AUT-CONFLICT shipped without one)
 gh_mut g6 docs/ARCHITECTURE_CONTRACTS.md '(`AUT-CONFLICT`, human-only)' '(human-only)' G6 'AUT-CONFLICT has no Question-gate inventory row'
 # G6 ratchet — a grandfathered code named in the inventory must leave the list
-gh_mut g6b docs/ARCHITECTURE_CONTRACTS.md '(`AUT-CONFLICT`, human-only)' '(`AUT-CONFLICT`, `AUT-QUEUE`, human-only)' G6 'AUT-QUEUE is now named in the inventory: drop it from G6_OLD'
+gh_mut g6b docs/ARCHITECTURE_CONTRACTS.md '(`AUT-CONFLICT`, human-only)' '(`AUT-CONFLICT`, `AUT-SUMMARY`, human-only)' G6 'AUT-SUMMARY is now named in the inventory: drop it from G6_OLD'
 # G7 — an imperative re-ask that names no gate or labels: Studio card #188's LP-RULE-OVR re-ask came back with
 # `honor-rule` dropped because the prose said only "ask again"; Product Owner's note follow-ups said only
 # "ask ONE follow-up question"
