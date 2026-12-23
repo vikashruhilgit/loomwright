@@ -112,8 +112,14 @@ the `skipped reason=…` line and calls nothing.
    reason=hook_not_executable`. Then one live head read (`gh pr view <n> -R <owner/repo> --json headRefOid`),
    lowercased, must be 40 hex characters, else `skipped reason=head_unreadable` (without `jq` the head cannot
    be read, so this is the reason).
-3. **Run the hook once** under the watchdog (`LOOMWRIGHT_CLAIM_WATCHDOG_S`; a hook past it is killed with its
-   whole process tree), as
+3. **Run the hook once** under the watchdog (`LOOMWRIGHT_CLAIM_WATCHDOG_S`), as the leader of its own process
+   group. A hook past the watchdog is killed with its whole process tree **and** everything left in its process
+   group, so a process it backgrounded before it hung dies too, even one re-parented out of its tree. So is a hook
+   still running when `pr-claim.sh` itself is ended. A hook that **exits on its own**, with any exit code, has
+   nothing signalled: a process it backgrounded and left running (a handover such as `nohup worker &`) is the
+   hook's to own and outlives `pr-claim.sh`. A hook that must not leave work behind cleans up after itself. A
+   process that left the group (`setsid`) is out of reach on every path, and a SIGKILL to `pr-claim.sh` runs no
+   cleanup, so then a running hook outlives it. The hook runs as
 
    ```
    env repo=<owner/repo> pr=<n> holder=<holder> head=<sha> reason=<one line, at most 200 chars> <hook>

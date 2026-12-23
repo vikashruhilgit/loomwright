@@ -5,7 +5,8 @@
 # gate (no GitHub call out of scope or without gh), the `scope` probe, the holder rule, session-check, the
 # lease range, the strict lease_until form (fixtures/pr-claim/lease-until-vectors.json, read and written),
 # parity with fixtures/pr-claim/pr-claim-contract-v1.json, the park and its on-park hook (every closed
-# reason, the label/marker order from one shared stub log, the watchdog, a group TERM mid-hook), the libraries it loads, a grep
+# reason, the label/marker order from one shared stub log, the watchdog, a group TERM mid-hook, a
+# nohup'd handover that survives a hook exiting 0, a timed-out hook's group killed), the libraries it loads, a grep
 # leg that no file under loomwright/ reads another tool's park settings, and a prompt-lint against a
 # holder command prefix.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
@@ -852,6 +853,39 @@ for p in $dp $hp $gpc; do kill -KILL "$p" 2>/dev/null; done
 check $([ "$gpg" = "$gpc" ] && [ "$gone" = 1 ] && [ "$hgone" = 1 ]; echo $?) \
   "a group TERM to pr-claim (its own group leader) mid-hook ⇒ the hook and the grandchild it detached are both gone" \
   "pc=$gpc pgid=$gpg hook=$hp gone=$hgone detached=$dp gone=$gone"
+# A hook that hands over by backgrounding a worker (`nohup worker &`) and exits 0 with {"ok":true}:
+# the takeover is done and the worker is the hook's to own, so pr-claim never signals it, neither when
+# run_watched returns nor in pr-claim's EXIT trap (checked 2 s after pr-claim returned: a group
+# TERM/KILL takes 1 s).
+HHOOK="$T/hook-handover"
+cat > "$HHOOK" <<'EOF'
+#!/usr/bin/env bash
+S="${STUB_DIR:?}"
+nohup sleep 30 >/dev/null 2>&1 &
+echo "$!" > "$S/handover.pid"
+echo '{"ok":true}'
+EOF
+chmod +x "$HHOOK"
+park_state; rm -f "$S/handover.pid"
+pc LOOMWRIGHT_CLAIM_ON_PARK="$HHOOK" -- release "$URL" --parked
+hp="$(cat "$S/handover.pid" 2>/dev/null)"
+a1=0; [ -n "$hp" ] && kill -0 "$hp" 2>/dev/null && a1=1
+sleep 2
+a2=0; [ -n "$hp" ] && kill -0 "$hp" 2>/dev/null && a2=1
+[ -z "$hp" ] || kill -KILL "$hp" 2>/dev/null
+check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=done" ] && [ "$a1" = 1 ] && [ "$a2" = 1 ]; echo $?) \
+  "a hook that nohups a handover worker and exits 0 with {\"ok\":true} ⇒ handover=done, and the worker survives pr-claim" \
+  "rc=$RC out=$OUT worker=$hp alive_at_return=$a1 alive_2s=$a2"
+# A hook past the watchdog that detached a grandchild (re-parented, out of kill_tree's reach): the
+# timeout kills the hook's whole process group, so the grandchild goes too.
+park_state; rm -f "$S/detached.pid" "$S/ghook.pid"
+pc LOOMWRIGHT_CLAIM_ON_PARK="$GHOOK" LOOMWRIGHT_CLAIM_WATCHDOG_S=1 -- release "$URL" --parked
+dp="$(cat "$S/detached.pid" 2>/dev/null)"
+gone=0; [ -n "$dp" ] && wait_for_pid_gone "$dp" 5 >/dev/null 2>&1 && gone=1
+[ "$gone" = 1 ] || { [ -z "$dp" ] || kill -KILL "$dp" 2>/dev/null; }
+check $([ "$RC" = 0 ] && [ "$OUT" = "released parked=added handover=refused reason=timeout" ] && [ "$gone" = 1 ]; echo $?) \
+  "a hook past the watchdog that detached a grandchild ⇒ refused reason=timeout, and the grandchild is gone (its group is killed)" \
+  "rc=$RC out=$OUT detached=$dp gone=$gone"
 check $(grep -qF 'run_watched "$WATCHDOG_S"' "$SUT" && ! grep -qE '^(run_watched|kill_tree|descendants|one_line|first_line)\(\)' "$SUT"; echo $?) \
   "the hook runs under run_watched, which pr-claim.sh sources (it defines no watchdog of its own)"
 
