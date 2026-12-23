@@ -17,6 +17,7 @@ protocol's inline trend append could never pass such a list (the CLI never pre-a
 the append moved into a new script, `pr-postmortem-append.sh`, and SKILL Step 5 pipes the gather into it with
 literal values; the final run had zero permission denials and wrote its trend line. **One definition of the
 isolation flags.** `--setting-sources user --strict-mcp-config` now lives only in `session-isolation-lib.sh`
-(`LW_ISOLATION_FLAGS`); the postmortem dispatcher sources it and launches nothing when it is missing.
+(`LW_ISOLATION_FLAGS`); the postmortem and review dispatchers both source it and launch nothing when it is
+missing or empty (`ISOLATION_UNRESOLVED`, exit 0, no marker).
 `test-session-isolation-lib.sh` fails when a launcher writes the flags itself, stops sourcing the library, or
 gives `ISOLATION_FLAGS` a value of its own.

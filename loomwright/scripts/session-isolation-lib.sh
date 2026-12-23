@@ -10,8 +10,9 @@
 # worktree, a checkout of the PR head, would otherwise run whatever hooks and MCP servers that PR committed.
 #
 # The value is word-split on purpose at each launch site (`$ISOLATION_FLAGS`, unquoted): no flag or value
-# holds a space or a glob. Readers: dispatch-pr-postmortem.sh (the drain's postmortem session), and any other
-# launcher that starts an isolated session — each sources this file and never writes the flags itself.
+# holds a space or a glob. Readers: dispatch-pr-postmortem.sh (the drain's postmortem session),
+# dispatch-pr-review.sh (the review drain's runner), and any other launcher that starts an isolated
+# session — each sources this file and never writes the flags itself.
 # test-session-isolation-lib.sh fails when a launcher writes its own copy, stops sourcing this file, or prints
 # flags that differ from this value. bash 3.2 safe.
 LW_ISOLATION_FLAGS="--setting-sources user --strict-mcp-config"

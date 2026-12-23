@@ -118,7 +118,10 @@
 #      mutation control: that branch's `exit 0` deleted falls through to the RUN_LOG header — 55i goes red.
 #  56. ISOLATION_FLAGS: the DRY_RUN_DISPATCH line and the real launch both carry `--setting-sources user
 #      --strict-mcp-config` and no `--mcp-config`. Mutation controls: either flag removed from (or
-#      `--mcp-config {}` appended to) the shared constant, or the constant dropped from either site.
+#      `--mcp-config {}` appended to) the shared constant, or the constant dropped from either site. The flags
+#      come from session-isolation-lib.sh: a dispatcher with no library beside it launches nothing
+#      (ISOLATION_UNRESOLVED on stderr, exit 0, no DRY_RUN_DISPATCH line, no marker); mutation control: that
+#      check disabled prints a DRY_RUN_DISPATCH line with no isolation flags — 56b goes red.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 # MARKER-FREE ENV: a run started inside an /automate session inherits LOOMWRIGHT_RUN_ID / LOOMWRIGHT_UNATTENDED,
@@ -143,6 +146,9 @@ DISPATCH="$HERE/dispatch-pr-review.sh"
 PROC_REG_TMP="$(mktemp -d)"
 export LOOMWRIGHT_PROC_REGISTRY_DIR="$PROC_REG_TMP/procs"
 trap 'rm -rf "$PROC_REG_TMP"' EXIT
+# a dispatcher mutant written straight into PROC_REG_TMP sources the isolation flags from beside it (step ①c
+# launches nothing without them), so the shared library is linked there once
+ln -s "$HERE/session-isolation-lib.sh" "$PROC_REG_TMP/session-isolation-lib.sh"
 # plugin_copy_dir — a fresh `<root>/scripts` folder whose `<root>` carries a loomwright
 # .claude-plugin/plugin.json, so a dispatcher copied into it passes step ②c (the real launch
 # refuses PLUGIN_ROOT_UNRESOLVED from any other folder). Lives under PROC_REG_TMP, so the
@@ -1177,7 +1183,8 @@ case ",$AT28,$DT28," in *",Write("*) f28="$f28 path-scoped-write-rule" ;; esac
 #   classify-risk.sh       — the inline Step 1 trusted-root check; a detached runner skips
 #                            Step 1's checkout (this dispatcher already ran the check), and
 #                            the driver's own per-round call is a script-internal exec
-EXEMPT28=" dispatch-pr-review.sh worktree-salvage.sh pr-postmortem-gather.sh bump-version.sh automate-helpers.sh pr-claim.sh classify-risk.sh "
+#   session-isolation-lib.sh — SOURCED by the two dispatchers for their isolation flags; never run
+EXEMPT28=" dispatch-pr-review.sh worktree-salvage.sh pr-postmortem-gather.sh bump-version.sh automate-helpers.sh pr-claim.sh classify-risk.sh session-isolation-lib.sh "
 for s28 in $(grep -ohE 'scripts/[a-z0-9_-]+\.(sh|py)' "$HERE/../skills/review-heal/"*.md "$HERE/../agents/review-pr.md" | sed 's#scripts/##' | sort -u); do
   case "$EXEMPT28" in *" $s28 "*) continue ;; esac
   case "$AT28" in *"Bash(bash $HERE/$s28 *)"*) ;; *) f28="$f28 script-not-admitted:$s28" ;; esac
@@ -2268,6 +2275,7 @@ b52_copy() { # <from literal|""> <to> — a dir holding the (mutated) dispatcher
     cmp -s "$d/dispatch-pr-review.sh" "$DISPATCH" && { rm -rf "$d"; return 0; }
     bash -n "$d/dispatch-pr-review.sh" 2>/dev/null || { rm -rf "$d"; return 0; }
   fi
+  ln -s "$HERE/session-isolation-lib.sh" "$d/session-isolation-lib.sh"   # step ①c launches nothing without it
   cat > "$d/automate-budget.sh" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${B52_STATE:?}/stub.log"
@@ -2721,16 +2729,38 @@ g56_iso() {
 }
 if g56_iso "$DISPATCH"; then ok "56: both claude invocation sites carry --setting-sources user --strict-mcp-config and no --mcp-config"
 else no "56: isolation flags ⇒$F56"; fi
-A56='ISOLATION_FLAGS="--setting-sources user --strict-mcp-config"'
+A56='ISOLATION_FLAGS="${LW_ISOLATION_FLAGS:-}"'
 for m56 in 'ISOLATION_FLAGS="--strict-mcp-config"|--setting-sources user removed' \
            'ISOLATION_FLAGS="--setting-sources user"|--strict-mcp-config removed' \
-           'ISOLATION_FLAGS="--setting-sources user --strict-mcp-config --mcp-config {}"|--mcp-config {} appended'; do
+           'ISOLATION_FLAGS="${LW_ISOLATION_FLAGS:-} --mcp-config {}"|--mcp-config {} appended'; do
   if M56="$(g55_mutant iso "$A56" "${m56%%|*}")"; then
     if g56_iso "$M56"; then no "56 MUTATION CONTROL (${m56#*|}): 56 stayed green"
     else ok "56 MUTATION CONTROL: the shared constant with ${m56#*|} ⇒ 56 goes red ($F56)"; fi
     rm -f "$M56"
   else no "56 MUTATION CONTROL (${m56#*|}): mutant not built"; fi
 done
+# g56_nolib <dispatcher> — 0 when a copy of <dispatcher> with no session-isolation-lib.sh beside it refuses:
+# ISOLATION_UNRESOLVED on stderr, exit 0, no DRY_RUN_DISPATCH line, no marker; sets F56
+g56_nolib() {
+  local wd lone out err rc
+  F56=""
+  wd="$(fresh_repo)"; lone="$(mktemp -d)"; cp "$1" "$lone/dispatch-pr-review.sh"
+  out="$( cd "$wd" && HOME="$wd/.fakehome" LOOMWRIGHT_REVIEW_DISPATCH_DRY_RUN=1 bash "$lone/dispatch-pr-review.sh" "$PR" 2>"$wd/err" )"; rc=$?
+  err="$(cat "$wd/err" 2>/dev/null)"
+  [ "$rc" -eq 0 ] || F56="$F56 rc=$rc"
+  case "$err" in *ISOLATION_UNRESOLVED*) ;; *) F56="$F56 no-refusal-line" ;; esac
+  case "$out" in *DRY_RUN_DISPATCH:*) F56="$F56 launched" ;; esac
+  [ -z "$(ls -A "$wd/.supervisor/review-dispatch" 2>/dev/null)" ] || F56="$F56 marker"
+  rm -rf "$wd" "$lone"
+  [ -z "$F56" ]
+}
+if g56_nolib "$DISPATCH"; then ok "56b: no session-isolation-lib.sh beside the dispatcher ⇒ ISOLATION_UNRESOLVED, exit 0, nothing launched, no marker"
+else no "56b: missing isolation library ⇒$F56"; fi
+if M56="$(g55_mutant nolib 'if [ -z "$ISOLATION_FLAGS" ]; then' 'if false; then')"; then
+  if g56_nolib "$M56"; then no "56b MUTATION CONTROL (isolation check disabled): 56b stayed green"
+  else ok "56b MUTATION CONTROL: the isolation check disabled ⇒ an unisolated DRY_RUN line, 56b goes red ($F56)"; fi
+  rm -f "$M56"
+else no "56b MUTATION CONTROL (isolation check): mutant not built"; fi
 A56P='"$DRAIN_PLUGIN_ROOT" "$ISOLATION_FLAGS" "$PERMISSION_MODE" "$DRY_ALLOWED_TOOLS"'
 if M56="$(g55_mutant dryprintf "$A56P" '"$DRAIN_PLUGIN_ROOT" "$PERMISSION_MODE" "$DRY_ALLOWED_TOOLS"')"; then
   if g56_iso "$M56"; then no "56 MUTATION CONTROL (constant dropped from the DRY_RUN_DISPATCH printf): 56 stayed green"

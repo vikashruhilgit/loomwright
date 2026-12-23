@@ -60,6 +60,7 @@
 #       human deletes it.
 #   PINNED fail-safe order (do NOT reorder): (1) existing-marker-wins exit 0 ->
 #   (1b) the usage-budget start check (BUDGET below; a deferral exits 0, NO marker) ->
+#   (1c) require the isolation flags (else exit 0, NO marker, `ISOLATION_UNRESOLVED`) ->
 #   (2) verify claude launchable (else exit 0, NO marker) -> (2b) verify a headless
 #   allowlist-honouring permission regime is pinnable (else exit 0, NO marker,
 #   `PERMISSION_REGIME_UNPINNABLE`) -> (2c) verify the folder above the allowlisted
@@ -94,12 +95,15 @@
 #   released, NO marker (nothing was judged, so a later dispatch may still run), exit 0.
 #   Every path to `git worktree add` therefore passes through a clean answer.
 #
-#   ISOLATION FLAGS (one shared constant, ISOLATION_FLAGS). Both `claude` invocation
-#   sites also carry `--setting-sources user --strict-mcp-config` and never
-#   `--mcp-config`: the runner loads the user's settings only (never the worktree's
-#   project settings files, which come from the PR head) and no MCP server from the
-#   worktree's MCP config. `--plugin-dir` still loads this plugin, which the project
-#   settings would otherwise have enabled.
+#   ISOLATION FLAGS (one shared constant, ISOLATION_FLAGS, taken from
+#   session-isolation-lib.sh's LW_ISOLATION_FLAGS — the one definition every isolated
+#   launcher sources, never written here). Both `claude` invocation sites also carry
+#   `--setting-sources user --strict-mcp-config` and never `--mcp-config`: the runner
+#   loads the user's settings only (never the worktree's project settings files, which
+#   come from the PR head) and no MCP server from the worktree's MCP config.
+#   `--plugin-dir` still loads this plugin, which the project settings would otherwise
+#   have enabled. With that library missing or empty nothing launches (step (1c):
+#   `ISOLATION_UNRESOLVED`, exit 0, NO marker, DRY_RUN included).
 #
 #   ISOLATED SIBLING WORKTREE (AC1/AC2/AC2b). The detached drain runs in its OWN
 #   git worktree — a plugin-owned SIBLING of the primary checkout, OUTSIDE the
@@ -320,7 +324,11 @@ fi
 # independently-typed strings (see header PERMISSIONS section).
 PERMISSION_MODE="dontAsk"
 # ISOLATION_FLAGS (header ISOLATION FLAGS): word-split on purpose at both sites; no value holds a space or a glob.
-ISOLATION_FLAGS="--setting-sources user --strict-mcp-config"
+# The value comes from session-isolation-lib.sh, the one definition every isolated launcher sources; a missing
+# or empty library launches nothing (step ①c below — fail CLOSED: never an unisolated session).
+ISOLATION_FLAGS=""
+# shellcheck source=session-isolation-lib.sh disable=SC1091
+. "$(dirname "$0")/session-isolation-lib.sh" 2>/dev/null && ISOLATION_FLAGS="${LW_ISOLATION_FLAGS:-}"
 DISALLOWED_TOOLS="WebFetch,WebSearch,Edit(./.git),Edit(./.git/**),Edit(./.claude/**),Edit(./.mcp.json)"
 
 # drain_allowed_commands_extra — doubly-declared test/lint runners (decision R2).
@@ -684,6 +692,14 @@ if [ -z "${LOOMWRIGHT_RUN_ID:-}" ]; then
       log "budget_deferred — the review drain was not dispatched (no marker); run $B_HINT"
       exit 0 ;;   # deferred: no marker, no lock, nothing spawned
   esac
+fi
+
+# ---- ①c require the isolation flags (header ISOLATION FLAGS; before lock/worktree/marker) ----
+# session-isolation-lib.sh missing or empty: launch nothing, DRY_RUN included (no marker: a later dispatch from
+# a whole copy may still run). Never a runner that loads the worktree's project settings and MCP config.
+if [ -z "$ISOLATION_FLAGS" ]; then
+  log "ISOLATION_UNRESOLVED — session-isolation-lib.sh beside this script is missing or sets no LW_ISOLATION_FLAGS; skipping (no marker)"
+  exit 0
 fi
 
 # Guard session id — generated ONCE here so both the DRY_RUN preview and the
