@@ -28,12 +28,15 @@
 #      merged into another base is counted other_base and neither labelled nor replayed.
 #   4. Label: ol_label_pr from outcome-label.sh with --merge-sha = the PR's mergeCommit. Recomputed every run
 #      (git only), so a pending label resolves by itself without a new replay.
-#   5. Verdict: the cache record for (repo, pr, head sha, plugin version, helpers_hash) when one exists; else a
-#      replay in a fresh clone: `git init` + `remote add origin file://<project>` + a full fetch of the merge
-#      commit and the head (the lens-run.sh independent-sandbox idiom, never `git worktree add`). A head the
+#   5. Verdict: the cache record for (repo, pr, head sha, plugin version, helpers_hash, risk_policy_hash) when one
+#      exists; else a replay in a fresh clone: `git init` + `remote add origin file://<project>` + a full fetch
+#      of the merge commit and the head (the lens-run.sh independent-sandbox idiom, never `git worktree add`). A head the
 #      project's object store does not hold is fetched read-only as `refs/pull/<N>/head` from the project's
-#      `origin` URL; no head ⇒ unscorable/head_unavailable. The clone's head is checked out detached, its
-#      remote removed, and its origin/HEAD pointed at the base so condition 2 resolves the same base today.
+#      `origin` URL; no head ⇒ unscorable/head_unavailable. The clone's head is checked out detached, its origin
+#      URL set to the project's own (removed when the project has none) so the slug-keyed automation profile —
+#      condition 6's owner risk_paths — resolves as it does for the live gate, `protocol.allow never` set so no
+#      transport can reach any remote, and its origin/HEAD pointed at the base so condition 2 resolves the same
+#      base today, locally.
 #      merge-verdict exiting non-zero, or printing anything but one JSON object with a known replay_conclusion
 #      ⇒ unscorable/verdict_unreadable. Every clone is removed after its replay and by the EXIT trap.
 #   6. Score (in jq): would_block predicts bad, would_pass good; bad = reverted | follow_up_fix, good = stayed.
@@ -44,9 +47,12 @@
 #
 # CACHE KEY. helpers_hash is ONE `git hash-object` over, in LC_ALL=C sorted path order, the resolved helpers
 #   dispatcher, every automate-helpers.d/*.sh beside it, and every other *.sh in its directory except test-*.sh,
-#   outcome-label.sh and replay-eval.sh (this eval's own files, which never change a verdict). An edit to any
-#   file a verdict depends on therefore misses the cache. A verdict is cached only when merge-verdict produced
-#   it, the clone held the merge commit, and it is not unscorable/pr_state_unreadable (a failed read).
+#   outcome-label.sh and replay-eval.sh (this eval's own files, which never change a verdict). risk_policy_hash
+#   is ONE `git hash-object` over what the helpers' own automation-profile.sh prints for `get <project>
+#   risk_paths --value` (stdout + stderr: the owner's risk policy, or the advisory that means the built-in
+#   heuristic), so an edit to the user-scope profile's risk_paths misses the cache too. An edit to any file or
+#   profile key a sha_fixed verdict depends on therefore misses the cache. A verdict is cached only when
+#   merge-verdict produced it, the clone held the merge commit, and it is not unscorable/pr_state_unreadable.
 #
 # SEAMS: LOOMWRIGHT_REPLAY_EVAL_HELPERS (the automate-helpers.sh path, default beside this script),
 #   LOOMWRIGHT_GH_BIN (the gh binary), LOOMWRIGHT_OUTCOME_LABEL_IGNORE (outcome-label.sh's ignore file).
@@ -61,7 +67,7 @@ RE_HELPERS="${LOOMWRIGHT_REPLAY_EVAL_HELPERS:-$RE_HERE/automate-helpers.sh}"
 RE_GH="${LOOMWRIGHT_GH_BIN:-gh}"
 
 RE_SINCE=""; RE_LIMIT=50; RE_DAYS=14; RE_NOW=""; RE_RECORD=1; RE_PROJECT_ARG=""; RE_USAGE=""
-RE_PROJECT=""; RE_BASE=""; RE_LBASE=""; RE_REPO=""; RE_PV=""; RE_HHASH=""; RE_IHASH=""
+RE_PROJECT=""; RE_BASE=""; RE_LBASE=""; RE_REPO=""; RE_PV=""; RE_HHASH=""; RE_RHASH=""; RE_IHASH=""
 RE_WORK=""; RE_REPLAYED=0; RE_HITS=0
 
 _re_cleanup() { [ -n "$RE_WORK" ] && rm -rf "$RE_WORK" 2>/dev/null; return 0; }
@@ -80,7 +86,7 @@ _re_git() {
 # interpolated (keep its keys equal to the jq-built line's; test-replay-eval.sh checks both against the doc).
 _re_static() {
   printf 'replay-eval: %s (%s)\n' "$1" "$2"
-  printf 'REPLAY_EVAL_RESULT: {"schema_version":1,"status":"%s","reason":"%s","repo":null,"base":null,"window_days":null,"now":null,"since":null,"limit":null,"plugin_version":null,"helpers_hash":null,"ignore_hash":null,"selected":0,"replayed":0,"cache_hits":0,"matrix":{"tp":0,"fp":0,"fn":0,"tn":0},"precision":"n/a","recall":"n/a","coverage":{"scored":0,"unscorable":{"total":0,"reasons":{}},"pending":0,"unknown":{"total":0,"reasons":{}},"other_base":0,"sha_fixed":0,"not_replayable":0},"prs":[]}\n' "$1" "$2"
+  printf 'REPLAY_EVAL_RESULT: {"schema_version":1,"status":"%s","reason":"%s","repo":null,"base":null,"window_days":null,"now":null,"since":null,"limit":null,"plugin_version":null,"helpers_hash":null,"risk_policy_hash":null,"ignore_hash":null,"selected":0,"replayed":0,"cache_hits":0,"matrix":{"tp":0,"fp":0,"fn":0,"tn":0},"precision":"n/a","recall":"n/a","coverage":{"scored":0,"unscorable":{"total":0,"reasons":{}},"pending":0,"unknown":{"total":0,"reasons":{}},"other_base":0,"sha_fixed":0,"not_replayable":0},"prs":[]}\n' "$1" "$2"
 }
 
 # _re_finish <status> <reason> [<rows file>] — print the report and the ONE result line, record on ok, exit 0.
@@ -90,7 +96,7 @@ _re_finish() {
   [ -n "$rows" ] && [ -f "$rows" ] || rows=/dev/null
   res="$(jq -cs --arg st "$st" --arg why "$why" --arg repo "$RE_REPO" --arg base "$RE_BASE" \
       --arg days "$RE_DAYS" --arg now "$RE_NOW" --arg since "$RE_SINCE" --arg limit "$RE_LIMIT" \
-      --arg pv "$RE_PV" --arg hh "$RE_HHASH" --arg ih "$RE_IHASH" \
+      --arg pv "$RE_PV" --arg hh "$RE_HHASH" --arg rh "$RE_RHASH" --arg ih "$RE_IHASH" \
       --argjson replayed "$RE_REPLAYED" --argjson hits "$RE_HITS" '
     def nul: if . == "" then null else . end;
     def num: if . == "" then null else tonumber end;
@@ -119,7 +125,7 @@ _re_finish() {
     | {schema_version: 1, status: $st, reason: ($why | nul), repo: ($repo | nul), base: ($base | nul),
        window_days: ($days | num), now: (if $now == "" then null else ($now | tonumber | todate) end),
        since: ($since | nul), limit: ($limit | num), plugin_version: ($pv | nul),
-       helpers_hash: ($hh | nul), ignore_hash: ($ih | nul),
+       helpers_hash: ($hh | nul), risk_policy_hash: ($rh | nul), ignore_hash: ($ih | nul),
        selected: ($prs | length), replayed: $replayed, cache_hits: $hits,
        matrix: $m, precision: frac($m.tp; $m.tp + $m.fp), recall: frac($m.tp; $m.tp + $m.fn),
        coverage: {scored: ($prs | map(select(.coverage == "scored")) | length),
@@ -163,6 +169,18 @@ _re_fail() { printf 'replay-eval: %s\n' "$3" >&2; _re_finish "$1" "$2"; }
 
 _re_usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$RE_HERE/replay-eval.sh"; }
 
+# _re_blank_bad_args — blank every value the argv checks below would refuse, so a result built on an early exit
+# reports it null (keep its rules equal to those checks).
+_re_blank_bad_args() {
+  case "$RE_LIMIT" in ''|*[!0-9]*) RE_LIMIT="" ;; *)
+    if [ "${#RE_LIMIT}" -gt 4 ] || [ "$((10#$RE_LIMIT))" -lt 1 ] || [ "$((10#$RE_LIMIT))" -gt 1000 ]; then RE_LIMIT=""; fi ;; esac
+  case "$RE_DAYS" in ''|*[!0-9]*) RE_DAYS="" ;; *)
+    if [ "${#RE_DAYS}" -gt 5 ] || [ "$((10#$RE_DAYS))" -lt 1 ]; then RE_DAYS=""; fi ;; esac
+  case "$RE_NOW" in ''|*[!0-9]*) RE_NOW="" ;; *) [ "${#RE_NOW}" -le 12 ] || RE_NOW="" ;; esac
+  if [ -n "$RE_SINCE" ] && ! [[ $RE_SINCE =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then RE_SINCE=""; fi
+  return 0
+}
+
 # ---- argv ------------------------------------------------------------------------------------------------
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -180,7 +198,12 @@ while [ $# -gt 0 ]; do
 done
 
 # ---- 1. never in CI (before any gh call, clone or other check) ----------------------------------------------
-if [ -n "${CI:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ]; then _re_fail refused_ci ci "refused: CI / GITHUB_ACTIONS is set — a local read only, never a CI step"; fi
+if [ -n "${CI:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ]; then
+  # the refusal is built before argument validation: a value the checks below would refuse is reported null,
+  # never fed raw into the result (a non-number into tonumber would turn refused_ci into result_unbuildable)
+  _re_blank_bad_args
+  _re_fail refused_ci ci "refused: CI / GITHUB_ACTIONS is set — a local read only, never a CI step"
+fi
 
 if [ -z "$RE_USAGE" ]; then
   case "$RE_LIMIT" in ''|*[!0-9]*) RE_USAGE="--limit must be a whole number 1..1000" ;; esac
@@ -196,7 +219,7 @@ if [ -z "$RE_USAGE" ]; then
   if [ "${#RE_DAYS}" -gt 5 ] || [ "$((10#$RE_DAYS))" -lt 1 ]; then RE_USAGE="--window-days must be a positive whole number"; fi
   [ "${#RE_NOW}" -le 12 ] || RE_USAGE="--now must be an epoch in whole seconds"
 fi
-if [ -n "$RE_USAGE" ]; then RE_LIMIT=""; RE_DAYS=""; RE_NOW=""; _re_fail unverified usage "usage: $RE_USAGE"; fi
+if [ -n "$RE_USAGE" ]; then RE_LIMIT=""; RE_DAYS=""; RE_NOW=""; _re_blank_bad_args; _re_fail unverified usage "usage: $RE_USAGE"; fi
 RE_LIMIT=$((10#$RE_LIMIT)); RE_DAYS=$((10#$RE_DAYS)); RE_NOW=$((10#$RE_NOW))
 
 # ---- tools ------------------------------------------------------------------------------------------------
@@ -252,6 +275,21 @@ EOF
 }
 RE_HHASH="$(_re_helpers_hash)"
 
+# _re_risk_policy_hash — the cache key's risk_policy_hash (header: CACHE KEY): `git hash-object` of everything the
+# gate's own automation-profile.sh (beside the helpers: the one condition 6's risk classifier calls in its
+# --owner-policy mode) prints for `get <project> risk_paths --value`, stdout and stderr together — the value, or the advisory that makes
+# the classifier fall back to its built-in heuristic. Read through that helper only; "" when it cannot be hashed.
+_re_risk_policy_hash() {
+  local ap
+  ap="$(cd "$(dirname "$RE_HELPERS")" 2>/dev/null && pwd -P)/automation-profile.sh" || return 0
+  if [ -r "$ap" ]; then
+    { bash "$ap" get "$RE_PROJECT" risk_paths --value 2>&1 </dev/null; printf '\n'; } | _re_git hash-object --stdin 2>/dev/null
+  else
+    printf 'automation-profile.sh absent\n' | _re_git hash-object --stdin 2>/dev/null
+  fi
+}
+RE_RHASH="$(_re_risk_policy_hash)"
+
 RE_WORK="$(mktemp -d "${TMPDIR:-/tmp}/replay-eval.XXXXXX" 2>/dev/null)" || RE_WORK=""
 case "${RE_WORK:-}/" in "$RE_PROJECT/"*) rm -rf "$RE_WORK"; RE_WORK="$(mktemp -d /tmp/replay-eval.XXXXXX 2>/dev/null)" || RE_WORK="" ;; esac
 [ -n "$RE_WORK" ] || _re_fail unverified tmp_unavailable "could not create a temp dir"
@@ -279,10 +317,11 @@ RE_REPO="$(jq -r '(.[0].url // "") | if . == "" then "" else (split("/") | "\(.[
 # _re_cache_get <repo> <pr> <head> — the newest valid cache record for the key, or nothing
 _re_cache_get() {
   local f="$RE_PROJECT/.supervisor/eval/replay-prs.jsonl"
-  [ -s "$f" ] && [ -n "$RE_PV" ] && [ -n "$RE_HHASH" ] || return 0
-  jq -cR --arg repo "$1" --argjson pr "$2" --arg head "$3" --arg pv "$RE_PV" --arg hh "$RE_HHASH" '
+  [ -s "$f" ] && [ -n "$RE_PV" ] && [ -n "$RE_HHASH" ] && [ -n "$RE_RHASH" ] || return 0
+  jq -cR --arg repo "$1" --argjson pr "$2" --arg head "$3" --arg pv "$RE_PV" --arg hh "$RE_HHASH" --arg rh "$RE_RHASH" '
     fromjson? | objects
-    | select(.repo == $repo and .pr == $pr and .head_sha == $head and .plugin_version == $pv and .helpers_hash == $hh)
+    | select(.repo == $repo and .pr == $pr and .head_sha == $head and .plugin_version == $pv and .helpers_hash == $hh
+             and .risk_policy_hash == $rh)
     | select((.replay_conclusion == "would_pass" or .replay_conclusion == "would_block" or .replay_conclusion == "unscorable")
              and (.conditions | type) == "array")' "$f" 2>/dev/null | tail -n 1
 }
@@ -304,8 +343,17 @@ _re_clone() {
   fi
   _re_git -C "$c" cat-file -e "$h^{commit}" >/dev/null 2>&1 || return 1
   _re_git -C "$c" checkout -q --detach "$h" >/dev/null 2>&1 || return 1
-  _re_git -C "$c" remote remove origin >/dev/null 2>&1
-  # the clone names its base the way the project does today (condition 2 reads origin/HEAD with no remote)
+  # the clone names the project's repo the way the project does (the automation profile, and with it condition 6's
+  # owner risk_paths, is keyed by the origin slug), but can reach no remote: protocol.allow=never refuses every
+  # transport (fetch, ls-remote, set-head -a, push) before it connects. No project origin ⇒ the clone has none.
+  up="$(_re_git -C "$RE_PROJECT" config --get remote.origin.url 2>/dev/null)"
+  _re_git -C "$c" config protocol.allow never >/dev/null 2>&1 || return 1
+  if [ -n "$up" ]; then
+    _re_git -C "$c" remote set-url origin "$up" >/dev/null 2>&1 || return 1
+  else
+    _re_git -C "$c" remote remove origin >/dev/null 2>&1
+  fi
+  # the clone names its base the way the project does today (condition 2 reads origin/HEAD locally, no set-head)
   if [ "$_RE_MERGE_OK" = 1 ]; then
     _re_git -C "$c" update-ref "refs/remotes/origin/$RE_BASE" "$m" >/dev/null 2>&1 \
       && _re_git -C "$c" symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$RE_BASE" >/dev/null 2>&1
@@ -325,7 +373,7 @@ _re_replay() {
   if ! _re_clone "$c" "$m" "$h" "$n"; then
     rm -rf "$c" 2>/dev/null; _re_own_unscorable head_unavailable; return 0
   fi
-  out="$(cd "$c" && bash "$RE_HELPERS" merge-verdict "$url" --replay --root "$c" </dev/null 2>/dev/null)" || rc=$?
+  out="$(cd "$c" && env -u GIT_ALLOW_PROTOCOL bash "$RE_HELPERS" merge-verdict "$url" --replay --root "$c" </dev/null 2>/dev/null)" || rc=$?
   rm -rf "$c" 2>/dev/null
   if [ "$rc" -ne 0 ] || ! printf '%s' "$out" | jq -se 'length == 1 and (.[0] | type == "object"
         and (.replay_conclusion == "would_pass" or .replay_conclusion == "would_block" or .replay_conclusion == "unscorable")
@@ -339,10 +387,12 @@ _re_replay() {
       | .sha_fixed = ([.conditions[] | select(.replay_class == "sha_fixed")] | length)
       | .not_replayable = ([.conditions[] | select(.status == "not_replayable")] | length)' 2>/dev/null)"
   [ -n "$v" ] || { _re_own_unscorable verdict_unreadable; return 0; }
-  if [ "$_RE_MERGE_OK" = 1 ] && [ -n "$RE_PV" ] && [ -n "$RE_HHASH" ] \
+  if [ "$_RE_MERGE_OK" = 1 ] && [ -n "$RE_PV" ] && [ -n "$RE_HHASH" ] && [ -n "$RE_RHASH" ] \
      && ! printf '%s' "$v" | jq -e '.replay_reason == "pr_state_unreadable"' >/dev/null 2>&1; then
     printf '%s' "$v" | jq -c --arg repo "$repo" --argjson pr "$n" --arg head "$h" --arg pv "$RE_PV" --arg hh "$RE_HHASH" \
-      '{schema_version: 1, repo: $repo, pr: $pr, head_sha: $head, plugin_version: $pv, helpers_hash: $hh} + .' \
+        --arg rh "$RE_RHASH" \
+      '{schema_version: 1, repo: $repo, pr: $pr, head_sha: $head, plugin_version: $pv, helpers_hash: $hh,
+        risk_policy_hash: $rh} + .' \
       >>"$RE_WORK/newcache.jsonl" 2>/dev/null
   fi
   printf '%s' "$v" | jq -c '. + {source: "replay"}'

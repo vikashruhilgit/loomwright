@@ -12,15 +12,20 @@
 #   AC15 chk_ac15_na         no would_block → precision "n/a"
 #   AC16 chk_ac16_history    trend + cache lines, a cached second run, pending resolved by --now, --no-record;
 #        chk_ac16_hash       a family-file byte misses the cache, an outcome-label.sh byte does not
+#        chk_ac16_policy     the replay clone keeps the project's origin slug, so condition 6's classifier reads
+#                            the owner's risk_paths (policy owner) with no transport allowed; an edit to that
+#                            user-scope risk_paths misses the cache
 #   AC17 chk_ac17_clone      separate scratch clones outside the checkout, caller unchanged, temp root empty
 #                            (also after a stub exiting non-zero); a head fetched from refs/pull/N/head;
 #                            no head anywhere → head_unavailable
 #   AC18 chk_ac18_unreadable missing / non-zero / two objects / array / no conclusion → verdict_unreadable
 #   AC19 chk_ac19_failsafe   gh failing, jq missing, git missing → one stderr line, unverified, nothing written
-#   AC20 chk_ac20_ci         GITHUB_ACTIONS=true and CI=1 → refused_ci, no gh call, no clone
+#   AC20 chk_ac20_ci         GITHUB_ACTIONS=true and CI=1 → refused_ci, no gh call, no clone; bad values with
+#                            GITHUB_ACTIONS=true → still refused_ci, each bad value null
 #   AC21 chk_ac21_local      GET-only gh argv, no write outside .supervisor/eval/, unmanaged paths, no public claim
 #   AC22 chk_ac22_one_gate   no condition script, sources the labeler, no blame / revert code;
-#        mutants             a non-scored PR in a cell, "0" for n/a, no CI refusal, no cache lookup — each red
+#        mutants             a non-scored PR in a cell, "0" for n/a, no CI refusal, no cache lookup, the clone's
+#                            origin removed — each red
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -u
@@ -76,12 +81,20 @@ mp=no; [ -n "$m" ] && git -C "$root" cat-file -e "$m^{commit}" 2>/dev/null && mp
 printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$n" "$root" "$(git -C "$root" rev-parse HEAD 2>/dev/null)" \
   "$(cd "$root" && git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" "$mp" \
   "$(git -C "$root" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null)" >>"$STUB/mv.log"
+# $STUB/policy names a real risk classifier: run it as condition 6 does (--owner-policy on the replay base) and log
+# <policy> <the clone's protocol.allow> <the clone's origin url>
+if [ -s "$STUB/policy" ]; then
+  printf '%s\t%s\t%s\n' "$(bash "$(cat "$STUB/policy")" "$m^1" HEAD --root "$root" --owner-policy 2>/dev/null | jq -r '.policy // "none"')" \
+    "$(git -C "$root" config --get protocol.allow)" "$(git -C "$root" remote get-url origin 2>/dev/null)" >>"$STUB/policy.log"
+fi
 [ -f "$STUB/v/$n.json" ] && cat "$STUB/v/$n.json"
 [ -f "$STUB/v/$n.rc" ] && exit "$(cat "$STUB/v/$n.rc")"
 exit 0
 EOF
 printf '# family file\n_x() { :; }\n' >"$HDIR/automate-helpers.d/merge-verdict.sh"
 cp "$SCRIPT_DIR/outcome-label.sh" "$HDIR/outcome-label.sh"
+# the profile reader the cache key's risk_policy_hash calls (beside the helpers, as in the plugin)
+cp "$SCRIPT_DIR/automation-profile.sh" "$SCRIPT_DIR/resolve-egress-config.sh" "$HDIR/"
 chmod +x "$BIN/gh" "$HDIR/automate-helpers.sh"
 
 # verdict <conclusion> [<reason>] — a replay object with 2 sha_fixed and 3 not_replayable conditions
@@ -248,6 +261,27 @@ chk_ac16_hash() {
   : >"$STUB/mv.log"; run --now "$NOW1"; [ "$(lines_of "$STUB/mv.log")" -eq 2 ] && is .cache_hits 0
 }
 
+# subshell body: the profile-store export never leaks into the next case
+chk_ac16_policy() (
+  local S="$TMP/apstore" r1
+  build ac16p; list 1 2
+  git -C "$P" remote add origin https://github.com/acme/widgets.git
+  rm -rf "$S"; mkdir -p "$S"
+  printf '{"schema_version":1,"repos":{"acme/widgets":{"risk_paths":["f9.txt"]}}}\n' >"$S/automation.json"
+  printf '%s\n' "$SCRIPT_DIR/classify-risk.sh" >"$STUB/policy"; : >"$STUB/policy.log"
+  export LOOMWRIGHT_AUTOMATION_PROFILE_DIR="$S"
+  run --now "$NOW1"
+  is .status ok && is .replayed 2 && [ "$(lines_of "$STUB/policy.log")" -eq 2 ] || return 1
+  [ "$(sort -u "$STUB/policy.log")" = "owner	never	https://github.com/acme/widgets.git" ] || return 1
+  r1="$(q .risk_policy_hash)"; [ -n "$r1" ] && [ "$r1" != null ] || return 1
+  [ "$(head -n 1 "$(EVAL_PRS)" | jq -r .risk_policy_hash)" = "$r1" ] || return 1
+  : >"$STUB/mv.log"; run --now "$NOW1"
+  [ "$(lines_of "$STUB/mv.log")" -eq 0 ] && is .cache_hits 2 || return 1
+  printf '{"schema_version":1,"repos":{"acme/widgets":{"risk_paths":["f8.txt"]}}}\n' >"$S/automation.json"
+  : >"$STUB/mv.log"; run --now "$NOW1"
+  [ "$(lines_of "$STUB/mv.log")" -eq 2 ] && is .cache_hits 0 && [ "$(q .risk_policy_hash)" != "$r1" ]
+)
+
 # ---------------------------------------------------------------------------- AC17 .. AC18
 # snap <repo> — everything AC17 says must not change in the caller (files outside .git and .supervisor/eval)
 snap() {
@@ -354,6 +388,13 @@ chk_ac20_ci() {
     [ "$RC" -eq 0 ] && is .status refused_ci && is .reason ci && is .selected 0 && is '.matrix | add' 0 \
       && [ "$(lines_of "$STUB/gh.log")" -eq 0 ] && nothing_written && [ -z "$(ls -A "$TROOT")" ] || return 1
   done
+  # values the argv checks refuse: still refused_ci (never result_unbuildable), each one reported null
+  ( cd "$P" && env -u CI -u GITHUB_ACTIONS GITHUB_ACTIONS=true STUB="$STUB" TMPDIR="$TROOT" PATH="$BIN:$PATH" \
+      LOOMWRIGHT_REPLAY_EVAL_HELPERS="$HDIR/automate-helpers.sh" bash "$RE" --now abc --window-days x --limit 0 \
+      --since soon ) >"$TMP/out.txt" 2>"$TMP/err.txt"
+  RC=$?; RES="$(sed -n 's/^REPLAY_EVAL_RESULT: //p' "$TMP/out.txt")"
+  [ "$RC" -eq 0 ] && is .status refused_ci && is .reason ci && is .now null && is .window_days null \
+    && is .limit null && is .since null && [ "$(lines_of "$STUB/gh.log")" -eq 0 ] && nothing_written
 }
 
 chk_ac21_local() {
@@ -388,6 +429,7 @@ CASE="AC14 unscorable / pending / unknown / other_base land only in coverage"; c
 CASE="AC15 no would_block gives precision n/a"; check chk_ac15_na
 CASE="AC16 trend + cache lines, cached rerun, pending resolved by --now, --no-record"; check chk_ac16_history
 CASE="AC16 a family-file byte misses the cache, an outcome-label.sh byte does not"; check chk_ac16_hash
+CASE="AC16 the replay clone reads the owner's risk_paths offline; a risk_paths edit misses the cache"; check chk_ac16_policy
 CASE="AC17 scratch clones outside the checkout, caller unchanged, temp root empty"; check chk_ac17_clone
 CASE="AC18 an unreadable verdict is unscorable/verdict_unreadable, never scored"; check chk_ac18_unreadable
 CASE="AC19 gh failing, jq or git missing: one stderr line, unverified, nothing written"; check chk_ac19_failsafe
@@ -411,8 +453,9 @@ mutant() {
 }
 mutant cell_for_unscored 's/if bucket != "scored" then null/if bucket == "other_base" then null/' chk_ac14_coverage
 mutant zero_for_na 's/if \$d == 0 then "n\/a"/if $d == 0 then "0"/' chk_ac15_na
-mutant no_ci_refusal '/GITHUB_ACTIONS:-}" \]; then _re_fail refused_ci/d' chk_ac20_ci
+mutant no_ci_refusal '/^  _re_fail refused_ci ci /d' chk_ac20_ci
 mutant no_cache_lookup '/hit="\$(_re_cache_get /d' chk_ac16_history
+mutant origin_removed 's/remote set-url origin "\$up"/remote remove origin/' chk_ac16_policy
 
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

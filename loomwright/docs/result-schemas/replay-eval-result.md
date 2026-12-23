@@ -28,12 +28,13 @@ Defaults: `--limit 50`, `--window-days 14`, `--now` the current time, `--project
 | `reason` | string \| null | Why the status is not `ok` (reasons below); `null` on `ok` |
 | `repo` | string \| null | `owner/name`, read from the first selected PR's URL; `null` when no PR was read |
 | `base` | string \| null | The base branch `resolve-base-branch.sh` resolved; `null` before it was resolved |
-| `window_days` | number \| null | The label window passed to `outcome-label.sh`; `null` on a usage error |
+| `window_days` | number \| null | The label window passed to `outcome-label.sh`; `null` on a usage error, and on `refused_ci` when the value given is not valid |
 | `now` | string \| null | The label's "as of" time, UTC ISO-8601; `null` when not yet read |
-| `since` | string \| null | `--since` as given; `null` when not given |
-| `limit` | number \| null | How many merged PRs were asked for; `null` on a usage error |
+| `since` | string \| null | `--since` as given; `null` when not given, or not a `YYYY-MM-DD` date on a `usage` / `refused_ci` line |
+| `limit` | number \| null | How many merged PRs were asked for; `null` on a usage error, and on `refused_ci` when the value given is not valid |
 | `plugin_version` | string \| null | The plugin's `plugin.json` `version`, part of the cache key |
 | `helpers_hash` | string \| null | The cache key's content hash over the helpers (script header §"CACHE KEY"); `null` when a file could not be read (then nothing is cached) |
+| `risk_policy_hash` | string \| null | The cache key's hash of the owner's risk policy as the helpers' own `automation-profile.sh get <project> risk_paths --value` prints it, its advisory included (script header §"CACHE KEY"); `null` when not yet read or not hashable (then nothing is cached) |
 | `ignore_hash` | string \| null | `git hash-object` of the ignore list the labels used; `null` when it is unreadable |
 | `selected` | number | PRs read from the list, every coverage bucket included |
 | `replayed` | number | `merge-verdict --replay` calls this run made (cache misses that reached a clone) |
@@ -114,7 +115,7 @@ Defaults: `--limit 50`, `--window-days 14`, `--now` the current time, `--project
 
 Each selected PR lands in exactly one coverage bucket, checked in this order: `other_base`, then `unscorable` (the verdict), then `unknown`, then `pending` (the label), else `scored`. **A PR that is `other_base`, `unscorable`, `unknown` or `pending` never lands in a matrix cell.** The buckets add up to `selected`. Only `sha_fixed` conditions decide a verdict (`trusted-merge-verdict.md` §"Replay mode"), so `would_pass` means "today's sha-fixed conditions pass", nothing about the `live_state` ones; `sha_fixed` and `not_replayable` in `coverage` show how thin that is.
 
-**Local history only.** Labels read the project's own `origin/<base>` (else `<base>`), and every clone is fetched from the project's object store. A PR merged after the project's last `git fetch` therefore reads `unknown` / `landing_not_on_base` and, with no merge commit in the clone, an `unscorable` verdict that is not cached; fetch the project first to score it.
+**Local history only.** Labels read the project's own `origin/<base>` (else `<base>`), and every clone is fetched from the project's object store. A clone's `origin` URL is the project's own (so the slug-keyed automation profile, condition 6's owner `risk_paths`, reads as it does for the live gate), with `protocol.allow never` set in the clone so no git transport reaches it. A PR merged after the project's last `git fetch` therefore reads `unknown` / `landing_not_on_base` and, with no merge commit in the clone, an `unscorable` verdict that is not cached; fetch the project first to score it.
 
 ### Vocabulary
 
@@ -145,7 +146,7 @@ Each selected PR lands in exactly one coverage bucket, checked in this order: `o
 
 Both live under `<project>/.supervisor/eval/`, are built with `jq`, are appended best-effort (a failure never changes stdout or the exit code), and are written only on `status: "ok"` without `--no-record`. Neither is in meta-sync's managed set (`scripts/meta-sync.d/managed.sh` lists `.supervisor/eval/` files by exact path), so neither ever reaches the metadata branch.
 
-**`replay-prs.jsonl` — the per-PR verdict cache**, one line per new verdict. The key is `(repo, pr, head_sha, plugin_version, helpers_hash)`; the newest matching line wins, and a hit skips the clone and the `merge-verdict` call. A verdict is cached only when `merge-verdict` produced it, the clone held the merge commit, and it is not `unscorable` / `pr_state_unreadable` (a failed read, worth retrying). The eval's own `head_unavailable` / `verdict_unreadable` are never cached. Labels are not cached: they are recomputed every run, so a `pending` PR resolves without a new replay.
+**`replay-prs.jsonl` — the per-PR verdict cache**, one line per new verdict. The key is `(repo, pr, head_sha, plugin_version, helpers_hash, risk_policy_hash)` — the last so an edit to the owner's user-scope `risk_paths` (condition 6's policy) misses the cache; a line without `risk_policy_hash` never matches; the newest matching line wins, and a hit skips the clone and the `merge-verdict` call. A verdict is cached only when `merge-verdict` produced it, the clone held the merge commit, and it is not `unscorable` / `pr_state_unreadable` (a failed read, worth retrying). The eval's own `head_unavailable` / `verdict_unreadable` are never cached. Labels are not cached: they are recomputed every run, so a `pending` PR resolves without a new replay.
 
 <!-- fields:cache-record:start -->
 | Key | Type | Meaning |
@@ -156,6 +157,7 @@ Both live under `<project>/.supervisor/eval/`, are built with `jq`, are appended
 | `head_sha` | string | The PR's final head (`headRefOid`) |
 | `plugin_version` | string | The plugin version when the verdict was made |
 | `helpers_hash` | string | The helpers content hash when the verdict was made |
+| `risk_policy_hash` | string | The risk-policy hash when the verdict was made |
 | `replay_conclusion` | string | `merge-verdict`'s conclusion |
 | `replay_reason` | string \| null | `merge-verdict`'s reason (on `unscorable`) |
 | `merge_commit_sha` | string \| null | The verdict's `merge_commit_sha` |
