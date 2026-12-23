@@ -33,7 +33,7 @@ rc_lines() { awk '/^## / { c = ($0 ~ /^## Run Config/); next } c && /wave_mode/'
 # PP1 profile off, N = 2, an empty lane table ⇒ the line is recorded once, the lane is per_pr
 PPA=automate-2026-12-15-100000; RFA="$P/.supervisor/automate/$PPA.md"; LRA="$T/work/primary-lanes/$PPA"
 pp_parent "$PPA" 2
-out="$(PP_WAVE=off pp lane-create "$RFA" reqs/a.md 1 --parallel 2)"; rc=$?
+out="$(PP_WAVE=off pp lane-create "$RFA" "$(tal_item 1)" 1 --parallel 2)"; rc=$?
 check "PP1 lane-create --parallel 2 with the profile's wave: off ⇒ exit 0, lane.json per_pr: true, no single_lane" \
   "$rc:$(jq -c '[.per_pr, has("single_lane"), .parallel]' "$LRA/L1/.supervisor/lane.json")" "0:[true,false,2]"
 has "PP1b … its output says wave=off" "$out" "policy=none wave=off"
@@ -44,7 +44,7 @@ check "PP1e … per_pr is appended after the fixed keys (single_lane's slot), ev
   '["schema_version","lane","run_id","parent_run_id","primary","parallel","max_tokens","created","policy","per_pr"]'
 # PP2 the second lane reads the RECORDED line, not the profile: a later profile flip changes nothing
 : > "$PP_PROFILE_LOG"
-out="$(PP_WAVE=on pp lane-create "$RFA" reqs/b.md 2 --parallel 2)"; rc=$?
+out="$(PP_WAVE=on pp lane-create "$RFA" "$(tal_item 2)" 2 --parallel 2)"; rc=$?
 check "PP2 the run's second lane under a profile now reading on ⇒ still per_pr, the line unchanged, the profile not read" \
   "$rc:$(jq -c '.per_pr' "$LRA/L2/.supervisor/lane.json"):$(rc_lines "$RFA"):$(grep -c ' wave$' "$PP_PROFILE_LOG" | tr -d ' ')" \
   "0:true:- wave_mode: off (source: profile)|:0"
@@ -71,29 +71,29 @@ check "PP4b lane-status --json: wave_mode off, next_wave null" "$(jq -c '[.wave_
 # PP5 profile on (or unreadable) ⇒ nothing recorded, parent byte-unchanged, no per_pr (today's wave mode)
 PPB=automate-2026-12-15-110000; RFB="$P/.supervisor/automate/$PPB.md"; LRB="$T/work/primary-lanes/$PPB"
 pp_parent "$PPB" 2; B0="$(cksum < "$RFB")"
-out="$(PP_WAVE=on pp lane-create "$RFB" reqs/a.md 1 --parallel 2)"; rc=$?
+out="$(PP_WAVE=on pp lane-create "$RFB" "$(tal_item 1)" 1 --parallel 2)"; rc=$?
 check "PP5 the profile's wave: on ⇒ parent byte-unchanged, no per_pr key" "$rc:$(cksum < "$RFB"):$(jq -c 'has("per_pr")' "$LRB/L1/.supervisor/lane.json")" "0:$B0:false"
 check "PP5b … lane-status --json: wave_mode null, next_wave names the lane" "$(pp lane-status "$RFB" --json | jq -c '[.wave_mode, .next_wave.lanes]')" '[null,["L1"]]'
 # PP6 a run that already has lanes and no line stays in wave mode even when the profile now reads off
 : > "$PP_PROFILE_LOG"
-out="$(PP_WAVE=off pp lane-create "$RFB" reqs/b.md 2 --parallel 2)"; rc=$?
+out="$(PP_WAVE=off pp lane-create "$RFB" "$(tal_item 2)" 2 --parallel 2)"; rc=$?
 check "PP6 a run with lanes and no wave_mode line ⇒ never flips: no line written, no per_pr, the profile not read" \
   "$rc:$(cksum < "$RFB"):$(jq -c 'has("per_pr")' "$LRB/L2/.supervisor/lane.json"):$(grep -c ' wave$' "$PP_PROFILE_LOG" | tr -d ' ')" "0:$B0:false:0"
 # PP7 a malformed profile reads its default (on): nothing recorded
 PPD=automate-2026-12-15-120000; RFD="$P/.supervisor/automate/$PPD.md"; LRD="$T/work/primary-lanes/$PPD"
 pp_parent "$PPD" 3; D0="$(cksum < "$RFD")"
-out="$(PP_WAVE=bad pp lane-create "$RFD" reqs/a.md 1 --parallel 3)"; rc=$?
+out="$(PP_WAVE=bad pp lane-create "$RFD" "$(tal_item 1)" 1 --parallel 3)"; rc=$?
 check "PP7 a malformed profile (default on) ⇒ nothing recorded, no per_pr" "$rc:$(cksum < "$RFD"):$(jq -c 'has("per_pr")' "$LRD/L1/.supervisor/lane.json")" "0:$D0:false"
 # PP8 single-lane mode never reads the key
 PPE=automate-2026-12-15-130000; RFE="$P/.supervisor/automate/$PPE.md"; LRE="$T/work/primary-lanes/$PPE"
 pp_parent "$PPE" 1; E0="$(cksum < "$RFE")"; : > "$PP_PROFILE_LOG"
-out="$(PP_WAVE=off pp lane-create "$RFE" reqs/a.md 1 --parallel 1)"; rc=$?
+out="$(PP_WAVE=off pp lane-create "$RFE" "$(tal_item 1)" 1 --parallel 1)"; rc=$?
 check "PP8 --parallel 1 with the profile's wave: off ⇒ single_lane only, nothing recorded, the profile not read" \
   "$rc:$(jq -c '[.single_lane, has("per_pr")]' "$LRE/L1/.supervisor/lane.json"):$(cksum < "$RFE"):$(grep -c ' wave$' "$PP_PROFILE_LOG" | tr -d ' ')" "0:[true,false]:$E0:0"
 # PP9 the real automation-profile.sh feeds the record (no seam): an unresolvable slug reads the default ⇒ nothing
 PPF=automate-2026-12-15-140000; RFF="$P/.supervisor/automate/$PPF.md"; LRF="$T/work/primary-lanes/$PPF"
 pp_parent "$PPF" 2; F0="$(cksum < "$RFF")"
-out="$(LOOMWRIGHT_LANES_HELPERS="$SC/automate-helpers.sh" bash "$S" lane-create "$RFF" reqs/a.md 1 --parallel 2 2>&1)"; rc=$?
+out="$(LOOMWRIGHT_LANES_HELPERS="$SC/automate-helpers.sh" bash "$S" lane-create "$RFF" "$(tal_item 1)" 1 --parallel 2 2>&1)"; rc=$?
 check "PP9 the real profile reader on a repo with no owner/repo origin ⇒ default on, nothing recorded" "$rc:$(cksum < "$RFF"):$(jq -c 'has("per_pr")' "$LRF/L1/.supervisor/lane.json")" "0:$F0:false"
 
 # PP9b the wave_mode line goes through runfile-write (the parent run file's one writer path): a helpers seam whose
@@ -102,7 +102,7 @@ printf '#!/usr/bin/env bash\nif [ "$1" = runfile-write ]; then c="$(cat)"; case 
 chmod +x "$T/pp/helpers-refuse.sh"
 PPR=automate-2026-12-15-150000; RFR="$P/.supervisor/automate/$PPR.md"
 pp_parent "$PPR" 2
-out="$(PP_WAVE=off LOOMWRIGHT_LANES_PROFILE="$T/pp/profile.sh" LOOMWRIGHT_LANES_HELPERS="$T/pp/helpers-refuse.sh" bash "$S" lane-create "$RFR" reqs/a.md 1 --parallel 2 2>&1)"; rc=$?
+out="$(PP_WAVE=off LOOMWRIGHT_LANES_PROFILE="$T/pp/profile.sh" LOOMWRIGHT_LANES_HELPERS="$T/pp/helpers-refuse.sh" bash "$S" lane-create "$RFR" "$(tal_item 1)" 1 --parallel 2 2>&1)"; rc=$?
 check "PP9b a refused runfile-write ⇒ no wave_mode line, no wave mode Progress line, no per_pr" \
   "$rc:$(rc_lines "$RFR"):$(grep -c ' wave mode: off' "$RFR" | tr -d ' '):$(jq -c 'has("per_pr")' "$T/work/primary-lanes/$PPR/L1/.supervisor/lane.json")" "0::0:false"
 
@@ -182,7 +182,7 @@ sed -i.bak 's/^- parallel: 2$/- parallel: 2\
 - wave_mode: off (source: profile)/' "$RFS" && rm -f "$RFS.bak"
 printf -- '- 2026-12-15T00:00:01Z wave mode: off (source: profile) — each lane parks on its own PR and is merged on its own; no wave PR (lanes.md "Per-PR mode")\n' >> "$RFS"
 : > "$PP_PROFILE_LOG"
-out="$(PP_WAVE=on pp lane-create "$RFS" reqs/b.md 2 --parallel 2)"; rc=$?
+out="$(PP_WAVE=on pp lane-create "$RFS" "$(tal_item 2)" 2 --parallel 2)"; rc=$?
 check "PP12a a second create finding the line with an empty lane table ⇒ per_pr, ONE line, ONE Progress line, the profile not read" \
   "$rc:$(jq -c '.per_pr' "$T/work/primary-lanes/$PPS/L2/.supervisor/lane.json"):$(rc_lines "$RFS"):$(grep -c ' wave mode: off' "$RFS" | tr -d ' '):$(grep -c ' wave$' "$PP_PROFILE_LOG" | tr -d ' ')" \
   "0:true:- wave_mode: off (source: profile)|:1:0"
@@ -207,7 +207,7 @@ else bad "PP12c MUTATION CONTROL: the mutant did not change wave-mode.sh (or doe
 PPL=automate-2026-12-15-170000; RFL="$P/.supervisor/automate/$PPL.md"; TBL="$P/.supervisor/automate/$PPL.lanes"
 pp_parent "$PPL" 2; L0="$(cksum < "$RFL")"; : > "$PP_PROFILE_LOG"
 mkdir -p "$TBL.lock" && printf '%s %s\n' "$$" "$(env LC_ALL=C ps -o lstart= -p "$$" | sed 's/^ *//;s/ *$//')" > "$TBL.lock/holder"
-out="$(PP_WAVE=off LOOMWRIGHT_LANES_LOCK_WAIT_S=1 pp lane-create "$RFL" reqs/a.md 1 --parallel 2)"; rc=$?
+out="$(PP_WAVE=off LOOMWRIGHT_LANES_LOCK_WAIT_S=1 pp lane-create "$RFL" "$(tal_item 1)" 1 --parallel 2)"; rc=$?
 rm -rf "$TBL.lock"
 check "PP12d a held lane-table lock ⇒ lane-create refused (exit 1), the parent byte-unchanged, the profile not read" \
   "$rc:$([ "$(cksum < "$RFL")" = "$L0" ] && echo same):$(grep -c ' wave$' "$PP_PROFILE_LOG" | tr -d ' ')" "1:same:0"
@@ -231,23 +231,23 @@ pp_flag_parent() { # <parent_id> <N> — as pp_parent, its Run Config carrying t
 }
 PPM=automate-2026-12-17-100000; RFM="$P/.supervisor/automate/$PPM.md"; LRM="$T/work/primary-lanes/$PPM"
 pp_parent "$PPM" 3
-out="$(PP_WAVE=off PP_MERGE=auto pp lane-create "$RFM" reqs/a.md 1 --parallel 3)"; rc=$?
+out="$(PP_WAVE=off PP_MERGE=auto pp lane-create "$RFM" "$(tal_item 1)" 1 --parallel 3)"; rc=$?
 check "PPM1 per-PR lane + the profile's merge: auto ⇒ lane.json auto_merge: true, the create line says merge=auto" \
   "$rc:$(pp_am "$LRM/L1"):$(printf '%s' "$out" | grep -c ' wave=off merge=auto$' | tr -d ' ')" "0:true:1"
-out="$(PP_WAVE=off PP_MERGE=ask pp lane-create "$RFM" reqs/b.md 2 --parallel 3)"; rc=$?
+out="$(PP_WAVE=off PP_MERGE=ask pp lane-create "$RFM" "$(tal_item 2)" 2 --parallel 3)"; rc=$?
 check "PPM2 the same run's next lane after the profile went back to merge: ask ⇒ no auto_merge (read per lane)" "$rc:$(pp_am "$LRM/L2")" "0:absent"
 PPN=automate-2026-12-17-110000; RFN="$P/.supervisor/automate/$PPN.md"; LRN="$T/work/primary-lanes/$PPN"
 pp_flag_parent "$PPN" 3
-out="$(PP_WAVE=off PP_MERGE=ask pp lane-create "$RFN" reqs/a.md 1 --parallel 3)"; rc=$?
+out="$(PP_WAVE=off PP_MERGE=ask pp lane-create "$RFN" "$(tal_item 1)" 1 --parallel 3)"; rc=$?
 check "PPM3 per-PR lane, merge: ask, the run's own --auto-merge (mode … (source: flag)) ⇒ auto_merge: true" "$rc:$(pp_am "$LRN/L1")" "0:true"
-out="$(PP_WAVE=off PP_MERGE=never pp lane-create "$RFN" reqs/b.md 2 --parallel 3)"; rc=$?
+out="$(PP_WAVE=off PP_MERGE=never pp lane-create "$RFN" "$(tal_item 2)" 2 --parallel 3)"; rc=$?
 check "PPM4 the profile's merge: never beats the run's --auto-merge ⇒ no auto_merge" "$rc:$(pp_am "$LRN/L2")" "0:absent"
 PPO=automate-2026-12-17-120000; RFO="$P/.supervisor/automate/$PPO.md"; LRO="$T/work/primary-lanes/$PPO"
 pp_flag_parent "$PPO" 2
-out="$(PP_WAVE=on PP_MERGE=auto pp lane-create "$RFO" reqs/a.md 1 --parallel 2)"; rc=$?
+out="$(PP_WAVE=on PP_MERGE=auto pp lane-create "$RFO" "$(tal_item 1)" 1 --parallel 2)"; rc=$?
 check "PPM5 a WAVE lane (wave: on) with merge: auto and --auto-merge ⇒ no auto_merge (its PR goes into the wave PR)" "$rc:$(pp_am "$LRO/L1")" "0:absent"
 PPQ=automate-2026-12-17-130000; RFQ="$P/.supervisor/automate/$PPQ.md"; LRQ="$T/work/primary-lanes/$PPQ"
 pp_parent "$PPQ" 1
-out="$(PP_MERGE=auto pp lane-create "$RFQ" reqs/a.md 1 --parallel 1)"; rc=$?
+out="$(PP_MERGE=auto pp lane-create "$RFQ" "$(tal_item 1)" 1 --parallel 1)"; rc=$?
 check "PPM6 single-lane mode (--parallel 1) + merge: auto ⇒ single_lane and auto_merge: true" \
   "$rc:$(jq -c '[.single_lane, .auto_merge]' "$LRQ/L1/.supervisor/lane.json")" "0:[true,true]"

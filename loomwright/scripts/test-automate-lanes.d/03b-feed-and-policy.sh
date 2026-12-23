@@ -39,7 +39,7 @@ check "AA-F12e the unescaped pattern T8 used never matched a live tail (the root
 # AA fixture: one lane (L1) of a fresh parent run, its run file at the ready_for_release park.
 PARENT6=automate-2026-10-08-110000; RF6="$P/.supervisor/automate/$PARENT6.md"; LR6="$T/work/primary-lanes/$PARENT6"
 printf '# Automate Run: %s\n\n## Progress\n' "$PARENT6" > "$RF6"
-run lane-create "$RF6" reqs/a.md 1 --parallel 2 --max-tokens 200 >/dev/null; L61="$LR6/L1"; LRF6="$L61/.supervisor/automate/$PARENT6-L1.md"
+run lane-create "$RF6" "$(tal_item 1)" 1 --parallel 2 --max-tokens 200 >/dev/null; L61="$LR6/L1"; LRF6="$L61/.supervisor/automate/$PARENT6-L1.md"
 PR6="https://github.com/o/r/pull/66"
 printf '# Automate Run: %s-L1\n\n## Status: paused\n\n## Queue\n- [ ] reqs/a.md\n\n## Current\n- item: reqs/a.md | status: ready_for_release | pr: %s | branch: f\n- pause_reason: ready_for_release\n\n## Progress\n- 2026-10-08T11:00:00Z session_id sess-aa (reqs/a.md)\n' \
   "$PARENT6" "$PR6" > "$LRF6"
@@ -161,13 +161,13 @@ check "AA-F6l not at the ready_for_release park ⇒ skipped: exit 0, nothing sen
 # file written in this suite's own temp primary. HELPERS is the logging stub (progress-append recorded).
 PARENT8=automate-2026-10-10-100000; RF8="$P/.supervisor/automate/$PARENT8.md"; LR8="$T/work/primary-lanes/$PARENT8"
 printf '# Automate Run: %s\n\n## Progress\n' "$PARENT8" > "$RF8"
-out="$(run lane-create "$RF8" reqs/a.md 1)"; L81="$LR8/L1"
+out="$(run lane-create "$RF8" "$(tal_item 1)" 1)"; L81="$LR8/L1"
 check "AD1 no project / wave policy ⇒ lane.json carries \"policy\": null (B10)" \
   "$(jq -c '[has("policy"), .policy]' "$L81/.supervisor/lane.json")" "[true,null]"
 has "AD1b … and lane-create says policy=none" "$out" "policy=none"
 printf '{"schema_version":1,"run_id":"%s","answers":{"AUT-QUEUE":"Process","AUT-RESUME":"Continue"},"set_at":"2026-10-10T00:00:00Z"}\n' \
   "$PARENT8" > "$P/.supervisor/automate/$PARENT8.wave-policy.json"
-out="$(run lane-create "$RF8" reqs/b.md 2)"; L82="$LR8/L2"; SHA82="$(jq -r '.policy.policy_sha // empty' "$L82/.supervisor/lane.json")"
+out="$(run lane-create "$RF8" "$(tal_item 2)" 2)"; L82="$LR8/L2"; SHA82="$(jq -r '.policy.policy_sha // empty' "$L82/.supervisor/lane.json")"
 check "AD2 the owner's wave policy is carried into lane.json (answers, a sha256, its source)" \
   "$(jq -c '[.policy.answers, (.policy.policy_sha | test("^[0-9a-f]{64}$")), [.policy.sources[].kind]]' "$L82/.supervisor/lane.json")" \
   '[{"AUT-QUEUE":"Process","AUT-RESUME":"Continue"},true,["wave"]]'
@@ -176,7 +176,7 @@ check "AD2b … lane.json's other keys keep their meaning" \
   "[1,\"L2\",\"$PARENT8-L2\",\"$PARENT8\",\"$P\",2,null]"
 has "AD2c … lane-create names the carried policy" "$out" "policy=${SHA82:0:12}:2"
 mkdir -p "$P/.agent"; printf '{"schema_version":1,"answers":{"AUT-QUEUE":"Stop"}}\n' > "$P/.agent/lane-policy.json"
-out="$(run lane-create "$RF8" reqs/a.md 3)"
+out="$(run lane-create "$RF8" "$(tal_item 3)" 3)"
 has "AD3 an unstamped project policy is reported on lane-create's stderr (never applied)" "$out" "lane-policy: project policy ignored — "
 check "AD3b … the lane carries the wave policy only (Process, not the project's Stop)" \
   "$(jq -c '[.policy.answers["AUT-QUEUE"], [.policy.sources[].kind]]' "$LR8/L3/.supervisor/lane.json")" '["Process",["wave"]]'

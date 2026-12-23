@@ -19,7 +19,9 @@
 #     it back, else `not_started`), then the first reason of each next item: `same_files` (the first path it
 #     shares with a running or starting item, a path both DECLARE named first, with the companion rule that
 #     added it or the declared directory that holds it), `waiting_on_item` (an unmerged dependency, a missing
-#     `## Depends on`), `owner_card` (that dependency's lane waits on the owner), `no_touches` (it, or a
+#     `## Depends on`), `owner_card` (that dependency's lane waits on the owner), `deferred` (a scope re-gate deferred it for sharing
+#     files with a lane that still holds its slot — _lanes_defer_holds; not fixable, it clears when that lane goes),
+#     `no_touches` (it, or a
 #     running item, has no usable `## Touches`, so it runs alone), and once no item is left `few_items`
 #     (`only <k> item(s) left in the Queue`). A paused run, or a run under a hold, gives every free slot ONE
 #     `hold` reason instead (nothing starts).
@@ -51,6 +53,46 @@ _lanes_fill_budget() {
   awk '/^## / { p = ($0 ~ /^## Progress[[:space:]]*$/); next }
        p && /budget: / { l = $0; sub(/^.*budget: /, "budget: ", l); last = l }
        END { if (last ~ /queued|at most one lane|starting 1/) print last }' "${1:-/dev/null}" 2>/dev/null
+}
+
+# _lanes_defer_holds <parent_runfile> <live lanes file> — the items a scope re-gate deferred for sharing files with
+# another lane while that lane still holds its slot: one `<item>\t<at>\t<deferred lane>\t<files>\t<lane (state), …>`
+# row each, nothing when none. The record is the defer's own `## Progress` line (scope.sh _lanes_sg_defer):
+#   `<ts> scope re-gate: L<k> defer to next wave — <item> left unchecked for the next plan-waves (shared <files> with L<m>, …)`
+# The LAST defer line of an item decides (a later defer with no `(shared …)` — a no-PR stop's — holds nothing). The
+# hold stands while ANY lane it names, other than the item's own lanes, is in <live lanes file> (`<lane>\t<item>\t<state>`
+# rows: every lane not removed or abandoned), so it clears once that lane's PR merges and fleet-closeout removes it,
+# or the lane is abandoned. Run automate-2026-12-17-202218, 2026-12-22: L19 deferred review-loop-honours-the-repos-
+# routing for sharing loomwright/scripts/test-dispatch-pr-review.sh with L15 (PR #1284 open), and the next fill
+# relaunched it as L20 into the same overlap three minutes later — `plan-waves --fill` compares the DECLARED Touches,
+# and the shared file was only in the two lanes' widened plans. Read by lane-fill (`deferred` slots, never a
+# `start`) and lane-create (a refusal), so "Defer to next wave" waits for the overlap to clear.
+_lanes_defer_holds() {
+  local rf="$1" live="$2"
+  [ -f "$rf" ] && [ -f "$live" ] || return 0
+  awk '/^## / { p = ($0 ~ /^## Progress[[:space:]]*$/); next }
+    p && / scope re-gate: L[0-9]+ defer to next wave — / {
+      l = $0; at = l; sub(/^-[[:space:]]*/, "", at); sub(/[[:space:]].*$/, "", at)
+      sub(/^.* scope re-gate: /, "", l); dl = l; sub(/ .*$/, "", dl)
+      sub(/^L[0-9]+ defer to next wave — /, "", l); it = l; sub(/ left unchecked for the next plan-waves.*$/, "", it)
+      if (it == "" || it == l) next
+      files = "-"; lanes = "-"
+      if (match(l, / \(shared .* with L[0-9]+(, L[0-9]+)*\)$/)) {
+        s = substr(l, RSTART + 9, RLENGTH - 10); w = s
+        while ((k = index(w, " with ")) > 0) { pre = pre substr(w, 1, k + 5); w = substr(w, k + 6) }
+        lanes = w; files = substr(pre, 1, length(pre) - 6); pre = ""
+      }
+      rec[it] = at "\t" dl "\t" files "\t" lanes; if (!(it in seen)) { seen[it] = 1; ord[++n] = it }
+    }
+    END { for (i = 1; i <= n; i++) print ord[i] "\t" rec[ord[i]] }' "$rf" 2>/dev/null \
+  | while IFS="$(printf '\t')" read -r it at dl files lanes; do
+      [ "$lanes" != - ] || continue
+      LDH_I="$it" LDH_L="$lanes" awk -F'\t' -v at="$at" -v dl="$dl" -v files="$files" '
+        BEGIN { n = split(ENVIRON["LDH_L"], w, /, */); for (i = 1; i <= n; i++) want[w[i]] = i }
+        ($1 in want) && $2 != ENVIRON["LDH_I"] { st[$1] = $3 }
+        END { o = ""; for (i = 1; i <= n; i++) if (w[i] in st) o = o (o == "" ? "" : ", ") w[i] " (" st[w[i]] ")"
+              if (o != "") print ENVIRON["LDH_I"] "\t" at "\t" dl "\t" files "\t" o }' "$live"
+    done
 }
 
 # _lanes_fill_sidecar <primary> <parent> — the sidecar path.
@@ -136,6 +178,13 @@ _lanes_fill_reason() {
       lane="$(_lanes_fill_lane_of "$b")"
       LR_KIND=no_touches; LR_TEXT="$b${lane:+ ($lane)} has no usable ## Touches, so it runs alone"; LR_FIXABLE=1
       LR_FIX="add a ## Touches section to $b (plan-waves --lint)"; LR_ITEM="$b"; LR_LANE="$lane" ;;
+    deferred)
+      q="$(LF_K="$item" awk -F'\t' '$1 == ENVIRON["LF_K"] { print; exit }' "$LF_TMP/defer" 2>/dev/null)"
+      [ -n "$q" ] || return 1
+      IFS="$LF_TAB" read -r line b c d e <<<"$q"
+      LR_KIND=deferred; LR_LANE="${e%% (*}"; LR_FIXABLE=0
+      LR_TEXT="$item: deferred to the next wave by $c's scope re-gate at $b for sharing $d with $e, which still holds its slot"
+      LR_FIX="it starts once ${LR_LANE} merges and fleet-closeout removes it, or its lane is abandoned" ;;
     *) return 1 ;;
   esac
   return 0
@@ -180,7 +229,7 @@ _lanes_fill_items() {
   if [ -n "$full" ]; then
     # the held set of the second reading: the running items plus the items this fill starts
     held2="$(printf '%s\n%s\n' "$(printf '%s' "$list" | tr ',' '\n')" "$(awk -F'\t' '$1 == "start" { print $2 }' "$LF_TMP/plan1")" | sed '/^$/d' | paste -sd ',' -)"
-    if ! p2="$(bash "$HELPERS" plan-waves "$rf" --max "$max" --fill --each --running "$held2" --root "$LP_PRIMARY" 2>"$LF_TMP/perr2" </dev/null)"; then
+    if ! p2="$(bash "$HELPERS" plan-waves "$rf" --max "$max" --fill --each --running "$held2" --deferred "${LF_DEFERRED:-}" --root "$LP_PRIMARY" 2>"$LF_TMP/perr2" </dev/null)"; then
       LFI_WHY="plan-waves --fill --each failed: $(sed '/^$/d' "$LF_TMP/perr2" | head -1)"; return 1
     fi
     case "${p2%%$LF_NL*}" in "fill "[0-9]*" "[0-9]*) ;; *) LFI_WHY="plan-waves --fill --each printed no 'fill <K> <N>' line"; return 1 ;; esac
@@ -271,7 +320,7 @@ lanes_fill() {
   fi
   tab="$(printf '\t')"; nl="
 "
-  LF_TAB="$tab"; LF_NL="$nl"; LF_N=0
+  LF_TAB="$tab"; LF_NL="$nl"; LF_N=0; LF_DEFERRED=""
   LF_TMP="$(mktemp -d "${TMPDIR:-/tmp}/lane-fill.XXXXXX")" || { [ "$json" = 0 ] || { _lanes_fill_unknown "mktemp failed" "$LP_PARENT" "" "$max"; return 0; }; echo "lane-fill: unknown — mktemp failed"; return 0; }
   LF_ROWS="$LF_TMP/rows"; LF_LANES="$LF_TMP/lanes"; : > "$LF_ROWS"
   # test seam LOOMWRIGHT_LANES_FILL_STATUS: a file holding the lane-status --json document to read instead
@@ -321,7 +370,10 @@ lanes_fill() {
   fi
   if [ "$free" -gt 0 ] || [ "$json" = 1 ]; then
     planner="$(awk -F'\t' '{ print $2 }' "$LF_LANES" | paste -sd ',' -)"
-    if ! pout="$(bash "$HELPERS" plan-waves "$rf" --max "$max" --fill --running "$planner" --root "$LP_PRIMARY" 2>"$LF_TMP/perr" </dev/null)"; then
+    # the items a scope re-gate deferred while its overlap still holds a slot: the planner reads them as `deferred`
+    _lanes_defer_holds "$rf" "$LF_LANES" > "$LF_TMP/defer"
+    LF_DEFERRED="$(cut -f1 "$LF_TMP/defer" | paste -sd ',' -)"
+    if ! pout="$(bash "$HELPERS" plan-waves "$rf" --max "$max" --fill --running "$planner" --deferred "$LF_DEFERRED" --root "$LP_PRIMARY" 2>"$LF_TMP/perr" </dev/null)"; then
       x="plan-waves --fill failed: $(sed '/^$/d' "$LF_TMP/perr" | head -1)"
       if [ "$json" = 1 ]; then _lanes_fill_unknown "$x" "$LP_PARENT" "$run" "$max"; else echo "lane-fill: unknown — $x"; fi
       rm -rf "$LF_TMP"; return 0
@@ -413,7 +465,7 @@ _lanes_refill_line() {
   st="$(bash "$self" lane-fill "$rf" --starts 2>/dev/null </dev/null | sed -n 's/^lane-fill: start //p')"
   [ -n "$st" ] || return 0
   k="$(printf '%s\n' "$st" | awk 'END { print NR }')"
-  printf '%s\n' "refill — $k item(s) can start now and hold no lane: $(printf '%s\n' "$st" | paste -sd ',' - | sed 's/,/, /g') — this --resume starts them before it ends (lanes.md \"Per-PR mode\" Refill): plan-waves $rf --max $(_lanes_fill_n "$rf"), the budget fit, then lane-create and lane-launch --owner-command '<cmd>' for each planned item that holds no lane, then lane-fill $rf --write"
+  printf '%s\n' "refill — $k item(s) can start now and hold no lane: $(printf '%s\n' "$st" | paste -sd ',' - | sed 's/,/, /g') — this --resume starts them before it ends (lanes.md \"Per-PR mode\" Refill): plan-waves $rf --max $(_lanes_fill_n "$rf"), the budget fit, then lane-create and lane-launch --owner-command '<cmd>' for each item this line names (lane-create refuses one that has a live lane), then lane-fill $rf --write"
 }
 
 # ---- the lane count: the owner's default and a live change -----------------------------------------

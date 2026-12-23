@@ -1,4 +1,58 @@
 # ==================================================================================================
+# ---- one item, one live lane: the create reservation ---------------------------------------------
+# A lane-create takes ~a minute (clone, fetch, metadata pull) before its table row exists, and two coordinators of
+# one run can fill at the same moment. Run automate-2026-12-17-202218, 2026-12-22: after PR #1286 merged, LW's own
+# auto-resume coordinator and the host's --resume coordinator both ran fleet-closeout, both read `refill — 1 item(s)
+# can start now` and both ran lane-create on review-loop-honours-the-repos-routing: the first cloned L18 (18:25:20 →
+# 18:26:15, no row yet), the second's `lane-create … 18` (18:25:56) found no L18 row, salvaged the half-made L18
+# directory as a "leftover" and created L19 on the SAME item (18:26:01) — two live lanes on one item, and the fill
+# logged only `running 5 of 5 lanes`. The item check and the reservation now happen together, under the lane-table
+# lock, BEFORE anything is created: _lanes_create_claim refuses an item that has a live lane (a row not removed or
+# abandoned), an item or lane number another live lane-create is making (a `<table>.creating/L<n>` stamp: holder
+# line, then the item), and an item a scope re-gate deferred while its overlap still holds (_lanes_defer_holds,
+# fill.sh). A stamp whose holder is dead is cleared; the stamp is removed with the row write or the abort.
+
+# _lanes_create_claim <table> <lane> <item> <parent_runfile> — 0 with the stamp written; 1 with LC_WHY set.
+_lanes_create_claim() {
+  local table="$1" lane="$2" item="$3" rf="$4" d="$1.creating" f h it live dh
+  LC_WHY=""
+  _lt_lock "$table" || { LC_WHY="lane table lock busy (live holder): $table.lock"; return 1; }
+  mkdir -p "$d" 2>/dev/null || :   # mkdir-ok: a missing dir fails the stamp write below
+  live="$(mktemp "${TMPDIR:-/tmp}/lane-create-live.XXXXXX")" || { _lt_unlock "$table"; LC_WHY="mktemp failed"; return 1; }
+  [ -f "$table" ] && awk -F'\t' '$1 ~ /^L[0-9][0-9]?$/ && $8 != "removed" && $8 != "abandoned" { print $1 "\t" $3 "\t" $8 }' "$table" > "$live" 2>/dev/null
+  h="$(CL_ITEM="$(_clean "$item")" awk -F'\t' '$2 == ENVIRON["CL_ITEM"] { print $1 " (" $3 ")"; exit }' "$live")"
+  if [ -n "$h" ]; then
+    LC_WHY="$item already has a live lane, $h — one item, one live lane; nothing created"
+  else
+    for f in "$d"/L*; do
+      [ -f "$f" ] || continue
+      h="$(sed -n 1p "$f" 2>/dev/null)"; it="$(sed -n 2p "$f" 2>/dev/null)"
+      if [ -z "$h" ] || _lt_holder_dead "$h"; then rm -f "$f"; continue; fi
+      if [ "${f##*/}" = "$lane" ]; then LC_WHY="lane $lane is being created right now by another lane-create (pid ${h%% *}, item $it); nothing created"; break; fi
+      if [ "$it" = "$item" ]; then LC_WHY="$item is being created right now as ${f##*/} by another lane-create (pid ${h%% *}) — one item, one live lane; nothing created"; break; fi
+    done
+  fi
+  if [ -z "$LC_WHY" ]; then
+    dh="$(_lanes_defer_holds "$rf" "$live" | CL_ITEM="$item" awk -F'\t' '$1 == ENVIRON["CL_ITEM"] { print; exit }')"
+    if [ -n "$dh" ]; then
+      LC_WHY="$item was deferred to the next wave by $(printf '%s' "$dh" | cut -f3)'s scope re-gate at $(printf '%s' "$dh" | cut -f2) for sharing $(printf '%s' "$dh" | cut -f4) with $(printf '%s' "$dh" | cut -f5), which still holds its slot — it starts once that lane merges and is removed (lane-fill names it); nothing created"
+    fi
+  fi
+  rm -f "$live"
+  if [ -z "$LC_WHY" ]; then
+    printf '%s\n%s\n' "$(_lt_me)" "$item" > "$d/$lane" 2>/dev/null || LC_WHY="cannot write the create stamp $d/$lane"
+  fi
+  _lt_unlock "$table"
+  [ -z "$LC_WHY" ]
+}
+# _lanes_create_unclaim <table> <lane> — remove this process's stamp (never another's).
+_lanes_create_unclaim() {
+  local f="$1.creating/$2"
+  [ -f "$f" ] && [ "$(sed -n 1p "$f" 2>/dev/null)" = "$(_lt_me)" ] && rm -f "$f"
+  rmdir "$1.creating" 2>/dev/null
+  return 0
+}
+
 # lane-create <parent_runfile> <item> <n> [--parallel N] [--max-tokens T] [--cheap]
 lanes_create() {
   local runfile="" item="" n="" par="" maxt="" a single=0 cheap=0
@@ -89,13 +143,18 @@ lanes_create() {
   # (single-lane or per-PR mode): `auto_merge: true` in lane.json routes its READY park through the trusted gate.
   local am=0
   if [ "$single" = 1 ] || [ "$perpr" = 1 ]; then am="$(_lanes_auto_merge "$runfile" "$primary")"; fi
+  # one item, one live lane — reserved under the lane-table lock before anything is created (see above)
+  if ! _lanes_create_claim "$table" "$lane" "$item" "$runfile"; then
+    echo "lane-create: refused — $LC_WHY" >&2; return 1
+  fi
   if [ -e "$C" ]; then
     local sv; sv="$(_lanes_salvage "$C" "$lroot/salvage" "$lane-leftover")"
+    _lanes_create_unclaim "$table" "$lane"
     echo "lane-create: refused — leftover lane directory $C (salvaged to ${sv:-<salvage failed>}); never reused" >&2
     return 1
   fi
-  mkdir -p "$lroot" || die "lane-create: cannot create $lroot"
-  _abort() { rm -rf "$C"; echo "lane-create: aborted $lane — $1 (clone removed)" >&2; return 1; }
+  mkdir -p "$lroot" || { _lanes_create_unclaim "$table" "$lane"; die "lane-create: cannot create $lroot"; }
+  _abort() { rm -rf "$C"; _lanes_create_unclaim "$table" "$lane"; echo "lane-create: aborted $lane — $1 (clone removed)" >&2; return 1; }
   git clone -q --local "$primary" "$C" 2>/dev/null || { _abort "clone failed"; return 1; }
   # origin = the primary's remote URL BEFORE any fetch; prune the refs the --local clone inherited.
   git -C "$C" remote set-url origin "$url" || { _abort "could not set origin"; return 1; }
@@ -176,6 +235,7 @@ lanes_create() {
     _lt_unlock "$table"; _abort "lane $lane already used in this run (each lane takes a fresh number)"; return 1
   fi
   printf '%s\t%s\t%s\t%s\t-\t-\t-\tcreated\t-\t-\n' "$lane" "$C" "$(_clean "$item")" "$run_id" >> "$table"
+  _lanes_create_unclaim "$table" "$lane"   # the row now holds the item
   _lt_unlock "$table"
   _lanes_ov_index_write "$primary" "$parent" </dev/null   # D80 live-wave index (overlap.sh), fail-SAFE
   echo "lane-create: $lane $C run_id=$run_id item=$item meta=${mb:-off} policy=$ps$([ "$cheap" = 1 ] && printf ' cheap=on')$([ "$perpr" = 1 ] && printf ' wave=off')$([ "$am" = 1 ] && printf ' merge=auto')"
