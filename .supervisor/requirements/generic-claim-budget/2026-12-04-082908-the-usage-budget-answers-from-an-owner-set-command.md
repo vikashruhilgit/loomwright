@@ -1,6 +1,7 @@
 # The usage budget answers from an owner-set command, not a vendor's checkout
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1284
 
 **As the** owner running `/automate`,
 **I want** the start-boundary usage check to ask a command I choose, or no command at all,
@@ -56,3 +57,9 @@ loomwright/scripts/test-automate-next-step.d/17-usage-budget.sh
 loomwright/docs/ARCHITECTURE_CONTRACTS.md
 loomwright/docs/result-schemas/automate-run.md
 loomwright/docs/vendor-coupling-manifest.json
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-23T02:02:59Z
+- **Brief:** .supervisor/jobs/done/2026-12-22-usage-budget-owner-command.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1284
