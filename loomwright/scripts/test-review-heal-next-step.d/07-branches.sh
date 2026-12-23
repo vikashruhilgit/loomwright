@@ -301,7 +301,9 @@ DRV_WAIT_CMD="" WFC_NO_LIST_GRACE=0 drv "$DRIVER" --start drain
 # (`claim: skipped_out_of_scope`, in the block and in the `done` instruction's copy of it) is the one line the PR
 # claim adds to an out-of-scope run (B6); it is removed before the cksum, so every other byte still pins base. So is
 # the read's `,changedFiles` field (usage budget B: it only sizes the round's drain-round record, leg U), and the
-# wait's `--all-checks --ignore-checks []` (READY means every check at the head is green: the N leg pins it).
+# wait's `--all-checks --ignore-checks []` (READY means every check at the head is green: the N leg pins it). So are
+# a READY's `reviewed_sha` line and the READY decision's own head read, the last `headRefOid` call (READY names the
+# live head: the H leg pins both).
 ac9_drv() { drv "$@"; { printf '%s\n' "$OUT"; printf '= %s\n' "$RCV"; } >> "$C/ac9.out"; }
 ac9_bundle() {
   local rf
@@ -309,7 +311,11 @@ ac9_bundle() {
   { cat "$C/ac9.out"; echo '-- result'; [ -n "$rf" ] && cat "$rf"; echo '-- comments'; cat "$C/comments.log"
     echo '-- side'; cat "$C/side.log"; echo '-- calls'; cat "$C/calls.log"; } | norm_text "$HERE" \
     | sed -e 's/\\n  claim: skipped_out_of_scope//' -e '/^  claim: skipped_out_of_scope$/d' -e 's/,mergeStateStatus,changedFiles$/,mergeStateStatus/' \
-          -e 's/ --all-checks --ignore-checks \[\]//'
+          -e 's/ --all-checks --ignore-checks \[\]//' \
+          -e 's/\\n  reviewed_sha: [0-9a-f]*//' -e '/^  reviewed_sha: [0-9a-f]*$/d' \
+    | if grep -q 'reviewed_sha' "$rf" 2>/dev/null; then
+        awk '{ l[NR] = $0 } / --json headRefOid$/ { last = NR } END { for (i = 1; i <= NR; i++) if (i != last) print l[i] }'
+      else cat; fi
 }
 ac9_check() { # <label> <expected cksum>
   local b got
