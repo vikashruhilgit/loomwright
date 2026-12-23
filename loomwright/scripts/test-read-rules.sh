@@ -933,6 +933,112 @@ W_E3="$(run_reader_args "$RWE" --with-ids 2>/dev/null)"; W_E4="$(run_reader_args
 [ -z "$W_E1$W_E2$W_E3$W_E4" ] && ok "(w9) absent AND empty store: both forms (with/without --with-ids) print nothing" \
   || no "(w9) empty/absent store printed output: '$W_E1$W_E2$W_E3$W_E4'"
 
+# ============================================================================
+# (r) --ref <git-ref>: the rules come from the ref's git objects ONLY, never the working tree.
+#     The fixture commits rule A, points refs/remotes/origin/main at it (the seams' `--ref origin/<base>`
+#     shape), then rewrites the working tree to rule B — the PR-edits-its-own-rules case.
+# ============================================================================
+echo "== (r) --ref: rules read from the ref's git objects, never the working tree =="
+r_rule() { printf '[{"id":"%s","category":"c","statement":"%s","enforcement":"advisory","check":null,"provenance":{"source":"t"}%s}]' "$1" "$2" "${3:-}"; }
+RR="$(new_repo)"
+seed_rules_file "$RR" "a.json" "$(r_rule rule-a "BASE RULE A")"
+seed_rules_file "$RR" "s.json" "$(r_rule scoped-a "BASE SCOPED" ',"applies_to":["src/*"]')"
+seed_rules_file "$RR" "bad.json" '{not json'
+mkdir -p "$RR/.agent/rules/sub"; printf '%s' "$(r_rule sub-rule "SUBDIR RULE")" > "$RR/.agent/rules/sub/x.json"
+ln -s a.json "$RR/.agent/rules/link.json"
+( cd "$RR" && git add -A && git commit -qm base && git update-ref refs/remotes/origin/main HEAD ) >/dev/null 2>&1
+seed_rules_file "$RR" "a.json" "$(r_rule rule-b "WORKTREE RULE B")"
+seed_rules_file "$RR" "new.json" "$(r_rule rule-c "WORKTREE RULE C")"
+R_WT="$(run_reader_args "$RR" src/x.sh 2>/dev/null)"
+grep -qF "WORKTREE RULE B" <<<"$R_WT" && ok "(r0) fixture discriminates: the working-tree read sees rule B" \
+  || no "(r0) fixture broken — the working-tree read does not see rule B; got: $R_WT"
+R_REF="$(run_reader_args "$RR" src/x.sh --ref origin/main 2>"$ROOT/r1.err")"; rcR=$?
+if [ "$rcR" -eq 0 ] && grep -qF "BASE RULE A" <<<"$R_REF" \
+   && ! grep -qF "WORKTREE RULE" <<<"$R_REF"; then
+  ok "(r1) --ref origin/main emits base rule A and neither working-tree rule (B edited, C added)"
+else
+  no "(r1) --ref read the wrong source (rc=$rcR); got: $R_REF"
+fi
+grep -qF "BASE SCOPED" <<<"$R_REF" && ok "(r2) --ref keeps routing: the src/*-scoped base rule routes in for src/x.sh" \
+  || no "(r2) scoped base rule missing for src/x.sh"
+R_REF_DOCS="$(run_reader_args "$RR" --ref origin/main docs/a.md 2>/dev/null)"
+grep -qF "BASE SCOPED" <<<"$R_REF_DOCS" && no "(r2b) the src/*-scoped base rule was not routed out for docs/a.md" \
+  || ok "(r2b) --ref keeps routing: the scoped base rule is routed out for docs/a.md"
+grep -qF "malformed or non-array rule file: origin/main:.agent/rules/bad.json" "$ROOT/r1.err" \
+  && ok "(r3) --ref keeps validation: the malformed base file is skipped and named by ref:path" \
+  || no "(r3) malformed base file diagnostic missing; stderr: $(cat "$ROOT/r1.err")"
+grep -qF "SUBDIR RULE" <<<"$R_REF" && no "(r4) --ref read a subdirectory rule file" \
+  || ok "(r4) --ref reads depth-1 regular blobs only (subdir file ignored)"
+[ "$(grep -c "BASE RULE A" <<<"$R_REF")" -eq 1 ] && ok "(r4b) the symlinked base entry is not read (rule A appears once)" \
+  || no "(r4b) rule A appeared other than once — the symlink blob was read"
+R_IDS="$(run_reader_args "$RR" --with-ids src/x.sh --ref origin/main 2>/dev/null)"
+grep -qxF -- "  - id: rule-a" <<<"$R_IDS" && ok "(r5) --ref composes with --with-ids in any position" \
+  || no "(r5) --with-ids lost under --ref; got: $R_IDS"
+# (r6) parity: when the working tree equals the ref, --ref HEAD output is byte-identical to the plain read.
+RP="$(new_repo)"
+seed_rules_file "$RP" "z.json" "$(r_rule z-rule "ZED" ',"applies_to":["src/*"]')"
+seed_rules_file "$RP" "a.json" "$(r_rule a-rule "AYE")"
+( cd "$RP" && git add -A && git commit -qm r ) >/dev/null 2>&1
+[ "$(run_reader_args "$RP" --with-ids src/q.sh 2>/dev/null)" = "$(run_reader_args "$RP" --with-ids src/q.sh --ref HEAD 2>/dev/null)" ] \
+  && [ -n "$(run_reader_args "$RP" --ref HEAD 2>/dev/null)" ] \
+  && ok "(r6) --ref HEAD on a clean tree is byte-identical to the working-tree read" \
+  || no "(r6) --ref HEAD output differs from the working-tree read"
+# (r7) unreadable ref shapes: each emits NOTHING (never rule B), exits 0, and names a reason on stderr.
+for spec in "--ref origin/nope" "--ref" "--ref=origin/main" "--ref -p" "--ref origin/main --ref HEAD" "--ref "; do
+  # shellcheck disable=SC2086 — word-split on purpose: each spec is a list of argv tokens.
+  if [ "$spec" = "--ref " ]; then set -- --ref ""; else set -- $spec; fi
+  r_out="$(cd "$RR" && bash "$READER" src/x.sh "$@" </dev/null 2>"$ROOT/r7.err")"; r_rc=$?
+  if [ "$r_rc" -eq 0 ] && [ -z "$r_out" ] && grep -qF "never the working tree" "$ROOT/r7.err"; then
+    ok "(r7) unreadable [$spec] ⇒ empty stdout, exit 0, reason on stderr (never the working tree)"
+  else
+    no "(r7) unreadable [$spec] rc=$r_rc out='$r_out' err='$(cat "$ROOT/r7.err")'"
+  fi
+done
+set --
+# (r8) an absent .agent/rules/ at the ref means no rules, even though the working tree has some.
+RA="$(new_repo)"; seed_rules_file "$RA" "a.json" "$(r_rule wt-only "WT ONLY")"
+R_ABS="$(run_reader_args "$RA" --ref HEAD 2>"$ROOT/r8.err")"; rcA=$?
+[ "$rcA" -eq 0 ] && [ -z "$R_ABS" ] && [ ! -s "$ROOT/r8.err" ] \
+  && ok "(r8) absent .agent/rules/ at the ref ⇒ no rules, silently (the working-tree rule is not read)" \
+  || no "(r8) absent-at-ref rc=$rcA out='$R_ABS' err='$(cat "$ROOT/r8.err")'"
+# (r9) MUTATION CONTROLS (## Pin mutations): each mutant MUST make its pin fail. A mutant identical to
+#      the reader proves nothing, so that is a FAILURE, never a skip.
+MUT_R1="$ROOT/read-rules.ref-wt.sh"   # --ref reads the working tree (the find branch)
+sed 's/^if \[ "\$REF_MODE" -eq 1 \]; then$/if false; then/' "$READER" > "$MUT_R1"
+MUT_R2="$ROOT/read-rules.ref-fallback.sh"   # an unreadable ref falls back to the working tree
+awk '{ if (index($0, "# --ref unreadable: emit nothing, never the working tree")) print "    env LC_ALL=C find \"$RULES_DIR\" -maxdepth 1 -type f -name \"*.json\" | env LC_ALL=C sort > \"$files_list\""; else print }' "$READER" > "$MUT_R2"
+for m in "$MUT_R1" "$MUT_R2"; do
+  if [ ! -s "$m" ] || cmp -s "$m" "$READER"; then no "(r9) INVALID mutant $(basename "$m"): empty or identical to the reader"; fi
+done
+m1_out="$(cd "$RR" && bash "$MUT_R1" src/x.sh --ref origin/main 2>/dev/null)"
+grep -qF "WORKTREE RULE B" <<<"$m1_out" && ok "(r9a) mutant '--ref reads the working tree' is caught by (r1)" \
+  || no "(r9a) REFUTED: the working-tree mutant still passes (r1); got: $m1_out"
+m2_out="$(cd "$RR" && bash "$MUT_R2" src/x.sh --ref origin/nope 2>/dev/null)"
+grep -qF "WORKTREE RULE B" <<<"$m2_out" && ok "(r9b) mutant 'unreadable ref falls back to the working tree' is caught by (r7)" \
+  || no "(r9b) REFUTED: the fallback mutant still passes (r7); got: $m2_out"
+# (r10) PROMPT PIN: both review seams read the house rules from the base. Every read-rules.sh call line
+#       with a path placeholder in either prompt carries `--ref origin/<base>`, and each prompt has one.
+PLUGIN_DIR_R="$SCRIPT_DIR/.."
+ref_pin() {   # $1 file → 0 iff ≥1 placeholder call line and every such line carries --ref origin/<base>
+  local calls bare
+  calls="$(grep -cE 'read-rules\.sh" <[^<>]{0,40}>' "$1")"
+  bare="$(grep -E 'read-rules\.sh" <[^<>]{0,40}>' "$1" | grep -cvF -- '--ref origin/<base>')"
+  [ "$calls" -ge 1 ] && [ "$bare" -eq 0 ]
+}
+for rel in agents/code-reviewer.md skills/self-heal-advisory/on-entry.md; do
+  ref_pin "$PLUGIN_DIR_R/$rel" && ok "(r10) $rel: every house-rules read carries --ref origin/<base>" \
+    || no "(r10) $rel: a house-rules read lacks --ref origin/<base>"
+done
+MUT_P="$ROOT/on-entry.mutant.md"
+sed 's#--ref origin/##g' "$PLUGIN_DIR_R/skills/self-heal-advisory/on-entry.md" > "$MUT_P"
+if [ ! -s "$MUT_P" ] || cmp -s "$MUT_P" "$PLUGIN_DIR_R/skills/self-heal-advisory/on-entry.md"; then
+  no "(r10-mut) INVALID mutant: deleting '--ref origin/' changed nothing in on-entry.md"
+elif ref_pin "$MUT_P"; then
+  no "(r10-mut) REFUTED: on-entry.md without '--ref origin/' still passes (r10)"
+else
+  ok "(r10-mut) deleting '--ref origin/' in on-entry.md makes (r10) fail"
+fi
+
 echo
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
