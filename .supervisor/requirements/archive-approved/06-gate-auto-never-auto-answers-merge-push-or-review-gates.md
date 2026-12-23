@@ -1,6 +1,7 @@
 # gate-auto never auto-answers a merge, push or review gate, whatever catalog it is given
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1280
 
 Source: Batch G item G3 (`loomwright-archive/requirements/batchG/2026-11-04-045525-gate-auto-never-auto-answers-a-merge-push-or-review-gate-whatever-catalog-or-environment-it-is-given.md`), approved 2026-11-09 and refreshed against `main` `8ec200e` (v17.35.1).
 
@@ -165,3 +166,9 @@ changelog.d/gate-auto-never-auto.md
 - **Touches:** the source named `loomwright/docs/evidence/…`, a directory that does not exist (evidence lives in the root `docs/evidence/`); that file is dropped anyway. The fragment is renamed `changelog.d/gate-auto-never-auto.md`.
 - **New AC6 clause:** `record` judges only the code and label, never the reason. Real reasons contain "PR" (`open PR <n> not high-risk`), and a whole-record match would have refused a legitimate `AUT-RESUME` record.
 - **New in Part A:** the `test-lane-policy.sh` header's (ga) trigger list is a fourth restated copy. The source named only three.
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-23T02:03:52Z
+- **Brief:** .supervisor/jobs/done/2026-12-22-gate-auto-never-auto.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1280
