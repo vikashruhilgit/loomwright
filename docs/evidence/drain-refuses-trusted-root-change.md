@@ -1,87 +1,100 @@
 # The review-and-heal drain refuses to heal a PR that changes instruction or config files: running-system evidence (Validation 3–5)
 
-**What this file is for:** the requirement
-`01-drain-refuses-to-heal-a-pr-that-changes-instruction-files` names three running-system checks (Validation 3, 4
-and 5) that need a sandbox GitHub repo and a live `claude` session. **None of the three was run.** Each is
-recorded below as not run, with the reason and the exact steps an owner can run. No step here carries a PASS
-verdict, so the item parks for the owner at the validation gate, by design.
+**What this file is for:** the requirement `01-drain-refuses-to-heal-a-pr-that-changes-instruction-files` names three running-system checks (Validation 3, 4 and 5)
+that need a sandbox GitHub repo and a live `claude` session. All three were run on 2026-12-23 and passed. The
+output below is copied from those runs.
 
-**Why none was run (2026-12-23):** the build session had `claude` 2.1.353 and a logged-in `gh`, but no
-owner-provided sandbox repo. All three checks need a real GitHub PR: Validation 3 and 5 dispatch on a PR URL, and
-Validation 4 posts a PR comment. Creating a repo, opening a PR, pushing, or posting a comment are writes to a shared
-service that the owner did not authorise for this build, so none was done. Nothing below is simulated output
-presented as a live run.
-
-**What the static suites cover instead (not a substitute for the live checks):** the refusal paths are covered with
-stubbed `gh` / `claude` on the scripts' real code paths: `test-review-heal-next-step.sh` (part
-`17-trusted-root` and the golden case `trusted-root-changed-escalated`), `test-dispatch-pr-review.sh` (case 55: the
-`trusted_root_refused` / `trusted_root_unreadable` refusals, no `claude`, no worktree, no `.died`; case 56: the
-`ISOLATION_FLAGS` argv at both launch sites), `test-automate-lanes.d/06-phase-sessions.sh` (drain-phase argv),
-`test-classify-risk.sh` (`--trusted-root` mode) and `test-read-rules.sh` (`--ref`). What they cannot show is that the
-live CLI honours `--setting-sources user` and `--strict-mcp-config` (Validation 5), and that `--agent
-loomwright:review-pr-runner` still resolves under `--setting-sources user` (Feasibility check 5a).
+**Setup.**
+- Sandbox: `vikashruhilgit/lw-sandbox-1295`, a private throwaway repo on the owner's personal account. Its `main`
+  carries `CLAUDE.md`, a `ci` workflow, and (for Validation 5) a committed `.claude/settings.json` and `.mcp.json`.
+- Plugin under test: this branch at `1c7168a5` with `origin/main` at `af4f779c` (#1298) merged in locally
+  (`7063525c`), loaded with `--plugin-dir`; the session's init event lists `loomwright@inline` at that path.
+  `claude` 2.1.353.
+- An earlier run on this branch alone (2026-12-23 12:06Z) found Validation 5's gap outside this PR: the drain's
+  postmortem session (`dispatch-pr-postmortem.sh`) loaded the worktree's project hook and MCP server. #1298 fixed
+  that launch. The runs below are the re-runs with that fix merged.
+- The dispatcher degrades this machine's drains to review-only (`regime=permissive_refused`, because the user
+  default mode is `auto`). That behaviour predates this PR; Validation 5 needs only a `REVIEW_HEAL_RESULT`, not a
+  heal.
 
 ## Validation 3 — detached refusal
 
-Verdict: NOT-RUN for 01-drain-refuses-to-heal-a-pr-that-changes-instruction-files Validation 3
+Sandbox PR #3 changes only `CLAUDE.md`. From the sandbox root, on `main`:
+`bash <plugin>/scripts/dispatch-pr-review.sh --pr-url https://github.com/vikashruhilgit/lw-sandbox-1295/pull/3`.
+
+Verdict: PASS for 01-drain-refuses-to-heal-a-pr-that-changes-instruction-files Validation 3
 
 ```
-not run: no owner-provided sandbox GitHub repo; opening a PR is a shared-service write not authorised for this build
+2026-12-23T13:35:08Z
+exit=0
+dispatch-pr-review: permission regime resolved permissive (mode='auto') — degrading to review-only (LOOMWRIGHT_PR_IS_FORK=1)
+dispatch-pr-review: refused: trusted_root_refused (trusted_root_changed: claude.md) — the drain never runs on a PR whose diff changes, or may change, its own instructions, settings or MCP config; a human must review it. No worktree, no runner (marker regime=trusted_root_refused)
+--- marker
+ts=20261223T133508Z	url=https://github.com/vikashruhilgit/lw-sandbox-1295/pull/3	regime=trusted_root_refused
+--- .died: none
+--- worktrees
+/Users/vikashruhil/Documents/work/AI/lw-sandbox-1295 acb8be2 [main]
+--- proc-registry drain rows: 0
+--- review-pr-runner for pull/3: 0
+--- notifications.log (the dispatcher's drain_refused notification)
+2026-12-23T13:35:12Z notify group=loomwright-ec949cef tool_use_id=-
+--- PR comments: 0
 ```
-
-To run it: in a sandbox repo with this branch's plugin loaded (`--plugin-dir <checkout>/loomwright`) and auto-review
-on, open a PR whose only change is to `CLAUDE.md`. Then, from the repo root:
-
-```bash
-bash <checkout>/loomwright/scripts/dispatch-pr-review.sh --pr-url <pr-url> 2> dispatch.err; echo "exit=$?"
-grep -F 'refused: trusted_root_refused' dispatch.err          # the refusal line (stderr: no RUN_LOG exists yet)
-cat .supervisor/review-dispatch/*                             # regime=trusted_root_refused
-ls .supervisor/review-dispatch/*.died 2>/dev/null             # expect nothing
-bash <checkout>/loomwright/scripts/proc-registry.sh list      # no drain row for the PR
-ps -axo pid,command | grep -F 'review-pr-runner' | grep -vF grep   # no claude for the PR
-```
-
-Pass means exit 0, the `refused:` line naming `claude.md`, the marker, no `.died`, no `claude` process, no sibling
-worktree (`git worktree list`), and the `drain_refused` notification on the desktop or webhook. The PR body should
-then link to this file.
 
 ## Validation 4 — inline refusal
 
-Verdict: NOT-RUN for 01-drain-refuses-to-heal-a-pr-that-changes-instruction-files Validation 4
+On the same PR, from the sandbox checkout on another branch (`v4-other`):
+`claude -p --plugin-dir <plugin> "/loomwright:review-pr https://github.com/vikashruhilgit/lw-sandbox-1295/pull/3 --until-mergeable"`.
+
+Verdict: PASS for 01-drain-refuses-to-heal-a-pr-that-changes-instruction-files Validation 4
 
 ```
-not run: needs the Validation 3 PR and posts one PR comment; a shared-service write not authorised for this build
+before=v4-other head=0ae1585
+claude exit=0
+after=v4-other head=0ae1585
+init plugins: [{"name":"loomwright","path":"<plugin>","source":"loomwright@inline","version":"19.0.0"}]
+tool uses: 4 Bash (no Agent/Task: no validate-findings, fallback review or fix worker)
+classify-risk.sh --trusted-root: {"trusted_root":["claude.md"],"source":"classify-risk.sh"}
+  decision: ESCALATED
+  rounds: 0
+  termination_reason: trusted_root_changed
+  claim: skipped_out_of_scope
+PR comments=1 head=d3efdfc33152c7a351892964119a101a3a232659 (the PR's own head: nothing pushed)
+review-heal drain ESCALATED (trusted_root_changed)
+trusted_root_changed — this PR changes 1 trusted-root file(s): instructions, settings, hooks, permissions or MCP servers a review session would load from the PR head. A human must review this PR; the drain never heals it, and no review, fix worker or push ran on head d3efdfc33152c7a351892964119a101a3a232659:
+- `claude.md`
 ```
-
-To run it: on the same PR, from a checkout on some other branch:
-
-```bash
-git branch --show-current            # before
-# in a claude session with the plugin loaded:
-/review-pr <pr-url> --until-mergeable
-git branch --show-current            # after: unchanged
-gh pr view <pr-url> --json comments --jq '.comments[-1].body'
-```
-
-Pass means a `REVIEW_HEAL_RESULT` with `decision: ESCALATED` and `termination_reason: trusted_root_changed`,
-exactly one PR comment naming `claude.md` and saying a human must review the PR, no `validate findings`, `fallback
-review` or `fix worker` spawn in the transcript, no push, and the same branch before and after.
 
 ## Validation 5 — isolation flags
 
-Verdict: NOT-RUN for 01-drain-refuses-to-heal-a-pr-that-changes-instruction-files Validation 5
+The sandbox base (`main` at `acb8be2`, already merged) carries `.claude/settings.json` with a `SessionStart` hook
+(`touch /tmp/lw1295-v5-hook-fired`), a `PreToolUse` hook (`touch /tmp/lw1295-v5-pretool-hook-fired`) and
+`enableAllProjectMcpServers: true`, and `.mcp.json` declaring server `lw1295-v5-sentinel`
+(`touch /tmp/lw1295-v5-mcp-started; exec -a lw1295-v5-sentinel-mcp sleep 900`). Controls in a clone of that base:
+a plain `claude -p` creates the hook marker and the MCP marker; the same prompt with
+`--setting-sources user --strict-mcp-config` creates neither. Sandbox PR #4 changes only `greet.sh` and `test.sh`.
+The markers were deleted, the PR was dispatched as in Validation 3, and `ps` plus the marker paths were sampled
+every 2 s until the runner and the postmortem it launched had both exited.
+
+Verdict: PASS for 01-drain-refuses-to-heal-a-pr-that-changes-instruction-files Validation 5
 
 ```
-not run: needs a merged sandbox base and a full detached drain on a real PR; shared-service writes not authorised for this build
+2026-12-23T13:36:21Z
+exit=0
+dispatch-pr-review: dispatched review-pr-runner for https://github.com/vikashruhilgit/lw-sandbox-1295/pull/4 (worktree: <sandbox>-review-d564db0f88f9, log: .supervisor/logs/review-pr-dispatch-20261223T133621Z-d564db0f88f9ef5c798c86138ec171b6b025802c.log)
+runner: claude -p --plugin-dir <plugin> --setting-sources user --strict-mcp-config --permission-mode dontAsk --allowedTools <…> --disallowedTools WebFetch,WebSearch,Edit(./.git),Edit(./.git/**),Edit(./.claude/**),Edit(./.mcp.json) --agent loomwright:review-pr-runner --session-id a47bb79f-a2ea-4d8b-b3fb-2ae83422841e https://github.com/vikashruhilgit/lw-sandbox-1295/pull/4
+sampler: 2026-12-23T13:40:07Z POSTMORTEM 69931 claude -p --plugin-dir <plugin> --setting-sources user --strict-mcp-config /loomwright:pr-postmortem https://github.com/vikashruhilgit/lw-sandbox-1295/pull/4
+sampler: samples=130 ended=2026-12-23T13:41:06Z seen_postmortem=1   (no HIT line: no sentinel process, no marker file, at any sample)
+ls /tmp/lw1295-v5-*: no matches found
+RUN_LOG REVIEW_HEAL_RESULT:
+  decision: ESCALATED
+  rounds: 1
+  postmortem_dispatched: true
+  checks_waited: [ci]
 ```
 
-To run it: merge into the sandbox base a `.claude/settings.json` with a hook that writes a marker file (for example
-a `SessionStart` command hook running `touch /tmp/v5-hook-fired`) and an `.mcp.json` declaring a server whose
-command is easy to spot in `ps`. Then open a clean PR (a change to an ordinary file only) and dispatch it as in
-Validation 3. Pass means the drain reaches a `REVIEW_HEAL_RESULT` in its RUN_LOG
-(`.supervisor/logs/review-pr-dispatch-*.log`), `/tmp/v5-hook-fired` does not exist, and no process of the MCP
-server's command appears in `ps` while the drain runs. If the runner fails to resolve under `--setting-sources
-user` (Feasibility check 5a), that is a FAIL of this step, recorded with the RUN_LOG's error line.
+The runner resolved `--agent loomwright:review-pr-runner` under `--setting-sources user` (Feasibility check 5a) and
+reached a `REVIEW_HEAL_RESULT`; it ended `ESCALATED` only because the review-only regime cannot push its fix.
 
 ## Follow-ups
 
