@@ -225,8 +225,12 @@ check "R7 L29: stopped, pr_closed, item dropped" "$(e L29 | jq -c '[.outcome, .r
 echo "== R9 fate precedence: another lane landing the item wins over dropped; a held merge has not landed"
 check "R9a L40 (--abandon, PR closed) whose item L41 landed: outcome stays stopped, item done_by L41 with its PR" \
   "$(e L40 | jq -c '[.outcome, .reason_code, .item_fate]')" "[\"stopped\",\"pr_closed\",{\"state\":\"done_by\",\"lane\":\"L41\",\"pr\":\"$PRU/1311\"}]"
+check "R9a L40's reason names its closed PR, not the item's fate" \
+  "$(e L40 | jq -r .reason)" "Stopped: its PR was closed without merging, and the lane was abandoned"
 check "R9a' L42 (drop, Queue row # skipped:) whose item L43 landed: outcome stays stopped, item done_by L43 with its PR" \
   "$(e L42 | jq -c '[.outcome, .item_fate]')" "[\"stopped\",{\"state\":\"done_by\",\"lane\":\"L43\",\"pr\":\"$PRU/1313\"}]"
+check "R9a' L42's reason names L43 finishing the item, not \"checked off as skipped\"" \
+  "$(e L42 | jq -r .reason)" "Stopped by the owner, but L43 finished the same item"
 check "R9b L44 whose only companion L45 reads merged but hand_merged held: requeued, outcome stopped (not superseded)" \
   "$(e L44 | jq -c '[.outcome, .item_fate.state]')" '["stopped","requeued"]'
 check "R9b' control: L46 whose only companion L47 reads merged, hand_merged null: done_by L47, superseded" \

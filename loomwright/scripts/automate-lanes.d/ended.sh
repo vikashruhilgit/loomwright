@@ -154,7 +154,9 @@ def failing: test("^(escalated|failed|died|drain_died|lost_to_reset|stalled|miss
             else "Deferred to a later wave" end)
          elif $oc == "superseded" then "Removed: " + $fate.lane + " finished the same item"
          elif $oc == "failed" then "Removed after it stopped " + ($b.code // "with no result") + ", without a merged PR"
-         elif $b.via == "drop" then "Stopped by the owner; the item is checked off as skipped"
+         elif $b.via == "drop" then
+           (if $fate.state == "done_by" and $fate.lane != null then "Stopped by the owner, but " + $fate.lane + " finished the same item"
+            else "Stopped by the owner; the item is checked off as skipped" end)
          elif $b.code == "pr_closed" then "Stopped: its PR was closed without merging, and the lane was abandoned"
          elif $b.code == "owner_stop" then "Stopped by the owner while it ran"
          else "Removed before it finished" + (if $b.code != null then " (it read " + $b.code + ")" else "" end) end) as $why
