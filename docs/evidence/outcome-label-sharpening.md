@@ -398,11 +398,14 @@ PR list (85): 7 12 26 27 28 35 39 45 54 61 66 69 76 77 82 89 95 96 98 99 102 103
 Verdict: PASS for 13-replay-eval-scores-merge-verdicts-against-a-sharper-post-merge-label Validation 5
 
 `loomwright/scripts/replay-eval.sh --limit 5` ran once on this repo (`vikashruhilgit/loomwright`), in this branch
-checkout at HEAD `a1375e98984bf6efba35f5fe914238a26b7ae0c7`, on 2026-12-23T03:57:25Z, with `CI` and
-`GITHUB_ACTIONS` unset and gh 2.102.0 behind a wrapper that logs every call's argv. **This section carries no
-score:** the run's matrix, precision, recall and coverage stayed on the machine (in `.supervisor/eval/`, which is
-gitignored and outside meta-sync's managed set). Only what Validation 5 asks to show is here: the `gh` argv, the
-checkout before and after, that both local files exist, and the result line's `status` and keys.
+checkout at HEAD `3d0508292d54f71d7e33faf121e58d9d56ac3fd5` with review-fix iteration 2's changes in the working
+tree (the commit that adds this text; the run used `replay-eval.sh` blob `46111365581a121da0627bbd6c29e19d8bd40a78`
+and `outcome-label.sh` blob `56ecae49ac0f3e017d034eefc4f920dfd366e589`, the ones that commit carries), on
+2026-12-23T05:17:43Z, with `CI` and `GITHUB_ACTIONS` unset and gh 2.102.0 behind a wrapper that logs every call's
+argv. **This section carries no score:** the run's matrix, precision, recall and coverage stayed on the machine
+(in `.supervisor/eval/`, which is gitignored and outside meta-sync's managed set). Only what Validation 5 asks to
+show is here: the `gh` argv, the checkout before and after, that both local files exist, and the result line's
+`status` and keys.
 
 - **GET reads only.** Every logged call is a read, by the definition in
   `loomwright/docs/result-schemas/trusted-merge-verdict.md` §"Read-only contract": the eval's own one
@@ -412,12 +415,14 @@ checkout before and after, that both local files exist, and the result line's `s
   transport, and it changes nothing). `grep -c mutation` on the log is `0`. No `pr comment`, `pr review`,
   `pr merge`, `pr edit`, and no `api -X POST|PATCH|PUT|DELETE`. The one `gh repo view --json defaultBranchRef` is
   `resolve-base-branch.sh`'s last step, run by condition 2 inside a replay clone that could not name its base
-  because the PR's merge commit was not yet in this checkout's object store (a PR merged after the checkout's last
-  fetch); that PR's verdict was not cached, so a later run after a fetch replays it.
+  because the PR's merge commit (#1282's) was not yet in this checkout's object store (a PR merged after the
+  checkout's last fetch); that PR's verdict was not cached, so a later run after a fetch replays it.
 - **The checkout is unchanged.** `git worktree list` and `git status --porcelain` are byte-identical before and
-  after (also `git rev-parse HEAD` and a `cksum` of `git for-each-ref`). Every replay ran in its own
-  `mktemp -d` clone, removed after its call.
-- **Both local files exist** after the run, and the result line's `status` is `ok`.
+  after (also `git rev-parse HEAD` and a `cksum` of `git for-each-ref`); `git status --porcelain` lists the
+  uncommitted fix files named above, the same before and after. Every replay ran in its own `mktemp -d` clone,
+  removed after its call.
+- **Both local files exist** after the run (each gained this run's lines: the files were already there from the
+  earlier run, so `wc -l` before and after is shown), and the result line's `status` is `ok`.
 
 ### Reproduce
 
@@ -479,32 +484,49 @@ gh api --method GET repos/vikashruhilgit/loomwright/rulesets/12578391
 
 ```
 $ cat "$T/before.txt"
-/Users/vikashruhil/studio-work/loomwright-lanes/automate-2026-12-17-202218/L24 a1375e98 [feature/replay-eval-sharp-outcome-label]
+/Users/vikashruhil/studio-work/loomwright-lanes/automate-2026-12-17-202218/L24 3d050829 [feature/replay-eval-sharp-outcome-label]
 ---
+ M loomwright/docs/result-schemas/replay-eval-result.md
+ M loomwright/scripts/outcome-label.sh
+ M loomwright/scripts/replay-eval.sh
+ M loomwright/scripts/test-outcome-label.sh
+ M loomwright/scripts/test-replay-eval.sh
 ---
-a1375e98984bf6efba35f5fe914238a26b7ae0c7
-3841182117 3622
+3d0508292d54f71d7e33faf121e58d9d56ac3fd5
+1331503821 3730
 $ cat "$T/after.txt"
-/Users/vikashruhil/studio-work/loomwright-lanes/automate-2026-12-17-202218/L24 a1375e98 [feature/replay-eval-sharp-outcome-label]
+/Users/vikashruhil/studio-work/loomwright-lanes/automate-2026-12-17-202218/L24 3d050829 [feature/replay-eval-sharp-outcome-label]
 ---
+ M loomwright/docs/result-schemas/replay-eval-result.md
+ M loomwright/scripts/outcome-label.sh
+ M loomwright/scripts/replay-eval.sh
+ M loomwright/scripts/test-outcome-label.sh
+ M loomwright/scripts/test-replay-eval.sh
 ---
-a1375e98984bf6efba35f5fe914238a26b7ae0c7
-3841182117 3622
+3d0508292d54f71d7e33faf121e58d9d56ac3fd5
+1331503821 3730
 $ cmp "$T/before.txt" "$T/after.txt" && echo identical
 identical
 ```
 
-(Each file is `git worktree list`, then `git status --porcelain` (empty: the tree is clean), then HEAD and a
+(Each file is `git worktree list`, then `git status --porcelain` (the uncommitted fix files), then HEAD and a
 `cksum` of `git for-each-ref`, each section after a `---` line.)
 
 ### Output: both local files, and the result line's status and keys
 
 ```
-$ ls .supervisor/eval/replay-*.jsonl
+$ wc -l .supervisor/eval/replay-*.jsonl     # before the run
+       4 .supervisor/eval/replay-prs.jsonl
+       1 .supervisor/eval/replay-results.jsonl
+       5 total
+$ ls .supervisor/eval/replay-*.jsonl; wc -l .supervisor/eval/replay-*.jsonl     # after the run
 .supervisor/eval/replay-prs.jsonl
 .supervisor/eval/replay-results.jsonl
+       8 .supervisor/eval/replay-prs.jsonl
+       2 .supervisor/eval/replay-results.jsonl
+      10 total
 $ sed -n 's/^REPLAY_EVAL_RESULT: //p' "$T/out.txt" | jq -r .status
 ok
 $ sed -n 's/^REPLAY_EVAL_RESULT: //p' "$T/out.txt" | jq -c keys
-["base","cache_hits","coverage","helpers_hash","ignore_hash","limit","matrix","now","plugin_version","precision","prs","reason","recall","replayed","repo","schema_version","selected","since","status","window_days"]
+["base","cache_hits","coverage","helpers_hash","ignore_hash","limit","matrix","now","plugin_version","precision","prs","reason","recall","replayed","repo","risk_policy_hash","schema_version","selected","since","status","window_days"]
 ```

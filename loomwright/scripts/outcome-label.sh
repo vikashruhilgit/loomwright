@@ -32,10 +32,15 @@
 #
 # LABELS (closed list, this precedence; window = landing committer time + D days, read up to --now):
 #   reverted       a commit in the window whose body says `This reverts commit <hex>` where <hex> (7+ hex
-#                  digits) is a prefix of the landing sha, or whose subject starts `Revert`/`revert` and
-#                  names `#N`. A revert of any other commit (an in-branch version bump) is not one.
+#                  digits) is a prefix of the landing sha, or whose subject reverts the landing's own subject:
+#                  `Revert "<s>"` (optionally followed by the revert's own ` (#M)`) or an unquoted
+#                  `Revert <s>` / `revert: <s>`, where <s> itself claims #N as a landing does (see below). A
+#                  `#N` anywhere else in a revert subject does not count, and a revert of any other commit (an
+#                  in-branch version bump, or another PR whose subject merely mentions #N) is not one.
 #   follow_up_fix  a commit in the window whose subject matches the ignore file's `fix_subject_ere` AND either
-#                  names `#N` (by: names_pr) or modifies/deletes a line the PR introduced, in a file not on
+#                  names `#N` (by: names_pr — never for a subject starting `Revert`/`revert`, which names a PR
+#                  only through the reverted landing subject above; a revert of PR M whose subject mentions
+#                  #N is no fix of N) or modifies/deletes a line the PR introduced, in a file not on
 #                  the ignore list (by: line_overlap). "Introduced" = `git blame` at the follow-up's first
 #                  parent, bounded at the landing's first parent, attributes the line to the squash landing
 #                  or to a commit of the true merge's branch. Pure insertions never count; renames after
@@ -51,6 +56,10 @@
 #                    landing_not_found       no first-parent commit claims the PR
 #                    ambiguous_landing       more than one first-parent commit claims #N and no --merge-sha
 #                    landing_not_on_base     --merge-sha is not a commit on --base's first-parent history
+#                    landing_unclaimed       --merge-sha is a non-merge commit whose subject does not claim #N
+#                                            (a rebase merge: the PR's earlier commits cannot be attributed, so
+#                                            the label would be a guess). A squash landing claims #N; a true
+#                                            merge brings its whole branch and is never refused here
 #                    blame_failed            a needed git diff/blame failed and nothing stronger was found
 #   `#N` is matched as a whole number (`#7` never matches `#70`). A landing is a first-parent commit whose
 #   subject ends `(#N)` or starts `Merge pull request #N `. These labels and reasons are the eval's label
@@ -179,6 +188,23 @@ EOF
   return 1
 }
 
+# _ol_claims <subject> <pr> — 0 when the subject claims #pr as a landing does: it ends `(#pr)` or starts
+# `Merge pull request #pr ` (the same two shapes the first-parent claim lookup in _ol_label_in reads)
+_ol_claims() {
+  local _ol_sq="\\(#$2\\)\$" _ol_mg="^Merge pull request #$2( |\$)"
+  [[ $1 =~ $_ol_sq ]] || [[ $1 =~ $_ol_mg ]]
+}
+
+# _ol_reverts_subject <subject> <pr> — 0 when a revert subject names the reverted commit's own subject and that
+# subject claims #pr: `Revert "<s>"` (optionally followed by the revert's own ` (#M)`), else an unquoted
+# `Revert <s>` / `revert: <s>`. A #pr anywhere else in the subject is not a revert of the landing.
+_ol_reverts_subject() {
+  local _ol_q='^[Rr]evert "(.*)"( \(#[0-9]+\))?$' _ol_u='^[Rr]evert:? +([^"].*)$'
+  if [[ $1 =~ $_ol_q ]]; then _ol_claims "${BASH_REMATCH[1]}" "$2"; return; fi
+  if [[ $1 =~ $_ol_u ]]; then _ol_claims "${BASH_REMATCH[1]}" "$2"; return; fi
+  return 1
+}
+
 # _ol_scan <tmpdir> <pr> — read the window's candidates oldest first; sets _OL_REV, _OL_FIX, _OL_FIXBY,
 # _OL_BLAMEFAIL. Returns 1 when git failed (the caller labels unknown/git_unavailable).
 _ol_scan() {
@@ -208,12 +234,12 @@ EOF
     if [ -z "$_OL_REV" ]; then
       if _ol_in "$revbody" "$sha"; then
         _OL_REV="$sha"
-      elif [[ $subj =~ ^[Rr]evert ]] && [[ $subj =~ $_ol_names_re ]]; then
+      elif _ol_reverts_subject "$subj" "$pr"; then
         _OL_REV="$sha"
       fi
     fi
     if [ -z "$_OL_FIX" ] && [[ $subj =~ $OL_FIX_ERE ]]; then
-      if [[ $subj =~ $_ol_names_re ]]; then
+      if ! [[ $subj =~ ^[Rr]evert ]] && [[ $subj =~ $_ol_names_re ]]; then
         _OL_FIX="$sha"; _OL_FIXBY="names_pr"
       else
         case "$parents" in *" "*) : ;; *) linecheck="$linecheck$sha$_OL_US" ;; esac
@@ -286,6 +312,14 @@ _ol_label_in() {
     if [ -z "$_OL_LANDING" ] || ! cut -f1 "$t/fp.tsv" | grep -Fx -- "$_OL_LANDING" >/dev/null 2>&1; then
       _OL_LANDING=""; _OL_REASON="landing_not_on_base"; return 0
     fi
+    # a non-merge landing must claim #N (a squash does); otherwise it is a rebase merge's last commit, and the
+    # PR's earlier commits cannot be told apart from the base's — unknown, never a guess
+    _ol_k="$(_ol_git log -1 --format='%P' "$_OL_LANDING" 2>/dev/null)" || return 1
+    case "$_ol_k" in
+      *" "*) : ;;
+      *) _ol_k="$(_ol_git log -1 --format='%s' "$_OL_LANDING" 2>/dev/null)" || return 1
+         _ol_claims "$_ol_k" "$pr" || { _OL_LANDING=""; _OL_REASON="landing_unclaimed"; return 0; } ;;
+    esac
   else
     awk -F'\t' -v n="$pr" '{
         s = substr($0, index($0, "\t") + 1)

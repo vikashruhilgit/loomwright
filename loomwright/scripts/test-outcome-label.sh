@@ -14,15 +14,20 @@
 #   AC4  chk_ac4_names_pr        `fix: … #7` names PR 7; `#70` and a non-fix subject do not
 #   AC5  chk_ac5_revert          a body revert of the landing beats a qualifying fix; a subject revert;
 #                                a revert of an in-branch version bump is not `reverted`
+#        chk_ac5_other           a revert of PR 9 whose subject mentions #7 leaves PR 7 stayed (neither
+#                                reverted nor names_pr); `Revert "… (#7)" (#12)` still reverts PR 7
 #   AC6  chk_ac6_window          pending inside the window, stayed after it, a fix inside an open window
 #   AC7  chk_ac7_rename          a rename after landing (and a rename inside the fix) is followed
 #   AC8  chk_ac8_unknown         ambiguous_landing, landing_not_found, shallow_history, landing_not_on_base,
 #                                base_unresolved, git_unavailable; --merge-sha resolves the ambiguity
+#        chk_ac8_rebase          --merge-sha on a rebase merge's last commit → landing_unclaimed; a squash or a
+#                                true merge given by --merge-sha still labels normally
 #   AC9  chk_ac9_override        a path added to a copy of the ignore file stops counting
 #        chk_ac9_bad_list        missing / empty-object / malformed / empty-array / bad-ERE list → unknown
 #   AC10 chk_ac10_output_safety  backtick, quote, `-->` and newline in subject and path → one JSON line
 #   AC11 mutants                 file-level overlap, ignore list skipped, fix-before-revert precedence,
-#                                `#N` as a prefix, a missing list read as empty — each turns a case red
+#                                `#N` as a prefix, a missing list read as empty, an unanchored revert subject,
+#                                names_pr on a revert subject, an unclaimed --merge-sha accepted — each turns a case red
 #   AC12 build-loop-evidence.sh is byte-identical (pinned blob + `git diff --exit-code`)
 #   CLI  usage errors exit 2, `--summary` shape, sourcing defines functions and runs nothing
 
@@ -194,6 +199,45 @@ build_ac5_subject() {
   cm "$R" $((T0 + 2 * D)) "Revert \"feat: r (#12)\""
 }
 
+# build_ac5_other — PR 7, then PR 9 whose subject mentions #7, then a revert of PR 9's landing; on a second
+# repo, GitHub's squash of a revert PR: `Revert "feat: seven (#7)" (#12)`
+build_ac5_other() {
+  local R="$TMP/ac5o" L9
+  mkrepo "$R"
+  lines p1 >"$R/p7.txt"; lines d1 >"$R/doc.txt"
+  cm "$R" "$T0" "init"
+  lines p1 "pr7 wrote this" >"$R/p7.txt"
+  cm "$R" $((T0 + 60)) "feat: seven (#7)"
+  lines d1 "the #7 option" >"$R/doc.txt"
+  cm "$R" $((T0 + 120)) "docs: mention the #7 option (#9)"
+  L9="$(sha "$R")"
+  lines d1 >"$R/doc.txt"
+  cm "$R" $((T0 + D)) "Revert \"docs: mention the #7 option (#9)\"" "This reverts commit $L9."
+  R="$TMP/ac5g"
+  mkrepo "$R"
+  lines p1 >"$R/p7.txt"
+  cm "$R" "$T0" "init"
+  lines p1 "pr7 wrote this" >"$R/p7.txt"
+  cm "$R" $((T0 + 60)) "feat: seven (#7)"
+  lines p1 >"$R/p7.txt"
+  cm "$R" $((T0 + D)) "Revert \"feat: seven (#7)\" (#12)"
+}
+
+# build_ac8_rebase — PR 14 rebase-merged as two plain commits (neither claims #14), then a fix rewriting the
+# FIRST commit's line
+build_ac8_rebase() {
+  local R="$TMP/ac8r"
+  mkrepo "$R"
+  lines k1 k2 k3 >"$R/k.txt"
+  cm "$R" "$T0" "init"
+  lines k1 "pr14 part one" k3 >"$R/k.txt"
+  cm "$R" $((T0 + 60)) "feat: part one"
+  lines k1 "pr14 part one" k3 "pr14 part two" >"$R/k.txt"
+  cm "$R" $((T0 + 61)) "feat: part two"
+  lines k1 "pr14 part one, fixed" k3 "pr14 part two" >"$R/k.txt"
+  cm "$R" $((T0 + D)) "fix: correct part one"
+}
+
 build_ac5_bump() {
   local R="$TMP/ac5b" B
   mkrepo "$R"
@@ -317,6 +361,25 @@ chk_ac5_revert() {
   is "$(lab "$1" "$TMP/ac5s" "$LATE" 12)" .label reverted || return 1
   is "$(lab "$1" "$TMP/ac5b" "$LATE" 13)" .label stayed
 }
+chk_ac5_other() {
+  local out sum
+  out="$(lab "$1" "$TMP/ac5o" "$LATE" 7)"
+  is "$out" .label stayed && is "$out" .evidence_sha null || return 1
+  is "$(lab "$1" "$TMP/ac5o" "$LATE" 9)" .label reverted || return 1
+  sum="$(lab "$1" "$TMP/ac5o" "$LATE" --summary 7 9)"
+  is "$sum" '.clusters | length' 0 || return 1
+  out="$(lab "$1" "$TMP/ac5g" "$LATE" 7)"
+  is "$out" .label reverted && is "$out" .evidence_sha "$(sha "$TMP/ac5g")"
+}
+chk_ac8_rebase() {
+  local out
+  out="$(lab "$1" "$TMP/ac8r" "$LATE" --merge-sha "$(sha "$TMP/ac8r" HEAD~1)" 14)"
+  is "$out" .label unknown && is "$out" .reason landing_unclaimed && is "$out" .landing_sha null || return 1
+  out="$(lab "$1" "$TMP/ac2s" "$LATE" --merge-sha "$(sha "$TMP/ac2s" HEAD~2)" 3)"
+  is "$out" .label follow_up_fix && is "$out" .by line_overlap || return 1
+  out="$(lab "$1" "$TMP/ac2m" "$LATE" --merge-sha "$(sha "$TMP/ac2m" HEAD~1)" 4)"
+  is "$out" .label follow_up_fix && is "$out" .by line_overlap
+}
 chk_ac6_window() {
   local out
   out="$(lab "$1" "$TMP/ac6-none" $((T0 + 5 * D)) 20)"
@@ -398,7 +461,7 @@ build_ac1; build_ac2_squash; build_ac2_merge; build_ac2_insertion; build_ac3
 build_ac4 hit "fix: follow-up for #7"
 build_ac4 seventy "fix: follow-up for #70"
 build_ac4 nonfix "docs: mention #7"
-build_ac5; build_ac5_subject; build_ac5_bump
+build_ac5; build_ac5_subject; build_ac5_bump; build_ac5_other; build_ac8_rebase
 build_ac6 none none; build_ac6 fix 10; build_ac6 late 16
 build_ac7; build_ac7_inside; build_ac8; build_ac10
 
@@ -410,9 +473,11 @@ CASE="AC2 a pure insertion beside the PR's line does not count"; check chk_ac2_i
 CASE="AC3 fix rewriting only CHANGELOG.md / changelog.d / plugin.json PR lines → stayed"; check chk_ac3_hot_files "$LABEL"
 CASE="AC4 fix naming #7 → names_pr; #70 and a non-fix subject do not label PR 7"; check chk_ac4_names_pr "$LABEL"
 CASE="AC5 landing revert beats a qualifying fix; subject revert; in-branch bump revert is not reverted"; check chk_ac5_revert "$LABEL"
+CASE="AC5 a revert of another PR whose subject mentions #7 leaves PR 7 stayed; Revert \"… (#7)\" (#12) reverts it"; check chk_ac5_other "$LABEL"
 CASE="AC6 pending inside the window, stayed after, fix inside an open window is final"; check chk_ac6_window "$LABEL"
 CASE="AC7 rename after landing, and rename inside the fix, are followed"; check chk_ac7_rename "$LABEL"
 CASE="AC8 ambiguous / not found / shallow / not on base / base / git → unknown with its reason"; check chk_ac8_unknown "$LABEL"
+CASE="AC8 --merge-sha on a rebase merge's last commit → landing_unclaimed; squash / true merge label normally"; check chk_ac8_rebase "$LABEL"
 CASE="AC9 a path added to a copy of the ignore file (override) stops counting"; check chk_ac9_override "$LABEL"
 CASE="AC9 missing / {} / malformed / empty / bad-ERE / non-string ignore file → every PR unknown"; check chk_ac9_bad_list "$LABEL"
 CASE="AC10 backtick, quote, --> and newline in subject and path → one valid JSON line"; check chk_ac10_output_safety "$LABEL"
@@ -447,6 +512,12 @@ M="$(mutate prefix '_ol_names_re="#${pr}([^0-9]|\$)"' '_ol_names_re="#${pr}"')"
 expect_red "#N matched as a prefix" "$M" chk_ac4_seventy
 M="$(mutate empty-list '[ -s "$f" ] || return 0' "[ -s \"\$f\" ] || { OL_IGNORE_OK=1; OL_FIX_ERE='^([Rr]evert|fix|Fix|hotfix)'; return 0; }")"
 expect_red "a missing ignore file read as an empty list" "$M" chk_ac9_missing
+M="$(mutate revert-anywhere 'elif _ol_reverts_subject "$subj" "$pr"; then' 'elif [[ $subj =~ ^[Rr]evert ]] && [[ $subj =~ $_ol_names_re ]]; then')"
+expect_red "a revert subject naming #N anywhere counts as reverting the landing" "$M" chk_ac5_other
+M="$(mutate names-on-revert 'if ! [[ $subj =~ ^[Rr]evert ]] && [[ $subj =~ $_ol_names_re ]]; then' 'if [[ $subj =~ $_ol_names_re ]]; then')"
+expect_red "names_pr read from a revert subject" "$M" chk_ac5_other
+M="$(mutate unclaimed-accepted '_ol_claims "$_ol_k" "$pr" || { _OL_LANDING=""; _OL_REASON="landing_unclaimed"; return 0; } ;;' ': ;;')"
+expect_red "an unclaimed non-merge --merge-sha accepted" "$M" chk_ac8_rebase
 
 # ---------------------------------------------------------------------------- AC12 old label untouched
 echo "build-loop-evidence.sh — AC12 byte-identity"

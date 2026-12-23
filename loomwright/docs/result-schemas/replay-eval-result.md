@@ -115,7 +115,7 @@ Defaults: `--limit 50`, `--window-days 14`, `--now` the current time, `--project
 
 Each selected PR lands in exactly one coverage bucket, checked in this order: `other_base`, then `unscorable` (the verdict), then `unknown`, then `pending` (the label), else `scored`. **A PR that is `other_base`, `unscorable`, `unknown` or `pending` never lands in a matrix cell.** The buckets add up to `selected`. Only `sha_fixed` conditions decide a verdict (`trusted-merge-verdict.md` §"Replay mode"), so `would_pass` means "today's sha-fixed conditions pass", nothing about the `live_state` ones; `sha_fixed` and `not_replayable` in `coverage` show how thin that is.
 
-**Local history only.** Labels read the project's own `origin/<base>` (else `<base>`), and every clone is fetched from the project's object store. A clone's `origin` URL is the project's own (so the slug-keyed automation profile, condition 6's owner `risk_paths`, reads as it does for the live gate), with `protocol.allow never` set in the clone so no git transport reaches it. A PR merged after the project's last `git fetch` therefore reads `unknown` / `landing_not_on_base` and, with no merge commit in the clone, an `unscorable` verdict that is not cached; fetch the project first to score it.
+**Local history only.** Labels read the project's own `origin/<base>` (else `<base>`), and every clone is fetched from the project's object store. A clone's `origin` URL is the project's own (so the slug-keyed automation profile, condition 6's owner `risk_paths`, reads as it does for the live gate), with `protocol.allow never` and `protocol.<name>.allow never` for each named transport (file, git, ssh, http, https, ftp, ftps, ext) set in the clone's local config after its own fetches, and `merge-verdict` run with `GIT_ALLOW_PROTOCOL`, `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT` cleared, so neither a user-level per-protocol key nor an environment override reopens a transport to it. A PR merged after the project's last `git fetch` therefore reads `unknown` / `landing_not_on_base` and, with no merge commit in the clone, an `unscorable` verdict that is not cached; fetch the project first to score it.
 
 ### Vocabulary
 
@@ -124,14 +124,14 @@ Each selected PR lands in exactly one coverage bucket, checked in this order: `o
 <!-- labels:start -->
 | Label | Meaning |
 |---|---|
-| `reverted` | A commit in the window reverts the PR's own landing |
+| `reverted` | A commit in the window reverts the PR's own landing (its body names the landing sha, or its subject is `Revert` of a subject that itself claims `#N`; a revert of another PR whose subject merely mentions `#N` does not count) |
 | `follow_up_fix` | A fix-style commit in the window names the PR (`by: names_pr`) or rewrites a line the PR wrote outside the ignore list (`by: line_overlap`) |
 | `stayed` | None of the above, and the window has closed |
 | `pending` | None of the above, and the window is still open |
 | `unknown` | The history is ambiguous or unreadable; `label_reason` says why |
 <!-- labels:end -->
 
-**Unknown reasons** (`label_reason`): `git_unavailable`, `ignore_list_unreadable`, `shallow_history`, `base_unresolved` (the base ref names no commit), `landing_not_found`, `ambiguous_landing`, `landing_not_on_base`, `blame_failed`.
+**Unknown reasons** (`label_reason`): `git_unavailable`, `ignore_list_unreadable`, `shallow_history`, `base_unresolved` (the base ref names no commit), `landing_not_found`, `ambiguous_landing`, `landing_not_on_base`, `landing_unclaimed` (the PR's `mergeCommit` is a non-merge commit whose subject does not claim `#N` — a rebase merge, whose earlier commits the label cannot attribute), `blame_failed`.
 
 **Unscorable reasons** (`replay_reason`). The eval passes `merge-verdict`'s own reasons through unchanged; their closed list is the `<!-- replay-reasons:start -->` table in `trusted-merge-verdict.md` §"Replay mode", not restated here. The eval adds two of its own, which `merge-verdict` never emits:
 

@@ -34,9 +34,12 @@
 #      project's object store does not hold is fetched read-only as `refs/pull/<N>/head` from the project's
 #      `origin` URL; no head ⇒ unscorable/head_unavailable. The clone's head is checked out detached, its origin
 #      URL set to the project's own (removed when the project has none) so the slug-keyed automation profile —
-#      condition 6's owner risk_paths — resolves as it does for the live gate, `protocol.allow never` set so no
-#      transport can reach any remote, and its origin/HEAD pointed at the base so condition 2 resolves the same
-#      base today, locally.
+#      condition 6's owner risk_paths — resolves as it does for the live gate, and its origin/HEAD pointed at the
+#      base so condition 2 resolves the same base today, locally. After its own fetches the clone's LOCAL config
+#      sets `protocol.allow never` AND `protocol.<name>.allow never` for file, git, ssh, http, https, ftp, ftps and
+#      ext (git reads the per-protocol key first, and a local key beats the same key in the user's global or
+#      system config), and merge-verdict runs with GIT_ALLOW_PROTOCOL, GIT_CONFIG_PARAMETERS and GIT_CONFIG_COUNT
+#      cleared (each would outrank local config), so no transport can reach any remote.
 #      merge-verdict exiting non-zero, or printing anything but one JSON object with a known replay_conclusion
 #      ⇒ unscorable/verdict_unreadable. Every clone is removed after its replay and by the EXIT trap.
 #   6. Score (in jq): would_block predicts bad, would_pass good; bad = reverted | follow_up_fix, good = stayed.
@@ -328,7 +331,7 @@ _re_cache_get() {
 
 # _re_clone <dir> <merge sha> <head sha> <pr> — build the replay clone; sets _RE_MERGE_OK. 1 = no head.
 _re_clone() {
-  local c="$1" m="$2" h="$3" n="$4" up
+  local c="$1" m="$2" h="$3" n="$4" up pn
   _RE_MERGE_OK=0
   _re_git init -q "$c" >/dev/null 2>&1 || return 1
   _re_git -C "$c" remote add origin "file://$RE_PROJECT" >/dev/null 2>&1 || return 1
@@ -344,10 +347,15 @@ _re_clone() {
   _re_git -C "$c" cat-file -e "$h^{commit}" >/dev/null 2>&1 || return 1
   _re_git -C "$c" checkout -q --detach "$h" >/dev/null 2>&1 || return 1
   # the clone names the project's repo the way the project does (the automation profile, and with it condition 6's
-  # owner risk_paths, is keyed by the origin slug), but can reach no remote: protocol.allow=never refuses every
-  # transport (fetch, ls-remote, set-head -a, push) before it connects. No project origin ⇒ the clone has none.
+  # owner risk_paths, is keyed by the origin slug), but can reach no remote: protocol.allow=never plus every named
+  # protocol.<name>.allow=never (git consults the per-protocol key before protocol.allow, so a global
+  # protocol.https.allow=always would otherwise win) refuse every transport (fetch, ls-remote, set-head -a, push)
+  # before it connects. Set only now, after the clone's own fetches. No project origin ⇒ the clone has none.
   up="$(_re_git -C "$RE_PROJECT" config --get remote.origin.url 2>/dev/null)"
   _re_git -C "$c" config protocol.allow never >/dev/null 2>&1 || return 1
+  for pn in file git ssh http https ftp ftps ext; do
+    _re_git -C "$c" config "protocol.$pn.allow" never >/dev/null 2>&1 || return 1
+  done
   if [ -n "$up" ]; then
     _re_git -C "$c" remote set-url origin "$up" >/dev/null 2>&1 || return 1
   else
@@ -373,7 +381,7 @@ _re_replay() {
   if ! _re_clone "$c" "$m" "$h" "$n"; then
     rm -rf "$c" 2>/dev/null; _re_own_unscorable head_unavailable; return 0
   fi
-  out="$(cd "$c" && env -u GIT_ALLOW_PROTOCOL bash "$RE_HELPERS" merge-verdict "$url" --replay --root "$c" </dev/null 2>/dev/null)" || rc=$?
+  out="$(cd "$c" && env -u GIT_ALLOW_PROTOCOL -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT bash "$RE_HELPERS" merge-verdict "$url" --replay --root "$c" </dev/null 2>/dev/null)" || rc=$?
   rm -rf "$c" 2>/dev/null
   if [ "$rc" -ne 0 ] || ! printf '%s' "$out" | jq -se 'length == 1 and (.[0] | type == "object"
         and (.replay_conclusion == "would_pass" or .replay_conclusion == "would_block" or .replay_conclusion == "unscorable")

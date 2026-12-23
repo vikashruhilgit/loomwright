@@ -14,7 +14,9 @@
 #        chk_ac16_hash       a family-file byte misses the cache, an outcome-label.sh byte does not
 #        chk_ac16_policy     the replay clone keeps the project's origin slug, so condition 6's classifier reads
 #                            the owner's risk_paths (policy owner) with no transport allowed; an edit to that
-#                            user-scope risk_paths misses the cache
+#                            user-scope risk_paths misses the cache; a user-level protocol.file/https.allow=always
+#                            (GIT_CONFIG_GLOBAL) or a GIT_CONFIG_PARAMETERS / GIT_CONFIG_COUNT override in the
+#                            caller's env still cannot ls-remote from the clone (file:// and a loopback https URL)
 #   AC17 chk_ac17_clone      separate scratch clones outside the checkout, caller unchanged, temp root empty
 #                            (also after a stub exiting non-zero); a head fetched from refs/pull/N/head;
 #                            no head anywhere → head_unavailable
@@ -25,7 +27,8 @@
 #   AC21 chk_ac21_local      GET-only gh argv, no write outside .supervisor/eval/, unmanaged paths, no public claim
 #   AC22 chk_ac22_one_gate   no condition script, sources the labeler, no blame / revert code;
 #        mutants             a non-scored PR in a cell, "0" for n/a, no CI refusal, no cache lookup, the clone's
-#                            origin removed — each red
+#                            origin removed, the per-protocol guard dropped, GIT_CONFIG_PARAMETERS passed through —
+#                            each red
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -u
@@ -86,6 +89,16 @@ printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$n" "$root" "$(git -C "$root" rev-parse HEAD 
 if [ -s "$STUB/policy" ]; then
   printf '%s\t%s\t%s\n' "$(bash "$(cat "$STUB/policy")" "$m^1" HEAD --root "$root" --owner-policy 2>/dev/null | jq -r '.policy // "none"')" \
     "$(git -C "$root" config --get protocol.allow)" "$(git -C "$root" remote get-url origin 2>/dev/null)" >>"$STUB/policy.log"
+fi
+# $STUB/probe names a local repo: try to reach it (file://) and a loopback https URL from the clone, under a user
+# config that allows both protocols, and log <file result> <https result> (each `refused` when the clone's guard held)
+if [ -s "$STUB/probe" ]; then
+  pg="$STUB/probe.gitconfig"; printf '[protocol "file"]\n\tallow = always\n[protocol "https"]\n\tallow = always\n' >"$pg"
+  pf=listed; GIT_CONFIG_GLOBAL="$pg" git -C "$root" ls-remote "file://$(cat "$STUB/probe")" >/dev/null 2>&1 || pf=refused
+  ph=attempted
+  GIT_CONFIG_GLOBAL="$pg" GIT_TERMINAL_PROMPT=0 git -C "$root" ls-remote https://127.0.0.1:9/x.git 2>&1 \
+    | grep -F "transport 'https' not allowed" >/dev/null && ph=refused
+  printf '%s\t%s\n' "$pf" "$ph" >>"$STUB/probe.log"
 fi
 [ -f "$STUB/v/$n.json" ] && cat "$STUB/v/$n.json"
 [ -f "$STUB/v/$n.rc" ] && exit "$(cat "$STUB/v/$n.rc")"
@@ -279,7 +292,16 @@ chk_ac16_policy() (
   [ "$(lines_of "$STUB/mv.log")" -eq 0 ] && is .cache_hits 2 || return 1
   printf '{"schema_version":1,"repos":{"acme/widgets":{"risk_paths":["f8.txt"]}}}\n' >"$S/automation.json"
   : >"$STUB/mv.log"; run --now "$NOW1"
-  [ "$(lines_of "$STUB/mv.log")" -eq 2 ] && is .cache_hits 0 && [ "$(q .risk_policy_hash)" != "$r1" ]
+  [ "$(lines_of "$STUB/mv.log")" -eq 2 ] && is .cache_hits 0 && [ "$(q .risk_policy_hash)" != "$r1" ] || return 1
+  # no transport from the clone: not under a user-level per-protocol allow, nor under env config overrides
+  rm -f "$(EVAL_PRS)"   # replay again (no cached verdict), so the stub runs inside each clone
+  printf '%s\n' "$P" >"$STUB/probe"; : >"$STUB/probe.log"
+  export GIT_CONFIG_PARAMETERS="'protocol.file.allow'='always' 'protocol.https.allow'='always'"
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always
+  run --now "$NOW1" --no-record
+  unset GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+  rm -f "$STUB/probe"
+  is .status ok && is .replayed 2 && [ "$(lines_of "$STUB/probe.log")" -eq 2 ] && [ "$(sort -u "$STUB/probe.log")" = "refused	refused" ]
 )
 
 # ---------------------------------------------------------------------------- AC17 .. AC18
@@ -456,6 +478,8 @@ mutant zero_for_na 's/if \$d == 0 then "n\/a"/if $d == 0 then "0"/' chk_ac15_na
 mutant no_ci_refusal '/^  _re_fail refused_ci ci /d' chk_ac20_ci
 mutant no_cache_lookup '/hit="\$(_re_cache_get /d' chk_ac16_history
 mutant origin_removed 's/remote set-url origin "\$up"/remote remove origin/' chk_ac16_policy
+mutant no_per_protocol_guard 's/^  for pn in file git ssh http https ftp ftps ext; do$/  for pn in; do/' chk_ac16_policy
+mutant config_env_passed 's/ -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT / /' chk_ac16_policy
 
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
