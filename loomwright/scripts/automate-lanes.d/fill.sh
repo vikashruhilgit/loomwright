@@ -32,7 +32,8 @@
 # nothing when there is none (a planner failure still prints its `unknown —` line). fleet-closeout's `refill —`
 # line and guard-lane-wait-armed.sh's REFILL DUE block read it (run automate-2026-12-17-202218, 2026-12-19).
 # Read-only without --write. --write appends ONE `## Progress` line `<ts> fill: running K of N lanes[ — slot 1:
-# …; slot 2: …]` through progress-append when that line differs from the last one
+# …; slot 2: …][ — <W> more wait: <short item> — <reason>; …]` (the tail: every other waiting item, _lanes_fill_tail)
+# through progress-append when that line differs from the last one
 # recorded (a re-run with nothing new writes nothing: `lane-fill: unchanged`), and rewrites the sidecar
 # <primary>/.supervisor/automate/<run_id>.fill.json (docs/result-schemas/lane-status-json.md, `fill`).
 # --json (read-only, never with --write or --starts): the fill-plan report, the paragraph above _lanes_fill_unknown.
@@ -290,6 +291,38 @@ _lanes_fill_items() {
   return 0
 }
 
+# _lanes_fill_tail — the recorded line's tail: ` — <W> more wait: <short> — <reason>; …[; and <m> more (lane-fill
+# --json lists every item)]`, or nothing. Its rows are the --json items[] rows ($LF_TMP/items, _lanes_fill_items), never
+# re-derived: every queued item that holds no lane and no slot row of this fill, in Queue order, at most
+# LF_TAIL_CAP named, the rest counted. <short> is the item's file name without `.md`; the reason is the
+# row's text without its leading `<item>: ` (or, for the reasons that name the item with no colon — no_touches
+# `<item> has no usable ## Touches …` and the budget hold `<item> can start but …` — its leading `<item> `), each
+# Queue item path in it shortened the same way. Run
+# automate-2026-12-17-202218, fill 2026-12-23T02:12:02Z: two free slots named 08a and 08b, and the line stopped
+# there, so the routing item (sharing dispatch-pr-review.sh with L22) and 08c (waiting on 08b) went unnamed.
+LF_TAIL_CAP=5
+_lanes_fill_tail() {
+  local tab="$LF_TAB" nl="$LF_NL" item own kind text n=0 k=0 out="" p s t slots
+  [ -s "$LF_TMP/items" ] || return 0
+  # the items this fill's slot rows already name, read once (newline-framed, so a lookup is one `case`)
+  slots="$nl$(awk -F'\t' '$6 != "-" { print $6 }' "$LF_ROWS")$nl"
+  while IFS="$tab" read -r item own kind text _; do
+    [ -n "$item" ] && [ "$own" = - ] || continue
+    case "$slots" in *"$nl$item$nl"*) continue ;; esac
+    n=$((n + 1)); [ "$n" -le "$LF_TAIL_CAP" ] || continue
+    case "$text" in "$item: "*) t="${text#"$item: "}" ;; "$item "*) t="${text#"$item "}" ;; *) t="$text" ;; esac
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      s="${p##*/}"; s="${s%.md}"; t="${t//"$p"/$s}"
+    done < "$LF_TMP/qorder"
+    s="${item##*/}"; s="${s%.md}"
+    out="${out:+$out; }$s — $t"; k=$((k + 1))
+  done < "$LF_TMP/items"
+  [ "$n" -gt 0 ] || return 0
+  [ "$n" -le "$k" ] || out="$out; and $((n - k)) more (lane-fill --json lists every item)"
+  printf ' — %s more wait: %s' "$n" "$out"
+}
+
 # _lanes_fill_report <parent> <running> <max> <occupied> <line> — the `ok` object from $LF_ROWS and $LF_TMP/items.
 _lanes_fill_report() {
   local nd='def nd: if . == "-" then null else . end;'
@@ -308,7 +341,7 @@ _lanes_fill_report() {
 
 lanes_fill() {
   local rf="" max="" write=0 starts=0 doc tab nl n occ=0 run=0 free planner pout line kind a b c d e f g item lane st
-  local q hdr pr why hj rstat park bud left sc prev ts out k fx json=0 docok=1 held="" x
+  local q hdr pr why hj rstat park bud left sc prev ts out k fx json=0 docok=1 held="" x tail="" pfree=0
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --max) [ "$#" -ge 2 ] || die "usage: lane-fill <parent_runfile> [--max N] [--write | --starts | --json]"; max="$2"; shift 2 ;;
@@ -385,6 +418,7 @@ lanes_fill() {
       free=0
     fi
   fi
+  pfree="$free"
   if [ "$free" -gt 0 ] || [ "$json" = 1 ]; then
     planner="$(awk -F'\t' '{ print $2 }' "$LF_LANES" | paste -sd ',' -)"
     # the items a scope re-gate deferred while its overlap still holds a slot: the planner reads them as `deferred`
@@ -434,9 +468,18 @@ lanes_fill() {
   line="fill: running $run of $max lanes"
   out="$(awk -F'\t' '{ printf "%sslot %s: %s (%s: %s)", (NR > 1 ? "; " : ""), $1, $3, ($4 == 1 ? "fixable" : "clears when"), $5 }' "$LF_ROWS")"
   [ -z "$out" ] || line="$line — $out"
+  # the items[] rows: --json's report, and (when this fill had a free slot to plan) the line's tail of every other
+  # waiting item. A text-mode failure of the second planner reading leaves the line as it was (no tail).
+  tail=""
   if [ "$json" = 1 ]; then
     _lanes_fill_items "$pout" "$rf" "$max" "$planner" "$held" "$bud" "$run" "$occ" || {
       _lanes_fill_unknown "$LFI_WHY" "$LP_PARENT" "$run" "$max"; rm -rf "$LF_TMP"; return 0; }
+    [ "$pfree" = 0 ] || tail="$(_lanes_fill_tail)"
+  elif [ "$pfree" -gt 0 ] && [ "$write" = 1 ] && _lanes_fill_items "$pout" "$rf" "$max" "$planner" "$held" "$bud" "$run" "$occ"; then
+    tail="$(_lanes_fill_tail)"
+  fi
+  line="$line$tail"
+  if [ "$json" = 1 ]; then
     _lanes_fill_report "$LP_PARENT" "$run" "$max" "$occ" "$line"
     rm -rf "$LF_TMP"; return 0
   fi
