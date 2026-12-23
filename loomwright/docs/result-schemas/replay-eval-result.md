@@ -114,6 +114,8 @@ Defaults: `--limit 50`, `--window-days 14`, `--now` the current time, `--project
 
 Each selected PR lands in exactly one coverage bucket, checked in this order: `other_base`, then `unscorable` (the verdict), then `unknown`, then `pending` (the label), else `scored`. **A PR that is `other_base`, `unscorable`, `unknown` or `pending` never lands in a matrix cell.** The buckets add up to `selected`. Only `sha_fixed` conditions decide a verdict (`trusted-merge-verdict.md` §"Replay mode"), so `would_pass` means "today's sha-fixed conditions pass", nothing about the `live_state` ones; `sha_fixed` and `not_replayable` in `coverage` show how thin that is.
 
+**Local history only.** Labels read the project's own `origin/<base>` (else `<base>`), and every clone is fetched from the project's object store. A PR merged after the project's last `git fetch` therefore reads `unknown` / `landing_not_on_base` and, with no merge commit in the clone, an `unscorable` verdict that is not cached; fetch the project first to score it.
+
 ### Vocabulary
 
 **Labels** (`label`), from `outcome-label.sh` (its header defines each rule):

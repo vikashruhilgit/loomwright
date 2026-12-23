@@ -392,3 +392,119 @@ PR list (85): 7 12 26 27 28 35 39 45 54 61 66 69 76 77 82 89 95 96 98 99 102 103
 {"pr":99,"landing_sha":"774a35ef482911c4d719866ffce61e7561a90000","merged_at":"2026-07-07T17:23:59Z","window_end":"2026-07-21T17:23:59Z","label":"stayed","by":null,"evidence_sha":null,"reason":null}
 {"pr":999,"landing_sha":"6febfe0709670560951cdeaa8b9ced02f8711996","merged_at":"2026-11-28T08:07:25Z","window_end":"2026-12-12T08:07:25Z","label":"stayed","by":null,"evidence_sha":null,"reason":null}
 ```
+
+## Validation 5: one local eval, read-only
+
+Verdict: PASS for 13-replay-eval-scores-merge-verdicts-against-a-sharper-post-merge-label Validation 5
+
+`loomwright/scripts/replay-eval.sh --limit 5` ran once on this repo (`vikashruhilgit/loomwright`), in this branch
+checkout at HEAD `a1375e98984bf6efba35f5fe914238a26b7ae0c7`, on 2026-12-23T03:57:25Z, with `CI` and
+`GITHUB_ACTIONS` unset and gh 2.102.0 behind a wrapper that logs every call's argv. **This section carries no
+score:** the run's matrix, precision, recall and coverage stayed on the machine (in `.supervisor/eval/`, which is
+gitignored and outside meta-sync's managed set). Only what Validation 5 asks to show is here: the `gh` argv, the
+checkout before and after, that both local files exist, and the result line's `status` and keys.
+
+- **GET reads only.** Every logged call is a read, by the definition in
+  `loomwright/docs/result-schemas/trusted-merge-verdict.md` §"Read-only contract": the eval's own one
+  `gh pr list`; then, from `merge-verdict --replay` per PR, `gh pr view` reads, REST paths with no method (GET) or
+  `--method GET` and no `-f` / `-F` field, and one `gh api graphql` whose `-f query=` carries a `query` and no
+  `mutation` (its `-F` fields are GraphQL variables; GitHub serves that read as an HTTP POST, the one non-GET
+  transport, and it changes nothing). `grep -c mutation` on the log is `0`. No `pr comment`, `pr review`,
+  `pr merge`, `pr edit`, and no `api -X POST|PATCH|PUT|DELETE`. The one `gh repo view --json defaultBranchRef` is
+  `resolve-base-branch.sh`'s last step, run by condition 2 inside a replay clone that could not name its base
+  because the PR's merge commit was not yet in this checkout's object store (a PR merged after the checkout's last
+  fetch); that PR's verdict was not cached, so a later run after a fetch replays it.
+- **The checkout is unchanged.** `git worktree list` and `git status --porcelain` are byte-identical before and
+  after (also `git rev-parse HEAD` and a `cksum` of `git for-each-ref`). Every replay ran in its own
+  `mktemp -d` clone, removed after its call.
+- **Both local files exist** after the run, and the result line's `status` is `ok`.
+
+### Reproduce
+
+```
+$ T="$(mktemp -d)"; mkdir -p "$T/wr"
+$ cat "$T/wr/gh"
+#!/bin/bash
+{ printf 'gh'; for a in "$@"; do printf ' %q' "$a"; done; printf '\n'; } >> "$(dirname "$0")/argv.log"
+exec /opt/homebrew/bin/gh "$@"
+$ { git worktree list; echo ---; git status --porcelain; echo ---; git rev-parse HEAD; git for-each-ref | cksum; } > "$T/before.txt"
+$ env -u CI -u GITHUB_ACTIONS PATH="$T/wr:$PATH" bash loomwright/scripts/replay-eval.sh --limit 5 >"$T/out.txt" 2>"$T/err.txt"; echo "rc=$?"
+rc=0
+$ { git worktree list; echo ---; git status --porcelain; echo ---; git rev-parse HEAD; git for-each-ref | cksum; } > "$T/after.txt"
+```
+
+### Output: the logged `gh` argv
+
+```
+gh pr list --state merged --limit 5 --json number\,url\,mergeCommit\,mergedAt\,baseRefName\,headRefOid
+gh pr view https://github.com/vikashruhilgit/loomwright/pull/1282 --json state\,mergedAt\,mergeCommit\,headRefOid\,baseRefName
+gh pr view https://github.com/vikashruhilgit/loomwright/pull/1282 --json headRefOid\,baseRefName\,statusCheckRollup
+gh pr view https://github.com/vikashruhilgit/loomwright/pull/1282 --json reviewDecision
+gh repo view --json defaultBranchRef --jq .defaultBranchRef.name
+gh api graphql -f $'query=\n  query($owner:String!,$repo:String!,$number:Int!){\n    repository(owner:$owner,name:$repo){\n      pullRequest(number:$number){\n        reviewThreads(first:100){\n          pageInfo{ hasNextPage }\n          nodes{ isResolved comments(first:1){ nodes{ author{ login __typename } } } }\n        }\n      }\n    }\n  }' -F owner=vikashruhilgit -F repo=loomwright -F number=1282
+gh api repos/vikashruhilgit/loomwright/branches/main/protection
+gh api --method GET repos/vikashruhilgit/loomwright/rules/branches/main\?per_page=100 --paginate
+gh api --method GET repos/vikashruhilgit/loomwright/rulesets/12578391
+gh pr view https://github.com/vikashruhilgit/loomwright/pull/1283 --json state\,mergedAt\,mergeCommit\,headRefOid\,baseRefName
+gh pr view https://github.com/vikashruhilgit/loomwright/pull/1283 --json headRefOid\,baseRefName\,statusCheckRollup
+gh pr view https://github.com/vikashruhilgit/loomwright/pull/1283 --json reviewDecision
+gh api graphql -f $'query=\n  query($owner:String!,$repo:String!,$number:Int!){\n    repository(owner:$owner,name:$repo){\n      pullRequest(number:$number){\n        reviewThreads(first:100){\n          pageInfo{ hasNextPage }\n          nodes{ isResolved comments(first:1){ nodes{ author{ login __typename } } } }\n        }\n      }\n    }\n  }' -F owner=vikashruhilgit -F repo=loomwright -F number=1283
+gh api repos/vikashruhilgit/loomwright/branches/main/protection
+gh api --method GET repos/vikashruhilgit/loomwright/rules/branches/main\?per_page=100 --paginate
+gh api --method GET repos/vikashruhilgit/loomwright/rulesets/12578391
+gh pr view https://github.com/vikashruhilgit/loomwright/pull/1284 --json state\,mergedAt\,mergeCommit\,headRefOid\,baseRefName
+gh pr view https://github.com/vikashruhilgit/loomwright/pull/1284 --json headRefOid\,baseRefName\,statusCheckRollup
+gh pr view https://github.com/vikashruhilgit/loomwright/pull/1284 --json reviewDecision
+gh api graphql -f $'query=\n  query($owner:String!,$repo:String!,$number:Int!){\n    repository(owner:$owner,name:$repo){\n      pullRequest(number:$number){\n        reviewThreads(first:100){\n          pageInfo{ hasNextPage }\n          nodes{ isResolved comments(first:1){ nodes{ author{ login __typename } } } }\n        }\n      }\n    }\n  }' -F owner=vikashruhilgit -F repo=loomwright -F number=1284
+gh api repos/vikashruhilgit/loomwright/branches/main/protection
+gh api --method GET repos/vikashruhilgit/loomwright/rules/branches/main\?per_page=100 --paginate
+gh api --method GET repos/vikashruhilgit/loomwright/rulesets/12578391
+gh pr view https://github.com/vikashruhilgit/loomwright/pull/1286 --json state\,mergedAt\,mergeCommit\,headRefOid\,baseRefName
+gh pr view https://github.com/vikashruhilgit/loomwright/pull/1286 --json headRefOid\,baseRefName\,statusCheckRollup
+gh pr view https://github.com/vikashruhilgit/loomwright/pull/1286 --json reviewDecision
+gh api graphql -f $'query=\n  query($owner:String!,$repo:String!,$number:Int!){\n    repository(owner:$owner,name:$repo){\n      pullRequest(number:$number){\n        reviewThreads(first:100){\n          pageInfo{ hasNextPage }\n          nodes{ isResolved comments(first:1){ nodes{ author{ login __typename } } } }\n        }\n      }\n    }\n  }' -F owner=vikashruhilgit -F repo=loomwright -F number=1286
+gh api repos/vikashruhilgit/loomwright/branches/main/protection
+gh api --method GET repos/vikashruhilgit/loomwright/rules/branches/main\?per_page=100 --paginate
+gh api --method GET repos/vikashruhilgit/loomwright/rulesets/12578391
+gh pr view https://github.com/vikashruhilgit/loomwright/pull/1281 --json state\,mergedAt\,mergeCommit\,headRefOid\,baseRefName
+gh pr view https://github.com/vikashruhilgit/loomwright/pull/1281 --json headRefOid\,baseRefName\,statusCheckRollup
+gh pr view https://github.com/vikashruhilgit/loomwright/pull/1281 --json reviewDecision
+gh api graphql -f $'query=\n  query($owner:String!,$repo:String!,$number:Int!){\n    repository(owner:$owner,name:$repo){\n      pullRequest(number:$number){\n        reviewThreads(first:100){\n          pageInfo{ hasNextPage }\n          nodes{ isResolved comments(first:1){ nodes{ author{ login __typename } } } }\n        }\n      }\n    }\n  }' -F owner=vikashruhilgit -F repo=loomwright -F number=1281
+gh api repos/vikashruhilgit/loomwright/branches/main/protection
+gh api --method GET repos/vikashruhilgit/loomwright/rules/branches/main\?per_page=100 --paginate
+gh api --method GET repos/vikashruhilgit/loomwright/rulesets/12578391
+```
+
+### Output: `git worktree list` and `git status --porcelain`, before and after
+
+```
+$ cat "$T/before.txt"
+/Users/vikashruhil/studio-work/loomwright-lanes/automate-2026-12-17-202218/L24 a1375e98 [feature/replay-eval-sharp-outcome-label]
+---
+---
+a1375e98984bf6efba35f5fe914238a26b7ae0c7
+3841182117 3622
+$ cat "$T/after.txt"
+/Users/vikashruhil/studio-work/loomwright-lanes/automate-2026-12-17-202218/L24 a1375e98 [feature/replay-eval-sharp-outcome-label]
+---
+---
+a1375e98984bf6efba35f5fe914238a26b7ae0c7
+3841182117 3622
+$ cmp "$T/before.txt" "$T/after.txt" && echo identical
+identical
+```
+
+(Each file is `git worktree list`, then `git status --porcelain` (empty: the tree is clean), then HEAD and a
+`cksum` of `git for-each-ref`, each section after a `---` line.)
+
+### Output: both local files, and the result line's status and keys
+
+```
+$ ls .supervisor/eval/replay-*.jsonl
+.supervisor/eval/replay-prs.jsonl
+.supervisor/eval/replay-results.jsonl
+$ sed -n 's/^REPLAY_EVAL_RESULT: //p' "$T/out.txt" | jq -r .status
+ok
+$ sed -n 's/^REPLAY_EVAL_RESULT: //p' "$T/out.txt" | jq -c keys
+["base","cache_hits","coverage","helpers_hash","ignore_hash","limit","matrix","now","plugin_version","precision","prs","reason","recall","replayed","repo","schema_version","selected","since","status","window_days"]
+```
