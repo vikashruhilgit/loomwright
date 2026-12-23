@@ -53,6 +53,8 @@
 #   preflight       Phase 1.5 entry: `--skip-preflight-sync` ⇒ the `preflight_skipped` record; else the
 #                   classification spawn (the classification itself is the model's judgment)
 #   preflight-route the classification report: CLEAR ⇒ `preflight_clear`; UNVERIFIED ⇒ straight to PLAN;
+#                   an OVERLAP whose `overlaps` share only the owner's `append_files` (a lane of a per-PR run,
+#                   sn_preflight_append_only) ⇒ `preflight_clear` too;
 #                   OVERLAP / SUPERSEDED ⇒ the SUP-OVERLAP ask, or under `--non-interactive` the
 #                   `preflight_overlap_detected` park (job → `failed/`)
 #   preflight-answer the SUP-OVERLAP answer: proceed-anyway / revise-scope / abort ⇒ its record; a
@@ -614,7 +616,7 @@ sn_preflight() {
   fi
   sn_spawn preflight preflight-sync preflight-route "$("$JQ" -cn --arg b "$(st base_branch)" '{base_branch: $b,
     invocation: "Read skills/preflight-sync/SKILL.md (under the plugin install root) and run its actions 2-5 (gather remote state, the anticipated file set, classify, stacked-iteration scoping) inside its tool-call budget; do not act on the classification, report it",
-    then: "--result \u007b\u0022classification\u0022: \u0022CLEAR|OVERLAP|SUPERSEDED|UNVERIFIED\u0022, \u0022version\u0022: \u0022<canonical version>\u0022, \u0022base_tip\u0022: \u0022<base tip sha>\u0022, \u0022citations\u0022: \u0022<the overlapping commits / PRs and the intersecting paths — OVERLAP and SUPERSEDED>\u0022, \u0022advisory\u0022: \u0022<churn_since_brief / premise_check notes, optional>\u0022, \u0022warning\u0022: \u0022<the one tooling warning — UNVERIFIED>\u0022\u007d"}')"
+    then: "--result \u007b\u0022classification\u0022: \u0022CLEAR|OVERLAP|SUPERSEDED|UNVERIFIED\u0022, \u0022version\u0022: \u0022<canonical version>\u0022, \u0022base_tip\u0022: \u0022<base tip sha>\u0022, \u0022citations\u0022: \u0022<the overlapping commits / PRs and the intersecting paths — OVERLAP and SUPERSEDED>\u0022, \u0022overlaps\u0022: [\u007b\u0022ref\u0022: \u0022<#PR or commit sha>\u0022, \u0022paths\u0022: [\u0022<each path it shares with the task>\u0022]\u007d] — OVERLAP and SUPERSEDED, one entry per overlapping commit / PR, \u0022advisory\u0022: \u0022<churn_since_brief / premise_check notes, optional>\u0022, \u0022warning\u0022: \u0022<the one tooling warning — UNVERIFIED>\u0022\u007d"}')"
 }
 
 # preflight-route — the classification report (action 6)
@@ -631,7 +633,16 @@ sn_preflight_route() {
     OVERLAP|SUPERSEDED)
       [ -n "$cit" ] || { sn_refuse "--result: an $c report cites the commits / PRs and the intersecting paths — nothing written"; return 1; } ;;
   esac
+  sn_preflight_overlaps_ok "$r" || return 1
   st_set preflight_class "$c"; st_set preflight_citations "$cit"
+  local ao=""
+  if [ "$c" = OVERLAP ] && ao="$(sn_preflight_append_only "$r")"; then
+    # every overlapping path is one the owner declared append-only: not an overlap (sn_preflight_append_only)
+    st_set preflight_sync clear
+    sn_ck preflight-route plan "$(sn_ops "$(sn_op_decision PRE_FLIGHT_SYNC preflight_clear \
+      "${v:+version=$v, }${t:+base_tip=$t, }no overlap outside the owner's append_files — $ao (a real conflict there is caught when the PR catches up with the base)${a:+; $a}")")"
+    return 0
+  fi
   case "$c" in
     CLEAR)
       st_set preflight_sync clear
@@ -648,6 +659,41 @@ sn_preflight_route() {
           "Pre-flight sync classified this task $c: $cit. Proceed anyway, revise the scope (checkpoint), or abort?" preflight-answer
       fi ;;
   esac
+}
+
+# sn_preflight_overlaps_ok <report> — the report's optional `overlaps` (each overlapping commit / PR and the paths it
+# shares with the task): absent or null is fine; otherwise a non-empty array (at most 50) of {"ref": "<#PR | sha>",
+# "paths": ["<repo-relative path>", …]} with every ref and path a non-empty one-line string. Anything else is refused.
+sn_preflight_overlaps_ok() {
+  printf '%s' "$1" | "$JQ" -e '(.overlaps == null) or ((.overlaps | type) == "array" and (.overlaps | length) >= 1
+      and (.overlaps | length) <= 50 and all(.overlaps[]; type == "object"
+        and (.ref | type) == "string" and (.ref | test("^[^\n]{1,200}$"))
+        and (.paths | type) == "array" and (.paths | length) >= 1
+        and all(.paths[]; type == "string" and test("^[^\n]{1,500}$"))))' >/dev/null 2>&1 \
+    || { sn_refuse "--result: overlaps must be a non-empty array of {\"ref\": \"<#PR or sha>\", \"paths\": [\"<path>\", …]} — nothing written"; return 1; }
+}
+
+# sn_preflight_append_only <report> — 0, printing `<ref>: <paths>; …`, when an OVERLAP report's `overlaps` lists every
+# overlapping commit / PR and EVERY path each shares is one the owner declared append-only: the automation profile's
+# `append_files`, as `automate-lanes.sh lane-append-files` reads it for this checkout (a lane of a per-PR run — the
+# same rule the fill planner and the lane scope re-gate apply, so the three gates agree; run automate-2026-12-17-202218
+# lane L16 failed closed here on capabilities.json / ARCHITECTURE_CONTRACTS.md that the fill had let it share).
+# 1 — the overlap stands — on: no `overlaps` (the citations text alone never clears anything), any path outside the
+# list, an empty list, not a lane, a wave run, or an unreadable profile / helper (fail CLOSED toward the gate). A real
+# conflict in an append file is still caught where it happens: the second PR's catch-up with the base.
+sn_preflight_append_only() {
+  local list out
+  printf '%s' "$1" | "$JQ" -e '(.overlaps | type) == "array"' >/dev/null 2>&1 || return 1
+  list="$(bash "$HERE/automate-lanes.sh" lane-append-files "$ROOT" 2>/dev/null </dev/null)" || return 1
+  [ -n "$list" ] || return 1
+  out="$(printf '%s' "$1" | "$JQ" -r --arg l "$list" '
+    def norm: sub("^(\\./)+"; "");
+    ($l | split("\n") | map(select(length > 0) | norm)) as $ap
+    | if all(.overlaps[]; all(.paths[]; norm as $p | any($ap[]; . == $p)))
+      then [.overlaps[] | "\(.ref): \(.paths | map(norm) | join(", "))"] | join("; ")
+      else empty end' 2>/dev/null)" || return 1
+  [ -n "$out" ] || return 1
+  printf '%s' "$out"
 }
 
 # OVERLAP / SUPERSEDED that cannot ask (--non-interactive, a subagent, or a cant_ask answer): fail CLOSED

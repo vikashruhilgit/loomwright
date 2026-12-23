@@ -278,6 +278,15 @@ sgap '- wave_mode: off (source: profile)' -
 check "SG4p4 a per-PR run with no append_files set ⇒ still the overlap" "$(sgapc "$S")" "$SG_OV_WANT"
 sgap '- wave_mode: on' '["src/shared.ts"]'
 check "SG4p5 wave_mode: on with the list ⇒ still the overlap" "$(sgapc "$S")" "$SG_OV_WANT"
+# SG4pa — lane-append-files (read by Supervisor's pre-flight route): a usage error exits 2; a per-PR run prints the
+# owner's list; a wave run prints nothing (no exemption).
+check "SG4pa lane-append-files with no lane dir ⇒ exit 2" "$(bash "$S" lane-append-files >/dev/null 2>&1; echo $?)" "2"
+sgap '- wave_mode: off (source: profile)' '["src/shared.ts"]'
+check "SG4pa2 lane-append-files in a per-PR run ⇒ the owner's list" \
+  "$(LOOMWRIGHT_AUTOMATION_PROFILE_DIR="$SGAP" bash "$S" lane-append-files "$SGL/L2" 2>&1)" "src/shared.ts"
+sgap - '["src/shared.ts"]'
+check "SG4pa3 lane-append-files in a wave run ⇒ nothing" \
+  "$(LOOMWRIGHT_AUTOMATION_PROFILE_DIR="$SGAP" bash "$S" lane-append-files "$SGL/L2" 2>&1)" ""
 rm -rf "$SGP/.git" "$SGAP"; rm -f "$SGRF.bak"
 sg_wave; sg_lane 1 reqs/x.md '  - "src/a/one.ts"
 external_requires:
