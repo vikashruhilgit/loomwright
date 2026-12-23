@@ -131,7 +131,7 @@ E_BRANCH_404="$(printf '{"message":"Branch not protected",%s,"status":"404"}\ngh
 # passing state (each test then mutates ONE fixture to its failing shape).
 reset_live() {
   printf '{"headRefOid":"%s","baseRefName":"main","statusCheckRollup":[{"name":"ci","conclusion":"SUCCESS"}]}\n' "$E_PR_HEAD" > "$GH_STUB_DIR/pr-view.json"
-  rm -f "$GH_STUB_DIR/pr-view-fail"
+  rm -f "$GH_STUB_DIR/pr-view-fail" "$GH_STUB_DIR/pr-view-merge.json" "$GH_STUB_DIR/pr-view-merge-fail"
   printf '{"reviewDecision":"APPROVED"}\n' > "$GH_STUB_DIR/pr-view-rd.json"
   rm -f "$GH_STUB_DIR/pr-view-rd-fail"
   printf '{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}\n' > "$GH_STUB_DIR/graphql.json"
