@@ -182,9 +182,18 @@ _lanes_fill_reason() {
       q="$(LF_K="$item" awk -F'\t' '$1 == ENVIRON["LF_K"] { print; exit }' "$LF_TMP/defer" 2>/dev/null)"
       [ -n "$q" ] || return 1
       IFS="$LF_TAB" read -r line b c d e <<<"$q"
+      # $e is `L<m> (state), L<n> (state), …` (_lanes_defer_holds): LR_LANE (--json companion_lane) is the first;
+      # with several, the text and the fix name every one of them.
       LR_KIND=deferred; LR_LANE="${e%% (*}"; LR_FIXABLE=0
-      LR_TEXT="$item: deferred to the next wave by $c's scope re-gate at $b for sharing $d with $e, which still holds its slot"
-      LR_FIX="it starts once ${LR_LANE} merges and fleet-closeout removes it, or its lane is abandoned" ;;
+      case "$e" in
+        *", "*)
+          lane="$(printf '%s\n' "$e" | sed 's/ ([^)]*)//g')"
+          LR_TEXT="$item: deferred to the next wave by $c's scope re-gate at $b for sharing $d with $e, which still hold their slots"
+          LR_FIX="it starts once each of ${lane} merges and fleet-closeout removes it, or is abandoned" ;;
+        *)
+          LR_TEXT="$item: deferred to the next wave by $c's scope re-gate at $b for sharing $d with $e, which still holds its slot"
+          LR_FIX="it starts once ${LR_LANE} merges and fleet-closeout removes it, or its lane is abandoned" ;;
+      esac ;;
     *) return 1 ;;
   esac
   return 0
