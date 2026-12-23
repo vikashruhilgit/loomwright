@@ -191,6 +191,9 @@
 #        — …` / `overlap — <file> shared with <lane> (…)` lines and its requirement read (`drift — <item> changed since
 #        the brief was saved (<old>..<new>)` / `unreadable — requirement …`), else `clear`; then `widening — <path>`
 #        lines (exit 0)
+#   lane-append-files <lane_dir>                        READ-ONLY: the owner's `append_files` this lane may share (a lane
+#        of a `wave_mode: off` run only), one path per line; nothing when not a lane, a wave run, no list or an
+#        unreadable profile (exit 0 — empty means no exemption); Supervisor's PRE-FLIGHT SYNC route reads it
 #   lane-scope-decide <lane_dir|L<n>> <continue|serialize|defer|drop|revise> [--after L<m>]
 #        [--gate AUT-OVERLAP|LP-SCOPE|AUT-DRIFT]... [--owner-command '<cmd>']   the owner's re-gate answer: release +
 #        `lane-launch --continue`, serialize after L<m> (fetches its exact PR head and prints the merge; refuses a wait
@@ -619,6 +622,7 @@ lanes_main() {
     scope-outside) lanes_scope_outside "$@" ;;
     scope-diff) lanes_scope_diff "$@" ;;
     lane-scope-check) lanes_scope_check "$@" ;;
+    lane-append-files) lanes_append_files "$@" ;;
     lane-scope-decide) lanes_scope_decide "$@" ;;
     lane-req-drift) lanes_req_drift "$@" ;;
     lane-req-version) lanes_req_version "$@" ;;
