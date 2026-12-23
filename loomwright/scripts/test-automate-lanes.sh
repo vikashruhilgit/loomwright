@@ -160,6 +160,9 @@
 #   LF why a fill runs fewer lanes than N (20-lane-fill, rolling-pool item 3): `running K of N lanes` and one reason
 #     per slot that runs no lane — every lane state, every planner reason, a budget hold, a paused run, the --write
 #     record (once), lane-status --json `fill` and the run-end `fill summary:` line
+#   OL one item, one live lane (22-one-item-one-lane, run automate-2026-12-17-202218): lane-create's reservation under
+#      the lane-table lock (two concurrent creates of one item ⇒ one lane), a live lane / live create / a defer whose
+#      overlap still holds refuse; a dead reservation is cleared
 #   DS an AUT-DISMISS Fix selected answer's picks (21-dismiss-selection, card #243): lane-answer --selection / "selection"
 #     / a numbers-only note, checked against the lane driver's own pending draft list; a Fix selected with no picks, a
 #     pick out of range, a selection on another label, an unreadable draft list — each refused, nothing written; the
@@ -177,8 +180,8 @@ S="$HERE/automate-lanes.sh"
 # sources first; 03 and 05 were split so only the sections that read 01-create-to-wait's lanes (03b, 05's AJ)
 # stay in its group, and the rest run in groups 3-6 (03c split off 03 for the same reason).
 # usage: test-automate-lanes.sh [--group <g> | --all]
-TAL_PARTS="01-create-to-wait 02-readiness-to-convert 03-fixes-to-finalize 03b-feed-and-policy 03c-closeout-sidecars 04-fleet-closeout-to-optout 05-timeline-and-gate 05b-validation-gate 06-phase-sessions 07-evidence-files 08-scope-regate 09-status-json 10-mcp-connectors 11-lane-host-state 12-lane-host-state-stable 13-owner-note 14-scope-question 15-closeout-settle 16-typed-answer 17-live-step-pr 18-per-pr-mode 19-run-sampler 20-lane-fill 21-dismiss-selection"
-TAL_GROUPS="1=01-create-to-wait,02-readiness-to-convert,03b-feed-and-policy,05-timeline-and-gate 2=08-scope-regate,13-owner-note,14-scope-question 3=03-fixes-to-finalize 4=04-fleet-closeout-to-optout,06-phase-sessions 5=05b-validation-gate,07-evidence-files,09-status-json,10-mcp-connectors,11-lane-host-state,12-lane-host-state-stable 6=03c-closeout-sidecars,15-closeout-settle,16-typed-answer,17-live-step-pr,18-per-pr-mode,19-run-sampler,20-lane-fill,21-dismiss-selection"
+TAL_PARTS="01-create-to-wait 02-readiness-to-convert 03-fixes-to-finalize 03b-feed-and-policy 03c-closeout-sidecars 04-fleet-closeout-to-optout 05-timeline-and-gate 05b-validation-gate 06-phase-sessions 07-evidence-files 08-scope-regate 09-status-json 10-mcp-connectors 11-lane-host-state 12-lane-host-state-stable 13-owner-note 14-scope-question 15-closeout-settle 16-typed-answer 17-live-step-pr 18-per-pr-mode 19-run-sampler 20-lane-fill 21-dismiss-selection 22-one-item-one-lane"
+TAL_GROUPS="1=01-create-to-wait,02-readiness-to-convert,03b-feed-and-policy,05-timeline-and-gate 2=08-scope-regate,13-owner-note,14-scope-question 3=03-fixes-to-finalize 4=04-fleet-closeout-to-optout,06-phase-sessions 5=05b-validation-gate,07-evidence-files,09-status-json,10-mcp-connectors,11-lane-host-state,12-lane-host-state-stable 6=03c-closeout-sidecars,15-closeout-settle,16-typed-answer,17-live-step-pr,18-per-pr-mode,19-run-sampler,20-lane-fill,21-dismiss-selection,22-one-item-one-lane"
 . "$HERE/part-groups-lib.sh"
 pg_select "$HERE/test-automate-lanes.sh" "$TAL_PARTS" "$TAL_GROUPS" "$@" || exit 1
 set --
@@ -339,6 +342,13 @@ git init -q --bare "$ORIGIN"; git --git-dir="$ORIGIN" symbolic-ref HEAD refs/hea
 git init -q "$P"; git -C "$P" checkout -q -b main
 printf '.supervisor/*\n.claude/settings.local.json\n' > "$P/.gitignore"
 mkdir -p "$P/reqs"; echo "# a" > "$P/reqs/a.md"; echo "# b" > "$P/reqs/b.md"
+# one item per live lane: lane-create refuses a second live lane on one item (22-one-item-one-lane), so a leg that
+# keeps several lanes of one run alive gives lane n the item `tal_item n` (reqs/a.md for L1, reqs/b.md for L2, …, reqs/t.md for L20)
+for x in c d e f g h i j k l m n o p q r s t; do echo "# $x" > "$P/reqs/$x.md"; done
+tal_item() { printf 'reqs/%s.md' "$(printf '%s' abcdefghijklmnopqrst | cut -c"$1")"; }
+# tal_share_item <table> <item> <lane…> — rewrite those rows' item column: a table written before lane-create refused a
+# second live lane on one item (runs already in flight keep such rows; fleet-closeout and lane-status still read them)
+tal_share_item() { local t="$1" i="$2"; shift 2; TSI_L=" $* " awk -F'\t' -v OFS='\t' -v i="$i" 'index(ENVIRON["TSI_L"], " " $1 " ") { $3 = i } { print }' "$t" > "$t.tsi" && mv "$t.tsi" "$t"; }
 git -C "$P" add -A; git -C "$P" commit -qm init
 git -C "$P" remote add origin "$ORIGIN"; git -C "$P" push -q -u origin main 2>/dev/null
 git -C "$P" branch primary-only
@@ -390,6 +400,7 @@ pg_want 18-per-pr-mode && tal_part 18-per-pr-mode && . "$HERE/test-automate-lane
 pg_want 19-run-sampler && tal_part 19-run-sampler && . "$HERE/test-automate-lanes.d/19-run-sampler.sh"
 pg_want 20-lane-fill && tal_part 20-lane-fill && . "$HERE/test-automate-lanes.d/20-lane-fill.sh"
 pg_want 21-dismiss-selection && tal_part 21-dismiss-selection && . "$HERE/test-automate-lanes.d/21-dismiss-selection.sh"
+pg_want 22-one-item-one-lane && tal_part 22-one-item-one-lane && . "$HERE/test-automate-lanes.d/22-one-item-one-lane.sh"
 pg_tick
 echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]

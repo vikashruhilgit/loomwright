@@ -14,7 +14,7 @@ echo "-- DS. an AUT-DISMISS Fix selected answer carries its picks (lane-answer -
 : "${LOOMWRIGHT_LANES_RESOLVE_BASE:=$HERE/resolve-base-branch.sh}"; export LOOMWRIGHT_LANES_RESOLVE_BASE   # part 01 sets it; kept if already set
 PARENTD=automate-2026-12-18-090000; RFD="$P/.supervisor/automate/$PARENTD.md"
 printf '# Automate Run: %s\n\n## Progress\n' "$PARENTD" > "$RFD"
-run lane-create "$RFD" reqs/a.md 1 --parallel 2 >/dev/null; LD="$T/work/primary-lanes/$PARENTD/L1"
+run lane-create "$RFD" "$(tal_item 1)" 1 --parallel 2 >/dev/null; LD="$T/work/primary-lanes/$PARENTD/L1"
 STUB_MODE=defer LOOMWRIGHT_LANE_RECHECK_S=0 run lane-launch "$LD" --owner-command "$OWN" >/dev/null; wait_gone "$LD"
 DS_LBL='[{"label":"Fix none (follow-up all)"},{"label":"Fix all listed on this PR"},{"label":"Fix selected on this PR"}]'
 DSQ="$(jq -n -c --argjson o "$DS_LBL" '[{question: "3 dismissed review finding(s) on this PR could still be fixed now: 1. \"a\" — draft d1.md; 2. \"b\" — draft d2.md; 3. \"c\" — draft d3.md",

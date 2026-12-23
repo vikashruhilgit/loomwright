@@ -3,10 +3,10 @@ declare -F tal_pgrep >/dev/null && [ -n "${T:-}" ] && [ -d "$T" ] || { echo "${B
 # ---- A: create (AC1) --------------------------------------------------------------------------------
 # the primary names a required-check set (drain-named-required-checks): the lane's drain reads its own copy
 jq -c '. + {required_checks: ["Unit Tests"]}' "$P/.supervisor/config.json" > "$T/config.rq" && cp "$T/config.rq" "$P/.supervisor/config.json"
-out="$(run lane-create "$RF" reqs/a.md 1 --parallel 2 --max-tokens 1000)"; rc=$?
+out="$(run lane-create "$RF" "$(tal_item 1)" 1 --parallel 2 --max-tokens 1000)"; rc=$?
 check "A1 lane-create L1 exits 0" "$rc" 0
 has "A1 names the lane path" "$out" "$LR/L1"
-out="$(run lane-create "$RF" reqs/b.md 2 --parallel 2 --max-tokens 1000)"; check "A2 lane-create L2 exits 0" "$?" 0
+out="$(run lane-create "$RF" "$(tal_item 2)" 2 --parallel 2 --max-tokens 1000)"; check "A2 lane-create L2 exits 0" "$?" 0
 L1="$LR/L1"; L2="$LR/L2"
 check "A3 origin is the remote URL, not the primary" "$(git -C "$L1" remote get-url origin)" "$ORIGIN"
 hasnt "A4 inherited primary-only ref pruned" "$(git -C "$L1" branch -r)" "primary-only"
@@ -22,10 +22,10 @@ check "A8 L2 run id" "$(jq -r .run_id "$L2/.supervisor/lane.json")" "$PARENT-L2"
 # Its own parent runs, removed afterwards, so no later leg sees their lanes or tables.
 PAG=automate-2026-10-07-121500; RFAG="$P/.supervisor/automate/$PAG.md"
 printf '# Automate Run: %s\n## Run Config\n- mode: safe | limit: 5 | trust_unprotected: false\n- auto_gates: off\n## Progress\n' "$PAG" > "$RFAG"
-run lane-create "$RFAG" reqs/a.md 1 --parallel 2 >/dev/null
+run lane-create "$RFAG" "$(tal_item 1)" 1 --parallel 2 >/dev/null
 PAG2=automate-2026-10-07-121600; RFAG2="$P/.supervisor/automate/$PAG2.md"
 printf '# Automate Run: %s\n## Run Config\n- mode: safe | limit: 5 | trust_unprotected: false\n## Progress\n- 2026-10-07T12:16:00Z note: auto_gates: off was discussed\n' "$PAG2" > "$RFAG2"
-run lane-create "$RFAG2" reqs/a.md 1 --parallel 2 >/dev/null
+run lane-create "$RFAG2" "$(tal_item 1)" 1 --parallel 2 >/dev/null
 LAG="$T/work/primary-lanes/$PAG/L1"; LAG2="$T/work/primary-lanes/$PAG2/L1"
 check "A8b lane.json auto_gates: false only under a parent ## Run Config auto_gates: off" \
   "$(jq -c '.auto_gates' "$LAG/.supervisor/lane.json" 2>&1)|$(jq -c 'has("auto_gates")' "$LAG2/.supervisor/lane.json" 2>&1)|$(jq -c 'has("auto_gates")' "$L1/.supervisor/lane.json")" "false|false|false"
@@ -45,7 +45,7 @@ hasnt "A16 no gh call during create" "$(cat "$GH_CALLS" 2>/dev/null)" "gh"
 
 # ---- B: leftover directory salvaged then refused ----------------------------------------------------
 mkdir -p "$LR/L9/.supervisor"; echo keep > "$LR/L9/.supervisor/note.txt"
-out="$(run lane-create "$RF" reqs/a.md 9)"; rc=$?
+out="$(run lane-create "$RF" reqs/c.md 9)"; rc=$?
 check "B1 leftover lane dir refused" "$rc" 1
 has "B2 refusal names never reused" "$out" "never reused"
 check "B3 leftover salvaged" "$(cat "$LR"/salvage/L9-leftover-*/supervisor/note.txt 2>/dev/null)" keep
@@ -53,16 +53,16 @@ check "B4 leftover untouched" "$(cat "$LR/L9/.supervisor/note.txt")" keep
 rm -rf "$LR/L9"
 
 # ---- C: meta pull failure aborts and removes the clone ----------------------------------------------
-out="$(STUB_META_FAIL=1 run lane-create "$RF" reqs/a.md 8)"; rc=$?
+out="$(STUB_META_FAIL=1 run lane-create "$RF" reqs/c.md 8)"; rc=$?
 check "C1 meta pull failure exits 1" "$rc" 1
 has "C2 names the abort" "$out" "aborted L8"
 check "C3 clone removed" "$([ -e "$LR/L8" ] && echo present || echo absent)" absent
-out="$(STUB_MODE_LINE='unknown no line' run lane-create "$RF" reqs/a.md 8)"; check "C4 unknown metadata mode fails closed" "$?" 1
+out="$(STUB_MODE_LINE='unknown no line' run lane-create "$RF" reqs/c.md 8)"; check "C4 unknown metadata mode fails closed" "$?" 1
 # C5: the base comes from resolve-base-branch.sh, resolved in the PRIMARY — an invalid configured base
 # refuses the lane before anything is created (never replaced by origin/HEAD, never a `main` guess).
 cp -p "$P/.supervisor/config.json" "$T/config.c5"
 printf '{"base_branch":"bad..name"}\n' > "$P/.supervisor/config.json"
-out="$(run lane-create "$RF" reqs/a.md 8)"; rc=$?
+out="$(run lane-create "$RF" reqs/c.md 8)"; rc=$?
 check "C5 an invalid configured base refuses lane-create, exit 1" "$rc" 1
 has "C5b … the resolver's status token on stderr" "$out" "base_branch_invalid:config"
 check "C5c … nothing created (no clone, no lane-table row)" "$([ -e "$LR/L8" ] && echo present || echo absent):$(tcol L8 1)" "absent:"
@@ -194,7 +194,7 @@ out="$(LOOMWRIGHT_MACHINE_LOAD_CMD="$T/absent-load.sh" run lane-launch "$L1" --o
 check "GH1 a held run ⇒ HELD exit 4, reason hold: owner since <ts>, even with the load unknown" \
   "$rc:$(printf '%s\n' "$out" | head -1 | sed 's/ since 20[0-9TZ:-]*$/ since <ts>/')" "4:lane-launch: HELD — L1 — hold: owner since <ts>"
 check "GH2 … the lane table says held_for_load, no process started" "$(tcol L1 8):$(claude_calls)" "held_for_load:$n0"
-out="$(run lane-create "$RF" reqs/a.md 3 --parallel 2 --max-tokens 1000)"; rc=$?
+out="$(run lane-create "$RF" "$(tal_item 3)" 3 --parallel 2 --max-tokens 1000)"; rc=$?
 has "GH3 lane-create refuses while the run is held" "$rc:$out" "lane-create: refused — the run is held (hold: owner since "
 check "GH4 … and creates nothing" "$([ -e "$LR/L3" ] && echo created || echo none)" none
 LOOMWRIGHT_HOLD_NOTIFY_CMD=true LOOMWRIGHT_HOLD_AUTO_RESUME="$T/gh-ar-noop.sh" bash "$GH_HOLD" release "$RF" --owner-command '/automate release' >/dev/null 2>&1
@@ -430,7 +430,7 @@ out="$(bash "$MUT/automate-lanes.sh" lane-remove "$L2" 2>&1)"
 hasnt "N2 mutation (awaiting_input check deleted) no longer refuses" "$out" "awaiting_input"
 rm -rf "$L2"
 # live-process mutation on a fresh lane
-run lane-create "$RF" reqs/a.md 3 >/dev/null; L3="$LR/L3"
+run lane-create "$RF" reqs/c.md 3 >/dev/null; L3="$LR/L3"
 STUB_MODE=sleep LOOMWRIGHT_LANE_RECHECK_S=0 run lane-launch "$L3" --owner-command "$OWN" >/dev/null
 L3P="$(tcol L3 5)"
 awk '/# >>> live-process check/ { skip = 1 } !skip { print } /# <<< live-process check/ { skip = 0 }' "$SB" > "$MUT/automate-lanes.sh"
@@ -438,7 +438,7 @@ out="$(bash "$MUT/automate-lanes.sh" lane-remove "$L3" 2>&1)"
 hasnt "N3 mutation (live-process check deleted) no longer refuses" "$out" "live claude -p"
 kill -TERM "$L3P" 2>/dev/null; wait_gone "$L3"
 # the remaining refusals, on one lane, each condition set then cleared
-run lane-create "$RF" reqs/b.md 4 >/dev/null; L4="$LR/L4"
+run lane-create "$RF" reqs/d.md 4 >/dev/null; L4="$LR/L4"
 echo dirty >> "$L4/reqs/b.md"
 out="$(run lane-remove "$L4")"; check "N4 dirty tree refused" "$?:$(printf '%s' "$out" | grep -c 'dirty working tree' | tr -d ' ')" "1:1"
 git -C "$L4" checkout -q -- reqs/b.md
@@ -486,12 +486,12 @@ has "N12 --abandon logs one Progress line" "$(cat "$HELPERS_LOG")" "progress-app
 check "N13 salvage kept the lane's .supervisor" "$(ls -d "$LR"/salvage/L4-removed-*/supervisor 2>/dev/null | wc -l | tr -d ' ')" 1
 check "N14 the merge watcher process was left alone" "$(kill -0 "$WPID" 2>/dev/null && echo alive || echo dead)" alive
 # recycled claude pid: a live unrelated process recorded as the lane pid does not block removal
-run lane-create "$RF" reqs/a.md 5 >/dev/null; L5="$LR/L5"
+run lane-create "$RF" reqs/e.md 5 >/dev/null; L5="$LR/L5"
 awk -F'\t' -v OFS='\t' -v p="$SPID" -v s="$(printf '%s' "$SST" | tr -s ' ' | sed 's/^ //')" '$1 == "L5" { $5 = p; $6 = s } { print }' "$TABLE" > "$TABLE.t" && mv "$TABLE.t" "$TABLE"
 out="$(run lane-remove "$L5")"; check "N15 recycled pid is not a refusal (lane removed)" "$?:$([ -e "$L5" ] && echo present || echo absent)" "0:absent"
 
 # ---- O: lane-info -----------------------------------------------------------------------------------
-run lane-create "$RF" reqs/a.md 6 >/dev/null; L6="$LR/L6"
+run lane-create "$RF" reqs/f.md 6 >/dev/null; L6="$LR/L6"
 check "O1 lane-info in a lane prints lane.json" "$(run lane-info --root "$L6" | jq -r .run_id)" "$PARENT-L6"
 check "O2 lane-info from cwd" "$(cd "$L6" && bash "$S" lane-info | jq -r .lane)" L6
 run lane-info --root "$P" >/dev/null; check "O3 lane-info outside a lane exits 1" "$?" 1
@@ -507,7 +507,8 @@ out="$(run branch-check "$L6" feature/taken)"; check "P3 both taken ⇒ refused"
 PARENT2=automate-2026-10-07-130000; RF2="$P/.supervisor/automate/$PARENT2.md"
 TABLE2="$P/.supervisor/automate/$PARENT2.lanes"; LR2="$T/work/primary-lanes/$PARENT2"
 printf '# Automate Run: %s\n\n## Progress\n' "$PARENT2" > "$RF2"
-for n in 1 2 3 4 5 6 7; do run lane-create "$RF2" reqs/a.md "$n" --parallel 8 >/dev/null; done
+# one item per live lane: L3 keeps reqs/a.md (the readiness legs write its requirement), L1 takes L3's reqs/c.md
+for n in 1 2 3 4 5 6 7; do run lane-create "$RF2" "$(case $n in 1) echo reqs/c.md ;; 3) echo reqs/a.md ;; *) tal_item "$n" ;; esac)" "$n" --parallel 8 >/dev/null; done
 t2set() { awk -F'\t' -v OFS='\t' -v l="$1" -v c="$2" -v v="$3" '$1 == l { $c = v } { print }' "$TABLE2" > "$TABLE2.t" && mv "$TABLE2.t" "$TABLE2"; }
 tcol2() { awk -F'\t' -v l="$1" -v c="$2" '$1 == l { print $c }' "$TABLE2"; }
 # The pgrep / ci-slot / caffeinate / pmset stubs and their exports are set in 00-shared.sh.
@@ -562,7 +563,7 @@ J="$(sj)"
 check "Q8 killed lane (no terminal result) ⇒ died" "$(lf L1 .state)" died
 check "Q9 the other lane is unchanged (running)" "$(lf L2 .state)" running
 out="$(run lane-status "$RF2")"; rc=$?
-has "Q10 plain view: one line per lane with state and item" "$out" "L4  blocked_launch (auto-mode classifier denied the spawn)  item=reqs/a.md"
+has "Q10 plain view: one line per lane with state and item" "$out" "L4  blocked_launch (auto-mode classifier denied the spawn)  item=reqs/d.md"
 # Q10c–Q10f (automate-speed/24): the DEFAULT plain view is terse — the header line plus each lane's first
 # line, nothing else; `--verbose` is the full _lanes_render view, and its header + lane lines are exactly
 # the default's (one shared jq def each, _LANES_RENDER_HEAD). Both plain views then end with ONE backlog
@@ -763,7 +764,7 @@ check "AH7 --help lists lane-wait" "$(bash "$S" --help | grep -c '^#   lane-wait
 # AH8 idle: a fleet with no live lane and nothing new must exit, never poll parked lanes forever.
 PARENT3=automate-2026-10-07-140000; RF3="$P/.supervisor/automate/$PARENT3.md"
 printf '# Automate Run: %s\n\n## Progress\n' "$PARENT3" > "$RF3"
-run lane-create "$RF3" reqs/a.md 1 --parallel 2 >/dev/null
+run lane-create "$RF3" "$(tal_item 1)" 1 --parallel 2 >/dev/null
 # AH10 the ledger's ONLY key is a state no longer true (L1 is `created`: live, not an event). With nothing
 # new and nothing kept, the poll must still prune it — else the re-entered state is never reported again.
 LWS3="$P/.supervisor/automate/$PARENT3.lane-wait-seen"; echo "state L1 blocked_launch" > "$LWS3"
@@ -801,7 +802,7 @@ check "AH9 lane-wait writes nothing into any lane" "$(find "$LR2" -type f -newer
 # run-file pause_reason as the lane's state, so a park the old allow-list never named (token_ceiling) must
 # wake the coordinator, while a coordinator-driven park (awaiting_merge) must not. L1 (blocked_launch) was
 # already reported above and stays in the ledger.
-for n in 2 3; do run lane-create "$RF3" reqs/a.md "$n" --parallel 4 >/dev/null; done
+for n in 2 3; do run lane-create "$RF3" "reqs/$([ "$n" = 2 ] && echo b || echo c).md" "$n" --parallel 4 >/dev/null; done
 TABLE3="$P/.supervisor/automate/$PARENT3.lanes"
 t3set() { awk -F'\t' -v OFS='\t' -v l="$1" -v c="$2" -v v="$3" '$1 == l { $c = v } { print }' "$TABLE3" > "$TABLE3.t" && mv "$TABLE3.t" "$TABLE3"; }
 ah_park() { # <lane> <status> <pause_reason> — a launched-then-exited lane whose run file is parked as given

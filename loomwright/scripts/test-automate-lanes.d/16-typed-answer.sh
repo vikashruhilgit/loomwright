@@ -12,7 +12,7 @@ echo "-- TA. a typed answer (Other) for a lane question"
 : "${LOOMWRIGHT_LANES_RESOLVE_BASE:=$HERE/resolve-base-branch.sh}"; export LOOMWRIGHT_LANES_RESOLVE_BASE   # part 01 sets it; kept if already set
 PARENTA=automate-2026-12-12-140000; RFA="$P/.supervisor/automate/$PARENTA.md"
 printf '# Automate Run: %s\n\n## Progress\n' "$PARENTA" > "$RFA"
-run lane-create "$RFA" reqs/a.md 1 --parallel 2 >/dev/null; LA="$T/work/primary-lanes/$PARENTA/L1"
+run lane-create "$RFA" "$(tal_item 1)" 1 --parallel 2 >/dev/null; LA="$T/work/primary-lanes/$PARENTA/L1"
 STUB_MODE=defer LOOMWRIGHT_LANE_RECHECK_S=0 run lane-launch "$LA" --owner-command "$OWN" >/dev/null; wait_gone "$LA"
 hook_in PreToolUse "$LA" toolu_q1 | bash "$S" relay-hook >/dev/null   # the lane's own hook records the question and defers
 QFA="$LA/.supervisor/inbox/questions/toolu_q1.json"; AFA="$LA/.supervisor/inbox/answers/toolu_q1.json"

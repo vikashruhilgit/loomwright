@@ -14,7 +14,7 @@ declare -F tal_pgrep >/dev/null && [ -n "${T:-}" ] && [ -d "$T" ] || { echo "${B
 : "${LOOMWRIGHT_LANES_RESOLVE_BASE:=$HERE/resolve-base-branch.sh}"; export LOOMWRIGHT_LANES_RESOLVE_BASE
 PST=automate-2026-12-09-020000; RFST="$P/.supervisor/automate/$PST.md"
 printf '# Automate Run: %s\n\n## Progress\n' "$PST" > "$RFST"
-for n in 1 2 3; do run lane-create "$RFST" reqs/a.md "$n" --parallel 3 >/dev/null; done
+for n in 1 2 3; do run lane-create "$RFST" "$(tal_item "$n")" "$n" --parallel 3 >/dev/null; done
 SL1="$T/work/primary-lanes/$PST/L1"; SL2="$T/work/primary-lanes/$PST/L2"; SL3="$T/work/primary-lanes/$PST/L3"
 STH="$T/studio-state"; HA="$STH/session-366"; HB="$STH/session-374"
 ( umask 077; mkdir -p "$HA" "$HB" )
@@ -154,7 +154,7 @@ check "ST7 the three lanes' recorded dirs are distinct" "$(printf '%s\n' "$(cat 
 # ST8: a lane launched before the record existed adopts the newest of its own earlier dirs that holds a state.md
 PQ=automate-2026-12-09-030000; RFQ="$P/.supervisor/automate/$PQ.md"
 printf '# Automate Run: %s\n\n## Progress\n' "$PQ" > "$RFQ"
-for n in 1 2; do run lane-create "$RFQ" reqs/a.md "$n" --parallel 2 >/dev/null; done
+for n in 1 2; do run lane-create "$RFQ" "$(tal_item "$n")" "$n" --parallel 2 >/dev/null; done
 QL1="$T/work/primary-lanes/$PQ/L1"; QL2="$T/work/primary-lanes/$PQ/L2"
 HQ="$T/studio-old"; ( umask 077; mkdir -p "$HQ/session-366" "$HQ/session-368" "$HQ/session-370" "$HQ/session-371" "$HQ/session-372" "$HQ/session-380" )
 st_old() {
@@ -180,7 +180,7 @@ check "ST8d no record and no earlier dir: a new one under the current dir, recor
 # with no branch. Adopted, seeded (from the log: still `failed`), the run spawn pending as a --continue spawn: the
 # publish guard still reads the run live (the union with the repo seed), the run-spawn gate matches the adopted copy's
 # branch, so FINALIZE's push is allowed once its marker is written, from a NEW Claude session too
-run lane-create "$RFQ" reqs/a.md 3 --parallel 3 >/dev/null; QL3="$T/work/primary-lanes/$PQ/L3"
+run lane-create "$RFQ" "$(tal_item 3)" 3 --parallel 3 >/dev/null; QL3="$T/work/primary-lanes/$PQ/L3"
 QD3="$HQ/session-374/lane-$PQ-L3"; ( umask 077; mkdir -p "$HQ/session-374" "$HQ/session-381" "$QD3/logs" )
 st_branch "$QL3" feature/st-q3; st_state "$QL3/.supervisor/state.md" sup-Q3
 st_state "$QD3/state.md" sup-Q3 feature/st-q3 failed
