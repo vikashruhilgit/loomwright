@@ -82,7 +82,7 @@
 #      LOOMWRIGHT_RUN_ID by inheritance; from a clean (env -i) dispatching env the run id
 #      stays unset (never invented); mutation controls: `env -i` on the runner spawn drops
 #      the inherited run id, a flipped kind word reaches the runner.
-#  52. (usage budget B) step ①b against a stub budget CLI: fits ⇒ one `fit --estimate auto --kind drain-round
+#  52. (usage budget B) step ①b against a stub budget command: fits ⇒ one `fit --estimate auto --kind drain-round
 #      --size M` and the dispatch as before; does-not-fit ⇒ no dispatch, nothing under .supervisor/review-dispatch/
 #      (Supervisor's awk finds no match), the .supervisor/review-dispatch-deferred/<pr_hash> file and a
 #      REVIEW_HEAL_RESULT budget_deferred, and a later dispatch is not blocked; LOOMWRIGHT_RUN_ID, no budget
@@ -92,6 +92,17 @@
 #  53. step ②c: a real launch from a dispatcher copy whose parent has no loomwright manifest (none, or
 #      another plugin's) refuses PLUGIN_ROOT_UNRESOLVED with no marker, lock, worktree or claude run;
 #      control: a loomwright manifest launches with `--plugin-dir <that root>`.
+#  54. step ⑤b, test_guard_unarmed: the PR head tracks a FILE named `.supervisor`, so the real guard-arm.sh
+#      cannot create the sibling's guard dir and the pre-arm fails. The detached drain is always unattended:
+#      the stub claude is never invoked, the worktree and lock are torn down, no dispatch marker is written,
+#      stderr and the RUN_LOG carry `refused: test_guard_unarmed (<reason>)`, the notification and the webhook
+#      (recording stand-ins) name it, exit 0; a dispatch after the cause is fixed launches (not blocked).
+#      Mutation control: `>/dev/null 2>&1 || true` restored on the pre-arm (falling through to the launch)
+#      launches the runner and writes the marker.
+#  54b. host mode with an unsafe gate root (LOOMWRIGHT_HOST_MODE=1, TMPDIR's per-user root world-writable): the
+#      real pre-arm fails, but the reading is the Supervisor driver's not_applicable (the guard fails closed on
+#      that dir), so the dispatch launches, writes its marker and logs it. Mutation control: the refusal deciding
+#      on the exit code alone refuses it.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 # MARKER-FREE ENV: a run started inside an /automate session inherits LOOMWRIGHT_RUN_ID / LOOMWRIGHT_UNATTENDED,
@@ -126,6 +137,15 @@ plugin_copy_dir() {
   printf '{\n  "name": "loomwright"\n}\n' > "$r/.claude-plugin/plugin.json"
   printf '%s' "$r/scripts"
 }
+# plugin_link_siblings <scripts dir> — symlink every other scripts/ entry beside a dispatcher copy (never over a name
+# the leg already put there), so a mutant resolves guard-arm.sh, the salvage and the notifiers as the real one does
+# (step ⑤b refuses a dispatch whose guard pre-arm cannot run, so a lone copy would stop there, not at its mutation)
+plugin_link_siblings() {
+  local e
+  for e in "$HERE"/*; do
+    [ "${e##*/}" = dispatch-pr-review.sh ] || [ -e "$1/${e##*/}" ] || [ -L "$1/${e##*/}" ] || ln -s "$e" "$1/"
+  done
+}
 PLUGIN_ROOT="$(cd "$HERE/.." && pwd)"
 
 pass=0; fail=0
@@ -133,14 +153,15 @@ ok() { echo "  ok: $1"; pass=$((pass+1)); }
 no() { echo "  FAIL: $1"; fail=$((fail+1)); }
 
 # THE BUDGET: the dispatcher's step ①b runs automate-budget.sh check. Every section but 52 runs with the kill switch
-# on, so no section reaches a real budget source on the machine running this test. The setting NAMES and the stub
-# CLI's relative path come from `adapters/usage-budget.sh seams`, so this file names no vendor string.
-SEAMS="$(bash "$HERE/adapters/usage-budget.sh" seams)"
+# on, so no section reaches a real budget source on the machine running this test, and the budget command setting is
+# unset (52 names its own stub). The setting NAMES come from the core reader's `usage-budget.sh seams`.
+SEAMS="$(bash "$HERE/usage-budget.sh" seams)"
 seam() { printf '%s\n' "$SEAMS" | sed -n "s/^$1=//p"; }
-SW_VAR="$(seam env_switch)"; CK_VAR="$(seam env_checkout)"; WD_VAR="$(seam env_watchdog)"; BUDGET_REL="$(seam budget_rel)"
-[ -n "$SW_VAR" ] && [ -n "$CK_VAR" ] && [ -n "$WD_VAR" ] && [ -n "$BUDGET_REL" ] \
-  || { echo "  FAIL: adapters/usage-budget.sh seams is incomplete — cannot keep the budget off"; exit 1; }
+SW_VAR="$(seam env_switch)"; BC_VAR="$(seam env_cmd)"; WD_VAR="$(seam env_watchdog)"
+[ -n "$SW_VAR" ] && [ -n "$BC_VAR" ] && [ -n "$WD_VAR" ] \
+  || { echo "  FAIL: usage-budget.sh seams is incomplete — cannot keep the budget off"; exit 1; }
 export "$SW_VAR=off"
+unset "$BC_VAR"
 
 PR="https://github.com/acme/widgets/pull/42"
 PR2="https://github.com/acme/widgets/pull/99"
@@ -1289,6 +1310,7 @@ rm -rf "$(dirname "$FX_REPO")"
 
 echo "== 35. MUTATION CONTROL: deleting the regime-probe guard flips BOTH the DRY_RUN and REAL permissive-refused assertions =="
 MUT="$(plugin_copy_dir)/dispatch-mutant.sh"   # under a plugin root, or step ②c refuses the real-path half before the guard
+plugin_link_siblings "$(dirname "$MUT")"
 # Neutralize the ONE condition that gates REGIME_REFUSED — force it permanently
 # false, so a permissive/unreadable regime is never refused regardless of input.
 sed 's/if \[ "\$PERMISSIVE" -eq 1 \]/if [ "0" -eq 1 ]/' "$DISPATCH" > "$MUT"
@@ -1421,6 +1443,7 @@ rm -rf "$(dirname "$FX_REPO")"
 
 echo "== 42. MUTATION CONTROL (BLOCKING): deleting the trap's REVIEW_HEAL_RESULT grep => the .died-marker assertion for the no-result case now FAILS =="
 MUT42="$(plugin_copy_dir)/dispatch-mutant-death.sh"   # under a plugin root, or step ②c refuses before the trap exists
+plugin_link_siblings "$(dirname "$MUT42")"
 # Neutralize the ONE condition that gates death-detection: force the trap to
 # ALWAYS take the "a result was produced" branch, regardless of what (if
 # anything) the runner ever printed to $_log. If death detection is genuinely
@@ -2092,7 +2115,7 @@ fi
 # mutation controls = the brief's two Pin mutations rows for this file, each applied once to a copy (gated: the
 # literal occurs exactly once, the copy differs, bash -n)
 mk51_mutant() { # <from> <to> — echoes the mutant path, or nothing when it cannot be built
-  local m; m="$(plugin_copy_dir)/dispatch-pr-review.sh"
+  local m; m="$(plugin_copy_dir)/dispatch-pr-review.sh"; plugin_link_siblings "$(dirname "$m")"
   [ "$(grep -cF -- "$1" "$DISPATCH")" = 1 ] || { rm -rf "$(dirname "$m")"; return 0; }
   F51="$1" T51="$2" awk 'n == 0 && (i = index($0, ENVIRON["F51"])) { $0 = substr($0, 1, i - 1) ENVIRON["T51"] substr($0, i + length(ENVIRON["F51"])); n = 1 } { print }' "$DISPATCH" > "$m"
   if [ -s "$m" ] && ! cmp -s "$m" "$DISPATCH" && bash -n "$m" 2>/dev/null; then printf '%s' "$m"; else rm -rf "$(dirname "$m")"; fi
@@ -2120,14 +2143,14 @@ else
 fi
 
 echo "== 52. (usage budget B) step ①b: the start check before the lock — defer to review-dispatch-deferred/, never a marker; no check under LOOMWRIGHT_RUN_ID; mutation controls =="
-# A stub checkout holding an empty CLI file at the seams path, a `node` stub answering as the CLI (logs `budget <argv>`,
-# exits with the code in rc; exit 10 answers a binding and a resume time) and a `gh` stub answering the PR's
-# changedFiles (5 ⇒ size M; logs every call). Every run is a DRY_RUN dispatch in a fresh repo with the budget ON.
+# A stub budget command named by env_cmd (logs `budget <argv>`, exits with the code in rc; exit 10 answers a binding
+# and a resume time) and a `gh` stub answering the PR's changedFiles (5 ⇒ size M; logs every call). Every run is a
+# DRY_RUN dispatch in a fresh repo with the budget ON.
 B52="$(mktemp -d)"
-mkdir -p "$B52/ck/$(dirname "$BUDGET_REL")" "$B52/bin" "$B52/state"; : > "$B52/ck/$BUDGET_REL"
-cat > "$B52/bin/node" <<'NODE'
+mkdir -p "$B52/bin" "$B52/state"
+cat > "$B52/budget-cmd" <<'STUB'
 #!/usr/bin/env bash
-S="${B52_STATE:?}"; shift
+S="${B52_STATE:?}"
 printf 'budget %s\n' "$*" >> "$S/argv.log"
 rc="$(cat "$S/rc" 2>/dev/null || echo 0)"
 case "$rc" in
@@ -2136,20 +2159,20 @@ case "$rc" in
   20) echo '{"v":1,"reason":"no readings yet"}' ;;
 esac
 exit "$rc"
-NODE
+STUB
 cat > "$B52/bin/gh" <<'GH'
 #!/usr/bin/env bash
 printf 'gh %s\n' "$*" >> "${B52_STATE:?}/gh.log"
 case "$*" in "pr view "*" --json changedFiles") echo '{"changedFiles":5}' ;; *) exit 1 ;; esac
 GH
-chmod +x "$B52/bin/node" "$B52/bin/gh"
-# b52_run <cli rc> <dispatcher> [VAR=value…] — sets RUN_OUT RUN_ERR RUN_RC B52_WD B52_ARGV B52_GH
+chmod +x "$B52/budget-cmd" "$B52/bin/gh"
+# b52_run <command rc> <dispatcher> [VAR=value…] — sets RUN_OUT RUN_ERR RUN_RC B52_WD B52_ARGV B52_GH
 b52_run() {
   local rc="$1" disp="$2" envs=(); shift 2
   envs=("$@")
   : > "$B52/state/argv.log"; : > "$B52/state/gh.log"; printf '%s\n' "$rc" > "$B52/state/rc"
   B52_WD="$(fresh_repo)"
-  RUN_OUT="$( cd "$B52_WD" && env -u LOOMWRIGHT_CLAUDE_SETTINGS "$SW_VAR=" "$CK_VAR=$B52/ck" "$WD_VAR=5" \
+  RUN_OUT="$( cd "$B52_WD" && env -u LOOMWRIGHT_CLAUDE_SETTINGS "$SW_VAR=" "$BC_VAR=$B52/budget-cmd" "$WD_VAR=5" \
       HOME="$B52_WD/.fakehome" B52_STATE="$B52/state" PATH="$B52/bin:$PATH" LOOMWRIGHT_REVIEW_DISPATCH_DRY_RUN=1 \
       ${envs[@]+"${envs[@]}"} bash "$disp" "$PR" 2>"$B52/state/err" )"
   RUN_RC=$?
@@ -2181,7 +2204,7 @@ if [ "$RUN_RC" -eq 0 ] && [ "$B52_ARGV" = "budget fit --estimate auto --kind dra
 else no "does-not-fit — rc=$RUN_RC argv [$B52_ARGV] out [$RUN_OUT] dispatch dir [$(ls -A "$B52_WD/.supervisor/review-dispatch" 2>/dev/null)] deferral [$(cat "$DF52" 2>/dev/null)]"; fi
 # a later dispatch of the same PR is not blocked by the deferral (existing-marker-wins reads only the marker)
 : > "$B52/state/argv.log"; printf '0\n' > "$B52/state/rc"
-RUN_OUT="$( cd "$B52_WD" && env "$SW_VAR=" "$CK_VAR=$B52/ck" "$WD_VAR=5" HOME="$B52_WD/.fakehome" \
+RUN_OUT="$( cd "$B52_WD" && env "$SW_VAR=" "$BC_VAR=$B52/budget-cmd" "$WD_VAR=5" HOME="$B52_WD/.fakehome" \
     B52_STATE="$B52/state" PATH="$B52/bin:$PATH" LOOMWRIGHT_REVIEW_DISPATCH_DRY_RUN=1 bash "$DISPATCH" "$PR" 2>/dev/null )"
 if b52_dispatched; then ok "a later dispatch of the deferred PR (now fitting) is not blocked: it dispatches and writes its marker"
 else no "a later dispatch after the deferral did not dispatch (out [$RUN_OUT])"; fi
@@ -2193,7 +2216,7 @@ if [ -z "$B52_ARGV" ] && [ -z "$B52_GH" ] && b52_dispatched && [ ! -e "$(b52_def
 else no "LOOMWRIGHT_RUN_ID — argv [$B52_ARGV] gh [$B52_GH] out [$RUN_OUT]"; fi
 rm -rf "$B52_WD"
 
-b52_run 10 "$DISPATCH" "$CK_VAR="
+b52_run 10 "$DISPATCH" "$BC_VAR="
 if [ -z "$B52_ARGV" ] && [ -z "$B52_GH" ] && b52_dispatched && ! grep -q 'budget' <<<"$RUN_ERR"; then
   ok "configured=no (no budget source): no fit call, no gh pr view, no budget line, dispatches as before"
 else no "configured=no — argv [$B52_ARGV] gh [$B52_GH] err [$RUN_ERR]"; fi
@@ -2204,7 +2227,7 @@ else no "kill switch — argv [$B52_ARGV] gh [$B52_GH]"; fi
 rm -rf "$B52_WD"
 
 b52_run 20 "$DISPATCH"
-if b52_dispatched && grep -qF 'dispatch-pr-review: budget: unknown (no readings yet; source=env) — fail-open, starting 1' <<<"$RUN_ERR"; then
+if b52_dispatched && grep -qF 'dispatch-pr-review: budget: unknown (no readings yet; source=cmd) — fail-open, starting 1' <<<"$RUN_ERR"; then
   ok "unknown (exit 20): the fail-open unknown line logged, the dispatch proceeds"
 else no "unknown — out [$RUN_OUT] err [$RUN_ERR]"; fi
 rm -rf "$B52_WD"
@@ -2306,6 +2329,128 @@ for C53 in none other loomwright; do
   fi
   rm -rf "$(dirname "$FX_REPO")" "$R53"
 done
+
+echo "== 54. step ⑤b: a failed guard pre-arm refuses the dispatch (test_guard_unarmed) — no claude, no marker, no worktree, no lock =="
+# g54_root <dispatcher src> — a plugin root (loomwright manifest, so ②c passes) whose scripts/ holds a copy of
+# <dispatcher src>, recording stand-ins for notify-desktop.sh / send-webhook.sh, and symlinks to every other
+# script — the REAL guard-arm.sh among them (never edited, never stubbed). Prints the root.
+g54_root() {
+  local r e; r="$(mktemp -d "$PROC_REG_TMP/root54.XXXXXX")"; mkdir -p "$r/scripts" "$r/.claude-plugin"
+  printf '{"name": "loomwright"}\n' > "$r/.claude-plugin/plugin.json"
+  _ln=(); for e in "$HERE"/*; do case "${e##*/}" in dispatch-pr-review.sh|notify-desktop.sh|send-webhook.sh) ;; *) _ln+=("$e") ;; esac; done
+  [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$r/scripts/"
+  cp "$1" "$r/scripts/dispatch-pr-review.sh"
+  printf '#!/usr/bin/env bash\ncat >> "%s/notify.rec"\nprintf "\\n" >> "%s/notify.rec"\nexit 0\n' "$r" "$r" > "$r/scripts/notify-desktop.sh"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/webhook.rec"\nexit 0\n' "$r" > "$r/scripts/send-webhook.sh"
+  chmod +x "$r/scripts/dispatch-pr-review.sh" "$r/scripts/notify-desktop.sh" "$r/scripts/send-webhook.sh"   # never the symlinks: chmod follows them
+  printf '%s' "$r"
+}
+# g54_block_guard — point the fixture PR's head at a commit tracking a FILE named `.supervisor` (built with git
+# plumbing, so the primary checkout is untouched): the sibling worktree then has no room for .supervisor/guard/
+g54_block_guard() {
+  local blob tree bad
+  bad="$( cd "$FX_REPO" && blob="$(printf 'not a directory\n' | git hash-object -w --stdin)" \
+    && tree="$( { git ls-tree HEAD; printf '100644 blob %s\t.supervisor\n' "$blob"; } | git mktree )" \
+    && git commit-tree "$tree" -p HEAD -m 'a .supervisor file' )" || return 1
+  sed "s/$FX_HEAD_SHA/$bad/" "$FX_BIN/gh" > "$FX_BIN/gh.tmp" && mv "$FX_BIN/gh.tmp" "$FX_BIN/gh" && chmod +x "$FX_BIN/gh"
+  G54_BAD="$bad"; grep -qF "$bad" "$FX_BIN/gh"
+}
+g54_unblock_guard() { sed "s/$G54_BAD/$FX_HEAD_SHA/" "$FX_BIN/gh" > "$FX_BIN/gh.tmp" && mv "$FX_BIN/gh.tmp" "$FX_BIN/gh" && chmod +x "$FX_BIN/gh"; }
+# g54_run <root> — one real dispatch (host mode off: the guard dir must be the sibling's); sets E54 RC54
+g54_run() {
+  E54="$( cd "$FX_REPO" && env -u LOOMWRIGHT_HOST_MODE PATH="$FX_BIN:$PATH" HOME="$FX_REPO/.fakehome" LOOMWRIGHT_CLAUDE_BIN="$FX_BIN/stub-claude" \
+      bash "$1/scripts/dispatch-pr-review.sh" "$PR" 2>&1 >/dev/null )"; RC54=$?
+}
+R54="$(g54_root "$DISPATCH")"
+fresh_git_repo >/dev/null
+WT="$(expected_wt_path "$FX_REPO")"; H="$(pr_hash)"; LOCK="$FX_REPO/.supervisor/review-dispatch/$H.lock"
+if ! g54_block_guard; then no "54: could not point the PR head at a .supervisor-file commit — leg inconclusive"
+else
+  g54_run "$R54"
+  RAN54=0; grep -qF "cwd=" "$FX_CLAUDE_LOG" 2>/dev/null && RAN54=1
+  M54=0; [ -f "$FX_REPO/.supervisor/review-dispatch/$H" ] && M54=1
+  L54=0; [ -e "$LOCK" ] && L54=1
+  LOG54="$(cat "$FX_REPO"/.supervisor/logs/review-pr-dispatch-*-"$H".log 2>/dev/null)"
+  f54=""
+  [ "$RC54" -eq 0 ] || f54="$f54 rc=$RC54"
+  [ "$RAN54" -eq 0 ] || f54="$f54 claude-ran"
+  [ "$M54" -eq 0 ] || f54="$f54 marker"
+  [ "$L54" -eq 0 ] || f54="$f54 lock"
+  worktree_gone "$FX_REPO" "$WT" || f54="$f54 worktree"
+  grep -qF 'dispatch-pr-review: refused: test_guard_unarmed (guard_arm_failed: ' <<<"$E54" || f54="$f54 no-refused-line"
+  grep -qF 'test_guard_unarmed (guard_arm_failed: ' <<<"$LOG54" || f54="$f54 run-log"
+  grep -qF 'test_guard_unarmed (guard_arm_failed: ' "$R54/notify.rec" 2>/dev/null || f54="$f54 notify"
+  grep -qF -- '--gate-type drain_refused --context test_guard_unarmed (guard_arm_failed: ' "$R54/webhook.rec" 2>/dev/null || f54="$f54 webhook"
+  if [ -z "$f54" ]; then
+    ok "54: a failed pre-arm ⇒ refused: test_guard_unarmed, exit 0, claude never invoked, no marker, worktree + lock torn down, notified"
+  else no "54: failed pre-arm ⇒$f54 (err='$E54')"; fi
+  # the cause fixed (a PR head with room for the guard dir): the next dispatch is not blocked
+  g54_unblock_guard
+  g54_run "$R54"
+  wait_for_file_content "$FX_CLAUDE_LOG" "cwd=$WT" 15 || true
+  wait_for_teardown "$FX_REPO" "$WT" "$LOCK" || true
+  if [ "$RC54" -eq 0 ] && grep -qF "cwd=$WT" "$FX_CLAUDE_LOG" && [ -f "$FX_REPO/.supervisor/review-dispatch/$H" ] \
+     && ! grep -qF 'test_guard_unarmed' <<<"$E54"; then
+    ok "54: after the cause is fixed the next dispatch arms and launches (the refusal left nothing that blocks it)"
+  else no "54: re-dispatch after the fix (rc=$RC54 marker=$([ -f "$FX_REPO/.supervisor/review-dispatch/$H" ] && echo y || echo n) err='$E54')"; fi
+fi
+rm -rf "$(dirname "$FX_REPO")" "$R54"
+# mutation control (c): the pre-arm's exit code discarded again (`>/dev/null 2>&1 || true`), falling through to the launch
+M54_SRC="$PROC_REG_TMP/dispatch-mutant54.sh"
+A54='GUARD_ARM_ERR="$(CLAUDE_PROJECT_DIR="$WT_PATH" bash "$GUARD_ARM_BIN" arm dispatcher --session-id "$GUARD_SESSION_ID" </dev/null 2>&1 >/dev/null)" || GUARD_ARM_RC=$?'
+B54='CLAUDE_PROJECT_DIR="$WT_PATH" bash "$GUARD_ARM_BIN" arm dispatcher --session-id "$GUARD_SESSION_ID" >/dev/null 2>&1 || true'
+if [ "$(grep -cF -- "$A54" "$DISPATCH")" != 1 ]; then no "54 MUTATION CONTROL: the pre-arm line was not found exactly once — control inconclusive"
+else
+  AN="$A54" RE="$B54" awk 'BEGIN { a = ENVIRON["AN"]; r = ENVIRON["RE"] } { i = index($0, a); if (i > 0) { $0 = substr($0, 1, i - 1) r substr($0, i + length(a)) } print }' "$DISPATCH" > "$M54_SRC"
+  if [ ! -s "$M54_SRC" ] || cmp -s "$DISPATCH" "$M54_SRC" || ! bash -n "$M54_SRC"; then no "54 MUTATION CONTROL: mutant empty, unchanged or not bash -n clean"
+  else
+    R54="$(g54_root "$M54_SRC")"; fresh_git_repo >/dev/null
+    WT="$(expected_wt_path "$FX_REPO")"; H="$(pr_hash)"; LOCK="$FX_REPO/.supervisor/review-dispatch/$H.lock"
+    if g54_block_guard; then
+      g54_run "$R54"
+      wait_for_file_content "$FX_CLAUDE_LOG" "cwd=$WT" 15 || true
+      wait_for_teardown "$FX_REPO" "$WT" "$LOCK" || true
+      if grep -qF "cwd=$WT" "$FX_CLAUDE_LOG" && [ -f "$FX_REPO/.supervisor/review-dispatch/$H" ]; then
+        ok "54 MUTATION CONTROL: discarding the pre-arm's exit code launches the runner unarmed and writes the marker — the refusal leg goes red"
+      else no "54 MUTATION CONTROL: the mutant did not launch (an earlier step stopped it?) — control inconclusive (err='$E54')"; fi
+    else no "54 MUTATION CONTROL: could not block the guard dir — control inconclusive"; fi
+    rm -rf "$(dirname "$FX_REPO")" "$R54"
+  fi
+fi
+rm -f "$M54_SRC"
+# 54b — host mode with an unsafe gate root: the real arm fails, but the reading is the Supervisor driver's
+# not_applicable (the guard denies on that dir), so the dispatch launches like the Supervisor's INIT / Phase 3
+NA54_TMP="$PROC_REG_TMP/na54-tmp"; mkdir -p "$NA54_TMP/loomwright-host-$(id -u 2>/dev/null || echo 0)" \
+  && chmod 777 "$NA54_TMP/loomwright-host-$(id -u 2>/dev/null || echo 0)"
+g54na() { # <dispatcher src> — 0 when the host-mode not_applicable dispatch launched; sets F54NA
+  local r; F54NA=""
+  r="$(g54_root "$1")"; fresh_git_repo >/dev/null
+  WT="$(expected_wt_path "$FX_REPO")"; H="$(pr_hash)"; LOCK="$FX_REPO/.supervisor/review-dispatch/$H.lock"
+  E54="$( cd "$FX_REPO" && env LOOMWRIGHT_HOST_MODE=1 TMPDIR="$NA54_TMP" PATH="$FX_BIN:$PATH" HOME="$FX_REPO/.fakehome" \
+      LOOMWRIGHT_CLAUDE_BIN="$FX_BIN/stub-claude" bash "$r/scripts/dispatch-pr-review.sh" "$PR" 2>&1 >/dev/null )"; RC54=$?
+  wait_for_file_content "$FX_CLAUDE_LOG" "cwd=$WT" 15 || true
+  wait_for_teardown "$FX_REPO" "$WT" "$LOCK" || true
+  [ "$RC54" -eq 0 ] || F54NA="$F54NA rc=$RC54"
+  grep -qF "cwd=$WT" "$FX_CLAUDE_LOG" 2>/dev/null || F54NA="$F54NA not-launched"
+  [ -f "$FX_REPO/.supervisor/review-dispatch/$H" ] || F54NA="$F54NA no-marker"
+  ! grep -qF 'refused: test_guard_unarmed' <<<"$E54" || F54NA="$F54NA refused"
+  grep -qF 'not_applicable (the guard denies there) — launching' <<<"$E54" || F54NA="$F54NA no-na-line"
+  rm -rf "$(dirname "$FX_REPO")" "$r"
+  [ -z "$F54NA" ]
+}
+if g54na "$DISPATCH"; then ok "54b: a failed pre-arm in host mode with an unsafe gate root ⇒ not_applicable ⇒ launched, marker written, logged"
+else no "54b: host-mode not_applicable dispatch ⇒$F54NA (err='$E54')"; fi
+# mutation control: the not_applicable reading dropped (the exit code alone decides) ⇒ 54b red
+M54NA_SRC="$PROC_REG_TMP/dispatch-mutant54na.sh"
+A54NA='if [ "$GUARD_ARM_RC" -ne 0 ] && [ "$GUARD_NA" = 0 ]; then'
+if [ "$(grep -cF -- "$A54NA" "$DISPATCH")" != 1 ]; then no "54b MUTATION CONTROL: the refusal condition was not found exactly once — control inconclusive"
+else
+  AN="$A54NA" RE='if [ "$GUARD_ARM_RC" -ne 0 ]; then' awk 'BEGIN { a = ENVIRON["AN"]; r = ENVIRON["RE"] } { i = index($0, a); if (i > 0) { $0 = substr($0, 1, i - 1) r substr($0, i + length(a)) } print }' "$DISPATCH" > "$M54NA_SRC"
+  if [ ! -s "$M54NA_SRC" ] || cmp -s "$DISPATCH" "$M54NA_SRC" || ! bash -n "$M54NA_SRC"; then no "54b MUTATION CONTROL: mutant empty, unchanged or not bash -n clean"
+  elif g54na "$M54NA_SRC"; then no "54b MUTATION CONTROL: the exit code alone deciding left 54b green"
+  else ok "54b MUTATION CONTROL: dropping the not_applicable reading refuses the host-mode dispatch — 54b goes red"; fi
+fi
+rm -rf "$M54NA_SRC" "$NA54_TMP"
 
 echo
 echo "RESULT: $pass passed, $fail failed"

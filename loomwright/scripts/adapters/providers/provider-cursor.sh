@@ -34,7 +34,7 @@
 # `provider_unavailable` (this machine has no authenticated cursor-agent) is
 # the ONLY exercised, tested path for the happy-invocation branch here — the
 # well-formed-output test case below runs against a STUB, per this repo's
-# sanctioned stub-testing convention (see loomwright/scripts/adapters/orca/).
+# sanctioned stub-testing convention (see loomwright/scripts/test-usage-budget.sh).
 
 # LOGIN PASS-THROUGH — probed 2026-10-31 on this dev machine (macOS, CLI
 # 2026.10.22-27dcf5f) by running `status` through launch-provider-cli.sh: under

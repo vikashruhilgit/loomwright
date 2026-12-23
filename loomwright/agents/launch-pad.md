@@ -136,7 +136,7 @@ Goal → Discovery → Feasibility → Approach (conditional) → Analysis → D
 - `start` → step 0. With no budget source configured, the kill switch set, or a running step of `/automate` (a Launch Pad inside it, whose start was already checked; which ones: `automate-budget.sh`'s RUNNING STEP header) it answers `start` with no call and no line.
 - `ask` → ask once with the ask tool, `header: "BUDGET"`, "Over today's budget (<reason>). Start anyway / Stop", options `Start anyway` · `Stop`. `Start anyway` → print one line `budget: started anyway by the owner (<reason>)`, then step 0. `Stop` → Phase 7: `status: aborted`, summary leading `budget_deferred: <reason> — resume after <resumeAt>`.
 - `defer` (the run cannot ask, or `LOOMWRIGHT_UNATTENDED` is set) → stop before discovery and save nothing: Phase 7, `status: aborted`, summary leading `budget_deferred: <reason> — resume after <resumeAt>`. `<resumeAt>` is the local time `hint=` names (`hint=` is the command to run again then).
-The budget settings: `scripts/adapters/usage-budget.sh`'s header.
+The budget settings: `scripts/usage-budget.sh`'s header.
 
 **Actions:**
 

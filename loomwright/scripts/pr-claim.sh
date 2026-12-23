@@ -119,9 +119,11 @@ USAGE='usage: pr-claim.sh {take|renew|renew-if-due|assert|release} <pr_url> [--h
        pr-claim.sh probe-url <checkout>'
 
 TMPD=""
-# RUN_PID (run-watched-lib.sh): the park's watched hook, killed with its tree if this script exits early
+# RUN_PID (run-watched-lib.sh): the park's watched hook, killed with its tree AND its process group if
+# this script exits early — the hook leads its own group, so a group signal to this script never reaches
+# it, and a grandchild it backgrounded and left (re-parented) is out of kill_tree's reach.
 cleanup() {
-  if [ -n "${RUN_PID:-}" ]; then kill_tree "$RUN_PID"; fi
+  if [ -n "${RUN_PID:-}" ]; then kill_tree "$RUN_PID"; kill_group "$RUN_PID"; fi
   if [ -n "$TMPD" ]; then rm -rf "$TMPD"; fi
 }
 trap cleanup EXIT

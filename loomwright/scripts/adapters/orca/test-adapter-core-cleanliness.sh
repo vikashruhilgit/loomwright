@@ -2,9 +2,9 @@
 # test-adapter-core-cleanliness.sh — the core-cleanliness guard for the Orca adapter directory:
 # no non-doc file under loomwright/ outside an adapters/ directory names the orca CLI. The guard
 # (legs L and L2) moved here verbatim from the suite of the former Orca status-mirror adapter when
-# that dead adapter and its suite were removed; this directory keeps the usage-budget adapter (and
-# the seams stub it reads), so the guard still has a home under adapters/orca/ and the
-# adapters/*/test-*.sh glob still runs it.
+# that dead adapter and its suite were removed; this directory now holds only this guard (the usage
+# budget moved to core scripts/usage-budget.sh), so the guard keeps its home under adapters/orca/ and
+# the adapters/*/test-*.sh glob still runs it.
 #
 # Covers:
 #   L.  core-cleanliness on this repo: no non-doc file under loomwright/ outside adapters/ names
