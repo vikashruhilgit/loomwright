@@ -300,11 +300,13 @@ _lanes_fill_items() {
 # there, so the routing item (sharing dispatch-pr-review.sh with L22) and 08c (waiting on 08b) went unnamed.
 LANES_FILL_TAIL_CAP=5
 _lanes_fill_tail() {
-  local tab="$LF_TAB" item own kind text n=0 k=0 out="" p s t
+  local tab="$LF_TAB" nl="$LF_NL" item own kind text n=0 k=0 out="" p s t slots
   [ -s "$LF_TMP/items" ] || return 0
+  # the items this fill's slot rows already name, read once (newline-framed, so a lookup is one `case`)
+  slots="$nl$(awk -F'\t' '$6 != "-" { print $6 }' "$LF_ROWS")$nl"
   while IFS="$tab" read -r item own kind text _; do
     [ -n "$item" ] && [ "$own" = - ] || continue
-    LF_K="$item" awk -F'\t' '$6 == ENVIRON["LF_K"] { f = 1 } END { exit !f }' "$LF_ROWS" && continue
+    case "$slots" in *"$nl$item$nl"*) continue ;; esac
     n=$((n + 1)); [ "$n" -le "$LANES_FILL_TAIL_CAP" ] || continue
     t="${text#"$item: "}"
     while IFS= read -r p; do
