@@ -390,3 +390,13 @@ check "LW1g the plain slot lines are unchanged: no tail on stdout (Studio's refi
   "$(printf '%s\n' "$out" | grep -c 'more wait' | tr -d ' ')" "0"
 check "LW1h --json .line is the line --write recorded, byte for byte" \
   "$(lf "$T/lf/lw1" "$LFA/$LW1.md" --json | jq -r .line)" "${line#- * }"
+
+# LW2 a reason that names its item with no colon (no_touches: `<item> has no usable ## Touches …`) is named once in
+#     the tail: the tail strips a leading `<item> ` as well as `<item>: `. N = 1, g.md takes the slot, so f.md (Touches
+#     `unknown`) reads `full` first and gets its own `alone` reason from the second reading.
+LW2=automate-2026-12-23-031501; lf_parent "$LW2" 1 running null g.md f.md; lf_doc "$T/lf/lw2" running null
+lf "$T/lf/lw2" "$LFA/$LW2.md" --write >/dev/null
+line="$(grep ' fill: running ' "$LFA/$LW2.md" | tail -1)"
+has "LW2 a no-Touches item past the free slots is named once in the tail" "$line" \
+  " — 1 more wait: f — has no usable ## Touches (declared unknown), so it runs alone"
+hasnt "LW2b … never named twice (the item path, shortened like every Queue path, after the short name)" "$line" "f — f has"
