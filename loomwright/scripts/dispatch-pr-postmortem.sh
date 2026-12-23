@@ -73,7 +73,16 @@
 #   script's own scripts/, the copy the drain itself runs from; the real launch refuses
 #   (`PLUGIN_ROOT_UNRESOLVED`, exit 0, no marker) when that folder has no loomwright
 #   .claude-plugin/plugin.json, rather than letting the session load an installed copy. The DRY_RUN line
-#   prints the same flags. Permissions therefore come from the user's own settings only.
+#   prints the same flags. The two isolation flags come from session-isolation-lib.sh (LW_ISOLATION_FLAGS),
+#   the one definition every isolated launcher sources; with that library missing or empty nothing launches
+#   (`ISOLATION_UNRESOLVED`, exit 0, no marker, DRY_RUN included).
+#
+#   PERMISSIONS (pinned, never taken from settings). `--setting-sources user` alone would leave the session's
+#   tools to whatever the user's own settings allow (a permissive `defaultMode` included). So the launch also
+#   carries `--permission-mode dontAsk` (deny anything not pre-approved, never prompt — the mode the review
+#   runner gets), `--allowedTools` from build_pm_allowed_tools (exactly the tools and Bash shapes
+#   /loomwright:pr-postmortem runs, its script calls anchored to this copy's absolute scripts/ path) and
+#   `--disallowedTools WebFetch,WebSearch,Task`. The DRY_RUN line and the real launch read the same values.
 #
 # USAGE
 #   dispatch-pr-postmortem.sh <pr-url> [gating flags...]
@@ -113,8 +122,34 @@ CLAUDE_BIN="${LOOMWRIGHT_CLAUDE_BIN:-claude}"
 DRY_RUN="${LOOMWRIGHT_POSTMORTEM_DISPATCH_DRY_RUN:-}"
 DEFAULT_THRESHOLD=2
 # ISOLATION_FLAGS (header ISOLATION): word-split on purpose at the launch and DRY_RUN lines; no value holds a
-# space or a glob. The same two flags dispatch-pr-review.sh gives the review runner.
-ISOLATION_FLAGS="--setting-sources user --strict-mcp-config"
+# space or a glob. The value comes from session-isolation-lib.sh, the one definition every isolated launcher
+# sources; a missing or empty library launches nothing (fail CLOSED: never an unisolated session).
+ISOLATION_FLAGS=""
+# shellcheck source=session-isolation-lib.sh disable=SC1091
+. "$(dirname "$0")/session-isolation-lib.sh" 2>/dev/null && ISOLATION_FLAGS="${LW_ISOLATION_FLAGS:-}"
+# PERMISSIONS (header PERMISSIONS): the session's tool regime is pinned, never taken from settings. The same
+# headless mode the review runner gets (dontAsk: deny what the allowlist does not name, never prompt), with
+# the allowlist built by ONE function that both the DRY_RUN line and the real launch read.
+PM_PERMISSION_MODE="dontAsk"
+PM_DISALLOWED_TOOLS="WebFetch,WebSearch,Task"
+PM_SCRIPT_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
+# build_pm_allowed_tools — exactly what /loomwright:pr-postmortem (commands/pr-postmortem.md and
+# skills/pr-postmortem/SKILL.md) runs: Read / Grep / Glob for its protocol; its three plugin scripts — the gather,
+# `curation-status.sh status` and the trend-line writer pr-postmortem-append.sh — each by this copy's absolute
+# path (the session loads this copy with --plugin-dir, so its prompt names these paths), in both the bare and
+# the double-quoted path form (the protocol writes `bash "<root>/scripts/<name>"`, and a rule matches only the
+# form it spells); and jq, to read the gather object. Nothing else: no git, no gh (the gather runs gh itself),
+# no Edit or Write (the append script writes the one trend file itself), no network tool. The CLI never
+# pre-approves a command line carrying a `$` (a substitution, a variable, a jq `$var` in single quotes), which
+# is why the protocol's append is a script and not an inline jq. Live probe (CLI 2.1.355, 2026-12-23):
+# fixtures/postmortem-allowlist-probe.json.
+PM_SCRIPTS="pr-postmortem-gather.sh pr-postmortem-append.sh"
+build_pm_allowed_tools() {
+  local d="$PM_SCRIPT_DIR" s out="Read,Grep,Glob"
+  for s in $PM_SCRIPTS; do out="${out},Bash(bash ${d}/${s} *),Bash(bash \"${d}/${s}\" *)"; done
+  printf '%s,Bash(bash %s/curation-status.sh status),Bash(bash "%s/curation-status.sh" status),Bash(jq *)' "$out" "$d" "$d"
+}
+PM_ALLOWED_TOOLS="$(build_pm_allowed_tools)"
 # PM_PLUGIN_ROOT (header ISOLATION): the plugin copy the session loads, pinned with --plugin-dir — the folder
 # above this script's own scripts/, resolved as dispatch-pr-review.sh resolves DRAIN_PLUGIN_ROOT.
 PM_PLUGIN_ROOT="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)"
@@ -274,13 +309,22 @@ if [ -e "$MARKER" ]; then
   exit 0
 fi
 
+# ---- Require the isolation flags (header ISOLATION) --------------------------
+# session-isolation-lib.sh missing or empty: launch nothing, DRY_RUN included (no marker: a later dispatch from
+# a whole copy may still run). Never a session that loads the checkout's settings and MCP config.
+if [ -z "$ISOLATION_FLAGS" ]; then
+  log "ISOLATION_UNRESOLVED — session-isolation-lib.sh beside this script is missing or sets no LW_ISOLATION_FLAGS; skipping (no marker)"
+  exit 0
+fi
+
 # ---- Dry-run short-circuit (honored BEFORE requiring the claude binary) ------
 # In dry-run the claude process is never launched, so its presence on PATH is
 # irrelevant. Emit the would-be command + write the marker (so the marker-guard path
 # is still exercised) WITHOUT requiring the binary — keeps the self-test
 # (test-dispatch-pr-postmortem.sh) claude-independent on CI runners with no `claude`.
 if [ -n "$DRY_RUN" ]; then
-  printf 'DRY_RUN_DISPATCH: %s -p --plugin-dir %s %s "/loomwright:pr-postmortem %s"\n' "$CLAUDE_BIN" "$PM_PLUGIN_ROOT" "$ISOLATION_FLAGS" "$PR_URL"
+  printf 'DRY_RUN_DISPATCH: %s -p --plugin-dir %s %s --permission-mode %s --allowedTools %s --disallowedTools %s "/loomwright:pr-postmortem %s"\n' \
+    "$CLAUDE_BIN" "$PM_PLUGIN_ROOT" "$ISOLATION_FLAGS" "$PM_PERMISSION_MODE" "$PM_ALLOWED_TOOLS" "$PM_DISALLOWED_TOOLS" "$PR_URL"
   printf '%s\n' "$PR_URL" > "$MARKER" 2>/dev/null || true
   exit 0
 fi
@@ -328,10 +372,9 @@ printf '%s\t%s\n' "$TIMESTAMP" "$PR_URL" > "$MARKER" 2>/dev/null || true
 # launching a REGISTERED agent (`--agent loomwright:review-pr-runner`); /pr-postmortem
 # is inline-only (no runner agent), so namespacing the slash command is the equivalent fix.
 #
-# /pr-postmortem is read-only (gh reads + a single append to results.jsonl); the detached run
-# relies on the user's own permission settings (best-effort): `--setting-sources user` keeps the
-# checkout's project settings out (header ISOLATION). This differs from dispatch-pr-review.sh,
-# which pins its own regime (see its header's PERMISSIONS section).
+# /pr-postmortem is read-only (gh reads + a single append to results.jsonl); the detached run gets
+# a pinned regime (header PERMISSIONS: dontAsk + the build_pm_allowed_tools allowlist), and
+# `--setting-sources user` keeps the checkout's project settings out (header ISOLATION).
 #
 # Process registry (af/39e): the launched process registers from INSIDE the detached subshell (`$!`), itself
 # backgrounded and fully redirected, so neither its exec wait nor proc-registry.sh's bounded --expect wait ever
@@ -347,7 +390,7 @@ pm_register() {
   bash "$PM_REGISTRY" register --pid "$p" --kind postmortem --purpose "/pr-postmortem for $PR_URL" --repo "$PWD" --expect "/loomwright:pr-postmortem $PR_URL" --stop-hint "kill -TERM $p (the detached /pr-postmortem session for $PR_URL)"
 }
 # shellcheck disable=SC2086  # ISOLATION_FLAGS is word-split on purpose (header ISOLATION)
-( nohup env LOOMWRIGHT_UNATTENDED=worker "$CLAUDE_BIN" -p --plugin-dir "$PM_PLUGIN_ROOT" $ISOLATION_FLAGS "/loomwright:pr-postmortem $PR_URL" >>"$RUN_LOG" 2>&1 </dev/null & pm_register "$!" </dev/null >/dev/null 2>&1 & ) >/dev/null 2>&1 || true
+( nohup env LOOMWRIGHT_UNATTENDED=worker "$CLAUDE_BIN" -p --plugin-dir "$PM_PLUGIN_ROOT" $ISOLATION_FLAGS --permission-mode "$PM_PERMISSION_MODE" --allowedTools "$PM_ALLOWED_TOOLS" --disallowedTools "$PM_DISALLOWED_TOOLS" "/loomwright:pr-postmortem $PR_URL" >>"$RUN_LOG" 2>&1 </dev/null & pm_register "$!" </dev/null >/dev/null 2>&1 & ) >/dev/null 2>&1 || true
 
 log "dispatched /pr-postmortem for $PR_URL ($TRIGGER_REASON; log: $RUN_LOG)"
 exit 0

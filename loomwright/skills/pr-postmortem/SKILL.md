@@ -75,9 +75,9 @@ Accept a PR URL (`https://github.com/OWNER/REPO/pull/N`) or the short form `OWNE
 
 ### Step 2 — Run the Subtask-1 gather script
 ```bash
-GATHERED="$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-postmortem-gather.sh" "<input>")"
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-postmortem-gather.sh" "<input>"
 ```
-The script emits exactly ONE JSON object on stdout and always exits 0. Two shapes:
+Run it as that plain command and read the object it prints (called `GATHERED` below). Never capture it with `VAR="$(…)"`: the drain's postmortem session runs under a pinned allowlist that denies any command line carrying a `$` (see Step 5). The script emits exactly ONE JSON object on stdout and always exits 0. Two shapes:
 
 - **Success** (NO `status` field): `{ repo, number, title, agent_generated_guess, additions, deletions, changed_files, commits:[{headline,is_review_fix}], review_rounds, review_rounds_source, review_comments:[{author,snippet}], ci_checks:[{name,state}], dismissed_findings:[{round,finding,reason,source}] }`.
 - **Unavailable**: `{"status":"unavailable","reason":"<slug>"}` (slugs: `jq_unavailable`, `gh_unavailable`, `bad_input`, `pr_inaccessible`, `normalize_failed`).
@@ -86,15 +86,9 @@ The script emits exactly ONE JSON object on stdout and always exits 0. Two shape
 
 **`review_rounds` counts three signals** (MAX of the three): review-fix commit headlines (the narrow phrase set — whose `address(es)? review` alternative accepts an optional intervening "code" since v14.23.3, covering "address code review findings …" headlines the adjacency requirement missed on a private downstream repo — plus the two explicit anchored forms `pr #N review` / `review #N` — word-bounded, so "preview #2" never matches; the PR's first commit never counts as a review-fix, whatever its subject says, because `commits[0]` is the oldest commit on the current head, normally the one that opened the PR (after a force-push or squash it can postdate a review — a bounded miss, since `review_rounds` is a MAX) — so `commits[0].is_review_fix` is always `false`), formal churn-review submissions, and **bot-authored issue-comment review rounds** — a comment whose author looks like a review bot (login `claude`, `github-actions*`, or any `*[bot]`) and whose body carries a review marker (a word-bounded review STEM — "review", "reviewed", "reviewer(s)", "reviewing", "reviews" — or "finding(s)" ANYWHERE in the body; widened in v14.23.2 from the heading-anchored form because bot comments in that shape open with `## Overview` and mention review only in running text, and widened again in v15.76.1 from the bare lexeme after a PR #223 bot comment opening "Reviewed <sha>. … Two minor findings" was dropped; still word-bounded so "Deploy Preview"/"previewed" never match), followed by at least one later push (comment `created_at` vs commit `committedDate`). The third signal covers repos whose review feedback arrives as CI-workflow comments (e.g. `claude[bot]` from a claude-review workflow) instead of GitHub review objects — the mode that previously reported `review_rounds: 0` despite real churn. `review_rounds_source` names the dominant signal (`fix_commits` | `formal_reviews` | `bot_comments` | `none`; ties resolve in that order). The issue-comments fetch is fail-safe and bounded to a single `?per_page=100` page: if it errors, the gather degrades to the two legacy signals, and hostile-typed comment fields degrade element-locally — never an unavailable emit, never a non-zero exit. Known bounded over-count: an all-clear closer ("recommend merge") followed by any later commit (housekeeping, version bump, rebase) books one phantom bot round — accepted noise for a trend-only signal (`review_rounds` is a MAX); a phrasing-based negative anchor on closers was considered and rejected as brittle.
 
-Detect the unavailable shape:
-```bash
-if printf '%s' "$GATHERED" | jq -e 'has("status") and .status == "unavailable"' >/dev/null 2>&1; then
-  reason="$(printf '%s' "$GATHERED" | jq -r '.reason // "unknown"')"
-  echo "pr-postmortem: PR data unavailable ($reason) — nothing to analyze. No trend line written."
-  exit 0
-fi
-```
-This is Invariant 4: clear one-liner, graceful exit, NO partial trend write.
+Detect the unavailable shape by reading the object: when it has `"status": "unavailable"`, print
+`pr-postmortem: PR data unavailable (<reason>) — nothing to analyze. No trend line written.` with its `reason`
+and stop. This is Invariant 4: clear one-liner, graceful exit, NO partial trend write.
 
 ### Step 3 — Categorize each review round
 For each review round / review-fix signal that has concrete evidence (driven by `review_rounds`, the `review_comments[]` bodies, and the `is_review_fix` commits), the main thread assigns:
@@ -125,60 +119,51 @@ Human-readable, to stdout. Include:
 - **Root-cause narrative:** 2–4 sentences answering *why this PR needed back-and-forth* — the dominant class, whether self-heal should have caught it, and the stage most implicated.
 
 ### Step 5 — Append exactly ONE POSTMORTEM_RESULT trend line (fail-safe)
-Append-only, jq-built, best-effort. Mirror the `record_result` pattern in `scripts/run-eval.sh` (mkdir -p, single `jq` build, `>>`, the whole block wrapped so any failure is swallowed and the command still exits 0). The report from Step 4 is already printed, so the append is genuinely best-effort.
+Append-only, jq-built, best-effort, through ONE script: `scripts/pr-postmortem-append.sh` reads the gather object on stdin, stamps `ts` and `plugin_version` itself, builds the line with a single `jq` (the object below), creates `.supervisor/postmortem/` and appends with `>>`. It always exits 0 and prints one line (`trend line appended`, or a `trend append failed (best-effort)` / `PR data unavailable` / `jq unavailable` warning, nothing written). The report from Step 4 is already printed, so the append is genuinely best-effort.
 
 ```bash
-# Best-effort trend append — MUST NEVER crash the command.
-if command -v jq >/dev/null 2>&1; then
-  {
-    mkdir -p .supervisor/postmortem \
-    && printf '%s' "$GATHERED" | jq -c \
-        --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo unknown)" \
-        --argjson categories "$CATEGORIES_JSON" \
-        --argjson self_heal_misses "$SELF_HEAL_MISSES" \
-        --argjson approach_challenges "$APPROACH_CHALLENGES" \
-        --argjson flow_stages "$FLOW_STAGES_JSON" \
-        --arg summary "$SUMMARY" \
-        --arg plugin_version "$(jq -r '.version // "unknown"' "${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json" 2>/dev/null || echo unknown)" \
-        '{
-           schema_version: 1,
-           ts: $ts,
-           repo: .repo,
-           number: .number,
-           agent_generated_guess: .agent_generated_guess,
-           review_rounds: .review_rounds,
-           additions: .additions,
-           deletions: .deletions,
-           changed_files: .changed_files,
-           categories: $categories,
-           self_heal_misses: $self_heal_misses,
-           approach_challenges: $approach_challenges,
-           flow_stages: $flow_stages,
-           summary: $summary,
-           plugin_version: $plugin_version,
-           pr_url: .pr_url,
-           branch: .branch,
-           changed_paths: .changed_paths,
-           brief_path: null,
-           job_path: null
-         }' >> .supervisor/postmortem/results.jsonl
-  } 2>/dev/null || echo "pr-postmortem: trend append failed (best-effort) — report above is complete."
-else
-  echo "pr-postmortem: jq unavailable — skipping trend append (best-effort). Report above is complete."
-fi
-exit 0
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-postmortem-gather.sh" "<input>" | bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-postmortem-append.sh" --categories '<CATEGORIES_JSON>' --self-heal-misses <SELF_HEAL_MISSES> --approach-challenges <APPROACH_CHALLENGES> --flow-stages '<FLOW_STAGES_JSON>' --summary '<SUMMARY>'
 ```
 
-Where the main thread builds, before the snippet:
-- `CATEGORIES_JSON` — a JSON array of per-round objects `[{round, class, self_heal_miss, dismissed_then_raised, approach_challenged, flow_stage, evidence}]`, one per CATEGORIZED round (at most `review_rounds`; a round Step 3 omitted has no entry), itself jq-built (`jq -cn` with `--arg`/`--argjson`) so no untrusted PR text is string-interpolated. `dismissed_then_raised` (dismissed-findings-01) and `approach_challenged` are additive here exactly like `self_heal_miss` — `false` on every round where the check did not trigger, never omitted.
+Write that one command line with every `<…>` replaced by its literal value, single-quoted where shown. **No `$`, backtick or single quote anywhere on the line** (rephrase a summary or evidence text that holds one): the drain starts this command in a headless session whose pinned allowlist (`dispatch-pr-postmortem.sh` PERMISSIONS) admits the two scripts by path and never pre-approves a line carrying a `$` — so no `VAR=…`, no `$(…)`, no `"$CATEGORIES_JSON"`. The gather runs again here (a read): the trend line is built from the gather object, never from text the main thread retyped.
+
+The script's jq object (repo, number and the provenance fields by field access on the gather object; everything else through `--arg` / `--argjson`):
+
+```
+{
+  schema_version: 1,
+  ts: $ts,
+  repo: .repo,
+  number: .number,
+  agent_generated_guess: .agent_generated_guess,
+  review_rounds: .review_rounds,
+  additions: .additions,
+  deletions: .deletions,
+  changed_files: .changed_files,
+  categories: $categories,
+  self_heal_misses: $self_heal_misses,
+  approach_challenges: $approach_challenges,
+  flow_stages: $flow_stages,
+  summary: $summary,
+  plugin_version: $plugin_version,
+  pr_url: .pr_url,
+  branch: .branch,
+  changed_paths: .changed_paths,
+  brief_path: null,
+  job_path: null
+}
+```
+
+Where the main thread builds, before the command (each a literal on the command line):
+- `CATEGORIES_JSON` — a JSON array of per-round objects `[{round, class, self_heal_miss, dismissed_then_raised, approach_challenged, flow_stage, evidence}]`, one per CATEGORIZED round (at most `review_rounds`; a round Step 3 omitted has no entry), written as compact JSON; an `evidence` snippet is your own short paraphrase, never pasted PR text, and holds no `$`, backtick or single quote. The script refuses (writes nothing) a value that is not a JSON array. `dismissed_then_raised` (dismissed-findings-01) and `approach_challenged` are additive here exactly like `self_heal_miss` — `false` on every round where the check did not trigger, never omitted.
 - `SELF_HEAL_MISSES` — integer count of rounds with `self_heal_miss: true`.
 - `APPROACH_CHALLENGES` — integer count of rounds with `approach_challenged: true` (`0` when none).
 - `FLOW_STAGES_JSON` — object tallying rounds per stage, e.g. `{"launch_pad":1,"worker":2,"self_heal":0,"unknowable":0}` — tallied over the `CATEGORIES_JSON` entries, so an omitted round is counted in neither: the sum of the `flow_stages` values equals the length of `categories[]`, which keeps `build-floor.sh`'s `flow_stage_counter_disagreements` compare clean for `/pr-postmortem` lines. Always emit all four keys (`0` when unused).
 - `SUMMARY` — the one-line root-cause narrative (plain string, passed via `--arg`).
 
-**Injection safety:** every value flows through `--arg`/`--argjson`; the analyzed PR's repo/title/number come straight off the already-jq-built `$GATHERED` object via field access (`.repo`, `.number`, …). No PR text is ever concatenated into a JSON string.
+**Injection safety:** every value flows through `--arg`/`--argjson` inside the script; the analyzed PR's repo/title/number come straight off the gather object on its stdin via field access (`.repo`, `.number`, …). No PR text is ever concatenated into a JSON string.
 
-**Provenance fields (additive, Learning Loop Phase 4 — advisory only, never gates):** `pr_url`, `branch`, and `changed_paths` are sourced jq-natively off `$GATHERED` (the gather now emits them — `.pr_url` / `.branch` / `.changed_paths`, each already `null`/`[]`-tolerant at the gather), so no extra interpolation is introduced. `brief_path` and `job_path` are best-effort and typically **unknowable** for an arbitrary external PR — they default to `null` literals (never invent paths). A future enrichment may populate them when the analyzed PR maps to a local `.supervisor/jobs/done/` brief; until then `null` is the correct, honest value. All five are **additive, optional**; old corpus lines without them remain valid and `schema_version` stays `1`.
+**Provenance fields (additive, Learning Loop Phase 4 — advisory only, never gates):** `pr_url`, `branch`, and `changed_paths` are sourced jq-natively off the gather object (the gather now emits them — `.pr_url` / `.branch` / `.changed_paths`, each already `null`/`[]`-tolerant at the gather), so no extra interpolation is introduced. `brief_path` and `job_path` are best-effort and typically **unknowable** for an arbitrary external PR — they default to `null` literals (never invent paths). A future enrichment may populate them when the analyzed PR maps to a local `.supervisor/jobs/done/` brief; until then `null` is the correct, honest value. All five are **additive, optional**; old corpus lines without them remain valid and `schema_version` stays `1`.
 
 ---
 
@@ -217,12 +202,14 @@ This file is **append-only** and the **seed corpus for the deferred synthetic ev
 |---|---|
 | Gather returns `unavailable` | Print one line with the reason; exit 0; NO trend write. |
 | `jq` missing at append time | Print one best-effort warning; skip append; exit 0 (report already printed). |
-| `mkdir`/`>>` fails (read-only fs, perms) | Swallowed by the wrapper; print one best-effort warning; exit 0. |
+| `mkdir`/`>>` fails (read-only fs, perms) | The append script prints one best-effort warning and exits 0. |
+| A `--categories` / `--flow-stages` value that is not the JSON type named, or a count that is not a whole number | The append script writes nothing, prints one best-effort warning and exits 0. |
 | Thin evidence for a round (no concrete finding — e.g. a bot verify/all-clear comment and only "a push followed") | Attribute it from a concrete `is_review_fix` headline when one exists; otherwise omit it from `categories[]` and `flow_stages` and say so in the report — never classify it `flow_stage: unknowable`, never invent reviewer intent. |
 
 ## See Also
 
 - `loomwright/scripts/pr-postmortem-gather.sh` — the read-only gather script whose single JSON object this protocol consumes.
 - `loomwright/commands/pr-postmortem.md` — the thin inline command shell that points here.
-- `loomwright/scripts/run-eval.sh` — the `record_result` append-only JSONL pattern this skill mirrors.
+- `loomwright/scripts/pr-postmortem-append.sh` — the one writer of the trend line (Step 5).
+- `loomwright/scripts/run-eval.sh` — the `record_result` append-only JSONL pattern the append script mirrors.
 - `loomwright/skills/quality-checklist/SKILL.md` — the Self-Heal Miss-Class Checklist used to set `self_heal_miss`.

@@ -1,0 +1,23 @@
+{
+  "_what": "Live probe of the drain's postmortem session under the pinned regime dispatch-pr-postmortem.sh builds (--setting-sources user --strict-mcp-config --permission-mode dontAsk --allowedTools <build_pm_allowed_tools> --disallowedTools WebFetch,WebSearch,Task), run 2026-12-23 on macOS against Claude Code CLI 2.1.355 in a throwaway git checkout. Outcomes are read from the run's stream-json `permission_denials` array (ground truth), never from the model's prose. The rule-shape arms told a haiku session to run each command exactly once; the end-to-end arms ran the real `/loomwright:pr-postmortem https://github.com/vikashruhilgit/loomwright/pull/1298` with --plugin-dir pointing at the branch's plugin copy. <abs> is that copy's scripts/ folder.",
+  "_how_to_reproduce": "In an empty `git init` folder run the dispatcher with LOOMWRIGHT_POSTMORTEM_DISPATCH_DRY_RUN=1 and a PR URL plus --decision ESCALATED, take the --allowedTools value off the DRY_RUN_DISPATCH line, delete the .supervisor/ it wrote, then run `claude -p --plugin-dir <plugin root> --setting-sources user --strict-mcp-config --permission-mode dontAsk --allowedTools \"$AT\" --disallowedTools WebFetch,WebSearch,Task --output-format stream-json --verbose \"/loomwright:pr-postmortem <url>\"` and read the result event's `.permission_denials`.",
+  "claude_version": "2.1.355",
+  "date": "2026-12-23",
+  "rule_shapes": [
+    {"rule": "Bash(bash <abs>/pr-postmortem-gather.sh *)", "command": "bash \"<abs>/pr-postmortem-gather.sh\" \"<url>\"", "outcome": "denied", "note": "a rule matches only the path form it spells; the protocol writes the path double-quoted"},
+    {"rule": "Bash(bash \"<abs>/pr-postmortem-gather.sh\" *)", "command": "bash \"<abs>/pr-postmortem-gather.sh\" \"<url>\"", "outcome": "allowed"},
+    {"rule": "Bash(bash <abs>/pr-postmortem-gather.sh *)", "command": "bash <abs>/pr-postmortem-gather.sh <url>", "outcome": "allowed"},
+    {"rule": "Bash(jq *)", "command": "jq -n --arg ts \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" '$ts'", "outcome": "denied", "note": "a command substitution is never pre-approved"},
+    {"rule": "Bash(jq *) + Bash(echo *) + Edit(./.supervisor/postmortem/results.jsonl)", "command": "echo '{}' | jq -c --arg ts 'X' '{a:1, ts:$ts}' >> .supervisor/postmortem/results.jsonl", "outcome": "denied", "note": "a jq $var even inside single quotes is never pre-approved"},
+    {"rule": "Bash(jq *) + Bash(echo *) + Edit(./.supervisor/postmortem/results.jsonl)", "command": "echo '{}' | jq -c --arg ts 'X' '{e:5}' >> .supervisor/postmortem/results.jsonl", "outcome": "allowed", "note": "the same line with no $ passes; a >> redirect is checked against Edit rules"},
+    {"rule": "Bash(jq *) + Bash(echo *) + Edit(./.supervisor/postmortem/results.jsonl)", "command": "printf '%s' '{\"b\":2}' | jq -c . > .supervisor/postmortem/other.json", "outcome": "denied", "note": "the Edit rule admits only the file it names"},
+    {"rule": "Bash(jq *) + Bash(mkdir -p .supervisor/postmortem) + Bash(echo *)", "command": "{ mkdir -p .supervisor/postmortem && echo '{\"k\":4}' | jq -c . >> .supervisor/postmortem/results.jsonl; } 2>/dev/null || echo failed", "outcome": "denied", "note": "a { } group is never pre-approved"},
+    {"rule": "Bash(command -v jq) + Bash(echo *) + Bash(jq *)", "command": "if command -v jq >/dev/null 2>&1; then echo '{\"k\":5}' | jq -c . >> .supervisor/postmortem/results.jsonl; else echo no; fi", "outcome": "denied", "note": "an if compound is never pre-approved"},
+    {"rule": "Bash(jq *)", "command": "jq -r '.version // \"unknown\"' \"<abs>/../.claude-plugin/plugin.json\"", "outcome": "denied", "note": "a Bash read outside the launch cwd is denied even under a matching rule"}
+  ],
+  "end_to_end": [
+    {"allowlist": "the build before the append script (gather + curation-status bare form only, jq, printf, echo, date -u, mkdir -p)", "outcome": "2 denials: the quoted gather call and the protocol's inline append; no trend line written", "num_turns": 4},
+    {"allowlist": "quoted + bare script rules, Edit(./.supervisor/postmortem/results.jsonl), --add-dir <plugin root>", "outcome": "1 denial: the protocol's inline append (G=\"$(…)\" capture, $(date …), jq $vars); the report printed, no trend line", "num_turns": 8},
+    {"allowlist": "the shipped build_pm_allowed_tools (Read, Grep, Glob; gather, pr-postmortem-append.sh and curation-status.sh status, each bare and quoted; jq) with SKILL Step 5 piping the gather into pr-postmortem-append.sh", "outcome": "0 denials; one trend line appended (schema_version 1, ts stamped by the script, plugin_version 19.0.0)", "num_turns": 7, "total_cost_usd": 0.375}
+  ]
+}
