@@ -69,6 +69,14 @@
 #      OM1-OM4 (protected line, gate-config line, keyword scoping, the no-policy fallback); the two fail-CLOSED
 #      reads under a policy: a protected-file predicate that cannot be loaded (O14) and a scoped content diff
 #      that git refuses (O15) each read null + unclassifiable, never a silent false, with mutants OM5/OM6
+#   P. `--trusted-root <base> <head>` (brief 2026-12-23-drain-refuses-trusted-root-change AC1/AC2): one line,
+#      exact key set; a clean diff ⇒ [] (P1); lowercased hits (P2); a hit the refs mode's 20-reason cap hides is
+#      still listed (P3); more than 20 hits all listed in diff order (P4); deduplicated (P5); a path holding a
+#      newline kept whole (P5b); rename / delete /
+#      symlink shapes (P6); the list equals the refs mode's own trusted-root: reasons (P7, one matcher); a diff
+#      that cannot be read ⇒ null + unclassifiable: <reason>, exit 0, never [] (P8); read-only (P9); refs /
+#      --paths / --kind-table byte-identical to the base commit (P10/P11); mutation controls PM1-PM4 (cap
+#      applied, refs object printed first, every path listed, failure branch prints [])
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -173,6 +181,18 @@ mk_branch tr-agent-symlink 'mkdir -p agentcfg/rules && printf "{}\n" > agentcfg/
 mk_branch tr-rules-symlink 'mkdir -p .agent rulescfg && printf "{}\n" > rulescfg/p.json && ln -s ../rulescfg .agent/rules'
 # Names that merely CONTAIN a trusted-root name (as a substring, or at the wrong depth / boundary).
 mk_branch tr-lookalike     'mkdir -p docs src .agent && for f in docs/claude-md-notes.md src/mcp.json.ts docs/verify.json.md src/.mcp.json.ts docs/old-claude.md .agent/verify.json.md .claude-notes.md .agent/rules-old.json selvedge.json.md my-selvedge.json; do printf "x\n" > "$f"; done'
+# --trusted-root mode (P): 21 agents/ files put 22 reasons ahead of the CLAUDE.md one, past the 20-reason cap;
+# 21 nested CLAUDE.md files under A00..A20 (bytewise before the root one) make 22 trusted-root hits.
+mk_branch tr-over-cap 'mkdir -p agents && i=10; while [ $i -le 30 ]; do printf "x\n" > "agents/a$i.md"; i=$((i+1)); done; printf "rules\n" > CLAUDE.md'
+mk_branch tr-many     'i=10; while [ $i -le 30 ]; do mkdir -p "A$i" && printf "x\n" > "A$i/CLAUDE.md"; i=$((i+1)); done; printf "rules\n" > CLAUDE.md'
+# Two paths that lowercase to the same name (CLAUDE.md + Claude.md), committed through a scratch index so a
+# case-insensitive checkout never has to hold both.
+( cd "$R" && blob="$(printf 'rules\n' | git hash-object -w --stdin)" && export GIT_INDEX_FILE="$TMP/case-dup.index" \
+  && git read-tree main && git update-index --add --cacheinfo "100644,$blob,CLAUDE.md" --cacheinfo "100644,$blob,Claude.md" \
+  && git branch tr-case-dup "$(git commit-tree "$(git write-tree)" -p main -m tr-case-dup)" ) >/dev/null 2>&1
+( cd "$R" && blob="$(printf 'rules\n' | git hash-object -w --stdin)" && export GIT_INDEX_FILE="$TMP/newline.index" \
+  && git read-tree main && git update-index --add --cacheinfo "100644,$blob,x
+y/CLAUDE.md" && git branch tr-newline "$(git commit-tree "$(git write-tree)" -p main -m tr-newline)" ) >/dev/null 2>&1
 
 run() {  # run <base> <head> [extra args...] — from ELSEWHERE; sets OUT / ERR / RC
   OUT="$(cd "$ELSEWHERE" && bash "$S" "$@" --root "$R" 2>"$TMP/err")"; RC=$?
@@ -1136,6 +1156,171 @@ if omutant no-scoped-gate sed 's/^      emit_unclassifiable "git_failed" "\$(hea
   [ "$(j '.high_risk')" = true ] && ok "OM6 (mutant) the scoped-diff check deleted ⇒ O15a reads true — O15a is live" || no "OM6 mutant not discriminated ($OUT)"
 else no "OM6 mutant not gated"; fi
 OS=""
+
+# =============================================================================
+echo "== P. --trusted-root <base> <head> — the trusted-root hits alone, uncapped =="
+at_head main
+TR_KEYS_OK="source,trusted_root"; TR_KEYS_UNC="reasons,source,trusted_root"
+trl() { printf '%s' "$OUT" | jq -c '.trusted_root'; }   # the list (or null) as compact JSON
+tr_one() {  # tr_one — exit 0, exactly one JSON line with the success key set
+  [ "$RC" -eq 0 ] && one_json && [ "$(j 'keys|join(",")')" = "$TR_KEYS_OK" ] && [ "$(j '.source')" = "classify-risk.sh" ]
+}
+run --trusted-root main clean
+[ "$OUT" = '{"trusted_root":[],"source":"classify-risk.sh"}' ] && [ "$RC" -eq 0 ] && [ -z "$ERR" ] \
+  && ok "P1 a clean diff ⇒ exactly {\"trusted_root\":[],\"source\":\"classify-risk.sh\"}, exit 0, nothing on stderr (AC1)" \
+  || no "P1 clean diff wrong (rc=$RC out='$OUT' err='$ERR')"
+for c in "main many-files" "main tr-lookalike" "main tr-nested-mcp" "main tr-verify" "main path-auth"; do
+  # shellcheck disable=SC2086  # "<base> <head>" split on purpose
+  run --trusted-root $c
+  tr_one && [ "$(trl)" = "[]" ] \
+    && ok "P1b $c (generic-only, look-alike or nested root-only names) ⇒ trusted_root [] (AC1)" \
+    || no "P1b $c wrong (rc=$RC out='$OUT')"
+done
+run --trusted-root base-tr tr-claude-edit
+[ "$OUT" = '{"trusted_root":["claude.md"],"source":"classify-risk.sh"}' ] && [ "$RC" -eq 0 ] \
+  && ok "P2 one edited line in root CLAUDE.md ⇒ exactly {\"trusted_root\":[\"claude.md\"],…} (lowercased)" \
+  || no "P2 CLAUDE.md edit wrong (rc=$RC out='$OUT')"
+# P3 — the case the capped reasons array hides: 22 reasons sort ahead of the CLAUDE.md one.
+run main tr-over-cap
+if [ "$(j '.reasons|length')" = "21" ] && has_reason "+3 more" && ! has_reason "trusted-root: claude.md"; then
+  ok "P3a control: the refs mode on 21 agents/ files + CLAUDE.md caps its reasons (+3 more) and hides trusted-root: claude.md"
+else
+  no "P3a control wrong — the cap no longer hides the hit, so P3b proves nothing ($OUT)"
+fi
+run --trusted-root main tr-over-cap
+tr_one && [ "$(trl)" = '["claude.md"]' ] \
+  && ok "P3b the same diff in --trusted-root mode ⇒ [\"claude.md\"] — never hidden behind the path: reasons (AC1)" \
+  || no "P3b over-cap diff wrong (rc=$RC out='$OUT')"
+# P4 — more than REASON_CAP trusted-root hits: every one listed, in diff order, the root CLAUDE.md last.
+TR_MANY_WANT="$(i=10; while [ $i -le 30 ]; do printf 'a%s/claude.md\n' "$i"; i=$((i+1)); done; printf 'claude.md\n')"
+TR_MANY_WANT="$(printf '%s' "$TR_MANY_WANT" | jq -R -s -c 'split("\n") | map(select(length > 0))')"
+run --trusted-root main tr-many
+tr_one && [ "$(trl)" = "$TR_MANY_WANT" ] && ! grep -q 'more' <<<"$OUT" \
+  && ok "P4 22 trusted-root hits ⇒ all 22, uncapped, in diff order (a10/claude.md … claude.md), no '+N more'" \
+  || no "P4 uncapped list wrong (rc=$RC out='$OUT')"
+run --trusted-root main tr-case-dup
+tr_one && [ "$(trl)" = '["claude.md"]' ] \
+  && ok "P5 CLAUDE.md + Claude.md (both lowercase to claude.md) ⇒ listed once (deduplicated)" \
+  || no "P5 dedupe wrong (rc=$RC out='$OUT')"
+run --trusted-root main tr-newline
+tr_one && [ "$(trl)" = "$(jq -nc '["x\ny/claude.md"]')" ] \
+  && ok "P5b a path holding a newline (x<LF>y/CLAUDE.md) ⇒ listed whole, never split or dropped" \
+  || no "P5b newline path wrong (rc=$RC out='$OUT')"
+run --trusted-root base-tr tr-claude-mv
+tr_one && [ "$(trl)" = '["claude.md","docs/claude.md"]' ] \
+  && ok "P6a CLAUDE.md renamed to docs/CLAUDE.md ⇒ both sides, in diff order" || no "P6a rename wrong ($OUT)"
+OUT="$(cd "$ELSEWHERE" && "${RENAMES_ON[@]}" bash "$S" --trusted-root base-tr tr-mcp-mv --root "$R" 2>/dev/null)"; RC=$?
+tr_one && [ "$(trl)" = '[".mcp.json"]' ] \
+  && ok "P6b root .mcp.json renamed under forced rename detection ⇒ [\".mcp.json\"] (the --no-renames diff)" || no "P6b forced-rename wrong ($OUT)"
+run --trusted-root base-tr tr-rules-del
+tr_one && [ "$(trl)" = '[".agent/rules/process.json"]' ] \
+  && ok "P6c .agent/rules/process.json deleted ⇒ listed" || no "P6c delete wrong ($OUT)"
+run --trusted-root main tr-cdir-symlink
+tr_one && [ "$(trl)" = "$(jq -nc --arg p "$TR_CDIR" '[$p]')" ] \
+  && ok "P6d the config dir replaced by a symlink ⇒ its bare path (the same trusted_root_hit exact arm)" || no "P6d symlink wrong ($OUT)"
+run --trusted-root main tr-agent-symlink
+tr_one && [ "$(trl)" = '[".agent"]' ] \
+  && ok "P6e .agent -> agentcfg ⇒ [\".agent\"] (the ancestor arm)" || no "P6e ancestor wrong ($OUT)"
+# The --trusted-root list equals the refs mode's own trusted-root: reasons wherever the refs mode is under the cap.
+same=1
+for c in "base-tr tr-claude-edit" "base-tr tr-claude-mv" "main tr-agents" "main tr-claude-dir" "main tr-riskjson" "main tr-nested-claude" "main tr-agent-symlink" "main clean"; do
+  # shellcheck disable=SC2086
+  run $c; want="$(printf '%s' "$OUT" | jq -c '[.reasons[] | select(startswith("trusted-root: ")) | ltrimstr("trusted-root: ")]')"
+  # shellcheck disable=SC2086
+  run --trusted-root $c
+  [ "$(trl)" = "$want" ] || { same=""; no "P7 $c: --trusted-root $(trl) != refs-mode trusted-root reasons $want"; }
+done
+[ -n "$same" ] && ok "P7 on eight diffs the --trusted-root list equals the refs mode's trusted-root: reasons (one matcher)"
+
+# P8 — AC2: a diff that cannot be read ⇒ null + unclassifiable: <reason> + stderr, exit 0, never [].
+tr_unc() {  # tr_unc <label> <reason> <args...>
+  local label="$1" reason="$2"; shift 2
+  OUT="$(cd "$ELSEWHERE" && bash "$S" "$@" 2>"$TMP/err")"; RC=$?; ERR="$(cat "$TMP/err")"
+  if [ "$RC" -eq 0 ] && one_json && [ "$(j 'keys|join(",")')" = "$TR_KEYS_UNC" ] && [ "$(trl)" = "null" ] \
+     && [ "$(jc '.reasons')" = "$(jq -nc --arg r "unclassifiable: $reason" '[$r]')" ] && grep -q "$reason" <<<"$ERR"; then
+    ok "$label ⇒ trusted_root null + [\"unclassifiable: $reason\"] + stderr, exit 0 (AC2)"
+  else
+    no "$label wrong (rc=$RC out='$OUT' err='$ERR')"
+  fi
+}
+tr_unc "P8a bad head ref"                    bad_ref        --trusted-root main no-such-branch --root "$R"
+tr_unc "P8b bad base ref"                    bad_ref        --trusted-root no-such-branch tr-claude-edit --root "$R"
+tr_unc "P8c not a git repo"                  not_a_git_repo --trusted-root main clean --root "$ELSEWHERE"
+tr_unc "P8d one ref only"                    bad_args       --trusted-root main --root "$R"
+tr_unc "P8e unknown option before the flag"  bad_args       --exclude x --trusted-root main clean --root "$R"
+tr_unc "P8f --paths beside it"               bad_args       --trusted-root --paths "$TMP/err" --root "$R"
+tr_unc "P8g --owner-policy beside it"        bad_args       --trusted-root main clean --owner-policy --root "$R"
+# git refuses the --no-renames diff (a PATH stub that fails only that read; every other git call delegates).
+GSTUB_TR="$TMP/gitstub-tr"; mkdir -p "$GSTUB_TR"
+printf '#!/usr/bin/env bash\nfor a in "$@"; do [ "$a" = --no-renames ] && { echo "stub: diff --no-renames refused" >&2; exit 128; }; done\nexec %q "$@"\n' "$REAL_GIT" > "$GSTUB_TR/git"
+chmod +x "$GSTUB_TR/git"
+PATH="$GSTUB_TR:$SAVED_PATH"
+tr_unc "P8h git diff --no-renames fails"     git_failed     --trusted-root base-tr tr-claude-edit --root "$R"
+PATH="$SAVED_PATH"
+OUT="$(cd "$ELSEWHERE" && PATH=/nonexistent "$BASH_BIN" "$S" --trusted-root main clean --root "$R" 2>"$TMP/err")"; RC=$?; ERR="$(cat "$TMP/err")"
+[ "$RC" -eq 0 ] && [ "$OUT" = '{"trusted_root":null,"reasons":["unclassifiable: jq_missing"],"source":"classify-risk.sh"}' ] \
+  && grep -q jq_missing <<<"$ERR" \
+  && ok "P8i jq off PATH ⇒ the shell-templated line in this mode's shape (null + unclassifiable: jq_missing), exit 0 (AC2)" \
+  || no "P8i jq-missing wrong (rc=$RC out='$OUT' err='$ERR')"
+OUT="$(cd "$ELSEWHERE" && PATH=/nonexistent "$BASH_BIN" "$S" --trusted-root --root 2>/dev/null)"; RC=$?
+[ "$RC" -eq 0 ] && [ "$OUT" = '{"trusted_root":null,"reasons":["unclassifiable: bad_args"],"source":"classify-risk.sh"}' ] \
+  && ok "P8j bad_args with jq off PATH ⇒ the same templated shape" || no "P8j templated bad_args wrong (out='$OUT')"
+( cd "$R" && git checkout -q main ) 2>/dev/null
+before="$(cd "$R" && git status --porcelain && git rev-parse HEAD && ls -a)"
+run --trusted-root base-tr tr-claude-edit; run --trusted-root main tr-many; run --trusted-root main no-such
+after="$(cd "$R" && git status --porcelain && git rev-parse HEAD && ls -a)"
+[ "$before" = "$after" ] && ok "P9 read-only: worktree, index, HEAD and listing unchanged after --trusted-root runs" || no "P9 repo mutated"
+
+# P10 — the refs / --paths / --kind-table outputs stay byte-identical to the base commit (f7e5557a), whose
+# lines below were captured by running that commit's classify-risk.sh on these same fixtures.
+printf 'agents/x.md\nCLAUDE.md\nREADME.md\nsrc/auth/a.ts\n' > "$TMP/plist"
+byte_same=1
+while IFS='|' read -r args want; do
+  # shellcheck disable=SC2086  # the args column is split on purpose
+  run $args
+  [ "$OUT" = "$want" ] || { byte_same=""; no "P10 '$args' differs from the base commit's output: $OUT"; }
+done <<GOLD
+main clean|{"high_risk":false,"reasons":[],"changed_files":1,"changed_lines":3,"source":"classify-risk.sh"}
+base-tr tr-claude-edit|{"high_risk":true,"reasons":["trusted-root: claude.md"],"changed_files":1,"changed_lines":1,"source":"classify-risk.sh"}
+main tr-over-cap|{"high_risk":true,"reasons":["path: agents/a10.md matched agents/","path: agents/a11.md matched agents/","path: agents/a12.md matched agents/","path: agents/a13.md matched agents/","path: agents/a14.md matched agents/","path: agents/a15.md matched agents/","path: agents/a16.md matched agents/","path: agents/a17.md matched agents/","path: agents/a18.md matched agents/","path: agents/a19.md matched agents/","path: agents/a20.md matched agents/","path: agents/a21.md matched agents/","path: agents/a22.md matched agents/","path: agents/a23.md matched agents/","path: agents/a24.md matched agents/","path: agents/a25.md matched agents/","path: agents/a26.md matched agents/","path: agents/a27.md matched agents/","path: agents/a28.md matched agents/","path: agents/a29.md matched agents/","+3 more"],"changed_files":22,"changed_lines":22,"source":"classify-risk.sh"}
+main tr-many|{"high_risk":true,"reasons":["size: changed_files 22 > 15","trusted-root: a10/claude.md","trusted-root: a11/claude.md","trusted-root: a12/claude.md","trusted-root: a13/claude.md","trusted-root: a14/claude.md","trusted-root: a15/claude.md","trusted-root: a16/claude.md","trusted-root: a17/claude.md","trusted-root: a18/claude.md","trusted-root: a19/claude.md","trusted-root: a20/claude.md","trusted-root: a21/claude.md","trusted-root: a22/claude.md","trusted-root: a23/claude.md","trusted-root: a24/claude.md","trusted-root: a25/claude.md","trusted-root: a26/claude.md","trusted-root: a27/claude.md","trusted-root: a28/claude.md","+3 more"],"changed_files":22,"changed_lines":22,"source":"classify-risk.sh"}
+main many-files|{"high_risk":true,"reasons":["size: changed_files 16 > 15"],"changed_files":16,"changed_lines":16,"source":"classify-risk.sh"}
+base-rj-ok rj-keep|{"high_risk":true,"reasons":["project: billing/x.txt matched billing/**"],"changed_files":1,"changed_lines":1,"source":"classify-risk.sh"}
+main tr-case-dup|{"high_risk":true,"reasons":["trusted-root: claude.md"],"changed_files":2,"changed_lines":2,"source":"classify-risk.sh"}
+main no-such-branch|{"high_risk":null,"reasons":["unclassifiable: bad_ref"],"changed_files":0,"changed_lines":0,"source":"classify-risk.sh"}
+--paths $TMP/plist|{"high_risk":true,"reasons":["path: src/auth/a.ts matched *auth*","path: agents/x.md matched agents/","trusted-root: claude.md"],"changed_files":4,"changed_lines":0,"source":"classify-risk.sh"}
+GOLD
+[ -n "$byte_same" ] && ok "P10 nine refs / --paths outputs are byte-identical to the base commit's (AC1)"
+bash "$S" --kind-table > "$TMP/table-p"; bash "$S" --trusted-root --kind-table > "$TMP/table-p2"
+cmp -s "$TMP/table-p" "$TMP/table" && cmp -s "$TMP/table-p2" "$TMP/table" \
+  && ok "P11 --kind-table (with or without --trusted-root before it) is byte-identical to the E1-checked committed table (AC1)" \
+  || no "P11 --kind-table changed"
+
+# PM — mutation controls, one per ## Pin mutations row of this mode (each gated on non-empty + differs + bash -n).
+cat > "$TMP/pm1.sed" <<'SED'
+s/^    | {trusted_root: \., source: \$s}' "\$tmp\/reasons"$/    | .[:'"$REASON_CAP"'] | {trusted_root: ., source: $s}' "$tmp\/reasons"/
+SED
+if mutant tr-capped sed -f "$TMP/pm1.sed" && grep -q '| \.\[:.*REASON_CAP.*\] | {trusted_root' "$MS"; then
+  mrun --trusted-root main tr-many
+  printf '%s' "$OUT" | jq -e '.trusted_root | index("claude.md") == null' >/dev/null 2>&1 \
+    && ok "PM1 (mutant) REASON_CAP applied to the list ⇒ P4 loses claude.md — P4 is live" || no "PM1 mutant not discriminated ($OUT)"
+else no "PM1 mutant not gated"; fi
+if mutant tr-after-refs awk '{print} /^if \[ -n "\$tr_mode" \]; then$/ {print "  jq -n -c '"'"'{high_risk: true, reasons: [], changed_files: 0, changed_lines: 0, source: \"classify-risk.sh\"}'"'"'"}' \
+   && [ "$(grep -c 'high_risk: true, reasons: \[\]' "$MS")" -eq 1 ]; then
+  mrun --trusted-root base-tr tr-claude-edit; RC=0
+  ! tr_one && ok "PM2 (mutant) the refs-shaped object printed before the list ⇒ P2/P3b go red (two lines) — the one-line pin is live" \
+    || no "PM2 mutant not discriminated ($OUT)"
+else no "PM2 mutant not gated"; fi
+if mutant tr-every-path sed 's/^  trusted_root_hit "\$p" && reason "trusted-root: \$p"$/  reason "trusted-root: $p"/' \
+   && ! grep -q '^  trusted_root_hit "\$p" && reason' "$MS"; then
+  mrun --trusted-root main clean
+  [ "$(trl)" != "[]" ] && ok "PM3 (mutant) every changed path listed ⇒ P1 reads $(trl) — P1 is live" || no "PM3 mutant not discriminated ($OUT)"
+else no "PM3 mutant not gated"; fi
+if mutant tr-fail-empty sed "s/'{trusted_root: null, reasons: \[\$r\], source: \$s}'/'{trusted_root: []}'/" \
+   && ! grep -q 'trusted_root: null, reasons: \[\$r\]' "$MS"; then
+  OUT="$(cd "$ELSEWHERE" && bash "$MS" --trusted-root main no-such-branch --root "$R" 2>/dev/null)"
+  [ "$(trl)" = "[]" ] && ok "PM4 (mutant) the failure branch prints {\"trusted_root\":[]} ⇒ P8a reads [] — P8a is live" || no "PM4 mutant not discriminated ($OUT)"
+else no "PM4 mutant not gated"; fi
 
 echo
 echo "RESULT: $pass passed, $fail failed"

@@ -1,0 +1,4 @@
+# trusted_root_changed: the PR's diff against its base changes root CLAUDE.md (the classifier answers
+# `claude.md`) ⇒ the first round refuses right after reading the head: ESCALATED trusted_root_changed, cause
+# other, no validate / fallback / fix spawn, nothing pushed, ONE PR comment naming claude.md, the notification.
+call: --start drain
