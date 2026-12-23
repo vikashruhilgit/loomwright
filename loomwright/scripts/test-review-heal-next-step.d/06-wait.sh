@@ -136,6 +136,27 @@ if [ "$(printf '%s' "$OUT" | jq -r '.decision')" = ESCALATED ] && [ "$(printf '%
    && ! grep -q 'reviewed_sha' < <(w_block) && grep -q "head moved $W_A → $W_B" "$C/comments.log"; then
   ok "H: the move at --max-rounds 1 ⇒ ESCALATED bound_hit naming the moved head, never READY"
 else no "H: moved head at the bound ⇒ $(printf '%s' "$OUT" | jq -c '{do, decision, termination_reason, message}' 2>/dev/null)"; fi
+# the move is consumed once the round reviewing the moved-to head opens: --max-rounds 2, round 2 reviews B and
+# confirms a finding, its fix pushes, and round 3's check is BOUND_HIT for that fix — not the old move, so the
+# comment must not say the live head was never reviewed
+setup_case "$FIX/converged-ready"
+w_heads head-a.json head-b.json
+printf '%s\n' "SETTLED sha=$W_A required=green review_producing=settled" "SETTLED sha=$W_B required=green review_producing=settled" > "$C/seq/wait.lines"
+drv "$DRIVER" --start drain --max-rounds 2
+drv "$DRIVER" --result-file "$FIX/converged-ready/report-1.json"
+h_n=0
+while [ "$h_n" -lt 6 ] && [ -z "$(printf '%s' "$OUT" | jq -r '.decision // empty' 2>/dev/null)" ]; do
+  h_n=$((h_n + 1)); h_w="$(printf '%s' "$OUT" | jq -r '.what // empty' 2>/dev/null)"
+  if [ "$RCV" = 3 ]; then drv "$DRIVER"
+  elif [ "$h_w" = "validate findings" ]; then drv "$DRIVER" --result "$(printf '%s' "$OUT" | jq -c '{findings: [.findings[] | {id, verdict: "confirmed", finding: "load_config ignores the exit status of jq", auto_fixable: true, evidence: "src/widget.sh:42"}]}')"
+  elif [ "$h_w" = "fix worker" ]; then drv "$DRIVER" --result '{"pushed":true,"pushed_sha":"c3d4e5f60718293a4b5c6d7e8f9012345678901a","self_review":"self_review: ordering — clean"}'
+  else break; fi
+done
+if [ "$(printf '%s' "$OUT" | jq -r '.decision')" = ESCALATED ] && [ "$(printf '%s' "$OUT" | jq -r '.termination_reason')" = bound_hit ] \
+   && grep -q "^wait $PR --sha $W_B " "$C/calls.log" && grep -q 'bound_hit — --max-rounds 2 reached' "$C/comments.log" \
+   && ! grep -q 'head moved' "$C/comments.log"; then
+  ok "H: a move consumed by the round that reviewed the live head ⇒ a later bound_hit does not name it"
+else no "H: stale move at a later bound ⇒ $(printf '%s' "$OUT" | jq -c '{do, decision, termination_reason}' 2>/dev/null), comment names the move: $(grep -c 'head moved' "$C/comments.log")"; fi
 # an unreadable live head at the decision fails closed: never READY on a head it cannot see
 setup_case "$FIX/converged-ready"
 awk -F'\t' -v OFS='\t' '$3 == "pr view * --json headRefOid" { print 0, 1, $3, $4; print 1, "*", $3, ""; next } { print }' "$C/gh.table" > "$C/gh.t" && mv "$C/gh.t" "$C/gh.table"

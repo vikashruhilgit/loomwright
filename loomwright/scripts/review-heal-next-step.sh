@@ -784,7 +784,10 @@ rh_round() {
   case "$rc:$gate" in
     0:OK) [ "$(st round_open)" = true ] || st_set round_started "$(rh_ts)"   # a re-open on a moved head keeps its start
           # round_opened is sticky for the run (never cleared at the bump): the postmortem tail's precondition
-          st_set round_open true; st_set round_opened true; NEXT=required ;;
+          st_set round_open true; st_set round_opened true
+          # the round reviewing the moved-to head opened, so a head move seen at a READY decision is consumed: a
+          # later bound_hit must not still name it (#1294). Not cleared above — the BOUND_HIT arm needs it.
+          st_del head_moved_at_ready; NEXT=required ;;
     1:BOUND_HIT)
       st_set termination_reason bound_hit
       rh_escalate_to bound_hit check "$(rh_n last_fixable_count)" "$("$JQ" -rn --arg m "$(st flag_max_rounds)" \

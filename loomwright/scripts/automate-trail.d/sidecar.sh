@@ -47,7 +47,7 @@ RH_V2_ALLOWED = set(RH_V2_REQUIRED + [
     "findings_clean",
     # the PR claim outcome (docs/PR_CLAIM.md v1, review-heal-result.md `claim`).
     "claim",
-    # #1294: the head a READY's last review covered (present only on READY).
+    # #1294: the head the last review of a READY covered (present only on READY).
     "reviewed_sha"])
 # v1 (the default loop): its claim exits carry `claim` and their `termination_reason`.
 RH_V1_ALLOWED = set(RH_V1_REQUIRED + ["claim", "termination_reason"])
