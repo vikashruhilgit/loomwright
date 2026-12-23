@@ -68,7 +68,8 @@
 #   refusal (TRUSTED ROOT below: a PR whose diff changes a trusted-root file ⇒
 #   `refused: trusted_root_refused`, an unreadable answer ⇒ `trusted_root_unreadable`;
 #   either writes its refusal marker, releases the lock, notifies, and exits 0 with NO
-#   worktree, NO claude and NO `.died`) -> (4) sibling worktree ->
+#   worktree, NO claude and NO `.died`; a head not present locally releases the lock and
+#   exits 0 with NO marker) -> (4) sibling worktree ->
 #   (5) RUN_LOG header -> (5b) guard pre-arm (a failed arm ⇒ `refused: test_guard_unarmed`,
 #   worktree + lock torn down, NO marker, exit 0 — except host mode's not_applicable reading,
 #   which launches) -> (6) marker -> (7) launch wrapper.
@@ -88,8 +89,10 @@
 #   BEFORE the sibling worktree exists, so no file of the head is ever checked out: one
 #   stderr `refused:` line (no RUN_LOG exists yet), the refusal marker, the lock
 #   released, the best-effort desktop + webhook notification (`drain_refused`), NO PR
-#   comment, exit 0. A head SHA not present locally keeps the worktree-add skip (no
-#   marker): the refusal judges only a head it can read.
+#   comment, exit 0. A head SHA not present locally has no answer at all, so it never
+#   reaches the worktree either: one stderr `head not present locally` line, the lock
+#   released, NO marker (nothing was judged, so a later dispatch may still run), exit 0.
+#   Every path to `git worktree add` therefore passes through a clean answer.
 #
 #   ISOLATION FLAGS (one shared constant, ISOLATION_FLAGS). Both `claude` invocation
 #   sites also carry `--setting-sources user --strict-mcp-config` and never
@@ -871,8 +874,8 @@ fi
 # what makes the AC2a fork "review-only ESCALATED + posted comment" path REACHABLE:
 # without a local head SHA, `git worktree add` fails and the runner never starts to
 # post the escalation. Fall back to a SHA / all-branches fetch for non-GitHub remotes.
-# All best-effort; a failure is non-fatal (the worktree-add below then fails safely —
-# no marker). The PR number is parsed from the URL's /pull/<n> segment.
+# All best-effort; a failure is non-fatal (step ③b below then finds no local head and
+# skips — no marker). The PR number is parsed from the URL's /pull/<n> segment.
 PR_NUMBER="$(printf '%s' "$PR_URL" | sed -n 's#.*/pull/\([0-9][0-9]*\).*#\1#p')"
 if [ -n "$PR_NUMBER" ]; then
   git fetch origin "refs/pull/$PR_NUMBER/head" >/dev/null 2>&1 || true
@@ -880,8 +883,10 @@ fi
 git fetch origin "$HEAD_SHA" >/dev/null 2>&1 || git fetch origin >/dev/null 2>&1 || true
 
 # ---- ③b the trusted-root refusal (header TRUSTED ROOT — BEFORE the worktree) --
-# The head must be readable here; one that is not keeps the worktree-add skip below
-# (no marker). The decision fails CLOSED: only `{"trusted_root": []}` lets the dispatch
+# The head must be readable here; one that is not has no answer, so it skips before the
+# worktree (the else branch: lock released, no marker, exit 0) — never a fall-through to
+# `git worktree add`, where a commit a concurrent fetch brought in meanwhile would launch
+# the runner unjudged. The decision fails CLOSED: only `{"trusted_root": []}` lets the dispatch
 # go on; every other answer refuses. The process fails SAFE: log, refusal marker, lock
 # released, notification, exit 0 — no worktree, no claude, no `.died`, no PR comment.
 # RUN_LOG_ABS is not resolved yet (step ⑤), so the stderr `log` line is the only log.
@@ -926,6 +931,10 @@ if git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
         --context "$TR_LABEL ($TR_DETAIL) — $PR_URL" >/dev/null 2>&1 </dev/null || true; }
     exit 0   # (3b) refused: nothing launched
   fi
+else
+  log "head $HEAD_SHA not present locally — skipping (no marker): the trusted-root refusal cannot read it, and only a clean answer may reach the worktree"
+  rm -rf "$LOCK_DIR" 2>/dev/null || true
+  exit 0   # (3b) head absent: no answer, nothing launched
 fi
 
 # Defensive pre-add cleanup: a hard crash on a prior dispatch (SIGKILL/power-loss in
